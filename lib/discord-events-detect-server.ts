@@ -10,6 +10,7 @@
  *         ครอบทั้งโพสต์อัตโนมัติและกดว่าโพสต์แล้วเอง โดยไม่ต้องแตะโค้ดปฏิทิน
  *   สถานะจับ (จุดอ่าน + งานที่รอรายละเอียด) เก็บที่ china_app_settings skey = DISCORD_TRACK_KEY (ตัวตั้งเวลาเป็นคนเขียนคนเดียว)
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { absoluteUrl } from "@/lib/app-url";
 import { loadReadinessParents, loadReadinessRules } from "@/lib/task-readiness-server";
@@ -93,7 +94,7 @@ async function dueOn(admin: Admin, ymd: string): Promise<DueItem[]> {
     admin.from("erp_creative_tasks").select("id, task_no, title, assignee_id").not("is_active", "is", false).not("status", "in", "(done,cancelled)")
       .eq("due_date", ymd).limit(200),
     admin.from("erp_creative_content").select("id, content_no, title, assignee_id, assignee_ids").eq("is_active", true).not("is_template", "is", true)
-      .not("status", "in", "(published,cancelled)").gte("scheduled_at", from).lt("scheduled_at", to).limit(200),
+      .not("status", "in", "(published,cancelled)").or(NOT_PROPOSAL_OR).gte("scheduled_at", from).lt("scheduled_at", to).limit(200),
   ]);
   type R = Record<string, unknown>;
   const str = (v: unknown) => (v == null ? "" : String(v));

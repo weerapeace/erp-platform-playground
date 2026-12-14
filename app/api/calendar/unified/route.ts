@@ -6,6 +6,7 @@
  * อ่านอย่างเดียว — การเลื่อนวันไปเรียก API เดิมของแต่ละโมดูล (สิทธิ์ + audit อยู่ที่นั่น)
  * แหล่งไหนพัง = ข้ามแหล่งนั้น (ไม่ทำให้ทั้งปฏิทินว่าง) แล้วบอกใน error
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -64,7 +65,7 @@ export async function GET(request: NextRequest): Promise<NextResponse<UnifiedCal
     },
     content: async () => {
       const q = () => admin.from("erp_creative_content").select("id, content_no, title, scheduled_at, assignee_id, assignee_ids")
-        .eq("is_active", true).not("is_template", "is", true).not("status", "in", "(published,cancelled)");
+        .eq("is_active", true).not("is_template", "is", true).not("status", "in", "(published,cancelled)").or(NOT_PROPOSAL_OR);
       const [a, b] = await Promise.all([q().gte("scheduled_at", fromTs).lte("scheduled_at", toTs).limit(2000), q().is("scheduled_at", null).order("updated_at", { ascending: false }).limit(BACKLOG_MAX)]);
       if (a.error || b.error) throw a.error ?? b.error;
       return [...((a.data ?? []) as Row[]), ...((b.data ?? []) as Row[])].map((r) => ({

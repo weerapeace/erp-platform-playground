@@ -28,7 +28,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const since90 = new Date(now - 90 * DAY_MS).toISOString();
   const [contents, jobs, audits] = await Promise.all([
-    admin.from("erp_creative_content").select("id, post_status, scheduled_at").eq("brand_id", brandId).not("post_status", "is", null).not("is_active", "is", false).limit(5000),
+    admin.from("erp_creative_content").select("id, post_status, scheduled_at").eq("brand_id", brandId).not("post_status", "is", null).not("is_active", "is", false).is("plan_state", null).limit(5000),
     admin.from("social_publish_jobs")
       .select("platform, status, run_at, posted_at, content:erp_creative_content!content_id!inner(brand_id)")
       .eq("content.brand_id", brandId)

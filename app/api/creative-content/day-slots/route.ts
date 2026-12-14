@@ -6,6 +6,7 @@
  *  kind=post  = โพสต์ฟีด (ไม่นับ Story) · kind=story = โพสต์ Story + ชิป Story ในโพสต์ปกติ (story_settings.at)
  *  scheduled_at เก็บเวลาไทยตามนาฬิกา → ช่วงวัน = "day T00:00" ถึง "วันถัดไป T00:00"
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const kind: SlotKind = sp.get("kind") === "story" ? "story" : "post";
   const exclude = (sp.get("exclude") ?? "").trim() || null;
   const admin = supabaseAdmin();
-  const base = () => admin.from("erp_creative_content").select(COLS).eq("is_active", true).eq("is_template", false).neq("status", "cancelled").limit(300);
+  const base = () => admin.from("erp_creative_content").select(COLS).eq("is_active", true).eq("is_template", false).neq("status", "cancelled").or(NOT_PROPOSAL_OR).limit(300);
   const [byPost, byStory] = await Promise.all([
     base().gte("scheduled_at", `${day}T00:00:00`).lt("scheduled_at", `${nextDay(day)}T00:00:00`),
     kind === "story" ? base().like("story_settings->>at", `${day}%`) : Promise.resolve({ data: [], error: null }),

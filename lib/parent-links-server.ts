@@ -55,6 +55,7 @@ async function runMatch(a: SupabaseClient, src: ParentLinkSource, m: LinkMatch, 
   }
   if (src.notFalse) q = q.not(src.notFalse, "is", false);
   if (src.mustBeNull) q = q.is(src.mustBeNull, null);
+  if (src.orFilter) q = q.or(src.orFilter);
   if (src.order) q = q.order(src.order.column, { ascending: !!src.order.ascending, nullsFirst: false });
   const { data, error } = await q.limit(PARENT_LINK_LIMIT);
   if (error) throw new Error(error.message);

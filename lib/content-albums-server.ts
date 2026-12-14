@@ -7,6 +7,7 @@
  *     r2_key = รูปย่อ/ภาพปกวิดีโอใน R2 · ไม่มีภาพปก = "drive:<id>"
  *   โพสต์ที่สร้างจากอัลบั้ม = erp_creative_content.album_id · สถานะอัลบั้มคิดสด (lib/content-album-status)
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { albumStatus, type AlbumPhase, type AlbumPostInput, type AlbumStatus } from "@/lib/content-album-status";
 import { applyFileOrder } from "@/lib/content-album-order";
@@ -142,7 +143,7 @@ export async function loadContentAlbums(admin: Admin, opts: { ids?: string[]; tr
     admin.from("asset_collections").select("id, name, description, cover_asset_id").in("id", ids),
     admin.from("asset_collection_map").select("collection_id, added_at, asset:assets!asset_id(id, r2_key, asset_type, status)")
       .in("collection_id", ids).order("added_at", { ascending: false }).limit(20000),
-    admin.from("erp_creative_content").select(POST_COLS).in("album_id", ids).order("scheduled_at", { ascending: true, nullsFirst: false }),
+    admin.from("erp_creative_content").select(POST_COLS).in("album_id", ids).or(NOT_PROPOSAL_OR).order("scheduled_at", { ascending: true, nullsFirst: false }),
     brandIds.length ? admin.from("brands").select("id, name, color").in("id", brandIds) : Promise.resolve({ data: [] as unknown[] }),
     loadCaptionSettings(admin),
     userLabelMap(admin, rows.flatMap((r) => r.assignee_ids ?? [])),

@@ -5,6 +5,7 @@
  *  - postedTodayCounts: วันนี้โพสต์แล้ว/รอคิว/ล้ม (คิวโพสต์ + ปุ่ม "โพสต์เลย" ที่ลง audit)
  * อ่านอย่างเดียว — ไม่มีฟังก์ชันไหนในไฟล์นี้โพสต์หรือแก้ข้อมูล
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { postConfirmPath, type PostIntent, type PostedTodayCounts } from "@/lib/voice-post";
 
@@ -18,7 +19,7 @@ export async function findPostContents(admin: SupabaseClient, query: string, int
   const q = like(query);
   if (!q) return [];
   const SEL = "id, content_no, title, product_name, platforms, scheduled_at, status, brand:brands!brand_id(name)";
-  const base = () => admin.from("erp_creative_content").select(SEL).eq("is_active", true).not("is_template", "is", true);
+  const base = () => admin.from("erp_creative_content").select(SEL).eq("is_active", true).not("is_template", "is", true).or(NOT_PROPOSAL_OR);
   // รหัสสินค้า → คอนเทนต์ที่ผูก Parent SKU นั้น (ช่องหลัก + ตารางหลายสินค้า)
   const { data: parents } = await admin.from("parent_skus_v2").select("id").ilike("code", `%${q}%`).limit(10);
   const pIds = ((parents ?? []) as { id: string }[]).map((p) => p.id);

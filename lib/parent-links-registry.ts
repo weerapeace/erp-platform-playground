@@ -51,6 +51,8 @@ export type ParentLinkSource = {
   order?: { column: string; ascending?: boolean };
   /** กรองเพิ่ม: คอลัมน์ที่ต้องไม่เป็น false (is_active) / ต้องเป็น null (trashed_at) */
   notFalse?: string; mustBeNull?: string;
+  /** กรองเพิ่มแบบ PostgREST or (เช่น ซ่อนข้อเสนอ AI ของคอนเทนต์) */
+  orFilter?: string;
   /** โชว์เป็นกริดรูป (งานครีเอทีฟ/คอนเทนต์/รูปในคลัง) */
   thumbnails?: boolean;
   /**
@@ -89,6 +91,7 @@ export const PARENT_LINK_SOURCES: ParentLinkSource[] = [
   {
     key: "creative_content", group: "creative", label: "คอนเทนต์", icon: "📝", thumbnails: true,
     table: "erp_creative_content", select: "id, content_no, title, status, post_status, created_at, ref_image_keys",
+    orFilter: "plan_state.is.null,plan_state.eq.plan",   // ซ่อนข้อเสนอ AI ที่ยังไม่รับ (= NOT_PROPOSAL_OR ใน lib/content-plan-cards)
     match: [
       { by: "parent_id", column: "parent_sku_id" },
       { by: "via", table: "erp_creative_content_products", parentColumn: "parent_sku_id", idColumn: "content_id" },

@@ -6,6 +6,7 @@
  *
  * ของกลาง: guardApi (tasks.*) + writeAudit. Join brands / campaigns / skus_v2.
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -44,7 +45,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (taskId)   q = q.eq("task_id", taskId);
   if (onlyUnlinked) q = q.is("task_id", null);
   if (searchParams.get("proposals") === "only") q = q.eq("plan_state", "proposal");
-  else if (!withProposals) q = q.or("plan_state.is.null,plan_state.eq.plan");
+  else if (!withProposals) q = q.or(NOT_PROPOSAL_OR);
 
   const { data, error, count } = await q;
   if (error) return NextResponse.json({ data: [], total: 0, error: friendlyDbError(error.message) }, { status: 500 });

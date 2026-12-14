@@ -3,6 +3,7 @@
  *   รวมทุกด้านของสินค้า: SKU ลูก · ลงขายแพลตฟอร์ม · เว็บร้าน · คอนเทนต์/งาน · สต๊อก · ถูกใช้ที่ไหน
  *   ใช้ในแท็บ "📊 ภาพรวม" ของ Parent SKU · guardApi products.view
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     cnt(a.from("platform_catalog_listings").select("id", { count: "exact", head: true }).eq("matched_parent_sku_id", id)),
     cnt(a.from("store_listings").select("id", { count: "exact", head: true }).eq("parent_sku_id", id)),
     cnt(a.from("erp_creative_tasks").select("id", { count: "exact", head: true }).eq("parent_sku_id", id)),
-    cnt(a.from("erp_creative_content").select("id", { count: "exact", head: true }).eq("parent_sku_id", id)),
+    cnt(a.from("erp_creative_content").select("id", { count: "exact", head: true }).eq("parent_sku_id", id).or(NOT_PROPOSAL_OR)),
     cnt(a.from("erp_creative_project_skus").select("id", { count: "exact", head: true }).eq("parent_sku_id", id)),
     cnt(a.from("erp_creative_board_items").select("id", { count: "exact", head: true }).eq("parent_sku_id", id)),
   ]);

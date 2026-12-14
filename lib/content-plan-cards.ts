@@ -15,6 +15,13 @@ export type PlanCardKind = "real" | "plan" | "overdue" | "proposal" | "recurring
 
 type PlanLike = { plan_state?: string | null; scheduled_at?: string | null; status?: string | null };
 
+/**
+ * ตัวกรอง PostgREST "ซ่อนข้อเสนอ AI" (เหลือโพสต์จริง + แผน) — ใช้ `.or(NOT_PROPOSAL_OR)` ทุกที่ที่อ่าน erp_creative_content เป็นรายการ/รายงาน
+ * ห้ามใช้ `.neq("plan_state","proposal")` — ตัดแถว plan_state ว่าง (= โพสต์จริงทั้งหมด) ทิ้ง · นับเฉพาะโพสต์จริง (สถิติการโพสต์) ใช้ `.is("plan_state", null)`
+ * อ่านทีละ id / ลบ / ย้าย / เลขรัน / กันสร้างซ้ำ → ไม่ต้องกรอง (ต้องเห็นทุกแถว)
+ */
+export const NOT_PROPOSAL_OR = "plan_state.is.null,plan_state.eq.plan";
+
 export const isPlanRow = (c: PlanLike) => c.plan_state === "plan";
 export const isProposalRow = (c: PlanLike) => c.plan_state === "proposal";
 

@@ -5,6 +5,7 @@
  *   ③ แคปชั่นเก่าที่ทีมเขียนเอง แบรนด์+แพลตฟอร์มเดียวกัน 5 อันล่าสุด (จากโพสต์ในปฏิทิน + อัลบั้มอื่น)
  * server only (อ่าน DB ด้วย service key)
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { CAPTION_RULES_KEY, memoryAppliesTo, normalizeCaptionRules, resolveCaptionRules, ruleSummary, stripPlatformTag, type CaptionRules } from "@/lib/caption-platform-rules";
 import { CAPTION_AI_MEMORY_KEY, memoryFor, normalizeMemory } from "@/lib/desc-ai-memory";
@@ -28,7 +29,7 @@ export async function loadCaptionContext(admin: Admin, brandId: string | null, p
         .in("platform", platforms).not("caption", "is", null).order("updated_at", { ascending: false }).limit(400);
       const rows = ((caps ?? []) as { content_id: string; platform: string; caption: string | null }[]).filter((r) => (r.caption ?? "").trim().length >= 20);
       const ids = [...new Set(rows.map((r) => r.content_id))].slice(0, 300);
-      const { data: contents } = ids.length ? await admin.from("erp_creative_content").select("id, brand_id").in("id", ids) : { data: [] };
+      const { data: contents } = ids.length ? await admin.from("erp_creative_content").select("id, brand_id").in("id", ids).or(NOT_PROPOSAL_OR) : { data: [] };
       const mine = new Set(((contents ?? []) as { id: string; brand_id: string | null }[]).filter((c) => c.brand_id === brandId).map((c) => c.id));
       for (const r of rows) {
         if (!mine.has(r.content_id)) continue;

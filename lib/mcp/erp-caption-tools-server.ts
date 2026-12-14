@@ -9,6 +9,7 @@
  * TikTok: บันทึกแคปชั่นอย่างเดียว ระบบไม่โพสต์ให้ · สร้างโพสต์จากอัลบั้ม = create_content_post (lib/mcp/erp-content-create-tools-server · ไม่ทำซ้ำที่นี่)
  * ถูกเรียกผ่าน lib/mcp/erp-content-edit-tools-server (ทะเบียน/undo เดียวกับเครื่องมือคอนเทนต์อื่น)
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
@@ -118,7 +119,7 @@ async function listMissing(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
   let outPosts: unknown[] = [];
   if (args.include_posts !== false && ctx.can("tasks.view")) {
     let q = ctx.admin.from("erp_creative_content").select("id, content_no, title, status, platforms, post_status, scheduled_at, product_name, album_id, brand:brands!brand_id(name)")
-      .not("status", "in", "(cancelled,published)").order("scheduled_at", { ascending: true, nullsFirst: false }).limit(200);
+      .not("status", "in", "(cancelled,published)").or(NOT_PROPOSAL_OR).order("scheduled_at", { ascending: true, nullsFirst: false }).limit(200);
     if (brandQ) q = q.not("brand_id", "is", null);
     const { data: posts } = await q;
     type P = { id: string; content_no: string | null; title: string | null; platforms: string[] | null; post_status: Record<string, string> | null; scheduled_at: string | null; product_name: string | null; album_id: string | null; brand: { name: string } | { name: string }[] | null };

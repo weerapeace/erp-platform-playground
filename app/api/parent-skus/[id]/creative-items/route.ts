@@ -4,6 +4,7 @@
  * งาน = erp_creative_tasks (parent_sku_id ตรง + ผูกผ่าน erp_creative_task_parent_skus)
  * คอนเทนต์ = erp_creative_content (parent_sku_id ตรง)
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     taskIds.length
       ? a.from("erp_creative_tasks").select("id, title, status, task_type, due_date").in("id", taskIds).order("created_at", { ascending: false }).limit(100)
       : Promise.resolve({ data: [] as CreativeTaskItem[] }),
-    a.from("erp_creative_content").select("id, title, status, post_type").eq("parent_sku_id", id).order("created_at", { ascending: false }).limit(100),
+    a.from("erp_creative_content").select("id, title, status, post_type").eq("parent_sku_id", id).or(NOT_PROPOSAL_OR).order("created_at", { ascending: false }).limit(100),
   ]);
 
   return NextResponse.json({

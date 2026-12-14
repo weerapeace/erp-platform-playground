@@ -7,6 +7,7 @@
  * ทุกการเขียนลง audit (entity creative_campaign) พร้อม changes: auditDiff · ลบ = is_active=false (กู้คืนได้)
  * กติกาบริสุทธิ์ (สถานะ/เป้าหมาย/ตารางโพสต์) = lib/content-plan-items
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { writeAudit, auditDiff } from "@/lib/audit";
@@ -90,7 +91,7 @@ export async function decoratePlans(admin: Admin, rows: Raw[]): Promise<PlanItem
   const skuIds = [...new Set(rows.flatMap((r) => arr(r.parent_sku_ids)).filter((x) => UUID.test(x)))];
 
   const [postRes, taskRes, prodRes, parentRes, owners, done] = await Promise.all([
-    admin.from("erp_creative_content").select("campaign_id, status").in("campaign_id", allIds).eq("is_active", true).limit(5000),
+    admin.from("erp_creative_content").select("campaign_id, status").in("campaign_id", allIds).eq("is_active", true).or(NOT_PROPOSAL_OR).limit(5000),
     admin.from("erp_creative_tasks").select("campaign_id, status").in("campaign_id", allIds).eq("is_active", true).limit(5000),
     skuIds.length ? admin.from("parent_skus_v2").select("id, code, name_th").in("id", skuIds) : Promise.resolve({ data: [] as Raw[] }),
     parentIds.length ? admin.from("erp_creative_campaigns").select("id, name").in("id", parentIds) : Promise.resolve({ data: [] as Raw[] }),

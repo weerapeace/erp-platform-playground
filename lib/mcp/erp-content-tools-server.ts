@@ -6,6 +6,7 @@
  *   อ่านอย่างเดียว · ทุกแถวมี erp_link · รูปส่งให้ AI ดู + ลิงก์รูปให้คนกดเปิด
  * ถูกเรียกจาก runTool (lib/mcp/erp-tools-server · audit เดียว) · เอกสาร docs/ai-connect.md
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { appBaseUrl } from "@/lib/app-url";
 import type { AiConnectCtx } from "@/lib/ai-connect-server";
 import { designSheetCoverMap } from "@/lib/design-sheet-covers";
@@ -240,7 +241,7 @@ export async function runContentTool(
     const endUtc = new Date(Date.parse(`${to}T23:59:59+07:00`)).toISOString();
     let q = ctx.admin.from("erp_creative_content")
       .select("id, content_no, title, status, post_status, platforms, scheduled_at, published_url, parent_sku_id, product_name, album_id, brand:brands!brand_id(name)")
-      .eq("is_active", true).eq("is_template", false).gte("scheduled_at", startUtc).lte("scheduled_at", endUtc)
+      .eq("is_active", true).eq("is_template", false).or(NOT_PROPOSAL_OR).gte("scheduled_at", startUtc).lte("scheduled_at", endUtc)
       .order("scheduled_at", { ascending: true }).limit(limit);
     if (b) q = q.in("brand_id", b);
     const plat = str(args.platform, 40).toLowerCase();

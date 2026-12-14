@@ -4,6 +4,7 @@
  *   แต่ละตัวคืน: counts (ตัวเลขต่อสถานะ) + rows (เฉพาะงานที่ยังเปิด — แถวละ คนทำ/สถานะ/กำหนด/เลยกี่วัน/คืบหน้า/ลิงก์)
  *   เพิ่มหน้าใหม่ = เพิ่ม 1 ตัวในนี้ · อ่านอย่างเดียว (ห้ามเขียนข้อมูลจากที่นี่)
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadMaterialReadiness, type ReadinessMo } from "@/lib/mo-material-readiness-server";
 import { PO_STATUS_LABEL } from "@/lib/po-status";
@@ -480,7 +481,7 @@ const POST_STATUS: Record<string, { label: string; tone: StatusCount["tone"] }> 
 async function contentPosts({ admin }: { admin: Admin }): Promise<SourceResult> {
   const { data, error } = await admin.from("erp_creative_content")
     .select("id, content_no, title, status, scheduled_at, assignee_ids, created_by, brand:brands!brand_id(name)")
-    .eq("is_active", true).eq("is_template", false).in("status", Object.keys(POST_STATUS)).limit(3000);
+    .eq("is_active", true).eq("is_template", false).in("status", Object.keys(POST_STATUS)).or(NOT_PROPOSAL_OR).limit(3000);
   if (error) throw new Error(error.message);
   type P = { id: string; content_no: string | null; title: string | null; status: string; scheduled_at: string | null; assignee_ids: string[] | null; created_by: string | null; brand: { name: string } | { name: string }[] | null };
   const list = (data ?? []) as P[];

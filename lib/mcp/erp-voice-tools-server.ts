@@ -10,6 +10,7 @@
  *   ทุกเครื่องมือคืน say = ประโยคสั้นไว้พูด (โหมดเสียง)
  * ถูกเรียกจาก runTool (lib/mcp/erp-tools-server · audit เดียว) · เอกสาร docs/ai-connect.md
  */
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
@@ -233,7 +234,7 @@ async function briefing(ctx: AiConnectCtx): Promise<Result> {
       `${scope === "mine" ? "Your" : "Board"} open tasks: ${rows.length}, overdue ${overdue.length}${dueToday.length ? `, due today ${dueToday.length}` : ""}${near[0] ? `. Nearest to done: ${near[0].title} (${near[0].readiness})` : ""}`));
 
     const start = new Date(Date.parse(`${today}T00:00:00+07:00`)).toISOString(), end = new Date(Date.parse(`${today}T23:59:59+07:00`)).toISOString();
-    const { data: posts } = await ctx.admin.from("erp_creative_content").select("id, content_no, title, platforms, scheduled_at").eq("is_active", true).eq("is_template", false).gte("scheduled_at", start).lte("scheduled_at", end).order("scheduled_at").limit(50);
+    const { data: posts } = await ctx.admin.from("erp_creative_content").select("id, content_no, title, platforms, scheduled_at").eq("is_active", true).eq("is_template", false).or(NOT_PROPOSAL_OR).gte("scheduled_at", start).lte("scheduled_at", end).order("scheduled_at").limit(50);
     const pRows = (posts ?? []) as { id: string; content_no: string | null; title: string | null; platforms: string[] | null; scheduled_at: string }[];
     const { data: caps } = pRows.length ? await ctx.admin.from("erp_creative_content_captions").select("content_id, platform, caption").in("content_id", pRows.map((p) => p.id)) : { data: [] as unknown[] };
     const has = new Set(((caps ?? []) as { content_id: string; platform: string; caption: string | null }[]).filter((c) => (c.caption ?? "").trim()).map((c) => `${c.content_id}:${c.platform}`));

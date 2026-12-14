@@ -3,6 +3,7 @@
 // ใช้ที่: /api/brand-ai-profile · /api/ai/brand-profile-draft · /api/ai/mass-plan · /api/ai/caption(-all) · /api/ai/product-detail
 // แยกจากไฟล์ route เพราะ Next อนุญาตให้ route file export เฉพาะ handler/config
 // ============================================================
+import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { BRAND_PROFILE_KEY, brandProfileLines, cleanBrandProfile, type BrandProfile } from "@/lib/marketing/brand-profile";
 
@@ -55,7 +56,7 @@ export async function brandProfileBlock(admin: Admin, brandId: string | null, op
 /** แคปชั่นเก่าของแบรนด์ (ใหม่ก่อน · ไม่ซ้ำ · ยาวพอเป็นตัวอย่าง) — ให้เลือกเป็นตัวอย่างในการ์ด และให้ AI ดูตอนร่างการ์ด */
 export async function recentBrandCaptions(admin: Admin, brandId: string, limit = 30): Promise<{ platform: string; caption: string; title: string }[]> {
   const { data: contents } = await admin.from("erp_creative_content").select("id, title")
-    .eq("brand_id", brandId).not("is_active", "is", false).order("updated_at", { ascending: false }).limit(150);   // ไม่เกิน 150 — รายการ id ไปอยู่ใน URL
+    .eq("brand_id", brandId).not("is_active", "is", false).or(NOT_PROPOSAL_OR).order("updated_at", { ascending: false }).limit(150);   // ไม่เกิน 150 — รายการ id ไปอยู่ใน URL
   const list = (contents ?? []) as { id: string; title: string | null }[];
   if (!list.length) return [];
   const titleOf = new Map(list.map((c) => [c.id, c.title ?? ""]));
