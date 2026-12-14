@@ -32,6 +32,7 @@ import { stepLook, flowSpeed } from "./step-look";
 import "./flow-anim.css";
 
 const FlowPagePreview = dynamic(() => import("../page-preview").then((m) => m.FlowPagePreview), { ssr: false });
+const BuiltinAlerts = dynamic(() => import("@/components/task-workflow/builtin-alerts").then((m) => m.BuiltinAlerts), { ssr: false });   // 🔔 แจ้งเตือน LINE ที่ระบบทำอยู่แล้ว (ผลิต · QC · จัดซื้อ …) — ทะเบียน lib/builtin-alerts
 const FlowStepsCanvasView = dynamic(() => import("./canvas-view"), { ssr: false });   // 🎨 แบบแคนวาส (ของกลาง components/workflow-canvas · ข้อ 5)
 type Health = Partial<Record<FlowMetricKey, number | null>>;
 const PLAY_MS = 3200;
@@ -262,9 +263,11 @@ function AllAlerts({ api, onOpen }: { api: FlowStepsApi; onOpen: (step: string) 
   const t = useT();
   const list = api.scene.rules.filter((r) => !r.deleted_at).sort((a, b) => FLOW_STEP_IDS.indexOf(a.step) - FLOW_STEP_IDS.indexOf(b.step));
   if (api.loading) return <div className="py-6 text-center text-slate-400 text-[13px]">{t("กำลังโหลด…", "Loading…")}</div>;
-  if (!list.length) return <div className="py-6 text-center text-slate-500 text-[13px]">{t("ยังไม่มีแจ้งเตือน — กดกล่อง ซื้อของ หรือ รับของ แล้วกด “+ เพิ่มแจ้งเตือน”", "No alerts yet — open Purchasing or Receiving and add one")}</div>;
   return (
     <div className="space-y-1.5">
+      <BuiltinAlerts flow="line" />
+      <div className="pt-2 text-[12.5px] font-medium text-slate-700">{t("กฎที่ตั้งเอง", "Your rules")}</div>
+      {!list.length && <div className="py-3 text-center text-slate-500 text-[13px]">{t("ยังไม่มีแจ้งเตือน — กดกล่อง ซื้อของ หรือ รับของ แล้วกด “+ เพิ่มแจ้งเตือน”", "No alerts yet — open Purchasing or Receiving and add one")}</div>}
       {list.map((r) => {
         const meta = AUTO_STATUS_META[r.auto.status], s = FLOW_STEP_SHORT[r.step];
         return (

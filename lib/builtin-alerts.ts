@@ -11,26 +11,53 @@
  *   เพิ่มแจ้งเตือนในโค้ดใหม่ของงาน/โพสต์/Pattern → เพิ่มที่นี่ด้วย (เทสต์เช็กว่า bell event ปิดได้จริงในทะเบียน flow-map-notify)
  */
 import type { DiscordEventKey } from "@/lib/discord-events";
+import { LINE_SLOTS, LINE_SYSTEMS } from "@/lib/line-registry";
 
-export type BuiltinFlow = "task" | "post" | "pt";
+/** line = แจ้งเตือน LINE ฝ่ายอื่น (ผลิต · QC · จัดซื้อ · จีน · เว็บร้าน · แมว · ระบบ) — สร้างจากทะเบียน lib/line-registry อัตโนมัติ (เจ้าของสั่ง 2026-12-14) */
+export type BuiltinFlow = "task" | "post" | "pt" | "line";
 export type BuiltinSwitch =
   | { kind: "bell"; events: string[] }
-  | { kind: "line"; event: string }
+  | { kind: "line"; event: string; /** กลุ่มปลายทาง (ไม่ใส่ = ครีเอทีฟ) */ slot?: string; fallbackMain?: boolean }
   | { kind: "discord"; key: DiscordEventKey }
   | { kind: "ready" }
   | { kind: "review" };
 export type BuiltinChannel = { ch: "bell" | "line" | "discord"; to: string; to_en: string; sw: BuiltinSwitch; /** แก้ข้อความ/ห้อง/กลุ่ม ที่หน้านี้ */ edit?: string; note?: string; note_en?: string };
-export type BuiltinAlert = { id: string; flow: BuiltinFlow; th: string; en: string; channels: BuiltinChannel[] };
+export type BuiltinAlert = { id: string; flow: BuiltinFlow; th: string; en: string; channels: BuiltinChannel[]; /** หัวข้อย่อย (เช่น ฝ่ายผลิต) */ group?: { th: string; en: string } };
 
 const LINE_EDIT = "/tasks/settings?tab=line", DISCORD_EDIT = "/admin/discord", BELL_EDIT = "/master/flow-map";
 const bell = (to: string, to_en: string, events: string[], note?: [string, string]): BuiltinChannel => ({ ch: "bell", to, to_en, sw: { kind: "bell", events }, edit: BELL_EDIT, note: note?.[0], note_en: note?.[1] });
 const disc = (key: DiscordEventKey, to = "ห้องที่ตั้งไว้", to_en = "Set channel"): BuiltinChannel => ({ ch: "discord", to, to_en, sw: { kind: "discord", key }, edit: DISCORD_EDIT });
 
+/** ชื่ออังกฤษของระบบ/เหตุการณ์/กลุ่ม LINE (ทะเบียน LINE มีแค่ไทย) — ไม่มี = ใช้ไทย */
+const LINE_EN: Record<string, string> = {
+  production: "Production", qc: "QC", purchasing: "Purchasing", china: "China (payments)", webshop: "Web shop", cats: "Cats (misc.)", system: "System / admin",
+  wo_dispatched: "Work sent to a table", wo_due_soon: "Work due soon / overdue", material_request: "Material request", bom_request: "BOM change request",
+  qc_pending: "Work waiting for QC", qc_defect: "Defect found", pr_created: "New purchase request", pr_rejected: "Purchase request rejected",
+  po_created: "Purchase order issued", goods_received: "Goods received", china_bill: "China bill", transfer: "Money transfer", rate: "Yuan rate",
+  webshop_order: "New web order", webshop_slip: "Customer slip waiting check", webshop_return: "Return / exchange request",
+  cat_reminder: "Vaccine / medicine / food reminders (08:00)", subscription_renewal: "Service renewal due (08:00)",
+  debt_due: "Debt due 7/1/0 days (08:10 · off by default)", platform_connection_expiring: "Shop connection expiring (07:30)",
+  "slot:production": "Production group", "slot:qc": "QC group", "slot:purchase_request": "Purchase request group", "slot:purchase_order": "Purchase order group",
+  "slot:goods_receipt": "Goods receipt group", "slot:bills": "China bills group", "slot:transfers": "Transfers / rate group", "slot:webshop": "Web shop group",
+  "slot:cats": "Cats group", "slot:main": "Main group",
+};
+const LINE_BOTS_EDIT = "/admin/line?tab=bots";
+/** เหตุการณ์ LINE ทุกตัวนอกครีเอทีฟ (ครีเอทีฟอยู่ในหมวดงานแล้ว) — เพิ่มเหตุการณ์ในทะเบียน LINE = โผล่ที่นี่เอง */
+function lineOthers(): BuiltinAlert[] {
+  return LINE_SYSTEMS.filter((s) => s.key !== "creative").flatMap((s) => s.events.map((e): BuiltinAlert => {
+    const slotTh = e.slot === "main" ? "กลุ่มหลัก" : LINE_SLOTS[e.slot]?.label ?? e.slot;
+    return {
+      id: `line_${e.key}`, flow: "line", th: e.label, en: LINE_EN[e.key] ?? e.label, group: { th: s.label, en: LINE_EN[s.key] ?? s.label },
+      channels: [{ ch: "line", to: slotTh, to_en: LINE_EN[`slot:${e.slot}`] ?? slotTh, sw: { kind: "line", event: e.key, slot: e.slot, fallbackMain: e.fallbackMain }, edit: LINE_BOTS_EDIT }],
+    };
+  }));
+}
+
 export const BUILTIN_ALERTS: BuiltinAlert[] = [
   // ── งาน (Task) ──
   { id: "task_new", flow: "task", th: "สร้างงานใหม่", en: "New task", channels: [
     bell("ผู้รับผิดชอบทุกคน", "All assignees", ["task_assigned"], ["สวิตช์เดียวกับ “มอบงาน”", "Same switch as “Assigned”"]),
-    { ch: "line", to: "กลุ่มครีเอทีฟ", to_en: "Creative group", sw: { kind: "line", event: "new_task" }, edit: LINE_EDIT },
+    { ch: "line", to: "กลุ่มครีเอทีฟ", to_en: "Creative group", sw: { kind: "line", event: "new_task", slot: "creative", fallbackMain: true }, edit: LINE_EDIT },
     disc("task_created"),
   ] },
   { id: "task_assign", flow: "task", th: "มอบงาน / เพิ่มคนทำ", en: "Assigned / people added", channels: [bell("คนที่ถูกเพิ่ม", "People added", ["task_assigned"])] },
@@ -43,7 +70,7 @@ export const BUILTIN_ALERTS: BuiltinAlert[] = [
   { id: "task_mention", flow: "task", th: "ถูกแท็กในความเห็น", en: "Mentioned in a comment", channels: [bell("คนที่ถูกแท็ก", "Person mentioned", ["task_mention"])] },
   { id: "task_sub", flow: "task", th: "งานย่อย: มอบ / ขอเข้าร่วม / ส่งงาน", en: "Subtasks: assigned / joined / submitted", channels: [
     bell("คนทำ · คนสร้างงาน · ผู้ตรวจ", "Assignee · creator · reviewer", ["subtask_assigned", "subtask_self_join", "subtask_submitted"]),
-    { ch: "line", to: "กลุ่มครีเอทีฟ (ส่งงานย่อย)", to_en: "Creative group (submitted)", sw: { kind: "line", event: "subtask_submitted" }, edit: LINE_EDIT },
+    { ch: "line", to: "กลุ่มครีเอทีฟ (ส่งงานย่อย)", to_en: "Creative group (submitted)", sw: { kind: "line", event: "subtask_submitted", slot: "creative", fallbackMain: true }, edit: LINE_EDIT },
   ] },
   { id: "task_ready", flow: "task", th: "09:00 งานพร้อมลงแพลตฟอร์ม", en: "09:00 tasks ready to list", channels: [{ ch: "discord", to: "ห้องที่ตั้งไว้", to_en: "Set channel", sw: { kind: "ready" }, edit: DISCORD_EDIT }] },
   { id: "task_photo", flow: "task", th: "อัปรูปใหม่แต่รายละเอียดยังไม่ครบ", en: "New photo, details not done", channels: [disc("parent_photo")] },
@@ -58,14 +85,15 @@ export const BUILTIN_ALERTS: BuiltinAlert[] = [
   // ── ตั๋ว Pattern ──
   { id: "pt_submit", flow: "pt", th: "ช่างส่งงาน (รออนุมัติ)", en: "Maker submitted (waiting approval)", channels: [bell("ผู้สั่ง", "Requester", ["pattern.submitted"])] },
   { id: "pt_result", flow: "pt", th: "อนุมัติ / ส่งกลับแก้ / ย้อนอนุมัติ", en: "Approved / sent back / unapproved", channels: [bell("ช่าง", "Maker", ["pattern.approved", "pattern.sent_back", "pattern.unapproved"])] },
+  ...lineOthers(),
 ];
 
 /** สถานะสดของสวิตช์ (จาก GET) */
 export type BuiltinState = {
   bellOff: Record<string, boolean>;
   lineOff: Record<string, boolean>;
-  /** กลุ่ม LINE ครีเอทีฟ/หลัก ตั้งแล้วไหม */
-  lineReady: boolean;
+  /** กลุ่ม LINE ที่ตั้งแล้ว (slot → true · "main" = กลุ่มหลัก) */
+  lineSlots: Record<string, boolean>;
   discord: Record<string, { on: boolean; channel: string | null; channel_id: string | null }>;
   ready: { on: boolean; channel: string | null; channel_id: string | null };
   review: { on: boolean };
@@ -88,7 +116,7 @@ export function builtinOn(sw: BuiltinSwitch, s: BuiltinState): boolean {
 export function builtinNeedsSetup(sw: BuiltinSwitch, s: BuiltinState): boolean {
   if (sw.kind === "discord") return !s.discord[sw.key]?.channel_id;
   if (sw.kind === "ready") return !s.ready.channel_id;
-  if (sw.kind === "line") return !s.lineReady;
+  if (sw.kind === "line") { const slot = sw.slot ?? "creative"; return !(s.lineSlots[slot] || ((sw.fallbackMain || slot === "main") && s.lineSlots.main)); }
   return false;
 }
 export const builtinFor = (flow: BuiltinFlow) => BUILTIN_ALERTS.filter((a) => a.flow === flow);

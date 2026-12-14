@@ -17,11 +17,17 @@ describe("built-in alerts registry", () => {
     expect(NOTIFY_BELL_SWITCH_EVENTS.has("task_revise")).toBe(true);
   });
   it("on / needs-setup logic", () => {
-    const s: BuiltinState = { bellOff: { task_mention: true }, lineOff: {}, lineReady: false, discord: { desc_done: { on: false, channel: null, channel_id: null } }, ready: { on: true, channel: "x", channel_id: "1" }, review: { on: true }, discordAll: true, lineAll: true };
+    const s: BuiltinState = { bellOff: { task_mention: true }, lineOff: {}, lineSlots: { production: true }, discord: { desc_done: { on: false, channel: null, channel_id: null } }, ready: { on: true, channel: "x", channel_id: "1" }, review: { on: true }, discordAll: true, lineAll: true };
     expect(builtinOn({ kind: "bell", events: ["task_mention"] }, s)).toBe(false);
     expect(builtinOn({ kind: "bell", events: ["task_approve", "task_reject"] }, s)).toBe(true);
     expect(builtinNeedsSetup({ kind: "discord", key: "desc_done" }, s)).toBe(true);
     expect(builtinNeedsSetup({ kind: "line", event: "new_task" }, s)).toBe(true);
     expect(builtinNeedsSetup({ kind: "ready" }, s)).toBe(false);
+    expect(builtinNeedsSetup({ kind: "line", event: "wo_dispatched", slot: "production" }, s)).toBe(false);
+    expect(builtinNeedsSetup({ kind: "line", event: "qc_pending", slot: "qc" }, s)).toBe(true);
+  });
+  it("every LINE event shows somewhere", () => {
+    const shown = new Set(BUILTIN_ALERTS.flatMap((a) => a.channels.map((c) => (c.sw.kind === "line" ? c.sw.event : ""))));
+    for (const e of LINE_ALL_EVENTS) expect(shown.has(e), e).toBe(true);
   });
 });

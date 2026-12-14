@@ -20,7 +20,9 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const denied = await guardApi(request, "tasks.view"); if (denied) return denied;
+  // ดูได้: ทีมงาน (tasks.view) หรือฝ่ายผลิต (products.view · ป๊อปเส้นทางงาน แดชบอร์ดผลิต)
+  const denied = await guardApi(request, "tasks.view");
+  if (denied) { const d2 = await guardApi(request, "products.view"); if (d2) return denied; }
   try {
     const admin = supabaseAdmin();
     const can = async (p: string) => (await guardApi(request, p)) === null;
@@ -34,7 +36,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const groups = (line as { groups?: Record<string, string> }).groups ?? {};
     const state: BuiltinState = {
       bellOff, lineOff: (line as { disabled_events?: Record<string, boolean> }).disabled_events ?? {},
-      lineReady: !!(groups.creative || (line as { group_id?: string }).group_id),
+      lineSlots: { ...Object.fromEntries(Object.entries(groups).filter(([, v]) => !!v).map(([k]) => [k, true])), ...((line as { group_id?: string }).group_id ? { main: true } : {}) },
       discord, ready: { on: !!ready.enabled && !!ready.channel_id, channel: ready.channel_name ?? null, channel_id: ready.channel_id ?? null },
       review: { on: anyReviewFlow(flow, (f) => f.channel === "discord") },
       discordAll: chans?.discord !== false, lineAll: chans?.line !== false,

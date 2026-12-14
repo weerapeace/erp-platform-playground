@@ -94,8 +94,9 @@ export function BuiltinAlerts({ flow }: { flow: BuiltinFlow }) {
         </div>
       )}
       <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
-        {rows.map((a) => (
-          <div key={a.id} className="px-2.5 py-2 sm:flex sm:items-start sm:gap-3">
+        {rows.map((a, ri) => (<div key={a.id}>
+          {a.group && a.group.th !== rows[ri - 1]?.group?.th && <div className="bg-slate-50 px-2.5 py-1 text-[11.5px] font-medium text-slate-500">{t(a.group.th, a.group.en)}</div>}
+          <div className="px-2.5 py-2 sm:flex sm:items-start sm:gap-3">
             <div className="text-[12.5px] font-medium text-slate-800 sm:w-52 sm:shrink-0 sm:pt-1">{t(a.th, a.en)}</div>
             <div className="mt-1 sm:mt-0 flex-1 min-w-0 space-y-1">
               {a.channels.map((c, i) => {
@@ -120,7 +121,7 @@ export function BuiltinAlerts({ flow }: { flow: BuiltinFlow }) {
               })}
             </div>
           </div>
-        ))}
+        </div>))}
       </div>
     </div>
   );

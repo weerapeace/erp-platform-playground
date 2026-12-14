@@ -93,6 +93,10 @@ export function TaskWorkflowPopup({ onClose, onOpenTask }: { onClose: () => void
                 <StepRulesTab id={k} api={api} ruleLine={(r) => ruleLine(r, t)} chName={(x) => CH(t)[x]} />
               </section>
             ))}
+            <section className="space-y-2">
+              <div className="text-[13px] font-semibold text-slate-700">{t("แจ้งเตือน LINE ฝ่ายอื่น", "LINE alerts for other teams")}</div>
+              <BuiltinAlerts flow="line" />
+            </section>
           </div>
         )
       ) : tab === "inbox" ? (
