@@ -39,8 +39,9 @@ export async function aiPriceFor(key: string, ctx: UseCtx, canSeeCost: boolean):
     serviceAccess(key, ctx),
     monthSpend(),
   ]);
-  // ระดับการคิดของรุ่นหลัก — เหมือนที่หน้าศูนย์ AI ใช้คิด "ราคาต่อครั้ง"
-  const perCall = callCostThb(model, tokens, main.effort);
+  // จำนวนคำจากที่ใช้จริง = รวมเวลาคิดไว้แล้ว → ไม่บวกเผื่อซ้ำ (บวกซ้ำ = แพงเกินจริง ~12 เท่า ตรวจกับข้อมูลจริง 2026-12-14)
+  // ยังไม่เคยใช้ (ประมาณจากทะเบียน) → บวกเผื่อเวลาคิดตามระดับของรุ่นหลัก
+  const perCall = callCostThb(model, tokens, tokens.source === "history" ? null : main.effort);
   const quota = await usageAllowance(key, ctx, perCall);
   const info: AiPriceInfo = { key, on: quota.on, access, remaining: quota.remaining, limit: quota.limit, shared: quota.shared };
   if (canSeeCost) {
