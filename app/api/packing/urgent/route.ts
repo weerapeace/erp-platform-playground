@@ -13,6 +13,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { reqT } from "@/lib/lang-server";
+import { orderItemsWithMedia } from "@/lib/platform-order-items-server";
 import {
   cleanUrgentConfig, isAlarmCarrier, URGENT_ALERT_CONFIG_KEY, URGENT_LOOKBACK_HOURS, URGENT_OPEN_STATUSES, URGENT_SKIP_PLATFORM_STATUS,
 } from "@/lib/packing-urgent";
@@ -46,28 +47,32 @@ async function loadConfig(admin: Admin) {
 const URGENT_OR = "carrier.ilike.*instant*";   // เฉพาะ Instant (isAlarmCarrier)
 const SELECT = "id, order_no, external_order_id, carrier, ship_by_at, ordered_at, platform_id, brand_id";
 
-/** ใส่ชื่อแพลตฟอร์ม/แบรนด์/สินค้า/คนรับทราบ ให้ป๊อปอ่านง่าย */
-async function decorate(admin: Admin, rows: OrderRow[], acks: AckRow[], meId: string | null) {
+/** ใส่ชื่อแพลตฟอร์ม/แบรนด์/สินค้า/คนรับทราบ ให้ป๊อปอ่านง่าย
+ *  withImages = ใส่รูปสินค้าต่อรายการ (ป๊อปเตือน · เจ้าของสั่ง 2026-12-15) ผ่านของกลาง orderItemsWithMedia
+ *  (ตัวเดียวกับหน้าออเดอร์จากแพลตฟอร์ม — เดารูปให้รายการที่ยังไม่จับคู่ SKU ด้วย) · ถามเฉพาะตอนมีใบด่วนค้าง · ดึงรูปพลาด = โชว์แบบไม่มีรูป */
+async function decorate(admin: Admin, rows: OrderRow[], acks: AckRow[], meId: string | null, withImages = false) {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
   const pfIds = [...new Set(rows.map((r) => r.platform_id).filter(Boolean))] as string[];
   const brIds = [...new Set(rows.map((r) => r.brand_id).filter(Boolean))] as string[];
   const ackIds = [...new Set(acks.map((a) => a.user_id))];
-  const [items, pfs, brs, users] = await Promise.all([
+  const [items, pfs, brs, users, media] = await Promise.all([
     admin.from("platform_order_items").select("order_id, sku_code, name, qty").in("order_id", ids),
     pfIds.length ? admin.from("erp_platforms").select("id, code, name_th").in("id", pfIds) : Promise.resolve({ data: [] }),
     brIds.length ? admin.from("brands").select("id, name").in("id", brIds) : Promise.resolve({ data: [] }),
     ackIds.length ? admin.from("user_profiles").select("id, display_name, username").in("id", ackIds) : Promise.resolve({ data: [] }),
+    withImages ? orderItemsWithMedia(admin, ids).catch(() => null) : Promise.resolve(null),
   ]);
   const pf = new Map(((pfs.data ?? []) as { id: string; code: string; name_th: string | null }[]).map((p) => [p.id, p]));
   const br = new Map(((brs.data ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
   const us = new Map(((users.data ?? []) as { id: string; display_name: string | null; username: string | null }[]).map((u) => [u.id, u.display_name || u.username || "ไม่ทราบชื่อ"]));
-  const byOrder = new Map<string, { sku_code: string | null; name: string | null; qty: number }[]>();
+  const byOrder = new Map<string, { sku_code: string | null; name: string | null; qty: number; image_key?: string | null }[]>();
   for (const it of (items.data ?? []) as { order_id: string; sku_code: string | null; name: string | null; qty: number | string | null }[]) {
     const list = byOrder.get(it.order_id) ?? [];
     list.push({ sku_code: it.sku_code, name: it.name, qty: Number(it.qty) || 0 });
     byOrder.set(it.order_id, list);
   }
+  if (media) for (const [oid, list] of media) byOrder.set(oid, list.map((m) => ({ sku_code: m.sku_code, name: m.name, qty: m.qty, image_key: m.image_key })));
   const acksOf = new Map<string, AckRow[]>();
   for (const a of [...acks].sort((x, y) => (x.acked_at < y.acked_at ? 1 : -1))) acksOf.set(a.order_id, [...(acksOf.get(a.order_id) ?? []), a]);
   return rows.map((r) => {
@@ -110,7 +115,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   for (const a of acks) if (a.acked_at >= since12 && a.acked_at > (lastAck.get(a.order_id) ?? "")) lastAck.set(a.order_id, a.acked_at);
   const openRows = all.filter((r) => !mine.has(r.id)).slice(0, 50);
   const ackedRows = all.filter((r) => lastAck.has(r.id)).sort((x, y) => (lastAck.get(x.id)! < lastAck.get(y.id)! ? 1 : -1)).slice(0, 10);
-  const [orders, ackedList] = await Promise.all([decorate(admin, openRows, acks, me.id), decorate(admin, ackedRows, acks, me.id)]);
+  const [orders, ackedList] = await Promise.all([decorate(admin, openRows, acks, me.id, true), decorate(admin, ackedRows, acks, me.id)]);
   return NextResponse.json({ config, orders, acked: ackedList, can_manage: await apiCan(request, "packing.manage"), error: null }, { headers: noStore });
 }
 

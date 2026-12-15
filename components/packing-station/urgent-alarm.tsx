@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
+import { HoverImage } from "@/components/hover-image";
+import { r2ImageUrl } from "@/lib/r2-image";
 import { useToast } from "@/components/toast";
 import { useT, useLang } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -141,21 +143,58 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
             const due = dueLabel(o.ship_by_at, Date.now(), lang);
             const first = o.items[0];
             return (
-              <li key={o.id} className="flex items-center gap-3 py-2.5">
-                <span className="shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-700">{shortCarrier(o.carrier)}</span>
+              <li key={o.id} className="flex items-start gap-3 py-2.5 sm:items-center">
+                <span className="hidden shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-700 sm:inline">{shortCarrier(o.carrier)}</span>
+                <OrderThumb order={o} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-slate-800">{o.platform ?? t("ออเดอร์", "Order")} · {o.order_no ?? "—"}</p>
                   <p className="truncate text-xs text-slate-500">
                     {first ? `${first.name ?? first.sku_code ?? t("สินค้า", "Item")} ×${first.qty}` : t("ไม่มีรายการสินค้า", "No items")}
                     {o.item_count > 1 ? t(` + อีก ${o.item_count - 1} รายการ`, ` + ${o.item_count - 1} more`) : ""}{o.brand ? ` · ${o.brand}` : ""}
                   </p>
+                  {/* มือถือ: ป้ายขนส่ง + เวลาที่เหลือ ลงบรรทัดที่ 3 (จอแคบ) */}
+                  <p className="mt-1 flex items-center gap-2 sm:hidden">
+                    <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-700">{shortCarrier(o.carrier)}</span>
+                    {due && <span className={`text-xs ${due.late ? "font-medium text-rose-600" : "text-amber-700"}`}>{due.text}</span>}
+                  </p>
                 </div>
-                {due && <span className={`shrink-0 text-xs ${due.late ? "font-medium text-rose-600" : "text-amber-700"}`}>{due.text}</span>}
+                {due && <span className={`hidden shrink-0 text-xs sm:inline ${due.late ? "font-medium text-rose-600" : "text-amber-700"}`}>{due.text}</span>}
               </li>
             );
           })}
         </ul>
       </ERPModal>
     </>
+  );
+}
+
+/** รูปสินค้าของออเดอร์ (เจ้าของเลือกแบบ A + ข้อ 1-4 · 2026-12-15)
+ *  รูปรายการแรก 44px · ชี้ (PC) = รูปใหญ่ / แตะ (มือถือ) = ขยายเต็มจอ — ของกลาง HoverImage
+ *  ×N = จำนวนชิ้นรายการแรก · หลายรายการ = รูปรายการที่ 2 ซ้อนด้านหลัง + ป้าย +N · ไม่มีรูป/ยังไม่จับคู่ SKU = กล่องเทาไอคอนกล่อง */
+const THUMB = 44;
+function OrderThumb({ order }: { order: UrgentOrder }) {
+  const t = useT();
+  const first = order.items[0];
+  const second = order.items[1];
+  const more = order.item_count - 1;
+  const badge = "pointer-events-none absolute z-[1] rounded-full px-1.5 text-[11px] font-semibold leading-4 text-white shadow";
+  return (
+    <span className={`relative shrink-0 ${more > 0 ? "mr-1 mt-1" : ""}`} style={{ width: THUMB, height: THUMB }}
+      title={first ? (first.name ?? first.sku_code ?? "") : undefined}>
+      {more > 0 && (
+        <span className="absolute left-1 -top-1 overflow-hidden rounded-lg border border-slate-200 bg-slate-100" style={{ width: THUMB, height: THUMB }} aria-hidden>
+          {second?.image_key && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={r2ImageUrl(second.image_key, 160) ?? undefined} alt="" loading="lazy" decoding="async" className="h-full w-full max-w-none object-cover opacity-70" />
+          )}
+        </span>
+      )}
+      <span className="relative block">
+        <HoverImage url={first?.image_key ? r2ImageUrl(first.image_key, 480) : null} size={THUMB} previewSize={300} rounded="rounded-lg"
+          alt={first?.name ?? ""} fallback={<Icon name="package" />} />
+      </span>
+      {first && first.qty > 1 && <span className={`${badge} -bottom-1 -right-1 bg-slate-800`} title={t(`${first.qty} ชิ้น`, `${first.qty} pcs`)}>×{first.qty}</span>}
+      {more > 0 && <span className={`${badge} -left-1.5 -top-1.5 bg-blue-600`} title={t(`อีก ${more} รายการ`, `${more} more item(s)`)}>+{more}</span>}
+    </span>
   );
 }

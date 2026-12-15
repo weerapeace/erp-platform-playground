@@ -8,7 +8,8 @@ import type { UrgentAlertConfig } from "@/lib/packing-urgent";
 export type UrgentOrder = {
   id: string; order_no: string | null; carrier: string | null; ship_by_at: string | null; ordered_at: string | null;
   platform: string | null; platform_code: string | null; brand: string | null;
-  items: { sku_code: string | null; name: string | null; qty: number }[]; item_count: number; qty_total: number;
+  /** image_key = รูปสินค้า (มีเฉพาะรายการในป๊อปเตือน · null = ไม่มีรูป/ยังไม่จับคู่ SKU) */
+  items: { sku_code: string | null; name: string | null; qty: number; image_key?: string | null }[]; item_count: number; qty_total: number;
   ack_at: string | null; ack_by_name: string | null;
   /** รับทราบเฉพาะคน: ชื่อทุกคนที่กดแล้ว (ล่าสุดก่อน) · จำนวน · บัญชีนี้กดแล้วหรือยัง */
   ack_names?: string[]; ack_count?: number; me_acked?: boolean;
