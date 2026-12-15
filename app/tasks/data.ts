@@ -495,6 +495,7 @@ export type ContentItem = {
   assignee_ids?: string[] | null; assignees?: { id: string; name: string }[];   // ผู้รับผิดชอบหลายคน (m2m)
   // ฝั่งวางแผน (หน้า /marketing/content-plan): แนวคอนเทนต์ (marketing_sku_labels kind=pillar) · เป้าหมาย · บรีฟ · รูปอ้างอิง
   pillar_id?: string | null; goal?: string | null; brief?: string | null; ref_image_keys?: string[]; ref_image_urls?: string[];
+  ref_notes?: Record<string, string> | null;   // โน้ตสั้นต่อรูปอ้างอิง { r2_key: โน้ต } (ป๊อปเพิ่มแผน)
   ref_links?: { url: string; label?: string }[];   // ลิงก์อ้างอิงของบรีฟ (คู่กับรูปอ้างอิง) — ป๊อปโพสต์ "รายการงานที่ต้องการ"
   placements?: string[];   // ลงที่ไหน แบบแบ่งประเภท "ประเภท:ช่องทาง" (platforms ยังเก็บช่องทางรวมเหมือนเดิม)
   album_id?: string | null;   // สร้างจากอัลบั้ม Contents (คลังไฟล์ › Contents)

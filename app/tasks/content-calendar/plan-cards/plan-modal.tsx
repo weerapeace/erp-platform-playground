@@ -35,7 +35,7 @@ import { PresetCards, PresetEditModal, ManagePresetsModal, TypePlatformChips, us
 import { BriefBox, MAX_PLAN_REF_IMAGES } from "./brief-box";
 
 type Form = { title: string; brand_id: string; post_types: string[]; date: string; time: string; platforms: string[]; products: ParentSkuPickerValue[]; brief: string;
-  assignee: UserPickerValue | null; due: string; refKeys: string[]; refLinks: BriefRefLink[] };
+  assignee: UserPickerValue | null; due: string; refKeys: string[]; refLinks: BriefRefLink[]; refNotes: Record<string, string> };
 
 /** งานต้นทาง (กล่องคอนเทนต์ในลิ้นชักงาน) — เติมค่าให้ + ผูกงาน + รูปอ้างอิงจากกระดานบรีฟ */
 export type PlanTaskSource = {
@@ -58,7 +58,7 @@ const fromItem = (c: ContentItem): Form => ({
   date: c.scheduled_at ? c.scheduled_at.slice(0, 10) : "", time: c.scheduled_at ? c.scheduled_at.slice(11, 16) : "10:00",
   platforms: c.platforms ?? [], products: productsOf(c), brief: noteToHtml(c.brief),
   assignee: (() => { const a = c.assignees?.[0] ?? (c.assignee_id ? { id: c.assignee_id, name: c.assignee_label ?? "" } : null); return a ? ({ id: a.id, code: null, name: a.name } as UserPickerValue) : null; })(),
-  due: c.due_date ?? "", refKeys: c.ref_image_keys ?? [], refLinks: c.ref_links ?? [],
+  due: c.due_date ?? "", refKeys: c.ref_image_keys ?? [], refLinks: c.ref_links ?? [], refNotes: c.ref_notes ?? {},
 });
 
 export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, brands, platforms, targets, onSaved, onDelete, task }: {
@@ -83,7 +83,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
 
   const blank = useMemo<Form>(() => ({ title: "", brand_id: defaultBrandId ?? task?.brand_id ?? "", post_types: [], date: defaultDate ?? "", time: "10:00", platforms: [],
     products: task?.parent ? [task.parent] : [], brief: noteToHtml(task?.brief ?? ""),
-    assignee: null, due: "", refKeys: (task?.refImages ?? []).map((x) => x.key).slice(0, MAX_PLAN_REF_IMAGES), refLinks: [] }), [defaultBrandId, defaultDate, task]);
+    assignee: null, due: "", refKeys: (task?.refImages ?? []).map((x) => x.key).slice(0, MAX_PLAN_REF_IMAGES), refLinks: [], refNotes: {} }), [defaultBrandId, defaultDate, task]);
   // ช่องมอบงาน: เปิดจากงาน · หรือแผนเดิมที่มีคนรับ/วันส่งอยู่แล้ว
   const showAssign = !!task || !!item?.task_id || !!item?.due_date || !!(item?.assignee_ids?.length || item?.assignee_id);
   const [notifyOn, setNotifyOn] = useState(true);
@@ -185,6 +185,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
       scheduled_at: f.date ? `${f.date}T${f.time || "10:00"}` : null,
       parent_sku_id: first?.id ?? null, product_name: first?.name ?? null, products: productsPayload(),
       brief: briefVal, ref_image_keys: f.refKeys, ref_links: f.refLinks,
+      ref_notes: Object.fromEntries(Object.entries(f.refNotes).filter(([k, v]) => f.refKeys.includes(k) && v.trim())),
       ...(showAssign ? { assignee_ids: f.assignee ? [f.assignee.id] : [], due_date: f.due || null } : {}),
       ...(task ? { task_id: task.id } : {}),
     };
@@ -203,6 +204,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
       if (f.brief !== orig.brief) body.brief = full.brief;
       if (f.refKeys.join() !== orig.refKeys.join()) body.ref_image_keys = full.ref_image_keys;
       if (JSON.stringify(f.refLinks) !== JSON.stringify(orig.refLinks)) body.ref_links = full.ref_links;
+      if (JSON.stringify(f.refNotes) !== JSON.stringify(orig.refNotes) || f.refKeys.join() !== orig.refKeys.join()) body.ref_notes = full.ref_notes;
       if (showAssign) {
         if ((f.assignee?.id ?? null) !== (orig.assignee?.id ?? null)) body.assignee_ids = full.assignee_ids;
         if (f.due !== orig.due) body.due_date = full.due_date;
@@ -338,6 +340,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
           <span className={label}>{t("บรีฟ / ไอเดีย", "Brief / idea")}</span>
           <div className="mt-1">
             <BriefBox html={f.brief} onHtml={(v) => upd({ brief: v })} images={f.refKeys} onImages={(v) => upd({ refKeys: v })} links={f.refLinks} onLinks={(v) => upd({ refLinks: v })}
+              notes={f.refNotes} onNotes={(v) => upd({ refNotes: v })}
               placeholder={t("ถ่ายอะไร เล่าอะไร ใช้มุมไหน", "What to shoot, what to say")} />
           </div>
         </div>

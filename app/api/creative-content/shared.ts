@@ -28,6 +28,8 @@ export function validateContentFields(body: Record<string, unknown>): string | n
       return "รูปอ้างอิงไม่ถูกต้อง";
     if (body.ref_image_keys.length > 12) return "รูปอ้างอิงได้สูงสุด 12 รูป";
   }
+  if (body.ref_notes != null && (typeof body.ref_notes !== "object" || Array.isArray(body.ref_notes)))
+    return "โน้ตรูปอ้างอิงไม่ถูกต้อง";
   if (body.ref_links != null && (!Array.isArray(body.ref_links) || body.ref_links.length > 12))
     return "ลิงก์อ้างอิงไม่ถูกต้อง (สูงสุด 12 ลิงก์)";
   // ลงที่ไหน แบบแบ่งประเภท "ประเภท:ช่องทาง" เช่น story:instagram
@@ -45,6 +47,18 @@ export function validateContentFields(body: Record<string, unknown>): string | n
   return null;
 }
 
+/** โน้ตสั้นต่อรูปอ้างอิง { r2_key: โน้ต } — ตัดค่าว่าง · โน้ต ≤200 ตัว · ไม่เกิน 12 รูป (เท่าเพดานรูปอ้างอิง) */
+export function normalizeRefNotes(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.keys(out).length >= 12) break;
+    const note = typeof v === "string" ? v.trim().slice(0, 200) : "";
+    if (k && k.length <= 500 && note) out[k] = note;
+  }
+  return out;
+}
+
 /** แพลตฟอร์มที่ Parent SKU มีคอลัมน์เก็บลิงก์ร้าน (parent_skus_v2.<platform>_url) — ลิงก์สินค้าในคอนเทนต์จะบันทึกกลับเฉพาะชุดนี้ */
 export const PARENT_LINK_PLATFORMS = ["shopee", "lazada", "tiktok"] as const;
 
@@ -52,7 +66,7 @@ export const SELECT = `id, content_no, title, task_id, campaign_id, brand_id, sk
   platforms, status, approval_status, scheduled_at, published_at, published_url, product_links, posted_links, post_status, platform_images, platform_formats, story_settings, note,
   discount_value, discount_is_percent, color_source,
   is_template, template_icon, is_active, created_at, updated_at, assignee_id, assignee_ids,
-  pillar_id, goal, brief, ref_image_keys, ref_links, placements, album_id, plan_state, plan_reason, due_date,
+  pillar_id, goal, brief, ref_image_keys, ref_links, ref_notes, placements, album_id, plan_state, plan_reason, due_date,
   brand:brands!brand_id(name, color, shop_channels),
   campaign:erp_creative_campaigns!campaign_id(name, kind),
   sku:skus_v2!sku_id(code, name_th, color, color_th, list_price, fake_price),

@@ -10,7 +10,7 @@ import { friendlyDbError } from "../master-v2/[entity]/route";
 import { nextContentNo } from "@/lib/creative-tasks-server";
 import { normalizeTaskLinks } from "@/lib/record-tasks";
 import { attachAlbumFilesToContent } from "@/lib/content-albums-server";
-import { validateContentFields, normalizeProducts, replaceContentProducts } from "./shared";
+import { validateContentFields, normalizeProducts, normalizeRefNotes, replaceContentProducts } from "./shared";
 import { notifyContentAssignees } from "@/lib/content-assign-notify-server";
 
 type Caption = { platform: string; caption?: string | null; hashtags?: string | null; caption_type?: string | null };
@@ -21,7 +21,8 @@ export type ContentCreateBody = {
   discount_value?: number | null; discount_is_percent?: boolean; assignee_id?: string | null; assignee_ids?: string[];
   products?: { parent_sku_id?: string | null; sku_id?: string | null }[];   // สินค้าหลายตัว — แถวแรก = ตัวหลัก (ทับ sku_id/parent_sku_id)
   pillar_id?: string | null; goal?: string | null; brief?: string | null; ref_image_keys?: string[];   // ฝั่งวางแผน (หน้า /marketing/content-plan)
-  ref_links?: unknown;     // ลิงก์ Ref ของบรีฟ [{url,label?}]
+  ref_links?: unknown;
+  ref_notes?: unknown;     // โน้ตสั้นต่อรูปอ้างอิง { r2_key: โน้ต }     // ลิงก์ Ref ของบรีฟ [{url,label?}]
   placements?: string[];   // ลงที่ไหน แบบแบ่งประเภท "ประเภท:ช่องทาง"
   album_id?: string | null;        // สร้างจากอัลบั้ม Contents (คลังไฟล์) — สถานะอัลบั้มคิดจากโพสต์พวกนี้
   album_asset_ids?: string[];
@@ -61,7 +62,8 @@ export async function runContentCreate(admin: SupabaseClient, body: ContentCreat
     assignee_id: (Array.isArray(body.assignee_ids) ? body.assignee_ids[0] : body.assignee_id) || null,
     pillar_id: body.pillar_id || null, goal: body.goal || null, brief: body.brief?.trim() || null,
     ref_image_keys: Array.isArray(body.ref_image_keys) ? body.ref_image_keys : [],
-    ref_links: normalizeTaskLinks(body.ref_links),   // เฉพาะ http/https ตัดซ้ำ (ตัวทำความสะอาดลิงก์กลาง)
+    ref_links: normalizeTaskLinks(body.ref_links),
+    ref_notes: normalizeRefNotes(body.ref_notes),   // เฉพาะ http/https ตัดซ้ำ (ตัวทำความสะอาดลิงก์กลาง)
     placements: Array.isArray(body.placements) ? body.placements : [],
     ...(albumId ? { album_id: albumId } : {}),
     ...(body.plan_state ? { plan_state: body.plan_state, plan_reason: body.plan_reason?.trim() || null } : {}),
