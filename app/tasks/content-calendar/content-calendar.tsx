@@ -347,6 +347,8 @@ export function ContentCalendarView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [taskCreateOpen, setTaskCreateOpen] = useState(false);
   const [massOpen, setMassOpen] = useState(false);   // ป๊อปวางแผนแบบ Mass
+  // รูป → แผน (ขั้น "เริ่มจากรูป" ในป๊อป Mass · ปุ่ม หรือ ลากรูปจากเครื่องลงช่องวัน)
+  const [massPhotos, setMassPhotos] = useState<{ files: File[]; date: string | null } | null>(null);
   const [queueOpen, setQueueOpen] = useState(false); // 📤 ป๊อปภาพรวมคิวโพสต์อัตโนมัติ
   // ?queue=1 = เปิดป๊อปคิวโพสต์ทันที (ลิงก์จากหน้าบัญชีแพลตฟอร์ม › ภาพรวม 30 วัน)
   useEffect(() => { try { if (new URLSearchParams(window.location.search).get("queue") === "1") setQueueOpen(true); } catch { /* noop */ } }, []);
@@ -717,8 +719,15 @@ export function ContentCalendarView() {
   const weekdays = [t("อา", "Sun"), t("จ", "Mon"), t("อ", "Tue"), t("พ", "Wed"), t("พฤ", "Thu"), t("ศ", "Fri"), t("ส", "Sat")];
   const entryById = (id: string) => filtered.find((e) => e.id === id) ?? entries.find((e) => e.id === id) ?? null;
 
-  const onDropDay = (dayKey: string) => {
+  const onDropDay = (dayKey: string, ev?: { dataTransfer?: DataTransfer | null; preventDefault: () => void }) => {
     setOverKey(null);
+    // รูปจากเครื่อง → ป๊อปวางแผนแบบ Mass ขั้น "เริ่มจากรูป" (วันเริ่ม = ช่องที่วาง)
+    const files = Array.from(ev?.dataTransfer?.files ?? []).filter((f) => f.type.startsWith("image/"));
+    if (files.length && !dragRef.current && !albumDragRef.current) {
+      ev?.preventDefault();
+      if (mode === "content" && can("tasks.create" as never)) setMassPhotos({ files, date: dayKey });
+      return;
+    }
     const album = albumDragRef.current; albumDragRef.current = null;
     if (album) { void openAlbumPost(album, dayKey); return; }
     const d = dragRef.current; dragRef.current = null;
@@ -1031,6 +1040,12 @@ export function ContentCalendarView() {
                 <Icon name="ai" /> {t("วางแผนแบบ Mass", "Mass plan")}
               </button>
             )}
+            {mode === "content" && can("tasks.create" as never) && (
+              <button onClick={() => setMassPhotos({ files: [], date: null })} title={t("ลากรูปหลายรูป → จัดกลุ่มตามสินค้า → เป็นแผนบนปฏิทิน (ลากรูปลงช่องวันในปฏิทินได้ด้วย)", "Drop many photos → group by product → plans on the calendar (you can also drop photos on a calendar day)")}
+                className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-violet-700 border border-violet-200 bg-white rounded-lg hover:bg-violet-50">
+                <Icon value="i:photo" /> {t("รูป → แผน", "Photos → plans")}
+              </button>
+            )}
             {mode === "content" && canPlan && (
               <button onClick={() => openPlan(null)} title={t("เพิ่มแผน (การ์ดเส้นประม่วง) — เปลี่ยนเป็นของจริงทีหลังได้คลิกเดียว", "Add a plan (dashed card) — make it real later in one click")}
                 className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-violet-700 border border-dashed border-violet-400 bg-white rounded-lg hover:bg-violet-50">
@@ -1233,7 +1248,7 @@ export function ContentCalendarView() {
                   <div key={day} onClick={() => setDayPick(key)} {...ctx.bind(() => dayMenu(key), { title: new Date(`${key}T00:00:00`).toLocaleDateString(t("th-TH", "en-US"), { weekday: "short", day: "numeric", month: "short" }) })}
                     onDragOver={(e) => { e.preventDefault(); if (overKey !== key) setOverKey(key); }}
                     onDragLeave={() => setOverKey((k) => (k === key ? null : k))}
-                    onDrop={() => onDropDay(key)}
+                    onDrop={(ev) => onDropDay(key, ev)}
                     className={`group relative min-h-[104px] rounded-lg border p-1.5 align-top cursor-pointer transition-colors ${isOver ? "border-violet-400 bg-violet-50 ring-1 ring-violet-300" : isToday ? "border-violet-300 bg-violet-50/40" : "border-slate-100 hover:bg-slate-50"}`}>
                     <div className="flex items-center justify-between mb-1">
                       <span className={`text-xs px-0.5 ${isToday ? "font-semibold text-violet-700" : "text-slate-400"}`}>
@@ -1488,6 +1503,11 @@ export function ContentCalendarView() {
         <PublishQueueModal canEdit={can("tasks.edit" as never)} onClose={() => setQueueOpen(false)} pushToast={pushToast}
           brandName={(id) => brands.find((b) => b.id === id)?.name ?? ""}
           onOpenContent={(id) => { setQueueOpen(false); setDetail({ kind: "content", id }); }} />
+      )}
+      {massPhotos && (
+        <MassPlanModal open onClose={() => setMassPhotos(null)} brands={brands} platforms={platforms} pset={pset} items={items}
+          defaultBrandId={brandFilter === "all" ? null : brandFilter} defaultMonth={ym} onCreated={reload}
+          startFromPhotos photoFiles={massPhotos.files} photoDate={massPhotos.date} />
       )}
       {massOpen && (
         <MassPlanModal open onClose={() => setMassOpen(false)} brands={brands} platforms={platforms} pset={pset} items={items}

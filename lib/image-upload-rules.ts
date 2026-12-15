@@ -8,7 +8,7 @@
 
 export type ResizeRuleMode = "resize" | "none" | "ask";
 
-export const UPLOAD_SPOT_KEYS = ["parent_gallery", "sku_gallery", "parent_description", "product_router", "image_attach", "asset_library", "image_input", "gift_card"] as const;
+export const UPLOAD_SPOT_KEYS = ["parent_gallery", "sku_gallery", "parent_description", "product_router", "image_attach", "asset_library", "image_input", "gift_card", "content_plan_photos"] as const;
 export type UploadSpotKey = (typeof UPLOAD_SPOT_KEYS)[number];
 
 /** max_kb = ไฟล์ไม่เกินกี่ KB (null = ไม่จำกัด) · เกิน → ลดคุณภาพทีละขั้นจนถึง min_quality แล้วค่อยลดขนาด px */
@@ -48,6 +48,7 @@ export const UPLOAD_SPOTS: UploadSpotDef[] = [
   { key: "product_router", label: "ตัวจัดรูปสินค้าหลายรูป", label_en: "Product image router", hint: "ลากโฟลเดอร์ลงหลายช่องทีเดียว · เว้นว่าง = ขนาดตามช่อง", hint_en: "Drop folders into many slots · blank = per-slot size", side: "width", allowAuto: true, defaults: { mode: "resize", max_px: null, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
   { key: "image_attach", label: "แนบรูปงาน / บรีฟ / คอนเทนต์", label_en: "Task / brief / content images", hint: "ช่องแนบรูปกลาง · ค่าเดิม = แต่ละช่องใช้ขนาดของตัวเอง", hint_en: "Shared attach box · default = each box keeps its own size", side: "long", defaults: { mode: "resize", max_px: 1600, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
   { key: "asset_library", label: "อัปเข้าคลังรูปกลาง", label_en: "Asset library upload", hint: "ป๊อปอัปโหลดในหน้าคลังรูป", hint_en: "Upload popup on the library page", side: "width", defaults: { mode: "resize", max_px: 1200, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: 1024, ...PLAIN } },
+  { key: "content_plan_photos", label: "รูป → แผนคอนเทนต์", label_en: "Photos → content plans", hint: "ป๊อปวางแผนแบบ Mass ขั้นเริ่มจากรูป · ลากรูปลงช่องวันในปฏิทิน", hint_en: "Mass plan \u2018start from photos\u2019 step · drop photos on a calendar day", side: "long", defaults: { mode: "resize", max_px: 1600, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
   { key: "image_input", label: "ช่องรูปเดี่ยว", label_en: "Single image field", hint: "โลโก้ ปก ไอคอน ในฟอร์ม", hint_en: "Logo, cover, icon fields in forms", side: "long", defaults: { mode: "none", max_px: 2400, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
   { key: "gift_card", label: "รูปในการ์ด", label_en: "Card images", hint: "ตัวออกแบบการ์ด · โยนรูป / รูป PNG / รูปพื้น · Creative Studio", hint_en: "Card designer · dropped images / PNG / background · Creative Studio", side: "long",
     features: { format: true, drive: true }, driveFolder: "รูปการ์ด (ต้นฉบับ)", driveFolder_en: "Card images (originals)",

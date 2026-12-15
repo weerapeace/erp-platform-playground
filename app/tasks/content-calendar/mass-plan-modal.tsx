@@ -47,8 +47,9 @@ import { BrandProfileModal } from "../content/brand-profile-modal";
 import { brandProfileFilled, brandProfileLines, type BrandProfile } from "@/lib/marketing/brand-profile";
 import { platformMeta, type PlatformOpt } from "../use-options";
 import { pickPostSlot, recTimesForDay, type SlotTaken } from "@/lib/content-post-slot";
+import { useMassPlanPhotos } from "./mass-plan-photos";
 
-type Step = "setup" | "draft" | "review" | "done";
+type Step = "photos" | "setup" | "draft" | "review" | "done";
 type Pillar = { id: string; name: string; is_active?: boolean };
 
 const WD_TH = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"]; // ไทย (ไม่ห่อ — wd() เลือกตามภาษา)
@@ -61,7 +62,7 @@ const LEVEL_ICON: Record<"error" | "warn" | "ok", string> = { error: "cancel", w
 const inputCls = "h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-violet-400 focus:outline-none";
 const chipCls = (on: boolean) => `inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-sm border transition ${on ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"}`;
 
-export function MassPlanModal({ open, onClose, brands, platforms, pset, items, defaultBrandId, defaultMonth, onCreated }: {
+export function MassPlanModal({ open, onClose, brands, platforms, pset, items, defaultBrandId, defaultMonth, onCreated, startFromPhotos, photoFiles, photoDate }: {
   open: boolean;
   onClose: () => void;
   brands: BrandOption[];
@@ -75,6 +76,12 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   defaultMonth: string;
   /** ลง/ย้อนเสร็จ → ให้ปฏิทินโหลดใหม่ */
   onCreated: () => void;
+  /** เปิดที่ขั้น "เริ่มจากรูป" (ปุ่ม รูป → แผน / ลากรูปลงช่องวัน) */
+  startFromPhotos?: boolean;
+  /** รูปที่ลากลงช่องวันมา (อัปทันทีที่เปิด) */
+  photoFiles?: File[] | null;
+  /** วันเริ่มของแผนจากรูป (ช่องวันที่วางรูป) */
+  photoDate?: string | null;
 }) {
   const t = useT();
   const pushToast = usePushToast();
@@ -122,7 +129,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     const r = monthRange(defaultMonth).end < today ? monthRange(today.slice(0, 7)) : monthRange(defaultMonth);
     return { start: r.start < today ? today : r.start, end: r.end };
   };
-  const [step, setStep] = useState<Step>("setup");
+  const [step, setStep] = useState<Step>(startFromPhotos ? "photos" : "setup");
   const [brandId, setBrandId] = useState<string>(defaultBrandId ?? brands[0]?.id ?? "");
   const [start, setStart] = useState(() => initRange().start);
   const [end, setEnd] = useState(() => initRange().end);
@@ -396,7 +403,17 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     finally { setUndoBusy(false); }
   };
 
-  const dirty = step !== "done" && (posts.length > 0 || paste.trim() !== "");
+  // ── ขั้น 0: เริ่มจากรูป (mass-plan-photos · 1 กลุ่มรูป = 1 แผน) ──
+  const photos = useMassPlanPhotos({ active: step === "photos", brands, brandId, setBrandId, platforms, items, recTimes, startDate: photoDate, onCreated, onClose });
+  const photoFilesDone = useRef(false);
+  const addPhotoFiles = photos.addFiles;
+  useEffect(() => {
+    if (!open || photoFilesDone.current || !photoFiles?.length) return;
+    photoFilesDone.current = true;
+    void addPhotoFiles(photoFiles);
+  }, [open, photoFiles, addPhotoFiles]);
+
+  const dirty = (step === "photos" && photos.dirty) || (step !== "done" && step !== "photos" && (posts.length > 0 || paste.trim() !== ""));
 
   // ── ตารางตรวจ (MiniTable กลาง: ค้นหา/เรียง/ติ๊ก) ──
   const columns: MiniColumn<MassPost>[] = [
@@ -539,17 +556,20 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       <ERPModal open={open} onClose={onClose} size="xl" storageKey="content-mass-plan" hasUnsavedChanges={dirty}
         title={t("วางแผนแบบ Mass", "Mass planning")}
         description={t("ตั้งโจทย์ → ให้ AI ร่างหลายวันหลายแพลตฟอร์ม → ตรวจ → ลงปฏิทินเป็นร่างทีเดียว (ไม่ทับของเดิม)", "Brief → AI drafts many posts → review → add as drafts (never overwrites)")}
-        footer={footer}>
+        footer={step === "photos" ? photos.footer : footer}>
         {/* ตัวบอกขั้น */}
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-          {([["setup", t("1 ตั้งโจทย์", "1 Brief")], ["draft", t("2 ร่างกับ AI", "2 Draft with AI")], ["review", t("3 ตรวจก่อนลง", "3 Review")], ["done", t("4 ลงแล้ว", "4 Done")]] as [Step, string][]).map(([s, label], i) => (
+          {([["photos", t("0 เริ่มจากรูป", "0 Start from photos")], ["setup", t("1 ตั้งโจทย์", "1 Brief")], ["draft", t("2 ร่างกับ AI", "2 Draft with AI")], ["review", t("3 ตรวจก่อนลง", "3 Review")], ["done", t("4 ลงแล้ว", "4 Done")]] as [Step, string][]).map(([s, label], i) => (
             <span key={s} className="inline-flex items-center gap-2">
               {i > 0 && <span className="text-slate-300">›</span>}
-              <span className={step === s ? "rounded-full bg-violet-100 px-2.5 py-1 font-medium text-violet-700" : "text-slate-400"}>{label}</span>
+              {(s === "photos" || s === "setup") && (step === "photos" || step === "setup") && step !== s
+                ? <button type="button" onClick={() => setStep(s)} className="rounded-full px-2.5 py-1 text-violet-600 underline-offset-2 hover:bg-violet-50 hover:underline">{label}</button>
+                : <span className={step === s ? "rounded-full bg-violet-100 px-2.5 py-1 font-medium text-violet-700" : "text-slate-400"}>{label}</span>}
             </span>
           ))}
         </div>
 
+        {step === "photos" && photos.body}
         {step === "setup" && (
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-3">
