@@ -46,8 +46,11 @@ import {
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useVoiceStatus } from "@/components/voice-assistant/fab";
 import { FLOW_COLORS, FLOW_KIND_META, FLOW_PALETTE, autoEdgeLabel, makeFlowNode, newFlowId, toggleTodo, cleanTodos, type FlowColor, type FlowKind, type FlowScene, type FlowSceneNode } from "@/lib/flowchart";
-import { applyBoardOps, boardResultLine, summarizeBoard, type BoardApplyResult, type BoardRefMap, type BoardVoiceOp } from "@/lib/flowchart-voice";
-import { sceneToMarkdown } from "@/lib/flowchart-markdown";
+import type { BoardApplyResult, BoardRefMap, BoardVoiceOp } from "@/lib/flowchart-voice";
+// ตัวแปลงคำสั่งเสียง/md โหลดเมื่อเปิดแผงเท่านั้น (หน้าไม่หนักขึ้นตอนเปิด)
+type BoardMods = typeof import("@/lib/flowchart-voice") & { sceneToMarkdown: typeof import("@/lib/flowchart-markdown").sceneToMarkdown };
+let boardModsP: Promise<BoardMods> | null = null;
+const loadBoardMods = () => (boardModsP ??= Promise.all([import("@/lib/flowchart-voice"), import("@/lib/flowchart-markdown")]).then(([v, m]) => ({ ...v, sceneToMarkdown: m.sceneToMarkdown })));
 import { WF_FLOW_MAX_EDGES, WF_FLOW_MAX_NODES, WF_INK_COLORS, thinInk, inkBounds, textToItems, wfBoxRef, wfDropRefs, wfEndOf, wfHasArrow, wfNoteRef, wfPageEnd, wfSearch, wfClipOf, wfParseClip, type WfHit, type WfInk } from "@/lib/workflow-canvas-draw";
 import { FlowEdgeBar, FlowEditPanel, FlowEdgesSvg, FlowItemBar, FlowItemView, InkSvg } from "./flow-layer";
 
@@ -412,7 +415,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     if (file) {
       e.preventDefault();
       if (!MD_FILE.test(file.name)) { toast.info(t("ลากมาวางได้เฉพาะไฟล์ .md / .txt", "Only .md / .txt files can be dropped here")); return; }
-      void file.text().then((text) => { setGhost(null); setPanel("md"); setMdSeed({ key: Date.now(), text, name: file.name }); });
+      void file.text().then((text) => { setGhost(null); openPanel("md"); setMdSeed({ key: Date.now(), text, name: file.name }); });
       return;
     }
     const rp = e.dataTransfer.getData("text/wf-rule");
@@ -761,20 +764,27 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     void navigator.clipboard?.writeText(wfClipOf(lay.flow, [selFlow])).then(() => toast.success(t("คัดลอกแล้ว — กด Ctrl+V เพื่อวาง", "Copied — press Ctrl+V to paste")));
   };
   // 🎤 สั่งด้วยเสียง / 📄 นำเข้า md (ข้อ 3, 4) — ตัวกลางของกระดานวาด: ดูภาพร่างเส้นประก่อน แล้วกด "ใส่ลงกระดาน"
-  const boardGet = useCallback(() => summarizeBoard(lay.flow, selFlow ? [selFlow] : []), [lay.flow, selFlow]);
+  const [bm, setBm] = useState<BoardMods | null>(null);
+  const openPanel = (p: "voice" | "md" | null) => {
+    setPanel(p); setGhost(null);
+    if (p && !bm) loadBoardMods().then(setBm).catch(() => { boardModsP = null; setPanel(null); toast.error(t("โหลดเครื่องมือไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't load the tool — please try again")); });
+  };
+  // แผงเสียง/md แสดงเมื่อโหลด bm แล้วเท่านั้น
+  const boardGet = useCallback(() => (bm as BoardMods).summarizeBoard(lay.flow, selFlow ? [selFlow] : []), [bm, lay.flow, selFlow]);
   const boardPreview = (ops: BoardVoiceOp[], refs: BoardRefMap) => {
-    const result = applyBoardOps(lay.flow, ops, refs, { by: "", center: centerWorld(), t });
+    if (!bm) return { skipped: 0, empty: true };
+    const result = bm.applyBoardOps(lay.flow, ops, refs, { by: "", center: centerWorld(), t });
     const empty = !result.added.length && !result.changed.length && !result.removed.length && !result.moved.length && !result.newEdges.length;
     setGhost(empty ? null : { ops, refs, result });
     return { skipped: result.skipped, empty };
   };
   const boardCancel = useCallback(() => setGhost(null), []);
   const boardApply = () => {
-    if (!ghost || !canEdit) return;
-    const r = applyBoardOps(lay.flow, ghost.ops, ghost.refs, { by: "", center: centerWorld(), t });
+    if (!ghost || !canEdit || !bm) return;
+    const r = bm.applyBoardOps(lay.flow, ghost.ops, ghost.refs, { by: "", center: centerWorld(), t });
     if (r.scene.nodes.length > WF_FLOW_MAX_NODES) { toast.error(t(`เกิน ${WF_FLOW_MAX_NODES} ชิ้น — ลบของเก่าบางส่วนก่อน`, `More than ${WF_FLOW_MAX_NODES} items — remove some first`)); return; }
     setFlow(r.scene); setGhost(null);
-    toast.undo(boardResultLine(r), () => undo(), { ms: 12000 });
+    toast.undo(bm.boardResultLine(r), () => undo(), { ms: 12000 });
   };
   // 🔍 ค้นหาบนแคนวาส (ข้อ 1)
   const hits = useMemo<WfHit[]>(() => {
@@ -907,8 +917,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     onClick: () => { if (tool === "arrow" && arrowShape === s) { setTool("select"); setArrowFrom(null); } else { setArrowShape(s); setTool("arrow"); setArrowFrom(null); pickOnly(null); } } });
   const topGroups: BoardToolGroup[] = !draw ? [] : canEdit ? [
     { key: "assist", label: t("ช่วยสร้าง", "Assist"), tools: [
-      ...(voice?.enabled ? [{ key: "voice", icon: "i:microphone", label: t("สั่งด้วยเสียง", "Voice"), active: panel === "voice", onClick: () => { setPanel(panel === "voice" ? null : "voice"); setGhost(null); } }] : []),
-      { key: "md", icon: "i:file-import", label: t("นำเข้า md", "Import md"), active: panel === "md", onClick: () => { setPanel(panel === "md" ? null : "md"); setGhost(null); } },
+      ...(voice?.enabled ? [{ key: "voice", icon: "i:microphone", label: t("สั่งด้วยเสียง", "Voice"), active: panel === "voice", onClick: () => openPanel(panel === "voice" ? null : "voice") }] : []),
+      { key: "md", icon: "i:file-import", label: t("นำเข้า md", "Import md"), active: panel === "md", onClick: () => openPanel(panel === "md" ? null : "md") },
     ] },
     { key: "insert", label: t("เพิ่ม", "Add"), tools: [
       add("step", "step", "B", true), add("text", "text", "T", true), add("start", "start", "S"), add("question", "question", "Q", true),
@@ -1489,13 +1499,13 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
         <StoragePlaceModal open current={flowById.get(placeFor)?.data.place ?? null} onClose={() => setPlaceFor(null)}
           onPick={(pl) => { const id = placeFor; setPlaceFor(null); setEditFlow(null); patchFlow(id, (n) => { const { place: _p, ...rest } = n.data; void _p; return { ...n, data: pl ? { ...rest, place: pl } : rest }; }); }} />
       )}
-      {draw && panel === "voice" && canEdit && voice?.enabled && (
+      {draw && panel === "voice" && canEdit && voice?.enabled && bm && (
         <BoardVoicePanel t={t} listen={voice.listen} entity={`workflow-canvas/${prefKey}`} selectedCount={selFlow ? 1 : 0}
           getBoard={boardGet} preview={boardPreview} apply={boardApply} cancel={boardCancel} onClose={() => { setPanel(null); setGhost(null); }} />
       )}
-      {draw && panel === "md" && canEdit && (
+      {draw && panel === "md" && canEdit && bm && (
         <BoardMdImportPanel t={t} entity={`workflow-canvas/${prefKey}`} fileName="workflow-canvas" aiEnabled={!!voice?.enabled} seed={mdSeed}
-          getBoard={boardGet} getMarkdown={() => sceneToMarkdown(lay.flow)} preview={boardPreview} apply={boardApply} cancel={boardCancel}
+          getBoard={boardGet} getMarkdown={() => bm.sceneToMarkdown(lay.flow)} preview={boardPreview} apply={boardApply} cancel={boardCancel}
           onClose={() => { setPanel(null); setGhost(null); }} notify={(m, v) => (v === "error" ? toast.error(m) : toast.success(m))} />
       )}
       {adding && (
