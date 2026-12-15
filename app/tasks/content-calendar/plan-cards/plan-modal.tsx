@@ -319,7 +319,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
               <div className={row}><span className={k}>{t("ประเภทงาน", "Job type")}</span><span>{curJob ? <JobTypeTag jt={curJob} /> : <span className="text-slate-400">—</span>}</span></div>
               <div className={row}><span className={k}>{t("ประเภท + ช่องทาง", "Type + channels")}</span>
                 <span className="flex flex-wrap items-center gap-1.5"><span className="font-medium">{postTypeLabel(f.post_types.join(",")) || "—"}</span>
-                  {f.platforms.map((c) => <span key={c} className="inline-flex items-center gap-1 text-xs text-slate-600"><PlatformIcon code={c} iconKey={platforms.find((p) => p.value === c)?.icon_key ?? null} size={12} />{platLabel(c)}</span>)}</span></div>
+                  {f.platforms.map((c) => <span key={c} title={platLabel(c)} aria-label={platLabel(c)} className="inline-flex"><PlatformIcon code={c} iconKey={platforms.find((p) => p.value === c)?.icon_key ?? null} size={16} /></span>)}</span></div>
               <div className={row}><span className={k}>{t("คนทำ", "Assignee")}</span><span>{f.assignee?.name || <span className="text-slate-400">{t("ยังไม่มอบ", "Unassigned")}</span>}{f.due && <span className="ml-2 text-xs text-slate-500">{t("ส่งภายใน", "Due")} {formatDate(f.due)}</span>}</span></div>
               <div className={row}><span className={k}>{t("บรีฟ / โน้ต", "Brief / notes")}</span>
                 <span>{briefTxt ? <span className="whitespace-pre-line line-clamp-6 text-slate-700">{briefTxt}</span> : <span className="text-slate-400">—</span>}
@@ -397,7 +397,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
             <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-violet-50/60 border border-violet-100 px-2.5 py-1.5 text-xs text-slate-700">
               <span className="font-medium">{postTypeLabel(f.post_types.join(",")) || "—"}</span>
               <span className="text-slate-400">→</span>
-              {f.platforms.map((c, i) => <span key={c} className="inline-flex items-center gap-1">{i > 0 && <span className="text-slate-300">·</span>}<PlatformIcon code={c} iconKey={platforms.find((p) => p.value === c)?.icon_key ?? null} size={12} />{platLabel(c)}</span>)}
+              {f.platforms.map((c) => <span key={c} title={platLabel(c)} aria-label={platLabel(c)} className="inline-flex"><PlatformIcon code={c} iconKey={platforms.find((p) => p.value === c)?.icon_key ?? null} size={14} /></span>)}
               {curPreset.time && <span className="text-slate-400">· {curPreset.time}</span>}
               <button type="button" onClick={() => { userPicked.current = true; setPresetSel("custom"); }} className="ml-auto font-medium text-violet-700 hover:underline">{t("ปรับเอง", "Adjust")}</button>
             </div>

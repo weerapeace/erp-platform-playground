@@ -106,8 +106,9 @@ export function TypePlatformChips({ postTypes, platforms, all, onChange }: {
         <span className="text-[11px] font-medium text-slate-500">{t("ช่องทาง", "Channels")}</span>
         <div className="mt-1 flex flex-wrap gap-1.5">
           {all.map((p) => { const on = platforms.includes(p.value); return (
-            <button key={p.value} type="button" onClick={() => onChange({ platforms: on ? platforms.filter((x) => x !== p.value) : [...platforms, p.value] })} className={chip(on)}>
-              <PlatformIcon code={p.value} iconKey={p.icon_key ?? null} size={14} />{p.label}
+            <button key={p.value} type="button" onClick={() => onChange({ platforms: on ? platforms.filter((x) => x !== p.value) : [...platforms, p.value] })}
+              className={`${chip(on)} w-9 justify-center !px-0`} title={p.label} aria-label={p.label} aria-pressed={on}>
+              <PlatformIcon code={p.value} iconKey={p.icon_key ?? null} size={16} />
             </button>
           ); })}
         </div>
