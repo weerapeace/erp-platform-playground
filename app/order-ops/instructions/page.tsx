@@ -103,11 +103,15 @@ function Body() {
   const { options: hubOptions, reload: reloadOptions } = useOpsOptions();
   const refresh = () => setBump((b) => b + 1);
 
-  // ตัวเลขบนปุ่มส่วน — โหลดครั้งแรก (ส่วนที่เปิดอยู่อัปเดตต่อเองตอนโหลดรายการ)
+  // ตัวเลขบนปุ่มส่วน — อยู่ส่วนงานพิเศษ: ได้จากรายการที่โหลดมาแล้ว (onCounts) ไม่ต้องยิงงานหนักซ้ำ (ความเร็ว 2026-12-15)
+  //   อยู่ส่วนตั้งค่า (ไม่มีรายการ) ค่อยขอเฉพาะตัวเลข
+  const inboxOpen = section === "inbox";
   useEffect(() => {
     void opsJson<{ summary: Summary }>("/api/order-ops?t=instructions&page=1&page_size=10&status=todo").then((r) => setSummary(r.summary)).catch(() => {});
-    void opsJson<{ counts: GiftCounts }>("/api/order-gift-cards?view=notes&counts=1").then((r) => setGift(r.counts)).catch(() => {});
   }, [bump]);
+  useEffect(() => {
+    if (!inboxOpen) void opsJson<{ counts: GiftCounts }>("/api/order-gift-cards?view=notes&counts=1").then((r) => setGift(r.counts)).catch(() => {});
+  }, [bump, inboxOpen]);
 
   const tabs: { key: Section; label: string; badge?: number; danger?: boolean; icon: string }[] = [
     { key: "inbox", label: t("งานพิเศษ", "Special jobs"), badge: gift.open ?? ((gift.no_ins ?? 0) + (gift.ins_todo ?? 0)), danger: (gift.stage_incomplete ?? gift.engrave_missing ?? 0) > 0, icon: "i:inbox" },

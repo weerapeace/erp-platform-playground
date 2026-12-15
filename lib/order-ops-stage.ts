@@ -65,3 +65,67 @@ export function countStages(rows: { stage: InsStage | null }[]): Record<InsStage
   for (const r of rows) if (r.stage) c[r.stage]++;
   return c;
 }
+
+// ───────────── คัดรายการงานพิเศษตามสถานะ/ชนิด (ใช้ร่วม API + หน้าจอ) ─────────────
+// 2026-12-15: หน้า คำสั่งพิเศษ & การ์ด โหลดรายการทั้งก้อนครั้งเดียว แล้วคัดในเครื่องตอนกดการ์ด/แท็บ
+// (เดิมกดทีไรคำนวณใหม่ทั้งก้อนที่เซิร์ฟเวอร์ ~1.8 วิ) — กฎอยู่ที่นี่ที่เดียว ห้ามเขียนซ้ำในหน้า
+
+/** ช่องที่ตัวคัดต้องใช้ของแถว 1 แถว (ตรงกับแถวจาก /api/order-gift-cards view=notes) */
+export type NoteFilterRow = {
+  work: "none" | "todo" | "done" | string;
+  closed?: boolean;
+  status?: string | null;
+  ship_by_at?: string | null;
+  packed_at?: string | null;
+  note?: string | null;
+  special_wrap?: string[] | null;
+  kind: { card: boolean; engrave: boolean; chat?: boolean };
+  print: { state: string };
+  engrave: { needs_name: boolean };
+  instructions: { status?: string | null; done_at?: string | null }[];
+  stage?: InsStage | null;
+  not_special?: boolean;
+};
+
+/** เวลาเริ่มวันนี้ (เวลาไทย) เป็น ms */
+export function startOfTodayTH(now = Date.now()): number {
+  const d = new Date(now + 7 * 3600e3).toISOString().slice(0, 10);
+  return new Date(`${d}T00:00:00+07:00`).getTime();
+}
+
+/** ตัวเช็กแถวชุดเดียว — ใช้ทั้งนับตัวเลขบนการ์ด และคัดรายการ */
+export function noteRowChecks(now = Date.now()) {
+  const startToday = startOfTodayTH(now);
+  const endTomorrow = startToday + 2 * 86_400_000;
+  const special = (r: NoteFilterRow) => r.kind.card || r.kind.engrave || (r.special_wrap?.length ?? 0) > 0 || r.instructions.length > 0;
+  return {
+    special,
+    open: (r: NoteFilterRow) => !r.closed,
+    /** ต้องส่งภายในพรุ่งนี้ (เวลาไทย) หรือเลยกำหนด */
+    dueSoon: (r: NoteFilterRow) => !r.closed && r.work !== "done" && special(r) && !!r.ship_by_at && new Date(r.ship_by_at).getTime() < endTomorrow && r.status !== "shipped",
+    /** แพ็กแล้วแต่งานพิเศษยังไม่เสร็จ */
+    packedUndone: (r: NoteFilterRow) => (!!r.packed_at || r.status === "packed") && r.work !== "done" && special(r) && r.status !== "cancelled",
+    doneToday: (r: NoteFilterRow) => r.instructions.some((x) => x.status === "done" && new Date(String(x.done_at ?? 0)).getTime() >= startToday),
+  };
+}
+
+/** คัดแถวตามสถานะงาน (state) + ชนิด (kind) · state=hidden = เฉพาะที่กด "ไม่ใช่งานพิเศษ" · อื่น ๆ ไม่รวมแถวพวกนั้น
+ *  ลำดับแถวคงตามที่ส่งเข้ามา */
+export function filterNoteRows<T extends NoteFilterRow>(rows: T[], state: string, kind: string, now = Date.now()): T[] {
+  const c = noteRowChecks(now);
+  let out = state === "hidden" ? rows.filter((r) => r.not_special) : rows.filter((r) => !r.not_special);
+  if (state === "no_ins") out = out.filter((r) => r.work === "none" && c.open(r));
+  else if (state === "ins_todo") out = out.filter((r) => r.work === "todo");
+  else if (state === "engrave_missing") out = out.filter((r) => r.engrave.needs_name);
+  else if (state === "print_todo") out = out.filter((r) => r.print.state === "todo" && c.open(r));
+  else if (state === "done_today") out = out.filter(c.doneToday);
+  else if (state === "due_soon") out = out.filter(c.dueSoon);
+  else if (state === "packed_undone") out = out.filter(c.packedUndone);
+  else if (state === "open") out = out.filter((r) => !!r.stage && r.stage !== "done");
+  else if ((INS_STAGES as string[]).includes(state)) out = out.filter((r) => r.stage === state);
+  if (kind === "card") out = out.filter((r) => r.kind.card);
+  else if (kind === "engrave") out = out.filter((r) => r.kind.engrave);
+  else if (kind === "chat") out = out.filter((r) => r.kind.chat);
+  else if (kind === "other") out = out.filter((r) => r.note && !r.kind.card && !r.kind.engrave);
+  return out;
+}

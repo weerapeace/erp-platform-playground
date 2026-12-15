@@ -21,7 +21,7 @@ import { aiChat, featureAccess } from "@/lib/paid-services-server";
 import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
 import { whoAmI } from "@/lib/order-ops-server";
 import { shopCodeGuesses } from "@/lib/packing";
-import { countStages, instructionMissing, INS_STAGES, stageOf, type InsStage, type StageIns } from "@/lib/order-ops-stage";
+import { countStages, filterNoteRows, instructionMissing, noteRowChecks, stageOf, type InsStage, type StageIns } from "@/lib/order-ops-stage";
 import { commandBoxOf, engraveOfOrder, engraveSkuMaps, ENGRAVE_MODE_LABEL, ENGRAVE_NO_WARN_STATUSES, isEngraveMode, specialWrapCodes, type EngraveMode } from "@/lib/order-ops";
 import { chatAdapter } from "@/lib/chat/registry";
 import { printSummaryOf } from "@/lib/print-log-server";
@@ -235,16 +235,51 @@ const chunkOf = <T,>(arr: T[], n = 200): T[][] => { const out: T[][] = []; for (
 async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchParams) {
   const days = Math.min(365, Math.max(7, Number(sp.get("days")) || 90));
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
-  const [notesRes, modeRes, optRes] = await Promise.all([
+  // full=1 → ส่งทุกแถว (รวมที่กด "ไม่ใช่งานพิเศษ") ให้หน้าจอคัดเอง ตอนกดการ์ด/แท็บไม่ต้องรอเซิร์ฟเวอร์ (2026-12-15)
+  const full = sp.get("full") === "1";
+  const state = sp.get("state") ?? (sp.get("tab") === "engrave_missing" ? "engrave_missing" : sp.get("tab") ? "all" : "no_ins");
+  const kindF = sp.get("kind") ?? (["card", "engrave", "other"].includes(sp.get("tab") ?? "") ? sp.get("tab") ?? "" : "");
+  const wantSuggest = full || kindF === "engrave" || state === "engrave_missing";
+  // ความเร็ว (2026-12-15): คำถามที่ไม่ต้องรอกันยิงพร้อมกันรอบเดียว — เดิมเรียงต่อกัน ~8 ทอด
+  const modeP = admin.from("parent_skus_v2").select("id, engrave_mode").in("engrave_mode", ["optional", "required"]);
+  const optP = admin.from("order_ops_options").select("kind, label, value, is_active").in("kind", ["engrave_sku_type", "engrave_sku_pos", "special_wrap", "instruction_command"]);
+  // ออเดอร์ที่ไม่มีหมายเหตุแต่มีสินค้าสลัก: รายการที่มีรหัสท้าย SKU หรือเป็นรุ่น "ต้องสลักทุกชิ้น" (ต้องรู้รุ่น + ห่อพิเศษก่อน → เป็นสายต่อกัน แต่วิ่งคู่กับคำถามอื่น)
+  const engP = Promise.all([modeP, optP]).then(async ([modeRes, optRes]) => {
+    const wrapCodes = ((optRes.data ?? []) as Row[]).filter((o) => o.kind === "special_wrap" && o.is_active !== false).map((o) => String(o.label).trim()).filter(Boolean);
+    const requiredIds = ((modeRes.data ?? []) as Row[]).filter((p) => p.engrave_mode === "required").map((p) => String(p.id));
+    const requiredSkuIds = requiredIds.length
+      ? ((await admin.from("skus_v2").select("id").in("parent_sku_id", requiredIds).limit(2000)).data ?? []).map((r) => String((r as Row).id))
+      : [];
+    const itemOr = ["sku_code.imatch.[A-Za-z]/[0-9]+$", ...wrapCodes.filter((c) => /^[\w-]+$/.test(c)).map((c) => `sku_code.ilike.${c}*`)];
+    for (const c of chunkOf(requiredIds, 100)) itemOr.push(`matched_parent_sku_id.in.(${c.join(",")})`);
+    for (const c of chunkOf(requiredSkuIds, 100)) itemOr.push(`matched_sku_id.in.(${c.join(",")})`);
+    const { data, error } = await admin.from("platform_order_items").select("order_id, platform_orders!inner(ordered_at)")
+      .or(itemOr.join(",")).gte("platform_orders.ordered_at", since).limit(3000);
+    if (error) console.error("[order-gift-cards] หาออเดอร์สินค้าสลักไม่สำเร็จ:", error.message);
+    return (data ?? []) as Row[];
+  });
+  const [notesRes, modeRes, optRes, engHits, periodRes, looseRes, suggestRes] = await Promise.all([
     admin.from("platform_orders").select(ORDER_COLS)
       .or("raw->shopee->>message_to_seller.not.is.null,raw->tiktok->>buyer_message.not.is.null,raw->lazada->>remarks.not.is.null,raw->lazada->>gift_message.not.is.null,raw->>note.not.is.null,raw->line_shopping->>remarkBuyer.not.is.null,raw->line_shopping->>remarkRecipient.not.is.null,raw->line_shopping->>isGift.eq.true")
       .or("source.is.null,source.neq.email")
       .gte("ordered_at", since)
       .order("ordered_at", { ascending: false })
       .limit(1500),
-    admin.from("parent_skus_v2").select("id, engrave_mode").in("engrave_mode", ["optional", "required"]),
-    admin.from("order_ops_options").select("kind, label, value, is_active").in("kind", ["engrave_sku_type", "engrave_sku_pos", "special_wrap", "instruction_command"]),
+    modeP,
+    optP,
+    engP,
+    // คำสั่งพิเศษในช่วงนี้ (+ ที่ยังไม่ทำทุกใบ) — รวมเป็นรายการเดียวกับงานเข้า (เจ้าของเลือก 2026-11-25 ข้อ 1) · คำสั่งที่ไม่ผูกออเดอร์ = แถวของตัวเอง
+    admin.from("order_instructions").select(INS_COLS).is("deleted_at", null).or(`created_at.gte.${since},status.eq.todo`).order("created_at", { ascending: false }).limit(1000),
+    // การ์ดไม่ผูกออเดอร์ (ปุ่ม "การ์ดใหม่") = แถวของตัวเอง
+    admin.from("order_gift_cards").select("id, order_no, message, printed_at, hand_written_at, updated_at, created_at")
+      .is("platform_order_id", null).is("deleted_at", null).or(`updated_at.gte.${since},and(printed_at.is.null,hand_written_at.is.null)`).order("updated_at", { ascending: false }).limit(300),
+    // รุ่นที่ชื่อมีคำว่า "สลัก" แต่ยังไม่ได้ตั้ง "สินค้าสลักชื่อ" — แค่แนะนำ
+    wantSuggest
+      ? admin.from("parent_skus_v2").select("id, code, name_th").ilike("name_th", "%สลัก%").is("engrave_mode", null).eq("is_active", true).order("code").limit(30)
+      : Promise.resolve({ data: [] as Row[] }),
   ]);
+  const periodIns = periodRes.data;
+  const looseCards = looseRes.data;
   // ห่อพิเศษ (สินค้ารหัสขึ้นต้น เช่น GIFT01 · ตั้งได้ที่ ตั้งค่า › ห่อพิเศษ) — ออเดอร์ที่ซื้อเข้ารายการแม้ไม่มีหมายเหตุ
   const wrapCodes = ((optRes.data ?? []) as Row[]).filter((o) => o.kind === "special_wrap" && o.is_active !== false).map((o) => String(o.label).trim()).filter(Boolean);
   if (notesRes.error) return bad("โหลดออเดอร์ไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
@@ -254,60 +289,60 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
   const boxOf = (c: string) => commandBoxOf(c, cmdBox.get(c) ?? null);
   const modes: Record<string, EngraveMode> = {};
   for (const p of (modeRes.data ?? []) as Row[]) if (isEngraveMode(p.engrave_mode)) modes[String(p.id)] = p.engrave_mode;
-  const requiredIds = Object.keys(modes).filter((k) => modes[k] === "required");
-
-  // ออเดอร์ที่ไม่มีหมายเหตุแต่มีสินค้าสลัก: รายการที่มีรหัสท้าย SKU หรือเป็นรุ่น "ต้องสลักทุกชิ้น"
-  const requiredSkuIds = requiredIds.length
-    ? ((await admin.from("skus_v2").select("id").in("parent_sku_id", requiredIds).limit(2000)).data ?? []).map((r) => String((r as Row).id))
-    : [];
-  const itemOr = ["sku_code.imatch.[A-Za-z]/[0-9]+$", ...wrapCodes.filter((c) => /^[\w-]+$/.test(c)).map((c) => `sku_code.ilike.${c}*`)];
-  for (const c of chunkOf(requiredIds, 100)) itemOr.push(`matched_parent_sku_id.in.(${c.join(",")})`);
-  for (const c of chunkOf(requiredSkuIds, 100)) itemOr.push(`matched_sku_id.in.(${c.join(",")})`);
-  const { data: engHits, error: hitErr } = await admin.from("platform_order_items").select("order_id, platform_orders!inner(ordered_at)")
-    .or(itemOr.join(",")).gte("platform_orders.ordered_at", since).limit(3000);
-  if (hitErr) console.error("[order-gift-cards] หาออเดอร์สินค้าสลักไม่สำเร็จ:", hitErr.message);
   // มีหมายเหตุ หรือ ลูกค้าติ๊ก "เป็นของขวัญ" (LINE isGift) แม้ไม่มีข้อความ
   const withNote = ((notesRes.data ?? []) as Row[]).filter((o) => noteOfRow(o) || String(o.ls_gift) === "true");
   const noteIds = new Set(withNote.map((o) => String(o.id)));
-  // คำสั่งพิเศษในช่วงนี้ (+ ที่ยังไม่ทำทุกใบ) — รวมเป็นรายการเดียวกับงานเข้า (เจ้าของเลือก 2026-11-25 ข้อ 1) · คำสั่งที่ไม่ผูกออเดอร์ = แถวของตัวเอง
-  const { data: periodIns } = await admin.from("order_instructions").select(INS_COLS).is("deleted_at", null).or(`created_at.gte.${since},status.eq.todo`).order("created_at", { ascending: false }).limit(1000);
   const extraIds = [...new Set([
-    ...((engHits ?? []) as Row[]).map((r) => String(r.order_id)),
+    ...engHits.map((r) => String(r.order_id)),
     ...((periodIns ?? []) as Row[]).map((r) => str(r.platform_order_id)).filter((x): x is string => !!x),
   ])].filter((id) => !noteIds.has(id));
-  const extraRes = await Promise.all(chunkOf(extraIds).map((c) => admin.from("platform_orders").select(ORDER_COLS).in("id", c).or("source.is.null,source.neq.email")));
-  const allOrders = [...withNote, ...extraRes.flatMap((r) => (r.data ?? []) as Row[])];
-  const chunks = chunkOf(allOrders.map((o) => String(o.id)));
-  const [cardsRes, kindsRes, insRes, itemsRes, lk, notSpecialRes] = await Promise.all([
-    Promise.all(chunks.map((c) => admin.from("order_gift_cards").select("id, platform_order_id, message, printed_at, hand_written_at, updated_at").in("platform_order_id", c).is("deleted_at", null))),
-    Promise.all(chunks.map((c) => admin.from("order_note_kinds").select("platform_order_id, card, engrave").in("platform_order_id", c))),
-    Promise.all(chunks.map((c) => admin.from("order_instructions").select(INS_COLS).in("platform_order_id", c).is("deleted_at", null))),
-    Promise.all(chunks.map((c) => admin.from("platform_order_items").select("order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", c))),
-    lookups(admin, [...new Set(allOrders.map((o) => str(o.platform_id)).filter((x): x is string => !!x))], [...new Set(allOrders.map((o) => str(o.brand_id)).filter((x): x is string => !!x))]),
-    Promise.all(chunks.map((c) => admin.from("order_not_special").select("platform_order_id").in("platform_order_id", c))),
+  /** ข้อมูลผูกออเดอร์ (การ์ด · ชนิด · คำสั่ง · รายการสินค้า · ไม่ใช่งานพิเศษ · ชื่อร้าน/แบรนด์) — ยิงพร้อมกันเป็นชุด */
+  const related = (orders: Row[]) => {
+    const chunks = chunkOf(orders.map((o) => String(o.id)));
+    return Promise.all([
+      Promise.all(chunks.map((c) => admin.from("order_gift_cards").select("id, platform_order_id, message, printed_at, hand_written_at, updated_at").in("platform_order_id", c).is("deleted_at", null))),
+      Promise.all(chunks.map((c) => admin.from("order_note_kinds").select("platform_order_id, card, engrave").in("platform_order_id", c))),
+      Promise.all(chunks.map((c) => admin.from("order_instructions").select(INS_COLS).in("platform_order_id", c).is("deleted_at", null))),
+      Promise.all(chunks.map((c) => admin.from("platform_order_items").select("order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", c))),
+      lookups(admin, [...new Set(orders.map((o) => str(o.platform_id)).filter((x): x is string => !!x))], [...new Set(orders.map((o) => str(o.brand_id)).filter((x): x is string => !!x))]),
+      Promise.all(chunks.map((c) => admin.from("order_not_special").select("platform_order_id").in("platform_order_id", c))),
+    ]);
+  };
+  // ออเดอร์ที่มีหมายเหตุ ดึงข้อมูลผูกได้เลย · ออเดอร์เสริม (สลัก/มีคำสั่ง) ต้องโหลดตัวออเดอร์ก่อน — สองสายวิ่งพร้อมกัน
+  const [relNote, extra] = await Promise.all([
+    related(withNote),
+    Promise.all(chunkOf(extraIds).map((c) => admin.from("platform_orders").select(ORDER_COLS).in("id", c).or("source.is.null,source.neq.email")))
+      .then(async (res) => { const orders = res.flatMap((r) => (r.data ?? []) as Row[]); return { orders, rel: await related(orders) }; }),
   ]);
+  const allOrders = [...withNote, ...extra.orders];
+  const cardsRes = [...relNote[0], ...extra.rel[0]], kindsRes = [...relNote[1], ...extra.rel[1]], insRes = [...relNote[2], ...extra.rel[2]], itemsRes = [...relNote[3], ...extra.rel[3]];
+  const lk = { plat: new Map([...relNote[4].plat, ...extra.rel[4].plat]), brand: new Map([...relNote[4].brand, ...extra.rel[4].brand]) };
+  const notSpecialRes = [...relNote[5], ...extra.rel[5]];
   // คนกด "ไม่ใช่งานพิเศษ" ไว้ (2026-11-25 ข้อ 1) — ซ่อนจากรายการ ดูคืนได้ที่ state=hidden
   const notSpecial = new Set(notSpecialRes.flatMap((r) => ((r.data ?? []) as Row[]).map((x) => String(x.platform_order_id))));
   const itemRows = itemsRes.flatMap((r) => (r.data ?? []) as Row[]);
+  // สรุปการพิมพ์ใบสลัก — เริ่มเลย วิ่งคู่กับการหารุ่นด้านล่าง
+  const allIns = [...insRes.flatMap((r) => (r.data ?? []) as Row[]), ...((periodIns ?? []) as Row[]).filter((x) => !x.platform_order_id || !allOrders.some((o) => String(o.id) === String(x.platform_order_id)))];
+  const engPrintsP = printSummaryOf(admin, "engrave_sheet", allIns.filter((x) => x.engrave === true && str(x.engrave_text)).map((x) => String(x.id)));
   // SKU ลูก → รุ่น (parent) · รหัสรุ่น + ค่าที่ตั้งไว้ (ใช้โชว์ + เมนู "ตั้งรุ่นนี้เป็นสินค้าสลักชื่อ")
   const skuIds = [...new Set(itemRows.map((r) => str(r.matched_sku_id)).filter((x): x is string => !!x))];
-  const skuParent = new Map<string, string>();
-  for (const r2 of await Promise.all(chunkOf(skuIds).map((c) => admin.from("skus_v2").select("id, parent_sku_id").in("id", c))))
-    for (const r of (r2.data ?? []) as Row[]) if (r.parent_sku_id) skuParent.set(String(r.id), String(r.parent_sku_id));
   // รายการที่ยังไม่จับคู่ (เช่น LINE "TTM131-01D") → เดารุ่นจากรหัสร้าน (ตัวเดียวกับสถานีแพ็ก lib/packing shopCodeGuesses) — อ่านอย่างเดียว ไม่บันทึกการจับคู่
   const unmatchedCodes = [...new Set(itemRows.filter((r) => !r.matched_sku_id && !r.matched_parent_sku_id && r.sku_code).map((r) => String(r.sku_code)))];
+  const guesses = [...new Set(unmatchedCodes.flatMap((c) => shopCodeGuesses(c)))];
+  const [skuParentRes, guessRes] = await Promise.all([
+    Promise.all(chunkOf(skuIds).map((c) => admin.from("skus_v2").select("id, parent_sku_id").in("id", c))),
+    Promise.all(chunkOf(guesses).map((c) => Promise.all([
+      admin.from("skus_v2").select("code, parent_sku_id").in("code", c),
+      admin.from("parent_skus_v2").select("id, code").in("code", c),
+    ]))),
+  ]);
+  const skuParent = new Map<string, string>();
+  for (const r2 of skuParentRes) for (const r of (r2.data ?? []) as Row[]) if (r.parent_sku_id) skuParent.set(String(r.id), String(r.parent_sku_id));
   const guessByCode = new Map<string, string>();
   if (unmatchedCodes.length) {
-    const guesses = [...new Set(unmatchedCodes.flatMap((c) => shopCodeGuesses(c)))];
     const codeParent = new Map<string, string>();
-    for (const c of chunkOf(guesses)) {
-      const [sk, pa] = await Promise.all([
-        admin.from("skus_v2").select("code, parent_sku_id").in("code", c),
-        admin.from("parent_skus_v2").select("id, code").in("code", c),
-      ]);
-      for (const r of (sk.data ?? []) as Row[]) if (r.parent_sku_id) codeParent.set(String(r.code).toUpperCase(), String(r.parent_sku_id));
-      for (const r of (pa.data ?? []) as Row[]) if (!codeParent.has(String(r.code).toUpperCase())) codeParent.set(String(r.code).toUpperCase(), String(r.id));
-    }
+    for (const [sk] of guessRes) for (const r of (sk.data ?? []) as Row[]) if (r.parent_sku_id) codeParent.set(String(r.code).toUpperCase(), String(r.parent_sku_id));
+    for (const [, pa] of guessRes) for (const r of (pa.data ?? []) as Row[]) if (!codeParent.has(String(r.code).toUpperCase())) codeParent.set(String(r.code).toUpperCase(), String(r.id));
     for (const code of unmatchedCodes) { const hit = shopCodeGuesses(code).find((g) => codeParent.has(g)); if (hit) guessByCode.set(code, codeParent.get(hit)!); }
   }
   const parentOf = (r: Row) => str(r.matched_parent_sku_id) ?? (r.matched_sku_id ? skuParent.get(String(r.matched_sku_id)) ?? null : null) ?? (r.sku_code ? guessByCode.get(String(r.sku_code)) ?? null : null);
@@ -323,8 +358,7 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     return m;
   };
   const cards = group(cardsRes), kinds = group(kindsRes), ins = group(insRes), items = group(itemsRes);
-  const allIns = [...insRes.flatMap((r) => (r.data ?? []) as Row[]), ...((periodIns ?? []) as Row[]).filter((x) => !x.platform_order_id || !allOrders.some((o) => String(o.id) === String(x.platform_order_id)))];
-  const engPrints = await printSummaryOf(admin, "engrave_sheet", allIns.filter((x) => x.engrave === true && str(x.engrave_text)).map((x) => String(x.id)));
+  const engPrints = await engPrintsP;
   /** สถานะงาน + สถานะพิมพ์ของ 1 แถว (ข้อ 3) */
   const workOf = (list: Row[], cardList: Row[], orderStatus: string | null) => {
     const closed = (ENGRAVE_NO_WARN_STATUSES as readonly string[]).includes(String(orderStatus ?? ""));
@@ -339,8 +373,6 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
       print: { state: needs === 0 ? "none" : ok >= needs ? "done" : "todo", engrave_total: engNeed.length, engrave_printed: engDone.length, engrave_last: lastEng, card_total: cardList.length, card_printed: cardDone.length },
     };
   };
-  const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
-  const startToday = new Date(`${today}T00:00:00+07:00`).getTime();
   let rows = allOrders.map((o) => {
     const info = orderInfo(o, lk);
     const auto = classifyNote(info.note);
@@ -374,8 +406,6 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     ...workOf([x], [], null), not_special: false,
   }))] as typeof rows;
   // การ์ดไม่ผูกออเดอร์ (ปุ่ม "การ์ดใหม่") = แถวของตัวเอง — แทนแท็บการ์ดทั้งหมดเดิม (เจ้าของสั่ง 2026-11-25)
-  const { data: looseCards } = await admin.from("order_gift_cards").select("id, order_no, message, printed_at, hand_written_at, updated_at, created_at")
-    .is("platform_order_id", null).is("deleted_at", null).or(`updated_at.gte.${since},and(printed_at.is.null,hand_written_at.is.null)`).order("updated_at", { ascending: false }).limit(300);
   rows = [...rows, ...((looseCards ?? []) as Row[]).map((c) => {
     const w = workOf([], [c], null);
     return {
@@ -392,64 +422,42 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     const missing = [...new Set([...(r.engrave.needs_name && r.work !== "none" ? ["ชื่อที่จะสลัก"] : []), ...r.instructions.flatMap((x) => instructionMissing(x as StageIns, boxOf))])];
     return { ...r, missing, stage: stageOf({ work: r.work as "none" | "todo" | "done", closed: r.closed, print: r.print, missing }) as InsStage | null };
   }) as typeof rows;
-  const hiddenRows = rows.filter((r) => r.not_special);
-  rows = rows.filter((r) => !r.not_special);
-  // ต้องส่งภายในพรุ่งนี้ (เวลาไทย) หรือเลยกำหนด · แพ็กแล้วแต่งานพิเศษยังไม่เสร็จ (ข้อ 3-4)
-  const endTomorrow = startToday + 2 * 86_400_000;
-  const special = (r: (typeof rows)[number]) => r.kind.card || r.kind.engrave || r.special_wrap.length > 0 || r.instructions.length > 0;
-  const dueSoon = (r: (typeof rows)[number]) => !r.closed && r.work !== "done" && special(r) && !!r.ship_by_at && new Date(r.ship_by_at).getTime() < endTomorrow && r.status !== "shipped";
-  const packedUndone = (r: (typeof rows)[number]) => (!!r.packed_at || r.status === "packed") && r.work !== "done" && special(r) && r.status !== "cancelled";
-  const open = (r: (typeof rows)[number]) => !r.closed;
+  // ต้องส่งภายในพรุ่งนี้ (เวลาไทย) หรือเลยกำหนด · แพ็กแล้วแต่งานพิเศษยังไม่เสร็จ (ข้อ 3-4) — กฎกลาง lib/order-ops-stage (หน้าจอใช้ตัวเดียวกันตอนคัดเอง)
+  const chk = noteRowChecks();
+  const live = rows.filter((r) => !r.not_special);
   const counts = {
     // สถานะงาน (การ์ดตัวเลข · ข้อ 4) — ไม่นับออเดอร์ที่ส่งแล้ว/ยกเลิก ในงานค้าง
-    no_ins: rows.filter((r) => r.work === "none" && open(r)).length,
-    ins_todo: rows.filter((r) => r.work === "todo").length,
-    print_todo: rows.filter((r) => r.print.state === "todo" && open(r)).length,
-    done_today: rows.filter((r) => r.instructions.some((x) => x.status === "done" && new Date(String(x.done_at ?? 0)).getTime() >= startToday)).length,
-    chat: rows.filter((r) => r.kind.chat).length,
-    card: rows.filter((r) => r.kind.card).length,
-    card_todo: rows.filter((r) => r.kind.card && !r.cards.some((c) => c.printed_at || c.hand_written_at)).length,
-    engrave: rows.filter((r) => r.kind.engrave).length,
-    engrave_missing: rows.filter((r) => r.engrave.needs_name).length,
+    no_ins: live.filter((r) => r.work === "none" && chk.open(r)).length,
+    ins_todo: live.filter((r) => r.work === "todo").length,
+    print_todo: live.filter((r) => r.print.state === "todo" && chk.open(r)).length,
+    done_today: live.filter(chk.doneToday).length,
+    chat: live.filter((r) => r.kind.chat).length,
+    card: live.filter((r) => r.kind.card).length,
+    card_todo: live.filter((r) => r.kind.card && !r.cards.some((c) => c.printed_at || c.hand_written_at)).length,
+    engrave: live.filter((r) => r.kind.engrave).length,
+    engrave_missing: live.filter((r) => r.engrave.needs_name).length,
     // ยังไม่ส่งไปคำสั่งสลัก (ไม่นับที่ส่งแล้ว/ยกเลิก) — ตัวเลขบนปุ่มส่วน "งานเข้า"
-    engrave_todo: rows.filter((r) => r.kind.engrave && !r.instructions.some((i) => i.engrave) && !(ENGRAVE_NO_WARN_STATUSES as readonly string[]).includes(String(r.status ?? ""))).length,
-    other: rows.filter((r) => r.note && !r.kind.card && !r.kind.engrave).length,
-    all: rows.length,
-    due_soon: rows.filter(dueSoon).length,
-    packed_undone: rows.filter(packedUndone).length,
-    hidden: hiddenRows.length,
-    ...Object.fromEntries(Object.entries(countStages(rows as unknown as { stage: InsStage | null }[])).map(([k, v]) => [`stage_${k}`, v])),
-    open: (rows as unknown as { stage: InsStage | null }[]).filter((r) => r.stage && r.stage !== "done").length,
+    engrave_todo: live.filter((r) => r.kind.engrave && !r.instructions.some((i) => i.engrave) && !(ENGRAVE_NO_WARN_STATUSES as readonly string[]).includes(String(r.status ?? ""))).length,
+    other: live.filter((r) => r.note && !r.kind.card && !r.kind.engrave).length,
+    all: live.length,
+    due_soon: live.filter(chk.dueSoon).length,
+    packed_undone: live.filter(chk.packedUndone).length,
+    hidden: rows.length - live.length,
+    ...Object.fromEntries(Object.entries(countStages(live as unknown as { stage: InsStage | null }[])).map(([k, v]) => [`stage_${k}`, v])),
+    open: (live as unknown as { stage: InsStage | null }[]).filter((r) => r.stage && r.stage !== "done").length,
   };
   if (sp.get("counts") === "1") return { counts, days };
-  // กรองสถานะงาน (state) + ชนิด (kind) — tab เดิมยังใช้ได้
-  const state = sp.get("state") ?? (sp.get("tab") === "engrave_missing" ? "engrave_missing" : sp.get("tab") ? "all" : "no_ins");
-  const kindF = sp.get("kind") ?? (["card", "engrave", "other"].includes(sp.get("tab") ?? "") ? sp.get("tab") : "");
-  if (state === "no_ins") rows = rows.filter((r) => r.work === "none" && open(r));
-  else if (state === "ins_todo") rows = rows.filter((r) => r.work === "todo");
-  else if (state === "engrave_missing") rows = rows.filter((r) => r.engrave.needs_name);
-  else if (state === "print_todo") rows = rows.filter((r) => r.print.state === "todo" && open(r));
-  else if (state === "done_today") rows = rows.filter((r) => r.instructions.some((x) => x.status === "done" && new Date(String(x.done_at ?? 0)).getTime() >= startToday));
-  else if (state === "due_soon") rows = rows.filter(dueSoon);
-  else if (state === "packed_undone") rows = rows.filter(packedUndone);
-  else if (state === "hidden") rows = hiddenRows;
-  else if (state === "open") rows = rows.filter((r) => { const st = (r as unknown as { stage: InsStage | null }).stage; return !!st && st !== "done"; });
-  else if ((INS_STAGES as string[]).includes(state)) rows = rows.filter((r) => (r as unknown as { stage: InsStage | null }).stage === state);
-  if (kindF === "card") rows = rows.filter((r) => r.kind.card);
-  else if (kindF === "engrave") rows = rows.filter((r) => r.kind.engrave);
-  else if (kindF === "chat") rows = rows.filter((r) => r.kind.chat);
-  else if (kindF === "other") rows = rows.filter((r) => r.note && !r.kind.card && !r.kind.engrave);
   // ต้องส่งก่อน ขึ้นก่อน (ข้อ 5) — ไม่มีกำหนดส่ง/ส่งแล้ว ต่อท้าย เรียงใหม่สุดก่อน
   const shipKey = (r: (typeof rows)[number]) => (r.ship_by_at && !r.closed && r.status !== "shipped" ? r.ship_by_at : "9999");
   rows.sort((a, b) => shipKey(a).localeCompare(shipKey(b)) || String(b.ordered_at ?? "").localeCompare(String(a.ordered_at ?? "")));
+  // รุ่นที่ชื่อมีคำว่า "สลัก" แต่ยังไม่ได้ตั้ง "สินค้าสลักชื่อ" — แค่แนะนำ ไม่ตั้งให้เอง
+  const suggest = ((suggestRes.data ?? []) as Row[]).map((r) => ({ id: String(r.id), code: str(r.code), name: str(r.name_th) }));
+  // full=1 → ทุกแถว (รวมที่ซ่อน · แต่ละแถวมี not_special) หน้าจอคัดเองด้วย filterNoteRows
+  if (full) return { rows, counts, days, suggest, full: true };
+  // กรองสถานะงาน (state) + ชนิด (kind) — tab เดิมยังใช้ได้
+  rows = filterNoteRows(rows, state, kindF ?? "");
   const qq = cleanQ(sp.get("q") ?? "").toLowerCase();
   if (qq) rows = rows.filter((r) => `${r.order_no ?? ""} ${r.note ?? ""} ${r.customer_name ?? ""}`.toLowerCase().includes(qq));
-  // รุ่นที่ชื่อมีคำว่า "สลัก" แต่ยังไม่ได้ตั้ง "สินค้าสลักชื่อ" — แค่แนะนำ ไม่ตั้งให้เอง
-  let suggest: { id: string; code: string | null; name: string | null }[] = [];
-  if (kindF === "engrave" || state === "engrave_missing") {
-    const { data: sg } = await admin.from("parent_skus_v2").select("id, code, name_th").ilike("name_th", "%สลัก%").is("engrave_mode", null).eq("is_active", true).order("code").limit(30);
-    suggest = ((sg ?? []) as Row[]).map((r) => ({ id: String(r.id), code: str(r.code), name: str(r.name_th) }));
-  }
   return { rows, counts, days, suggest };
 }
 

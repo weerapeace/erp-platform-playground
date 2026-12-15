@@ -33,7 +33,7 @@ import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
-import { INS_STAGE_INFO, INS_STAGES, stageText, type InsStage } from "@/lib/order-ops-stage";
+import { INS_STAGE_INFO, INS_STAGES, filterNoteRows, stageText, type InsStage } from "@/lib/order-ops-stage";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
 import { EngraveLookHover } from "@/components/engrave-look";
@@ -356,8 +356,12 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
   const canManage = usePermission("order_ops.manage");
   const t = useT();
   const canDeleteIns = usePermission("order_ops.delete");
-  const [rows, setRows] = useState<NoteRow[] | null>(null);
-  const [suggest, setSuggest] = useState<{ id: string; code: string | null; name: string | null }[]>([]);
+  // ความเร็ว (2026-12-15): โหลดทุกแถวของช่วงวันครั้งเดียว (full=1) แล้วคัดตามการ์ด/แท็บในเครื่อง — กดสลับขึ้นทันที
+  //   โหลดใหม่เฉพาะเปลี่ยนช่วงวัน หรือหลังบันทึก · ระหว่างโหลดใหม่ตารางเดิมยังโชว์อยู่ (ไม่ล้างจอ)
+  const [allRows, setAllRows] = useState<NoteRow[] | null>(null);
+  const [allSuggest, setAllSuggest] = useState<{ id: string; code: string | null; name: string | null }[]>([]);
+  const rows = useMemo(() => (allRows ? filterNoteRows(allRows, tab, kind) : null), [allRows, tab, kind]);
+  const suggest = kind === "engrave" || tab === "engrave_missing" ? allSuggest : [];
   const [err, setErr] = useState<string | null>(null);
   /** เปลี่ยนค่า = ล้างแถวที่ติ๊กในตารางกลาง (selectionResetKey) */
   const [resetKey, setResetKey] = useState(0);
@@ -373,14 +377,20 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
   const { options: opsOptions, reload: reloadOpsOptions } = useOpsOptions();
   const onCountsRef = useRef(onCounts); onCountsRef.current = onCounts;
 
+  /** เลขรอบโหลด — คำตอบของรอบเก่าที่มาช้า (เช่น เปลี่ยนช่วงวันรัว ๆ) ไม่ทับรอบใหม่ */
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setErr(null);
     try {
-      const j = await gcJson<{ rows: NoteRow[]; counts: Counts; suggest?: { id: string; code: string | null; name: string | null }[] }>(`/api/order-gift-cards?view=notes&state=${tab}&kind=${kind}&days=${days}`);
-      setRows(j.rows); setSuggest(j.suggest ?? []); onCountsRef.current(j.counts);
-    } catch (e) { setErr((e as Error).message); }
-  }, [tab, kind, days]);
-  useEffect(() => { setRows(null); setResetKey((k) => k + 1); void load(); }, [load]);
+      const j = await gcJson<{ rows: NoteRow[]; counts: Counts; suggest?: { id: string; code: string | null; name: string | null }[] }>(`/api/order-gift-cards?view=notes&full=1&days=${days}`);
+      if (seq !== loadSeq.current) return;
+      setAllRows(j.rows); setAllSuggest(j.suggest ?? []); onCountsRef.current(j.counts);
+    } catch (e) { if (seq === loadSeq.current) setErr((e as Error).message); }
+  }, [days]);
+  // เปลี่ยนช่วงวัน = ข้อมูลคนละชุด → ล้างแล้วโหลดใหม่ · เปลี่ยนการ์ด/แท็บ = คัดในเครื่อง ไม่ต้องโหลด
+  useEffect(() => { setAllRows(null); void load(); }, [load]);
+  useEffect(() => { setResetKey((k) => k + 1); }, [tab, kind, days]);
 
   /** เปิดคำสั่งที่มีอยู่ (โหลดใบเต็ม) */
   const openExisting = useCallback(async (id: string) => {

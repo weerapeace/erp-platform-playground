@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countStages, instructionMissing, stageOf, stageText, INS_STAGES } from "../order-ops-stage";
+import { countStages, filterNoteRows, instructionMissing, stageOf, stageText, INS_STAGES } from "../order-ops-stage";
 
 const box = (c: string) => (c.includes("การ์ด") ? "card" : c.includes("เปลี่ยน") ? "swap" : "none");
 
@@ -30,5 +30,32 @@ describe("order-ops-stage (สถานะคำสั่งพิเศษ 5 �
     expect(stageText("print", [])).toBe("รอพิมพ์");
     const c = countStages([{ stage: "print" }, { stage: "print" }, { stage: "done" }, { stage: null }] as never);
     expect(Object.keys(c).sort()).toEqual([...INS_STAGES].sort());
+  });
+});
+
+describe("filterNoteRows — คัดรายการงานพิเศษ (API + หน้าจอใช้ตัวเดียวกัน)", () => {
+  const NOW = new Date("2026-12-15T10:00:00+07:00").getTime();
+  const base = { work: "none", closed: false, status: "ready", ship_by_at: null, packed_at: null, note: "ขอการ์ด", special_wrap: [], kind: { card: true, engrave: false }, print: { state: "none" }, engrave: { needs_name: false }, instructions: [], stage: "waiting" as const, not_special: false };
+  const rows = [
+    { ...base, id: "a" },
+    { ...base, id: "b", work: "todo", kind: { card: false, engrave: true }, stage: "print" as const, print: { state: "todo" } },
+    { ...base, id: "c", not_special: true },
+    { ...base, id: "d", ship_by_at: "2026-12-16T12:00:00+07:00" },
+    { ...base, id: "e", closed: true, status: "shipped", stage: null },
+    { ...base, id: "f", work: "done", stage: "done" as const, instructions: [{ status: "done", done_at: "2026-12-15T08:00:00+07:00" }] },
+  ];
+  const ids = (state: string, kind = "") => filterNoteRows(rows, state, kind, NOW).map((r) => r.id);
+  it("ซ่อน 'ไม่ใช่งานพิเศษ' ทุกแท็บ ยกเว้นแท็บ hidden", () => {
+    expect(ids("all")).not.toContain("c");
+    expect(ids("hidden")).toEqual(["c"]);
+  });
+  it("สถานะ + ชนิด", () => {
+    expect(ids("no_ins")).toEqual(["a", "d"]);
+    expect(ids("open")).toEqual(["a", "b", "d"]);
+    expect(ids("print")).toEqual(["b"]);
+    expect(ids("all", "engrave")).toEqual(["b"]);
+    expect(ids("open", "card")).toEqual(["a", "d"]);
+    expect(ids("due_soon")).toEqual(["d"]);
+    expect(ids("done_today")).toEqual(["f"]);
   });
 });
