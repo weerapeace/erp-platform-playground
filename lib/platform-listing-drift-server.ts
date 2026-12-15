@@ -663,6 +663,7 @@ function itemsOf(ctx: Ctx): DriftItem[] {
     if (it.key === "images" && it.state === "unknown" && !ctx.sys.imageRefs.length) return { ...it, sendable: false, cannot: null };
     if (it.key === "desc_images" && it.state === "unknown" && !ctx.sys.descImageRefs?.length) return { ...it, sendable: false, cannot: null };
     if (it.key === "variant_images" && it.state === "unknown" && !ctx.sys.variants.some((x) => x.image)) return { ...it, sendable: false, cannot: null };
+    if (it.key === "variant_images" && !ctx.sys.variants.some((x) => x.image)) return { ...it, sendable: false, cannot: "ระบบยังไม่มีรูปตัวเลือก — เลือก “ยึดร้าน” เพื่อดึงรูปบนร้านเข้าระบบ" };
     if (it.state === "unknown" && !FIRST_SEND_KEYS.includes(it.key)) return { ...it, sendable: false, cannot: null };
     if (it.key === "attrs" && ctx.code !== "shopee") return { ...it, sendable: false, cannot: "ยังส่งข้อมูลจำเพาะของร้านนี้จากระบบไม่ได้ — แก้ในลิ้นชักสินค้าบนร้าน" };
     let cannot: string | null;

@@ -327,3 +327,31 @@ describe("BSAC007 (2026-12-15): รหัสท้ายชื่อ + รูป
     expect(compareVariantImages(s, sh, { vimg_sys: vSysSig(s), vimg_shop: vShopSig(sh) }).state).toBe("same");
   });
 });
+
+import { shopVariantOf as svOf } from "@/lib/platform-listing-drift";
+describe("SHB05 (2026-12-15): รหัสชุดรวมบนร้าน + ระบบไม่มีรูปตัวเลือก", () => {
+  const s = sys({ variants: [{ code: "SHB05-01", values: ["ดำ"], price: 390, image: null }, { code: "SHB05-02", values: ["ครีม"], price: 390, image: null }] });
+  const sh = shop({ variants: [
+    { code: "SHB05-01+BSAC007-10", label: "Color: ดำ | 01", values: ["ดำ"], price: 450, image: "https://a" },
+    { code: "SHB05-02+BSAC007-14", label: "Color: ครีม | 02", values: ["ครีม"], price: 450, image: "https://b" },
+    { code: "ZZZ-99", label: "แปลก", price: 1, image: "https://z" },
+  ] });
+  it("จับคู่ชุดรวมได้ · ราคาไม่เทียบ", () => {
+    expect(svOf(sh.variants, "SHB05-01")?.code).toBe("SHB05-01+BSAC007-10");
+    expect(svOf(sh.variants, "SHB05-0")).toBeNull();
+    const p = comparePrice(s, sh);
+    expect(p.state).toBe("unknown");
+    expect(p.summary).toContain("ชุดรวม");
+  });
+  it("ระบบ 0 รูป แต่ร้านมี = ไม่ตรง", () => {
+    const v = compareVariantImages(s, sh, null);
+    expect(v.state).toBe("diff");
+    expect(v.rows?.length).toBe(2);
+  });
+  it("ตารางมีแถวที่จับคู่ไม่ได้ท้ายตาราง", () => {
+    const tb = variantTable(s, sh);
+    expect(tb.map((r) => r.code)).toEqual(["SHB05-01", "SHB05-02", "ZZZ-99"]);
+    expect(tb[2].unmatched).toBe(true);
+    expect(tb[0].bundle).toBe("SHB05-01+BSAC007-10");
+  });
+});

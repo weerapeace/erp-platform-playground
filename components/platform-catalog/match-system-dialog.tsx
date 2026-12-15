@@ -190,8 +190,8 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
   const priceItem = itemOf("price");
   const priceOpen = !!priceItem && canPublish && !priceItem.ignored && (priceItem.sendable || (priceItem.state === "diff" && !!priceItem.cannot));
   /** แถวที่ยังต่าง (ไม่นับแถวที่จำไว้ว่าใช้ของร้าน) */
-  const rowDiff = (k: RowKeepKey) => optTable.filter((r) => r.shop && !(k === "price" ? r.kept?.price : k === "options" ? r.kept?.name : r.kept?.image)
-    && (k === "price" ? r.priceDiff : k === "options" ? r.nameDiff : r.imageMissing || looks?.[r.code.trim().toUpperCase()] === "diff")).map((r) => r.code);
+  const rowDiff = (k: RowKeepKey) => optTable.filter((r) => r.shop && !r.unmatched && !(k === "price" ? r.kept?.price : k === "options" ? r.kept?.name : r.kept?.image)
+    && (k === "price" ? r.priceDiff : k === "options" ? r.nameDiff : r.imageMissing || (!!r.shop.image && !r.sys.image) || looks?.[r.code.trim().toUpperCase()] === "diff")).map((r) => r.code);
   const slotDiff = (k: SlotKey) => { const n = slotN(k); const lk = slotLooks?.[k]; return Array.from({ length: n }, (_, i) => i).filter((i) => !lk || lk[i] !== "same"); };
 
   /** เรื่องนี้เลือกทีละรายการไหม (rows = ตารางตัวเลือก · slots = รูปทีละช่อง · attrs = ข้อมูลจำเพาะทีละช่อง · null = ทั้งเรื่อง) */
@@ -628,6 +628,17 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                       )}
                       {per === "attrs" && <AttrTable fields={it.fields ?? []} pick={attrPick} onPick={pickAttr} canShop={canAdoptOf(it) && !sending} canSys={canSysOf(it) && !sending} />}
                       {!per && it.key === "description" && it.text && <DescCompare before={it.text.before} after={it.text.after} />}
+                      {it.key === "description" && (() => {
+                        // เจ้าของ 2026-12-15: กางรายละเอียดแล้วเห็นรูปในรายละเอียดด้วย (ดูอย่างเดียว · เลือกส่ง/ดึงที่เรื่อง "รูปในรายละเอียด" — นับปุ่มล่างไม่ซ้ำ)
+                        const di = itemOf("desc_images");
+                        if (!di?.media || (!di.media.before.length && !di.media.after.length)) return null;
+                        return (
+                          <div className="space-y-1">
+                            <div className="text-xs font-medium text-slate-700">{t("รูปในรายละเอียด", "Description images")} <span className="font-normal text-slate-400">· {t("เลือกส่ง/ดึงที่เรื่อง “รูปในรายละเอียด”", "pick send/pull under “Description images”")}</span></div>
+                            <ImagesCompare before={di.media.before} after={di.media.after} shopName={shopName} looks={slotLooks?.desc_images ?? null} lookBusy={lookBusy} />
+                          </div>
+                        );
+                      })()}
                       {!per && it.key === "title" && (
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <div><div className="mb-0.5 text-[11px] text-slate-400">{t("บนร้าน", "On the shop")}</div><div className="break-words">{it.before}</div></div>
@@ -947,21 +958,22 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
   const [idx, setIdx] = useState(-1);
   const up = (c: string) => c.trim().toUpperCase();
   const lookOf = (r: VariantTableRow): Look | null => (looks ? looks[up(r.code)] ?? null : null);
-  const imgDiff = (r: VariantTableRow) => r.imageMissing || lookOf(r) === "diff";
+  const imgDiff = (r: VariantTableRow) => r.imageMissing || (!!r.shop?.image && !r.sys.image && !r.unmatched) || lookOf(r) === "diff";
   const diffOf = (r: VariantTableRow, a: RowKeepKey) => (a === "price" ? r.priceDiff : a === "options" ? r.nameDiff : imgDiff(r));
   const keptOf = (r: VariantTableRow, a: RowKeepKey) => !!(a === "price" ? r.kept?.price : a === "options" ? r.kept?.name : r.kept?.image);
-  const counts: Record<RowKeepKey, number> = { price: rows.filter((r) => r.shop && r.priceDiff).length, options: rows.filter((r) => r.shop && r.nameDiff).length, variant_images: rows.filter((r) => r.shop && imgDiff(r)).length };
+  const counts: Record<RowKeepKey, number> = { price: rows.filter((r) => r.shop && !r.unmatched && r.priceDiff).length, options: rows.filter((r) => r.shop && !r.unmatched && r.nameDiff).length, variant_images: rows.filter((r) => r.shop && !r.unmatched && imgDiff(r)).length };
   const first = (["price", "options", "variant_images"] as RowKeepKey[]).find((a) => counts[a] > 0) ?? "price";
   const [aspectSel, setAspect] = useState<RowKeepKey>(first);
   const aspect = only ?? aspectSel;
-  const [onlyDiff, setOnlyDiff] = useState(true);
+  // เจ้าของ 2026-12-15: โชว์ทุกตัวเลือกเป็นค่าเริ่ม (เทียบด้วยตา "บางทีระบบอ่านผิด")
+  const [onlyDiff, setOnlyDiff] = useState(false);
   const LABEL: Record<RowKeepKey, string> = { price: t("ราคา", "Price"), options: t("ชื่อตัวเลือก", "Option name"), variant_images: t("รูปตัวเลือก", "Option image") };
   const shown = rows.filter((r) => !onlyDiff || (r.shop && (diffOf(r, aspect) || keptOf(r, aspect) || pick[aspect][r.code] || (aspect === "price" && priceEdit[r.code] != null))));
   const runN = Object.keys(pick[aspect]).length + (aspect === "price" ? Object.keys(priceEdit).length : 0);
-  const pickable = shown.filter((r) => r.shop).map((r) => r.code);
+  const pickable = shown.filter((r) => r.shop && !r.unmatched).map((r) => r.code);
   /** ปุ่มทำแถวเดียว (PC = คอลัมน์ท้าย · มือถือ = บรรทัดใต้แถว) */
   const rowBtns = (r: VariantTableRow) => {
-    if (!onRunOne || !r.shop || disabled) return null;
+    if (!onRunOne || !r.shop || r.unmatched || disabled) return null;
     const typed = aspect === "price" && priceEdit[r.code] != null;
     const needs = typed || (diffOf(r, aspect) && !keptOf(r, aspect));
     if (!needs) return null;
@@ -1013,12 +1025,13 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
               const lk = lookOf(r);
               const iDiff = imgDiff(r);
               const kept = keptOf(r, aspect);
-              const canS = !!r.shop && canShop[aspect] && !disabled, canY = !!r.shop && canSys[aspect] && !disabled;
+              const canS = !!r.shop && !r.unmatched && canShop[aspect] && !disabled, canY = !!r.shop && !r.unmatched && !(aspect === "price" && r.bundle) && canSys[aspect] && !disabled;
               return (
                 <Fragment key={r.code}>
                 <tr className="align-middle">
                   <td className={`px-1.5 py-1.5 font-mono text-[11px] ${r.shop && diffOf(r, aspect) ? "font-semibold text-orange-700" : "text-slate-600"}`}>
                     {r.code}
+                    {r.bundle && <div className="font-sans text-[10px] text-slate-500" title={r.bundle}>{t("บนร้านเป็นชุดรวม", "Bundle on shop")}{aspect === "price" ? t(" · ไม่เทียบราคา", " · price not compared") : ""}</div>}
                     {kept && <div className="mt-0.5 flex items-center gap-1 font-sans text-[10px] text-emerald-700">{t("ใช้ของร้าน (จำไว้)", "Keeping shop")}{onUnkeep && <button type="button" disabled={!!busyKey} onClick={() => onUnkeep(aspect, r.code)} className="text-slate-500 underline disabled:opacity-50">{busyKey === `uk-${aspect}-${r.code}` ? "…" : t("เลิกจำ", "undo")}</button>}</div>}
                   </td>
                   <td className="px-1.5 py-1">
@@ -1039,6 +1052,12 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
                     ) : <span className="text-[11px] text-slate-400">{t("ไม่มีตัวเลือกนี้บนร้าน", "Not on the shop")}</span>}
                   </td>
                   <td className="px-1.5 py-1">
+                    {r.unmatched ? (
+                      <div className="flex items-center gap-2 px-1.5">
+                        {thumb(null, false)}
+                        <span className="text-[11px] text-orange-700">{t("จับคู่ SKU ไม่ได้ — รหัสบนร้านไม่ตรงกับ SKU ไหนในระบบ", "No matching SKU — the shop code matches no system SKU")}</span>
+                      </div>
+                    ) :
                     <button type="button" disabled={!canY} onClick={() => onPick(aspect, [r.code], "sys")} className={cellCls(p === "sys", "sys", canY)} aria-pressed={p === "sys"}>
                       {thumb(r.sys.image, false)}
                       <div className="min-w-0">
@@ -1046,11 +1065,11 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
                         <div className={r.priceDiff ? "rounded bg-emerald-50 px-1 text-emerald-800" : "text-slate-500"}>{priceCell(r.sys)}</div>
                         {p === "sys" && <div className="text-[10px] font-medium text-violet-700"><Icon name="done" /> {t("ส่งอันนี้ขึ้นร้าน", "Send this")}</div>}
                       </div>
-                    </button>
+                    </button>}
                   </td>
                   {aspect === "price" && onPriceEdit && (
                     <td className="px-1.5 py-1">
-                      <PriceTypeBox value={priceEdit[r.code] ?? null} disabled={disabled || !canPriceEdit || !r.shop} onChange={(v) => onPriceEdit(r.code, v)} />
+                      <PriceTypeBox value={priceEdit[r.code] ?? null} disabled={disabled || !canPriceEdit || !r.shop || !!r.bundle} onChange={(v) => onPriceEdit(r.code, v)} />
                       {priceEdit[r.code] != null && <div className="text-[10px] font-medium text-violet-700">{t("ส่งราคานี้", "Send this price")}</div>}
                     </td>
                   )}
@@ -1060,7 +1079,8 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
                 </Fragment>
               );
             })}
-            {!shown.length && <tr><td colSpan={5} className="px-2 py-3 text-center text-[11px] text-slate-500">{t(`${LABEL[aspect]}ตรงทุกแถว — เอาติ๊ก “โชว์เฉพาะแถวที่ไม่ตรง” ออกเพื่อดูทั้งหมด`, `${LABEL[aspect]} matches on every row — untick “Only rows that differ” to see all`)}</td></tr>}
+            {!shown.length && rows.length > 0 && <tr><td colSpan={5} className="px-2 py-3 text-center text-[11px] text-slate-500">{t(`${LABEL[aspect]}ตรงทุกแถว — เอาติ๊ก “โชว์เฉพาะแถวที่ไม่ตรง” ออกเพื่อดูทั้งหมด`, `${LABEL[aspect]} matches on every row — untick “Only rows that differ” to see all`)}</td></tr>}
+            {!rows.length && <tr><td colSpan={5} className="px-2 py-3 text-center text-[11px] text-slate-500">{t("ไม่มีตัวเลือก", "No options")}</td></tr>}
           </tbody>
         </table>
       </div>

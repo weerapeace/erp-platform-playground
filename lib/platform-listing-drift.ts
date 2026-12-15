@@ -57,6 +57,8 @@ export type VariantTableRow = {
   shop: { label: string; image: string | null; price: number | null; pay?: number | null; special?: number | null } | null;
   sys: { label: string; image: string | null; price: number | null; pay?: number | null; special?: number | null };
   nameDiff: boolean; priceDiff: boolean; imageMissing: boolean;
+  /** ตัวเลือกบนร้านที่จับคู่ SKU ในระบบไม่ได้ (โชว์รูปร้านให้เห็น · เลือกฝั่งไม่ได้) */ unmatched?: boolean;
+  /** รหัสบนร้านเป็นชุดรวม (เช่น SHB05-07+BSAC007-07) — ราคาไม่เทียบ/ไม่ส่ง */ bundle?: string;
   /** เลือก "ใช้ของร้าน" ไว้ทีละแถว (2026-12-14) */
   kept?: { name?: boolean; price?: boolean; image?: boolean };
 };
@@ -180,8 +182,12 @@ const samePrice = (a: number | null | undefined, b: number | null | undefined) =
 /** ตัวเลือกบนร้านของ SKU นี้ (จับคู่ด้วยรหัส) */
 export function shopVariantOf(shop: ShopVariant[], code: string): ShopVariant | null {
   const c = normCode(code);
-  return shop.find((v) => normCode(v.code) === c) ?? (shop.length === 1 && !shop[0].code ? shop[0] : null);
+  if (!c) return shop.length === 1 && !shop[0].code ? shop[0] : null;
+  // ชุดรวมบนร้าน "SHB05-07+BSAC007-07" (กระเป๋า + ของแถม) = ตัวเลือก SHB05-07 — กติกาเดียวกับตัวส่ง (lib/listing-option-sync skuMatchesSys) · 🐛 2026-12-15 SHB05 จับคู่ไม่ได้ทั้ง 9 ตัว
+  return shop.find((v) => normCode(v.code) === c) ?? shop.find((v) => isBundleOf(v.code, code)) ?? (shop.length === 1 && !shop[0].code ? shop[0] : null);
 }
+/** รหัสบนร้านเป็น "ชุดรวม" ที่ขึ้นต้นด้วยรหัสนี้ (เช่น SHB05-07+BSAC007-07) — ราคาบนร้านรวมของในชุด ไม่เทียบราคากับ SKU เดี่ยว */
+export const isBundleOf = (shopCode: string | null | undefined, sysCode: string): boolean => normCode(shopCode).startsWith(`${normCode(sysCode)}+`);
 
 // ───────── เทียบทีละเรื่อง ─────────
 export function compareImages(sys: SystemValues, shop: ShopValues, sync: SysSync | null | undefined): Omit<DriftItem, "sendable" | "cannot"> {
@@ -258,7 +264,7 @@ export function priceRows(sys: SystemValues, shop: ShopValues): DriftRow[] {
   for (const v of sys.variants) {
     if (v.price == null) continue;
     const sv = shopVariantOf(shop.variants, v.code);
-    if (!sv) continue;
+    if (!sv || isBundleOf(sv.code, v.code)) continue;
     const diff = !samePrice(sv.price, v.price)
       || (v.special !== undefined && sv.special !== undefined && !samePrice(sv.special ?? null, v.special ?? null))
       || (v.pay !== undefined && sv.pay !== undefined && !samePrice(sv.pay ?? null, v.pay ?? null));
@@ -267,7 +273,9 @@ export function priceRows(sys: SystemValues, shop: ShopValues): DriftRow[] {
   return rows;
 }
 export function comparePrice(sys: SystemValues, shop: ShopValues): Omit<DriftItem, "sendable" | "cannot"> {
-  const priced = sys.variants.filter((v) => v.price != null && shopVariantOf(shop.variants, v.code));
+  const matched = sys.variants.filter((v) => v.price != null && shopVariantOf(shop.variants, v.code));
+  const priced = matched.filter((v) => !isBundleOf(shopVariantOf(shop.variants, v.code)?.code, v.code));
+  if (!priced.length && matched.length) return { key: "price", state: "unknown", summary: "ตัวเลือกบนร้านเป็นชุดรวม — ไม่เทียบราคา", before: "—", after: "—", note: `รหัสบนร้านเป็นชุดรวม เช่น ${shopVariantOf(shop.variants, matched[0].code)?.code} (ราคารวมของในชุด) — แก้ราคาบนร้านเอง` };
   if (!priced.length) return { key: "price", state: "unknown", summary: "เทียบราคาไม่ได้", before: "—", after: "—", note: "ไม่มีตัวเลือกที่รหัสตรงกัน หรือระบบยังไม่มีราคา" };
   const rows = priceRows(sys, shop);
   if (!rows.length) return { key: "price", state: "same", summary: "ราคาตรง", before: `${priced.length} ตัวเลือก`, after: `${priced.length} ตัวเลือก` };
@@ -344,7 +352,12 @@ export const shopVariantImageSig = (shop: ShopValues) => listSig(shop.variants.f
 export function compareVariantImages(sys: SystemValues, shop: ShopValues, sync: SysSync | null | undefined): Omit<DriftItem, "sendable" | "cannot"> {
   const withImg = sys.variants.filter((v) => v.image && shopVariantOf(shop.variants, v.code));
   const base = { key: "variant_images" as const, before: `${shop.variants.filter((v) => v.image).length} รูป`, after: `${withImg.length} รูป` };
-  if (!withImg.length) return { ...base, state: "unknown", summary: "ระบบไม่มีรูปตัวเลือก" };
+  if (!withImg.length) {
+    // ระบบไม่มีรูปแต่บนร้านมี = ไม่ตรง (🐛 2026-12-15 SHB05: ร้าน 9 รูป · ระบบ 0 รูป แต่ไม่ส้ม) — เลือก "ยึดร้าน" ดึงเข้าระบบได้
+    const onShop = sys.variants.filter((v) => shopVariantOf(shop.variants, v.code)?.image);
+    if (onShop.length) return { ...base, after: "0 รูป", state: "diff", summary: `ระบบไม่มีรูปตัวเลือก · บนร้านมี ${onShop.length}`, rows: onShop.map((v) => ({ label: v.code, before: "รูปบนร้าน", after: "(ไม่มีรูป)" })) };
+    return { ...base, state: "unknown", summary: "ระบบไม่มีรูปตัวเลือก" };
+  }
   if (sync?.vimg_sys || sync?.vimg_rows) {
     if (sync.vimg_sys && sync.vimg_sys === sysVariantImageSig(sys) && (!sync.vimg_shop || sync.vimg_shop === shopVariantImageSig(shop))) return { ...base, state: "same", summary: "รูปตัวเลือกตรง" };
     // ทีละรหัส: แถวที่จำไว้ว่าตรง (ส่ง/ดึง/หน้าตาเหมือน) และทั้ง 2 ฝั่งยังเป็นรูปเดิม = ตรง
@@ -364,16 +377,23 @@ export function variantTable(sys: SystemValues, shop: ShopValues, sync?: SysSync
   const bad = new Set(optionRows(sys, shop).map((r) => r.label));
   const badPrice = new Set(priceRows(sys, shop).map((r) => r.label));
   const kp = keptCodes("price", sys, shop, sync), kn = keptCodes("options", sys, shop, sync), ki = keptCodes("variant_images", sys, shop, sync);
-  return sys.variants.map((v) => {
+  // ตัวเลือกบนร้านที่ไม่ตรงกับ SKU ไหนในระบบ → แถวท้ายตาราง (เห็นรูปร้าน · บอก "จับคู่ SKU ไม่ได้")
+  const used = new Set(sys.variants.map((v) => shopVariantOf(shop.variants, v.code)).filter(Boolean));
+  const extra: VariantTableRow[] = shop.variants.filter((sv) => sv.code && !used.has(sv)).map((sv) => ({
+    code: String(sv.code), shop: { label: sv.values?.length ? sv.values.join(" · ") : sv.label, image: sv.image ?? null, price: sv.price, pay: sv.pay, special: sv.special },
+    sys: { label: "", image: null, price: null }, nameDiff: false, priceDiff: false, imageMissing: false, unmatched: true,
+  }));
+  return [...sys.variants.map((v) => {
     const sv = shopVariantOf(shop.variants, v.code);
     return {
       code: v.code,
       shop: sv ? { label: sv.values?.length ? sv.values.join(" · ") : sv.label, image: sv.image ?? null, price: sv.price, pay: sv.pay, special: sv.special } : null,
       sys: { label: v.values.filter((x) => x.trim()).join(" · ") || v.code, image: v.image ? refImageUrl(v.image, 200) : null, price: v.price, pay: v.pay, special: v.special },
       nameDiff: bad.has(v.code), priceDiff: badPrice.has(v.code), imageMissing: !!v.image && !!sv && !sv.image,
+      ...(sv && isBundleOf(sv.code, v.code) ? { bundle: String(sv.code) } : {}),
       ...(kp.size || kn.size || ki.size ? { kept: { price: kp.has(normCode(v.code)), name: kn.has(normCode(v.code)), image: ki.has(normCode(v.code)) } } : {}),
     };
-  });
+  }), ...extra];
 }
 
 /** ลายเซ็นค่าของช่อง (ไม่สนลำดับ · id ก่อนชื่อ) */
