@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { codeFromFileName, groupPhotos, autoJoin, addToGroup, mergeGroups, splitGroup, removePhotos, fillDates, addDays, groupIssues, emptyGroup, type PlanPhoto } from "../content-plan-photos";
+import { codeCandidates, codeFromFileName, groupPhotos, autoJoin, addToGroup, mergeGroups, splitGroup, removePhotos, fillDates, addDays, groupIssues, emptyGroup, type PlanPhoto } from "../content-plan-photos";
 
 const ph = (name: string): PlanPhoto => ({ key: `k/${name}`, name, code: codeFromFileName(name) });
 
@@ -14,6 +14,19 @@ describe("codeFromFileName", () => {
     expect(codeFromFileName("DSC01234.JPG")).toBeNull();
     expect(codeFromFileName("PXL20261201.jpg")).toBeNull();
     expect(codeFromFileName("photo.png")).toBeNull();
+  });
+});
+
+describe("codeCandidates", () => {
+  it("tries hyphenated and short codes, longest first", () => {
+    expect(codeCandidates("IG-KEY001_1.jpg")).toEqual(["IG-KEY001", "KEY001"]);
+    expect(codeCandidates("CTL106-03 front.jpg")).toEqual(["CTL106-03", "CTL106"]);
+    expect(codeCandidates("ZT3.png")).toEqual(["ZT3"]);
+    expect(codeCandidates("BT01_2.jpg")).toEqual(["BT01"]);
+  });
+  it("skips camera names", () => {
+    expect(codeCandidates("IMG_0042.jpg")).toEqual([]);
+    expect(codeCandidates("DSC01234.JPG")).toEqual([]);
   });
 });
 

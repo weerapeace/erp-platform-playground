@@ -11,7 +11,7 @@
 - ในป๊อปวางแผนแบบ Mass กดขั้น "0 เริ่มจากรูป"
 
 ## กติกา (lib/content-plan-photos.ts · เทสต์ lib/__tests__/content-plan-photos.test.ts)
-- รหัสสินค้าจากชื่อไฟล์ `codeFromFileName` (เช่น `BT01_1.jpg` → BT01 · ข้ามชื่อกล้อง IMG/DSC/PXL…) → หา Parent SKU ด้วย `findParentSkuByCode`
+- รหัสสินค้าจากชื่อไฟล์: `codeCandidates` ลองทีละแบบ ยาวก่อน (`IG-KEY001_1.jpg` → IG-KEY001 · `CTL106-03 front.jpg` → CTL106-03 → CTL106 · `ZT3.png` → ZT3 · ข้ามชื่อกล้อง IMG/DSC/PXL) → หา Parent SKU ด้วย `findParentSkuByCode` (รหัสเดียวกันถามครั้งเดียว) · ไม่เจอ = จับกลุ่มด้วยรหัสแบบง่าย `codeFromFileName`
 - แบ่งแผน: ตามรหัสสินค้า (ไม่รู้รหัส = กลุ่ม "ยังไม่รู้สินค้า") · 1 รูป = 1 แผน · ทั้งหมด = 1 แผน
 - วางเพิ่มทีหลัง: รหัสตรงกลุ่มเดิม = เข้ากลุ่มนั้นเอง (ข้อ 9 · ย้อนได้) · ที่เหลือถาม "เพิ่มเข้ากลุ่ม ▾ / เป็นแผนใหม่" (ข้อ 8)
 - ติ๊กกลุ่ม → รวมเป็นแผนเดียว / ลบ · ติ๊กรูปในกลุ่ม → แยกเป็นแผนใหม่ / เอาออก (ข้อ 10 · useSelectMode + BulkActionBar inline)

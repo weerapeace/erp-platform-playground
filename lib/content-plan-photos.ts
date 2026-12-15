@@ -32,10 +32,12 @@ export const PLAN_PHOTOS_MAX = 120;
 export const PLAN_PHOTO_GROUPS_MAX = 40;
 
 /** คำนำหน้าชื่อไฟล์จากกล้อง/มือถือ — ไม่ใช่รหัสสินค้า */
-const CAMERA_PREFIX = /^(IMG|DSC|DSCF|DSCN|DCIM|PXL|MVIMG|VID|GOPR|SAM|PHOTO|IMAGE|SCREENSHOT|SCAN|WA|LINE|FB|IG|PANO|BURST|HDR|EDIT|COPY|FINAL)$/i;
-const CODE_RE = /^([A-Z]{2,6})(\d{2,5})([A-Z]{0,2})$/;
+const CAMERA_PREFIX = /^(IMG|DSC|DSCF|DSCN|DCIM|PXL|MVIMG|VID|GOPR|SAM|PHOTO|IMAGE|SCREENSHOT|SCAN|WA|LINE|FB|PANO|BURST|HDR|EDIT|COPY|FINAL)$/i;
+const CODE_RE = /^([A-Z]{2,6})(\d{1,5})([A-Z]{0,2})$/;
+const isCamera = (part: string) => CAMERA_PREFIX.test(part.replace(/\d+$/, ""));
 
-/** อ่านรหัสสินค้าจากชื่อไฟล์ เช่น "BT01_front.jpg" → BT01 · "kcpb018-2.png" → KCPB018 · "IMG_0042.jpg" → null */
+/** อ่านรหัสสินค้าจากชื่อไฟล์ (รูปแบบง่าย ตัวอักษร+เลข) เช่น "BT01_front.jpg" → BT01 · "kcpb018-2.png" → KCPB018 · "IMG_0042.jpg" → null
+ *  ใช้จับกลุ่มเมื่อยังหาสินค้าจริงไม่เจอ — ตัวหาจริงลองทุกแบบใน codeCandidates ก่อน */
 export function codeFromFileName(name: string): string | null {
   const base = name.replace(/\.[a-z0-9]{2,5}$/i, "");
   for (const tok of base.toUpperCase().split(/[^A-Z0-9]+/)) {
@@ -44,6 +46,22 @@ export function codeFromFileName(name: string): string | null {
     return tok;
   }
   return null;
+}
+
+/** รหัสที่น่าจะเป็นจากชื่อไฟล์ เรียงจากยาวสุด (ไว้ลองหา Parent SKU ทีละตัว)
+ *  รหัสจริงมีขีดได้ (IG-KEY001 · CTL106-03 · NL-S20-07) หรือเลขหลักเดียว (ZT3) — เช็กข้อมูลจริง 2026-12-15 รูปแบบง่ายครอบคลุมแค่ 76% */
+export function codeCandidates(name: string, max = 4): string[] {
+  const base = name.replace(/\.[a-z0-9]{2,5}$/i, "").toUpperCase();
+  const out: string[] = [];
+  const push = (c: string) => { if (c.length >= 2 && /[A-Z]/.test(c) && /\d/.test(c) && !out.includes(c)) out.push(c); };
+  for (const seg of base.split(/[\s_.,()[\]{}+]+/).filter(Boolean)) {
+    const parts = seg.split("-").filter(Boolean);
+    if (!parts.length || isCamera(parts[0])) continue;
+    for (let k = parts.length; k >= 1; k--) push(parts.slice(0, k).join("-"));
+  }
+  const simple = codeFromFileName(name);
+  if (simple) push(simple);
+  return out.slice(0, max);
 }
 
 let seq = 0;

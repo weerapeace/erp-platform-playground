@@ -29,7 +29,7 @@ import { useUserPref } from "@/lib/use-user-pref";
 import { autoPlanTitle, type PlanPreset } from "@/lib/content-plan-presets";
 import { pickPostSlot, recTimesForDay, isHHMM, type SlotTaken } from "@/lib/content-post-slot";
 import {
-  codeFromFileName, groupPhotos, autoJoin, addToGroup, mergeGroups, splitGroup, removePhotos, fillDates, groupIssues, groupCode,
+  codeFromFileName, codeCandidates, groupPhotos, autoJoin, addToGroup, mergeGroups, splitGroup, removePhotos, fillDates, groupIssues, groupCode,
   PLAN_PHOTOS_MAX, PLAN_PHOTO_GROUPS_MAX, type PlanPhoto, type PlanPhotoGroup, type PlanPhotoProduct, type PlanGroupMode,
 } from "@/lib/content-plan-photos";
 import { createContent, addContentAttachment, deleteContent, type BrandOption, type ContentItem, type RecommendedTimes } from "../data";
@@ -129,10 +129,24 @@ export function useMassPlanPhotos({ active, brands, brandId, setBrandId, platfor
     setHistory((h) => h.slice(0, -1)); setGroups(prev); setSelGroups(new Set()); setSelPhotos(null);
   };
 
-  const resolveCodes = async (photos: PlanPhoto[]) => {
-    const codes = [...new Set(photos.map((p) => p.code).filter((c): c is string => !!c && !products.current.has(c)))];
-    await Promise.all(codes.map(async (c) => { products.current.set(c, (await findParentSkuByCode(c)) ?? null); }));
+  /** หา Parent SKU จากชื่อไฟล์ — ลองรหัสที่น่าจะเป็นทีละตัว (ยาวก่อน) · เจอ = ใช้รหัสจริงจับกลุ่ม · ไม่เจอ = รหัสแบบง่าย (หรือไม่รู้สินค้า) */
+  const asking = useRef(new Map<string, Promise<PlanPhotoProduct | null>>());   // รหัสเดียวกันถามครั้งเดียว (หลายรูปพร้อมกัน)
+  const lookup = (code: string): Promise<PlanPhotoProduct | null> => {
+    if (products.current.has(code)) return Promise.resolve(products.current.get(code) ?? null);
+    let q = asking.current.get(code);
+    if (!q) {
+      q = findParentSkuByCode(code).then((v) => { products.current.set(code, v ?? null); return v ?? null; }, () => null);
+      asking.current.set(code, q);
+    }
+    return q;
   };
+  const resolveCodes = async (photos: PlanPhoto[]): Promise<PlanPhoto[]> => Promise.all(photos.map(async (p) => {
+    for (const c of codeCandidates(p.name)) {
+      const hit = await lookup(c);
+      if (hit) { const code = hit.code.toUpperCase(); products.current.set(code, hit); return { ...p, code }; }
+    }
+    return p;
+  }));
 
   /** ไฟล์ที่วาง/เลือก → ย่อตามกฎจุดนี้ → ตรวจซ้ำในคลัง → อัป → จัดกลุ่ม */
   const addFiles = useCallback(async (files: File[]) => {
@@ -160,10 +174,10 @@ export function useMassPlanPhotos({ active, brands, brandId, setBrandId, platfor
       const photos: PlanPhoto[] = [];
       ok.forEach((f, i) => { const key = r.keys[i]; if (key && !known.has(key)) { known.add(key); photos.push({ key, name: f.name, code: codeFromFileName(f.name) }); } });
       if (!photos.length) { toast.info(t("รูปเหล่านี้อยู่ในรายการแล้ว", "Those photos are already here")); return; }
-      await resolveCodes(photos);
-      if (!groups.length) { commit(groupPhotos(photos, mode).slice(0, PLAN_PHOTO_GROUPS_MAX)); return; }
+      const found = await resolveCodes(photos);
+      if (!groups.length) { commit(groupPhotos(found, mode).slice(0, PLAN_PHOTO_GROUPS_MAX)); return; }
       // ข้อ 9: รหัสตรงกลุ่มเดิม → เข้าเลย · ที่เหลือ → ข้อ 8 ถาม
-      const j = autoJoin(groups, photos);
+      const j = autoJoin(groups, found);
       if (j.joined) commit(j.groups, t(`เพิ่ม ${j.joined} รูปเข้ากลุ่มสินค้าเดิม`, `Added ${j.joined} photo(s) to matching groups`));
       if (j.rest.length) { setPending(j.rest); setPendingTo(""); }
     } finally { setBusy(false); setProg(null); }
