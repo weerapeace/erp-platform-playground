@@ -238,6 +238,15 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     const plain = scope === "all" ? items.filter((i) => !PICK_KEYS.includes(i.key) && sendable(i.key)).map((i) => i.key) : PICK_KEYS.includes(scope) || fill === "shop" ? [] : [scope];
     return { row, slot, plain, prices: inScope("price") ? { ...priceEdit } : {}, label: scope === "all" ? t("ทุกเรื่องที่ไม่ตรง", "everything that differs") : DRIFT_LABEL[scope] };
   };
+  /** ปุ่มท้ายแถว/ใต้รูป (2026-12-15 "ส่งทีละ SKU / ทีละรูป"): ทำเฉพาะแถว/ช่องนั้น · ราคาที่พิมพ์ไว้ในแถวนั้น = ส่งราคาที่พิมพ์ */
+  const planOne = (key: RowKeepKey | SlotKey, id: string | number, side: "shop" | "sys"): Plan => {
+    const row = { price: {}, options: {}, variant_images: {} } as RowPick;
+    const slot = { images: {}, desc_images: {} } as SlotPick;
+    const typed = key === "price" && side === "sys" && priceEdit[String(id)] != null;
+    if (SLOT_KEYS.includes(key as SlotKey)) slot[key as SlotKey] = { [Number(id)]: side };
+    else if (!typed) row[key as RowKeepKey] = { [String(id)]: side };
+    return { row, slot, plain: [], prices: typed ? { [String(id)]: priceEdit[String(id)] } : {}, label: SLOT_KEYS.includes(key as SlotKey) ? `${DRIFT_LABEL[key]} ${t("ช่อง", "slot")} ${Number(id) + 1}` : `${DRIFT_LABEL[key]} ${id}` };
+  };
   /** กดแล้ว: ส่งขึ้นร้าน/บันทึกลงระบบ = ถามยืนยัน 1 ครั้ง · อย่างอื่น (จำไว้/ใช้ชื่อร้าน) ทำเลย */
   const request = (plan: Plan) => {
     const d = derive(plan.row, plan.slot, plan.prices, plan.plain);
@@ -598,7 +607,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                       <ImagesCompare before={it.media.before} after={it.media.after} shopName={shopName}
                         pick={slotPick[it.key as SlotKey]} onPick={(idx, v) => pickSlot(it.key as SlotKey, idx, v)} looks={slotLooks?.[it.key as SlotKey] ?? null} lookBusy={lookBusy}
                         slotable={slotable[it.key as SlotKey]} canSys={it.sendable && canPublish && !sending} canShop={canEdit && !sending}
-                        onRun={() => request(planFor(it.key, null))} />
+                        onRun={() => request(planFor(it.key, null))} onRunOne={(i, side) => request(planOne(it.key as SlotKey, i, side))} />
                       {canEdit && <label className={`mt-1.5 flex items-start gap-1.5 text-[11px] ${canProd ? "text-slate-700" : "text-slate-400"}`}>
                         <input type="checkbox" checked={imgCentralOn} disabled={sending || !canProd} onChange={(e) => setImgCentral(e.target.checked)} className="mt-0.5" />
                         <span>{t("รูปที่เลือก “ใช้ของร้าน” ใช้กับทุกร้าน (แทนรูปเดิมทุกที่ของสินค้านี้ ร้านอื่นจะขึ้นว่าไม่ตรงให้ส่งต่อ)", "Use shop-picked images for every shop (replaces the old image everywhere for this product)")}{!canProd ? t(" · ต้องมีสิทธิ์แก้สินค้า", " · needs product edit permission") : t(" · ไม่ติ๊ก = ใช้เฉพาะร้านนี้", " · unticked = this shop only")}</span>
@@ -612,7 +621,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                         canSys={{ price: priceOpen, options: !!items.find((x) => x.key === "options")?.sendable && canPublish, variant_images: !!items.find((x) => x.key === "variant_images")?.sendable && canPublish }}
                         canShop={{ price: canEdit, variant_images: canEdit, options: canEdit && (OPT_DRAFT_SHOPS.includes(check.platform_code) || (canProd && optCentralOn)) }}
                         onUnkeep={canEdit ? (k, c) => void unkeep(k, c) : undefined} busyKey={busyKey}
-                        onRun={(a) => request(planFor(a, null))} priceEdit={priceEdit} canPriceEdit={!!priceItem && canPublish && !priceItem.ignored}
+                        onRun={(a) => request(planFor(a, null))} onRunOne={(a, code, side) => request(planOne(a, code, side))} priceEdit={priceEdit} canPriceEdit={!!priceItem && canPublish && !priceItem.ignored}
                         onPriceEdit={(code, v) => { setPriceEdit((m) => { const n = { ...m }; if (v == null) delete n[code]; else n[code] = v; return n; }); if (v != null) pickRow("price", [code], null); }}
                         extra={(aspect) => aspect === "options" && canEdit ? (
                           <label className={`flex items-start gap-1.5 text-[11px] ${canProd ? "text-slate-700" : "text-slate-400"}`}>
@@ -680,7 +689,8 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
 // ───────── รูป: 2 แถวเรียงตามลำดับ (บนร้าน / หลังส่ง) + กดดูรูปใหญ่ ─────────
 // เจ้าของขอ 2026-11-21 "อยากให้โชว์รูปด้วย" (ข้อ 1) · ตัวดูรูปเต็มจอ = ImageLightbox (ของกลาง)
 // รอบ 2 (2026-12-15): เทียบหน้าตาทีละช่อง (ช่อง 1 กับ 1 …) → กรอบส้ม + "ต่าง" · กดรูป = เลือกฝั่งของช่องนั้น (กดซ้ำ = ยกเลิก) · แว่นขยาย = ดูรูปใหญ่
-function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy, slotable, canSys, canShop, onRun }: {
+function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy, slotable, canSys, canShop, onRun, onRunOne }: {
+  /** ปุ่มใต้รูปที่ต่าง: ส่งรูปนี้ / ใช้รูปนี้ (เฉพาะร้านที่ส่งทีละช่องได้) */ onRunOne?: (idx: number, side: "shop" | "sys") => void;
   /** รอบ 3 ข้อ 5: ทำตามที่เลือกในแถบนี้ */ onRun?: () => void;
   before: string[]; after: string[]; shopName: string;
   pick?: Record<number, "shop" | "sys">; onPick?: (idx: number[], v: "shop" | "sys" | null) => void;
@@ -727,6 +737,11 @@ function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy,
           <span className="pointer-events-none absolute left-0.5 top-0.5 rounded bg-white/85 px-1 text-[10px] text-slate-700">{i + 1}{i === 0 ? t(" ปก", " cover") : ""}</span>
           {u && <button type="button" onClick={() => setIdx(offset + i)} title={t("ดูรูปใหญ่", "Enlarge")} className="absolute bottom-0.5 right-0.5 rounded bg-white/85 px-0.5 text-[10px] text-slate-600 hover:bg-white"><Icon name="search" /></button>}
         </div>
+        {onRunOne && warn && slotable !== false && (side === "sys" ? !!canSys : !!canShop && !!u) && (
+          <button type="button" onClick={() => onRunOne(i, side)} className={`mt-0.5 h-5 w-16 rounded border text-[10px] ${side === "sys" ? "border-violet-500 bg-violet-600 text-white hover:bg-violet-700" : "border-emerald-400 bg-white text-emerald-800 hover:bg-emerald-50"}`}>
+            {side === "sys" ? (u ? t("ส่งรูปนี้", "Send this") : t("เอาออก", "Remove")) : t("ใช้รูปนี้", "Use this")}
+          </button>
+        )}
         <div className="mt-0.5 min-h-[14px] text-[10px] leading-tight">
           {on ? <span className={side === "sys" ? "text-violet-700" : "text-emerald-700"}>{side === "sys" ? t("ส่งขึ้นร้าน", "Send") : t("ใช้อันนี้", "Use this")}</span>
             : warn && side === "shop" ? <span className="text-orange-700">{t("ต่าง", "Differs")}</span>
@@ -863,7 +878,8 @@ function priceCell(x: { price: number | null; pay?: number | null; special?: num
  *   เลือก "เรื่อง" ด้านบน (ราคา / ชื่อตัวเลือก / รูปตัวเลือก) แล้วกดช่องฝั่งร้าน = ใช้ของร้าน · ฝั่งระบบ = ส่งขึ้นร้าน (กดซ้ำ = ยกเลิก)
  *   แถวที่ต่าง: ราคา/ชื่อ = ไฮไลต์ · รูป = กรอบส้ม + ป้าย "รูปต่าง" (เทียบหน้าตารูปจริง) · "โชว์เฉพาะแถวที่ไม่ตรง" เปิดไว้ก่อน
  */
-function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled, canSys, canShop, onUnkeep, busyKey, extra, onRun, priceEdit = {}, onPriceEdit, canPriceEdit }: {
+function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled, canSys, canShop, onUnkeep, busyKey, extra, onRun, onRunOne, priceEdit = {}, onPriceEdit, canPriceEdit }: {
+  /** ปุ่มท้ายแถว: ส่งขึ้นร้าน / ใช้ของร้าน เฉพาะแถวนั้น */ onRunOne?: (aspect: RowKeepKey, code: string, side: "shop" | "sys") => void;
   /** รอบ 3 ข้อ 5: ทำตามที่เลือกในกล่องนี้ · ข้อ 3: ราคาพิมพ์เอง */
   onRun?: (aspect: RowKeepKey) => void; priceEdit?: Record<string, number>; onPriceEdit?: (code: string, v: number | null) => void; canPriceEdit?: boolean;
   rows: VariantTableRow[]; shopName: string;
@@ -890,6 +906,19 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
   const shown = rows.filter((r) => !onlyDiff || (r.shop && (diffOf(r, aspect) || keptOf(r, aspect) || pick[aspect][r.code] || (aspect === "price" && priceEdit[r.code] != null))));
   const runN = Object.keys(pick[aspect]).length + (aspect === "price" ? Object.keys(priceEdit).length : 0);
   const pickable = shown.filter((r) => r.shop).map((r) => r.code);
+  /** ปุ่มทำแถวเดียว (PC = คอลัมน์ท้าย · มือถือ = บรรทัดใต้แถว) */
+  const rowBtns = (r: VariantTableRow) => {
+    if (!onRunOne || !r.shop || disabled) return null;
+    const typed = aspect === "price" && priceEdit[r.code] != null;
+    const needs = typed || (diffOf(r, aspect) && !keptOf(r, aspect));
+    if (!needs) return null;
+    return (
+      <div className="flex flex-wrap gap-1">
+        {(canSys[aspect] || (typed && canPriceEdit)) && <button type="button" onClick={() => onRunOne(aspect, r.code, "sys")} className="h-6 rounded-md border border-violet-500 bg-violet-600 px-1.5 text-[11px] text-white hover:bg-violet-700">{typed ? t(`ส่ง ฿${priceEdit[r.code]}`, `Send ฿${priceEdit[r.code]}`) : t("ส่งขึ้นร้าน", "Send")}</button>}
+        {canShop[aspect] && !typed && <button type="button" onClick={() => onRunOne(aspect, r.code, "shop")} className="h-6 rounded-md border border-emerald-400 bg-white px-1.5 text-[11px] text-emerald-800 hover:bg-emerald-50">{t("ใช้ของร้าน", "Use shop")}</button>}
+      </div>
+    );
+  };
   const pics: LightboxImage[] = useMemo(() => rows.flatMap((r) => [
     ...(r.shop?.image ? [{ url: r.shop.image, label: `${r.code} · บน ${shopName} ตอนนี้` }] : []),
     ...(r.sys.image ? [{ url: r.sys.image, label: `${r.code} · ตามระบบ` }] : []),
@@ -923,7 +952,7 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
       <div className="overflow-x-auto">
         <table className="w-full min-w-[30rem] text-left text-xs">
           <thead className="text-[11px] text-slate-500">
-            <tr><th className="px-1.5 py-1">SKU</th><th className="px-1.5 py-1">{t(`บน ${shopName} ตอนนี้`, `On ${shopName} now`)}</th><th className="px-1.5 py-1">{t("ในระบบ (ส่งขึ้นร้าน)", "System (send to shop)")}</th>{aspect === "price" && onPriceEdit && <th className="px-1.5 py-1">{t("หรือพิมพ์ราคาเอง", "Or type a price")}</th>}</tr>
+            <tr><th className="px-1.5 py-1">SKU</th><th className="px-1.5 py-1">{t(`บน ${shopName} ตอนนี้`, `On ${shopName} now`)}</th><th className="px-1.5 py-1">{t("ในระบบ (ส่งขึ้นร้าน)", "System (send to shop)")}</th>{aspect === "price" && onPriceEdit && <th className="px-1.5 py-1">{t("หรือพิมพ์ราคาเอง", "Or type a price")}</th>}{onRunOne && <th className="hidden px-1.5 py-1 sm:table-cell">{t("ทำแถวนี้", "This row")}</th>}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {shown.map((r) => {
@@ -933,7 +962,8 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
               const kept = keptOf(r, aspect);
               const canS = !!r.shop && canShop[aspect] && !disabled, canY = !!r.shop && canSys[aspect] && !disabled;
               return (
-                <tr key={r.code} className="align-middle">
+                <Fragment key={r.code}>
+                <tr className="align-middle">
                   <td className="px-1.5 py-1.5 font-mono text-[11px] text-slate-600">
                     {r.code}
                     {kept && <div className="mt-0.5 flex items-center gap-1 font-sans text-[10px] text-emerald-700">{t("ใช้ของร้าน (จำไว้)", "Keeping shop")}{onUnkeep && <button type="button" disabled={!!busyKey} onClick={() => onUnkeep(aspect, r.code)} className="text-slate-500 underline disabled:opacity-50">{busyKey === `uk-${aspect}-${r.code}` ? "…" : t("เลิกจำ", "undo")}</button>}</div>}
@@ -971,10 +1001,13 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
                       {priceEdit[r.code] != null && <div className="text-[10px] font-medium text-violet-700">{t("ส่งราคานี้", "Send this price")}</div>}
                     </td>
                   )}
+                  {onRunOne && <td className="hidden px-1.5 py-1 sm:table-cell">{rowBtns(r)}</td>}
                 </tr>
+                {onRunOne && rowBtns(r) && <tr className="sm:hidden"><td colSpan={4} className="px-1.5 pb-1.5">{rowBtns(r)}</td></tr>}
+                </Fragment>
               );
             })}
-            {!shown.length && <tr><td colSpan={4} className="px-2 py-3 text-center text-[11px] text-slate-500">{t(`${LABEL[aspect]}ตรงทุกแถว — เอาติ๊ก “โชว์เฉพาะแถวที่ไม่ตรง” ออกเพื่อดูทั้งหมด`, `${LABEL[aspect]} matches on every row — untick “Only rows that differ” to see all`)}</td></tr>}
+            {!shown.length && <tr><td colSpan={5} className="px-2 py-3 text-center text-[11px] text-slate-500">{t(`${LABEL[aspect]}ตรงทุกแถว — เอาติ๊ก “โชว์เฉพาะแถวที่ไม่ตรง” ออกเพื่อดูทั้งหมด`, `${LABEL[aspect]} matches on every row — untick “Only rows that differ” to see all`)}</td></tr>}
           </tbody>
         </table>
       </div>
