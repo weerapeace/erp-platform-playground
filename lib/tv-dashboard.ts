@@ -1308,6 +1308,34 @@ export function isScreensaverAgent(agent: string | null | undefined): boolean {
   return !!agent && /\bERPScreensaver\/\d/i.test(agent);
 }
 
+/** เลขรุ่นโปรแกรมสกรีนเซฟเวอร์จาก user agent ("ERPScreensaver/1.0.1" → "1.0.1") · ไม่ใช่สกรีนเซฟเวอร์ = null */
+export function screensaverVersionOf(agent: string | null | undefined): string | null {
+  return agent?.match(/\bERPScreensaver\/(\d+(?:\.\d+)*)/i)?.[1] ?? null;
+}
+/** รุ่น a เก่ากว่า b ไหม (เทียบทีละตัวเลข "1.0.9" < "1.0.10") · อ่านไม่ออก = false */
+export function isOlderVersion(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
+  if ([...pa, ...pb].some((n) => !Number.isFinite(n))) return false;
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? 0, y = pb[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+/** ตัวติดตั้งรุ่นล่าสุด (อ่านจาก latest.yml ของ electron-updater ที่ erp-img /dl/erp-screensaver/) */
+export type ScreensaverRelease = { version: string; file: string; size: number | null; url: string };
+/** โฟลเดอร์ดาวน์โหลดบนตัวเสิร์ฟรูป erp-img (เส้น /dl/ = เฉพาะโฟลเดอร์ downloads/ ใน R2) */
+export const SCREENSAVER_DL_PATH = "/dl/erp-screensaver/";
+/** แกะ latest.yml → รุ่น + ชื่อไฟล์ + ขนาด (ไฟล์ .exe ตัวแรก) · อ่านไม่ออก = null */
+export function parseScreensaverLatest(yml: string, base: string): ScreensaverRelease | null {
+  const version = yml.match(/^version:\s*['"]?([\d.]+)['"]?\s*$/m)?.[1];
+  const file = yml.match(/url:\s*['"]?([^\s'"]+\.exe)['"]?/)?.[1] ?? yml.match(/^path:\s*['"]?([^\s'"]+\.exe)['"]?/m)?.[1];
+  if (!version || !file || !/^[\w.-]+$/.test(file)) return null;
+  const size = Number(yml.match(/^\s*size:\s*(\d+)/m)?.[1]);
+  return { version, file, size: Number.isFinite(size) && size > 0 ? size : null, url: `${base.replace(/\/+$/, "")}${SCREENSAVER_DL_PATH}${file}` };
+}
+
 /** ช่วงกลางคืน + ช่วงผ่อนหลังเช้า (ทีวีเปิดเครื่อง/ต่อเน็ตอยู่) — ไม่นับว่า "ทีวีหลุด" (ทีวีปิดตามตั้งเวลาของทีวีเอง) */
 export function offlineCheckPaused(night: TvSettings["night"], d: Date, graceMin: number): boolean {
   if (!night.on) return false;

@@ -1,6 +1,6 @@
 /**
  * /api/tv/admin — ตั้งค่าทีวีโรงงาน (สิทธิ์ tv.manage) · หน้า /admin/tv
- *   GET   → ค่าตั้ง (playlist ฯลฯ) + เครื่องทีวี (รวมที่ลบไว้ในถังขยะ) + สถานะ layout ต่อแผนก
+ *   GET   → ค่าตั้ง (playlist ฯลฯ) + เครื่องทีวี (รวมที่ลบไว้ในถังขยะ) + สถานะ layout ต่อแผนก + screensaver (ตัวติดตั้งรุ่นล่าสุด · null = อ่านไม่ได้)
  *   PATCH { settings }                                  → บันทึกค่าตั้ง (audit changes)
  *   POST  { action:"create", name }                     → สร้างลิงก์ทีวีใหม่ (คืนโทเคนครั้งเดียว — เก็บแค่แฮช)
  *         { action:"rename"|"revoke"|"restore"|"delete"|"undelete", id, name? }
@@ -21,7 +21,7 @@ import { guardApi } from "@/lib/api-auth";
 import { requestActor } from "@/lib/request-actor";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { cleanAnnounceStyle, deptCycleSeconds, tvPageCount, cleanTvOverride, cleanTvSettings, cleanTvUrgent, cleanUrgentAnim, parseTvSoundKey, TV_URGENT_MAX, urgentState, type TvUrgent } from "@/lib/tv-dashboard";
-import { clearTvFeedCache, hashTvToken, loadLayoutRows, loadTvLive, loadTvSettings, newTvToken, saveTvLive, saveTvSettings, sendTvCommand, TV_DEVICE_COLS, type TvDevice } from "@/lib/tv-dashboard-server";
+import { clearTvFeedCache, loadScreensaverLatest, hashTvToken, loadLayoutRows, loadTvLive, loadTvSettings, newTvToken, saveTvLive, saveTvSettings, sendTvCommand, TV_DEVICE_COLS, type TvDevice } from "@/lib/tv-dashboard-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -31,14 +31,15 @@ const bad = (error: string, status = 400) => NextResponse.json({ error }, { stat
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tv.manage"); if (denied) return denied;
   const admin = supabaseAdmin();
-  const [settings, devices, layouts, live] = await Promise.all([
+  const [settings, devices, layouts, live, screensaver] = await Promise.all([
     loadTvSettings(admin),
     admin.from("erp_tv_devices").select(TV_DEVICE_COLS).order("created_at"),
     loadLayoutRows(admin),
     loadTvLive(admin),
+    loadScreensaverLatest(),
   ]);
   return NextResponse.json({
-    settings, live,
+    settings, live, screensaver,
     devices: (devices.data ?? []) as TvDevice[],
     layouts: Object.fromEntries([...layouts.values()].map((r) => [r.dept_key, {
       version: r.version, published_at: r.published_at, published_by: r.published_by, updated_at: r.updated_at,

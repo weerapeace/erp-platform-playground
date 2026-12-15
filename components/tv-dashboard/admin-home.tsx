@@ -5,6 +5,7 @@
  *   → ตั้งค่า (การ์ดลิงก์ไปหน้าย่อย ?tab=...) · หน้าย่อยมีหัว "‹ กลับหน้าแรก" (TvDetailHeader)
  *   ตัวเลข/ข้อมูลทั้งหมดมาจากของจริง (devices · settings · live) — หน้านี้ไม่บันทึกอะไรเอง ปุ่มเรียกฟังก์ชันจากหน้าแม่
  */
+import { useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/icon";
 import { EmptyState } from "@/components/state-views";
@@ -14,9 +15,14 @@ import { TV_ANN_KEYFRAMES } from "@/lib/tv-theme-pal";
 import { UrgentPreview } from "@/components/tv-dashboard/urgent-panel";
 import { deptByKey } from "@/lib/dept-status";
 import { tr } from "@/lib/lang";
-import { isScreensaverAgent, TV_ANIM_LABEL, TV_SETTING_GROUPS, cleanTvOverride, hasOverscan, overrideGroups, overscanLabel, type TvAnnounce, type TvAnnounceStyle, type TvLookFlags, type TvSettings, type TvUrgent, type TvUrgentAnim } from "@/lib/tv-dashboard";
+import { isOlderVersion, isScreensaverAgent, screensaverVersionOf, type ScreensaverRelease, TV_ANIM_LABEL, TV_SETTING_GROUPS, cleanTvOverride, hasOverscan, overrideGroups, overscanLabel, type TvAnnounce, type TvAnnounceStyle, type TvLookFlags, type TvSettings, type TvUrgent, type TvUrgentAnim } from "@/lib/tv-dashboard";
 import { themeLabel } from "@/lib/tv-themes";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
+
+/** ชนิดเครื่องตอนเพิ่ม: tv = กล่อง Mi Box/ทีวี · pc = มินิพีซี Windows ที่ลงโปรแกรมสกรีนเซฟเวอร์ (ไม่เก็บลงฐานข้อมูล — ระบบรู้เองจาก user agent ตอนเครื่องต่อเข้ามา) */
+export type TvDeviceKind = "tv" | "pc";
+/** ชื่อหน้า/เมนู (เจ้าของสั่ง 2026-12-15 — ต้องตรงกับ label ใน erp_menu_items) */
+export const tvPageTitle = () => tr("ทีวีโรงงาน & สกรีนเซฟเวอร์", "Factory TV & Screensaver");
 
 /** หน้าย่อยที่การ์ด "ตั้งค่า" พาไป (ตรงกับ ?tab= ของหน้าแม่) */
 export type TvHomeGroup = "playlist" | "look" | "announce" | "alerts" | "sound" | "options" | "preview";
@@ -36,7 +42,7 @@ export const TV_DETAIL_TITLE: Record<string, [string, string]> = {
 
 /** หัวหน้าย่อย: ‹ กลับหน้าแรก + ชื่อ + คำอธิบาย */
 export function TvDetailHeader({ tab, onBack, backOnly = false }: { tab: string; onBack: () => void; backOnly?: boolean }) {
-  const [title, hint] = TV_DETAIL_TITLE[tab] ?? ["ทีวีโรงงาน", ""];
+  const [title, hint] = TV_DETAIL_TITLE[tab] ?? [tvPageTitle(), ""];
   return (
     <div className="flex flex-col gap-1.5">
       <button type="button" onClick={onBack} className="self-start py-1 text-sm text-blue-700 hover:underline">‹ กลับหน้าแรก</button>
@@ -126,7 +132,10 @@ export type TvAdminHomeProps = {
   trash: TvDevice[];
   showTrash: boolean;
   onToggleTrash: () => void;
-  newLink: { url: string } | null;
+  /** kind "pc" = มินิพีซีที่ลงสกรีนเซฟเวอร์ → กล่องลิงก์บอกให้วางในโปรแกรม + ปุ่มโหลดตัวติดตั้ง */
+  newLink: { url: string; kind?: TvDeviceKind } | null;
+  /** ตัวติดตั้งสกรีนเซฟเวอร์รุ่นล่าสุด (null = อ่านไม่ได้ตอนนี้) */
+  screensaver: ScreensaverRelease | null;
   onCopyLink: (url: string) => void;
   onCloseLink: () => void;
   announce: TvAnnounce | null;
@@ -138,7 +147,7 @@ export type TvAdminHomeProps = {
   urgentLive: number;
   urgentScheduled: number;
   onOpen: (tab: TvHomeGroup | "urgent") => void;
-  onAdd: () => void;
+  onAdd: (kind: TvDeviceKind) => void;
   onPreview: (d: TvDevice) => void;
   onSetup: (d: TvDevice) => void;
   onRename: (d: TvDevice) => void;
@@ -152,7 +161,13 @@ export type TvAdminHomeProps = {
 export function TvAdminHome(p: TvAdminHomeProps) {
   const { settings: st, devices } = p;
   const offlineMin = st.offlineMin;
-  const onCount = devices.filter((d) => tvDeviceState(d, offlineMin) === "on").length;
+  // สกรีนเซฟเวอร์ (มินิพีซี) แยกไปกล่องของตัวเอง — รู้จาก user agent ตอนเครื่องต่อเข้ามา (ยังไม่เคยต่อ = อยู่ในรายการทีวีก่อน)
+  const pcs = devices.filter((d) => isScreensaverAgent(d.last_agent));
+  const tvs = devices.filter((d) => !isScreensaverAgent(d.last_agent));
+  const onCount = tvs.filter((d) => tvDeviceState(d, offlineMin) === "on").length;
+  const [adding, setAdding] = useState(false);
+  const ss = p.screensaver;
+  const add = (k: TvDeviceKind) => { setAdding(false); p.onAdd(k); };
   const plOn = st.playlist.filter((x) => x.on).map((x) => deptByKey(x.dept)?.label ?? x.dept);
   const os = st.overscan;
   const groups: [TvHomeGroup, string, string, string][] = [
@@ -165,15 +180,57 @@ export function TvAdminHome(p: TvAdminHomeProps) {
     ["preview", "i:player-play", "ดูตัวอย่างจอ", "ดูจอทีวีจำลองของค่ากลางหรือแต่ละเครื่อง"],
   ];
 
+  /** แถวเครื่อง 1 เครื่อง (ใช้ทั้งรายการทีวีและกล่องสกรีนเซฟเวอร์) */
+  const row = (d: TvDevice) => {
+    const s = tvDeviceState(d, offlineMin);
+    const lit = s === "on";
+    const own = overrideGroups(cleanTvOverride(d.settings_override));
+    const now = tr(NOW_TEXT[s][0], NOW_TEXT[s][1]);
+    return (
+      <div key={d.id} className={`flex flex-wrap items-center gap-3.5 rounded-[14px] border border-slate-200 bg-white p-3.5 ${s === "revoked" ? "opacity-70" : ""}`}>
+        {/* รูปย่อจอ (สัญลักษณ์ · เปิดอยู่ = จอมืดสีฟ้า · อื่น ๆ = เทา) */}
+        <div aria-hidden className={`flex h-[76px] w-[118px] flex-none flex-col gap-[3px] rounded-lg p-1.5 ${lit ? "bg-[#0B1220]" : "bg-gray-400"}`}>
+          <div className="flex gap-[3px]">{[0, 1, 2].map((i) => <span key={i} className={`h-3.5 flex-1 rounded-[3px] ${lit ? "bg-sky-400" : "bg-gray-300"}`} />)}</div>
+          <div className="flex flex-1 gap-[3px]"><span className={`flex-[2] rounded-[3px] ${lit ? "bg-[#1F2A44]" : "bg-[#B6BCC6]"}`} /><span className={`flex-1 rounded-[3px] ${lit ? "bg-[#1E3A5F]" : "bg-[#B6BCC6]"}`} /></div>
+        </div>
+        <div className="flex min-w-[200px] flex-1 flex-col gap-[5px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-base font-semibold text-slate-900">{d.name}</span>
+            <span className="text-xs text-gray-400">{tr("ลิงก์ลงท้าย", "Link ends")} …{d.token_hint}</span>
+            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${CHIP[s][2]}`}>{tr(CHIP[s][0], CHIP[s][1])}</span>
+            {ss && isOlderVersion(screensaverVersionOf(d.last_agent), ss.version) && <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800" title={tr("ปกติโปรแกรมอัปเดตเองตอนเปิดเครื่อง · ถ้าค้างนาน ลองรีสตาร์ตเครื่องหรือลงตัวติดตั้งใหม่", "The app normally updates itself at startup · if it stays old, restart the PC or reinstall")}>{tr(`มีรุ่นใหม่ v${ss.version}`, `Update v${ss.version} available`)}</span>}
+          </div>
+          {now && <span className="text-[13px] text-gray-700">{now}</span>}
+          <span className="text-xs text-gray-500">{tr("เห็นล่าสุด", "Last seen")} {ago(d.last_seen_at)} · {shortAgent(d.last_agent)}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {own.length
+              ? own.map((g) => <span key={g} className="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs text-violet-800">{tr("ตั้งเอง", "Custom")}: {TV_SETTING_GROUPS[g].label}</span>)
+              : <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-600">{tr("ใช้ค่ากลางทั้งหมด", "Uses all defaults")}</span>}
+            <button type="button" className="px-1 text-xs text-blue-700 underline" onClick={() => p.onSetup(d)}>{tr("ตั้งค่าเครื่องนี้", "Set up this device")}</button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" className={outBtn} onClick={() => p.onPreview(d)}>{tr("ดูตัวอย่าง", "Preview")}</button>
+          <button type="button" className={outBtn} onClick={() => p.onRename(d)}>{tr("เปลี่ยนชื่อ", "Rename")}</button>
+          {d.revoked_at
+            ? <button type="button" className="inline-flex h-9 items-center rounded-[9px] border border-blue-200 bg-blue-50 px-3 text-[13px] text-blue-700 hover:bg-blue-100" onClick={() => p.onRestore(d)}>{tr("คืนสิทธิ์", "Restore")}</button>
+            : <button type="button" className={outBtn} onClick={() => p.onRevoke(d)}>{tr("ยกเลิกลิงก์", "Revoke link")}</button>}
+          <button type="button" className={outBtn} onClick={() => p.onRotate(d)}>{tr("ออกลิงก์ใหม่", "New link")}</button>
+          <button type="button" aria-label={tr(`ลบ ${d.name}`, `Delete ${d.name}`)} className="inline-flex h-9 w-9 items-center justify-center rounded-[9px] border border-red-200 bg-white text-red-700 hover:bg-red-50" onClick={() => p.onDelete(d)}><Icon value="i:trash" size={16} /></button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col gap-5">
       {/* หัวเรื่อง */}
       <div className="flex flex-wrap items-end justify-between gap-3.5">
         <div className="flex flex-col gap-1">
-          <h1 className="m-0 flex items-center gap-2.5 text-[28px] font-bold text-slate-900"><Icon value="i:device-tv#2563eb" size={28} />ทีวีโรงงาน</h1>
-          <p className="m-0 text-sm text-slate-500">จอสถานะแผนกบนทีวี (ตัวเลขชุดเดียวกับหน้า /status) · ทีวีดูอย่างเดียว ไม่ต้องล็อกอิน</p>
+          <h1 className="m-0 flex items-center gap-2.5 text-[28px] font-bold text-slate-900"><Icon value="i:device-tv#2563eb" size={28} />{tvPageTitle()}</h1>
+          <p className="m-0 text-sm text-slate-500">{tr("จอสถานะแผนกบนทีวีและมินิพีซี (ตัวเลขชุดเดียวกับหน้า /status) · ดูอย่างเดียว ไม่ต้องล็อกอิน", "Department status on TVs and mini PCs (same numbers as /status) · view only, no login")}</p>
           <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-green-100 px-3 py-0.5 text-[13px] font-semibold text-green-800">
-            <span className="h-2 w-2 rounded-full bg-green-600" />ทีวีเปิดอยู่ {onCount} จาก {devices.length} เครื่อง
+            <span className="h-2 w-2 rounded-full bg-green-600" />{tr(`ทีวีเปิดอยู่ ${onCount} จาก ${tvs.length} เครื่อง`, `${onCount} of ${tvs.length} TVs on`)}{pcs.length > 0 && tr(` · สกรีนเซฟเวอร์ ${pcs.length} เครื่อง`, ` · ${pcs.length} screensaver PCs`)}
           </span>
         </div>
         <div className="flex flex-wrap gap-2.5">
@@ -185,14 +242,17 @@ export function TvAdminHome(p: TvAdminHomeProps) {
       {/* ลิงก์ใหม่ (โชว์ครั้งเดียว) */}
       {p.newLink && (
         <div className="flex flex-col gap-2.5 rounded-[14px] border-2 border-emerald-400 bg-emerald-50 p-4">
-          <div className="font-semibold text-emerald-950">ลิงก์ทีวี (โชว์ครั้งเดียว — คัดลอกเก็บไว้ตอนนี้)</div>
+          <div className="font-semibold text-emerald-950">{p.newLink.kind === "pc" ? tr("ลิงก์มินิพีซี (โชว์ครั้งเดียว — คัดลอกเก็บไว้ตอนนี้)", "Mini PC link (shown once — copy it now)") : tr("ลิงก์ทีวี (โชว์ครั้งเดียว — คัดลอกเก็บไว้ตอนนี้)", "TV link (shown once — copy it now)")}</div>
           <div className="break-all rounded-[10px] bg-white px-3 py-2.5 font-mono text-[13px]">{p.newLink.url}</div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={`${outBtn} h-[38px] px-3.5`} onClick={() => p.onCopyLink(p.newLink!.url)}>คัดลอกลิงก์</button>
-            <a className={`${outBtn} h-[38px] px-3.5`} href={p.newLink.url} target="_blank" rel="noreferrer">ลองเปิด</a>
-            <button type="button" className={`${outBtn} h-[38px] px-3.5`} onClick={p.onCloseLink}>ปิด</button>
+            <button type="button" className={`${outBtn} h-[38px] px-3.5`} onClick={() => p.onCopyLink(p.newLink!.url)}>{tr("คัดลอกลิงก์", "Copy link")}</button>
+            {p.newLink.kind === "pc" && ss && <a className={`${outBtn} h-[38px] gap-1.5 px-3.5`} href={ss.url} download><Icon value="i:download" size={15} />{tr(`โหลดตัวติดตั้ง v${ss.version}`, `Download installer v${ss.version}`)}</a>}
+            <a className={`${outBtn} h-[38px] px-3.5`} href={p.newLink.url} target="_blank" rel="noreferrer">{tr("ลองเปิด", "Try it")}</a>
+            <button type="button" className={`${outBtn} h-[38px] px-3.5`} onClick={p.onCloseLink}>{tr("ปิด", "Close")}</button>
           </div>
-          <div className="text-xs text-emerald-800">ใส่ลิงก์นี้เป็น “หน้าเริ่มต้น” ของแอปเบราว์เซอร์บนกล่อง Mi Box · ลิงก์เก่าจะใช้ไม่ได้ถ้าออกลิงก์ใหม่</div>
+          <div className="text-xs text-emerald-800">{p.newLink.kind === "pc"
+            ? tr("ติดตั้งโปรแกรมสกรีนเซฟเวอร์บนมินิพีซี แล้ววางลิงก์นี้ในช่องลิงก์ทีวีของโปรแกรม · ลิงก์เก่าจะใช้ไม่ได้ถ้าออกลิงก์ใหม่", "Install the screensaver on the mini PC, then paste this link into its TV link box · the old link stops working if you issue a new one")
+            : tr("ใส่ลิงก์นี้เป็น “หน้าเริ่มต้น” ของแอปเบราว์เซอร์บนกล่อง Mi Box · ลิงก์เก่าจะใช้ไม่ได้ถ้าออกลิงก์ใหม่", "Set this link as the start page of the browser app on the Mi Box · the old link stops working if you issue a new one")}</div>
         </div>
       )}
 
@@ -223,52 +283,28 @@ export function TvAdminHome(p: TvAdminHomeProps) {
       {/* เครื่องทีวี */}
       <section className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
-          <h2 className="m-0 text-lg font-semibold text-slate-900">เครื่องทีวี</h2>
-          <button type="button" onClick={p.onAdd} className="h-[38px] rounded-[10px] border border-dashed border-blue-300 bg-[#F8FBFF] px-3.5 text-sm text-blue-700 hover:bg-blue-50">+ เพิ่มทีวี</button>
+          <h2 className="m-0 text-lg font-semibold text-slate-900">{tr("เครื่องทีวี", "TVs")}</h2>
+          <button type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)} className="h-[38px] rounded-[10px] border border-dashed border-blue-300 bg-[#F8FBFF] px-3.5 text-sm text-blue-700 hover:bg-blue-50">{tr("+ เพิ่มเครื่อง", "+ Add device")}</button>
         </div>
-        {!devices.length ? (
-          <EmptyState icon={<Icon value="i:device-tv" size={32} />} title="ยังไม่มีทีวี" hint="สร้างลิงก์ 1 อันต่อทีวี 1 เครื่อง แล้วเอาไปเปิดบนกล่อง Mi Box" onCreate={p.onAdd} createLabel="สร้างลิงก์ทีวี" />
+        {/* เลือกชนิดเครื่องก่อนสร้างลิงก์ (ข้อเสนอ 5 · เจ้าของเลือก 2026-12-15) */}
+        {adding && (
+          <div className="grid grid-cols-1 gap-2.5 rounded-[14px] border border-blue-200 bg-[#F8FBFF] p-3 sm:grid-cols-2">
+            {([
+              ["tv", "i:device-tv", tr("กล่อง Mi Box / ทีวี", "Mi Box / TV"), tr("เปิดลิงก์ในแอปเบราว์เซอร์บนกล่อง โชว์ตลอดเวลา", "Opens the link in a browser app on the box, always on")],
+              ["pc", "i:device-desktop", tr("มินิพีซี Windows (สกรีนเซฟเวอร์)", "Windows mini PC (screensaver)"), tr("ลงโปรแกรมสกรีนเซฟเวอร์ ขึ้นจอเองตอนเครื่องว่าง", "Install the screensaver, shows when the PC is idle")],
+            ] as [TvDeviceKind, string, string, string][]).map(([k, icon, title, hint]) => (
+              <button key={k} type="button" onClick={() => add(k)} className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-blue-400">
+                <span className="flex h-10 w-10 flex-none items-center justify-center rounded-lg bg-blue-50 text-blue-700"><Icon value={`${icon}#1d4ed8`} size={20} /></span>
+                <span className="flex min-w-0 flex-col gap-0.5"><span className="text-sm font-semibold text-slate-900">{title}</span><span className="text-xs text-slate-500">{hint}</span></span>
+              </button>
+            ))}
+          </div>
+        )}
+        {!tvs.length ? (
+          <EmptyState icon={<Icon value="i:device-tv" size={32} />} title={tr("ยังไม่มีทีวี", "No TVs yet")} hint={tr("สร้างลิงก์ 1 อันต่อทีวี 1 เครื่อง แล้วเอาไปเปิดบนกล่อง Mi Box", "Create one link per TV and open it on the Mi Box")} onCreate={() => add("tv")} createLabel={tr("สร้างลิงก์ทีวี", "Create TV link")} />
         ) : (
           <div className="flex flex-col gap-3">
-            {devices.map((d) => {
-              const s = tvDeviceState(d, offlineMin);
-              const lit = s === "on";
-              const own = overrideGroups(cleanTvOverride(d.settings_override));
-              const now = tr(NOW_TEXT[s][0], NOW_TEXT[s][1]);
-              return (
-                <div key={d.id} className={`flex flex-wrap items-center gap-3.5 rounded-[14px] border border-slate-200 bg-white p-3.5 ${s === "revoked" ? "opacity-70" : ""}`}>
-                  {/* รูปย่อจอ (สัญลักษณ์ · เปิดอยู่ = จอมืดสีฟ้า · อื่น ๆ = เทา) */}
-                  <div aria-hidden className={`flex h-[76px] w-[118px] flex-none flex-col gap-[3px] rounded-lg p-1.5 ${lit ? "bg-[#0B1220]" : "bg-gray-400"}`}>
-                    <div className="flex gap-[3px]">{[0, 1, 2].map((i) => <span key={i} className={`h-3.5 flex-1 rounded-[3px] ${lit ? "bg-sky-400" : "bg-gray-300"}`} />)}</div>
-                    <div className="flex flex-1 gap-[3px]"><span className={`flex-[2] rounded-[3px] ${lit ? "bg-[#1F2A44]" : "bg-[#B6BCC6]"}`} /><span className={`flex-1 rounded-[3px] ${lit ? "bg-[#1E3A5F]" : "bg-[#B6BCC6]"}`} /></div>
-                  </div>
-                  <div className="flex min-w-[200px] flex-1 flex-col gap-[5px]">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-base font-semibold text-slate-900">{d.name}</span>
-                      <span className="text-xs text-gray-400">ลิงก์ลงท้าย …{d.token_hint}</span>
-                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${CHIP[s][2]}`}>{tr(CHIP[s][0], CHIP[s][1])}</span>
-                    </div>
-                    {now && <span className="text-[13px] text-gray-700">{now}</span>}
-                    <span className="text-xs text-gray-500">เห็นล่าสุด {ago(d.last_seen_at)} · {shortAgent(d.last_agent)}</span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {own.length
-                        ? own.map((g) => <span key={g} className="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs text-violet-800">ตั้งเอง: {TV_SETTING_GROUPS[g].label}</span>)
-                        : <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-600">ใช้ค่ากลางทั้งหมด</span>}
-                      <button type="button" className="px-1 text-xs text-blue-700 underline" onClick={() => p.onSetup(d)}>ตั้งค่าเครื่องนี้</button>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button type="button" className={outBtn} onClick={() => p.onPreview(d)}>ดูตัวอย่าง</button>
-                    <button type="button" className={outBtn} onClick={() => p.onRename(d)}>เปลี่ยนชื่อ</button>
-                    {d.revoked_at
-                      ? <button type="button" className="inline-flex h-9 items-center rounded-[9px] border border-blue-200 bg-blue-50 px-3 text-[13px] text-blue-700 hover:bg-blue-100" onClick={() => p.onRestore(d)}>คืนสิทธิ์</button>
-                      : <button type="button" className={outBtn} onClick={() => p.onRevoke(d)}>ยกเลิกลิงก์</button>}
-                    <button type="button" className={outBtn} onClick={() => p.onRotate(d)}>ออกลิงก์ใหม่</button>
-                    <button type="button" aria-label={`ลบ ${d.name}`} className="inline-flex h-9 w-9 items-center justify-center rounded-[9px] border border-red-200 bg-white text-red-700 hover:bg-red-50" onClick={() => p.onDelete(d)}><Icon value="i:trash" size={16} /></button>
-                  </div>
-                </div>
-              );
-            })}
+            {tvs.map(row)}
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2.5">
@@ -286,6 +322,35 @@ export function TvAdminHome(p: TvAdminHomeProps) {
           </div>
         )}
         <p className="m-0 text-xs text-gray-500">ทีวีส่งสัญญาณทุกครั้งที่ดึงข้อมูล (ทุก 1 นาที) · เงียบเกิน {offlineMin} นาทีนอกช่วงกลางคืน = ขึ้น “เงียบไปสักพัก” และแจ้ง Discord</p>
+      </section>
+
+      {/* สกรีนเซฟเวอร์ (มินิพีซี Windows) — โหลดตัวติดตั้ง · เครื่องที่ลงแล้ว · วิธีติดตั้ง (เจ้าของเลือก 2026-12-15 แบบ ก + ข้อเสนอ 1-5) */}
+      <section className="flex flex-col gap-3 rounded-[14px] border border-blue-200 bg-white p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="flex h-[46px] w-[46px] flex-none items-center justify-center rounded-xl bg-blue-50 text-blue-700"><Icon value="i:device-desktop#1d4ed8" size={22} /></span>
+          <div className="flex min-w-[200px] flex-1 flex-col gap-0.5">
+            <h2 className="m-0 text-lg font-semibold text-slate-900">{tr("สกรีนเซฟเวอร์ (มินิพีซี Windows)", "Screensaver (Windows mini PC)")}</h2>
+            <span className="text-[13px] text-slate-500">{tr("เครื่องว่างเมื่อไหร่ ขึ้นจอทีวีโรงงานเอง · จอโชว์อะไร = ตั้งที่ จัดจอ / รายการวน เหมือนทีวี", "Shows the factory TV screen whenever the PC is idle · what it shows = set in the editor / playlist, same as TVs")}{ss && tr(` · รุ่นล่าสุด ${ss.version}`, ` · latest ${ss.version}`)}</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {ss
+              ? <a href={ss.url} download className="inline-flex h-[38px] items-center gap-1.5 rounded-[10px] bg-blue-600 px-3.5 text-sm font-semibold text-white hover:bg-blue-700"><Icon value="i:download#ffffff" size={16} />{tr("โหลดตัวติดตั้ง", "Download installer")}{ss.size ? ` (${Math.round(ss.size / 1_048_576)} MB)` : ""}</a>
+              : <span className="inline-flex h-[38px] items-center rounded-[10px] bg-slate-100 px-3.5 text-[13px] text-slate-500">{tr("อ่านรุ่นล่าสุดไม่ได้ตอนนี้ ลองรีเฟรชอีกที", "Couldn't read the latest version, try refreshing")}</span>}
+            <button type="button" className={`${outBtn} h-[38px] gap-1.5 px-3.5`} onClick={() => add("pc")}><Icon value="i:plus" size={15} />{tr("เพิ่มมินิพีซี", "Add mini PC")}</button>
+          </div>
+        </div>
+        {pcs.length
+          ? <div className="flex flex-col gap-3">{pcs.map(row)}</div>
+          : <div className="rounded-[10px] border border-dashed border-slate-300 px-4 py-5 text-center text-sm text-slate-400">{tr("ยังไม่มีมินิพีซีต่อเข้ามา · เครื่องที่เพิ่มแล้วจะย้ายมาอยู่ที่นี่เองหลังโปรแกรมต่อครั้งแรก", "No mini PCs connected yet · added PCs move here after the app connects the first time")}</div>}
+        <details className="rounded-[10px] bg-slate-50 px-3.5 py-2.5 text-sm text-slate-700">
+          <summary className="cursor-pointer font-semibold text-slate-900">{tr("วิธีติดตั้ง 3 ขั้น", "Install in 3 steps")}</summary>
+          <ol className="m-0 mt-2 flex list-decimal flex-col gap-1.5 pl-5">
+            <li>{tr("กด “เพิ่มมินิพีซี” ตั้งชื่อ แล้วกด “คัดลอกลิงก์” (ลิงก์โชว์ครั้งเดียว · ลืมคัดลอก = กด “ออกลิงก์ใหม่” ที่เครื่องนั้น)", "Click “Add mini PC”, name it, then “Copy link” (shown once · missed it = “New link” on that device)")}</li>
+            <li>{tr("โหลดตัวติดตั้งแล้วเปิด · ถ้า Windows ขึ้นจอสีฟ้าเตือน กด “ข้อมูลเพิ่มเติม” › “เรียกใช้อยู่ดี” (โปรแกรมยังไม่ได้ซื้อใบรับรอง Windows เลยเตือน)", "Download and open the installer · if Windows shows a blue warning, click “More info” › “Run anyway” (the app isn't code-signed yet)")}</li>
+            <li>{tr("วางลิงก์ในโปรแกรม › ตั้งเวลาว่างก่อนขึ้นจอ · หลังจากนั้นโปรแกรมอัปเดตตัวเองเมื่อมีรุ่นใหม่", "Paste the link into the app › set the idle time · after that the app updates itself")}</li>
+          </ol>
+          <p className="m-0 mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{tr("โหลดตัวติดตั้งจากปุ่มในหน้านี้เท่านั้น · ไฟล์ชื่อเดียวกันที่ได้จากที่อื่น อย่าเปิด", "Only download the installer from this page · don't open a same-named file from anywhere else")}</p>
+        </details>
       </section>
 
       {/* ตั้งค่า */}

@@ -14,7 +14,7 @@ import { absoluteUrl } from "@/lib/app-url";
 import { listSoundSlots } from "@/lib/sound-slot-server";
 import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { attachItemImages } from "@/lib/order-ops-server";
-import { isScreensaverAgent, announceForDevice, urgentForFeed, flowForFeed, TV_FLOW_MAX, TV_FLOW_FRESH_MS, type TvFlowAlert, calendarCardRanges, goalSourcesOf, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
+import { isScreensaverAgent, parseScreensaverLatest, SCREENSAVER_DL_PATH, type ScreensaverRelease, announceForDevice, urgentForFeed, flowForFeed, TV_FLOW_MAX, TV_FLOW_FRESH_MS, type TvFlowAlert, calendarCardRanges, goalSourcesOf, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
 import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
 import { stripHandoff } from "@/lib/tv-handoff";
 import { loadDoneToday } from "@/lib/tv-done-today-server";
@@ -265,4 +265,20 @@ export async function detectTvOffline(admin: Admin, now = new Date()): Promise<n
     n++;
   }
   return n;
+}
+
+// ── ตัวติดตั้งสกรีนเซฟเวอร์รุ่นล่าสุด (หน้า /admin/tv โชว์ปุ่มโหลด + ชิป "มีรุ่นใหม่") ──
+const IMG_WORKER = (process.env.IMG_WORKER_URL ?? "https://erp-img.weerapeace.workers.dev").trim().replace(/\/+$/, "");
+let ssCache: { at: number; v: ScreensaverRelease | null } | null = null;
+/** อ่าน latest.yml จาก erp-img (เบราว์เซอร์อ่านตรงไม่ได้ ไม่มี CORS) · จำไว้ 10 นาที · ไม่ตอบใน 3 วิ/อ่านไม่ออก = null (หน้าเว็บยังใช้ได้) */
+export async function loadScreensaverLatest(): Promise<ScreensaverRelease | null> {
+  if (ssCache && Date.now() - ssCache.at < 10 * 60_000) return ssCache.v;
+  try {
+    const r = await fetch(`${IMG_WORKER}${SCREENSAVER_DL_PATH}latest.yml`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
+    const v = r.ok ? parseScreensaverLatest(await r.text(), IMG_WORKER) : null;
+    ssCache = { at: Date.now(), v: v ?? ssCache?.v ?? null };
+    return ssCache.v;
+  } catch {
+    return ssCache?.v ?? null;
+  }
 }

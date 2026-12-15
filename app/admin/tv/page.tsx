@@ -22,20 +22,21 @@ import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
 import { TvLookSettings } from "@/components/tv-dashboard/look-settings";
 import { TvAnnouncePage } from "@/components/tv-dashboard/announce-page";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
-import { TvAdminHome, TvDetailHeader } from "@/components/tv-dashboard/admin-home";
+import { TvAdminHome, TvDetailHeader, type TvDeviceKind } from "@/components/tv-dashboard/admin-home";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { RangeInput } from "@/components/range-input";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, announceAt, lookFlags, DEFAULT_TV_LOOK, DEFAULT_ANNOUNCE_STYLE, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, urgentState, activeUrgent, urgentAnimOf, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { isScreensaverAgent, type ScreensaverRelease, DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, announceAt, lookFlags, DEFAULT_TV_LOOK, DEFAULT_ANNOUNCE_STYLE, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, urgentState, activeUrgent, urgentAnimOf, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import { TV_THEME_KEYS, themeLabel, type TvThemeKey } from "@/lib/tv-themes";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
 type Tab = "devices" | "playlist" | "look" | "announce" | "urgent" | "alerts" | "sound" | "options" | "screen" | "preview";
 const TABS: Tab[] = ["devices", "playlist", "look", "announce", "urgent", "alerts", "sound", "options", "screen", "preview"];
 type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean; pages?: number; cycleSec?: number | null };
-type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum>; live?: TvLive };
+type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum>; live?: TvLive; screensaver?: ScreensaverRelease | null };
 const SOUND_LABEL: Record<TvSoundKind, string> = { new: "งานใหม่เข้า", done: "งานเสร็จ", alert: "เตือนกล่องแดง", stale: "ข้อมูลไม่อัปเดต" };
 
 const btnBase = "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm disabled:opacity-40";
@@ -59,7 +60,7 @@ export default function TvAdminPage() {
   const [devOwn, setDevOwn] = useState<TvSettingGroup[]>([]);
   const draft = target ? devDraft : centralDraft;
   const setDraft = target ? setDevDraft : setCentralDraft;
-  const [newLink, setNewLink] = useState<{ id: string; url: string } | null>(null);
+  const [newLink, setNewLink] = useState<{ id: string; url: string; kind?: TvDeviceKind } | null>(null);
   const [showTrash, setShowTrash] = useState(false);
   const [demo, setDemo] = useState<TvDemo | null>(null);
   const [test, setTest] = useState<{ kind: TvSoundKind; dept: string; device: string }>({ kind: "new", dept: "", device: "" });
@@ -123,7 +124,7 @@ export default function TvAdminPage() {
     return true;
   };
 
-  const device = async (body: Record<string, unknown>) => {
+  const device = async (body: Record<string, unknown>, kind?: TvDeviceKind) => {
     const r = await apiFetch("/api/tv/admin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { toast.error(j.error ?? "ทำรายการไม่สำเร็จ"); return null; }
@@ -132,15 +133,22 @@ export default function TvAdminPage() {
       const exists = d.devices.some((x) => x.id === j.device.id);
       return { ...d, devices: exists ? d.devices.map((x) => (x.id === j.device.id ? j.device : x)) : [...d.devices, j.device] };
     });
-    if (j.token) setNewLink({ id: j.device.id, url: absoluteUrl(`/tv?k=${j.token}`) ?? `/tv?k=${j.token}` });
+    // ชนิดเครื่อง: ตอนเพิ่ม = ที่เลือก · ออกลิงก์ใหม่ = ดูจากเครื่องเดิม (ต่อด้วยโปรแกรมสกรีนเซฟเวอร์ = pc)
+    const k: TvDeviceKind = kind ?? (isScreensaverAgent((j.device as TvDevice).last_agent) ? "pc" : "tv");
+    if (j.token) setNewLink({ id: j.device.id, url: absoluteUrl(`/tv?k=${j.token}`) ?? `/tv?k=${j.token}`, kind: k });
     return j as { device: TvDevice; token: string | null };
   };
 
-  const createDevice = async () => {
-    const name = await askText({ title: "ตั้งชื่อทีวีเครื่องนี้", placeholder: "เช่น ทีวีหน้าไลน์ผลิต", initial: "ทีวีโรงงาน", required: true, confirmText: "สร้างลิงก์" });
+  const createDevice = async (kind: TvDeviceKind = "tv") => {
+    const pc = kind === "pc";
+    const name = await askText({
+      title: pc ? tr("ตั้งชื่อมินิพีซีเครื่องนี้", "Name this mini PC") : tr("ตั้งชื่อทีวีเครื่องนี้", "Name this TV"),
+      placeholder: pc ? tr("เช่น มินิพีซี ห้องตัด", "e.g. Cutting room PC") : tr("เช่น ทีวีหน้าไลน์ผลิต", "e.g. Production line TV"),
+      initial: pc ? tr("มินิพีซี", "Mini PC") : tr("ทีวีโรงงาน", "Factory TV"), required: true, confirmText: tr("สร้างลิงก์", "Create link"),
+    });
     if (!name) return;
-    const j = await device({ action: "create", name });
-    if (j) toast.success("สร้างลิงก์ทีวีแล้ว — คัดลอกไปเปิดบนกล่อง (ลิงก์โชว์ครั้งเดียว)");
+    const j = await device({ action: "create", name }, kind);
+    if (j) toast.success(pc ? tr("สร้างลิงก์แล้ว — คัดลอกไปวางในโปรแกรมสกรีนเซฟเวอร์ (ลิงก์โชว์ครั้งเดียว)", "Link created — paste it into the screensaver app (shown once)") : tr("สร้างลิงก์ทีวีแล้ว — คัดลอกไปเปิดบนกล่อง (ลิงก์โชว์ครั้งเดียว)", "TV link created — open it on the box (shown once)"));
   };
   const rename = async (d: TvDevice) => {
     const name = await askText({ title: "เปลี่ยนชื่อทีวี", initial: d.name, required: true, confirmText: "บันทึก" });
@@ -312,7 +320,7 @@ export default function TvAdminPage() {
               newLink={newLink} onCopyLink={(u) => void copy(u)} onCloseLink={() => setNewLink(null)}
               announce={curAnnounce} announceStyle={savedAnnStyle} announceLook={annLook} announceAt={announceAt(data.settings.head)}
               urgentNow={urgentNow} urgentAnim={urgentNow ? urgentAnimOf(urgentNow, data.live) : null} urgentLive={urgentLive} urgentScheduled={urgentScheduled}
-              onOpen={(t) => { if (t === "playlist") router.push("/admin/tv/playlist"); else goTab(t); }} onAdd={() => void createDevice()}
+              onOpen={(t) => { if (t === "playlist") router.push("/admin/tv/playlist"); else goTab(t); }} onAdd={(k) => void createDevice(k)} screensaver={data.screensaver ?? null}
               onPreview={(d) => { void pickTarget(d.id).then((ok) => { if (ok) goTab("preview"); }); }}
               onSetup={(d) => router.push(`/admin/tv/playlist?device=${encodeURIComponent(d.id)}`)}
               onRename={(d) => void rename(d)} onRevoke={(d) => void revoke(d)} onRestore={(d) => void device({ action: "restore", id: d.id })}
