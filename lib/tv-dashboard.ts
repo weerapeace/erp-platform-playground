@@ -10,6 +10,7 @@ import { DEFAULT_CUSTOM_THEME, cleanCdStyle, cleanCustomTheme, cleanDeco, cleanT
 import { cleanHandoff, type TvHandoff } from "@/lib/tv-handoff";
 import { cleanClock, cleanShift, DEFAULT_TV_SHIFT, type TvClock, type TvClockFormat, type TvShift } from "@/lib/tv-clock";
 import { cleanJobColors, cleanRowFmt, TV_CAL_ANIMS, TV_CAL_LOOKS, TV_FLIP_STYLES, TV_LIST_ANIMS, type TvCalAnim, type TvCalLook, type TvFlipStyle, type TvListAnim, type TvRowFmt } from "@/lib/tv-rows";
+import { bkkYmd, cleanGoalX, filterGoalItems, goalGroups, goalLookOf, goalStreak, goalTargetX, isGoalLook, TV_GOAL_KINDS, type TvGoalFeed, type TvGoalLook, type TvGoalStateX, type TvGoalX } from "@/lib/tv-goal";
 import { DEPARTMENTS, deptByKey, sortRows, type DeptKey, type DeptSummary, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
 
 export const TV_COLS = 16;
@@ -48,8 +49,9 @@ export const TV_ROW_SORT_LABEL: Record<TvRowSort, string> = {
 };
 export type TvFontScale = "s" | "m" | "l";
 export const TV_FONT_SCALE: Record<TvFontScale, { label: string; k: number }> = { s: { label: "เล็ก", k: 0.85 }, m: { label: "กลาง", k: 1 }, l: { label: "ใหญ่", k: 1.2 } };
-export type TvGoalStyle = "bar" | "ring" | "big";
-export const TV_GOAL_STYLE_LABEL: Record<TvGoalStyle, string> = { bar: "แถบยาว", ring: "วงกลม %", big: "ตัวเลขใหญ่" };
+/** bar/ring/big = แบบเดิม · อื่น ๆ = หน้าตาใหม่ 9 แบบ (lib/tv-goal TV_GOAL_LOOKS · components/tv-dashboard/goal-styles) */
+export type TvGoalStyle = "bar" | "ring" | "big" | TvGoalLook;
+export const TV_GOAL_STYLE_LABEL: Record<"bar" | "ring" | "big", string> = { bar: "แถบยาว", ring: "วงกลม %", big: "ตัวเลขใหญ่" };
 export const TH_DOW_SHORT = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 export type TvMetric = "open" | "overdue" | "dueToday" | "noDue" | "status";
 export type TvColor = "blue" | "green" | "amber" | "purple" | "slate";
@@ -120,6 +122,8 @@ export type TvWidget = {
   goalCelebrate?: boolean;
   /** ช้ากว่าแผนเกินกี่ % ของเป้า → กล่องสีแดง (null = ไม่เตือน) */
   goalBehindPct?: number | null;
+  /** กล่องเป้า: นับโพสต์/งานวันนี้ · เป้าตามแผน · คำให้กำลังใจ · วันติด · ตัวกรอง/แยก · สี (lib/tv-goal) · ว่าง = แบบเดิม */
+  gx?: TvGoalX;
   /** ตาราง: ช่องที่โชว์ (เรียงตามลำดับ) · กรองหลายสถานะ/แบรนด์ (ใช้กับตัวเลข/กราฟด้วย) · วิธีเรียง */
   cols?: TvRowField[];
   statuses?: string[];
@@ -184,7 +188,7 @@ export const WIDGET_DEFS: Record<TvWidgetType, WidgetDef> = {
   board:     { label: "งานในมือแต่ละคน",    icon: "i:users",         min: [3, 3], max: [10, 9],  def: [5, 5], data: true },
   timeline:  { label: "ไทม์ไลน์งานตามกำหนดส่ง", icon: "i:timeline",     min: [6, 2], max: [16, 6],  def: [10, 3], data: true },
   qr:        { label: "QR ไปหน้าสถานะแผนก",   icon: "i:qrcode",        min: [2, 2], max: [5, 5],   def: [3, 3], data: false },
-  goal:      { label: "ยอดวันนี้เทียบเป้า",   icon: "i:target",        min: [3, 2], max: [16, 4],  def: [6, 2], data: false },
+  goal:      { label: "ยอดวันนี้เทียบเป้า",   icon: "i:target",        min: [3, 2], max: [16, 9],  def: [6, 2], data: false },
 };
 export const WIDGET_TYPES = Object.keys(WIDGET_DEFS) as TvWidgetType[];
 export const METRIC_LABEL: Record<TvMetric, string> = {
@@ -268,7 +272,7 @@ export function cleanLayout(v: unknown): TvLayout {
       goalByDow: Array.isArray(o.goalByDow) && o.goalByDow.length === 7 ? o.goalByDow.map((n) => clampN(n, 0, 1000000, 0)) : undefined,
       goalFrom: hhmm(o.goalFrom),
       goalTo: hhmm(o.goalTo),
-      goalStyle: o.goalStyle && TV_GOAL_STYLE_LABEL[o.goalStyle as TvGoalStyle] ? (o.goalStyle as TvGoalStyle) : undefined,
+      goalStyle: (typeof o.goalStyle === "string" && o.goalStyle in TV_GOAL_STYLE_LABEL) || isGoalLook(o.goalStyle) ? (o.goalStyle as TvGoalStyle) : undefined,
       goalPace: o.goalPace === false ? false : undefined,
       goalCelebrate: o.goalCelebrate === false ? false : undefined,
       goalBehindPct: o.goalBehindPct == null || o.goalBehindPct === "" ? undefined : clampN(o.goalBehindPct, 1, 100, 20),
@@ -287,6 +291,7 @@ export function cleanLayout(v: unknown): TvLayout {
       ho: cleanHandoff(o.ho),
       clk: type === "clock" ? cleanClock(o.clk) : undefined,
       cdLook: type === "countdown" && o.cdLook === "hourglass" ? "hourglass" : undefined,
+      gx: type === "goal" ? cleanGoalX(o.gx) : undefined,
     };
     const pg = pages.length > 1 ? clampN(o.pg, 0, pages.length - 1, 0) : 0;
     if (pg > 0) w.pg = pg;
@@ -726,7 +731,8 @@ export function goalSourcesOf(w: Pick<TvWidget, "goalSource" | "goalSources" | "
   return { sources, unit };
 }
 /** ชื่อกล่องเป้าเมื่อไม่ได้ตั้งชื่อ (หลายยอด = ต่อด้วย " + ") */
-export function goalTitle(w: Pick<TvWidget, "goalSource" | "goalSources" | "goalUnit">): string {
+export function goalTitle(w: Pick<TvWidget, "goalSource" | "goalSources" | "goalUnit" | "gx">, en = false): string {
+  if (w.gx?.kind) return en ? TV_GOAL_KINDS[w.gx.kind].en : TV_GOAL_KINDS[w.gx.kind].th;
   return goalSourcesOf(w).sources.map((s) => TV_GOAL_SOURCES[s].label.replace(/วันนี้$/, "").trim()).join(" + ") + " วันนี้";
 }
 /** คีย์ใน TvTodayCounts ที่เซิร์ฟเวอร์ต้องนับให้กล่องนี้ */
@@ -780,6 +786,34 @@ export function goalState(today: TvTodayCounts | null | undefined, w: TvWidget, 
   const behind = !holiday && !done && value != null && w.goalBehindPct != null && shouldBe != null
     && ((shouldBe - v) / target) * 100 > w.goalBehindPct;
   return { value, target, unit: unit === "docs" ? "ใบ" : "ชิ้น", pct, pace, shouldBe, behind, done, holiday };
+}
+
+/** สถานะกล่องเป้าแบบเต็ม (หน้าตาใหม่ 9 แบบ): ยอดผลิตเดิม + วันติด · หรือ โพสต์/งานวันนี้จากรายการ (TvFeed.goal) */
+export function goalStateX(today: TvTodayCounts | null | undefined, feed: TvGoalFeed | null | undefined, w: TvWidget, now: Date, en = false): TvGoalStateX {
+  const ymd = bkkYmd(now);
+  const kind = w.gx?.kind;
+  if (!kind) {
+    const g = goalState(today, w, now);
+    const { sources, unit } = goalSourcesOf(w);
+    const streak = w.gx?.streak ? goalStreak(w, feed, sources, unit === "docs" ? "n" : "q", ymd, g.done) : null;
+    return { ...g, unit: en ? (unit === "docs" ? "docs" : "pcs") : g.unit, noTarget: false, items: null, groups: [], streak };
+  }
+  const items = filterGoalItems((kind === "posts" ? feed?.posts : feed?.tasks) ?? [], w.gx);
+  const value = feed ? items.filter((i) => i.done).length : null;
+  const t = goalTargetX(w, feed, ymd, items.length);
+  const target = t ?? 0, holiday = t === 0, noTarget = t == null;
+  const v = value ?? 0;
+  const pct = target > 0 ? Math.round((v / target) * 100) : 0;
+  const pace = target > 0 && w.goalPace !== false ? goalPaceFrac(w, now) : null;
+  const shouldBe = target > 0 ? Math.round(goalPaceFrac(w, now) * target) : null;
+  const done = target > 0 && v >= target;
+  const behind = target > 0 && !done && value != null && w.goalBehindPct != null && shouldBe != null && ((shouldBe - v) / target) * 100 > w.goalBehindPct;
+  const split = w.gx?.split ?? (goalLookOf(w) === "big_platform" ? (kind === "posts" ? "platform" : "brand") : null);
+  return {
+    value, target, unit: en ? TV_GOAL_KINDS[kind].unitEn : TV_GOAL_KINDS[kind].unitTh, pct, pace, shouldBe, behind, done, holiday, noTarget,
+    items, groups: split ? goalGroups(items, split, feed?.brands) : [],
+    streak: w.gx?.streak ? goalStreak(w, feed, [kind], "n", ymd, done) : null,
+  };
 }
 
 /** แผนกนี้ว่างไหม (ไม่มีการ์ดที่มีตัวเลขเลย) — ตั้ง "ข้ามจอที่ว่าง" แล้วจอนี้จะไม่ขึ้น */

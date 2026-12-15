@@ -23,19 +23,19 @@ import { apiFetch } from "@/lib/api";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { DEPARTMENTS, deptByKey, type DeptKey, type DeptSummary } from "@/lib/dept-status";
 import {
-  TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, METRIC_LABEL, COLOR_LABEL, TV_GOAL_SOURCES,
-  DEFAULT_GOAL_FROM, DEFAULT_GOAL_TO, DEFAULT_ROW_FIELDS, TH_DOW_SHORT, TV_FONT_SCALE, TV_GOAL_STYLE_LABEL, TV_ROW_SORT_LABEL,
-  clampWidget, cleanLayout, findSpot, goalSourcesOf, goalTitle, layoutProblems, newWidgetId, overlaps, templateFor,
+  TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, METRIC_LABEL, COLOR_LABEL,
+  DEFAULT_ROW_FIELDS, TV_FONT_SCALE, TV_ROW_SORT_LABEL,
+  clampWidget, cleanLayout, findSpot, goalTitle, layoutProblems, newWidgetId, overlaps, templateFor,
   addPage, duplicatePage, layoutPages, movePage, moveWidgetToPage, pageOf, pageWidgets, patchPage, removePage, setRotate, tvPageCount, deptCycleSeconds,
   TV_PAGE_TRANSITION_LABEL, TV_PAGE_MIN_SEC, TV_PAGE_MAX_SEC, TV_MAX_PAGES, type TvPage, type TvPageTransition,
-  type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor, type TvGoalSource,
-  type TvFontScale, type TvGoalStyle, type TvRowSort,
+  type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor,
+  type TvFontScale, type TvRowSort,
 } from "@/lib/tv-dashboard";
-import { ERPDateTime24, ERPTime24 } from "@/components/form";
+import { ERPDateTime24 } from "@/components/form";
 import type { TvBrand, TvFeed } from "@/lib/tv-dashboard-server";
 import { TvTopBar } from "./top-bar";
 import { TvHeadControls } from "./head-controls";
-import { TvStage, TvHeader, TvWidgetBody, TvLookProvider, TvLookStyles, GridLayer, ScanLayer, tickerTextOf, tvPageBg, cellBox, CELL_W, CELL_H, HEAD_H } from "./screen";
+import { TvStage, TvHeader, TvWidgetBody, TvLookProvider, TvTodayProvider, TvGoalFeedProvider, TvLookStyles, GridLayer, ScanLayer, tickerTextOf, tvPageBg, cellBox, CELL_W, CELL_H, HEAD_H } from "./screen";
 import { DEFAULT_TV_HEAD, DEFAULT_TV_LOOK, TV_ANIM_LABEL, TV_LOOK_TOGGLES, lookFlags, mergeLook, type TvAnimMode, type TvHead, type TvLook, type TvLookToggle, type TvSettings } from "@/lib/tv-dashboard";
 import { TV_RADIUS_LABEL, TV_EDGE_LABEL, TV_ALIGN_LABEL, TV_BOX_ICONS, type TvRadius, type TvEdge, type TvAlign } from "@/lib/tv-dashboard";
 import { TvPopCard, type TvPopItem } from "./overlays";
@@ -44,6 +44,8 @@ import { absoluteUrl } from "@/lib/app-url";
 import { TvPageLayer } from "./page-layer";
 import { TvClockEnvProvider } from "./clock-faces";
 import { TvClockSettings } from "./clock-settings";
+import { TvGoalSettings, TvGoalEditorProvider } from "./goal-settings";
+import type { TvGoalFeed } from "@/lib/tv-goal";
 import { DEFAULT_TV_SHIFT, type TvClock } from "@/lib/tv-clock";
 import { useT } from "@/components/i18n";
 import { TvRowCtxProvider } from "./screen";
@@ -67,6 +69,9 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const [dept, setDept] = useState<DeptKey>(initialDept);
   const [info, setInfo] = useState<LayoutInfo | null>(null);
   const [summary, setSummary] = useState<DeptSummary | null>(null);
+  // กล่องเป้า: ยอดวันนี้ + โพสต์/งานวันนี้ของร่าง → ตัวอย่างตรงกับทีวี (goal-styles)
+  const [goalToday, setGoalToday] = useState<TvFeed["today"]>({});
+  const [goalFeed, setGoalFeed] = useState<TvGoalFeed | null>(null);
   /** หน้าตาจอจากค่าตั้งทีวี (ธีมเดียวกับทีวี แต่นิ่ง) */
   const [lookSet, setLookSet] = useState<TvLook | null>(null);
   /** โลโก้/ชื่อบริษัทบนหัวจอกลาง (จากฟีดดูตัวอย่าง) */
@@ -199,6 +204,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       setSummary(sum);
       setLookSet(feed?.settings?.look ?? null);
       setBrand(feed?.brand ?? null);
+      setGoalToday(feed?.today ?? {}); setGoalFeed(feed?.goal ?? null);
       const start: TvLayout = lj.draft ?? lj.published ?? templateFor(d, sum);
       setInfo(lj as LayoutInfo);
       setLayout(start); setSaved(lj.draft ?? lj.published ?? { widgets: [] });
@@ -673,6 +679,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                 <TvClockEnvProvider value={{ shift: animDraft?.shift ?? DEFAULT_TV_SHIFT, logo: brand?.logo ?? null }}>
                 <TvLookProvider look={shownLook}>
                 <TvRowCtxProvider value={{ jobColors: animDraft?.jobColors ?? tvSet?.jobColors }}>
+                <TvTodayProvider value={goalToday}><TvGoalFeedProvider value={goalFeed}>
                 <div className="absolute inset-0 overflow-hidden" style={{ background: tvPageBg(shownLook) }} onPointerDown={() => setSel(null)}>
                   <TvLookStyles />
                   {shownLook.grid && <GridLayer />}
@@ -711,6 +718,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                     </div>
                   )}
                 </div>
+                </TvGoalFeedProvider></TvTodayProvider>
                 </TvRowCtxProvider>
                 </TvLookProvider>
                 </TvClockEnvProvider>
@@ -763,12 +771,12 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                 เลือกกล่องบนจอ<br />หรือกด เพิ่มกล่อง ทางซ้าย
               </div>
             ) : (
-              <WidgetPanel key={selected.id} kit={rowKit} w={selected} dept={dept} deptLabel={def.label} cards={cards} summary={summary} layout={layout}
+              <TvGoalEditorProvider value={goalFeed}><WidgetPanel key={selected.id} kit={rowKit} w={selected} dept={dept} deptLabel={def.label} cards={cards} summary={summary} layout={layout}
                 onPatch={(p) => patchWidget(selected.id, p)} onNudge={(dx, dy, dw, dh) => nudge(selected.id, dx, dy, dw, dh)}
                 onRemove={() => removeWidget(selected.id)} onDuplicate={() => duplicate(selected.id)}
                 pages={pages} onMovePage={(to) => widgetToPage(selected.id, to)}
                 onCopyTo={(d) => void copyWidgetTo(d)} onClose={() => setSel(null)}
-                clock={{ shift: animDraft?.shift ?? null, clockDef: tvSet?.clockDef ?? null, saveDef: tvSet ? saveClockDef : undefined }} />
+                clock={{ shift: animDraft?.shift ?? null, clockDef: tvSet?.clockDef ?? null, saveDef: tvSet ? saveClockDef : undefined }} /></TvGoalEditorProvider>
             )}
           </div>
         )}
@@ -994,7 +1002,7 @@ function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch,
         </Section>
       )}
 
-      {w.type === "goal" && <GoalSettings w={w} onPatch={onPatch} />}
+      {w.type === "goal" && <TvGoalSettings w={w} onPatch={onPatch} />}
 
       {w.type === "calendar" && (
         <Section title="ปฏิทิน" icon="i:calendar">
@@ -1332,62 +1340,6 @@ function NumRow({ label, value, min, max, onSet }: { label: string; value: numbe
       <span className="w-9">{label}</span>
       <StepInput value={value} min={min} max={max} integer ariaLabel={label} className="h-9 w-32" onChange={(v) => { if (v != null && v !== value) onSet(Math.max(min, Math.min(max, v))); }} />
     </div>
-  );
-}
-
-/** ตั้งค่ากล่องเป้า: หลายยอด · ชิ้น/ใบ · เป้าแยกวัน · ช่วงเวลา · แบบแสดง · เส้นควรถึง · ฉลอง · แดงเมื่อช้า */
-function GoalSettings({ w, onPatch }: { w: TvWidget; onPatch: (p: Partial<TvWidget>) => void }) {
-  const { sources, unit } = goalSourcesOf(w);
-  const byDow = w.goalByDow;
-  const base = w.goalTarget ?? 100;
-  return (
-    <Section title="เป้า" icon="i:target">
-      <Field label="นับอะไร (เลือกได้หลายยอด รวมกัน · ตั้งแต่เที่ยงคืนวันนี้)" hint="นับจากที่พนักงานบันทึกในระบบ — ยังไม่มีใครบันทึก = 0">
-        <Chips options={(Object.keys(TV_GOAL_SOURCES) as TvGoalSource[]).map((k) => [k, TV_GOAL_SOURCES[k].label])} value={sources}
-          onChange={(v) => { const s = (v.length ? v : ["mo_finished"]) as TvGoalSource[]; onPatch({ goalSources: s.length > 1 ? s : undefined, goalSource: s[0] }); }} />
-      </Field>
-      <Field label="นับเป็น">
-        <Seg options={[["qty", "จำนวนชิ้น"], ["docs", "จำนวนใบ"]]} value={unit} onChange={(u) => onPatch({ goalUnit: u as "qty" | "docs" })} />
-      </Field>
-      <Field label="เป้า">
-        <Seg options={[["same", "เท่ากันทุกวัน"], ["dow", "แยกวัน"]]} value={byDow ? "dow" : "same"}
-          onChange={(m) => onPatch({ goalByDow: m === "dow" ? [0, base, base, base, base, base, 0] : undefined })} />
-      </Field>
-      {byDow ? (
-        <div className="grid grid-cols-7 gap-1">
-          {TH_DOW_SHORT.map((lb, i) => (
-            <label key={lb} className="space-y-0.5 text-center text-[11px] text-slate-500">
-              <span className={i === 0 || i === 6 ? "text-red-500" : ""}>{lb}</span>
-              <input type="text" inputMode="numeric" value={byDow[i] || ""} placeholder="หยุด"
-                onChange={(e) => { const n = [...byDow]; n[i] = Math.max(0, Math.round(Number(e.target.value.replace(/[^\d]/g, "")) || 0)); onPatch({ goalByDow: n }); }}
-                className="w-full rounded border border-slate-300 px-0.5 py-1 text-center text-xs tabular-nums" />
-            </label>
-          ))}
-          <span className="col-span-7 text-[11px] text-slate-400">ว่าง / 0 = วันหยุด (กล่องขึ้น &quot;วันนี้ไม่มีเป้า&quot;)</span>
-        </div>
-      ) : (
-        <input type="number" min={1} className={inputCls} value={w.goalTarget ?? ""} placeholder="เช่น 300"
-          onChange={(e) => onPatch({ goalTarget: e.target.value === "" ? undefined : Math.max(1, Number(e.target.value) || 1) })} />
-      )}
-      <Field label="ช่วงเวลาทำงาน" hint="ใช้วาดเส้น &quot;ควรถึงตอนนี้&quot; · ยอดยังนับทั้งวัน">
-        <div className="flex items-center gap-2 text-sm">
-          <ERPTime24 value={w.goalFrom ?? DEFAULT_GOAL_FROM} onChange={(v) => onPatch({ goalFrom: v })} />
-          <span className="text-slate-400">ถึง</span>
-          <ERPTime24 value={w.goalTo ?? DEFAULT_GOAL_TO} onChange={(v) => onPatch({ goalTo: v })} />
-        </div>
-      </Field>
-      <Field label="แบบแสดง">
-        <Seg options={(Object.keys(TV_GOAL_STYLE_LABEL) as TvGoalStyle[]).map((s) => [s, TV_GOAL_STYLE_LABEL[s]])} value={w.goalStyle ?? "bar"} onChange={(s) => onPatch({ goalStyle: s === "bar" ? undefined : (s as TvGoalStyle) })} />
-      </Field>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={w.goalPace !== false} onChange={(e) => onPatch({ goalPace: e.target.checked ? undefined : false })} />โชว์เส้น &quot;ควรถึงตอนนี้&quot;</label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={w.goalCelebrate !== false} onChange={(e) => onPatch({ goalCelebrate: e.target.checked ? undefined : false })} />ถึงเป้าแล้วเด้งฉลองบนจอ</label>
-      <Field label="กล่องเป็นสีแดงเมื่อ…">
-        <select className={inputCls} value={w.goalBehindPct == null ? "" : String(w.goalBehindPct)} onChange={(e) => onPatch({ goalBehindPct: e.target.value === "" ? null : Number(e.target.value) })}>
-          <option value="">ไม่เตือน</option>
-          {[10, 20, 30, 50].map((n) => <option key={n} value={n}>ช้ากว่าแผนเกิน {n}% ของเป้า</option>)}
-        </select>
-      </Field>
-    </Section>
   );
 }
 

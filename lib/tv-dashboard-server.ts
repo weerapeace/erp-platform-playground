@@ -19,6 +19,8 @@ import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
 import { stripHandoff } from "@/lib/tv-handoff";
 import { loadDoneToday } from "@/lib/tv-done-today-server";
 import type { TvDoneToday } from "@/lib/tv-done-today";
+import { loadGoalFeed, type GoalNeed } from "@/lib/tv-goal-server";
+import { goalLookOf, type TvGoalFeed } from "@/lib/tv-goal";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -88,7 +90,9 @@ export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boo
   /** โลโก้หัวจอกลาง = บริษัทตั้งต้นในทะเบียนบริษัท (companies.is_default · logo_key = R2) · ไม่มี = null */
   brand?: TvBrand | null;
   /** งานที่ปิดแล้ววันนี้ (lib/tv-done-today) — ยอดต่อแผนก · อันดับคน · ล่าสุดพร้อมรูป · โหลดไม่ได้ = null */
-  done?: TvDoneToday | null };
+  done?: TvDoneToday | null;
+  /** กล่องเป้าแบบมีรายการ: โพสต์/งานวันนี้ · แผนคอนเทนต์ · ประวัติทำวันติด (lib/tv-goal-server) · ไม่มีกล่องใช้ = ไม่ส่ง */
+  goal?: TvGoalFeed | null };
 export type TvBrand = { name: string; logo: string | null };
 export const TV_SOUND_TABLE = "erp_tv_sounds";
 
@@ -132,21 +136,32 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     };
   }));
   const okScreens = screens.filter((s): s is TvScreenData => !!s);
-  const goalSources = new Set(okScreens.flatMap((s) => s.layout.widgets.filter((w) => w.type === "goal").flatMap((w) => goalSourcesOf(w).sources)));
-  const [today, brand, , done] = await Promise.all([
+  const goalWs = okScreens.flatMap((s) => s.layout.widgets.filter((w) => w.type === "goal"));
+  // หน้าจัดจอ (ร่าง) = นับทุกยอด + โหลดโพสต์/งาน/แผน/แบรนด์ไว้เลย → เปลี่ยนตัวเลือกในแผงแล้วตัวอย่างตรงกับทีวีทันที
+  const goalSources = new Set<TvGoalSource>(opts.draft ? ["mo_finished", "mo_cut", "mo_new", "qc_in"] : goalWs.filter((w) => !w.gx?.kind).flatMap((w) => goalSourcesOf(w).sources));
+  const goalNeed: GoalNeed = {
+    posts: !!opts.draft || goalWs.some((w) => w.gx?.kind === "posts"),
+    tasks: !!opts.draft || goalWs.some((w) => w.gx?.kind === "tasks"),
+    plan: !!opts.draft || goalWs.some((w) => w.gx?.kind === "posts" && w.gx.tgt === "plan"),
+    brands: !!opts.draft || goalWs.some((w) => !!w.gx?.split || !!w.gx?.brands?.length || goalLookOf(w) === "big_platform"),
+    hist: opts.draft ? new Set(["posts", "tasks", "mo_finished", "mo_cut", "mo_new", "qc_in"] as const) : new Set(goalWs.filter((w) => w.gx?.streak).flatMap((w) => (w.gx?.kind ? [w.gx.kind] : goalSourcesOf(w).sources))),
+  };
+  const wantGoal = !!opts.draft || goalWs.length > 0 && (goalNeed.posts || goalNeed.tasks || goalNeed.hist.size > 0);
+  const [today, brand, , done, goal] = await Promise.all([
     goalSources.size ? loadTodayCounts(admin, goalSources).catch((e) => { console.error("[tv] today", e); return {}; }) : Promise.resolve({}),
     (settings.head.on && settings.head.logo) || okScreens.some((s) => s.layout.widgets.some((w) => w.type === "clock" && w.clk?.logo)) ? loadTvBrand(admin).catch(() => null) : Promise.resolve(null),
     // ปฏิทินโชว์รูปสินค้าเสมอ (เป็นหัวใจของกล่อง) — ปิด "รูปในแถว" ไว้ก็ยังเติมรูปให้จอที่มีปฏิทิน
     settings.look.images ? attachRowImages(admin, okScreens) : attachRowImages(admin, okScreens.filter((s) => s.layout.widgets.some((w) => w.type === "calendar"))),
     // งานที่ปิดแล้ววันนี้ (2 คำค้นเล็ก · แคชพร้อม feed 25 วิ) — พังได้ ไม่ทำให้จอดับ
     loadDoneToday(admin).catch((e) => { console.error("[tv] done", e); return null; }),
+    wantGoal ? loadGoalFeed(admin, goalNeed).catch((e) => { console.error("[tv] goal", e); return null; }) : Promise.resolve(null),
   ]);
   const feed: TvFeed = {
     settings, screens: okScreens,
     quiet: discord ? isQuietAt(discord.quiet, new Date()) : false,
     serverTime: new Date().toISOString(),
     sounds: (sounds ?? []).filter((x) => x.has_audio || x.volume !== 1),
-    live, today, brand, done, channel: tvChannelTopic(),
+    live, today, brand, done, goal, channel: tvChannelTopic(),
     // เวอร์ชันเว็บที่กำลังเสิร์ฟ — ทีวีเปิดค้างเห็นค่าเปลี่ยน = รีโหลดตัวเองเพื่อใช้โปรแกรมใหม่ (หน้าตา/แอนิเมชันใหม่)
     build: process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.VERCEL_DEPLOYMENT_ID ?? null,
   };

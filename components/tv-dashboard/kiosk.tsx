@@ -14,10 +14,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import {
   activeAnnounce, TV_FLOW_COLORS, activeScreens, activeUrgent, urgentAnimOf, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
-  NO_OVERSCAN, goalState, goalTargetFor, goalTitle, goalValue, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
+  NO_OVERSCAN, goalStateX, goalTitle, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
   announceAt, secondsToNext, layoutPages, nextSlide, pageSeconds, pageWidgets, tvPageCount,
 } from "@/lib/tv-dashboard";
 import type { DeptKey, StatusRow } from "@/lib/dept-status";
+import type { TvGoalFeed } from "@/lib/tv-goal";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { absoluteUrl } from "@/lib/app-url";
 import { TvAnnounceBar, TvMorningView, TvPopCard, TvUrgentCard, type TvPopItem, type TvPopKind } from "./overlays";
@@ -78,6 +79,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const [guideUntil, setGuideUntil] = useState(0);
   const prevRows = useRef<Map<string, Map<string, StatusRow>>>(new Map());
   const prevToday = useRef<TvTodayCounts | null>(null);
+  const prevGoal = useRef<TvGoalFeed | null>(null);
   const seenAnnounce = useRef<string | null>(null);
   const seenTests = useRef<Set<string>>(new Set());
   const lastRefresh = useRef(0);
@@ -157,14 +159,14 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
           // ครบเป้าวันนี้ (ข้ามเส้นเป้ารอบนี้)
           if (prevToday.current) for (const w of sc.layout.widgets) {
             if (w.type !== "goal" || w.goalCelebrate === false) continue;
-            const target = goalTargetFor(w, nowD);
-            if (target <= 0) continue;   // วันหยุด
-            const a = goalValue(prevToday.current, w) ?? 0, b = goalValue(r.data.today, w) ?? 0;
-            const g = goalState(r.data.today, w, nowD);
-            if (a < target && b >= target) newPops.push({ ...base, id: `g${stamp}-${w.id}`, kind: "goal", text: `${w.title || goalTitle(w)} ${b.toLocaleString("th-TH")} / ${target.toLocaleString("th-TH")} ${g.unit}` });
+            // ใช้สถานะเต็ม (รวมกล่องโพสต์/งานวันนี้) — ก่อน < เป้า แล้วรอบนี้ ≥ เป้า = เด้งฉลอง
+            const ga = goalStateX(prevToday.current, prevGoal.current, w, nowD), gb = goalStateX(r.data.today, r.data.goal ?? null, w, nowD);
+            if (gb.target <= 0 || gb.value == null) continue;   // วันหยุด / ยังไม่มีเป้า
+            if (!ga.done && gb.done && (ga.value != null || !w.gx?.kind)) newPops.push({ ...base, id: `g${stamp}-${w.id}`, kind: "goal", text: `${w.title || goalTitle(w)} ${gb.value.toLocaleString("th-TH")} / ${gb.target.toLocaleString("th-TH")} ${gb.unit}` });
           }
         }
         prevToday.current = r.data.today ?? {};
+        prevGoal.current = r.data.goal ?? null;
         // ประกาศใหม่ → เด้ง + เสียง (ประกาศเด้งเสมอ แม้ปิดจอแจ้งเตือน)
         const ann = activeAnnounce(r.data.live, nowD);
         if (ann && ann.id !== seenAnnounce.current) {
@@ -461,7 +463,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
             <TvScreenView
               title={cur.label} icon={cur.icon} widgets={multiPage ? pageWidgets(cur.layout, pg) : cur.layout.widgets} summary={cur.summary} now={now} look={deptLook}
               page={{ key: `${cur.dept}|${pg}`, transition: pages[pg].transition, animate: pageAnim }}
-              today={feed.today} qr={absoluteUrl(`/status/${cur.dept}`)} jobColors={settings.jobColors} hold={urgents.length > 0}
+              today={feed.today} goal={feed.goal ?? null} qr={absoluteUrl(`/status/${cur.dept}`)} jobColors={settings.jobColors} hold={urgents.length > 0}
               updatedAt={updatedAt} noHeader={head.on}
               headerExtra={paused || pageChip ? <>{paused ? <span className="flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1 text-slate-900" style={{ fontSize: 28, fontWeight: 600 }}><Icon value="i:hourglass" size={30} />หยุดอยู่</span> : null}{pageChip}</> : null}
             />

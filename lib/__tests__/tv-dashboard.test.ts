@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
+import { bkkDayRange, cheerStep, cheerText, cleanGoalX, goalLookOf, goalStreak, goalTargetX, planTargetFor, ymdDow, ymdShift, type TvGoalFeed } from "@/lib/tv-goal";
 import {
   TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, clampWidget, cleanLayout, layoutProblems, findSpot, overlaps,
   kpiValue, alertValue, isAlert, templateFor, cleanTvSettings, DEFAULT_TV_SETTINGS, isNightAt, offlineCheckPaused,
-  activeScreens, workDiff, rowsThatFit, parseTvSoundKey, pickTvSoundKey, alertSoundDue, type TvWidget,
+  activeScreens, workDiff, goalStateX, rowsThatFit, parseTvSoundKey, pickTvSoundKey, alertSoundDue, type TvWidget,
   DEFAULT_TV_LOOK, lookFlags, lookForDept, editorLook, boxLook, calendarFit,
   rowEvents, cleanTvLive, activeAnnounce, freshSoundTest, popEventsFor, DEFAULT_POP, mergeLook,
   calendarDays, calendarRange, bucketByDue, calItemFit, rowsForTv,
@@ -791,5 +792,108 @@ describe("ปฏิทิน: วันที่วน (near) + แบบรา�
     expect(all[3].label).toBe("พรุ่งนี้ · 16 ธ.ค.");
     expect(all[4].label).toBe("พฤ. 17 ธ.ค.");
     expect(calListLines(rows, NOW_BKK, "2026-12-31", true).map((l) => l.r.id)).toEqual(["late9", "late2", "tod", "tom", "d17"]);
+  });
+});
+
+// ── กล่องเป้า 9 หน้าตา + โพสต์/งานวันนี้ (lib/tv-goal · 2026-12-15) ──
+
+describe("กล่องเป้า — หน้าตาใหม่ + โพสต์วันนี้", () => {
+  const goalW = (p: Partial<TvWidget> = {}): TvWidget => ({ id: "g", type: "goal", x: 0, y: 0, w: 6, h: 4, ...p });
+
+  it("layout เก่า (bar/ring/big ไม่มี gx) อ่านแล้วเหมือนเดิม · ไม่มีช่อง gx โผล่", () => {
+    const old = { widgets: [{ id: "a", type: "goal", x: 0, y: 0, w: 6, h: 2, goalStyle: "ring", goalTarget: 300 }] };
+    const w = cleanLayout(old).widgets[0];
+    expect(w.goalStyle).toBe("ring");
+    expect(w.gx).toBeUndefined();
+    expect(goalLookOf(w)).toBeNull();
+    expect(JSON.stringify(cleanLayout(cleanLayout(old)))).toBe(JSON.stringify(cleanLayout(old)));
+  });
+
+  it("cleanGoalX ตัดค่าเพี้ยน · ว่าง = undefined · หน้าตาใหม่ผ่าน goalStyle", () => {
+    expect(cleanGoalX({})).toBeUndefined();
+    expect(cleanGoalX({ kind: "x", fill: "red", split: "?" })).toBeUndefined();
+    const g = cleanGoalX({ kind: "posts", tgt: "plan", streak: true, brands: ["b1", "b1", 5], plats: ["facebook"], fill: "#ABCDEF", cheer: { z: "  ", f: "เย้" } });
+    expect(g).toEqual({ kind: "posts", tgt: "plan", streak: true, brands: ["b1"], plats: ["facebook"], fill: "#abcdef", cheer: { f: "เย้" } });
+    const w = cleanLayout({ widgets: [{ id: "a", type: "goal", x: 0, y: 0, w: 6, h: 4, goalStyle: "battery", gx: { kind: "tasks" } }] }).widgets[0];
+    expect(w.goalStyle).toBe("battery");
+    expect(goalLookOf(w)).toBe("battery");
+    expect(cleanLayout({ widgets: [{ id: "a", type: "goal", x: 0, y: 0, w: 6, h: 2, goalStyle: "nope" }] }).widgets[0].goalStyle).toBeUndefined();
+    // กล่องอื่นไม่เก็บ gx
+    expect(cleanLayout({ widgets: [{ id: "k", type: "kpi", x: 0, y: 0, w: 3, h: 3, gx: { kind: "posts" } }] }).widgets[0].gx).toBeUndefined();
+    // กล่องโพสต์ที่ยังเป็นแบบเดิม = วงแหวน + รายการ
+    expect(goalLookOf({ goalStyle: "bar", gx: { kind: "posts" } })).toBe("ring_list");
+  });
+
+  it("วันตัดรอบเวลาไทย (กับดัก UTC+7)", () => {
+    expect(bkkYmd(new Date("2026-12-14T16:59:00Z"))).toBe("2026-12-14");   // 23:59 ไทย
+    expect(bkkYmd(new Date("2026-12-14T17:00:00Z"))).toBe("2026-12-15");   // 00:00 ไทย
+    expect(bkkDayRange("2026-12-15")).toEqual({ from: "2026-12-14T17:00:00.000Z", to: "2026-12-15T17:00:00.000Z" });
+    expect(ymdShift("2026-03-01", -1)).toBe("2026-02-28");
+    expect(ymdShift("2026-12-31", 1)).toBe("2027-01-01");
+    expect(ymdDow("2026-12-13")).toBe(0);   // อาทิตย์
+    expect(ymdDow("2026-12-15")).toBe(2);   // อังคาร
+  });
+
+  it("เป้าแยกวัน อา–ส · 0 = หยุดแม้มีแผน · แผน → ช่องโพสต์ / รายเดือน / ที่นัดไว้ / สำรอง", () => {
+    const plan: TvGoalFeed["plan"] = { slots: [{ wd: 1, p: "facebook", b: "b1" }, { wd: 1, p: "instagram", b: "b1" }], targets: [{ b: "b2", p: "tiktok", m: 31 }] };
+    const feed: TvGoalFeed = { day: "2026-12-15", plan };
+    // อังคาร = wd 1 (0 = จันทร์)
+    expect(planTargetFor(plan, undefined, "2026-12-15")).toBe(2);
+    expect(planTargetFor(plan, { plats: ["instagram"] }, "2026-12-15")).toBe(1);
+    expect(planTargetFor(plan, { brands: ["b2"] }, "2026-12-15")).toBe(1);   // 31/31 วัน
+    expect(planTargetFor(plan, { brands: ["zz"] }, "2026-12-15")).toBe(0);
+    const w = goalW({ gx: { kind: "posts", tgt: "plan" } });
+    expect(goalTargetX(w, feed, "2026-12-15", 0)).toBe(2);
+    expect(goalTargetX(goalW({ gx: { kind: "posts", tgt: "plan", brands: ["zz"] } }), feed, "2026-12-15", 4)).toBe(4);   // ไม่มีแผน → ที่นัดไว้
+    expect(goalTargetX(goalW({ gx: { kind: "posts", tgt: "plan", brands: ["zz"] }, goalTarget: 3 }), feed, "2026-12-15", 0)).toBe(3);   // สำรอง
+    expect(goalTargetX(goalW({ gx: { kind: "posts", tgt: "plan", brands: ["zz"] } }), feed, "2026-12-15", 0)).toBeNull();   // ไม่มีเป้า → คำแนะนำ
+    const byDow = goalW({ gx: { kind: "posts", tgt: "plan" }, goalByDow: [0, 5, 5, 5, 5, 5, 0] });
+    expect(goalTargetX(byDow, feed, "2026-12-13", 9)).toBe(0);   // อาทิตย์ = หยุด
+    // ยอดผลิตแบบเดิม: ไม่ตั้ง = 100
+    expect(goalTargetX(goalW(), null, "2026-12-15", 0)).toBe(100);
+  });
+
+  it("สถานะโพสต์วันนี้: นับที่ลงแล้ว · กรองแพลตฟอร์ม · แท่งย่อย", () => {
+    const feed: TvGoalFeed = { day: "2026-12-15", posts: [
+      { id: "1:facebook", t: "A", p: "facebook", b: "b1", done: true },
+      { id: "1:instagram", t: "A", p: "instagram", b: "b1", done: false },
+      { id: "2:tiktok", t: "B", p: "tiktok", b: "b2", done: true },
+    ] };
+    const now = new Date("2026-12-15T05:00:00Z");   // 12:00 ไทย
+    const g = goalStateX({}, feed, goalW({ gx: { kind: "posts", tgt: "items" } }), now);
+    expect([g.value, g.target, g.pct, g.done]).toEqual([2, 3, 67, false]);
+    const ig = goalStateX({}, feed, goalW({ gx: { kind: "posts", plats: ["facebook"], tgt: "items", split: "platform" } }), now);
+    expect([ig.value, ig.target, ig.done]).toEqual([1, 1, true]);
+    expect(ig.groups).toEqual([{ key: "facebook", label: "FB", color: "#1877f2", done: 1, total: 1 }]);
+    const none = goalStateX({}, { day: "2026-12-15", posts: [] }, goalW({ gx: { kind: "posts", tgt: "plan" } }), now);
+    expect(none.noTarget).toBe(true);
+    // ยังไม่มีข้อมูลเลย = ไม่มีค่า (ทีวีไม่เด้งฉลองรอบแรก)
+    expect(goalStateX({}, null, goalW({ gx: { kind: "tasks" }, goalTarget: 2 }), now).value).toBeNull();
+  });
+
+  it("ครบเป้า N วันติด: นับย้อนจากเมื่อวาน · วันหยุดข้าม · วันไม่ครบตัดสาย · วันนี้ครบ +1", () => {
+    const today = "2026-12-15";   // อังคาร
+    const hist = [
+      { d: "2026-12-14", n: 3 }, { d: "2026-12-12", n: 3 }, // จ ครบ · ส ครบ (อา ไม่มี = หยุด)
+      { d: "2026-12-11", n: 1 },                            // ศ ไม่ครบ → ตัดสาย
+      { d: "2026-12-10", n: 9 },
+    ];
+    const feed: TvGoalFeed = { day: today, hist: { posts: hist } };
+    const w = goalW({ gx: { kind: "posts", streak: true }, goalByDow: [0, 3, 3, 3, 3, 3, 3] });
+    expect(goalStreak(w, feed, ["posts"], "n", today, false)).toBe(2);
+    expect(goalStreak(w, feed, ["posts"], "n", today, true)).toBe(3);
+    expect(goalStreak(w, { day: today }, ["posts"], "n", today, true)).toBeNull();
+    // ยอดผลิต นับเป็นชิ้น (q)
+    const prod = goalW({ goalTarget: 10 });
+    expect(goalStreak(prod, { day: today, hist: { mo_finished: [{ d: "2026-12-14", n: 1, q: 12 }, { d: "2026-12-13", n: 1, q: 4 }] } }, ["mo_finished"], "q", today, false)).toBe(1);
+  });
+
+  it("คำให้กำลังใจ 4 ขั้น · แก้เองได้ · อังกฤษว่าง = ใช้ไทย", () => {
+    expect([cheerStep(0), cheerStep(10), cheerStep(50), cheerStep(100), cheerStep(130)]).toEqual(["z", "s", "h", "f", "f"]);
+    expect(cheerText(undefined, 0, false)).toBe("เริ่มกันเลย วันนี้ยังไม่มี");
+    expect(cheerText({ f: "เยี่ยม" }, 100, false)).toBe("เยี่ยม");
+    expect(cheerText({ f: "เยี่ยม" }, 100, true)).toBe("เยี่ยม");
+    expect(cheerText({ f: "เยี่ยม", fEn: "Great" }, 100, true)).toBe("Great");
+    expect(cheerText(undefined, 60, true)).toBe("Past halfway, almost there!");
   });
 });

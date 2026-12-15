@@ -17,7 +17,7 @@ import { QrCode } from "@/components/qr-code";
 import { palForLook, type TvPal } from "@/lib/tv-theme-pal";
 import { dueText, type DeptSummary, type StatusRow, type StatusTone } from "@/lib/dept-status";
 import {
-  DEFAULT_TV_LOOK, boxLook, TV_CELL_PX, TV_COLS, TV_FONT_SCALE, TV_RADIUS_PX, TV_EDGE_PX, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, ownerBoard, dueTimeline, cardFor, chartCounts, goalState, goalTitle, isAlert, kpiValue, lookFlags, rowsFor,
+  DEFAULT_TV_LOOK, boxLook, TV_CELL_PX, TV_COLS, TV_FONT_SCALE, TV_RADIUS_PX, TV_EDGE_PX, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, ownerBoard, dueTimeline, cardFor, chartCounts, goalState, goalStateX, goalTitle, isAlert, kpiValue, lookFlags, rowsFor,
   type TvCalDay, type TvColor, type TvGoalState, type TvLookFlags, type TvRowField, type TvTodayCounts, type TvWidget,
 } from "@/lib/tv-dashboard";
 import type { TvPageTransition } from "@/lib/tv-dashboard";
@@ -29,6 +29,9 @@ import {
 import { TvPageLayer } from "./page-layer";
 import { ClockBody, CountdownHourglass, TimeText } from "./clock-faces";
 import { fmtLeft, type TvClockFormat, type TvClockZone } from "@/lib/tv-clock";
+import { GoalLookBody } from "./goal-styles";
+import { goalLookOf, type TvGoalFeed } from "@/lib/tv-goal";
+import { useT } from "@/components/i18n";
 
 export const STAGE_W = 1920;
 export const STAGE_H = 1080;
@@ -86,6 +89,9 @@ export const TvTodayProvider = TodayCtx.Provider;
 type RowCtxV = { jobColors?: Record<string, string> | null; hold?: boolean };
 const RowCtx = createContext<RowCtxV>({});
 export const TvRowCtxProvider = RowCtx.Provider;
+/** ข้อมูลกล่องเป้าแบบมีรายการ (โพสต์/งานวันนี้ · แผน · วันติด) — TvFeed.goal */
+const GoalFeedCtx = createContext<TvGoalFeed | null>(null);
+export const TvGoalFeedProvider = GoalFeedCtx.Provider;
 
 const usePal = () => palForLook(useLook());
 /** สีพื้นจอตามธีม (หน้าแก้ layout ใช้วาดพื้น) */
@@ -321,10 +327,15 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
   const qrLink = useContext(QrCtx);
   const k = TV_FONT_SCALE[w.font ?? "m"].k;
   const kn = TV_FONT_SCALE[w.numFont ?? w.font ?? "m"].k;   // ตัวเลขใหญ่ แยกขนาดจากตัวหนังสือได้
-  const goal = w.type === "goal" ? goalState(today, w, now) : null;
+  const goalFeed = useContext(GoalFeedCtx);
+  const en = useT()("th", "en") === "en";
+  // หน้าตาใหม่ 9 แบบ (goal-styles) ใช้สถานะเต็ม · แบบเดิม bar/ring/big ใช้ goalState เดิม (หน้าตาไม่เปลี่ยน)
+  const gLook = w.type === "goal" ? goalLookOf(w) : null;
+  const goalX = gLook ? goalStateX(today, goalFeed, w, now, en) : null;
+  const goal = w.type === "goal" ? goalX ?? goalState(today, w, now) : null;
   // กล่องเป้า: ช้ากว่าแผนเกินที่ตั้ง = แดง (เหมือนกล่องเกินเกณฑ์)
   const alert = isAlert(summary, w) || !!goal?.behind;
-  const title = w.title || (w.type === "goal" ? goalTitle(w) : WIDGET_DEFS[w.type].label);
+  const title = w.title || (w.type === "goal" ? goalTitle(w, en) : WIDGET_DEFS[w.type].label);
   const titleColor = alert ? "#fef2f2" : w.fg ? w.fg : w.color && w.type !== "kpi" && w.type !== "text" && w.type !== "countdown" ? P.accent[w.color] : P.cardTitle;
   const shell = (body: ReactNode, opts: { noTitle?: boolean } = {}) => (
     <div className="relative flex h-full w-full flex-col overflow-hidden" style={{
@@ -479,6 +490,11 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
     }
     case "photos": return shell(<PhotoStrip images={w.images ?? []} />, { noTitle: !w.title });
     case "goal":
+      if (gLook && goalX) {
+        if (goalX.holiday) return shell(<Muted>{en ? "No goal today (day off)" : "วันนี้ไม่มีเป้า (วันหยุด)"}</Muted>);
+        const boxW = w.w * CELL_W - PAD - 48, boxH = w.h * CELL_H - PAD - 36 - (w.hideTitle ? 0 : Math.round(40 * k));
+        return shell(<GoalLookBody look={gLook} w={w} g={goalX} k={k} alert={alert} P={P} motion={L.motion} boxW={boxW} boxH={boxH} />);
+      }
       return shell(goal!.holiday ? <Muted>วันนี้ไม่มีเป้า (วันหยุด)</Muted> : <GoalBody w={w} g={goal!} k={k} alert={alert} />);
   }
 }
@@ -1102,12 +1118,14 @@ export function ScanLayer() {
 }
 
 /** จอเต็ม 1 แผนก (หัว + widget ทั้งหมด) — ใช้ใน TvStage · look = หน้าตา/แอนิเมชันของจอนี้ (ไม่ส่ง = ขาวนิ่งแบบเดิม) */
-export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look, today, qr, noHeader, page, jobColors, hold }: {
+export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look, today, goal, qr, noHeader, page, jobColors, hold }: {
   /** สีประเภทงาน (ค่าตั้งทีวี) · hold = มีประกาศด่วนขึ้นจอ → ปฏิทินหยุดวน */
   jobColors?: Record<string, string> | null; hold?: boolean;
   title: string; icon?: string; widgets: TvWidget[]; summary: DeptSummary | null; now: Date; updatedAt?: string | null; headerExtra?: ReactNode; look?: TvLookFlags;
   /** ยอดวันนี้ (กล่องเป้า) · qr = ลิงก์เต็มที่หัวจอ (หน้าสถานะแผนก) */
   today?: TvTodayCounts; qr?: string | null;
+  /** กล่องเป้าแบบมีรายการ (TvFeed.goal) */
+  goal?: TvGoalFeed | null;
   /** ไม่วาดหัวจอของแผนก (ตัวเล่นวาดหัวจอกลาง TvTopBar ทับแทน — ค้างทุกจอ ไม่กระพริบตอนวน) */
   noHeader?: boolean;
   /** หลายหน้า: key ของหน้า + แอนิเมชันเข้า (widgets = กล่องของหน้านี้แล้ว) — page-layer.tsx */
@@ -1120,6 +1138,7 @@ export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, he
       <QrCtx.Provider value={qr ?? null}>
       <TodayCtx.Provider value={today ?? NO_TODAY}>
       <RowCtx.Provider value={{ jobColors, hold }}>
+      <GoalFeedCtx.Provider value={goal ?? null}>
       <div className="overflow-hidden" style={{ ...FILL, background: P.page, fontFamily: P.skin.font ?? "inherit" }}>
         <TvBackdrop pal={P} />
         <TvLookStyles />
@@ -1131,6 +1150,7 @@ export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, he
         </TvPageLayer>
         {L.scan && <ScanLayer />}
       </div>
+      </GoalFeedCtx.Provider>
       </RowCtx.Provider>
       </TodayCtx.Provider>
       </QrCtx.Provider>
