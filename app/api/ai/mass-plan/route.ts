@@ -24,6 +24,7 @@ import { isUuid } from "@/lib/marketing/sku-list";
 import { bangkokDateKey } from "@/lib/marketing/content-plan";
 import { brandHighlights, loadBrandProfile } from "@/lib/marketing/brand-profile-server";
 import { brandProfileLines } from "@/lib/marketing/brand-profile";
+import { loadMassPlanContext, normSources } from "@/lib/marketing/mass-plan-context-server";
 import {
   activeTrends, briefFreq, buildMassPlanContext, toMassTrend, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS, type MassProduct, type TrendRowLike, countForRange, daysInRange, isRealDate, normFreq, normTime, platformRule, specialDaysBetween, thaiDateLabel,
   MASS_AI_MAX_ROWS, type MassFreq, type MassPlanBrief, type MassPlatform, type MassRawRow,
@@ -63,7 +64,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const trendIds = Array.isArray(body.trend_ids) ? (body.trend_ids.filter(isUuid).slice(0, MASS_MAX_TRENDS) as string[]) : null;
 
   const admin = supabaseAdmin();
-  const [{ data: brand }, { data: platRows }, { data: psetRow }, promptRows, profile, highlights, { data: trendRows }] = await Promise.all([
+  const sources = normSources(body.sources);
+  const [{ data: brand }, { data: platRows }, { data: psetRow }, promptRows, profile, highlights, { data: trendRows }, ctxData] = await Promise.all([
     admin.from("brands").select("name").eq("id", brandId).maybeSingle(),
     admin.from("erp_platforms").select("code, name_th, sort_order").order("sort_order"),
     admin.from("ui_config").select("value").eq("key", "creative_platform_settings").maybeSingle(),
@@ -73,6 +75,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     trendIds
       ? (trendIds.length ? admin.from("erp_creative_trends").select("id, title, summary, heat, brand_id, source_url, start_date, end_date, is_active").in("id", trendIds) : Promise.resolve({ data: [] }))
       : admin.from("erp_creative_trends").select("id, title, summary, heat, brand_id, source_url, start_date, end_date, is_active").eq("is_active", true).limit(100),
+    sources.length ? loadMassPlanContext(admin, { brandId, start, end, sources }).catch(() => null) : Promise.resolve(null),
   ]);
   // สินค้าที่เลือก: ชื่อ/รหัส/ป้ายจาก SKU การตลาด (โหลดเองฝั่งเซิร์ฟเวอร์ ไม่เชื่อชื่อจากหน้าเว็บ)
   let products: MassProduct[] = [];
@@ -108,6 +111,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       ? ((trendRows ?? []) as TrendRowLike[]).filter((r) => r.title?.trim()).map(toMassTrend)
       : activeTrends((trendRows ?? []) as TrendRowLike[], brandId, start, end),
     products,
+    dataLines: ctxData?.lines ?? [],
   };
   const totalRows = platforms.reduce((sum, p) => sum + countForRange(briefFreq(brief, p.code), start, end), 0);
   if (totalRows > MAX_ROWS) return NextResponse.json({ error: `ขอเยอะเกินไปสำหรับครั้งเดียว (≈ ${totalRows} โพสต์รวมทุกแพลตฟอร์ม · AI ร่างได้ครั้งละไม่เกิน ${MAX_ROWS}) — ลดความถี่หรือช่วงวัน หรือใช้ปุ่ม "ขอ prompt" แทน` }, { status: 400 });

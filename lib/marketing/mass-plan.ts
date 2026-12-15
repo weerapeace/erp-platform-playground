@@ -153,7 +153,13 @@ export type MassPlanBrief = {
   searchTrends?: boolean;
   /** รุ่นที่เลือกจาก SKU การตลาด — AI ใส่ "รหัสสินค้า" ต่อโพสต์ แล้วระบบผูกสินค้าให้ตอนลงปฏิทิน */
   products?: MassProduct[];
+  /** ข้อมูลประกอบจากระบบ (ยอดขาย/โปร/รีวิว/ความจำทีม … · lib/marketing/mass-plan-context-server) */
+  dataLines?: string[];
 };
+
+/** แหล่งข้อมูลประกอบ prompt (ตัวโหลดอยู่ mass-plan-context-server) */
+export const MASS_CONTEXT_SOURCES = ["stock", "posts", "promos", "albums", "reviews", "ratio", "memory"] as const;
+export type MassContextSource = (typeof MASS_CONTEXT_SOURCES)[number];
 
 /** รุ่น (Parent SKU) ที่จะดันช่วงนี้ — id ใช้ผูกคอนเทนต์ · code ให้ AI อ้างในตาราง */
 export type MassProduct = { id: string; code: string; name: string; label?: string | null; intro?: string | null };
@@ -220,6 +226,7 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
     lines.push("", "เทรนด์ที่ทีมคัดไว้ (ใช้กับโพสต์ที่เข้ากับแบรนด์เท่านั้น ไม่ต้องทุกโพสต์):",
       ...b.trends.map((t) => `- ${trendLabel(t)}${t.summary ? `: ${t.summary}` : ""}${t.url ? ` · ที่มา ${t.url}` : ""}`));
   }
+  if (b.dataLines?.length) lines.push("", "ข้อมูลจริงจากระบบ (ใช้ตัดสินใจ — ห้ามแต่งตัวเลขเพิ่ม):", ...b.dataLines);
   lines.push("", "วิธีเขียนของแต่ละแพลตฟอร์ม:", ...plats.map((p) => `- ${p.label}: ${platformRule(p)}`));
   if (b.extra?.trim()) lines.push("", `คำสั่งเพิ่มครั้งนี้: ${b.extra.trim()}`);
   lines.push("", "ข้อห้าม: ห้ามแต่งราคา/ส่วนลด/ขนาด/วัสดุเป็นตัวเลขเอง (พูดถึงโปรได้เฉพาะที่ให้ไว้ในแคมเปญ) · ไม่ต้องใส่ลิงก์ในแคปชั่น (ระบบเติมลิงก์/ราคา/ชื่อร้านจากแม่แบบแคปชั่นให้เอง)");

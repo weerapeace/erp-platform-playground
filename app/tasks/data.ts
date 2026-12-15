@@ -613,7 +613,7 @@ export async function massImportContent(brandId: string, posts: MassCreatePost[]
   const j = await jsonOrThrow(await apiFetch("/api/marketing/content-plan/mass", { method: "POST", body: JSON.stringify({ brand_id: brandId, posts }) }));
   return j.data as MassImportResult;
 }
-export type AiMassPlanInput = { brand_id: string; start: string; end: string; freq: Record<string, MassFreq>; share: boolean; platforms: string[]; product_ids?: string[]; trend_ids?: string[]; pillars: string[]; campaign?: string; extra?: string; tone?: string; recommended_times?: string };
+export type AiMassPlanInput = { sources?: string[]; brand_id: string; start: string; end: string; freq: Record<string, MassFreq>; share: boolean; platforms: string[]; product_ids?: string[]; trend_ids?: string[]; pillars: string[]; campaign?: string; extra?: string; tone?: string; recommended_times?: string };
 /** ให้ AI ในระบบร่างแผน → แถวดิบ (ยังไม่บันทึก · เข้าหน้าตรวจเหมือนวางคำตอบเอง) */
 export async function aiMassPlan(input: AiMassPlanInput): Promise<{ rows: MassRawRow[]; posts: number; model: string; warnings: string[] }> {
   const j = await jsonOrThrow(await apiFetch("/api/ai/mass-plan", { method: "POST", body: JSON.stringify(input) }));

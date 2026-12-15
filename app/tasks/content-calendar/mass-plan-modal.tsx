@@ -33,7 +33,7 @@ import {
   addDaysKey, briefFromCaptions, buildMassPlanPrompt, checkPost, countForRange, daysInRange, freqFromMonthly, freqHint, groupMassPlan, matchPlatform,
   freqLabel, monthRange, monthlyFromFreq, normTime, normalizeHashtagText, parseMassPlanText, platformRule, postLevel, productionRange, rowsFromGrid, specialDaysBetween,
   activeTrends, massPostBrief, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
-  FREQ_MAX, MASS_AI_MAX_ROWS, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
+  FREQ_MAX, MASS_AI_MAX_ROWS, MASS_CONTEXT_SOURCES, type MassContextSource, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
   type MassProduct, type TrendRowLike,
   type MassFreq, type MassFreqUnit, type MassIssue, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow,
 } from "@/lib/marketing/mass-plan";
@@ -178,6 +178,10 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [pillarMgr, setPillarMgr] = useState(false);
   const [newPillar, setNewPillar] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  // ข้อมูลจริงที่ AI อ่านก่อนวางแผน (P1–P6 + ความจำ AI) — ใช้ทั้งปุ่มขอ prompt และ AI ในระบบ
+  const [srcSel, setSrcSel] = useState<Set<MassContextSource>>(() => new Set(MASS_CONTEXT_SOURCES));
+  const [ctxData, setCtxData] = useState<{ key: string; lines: string[]; counts: Partial<Record<MassContextSource, number>>; notes: string[] } | null>(null);
+  const [ctxBusy, setCtxBusy] = useState(false);
   const reloadPillars = async (selectName?: string) => {
     const j = await apiFetch("/api/marketing/sku-labels?kind=pillar").then((r) => r.json()).catch(() => ({}));
     const all = ((j as { data?: Pillar[] }).data ?? []);
@@ -261,6 +265,12 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     return n;
   });
   const specialDays = useMemo(() => (rangeOk ? specialDaysBetween(start, end) : []), [rangeOk, start, end]);
+  const srcText: Record<MassContextSource, string> = {
+    stock: t("ยอดขาย + สต็อก", "Sales + stock"), posts: t("โพสต์เดิมดี/ไม่ดี", "Past post results"), promos: t("โปรบนร้าน", "Shop promos"),
+    albums: t("รูปในอัลบั้ม", "Album photos"), reviews: t("รีวิว + คำถามลูกค้า", "Reviews + questions"), ratio: t("สัดส่วนแนว", "Style mix"), memory: t("ความจำ AI ชอบ/ไม่ชอบ", "AI memory"),
+  };
+  const ctxKey = `${brandId}|${start < today ? today : start}|${end}|${MASS_CONTEXT_SOURCES.filter((s0) => srcSel.has(s0)).join(",")}`;
+  const ctxReady = ctxData?.key === ctxKey;
   const brief: MassPlanBrief = {
     brandName, start, end, freq: Object.fromEntries(chosen.map((p) => [p.code, freqOf(p.code)])), share, platforms: chosen, pillars: pillars.filter((p) => selPillars.has(p.name)).map((p) => p.name),
     campaign, specialDays, recommendedTimes: recTimesText, tone: resolvePrompt(capCfg, brandId || null), extra,
@@ -268,6 +278,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     trends: chosenTrends.map(toMassTrend),
     products,
     searchTrends,
+    dataLines: ctxReady ? ctxData!.lines : [],
   };
   const cardFilled = brandProfileFilled(card?.profile);
   const platCount = (code: string) => (rangeOk ? countForRange(freqOf(code), start < today ? today : start, end) : 0);
@@ -309,6 +320,20 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     if (await copyText(text)) { setCopied(key); setTimeout(() => setCopied((c) => (c === key ? null : c)), 1500); }
     else pushToast("error", t("คัดลอกไม่สำเร็จ — ลากคลุมข้อความแล้วกด Ctrl+C แทน", "Copy failed — select the text and press Ctrl+C"));
   };
+
+  useEffect(() => {
+    if (step !== "draft" || !brandId || !rangeOk || ctxReady) return;
+    if (!srcSel.size) { setCtxData({ key: ctxKey, lines: [], counts: {}, notes: [] }); return; }
+    let alive = true;
+    setCtxBusy(true);
+    apiFetch("/api/marketing/mass-plan-context", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brand_id: brandId, start: start < today ? today : start, end, sources: [...srcSel] }) })
+      .then((r) => r.json())
+      .then((j) => { if (alive) setCtxData({ key: ctxKey, lines: j.lines ?? [], counts: j.counts ?? {}, notes: j.notes ?? [] }); })
+      .catch(() => { if (alive) setCtxData({ key: ctxKey, lines: [], counts: {}, notes: [t("โหลดข้อมูลประกอบไม่สำเร็จ — prompt ยังใช้ได้ แต่ไม่มีข้อมูลจริง", "Couldn't load data — prompt still works without it")] }); })
+      .finally(() => { if (alive) setCtxBusy(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, ctxKey]);
 
   // ── ขั้น 3: ตรวจ ──
   const [posts, setPosts] = useState<MassPost[]>([]);
@@ -377,7 +402,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     try {
       const r = await aiMassPlan({
         brand_id: brandId, start: start < today ? today : start, end, freq: brief.freq, share, platforms: chosen.map((p) => p.code),
-        product_ids: products.map((x) => x.id), trend_ids: chosenTrends.map((x) => x.id as string),
+        sources: [...srcSel], product_ids: products.map((x) => x.id), trend_ids: chosenTrends.map((x) => x.id as string),
         pillars: brief.pillars, campaign, extra, tone: brief.tone, recommended_times: recTimesText,
       });
       setAiNote({ model: r.model, warnings: r.warnings });
@@ -763,6 +788,19 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               </div>
               {products.length > 0 && <p className="mt-1 text-[11px] text-slate-400">{t("AI จะใส่รหัสสินค้าต่อโพสต์ → ลงปฏิทินแล้วระบบผูกสินค้าให้เอง (ตัวแรก = สินค้าหลัก)", "AI tags each post with product codes → products get linked when added")}</p>}
             </div>
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-slate-600">{t("ข้อมูลจริงที่ AI อ่านก่อนวางแผน", "Real data the AI reads first")} <span className="font-normal text-slate-400">{t("· ใช้ทั้งสองปุ่ม · ไม่มีต้นทุน", "· both buttons · no cost data")}</span></div>
+              <div className="flex flex-wrap gap-1.5">
+                {MASS_CONTEXT_SOURCES.map((k) => {
+                  const on = srcSel.has(k);
+                  return (
+                    <button key={k} type="button" className={chipCls(on)} onClick={() => setSrcSel((s0) => { const n = new Set(s0); if (n.has(k)) n.delete(k); else n.add(k); return n; })}>
+                      <input type="checkbox" checked={on} readOnly tabIndex={-1} aria-hidden className="pointer-events-none h-3.5 w-3.5 accent-violet-600" /> {srcText[k]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <button type="button" onClick={() => setMoreOpen((v) => !v)} className="flex w-full items-center gap-2 text-left text-sm font-medium text-slate-700">
               <Icon value={moreOpen ? "i:chevron-down" : "i:chevron-right"} /> {t("ตั้งค่าเพิ่ม", "More settings")}
               <span className="truncate text-xs font-normal text-slate-500">
@@ -824,6 +862,14 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
 
         {step === "draft" && (
           <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+              <Icon name="ai" /> {t("ข้อมูลจริงใน prompt:", "Real data in prompt:")}
+              {ctxBusy || !ctxReady ? <span className="text-slate-400">{t("กำลังโหลด… (คัดลอกตอนนี้ได้ แต่ยังไม่มีข้อมูลจริง)", "Loading… (copying now leaves it out)")}</span>
+                : MASS_CONTEXT_SOURCES.filter((k) => srcSel.has(k)).map((k) => (
+                  <span key={k} className={`rounded-full px-2 py-0.5 ${ctxData?.counts[k] ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-400"}`}>{srcText[k]} {ctxData?.counts[k] ? "✓" : t("— ไม่มีข้อมูล", "— none")}</span>
+                ))}
+              {ctxReady && !!ctxData?.notes.length && <span className="text-amber-700">{ctxData.notes[0]}</span>}
+            </div>
             <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="text-sm font-medium text-slate-800">{t("Prompt รวมทุกแพลตฟอร์ม (แนะนำ — ถามรอบเดียว เรื่องตรงกันข้ามแพลตฟอร์ม)", "Combined prompt (recommended)")}</div>
