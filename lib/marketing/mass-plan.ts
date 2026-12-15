@@ -155,6 +155,8 @@ export type MassPlanBrief = {
   products?: MassProduct[];
   /** ข้อมูลประกอบจากระบบ (ยอดขาย/โปร/รีวิว/ความจำทีม … · lib/marketing/mass-plan-context-server) */
   dataLines?: string[];
+  /** จำนวนรูปในแผ่นรวมรูป (R01…) ที่แนบไปกับ prompt — มี = เพิ่มคอลัมน์ "รูปที่ใช้" */
+  photoCount?: number;
 };
 
 /** แหล่งข้อมูลประกอบ prompt (ตัวโหลดอยู่ mass-plan-context-server) */
@@ -221,11 +223,12 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
   if (b.specialDays.length) lines.push(`วันสำคัญในช่วงนี้ (วางโพสต์ให้รับกัน): ${b.specialDays.map((d) => `${thaiDateLabel(d.date)} ${d.label}`).join(" · ")}`);
   if (b.recommendedTimes?.trim()) lines.push(`เวลาโพสต์ที่ใช้ประจำ: ${b.recommendedTimes.trim()}`);
   if (b.brandProfile?.length) lines.push("", ...b.brandProfile);
-  if (b.tone?.trim()) lines.push("", "แนวทางการเขียนของแบรนด์ (รอบนี้ไม่มีรูปแนบ ให้คิดจากสินค้า/แคมเปญ):", b.tone.trim());
+  if (b.tone?.trim()) lines.push("", (b.photoCount ? "แนวทางการเขียนของแบรนด์ (เขียนให้ตรงกับรูปในแผ่นรวมรูป):" : "แนวทางการเขียนของแบรนด์ (รอบนี้ไม่มีรูปแนบ ให้คิดจากสินค้า/แคมเปญ):"), b.tone.trim());
   if (b.trends?.length) {
     lines.push("", "เทรนด์ที่ทีมคัดไว้ (ใช้กับโพสต์ที่เข้ากับแบรนด์เท่านั้น ไม่ต้องทุกโพสต์):",
       ...b.trends.map((t) => `- ${trendLabel(t)}${t.summary ? `: ${t.summary}` : ""}${t.url ? ` · ที่มา ${t.url}` : ""}`));
   }
+  if (b.photoCount) lines.push("", `แนบแผ่นรวมรูปมาด้วย ${b.photoCount} รูป มีเลขกำกับ ${photoRef(1)}–${photoRef(b.photoCount)} — ดูรูปจริงแล้ววางแผน/เขียนแคปชั่นให้ตรงกับรูป ใส่เลขรูปที่ใช้ในคอลัมน์ "รูปที่ใช้" (หลายรูปคั่นด้วย , · เรื่องเดียวกันหลายแพลตฟอร์มใช้รูปชุดเดียวกัน · ใช้รูปให้ครบก่อนคิดโพสต์ที่ต้องถ่ายใหม่ · โพสต์ที่ไม่มีรูปเหมาะ ให้เว้นว่าง)`);
   if (b.dataLines?.length) lines.push("", "ข้อมูลจริงจากระบบ (ใช้ตัดสินใจ — ห้ามแต่งตัวเลขเพิ่ม):", ...b.dataLines);
   lines.push("", "วิธีเขียนของแต่ละแพลตฟอร์ม:", ...plats.map((p) => `- ${p.label}: ${platformRule(p)}`));
   if (b.extra?.trim()) lines.push("", `คำสั่งเพิ่มครั้งนี้: ${b.extra.trim()}`);
@@ -236,7 +239,7 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
 /** มีคอลัมน์ "เทรนด์ที่ใช้" ไหม (ให้ค้นเทรนด์ หรือมีเทรนด์จากบอร์ด) */
 export const usesTrends = (b: MassPlanBrief) => !!b.searchTrends || !!b.trends?.length;
 export function massPlanColumns(b: MassPlanBrief): string[] {
-  return [...MASS_PLAN_COLUMNS, ...(b.products?.length ? ["รหัสสินค้า"] : []), ...(usesTrends(b) ? ["เทรนด์ที่ใช้"] : [])];
+  return [...MASS_PLAN_COLUMNS, ...(b.products?.length ? ["รหัสสินค้า"] : []), ...(usesTrends(b) ? ["เทรนด์ที่ใช้"] : []), ...(b.photoCount ? ["รูปที่ใช้"] : [])];
 }
 
 /** prompt สำเร็จรูปให้ก๊อปไปถาม ChatGPT / Claude / Gemini — ตอบเป็นตารางที่วางกลับเข้าระบบได้ */
@@ -268,8 +271,16 @@ export function buildMassPlanPrompt(b: MassPlanBrief, only?: MassPlatform[]): st
 
 // ═══════════════ อ่านคำตอบที่วางกลับมา ═══════════════
 
-export type MassRawRow = { line: number; date: string; time: string; platform: string; pillar: string; title: string; caption: string; hashtags: string; idea: string; trend?: string; product?: string };
-const FIELDS = ["date", "time", "platform", "pillar", "title", "caption", "hashtags", "idea", "trend", "product"] as const;
+/** เลขรูปในแผ่นรวมรูป: 1 → R01 */
+export const photoRef = (n: number) => `R${String(n).padStart(2, "0")}`;
+/** "R01, r3 ,R12" → [1, 3, 12] (ไม่ซ้ำ · เกิน max = ตัดทิ้ง) */
+export function parsePhotoRefs(text: string, max: number): number[] {
+  const out: number[] = [];
+  for (const m of (text ?? "").matchAll(/R\s*0*(\d{1,3})/gi)) { const n = Number(m[1]); if (n >= 1 && n <= max && !out.includes(n)) out.push(n); }
+  return out;
+}
+export type MassRawRow = { line: number; date: string; time: string; platform: string; pillar: string; title: string; caption: string; hashtags: string; idea: string; trend?: string; product?: string; photo?: string };
+const FIELDS = ["date", "time", "platform", "pillar", "title", "caption", "hashtags", "idea", "trend", "product", "photo"] as const;
 type Field = (typeof FIELDS)[number];
 const HEADER_ALIASES: Record<Field, RegExp> = {
   date: /^(วันที่|วัน|date|วันที่โพสต์)$/i,
@@ -282,6 +293,7 @@ const HEADER_ALIASES: Record<Field, RegExp> = {
   idea: /^(ไอเดียรูป\/คลิป|ไอเดียรูป|ไอเดียคลิป|ไอเดีย|รูป\/คลิป|idea|visual)$/i,
   trend: /^(เทรนด์|trend)/i,
   product: /^(รหัสสินค้า|รหัส\s*sku|สินค้า|sku|product)/i,
+  photo: /^(รูปที่ใช้|เลขรูป|photos?|images?)$/i,
 };
 const unbold = (s: string) => s.replace(/^\*\*([\s\S]*)\*\*$/, "$1").replace(/^__([\s\S]*)__$/, "$1").trim();
 /** เครื่องหมายขึ้นบรรทัดที่ AI ใช้ (" // " หรือ <br>) → ขึ้นบรรทัดจริง · "https://" ไม่โดนเพราะต้องมีช่องว่างหน้า-หลัง */
@@ -308,6 +320,7 @@ export function rowsFromGrid(grid: string[][]): MassRawRow[] {
         title: restoreBreaks(get("title")).replace(/\n/g, " "), caption: restoreBreaks(get("caption")), hashtags: get("hashtags"), idea: restoreBreaks(get("idea")),
         trend: restoreBreaks(get("trend")).replace(/\n/g, " ").replace(/^[-–—]$/, ""),
         product: get("product").replace(/^[-–—]$/, ""),
+        photo: get("photo").replace(/^[-–—]$/, ""),
       };
     })
     .filter((r) => r.date || r.title || r.platform || r.caption);
@@ -422,6 +435,8 @@ export type GroupContext = {
   existing: ExistingContent[];
   /** เวลาตั้งต้นเมื่อแถวไม่มีเวลา (ตามวันในสัปดาห์) */
   defaultTime?: (dateKey: string) => string | null;
+  /** รูปในแผ่นรวมรูป (ลำดับ = R01…) — ใช้แจกรูปตามคอลัมน์ "รูปที่ใช้" */
+  photos?: { key: string; name: string }[];
   /** สินค้าที่เลือกไว้ — ใช้จับรหัสในคอลัมน์ "รหัสสินค้า" */
   products?: Pick<MassProduct, "id" | "code">[];
 };
@@ -462,6 +477,12 @@ export function groupMassPlan(rows: MassRawRow[], ctx: GroupContext): { posts: M
     }
     post.lines.push(r.line);
     if (!post.trend && r.trend?.trim()) post.trend = r.trend.trim();
+    if (r.photo?.trim() && ctx.photos?.length) {
+      for (const n of parsePhotoRefs(r.photo, ctx.photos.length)) {
+        const ph = ctx.photos[n - 1];
+        if (!(post.photos ?? []).some((x) => x.key === ph.key)) post.photos = [...(post.photos ?? []), ph];
+      }
+    }
     if (r.product?.trim() && ctx.products?.length) {
       const m = matchProductCodes(r.product, ctx.products);
       for (const id of m.ids) if (!post.productIds.includes(id)) post.productIds.push(id);

@@ -257,3 +257,18 @@ describe("trendSlotPosts (T1 เว้นช่องเทรนด์)", () =>
     expect(trendSlotPosts(posts, { start: "2026-12-14", end: "2026-12-27", todayKey: "2026-12-15", perWeek: 0, platforms: ["facebook"], time: "19:00", title: "x" })).toEqual([]);
   });
 });
+
+import { parsePhotoRefs, photoRef, rowsFromGrid as gridRows } from "@/lib/marketing/mass-plan";
+describe("แผ่นรวมรูป R01… (C2 แจกรูปตามเลข)", () => {
+  it("อ่านเลขรูป ไม่ซ้ำ ตัดเกิน", () => {
+    expect(photoRef(3)).toBe("R03");
+    expect(parsePhotoRefs("R01, r3 ,R12, R01, R099", 12)).toEqual([1, 3, 12]);
+    expect(parsePhotoRefs("-", 5)).toEqual([]);
+  });
+  it("คอลัมน์ รูปที่ใช้ → รูปของโพสต์", () => {
+    const rows = gridRows([["วันที่", "เวลา", "แพลตฟอร์ม", "หัวข้อ", "แคปชั่น", "รูปที่ใช้"], ["20/12/2569", "19:00", "facebook", "A", "x", "R02,R01"]]);
+    expect(rows[0].photo).toBe("R02,R01");
+    const g = groupMassPlan(rows, { platforms: [{ code: "facebook", label: "Facebook" }] as MassPlatform[], pillars: [], todayKey: "2026-12-15", existing: [], photos: [{ key: "k1", name: "a" }, { key: "k2", name: "b" }] });
+    expect(g.posts[0].photos?.map((p) => p.key)).toEqual(["k2", "k1"]);
+  });
+});

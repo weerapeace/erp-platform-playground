@@ -21,7 +21,7 @@ import { labelName } from "@/lib/marketing/sku-list";
 import { copyText } from "@/components/copy-button";
 import { AiModeSwitch, useAiPrompt } from "@/components/ai-prompt-mode";
 import { renderPrompt, type PromptVars } from "@/lib/subtask-prompt";
-import { usePushToast } from "@/components/toast";
+import { usePushToast, useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { getLang } from "@/lib/lang";
 import { useAuth } from "@/components/auth";
@@ -32,7 +32,7 @@ import { dateKeyOf } from "@/lib/marketing/content-plan";
 import {
   addDaysKey, briefFromCaptions, buildMassPlanPrompt, checkPost, countForRange, daysInRange, freqFromMonthly, freqHint, groupMassPlan, matchPlatform,
   freqLabel, monthRange, monthlyFromFreq, normTime, normalizeHashtagText, parseMassPlanText, platformRule, postLevel, productionRange, rowsFromGrid, specialDaysBetween,
-  activeTrends, massPostBrief, trendSlotPosts, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
+  activeTrends, massPostBrief, trendSlotPosts, photoRef, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
   FREQ_MAX, MASS_AI_MAX_ROWS, MASS_CONTEXT_SOURCES, type MassContextSource, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
   type MassProduct, type TrendRowLike,
   type MassFreq, type MassFreqUnit, type MassIssue, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow,
@@ -49,7 +49,11 @@ import { platformMeta, type PlatformOpt } from "../use-options";
 import { pickPostSlot, recTimesForDay, type SlotTaken } from "@/lib/content-post-slot";
 import { useMassPlanPhotos } from "./mass-plan-photos";
 import { MassPlanOverview } from "./mass-plan-overview";
-import { MassReviewBoard } from "./mass-plan-review-board";
+import { MassReviewBoard, useMassPhotoUpload } from "./mass-plan-review-board";
+import { ImageDropBox } from "@/components/upload-resize";
+import { UploadProgress } from "@/components/upload-progress";
+import { buildPhotoSheet, PHOTO_SHEET_MAX } from "@/lib/marketing/mass-photo-sheet";
+import { r2ImageUrl } from "@/lib/r2-image";
 import { LabelManagerModal } from "@/app/marketing/skus/label-manager";
 import type { MarketingSkuLabel } from "@/lib/marketing/sku-list";
 
@@ -89,6 +93,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
 }) {
   const t = useT();
   const pushToast = usePushToast();
+  const toastApi = useToast();
   const { can } = useAuth();
   const canAi = can("ai.caption" as never);
   // โหมด prompt กลาง: AI ปิด/งบหมด = ซ่อนปุ่ม AI ในระบบ (ใช้ปุ่มขอ prompt) · เลือกเองได้ (จำต่อคน) · prompt กลางแอดมินเติมก่อน/หลังได้
@@ -155,7 +160,11 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [skuOpen, setSkuOpen] = useState(false);
   const [skuTarget, setSkuTarget] = useState<string | null>(null);   // เลือกสินค้าให้โพสต์นี้ (หน้าตรวจ)
   const [reviewView, setReviewView] = useState<"calendar" | "table">("calendar");
-  const [trendSlots, setTrendSlots] = useState(1);   // T1: เว้นช่องให้เทรนด์ ช่อง/สัปดาห์
+  const [trendSlots, setTrendSlots] = useState(1);
+  // แผ่นรวมรูป R01… (แนบไปกับ prompt → AI ตอบเลขรูป → แจกรูปเข้าโพสต์เอง)
+  const [sheetPhotos, setSheetPhotos] = useState<{ key: string; name: string }[]>([]);
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const sheetUp = useMassPhotoUpload();   // T1: เว้นช่องให้เทรนด์ ช่อง/สัปดาห์
   const [photoErr, setPhotoErr] = useState<string | null>(null);
   const catalogRef = useRef<SkuPickerCatalog | null>(null);
   const loadCatalog = useCallback(async (): Promise<SkuPickerCatalog> => {
@@ -284,6 +293,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     products,
     searchTrends,
     dataLines: ctxReady ? ctxData!.lines : [],
+    photoCount: sheetPhotos.length,
   };
   const cardFilled = brandProfileFilled(card?.profile);
   const platCount = (code: string) => (rangeOk ? countForRange(freqOf(code), start < today ? today : start, end) : 0);
@@ -340,6 +350,24 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, ctxKey]);
 
+  const downloadSheet = async () => {
+    if (!sheetPhotos.length) return;
+    setSheetBusy(true);
+    try {
+      const blob = await buildPhotoSheet(sheetPhotos);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = `photo-sheet-${brandName || "plan"}-${start}.jpg`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { pushToast("error", t("ทำแผ่นรวมรูปไม่สำเร็จ: ", "Couldn't build the photo sheet: ") + (e as Error).message); }
+    finally { setSheetBusy(false); }
+  };
+  const removeSheetPhoto = (key: string) => {
+    const before = sheetPhotos;
+    setSheetPhotos(before.filter((x) => x.key !== key));
+    toastApi.undo(t("เอารูปออกแล้ว — เลข R ของรูปถัดไปเลื่อนขึ้น (ดาวน์โหลดแผ่นใหม่ก่อนส่ง)", "Removed — later R numbers shift (download again)"), () => setSheetPhotos(before));
+  };
+
   // ── ขั้น 3: ตรวจ ──
   const [posts, setPosts] = useState<MassPost[]>([]);
   const [rowErrors, setRowErrors] = useState<MassIssue[]>([]);
@@ -376,7 +404,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
         if (tm) batch.set(d, [...(batch.get(d) ?? []), { id: `new:${d}:${tm}`, time: tm }]);
         return tm;
       },
-      products,
+      products, photos: sheetPhotos,
     });
     if (!g.posts.length) { setDraftErr(g.errors[0]?.text ?? t("ไม่พบแถวที่อ่านได้ — ตรวจว่าวางทั้งตาราง (มีวันที่ แพลตฟอร์ม หัวข้อ)", "No readable rows — paste the whole table")); return false; }
     const slots = trendSlotPosts(g.posts, { start: start < today ? today : start, end, todayKey: today, perWeek: trendSlots, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("ช่องเทรนด์ (เลือกเทรนด์ใส่ทีหลัง)", "Trend slot (pick a trend later)") });
@@ -894,6 +922,38 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                   <span key={k} className={`rounded-full px-2 py-0.5 ${ctxData?.counts[k] ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-400"}`}>{srcText[k]} {ctxData?.counts[k] ? "✓" : t("— ไม่มีข้อมูล", "— none")}</span>
                 ))}
               {ctxReady && !!ctxData?.notes.length && <span className="text-amber-700">{ctxData.notes[0]}</span>}
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="text-sm font-medium text-slate-800"><Icon name="image" /> {t("แผ่นรวมรูปมีเลข (ไม่บังคับ)", "Numbered photo sheet (optional)")}</div>
+                <span className="text-xs text-slate-500">{t("ใส่รูปที่จะใช้ → ดาวน์โหลดแผ่นรวม R01… แนบไปพร้อม prompt → AI ตอบเลขรูป → วางกลับแล้วรูปเข้าแต่ละโพสต์เอง", "Add photos → download the R01… sheet → attach with the prompt → paste back and photos go to each post")}</span>
+                <div className="flex-1" />
+                {sheetPhotos.length > 0 && (
+                  <button type="button" onClick={() => void downloadSheet()} disabled={sheetBusy} className="h-8 px-3 inline-flex items-center gap-1.5 text-sm text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50 disabled:opacity-50">
+                    <Icon name="download" /> {sheetBusy ? t("กำลังทำ…", "Building…") : t(`ดาวน์โหลดแผ่นรวม (${sheetPhotos.length} รูป)`, `Download sheet (${sheetPhotos.length})`)}
+                  </button>
+                )}
+              </div>
+              {sheetPhotos.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {sheetPhotos.map((ph, i) => (
+                    <span key={ph.key} className="relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={r2ImageUrl(ph.key, 160) ?? ""} alt={ph.name} className="h-16 w-16 rounded-md border border-slate-200 object-cover" />
+                      <span className="absolute left-0 top-0 rounded-br-md rounded-tl-md bg-violet-600 px-1 text-[10px] font-medium text-white">{photoRef(i + 1)}</span>
+                      <button type="button" onClick={() => removeSheetPhoto(ph.key)} aria-label={t("เอาออก", "Remove")} className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-white text-xs text-slate-600 shadow">×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {sheetPhotos.length < PHOTO_SHEET_MAX && (
+                <div className="mt-2">
+                  <ImageDropBox rz={sheetUp.rz} busy={sheetUp.busy} camera={false}
+                    onFiles={(fs) => void sheetUp.upload(fs, PHOTO_SHEET_MAX - sheetPhotos.length).then((got) => setSheetPhotos((cur) => [...cur, ...got.filter((x) => !cur.some((y) => y.key === x.key))]))}
+                    title={t(`ลากรูปมาวาง (สูงสุด ${PHOTO_SHEET_MAX} รูป)`, `Drop photos (max ${PHOTO_SHEET_MAX})`)} />
+                  {sheetUp.prog && <UploadProgress {...sheetUp.prog} />}
+                </div>
+              )}
             </div>
             <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-3">
               <div className="flex flex-wrap items-center gap-2">

@@ -20,6 +20,34 @@ import { platformMeta } from "../use-options";
 
 export const MASS_POST_PHOTOS_MAX = 10;
 
+/** อัปรูปของแผน Mass (ย่อตามกฎจุด content_plan_photos · ตรวจรูปซ้ำในคลัง) — ใช้ทั้งรูปต่อโพสต์และแผ่นรวมรูป */
+export function useMassPhotoUpload() {
+  const t = useT();
+  const toast = useToast();
+  const rz = useUploadResize("content_plan_photos", { fallbackPx: 1600 });
+  const [busy, setBusy] = useState(false);
+  const [prog, setProg] = useState<UploadProgressState | null>(null);
+  const upload = async (files: File[], room: number): Promise<{ key: string; name: string }[]> => {
+    const use = files.filter((f) => f.type.startsWith("image/")).slice(0, Math.max(0, room));
+    if (!use.length) return [];
+    const d = await rz.resolve();
+    if (!d) return [];
+    setBusy(true);
+    const failed = new Set<File>();
+    try {
+      const r = await uploadImagesWithDupCheck(use, {
+        folder: "creative-content", target: t("รูปของแผน (วางแผนแบบ Mass)", "Plan photos (mass plan)"),
+        prepare: async (f) => (await resizeAndCap(f, d, "long")).file,
+        onError: (f, e) => { failed.add(f); toast.error(`${f.name}: ${e.message}`); },
+        onProgress: setProg,
+      });
+      if (!r) return [];
+      return use.map((f, i) => ({ f, key: r.keys[i] })).filter((x) => x.key && !failed.has(x.f)).map((x) => ({ key: x.key, name: x.f.name }));
+    } finally { setBusy(false); setProg(null); }
+  };
+  return { rz, upload, busy, prog };
+}
+
 export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onPatch, onPickProducts }: {
   /** เทรนด์จากบอร์ด (T2: กดใส่ช่องเทรนด์คลิกเดียว) */
   trends: { title: string; summary: string | null }[];
@@ -34,32 +62,21 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onP
 }) {
   const t = useT();
   const toast = useToast();
-  const rz = useUploadResize("content_plan_photos", { fallbackPx: 1600 });
+  const up = useMassPhotoUpload();
+  const rz = up.rz, prog = up.prog;
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [prog, setProg] = useState<UploadProgressState | null>(null);
   const first = [...posts].map((p) => p.date).filter(Boolean).sort()[0];
 
   const upload = async (p: MassPost, files: File[]) => {
     const room = MASS_POST_PHOTOS_MAX - (p.photos?.length ?? 0);
     if (room <= 0) { toast.warning(t(`แนบได้ไม่เกิน ${MASS_POST_PHOTOS_MAX} รูปต่อโพสต์`, `Max ${MASS_POST_PHOTOS_MAX} photos per post`)); return; }
-    const use = files.filter((f) => f.type.startsWith("image/")).slice(0, room);
-    if (!use.length) return;
-    const d = await rz.resolve();
-    if (!d) return;
     setBusyKey(p.key);
-    const failed = new Set<File>();
     try {
-      const r = await uploadImagesWithDupCheck(use, {
-        folder: "creative-content", target: t("รูปของโพสต์ (วางแผนแบบ Mass)", "Post photos (mass plan)"),
-        prepare: async (f) => (await resizeAndCap(f, d, "long")).file,
-        onError: (f, e) => { failed.add(f); toast.error(`${f.name}: ${e.message}`); },
-        onProgress: setProg,
-      });
-      if (!r) return;
+      const got = await up.upload(files, room);
       const have = new Set((p.photos ?? []).map((x) => x.key));
-      const add = use.filter((f) => !failed.has(f)).map((f, i) => ({ key: r.keys[i], name: f.name })).filter((x) => x.key && !have.has(x.key));
+      const add = got.filter((x) => !have.has(x.key));
       if (add.length) onPatch(p.key, { photos: [...(p.photos ?? []), ...add] });
-    } finally { setBusyKey(null); setProg(null); }
+    } finally { setBusyKey(null); }
   };
   const removePhoto = (p: MassPost, key: string) => {
     const before = p.photos ?? [];
