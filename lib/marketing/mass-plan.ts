@@ -402,6 +402,8 @@ export type MassPost = {
   trend: string;
   /** สินค้าที่โพสต์นี้พูดถึง (จับจากรหัสในตาราง เทียบกับรายการที่เลือก) · ตัวแรก = ตัวหลัก */
   productIds: string[];
+  /** รูปที่แนบต่อโพสต์ (R2 key) — แนบเข้าคอนเทนต์หลังลงปฏิทิน */
+  photos?: { key: string; name: string }[];
   captions: MassCaption[];
   /** ผลตรวจทั้งหมด (ระดับโพสต์ + ระดับแถว) · rowIssues = เฉพาะที่มาจากแถว (ไม่เปลี่ยนเมื่อแก้วัน/หัวข้อ) */
   issues: MassIssue[]; rowIssues: MassIssue[];
@@ -525,6 +527,8 @@ export type MassCreatePost = {
   parent_sku_ids?: string[];
   platform_formats?: Record<string, string>;
   captions: { platform: string; caption: string; hashtags: string }[];
+  /** ตัวอ้างอิงจากหน้าตรวจ (คืนคู่กับ id ที่สร้าง → แนบรูปต่อโพสต์) */
+  ref?: string;
 };
 export const MASS_MAX_POSTS = 200;
 /** AI ในระบบร่างได้ครั้งละไม่เกินกี่แถว (โพสต์ × แพลตฟอร์ม) — เกินนี้คำตอบยาวจนโดนตัด */

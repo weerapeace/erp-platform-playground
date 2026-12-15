@@ -53,8 +53,9 @@ export function ScheduleBoard<T extends { id: string }>({
   items, getDate, onSchedule, renderCard, renderChip,
   filters, getFilter, getSearchText, dayFooter, backlogTitle: backlogTitleProp, hint, maxPerDay = 3,
   layout, getDotColor, onMonthChange, onRangeChange, onAddOnDay, renderPopView, onScheduleMany, holidays = true, printTitle,
-  renderDayItem, fill = false, fillOffset = 190, toolbarExtra, dayActions, zoom = true,
+  renderDayItem, fill = false, fillOffset = 190, toolbarExtra, dayActions, zoom = true, initialDate,
 }: {
+  initialDate?: string;   // เปิดมาที่เดือน/สัปดาห์ของวันนี้ (YYYY-MM-DD) · ไม่ส่ง = วันนี้
   onRangeChange?: (from: string, to: string) => void;   // ช่วงวันที่ที่เห็นอยู่เปลี่ยน (YYYY-MM-DD) → หน้าที่โหลดทีละช่วงโหลดตามนี้ (3 เดือน/ปี กว้างกว่าเดือน)
   zoom?: boolean;         // Ctrl + ลูกกลิ้ง / สองนิ้ว = สัปดาห์ ↔ เดือน ↔ 3 เดือน ↔ ปี (ค่าเริ่ม เปิด)
   items: T[];
@@ -93,8 +94,9 @@ export function ScheduleBoard<T extends { id: string }>({
   const viewKey = `${VIEW_KEY}:${path}`;   // จำมุมมองต่อหน้า
   const today = new Date();
   const todayKey = ymd(today);
-  const [ym, setYm] = useState<{ y: number; m: number }>({ y: today.getFullYear(), m: today.getMonth() });
-  const [weekStart, setWeekStart] = useState(() => addDays(todayKey, -((today.getDay() + 6) % 7)));
+  const startAt = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? new Date(`${initialDate}T00:00:00`) : today;
+  const [ym, setYm] = useState<{ y: number; m: number }>({ y: startAt.getFullYear(), m: startAt.getMonth() });
+  const [weekStart, setWeekStart] = useState(() => addDays(ymd(startAt), -((startAt.getDay() + 6) % 7)));
   const [view, setViewState] = useState<SchedView>("month");
   const [heat, setHeat] = useState(false);
   const [flt, setFlt] = useState("all");

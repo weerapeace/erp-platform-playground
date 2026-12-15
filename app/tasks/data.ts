@@ -607,7 +607,7 @@ export async function bulkDeleteContent(ids: string[]): Promise<{ success: numbe
   return { success: (j.success as number) ?? 0, failed: (j.failed as number) ?? 0 };
 }
 // ---- วางแผนแบบ Mass (ป๊อปในปฏิทินคอนเทนต์) ----
-export type MassImportResult = { created: number; ids: string[]; content_nos: string[]; skipped: { title: string; date: string; reason: string }[]; caption_error: string | null; product_error?: string | null; product_links?: number };
+export type MassImportResult = { created: number; ids: string[]; refs?: { ref: string; id: string }[]; content_nos: string[]; skipped: { title: string; date: string; reason: string }[]; caption_error: string | null; product_error?: string | null; product_links?: number };
 /** ลงโพสต์ที่ผ่านหน้าตรวจแล้วเป็นร่างทีเดียวหลายชิ้น (ไม่ทับของเดิม) */
 export async function massImportContent(brandId: string, posts: MassCreatePost[]): Promise<MassImportResult> {
   const j = await jsonOrThrow(await apiFetch("/api/marketing/content-plan/mass", { method: "POST", body: JSON.stringify({ brand_id: brandId, posts }) }));

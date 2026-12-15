@@ -38,7 +38,7 @@ import {
   type MassFreq, type MassFreqUnit, type MassIssue, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow,
 } from "@/lib/marketing/mass-plan";
 import {
-  aiMassPlan, bulkDeleteContent, defaultHashtags, getBrandMonthlyTargets, getBrandProfile, getCaptionConfig, getRecommendedTimes, massImportContent, resolvePrompt,
+  addContentAttachment, aiMassPlan, bulkDeleteContent, defaultHashtags, getBrandMonthlyTargets, getBrandProfile, getCaptionConfig, getRecommendedTimes, massImportContent, resolvePrompt,
   saveBrandMonthlyTargets,
   type BrandOption, type CaptionConfig, type ContentItem, type MassImportResult, type PlatformSettings, type RecommendedTimes,
 } from "../data";
@@ -49,6 +49,7 @@ import { platformMeta, type PlatformOpt } from "../use-options";
 import { pickPostSlot, recTimesForDay, type SlotTaken } from "@/lib/content-post-slot";
 import { useMassPlanPhotos } from "./mass-plan-photos";
 import { MassPlanOverview } from "./mass-plan-overview";
+import { MassReviewBoard } from "./mass-plan-review-board";
 import { LabelManagerModal } from "@/app/marketing/skus/label-manager";
 import type { MarketingSkuLabel } from "@/lib/marketing/sku-list";
 
@@ -152,6 +153,9 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   // สินค้าที่จะดันช่วงนี้ (เลือกจาก SKU การตลาด)
   const [products, setProducts] = useState<MassProduct[]>([]);
   const [skuOpen, setSkuOpen] = useState(false);
+  const [skuTarget, setSkuTarget] = useState<string | null>(null);   // เลือกสินค้าให้โพสต์นี้ (หน้าตรวจ)
+  const [reviewView, setReviewView] = useState<"calendar" | "table">("calendar");
+  const [photoErr, setPhotoErr] = useState<string | null>(null);
   const catalogRef = useRef<SkuPickerCatalog | null>(null);
   const loadCatalog = useCallback(async (): Promise<SkuPickerCatalog> => {
     let j: { data?: SkuPickerCatalog; error?: string };
@@ -442,8 +446,20 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
           parent_sku_ids: p.productIds,
           platform_formats: Object.fromEntries(Object.entries(fmt).filter(([k]) => plats.includes(k))),
           captions: p.captions.map((c) => ({ platform: c.platform, caption: c.caption, hashtags: c.hashtags })),
+          ref: p.key,
         };
       }));
+      // C3: แนบรูปต่อโพสต์ (จับคู่ด้วย ref) · พลาดบางรูป = บอก ไม่ทำให้ทั้งชุดล้ม
+      const byRef = new Map((r.refs ?? []).map((x) => [x.ref, x.id]));
+      let photoFail = 0, photoOk = 0;
+      for (const p of included) {
+        const id = byRef.get(p.key);
+        if (!id || !p.photos?.length) continue;
+        for (const ph of p.photos) {
+          try { await addContentAttachment(id, { kind: "image", r2_key: ph.key, file_name: ph.name }); photoOk++; } catch { photoFail++; }
+        }
+      }
+      setPhotoErr(photoFail ? t(`แนบรูปไม่สำเร็จ ${photoFail} รูป (แนบแล้ว ${photoOk}) — เปิดการ์ดในปฏิทินแล้วแนบเพิ่มได้`, `${photoFail} photo(s) failed (${photoOk} attached) — attach from the calendar card`) : null);
       setResult(r); setStep("done"); onCreated();
       pushToast("success", t(`ลงปฏิทินเป็นร่างแล้ว ${r.created} โพสต์`, `${r.created} draft posts added`));
     } catch (e) { pushToast("error", (e as Error).message); }
@@ -933,7 +949,20 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 {rowErrors.length > 6 && <div>{t(`…และอีก ${rowErrors.length - 6} แถว`, `…and ${rowErrors.length - 6} more`)}</div>}
               </div>
             )}
-            <MiniTable<MassPost>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs">
+                {([["calendar", t("ปฏิทิน", "Calendar")], ["table", t("ตาราง", "Table")]] as ["calendar" | "table", string][]).map(([k, l]) => (
+                  <button key={k} type="button" onClick={() => setReviewView(k)} className={`h-7 rounded-md px-3 ${reviewView === k ? "bg-violet-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{l}</button>
+                ))}
+              </div>
+              <span className="text-xs text-slate-500">{reviewView === "calendar" ? t("ลากย้ายวัน · กดการ์ดแก้/แนบรูป/เปลี่ยนสินค้า", "Drag to move · click to edit") : t("แก้แคปชั่นเต็ม ๆ · ติ๊กเลือกลง", "Edit captions · tick to include")}</span>
+            </div>
+            {reviewView === "calendar" && (
+              <MassReviewBoard posts={posts} pillars={pillars} products={products} labelOf={labelOf}
+                onPatch={(key, patch, recheck) => updatePost(key, patch, recheck)}
+                onPickProducts={(key) => { setSkuTarget(key); setSkuOpen(true); }} />
+            )}
+            {reviewView === "table" && <MiniTable<MassPost>
               rows={posts} columns={columns} rowKey={(p) => p.key}
               searchText={(p) => `${p.title} ${p.captions.map((c) => `${labelOf(c.platform)} ${c.caption}`).join(" ")}`}
               searchPlaceholder={t("ค้นหาหัวข้อ/แคปชั่น", "Search title/caption")}
@@ -942,8 +971,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               expandedKeys={expanded} renderExpanded={renderCaptions}
               countUnit={t("โพสต์", "posts")} dense
               title={<span className="text-sm font-medium">{t("เรื่องเดียวกันหลายแพลตฟอร์ม = รวมเป็น 1 โพสต์ (แคปชั่นแยกตามแพลตฟอร์ม)", "Same topic across platforms = 1 post")}</span>}
-            />
-            {miniCal && (
+            />}
+            {reviewView === "table" && miniCal && (
               <div>
                 <div className="mb-1 text-xs text-slate-500">{t("ภาพรวม: จุดสี = แพลตฟอร์มที่จะลงใหม่ · จุดเทา = ของเดิม · กรอบเหลือง = มีคำเตือน", "Overview: colored = new · gray = existing · yellow = warning")}</div>
                 <div className="grid grid-cols-7 gap-1">
@@ -979,6 +1008,24 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             </div>
             {result.caption_error && <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><Icon name="warning" /> {result.caption_error}</div>}
             {result.product_error && <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><Icon name="warning" /> {result.product_error}</div>}
+            {photoErr && <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><Icon name="warning" /> {photoErr}</div>}
+            {(() => {
+              // ยังต้องทำต่อ (นับจากโพสต์ที่ลงไป) — ให้ทีมรู้ว่าเหลืออะไร
+              const noPhoto = included.filter((p) => !p.photos?.length).length;
+              const noCap = included.filter((p) => p.captions.some((c) => !c.caption.trim())).length;
+              const noProd = included.filter((p) => !p.productIds.length).length;
+              const todo = [
+                noPhoto ? t(`${noPhoto} โพสต์ยังไม่มีรูป — ถ่าย/แนบในการ์ด`, `${noPhoto} posts need photos`) : "",
+                noCap ? t(`${noCap} โพสต์ยังมีแพลตฟอร์มที่ไม่มีแคปชั่น — กด AI เขียนในการ์ด`, `${noCap} posts missing captions`) : "",
+                noProd ? t(`${noProd} โพสต์ยังไม่ผูกสินค้า`, `${noProd} posts without products`) : "",
+              ].filter(Boolean);
+              return todo.length ? (
+                <div className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                  <div className="mb-1 font-medium text-slate-700">{t("ยังต้องทำต่อ", "Still to do")}</div>
+                  <ul className="list-disc space-y-0.5 pl-5 text-slate-600">{todo.map((x) => <li key={x}>{x}</li>)}</ul>
+                </div>
+              ) : null;
+            })()}
             {!!result.product_links && <div className="text-sm text-slate-600"><Icon name="link" /> {t(`ผูกสินค้าให้แล้ว ${result.product_links} รายการ`, `${result.product_links} product links added`)}</div>}
             {result.skipped.length > 0 && (
               <div className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
@@ -990,14 +1037,18 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
         )}
       </ERPModal>
       {skuOpen && (
-        <MarketingSkuPickerModal open onClose={() => setSkuOpen(false)}
+        <MarketingSkuPickerModal open onClose={() => { setSkuOpen(false); setSkuTarget(null); }}
           title={t("เลือกสินค้าที่จะดันช่วงนี้", "Pick products to push")}
           description={t("ติ๊กได้หลายรุ่น (จำข้ามแท็บ/ข้ามหน้า) แล้วกดยืนยันทีเดียว · AI จะวางโพสต์ให้ครอบคลุมรุ่นที่เลือก", "Tick models, then confirm once · the AI spreads posts across them")}
           load={loadCatalog} takenIds={products.map((x) => x.id)} startBrandId={brandId || null}
           taken={{ badge: t("เลือกแล้ว", "Picked"), short: t("เลือกแล้ว", "Picked"), hide: t("ซ่อนที่เลือกแล้ว", "Hide picked"), row: t("✓ เลือกแล้ว", "✓ Picked") }}
           warn={{ label: /out\s*of\s*stock/i, note: t("รุ่นนี้ติดป้าย Out Of Stock — ยังเลือกได้ แต่อาจไม่ควรดัน", "Marked Out Of Stock") }}
           confirmText={(n) => (n ? t(`ใช้ ${n} รุ่นนี้`, `Use ${n} models`) : t("เลือกรุ่น", "Pick models"))}
-          onConfirm={addProducts} tabPrefKey="mass_plan_sku_tab" colsPrefKey="mass-plan-sku" showFullPageLink={false} />
+          onConfirm={async (ids) => {
+            await addProducts(ids);
+            if (skuTarget) setPosts((list) => list.map((p) => (p.key === skuTarget ? { ...p, productIds: [...new Set([...p.productIds, ...ids])] } : p)));
+            setSkuTarget(null);
+          }} tabPrefKey="mass_plan_sku_tab" colsPrefKey="mass-plan-sku" showFullPageLink={false} />
       )}
       {cardOpen && brandId && (
         <BrandProfileModal brandId={brandId} brandName={brandName} onClose={() => setCardOpen(false)}

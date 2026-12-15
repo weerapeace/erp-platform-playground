@@ -130,9 +130,10 @@ export async function POST(request: NextRequest) {
   }
 
   const ids = createdRows.map((r) => r.id);
+  const refs = valid.map((p, i) => ({ ref: cut(p.ref, 80), id: idByNo.get(rows[i].content_no) ?? null })).filter((x) => x.ref && x.id);
   await writeAudit(admin, {
     action: "marketing.plan.mass_import", entityType: "creative_content", entityId: ids[0] ?? null, actorId: user?.id ?? null, actorName: user?.email ?? null,
     metadata: { brand_id: brandId, created: ids.length, captions: caps.length, product_links: links.length, ids, content_nos: createdRows.map((r) => r.content_no), skipped },
   });
-  return NextResponse.json({ data: { created: ids.length, ids, content_nos: createdRows.map((r) => r.content_no), skipped, caption_error: captionError, product_error: productError, product_links: links.length }, error: null });
+  return NextResponse.json({ data: { created: ids.length, ids, refs, content_nos: createdRows.map((r) => r.content_no), skipped, caption_error: captionError, product_error: productError, product_links: links.length }, error: null });
 }
