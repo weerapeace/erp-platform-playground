@@ -51,6 +51,7 @@ export type Bag3dPart = {
   /** ชิ้นที่เลือกอยู่ (สว่าง) */ hot?: boolean;
   /** ชิ้นแบบตัดของผิวนี้ (piece id · ชิ้นที่เท่าไร) — กดบนโมเดลแล้วรู้ว่าชิ้นไหน */ piece?: string; copy?: number;
   /** ผิวในของชิ้น (ชั้นคู่จาก CLO) — ดันลึกนิดเดียว กันผิวซ้อนกะพริบ */ under?: boolean;
+  /** ด้านในของผิวนี้ = ผ้าซับ (กล่องอัตโนมัติ) · ไม่มี = เหมือนด้านนอก */ inner?: { tex?: HTMLCanvasElement | null; color?: string | null };
 };
 export type Bag3dApi = { snapshot: (w?: number) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
 const VIEWS = { front: [0, 0.08], side: [Math.PI / 2, 0.08], back: [Math.PI, 0.08], iso: [-0.6, 0.3] } as const;
@@ -174,6 +175,10 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
       const T = s.T, g = s.group;
       disposeGroup(g);
       const hot: any[] = [];
+      // จุดกลางกระเป๋า — ใช้ดูว่าผิวไหนหันออกนอก (ด้านในใส่ผ้าซับ)
+      let cx = 0, cy = 0, cz = 0, cn = 0;
+      for (const p of parts) for (let i = 0; i < p.pos.length; i += 3) { cx += p.pos[i]; cy += p.pos[i + 1]; cz += p.pos[i + 2]; cn++; }
+      if (cn) { cx /= cn; cy /= cn; cz /= cn; }
       for (const p of parts) {
         const geo = new T.BufferGeometry();
         geo.setAttribute("position", new T.BufferAttribute(p.pos, 3));
@@ -185,6 +190,20 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         const mat = new T.MeshStandardMaterial({ map, color: map ? 0xffffff : new T.Color(p.color || "#d4d4d8"), roughness: 0.82, metalness: 0, side: T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
         const m = new T.Mesh(geo, mat); m.userData.key = p.key; m.castShadow = true;
         if (p.hot) hot.push(mat);
+        if (p.inner && p.idx.length >= 3) {
+          // สามเหลี่ยมแรก: หันออกจากจุดกลาง = ด้านหน้า (FrontSide) คือด้านนอก
+          const P = p.pos, I = p.idx, v = (k: number) => [P[I[k] * 3], P[I[k] * 3 + 1], P[I[k] * 3 + 2]];
+          const a = v(0), b = v(1), c = v(2);
+          const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+          const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+          const out = n[0] * ((a[0] + b[0] + c[0]) / 3 - cx) + n[1] * ((a[1] + b[1] + c[1]) / 3 - cy) + n[2] * ((a[2] + b[2] + c[2]) / 3 - cz) >= 0;
+          mat.side = out ? T.FrontSide : T.BackSide;
+          let imap = null;
+          if (p.inner.tex) { imap = new T.CanvasTexture(p.inner.tex); imap.flipY = false; imap.encoding = T.sRGBEncoding; }
+          const im = new T.MeshStandardMaterial({ map: imap, color: imap ? 0xffffff : new T.Color(p.inner.color || "#efe7d6"), roughness: 0.9, metalness: 0, side: out ? T.BackSide : T.FrontSide });
+          const mi = new T.Mesh(geo, im); mi.userData.key = p.key;
+          g.add(mi);
+        }
         g.add(m);
       }
       const hotKey = parts.filter((p) => p.hot).map((p) => p.key).join(",");

@@ -8,7 +8,7 @@
  *   - หน่วยในไฟล์ (ม./ซม./มม./นิ้ว) เดาจากพื้นที่รวมเทียบแบบตัด → บอก % ที่ต่างให้คนเห็น
  *   - ไม่มีโมเดล = ทรงกล่องอัตโนมัติจากขนาดชิ้น (boxLayout)
  */
-import { letterOf, polyArea, pieceLocal, type LayPiece } from "@/lib/fabric-lay";
+import { isLining, letterOf, polyArea, pieceLocal, type LayPiece } from "@/lib/fabric-lay";
 
 /** ชิ้น 1 ชิ้นในโมเดล · piece = รหัสชิ้นแบบตัด ("none" = ไม่ใช่ผ้า → สีอะไหล่) · ไม่มี = ยังไม่จับคู่ (สีเทา) */
 export type Lay3dMesh = {
@@ -248,7 +248,7 @@ const sewBox = (p: LayPiece) => { const l = pieceLocal(p, false); const P = l.se
 
 /** กล่องจากชิ้น: หน้า/หลัง = ใหญ่สุด · ข้าง/ก้น = ความลึก · ไม่มีชิ้นข้าง = ลึก 1/4 ของกว้าง */
 export function boxLayout(pieces: LayPiece[]): BoxLayout | null {
-  const body = pieces.filter((p) => !["handle", "strap", "lining", "pocket"].includes(p.part));
+  const body = pieces.filter((p) => !isLining(p) && !["handle", "strap", "pocket"].includes(p.part));   // ชั้นซับ = ด้านในกล่อง (bag3d-build)
   if (!body.length) return null;
   const big = [...body].sort((a, b) => pieceSewArea(b) - pieceSewArea(a));
   const front = body.find((p) => p.part === "front") ?? big[0];

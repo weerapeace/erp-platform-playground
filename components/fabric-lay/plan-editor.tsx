@@ -22,10 +22,11 @@ import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-sta
 import { WorkStage, useFillHeight, useWorkStage, type WorkStageState } from "@/components/work-stage";
 import { useMediaQuery } from "@/lib/use-media-query";
 import {
-  BAG_COLORS, MAX_RESULTS, type LayResult, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, layPieces, joinNotes, suggestSplit, applyM, flattenSewBox, resolvePins, resolveRegions, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, MAX_RESULTS, type LayResult, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, layPieces, joinNotes, isLining, layerNotes, suggestSplit, applyM, flattenSewBox, resolvePins, resolveRegions, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings, type LaySplit, type Placed,
 } from "@/lib/fabric-lay";
 import { SplitModal } from "./split-modal";
+import { ScrollTabs } from "@/components/scroll-tabs";
 import { polyD, type Pt } from "@/lib/pattern-shape";
 
 import { canvasToJpeg, downloadBlob, renderAiPages, renderBagSummary, stackCanvases } from "./summary-image";
@@ -72,6 +73,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const [saved, setSaved] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [splitPop, setSplitPop] = useState<{ bag: string; piece: string } | null>(null);   // ตัดต่อชิ้น (เฉพาะแผน)
+  const [layerTab, setLayerTab] = useState<"all" | "shell" | "lining">("all");   // แท็บ ผ้าลาย(ตัวนอก) / ผ้าซับ บนกระดาน
+  const [showLining, setShowLining] = useUserPref<boolean>("fabric_lay_show_lining", true, (r) => (typeof r === "boolean" ? r : null));   // 3D โชว์ชั้นซับ
   const [busy, setBusy] = useState<string | null>(null);
   const [aiPop, setAiPop] = useState<{ start: number } | null>(null);   // ป๊อปให้ AI (เริ่มที่ใบไหน)
   const [mockPop, setMockPop] = useState<{ start: number } | null>(null);
@@ -167,6 +170,15 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     toast.undo(split ? t(`ตัด “${orig.name}” เป็น ${next.length} ส่วนแล้ว — ลากวางแยกกันได้ (แบบตัดจริงไม่เปลี่ยน)`, `Split “${orig.name}” into ${next.length} parts — drag them apart (the pattern is unchanged)`)
       : t(`รวม “${orig.name}” กลับเป็นชิ้นเดียวแล้ว`, `Merged “${orig.name}” back into one piece`), () => keyRef.current.undo());
   };
+  /** มีชิ้นซับที่ต้องวางบนผ้านี้ไหม (ไม่มี = ไม่โชว์แท็บชั้น) */
+  const hasLining = useMemo(() => (doc?.bags ?? []).some((b) => layPieces(b, patterns).some((p) => isLining(p) && !p.skip && fillOf(b, p, patterns[b.pattern_id]?.defaults?.groups ?? []).kind !== "plain")), [doc?.bags, patterns]);
+  /** แบบตัดของแผนนี้มีชิ้นซับไหม (รวมซับสีพื้น) → ปุ่มโชว์ซับใน 3D */
+  const bagsHaveLining = (doc?.bags ?? []).some((b) => bagPieces(b, patterns).some(isLining));
+  const liningBtn = (
+    <button type="button" aria-pressed={showLining} onClick={() => setShowLining(!showLining)} title={t("โชว์/ซ่อน ชั้นซับในโมเดล 3D", "Show/hide the lining in 3D")}
+      className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm ${showLining ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-600"}`}><Icon value="i:stack" size={14} />{showLining ? t("โชว์ซับ", "Lining on") : t("ซ่อนซับ", "Lining off")}</button>
+  );
+  const inLayer = (p: LayPiece) => !hasLining || layerTab === "all" || isLining(p) === (layerTab === "lining");
   /** ชิ้นผ้าลายที่ยาวเกินผ้า (ยังไม่ได้ตัดต่อ) → แนะนำตัดต่อ */
   const tooBig = useMemo(() => {
     const m = new Map<string, LayPiece[]>();
@@ -291,7 +303,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const bagInfo = (b: LayBag) => {
     const p = patterns[b.pattern_id], raw = bagPieces(b, patterns), pieces = layPieces(b, patterns);
     const views = viewsOf(p).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 1200), pins: resolvePins(v.pins, raw) }));
-    return { key: b.key, label: b.label, color: b.color, name: p?.name ?? t("(แบบตัดถูกลบ)", "(pattern deleted)"), image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces, views, materials: [...materialSummary(b, raw, p?.defaults?.groups), ...joinNotes(b, raw)] };
+    return { key: b.key, label: b.label, color: b.color, name: p?.name ?? t("(แบบตัดถูกลบ)", "(pattern deleted)"), image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces, views, materials: [...materialSummary(b, raw, p?.defaults?.groups), ...layerNotes(b, raw, p?.defaults?.groups), ...joinNotes(b, raw)] };
   };
   /** คำสั่งสร้างรูปของใบนี้ (ตัวอักษรตามชิ้นที่วางจริง) */
   /** ชิ้นชื่อนี้ของใบนี้เป็นสีพื้นไหม (ชิ้นสีพื้นที่เคยวางไว้บนผ้า ไม่นับเป็นผ้าลาย) */
@@ -379,7 +391,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       if (!tx) { missing.add(p.name); return {}; }
       return { tex: tx };
     };
-    const r = await bagParts(pat?.defaults?.model3d ?? null, pieces, look, hardwareOf(b, pat?.defaults)?.color ?? null, hot);
+    const r = await bagParts(pat?.defaults?.model3d ?? null, pieces, look, hardwareOf(b, pat?.defaults)?.color ?? null, hot, { lining: showLining });
     return { ...r, missing: [...missing] };
   };
   const save3d = async (b: LayBag, blob: Blob, auto: boolean) => {
@@ -612,7 +624,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const curB = doc.bags.find((x) => x.key === curBag) ?? doc.bags[0] ?? null;
   const curSt = curB ? status.find((s) => s.bag.key === curB.key) ?? null : null;
   const hotId = selPlaced && curB && selPlaced.bag.key === curB.key ? (selPlaced.piece.joinOf ?? selPlaced.piece.id) : null;
-  const curSig = curB ? JSON.stringify([placed.filter((x) => x.bag.key === curB.key).map((x) => [x.item.id, x.m]), curB.fills ?? null, curB.groups ?? null, curB.hardware ?? null, curB.size ?? null]) : "";
+  const curSig = curB ? JSON.stringify([placed.filter((x) => x.bag.key === curB.key).map((x) => [x.item.id, x.m]), curB.fills ?? null, curB.groups ?? null, curB.hardware ?? null, curB.size ?? null, showLining]) : "";
   const curP = curB ? patterns[curB.pattern_id] : undefined;
   /** กดชิ้นบนโมเดล 3D: แท็บสีพื้น = เลือกชิ้น/ถามเปลี่ยนเป็นสีพื้น · แท็บวางผ้า = เลือกชิ้นนั้นบนผ้า (กรอบเหลือง) */
   const pickOnModel = (pieceId: string, copy: number) => {
@@ -690,9 +702,10 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 : <Link href={patternHref(curP.id)} className="text-slate-500 hover:underline">{curP.code} · {curP.name}</Link>}
               <button type="button" onClick={() => setStyleKey(curB.key)} title={t("ผ้า · สี · อะไหล่ แบบละเอียด (กลุ่มวัสดุ · วัตถุดิบ · สีเพ้นท์ขอบ)", "Fabric · colour · hardware in detail (groups · materials · edge paint)")}
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-slate-600 hover:bg-slate-50"><Icon value="i:palette" size={14} /> {t("ละเอียด", "Details")}</button>
+              {bagsHaveLining && <button type="button" aria-pressed={showLining} onClick={() => setShowLining(!showLining)} title={t("โชว์/ซ่อน ชั้นซับในโมเดล 3D", "Show/hide the lining in 3D")} className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 ${showLining ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-600"}`}><Icon value="i:stack" size={14} />{showLining ? t("โชว์ซับ", "Lining on") : t("ซ่อนซับ", "Lining off")}</button>}
               {curSt && curSt.missing.length > 0 && editable && <>
                 <span className="ml-1 text-orange-700">{t("ยังไม่วาง:", "Not placed:")}</span>
-                {curSt.missing.slice(0, 10).map((m) => (
+                {curSt.missing.filter((m) => inLayer(m.piece)).slice(0, 10).map((m) => (
                   <button key={`${m.piece.id}#${m.copy}`} type="button" onClick={() => placeMissing(curB, m)} title={t("วางชิ้นนี้ลงที่ว่าง", "Place this piece in a free spot")} className="rounded-md border border-slate-300 bg-white px-1.5 py-0.5 hover:bg-slate-50">{m.piece.name}{m.piece.count > 1 ? ` ${m.copy + 1}` : ""}</button>
                 ))}
                 <button type="button" onClick={() => placeMissing(curB)} className="rounded-md px-2 py-0.5 font-semibold" style={{ background: `${curB.color}1f`, color: curB.color }}>{t("วางที่ขาดทั้งหมด", "Place all missing")}</button>
@@ -742,7 +755,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 ))}
                 {st.missing.length > 0 && editable && <>
                   <div className="flex flex-wrap gap-1">
-                    {st.missing.slice(0, 12).map((m) => (
+                    {st.missing.filter((m) => inLayer(m.piece)).slice(0, 12).map((m) => (
                       <button key={`${m.piece.id}#${m.copy}`} type="button" onClick={() => placeMissing(b, m)} title={t("วางชิ้นนี้ลงที่ว่าง", "Place this piece in a free spot")}
                         className="rounded-md border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] hover:bg-slate-50">{m.piece.name}{m.piece.count > 1 ? ` ${m.copy + 1}` : ""}</button>
                     ))}
@@ -795,6 +808,15 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 </span>
               </div>
 
+              {hasLining && (
+                <div className="mx-3 mt-2 md:mx-10">
+                  <ScrollTabs activeKey={layerTab} onChange={(k) => setLayerTab(k as typeof layerTab)} ariaLabel={t("ชั้นของชิ้น", "Piece layer")} items={[
+                    { key: "all", label: t("ทุกชั้น", "All layers"), count: placed.length },
+                    { key: "shell", label: t("ผ้าลาย (ตัวนอก)", "Outer"), count: placed.filter((p) => !isLining(p.piece)).length },
+                    { key: "lining", label: t("ผ้าซับ", "Lining"), count: placed.filter((p) => isLining(p.piece)).length, title: t("ชิ้นซับที่ตัดจากผ้าผืนนี้ · ซับสีพื้น/กลุ่มวัสดุไม่ต้องวาง", "Lining pieces cut from this fabric · plain/group linings aren't laid") },
+                  ]} />
+                </div>
+              )}
               {/* พื้นที่ผ้า (ขอบเว้นรอบ) */}
               <div ref={areaRef} className="relative mx-3 mb-4 mt-2 min-h-[360px] flex-1 overflow-hidden rounded-lg md:mx-10 md:mb-7">
                 {eyedrop && (
@@ -841,7 +863,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                       const fs = Math.max(1.2, Math.min(b.w, b.h) / 5);
                       const fin = polyBoxOf(p.local.sew);
                       return (
-                        <g key={p.item.id} onPointerDown={onPieceDown(p.item.id)} style={{ cursor: editable && !p.item.locked ? "move" : "pointer" }}>
+                        <g key={p.item.id} onPointerDown={onPieceDown(p.item.id)} style={{ cursor: editable && !p.item.locked ? "move" : "pointer", ...(inLayer(p.piece) ? {} : { opacity: 0.22, pointerEvents: "none" as const }) }}>
                           {/* ชิ้นที่เลือก = กรอบเหลือง · ชิ้นอื่น = เส้นประสีของใบ · ล้น/ทับ = แดง */}
                           <path d={polyD(p.cut) + p.holes.map((h) => polyD(h)).join("")} fillRule="evenodd" fill={`rgba(255,255,255,${on ? 0.2 : 0.14})`}
                             stroke={on ? "#facc15" : isBad ? "#ef4444" : c} strokeWidth={sw * (on ? 3 : 2)} strokeDasharray={on || isBad ? undefined : `${sw * 5} ${sw * 3}`} />
@@ -910,7 +932,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       <MockupModal open={!!mockPop} bags={doc.bags} start={mockPop?.start ?? 0} customer={!!customer} onClose={() => setMockPop(null)} build={mockupsOf}
         sigOf={(b) => JSON.stringify([placed.filter((x) => x.bag.key === b.key).map((x) => [x.item.id, x.m]), b.fills ?? null, b.groups ?? null])} />
       <Bag3dModal open={!!pop3d} bags={doc.bags} start={pop3d?.start ?? 0} onClose={() => setPop3d(null)} build={build3d} onSave={editable ? save3d : undefined}
-        sigOf={(b) => JSON.stringify([placed.filter((x) => x.bag.key === b.key).map((x) => [x.item.id, x.m]), b.fills ?? null, b.groups ?? null, b.hardware ?? null, patterns[b.pattern_id]?.defaults?.model3d?.file ?? null])} />
+        sigOf={(b) => JSON.stringify([placed.filter((x) => x.bag.key === b.key).map((x) => [x.item.id, x.m]), b.fills ?? null, b.groups ?? null, b.hardware ?? null, patterns[b.pattern_id]?.defaults?.model3d?.file ?? null, showLining])}
+        extra={bagsHaveLining ? liningBtn : null} />
       <AiCopyModal guide={!!customer} gen={customer ? { left: aiq?.left ?? null, reason: aiq?.reason ?? null, run: genAi } : undefined} open={!!aiPop} bags={doc.bags} start={aiPop?.start ?? 0} onClose={() => setAiPop(null)}
         build={aiPagesOf} promptOf={promptOf} onDownload={(bs) => void makeJpeg(bs, "ai")}
         sigOf={(b) => JSON.stringify([b.fills ?? null, b.groups ?? null, hardwareOf(b, patterns[b.pattern_id]?.defaults), b.edge ?? null, aiStyle, b.snap3d ?? null])}

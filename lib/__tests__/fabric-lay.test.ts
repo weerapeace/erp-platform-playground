@@ -350,3 +350,30 @@ describe("ตัดต่อ — ส่วนที่ได้อยู่ต�
     }
   });
 });
+
+describe("ซับใน: ชั้น + ติดกับ (แบบ A)", () => {
+  const sq = (id: string, part: string, name: string, extra: Record<string, unknown> = {}) => ({ id, part, name, shape: { k: "rect", x: 0, y: 0, w: 30, h: 20 }, count: 1, mirror: false, allow: 1, src: "rect", ...extra });
+  it("เก็บชั้น/ติดกับ · ติดกับชิ้นที่ไม่มี/ตัวเอง/คนละไซส์ = ตัดทิ้ง · รหัส LF-1", async () => {
+    const { cleanLayPieces, pieceCodes } = await import("@/lib/fabric-lay");
+    const r = cleanLayPieces([sq("f1", "front", "หน้า"), sq("l1", "front", "ซับหน้า", { layer: "lining", attach: { to: "f1", how: "backs" } }),
+      sq("l2", "back", "ซับหลัง", { layer: "lining", attach: { to: "zz", how: "backs" } }), sq("p1", "pocket", "ช่องใน", { layer: "lining", attach: { to: "p1", how: "sewn" } })]);
+    expect(r.ok).toBe(true); if (!r.ok) return;
+    expect(r.value[1]).toMatchObject({ layer: "lining", attach: { to: "f1", how: "backs" } });
+    expect(r.value[2].attach).toBeUndefined(); expect(r.value[3].attach).toBeUndefined();
+    const c = pieceCodes(r.value);
+    expect([c.get("f1"), c.get("l1"), c.get("l2"), c.get("p1")]).toEqual(["F-1", "LF-1", "LB-1", "LP-1"]);
+  });
+  it("สร้างซับจากชิ้น · แปลงชิ้นเก่าแบบเดา (ไม่แก้เอง) · บรรทัดใบตัด", async () => {
+    const { liningFrom, legacyLiningFix, layerNotes, isLining } = await import("@/lib/fabric-lay");
+    const f = sq("f1", "front", "ชิ้นหน้า") as never;
+    const l = liningFrom(f, "n1", "g1");
+    expect(l).toMatchObject({ id: "n1", part: "front", name: "ซับชิ้นหน้า", layer: "lining", attach: { to: "f1", how: "backs" }, fill: { kind: "group", group: "g1" } });
+    const old = [f, sq("o1", "lining", "ซับในหลัง"), sq("b1", "back", "ชิ้นหลัง"), sq("o2", "lining", "ซับ")] as never[];
+    expect(legacyLiningFix(old)).toEqual([{ id: "o1", part: "back", attach: { to: "b1", how: "backs" } }, { id: "o2", part: "other" }]);
+    expect(isLining(old[1])).toBe(true);
+    const notes = layerNotes({}, [f, l], [{ key: "g1", name: "ผ้าซับ", color: "#eeeeee", th: "ครีม" }]);
+    expect(notes[0]).toBe("ชั้นนอก: ชิ้นหน้า");
+    expect(notes[1]).toBe("ชั้นซับใน: ซับชิ้นหน้า (ครีม · ประกบ ชิ้นหน้า)");
+    expect(layerNotes({}, [f], [])).toEqual([]);
+  });
+});

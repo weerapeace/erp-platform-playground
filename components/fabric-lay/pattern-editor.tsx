@@ -17,6 +17,7 @@ import { Icon } from "@/components/icon";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import {
+  ATTACH_HOWS, isLining, legacyLiningFix, liningFrom, type LayAttach,
   HARDWARE_PRESETS, LAY_PARTS, MAX_COUNT, MAX_GROUPS, guessPartFromName, resizePieceTo, turnPiece, pieceLaid, letterOf, partLabel, pieceCodes, withAutoNames, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
   type LayPart, type LayPiece, type LaySize,
 } from "@/lib/fabric-lay";
@@ -32,6 +33,7 @@ import { Popover } from "@/components/popover";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { RecordFilesField, uploadRecordFile } from "@/components/record-files";
 import { useUserPref } from "@/lib/use-user-pref";
+import { useT } from "@/components/i18n";
 import { API, HOME, api, shrinkToJpeg, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 import dynamic from "next/dynamic";
 import { PieceScaleView } from "./piece-scale-view";
@@ -48,6 +50,7 @@ const key = (d: Doc) => JSON.stringify(d);
 
 export function PatternEditor({ id }: { id: string }) {
   const toast = useToast();
+  const t = useT();
   const canEdit = usePermission("fabric_lay.edit");
   const [row, setRow] = useState<Pattern | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -264,6 +267,22 @@ export function PatternEditor({ id }: { id: string }) {
     apply((d) => ({ ...d, groups: [...d.groups, g], pieces: d.pieces.map((p) => (p.id === pid ? { ...p, fill: { kind: "group" as const, group: g.key } } : p)) }));
     toast.action(`เพิ่มกลุ่ม ${name} แล้ว — ตั้งสี/วัตถุดิบในกล่องกลุ่มวัสดุ`, "ย้อนกลับ", () => keyRef.current.undo());
   };
+  /** สร้างชิ้นซับจากชิ้นตัวนอก: รูปเดียวกัน · ชั้นซับ · ประกบชิ้นนั้น · ทำจากกลุ่ม "ผ้าซับ" (ไม่มี = สร้างกลุ่มให้ สีครีม) */
+  const makeLining = (p: LayPiece) => {
+    if (doc.pieces.length >= MAX_PIECES) { toast.warning(t(`แบบตัด 1 แบบมีได้ไม่เกิน ${MAX_PIECES} ชิ้น`, `Up to ${MAX_PIECES} pieces per pattern`)); return; }
+    const have = doc.groups.find((g) => /ซับ|lining/i.test(g.name));
+    const g: LayGroup | null = have ? null : doc.groups.length < MAX_GROUPS ? { key: newId("g"), name: "ผ้าซับ", color: "#efe7d6", th: "ครีม", en: "cream" } : null;
+    const lin = liningFrom(p, newId("p"), have?.key ?? g?.key ?? null);
+    apply((d) => { const ps = [...d.pieces]; ps.splice(ps.findIndex((x) => x.id === p.id) + 1, 0, lin); return { ...d, groups: g ? [...d.groups, g] : d.groups, pieces: ps }; });
+    toast.undo(t(`สร้าง “${lin.name || "ซับ"}” ประกบ ${p.name || codes.get(p.id) || ""} แล้ว${g ? " · เพิ่มกลุ่ม “ผ้าซับ” (ตั้งสี/วัตถุดิบในกล่องกลุ่มวัสดุ)" : ""}`, `Made a lining for ${p.name || codes.get(p.id) || ""}${g ? " · added group “lining fabric”" : ""}`), () => keyRef.current.undo());
+  };
+  /** ชิ้นเก่าที่ตั้งส่วน "ซับใน" ไว้ → เดาส่วน + ชิ้นที่ประกบ · เจ้าของกดยืนยันก่อน (ไม่แก้เอง) */
+  const legacy = legacyLiningFix(shown);
+  const applyLegacy = () => {
+    const m = new Map(legacy.map((x) => [x.id, x]));
+    apply((d) => ({ ...d, pieces: d.pieces.map((p) => { const f = m.get(p.id); return f ? { ...p, part: f.part, layer: "lining" as const, ...(f.attach ? { attach: f.attach } : {}) } : p; }) }));
+    toast.undo(t(`ตั้งชั้นซับให้ ${legacy.length} ชิ้นแล้ว — เช็กแล้วกดบันทึก`, `Set ${legacy.length} pieces as lining — check and save`), () => keyRef.current.undo());
+  };
   /** คัดลอกชิ้น → วางต่อท้ายชิ้นเดิม (ไซส์เดียวกัน) */
   const dupPiece = (p: LayPiece) => {
     if (doc.pieces.length >= MAX_PIECES) { toast.warning(`แบบตัด 1 แบบมีได้ไม่เกิน ${MAX_PIECES} ชิ้น (ทุกไซส์รวมกัน)`); return; }
@@ -357,6 +376,15 @@ export function PatternEditor({ id }: { id: string }) {
             </>}
           </div>
 
+          {legacy.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <Icon value="i:stack" size={16} />
+              <span className="min-w-0 flex-1">{t(`มี ${legacy.length} ชิ้นที่ตั้งส่วนเป็น “ซับใน” แบบเดิม — แนะนำ: `, `${legacy.length} pieces use the old “lining” part — suggested: `)}
+                {legacy.map((f) => { const p = shown.find((x) => x.id === f.id)!; const h = f.attach ? shown.find((x) => x.id === f.attach!.to) : null;
+                  return <b key={f.id} className="mr-2 font-medium">{p.name || codes.get(p.id)} → {t("ซับของ", "lining of")} {partLabel(f.part)}{h ? ` · ${t("ประกบ", "lines")} ${h.name || codes.get(h.id)}` : ""}</b>; })}</span>
+              {!ro && <button type="button" onClick={applyLegacy} className="h-8 rounded-md bg-amber-600 px-3 font-medium text-white hover:bg-amber-700">{t("ใช้ตามที่แนะนำ", "Apply suggestion")}</button>}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="group" aria-label="มุมมองชิ้น">
               {([["table", "ตาราง", "i:table"], ["overview", "ภาพรวม", "i:layout-grid"], ["scale", "ขนาดจริง", "i:ruler-measure"]] as const).map(([k, th, ic]) => (
@@ -394,13 +422,14 @@ export function PatternEditor({ id }: { id: string }) {
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full min-w-[1180px] border-collapse">
               <thead><tr>
-                <th className={th}>ชิ้น</th><th className={th}>ส่วนของกระเป๋า</th><th className={th}>รหัสชิ้น / โน้ต</th><th className={th}>วางบนผ้า</th>
+                <th className={th}>ชิ้น</th><th className={th}>ส่วนของกระเป๋า</th><th className={th}>{t("ชั้น / ติดกับ", "Layer / attached to")}</th><th className={th}>รหัสชิ้น / โน้ต</th><th className={th}>วางบนผ้า</th>
                 <th className={th}>ขนาดสำเร็จ (ซม.)</th><th className={th}>จำนวน</th><th className={th}>คู่ซ้าย-ขวา</th><th className={th}>เผื่อเย็บ</th><th className={th}>ทำจาก</th>{!ro && <th className={th}>จัดการ</th>}
               </tr></thead>
               {!!shown.length && groupsOf.map((g) => (
                 <tbody key={g.k}>
-                  <tr><td colSpan={ro ? 9 : 10} className="border-b border-slate-200 bg-slate-50/60 px-2"><GroupHead label={g.label} count={g.items.length} open={grpOpen[g.k]} onToggle={() => setGrpOpen({ ...grpOpen, [g.k]: !grpOpen[g.k] })} /></td></tr>
+                  <tr><td colSpan={ro ? 10 : 11} className="border-b border-slate-200 bg-slate-50/60 px-2"><GroupHead label={g.label} count={g.items.length} open={grpOpen[g.k]} onToggle={() => setGrpOpen({ ...grpOpen, [g.k]: !grpOpen[g.k] })} /></td></tr>
                   {grpOpen[g.k] && g.items.map((p) => <PieceRow key={p.id} p={p} code={codes.get(p.id) ?? ""} letter={letterMap.get(p.id) ?? ""} ro={ro} groups={doc.groups}
+                    hosts={shown.filter((x) => x.id !== p.id)} codes={codes} onLining={() => makeLining(p)}
                     onChange={(patch) => setPiece(p.id, patch)} onRemove={() => setDelP(p)} onDup={() => dupPiece(p)} onTurn={(op) => turn(p, op)} onNewGroup={() => void newGroupFor(p.id)} />)}
                 </tbody>
               ))}
@@ -472,7 +501,7 @@ function PieceCard({ p, code, letter, ro, onToggle, onTurn }: { p: LayPiece; cod
         <span className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-bold text-white ${off ? "bg-slate-400" : "bg-indigo-600"}`}>{letter}</span>
         <span className="font-mono text-[11px] font-bold text-slate-500">{code}</span>
       </div>
-      <div className="w-full truncate text-xs font-medium text-slate-800">{p.name || partLabel(p.part)}</div>
+      <div className="w-full truncate text-xs font-medium text-slate-800">{isLining(p) && <span className="mr-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">ซับ</span>}{p.name || partLabel(p.part)}</div>
       <div className="text-[11px] text-slate-500">{r1(b.w)}×{r1(b.h)} ซม.{p.count > 1 ? ` · ×${p.count}` : ""}{p.mirror ? " · คู่" : ""}</div>
       <span className={`rounded-full px-2 py-px text-[11px] ${forced ? "bg-slate-100 text-slate-500" : lay ? "bg-indigo-50 text-indigo-700" : "bg-slate-200 text-slate-500"}`}>{forced ? "สีพื้น · ไม่ต้องวาง" : lay ? "วาง" : "ไม่วาง"}</span>
       {p.note && <div className="line-clamp-2 w-full text-[11px] text-amber-700">{p.note}</div>}
@@ -511,7 +540,36 @@ function PartCombo({ p, ro, onChange }: { p: LayPiece; ro: boolean; onChange: (p
   );
 }
 
-function PieceRow({ p, code, letter, ro, groups, onChange, onRemove, onDup, onTurn, onNewGroup }: { p: LayPiece; code: string; letter: string; ro: boolean; groups: LayGroup[]; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onDup: () => void; onTurn: (op: "cw" | "ccw" | "flip") => void; onNewGroup: () => void }) {
+/** ชั้น (ตัวนอก/ซับใน) + ติดกับชิ้นไหน (ประกบ / เย็บบน) · ชิ้นที่ติดถูกลบ = เตือน */
+function LayerCell({ p, ro, hosts, codes, onChange }: { p: LayPiece; ro: boolean; hosts: LayPiece[]; codes: Map<string, string>; onChange: (patch: Partial<LayPiece>) => void }) {
+  const t = useT();
+  const lin = isLining(p), host = p.attach ? hosts.find((h) => h.id === p.attach!.to) : null;
+  const setAttach = (a: LayAttach | undefined) => onChange({ attach: a });
+  const sel = "h-8 rounded-md border border-slate-300 bg-white px-1 text-xs disabled:bg-slate-50";
+  return (
+    <div className="flex w-48 flex-col gap-1">
+      <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs" role="group" aria-label={t("ชั้น", "Layer")}>
+        {([[false, t("ตัวนอก", "Outer")], [true, t("ซับใน", "Lining")]] as const).map(([v, label]) => (
+          <button key={String(v)} type="button" disabled={ro || (p.part === "lining" && !v)} aria-pressed={lin === v} onClick={() => onChange({ layer: v ? "lining" : undefined })}
+            className={`h-7 flex-1 rounded ${lin === v ? (v ? "bg-amber-100 font-semibold text-amber-800" : "bg-indigo-50 font-semibold text-indigo-700") : "text-slate-500 hover:bg-slate-50"}`}>{label}</button>
+        ))}
+      </div>
+      <div className="flex gap-1">
+        <select disabled={ro} value={p.attach?.how ?? "backs"} onChange={(e) => p.attach && setAttach({ ...p.attach, how: e.target.value as LayAttach["how"] })} aria-label={t("ติดแบบไหน", "How attached")} className={`${sel} w-16`}>
+          {ATTACH_HOWS.map((h) => <option key={h.key} value={h.key}>{t(h.th, h.en)}</option>)}
+        </select>
+        <select disabled={ro} value={p.attach?.to ?? ""} onChange={(e) => setAttach(e.target.value ? { to: e.target.value, how: p.attach?.how ?? (lin ? "backs" : "sewn") } : undefined)} aria-label={t("ติดกับชิ้น", "Attached to piece")} className={`${sel} min-w-0 flex-1`}>
+          <option value="">{t("— ไม่ติดกับชิ้นไหน", "— not attached")}</option>
+          {p.attach && !host && <option value={p.attach.to}>{t("(ชิ้นที่ติดถูกลบ)", "(deleted piece)")}</option>}
+          {hosts.map((h) => <option key={h.id} value={h.id}>{codes.get(h.id)} · {h.name || partLabel(h.part)}</option>)}
+        </select>
+      </div>
+      {p.attach && !host && <span className="text-[11px] text-red-600">{t("ชิ้นที่ประกบถูกลบแล้ว — เลือกใหม่", "The attached piece was deleted — pick again")}</span>}
+    </div>
+  );
+}
+
+function PieceRow({ p, code, letter, ro, groups, hosts, codes, onLining, onChange, onRemove, onDup, onTurn, onNewGroup }: { p: LayPiece; code: string; letter: string; ro: boolean; groups: LayGroup[]; hosts: LayPiece[]; codes: Map<string, string>; onLining: () => void; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onDup: () => void; onTurn: (op: "cw" | "ccw" | "flip") => void; onNewGroup: () => void }) {
   const b = shapeBox(p.shape);
   const [w, setW] = useState(String(r1(b.w))), [h, setH] = useState(String(r1(b.h)));
   const [noteOpen, setNoteOpen] = useState(!!p.note);
@@ -534,6 +592,7 @@ function PieceRow({ p, code, letter, ro, groups, onChange, onRemove, onDup, onTu
         </div>
       </td>
       <td className={td}><PartCombo p={p} ro={ro} onChange={onChange} /></td>
+      <td className={td}><LayerCell p={p} ro={ro} hosts={hosts} codes={codes} onChange={onChange} /></td>
       <td className={td}>
         <div className="flex flex-col items-start gap-1.5">
           <span className="flex h-9 w-28 items-center gap-2 rounded-md border border-slate-300 bg-white px-1.5" title="รหัสชิ้นตามลำดับ — ตัวเดียวกับหมุดบนรูปกระเป๋า">
@@ -579,6 +638,7 @@ function PieceRow({ p, code, letter, ro, groups, onChange, onRemove, onDup, onTu
         <td className={td}>
           <div className="flex items-center gap-1">
             <TurnButtons onTurn={onTurn} />
+            {!isLining(p) && <button type="button" onClick={onLining} title="สร้างซับจากชิ้นนี้ (รูปเดียวกัน · ประกบชิ้นนี้ · ทำจากกลุ่มผ้าซับ)" aria-label="สร้างซับจากชิ้นนี้" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50"><Icon value="i:stack" /></button>}
             <button type="button" onClick={onDup} title="คัดลอกชิ้น" aria-label="คัดลอกชิ้น" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"><Icon name="copy" /></button>
             <button type="button" onClick={onRemove} title="ลบชิ้น" aria-label="ลบชิ้น" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 text-rose-500 hover:bg-rose-50"><Icon name="trash" /></button>
           </div>

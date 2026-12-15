@@ -29,6 +29,43 @@ export const partLabel = (k: string): string => LAY_PARTS.find((p) => p.key === 
 export const partLabelEn = (k: string): string => LAY_PARTS.find((p) => p.key === k)?.en ?? "other part";
 const isPart = (v: unknown): v is LayPart => LAY_PARTS.some((p) => p.key === v);
 
+// ─── ชั้นของชิ้น (ตัวนอก / ซับใน) + ติดกับชิ้นไหน (เจ้าของเลือกแบบ A 2026-12-15) ───
+export const LAY_LAYERS = [
+  { key: "shell", th: "ตัวนอก", en: "Outer" },
+  { key: "lining", th: "ซับใน", en: "Lining" },
+] as const;
+export type LayLayer = (typeof LAY_LAYERS)[number]["key"];
+/** ประกบ = ซับของชิ้นนั้น · เย็บบน = เย็บติดบนชิ้นนั้น (เช่น ช่องในเย็บบนซับหลัง) */
+export type LayAttach = { to: string; how: "backs" | "sewn" };
+export const ATTACH_HOWS = [
+  { key: "backs", th: "ประกบ", en: "Lines" },
+  { key: "sewn", th: "เย็บบน", en: "Sewn on" },
+] as const;
+/** ชิ้นนี้เป็นชั้นซับไหม (ชิ้นเก่าที่ตั้งส่วน "ซับใน" = นับเป็นซับด้วย) */
+export const isLining = (p: Pick<LayPiece, "layer" | "part">) => p.layer === "lining" || p.part === "lining";
+/** ชิ้นเก่า (ส่วน = ซับใน) → เดาส่วนจริงจากชื่อ (ซับในหน้า → ด้านหน้า) · ไม่รู้ = other */
+export function guessLiningPart(name: string): LayPart {
+  const n = name.replace(/ซับใน|ซับ|lining/gi, " ");
+  const g = guessPartFromName(n);
+  return g && g !== "lining" ? g : "other";
+}
+/** ชิ้นเก่าที่ควรแปลง: ส่วน = ซับใน แต่ยังไม่มีชั้น → แนะนำ ส่วนใหม่ + ประกบชิ้นตัวนอกส่วนเดียวกัน (ไซส์เดียวกัน) · ให้เจ้าของกดยืนยันก่อน */
+export function legacyLiningFix(pieces: LayPiece[]): { id: string; part: LayPart; attach?: LayAttach }[] {
+  return pieces.filter((p) => p.part === "lining" && !p.layer).map((p) => {
+    const part = guessLiningPart(p.name);
+    const host = part === "other" ? null : pieces.find((q) => q.id !== p.id && !isLining(q) && q.part === part && (q.size ?? "") === (p.size ?? ""));
+    return { id: p.id, part, ...(host ? { attach: { to: host.id, how: "backs" as const } } : {}) };
+  });
+}
+/** สร้างชิ้นซับจากชิ้นตัวนอก: รูป/จำนวน/คู่ซ้ายขวา/เผื่อเย็บเหมือนกัน · ชั้นซับ · ประกบชิ้นนั้น · ทำจากกลุ่มผ้าซับ (ถ้ามี) */
+export function liningFrom(p: LayPiece, id: string, group?: string | null): LayPiece {
+  return {
+    id, part: p.part, name: p.name ? `ซับ${p.name}`.slice(0, 80) : "", shape: p.shape, ...(p.holes?.length ? { holes: p.holes } : {}), ...(p.inner?.length ? { inner: p.inner } : {}),
+    count: p.count, mirror: p.mirror, allow: p.allow, src: p.src, ...(p.size ? { size: p.size } : {}),
+    layer: "lining", attach: { to: p.id, how: "backs" }, ...(group ? { fill: { kind: "group" as const, group } } : {}),
+  };
+}
+
 /** สีแยกกระเป๋าแต่ละใบบนกระดาน (วนซ้ำเมื่อเกิน) */
 export const BAG_COLORS = ["#2563eb", "#ea580c", "#7c3aed", "#059669", "#db2777", "#ca8a04", "#0891b2", "#dc2626"];
 
@@ -157,6 +194,15 @@ export function flattenSewBox(p: Pick<LayPiece, "shape" | "holes" | "allow" | "a
   const L = pieceLocal(p, true), sb = polyBoxOf(flattenShape(p.shape)), lb = polyBoxOf(L.sew);
   return { x: sb.x - lb.x, y: sb.y - lb.y, w: L.w, h: L.h };
 }
+/** บรรทัดในใบตัด: แยกชั้นนอก / ชั้นซับใน + ติดกับชิ้นไหน (เจ้าของเลือก 2026-12-15) · ไม่มีชิ้นซับ = ไม่มีบรรทัด */
+export function layerNotes(bag: Pick<LayBag, "fills" | "groups">, pieces: LayPiece[], groups?: LayGroup[] | null): string[] {
+  const lin = pieces.filter(isLining); if (!lin.length) return [];
+  const named = withAutoNames(pieces), nm = new Map(named.map((p) => [p.id, p.name]));
+  const mat = (p: LayPiece) => { const f = fillOf(bag, p, groups); return f.kind === "plain" ? `${f.th ?? f.color}${f.material ? ` ${f.material.code}` : ""}` : "ผ้าลาย"; };
+  const row = (p: LayPiece) => { const h = p.attach ? nm.get(p.attach.to) : null; return `${nm.get(p.id)}${p.count > 1 ? ` ×${p.count}` : ""} (${mat(p)}${h ? ` · ${p.attach!.how === "sewn" ? "เย็บบน" : "ประกบ"} ${h}` : ""})`; };
+  const shell = pieces.filter((p) => !isLining(p));
+  return [`ชั้นนอก: ${shell.map((p) => `${nm.get(p.id)}${p.attach ? ` (เย็บบน ${nm.get(p.attach.to) ?? "?"})` : ""}`).join(" · ") || "-"}`, `ชั้นซับใน: ${lin.map(row).join(" · ")}`];
+}
 /** บรรทัดในใบตัด: ชิ้นไหนตัดต่อ กี่ส่วน เส้นไหน เผื่อเย็บต่อเท่าไหร่ */
 export function joinNotes(bag: Pick<LayBag, "splits">, pieces: LayPiece[]): string[] {
   return pieces.flatMap((p) => {
@@ -227,6 +273,10 @@ export type LayPiece = {
   skip?: boolean;
   /** มุมซ้ายบนของเส้นเย็บในไฟล์ต้นฉบับ (ซม.) — มุมมอง "ขนาดจริง" วางชิ้นตามไฟล์ (เจ้าของขอ 2026-12-10) · ไม่มี = เรียงอัตโนมัติ */
   at?: Pt;
+  /** ชั้น: ไม่มี = ตัวนอก · lining = ซับใน */
+  layer?: LayLayer;
+  /** ติดกับชิ้นไหน (ชิ้นในไซส์เดียวกัน) */
+  attach?: LayAttach;
   /** ส่วนของชิ้นที่ตัดต่อในแผน (ไม่เก็บในแบบตัด · สร้างจาก bag.splits): ชิ้นเดิม · ส่วนที่ · ทั้งหมดกี่ส่วน */
   joinOf?: string; joinIdx?: number; joinN?: number;
   /** เผื่อเย็บรายขอบ (ส่วนที่ตัดต่อ: ขอบรอยต่อ = เผื่อเย็บต่อ) */
@@ -332,6 +382,9 @@ export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[
     const inner = cleanInnerPolylines(o.inner); if (inner.length) p.inner = inner;
     const fill = cleanFill(o.fill); if (fill && fill.kind !== "fabric") p.fill = fill;
     if (o.skip === true) p.skip = true;
+    if (o.layer === "lining") p.layer = "lining";
+    const at0 = (o.attach ?? null) as Record<string, unknown> | null;
+    if (at0 && ID.test(String(at0.to ?? "")) && (at0.how === "backs" || at0.how === "sewn")) p.attach = { to: String(at0.to), how: at0.how };
     if (Array.isArray(o.at) && o.at.length === 2) {
       const ax = fin(o.at[0]), ay = fin(o.at[1]);
       if (ax != null && ay != null && Math.abs(ax) <= 5000 && Math.abs(ay) <= 5000) p.at = [Math.round(ax * 100) / 100, Math.round(ay * 100) / 100];
@@ -343,6 +396,8 @@ export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[
     }
     out.push(p);
   }
+  // ติดกับ: ต้องเป็นชิ้นอื่นในไซส์เดียวกัน · ไม่งั้นตัดทิ้ง (ชิ้นที่ติดถูกลบ = หน้าจอเตือน แต่ไม่บันทึกค่าเสีย)
+  for (const p of out) if (p.attach) { const h = out.find((q) => q.id === p.attach!.to); if (!h || h.id === p.id || (h.size ?? "") !== (p.size ?? "")) delete p.attach; }
   return { ok: true, value: out };
 }
 
@@ -1043,9 +1098,10 @@ export const PART_CODE: Record<LayPart, string> = { front: "F", back: "B", side:
 export function pieceCodes(pieces: LayPiece[]): Map<string, string> {
   const out = new Map<string, string>(), seen = new Map<string, number>();
   for (const p of pieces) {
-    const k = `${p.size ?? ""}|${p.part}`, n = (seen.get(k) ?? 0) + 1;
+    const lin = p.layer === "lining" && p.part !== "lining";   // ซับของส่วนไหน = L + รหัสส่วน (LF-1 = ซับหน้า)
+    const k = `${p.size ?? ""}|${lin ? "L" : ""}${p.part}`, n = (seen.get(k) ?? 0) + 1;
     seen.set(k, n);
-    out.set(p.id, `${PART_CODE[p.part] ?? "X"}-${n}`);
+    out.set(p.id, `${lin ? "L" : ""}${PART_CODE[p.part] ?? "X"}-${n}`);
   }
   return out;
 }

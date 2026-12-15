@@ -16,7 +16,8 @@ import { downloadBlob } from "./summary-image";
 
 export type Bag3dBuild = { parts: Bag3dPart[]; real: boolean; missing: string[] };
 
-export function Bag3dModal({ open, bags, start, sigOf, build, onSave, onClose }: {
+export function Bag3dModal({ open, bags, start, sigOf, build, onSave, onClose, extra }: {
+  /** ปุ่มเสริมข้างปุ่มเก็บรูป (เช่น โชว์ซับ) */ extra?: React.ReactNode;
   open: boolean; bags: LayBag[]; start: number;
   sigOf: (b: LayBag) => string;
   build: (b: LayBag) => Promise<Bag3dBuild>;
@@ -79,6 +80,7 @@ export function Bag3dModal({ open, bags, start, sigOf, build, onSave, onClose }:
                 {res.real ? t("ทรงจริงจาก CLO3D", "Real shape from CLO3D") : t("ทรงกล่องอัตโนมัติ (ยังไม่มีโมเดล CLO)", "Auto box shape (no CLO model yet)")} · {t("ลายตรงตำแหน่งที่วางบนผ้า · ฟรี ไม่ใช้ AI", "fabric exactly as placed · free, no AI")}
                 {res.missing.length > 0 && <span className="block text-amber-700">{t("ยังไม่วาง (โชว์สีเทา): ", "Not placed yet (grey): ")}{res.missing.join(", ")}</span>}
               </span>
+              {extra}
               <button type="button" disabled={saving} onClick={() => void snap()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"><Icon value="i:camera" /> {saving ? t("กำลังเก็บ…", "Saving…") : t("เก็บรูปมุมนี้", "Save this view")}</button>
             </div>
           </>}

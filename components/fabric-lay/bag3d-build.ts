@@ -6,7 +6,7 @@
  */
 import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { pieceLocal, type LayPiece } from "@/lib/fabric-lay";
+import { isLining, pieceLocal, type LayPiece } from "@/lib/fabric-lay";
 import {
   MAX_3D_MESHES, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshPiece, meshTwins, normUv, shrinkToTarget, triArea, unpackModel,
   type Lay3d, type PackedModel, type ShapeMesh,
@@ -30,7 +30,9 @@ export type PieceLook = { tex?: HTMLCanvasElement | null; color?: string | null 
 const GREY = "#e2e8f0";
 
 /** ชิ้น 3D ของกระเป๋าใบนี้ · look(ชิ้น, ชิ้นที่กี่) · hardware = สีของชิ้นที่ "ไม่ใช่ผ้า" */
-export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null): Promise<{ parts: Bag3dPart[]; real: boolean }> {
+/** opts.lining = โชว์ชั้นซับ (ค่าเริ่ม โชว์) · ปิด = โมเดล CLO ซ่อนชิ้นซับ · กล่องอัตโนมัติไม่ทำผิวใน */
+export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null, opts: { lining?: boolean } = {}): Promise<{ parts: Bag3dPart[]; real: boolean }> {
+  const showLining = opts.lining !== false;
   if (model?.file) {
     const shapes = await loadShapes(model.file);
     const copies = meshCopies(model.meshes);
@@ -48,6 +50,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       const ci = tw != null ? tw : i;
       const p = src ? meshPiece(src, pieces) : null;
       if (!p) { parts.push({ ...base, color: GREY }); continue; }
+      if (!showLining && isLining(p)) continue;
       const l = await look(p, copies[ci] ?? 0);
       const own = tw != null ? { rot: src?.rot ?? 0, flip: !!src?.flip, under: true, hot: base.hot || hot === `m${tw}` } : {};
       parts.push({ ...base, ...own, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY), hot: (own.hot ?? base.hot) || (!!hot && hot === p.id), piece: p.id, copy: copies[ci] ?? 0 });
@@ -66,7 +69,11 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       const fw = g.key === "left" || g.key === "right" ? L.d : L.w, fh = g.key === "bottom" ? L.d : L.h;
       rot = guessRot(fw, fh, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
     }
-    parts.push({ key: g.key, pos: g.pos, uv: g.uv, idx: g.idx, rot, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : g.key.startsWith("handle") ? hardware ?? "#6b4a2e" : GREY), hot: hot === g.key || (!!hot && g.piece?.id === hot), ...(g.piece ? { piece: g.piece.id, copy: g.copy } : {}) });
+    // ด้านในกล่อง = ผ้าซับที่ประกบชิ้นนี้ (หรือชิ้นซับส่วนเดียวกัน)
+    const lp = showLining && g.piece ? pieces.find((q) => isLining(q) && q.attach?.to === g.piece!.id && q.attach.how === "backs") ?? pieces.find((q) => isLining(q) && q.part === g.piece!.part) ?? null : null;
+    const li = lp ? await look(lp, Math.min(g.copy, lp.count - 1)) : null;
+    const inner = li && (li.tex || li.color) ? { tex: li.tex ?? null, color: li.color ?? null } : undefined;
+    parts.push({ key: g.key, pos: g.pos, uv: g.uv, idx: g.idx, rot, inner, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : g.key.startsWith("handle") ? hardware ?? "#6b4a2e" : GREY), hot: hot === g.key || (!!hot && g.piece?.id === hot), ...(g.piece ? { piece: g.piece.id, copy: g.copy } : {}) });
   }
   return { parts, real: false };
 }
