@@ -39,6 +39,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/admin/voice-assistant", sameAs: "/admin/paid-services" },   // ตั้งค่าผู้ช่วยเสียง (คำสั่งไหนเปิด · ทำได้แค่ไหน · ตัวอย่างคำพูด)
   { href: "/admin/mcp", keys: ["ai_connect.manage"] },   // ตั้งค่าเชื่อมต่อ AI (MCP) — แอป AI ทำอะไรได้ · ตามตำแหน่ง/รายคน · งานที่ AI ทำ · การเชื่อมต่อ
   { href: "/admin/deploy", keys: ["admin.users"] },
+  { href: "/admin/downloads", keys: ["admin.users"] },   // โปรแกรมให้ดาวน์โหลด (เพิ่ม/แก้/ส่งให้พนักงาน · ติดตามคนเปิด/เชื่อมบัญชี) · หน้าพนักงาน /my-programs ไม่มีสิทธิ์ย่อย
   { href: "/profile/avatar-parts", keys: ["avatar.parts.manage"] },   // คลังชิ้นส่วนตัวละครจิบิ — ทุกคนส่งได้ · สิทธิ์นี้ = อนุมัติ/แก้/ลบ/เรียงลำดับ
   { href: "/admin/cut-machines", keys: ["vector.manage"] },   // โปรไฟล์เครื่องตัด/เลเซอร์ (สี/ชื่อเลเยอร์ต่อประเภทงาน · เลือกตอนส่งออกไฟล์เครื่องตัด)   // ขึ้นเว็บ (คิวรอขึ้นเว็บ + ปุ่มขึ้นทันที)
   { href: "/admin/app-changes", keys: ["report.manage"] },   // ศูนย์งานแก้แอป (งานแก้ผูกหน้า/ของกลาง/แผนผัง · docs/app-changes.md)

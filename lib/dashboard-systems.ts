@@ -23,6 +23,7 @@ export const EVENT_SYSTEM: Record<string, string> = {
   // อื่น ๆ
   "gif_poke": "misc",
   "security.new_device": "settings",
+  "program_sent": "settings",
 };
 
 // ป้ายชื่อ event (ภาษาคน) — ใช้ในหน้าตั้งค่าระบบ (เลือกว่าจะแสดงแจ้งเตือนไหน)
@@ -38,6 +39,7 @@ export const EVENT_LABEL: Record<string, string> = {
   "platform.connection_expiring": "สิทธิ์เชื่อมร้านใกล้หมด",
   "gif_poke": "ถูกจิ้ม (GIF)",
   "security.new_device": "เข้าจากอุปกรณ์ใหม่",
+  "program_sent": "ได้รับโปรแกรมให้ติดตั้ง",
 };
 
 export const eventLabel = (t: string) => EVENT_LABEL[t] ?? t;
