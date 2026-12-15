@@ -174,9 +174,25 @@ export function meshTwins(meshes: Pick<Lay3dMesh, "piece" | "area">[]): (number 
   return out;
 }
 
+/** สัดส่วนสามเหลี่ยมที่หันออกจากจุด c (0–1) — ใช้เลือกผิวนอกของผิวคู่ CLO */
+export function outwardShare(pos: ArrayLike<number>, idx: ArrayLike<number>, c: [number, number, number]): number {
+  let out = 0, n = 0;
+  for (let t = 0; t + 2 < idx.length; t += 3) {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, d = idx[t + 2] * 3;
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
+    const wx = pos[d] - pos[a], wy = pos[d + 1] - pos[a + 1], wz = pos[d + 2] - pos[a + 2];
+    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+    const gx = (pos[a] + pos[b] + pos[d]) / 3 - c[0], gy = (pos[a + 1] + pos[b + 1] + pos[d + 1]) / 3 - c[1], gz = (pos[a + 2] + pos[b + 2] + pos[d + 2]) / 3 - c[2];
+    if (nx * gx + ny * gy + nz * gz >= 0) out++;
+    n++;
+  }
+  return n ? out / n : 0;
+}
+
 /**
  * ผิวคู่ของ CLO = ผ้าผืนเดียวกัน 2 ด้าน (ตำแหน่งเดียวกันเป๊ะ · หันหน้าคนละทาง: ผิวนอกหันออก ผิวในหันเข้า — วัดจากไฟล์จริง 2026-12-15)
- *   ทั้งคู่จับกับชิ้นแล้ว = แต่ละผิวโชว์เฉพาะด้านที่หัน ("front") → ไม่แย่งกันขึ้นจอ (ลายด่าง) · ข้างนอกเห็นผิวนอก ข้างในเห็นผิวใน (ซับ)
+ *   ทั้งคู่จับกับชิ้นแล้ว = "front" → ตัวประกอบเลือกผิวที่หันออก (outwardShare) โชว์ 2 ด้าน อีกตัวซ่อน
+ *     (โชว์ด้านเดียวไม่ได้: ไฟล์จริงมีสามเหลี่ยมกลับด้านปน ~16% = เป็นรู · เจ้าของเจอ 2026-12-15 รอบ 3)
  *   ตัวหนึ่งยังไม่จับ/ไม่ใช่ผ้า = ซ่อนตัวนั้น ("hide") ตัวที่จับแล้วโชว์ 2 ด้าน · ไม่ใช่คู่ = null
  */
 export function meshSides(meshes: Pick<Lay3dMesh, "piece" | "area">[]): ("front" | "hide" | null)[] {

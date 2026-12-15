@@ -62,6 +62,7 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
             {model.diff != null && model.diff > 25 && <div className="text-amber-700">{t("ขนาดต่างกันมาก — เช็กว่าเป็นแบบเดียวกัน / หน่วยตอนส่งออก", "Big size difference — check it's the same pattern / export units")}</div>}
           </div>
         : <div className="mt-1.5 text-xs text-slate-500">{t("ยังไม่มี — ลูกค้าเห็นทรงกล่องอัตโนมัติ · ใน CLO3D: File → Export → GLB (แยกวัตถุตามชิ้นแบบตัด · ไม่ต้องใส่ตัวคน)", "None yet — customers see an auto box shape · In CLO3D: File → Export → GLB (one object per pattern piece · no avatar)")}</div>}
+      {model?.file && <ModelPreview model={model} pieces={pieces} onOpen={() => setOpen(true)} />}
       {!ro && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60"><Icon value="i:upload" /> {busy ? t("กำลังอ่านไฟล์…", "Reading…") : model ? t("เปลี่ยนไฟล์", "Replace file") : t("อัป GLB จาก CLO3D", "Upload GLB from CLO3D")}</button>
@@ -72,6 +73,29 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
       <Model3dModal open={open} model={model} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpen(false)} onChange={onChange} onFill={onFill} onNewGroup={onNewGroup} onVector={onVector} />
     </div>
   );
+}
+
+/** พรีวิว 3D เล็กในกล่อง (สีพื้น = สีนั้น · ผ้าลาย = ลายทดสอบ) · กดลากหมุนได้ · กดที่ชิ้น = เปิดป๊อปจับคู่ */
+function ModelPreview({ model, pieces, onOpen }: { model: Lay3d; pieces: LayPiece[]; onOpen: () => void }) {
+  const t = useT();
+  const [parts, setParts] = useState<Bag3dPart[] | null | "err">(null);
+  const sig = JSON.stringify([model.file, model.meshes, pieces.map((p) => [p.id, p.fill])]);
+  useEffect(() => {
+    let ok = true;
+    const cache = new Map<string, HTMLCanvasElement>();
+    const look = (p: LayPiece) => {
+      if (p.fill?.kind === "plain") return { color: p.fill.color };
+      const k = letterOf(Math.max(0, pieces.findIndex((q) => q.id === p.id)));
+      let c = cache.get(k); if (!c) { c = testTexture(k); cache.set(k, c); }
+      return { tex: c };
+    };
+    void bagParts(model, pieces, look, "#a1a1aa").then((r) => ok && setParts(r.parts), () => ok && setParts("err"));
+    return () => { ok = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig]);
+  if (parts === "err") return <div className="mt-2 rounded-lg bg-white p-3 text-center text-xs text-slate-500">{t("โหลดภาพ 3D ไม่ได้", "Couldn't load the 3D preview")}</div>;
+  if (!parts) return <div className="mt-2"><LoadingState /></div>;
+  return <div className="mt-2 overflow-hidden rounded-lg bg-white"><Bag3DView parts={parts} height={220} onPick={() => onOpen()} /></div>;
 }
 
 /** สีคู่: ชิ้นแบบตัดลำดับที่ i ↔ ชิ้นใน 3D ที่จับคู่กัน (สีเดียวกันทั้งสองฝั่ง) · ยังไม่จับคู่ = เทา */

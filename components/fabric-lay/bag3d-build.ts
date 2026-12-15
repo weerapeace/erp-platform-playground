@@ -8,7 +8,7 @@ import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isLining, pieceLocal, type LayPiece } from "@/lib/fabric-lay";
 import {
-  MAX_3D_MESHES, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshPiece, meshSides, meshTwins, normUv, shrinkToTarget, triArea, unpackModel,
+  MAX_3D_MESHES, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshPiece, meshSides, meshTwins, outwardShare, normUv, shrinkToTarget, triArea, unpackModel,
   type Lay3d, type PackedModel, type ShapeMesh,
 } from "@/lib/fabric-lay-3d";
 import type { Bag3dPart } from "./bag-3d";
@@ -38,12 +38,22 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
     const copies = meshCopies(model.meshes);
     const twins = meshTwins(model.meshes);
     const sides = meshSides(model.meshes);
+    // ผิวคู่ที่จับทั้งสองตัว: เก็บผิวที่หันออกจากจุดกลางมากกว่า
+    let cx = 0, cy = 0, cz = 0, cn = 0;
+    for (const s of shapes) for (let k = 0; k < s.pos.length; k += 3) { cx += s.pos[k]; cy += s.pos[k + 1]; cz += s.pos[k + 2]; cn++; }
+    const C: [number, number, number] = cn ? [cx / cn, cy / cn, cz / cn] : [0, 0, 0];
+    const drop = new Set<number>();
+    for (let i = 0; i + 1 < shapes.length; i++) {
+      if (sides[i] !== "front" || sides[i + 1] !== "front" || drop.has(i)) continue;
+      drop.add(outwardShare(shapes[i].pos, shapes[i].idx, C) >= outwardShare(shapes[i + 1].pos, shapes[i + 1].idx, C) ? i + 1 : i);
+      i++;
+    }
     const parts: Bag3dPart[] = [];
     for (let i = 0; i < shapes.length; i++) {
       const s = shapes[i], m = model.meshes[i];
-      if (!s.idx.length || sides[i] === "hide") continue;   // ผิวอีกด้านของผ้าผืนที่จับแล้ว = ผิวที่จับโชว์ 2 ด้านแทน
+      if (!s.idx.length || sides[i] === "hide" || drop.has(i)) continue;   // ผิวอีกด้านของผ้าผืนที่จับแล้ว = ผิวที่จับโชว์ 2 ด้านแทน
       const key = `m${i}`;
-      const base = { key, pos: s.pos, uv: s.uv, idx: s.idx, rot: m?.rot ?? 0, flip: !!m?.flip, hot: hot === key, ...(sides[i] === "front" ? { oneSide: true } : {}) };
+      const base = { key, pos: s.pos, uv: s.uv, idx: s.idx, rot: m?.rot ?? 0, flip: !!m?.flip, hot: hot === key };
       if (m?.piece === "none") { parts.push({ ...base, color: hardware ?? "#a1a1aa" }); continue; }
       // ชั้นคู่ (ผิวใน/ขอบ) ที่ยังไม่จับ = ใช้ชิ้นของชั้นหลัก
       const tw = !m?.piece ? twins[i] : null;

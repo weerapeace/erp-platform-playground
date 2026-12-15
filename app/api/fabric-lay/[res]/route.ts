@@ -26,7 +26,7 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   const trash = sp.get("trash") === "1";
   const admin = supabaseAdmin();
   // plans?items=1 → แนบตำแหน่งชิ้น (หน้ารายการแผนใช้คิด % ผ้าที่เหลือ)
-  const cols = r === PATTERNS && sp.get("full") === "1" ? `${r.listCols}, pieces` : r === PLANS && sp.get("items") === "1" ? `${r.listCols}, items` : r.listCols;
+  const cols = r === PATTERNS && sp.get("full") === "1" ? `${r.listCols}, pieces, bag_views, defaults`   /* defaults = โมเดล 3D/กลุ่มวัสดุ/สีอะไหล่ — เพิ่มกระเป๋าในแผนแล้วต้องได้ทรงจริงทันที (เจ้าของเจอ 2026-12-15) */ : r === PLANS && sp.get("items") === "1" ? `${r.listCols}, items` : r.listCols;
   let q = admin.from(r.table).select(cols);
   const ids = (sp.get("ids") ?? "").split(",").filter((x) => UUID.test(x)).slice(0, 50);
   if (ids.length) q = q.in("id", ids);

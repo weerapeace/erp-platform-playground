@@ -159,3 +159,12 @@ describe("กระเป๋า 3D — ผิวคู่ของ CLO (ผ้�
     expect(meshSides(m)).toEqual(["front", "front", null, "hide", null, null, null, "hide", null, null, null, null]);
   });
 });
+
+describe("กระเป๋า 3D — ผิวไหนหันออก", () => {
+  it("outwardShare: สามเหลี่ยมหันออกจากจุดกลาง = 1 · หันเข้า = 0", async () => {
+    const { outwardShare } = await import("@/lib/fabric-lay-3d");
+    const pos = [0, 0, 1, 1, 0, 1, 0, 1, 1];
+    expect(outwardShare(pos, [0, 1, 2], [0, 0, 0])).toBe(1);
+    expect(outwardShare(pos, [0, 2, 1], [0, 0, 0])).toBe(0);
+  });
+});
