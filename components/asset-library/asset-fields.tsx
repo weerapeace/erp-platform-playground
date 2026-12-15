@@ -13,6 +13,8 @@ import type { AssetCollection } from "@/app/api/assets/collections/route";
 import { AlbumMultiPicker } from "@/components/album-picker";
 import { type LookupItem, sizeText, SIZE_UNITS } from "./asset-shared";
 import { AssetTagPicker } from "./tag-picker";
+import { AspectSizeInput } from "@/components/aspect-size-input";
+import { Icon } from "@/components/icon";
 
 export function Meta({ label, value }: { label: string; value: ReactNode }) {
   return (
@@ -67,8 +69,10 @@ export function CollectionMultiSelect({ value, collections, onChange, onCreated,
 }
 
 // ── เลือกชนิด Artwork หลายอัน (m2m) + เพิ่มชนิดใหม่ inline (lookup กลาง) ──
-export function ArtTypeMultiSelect({ value, types, onChange, onCreated, disabled }: {
+export function ArtTypeMultiSelect({ value, types, onChange, onCreated, disabled, onManage }: {
   value: string[]; types: LookupItem[]; onChange: (v: string[]) => void; onCreated: (t: LookupItem) => void; disabled?: boolean;
+  /** มี = ปุ่มไอคอน "จัดการชนิด" ท้ายแถว (เปิดป๊อปจัดการชนิดของคลัง) · ไม่ส่ง = หน้าตาเดิม */
+  onManage?: () => void;
 }) {
   const toast = useToast();
   const [creating, setCreating] = useState(false);
@@ -118,6 +122,8 @@ export function ArtTypeMultiSelect({ value, types, onChange, onCreated, disabled
             <button type="button" onClick={() => { setCreating(false); setNewName(""); }} className="text-[11px] text-slate-400 hover:text-slate-600">{t("ยกเลิก", "Cancel")}</button>
           </span>
         )}
+        {onManage && <button type="button" onClick={onManage} title={t("จัดการชนิด", "Manage types")} aria-label={t("จัดการชนิด", "Manage types")}
+          className="h-9 w-9 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700"><Icon name="adjustments-horizontal" size={16} /></button>}
       </div>}
     </div>
   );
@@ -212,10 +218,37 @@ export function PrintItemsField({ value, onChange, disabled }: { value: PrintIte
   );
 }
 
-export function SizesEditor({ value, onChange, disabled }: { value: AssetSize[]; onChange: (v: AssetSize[]) => void; disabled?: boolean }) {
+export function SizesEditor({ value, onChange, disabled, aspect, ratioHint }: { value: AssetSize[]; onChange: (v: AssetSize[]) => void; disabled?: boolean;
+  /** true = แถวแบบใหม่: กว้าง [−n+] 🔒 สูง [−n+] (ของกลาง AspectSizeInput) · ไม่ส่ง = หน้าตาเดิม (ป๊อปอัป/แก้หลายไฟล์อื่น ๆ) */
+  aspect?: boolean;
+  /** สัดส่วน w/h ของรูป — ใช้ตอนล็อกแต่ยังไม่ได้ใส่ค่า */
+  ratioHint?: number | null;
+}) {
   const t = useT();
   const set = (i: number, patch: Partial<AssetSize>) => onChange(value.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const numOrNull = (s: string) => (s.trim() === "" ? null : Number(s));
+  if (aspect) return (
+    <div className="flex flex-col gap-2">
+      {value.map((s, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-1.5">
+          <AspectSizeInput w={s.w} h={s.h} onChange={({ w, h }) => set(i, { w, h })} disabled={disabled} ratioHint={ratioHint}
+            step={s.unit === "in" ? 0.1 : 1} defaultLocked={s.w != null && s.h != null} inputClassName="h-11 w-[6.5rem] sm:h-9 sm:w-24" />
+          <select value={s.unit} onChange={(e) => set(i, { unit: e.target.value as AssetSize["unit"] })} disabled={disabled} aria-label={t("หน่วย", "Unit")}
+            className="h-11 sm:h-9 px-1.5 text-[13px] border border-slate-200 rounded-lg bg-white disabled:bg-slate-50">
+            {SIZE_UNITS.map((u) => <option key={u.v} value={u.v}>{t(u.label, u.en)}</option>)}
+          </select>
+          <input value={s.label} onChange={(e) => set(i, { label: e.target.value })} disabled={disabled} aria-label={t("ชื่อไซส์", "Size name")}
+            placeholder={t("ชื่อไซส์ เช่น ป้ายใหญ่", "size name, e.g. large label")}
+            className="min-w-[7rem] flex-1 h-11 sm:h-9 px-2 text-[12px] border border-slate-200 rounded-lg disabled:bg-slate-50" />
+          {!disabled && <button type="button" onClick={() => onChange(value.filter((_, j) => j !== i))} aria-label={t("ลบไซส์นี้", "Remove this size")} title={t("ลบไซส์นี้", "Remove this size")}
+            className="h-11 w-11 sm:h-9 sm:w-9 flex items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-500"><Icon name="x" size={15} /></button>}
+        </div>
+      ))}
+      {disabled && value.length === 0 && <span className="text-[11px] text-slate-400">—</span>}
+      {!disabled && <button type="button" onClick={() => onChange([...value, { label: `${t("ขนาด", "Size")} #${value.length + 1}`, w: null, h: null, unit: value[value.length - 1]?.unit ?? "cm" }])}
+        className="self-start min-h-9 text-[13px] text-indigo-600 hover:underline">{t("＋ ไซส์", "＋ Size")}</button>}
+    </div>
+  );
   return (
     <div className="flex flex-col gap-1.5">
       {value.map((s, i) => (

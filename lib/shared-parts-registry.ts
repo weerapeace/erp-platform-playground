@@ -371,6 +371,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "step-input.md",
   },
   {
+    key: "aspect-size-input", label: "ช่องกว้าง × สูง + ล็อกสัดส่วน", code: "AspectSizeInput · applyAspect · aspectRatioOf", category: "input",
+    source: { path: "components/aspect-size-input" },
+    what: "ช่องกว้าง [−n+] 🔒 สูง [−n+] (ประกอบจาก StepInput) · ล็อก = แก้ช่องหนึ่ง อีกช่องเปลี่ยนตามสัดส่วนที่จำตอนล็อก · ปลดล็อก = แก้แยกกัน · ยังไม่มีค่าครบใช้ ratioHint (เช่น ขนาดพิกเซลรูป)",
+    when: "ขนาดงาน/ขนาดพิมพ์/ขนาดป้าย ที่อยากย่อขยายตามสัดส่วน — ตอนนี้: ป๊อปรายละเอียดไฟล์คลัง (SizesEditor aspect)",
+    notWhen: "ช่องตัวเลขเดี่ยว → StepInput · ช่องเลือกช่วงตัวเลข → RangeInput",
+    doc: "aspect-size-input.md",
+  },
+  {
     key: "save-bar", label: "แถบบันทึกติดขอบล่างหน้า", code: "SaveBar", category: "input",
     source: { path: "components/save-bar" },
     what: "ปุ่มบันทึก/ยกเลิก โผล่ติดขอบล่างเมื่อมีการแก้ไข · Ctrl+S = บันทึก (แป้นไทยใช้ได้)",

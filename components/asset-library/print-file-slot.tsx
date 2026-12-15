@@ -63,11 +63,15 @@ async function uploadPrint(assetId: string, file: File, onProgress: (pct: number
   return (await call<{ file: PrintFile }>(path, json({ action: "confirm", sha, name: file.name }))).file;
 }
 
-export function PrintFileSlot({ assetId, previewUrl, readOnly = false, onChanged }: {
+export function PrintFileSlot({ assetId, previewUrl, readOnly = false, onChanged, bare = false, onInfo }: {
   assetId: string;
   previewUrl?: string | null;     // รูปการ์ด (ใช้เป็นรูปย่อ — ไม่โหลด PNG ตัวจริงที่อาจใหญ่มาก)
   readOnly?: boolean;
   onChanged?: (file: PrintFile) => void;
+  /** true = ไม่มีหัวข้อ/เส้นคั่นของตัวเอง (อยู่ในกล่องพับได้ที่มีหัวแล้ว) · ไม่ส่ง = หน้าตาเดิม */
+  bare?: boolean;
+  /** แจ้งข้อมูลไฟล์พิมพ์ทุกครั้งที่โหลด (ใช้ทำสรุปบรรทัดเดียวตอนกล่องพับ) */
+  onInfo?: (info: AssetPrintInfo) => void;
 }) {
   const t = useT();
   const toast = useToast();
@@ -76,10 +80,12 @@ export function PrintFileSlot({ assetId, previewUrl, readOnly = false, onChanged
   const [busy, setBusy] = useState<string | null>(null);
   const [pickOpen, setPickOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const onInfoRef = useRef(onInfo);
+  onInfoRef.current = onInfo;
 
   const load = useCallback(async () => {
     setErr(null);
-    try { setInfo(await getAssetPrintInfo(assetId)); } catch (e) { setErr((e as Error).message); }
+    try { const i = await getAssetPrintInfo(assetId); setInfo(i); onInfoRef.current?.(i); } catch (e) { setErr((e as Error).message); }
   }, [assetId]);
   useEffect(() => { void load(); }, [load]);
 
@@ -108,12 +114,18 @@ export function PrintFileSlot({ assetId, previewUrl, readOnly = false, onChanged
   const btn = "h-7 px-2.5 text-[11px] border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1";
 
   return (
-    <div className="mt-3 pt-3 border-t border-slate-100" {...(readOnly ? {} : drop.zone("print"))}>
-      <p className="text-[12px] font-medium text-slate-600 mb-1.5 flex items-center gap-1.5">
-        🖨 {t("ไฟล์พิมพ์ (PNG ตัวจริง)", "Print file (real PNG)")}
-        <span className="text-[10px] font-normal text-slate-400">{t("— หน้าจัดเรียงใช้ไฟล์นี้ทุกเครื่อง", "— the nesting page uses this file on every computer")}</span>
-        {info && chip}
-      </p>
+    <div className={bare ? "" : "mt-3 pt-3 border-t border-slate-100"} {...(readOnly ? {} : drop.zone("print"))}>
+      {bare ? (
+        <p className="text-[12px] text-slate-500 mb-1.5 flex items-center gap-1.5">
+          {t("หน้าจัดเรียงใช้ไฟล์นี้ทุกเครื่อง", "The nesting page uses this file on every computer")}{info && chip}
+        </p>
+      ) : (
+        <p className="text-[12px] font-medium text-slate-600 mb-1.5 flex items-center gap-1.5">
+          🖨 {t("ไฟล์พิมพ์ (PNG ตัวจริง)", "Print file (real PNG)")}
+          <span className="text-[10px] font-normal text-slate-400">{t("— หน้าจัดเรียงใช้ไฟล์นี้ทุกเครื่อง", "— the nesting page uses this file on every computer")}</span>
+          {info && chip}
+        </p>
+      )}
       {err && <p className="text-[11px] text-rose-600">{err}</p>}
       {!info && !err && <p className="text-[11px] text-slate-400">{t("กำลังโหลด…", "Loading…")}</p>}
 

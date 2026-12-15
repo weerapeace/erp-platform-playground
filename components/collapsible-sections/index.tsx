@@ -78,7 +78,9 @@ export type CollapsibleSection = {
 
 const BTN = "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-slate-600 hover:bg-slate-50";
 
-export function CollapsibleSections({ layout, sections, className = "" }: { layout: SectionLayout; sections: CollapsibleSection[]; className?: string }) {
+export function CollapsibleSections({ layout, sections, className = "", toolbar = true }: { layout: SectionLayout; sections: CollapsibleSection[]; className?: string;
+  /** false = ไม่มีแถวปุ่ม พับทั้งหมด / จัดหน้า (กล่องพับในป๊อปอัป เช่น รายละเอียด Artwork) — ยังจำว่าพับกล่องไหนรายคนเหมือนเดิม */
+  toolbar?: boolean }) {
   const t = useT();
   const [setupOpen, setSetupOpen] = useState(false);
   const drag = useDragReorder((from, to) => layout.moveIndex(from, to));
@@ -88,7 +90,7 @@ export function CollapsibleSections({ layout, sections, className = "" }: { layo
   const allCollapsed = list.length > 0 && list.every((s) => layout.isCollapsed(s.id));
   return (
     <div className={`space-y-3 ${className}`}>
-      <div className="flex justify-end gap-1.5 -mb-1">
+      {toolbar && <div className="flex justify-end gap-1.5 -mb-1">
         <button type="button" onClick={allCollapsed ? layout.expandAll : layout.collapseAll} className={BTN}>
           <Icon value={allCollapsed ? "i:chevron-down" : "i:chevron-up"} />{allCollapsed ? t("กางทั้งหมด", "Expand all") : t("พับทั้งหมด", "Collapse all")}
         </button>
@@ -96,7 +98,7 @@ export function CollapsibleSections({ layout, sections, className = "" }: { layo
           <Icon value="i:settings" />{t("จัดหน้า", "Arrange")}
           {layout.hidden.size > 0 && <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-500">{t(`ซ่อน ${layout.hidden.size}`, `${layout.hidden.size} hidden`)}</span>}
         </button>
-      </div>
+      </div>}
       {list.map((s) => <SectionItem key={s.id} s={s} collapsed={layout.isCollapsed(s.id)} onToggle={() => layout.toggle(s.id)} />)}
       <ERPModal open={setupOpen} onClose={() => setSetupOpen(false)} title={t("จัดหน้า", "Arrange page")} size="sm"
         description={t("ลากหูจับ ⠿ เพื่อสลับลำดับ (แตะหูจับ = เลื่อนขึ้น/ลง) · เอาติ๊กออกเพื่อซ่อนหมวด · จำแยกรายคน", "Drag the ⠿ handle to reorder (tap it for up/down) · untick to hide a section · saved per person")}

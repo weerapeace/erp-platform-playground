@@ -12,9 +12,27 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { driveConfigured, parseDriveFolderId } from "@/lib/google-drive";
 import { copyAssetPreviewToDrive } from "@/lib/artwork-drive";
-import { actorId } from "../../shared";
+import { actorId, urlFor } from "../../shared";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * GET /api/assets/drive-folders/link?folder=<ลิงก์โฟลเดอร์ Drive> — รูปทั้งหมดในคลังที่ใช้ "ไฟล์ต้นฉบับ/โฟลเดอร์เดียวกัน" (master_url ชี้โฟลเดอร์เดียวกัน)
+ *   → { data: [{ id, title, file_name, url }] } (ไม่รวมที่อยู่ถังขยะ · ≤60) — ป๊อปรายละเอียด Artwork "ใช้กับ N รูป"
+ *   ผูกเพิ่ม = POST ข้างล่าง · เอาออก = PATCH /api/assets/[id] master_url/master_path = null (ลงประวัติ + ย้อนได้)
+ */
+export async function GET(request: NextRequest): Promise<NextResponse> {
+  const denied = await guardApi(request, "assets.view"); if (denied) return denied;
+  const folderId = parseDriveFolderId(new URL(request.url).searchParams.get("folder") ?? "");
+  if (!folderId || !/^[A-Za-z0-9_-]+$/.test(folderId)) return NextResponse.json({ data: [], error: null });
+  const { data, error } = await supabaseAdmin().from("assets")
+    .select("id, title, file_name, r2_key, status")
+    .ilike("master_url", `%${folderId}%`).or("status.is.null,status.neq.trashed").order("created_at", { ascending: true }).limit(60);
+  if (error) return NextResponse.json({ data: [], error: "อ่านรายการรูปไม่สำเร็จ" }, { status: 500 });
+  const rows = (data ?? []) as { id: string; title: string | null; file_name: string; r2_key: string | null }[];
+  return NextResponse.json({ data: rows.map((r) => ({ id: r.id, title: r.title || r.file_name, file_name: r.file_name, url: r.r2_key ? urlFor(r.r2_key) : null })), error: null },
+    { headers: { "Cache-Control": "no-store" } });
+}
 export const revalidate = 0;
 export const maxDuration = 60;
 

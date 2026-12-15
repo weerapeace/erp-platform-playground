@@ -175,9 +175,11 @@ export function ImageMarkupButton({ sourceUrl, fileName = "image", entityType, e
   );
 }
 
-function ImageMarkupEditorModal({ sourceUrl, fileName, entityType, entityId, actor, onClose, onSaved }: {
-  sourceUrl: string; fileName: string; entityType: string; entityId: string; actor?: string;
+/** ป๊อปวาดบนรูป · ส่ง onExport = ผู้เรียกเก็บไฟล์ PNG ที่วาดแล้วเอง (เช่น คลังไฟล์ = สำเนาใหม่) แทนการแนบเป็นไฟล์แนบ (entityType/entityId ไม่ใช้) */
+export function ImageMarkupEditorModal({ sourceUrl, fileName, entityType = "", entityId = "", actor, onClose, onSaved, onExport }: {
+  sourceUrl: string; fileName: string; entityType?: string; entityId?: string; actor?: string;
   onClose: () => void; onSaved?: (attachment?: Attachment) => void | Promise<void>;
+  onExport?: (file: File) => Promise<void>;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -360,6 +362,7 @@ function ImageMarkupEditorModal({ sourceUrl, fileName, entityType, entityId, act
         try { output.toBlob((b) => b ? resolve(b) : reject(new Error("สร้างไฟล์รูปไม่สำเร็จ")), "image/png", 0.95); } catch (err) { reject(err); }
       });
       const baseName = fileName.replace(/\.[^.]+$/, "") || "image";
+      if (onExport) { await onExport(new File([blob], `${baseName}-marked.png`, { type: "image/png" })); onClose(); return; }
       const fd = new FormData();
       fd.append("file", new File([blob], `${baseName}-marked.png`, { type: "image/png" }));
       fd.append("entity_type", entityType); fd.append("entity_id", entityId);
