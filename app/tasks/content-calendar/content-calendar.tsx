@@ -424,7 +424,7 @@ export function ContentCalendarView() {
   // แสดงแผน (การ์ดแผน/ข้อเสนอ AI/รอบเทมเพลต) — จำต่อคน ตามไปทุกเครื่อง
   const [showPlans, setShowPlans] = useUserPref<boolean>("content_calendar_show_plans", true, (v) => (typeof v === "boolean" ? v : null));
   const ctx = useContextMenu();
-  const [planModal, setPlanModal] = useState<{ item: ContentItem | null; date: string | null } | null>(null);
+  const [planModal, setPlanModal] = useState<{ item: ContentItem | null; date: string | null; view?: boolean } | null>(null);
   const [recurOpen, setRecurOpen] = useState(false);   // 🔁 ป๊อปเทมเพลตประจำ
   const [jobTypesOpen, setJobTypesOpen] = useState(false);   // 🎯 จัดการประเภทงาน
   const [ideasOpen, setIdeasOpen] = useState(false);   // ✨ ป๊อปให้ AI ช่วยคิด
@@ -763,6 +763,8 @@ export function ContentCalendarView() {
   const itemById = (id: string) => planSwr.data.find((c) => c.id === id) ?? null;
   const openPlan = (date: string | null) => setPlanModal({ item: null, date });
   const editPlan = (id: string) => { const it = itemById(id); if (it) setPlanModal({ item: it, date: null }); };
+  // กดการ์ดแผน = เปิด "ข้อมูลแผน" (อ่านอย่างเดียว) ก่อน · การ์ด AI (proposal) เปิดฟอร์มเหมือนเดิม
+  const viewPlan = (id: string) => { const it = itemById(id); if (it) setPlanModal({ item: it, date: null, view: it.plan_state === "plan" }); };
   const planIdsOnScreen = useMemo(() => filtered.filter((e) => e.planKind === "plan" || e.planKind === "overdue" || e.planKind === "proposal").map((e) => e.id), [filtered]);
   const planSm = useSelectMode({ order: planIdsOnScreen, selected: planSel, onChange: setPlanSel, enabled: mode === "content" });
   const selKinds = useMemo(() => { const k = { plan: [] as string[], proposal: [] as string[] }; for (const id of planSel) { const e = entries.find((x) => x.id === id); if (e?.planKind === "proposal") k.proposal.push(id); else if (e && isPlanish(e)) k.plan.push(id); } return k; }, [planSel, entries]);
@@ -826,7 +828,7 @@ export function ContentCalendarView() {
     const occ = occByEntryId.get(e.id);
     if (occ) { ctx.open({ clientX: ev.clientX, clientY: ev.clientY }, occMenu(occ)); return; }
     if (isPlanish(e) && (planSm.mode || ev.ctrlKey || ev.metaKey || ev.shiftKey)) { planSm.pick(e.id, ev); return; }
-    if (isPlanish(e)) { editPlan(e.id); return; }
+    if (isPlanish(e)) { viewPlan(e.id); return; }
     setDetail({ kind: e.kind, id: e.id });
   };
   const onPlanSaved = (r: { id: string; real: boolean; created: boolean }) => {
@@ -1355,7 +1357,7 @@ export function ContentCalendarView() {
                   <PlansTab targets={monthTargetRows(targetsSWR.data, items, ym, brandFilter)}
                     plans={undatedPlans.map((e) => ({ id: e.id, title: e.title, meta: e.meta, brandColor: brandColor(e.brand_id), proposal: e.planKind === "proposal" }))}
                     onDragStart={(id) => { albumDragRef.current = null; dragRef.current = { id, time: null }; }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
-                    onOpenPlan={editPlan} onOpenItem={(id, isPlan) => (isPlan ? editPlan(id) : setDetail({ kind: "content", id }))}
+                    onOpenPlan={viewPlan} onOpenItem={(id, isPlan) => (isPlan ? viewPlan(id) : setDetail({ kind: "content", id }))}
                     onAdd={canPlan ? () => openPlan(null) : undefined} onSetupTargets={() => window.open("/marketing/content-plan", "_blank", "noopener")} />
                 ),
               }} />
@@ -1492,7 +1494,7 @@ export function ContentCalendarView() {
           defaultBrandId={brandFilter === "all" ? null : brandFilter} defaultMonth={ym} onCreated={reload} />
       )}
       {planModal && (
-        <PlanModal open onClose={() => setPlanModal(null)} item={planModal.item} defaultDate={planModal.date}
+        <PlanModal open onClose={() => setPlanModal(null)} item={planModal.item} defaultDate={planModal.date} view={!!planModal.view}
           defaultBrandId={brandFilter === "all" ? null : brandFilter} brands={brands} platforms={platforms} targets={targetsFor}
           onSaved={onPlanSaved} onDelete={canDelPlan ? (id) => { setPlanModal(null); void planActions.remove([id], planModal.item?.plan_state === "proposal" ? "proposal" : "plan"); } : undefined} />
       )}
@@ -1511,7 +1513,7 @@ export function ContentCalendarView() {
           proposals={proposals} canEdit={canEditPlan} canDelete={canDelPlan}
           onCreated={(n) => { void proposalsSWR.revalidate(true); toast.success(t(`AI เสนอ ${n} ไอเดีย — การ์ดชมพูในปฏิทิน`, `AI proposed ${n} ideas — pink cards on the calendar`)); }}
           onAccept={(ids, asReal) => void planActions.acceptProposals(ids, asReal)} onReject={(ids) => void planActions.remove(ids, "proposal")}
-          onOpen={(id) => { setIdeasOpen(false); editPlan(id); }} />
+          onOpen={(id) => { setIdeasOpen(false); viewPlan(id); }} />
       )}
       {ctx.element}
       <CreateTaskModal open={taskCreateOpen} onClose={() => setTaskCreateOpen(false)} onCreated={() => { setTaskCreateOpen(false); void tasksSWR.revalidate(true); }} pushToast={pushToast} />

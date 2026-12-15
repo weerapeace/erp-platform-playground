@@ -5,6 +5,7 @@
 //     วันที่ · แบรนด์ · สินค้า (บนสุด) → ชิปเวลาแนะนำ (PostSlotRow ของกลาง · นับทุกแบรนด์ · มีแล้ว = ขีดฆ่า · เลือกเวลาว่างแรกให้)
 //     → ประเภทงาน (6 ที่ใช้บ่อยของฉัน + "ดูทั้งหมด") → ประเภท + ช่องทาง (มือถือ 2 การ์ด + "+N") → ชื่อแผน → บรีฟ
 //     → คนทำ (UserPicker + แจ้งกระดิ่ง · ทุกแผน) → ยกเลิก · บันทึก + สร้างโพสต์จริง · บันทึกแผน
+//   กดการ์ดแผนในปฏิทิน (prop view) = เปิด "ข้อมูลแผน" แบบอ่านอย่างเดียวก่อน → ปุ่ม แก้ไข สลับเป็นฟอร์มเดียวกันนี้ · สร้างโพสต์จริง · ลบ · ปิด (เจ้าของสั่ง 2026-12-15)
 //   วันส่ง (due_date) โชว์เฉพาะมอบจากกล่องคอนเทนต์ในงาน หรือแผนที่มีวันส่งอยู่แล้ว (เจ้าของไม่เอาวันส่ง/รูปอ้างอิงเพิ่มในป๊อปปกติ)
 //   จำชุดที่ใช้ล่าสุดต่อผู้ใช้ (useUserPref) · แก้แผนเดิม = ไฮไลต์ชุดที่ตรง / ไม่ตรง = กำหนดเอง · ไม่เขียนทับชื่อเดิม
 //   ชุดมีเวลาโพสต์แนะนำ → เติมให้เมื่อยังไม่ได้แก้เวลาเอง (ใช้ timeTouched ตัวเดียวกับเวลาแนะนำของระบบ)
@@ -26,13 +27,13 @@ import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { splitPostTypes, joinPostTypes, postTypeLabel } from "@/lib/creative-tasks";
-import { todayBangkok } from "@/lib/date";
-import { noteToHtml, isEmptyNote } from "@/lib/rich-note";
+import { todayBangkok, formatDate } from "@/lib/date";
+import { noteToHtml, noteToText, isEmptyNote } from "@/lib/rich-note";
 import { useUserPref } from "@/lib/use-user-pref";
 import { autoPlanTitle, matchPreset, type PlanPreset } from "@/lib/content-plan-presets";
 import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, newInParentIds, type RecommendedTimes, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
 import { JOB_TYPE_NEW_IN, findJobType, jobTypeName } from "@/lib/content-job-types";
-import { JobTypePicker, ManageJobTypesModal, useJobTypes } from "./job-types";
+import { JobTypePicker, JobTypeTag, ManageJobTypesModal, useJobTypes } from "./job-types";
 import { PostSlotRow } from "../../content/post-slot-row";
 import type { PlatformOpt } from "../../use-options";
 import type { TargetRow } from "./use-plan-targets";
@@ -74,7 +75,7 @@ const fromItem = (c: ContentItem): Form => ({
   due: c.due_date ?? "", refKeys: c.ref_image_keys ?? [], refLinks: c.ref_links ?? [], refNotes: c.ref_notes ?? {},
 });
 
-export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, brands, platforms, targets, onSaved, onDelete, task }: {
+export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, brands, platforms, targets, onSaved, onDelete, task, view }: {
   open: boolean; onClose: () => void;
   /** แก้แผนเดิม · ไม่ส่ง = เพิ่มใหม่ */
   item?: ContentItem | null;
@@ -86,6 +87,8 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   onDelete?: (id: string) => void;
   /** เปิดจากกล่องคอนเทนต์ในงาน → เติมจากงาน + ผูกงาน + ช่องมอบงาน */
   task?: PlanTaskSource | null;
+  /** เปิดแผนเดิมแบบ "ข้อมูลแผน" (อ่านอย่างเดียว) ก่อน · กด แก้ไข = สลับเป็นฟอร์ม */
+  view?: boolean;
 }) {
   const t = useT();
   const { lang } = useLang();
@@ -105,6 +108,9 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   const [notifyOn, setNotifyOn] = useState(true);
   useEffect(() => { if (open) setNotifyOn(true); }, [open]);
   const [f, setF] = useState<Form>(blank);
+  const [mode, setMode] = useState<"view" | "edit">(view && item ? "view" : "edit");
+  useEffect(() => { if (open) setMode(view && item ? "view" : "edit"); }, [open, view, item]);
+  const viewing = mode === "view" && !!item;
   const [orig, setOrig] = useState<Form>(blank);
   const [saving, setSaving] = useState<"plan" | "real" | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -259,9 +265,23 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   const label = "text-xs font-medium text-slate-600";
   const platLabel = (c: string) => platforms.find((p) => p.value === c)?.label ?? c;
   return (
-    <ERPModal open={open} onClose={onClose} hasUnsavedChanges={dirty} size="lg"
-      title={item ? t("แก้แผน", "Edit plan") : t("เพิ่มแผน", "Add plan")}
-      footer={(
+    <ERPModal open={open} onClose={onClose} hasUnsavedChanges={!viewing && dirty} size="lg"
+      title={viewing ? t("ข้อมูลแผน", "Plan details") : item ? t("แก้แผน", "Edit plan") : t("เพิ่มแผน", "Add plan")}
+      footer={viewing ? (
+        <div className="flex flex-wrap items-center gap-2 w-full">
+          {onDelete && (
+            <button type="button" onClick={() => onDelete(item!.id)} className="h-9 px-3 rounded-lg border border-rose-200 text-sm text-rose-600 hover:bg-rose-50"><Icon value="i:trash" className="mr-1" />{t("ลบแผน", "Delete plan")}</button>
+          )}
+          <span className="flex-1" />
+          <button type="button" onClick={onClose} className="h-9 px-3 rounded-lg border border-slate-200 text-sm text-slate-600 hover:bg-slate-50">{t("ปิด", "Close")}</button>
+          <button type="button" onClick={() => void save(true)} disabled={!!saving}
+            title={t("เปลี่ยนแผนนี้เป็นโพสต์จริงในปฏิทินทันที (ย้อนกลับได้จากแจ้งผลมุมจอ)", "Turns this plan into a real post on the calendar now (undo from the toast)")}
+            className="h-9 px-3 rounded-lg border border-emerald-300 bg-emerald-50 text-sm font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-60">
+            {saving === "real" ? t("กำลังบันทึก…", "Saving…") : <><Icon value="i:calendar-plus" className="mr-1" />{t("สร้างโพสต์จริง", "Create real post")}</>}
+          </button>
+          <button type="button" onClick={() => setMode("edit")} className="h-9 px-4 rounded-lg bg-violet-600 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:edit" className="mr-1" />{t("แก้ไข", "Edit")}</button>
+        </div>
+      ) : (
         <div className="flex flex-wrap items-center gap-2 w-full">
           {item && onDelete && (
             <button type="button" onClick={() => onDelete(item.id)} className="h-9 px-3 rounded-lg border border-rose-200 text-sm text-rose-600 hover:bg-rose-50"><Icon value="i:trash" className="mr-1" />{t("ลบแผน", "Delete plan")}</button>
@@ -277,6 +297,41 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
             label={f.assignee && notifyOn && (f.assignee.id !== orig.assignee?.id) ? t("บันทึกแผน + แจ้งคนทำ", "Save plan + notify") : t("บันทึกแผน", "Save plan")} />
         </div>
       )}>
+      {viewing ? (() => {
+        const row = "grid grid-cols-[96px_1fr] gap-2 py-1.5 border-b border-slate-100 last:border-0 text-sm";
+        const k = "text-xs text-slate-500 pt-0.5";
+        const brand = brands.find((b) => b.id === f.brand_id);
+        const briefTxt = noteToText(f.brief);
+        return (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-dashed border-violet-400 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">{t("แผน · ยังไม่เป็นโพสต์จริง", "Plan · not a real post yet")}</span>
+              {item!.content_no && <span className="font-mono text-[11px] text-slate-400">{item!.content_no}</span>}
+            </div>
+            <div className="text-base font-semibold text-slate-900">{f.title || "—"}</div>
+            <div>
+              <div className={row}><span className={k}>{t("วันที่", "Date")}</span><span>{f.date ? `${formatDate(f.date)} · ${f.time}` : <span className="text-slate-400">{t("ยังไม่ลงวัน", "Not scheduled")}</span>}</span></div>
+              <div className={row}><span className={k}>{t("แบรนด์", "Brand")}</span><span>{brand?.name ?? <span className="text-slate-400">—</span>}</span></div>
+              <div className={row}><span className={k}>{t("สินค้า", "Products")}</span>
+                <span className="flex flex-wrap gap-1.5">{f.products.length ? f.products.map((p) => (
+                  <span key={p.id} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 py-0.5 pl-0.5 pr-1.5 text-xs"><ImageThumbnail url={p.image_url} size={22} alt={p.name} /><span className="font-mono text-[11px] text-slate-500">{p.code}</span><span className="truncate max-w-[160px]">{p.name}</span></span>
+                )) : <span className="text-slate-400">—</span>}</span></div>
+              <div className={row}><span className={k}>{t("ประเภทงาน", "Job type")}</span><span>{curJob ? <JobTypeTag jt={curJob} /> : <span className="text-slate-400">—</span>}</span></div>
+              <div className={row}><span className={k}>{t("ประเภท + ช่องทาง", "Type + channels")}</span>
+                <span className="flex flex-wrap items-center gap-1.5"><span className="font-medium">{postTypeLabel(f.post_types.join(",")) || "—"}</span>
+                  {f.platforms.map((c) => <span key={c} className="inline-flex items-center gap-1 text-xs text-slate-600"><PlatformIcon code={c} iconKey={platforms.find((p) => p.value === c)?.icon_key ?? null} size={12} />{platLabel(c)}</span>)}</span></div>
+              <div className={row}><span className={k}>{t("คนทำ", "Assignee")}</span><span>{f.assignee?.name || <span className="text-slate-400">{t("ยังไม่มอบ", "Unassigned")}</span>}{f.due && <span className="ml-2 text-xs text-slate-500">{t("ส่งภายใน", "Due")} {formatDate(f.due)}</span>}</span></div>
+              <div className={row}><span className={k}>{t("บรีฟ / โน้ต", "Brief / notes")}</span>
+                <span>{briefTxt ? <span className="whitespace-pre-line line-clamp-6 text-slate-700">{briefTxt}</span> : <span className="text-slate-400">—</span>}
+                  {f.refKeys.length > 0 && <span className="block text-xs text-slate-500 mt-0.5"><Icon value="i:photo" className="mr-1" />{t(`รูปอ้างอิง ${f.refKeys.length} รูป`, `${f.refKeys.length} reference image(s)`)}</span>}</span></div>
+              {item!.task_id && (
+                <div className={row}><span className={k}>{t("ผูกกับงาน", "Linked task")}</span>
+                  <a href={`/tasks?task=${encodeURIComponent(item!.task_id)}`} target="_blank" rel="noopener" className="text-sky-700 hover:underline truncate"><Icon value="i:link" className="mr-1" />{[item!.task_no, item!.task_label].filter(Boolean).join(" · ") || t("เปิดงาน", "Open task")}</a></div>
+              )}
+            </div>
+          </div>
+        );
+      })() : (
       <div className="space-y-3">
         {/* ① วันที่ · แบรนด์ (บนสุด) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -422,6 +477,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
           )}
         </div>
       </div>
+      )}
       {savePresetOpen && <PresetEditModal open platforms={platforms} onClose={() => setSavePresetOpen(false)}
         initial={{ post_types: f.post_types, platforms: f.platforms, time: timeTouched && f.date ? f.time : "", job_type: f.jobType ?? "" }}
         onSaved={(p) => { setPresetSel(p.id); setLastPreset(p.id); }} />}
