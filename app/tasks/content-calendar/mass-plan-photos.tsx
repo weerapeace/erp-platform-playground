@@ -34,8 +34,11 @@ import {
 } from "@/lib/content-plan-photos";
 import { createContent, addContentAttachment, deleteContent, type BrandOption, type ContentItem, type RecommendedTimes } from "../data";
 import { usePlanPresets, presetName } from "./plan-cards/plan-presets";
+
 import type { PlatformOpt } from "../use-options";
 
+/** รูปอ้างอิงของแผน (ช่อง "รูปอ้างอิง" ในป๊อปข้อมูลแผน) ได้สูงสุด 12 — ตรงกับ MAX_PLAN_REF_IMAGES (brief-box) + เซิร์ฟเวอร์ · ไม่ import เพื่อไม่ลากตัวแก้ข้อความมาด้วย */
+const MAX_PLAN_REF_IMAGES = 12;
 const LAST_PRESET_PREF = "content_plan_last_preset";   // ตัวเดียวกับป๊อปเพิ่มแผน (จำชุดล่าสุดต่อคน)
 const parsePref = (v: unknown) => (typeof v === "string" ? v : null);
 const inputCls = "h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm focus:border-violet-400 focus:outline-none";
@@ -237,7 +240,7 @@ export function useMassPlanPhotos({ active, brands, brandId, setBrandId, platfor
         const r = await createContent({
           plan_state: "plan", title: g.title.trim(), brand_id: brandId, scheduled_at: `${g.date}T${g.time || "10:00"}`,
           post_type: joinPostTypes(preset?.post_types ?? []), platforms: plats, job_type: preset?.job_type ?? null,
-          parent_sku_id: p?.id ?? null, product_name: p?.name ?? null, ...(p ? { products: [{ parent_sku_id: p.id, sku_id: null }] } : {}),
+          parent_sku_id: p?.id ?? null, product_name: p?.name ?? null, ref_image_keys: g.photos.slice(0, MAX_PLAN_REF_IMAGES).map((ph) => ph.key), ...(p ? { products: [{ parent_sku_id: p.id, sku_id: null }] } : {}),
         });
         const entry = { id: r.id, album: null as string | null };
         made.push(entry);
