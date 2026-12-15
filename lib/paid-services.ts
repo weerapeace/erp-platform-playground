@@ -231,6 +231,11 @@ export const PAID_SERVICES: PaidService[] = [
     usedAt: "หน้ารีวิวสินค้า › แท็บ ลูกค้าบ่นอะไร › ปุ่ม AI อ่านรีวิวใหม่ (รอบละ ≤ 40 รีวิว · อ่านแต่ละรีวิวครั้งเดียว)", provider: "openai", kind: "ai_chat",
     offBehavior: "อ่านรีวิวใหม่ไม่ได้ · ป้ายปัญหาที่อ่านไว้แล้วยังอยู่ · จดปัญหาของสินค้าเองได้ตามปกติ", costHint: "ประมาณ 0.3–1 บาท/รอบ (40 รีวิว · ขึ้นกับรุ่น)",
     files: ["lib/review-center-server.ts"], costProfile: { in: 6000, out: 1500 } },
+  { key: "ai.chat_capture", modelTier: "read", th: "AI อ่านรูปแคปแชท → คำสั่งพิเศษ (สลักชื่อ · การ์ด · ห่อ)", en: "Chat screenshot → special order reader", group: "ออเดอร์ออนไลน์",
+    usedAt: "แอปปุ่มลัดแคปแชท / วางรูปแชทในหน้าคำสั่งพิเศษ & การ์ด (/order-ops/instructions) — 1 ครั้งต่อการอ่าน 1 ชุด (ชุดละ ≤ 6 รูป · เพิ่มรูปแล้วอ่านใหม่ = อีกครั้ง)", provider: "openai", kind: "ai_chat",
+    offBehavior: "รูปแชทยังส่งเข้าและแนบกับคำสั่งได้ตามปกติ แต่ไม่เติมช่องให้ — พนักงานกรอกเองโดยดูรูปข้างฟอร์ม",
+    costHint: "ประมาณ 0.2–0.6 บาท/ชุด (gpt-4.1-mini · รูปละเอียดสูง · ขึ้นกับจำนวนรูป)",
+    files: ["lib/chat-capture-server.ts"], costProfile: { in: 3500, out: 400 } },
   // ── ผลิต / งานทีม
   { key: "ai.work_log", modelTier: "read", th: "อ่านใบจดผลงาน", en: "Work log reader", group: "ผลิต / งานทีม",
     usedAt: "ใบจดผลงาน (อ่านลายมือจากรูป)", provider: "openai", kind: "ai_chat",

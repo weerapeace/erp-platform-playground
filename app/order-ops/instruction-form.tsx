@@ -248,7 +248,7 @@ function undoPatchOf(r: Ins): Record<string, unknown> {
   };
 }
 
-export function InstructionForm({ row, prefill, options, readOnly, canDelete, onManageEngrave, onOptionsChanged, onClose, onSaved, mode = "modal", pieces, onPiece, onAddPiece, nav, onOpenExisting, focusMissing, onSaveNext }: {
+export function InstructionForm({ row, prefill, options, readOnly, canDelete, onManageEngrave, onOptionsChanged, onClose, onSaved, mode = "modal", pieces, onPiece, onAddPiece, nav, onOpenExisting, focusMissing, onSaveNext, overlay, aside, saveGate, onSavedIds }: {
   row: Ins | null; prefill?: InsPrefill | null; options: OptionRow[]; readOnly: boolean; canDelete: boolean;
   /** เปิดหน้าตั้งค่าตัวพิเศษ/ฟอนต์ (หัวหน้า/แอดมิน) — ไม่ส่ง = ไม่มีปุ่ม */
   onManageEngrave?: () => void;
@@ -270,6 +270,14 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   focusMissing?: string | null;
   /** มี = ปุ่ม "บันทึกแล้วไปใบถัดไป" (ข้อเสนอ 1) — เรียกแทน onSaved */
   onSaveNext?: () => void;
+  /** แคปแชท (docs/chat-capture.md): ค่าที่อ่านได้ วางทับค่าเดิม = ถือว่ามีการแก้ (ยังไม่บันทึก) · ใช้ได้ทั้งใบใหม่และใบเดิม */
+  overlay?: InsPrefill | null;
+  /** ส่วนเสริมบนสุดของคอลัมน์ซ้าย (ป๊อปแบบ modal) — แคปแชทใช้โชว์รูป/ธงเตือน */
+  aside?: ReactNode;
+  /** มีข้อความ = ยังบันทึกไม่ได้ (เช่น ยังไม่ติ๊ก "ตรวจตัวสะกดแล้ว") */
+  saveGate?: string | null;
+  /** บันทึกแล้ว — รหัสคำสั่งที่บันทึก (เรียกก่อน onSaved) */
+  onSavedIds?: (ids: string[]) => void;
 }) {
   const drawer = mode === "drawer";
   const toast = useToast();
@@ -304,7 +312,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   }, [row, prefill]);
   // เปิดจากที่อื่นพร้อมค่าตั้งต้น = ยังไม่บันทึก → ถือว่ามีของค้าง (ปิดแล้วถามก่อน)
   const prefilled = !row && !!prefill?.order_no;
-  const [f, setF] = useState(init);
+  const [f, setF] = useState(() => (overlay ? applyOverlay(init, overlay) : init));
   // ลิ้นชัก: ค่าตั้งต้นหลังเติมจากออเดอร์ = "ยังไม่ได้แก้" (กดดูแถวเฉย ๆ ไม่ถามก่อนปิด/เลื่อนใบ)
   const [base, setBase] = useState(init);
   const rebase = useRef(false);
@@ -474,6 +482,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
 
   /** บันทึก (print = บันทึกแล้วเปิดหน้าพิมพ์ตามที่เลือก · เปิดหน้าต่างก่อนรอ กันเบราว์เซอร์บล็อกป๊อป) */
   const save = async (print: PrintMode | null = null, next = false) => {
+    if (saveGate) { toast.error(saveGate); return; }
     if (!f.order_no.trim()) { toast.error(t("กรุณาใส่เลขออเดอร์", "Please enter the order number")); return; }
     if (print && !f.engrave && !cardCmds.length) { toast.error(t("ยังไม่มีอะไรให้พิมพ์ — เลือกสลักชื่อหรือการ์ดก่อน", "Nothing to print yet — add engraving or a card first")); return; }
     if (print && !canPrint(print)) { toast.error(print === "card" ? t("คำสั่งนี้ไม่มีการ์ด", "This job has no card") : print === "engrave" ? t("คำสั่งนี้ไม่มีสลักชื่อ", "This job has no engraving") : t("คำสั่งนี้มีแค่อย่างเดียว — เลือกพิมพ์ใบสลักหรือการ์ด", "This job has only one kind — print the sheet or the card")); return; }
@@ -524,6 +533,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
         const u = printUrl(ids, cIds, print ?? printMode);
         if (u) win.location.href = u; else { win.close(); toast.warning(t("บันทึกแล้ว แต่ยังไม่มีการ์ดให้พิมพ์ (ข้อความการ์ดว่าง)", "Saved, but there's no card to print (card message is empty)")); }
       }
+      onSavedIds?.(ids);
       if (next && onSaveNext) onSaveNext(); else onSaved();
     } catch (e) {
       win?.close();
@@ -947,6 +957,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       <fieldset disabled={readOnly} className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         {/* ── ซ้าย: ออเดอร์ · สินค้า · ปุ่มคำสั่ง ── */}
         <div className="min-w-0 space-y-3">
+          {aside}
           <Field label={t("ออเดอร์ *", "Order *")}>
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1"><OrderNoField value={f.order_no} onChange={(v) => set("order_no", v)} onFound={onFound} autoFocus={!row} /></div>
@@ -1120,4 +1131,26 @@ function SkuCodeList({ kind, title, choices, options, onChanged }: {
       </ul>
     </div>
   );
+}
+
+/** แคปแชท: วางค่าที่อ่านได้ทับค่าเดิม — คำสั่งรวมกัน (ไม่ทิ้งของเดิม) · ช่องที่อ่านได้ทับ · โน้ตแชทต่อท้าย */
+type OverlayBase = { order_no: string; platform: string; customer_name: string; commands: string[]; engrave: boolean; engrave_text: string; command_details: Record<string, CommandDetail>; via_chat: boolean; chat_note: string | null };
+function applyOverlay<T extends OverlayBase>(base: T, o: InsPrefill): T {
+  const cmds = [...new Set([...base.commands, ...(o.commands ?? [])])];
+  const det: Record<string, CommandDetail> = { ...base.command_details };
+  for (const [k, v] of Object.entries(o.command_details ?? {})) det[k] = { ...(det[k] ?? {}), ...v };
+  const note = (o.chat_note ?? "").trim();
+  const prev = base.chat_note ?? "";
+  return {
+    ...base,
+    order_no: base.order_no || o.order_no || "",
+    platform: base.platform || o.platform || "",
+    customer_name: base.customer_name || o.customer_name || "",
+    commands: cmds,
+    command_details: det,
+    engrave: base.engrave || !!o.engrave,
+    engrave_text: o.engrave && o.engrave_text ? o.engrave_text : base.engrave_text,
+    via_chat: true,
+    chat_note: !note ? prev : !prev ? note : prev.includes(note) ? prev : (prev + " · " + note).slice(0, 300),
+  };
 }

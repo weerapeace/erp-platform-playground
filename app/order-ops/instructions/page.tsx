@@ -33,6 +33,7 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { ExpandableText } from "@/components/expandable-text";
 import { useT } from "@/components/i18n";
 import { InstructionSettings } from "../instruction-settings";
+import { ChatCaptureReview } from "../chat-capture-review";
 import { GIFT_INBOX_TABS, GiftInbox, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
 
 type Summary = { todo?: number; engrave?: number; waiting?: number; done_today?: number; trial?: number; trial_mode?: number };
@@ -89,6 +90,11 @@ function Body() {
   const [bump, setBump] = useState(0);
   // "+ คำสั่งพิเศษ" = ลูกค้าแจ้งทางแชท (ไม่ได้ลงหมายเหตุ) → เลือกออเดอร์ในป๊อป
   const [chatNew, setChatNew] = useState(false);
+  // แคปแชท → คำสั่งพิเศษ (docs/chat-capture.md): ?capture=<id> มาจากแอปปุ่มลัดบนเครื่อง · "new" = ปุ่ม "จากรูปแชท" (วาง/เลือกรูปเอง)
+  const captureParam = sp.get("capture");
+  const [capture, setCapture] = useState<string | null>(null);
+  useEffect(() => { if (captureParam && /^[0-9a-f-]{36}$/i.test(captureParam)) setCapture(captureParam); }, [captureParam]);
+  const closeCapture = () => { setCapture(null); if (captureParam) { const p = new URLSearchParams(sp.toString()); p.delete("capture"); router.replace(`/order-ops/instructions${p.toString() ? `?${p}` : ""}`); } };
   const [trashOpen, setTrashOpen] = useState(false);
   const [optOpen, setOptOpen] = useState(false);
   const [engraveOpen, setEngraveOpen] = useState(false);
@@ -117,6 +123,7 @@ function Body() {
           <ExpandableText className="max-w-[46rem] text-sm text-slate-500">{t("ออเดอร์ที่ลูกค้าฝากข้อความ/ซื้อสินค้าสลัก/แจ้งทางแชท → กดแถวสร้างคำสั่งพิเศษ → พิมพ์การ์ด/ใบสลัก → รอของ · เด้งเตือนที่หน้าแพ็กของตอนสแกนออเดอร์", "Orders with a customer message / engraved product / chat request → tap a row to create a special order → print the card/engrave sheet → wait for stock · a reminder pops up on the packing page when the order is scanned")}</ExpandableText>
         </div>
         <div className="flex flex-wrap gap-2">
+          {canEditIns && <button type="button" onClick={() => setCapture("new")} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-3 text-sm font-medium text-sky-700 hover:bg-sky-50" title={t("วางรูปแคปแชท (Ctrl+V) ให้ AI อ่านชื่อสลัก/การ์ด/ห่อ แล้วตรวจก่อนบันทึก · แอปปุ่มลัดบนเครื่องก็เปิดหน้านี้", "Paste a chat screenshot (Ctrl+V) — AI reads the engraving/card/wrapping, you check before saving · the desktop hotkey app opens this too")}><Icon value="i:camera" /> {t("จากรูปแชท", "From chat picture")}</button>}
           {canEditIns && <button type="button" onClick={() => setChatNew(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title={t("ลูกค้าแจ้งทางแชท ไม่ได้ลงหมายเหตุในออเดอร์", "Customer told us in chat, not in the order note")}><Icon value="i:plus" /> {t("คำสั่งพิเศษ", "Special order")}</button>}
           <Link href="/order-ops/customer-preview" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50" title={t("ลูกค้ายังไม่สั่ง อยากเห็นก่อน — ลองสลักชื่อ/ทำการ์ดให้ดู แล้วส่งรูปในแชต", "Customer hasn't ordered yet — try the engraving/card and send the picture in chat")}><Icon value="i:wand" /> {t("ทำตัวอย่างให้ลูกค้า", "Customer preview")}</Link>
           {section === "inbox" && (
@@ -129,6 +136,10 @@ function Body() {
         <InstructionForm row={null} prefill={{ via_chat: true }} options={hubOptions} onOptionsChanged={reloadOptions} readOnly={!canEditIns} canDelete={canDeleteIns}
           onClose={() => setChatNew(false)} onSaved={() => { setChatNew(false); refresh(); go("inbox", { tab: "ins_todo", kind: "chat" }); }}
           onOpenExisting={(id) => { setChatNew(false); router.replace(`/order-ops/instructions?s=orders&open=${id}`); }} />
+      )}
+      {capture && (
+        <ChatCaptureReview key={capture} captureId={capture === "new" ? null : capture} options={hubOptions} onOptionsChanged={reloadOptions} canEdit={canEditIns} canDelete={canDeleteIns}
+          onClose={closeCapture} onDone={() => { closeCapture(); refresh(); }} />
       )}
       <ScrollTabs activeKey={section} className="mb-3 border-b border-slate-200">
         {tabs.map((t) => (

@@ -20,6 +20,17 @@ import { DESKTOP_APPS } from "@/lib/desktop-link";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * ค่าสาธารณะที่โปรแกรมบนเครื่องใช้ต่ออายุการเข้าสู่ระบบเอง (/auth/v1/token?grant_type=refresh_token)
+ * = ค่า NEXT_PUBLIC ที่หน้าเว็บส่งให้เบราว์เซอร์ทุกเครื่องอยู่แล้ว (ไม่ใช่ความลับ) — โปรแกรมไม่ต้องฝังค่าในตัว
+ */
+export async function GET() {
+  return NextResponse.json({
+    data: { supabase_url: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", anon_key: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "", apps: DESKTOP_APPS },
+    error: null,
+  }, { headers: { "Cache-Control": "public, max-age=3600" } });
+}
+
 export async function POST(request: Request) {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser().catch(() => ({ data: { user: null } }));
   if (!user || !user.email) return NextResponse.json({ data: null, error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 });
