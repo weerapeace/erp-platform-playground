@@ -22,6 +22,8 @@ import {
 } from "@/lib/tv-dashboard";
 import type { TvPageTransition } from "@/lib/tv-dashboard";
 import { TvPageLayer } from "./page-layer";
+import { ClockBody, CountdownHourglass, TimeText } from "./clock-faces";
+import { fmtLeft, type TvClockFormat, type TvClockZone } from "@/lib/tv-clock";
 
 export const STAGE_W = 1920;
 export const STAGE_H = 1080;
@@ -115,9 +117,10 @@ const hhmmss = (d: Date) => {
   return `${p(b.getUTCHours())}:${p(b.getUTCMinutes())}:${p(b.getUTCSeconds())}`;
 };
 
-/** เวลาแบบดิจิทัล — มีวินาทีถ้าตั้งไว้ · โคลอนกะพริบเมื่อเปิดแอนิเมชัน */
-export function ClockText({ now }: { now: Date }) {
+/** เวลาแบบดิจิทัล — มีวินาทีถ้าตั้งไว้ · โคลอนกะพริบเมื่อเปิดแอนิเมชัน · format = รูปแบบที่ตั้งเอง (ว่าง = ตามสวิตช์วินาทีของจอ แบบเดิม) */
+export function ClockText({ now, format, zone }: { now: Date; format?: TvClockFormat; zone?: TvClockZone }) {
   const L = useLook();
+  if (format) return <TimeText now={now} format={format} zone={zone} blink={L.motion} />;
   const parts = hhmmss(now).split(":").slice(0, L.seconds ? 3 : 2);
   const out: ReactNode[] = [];
   parts.forEach((p, k) => {
@@ -315,11 +318,18 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
       );
     }
     case "clock": {
+      if (w.clk) {
+        const titleH = w.title && !w.hideTitle ? Math.round(36 * k) : 0;
+        return shell(
+          <ClockBody c={w.clk} now={now} width={w.w * CELL_W - PAD - 48} height={w.h * CELL_H - PAD - 36 - titleH} k={k} kn={kn}
+            pal={{ text: P.text, sub: P.sub, mono: !!P.mono, blue: P.accent.blue }} fg={w.fg} globalSeconds={L.seconds} motion={L.motion} />,
+          { noTitle: !w.title });
+      }
       const date = now.toLocaleDateString("th-TH", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Bangkok" });
       const big = Math.min(w.h * CELL_H * 0.5, w.w * CELL_W * (L.seconds ? 0.2 : 0.3));
       return shell(
         <div className="flex h-full flex-col items-center justify-center">
-          <div className="tabular-nums" style={{ fontSize: big, fontWeight: 700, lineHeight: 1, fontFamily: P.mono ? MONO : undefined, color: P.mono ? P.accent.blue : undefined }}><ClockText now={now} /></div>
+          <div className="tabular-nums" style={{ fontSize: big, fontWeight: 700, lineHeight: 1, fontFamily: P.mono ? MONO : undefined, color: w.fg ?? (P.mono ? P.accent.blue : undefined) }}><ClockText now={now} /></div>
           {w.h >= 2 && <div style={{ fontSize: 30, color: P.sub, marginTop: 8 }}>{date}</div>}
         </div>, { noTitle: !w.title });
     }
@@ -331,6 +341,11 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
       const txt = !Number.isFinite(left) ? "ตั้งวันเวลาในแผงตั้งค่า" : left <= 0 ? "ถึงเวลาแล้ว"
         : left >= 86400000 ? `${Math.floor(left / 86400000)} วัน ${Math.floor((left % 86400000) / 3600000)} ชม.`
         : `${Math.floor(left / 3600000)} ชม. ${Math.floor((left % 3600000) / 60000)} นาที`;
+      if (w.cdLook === "hourglass" && Number.isFinite(left)) {
+        const titleH = !w.hideTitle ? Math.round(36 * k) : 0;
+        // นาฬิกาทราย: เหลือไม่ถึงวัน = นับวินาที (ชม:นาที:วินาที) ให้เห็นทรายเดิน
+        return shell(<CountdownHourglass leftMs={left} text={left > 0 && left < 86400000 ? fmtLeft(left) : txt} width={w.w * CELL_W - PAD - 48} height={w.h * CELL_H - PAD - 36 - titleH} color={w.fg ?? P.accent[w.color ?? "purple"]} kn={kn} motion={L.motion} mono={!!P.mono} />);
+      }
       return shell(<div className="flex h-full items-center justify-center text-center tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.35, 96) * kn, fontWeight: 700, color: w.fg ?? P.accent[w.color ?? "purple"] }}>{txt}</div>);
     }
     case "board": {

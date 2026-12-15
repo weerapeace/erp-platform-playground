@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
+import { TV_CENTRAL_ONLY_KEYS,
   DEFAULT_TV_SETTINGS, cleanTvSettings, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride,
   cleanTvLive, announceForDevice, TV_SETTING_GROUPS, TV_SETTING_GROUP_KEYS,
 } from "@/lib/tv-dashboard";
@@ -54,7 +54,9 @@ describe("ทีวีตั้งค่าแยกเครื่อง", () =
 
   it("ทุกช่องของค่าตั้ง (ยกเว้น offlineMin) อยู่ในหัวข้อใดหัวข้อหนึ่ง", () => {
     const covered = new Set(TV_SETTING_GROUP_KEYS.flatMap((g) => TV_SETTING_GROUPS[g].keys));
-    const missing = Object.keys(DEFAULT_TV_SETTINGS).filter((k) => k !== "offlineMin" && !covered.has(k as keyof typeof DEFAULT_TV_SETTINGS));
+    const missing = Object.keys(DEFAULT_TV_SETTINGS).filter((k) => !TV_CENTRAL_ONLY_KEYS.includes(k as keyof typeof DEFAULT_TV_SETTINGS) && !covered.has(k as keyof typeof DEFAULT_TV_SETTINGS));
+    expect(TV_CENTRAL_ONLY_KEYS.every((k) => !covered.has(k))).toBe(true);
+    expect("shift" in cleanTvOverride({ shift: { start: "07:00" }, staleMin: 9 })).toBe(false);
     expect(missing).toEqual([]);
   });
 

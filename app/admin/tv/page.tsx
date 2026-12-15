@@ -19,6 +19,7 @@ import { SaveButton } from "@/components/save-button";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { TvKiosk, type TvDemo } from "@/components/tv-dashboard/kiosk";
 import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
+import { TvShiftSettings } from "@/components/tv-dashboard/shift-settings";
 import { TvLookSettings } from "@/components/tv-dashboard/look-settings";
 import { TvAnnouncePage } from "@/components/tv-dashboard/announce-page";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
@@ -471,6 +472,12 @@ export default function TvAdminPage() {
                 {!target && <NumRow label="แจ้ง Discord ว่าทีวีหลุด เมื่อเงียบเกิน" unit="นาที" value={draft.offlineMin} min={5} max={720} onChange={(v) => set({ offlineMin: v })} />}
               </Section>
               </>)}
+              {/* เวลางาน (ค่ากลางเท่านั้น · เจ้าของเลือก 2026-12-15) — นาฬิกาทราย + ข้อความล่างของกล่องนาฬิกาทุกจอ */}
+              {!target && (
+                <Section title="เวลางาน (นาฬิกาทราย)" hint="ชุดเดียวทั้งโรงงาน — กล่องนาฬิกาแบบนาฬิกาทรายนับถึงพัก/เลิกงานจากตรงนี้">
+                  <TvShiftSettings value={draft.shift} onChange={(shift) => set({ shift })} />
+                </Section>
+              )}
               {target && <p className="text-xs text-slate-500">แจ้ง Discord ว่าทีวีหลุด (เงียบเกิน {offlineMin} นาที · นับช่วงกลางคืนของค่ากลาง) ใช้ค่าเดียวทุกเครื่อง — แก้ที่ ค่ากลาง</p>}
               <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
             </div>

@@ -13,10 +13,11 @@ import { SaveButton } from "@/components/save-button";
 import { RangeInput } from "@/components/range-input";
 import { TvCustomThemeEditor } from "@/components/tv-dashboard/theme-editor";
 import { TvCountdown } from "@/components/tv-dashboard/top-bar";
+import { TvHeadClockControls } from "@/components/tv-dashboard/head-controls";
 import { palOf } from "@/lib/tv-theme-pal";
 import {
   TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES,
-  type TvAnimMode, type TvHead, type TvLook, type TvLookToggle, type TvOverscan, type TvSettingGroup, type TvSettings,
+  type TvAnimMode, type TvHead, type TvHeadToggle, type TvLook, type TvLookToggle, type TvOverscan, type TvSettingGroup, type TvSettings,
 } from "@/lib/tv-dashboard";
 import { TV_CD_STYLES, TV_DECOS, TV_THEMES, TV_THEME_KEYS, seedOf, themeFontFamily, type TvDeco, type TvThemeKey } from "@/lib/tv-themes";
 
@@ -32,7 +33,7 @@ const MODES: [TvAnimMode, string, string][] = [
   ["full", "เต็ม", "ทุกลูกเล่นทำงาน สวยที่สุด"], ["lite", "ประหยัดเครื่อง", "ตัดเส้นสแกนกับพื้นหลังขยับ ใช้เมื่อกล่องกระตุก"], ["off", "ปิด (นิ่ง)", "ไม่มีอะไรขยับเลย เบาเครื่องที่สุด"],
 ];
 /** ชิ้นบนหัวจอ (ดีไซน์ HD) */
-const HD: [keyof Omit<TvHead, "on" | "announce">, string][] = [["logo", "โลโก้"], ["clock", "นาฬิกา"], ["date", "วันที่"], ["rotation", "รายชื่อจอในรอบ"], ["countdown", "นับถอยหลังเปลี่ยนจอ"], ["updated", "เวลาอัปเดตล่าสุด"]];
+const HD: [TvHeadToggle, string][] = [["logo", "โลโก้"], ["clock", "นาฬิกา"], ["date", "วันที่"], ["rotation", "รายชื่อจอในรอบ"], ["countdown", "นับถอยหลังเปลี่ยนจอ"], ["updated", "เวลาอัปเดตล่าสุด"]];
 
 const selCard = (on: boolean) => `flex flex-col gap-1.5 rounded-[14px] border-2 p-3.5 text-left ${on ? "border-blue-600 bg-blue-50" : "border-gray-200 bg-white hover:border-gray-300"}`;
 const pill = (on: boolean, dim = false, h = "h-[38px] text-sm") =>
@@ -169,6 +170,7 @@ export function TvLookSettings(p: TvLookSettingsProps) {
                 {HD.map(([k, l]) => <button key={k} type="button" disabled={!head.on} onClick={() => setH({ [k]: !head[k] } as Partial<TvHead>)} className={pill(head[k], !head.on)} aria-pressed={head[k]}>{head[k] ? "✓ " : ""}{l}</button>)}
               </div>
             </div>
+            {head.clock && <TvHeadClockControls head={head} onChange={setHead} disabled={!head.on} />}
             <div className="flex flex-col gap-1.5">
               <span className="text-[13px] text-gray-500">นับถอยหลังเปลี่ยนจอ — แบบไหน</span>
               <div className="flex flex-wrap gap-2">

@@ -470,3 +470,156 @@ describe("หลายหน้าต่อจอแผนก (pages + pg)", () 
     expect(addPage(many)).toBeNull();
   });
 });
+
+// ── กล่องนาฬิกา (เจ้าของเลือก 2026-12-15) · lib/tv-clock ──
+import {
+  cleanClock, clockSeconds, clockText, clockDateText, handAngles, cleanShift, shiftEvents, DEFAULT_TV_SHIFT,
+  hourglassState, countdownFrac, hgIsRed, fmtLeft, autoBottomText, nextAt, bkkMidnight,
+} from "@/lib/tv-clock";
+/** เวลาไทย → Date (ไม่พึ่ง timezone ของเครื่องที่รันเทสต์) */
+const BKK = (s: string) => new Date(`${s}+07:00`);
+
+describe("นาฬิกา: ค่าตั้งกล่อง (cleanClock)", () => {
+  it("ไม่มีค่า = undefined (กล่องเก่าวาดแบบเดิม) · ค่าเพี้ยนทิ้ง · ช่องค่าเริ่มไม่เก็บ", () => {
+    expect(cleanClock(undefined)).toBeUndefined();
+    expect(cleanClock("x")).toBeUndefined();
+    expect(cleanClock([])).toBeUndefined();
+    expect(cleanClock({})).toEqual({ style: "digital", date: "full", zones: ["th"] });
+    const c = cleanClock({ style: "watch", format: "bad", date: "short", zones: ["cn", "th", "cn", "us"], numColor: "#ABCDEF", dateColor: "red", dial: "sport", tone: "rose", sweep: false, logo: true, hgRed: true, top: "  ", bottom: "พัก 12:00" });
+    expect(c).toEqual({ style: "watch", date: "short", zones: ["cn", "th"], numColor: "#abcdef", dial: "sport", tone: "rose", sweep: false, logo: true, bottom: "พัก 12:00" });
+  });
+  it("cleanLayout: clk เก็บเฉพาะกล่องนาฬิกา · cdLook เฉพาะนับถอยหลัง · layout เก่าไม่มี clk", () => {
+    const l = cleanLayout({ widgets: [
+      { id: "a", type: "clock", x: 0, y: 0, w: 3, h: 2, clk: { style: "hourglass", hgTarget: "lunch" } },
+      { id: "b", type: "text", x: 4, y: 0, w: 3, h: 2, clk: { style: "watch" }, cdLook: "hourglass" },
+      { id: "c", type: "countdown", x: 8, y: 0, w: 3, h: 2, cdLook: "hourglass" },
+      { id: "d", type: "clock", x: 12, y: 0, w: 3, h: 2 },
+    ] });
+    expect(l.widgets[0].clk).toEqual({ style: "hourglass", date: "full", zones: ["th"], hgTarget: "lunch" });
+    expect(l.widgets[1].clk).toBeUndefined();
+    expect(l.widgets[1].cdLook).toBeUndefined();
+    expect(l.widgets[2].cdLook).toBe("hourglass");
+    expect(l.widgets[3].clk).toBeUndefined();
+  });
+  it("วินาที: ตั้งรูปแบบเอง = ตามนั้น · ไม่ตั้ง = ตามสวิตช์จอ (กล่องเก่า)", () => {
+    expect(clockSeconds("hms", false)).toBe(true);
+    expect(clockSeconds("hm", true)).toBe(false);
+    expect(clockSeconds("12h", true)).toBe(false);
+    expect(clockSeconds(undefined, true)).toBe(true);
+    expect(clockSeconds(undefined, false)).toBe(false);
+  });
+});
+
+describe("นาฬิกา: รูปแบบเวลา + วันที่ (เวลาไทย)", () => {
+  const d = BKK("2026-12-16T14:35:08");
+  it("4 รูปแบบ + เวลาจีนเร็วกว่า 1 ชม.", () => {
+    expect(clockText(d, "hm")).toBe("14:35");
+    expect(clockText(d, "hms")).toBe("14:35:08");
+    expect(clockText(d, "12h")).toBe("2:35 PM");
+    expect(clockText(d, "thai")).toBe("14.35 น.");
+    expect(clockText(d, "hm", "cn")).toBe("15:35");
+    expect(clockText(BKK("2026-12-16T00:05:00"), "12h")).toBe("12:05 AM");
+    expect(clockText(BKK("2026-12-16T12:00:00"), "12h")).toBe("12:00 PM");
+  });
+  it("วันที่ไทยเต็ม/สั้น (พ.ศ.) · ตอนเที่ยงคืน UTC ยังเป็นวันไทยที่ถูก", () => {
+    expect(clockDateText(d, "full", "th", "th")).toBe("พุธที่ 16 ธันวาคม");
+    expect(clockDateText(d, "short", "th", "th")).toBe("16/12/69");
+    expect(clockDateText(d, "short", "th", "en")).toBe("16/12/26");
+    expect(clockDateText(d, "full", "th", "en")).toBe("Wednesday 16 December");
+    expect(clockDateText(d, "none")).toBe("");
+    // 23:30 ไทย 31 ธ.ค. = 16:30 UTC · จีนข้ามปีแล้ว (00:30 1 ม.ค.)
+    const nye = BKK("2026-12-31T23:30:00");
+    expect(clockDateText(nye, "short", "th", "th")).toBe("31/12/69");
+    expect(clockDateText(nye, "short", "cn", "th")).toBe("01/01/70");
+  });
+  it("มุมเข็ม", () => {
+    expect(handAngles(BKK("2026-12-16T03:00:00"))).toEqual({ h: 90, m: 0, s: 0 });
+    expect(handAngles(BKK("2026-12-16T15:30:30")).m).toBeCloseTo(183, 5);
+  });
+});
+
+describe("นาฬิกา: เวลางาน + นาฬิกาทราย", () => {
+  it("cleanShift: ค่าเริ่ม · เลิกก่อนเริ่ม = ค่าเริ่ม · พักผิดทิ้ง · พักเที่ยงได้ช่วงเดียว · เรียงเวลา", () => {
+    expect(cleanShift(undefined)).toEqual(DEFAULT_TV_SHIFT);
+    expect(cleanShift({ start: "18:00", end: "08:00" })).toEqual(DEFAULT_TV_SHIFT);
+    const s = cleanShift({ start: "08:00", end: "17:00", breaks: [
+      { label: "บ่าย", from: "15:00", to: "15:15", lunch: true },
+      { label: "เที่ยง", from: "12:00", to: "13:00", lunch: true },
+      { label: "ผิด", from: "13:00", to: "12:00" },
+      { label: "นอกเวลา", from: "07:00", to: "07:30" },
+      { label: "x", from: "25:00", to: "26:00" },
+    ] });
+    expect(s.breaks.map((b) => b.label)).toEqual(["เที่ยง", "บ่าย"]);
+    expect(s.breaks.filter((b) => b.lunch).map((b) => b.label)).toEqual(["บ่าย"]);
+    expect(shiftEvents(s).map((e) => `${e.kind}@${e.min}`)).toEqual(["start@480", "break@720", "back@780", "break@900", "back@915", "end@1020"]);
+  });
+  it("เที่ยงคืนไทย + ครั้งถัดไป (ไม่เพี้ยนเพราะ UTC)", () => {
+    const now = BKK("2026-12-16T06:30:00").getTime();   // = 23:30 UTC วันก่อน
+    expect(bkkMidnight(now)).toBe(BKK("2026-12-16T00:00:00").getTime());
+    expect(nextAt(8 * 60, now)).toBe(BKK("2026-12-16T08:00:00").getTime());
+    expect(nextAt(6 * 60, now)).toBe(BKK("2026-12-17T06:00:00").getTime());
+  });
+  const S = DEFAULT_TV_SHIFT;   // 08:00 · พักเที่ยง 12:00–13:00 · 17:30
+  it("ช่วงถัดไปอัตโนมัติ: 11:35 → พักเที่ยง 12:00 · ทรายจาก 08:00", () => {
+    const now = BKK("2026-12-16T11:35:00").getTime();
+    const h = hourglassState({ hgTarget: "next" }, S, now)!;
+    expect(h.at).toBe(BKK("2026-12-16T12:00:00").getTime());
+    expect(h.from).toBe(BKK("2026-12-16T08:00:00").getTime());
+    expect(h.label).toBe("พักเที่ยง 12:00");
+    expect(h.left).toBe(25 * 60_000);
+    expect(h.frac).toBeCloseTo(25 / 240, 5);
+  });
+  it("ช่วงถัดไป: ระหว่างพัก → กลับเข้างาน · หลังเลิก → เริ่มงานพรุ่งนี้ (ครบเวลา = พลิกไปช่วงใหม่ key เปลี่ยน)", () => {
+    const inLunch = hourglassState({}, S, BKK("2026-12-16T12:20:00").getTime())!;
+    expect(inLunch.label).toBe("กลับเข้างาน 13:00");
+    expect(inLunch.from).toBe(BKK("2026-12-16T12:00:00").getTime());
+    const night = hourglassState({}, S, BKK("2026-12-16T22:00:00").getTime())!;
+    expect(night.at).toBe(BKK("2026-12-17T08:00:00").getTime());
+    expect(night.from).toBe(BKK("2026-12-16T17:30:00").getTime());
+    const justBefore = hourglassState({}, S, BKK("2026-12-16T11:59:59").getTime())!;
+    const atNoon = hourglassState({}, S, BKK("2026-12-16T12:00:00").getTime())!;
+    expect(justBefore.key).not.toBe(atNoon.key);
+    expect(atNoon.frac).toBe(1);
+  });
+  it("พักเที่ยง / เลิกงาน / เวลาตั้งเอง · ไม่มีพักเที่ยง = null · ป้ายตั้งเอง", () => {
+    const now = BKK("2026-12-16T13:30:00").getTime();
+    expect(hourglassState({ hgTarget: "lunch" }, S, now)!.at).toBe(BKK("2026-12-17T12:00:00").getTime());
+    expect(hourglassState({ hgTarget: "end" }, S, now)!.label).toBe("เลิกงาน 17:30");
+    expect(hourglassState({ hgTarget: "custom", hgAt: "15:00", hgLabel: "ส่งของ" }, S, now)).toMatchObject({ at: BKK("2026-12-16T15:00:00").getTime(), label: "ส่งของ" });
+    expect(hourglassState({ hgTarget: "custom" }, S, now)).toBeNull();
+    expect(hourglassState({ hgTarget: "lunch" }, { ...S, breaks: [] }, now)).toBeNull();
+  });
+  it("5 นาทีสุดท้ายแดง · เวลาที่เหลือ · ทรายกล่องนับถอยหลัง", () => {
+    expect(hgIsRed(5 * 60_000)).toBe(true);
+    expect(hgIsRed(5 * 60_000 + 1)).toBe(false);
+    expect(hgIsRed(0)).toBe(false);
+    expect(fmtLeft(25 * 60_000 + 8000)).toBe("25:08");
+    expect(fmtLeft(3600_000 + 25 * 60_000 + 8000)).toBe("1:25:08");
+    expect(fmtLeft(-5)).toBe("00:00");
+    expect(countdownFrac(30 * 60_000)).toBeCloseTo(0.5, 5);
+    expect(countdownFrac(12 * 3600_000)).toBeCloseTo(0.5, 5);
+    expect(countdownFrac(0)).toBe(0);
+    expect(countdownFrac(999 * 86400_000)).toBe(1);
+  });
+  it("ข้อความล่างเปลี่ยนตามเวลา", () => {
+    expect(autoBottomText(S, BKK("2026-12-16T11:35:00").getTime())).toBe("อีก 25 นาทีพักเที่ยง");
+    expect(autoBottomText(S, BKK("2026-12-16T12:10:00").getTime())).toBe("พักเที่ยง ถึง 13:00");
+    expect(autoBottomText(S, BKK("2026-12-16T16:45:00").getTime())).toBe("อีก 45 นาทีเลิกงาน");
+    expect(autoBottomText(S, BKK("2026-12-16T09:30:00").getTime())).toBeNull();
+  });
+});
+
+describe("ค่าตั้งทีวี: เวลางาน + ค่าเริ่มนาฬิกา + นาฬิกาหัวจอ", () => {
+  it("ค่าเก่าไม่มี = ค่าเริ่ม · ไม่อยู่ในค่าตั้งแยกเครื่อง", () => {
+    const s = cleanTvSettings({});
+    expect(s.shift).toEqual(DEFAULT_TV_SHIFT);
+    expect(s.clockDef).toBeNull();
+    expect(s.head.fmt).toBeUndefined();
+    const s2 = cleanTvSettings({ clockDef: { style: "watch" }, head: { fmt: "12h", clockColor: "#FF0000" }, shift: { start: "07:30", end: "16:30", breaks: [] } });
+    expect(s2.clockDef).toEqual({ style: "watch", date: "full", zones: ["th"] });
+    expect(s2.head.fmt).toBe("12h");
+    expect(s2.head.clockColor).toBe("#ff0000");
+    expect(s2.shift).toEqual({ start: "07:30", end: "16:30", breaks: [] });
+    expect(cleanTvSettings({ head: { fmt: "x" } }).head.fmt).toBeUndefined();
+  });
+});

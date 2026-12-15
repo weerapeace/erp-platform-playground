@@ -26,6 +26,8 @@ import type { TvFeed, TvScreenData } from "@/lib/tv-dashboard-server";
 import { TvStage, TvScreenView, alertsOf, tickerTextOf, tvPalette, HEAD_H } from "./screen";
 import { OverscanBox, OverscanGuide } from "./overscan";
 import { TvTopBar } from "./top-bar";
+import { TvClockEnvProvider } from "./clock-faces";
+import { DEFAULT_TV_SHIFT } from "@/lib/tv-clock";
 import { tr } from "@/lib/lang";
 
 type Feed = TvFeed & { device?: { id?: string; name: string } };
@@ -444,10 +446,13 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const pageInfo = multiPage ? { at: pg + 1, total: pageCount, name: pages[pg].name } : null;
   const lastPage = !multiPage || pg + 1 >= pageCount;
   const nextLabel = lastPage ? null : pages[pg + 1].name;
+  /** กล่องนาฬิกา: เวลางานกลาง (นาฬิกาทราย/ข้อความล่าง) + โลโก้บริษัท (หน้าปัดนาฬิกาหรู) */
+  const clockEnv = { shift: settings.shift ?? DEFAULT_TV_SHIFT, logo: feed.brand?.logo ?? null };
   const pageChip = pageInfo ? <span className="rounded-full bg-slate-900/70 px-4 py-1 text-white" style={{ fontSize: 26, fontWeight: 600, marginLeft: 12 }}>{pageInfo.name} · หน้า {pageInfo.at}/{pageInfo.total}</span> : null;
 
   return (
     <Full preview={preview} inset={inset} guide={guide}>
+      <TvClockEnvProvider value={clockEnv}>
       <TvStage fit="contain">
         {night ? (
           <NightView now={now} mode={settings.night.mode} screen={cur} look={lookFlags(settings.look, "off")} />
@@ -533,6 +538,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
           </div>
         )}
       </TvStage>
+      </TvClockEnvProvider>
       <style>{`.tv-cheer{animation:tvCheer 0.6s ease-out} @keyframes tvCheer{from{transform:translate(-50%,30px) scale(.8);opacity:0}to{transform:translate(-50%,0) scale(1);opacity:1}} @media (prefers-reduced-motion: reduce){.tv-cheer{animation:none}}`}</style>
     </Full>
   );

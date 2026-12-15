@@ -42,6 +42,10 @@ import { TvPopCard, type TvPopItem } from "./overlays";
 import { playTvSound } from "./tv-sound";
 import { absoluteUrl } from "@/lib/app-url";
 import { TvPageLayer } from "./page-layer";
+import { TvClockEnvProvider } from "./clock-faces";
+import { TvClockSettings } from "./clock-settings";
+import { DEFAULT_TV_SHIFT, type TvClock } from "@/lib/tv-clock";
+import { useT } from "@/components/i18n";
 import { TvCustomThemeEditor } from "./theme-editor";
 import { seedOf, themeLabel, type TvCustomTheme, type TvThemeKey } from "@/lib/tv-themes";
 import { TV_HO_MAX_COLORS, TV_HO_MAX_REFS, TV_HO_QUICK_COLORS, TV_HO_REF_PX, TV_HO_REFRESH, cleanHandoff, handoffHeader, handoffSpec, type TvHandoff } from "@/lib/tv-handoff";
@@ -128,6 +132,22 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       const jj = await rr.json().catch(() => ({}));
       if (rr.ok) { setTvSet(jj.settings); setAnimDraft(jj.settings); setLookSet(jj.settings.look); }
     });
+    return true;
+  };
+
+  /** ค่าเริ่มต้นกล่องนาฬิกาใหม่ — บันทึกจากค่าตั้งที่บันทึกแล้ว (ไม่เอาร่างแอนิเมชันที่ยังไม่กดบันทึกไปด้วย) · audit ที่ API · ย้อนได้ */
+  const saveClockDef = async (clockDef: TvClock | null): Promise<boolean> => {
+    if (!tvSet) return false;
+    const before = tvSet.clockDef ?? null;
+    const put = async (v: TvClock | null) => {
+      const r = await apiFetch("/api/tv/admin", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings: { ...tvSet, clockDef: v } }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { toast.error(j.error ?? "บันทึกไม่สำเร็จ"); return false; }
+      setTvSet(j.settings); setAnimDraft((d) => (d ? { ...d, clockDef: j.settings.clockDef } : j.settings));
+      return true;
+    };
+    if (!(await put(clockDef))) return false;
+    toast.undo(clockDef ? "ตั้งเป็นค่าเริ่มต้นของกล่องนาฬิกาใหม่แล้ว" : "ล้างค่าเริ่มต้นกล่องนาฬิกาแล้ว", () => { void put(before); });
     return true;
   };
 
@@ -230,6 +250,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       ...(type === "list" || type === "ready" ? { limit: 6 } : {}),
       ...(type === "calendar" ? { calMode: "month" as const } : {}),
       ...(type === "text" ? { text: "ข้อความประกาศ" } : {}),
+      ...(type === "clock" && tvSet?.clockDef ? { clk: tvSet.clockDef } : {}),
       ...(cp > 0 ? { pg: cp } : {}),
     });
     commit({ ...layout, widgets: [...layout.widgets, w] });
@@ -621,6 +642,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
             onRotate={(on) => commit(setRotate(layout, on))} onPlay={togglePlay}>
             <div className="overflow-hidden rounded-[14px] border border-[#E5E7EB] bg-slate-900" onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}>
               <TvStage onScale={setScale}>
+                <TvClockEnvProvider value={{ shift: animDraft?.shift ?? DEFAULT_TV_SHIFT, logo: brand?.logo ?? null }}>
                 <TvLookProvider look={shownLook}>
                 <div className="absolute inset-0 overflow-hidden" style={{ background: tvPageBg(shownLook) }} onPointerDown={() => setSel(null)}>
                   <TvLookStyles />
@@ -661,6 +683,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                   )}
                 </div>
                 </TvLookProvider>
+                </TvClockEnvProvider>
               </TvStage>
             </div>
           </PageBar>
@@ -714,7 +737,8 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                 onPatch={(p) => patchWidget(selected.id, p)} onNudge={(dx, dy, dw, dh) => nudge(selected.id, dx, dy, dw, dh)}
                 onRemove={() => removeWidget(selected.id)} onDuplicate={() => duplicate(selected.id)}
                 pages={pages} onMovePage={(to) => widgetToPage(selected.id, to)}
-                onCopyTo={(d) => void copyWidgetTo(d)} onClose={() => setSel(null)} />
+                onCopyTo={(d) => void copyWidgetTo(d)} onClose={() => setSel(null)}
+                clock={{ shift: animDraft?.shift ?? null, clockDef: tvSet?.clockDef ?? null, saveDef: tvSet ? saveClockDef : undefined }} />
             )}
           </div>
         )}
@@ -832,7 +856,9 @@ function Field({ label, children, hint }: { label: string; children: React.React
 
 /** แผงตั้งค่ากล่องที่เลือก (เจ้าของเลือก 2026-12-08 ข้อ 1-5,7)
  *  ข้อมูล · แสดงอะไร (ช่องในแถว + เรียง + กรองหลายสถานะ/แบรนด์) · เป้า · หน้าตา (ขนาดตัวอักษร/สี) · ตำแหน่ง/ขนาด (ปุ่ม + พิมพ์เลข) · คัดลอกไปจออื่น */
-function WidgetPanel({ w, dept, deptLabel, layout, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, pages, onMovePage }: {
+function WidgetPanel({ w, dept, deptLabel, layout, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, pages, onMovePage, clock }: {
+  /** กล่องนาฬิกา: เวลางานกลาง + ค่าเริ่มต้นกล่องใหม่ (clock-settings.tsx) */
+  clock: { shift: TvSettings["shift"] | null; clockDef: TvClock | null; saveDef?: (c: TvClock | null) => Promise<boolean> };
   /** หลายหน้า: ย้ายกล่องไปหน้าอื่น */
   pages: TvPage[]; onMovePage: (pg: number) => void;
   /** แท็บส่งต่อ: ชื่อแผนก + ทั้งจอ (ปุ่ม คัดลอกทั้งจอ) */
@@ -842,6 +868,7 @@ function WidgetPanel({ w, dept, deptLabel, layout, cards, summary, onPatch, onNu
   onCopyTo: (d: DeptKey) => void; onClose: () => void;
 }) {
   const d = WIDGET_DEFS[w.type];
+  const t = useT();
   const [title, setTitle] = useState(w.title ?? "");
   const [text, setText] = useState(w.text ?? "");
   const [imgs, setImgs] = useState((w.images ?? []).join("\n"));
@@ -973,11 +1000,16 @@ function WidgetPanel({ w, dept, deptLabel, layout, cards, summary, onPatch, onNu
         </Field>
       )}
 
-      {w.type === "countdown" && (
+      {w.type === "countdown" && (<>
         <Field label="นับถอยหลังถึง (เวลาไทย)">
           <ERPDateTime24 value={w.target ?? ""} onChange={(v) => onPatch({ target: v || null })} />
         </Field>
-      )}
+        <Field label={t("หน้าตา", "Look")} hint={t("นาฬิกาทราย: ทรายไหลตามเวลาที่เหลือ · 5 นาทีสุดท้ายเป็นสีแดง", "Hourglass: sand flows with the time left · red in the last 5 minutes")}>
+          <Seg options={[["", t("ตัวเลข", "Numbers")], ["hourglass", t("นาฬิกาทราย", "Hourglass")]]} value={w.cdLook ?? ""} onChange={(v) => onPatch({ cdLook: v === "hourglass" ? "hourglass" : undefined })} />
+        </Field>
+      </>)}
+
+      {w.type === "clock" && <TvClockSettings w={w} onPatch={onPatch} shift={clock.shift} clockDef={clock.clockDef} onSaveDefault={clock.saveDef} />}
 
       {w.type === "photos" && (
         <Field label="ลิงก์รูป (บรรทัดละ 1 รูป · วนทุก 8 วิ)">

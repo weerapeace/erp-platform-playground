@@ -8,6 +8,7 @@
 import { bangkokClock } from "@/lib/discord-events";
 import { DEFAULT_CUSTOM_THEME, cleanCdStyle, cleanCustomTheme, cleanDeco, cleanThemeKey, isThemeKey, type TvCdStyle, type TvCustomTheme, type TvDeco, type TvThemeKey } from "@/lib/tv-themes";
 import { cleanHandoff, type TvHandoff } from "@/lib/tv-handoff";
+import { cleanClock, cleanShift, DEFAULT_TV_SHIFT, type TvClock, type TvClockFormat, type TvShift } from "@/lib/tv-clock";
 import { DEPARTMENTS, deptByKey, sortRows, type DeptKey, type DeptSummary, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
 
 export const TV_COLS = 16;
@@ -119,6 +120,10 @@ export type TvWidget = {
   icon?: string;
   /** อยู่หน้าที่เท่าไรของจอแผนก (0 = หน้า 1 · ว่าง = หน้า 1 — layout เก่าทุกอันเป็นหน้า 1) */
   pg?: number;
+  /** กล่องนาฬิกา: แบบ · รูปแบบเวลา · วันที่ · ข้อความ · ประเทศ · สี · นาฬิกาทราย · นาฬิกาหรู (lib/tv-clock) · ว่าง = นาฬิกาแบบเดิม */
+  clk?: TvClock;
+  /** กล่องนับถอยหลัง: "hourglass" = วาดนาฬิกาทราย · ว่าง = ตัวเลขแบบเดิม */
+  cdLook?: "hourglass";
   /** แท็บ "ส่งต่อ" — โน้ตถึงคนทำระบบ (ข้อมูลมาจากไหน · ดีไซน์ที่อยากได้) · ทีวีไม่ใช้ (lib/tv-handoff stripHandoff) */
   ho?: TvHandoff;
 };
@@ -152,9 +157,9 @@ export const WIDGET_DEFS: Record<TvWidgetType, WidgetDef> = {
   list:      { label: "ตาราง / รายการ",     icon: "i:table",         min: [4, 3], max: [16, 9],  def: [6, 5], data: true },
   calendar:  { label: "ปฏิทินกำหนดส่ง",     icon: "i:calendar",      min: [6, 3], max: [16, 9],  def: [8, 4], data: true },
   ready:     { label: "พร้อม / ไม่พร้อม",    icon: "i:circle-check",    min: [4, 3], max: [16, 9],  def: [6, 5], data: true },
-  clock:     { label: "นาฬิกา",             icon: "i:clock",         min: [2, 1], max: [6, 3],   def: [3, 2], data: false },
+  clock:     { label: "นาฬิกา",             icon: "i:clock",         min: [2, 1], max: [8, 6],   def: [3, 2], data: false },
   text:      { label: "ข้อความ",            icon: "i:note",          min: [2, 1], max: [16, 4],  def: [4, 2], data: false },
-  countdown: { label: "นับถอยหลัง",         icon: "i:hourglass",     min: [2, 2], max: [6, 4],   def: [3, 2], data: false },
+  countdown: { label: "นับถอยหลัง",         icon: "i:hourglass",     min: [2, 2], max: [8, 6],   def: [3, 2], data: false },
   photos:    { label: "แถบรูป",             icon: "i:photo",         min: [3, 2], max: [16, 9],  def: [6, 3], data: false },
   board:     { label: "งานในมือแต่ละคน",    icon: "i:users",         min: [3, 3], max: [10, 9],  def: [5, 5], data: true },
   timeline:  { label: "ไทม์ไลน์งานตามกำหนดส่ง", icon: "i:timeline",     min: [6, 2], max: [16, 6],  def: [10, 3], data: true },
@@ -250,6 +255,8 @@ export function cleanLayout(v: unknown): TvLayout {
       hideTitle: o.hideTitle === true ? true : undefined,
       icon: typeof o.icon === "string" && /^i:[a-z0-9-]{1,40}$/.test(o.icon) ? o.icon : undefined,
       ho: cleanHandoff(o.ho),
+      clk: type === "clock" ? cleanClock(o.clk) : undefined,
+      cdLook: type === "countdown" && o.cdLook === "hourglass" ? "hourglass" : undefined,
     };
     const pg = pages.length > 1 ? clampN(o.pg, 0, pages.length - 1, 0) : 0;
     if (pg > 0) w.pg = pg;
@@ -1110,9 +1117,14 @@ function cleanLook(v: unknown): TvLook {
 }
 // ── หัวจอกลาง (เจ้าของเลือก 2026-12-07 รอบ 3) — แถบบนค้างทุกจอ ไม่กระพริบตอนวนแผนก ──
 /** on = ใช้หัวจอกลาง (ปิด = หัวจอเดิมในแต่ละจอแผนก) · announce = ประกาศขึ้นบนหัวจอ หรือแถบล่างเดิม */
-export type TvHead = { on: boolean; logo: boolean; clock: boolean; date: boolean; rotation: boolean; countdown: boolean; updated: boolean; announce: "top" | "bottom" };
+export type TvHead = {
+  on: boolean; logo: boolean; clock: boolean; date: boolean; rotation: boolean; countdown: boolean; updated: boolean; announce: "top" | "bottom";
+  /** นาฬิกาหัวจอ: รูปแบบเวลา (ว่าง = ตามสวิตช์ นาฬิกามีวินาที แบบเดิม) · สีตัวเลข (ว่าง = ตามธีม) — เจ้าของเลือก 2026-12-15 */
+  fmt?: TvClockFormat;
+  clockColor?: string;
+};
 export const DEFAULT_TV_HEAD: TvHead = { on: true, logo: true, clock: true, date: true, rotation: true, countdown: true, updated: true, announce: "top" };
-export type TvHeadToggle = Exclude<keyof TvHead, "on" | "announce">;
+export type TvHeadToggle = Exclude<keyof TvHead, "on" | "announce" | "fmt" | "clockColor">;
 export const TV_HEAD_TOGGLES: [TvHeadToggle, string][] = [
   ["logo", "โลโก้บริษัท (บริษัทตั้งต้นที่หน้า ตั้งค่า › บริษัท · ยังไม่อัปโลโก้ = ขึ้นชื่อบริษัท)"],
   ["clock", "นาฬิกา (มีวินาทีตามสวิตช์ นาฬิกามีวินาที)"],
@@ -1124,10 +1136,12 @@ export const TV_HEAD_TOGGLES: [TvHeadToggle, string][] = [
 export function cleanHead(v: unknown): TvHead {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const d = DEFAULT_TV_HEAD;
-  const b = (k: Exclude<keyof TvHead, "announce">) => (o[k] === undefined ? d[k] : o[k] === true);
+  const b = (k: TvHeadToggle | "on") => (o[k] === undefined ? d[k] : o[k] === true);
   return {
     on: b("on"), logo: b("logo"), clock: b("clock"), date: b("date"), rotation: b("rotation"), countdown: b("countdown"), updated: b("updated"),
     announce: o.announce === "bottom" ? "bottom" : o.announce === "top" ? "top" : d.announce,
+    ...(o.fmt === "hm" || o.fmt === "hms" || o.fmt === "12h" || o.fmt === "thai" ? { fmt: o.fmt } : {}),
+    ...(cleanHex(o.clockColor) ? { clockColor: cleanHex(o.clockColor) } : {}),
   };
 }
 /** อีกกี่วินาทีถึงจอถัดไป (ปัดขึ้น · ไม่ติดลบ) */
@@ -1169,6 +1183,10 @@ export type TvSettings = {
   overscan: TvOverscan;
   /** หัวจอกลาง (ค้างทุกจอ) — อยู่หัวข้อ หน้าตาจอ (ตั้งแยกเครื่องได้) */
   head: TvHead;
+  /** เวลางาน (เริ่ม · พัก · เลิก) ชุดเดียวทั้งโรงงาน — นาฬิกาทราย + ข้อความล่างนาฬิกาใช้ · ค่ากลางเท่านั้น (ไม่อยู่ในหัวข้อตั้งแยกเครื่อง) */
+  shift: TvShift;
+  /** ค่าตั้งนาฬิกาตั้งต้นของกล่องนาฬิกาใหม่ทุกจอ (ปุ่ม "ใช้เป็นค่าเริ่มต้น" ในหน้าจัดจอ) · null = แบบเดิม */
+  clockDef: TvClock | null;
 };
 export type TvOverscan = { top: number; right: number; bottom: number; left: number };
 export const TV_OVERSCAN_MAX = 10;
@@ -1198,6 +1216,8 @@ export const DEFAULT_TV_SETTINGS: TvSettings = {
   morning: { on: true, at: "08:00", seconds: 60 },
   overscan: NO_OVERSCAN,
   head: DEFAULT_TV_HEAD,
+  shift: DEFAULT_TV_SHIFT,
+  clockDef: null,
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -1249,6 +1269,8 @@ export function cleanTvSettings(v: unknown): TvSettings {
     overscan: cleanOverscan(o.overscan),
     morning: (() => { const m = (o.morning ?? {}) as Record<string, unknown>; return { on: m.on === undefined ? d.morning.on : m.on === true, at: typeof m.at === "string" && HHMM.test(m.at) ? m.at : d.morning.at, seconds: clampN(m.seconds, 15, 600, d.morning.seconds) }; })(),
     head: cleanHead(o.head),
+    shift: cleanShift(o.shift),
+    clockDef: cleanClock(o.clockDef) ?? null,
   };
 }
 // ── ตั้งค่าแยกทีละเครื่อง (เจ้าของเลือก 2026-12-07) ──
@@ -1264,6 +1286,8 @@ export const TV_SETTING_GROUPS: Record<TvSettingGroup, { label: string; keys: (k
   screen: { label: "ขอบจอ", keys: ["overscan"] },
 };
 export const TV_SETTING_GROUP_KEYS = Object.keys(TV_SETTING_GROUPS) as TvSettingGroup[];
+/** ช่องที่ตั้งได้แค่ค่ากลาง (ไม่อยู่ในหัวข้อตั้งแยกเครื่อง): แจ้งทีวีหลุด · เวลางาน · ค่าเริ่มกล่องนาฬิกา */
+export const TV_CENTRAL_ONLY_KEYS: (keyof TvSettings)[] = ["offlineMin", "shift", "clockDef"];
 export type TvDeviceOverride = Partial<TvSettings>;
 /** ทำความสะอาดค่าเฉพาะเครื่อง — หัวข้อที่มีอย่างน้อย 1 ช่อง = ตั้งเอง (เก็บครบทุกช่องของหัวข้อนั้น) · ช่องที่ไม่รู้จัก/offlineMin ทิ้ง */
 export function cleanTvOverride(v: unknown): TvDeviceOverride {

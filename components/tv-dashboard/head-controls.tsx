@@ -4,6 +4,32 @@
  *   ติ๊กทีละชิ้น · ประกาศขึ้นบนหัวจอหรือแถบล่างเดิม · ปิดหัวจอกลาง = กลับไปหัวจอเดิมในแต่ละจอแผนก
  */
 import { TV_HEAD_TOGGLES, type TvHead } from "@/lib/tv-dashboard";
+import { TV_CLOCK_FORMATS, type TvClockFormat } from "@/lib/tv-clock";
+import { ColorInput } from "@/components/color-picker";
+import { useT } from "@/components/i18n";
+
+/** นาฬิกาบนหัวจอ: รูปแบบเวลา (มีวินาทีไหม) + สีตัวเลข — ชุดเดียวกับกล่องนาฬิกา (lib/tv-clock) · ใช้ที่นี่ + look-settings.tsx */
+export function TvHeadClockControls({ head, onChange, compact, disabled }: { head: TvHead; onChange: (h: TvHead) => void; compact?: boolean; disabled?: boolean }) {
+  const t = useT();
+  const set = (patch: Partial<TvHead>) => onChange({ ...head, ...patch });
+  const pill = (on: boolean) => `rounded-lg border px-2.5 py-1 ${compact ? "text-xs" : "text-sm"} disabled:opacity-40 ${on ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 hover:bg-slate-50"}`;
+  return (
+    <div>
+      <div className={`mb-1 ${compact ? "text-xs" : "text-sm"} text-slate-500`}>{t("นาฬิกาบนหัวจอ — รูปแบบเวลา", "Header clock — time format")}</div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" disabled={disabled} className={pill(!head.fmt)} onClick={() => set({ fmt: undefined })}>{t("ตามสวิตช์วินาที", "Follow seconds switch")}</button>
+        {TV_CLOCK_FORMATS().map(([f, label]) => (
+          <button key={f} type="button" disabled={disabled} className={pill(head.fmt === f)} onClick={() => set({ fmt: f as TvClockFormat })}>{label}</button>
+        ))}
+      </div>
+      <div className={`mt-1.5 flex items-center gap-2 ${compact ? "text-xs" : "text-sm"}`}>
+        <span className="text-slate-500">{t("สีตัวเลข", "Number colour")}</span>
+        <ColorInput value={head.clockColor ?? "#ffffff"} onChange={(v) => set({ clockColor: v })} />
+        {head.clockColor ? <button type="button" onClick={() => set({ clockColor: undefined })} className="text-xs text-slate-500 underline">{t("ตามธีม", "Follow theme")}</button> : <span className="text-xs text-slate-400">{t("ตามธีม", "Theme")}</span>}
+      </div>
+    </div>
+  );
+}
 
 export function TvHeadControls({ head, onChange, compact }: { head: TvHead; onChange: (h: TvHead) => void; compact?: boolean }) {
   const set = (patch: Partial<TvHead>) => onChange({ ...head, ...patch });
@@ -26,6 +52,7 @@ export function TvHeadControls({ head, onChange, compact }: { head: TvHead; onCh
               </label>
             ))}
           </div>
+          {head.clock && <TvHeadClockControls head={head} onChange={onChange} compact={compact} />}
           <div>
             <div className={`mb-1 ${compact ? "text-xs" : "text-sm"} text-slate-500`}>ประกาศจากหัวหน้าขึ้นที่</div>
             <div className="flex flex-wrap gap-1.5">

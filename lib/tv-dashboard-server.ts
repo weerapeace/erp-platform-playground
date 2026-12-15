@@ -135,7 +135,7 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
   const goalSources = new Set(okScreens.flatMap((s) => s.layout.widgets.filter((w) => w.type === "goal").flatMap((w) => goalSourcesOf(w).sources)));
   const [today, brand, , done] = await Promise.all([
     goalSources.size ? loadTodayCounts(admin, goalSources).catch((e) => { console.error("[tv] today", e); return {}; }) : Promise.resolve({}),
-    settings.head.on && settings.head.logo ? loadTvBrand(admin).catch(() => null) : Promise.resolve(null),
+    (settings.head.on && settings.head.logo) || okScreens.some((s) => s.layout.widgets.some((w) => w.type === "clock" && w.clk?.logo)) ? loadTvBrand(admin).catch(() => null) : Promise.resolve(null),
     // ปฏิทินโชว์รูปสินค้าเสมอ (เป็นหัวใจของกล่อง) — ปิด "รูปในแถว" ไว้ก็ยังเติมรูปให้จอที่มีปฏิทิน
     settings.look.images ? attachRowImages(admin, okScreens) : attachRowImages(admin, okScreens.filter((s) => s.layout.widgets.some((w) => w.type === "calendar"))),
     // งานที่ปิดแล้ววันนี้ (2 คำค้นเล็ก · แคชพร้อม feed 25 วิ) — พังได้ ไม่ทำให้จอดับ

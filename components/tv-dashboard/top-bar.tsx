@@ -162,7 +162,7 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSe
           {(head.date || head.clock) && (
             <div className="flex flex-col items-end" style={{ lineHeight: 1.05 }}>
               {head.date && <span className="whitespace-nowrap" style={{ fontSize: head.clock ? 22 : 30, color: P.headSub }}>{thaiDateText(now)}</span>}
-              {head.clock && <span className="tabular-nums" style={{ fontSize: head.date ? 40 : 44, fontWeight: 600, fontFamily: P.mono ? TV_MONO : undefined }}><ClockText now={now} /></span>}
+              {head.clock && <span className="whitespace-nowrap tabular-nums" style={{ fontSize: head.date ? 40 : 44, fontWeight: 600, fontFamily: P.mono ? TV_MONO : undefined, color: head.clockColor }}><ClockText now={now} format={head.fmt} /></span>}
             </div>
           )}
         </div>
