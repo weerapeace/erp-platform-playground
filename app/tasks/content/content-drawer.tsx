@@ -24,7 +24,8 @@ import { useAutoShortLinks, useShortLinkMap } from "@/lib/short-links-client";
 import { PublishQueueBox, QueueAllModal, type QueuePlatformOption } from "./publish-queue";
 import { PostReadinessBox } from "@/components/post-readiness-box";
 import { StoryPostModal } from "./story-post-modal";
-import { useStoryChips, StoryChipButtons, StoryChipCard } from "./story-chips";
+import { useStoryChips } from "./story-chips";
+import { RecordHistoryInline } from "@/components/activity-feed/record-history-drawer";
 import { PostSlotRow } from "./post-slot-row";
 import { LineBroadcastModal } from "./line-broadcast-modal";
 import type { FitSpec } from "@/lib/social-publish/fit";
@@ -65,6 +66,8 @@ export const MasterRecordDrawer = dynamic(() => import("@/components/master-crud
 // Content detail drawer — caption หลายแพลตฟอร์ม + คลัง hashtag + ลิงก์
 // ============================================================
 // หมายเหตุ: export ไว้เพราะ tasks/campaigns ฝังใช้ (.next/types route-export warning 1 จุด — ไม่กระทบ build)
+type DrawerTab = "overview" | "media" | "product" | "caption" | "history";
+
 export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete, onDeleted, pushToast, autoPost, autoStory }: {
   contentId: string; brands: BrandOption[];
   /** เปิดป๊อปยืนยันโพสต์ให้เลยตอนโหลดเสร็จ (ลิงก์จากผู้ช่วยเสียง/LINE/Claude ?post=facebook,instagram&at=YYYY-MM-DDTHH:mm) · คนกดโพสต์/ตั้งคิวเอง */
@@ -90,6 +93,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const [publishedUrl, setPublishedUrl] = useState("");
   // สถานะ/ลิงก์การโพสต์ต่อแพลตฟอร์ม (บันทึกทันทีที่กด — ไม่ต้องรอปุ่มบันทึก)
   const [storyOpen, setStoryOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>("overview");   // แท็บซ้าย (จอกว้าง) — เปิดที่ภาพรวมก่อนเสมอ
+  const [pubOpen, setPubOpen] = useState(false);   // ป๊อป "โพสต์ / ตั้งเวลา" (แทนกล่องตั้งเวลาเดิม)
   const [lineOpen, setLineOpen] = useState(false);   // ป๊อป "ร่าง LINE Broadcast"   // ป๊อป "ลง Story" (FB + IG)
   const [postStatus, setPostStatus] = useState<Record<string, string>>({});   // platform → 'posted' | 'skip' (ไม่มี = ยังไม่โพสต์)
   const [postedLinks, setPostedLinks] = useState<Record<string, string>>({});   // platform → ลิงก์โพสต์ที่ลงแล้ว
@@ -901,17 +906,14 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
         </div>
 
         {/* ===== จอกว้าง: 3 คอลัมน์ (รูปจากงาน | ข้อมูล | แคปชั่น) ปรับขนาดได้ · มือถือ: เรียงบน-ล่าง ===== */}
-        <div className={isWide ? "flex-1 flex min-h-0" : "flex-1 overflow-y-auto"} style={{ ...drawerBgStyle(dth), zoom: drawerZoom(dth.size) }}>
-          {/* กลุ่ม ข้อมูล | เส้นแบ่ง | แคปชั่น — ตัวลากปรับขนาดทำงานในนี้ (รูปอยู่นอกกลุ่ม จะได้ลากแม่น) */}
-          <div ref={bodyRef} className={isWide ? "flex-1 flex min-h-0 min-w-0" : "contents"} style={isWide && dth.swap ? { flexDirection: "row-reverse" } : undefined}>
-          {/* ───── ฝั่งซ้าย: รายการงานที่ต้องการ + สินค้า ───── */}
-          <div className={`flex flex-col ${densityPad(dth.density)} ${densityGap(dth.density)} ${isWide ? "overflow-y-auto min-w-0" : ""}`} style={isWide ? { flexBasis: `${leftPct}%`, flexGrow: 0, flexShrink: 0 } : undefined}>
-            {/* ───── รายการงานที่ต้องการ (บรีฟคุยกับพนักงาน + Ref รูป/ลิงก์) — บนสุดฝั่งซ้าย ───── */}
+        {(() => {
+          // ชิ้นส่วนของลิ้นชัก — จอกว้าง = แท็บซ้าย (เปิดที่ "ภาพรวม" ก่อน) · จอแคบ/มือถือ = เรียงบน-ล่างแบบเดิม (เจ้าของเลือก 2026-12-15)
+          const briefEl = (<>
             {!isHidden(dth, "brief") && (
               <ContentBriefCard key={d.id} style={{ order: -1 }} contentId={contentId} brief={d.brief} refImageKeys={d.ref_image_keys ?? []} refLinks={d.ref_links ?? []} brandId={brandId} brands={brands} pushToast={pushToast} autoCollapse={postImages.length > 0} />
             )}
-
-            {/* ───── การ์ดสินค้า: สรุปสั้น (รูป + รหัส + ชื่อ + แบรนด์ + สี + ราคาบรรทัดเดียว) · กด ✏️ เพื่อแก้ ───── */}
+          </>);
+          const productEl = (<>
             {!isHidden(dth, "product") && (
             <div style={{ order: cOrderOf("product") }} className="border border-slate-200 rounded-xl bg-white p-3">
               <div className="flex items-center justify-between gap-2 mb-2">
@@ -1015,47 +1017,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                 </div>
               )}
             </div>)}
-          </div>
-
-          {/* ───── เส้นแบ่งลากได้ (เฉพาะจอกว้าง) ───── */}
-          {isWide && (
-            <div onMouseDown={startDrag} title={t("ลากเพื่อปรับขนาด", "Drag to resize")} className="w-1.5 shrink-0 cursor-col-resize bg-slate-100 hover:bg-violet-300 active:bg-violet-400 transition-colors relative">
-              <div className="absolute inset-y-0 -left-1.5 -right-1.5" />
-            </div>
-          )}
-
-          {/* ───── ฝั่งขวา: งานจริง + ตั้งเวลา + แคปชั่นแยกแพลตฟอร์ม ───── */}
-          <div className={isWide ? `flex-1 overflow-y-auto ${densityCls(dth.density)} min-w-0 bg-slate-50/40` : `${densityCls(dth.density)} bg-slate-50/40 border-t border-slate-200`}>
-            {/* งานจริงที่ใช้ลง + ตั้งเวลาโพสต์ — ย้ายมาฝั่งขวา (ซ้าย = บรีฟคุยงาน) */}
-            <div className="space-y-3 mb-3">
-            {/* ตั้งเวลาโพสต์ — เด่น ปักบนสุด · (สถานะ/ผู้รับผิดชอบ ย้ายไปจัดการที่งานย่อยแทน) */}
-            <div className="bg-violet-50 border border-violet-200 rounded-xl p-3">
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-semibold text-violet-800 flex items-center gap-1.5"><Icon value="i:calendar" />{t("ตั้งเวลาโพสต์", "Schedule Post")}</label>
-                <button type="button" onClick={() => setRecOpen(true)} className="text-[11px] text-violet-700 hover:underline"><Icon value="i:settings" className="mr-1" />{t("เวลาแนะนำ", "Suggested times")}</button>
-              </div>
-              <div className="mt-1.5"><ERPDateTime24 value={scheduledAt} onChange={changeSchedule} /></div>
-              <PostSlotRow value={scheduledAt} rec={recTimes} excludeId={contentId} onPick={applyRecommendedTime} autoNote={schedNote} />
-              {/* ✅ เช็คความพร้อมก่อนโพสต์ (ตัวเดียวกับผู้ช่วย AI) — เช็คจากข้อมูลที่บันทึกแล้ว · โหลดใหม่เมื่อบันทึก/คิวเปลี่ยน */}
-              <div className="mt-2"><PostReadinessBox contentId={contentId} reloadKey={`${d?.updated_at ?? ""}|${jobs.length}`} /></div>
-              <PublishQueueBox jobs={jobs} latestCaptions={latestCaptions} canEdit={can("tasks.edit")} canQueueAll={queueOptions.some((o) => !o.blocked)}
-                onChanged={() => { void loadJobs(); void getContent(contentId).then((dd) => setPostStatus((dd.post_status ?? {}) as Record<string, string>)).catch(() => {}); }}
-                onQueueAll={() => setQueueAllOpen(true)} pushToast={pushToast} />
-              {/* 📲 ลง Story เพิ่ม (FB + IG) — แยกจากโพสต์ปกติ · ผลเก็บ post_status.<platform>_story · 💬 ร่าง LINE Broadcast */}
-              {can("tasks.edit") && (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={() => setLineOpen(true)} title={t("ระบบร่างข้อความ+รูปให้ แล้วคัดลอกไปส่งเองใน LINE OA", "Draft text + images to send in LINE OA")}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-100"><Icon value="i:message-circle" />{t("ร่าง LINE Broadcast", "Draft LINE broadcast")}</button>
-                  {(autoConnected("facebook") || autoConnected("instagram") || caps.some((c) => c.platform === "facebook" || c.platform === "instagram")) && <button type="button" onClick={() => setStoryOpen(true)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-pink-200 bg-pink-50 px-3 text-xs font-medium text-pink-700 hover:bg-pink-100"><Icon value="i:device-mobile" />{t("ลง Story (Facebook + Instagram)", "Post Story (Facebook + Instagram)")}</button>}
-                  {(["facebook", "instagram"] as const).filter((pp) => postStatus[`${pp}_story`] === "posted").map((pp) => (
-                    <a key={pp} href={postedLinks[`${pp}_story`] || undefined} target="_blank" rel="noreferrer" className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] text-emerald-700">✓ {pp === "facebook" ? "FB" : "IG"} Story</a>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* ───── การ์ดรูป/วิดีโอ: คลังเดียว (รูปจากงาน + อัปเอง + วิดีโอ) · กด ＋ เพื่อเพิ่ม/จัดการ ───── */}
+          </>);
+          const mediaEl = (<>
             {!isHidden(dth, "media") && (
             <div style={{ order: cOrderOf("media") }} className="border border-slate-200 rounded-xl bg-white p-3">
               <div className="flex items-center justify-between gap-2 mb-2">
@@ -1159,30 +1122,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                 </>
               )}
             </div>)}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <p className="text-sm font-semibold text-slate-700">{t("แพลตฟอร์ม", "Platforms")} <span className="text-[11px] font-normal text-slate-400">{caps.length} {t("ช่อง", "channels")} · {t("โพสต์แล้ว", "posted")} {doneCount}/{totalCount}</span></p>
-              <CaptionToolbar pinned={pinnedTools} onSavePinned={savePinnedTools} actions={[
-                ...(caps.length > 0 ? capDraft.actions : []),
-                ...(canAiCaption && caps.length > 0 ? [{
-                  key: "ai", icon: "i:sparkles",
-                  label: aiAllBusy ? t("กำลังเขียน...", "Writing...") : t("AI เขียนหลายแบบ", "AI multiple options"),
-                  onClick: () => setAiModal({ platforms: caps.filter((c) => pset[c.platform]?.use_caption !== false && (postStatus[c.platform] ?? "todo") !== "skip").map((c) => c.platform) }),
-                }] : []),
-                ...(caps.length > 1 ? [{
-                  key: "expand",
-                  label: openPlats.size === caps.length ? t("⊟ พับทั้งหมด", "⊟ Collapse all") : t("⊞ กางทั้งหมด", "⊞ Expand all"),
-                  onClick: () => setOpenPlats(openPlats.size === caps.length ? new Set() : new Set(caps.map((c) => c.platform))),
-                }] : []),
-                { key: "copy_prompt", icon: "i:clipboard-list", label: t("คัดลอกพรอมต์", "Copy prompt"), onClick: copyPrompt },
-                { key: "prompt_cfg", icon: "i:pencil", label: t("พรอมต์/แฮชแท็ก", "Prompt/Hashtags"), onClick: () => setCfgOpen(true) },
-                { key: "platform_cfg", icon: "i:settings", label: t("ตั้งค่าแพลตฟอร์ม", "Platform settings"), onClick: () => setPsOpen(true) },
-                { key: "templates", icon: "i:notes", label: t("แม่แบบ", "Templates"), onClick: () => setTplSettingsOpen(true) },
-                { key: "hashtags", icon: "i:tag", label: t("คลังแฮชแท็ก", "Hashtag library"), onClick: () => setHashOpen(true) },
-              ]} />
-            </div>
-            {/* ติ๊กว่าจะลงที่ไหนบ้าง — โชว์ทุกแพลตฟอร์มในระบบ (ของแบรนด์นี้ขึ้นก่อน) · ม่วง = ลง (มีการ์ดด้านล่าง) · ขาว = ไม่ลง · บันทึกทันทีที่กด */}
+          </>);
+          const platRowEl = (<>
             {(() => {
               const brandAllow = brandId ? bpMap[brandId] : undefined;
               // แพลตฟอร์มที่คอนเทนต์นี้ "ลงอยู่แล้ว" แต่ถูกปิดใช้ในตั้งค่า (เช่น Instagram/X/Pinterest) ต้องยังโผล่ในแถวนี้ ไม่งั้นมีการ์ดแต่กดเอาออกไม่ได้
@@ -1214,12 +1155,34 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                       title={t("ติ๊กแพลตฟอร์มประจำของแบรนด์นี้ (ตัวที่มีแคปชั่นแล้วคงไว้)", "Select this brand's default platforms (keeps ones with captions)")}
                       className="h-8 px-2.5 rounded-full text-[11px] text-violet-700 border border-dashed border-violet-300 hover:bg-violet-50 disabled:opacity-60"><Icon value="i:sparkles" className="mr-1" />{t("ติ๊กตามแบรนด์", "Brand defaults")}</button>
                   )}
-                  {/* 📖 ชิป Story FB / Story IG — ติ๊ก = มีการ์ด Story ด้านล่าง (ไม่มีแคปชั่น) */}
-                  <StoryChipButtons ctl={storyCtl} />
                 </div>
               );
             })()}
-            <StoryChipCard ctl={storyCtl} media={postImages} postStatus={postStatus} onOpenFull={setStoryFull} />
+          </>);
+          const platHeadEl = (<>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-sm font-semibold text-slate-700">{t("แพลตฟอร์ม", "Platforms")} <span className="text-[11px] font-normal text-slate-400">{caps.length} {t("ช่อง", "channels")} · {t("โพสต์แล้ว", "posted")} {doneCount}/{totalCount}</span></p>
+              <CaptionToolbar pinned={pinnedTools} onSavePinned={savePinnedTools} actions={[
+                ...(caps.length > 0 ? capDraft.actions : []),
+                ...(canAiCaption && caps.length > 0 ? [{
+                  key: "ai", icon: "i:sparkles",
+                  label: aiAllBusy ? t("กำลังเขียน...", "Writing...") : t("AI เขียนหลายแบบ", "AI multiple options"),
+                  onClick: () => setAiModal({ platforms: caps.filter((c) => pset[c.platform]?.use_caption !== false && (postStatus[c.platform] ?? "todo") !== "skip").map((c) => c.platform) }),
+                }] : []),
+                ...(caps.length > 1 ? [{
+                  key: "expand",
+                  label: openPlats.size === caps.length ? t("⊟ พับทั้งหมด", "⊟ Collapse all") : t("⊞ กางทั้งหมด", "⊞ Expand all"),
+                  onClick: () => setOpenPlats(openPlats.size === caps.length ? new Set() : new Set(caps.map((c) => c.platform))),
+                }] : []),
+                { key: "copy_prompt", icon: "i:clipboard-list", label: t("คัดลอกพรอมต์", "Copy prompt"), onClick: copyPrompt },
+                { key: "prompt_cfg", icon: "i:pencil", label: t("พรอมต์/แฮชแท็ก", "Prompt/Hashtags"), onClick: () => setCfgOpen(true) },
+                { key: "platform_cfg", icon: "i:settings", label: t("ตั้งค่าแพลตฟอร์ม", "Platform settings"), onClick: () => setPsOpen(true) },
+                { key: "templates", icon: "i:notes", label: t("แม่แบบ", "Templates"), onClick: () => setTplSettingsOpen(true) },
+                { key: "hashtags", icon: "i:tag", label: t("คลังแฮชแท็ก", "Hashtag library"), onClick: () => setHashOpen(true) },
+              ]} />
+            </div>
+          </>);
+          const capsEl = (<>
             {caps.length > 0 && capDraft.banner}
             {captionUrls.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
@@ -1251,9 +1214,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                   pageName={(c.platform === "facebook" || c.platform === "instagram") ? (metaStatus.facebook?.page_name ?? brandLabel) : brandLabel} avatarUrl={brands.find((b) => b.id === brandId)?.logo_url ?? null} />)}
               </div>
             )}
-            {/* ลิงก์สินค้า (ใช้ในแคปชั่น {link}) + ลิงก์โพสต์ที่เผยแพร่ — ท้ายฝั่งขวา */}
-            <div className="mt-3 space-y-3">
-            {/* ลิงก์สินค้า (ปลายทางขาย) */}
+          </>);
+          const linksEl = (<>
             {!isHidden(dth, "links") && (<div id="content-links-section">
             <CSection title={cLabelOf("links")} order={cOrderOf("links")} collapsed={coll("links")} onToggle={() => toggleColl("links")}
               right={(sharedVars0.link_items?.length ?? 0) > 0 ? <span className="text-[11px] text-slate-400">{sharedVars0.link_items?.length}</span> : undefined}>
@@ -1296,12 +1258,75 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                 {parent && <p className="text-[11px] text-slate-400"><Icon value="i:link" className="mr-1" />{t(`ลิงก์ Shopee / Lazada / TikTok จะบันทึกกลับไปที่ Parent ${parent.code} ด้วย — คอนเทนต์ครั้งหน้าของสินค้านี้มีลิงก์ให้ทันที`, `Shopee / Lazada / TikTok links are saved back to Parent ${parent.code} — future content gets them automatically`)}</p>}
               </div>
             </CSection></div>)}
-            {/* published url — ปักไว้ล่างสุดเสมอ */}
+          </>);
+          const publishedEl = (<>
             {(status === "published") && <div><label className="text-xs text-slate-400">{t("ลิงก์โพสต์ที่เผยแพร่", "Published Post URL")}</label><ERPInput value={publishedUrl} onChange={(e) => setPublishedUrl(e.target.value)} placeholder="https://..." /></div>}
+          </>);
+          if (!isWide) return (
+            <div className="flex-1 overflow-y-auto" style={{ ...drawerBgStyle(dth), zoom: drawerZoom(dth.size) }}>
+              <div className={`flex flex-col ${densityPad(dth.density)} ${densityGap(dth.density)}`}>{briefEl}{productEl}</div>
+              <div className={`${densityCls(dth.density)} bg-slate-50/40 border-t border-slate-200`}>
+                <div className="space-y-3 mb-3">{mediaEl}</div>
+                {platHeadEl}{platRowEl}{capsEl}
+                <div className="mt-3 space-y-3">{linksEl}{publishedEl}</div>
+              </div>
             </div>
-          </div>
-          </div>
-        </div>
+          );
+          const enabledCaps = caps.filter((c) => (postStatus[c.platform] ?? "todo") !== "skip");
+          const TABS: { key: DrawerTab; icon: string; label: string; badge?: string; warn?: boolean }[] = [
+            { key: "overview", icon: "i:layout-grid", label: t("ภาพรวม", "Overview") },
+            { key: "media", icon: "i:photo", label: t("รูป / วิดีโอ", "Media"), badge: postImages.length ? String(postImages.length) : undefined, warn: postImages.length === 0 },
+            { key: "product", icon: "i:shopping-bag", label: t("สินค้า & ลิงก์", "Product & links"), warn: !hasProduct },
+            { key: "caption", icon: "i:notes", label: t("แคปชั่น", "Caption"), badge: caps.length ? `${caps.filter((c) => (c.caption ?? "").trim()).length}/${caps.length}` : undefined },
+            { key: "history", icon: "i:history", label: t("ประวัติ", "History") },
+          ];
+          return (
+            <div className="flex-1 flex min-h-0" style={{ ...drawerBgStyle(dth), zoom: drawerZoom(dth.size) }}>
+              <nav className="w-[176px] shrink-0 border-r border-slate-200 bg-slate-50/70 p-2 space-y-0.5 overflow-y-auto" aria-label={t("ส่วนของโพสต์", "Post sections")}>
+                {TABS.map((tb) => (
+                  <button key={tb.key} type="button" onClick={() => setDrawerTab(tb.key)}
+                    className={`w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${drawerTab === tb.key ? "bg-violet-100 text-violet-800 font-semibold" : "text-slate-600 hover:bg-white"}`}>
+                    <Icon value={tb.icon} /><span className="flex-1 truncate">{tb.label}</span>
+                    {tb.warn ? <span className="h-4 min-w-4 px-1 rounded-full bg-amber-100 text-amber-700 text-[10px] font-semibold inline-flex items-center justify-center">!</span>
+                      : tb.badge ? <span className="rounded-full bg-slate-200 text-slate-600 text-[10px] font-semibold px-1.5">{tb.badge}</span> : null}
+                  </button>
+                ))}
+              </nav>
+              <div className={`flex-1 overflow-y-auto min-w-0 ${densityCls(dth.density)}`}>
+                {drawerTab === "overview" && (<>
+                  {briefEl}
+                  <div className="space-y-2">
+                    <p className="text-sm font-semibold text-slate-700">{t("ลงที่ไหนบ้าง", "Where to post")}</p>
+                    {platRowEl}
+                  </div>
+                  {enabledCaps.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                      {enabledCaps.map((c) => { const st = postStatus[c.platform] ?? "todo"; const hasCap = !!(c.caption ?? "").trim(); const nImg = selectedFor(c.platform).length || postImages.length; return (
+                        <div key={c.platform} className="flex items-center gap-3 px-3 py-2.5 text-[13px]">
+                          <PlatformChip code={c.platform} iconOnly /><span className="w-28 font-medium text-slate-700 truncate">{platformLabel(c.platform)}</span>
+                          <button type="button" onClick={() => setDrawerTab("caption")} className={hasCap ? "text-emerald-700" : "text-amber-700"}>{hasCap ? t("แคปชั่น ✓", "Caption ✓") : t("ยังไม่มีแคปชั่น", "No caption")}</button>
+                          <button type="button" onClick={() => setDrawerTab("media")} className={nImg ? "text-emerald-700" : "text-amber-700"}>{nImg ? t(`รูป ${nImg} ✓`, `${nImg} media ✓`) : t("ยังไม่มีรูป", "No media")}</button>
+                          <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold ${st === "posted" ? "bg-emerald-50 text-emerald-700" : st === "scheduled" ? "bg-blue-50 text-blue-700" : st === "failed" ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-500"}`}>
+                            {st === "posted" ? t("โพสต์แล้ว", "Posted") : st === "scheduled" ? t("ตั้งคิวแล้ว", "Scheduled") : st === "failed" ? t("โพสต์ไม่สำเร็จ", "Failed") : t("ยังไม่โพสต์", "Not posted")}
+                          </span>
+                        </div>
+                      ); })}
+                    </div>
+                  )}
+                  <PostReadinessBox contentId={contentId} reloadKey={`${d?.updated_at ?? ""}|${jobs.length}`} />
+                </>)}
+                {drawerTab === "media" && mediaEl}
+                {drawerTab === "product" && (<>{productEl}{linksEl}</>)}
+                {drawerTab === "caption" && (<>{platHeadEl}{capsEl}{publishedEl}</>)}
+                {drawerTab === "history" && (
+                  <div className="rounded-xl border border-slate-200 bg-white p-3">
+                    <RecordHistoryInline entityType="creative_content" entityId={contentId} emptyMessage={t("ยังไม่มีประวัติ", "No history yet")} />
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="border-t border-slate-200 px-6 py-4 shrink-0 flex items-center gap-2">
           <RowMenu up label={`⋯ ${t("เพิ่มเติม", "More")}`} items={[
@@ -1312,7 +1337,12 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
           {/* 🔗 โพสต์นี้อยู่ในแผนงานทีมกี่งาน (ผูกจากกระดานแผนงาน / ใส่แผนงาน) — ไม่มี = ไม่โชว์ */}
           <PlanLinkedBadge kind="content" id={contentId} />
           <button onClick={requestClose} className="h-9 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 ml-auto">{t("ปิด", "Close")}</button>
-          <button onClick={save} disabled={saving} style={{ background: btnBg(dth) }} className="h-9 px-5 text-sm font-medium text-white rounded-lg disabled:opacity-50">{saving ? t("กำลังบันทึก...", "Saving...") : t("บันทึก", "Save")}</button>
+          <button onClick={save} disabled={saving} title={t("เก็บงานไว้ก่อน ยังไม่โพสต์ (Ctrl+S)", "Keep as draft, not posted yet (Ctrl+S)")} style={{ color: btnBg(dth) }} className="h-9 px-4 text-sm font-semibold bg-white border border-violet-300 rounded-lg hover:bg-violet-50 disabled:opacity-50">{saving ? t("กำลังบันทึก...", "Saving...") : t("บันทึกร่าง", "Save draft")}</button>
+          <button type="button" onClick={() => setPubOpen(true)} title={t("ตั้งเวลา / ตั้งคิว / โพสต์ — จบงานโพสต์นี้", "Schedule, queue or post")}
+            className={`h-9 px-4 text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 ${jobs.some((j) => j.status === "queued") ? "border border-orange-300 bg-orange-50 text-orange-800 hover:bg-orange-100" : "bg-orange-600 text-white hover:bg-orange-700"}`}>
+            <Icon value={jobs.some((j) => j.status === "queued") ? "i:clock" : "i:send"} />
+            {jobs.some((j) => j.status === "queued") ? t(`ตั้งคิวแล้ว${schedLabel ? ` · ${schedLabel}` : ""}`, `Queued${schedLabel ? ` · ${schedLabel}` : ""}`) : t("โพสต์ / ตั้งเวลา", "Post / schedule")}
+          </button>
         </div>
       </DrawerShell>
 
@@ -1322,6 +1352,31 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
         message={<span>{t("แพลตฟอร์มนี้มีแคปชั่น/สถานะโพสต์อยู่แล้ว — ถ้าเอาออก แคปชั่นที่เขียนไว้จะถูกลบด้วย (เพิ่มกลับได้ แต่ต้องเขียนใหม่)", "This platform already has a caption or post status — removing it deletes the caption (you can re-add, but will need to rewrite)")}</span>}
         confirmText={t("เอาออก", "Remove")} />
       {albumSync.ui}
+      {pubOpen && (
+        <ERPModal open onClose={() => setPubOpen(false)} size="lg" title={t("โพสต์ / ตั้งเวลา", "Post / schedule")}>
+          <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-semibold text-slate-700 flex items-center gap-1.5"><Icon value="i:calendar" />{t("เวลาโพสต์", "Post time")}</label>
+                <button type="button" onClick={() => setRecOpen(true)} className="text-[11px] text-violet-700 hover:underline"><Icon value="i:settings" className="mr-1" />{t("เวลาแนะนำ", "Suggested times")}</button>
+              </div>
+              <div className="mt-1.5"><ERPDateTime24 value={scheduledAt} onChange={changeSchedule} /></div>
+              <PostSlotRow value={scheduledAt} rec={recTimes} excludeId={contentId} onPick={applyRecommendedTime} autoNote={schedNote} />
+              {/* ✅ เช็คความพร้อมก่อนโพสต์ (ตัวเดียวกับผู้ช่วย AI) — เช็คจากข้อมูลที่บันทึกแล้ว · โหลดใหม่เมื่อบันทึก/คิวเปลี่ยน */}
+              <div className="mt-2"><PostReadinessBox contentId={contentId} reloadKey={`${d?.updated_at ?? ""}|${jobs.length}`} /></div>
+              <PublishQueueBox jobs={jobs} latestCaptions={latestCaptions} canEdit={can("tasks.edit")} canQueueAll={queueOptions.some((o) => !o.blocked)}
+                onChanged={() => { void loadJobs(); void getContent(contentId).then((dd) => setPostStatus((dd.post_status ?? {}) as Record<string, string>)).catch(() => {}); }}
+                onQueueAll={() => setQueueAllOpen(true)} pushToast={pushToast} />
+              {/* 📲 ลง Story เพิ่ม (FB + IG) — แยกจากโพสต์ปกติ · ผลเก็บ post_status.<platform>_story · 💬 ร่าง LINE Broadcast */}
+              {can("tasks.edit") && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => setLineOpen(true)} title={t("ระบบร่างข้อความ+รูปให้ แล้วคัดลอกไปส่งเองใน LINE OA", "Draft text + images to send in LINE OA")}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-100"><Icon value="i:message-circle" />{t("ร่าง LINE Broadcast", "Draft LINE broadcast")}</button>
+                </div>
+              )}
+            <div className="flex justify-end pt-1"><button type="button" onClick={() => setPubOpen(false)} className="h-9 px-4 text-sm text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ปิด", "Close")}</button></div>
+          </div>
+        </ERPModal>
+      )}
       <ConfirmDialog open={!!delAtt} onClose={() => { setDelAtt(null); setDelDrive(false); }} onConfirm={async () => { if (!delAtt) return; const id = delAtt.id; const trash = !!delAtt.drive && delDrive; setDelAtt(null); setDelDrive(false); try { await onDelAttachment(id, trash); pushToast("success", trash ? t("ลบไฟล์แล้ว · ต้นฉบับใน Drive ไปอยู่ถังขยะ", "Deleted · Drive original moved to trash") : t("ลบไฟล์แล้ว", "File deleted")); } catch (e) { pushToast("error", (e as Error).message); } }}
         title={t("ลบไฟล์ออกจากคอนเทนต์", "Remove file")} confirmText={t("ลบ", "Delete")} variant="danger"
         message={<span className="block space-y-2">
