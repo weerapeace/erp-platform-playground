@@ -116,3 +116,21 @@ describe("แสง 3D", () => {
     expect(Math.hypot(l.dx, l.dy)).toBeCloseTo(1); expect(l.power).toBe(2); expect(l.kelvin).toBe(2700); expect(l.bg).toBe("grey"); expect(l.preset).toBe("warm");
   });
 });
+
+describe("กระเป๋า 3D — จับคู่ใหม่จากรูปทรง", () => {
+  it("เดาจากพื้นที่ + สัดส่วน · เก็บที่คนเลือกไว้ · ชิ้นเล็กแยกได้", async () => {
+    const { rematchByShape, tinyMeshes } = await import("@/lib/fabric-lay-3d");
+    const pieces = [rect("pf", "หน้า", 40, 30, "front", 2), rect("ph", "หู", 60, 4, "handle", 2), rect("pb", "ก้น", 40, 12, "bottom")];
+    const meshes = [
+      { name: "m0", area: 1210 }, { name: "m1", area: 1190, piece: "ph", by: "user" as const },
+      { name: "m2", area: 245 }, { name: "m3", area: 470 }, { name: "m4", area: 3 },
+    ];
+    const r = rematchByShape(meshes, [40 / 30, 1.3, 15, 3.3, 1], pieces);
+    expect(r.meshes[0].piece).toBe("pf");
+    expect(r.meshes[1].piece).toBe("ph");       // คนเลือกเอง = ไม่แตะ
+    expect(r.meshes[2].piece).toBe("ph");
+    expect(r.meshes[3].piece).toBe("pb");
+    expect(r.meshes[4].piece).toBeUndefined();  // เล็กเกิน ไม่เดา
+    expect(tinyMeshes(r.meshes)).toEqual([4]);
+  });
+});

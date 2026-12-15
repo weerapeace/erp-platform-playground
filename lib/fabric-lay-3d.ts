@@ -149,6 +149,53 @@ export function matchMeshes(meshes: { name: string; area: number }[], pieces: La
   return { meshes: out, scale, diff };
 }
 
+/**
+ * จับคู่ใหม่จากรูปทรง (ปุ่ม "จับคู่อัตโนมัติ" ในป๊อป · เจ้าของขอ 2026-12-15)
+ *   เก็บคู่ที่คนเลือกเอง / ตรงชื่อ / "ไม่ใช่ผ้า" ไว้ · ที่เหลือเดาใหม่ด้วย พื้นที่ + สัดส่วนกว้าง:ยาว (หมุน 90° ก็นับ) · ชิ้นตัด ×2 รับได้ 2 ชิ้น
+ *   ห่างเกินไป (คะแนน > 0.45) = ไม่เดา · คืนค่า meshes ใหม่ + จำนวนที่เดาได้
+ */
+export function rematchByShape(meshes: Lay3dMesh[], aspects: (number | null)[], pieces: LayPiece[]): { meshes: Lay3dMesh[]; guessed: number } {
+  const keep = (m: Lay3dMesh) => m.piece === "none" || (m.piece && (m.by === "user" || m.by === "name"));
+  const out: Lay3dMesh[] = meshes.map((m) => {
+    if (keep(m)) return m;
+    const n: Lay3dMesh = { ...m }; delete n.piece; delete n.pname; delete n.by; delete n.rot; return n;
+  });
+  const left = new Map(pieces.filter((p) => !p.skip).map((p) => [p.id, Math.max(1, p.count)]));
+  for (const m of out) if (m.piece && left.has(m.piece)) left.set(m.piece, (left.get(m.piece) ?? 1) - 1);
+  const info = new Map(pieces.map((p) => { const b = sewBox(p); return [p.id, { a: pieceSewArea(p), w: b.w, h: b.h }]; }));
+  const cand: { i: number; p: LayPiece; s: number }[] = [];
+  out.forEach((m, i) => {
+    if (m.piece || !(m.area > 0)) return;
+    const asp = aspects[i];
+    for (const p of pieces) {
+      const q = info.get(p.id); if (!q || !q.a || !left.has(p.id)) continue;
+      const ea = Math.abs(Math.log(m.area / q.a));
+      const pa = q.w / Math.max(q.h, 1e-6);
+      const es = asp && asp > 0 ? Math.min(Math.abs(Math.log(asp / pa)), Math.abs(Math.log(asp * pa))) : 0.2;
+      cand.push({ i, p, s: ea + 0.6 * es });
+    }
+  });
+  cand.sort((a, b) => a.s - b.s);
+  let guessed = 0;
+  for (const c of cand) {
+    if (c.s > 0.45) break;
+    if (out[c.i].piece || (left.get(c.p.id) ?? 0) <= 0) continue;
+    const q = info.get(c.p.id)!, asp = aspects[c.i];
+    const rot = asp ? guessRot(asp, 1, q.w, q.h) : 0;
+    out[c.i] = { ...out[c.i], piece: c.p.id, pname: c.p.name, by: "area", ...(rot ? { rot } : {}) };
+    left.set(c.p.id, (left.get(c.p.id) ?? 1) - 1);
+    guessed++;
+  }
+  return { meshes: out, guessed };
+}
+
+/** ชิ้นเล็กมาก (ด้าย · ป้าย · ฝีเข็ม) = พื้นที่ต่ำกว่า pct% ของทั้งหมด และยังไม่ได้ตั้ง */
+export function tinyMeshes(meshes: Pick<Lay3dMesh, "area" | "piece">[], pct = 1): number[] {
+  const total = meshes.reduce((s, m) => s + (m.area || 0), 0);
+  if (!total) return [];
+  return meshes.map((m, i) => (!m.piece && (m.area || 0) < (total * pct) / 100 ? i : -1)).filter((i) => i >= 0);
+}
+
 /** ชิ้นของกระเป๋าใบนี้ (ไซส์นี้): รหัสตรง → ชื่อตรง */
 export function meshPiece(m: Pick<Lay3dMesh, "piece" | "pname">, pieces: LayPiece[]): LayPiece | null {
   if (!m.piece || m.piece === "none") return null;
