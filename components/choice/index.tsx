@@ -5,7 +5,7 @@
  *   ปัญหาเดิม: ทุกตัวเลือกเป็นชิปกลม ๆ หน้าตาเดียวกัน (แผนก/เอกสาร/เหตุการณ์/ช่องทาง/ตำแหน่ง) → อ่านยาก ไม่รู้อันไหนทำอะไร
  *
  *   use="section"   เลือกหมวด (เปลี่ยนเนื้อหาข้างล่าง)       → แท็บขีดเส้นใต้ (ScrollTabs กลาง)
- *   use="one"       เลือก 1 จากไม่กี่อย่าง                   → สวิตช์กลุ่ม (พื้นเทา ตัวที่เลือกยกขาว)
+ *   use="one"       เลือก 1 จากไม่กี่อย่าง                   → สวิตช์กลุ่ม (พื้นเทา ตัวที่เลือกยกขาว) · fill = เต็มกว้างแบ่งเท่ากัน (แท็บในกล่องแคบ) · ตัวเลือกใส่ count = ป้ายตัวเลข
  *   use="action"    การกระทำ / เหตุการณ์ (เลือก 1)            → ไทล์ไอคอน (ไอคอนใหญ่บนชื่อ · เลือกแล้วสีหลักของธีม)
  *   use="switches"  เปิดหลายอย่างพร้อมกัน (เช่น ช่องทาง)       → การ์ดเปิด/ปิด (ไอคอนสีประจำ + สวิตช์ · ปิด = จาง)
  *   use="few"       เลือกหลายอันจากน้อย ๆ (≤ 4)               → ติ๊กเล็กเรียงแถว
@@ -48,6 +48,8 @@ export type ChoiceOption<K extends string = string> = {
   /** กดไม่ได้ (เช่น ไม่มีสิทธิ์) */
   disabled?: boolean;
   title?: string;
+  /** ป้ายตัวเลขกลมเล็กท้ายชื่อ (สวิตช์กลุ่ม one) — null/undefined = ไม่โชว์ */
+  count?: number | null;
 };
 
 type Base<K extends string> = {
@@ -62,6 +64,8 @@ type Base<K extends string> = {
   /** ยุบเมื่อเกินกี่ตัว (มือถือ < 768px) · false = ไม่ยุบ */
   collapseAtMobile?: number | false;
   placeholder?: string;
+  /** สวิตช์กลุ่ม (one) เต็มความกว้าง แบ่งเท่ากัน ชื่อยาวตัด … (ใช้เป็นแท็บในกล่องแคบ) */
+  fill?: boolean;
   className?: string;
 };
 type OneProps<K extends string> = Base<K> & { use: "section" | "one" | "action"; value: K | null; onChange: (key: K) => void };
@@ -170,7 +174,7 @@ export function Choice<K extends string>(props: ChoiceProps<K>) {
 }
 
 /** สวิตช์กลุ่ม / ไทล์ไอคอน — radiogroup + ลูกศรเลื่อน */
-function OneGroup<K extends string>({ use, options, value, onChange, disabled, label, lab, hint }: OneProps<K> & { lab: (o: ChoiceOption<K>) => string; hint: (o: ChoiceOption<K>) => string | null }) {
+function OneGroup<K extends string>({ use, options, value, onChange, disabled, label, lab, hint, fill }: OneProps<K> & { lab: (o: ChoiceOption<K>) => string; hint: (o: ChoiceOption<K>) => string | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const enabled = options.filter((o) => !o.disabled && !disabled);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -204,16 +208,19 @@ function OneGroup<K extends string>({ use, options, value, onChange, disabled, l
     );
   }
   return (
-    <div ref={ref} role="radiogroup" aria-label={aria} onKeyDown={onKey} className="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg bg-slate-100 p-0.5">
+    <div ref={ref} role="radiogroup" aria-label={aria} onKeyDown={onKey} className={`${fill ? "flex w-full" : "inline-flex max-w-full flex-wrap"} gap-0.5 rounded-lg bg-slate-100 p-0.5`}>
       {options.map((o) => {
         const on = o.key === value;
         const off = o.disabled || disabled;
         return (
-          <button key={o.key} type="button" role="radio" aria-checked={on} data-key={o.key} tabIndex={o.key === tabStop ? 0 : -1} disabled={off} title={o.title}
+          <button key={o.key} type="button" role="radio" aria-checked={on} data-key={o.key} tabIndex={o.key === tabStop ? 0 : -1} disabled={off} title={o.title ?? (fill ? lab(o) : undefined)}
             onClick={() => onChange(o.key)}
-            className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-[12px] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-40 ${on ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>
-            {o.icon && <Icon {...iconProps(o.icon)} size={13} />}
-            {lab(o)}
+            className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-[12px] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-40 ${fill ? "min-w-0 flex-1 justify-center !px-1.5" : ""} ${on ? `bg-white ${fill ? "font-semibold" : "font-medium"} text-slate-900 shadow-sm` : "text-slate-500 hover:text-slate-800"}`}>
+            {o.icon && <Icon {...iconProps(o.icon)} size={13} className="shrink-0" />}
+            {fill ? <span className="min-w-0 truncate">{lab(o)}</span> : lab(o)}
+            {o.count != null && (
+              <span className={`inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums ${on ? "bg-slate-700 text-white" : "bg-slate-200 text-slate-600"}`}>{o.count}</span>
+            )}
           </button>
         );
       })}

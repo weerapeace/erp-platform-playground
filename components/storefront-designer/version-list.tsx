@@ -44,7 +44,7 @@ export function PlatformDoneLogo({ code, done, size = 18, onClick, title }: { co
   return <button type="button" onClick={onClick} title={title} className="rounded p-0.5 hover:bg-slate-100">{body}</button>;
 }
 
-export function StorefrontVersionList({ wide = false }: { wide?: boolean }) {
+export function StorefrontVersionList({ wide = false, onCount }: { wide?: boolean; /** แจ้งจำนวนเวอร์ชัน (ไม่นับถังขยะ) ทุกครั้งที่โหลดใหม่ — ใช้ทำตัวเลขบนแท็บ */ onCount?: (n: number) => void }) {
   const t = useT();
   const toast = useToast();
   const { can, permsReady } = useAuth();
@@ -63,9 +63,13 @@ export function StorefrontVersionList({ wide = false }: { wide?: boolean }) {
 
   const load = useCallback(async () => {
     setErr(null);
-    try { setRows(await listStorefronts(trash)); }
+    try {
+      const r = await listStorefronts(trash);
+      setRows(r);
+      if (!trash) onCount?.(r.length);
+    }
     catch (e) { setErr((e as Error).message); setRows([]); }
-  }, [trash]);
+  }, [trash, onCount]);
   useEffect(() => { setRows(null); void load(); }, [load]);
 
   const run = async (key: string, fn: () => Promise<void>) => {
@@ -123,10 +127,18 @@ export function StorefrontVersionList({ wide = false }: { wide?: boolean }) {
           </button>
         )}
         {trash && <span className="text-xs font-semibold text-slate-600"><Icon value="i:trash" className="mr-1" />{t("ถังขยะ", "Trash")}</span>}
-        <button type="button" onClick={() => setTrash((v) => !v)}
-          className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50">
-          <Icon value={trash ? "i:arrow-left" : "i:trash"} />{trash ? t("กลับ", "Back") : t("ถังขยะ", "Trash")}
-        </button>
+        {/* ถังขยะ = ไอคอนอย่างเดียว ให้ "เวอร์ชันใหม่" เด่นปุ่มเดียว (2026-12-15) · ในถังขยะ = ปุ่ม "กลับ" มีชื่อ */}
+        {trash ? (
+          <button type="button" onClick={() => setTrash(false)}
+            className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50">
+            <Icon value="i:arrow-left" />{t("กลับ", "Back")}
+          </button>
+        ) : (
+          <button type="button" onClick={() => setTrash(true)} aria-label={t("ถังขยะ", "Trash")} title={t("ถังขยะ", "Trash")}
+            className="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-700">
+            <Icon value="i:trash" />
+          </button>
+        )}
       </div>
 
       {comparing && (

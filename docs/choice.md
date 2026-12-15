@@ -35,11 +35,12 @@ const docs: ChoiceOption[] = [{ key: "qt", label: "ใบเสนอราค�
 | prop | ความหมาย |
 |---|---|
 | `use` | หน้าที่ (ตารางข้างบน) — `section`/`one`/`action` ใช้ `value` + `onChange(key)` · ที่เหลือใช้ `values` + `onChange(keys)` |
-| `options[]` | `key` · `label` · `label_en` (ว่าง = ไทย) · `icon` (ชื่อ หรือ `i:key`) · `color` (#hex สีประจำ เช่น สีแบรนด์ LINE) · `hint` / `hint_en` · `disabled` (ไม่มีสิทธิ์) · `title` |
+| `options[]` | `key` · `label` · `label_en` (ว่าง = ไทย) · `icon` (ชื่อ หรือ `i:key`) · `color` (#hex สีประจำ เช่น สีแบรนด์ LINE) · `hint` / `hint_en` · `disabled` (ไม่มีสิทธิ์) · `title` · `count` (ป้ายตัวเลขกลมท้ายชื่อ — ใช้กับ `one`) |
 | `label` / `note` | หัวข้อเล็กของกลุ่ม (ตัวหนา ชัดกว่าข้อความทั่วไป) + ข้อความเล็กข้าง ๆ เช่น "ไม่เลือก = ทุกจอ" |
 | `disabled` | ทั้งกลุ่มกดไม่ได้ |
 | `collapseAt` / `collapseAtMobile` | ยุบเมื่อเกินกี่ตัว · `false` = ไม่ยุบ |
 | `placeholder` | ข้อความในดรอปดาวน์ตอนยังไม่เลือก |
+| `fill` | `one` เต็มความกว้าง แบ่งช่องเท่ากัน ชื่อยาวตัด … — ใช้เป็นแท็บในกล่องแคบแทนแท็บขีดเส้นใต้ที่ต้องเลื่อน |
 
 `ChoiceLabel` = หัวข้อเล็กแบบเดียวกัน ใช้เดี่ยว ๆ เหนือช่องอื่นได้ (เช่น เหนือตัวเลือกคน `UserPicker`)
 
@@ -57,6 +58,7 @@ const docs: ChoiceOption[] = [{ key: "qt", label: "ใบเสนอราค�
 - ห้ามวาดชิปกลม ๆ เป็นตัวเลือกเองในหน้า
 
 ## ใช้อยู่ที่
+- กล่องขวาหน้า `/tasks` (`app/tasks/overview-dashboard.tsx`): แท็บ แคมเปญ | หน้าร้าน = one + fill + count (2026-12-15)
 - ป๊อปตั้งค่าแจ้งเตือน (`components/flow-map/steps/alert-popup.tsx`): แผนก = section · เอกสาร = one · เหตุการณ์ = action (ไม่ยุบ) · ช่องทาง = switches · คนที่เกี่ยวกับใบ / ตำแหน่ง / จอทีวี = few · แผนกผู้รับ = many · ส่งเมื่อ = one · แท็บข้อความต่อช่องทาง = section
 
 ## รอย้าย (ยังไม่ทำ — เจ้าของยังไม่สั่ง)
