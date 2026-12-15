@@ -39,20 +39,22 @@ import { isTypingTarget } from "@/lib/board-kit";
 import { useUserPref } from "@/lib/use-user-pref";
 import { EV_DOCS, EV_DOC_KEYS } from "@/lib/doc-events";
 import {
+  WF_FX, WF_FX_META, type WfFx,
   WF_BOX, WF_CARD, WF_CREW, WF_FRAME_COLORS, WF_LIMIT, WF_NOTE_COLORS, WF_PAGE, WF_PAGE_MAX, WF_PIN, wfAutoCrew, wfBounds, wfInFrame, wfMoveFrame, wfNearestBox, wfOwnersOf, wfPageAutoLinks, wfPagePath, wfPageRef, wfToggleLink,
   type WfCard, type WfCrew, type WfPin, type WfFrame, type WfFrameColor, type WfLayout, type WfLink, type WfNote, type WfNoteColor, type WfPage, type WfPoint,
 } from "@/lib/workflow-canvas";
 
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { useVoiceStatus } from "@/components/voice-assistant/fab";
-import { FLOW_COLORS, FLOW_KIND_META, FLOW_PALETTE, autoEdgeLabel, makeFlowNode, newFlowId, toggleTodo, cleanTodos, type FlowColor, type FlowKind, type FlowScene, type FlowSceneNode } from "@/lib/flowchart";
+import { FLOW_COLORS, FLOW_KIND_META, FLOW_PALETTE, nodeColor, autoEdgeLabel, makeFlowNode, newFlowId, toggleTodo, cleanTodos, type FlowColor, type FlowKind, type FlowScene, type FlowSceneNode } from "@/lib/flowchart";
 import type { BoardApplyResult, BoardRefMap, BoardVoiceOp } from "@/lib/flowchart-voice";
 // ตัวแปลงคำสั่งเสียง/md โหลดเมื่อเปิดแผงเท่านั้น (หน้าไม่หนักขึ้นตอนเปิด)
 type BoardMods = typeof import("@/lib/flowchart-voice") & { sceneToMarkdown: typeof import("@/lib/flowchart-markdown").sceneToMarkdown };
 let boardModsP: Promise<BoardMods> | null = null;
 const loadBoardMods = () => (boardModsP ??= Promise.all([import("@/lib/flowchart-voice"), import("@/lib/flowchart-markdown")]).then(([v, m]) => ({ ...v, sceneToMarkdown: m.sceneToMarkdown })));
 import { WF_FLOW_MAX_EDGES, WF_FLOW_MAX_NODES, WF_INK_COLORS, thinInk, inkBounds, textToItems, wfBoxRef, wfDropRefs, wfEndOf, wfHasArrow, wfNoteRef, wfPageEnd, wfSearch, wfClipOf, wfParseClip, type WfHit, type WfInk } from "@/lib/workflow-canvas-draw";
-import { FlowEdgeBar, FlowEditPanel, FlowEdgesSvg, FlowItemBar, FlowItemView, InkSvg } from "./flow-layer";
+import { FlowEditPanel, FlowEdgesSvg, FlowInlineEdit, FlowItemView, InkSvg, WF_FX_CSS } from "./flow-layer";
 
 // ชิ้นของกระดานวาดกลาง (โหลดตอนกดเท่านั้น)
 const ShapePalette = dynamic(() => import("@/components/flowchart-board/shape-palette").then((m) => m.ShapePalette), { ssr: false });
@@ -105,10 +107,10 @@ const clampW = (v: number) => Math.max(-WF_LIMIT, Math.min(WF_LIMIT, v));
 type Tool = "select" | "hand" | "link" | "arrow" | "pen";
 type ArrowShape = "straight" | "curve" | "step";
 type Mode = "live" | "plan";
-type DragKind = "box" | "note" | "pan" | "crew" | "zone" | "link" | "card" | "frame" | "frameSize" | "pin" | "page" | "plink" | "flow" | "flowSize" | "ink";
+type DragKind = "box" | "note" | "pan" | "crew" | "zone" | "link" | "card" | "frame" | "frameSize" | "pin" | "page" | "plink" | "flow" | "flowSize" | "ink" | "marq" | "group";
 type Drag = { kind: DragKind; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; pick?: "box" | "crew" | "card" | "pin" | "page" | "flow" };
 type Rect = { x: number; y: number; w: number; h: number };
-type Inside = { keys: Set<string>; notes: Set<string>; crew: Set<string>; cards: Set<string>; pins: Set<string>; pages: Set<string>; flows: Set<string> };
+type Inside = { keys: Set<string>; notes: Set<string>; crew: Set<string>; cards: Set<string>; pins: Set<string>; pages: Set<string>; flows: Set<string>; ink: Set<string> };
 /** ภาพร่างจากเสียง/นำเข้า md (ยังไม่บันทึก) */
 type Ghost = { ops: BoardVoiceOp[]; refs: BoardRefMap; result: BoardApplyResult };
 const parseMode = (v: unknown): Mode | null => (v === "plan" || v === "live" ? v : null);
@@ -206,6 +208,13 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const [q, setQ] = useState("");
   const [hitIdx, setHitIdx] = useState(0);
   const [flash, setFlash] = useState<string | null>(null);
+  // เลือกหลายชิ้น (ลากคลุม) — คีย์ f:/b:/n:/p:/k:/c:
+  const [multi, setMulti] = useState<Set<string>>(() => new Set());
+  const [marq, setMarq] = useState<{ x0: number; y0: number; x1: number; y1: number; add: boolean } | null>(null);
+  const [editEdge, setEditEdge] = useState<string | null>(null);
+  const [setupFor, setSetupFor] = useState<string | null>(null);
+  const ctx = useContextMenu();
+  const ctxAt = useRef<{ ref: string | null; w: WfPoint }>({ ref: null, w: { x: 0, y: 0 } });
   const hover = useRef(false);
   const mmDrag = useRef(false);
   const frameInside = useRef<Inside | null>(null);
@@ -213,6 +222,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fitted = useRef(false);
   const animOn = anim && !reduced && !plan;
+  const fxOn = anim && !reduced;   // แอนิเมชันรายชิ้น + ลูกศรวิ่ง (โหมดวางแผนก็เล่น)
   const cardById = useMemo(() => new Map((planCards ?? []).map((c) => [c.id, c])), [planCards]);
   const ruleById = useMemo(() => new Map((rulePins ?? []).map((r) => [r.pid, r])), [rulePins]);
 
@@ -491,10 +501,12 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       if (e.code === "Space" && !e.ctrlKey && !e.metaKey && hover.current) { e.preventDefault(); if (!space) setSpace(true); return; }
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyY") { e.preventDefault(); redo(); }
-      else if (e.key === "Escape") { setSelLink(null); setLinkEnd(null); setAdding(false); setSelPage(null); setArrowFrom(null); setPop(null); pickOnly(null); if (tool === "arrow" || tool === "pen") setTool("select"); }
+      else if (e.key === "Escape") { setSelLink(null); setLinkEnd(null); setAdding(false); setSelPage(null); setArrowFrom(null); setPop(null); pickOnly(null); setMulti(new Set()); setEditEdge(null); if (tool === "arrow" || tool === "pen") setTool("select"); }
+      else if ((e.key === "Delete" || e.key === "Backspace") && canEdit && draw && multi.size) { e.preventDefault(); delMulti(); }
+      else if ((e.ctrlKey || e.metaKey) && e.code === "KeyA" && draw && canEdit && hover.current) { e.preventDefault(); selectAll(); }
       else if ((e.key === "Delete" || e.key === "Backspace") && selLink && canEdit) { e.preventDefault(); removeLinkLine(selLink); }
       else if ((e.key === "Delete" || e.key === "Backspace") && canEdit && (selFlow || selEdge || selInk)) { e.preventDefault(); if (selFlow) delFlow(selFlow); else if (selEdge) delEdge(selEdge); else if (selInk) delInk(selInk); }
-      else if ((e.ctrlKey || e.metaKey) && e.code === "KeyC" && selFlow && draw) copySel();
+      else if ((e.ctrlKey || e.metaKey) && e.code === "KeyC" && (selFlow || multi.size) && draw) copySel();
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyD" && selFlow && canEdit) { e.preventDefault(); dupFlow(selFlow); }
     };
     const onUp = (e: KeyboardEvent) => { if (e.code === "Space") setSpace(false); };
@@ -517,7 +529,15 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     if (kind === "pan" && !id && e.target !== e.currentTarget && !world.current?.contains(e.target as Node)) return;
     e.stopPropagation();
     if (middle) e.preventDefault();
-    if (kind === "pan" && !id) { setSelLink(null); setSelPage(null); pickOnly(null); setPop(null); }
+    if (kind === "pan" && !id) { setSelLink(null); setSelPage(null); pickOnly(null); setPop(null); setEditEdge(null); if (!e.shiftKey) setMulti(new Set()); }
+    // ลากที่ว่าง (เมาส์ · เครื่องมือเลือก) = ลากคลุมเลือกหลายชิ้น · เลื่อนจอ = Space ค้าง / ปุ่มกลาง / ล้อเมาส์ / เครื่องมือมือจับ
+    if (draw && canEdit && tool === "select" && kind === "pan" && !id && !middle && !space && e.pointerType === "mouse" && e.button === 0) {
+      const w = toWorld(e.clientX, e.clientY);
+      setMarq({ x0: w.x, y0: w.y, x1: w.x, y1: w.y, add: e.shiftKey });
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      setDrag({ kind: "marq", id: "", sx: e.clientX, sy: e.clientY, ox: 0, oy: 0, moved: false });
+      return;
+    }
     // ✏️ ปากกา: กดค้างแล้วลาก = วาดเส้น (ที่ไหนก็ได้)
     if (draw && canEdit && tool === "pen" && !middle && !space) {
       const w = toWorld(e.clientX, e.clientY);
@@ -539,7 +559,10 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     const pick = kind === "flow" ? "flow" as const : kind === "box" ? "box" as const : kind === "crew" ? "crew" as const : kind === "card" ? "card" as const : kind === "pin" ? "pin" as const : kind === "page" ? "page" as const : undefined;
     const panning = middle || space || tool === "hand";
     const editable = canEdit && tool === "select" && !panning && kind !== "pan";
-    const k: DragKind = editable ? kind : "pan";
+    let k: DragKind = editable ? kind : "pan";
+    // ลากชิ้นที่อยู่ในกลุ่มที่เลือก (ลากคลุม) = ย้ายทั้งกลุ่ม
+    const mref = multiRefOf(kind, id);
+    if (draw && editable && multi.size > 1 && mref && multi.has(mref)) k = "group";
     if (k === "link" || k === "plink") setLinkEnd(toWorld(e.clientX, e.clientY));
     const zone = k === "zone" ? zones?.find((z) => z.id === id) : undefined;
     const frame = k === "frame" || k === "frameSize" ? lay.frames.find((f) => f.id === id) : undefined;
@@ -551,7 +574,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       pins: new Set(lay.pins.filter((c) => !c.edge && wfInFrame(frame, c.x, c.y, WF_PIN.w, WF_PIN.h)).map((c) => c.id)),
       pages: new Set(lay.pages.filter((g) => wfInFrame(frame, g.x, g.y, WF_PAGE.w, WF_PAGE.h)).map((g) => g.id)),
       flows: new Set(lay.flow.nodes.filter((n) => n.type !== "zone" && wfInFrame(frame, n.position.x, n.position.y, n.width, n.height)).map((n) => n.id)),
-    } : null;
+      ink: new Set(lay.ink.filter((s) => { const b = inkBounds(s); return wfInFrame(frame, b.x, b.y, b.w, b.h); }).map((s) => s.id)),
+    } : k === "group" ? insideOfMulti(multi) : null;
     const p = k === "box" ? posOf(id) : k === "note" ? lay.notes.find((n) => n.id === id) ?? { x: 0, y: 0 }
       : k === "crew" ? crewById.get(id) ?? { x: 0, y: 0 } : k === "zone" ? (zone ? zonePos(zone) : { x: 0, y: 0 })
       : k === "card" ? lay.cards.find((c) => c.id === id) ?? { x: 0, y: 0 }
@@ -561,12 +585,13 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       : k === "flowSize" ? (() => { const n = flowById.get(id); return n ? { x: n.width, y: n.height } : { x: 0, y: 0 }; })()
 
       : k === "frame" ? frame ?? { x: 0, y: 0 } : k === "frameSize" ? (frame ? { x: frame.w, y: frame.h } : { x: 0, y: 0 })
-      : k === "link" || k === "plink" ? { x: 0, y: 0 } : { x: view.x, y: view.y };
+      : k === "link" || k === "plink" || k === "group" ? { x: 0, y: 0 } : { x: view.x, y: view.y };
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     setDrag({ kind: k, id, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, pick });
   };
   const move = (e: RPE) => {
     if (!drag) return;
+    if (drag.kind === "marq") { const w = toWorld(e.clientX, e.clientY); setMarq((m) => (m ? { ...m, x1: w.x, y1: w.y } : m)); return; }
     if (drag.kind === "ink") {
       const w = toWorld(e.clientX, e.clientY);
       setInkLive((s) => (s && s.pts.length < 2400 ? { ...s, pts: [...s.pts, Math.round(w.x), Math.round(w.y)] } : s));
@@ -592,6 +617,15 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const up = (e: RPE) => {
     const d = drag; setDrag(null);
     if (!d) return;
+    if (d.kind === "marq") {
+      const m = marq; setMarq(null);
+      if (!m || Math.abs(m.x1 - m.x0) + Math.abs(m.y1 - m.y0) < 6) return;
+      const hit = marqHits({ x: Math.min(m.x0, m.x1), y: Math.min(m.y0, m.y1), w: Math.abs(m.x1 - m.x0), h: Math.abs(m.y1 - m.y0) });
+      const next = new Set(m.add ? [...multi, ...hit] : hit);
+      if (next.size === 1) { const only = [...next][0]; setMulti(new Set()); if (only.startsWith("f:")) pickOnly("flow", only.slice(2)); else if (only.startsWith("k:")) pickOnly("ink", only.slice(2)); else setMulti(next); }
+      else setMulti(next);
+      return;
+    }
     if (d.kind === "ink") {
       const s = inkLive; setInkLive(null);
       if (s && s.pts.length >= 4) commit({ ...lay, ink: [...lay.ink, { ...s, pts: thinInk(s.pts) }].slice(-200) });
@@ -615,6 +649,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       return;
     }
     if (!d.moved) {
+      if (d.kind === "group") setMulti(new Set());
       if (d.pick === "box") {
         if (tool === "link" && canEdit && crewSel) toggleLink(crewSel, d.id);
         else onPick(d.id);
@@ -631,6 +666,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     if (live && d.kind === "crew") commit({ ...lay, crew: lay.crew.map((c) => (c.id === d.id ? { ...c, x: live.x, y: live.y } : c)) });
     if (live && d.kind === "frameSize") patchFrame(d.id, { w: live.x, h: live.y });
     if (live && d.kind === "pin") dropRule(d.id, { x: live.x + WF_PIN.w / 2, y: live.y + WF_PIN.h / 2 });
+    if (live && d.kind === "group" && frameInside.current) commit(moveGroup(frameInside.current, live.x - d.ox, live.y - d.oy));
     if (live && d.kind === "flow") patchFlow(d.id, (n) => ({ ...n, position: { x: live.x, y: live.y } }));
     if (live && d.kind === "flowSize") patchFlow(d.id, (n) => ({ ...n, width: live.x, height: live.y }));
     if (live && d.kind === "frame") {
@@ -652,7 +688,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     setLive(null); frameInside.current = null;
   };
   // ระหว่างลากกรอบ: ของข้างในเลื่อนตาม (ยังไม่บันทึกจนปล่อย)
-  const fOff = drag?.kind === "frame" && drag.moved && live && frameInside.current ? { dx: live.x - drag.ox, dy: live.y - drag.oy, inside: frameInside.current } : null;
+  const fOff = (drag?.kind === "frame" || drag?.kind === "group") && drag.moved && live && frameInside.current ? { dx: live.x - drag.ox, dy: live.y - drag.oy, inside: frameInside.current } : null;
   const shift = (p: WfPoint, set: keyof Inside, id: string): WfPoint => (fOff?.inside[set].has(id) ? { x: p.x + fOff.dx, y: p.y + fOff.dy } : p);
   const at = (k: string): WfPoint => (live && live.id === k && drag?.kind === "box" ? live : shift(posOf(k), "keys", k));
   const noteAt = (n: WfNote): WfPoint => (live && live.id === n.id && drag?.kind === "note" ? live : shift(n, "notes", n.id));
@@ -760,8 +796,9 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     navigator.clipboard.readText().then(pasteText).catch(() => toast.info(t("เบราว์เซอร์ไม่ให้อ่านคลิปบอร์ด — กด Ctrl+V บนแคนวาสแทน", "The browser blocked the clipboard — press Ctrl+V on the canvas instead")));
   };
   const copySel = () => {
-    if (!selFlow) return;
-    void navigator.clipboard?.writeText(wfClipOf(lay.flow, [selFlow])).then(() => toast.success(t("คัดลอกแล้ว — กด Ctrl+V เพื่อวาง", "Copied — press Ctrl+V to paste")));
+    const ids = multi.size ? [...multi].filter((r) => r.startsWith("f:")).map((r) => r.slice(2)) : selFlow ? [selFlow] : [];
+    if (!ids.length) return;
+    void navigator.clipboard?.writeText(wfClipOf(lay.flow, ids)).then(() => toast.success(t("คัดลอกแล้ว — กด Ctrl+V เพื่อวาง", "Copied — press Ctrl+V to paste")));
   };
   // 🎤 สั่งด้วยเสียง / 📄 นำเข้า md (ข้อ 3, 4) — ตัวกลางของกระดานวาด: ดูภาพร่างเส้นประก่อน แล้วกด "ใส่ลงกระดาน"
   const [bm, setBm] = useState<BoardMods | null>(null);
@@ -810,6 +847,199 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   useEffect(() => { setHitIdx(0); }, [q]);
   useEffect(() => { if (!flash) return; const tm = setTimeout(() => setFlash(null), 1800); return () => clearTimeout(tm); }, [flash]);
   const flashRect = flash ? hits.find((h) => `${h.kind}:${h.id}` === flash) ?? null : null;
+
+  // ── เลือกหลายชิ้น (ลากคลุม) · ย้ายกลุ่ม · ลบกลุ่ม ──
+  const multiRefOf = (kind: DragKind, id: string): string | null =>
+    kind === "flow" ? `f:${id}` : kind === "ink" && id ? `k:${id}` : kind === "box" ? `b:${id}` : kind === "note" ? `n:${id}` : kind === "page" ? `p:${id}` : kind === "crew" ? `c:${id}` : null;
+  const hitRect = (a: Rect, b: Rect) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const marqHits = (r: Rect): string[] => [
+    ...lay.flow.nodes.filter((n) => hitRect(r, { x: n.position.x, y: n.position.y, w: n.width, h: n.height })).map((n) => `f:${n.id}`),
+    ...nodes.filter((n) => hitRect(r, { ...posOf(n.key), ...WF_BOX })).map((n) => `b:${n.key}`),
+    ...lay.notes.filter((n) => hitRect(r, { x: n.x, y: n.y, w: n.w ?? 180, h: 60 })).map((n) => `n:${n.id}`),
+    ...lay.pages.filter((g) => hitRect(r, { x: g.x, y: g.y, ...WF_PAGE })).map((g) => `p:${g.id}`),
+    ...lay.ink.filter((s) => hitRect(r, inkBounds(s))).map((s) => `k:${s.id}`),
+    ...lay.crew.filter((c) => hitRect(r, { x: c.x, y: c.y, ...WF_CREW })).map((c) => `c:${c.id}`),
+  ];
+  const insideOfMulti = (m: Set<string>): Inside => {
+    const of = (pre: string) => new Set([...m].filter((x) => x.startsWith(pre)).map((x) => x.slice(2)));
+    return { keys: of("b:"), notes: of("n:"), crew: of("c:"), cards: new Set(), pins: new Set(), pages: of("p:"), flows: of("f:"), ink: of("k:") };
+  };
+  const moveGroup = (ins: Inside, dx: number, dy: number): WfLayout => {
+    const pos = { ...lay.pos };
+    for (const k of ins.keys) { const p = posOf(k); pos[k] = { x: p.x + dx, y: p.y + dy }; }
+    return {
+      ...lay, pos,
+      notes: lay.notes.map((n) => (ins.notes.has(n.id) ? { ...n, x: n.x + dx, y: n.y + dy } : n)),
+      crew: lay.crew.map((c) => (ins.crew.has(c.id) ? { ...c, x: c.x + dx, y: c.y + dy } : c)),
+      pages: lay.pages.map((g) => (ins.pages.has(g.id) ? { ...g, x: g.x + dx, y: g.y + dy } : g)),
+      flow: { ...lay.flow, nodes: lay.flow.nodes.map((n) => (ins.flows.has(n.id) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n)) },
+      ink: lay.ink.map((s) => (ins.ink.has(s.id) ? { ...s, pts: s.pts.map((v, i) => v + (i % 2 ? dy : dx)) } : s)),
+    };
+  };
+  const delMulti = () => {
+    const ins = insideOfMulti(multi);
+    const n = ins.flows.size + ins.notes.size + ins.pages.size + ins.ink.size;
+    if (!n) { toast.info(t("กล่องสถานะและคน ลบจากแคนวาสไม่ได้ — เลือกชิ้นที่วาดเอง", "Steps and people can't be deleted here — pick items you drew")); return; }
+    const pageRefs = new Set([...ins.pages].map((id) => wfPageRef(id)));
+    commit({
+      ...lay,
+      flow: wfDropRefs(lay.flow, [...ins.flows, ...[...ins.notes].map(wfNoteRef), ...[...ins.pages].map(wfPageEnd)]),
+      notes: lay.notes.filter((x) => !ins.notes.has(x.id)),
+      pages: lay.pages.filter((x) => !ins.pages.has(x.id)),
+      plinks: lay.plinks.filter((l) => !pageRefs.has(l.a) && !pageRefs.has(l.b)),
+      poff: lay.poff.filter((o) => !ins.pages.has(o.split(">")[0])),
+      ink: lay.ink.filter((x) => !ins.ink.has(x.id)),
+      fx: Object.fromEntries(Object.entries(lay.fx).filter(([k]) => !multi.has(k))),
+    });
+    setMulti(new Set()); pickOnly(null);
+    toast.undo(t(`ลบ ${n} ชิ้นแล้ว`, `Deleted ${n} items`), () => undo());
+  };
+  const selectAll = () => { pickOnly(null); setMulti(new Set(marqHits({ x: -WF_LIMIT, y: -WF_LIMIT, w: WF_LIMIT * 2, h: WF_LIMIT * 2 }))); };
+
+  // ── แอนิเมชันรายชิ้น + ลูกศรวิ่ง ──
+  const setFx = (refs: string[], v: WfFx | null) => {
+    const fx = { ...lay.fx };
+    for (const r of refs) { if (!/^[bfnp]:/.test(r)) continue; if (v) fx[r] = v; else delete fx[r]; }
+    commit({ ...lay, fx });
+  };
+  const fxCls = (ref: string) => (fxOn && lay.fx[ref] ? `wf-fx-${lay.fx[ref]}` : "");
+  const nodeByKey = useMemo(() => new Map(nodes.map((n) => [n.key, n])), [nodes]);
+  const edgeRuns = (e: FlowScene["edges"][number]) => {
+    if (!fxOn) return false;
+    if (e.anim) return e.anim === "on";
+    // อัตโนมัติ (ข้อ 6): วิ่งเมื่อขั้นปลายทางมีงานอยู่
+    const r = wfEndOf(e.target);
+    return r.kind === "box" && (nodeByKey.get(r.key)?.count ?? 0) > 0;
+  };
+  const inMulti = (ref: string) => multi.has(ref);
+
+  // ── เมนูคลิกขวา (ของกลาง useContextMenu · มือถือ = กดค้าง) ──
+  const EDGE_COLORS = ["#64748b", "#7c3aed", "#2563eb", "#059669", "#d97706", "#e11d48"];
+  const fxMenu = (refs: string[]): ContextMenuItem => {
+    const cur = refs.length === 1 ? lay.fx[refs[0]] : undefined;
+    return { key: "fx", type: "submenu", icon: "i:sparkles", label: t("แอนิเมชัน", "Animation"), items: [
+      { key: "fx-none", type: "radio", checked: !cur, label: t("ไม่มี", "None"), onSelect: () => setFx(refs, null) },
+      ...WF_FX.map((f): ContextMenuItem => ({ key: `fx-${f}`, type: "radio", checked: cur === f, label: t(WF_FX_META[f].th, WF_FX_META[f].en), onSelect: () => setFx(refs, f) })),
+    ] };
+  };
+  const colorMenu = (cur: FlowColor | undefined, set: (c: FlowColor) => void): ContextMenuItem => ({ key: "color", type: "submenu", icon: "i:palette", label: t("สี", "Colour"),
+    items: FLOW_COLORS.map((c): ContextMenuItem => ({ key: `c-${c}`, type: "radio", checked: cur === c, label: t(FLOW_PALETTE[c].th, FLOW_PALETTE[c].en), onSelect: () => set(c) })) });
+  const edgeAnimMenu = (ids: string[]): ContextMenuItem => {
+    const cur = ids.length === 1 ? lay.flow.edges.find((e) => e.id === ids[0])?.anim : undefined;
+    const set = (v: "on" | "off" | null) => setFlow({ ...lay.flow, edges: lay.flow.edges.map((e) => { if (!ids.includes(e.id)) return e; const { anim: _a, ...rest } = e; void _a; return v ? { ...rest, anim: v } : rest; }) });
+    return { key: "eanim", type: "submenu", icon: "i:sparkles", label: t("แอนิเมชันเส้น", "Line animation"), items: [
+      { key: "auto", type: "radio", checked: !cur, label: t("อัตโนมัติ (วิ่งเมื่อขั้นปลายทางมีงาน)", "Auto (runs when the next step has work)"), onSelect: () => set(null) },
+      { key: "on", type: "radio", checked: cur === "on", label: t("วิ่งตลอด", "Always run"), onSelect: () => set("on") },
+      { key: "off", type: "radio", checked: cur === "off", label: t("ไม่วิ่ง", "Don't run"), onSelect: () => set("off") },
+    ] };
+  };
+  const menuFor = (ref: string | null, w: WfPoint): ContextMenuItem[] => {
+    if (!draw) return [];
+    const paste: ContextMenuItem = { key: "paste", icon: "i:clipboard", label: t("วาง", "Paste"), hint: "Ctrl+V", onSelect: pasteFromClipboard };
+    if (!ref) return [
+      ...(canEdit ? [
+        { key: "add-step", icon: FLOW_KIND_META.step.icon, label: t("เพิ่มกล่องตรงนี้", "Add a box here"), onSelect: () => addFlow("step", undefined, { x: w.x - 85, y: w.y - 32 }, true) },
+        { key: "add-text", icon: FLOW_KIND_META.text.icon, label: t("เพิ่มข้อความตรงนี้", "Add text here"), onSelect: () => addFlow("text", undefined, { x: w.x - 60, y: w.y - 14 }, true) },
+        { key: "add-note", icon: "i:note", label: t("เพิ่มโน้ต", "Add note"), onSelect: addNote },
+        paste,
+        { type: "divider", key: "d1" } as ContextMenuItem,
+        { key: "all", icon: "i:select-all", label: t("เลือกทั้งหมด", "Select all"), hint: "Ctrl+A", onSelect: selectAll },
+      ] : []),
+      { key: "fit", icon: "i:scan", label: t("พอดีจอ", "Fit to screen"), hint: "F", onSelect: fit },
+    ];
+    if (!canEdit) return [];
+    // กลุ่มที่ลากคลุมไว้
+    if (multi.size > 1 && multi.has(ref)) {
+      const refs = [...multi], flows = refs.filter((r) => r.startsWith("f:")).map((r) => r.slice(2));
+      return [
+        { type: "section", key: "s", label: t(`เลือกอยู่ ${refs.length} ชิ้น`, `${refs.length} selected`) },
+        fxMenu(refs),
+        ...(flows.length ? [colorMenu(undefined, (c) => setFlow({ ...lay.flow, nodes: lay.flow.nodes.map((n) => (flows.includes(n.id) ? { ...n, data: { ...n.data, color: c } } : n)) }))] : []),
+        ...(flows.length ? [{ key: "copy", icon: "i:copy", label: t("คัดลอก", "Copy"), hint: "Ctrl+C", onSelect: copySel }] : []),
+        { key: "clear", icon: "i:x", label: t("เลิกเลือก", "Clear selection"), hint: "Esc", onSelect: () => setMulti(new Set()) },
+        { key: "del", icon: "i:trash", label: t("ลบที่เลือก", "Delete selected"), hint: "Del", danger: true, onSelect: delMulti },
+      ];
+    }
+    const [pre, id] = [ref.slice(0, 1), ref.slice(2)];
+    if (pre === "f") {
+      const n = flowById.get(id); if (!n) return [];
+      pickOnly("flow", id);
+      const setup = n.type === "file" || n.type === "folder" || n.type === "storage" || n.type === "appicon" || n.type === "bullet";
+      return [
+        { key: "edit", icon: "i:pencil", label: t("แก้ข้อความ", "Edit text"), hint: t("ดับเบิลคลิก", "Double-click"), onSelect: () => setEditFlow(id) },
+        ...(setup ? [{ key: "setup", icon: "i:settings", label: n.type === "file" ? t("ชนิดไฟล์…", "File types…") : n.type === "folder" ? t("ที่อยู่โฟลเดอร์…", "Folder path…") : n.type === "storage" ? t("เลือกที่เก็บ…", "Pick storage…") : n.type === "appicon" ? t("เปลี่ยนไอคอนแอป…", "Change app icon…") : t("แบบรายการ…", "List style…"),
+          onSelect: () => (n.type === "storage" ? setPlaceFor(id) : n.type === "appicon" ? setAppFor(id) : setSetupFor(id)) }] : []),
+        ...(n.type !== "appicon" ? [colorMenu(nodeColor(n.type, n.data), (c) => patchFlow(id, (x) => ({ ...x, data: { ...x.data, color: c } })))] : []),
+        fxMenu([ref]),
+        { key: "arrow", icon: "i:arrows-horizontal", label: t("ลากลูกศรจากชิ้นนี้", "Draw an arrow from here"), onSelect: () => { setTool("arrow"); setArrowFrom(id); } },
+        { key: "dup", icon: "i:copy", label: t("ทำซ้ำ", "Duplicate"), hint: "Ctrl+D", onSelect: () => dupFlow(id) },
+        { key: "order", type: "submenu", icon: "i:stack-2", label: t("หน้า / หลัง", "Order"), items: [
+          { key: "front", label: t("ไว้หน้าสุด", "Bring to front"), onSelect: () => setFlow({ ...lay.flow, nodes: [...lay.flow.nodes.filter((x) => x.id !== id), n] }) },
+          { key: "back", label: t("ไว้หลังสุด", "Send to back"), onSelect: () => setFlow({ ...lay.flow, nodes: [n, ...lay.flow.nodes.filter((x) => x.id !== id)] }) },
+        ] },
+        { key: "del", icon: "i:trash", label: t("ลบ", "Delete"), hint: "Del", danger: true, onSelect: () => delFlow(id) },
+      ];
+    }
+    if (pre === "e") {
+      const e = lay.flow.edges.find((x) => x.id === id); if (!e) return [];
+      pickOnly("edge", id);
+      return [
+        { key: "label", icon: "i:pencil", label: t("ใส่ข้อความบนเส้น", "Add a line label"), hint: t("ดับเบิลคลิก", "Double-click"), onSelect: () => setEditEdge(id) },
+        { key: "shape", type: "submenu", icon: "i:route", label: t("แบบเส้น", "Line style"), items: (["straight", "curve", "step"] as const).map((sh): ContextMenuItem => ({ key: sh, type: "radio", checked: (e.shape ?? "step") === sh, label: sh === "straight" ? t("ตรง", "Straight") : sh === "curve" ? t("โค้ง", "Curved") : t("หักมุม", "Elbow"), onSelect: () => setEdgeShape(id, sh) })) },
+        edgeAnimMenu([id]),
+        { key: "ecolor", type: "submenu", icon: "i:palette", label: t("สีเส้น", "Line colour"), items: EDGE_COLORS.map((c, i): ContextMenuItem => ({ key: c, type: "radio", checked: (e.color ?? "#64748b") === c, label: [t("เทา", "Grey"), t("ม่วง", "Violet"), t("ฟ้า", "Blue"), t("เขียว", "Green"), t("ส้ม", "Amber"), t("แดง", "Red")][i], onSelect: () => patchEdge(id, i === 0 ? { color: undefined } : { color: c }) })) },
+        { key: "flip", icon: "i:arrows-exchange", label: t("สลับทิศ", "Reverse"), onSelect: () => patchEdge(id, { source: e.target, target: e.source }) },
+        { key: "del", icon: "i:trash", label: t("ลบลูกศร", "Delete arrow"), hint: "Del", danger: true, onSelect: () => delEdge(id) },
+      ];
+    }
+    if (pre === "k") {
+      const s = lay.ink.find((x) => x.id === id); if (!s) return [];
+      pickOnly("ink", id);
+      return [
+        { key: "kcolor", type: "submenu", icon: "i:palette", label: t("สีเส้น", "Line colour"), items: WF_INK_COLORS.map((c, i): ContextMenuItem => ({ key: c, type: "radio", checked: s.color === c, label: `${t("สี", "Colour")} ${i + 1}`, onSelect: () => commit({ ...lay, ink: lay.ink.map((x) => (x.id === id ? { ...x, color: c } : x)) }) })) },
+        { key: "del", icon: "i:trash", label: t("ลบเส้นปากกา", "Delete pen line"), hint: "Del", danger: true, onSelect: () => delInk(id) },
+      ];
+    }
+    if (pre === "b") {
+      const n = nodeByKey.get(id); if (!n) return [];
+      return [
+        { type: "section", key: "s", label: n.label },
+        fxMenu([ref]),
+        { key: "icon", icon: "i:sparkles", label: t("เปลี่ยนไอคอน…", "Change icon…"), onSelect: () => setIconFor(id) },
+        { key: "arrow", icon: "i:arrows-horizontal", label: t("ลากลูกศรจากขั้นนี้", "Draw an arrow from this step"), onSelect: () => { setTool("arrow"); setArrowFrom(wfBoxRef(id)); } },
+        ...(onRuleNew ? [{ key: "rule", icon: "i:bolt", label: t("อัตโนมัติ / แจ้งเตือน…", "Automation / alert…"), onSelect: () => onRuleNew(id) }] : []),
+      ];
+    }
+    if (pre === "n") {
+      const n = lay.notes.find((x) => x.id === id); if (!n) return [];
+      return [
+        { key: "edit", icon: "i:pencil", label: t("แก้โน้ต", "Edit note"), onSelect: () => setEditNote(id) },
+        { key: "ncolor", type: "submenu", icon: "i:palette", label: t("สี", "Colour"), items: WF_NOTE_COLORS.map((c, i): ContextMenuItem => ({ key: c, type: "radio", checked: n.color === c, label: `${t("สี", "Colour")} ${i + 1}`, onSelect: () => patchNote(id, { color: c }) })) },
+        fxMenu([ref]),
+        { key: "arrow", icon: "i:arrows-horizontal", label: t("ลากลูกศรจากโน้ตนี้", "Draw an arrow from this note"), onSelect: () => { setTool("arrow"); setArrowFrom(wfNoteRef(id)); } },
+        { key: "del", icon: "i:trash", label: t("ลบโน้ต", "Delete note"), danger: true, onSelect: () => { delNote(id); toast.undo(t("ลบโน้ตแล้ว", "Note deleted"), () => undo()); } },
+      ];
+    }
+    if (pre === "p") {
+      const g = pageById.get(id); if (!g) return [];
+      return [
+        { type: "section", key: "s", label: g.label },
+        { key: "edit", icon: "i:pencil", label: t("แก้การ์ดหน้า", "Edit page card"), onSelect: () => setEditPage(id) },
+        fxMenu([ref]),
+        { key: "arrow", icon: "i:arrows-horizontal", label: t("ลากลูกศรจากการ์ดนี้", "Draw an arrow from this card"), onSelect: () => { setTool("arrow"); setArrowFrom(wfPageEnd(id)); } },
+        { key: "del", icon: "i:trash", label: t("เอาออกจากแคนวาส", "Remove from canvas"), danger: true, onSelect: () => delPage(id) },
+      ];
+    }
+    return [];
+  };
+  /** ไม่เปิดเมนูคลิกขวาของแคนวาสบนแถบเครื่องมือ / ช่องพิมพ์ / แผงลอย */
+  const ctxSkip = (el: EventTarget | null) => !!(el as Element | null)?.closest?.("[data-board-toolbox],[data-wf-scroll],input,textarea,select,[role=dialog]");
+  const ctxBind = ctx.bind(() => menuFor(ctxAt.current.ref, ctxAt.current.w));
+  /** จำว่ากด/คลิกขวาที่ชิ้นไหน (data-wf-ref ของชิ้นที่ใกล้ที่สุด) */
+  const noteCtxTarget = (e: { target: EventTarget | null; clientX: number; clientY: number }) => {
+    const el = (e.target as Element | null)?.closest?.("[data-wf-ref]");
+    ctxAt.current = { ref: el?.getAttribute("data-wf-ref") ?? null, w: toWorld(e.clientX, e.clientY) };
+  };
 
   // ── เส้น ──
   const center = (k: string) => { const p = at(k); return { x: p.x + WF_BOX.w / 2, y: p.y + WF_BOX.h / 2 }; };
@@ -872,76 +1102,85 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const selPageLine = selLink && (selLink.startsWith("pa:") || selLink.startsWith("pm:")) ? [...autoPaths, ...manualPaths].find((x) => x.id === selLink) ?? null : null;
 
   const selNode = nodes.find((n) => n.key === sel);
-  const decoTools: BoardTool[] = [
-    ...(stage ? [{ key: "frame", stack: "add", icon: "i:layout-board", label: t("เพิ่มกรอบจัดกลุ่ม", "Add a group frame"), hotkey: "G", onClick: addFrame }] : []),
-    { key: "icon", stack: "add", icon: "i:sparkles", label: selNode ? t(`ไอคอน “${selNode.label}”`, `Icon for “${selNode.label}”`) : t("ไอคอน (เลือกกล่องก่อน)", "Icon (pick a box first)"), hotkey: "I", disabled: !selNode, onClick: () => selNode && setIconFor(selNode.key) },
-    { key: "note", stack: "add", icon: "i:note", label: t("เพิ่มโน้ต", "Add note"), hotkey: "N", onClick: addNote },
-    { key: "page", icon: "i:file-plus", label: t("เพิ่มหน้าใน ERP", "Add an ERP page"), hotkey: "E", active: pagePick, onClick: () => setPagePick(true) },
-  ];
   const historyTools: BoardTool[] = [
     { key: "undo", icon: "i:arrow-back-up", label: t("ย้อนกลับ", "Undo"), hint: "Ctrl+Z", disabled: !past.current.length, onClick: undo },
     { key: "redo", icon: "i:arrow-forward-up", label: t("ทำซ้ำ", "Redo"), hint: "Ctrl+Shift+Z", disabled: !future.current.length, onClick: redo },
   ];
-  const groups: BoardToolGroup[] = [
-    { key: "nav", label: t("ทั่วไป", "General"), tools: [
-      { key: "select", stack: "pick", icon: "i:pointer", label: canEdit ? t("เลือก / ลากจัด", "Select / arrange") : t("เลือก", "Select"), hotkey: "V", active: tool === "select", onClick: () => setTool("select") },
-      { key: "hand", stack: "pick", icon: "i:hand-stop", label: t("เลื่อนกระดาน (หรือ Space ค้าง)", "Pan (or hold Space)"), hotkey: "H", active: tool === "hand", onClick: () => setTool("hand") },
-      { key: "fit", stack: "zoom", icon: "i:scan", label: t("พอดีจอ", "Fit"), hotkey: "F", onClick: fit },
-      { key: "zin", stack: "zoom", icon: "i:zoom-in", label: t("ซูมเข้า", "Zoom in"), hint: "Ctrl+ลูกกลิ้ง", onClick: () => zoomBy(1.2) },
-      { key: "zout", stack: "zoom", icon: "i:zoom-out", label: t("ซูมออก", "Zoom out"), onClick: () => zoomBy(1 / 1.2) },
-    ] },
-    { key: "show", label: t("แสดง", "Show"), tools: [
-      ...(stage ? [{ key: "mode", stack: "show", icon: "i:clipboard-list", label: plan ? t("โหมดวางแผน (กดเพื่อดูงานสด)", "Planning mode (click for live work)") : t("โหมดดูงานสด (กดเพื่อวางแผน)", "Live mode (click to plan)"), hotkey: "M", active: plan, onClick: () => setMode(plan ? "live" : "plan") }] : []),
-      ...(!plan ? [{ key: "people", stack: "show", icon: "i:users", label: t("คนถืองาน", "Who holds work"), hotkey: "P", active: showPeople, onClick: () => setShowPeople((v) => !v) }] : []),
-      ...(rulePins ? [
-        { key: "lay-alert", stack: "show", icon: "i:bell", label: layers.alert ? t("ซ่อนการ์ดแจ้งเตือน", "Hide alert cards") : t("แสดงการ์ดแจ้งเตือน", "Show alert cards"), active: layers.alert, onClick: () => setLayers({ ...layers, alert: !layers.alert }) },
-        { key: "lay-auto", stack: "show", icon: "i:bolt", label: layers.auto ? t("ซ่อนการ์ดอัตโนมัติ", "Hide automation cards") : t("แสดงการ์ดอัตโนมัติ", "Show automation cards"), active: layers.auto, onClick: () => setLayers({ ...layers, auto: !layers.auto }) },
-      ] : []),
-      { key: "anim", stack: "show", icon: animOn ? "i:player-pause" : "i:player-play", label: reduced ? t("ภาพเคลื่อนไหว (เครื่องปิดไว้)", "Motion (off on this device)") : t("ภาพเคลื่อนไหว", "Motion"), hotkey: "A", active: animOn, disabled: reduced || plan, onClick: () => setAnim((v) => !v) },
-    ] },
-    ...(canEdit ? [{ key: "edit", label: t("แต่ง", "Decorate"), tools: [
-      ...(stage ? [
-        { key: "crew", stack: "crew", icon: "i:user-plus", label: t("เพิ่มคนบนแคนวาส", "Add a person"), hotkey: "C", active: adding, onClick: () => setAdding((v) => !v) },
-        { key: "link", stack: "crew", icon: "i:link", label: crewSel ? t("ผูกคน: แตะกล่องเพื่อผูก/เลิกผูก", "Link: tap a step to link/unlink") : t("ผูกคน (เลือกคนก่อน)", "Link (pick a person first)"), hotkey: "L", active: tool === "link", onClick: () => setTool(tool === "link" ? "select" : "link") },
-        ...(people ? [{ key: "auto", stack: "crew", icon: "i:users-group", label: t("วางทีมอัตโนมัติ (คนที่ถืองาน)", "Auto-place team (people holding work)"), onClick: autoCrew }] : []),
-      ] : []),
-      ...(draw ? [] : decoTools),
-    ] }] : []),
-    ...(canEdit && !draw ? [{ key: "history", label: t("ย้อน", "History"), tools: historyTools }] : []),
-  ];
+  const navGroup: BoardToolGroup = { key: "nav", label: t("ทั่วไป", "General"), tools: [
+    { key: "select", stack: "pick", icon: "i:pointer", label: canEdit ? (draw ? t("เลือก / ลากคลุมเลือกหลายชิ้น", "Select / drag to box-select") : t("เลือก / ลากจัด", "Select / arrange")) : t("เลือก", "Select"), hotkey: "V", active: tool === "select", onClick: () => setTool("select") },
+    { key: "hand", stack: "pick", icon: "i:hand-stop", label: t("เลื่อนกระดาน (หรือ Space ค้าง)", "Pan (or hold Space)"), hotkey: "H", active: tool === "hand", onClick: () => setTool("hand") },
+    { key: "fit", stack: "zoom", icon: "i:scan", label: t("พอดีจอ", "Fit"), hotkey: "F", onClick: fit },
+    { key: "zin", stack: "zoom", icon: "i:zoom-in", label: t("ซูมเข้า", "Zoom in"), hint: "Ctrl+ลูกกลิ้ง", onClick: () => zoomBy(1.2) },
+    { key: "zout", stack: "zoom", icon: "i:zoom-out", label: t("ซูมออก", "Zoom out"), onClick: () => zoomBy(1 / 1.2) },
+  ] };
+  const showGroup: BoardToolGroup = { key: "show", label: t("แสดง", "Show"), tools: [
+    ...(stage ? [{ key: "mode", stack: "show", icon: "i:clipboard-list", label: plan ? t("โหมดวางแผน (กดเพื่อดูงานสด)", "Planning mode (click for live work)") : t("โหมดดูงานสด (กดเพื่อวางแผน)", "Live mode (click to plan)"), hotkey: "M", active: plan, onClick: () => setMode(plan ? "live" : "plan") }] : []),
+    ...(!plan ? [{ key: "people", stack: "show", icon: "i:users", label: t("คนถืองาน", "Who holds work"), hotkey: "P", active: showPeople, onClick: () => setShowPeople((v) => !v) }] : []),
+    ...(rulePins ? [
+      { key: "lay-alert", stack: "show", icon: "i:bell", label: layers.alert ? t("ซ่อนการ์ดแจ้งเตือน", "Hide alert cards") : t("แสดงการ์ดแจ้งเตือน", "Show alert cards"), active: layers.alert, onClick: () => setLayers({ ...layers, alert: !layers.alert }) },
+      { key: "lay-auto", stack: "show", icon: "i:bolt", label: layers.auto ? t("ซ่อนการ์ดอัตโนมัติ", "Hide automation cards") : t("แสดงการ์ดอัตโนมัติ", "Show automation cards"), active: layers.auto, onClick: () => setLayers({ ...layers, auto: !layers.auto }) },
+    ] : []),
+    { key: "anim", stack: "show", icon: fxOn ? "i:player-pause" : "i:player-play", label: reduced ? t("ภาพเคลื่อนไหว (เครื่องปิดไว้)", "Motion (off on this device)") : t("ภาพเคลื่อนไหว", "Motion"), hotkey: "A", active: draw ? fxOn : animOn, disabled: reduced || (plan && !draw), onClick: () => setAnim((v) => !v) },
+  ] };
+  const crewTools: BoardTool[] = stage ? [
+    { key: "crew", stack: draw ? undefined : "crew", icon: "i:user-plus", label: t("เพิ่มคนบนแคนวาส", "Add a person"), hotkey: "C", active: adding, onClick: () => setAdding((v) => !v) },
+    { key: "link", stack: draw ? undefined : "crew", icon: "i:link", label: crewSel ? t("ผูกคน: แตะกล่องเพื่อผูก/เลิกผูก", "Link: tap a step to link/unlink") : t("ผูกคน (เลือกคนก่อน)", "Link (pick a person first)"), hotkey: "L", active: tool === "link", onClick: () => setTool(tool === "link" ? "select" : "link") },
+    ...(people ? [{ key: "auto", stack: draw ? undefined : "crew", icon: "i:users-group", label: t("วางทีมอัตโนมัติ (คนที่ถืองาน)", "Auto-place team (people holding work)"), onClick: autoCrew }] : []),
+  ] : [];
 
-  // ✏️ แถบบน (แบบ A) — ลำดับตามกระดานวาด · มือถือ = รวมปุ่มเพิ่มของเป็นกลุ่มเดียว (แตะแล้วเลือก)
+  // ✏️ แบบแผนงาน (เจ้าของเลือก 2026-12-15 รอบ 2): คน/แสดงผล/ย้อน = แถบบน · เครื่องมือวาด = แถบซ้าย (กางคอลัมน์เพิ่มตามที่จำเป็น)
   const phone = fs.phone;
   const add = (key: string, kind: FlowKind, hotkey?: string, edit = false): BoardTool => ({ key, stack: phone ? "add" : undefined, icon: FLOW_KIND_META[kind].icon, label: t(FLOW_KIND_META[kind].th, FLOW_KIND_META[kind].en), hotkey, onClick: () => addFlow(kind, undefined, undefined, edit) });
   const arrowTool = (s: ArrowShape, icon: string, th: string, en: string, hotkey?: string): BoardTool => ({ key: `arrow-${s}`, stack: phone ? "arrow" : undefined, icon, label: t(`ลูกศร${th}`, `${en} arrow`), hotkey, active: tool === "arrow" && arrowShape === s,
     onClick: () => { if (tool === "arrow" && arrowShape === s) { setTool("select"); setArrowFrom(null); } else { setArrowShape(s); setTool("arrow"); setArrowFrom(null); pickOnly(null); } } });
-  const topGroups: BoardToolGroup[] = !draw ? [] : canEdit ? [
-    { key: "assist", label: t("ช่วยสร้าง", "Assist"), tools: [
-      ...(voice?.enabled ? [{ key: "voice", icon: "i:microphone", label: t("สั่งด้วยเสียง", "Voice"), active: panel === "voice", onClick: () => openPanel(panel === "voice" ? null : "voice") }] : []),
-      { key: "md", icon: "i:file-import", label: t("นำเข้า md", "Import md"), active: panel === "md", onClick: () => openPanel(panel === "md" ? null : "md") },
-    ] },
-    { key: "insert", label: t("เพิ่ม", "Add"), tools: [
-      add("step", "step", "B", true), add("text", "text", "T", true), add("start", "start", "S"), add("question", "question", "Q", true),
-      add("storage", "storage"), add("file", "file", undefined, true), add("folder", "folder", undefined, true),
-      { key: "page", stack: phone ? "add" : undefined, icon: "i:apps", label: t("หน้าใน ERP", "ERP page"), hotkey: "E", active: pagePick, onClick: () => setPagePick(true) },
-      { key: "note", stack: phone ? "add" : undefined, icon: "i:note", label: t("โน้ต", "Note"), hotkey: "N", onClick: addNote },
-      add("todo", "todo", undefined, true), add("bullet", "bullet", undefined, true),
-      { key: "icon", stack: phone ? "add" : undefined, icon: "i:star", label: selNode ? t(`ไอคอน “${selNode.label}”`, `Icon for “${selNode.label}”`) : t("ไอคอน (เลือกกล่องสถานะก่อน)", "Icon (pick a step first)"), hotkey: "I", disabled: !selNode, onClick: () => selNode && setIconFor(selNode.key) },
-      { key: "appicon", stack: phone ? "add" : undefined, icon: "i:apps", label: t("ไอคอนแอป", "App icon"), onClick: () => setAppFor("new") },
-      ...(onRuleNew ? [{ key: "auto", stack: phone ? "add" : undefined, icon: "i:bolt", label: sel ? t("อัตโนมัติ / แจ้งเตือน ของขั้นที่เลือก", "Automation / alert for the picked step") : t("อัตโนมัติ / แจ้งเตือน", "Automation / alert"), onClick: () => onRuleNew(sel ?? null) }] : []),
-      ...(stage ? [{ key: "frame", stack: phone ? "add" : undefined, icon: "i:circle-dashed", label: t("กรอบโซน", "Zone"), hotkey: "G", onClick: addFrame }] : []),
-      { key: "shape", stack: phone ? "add" : undefined, icon: "i:category", label: t("รูปทรง", "Shapes"), active: pop === "shape", onClick: () => setPop(pop === "shape" ? null : "shape") },
-    ] },
-    { key: "format", label: t("จัด", "Format"), tools: [
-      { key: "style", icon: "i:palette", label: t("สไตล์ (สีของที่เลือก)", "Style (colour of selection)"), active: pop === "style", onClick: () => setPop(pop === "style" ? null : "style") },
-      { key: "paste", icon: "i:clipboard", label: t("วาง", "Paste"), hint: "Ctrl+V", onClick: pasteFromClipboard },
-    ] },
-    { key: "lines", label: t("เส้น", "Lines"), tools: [
-      arrowTool("straight", "i:arrows-horizontal", "ตรง", "Straight", "R"), arrowTool("curve", "i:vector-bezier", "โค้ง", "Curved"), arrowTool("step", "i:corner-down-right", "หักมุม", "Elbow"),
-      { key: "pen", icon: "i:brush", label: t("ปากกาวาดเส้นอิสระ", "Freehand pen"), hotkey: "D", active: tool === "pen", onClick: () => { if (tool === "pen") { setTool("select"); setPop(null); } else { setTool("pen"); setPop("pen"); pickOnly(null); } } },
-    ] },
-    { key: "history", label: t("ย้อน", "History"), tools: historyTools },
-  ] : [];
+  const iconTool: BoardTool = { key: "icon", stack: phone ? "add" : undefined, icon: "i:sparkles", label: selNode ? t(`ไอคอน “${selNode.label}”`, `Icon for “${selNode.label}”`) : t("ไอคอน (เลือกกล่องสถานะก่อน)", "Icon (pick a step first)"), hotkey: "I", disabled: !selNode, onClick: () => selNode && setIconFor(selNode.key) };
+  const groups: BoardToolGroup[] = draw ? [
+    navGroup,
+    ...(canEdit ? [
+      { key: "insert", label: t("เพิ่ม", "Add"), tools: [
+        add("step", "step", "B", true), add("text", "text", "T", true), add("start", "start", "S", true), add("question", "question", "Q", true),
+        add("storage", "storage", undefined, true), add("file", "file", undefined, true), add("folder", "folder", undefined, true),
+        { key: "page", stack: phone ? "add" : undefined, icon: "i:file-plus", label: t("หน้าใน ERP", "ERP page"), hotkey: "E", active: pagePick, onClick: () => setPagePick(true) },
+        { key: "note", stack: phone ? "add" : undefined, icon: "i:note", label: t("โน้ต", "Note"), hotkey: "N", onClick: addNote },
+        add("todo", "todo", undefined, true), add("bullet", "bullet", undefined, true),
+        iconTool,
+        { key: "appicon", stack: phone ? "add" : undefined, icon: "i:apps", label: t("ไอคอนแอป", "App icon"), onClick: () => setAppFor("new") },
+        ...(onRuleNew ? [{ key: "auto", stack: phone ? "add" : undefined, icon: "i:bolt", label: sel ? t("อัตโนมัติ / แจ้งเตือน ของขั้นที่เลือก", "Automation / alert for the picked step") : t("อัตโนมัติ / แจ้งเตือน", "Automation / alert"), onClick: () => onRuleNew(sel ?? null) }] : []),
+        { key: "frame", stack: phone ? "add" : undefined, icon: "i:circle-dashed", label: t("กรอบโซน", "Zone"), hotkey: "G", onClick: addFrame },
+        { key: "shape", stack: phone ? "add" : undefined, icon: "i:category", label: t("รูปทรง", "Shapes"), active: pop === "shape", onClick: () => setPop(pop === "shape" ? null : "shape") },
+      ] },
+      { key: "lines", label: t("เส้น", "Lines"), tools: [
+        arrowTool("straight", "i:arrows-horizontal", "ตรง", "Straight", "R"), arrowTool("curve", "i:vector-bezier", "โค้ง", "Curved"), arrowTool("step", "i:corner-down-right", "หักมุม", "Elbow"),
+        { key: "pen", icon: "i:brush", label: t("ปากกาวาดเส้นอิสระ", "Freehand pen"), hotkey: "D", active: tool === "pen", onClick: () => { if (tool === "pen") { setTool("select"); setPop(null); } else { setTool("pen"); setPop("pen"); pickOnly(null); } } },
+      ] },
+      { key: "format", label: t("จัด", "Format"), tools: [
+        { key: "style", icon: "i:palette", label: t("สไตล์ (สี · แอนิเมชัน ของที่เลือก)", "Style (colour · animation of selection)"), active: pop === "style", onClick: () => setPop(pop === "style" ? null : "style") },
+        { key: "paste", icon: "i:clipboard", label: t("วาง", "Paste"), hint: "Ctrl+V", onClick: pasteFromClipboard },
+      ] },
+    ] : []),
+  ] : [
+    navGroup,
+    showGroup,
+    ...(canEdit ? [{ key: "edit", label: t("แต่ง", "Decorate"), tools: [
+      ...crewTools,
+      ...(stage ? [{ key: "frame", stack: "add", icon: "i:layout-board", label: t("เพิ่มกรอบจัดกลุ่ม", "Add a group frame"), hotkey: "G", onClick: addFrame }] : []),
+      { key: "icon", stack: "add", icon: "i:sparkles", label: selNode ? t(`ไอคอน “${selNode.label}”`, `Icon for “${selNode.label}”`) : t("ไอคอน (เลือกกล่องก่อน)", "Icon (pick a box first)"), hotkey: "I", disabled: !selNode, onClick: () => selNode && setIconFor(selNode.key) },
+      { key: "note", stack: "add", icon: "i:note", label: t("เพิ่มโน้ต", "Add note"), hotkey: "N", onClick: addNote },
+      { key: "page", icon: "i:file-plus", label: t("เพิ่มหน้าใน ERP", "Add an ERP page"), hotkey: "E", active: pagePick, onClick: () => setPagePick(true) },
+    ] }] : []),
+    ...(canEdit ? [{ key: "history", label: t("ย้อน", "History"), tools: historyTools }] : []),
+  ];
+  const topGroups: BoardToolGroup[] = !draw ? [] : [
+    ...(canEdit && crewTools.length ? [{ key: "people", label: t("คน", "People"), tools: crewTools.map((x) => ({ ...x, stack: phone ? "crew" : undefined })) }] : []),
+    showGroup,
+    ...(canEdit ? [
+      { key: "assist", label: t("ช่วยสร้าง", "Assist"), tools: [
+        ...(voice?.enabled ? [{ key: "voice", icon: "i:microphone", label: t("สั่งด้วยเสียง", "Voice"), active: panel === "voice", onClick: () => openPanel(panel === "voice" ? null : "voice") }] : []),
+        { key: "md", icon: "i:file-import", label: t("นำเข้า md", "Import md"), active: panel === "md", onClick: () => openPanel(panel === "md" ? null : "md") },
+      ] },
+      { key: "history", label: t("ย้อน", "History"), tools: historyTools },
+    ] : []),
+  ];
 
   const selLinkObj = selLink ? linkPaths.find((p) => p.id === selLink) : null;
   const selCardLine = selLink ? cardPaths.find((p) => p.id === selLink) : null;
@@ -983,52 +1222,43 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       const ord = [...scene.nodes.filter((n) => n.type === "zone"), ...scene.nodes.filter((n) => n.type !== "zone")];
       const editable = canEdit && tool === "select" && !g;
       return (<>
+        <style>{WF_FX_CSS}</style>
         {ord.map((n) => {
-          const p = g ? n.position : flowAt(n), z = g ? { w: n.width, h: n.height } : flowSize(n), on = selFlow === n.id && !g;
+          const p = g ? n.position : flowAt(n), z = g ? { w: n.width, h: n.height } : flowSize(n), on = (selFlow === n.id || inMulti(`f:${n.id}`)) && !g, editing = editFlow === n.id && !g;
           return (
-            <div key={n.id} className={`group absolute ${editable ? "cursor-grab active:cursor-grabbing" : ""} ${on ? "rounded-lg outline outline-2 outline-offset-2 outline-violet-400" : ""} ${fresh?.has(n.id) ? "rounded-lg outline-dashed outline-2 outline-offset-2 outline-blue-500" : ""} ${arrowFrom === n.id ? "rounded-lg ring-4 ring-violet-300" : ""}`}
+            <div key={n.id} data-wf-ref={`f:${n.id}`} className={`group absolute ${editable && !editing ? "cursor-grab active:cursor-grabbing" : ""} ${on ? "rounded-lg outline outline-2 outline-offset-2 outline-violet-400" : ""} ${fresh?.has(n.id) ? "rounded-lg outline-dashed outline-2 outline-offset-2 outline-blue-500" : ""} ${arrowFrom === n.id ? "rounded-lg ring-4 ring-violet-300" : ""} ${g || editing ? "" : fxCls(`f:${n.id}`)}`}
               style={{ left: p.x, top: p.y, width: z.w, height: z.h, zIndex: n.type === "zone" ? 0 : undefined }}
-              onPointerDown={(e) => { if (g) { e.stopPropagation(); return; } down(e, "flow", n.id); }}
-              onDoubleClick={(e) => { e.stopPropagation(); if (canEdit && !g) { pickOnly("flow", n.id); setEditFlow(n.id); } }}>
+              onPointerDown={(e) => { if (g || editing) { e.stopPropagation(); return; } down(e, "flow", n.id); }}
+              onDoubleClick={(e) => { e.stopPropagation(); if (canEdit && !g && n.type !== "appicon") { setMulti(new Set()); pickOnly("flow", n.id); setEditFlow(n.id); } else if (canEdit && !g) setAppFor(n.id); }}>
               <FlowItemView n={n} canTick={canEdit && !g} onToggle={(item, done) => tickFlow(n.id, item, done)} />
-              {on && canEdit && n.type !== "appicon" && (
+              {editing && <FlowInlineEdit n={n} onCancel={() => setEditFlow(null)} onSave={(v) => saveFlowEdit(n.id, v)} />}
+              {selFlow === n.id && !g && !editing && canEdit && n.type !== "appicon" && (
                 <span className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border-2 border-white bg-violet-500 shadow" title={t("ลากเพื่อปรับขนาด", "Drag to resize")}
                   onPointerDown={(e) => down(e, "flowSize", n.id)} />
-              )}
-              {on && canEdit && (
-                <div className="absolute left-1/2 top-0 z-20" style={{ transform: `translate(-50%, calc(-100% - 8px)) scale(${1 / view.s})`, transformOrigin: "bottom center" }}>
-                  <FlowItemBar n={n} onColor={(c: FlowColor) => patchFlow(n.id, (x) => ({ ...x, data: { ...x.data, color: c } }))} onEdit={() => setEditFlow(n.id)} onDup={() => dupFlow(n.id)} onDelete={() => delFlow(n.id)} />
-                </div>
               )}
             </div>
           );
         })}
         {gone.map((n) => <div key={`gone-${n.id}`} className="pointer-events-none absolute rounded-lg bg-rose-100/70 outline-dashed outline-2 outline-rose-400" style={{ left: n.position.x, top: n.position.y, width: n.width, height: n.height, zIndex: 3 }} />)}
-        <FlowEdgesSvg edges={scene.edges} rectOf={(r) => rectOf(r, scene)} sel={g ? null : selEdge} ghost={g ? new Set(g.newEdges) : undefined}
-          onPick={canEdit && tool === "select" && !g ? (id, e) => { e.stopPropagation(); pickOnly("edge", id); } : undefined} />
-        <InkSvg ink={lay.ink} live={inkLive} sel={selInk} onPick={canEdit && tool === "select" ? (id, e) => { e.stopPropagation(); pickOnly("ink", id); } : undefined} />
-        {selEdge && !g && canEdit && (() => {
-          const e = lay.flow.edges.find((x) => x.id === selEdge); const a = e && rectOf(e.source), b = e && rectOf(e.target);
+        <FlowEdgesSvg edges={scene.edges} rectOf={(r) => rectOf(r, scene)} sel={g ? null : selEdge} ghost={g ? new Set(g.newEdges) : undefined} runs={edgeRuns}
+          onPick={canEdit && tool === "select" && !g ? (id, e) => { e.stopPropagation(); setMulti(new Set()); pickOnly("edge", id); } : undefined}
+          onEdit={canEdit && !g ? (id) => { pickOnly("edge", id); setEditEdge(id); } : undefined} />
+        <InkSvg ink={lay.ink} live={inkLive} sel={(id) => selInk === id || inMulti(`k:${id}`)} off={fOff ? { ids: fOff.inside.ink, dx: fOff.dx, dy: fOff.dy } : null}
+          onPick={canEdit && tool === "select" ? (id, e) => { if (inMulti(`k:${id}`) && multi.size > 1) { down(e, "ink", id); return; } e.stopPropagation(); setMulti(new Set()); pickOnly("ink", id); } : undefined} />
+        {editEdge && !g && canEdit && (() => {
+          const e = lay.flow.edges.find((x) => x.id === editEdge); const a = e && rectOf(e.source), b = e && rectOf(e.target);
           if (!e || !a || !b) return null;
           const m = { x: (a.x + a.w / 2 + b.x + b.w / 2) / 2, y: (a.y + a.h / 2 + b.y + b.h / 2) / 2 };
           return (
-            <div className="absolute z-20" style={{ left: m.x, top: m.y, transform: `translate(-50%, -50%) scale(${1 / view.s})` }}>
-              <FlowEdgeBar e={e} onShape={(sh) => setEdgeShape(e.id, sh)} onLabel={(v) => patchEdge(e.id, { label: v })} onFlip={() => patchEdge(e.id, { source: e.target, target: e.source })} onDelete={() => delEdge(e.id)} />
+            <div className="absolute z-20" style={{ left: m.x, top: m.y, transform: `translate(-50%, -50%) scale(${1 / view.s})` }} onPointerDown={(ev) => ev.stopPropagation()}>
+              <input autoFocus defaultValue={e.label} maxLength={40} placeholder={t("ข้อความบนเส้น", "Line label")} aria-label={t("ข้อความบนเส้น", "Line label")}
+                className="w-36 rounded-full border-2 border-violet-400 bg-white px-2.5 py-0.5 text-center text-[12px] shadow-md outline-none"
+                onBlur={(ev) => { const v = ev.currentTarget.value.replace(/\s+/g, " ").trim(); setEditEdge(null); if (v !== e.label) patchEdge(e.id, { label: v }); }}
+                onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Enter") ev.currentTarget.blur(); if (ev.key === "Escape") setEditEdge(null); }} />
             </div>
           );
         })()}
-        {selInk && canEdit && (() => {
-          const s = lay.ink.find((x) => x.id === selInk); if (!s) return null;
-          const b = inkBounds(s);
-          return (
-            <div className="absolute z-20" style={{ left: b.x + b.w / 2, top: b.y, transform: `translate(-50%, calc(-100% - 6px)) scale(${1 / view.s})`, transformOrigin: "bottom center" }} onPointerDown={(e) => e.stopPropagation()}>
-              <div className="flex items-center gap-1 rounded-full border border-slate-200 bg-white px-1.5 py-1 shadow-md">
-                {WF_INK_COLORS.map((c) => <button key={c} type="button" aria-label={c} onClick={() => commit({ ...lay, ink: lay.ink.map((x) => (x.id === s.id ? { ...x, color: c } : x)) })} className={`h-4 w-4 rounded-full ${s.color === c ? "ring-2 ring-violet-400 ring-offset-1" : ""}`} style={{ background: c }} />)}
-                <button type="button" onClick={() => delInk(s.id)} className="rounded-full p-1 text-slate-600 hover:text-rose-600" title={t("ลบเส้น (Delete)", "Delete line (Delete)")}><Icon value="i:trash" size={13} /></button>
-              </div>
-            </div>
-          );
-        })()}
+        {marq && <div className="pointer-events-none absolute z-30 rounded-sm border border-violet-500 bg-violet-400/10" style={{ left: Math.min(marq.x0, marq.x1), top: Math.min(marq.y0, marq.y1), width: Math.abs(marq.x1 - marq.x0), height: Math.abs(marq.y1 - marq.y0) }} />}
         {flashRect && <div className="pointer-events-none absolute z-30 animate-pulse rounded-xl ring-4 ring-amber-400" style={{ left: flashRect.x - 6, top: flashRect.y - 6, width: flashRect.w + 12, height: flashRect.h + 12 }} />}
       </>);
     })()}
@@ -1141,7 +1371,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     {lay.notes.map((n) => {
       const p = noteAt(n), editing = editNote === n.id;
       return (
-        <div key={n.id} className={`group absolute rounded-lg border px-2.5 py-2 text-[12.5px] shadow-sm ${NOTE_CLS[n.color]}`} style={{ left: p.x, top: p.y, width: n.w ?? 180, transform: "rotate(-1deg)" }}
+        <div key={n.id} data-wf-ref={`n:${n.id}`} className={`group absolute rounded-lg border px-2.5 py-2 text-[12.5px] shadow-sm ${NOTE_CLS[n.color]} ${inMulti(`n:${n.id}`) ? "outline outline-2 outline-offset-2 outline-violet-400" : ""} ${editing ? "" : fxCls(`n:${n.id}`)}`} style={{ left: p.x, top: p.y, width: n.w ?? 180, transform: lay.fx[`n:${n.id}`] && fxOn ? undefined : "rotate(-1deg)" }}
           onPointerDown={(e) => { if (!editing) down(e, "note", n.id); else e.stopPropagation(); }}
           onDoubleClick={() => canEdit && setEditNote(n.id)}>
           {editing ? (
@@ -1217,10 +1447,10 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
               ))}
             </div>
           )}
-          <div onPointerDown={(e) => down(e, "box", n.key)} role="button" tabIndex={0} aria-pressed={on}
+          <div data-wf-ref={`b:${n.key}`} onPointerDown={(e) => down(e, "box", n.key)} role="button" tabIndex={0} aria-pressed={on}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(n.key); } }}
             aria-label={t(`${n.label} ${n.count} ${unit[0]}${n.overdue ? ` เกินกำหนด ${n.overdue}` : ""}`, `${n.label} ${n.count} ${unit[1]}${n.overdue ? `, ${n.overdue} overdue` : ""}`)}
-            className={`relative h-full rounded-xl border bg-white px-2.5 py-1.5 shadow-sm transition-shadow ${linkable ? "cursor-copy" : canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${cardHover ? "border-sky-500 ring-4 ring-sky-200" : on ? "border-violet-500 ring-2 ring-violet-200" : linkable && selCrewKeys?.has(n.key) ? "border-orange-400 ring-2 ring-orange-100" : (n.overdue && !plan) || n.bad ? "border-rose-200" : "border-slate-200 hover:border-slate-300"} ${drag?.id === n.key && drag.moved ? "shadow-lg" : ""}`}>
+            className={`relative h-full rounded-xl border bg-white px-2.5 py-1.5 shadow-sm transition-shadow ${linkable ? "cursor-copy" : canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${cardHover ? "border-sky-500 ring-4 ring-sky-200" : on ? "border-violet-500 ring-2 ring-violet-200" : linkable && selCrewKeys?.has(n.key) ? "border-orange-400 ring-2 ring-orange-100" : (n.overdue && !plan) || n.bad ? "border-rose-200" : "border-slate-200 hover:border-slate-300"} ${drag?.id === n.key && drag.moved ? "shadow-lg" : ""} ${inMulti(`b:${n.key}`) ? "outline outline-2 outline-offset-2 outline-violet-400" : ""} ${fxCls(`b:${n.key}`)}`}>
             {n.lineBadge && <span title={n.lineTitle} className="absolute -right-1.5 -top-2.5 inline-flex max-w-[150px] items-center gap-0.5 truncate rounded-full border border-green-200 bg-white px-1.5 h-5 text-[10px] text-green-800 shadow-sm"><Icon value="i:message-circle" size={10} />{n.lineBadge}</span>}
             {n.badge && <span className="absolute -left-1.5 -top-2.5 inline-flex max-w-[150px] items-center gap-0.5 truncate rounded-full border border-sky-200 bg-white px-1.5 h-5 text-[10px] text-sky-800 shadow-sm"><Icon value="i:send" size={10} />{n.badge}</span>}
             {!!n.rules && !ruleCards && <span className="absolute -right-1.5 -bottom-2.5 inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-white px-1.5 h-5 text-[10.5px] font-medium text-amber-800 shadow-sm"><Icon value="i:bell" size={10} />{n.rules}</span>}
@@ -1311,7 +1541,7 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
       const dragging = drag?.kind === "page" && drag.id === g.id && drag.moved;
       const nLinks = autoPaths.filter((x) => x.page === g.id).reduce((a, x) => a + 1 + x.more, 0) + manualPaths.filter((x) => x.l.a === wfPageRef(g.id) || x.l.b === wfPageRef(g.id)).length;
       return (
-        <div key={g.id} className={`group absolute flex items-center gap-2 rounded-xl border border-dashed bg-sky-50/95 px-2.5 shadow-sm ${on ? "border-sky-500 ring-2 ring-sky-300" : "border-sky-300"} ${dragging ? "z-10 shadow-lg" : ""} ${canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
+        <div key={g.id} data-wf-ref={`p:${g.id}`} className={`group absolute flex items-center gap-2 rounded-xl border border-dashed bg-sky-50/95 px-2.5 shadow-sm ${editing ? "" : fxCls(`p:${g.id}`)} ${inMulti(`p:${g.id}`) ? "outline outline-2 outline-offset-2 outline-violet-400" : ""} ${on ? "border-sky-500 ring-2 ring-sky-300" : "border-sky-300"} ${dragging ? "z-10 shadow-lg" : ""} ${canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
           style={{ left: p.x, top: p.y, width: WF_PAGE.w, height: WF_PAGE.h }}
           onPointerDown={(e) => { if (!editing) down(e, "page", g.id); else e.stopPropagation(); }} onDoubleClick={() => canEdit && setEditPage(g.id)}
           title={t("หน้าใน ERP · กด = ดูว่าเชื่อมกับอะไร · ดับเบิลคลิก = แก้ชื่อ · ลากจุดฟ้า = ลากเส้นเชื่อม", "ERP page · click = see links · double-click = rename · drag the blue dot = draw a link")}>
@@ -1404,7 +1634,7 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
   };
   const cursor = drag?.kind === "pan" && drag.moved ? "grabbing" : tool === "hand" || space ? "grab" : tool === "pen" || tool === "arrow" ? "crosshair" : undefined;
 
-  const editNode = editFlow ? flowById.get(editFlow) ?? null : null;
+  const editNode = setupFor ? flowById.get(setupFor) ?? null : null;
   const editPos = editNode ? (() => {
     const x = editNode.position.x * view.s + view.x, y = (editNode.position.y + editNode.height) * view.s + view.y + 10;
     return { left: Math.max(8, Math.min(size.w - 296, x)), top: Math.max(8, Math.min(size.h - 360, y)) };
@@ -1436,6 +1666,10 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
     <div ref={wrap} className={`relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 select-none ${fs.on ? "min-h-0 flex-1" : ""}`}
       style={{ height: fs.on ? undefined : height, touchAction: "none", backgroundImage: "radial-gradient(#cbd5e1 1px, transparent 1px)", backgroundSize: `${16 * view.s}px ${16 * view.s}px`, backgroundPosition: `${view.x}px ${view.y}px`, cursor: cursor ?? "default" }}
       onPointerDown={(e) => down(e, "pan", "")} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onPointerDownCapture={(e) => { if (!draw || ctxSkip(e.target)) return; noteCtxTarget(e); ctxBind.onPointerDown(e); }}
+      onPointerMoveCapture={draw ? ctxBind.onPointerMove : undefined} onPointerUpCapture={draw ? ctxBind.onPointerUp : undefined}
+      onContextMenu={(e) => { if (!draw || e.defaultPrevented || ctxSkip(e.target)) return; noteCtxTarget(e); ctxBind.onContextMenu(e); }}
+      onClickCapture={draw ? ctxBind.onClickCapture : undefined}
       onPointerEnter={() => { hover.current = true; }} onPointerLeave={() => { hover.current = false; }}
       onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
       onDragOver={(e) => { if (draw && canEdit && e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; return; } if (canEdit && ((planCards && e.dataTransfer.types.includes("text/plan-id")) || (rulePins && e.dataTransfer.types.includes("text/wf-rule")))) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
@@ -1450,7 +1684,7 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
         {worldInner}
       </div>
       <style>{`@keyframes wfDash{to{stroke-dashoffset:-20}}@keyframes wfBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}.wf-flow{stroke-dasharray:7 6;animation:wfDash 1.3s linear infinite}.wf-bob{animation:wfBob 2.4s ease-in-out infinite}`}</style>
-      <BoardToolbox prefKey={prefKey} groups={groups} defaultFold />
+      <BoardToolbox prefKey={draw ? `${prefKey}_draw` : prefKey} groups={groups} wrap={draw} defaultFold />
       <div className="absolute right-2 top-2 z-20 flex items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
         {stage && <span className={`rounded-full px-2 py-0.5 text-[11px] shadow-sm ${plan ? "bg-orange-100 text-orange-800" : "bg-white/90 text-slate-500"}`}>{plan ? t("โหมดวางแผน", "Planning mode") : t("ดูงานสด", "Live")}</span>}
         {tool === "arrow" && <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[11px] text-white shadow-sm">{arrowFrom ? t("แตะปลายทาง", "Tap where it goes") : t("แตะต้นทาง แล้วแตะปลายทาง", "Tap the start, then the end")}</span>}
@@ -1461,27 +1695,69 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
         <span className="rounded-full bg-white/90 px-2 py-0.5 text-[11px] tabular-nums text-slate-500 shadow-sm">{Math.round(view.s * 100)}%</span>
       </div>
       {draw && pop === "shape" && canEdit && (
-        <div className="absolute left-2 top-2 z-30"><ShapePalette t={t} onPick={(k) => addFlow("shape", { shape: k }, undefined, true)} /></div>
+        <div className="absolute left-14 top-2 z-30"><ShapePalette t={t} onPick={(k) => addFlow("shape", { shape: k }, undefined, true)} /></div>
       )}
       {draw && pop === "pen" && tool === "pen" && (
-        <div className="absolute left-2 top-2 z-30 flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1.5 shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="absolute left-14 top-2 z-30 flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1.5 shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
           <span className="text-[12px] text-slate-600">{t("สีปากกา", "Pen colour")}</span>
           {WF_INK_COLORS.map((c) => <button key={c} type="button" aria-label={c} onClick={() => setPenColor(c)} className={`h-5 w-5 rounded-full ${penColor === c ? "ring-2 ring-violet-400 ring-offset-1" : ""}`} style={{ background: c }} />)}
         </div>
       )}
-      {draw && pop === "style" && canEdit && (
-        <div className="absolute left-2 top-2 z-30 w-64 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
-          <div className="mb-1.5 flex items-center text-[12.5px] font-medium text-slate-700">{t("สไตล์", "Style")}<button type="button" onClick={() => setPop(null)} className="ml-auto p-0.5 text-slate-400" aria-label={t("ปิด", "Close")}><Icon value="i:x" size={12} /></button></div>
-          {selFlow && flowById.get(selFlow) ? (
-            <div className="flex flex-wrap gap-1.5">{FLOW_COLORS.map((c) => <button key={c} type="button" onClick={() => patchFlow(selFlow, (x) => ({ ...x, data: { ...x.data, color: c } }))} className="flex items-center gap-1 rounded-lg border px-1.5 py-1 text-[11.5px]" style={{ borderColor: FLOW_PALETTE[c].stroke, background: FLOW_PALETTE[c].fill, color: FLOW_PALETTE[c].text }}>{t(FLOW_PALETTE[c].th, FLOW_PALETTE[c].en)}</button>)}</div>
-          ) : selEdge ? (
-            <div className="flex flex-wrap gap-1.5">{(["straight", "curve", "step"] as const).map((sh) => <button key={sh} type="button" onClick={() => setEdgeShape(selEdge, sh)} className="rounded-lg border border-slate-200 px-2 py-1 text-[12px] hover:bg-slate-50">{sh === "straight" ? t("ตรง", "Straight") : sh === "curve" ? t("โค้ง", "Curved") : t("หักมุม", "Elbow")}</button>)}</div>
-          ) : <div className="text-[12px] text-slate-500">{t("เลือกกล่องหรือลูกศรบนแคนวาสก่อน แล้วเลือกสี/แบบเส้นที่นี่", "Pick a box or an arrow first, then choose its colour or line style here")}</div>}
-        </div>
-      )}
+      {draw && pop === "style" && canEdit && (() => {
+        // แผงสไตล์ = ทางปกติ (ไม่ต้องคลิกขวา): สี · แอนิเมชัน · แบบเส้น · ลบ ของที่เลือก
+        const refs = multi.size ? [...multi] : selFlow ? [`f:${selFlow}`] : sel ? [`b:${sel}`] : [];
+        const flows = refs.filter((r) => r.startsWith("f:")).map((r) => r.slice(2));
+        const fxRefs = refs.filter((r) => /^[bfnp]:/.test(r));
+        const curFx = fxRefs.length === 1 ? lay.fx[fxRefs[0]] : undefined;
+        const e = selEdge ? lay.flow.edges.find((x) => x.id === selEdge) ?? null : null;
+        const chip = (on: boolean) => `rounded-lg border px-2 py-1 text-[12px] ${on ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 hover:bg-slate-50"}`;
+        const setEAnim = (v: "on" | "off" | null) => e && setFlow({ ...lay.flow, edges: lay.flow.edges.map((x) => { if (x.id !== e.id) return x; const { anim: _a, ...rest } = x; void _a; return v ? { ...rest, anim: v } : rest; }) });
+        return (
+          <div data-wf-scroll className="absolute left-14 top-2 z-30 w-72 space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg" onPointerDown={(ev) => ev.stopPropagation()}>
+            <div className="flex items-center text-[12.5px] font-medium text-slate-700">{t("สไตล์", "Style")}{refs.length > 1 ? <span className="ml-1 font-normal text-slate-500">{t(`(${refs.length} ชิ้น)`, `(${refs.length} items)`)}</span> : null}<button type="button" onClick={() => setPop(null)} className="ml-auto p-0.5 text-slate-400" aria-label={t("ปิด", "Close")}><Icon value="i:x" size={12} /></button></div>
+            {flows.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">{FLOW_COLORS.map((c) => <button key={c} type="button" onClick={() => setFlow({ ...lay.flow, nodes: lay.flow.nodes.map((n) => (flows.includes(n.id) ? { ...n, data: { ...n.data, color: c } } : n)) })} className="rounded-lg border px-1.5 py-1 text-[11.5px]" style={{ borderColor: FLOW_PALETTE[c].stroke, background: FLOW_PALETTE[c].fill, color: FLOW_PALETTE[c].text }}>{t(FLOW_PALETTE[c].th, FLOW_PALETTE[c].en)}</button>)}</div>
+            )}
+            {fxRefs.length > 0 && (
+              <div>
+                <div className="mb-1 text-[11px] text-slate-500">{t("แอนิเมชัน", "Animation")}{!fxOn ? t(" (ปิดภาพเคลื่อนไหวอยู่)", " (motion is off)") : ""}</div>
+                <div className="flex flex-wrap gap-1">
+                  <button type="button" onClick={() => setFx(fxRefs, null)} className={chip(!curFx)}>{t("ไม่มี", "None")}</button>
+                  {WF_FX.map((f) => <button key={f} type="button" onClick={() => setFx(fxRefs, f)} className={chip(curFx === f)}>{t(WF_FX_META[f].th, WF_FX_META[f].en)}</button>)}
+                </div>
+              </div>
+            )}
+            {e && (<>
+              <div className="flex flex-wrap gap-1">{(["straight", "curve", "step"] as const).map((sh) => <button key={sh} type="button" onClick={() => setEdgeShape(e.id, sh)} className={chip((e.shape ?? "step") === sh)}>{sh === "straight" ? t("ตรง", "Straight") : sh === "curve" ? t("โค้ง", "Curved") : t("หักมุม", "Elbow")}</button>)}</div>
+              <div>
+                <div className="mb-1 text-[11px] text-slate-500">{t("แอนิเมชันเส้น", "Line animation")}</div>
+                <div className="flex flex-wrap gap-1">
+                  <button type="button" onClick={() => setEAnim(null)} className={chip(!e.anim)}>{t("อัตโนมัติ", "Auto")}</button>
+                  <button type="button" onClick={() => setEAnim("on")} className={chip(e.anim === "on")}>{t("วิ่งตลอด", "Always")}</button>
+                  <button type="button" onClick={() => setEAnim("off")} className={chip(e.anim === "off")}>{t("ไม่วิ่ง", "Off")}</button>
+                </div>
+              </div>
+              <div className="flex gap-1">
+                <button type="button" onClick={() => setEditEdge(e.id)} className={chip(false)}><Icon value="i:pencil" size={12} /> {t("ข้อความ", "Label")}</button>
+                <button type="button" onClick={() => patchEdge(e.id, { source: e.target, target: e.source })} className={chip(false)}><Icon value="i:arrows-exchange" size={12} /> {t("สลับทิศ", "Reverse")}</button>
+                <button type="button" onClick={() => delEdge(e.id)} className="ml-auto rounded-lg border border-rose-200 px-2 py-1 text-[12px] text-rose-700 hover:bg-rose-50"><Icon value="i:trash" size={12} /></button>
+              </div>
+            </>)}
+            {flows.length === 1 && !multi.size && (
+              <div className="flex gap-1">
+                <button type="button" onClick={() => setEditFlow(flows[0])} className={chip(false)}><Icon value="i:pencil" size={12} /> {t("แก้ข้อความ", "Edit text")}</button>
+                <button type="button" onClick={() => dupFlow(flows[0])} className={chip(false)}><Icon value="i:copy" size={12} /> {t("ทำซ้ำ", "Duplicate")}</button>
+                <button type="button" onClick={() => delFlow(flows[0])} className="ml-auto rounded-lg border border-rose-200 px-2 py-1 text-[12px] text-rose-700 hover:bg-rose-50" aria-label={t("ลบ", "Delete")}><Icon value="i:trash" size={12} /></button>
+              </div>
+            )}
+            {multi.size > 0 && <button type="button" onClick={delMulti} className="w-full rounded-lg border border-rose-200 px-2 py-1 text-[12px] text-rose-700 hover:bg-rose-50"><Icon value="i:trash" size={12} /> {t("ลบที่เลือก", "Delete selected")}</button>}
+            {!refs.length && !e && <div className="text-[12px] text-slate-500">{t("เลือกชิ้นบนแคนวาสก่อน (คลิก หรือลากคลุมหลายชิ้น) แล้วตั้งสี/แอนิเมชันที่นี่ · คลิกขวาที่ชิ้นก็ได้", "Pick something first (click, or drag a box around several), then set colour/animation here · or right-click it")}</div>}
+          </div>
+        );
+      })()}
       {editNode && editPos && canEdit && (
         <div className="absolute z-40" style={editPos}>
-          <FlowEditPanel key={editNode.id} n={editNode} onClose={() => setEditFlow(null)} onSave={(p) => saveFlowEdit(editNode.id, p)}
+          <FlowEditPanel key={editNode.id} n={editNode} onClose={() => setSetupFor(null)} onSave={(p) => { setSetupFor(null); saveFlowEdit(editNode.id, p); }}
             onPickPlace={() => setPlaceFor(editNode.id)} onPickApp={() => setAppFor(editNode.id)} />
         </div>
       )}
@@ -1561,6 +1837,7 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
         </div>
       )}
     </div>
+    {ctx.element}
     </FullscreenStage>
   );
 }

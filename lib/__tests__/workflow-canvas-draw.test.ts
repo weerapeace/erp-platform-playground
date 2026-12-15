@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanWfLayout } from "@/lib/workflow-canvas";
+import { cleanWfFx, cleanWfLayout } from "@/lib/workflow-canvas";
 import { cleanWfFlow, cleanWfInk, inkPath, itemsToText, textToItems, thinInk, wfArrowPath, wfBoxRef, wfDropRefs, wfEndOf, wfHasArrow, wfNoteRef, wfPageEnd, wfParseClip, wfClipOf, wfSearch } from "@/lib/workflow-canvas-draw";
 import { applyBoardOps, summarizeBoard } from "@/lib/flowchart-voice";
 import { markdownToBoardOps } from "@/lib/flowchart-markdown";
@@ -91,5 +91,11 @@ describe("workflow canvas drawing layer", () => {
     expect(r.scene.nodes.length).toBeGreaterThanOrEqual(2);
     // ผลลัพธ์ผ่านตัวกรองของแคนวาสได้ครบ
     expect(cleanWfFlow(r.scene).nodes.length).toBe(r.scene.nodes.length);
+  });
+
+  it("keeps only valid per-item animations", () => {
+    expect(cleanWfFx({ "b:draft": "pulse", "f:n-a": "bounce", "n:x": "nope", "zz:1": "glow", "p:p1": "shake" })).toEqual({ "b:draft": "pulse", "f:n-a": "bounce", "p:p1": "shake" });
+    expect(cleanWfFx([1, 2])).toEqual({});
+    expect(cleanWfLayout({ fx: { "f:n-a": "glow" } }).fx).toEqual({ "f:n-a": "glow" });
   });
 });

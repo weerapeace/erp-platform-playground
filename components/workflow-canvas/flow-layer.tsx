@@ -4,10 +4,10 @@
  *   หน้าตากล่องแต่ละชนิด (ข้อมูลชุดเดียวกับกระดานวาดกลาง lib/flowchart) · ลูกศร · เส้นปากกา · แผงแก้ไขกล่อง
  *   ใช้ภายใน components/workflow-canvas เท่านั้น — ตรรกะล้วนอยู่ lib/workflow-canvas-draw
  */
-import { useState, type PointerEvent as RPE } from "react";
+import { useRef, useState, type PointerEvent as RPE } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
-import { FLOW_COLORS, FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_KIND_META, FLOW_PALETTE, edgeShapeOf, nodeColor, todoProgress, type FlowColor, type FlowEdgeShape, type FlowSceneEdge, type FlowSceneNode } from "@/lib/flowchart";
+import { FLOW_KIND_META, FLOW_PALETTE, edgeShapeOf, nodeColor, todoProgress, type FlowSceneEdge, type FlowSceneNode } from "@/lib/flowchart";
 import { flowShapeOf } from "@/lib/flowchart-shapes";
 import { fileTypeOf, cleanExtList } from "@/lib/file-types";
 import { storagePlaceOf } from "@/lib/storage-places";
@@ -133,10 +133,10 @@ export function FlowItemView({ n, onToggle, canTick }: { n: FlowSceneNode; onTog
   }
 }
 
-/** ลูกศรของชั้นวาด (svg ในพิกัดแคนวาส) — กดเส้น = เลือก */
-export function FlowEdgesSvg({ edges, rectOf, sel, ghost, onPick }: {
+/** ลูกศรของชั้นวาด (svg ในพิกัดแคนวาส) — กดเส้น = เลือก · ดับเบิลคลิก = ใส่ข้อความ · runs = เส้นวิ่ง */
+export function FlowEdgesSvg({ edges, rectOf, sel, ghost, onPick, onEdit, runs }: {
   edges: FlowSceneEdge[]; rectOf: (ref: string) => Rect | null; sel: string | null; ghost?: Set<string>;
-  onPick?: (id: string, e: RPE) => void;
+  onPick?: (id: string, e: RPE) => void; onEdit?: (id: string) => void; runs?: (e: FlowSceneEdge) => boolean;
 }) {
   const shown = edges.flatMap((e) => {
     const a = rectOf(e.source), b = rectOf(e.target);
@@ -147,17 +147,21 @@ export function FlowEdgesSvg({ edges, rectOf, sel, ghost, onPick }: {
   return (
     <svg className="pointer-events-none absolute" style={SVG_STYLE} width={SVG_W} height={SVG_W} viewBox={SVG_VB} aria-hidden>
       <defs>
+        <style>{"@keyframes wfd-run{to{stroke-dashoffset:-28}}"}</style>
         <marker id="wfd-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b" /></marker>
         <marker id="wfd-head-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed" /></marker>
         <marker id="wfd-head-ghost" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb" /></marker>
       </defs>
       {shown.map(({ e, d, mx, my }) => {
-        const on = sel === e.id, gh = ghost?.has(e.id);
+        const on = sel === e.id, gh = ghost?.has(e.id), run = !gh && !!runs?.(e);
         const col = gh ? "#2563eb" : on ? "#7c3aed" : e.color ?? "#64748b";
         return (
           <g key={e.id}>
-            {onPick && !gh && <path d={d} fill="none" stroke="transparent" strokeWidth={14} style={{ pointerEvents: "stroke", cursor: "pointer" }} onPointerDown={(ev) => onPick(e.id, ev)} />}
-            <path d={d} fill="none" stroke={col} strokeWidth={on ? 2.6 : 1.8} strokeDasharray={gh ? "6 5" : undefined} markerEnd={`url(#${gh ? "wfd-head-ghost" : on ? "wfd-head-on" : "wfd-head"})`} />
+            {onPick && !gh && <path data-wf-ref={`e:${e.id}`} d={d} fill="none" stroke="transparent" strokeWidth={14} style={{ pointerEvents: "stroke", cursor: "pointer" }}
+              onPointerDown={(ev) => onPick(e.id, ev)} onDoubleClick={(ev) => { ev.stopPropagation(); onEdit?.(e.id); }} />}
+            <path d={d} fill="none" stroke={col} strokeWidth={on ? 2.6 : 1.8} strokeDasharray={gh ? "6 5" : run ? "8 6" : undefined}
+              style={run ? { animation: "wfd-run 0.9s linear infinite" } : undefined}
+              markerEnd={`url(#${gh ? "wfd-head-ghost" : on ? "wfd-head-on" : "wfd-head"})`} />
             {e.label && (
               <foreignObject x={mx - 60} y={my - 11} width={120} height={22} style={{ overflow: "visible" }}>
                 <div className="flex justify-center"><span className="rounded-full border border-slate-200 bg-white px-1.5 text-[11px] leading-[18px] text-slate-700 shadow-sm">{e.label}</span></div>
@@ -170,17 +174,17 @@ export function FlowEdgesSvg({ edges, rectOf, sel, ghost, onPick }: {
   );
 }
 
-/** เส้นปากกา (svg ในพิกัดแคนวาส) — กดเส้น = เลือก (ลบได้) */
-export function InkSvg({ ink, live, sel, onPick }: { ink: WfInk[]; live: WfInk | null; sel: string | null; onPick?: (id: string, e: RPE) => void }) {
+/** เส้นปากกา (svg ในพิกัดแคนวาส) — กดเส้น = เลือก · off = กำลังลากกลุ่มที่เลือก */
+export function InkSvg({ ink, live, sel, onPick, off }: { ink: WfInk[]; live: WfInk | null; sel: (id: string) => boolean; onPick?: (id: string, e: RPE) => void; off?: { ids: Set<string>; dx: number; dy: number } | null }) {
   if (!ink.length && !live) return null;
   return (
     <svg className="pointer-events-none absolute" style={SVG_STYLE} width={SVG_W} height={SVG_W} viewBox={SVG_VB} aria-hidden>
       {[...ink, ...(live ? [live] : [])].map((s) => {
-        const d = inkPath(s.pts);
+        const d = inkPath(s.pts), mv = off?.ids.has(s.id);
         return (
-          <g key={s.id}>
-            {onPick && s !== live && <path d={d} fill="none" stroke="transparent" strokeWidth={Math.max(14, s.w + 10)} strokeLinecap="round" style={{ pointerEvents: "stroke", cursor: "pointer" }} onPointerDown={(e) => onPick(s.id, e)} />}
-            {sel === s.id && <path d={d} fill="none" stroke="#a78bfa" strokeWidth={s.w + 6} strokeLinecap="round" strokeLinejoin="round" opacity={0.5} />}
+          <g key={s.id} transform={mv ? `translate(${off!.dx} ${off!.dy})` : undefined}>
+            {onPick && s !== live && <path data-wf-ref={`k:${s.id}`} d={d} fill="none" stroke="transparent" strokeWidth={Math.max(14, s.w + 10)} strokeLinecap="round" style={{ pointerEvents: "stroke", cursor: "pointer" }} onPointerDown={(e) => onPick(s.id, e)} />}
+            {sel(s.id) && <path d={d} fill="none" stroke="#a78bfa" strokeWidth={s.w + 6} strokeLinecap="round" strokeLinejoin="round" opacity={0.5} />}
             <path d={d} fill="none" stroke={s.color} strokeWidth={s.w} strokeLinecap="round" strokeLinejoin="round" />
           </g>
         );
@@ -189,42 +193,34 @@ export function InkSvg({ ink, live, sel, onPick }: { ink: WfInk[]; live: WfInk |
   );
 }
 
-/** แถบลอยเหนือกล่องที่เลือก: สี · แก้ไข · ทำสำเนา · ลบ */
-export function FlowItemBar({ n, onColor, onEdit, onDup, onDelete }: { n: FlowSceneNode; onColor: (c: FlowColor) => void; onEdit: () => void; onDup: () => void; onDelete: () => void }) {
-  const t = useT();
-  const cur = nodeColor(n.type, n.data);
-  return (
-    <div className="flex items-center gap-0.5 rounded-full border border-slate-200 bg-white px-1.5 py-1 text-[11px] shadow-md" onPointerDown={(e) => e.stopPropagation()}>
-      {n.type !== "appicon" && FLOW_COLORS.map((c) => (
-        <button key={c} type="button" onClick={() => onColor(c)} title={t(FLOW_PALETTE[c].th, FLOW_PALETTE[c].en)} aria-label={t(FLOW_PALETTE[c].th, FLOW_PALETTE[c].en)}
-          className={`h-4 w-4 rounded-full border-2 ${c === cur ? "ring-2 ring-violet-400 ring-offset-1" : ""}`} style={{ borderColor: FLOW_PALETTE[c].stroke, background: FLOW_PALETTE[c].fill }} />
-      ))}
-      <span className="mx-0.5 h-4 w-px bg-slate-200" />
-      <button type="button" onClick={onEdit} className="rounded-full p-1 text-slate-600 hover:bg-slate-100" title={t("แก้ไข (ดับเบิลคลิก)", "Edit (double-click)")}><Icon value="i:pencil" size={13} /></button>
-      <button type="button" onClick={onDup} className="rounded-full p-1 text-slate-600 hover:bg-slate-100" title={t("ทำสำเนา (Ctrl+D)", "Duplicate (Ctrl+D)")}><Icon value="i:copy" size={13} /></button>
-      <button type="button" onClick={onDelete} className="rounded-full p-1 text-slate-600 hover:text-rose-600" title={t("ลบ (Delete · ย้อนได้)", "Delete (Delete · undo available)")}><Icon value="i:trash" size={13} /></button>
-    </div>
-  );
-}
+/** แอนิเมชันของชิ้นบนแคนวาส (ตั้งจากเมนูคลิกขวา) — ใส่ครั้งเดียวในแคนวาส */
+export const WF_FX_CSS = "@keyframes wf-fx-pulse{50%{transform:scale(1.05)}}@keyframes wf-fx-bounce{0%,100%{transform:translateY(0)}40%{transform:translateY(-7px)}60%{transform:translateY(-3px)}}@keyframes wf-fx-glow{50%{box-shadow:0 0 0 6px rgba(139,92,246,.35)}}@keyframes wf-fx-shake{0%,100%{transform:rotate(0)}25%{transform:rotate(-2deg)}75%{transform:rotate(2deg)}}.wf-fx-pulse{animation:wf-fx-pulse 1.6s ease-in-out infinite}.wf-fx-bounce{animation:wf-fx-bounce 1.4s ease-in-out infinite}.wf-fx-glow{animation:wf-fx-glow 1.8s ease-in-out infinite;border-radius:12px}.wf-fx-shake{animation:wf-fx-shake .5s ease-in-out infinite}";
 
-/** แถบลอยกลางลูกศรที่เลือก: แบบเส้น · ป้าย · ลบ */
-export function FlowEdgeBar({ e, onShape, onLabel, onFlip, onDelete }: { e: FlowSceneEdge; onShape: (s: FlowEdgeShape) => void; onLabel: (v: string) => void; onFlip: () => void; onDelete: () => void }) {
+/** พิมพ์ในกล่องเลย (ดับเบิลคลิก) — รายการ: บรรทัดแรก = หัวข้อ · บรรทัดถัดไป = ข้อ (เว้น 2 ช่อง = ข้อย่อย · [x] = เสร็จ) */
+export function FlowInlineEdit({ n, onSave, onCancel }: { n: FlowSceneNode; onSave: (p: { label: string; items?: string }) => void; onCancel: () => void }) {
   const t = useT();
-  const cur = edgeShapeOf(e);
+  const list = n.type === "todo" || n.type === "bullet";
+  const init = list ? [n.data.label, itemsToText(n.data.items ?? [])].filter((x, i) => i === 0 || x).join("\n") : n.data.label;
+  const done = (v: string) => {
+    if (!list) { onSave({ label: v.replace(/\s+$/, "").slice(0, 300) }); return; }
+    const [head, ...rest] = v.split("\n");
+    onSave({ label: head.trim().slice(0, 120), items: rest.join("\n") });
+  };
+  const left = list || n.type === "text";
+  const quit = useRef(false);   // Esc = ไม่บันทึก (กัน blur ตอนปิดไปบันทึกซ้ำ)
   return (
-    <div className="flex items-center gap-0.5 rounded-full border border-violet-200 bg-white px-1 py-0.5 text-[11px] shadow-md" onPointerDown={(ev) => ev.stopPropagation()}>
-      {FLOW_EDGE_SHAPES.map((s) => (
-        <button key={s} type="button" onClick={() => onShape(s)} title={t(FLOW_EDGE_SHAPE_META[s].th, FLOW_EDGE_SHAPE_META[s].en)} aria-pressed={cur === s}
-          className={`rounded-full p-1 ${cur === s ? "bg-violet-100 text-violet-700" : "text-slate-500 hover:bg-slate-100"}`}>
-          <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden><path d={FLOW_EDGE_SHAPE_META[s].svg} /><path d={FLOW_EDGE_SHAPE_META[s].head} /></svg>
-        </button>
-      ))}
-      <input key={e.id} defaultValue={e.label} maxLength={40} placeholder={t("ป้ายบนเส้น", "Line label")} className="w-24 rounded-full px-2 py-0.5 outline-none"
-        onBlur={(ev) => { const v = ev.currentTarget.value.replace(/\s+/g, " ").trim(); if (v !== e.label) onLabel(v); }}
-        onKeyDown={(ev) => { if (ev.key === "Enter") (ev.currentTarget as HTMLInputElement).blur(); }} />
-      <button type="button" onClick={onFlip} className="rounded-full p-1 text-slate-500 hover:bg-slate-100" title={t("กลับหัวลูกศร", "Reverse direction")}><Icon value="i:arrows-exchange" size={13} /></button>
-      <button type="button" onClick={onDelete} className="rounded-full p-1 text-slate-500 hover:text-rose-600" title={t("ลบเส้น (Delete)", "Delete line (Delete)")}><Icon value="i:trash" size={13} /></button>
-    </div>
+    <textarea autoFocus defaultValue={init} aria-label={t("พิมพ์ข้อความ", "Type text")}
+      onFocus={(e) => e.currentTarget.select()}
+      onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+      onBlur={(e) => { if (!quit.current) done(e.currentTarget.value); }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") { e.preventDefault(); quit.current = true; onCancel(); }
+        else if (e.key === "Enter" && (e.ctrlKey || e.metaKey || (!list && n.type !== "text" && !e.shiftKey))) { e.preventDefault(); e.currentTarget.blur(); }
+        else if (e.key === "Tab" && list) { e.preventDefault(); const el = e.currentTarget, a = el.selectionStart; el.setRangeText("  ", a, el.selectionEnd, "end"); }
+      }}
+      className={`absolute inset-0 z-10 h-full w-full resize-none rounded-lg border-2 border-violet-400 bg-white/95 p-2 text-[13px] leading-snug text-slate-800 outline-none ${left ? "text-left" : "text-center"}`}
+      placeholder={list ? t("หัวข้อ\nข้อที่ 1\n  ข้อย่อย", "Title\nItem 1\n  Sub-item") : t("พิมพ์ข้อความ", "Type text")} />
   );
 }
 

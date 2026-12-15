@@ -60,7 +60,7 @@ function useIsPhone() {
  *   มือถือ: แถบล่างของกระดาน (ไอคอน + ชื่อสั้น) · ปุ่มกลุ่ม = แตะแล้วเลือกตัวในกลุ่ม · ปุ่ม ? = ปุ่มลัดทั้งหมด
  *   เครื่องมือที่ซ่อนยังใช้ปุ่มลัดได้
  */
-export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true, layout = "float", phone: phoneMode = "overlay" }: {
+export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true, layout = "float", phone: phoneMode = "overlay", wrap = false }: {
   prefKey: string;
   groups: BoardToolGroup[];
   /** ปุ่มลัดเพิ่มในป๊อป ? (เช่น { keys: "Ctrl+S", label: "บันทึก" }) */
@@ -72,6 +72,8 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   phone?: "overlay" | "hide";
   /** (เลิกใช้ 2026-12-14 — แถบเป็นไอคอนแถวเดียวเสมอ) คงไว้ให้หน้าเดิมส่งมาได้ */
   defaultFold?: boolean;
+  /** แถบตั้ง (float/rail): ยาวเกินกระดาน = กางเป็นคอลัมน์ที่ 2, 3 ตามที่จำเป็น แทนการเลื่อนในแถบ (แคนวาส Workflow 2026-12-15) */
+  wrap?: boolean;
 }) {
   const phone = useIsPhone();
   const [pos, setPos] = useUserPref<ToolboxPos>(prefKey, DEFAULT_TOOLBOX_POS, parseToolboxPos);
@@ -280,6 +282,8 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   const float = layout === "float";
   const cur = float ? drag ?? (area ? clampToolboxPos(pos, boxSize, area) : pos) : { x: 8, y: 8 };
   const maxH = area ? Math.max(120, area.h - cur.y - 8) : undefined;
+  // wrap: จำนวนปุ่มต่อคอลัมน์ ตามความสูงที่เหลือ (หัวลาก + ปุ่มแก้แถบ ~60px · ปุ่มละ 34px)
+  const wrapRows = wrap && maxH ? Math.max(3, Math.floor((maxH - 64) / 34)) : 0;
   const railBtn = (s: { id: string; tools: BoardTool[] }) => {
     const t = lead(s), stacked = s.tools.length > 1;
     return (
@@ -301,7 +305,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   return (
     <>
       <div ref={boxRef} data-board-toolbox
-        className="absolute z-10 flex w-11 flex-col items-center rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur"
+        className={`absolute z-10 flex ${wrapRows ? "" : "w-11"} flex-col items-center rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur`}
         style={{ left: cur.x, top: cur.y, maxHeight: maxH }}
         onPointerDown={(e) => e.stopPropagation()}>
         {float ? (
@@ -311,6 +315,11 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
             <Icon value="i:grip-vertical" size={14} />
           </div>
         ) : null}
+        {wrapRows ? (
+          <div className="grid grid-flow-col justify-items-center gap-0.5" style={{ gridTemplateRows: `repeat(${Math.min(wrapRows, slotGroups.reduce((n, g) => n + g.slots.filter((s) => !tornIds.has(s.id)).length, 0))}, 2rem)` }}>
+            {slotGroups.flatMap((g) => g.slots.filter((s) => !tornIds.has(s.id))).map(railBtn)}
+          </div>
+        ) : (
         <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto overflow-x-hidden [scrollbar-width:thin]">
           {slotGroups.map((g, gi) => {
             const shown = g.slots.filter((s) => !tornIds.has(s.id));
@@ -323,6 +332,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
             );
           })}
         </div>
+        )}
         <div className="my-0.5 h-px w-6 flex-shrink-0 bg-slate-200" />
         <button type="button" onClick={() => setEditOpen(true)} aria-label={tr("แก้แถบเครื่องมือ", "Edit toolbar")}
           onPointerEnter={(e) => setTip({ label: tr("แก้แถบเครื่องมือ (ซ่อน · เรียง · แผงลอย)", "Edit toolbar (hide · order · float)"), ...local(e.currentTarget.getBoundingClientRect().right + 8, e.currentTarget.getBoundingClientRect().top + 14) })}

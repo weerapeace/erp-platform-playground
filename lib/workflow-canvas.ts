@@ -34,12 +34,29 @@ export type WfLayout = { pos: Record<string, WfPoint>; icons: Record<string, str
   /** เส้นอัตโนมัติ (หน้า↔ขั้น) ที่ผู้ใช้ซ่อน — "<pageId>><key>" */
   poff: string[];
   /** ✏️ ชั้นวาด (แถบบน 2026-12-15): กล่อง/ข้อความ/คำถาม/รายการ/รูปทรง… + ลูกศร = FlowScene ของกระดานกลาง · ink = เส้นปากกา — lib/workflow-canvas-draw */
-  flow: FlowScene; ink: WfInk[] };
-export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [], pins: [], pages: [], plinks: [], poff: [], flow: { kind: "flowchart", v: 1, nodes: [], edges: [] }, ink: [] };
+  flow: FlowScene; ink: WfInk[];
+  /** แอนิเมชันรายชิ้น (เมนูคลิกขวา) — คีย์ b:<ขั้น> · f:<ชิ้นวาด> · n:<โน้ต> · p:<การ์ดหน้า> */
+  fx: Record<string, WfFx> };
+export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [], pins: [], pages: [], plinks: [], poff: [], flow: { kind: "flowchart", v: 1, nodes: [], edges: [] }, ink: [], fx: {} };
 
 /** ขนาดโลก (พิกัดแคนวาส) — แคนวาสไม่มีขอบ (เจ้าของสั่ง 2026-12-14): พิกัดติดลบได้ · ไกลสุด ±WF_LIMIT */
 export const WF_BOX = { w: 136, h: 82 };
 export const WF_LIMIT = 10000;
+export const WF_FX = ["pulse", "bounce", "glow", "shake"] as const;
+export type WfFx = (typeof WF_FX)[number];
+export const WF_FX_META: Record<WfFx, { th: string; en: string }> = {
+  pulse: { th: "เต้นตุบ ๆ", en: "Pulse" }, bounce: { th: "เด้ง", en: "Bounce" }, glow: { th: "เรืองแสง", en: "Glow" }, shake: { th: "สั่น", en: "Shake" },
+};
+/** ล้างค่าแอนิเมชันรายชิ้น — คีย์รูปแบบ b:/f:/n:/p: เท่านั้น สูงสุด 400 */
+export function cleanWfFx(v: unknown): Record<string, WfFx> {
+  const out: Record<string, WfFx> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (Object.keys(out).length >= 400) break;
+    if (/^[bfnp]:[\w:.-]{1,80}$/.test(k) && (WF_FX as readonly unknown[]).includes(x)) out[k] = x as WfFx;
+  }
+  return out;
+}
 export const WF_WORLD = { w: WF_LIMIT, h: WF_LIMIT };
 export const WF_CARD = { w: 168, h: 54 };
 export const WF_CARD_MAX = 300;
@@ -160,7 +177,7 @@ export function cleanWfLayout(v: unknown): WfLayout {
     plinks.push({ a: r.a, b: r.b, ...(label ? { label } : {}) });
   }
   const poff = [...new Set((Array.isArray(o.poff) ? o.poff : []).filter((v): v is string => typeof v === "string" && /^[a-z0-9_\-:.]{1,60}>[a-z0-9_\-:.]{1,60}$/.test(v) && pages.some((g) => v.startsWith(`${g.id}>`))))].slice(0, 300);
-  return { pos, icons, notes, crew, links, cards, frames, pins, pages, plinks, poff, flow: cleanWfFlow(o.flow), ink: cleanWfInk(o.ink) };
+  return { pos, icons, notes, crew, links, cards, frames, pins, pages, plinks, poff, flow: cleanWfFlow(o.flow), ink: cleanWfInk(o.ink), fx: cleanWfFx(o.fx) };
 }
 
 /** ลิงก์ → path ล้วน (ตัด ?query #hash และ / ท้าย) ใช้เทียบหน้า */
