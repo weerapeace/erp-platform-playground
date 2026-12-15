@@ -20,7 +20,7 @@ import { NotifyEditModal } from "@/components/flow-map/notify-edit";
 import { useNotifyTopicActions } from "@/components/flow-map/topic-actions";
 import { LINE_SLOTS } from "@/lib/line-registry";
 import {
-  NOTIFY_AREAS, NOTIFY_AREA_EN, NOTIFY_AREA_ORDER, NOTIFY_LABEL_EN, NOTIFY_STATES,
+  NOTIFY_AREAS, NOTIFY_AREA_EN, NOTIFY_AREA_ORDER, NOTIFY_BELL_LOCKED, NOTIFY_LABEL_EN, NOTIFY_STATES,
   notifyAllTopics, notifyChannelOf, notifyTestGroup, notifyTopicCells, notifyTopicState, notifyTopicSwitch,
   type NotifyArea, type NotifyChannel, type NotifyTarget, type NotifyTopic,
 } from "@/lib/flow-map-notify";
@@ -37,6 +37,15 @@ const CH: { k: Exclude<Chan, "all">; th: string; en: string; icon: string; cls: 
 ];
 const kindOf = (s: NotifyTarget): Exclude<Chan, "all"> => (s.kind === "discord" ? "discord" : notifyChannelOf(s) === "other" ? "erp" : notifyChannelOf(s) as Exclude<Chan, "all">);
 const lookOf = (k: Exclude<Chan, "all">) => CH.find((c) => c.k === k)!;
+/** ทำไมเรื่องนี้ไม่มีสวิตช์ (ข้อ 8): ล็อกเพื่อความปลอดภัย/ปุ่มเฉพาะ · ส่งลูกค้าตั้งที่ข้อมูลร้าน · คนกดส่งเอง · อื่น ๆ */
+const lockWhy = (x: NotifyTopic): { th: string; en: string; tip: string; tip_en: string; icon: string } =>
+  NOTIFY_BELL_LOCKED.has(x.id) || x.id === "customer_otp"
+    ? { th: "ล็อกไว้", en: "Locked", tip: "ปิดไม่ได้โดยตั้งใจ — ความปลอดภัย หรือเป็นปุ่มที่คนกดเพื่อแจ้งคนอื่นโดยเฉพาะ", tip_en: "Locked on purpose (security, or a button made to notify someone)", icon: "i:lock" }
+    : x.send.every((s) => s.kind === "oa" || (s.kind === "email" && !s.manual))
+      ? { th: "ตั้งที่ร้าน", en: "Per shop", tip: "แจ้งลูกค้า — เปิด/ปิดที่ข้อมูลร้าน (สวิตช์ LINE OA / ส่งอีเมลแจ้งลูกค้า)", tip_en: "Customer messages are switched in each shop's settings", icon: "i:building-store" }
+      : x.send.every((s) => ("manual" in s && !!s.manual) || s.kind === "oa")
+        ? { th: "กดส่งเอง", en: "Manual", tip: "ส่งเฉพาะตอนพนักงานกดปุ่มส่ง จึงไม่ต้องมีสวิตช์", tip_en: "Only sent when someone presses send", icon: "i:hand-click" }
+        : { th: "ปิดไม่ได้", en: "Always on", tip: "เรื่องนี้ส่งทุกครั้ง ยังไม่มีสวิตช์เปิด/ปิด", tip_en: "Always sent — no on/off switch yet", icon: "i:lock" };
 
 export function AllSystemAlerts() {
   const t = useT();
@@ -129,7 +138,7 @@ export function AllSystemAlerts() {
                             ? <ToggleSwitch size="sm" on={sw.on} disabled={act.busy === x.id} onChange={(v) => void act.toggle(x, v)}
                                 title={`${sw.on ? t("ปิด", "Turn off") : t("เปิด", "Turn on")}: ${sw.switched.join(" · ")}${sw.fixed.length ? t(` (${sw.fixed.join(" · ")} ยังไม่มีสวิตช์)`, ` (${sw.fixed.join(", ")} has no switch yet)`) : ""}`} />
                             : <span className={`text-[10.5px] ${sw.on ? "text-emerald-700" : "text-slate-400"}`}>{sw.on ? t("เปิด", "On") : t("ปิด", "Off")}</span>
-                          : <span title={t("เรื่องนี้ส่งทุกครั้ง ยังไม่มีสวิตช์เปิด/ปิด", "Always sent — no on/off switch yet")} className="inline-flex items-center gap-0.5 text-[10.5px] text-slate-400"><Icon value="i:lock" size={11} />{t("ปิดไม่ได้", "Always on")}</span>}
+                          : (() => { const w = lockWhy(x); return <span title={t(w.tip, w.tip_en)} className="inline-flex items-center gap-0.5 text-[10.5px] text-slate-400"><Icon value={w.icon} size={11} />{t(w.th, w.en)}</span>; })()}
                       </div>
                     </div>
                   </div>

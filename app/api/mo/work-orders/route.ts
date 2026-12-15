@@ -168,7 +168,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   });
   // แจ้งทุกคนที่รับงาน (หลายคน) — ของเก่าที่ส่งมาแค่ assignee_id ก็ยังแจ้งเหมือนเดิม
   const dmIds = isCraft ? [...new Set([...crew.map((c) => c.id).filter((x): x is string => !!x), body.assignee_id as string])] : [];
-  for (const id of dmIds) await dmEmployeeById(admin, id, `📤 คุณได้รับงานใหม่\n${body.product_sku ?? ""} · ${body.product_name ?? ""}\nจำนวน ${qty} ชิ้น${body.due_date ? ` · กำหนด ${body.due_date}` : ""}\n🔗 ${link}`);
+  for (const id of dmIds) await dmEmployeeById(admin, id, `📤 คุณได้รับงานใหม่\n${body.product_sku ?? ""} · ${body.product_name ?? ""}\nจำนวน ${qty} ชิ้น${body.due_date ? ` · กำหนด ${body.due_date}` : ""}\n🔗 ${link}`, "wo_dispatched_dm");
 
   return NextResponse.json({ id: wo.id, wo_no: woNo, error: null });
 }

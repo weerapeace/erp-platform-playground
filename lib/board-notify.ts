@@ -66,10 +66,11 @@ export async function pushLineText(admin: Admin, groupKeys: string[], text: stri
 }
 
 /** DM ช่างรายคน ผ่าน employees.id → line_user_id */
-export async function dmEmployeeById(admin: Admin, employeeId: string | null | undefined, text: string): Promise<void> {
+export async function dmEmployeeById(admin: Admin, employeeId: string | null | undefined, text: string, eventKey?: string): Promise<void> {
   if (!employeeId) return;
   try {
     const cfg = await loadLineConfig(admin); if (!cfg.token) return;
+    if (eventKey && !lineEventEnabled(cfg.disabled_events, eventKey)) return;   // ปิดสวิตช์ LINE ส่วนตัว → ไม่ส่ง
     const { data: emp } = await admin.from("employees").select("line_user_id").eq("id", employeeId).maybeSingle();
     const uid = (emp as { line_user_id?: string | null } | null)?.line_user_id;
     if (uid) await linePush(cfg, { to: uid, messages: [lineText(text)] });
@@ -77,10 +78,11 @@ export async function dmEmployeeById(admin: Admin, employeeId: string | null | u
 }
 
 /** DM ช่างรายคน แบบจับชื่อ (best-effort ชื่อเล่น/ชื่อจริง) — ใช้เมื่อมีแต่ชื่อ (เช่นงานเสียใน QC) */
-export async function dmEmployeeByName(admin: Admin, name: string | null | undefined, text: string): Promise<void> {
+export async function dmEmployeeByName(admin: Admin, name: string | null | undefined, text: string, eventKey?: string): Promise<void> {
   const nm = (name ?? "").trim(); if (!nm) return;
   try {
     const cfg = await loadLineConfig(admin); if (!cfg.token) return;
+    if (eventKey && !lineEventEnabled(cfg.disabled_events, eventKey)) return;   // ปิดสวิตช์ LINE ส่วนตัว → ไม่ส่ง
     const { data: emps } = await admin.from("employees").select("line_user_id, nickname, first_name_th, last_name_th").not("line_user_id", "is", null);
     const hit = (emps ?? []).find((e: Record<string, unknown>) => {
       const nick = String(e.nickname ?? "").trim();

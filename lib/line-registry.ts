@@ -127,8 +127,15 @@ export const LINE_ALL_SLOTS: LineSlotKey[] = Array.from(
   new Set(LINE_SYSTEMS.flatMap((s) => s.slots)),
 ) as LineSlotKey[];
 
+/** LINE ส่วนตัวช่าง (DM ผ่าน employees.line_user_id) — ไม่มีกลุ่ม · สวิตช์เก็บที่ disabled_events เหมือนกัน (ข้อ 8 · 2026-12-15) */
+export const LINE_DM_EVENTS: { key: string; label: string; label_en: string }[] = [
+  { key: "wo_dispatched_dm", label: "ช่างได้งานใหม่ (LINE ส่วนตัว)", label_en: "Maker got new work (personal LINE)" },
+  { key: "qc_defect_dm", label: "งานมีของเสีย (LINE ส่วนตัวช่าง)", label_en: "Defect found (maker's personal LINE)" },
+  { key: "qc_return_dm", label: "งานถูกตีกลับให้แก้ (LINE ส่วนตัวช่าง)", label_en: "Sent back to fix (maker's personal LINE)" },
+];
+
 /** eventKey ทั้งหมดที่มีสวิตช์เปิด/ปิด */
-export const LINE_ALL_EVENTS: string[] = LINE_SYSTEMS.flatMap((s) => s.events.map((e) => e.key));
+export const LINE_ALL_EVENTS: string[] = [...LINE_SYSTEMS.flatMap((s) => s.events.map((e) => e.key)), ...LINE_DM_EVENTS.map((e) => e.key)];
 
 /** เหตุการณ์นี้ "เปิดส่ง" อยู่ไหม (ค่าเริ่มต้น = เปิด · ปิดเมื่อ disabled_events[key] === true) */
 export function lineEventEnabled(disabled: Record<string, boolean> | undefined | null, eventKey: string): boolean {

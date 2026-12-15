@@ -12,7 +12,7 @@
  */
 import type { DiscordEventKey } from "@/lib/discord-events";
 import { DISCORD_EVENTS } from "@/lib/discord-events";
-import { LINE_SLOTS, LINE_SYSTEMS } from "@/lib/line-registry";
+import { LINE_DM_EVENTS, LINE_SLOTS, LINE_SYSTEMS } from "@/lib/line-registry";
 
 /** line = แจ้งเตือน LINE ฝ่ายอื่น (ผลิต · QC · จัดซื้อ · จีน · เว็บร้าน · แมว · ระบบ) — สร้างจากทะเบียน lib/line-registry อัตโนมัติ (เจ้าของสั่ง 2026-12-14)
  *  discord = Discord ทุกเหตุการณ์ทุกระบบ — สร้างจาก lib/discord-events อัตโนมัติ (โหมด "ทุกระบบ" หน้า Workflow · เจ้าของสั่ง 2026-12-15) */
@@ -73,6 +73,12 @@ function discordAll(): BuiltinAlert[] {
   }));
 }
 
+/** LINE ส่วนตัวช่าง (ข้อ 8) — ส่งถึงตัวช่างที่ผูก LINE แล้ว ไม่ต้องตั้งกลุ่ม */
+function lineDm(): BuiltinAlert[] {
+  return LINE_DM_EVENTS.map((e): BuiltinAlert => ({ id: `line_${e.key}`, flow: "line", th: e.label, en: e.label_en, group: { th: "LINE ส่วนตัวช่าง", en: "Makers' personal LINE" },
+    channels: [{ ch: "line", to: "ช่างที่ผูก LINE แล้ว", to_en: "Makers with LINE linked", sw: { kind: "line", event: e.key, slot: "dm" } }] }));
+}
+
 export const BUILTIN_ALERTS: BuiltinAlert[] = [
   // ── งาน (Task) ──
   { id: "task_new", flow: "task", box: "@first", th: "สร้างงานใหม่", en: "New task", channels: [
@@ -106,6 +112,7 @@ export const BUILTIN_ALERTS: BuiltinAlert[] = [
   { id: "pt_submit", flow: "pt", th: "ช่างส่งงาน (รออนุมัติ)", en: "Maker submitted (waiting approval)", channels: [bell("ผู้สั่ง", "Requester", ["pattern.submitted"])] },
   { id: "pt_result", flow: "pt", th: "อนุมัติ / ส่งกลับแก้ / ย้อนอนุมัติ", en: "Approved / sent back / unapproved", channels: [bell("ช่าง", "Maker", ["pattern.approved", "pattern.sent_back", "pattern.unapproved"])] },
   ...lineOthers(),
+  ...lineDm(),
   ...discordAll(),
 ];
 
@@ -137,7 +144,7 @@ export function builtinOn(sw: BuiltinSwitch, s: BuiltinState): boolean {
 export function builtinNeedsSetup(sw: BuiltinSwitch, s: BuiltinState): boolean {
   if (sw.kind === "discord") return !s.discord[sw.key]?.channel_id;
   if (sw.kind === "ready") return !s.ready.channel_id;
-  if (sw.kind === "line") { const slot = sw.slot ?? "creative"; return !(s.lineSlots[slot] || ((sw.fallbackMain || slot === "main") && s.lineSlots.main)); }
+  if (sw.kind === "line") { const slot = sw.slot ?? "creative"; if (slot === "dm") return false; return !(s.lineSlots[slot] || ((sw.fallbackMain || slot === "main") && s.lineSlots.main)); }
   return false;
 }
 export const builtinFor = (flow: BuiltinFlow) => BUILTIN_ALERTS.filter((a) => a.flow === flow);

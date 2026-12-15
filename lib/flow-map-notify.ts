@@ -25,7 +25,7 @@ export type NotifyTarget =
   /** LINE กลุ่ม — groups เรียงตามลำดับ "ใช้กลุ่มแรกที่ตั้งไว้" · event = สวิตช์เปิด/ปิดในศูนย์ LINE · manual = คนกดส่งเอง */
   | { kind: "group"; to: string; groups: NotifyGroup[]; event?: string; manual?: boolean }
   /** LINE ส่วนตัวช่าง (employees.line_user_id) */
-  | { kind: "dm"; to: string }
+  | { kind: "dm"; to: string; /** สวิตช์ LINE ส่วนตัว (line_config.disabled_events · lib/line-registry LINE_DM_EVENTS) */ event?: string }
   /** LINE OA ของร้าน → ลูกค้าเว็บ (สวิตช์ร้าน "แจ้งทาง LINE OA" + token ของร้าน) */
   | { kind: "oa"; to: string }
   /** อีเมล — shop = ต้องเปิดสวิตช์ร้าน "ส่งอีเมลแจ้งลูกค้าอัตโนมัติ" · manual = พนักงานกดส่ง */
@@ -129,7 +129,7 @@ export const NOTIFY_TOPICS: NotifyTopic[] = [
   // ── ผลิต / จ่ายงาน ──
   { id: "wo_dispatched", area: "make", label: "จ่ายงานเข้าโต๊ะ", node: "wo",
     when: "บอร์ดจ่ายงานสร้างใบจ่ายงานให้ช่าง/โต๊ะ",
-    send: [G("กลุ่มผลิต", ["production"], "wo_dispatched"), { kind: "dm", to: "ช่างที่ได้งาน" }],
+    send: [G("กลุ่มผลิต", ["production"], "wo_dispatched"), { kind: "dm", to: "ช่างที่ได้งาน", event: "wo_dispatched_dm" }],
     files: ["app/api/mo/work-orders/route.ts"] },
   { id: "wo_due_soon", area: "make", label: "งานใกล้/เกินกำหนด (ทุกเช้า 09:00)", node: "wo", events: ["wo.due_soon"],
     when: "ตั้งเวลาทุกวัน — ใบจ่ายงาน/ใบสั่งผลิตที่เหลือ ≤3 วันหรือเลยกำหนด",
@@ -164,11 +164,11 @@ export const NOTIFY_TOPICS: NotifyTopic[] = [
     files: ["app/api/mo/submissions/route.ts"] },
   { id: "qc_defect", area: "qc", label: "QC พบของเสีย", node: "qc", events: ["qc.defect"],
     when: "QC บันทึกของเสีย",
-    send: [B("ผู้จัดการ + แอดมิน", "qc.defect"), G("กลุ่ม QC", ["qc"], "qc_defect"), { kind: "dm", to: "ช่างเจ้าของงาน" }],
+    send: [B("ผู้จัดการ + แอดมิน", "qc.defect"), G("กลุ่ม QC", ["qc"], "qc_defect"), { kind: "dm", to: "ช่างเจ้าของงาน", event: "qc_defect_dm" }],
     files: ["app/api/qc-warehouse/items/route.ts"] },
   { id: "qc_return", area: "qc", label: "งานถูกตีกลับให้แก้", node: "qc",
     when: "QC กดคืนงานให้ช่างแก้ / ทำใหม่",
-    send: [{ kind: "dm", to: "ช่างเจ้าของงาน" }],
+    send: [{ kind: "dm", to: "ช่างเจ้าของงาน", event: "qc_return_dm" }],
     files: ["app/api/qc-warehouse/items/route.ts"] },
 
   // ── ขาย ──
@@ -386,6 +386,7 @@ export function notifyTargetCell(t: NotifyTarget, live: NotifyLive): NotifyCell 
     }
     case "dm": {
       const { linked, active } = live.staff;
+      if (t.event && live.line.off[t.event]) return { state: "off", text: `${t.to} — ปิดสวิตช์ไว้`, short: t.to, fix: "เปิดสวิตช์เรื่องนี้" };
       const fix = "ช่างต้องผูก LINE กับข้อมูลพนักงานก่อน ระบบถึงส่ง LINE ส่วนตัวได้";
       if (linked === 0) return { state: "warn", text: `${t.to} — ยังไม่มีใครผูก LINE (0/${active})`, fix };
       return linked * 2 < active ? { state: "warn", text: `${t.to} — ผูก LINE แล้ว ${linked}/${active} คน`, fix } : { state: "ok", text: `${t.to} (${linked}/${active} คน)` };
@@ -579,11 +580,11 @@ export const NOTIFY_NODE_SUGGEST: Record<string, string[]> = {
  *  can = มีอะไรให้สลับ · on = อย่างน้อย 1 ทางเปิดอยู่ · ค่าเก็บที่เดิม (erp_notification_rules / line_config.disabled_events) */
 export function notifyTopicSwitch(topic: NotifyTopic, live: NotifyLive): { rules: string[]; events: string[]; bells: string[]; can: boolean; on: boolean; switched: string[]; fixed: string[] } {
   const ruleOk = (s: NotifyTarget) => s.kind === "bell" && !!s.rule && live.rules.some((r) => r.event === s.rule);
-  const eventOk = (s: NotifyTarget) => s.kind === "group" && !!s.event && !s.manual;
+  const eventOk = (s: NotifyTarget) => (s.kind === "group" && !!s.event && !s.manual) || (s.kind === "dm" && !!s.event);
   const bellSw = notifyBellSwitchable(topic);
   const bellOk = (s: NotifyTarget) => bellSw && s.kind === "bell" && !s.rule;   // กระดิ่งที่โค้ดส่งตรง → สวิตช์ lib/bell-switch
   const rules = [...new Set(topic.send.flatMap((s) => (s.kind === "bell" && ruleOk(s) ? [s.rule!] : [])))];
-  const events = [...new Set(topic.send.flatMap((s) => (s.kind === "group" && eventOk(s) ? [s.event!] : [])))];
+  const events = [...new Set(topic.send.flatMap((s) => ((s.kind === "group" || s.kind === "dm") && eventOk(s) && s.event ? [s.event] : [])))];
   const bells = topic.send.some(bellOk) ? [...(topic.events ?? [])] : [];
   const on = rules.some((k) => live.rules.find((r) => r.event === k)?.active) || events.some((e) => !live.line.off[e]) || bells.some((e) => !live.bellOff?.[e]);
   // ป้ายภาษาคน: ทางที่สวิตช์นี้คุม / ทางที่ยังส่งต่อ (ไม่มีสวิตช์) — ใช้บอกในป๊อปยืนยันปิด ไม่ให้เข้าใจผิดว่าเงียบทั้งเรื่อง

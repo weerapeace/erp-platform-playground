@@ -184,7 +184,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         await notifyEvent(admin, "qc.defect", "qc_warehouse_items", wo_id, actor.actorId, { sku: wo.product_sku, product_name: wo.product_name ?? wo.product_sku, reason: reasons, qty: badTotal, worker: wo.assignee_name ?? "—", mo_no: wo.mo_no });
         await fireFlowRules(admin, "qc_failed", { title: `QC ไม่ผ่าน ${badTotal} ชิ้น`, body: `${wo.product_sku ?? ""} ${wo.product_name ?? ""} · ${reasons} · ${wo.assignee_name ?? "—"}`, link: "/master/qc-warehouse", data: { count: badTotal, doc_no: String(wo.mo_no ?? "") } });
         await pushLineTpl(admin, "qc", "qc_defect", { sku: wo.product_sku ?? "", product_name: wo.product_name ?? "", reason: reasons, qty: badTotal, worker: wo.assignee_name ?? "—", link });
-        await dmEmployeeByName(admin, wo.assignee_name, `⚠️ งานมีของเสีย\n${wo.product_sku ?? ""} · ${wo.product_name ?? ""}\n${reasons} (${badTotal} ชิ้น)\n🔗 ${link}`);
+        await dmEmployeeByName(admin, wo.assignee_name, `⚠️ งานมีของเสีย\n${wo.product_sku ?? ""} · ${wo.product_name ?? ""}\n${reasons} (${badTotal} ชิ้น)\n🔗 ${link}`, "qc_defect_dm");
       }
       // items = แถวที่เพิ่งเข้าชั้น (โหมดอัปเดตงานใช้ส่งออกต่อทันที)
       return NextResponse.json({ items: (ins.data ?? []).map((r) => ({ id: String(r.id), status: String(r.status), qty: Number(r.qty) || 0 })), error: null });
@@ -311,7 +311,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         const link = boardLink("/master/qc-warehouse");
         await notifyEvent(admin, "qc.defect", "qc_warehouse_items", item_id, actor.actorId, { sku: item.sku, product_name: item.sku_name ?? item.sku, reason, qty, worker: item.worker ?? "—", mo_no: item.mo_no });
         await pushLineTpl(admin, "qc", "qc_defect", { sku: item.sku ?? "", product_name: item.sku_name ?? "", reason, qty, worker: item.worker ?? "—", link });
-        await dmEmployeeByName(admin, item.worker, `⚠️ งานมีของเสีย\n${item.sku ?? ""} · ${item.sku_name ?? ""}\n${reason} (${qty} ชิ้น)\n🔗 ${link}`);
+        await dmEmployeeByName(admin, item.worker, `⚠️ งานมีของเสีย\n${item.sku ?? ""} · ${item.sku_name ?? ""}\n${reason} (${qty} ชิ้น)\n🔗 ${link}`, "qc_defect_dm");
       }
       return NextResponse.json({ error: null });
     }
@@ -408,7 +408,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       // แจ้งช่างว่างานถูกตีกลับ (best-effort)
       {
         const link = boardLink("/master/qc-warehouse");
-        await dmEmployeeByName(admin, wo.assignee_name, `↩️ งานถูกตีกลับให้แก้/ทำใหม่\n${wo.product_sku ?? ""} · ${wo.product_name ?? ""}\nจำนวน ${remaining} ชิ้น\n🔗 ${link}`);
+        await dmEmployeeByName(admin, wo.assignee_name, `↩️ งานถูกตีกลับให้แก้/ทำใหม่\n${wo.product_sku ?? ""} · ${wo.product_name ?? ""}\nจำนวน ${remaining} ชิ้น\n🔗 ${link}`, "qc_return_dm");
       }
       return NextResponse.json({ error: null });
     }

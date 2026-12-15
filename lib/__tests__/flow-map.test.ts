@@ -42,7 +42,7 @@ describe("แผนผังการทำงาน — แท็บแจ้�
     for (const a of Object.values(NOTIFY_AREAS)) for (const n of a.nodes) expect(FLOW_NODES[n], n).toBeTruthy();
   });
   it("สวิตช์เหตุการณ์ในศูนย์ LINE ทุกตัวมีเรื่องในทะเบียน", () => {
-    const used = new Set(NOTIFY_TOPICS.flatMap((x) => x.send.flatMap((t) => (t.kind === "group" && t.event ? [t.event] : []))));
+    const used = new Set(NOTIFY_TOPICS.flatMap((x) => x.send.flatMap((t) => ((t.kind === "group" || t.kind === "dm") && t.event ? [t.event] : []))));
     expect(LINE_ALL_EVENTS.filter((e) => !used.has(e))).toEqual([]);
   });
   it("สถานะ: กลุ่มไม่ตั้ง = เงียบ · fallback ใช้กลุ่มถัดไป · ปิดสวิตช์ = ปิด · กฎปิด = ปิด · ช่างไม่ผูก = เงียบ", () => {
@@ -98,8 +98,10 @@ describe("แผนผังการทำงาน — แผงกระด�
     expect(notifyTopicSwitch(topic("pr_created"), { ...NOTIFY_LIVE, bellOff: { pr_created: true }, line: { ...NOTIFY_LIVE.line, off: { pr_created: true } } }).on).toBe(false);
     expect(notifyTopicSwitch(topic("qc_pending"), NOTIFY_LIVE).fixed).toEqual([]);
     // ป๊อปยืนยันปิดต้องบอกได้ว่าทางไหนยังส่งต่อ: ใบจ่ายงาน ปิดได้แค่ LINE กลุ่ม · LINE ส่วนตัวช่างยังส่ง
-    expect(notifyTopicSwitch(topic("wo_dispatched"), NOTIFY_LIVE).fixed).toEqual(["LINE ส่วนตัว"]);
-    expect(notifyTopicSwitch(topic("qc_defect"), NOTIFY_LIVE)).toMatchObject({ rules: [], events: ["qc_defect"], can: true, on: false });
+    expect(notifyTopicSwitch(topic("wo_dispatched"), NOTIFY_LIVE)).toMatchObject({ events: ["wo_dispatched", "wo_dispatched_dm"], fixed: [] });   // ข้อ 8: LINE ส่วนตัวช่างมีสวิตช์แล้ว
+    expect(notifyTopicSwitch(topic("qc_defect"), NOTIFY_LIVE)).toMatchObject({ rules: [], events: ["qc_defect", "qc_defect_dm"], can: true, on: true });
+    expect(notifyTopicSwitch(topic("qc_defect"), { ...NOTIFY_LIVE, line: { ...NOTIFY_LIVE.line, off: { qc_defect: true, qc_defect_dm: true } } }).on).toBe(false);
+    expect(notifyTargetCell({ kind: "dm", to: "ช่าง", event: "qc_return_dm" }, { ...NOTIFY_LIVE, line: { ...NOTIFY_LIVE.line, off: { qc_return_dm: true } } }).state).toBe("off");
     expect(notifyTopicSwitch(topic("qc_pending"), NOTIFY_LIVE)).toMatchObject({ rules: ["qc.pending"], events: ["qc_pending"], on: true });
     expect(notifyTopicSwitch(topic("wo_due_soon"), { ...NOTIFY_LIVE, line: { ...NOTIFY_LIVE.line, off: { wo_due_soon: true } } }).on).toBe(false);
     expect(notifyTopicSwitch(topic("china_pay"), NOTIFY_LIVE).can).toBe(false);
