@@ -517,7 +517,19 @@ function applySlots(sys: SystemValues, shop: ShopValues, slots: DriftSlotOnly | 
   if (slots.desc_images && shop.descImageRefsNative) sys.descImageRefs = mixSlots(sys.descImageRefs ?? [], shop.descImageRefsNative, slots.desc_images);
 }
 
-async function loadCtx(admin: Admin, listingId: string, userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null): Promise<{ ok: true; ctx: Ctx; row: ListingRowLite } | DriftFail> {
+/** ราคาที่พิมพ์เอง (รอบ 3 · ร้านที่ไม่มีราคาแยกร้าน) — แทนราคาฝั่งระบบตอนประกอบคำสั่งส่ง · ส่วนลดเดิมคงไว้ */
+function applyPriceOverride(sys: SystemValues, prices: Record<string, number> | null | undefined) {
+  if (!prices || !Object.keys(prices).length) return;
+  const m = new Map(Object.entries(prices).map(([k, v]) => [upCode(k), v]));
+  sys.variants = sys.variants.map((v) => {
+    const n = m.get(upCode(v.code));
+    if (n == null || !(n > 0)) return v;
+    const disc = v.price != null && v.pay != null ? v.price - v.pay : 0;
+    return { ...v, price: n, ...(v.pay != null ? { pay: Math.max(0, n - disc) } : {}) };
+  });
+}
+
+async function loadCtx(admin: Admin, listingId: string, userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null, priceOverride?: Record<string, number> | null): Promise<{ ok: true; ctx: Ctx; row: ListingRowLite } | DriftFail> {
   const { data: l } = await admin.from("platform_catalog_listings").select("id, platform_id, external_product_id, brand_id, matched_parent_sku_id, status, raw").eq("id", listingId).maybeSingle();
   const row = l as ListingRowLite | null;
   if (!row) return { ok: false, error: "ไม่พบสินค้านี้บนร้าน (อาจถูกลบไปแล้ว)", status: 404 };
@@ -535,6 +547,7 @@ async function loadCtx(admin: Admin, listingId: string, userId: string | null, o
   ]);
   sysR.sys.title = title.text;
   sysR.sys.descImageRefs = descRefs;
+  applyPriceOverride(sysR.sys, priceOverride);
   const base = { code, listingId, parentId: row.matched_parent_sku_id, sys: narrowSys(sysR.sys, only), sync, descGuard, titleHistory: title.history };
   const done = (ctx: Ctx): { ok: true; ctx: Ctx; row: ListingRowLite } => {
     applySlots(base.sys, ctx.shop, slots);
@@ -687,8 +700,8 @@ export async function checkListingDrift(admin: Admin, listingId: string, userId:
 }
 
 /** ประกอบคำสั่งส่งของเรื่องที่เลือก (ดึงสดใหม่ทุกครั้ง) — เรื่องที่ส่งไม่ได้ถูกตัดออก + บอกเหตุผล */
-export async function buildDriftCalls(admin: Admin, listingId: string, keys: DriftKey[], userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null): Promise<{ ok: true; calls: DriftCall[]; skipped: { key: DriftKey; reason: string }[]; items: DriftItem[] } | DriftFail> {
-  const r = await loadCtx(admin, listingId, userId, only, slots);
+export async function buildDriftCalls(admin: Admin, listingId: string, keys: DriftKey[], userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null, priceOverride?: Record<string, number> | null): Promise<{ ok: true; calls: DriftCall[]; skipped: { key: DriftKey; reason: string }[]; items: DriftItem[] } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId, only, slots, priceOverride);
   if (!r.ok) return r;
   const items = itemsOf(r.ctx);
   const skipped: { key: DriftKey; reason: string }[] = [];
@@ -913,7 +926,7 @@ export type PriceAdoptBefore = { key: string; prices: unknown } | null;
  * ข้อ 4: ราคาบนร้าน → ระบบ (ราคาของร้านนี้ในร่าง · Fake/ราคาขายกลางไม่เปลี่ยน) เฉพาะรหัสที่เลือก
  * Shopee ปัดเป็นบาทเต็ม · Lazada ใช้ราคาเต็ม (ราคาลดคงเดิม) · คืน before ไว้ย้อน · ประวัติ auditDiff
  */
-export async function adoptShopPrices(admin: Admin, listingId: string, codes: string[], userId: string | null): Promise<{ ok: true; before: PriceAdoptBefore; changed: { code: string; price: number }[]; check: DriftCheck | DriftFail } | DriftFail> {
+export async function adoptShopPrices(admin: Admin, listingId: string, codes: string[], userId: string | null, values?: Record<string, number> | null): Promise<{ ok: true; before: PriceAdoptBefore; changed: { code: string; price: number }[]; check: DriftCheck | DriftFail } | DriftFail> {
   const r = await loadCtx(admin, listingId, userId);
   if (!r.ok) return r;
   const c = r.ctx;
@@ -923,11 +936,14 @@ export async function adoptShopPrices(admin: Admin, listingId: string, codes: st
   const idOf = new Map(((skuRows ?? []) as { id: string; code: string }[]).map((x) => [upCode(x.code), x.id]));
   const next: Record<string, number> = {};
   const changed: { code: string; price: number }[] = [];
-  for (const code of new Set(codes.map(upCode))) {
+  // values = ราคาที่พิมพ์เอง (รอบ 3 · 2026-12-15) · ไม่มี = ราคาบนร้าน
+  const typed = new Map(Object.entries(values ?? {}).map(([k, v]) => [upCode(k), Number(v)]));
+  for (const code of new Set([...codes.map(upCode), ...typed.keys()])) {
     const sv = c.shop.variants.find((v) => upCode(v.code) === code);
     const id = idOf.get(code);
-    if (!sv || sv.price == null || !id) continue;
-    const price = c.code === "shopee" ? Math.round(sv.price) : Math.round(sv.price * 100) / 100;
+    const src = typed.has(code) ? typed.get(code)! : sv?.price ?? null;
+    if (src == null || !(src > 0) || !id) continue;
+    const price = c.code === "shopee" ? Math.round(src) : Math.round(src * 100) / 100;
     next[id] = price; changed.push({ code, price });
   }
   if (!changed.length) return { ok: false, error: "ไม่มีราคาให้บันทึก (ไม่พบตัวเลือกบนร้านหรือในระบบ)", status: 400 };
@@ -939,7 +955,7 @@ export async function adoptShopPrices(admin: Admin, listingId: string, codes: st
   if (error) return { ok: false, error: `บันทึกราคาในร่างไม่สำเร็จ: ${error.message}`, status: 500 };
   await writeAudit(admin, {
     action: "update", entityType: "platform_listing_draft", entityId: null, actorId: userId, actorName: null,
-    metadata: { parent_sku_id: c.parentId, platform_id: r.row.platform_id, source: "drift_adopt_prices", listing_id: listingId, codes: changed, changes: auditDiff({ [`extra.${extraKey}`]: prev }, { [`extra.${extraKey}`]: extra[extraKey] }) },
+    metadata: { parent_sku_id: c.parentId, platform_id: r.row.platform_id, source: typed.size ? "drift_set_prices" : "drift_adopt_prices", listing_id: listingId, codes: changed, changes: auditDiff({ [`extra.${extraKey}`]: prev }, { [`extra.${extraKey}`]: extra[extraKey] }) },
   });
   return { ok: true, before: { key: extraKey, prices: prev }, changed, check: await checkListingDrift(admin, listingId, userId) };
 }

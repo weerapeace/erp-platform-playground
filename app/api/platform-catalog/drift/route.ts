@@ -24,6 +24,8 @@
  *  POST { action:"adopt_prices_undo", listing_id, before } → ย้อน { check }
  *  POST { action:"adopt_images", listing_id, key: images|desc_images|variant_images, picks: [ลำดับช่อง|รหัส], central } → ดึงรูปบนร้านเข้าคลังรูป + ตั้งเป็นรูปในระบบ
  *       (central = แทนรูปเดิมทุกที่ของสินค้า · ต้อง products.edit) { before, changed, failed, check } · adopt_images_undo { before } → ย้อน
+ *  POST { action:"set_prices", listing_id, prices: { รหัส: บาท } } → ราคาที่พิมพ์เอง → ราคาของร้านนี้ในร่าง (Shopee/Lazada) { before, changed, check } · ย้อนด้วย adopt_prices_undo
+ *  POST build … + price_override { รหัส: บาท } → ราคาที่พิมพ์เอง ส่งขึ้นร้านเลย (TikTok/LINE ไม่มีราคาแยกร้าน)
  *  POST build … + slots { images?|desc_images?: [ลำดับช่อง] } → ส่งรูปเฉพาะช่องที่เลือก (ช่องอื่นคงรูปเดิมบนร้าน)
  *  POST { action:"image_look", listing_id } → เทียบหน้าตารูปตัวเลือกทีละรหัส { looks: { CODE: same|diff|unknown } } (products.platforms.view · ไม่แตะอะไร)
  * ไม่แตะสต๊อก
@@ -45,6 +47,13 @@ export const maxDuration = 60;
 
 const NO_STORE = { "Cache-Control": "no-store" };
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: NO_STORE });
+/** { รหัส: ราคา } ที่พิมพ์เอง — ต้องเป็นเลขบวก ไม่เกิน 10 ล้าน · ผิดรูป = null */
+const priceMap = (v: unknown): Record<string, number> | null => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out: Record<string, number> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 200)) { const n = Number(x); if (!k.trim() || !Number.isFinite(n) || n <= 0 || n > 1e7) return null; out[k.trim()] = n; }
+  return out;
+};
 const cleanKeys = (v: unknown): DriftKey[] => (Array.isArray(v) ? v.filter((k): k is DriftKey => (DRIFT_KEYS as readonly string[]).includes(String(k))) : []);
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -66,10 +75,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  let body: { action?: string; listing_id?: string; parent_sku_id?: string; keys?: unknown; key?: string; before?: unknown; codes?: unknown; central?: unknown; on?: unknown; only?: unknown; slots?: unknown; picks?: unknown };
+  let body: { action?: string; listing_id?: string; parent_sku_id?: string; keys?: unknown; key?: string; before?: unknown; codes?: unknown; central?: unknown; on?: unknown; only?: unknown; slots?: unknown; picks?: unknown; prices?: unknown; price_override?: unknown };
   try { body = await request.json(); } catch { return json({ error: "invalid JSON" }, 400); }
   const action = String(body.action ?? "");
-  const EDIT_ACTIONS = ["adopt", "adopt_undo", "ignore", "unignore", "adopt_options", "adopt_options_undo", "replace_words", "keep_rows", "keep_rows_undo", "adopt_prices", "adopt_prices_undo", "adopt_images", "adopt_images_undo"];
+  const EDIT_ACTIONS = ["adopt", "adopt_undo", "ignore", "unignore", "adopt_options", "adopt_options_undo", "replace_words", "keep_rows", "keep_rows_undo", "adopt_prices", "adopt_prices_undo", "adopt_images", "adopt_images_undo", "set_prices"];
   const perm = action === "recheck" || action === "image_look" ? "products.platforms.view" : EDIT_ACTIONS.includes(action) ? "products.platforms.edit" : "products.platforms.publish";
   const denied = await guardApi(request, perm); if (denied) return denied;
   // แก้ชื่อสีที่ SKU กลาง (ทุกร้านเปลี่ยนตาม) = ต้องมีสิทธิ์แก้สินค้าด้วย
@@ -153,6 +162,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const { check, ...rest } = r;
     return json({ ...rest, check: check.ok ? check : null, error: null });
   }
+  if (action === "set_prices") {
+    const prices = priceMap(body.prices);
+    if (!prices || !Object.keys(prices).length) return json({ error: "ราคาไม่ถูกต้อง" }, 400);
+    const r = await adoptShopPrices(admin, listingId, [], userId, prices);
+    if (!r.ok) return json({ error: r.error }, r.status);
+    const { check, ...rest } = r;
+    return json({ ...rest, check: check.ok ? check : null, error: null });
+  }
   if (action === "adopt_prices_undo") {
     const b = body.before && typeof body.before === "object" ? (body.before as { key?: unknown; prices?: unknown }) : null;
     if (!b || typeof b.key !== "string") return json({ error: "ไม่มีค่าเดิมให้ย้อน" }, 400);
@@ -186,7 +203,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const only: DriftRowOnly | null = o ? Object.fromEntries(ROW_KEEP_KEYS.filter((k) => Array.isArray(o[k])).map((k) => [k, codesOf(o[k])])) : null;
     const so = body.slots && typeof body.slots === "object" ? (body.slots as Record<string, unknown>) : null;
     const slots: DriftSlotOnly | null = so ? Object.fromEntries(SLOT_KEYS.filter((k) => Array.isArray(so[k])).map((k) => [k, (so[k] as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < 50)])) : null;
-    const r = await buildDriftCalls(admin, listingId, keys, userId, only, slots);
+    const r = await buildDriftCalls(admin, listingId, keys, userId, only, slots, priceMap(body.price_override));
     return r.ok ? json({ ...r, error: null }) : json({ error: r.error }, r.status);
   }
   if (action === "mark") {
