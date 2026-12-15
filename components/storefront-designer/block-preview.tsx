@@ -1,10 +1,14 @@
 "use client";
 /**
  * 🏪 บล็อกในหน้าร้านจำลอง (ของกลางภายในตัวแต่งร้าน)
- * เฟส 1 = ภาพนิ่ง (รูป · สินค้าจาก ERP · ข้อความ 2 ภาษา · ป้ายร้านเลือกเอง · ร้านไม่มี = จาง + "ข้าม")
- * เฟส 2 = ขยับได้จริง (เลื่อนเอง · จุดกด ImageRegions · แถบสลับ · พับ · นับถอยหลัง · เล่นวิดีโอ)
+ * รูป · สินค้าจาก ERP · ข้อความ 2 ภาษา · ป้ายร้านเลือกเอง · ร้านไม่มี = จาง + "ข้าม"
+ * ขยับได้จริง (เฟส 2): แบนเนอร์เลื่อนเอง + จุด · จุดกดบนรูป (ของกลาง ImageRegions) · แถบสลับ · แผงพับได้ · นับถอยหลังเดินจริง · เล่นวิดีโอ (VideoSegmentPlayer / ไฟล์วิดีโอ)
  */
+import { useEffect, useState } from "react";
 import { useT } from "@/components/i18n";
+import { ImageRegions } from "@/components/image-regions";
+import { VideoSegmentPlayer } from "@/components/video-segment";
+import { parseShotLink } from "@/lib/video-shot";
 import { Icon } from "@/components/icon";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { blockDef, blockImages, suggestAlt, slotName, type StorefrontBlock, type StorefrontPlatform } from "@/lib/storefront-blocks";
@@ -16,12 +20,101 @@ const Img = ({ k, w = 600, className = "" }: { k: string | null | undefined; w?:
     : <div className={`flex h-full w-full items-center justify-center bg-slate-100 text-slate-300 ${className}`}><Icon value="i:photo" /></div>;
 };
 
-/** วันที่เหลือถึงวันจบ (นับถอยหลังแบบนิ่ง ๆ ในเฟส 1) */
-function daysLeft(end: string | null | undefined): number | null {
+/** เวลาที่เหลือถึงวันจบ (สิ้นวันเวลาไทย) → มิลลิวินาที · null = ไม่ได้ตั้ง */
+function msLeft(end: string | null | undefined): number | null {
   if (!end) return null;
   const d = Date.parse(`${end.slice(0, 10)}T23:59:59+07:00`);
   if (Number.isNaN(d)) return null;
-  return Math.max(0, Math.ceil((d - Date.now()) / 86400000));
+  return Math.max(0, d - Date.now());
+}
+
+/** นับถอยหลังเดินทุกวินาที */
+function Countdown({ end }: { end: string | null | undefined }) {
+  const t = useT();
+  const [, tick] = useState(0);
+  useEffect(() => { const h = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(h); }, []);
+  const ms = msLeft(end);
+  if (ms == null) return <>{t("ตั้งวันจบ", "set end date")}</>;
+  const s = Math.floor(ms / 1000);
+  const dd = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return <>{dd > 0 ? t(`${dd} วัน `, `${dd}d `) : ""}{p(hh)}:{p(mm)}:{p(ss)}</>;
+}
+
+/** แบนเนอร์เลื่อนเองทุก 3 วิ + จุดกดเลือก (ชี้ค้าง = หยุด) */
+function Carousel({ imgs, aspect = "aspect-[2/1]" }: { imgs: string[]; aspect?: string }) {
+  const [i, setI] = useState(0);
+  const [hold, setHold] = useState(false);
+  const n = Math.max(imgs.length, 1);
+  useEffect(() => {
+    if (n < 2 || hold) return;
+    const h = setInterval(() => setI((x) => (x + 1) % n), 3000);
+    return () => clearInterval(h);
+  }, [n, hold]);
+  const cur = Math.min(i, n - 1);
+  return (
+    <div className="relative overflow-hidden" onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}>
+      <div className="flex transition-transform duration-500" style={{ transform: `translateX(-${cur * 100}%)` }}>
+        {(imgs.length ? imgs : [null]).map((k, j) => <div key={j} className={`${aspect} w-full shrink-0`}><Img k={k} /></div>)}
+      </div>
+      <div className="absolute bottom-1.5 left-0 right-0 flex justify-center gap-1">
+        {(imgs.length ? imgs : [null, null, null]).map((_, j) => (
+          <button key={j} type="button" aria-label={`${j + 1}`} onClick={(e) => { e.stopPropagation(); setI(j); }}
+            className={`h-1.5 rounded-full transition-all ${j === cur ? "w-3 bg-white" : "w-1.5 bg-white/50"}`} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** แถบสลับ: กดหัวแถบ = เปลี่ยนรูป */
+function Tabs({ imgs, labels }: { imgs: string[]; labels: string[] }) {
+  const t = useT();
+  const [i, setI] = useState(0);
+  const list = imgs.length ? imgs : [null, null, null];
+  const cur = Math.min(i, list.length - 1);
+  return (<>
+    <div className="flex gap-3 overflow-x-auto border-b border-slate-100 px-2 pt-1.5 text-[11px]">
+      {list.map((_, j) => (
+        <button key={j} type="button" onClick={(e) => { e.stopPropagation(); setI(j); }}
+          className={`shrink-0 whitespace-nowrap pb-1 ${j === cur ? "border-b-2 border-orange-500 font-semibold text-slate-800" : "text-slate-400"}`}>{labels[j] || `${t("แถบ", "Tab")} ${j + 1}`}</button>
+      ))}
+    </div>
+    <div className="aspect-[2/1] p-1"><Img k={list[cur]} className="rounded" /></div>
+  </>);
+}
+
+/** แผงพับได้: กดหัว = กาง/พับ (เปิดทีละอัน) */
+function Accordion({ imgs, labels }: { imgs: string[]; labels: string[] }) {
+  const t = useT();
+  const [open, setOpen] = useState(0);
+  const list = imgs.length ? imgs : [null, null];
+  return (
+    <div className="divide-y divide-slate-100">
+      {list.map((k, j) => (
+        <div key={j}>
+          <button type="button" onClick={(e) => { e.stopPropagation(); setOpen(open === j ? -1 : j); }}
+            className="flex w-full items-center justify-between px-2 py-1.5 text-left text-[12px] font-medium text-slate-700">
+            {labels[j] || `${t("แผง", "Panel")} ${j + 1}`}<Icon value={open === j ? "i:chevron-up" : "i:chevron-down"} className="text-slate-400" />
+          </button>
+          {open === j && <div className="aspect-[2/1] px-1 pb-1"><Img k={k} className="rounded" /></div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** วิดีโอ: ลิงก์ YouTube/TikTok = ตัวเล่นกลาง · ไฟล์วิดีโอ = <video> · ไม่มีลิงก์ = ภาพปก + ปุ่มเล่น */
+function VideoBox({ url, cover }: { url?: string; cover?: string | null }) {
+  const thumb = r2ImageUrl(cover ?? null, 600);
+  if (url && /\.(mp4|webm|mov)(\?|$)/i.test(url)) return <video src={url} poster={thumb ?? undefined} controls playsInline className="aspect-video w-full bg-black" onClick={(e) => e.stopPropagation()} />;
+  if (url && parseShotLink(url)) return <div onClick={(e) => e.stopPropagation()}><VideoSegmentPlayer url={url} thumb={thumb} className="aspect-video w-full" /></div>;
+  return (
+    <div className="relative aspect-video bg-slate-900">
+      {cover && <Img k={cover} className="opacity-70" />}
+      <span className="absolute inset-0 flex items-center justify-center text-3xl text-white"><Icon value="i:player-play" /></span>
+    </div>
+  );
 }
 
 export function BlockPreview({ block, platform, campaignEnd }: { block: StorefrontBlock; platform: StorefrontPlatform; campaignEnd?: string | null }) {
@@ -33,6 +126,7 @@ export function BlockPreview({ block, platform, campaignEnd }: { block: Storefro
   const text = t(block.text || "", block.text_en || block.text || "");
   const imgs = blockImages(block, platform);
   const prods = block.products ?? [];
+  const labels = (block.captions ?? []).map((c) => t(c.th || "", c.en || c.th || ""));
 
   if (!slot) {
     const alt = suggestAlt(block.kind, platform);
@@ -64,47 +158,51 @@ export function BlockPreview({ block, platform, campaignEnd }: { block: Storefro
   switch (def.kind) {
     case "carousel":
     case "carousel_interactive":
-      body = (
-        <div className="relative">
-          <div className="aspect-[2/1]"><Img k={imgs[0]} /></div>
-          <div className="absolute bottom-1.5 left-0 right-0 flex justify-center gap-1">
-            {(imgs.length ? imgs : [null, null, null]).map((_, i) => <span key={i} className={`h-1.5 w-1.5 rounded-full ${i === 0 ? "bg-white" : "bg-white/50"}`} />)}
-          </div>
-        </div>
-      );
+      body = <Carousel imgs={imgs} />;
+      break;
+    case "tabs":
+      body = <Tabs imgs={imgs} labels={labels} />;
+      break;
+    case "banner_group":
+      body = <Accordion imgs={imgs} labels={labels} />;
       break;
     case "multi_image":
-    case "category_list":
-    case "banner_group":
-    case "tabs": {
+    case "category_list": {
       const list = imgs.length ? imgs : [null, null, null];
       body = (<>
-        {def.kind === "tabs" && <div className="flex gap-3 border-b border-slate-100 px-2 pt-1.5 text-[11px]">{list.slice(0, 3).map((_, i) => <span key={i} className={i === 0 ? "border-b-2 border-orange-500 pb-1 font-semibold text-slate-800" : "pb-1 text-slate-400"}>{t("แถบ", "Tab")} {i + 1}</span>)}</div>}
-        <div className={`grid gap-1 p-1 ${def.kind === "category_list" ? "grid-cols-4" : def.kind === "tabs" ? "grid-cols-1" : "grid-cols-3"}`}>
-          {list.slice(0, def.kind === "tabs" ? 1 : 8).map((k, i) => <div key={i} className={`overflow-hidden rounded ${def.kind === "category_list" ? "aspect-square rounded-full" : "aspect-[4/5]"} ${def.kind === "tabs" ? "aspect-[2/1]" : ""}`}><Img k={k} w={300} /></div>)}
+        <div className={`grid gap-1 p-1 ${def.kind === "category_list" ? "grid-cols-4" : "grid-cols-3"}`}>
+          {list.slice(0, 8).map((k, i) => (
+            <div key={i}>
+              <div className={`overflow-hidden ${def.kind === "category_list" ? "aspect-square rounded-full" : "aspect-[4/5] rounded"}`}><Img k={k} w={300} /></div>
+              {def.kind === "category_list" && labels[i] && <div className="truncate text-center text-[10px] text-slate-600">{labels[i]}</div>}
+            </div>
+          ))}
         </div>
       </>);
       break;
     }
     case "hotspot":
     case "tagged_banner":
-      body = (
-        <div className="relative aspect-square">
-          <Img k={imgs[0]} />
-          {prods.slice(0, 5).map((p, i) => (
-            <span key={p.parent_sku_id} className="absolute flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-orange-500 text-[9px] font-bold text-white shadow"
-              style={{ left: `${18 + ((i * 29) % 64)}%`, top: `${20 + ((i * 37) % 60)}%` }}>{i + 1}</span>
+    {
+      const src = r2ImageUrl(imgs[0] ?? null, 800);
+      const regions = block.regions ?? [];
+      const prodOf = (id?: string | null) => prods.find((p) => p.parent_sku_id === id) ?? null;
+      body = src ? (
+        <div className="relative" onClick={(e) => { if (regions.length) e.stopPropagation(); }}>
+          <ImageRegions src={src} regions={regions} mode="view"
+            renderTooltip={(r) => { const p = prodOf(r.parent_sku_id); return p ? <span className="text-[11px]"><b>{p.code}</b> {p.name}</span> : <span className="text-[11px]">{t("ยังไม่ผูกสินค้า", "No product linked")}</span>; }} />
+          {regions.map((r, i) => (
+            <span key={r.id} className="pointer-events-none absolute flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-orange-500 text-[9px] font-bold text-white shadow"
+              style={{ left: `${r.x + r.w / 2}%`, top: `${r.y + r.h / 2}%` }}>{i + 1}</span>
           ))}
         </div>
-      );
+      ) : <div className="aspect-square"><Img k={null} /></div>;
       break;
+    }
     case "video":
     case "shoppable_video":
       body = (<>
-        <div className="relative aspect-video bg-slate-900">
-          {imgs[0] && <Img k={imgs[0]} className="opacity-70" />}
-          <span className="absolute inset-0 flex items-center justify-center text-3xl text-white"><Icon value="i:player-play" /></span>
-        </div>
+        <VideoBox url={block.video_url} cover={imgs[0]} />
         {def.kind === "shoppable_video" && prods.length > 0 && productRow(prods, 3)}
       </>);
       break;
@@ -114,11 +212,10 @@ export function BlockPreview({ block, platform, campaignEnd }: { block: Storefro
       break;
     case "countdown":
     case "flash_sale": {
-      const left = daysLeft(block.ends_at || campaignEnd);
       body = (<>
         <div className="flex items-center justify-between bg-gradient-to-r from-orange-500 to-red-500 px-2 py-1.5 text-white">
           <span className="text-[12px] font-bold">{def.kind === "flash_sale" ? "Flash Sale" : t("นับถอยหลัง", "Countdown")}</span>
-          <span className="rounded bg-black/25 px-1.5 text-[11px] tabular-nums"><Icon value="i:clock" className="mr-0.5" />{left == null ? t("ตั้งวันจบ", "set end date") : t(`เหลือ ${left} วัน`, `${left} days left`)}</span>
+          <span className="rounded bg-black/25 px-1.5 text-[11px] tabular-nums"><Icon value="i:clock" className="mr-0.5" /><Countdown end={block.ends_at || campaignEnd} /></span>
         </div>
         {def.kind === "countdown" ? <div className="aspect-[3/1]"><Img k={imgs[0]} /></div> : productRow(prods, 3)}
       </>);

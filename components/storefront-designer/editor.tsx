@@ -7,7 +7,8 @@
  *   กลาง  = หน้าร้านจำลอง สลับดู Shopee / Lazada / TikTok (ร้านไม่มีบล็อก = จาง + "ข้าม") · ลากบล็อกในหน้าจำลองได้ (กดค้าง)
  *   ขวา   = สลับ "รายละเอียด | AI" · ติดจอเลื่อนตาม
  * แต่งชุดเดียวใช้ทุกร้าน · ระบบไม่โพสต์ขึ้นร้าน (พนักงานดูแล้วไปแต่งในหน้าผู้ขายเอง)
- * ย้อนกลับ Ctrl+Z / ทำซ้ำ Ctrl+Y · บันทึก Ctrl+S · ประวัติการบันทึก (กู้ได้) · ออกโดยยังไม่บันทึก = ถามก่อน
+ * ย้อนกลับ Ctrl+Z / ทำซ้ำ Ctrl+Y · บันทึก Ctrl+S · ประวัติการบันทึก (กู้ได้ · เปิดตรงด้วย ?history=1) · ออกโดยยังไม่บันทึก = ถามก่อน
+ * โหลดรูปทั้งชุด (zip โฟลเดอร์ละร้าน + อ่านก่อน.txt) · บันทึกแล้วตั้งรูปปกให้เอง (รูปแรกของหน้าร้าน) ไว้โชว์ในรายการ
  * สิทธิ์: แก้ = tasks.edit (ไม่มีสิทธิ์ = ดูอย่างเดียว)
  * ของกลาง: StandaloneShell · useDragReorder/DragHandle · BrandSelect · ERPSelect · ERPModal · ConfirmDialog · useToast · shortcutKey
  */
@@ -33,6 +34,7 @@ import { getStorefront, updateStorefront, type StorefrontDesign, type Storefront
 import { BlockLibrary } from "./block-library";
 import { BlockPreview } from "./block-preview";
 import { BlockDetail } from "./block-detail";
+import { downloadStorefrontZip } from "./download";
 
 const UNDO_MAX = 60;
 type Meta = Pick<StorefrontDesign, "name" | "name_en" | "design_date" | "brand_id" | "campaign_id" | "note">;
@@ -55,7 +57,8 @@ export function StorefrontEditor({ id }: { id: string }) {
   const [leftTab, setLeftTab] = useState<"library" | "layers">("library");
   const [rightTab, setRightTab] = useState<"detail" | "ai">("detail");
   const [selId, setSelId] = useState<string | null>(null);
-  const [histOpen, setHistOpen] = useState(false);
+  const [histOpen, setHistOpen] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("history") === "1");
+  const [zipMsg, setZipMsg] = useState<string | null>(null);
   const [restoreId, setRestoreId] = useState<string | null>(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [brands, setBrands] = useState<BrandOption[]>([]);
@@ -119,7 +122,9 @@ export function StorefrontEditor({ id }: { id: string }) {
     if (!meta || readOnly || saving) return;
     setSaving(true);
     try {
-      await updateStorefront(id, { ...meta, blocks });
+      // รูปปก (ไว้โชว์รูปย่อในรายการ) = รูปแรกของหน้าร้าน
+      const cover = blocks.flatMap((b) => b.images?.all ?? [])[0] ?? null;
+      await updateStorefront(id, { ...meta, blocks, cover_r2_key: cover });
       setSavedJson(JSON.stringify({ blocks, meta }));
       toast.success(t("บันทึกแล้ว", "Saved"));
       const r = await getStorefront(id).catch(() => null);
@@ -205,6 +210,20 @@ export function StorefrontEditor({ id }: { id: string }) {
             <button type="button" onClick={doUndo} disabled={!undo.current.length} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Icon value="i:arrow-back-up" /></button>
             <button type="button" onClick={doRedo} disabled={!redo.current.length} title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Icon value="i:arrow-forward-up" /></button>
           </>}
+          <button type="button" disabled={!!zipMsg || !blocks.length}
+            onClick={async () => {
+              setZipMsg(t("กำลังเตรียม…", "Preparing…"));
+              try {
+                const r = await downloadStorefrontZip(blocks, `${meta.design_date} ${meta.name || "storefront"}`, (d, n) => setZipMsg(`${d}/${n}`));
+                if (r.total && !r.images) toast.error(t("โหลดรูปไม่สำเร็จ", "Couldn't download the images"));
+                else toast.success(t(`โหลดแล้ว ${r.images} รูป (โฟลเดอร์ละร้าน + อ่านก่อน.txt)`, `Downloaded ${r.images} images (one folder per shop + read-me)`));
+              } catch { toast.error(t("โหลดไม่สำเร็จ", "Download failed")); }
+              finally { setZipMsg(null); }
+            }}
+            title={t("โหลดรูปทั้งชุดเป็น zip — โฟลเดอร์ละร้าน เรียงตามลำดับบล็อก + รายการรหัสสินค้าที่ต้องลิงก์ (ยังไม่ได้บันทึกก็โหลดตามที่เห็นได้)", "Download all images as a zip — one folder per shop, in block order, plus the product codes to link")}
+            className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+            <Icon value="i:download" /><span className="hidden sm:inline">{zipMsg ?? t("โหลดรูปทั้งชุด", "Download set")}</span>
+          </button>
           <button type="button" onClick={() => setHistOpen(true)} title={t("ประวัติการบันทึก", "Save history")} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:history" /><span className="hidden sm:inline">{t("ประวัติ", "History")}</span></button>
           {!readOnly && (
             <button type="button" onClick={() => void save()} disabled={!dirty || saving}

@@ -6,11 +6,13 @@
  *   - ใหม่สุดบน · ต่อใบ: วันที่ · สถานะ (ร่าง / ใช้อยู่ตอนนี้ / เวอร์ชันเก่า) · ชื่อ · แคมเปญ · แบรนด์ · คนแต่ง · โลโก้ 3 ร้าน
  *   - โลโก้ร้าน: แต่งร้านจริงแล้ว = สี · ยัง = จาง + ขีดฆ่า (กดสลับได้ถ้ามีสิทธิ์แก้)
  *   - ปุ่ม: เวอร์ชันใหม่ (ก๊อปจากล่าสุด) · เปิดแต่ง (หน้าเต็ม /tasks/storefront/[id]) · ก๊อปเป็นเวอร์ชันใหม่ · ตั้งเป็นใช้อยู่ · ลบ (ถังขยะ + ย้อนกลับ) · ถังขยะ (กู้คืน)
+ *   - ดูเทียบ: กดปุ่ม "เทียบ" → ติ๊ก 2 ใบ → เปิดป๊อปดูข้างกัน (StorefrontCompare) · ประวัติ = เปิดตัวแต่งพร้อมหน้าประวัติ (?history=1)
  *   - "ใช้อยู่ตอนนี้" ได้ทีละอันต่อแบรนด์ (API ปรับตัวเดิมเป็นเวอร์ชันเก่าให้เอง)
  * ห้ามใช้: แต่งบล็อก (ใช้ StorefrontEditor) · ระบบไม่โพสต์ขึ้นร้านจริง
  * ของกลาง: useAuth().can · useToast (undo) · ConfirmDialog · PlatformIcon · Icon · r2ImageUrl
  */
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
@@ -22,6 +24,7 @@ import { LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { STOREFRONT_PLATFORMS, PLATFORM_LABEL, storefrontStatusLabel } from "@/lib/storefront-blocks";
 import { listStorefronts, createStorefront, updateStorefront, deleteStorefront, storefrontName, type StorefrontListItem } from "./api";
+const StorefrontCompare = dynamic(() => import("./compare").then((m) => m.StorefrontCompare), { ssr: false });
 
 const STATUS_CLS: Record<string, string> = {
   live: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -53,6 +56,10 @@ export function StorefrontVersionList({ wide = false }: { wide?: boolean }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmDel, setConfirmDel] = useState<StorefrontListItem | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
+  const togglePick = (rid: string) => setPicked((cur) => (cur.includes(rid) ? cur.filter((x) => x !== rid) : [...cur, rid].slice(-2)));
 
   const load = useCallback(async () => {
     setErr(null);
@@ -108,6 +115,13 @@ export function StorefrontVersionList({ wide = false }: { wide?: boolean }) {
             <Icon value="i:plus" />{busy === "new" ? t("กำลังสร้าง…", "Creating…") : t("เวอร์ชันใหม่", "New version")}
           </button>
         )}
+        {!trash && (rows?.length ?? 0) > 1 && (
+          <button type="button" onClick={() => { setComparing((v) => !v); setPicked([]); }}
+            title={t("เลือก 2 เวอร์ชันแล้วดูข้างกัน", "Pick 2 versions to view side by side")}
+            className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs ${comparing ? "border-violet-500 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+            <Icon value="i:columns" />{comparing ? t("เลิกเทียบ", "Cancel") : t("เทียบ", "Compare")}
+          </button>
+        )}
         {trash && <span className="text-xs font-semibold text-slate-600"><Icon value="i:trash" className="mr-1" />{t("ถังขยะ", "Trash")}</span>}
         <button type="button" onClick={() => setTrash((v) => !v)}
           className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50">
@@ -115,6 +129,13 @@ export function StorefrontVersionList({ wide = false }: { wide?: boolean }) {
         </button>
       </div>
 
+      {comparing && (
+        <div className="flex items-center gap-2 rounded-lg bg-violet-50 px-2.5 py-1.5 text-xs text-violet-800">
+          {t(`ติ๊กเลือก 2 เวอร์ชัน (${picked.length}/2)`, `Tick 2 versions (${picked.length}/2)`)}
+          <button type="button" disabled={picked.length !== 2} onClick={() => setCompareIds([picked[0], picked[1]])}
+            className="ml-auto inline-flex h-7 items-center rounded-md bg-violet-600 px-2.5 font-medium text-white disabled:opacity-40">{t("ดูเทียบ", "Compare")}</button>
+        </div>
+      )}
       {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{err} <button type="button" onClick={() => void load()} className="ml-1 underline">{t("ลองใหม่", "Retry")}</button></p>}
       {!rows ? <LoadingState className="py-8 text-sm" />
         : !rows.length ? (
@@ -129,6 +150,10 @@ export function StorefrontVersionList({ wide = false }: { wide?: boolean }) {
               return (
                 <div key={r.id} className={`rounded-lg border p-2.5 transition-colors ${r.status === "live" ? "border-emerald-200 bg-emerald-50/30" : "border-slate-100 hover:border-violet-300 hover:bg-violet-50/40"}`}>
                   <div className="flex gap-2.5">
+                    {comparing && (
+                      <button type="button" onClick={() => togglePick(r.id)} aria-pressed={picked.includes(r.id)} title={t("เลือกมาเทียบ", "Pick to compare")}
+                        className="self-start pt-0.5 text-lg text-violet-600"><Icon value={picked.includes(r.id) ? "i:square-check" : "i:square"} /></button>
+                    )}
                     {wide && (
                       <div className="h-16 w-12 shrink-0 overflow-hidden rounded-md border border-slate-100 bg-slate-50">
                         {thumb ? <img src={thumb} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-slate-300"><Icon value="i:building-store" /></div>}
@@ -159,6 +184,7 @@ export function StorefrontVersionList({ wide = false }: { wide?: boolean }) {
                         canEdit && <button type="button" disabled={busy === r.id} onClick={() => restore(r)} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-700 hover:bg-slate-50"><Icon value="i:arrow-back-up" />{t("กู้คืน", "Restore")}</button>
                       ) : (<>
                         <Link href={`/tasks/storefront/${r.id}`} className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 bg-white px-2 text-[11px] font-medium text-violet-700 hover:bg-violet-50"><Icon value="i:external-link" />{t("เปิดแต่ง", "Open")}</Link>
+                        <Link href={`/tasks/storefront/${r.id}?history=1`} title={t("ประวัติการบันทึก", "Save history")} className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><Icon value="i:history" /></Link>
                         {canCreate && <button type="button" disabled={!!busy} onClick={() => createNew(r.id)} title={t("ก๊อปเป็นเวอร์ชันใหม่", "Copy as a new version")} className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><Icon value="i:copy" /></button>}
                         {canEdit && r.status !== "live" && <button type="button" disabled={!!busy} onClick={() => setLive(r)} title={t("ตั้งเป็นใช้อยู่ตอนนี้ (ทีละอันต่อแบรนด์)", "Set as live (one per brand)")} className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-emerald-600 hover:bg-emerald-50"><Icon value="i:check" /></button>}
                         {canDelete && <button type="button" disabled={!!busy} onClick={() => setConfirmDel(r)} title={t("ลบ (ย้ายลงถังขยะ กู้คืนได้)", "Delete (to trash, restorable)")} className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-red-500 hover:bg-red-50"><Icon value="i:trash" /></button>}
@@ -171,6 +197,7 @@ export function StorefrontVersionList({ wide = false }: { wide?: boolean }) {
           </div>
         )}
 
+      {compareIds && <StorefrontCompare ids={compareIds} onClose={() => setCompareIds(null)} />}
       <ConfirmDialog open={!!confirmDel} onClose={() => setConfirmDel(null)} onConfirm={() => confirmDel && doDelete(confirmDel)}
         title={t("ลบเวอร์ชันหน้าร้านนี้?", "Delete this storefront version?")}
         message={t(`"${confirmDel?.name ?? ""}" จะย้ายลงถังขยะ กู้คืนได้ภายหลัง`, `"${confirmDel?.name_en || confirmDel?.name || ""}" will move to the trash — you can restore it later`)}

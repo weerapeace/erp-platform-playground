@@ -56,22 +56,26 @@ export type StorefrontBlockDef = {
   platforms: Partial<Record<StorefrontPlatform, PlatformSlot>>;
   /** บล็อกตัวแทนเมื่อร้านไม่มีบล็อกนี้ (ไล่ตามลำดับ เอาตัวแรกที่ร้านนั้นมี) */
   alt?: string[];
+  /** สัดส่วนรูปแนะนำ กว้าง/สูง (ใช้กับปุ่มครอป) — ไม่ใส่ = ไม่บังคับ · ⚠️ ค่าประมาณ ยังไม่ได้เทียบขนาดทางการของแต่ละร้าน */
+  aspect?: number;
+  /** รูปแต่ละรูปมีป้ายชื่อ (แถบสลับ / แผงพับได้ / หมวด) */
+  captions?: boolean;
 };
 
 const S = (name: string, max: number, extra: Partial<PlatformSlot> = {}): PlatformSlot => ({ name, max, ...extra });
 
 export const STOREFRONT_BLOCKS: StorefrontBlockDef[] = [
   // ── ใช้ได้ทั้ง 3 ร้าน (12) ──
-  { kind: "single_image", th: "รูปเดี่ยว", en: "Single image", category: "banner", motion: "none", needs: { images: "single" },
+  { kind: "single_image", aspect: 2, th: "รูปเดี่ยว", en: "Single image", category: "banner", motion: "none", needs: { images: "single" },
     hint_th: "แบนเนอร์รูปเดียว กดแล้วไปหน้าสินค้า/หมวด", hint_en: "One banner image that links to a product or category",
     platforms: { shopee: S("รูปภาพเดี่ยว", 10), lazada: S("แบนเนอร์แบบเดี่ยว", 32, { unsure: true }), tiktok: S("ภาพเดียว", 10) } },
-  { kind: "carousel", th: "แบนเนอร์เลื่อน", en: "Carousel banner", category: "banner", motion: "carousel", needs: { images: "multi" },
+  { kind: "carousel", aspect: 2, th: "แบนเนอร์เลื่อน", en: "Carousel banner", category: "banner", motion: "carousel", needs: { images: "multi" },
     hint_th: "หลายรูปเลื่อนเองเป็นสไลด์ มีจุดบอกหน้า", hint_en: "Several images that slide automatically",
     platforms: { shopee: S("Carousel", 10), lazada: S("แบบหมุน", 3, { unsure: true }), tiktok: S("ภาพแบบสไลด์", 5) } },
-  { kind: "multi_image", th: "หลายรูป", en: "Multiple images", category: "banner", motion: "none", needs: { images: "multi" },
+  { kind: "multi_image", aspect: 0.8, th: "หลายรูป", en: "Multiple images", category: "banner", motion: "none", needs: { images: "multi" },
     hint_th: "รูปเรียงหลายช่องในแถวเดียว", hint_en: "Several images side by side",
     platforms: { shopee: S("หลายรูป", 10), lazada: S("แบบ 3-4-5", 32), tiktok: S("หลายภาพ", 10) } },
-  { kind: "hotspot", th: "รูปกดได้หลายจุด", en: "Image with hotspots", category: "banner", motion: "regions", needs: { images: "single", products: true },
+  { kind: "hotspot", aspect: 1, th: "รูปกดได้หลายจุด", en: "Image with hotspots", category: "banner", motion: "regions", needs: { images: "single", products: true },
     hint_th: "รูปเดียว แต่ละจุดกดไปสินค้าคนละตัว", hint_en: "One image with several clickable spots",
     platforms: { shopee: S("บริเวณที่คลิกได้", 10), lazada: S("แบนเนอร์หลายจุด", 3, { unsure: true }), tiktok: S("เพิ่มหลายลิงก์ในรูป", 10) } },
   { kind: "featured_products", th: "สินค้าไฮไลต์", en: "Featured products", category: "product", motion: "none", needs: { products: true },
@@ -80,7 +84,7 @@ export const STOREFRONT_BLOCKS: StorefrontBlockDef[] = [
   { kind: "category_products", th: "สินค้าตามหมวด", en: "Products by category", category: "product", motion: "none", needs: { products: true, text: true },
     hint_th: "สินค้าในหมวดเดียวกัน มีหัวข้อหมวด", hint_en: "Products from one category with a heading",
     platforms: { shopee: S("สินค้าตามหมวด", 10), lazada: S("โมดูลสินค้าแบบคอลัมน์", 32), tiktok: S("ตามหมวดหมู่", 3) } },
-  { kind: "category_list", th: "รายการหมวดหมู่", en: "Category list", category: "product", motion: "none", needs: { images: "multi" },
+  { kind: "category_list", captions: true, aspect: 1, th: "รายการหมวดหมู่", en: "Category list", category: "product", motion: "none", needs: { images: "multi" },
     hint_th: "ไอคอน/รูปหมวดสินค้า กดเข้าหมวด", hint_en: "Category tiles that open each category",
     platforms: { shopee: S("รายการหมวดหมู่", 10), lazada: S("รายการหมวดหมู่", 2, { unsure: true }), tiktok: S("หมวดหมู่สินค้า", 1) } },
   { kind: "smart_reco", th: "แนะนำอัตโนมัติ", en: "Auto recommendations", category: "product", motion: "none", smart: true, needs: {},
@@ -106,19 +110,19 @@ export const STOREFRONT_BLOCKS: StorefrontBlockDef[] = [
   { kind: "special_offer", th: "ข้อเสนอพิเศษ", en: "Special offers", category: "promo", motion: "none", smart: true, needs: {},
     hint_th: "โปรโมชั่นที่ร้านเปิดไว้", hint_en: "The shop's running promotions", alt: ["voucher"],
     platforms: { shopee: S("โปรโมชั่นแนะนำ", 1), tiktok: S("ข้อเสนอพิเศษ", 1) } },
-  { kind: "tagged_banner", th: "แบนเนอร์ติดแท็ก", en: "Tagged banner", category: "banner", motion: "none", needs: { images: "single", products: true },
+  { kind: "tagged_banner", aspect: 1, th: "แบนเนอร์ติดแท็ก", en: "Tagged banner", category: "banner", motion: "none", needs: { images: "single", products: true },
     hint_th: "รูปที่ติดป้ายสินค้าไว้บนรูป", hint_en: "Banner with product tags on it", alt: ["hotspot", "single_image"],
     platforms: { shopee: S("แบนเนอร์ติดแท็ก", 10), lazada: S("แบนเนอร์ติดแท็ก", 5, { unsure: true }) } },
-  { kind: "banner_group", th: "กลุ่มแบนเนอร์", en: "Banner group", category: "banner", motion: "accordion", needs: { images: "multi", text: true },
+  { kind: "banner_group", captions: true, aspect: 2, th: "กลุ่มแบนเนอร์", en: "Banner group", category: "banner", motion: "accordion", needs: { images: "multi", text: true },
     hint_th: "แบนเนอร์หลายอันพับ/กางได้", hint_en: "Several banners that fold and unfold", alt: ["multi_image"],
     platforms: { shopee: S("กลุ่มแบนเนอร์", 1), lazada: S("แผงพับได้", 5) } },
-  { kind: "video", th: "วิดีโอ", en: "Video", category: "media", motion: "video", needs: { video: true, images: "single" },
+  { kind: "video", aspect: 16 / 9, th: "วิดีโอ", en: "Video", category: "media", motion: "video", needs: { video: true, images: "single" },
     hint_th: "วิดีโอเล่นในหน้าร้าน", hint_en: "A video that plays on the shop page", alt: ["single_image"],
     platforms: { shopee: S("วิดีโอ", 3), lazada: S("วิดีโอ", 2) } },
   { kind: "text", th: "ข้อความ", en: "Text", category: "media", motion: "none", needs: { text: true },
     hint_th: "ข้อความประกาศ/หัวข้อ", hint_en: "A heading or announcement text", alt: ["single_image"],
     platforms: { shopee: S("ข้อความ", 10), lazada: S("ข้อความ", 5) } },
-  { kind: "tabs", th: "แถบสลับ", en: "Tabs", category: "banner", motion: "tabs", needs: { images: "multi", text: true },
+  { kind: "tabs", captions: true, aspect: 2, th: "แถบสลับ", en: "Tabs", category: "banner", motion: "tabs", needs: { images: "multi", text: true },
     hint_th: "แถบหัวข้อ กดสลับรูป/สินค้า", hint_en: "Tabs that switch between images", alt: ["carousel"],
     platforms: { shopee: S("แถบ Interactive", 3), lazada: S("ป้ายสลับแถบได้", 5) } },
   { kind: "membership", th: "สมาชิกร้าน", en: "Shop membership", category: "other", motion: "none", smart: true, needs: {},
@@ -126,22 +130,22 @@ export const STOREFRONT_BLOCKS: StorefrontBlockDef[] = [
     platforms: { shopee: S("สมาชิกร้าน", 1), lazada: S("Homepage Membership", 1) } },
 
   // ── ร้านเดียว ──
-  { kind: "collection", th: "คอลเล็คชั่น", en: "Collection", category: "product", motion: "none", needs: { images: "single", products: true, text: true },
+  { kind: "collection", aspect: 3, th: "คอลเล็คชั่น", en: "Collection", category: "product", motion: "none", needs: { images: "single", products: true, text: true },
     hint_th: "ชุดสินค้าตามธีม", hint_en: "A themed set of products", alt: ["category_products"],
     platforms: { tiktok: S("คอลเล็คชั่น", 10) } },
   { kind: "addon_deal", th: "Add-on Deal", en: "Add-on Deal", category: "promo", motion: "none", smart: true, needs: {},
     hint_th: "ซื้อคู่ในราคาพิเศษ", hint_en: "Special price when bought together", alt: ["bundle"],
     platforms: { shopee: S("Add-on Deal", 2) } },
-  { kind: "carousel_interactive", th: "Carousel Interactive", en: "Interactive carousel", category: "banner", motion: "carousel", needs: { images: "multi" },
+  { kind: "carousel_interactive", aspect: 2, th: "Carousel Interactive", en: "Interactive carousel", category: "banner", motion: "carousel", needs: { images: "multi" },
     hint_th: "แบนเนอร์เลื่อนแบบมีลูกเล่น", hint_en: "A carousel with interactive effects", alt: ["carousel"],
     platforms: { shopee: S("Carousel Interactive", 1) } },
   { kind: "ar_tryon", th: "AR ลองสินค้า", en: "AR try-on", category: "other", motion: "none", needs: { products: true },
     hint_th: "ลองสินค้าด้วยกล้อง", hint_en: "Try products on with the camera", alt: ["featured_products"],
     platforms: { lazada: S("AR try-on", 5) } },
-  { kind: "countdown", th: "โปรนับถอยหลัง", en: "Countdown promo", category: "promo", motion: "countdown", needs: { images: "single" },
+  { kind: "countdown", aspect: 3, th: "โปรนับถอยหลัง", en: "Countdown promo", category: "promo", motion: "countdown", needs: { images: "single" },
     hint_th: "นับถอยหลังถึงวันจบแคมเปญ", hint_en: "Counts down to the campaign end date", alt: ["flash_sale", "single_image"],
     platforms: { lazada: S("โปรนับถอยหลัง", 1) } },
-  { kind: "shoppable_video", th: "วิดีโอช้อปได้", en: "Shoppable video", category: "media", motion: "video", needs: { video: true, images: "single", products: true },
+  { kind: "shoppable_video", aspect: 16 / 9, th: "วิดีโอช้อปได้", en: "Shoppable video", category: "media", motion: "video", needs: { video: true, images: "single", products: true },
     hint_th: "วิดีโอที่กดซื้อสินค้าได้", hint_en: "A video with buyable products", alt: ["video", "featured_products"],
     platforms: { lazada: S("วิดีโอช้อปได้", 5) } },
   { kind: "announcement", th: "ประกาศจากร้าน", en: "Shop announcement", category: "media", motion: "none", needs: { text: true },
@@ -177,6 +181,10 @@ export function suggestAlt(kind: string, platform: StorefrontPlatform): Storefro
 // ── ข้อมูลบล็อกที่เก็บในเวอร์ชันหน้าร้าน (erp_storefront_designs.blocks) ──
 
 export type StorefrontProduct = { parent_sku_id: string; code: string; name: string; image_key: string | null };
+/** จุดกดบนรูป (บล็อก hotspot / แบนเนอร์ติดแท็ก) — พิกัด % ของรูป · ผูกสินค้า 1 ตัวจาก products ของบล็อก */
+export type StorefrontRegion = { id: string; x: number; y: number; w: number; h: number; parent_sku_id?: string | null };
+/** ป้ายของรูปแต่ละรูป (แถบสลับ / แผงพับได้ / หมวด) — ตามลำดับรูป · อังกฤษว่าง = ใช้ไทย */
+export type StorefrontCaption = { th?: string; en?: string };
 export type StorefrontBlock = {
   id: string;
   kind: string;
@@ -188,6 +196,8 @@ export type StorefrontBlock = {
   /** รูป: all = ใช้ทุกร้าน · ใส่รายร้าน = ทับเฉพาะร้านนั้น (R2 key) */
   images?: Partial<Record<"all" | StorefrontPlatform, string[]>>;
   products?: StorefrontProduct[];
+  regions?: StorefrontRegion[];
+  captions?: StorefrontCaption[];
   video_url?: string;
   /** วันจบสำหรับนับถอยหลัง (ว่าง = ใช้วันจบแคมเปญที่ผูก) */
   ends_at?: string;
@@ -247,8 +257,23 @@ export function sanitizeBlocks(raw: unknown): StorefrontBlock[] {
         return pid ? [{ parent_sku_id: pid, code: str(x.code, 120) ?? "", name: str(x.name, 300) ?? "", image_key: str(x.image_key, 500) ?? null }] : [];
       })
       : [];
+    const pct = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 0);
+    const regions = Array.isArray(o.regions)
+      ? (o.regions as unknown[]).slice(0, 30).flatMap((g) => {
+        if (!g || typeof g !== "object") return [];
+        const x = g as Record<string, unknown>;
+        const rid = str(x.id, 40);
+        return rid ? [{ id: rid, x: pct(x.x), y: pct(x.y), w: pct(x.w), h: pct(x.h), parent_sku_id: str(x.parent_sku_id, 60) ?? null }] : [];
+      })
+      : [];
+    const captions = Array.isArray(o.captions)
+      ? (o.captions as unknown[]).slice(0, 20).map((c) => {
+        const x = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
+        return { th: str(x.th, 200), en: str(x.en, 200) };
+      })
+      : [];
     out.push({
-      id, kind,
+      id, kind, regions, captions,
       title: str(o.title, 300), title_en: str(o.title_en, 300),
       text: str(o.text, 2000), text_en: str(o.text_en, 2000),
       images, products,
@@ -264,3 +289,35 @@ export const newBlock = (kind: string): StorefrontBlock => ({ id: Math.random().
 export type StorefrontStatus = "draft" | "live" | "old";
 export const storefrontStatusLabel = (s: string): string =>
   s === "live" ? tr("ใช้อยู่ตอนนี้", "Live now") : s === "old" ? tr("เวอร์ชันเก่า", "Old version") : tr("ร่าง", "Draft");
+
+// ── โหลดรูปทั้งชุด (ให้พนักงานเอาไปแต่งร้านจริง) ──
+
+export type ZipPlanFile = { path: string; key: string };
+/**
+ * วางแผนไฟล์ใน zip: โฟลเดอร์ละร้าน · ไฟล์ตั้งชื่อ ลำดับบล็อก-ชื่อบล็อกในร้าน-ลำดับรูป · ข้ามบล็อกที่ร้านไม่มี
+ * + ไฟล์ "อ่านก่อน.txt" ต่อร้าน: ลำดับบล็อก · ชื่อบล็อกในหน้าผู้ขาย · หัวข้อ · รหัสสินค้าที่ต้องลิงก์
+ */
+export function storefrontZipPlan(blocks: StorefrontBlock[], ext = "jpg"): { files: ZipPlanFile[]; guides: { path: string; text: string }[] } {
+  const files: ZipPlanFile[] = [];
+  const guides: { path: string; text: string }[] = [];
+  const safe = (v: string) => v.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 60);
+  for (const p of STOREFRONT_PLATFORMS) {
+    const lines: string[] = [`${PLATFORM_LABEL[p]} — ลำดับบล็อกจากบนลงล่าง`, ""];
+    let n = 0;
+    for (const b of blocks) {
+      const def = BY_KIND.get(b.kind);
+      const slot = def?.platforms[p];
+      if (!def || !slot) continue;
+      n += 1;
+      const no = String(n).padStart(2, "0");
+      const imgs = blockImages(b, p);
+      imgs.forEach((key, i) => files.push({ key, path: `${PLATFORM_LABEL[p]}/${no}-${safe(slot.name)}${imgs.length > 1 ? `-${i + 1}` : ""}.${ext}` }));
+      lines.push(`${no}. ${slot.name}${b.title ? ` — ${b.title}` : ""}${imgs.length ? ` (รูป ${imgs.length})` : ""}${def.smart ? " [ร้านเลือกให้เอง]" : ""}`);
+      if (b.text) lines.push(`    ข้อความ: ${b.text.replace(/\n/g, " ")}`);
+      if (b.products?.length) lines.push(`    สินค้า: ${b.products.map((x) => x.code).filter(Boolean).join(", ")}`);
+      if (b.video_url) lines.push(`    วิดีโอ: ${b.video_url}`);
+    }
+    if (n) guides.push({ path: `${PLATFORM_LABEL[p]}/อ่านก่อน.txt`, text: lines.join("\r\n") });
+  }
+  return { files, guides };
+}

@@ -8,7 +8,7 @@ import { useCallback, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
-import { ImageInput } from "@/components/image-input";
+import { BlockImages } from "./block-images";
 import { PlatformIcon } from "@/components/platform-icon";
 import { MarketingSkuPickerModal, type SkuPickerCatalog } from "@/components/marketing-sku-picker-modal";
 import { apiFetch } from "@/lib/api";
@@ -18,7 +18,6 @@ import {
   type StorefrontBlock, type StorefrontProduct,
 } from "@/lib/storefront-blocks";
 
-const MAX_IMAGES = 10;
 const inputCls = "w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm focus:border-violet-300 focus:outline-none focus:ring-2 focus:ring-violet-100";
 
 export function BlockDetail({ block, blocks, readOnly, brandId, campaignEnd, onChange, onDelete }: {
@@ -45,8 +44,6 @@ export function BlockDetail({ block, blocks, readOnly, brandId, campaignEnd, onC
   }, [brandId, t]);
   if (!def) return null;
 
-  const imgs = block.images?.all ?? [];
-  const setImgs = (list: string[]) => onChange({ images: { ...block.images, all: list } });
   const prods = block.products ?? [];
   const copy = async (code: string) => {
     try { await navigator.clipboard.writeText(code); toast.success(t(`คัดลอก ${code} แล้ว`, `Copied ${code}`)); }
@@ -108,34 +105,8 @@ export function BlockDetail({ block, blocks, readOnly, brandId, campaignEnd, onC
         </div>
       )}
 
-      {/* รูป */}
-      {def.needs.images && (
-        <div>
-          <div className="mb-1 text-[11px] font-semibold text-slate-500">
-            {def.needs.images === "single" ? t("รูป", "Image") : t(`รูป (${imgs.length}/${MAX_IMAGES})`, `Images (${imgs.length}/${MAX_IMAGES})`)}
-            <span className="ml-1 font-normal text-slate-400">· {t("ใช้ทุกร้าน (แยกรูปรายร้านได้ในเฟสถัดไป)", "used for all shops (per-shop images coming next)")}</span>
-          </div>
-          {def.needs.images === "single" ? (
-            <ImageInput value={imgs[0] ?? null} folder="storefront" disabled={readOnly} onChange={(k) => setImgs(k ? [k] : [])} />
-          ) : (
-            <div className="grid grid-cols-3 gap-1.5">
-              {imgs.map((k, i) => (
-                <div key={`${k}-${i}`} className="relative">
-                  <ImageInput compact value={k} folder="storefront" disabled={readOnly}
-                    onChange={(nk) => setImgs(nk ? imgs.map((x, j) => (j === i ? nk : x)) : imgs.filter((_, j) => j !== i))} />
-                  {!readOnly && i > 0 && (
-                    <button type="button" onClick={() => setImgs(imgs.map((x, j) => (j === i - 1 ? imgs[i] : j === i ? imgs[i - 1] : x)))}
-                      title={t("เลื่อนไปก่อนหน้า", "Move earlier")} className="absolute left-0.5 top-0.5 rounded bg-white/90 px-1 text-[10px] text-slate-600 shadow">←</button>
-                  )}
-                </div>
-              ))}
-              {!readOnly && imgs.length < MAX_IMAGES && (
-                <ImageInput compact value={null} folder="storefront" onChange={(k) => { if (k) setImgs([...imgs, k]); }} />
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      {/* รูป (รวม/รายร้าน · ครอป · ป้าย · จุดกด) */}
+      {def.needs.images && <BlockImages block={block} def={def} readOnly={readOnly} onChange={onChange} />}
 
       {def.needs.video && (
         <label className="block text-[11px] text-slate-500">{t("ลิงก์วิดีโอ", "Video link")}
