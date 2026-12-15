@@ -1937,6 +1937,14 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ห้ามใช้อีโมจิ 🛍️🛒🎵 แทนช่องทาง · ห้ามเขียนตารางโลโก้เอง · ใน <option> ใส่รูปไม่ได้ ให้ใช้ชื่อ + โชว์ PlatformIcon ข้างช่องเลือก",
   },
   {
+    key: "brand-mark", label: "โลโก้แบรนด์ (ตัวย่อเมื่อไม่มีโลโก้)", code: "BrandMark · brandInitials", category: "layout",
+    source: { path: "components/brand-mark" },
+    doc: "brand-mark.md",
+    what: "โลโก้แบรนด์จาก brands.logo_url (ตั้งที่ /master/brands) · ไม่มีโลโก้ = ช่องสีแบรนด์ + ตัวย่อ 2 ตัว · ชี้ = ชื่อแบรนด์ · ขนาด 16/24/32 · ring = กำลังเลือก",
+    when: "ทุกที่ที่แสดงแบรนด์เป็นสัญลักษณ์ (ตัวกรองแบรนด์ · การ์ดโพสต์/งาน · หัวลิ้นชัก) · วางหน้า PlatformIcon ได้",
+    notWhen: "ห้ามเขียน <img logo> + ตัวย่อเองในหน้า · ช่องทางขายใช้ PlatformIcon",
+  },
+  {
     key: "animated-icon", label: "ไอคอนเคลื่อนไหว", code: "AnimatedIcon", category: "layout",
     source: { path: "components/animated-icon" },
     what: "ไอคอนขยับจากไฟล์ Lottie / GIF ที่เก็บใน R2",

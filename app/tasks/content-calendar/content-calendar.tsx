@@ -62,6 +62,10 @@ import { parsePostIntent, POST_INTENT_EVENT, type PostIntent, type PostIntentEve
 // 🧭 แผนในปฏิทิน (เจ้าของเลือก 2026-12-14): การ์ดแผน/ข้อเสนอ AI · คลิกขวา/กดค้าง · เปลี่ยนเป็นของจริงคลิกเดียว · เลือกหลายใบ
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { useUserPref } from "@/lib/use-user-pref";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { BrandMark } from "@/components/brand-mark";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { subStatusOf, passStatusGroup, subsOfGroup, ACTIVE_SUBS, SUB_STATUS_META, type StatusGroup, type SubStatus } from "@/lib/content-status-groups";
 import { useSelectMode, SelectModeBar } from "@/components/select-mode";
 import { useToast } from "@/components/toast";
 import { planCardKind, PLAN_CARD_CLS, PLAN_CARD_LABEL, type PlanCardKind } from "@/lib/content-plan-cards";
@@ -342,6 +346,13 @@ export function ContentCalendarView() {
   const [jobFilter, setJobFilter] = useState<string>("all");             // "all" | ประเภทงาน id | "none" = ไม่ระบุ
   const { all: jobTypesAll, active: jobTypesActive } = useJobTypes();
   const [statusFilter, setStatusFilter] = useState<string>("all");   // "all" | สถานะ (ตามโหมด)
+  // โหมดคอนเทนต์: สถานะ 2 กลุ่ม ทั้งหมด / กำลังทำ + สถานะย่อย (lib/content-status-groups · เจ้าของเลือก 2026-12-15)
+  const [statusGroup, setStatusGroup] = useState<StatusGroup>("all");
+  const [statusSubs, setStatusSubs] = useState<SubStatus[]>([]);   // ว่าง = ทุกสถานะย่อยในกลุ่ม
+  const [withCancelled, setWithCancelled] = useState(false);
+  // แผงซ้าย (จอคอม): ตัวกรอง / ยังไม่ลงวัน / อัลบั้ม / แผน — จำต่อคน
+  const [sideTab, setSideTab] = useUserPref<"filter" | "backlog" | "albums" | "plans">("content_calendar_left_tab", "filter", (v) => (v === "filter" || v === "backlog" || v === "albums" || v === "plans" ? v : null));
+  const isDesk = useMediaQuery("(min-width: 1024px)");
   const [notReady, setNotReady] = useState(false);   // ⚠ ยังไม่พร้อม = โพสต์ที่ยังขาดแคปชั่นหรือรูปในแพลตฟอร์มใดแพลตฟอร์มหนึ่ง (ใช้ร่วมกับตัวกรองอื่นได้)
   const [offset, setOffset] = useState(0);                          // เลื่อนเดือน (0 = เดือนนี้)
   const [createOpen, setCreateOpen] = useState(false);
@@ -525,19 +536,27 @@ export function ContentCalendarView() {
     });
   }, [mode, items, proposals, occurrences, occRuleName, tasks]);
 
+  // สถานะย่อยของการ์ด (คอนเทนต์) — "ลงแล้ว" ดูจากติ๊กรายแพลตฟอร์ม · ลงบางแพลตฟอร์ม = กำลังทำ
+  const subOf = useCallback((e: CalEntry): SubStatus => subStatusOf({ planKind: e.planKind ?? null, status: e.status, platforms: e.platforms, postStatus: e.postStatus,
+    failed: e.kind === "content" && !isPlanish(e) && platReadiness(e, pset).some((p) => p.state === "failed") }), [pset]);
+  const passStatus = useCallback((e: CalEntry) => mode === "content"
+    ? passStatusGroup(subOf(e), statusGroup, statusSubs, withCancelled)
+    : (statusFilter === "all" || e.status === statusFilter), [mode, subOf, statusGroup, statusSubs, withCancelled, statusFilter]);
   // กรองตามแบรนด์ + แพลตฟอร์ม + สถานะที่เลือก (+ ซ่อนแผนเมื่อปิด "แสดงแผน")
   const filtered = useMemo(
     () => entries.filter((e) =>
       (showPlans || !isPlanish(e))
       && (brandFilter === "all" || e.brand_id === brandFilter)
       && (platformFilter === "all" || e.platforms.includes(platformFilter))
-      && (statusFilter === "all" || e.status === statusFilter)
+      && passStatus(e)
       && (jobFilter === "all" || (jobFilter === "none" ? !e.jobType : e.jobType === jobFilter))
       && (!notReady || isNotReady(e)),
     ),
-    [entries, brandFilter, platformFilter, statusFilter, jobFilter, notReady, isNotReady, showPlans],
+    [entries, brandFilter, platformFilter, passStatus, jobFilter, notReady, isNotReady, showPlans],
   );
-  const hasFilter = brandFilter !== "all" || platformFilter !== "all" || statusFilter !== "all" || jobFilter !== "all" || notReady;
+  const statusOn = mode === "content" ? statusGroup !== "all" || statusSubs.length > 0 || withCancelled : statusFilter !== "all";
+  const hasFilter = brandFilter !== "all" || platformFilter !== "all" || statusOn || jobFilter !== "all" || notReady;
+  const clearFilters = () => { setBrandFilter("all"); setPlatformFilter("all"); setStatusFilter("all"); setStatusGroup("all"); setStatusSubs([]); setWithCancelled(false); setJobFilter("all"); setNotReady(false); };
 
   // เดือนที่กำลังดู
   const base = useMemo(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + offset, 1); }, [offset]);
@@ -551,12 +570,14 @@ export function ContentCalendarView() {
   const counts = useMemo(() => {
     const all = entries.filter((e) => e.dateKey && e.dateKey.slice(0, 7) === ym);
     const inBrand = all.filter((e) => brandFilter === "all" || e.brand_id === brandFilter);
-    const brand: Record<string, number> = {}; const plat: Record<string, number> = {}; const stat: Record<string, number> = {};
+    const brand: Record<string, number> = {}; const plat: Record<string, number> = {}; const stat: Record<string, number> = {}; const sub: Record<string, number> = {};
+    let groupAll = 0, groupActive = 0;
     for (const e of all) { const k = e.brand_id ?? "_"; brand[k] = (brand[k] ?? 0) + 1; }
-    for (const e of inBrand) { for (const p of e.platforms) plat[p] = (plat[p] ?? 0) + 1; stat[e.status] = (stat[e.status] ?? 0) + 1; }
+    for (const e of inBrand) { for (const p of e.platforms) plat[p] = (plat[p] ?? 0) + 1; stat[e.status] = (stat[e.status] ?? 0) + 1;
+      if (mode === "content") { const k = subOf(e); sub[k] = (sub[k] ?? 0) + 1; if (k !== "cancelled" || withCancelled) groupAll++; if (ACTIVE_SUBS.has(k)) groupActive++; } }
     const notReadyN = inBrand.filter(isNotReady).length;   // ยังขาดแคปชั่น/รูป (เดือนนี้ ในแบรนด์ที่เลือก)
-    return { total: all.length, inBrand: inBrand.length, brand, plat, stat, notReady: notReadyN };
-  }, [entries, brandFilter, ym, isNotReady]);
+    return { total: all.length, inBrand: inBrand.length, brand, plat, stat, sub, groupAll, groupActive, notReady: notReadyN };
+  }, [entries, brandFilter, ym, isNotReady, mode, subOf, withCancelled]);
 
   // Story ต่อวัน (ตามตัวกรองแบรนด์เท่านั้น — ไม่สนแพลตฟอร์ม/สถานะ/ยังไม่พร้อม เพื่อให้แถบ Story คงที่)
   const storyByDay = useMemo(() => {
@@ -585,14 +606,14 @@ export function ContentCalendarView() {
     return map;
   }, [filtered]);
   const unscheduled = useMemo(
-    () => filtered.filter((e) => !e.dateKey && !isPlanish(e) && (statusFilter !== "all" || !e.hideInBacklog)).sort((a, b) => {
+    () => filtered.filter((e) => !e.dateKey && !isPlanish(e) && (statusOn || !e.hideInBacklog)).sort((a, b) => {
       // เรียงตามบรรทัดรอง (ชื่องานที่ผูก/เลขงาน) — งานเดียวกันอยู่ติดกัน, ไม่มีไว้ท้ายสุด, เลขเรียงแบบธรรมชาติ
       const ta = (a.sub ?? "").trim(), tb = (b.sub ?? "").trim();
       if (!ta !== !tb) return ta ? -1 : 1;
       const bySub = ta.localeCompare(tb, "th", { numeric: true });
       return bySub !== 0 ? bySub : a.title.localeCompare(b.title, "th", { numeric: true });
     }),
-    [filtered, statusFilter],
+    [filtered, statusOn],
   );
   // 🧭 แผนที่ยังไม่ลงวัน → แท็บ "แผน" ข้างปฏิทิน (ลากลงวัน) · ไม่ขึ้นในกล่อง "ยังไม่ลงวันที่" ของโพสต์จริง
   const undatedPlans = useMemo(() => filtered.filter((e) => !e.dateKey && isPlanish(e) && e.status !== "cancelled"), [filtered]);
@@ -1010,6 +1031,148 @@ export function ContentCalendarView() {
     );
   }
 
+  // ───── แผงซ้าย (จอคอม · แบบ D ที่เจ้าของเลือก 2026-12-15): ตัวกรอง / ยังไม่ลงวัน / อัลบั้ม / แผน ─────
+  // มือถือ: ไม่มีแท็บ — ตัวกรองอยู่แถวบน · กล่องค้าง/อัลบั้ม/แผน เรียงใต้ปฏิทินแบบเดิม
+  const side: "filter" | "backlog" | "albums" | "plans" | null = !isDesk ? null
+    : mode !== "content" && (sideTab === "albums" || sideTab === "plans") ? "filter"
+    : sideTab === "albums" && !waitingAlbums.available ? "filter" : sideTab;
+  const showSide = (k: "backlog" | "albums" | "plans") => (side === null ? true : side === k);
+  const pickGroup = (g: StatusGroup) => { setStatusGroup(g); setStatusSubs([]); };
+  const toggleSub = (k: SubStatus) => setStatusSubs((v) => (v.includes(k) ? v.filter((x) => x !== k) : [...v, k]));
+  const groupLabel = (g: StatusGroup) => (g === "all" ? t("ทั้งหมด", "All") : t("กำลังทำ", "In progress"));
+  const groupCount = (g: StatusGroup) => (g === "all" ? counts.groupAll : counts.groupActive);
+  const sectionLbl = "mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400";
+  const badge = (n: number) => n > 0 ? <span className="absolute -right-1 -top-1 min-w-[1rem] rounded-full bg-slate-700 px-1 text-[9px] font-semibold leading-4 text-white tabular-nums">{n}</span> : null;
+  const allBtn = (on: boolean, onClick: () => void, n?: number) => (
+    <button type="button" onClick={onClick} className={`h-8 px-2.5 rounded-lg border text-xs font-medium ${on ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+      {t("ทั้งหมด", "All")}{n != null && <span className="ml-1 tabular-nums opacity-70">{n}</span>}
+    </button>
+  );
+  // สถานะ 2 กลุ่ม (มือถือ · แถวบน)
+  const groupSeg = (
+    <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5">
+      {(["all", "active"] as StatusGroup[]).map((g) => (
+        <button key={g} type="button" onClick={() => pickGroup(g)} className={segCls(statusGroup === g && !statusSubs.length)}>
+          {groupLabel(g)}<span className={`text-[10px] tabular-nums ${statusGroup === g && !statusSubs.length ? "text-white/80" : "text-slate-400"}`}>{groupCount(g)}</span>
+        </button>
+      ))}
+    </div>
+  );
+  const plansContent = (
+    <PlansTab targets={monthTargetRows(targetsSWR.data, items, ym, brandFilter)}
+      plans={undatedPlans.map((e) => ({ id: e.id, title: e.title, meta: e.meta, brandColor: brandColor(e.brand_id), proposal: e.planKind === "proposal" }))}
+      onDragStart={(id) => { albumDragRef.current = null; dragRef.current = { id, time: null }; }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
+      onOpenPlan={viewPlan} onOpenItem={(id, isPlan) => (isPlan ? viewPlan(id) : setDetail({ kind: "content", id }))}
+      onAdd={canPlan ? () => openPlan(null) : undefined} onSetupTargets={() => window.open("/marketing/content-plan", "_blank", "noopener")} />
+  );
+  const filterPanel = (
+    <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-4">
+      <div>
+        <div className={sectionLbl}>{t("แบรนด์", "Brand")}</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {allBtn(brandFilter === "all", () => setBrandFilter("all"), counts.total)}
+          {brands.map((b) => {
+            const on = brandFilter === b.id; const n = counts.brand[b.id] ?? 0;
+            return (
+              <button key={b.id} type="button" onClick={() => setBrandFilter(on ? "all" : b.id)} aria-pressed={on} title={`${b.name} · ${n} ${t("รายการ", "items")}`}
+                className={`relative rounded-lg p-0.5 ${on ? "bg-violet-100" : "hover:bg-slate-100"} ${n === 0 && !on ? "opacity-50" : ""}`}>
+                <BrandMark brand={b} size={28} title={false} ring={on} />{badge(n)}
+              </button>
+            );
+          })}
+        </div>
+        {brandFilter !== "all" && (
+          <button type="button" onClick={() => setStyleBrandId(brandFilter)} className="mt-1.5 text-[11px] text-slate-400 hover:text-violet-700"><Icon value="i:palette" className="mr-1" />{t("แต่งหน้าแบรนด์", "Style brand")}</button>
+        )}
+      </div>
+      <div>
+        <div className={sectionLbl}>{t("แพลตฟอร์ม", "Platform")}</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {allBtn(platformFilter === "all", () => setPlatformFilter("all"))}
+          {platforms.map((p) => {
+            const on = platformFilter === p.value; const n = counts.plat[p.value] ?? 0;
+            return (
+              <button key={p.value} type="button" onClick={() => setPlatformFilter(on ? "all" : p.value)} aria-pressed={on} title={`${p.label} · ${n} ${t("รายการ", "items")}`}
+                className={`relative rounded-lg border p-1 ${on ? "border-violet-500 bg-violet-50" : "border-transparent hover:bg-slate-100"} ${n === 0 && !on ? "opacity-50" : ""}`}>
+                <PlatformIcon code={p.value} iconKey={p.icon_key || null} size={22} title={false} />{badge(n)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div>
+        <div className={sectionLbl}>{t("สถานะ", "Status")}</div>
+        {mode === "content" ? (
+          <div className="space-y-1">
+            {(["all", "active"] as StatusGroup[]).map((g) => {
+              const on = statusGroup === g;
+              return (
+                <div key={g}>
+                  <button type="button" onClick={() => pickGroup(g)} aria-expanded={on}
+                    className={`w-full h-8 px-2.5 rounded-lg border text-sm font-medium flex items-center gap-2 ${on ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
+                    {groupLabel(g)}<span className="text-xs tabular-nums opacity-75">{groupCount(g)}</span>
+                    <span className="ml-auto text-xs">{on ? "▾" : "▸"}</span>
+                  </button>
+                  {on && (
+                    <div className="mt-1 ml-1.5 space-y-0.5">
+                      {subsOfGroup(g).filter((k) => k !== "cancelled").map((k) => {
+                        const m = SUB_STATUS_META.find((x) => x.key === k)!;
+                        return (
+                          <label key={k} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-0.5 text-xs text-slate-600 hover:bg-slate-50">
+                            <input type="checkbox" className="accent-violet-600" checked={statusSubs.includes(k)} onChange={() => toggleSub(k)} />
+                            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: m.color }} />
+                            <span className="flex-1 truncate">{t(m.th, m.en)}</span><span className="tabular-nums text-slate-400">{counts.sub[k] ?? 0}</span>
+                          </label>
+                        );
+                      })}
+                      {g === "all" && (
+                        <label className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-50">
+                          <input type="checkbox" className="accent-violet-600" checked={withCancelled} onChange={() => setWithCancelled((v) => !v)} />
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-slate-400" />
+                          <span className="flex-1">{t("รวมที่ยกเลิก", "Include cancelled")}</span><span className="tabular-nums text-slate-400">{counts.sub.cancelled ?? 0}</span>
+                        </label>
+                      )}
+                      <p className="px-1.5 text-[10px] text-slate-400">{t("ไม่ติ๊ก = ทุกสถานะในกลุ่ม", "None ticked = everything in the group")}</p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <button type="button" onClick={() => setNotReady((v) => !v)} title={t("โพสต์ที่ยังขาดแคปชั่นหรือรูปในแพลตฟอร์มใดแพลตฟอร์มหนึ่ง", "Posts missing caption or images on some platform")}
+              className={`w-full h-8 px-2.5 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 ${notReady ? "bg-amber-500 border-amber-500 text-white" : counts.notReady > 0 ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100" : "bg-white border-slate-200 text-slate-400"}`}>
+              <Icon value="i:alert-triangle" />{t("ยังไม่พร้อม (ขาดแคปชั่น/รูป)", "Not ready (missing caption/images)")}
+              <span className="ml-auto tabular-nums">{counts.notReady}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-1">
+            {allBtn(statusFilter === "all", () => setStatusFilter("all"))}
+            {statusChips.map((st) => {
+              const on = statusFilter === st.key;
+              return (
+                <button key={st.key} type="button" onClick={() => setStatusFilter(on ? "all" : st.key)} className={`h-8 px-2 rounded-lg border text-xs inline-flex items-center gap-1.5 ${on ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                  <span className={`h-2 w-2 rounded-full ${st.dot}`} />{st.label}<span className="tabular-nums opacity-70">{counts.stat[st.key] ?? 0}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      {mode === "content" && jobTypesActive.length > 0 && (
+        <div>
+          <div className={sectionLbl}>{t("ประเภทงาน", "Job type")}</div>
+          <SearchableSelect value={jobFilter} onChange={(v) => setJobFilter(v || "all")} className="w-full"
+            options={[{ value: "all", label: t("ทั้งหมด", "All") }, { value: "none", label: t("— ไม่ระบุ —", "— Not set —") },
+              ...jobTypesActive.map((x) => ({ value: x.id, label: jobTypeName(x) }))]} />
+        </div>
+      )}
+      <div className="flex items-center gap-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
+        <span title={L.countTip}>{t("เดือนนี้แสดง", "Showing this month")} <b className="tabular-nums text-slate-700">{scheduledThisMonth}</b> / {counts.total}</span>
+        {hasFilter && <button type="button" onClick={clearFilters} className="ml-auto h-7 px-2.5 rounded-md border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-100">✕ {t("ล้างตัวกรอง", "Clear")}</button>}
+      </div>
+    </div>
+  );
+
   return (
     <StandaloneShell title={L.title} icon={L.icon} accent="violet">
       <div className="bg-white border-b border-slate-200 px-4 sm:px-8 py-6">
@@ -1077,7 +1240,7 @@ export function ContentCalendarView() {
         </div>
 
         {/* ───── แถวแบรนด์: แท็บใหญ่ + จำนวน (สี = ที่แต่งไว้ต่อแบรนด์) ───── */}
-        <div className="flex items-center gap-2 flex-wrap mt-5">
+        <div className="flex items-center gap-2 flex-wrap mt-5 lg:hidden">
           <button onClick={() => setBrandFilter("all")} className={tabCls(brandFilter === "all")}>{t("ทุกแบรนด์", "All brands")}{countBadge(counts.total, brandFilter === "all")}</button>
           {brands.map((b) => {
             const st = styleMap[b.id];
@@ -1097,7 +1260,7 @@ export function ContentCalendarView() {
         </div>
 
         {/* ───── แถวตัวกรอง: แพลตฟอร์ม | สถานะ อยู่ในกล่องเดียว แบ่งส่วนชัด + ตัวเลข + ปุ่มล้าง ───── */}
-        <div className="mt-3 flex items-center gap-x-4 gap-y-2 flex-wrap rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+        <div className="mt-3 flex items-center gap-x-4 gap-y-2 flex-wrap rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 lg:hidden">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide shrink-0">{t("แพลตฟอร์ม", "Platform")}</span>
             <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 flex-wrap">
@@ -1118,7 +1281,8 @@ export function ContentCalendarView() {
           <div className="hidden sm:block h-6 w-px bg-slate-200" />
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide shrink-0">{t("สถานะ", "Status")}</span>
-            <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 flex-wrap">
+            {mode === "content" && groupSeg}
+            <div className={`${mode === "content" ? "hidden" : "inline-flex"} items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 flex-wrap`}>
               <button onClick={() => setStatusFilter("all")} className={segCls(statusFilter === "all")}>{t("ทั้งหมด", "All")}</button>
               {statusChips.map((st) => {
                 const active = statusFilter === st.key;
@@ -1151,7 +1315,7 @@ export function ContentCalendarView() {
           <div className="ml-auto flex items-center gap-2 text-xs text-slate-500">
             <span title={L.countTip}>{t("เดือนนี้แสดง", "This month showing")} <b className="text-slate-700 tabular-nums">{scheduledThisMonth}</b> / {counts.total} {t("รายการ", "items")}</span>
             {hasFilter && (
-              <button onClick={() => { setBrandFilter("all"); setPlatformFilter("all"); setStatusFilter("all"); setJobFilter("all"); setNotReady(false); }} className="h-7 px-2.5 rounded-md border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-100">✕ {t("ล้างตัวกรอง", "Clear")}</button>
+              <button onClick={clearFilters} className="h-7 px-2.5 rounded-md border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-100">✕ {t("ล้างตัวกรอง", "Clear")}</button>
             )}
           </div>
         </div>
@@ -1217,7 +1381,7 @@ export function ContentCalendarView() {
 
         <div className="flex gap-4 items-start flex-col lg:flex-row">
           {/* ตารางปฏิทิน */}
-          <div className="flex-1 min-w-0 bg-white rounded-xl border border-slate-200 shadow-sm p-3 sm:p-4">
+          <div className="flex-1 min-w-0 w-full order-1 lg:order-2 bg-white rounded-xl border border-slate-200 shadow-sm p-3 sm:p-4">
             {/* 📱 มือถือ (จอแคบ) — รายการตามวัน (เฉพาะวันที่มีของ) แทนตาราง 7 ช่องที่แคบจนอ่านไม่ออก · กดหัววัน = เพิ่มลงวันนั้น */}
             <div className="sm:hidden divide-y divide-slate-100">
               {(() => {
@@ -1307,8 +1471,20 @@ export function ContentCalendarView() {
             )}
           </div>
 
-          <div className="w-full lg:w-[260px] shrink-0 space-y-3">
+          <div className="w-full lg:w-[272px] shrink-0 space-y-3 order-2 lg:order-1 lg:sticky lg:top-4">
+          {/* แท็บแผงซ้าย (จอคอมเท่านั้น · ของกลาง ScrollTabs) */}
+          {side !== null && (
+            <ScrollTabs fill activeKey={side} onChange={(k) => setSideTab(k as "filter" | "backlog" | "albums" | "plans")} ariaLabel={t("แผงข้างปฏิทิน", "Calendar side panel")}
+              items={[
+                { key: "filter", label: t("ตัวกรอง", "Filters"), icon: "i:filter", dirty: hasFilter },
+                { key: "backlog", label: mode === "content" ? t("ยังไม่ลงวัน", "Undated") : t("ยังไม่กำหนดส่ง", "No due"), icon: "i:inbox", count: unscheduled.length },
+                { key: "albums", label: t("อัลบั้ม", "Albums"), icon: "i:photo", count: waitingAlbums.albums.length, hidden: mode !== "content" || !waitingAlbums.available },
+                { key: "plans", label: t("แผน", "Plans"), icon: "i:compass", count: undatedPlans.length, hidden: mode !== "content" },
+              ]} />
+          )}
+          {side === "filter" && filterPanel}
           {/* กล่องค้าง "ยังไม่ลงวันที่ / ยังไม่กำหนดส่ง" — ลากไปวางในวันได้ */}
+          {showSide("backlog") && (
           <div onDragOver={(e) => { e.preventDefault(); if (overKey !== "backlog") setOverKey("backlog"); }}
             onDragLeave={() => setOverKey((k) => (k === "backlog" ? null : k))}
             onDrop={onDropBacklog}
@@ -1350,6 +1526,7 @@ export function ContentCalendarView() {
               </div>
             )}
           </div>
+          )}
           {/* ป๊อปดูเร็วของโพสต์ในกล่อง "ยังไม่ลงวันที่" (กดเปิด · ค้างไว้จนกดข้างนอก) */}
           {(() => {
             const qe = quickView?.sticky ? unscheduled.find((x) => x.id === quickView.id) : null;
@@ -1363,20 +1540,16 @@ export function ContentCalendarView() {
               onFull={() => { setQuickView(null); setDetail({ kind: qe.kind, id: qe.id }); }} />;
           })()}
           {/* 🗂 อัลบั้มรอลง (คลังไฟล์ › Contents) — ลากลงวัน = ป๊อปสร้างโพสต์พร้อมไฟล์ในอัลบั้ม · กดอัลบั้ม = ป๊อปอัลบั้มในหน้านี้ */}
-          {mode === "content" && (
+          {mode === "content" && side === null && (
             <CalendarAlbumsBox albums={waitingAlbums.albums} showAlbums={waitingAlbums.available} platformLabel={platformLabel} onOpen={(a) => setAlbumOpen(a.id)}
               onDragStart={(a) => { dragRef.current = null; albumDragRef.current = a; }} onDragEnd={() => { albumDragRef.current = null; setOverKey(null); }}
-              plansTab={{
-                count: undatedPlans.length,
-                content: (
-                  <PlansTab targets={monthTargetRows(targetsSWR.data, items, ym, brandFilter)}
-                    plans={undatedPlans.map((e) => ({ id: e.id, title: e.title, meta: e.meta, brandColor: brandColor(e.brand_id), proposal: e.planKind === "proposal" }))}
-                    onDragStart={(id) => { albumDragRef.current = null; dragRef.current = { id, time: null }; }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
-                    onOpenPlan={viewPlan} onOpenItem={(id, isPlan) => (isPlan ? viewPlan(id) : setDetail({ kind: "content", id }))}
-                    onAdd={canPlan ? () => openPlan(null) : undefined} onSetupTargets={() => window.open("/marketing/content-plan", "_blank", "noopener")} />
-                ),
-              }} />
+              plansTab={{ count: undatedPlans.length, content: plansContent }} />
           )}
+          {mode === "content" && side === "albums" && (
+            <CalendarAlbumsBox headless albums={waitingAlbums.albums} showAlbums={waitingAlbums.available} platformLabel={platformLabel} onOpen={(a) => setAlbumOpen(a.id)}
+              onDragStart={(a) => { dragRef.current = null; albumDragRef.current = a; }} onDragEnd={() => { albumDragRef.current = null; setOverKey(null); }} />
+          )}
+          {mode === "content" && side === "plans" && <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3">{plansContent}</div>}
           </div>
         </div>
         </>)}

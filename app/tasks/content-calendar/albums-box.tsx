@@ -25,8 +25,10 @@ export function useWaitingAlbums(brandFilter: string) {
   return { albums, available: all !== null, reload };
 }
 
-export function CalendarAlbumsBox({ albums, platformLabel, onDragStart, onDragEnd, onOpen, showAlbums = true, plansTab }: {
+export function CalendarAlbumsBox({ albums, platformLabel, onDragStart, onDragEnd, onOpen, showAlbums = true, plansTab, headless = false }: {
   albums: ContentAlbum[];
+  /** ไม่มีหัวกล่อง/ปุ่มพับ — ใช้ในแท็บ "อัลบั้ม" ของแผงซ้ายปฏิทิน (มีหัวแท็บอยู่แล้ว · 2026-12-15) */
+  headless?: boolean;
   /** false = ไม่มีสิทธิ์ดูคลังไฟล์ → ซ่อนแท็บอัลบั้ม (แท็บแผนยังอยู่) */
   showAlbums?: boolean;
   /** แท็บ "แผน" ข้างอัลบั้มรอลง (ปฏิทินคอนเทนต์ · 2026-12-14) — ไม่ส่ง = กล่องอัลบั้มแบบเดิม */
@@ -40,7 +42,7 @@ export function CalendarAlbumsBox({ albums, platformLabel, onDragStart, onDragEn
   const [open, setOpen] = useState(true);
   // แท็บที่เปิดไว้ — จำต่อคน
   const [tabPref, setTab] = useUserPref<"albums" | "plans">("content_calendar_side_tab", "albums", (v) => (v === "albums" || v === "plans" ? v : null));
-  const tab = !plansTab ? "albums" : !showAlbums ? "plans" : tabPref;
+  const tab = headless || !plansTab ? "albums" : !showAlbums ? "plans" : tabPref;
   const tabBtn = (k: "albums" | "plans", label: string, n: number) => (
     <button type="button" onClick={() => { setTab(k); setOpen(true); }}
       className={`flex-1 h-7 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 ${tab === k ? "bg-white text-violet-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>
@@ -49,7 +51,7 @@ export function CalendarAlbumsBox({ albums, platformLabel, onDragStart, onDragEn
   );
   return (
     <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3">
-      {plansTab ? (
+      {headless ? null : plansTab ? (
         <div className="flex items-center gap-1">
           <div className="flex-1 flex gap-0.5 rounded-lg bg-violet-100/60 p-0.5" role="tablist">
             {showAlbums && tabBtn("albums", t("อัลบั้มรอลง", "To post"), albums.length)}
@@ -66,7 +68,7 @@ export function CalendarAlbumsBox({ albums, platformLabel, onDragStart, onDragEn
       </button>
       )}
       {open && tab === "plans" && plansTab && <div className="mt-2">{plansTab.content}</div>}
-      {open && tab === "albums" && (
+      {(open || headless) && tab === "albums" && (
         <>
           <p className="text-[11px] text-slate-400 mt-1 mb-2">{t("ลากอัลบั้มไปวางวันที่จะโพสต์ = สร้างโพสต์ร่างพร้อมรูปในอัลบั้ม · กดชื่อ = เปิดอัลบั้ม", "Drag an album onto a day to draft a post with its files · click to open")}</p>
           {albums.length === 0 ? (

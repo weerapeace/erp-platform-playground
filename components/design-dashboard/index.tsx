@@ -1,5 +1,6 @@
 "use client";
 
+import { BrandMark } from "@/components/brand-mark";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -719,12 +720,9 @@ export function DesignDashboard() {
     saveBrandPrefs({ ...brandPrefs, hidden });
   };
   // สัญลักษณ์แบรนด์: โลโก้จริง (ถ้ามี) ไม่งั้นสี+ตัวย่อ
-  const brandMark = (brand: BrandSummary, cls: string) => {
-    const logo = brand.id ? brandLogos[brand.id] : undefined;
-    return logo
-      ? <img src={`/api/r2-image?key=${encodeURIComponent(logo)}`} alt="" className={`${cls} shrink-0 rounded-md border border-slate-100 bg-white object-contain`} />
-      : <span className={`${cls} flex shrink-0 items-center justify-center rounded-md text-[10px] font-semibold text-white`} style={{ backgroundColor: brand.color }}>{brand.name.slice(0, 2).toUpperCase()}</span>;
-  };
+  const brandMark = (brand: BrandSummary, cls: string) => (
+    <BrandMark brand={{ name: brand.name, color: brand.color, logo_url: brand.id ? brandLogos[brand.id] : null }} size={null} title={false} className={cls} />
+  );
   const activeJobs = filteredSheets.filter((sheet) => !statusMeta.finished.has(sheet.status)).length;
   const urgentJobs = filteredSheets.filter((sheet) => isUrgent(sheet, statusMeta)).length;
   // โหลดมาไม่ครบทุกใบ (เกิน DASHBOARD_LIMIT) → บอกไว้ใต้หัวบอร์ด (เดิมอยู่ในการ์ดสถิติที่เอาออกแล้ว)
