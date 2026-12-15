@@ -317,7 +317,9 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const build3d = async (b: LayBag, hot: string | null = null): Promise<Bag3dBuild> => {
     const pieces = bagPieces(b, patterns);
     const pat = patterns[b.pattern_id];
-    const fab = fabricFull ? await loadImageEl(fabricFull).catch(() => null) : null;
+    // 3D ใช้รูปผ้าที่ย่อแล้ว (เท่ากระดาน) — รูปต้นฉบับใหญ่มาก ย่อทีเดียวเป็น 1024 = ลายเพี้ยน
+    const fab3 = imgUrl(fabric?.image_key, 2400) ?? fabricFull;
+    const fab = fab3 ? await loadImageEl(fab3).catch(() => (fabricFull ? loadImageEl(fabricFull).catch(() => null) : null)) : null;
     const mine = placed.filter((x) => x.bag.key === b.key);
     const tex = new Map<string, HTMLCanvasElement>(), missing = new Set<string>();
     const look = (p: LayPiece, copy: number): PieceLook => {

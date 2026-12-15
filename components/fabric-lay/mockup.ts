@@ -19,6 +19,8 @@ export function pieceTexture(fab: HTMLImageElement, W: number, H: number, p: Pla
   const cv = document.createElement("canvas");
   cv.width = Math.max(2, Math.round(s.w * k)); cv.height = Math.max(2, Math.round(s.h * k));
   const ctx = cv.getContext("2d")!;
+  // ย่อจากรูปใหญ่มาก: คุณภาพสูง (ค่าเดิม low = ผ้าลายถี่/ปักเข็ม ขึ้นลายเพี้ยน moiré เป็นจุดด่าง)
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
   const kx = W / fab.naturalWidth, ky = H / fab.naturalHeight;
   const T = mul([k, 0, 0, k, -s.x * k, -s.y * k], mul(invertM(M), [kx, 0, 0, ky, 0, 0]));
   ctx.setTransform(T[0], T[1], T[2], T[3], T[4], T[5]);
