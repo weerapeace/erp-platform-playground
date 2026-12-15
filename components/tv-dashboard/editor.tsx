@@ -927,7 +927,7 @@ function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch,
   const filterable = d.data;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex flex-1 flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-xs text-[#6B7280]">กำลังตั้งค่า · {d.label} {w.w}×{w.h} ช่อง</div>
@@ -938,7 +938,7 @@ function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch,
 
       <ScrollTabs items={PANEL_TABS.map(([key, label]) => ({ key, label }))} activeKey={tab} onChange={(k) => setTab(k as PanelTab)} />
 
-      <div className="min-h-0 flex-1 space-y-3">
+      <div className="flex-1 space-y-3">
       {tab === "hand" && <HandoffTab w={w} dept={dept} deptLabel={deptLabel} layout={layout} pages={pages} cards={cards} onPatch={onPatch} />}
 
       {tab === "data" && (<>
@@ -1152,7 +1152,7 @@ function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch,
       )}
       </div>
 
-      <div className="mt-auto flex gap-2">
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-auto flex flex-none gap-2 border-t border-[#F3F4F6] bg-white px-5 py-3">
         <button type="button" onClick={onDuplicate} className="h-10 flex-1 rounded-[10px] border border-[#E5E7EB] bg-white text-sm text-[#374151]">ทำสำเนา</button>
         <button type="button" onClick={onRemove} className="h-10 flex-1 rounded-[10px] border border-[#FECACA] bg-white text-sm text-[#DC2626]">ลบกล่อง</button>
       </div>
