@@ -4,6 +4,8 @@
  *   POST (body = ไฟล์รูป, Content-Type image/png|jpeg|webp) ?capture=<id>&source=desktop|paste
  *        → เก็บรูปลง R2 · ไม่มี capture / ชุดเดิมเพิ่มไม่ได้ = สร้างชุดใหม่ · ตอบ { id, count, appended, url }
  *        แอปปุ่มลัดบนเครื่อง (desktop) ส่งมาทางนี้ด้วย token ของแอปเอง (/desktop-link)
+ *        &mode=add = ปุ่ม "เพิ่มรูป" (แชทยาว): ต่อเข้าชุด capture หรือชุดล่าสุดที่ยังไม่บันทึกของตัวเอง เท่านั้น
+ *                    ต่อไม่ได้ = 409 ไม่สร้างชุดใหม่ (กันรูปไปเป็นงานลูกค้าคนอื่น)
  *   POST ?action=read  { id }   → ให้ AI อ่านทุกรูปในชุด (ค่าใช้จ่าย ai.chat_capture) · ตอบชุด + ออเดอร์ + คำสั่งเดิม
  *   GET  ?id=<id>                → ชุด + ออเดอร์ + คำสั่งเดิม
  *   GET  ?id=<id>&img=<n>        → ไฟล์รูปที่ n (ผ่านด่านสิทธิ์ — รูปแชทมีข้อมูลลูกค้า)
@@ -104,8 +106,23 @@ export async function POST(request: Request) {
   const source = url.searchParams.get("source") === "paste" ? "paste" : "desktop";
 
   let row: CaptureRow | null = null;
+  const addOnly = url.searchParams.get("mode") === "add";
   const want = url.searchParams.get("capture") ?? "";
-  if (uuidRe.test(want)) {
+  if (addOnly) {
+    let cur = uuidRe.test(want) ? await loadRow(admin, want) : null;
+    if (!cur || cur.created_by !== me.id) {
+      // แอปเพิ่งเปิดใหม่/ไม่รู้ชุด → ชุดล่าสุดของตัวเอง (ภายใน 1 วัน)
+      const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+      const { data } = await admin.from(CAPTURE_TABLE).select("*").eq("created_by", me.id).gte("created_at", since)
+        .order("created_at", { ascending: false }).limit(1);
+      cur = ((data ?? [])[0] as CaptureRow | undefined) ?? null;
+    }
+    if (!cur) return bad("ยังไม่มีชุดรูปให้เพิ่ม — กดปุ่มแคปแชทก่อน", 409);
+    const why = canAppendImage(cur);
+    if (why) return bad(`${why} — กดปุ่มแคปแชทเพื่อเริ่มชุดใหม่`, 409);
+    row = cur;
+  }
+  if (!addOnly && uuidRe.test(want)) {
     const cur = await loadRow(admin, want);
     // เพิ่มลงชุดเดิมได้เฉพาะชุดของตัวเองที่ยังไม่บันทึก/ไม่ทิ้ง · ไม่ได้ = เริ่มชุดใหม่ (แอปบอกคนใช้เอง)
     if (cur && cur.created_by === me.id && !canAppendImage(cur)) row = cur;

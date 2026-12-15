@@ -351,7 +351,7 @@ export function ChatCaptureReview({ captureId, options, onOptionsChanged, canEdi
               <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
                 {t("แคปหน้าจอแชท (Win+Shift+S) แล้วกด Ctrl+V ที่นี่ · มือถือกด \"เพิ่มรูป\" เลือกจากอัลบั้ม · แชทยาวใส่ได้หลายรูป", "Snip the chat (Win+Shift+S) then press Ctrl+V here · on a phone tap \"Add\" to pick from photos · long chats can have several pictures")}
                 <a href="/downloads/chat-capture.zip" download className="mt-1 flex items-center gap-1 text-sky-700 hover:underline">
-                  <Icon value="i:camera" className="h-4 w-4" /> {t("ดาวน์โหลดแอปปุ่มลัด \"แคปแชท ERP\" (Windows · กด Print Screen แล้วส่งเข้ามาเอง)", "Download the \"Chat Capture\" hotkey app (Windows · press Print Screen and it sends here)")}
+                  <Icon value="i:camera" className="h-4 w-4" /> {t("ดาวน์โหลดแอปปุ่มลัด \"แคปแชท ERP\" (Windows · กด Ctrl+Shift+X แคปแล้วเด้งมาหน้านี้เอง)", "Download the \"Chat Capture\" hotkey app (Windows · press Ctrl+Shift+X and it opens here)")}
                 </a>
               </div>
             )}

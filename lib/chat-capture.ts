@@ -7,7 +7,6 @@ export const CAPTURE_MAX_IMAGES = 6;
 /** รูปละไม่เกิน (ไบต์) */
 export const CAPTURE_MAX_BYTES = 4_000_000; // เว็บรับ body ได้ ~4.5MB — แอป/หน้าเว็บย่อเป็น JPEG ก่อนส่งถ้าใหญ่กว่านี้
 /** แอปบนเครื่อง: กดปุ่มลัดซ้ำภายในเวลานี้ = เพิ่มรูปลงชุดเดิม (กด Shift ค้าง = เริ่มชุดใหม่) */
-export const CAPTURE_APPEND_WINDOW_MS = 2 * 60 * 1000;
 export const CAPTURE_MIMES = ["image/png", "image/jpeg", "image/webp"] as const;
 
 export type CaptureStatus = "new" | "reading" | "ready" | "failed" | "saved" | "discarded";
