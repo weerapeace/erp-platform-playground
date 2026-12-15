@@ -8,7 +8,7 @@ import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isLining, pieceLocal, type LayPiece } from "@/lib/fabric-lay";
 import {
-  MAX_3D_MESHES, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshPiece, meshTwins, meshUnder, normUv, shrinkToTarget, triArea, unpackModel,
+  MAX_3D_MESHES, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshPiece, meshSides, meshTwins, normUv, shrinkToTarget, triArea, unpackModel,
   type Lay3d, type PackedModel, type ShapeMesh,
 } from "@/lib/fabric-lay-3d";
 import type { Bag3dPart } from "./bag-3d";
@@ -37,13 +37,13 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
     const shapes = await loadShapes(model.file);
     const copies = meshCopies(model.meshes);
     const twins = meshTwins(model.meshes);
-    const unders = meshUnder(model.meshes);
+    const sides = meshSides(model.meshes);
     const parts: Bag3dPart[] = [];
     for (let i = 0; i < shapes.length; i++) {
       const s = shapes[i], m = model.meshes[i];
-      if (!s.idx.length) continue;
+      if (!s.idx.length || sides[i] === "hide") continue;   // ผิวอีกด้านของผ้าผืนที่จับแล้ว = ผิวที่จับโชว์ 2 ด้านแทน
       const key = `m${i}`;
-      const base = { key, pos: s.pos, uv: s.uv, idx: s.idx, rot: m?.rot ?? 0, flip: !!m?.flip, hot: hot === key, ...(unders[i] ? { under: true } : {}) };
+      const base = { key, pos: s.pos, uv: s.uv, idx: s.idx, rot: m?.rot ?? 0, flip: !!m?.flip, hot: hot === key, ...(sides[i] === "front" ? { oneSide: true } : {}) };
       if (m?.piece === "none") { parts.push({ ...base, color: hardware ?? "#a1a1aa" }); continue; }
       // ชั้นคู่ (ผิวใน/ขอบ) ที่ยังไม่จับ = ใช้ชิ้นของชั้นหลัก
       const tw = !m?.piece ? twins[i] : null;

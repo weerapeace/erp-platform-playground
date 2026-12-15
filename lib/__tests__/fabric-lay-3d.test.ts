@@ -147,14 +147,15 @@ describe("กระเป๋า 3D — ชั้นคู่ของ CLO (ผ�
   });
 });
 
-describe("กระเป๋า 3D — ผิวคู่ทับกัน ตัวไหนอยู่ล่าง", () => {
-  it("ผิวในที่จับกับชิ้นอื่น = อยู่ล่าง · ไม่ใช่ผ้าแพ้ชิ้นจริง · ชิ้นคนละขนาดไม่เกี่ยว", async () => {
-    const { meshUnder } = await import("@/lib/fabric-lay-3d");
+describe("กระเป๋า 3D — ผิวคู่ของ CLO (ผ้าผืนเดียว 2 ด้าน)", () => {
+  it("จับทั้งคู่ = โชว์ด้านที่หัน · ตัวหนึ่งไม่จับ/ไม่ใช่ผ้า = ซ่อนตัวนั้น · ไม่ใช่คู่ = ปกติ", async () => {
+    const { meshSides } = await import("@/lib/fabric-lay-3d");
     const m = [
       { area: 2265, piece: "front" }, { area: 2253, piece: "bottom" }, { area: 4.4 },
       { area: 4835, piece: "none" }, { area: 4811, piece: "bottom" }, { area: 5.6 },
+      { area: 2265, piece: "back" }, { area: 2253 }, { area: 4 },
       { area: 131 }, { area: 132 }, { area: 13 },
     ];
-    expect(meshUnder(m)).toEqual([false, true, false, true, false, false, true, false, false]);
+    expect(meshSides(m)).toEqual(["front", "front", null, "hide", null, null, null, "hide", null, null, null, null]);
   });
 });

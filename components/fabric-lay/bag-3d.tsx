@@ -51,6 +51,7 @@ export type Bag3dPart = {
   /** ชิ้นที่เลือกอยู่ (สว่าง) */ hot?: boolean;
   /** ชิ้นแบบตัดของผิวนี้ (piece id · ชิ้นที่เท่าไร) — กดบนโมเดลแล้วรู้ว่าชิ้นไหน */ piece?: string; copy?: number;
   /** ผิวในของชิ้น (ชั้นคู่จาก CLO) — ดันลึกนิดเดียว กันผิวซ้อนกะพริบ */ under?: boolean;
+  /** โชว์เฉพาะด้านที่ผิวหัน (ผิวคู่ของ CLO: ผิวนอก/ผิวใน ตำแหน่งเดียวกัน) */ oneSide?: boolean;
   /** ด้านในของผิวนี้ = ผ้าซับ (กล่องอัตโนมัติ) · ไม่มี = เหมือนด้านนอก */ inner?: { tex?: HTMLCanvasElement | null; color?: string | null };
 };
 export type Bag3dApi = { snapshot: (w?: number) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
@@ -181,22 +182,13 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
       if (cn) { cx /= cn; cy /= cn; cz /= cn; }
       for (const p of parts) {
         const geo = new T.BufferGeometry();
-        // ผิวล่าง (ผิวคู่ทับกัน): ดันเข้าหาจุดกลางกระเป๋า 0.3 ซม. — ผ้าจำลองของ CLO ผิวคู่ตัดกันไปมา ดันลึกอย่างเดียวยังมีจุดโผล่ (เจ้าของเจอ 2026-12-15)
-        let pos = p.pos;
-        if (p.under && cn) {
-          pos = new Float32Array(p.pos.length);
-          for (let i = 0; i < pos.length; i += 3) {
-            const dx = p.pos[i] - cx, dy = p.pos[i + 1] - cy, dz = p.pos[i + 2] - cz, d = Math.hypot(dx, dy, dz) || 1, k = 0.3 / d;
-            pos[i] = p.pos[i] - dx * k; pos[i + 1] = p.pos[i + 1] - dy * k; pos[i + 2] = p.pos[i + 2] - dz * k;
-          }
-        }
-        geo.setAttribute("position", new T.BufferAttribute(pos, 3));
+        geo.setAttribute("position", new T.BufferAttribute(p.pos, 3));
         geo.setAttribute("uv", new T.BufferAttribute(turnUv(p.uv, p.rot ?? 0, !!p.flip), 2));
         geo.setIndex(new T.BufferAttribute(p.idx, 1));
         geo.computeVertexNormals();
         let map = null;
         if (p.tex) { map = new T.CanvasTexture(p.tex); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = 4; }
-        const mat = new T.MeshStandardMaterial({ map, color: map ? 0xffffff : new T.Color(p.color || "#d4d4d8"), roughness: 0.82, metalness: 0, side: T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
+        const mat = new T.MeshStandardMaterial({ map, color: map ? 0xffffff : new T.Color(p.color || "#d4d4d8"), roughness: 0.82, metalness: 0, side: p.oneSide ? T.FrontSide : T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
         const m = new T.Mesh(geo, mat); m.userData.key = p.key; m.castShadow = true;
         if (p.hot) hot.push(mat);
         if (p.inner && p.idx.length >= 3) {

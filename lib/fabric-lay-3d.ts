@@ -175,6 +175,26 @@ export function meshTwins(meshes: Pick<Lay3dMesh, "piece" | "area">[]): (number 
 }
 
 /**
+ * ผิวคู่ของ CLO = ผ้าผืนเดียวกัน 2 ด้าน (ตำแหน่งเดียวกันเป๊ะ · หันหน้าคนละทาง: ผิวนอกหันออก ผิวในหันเข้า — วัดจากไฟล์จริง 2026-12-15)
+ *   ทั้งคู่จับกับชิ้นแล้ว = แต่ละผิวโชว์เฉพาะด้านที่หัน ("front") → ไม่แย่งกันขึ้นจอ (ลายด่าง) · ข้างนอกเห็นผิวนอก ข้างในเห็นผิวใน (ซับ)
+ *   ตัวหนึ่งยังไม่จับ/ไม่ใช่ผ้า = ซ่อนตัวนั้น ("hide") ตัวที่จับแล้วโชว์ 2 ด้าน · ไม่ใช่คู่ = null
+ */
+export function meshSides(meshes: Pick<Lay3dMesh, "piece" | "area">[]): ("front" | "hide" | null)[] {
+  const out: ("front" | "hide" | null)[] = meshes.map(() => null);
+  const real = (m: Pick<Lay3dMesh, "piece">) => !!m.piece && m.piece !== "none";
+  for (let i = 1; i < meshes.length; i++) {
+    const a = meshes[i - 1], b = meshes[i];
+    if (out[i - 1] || !(a.area > 0 && b.area > 0) || Math.abs(a.area - b.area) / Math.max(a.area, b.area) >= 0.06) continue;
+    if (real(a) && real(b)) { out[i - 1] = "front"; out[i] = "front"; }
+    else if (real(a)) out[i] = "hide";
+    else if (real(b)) out[i - 1] = "hide";
+    else if (a.piece === "none" && b.piece !== "none") out[i] = "hide";
+    // ทั้งคู่ยังไม่จับ = ปล่อยปกติ (โชว์สีเทาให้รู้ว่ายังไม่จับ)
+  }
+  return out;
+}
+
+/**
  * ชั้นที่ต้องดันลึก (ผิวคู่ทับกันห่าง ~1 มม.): ของคู่ที่ติดกัน พื้นที่เท่ากัน → ตัวที่ "ด้อยกว่า" อยู่ล่าง
  *   ด้อยกว่า = ยังไม่จับ < ไม่ใช่ผ้า < จับกับชิ้นแล้ว · เท่ากัน = พื้นที่เล็กกว่า (ผิวใน)
  *   กันลายด่างเมื่อผิวในถูกจับกับชิ้นอื่น (เช่น ผิวในของหน้า → ก้น) — ผิวที่ชนะโชว์ด้านนอก (เจ้าของเจอ 2026-12-15 รอบ 2)
