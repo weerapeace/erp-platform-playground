@@ -27,6 +27,7 @@ import { CHINA_BILLS_PRINT_PICK_KEY } from "@/lib/china-bills-print";
 import { BillPoPicker, BillLinkedPos, type BillPoSummary } from "./bill-po-picker";
 import { useViewportLayout } from "@/components/device-view";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
+import { tr } from "@/lib/lang";
 
 // ---------------- จอคอม vs มือถือ ----------------
 // จอคอม = กว้าง ≥1024px (useViewportLayout ของกลาง) + เปิดในเบราว์เซอร์ (ไม่ใช่แอปที่ติดตั้ง/PWA)
@@ -3230,6 +3231,8 @@ async function pushTransferLine(t: Record<string, unknown>, toast: { success: (m
     text += `\nเป็นเงินจีน: ¥${fmt(+num(bd.chinaYuanBought).toFixed(2))}`;
     if (num(bd.shortfallRmb) > 0) text += `\nหัก ยอดคงเหลือจีน: ¥${fmt(+num(bd.shortfallRmb).toFixed(2))}`;
     text += `\nรวมยอด (บิลจีน): ¥${fmt(num(t.selectedRmb))}`;
+    const feeSum = cn.reduce((s, l) => s + lineFeeRmb(l, feeByBill[String(l.bill_id)] ?? 0), 0);
+    if (feeSum > 0) text += `\n${tr("ในนั้นเป็นค่าโอน", "Incl. transfer fee")}: ¥${fmt(+feeSum.toFixed(2))}`;
   }
   if (!balOnly && !wxOnly) {
     text += `\nเข้าบัญชีจีน (ส่วนต่าง): ¥${fmt(+num(t.chinaInRmb).toFixed(2))}`;
@@ -3238,7 +3241,8 @@ async function pushTransferLine(t: Record<string, unknown>, toast: { success: (m
   if (cn.length) text += `\n\nบิลจีน:\n` + cn.map(l => {
     const sp = (l.sup ?? {}) as Record<string, unknown>;
     const fee = lineFeeRmb(l, feeByBill[String(l.bill_id)] ?? 0); const base = num(l.paid_rmb) - fee;
-    let s = `• ${String(l.label)} ¥${fmt(fee > 0 ? +base.toFixed(2) : num(l.paid_rmb))}${fee > 0 ? ` + ค่าโอน ¥${fmt(fee)} = รวม ¥${fmt(num(l.paid_rmb))}` : ""}`;
+    // ★ 2026-12-15 เจ้าของ: ยอดร้านที่ส่งออกไป = ยอดที่ร้านได้จริง ไม่มีค่าโอน (ค่าโอนอยู่ในยอดรวมด้านบน)
+    let s = `• ${String(l.label)} ¥${fmt(fee > 0 ? +base.toFixed(2) : num(l.paid_rmb))}`;
     if (sp.bank_account_name) s += `\n   ชื่อบัญชี: ${String(sp.bank_account_name)}`;
     if (sp.account_number) s += `\n   เลขบัญชี: ${String(sp.account_number)}`;
     if (sp.bank_name_brief) s += `\n   ธนาคาร: ${String(sp.bank_name_brief)}`;
@@ -4835,6 +4839,8 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const feeOf = (l: Record<string, unknown>) => lineFeeRmb(l, extras?.feeByBill[String(l.bill_id)] ?? 0);
+  const feeSum = +cn.reduce((s, l) => s + feeOf(l), 0).toFixed(2);   // ค่าโอนรวมทุกร้าน (อยู่ในยอด "รวมยอด (บิลจีน)" แล้ว)
+  const feeSumLabel = tr("ในนั้นเป็นค่าโอน", "Incl. transfer fee");
 
   // ---- แถวข้อมูลของใบสรุป (ใช้ร่วมกันทั้ง "รวมบิล" และ "แยกบิล") ----
   const summaryRows = (): ReceiptRow[] => {
@@ -4864,18 +4870,20 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
         { t: "kv", l: "เป็นเงินจีน", r: "¥" + fmt(+num(bd.chinaYuanBought).toFixed(2)) } as ReceiptRow,
         ...(num(bd.shortfallRmb) > 0 ? [{ t: "kv", l: "หัก ยอดคงเหลือจีน", r: "¥" + fmt(+num(bd.shortfallRmb).toFixed(2)), color: "#ea580c" } as ReceiptRow] : []),
         { t: "kv", l: "รวมยอด (บิลจีน)", r: "¥" + fmt(num(t.selectedRmb)), bold: true } as ReceiptRow,
+        ...(feeSum > 0 ? [{ t: "kv", l: feeSumLabel, r: "¥" + fmt(feeSum) } as ReceiptRow] : []),
       ] : [{ t: "kv", l: "เรทที่ใช้", r: fmt(num(t.rate)) } as ReceiptRow]),
       { t: "kv", l: "เข้าบัญชีจีน (ส่วนต่าง)", r: "¥" + fmt(+num(t.chinaInRmb).toFixed(2)), color: "#059669" },
       ...(extras ? [{ t: "kv", l: "ยอดคงเหลือบัญชีจีน", r: "¥" + fmt(+extras.balanceRmb.toFixed(2)), bold: true, color: "#059669" } as ReceiptRow] : []),
     ];
   };
   // แถวของบิลจีน 1 ใบ (ชื่อร้าน + ยอด + ข้อมูลบัญชี)
-  const chinaBillRows = (l: Record<string, unknown>): ReceiptRow[] => {
+  //   showFee=false (ค่าเริ่มต้น · รูป/ไลน์ที่ส่งออก) → ยอดร้าน = ยอดที่ร้านได้จริง ไม่มีค่าโอน/รวม (★ 2026-12-15 เจ้าของ กันร้านงงว่าต้องโอนยอดไหน)
+  const chinaBillRows = (l: Record<string, unknown>, showFee = false): ReceiptRow[] => {
     const sp = (l.sup ?? {}) as Record<string, unknown>;
     const fee = feeOf(l); const base = num(l.paid_rmb) - fee;
-    // ยอดชิดขวา 3 บรรทัด: ยอด / ค่าโอน / รวม (ถ้ามีค่าโอน)
+    // ยอดชิดขวา 3 บรรทัด: ยอด / ค่าโอน / รวม (ถ้ามีค่าโอน และขอให้แสดง)
     const rows: ReceiptRow[] = [{ t: "kv", l: String(l.label || "—"), r: "¥" + fmt(fee > 0 ? +base.toFixed(2) : num(l.paid_rmb)), bold: true }];
-    if (fee > 0) {
+    if (fee > 0 && showFee) {
       rows.push({ t: "right", l: "ค่าโอน", r: "¥" + fmt(fee), color: "#0f172a" });   // สีดำชัด ๆ ตามที่เจ้าของขอ
       rows.push({ t: "right", l: "รวม", r: "¥" + fmt(num(l.paid_rmb)), bold: true });
     }
@@ -4897,18 +4905,22 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
   const headerSub = `เลขโอน ${String(t.transfer_no ?? "—")} · ${String(t.date ?? "")}`;
 
   // วาดใบสรุปการโอน "รวมบิล" ลง canvas (ใช้ทั้งโหลดรูปและส่ง LINE)
-  useEffect(() => {
-    const cv = canvasRef.current; if (!cv) return;
+  const allRows = (showFee = false): ReceiptRow[] => {
     const rows: ReceiptRow[] = summaryRows();
     if (cn.length) {
       rows.push({ t: "sep" }, { t: "head", l: `บิลจีน (${cn.length})` });
-      cn.forEach((l, i) => { if (i > 0) rows.push({ t: "sep" }); rows.push(...chinaBillRows(l)); });   // เส้นแบ่งระหว่างร้าน
+      cn.forEach((l, i) => { if (i > 0) rows.push({ t: "sep" }); rows.push(...chinaBillRows(l, showFee)); });   // เส้นแบ่งระหว่างร้าน
     }
     if (cw.length) {
       rows.push({ t: "sep" }, { t: "head", l: `บิล CTW (${cw.length})` });
       cw.forEach(l => rows.push(...ctwBillRows(l)));
     }
-    drawTransferReceipt(cv, headerSub, rows);
+    return rows;
+  };
+  // ★ canvas นี้ใช้ส่ง LINE ด้วย → ไม่มีค่าโอนในยอดร้านเสมอ
+  useEffect(() => {
+    const cv = canvasRef.current; if (!cv) return;
+    drawTransferReceipt(cv, headerSub, allRows(false));
     cv.style.width = "100%"; cv.style.height = "auto";
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t, cn, cw, fontsReady, extras]);
@@ -4917,10 +4929,12 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
   const canvasBlob = (cv: HTMLCanvasElement | null) => new Promise<Blob | null>(res => cv ? cv.toBlob(res, "image/png") : res(null));
 
   // โหลดรูป "รวมบิล" = รูปเดียวมีทุกบิล
-  const saveImageAll = async () => {
+  const saveImageAll = async (showFee = false) => {
     setBusy(true);
     try {
-      const blob = await canvasBlob(canvasRef.current);
+      let src = canvasRef.current;
+      if (showFee) { src = document.createElement("canvas"); drawTransferReceipt(src, headerSub, allRows(true)); }
+      const blob = await canvasBlob(src);
       if (!blob) { toast.error("สร้างรูปไม่สำเร็จ"); return; }
       await downloadOrSaveImages([{ blob, name: fileSafe(`china-transfer-${String(t.transfer_no ?? "")}.png`) }]);
       toast.success("บันทึกรูปแล้ว");
@@ -4929,12 +4943,12 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
   };
 
   // โหลดรูป "แยกบิล" = บิลละ 1 รูป (หัวใบเดียวกัน + เรท + ข้อมูลร้าน/บัญชีของบิลนั้น)
-  const saveImageEach = async () => {
+  //   ★ 2026-12-15 ไว้ส่งให้แต่ละร้าน → ไม่มีเรท โชว์แค่ร้าน ยอด บัญชี
+  const saveImageEach = async (showFee = false) => {
     setBusy(true);
     try {
       const total = cn.length + cw.length;
       if (!total) { toast.error("รายการโอนนี้ไม่มีบิล"); return; }
-      const rateRow: ReceiptRow = { t: "kv", l: "เรทที่ใช้", r: fmt(num(t.rate)) };
       const files: { blob: Blob; name: string }[] = [];
       let idx = 0;
       const render = async (rows: ReceiptRow[], tag: string) => {
@@ -4944,8 +4958,8 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
         const blob = await canvasBlob(cv);
         if (blob) files.push({ blob, name: fileSafe(`china-transfer-${String(t.transfer_no ?? "")}-${idx}-${tag}.png`) });
       };
-      for (const l of cn) await render([rateRow, { t: "sep" }, { t: "head", l: "บิลจีน" }, ...chinaBillRows(l)], String(l.label || "china"));
-      for (const l of cw) await render([rateRow, { t: "sep" }, { t: "head", l: "บิล CTW" }, ...ctwBillRows(l)], String(l.doc_number || "ctw"));
+      for (const l of cn) await render([{ t: "head", l: "บิลจีน" }, ...chinaBillRows(l, showFee)], String(l.label || "china"));
+      for (const l of cw) await render([{ t: "head", l: "บิล CTW" }, ...ctwBillRows(l)], String(l.doc_number || "ctw"));
       if (!files.length) { toast.error("สร้างรูปไม่สำเร็จ"); return; }
       await downloadOrSaveImages(files);
       toast.success(`บันทึกรูปแล้ว ${files.length} รูป`);
@@ -4971,7 +4985,8 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
   // กดปุ่มโหลดรูป → ถามก่อนว่าจะ "รวมบิล" (รูปเดียว) / "แยกบิล" (บิลละรูป · มี 2 บิลขึ้นไป) / "สรุปอย่างเดียว"
   //   ไม่มีบิลเลย = รูปรวมก็คือสรุปอยู่แล้ว ไม่ต้องถาม
   const [askSaveMode, setAskSaveMode] = useState(false);
-  const saveImage = () => { if (cn.length + cw.length === 0) void saveImageAll(); else setAskSaveMode(true); };
+  const [saveShowFee, setSaveShowFee] = useState(false);   // ติ๊ก "แสดงค่าโอน" ในรูปที่โหลด (ปกติไม่ติ๊ก)
+  const saveImage = () => { setSaveShowFee(false); if (cn.length + cw.length === 0) void saveImageAll(); else setAskSaveMode(true); };
 
   // ส่งใบสรุปการโอน "เป็นรูป" + สลิปที่แนบ เข้า LINE กลุ่ม
   const sendLineImage = async () => {
@@ -4990,7 +5005,7 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
         : isBalanceOnly(t)
         ? balanceOnlyRows(t, extras?.bal ?? null).map(r => `${r.l} ${r.r}`).join(" · ")
         : `เรท: ${fmt(num(t.rate))} · โอนจริง ${fmtTransferred(t.transferred)}`}`;
-      if (cn.length) text += `\n\nบิลจีน:\n` + cn.map(l => `• ${String(l.label || "—")} ¥${fmt(num(l.paid_rmb))}`).join("\n");
+      if (cn.length) text += `\n\nบิลจีน:\n` + cn.map(l => `• ${String(l.label || "—")} ¥${fmt(+(num(l.paid_rmb) - feeOf(l)).toFixed(2))}`).join("\n");   // ไม่มีค่าโอน
       if (cw.length) text += `\n\nบิล CTW:\n` + cw.map(l => `• ${String(l.label || "—")}${l.doc_number ? ` (${String(l.doc_number)})` : ""} ฿${fmt(num(l.paid_thb))}`).join("\n");
       const toPublic = async (du: string, name: string) => {
         const up = await apiFetch("/api/china-pay/share-image", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dataUrl: du, name }) }).then(r => r.json()).catch(() => ({}));
@@ -5091,6 +5106,7 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
               <div className="flex justify-between gap-3"><span className="text-slate-500 flex-shrink-0">เป็นเงินจีน</span><span className="font-medium text-slate-800 whitespace-nowrap ml-auto text-right">¥{fmt(+num(bd.chinaYuanBought).toFixed(2))}</span></div>
               {num(bd.shortfallRmb) > 0 && <div className="flex justify-between gap-3"><span className="text-slate-500 flex-shrink-0">หัก ยอดคงเหลือจีน</span><span className="text-orange-600 whitespace-nowrap ml-auto text-right">¥{fmt(+num(bd.shortfallRmb).toFixed(2))}</span></div>}
               <div className="flex justify-between gap-3"><span className="text-slate-500 flex-shrink-0">รวมยอด (บิลจีน)</span><span className="font-bold text-slate-900 whitespace-nowrap ml-auto text-right">¥{fmt(num(t.selectedRmb))}</span></div>
+              {feeSum > 0 && <div className="flex justify-between gap-3"><span className="text-slate-500 flex-shrink-0">{feeSumLabel}</span><span className="text-slate-700 whitespace-nowrap ml-auto text-right">¥{fmt(feeSum)}</span></div>}
             </>
           ); })()}
           {!isBalanceOnly(t) && !isWechat(t) && <div className="flex justify-between gap-3"><span className="text-slate-500 flex-shrink-0">เข้าบัญชีจีน (ส่วนต่าง)</span><span className="font-medium text-emerald-700 whitespace-nowrap ml-auto text-right">¥{fmt(+num(t.chinaInRmb).toFixed(2))}</span></div>}
@@ -5199,8 +5215,14 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
             ...(cn.length + cw.length > 1 ? [{ key: "each", icon: "🗂️", label: "แยกบิล", desc: `บิลละ 1 รูป (ได้ ${cn.length + cw.length} รูป) เอาไว้ส่งแยกร้าน` }] : []),
             { key: "summary", icon: "📋", label: "สรุปอย่างเดียว", desc: "รูปเดียว แค่ยอดสรุป ไม่มีรายการบิลย่อย" },
           ]}
+          extra={feeSum > 0 ? (
+            <label className="mt-3 flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none">
+              <input type="checkbox" className="w-4 h-4" checked={saveShowFee} onChange={e => setSaveShowFee(e.target.checked)} />
+              {tr("แสดงค่าโอนในยอดร้าน", "Show transfer fee per shop")}
+            </label>
+          ) : undefined}
           onCancel={() => setAskSaveMode(false)}
-          onPick={(k) => { setAskSaveMode(false); if (k === "each") void saveImageEach(); else if (k === "summary") void saveImageSummary(); else void saveImageAll(); }} />
+          onPick={(k) => { setAskSaveMode(false); if (k === "each") void saveImageEach(saveShowFee); else if (k === "summary") void saveImageSummary(); else void saveImageAll(saveShowFee); }} />
       )}
       {sendState && <SendingOverlay state={sendState} />}
     </div>
@@ -5233,8 +5255,8 @@ function ConfirmPopup({ title, message, confirmText = "ยืนยัน", tone
 }
 
 // ---------------- Popup เลือกตัวเลือก (ของกลางเล็กๆ) — เช่น โหลดรูป รวมบิล/แยกบิล ----------------
-function ChoicePopup({ title, message, options, onCancel, onPick }: {
-  title: string; message?: string;
+function ChoicePopup({ title, message, options, extra, onCancel, onPick }: {
+  title: string; message?: string; extra?: React.ReactNode;   // extra = ช่องตั้งค่าเสริมใต้ตัวเลือก (เช่น ติ๊กแสดงค่าโอน)
   options: { key: string; label: string; desc?: string; icon?: string }[];
   onCancel: () => void; onPick: (key: string) => void;
 }) {
@@ -5255,6 +5277,7 @@ function ChoicePopup({ title, message, options, onCancel, onPick }: {
             </button>
           ))}
         </div>
+        {extra}
         <button type="button" onClick={onCancel} className="mt-3 w-full h-11 border border-slate-200 rounded-lg text-slate-600">ยกเลิก</button>
       </div>
     </div></Portal>
