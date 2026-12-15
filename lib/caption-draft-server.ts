@@ -16,6 +16,7 @@ import { captionLimitCheck } from "@/lib/caption-template";
 import {
   BEST_CAPTIONS_KEY, DEFAULT_DRAFT_SETTINGS, DRAFT_SETTINGS_KEY, draftPostKey, hashtagCount, mergeHashtags, normalizeDraftSettings, requiredTags, styleFor, styleMeta,
   type BestCaption, type DraftResult, type DraftSettings, type ProductFacts,
+  AI_MEMORY_KEY, EMOJI_OPTS, INCLUDE_OPTS, LENGTH_OPTS, memoryLines, type AiMemory,
 } from "@/lib/caption-draft";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -50,6 +51,13 @@ export async function saveBrandSettings(admin: Admin, brandId: string | null, va
   const before = brands[k] ? normalizeDraftSettings(brands[k]) : null;
   brands[k] = value;
   return { before, error: await writeConfig(admin, DRAFT_SETTINGS_KEY, { ...all, brands }) };
+}
+
+/** ความจำ AI (ชอบ/ไม่ชอบ) ของแบรนด์ */
+export async function loadMemory(admin: Admin, brandId: string | null): Promise<AiMemory[]> {
+  if (!brandId) return [];
+  const all = ((await readConfig(admin, AI_MEMORY_KEY)) ?? {}) as Record<string, AiMemory[]>;
+  return Array.isArray(all[brandId]) ? all[brandId] : [];
 }
 
 export async function loadBest(admin: Admin, brandId: string | null): Promise<BestCaption[]> {
@@ -184,7 +192,7 @@ export async function draftCaptions(admin: Admin, c: ContentLite, platforms: str
   const skipped: DraftResult[] = platforms.filter((p) => !want.includes(p)).map((p) => ({ platform: p, caption: existing.get(p) ?? "", hashtags: [], skipped: "has_caption" }));
   if (!want.length) return { results: skipped, images: 0, template: settings.template };
 
-  const [{ data: brand }, promptRows, brandCard, capCtx, best, trends, facts, { data: campaign }] = await Promise.all([
+  const [{ data: brand }, promptRows, brandCard, capCtx, best, trends, facts, { data: campaign }, memory] = await Promise.all([
     brandId ? admin.from("brands").select("name").eq("id", brandId).maybeSingle() : Promise.resolve({ data: null }),
     loadPromptRows(),
     src.has("brand") ? brandProfileBlock(admin, brandId) : Promise.resolve(""),
@@ -193,6 +201,7 @@ export async function draftCaptions(admin: Admin, c: ContentLite, platforms: str
     src.has("trends") ? trendLines(admin, brandId) : Promise.resolve(""),
     src.has("product") ? loadFacts(admin, c) : Promise.resolve(null),
     src.has("brief") && c.campaign_id ? admin.from("erp_creative_campaigns").select("name").eq("id", c.campaign_id).maybeSingle() : Promise.resolve({ data: null }),
+    loadMemory(admin, brandId),
   ]);
   // รูป: รวมทุกแพลตฟอร์ม (ตามลำดับ · ไม่ซ้ำ) ส่งครั้งเดียว
   let images: string[] = [];
@@ -213,6 +222,16 @@ export async function draftCaptions(admin: Admin, c: ContentLite, platforms: str
       `คำสั่งประจำแพลตฟอร์ม: ${pickPrompt(promptRows, brandId, p)}`,
       `สไตล์ที่ต้องใช้: ${st.th} — ${st.prompt}`,
       settings.extra[p] ? `คำสั่งเพิ่มของแพลตฟอร์มนี้: ${settings.extra[p]}` : "",
+      ...(() => {   // ตั้งละเอียดต่อแพลตฟอร์ม (2026-12-15)
+        const tu = settings.per?.[p] ?? {};
+        return [
+          tu.length ? `ความยาว: ${LENGTH_OPTS.find((x) => x.key === tu.length)?.ai}` : "",
+          tu.lang && tu.lang !== settings.lang ? `ภาษาของแพลตฟอร์มนี้ (ชนะค่ารวม): ${LANG_LINE[tu.lang]}` : "",
+          tu.emoji ? `อีโมจิ: ${EMOJI_OPTS.find((x) => x.key === tu.emoji)?.ai}` : "",
+          tu.include?.length ? `ต้องพูดถึงในแคปชั่น: ${tu.include.map((k) => INCLUDE_OPTS.find((x) => x.key === k)?.ai).filter(Boolean).join(", ")}` : "",
+        ];
+      })(),
+      memoryLines(memory, p),
       lim.chars ? `ความยาวแคปชั่นไม่เกิน ${Math.floor(lim.chars * 0.85).toLocaleString("th-TH")} ตัวอักษร` : "",
       `แฮชแท็ก: ${n} อัน${lim.hashtags ? ` (แพลตฟอร์มรับได้ไม่เกิน ${lim.hashtags})` : ""}`,
       settings.existing === "alternative" && (existing.get(p) ?? "").trim() ? `แคปชั่นเดิม (เขียนแบบใหม่ที่ต่างจากนี้ชัดเจน):\n${existing.get(p)}` : "",

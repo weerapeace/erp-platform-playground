@@ -47,3 +47,26 @@ describe("settings", () => {
     expect(mergeHashtags(req, ["#louismontini", "#กระเป๋า", "#a", "#b"], 3)).toEqual(["#LouisMontini", "#ของแท้", "#กระเป๋า"]);
   });
 });
+
+describe("ตั้งละเอียดต่อแพลตฟอร์ม + ความจำ AI (2026-12-15)", () => {
+  it("normalize per/variants: เก็บเฉพาะค่าที่ถูก", async () => {
+    const { normalizeDraftSettings } = await import("@/lib/caption-draft");
+    const s = normalizeDraftSettings({ per: { facebook: { length: "s", emoji: "none", include: ["price", "bad"], lang: "xx" }, "BAD KEY": { length: "s" }, tiktok: {} }, variants: 3 });
+    expect(s.per).toEqual({ facebook: { length: "s", emoji: "none", include: ["price"] } });
+    expect(s.variants).toBe(3);
+    expect(normalizeDraftSettings({}).variants).toBe(1);
+    expect(normalizeDraftSettings({}).per).toEqual({});
+  });
+  it("memoryLines: ของแพลตฟอร์มนี้ + ทุกแพลตฟอร์ม แยกชอบ/ไม่ชอบ", async () => {
+    const { memoryLines, normalizeMemory } = await import("@/lib/caption-draft");
+    const list = [
+      normalizeMemory({ kind: "like", text: "เปิดด้วยคำถาม", platform: "facebook" })!,
+      normalizeMemory({ kind: "dislike", text: "อีโมจิเยอะ", platform: null })!,
+      normalizeMemory({ kind: "dislike", text: "ยาวไป", platform: "instagram" })!,
+    ];
+    const fb = memoryLines(list, "facebook");
+    expect(fb).toContain("เปิดด้วยคำถาม"); expect(fb).toContain("อีโมจิเยอะ"); expect(fb).not.toContain("ยาวไป");
+    expect(memoryLines([], "facebook")).toBe("");
+    expect(normalizeMemory({ text: "  " })).toBeNull();
+  });
+});

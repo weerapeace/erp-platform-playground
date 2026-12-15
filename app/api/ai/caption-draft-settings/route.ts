@@ -6,6 +6,8 @@
  * GET ?brand_id=                                    → { best: BestCaption[] }
  * POST { op: "star", content_id, platform, text }   → กดดาว "แคปชั่นดี" (เก็บ 30 อันล่าสุดต่อแบรนด์)
  * POST { op: "unstar", content_id, platform }       → เอาดาวออก
+ * POST { op: "memory_add" | "memory_update", brand_id, memory: { id?, kind, text, platform? } } → ความจำ AI ชอบ/ไม่ชอบ (2026-12-15)
+ * POST { op: "memory_delete", brand_id, id }       → ลบ (คืน removed ไว้ย้อนกลับด้วย memory_add)
  *
  * สิทธิ์: ตั้งค่า = ai.caption · ดาว = tasks.edit · อ่าน = tasks.view · ทุกการแก้ลง audit (changes: auditDiff) · ย้อนได้ = ส่งค่าเดิมกลับมา PUT
  */
@@ -14,8 +16,8 @@ import { apiCan } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { auditDiff, writeAudit } from "@/lib/audit";
-import { BEST_CAPTIONS_KEY, BEST_PER_BRAND, draftPostKey, normalizeDraftSettings, type BestCaption } from "@/lib/caption-draft";
-import { loadBest, loadContents, loadDraftSettings, readConfig, saveBrandSettings, writeConfig } from "@/lib/caption-draft-server";
+import { AI_MEMORY_KEY, AI_MEMORY_PER_BRAND, BEST_CAPTIONS_KEY, BEST_PER_BRAND, draftPostKey, normalizeDraftSettings, normalizeMemory, type AiMemory, type BestCaption } from "@/lib/caption-draft";
+import { loadBest, loadMemory, loadContents, loadDraftSettings, readConfig, saveBrandSettings, writeConfig } from "@/lib/caption-draft-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,7 +31,9 @@ async function actor(request: NextRequest) {
 export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!(await apiCan(request, "tasks.view"))) return NextResponse.json({ error: "ไม่มีสิทธิ์" }, { status: 401 });
   const brandId = (new URL(request.url).searchParams.get("brand_id") ?? "").trim();
-  return NextResponse.json({ data: { best: UUID_RE.test(brandId) ? await loadBest(supabaseAdmin(), brandId) : [] }, error: null });
+  const ok = UUID_RE.test(brandId);
+  const [best, memory] = ok ? await Promise.all([loadBest(supabaseAdmin(), brandId), loadMemory(supabaseAdmin(), brandId)]) : [[], []];
+  return NextResponse.json({ data: { best, memory }, error: null });
 }
 
 export async function PUT(request: NextRequest): Promise<NextResponse> {
@@ -63,8 +67,31 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!(await apiCan(request, "tasks.edit"))) return NextResponse.json({ error: "ไม่มีสิทธิ์แก้คอนเทนต์" }, { status: 401 });
-  let body: { op?: string; content_id?: string; platform?: string; text?: string };
+  let body: { op?: string; content_id?: string; platform?: string; text?: string; brand_id?: string; id?: string; memory?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
+  // ── ความจำ AI (ชอบ/ไม่ชอบ) ──
+  if (body.op === "memory_add" || body.op === "memory_update" || body.op === "memory_delete") {
+    const brandId = String(body.brand_id ?? "");
+    if (!UUID_RE.test(brandId)) return NextResponse.json({ error: "ต้องเลือกแบรนด์ก่อน" }, { status: 400 });
+    const admin = supabaseAdmin(); const who = await actor(request);
+    const all = ((await readConfig(admin, AI_MEMORY_KEY)) ?? {}) as Record<string, AiMemory[]>;
+    const list = Array.isArray(all[brandId]) ? [...all[brandId]] : [];
+    let removed: AiMemory | null = null; let before: AiMemory | null = null; let after: AiMemory | null = null;
+    if (body.op === "memory_delete") {
+      const i = list.findIndex((m) => m.id === body.id); if (i < 0) return NextResponse.json({ error: "ไม่พบข้อนี้" }, { status: 404 });
+      removed = list.splice(i, 1)[0];
+    } else {
+      const m = normalizeMemory({ ...(body.memory as object), by: who.name });
+      if (!m) return NextResponse.json({ error: "พิมพ์ข้อความก่อน" }, { status: 400 });
+      const i = list.findIndex((x) => x.id === m.id);
+      if (i >= 0) { before = list[i]; list[i] = { ...m, at: list[i].at }; after = list[i]; } else { list.unshift(m); after = m; }
+    }
+    const err = await writeConfig(admin, AI_MEMORY_KEY, { ...all, [brandId]: list.slice(0, AI_MEMORY_PER_BRAND) });
+    if (err) return NextResponse.json({ error: err }, { status: 500 });
+    await writeAudit(admin, { action: `caption_ai_memory.${body.op.slice(7)}`, entityType: "brand", entityId: brandId, actorId: who.id, actorName: who.name,
+      metadata: { changes: auditDiff({ memory: removed ?? before ? JSON.stringify(removed ?? before) : null }, { memory: after ? JSON.stringify(after) : null }) } }).catch(() => false);
+    return NextResponse.json({ data: { memory: list.slice(0, AI_MEMORY_PER_BRAND), removed }, error: null });
+  }
   const id = String(body.content_id ?? ""); const platform = String(body.platform ?? "").trim();
   if (!UUID_RE.test(id) || !/^[a-z0-9_]{2,30}$/.test(platform)) return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
   const admin = supabaseAdmin(); const who = await actor(request);

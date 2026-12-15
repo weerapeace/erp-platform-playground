@@ -26,7 +26,11 @@ export type ApplyItem = { platform: string; caption?: string; hashtags?: string;
 type IssueData = { expectedShops: string[]; shopLinks: { platform: string; url: string | null }[]; facts: ProductFacts | null };
 type ToolbarAction = { key: string; label: string; icon?: string; primary?: boolean; onClick: () => void };
 
-export function useCaptionDraft({ contentId, brandId, brandLabel, caps, draftPlatforms, links, setLinks, liveShopLinks, templates, platformLabel, canAi, onApply, onOpenLinks }: {
+export function useCaptionDraft({ contentId, brandId, brandLabel, caps, draftPlatforms, allPlatforms, links, setLinks, liveShopLinks, templates, platformLabel, canAi, onApply, onOpenLinks, onMulti }: {
+  /** ทุกแพลตฟอร์มในระบบ — ป๊อปตั้งค่า AI ตั้งได้ครบ (ไม่ส่ง = เฉพาะที่ลงโพสต์นี้) */
+  allPlatforms?: string[];
+  /** ตั้ง "เขียนหลายแบบ" → ปุ่มใหญ่เปิดตัวเขียนหลายแบบ (AiCaptionStudio) แทน */
+  onMulti?: (platforms: string[]) => void;
   contentId: string | null; brandId: string | null; brandLabel: string;
   caps: CapLite[];
   /** แพลตฟอร์มที่จะร่าง (ติ๊ก "ลงที่:" + เปิดใช้แคปชั่น + ไม่ข้าม) */
@@ -94,12 +98,15 @@ export function useCaptionDraft({ contentId, brandId, brandLabel, caps, draftPla
     finally { setBusy(false); }
   };
 
-  const actions: ToolbarAction[] = canAi && contentId ? [
+  // ปุ่มเล็กบนแถบเครื่องมือ — ย้ายไปรวมที่ปุ่มใหญ่ + ⚙ (bigButton) แล้ว (เจ้าของสั่ง 2026-12-15) · เหลือไว้ให้ที่อื่นที่ยังเรียก
+  const legacyActions: ToolbarAction[] = canAi && contentId ? [
     { key: "ai_draft", primary: true, icon: "i:sparkles",
       label: busy ? t("AI กำลังร่าง...", "AI drafting...") : `${t("ให้ AI ร่าง", "AI draft")}${info?.est != null ? ` ≈${info.est.toFixed(2)}฿` : info?.quota?.remaining != null ? ` · ${t(`เหลือ ${info.quota.remaining} ครั้ง`, `${info.quota.remaining} left`)}` : ""}`,
       onClick: () => { if (!busy) void runDraft(); } },
     { key: "ai_draft_cfg", icon: "i:settings", label: t("ตั้งค่า AI ร่าง", "AI draft settings"), onClick: () => setCfgOpen(true) },
   ] : [];
+  void legacyActions;
+  const actions: ToolbarAction[] = [];
 
   const banner: ReactNode = issues && (issues.missingLinks.length > 0 || issues.missingFacts.length > 0) ? (
     <div className="space-y-1.5">
@@ -132,7 +139,8 @@ export function useCaptionDraft({ contentId, brandId, brandLabel, caps, draftPla
   const modals: ReactNode = (
     <>
       {cfgOpen && contentId && (
-        <CaptionDraftSettingsModal brandId={brandId} brandLabel={brandLabel} contentId={contentId} platforms={caps.map((c) => c.platform)} platformLabel={platformLabel}
+        <CaptionDraftSettingsModal brandId={brandId} brandLabel={brandLabel} contentId={contentId} platforms={[...new Set([...draftPlatforms, ...caps.map((c) => c.platform), ...(allPlatforms ?? [])])]} ticked={draftPlatforms} platformLabel={platformLabel}
+          onSaveAndDraft={() => { setCfgOpen(false); go(); }}
           templates={templates} initial={settings} postOverride={!!info?.post} canSave={canAi} onClose={() => setCfgOpen(false)}
           onSaved={(s, scope) => { setInfo((x) => (x ? (scope === "post" ? { ...x, post: s } : { ...x, brand: s, post: null }) : x)); setCfgOpen(false); }} />
       )}
@@ -167,19 +175,29 @@ export function useCaptionDraft({ contentId, brandId, brandLabel, caps, draftPla
 
   const cardTools = (cap: CapLite, opts: { useCaption: boolean; useHashtags: boolean; posted: boolean; onChange: (p: { caption?: string; hashtags?: string }) => void }) => (
     <CaptionCardAiTools key={cap.platform} contentId={contentId} cap={cap} {...opts} canAi={canAi && !!info?.allowed} settings={settings} platformLabel={platformLabel}
-      starred={best.some((b) => b.content_id === contentId && b.platform === cap.platform)} onBest={setBest} />
+      starred={best.some((b) => b.content_id === contentId && b.platform === cap.platform)} onBest={setBest} brandId={brandId} />
   );
 
   // ปุ่มใหญ่บนสุดของแท็บแคปชั่น (เจ้าของสั่ง 2026-12-15): ร่างทุกแพลตฟอร์มที่ติ๊ก · มีแคปชั่นแล้ว = เลือก ข้าม/เขียนทับ
   const filled = draftPlatforms.filter((p) => (caps.find((c) => c.platform === p)?.caption ?? "").trim()).length;
+  const go = () => {
+    if (busy) return;
+    if (settings.variants === 3 && onMulti) { onMulti(draftPlatforms); return; }
+    void runDraft(filled ? bigMode : undefined);
+  };
   const bigButton: ReactNode = canAi && contentId && draftPlatforms.length > 0 ? (
     <div className="space-y-1.5">
-      <button type="button" onClick={() => { if (!busy) void runDraft(filled ? bigMode : undefined); }} disabled={busy}
-        className="w-full h-11 rounded-xl bg-violet-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-violet-700 disabled:opacity-60">
+      <div className="flex gap-2">
+      <button type="button" onClick={go} disabled={busy}
+        className="flex-1 h-11 rounded-xl bg-violet-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-violet-700 disabled:opacity-60">
         <Icon value={busy ? "i:hourglass" : "i:sparkles"} />
         {busy ? t("AI กำลังเขียนแคปชั่น…", "AI is writing captions…") : t(`ให้ AI เขียนแคปชั่นทุกแพลตฟอร์ม (${draftPlatforms.length})`, `AI write captions for all platforms (${draftPlatforms.length})`)}
+        {!busy && settings.variants === 3 && <span className="text-xs font-normal opacity-80">· {t("หลายแบบ", "several")}</span>}
         {!busy && info?.est != null && <span className="text-xs font-normal opacity-80">≈ ฿{info.est.toFixed(2)}</span>}
       </button>
+      <button type="button" onClick={() => setCfgOpen(true)} title={t("ตั้งค่า AI: สไตล์ · ความยาว · ภาษา · อีโมจิ · แฮชแท็ก · ความจำ — แยกทุกแพลตฟอร์ม", "AI settings: style, length, language, emoji, hashtags, memory — per platform")}
+        className="h-11 px-3.5 rounded-xl border border-violet-300 bg-white text-sm font-medium text-violet-700 hover:bg-violet-50 inline-flex items-center gap-1.5"><Icon value="i:settings" />{t("ตั้งค่า AI", "AI settings")}</button>
+      </div>
       {filled > 0 && (
         <div className="flex items-center gap-3 flex-wrap text-xs text-slate-600">
           <span className="text-slate-400">{t(`มีแคปชั่นแล้ว ${filled} อัน:`, `${filled} already have captions:`)}</span>
@@ -193,12 +211,30 @@ export function useCaptionDraft({ contentId, brandId, brandLabel, caps, draftPla
 }
 
 /** แถบท้ายการ์ดแคปชั่น: ลิมิต + ให้ AI ย่อ · สร้างแฮชแท็ก · ⭐ แคปชั่นดี */
-function CaptionCardAiTools({ contentId, cap, useCaption, useHashtags, posted, onChange, canAi, settings, platformLabel, starred, onBest }: {
+function CaptionCardAiTools({ contentId, cap, useCaption, useHashtags, posted, onChange, canAi, settings, platformLabel, starred, onBest, brandId }: {
   contentId: string | null; cap: CapLite; useCaption: boolean; useHashtags: boolean; posted: boolean; onChange: (p: { caption?: string; hashtags?: string }) => void;
-  canAi: boolean; settings: DraftSettings; platformLabel: (p: string) => string; starred: boolean; onBest: (b: BestCaption[]) => void;
+  canAi: boolean; settings: DraftSettings; platformLabel: (p: string) => string; starred: boolean; onBest: (b: BestCaption[]) => void; brandId: string | null;
 }) {
   const t = useT();
   const toast = useToast();
+  // 👍/👎 → ความจำ AI ของแบรนด์ (เจ้าของสั่ง 2026-12-15)
+  const [fb, setFb] = useState<{ kind: "like" | "dislike"; text: string; onlyHere: boolean } | null>(null);
+  const QUICK_BAD = [t("อีโมจิเยอะไป", "Too many emoji"), t("ยาวไป", "Too long"), t("ขายตรงเกินไป", "Too salesy"), t("ภาษาแข็ง", "Stiff wording"), t("ไม่ตรงกับรูป", "Doesn't match the photos")];
+  const QUICK_GOOD = [t("เปิดเรื่องดี", "Good opening"), t("ความยาวพอดี", "Right length"), t("น้ำเสียงใช่แบรนด์", "On-brand tone")];
+  const remember = async () => {
+    if (!fb || !fb.text.trim() || !brandId) return;
+    try {
+      const r = await apiFetch("/api/ai/caption-draft-settings", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op: "memory_add", brand_id: brandId, memory: { kind: fb.kind, text: fb.text.trim(), platform: fb.onlyHere ? cap.platform : null } }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+      const added = (j.data?.memory ?? [])[0] as { id: string } | undefined;
+      setFb(null);
+      toast.undo(t("AI จำไว้แล้ว — ร่างครั้งหน้าจะทำตาม", "AI will remember this next time"), async () => {
+        if (added) await apiFetch("/api/ai/caption-draft-settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "memory_delete", brand_id: brandId, id: added.id }) });
+      });
+    } catch (e) { toast.error((e as Error).message); }
+  };
   const [busy, setBusy] = useState<"" | "tags" | "short" | "star">("");
   const caption = cap.caption ?? ""; const tags = cap.hashtags ?? "";
   const lim = captionLimitCheck(cap.platform, [caption, useHashtags ? tags : ""].filter((x) => x.trim()).join("\n\n"));
@@ -258,6 +294,30 @@ function CaptionCardAiTools({ contentId, cap, useCaption, useHashtags, posted, o
         <button type="button" onClick={() => void genTags()} disabled={!!busy} title={t("ตามที่ตั้งใน ⚙️ ตั้งค่า AI ร่าง → แฮชแท็ก", "Follows ⚙️ AI draft settings → Hashtags")}
           className="h-7 px-2 text-[11px] font-medium text-violet-700 border border-violet-200 rounded-md hover:bg-violet-50 disabled:opacity-50">
           <Icon value="i:hash" className="mr-1" />{busy === "tags" ? t("กำลังสร้าง...", "Creating...") : t("สร้างแฮชแท็ก", "Create hashtags")}</button>
+      )}
+      {canAi && brandId && useCaption && caption.trim().length >= 10 && (<>
+        <button type="button" onClick={() => setFb(fb?.kind === "like" ? null : { kind: "like", text: "", onlyHere: true })} title={t("บอก AI ว่าชอบแบบนี้", "Tell AI you like this")}
+          className={`h-7 px-2 text-[11px] rounded-md border ${fb?.kind === "like" ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 text-slate-500 hover:bg-emerald-50"}`}><Icon value="i:thumb-up" className="mr-1" />{t("ชอบ", "Like")}</button>
+        <button type="button" onClick={() => setFb(fb?.kind === "dislike" ? null : { kind: "dislike", text: "", onlyHere: true })} title={t("บอก AI ว่าไม่ชอบแบบนี้", "Tell AI you don't like this")}
+          className={`h-7 px-2 text-[11px] rounded-md border ${fb?.kind === "dislike" ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 text-slate-500 hover:bg-rose-50"}`}><Icon value="i:thumb-down" className="mr-1" />{t("ไม่ชอบ", "Dislike")}</button>
+      </>)}
+      {fb && (
+        <div className="basis-full rounded-lg border border-slate-200 bg-slate-50 p-2 space-y-1.5">
+          <p className="text-[11px] text-slate-500">{fb.kind === "like" ? t("ชอบตรงไหน (เลือกหรือพิมพ์)", "What do you like? (pick or type)") : t("ไม่ชอบเพราะ… (เลือกหรือพิมพ์)", "Why not? (pick or type)")}</p>
+          <div className="flex flex-wrap gap-1">
+            {(fb.kind === "like" ? QUICK_GOOD : QUICK_BAD).map((q) => (
+              <button key={q} type="button" onClick={() => setFb({ ...fb, text: fb.text ? `${fb.text} · ${q}` : q })} className="h-6 px-2 rounded-full border border-slate-200 bg-white text-[11px] text-slate-600 hover:border-violet-300">{q}</button>
+            ))}
+          </div>
+          <input value={fb.text} maxLength={300} onChange={(e) => setFb({ ...fb, text: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") void remember(); }}
+            placeholder={fb.kind === "like" ? t("เช่น เปิดด้วยคำถามสั้น ๆ", "e.g. opens with a short question") : t("เช่น ไม่ต้องขึ้นต้นด้วย 'ใบเดียวจบ'", "e.g. don't open with 'one bag for everything'")}
+            className="h-8 w-full rounded-md border border-slate-200 px-2 text-sm" />
+          <div className="flex items-center gap-2">
+            <label className="inline-flex items-center gap-1 text-[11px] text-slate-500"><input type="checkbox" className="accent-violet-600" checked={fb.onlyHere} onChange={(e) => setFb({ ...fb, onlyHere: e.target.checked })} />{t(`เฉพาะ ${platformLabel(cap.platform)}`, `Only ${platformLabel(cap.platform)}`)}</label>
+            <button type="button" onClick={() => setFb(null)} className="ml-auto h-7 px-2.5 text-[11px] text-slate-600 border border-slate-200 rounded-md bg-white">{t("ยกเลิก", "Cancel")}</button>
+            <button type="button" onClick={() => void remember()} disabled={!fb.text.trim()} className="h-7 px-2.5 text-[11px] font-medium text-white bg-violet-600 rounded-md disabled:opacity-50">{t("จำไว้", "Remember")}</button>
+          </div>
+        </div>
       )}
       {posted && useCaption && caption.trim().length >= 10 && (
         <button type="button" onClick={() => void star()} disabled={!!busy} title={t("ติดดาว = AI ใช้เป็นตัวอย่างแคปชั่นดีของแบรนด์", "Star = AI uses it as a good brand example")}

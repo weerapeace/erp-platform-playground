@@ -91,6 +91,48 @@ export const HASHTAG_MUSTS: { key: HashtagMust; th: string; en: string }[] = [
 ];
 export const DEFAULT_HASHTAG_COUNT: Record<string, number> = { facebook: 3, instagram: 15, tiktok: 5, x: 2, threads: 3, pinterest: 5, youtube: 5, lemon8: 5, line_oa: 0 };
 
+/** ตั้งละเอียดต่อแพลตฟอร์ม (เจ้าของเลือก 2026-12-15) — ไม่ตั้ง = ตามค่ารวม/แพลตฟอร์ม */
+export type DraftLength = "xs" | "s" | "m" | "l";
+export type DraftEmoji = "none" | "few" | "many";
+export type DraftInclude = "price" | "link" | "color" | "size";
+export type PlatformTune = { length?: DraftLength; lang?: DraftLang; emoji?: DraftEmoji; include?: DraftInclude[] };
+export const LENGTH_OPTS: { key: DraftLength; th: string; en: string; ai: string }[] = [
+  { key: "xs", th: "สั้นมาก", en: "Very short", ai: "สั้นมาก 1–2 บรรทัด" },
+  { key: "s", th: "สั้น", en: "Short", ai: "สั้น 2–4 บรรทัด" },
+  { key: "m", th: "กลาง", en: "Medium", ai: "ยาวปานกลาง 4–7 บรรทัด" },
+  { key: "l", th: "ยาว", en: "Long", ai: "ยาว เล่ารายละเอียดได้ 8 บรรทัดขึ้นไป" },
+];
+export const EMOJI_OPTS: { key: DraftEmoji; th: string; en: string; ai: string }[] = [
+  { key: "none", th: "ไม่ใส่", en: "None", ai: "ห้ามใส่อีโมจิ" },
+  { key: "few", th: "น้อย", en: "A few", ai: "ใส่อีโมจิไม่เกิน 3 ตัว" },
+  { key: "many", th: "มาก", en: "Many", ai: "ใส่อีโมจิได้เยอะ ให้ดูสนุก" },
+];
+export const INCLUDE_OPTS: { key: DraftInclude; th: string; en: string; ai: string }[] = [
+  { key: "price", th: "ราคา", en: "Price", ai: "ราคา" },
+  { key: "link", th: "ลิงก์ร้าน", en: "Shop link", ai: "ชวนกดลิงก์ร้าน" },
+  { key: "color", th: "สี", en: "Colours", ai: "สีที่มี" },
+  { key: "size", th: "ไซซ์/ขนาด", en: "Size", ai: "ขนาด" },
+];
+
+/** ความจำ AI (ชอบ/ไม่ชอบ) ต่อแบรนด์ — เก็บ ui_config caption_ai_memory { [brand_id]: AiMemory[] } · AI อ่านทุกครั้งที่ร่าง */
+export const AI_MEMORY_KEY = "caption_ai_memory";
+export const AI_MEMORY_PER_BRAND = 60;
+export type AiMemory = { id: string; kind: "like" | "dislike"; text: string; platform: string | null; at: string; by?: string | null };
+export function normalizeMemory(raw: unknown): AiMemory | null {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const text = str(o.text, 300); if (!text) return null;
+  const platform = str(o.platform, 30);
+  return { id: /^[a-z0-9_-]{4,40}$/i.test(str(o.id, 40)) ? str(o.id, 40) : `m_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    kind: o.kind === "dislike" ? "dislike" : "like", text, platform: isKey(platform) ? platform : null, at: str(o.at, 40) || new Date().toISOString(), by: str(o.by, 120) || null };
+}
+/** บรรทัดสำหรับใส่ในคำสั่ง AI (ของแพลตฟอร์มนี้ + ทุกแพลตฟอร์ม) */
+export function memoryLines(list: AiMemory[], platform: string): string {
+  const mine = list.filter((m) => !m.platform || m.platform === platform).slice(0, 20);
+  const likes = mine.filter((m) => m.kind === "like").map((m) => `- ${m.text}`);
+  const bad = mine.filter((m) => m.kind === "dislike").map((m) => `- ${m.text}`);
+  return [likes.length ? `ทีมชอบแบบนี้ (ทำตาม):\n${likes.join("\n")}` : "", bad.length ? `ทีมไม่ชอบแบบนี้ (ห้ามทำ):\n${bad.join("\n")}` : ""].filter(Boolean).join("\n");
+}
+
 export type DraftSettings = {
   styles: Record<string, string>;          // platform → style key
   extra: Record<string, string>;           // platform → คำสั่งเพิ่ม (ไม่บังคับ)
@@ -100,6 +142,8 @@ export type DraftSettings = {
   existing: ExistingMode;
   hashtags: { must: HashtagMust[]; required: string; counts: Record<string, number> };
   custom_styles: StylePreset[];            // สไตล์ที่แบรนด์เพิ่มเอง (key ขึ้นต้น c_)
+  per: Record<string, PlatformTune>;       // ตั้งละเอียดต่อแพลตฟอร์ม: ความยาว · ภาษา · อีโมจิ · ใส่อะไรบ้าง
+  variants: 1 | 3;                         // ปุ่มใหญ่: เขียน 1 แบบใส่เลย / 3 แบบให้เลือก (เดิมปุ่ม "AI เขียนหลายแบบ")
 };
 
 export const DEFAULT_DRAFT_SETTINGS: DraftSettings = {
@@ -107,7 +151,7 @@ export const DEFAULT_DRAFT_SETTINGS: DraftSettings = {
   sources: ["brief", "product", "images", "brand"],
   lang: "th", existing: "skip",
   hashtags: { must: ["brand", "product", "library"], required: "", counts: {} },
-  custom_styles: [],
+  custom_styles: [], per: {}, variants: 1,
 };
 
 const str = (v: unknown, max = 400) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -147,6 +191,20 @@ export function normalizeDraftSettings(raw: unknown): DraftSettings {
       required: str(h.required, 300), counts,
     },
     custom_styles: custom,
+    per: (() => {
+      const out: Record<string, PlatformTune> = {};
+      if (o.per && typeof o.per === "object" && !Array.isArray(o.per)) for (const [k, x] of Object.entries(o.per as Record<string, unknown>)) {
+        if (!isKey(k) || !x || typeof x !== "object") continue;
+        const v = x as Record<string, unknown>; const tune: PlatformTune = {};
+        if (LENGTH_OPTS.some((l) => l.key === v.length)) tune.length = v.length as DraftLength;
+        if (v.lang === "th" || v.lang === "en" || v.lang === "both") tune.lang = v.lang;
+        if (EMOJI_OPTS.some((l) => l.key === v.emoji)) tune.emoji = v.emoji as DraftEmoji;
+        if (Array.isArray(v.include)) tune.include = [...new Set((v.include as unknown[]).filter((i): i is DraftInclude => INCLUDE_OPTS.some((l) => l.key === i)))];
+        if (Object.keys(tune).length) out[k] = tune;
+      }
+      return out;
+    })(),
+    variants: o.variants === 3 ? 3 : 1,
   };
 }
 

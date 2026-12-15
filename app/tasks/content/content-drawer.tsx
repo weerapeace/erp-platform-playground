@@ -724,6 +724,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   // ✨ ให้ AI ร่าง (ตั้งค่าต่อแบรนด์/โพสต์) + ป้ายเตือนลิงก์/ข้อมูลสินค้า + เครื่องมือท้ายการ์ด — app/tasks/content/caption-draft-panel.tsx
   const capDraft = useCaptionDraft({
     contentId: contentId || null, brandId, brandLabel: brands.find((b) => b.id === brandId)?.name ?? "",
+    allPlatforms: platforms.map((p) => p.value),
+    onMulti: (ps) => setAiModal({ platforms: ps }),
     caps, draftPlatforms: caps.filter((c) => pset[c.platform]?.use_caption !== false && (postStatus[c.platform] ?? "todo") !== "skip").map((c) => c.platform),
     links, setLinks, liveShopLinks: shopLinks ?? null, templates: templates.map((tp) => ({ key: tp.key, label: tp.label })), platformLabel, canAi: canAiCaption,
     onApply: (items) => {
@@ -1173,11 +1175,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
               <p className="text-sm font-semibold text-slate-700">{t("แพลตฟอร์ม", "Platforms")} <span className="text-[11px] font-normal text-slate-400">{caps.length} {t("ช่อง", "channels")} · {t("โพสต์แล้ว", "posted")} {doneCount}/{totalCount}</span></p>
               <CaptionToolbar pinned={pinnedTools} onSavePinned={savePinnedTools} actions={[
                 ...(caps.length > 0 ? capDraft.actions : []),
-                ...(canAiCaption && caps.length > 0 ? [{
-                  key: "ai", icon: "i:sparkles",
-                  label: aiAllBusy ? t("กำลังเขียน...", "Writing...") : t("AI เขียนหลายแบบ", "AI multiple options"),
-                  onClick: () => setAiModal({ platforms: caps.filter((c) => pset[c.platform]?.use_caption !== false && (postStatus[c.platform] ?? "todo") !== "skip").map((c) => c.platform) }),
-                }] : []),
+                // ปุ่ม "AI เขียนหลายแบบ" ย้ายไปรวมที่ปุ่มใหญ่ + ⚙ ตั้งค่า AI (เลือก เขียนกี่แบบ) — 2026-12-15
                 ...(caps.length > 1 ? [{
                   key: "expand",
                   label: openPlats.size === caps.length ? t("⊟ พับทั้งหมด", "⊟ Collapse all") : t("⊞ กางทั้งหมด", "⊞ Expand all"),
@@ -1280,7 +1278,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
               <div className={`flex flex-col ${densityPad(dth.density)} ${densityGap(dth.density)}`}>{briefEl}{productEl}</div>
               <div className={`${densityCls(dth.density)} bg-slate-50/40 border-t border-slate-200`}>
                 <div className="space-y-3 mb-3">{mediaEl}</div>
-                {platHeadEl}{platRowEl}{capsEl}
+                {capDraft.bigButton}{platHeadEl}{platRowEl}{capsEl}
                 <div className="mt-3 space-y-3">{linksEl}{publishedEl}</div>
               </div>
             </div>
