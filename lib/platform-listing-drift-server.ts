@@ -1052,7 +1052,10 @@ export async function driftImageLooks(admin: Admin, listingId: string, userId: s
     const now = itemsOf(c);
     const stateOf = (k: DriftKey) => now.find((x) => x.key === k)?.state;
     const sameCodes = Object.entries(looks).filter(([, v]) => v === "same").map(([k]) => k);
-    if (sameCodes.length && stateOf("variant_images") === "diff") healed = await rememberVimgRows(admin, listingId, userId, sameCodes, c);
+    // ยังไม่เคยส่ง ("บอกไม่ได้") แต่เทียบหน้าตาแล้วรู้ผล = ใช้ผลนั้น (🐛 2026-12-15 SHB05: ข้างในขึ้น "รูปต่าง" 8 แถว แต่หัวเรื่องไม่ส้ม)
+    const vs = stateOf("variant_images");
+    const anyDiff = Object.values(looks).some((v) => v === "diff");
+    if ((vs === "diff" && sameCodes.length) || (vs === "unknown" && (sameCodes.length || anyDiff))) healed = await rememberVimgRows(admin, listingId, userId, sameCodes, c);
     const allSame = (k: SlotKey) => { const { sys, shop } = slotSrc[k]; const n = k === "images" ? c.sys.imageRefs.length : (c.sys.descImageRefs ?? []).length; const m = k === "images" ? (c.shop.imageUrls ?? []).length : (c.shop.descImageUrls ?? descImages(c.shop.description)).length; return n > 0 && n === m && sys.length === n && shop.length === m && slots[k].every((x) => x === "same"); };
     const patch: SysSync = {
       ...(allSame("images") && stateOf("images") !== "same" ? { images_sys: listSig(c.sys.imageRefs), images_shop: c.shop.imageSig, images_at: new Date().toISOString() } : {}),
@@ -1295,7 +1298,7 @@ async function rememberVimgRows(admin: Admin, listingId: string, userId: string 
   if (!c) { const r = await loadCtx(admin, listingId, userId); if (!r.ok) return false; c = r.ctx; }
   const { raw, sync } = await readSync(admin, listingId);
   const rows = vimgRowsWith(sync, c.sys, c.shop, codes);
-  if (JSON.stringify(rows) === JSON.stringify(sync.vimg_rows ?? {})) return false;
+  if (sync.vimg_rows && JSON.stringify(rows) === JSON.stringify(sync.vimg_rows)) return false;
   const { error } = await admin.from("platform_catalog_listings").update({ raw: { ...raw, sys_sync: { ...sync, vimg_rows: rows } } }).eq("id", listingId);
   return !error;
 }

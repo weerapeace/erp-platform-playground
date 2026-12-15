@@ -786,7 +786,7 @@ function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy,
       <div key={`${side}-${i}`} className="w-16 shrink-0 text-center">
         <div className={`relative h-16 w-16 overflow-hidden rounded-md bg-slate-50 ${on ? (side === "sys" ? "ring-2 ring-violet-500" : "ring-2 ring-emerald-500") : warn ? "ring-2 ring-orange-400" : "border border-slate-200"}`}>
           {u ? (
-            <button type="button" disabled={!can} onClick={() => (can ? click(i, side) : setIdx(offset + i))} title={can ? t("กดเพื่อเลือกอันนี้ (กดซ้ำ = ยกเลิก)", "Click to pick (again = clear)") : t("กดเพื่อดูรูปใหญ่", "Click to enlarge")}
+            <button type="button" onClick={() => (can ? click(i, side) : setIdx(offset + i))} title={can ? t("กดเพื่อเลือกอันนี้ (กดซ้ำ = ยกเลิก)", "Click to pick (again = clear)") : t("กดเพื่อดูรูปใหญ่", "Click to enlarge")}
               className={`block h-full w-full ${can ? "cursor-pointer" : "cursor-zoom-in"} disabled:cursor-zoom-in`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={u} alt="" loading="lazy" className="h-full w-full object-cover" />
@@ -1036,19 +1036,19 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
                   </td>
                   <td className="px-1.5 py-1">
                     {r.shop ? (
-                      <button type="button" disabled={!canS} onClick={() => onPick(aspect, [r.code], "shop")} className={cellCls(p === "shop", "shop", canS)} aria-pressed={p === "shop"}>
-                        {thumb(r.shop.image, iDiff)}
-                        <div className="min-w-0">
+                      <div className={cellCls(p === "shop", "shop", canS)}>
+                        {thumb(r.shop.image, aspect === "variant_images" && iDiff)}
+                        <button type="button" disabled={!canS} onClick={() => onPick(aspect, [r.code], "shop")} aria-pressed={p === "shop"} className="min-w-0 flex-1 text-left disabled:cursor-default">
                           <div className={r.nameDiff ? "rounded bg-rose-50 px-1 text-rose-800" : "text-slate-700"}>{r.shop.label || "—"}</div>
                           <div className={`flex flex-wrap items-center gap-1 ${r.priceDiff ? "text-rose-700" : "text-slate-500"}`}>
                             <span className={r.priceDiff ? "rounded bg-rose-50 px-1" : ""}>{priceCell(r.shop)}</span>
-                            {lk === "diff" && <span className="rounded bg-orange-100 px-1 text-[10px] text-orange-800">{t("รูปต่าง", "Image differs")}</span>}
-                            {r.imageMissing && <span className="rounded bg-orange-100 px-1 text-[10px] text-orange-800">{t("ไม่มีรูป", "No image")}</span>}
+                            {lk === "diff" && aspect === "variant_images" && <span className="rounded bg-orange-100 px-1 text-[10px] text-orange-800">{t("รูปต่าง", "Image differs")}</span>}
+                            {r.imageMissing && aspect === "variant_images" && <span className="rounded bg-orange-100 px-1 text-[10px] text-orange-800">{t("ไม่มีรูป", "No image")}</span>}
                             {lk === "unknown" && aspect === "variant_images" && <span className="rounded bg-slate-100 px-1 text-[10px] text-slate-500">{t("เทียบไม่ได้", "Can't compare")}</span>}
                           </div>
                           {p === "shop" && <div className="text-[10px] font-medium text-emerald-700"><Icon name="done" /> {t("ใช้อันนี้", "Use this")}</div>}
-                        </div>
-                      </button>
+                        </button>
+                      </div>
                     ) : <span className="text-[11px] text-slate-400">{t("ไม่มีตัวเลือกนี้บนร้าน", "Not on the shop")}</span>}
                   </td>
                   <td className="px-1.5 py-1">
@@ -1058,14 +1058,14 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
                         <span className="text-[11px] text-orange-700">{t("จับคู่ SKU ไม่ได้ — รหัสบนร้านไม่ตรงกับ SKU ไหนในระบบ", "No matching SKU — the shop code matches no system SKU")}</span>
                       </div>
                     ) :
-                    <button type="button" disabled={!canY} onClick={() => onPick(aspect, [r.code], "sys")} className={cellCls(p === "sys", "sys", canY)} aria-pressed={p === "sys"}>
+                    <div className={cellCls(p === "sys", "sys", canY)}>
                       {thumb(r.sys.image, false)}
-                      <div className="min-w-0">
+                      <button type="button" disabled={!canY} onClick={() => onPick(aspect, [r.code], "sys")} aria-pressed={p === "sys"} className="min-w-0 flex-1 text-left disabled:cursor-default">
                         <div className={r.nameDiff ? "rounded bg-emerald-50 px-1 text-emerald-800" : "text-slate-700"}>{r.sys.label}</div>
                         <div className={r.priceDiff ? "rounded bg-emerald-50 px-1 text-emerald-800" : "text-slate-500"}>{priceCell(r.sys)}</div>
                         {p === "sys" && <div className="text-[10px] font-medium text-violet-700"><Icon name="done" /> {t("ส่งอันนี้ขึ้นร้าน", "Send this")}</div>}
-                      </div>
-                    </button>}
+                      </button>
+                    </div>}
                   </td>
                   {aspect === "price" && onPriceEdit && (
                     <td className="px-1.5 py-1">
