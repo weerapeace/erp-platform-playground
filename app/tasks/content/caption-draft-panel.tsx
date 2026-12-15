@@ -16,7 +16,7 @@ import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { captionLimitCheck } from "@/lib/caption-template";
-import { captionIssues, FACT_LABEL, normalizeDraftSettings, type BestCaption, type DraftResult, type DraftSettings, type ProductFacts } from "@/lib/caption-draft";
+import { captionIssues, FACT_LABEL, normalizeDraftSettings, type BestCaption, type DraftResult, type DraftSettings, type ExistingMode, type ProductFacts } from "@/lib/caption-draft";
 import { draftOne, generateHashtagsFor, shortenFor } from "@/lib/caption-draft-client";
 import { CaptionDraftSettingsModal } from "./caption-draft-settings-modal";
 
@@ -75,12 +75,13 @@ export function useCaptionDraft({ contentId, brandId, brandLabel, caps, draftPla
     toast.undo(t(`AI ร่างให้ ${rs.length} แพลตฟอร์มแล้ว${short ? ` (ย่อให้ ${short})` : ""} — ยังไม่บันทึก`, `AI drafted ${rs.length} platform(s)${short ? ` (${short} shortened)` : ""} — not saved yet`), undo, { ms: 12000 });
   };
 
-  const runDraft = async () => {
+  const [bigMode, setBigMode] = useState<"skip" | "overwrite">("skip");   // ปุ่มใหญ่: มีแคปชั่นแล้ว ข้าม (ค่าเริ่ม ประหยัด) / เขียนทับ
+  const runDraft = async (existing?: ExistingMode) => {
     if (!contentId) return;
     if (!draftPlatforms.length) { toast.info(t("ติ๊ก “ลงที่:” อย่างน้อย 1 แพลตฟอร์มก่อน", "Tick at least one platform in “Post to:” first")); return; }
     setBusy(true);
     try {
-      const r = await draftOne(contentId, { platforms: draftPlatforms, settings });
+      const r = await draftOne(contentId, { platforms: draftPlatforms, settings: existing ? { ...settings, existing } : settings });
       const oldOf = (p: string) => (caps.find((c) => c.platform === p)?.caption ?? "").trim();
       const skipped = r.results.filter((x) => x.skipped).length;
       const fresh = r.results.filter((x) => !x.skipped && !x.alternative && !oldOf(x.platform));
@@ -169,7 +170,26 @@ export function useCaptionDraft({ contentId, brandId, brandLabel, caps, draftPla
       starred={best.some((b) => b.content_id === contentId && b.platform === cap.platform)} onBest={setBest} />
   );
 
-  return { actions, banner, modals, cardTools, issues, reload: load };
+  // ปุ่มใหญ่บนสุดของแท็บแคปชั่น (เจ้าของสั่ง 2026-12-15): ร่างทุกแพลตฟอร์มที่ติ๊ก · มีแคปชั่นแล้ว = เลือก ข้าม/เขียนทับ
+  const filled = draftPlatforms.filter((p) => (caps.find((c) => c.platform === p)?.caption ?? "").trim()).length;
+  const bigButton: ReactNode = canAi && contentId && draftPlatforms.length > 0 ? (
+    <div className="space-y-1.5">
+      <button type="button" onClick={() => { if (!busy) void runDraft(filled ? bigMode : undefined); }} disabled={busy}
+        className="w-full h-11 rounded-xl bg-violet-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-violet-700 disabled:opacity-60">
+        <Icon value={busy ? "i:hourglass" : "i:sparkles"} />
+        {busy ? t("AI กำลังเขียนแคปชั่น…", "AI is writing captions…") : t(`ให้ AI เขียนแคปชั่นทุกแพลตฟอร์ม (${draftPlatforms.length})`, `AI write captions for all platforms (${draftPlatforms.length})`)}
+        {!busy && info?.est != null && <span className="text-xs font-normal opacity-80">≈ ฿{info.est.toFixed(2)}</span>}
+      </button>
+      {filled > 0 && (
+        <div className="flex items-center gap-3 flex-wrap text-xs text-slate-600">
+          <span className="text-slate-400">{t(`มีแคปชั่นแล้ว ${filled} อัน:`, `${filled} already have captions:`)}</span>
+          <label className="inline-flex items-center gap-1 cursor-pointer"><input type="radio" className="accent-violet-600" checked={bigMode === "skip"} onChange={() => setBigMode("skip")} />{t("ข้ามอันที่มีแล้ว (ประหยัด)", "Skip filled (saves cost)")}</label>
+          <label className="inline-flex items-center gap-1 cursor-pointer"><input type="radio" className="accent-violet-600" checked={bigMode === "overwrite"} onChange={() => setBigMode("overwrite")} />{t("เขียนทับทั้งหมด", "Overwrite all")}</label>
+        </div>
+      )}
+    </div>
+  ) : null;
+  return { actions, banner, modals, cardTools, issues, reload: load, bigButton };
 }
 
 /** แถบท้ายการ์ดแคปชั่น: ลิมิต + ให้ AI ย่อ · สร้างแฮชแท็ก · ⭐ แคปชั่นดี */

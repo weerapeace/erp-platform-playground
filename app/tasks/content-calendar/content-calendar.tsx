@@ -194,14 +194,16 @@ function PlatIcons({ list, size = 12, onGo, postedLinks }: { list: PlatReady[]; 
 type QvActions = { texts: Record<string, string> | "error" | undefined; busy: string | null; onCopy: (code: string) => void; onTogglePosted: (code: string) => void;
   /** ไปหน้าโพสต์ของแอป (โพสต์แล้ว = เปิดโพสต์จริง) */
   onGo?: (code: string) => void; canGo?: (code: string) => boolean };
-function QuickView({ e, plats, open, anchor, rect, actions, onClose, onOpen, onFull }: { e: CalEntry; plats: PlatReady[]; open: boolean; anchor: HTMLElement | null; rect?: DOMRect | null; actions?: QvActions; onClose: () => void; onOpen: () => void; onFull?: () => void }) {
+function QuickView({ e, plats, open, anchor, rect, actions, onClose, onOpen, onFull, imagesOnly }: { e: CalEntry; plats: PlatReady[]; open: boolean; anchor: HTMLElement | null; rect?: DOMRect | null; actions?: QvActions; onClose: () => void; onOpen: () => void; onFull?: () => void;
+  /** ชี้เมาส์ = โชว์แค่หัว + รูป (เจ้าของสั่ง 2026-12-15) · แตะ ⓘ/กดเปิดค้าง = แบบเต็ม */
+  imagesOnly?: boolean }) {
   const t = useT();
   const [deepCheck, setDeepCheck] = useState(false);   // ✅ เช็คความพร้อมเต็ม (สินค้า/ราคา/ลิงก์ร้าน/การเชื่อมต่อ) — กดถึงโหลด ไม่หน่วงการ์ด
   useEffect(() => { setDeepCheck(false); }, [e.id]);
   if (!open || !anchor || typeof document === "undefined") return null;
   // การ์ดในปฏิทินถูกสร้างใหม่ทุกครั้งที่หน้าอัปเดต (เช่น หลังติ๊กโพสต์แล้ว/ขึ้นแจ้งเตือน) → ปุ่มเดิมหลุดจากหน้า ใช้ตำแหน่งที่จำไว้ตอนเปิดแทน
   const r = anchor.isConnected || !rect ? anchor.getBoundingClientRect() : rect;
-  const W = actions ? 340 : 300; const left = Math.min(Math.max(8, r.left), window.innerWidth - W - 8);
+  const W = imagesOnly ? 260 : actions ? 340 : 300; const left = Math.min(Math.max(8, r.left), window.innerWidth - W - 8);
   const above = window.innerHeight - r.bottom < 300 && r.top > 300;
   const style: React.CSSProperties = above ? { position: "fixed", left, bottom: window.innerHeight - r.top + 4, width: W, zIndex: 80 } : { position: "fixed", left, top: r.bottom + 4, width: W, zIndex: 80 };
   const missingAny = plats.filter((p) => p.state === "missing");
@@ -257,7 +259,7 @@ function QuickView({ e, plats, open, anchor, rect, actions, onClose, onOpen, onF
         <div className="mt-2 rounded-md border border-dashed border-amber-300 bg-amber-50 px-2 py-2 text-center text-[11px] text-amber-700"><Icon value="i:photo" className="mr-1" />{t("ยังไม่มีรูปที่จะลง", "No images to post yet")}</div>
       )}
       {/* ต่อแพลตฟอร์ม */}
-      {plats.length > 0 && (
+      {!imagesOnly && plats.length > 0 && (
         <div className="mt-2 space-y-0.5">
           {plats.map((p) => (
             <div key={p.code} className="flex items-center gap-1.5">
@@ -309,19 +311,19 @@ function QuickView({ e, plats, open, anchor, rect, actions, onClose, onOpen, onF
           ))}
         </div>
       )}
-      {e.kind === "content" && (deepCheck
+      {!imagesOnly && e.kind === "content" && (deepCheck
         ? <div className="mt-2"><PostReadinessBox contentId={e.id} compact /></div>
         : <button type="button" onClick={() => setDeepCheck(true)}
             className="mt-2 w-full h-6 inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 text-[11px] text-slate-600 hover:bg-violet-50 hover:text-violet-700 hover:border-violet-200"
             title={t("เช็คครบ: สินค้า · ราคา · สี · ลิงก์ร้าน · ความยาวแคปชั่น · การเชื่อมต่อเพจ", "Full check: product · price · colour · shop links · caption length · page connection")}>
             <Icon value="i:list-check" />{t("เช็คความพร้อมก่อนโพสต์", "Check post readiness")}
           </button>)}
-      <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
+      {!imagesOnly && <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
         <span>{missingAny.length ? <><Icon value="i:alert-triangle" className="mr-1" />{t("ยังขาด", "Missing")} {missingAny.length}/{plats.length} {t("แพลตฟอร์ม", "platforms")}</> : plats.length ? t("✓ ครบทุกแพลตฟอร์ม", "✓ All platforms ready") : t("ยังไม่เลือกแพลตฟอร์ม", "No platform selected")}</span>
         {onFull
           ? <button type="button" onClick={onFull} className="rounded-md bg-violet-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-violet-700">{t("เปิดแก้เต็ม ↗", "Open full editor ↗")}</button>
           : <span>{t("คลิกการ์ดเพื่อเปิดแก้", "Click the card to edit")}</span>}
-      </div>
+      </div>}
     </div>,
     document.body,
   );
@@ -348,6 +350,7 @@ export function ContentCalendarView() {
   const [statusFilter, setStatusFilter] = useState<string>("all");   // "all" | สถานะ (ตามโหมด)
   // โหมดคอนเทนต์: สถานะ 2 กลุ่ม ทั้งหมด / กำลังทำ + สถานะย่อย (lib/content-status-groups · เจ้าของเลือก 2026-12-15)
   const [statusGroup, setStatusGroup] = useState<StatusGroup>("all");
+  const [openGroups, setOpenGroups] = useState<Set<StatusGroup>>(() => new Set());   // กลุ่มสถานะพับไว้ก่อน กดถึงกาง (เจ้าของสั่ง 2026-12-15)
   const [statusSubs, setStatusSubs] = useState<SubStatus[]>([]);   // ว่าง = ทุกสถานะย่อยในกลุ่ม
   const [withCancelled, setWithCancelled] = useState(false);
   // แผงซ้าย (จอคอม): ตัวกรอง / ยังไม่ลงวัน / อัลบั้ม / แผน — จำต่อคน
@@ -990,7 +993,7 @@ export function ContentCalendarView() {
           <button type="button" onClick={(ev) => { ev.stopPropagation(); setQuickView(isQv ? null : { id: e.id, anchor: ev.currentTarget, rect: ev.currentTarget.getBoundingClientRect() }); }}
             className="absolute -right-1 -top-1 h-4 w-4 rounded-full bg-white border border-slate-300 text-[9px] text-slate-500 shadow-sm">ⓘ</button>
         )}
-        <QuickView e={e} plats={plats} open={isQv} anchor={quickView?.anchor ?? null} rect={isQv ? quickView?.rect : null} onClose={closeQv}
+        <QuickView e={e} plats={plats} open={isQv} anchor={quickView?.anchor ?? null} rect={isQv ? quickView?.rect : null} onClose={closeQv} imagesOnly={canHover && !quickView?.sticky}
           actions={e.kind === "content" && !story ? {
             texts: (() => { const k = textKeyOf(e.id); return k ? qvTexts[k] : undefined; })(),
             busy: qvBusy?.startsWith(`${e.id}|`) ? qvBusy.slice(e.id.length + 1) : null,
@@ -1075,15 +1078,15 @@ export function ContentCalendarView() {
   const filterPanel = (
     <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-4">
       <div>
-        <div className={sectionLbl}>{t("แบรนด์", "Brand")}</div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {allBtn(brandFilter === "all", () => setBrandFilter("all"), counts.total)}
+        <div className={`${sectionLbl} flex items-center justify-between`}><span>{t("แบรนด์", "Brand")}</span>{allBtn(brandFilter === "all", () => setBrandFilter("all"), counts.total)}</div>
+        {/* โลโก้แบรนด์ใหญ่ แถวละ 6 (เจ้าของสั่ง 2026-12-15) */}
+        <div className="grid grid-cols-6 gap-1">
           {brands.map((b) => {
             const on = brandFilter === b.id; const n = counts.brand[b.id] ?? 0;
             return (
               <button key={b.id} type="button" onClick={() => setBrandFilter(on ? "all" : b.id)} aria-pressed={on} title={`${b.name} · ${n} ${t("รายการ", "items")}`}
-                className={`relative rounded-lg p-0.5 ${on ? "bg-violet-100" : "hover:bg-slate-100"} ${n === 0 && !on ? "opacity-50" : ""}`}>
-                <BrandMark brand={b} size={28} title={false} ring={on} />{badge(n)}
+                className={`relative flex items-center justify-center rounded-lg p-0.5 ${on ? "bg-violet-100" : "hover:bg-slate-100"} ${n === 0 && !on ? "opacity-50" : ""}`}>
+                <BrandMark brand={b} size={36} title={false} ring={on} />{badge(n)}
               </button>
             );
           })}
@@ -1115,12 +1118,12 @@ export function ContentCalendarView() {
               const on = statusGroup === g;
               return (
                 <div key={g}>
-                  <button type="button" onClick={() => pickGroup(g)} aria-expanded={on}
+                  <button type="button" onClick={() => { pickGroup(g); setOpenGroups((s) => { const n = new Set(s); if (on && n.has(g)) n.delete(g); else n.add(g); return n; }); }} aria-expanded={openGroups.has(g)}
                     className={`w-full h-8 px-2.5 rounded-lg border text-sm font-medium flex items-center gap-2 ${on ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
                     {groupLabel(g)}<span className="text-xs tabular-nums opacity-75">{groupCount(g)}</span>
-                    <span className="ml-auto text-xs">{on ? "▾" : "▸"}</span>
+                    <span className="ml-auto text-xs">{openGroups.has(g) ? "▾" : "▸"}</span>
                   </button>
-                  {on && (
+                  {on && openGroups.has(g) && (
                     <div className="mt-1 ml-1.5 space-y-0.5">
                       {subsOfGroup(g).filter((k) => k !== "cancelled").map((k) => {
                         const m = SUB_STATUS_META.find((x) => x.key === k)!;

@@ -43,6 +43,7 @@ import dynamic from "next/dynamic";
 import { useT } from "@/components/i18n";
 import { type ToastVariant, useToast } from "@/components/toast";
 import { InfoHint } from "@/components/info-hint";
+import { ScrollTabs } from "@/components/scroll-tabs";
 import { MediaPlatformCheck } from "./media-platform-check";
 import { uploadPreparedImage } from "@/components/image-attach";
 const ImageEditModal = dynamic(() => import("@/components/image-edit-modal").then((m) => m.ImageEditModal), { ssr: false });
@@ -149,6 +150,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
     void apiFetch("/api/user-prefs", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "content_caption_toolbar", value: { pinned: keys } }) }).catch(() => { /* ไม่เป็นไร */ });
   };   // ป๊อป AI (ทั้งหมด / ช่องเดียว)
   const [openPlats, setOpenPlats] = useState<Set<string>>(new Set());
+  const [capTab, setCapTab] = useState<string | null>(null);   // แท็บแคปชั่น (จอกว้าง): แพลตฟอร์มที่เปิดดูอยู่ · null = อันแรก
   const [openInit, setOpenInit] = useState(false);
   useEffect(() => {
     if (openInit || caps.length === 0) return;
@@ -1205,7 +1207,11 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
               <div className="text-sm text-slate-400 italic rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center"><Icon value="i:pointer" className="mr-1" />{t("ยังไม่ได้เลือกว่าจะลงที่ไหน — กดปุ่มแพลตฟอร์มด้านบนเพื่อเพิ่มการ์ดแคปชั่น", "Nothing selected yet — click a platform above to add its caption card")}</div>
             ) : (
               <div className="space-y-1.5">
-                {caps.map((c) => <CaptionCard key={c.platform} open={openPlats.has(c.platform)} onToggle={() => togglePlat(c.platform)} contentId={contentId} canAi={canAiCaption} aiBusy={aiAllBusy} onAiWrite={() => setAiModal({ platforms: [c.platform] })} format={platformFormats[c.platform]} onSetFormat={(v) => setPlatformFormats((m) => { const n = { ...m }; if (v) n[c.platform] = v; else delete n[c.platform]; return n; })} cap={c} templates={templates} sharedVars={captionVars} brandId={brandId} setting={pset[c.platform]} onChange={(patch) => { setCap(c.platform, patch); setTouchedCaps((s) => { const n = new Set(s); if ("caption" in patch) n.add(`${c.platform}|caption`); if ("hashtags" in patch) n.add(`${c.platform}|hashtags`); return n; }); }} onOpenSettings={() => setPsOpen(true)} onApplyAll={caps.length > 1 ? openApplyAll : undefined} onPullFrom={caps.length > 1 ? () => setPullTo(c.platform) : undefined} paths={pathItems} onAddPath={onAddPath} fallbackImages={contentImageKeys} postStatus={postStatus[c.platform] ?? "todo"} postedUrl={postedLinks[c.platform] ?? ""} onSetStatus={(s) => setPlatStatus(c.platform, s)} onSetPostedUrl={(url) => setPlatPostedUrl(c.platform, url)} onCommitPostedUrl={persistPostedLinks} onRequestPost={(text) => setPostModal({ platform: c.platform, captionText: text })} canAuto={autoConnected(c.platform)} autoLabel={c.platform === "facebook" ? "Facebook" : c.platform === "instagram" ? "Instagram" : undefined}
+                {isWide && caps.length > 1 && (
+                  <ScrollTabs activeKey={caps.some((c) => c.platform === capTab) ? capTab : caps[0].platform} onChange={setCapTab} ariaLabel={t("แคปชั่นแต่ละแพลตฟอร์ม", "Caption per platform")}
+                    items={caps.map((c) => ({ key: c.platform, label: platformLabel(c.platform), count: (c.caption ?? "").trim() ? "✓" : "•" }))} />
+                )}
+                {(isWide ? caps.filter((c, i) => (caps.some((x) => x.platform === capTab) ? c.platform === capTab : i === 0)) : caps).map((c) => <CaptionCard key={c.platform} open={isWide || openPlats.has(c.platform)} onToggle={() => { if (!isWide) togglePlat(c.platform); }} contentId={contentId} canAi={canAiCaption} aiBusy={aiAllBusy} onAiWrite={() => setAiModal({ platforms: [c.platform] })} format={platformFormats[c.platform]} onSetFormat={(v) => setPlatformFormats((m) => { const n = { ...m }; if (v) n[c.platform] = v; else delete n[c.platform]; return n; })} cap={c} templates={templates} sharedVars={captionVars} brandId={brandId} setting={pset[c.platform]} onChange={(patch) => { setCap(c.platform, patch); setTouchedCaps((s) => { const n = new Set(s); if ("caption" in patch) n.add(`${c.platform}|caption`); if ("hashtags" in patch) n.add(`${c.platform}|hashtags`); return n; }); }} onOpenSettings={() => setPsOpen(true)} onApplyAll={caps.length > 1 ? openApplyAll : undefined} onPullFrom={caps.length > 1 ? () => setPullTo(c.platform) : undefined} paths={pathItems} onAddPath={onAddPath} fallbackImages={contentImageKeys} postStatus={postStatus[c.platform] ?? "todo"} postedUrl={postedLinks[c.platform] ?? ""} onSetStatus={(s) => setPlatStatus(c.platform, s)} onSetPostedUrl={(url) => setPlatPostedUrl(c.platform, url)} onCommitPostedUrl={persistPostedLinks} onRequestPost={(text) => setPostModal({ platform: c.platform, captionText: text })} canAuto={autoConnected(c.platform)} autoLabel={c.platform === "facebook" ? "Facebook" : c.platform === "instagram" ? "Instagram" : undefined}
                   connInfo={metaProblem && (c.platform === "facebook" || c.platform === "instagram")
                     ? { connected: false, label: t(`การเชื่อมต่อใช้ไม่ได้ตอนนี้ — ปุ่มโพสต์เป็นโหมดมือ · ${metaProblem}`, `Connection broken — manual mode · ${metaProblem}`), href: "/admin/platform-accounts" }
                     : c.platform === "facebook"
@@ -1327,6 +1333,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                 </>)}
                 {drawerTab === "product" && (<>{productEl}{linksEl}</>)}
                 {drawerTab === "caption" && (<>
+                  {capDraft.bigButton}
                   {platHeadEl}
                   {enabledCaps.length > 0 && (
                     <div className="flex items-center gap-2 flex-wrap rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[12px] text-slate-600">

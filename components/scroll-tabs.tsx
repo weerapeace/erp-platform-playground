@@ -62,7 +62,7 @@ type ItemsProps = BaseProps & {
   /** "color" = แท็บสีประจำตัว (ใส่ color ทุกแท็บ · ไม่ตามธีม · มือถือเลื่อนข้างแทนการยุบเป็นเมนู) — เริ่มที่หน้าคลังสินค้า 2026-12-08 */
   variant?: "theme" | "color";
   /** แท็บแบ่งความกว้างเท่ากันเต็มแถว · ไอคอนอยู่บนชื่อ · ไม่เลื่อน ไม่ยุบเป็นเมนูบนมือถือ — ใช้เมื่อแท็บน้อย (≤ 5) เช่น ลิ้นชักแบรนด์ (2026-12-10) */
-  fill?: boolean;
+  fill?: boolean;   // ตัวเลข count = ป้ายเล็กมุมบนขวา (ไม่ดันแท็บสูง) · 0 = ไม่โชว์
   children?: undefined;
 };
 
@@ -168,13 +168,18 @@ const useMobile = () => useSyncExternalStore(subscribeMobile, () => !!window.mat
 
 const DOT: CSSProperties = { width: 7, height: 7, borderRadius: 999, background: "#f59e0b", flexShrink: 0 };
 
-function TabInner({ t, k, active, forceIcon }: { t: TabItem; k: TabKit; active: boolean; forceIcon?: boolean }) {
+// ป้ายตัวเลขมุมบนขวา (แท็บแบบ fill · เจ้าของสั่ง 2026-12-15: ไม่ให้ตัวเลขดันแท็บสูง)
+const CORNER_COUNT: CSSProperties = { position: "absolute", top: -6, right: -4, minWidth: 16, height: 16, padding: "0 4px", borderRadius: 999, background: "#334155", color: "#fff", fontSize: 10, fontWeight: 600, lineHeight: "16px", textAlign: "center", fontVariantNumeric: "tabular-nums" };
+
+function TabInner({ t, k, active, forceIcon, cornerCount }: { t: TabItem; k: TabKit; active: boolean; forceIcon?: boolean; cornerCount?: boolean }) {
   return (
     <>
       {k.numbers && t.step != null && t.step !== "" && <span style={tabStepStyle(k, active)}>{t.step}</span>}
       {(k.icons || forceIcon) && t.icon && <Icon {...(t.icon.includes(":") ? { value: t.icon } : { name: t.icon })} />}
       <span>{t.label}</span>
-      {k.counts && t.count != null && t.count !== "" && <span style={tabCountStyle(k)}>{t.count}</span>}
+      {k.counts && t.count != null && t.count !== "" && (cornerCount
+        ? (Number(t.count) !== 0 ? <span style={CORNER_COUNT}>{t.count}</span> : null)
+        : <span style={tabCountStyle(k)}>{t.count}</span>)}
       {t.dirty && <span title="ยังไม่ได้บันทึก" aria-label="ยังไม่ได้บันทึก" style={DOT} />}
     </>
   );
@@ -254,9 +259,9 @@ function ThemeTabStrip({ items, activeKey, onChange, kit, forceKit, forceMobile,
             <button key={t.key} type="button" role="tab" aria-selected={on} data-tab-key={t.key} tabIndex={on ? 0 : -1} disabled={t.disabled}
               title={t.title ?? (typeof t.label === "string" ? t.label : undefined)}
               onClick={() => pick(t.key)} onKeyDown={(e) => onKey(e, t.key)}
-              className="min-w-0 transition-colors hover:brightness-95 disabled:opacity-40 [&>span]:max-w-full [&>span]:truncate"
+              className="relative min-w-0 transition-colors hover:brightness-95 disabled:opacity-40 [&>span]:max-w-full [&>span]:truncate"
               style={{ ...tabButtonStyle(k, on), flex: "1 1 0", minWidth: 0, flexDirection: "column", justifyContent: "center", gap: 2, paddingLeft: 4, paddingRight: 4, whiteSpace: "nowrap" }}>
-              <TabInner t={t} k={k} active={on} forceIcon />
+              <TabInner t={t} k={k} active={on} forceIcon cornerCount />
             </button>
           );
         })}
