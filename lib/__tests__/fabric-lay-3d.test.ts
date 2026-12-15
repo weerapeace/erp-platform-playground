@@ -122,15 +122,27 @@ describe("กระเป๋า 3D — จับคู่ใหม่จาก�
     const { rematchByShape, tinyMeshes } = await import("@/lib/fabric-lay-3d");
     const pieces = [rect("pf", "หน้า", 40, 30, "front", 2), rect("ph", "หู", 60, 4, "handle", 2), rect("pb", "ก้น", 40, 12, "bottom")];
     const meshes = [
-      { name: "m0", area: 1210 }, { name: "m1", area: 1190, piece: "ph", by: "user" as const },
-      { name: "m2", area: 245 }, { name: "m3", area: 470 }, { name: "m4", area: 3 },
+      { name: "m0", area: 1210 }, { name: "m1", area: 240, piece: "ph", by: "user" as const },
+      { name: "m4", area: 3 }, { name: "m2", area: 245 }, { name: "m3", area: 470 },
     ];
-    const r = rematchByShape(meshes, [40 / 30, 1.3, 15, 3.3, 1], pieces);
+    const r = rematchByShape(meshes, [40 / 30, 1.3, 1, 15, 3.3], pieces);
     expect(r.meshes[0].piece).toBe("pf");
     expect(r.meshes[1].piece).toBe("ph");       // คนเลือกเอง = ไม่แตะ
-    expect(r.meshes[2].piece).toBe("ph");
-    expect(r.meshes[3].piece).toBe("pb");
-    expect(r.meshes[4].piece).toBeUndefined();  // เล็กเกิน ไม่เดา
-    expect(tinyMeshes(r.meshes)).toEqual([4]);
+    expect(r.meshes[3].piece).toBe("ph");
+    expect(r.meshes[4].piece).toBe("pb");
+    expect(r.meshes[2].piece).toBeUndefined();  // เล็กเกิน ไม่เดา
+    expect(tinyMeshes(r.meshes)).toEqual([2]);
+  });
+});
+
+describe("กระเป๋า 3D — ชั้นคู่ของ CLO (ผิวนอก/ผิวใน/ขอบ)", () => {
+  it("ผิวในกับขอบ ตามชั้นที่จับคู่แล้ว · ชิ้นอื่นไม่ตาม", async () => {
+    const { meshTwins } = await import("@/lib/fabric-lay-3d");
+    const m = [
+      { area: 2265, piece: "back" }, { area: 2253 }, { area: 4.5 },
+      { area: 2265, piece: "front" }, { area: 2253 }, { area: 4.4 },
+      { area: 131 }, { area: 132 }, { area: 13 },
+    ];
+    expect(meshTwins(m)).toEqual([null, 0, 0, null, 3, 3, null, null, null]);
   });
 });

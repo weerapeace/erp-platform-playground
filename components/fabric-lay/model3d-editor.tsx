@@ -15,7 +15,7 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import { letterOf, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
-import { MODEL3D_ACCEPT, meshPiece, rematchByShape, tinyMeshes, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
+import { MODEL3D_ACCEPT, meshPiece, meshTwins, rematchByShape, tinyMeshes, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
 import { Bag3DView, type Bag3dPart } from "./bag-3d";
 import { bagParts, importClo, loadShapes } from "./bag3d-build";
 import { FillCapsules } from "./fill-editor";
@@ -135,8 +135,11 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
   const thumbs = useMemo(() => (shapes ? shapes.map((s) => (s.idx.length ? meshThumb(s) : "")) : []), [shapes]);
   const aspects = useMemo(() => meshes.map((_, i) => { const b = shapes?.[i]?.uvBox; return b && b[1] > 0 ? b[0] / b[1] : null; }), [meshes, shapes]);
   const tiny = useMemo(() => new Set(tinyMeshes(meshes.map((m) => ({ area: m.area, piece: undefined })))), [meshes]);
-  const tinyUnset = meshes.map((m, i) => (tiny.has(i) && !m.piece ? i : -1)).filter((i) => i >= 0);
-  const matched = meshes.filter((m) => m.piece).length;
+  const twins = useMemo(() => meshTwins(meshes), [meshes]);
+  const tinyUnset = meshes.map((m, i) => (tiny.has(i) && !m.piece && twins[i] == null ? i : -1)).filter((i) => i >= 0);
+  const matched = meshes.filter((m, i) => m.piece || twins[i] != null).length;
+  /** ชิ้นแบบตัดของชั้นนี้ (ชั้นคู่ = ของชั้นหลัก) */
+  const pieceAt = (i: number) => { const m = meshes[i]; if (!m) return null; const tw = !m.piece ? twins[i] : null; return pieceOf(tw != null ? meshes[tw] : m); };
 
   const setMeshes = (next: Lay3dMesh[], msg: string) => { if (model) onChange({ ...model, meshes: next }, msg); };
   const setMesh = (i: number, patch: Partial<Lay3dMesh>, msg: string) => setMeshes(meshes.map((m, j) => {
@@ -166,9 +169,10 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
   const tinyToNone = () => setMeshes(meshes.map((m, i) => (tinyUnset.includes(i) ? { ...m, piece: "none", by: "user" } : m)), t(`ตั้งชิ้นเล็ก ${tinyUnset.length} ชิ้นเป็น "ไม่ใช่ผ้า" แล้ว`, `${tinyUnset.length} tiny pieces set to "not fabric"`));
 
   const cur = sel != null ? meshes[sel] : null;
-  const curP = cur ? pieceOf(cur) : selP ? pieces.find((p) => p.id === selP) ?? null : null;
+  const curP = cur && sel != null ? pieceAt(sel) : selP ? pieces.find((p) => p.id === selP) ?? null : null;
   const fillLabel = (p: LayPiece) => (p.fill?.kind === "plain" ? t("สีพื้น", "Plain") : p.fill?.kind === "group" ? (groups.find((g) => g.key === (p.fill as { group: string }).group)?.name ?? t("กลุ่ม", "Group")) : t("ผ้าลาย", "Patterned"));
-  const chip = (m: Lay3dMesh) => m.piece === "none" ? { c: "bg-slate-100 text-slate-600", l: t("ไม่ใช่ผ้า", "Not fabric") }
+  const chip = (m: Lay3dMesh, i?: number) => (i != null && !m.piece && twins[i] != null) ? { c: "bg-slate-100 text-slate-600", l: t(`ผิวใน/ขอบของ ${meshes[twins[i]!]?.name}`, `Inner/edge of ${meshes[twins[i]!]?.name}`) }
+    : m.piece === "none" ? { c: "bg-slate-100 text-slate-600", l: t("ไม่ใช่ผ้า", "Not fabric") }
     : !m.piece ? { c: "bg-amber-100 text-amber-800", l: t("ยังไม่จับคู่", "Not matched") }
     : m.by === "area" ? { c: "bg-amber-50 text-amber-700", l: t("เดา · ตรวจด้วย", "Guess · check") }
     : m.by === "user" ? { c: "bg-indigo-50 text-indigo-700", l: t("เลือกเอง", "Set by you") }
@@ -210,7 +214,7 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
                   <div className="truncate font-medium text-slate-800" title={cur.name}>{cur.name}</div>
                   <div className="text-slate-500">~{Math.round(cur.area)} {t("ตร.ซม.", "cm²")}</div>
                 </div>
-                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${chip(cur).c}`}>{chip(cur).l}</span>
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${chip(cur, sel).c}`}>{chip(cur, sel).l}</span>
                 <button type="button" onClick={() => setSel(null)} aria-label={t("ปิด", "Close")} className="h-7 w-7 shrink-0 rounded-md text-slate-500 hover:bg-white"><Icon value="i:x" /></button>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-1">
@@ -225,7 +229,7 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
                   <button type="button" onClick={() => setMesh(sel, { flip: cur.flip ? undefined : true }, t("พลิกผ้าบนชิ้น", "Fabric flipped"))} title={t("พลิกผ้า (กระจก)", "Mirror fabric")} aria-label={t("พลิกผ้า", "Mirror fabric")} className={`h-8 w-8 rounded-md border ${cur.flip ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="i:arrows-exchange" /></button>
                 </>}
               </div>
-              {!cur.piece && <div className="mt-1.5 text-indigo-800">{t("กดรูปชิ้นแบบตัดทางขวา เพื่อจับคู่กับชิ้นนี้", "Tap a pattern piece on the right to match it")}</div>}
+              {!cur.piece && twins[sel] == null && <div className="mt-1.5 text-indigo-800">{t("กดรูปชิ้นแบบตัดทางขวา เพื่อจับคู่กับชิ้นนี้", "Tap a pattern piece on the right to match it")}</div>}
             </div>
           ) : <div className="rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-500">{t("กดชิ้นบนโมเดล หรือรูปชิ้นข้างล่าง → แล้วกดรูปชิ้นแบบตัดทางขวา = จับคู่", "Tap a piece on the model or below → then tap a pattern piece on the right to match")}</div>)}
 
@@ -242,17 +246,18 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
             <div>
               <div className="mb-1 flex items-center gap-2 text-xs text-slate-500">
                 <span>{t("ชิ้นในโมเดล", "Model pieces")}</span>
-                {tiny.size > 0 && <button type="button" onClick={() => setShowTiny((x) => !x)} className="text-indigo-700 hover:underline">{showTiny ? t("ซ่อนชิ้นเล็ก", "Hide tiny") : t(`แสดงชิ้นเล็ก (${tiny.size})`, `Show tiny (${tiny.size})`)}</button>}
+                {(tiny.size > 0 || twins.some((x) => x != null)) && <button type="button" onClick={() => setShowTiny((x) => !x)} className="text-indigo-700 hover:underline">{showTiny ? t("ซ่อนชิ้นเล็ก/ผิวใน", "Hide tiny/inner") : t(`แสดงชิ้นเล็ก/ผิวใน (${meshes.filter((_, i) => tiny.has(i) || twins[i] != null).length})`, `Show tiny/inner (${meshes.filter((_, i) => tiny.has(i) || twins[i] != null).length})`)}</button>}
               </div>
               <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto">
                 {meshes.map((m, i) => {
-                  if (!showTiny && tiny.has(i) && sel !== i) return null;
-                  const c = m.piece === "none" ? "#94a3b8" : colorOf(meshPiece(m, pieces)?.id);
+                  if (!showTiny && (tiny.has(i) || twins[i] != null) && sel !== i) return null;
+                  const pa = pieceAt(i), linked = !!m.piece || twins[i] != null;
+                  const c = m.piece === "none" ? "#94a3b8" : colorOf(pa?.id);
                   return (
-                    <button key={i} type="button" onClick={() => { setSel(i); setSelP(null); }} title={`${m.name} · ${chip(m).l}`} aria-pressed={sel === i}
-                      className={`relative h-11 w-11 shrink-0 rounded-lg border-2 bg-white p-0.5 ${sel === i ? "ring-2 ring-indigo-500 ring-offset-1" : ""} ${!m.piece ? "border-dashed border-amber-400" : ""}`} style={m.piece ? { borderColor: c ?? undefined } : undefined}>
+                    <button key={i} type="button" onClick={() => { setSel(i); setSelP(null); }} title={`${m.name} · ${chip(m, i).l}`} aria-pressed={sel === i}
+                      className={`relative h-11 w-11 shrink-0 rounded-lg border-2 bg-white p-0.5 ${sel === i ? "ring-2 ring-indigo-500 ring-offset-1" : ""} ${!linked ? "border-dashed border-amber-400" : ""}`} style={linked ? { borderColor: c ?? undefined } : undefined}>
                       {thumbs[i] ? <img src={thumbs[i]} alt={m.name} className="h-full w-full object-contain" /> : <span className="text-[10px] text-slate-500">{i + 1}</span>}
-                      {m.piece && m.piece !== "none" && <span className="absolute -right-1 -top-1 rounded-full px-1 text-[10px] font-semibold text-white" style={{ background: c ?? "#64748b" }}>{letters.get(meshPiece(m, pieces)?.id ?? "") ?? ""}</span>}
+                      {pa && <span className="absolute -right-1 -top-1 rounded-full px-1 text-[10px] font-semibold text-white" style={{ background: c ?? "#64748b" }}>{letters.get(pa.id) ?? ""}</span>}
                     </button>
                   );
                 })}

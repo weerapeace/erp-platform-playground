@@ -150,6 +150,31 @@ export function matchMeshes(meshes: { name: string; area: number }[], pieces: La
 }
 
 /**
+ * ชั้นคู่ของ CLO: ไฟล์ส่งออกแต่ละชิ้นเป็น 3 ชั้นเรียงกัน = ผิวนอก · ผิวใน (ห่าง ~1 มม. พื้นที่เท่ากัน) · ขอบหนา (เล็กมาก)
+ *   ชั้นที่ยังไม่จับคู่ แต่อยู่ติดกับชั้นที่จับแล้ว → ใช้ชิ้นเดียวกัน (ไม่งั้นผิวเทาซ้อนผิวผ้า = ลายด่างขาว z-fighting · เจ้าของเจอ 2026-12-15)
+ *   คืนค่า = เลขชั้นหลักที่ตาม (null = ไม่ใช่ชั้นคู่)
+ */
+export function meshTwins(meshes: Pick<Lay3dMesh, "piece" | "area">[]): (number | null)[] {
+  const out: (number | null)[] = meshes.map(() => null);
+  const real = (j: number) => j >= 0 && j < meshes.length && !!meshes[j].piece && meshes[j].piece !== "none";
+  const same = (a: number, b: number) => a > 0 && b > 0 && Math.abs(a - b) / Math.max(a, b) < 0.06;
+  // ผิวใน: พื้นที่เท่ากับชั้นข้าง ๆ ที่จับแล้ว
+  meshes.forEach((m, i) => {
+    if (m.piece) return;
+    for (const j of [i - 1, i + 1]) if (real(j) && same(m.area, meshes[j].area)) { out[i] = j; return; }
+  });
+  // ขอบหนา: ชิ้นเล็กต่อท้าย (ไม่เกิน 2 ชั้นถัดจากชั้นหลัก)
+  meshes.forEach((m, i) => {
+    if (m.piece || out[i] != null) return;
+    for (const j of [i - 1, i - 2]) {
+      const base = j >= 0 ? (real(j) ? j : out[j]) : null;
+      if (base != null && m.area < meshes[base].area * 0.03) { out[i] = base; return; }
+    }
+  });
+  return out;
+}
+
+/**
  * จับคู่ใหม่จากรูปทรง (ปุ่ม "จับคู่อัตโนมัติ" ในป๊อป · เจ้าของขอ 2026-12-15)
  *   เก็บคู่ที่คนเลือกเอง / ตรงชื่อ / "ไม่ใช่ผ้า" ไว้ · ที่เหลือเดาใหม่ด้วย พื้นที่ + สัดส่วนกว้าง:ยาว (หมุน 90° ก็นับ) · ชิ้นตัด ×2 รับได้ 2 ชิ้น
  *   ห่างเกินไป (คะแนน > 0.45) = ไม่เดา · คืนค่า meshes ใหม่ + จำนวนที่เดาได้
@@ -160,12 +185,13 @@ export function rematchByShape(meshes: Lay3dMesh[], aspects: (number | null)[], 
     if (keep(m)) return m;
     const n: Lay3dMesh = { ...m }; delete n.piece; delete n.pname; delete n.by; delete n.rot; return n;
   });
+  const twin = meshTwins(out);   // ผิวใน/ขอบของชิ้นที่จับแล้ว = ไม่ต้องเดา
   const left = new Map(pieces.filter((p) => !p.skip).map((p) => [p.id, Math.max(1, p.count)]));
   for (const m of out) if (m.piece && left.has(m.piece)) left.set(m.piece, (left.get(m.piece) ?? 1) - 1);
   const info = new Map(pieces.map((p) => { const b = sewBox(p); return [p.id, { a: pieceSewArea(p), w: b.w, h: b.h }]; }));
   const cand: { i: number; p: LayPiece; s: number }[] = [];
   out.forEach((m, i) => {
-    if (m.piece || !(m.area > 0)) return;
+    if (m.piece || !(m.area > 0) || twin[i] != null) return;
     const asp = aspects[i];
     for (const p of pieces) {
       const q = info.get(p.id); if (!q || !q.a || !left.has(p.id)) continue;

@@ -8,7 +8,7 @@ import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { pieceLocal, type LayPiece } from "@/lib/fabric-lay";
 import {
-  MAX_3D_MESHES, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshPiece, normUv, shrinkToTarget, triArea, unpackModel,
+  MAX_3D_MESHES, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshPiece, meshTwins, normUv, shrinkToTarget, triArea, unpackModel,
   type Lay3d, type PackedModel, type ShapeMesh,
 } from "@/lib/fabric-lay-3d";
 import type { Bag3dPart } from "./bag-3d";
@@ -34,6 +34,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
   if (model?.file) {
     const shapes = await loadShapes(model.file);
     const copies = meshCopies(model.meshes);
+    const twins = meshTwins(model.meshes);
     const parts: Bag3dPart[] = [];
     for (let i = 0; i < shapes.length; i++) {
       const s = shapes[i], m = model.meshes[i];
@@ -41,10 +42,15 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       const key = `m${i}`;
       const base = { key, pos: s.pos, uv: s.uv, idx: s.idx, rot: m?.rot ?? 0, flip: !!m?.flip, hot: hot === key };
       if (m?.piece === "none") { parts.push({ ...base, color: hardware ?? "#a1a1aa" }); continue; }
-      const p = m ? meshPiece(m, pieces) : null;
+      // ชั้นคู่ (ผิวใน/ขอบ) ที่ยังไม่จับ = ใช้ชิ้นของชั้นหลัก
+      const tw = !m?.piece ? twins[i] : null;
+      const src = tw != null ? model.meshes[tw] : m;
+      const ci = tw != null ? tw : i;
+      const p = src ? meshPiece(src, pieces) : null;
       if (!p) { parts.push({ ...base, color: GREY }); continue; }
-      const l = await look(p, copies[i] ?? 0);
-      parts.push({ ...base, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY), hot: base.hot || (!!hot && hot === p.id), piece: p.id, copy: copies[i] ?? 0 });
+      const l = await look(p, copies[ci] ?? 0);
+      const own = tw != null ? { rot: src?.rot ?? 0, flip: !!src?.flip, under: true, hot: base.hot || hot === `m${tw}` } : {};
+      parts.push({ ...base, ...own, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY), hot: (own.hot ?? base.hot) || (!!hot && hot === p.id), piece: p.id, copy: copies[ci] ?? 0 });
     }
     return { parts, real: true };
   }

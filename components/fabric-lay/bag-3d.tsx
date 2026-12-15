@@ -50,6 +50,7 @@ export type Bag3dPart = {
   tex?: HTMLCanvasElement | null; color?: string | null; rot?: number; flip?: boolean;
   /** ชิ้นที่เลือกอยู่ (สว่าง) */ hot?: boolean;
   /** ชิ้นแบบตัดของผิวนี้ (piece id · ชิ้นที่เท่าไร) — กดบนโมเดลแล้วรู้ว่าชิ้นไหน */ piece?: string; copy?: number;
+  /** ผิวในของชิ้น (ชั้นคู่จาก CLO) — ดันลึกนิดเดียว กันผิวซ้อนกะพริบ */ under?: boolean;
 };
 export type Bag3dApi = { snapshot: (w?: number) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
 const VIEWS = { front: [0, 0.08], side: [Math.PI / 2, 0.08], back: [Math.PI, 0.08], iso: [-0.6, 0.3] } as const;
@@ -181,7 +182,7 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         geo.computeVertexNormals();
         let map = null;
         if (p.tex) { map = new T.CanvasTexture(p.tex); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = 4; }
-        const mat = new T.MeshStandardMaterial({ map, color: map ? 0xffffff : new T.Color(p.color || "#d4d4d8"), roughness: 0.82, metalness: 0, side: T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0 });
+        const mat = new T.MeshStandardMaterial({ map, color: map ? 0xffffff : new T.Color(p.color || "#d4d4d8"), roughness: 0.82, metalness: 0, side: T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
         const m = new T.Mesh(geo, mat); m.userData.key = p.key; m.castShadow = true;
         if (p.hot) hot.push(mat);
         g.add(m);
