@@ -12,6 +12,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { auditDiff, writeAudit } from "@/lib/audit";
+import { cleanCard } from "@/lib/discord-card";
 import { requestActor } from "@/lib/request-actor";
 import { DiscordError, discordReady } from "@/lib/discord";
 import { loadReportChannels } from "@/lib/email-report/channels";
@@ -45,7 +46,7 @@ function view(s: DiscordEventSettings, cards: Record<string, Card>) {
   const rules = Object.fromEntries(DISCORD_EVENTS.map((e) => {
     const r = e.kind === "card" ? cards[e.key] : s.rules[e.key];
     const t = e.kind === "text" ? s.rules[e.key] : null;
-    return [e.label, `${r?.enabled ? "เปิด" : "ปิด"}${r?.channel_name ? ` #${r.channel_name}` : ""}${t?.ignore_quiet ? " · ไม่สนเงียบ" : ""}${t?.digest ? " · สรุปรายวัน" : ""}${t?.template ? " · แก้ข้อความ" : ""}`];
+    return [e.label, `${r?.enabled ? "เปิด" : "ปิด"}${r?.channel_name ? ` #${r.channel_name}` : ""}${t?.ignore_quiet ? " · ไม่สนเงียบ" : ""}${t?.digest ? " · สรุปรายวัน" : ""}${t?.template ? " · แก้ข้อความ" : ""}${t?.card ? ` · การ์ด ${JSON.stringify(t.card)}` : ""}`];
   }));
   return { ...rules, "ช่วงเงียบ": s.quiet.on ? `${s.quiet.from}-${s.quiet.to} วัน ${s.quiet.days.join(",")}` : "ปิด", "เตือนล่วงหน้า": s.remind_days.join(","), "เวลาสรุปรายวัน": s.digest_time };
 }
@@ -94,6 +95,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
       const next = { ...cur };
       if (ch !== undefined) { next.channel_id = ch; next.channel_name = ch ? String(patch.channel_name ?? "").slice(0, 100) || null : null; }
       for (const f of ["enabled", "ignore_quiet", "digest"] as const) if (f in patch) next[f] = patch[f] === true;
+      if ("card" in patch) next.card = patch.card ? cleanCard(patch.card) ?? null : null;
       if ("template" in patch) next.template = typeof patch.template === "string" && patch.template.trim() && patch.template.trim() !== def.defaultTpl.trim() ? patch.template : null;
       if (next.enabled && !next.channel_id) return NextResponse.json({ error: `${def.label}: เลือกห้องก่อน แล้วระบบจะเปิดแจ้งให้เอง` }, { status: 400 });
       raw.rules[key] = next;
@@ -160,7 +162,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     let detail = "";
     if (key === "parent_photo") detail = (await sendParentPhotoTest(admin, channelId)).task;
     else if (key === "sample_images") detail = (await sendSampleDiscordTest(admin, channelId)).album;
-    else await sendDiscordEventTest(admin, key, { id: channelId, name: channelName }, typeof body.template === "string" ? body.template : s.rules[key].template, actor.name ?? null);
+    else await sendDiscordEventTest(admin, key, { id: channelId, name: channelName }, typeof body.template === "string" ? body.template : s.rules[key].template, actor.name ?? null, "card" in body ? (body.card ? cleanCard(body.card) ?? null : null) : s.rules[key].card);
     await writeAudit(admin, { action: "send", entityType: "discord_test", actorId: actor.id, actorName: actor.name, metadata: { kind: key, channel_id: channelId, channel_name: channelName } });
     return NextResponse.json({ ok: true, detail, error: null });
   } catch (e) {

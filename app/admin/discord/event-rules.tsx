@@ -14,9 +14,14 @@ import { BottomSheet } from "@/components/modal";
 import { askLeaveUnsaved } from "@/components/modal/ask-dialog";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { useT } from "@/components/i18n";
+import { Choice, type ChoiceOption } from "@/components/choice";
+import { DiscordCardEditor, DiscordCardPreview, IconText, IconTextBox } from "@/components/discord-card-editor";
 import { apiFetch } from "@/lib/api";
+import { DEFAULT_CARD, type DiscordCardSpec } from "@/lib/discord-card";
+import { CHANNEL_CAPS } from "@/lib/msg-format";
+import { emojiToIconTokens } from "@/lib/msg-icons";
 import {
-  DISCORD_EVENTS, buildDiscordMessage, templateOf,
+  DISCORD_EVENTS, discordEventDoc, eventCardParts, renderDiscordTemplate, templateOf,
   type DiscordEventDef, type DiscordEventKey, type DiscordEventRule, type DiscordEventSettings,
 } from "@/lib/discord-events";
 
@@ -90,12 +95,12 @@ export function DiscordEventRules({ channels, onChanged }: { channels: Channel[]
     void patch({ rules }, { rules: prev }, `ทุกเรื่องแจ้งเข้า #${c.name} แล้ว (สวิตช์เปิด/ปิดเหมือนเดิม)`);
   };
   const setQuiet = (p: Partial<DiscordEventSettings["quiet"]>, msg: string) => d && patch({ quiet: p }, { quiet: Object.fromEntries(Object.keys(p).map((k) => [k, d.settings.quiet[k as keyof typeof p]])) }, msg);
-  const test = async (key: DiscordEventKey, template?: string | null) => {
+  const test = async (key: DiscordEventKey, template?: string | null, card?: DiscordCardSpec | null) => {
     const r = rowOf(key);
     if (!r.channel_id) { toast.warning("เลือกห้องก่อน"); return; }
     setBusy(`test:${key}`);
     try {
-      const j = await apiFetch("/api/admin/discord/events", { method: "POST", headers: JSON_HDR, body: JSON.stringify({ action: "test", key, template }) }).then(jsonOf);
+      const j = await apiFetch("/api/admin/discord/events", { method: "POST", headers: JSON_HDR, body: JSON.stringify({ action: "test", key, template, ...(card !== undefined ? { card } : {}) }) }).then(jsonOf);
       toast.success(`ส่งตัวอย่างเข้า #${r.channel_name ?? "ห้อง"} แล้ว${j.detail ? ` (${j.detail})` : ""} — เปิด Discord ดูได้เลย`);
       void load();
     } catch (e) { toast.error(e instanceof Error ? e.message : "ส่งไม่สำเร็จ"); } finally { setBusy(null); }
@@ -267,24 +272,42 @@ export function RoomSelect({ channels, value, disabled, onPick, className }: { c
 }
 
 /** แก้ข้อความ + ดูตัวอย่างหน้าตาใน Discord (ข้อเสนอ 2) + ทดสอบ · จอเล็กมีห้อง/สวิตช์ในนี้ด้วย */
-/** แก้ข้อความ + ตัวอย่าง + ทดสอบ (ใช้ร่วมกับป๊อปตั้งค่าแจ้งเตือนใน Workflow · hideClose = ป๊อปมีปุ่มปิดเอง) */
+/** แก้ข้อความ (ช่องพิมพ์กลาง IconTextBox) / การ์ด (DiscordCardEditor) + ตัวอย่างหน้าตา Discord + ทดสอบ
+ *  ใช้ร่วมกับป๊อปตั้งค่าแจ้งเตือนใน Workflow · hideClose = ป๊อปมีปุ่มปิดเอง · จอเล็กมีห้อง/สวิตช์ในนี้ด้วย
+ *  ข้อความเดิมที่ยังเป็นอีโมจิ → เปิดมาเป็นไอคอนเส้นให้เอง (emojiToIconTokens) · ตัวส่งแปลงไอคอนเป็นอีโมจิของบอท */
 export function RuleEditor({ def, rule, channels, busy, onTest, onSave, onClose, mobile, hideClose, onDirty }: {
   def: DiscordEventDef; rule: RowState; channels: Channel[]; busy: string | null; mobile?: boolean; hideClose?: boolean; onDirty?: (dirty: boolean) => void;
-  onTest: (key: DiscordEventKey, template?: string | null) => void;
+  onTest: (key: DiscordEventKey, template?: string | null, card?: DiscordCardSpec | null) => void;
   onSave: (key: DiscordEventKey, p: Partial<DiscordEventRule>, msg: string) => Promise<boolean | undefined> | void;
   onClose: () => void;
 }) {
   const t = useT();
-  const saved = templateOf(def, rule as DiscordEventRule);
+  const savedRaw = templateOf(def, rule as DiscordEventRule);
+  const saved = useMemo(() => emojiToIconTokens(savedRaw), [savedRaw]);
+  const defaultTpl = useMemo(() => emojiToIconTokens(def.defaultTpl), [def.defaultTpl]);
+  const savedCard = (rule as DiscordEventRule).card ?? null;
+  const savedCardKey = JSON.stringify(savedCard);
   const [tpl, setTpl] = useState(saved);
+  const [card, setCard] = useState<DiscordCardSpec | null>(savedCard);
   useEffect(() => { setTpl(saved); }, [saved]);
-  const dirty = def.kind === "text" && tpl !== saved;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { setCard(savedCard); }, [savedCardKey]);
+  const dirty = def.kind === "text" && (tpl !== saved || JSON.stringify(card) !== savedCardKey);
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
-  const preview = useMemo(() => def.kind === "text"
-    ? buildDiscordMessage(def, { template: tpl }, [{ id: "p", event_key: def.key, vars: def.sample, link: "https://…/tasks?task=…", created_at: new Date().toISOString() }]).content
-    : "", [def, tpl]);
+  const doc = discordEventDoc(def.key);
+  const vars = useMemo(() => def.vars.map((v) => ({ key: v.key, th: v.label, en: v.key })), [def.vars]);
+  const sampleVars = useMemo(() => ({ ...def.sample, link: "https://…/tasks?task=…" }), [def.sample]);
+  const text = useMemo(() => (def.kind === "text" ? renderDiscordTemplate(tpl, sampleVars) : ""), [def.kind, tpl, sampleVars]);
+  const cardData = useMemo(() => (card ? eventCardParts(text, card, sampleVars) : null), [card, text, sampleVars]);
   const close = async () => { if (!dirty || await askLeaveUnsaved()) onClose(); };
-  const save = async () => { const ok = await onSave(def.key, { template: tpl }, t(`บันทึกข้อความ ${def.label} แล้ว`, `Saved message for ${def.label}`)); if (ok !== false && mobile) onClose(); };
+  const save = async () => {
+    const ok = await onSave(def.key, { template: tpl, card }, t(`บันทึกข้อความ ${def.label} แล้ว`, `Saved message for ${def.label}`));
+    if (ok !== false && mobile) onClose();
+  };
+  const modeOpts: ChoiceOption<"text" | "card">[] = [
+    { key: "text", label: "ข้อความ", label_en: "Message", icon: "i:message-circle" },
+    { key: "card", label: "การ์ด", label_en: "Card", icon: "i:layout-cards" },
+  ];
 
   return (
     <div className="space-y-2">
@@ -293,8 +316,8 @@ export function RuleEditor({ def, rule, channels, busy, onTest, onSave, onClose,
           <RoomSelect channels={channels} value={rule} disabled={busy === "save"} onPick={(c) => void onSave(def.key, { channel_id: c.id, channel_name: c.name }, `${def.label} → #${c.name}`)} />
           {def.kind === "text" && (
             <div className="flex flex-wrap gap-3 text-sm text-slate-700">
-              <label className="flex items-center gap-1.5"><input type="checkbox" checked={!!rule.ignore_quiet} onChange={(x) => void onSave(def.key, { ignore_quiet: x.target.checked }, x.target.checked ? "ส่งทันทีแม้ช่วงเงียบ" : "เคารพช่วงเงียบ")} /> ไม่สนช่วงเงียบ</label>
-              <label className="flex items-center gap-1.5"><input type="checkbox" checked={!!rule.digest} onChange={(x) => void onSave(def.key, { digest: x.target.checked }, x.target.checked ? "ส่งเป็นสรุปวันละครั้ง" : "ส่งทีละข้อความ")} /> สรุปรายวัน</label>
+              <label className="flex items-center gap-1.5"><input type="checkbox" checked={!!rule.ignore_quiet} onChange={(x) => void onSave(def.key, { ignore_quiet: x.target.checked }, x.target.checked ? t("ส่งทันทีแม้ช่วงเงียบ", "Sends even in quiet hours") : t("เคารพช่วงเงียบ", "Respects quiet hours"))} /> {t("ไม่สนช่วงเงียบ", "Ignore quiet hours")}</label>
+              <label className="flex items-center gap-1.5"><input type="checkbox" checked={!!rule.digest} onChange={(x) => void onSave(def.key, { digest: x.target.checked }, x.target.checked ? t("ส่งเป็นสรุปวันละครั้ง", "Sent as a daily digest") : t("ส่งทีละข้อความ", "Sent one by one"))} /> {t("สรุปรายวัน", "Daily digest")}</label>
             </div>
           )}
         </div>
@@ -303,26 +326,36 @@ export function RuleEditor({ def, rule, channels, busy, onTest, onSave, onClose,
       {def.kind === "card" ? (
         <div className="text-xs rounded-lg bg-slate-50 text-slate-600 px-3 py-2">{t("เรื่องนี้ส่งเป็นการ์ดพร้อมรูปตัวอย่าง 4 รูป (ระบบเดิม) — แก้ข้อความไม่ได้ · รวบทุก 10 นาที · ช่วงเงียบจะเก็บไว้ส่งรวมรอบแรกหลังเงียบ", "Sent as a card with 4 sample photos (built-in) — the text can't be edited · batched every 10 min · held during quiet hours")}</div>
       ) : (
-        <div className="grid gap-2 lg:grid-cols-2">
-          <div className="space-y-1">
-            <textarea value={tpl} onChange={(e) => setTpl(e.target.value)} rows={5} className="w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5 font-mono" />
-            <div className="flex flex-wrap gap-1">
-              {def.vars.map((v) => <button key={v.key} type="button" className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 hover:bg-slate-200" title={v.label} onClick={() => setTpl((t) => `${t}{${v.key}}`)}>{`{${v.key}}`} {v.label}</button>)}
+        <>
+          <Choice use="one" label={t("ส่งแบบ", "Send as")} options={modeOpts} value={card ? "card" : "text"} collapseAt={false}
+            onChange={(m) => setCard(m === "card" ? (card ?? { ...DEFAULT_CARD, image: false, buttons: ["open"] }) : null)} />
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div className="min-w-0 space-y-2">
+              <div className="text-[11px] text-slate-500">{card ? t("ข้อความ (บรรทัดแรก = หัวการ์ด)", "Message (first line = card title)") : t("ข้อความ", "Message")}</div>
+              <IconTextBox value={tpl} onChange={setTpl} example={defaultTpl} vars={vars} channel="discord" minRows={4} ariaLabel={t("ข้อความแจ้งเตือน", "Alert message")} />
+              {tpl !== defaultTpl && <button type="button" className="text-xs text-blue-600 hover:underline" onClick={() => setTpl(defaultTpl)}>{t("ใช้ข้อความเดิมของระบบ", "Use the default message")}</button>}
+              {card && (
+                <div className="rounded-lg border border-slate-200 p-2.5">
+                  <DiscordCardEditor value={card} onChange={setCard} doc={doc} vars={vars} buttons={["open"]} />
+                  <div className="mt-1.5 text-[11px] text-slate-500">{t("แจ้งเตือนชนิดนี้ไม่ผูกเอกสาร — ปุ่มในการ์ดมีได้แค่ “เปิดเอกสาร”", "This alert isn't tied to one document — the card can only have the “Open” button")}</div>
+                </div>
+              )}
             </div>
-            {tpl !== def.defaultTpl && <button type="button" className="text-xs text-blue-600 hover:underline" onClick={() => setTpl(def.defaultTpl)}>{t("ใช้ข้อความเดิมของระบบ", "Use the default message")}</button>}
-          </div>
-          <div>
-            <div className="text-[11px] text-slate-500 mb-1">{t("ตัวอย่างใน Discord", "Discord preview")}</div>
-            <div className="rounded-lg bg-[#313338] text-[#dbdee1] px-3 py-2 text-[13px] leading-relaxed">
-              <div className="text-white text-[13px] font-medium mb-0.5">{t("ERP บอท", "ERP bot")} <span className="text-[10px] px-1 rounded bg-[#5865f2] text-white align-middle">APP</span></div>
-              <div className="whitespace-pre-wrap break-words">{preview}</div>
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-500 mb-1">{t("ตัวอย่างใน Discord", "Discord preview")}</div>
+              {card ? <DiscordCardPreview spec={card} data={cardData ? { ...cardData, status: null } : null} doc={doc} /> : (
+                <div className="rounded-lg bg-[#313338] text-[#dbdee1] px-3 py-2 text-[13px] leading-relaxed">
+                  <div className="text-white text-[13px] font-medium mb-0.5">{t("ERP บอท", "ERP bot")} <span className="text-[10px] px-1 rounded bg-[#5865f2] text-white align-middle">APP</span></div>
+                  <IconText text={text} caps={CHANNEL_CAPS.discord} />
+                </div>
+              )}
             </div>
           </div>
-        </div>
+        </>
       )}
       <div className="flex flex-wrap items-center gap-2">
         {def.kind === "text" && <button type="button" className={`${btn} border-blue-200 text-blue-700`} disabled={!dirty || busy === "save"} onClick={() => void save()}><Icon value="i:check" /> {t("บันทึกข้อความ", "Save message")}</button>}
-        <button type="button" className={btn} disabled={!rule.channel_id || !!busy?.startsWith("test")} onClick={() => onTest(def.key, def.kind === "text" ? tpl : undefined)}><Icon value="i:send" /> {busy === `test:${def.key}` ? t("กำลังส่ง…", "Sending…") : t("ส่งทดสอบ", "Send test")}</button>
+        <button type="button" className={btn} disabled={!rule.channel_id || !!busy?.startsWith("test")} onClick={() => onTest(def.key, def.kind === "text" ? tpl : undefined, def.kind === "text" ? card : undefined)}><Icon value="i:send" /> {busy === `test:${def.key}` ? t("กำลังส่ง…", "Sending…") : t("ส่งทดสอบ", "Send test")}</button>
         {!hideClose && <button type="button" className={btn} onClick={() => void close()}>{t("ปิด", "Close")}</button>}
         {dirty && <span className="text-xs text-amber-600">{t("ยังไม่ได้บันทึก", "Not saved yet")}</span>}
       </div>

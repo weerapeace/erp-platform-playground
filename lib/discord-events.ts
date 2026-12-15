@@ -12,6 +12,10 @@ export type DiscordEventKey =
   | "task_created" | "parent_photo" | "desc_done" | "product_posted"
   | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline" | "customer_files" | "social_post_failed" | "flow_rule" | "task_review";
 
+import { buildCardMessage, cardColor, cleanCard, type DiscordCardSpec } from "@/lib/discord-card";
+import type { EvDoc } from "@/lib/doc-events";
+import { toPlainText } from "@/lib/msg-format";
+
 export type DiscordEventDef = {
   key: DiscordEventKey;
   no: number;
@@ -123,7 +127,16 @@ export type DiscordEventRule = {
   ignore_quiet: boolean;
   /** เก็บไว้ส่งเป็นสรุปวันละครั้ง (เวลา digest_time) แทนส่งทีละข้อความ */
   digest: boolean;
+  /** ส่งแบบการ์ด (ตัวแก้การ์ดกลาง DiscordCardEditor) · null = ข้อความธรรมดา · บรรทัดแรกของข้อความ = หัวการ์ด */
+  card?: DiscordCardSpec | null;
 };
+
+/** เอกสารที่เหตุการณ์นี้เกี่ยวข้อง (ตัวแก้การ์ดกลางใช้เลือกสี/ช่อง) — ไม่ผูกเอกสารจริง ปุ่มในการ์ดจึงมีแค่ "เปิดเอกสาร" */
+const EVENT_DOC: Partial<Record<DiscordEventKey, EvDoc>> = {
+  task_created: "task", desc_done: "task", product_posted: "task", task_review: "task", flow_rule: "task",
+  calendar_due: "post", calendar_posted: "post", content_album: "post", social_post_failed: "post",
+};
+export const discordEventDoc = (key: DiscordEventKey): EvDoc => EVENT_DOC[key] ?? "task";
 export type DiscordQuiet = { on: boolean; from: string; to: string; /** 0 = อาทิตย์ … 6 = เสาร์ (วันของ "เวลาเริ่ม") */ days: number[] };
 export type DiscordEventSettings = {
   rules: Record<DiscordEventKey, DiscordEventRule>;
@@ -160,6 +173,7 @@ export function cleanRule(v: unknown): DiscordEventRule {
     template: tpl,
     ignore_quiet: o.ignore_quiet === true,
     digest: o.digest === true,
+    card: o.card ? cleanCard(o.card) ?? null : null,
   };
 }
 
@@ -250,7 +264,20 @@ const firstLine = (s: string) => s.split("\n").find((l) => l.trim() && !/^🔗/.
 export type OutboxItem = { id: string; event_key: string; vars: Record<string, unknown>; link: string | null; created_at: string };
 
 /** 1 รายการ = ข้อความเต็มตามแม่แบบ · หลายรายการ (ช่วงเงียบ/สรุปรายวัน/ส่งพร้อมกัน) = ข้อความรวม 1 ข้อความ */
-export function buildDiscordMessage(def: DiscordEventDef, rule: Pick<DiscordEventRule, "template"> | null, items: OutboxItem[], opts: { digest?: boolean; test?: boolean } = {}) {
+/** ข้อความ (แทนตัวแปรแล้ว) → หัว/เนื้อ/ช่อง ของการ์ด — อีโมจิของบอทในหัวการ์ดไม่ขึ้น → ย้ายไปต้นเนื้อหา */
+export function eventCardParts(text: string, spec: DiscordCardSpec, vars: Record<string, unknown>): { title: string; body: string; fields: { name: string; value: string }[] } {
+  const lines = text.split("\n");
+  const i = lines.findIndex((l) => l.trim());
+  let title = i >= 0 ? lines[i].trim() : "";
+  let body = (i >= 0 ? lines.slice(i + 1) : []).join("\n").trim();
+  const appEmoji = /<a?:\w+:\d+>/g;
+  const moved = title.match(appEmoji);
+  if (moved) { title = title.replace(appEmoji, "").replace(/\s{2,}/g, " ").trim(); body = `${moved.join("")} ${body}`.trim(); }
+  const fields = spec.fields.map((f) => ({ name: f.name, value: renderDiscordTemplate(f.value, vars) }));
+  return { title: title.replace(/^#+\s*/, "").slice(0, 240), body, fields };
+}
+
+export function buildDiscordMessage(def: DiscordEventDef, rule: Pick<DiscordEventRule, "template" | "card"> | null, items: OutboxItem[], opts: { digest?: boolean; test?: boolean } = {}) {
   const tpl = templateOf(def, rule);
   const tag = opts.test ? "🧪 ทดสอบ · " : "";
   if (items.length === 1 && !opts.digest) {
@@ -261,6 +288,11 @@ export function buildDiscordMessage(def: DiscordEventDef, rule: Pick<DiscordEven
     if (card && typeof card === "object" && (Array.isArray(card.embeds) || typeof card.content === "string" || (typeof card.flags === "number" && Array.isArray(card.components)))) {
       const users = Array.isArray(card.allowed_mentions?.users) ? (card.allowed_mentions!.users as unknown[]).filter((u): u is string => typeof u === "string" && /^\d{5,25}$/.test(u)).slice(0, 20) : [];
       return { ...card, allowed_mentions: users.length ? { parse: [] as string[], users } : { parse: [] as string[] } };
+    }
+    if (rule?.card && def.kind === "text") {
+      const vars = { ...it.vars, link: it.link ?? "" };
+      const p = eventCardParts(renderDiscordTemplate(tpl, vars), rule.card, vars);
+      return buildCardMessage({ spec: rule.card, ...p, color: cardColor(rule.card, null), open: it.link, test: opts.test });
     }
     return { content: cut(tag + renderDiscordTemplate(tpl, { ...it.vars, link: it.link ?? "" }), 2000), allowed_mentions: { parse: [] as string[] } };
   }
@@ -278,5 +310,5 @@ export function buildDiscordMessage(def: DiscordEventDef, rule: Pick<DiscordEven
 export function outboxSummary(item: Pick<OutboxItem, "event_key" | "vars">, rule?: Pick<DiscordEventRule, "template"> | null): string {
   const def = discordEventDef(item.event_key);
   if (!def || def.kind === "card") return String(item.vars.summary ?? def?.label ?? item.event_key);
-  return cut(firstLine(renderDiscordTemplate(templateOf(def, rule ?? null), { ...item.vars, link: "" })), 160);
+  return cut(firstLine(toPlainText(renderDiscordTemplate(templateOf(def, rule ?? null), { ...item.vars, link: "" })).replace(/\{i:[a-z0-9-]+\}\s?/g, "")), 160);
 }

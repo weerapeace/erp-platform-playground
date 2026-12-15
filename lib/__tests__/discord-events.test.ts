@@ -87,3 +87,20 @@ describe("ข้อความ", () => {
     }
   });
 });
+
+describe("ข้อความแต่งด้วยช่องพิมพ์กลาง + การ์ด (2026-12-15)", () => {
+  it("อีโมจิในข้อความเดิม → ไอคอนเส้น", async () => {
+    const { emojiToIconTokens } = await import("@/lib/msg-icons");
+    expect(emojiToIconTokens("🆕 งานใหม่\n🔗 {link}")).toBe("{i:sparkles} งานใหม่\n{i:link} {link}");
+  });
+  it("กฎแบบการ์ด → ส่งเป็นการ์ด หัว = บรรทัดแรก · ปุ่มเปิดเอกสาร", async () => {
+    const { DISCORD_EVENTS, buildDiscordMessage, cleanRule } = await import("@/lib/discord-events");
+    const def = DISCORD_EVENTS.find((e) => e.key === "task_created")!;
+    const rule = cleanRule({ template: "งานใหม่ {task_no}\nแบรนด์ {brand}", card: { layout: "card", color: "status", image: false, fields: [{ name: "ผู้รับ", value: "{assignees}" }], buttons: ["open"] } });
+    expect(rule.card?.layout).toBe("card");
+    const m = buildDiscordMessage(def, rule, [{ id: "x", event_key: "task_created", vars: { task_no: "T-1", brand: "LM", assignees: "Patty" }, link: "https://a.b/tasks", created_at: "" }]) as { embeds?: { title?: string; description?: string; fields?: { value: string }[] }[] };
+    expect(m.embeds?.[0].title).toBe("งานใหม่ T-1");
+    expect(m.embeds?.[0].description).toBe("แบรนด์ LM");
+    expect(m.embeds?.[0].fields?.[0].value).toBe("Patty");
+  });
+});

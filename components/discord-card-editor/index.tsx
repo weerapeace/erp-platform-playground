@@ -21,13 +21,14 @@ export { IconTextBox, IconText, MsgIconPanel, useMsgFontLink } from "./icon-text
 
 export type CardPreviewData = { title: string; body: string; fields: CardField[]; image?: string | null; status?: string | null; print?: string | null };
 
-export function DiscordCardEditor({ value, onChange, doc, vars = [] }: { value: DiscordCardSpec; onChange: (v: DiscordCardSpec) => void; doc: EvDoc; vars?: { key: string; th: string; en: string }[] }) {
+/** buttons = ปุ่มที่ใช้ได้ในที่นี้ (ไม่ส่ง = ทุกปุ่ม · แจ้งเตือนที่ไม่ผูกเอกสาร = ["open"]) */
+export function DiscordCardEditor({ value, onChange, doc, vars = [], buttons }: { value: DiscordCardSpec; onChange: (v: DiscordCardSpec) => void; doc: EvDoc; vars?: { key: string; th: string; en: string }[]; buttons?: CardButton[] }) {
   const t = useT();
   const set = (p: Partial<DiscordCardSpec>) => onChange({ ...value, ...p });
   const d = EV_DOCS[doc];
   const targets = confirmTargets(doc);
   const layoutOpts: ChoiceOption<CardLayout>[] = (Object.keys(CARD_LAYOUTS) as CardLayout[]).map((k) => ({ key: k, label: CARD_LAYOUTS[k].th, label_en: CARD_LAYOUTS[k].en, icon: CARD_LAYOUTS[k].icon }));
-  const btnOpts: ChoiceOption<CardButton>[] = CARD_BUTTON_KEYS.map((k) => ({
+  const btnOpts: ChoiceOption<CardButton>[] = CARD_BUTTON_KEYS.filter((k) => !buttons || buttons.includes(k)).map((k) => ({
     key: k, label: CARD_BUTTONS[k].th, label_en: CARD_BUTTONS[k].en, icon: CARD_BUTTONS[k].icon,
     disabled: (k === "confirm" && !targets.length) || (k === "pdf" && !d.print),
     title: k === "confirm" && !targets.length ? t("เอกสารชนิดนี้ยังไม่มีประตูเปลี่ยนสถานะ", "This document type has no status gate yet") : k === "pdf" && !d.print ? t("เอกสารชนิดนี้ไม่มีหน้าพิมพ์", "No print page for this document") : undefined,

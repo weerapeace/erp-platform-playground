@@ -16,6 +16,7 @@ import { RoomSelect, RuleEditor, type Channel, type RowState } from "@/app/admin
 import { apiFetch } from "@/lib/api";
 import { DISCORD_EVENTS, type DiscordEventKey, type DiscordEventRule, type DiscordEventSettings } from "@/lib/discord-events";
 import type { BuiltinChannel } from "@/lib/builtin-alerts";
+import type { DiscordCardSpec } from "@/lib/discord-card";
 
 export type BuiltinEditTarget = { label: string; ch: BuiltinChannel; /** เปิดมาที่ช่องเลือกห้อง (ยังไม่ได้ตั้งห้อง) */ focusRoom?: boolean };
 type EvData = { settings: DiscordEventSettings; cards: Record<string, RowState> };
@@ -103,12 +104,12 @@ export function BuiltinAlertPopup({ target, can, others, onClose, onChanged, onB
       ? t(`${target.label} + อีก ${n} รายการ → #${c.name} (เปิดแจ้งแล้ว)`, `${target.label} + ${n} more → #${c.name} (turned on)`)
       : t(`${target.label} → #${c.name}${firstTime ? " (เปิดแจ้งแล้ว)" : ""}`, `${target.label} → #${c.name}${firstTime ? " (turned on)" : ""}`));
   };
-  const test = async (k: DiscordEventKey, template?: string | null) => {
+  const test = async (k: DiscordEventKey, template?: string | null, card?: DiscordCardSpec | null) => {
     const r = rowOf(k);
     if (!r.channel_id) { toast.warning(t("เลือกห้องก่อน", "Pick a channel first")); return; }
     setBusy(`test:${k}`);
     try {
-      await apiFetch("/api/admin/discord/events", { method: "POST", headers: JSON_HDR, body: JSON.stringify({ action: "test", key: k, template }) }).then(jsonOf);
+      await apiFetch("/api/admin/discord/events", { method: "POST", headers: JSON_HDR, body: JSON.stringify({ action: "test", key: k, template, ...(card !== undefined ? { card } : {}) }) }).then(jsonOf);
       toast.success(t(`ส่งตัวอย่างเข้า #${r.channel_name ?? "ห้อง"} แล้ว — เปิด Discord ดูได้เลย`, `Test sent to #${r.channel_name ?? "channel"} — check Discord`));
     } catch (e) { toast.error(e instanceof Error ? t(e.message, "Couldn't send") : t("ส่งไม่สำเร็จ", "Couldn't send")); } finally { setBusy(null); }
   };
@@ -188,7 +189,7 @@ export function BuiltinAlertPopup({ target, can, others, onClose, onChanged, onB
           )}
           {channels.length === 0 && <div className="mt-1 text-[11.5px] text-amber-700">{t("บอทยังไม่เห็นห้องไหน — เชิญบอทเข้าเซิร์ฟเวอร์ที่หน้า Discord ก่อน", "The bot sees no channels yet — invite it from the Discord page first")}</div>}
         </div>
-        {can && <RuleEditor def={def} rule={r} channels={channels} busy={busy} hideClose onDirty={setDirty} onTest={(k, tpl) => void test(k, tpl)}
+        {can && <RuleEditor def={def} rule={r} channels={channels} busy={busy} hideClose onDirty={setDirty} onTest={(k, tpl, cd) => void test(k, tpl, cd)}
           onSave={(k, p, msg) => setRule(k, p, msg)} onClose={onClose} />}
       </div>
     );

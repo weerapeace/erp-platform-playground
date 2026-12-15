@@ -69,6 +69,21 @@ export const iconsIn = (text: string): string[] => [...new Set([...text.matchAll
 export function replaceIcons(text: string, fn: (key: string) => string): string {
   return text.replace(ICON_TOKEN_RE, (_, k: string) => (isMsgIcon(k) ? fn(k) : ""));
 }
+/** อีโมจิที่ข้อความเดิมของระบบใช้ แต่ตารางความหมายไม่มีคู่ตรง */
+const EMOJI_TO_ICON_EXTRA: Record<string, string> = { "🆕": "sparkles", "🔗": "link", "📣": "bell", "📥": "package", "📺": "device-tv", "🛍": "shopping-cart", "⏰": "alarm", "⚠": "alert-triangle", "✅": "circle-check", "🔔": "bell", "🖼": "photo", "📅": "calendar", "📸": "photo", "🧪": "flask" };
+const EMOJI_TO_ICON: [string, string][] = (() => {
+  const m = new Map<string, string>();
+  const norm = (e: string) => e.replace(/\uFE0F/g, "");
+  for (const [e, k] of Object.entries(EMOJI_TO_ICON_EXTRA)) if (isMsgIcon(k)) m.set(norm(e), k);
+  for (const [k, e] of BY_ICON) if (e && !m.has(norm(e)) && isMsgIcon(k)) m.set(norm(e), k);
+  return [...m.entries()].sort((a, b) => b[0].length - a[0].length);
+})();
+/** ข้อความเดิมที่ยังใช้อีโมจิ → โทเคนไอคอนเส้น {i:key} (เปิดช่องพิมพ์กลางแล้วเห็นเป็นไอคอน · ไม่มีคู่ = คงอีโมจิไว้) */
+export function emojiToIconTokens(text: string): string {
+  let s = text.replace(/\uFE0F/g, "");
+  for (const [e, k] of EMOJI_TO_ICON) if (s.includes(e)) s = s.split(e).join(iconToken(k));
+  return s;
+}
 /** LINE / อีเมล / ในระบบ / ทีวี: ไอคอน → อีโมจิ (ไอคอนไม่มีคู่ = ตัดทิ้ง พร้อมช่องว่างหัวบรรทัด) */
 export const iconsToEmoji = (text: string): string => replaceIcons(text, iconEmoji).replace(/^ +(?=\S)/gm, "");
 

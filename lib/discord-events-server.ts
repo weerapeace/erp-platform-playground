@@ -12,10 +12,20 @@ import { after } from "next/server";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { DiscordError, discordReady, discordSend } from "@/lib/discord";
 import { loadReportChannels } from "@/lib/email-report/channels";
+import { discordIconTexts } from "@/lib/discord-emoji-server";
 import {
-  DISCORD_EVENTS_KEY, MAX_ATTEMPTS, buildDiscordMessage, cleanDiscordEventSettings, discordEventDef, isQuietAt, lastDigestBoundary, nextRetryAt,
-  type DiscordEventKey, type DiscordEventSettings, type OutboxItem,
+  DISCORD_EVENTS_KEY, MAX_ATTEMPTS, buildDiscordMessage, cleanDiscordEventSettings, discordEventDef, isQuietAt, lastDigestBoundary, nextRetryAt, templateOf,
+  type DiscordEventDef, type DiscordEventKey, type DiscordEventRule, type DiscordEventSettings, type OutboxItem,
 } from "@/lib/discord-events";
+
+/** ข้อความแต่งด้วยช่องพิมพ์กลาง ({i:key} · ตัวหนา ฯลฯ) → แบบที่ Discord อ่านได้ (อีโมจิของบอท + markdown) ก่อนแทนตัวแปร */
+async function discordReadyRule(admin: Admin, def: DiscordEventDef, rule: Pick<DiscordEventRule, "template" | "card">): Promise<Pick<DiscordEventRule, "template" | "card">> {
+  if (def.kind !== "text") return rule;
+  const tpl = templateOf(def, rule);
+  const fields = rule.card?.fields ?? [];
+  const [t2, ...vals] = await discordIconTexts(admin, [tpl, ...fields.map((f) => f.value)]).catch(() => [tpl, ...fields.map((f) => f.value)]);
+  return { template: t2, card: rule.card ? { ...rule.card, fields: fields.map((f, i) => ({ ...f, value: vals[i] ?? f.value })) } : null };
+}
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 const STALE_DAYS = 3;          // ค้างคิวนานกว่านี้ (เช่น ปิด Discord ทั้งระบบไว้) = ไม่ส่งของเก่า
@@ -125,7 +135,7 @@ export async function flushDiscordOutbox(admin: Admin, opts: { onlyIds?: string[
     const mine = items.filter((i) => ids.has(i.id));
     if (!mine.length) continue;
     try {
-      const msg = await discordSend(channelId, buildDiscordMessage(def, rule, mine, { digest: rule.digest && !opts.force }));
+      const msg = await discordSend(channelId, buildDiscordMessage(def, await discordReadyRule(admin, def, rule), mine, { digest: rule.digest && !opts.force }));
       await admin.from("erp_discord_outbox").update({ status: "sent", sent_at: new Date().toISOString(), channel_id: channelId, channel_name: chName, message_id: msg?.id ?? null, grouped: mine.length, error: null, claimed_at: null })
         .in("id", mine.map((i) => i.id));
       res.sent += mine.length; res.messages++;
@@ -155,12 +165,12 @@ export async function retryDiscordOutbox(admin: Admin, id: string): Promise<Flus
 }
 
 /** ปุ่มทดสอบต่อเรื่อง — ส่งข้อความตัวอย่าง (ป้าย "ทดสอบ") เข้าห้องที่เลือก + จดประวัติ */
-export async function sendDiscordEventTest(admin: Admin, key: DiscordEventKey, channel: { id: string; name: string | null }, template: string | null, actor: string | null): Promise<void> {
+export async function sendDiscordEventTest(admin: Admin, key: DiscordEventKey, channel: { id: string; name: string | null }, template: string | null, actor: string | null, card?: DiscordEventRule["card"]): Promise<void> {
   const def = discordEventDef(key);
   if (!def || def.kind !== "text") throw new Error("เรื่องนี้ใช้ปุ่มทดสอบเดิมของระบบ");
   const item: OutboxItem = { id: "test", event_key: key, vars: def.sample, link: "https://erp.example/…", created_at: new Date().toISOString() };
   let error: string | null = null, msgId: string | null = null;
-  try { msgId = (await discordSend(channel.id, buildDiscordMessage(def, { template }, [item], { test: true })))?.id ?? null; }
+  try { msgId = (await discordSend(channel.id, buildDiscordMessage(def, await discordReadyRule(admin, def, { template, card: card ?? null }), [item], { test: true })))?.id ?? null; }
   catch (e) { error = e instanceof DiscordError ? e.message : "ส่งเข้า Discord ไม่สำเร็จ"; }
   await admin.from("erp_discord_outbox").insert({
     event_key: key, vars: { ...def.sample, test: true }, status: error ? "failed" : "sent", attempts: 1, channel_id: channel.id, channel_name: channel.name,
