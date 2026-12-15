@@ -211,6 +211,10 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     return true;
   };
   // ───── รอบ 3: กดทำทีละเรื่อง ─────
+  /** ราคา: แถวเดียวผิดกติการ้าน (เช่น ราคาปกติไม่สูงกว่าราคาลด) อย่าล็อกทั้งเรื่อง — เลือกทีละแถว/พิมพ์เองได้ ส่งจริงตรวจเฉพาะแถวที่เลือก */
+  const priceItem = items.find((i) => i.key === "price");
+  const priceOpen = !!priceItem && canPublish && !priceItem.ignored && (priceItem.sendable || (priceItem.state === "diff" && !!priceItem.cannot));
+  const canTickX = (it: DriftItem) => canTick(it) || (it.key === "price" && priceOpen);
   const optTable = items.find((i) => i.key === "options")?.table ?? [];
   /** แถวที่ยังต่าง (ไม่นับแถวที่จำไว้ว่าใช้ของร้าน) */
   const rowDiff = (k: RowKeepKey) => optTable.filter((r) => r.shop && !(k === "price" ? r.kept?.price : k === "options" ? r.kept?.name : r.kept?.image)
@@ -220,7 +224,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
   const planFor = (scope: DriftKey | "all", fill: "sys" | "shop" | null): Plan => {
     const inScope = (k: DriftKey) => scope === "all" || scope === k;
     const itemOf = (k: DriftKey) => items.find((i) => i.key === k);
-    const sendable = (k: DriftKey) => { const it = itemOf(k); return !!it && canTick(it) && canPublish && !(scope === "all" && it.note?.startsWith("ตรวจก่อนส่ง")); };
+    const sendable = (k: DriftKey) => { const it = itemOf(k); return !!it && (scope === "all" ? canTick(it) : canTickX(it)) && canPublish && !(scope === "all" && it.note?.startsWith("ตรวจก่อนส่ง")); };
     const row = { price: {}, options: {}, variant_images: {} } as RowPick;
     const slot = { images: {}, desc_images: {} } as SlotPick;
     for (const k of ROW_KEYS) if (inScope(k)) {
@@ -542,7 +546,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                       {(canEdit || canPublish) && !sending && (it.ignored || it.state === "diff" || canTick(it)) && (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {/* รอบ 3 แบบ ก: กดแล้วทำทันที (ส่งขึ้นร้านถามยืนยันก่อน) */}
-                          {canTick(it) && canPublish && !it.ignored && (
+                          {canTickX(it) && canPublish && !it.ignored && (
                             <button type="button" disabled={!!busyKey || loading} onClick={() => request(planFor(it.key, "sys"))} title={t("ส่งค่าของระบบเรื่องนี้ขึ้นร้าน (ถามยืนยันก่อน) — แถว/ช่องที่เลือก “ใช้ของร้าน” ไว้ทำตามที่เลือก", "Send the system value for this item (asks first)")}
                               className="h-6 rounded-md border border-violet-500 bg-violet-600 px-1.5 text-[11px] text-white hover:bg-violet-700 disabled:opacity-50">{t("ส่งของระบบ", "Send system")}</button>
                           )}
@@ -567,7 +571,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                     <td className="px-2 py-2 align-top break-words">
                       {it.after}
                       {it.note && <div className={`mt-1 text-[11px] ${it.note.startsWith("ตรวจก่อนส่ง") ? "inline-flex items-start gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-amber-800" : "text-slate-500"}`}>{it.note.startsWith("ตรวจก่อนส่ง") && <Icon name="warning" />}{it.note}</div>}
-                      {it.cannot && it.state !== "same" && <div className="mt-1 inline-flex items-start gap-1 text-[11px] text-amber-700"><Icon name="warning" />{it.cannot}</div>}
+                      {it.cannot && it.state !== "same" && <div className="mt-1 inline-flex items-start gap-1 text-[11px] text-amber-700"><Icon name="warning" />{it.cannot}{it.key === "price" && priceOpen ? t(" — แถวอื่นเลือก/พิมพ์ราคาส่งได้ตามปกติ (แถวนี้แก้ราคาให้ผ่านก่อน)", " — other rows can still be sent") : ""}</div>}
                       {it.rows && it.rows.length > 0 && !(it.key === "options" && it.state === "diff") && (
                         <div className="mt-1">
                           <button type="button" className="text-[11px] text-violet-700 hover:underline" onClick={() => setOpenRows((s) => { const n = new Set(s); if (n.has(it.key)) n.delete(it.key); else n.add(it.key); return n; })}>
@@ -605,10 +609,10 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                   {it.key === "options" && it.table && it.table.length > 0 && (
                     <tr><td /><td colSpan={3} className="px-2 pb-3">
                       <VariantTable rows={it.table} shopName={shopName} pick={rowPick} onPick={pickRow} looks={looks} lookBusy={lookBusy} disabled={sending}
-                        canSys={{ price: !!items.find((x) => x.key === "price")?.sendable && canPublish, options: !!items.find((x) => x.key === "options")?.sendable && canPublish, variant_images: !!items.find((x) => x.key === "variant_images")?.sendable && canPublish }}
+                        canSys={{ price: priceOpen, options: !!items.find((x) => x.key === "options")?.sendable && canPublish, variant_images: !!items.find((x) => x.key === "variant_images")?.sendable && canPublish }}
                         canShop={{ price: canEdit, variant_images: canEdit, options: canEdit && (OPT_DRAFT_SHOPS.includes(check.platform_code) || (canProd && optCentralOn)) }}
                         onUnkeep={canEdit ? (k, c) => void unkeep(k, c) : undefined} busyKey={busyKey}
-                        onRun={(a) => request(planFor(a, null))} priceEdit={priceEdit} canPriceEdit={!!items.find((x) => x.key === "price")?.sendable && canPublish}
+                        onRun={(a) => request(planFor(a, null))} priceEdit={priceEdit} canPriceEdit={!!priceItem && canPublish && !priceItem.ignored}
                         onPriceEdit={(code, v) => { setPriceEdit((m) => { const n = { ...m }; if (v == null) delete n[code]; else n[code] = v; return n; }); if (v != null) pickRow("price", [code], null); }}
                         extra={(aspect) => aspect === "options" && canEdit ? (
                           <label className={`flex items-start gap-1.5 text-[11px] ${canProd ? "text-slate-700" : "text-slate-400"}`}>
