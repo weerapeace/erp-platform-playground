@@ -15,7 +15,7 @@ import { Icon } from "@/components/icon";
 import {
   activeAnnounce, TV_FLOW_COLORS, activeScreens, activeUrgent, urgentAnimOf, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
   NO_OVERSCAN, goalStateX, goalTitle, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
-  announceAt, secondsToNext, layoutPages, nextSlide, pageSeconds, pageWidgets, tvPageCount,
+  announceAt, headForLayout, secondsToNext, layoutPages, nextSlide, pageSeconds, pageWidgets, tvPageCount,
 } from "@/lib/tv-dashboard";
 import type { DeptKey, StatusRow } from "@/lib/dept-status";
 import type { TvGoalFeed } from "@/lib/tv-goal";
@@ -436,7 +436,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const prev = screens[(i - 1 + screens.length) % screens.length];
   const next = screens[(i + 1) % screens.length];
   // หัวจอกลาง (ค้างทุกจอ) — ปิด = หัวจอเดิมในแต่ละจอแผนก
-  const head = settings.head;
+  const head = headForLayout(settings.head, cur.layout);   // ตั้งเฉพาะจอนี้ได้ (layout.head) · ไม่มี = ค่ากลาง
   const deptLook = lookForDept(settings, cur.dept);
   const qrUrl = deptLook.qr ? absoluteUrl(`/status/${cur.dept}`) : null;
   const updatedAt = cur.summary?.generatedAt ?? feed.serverTime;

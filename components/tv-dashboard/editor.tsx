@@ -26,7 +26,7 @@ import {
   TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, METRIC_LABEL, COLOR_LABEL,
   DEFAULT_ROW_FIELDS, TV_FONT_SCALE, TV_ROW_SORT_LABEL,
   clampWidget, cleanLayout, findSpot, goalTitle, layoutProblems, newWidgetId, overlaps, templateFor,
-  addPage, duplicatePage, layoutPages, movePage, moveWidgetToPage, pageOf, pageWidgets, patchPage, removePage, setRotate, tvPageCount, deptCycleSeconds,
+  addPage, duplicatePage, layoutPages, movePage, moveWidgetToPage, pageOf, pageWidgets, patchPage, removePage, setRotate, setLayoutHead, headForLayout, tvPageCount, deptCycleSeconds,
   TV_PAGE_TRANSITION_LABEL, TV_PAGE_MIN_SEC, TV_PAGE_MAX_SEC, TV_MAX_PAGES, type TvPage, type TvPageTransition,
   type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor,
   type TvFontScale, type TvRowSort,
@@ -60,7 +60,7 @@ type LayoutInfo = { draft: TvLayout | null; published: TvLayout | null; version:
 type Drag = { id: string; mode: "move" | "resize"; sx: number; sy: number; orig: TvWidget; cur: TvWidget };
 
 /** เทียบ layout (กล่อง + หน้า + เปิด/ปิดวนหน้า) */
-const sig = (l: TvLayout | null | undefined) => JSON.stringify([l?.widgets ?? [], l?.pages ?? null, l?.rotate ?? null]);
+const sig = (l: TvLayout | null | undefined) => JSON.stringify([l?.widgets ?? [], l?.pages ?? null, l?.rotate ?? null, l?.head ?? null]);
 const same = (a: TvLayout | null | undefined, b: TvLayout | null | undefined) => sig(a) === sig(b);
 const fmtTime = (s: string | null) => (s ? new Date(s).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }) : "-");
 
@@ -101,6 +101,9 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const [pageAnim, setPageAnim] = useState(false);
   /** แผงขวา "แต่งธีมเอง" · เพิ่งเผยแพร่ (ป้ายสถานะ "เผยแพร่แล้ว" จนกว่าจะแก้ต่อ) */
   const [themePanel, setThemePanel] = useState(false);
+  /** แผงขวาตามที่คลิก (เจ้าของเลือก 2026-12-15): คลิกที่ว่าง/แท็บหน้า = "page" · คลิกหัวจอ = "head" · null = ปิด (มือถือ) — PC ไม่มีอะไรเลือก = ตั้งค่าหน้า */
+  const [side, setSide] = useState<"page" | "head" | null>(null);
+  const t = useT();
   const [justPublished, setJustPublished] = useState(false);
   const dirty = !same(layout, saved);
   useEffect(() => { if (dirty) setJustPublished(false); }, [dirty]);
@@ -125,7 +128,10 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const baseLook: TvLook = own?.theme ? { ...mergedLook, theme: own.theme } : mergedLook;
   const shownLook = { ...lookFlags(baseLook, playAnim ? (own?.anim ?? baseLook.mode) : "off"), frozen: !playAnim };
   /** หัวจอกลาง: ชิ้นที่โชว์ (ร่างค่าตั้ง) + รายชื่อจอในรอบ (จอนี้อยู่ในรอบเสมอ ให้เห็นตำแหน่ง) */
-  const head: TvHead = animDraft?.head ?? DEFAULT_TV_HEAD;
+  const globalHead: TvHead = animDraft?.head ?? DEFAULT_TV_HEAD;
+  /** ค่าเฉพาะจอนี้ (layout.head) ทับค่ากลาง — แบบเดียวกับทีวี /tv */
+  const head: TvHead = headForLayout(globalHead, layout);
+  const headDirty = !!tvSet && !!animDraft && JSON.stringify(tvSet.head) !== JSON.stringify(animDraft.head);
   const rotation = (animDraft?.playlist ?? []).filter((p) => p.on || p.dept === dept).map((p) => ({ dept: p.dept, label: deptByKey(p.dept)?.label ?? p.dept }));
 
   const saveAnim = async (): Promise<boolean> => {
@@ -159,7 +165,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
     return true;
   };
   /** บันทึกค่าตั้งทีวีบางส่วน (สีประเภทงาน · ชุดหน้าตาแถว) ทันที — ไม่ทับร่างธีม/แอนิเมชันที่ลองอยู่ · audit ที่ API · ย้อนกลับได้ */
-  const saveSettingsPart = async (patch: { jobColors?: Record<string, string>; rowPresets?: TvRowPreset[] }, msg: string): Promise<boolean> => {
+  const saveSettingsPart = async (patch: { jobColors?: Record<string, string>; rowPresets?: TvRowPreset[]; head?: TvHead }, msg: string): Promise<boolean> => {
     if (!tvSet) return false;
     const keys = Object.keys(patch) as (keyof typeof patch)[];
     const prev = Object.fromEntries(keys.map((k) => [k, tvSet[k]])) as typeof patch;
@@ -169,7 +175,8 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       if (!r.ok) { toast.error(j.error ?? "บันทึกไม่สำเร็จ"); return null; }
       const s = j.settings as TvSettings;
       setTvSet(s);
-      setAnimDraft((d) => (d ? { ...d, jobColors: s.jobColors, rowPresets: s.rowPresets } : s));
+      // เฉพาะช่องที่บันทึก — ร่างธีม/แอนิเมชันที่ลองอยู่ไม่ถูกทับ
+      setAnimDraft((d) => (d ? { ...d, ...Object.fromEntries(Object.keys(p).map((k) => [k, s[k as keyof typeof p]])) } : s));
       return s;
     };
     const saved = await put(patch, tvSet);
@@ -208,7 +215,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       const start: TvLayout = lj.draft ?? lj.published ?? templateFor(d, sum);
       setInfo(lj as LayoutInfo);
       setLayout(start); setSaved(lj.draft ?? lj.published ?? { widgets: [] });
-      setPast([]); setFuture([]); setSel(null); setPg(0); setPlaying(false);
+      setPast([]); setFuture([]); setSel(null); setSide(null); setPg(0); setPlaying(false);
     } catch (e) { setLoadErr((e as Error).message); }
   }, []);
   useEffect(() => { void load(dept); }, [dept, load]);
@@ -313,7 +320,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const onPointerDown = (e: React.PointerEvent, w: TvWidget, mode: Drag["mode"]) => {
     if (tvLook || playing) return;
     e.stopPropagation();
-    setSel(w.id); setAnimPanel(false);   // คลิกกล่อง = แผงขวาเป็นค่าของกล่องนั้น
+    setSel(w.id); setAnimPanel(false); setThemePanel(false);   // คลิกกล่อง = แผงขวาเป็นค่าของกล่องนั้น
     if (e.pointerType === "touch") return;   // มือถือใช้ปุ่มลูกศร (ลากนิ้วบนจอเล็กพลาดง่าย)
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
     setDrag({ id: w.id, mode, sx: e.clientX, sy: e.clientY, orig: w, cur: w });
@@ -338,6 +345,20 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
 
   // ── หลายหน้า: เพิ่ม · ทำสำเนา · ลบ (ย้อนได้) · ตั้งชื่อ/วินาที/การเปลี่ยนหน้า · สลับลำดับ · ย้ายกล่อง · เล่นทดลอง ──
   const goPage = (i: number) => { setPlaying(false); setPageAnim(false); setPg(i); setSel(null); };
+  /** แผงขวา: ตั้งค่าหน้านี้ / ตั้งค่าหัวจอ (ปิดแผงอื่น) */
+  const openSide = (k: "page" | "head") => { if (playing) return; setSel(null); setAnimPanel(false); setThemePanel(false); setSide(k); };
+  /** หัวจอ: ตั้งเฉพาะจอนี้ (คัดลอกค่ากลางเป็นจุดเริ่ม) / กลับไปใช้ค่ากลาง — อยู่ในร่างจอ ย้อนได้ (Ctrl+Z + แจ้งผล) */
+  const setHeadScope = (own: boolean) => {
+    if (own === !!layout.head) return;
+    const before = layout;
+    commit(setLayoutHead(layout, own ? globalHead : null));
+    if (!own) toast.undo(t("กลับไปใช้หัวจอค่ากลางแล้ว (ยังไม่บันทึกร่าง)", "Back to the shared header (draft not saved yet)"), () => { commit(before); });
+  };
+  const setHead = (h: TvHead) => {
+    if (layout.head) commit(setLayoutHead(layout, h));
+    else if (animDraft) setAnimDraft({ ...animDraft, head: h });
+  };
+  const saveHead = () => (animDraft ? saveSettingsPart({ head: animDraft.head }, t("บันทึกหัวจอแล้ว (ทุกจอเปลี่ยนภายใน 1 นาที)", "Header saved (all screens update within 1 minute)")) : Promise.resolve(false));
   const pageAdd = () => {
     const next = addPage(layout);
     if (!next) { toast.warning(`มีได้สูงสุด ${TV_MAX_PAGES} หน้า`); return; }
@@ -396,7 +417,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       const k = shortcutKey(e).toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); redo(); return; }
-      if (!sel) return;
+      if (!sel) { if (e.key === "Escape" && side) setSide(null); return; }
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeWidget(sel); return; }
       if (e.key === "Escape") { setSel(null); return; }
       const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -550,11 +571,14 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
     else setAnimDraft({ ...animDraft, look: { ...animDraft.look, theme: own.theme ?? animDraft.look.theme }, playlist: animDraft.playlist.map((p) => { if (p.dept !== dept) return p; const n = { ...p }; delete n.theme; return n; }) });
   };
   const openThemePanel = () => { setThemePanel(true); setAnimPanel(false); setSel(null); };
-  const panelOpen = !!selected || animPanel || themePanel;
+  /** มือถือ: แผ่นเลื่อนขึ้นเปิดเมื่อมีอะไรถูกเลือก (กล่อง · หัวจอ · ที่ว่าง/แท็บหน้า · ธีม · แอนิเมชัน) */
+  const panelOpen = !!selected || animPanel || themePanel || side !== null;
+  const sideNow: "page" | "head" = side ?? "page";
 
   const extraMenu = [
     { label: tvLook ? "กลับโหมดจัดวาง" : "ดูแบบทีวี (ซ่อนเส้นช่อง)", icon: "i:device-tv", onClick: () => setTvLook((v) => !v) },
     { label: "ตั้งค่าแอนิเมชันจอนี้", icon: "i:adjustments", onClick: () => { setAnimPanel(true); setThemePanel(false); setSel(null); setPlayAnim(true); } },
+    { label: t("ตั้งค่าหัวจอ", "Header settings"), icon: "i:device-desktop", onClick: () => openSide("head") },
     { label: "ลองจอเด้ง", icon: "i:bell", onClick: tryPop },
     { label: `ประวัติเวอร์ชัน (${info.versions.length})`, icon: "i:history", onClick: () => setShowVersions((v) => !v) },
     { label: "ทำซ้ำ (Ctrl+Shift+Z)", icon: "i:arrow-forward-up", onClick: redo },
@@ -632,7 +656,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                 </button>
               ))}
             </div>
-            <div className="mt-auto rounded-[10px] bg-[#F9FAFB] p-3 text-[13px] leading-relaxed text-[#6B7280]">คลิกกล่องบนจอเพื่อตั้งค่า<br />ลากกล่องเพื่อย้าย · ลากจุดน้ำเงินมุมขวาล่างเพื่อปรับขนาด หรือใช้ปุ่มลูกศรในแท็บ ตำแหน่ง</div>
+            <div className="mt-auto rounded-[10px] bg-[#F9FAFB] p-3 text-[13px] leading-relaxed text-[#6B7280]">{t("คลิกกล่องบนจอเพื่อตั้งค่า · คลิกหัวจอ = ตั้งค่าหัวจอ · คลิกที่ว่าง = ตั้งค่าหน้า", "Click a box to set it up · header = header settings · empty space = page settings")}<br />ลากกล่องเพื่อย้าย · ลากจุดน้ำเงินมุมขวาล่างเพื่อปรับขนาด หรือใช้ปุ่มลูกศรในแท็บ ตำแหน่ง</div>
           </div>
         )}
 
@@ -672,17 +696,19 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
 
           <PageBar pages={pages} cp={cp} counts={pages.map((_, i) => pageWidgets(layout, i).length)} rotate={layout.rotate !== false}
             playing={playing} remain={remain} playlistSec={own?.seconds ?? 30} cycleSec={deptCycleSeconds(layout, own?.seconds ?? 30)}
-            onPick={goPage} onAdd={pageAdd} onDup={pageDup} onDel={() => void pageDel()} onMove={pageMove} onPatch={pagePatch} onTransAll={pageTransAll}
-            onRotate={(on) => commit(setRotate(layout, on))} onPlay={togglePlay}>
+            onPick={goPage} onAdd={pageAdd} onPlay={togglePlay} onOpen={() => openSide("page")} pageOpen={!selected && !animPanel && !themePanel && side === "page"}>
             <div className="overflow-hidden rounded-[14px] border border-[#E5E7EB] bg-slate-900" onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}>
               <TvStage onScale={setScale}>
                 <TvClockEnvProvider value={{ shift: animDraft?.shift ?? DEFAULT_TV_SHIFT, logo: brand?.logo ?? null }}>
                 <TvLookProvider look={shownLook}>
                 <TvRowCtxProvider value={{ jobColors: animDraft?.jobColors ?? tvSet?.jobColors }}>
                 <TvTodayProvider value={goalToday}><TvGoalFeedProvider value={goalFeed}>
-                <div className="absolute inset-0 overflow-hidden" style={{ background: tvPageBg(shownLook) }} onPointerDown={() => setSel(null)}>
+                <div className="absolute inset-0 overflow-hidden" style={{ background: tvPageBg(shownLook) }} onPointerDown={() => { if (!tvLook) openSide("page"); }}>
                   <TvLookStyles />
                   {shownLook.grid && <GridLayer />}
+                  {/* คลิกหัวจอ = แผงขวา "ตั้งค่าหัวจอ" (เจ้าของเลือก 2026-12-15) */}
+                  <div className={tvLook ? "" : "cursor-pointer"} title={tvLook ? undefined : t("คลิกเพื่อตั้งค่าหัวจอ", "Click to set up the header")}
+                    onPointerDown={(e) => { if (tvLook) return; e.stopPropagation(); openSide("head"); }}>
                   {head.on ? (
                     <TvTopBar look={shownLook} head={head} brand={brand} now={now} cur={{ dept, label: def.label, icon: def.icon }}
                       screens={rotation} nextIn={multiPage ? (playing ? remain : pages[cp].seconds) : own?.seconds ?? 30} updatedAt={summary?.generatedAt}
@@ -692,6 +718,10 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                     <TvHeader title={def.label} icon={def.icon} updatedAt={summary?.generatedAt} now={now}
                       ticker={shownLook.ticker ? tickerTextOf(summary) : null} qr={shownLook.qr ? absoluteUrl(`/status/${dept}`) : null} />
                   )}
+                  {!tvLook && side === "head" && !selected && !animPanel && !themePanel && (
+                    <div className="pointer-events-none absolute inset-x-0 top-0 outline outline-[8px] -outline-offset-[8px] outline-blue-500" style={{ height: HEAD_H, zIndex: 6 }} />
+                  )}
+                  </div>
                   {!tvLook && !playAnim && !playing && <GridLines />}
                   <TvPageLayer pageKey={`${dept}|${cp}`} transition={pages[cp].transition} animate={playing && pageAnim}>
                   {shown.map((w) => {
@@ -737,7 +767,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                   <button key={t} type="button" onClick={() => addWidget(t)} className="h-10 flex-none whitespace-nowrap rounded-[10px] border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]">+ {WIDGET_DEFS[t].label}</button>
                 ))}
               </div>
-              {!panelOpen && <div className="py-6 text-center text-[13px] leading-relaxed text-[#6B7280]">แตะกล่องบนจอเพื่อตั้งค่า<br />แผงตั้งค่าจะเลื่อนขึ้นจากด้านล่าง</div>}
+              {!panelOpen && <div className="py-6 text-center text-[13px] leading-relaxed text-[#6B7280]">{t("แตะกล่อง · หัวจอ · ที่ว่าง หรือแท็บหน้า เพื่อตั้งค่า", "Tap a box, the header, empty space or a page tab to set it up")}<br />{t("แผงตั้งค่าจะเลื่อนขึ้นจากด้านล่าง", "Settings slide up from the bottom")}</div>}
             </div>
           )}
 
@@ -765,13 +795,18 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
             ) : animPanel ? (
               <AnimPanel dept={dept} deptLabel={def.label} draft={animDraft} dirty={animDirty} onChange={setAnimDraft}
                 onReset={() => setAnimDraft(tvSet)} onSave={saveAnim} onClose={() => setAnimPanel(false)} />
+            ) : !selected && sideNow === "head" ? (
+              <HeadPanel head={head} own={!!layout.head} deptLabel={def.label} ready={!!animDraft} dirty={headDirty}
+                onChange={setHead} onScope={setHeadScope} onReset={() => { if (animDraft && tvSet) setAnimDraft({ ...animDraft, head: tvSet.head }); }}
+                onSave={saveHead} onClose={() => setSide(null)} />
             ) : !selected ? (
-              <div className="my-auto text-center text-sm leading-[1.7] text-[#6B7280]">
-                <div className="mx-auto mb-3 h-12 w-12 rounded-[14px] bg-[#F3F4F6]" />
-                เลือกกล่องบนจอ<br />หรือกด เพิ่มกล่อง ทางซ้าย
-              </div>
+              <PagePanel pages={pages} cp={cp} widgets={shown} rotate={layout.rotate !== false} playing={playing}
+                playlistSec={own?.seconds ?? 30} cycleSec={deptCycleSeconds(layout, own?.seconds ?? 30)}
+                onPatch={pagePatch} onTransAll={pageTransAll} onRotate={(on) => commit(setRotate(layout, on))}
+                onDup={pageDup} onDel={() => void pageDel()} onMove={pageMove}
+                onPickBox={(id) => { setSel(id); setSide("page"); }} onClose={() => setSide(null)} />
             ) : (
-              <TvGoalEditorProvider value={goalFeed}><WidgetPanel key={selected.id} kit={rowKit} w={selected} dept={dept} deptLabel={def.label} cards={cards} summary={summary} layout={layout}
+              <TvGoalEditorProvider value={goalFeed}><WidgetPanel onBack={() => { setSel(null); setSide("page"); }} key={selected.id} kit={rowKit} w={selected} dept={dept} deptLabel={def.label} cards={cards} summary={summary} layout={layout}
                 onPatch={(p) => patchWidget(selected.id, p)} onNudge={(dx, dy, dw, dh) => nudge(selected.id, dx, dy, dw, dh)}
                 onRemove={() => removeWidget(selected.id)} onDuplicate={() => duplicate(selected.id)}
                 pages={pages} onMovePage={(to) => widgetToPage(selected.id, to)}
@@ -894,7 +929,9 @@ function Field({ label, children, hint }: { label: string; children: React.React
 
 /** แผงตั้งค่ากล่องที่เลือก (เจ้าของเลือก 2026-12-08 ข้อ 1-5,7)
  *  ข้อมูล · แสดงอะไร (ช่องในแถว + เรียง + กรองหลายสถานะ/แบรนด์) · เป้า · หน้าตา (ขนาดตัวอักษร/สี) · ตำแหน่ง/ขนาด (ปุ่ม + พิมพ์เลข) · คัดลอกไปจออื่น */
-function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, pages, onMovePage, clock }: {
+function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, onBack, pages, onMovePage, clock }: {
+  /** "← กลับไปตั้งค่าหน้า" */
+  onBack: () => void;
   /** กล่องนาฬิกา: เวลางานกลาง + ค่าเริ่มต้นกล่องใหม่ (clock-settings.tsx) */
   clock: { shift: TvSettings["shift"] | null; clockDef: TvClock | null; saveDef?: (c: TvClock | null) => Promise<boolean> };
   /** แถวรายการ: สีประเภทงาน + ชุดหน้าตาแถว (ค่าตั้งทีวี) */
@@ -930,6 +967,7 @@ function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch,
     <div className="flex flex-1 flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
+          <button type="button" onClick={onBack} className="mb-0.5 text-xs font-medium text-[#2563EB] hover:underline">← {t("กลับไปตั้งค่าหน้า", "Back to page settings")}</button>
           <div className="text-xs text-[#6B7280]">กำลังตั้งค่า · {d.label} {w.w}×{w.h} ช่อง</div>
           <div className="truncate text-base font-semibold">{w.title || (w.type === "goal" ? goalTitle(w) : d.label)}</div>
         </div>
@@ -1430,39 +1468,39 @@ function AnimPanel({ dept, deptLabel, draft, dirty, onChange, onReset, onSave, o
   );
 }
 
-/** หลายหน้าของจอแผนก (รอบ 1 · ตามดีไซน์ "หน้าจัดจอทีวี")
- *  แถวบน: แท็บหน้า (ชื่อ · วิ) + เพิ่มหน้า · ดูตัวอย่างสไลด์ → จอ (children) → แถบเล่น → ชื่อหน้า/แสดงนาน/ทำสำเนา/ลบ/สรุป → วนอัตโนมัติ + การเปลี่ยนหน้า
- *  ทุกปุ่มผ่าน commit ของหน้าจัดจอ → ย้อนกลับ (Ctrl+Z) ได้ทุกอย่าง */
-function PageBar({ pages, cp, counts, rotate, playing, remain, playlistSec, cycleSec, onPick, onAdd, onDup, onDel, onMove, onPatch, onTransAll, onRotate, onPlay, children }: {
+/** หลายหน้าของจอแผนก — แถบบนจอ (ย่อให้จอได้ที่มากขึ้น · เจ้าของเลือก 2026-12-15)
+ *  แถวบน: แท็บหน้า (ชื่อ · วิ) + เพิ่มหน้า · ดูตัวอย่างสไลด์ → จอ (children) → แถบเล่น → บรรทัดสรุปหน้านี้ 1 บรรทัด
+ *  ค่าของหน้า (ชื่อ · วินาที · การเปลี่ยนหน้า · วนหน้า · ทำสำเนา · ลบ · เลื่อน) ย้ายไปแผงขวา "ตั้งค่าหน้านี้" (PagePanel)
+ *  กดแท็บหน้า / บรรทัดสรุป = เปิดแผง "ตั้งค่าหน้านี้" */
+function PageBar({ pages, cp, counts, rotate, playing, remain, playlistSec, cycleSec, onPick, onAdd, onPlay, onOpen, pageOpen, children }: {
   pages: TvPage[]; cp: number; counts: number[]; rotate: boolean; playing: boolean; remain: number;
   /** วินาทีในรายการวน (ใช้เมื่อหน้าเดียว) · cycleSec = เวลาจอนี้ทั้งรอบบนทีวี */
   playlistSec: number; cycleSec: number;
-  onPick: (i: number) => void; onAdd: () => void; onDup: () => void; onDel: () => void; onMove: (dir: -1 | 1) => void;
-  onPatch: (p: Partial<TvPage>) => void; onTransAll: (t: TvPageTransition) => void; onRotate: (on: boolean) => void; onPlay: () => void;
+  onPick: (i: number) => void; onAdd: () => void; onPlay: () => void;
+  /** เปิดแผง "ตั้งค่าหน้านี้" · pageOpen = แผงนั้นเปิดอยู่ (ไฮไลต์บรรทัดสรุป) */
+  onOpen: () => void; pageOpen: boolean;
   children: React.ReactNode;
 }) {
+  const t = useT();
   const p = pages[cp];
   const multi = pages.length > 1;
-  const [name, setName] = useState(p.name);
-  useEffect(() => { setName(p.name); }, [p.name, cp]);
-  const saveName = () => { const v = name.trim(); if (v && v !== p.name) onPatch({ name: v }); else setName(p.name); };
-  const btn = "h-[34px] rounded-lg border border-[#E5E7EB] bg-white px-3 text-[13px] text-[#374151] disabled:opacity-40";
-  const card = "flex flex-wrap items-center gap-3.5 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5";
   const sec = multi ? p.seconds : playlistSec;
+  const cycle = multi ? (rotate ? cycleSec : playlistSec) : playlistSec;
   return (
     <>
       <div className="flex items-center gap-2">
-        <div className="min-w-0">
-          <ScrollTabs ariaLabel="หน้าของจอนี้" activeKey={String(cp)} onChange={(k) => { if (!playing) onPick(Number(k)); }}
-            items={pages.map((q, i) => ({ key: String(i), label: `${q.name} · ${multi ? q.seconds : playlistSec} วิ`, title: `${counts[i]} กล่อง` }))} />
+        {/* คลิกแท็บ (รวมแท็บที่เปิดอยู่) = เปิดแผงตั้งค่าหน้านี้ */}
+        <div className="min-w-0" onClickCapture={() => { if (!playing) onOpen(); }}>
+          <ScrollTabs ariaLabel={t("หน้าของจอนี้", "Pages of this screen")} activeKey={String(cp)} onChange={(k) => { if (!playing) { onPick(Number(k)); onOpen(); } }}
+            items={pages.map((q, i) => ({ key: String(i), label: `${q.name} · ${multi ? q.seconds : playlistSec} ${t("วิ", "s")}`, title: t(`${counts[i]} กล่อง`, `${counts[i]} boxes`) }))} />
         </div>
-        <button type="button" aria-label="เพิ่มหน้า" onClick={onAdd} disabled={playing || pages.length >= TV_MAX_PAGES}
-          className="h-[34px] flex-none rounded-[9px] border border-dashed border-[#93C5FD] bg-[#F8FBFF] px-3 text-[13px] text-[#1D4ED8] disabled:opacity-40">+ เพิ่มหน้า</button>
+        <button type="button" aria-label={t("เพิ่มหน้า", "Add page")} onClick={onAdd} disabled={playing || pages.length >= TV_MAX_PAGES}
+          className="h-[34px] flex-none rounded-[9px] border border-dashed border-[#93C5FD] bg-[#F8FBFF] px-3 text-[13px] text-[#1D4ED8] disabled:opacity-40">+ {t("เพิ่มหน้า", "Add page")}</button>
         <span className="flex-1" />
         {multi && (
           <button type="button" onClick={onPlay}
             className={`h-[34px] flex-none rounded-[9px] border px-3.5 text-[13px] font-semibold ${playing ? "border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]" : "border-[#BBF7D0] bg-[#F0FDF4] text-[#166534]"}`}>
-            {playing ? "■ หยุดเล่น" : "▶ ดูตัวอย่างสไลด์ (เร็ว 5 เท่า)"}
+            {playing ? `■ ${t("หยุดเล่น", "Stop")}` : <>▶ {t("ดูตัวอย่างสไลด์", "Preview slides")}<span className="max-sm:hidden"> {t("(เร็ว 5 เท่า)", "(5× speed)")}</span></>}
           </button>
         )}
       </div>
@@ -1471,47 +1509,149 @@ function PageBar({ pages, cp, counts, rotate, playing, remain, playlistSec, cycl
 
       {playing && (
         <div className="flex flex-col gap-1.5">
-          <div className="flex justify-between text-[13px] text-[#166534]"><span>กำลังเล่น · หน้า {cp + 1}/{pages.length} · {p.name}</span><span>หน้าถัดไปเลื่อนอัตโนมัติ</span></div>
+          <div className="flex justify-between text-[13px] text-[#166534]"><span>{t("กำลังเล่น", "Playing")} · {t("หน้า", "page")} {cp + 1}/{pages.length} · {p.name}</span><span>{t("หน้าถัดไปเลื่อนอัตโนมัติ", "Next page moves on its own")}</span></div>
           <div className="h-1.5 rounded-full bg-[#E5E7EB]"><div className="h-1.5 rounded-full bg-[#2563EB] transition-[width] duration-200 ease-linear" style={{ width: `${Math.round((100 * remain) / p.seconds)}%` }} /></div>
         </div>
       )}
 
-      <div className={card}>
-        <label className="flex items-center gap-2 text-[13px] text-[#374151]">ชื่อหน้า
-          <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-            className="h-[34px] w-[140px] rounded-lg border border-[#D1D5DB] px-2.5 text-[13px]" />
-        </label>
-        <div className="flex items-center gap-2 text-[13px] text-[#374151]">แสดงนาน
-          <StepInput value={sec} onChange={(v) => { if (v != null) onPatch({ seconds: v }); }} step={5} min={TV_PAGE_MIN_SEC} max={TV_PAGE_MAX_SEC} integer unit="วิ"
-            disabled={!multi} className="h-[34px] w-28" ariaLabel="วินาทีที่หน้านี้โชว์" />
-        </div>
-        <button type="button" onClick={onDup} disabled={playing || pages.length >= TV_MAX_PAGES} className={btn}>ทำสำเนาหน้า</button>
-        <button type="button" onClick={onDel} disabled={playing || !multi} className="h-[34px] rounded-lg border border-[#FECACA] bg-white px-3 text-[13px] text-[#DC2626] disabled:opacity-40">ลบหน้า</button>
-        {multi && <>
-          <IconBtn icon="i:chevron-left" label="เลื่อนหน้านี้ไปซ้าย" onClick={() => onMove(-1)} disabled={playing || cp === 0} />
-          <IconBtn icon="i:chevron-right" label="เลื่อนหน้านี้ไปขวา" onClick={() => onMove(1)} disabled={playing || cp === pages.length - 1} />
-        </>}
-        <span className="flex-1" />
-        <span className="text-xs text-[#6B7280]" title={multi ? (rotate ? `จอนี้โชว์รวม ${cycleSec} วินาที แล้วไปแผนกถัดไป` : `ทีวีค้างหน้า 1 นาน ${playlistSec} วิ (ตามรายการวน)`) : "หน้าเดียว — เวลาตามรายการวน"}>
-          {pages.length} หน้า · วนครบรอบ {multi ? (rotate ? cycleSec : playlistSec) : playlistSec} วินาที
+      {/* บรรทัดสรุปหน้านี้ (แทนการ์ด 2 ใบเดิม) — กดเพื่อตั้งค่า */}
+      <button type="button" onClick={onOpen} disabled={playing} title={t("ตั้งค่าหน้านี้", "Page settings")}
+        className={`flex min-h-9 w-full items-center gap-2 rounded-[10px] border px-3 py-1.5 text-left text-[13px] text-[#374151] disabled:opacity-50 ${pageOpen ? "border-[#93C5FD] bg-[#F8FBFF]" : "border-[#E5E7EB] bg-white hover:border-[#93C5FD]"}`}>
+        <Icon value="i:settings" size={15} className="flex-none text-[#6B7280]" />
+        <span className="min-w-0 flex-1 truncate">
+          <b className="font-semibold">{t("หน้า", "Page")} {cp + 1}/{pages.length} · {p.name}</b>
+          <span className="text-[#6B7280]"> · {sec} {t("วิ", "s")}{multi ? ` · ${TV_PAGE_TRANSITION_LABEL[p.transition]}` : ""} · {multi && !rotate ? t("ค้างหน้า 1", "stays on page 1") : t(`วนครบรอบ ${cycle} วิ`, `full cycle ${cycle}s`)}</span>
         </span>
-      </div>
+        <span className="flex-none text-[#2563EB]">{t("ตั้งค่าหน้านี้", "Page settings")} ›</span>
+      </button>
+    </>
+  );
+}
 
-      <div className={card}>
+/** ส่วนหัวแผงขวา (หน้า · หัวจอ) — ปุ่มปิดโชว์บนมือถือ (PC ไม่มีอะไรเลือก = แผงตั้งค่าหน้าเสมอ) */
+function PanelHead({ sub, title, onClose }: { sub: string; title: string; onClose: () => void }) {
+  const t = useT();
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <div className="min-w-0"><div className="text-xs text-[#6B7280]">{sub}</div><div className="truncate text-base font-semibold">{title}</div></div>
+      <button type="button" onClick={onClose} aria-label={t("ปิดแผง", "Close panel")} title={t("ปิด (Esc)", "Close (Esc)")} className="h-8 w-8 flex-none rounded-lg bg-[#F3F4F6] text-base text-[#4B5563] lg:hidden">×</button>
+    </div>
+  );
+}
+
+/** แผงขวา "ตั้งค่าหน้านี้" (คลิกที่ว่างบนจอ / แท็บหน้า) — ชื่อ · วินาที · การเปลี่ยนหน้า · วนหน้า · เลื่อน · รายชื่อกล่อง · ทำสำเนา/ลบ
+ *  ทุกปุ่มผ่าน commit ของหน้าจัดจอ → ย้อนกลับ (Ctrl+Z) ได้ · ลบหน้ามีแจ้งผลพร้อมปุ่มย้อนกลับ */
+function PagePanel({ pages, cp, widgets, rotate, playing, playlistSec, cycleSec, onPatch, onTransAll, onRotate, onDup, onDel, onMove, onPickBox, onClose }: {
+  pages: TvPage[]; cp: number; widgets: TvWidget[]; rotate: boolean; playing: boolean; playlistSec: number; cycleSec: number;
+  onPatch: (p: Partial<TvPage>) => void; onTransAll: (t: TvPageTransition) => void; onRotate: (on: boolean) => void;
+  onDup: () => void; onDel: () => void; onMove: (dir: -1 | 1) => void; onPickBox: (id: string) => void; onClose: () => void;
+}) {
+  const t = useT();
+  const p = pages[cp];
+  const multi = pages.length > 1;
+  const [name, setName] = useState(p.name);
+  useEffect(() => { setName(p.name); }, [p.name, cp]);
+  const saveName = () => { const v = name.trim(); if (v && v !== p.name) onPatch({ name: v }); else setName(p.name); };
+  const sec = multi ? p.seconds : playlistSec;
+  const lbl = "text-xs font-medium text-slate-600";
+  return (
+    <div className="flex flex-1 flex-col gap-4">
+      <PanelHead sub={t(`ตั้งค่าหน้านี้ · หน้า ${cp + 1}/${pages.length}`, `Page settings · page ${cp + 1}/${pages.length}`)} title={p.name} onClose={onClose} />
+
+      <div className="flex-1 space-y-4">
+        <label className="block space-y-1">
+          <span className={lbl}>{t("ชื่อหน้า", "Page name")}</span>
+          <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+            className={inputCls} />
+        </label>
+        <div className="space-y-1">
+          <span className={lbl}>{t("แสดงนาน", "Show for")}</span>
+          <StepInput value={sec} onChange={(v) => { if (v != null) onPatch({ seconds: v }); }} step={5} min={TV_PAGE_MIN_SEC} max={TV_PAGE_MAX_SEC} integer unit={t("วิ", "s")}
+            disabled={!multi} className="h-9 w-36" ariaLabel={t("วินาทีที่หน้านี้โชว์", "Seconds this page shows")} />
+          {!multi && <span className="block text-[11px] text-slate-400">{t("หน้าเดียว — เวลาตามรายการวน (ตั้งค่าทีวี › รายการวน)", "Single page — time follows the playlist (TV settings › Playlist)")}</span>}
+        </div>
+        <div className="space-y-1">
+          <span className={lbl}>{t("การเปลี่ยนหน้า (ทุกหน้าของจอนี้)", "Page transition (all pages of this screen)")}</span>
+          <ScrollTabs ariaLabel={t("การเปลี่ยนหน้า", "Page transition")} activeKey={p.transition} onChange={(k) => onTransAll(k as TvPageTransition)}
+            items={(Object.keys(TV_PAGE_TRANSITION_LABEL) as TvPageTransition[]).map((k) => ({ key: k, label: TV_PAGE_TRANSITION_LABEL[k] }))} />
+        </div>
         <button type="button" role="switch" aria-checked={rotate} onClick={() => onRotate(!rotate)} disabled={!multi}
           className="flex items-center gap-2.5 border-0 bg-transparent p-0 text-[13px] text-[#374151] disabled:opacity-50">
           <span className={`relative h-6 w-10 flex-none rounded-full ${rotate ? "bg-[#2563EB]" : "bg-[#D1D5DB]"}`}>
             <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow ${rotate ? "left-[18px]" : "left-0.5"}`} />
           </span>
-          {rotate ? "ทีวีวนทุกหน้าอัตโนมัติ" : "ทีวีค้างที่หน้า 1"}
+          {rotate ? t("ทีวีวนทุกหน้าอัตโนมัติ", "TV rotates all pages") : t("ทีวีค้างที่หน้า 1", "TV stays on page 1")}
         </button>
-        <span className="flex-1" />
-        <span className="text-[13px] text-[#374151]">การเปลี่ยนหน้า</span>
-        <div className="w-60">
-          <ScrollTabs ariaLabel="การเปลี่ยนหน้า" activeKey={p.transition} onChange={(k) => onTransAll(k as TvPageTransition)}
-            items={(Object.keys(TV_PAGE_TRANSITION_LABEL) as TvPageTransition[]).map((t) => ({ key: t, label: TV_PAGE_TRANSITION_LABEL[t] }))} />
+        {multi && (
+          <div className="flex items-center gap-2 text-[13px] text-[#374151]">
+            {t("ลำดับหน้า", "Page order")}
+            <IconBtn icon="i:chevron-left" label={t("เลื่อนหน้านี้ไปซ้าย", "Move this page left")} onClick={() => onMove(-1)} disabled={playing || cp === 0} />
+            <IconBtn icon="i:chevron-right" label={t("เลื่อนหน้านี้ไปขวา", "Move this page right")} onClick={() => onMove(1)} disabled={playing || cp === pages.length - 1} />
+          </div>
+        )}
+        <div className="text-xs text-[#6B7280]">
+          {pages.length} {t("หน้า", "pages")} · {multi ? (rotate ? t(`จอนี้โชว์รวม ${cycleSec} วิ แล้วไปแผนกถัดไป`, `this screen shows ${cycleSec}s, then the next department`) : t(`ทีวีค้างหน้า 1 นาน ${playlistSec} วิ`, `TV stays on page 1 for ${playlistSec}s`)) : t(`วนครบรอบ ${playlistSec} วิ`, `full cycle ${playlistSec}s`)}
+        </div>
+
+        {/* รายชื่อกล่องในหน้านี้ — กดชื่อ = เลือกกล่อง (เหมือนคลิกบนจอ) */}
+        <div className="space-y-1.5 border-t border-slate-100 pt-3">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t(`กล่องในหน้านี้ (${widgets.length})`, `Boxes on this page (${widgets.length})`)}</div>
+          {!widgets.length && <div className="text-[13px] text-[#6B7280]">{t("ยังไม่มีกล่อง — กดเพิ่มกล่องทางซ้าย (มือถือ: ใต้จอ)", "No boxes yet — add one from the left (phone: below the screen)")}</div>}
+          <div className="flex flex-col gap-1">
+            {[...widgets].sort((a, b) => a.y - b.y || a.x - b.x).map((w) => (
+              <button key={w.id} type="button" onClick={() => onPickBox(w.id)}
+                className="flex items-center gap-2.5 rounded-[10px] border border-[#E5E7EB] bg-white px-2.5 py-2 text-left text-sm hover:border-[#93C5FD] hover:bg-[#F8FBFF]">
+                <span className="flex h-7 w-7 flex-none items-center justify-center rounded-lg bg-[#EFF6FF] text-[#2563EB]"><Icon value={WIDGET_DEFS[w.type].icon} size={15} /></span>
+                <span className="min-w-0 flex-1 truncate">{w.title || (w.type === "goal" ? goalTitle(w) : WIDGET_DEFS[w.type].label)}</span>
+                <span className="flex-none text-xs tabular-nums text-[#9CA3AF]">{w.w}×{w.h}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
-    </>
+
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-auto flex flex-none gap-2 border-t border-[#F3F4F6] bg-white px-5 py-3">
+        <button type="button" onClick={onDup} disabled={playing || pages.length >= TV_MAX_PAGES} className="h-10 flex-1 rounded-[10px] border border-[#E5E7EB] bg-white text-sm text-[#374151] disabled:opacity-40">{t("ทำสำเนาหน้า", "Duplicate page")}</button>
+        <button type="button" onClick={onDel} disabled={playing || !multi} title={multi ? undefined : t("จอต้องมีอย่างน้อย 1 หน้า", "A screen needs at least 1 page")} className="h-10 flex-1 rounded-[10px] border border-[#FECACA] bg-white text-sm text-[#DC2626] disabled:opacity-40">{t("ลบหน้า", "Delete page")}</button>
+      </div>
+    </div>
+  );
+}
+
+/** แผงขวา "ตั้งค่าหัวจอ" (คลิกหัวจอบนจอ) — ค่ากลางทุกจอ (TvSettings.head · บันทึกผ่านค่าตั้งทีวีเดิม + audit + ย้อนได้)
+ *  หรือ "ตั้งเฉพาะจอนี้" (layout.head ในร่างจอ · ไปกับ บันทึกร่าง/เผยแพร่ · Ctrl+Z ได้) · ตัวติ๊ก = ของกลาง TvHeadControls */
+function HeadPanel({ head, own, deptLabel, ready, dirty, onChange, onScope, onReset, onSave, onClose }: {
+  head: TvHead; own: boolean; deptLabel: string; ready: boolean; dirty: boolean;
+  onChange: (h: TvHead) => void; onScope: (own: boolean) => void; onReset: () => void; onSave: () => Promise<boolean>; onClose: () => void;
+}) {
+  const t = useT();
+  return (
+    <div className="flex flex-1 flex-col gap-4">
+      <PanelHead sub={t("คลิกหัวจอ · เห็นผลบนจอทันที", "Header clicked · preview updates live")} title={t("ตั้งค่าหัวจอ", "Header settings")} onClose={onClose} />
+      {!ready ? <div className="text-sm text-slate-500">{t("กำลังโหลดค่าตั้งทีวี…", "Loading TV settings…")}</div> : (<>
+        <div className="flex-1 space-y-3">
+          <Seg options={[["all", t("ใช้ค่ากลาง (ทุกจอ)", "Shared (all screens)")], ["own", t("ตั้งเฉพาะจอนี้", "This screen only")]]} value={own ? "own" : "all"} onChange={(k) => onScope(k === "own")} />
+          {own ? (
+            <div className="space-y-2 rounded-[10px] bg-[#EFF6FF] px-3 py-2.5 text-xs leading-relaxed text-[#1E40AF]">
+              <div>{t(`หัวจอของจอ "${deptLabel}" แยกจากจออื่น — บันทึกไปกับร่างจอ กด บันทึกร่าง / เผยแพร่ขึ้นทีวี ด้านบน`, `"${deptLabel}" has its own header — saved with this screen's draft; use Save draft / Publish above`)}</div>
+              <button type="button" onClick={() => onScope(false)} className="h-8 rounded-lg border border-[#93C5FD] bg-white px-3 text-xs font-medium text-[#1D4ED8]">{t("กลับไปใช้ค่ากลาง", "Use the shared header again")}</button>
+            </div>
+          ) : (
+            <div className="flex items-start gap-2 rounded-[10px] bg-[#FEF3C7] px-3 py-2.5 text-xs leading-relaxed text-[#92400E]">
+              <Icon value="i:alert-triangle" size={15} className="mt-0.5 flex-none" />
+              <span><b>{t("แก้ตรงนี้ = เปลี่ยนทุกจอ", "Changes here apply to every screen")}</b> · {t("บันทึกแล้วทีวีทุกเครื่องเปลี่ยนภายใน 1 นาที (ไม่ต้องกดเผยแพร่) · อยากให้ต่างเฉพาะจอนี้ เลือก \"ตั้งเฉพาะจอนี้\"", "Saved changes reach every TV within 1 minute (no publish needed) · to differ on this screen only, pick \"This screen only\"")}</span>
+            </div>
+          )}
+          <TvHeadControls head={head} onChange={onChange} compact scopeLabel={own ? t(`หัวจอ (เฉพาะจอ ${deptLabel})`, `Header (${deptLabel} only)`) : t("หัวจอกลาง (ทุกจอ)", "Shared header (all screens)")} />
+        </div>
+        {!own && (
+          <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-auto flex flex-none items-center justify-end gap-2 border-t border-[#F3F4F6] bg-white px-5 py-3">
+            {dirty && <span className="mr-auto text-xs text-amber-700">{t("ลองอยู่ ยังไม่บันทึก", "Trying, not saved")}</span>}
+            <button type="button" disabled={!dirty} onClick={onReset} className="h-10 rounded-[10px] border border-[#E5E7EB] px-3 text-sm disabled:opacity-40">{t("คืนค่า", "Reset")}</button>
+            <SaveButton onSave={async () => { await onSave(); }} disabled={!dirty} label={t("บันทึกหัวจอ", "Save header")} shortcut={false} />
+          </div>
+        )}
+      </>)}
+    </div>
   );
 }

@@ -171,7 +171,11 @@ export const TV_PAGE_MAX_SEC = 600;
 export const TV_MAX_PAGES = 10;
 export const TV_MAX_WIDGETS = 120;
 /** pages ว่าง = จอหน้าเดียวแบบเดิม (ใช้วินาทีของรายการวน) · rotate false = ทีวีค้างหน้า 1 (เก็บหน้าอื่นไว้ ไม่ลบ) */
-export type TvLayout = { widgets: TvWidget[]; pages?: TvPage[]; rotate?: boolean };
+export type TvLayout = {
+  widgets: TvWidget[]; pages?: TvPage[]; rotate?: boolean;
+  /** หัวจอเฉพาะจอนี้ (เจ้าของเลือก 2026-12-15) — ไม่มี = ใช้ค่ากลาง TvSettings.head (layout เก่าเหมือนเดิม) · ดู headForLayout */
+  head?: TvHead;
+};
 export type TvCalMode = "week" | "month";
 
 export type WidgetDef = { label: string; icon: string; min: [number, number]; max: [number, number]; def: [number, number]; data: boolean };
@@ -297,7 +301,8 @@ export function cleanLayout(v: unknown): TvLayout {
     if (pg > 0) w.pg = pg;
     out.push(clampWidget(w));
   }
-  return withPages({ rotate: (v as TvLayout | null)?.rotate }, pages, out);
+  const rawHead = v && typeof v === "object" ? (v as { head?: unknown }).head : undefined;
+  return withPages({ rotate: (v as TvLayout | null)?.rotate, head: rawHead && typeof rawHead === "object" ? cleanHead(rawHead) : undefined }, pages, out);
 }
 
 /** อ่านรายการหน้า (ช่องแปลก ๆ ตัดทิ้ง · ไม่มี = []) */
@@ -343,10 +348,11 @@ export function nextSlide(pg: number, pageCount: number, deptIdx: number, deptCo
   return { pg: 0, dept: (deptIdx + 1) % deptCount, newDept: true };
 }
 
-function withPages(l: Pick<TvLayout, "rotate">, pages: TvPage[], widgets: TvWidget[]): TvLayout {
+function withPages(l: Pick<TvLayout, "rotate" | "head">, pages: TvPage[], widgets: TvWidget[]): TvLayout {
   const res: TvLayout = { widgets };
   if (pages.length) res.pages = pages;
   if (pages.length > 1 && l.rotate === false) res.rotate = false;
+  if (l.head) res.head = l.head;
   return res;
 }
 const setPg = (w: TvWidget, pg: number): TvWidget => { const c = { ...w }; if (pg > 0) c.pg = pg; else delete c.pg; return c; };
@@ -403,7 +409,9 @@ export function moveWidgetToPage(l: TvLayout, id: string, pg: number): TvLayout 
   return withPages(l, ps, l.widgets.map((x) => (x.id === id ? setPg({ ...x, ...spot }, pg) : x)));
 }
 /** เปิด/ปิดวนหน้าบนทีวี (ปิด = ค้างหน้า 1 · หน้าอื่นยังเก็บไว้) */
-export const setRotate = (l: TvLayout, on: boolean): TvLayout => withPages({ rotate: on ? undefined : false }, l.pages ?? [], l.widgets);
+export const setRotate = (l: TvLayout, on: boolean): TvLayout => withPages({ rotate: on ? undefined : false, head: l.head }, l.pages ?? [], l.widgets);
+/** ตั้ง/ล้าง หัวจอเฉพาะจอนี้ (null = กลับไปใช้ค่ากลาง) — ไม่แตะกล่อง/หน้า */
+export const setLayoutHead = (l: TvLayout, head: TvHead | null): TvLayout => withPages({ rotate: l.rotate, head: head ? cleanHead(head) : undefined }, l.pages ?? [], l.widgets);
 
 export function newWidgetId(): string {
   return `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -1207,6 +1215,10 @@ export function cleanHead(v: unknown): TvHead {
     ...(o.fmt === "hm" || o.fmt === "hms" || o.fmt === "12h" || o.fmt === "thai" ? { fmt: o.fmt } : {}),
     ...(cleanHex(o.clockColor) ? { clockColor: cleanHex(o.clockColor) } : {}),
   };
+}
+/** หัวจอที่ใช้จริงของจอแผนก: ค่าที่ตั้งเฉพาะจอนี้ทับค่ากลาง · ไม่มี = ค่ากลาง (ทีวี /tv + หน้าจัดจอ) */
+export function headForLayout(global: TvHead, l: Pick<TvLayout, "head"> | null | undefined): TvHead {
+  return l?.head ? { ...global, ...l.head } : global;
 }
 /** อีกกี่วินาทีถึงจอถัดไป (ปัดขึ้น · ไม่ติดลบ) */
 export const secondsToNext = (slideAt: number, seconds: number, nowMs: number): number => Math.max(0, Math.ceil((slideAt + seconds * 1000 - nowMs) / 1000));

@@ -9,6 +9,7 @@ import {
   calendarDays, calendarRange, bucketByDue, calItemFit, rowsForTv,
   cleanTvUrgent, urgentState, activeUrgent, urgentForFeed, type TvUrgent, cleanUrgentAnim, urgentAnimOf, DEFAULT_URGENT_ANIM,
   layoutPages, pageWidgets, tvPageCount, deptCycleSeconds, pageSeconds, nextSlide, addPage, duplicatePage, removePage, patchPage, movePage, moveWidgetToPage, setRotate, DEFAULT_TV_PAGE,
+  DEFAULT_TV_HEAD, headForLayout, setLayoutHead,
 } from "@/lib/tv-dashboard";
 const R = (id: string, daysOverdue: number | null = null): StatusRow =>
   ({ id, code: id, title: id, owner: null, status: "", statusKey: "", tone: "neutral", due: null, daysOverdue, progress: null, href: `/x/${id}` } as StatusRow);
@@ -895,5 +896,45 @@ describe("กล่องเป้า — หน้าตาใหม่ + โ�
     expect(cheerText({ f: "เยี่ยม" }, 100, true)).toBe("เยี่ยม");
     expect(cheerText({ f: "เยี่ยม", fEn: "Great" }, 100, true)).toBe("Great");
     expect(cheerText(undefined, 60, true)).toBe("Past halfway, almost there!");
+  });
+});
+
+describe("หัวจอเฉพาะจอนี้ (layout.head)", () => {
+  const box = { id: "a", type: "kpi", x: 0, y: 0, w: 4, h: 3 };
+  it("layout เก่าไม่มี head = ใช้ค่ากลางตรง ๆ (หน้าตาเหมือนเดิม)", () => {
+    const l = cleanLayout({ widgets: [box] });
+    expect(l.head).toBeUndefined();
+    expect("head" in l).toBe(false);
+    const g = { ...DEFAULT_TV_HEAD, logo: false };
+    expect(headForLayout(g, l)).toBe(g);
+    expect(headForLayout(g, null)).toBe(g);
+  });
+  it("cleanLayout ล้าง head ด้วย cleanHead (ค่าแปลกตัดทิ้ง · ช่องว่างใช้ค่าเริ่ม)", () => {
+    const l = cleanLayout({ widgets: [box], head: { on: true, clock: false, announce: "zzz", fmt: "bad", clockColor: "red", junk: 1 } });
+    expect(l.head).toEqual({ ...DEFAULT_TV_HEAD, clock: false });
+    expect(cleanLayout({ widgets: [box], head: "yes" }).head).toBeUndefined();
+    expect(cleanLayout({ widgets: [box], head: null }).head).toBeUndefined();
+  });
+  it("ค่าเฉพาะจอทับค่ากลาง", () => {
+    const g = { ...DEFAULT_TV_HEAD, announce: "bottom" as const, clockColor: "#ff0000" };
+    const l = cleanLayout({ widgets: [box], head: { ...DEFAULT_TV_HEAD, on: false, date: false } });
+    const h = headForLayout(g, l);
+    expect(h.on).toBe(false);
+    expect(h.date).toBe(false);
+    expect(h.announce).toBe("top");
+  });
+  it("setLayoutHead ตั้ง/ล้าง · แก้หน้า/วนหน้าแล้ว head ไม่หาย", () => {
+    let l = cleanLayout({ widgets: [box] });
+    l = setLayoutHead(l, { ...DEFAULT_TV_HEAD, logo: false });
+    expect(l.head?.logo).toBe(false);
+    l = addPage(l)!;
+    l = setRotate(l, false);
+    l = patchPage(l, 0, { name: "หน้าแรก" });
+    expect(l.head?.logo).toBe(false);
+    expect(cleanLayout(JSON.parse(JSON.stringify(l))).head?.logo).toBe(false);
+    l = setLayoutHead(l, null);
+    expect(l.head).toBeUndefined();
+    expect(l.rotate).toBe(false);
+    expect(l.pages?.length).toBe(2);
   });
 });

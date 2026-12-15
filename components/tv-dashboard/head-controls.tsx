@@ -31,16 +31,18 @@ export function TvHeadClockControls({ head, onChange, compact, disabled }: { hea
   );
 }
 
-export function TvHeadControls({ head, onChange, compact }: { head: TvHead; onChange: (h: TvHead) => void; compact?: boolean }) {
+/** scopeLabel = หัวข้อแบบย่อ (compact) — หน้าจัดจอส่ง "เฉพาะจอนี้" มาเมื่อตั้งหัวจอแยกจอ */
+export function TvHeadControls({ head, onChange, compact, scopeLabel }: { head: TvHead; onChange: (h: TvHead) => void; compact?: boolean; scopeLabel?: string }) {
+  const t = useT();
   const set = (patch: Partial<TvHead>) => onChange({ ...head, ...patch });
   const pill = (on: boolean) => `rounded-lg border px-2.5 py-1 ${compact ? "text-xs" : "text-sm"} ${on ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 hover:bg-slate-50"}`;
   const text = compact ? "text-xs" : "text-sm";
   return (
     <div className="space-y-2">
-      {compact && <div className="text-xs text-slate-500">หัวจอกลาง (ทุกจอ)</div>}
+      {compact && <div className="text-xs text-slate-500">{scopeLabel ?? t("หัวจอกลาง (ทุกจอ)", "Shared header (all screens)")}</div>}
       <label className={`flex items-center gap-2 ${text} font-medium`}>
         <input type="checkbox" checked={head.on} onChange={(e) => set({ on: e.target.checked })} />
-        ใช้หัวจอกลาง — แถบบนค้างทุกจอ ไม่กระพริบตอนวนแผนก
+        {t("ใช้หัวจอกลาง — แถบบนค้างทุกจอ ไม่กระพริบตอนวนแผนก", "Use the header bar — stays put across screens, no flicker when rotating")}
       </label>
       {head.on ? (
         <>
@@ -54,16 +56,16 @@ export function TvHeadControls({ head, onChange, compact }: { head: TvHead; onCh
           </div>
           {head.clock && <TvHeadClockControls head={head} onChange={onChange} compact={compact} />}
           <div>
-            <div className={`mb-1 ${compact ? "text-xs" : "text-sm"} text-slate-500`}>ประกาศจากหัวหน้าขึ้นที่</div>
+            <div className={`mb-1 ${compact ? "text-xs" : "text-sm"} text-slate-500`}>{t("ประกาศจากหัวหน้าขึ้นที่", "Supervisor announcements show")}</div>
             <div className="flex flex-wrap gap-1.5">
-              <button type="button" className={pill(head.announce === "top")} onClick={() => set({ announce: "top" })}>บนหัวจอ (วิ่งแทนแถบงานเลยกำหนด)</button>
-              <button type="button" className={pill(head.announce === "bottom")} onClick={() => set({ announce: "bottom" })}>แถบล่างจอ (แบบเดิม)</button>
+              <button type="button" className={pill(head.announce === "top")} onClick={() => set({ announce: "top" })}>{t("บนหัวจอ (วิ่งแทนแถบงานเลยกำหนด)", "In the header (replaces the overdue ticker)")}</button>
+              <button type="button" className={pill(head.announce === "bottom")} onClick={() => set({ announce: "bottom" })}>{t("แถบล่างจอ (แบบเดิม)", "Bottom bar (classic)")}</button>
             </div>
           </div>
           {!compact && <p className="text-xs text-slate-500">แถบงานเลยกำหนด · QR · นาฬิกามีวินาที ยังตั้งที่ «เลือกทีละอย่าง» ด้านบนเหมือนเดิม · โลโก้ใช้บริษัทตั้งต้นที่หน้า <a href="/admin/companies" className="text-blue-600 underline">ตั้งค่า › บริษัท</a></p>}
         </>
       ) : (
-        <p className="text-xs text-slate-500">ปิดอยู่ = ใช้หัวจอเดิม (ชื่อแผนก + นาฬิกา ในแต่ละจอ) · ประกาศอยู่แถบล่าง</p>
+        <p className="text-xs text-slate-500">{t("ปิดอยู่ = ใช้หัวจอเดิม (ชื่อแผนก + นาฬิกา ในแต่ละจอ) · ประกาศอยู่แถบล่าง", "Off = classic header (department name + clock on each screen) · announcements at the bottom")}</p>
       )}
     </div>
   );
