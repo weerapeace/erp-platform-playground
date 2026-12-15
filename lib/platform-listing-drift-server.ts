@@ -14,10 +14,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isGoneStatus } from "@/lib/platform-listing-health";
 import {
-  attrValSig, compareAll, coreValue, descImages, driftIssues, driftValueSig, listSig, looksHtml, plainText, rowKeepSig, shopVariantImageSig, shopVariantOf, sysVariantImageSig,
-  type AttrValues, type DriftItem, type DriftKey, type DriftRowOnly, type RowKeepKey, type ShopValues, type ShopVariant, type SysSync, type SystemValues,
+  attrValSig, compareAll, coreValue, descImages, driftIssues, driftValueSig, listSig, looksHtml, mixSlots, plainText, replaceSlots, rowKeepSig, shopVariantImageSig, shopVariantOf, sysVariantImageSig,
+  type AttrValues, type DriftItem, type DriftKey, type DriftRowOnly, type DriftSlotOnly, type RowKeepKey, type SlotKey, type ShopValues, type ShopVariant, type SysSync, type SystemValues,
 } from "@/lib/platform-listing-drift";
 import { isLookAlike, type LookHash } from "@/lib/image-hash";
+import { putLineImage } from "@/lib/line-intake";
 
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { findBannedWords, replaceBannedWords } from "@/lib/banned-words";
@@ -29,7 +30,7 @@ import { loadShopeeCreate } from "@/app/api/shopee/create-product/load";
 import { loadShopeeListingLive } from "@/app/api/shopee/shared";
 import { loadLazListingLive } from "@/app/api/lazada/shared";
 import { loadTtsListingLive, ttsViewWithReview } from "@/app/api/tiktok-shop/shared";
-import { planShopeeAttrs, planShopeeEdit, planShopeeImages, planShopeeOptionEdit, planShopeeOptionImages, planShopeePrices, shopeePriceRowsFromView, type ShopeeListingView } from "@/lib/shopee-listing-edit";
+import { shopeeImageRef, planShopeeAttrs, planShopeeEdit, planShopeeImages, planShopeeOptionEdit, planShopeeOptionImages, planShopeePrices, shopeePriceRowsFromView, type ShopeeListingView } from "@/lib/shopee-listing-edit";
 import { sysOptionName, sysVariantOfOption } from "@/lib/listing-option-sync";
 import {
   foreignDescImages, lazadaEditStateFromView, lazadaListingView, lazadaPriceRowsFromView, lazadaSkuMediaFromView, lazMigrateImageXml, planLazadaEdit, planLazadaPrices, planLazadaSkuMedia,
@@ -39,6 +40,7 @@ import { lazErrorText, lazMigrateImage, type LazGateway } from "@/lib/lazada";
 import { ttsErrorText, ttsUploadImage } from "@/lib/tiktok-shop";
 import { publicImageUrl } from "@/lib/line-shopping-server";
 import { memoTtl } from "@/lib/server-memo";
+import { tiktokImageRef } from "@/lib/tiktok-listing-edit";
 import { planTiktokDescription, planTiktokMedia, planTiktokPrices, planTiktokTitle, tiktokDescImageSrc, tiktokMediaBase, tiktokPriceBlock, tiktokPriceRowsFromView, type TiktokListingView } from "@/lib/tiktok-listing-edit";
 import { planTiktokSkuEdit, tiktokOptNameKey, tiktokOptionGroups, tiktokSkuFormOf, tiktokSkuSignature } from "@/lib/tiktok-sku-edit";
 import { lineGetProduct } from "@/lib/line-shopping";
@@ -147,7 +149,8 @@ function shopeeCtx(base: Omit<Ctx, "shop" | "cannot" | "build">, v: ShopeeListin
   const variants: ShopVariant[] = v.hasModel ? v.models.map((m) => ({ code: m.sku, label: m.label ?? "", price: m.originalPrice ?? m.price, image: m.image })) : [{ code: null, label: "", price: v.originalPrice ?? v.price }];
   // รูปในรายละเอียด (extended description) — ตัวอ่านสดของ Shopee ส่งมาให้แล้ว (descriptionImages)
   const descImgs = v.descriptionImages ?? [];
-  const shop: ShopValues = { title: v.name, description: v.description, imageCount: v.imageIds.length, imageSig: listSig(v.imageIds), variants, imageUrls: v.images, descImageUrls: descImgs.map((x) => x.url ?? x.id), attrs: v.attrs };
+  const shop: ShopValues = { title: v.name, description: v.description, imageCount: v.imageIds.length, imageSig: listSig(v.imageIds), variants, imageUrls: v.images, descImageUrls: descImgs.map((x) => x.url ?? x.id), attrs: v.attrs,
+    imageRefsNative: v.imageIds.map((id) => shopeeImageRef(id)), descImageRefsNative: descImgs.map((x) => shopeeImageRef(x.id)) };
   // ข้อมูลจำเพาะ: ส่งเฉพาะช่องที่ระบบมีค่าและไม่ตรง (ตัวส่งรวมกับของเดิมบนร้านให้ — ช่องอื่นคงเดิม)
   const attrWant = (): AttrValues => Object.fromEntries(Object.entries(base.sys.attrs ?? {}).filter(([id, vals]) => vals.length && attrValSig(vals) !== attrValSig(v.attrs[id])));
   const attrPlan = () => planShopeeAttrs(v, attrWant(), Object.entries(base.sys.attrNames ?? {}).map(([id, name]) => ({ id, name, required: false })));
@@ -234,6 +237,7 @@ function shopeeCtx(base: Omit<Ctx, "shop" | "cannot" | "build">, v: ShopeeListin
 function lazadaCtx(base: Omit<Ctx, "shop" | "cannot" | "build">, v: LazadaListingView, live: { gateway: LazGateway; accessToken: string }): Ctx {
   const shop: ShopValues = {
     title: v.name, description: v.description, imageCount: v.images.length, imageSig: listSig(v.images), imageUrls: v.images, descImageUrls: descImages(v.description),
+    imageRefsNative: v.images, descImageRefsNative: descImages(v.description),
     variants: v.skus.map((s) => ({ code: s.sellerSku, label: s.label, price: s.price, image: s.images[0] ?? null, ...(base.sys.variants.some((x) => x.special !== undefined) ? { special: s.specialPrice } : {}) })),
   };
   // รูปตัวเลือก: ระบบแก้ได้ "รูปแรก" ของแต่ละ SKU (รูปที่เหลือคงเดิม) — ตัวแก้เดิมของลิ้นชัก (planLazadaSkuMedia)
@@ -320,6 +324,7 @@ function tiktokCtx(base: Omit<Ctx, "shop" | "cannot" | "build">, v: TiktokListin
   const titlePlan = () => planTiktokTitle(baseTitle, base.sys.title ?? "");
   const shop: ShopValues = {
     title: baseTitle, description: baseDesc, imageCount: baseUris.length, imageSig: listSig(baseUris), imageUrls: media.images.map((i) => i.url), descImageUrls: descImages(baseDesc),
+    imageRefsNative: baseUris.map((u) => tiktokImageRef(u)), descImageRefsNative: descImages(baseDesc),
     variants: v.skus.map((s) => ({ code: s.sellerSku, label: s.label, values: s.attrs.map((a) => a.valueName ?? "").filter(Boolean), price: s.price, image: s.attrs.find((a) => a.img)?.img?.url ?? null })),
   };
   const mediaPlan = () => planTiktokMedia(baseUris, media.pkg, base.sys.imageRefs, media.pkg);
@@ -415,6 +420,7 @@ function lineCtx(base: Omit<Ctx, "shop" | "cannot" | "build">, state: LineEditSt
   const shopDescImgs = descImages(state.description);
   const shop: ShopValues = {
     title: state.name, description: state.description, imageCount: state.images.length, imageSig: listSig(state.images), imageUrls: state.images, descImageUrls: shopDescImgs,
+    imageRefsNative: state.images,
     variants: state.variants.map((x) => ({ code: x.sku, label: x.label, values: valuesOf(x.id), price: x.price, pay: x.pay, image: x.imageUrl })),
   };
   // LINE ลดได้ค่าเดียวต่อสินค้า (lineOneDiscount) → ระบบตั้งส่วนลดต่อตัวไม่เท่ากัน = ใช้ส่วนลดน้อยสุดเป็นค่ากลาง
@@ -501,7 +507,17 @@ function narrowSys(sys: SystemValues, only: DriftRowOnly | null | undefined): Sy
   };
 }
 
-async function loadCtx(admin: Admin, listingId: string, userId: string | null, only?: DriftRowOnly | null): Promise<{ ok: true; ctx: Ctx; row: ListingRowLite } | DriftFail> {
+/**
+ * ส่งรูปทีละช่อง (เจ้าของเลือก 2026-12-15 "อัปเดตให้ตรง รอบ 2" ข้อ 2) — ช่องที่ไม่ได้เลือกใช้ ref รูปเดิมของร้าน (ไม่อัปโหลดซ้ำ)
+ * ร้านที่ไม่มี ref รูปเดิม (LINE รูปในรายละเอียด) = ส่งทั้งชุดตามระบบ
+ */
+function applySlots(sys: SystemValues, shop: ShopValues, slots: DriftSlotOnly | null | undefined) {
+  if (!slots) return;
+  if (slots.images && shop.imageRefsNative) sys.imageRefs = mixSlots(sys.imageRefs, shop.imageRefsNative, slots.images);
+  if (slots.desc_images && shop.descImageRefsNative) sys.descImageRefs = mixSlots(sys.descImageRefs ?? [], shop.descImageRefsNative, slots.desc_images);
+}
+
+async function loadCtx(admin: Admin, listingId: string, userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null): Promise<{ ok: true; ctx: Ctx; row: ListingRowLite } | DriftFail> {
   const { data: l } = await admin.from("platform_catalog_listings").select("id, platform_id, external_product_id, brand_id, matched_parent_sku_id, status, raw").eq("id", listingId).maybeSingle();
   const row = l as ListingRowLite | null;
   if (!row) return { ok: false, error: "ไม่พบสินค้านี้บนร้าน (อาจถูกลบไปแล้ว)", status: 404 };
@@ -520,25 +536,30 @@ async function loadCtx(admin: Admin, listingId: string, userId: string | null, o
   sysR.sys.title = title.text;
   sysR.sys.descImageRefs = descRefs;
   const base = { code, listingId, parentId: row.matched_parent_sku_id, sys: narrowSys(sysR.sys, only), sync, descGuard, titleHistory: title.history };
+  const done = (ctx: Ctx): { ok: true; ctx: Ctx; row: ListingRowLite } => {
+    applySlots(base.sys, ctx.shop, slots);
+    if (ctx.sys !== base.sys) applySlots(ctx.sys, ctx.shop, slots);
+    return { ok: true, row, ctx };
+  };
 
   if (code === "shopee") {
     const r = await loadShopeeListingLive(admin, listingId, userId);
     if (!r.ok) return r;
-    return { ok: true, row, ctx: shopeeCtx(base, r.view) };
+    return done(shopeeCtx(base, r.view));
   }
   if (code === "lazada") {
     const r = await loadLazListingLive(admin, listingId, userId);
     if (!r.ok) return r;
     const v = lazadaListingView(r.item);
     if (!v) return { ok: false, error: "อ่านสินค้าจาก Lazada ไม่ได้", status: 502 };
-    return { ok: true, row, ctx: lazadaCtx(base, v, { gateway: r.gateway, accessToken: r.accessToken }) };
+    return done(lazadaCtx(base, v, { gateway: r.gateway, accessToken: r.accessToken }));
   }
   if (code === "tiktok") {
     const r = await loadTtsListingLive(admin, listingId, userId);
     if (!r.ok) return r;
     const v = await ttsViewWithReview(r.accessToken, r.cipher, r.detail);
     if (!v) return { ok: false, error: "อ่านสินค้าจาก TikTok ไม่ได้", status: 502 };
-    return { ok: true, row, ctx: tiktokCtx(base, v, { accessToken: r.accessToken }) };
+    return done(tiktokCtx(base, v, { accessToken: r.accessToken }));
   }
   // LINE — ไม่มีตัวดึงสดในลิ้นชัก: ดึงจาก LINE แล้วอัปเดตสำเนาในระบบ (route แก้สินค้า LINE ใช้สำเนานี้เป็น "ก่อนแก้")
   const pid = String(row.external_product_id ?? "").trim();
@@ -551,7 +572,7 @@ async function loadCtx(admin: Admin, listingId: string, userId: string | null, o
   row.raw = { ...(row.raw ?? {}), line: fresh.row };
   const state = lineEditStateFromRaw(fresh.row);
   if (!state) return { ok: false, error: "อ่านสินค้าจาก LINE ไม่ได้", status: 502 };
-  return { ok: true, row, ctx: lineCtx(base, state, fresh.row as Record<string, unknown>) };
+  return done(lineCtx(base, state, fresh.row as Record<string, unknown>));
 }
 
 /**
@@ -666,8 +687,8 @@ export async function checkListingDrift(admin: Admin, listingId: string, userId:
 }
 
 /** ประกอบคำสั่งส่งของเรื่องที่เลือก (ดึงสดใหม่ทุกครั้ง) — เรื่องที่ส่งไม่ได้ถูกตัดออก + บอกเหตุผล */
-export async function buildDriftCalls(admin: Admin, listingId: string, keys: DriftKey[], userId: string | null, only?: DriftRowOnly | null): Promise<{ ok: true; calls: DriftCall[]; skipped: { key: DriftKey; reason: string }[]; items: DriftItem[] } | DriftFail> {
-  const r = await loadCtx(admin, listingId, userId, only);
+export async function buildDriftCalls(admin: Admin, listingId: string, keys: DriftKey[], userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null): Promise<{ ok: true; calls: DriftCall[]; skipped: { key: DriftKey; reason: string }[]; items: DriftItem[] } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId, only, slots);
   if (!r.ok) return r;
   const items = itemsOf(r.ctx);
   const skipped: { key: DriftKey; reason: string }[] = [];
@@ -946,14 +967,29 @@ export async function undoAdoptShopPrices(admin: Admin, listingId: string, befor
  * รูประบบ: ลายนิ้วมือในคลังรูป (assets.phash) ก่อน → ไม่มีค่อยโหลดจาก R2 · รูปบนร้าน: โหลดจากร้าน (รูปย่อ)
  * same = หน้าตาเหมือน · diff = ต่าง · unknown = เทียบไม่ได้ (โหลดไม่ได้/รูปเรียบ/ฝั่งใดไม่มีรูป) · ไม่จด ไม่แตะอะไร
  */
-export async function driftImageLooks(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown"> } | DriftFail> {
+export type SlotLooks = Record<SlotKey, ("same" | "diff" | "unknown")[]>;
+export async function driftImageLooks(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown">; slots: SlotLooks; slotable: Record<SlotKey, boolean> } | DriftFail> {
   const r = await loadCtx(admin, listingId, userId);
   if (!r.ok) return r;
   const c = r.ctx;
   const { analyzeImageBuffer } = await import("@/lib/image-hash-server");   // sharp — โหลดเฉพาะตอนเทียบรูป
-  const pairs = c.sys.variants.map((v) => ({ code: upCode(v.code), sys: v.image ?? null, shop: shopVariantOf(c.shop.variants, v.code)?.image ?? null })).filter((x) => x.sys && x.shop).slice(0, 60);
+  const pairs: { code: string; sys: string | null; shop: string | null }[] = c.sys.variants.map((v) => ({ code: upCode(v.code), sys: v.image ?? null, shop: shopVariantOf(c.shop.variants, v.code)?.image ?? null })).filter((x) => x.sys && x.shop).slice(0, 40);
+  // รูปหลัก / รูปในรายละเอียด ทีละช่อง (ลำดับเดียวกัน) · ช่องที่มีฝั่งเดียว = ต่าง
+  const slotSrc: Record<SlotKey, { sys: string[]; shop: string[] }> = {
+    images: { sys: c.sys.imageRefs.slice(0, 12), shop: (c.shop.imageUrls ?? []).slice(0, 12) },
+    desc_images: { sys: (c.sys.descImageRefs ?? []).slice(0, 20), shop: (c.shop.descImageUrls ?? descImages(c.shop.description)).slice(0, 20) },
+  };
+  const slots: SlotLooks = { images: [], desc_images: [] };
+  for (const k of ["images", "desc_images"] as SlotKey[]) {
+    const { sys, shop } = slotSrc[k];
+    for (let i = 0; i < Math.max(sys.length, shop.length); i++) {
+      if (sys[i] && shop[i]) { pairs.push({ code: `${k}#${i}`, sys: sys[i], shop: shop[i] }); slots[k][i] = "unknown"; }
+      else slots[k][i] = "diff";
+    }
+  }
+  const slotable = { images: !!c.shop.imageRefsNative, desc_images: !!c.shop.descImageRefsNative };
   const looks: Record<string, "same" | "diff" | "unknown"> = {};
-  if (!pairs.length) return { ok: true, looks };
+  if (!pairs.length) return { ok: true, looks, slots, slotable };
   const keys = [...new Set(pairs.map((x) => (x.sys!.startsWith("r2:") ? x.sys!.slice(3) : null)).filter((k): k is string => !!k))];
   const known = new Map<string, LookHash>();
   for (let i = 0; i < keys.length; i += 100) {
@@ -981,8 +1017,253 @@ export async function driftImageLooks(admin: Admin, listingId: string, userId: s
       looks[x.code] = a && b ? (isLookAlike(a, b) ? "same" : "diff") : "unknown";
     }
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
-  return { ok: true, looks };
+  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+  for (const [code, v] of Object.entries(looks)) {
+    const m = /^(images|desc_images)#(\d+)$/.exec(code);
+    if (m) { slots[m[1] as SlotKey][Number(m[2])] = v; delete looks[code]; }
+  }
+  return { ok: true, looks, slots, slotable };
+}
+
+// ───────── รูป: "ใช้ของร้าน" = ดึงรูปบนร้านเข้าคลังรูปของระบบ (เจ้าของเลือก 2026-12-15 "อัปเดตให้ตรง รอบ 2" ข้อ 3 · แบบ ค) ─────────
+export type ImageAdoptKey = "images" | "desc_images" | "variant_images";
+/** ช่องในร่างที่ตัวช่วยลงสินค้าของแต่ละร้านอ่านรูปที่ "เลือกไว้" — variant ไม่มี = ร้านนี้ไม่มีรูปตัวเลือกแยกร้าน (ต้องแก้ที่ระบบกลาง) */
+const IMG_DRAFT_EXTRA: Record<string, { images: string; desc_images: string; variant?: string }> = {
+  shopee: { images: "shopee_images", desc_images: "shopee_desc_images", variant: "shopee_option_images" },
+  lazada: { images: "lazada_images", desc_images: "lazada_desc_images", variant: "lazada_sku_images" },
+  tiktok: { images: "tiktok_images", desc_images: "tiktok_desc_images" },
+  line_shopping: { images: "line_images", desc_images: "line_desc_images" },
+};
+export const imageAdoptPerShop = (code: string, key: ImageAdoptKey) => key === "variant_images" ? !!IMG_DRAFT_EXTRA[code]?.variant : !!IMG_DRAFT_EXTRA[code];
+type DraftSnap = { platform_id: string; existed: boolean; extra: Record<string, unknown>; image_keys: unknown; description_image_keys: unknown };
+export type ImageAdoptBefore = {
+  parentId: string; drafts: DraftSnap[];
+  parentCover?: string | null;
+  attachments: { id: string; file_path: string; public_url: string }[]; slots: { id: string; r2_key: string; public_url: string | null }[];
+  skus: { id: string; cover_image_r2_key: string | null }[]; usages: { id: string; asset_id: string }[];
+  addedUsages: string[]; addedAttachments: string[];
+};
+const IMG_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const IMG_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+/** ดึงรูปจากลิงก์ร้าน (https) → R2 + คลังรูป (เนื้อไฟล์เดิมมีในคลังแล้ว = ใช้ตัวเดิม) · ไม่ได้ = null */
+async function storeShopImage(admin: Admin, url: string, folder: string, title: string, userId: string | null): Promise<{ key: string; assetId: string | null } | null> {
+  if (!/^https:\/\//.test(url)) return null;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10000), cache: "no-store" });
+    if (!res.ok) return null;
+    const ct = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) return null;
+    const type = IMG_TYPES.has(ct) ? ct : "image/jpeg";
+    const d = await crypto.subtle.digest("SHA-256", bytes as unknown as ArrayBuffer);
+    const checksum = Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    const { data: dup } = await admin.from("assets").select("id, r2_key").eq("checksum", checksum).eq("status", "active").like("r2_key", "%/%").limit(1).maybeSingle();
+    const dk = (dup as { id: string; r2_key: string | null } | null);
+    if (dk?.r2_key && !dk.r2_key.includes(":")) return { key: dk.r2_key, assetId: dk.id };
+    const key = await putLineImage(folder, bytes, type);
+    const { analyzeImageBuffer } = await import("@/lib/image-hash-server");
+    const img = await analyzeImageBuffer(bytes).catch(() => null);
+    const file = key.split("/").pop() ?? key;
+    const { data: ins } = await admin.from("assets").insert({
+      title, file_name: file, r2_key: key, asset_type: "image", content_type: type, ext: IMG_EXT[type] ?? "jpg", size_bytes: bytes.byteLength,
+      checksum, status: "active", source: "upload", uploaded_by: userId,
+      width: img?.width ?? null, height: img?.height ?? null, phash: img?.look?.phash ?? null, phash_color: img?.look?.color ?? null,
+    }).select("id").maybeSingle();
+    return { key, assetId: (ins as { id: string } | null)?.id ?? null };
+  } catch { return null; }
+}
+/** แทนสตริงทุกตัวที่เท่ากับรูปเดิม (ทั้ง "r2:<key>" และ "<key>") ในค่า jsonb ของร่าง */
+function swapDeep(v: unknown, map: Map<string, string>): unknown {
+  if (typeof v === "string") { const k = v.startsWith("r2:") ? v.slice(3) : v; const n = map.get(k); return n ? (v.startsWith("r2:") ? `r2:${n}` : n) : v; }
+  if (Array.isArray(v)) return v.map((x) => swapDeep(x, map));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swapDeep(x, map)]));
+  return v;
+}
+const keyOfRef = (r: string | null | undefined) => (r && r.startsWith("r2:") ? r.slice(3) : null);
+
+/**
+ * รูปบนร้าน → ระบบ (เฉพาะช่อง/รหัสที่เลือก) · picks = ลำดับช่อง (รูปหลัก/รูปในรายละเอียด) หรือรหัส SKU (รูปตัวเลือก)
+ *  central=false (ค่าเริ่ม) = ร่างของร้านนี้เท่านั้น (ร้านอื่นใช้รูปเดิม)
+ *  central=true = แทนรูปเดิมทุกที่ของสินค้านี้ (ปก · แกลเลอรี · ปกตัวสี · รูป Description · ร่างทุกร้าน) → ร้านอื่นขึ้น "ไม่ตรง" ให้ส่งต่อ
+ * รูปเดิมไม่ถูกลบจากคลัง · คืน before ไว้ย้อน · ประวัติทุกช่อง
+ */
+export async function adoptShopImages(admin: Admin, listingId: string, key: ImageAdoptKey, picks: (number | string)[], central: boolean, userId: string | null): Promise<{ ok: true; before: ImageAdoptBefore; changed: number; failed: string[]; check: DriftCheck | DriftFail } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId);
+  if (!r.ok) return r;
+  const c = r.ctx, parentId = c.parentId!;
+  const cfg = IMG_DRAFT_EXTRA[c.code];
+  if (!cfg) return { ok: false, error: "ร้านนี้ยังดึงรูปเข้าระบบไม่ได้", status: 400 };
+  if (key === "variant_images" && !central && !cfg.variant) return { ok: false, error: "ร้านนี้ไม่มีรูปตัวเลือกแยกร้าน — ติ๊ก “ใช้กับทุกร้าน” (แก้รูปปกของ SKU ในระบบ)", status: 400 };
+  const shopDesc = c.shop.descImageUrls ?? descImages(c.shop.description);
+  type Pick = { at: number | string; label: string; url: string | null; old: string | null; color?: string };
+  const list: Pick[] = [];
+  for (const x of [...new Set(picks.map(String))]) {
+    if (key === "variant_images") {
+      const sv = shopVariantOf(c.shop.variants, x), s = sysOf(c.sys, x);
+      if (s) list.push({ at: s.code, label: s.code, url: sv?.image ?? null, old: s.image ?? null, color: s.values[0]?.trim() || undefined });
+    } else {
+      const i = Number(x);
+      if (!Number.isInteger(i) || i < 0) continue;
+      list.push({ at: i, label: `${key === "images" ? "รูป" : "รูปในรายละเอียด"} ${i + 1}`, url: (key === "images" ? c.shop.imageUrls ?? [] : shopDesc)[i] ?? null, old: (key === "images" ? c.sys.imageRefs : c.sys.descImageRefs ?? [])[i] ?? null });
+    }
+  }
+  if (!list.length) return { ok: false, error: "ไม่ได้เลือกรูป", status: 400 };
+  const { data: pr } = await admin.from("parent_skus_v2").select("code").eq("id", parentId).maybeSingle();
+  const pcode = String((pr as { code?: string } | null)?.code ?? "");
+  const shopLabel = ({ shopee: "Shopee", lazada: "Lazada", tiktok: "TikTok", line_shopping: "LINE" } as Record<string, string>)[c.code] ?? c.code;
+  const got = new Map<string, string>(); const failed: string[] = []; const assetOf = new Map<string, string>();
+  let qi = 0;
+  const worker = async () => {
+    while (qi < list.length) {
+      const p = list[qi++];
+      const s = p.url ? await storeShopImage(admin, p.url, `platform-adopt/${c.code}`, `${pcode} ${p.label} จาก ${shopLabel}`.trim(), userId) : null;
+      if (s) { got.set(String(p.at), s.key); if (s.assetId) assetOf.set(s.key, s.assetId); } else failed.push(p.label);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  const ok = list.filter((p) => got.has(String(p.at)));
+  if (!ok.length) return { ok: false, error: `ดึงรูปจากร้านไม่ได้ (${failed.join(", ")}) — ร้านอาจปิดลิงก์รูป ลองใหม่อีกครั้ง`, status: 502 };
+
+  const { data: dr } = await (central
+    ? admin.from("platform_listing_drafts").select("platform_id, extra, image_keys, description_image_keys").eq("parent_sku_id", parentId)
+    : admin.from("platform_listing_drafts").select("platform_id, extra, image_keys, description_image_keys").eq("parent_sku_id", parentId).eq("platform_id", r.row.platform_id));
+  const drafts: DraftSnap[] = ((dr ?? []) as { platform_id: string; extra: Record<string, unknown> | null; image_keys: unknown; description_image_keys: unknown }[])
+    .map((d) => ({ platform_id: d.platform_id, existed: true, extra: d.extra ?? {}, image_keys: d.image_keys ?? [], description_image_keys: d.description_image_keys ?? [] }));
+  if (!drafts.some((d) => d.platform_id === r.row.platform_id)) drafts.push({ platform_id: r.row.platform_id, existed: false, extra: {}, image_keys: [], description_image_keys: [] });
+  const before: ImageAdoptBefore = { parentId, drafts: JSON.parse(JSON.stringify(drafts)), attachments: [], slots: [], skus: [], usages: [], addedUsages: [], addedAttachments: [] };
+  const now = new Date().toISOString();
+  const auditOld: Record<string, unknown> = {}, auditNew: Record<string, unknown> = {};
+  for (const p of ok) { auditOld[p.label] = p.old; auditNew[p.label] = `r2:${got.get(String(p.at))}`; }
+  const saveDraft = async (d: DraftSnap, extra: Record<string, unknown>, more: Record<string, unknown> = {}) => {
+    const { error } = await admin.from("platform_listing_drafts").upsert({ parent_sku_id: parentId, platform_id: d.platform_id, extra, ...more, updated_by: userId, updated_at: now }, { onConflict: "parent_sku_id,platform_id" });
+    if (error) throw new Error(`บันทึกร่างไม่สำเร็จ: ${error.message}`);
+  };
+  const lineFmt = (refs: string[]) => (c.code === "line_shopping" ? refs.map((x) => keyOfRef(x) ?? x) : refs);
+
+  try {
+    if (!central) {
+      const d = drafts.find((x) => x.platform_id === r.row.platform_id)!;
+      const extra = { ...d.extra };
+      if (key === "variant_images") {
+        const cur = (extra[cfg.variant!] && typeof extra[cfg.variant!] === "object" ? extra[cfg.variant!] : {}) as Record<string, unknown>;
+        const next = { ...cur };
+        for (const p of ok) {
+          const ref = `r2:${got.get(String(p.at))}`;
+          if (c.code === "lazada") { const prev = Array.isArray(cur[p.label]) ? (cur[p.label] as string[]) : []; next[p.label] = [ref, ...prev.filter((x) => x !== ref)].slice(0, 8); }
+          else if (p.color) next[p.color] = ref;
+        }
+        extra[cfg.variant!] = next;
+      } else {
+        const curRefs = key === "images" ? c.sys.imageRefs : c.sys.descImageRefs ?? [];
+        const map: Record<number, string> = {};
+        for (const p of ok) map[p.at as number] = `r2:${got.get(String(p.at))}`;
+        extra[key === "images" ? cfg.images : cfg.desc_images] = lineFmt(replaceSlots(curRefs, map));
+      }
+      await saveDraft(d, extra);
+    } else {
+      // แทนรูปเดิมทุกที่ของสินค้านี้ (รูปเดิม → รูปใหม่)
+      const swap = new Map<string, string>();
+      for (const p of ok) { const o = keyOfRef(p.old); if (o) swap.set(o, got.get(String(p.at))!); }
+      const olds = [...swap.keys()];
+      if (olds.length) {
+        const [{ data: par }, { data: att }, { data: sl }, { data: sk }, { data: oa }] = await Promise.all([
+          admin.from("parent_skus_v2").select("cover_image_r2_key").eq("id", parentId).maybeSingle(),
+          admin.from("erp_playground_attachments").select("id, file_path, public_url").eq("entity_type", "parent_skus_v2").eq("entity_id", parentId).in("file_path", olds),
+          admin.from("product_image_slots").select("id, r2_key, public_url").eq("owner_id", parentId).in("r2_key", olds),
+          admin.from("skus_v2").select("id, cover_image_r2_key").eq("parent_sku_id", parentId).in("cover_image_r2_key", olds),
+          admin.from("assets").select("id, r2_key").in("r2_key", olds),
+        ]);
+        const cov = (par as { cover_image_r2_key: string | null } | null)?.cover_image_r2_key ?? null;
+        if (cov && swap.has(cov)) {
+          before.parentCover = cov;
+          const { error } = await admin.from("parent_skus_v2").update({ cover_image_r2_key: swap.get(cov) }).eq("id", parentId);
+          if (error) throw new Error(error.message);
+        }
+        for (const a of (att ?? []) as ImageAdoptBefore["attachments"]) {
+          before.attachments.push(a); const n = swap.get(a.file_path)!;
+          await admin.from("erp_playground_attachments").update({ file_path: n, public_url: `/api/r2-image?key=${encodeURIComponent(n)}` }).eq("id", a.id).eq("entity_id", parentId);
+        }
+        for (const x of (sl ?? []) as ImageAdoptBefore["slots"]) {
+          before.slots.push(x); const n = swap.get(x.r2_key)!;
+          await admin.from("product_image_slots").update({ r2_key: n, public_url: `/api/r2-image?key=${encodeURIComponent(n)}`, updated_at: now }).eq("id", x.id).eq("owner_id", parentId);
+        }
+        for (const x of (sk ?? []) as ImageAdoptBefore["skus"]) {
+          before.skus.push(x);
+          await admin.from("skus_v2").update({ cover_image_r2_key: swap.get(x.cover_image_r2_key!) }).eq("id", x.id).eq("parent_sku_id", parentId);
+        }
+        // รูป Description ของ Parent SKU (asset_usages) — ชี้ไปรูปใหม่ในคลัง
+        const oldAsset = new Map(((oa ?? []) as { id: string; r2_key: string }[]).map((a) => [a.id, a.r2_key]));
+        if (oldAsset.size) {
+          const { data: us } = await admin.from("asset_usages").select("id, asset_id").eq("module", "parent_sku_description").eq("record_id", parentId).in("asset_id", [...oldAsset.keys()]);
+          for (const u of (us ?? []) as { id: string; asset_id: string }[]) {
+            const na = assetOf.get(swap.get(oldAsset.get(u.asset_id)!)!);
+            if (!na) continue;
+            before.usages.push(u);
+            await admin.from("asset_usages").update({ asset_id: na }).eq("id", u.id).eq("record_id", parentId);
+          }
+        }
+      }
+      // ร่างทุกร้าน: รูปเดิมที่เลือกไว้ในร่าง → รูปใหม่
+      for (const d of drafts) {
+        if (!d.existed) continue;
+        const extra = swapDeep(d.extra, swap) as Record<string, unknown>;
+        await saveDraft(d, extra, { image_keys: swapDeep(d.image_keys, swap), description_image_keys: swapDeep(d.description_image_keys, swap) });
+      }
+      // ช่องที่ระบบไม่มีรูปเดิม → เพิ่มเข้าระบบ
+      for (const p of ok.filter((x) => !keyOfRef(x.old))) {
+        const n = got.get(String(p.at))!;
+        if (key === "variant_images") {
+          const s = sysOf(c.sys, String(p.at));
+          const { data: row } = s ? await admin.from("skus_v2").select("id, cover_image_r2_key").eq("parent_sku_id", parentId).eq("code", s.code).maybeSingle() : { data: null };
+          const x = row as { id: string; cover_image_r2_key: string | null } | null;
+          if (s && x) { before.skus.push(x); await admin.from("skus_v2").update({ cover_image_r2_key: n }).eq("id", x.id); }
+        } else if (key === "desc_images") {
+          const aid = assetOf.get(n);
+          if (!aid) continue;
+          const { data: mx } = await admin.from("asset_usages").select("sort_order").eq("module", "parent_sku_description").eq("record_id", parentId).order("sort_order", { ascending: false }).limit(1).maybeSingle();
+          const { data: ins } = await admin.from("asset_usages").insert({ asset_id: aid, module: "parent_sku_description", record_id: parentId, record_label: pcode || null, sort_order: Number((mx as { sort_order?: number } | null)?.sort_order ?? 0) + 1 }).select("id").maybeSingle();
+          if (ins) before.addedUsages.push((ins as { id: string }).id);
+        } else {
+          const { data: mx } = await admin.from("erp_playground_attachments").select("sort_order").eq("entity_type", "parent_skus_v2").eq("entity_id", parentId).order("sort_order", { ascending: false }).limit(1).maybeSingle();
+          const { data: ins } = await admin.from("erp_playground_attachments").insert({
+            entity_type: "parent_skus_v2", entity_id: parentId, file_name: n.split("/").pop() ?? n, file_path: n, public_url: `/api/r2-image?key=${encodeURIComponent(n)}`,
+            content_type: "image/jpeg", is_primary: false, sort_order: Number((mx as { sort_order?: number } | null)?.sort_order ?? 0) + 1, uploaded_by: userId,
+          }).select("id").maybeSingle();
+          if (ins) before.addedAttachments.push((ins as { id: string }).id);
+        }
+      }
+    }
+  } catch (e) {
+    await undoAdoptShopImages(admin, listingId, before, userId).catch(() => null);
+    return { ok: false, error: `บันทึกรูปเข้าระบบไม่สำเร็จ (ย้อนคืนให้แล้ว): ${(e as Error).message}`, status: 500 };
+  }
+  await writeAudit(admin, {
+    action: "update", entityType: central ? "parent_skus_v2" : "platform_listing_draft", entityId: central ? parentId : null, actorId: userId, actorName: null,
+    metadata: { parent_sku_id: parentId, platform_id: r.row.platform_id, source: "drift_adopt_images", listing_id: listingId, key, central, failed, changes: auditDiff(auditOld, auditNew) },
+  });
+  return { ok: true, before, changed: ok.length, failed, check: await checkListingDrift(admin, listingId, userId) };
+}
+/** ย้อน "ดึงรูปร้านเข้าระบบ" — คืนทุกจุดที่แก้ (รูปที่ดึงมายังอยู่ในคลัง) */
+export async function undoAdoptShopImages(admin: Admin, listingId: string, before: ImageAdoptBefore, userId: string | null): Promise<{ ok: true; check: DriftCheck | DriftFail } | DriftFail> {
+  const { data: l } = await admin.from("platform_catalog_listings").select("matched_parent_sku_id").eq("id", listingId).maybeSingle();
+  const parentId = (l as { matched_parent_sku_id: string | null } | null)?.matched_parent_sku_id;
+  if (!parentId || before?.parentId !== parentId) return { ok: false, error: "ค่าเดิมไม่ตรงกับสินค้านี้", status: 400 };
+  const now = new Date().toISOString();
+  for (const d of before.drafts ?? []) {
+    await admin.from("platform_listing_drafts").update({ extra: d.extra ?? {}, image_keys: d.image_keys ?? [], description_image_keys: d.description_image_keys ?? [], updated_by: userId, updated_at: now }).eq("parent_sku_id", parentId).eq("platform_id", d.platform_id);
+  }
+  if (before.parentCover !== undefined) await admin.from("parent_skus_v2").update({ cover_image_r2_key: before.parentCover }).eq("id", parentId);
+  for (const a of before.attachments ?? []) await admin.from("erp_playground_attachments").update({ file_path: a.file_path, public_url: a.public_url }).eq("id", a.id).eq("entity_id", parentId);
+  for (const x of before.slots ?? []) await admin.from("product_image_slots").update({ r2_key: x.r2_key, public_url: x.public_url, updated_at: now }).eq("id", x.id).eq("owner_id", parentId);
+  for (const x of before.skus ?? []) await admin.from("skus_v2").update({ cover_image_r2_key: x.cover_image_r2_key }).eq("id", x.id).eq("parent_sku_id", parentId);
+  for (const u of before.usages ?? []) await admin.from("asset_usages").update({ asset_id: u.asset_id }).eq("id", u.id).eq("record_id", parentId);
+  if (before.addedUsages?.length) await admin.from("asset_usages").delete().in("id", before.addedUsages).eq("record_id", parentId);
+  if (before.addedAttachments?.length) await admin.from("erp_playground_attachments").delete().in("id", before.addedAttachments).eq("entity_id", parentId);
+  await writeAudit(admin, {
+    action: "update", entityType: "parent_skus_v2", entityId: parentId, actorId: userId, actorName: null,
+    metadata: { parent_sku_id: parentId, source: "drift_adopt_images_undo", listing_id: listingId, changes: [{ field: "รูป", old: "ดึงจากร้าน", new: "คืนรูปเดิม" }] },
+  });
+  return { ok: true, check: await checkListingDrift(admin, listingId, userId) };
 }
 
 // ───────── ชื่อตัวเลือก: "ใช้ของร้าน" (เจ้าของเลือก 2026-11-24 ข้อ 2 + 5) ─────────

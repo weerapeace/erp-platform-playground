@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  compareAll, compareDescImages, compareDescription, compareImages, compareTitle, compareVariantImages, variantTable, compareOptions, comparePrice, descImages, descLines, driftBadgeText, driftIssues, rowKeepSig, lineDiff, listSig, looksHtml, normText, plainText,
+  compareAll, compareDescImages, compareDescription, compareImages, compareTitle, compareVariantImages, variantTable, compareOptions, comparePrice, descImages, descLines, driftBadgeText, driftIssues, rowKeepSig, mixSlots, replaceSlots, lineDiff, listSig, looksHtml, normText, plainText,
   type ShopValues, type SystemValues,
 } from "@/lib/platform-listing-drift";
 
@@ -274,5 +274,22 @@ describe("เลือกใช้ของร้านทีละแถว (20
     const h2 = shop({ variants: [{ code: "LY22-BK", label: "สี: ดำ", price: 169 }, { code: "LY22-CR", label: "สี: ครีม", price: 229 }] });
     const p = compareAll(s, h2, keepOf("LY22-BK")).find((i) => i.key === "price")!;
     expect(p.rows?.map((r) => r.label)).toEqual(["LY22-BK"]);
+  });
+});
+
+describe("รูปทีละช่อง (2026-12-15)", () => {
+  it("ช่องที่เลือก = รูประบบ · ที่เหลือ = รูปเดิมบนร้าน", () => {
+    expect(mixSlots(["r2:a", "r2:b", "r2:c"], ["spi:1", "spi:2", "spi:3"], [1])).toEqual(["spi:1", "r2:b", "spi:3"]);
+  });
+  it("ระบบมีน้อยกว่า: เลือกช่องท้าย = เอาออก · ไม่เลือก = คงไว้", () => {
+    expect(mixSlots(["r2:a"], ["spi:1", "spi:2"], [1])).toEqual(["spi:1"]);
+    expect(mixSlots(["r2:a"], ["spi:1", "spi:2"], [])).toEqual(["spi:1", "spi:2"]);
+  });
+  it("ระบบมีมากกว่า: ไม่เลือก = ไม่เพิ่ม · เลือกทุกช่อง = ชุดระบบ", () => {
+    expect(mixSlots(["r2:a", "r2:b"], ["spi:1"], [])).toEqual(["spi:1"]);
+    expect(mixSlots(["r2:a", "r2:b"], ["spi:1"], [0, 1])).toEqual(["r2:a", "r2:b"]);
+  });
+  it("แทนรูปทีละช่อง + ต่อท้าย", () => {
+    expect(replaceSlots(["r2:a", "r2:b"], { 1: "r2:x", 3: "r2:y" })).toEqual(["r2:a", "r2:x", "r2:y"]);
   });
 });

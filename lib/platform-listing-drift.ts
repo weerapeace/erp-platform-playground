@@ -79,7 +79,36 @@ export type ShopValues = {
   /** ข้อมูลจำเพาะบนร้าน (2026-11-23) */ attrs?: AttrValues;
   /** ลิงก์รูปบนร้านตามลำดับ (ไว้โชว์) */ imageUrls?: string[];
   /** ลิงก์รูปในรายละเอียดบนร้าน (ไม่ส่ง = หาจาก <img> ในรายละเอียด) */ descImageUrls?: string[];
+  /**
+   * ref "รูปเดิมบนร้าน" ที่ตัวส่งของร้านรับได้ (ส่งทีละช่อง 2026-12-15 · ช่องที่ไม่ได้เลือกคงรูปเดิมโดยไม่อัปโหลดใหม่)
+   * Shopee "spi:<id>" · TikTok "tts:<uri>" · Lazada/LINE ลิงก์เดิม · ไม่มี = ร้านนี้ส่งได้ทั้งชุดเท่านั้น
+   */
+  imageRefsNative?: string[]; descImageRefsNative?: string[];
 };
+/** เรื่องรูปที่เลือกทีละช่อง (ลำดับรูป) — เจ้าของเลือก 2026-12-15 "อัปเดตให้ตรง รอบ 2" */
+export type SlotKey = "images" | "desc_images";
+export const SLOT_KEYS: SlotKey[] = ["images", "desc_images"];
+/** ช่องที่เลือก "ส่งของระบบ" ต่อเรื่อง (ลำดับเริ่ม 0) */
+export type DriftSlotOnly = Partial<Record<SlotKey, number[]>>;
+/**
+ * รวมรูปทีละช่อง: ช่องที่เลือก = รูประบบ (ระบบไม่มีช่องนั้น = เอาออก) · ไม่เลือก = รูปเดิมบนร้าน (ร้านไม่มีช่องนั้น = ไม่เพิ่ม)
+ * ตัดซ้ำ (รูปเดียวกันอยู่ 2 ช่อง = เก็บช่องแรก)
+ */
+export function mixSlots(sys: readonly string[], shop: readonly string[], pick: readonly number[]): string[] {
+  const on = new Set(pick);
+  const out: string[] = [];
+  for (let i = 0; i < Math.max(sys.length, shop.length); i++) {
+    const x = on.has(i) ? sys[i] : shop[i];
+    if (x && !out.includes(x)) out.push(x);
+  }
+  return out;
+}
+/** แทนรูปทีละช่องด้วยรูปใหม่ (ช่องเกินท้าย = ต่อท้าย) — ใช้ตอน "ดึงรูปร้านเข้าระบบ" */
+export function replaceSlots(list: readonly string[], next: Readonly<Record<number, string>>): string[] {
+  const out = [...list];
+  for (const [k, v] of Object.entries(next).sort((a, b) => Number(a[0]) - Number(b[0]))) { const i = Number(k); if (i < out.length) out[i] = v; else out.push(v); }
+  return out.filter((x, i) => x && out.indexOf(x) === i);
+}
 /** ref รูปฝั่งระบบ → ลิงก์รูปย่อ ("r2:<key>" = คลังรูปเรา · http = ลิงก์ตรง) */
 export function refImageUrl(ref: string, w = 400): string {
   return ref.startsWith("r2:") ? `/api/r2-image?key=${encodeURIComponent(ref.slice(3))}&w=${w}` : ref;
