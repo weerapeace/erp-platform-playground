@@ -13,7 +13,7 @@ import { runBackgroundTask } from "@/lib/background-tasks";
 import { Icon } from "@/components/icon";
 import { uploadFileToDrive } from "@/lib/drive-chunk-upload";
 import { getContentDriveInfo, startContentDriveUpload, finishContentDriveUpload, driveFileViewUrl, driveFileDownloadUrl, type ContentDriveInfo } from "../data";
-import { getContent, createContent, updateContent, deleteContent, getTask, listSubtasks, getCaptionTemplates, getParentSkuChildren, type ParentSkuChild, getRecommendedTimes, suggestPostSlot, type RecommendedTimes, listContentAttachments, addContentAttachment, deleteContentAttachment, getPlatformSettings, savePlatformSettings, getLinkPreview, PLATFORM_SETTINGS_SWR_KEY, getMetaStatus, publishToPlatform, igFinalize, type MetaConnStatus, type PostMediaRef, getCaptionConfig, defaultHashtags, resolvePrompt, resolveBrandFromProduct, type ContentItem, type ContentDetail, type ContentCaption, type ContentStatus, type BrandOption, type CaptionTemplate, type CaptionConfig, type ContentAttachment, type PlatformSettings, type DriveFileRef, listPublishJobs, queuePublishJobs, PUBLISH_JOBS_SWR_KEY, type PublishJob, type PublishJobInput } from "../data";
+import { getContent, createContent, updateContent, deleteContent, restoreContent, getTask, listSubtasks, getCaptionTemplates, getParentSkuChildren, type ParentSkuChild, getRecommendedTimes, suggestPostSlot, type RecommendedTimes, listContentAttachments, addContentAttachment, deleteContentAttachment, getPlatformSettings, savePlatformSettings, getLinkPreview, PLATFORM_SETTINGS_SWR_KEY, getMetaStatus, publishToPlatform, igFinalize, type MetaConnStatus, type PostMediaRef, getCaptionConfig, defaultHashtags, resolvePrompt, resolveBrandFromProduct, type ContentItem, type ContentDetail, type ContentCaption, type ContentStatus, type BrandOption, type CaptionTemplate, type CaptionConfig, type ContentAttachment, type PlatformSettings, type DriveFileRef, listPublishJobs, queuePublishJobs, PUBLISH_JOBS_SWR_KEY, type PublishJob, type PublishJobInput } from "../data";
 import { useCreativeOptions, platformLabel, platformMeta } from "../use-options";
 import { PlatformChip } from "../platform-chip";
 import { PostConfirmModal, loadPostFit, type PostImage } from "./post-confirm-modal";
@@ -41,7 +41,11 @@ import { ExtraProductsEditor, extrasFromDetail, extraToPayload, childToSkuValue,
 import { useDrawerTheme, DrawerThemeButton, drawerZoom, isHidden, densityCls, densityPad, densityGap, drawerBgStyle, orderedKeys, accentCss, btnBg, isCollapsed, toggleCollapsedList } from "../drawer-theme";
 import dynamic from "next/dynamic";
 import { useT } from "@/components/i18n";
-import { type ToastVariant } from "@/components/toast";
+import { type ToastVariant, useToast } from "@/components/toast";
+import { InfoHint } from "@/components/info-hint";
+import { MediaPlatformCheck } from "./media-platform-check";
+import { uploadPreparedImage } from "@/components/image-attach";
+const ImageEditModal = dynamic(() => import("@/components/image-edit-modal").then((m) => m.ImageEditModal), { ssr: false });
 import { subStatusDot, subStatusLabel } from "../subtask-status";
 import { BrandSelect } from "@/components/brand-select";
 import { RowMenu, CSection } from "./content-ui";
@@ -94,7 +98,9 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   // สถานะ/ลิงก์การโพสต์ต่อแพลตฟอร์ม (บันทึกทันทีที่กด — ไม่ต้องรอปุ่มบันทึก)
   const [storyOpen, setStoryOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("overview");   // แท็บซ้าย (จอกว้าง) — เปิดที่ภาพรวมก่อนเสมอ
-  const [pubOpen, setPubOpen] = useState(false);   // ป๊อป "โพสต์ / ตั้งเวลา" (แทนกล่องตั้งเวลาเดิม)
+  const [pubOpen, setPubOpen] = useState(false);
+  const toast = useToast();
+  const [editImg, setEditImg] = useState<{ key: string; name: string } | null>(null);   // แต่งรูป (ครอป/เติมพื้น/ยางลบ) → บันทึกเป็นไฟล์ใหม่ เก็บต้นฉบับไว้   // ป๊อป "โพสต์ / ตั้งเวลา" (แทนกล่องตั้งเวลาเดิม)
   const [lineOpen, setLineOpen] = useState(false);   // ป๊อป "ร่าง LINE Broadcast"   // ป๊อป "ลง Story" (FB + IG)
   const [postStatus, setPostStatus] = useState<Record<string, string>>({});   // platform → 'posted' | 'skip' (ไม่มี = ยังไม่โพสต์)
   const [postedLinks, setPostedLinks] = useState<Record<string, string>>({});   // platform → ลิงก์โพสต์ที่ลงแล้ว
@@ -797,7 +803,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const [deleting, setDeleting] = useState(false);
   const doDelete = async () => {
     setDeleting(true);
-    try { await deleteContent(contentId); pushToast("success", t("ลบคอนเทนต์แล้ว", "Content deleted")); onDeleted?.(contentId); onChanged(); requestClose(); }
+    try { await deleteContent(contentId); toast.undo(t("ย้ายโพสต์ไปถังขยะแล้ว", "Post moved to trash"), async () => { await restoreContent(contentId); onChanged(); }); onDeleted?.(contentId); onChanged(); requestClose(); }
     catch (e) { pushToast("error", (e as Error).message); }
     finally { setDeleting(false); setConfirmDel(false); }
   };
@@ -1082,6 +1088,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                                     <a href={driveFileDownloadUrl(driveId, ownAtt?.file_name)} onClick={(e) => e.stopPropagation()} title={t("ดาวน์โหลดต้นฉบับ (ไฟล์เต็ม)", "Download the original (full file)")} className="h-5 w-5 flex items-center justify-center bg-white/90 rounded-full text-slate-600 text-[10px] shadow hover:text-violet-700"><Icon name="download" size={11} /></a>
                                   </>
                                 : im.type !== "video" && <a href={r2ImageUrl(im.key) ?? "#"} download target="_blank" rel="noreferrer" title={t("ดาวน์โหลด", "Download")} className="h-5 w-5 flex items-center justify-center bg-white/90 rounded-full text-slate-600 text-[10px] shadow hover:text-violet-700">⬇</a>}
+                              {im.type !== "video" && !im.key.startsWith("drive:") && <button onClick={(e) => { e.stopPropagation(); setEditImg({ key: im.key, name: ownAtt?.file_name ?? im.label ?? "image.jpg" }); }} title={t("แก้รูป: ครอป · เติมพื้น · ยางลบ (ได้ไฟล์ใหม่ ต้นฉบับยังอยู่)", "Edit: crop · fill · erase (saves a new file, keeps the original)")} className="h-5 w-5 flex items-center justify-center bg-white/90 rounded-full text-slate-600 hover:text-violet-700"><Icon value="i:pencil" /></button>}
                               {ownAtt && <button onClick={(e) => { e.stopPropagation(); setDelAtt({ id: ownAtt.id, label: ownAtt.file_name ?? ownAtt.label ?? im.key, drive: !!driveId && !inAlbum, album: inAlbum }); }} title={t("ลบไฟล์นี้ (เฉพาะที่อัปเอง)", "Delete this file (own uploads only)")} className="h-5 w-5 flex items-center justify-center bg-white/90 rounded-full text-rose-600 text-[10px] shadow hover:bg-rose-50">✕</button>}
                             </div>
                           </div>
@@ -1254,7 +1261,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                   </div>
                 ))}
                 <button onClick={() => setLinks((ls) => [...ls, { platform: platforms.find((p) => !(LINK_ORDER as readonly string[]).includes(p.value))?.value ?? "instagram", url: "" }])} className="text-sm text-violet-700 hover:underline">＋ {t("เพิ่มลิงก์อื่น", "Add another link")}</button>
-                <p className="text-[11px] text-slate-400">{t("ใช้ใน {link} ของแคปชั่น · แม่แบบตั้งค่าเริ่มได้ว่าโชว์ร้านไหน · ย่อลิงก์ตามสวิตช์ “ย่อลิงก์ร้านอัตโนมัติ”", "Used in {link} · templates set default shops · shortened by the auto-shorten switch")}</p>
+                <div className="flex justify-end"><InfoHint label={t("ลิงก์เหล่านี้ใช้ทำอะไร", "What are these links for")}><span>{t("ใช้ใน {link} ของแคปชั่น · แม่แบบตั้งค่าเริ่มได้ว่าโชว์ร้านไหน · ย่อลิงก์ตามสวิตช์ “ย่อลิงก์ร้านอัตโนมัติ”", "Used in {link} · templates set default shops · shortened by the auto-shorten switch")}</span></InfoHint></div>
                 {parent && <p className="text-[11px] text-slate-400"><Icon value="i:link" className="mr-1" />{t(`ลิงก์ Shopee / Lazada / TikTok จะบันทึกกลับไปที่ Parent ${parent.code} ด้วย — คอนเทนต์ครั้งหน้าของสินค้านี้มีลิงก์ให้ทันที`, `Shopee / Lazada / TikTok links are saved back to Parent ${parent.code} — future content gets them automatically`)}</p>}
               </div>
             </CSection></div>)}
@@ -1315,9 +1322,25 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                   )}
                   <PostReadinessBox contentId={contentId} reloadKey={`${d?.updated_at ?? ""}|${jobs.length}`} />
                 </>)}
-                {drawerTab === "media" && mediaEl}
+                {drawerTab === "media" && (<>{mediaEl}
+                  <MediaPlatformCheck platforms={enabledCaps.map((c) => c.platform)} allKeys={allPostKeys} selectedFor={selectedFor} onToggle={togglePlatformImage} mediaType={mediaTypeOf} platformLabel={platformLabel} />
+                </>)}
                 {drawerTab === "product" && (<>{productEl}{linksEl}</>)}
-                {drawerTab === "caption" && (<>{platHeadEl}{capsEl}{publishedEl}</>)}
+                {drawerTab === "caption" && (<>
+                  {platHeadEl}
+                  {enabledCaps.length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[12px] text-slate-600">
+                      <span className="font-medium">{t("แม่แบบเริ่มต้น:", "Default template:")}</span>
+                      {enabledCaps.map((c) => { const k = pset[c.platform]?.template_key; const tp = k ? templates.find((x) => x.key === k) : null; return (
+                        <span key={c.platform} className="inline-flex items-center gap-1 rounded-full bg-white border border-slate-200 px-2 py-0.5"><PlatformChip code={c.platform} iconOnly />{tp ? tp.label : t("ไม่ใช้แม่แบบ", "None")}</span>
+                      ); })}
+                      <button type="button" onClick={() => setPsOpen(true)} className="ml-auto text-violet-700 hover:underline"><Icon value="i:settings" className="mr-1" />{t("ตั้งแม่แบบต่อแพลตฟอร์ม", "Set per platform")}</button>
+                      <button type="button" onClick={() => setTplSettingsOpen(true)} className="text-violet-700 hover:underline">{t("จัดการแม่แบบ", "Manage templates")}</button>
+                      <InfoHint label={t("แม่แบบคืออะไร", "What is a template")}>{t("แม่แบบ = โครงแคปชั่นที่ระบบเติมชื่อสินค้า ราคา ลิงก์ให้ · แต่ละแพลตฟอร์มตั้งแม่แบบเริ่มต้นของตัวเองได้", "A template is a caption skeleton the system fills with product name, price and links · each platform can have its own default")}</InfoHint>
+                    </div>
+                  )}
+                  {capsEl}{publishedEl}
+                </>)}
                 {drawerTab === "history" && (
                   <div className="rounded-xl border border-slate-200 bg-white p-3">
                     <RecordHistoryInline entityType="creative_content" entityId={contentId} emptyMessage={t("ยังไม่มีประวัติ", "No history yet")} />
@@ -1352,6 +1375,15 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
         message={<span>{t("แพลตฟอร์มนี้มีแคปชั่น/สถานะโพสต์อยู่แล้ว — ถ้าเอาออก แคปชั่นที่เขียนไว้จะถูกลบด้วย (เพิ่มกลับได้ แต่ต้องเขียนใหม่)", "This platform already has a caption or post status — removing it deletes the caption (you can re-add, but will need to rewrite)")}</span>}
         confirmText={t("เอาออก", "Remove")} />
       {albumSync.ui}
+      {editImg && (
+        <ImageEditModal open src={r2ImageUrl(editImg.key, 2400) ?? ""} fileName={editImg.name} zIndex={10000} onClose={() => setEditImg(null)}
+          onSave={async (r) => {
+            const up = await uploadPreparedImage(new File([r.blob], r.fileName, { type: r.type }), { fileName: r.fileName });
+            await onAttachImage(up);
+            setEditImg(null);
+            pushToast("success", t("บันทึกรูปที่แก้เป็นไฟล์ใหม่แล้ว (ต้นฉบับยังอยู่)", "Saved the edit as a new file (original kept)"));
+          }} />
+      )}
       {pubOpen && (
         <ERPModal open onClose={() => setPubOpen(false)} size="lg" title={t("โพสต์ / ตั้งเวลา", "Post / schedule")}>
           <div className="space-y-3">
@@ -1470,7 +1502,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
       {/* แก้สินค้าใน drawer แล้ว → โหลดราคา/สี/รูปใหม่ทั้งตอนบันทึกและตอนปิด (เผื่อแก้ SKU ลูกใน drawer ซ้อน) */}
       {openParentId && <MasterRecordDrawer moduleKey="parent-skus-v2" apiPath="parent-skus" recordId={openParentId} onClose={() => { setOpenParentId(null); void reloadProduct(); }} onChanged={() => void reloadProduct()} />}
       <ConfirmDialog open={confirmDel} onClose={() => setConfirmDel(false)} onConfirm={doDelete}
-        title={t("ลบคอนเทนต์", "Delete Content")} message={<span>{t("ต้องการลบ", "Delete")} <span className="font-semibold">{d.title}</span> {t("ใช่ไหม? (ลบแล้วกู้คืนไม่ได้)", "? (cannot be undone)")}</span>} confirmText={deleting ? "..." : t("ลบ", "Delete")} variant="danger" />
+        title={t("ลบคอนเทนต์", "Delete Content")} message={<span>{t("ต้องการลบ", "Delete")} <span className="font-semibold">{d.title}</span> {t("ใช่ไหม? (ย้ายไปถังขยะ — กด ย้อนกลับ ในแจ้งผลได้ทันที)", "? (moves to trash — you can undo right after)")}</span>} confirmText={deleting ? "..." : t("ลบ", "Delete")} variant="danger" />
     </>
   );
 }
