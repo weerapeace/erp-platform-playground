@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { BUILTIN_ALERTS, builtinNeedsSetup, builtinOn, type BuiltinState } from "@/lib/builtin-alerts";
-import { NOTIFY_BELL_SWITCH_EVENTS } from "@/lib/flow-map-notify";
+import { BUILTIN_ALERTS, builtinLineBoxes, builtinNeedsSetup, builtinOn, type BuiltinState } from "@/lib/builtin-alerts";
+import { NOTIFY_BELL_SWITCH_EVENTS, NOTIFY_LABEL_EN, NOTIFY_TOPICS } from "@/lib/flow-map-notify";
 import { LINE_ALL_EVENTS } from "@/lib/line-registry";
-import { isDiscordEventKey } from "@/lib/discord-events";
+import { DISCORD_EVENTS, isDiscordEventKey } from "@/lib/discord-events";
 
 describe("built-in alerts registry", () => {
   it("every switch points at a real, switchable store", () => {
@@ -29,5 +29,18 @@ describe("built-in alerts registry", () => {
   it("every LINE event shows somewhere", () => {
     const shown = new Set(BUILTIN_ALERTS.flatMap((a) => a.channels.map((c) => (c.sw.kind === "line" ? c.sw.event : ""))));
     for (const e of LINE_ALL_EVENTS) expect(shown.has(e), e).toBe(true);
+  });
+  it("every Discord event shows in the all-systems list", () => {
+    const shown = new Set(BUILTIN_ALERTS.filter((a) => a.flow === "discord").map((a) => a.id));
+    for (const e of DISCORD_EVENTS) expect(shown.has(`discord_${e.key}`), e.key).toBe(true);
+  });
+  it("LINE badges sit on the right boxes and hide when off / no group", () => {
+    const s: BuiltinState = { bellOff: {}, lineOff: {}, lineSlots: { creative: true }, discord: {}, ready: { on: false, channel: null, channel_id: null }, review: { on: false }, discordAll: true, lineAll: true };
+    expect(builtinLineBoxes("task", s, "todo", false)).toEqual({ todo: ["สร้างงานใหม่"], need_review: ["งานย่อย: มอบ / ขอเข้าร่วม / ส่งงาน"] });
+    expect(builtinLineBoxes("task", { ...s, lineOff: { new_task: true } }, "todo", true)).toEqual({ need_review: ["Subtasks: assigned / joined / submitted"] });
+    expect(builtinLineBoxes("task", { ...s, lineSlots: {} }, "todo", false)).toEqual({});
+  });
+  it("every notification topic has an English name", () => {
+    for (const x of NOTIFY_TOPICS) expect(NOTIFY_LABEL_EN[x.id], x.id).toBeTruthy();
   });
 });

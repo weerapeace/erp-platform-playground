@@ -49,6 +49,7 @@ const MenuPagePickerModal = dynamic(() => import("@/components/menu-page-picker"
 const UserPicker = dynamic(() => import("@/components/pickers").then((m) => m.UserPicker), { ssr: false, loading: () => <div className="h-9 animate-pulse rounded-lg bg-slate-100" /> });
 
 export type WfNode = { key: string; label: string; count: number; overdue: number; dot: string; icon?: string; off?: boolean; badge?: string; rules?: number;
+  /** ป้าย LINE มุมขวาบน (แจ้งเตือน LINE ที่ระบบส่งจากขั้นนี้ · title = รายชื่อเรื่อง) */ lineBadge?: string; lineTitle?: string;
   /** ข้อความตัวเลขแทน count (เช่น "…" ตอนโหลด / "—" ไม่มีข้อมูล) */ countText?: string;
   /** บรรทัดล่างแทน "เกินกำหนด N" (เช่น ชื่อตัววัด) · bad = กล่องแดง */ note?: string; bad?: boolean;
   /** หน้าใน ERP ที่ใช้ทำขั้นนี้ (ลิงก์) — การ์ดหน้าที่ตรงกันได้เส้นเชื่อมอัตโนมัติ */ pages?: string[] };
@@ -890,6 +891,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(n.key); } }}
             aria-label={t(`${n.label} ${n.count} ${unit[0]}${n.overdue ? ` เกินกำหนด ${n.overdue}` : ""}`, `${n.label} ${n.count} ${unit[1]}${n.overdue ? `, ${n.overdue} overdue` : ""}`)}
             className={`relative h-full rounded-xl border bg-white px-2.5 py-1.5 shadow-sm transition-shadow ${linkable ? "cursor-copy" : canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${cardHover ? "border-sky-500 ring-4 ring-sky-200" : on ? "border-violet-500 ring-2 ring-violet-200" : linkable && selCrewKeys?.has(n.key) ? "border-orange-400 ring-2 ring-orange-100" : (n.overdue && !plan) || n.bad ? "border-rose-200" : "border-slate-200 hover:border-slate-300"} ${drag?.id === n.key && drag.moved ? "shadow-lg" : ""}`}>
+            {n.lineBadge && <span title={n.lineTitle} className="absolute -right-1.5 -top-2.5 inline-flex max-w-[150px] items-center gap-0.5 truncate rounded-full border border-green-200 bg-white px-1.5 h-5 text-[10px] text-green-800 shadow-sm"><Icon value="i:message-circle" size={10} />{n.lineBadge}</span>}
             {n.badge && <span className="absolute -left-1.5 -top-2.5 inline-flex max-w-[150px] items-center gap-0.5 truncate rounded-full border border-sky-200 bg-white px-1.5 h-5 text-[10px] text-sky-800 shadow-sm"><Icon value="i:send" size={10} />{n.badge}</span>}
             {!!n.rules && !ruleCards && <span className="absolute -right-1.5 -bottom-2.5 inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-white px-1.5 h-5 text-[10.5px] font-medium text-amber-800 shadow-sm"><Icon value="i:bell" size={10} />{n.rules}</span>}
             {pc > 0 && <span className="absolute -left-1.5 -bottom-2.5 inline-flex items-center gap-0.5 rounded-full border border-sky-200 bg-white px-1.5 h-5 text-[10.5px] font-medium text-sky-800 shadow-sm" title={t(`แผนงานของขั้นนี้ ${pc} รายการ`, `${pc} plan items for this step`)}><Icon value="i:checklist" size={10} />{pc}</span>}

@@ -336,6 +336,10 @@ export const NOTIFY_TOPICS: NotifyTopic[] = [
     when: "คิวโพสต์ Facebook / IG อัตโนมัติล้ม",
     send: [B("คนตั้งโพสต์")],
     files: ["lib/social-publish/queue.ts"] },
+  { id: "program_sent", area: "system", label: "ได้รับโปรแกรมให้ติดตั้ง", events: ["program_sent"],
+    when: "แอดมินกด ส่งให้พนักงาน / ส่งเตือนอีกครั้ง ที่หน้าโปรแกรมให้ดาวน์โหลด (/admin/downloads)",
+    send: [B("คนที่ถูกส่งให้"), { kind: "dm", to: "คนที่ถูกส่งให้ (ผูก LINE แล้ว · ติ๊ก LINE ตอนส่ง)" }],
+    files: ["lib/programs-server.ts", "app/api/admin/programs/send/route.ts"] },
   { id: "checklist_assigned", area: "system", label: "ได้รับเช็กลิสต์ / แผนงานทีม",
     events: ["checklist.assigned", "team_plan.assigned", "team_plan.summary", "team_plan.remind", "team_plan.overdue", "team_plan.waiting", "team_plan.snooze"],
     when: "มีคนมอบหมายเช็กลิสต์ในเอกสาร หรือลงแผนงานทีม · เตือนก่อน/เลยกำหนด · สรุปเช้า",
@@ -612,3 +616,26 @@ export function notifyTestGroup(topic: NotifyTopic, live: NotifyLive): LineSlotK
   }
   return null;
 }
+
+// ── ชื่ออังกฤษ (2 ภาษา · หน้า Workflow โหมดทุกระบบ · 2026-12-15) — ไม่มี = ใช้ไทย · เพิ่มเรื่องใหม่ → ใส่ชื่ออังกฤษที่นี่ด้วย ──
+export const NOTIFY_AREA_EN: Record<NotifyArea, string> = {
+  buy: "Purchasing", make: "Production / dispatch", qc: "QC / shipping", sell: "Sales", web: "Web shop", creative: "Creative", system: "Finance / system", report: "Scheduled reports",
+};
+export const NOTIFY_LABEL_EN: Record<string, string> = {
+  pr_created: "New purchase request", pr_rejected: "Purchase request rejected", po_created: "Purchase order issued", goods_received: "Goods received",
+  wo_dispatched: "Work sent to a table", wo_due_soon: "Work due soon / overdue (09:00)", material_request: "Material request", material_request_result: "Material request result",
+  bom_request: "BOM change request", bom_request_result: "BOM change result", catch_up_request: "Confirm back-dated work update",
+  qc_pending: "Maker submitted, waiting QC", qc_defect: "QC found a defect", qc_return: "Work sent back to fix", so_confirm: "Sales order confirmed",
+  webshop_order: "New web order", webshop_slip: "Customer slip waiting check", webshop_return: "Return / exchange request", order_status: "Order status changed",
+  webshop_reminders: "Abandoned cart · price drop · back in stock", customer_otp: "Member password reset / OTP", print_design: "New photo / print design rejected",
+  storefront_contact: "Contact message from the website", marketing_alert: "Marketing items to check (09:20)", marketing_weekly: "Weekly marketing summary (Mon 08:30)",
+  platform_cross_daily: "Cross-shop check summary (09:10)", orders_pull_problem: "Shop order sync problem (every 15 min)", promo_cover_failed: "Promo cover: send / revert failed",
+  promo_cover_info: "Promo cover: ends in 24 h / final summary", promo_reminder: "Promotions: loss / running out / unused coupons / ended (08:50)", chat_inbox: "Customer chat message (/chat)",
+  website_design_review: "Website design review request", task_due: "Tasks overdue / due soon (daily)", creative_new_task: "New creative task / assigned",
+  content_assigned: "Content / plan assigned", subtask_submitted: "Subtask sent for review", creative_review: "Review · approved · mentioned · subtask taken",
+  pattern_ticket_approval: "Pattern ticket: submitted · approved · sent back", design_sheet_send: "Send design sheet summary (manual)", china_pay: "China bills / transfers / yuan rate",
+  subscription_renewal: "Service renewal due (08:00)", platform_connection_expiring: "Shop connection expiring / renewal failed (07:30)", cat_reminder: "Cat reminders (08:00)",
+  debt_due: "Debt due (08:10)", cashflow_low_cash: "Cash will drop below the reserve (08:05)", cashflow_daily_summary: "Daily cash summary (08:05)", perf_regression: "System got slower (04:00)",
+  security_new_device: "Sign-in from a new device", social_publish_failed: "Social post failed", checklist_assigned: "Checklist / team plan received", program_sent: "Program sent to install",
+  team_plan_done: "Followed work finished (team plan)", gif_poke: "Poke a friend (GIF)",
+};

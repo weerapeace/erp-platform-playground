@@ -11,16 +11,11 @@
  *   ข้อเสนอ "ควรมี" (NOTIFY_NODE_SUGGEST) → ใส่ตะกร้าขอให้ทำของแผนผัง (useFlowBasket)
  * ทะเบียน/ข้อความตัวอย่าง: lib/flow-map-notify.ts · จัดการได้เฉพาะ canAdmin (admin.users) · คนอื่นดูอย่างเดียว
  */
-import { useState } from "react";
 import Link from "next/link";
-import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { Icon } from "@/components/icon";
 import { ToggleSwitch } from "@/components/toggle-switch";
-import { useAuth } from "@/components/auth";
-import { useToast } from "@/components/toast";
-import { askConfirm } from "@/components/modal/ask-dialog";
 import { FLOW_NODES } from "@/lib/flow-map";
 import { LINE_SLOTS } from "@/lib/line-registry";
 import {
@@ -28,7 +23,7 @@ import {
   notifyChannelOf, notifyRemark, notifyTestGroup, notifyTopicCells, notifyTopicStat, notifyTopicSwitch, notifyTopicsOfNode,
   type NotifyTarget, type NotifyTopic,
 } from "@/lib/flow-map-notify";
-import { saveNotifyTopicSwitch } from "./notify-edit";
+import { useNotifyTopicActions } from "./topic-actions";
 import type { FlowNotifyApi } from "./notify";
 import type { FlowBasket } from "./request";
 
@@ -48,58 +43,12 @@ export function NodeNotifyPanel({ node, api, canAdmin, basket, onEdit, onOpenLin
   bare?: boolean;
 }) {
   const t = useT();
-  const { user } = useAuth();
-  const toast = useToast();
   const { live } = api;
-  const [busy, setBusy] = useState<string | null>(null);
+  const { busy, toggle, testBell, testLine } = useNotifyTopicActions(api);
   const n = FLOW_NODES[node];
   const topics = notifyTopicsOfNode(node);
   const suggest = NOTIFY_NODE_SUGGEST[node] ?? [];
   if (!n) return null;
-
-  const toggle = async (topic: NotifyTopic, on: boolean) => {
-    if (!live) return;
-    const sw = notifyTopicSwitch(topic, live);
-    const msg = sw.fixed.length
-      ? t(`จะปิด: ${sw.switched.join(" · ")}\nยังส่งต่อ (ยังไม่มีสวิตช์): ${sw.fixed.join(" · ")}\nเปิดกลับได้ทุกเมื่อ`, `Turns off: ${sw.switched.join(", ")}. Still sent: ${sw.fixed.join(", ")}`)
-      : t(`จะปิด: ${sw.switched.join(" · ")} — คนที่เคยได้รับจะไม่ได้รับเรื่องนี้อีก จนกว่าจะเปิดใหม่ (เปิดกลับได้ทุกเมื่อ)`, "Recipients stop getting this until it is turned back on");
-    if (!on && !(await askConfirm({ title: t(`ปิดแจ้งเตือน “${topic.label}”?`, `Turn off “${topic.label}”?`), message: <span className="whitespace-pre-line">{msg}</span>, confirmText: t("ปิดแจ้งเตือน", "Turn off") }))) return;
-    setBusy(topic.id);
-    const fails = await saveNotifyTopicSwitch(sw.rules, sw.events, on, user?.email ?? null, sw.bells);
-    setBusy(null);
-    await api.reload();
-    if (fails.length) toast.error(fails.join(" · "));
-    else toast.success(on ? t("เปิดแจ้งเตือนแล้ว", "Turned on") : t("ปิดแจ้งเตือนแล้ว", "Turned off"));
-  };
-
-  const testBell = async (topic: NotifyTopic) => {
-    setBusy(`${topic.id}:bell`);
-    try {
-      const r = await apiFetch("/api/flow-map/notify/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: topic.id }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok || j?.error) toast.error(String(j?.error ?? t("ส่งทดสอบไม่สำเร็จ", "Test failed")));
-      else toast.success(t("ส่งเข้ากระดิ่งของคุณแล้ว — ดูที่รูปกระดิ่งมุมบน (ถึงคุณคนเดียว)", "Sent to your bell"));
-    } catch { toast.error(t("ส่งทดสอบไม่สำเร็จ", "Test failed")); }
-    setBusy(null);
-  };
-
-  const testLine = async (topic: NotifyTopic, slot: string) => {
-    const label = LINE_SLOTS[slot as keyof typeof LINE_SLOTS]?.label ?? slot;
-    const ok = await askConfirm({
-      title: t(`ส่งข้อความทดสอบเข้า${label}?`, `Send a test to ${label}?`),
-      message: t("ข้อความจะเข้ากลุ่ม LINE จริง ทุกคนในกลุ่มเห็น · กินโควตา LINE เท่าจำนวนคนในกลุ่ม (แพ็กเกจฟรี 300 ข้อความ/เดือน ใช้ร่วมทั้งระบบ)", "Goes to the real group and uses LINE quota per member"),
-      confirmText: t("ส่งทดสอบ", "Send test"),
-    });
-    if (!ok) return;
-    setBusy(`${topic.id}:line`);
-    try {
-      const r = await apiFetch("/api/admin/line-console", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot, test: true }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok || j?.error) toast.error(String(j?.error ?? t("ส่งทดสอบไม่สำเร็จ", "Test failed")));
-      else toast.success(t(`ส่งเข้า${label}แล้ว`, `Sent to ${label}`));
-    } catch { toast.error(t("ส่งทดสอบไม่สำเร็จ", "Test failed")); }
-    setBusy(null);
-  };
 
   const inBasket = (s: string) => basket.items.some((x) => x.kind === "n" && x.ref === node && x.text === `เพิ่มแจ้งเตือน: ${s}`);
 

@@ -34,6 +34,9 @@ import { useFlowSteps } from "@/components/flow-map/steps/use-flow-steps";
 import { StatusPanel, UNIT, statusRuleCount, statusRules } from "@/components/task-workflow";
 import { useReviewFlowBadge } from "@/components/task-workflow/review-flow-card";
 import { FlowRuleRows, wfRuleItems } from "@/components/task-workflow/rule-rows";
+import { BuiltinAlerts, useBuiltinAlertState } from "@/components/task-workflow/builtin-alerts";
+import { AllSystemAlerts } from "@/components/task-workflow/all-alerts";
+import { builtinLineBoxes } from "@/lib/builtin-alerts";
 import { useRuleToggles } from "@/components/flow-map/steps/step-popup";
 import { AlertRulePopup } from "@/components/flow-map/steps/alert-popup";
 import { ChainRulePopup } from "@/components/flow-map/steps/chain-popup";
@@ -96,6 +99,9 @@ function WorkflowCanvasPage() {
   const planStore: PlanScopeStore = useMemo(() => ({ items: planItems, setItems: setPlanItems, reload: loadPlan, err: planErr }), [planItems, loadPlan, planErr]);
   const upsertPlan = useCallback((list: PlanItem[]) => setPlanItems((c) => { const m = new Map((c ?? []).map((x) => [x.id, x])); for (const x of list) m.set(x.id, x); return [...m.values()]; }), []);
   const reviewBadge = useReviewFlowBadge(flow === "task");
+  // 🔔 แจ้งเตือนที่ระบบส่งเอง (LINE ฯลฯ) — ป้าย LINE บนกล่อง + โหมดแท็บแจ้งเตือน (เส้นทางนี้ / ทุกระบบ) · เจ้าของเลือก 2026-12-15 แบบ A
+  const builtin = useBuiltinAlertState();
+  const [alertScope, setAlertScope] = useState<"flow" | "all">("flow");
   const [u, uEn] = UNIT[flow];
   const isLg = useMediaQuery("(min-width: 1024px)");
   const gridRef = useRef<HTMLDivElement>(null);
@@ -135,13 +141,15 @@ function WorkflowCanvasPage() {
   const st = useMemo(() => new Map((data?.statuses ?? []).map((s) => [s.key, s])), [data]);
   const name = useCallback((k: string) => twLabel(st.get(k), en, k), [st, en]);
   const step = TW_STEP[flow];
+  const lineBoxes = useMemo(() => (builtin.st && data ? builtinLineBoxes(flow, builtin.st, data.statuses.find((x) => x.is_active)?.key ?? null, en) : {}), [builtin.st, data, flow, en]);
   const nodes: WfNode[] = useMemo(() => (data?.statuses ?? []).map((s) => ({
     key: s.key, label: twLabel(s, en, s.key), count: data!.counts[s.key]?.n ?? 0, overdue: data!.counts[s.key]?.overdue ?? 0,
     dot: statusColor(s.color).dot, icon: wfDefaultIcon(s.key, s.is_terminal), off: !s.is_active,
     badge: flow === "task" && s.key === "need_review" ? reviewBadge ?? undefined : undefined,
+    lineBadge: lineBoxes[s.key]?.length ? (lineBoxes[s.key].length > 1 ? "LINE " + lineBoxes[s.key].length : "LINE") : undefined, lineTitle: lineBoxes[s.key]?.join(" · "),
     rules: step ? statusRuleCount(api.scene, step, s.key) : 0,
     pages: [EV_DOCS[flow].href],   // ทุกสถานะทำที่หน้าเดียวกัน → การ์ดหน้าได้เส้นเชื่อมอัตโนมัติ
-  })), [data, en, flow, reviewBadge, step, api.scene]);
+  })), [data, en, flow, reviewBadge, step, api.scene, lineBoxes]);
   const edges = useMemo(() => (data ? wfEdges(data) : []), [data]);
   // 🔔⚡ กฎของเส้นทางนี้ (แถวในแท็บ + การ์ดบนแคนวาส ชุดเดียวกัน)
   const ruleItems = useMemo(() => (step && data ? wfRuleItems(api.scene, step, data.statuses.map((s) => s.key), edges, t, en) : []), [step, data, api.scene, edges, t, en]);
@@ -320,11 +328,25 @@ function WorkflowCanvasPage() {
                   ))}
                 </ScrollTabs>
                 {tab === "step" && sel && st.get(sel) && <StatusPanel key={`${flow}:${sel}`} flow={flow} s={st.get(sel)!} data={data} name={name} api={api} onPick={pickStep} onOpenTask={onOpenTask} />}
-                {(tab === "alert" || tab === "auto") && step && (api.loading ? <div className="text-[12px] text-slate-400">{t("กำลังโหลดกฎ…", "Loading rules…")}</div> : (
+                {tab === "alert" && step && (
+                  <div className="flex gap-1">
+                    {([["flow", t("เส้นทางนี้", "This flow")], ["all", t("ทุกระบบ", "All systems")]] as const).map(([k, l]) => (
+                      <button key={k} type="button" onClick={() => setAlertScope(k)} className={`h-7 rounded-full border px-3 text-[12px] ${alertScope === k ? "border-violet-300 bg-violet-50 text-violet-800 font-medium" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
+                    ))}
+                  </div>
+                )}
+                {tab === "alert" && step && alertScope === "all" && <AllSystemAlerts />}
+                {(tab === "auto" || (tab === "alert" && alertScope === "flow")) && step && (api.loading ? <div className="text-[12px] text-slate-400">{t("กำลังโหลดกฎ…", "Loading rules…")}</div> : (
                   <FlowRuleRows items={ruleItems} kind={tab} canEdit={api.canEdit} pinned={pinned} name={name} saving={api.saving}
                     onOpen={openRule} onToggle={toggleRule} onPin={(pid) => canvasApi.current?.placeRule(pid)}
                     onNew={() => setRulePop(tab === "alert" ? { kind: "alert", rule: null, status: sel ?? undefined } : { kind: "auto", id: "new" })} />
                 ))}
+                {tab === "alert" && step && alertScope === "flow" && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex flex-wrap items-baseline gap-x-1.5"><span className="text-[12px] text-slate-500">{t("ระบบส่งให้อยู่แล้ว", "Sent by the system")}</span><span className="text-[11px] text-slate-400">{t("· สวิตช์เดียวกับหน้าตั้งค่าเดิม", "· same switches as the old settings")}</span></div>
+                    <BuiltinAlerts flow={flow} compact hideHead onChanged={() => void builtin.load()} />
+                  </div>
+                )}
                 {/* แผนงานโหลดไว้ตลอด (ป้ายจำนวนบนกล่อง) · ซ่อนเมื่ออยู่แท็บขั้น */}
                 <div className={tab === "plan" ? "" : "hidden"}>
                   <PlanScopeList kind={WF_PLAN_KIND} targets={planTargets} focus={crewSel ? null : sel ? wfPlanTarget(flow, sel) : null}
