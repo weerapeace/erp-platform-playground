@@ -43,6 +43,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { useCanHover } from "@/lib/use-can-hover";
 import { createPortal } from "react-dom";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { noteToText } from "@/lib/rich-note";
 import { useAuth } from "@/components/auth";
 import dynamic from "next/dynamic";
 import { useRefreshRules } from "@/app/marketing/content-plan/plan-refresh";
@@ -110,6 +111,8 @@ type CalEntry = {
   albumId?: string | null;                    // สร้างจากอัลบั้ม Contents (คลังไฟล์) — การ์ดขึ้นไอคอนอัลบั้ม
   planKind?: PlanCardKind;                    // คอนเทนต์: ของจริง / แผน / แผนเลยกำหนด / ข้อเสนอ AI (lib/content-plan-cards)
   planReason?: string | null;                 // เหตุผลที่ AI เสนอ (การ์ดชมพู)
+  brief?: string | null;                      // บรีฟแบบข้อความย่อ (แผน — โชว์บรรทัดเล็กใต้ชื่อ + ในคำอธิบาย)
+  refKeys?: string[];                         // รูปอ้างอิงของบรีฟ (r2_key) — รูปเล็กบนการ์ดแผน
 };
 const isPlanish = (e: CalEntry) => !!e.planKind && e.planKind !== "real";
 
@@ -479,6 +482,7 @@ export function ContentCalendarView() {
           fileCount: c.file_count ?? c.image_count ?? 0, formats: c.platform_formats ?? {},
           albumId: c.album_id ?? null,
           planKind, planReason: c.plan_reason ?? null,
+          brief: c.brief ? noteToText(c.brief).replace(/\s+/g, " ").trim().slice(0, 200) || null : null, refKeys: c.ref_image_keys ?? [],
           // แผน/ข้อเสนอ: ป้ายสถานะ = ชนิดการ์ด (ไม่ใช่ "ร่าง")
           ...(planKind !== "real" ? { statusLabel: tr(PLAN_CARD_LABEL[planKind].th, PLAN_CARD_LABEL[planKind].en), statusCls: PLAN_CARD_CLS[planKind] } : {}),
         };
@@ -882,7 +886,7 @@ export function ContentCalendarView() {
     // 🧭 แผน / ข้อเสนอ AI / แผนเลยกำหนด — การ์ดเส้นประ ไม่มีไอคอนความพร้อม (ยังไม่ใช่โพสต์จริง)
     if (isPlanish(e)) {
       const sel = planSel.has(e.id);
-      const planTip = [PLAN_CARD_LABEL[e.planKind!] ? t(PLAN_CARD_LABEL[e.planKind!].th, PLAN_CARD_LABEL[e.planKind!].en) : "", e.title, e.meta, e.planReason ? `${t("เหตุผล", "Why")}: ${e.planReason}` : "", t("คลิกขวา/กดค้าง = เมนู", "Right-click / long-press = menu")].filter(Boolean).join(" · ");
+      const planTip = [PLAN_CARD_LABEL[e.planKind!] ? t(PLAN_CARD_LABEL[e.planKind!].th, PLAN_CARD_LABEL[e.planKind!].en) : "", e.title, e.meta, e.planReason ? `${t("เหตุผล", "Why")}: ${e.planReason}` : "", e.brief ? `${t("บรีฟ", "Brief")}: ${e.brief}` : "", e.refKeys?.length ? t(`รูปอ้างอิง ${e.refKeys.length} รูป`, `${e.refKeys.length} reference image(s)`) : "", t("คลิกขวา/กดค้าง = เมนู", "Right-click / long-press = menu")].filter(Boolean).join(" · ");
       return (
         <div className="relative" {...ctx.bind(() => cardMenu(e), { title: e.title })}>
           <button draggable={canEditPlan && e.planKind !== "recurring"} onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
@@ -890,7 +894,14 @@ export function ContentCalendarView() {
             className={`w-full text-left text-[10px] leading-tight px-1.5 py-1 rounded border flex items-center gap-1.5 cursor-pointer ${PLAN_CARD_CLS[e.planKind!]} ${sel ? "ring-2 ring-blue-500" : ""}`}>
             {planSm.mode && <span className={`h-3 w-3 shrink-0 rounded-sm border text-[8px] leading-none flex items-center justify-center ${sel ? "bg-blue-600 border-blue-600 text-white" : "bg-white border-slate-400"}`}>{sel ? "✓" : ""}</span>}
             <Icon value={e.planKind === "proposal" ? "i:sparkles" : e.planKind === "overdue" ? "i:alert-triangle" : e.planKind === "recurring" ? "i:repeat" : "i:compass"} size={10} className="shrink-0 opacity-70" />
-            <span className="truncate flex-1 min-w-0">{e.time && e.planKind !== "proposal" ? `${e.time} ` : ""}{e.title}</span>
+            <span className="flex-1 min-w-0">
+              <span className="block truncate">{e.time && e.planKind !== "proposal" ? `${e.time} ` : ""}{e.title}</span>
+              {/* บรีฟตามไปโชว์ (ข้อความย่อ + รูปเล็ก) — เจ้าของเลือก 2026-12-15 ข้อ 7 */}
+              {(e.brief || !!e.refKeys?.length) && <span className="mt-0.5 flex items-center gap-1 opacity-75">
+                {e.refKeys?.slice(0, 2).map((k) => <img key={k} src={r2ImageUrl(k, 60) ?? ""} alt="" className="h-3.5 w-3.5 shrink-0 rounded-sm object-cover" />)}
+                {e.brief && <span className="truncate text-[9px]">{e.brief}</span>}
+              </span>}
+            </span>
             <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: brandColor(e.brand_id) }} />
           </button>
         </div>
@@ -1404,7 +1415,11 @@ export function ContentCalendarView() {
                   {undatedPlans.map((e) => (
                     <button key={e.id} type="button" onClick={() => pickIntoDay(e, dayPick)}
                       className={`w-full text-left border border-dashed rounded-lg p-2 flex items-center gap-2 hover:bg-violet-100 ${PLAN_CARD_CLS[e.planKind ?? "plan"]}`}>
-                      <span className="text-xs font-medium truncate min-w-0 flex-1">{e.title}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-medium truncate">{e.title}</span>
+                        {e.brief && <span className="block text-[10px] opacity-75 truncate">{e.brief}</span>}
+                      </span>
+                      {e.refKeys?.slice(0, 3).map((k) => <img key={k} src={r2ImageUrl(k, 80) ?? ""} alt="" className="h-6 w-6 shrink-0 rounded object-cover" />)}
                       <span className="text-[11px] shrink-0">{t("ลงวันนี้", "Schedule")} {defaultTimeFor(dayPick)} →</span>
                     </button>
                   ))}

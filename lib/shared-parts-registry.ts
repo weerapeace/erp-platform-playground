@@ -515,8 +515,8 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "parent-sku-picker", label: "เลือกรุ่นสินค้า (Parent SKU)", code: "ParentSkuPicker", category: "pick",
     source: { path: "components/pickers", names: ["ParentSkuPicker"] },
-    what: "ค้นหารุ่นสินค้า (แม่ของหลายสี/ไซซ์)",
-    when: "งานที่ผูกกับรุ่น ไม่ใช่ SKU รายตัว",
+    what: "ค้นหารุ่นสินค้า (แม่ของหลายสี/ไซซ์) · onPickMany = โหมดติ๊กหลายรุ่น (ปุ่ม เพิ่ม N รุ่น) · exclude = ซ่อนรุ่นที่เลือกแล้ว",
+    when: "งานที่ผูกกับรุ่น ไม่ใช่ SKU รายตัว · เลือกหลายรุ่นในฟอร์ม (เช่น สินค้าในป๊อปเพิ่มแผนปฏิทินคอนเทนต์)",
   },
   {
     key: "creative-task-picker", label: "เลือกใบงาน Creative", code: "CreativeTaskPicker", category: "pick",
@@ -2093,7 +2093,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "rich-text", label: "กล่องข้อความจัดรูปแบบ", code: "RichTextEditor", category: "input",
     source: { path: "components/rich-text" },
-    what: "พิมพ์ข้อความมีหัวข้อ ตัวหนา สี ตาราง รูป (เก็บเป็น HTML)",
+    what: "พิมพ์ข้อความมีหัวข้อ ตัวหนา สี ตาราง รูป (เก็บเป็น HTML) · toolbar=\"compact\" = กล่องเตี้ย ปุ่มจัดรูปแบบเล็กอยู่แถบล่าง + footer วางของซ้ายแถบล่าง (เช่น รูปอ้างอิงเล็กในบรีฟป๊อปเพิ่มแผน)",
   },
   {
     key: "text-format-bar", label: "แถบจัดข้อความตอนพิมพ์", code: "TextFormatBar", category: "input",

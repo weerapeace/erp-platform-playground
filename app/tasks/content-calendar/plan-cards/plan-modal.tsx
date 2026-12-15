@@ -1,46 +1,64 @@
 "use client";
 // ============================================================
-// 🧭 ป๊อปเพิ่ม/แก้แผน (ปฏิทินคอนเทนต์) — เจ้าของเลือก 2026-12-14 ข้อ 7
-//   ช่อง: ชื่อ · แบรนด์ · ประเภท · วัน (ว่าง = แผนยังไม่ลงวัน) · ช่องทาง · สินค้า · บรีฟ
-//   โชว์เป้าเดือนนี้ของประเภทที่เลือก (นับแผน + ของจริง) · ปุ่ม "บันทึกแล้วเปลี่ยนเป็นของจริงเลย"
-//   มาจากกล่องคอนเทนต์ในงาน (prop task) = เติมจากงาน + ผูกงาน + มอบให้พนักงาน (คน · วันส่ง · แจ้งกระดิ่ง) + ติ๊กรูปอ้างอิงจากกระดานบรีฟ (เจ้าของเลือก 2026-12-14)
+// 🧭 ป๊อปเพิ่ม/แก้แผน (ปฏิทินคอนเทนต์) — ปรับใหม่ตามที่เจ้าของเลือก 2026-12-15 (ชื่อหลายสินค้าแบบ A · บรีฟแบบ C · ข้อเสนอ 1-7, 9)
+//   ลำดับช่อง: ชุดประเภท+ช่องทาง (การ์ด · plan-presets.tsx) → สรุป/ชิปเลือกเอง → สินค้า (หลายรุ่น · ParentSkuPicker onPickMany)
+//              → ชื่อแผน (ตั้งอัตโนมัติจากชุด + สินค้า) → แบรนด์ · วันที่ → บรีฟ (กล่องกะทัดรัด brief-box.tsx) → มอบงาน/ผูกงาน (ของเดิม)
+//   จำชุดที่ใช้ล่าสุดต่อผู้ใช้ (useUserPref) · แก้แผนเดิม = ไฮไลต์ชุดที่ตรง / ไม่ตรง = กำหนดเอง · ไม่เขียนทับชื่อเดิม
+//   ชุดมีเวลาโพสต์แนะนำ → เติมให้เมื่อยังไม่ได้แก้เวลาเอง (ใช้ timeTouched ตัวเดียวกับเวลาแนะนำของระบบ)
+//   มาจากกล่องคอนเทนต์ในงาน (prop task) = เติมจากงาน + ผูกงาน + มอบให้พนักงาน (คน · วันส่ง · แจ้งกระดิ่ง) + รูปอ้างอิงจากกระดานบรีฟ
 //   แก้ = ทุกช่องแก้ได้ + ลบ (เก็บไว้ก่อน ย้อนกลับได้) · ออกโดยไม่บันทึก = ถามก่อน (ERPModal hasUnsavedChanges)
 // บันทึกผ่าน createContent / updateContent กลาง (audit ฝั่งเซิร์ฟเวอร์) · แผน = plan_state 'plan' (lib/content-plan-cards)
 // ============================================================
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
+import { askConfirm } from "@/components/modal/ask-dialog";
 import { SaveButton } from "@/components/save-button";
 import { BrandSelect } from "@/components/brand-select";
 import { DateInput } from "@/components/date-input";
 import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
+import { ImageThumbnail } from "@/components/image-manager/thumbnail";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Icon } from "@/components/icon";
-import { useT } from "@/components/i18n";
+import { useT, useLang } from "@/components/i18n";
 import { useToast } from "@/components/toast";
-import { POST_TYPES, splitPostTypes, joinPostTypes } from "@/lib/creative-tasks";
-import { tr } from "@/lib/lang";
+import { splitPostTypes, joinPostTypes, postTypeLabel } from "@/lib/creative-tasks";
 import { todayBangkok } from "@/lib/date";
-import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, type BrandOption, type ContentItem } from "../../data";
+import { noteToHtml, isEmptyNote } from "@/lib/rich-note";
+import { useUserPref } from "@/lib/use-user-pref";
+import { autoPlanTitle, matchPreset, type PlanPreset } from "@/lib/content-plan-presets";
+import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
 import type { PlatformOpt } from "../../use-options";
 import type { TargetRow } from "./use-plan-targets";
+import type { BriefRefLink } from "../../content/brief-ref-slots";
+import { PresetCards, PresetEditModal, ManagePresetsModal, TypePlatformChips, usePlanPresets, presetName } from "./plan-presets";
+import { BriefBox, MAX_PLAN_REF_IMAGES } from "./brief-box";
 
-type Form = { title: string; brand_id: string; post_types: string[]; date: string; time: string; platforms: string[]; parent: ParentSkuPickerValue | null; brief: string;
-  assignee: UserPickerValue | null; due: string; refKeys: string[] };
+type Form = { title: string; brand_id: string; post_types: string[]; date: string; time: string; platforms: string[]; products: ParentSkuPickerValue[]; brief: string;
+  assignee: UserPickerValue | null; due: string; refKeys: string[]; refLinks: BriefRefLink[] };
 
-/** งานต้นทาง (กล่องคอนเทนต์ในลิ้นชักงาน) — เติมค่าให้ + ผูกงาน + รูปอ้างอิงจากกระดานบรีฟให้ติ๊ก */
+/** งานต้นทาง (กล่องคอนเทนต์ในลิ้นชักงาน) — เติมค่าให้ + ผูกงาน + รูปอ้างอิงจากกระดานบรีฟ */
 export type PlanTaskSource = {
   id: string; title: string; brand_id: string | null; parent?: ParentSkuPickerValue | null; brief?: string;
   refImages?: { key: string; url: string }[];
 };
 
+const LAST_PRESET_PREF = "content_plan_last_preset";
+const parsePref = (v: unknown) => (typeof v === "string" ? v : null);
+
+/** สินค้าของแผนเดิม — ตารางสินค้าหลายตัว (products) ก่อน · ไม่มี = ตัวหลัก parent_sku_id */
+const productsOf = (c: ContentItem): ParentSkuPickerValue[] => {
+  const rows = (c.products ?? []).filter((p) => p.parent_sku_id);
+  if (rows.length) return rows.map((p) => ({ id: p.parent_sku_id!, code: p.parent_code ?? "", name: p.parent_name ?? p.parent_code ?? "", image_url: p.parent_image_url ?? null }));
+  return c.parent_sku_id ? [{ id: c.parent_sku_id, code: c.parent_sku_code ?? "", name: c.parent_sku_name ?? "", image_url: c.parent_sku_image_url ?? null }] : [];
+};
+
 const fromItem = (c: ContentItem): Form => ({
   title: c.title ?? "", brand_id: c.brand_id ?? "", post_types: splitPostTypes(c.post_type),
   date: c.scheduled_at ? c.scheduled_at.slice(0, 10) : "", time: c.scheduled_at ? c.scheduled_at.slice(11, 16) : "10:00",
-  platforms: c.platforms ?? [], parent: c.parent_sku_id ? { id: c.parent_sku_id, code: c.parent_sku_code ?? "", name: c.parent_sku_name ?? "" } : null,
-  brief: (c.brief ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
+  platforms: c.platforms ?? [], products: productsOf(c), brief: noteToHtml(c.brief),
   assignee: (() => { const a = c.assignees?.[0] ?? (c.assignee_id ? { id: c.assignee_id, name: c.assignee_label ?? "" } : null); return a ? ({ id: a.id, code: null, name: a.name } as UserPickerValue) : null; })(),
-  due: c.due_date ?? "", refKeys: c.ref_image_keys ?? [],
+  due: c.due_date ?? "", refKeys: c.ref_image_keys ?? [], refLinks: c.ref_links ?? [],
 });
 
 export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, brands, platforms, targets, onSaved, onDelete, task }: {
@@ -57,41 +75,91 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   task?: PlanTaskSource | null;
 }) {
   const t = useT();
+  const { lang } = useLang();
   const toast = useToast();
-  const blank = useMemo<Form>(() => ({ title: task?.title ?? "", brand_id: defaultBrandId ?? task?.brand_id ?? "", post_types: [], date: defaultDate ?? "", time: "10:00", platforms: [], parent: task?.parent ?? null, brief: task?.brief ?? "",
-    assignee: null, due: "", refKeys: (task?.refImages ?? []).map((x) => x.key).slice(0, 12) }), [defaultBrandId, defaultDate, task]);
+  const { active: presets, loading: presetsLoading } = usePlanPresets();
+  const [lastPreset, setLastPreset] = useUserPref<string>(LAST_PRESET_PREF, "", parsePref);
+  const enabled = useMemo(() => platforms.map((p) => p.value), [platforms]);
+
+  const blank = useMemo<Form>(() => ({ title: "", brand_id: defaultBrandId ?? task?.brand_id ?? "", post_types: [], date: defaultDate ?? "", time: "10:00", platforms: [],
+    products: task?.parent ? [task.parent] : [], brief: noteToHtml(task?.brief ?? ""),
+    assignee: null, due: "", refKeys: (task?.refImages ?? []).map((x) => x.key).slice(0, MAX_PLAN_REF_IMAGES), refLinks: [] }), [defaultBrandId, defaultDate, task]);
   // ช่องมอบงาน: เปิดจากงาน · หรือแผนเดิมที่มีคนรับ/วันส่งอยู่แล้ว
   const showAssign = !!task || !!item?.task_id || !!item?.due_date || !!(item?.assignee_ids?.length || item?.assignee_id);
   const [notifyOn, setNotifyOn] = useState(true);
   useEffect(() => { if (open) setNotifyOn(true); }, [open]);
-  const refChoices = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const r of task?.refImages ?? []) m.set(r.key, r.url);
-    (item?.ref_image_keys ?? []).forEach((k, i) => { if (!m.has(k)) m.set(k, item?.ref_image_urls?.[i] ?? ""); });
-    return [...m.entries()].map(([key, url]) => ({ key, url }));
-  }, [task, item]);
   const [f, setF] = useState<Form>(blank);
   const [orig, setOrig] = useState<Form>(blank);
   const [saving, setSaving] = useState<"plan" | "real" | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { if (!open) return; const v = item ? fromItem(item) : blank; setF(v); setOrig(v); setErr(null); }, [open, item, blank]);
-  const dirty = JSON.stringify(f) !== JSON.stringify(orig);
+  // ชุดที่เลือก: id ชุด · "custom" = กำหนดเอง · null = ยังไม่เลือก
+  const [presetSel, setPresetSel] = useState<string | null>(null);
+  const [titleAuto, setTitleAuto] = useState(!item);
+  const [savePresetOpen, setSavePresetOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const presetInit = useRef(false);   // แก้แผน: เลือกชุดที่ตรงแล้วหรือยัง (รอรายการชุดโหลด)
+  const userPicked = useRef(false);   // ผู้ใช้เลือก/ปรับชุดเองแล้ว → ค่าชุดล่าสุดที่โหลดมาทีหลังไม่ทับ
+
+  useEffect(() => {
+    if (!open) return;
+    const v = item ? fromItem(item) : blank;
+    setF(v); setOrig(v); setErr(null); setTitleAuto(!item); presetInit.current = false; userPicked.current = false;
+  }, [open, item, blank]);
+
+  const applyPreset = (p: PlanPreset, base: Form): Form => ({ ...base, post_types: p.post_types, platforms: p.platforms.filter((x) => enabled.includes(x)) });
+
+  // เลือกชุดตอนเปิด: แก้ = ชุดที่ตรงกับค่าจริง (ไม่ตรง = กำหนดเอง) · เพิ่มใหม่ = ชุดที่ใช้ล่าสุด (ไม่นับเป็น "ยังไม่ได้บันทึก")
+  useEffect(() => {
+    if (!open || presetsLoading) return;
+    if (item) {
+      if (presetInit.current) return;
+      presetInit.current = true;
+      const v = fromItem(item);
+      const m = matchPreset(presets, v.post_types, v.platforms, enabled);
+      setPresetSel(m ? m.id : v.post_types.length || v.platforms.length ? "custom" : null);
+      return;
+    }
+    if (userPicked.current) return;
+    const last = lastPreset === "custom" ? null : presets.find((p) => p.id === lastPreset);
+    if (last) { setPresetSel(last.id); setF((x) => applyPreset(last, x)); setOrig((x) => applyPreset(last, x)); }
+    else setPresetSel(lastPreset === "custom" ? "custom" : null);
+  }, [open, presetsLoading, presets, item, lastPreset, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const curPreset = presetSel && presetSel !== "custom" ? presets.find((p) => p.id === presetSel) ?? null : null;
+  const pickPreset = (p: PlanPreset | "custom") => {
+    userPicked.current = true;
+    if (p === "custom") { setPresetSel("custom"); setLastPreset("custom"); return; }
+    setPresetSel(p.id); setLastPreset(p.id);
+    setF((x) => applyPreset(p, x)); setErr(null);
+  };
+
+  const dirtyKeys = (a: Form) => (titleAuto && !item ? { ...a, title: "" } : a);   // ชื่ออัตโนมัติคำนวณจากช่องอื่น ไม่นับแยก
+  const dirty = JSON.stringify(dirtyKeys(f)) !== JSON.stringify(dirtyKeys(orig));
   const upd = (p: Partial<Form>) => { setF((x) => ({ ...x, ...p })); setErr(null); };
-  // ⏰ เวลาเริ่มต้น = เวลาแนะนำแรกที่ยังว่างของวันนั้น (ของกลาง lib/content-post-slot · นับทุกแบรนด์) — ผู้ใช้แก้เวลาเองแล้วไม่ทับ
+
+  // ✏️ ชื่อแผนอัตโนมัติ = ชื่อชุด (กำหนดเอง = ประเภทที่เลือก) + สินค้า (แบบ A: ตัวแรก + อีก N รุ่น)
+  const autoHead = curPreset ? presetName(curPreset) : postTypeLabel(f.post_types.join(","));
+  const autoTitle = autoPlanTitle(autoHead, f.products, lang === "en" ? "en" : "th") || (task?.title ?? "");
+  useEffect(() => { if (open && titleAuto) setF((x) => (x.title === autoTitle ? x : { ...x, title: autoTitle })); }, [open, titleAuto, autoTitle]);
+
+  // ⏰ เวลาเริ่มต้น = เวลาของชุด (ถ้าตั้งไว้) · ไม่งั้นเวลาแนะนำแรกที่ยังว่างของวันนั้น (ของกลาง lib/content-post-slot) — ผู้ใช้แก้เวลาเองแล้วไม่ทับ
   const [timeTouched, setTimeTouched] = useState(false);
   useEffect(() => { if (open) setTimeTouched(!!item?.scheduled_at); }, [open, item]);
+  const presetTime = curPreset?.time ?? null;
   useEffect(() => {
     if (!open || timeTouched || !f.date) return;
     let off = false;
-    void getRecommendedTimes().catch(() => ({})).then((rec) => suggestPostSlot(f.date, rec, { excludeId: item?.id ?? null, kind: "post", fallback: "10:00" }))
-      .then((s) => {
-        if (off || !s.time) return;
-        setF((x) => (x.date === f.date ? { ...x, time: s.time! } : x));
-        // เวลาที่ระบบเติมเอง ไม่นับเป็น "ยังไม่ได้บันทึก" (ไม่งั้นเปิดแล้วปิดเฉย ๆ ก็ถูกถาม)
-        setOrig((o) => (o.date === f.date ? { ...o, time: s.time! } : o));
-      }).catch(() => {});
+    const day = f.date;
+    const apply = (time: string) => {
+      setF((x) => (x.date === day ? { ...x, time } : x));
+      // เวลาที่ระบบเติมเอง ไม่นับเป็น "ยังไม่ได้บันทึก" (ไม่งั้นเปิดแล้วปิดเฉย ๆ ก็ถูกถาม)
+      setOrig((o) => (o.date === day ? { ...o, time } : o));
+    };
+    if (presetTime) { apply(presetTime); return; }
+    void getRecommendedTimes().catch(() => ({})).then((rec) => suggestPostSlot(day, rec, { excludeId: item?.id ?? null, kind: "post", fallback: "10:00" }))
+      .then((s) => { if (!off && s.time) apply(s.time); }).catch(() => {});
     return () => { off = true; };
-  }, [open, timeTouched, f.date, item?.id]);
+  }, [open, timeTouched, f.date, item?.id, presetTime]);
 
   const ym = (f.date || todayBangkok()).slice(0, 7);
   // เป้าเดือนนี้ของประเภทที่เลือก (เป้าที่ไม่ระบุประเภท = นับทุกประเภท) — ยังไม่เลือกประเภท = โชว์ทุกเป้าของแบรนด์
@@ -100,17 +168,27 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
     return targets(f.brand_id, ym).filter((r) => !f.post_types.length || !r.target.post_type || f.post_types.includes(r.target.post_type)).slice(0, 4);
   }, [targets, f.brand_id, f.post_types, ym]);
 
+  // สินค้าหลายตัว → payload ของตารางสินค้า (แถวแรก = ตัวหลัก) · รุ่นที่มีอยู่เดิมคงสีที่เลือกไว้ · แถวที่เป็น SKU ล้วน (ไม่มีรุ่น) คงไว้ท้าย
+  const productsPayload = () => {
+    const old: ContentProduct[] = item?.products ?? [];
+    const rows = f.products.map((p) => { const o = old.find((r) => r.parent_sku_id === p.id); return o ? { parent_sku_id: p.id, sku_id: o.sku_id, sku_ids: o.sku_ids ?? [] } : { parent_sku_id: p.id, sku_id: null }; });
+    return [...rows, ...old.filter((r) => !r.parent_sku_id && r.sku_id).map((r) => ({ parent_sku_id: null, sku_id: r.sku_id }))];
+  };
+
   const save = async (asReal: boolean) => {
-    if (!f.title.trim()) { setErr(t("ใส่ชื่อแผนก่อน", "Enter a title first")); return; }
+    if (!f.title.trim()) { setErr(t("ใส่ชื่อแผนก่อน (หรือเลือกชุด/สินค้า ให้ตั้งชื่ออัตโนมัติ)", "Enter a title first (or pick a set/product for an automatic title)")); return; }
     setSaving(asReal ? "real" : "plan");
+    const first = f.products[0] ?? null;
+    const briefVal = isEmptyNote(f.brief) ? null : f.brief;
     const full: Record<string, unknown> = {
       title: f.title.trim(), brand_id: f.brand_id || null, post_type: joinPostTypes(f.post_types), platforms: f.platforms,
       scheduled_at: f.date ? `${f.date}T${f.time || "10:00"}` : null,
-      parent_sku_id: f.parent?.id ?? null, product_name: f.parent?.name ?? null, brief: f.brief.trim() || null,
-      ...(showAssign ? { assignee_ids: f.assignee ? [f.assignee.id] : [], due_date: f.due || null, ref_image_keys: f.refKeys } : {}),
+      parent_sku_id: first?.id ?? null, product_name: first?.name ?? null, products: productsPayload(),
+      brief: briefVal, ref_image_keys: f.refKeys, ref_links: f.refLinks,
+      ...(showAssign ? { assignee_ids: f.assignee ? [f.assignee.id] : [], due_date: f.due || null } : {}),
       ...(task ? { task_id: task.id } : {}),
     };
-    // แก้แผนเดิม = ส่งเฉพาะช่องที่เปลี่ยน (บรีฟเดิมเป็นข้อความจัดรูปแบบ / สินค้าหลายตัว — ไม่แตะถ้าไม่ได้แก้)
+    // แก้แผนเดิม = ส่งเฉพาะช่องที่เปลี่ยน
     const body: Record<string, unknown> = { plan_state: asReal ? null : "plan" };
     if (!item) Object.assign(body, full);
     else {
@@ -119,12 +197,15 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
       if (f.post_types.join() !== orig.post_types.join()) body.post_type = full.post_type;
       if (f.platforms.join() !== orig.platforms.join()) body.platforms = full.platforms;
       if (f.date !== orig.date || f.time !== orig.time) body.scheduled_at = full.scheduled_at;
-      if ((f.parent?.id ?? null) !== (orig.parent?.id ?? null)) { body.parent_sku_id = full.parent_sku_id; body.product_name = full.product_name; }
+      if (f.products.map((p) => p.id).join() !== orig.products.map((p) => p.id).join()) {
+        body.parent_sku_id = full.parent_sku_id; body.product_name = full.product_name; body.products = full.products;
+      }
       if (f.brief !== orig.brief) body.brief = full.brief;
+      if (f.refKeys.join() !== orig.refKeys.join()) body.ref_image_keys = full.ref_image_keys;
+      if (JSON.stringify(f.refLinks) !== JSON.stringify(orig.refLinks)) body.ref_links = full.ref_links;
       if (showAssign) {
         if ((f.assignee?.id ?? null) !== (orig.assignee?.id ?? null)) body.assignee_ids = full.assignee_ids;
         if (f.due !== orig.due) body.due_date = full.due_date;
-        if (f.refKeys.join() !== orig.refKeys.join()) body.ref_image_keys = full.ref_image_keys;
       }
     }
     if (showAssign && notifyOn && "assignee_ids" in body && f.assignee) body.notify_assignees = true;
@@ -135,9 +216,15 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
     finally { setSaving(null); }
   };
 
-  const chip = (on: boolean) => `h-8 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 ${on ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:border-violet-300"}`;
+  // ยกเลิก = ถามก่อนถ้ามีที่ยังไม่ได้บันทึก (ข้อความเดียวกับตอนปิดป๊อป)
+  const cancel = async () => {
+    if (dirty && !(await askConfirm({ title: t("คุณมีข้อมูลที่ยังไม่ได้บันทึก ต้องการออกโดยไม่บันทึกหรือไม่?", "You have unsaved changes. Leave without saving?"), variant: "danger" }))) return;
+    onClose();
+  };
+  const label = "text-xs font-medium text-slate-600";
+  const platLabel = (c: string) => platforms.find((p) => p.value === c)?.label ?? c;
   return (
-    <ERPModal open={open} onClose={onClose} hasUnsavedChanges={dirty} size="md"
+    <ERPModal open={open} onClose={onClose} hasUnsavedChanges={dirty} size="lg"
       title={item ? t("แก้แผน", "Edit plan") : t("เพิ่มแผน", "Add plan")}
       footer={(
         <div className="flex flex-wrap items-center gap-2 w-full">
@@ -145,6 +232,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
             <button type="button" onClick={() => onDelete(item.id)} className="h-9 px-3 rounded-lg border border-rose-200 text-sm text-rose-600 hover:bg-rose-50"><Icon value="i:trash" className="mr-1" />{t("ลบแผน", "Delete plan")}</button>
           )}
           <span className="flex-1" />
+          <button type="button" onClick={() => void cancel()} className="h-9 px-3 rounded-lg border border-slate-200 text-sm text-slate-600 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
           <button type="button" onClick={() => void save(true)} disabled={!!saving}
             className="h-9 px-3 rounded-lg border border-emerald-300 bg-emerald-50 text-sm font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-60">
             {saving === "real" ? t("กำลังบันทึก…", "Saving…") : t("บันทึกแล้วเปลี่ยนเป็นของจริงเลย", "Save and make real")}
@@ -154,32 +242,31 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
         </div>
       )}>
       <div className="space-y-3">
-        <label className="block">
-          <span className="text-xs font-medium text-slate-600">{t("ชื่อแผน", "Title")} *</span>
-          <input value={f.title} onChange={(e) => upd({ title: e.target.value })} autoFocus placeholder={t("เช่น Reels ฮาวทูมัดผ้า", "e.g. How-to Reels")}
-            className={`mt-1 w-full h-10 rounded-lg border px-3 text-sm ${err ? "border-rose-400" : "border-slate-200"}`} />
-          {err && <span className="text-xs text-rose-600">{err}</span>}
-        </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="block">
-            <span className="text-xs font-medium text-slate-600">{t("แบรนด์", "Brand")}</span>
-            <BrandSelect brands={brands} value={f.brand_id} onChange={(v) => upd({ brand_id: v })} emptyLabel={t("— ไม่ระบุ —", "— None —")} className="mt-1 w-full" />
-          </label>
-          <div className="block">
-            <span className="text-xs font-medium text-slate-600">{t("วันที่ (ว่าง = ยังไม่ลงวัน)", "Date (empty = not scheduled yet)")}</span>
-            <div className="mt-1 flex gap-2">
-              <DateInput value={f.date} onChange={(v) => upd({ date: v })} className="flex-1" />
-              {f.date && <input type="time" value={f.time} onChange={(e) => { setTimeTouched(true); upd({ time: e.target.value }); }} className="h-10 w-[96px] rounded-lg border border-slate-200 px-2 text-sm" />}
-            </div>
-          </div>
-        </div>
+        {/* ① ชุดประเภท + ช่องทาง */}
         <div>
-          <span className="text-xs font-medium text-slate-600">{t("ประเภท", "Type")}</span>
-          <div className="mt-1 flex flex-wrap gap-1.5">
-            {POST_TYPES.map((p) => { const on = f.post_types.includes(p.value); return (
-              <button key={p.value} type="button" onClick={() => upd({ post_types: on ? f.post_types.filter((x) => x !== p.value) : [...f.post_types, p.value] })} className={chip(on)}>{tr(p.label, p.label_en)}</button>
-            ); })}
+          <div className="mb-1 flex items-center gap-2">
+            <span className={label}>{t("ประเภท + ช่องทาง", "Type + channels")}</span>
+            <button type="button" onClick={() => setManageOpen(true)} className="ml-auto text-[11px] text-violet-700 hover:underline"><Icon value="i:adjustments" size={11} className="mr-0.5" />{t("จัดการชุด", "Manage sets")}</button>
           </div>
+          <PresetCards presets={presets} selected={presetSel} onPick={pickPreset} platforms={platforms} loading={presetsLoading} />
+          {curPreset && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-violet-50/60 border border-violet-100 px-2.5 py-1.5 text-xs text-slate-700">
+              <span className="font-medium">{postTypeLabel(f.post_types.join(",")) || "—"}</span>
+              <span className="text-slate-400">→</span>
+              {f.platforms.map((c, i) => <span key={c} className="inline-flex items-center gap-1">{i > 0 && <span className="text-slate-300">·</span>}<PlatformIcon code={c} iconKey={platforms.find((p) => p.value === c)?.icon_key ?? null} size={12} />{platLabel(c)}</span>)}
+              {curPreset.time && <span className="text-slate-400">· {curPreset.time}</span>}
+              <button type="button" onClick={() => { userPicked.current = true; setPresetSel("custom"); }} className="ml-auto font-medium text-violet-700 hover:underline">{t("ปรับเอง", "Adjust")}</button>
+            </div>
+          )}
+          {presetSel === "custom" && (
+            <div className="mt-2 rounded-lg border border-slate-200 p-2.5">
+              <TypePlatformChips postTypes={f.post_types} platforms={f.platforms} all={platforms} onChange={(v) => { userPicked.current = true; upd(v); }} />
+              <div className="mt-2 flex justify-end">
+                <button type="button" onClick={() => setSavePresetOpen(true)} disabled={!f.post_types.length && !f.platforms.length}
+                  className="h-7 px-2.5 rounded-lg border border-violet-300 text-[11px] font-medium text-violet-800 hover:bg-violet-50 disabled:opacity-40"><Icon value="i:plus" size={11} className="mr-0.5" />{t("บันทึกเป็นชุดใหม่", "Save as a new set")}</button>
+              </div>
+            </div>
+          )}
           {hints.length > 0 && (
             <div className="mt-2 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 space-y-0.5">
               {hints.map((h) => { const left = Math.max(0, h.goal - h.count); return (
@@ -194,16 +281,67 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
             </div>
           )}
         </div>
+
+        {/* ② สินค้า (หลายรุ่น) */}
         <div>
-          <span className="text-xs font-medium text-slate-600">{t("ช่องทาง", "Platforms")}</span>
-          <div className="mt-1 flex flex-wrap gap-1.5">
-            {platforms.map((p) => { const on = f.platforms.includes(p.value); return (
-              <button key={p.value} type="button" onClick={() => upd({ platforms: on ? f.platforms.filter((x) => x !== p.value) : [...f.platforms, p.value] })} className={chip(on)}>
-                <PlatformIcon code={p.value} iconKey={p.icon_key ?? null} size={14} />{p.label}
-              </button>
-            ); })}
+          <span className={label}>{t("สินค้า (ถ้ามี · เลือกได้หลายรุ่น)", "Products (optional · several allowed)")}</span>
+          {f.products.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {f.products.map((p, i) => (
+                <span key={p.id} className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border py-0.5 pl-0.5 pr-1 text-xs ${i === 0 ? "border-violet-300 bg-violet-50" : "border-slate-200 bg-white"}`} title={i === 0 ? t("ตัวหลัก", "Primary") : undefined}>
+                  <ImageThumbnail url={p.image_url} size={22} alt={p.name} />
+                  <span className="font-mono text-[11px] text-slate-500">{p.code}</span>
+                  <span className="truncate max-w-[160px] text-slate-700">{p.name}</span>
+                  <button type="button" onClick={() => upd({ products: f.products.filter((x) => x.id !== p.id) })} title={t("เอาออก", "Remove")} aria-label={t("เอาออก", "Remove")} className="text-slate-400 hover:text-rose-600"><Icon value="i:x" size={12} /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="mt-1">
+            <ParentSkuPicker value={null} onChange={() => {}} disableCreate exclude={f.products.map((p) => p.id)}
+              onPickMany={(vs) => upd({ products: [...f.products, ...vs.filter((v) => !f.products.some((x) => x.id === v.id))] })}
+              placeholder={f.products.length ? t("+ เพิ่มรุ่นอื่น…", "+ Add another model…") : t("เลือกรุ่นสินค้า (ติ๊กได้หลายรุ่น)…", "Pick models (tick several)…")} />
           </div>
         </div>
+
+        {/* ③ ชื่อแผน */}
+        <label className="block">
+          <span className="flex items-center gap-1.5">
+            <span className={label}>{t("ชื่อแผน", "Title")} *</span>
+            {titleAuto && autoTitle && <span className="rounded-full bg-violet-100 px-1.5 text-[10px] font-medium text-violet-700">{t("ตั้งให้อัตโนมัติ", "Auto")}</span>}
+            {!titleAuto && autoTitle && autoTitle !== f.title && (
+              <button type="button" onClick={() => setTitleAuto(true)} className="ml-auto text-[11px] text-violet-700 hover:underline"><Icon value="i:refresh" size={11} className="mr-0.5" />{t("ใช้ชื่ออัตโนมัติ", "Use automatic title")}</button>
+            )}
+          </span>
+          <input value={f.title} onChange={(e) => { setTitleAuto(false); upd({ title: e.target.value }); }} placeholder={t("เช่น Reels ฮาวทูมัดผ้า", "e.g. How-to Reels")}
+            className={`mt-1 w-full h-10 rounded-lg border px-3 text-sm ${err ? "border-rose-400" : "border-slate-200"}`} />
+          {err && <span className="text-xs text-rose-600">{err}</span>}
+        </label>
+
+        {/* ④ แบรนด์ · วันที่ */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="block">
+            <span className={label}>{t("แบรนด์", "Brand")}</span>
+            <BrandSelect brands={brands} value={f.brand_id} onChange={(v) => upd({ brand_id: v })} emptyLabel={t("— ไม่ระบุ —", "— None —")} className="mt-1 w-full" />
+          </label>
+          <div className="block">
+            <span className={label}>{t("วันที่ (ว่าง = ยังไม่ลงวัน)", "Date (empty = not scheduled yet)")}</span>
+            <div className="mt-1 flex gap-2">
+              <DateInput value={f.date} onChange={(v) => upd({ date: v })} className="flex-1" />
+              {f.date && <input type="time" value={f.time} onChange={(e) => { setTimeTouched(true); upd({ time: e.target.value }); }} className="h-10 w-[96px] rounded-lg border border-slate-200 px-2 text-sm" />}
+            </div>
+          </div>
+        </div>
+
+        {/* ⑤ บรีฟ / ไอเดีย — กล่องกะทัดรัด + รูปอ้างอิงเล็กท้ายกล่อง */}
+        <div>
+          <span className={label}>{t("บรีฟ / ไอเดีย", "Brief / idea")}</span>
+          <div className="mt-1">
+            <BriefBox html={f.brief} onHtml={(v) => upd({ brief: v })} images={f.refKeys} onImages={(v) => upd({ refKeys: v })} links={f.refLinks} onLinks={(v) => upd({ refLinks: v })}
+              placeholder={t("ถ่ายอะไร เล่าอะไร ใช้มุมไหน", "What to shoot, what to say")} />
+          </div>
+        </div>
+
         {task && (
           <div className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1.5 text-xs text-sky-800 flex items-center gap-1.5">
             <Icon value="i:link" />{t("ผูกกับงาน", "Linked to task")}: <span className="font-medium truncate">{task.title}</span>
@@ -213,11 +351,11 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
           <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-2.5 space-y-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
-                <span className="text-xs font-medium text-slate-600">{t("มอบให้", "Assign to")}</span>
+                <span className={label}>{t("มอบให้", "Assign to")}</span>
                 <div className="mt-1"><UserPicker value={f.assignee} onChange={(v) => upd({ assignee: v })} disableCreate placeholder={t("เลือกคนทำ…", "Pick a person…")} /></div>
               </div>
               <div>
-                <span className="text-xs font-medium text-slate-600">{t("ส่งงานภายใน", "Due by")}</span>
+                <span className={label}>{t("ส่งงานภายใน", "Due by")}</span>
                 <div className="mt-1"><DateInput value={f.due} onChange={(v) => upd({ due: v })} className="w-full" /></div>
               </div>
             </div>
@@ -229,31 +367,11 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
             )}
           </div>
         )}
-        <label className="block">
-          <span className="text-xs font-medium text-slate-600">{t("สินค้า (ถ้ามี)", "Product (optional)")}</span>
-          <div className="mt-1"><ParentSkuPicker value={f.parent} onChange={(v) => upd({ parent: v })} disableCreate placeholder={t("เลือกรุ่นสินค้า…", "Pick a model…")} /></div>
-        </label>
-        <label className="block">
-          <span className="text-xs font-medium text-slate-600">{t("บรีฟ / ไอเดีย", "Brief / idea")}</span>
-          <textarea value={f.brief} onChange={(e) => upd({ brief: e.target.value })} rows={3} placeholder={t("ถ่ายอะไร เล่าอะไร ใช้มุมไหน", "What to shoot, what to say")}
-            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
-        </label>
-        {showAssign && refChoices.length > 0 && (
-          <div>
-            <span className="text-xs font-medium text-slate-600">{t("รูปอ้างอิง (ติ๊กที่จะส่งให้คนทำ)", "Reference images (tick to include)")} · {f.refKeys.length}/{Math.min(12, refChoices.length)}</span>
-            <div className="mt-1 flex flex-wrap gap-1.5">
-              {refChoices.map((r) => { const on = f.refKeys.includes(r.key); return (
-                <button key={r.key} type="button" title={r.key.split("/").pop()}
-                  onClick={() => upd({ refKeys: on ? f.refKeys.filter((k) => k !== r.key) : f.refKeys.length >= 12 ? f.refKeys : [...f.refKeys, r.key] })}
-                  className={`relative h-14 w-14 overflow-hidden rounded-lg border-2 ${on ? "border-violet-500" : "border-slate-200 opacity-50"}`}>
-                  {r.url ? <img src={r.url} alt="" className="h-full w-full object-cover" /> : <Icon value="i:photo" className="text-slate-400" />}
-                  {on && <span className="absolute right-0.5 top-0.5 rounded-full bg-violet-600 text-white"><Icon value="i:check" size={10} /></span>}
-                </button>
-              ); })}
-            </div>
-          </div>
-        )}
       </div>
+      {savePresetOpen && <PresetEditModal open platforms={platforms} onClose={() => setSavePresetOpen(false)}
+        initial={{ post_types: f.post_types, platforms: f.platforms, time: timeTouched && f.date ? f.time : "" }}
+        onSaved={(p) => { setPresetSel(p.id); setLastPreset(p.id); }} />}
+      {manageOpen && <ManagePresetsModal open platforms={platforms} onClose={() => setManageOpen(false)} />}
     </ERPModal>
   );
 }

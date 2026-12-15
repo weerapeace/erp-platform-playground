@@ -27,6 +27,7 @@ import type { FitSpec } from "@/lib/social-publish/fit";
 import type { TaskImagesPayload } from "@/lib/task-images";
 import type { ChecklistSummary } from "@/lib/record-tasks";
 import type { QuickCheckParent } from "@/lib/product-listing-checks";
+import type { PlanPreset } from "@/lib/content-plan-presets";
 
 // ---- Types (ตรงกับ output ของ /api/creative-tasks) ----
 export type CreativeTask = {
@@ -447,6 +448,16 @@ export async function listBrandCalStyles(): Promise<BrandCalStyle[]> {
 }
 export async function saveBrandCalStyle(s: BrandCalStyle): Promise<void> {
   await jsonOrThrow(await apiFetch("/api/content-calendar/brand-styles", { method: "PUT", body: JSON.stringify(s) }));
+}
+// ชุดสำเร็จรูป ประเภท+ช่องทาง ของป๊อปเพิ่มแผน (lib/content-plan-presets) — ใช้ร่วมทั้งทีม
+export const PLAN_PRESETS_SWR_KEY = "creative:plan-presets";
+export async function listPlanPresets(): Promise<PlanPreset[]> {
+  const j = await jsonOrThrow(await apiFetch("/api/content-calendar/plan-presets"));
+  return (j.data as PlanPreset[]) ?? [];
+}
+export async function postPlanPresets(body: { action: "save"; preset: Partial<PlanPreset> } | { action: "remove" | "restore"; id: string } | { action: "reorder"; ids: string[] }): Promise<PlanPreset[]> {
+  const j = await jsonOrThrow(await apiFetch("/api/content-calendar/plan-presets", { method: "POST", body: JSON.stringify(body) }));
+  return (j.data as PlanPreset[]) ?? [];
 }
 
 // ============================================================

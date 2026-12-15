@@ -23,6 +23,7 @@ import {
 } from "./data";
 
 import { loadBriefBoardItems } from "./brief-board-items";
+import { noteToText } from "@/lib/rich-note";
 import type { PlanTaskSource } from "./content-calendar/plan-cards/plan-modal";
 import type { ContentCreatePreset } from "./content/content-create-modal";
 import { todayBangkok } from "@/lib/date";
@@ -146,7 +147,10 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
             <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
               {(showCancelled ? items : live).map((c) => (
                 <div key={c.id} className={`flex items-center gap-2 px-2.5 py-1.5 ${c.status === "cancelled" ? "opacity-50" : ""}`}>
-                  <button onClick={() => setOpenId(c.id)} className="min-w-0 flex-1 text-left text-[13px] text-slate-700 hover:text-violet-700 truncate" title={c.title}>{c.title}</button>
+                  <button onClick={() => setOpenId(c.id)} className="min-w-0 flex-1 text-left text-[13px] text-slate-700 hover:text-violet-700" title={c.title}>
+                    <span className="block truncate">{c.title}</span>
+                    <BriefPeek c={c} />
+                  </button>
                   <CalBadges c={c} />
                   <select value={c.status} onChange={(e) => void changeStatus(c, e.target.value as ContentStatus)} aria-label={t("สถานะคอนเทนต์", "Content status")}
                     className={`h-6 shrink-0 rounded-full border px-2 text-[11px] font-medium focus:outline-none focus:ring-2 focus:ring-violet-200 ${(CONTENT_STATUS_META[c.status] ?? CONTENT_STATUS_META.draft).cls}`}>
@@ -190,6 +194,7 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
                       <span className="font-mono text-[10px] text-slate-400">{c.content_no}</span>
                     </div>
                     <p className="text-sm font-medium text-slate-800 leading-snug line-clamp-2">{c.title}</p>
+                    <BriefPeek c={c} />
                     <div className="flex flex-wrap items-center gap-1 mt-1.5">
                       {(c.platforms ?? []).map((p) => <span key={p} className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">{platformLabel(p)}</span>)}
                       {c.post_type && <span className="text-[10px] text-slate-400">· {postTypeLabel(c.post_type)}</span>}
@@ -221,6 +226,20 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
       {/* แก้คอนเทนต์ — ของกลาง ContentDrawer */}
       {openId && <ContentDrawer contentId={openId} brands={brands} onClose={() => setOpenId(null)} onChanged={load} pushToast={pushToast} />}
     </div>
+  );
+}
+
+// บรีฟของแผน/คอนเทนต์ที่มอบให้คนทำ (ข้อความย่อ + รูปอ้างอิงเล็ก) — เจ้าของเลือก 2026-12-15 ข้อ 7
+function BriefPeek({ c }: { c: ContentItem }) {
+  const text = c.brief ? noteToText(c.brief).replace(/\s+/g, " ").trim() : "";
+  const keys = c.ref_image_keys ?? [];
+  if (!text && !keys.length) return null;
+  return (
+    <span className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500" title={text || undefined}>
+      {keys.slice(0, 3).map((k) => <img key={k} src={r2ImageUrl(k, 80) ?? ""} alt="" className="h-5 w-5 shrink-0 rounded object-cover border border-slate-200" />)}
+      {keys.length > 3 && <span className="shrink-0 text-[10px] text-slate-400">+{keys.length - 3}</span>}
+      {text && <span className="truncate">{text}</span>}
+    </span>
   );
 }
 

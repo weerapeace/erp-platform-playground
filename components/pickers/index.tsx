@@ -10,6 +10,7 @@ import { useScanInBox } from "@/components/scan-input/use-scan-in-box";   // ย
 import { exactScanMatch } from "@/lib/scan-burst";
 import dynamic from "next/dynamic";
 import { Icon } from "@/components/icon";
+import { tr } from "@/lib/lang";
 // ค้นด้วยกล้อง/รูป (ของกลาง components/image-search) — โหลดตอนกดปุ่มกล้องครั้งแรก ไม่ถ่วงทุกหน้าที่มีช่องเลือก SKU
 const ImageSearchModal = dynamic(() => import("@/components/image-search").then((m) => m.ImageSearchModal), { ssr: false });
 
@@ -419,7 +420,7 @@ export async function findParentSkuByCode(code: string): Promise<ParentSkuPicker
   }
 }
 
-export function ParentSkuPicker({ value, onChange, placeholder = "เลือก Parent SKU...", disabled, error, disableCreate, onlyIds }: {
+export function ParentSkuPicker({ value, onChange, placeholder = "เลือก Parent SKU...", disabled, error, disableCreate, onlyIds, exclude, onPickMany }: {
   value: ParentSkuPickerValue | null;
   onChange: (v: ParentSkuPickerValue | null) => void;
   placeholder?: string;
@@ -429,8 +430,16 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
   disableCreate?: boolean;
   /** ให้เลือกได้เฉพาะรุ่นเหล่านี้ (id) เช่น เฉพาะรุ่นสลักชื่อ · ไม่ส่ง = ทุกรุ่น · ส่งแล้ว = ปิดการสร้างใหม่ + เคยใช้ล่าสุดโชว์เฉพาะในรายการ */
   onlyIds?: string[];
+  /** ซ่อนรุ่นที่เลือกไปแล้ว (ทั้งผลค้นและเคยใช้ล่าสุด) */
+  exclude?: string[];
+  /** โหมดติ๊กหลายรุ่น: กดแถว = ติ๊ก · ปุ่ม "เพิ่ม N รุ่น" ส่งทั้งชุด (ส่ง value={null} onChange={() => {}}) · แบบเดียวกับ onPickMany ของ createMasterPicker */
+  onPickMany?: (vs: ParentSkuPickerValue[]) => void;
 }) {
   const { can } = useAuth();
+  const multi = !!onPickMany;
+  const excluded = new Set(exclude ?? []);
+  const [checked, setChecked] = useState<Map<string, ParentSkuPickerValue>>(new Map());
+  const toggleCheck = (p: ParentSkuPickerValue) => setChecked((m) => { const n = new Map(m); if (n.has(p.id)) n.delete(p.id); else n.set(p.id, p); return n; });
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ParentSkuPickerValue[]>([]);
@@ -465,9 +474,17 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
     return () => { active = false; clearTimeout(t); };
   }, [open, query, pickerParams]);
 
-  const select = useCallback((p: ParentSkuPickerValue) => { onChange(p); remember(p); setOpen(false); setQuery(""); }, [onChange, remember]);
+  const pick1 = useCallback((p: ParentSkuPickerValue) => { onChange(p); remember(p); setOpen(false); setQuery(""); }, [onChange, remember]);
+  const select = (p: ParentSkuPickerValue) => (multi ? toggleCheck(p) : pick1(p));
+  const checkedCount = [...checked.keys()].filter((id) => !excluded.has(id)).length;
+  const confirmMany = () => {
+    const vs = [...checked.values()].filter((v) => !excluded.has(v.id));
+    if (!vs.length || !onPickMany) return;
+    for (const v of vs) remember(v);
+    onPickMany(vs); setChecked(new Map()); setOpen(false); setQuery("");
+  };
   const allowed = idsKey === null ? null : new Set(idsKey.split(","));
-  const recentShown = query.trim() ? [] : allowed ? recent.filter((r) => allowed.has(r.id)) : recent;
+  const recentShown = (query.trim() ? [] : allowed ? recent.filter((r) => allowed.has(r.id)) : recent).filter((r) => !excluded.has(r.id));
   const recentIds = new Set(recentShown.map((r) => r.id));
 
   // โหลดเพิ่ม (ต่อท้าย) — กันเคสค้นแล้วเจอเกินหน้าแรก เช่นพิมพ์ "WK" เจอ 40 แต่เห็นแค่หน้าละ 24
@@ -522,7 +539,8 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
                 <div className="px-3 pt-1.5 pb-0.5 text-[11px] text-slate-400">⏱ เคยใช้ล่าสุด</div>
                 {recentShown.map((p) => (
                   <button key={"recent-" + p.id} type="button" onClick={() => select(p)}
-                    className={`w-full px-3 py-2 flex items-start gap-2 hover:bg-blue-50 transition-colors text-left ${value?.id === p.id ? "bg-blue-50" : ""}`}>
+                    className={`w-full px-3 py-2 flex items-start gap-2 hover:bg-blue-50 transition-colors text-left ${(multi ? checked.has(p.id) : value?.id === p.id) ? "bg-blue-50" : ""}`}>
+                    {multi && <input type="checkbox" readOnly checked={checked.has(p.id)} tabIndex={-1} className="mt-1.5 h-4 w-4 shrink-0 accent-blue-600 pointer-events-none" />}
                     <ImageThumbnail url={p.image_url} size={26} alt={p.name} />
                     <span className="font-mono text-xs bg-slate-100 px-1.5 py-1 rounded text-slate-600 shrink-0 truncate max-w-[120px]" title={p.code}>{p.code || "-"}</span>
                     <span className={PICKER_NAME_CLASS} title={p.name}>{p.name}</span>
@@ -536,9 +554,10 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
             ) : results.length === 0 ? (
               <div className="px-3 py-4 text-center text-sm text-slate-400">{showCreate ? `ไม่พบ "${query.trim()}"` : "ไม่พบ Parent SKU"}</div>
             ) : (
-              results.filter((p) => !recentIds.has(p.id)).map((p) => (
+              results.filter((p) => !recentIds.has(p.id) && !excluded.has(p.id)).map((p) => (
                 <button key={p.id} type="button" onClick={() => select(p)}
-                  className={`w-full px-3 py-2 flex items-start gap-2 hover:bg-blue-50 transition-colors text-left ${value?.id === p.id ? "bg-blue-50" : ""}`}>
+                  className={`w-full px-3 py-2 flex items-start gap-2 hover:bg-blue-50 transition-colors text-left ${(multi ? checked.has(p.id) : value?.id === p.id) ? "bg-blue-50" : ""}`}>
+                  {multi && <input type="checkbox" readOnly checked={checked.has(p.id)} tabIndex={-1} className="mt-2 h-4 w-4 shrink-0 accent-blue-600 pointer-events-none" />}
                   <ImageThumbnail url={p.image_url} size={30} alt={p.name} />
                   <span className="font-mono text-xs bg-slate-100 px-1.5 py-1 rounded text-slate-600 shrink-0 truncate max-w-[120px]" title={p.code}>{p.code || "-"}</span>
                   <span className={PICKER_NAME_CLASS} title={p.name}>{p.name}</span>
@@ -559,6 +578,16 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
               <span className="text-base leading-none">{creating ? "⏳" : "＋"}</span>
               <span>สร้าง Parent SKU ใหม่ <span className="font-mono font-medium">&quot;{query.trim()}&quot;</span></span>
             </button>
+          )}
+          {multi && (
+            <div className="flex items-center gap-2 px-3 py-2 border-t border-slate-100 bg-slate-50">
+              <span className="flex-1 text-xs text-slate-500">{checkedCount ? tr(`ติ๊กแล้ว ${checkedCount} รุ่น`, `${checkedCount} checked`) : tr("ติ๊กได้หลายรุ่น", "Check several")}</span>
+              {checkedCount > 0 && <button type="button" onClick={() => setChecked(new Map())} className="h-7 px-2 text-xs text-slate-500 rounded hover:bg-slate-200">{tr("ล้าง", "Clear")}</button>}
+              <button type="button" onClick={confirmMany} disabled={!checkedCount}
+                className="h-7 px-3 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">
+                {checkedCount ? tr(`เพิ่ม ${checkedCount} รุ่น`, `Add ${checkedCount}`) : tr("เพิ่ม", "Add")}
+              </button>
+            </div>
           )}
         </div>
       </FloatingDropdown>

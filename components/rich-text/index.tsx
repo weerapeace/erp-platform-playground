@@ -22,7 +22,8 @@ import { TableRow } from "@tiptap/extension-table-row";
 import { TableHeader } from "@tiptap/extension-table-header";
 import { TableCell } from "@tiptap/extension-table-cell";
 import { Mark } from "@tiptap/core";
-import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Icon } from "@/components/icon";
 import { TextFormatBar, applyTextShortcut, useLinkRequest, type TextFormatAdapter } from "@/components/text-format-bar";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -124,7 +125,7 @@ export function tiptapTextAdapter(editor: Editor): TextFormatAdapter {
 const FONTS = ["", "Sarabun", "Tahoma", "Arial", "Times New Roman", "Courier New"];
 
 export function RichTextEditor({
-  value, onChange, editable = true, placeholder, onUploadImage, minHeight = 160, toolbar = "full", onBlur,
+  value, onChange, editable = true, placeholder, onUploadImage, minHeight = 160, toolbar = "full", onBlur, footer,
 }: {
   value: string;
   onChange: (html: string) => void;
@@ -134,7 +135,9 @@ export function RichTextEditor({
   onUploadImage?: (file: File) => Promise<string>;
   minHeight?: number;
   /** "basic" = แถบปุ่มย่อ (หนา / เอียง / ธรรมดา / bullet / ลำดับเลข) สำหรับโน้ตสั้น ๆ */
-  toolbar?: "full" | "basic";
+  toolbar?: "full" | "basic" | "compact";
+  /** (เฉพาะ compact) ของที่วางซ้ายของแถบล่างในกล่องเดียวกัน เช่น แถบรูปอ้างอิงเล็ก — ปุ่มจัดรูปแบบอยู่ขวา */
+  footer?: ReactNode;
   /** คลิกออกจากกล่อง (เช่น บันทึกอัตโนมัติ) */
   onBlur?: () => void;
 }) {
@@ -143,6 +146,7 @@ export function RichTextEditor({
   const [linkReq, askLink] = useLinkRequest();
   const askLinkRef = useRef(askLink); askLinkRef.current = askLink;
   const editorRef = useRef<Editor | null>(null);
+  const [cLink, setCLink] = useState<string | null>(null);   // compact: ช่องใส่ลิงก์ในแถบล่าง
   const insertFiles = (editor: Editor | null, files: File[]) => {
     if (!onUploadImage || !editor) return;
     const imgs = files.filter((f) => f.type.startsWith("image/"));
@@ -199,6 +203,50 @@ export function RichTextEditor({
     <button type="button" title={title} onMouseDown={(e) => { e.preventDefault(); on(); }}
       className={`h-7 min-w-7 px-1.5 text-sm rounded border ${active ? "bg-blue-100 border-blue-300 text-blue-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{label}</button>
   );
+
+  // compact = กล่องข้อความเตี้ย + แถบล่าง (ซ้าย = footer · ขวา = ปุ่มจัดรูปแบบไอคอนเล็ก: หัวข้อ · หนา · เอียง · ลิสต์ · ลิงก์)
+  if (toolbar === "compact") {
+    const cb = (on: () => void, active: boolean, label: ReactNode, title: string) => (
+      <button type="button" title={title} aria-label={title} onMouseDown={(e) => { e.preventDefault(); on(); }}
+        className={`h-6 min-w-6 px-1 text-[11px] rounded inline-flex items-center justify-center ${active ? "bg-violet-100 text-violet-800" : "text-slate-500 hover:bg-slate-100"}`}>{label}</button>
+    );
+    const applyLink = () => {
+      const href = (cLink ?? "").trim();
+      if (!href) editor.chain().focus().extendMarkRange("link").unsetLink().run();
+      else editor.chain().focus().extendMarkRange("link").setLink({ href: /^https?:\/\//i.test(href) ? href : `https://${href}` }).run();
+      setCLink(null);
+    };
+    return (
+      <div className="border border-slate-200 rounded-lg bg-white focus-within:border-violet-300">
+        <div className="relative">
+          {placeholder && editor.isEmpty && <span className="pointer-events-none absolute left-3 top-2 text-sm text-slate-400">{placeholder}</span>}
+          <EditorContent editor={editor} />
+        </div>
+        {cLink !== null && editable && (
+          <div className="flex gap-1.5 px-2 pb-1.5">
+            <input autoFocus value={cLink} onChange={(e) => setCLink(e.target.value)} placeholder="https://…"
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyLink(); } if (e.key === "Escape") { e.stopPropagation(); setCLink(null); } }}
+              className="flex-1 min-w-0 h-7 rounded border border-slate-200 px-2 text-xs" />
+            <button type="button" onClick={applyLink} className="h-7 px-2 rounded bg-violet-600 text-white text-xs">{t("ใส่ลิงก์", "Link")}</button>
+            <button type="button" onClick={() => setCLink(null)} className="h-7 px-2 rounded border border-slate-200 text-xs text-slate-500">{t("ยกเลิก", "Cancel")}</button>
+          </div>
+        )}
+        <div className="flex items-center gap-2 border-t border-slate-100 px-2 py-1">
+          <div className="min-w-0 flex-1">{footer}</div>
+          {editable && (
+            <div className="flex shrink-0 items-center gap-0.5">
+              {cb(() => editor.chain().focus().toggleHeading({ level: 3 }).run(), editor.isActive("heading"), "H", t("หัวข้อ", "Heading"))}
+              {cb(() => editor.chain().focus().toggleBold().run(), editor.isActive("bold"), <b>B</b>, t("ตัวหนา", "Bold"))}
+              {cb(() => editor.chain().focus().toggleItalic().run(), editor.isActive("italic"), <i>I</i>, t("ตัวเอียง", "Italic"))}
+              {cb(() => editor.chain().focus().toggleBulletList().run(), editor.isActive("bulletList"), <Icon value="i:list" size={12} />, t("ลิสต์", "Bullet list"))}
+              {cb(() => editor.chain().focus().toggleOrderedList().run(), editor.isActive("orderedList"), "1.", t("ลำดับเลข", "Numbered list"))}
+              {cb(() => setCLink(String(editor.getAttributes("link").href ?? "")), editor.isActive("link"), <Icon value="i:link" size={12} />, t("ลิงก์", "Link"))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (toolbar === "basic") return (
     <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
