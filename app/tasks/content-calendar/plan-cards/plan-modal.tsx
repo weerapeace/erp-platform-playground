@@ -1,8 +1,11 @@
 "use client";
 // ============================================================
 // 🧭 ป๊อปเพิ่ม/แก้แผน (ปฏิทินคอนเทนต์) — ปรับใหม่ตามที่เจ้าของเลือก 2026-12-15 (ชื่อหลายสินค้าแบบ A · บรีฟแบบ C · ข้อเสนอ 1-7, 9)
-//   ลำดับช่อง: ชุดประเภท+ช่องทาง (การ์ด · plan-presets.tsx) → สรุป/ชิปเลือกเอง → สินค้า (หลายรุ่น · ParentSkuPicker onPickMany)
-//              → ชื่อแผน (ตั้งอัตโนมัติจากชุด + สินค้า) → แบรนด์ · วันที่ → บรีฟ (กล่องกะทัดรัด brief-box.tsx) → มอบงาน/ผูกงาน (ของเดิม)
+//   จัดหน้าใหม่ "แบบ A หน้าเดียว + ข้อเสนอ 1-5" (เจ้าของเลือก 2026-12-15 รอบ 2):
+//     วันที่ · แบรนด์ · สินค้า (บนสุด) → ชิปเวลาแนะนำ (PostSlotRow ของกลาง · นับทุกแบรนด์ · มีแล้ว = ขีดฆ่า · เลือกเวลาว่างแรกให้)
+//     → ประเภทงาน (6 ที่ใช้บ่อยของฉัน + "ดูทั้งหมด") → ประเภท + ช่องทาง (มือถือ 2 การ์ด + "+N") → ชื่อแผน → บรีฟ
+//     → คนทำ (UserPicker + แจ้งกระดิ่ง · ทุกแผน) → ยกเลิก · บันทึก + สร้างโพสต์จริง · บันทึกแผน
+//   วันส่ง (due_date) โชว์เฉพาะมอบจากกล่องคอนเทนต์ในงาน หรือแผนที่มีวันส่งอยู่แล้ว (เจ้าของไม่เอาวันส่ง/รูปอ้างอิงเพิ่มในป๊อปปกติ)
 //   จำชุดที่ใช้ล่าสุดต่อผู้ใช้ (useUserPref) · แก้แผนเดิม = ไฮไลต์ชุดที่ตรง / ไม่ตรง = กำหนดเอง · ไม่เขียนทับชื่อเดิม
 //   ชุดมีเวลาโพสต์แนะนำ → เติมให้เมื่อยังไม่ได้แก้เวลาเอง (ใช้ timeTouched ตัวเดียวกับเวลาแนะนำของระบบ)
 //   มาจากกล่องคอนเทนต์ในงาน (prop task) = เติมจากงาน + ผูกงาน + มอบให้พนักงาน (คน · วันส่ง · แจ้งกระดิ่ง) + รูปอ้างอิงจากกระดานบรีฟ
@@ -27,9 +30,10 @@ import { todayBangkok } from "@/lib/date";
 import { noteToHtml, isEmptyNote } from "@/lib/rich-note";
 import { useUserPref } from "@/lib/use-user-pref";
 import { autoPlanTitle, matchPreset, type PlanPreset } from "@/lib/content-plan-presets";
-import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, newInParentIds, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
+import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, newInParentIds, type RecommendedTimes, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
 import { JOB_TYPE_NEW_IN, findJobType, jobTypeName } from "@/lib/content-job-types";
 import { JobTypePicker, ManageJobTypesModal, useJobTypes } from "./job-types";
+import { PostSlotRow } from "../../content/post-slot-row";
 import type { PlatformOpt } from "../../use-options";
 import type { TargetRow } from "./use-plan-targets";
 import type { BriefRefLink } from "../../content/brief-ref-slots";
@@ -47,6 +51,13 @@ export type PlanTaskSource = {
 
 const LAST_PRESET_PREF = "content_plan_last_preset";
 const parsePref = (v: unknown) => (typeof v === "string" ? v : null);
+/** นับว่าผู้ใช้เลือกประเภทงานไหนบ่อย (จำต่อผู้ใช้ทุกเครื่อง) → โชว์ 6 อันดับแรกก่อน */
+const JOB_USAGE_PREF = "content_plan_job_type_usage";
+const JOB_TOP = 6;
+const parseUsage = (v: unknown): Record<string, number> | null => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, n]) => typeof n === "number" && n > 0)) as Record<string, number>;
+};
 
 /** สินค้าของแผนเดิม — ตารางสินค้าหลายตัว (products) ก่อน · ไม่มี = ตัวหลัก parent_sku_id */
 const productsOf = (c: ContentItem): ParentSkuPickerValue[] => {
@@ -83,13 +94,14 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   const { all: jobTypesAll, active: jobTypes, loading: jobTypesLoading } = useJobTypes();
   const [manageJobsOpen, setManageJobsOpen] = useState(false);
   const [lastPreset, setLastPreset] = useUserPref<string>(LAST_PRESET_PREF, "", parsePref);
+  const [jobUsage, setJobUsage] = useUserPref<Record<string, number>>(JOB_USAGE_PREF, {}, parseUsage);
   const enabled = useMemo(() => platforms.map((p) => p.value), [platforms]);
 
   const blank = useMemo<Form>(() => ({ jobType: null, title: "", brand_id: defaultBrandId ?? task?.brand_id ?? "", post_types: [], date: defaultDate ?? "", time: "10:00", platforms: [],
     products: task?.parent ? [task.parent] : [], brief: noteToHtml(task?.brief ?? ""),
     assignee: null, due: "", refKeys: (task?.refImages ?? []).map((x) => x.key).slice(0, MAX_PLAN_REF_IMAGES), refLinks: [], refNotes: {} }), [defaultBrandId, defaultDate, task]);
-  // ช่องมอบงาน: เปิดจากงาน · หรือแผนเดิมที่มีคนรับ/วันส่งอยู่แล้ว
-  const showAssign = !!task || !!item?.task_id || !!item?.due_date || !!(item?.assignee_ids?.length || item?.assignee_id);
+  // คนทำ = ทุกแผน · วันส่ง = เฉพาะมอบจากงาน หรือแผนที่มีวันส่งอยู่แล้ว
+  const showDue = !!task || !!item?.due_date;
   const [notifyOn, setNotifyOn] = useState(true);
   useEffect(() => { if (open) setNotifyOn(true); }, [open]);
   const [f, setF] = useState<Form>(blank);
@@ -151,8 +163,10 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   const [timeTouched, setTimeTouched] = useState(false);
   useEffect(() => { if (open) setTimeTouched(!!item?.scheduled_at); }, [open, item]);
   const presetTime = curPreset?.time ?? null;
+  const [rec, setRec] = useState<RecommendedTimes | null>(null);
+  useEffect(() => { if (open && !rec) void getRecommendedTimes().catch(() => ({} as RecommendedTimes)).then(setRec); }, [open, rec]);
   useEffect(() => {
-    if (!open || timeTouched || !f.date) return;
+    if (!open || timeTouched || !f.date || (!presetTime && !rec)) return;
     let off = false;
     const day = f.date;
     const apply = (time: string) => {
@@ -161,10 +175,10 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
       setOrig((o) => (o.date === day ? { ...o, time } : o));
     };
     if (presetTime) { apply(presetTime); return; }
-    void getRecommendedTimes().catch(() => ({})).then((rec) => suggestPostSlot(day, rec, { excludeId: item?.id ?? null, kind: "post", fallback: "10:00" }))
+    void suggestPostSlot(day, rec ?? {}, { excludeId: item?.id ?? null, kind: "post", fallback: "10:00" })
       .then((s) => { if (!off && s.time) apply(s.time); }).catch(() => {});
     return () => { off = true; };
-  }, [open, timeTouched, f.date, item?.id, presetTime]);
+  }, [open, timeTouched, f.date, item?.id, presetTime, rec]);
 
   const ym = (f.date || todayBangkok()).slice(0, 7);
   // เป้าเดือนนี้ของประเภทที่เลือก (เป้าที่ไม่ระบุประเภท = นับทุกประเภท) — ยังไม่เลือกประเภท = โชว์ทุกเป้าของแบรนด์
@@ -203,7 +217,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
       parent_sku_id: first?.id ?? null, product_name: first?.name ?? null, products: productsPayload(),
       brief: briefVal, ref_image_keys: f.refKeys, ref_links: f.refLinks,
       ref_notes: Object.fromEntries(Object.entries(f.refNotes).filter(([k, v]) => f.refKeys.includes(k) && v.trim())),
-      ...(showAssign ? { assignee_ids: f.assignee ? [f.assignee.id] : [], due_date: f.due || null } : {}),
+      assignee_ids: f.assignee ? [f.assignee.id] : [], ...(showDue ? { due_date: f.due || null } : {}),
       ...(task ? { task_id: task.id } : {}),
     };
     // แก้แผนเดิม = ส่งเฉพาะช่องที่เปลี่ยน
@@ -223,15 +237,16 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
       if (f.refKeys.join() !== orig.refKeys.join()) body.ref_image_keys = full.ref_image_keys;
       if (JSON.stringify(f.refLinks) !== JSON.stringify(orig.refLinks)) body.ref_links = full.ref_links;
       if (JSON.stringify(f.refNotes) !== JSON.stringify(orig.refNotes) || f.refKeys.join() !== orig.refKeys.join()) body.ref_notes = full.ref_notes;
-      if (showAssign) {
-        if ((f.assignee?.id ?? null) !== (orig.assignee?.id ?? null)) body.assignee_ids = full.assignee_ids;
-        if (f.due !== orig.due) body.due_date = full.due_date;
-      }
+      if ((f.assignee?.id ?? null) !== (orig.assignee?.id ?? null)) body.assignee_ids = full.assignee_ids;
+      if (showDue && f.due !== orig.due) body.due_date = full.due_date;
     }
-    if (showAssign && notifyOn && "assignee_ids" in body && f.assignee) body.notify_assignees = true;
+    if (notifyOn && f.assignee && f.assignee.id !== orig.assignee?.id) body.notify_assignees = true;
+    else if (!item && !f.assignee) delete body.assignee_ids;
     try {
       if (item) { await updateContent(item.id, body); onSaved({ id: item.id, real: asReal, created: false }); }
       else { const r = await createContent(body); onSaved({ id: r.id, real: asReal, created: true }); }
+      // นับประเภทงานที่ใช้ (เฉพาะตอนเลือกใหม่/เปลี่ยน) → 6 อันดับที่ใช้บ่อยของฉัน
+      if (f.jobType && (!item || f.jobType !== orig.jobType)) setJobUsage({ ...jobUsage, [f.jobType]: (jobUsage[f.jobType] ?? 0) + 1 });
     } catch (e) { toast.error((e as Error).message); }
     finally { setSaving(null); }
   };
@@ -254,31 +269,75 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
           <span className="flex-1" />
           <button type="button" onClick={() => void cancel()} className="h-9 px-3 rounded-lg border border-slate-200 text-sm text-slate-600 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
           <button type="button" onClick={() => void save(true)} disabled={!!saving}
+            title={t("บันทึกแผนนี้ แล้วสร้างเป็นโพสต์จริงในปฏิทินทันที (การ์ดเส้นประจะกลายเป็นโพสต์ร่างพร้อมทำต่อ)", "Saves this plan and creates the real post on the calendar now (the dashed card becomes a draft post)")}
             className="h-9 px-3 rounded-lg border border-emerald-300 bg-emerald-50 text-sm font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-60">
-            {saving === "real" ? t("กำลังบันทึก…", "Saving…") : t("บันทึกแล้วเปลี่ยนเป็นของจริงเลย", "Save and make real")}
+            {saving === "real" ? t("กำลังบันทึก…", "Saving…") : <><Icon value="i:calendar-plus" className="mr-1" />{t("บันทึก + สร้างโพสต์จริง", "Save + create real post")}</>}
           </button>
           <SaveButton onSave={() => save(false)} saving={saving === "plan"}
-            label={showAssign && f.assignee && notifyOn && (f.assignee.id !== orig.assignee?.id) ? t("มอบงาน + แจ้งเตือน", "Assign + notify") : t("บันทึกแผน", "Save plan")} />
+            label={f.assignee && notifyOn && (f.assignee.id !== orig.assignee?.id) ? t("บันทึกแผน + แจ้งคนทำ", "Save plan + notify") : t("บันทึกแผน", "Save plan")} />
         </div>
       )}>
       <div className="space-y-3">
-        {/* ⓪ ประเภทงาน — บอกพนักงานว่างานนี้ทำเพื่ออะไร */}
+        {/* ① วันที่ · แบรนด์ (บนสุด) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="block">
+            <span className={label}>{t("วันที่ (ว่าง = ยังไม่ลงวัน)", "Date (empty = not scheduled yet)")}</span>
+            <div className="mt-1 flex gap-2">
+              <DateInput value={f.date} onChange={(v) => upd({ date: v })} className="flex-1" />
+              {f.date && <input type="time" value={f.time} onChange={(e) => { setTimeTouched(true); upd({ time: e.target.value }); }} aria-label={t("เวลา", "Time")} className="h-10 w-[96px] rounded-lg border border-slate-200 px-2 text-sm" />}
+            </div>
+          </div>
+          <label className="block">
+            <span className={label}>{t("แบรนด์", "Brand")}</span>
+            <BrandSelect brands={brands} value={f.brand_id} onChange={(v) => upd({ brand_id: v })} emptyLabel={t("— ไม่ระบุ —", "— None —")} className="mt-1 w-full" />
+          </label>
+        </div>
+        {/* ① สินค้า (หลายรุ่น) */}
+        <div>
+          <span className={label}>{t("สินค้า (ถ้ามี · เลือกได้หลายรุ่น)", "Products (optional · several allowed)")}</span>
+          {f.products.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {f.products.map((p, i) => (
+                <span key={p.id} className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border py-0.5 pl-0.5 pr-1 text-xs ${i === 0 ? "border-violet-300 bg-violet-50" : "border-slate-200 bg-white"}`} title={i === 0 ? t("ตัวหลัก", "Primary") : undefined}>
+                  <ImageThumbnail url={p.image_url} size={22} alt={p.name} />
+                  <span className="font-mono text-[11px] text-slate-500">{p.code}</span>
+                  <span className="truncate max-w-[160px] text-slate-700">{p.name}</span>
+                  <button type="button" onClick={() => upd({ products: f.products.filter((x) => x.id !== p.id) })} title={t("เอาออก", "Remove")} aria-label={t("เอาออก", "Remove")} className="text-slate-400 hover:text-rose-600"><Icon value="i:x" size={12} /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="mt-1">
+            <ParentSkuPicker value={null} onChange={() => {}} disableCreate exclude={f.products.map((p) => p.id)}
+              onPickMany={addProducts}
+              placeholder={f.products.length ? t("+ เพิ่มรุ่นอื่น…", "+ Add another model…") : t("เลือกรุ่นสินค้า (ติ๊กได้หลายรุ่น)…", "Pick models (tick several)…")} />
+          </div>
+        </div>
+
+        {/* ② เวลาแนะนำ — ของกลาง PostSlotRow (นับทุกแบรนด์ · มีโพสต์แล้ว = ขีดฆ่า · ระบบเลือกเวลาว่างแรกให้) */}
+        {f.date && rec && (
+          <div>
+            <PostSlotRow value={`${f.date}T${f.time}`} rec={rec} excludeId={item?.id ?? null} onPick={(time) => { setTimeTouched(true); upd({ time }); }}
+              autoNote={!timeTouched ? (presetTime ? t(`ใช้เวลาของชุด ${presetTime}`, `Using the set's time ${presetTime}`) : t(`ระบบเลือกเวลาว่างแรกให้ (${f.time})`, `Picked the first free time (${f.time})`)) : null} />
+          </div>
+        )}
+        {/* ③ ประเภทงาน (6 ที่ใช้บ่อยของฉัน + ดูทั้งหมด) — บอกพนักงานว่างานนี้ทำเพื่ออะไร */}
         <div>
           <div className="mb-1 flex items-center gap-2">
             <span className={label}>{t("ประเภทงาน", "Job type")}</span>
             <span className="text-[11px] text-slate-400">{t("บอกพนักงานว่างานนี้ทำเพื่ออะไร", "Tells staff what this job is for")}</span>
             <button type="button" onClick={() => setManageJobsOpen(true)} className="ml-auto text-[11px] text-violet-700 hover:underline"><Icon value="i:adjustments" size={11} className="mr-0.5" />{t("จัดการ", "Manage")}</button>
           </div>
-          <JobTypePicker value={f.jobType} onChange={(v) => upd({ jobType: v })} list={curJob && curJob.deleted_at ? [...jobTypes, curJob] : jobTypes} loading={jobTypesLoading} />
+          <JobTypePicker value={f.jobType} onChange={(v) => upd({ jobType: v })} list={curJob && curJob.deleted_at ? [...jobTypes, curJob] : jobTypes} loading={jobTypesLoading} usage={jobUsage} top={JOB_TOP} />
         </div>
 
-        {/* ① ชุดประเภท + ช่องทาง */}
+        {/* ④ ชุดประเภท + ช่องทาง (มือถือ 2 การ์ด + "+N") */}
         <div>
           <div className="mb-1 flex items-center gap-2">
             <span className={label}>{t("ประเภท + ช่องทาง", "Type + channels")}</span>
             <button type="button" onClick={() => setManageOpen(true)} className="ml-auto text-[11px] text-violet-700 hover:underline"><Icon value="i:adjustments" size={11} className="mr-0.5" />{t("จัดการชุด", "Manage sets")}</button>
           </div>
-          <PresetCards presets={presets} selected={presetSel} onPick={pickPreset} platforms={platforms} loading={presetsLoading} />
+          <PresetCards presets={presets} selected={presetSel} onPick={pickPreset} platforms={platforms} loading={presetsLoading} mobileLimit={2} />
           {curPreset && (
             <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-violet-50/60 border border-violet-100 px-2.5 py-1.5 text-xs text-slate-700">
               <span className="font-medium">{postTypeLabel(f.post_types.join(",")) || "—"}</span>
@@ -312,29 +371,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
           )}
         </div>
 
-        {/* ② สินค้า (หลายรุ่น) */}
-        <div>
-          <span className={label}>{t("สินค้า (ถ้ามี · เลือกได้หลายรุ่น)", "Products (optional · several allowed)")}</span>
-          {f.products.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1.5">
-              {f.products.map((p, i) => (
-                <span key={p.id} className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border py-0.5 pl-0.5 pr-1 text-xs ${i === 0 ? "border-violet-300 bg-violet-50" : "border-slate-200 bg-white"}`} title={i === 0 ? t("ตัวหลัก", "Primary") : undefined}>
-                  <ImageThumbnail url={p.image_url} size={22} alt={p.name} />
-                  <span className="font-mono text-[11px] text-slate-500">{p.code}</span>
-                  <span className="truncate max-w-[160px] text-slate-700">{p.name}</span>
-                  <button type="button" onClick={() => upd({ products: f.products.filter((x) => x.id !== p.id) })} title={t("เอาออก", "Remove")} aria-label={t("เอาออก", "Remove")} className="text-slate-400 hover:text-rose-600"><Icon value="i:x" size={12} /></button>
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="mt-1">
-            <ParentSkuPicker value={null} onChange={() => {}} disableCreate exclude={f.products.map((p) => p.id)}
-              onPickMany={addProducts}
-              placeholder={f.products.length ? t("+ เพิ่มรุ่นอื่น…", "+ Add another model…") : t("เลือกรุ่นสินค้า (ติ๊กได้หลายรุ่น)…", "Pick models (tick several)…")} />
-          </div>
-        </div>
-
-        {/* ③ ชื่อแผน */}
+        {/* ⑤ ชื่อแผน */}
         <label className="block">
           <span className="flex items-center gap-1.5">
             <span className={label}>{t("ชื่อแผน", "Title")} *</span>
@@ -348,22 +385,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
           {err && <span className="text-xs text-rose-600">{err}</span>}
         </label>
 
-        {/* ④ แบรนด์ · วันที่ */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="block">
-            <span className={label}>{t("แบรนด์", "Brand")}</span>
-            <BrandSelect brands={brands} value={f.brand_id} onChange={(v) => upd({ brand_id: v })} emptyLabel={t("— ไม่ระบุ —", "— None —")} className="mt-1 w-full" />
-          </label>
-          <div className="block">
-            <span className={label}>{t("วันที่ (ว่าง = ยังไม่ลงวัน)", "Date (empty = not scheduled yet)")}</span>
-            <div className="mt-1 flex gap-2">
-              <DateInput value={f.date} onChange={(v) => upd({ date: v })} className="flex-1" />
-              {f.date && <input type="time" value={f.time} onChange={(e) => { setTimeTouched(true); upd({ time: e.target.value }); }} className="h-10 w-[96px] rounded-lg border border-slate-200 px-2 text-sm" />}
-            </div>
-          </div>
-        </div>
-
-        {/* ⑤ บรีฟ / ไอเดีย — กล่องกะทัดรัด + รูปอ้างอิงเล็กท้ายกล่อง */}
+        {/* ⑥ บรีฟ / ไอเดีย — กล่องกะทัดรัด + รูปอ้างอิงเล็กท้ายกล่อง */}
         <div>
           <span className={label}>{t("บรีฟ / ไอเดีย", "Brief / idea")}</span>
           <div className="mt-1">
@@ -378,26 +400,27 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
             <Icon value="i:link" />{t("ผูกกับงาน", "Linked to task")}: <span className="font-medium truncate">{task.title}</span>
           </div>
         )}
-        {showAssign && (
-          <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-2.5 space-y-2">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div>
-                <span className={label}>{t("มอบให้", "Assign to")}</span>
-                <div className="mt-1"><UserPicker value={f.assignee} onChange={(v) => upd({ assignee: v })} disableCreate placeholder={t("เลือกคนทำ…", "Pick a person…")} /></div>
-              </div>
+        {/* ⑦ คนทำ — ทุกแผน (UserPicker · แจ้งกระดิ่งเมื่อเปลี่ยนคน) · วันส่งเฉพาะมอบจากงาน */}
+        <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-2.5 space-y-2">
+          <div className={`grid grid-cols-1 gap-2 ${showDue ? "sm:grid-cols-2" : ""}`}>
+            <div>
+              <span className={label}>{t("คนทำ", "Assignee")}</span>
+              <div className="mt-1"><UserPicker value={f.assignee} onChange={(v) => upd({ assignee: v })} disableCreate placeholder={t("เลือกคนทำ… (ไม่บังคับ)", "Pick a person… (optional)")} /></div>
+            </div>
+            {showDue && (
               <div>
                 <span className={label}>{t("ส่งงานภายใน", "Due by")}</span>
                 <div className="mt-1"><DateInput value={f.due} onChange={(v) => upd({ due: v })} className="w-full" /></div>
               </div>
-            </div>
-            {f.assignee && (f.assignee.id !== orig.assignee?.id) && (
-              <label className="flex items-center gap-2 text-xs text-slate-700">
-                <input type="checkbox" checked={notifyOn} onChange={(e) => setNotifyOn(e.target.checked)} />
-                {t("แจ้งเตือนคนที่มอบ (กระดิ่ง) — กดแล้วเปิดการ์ดในปฏิทิน", "Notify the assignee (bell) — opens the card in the calendar")}
-              </label>
             )}
           </div>
-        )}
+          {f.assignee && (f.assignee.id !== orig.assignee?.id) && (
+            <label className="flex items-center gap-2 text-xs text-slate-700">
+              <input type="checkbox" checked={notifyOn} onChange={(e) => setNotifyOn(e.target.checked)} />
+              {t("แจ้งเตือนคนทำ (กระดิ่ง) — กดแล้วเปิดการ์ดในปฏิทิน", "Notify the assignee (bell) — opens the card in the calendar")}
+            </label>
+          )}
+        </div>
       </div>
       {savePresetOpen && <PresetEditModal open platforms={platforms} onClose={() => setSavePresetOpen(false)}
         initial={{ post_types: f.post_types, platforms: f.platforms, time: timeTouched && f.date ? f.time : "", job_type: f.jobType ?? "" }}

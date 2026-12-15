@@ -7,6 +7,7 @@
 // ข้อมูล = lib/content-plan-presets (ui_config ใช้ร่วมทั้งทีม · audit ฝั่งเซิร์ฟเวอร์)
 // ============================================================
 import { useEffect, useState } from "react";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -34,16 +35,28 @@ export const presetName = (p: Pick<PlanPreset, "name" | "name_en">) => tr(p.name
 const chip = (on: boolean) => `h-8 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 ${on ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:border-violet-300"}`;
 
 /** การ์ดเลือกชุด — selected = id ชุด · "custom" = กำหนดเอง · null = ยังไม่เลือก */
-export function PresetCards({ presets, selected, onPick, platforms, loading }: {
+export function PresetCards({ presets, selected, onPick, platforms, loading, mobileLimit }: {
   presets: PlanPreset[]; selected: string | null; onPick: (p: PlanPreset | "custom") => void; platforms: PlatformOpt[]; loading?: boolean;
+  /** มือถือ: โชว์แค่ N การ์ด (ตัวที่เลือกอยู่โชว์เสมอ) + การ์ด "+N" กางที่เหลือ */
+  mobileLimit?: number;
 }) {
   const t = useT();
+  const phone = useMediaQuery("(max-width: 639px)");
+  const [expanded, setExpanded] = useState(false);
+  const fold = !!mobileLimit && phone && !expanded && selected !== "custom" && presets.length > mobileLimit;
+  let shown = presets;
+  if (fold) {
+    shown = presets.slice(0, mobileLimit);
+    const sel = presets.find((p) => p.id === selected);
+    if (sel && !shown.includes(sel)) shown = [...shown.slice(0, mobileLimit! - 1), sel];
+  }
+  const hiddenN = presets.length - shown.length + 1;   // +1 = การ์ด "กำหนดเอง"
   const enabled = new Set(platforms.map((p) => p.value));
   const card = (on: boolean) => `relative min-h-[68px] rounded-xl border p-2 text-left transition ${on ? "border-violet-500 bg-violet-50 ring-1 ring-violet-400" : "border-slate-200 bg-white hover:border-violet-300"}`;
   if (loading) return <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">{Array.from({ length: 5 }, (_, i) => <div key={i} className="h-[68px] rounded-xl bg-slate-100 animate-pulse" />)}</div>;
   return (
     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-      {presets.map((p) => {
+      {shown.map((p) => {
         const on = selected === p.id;
         const plats = p.platforms.filter((x) => enabled.has(x));
         return (
@@ -59,10 +72,17 @@ export function PresetCards({ presets, selected, onPick, platforms, loading }: {
           </button>
         );
       })}
+      {fold ? (
+        <button type="button" onClick={() => setExpanded(true)} className={`${card(false)} border-dashed flex flex-col items-center justify-center`}>
+          <div className="text-lg font-semibold text-violet-700">+{hiddenN}</div>
+          <div className="text-[10px] text-slate-500">{t("ดูชุดอื่น / กำหนดเอง", "More sets / custom")}</div>
+        </button>
+      ) : (
       <button type="button" onClick={() => onPick("custom")} className={`${card(selected === "custom")} border-dashed`} aria-pressed={selected === "custom"}>
         <div className="text-[13px] font-semibold text-slate-700 flex items-center gap-1"><Icon value="i:adjustments" size={13} />{t("กำหนดเอง", "Custom")}</div>
         <div className="mt-0.5 text-[10px] text-slate-500">{t("เลือกประเภท/ช่องทางเอง", "Pick type & channels")}</div>
       </button>
+      )}
     </div>
   );
 }

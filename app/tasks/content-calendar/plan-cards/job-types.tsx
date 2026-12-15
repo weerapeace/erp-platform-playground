@@ -33,9 +33,41 @@ export function JobTypeTag({ jt, size = "sm" }: { jt: JobType; size?: "xs" | "sm
   );
 }
 
-/** ชิปเลือกประเภทงาน 1 อย่าง — value = id · กดตัวที่เลือกอยู่ = ล้าง */
-export function JobTypePicker({ value, onChange, list, loading }: { value: string | null; onChange: (id: string | null) => void; list: JobType[]; loading?: boolean }) {
+/** เรียงประเภทงานตามที่ผู้ใช้ใช้บ่อย (ครั้งมาก → น้อย) · เท่ากัน = ลำดับในรายการ (ค่าเริ่มต้นของคนที่ยังไม่เคยใช้) */
+export function topJobTypes(list: JobType[], usage: Record<string, number>, n: number, keep?: string | null): JobType[] {
+  const ranked = list.map((x, i) => ({ x, i, c: usage[x.id] ?? 0 })).sort((a, b) => b.c - a.c || a.i - b.i).map((r) => r.x);
+  const top = ranked.slice(0, n);
+  const kept = keep ? list.find((x) => x.id === keep) : null;
+  return kept && !top.some((x) => x.id === kept.id) ? [...top, kept] : top;
+}
+
+/** ชิปเลือกประเภทงาน 1 อย่าง — value = id · กดตัวที่เลือกอยู่ = ล้าง
+ *  usage + top = โหมดย่อ: โชว์ top ตัวที่ใช้บ่อย (ตัวที่เลือกอยู่โชว์เสมอ) + ชิป "+ ดูทั้งหมด (N)" กางรายการเต็มแบ่งกลุ่ม */
+export function JobTypePicker({ value, onChange, list, loading, usage, top }: { value: string | null; onChange: (id: string | null) => void; list: JobType[]; loading?: boolean; usage?: Record<string, number>; top?: number }) {
+  const t = useT();
+  const [all, setAll] = useState(false);
   if (loading) return <div className="h-16 rounded-xl bg-slate-100 animate-pulse" />;
+  const chipOf = (x: JobType) => {
+    const on = value === x.id;
+    return (
+      <button key={x.id} type="button" onClick={() => onChange(on ? null : x.id)} aria-pressed={on}
+        className={`h-7 px-2.5 rounded-full border text-xs inline-flex items-center gap-1.5 transition ${on ? "font-semibold text-slate-900" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"}`}
+        style={on ? { borderColor: x.color, background: x.color + "1f", boxShadow: `inset 0 0 0 1px ${x.color}` } : undefined}>
+        <span className="h-2 w-2 rounded-full" style={{ background: x.color }} />{jobTypeName(x)}
+      </button>
+    );
+  };
+  if (top && usage && !all && list.length > top) {
+    const shown = topJobTypes(list, usage, top, value);
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        {shown.map(chipOf)}
+        <button type="button" onClick={() => setAll(true)} className="h-7 px-2.5 rounded-full border border-dashed border-violet-300 text-xs font-medium text-violet-700 hover:bg-violet-50">
+          {t(`+ ดูทั้งหมด (${list.length})`, `+ See all (${list.length})`)}
+        </button>
+      </div>
+    );
+  }
   const groups = JOB_TYPE_GROUPS.map((g) => ({ g, items: list.filter((x) => x.group === g.value) })).filter((x) => x.items.length);
   return (
     <div className="space-y-1">
@@ -43,19 +75,13 @@ export function JobTypePicker({ value, onChange, list, loading }: { value: strin
         <div key={g.value} className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-2">
           <span className="w-[86px] flex-shrink-0 pt-1 text-[11px] text-slate-400">{tr(g.label, g.label_en)}</span>
           <div className="flex flex-wrap gap-1.5">
-            {items.map((x) => {
-              const on = value === x.id;
-              return (
-                <button key={x.id} type="button" onClick={() => onChange(on ? null : x.id)} aria-pressed={on}
-                  className={`h-7 px-2.5 rounded-full border text-xs inline-flex items-center gap-1.5 transition ${on ? "font-semibold text-slate-900" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"}`}
-                  style={on ? { borderColor: x.color, background: x.color + "1f", boxShadow: `inset 0 0 0 1px ${x.color}` } : undefined}>
-                  <span className="h-2 w-2 rounded-full" style={{ background: x.color }} />{jobTypeName(x)}
-                </button>
-              );
-            })}
+            {items.map(chipOf)}
           </div>
         </div>
       ))}
+      {top && usage && all && (
+        <button type="button" onClick={() => setAll(false)} className="text-[11px] text-violet-700 hover:underline">{t("ย่อเหลือที่ใช้บ่อย", "Show frequent only")}</button>
+      )}
     </div>
   );
 }
