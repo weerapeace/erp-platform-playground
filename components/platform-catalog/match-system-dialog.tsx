@@ -559,7 +559,8 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
               return (
                 <div key={it.key}>
                   <div className={`grid grid-cols-1 gap-x-4 gap-y-1.5 py-3 sm:grid-cols-[9.5rem_minmax(0,1fr)_minmax(0,1fr)_16.5rem] sm:items-center ${isDiff ? "" : "text-slate-400"}`}>
-                    <button type="button" onClick={() => toggleOpen(it.key)} aria-expanded={isOpen} className="flex items-center gap-1 text-left font-medium text-slate-800">
+                    <button type="button" onClick={() => toggleOpen(it.key)} aria-expanded={isOpen} className={`flex items-center gap-1 text-left font-medium ${isDiff && !it.ignored ? "text-orange-700" : "text-slate-800"}`}>
+                      {isDiff && !it.ignored && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-orange-500" aria-hidden />}
                       <span>{DRIFT_LABEL[it.key]}</span>
                       <span className="text-slate-400"><Icon name={isOpen ? "chevron-up" : "chevron-down"} /></span>
                     </button>
@@ -631,7 +632,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                       )}
                       {!per && it.rows && it.rows.length > 0 && it.key !== "title" && (
                         <ul className="space-y-0.5 text-[12px] text-slate-600">
-                          {it.rows.map((r) => <li key={r.label}><span className="font-mono">{r.label}</span>: {r.before} → <b className="font-medium text-slate-800">{r.after}</b></li>)}
+                          {it.rows.map((r) => <li key={r.label}><span className="font-mono font-semibold text-orange-700">{r.label}</span>: {r.before} → <b className="font-medium text-slate-800">{r.after}</b></li>)}
                         </ul>
                       )}
                       {/* จำว่าตรงแล้ว (ไม่ต้องเตือนจนกว่าฝั่งใดเปลี่ยน) — ไม่ส่ง ไม่แก้อะไร */}
@@ -704,7 +705,7 @@ function AttrTable({ fields, pick, onPick, canShop, canSys }: { fields: AttrFiel
           const p = pick[f.id];
           return (
             <div key={f.id} className={`grid grid-cols-2 gap-x-3 gap-y-1 py-2 sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_12.5rem] sm:items-center ${f.same ? "text-slate-400" : ""}`}>
-              <span className="col-span-2 font-medium sm:col-span-1">{f.label}</span>
+              <span className={`col-span-2 font-medium sm:col-span-1 ${f.same ? "" : "text-orange-700"}`}>{f.label}</span>
               <span className={`min-w-0 break-words ${p === "sys" ? "text-slate-400 line-through" : ""}`}><span className="mr-1 text-[10px] text-slate-400 sm:hidden">{t("ร้าน:", "Shop:")}</span>{f.before}</span>
               <span className={`min-w-0 break-words ${p === "shop" ? "text-slate-400 line-through" : ""}`}><span className="mr-1 text-[10px] text-slate-400 sm:hidden">{t("ระบบ:", "System:")}</span>{f.after}</span>
               <span className="col-span-2 sm:col-span-1">
@@ -780,7 +781,7 @@ function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy,
               {side === "sys" ? t("ไม่มี (เอาออก)", "None (remove)") : t("ไม่มีรูป", "No image")}
             </button>
           )}
-          <span className="pointer-events-none absolute left-0.5 top-0.5 rounded bg-white/85 px-1 text-[10px] text-slate-700">{i + 1}{i === 0 ? t(" ปก", " cover") : ""}</span>
+          <span className={`pointer-events-none absolute left-0.5 top-0.5 rounded bg-white/85 px-1 text-[10px] ${warn ? "font-semibold text-orange-700" : "text-slate-700"}`}>{i + 1}{i === 0 ? t(" ปก", " cover") : ""}</span>
           {u && <button type="button" onClick={() => setIdx(offset + i)} title={t("ดูรูปใหญ่", "Enlarge")} className="absolute bottom-0.5 right-0.5 rounded bg-white/85 px-0.5 text-[10px] text-slate-600 hover:bg-white"><Icon name="search" /></button>}
         </div>
         {onRunOne && warn && slotable !== false && (side === "sys" ? !!canSys : !!canShop && !!u) && (
@@ -1012,7 +1013,7 @@ function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled,
               return (
                 <Fragment key={r.code}>
                 <tr className="align-middle">
-                  <td className="px-1.5 py-1.5 font-mono text-[11px] text-slate-600">
+                  <td className={`px-1.5 py-1.5 font-mono text-[11px] ${r.shop && diffOf(r, aspect) ? "font-semibold text-orange-700" : "text-slate-600"}`}>
                     {r.code}
                     {kept && <div className="mt-0.5 flex items-center gap-1 font-sans text-[10px] text-emerald-700">{t("ใช้ของร้าน (จำไว้)", "Keeping shop")}{onUnkeep && <button type="button" disabled={!!busyKey} onClick={() => onUnkeep(aspect, r.code)} className="text-slate-500 underline disabled:opacity-50">{busyKey === `uk-${aspect}-${r.code}` ? "…" : t("เลิกจำ", "undo")}</button>}</div>}
                   </td>
