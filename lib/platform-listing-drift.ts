@@ -47,7 +47,11 @@ export type DriftItem = {
   ignored?: boolean;
   /** รหัสตัวเลือกที่เลือก "ใช้ของร้าน" ไว้ (จำทีละแถว · 2026-12-14) — ไม่นับว่าไม่ตรงจนกว่าฝั่งใดเปลี่ยน */
   kept?: string[];
+  /** ข้อมูลจำเพาะ: ทุกช่องที่ระบบมีค่า (ทั้งที่ตรงและต่าง) ไว้เลือกฝั่งทีละช่อง (2026-12-15) */
+  fields?: AttrField[];
 };
+/** 1 ช่องของข้อมูลจำเพาะ — id = รหัสช่องของร้าน (ใช้ส่ง/ดึงทีละช่อง) */
+export type AttrField = { id: string; label: string; before: string; after: string; same: boolean };
 export type VariantTableRow = {
   code: string;
   shop: { label: string; image: string | null; price: number | null; pay?: number | null; special?: number | null } | null;
@@ -133,7 +137,9 @@ export type SysSync = {
 export type RowKeepKey = "price" | "options" | "variant_images";
 export const ROW_KEEP_KEYS: readonly RowKeepKey[] = ["price", "options", "variant_images"];
 /** เลือกส่งเฉพาะบางแถว: เรื่อง → รหัสที่ส่ง (ตัวพิมพ์ใหญ่) · ไม่มีเรื่องนั้น = ส่งทุกแถว */
-export type DriftRowOnly = Partial<Record<RowKeepKey, string[]>>;
+export type DriftRowOnly = Partial<Record<RowKeepKey, string[]>> & {
+  /** ข้อมูลจำเพาะ: ส่งเฉพาะรหัสช่องเหล่านี้ (2026-12-15 · ไม่มี = ทุกช่องที่ต่าง) */ attrs?: string[];
+};
 
 // ───────── ตัวช่วย ─────────
 const ENT: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" };
@@ -357,7 +363,8 @@ export function compareAttrs(sys: SystemValues, shop: ShopValues): Omit<DriftIte
   if (!shop.attrs || !want.length) return { ...base, state: "unknown", summary: "เทียบข้อมูลจำเพาะไม่ได้" };
   const rows: DriftRow[] = want.filter(([id, v]) => attrValSig(v) !== attrValSig(shop.attrs![id]))
     .map(([id, v]) => ({ label: sys.attrNames?.[id] ?? id, before: attrValText(shop.attrs![id]), after: attrValText(v) }));
-  return rows.length ? { ...base, state: "diff", summary: `ข้อมูลจำเพาะไม่ตรง ${rows.length} ช่อง`, rows } : { ...base, state: "same", summary: "ข้อมูลจำเพาะตรง" };
+  const fields: AttrField[] = want.map(([id, v]) => ({ id, label: sys.attrNames?.[id] ?? id, before: attrValText(shop.attrs![id]), after: attrValText(v), same: attrValSig(v) === attrValSig(shop.attrs![id]) }));
+  return rows.length ? { ...base, state: "diff", summary: `ข้อมูลจำเพาะไม่ตรง ${rows.length} ช่อง`, rows, fields } : { ...base, state: "same", summary: "ข้อมูลจำเพาะตรง", fields };
 }
 
 /** ลายเซ็นค่า 2 ฝั่งของ 1 แถว (ไว้จำ "ใช้ของร้าน") — ค่าของเรื่องนั้นฝั่งใดเปลี่ยน = ลายเซ็นเปลี่ยน */

@@ -493,9 +493,12 @@ async function platformCodeOf(admin: Admin, platformId: string): Promise<string>
  */
 function narrowSys(sys: SystemValues, only: DriftRowOnly | null | undefined): SystemValues {
   if (!only) return sys;
-  const sets = Object.fromEntries(Object.entries(only).map(([k, v]) => [k, new Set((v ?? []).map((x) => String(x).trim().toUpperCase()))])) as Partial<Record<RowKeepKey, Set<string>>>;
+  // ข้อมูลจำเพาะทีละช่อง (2026-12-15): ช่องที่ไม่ได้เลือก = ไม่มีค่าฝั่งระบบ (ตัวส่งไม่แตะช่องนั้นบนร้าน)
+  const attrIds = only.attrs ? new Set(only.attrs.map(String)) : null;
+  const sets = Object.fromEntries(Object.entries(only).filter(([k]) => k !== "attrs").map(([k, v]) => [k, new Set((v ?? []).map((x) => String(x).trim().toUpperCase()))])) as Partial<Record<RowKeepKey, Set<string>>>;
   return {
     ...sys,
+    ...(attrIds && sys.attrs ? { attrs: Object.fromEntries(Object.entries(sys.attrs).filter(([id]) => attrIds.has(id))) } : {}),
     variants: sys.variants.map((v) => {
       const c = v.code.trim().toUpperCase();
       let x = v;
@@ -780,13 +783,15 @@ async function writeDraftField(admin: Admin, parentId: string, platformId: strin
 }
 
 /** เขียนค่าบนร้านตอนนี้ลงร่างของร้านนี้ แล้วตรวจใหม่ · คืน before ไว้ย้อนกลับ */
-export async function adoptShopValue(admin: Admin, listingId: string, key: DriftKey, userId: string | null): Promise<AdoptResult> {
+export async function adoptShopValue(admin: Admin, listingId: string, key: DriftKey, userId: string | null, fields?: string[] | null): Promise<AdoptResult> {
   if (!ADOPT_KEYS.includes(key)) return { ok: false, error: ADOPT_CANNOT[key] ?? "เรื่องนี้ให้ระบบใช้ตามร้านไม่ได้", status: 400 };
   const r = await loadCtx(admin, listingId, userId);
   if (!r.ok) return r;
   const c = r.ctx;
   if (key === "attrs" && !ADOPT_EXTRA[c.code]) return { ok: false, error: "ร้านนี้ยังให้ระบบใช้ข้อมูลจำเพาะตามร้านไม่ได้", status: 400 };
-  const value = key === "title" ? (c.shop.title ?? "").trim() : key === "description" ? c.shop.description : { ...(c.shop.attrs ?? {}) };
+  // ข้อมูลจำเพาะทีละช่อง (2026-12-15): ช่องที่เลือก = ค่าบนร้าน · ช่องอื่นคงค่าที่ระบบใช้อยู่
+  const pickAttrs = (ids: Set<string>) => ({ ...(c.sys.attrs ?? {}), ...Object.fromEntries(Object.entries(c.shop.attrs ?? {}).filter(([id]) => ids.has(id))) });
+  const value = key === "title" ? (c.shop.title ?? "").trim() : key === "description" ? c.shop.description : fields?.length ? pickAttrs(new Set(fields.map(String))) : { ...(c.shop.attrs ?? {}) };
   if (key !== "attrs" && !String(value).trim()) return { ok: false, error: "ค่าบนร้านว่าง — ไม่บันทึกทับ", status: 400 };
   const w = await writeDraftField(admin, c.parentId!, r.row.platform_id, c.code, key, value, userId, { listing_id: listingId, direction: "shop_to_draft" });
   if ("error" in w) return { ok: false, error: w.error, status: 400 };

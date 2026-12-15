@@ -208,6 +208,9 @@ describe("ข้อมูลจำเพาะ (attrs)", () => {
     expect(diff.state).toBe("diff");
     expect(diff.rows).toEqual([{ label: "วัสดุ", before: "หนังแท้", after: "หนัง PU" }, { label: "ประเทศ", before: "(ว่าง)", after: "ไทย" }]);
     expect(compareAttrs(sys(), { ...shopBase, attrs: {} }).state).toBe("unknown");
+    // ทีละช่อง (2026-12-15): fields = ทุกช่องที่ระบบมีค่า + ตรง/ต่าง · id ไว้ส่ง/ดึงทีละช่อง
+    expect(diff.fields).toEqual([{ id: "1", label: "วัสดุ", before: "หนังแท้", after: "หนัง PU", same: false }, { id: "2", label: "ประเทศ", before: "(ว่าง)", after: "ไทย", same: false }]);
+    expect(same.fields?.every((f) => f.same)).toBe(true);
     expect(attrValSig([{ name: "B" }, { id: "2" }])).toBe(attrValSig([{ id: "2" }, { name: "b" }]));
   });
   it("compareAll มีเรื่องข้อมูลจำเพาะเฉพาะร้านที่ระบบส่งค่ามา", () => {

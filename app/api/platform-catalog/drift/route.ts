@@ -75,7 +75,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  let body: { action?: string; listing_id?: string; parent_sku_id?: string; keys?: unknown; key?: string; before?: unknown; codes?: unknown; central?: unknown; on?: unknown; only?: unknown; slots?: unknown; picks?: unknown; prices?: unknown; price_override?: unknown };
+  let body: { action?: string; listing_id?: string; parent_sku_id?: string; keys?: unknown; key?: string; before?: unknown; codes?: unknown; central?: unknown; on?: unknown; only?: unknown; fields?: unknown; slots?: unknown; picks?: unknown; prices?: unknown; price_override?: unknown };
   try { body = await request.json(); } catch { return json({ error: "invalid JSON" }, 400); }
   const action = String(body.action ?? "");
   const EDIT_ACTIONS = ["adopt", "adopt_undo", "ignore", "unignore", "adopt_options", "adopt_options_undo", "replace_words", "keep_rows", "keep_rows_undo", "adopt_prices", "adopt_prices_undo", "adopt_images", "adopt_images_undo", "set_prices"];
@@ -103,7 +103,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (action === "adopt" || action === "adopt_undo") {
     const key = cleanKeys([body.key])[0];
     if (!key) return json({ error: "ไม่รู้ว่าเรื่องไหน" }, 400);
-    const r = action === "adopt" ? await adoptShopValue(admin, listingId, key, userId) : await undoAdopt(admin, listingId, key, body.before ?? null, userId);
+    const r = action === "adopt" ? await adoptShopValue(admin, listingId, key, userId, key === "attrs" && Array.isArray(body.fields) ? (body.fields as unknown[]).map((x) => String(x ?? "").trim()).filter(Boolean) : null) : await undoAdopt(admin, listingId, key, body.before ?? null, userId);
     if (!r.ok) return json({ error: r.error }, r.status);
     const { check, ...rest } = r;
     return json({ ...rest, check: check.ok ? check : null, error: null });
@@ -200,7 +200,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (action === "build") {
     if (!keys.length) return json({ error: "เลือกเรื่องที่จะส่งก่อน" }, 400);
     const o = body.only && typeof body.only === "object" ? (body.only as Record<string, unknown>) : null;
-    const only: DriftRowOnly | null = o ? Object.fromEntries(ROW_KEEP_KEYS.filter((k) => Array.isArray(o[k])).map((k) => [k, codesOf(o[k])])) : null;
+    const only: DriftRowOnly | null = o ? { ...Object.fromEntries(ROW_KEEP_KEYS.filter((k) => Array.isArray(o[k])).map((k) => [k, codesOf(o[k])])), ...(Array.isArray(o.attrs) ? { attrs: codesOf(o.attrs) } : {}) } : null;
     const so = body.slots && typeof body.slots === "object" ? (body.slots as Record<string, unknown>) : null;
     const slots: DriftSlotOnly | null = so ? Object.fromEntries(SLOT_KEYS.filter((k) => Array.isArray(so[k])).map((k) => [k, (so[k] as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < 50)])) : null;
     const r = await buildDriftCalls(admin, listingId, keys, userId, only, slots, priceMap(body.price_override));

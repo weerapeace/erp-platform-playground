@@ -23,6 +23,10 @@
  *   ผลตรวจ = /api/platform-catalog/drift (ของกลาง lib/platform-listing-drift-server) · เปิดแท็บแล้วผลเก่าเกิน 20 ชม. = ตรวจใหม่เอง
  * เจ้าของเลือก 2026-11-21 ข้อ 3 (บั๊ก LY22 ลง Lazada ทางอื่นแล้วแต่ขึ้น "พร้อมลง"): แถวร้านที่เช็กได้ (Lazada/Shopee/TikTok) บอก "ข้อมูลร้าน X ก่อน"
  *      + ปุ่ม "เช็กกับร้าน" (POST /api/product-platforms/shop-check · ดึงเฉพาะตัวที่เปลี่ยนแล้วจับคู่) · ข้อมูลเก่าเกิน 2 ชม. → "ลงร้านนี้" เป็น "เช็กกับร้านก่อนลง"
+ * เจ้าของอนุมัติแบบ 2026-12-15 ("แท็บแพลตฟอร์มรกและงง — แบบมินิมอล"): การ์ด 2 คอลัมน์ → รายการแถวละร้าน
+ *   แถว = โลโก้ร้าน · รูปจากร้านจริง (ไม่มี = กรอบเส้นประ) · ชื่อร้าน · ราคา · "ไม่ตรง N เรื่อง"/"ตรงกับระบบ"/สถานะยังไม่ลง
+ *   กดแถว = กาง/พับ (หลายร้านได้): บุลเลตเรื่องที่ไม่ตรง + ปุ่มหลัก "อัปเดตให้ตรง" (MatchSystemDialog) + เปิดในร้าน/คัดลอกลิงก์ + ปุ่มไอคอนเดิมทุกตัว
+ *   หัว: ตัวตั้งเทียบ (รูป/ชื่อ/ราคาในระบบ) + "N จาก M ร้านข้อมูลไม่ตรง" + "อัปเดตทั้งหมด" (เปิดหน้าอัปเดตให้ตรงทีละร้านที่ไม่ตรงต่อกันไป)
  * ของกลาง: /api/product-platforms (guardApi products.platforms.view) · MatchSystemDialog · ProductPlatformManager · PlatformDraftEditorModal · AddToPlatformWizard · ListingDrawer · ListingLinks
  */
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
@@ -39,11 +43,13 @@ import { isListingOnSale, splitPlatformsByConnection } from "@/lib/platform-visi
 import { readinessText, type CreateReadiness } from "@/lib/platform-create-readiness";
 import { catalogAgeText, isCatalogStale } from "@/lib/catalog-refresh-plan";
 import { ListingLinks } from "@/components/platform-catalog/listing-links";
-import { AllShareLinksButton, ShareLinkRows, type ShareLinkItem } from "@/components/platform-catalog/share-links";
+import { AllShareLinksButton, type ShareLinkItem } from "@/components/platform-catalog/share-links";
+import { copyText } from "@/components/copy-button";
+import { useT } from "@/components/i18n";
 import { listingLinks } from "@/lib/platform-links";
 import { useAutoShortLinks, useShortLinkMap } from "@/lib/short-links-client";
 import { tr } from "@/lib/lang";
-import { DRIFT_STALE_HOURS, driftBadgeText, type DriftItem, type DriftKey } from "@/lib/platform-listing-drift";
+import { DRIFT_LABEL, DRIFT_STALE_HOURS, type DriftItem, type DriftKey } from "@/lib/platform-listing-drift";
 import type { ListingImage, ListingVariant, MatchedListing } from "@/lib/product-listing-context";
 import type { ListingShopVariant } from "@/lib/platform-listing-health";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -108,6 +114,12 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
   const [sysVariants, setSysVariants] = useState<ListingVariant[]>([]);               // ตัวเลือกในระบบ (ราคาพรีวิวร้านที่ยังไม่ลง)
   const [preview, setPreview] = useState<{ p: Platform; pv: ShopPreview } | null>(null);   // การ์ดที่เปิดดูใหญ่
   const [previewIdx, setPreviewIdx] = useState(0);
+  const [openRows, setOpenRows] = useState<Set<string>>(new Set());                 // platform id ที่กางอยู่
+  const [matchQ, setMatchQ] = useState<{ items: { listingId: string; name: string }[]; i: number } | null>(null);   // "อัปเดตทั้งหมด" ทีละร้าน
+  const t = useT();
+  // ผลตรวจใหม่จากหน้าอัปเดตให้ตรง → อัปเดตสถานะแถว
+  const onDriftChanged = useCallback((c: { listing_id: string; platform_code: string; issues: DriftKey[]; items: DriftItem[]; checked_at: string }) =>
+    setDrift((m) => ({ ...m, [c.listing_id]: { listing_id: c.listing_id, platform_code: c.platform_code, issues: c.issues, items: c.items, error: null, checked_at: c.checked_at } })), []);
   const { can } = useAuth();
   const toast = useToast();
   const canAdd = can("products.platforms.edit");
@@ -265,9 +277,9 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
   const [autoShort] = useAutoShortLinks();
   const shortMap = useShortLinkMap(shareUrls, { label: parent?.code ?? null, sourceModule: "parent_sku", sourceId: parentId, enabled: autoShort });
 
-  if (!parentId) return <div className="text-sm text-slate-400 py-8 text-center">บันทึกสินค้าก่อน แล้วค่อยตั้งค่าการขายแต่ละแพลตฟอร์ม</div>;
-  if (loading && loadedForRef.current !== parentId) return <div className="text-sm text-slate-400 py-8 text-center">กำลังโหลด…</div>;
-  if (platforms.length === 0) return <div className="text-sm text-slate-400 py-8 text-center">ยังไม่มีแพลตฟอร์มที่เปิดใช้ — เพิ่มที่ตั้งค่า</div>;
+  if (!parentId) return <div className="text-sm text-slate-400 py-8 text-center">{t("บันทึกสินค้าก่อน แล้วค่อยตั้งค่าการขายแต่ละแพลตฟอร์ม", "Save the product first, then set up each platform")}</div>;
+  if (loading && loadedForRef.current !== parentId) return <div className="text-sm text-slate-400 py-8 text-center">{t("กำลังโหลด…", "Loading…")}</div>;
+  if (platforms.length === 0) return <div className="text-sm text-slate-400 py-8 text-center">{t("ยังไม่มีแพลตฟอร์มที่เปิดใช้ — เพิ่มที่ตั้งค่า", "No platforms enabled yet — add them in settings")}</div>;
 
   const isOnSale = (p: Platform) => isOnSaleOf(drafts[p.id], matched[p.id]);
   // ร้านที่แบรนด์ยังไม่เชื่อม / แบรนด์สั่งซ่อน → พับซ่อน (กฎ lib/platform-visibility · ของที่ขายอยู่ยังโชว์)
@@ -278,7 +290,7 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
   const draftPf = draftFor ? platforms.find((p) => p.id === draftFor) ?? null : null;
   const parentLabel = [parent?.code, parent?.name_th || parent?.name_platform].filter(Boolean).join(" · ") || null;
   const openEditor = (p: Platform) => { if (hasCreatePreview(p.code) && !isOnSale(p)) setDraftFor(p.id); else setManage(p.id); };
-  // พรีวิวหน้าร้านของการ์ด: ลงแล้ว = ข้อมูลจากร้านรอบล่าสุด (ร้านที่ไม่ส่งรูป เช่น Lazada = รูปในระบบแทน) · ยังไม่ลง = รูปในร่าง → รูปสินค้า + ราคาในระบบ
+  // พรีวิวหน้าร้าน: ลงแล้ว = ข้อมูลจากร้านรอบล่าสุด (ร้านที่ไม่ส่งรูป เช่น Lazada = รูปในระบบแทน) · ยังไม่ลง = รูปในร่าง → รูปสินค้า + ราคาในระบบ
   const previewOf = (shop: MatchedListing | undefined, d: Draft): ShopPreview => {
     const sysKeys = d.image_keys?.length ? d.image_keys : pool.map((i) => i.key);
     const sysImgs = sysKeys.map((k) => r2ImageUrl(k, 400)).filter((u): u is string => !!u).slice(0, 20);
@@ -296,36 +308,75 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
       fromSystem: true,
     };
   };
+  // ตัวตั้งเทียบ: รูป + ชื่อ + ราคาสินค้าในระบบ
+  const sysPv = previewOf(undefined, {});
+  const sysName = parent?.name_th || parent?.name_platform || parent?.code || "—";
+  // ผลเทียบกับระบบของแต่ละแถว (ร้านที่ลงขายแล้ว + เทียบได้)
+  const driftOf = (p: Platform) => { const m = matched[p.id]; return m?.id && DRIFT_CODES.includes(p.code) ? drift[m.id] : undefined; };
+  const comparable = rows.filter((p) => isOnSale(p) && !!matched[p.id]?.id && DRIFT_CODES.includes(p.code));
+  const mismatched = comparable.filter((p) => { const dr = driftOf(p); return !!dr && !dr.error && dr.issues.length > 0; });
+  const queueItems = mismatched.map((p) => ({ listingId: matched[p.id]!.id!, name: p.name_th }));
+  const headline = comparable.length === 0
+    ? t("ยังไม่มีร้านที่ลงขายสินค้านี้ให้เทียบกับระบบ", "Not listed on any shop that can be compared yet")
+    : mismatched.length
+      ? t(`${mismatched.length} จาก ${comparable.length} ร้านข้อมูลไม่ตรงกับระบบ · กดแถวร้านเพื่อกางดู`, `${mismatched.length} of ${comparable.length} shops differ from the system · click a row to expand`)
+      : checkingDrift ? t("กำลังเทียบกับระบบ…", "Comparing with the system…") : t("ทุกร้านที่ลงขายตรงกับระบบ · กดแถวร้านเพื่อกางดู", "Every listed shop matches the system · click a row to expand");
+  const toggleRow = (id: string) => setOpenRows((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const copyLink = async (url: string) => { if (await copyText(url)) toast.success(t("คัดลอกลิงก์แล้ว", "Link copied")); else toast.error(t("คัดลอกไม่สำเร็จ", "Couldn't copy")); };
+  const matchCur = matchQ ? matchQ.items[matchQ.i] : null;
 
   return (
-    <div className="space-y-3">
-      {/* หมวดกลางสำหรับลงขาย — เลือกครั้งเดียว เติมทุกร้านอัตโนมัติ */}
-      <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3 flex items-center gap-2 flex-wrap">
-        <span className="text-xs font-medium text-indigo-900 shrink-0">🗂️ หมวดกลางสำหรับลงขาย</span>
-        <CentralCategoryPicker value={parent?.platform_category_id ?? null} disabled={savingCat}
-          onChange={(id) => void saveCat(id ?? "")} placeholder="— ยังไม่เลือก —" className="min-w-[16rem] flex-1 max-w-md" webParentId={parentId ?? null} />
-        <span className="basis-full text-[11px] text-indigo-700/70">เลือกครั้งเดียว → หมวดของแต่ละร้านจะเติมให้อัตโนมัติตามที่จับคู่ไว้ (ยังแก้เองรายร้านได้)</span>
+    <div className="space-y-4">
+      {/* หัว: สรุป + อัปเดตทั้งหมด (เปิดหน้าอัปเดตให้ตรงทีละร้านที่ไม่ตรง ต่อกันไป) */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-base font-semibold text-slate-900">{t("ช่องทางขาย", "Sales channels")}</h3>
+          <p className="text-sm text-slate-500">{headline}</p>
+        </div>
+        {queueItems.length > 0 && (
+          <button type="button" onClick={() => setMatchQ({ items: queueItems, i: 0 })} title={t("เปิดหน้าอัปเดตให้ตรงทีละร้านที่ไม่ตรง ต่อกันไป (ทุกเรื่องเริ่มที่ข้าม · ถามยืนยันก่อนส่ง)", "Open the match page for each differing shop in turn (everything starts on skip · asks before sending)")}
+            className="hidden h-10 shrink-0 items-center rounded-lg bg-slate-900 px-4 text-sm font-medium text-white hover:bg-black sm:inline-flex">{t("อัปเดตทั้งหมด", "Update all")}</button>
+        )}
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-slate-500">รายละเอียดการขายแต่ละแพลตฟอร์ม — กด “จัดการ” เพื่อดู/แก้ชื่อ หมวดหมู่ รูป ราคา ที่จะส่งขึ้นร้าน (ดึงจากสินค้าให้แล้ว)</p>
+      {/* ตัวตั้งเทียบ = สินค้าในระบบ */}
+      <div className="flex items-center gap-3">
+        {sysPv.images[0]
+          // eslint-disable-next-line @next/next/no-img-element
+          ? <img src={sysPv.images[0]} alt="" loading="lazy" className="h-12 w-12 shrink-0 rounded-lg border border-slate-100 object-cover sm:h-14 sm:w-14" />
+          : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-dashed border-slate-300 text-[10px] text-slate-400 sm:h-14 sm:w-14">{t("ไม่มีรูป", "No image")}</span>}
+        <div className="min-w-0">
+          <p className="text-xs text-slate-400">{t("รูปและข้อมูลในระบบ · รูปแต่ละแถวดึงมาจากร้านจริง", "System image & data · each row's image comes from the shop")}</p>
+          <p className="truncate text-sm font-medium text-slate-800" title={sysName}>{sysName}{(sysPv.sale ?? sysPv.price) != null ? ` · ${fmtBaht(sysPv.sale ?? sysPv.price)}` : ""}</p>
+        </div>
+      </div>
+
+      {/* เครื่องมือ: หมวดกลาง · ลงทุกร้าน · ลิงก์ทุกร้าน · รีเฟรช */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="shrink-0 text-slate-500" title={t("เลือกครั้งเดียว → หมวดของแต่ละร้านจะเติมให้อัตโนมัติตามที่จับคู่ไว้ (ยังแก้เองรายร้านได้)", "Pick once → each shop's category fills in from the mapping (still editable per shop)")}>{t("หมวดกลาง", "Central category")}</span>
+        <CentralCategoryPicker value={parent?.platform_category_id ?? null} disabled={savingCat}
+          onChange={(id) => void saveCat(id ?? "")} placeholder={t("— ยังไม่เลือก —", "— not set —")} className="min-w-[12rem] flex-1 max-w-sm" webParentId={parentId ?? null} />
+        <span className="ml-auto" />
         {canAdd && allCodes.length > 1 && (
-          <button type="button" onClick={() => setAddOn("__all")} title="ดูก่อนส่งทีละร้าน แล้วลงทุกร้านในครั้งเดียว (ร้านที่ยังไม่เปิดลงจริงจะบันทึกร่างไว้ · ไม่รวมร้านที่ซ่อน)"
-            className="ml-auto shrink-0 text-xs bg-violet-600 hover:bg-violet-700 text-white rounded-lg px-3 py-1.5">ลงทุกร้าน ({allCodes.length})</button>
+          <button type="button" onClick={() => setAddOn("__all")} title={t("ดูก่อนส่งทีละร้าน แล้วลงทุกร้านในครั้งเดียว (ร้านที่ยังไม่เปิดลงจริงจะบันทึกร่างไว้ · ไม่รวมร้านที่ซ่อน)", "Preview each shop, then list on all at once (shops not live yet save a draft · hidden shops excluded)")}
+            className="h-8 shrink-0 rounded-lg border border-slate-200 px-2.5 text-slate-700 hover:bg-slate-50">{t(`ลงทุกร้าน (${allCodes.length})`, `List on all (${allCodes.length})`)}</button>
         )}
         <AllShareLinksButton label={parent?.code ?? null} sourceId={parentId} webParentId={parentId}
           items={shown.filter((p) => isSellingPlatform(p.code) || isOnSale(p)).map((p): ShareLinkItem => ({ key: p.id, name: p.name_th, platformCode: p.code, iconKey: p.icon_key, ...shareLinkOf(p) }))} />
-        <button type="button" onClick={refreshAll} disabled={loading || checkingReady} title="โหลดข้อมูลล่าสุด + ตรวจความพร้อมลงใหม่"
-          className="shrink-0 text-xs text-slate-500 hover:text-violet-700 border border-slate-200 rounded-lg px-2 py-1 hover:bg-violet-50 disabled:opacity-40">
-          <span className={loading || checkingReady ? "inline-block animate-spin" : ""}>🔄</span> รีเฟรช
+        <button type="button" onClick={refreshAll} disabled={loading || checkingReady} title={t("โหลดข้อมูลล่าสุด + ตรวจความพร้อมลงใหม่", "Reload + re-check readiness")}
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2 text-slate-600 hover:bg-slate-50 disabled:opacity-40">
+          <span className={loading || checkingReady ? "inline-flex animate-spin" : "inline-flex"}><Icon name="refresh" /></span> {t("รีเฟรช", "Refresh")}
         </button>
       </div>
+
       {shown.length === 0 && !showHidden && !showBrandHidden && (
         <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-          แบรนด์ของสินค้านี้ยังไม่ได้เชื่อมร้านไหน — เชื่อมร้านได้ที่ตั้งค่าบัญชีร้านของแบรนด์
+          {t("แบรนด์ของสินค้านี้ยังไม่ได้เชื่อมร้านไหน — เชื่อมร้านได้ที่ตั้งค่าบัญชีร้านของแบรนด์", "This product's brand isn't connected to any shop yet — connect shops in the brand's shop account settings")}
         </div>
       )}
-      <div className="grid gap-3 lg:grid-cols-2">
+
+      {/* รายการแถวละร้าน (เจ้าของอนุมัติแบบมินิมอล 2026-12-15) — กดแถว = กาง/พับ · กางได้หลายร้าน */}
+      <div className="border-b border-slate-100">
       {rows.map((p) => {
         const d = drafts[p.id] ?? {};
         const acct = accounts[p.id];
@@ -335,31 +386,25 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
         const showAdd = canAdd && !onSale && isSellingPlatform(p.code);
         const hasDraft = !!(d.title || d.category_path || (d.image_keys?.length));
         const isBrandHidden = hiddenCodes.includes(p.code) && !onSale;
-        // สถานะ: ลงขายแล้ว → ดูสถานะบนร้านจริงด้วย (ปิดขาย/ซ่อน · ร้านลบแล้ว · รอตรวจ · ของหมด) — lib/platform-listing-health
-        //   🐛 2026-11-21 LY22 Shopee: ร้านซ่อนไว้ (unlist) แต่เดิมขึ้น "ลงขายแล้ว"
+        const isOpen = openRows.has(p.id);
+        // สถานะบนร้านจริง (ปิดขาย/ซ่อน · ร้านลบแล้ว · รอตรวจ · ของหมด) — lib/platform-listing-health · 🐛 2026-11-21 LY22: ร้านซ่อนไว้แต่เดิมขึ้น "ลงขายแล้ว"
         const st = onShop?.summary?.state;
-        const status = onSale
-          ? st === "hidden" ? { t: "ซ่อนอยู่บนร้าน", c: "text-amber-800 bg-amber-50 border-amber-200" }
-          : st === "gone" ? { t: "ไม่อยู่บนร้านแล้ว", c: "text-red-700 bg-red-50 border-red-200" }
-          : st === "review" ? { t: "รอร้านตรวจ", c: "text-blue-700 bg-blue-50 border-blue-200" }
-          : st === "out" ? { t: "ลงขายแล้ว · ของหมด", c: "text-amber-800 bg-amber-50 border-amber-200" }
-          : { t: "ลงขายแล้ว", c: "text-emerald-700 bg-emerald-50 border-emerald-200" }
-          : hasDraft ? { t: "มีร่าง", c: "text-blue-700 bg-blue-50 border-blue-200" }
-          : { t: "ยังไม่ทำ", c: "text-slate-500 bg-slate-50 border-slate-200" };
-        // ร้านที่มีตัวสร้าง: ค่าที่จะส่งจริงจากตัวประกอบข้อมูลของร้าน (ดึงจากสินค้าให้แล้ว) · ร้านอื่น = ค่าในร่าง
+        const shopState = !onSale ? null
+          : st === "hidden" ? t("ซ่อนอยู่บนร้าน", "Hidden on the shop") : st === "gone" ? t("ไม่อยู่บนร้านแล้ว", "No longer on the shop")
+          : st === "review" ? t("รอร้านตรวจ", "Under shop review") : st === "out" ? t("ของหมด", "Out of stock") : null;
+        // ยังไม่ลง: ความพร้อมลง (ตัวประกอบข้อมูลตัวเดียวกับตัวช่วย)
         const rd = !onSale && hasCreatePreview(p.code) ? readiness[p.code] : undefined;
-        const rdv = rd && !rd.error ? rd : null;   // ตรวจสำเร็จ
-        // ลงขายแล้ว = ชื่อบนร้านจริง (รอบดึงสินค้าล่าสุด) · ยังไม่ลง = ชื่อที่จะส่ง
-        //   🐛 2026-11-21 LY22: เดิมโชว์ชื่อในร่าง (ชื่อเวอร์ชันเก่า) ทั้งที่ลงขายแล้ว → ดูเหมือนตรงกับระบบ
+        const rdv = rd && !rd.error ? rd : null;
+        const badge = rd ? readinessText(rd) : null;
+        // ลงขายแล้ว = ชื่อบนร้านจริง (รอบดึงสินค้าล่าสุด) · ยังไม่ลง = ชื่อที่จะส่ง (🐛 2026-11-21 LY22)
         const shopTitle = onSale && onShop?.title ? onShop.title : null;
         const name = shopTitle || rdv?.title || d.title || parent?.name_platform || parent?.name_th || "—";
         const auto = (mappings[p.id] ?? "").trim();            // หมวดของร้านนี้จากหมวดกลาง
-        const catValue = rdv?.category || d.category_path || auto || "— ยังไม่ตั้ง";
-        const fromCentral = !rdv && !d.category_path && !!auto;   // เติมมาจากหมวดกลาง (ยังไม่ได้ override)
+        const catValue = rdv?.category || d.category_path || auto || null;
+        const fromCentral = !rdv && !d.category_path && !!auto;
         const imgCount = rdv ? rdv.images : d.image_keys?.length ?? 0;
-        const badge = rd ? readinessText(rd) : null;
         // ลงขายแล้ว → ตรงกับระบบไหม
-        const dr = onShop?.id && DRIFT_CODES.includes(p.code) ? drift[onShop.id] : undefined;
+        const dr = driftOf(p);
         const drIssues = dr && !dr.error ? dr.issues : [];
         const drDiff = dr && !dr.error ? (dr.items ?? []).filter((i) => i.state === "diff") : [];
         const openMatch = () => { if (onShop?.id) setMatchFor({ listingId: onShop.id, name: p.name_th }); };
@@ -368,156 +413,171 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
         const freshAt = freshness[p.code] ?? null;
         const stale = checkable && isCatalogStale(freshAt, Date.now());
         const pv = previewOf(onSale ? onShop : undefined, d);
+        const shopImg = onSale ? (onShop?.images ?? [])[0] ?? null : null;   // รูปจากร้านจริงเท่านั้น
+        const link = onSale ? shareLinkOf(p).full : null;
+        const shortUrl = link ? shortMap[link] : null;
+        // ข้อความสถานะบนแถว
+        const status: { text: string; tone: "warn" | "muted" | "ok" } = onSale
+          ? dr ? (dr.error ? { text: t("เทียบกับระบบไม่ได้", "Can't compare"), tone: "muted" }
+              : drIssues.length ? { text: t(`ไม่ตรง ${drIssues.length} เรื่อง`, `${drIssues.length} differ`), tone: "warn" }
+              : { text: t("ตรงกับระบบ", "Matches the system"), tone: "ok" })
+            : DRIFT_CODES.includes(p.code) && checkingDrift ? { text: t("กำลังเทียบกับระบบ…", "Comparing…"), tone: "muted" }
+            : { text: t("ลงขายแล้ว", "Listed"), tone: "ok" }
+          : isBrandHidden ? { text: t("ซ่อนอยู่ (ทั้งแบรนด์)", "Hidden (whole brand)"), tone: "muted" }
+          : !acct?.is_active ? { text: t("ยังไม่มีร้าน", "No shop yet"), tone: "muted" }
+          : badge ? { text: badge.tone === "ok" ? t("ยังไม่ลง · พร้อมลง", "Not listed · ready") : badge.tone === "warn" ? t(`ยังไม่ลง · ขาด ${rd?.missing.length ?? 0} อย่าง`, `Not listed · ${rd?.missing.length ?? 0} missing`) : badge.text, tone: "muted" }
+          : { text: hasDraft ? t("ยังไม่ลง · มีร่าง", "Not listed · draft") : t("ยังไม่ลง", "Not listed"), tone: "muted" };
+        const statusCls = status.tone === "warn" ? "text-amber-700" : status.tone === "ok" ? "text-slate-500" : "text-slate-400";
+        const thumb = shopImg ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={shopImg} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-10 w-10 shrink-0 rounded-lg border border-slate-100 object-cover sm:h-11 sm:w-11" />
+        ) : (
+          <span title={onSale ? t("ร้านไม่ได้ส่งรูปมา", "The shop didn't send an image") : undefined}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-dashed border-slate-300 text-center text-[10px] leading-tight text-slate-400 sm:h-11 sm:w-11">{t("ไม่มีรูป", "No image")}</span>
+        );
         return (
-          <div key={p.id} className={`flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white ${!onSale ? "border-dashed" : ""} ${isBrandHidden ? "opacity-70" : ""}`}>
-            {/* หัวการ์ด: ร้าน + ป้ายสถานะ */}
-            <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2.5">
-              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-800"><PlatformIcon code={p.code} iconKey={p.icon_key} size={18} /> {p.name_th}</span>
-              <span className={`text-[11px] px-2 py-0.5 rounded-full border ${status.c}`}>{status.t}</span>
-              {isBrandHidden && <span className="text-[11px] px-2 py-0.5 rounded-full border border-slate-200 bg-white text-slate-500">ซ่อนอยู่ (ทั้งแบรนด์)</span>}
-              {/* แบรนด์สินค้าเปลี่ยนหลังทำร่าง/ลงร้าน — ตรวจก่อนส่ง (ระบบไม่ส่งเอง) · รับทราบ = ล้างป้าย */}
-              {d.brand_changed && (
-                <span className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800"
-                  title={`แบรนด์สินค้าเปลี่ยนจาก ${d.brand_changed.from ?? "?"} เป็น ${d.brand_changed.to ?? "ไม่มีแบรนด์"}${d.brand_changed.at ? ` (${new Date(d.brand_changed.at).toLocaleString("th-TH")})` : ""}\nบัญชีร้านผูกกับแบรนด์ — ตรวจร่าง${onSale ? "/สินค้าบนร้าน" : ""}ก่อนส่ง ระบบไม่ส่งขึ้นร้านเอง`}>
-                  <Icon name="warning" />
-                  <span className="truncate max-w-[14rem]">แบรนด์เปลี่ยน · ตรวจก่อนส่ง</span>
-                  {canAdd && <button type="button" onClick={() => void ackBrandChanged(p, d.brand_changed ?? null)} className="ml-0.5 rounded px-1 underline hover:bg-amber-100">รับทราบ</button>}
+          <div key={p.id} className={`border-t border-slate-100 ${isBrandHidden ? "opacity-70" : ""}`}>
+            <button type="button" onClick={() => toggleRow(p.id)} aria-expanded={isOpen}
+              className={`flex w-full min-w-0 items-center gap-3 px-1 py-3 text-left sm:gap-4 sm:px-3 ${isOpen ? "bg-slate-50" : "hover:bg-slate-50/60"}`}>
+              <PlatformIcon code={p.code} iconKey={p.icon_key} size={16} />
+              {thumb}
+              <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-4">
+                <span className="truncate font-medium text-slate-800 sm:w-40 sm:shrink-0">{p.name_th}</span>
+                <span className="hidden w-28 shrink-0 text-slate-700 sm:block">{onSale ? fmtBaht(pv.sale ?? pv.price) : "—"}</span>
+                <span className={`truncate text-[13px] sm:flex-1 sm:text-sm ${statusCls}`}>
+                  {status.text}{shopState ? ` · ${shopState}` : ""}{d.brand_changed ? t(" · แบรนด์เปลี่ยน", " · brand changed") : ""}{stale ? t(" · ข้อมูลร้านเก่า", " · shop data stale") : ""}
                 </span>
-              )}
-              {/* ความพร้อมลง (ตัวประกอบข้อมูลตัวเดียวกับตัวช่วย) — กด = เปิดหน้าแก้ของร้านนี้ */}
-              {badge ? (
-                <button type="button" onClick={() => openEditor(p)} title={rd && rd.missing.length ? `ยังขาด:\n• ${rd.missing.join("\n• ")}\n\nกดเพื่อเปิดหน้าแก้` : "กดเพื่อดู/แก้ข้อมูลที่จะส่งขึ้นร้าน"}
-                  className={`inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${badge.tone === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : badge.tone === "warn" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-500"}`}>
-                  <Icon name={badge.tone === "ok" ? "done" : badge.tone === "warn" ? "warning" : "info"} />
-                  <span className="truncate max-w-[14rem]">{badge.text}</span>
-                </button>
-              ) : checkingReady && !onSale && hasCreatePreview(p.code) && !!acct?.is_active && !isBrandHidden ? (
-                <span className="text-[11px] text-slate-400">กำลังตรวจความครบ…</span>
-              ) : null}
-              {/* ลงขายแล้ว: ตรงกับระบบไหม (รูป/รายละเอียด/ชื่อตัวเลือก/ราคา) — กด = หน้าเทียบก่อนส่ง */}
-              {onShop?.id && DRIFT_CODES.includes(p.code) && (dr ? (
-                <button type="button" onClick={openMatch}
-                  title={dr.error ? `เทียบไม่สำเร็จ: ${dr.error}` : `ตรวจล่าสุด ${new Date(dr.checked_at).toLocaleString("th-TH")}\nกดเพื่อดูความต่าง`}
-                  className={`inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${dr.error ? "border-slate-200 bg-white text-slate-500" : drIssues.length ? "border-amber-200 bg-amber-50 text-amber-800" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>
-                  <Icon name={dr.error ? "info" : drIssues.length ? "warning" : "done"} />
-                  <span className="truncate max-w-[14rem]">{dr.error ? "เทียบกับระบบไม่ได้" : driftBadgeText(drIssues)}</span>
-                </button>
-              ) : checkingDrift ? <span className="text-[11px] text-slate-400">กำลังเทียบกับระบบ…</span> : null)}
-              {stale && (
-                <span title="รายการสินค้าจากร้านนี้ในระบบยังไม่อัปเดต — ถ้าเพิ่งลงสินค้านี้ทางอื่น (เช่น BigSeller) ระบบอาจยังไม่รู้ กดเช็กกับร้านก่อน"
-                  className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800">
-                  <Icon name="clock" />ข้อมูลร้าน {catalogAgeText(freshAt, Date.now())}
-                </span>
-              )}
-            </div>
-
-            {/* พรีวิวหน้าร้าน — ลงแล้ว = รูป/ชื่อ/ราคาจากร้านจริงรอบล่าสุด · ยังไม่ลง = "ถ้าลงจะหน้าตาประมาณนี้" (รูป/ชื่อในระบบ) · กด = ดูใหญ่ */}
-            <button type="button" onClick={() => pv.images.length && setPreview({ p, pv })} disabled={!pv.images.length}
-              title={pv.images.length ? "กดดูใหญ่ — เลื่อนดูรูปทั้งหมด + ราคาแต่ละตัวเลือก" : undefined}
-              className={`mx-3 mt-2 flex min-w-0 gap-3 rounded-lg border border-slate-100 bg-slate-50/70 p-2 text-left ${pv.images.length ? "hover:border-violet-200 hover:bg-violet-50/40 cursor-zoom-in" : "cursor-default"}`}>
-              <div className="shrink-0">
-                <div className="relative h-[88px] w-[88px] overflow-hidden rounded-md border border-slate-200 bg-white">
-                  {pv.images[0]
-                    // eslint-disable-next-line @next/next/no-img-element
-                    ? <img src={pv.images[0]} alt="" loading="lazy" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                    : <span className="flex h-full w-full items-center justify-center text-[11px] text-slate-400">ไม่มีรูป</span>}
-                  {pv.fromSystem && pv.images[0] && <span className="absolute inset-x-0 bottom-0 bg-white/85 text-center text-[9px] text-slate-500">รูปในระบบ</span>}
-                </div>
-                {pv.images.length > 1 && (
-                  <div className="mt-1 flex items-center gap-0.5">
-                    {pv.images.slice(1, 4).map((u) => (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img key={u} src={u} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-5 w-5 rounded-sm border border-slate-200 bg-white object-cover" />
-                    ))}
-                    {pv.images.length > 4 && <span className="text-[10px] text-slate-400">+{pv.images.length - 4}</span>}
-                  </div>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                {!onSale && <p className="text-[10px] text-slate-400">ถ้าลง จะหน้าตาประมาณนี้</p>}
-                <p className="line-clamp-2 text-xs leading-snug text-slate-800" title={name}>{name}</p>
-                <PriceLine price={pv.price} sale={pv.sale} />
-                <p className="truncate text-[11px] text-slate-500">
-                  {acct?.is_active ? (acct.label || "มีร้าน") : <span className="text-amber-600">ยังไม่มีร้าน</span>}
-                  {" · "}<span className={!(onSale ? (onShop?.images.length || pv.images.length) : imgCount) ? "text-amber-600" : ""}>{onSale && onShop?.images.length ? `${onShop.images.length} รูปบนร้าน` : `${imgCount} รูป${rdv ? "ที่จะส่ง" : "ที่เลือกส่ง"}`}</span>
-                </p>
-                <p className="truncate text-[11px] text-slate-400">
-                  หมวด: <span className={catValue === "— ยังไม่ตั้ง" ? "text-amber-600" : ""}>{catValue}</span>{fromCentral && <span className="text-indigo-500"> (จากหมวดกลาง)</span>}
-                </p>
-                {onSale && onShop?.imported_at && <p className="text-[10px] text-slate-400">ข้อมูลร้าน {catalogAgeText(onShop.imported_at, Date.now())}{extId ? ` · #${extId}` : ""}</p>}
-                {checkable && !stale && <p className="text-[10px] text-slate-400">ข้อมูลร้าน {catalogAgeText(freshAt, Date.now())}</p>}
-              </div>
+              </span>
+              <span className="shrink-0 text-sm text-slate-700 sm:hidden">{onSale ? fmtBaht(pv.sale ?? pv.price) : ""}</span>
+              <span className="hidden shrink-0 items-center gap-1 text-sm text-slate-400 sm:inline-flex">{isOpen ? t("พับ", "Hide") : t("ดู", "View")}<Icon name={isOpen ? "chevron-up" : "chevron-down"} /></span>
             </button>
 
-            {drDiff.length > 0 && (
-              <div className="mx-3 mt-1.5 flex flex-wrap gap-1">
-                {drDiff.map((i) => <span key={i.key} className="max-w-full truncate rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800">{i.summary}</span>)}
+            {isOpen && (
+              <div className="space-y-3 pb-4 pl-7 pr-1 pt-1 sm:pl-[5.75rem] sm:pr-3">
+                {/* เรื่องที่ไม่ตรง (บุลเลต) / สิ่งที่ยังขาด */}
+                {onSale && drDiff.length > 0 && (
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
+                    {drDiff.map((i) => <li key={i.key}><span className="font-medium">{DRIFT_LABEL[i.key]}</span> <span className="text-slate-500">— {i.summary}</span></li>)}
+                  </ul>
+                )}
+                {onSale && dr?.error && <p className="text-sm text-slate-500">{t("เทียบไม่สำเร็จ", "Compare failed")}: {dr.error}</p>}
+                {!onSale && rd && rd.missing.length > 0 && (
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
+                    {rd.missing.map((m) => <li key={m}><span className="text-slate-500">{t("ยังขาด", "Missing")}</span> {m}</li>)}
+                  </ul>
+                )}
+                {!onSale && rd?.error && <p className="text-sm text-slate-500">{badge?.text}</p>}
+                {!onSale && !rd && checkingReady && hasCreatePreview(p.code) && !!acct?.is_active && !isBrandHidden && <p className="text-sm text-slate-400">{t("กำลังตรวจความครบ…", "Checking readiness…")}</p>}
+                {/* แบรนด์สินค้าเปลี่ยนหลังทำร่าง/ลงร้าน — ตรวจก่อนส่ง (ระบบไม่ส่งเอง) · รับทราบ = ล้างป้าย */}
+                {d.brand_changed && (
+                  <p className="flex flex-wrap items-center gap-1 text-sm text-amber-800">
+                    <Icon name="warning" />
+                    {t(`แบรนด์เปลี่ยนจาก ${d.brand_changed.from ?? "?"} เป็น ${d.brand_changed.to ?? "ไม่มีแบรนด์"} — ตรวจก่อนส่ง (ระบบไม่ส่งขึ้นร้านเอง)`, `Brand changed from ${d.brand_changed.from ?? "?"} to ${d.brand_changed.to ?? "none"} — check before sending`)}
+                    {canAdd && <button type="button" onClick={() => void ackBrandChanged(p, d.brand_changed ?? null)} className="ml-1 text-slate-600 underline">{t("รับทราบ", "Acknowledge")}</button>}
+                  </p>
+                )}
+                {stale && (
+                  <p className="text-sm text-amber-800" title={t("ถ้าเพิ่งลงสินค้านี้ทางอื่น (เช่น BigSeller) ระบบอาจยังไม่รู้ กดเช็กกับร้านก่อน", "If you just listed this elsewhere (e.g. BigSeller) the system may not know yet — check with the shop first")}>
+                    {t(`ข้อมูลร้าน ${catalogAgeText(freshAt, Date.now())} — เช็กกับร้านก่อนลง`, `Shop data from ${catalogAgeText(freshAt, Date.now())} — check with the shop before listing`)}
+                  </p>
+                )}
+                {/* ข้อมูลย่อ (ชื่อ · หมวด · รูป · ร้าน) */}
+                <div className="space-y-0.5 text-xs text-slate-500">
+                  <p className="line-clamp-2" title={name}>{onSale ? t("ชื่อบนร้าน", "Title on shop") : t("ชื่อที่จะส่ง", "Title to send")}: <span className="text-slate-700">{name}</span></p>
+                  <p>
+                    {t("หมวด", "Category")}: <span className={catValue ? "" : "text-amber-700"}>{catValue ?? t("ยังไม่ตั้ง", "not set")}</span>{fromCentral && t(" (จากหมวดกลาง)", " (from central)")}
+                    {" · "}{onSale && onShop?.images.length ? t(`${onShop.images.length} รูปบนร้าน`, `${onShop.images.length} images on shop`) : t(`${imgCount} รูป${rdv ? "ที่จะส่ง" : "ที่เลือกส่ง"}`, `${imgCount} images to send`)}
+                    {" · "}{acct?.is_active ? (acct.label || t("มีร้าน", "Shop connected")) : t("ยังไม่มีร้าน", "No shop yet")}
+                  </p>
+                  {onSale && onShop?.imported_at && <p>{t(`ข้อมูลร้าน ${catalogAgeText(onShop.imported_at, Date.now())}`, `Shop data ${catalogAgeText(onShop.imported_at, Date.now())}`)}{extId ? ` · #${extId}` : ""}</p>}
+                  {checkable && !stale && <p>{t(`ข้อมูลร้าน ${catalogAgeText(freshAt, Date.now())}`, `Shop data ${catalogAgeText(freshAt, Date.now())}`)}</p>}
+                </div>
+
+                {/* ปุ่ม: หลักสีดำ 1 ปุ่ม + ลิงก์ตัวหนังสือ + ปุ่มไอคอนเดิมทุกตัว */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                  {onShop?.id && drIssues.length > 0 ? (
+                    <button type="button" onClick={openMatch} title={t("เลือกทีละเรื่องว่าจะยึดร้านหรือยึดระบบ (ทุกเรื่องเริ่มที่ข้าม · ถามยืนยันก่อนส่ง)", "Pick per item: keep shop or keep system (everything starts on skip · asks before sending)")}
+                      className="h-10 rounded-lg bg-slate-900 px-4 font-medium text-white hover:bg-black">{t("อัปเดตให้ตรง", "Update to match")}</button>
+                  ) : onShop?.id ? (
+                    <button type="button" onClick={() => setOpenListing(onShop.id ?? null)} title={t("เปิดสินค้าบนร้าน — แก้ชื่อ/รูป/ราคา/เปิด-ปิดขาย (ร้านที่รองรับ)", "Open the shop listing — edit title/images/price/visibility")}
+                      className="h-10 rounded-lg bg-slate-900 px-4 font-medium text-white hover:bg-black">{t("จัดการบนร้าน", "Manage on shop")}</button>
+                  ) : showAdd && !isBrandHidden ? (stale ? (
+                    <button type="button" disabled={checkingShop === p.code} onClick={() => void checkShop(p, true)} title={t("ข้อมูลร้านยังไม่อัปเดต — เช็กกับร้านก่อนว่ายังไม่มีสินค้านี้ แล้วเปิดตัวช่วยลงสินค้า (กันลงซ้ำ)", "Shop data is stale — check the shop first, then open the listing wizard")}
+                      className="h-10 rounded-lg bg-slate-900 px-4 font-medium text-white hover:bg-black disabled:opacity-50">{t("เช็กก่อนลง", "Check, then list")}</button>
+                  ) : (
+                    <button type="button" onClick={() => setAddOn(p.code)} title={t("ตรวจความครบ แล้วลงสินค้านี้ขึ้นร้าน (หรือบันทึกร่าง)", "Check, then list this product (or save a draft)")}
+                      className="h-10 rounded-lg bg-slate-900 px-4 font-medium text-white hover:bg-black">{t("ลงร้านนี้", "List on this shop")}</button>
+                  )) : (
+                    <button type="button" onClick={() => openEditor(p)} title={t("ดู/แก้ชื่อ หมวดหมู่ รูป ราคา ที่จะส่งขึ้นร้าน", "View/edit title, category, images, price to send")}
+                      className="h-10 rounded-lg bg-slate-900 px-4 font-medium text-white hover:bg-black">{t("จัดการ", "Manage")}</button>
+                  )}
+                  {link && <a href={link} target="_blank" rel="noopener noreferrer" className="text-slate-500 underline hover:text-slate-900">{t("เปิดในร้าน ↗", "Open on shop ↗")}</a>}
+                  {link && <button type="button" onClick={() => void copyLink(shortUrl || link)} className="text-xs text-slate-500 underline hover:text-slate-900">{t("คัดลอกลิงก์", "Copy link")}</button>}
+                  {onSale && !link && shareLinkOf(p).hint && <span className="text-xs text-slate-400">{t("ยังทำลิงก์ไม่ได้ — ", "No link yet — ")}{shareLinkOf(p).hint}</span>}
+                  {/* ปุ่มรองเดิม (ไอคอน · ชื่ออยู่ใน tooltip) */}
+                  <span className="inline-flex items-center gap-1">
+                    {onSale && extId && <ListingLinks compact platformCode={p.code} externalProductId={extId} shopRef={acct?.external_shop_id ?? null} />}
+                    {pv.images.length > 0 && <IconBtn icon="photo" onClick={() => setPreview({ p, pv })} title={onSale ? t("ดูรูป + ราคาแต่ละตัวเลือกบนร้าน", "View shop images + option prices") : t("ถ้าลง จะหน้าตาประมาณนี้ (รูป/ราคาในระบบ)", "Preview if listed (system images/prices)")} />}
+                    {checkable && canAdd && (
+                      <IconBtn icon="refresh" spin={checkingShop === p.code} disabled={checkingShop === p.code} onClick={() => void checkShop(p)}
+                        title={checkingShop === p.code ? t("กำลังเช็กกับร้าน…", "Checking the shop…") : t(`เช็กกับร้าน — ถาม ${p.name_th} ตอนนี้ว่ามีสินค้านี้แล้วหรือยัง (อ่านจากร้านอย่างเดียว · เจอแล้วจับคู่ให้)`, `Check with ${p.name_th} whether this product is already there (read-only · matches it if found)`)} />
+                    )}
+                    {onShop?.id && <IconBtn icon="edit" onClick={() => setManage(p.id)} title={t("ร่างในระบบ (ชื่อ/หมวด/รูป ที่จะส่งขึ้นร้าน)", "System draft (title/category/images to send)")} />}
+                    {onShop?.id && drIssues.length > 0 && <IconBtn icon="external-link" onClick={() => setOpenListing(onShop.id ?? null)} title={t("จัดการบนร้าน — แก้ชื่อ/รูป/ราคา/เปิด-ปิดขาย", "Manage on shop — edit title/images/price/visibility")} />}
+                    {!onShop?.id && showAdd && !isBrandHidden && <IconBtn icon="settings" onClick={() => openEditor(p)} title={t("จัดการ — ดู/แก้ชื่อ หมวดหมู่ รูป ราคา ที่จะส่งขึ้นร้าน", "Manage — view/edit what will be sent")} />}
+                    {/* ซ่อน/แสดงร้านนี้ทั้งแบรนด์ (ไม่โชว์กับร้านที่สินค้านี้ขายอยู่ — ของที่ขายอยู่ห้ามหาย) */}
+                    {canAdd && parent?.brand_id && !onSale && (
+                      <IconBtn icon={isBrandHidden ? "view" : "hide"} disabled={hidingCode === p.code} onClick={() => void setBrandHidden(p, !isBrandHidden)}
+                        title={isBrandHidden ? t(`แสดงร้านนี้อีกครั้งในทุกสินค้าของ${parent.brand_name ? `แบรนด์ ${parent.brand_name}` : "แบรนด์นี้"}`, "Show this shop again for every product of this brand") : t(`ซ่อนร้านนี้ในทุกสินค้าของ${parent.brand_name ? `แบรนด์ ${parent.brand_name}` : "แบรนด์นี้"} (เช่น ร้านที่ไม่ได้ขายของ) — กด "แสดง" ด้านล่างเพื่อเลิกซ่อน`, "Hide this shop for every product of this brand — use “show” below to undo")} />
+                    )}
+                  </span>
+                </div>
               </div>
             )}
-
-            {/* 🔗 ลิงก์หน้าสินค้าบนร้านนี้ (ย่อ + เต็ม · คัดลอกแยก) — เฉพาะร้านที่ลงขายแล้ว */}
-            {onSale && (() => { const sl = shareLinkOf(p); return (
-              <ShareLinkRows full={sl.full} short={sl.full ? (shortMap[sl.full] ?? (autoShort && can("short_links.create") ? null : undefined)) : undefined} hint={sl.hint}
-                className="mx-3 mt-2 border-t border-slate-100 pt-1" />
-            ); })()}
-
-            {/* ปุ่มแถวเดียว: ปุ่มรองเป็นไอคอน (ชื่ออยู่ใน tooltip) · ปุ่มหลักมีข้อความชิดขวา */}
-            <div className="mt-auto flex min-w-0 flex-nowrap items-center gap-1 px-3 pb-2.5 pt-2">
-              {onSale && extId && <ListingLinks compact platformCode={p.code} externalProductId={extId} shopRef={acct?.external_shop_id ?? null} />}
-              {checkable && canAdd && (
-                <IconBtn icon="refresh" spin={checkingShop === p.code} disabled={checkingShop === p.code} onClick={() => void checkShop(p)}
-                  title={checkingShop === p.code ? "กำลังเช็กกับร้าน…" : `เช็กกับร้าน — ถาม ${p.name_th} ตอนนี้ว่ามีสินค้านี้แล้วหรือยัง (อ่านจากร้านอย่างเดียว · เจอแล้วจับคู่ให้)`} />
-              )}
-              {onShop?.id && <IconBtn icon="edit" onClick={() => setManage(p.id)} title="ร่างในระบบ (ชื่อ/หมวด/รูป ที่จะส่งขึ้นร้าน)" />}
-              {/* ซ่อน/แสดงร้านนี้ทั้งแบรนด์ (ไม่โชว์กับร้านที่สินค้านี้ขายอยู่ — ของที่ขายอยู่ห้ามหาย) */}
-              {canAdd && parent?.brand_id && !onSale && (
-                <IconBtn icon={isBrandHidden ? "view" : "hide"} disabled={hidingCode === p.code} onClick={() => void setBrandHidden(p, !isBrandHidden)}
-                  title={isBrandHidden ? `แสดงร้านนี้อีกครั้งในทุกสินค้าของ${parent.brand_name ? `แบรนด์ ${parent.brand_name}` : "แบรนด์นี้"}` : `ซ่อนร้านนี้ในทุกสินค้าของ${parent.brand_name ? `แบรนด์ ${parent.brand_name}` : "แบรนด์นี้"} (เช่น ร้านที่ไม่ได้ขายของ) — กด "แสดง" ด้านล่างเพื่อเลิกซ่อน`} />
-              )}
-              <span className="ml-auto" />
-              {onShop?.id && drIssues.length > 0 && (
-                <button type="button" onClick={openMatch} title="ดูสิ่งที่ไม่ตรง แล้วเลือกส่งข้อมูลตามระบบขึ้นร้าน (ถามยืนยันก่อนส่ง)"
-                  className="shrink-0 whitespace-nowrap text-xs border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 rounded-lg px-2.5 py-1.5">อัปเดตให้ตรง</button>
-              )}
-              {showAdd && !isBrandHidden && (stale ? (
-                <button type="button" disabled={checkingShop === p.code} onClick={() => void checkShop(p, true)} title="ข้อมูลร้านยังไม่อัปเดต — เช็กกับร้านก่อนว่ายังไม่มีสินค้านี้ แล้วเปิดตัวช่วยลงสินค้า (กันลงซ้ำ)"
-                  className="shrink-0 whitespace-nowrap text-xs border border-violet-300 text-violet-700 hover:bg-violet-50 rounded-lg px-2.5 py-1.5 disabled:opacity-50">เช็กก่อนลง</button>
-              ) : (
-                <button type="button" onClick={() => setAddOn(p.code)} title="ตรวจความครบ แล้วลงสินค้านี้ขึ้นร้าน (หรือบันทึกร่าง)"
-                  className="shrink-0 whitespace-nowrap text-xs border border-violet-300 text-violet-700 hover:bg-violet-50 rounded-lg px-2.5 py-1.5">ลงร้านนี้</button>
-              ))}
-              {onShop?.id ? (
-                <button type="button" onClick={() => setOpenListing(onShop.id ?? null)} title="เปิดสินค้าบนร้าน — แก้ชื่อ/รูป/ราคา/เปิด-ปิดขาย (ร้านที่รองรับ)"
-                  className="shrink-0 whitespace-nowrap text-xs bg-violet-600 hover:bg-violet-700 text-white rounded-lg px-2.5 py-1.5">จัดการบนร้าน →</button>
-              ) : (
-                <button type="button" onClick={() => openEditor(p)} title="ดู/แก้ชื่อ หมวดหมู่ รูป ราคา ที่จะส่งขึ้นร้าน"
-                  className="shrink-0 whitespace-nowrap text-xs bg-violet-600 hover:bg-violet-700 text-white rounded-lg px-2.5 py-1.5">จัดการ →</button>
-              )}
-            </div>
           </div>
         );
       })}
       </div>
+
+      {/* มือถือ: ปุ่มอัปเดตทั้งหมดเต็มแถวด้านล่าง */}
+      {queueItems.length > 0 && (
+        <button type="button" onClick={() => setMatchQ({ items: queueItems, i: 0 })} className="h-12 w-full rounded-xl bg-slate-900 text-[15px] font-medium text-white sm:hidden">{t("อัปเดตทั้งหมด", "Update all")}</button>
+      )}
+
       {brandHidden.length > 0 && (
         <button type="button" onClick={() => setShowBrandHidden((v) => !v)}
-          className="w-full text-left text-xs text-slate-500 hover:text-violet-700 px-1 py-1">
+          className="w-full text-left text-xs text-slate-500 hover:text-slate-900 px-1 py-1">
           {showBrandHidden
-            ? `▴ ซ่อน ${brandHidden.length} ร้านที่แบรนด์นี้สั่งซ่อน`
-            : `▾ แบรนด์นี้ซ่อนไว้ ${brandHidden.length} ร้าน (${brandHidden.map((p) => p.name_th).join(", ")}) · แสดง`}
+            ? t(`▴ ซ่อน ${brandHidden.length} ร้านที่แบรนด์นี้สั่งซ่อน`, `▴ Hide ${brandHidden.length} shops hidden by this brand`)
+            : t(`▾ แบรนด์นี้ซ่อนไว้ ${brandHidden.length} ร้าน (${brandHidden.map((p) => p.name_th).join(", ")}) · แสดง`, `▾ This brand hides ${brandHidden.length} shops (${brandHidden.map((p) => p.name_th).join(", ")}) · show`)}
         </button>
       )}
       {hidden.length > 0 && (
         <button type="button" onClick={() => setShowHidden((v) => !v)}
-          className="w-full text-left text-xs text-slate-500 hover:text-violet-700 px-1 py-1">
+          className="w-full text-left text-xs text-slate-500 hover:text-slate-900 px-1 py-1">
           {showHidden
-            ? `▴ ซ่อน ${hidden.length} ช่องทางที่ยังไม่เชื่อมร้าน`
-            : `▾ ซ่อนไว้ ${hidden.length} ช่องทางที่แบรนด์นี้ยังไม่เชื่อมร้าน (${hidden.map((p) => p.name_th).join(", ")}) · แสดง`}
+            ? t(`▴ ซ่อน ${hidden.length} ช่องทางที่ยังไม่เชื่อมร้าน`, `▴ Hide ${hidden.length} unconnected channels`)
+            : t(`▾ ซ่อนไว้ ${hidden.length} ช่องทางที่แบรนด์นี้ยังไม่เชื่อมร้าน (${hidden.map((p) => p.name_th).join(", ")}) · แสดง`, `▾ ${hidden.length} channels not connected for this brand (${hidden.map((p) => p.name_th).join(", ")}) · show`)}
         </button>
       )}
       {matchFor && (
         <MatchSystemDialog open listingId={matchFor.listingId} shopName={matchFor.name} canPublish={canPublish}
-          onChanged={(c) => setDrift((m) => ({ ...m, [c.listing_id]: { listing_id: c.listing_id, platform_code: c.platform_code, issues: c.issues, items: c.items, error: null, checked_at: c.checked_at } }))}
-          onClose={() => setMatchFor(null)} />
+          onChanged={onDriftChanged} onClose={() => setMatchFor(null)} />
+      )}
+      {/* อัปเดตทั้งหมด = หน้าอัปเดตให้ตรงทีละร้านที่ไม่ตรง ต่อกันไป */}
+      {matchQ && matchCur && (
+        <MatchSystemDialog key={matchCur.listingId} open listingId={matchCur.listingId} shopName={matchCur.name} canPublish={canPublish}
+          onChanged={onDriftChanged} onClose={() => setMatchQ(null)}
+          footerExtra={matchQ.items.length > 1 ? (
+            <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+              <span>{t(`ร้าน ${matchQ.i + 1}/${matchQ.items.length}`, `Shop ${matchQ.i + 1}/${matchQ.items.length}`)}</span>
+              {matchQ.i + 1 < matchQ.items.length && (
+                <button type="button" onClick={() => setMatchQ((q) => (q ? { ...q, i: q.i + 1 } : q))} className="h-9 rounded-lg border border-slate-200 px-2.5 hover:bg-slate-50">
+                  {t(`ถัดไป: ${matchQ.items[matchQ.i + 1].name} →`, `Next: ${matchQ.items[matchQ.i + 1].name} →`)}
+                </button>
+              )}
+            </span>
+          ) : undefined} />
       )}
       {openListing && (
         <ListingDrawer listingId={openListing} canPublish={canPublish} onClose={() => { setOpenListing(null); void load(); }} />
@@ -536,7 +596,7 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
       )}
       {/* ดูพรีวิวหน้าร้านใหญ่ — เลื่อนดูรูปทั้งหมด + ราคาแต่ละตัวเลือก (ImageLightbox ของกลาง) */}
       {preview && (
-        <ImageLightbox images={preview.pv.images.map((u) => ({ url: u.startsWith("/api/") ? u.replace(/([?&]w=)\d+/, "$11600") : u, label: `${preview.p.name_th}${preview.pv.fromSystem ? " · รูปในระบบ" : ""}` }))}
+        <ImageLightbox images={preview.pv.images.map((u) => ({ url: u.startsWith("/api/") ? u.replace(/([?&]w=)\d+/, "$11600") : u, label: `${preview.p.name_th}${preview.pv.fromSystem ? t(" · รูปในระบบ", " · system image") : ""}` }))}
           index={previewIdx} onIndex={setPreviewIdx} thumbnails onClose={() => { setPreview(null); setPreviewIdx(0); }}
           footer={() => (
             <div className="max-h-40 w-full max-w-xl overflow-y-auto rounded-lg bg-white/95 p-2 text-left text-xs text-slate-700">
@@ -550,12 +610,12 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
                         <td className="py-0.5 pr-2 text-right whitespace-nowrap">
                           {v.salePrice != null ? <><span className="text-slate-400 line-through">{fmtBaht(v.price)}</span> <span className="font-medium text-rose-600">{fmtBaht(v.salePrice)}</span></> : fmtBaht(v.price)}
                         </td>
-                        <td className="py-0.5 text-right text-slate-400 whitespace-nowrap">{v.stock != null ? `เหลือ ${v.stock}` : ""}</td>
+                        <td className="py-0.5 text-right text-slate-400 whitespace-nowrap">{v.stock != null ? t(`เหลือ ${v.stock}`, `${v.stock} left`) : ""}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              ) : <p className="text-slate-400">ร้านนี้ไม่ได้ส่งราคาแต่ละตัวเลือกมา</p>}
+              ) : <p className="text-slate-400">{t("ร้านนี้ไม่ได้ส่งราคาแต่ละตัวเลือกมา", "This shop didn't send per-option prices")}</p>}
             </div>
           )} />
       )}
