@@ -13,6 +13,8 @@ import { useRef, useState } from "react";
 import { RichTextEditor } from "@/components/rich-text";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { uploadImagesWithDupCheck } from "@/components/duplicate-upload";
+import { useUploadResize, resizeAndCap } from "@/components/upload-resize";
+import { useAuth } from "@/components/auth";
 import { UploadProgress, type UploadProgressState } from "@/components/upload-progress";
 import { moveItem, useDragReorder } from "@/components/sortable-list";
 import { Icon } from "@/components/icon";
@@ -37,6 +39,10 @@ export function BriefBox({ html, onHtml, images, onImages, links, onLinks, notes
   const t = useT();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
+  // 🗜 ขนาดรูปตามกฎกลางจุด "รูปอ้างอิงในแผน / บรีฟ" (ค่าเริ่ม ≤600KB · ≤1600px) — แอดมินแก้ที่ /master/storage-rules?tab=image
+  const rz = useUploadResize("content_plan_brief", { fallbackPx: 1600 });
+  const { can } = useAuth();
+  const canSetSize = can("assets.manage" as Parameters<typeof can>[0]);
   const imgsRef = useRef(images); imgsRef.current = images;
   const [up, setUp] = useState<UploadProgressState | null>(null);
   const [menu, setMenu] = useState(false);
@@ -56,9 +62,12 @@ export function BriefBox({ html, onHtml, images, onImages, links, onLinks, notes
     const room = MAX_PLAN_REF_IMAGES - imgsRef.current.length;
     if (room <= 0) { toast.info(t(`ใส่รูปอ้างอิงได้สูงสุด ${MAX_PLAN_REF_IMAGES} รูป`, `Up to ${MAX_PLAN_REF_IMAGES} reference images`)); return; }
     if (list.length > room) toast.info(t(`เหลือที่ ${room} รูป — ใช้แค่ ${room} รูปแรก`, `Only ${room} left — using the first ${room}`));
+    const d = await rz.resolve();
+    if (!d) return;
     try {
       const r = await uploadImagesWithDupCheck(list.slice(0, room), {
-        folder: "content-brief", max: 1600, existingKeys: imgsRef.current, onProgress: setUp,
+        folder: "content-brief", existingKeys: imgsRef.current, onProgress: setUp,
+        prepare: async (f) => (await resizeAndCap(f, d, "long")).file,
         onError: (_, e) => toast.error(t("อัปโหลดรูปไม่สำเร็จ: ", "Upload failed: ") + e.message),
       });
       const keys = (r?.keys ?? []).filter((k): k is string => typeof k === "string" && !!k && !imgsRef.current.includes(k));
@@ -137,6 +146,12 @@ export function BriefBox({ html, onHtml, images, onImages, links, onLinks, notes
               <button type="button" onClick={() => { setMenu(false); fileRef.current?.click(); }} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-slate-50"><Icon value="i:photo" />{t("เลือกรูปจากเครื่อง", "Choose images")}</button>
               <button type="button" onClick={() => { setMenu(false); setLinkOpen(true); setLinkErr(null); }} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-slate-50"><Icon value="i:link" />{t("ใส่ลิงก์ TikTok / Pinterest / IG", "Add a TikTok / Pinterest / IG link")}</button>
               <p className="px-3 pt-1 text-[10px] text-slate-400">{t("หรือวางรูปด้วย Ctrl+V / ลากมาวางที่กล่อง", "Or paste with Ctrl+V / drop onto the box")}</p>
+              {canSetSize && (
+                <a href="/master/storage-rules?tab=image&spot=content_plan_brief" target="_blank" rel="noopener" onClick={() => setMenu(false)}
+                  className="mt-1 flex w-full items-center gap-2 border-t border-slate-100 px-3 pt-1.5 text-left text-[11px] text-slate-500 hover:text-violet-700">
+                  <Icon value="i:settings" />{t("ตั้งค่าขนาดรูป", "Image size settings")}{rz.rule.max_kb ? <span className="ml-auto text-slate-400">≤{rz.rule.max_kb}KB</span> : null}
+                </a>
+              )}
             </div>
           )}
         </span>

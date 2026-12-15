@@ -22,13 +22,16 @@ import { DateInput } from "@/components/date-input";
 import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
 import { ImageThumbnail } from "@/components/image-manager/thumbnail";
+import { ImageLightbox } from "@/components/image-lightbox";
+import { r2ImageUrl } from "@/lib/r2-image";
+import { sanitizeRichHtml } from "@/lib/sanitize-html";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { splitPostTypes, joinPostTypes, postTypeLabel } from "@/lib/creative-tasks";
 import { todayBangkok, formatDate } from "@/lib/date";
-import { noteToHtml, noteToText, isEmptyNote } from "@/lib/rich-note";
+import { noteToHtml, isEmptyNote } from "@/lib/rich-note";
 import { useUserPref } from "@/lib/use-user-pref";
 import { autoPlanTitle, matchPreset, type PlanPreset } from "@/lib/content-plan-presets";
 import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, newInParentIds, type RecommendedTimes, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
@@ -111,6 +114,9 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   const [mode, setMode] = useState<"view" | "edit">(view && item ? "view" : "edit");
   useEffect(() => { if (open) setMode(view && item ? "view" : "edit"); }, [open, view, item]);
   const viewing = mode === "view" && !!item;
+  const [viewImg, setViewImg] = useState(0);   // รูปที่เลือกอยู่ในหน้าข้อมูลแผน
+  const [lbIdx, setLbIdx] = useState(-1);      // ตัวดูรูปกลาง (-1 = ปิด)
+  useEffect(() => { if (open) { setViewImg(0); setLbIdx(-1); } }, [open, item]);
   const [orig, setOrig] = useState<Form>(blank);
   const [saving, setSaving] = useState<"plan" | "real" | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -265,7 +271,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   const label = "text-xs font-medium text-slate-600";
   const platLabel = (c: string) => platforms.find((p) => p.value === c)?.label ?? c;
   return (
-    <ERPModal open={open} onClose={onClose} hasUnsavedChanges={!viewing && dirty} size="lg"
+    <ERPModal open={open} onClose={onClose} hasUnsavedChanges={!viewing && dirty} size={viewing ? "xl" : "lg"}
       title={viewing ? t("ข้อมูลแผน", "Plan details") : item ? t("แก้แผน", "Edit plan") : t("เพิ่มแผน", "Add plan")}
       footer={viewing ? (
         <div className="flex flex-wrap items-center gap-2 w-full">
@@ -298,36 +304,79 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
         </div>
       )}>
       {viewing ? (() => {
-        const row = "grid grid-cols-[96px_1fr] gap-2 py-1.5 border-b border-slate-100 last:border-0 text-sm";
-        const k = "text-xs text-slate-500 pt-0.5";
+        // 🖼 ข้อมูลแผน (เจ้าของเลือก 2026-12-15): ขวา = รูปอ้างอิงใหญ่ + แถบรูปเล็ก + โน้ตต่อรูป + บรีฟเต็ม · ซ้าย = ข้อมูลแผนย่อตัวเล็ก · มือถือ = รูป/บรีฟขึ้นก่อน
+        const k = "text-[10px] uppercase tracking-wide text-slate-400";
+        const v = "text-xs text-slate-700";
         const brand = brands.find((b) => b.id === f.brand_id);
-        const briefTxt = noteToText(f.brief);
+        const imgs = f.refKeys;
+        const cur = imgs[Math.min(viewImg, Math.max(0, imgs.length - 1))];
+        const curNote = cur ? f.refNotes[cur] : "";
+        const hasBrief = !isEmptyNote(f.brief);
         return (
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full border border-dashed border-violet-400 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">{t("แผน · ยังไม่เป็นโพสต์จริง", "Plan · not a real post yet")}</span>
-              {item!.content_no && <span className="font-mono text-[11px] text-slate-400">{item!.content_no}</span>}
-            </div>
-            <div className="text-base font-semibold text-slate-900">{f.title || "—"}</div>
-            <div>
-              <div className={row}><span className={k}>{t("วันที่", "Date")}</span><span>{f.date ? `${formatDate(f.date)} · ${f.time}` : <span className="text-slate-400">{t("ยังไม่ลงวัน", "Not scheduled")}</span>}</span></div>
-              <div className={row}><span className={k}>{t("แบรนด์", "Brand")}</span><span>{brand?.name ?? <span className="text-slate-400">—</span>}</span></div>
-              <div className={row}><span className={k}>{t("สินค้า", "Products")}</span>
-                <span className="flex flex-wrap gap-1.5">{f.products.length ? f.products.map((p) => (
-                  <span key={p.id} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 py-0.5 pl-0.5 pr-1.5 text-xs"><ImageThumbnail url={p.image_url} size={22} alt={p.name} /><span className="font-mono text-[11px] text-slate-500">{p.code}</span><span className="truncate max-w-[160px]">{p.name}</span></span>
-                )) : <span className="text-slate-400">—</span>}</span></div>
-              <div className={row}><span className={k}>{t("ประเภทงาน", "Job type")}</span><span>{curJob ? <JobTypeTag jt={curJob} /> : <span className="text-slate-400">—</span>}</span></div>
-              <div className={row}><span className={k}>{t("ประเภท + ช่องทาง", "Type + channels")}</span>
-                <span className="flex flex-wrap items-center gap-1.5"><span className="font-medium">{postTypeLabel(f.post_types.join(",")) || "—"}</span>
-                  {f.platforms.map((c) => <span key={c} title={platLabel(c)} aria-label={platLabel(c)} className="inline-flex"><PlatformIcon code={c} iconKey={platforms.find((p) => p.value === c)?.icon_key ?? null} size={16} /></span>)}</span></div>
-              <div className={row}><span className={k}>{t("คนทำ", "Assignee")}</span><span>{f.assignee?.name || <span className="text-slate-400">{t("ยังไม่มอบ", "Unassigned")}</span>}{f.due && <span className="ml-2 text-xs text-slate-500">{t("ส่งภายใน", "Due")} {formatDate(f.due)}</span>}</span></div>
-              <div className={row}><span className={k}>{t("บรีฟ / โน้ต", "Brief / notes")}</span>
-                <span>{briefTxt ? <span className="whitespace-pre-line line-clamp-6 text-slate-700">{briefTxt}</span> : <span className="text-slate-400">—</span>}
-                  {f.refKeys.length > 0 && <span className="block text-xs text-slate-500 mt-0.5"><Icon value="i:photo" className="mr-1" />{t(`รูปอ้างอิง ${f.refKeys.length} รูป`, `${f.refKeys.length} reference image(s)`)}</span>}</span></div>
-              {item!.task_id && (
-                <div className={row}><span className={k}>{t("ผูกกับงาน", "Linked task")}</span>
-                  <a href={`/tasks?task=${encodeURIComponent(item!.task_id)}`} target="_blank" rel="noopener" className="text-sky-700 hover:underline truncate"><Icon value="i:link" className="mr-1" />{[item!.task_no, item!.task_label].filter(Boolean).join(" · ") || t("เปิดงาน", "Open task")}</a></div>
+          <div className="grid grid-cols-1 lg:grid-cols-[210px_minmax(0,1fr)] gap-4">
+            {/* ซ้าย: ข้อมูลแผนย่อ */}
+            <div className="order-2 lg:order-1 space-y-2 lg:border-r lg:border-slate-100 lg:pr-4">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full border border-dashed border-violet-400 bg-violet-50 px-2 py-0.5 text-[10px] font-medium text-violet-700">{t("แผน · ยังไม่เป็นโพสต์จริง", "Plan · not a real post yet")}</span>
+                {item!.content_no && <span className="font-mono text-[10px] text-slate-400">{item!.content_no}</span>}
+              </div>
+              <div className="text-sm font-semibold text-slate-900 leading-snug">{f.title || "—"}</div>
+              <div><div className={k}>{t("วันที่", "Date")}</div><div className={v}>{f.date ? `${formatDate(f.date)} · ${f.time}` : <span className="text-slate-400">{t("ยังไม่ลงวัน", "Not scheduled")}</span>}</div></div>
+              <div><div className={k}>{t("แบรนด์", "Brand")}</div><div className={v}>{brand?.name ?? "—"}</div></div>
+              {f.products.length > 0 && (
+                <div><div className={k}>{t("สินค้า", "Products")}</div>
+                  <div className="mt-0.5 space-y-1">{f.products.map((p) => (
+                    <div key={p.id} className="flex items-center gap-1.5 text-[11px]"><ImageThumbnail url={p.image_url} size={20} alt={p.name} /><span className="font-mono text-slate-500">{p.code}</span><span className="truncate text-slate-700">{p.name}</span></div>
+                  ))}</div></div>
               )}
+              <div><div className={k}>{t("ประเภทงาน", "Job type")}</div><div className="mt-0.5">{curJob ? <JobTypeTag jt={curJob} size="xs" /> : <span className={v}>—</span>}</div></div>
+              <div><div className={k}>{t("ประเภท + ช่องทาง", "Type + channels")}</div>
+                <div className={v}>{postTypeLabel(f.post_types.join(",")) || "—"}</div>
+                <div className="mt-0.5 flex flex-wrap gap-1">{f.platforms.map((c) => <span key={c} title={platLabel(c)} aria-label={platLabel(c)} className="inline-flex"><PlatformIcon code={c} iconKey={platforms.find((p) => p.value === c)?.icon_key ?? null} size={14} /></span>)}</div></div>
+              <div><div className={k}>{t("คนทำ", "Assignee")}</div><div className={v}>{f.assignee?.name || <span className="text-slate-400">{t("ยังไม่มอบ", "Unassigned")}</span>}{f.due && <span className="block text-[11px] text-slate-500">{t("ส่งภายใน", "Due")} {formatDate(f.due)}</span>}</div></div>
+              {item!.task_id && (
+                <div><div className={k}>{t("ผูกกับงาน", "Linked task")}</div>
+                  <a href={`/tasks?task=${encodeURIComponent(item!.task_id)}`} target="_blank" rel="noopener" className="text-xs text-sky-700 hover:underline"><Icon value="i:link" className="mr-1" />{[item!.task_no, item!.task_label].filter(Boolean).join(" · ") || t("เปิดงาน", "Open task")}</a></div>
+              )}
+            </div>
+            {/* ขวา: รูปใหญ่ + บรีฟ */}
+            <div className="order-1 lg:order-2 min-w-0 space-y-2.5">
+              {cur ? (
+                <>
+                  <button type="button" onClick={() => setLbIdx(imgs.indexOf(cur))} title={t("กดดูรูปใหญ่", "Click to view full size")}
+                    className="group relative block w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={r2ImageUrl(cur, 1200) ?? ""} alt={curNote || t("รูปอ้างอิง", "Reference image")} className="mx-auto max-h-[52vh] w-full object-contain" />
+                    <span className="absolute bottom-2 right-2 rounded-md bg-white/90 px-2 py-0.5 text-[11px] text-slate-600 shadow-sm group-hover:text-violet-700"><Icon value="i:zoom-in" className="mr-1" />{t("กดดูรูปใหญ่", "View full size")}{imgs.length > 1 ? ` · ${imgs.indexOf(cur) + 1}/${imgs.length}` : ""}</span>
+                  </button>
+                  {imgs.length > 1 && (
+                    <div className="flex flex-wrap gap-1.5">{imgs.map((key, i) => (
+                      <button key={key} type="button" onClick={() => setViewImg(i)} onDoubleClick={() => setLbIdx(i)} aria-label={t(`รูปที่ ${i + 1}`, `Image ${i + 1}`)}
+                        className={`h-14 w-14 overflow-hidden rounded-lg border-2 ${key === cur ? "border-violet-500" : "border-transparent opacity-70 hover:opacity-100"}`}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={r2ImageUrl(key, 200) ?? ""} alt="" className="h-full w-full object-cover" />
+                      </button>
+                    ))}</div>
+                  )}
+                  {curNote && <div className="text-xs text-slate-600"><Icon value="i:message" className="mr-1 text-slate-400" />{curNote}</div>}
+                </>
+              ) : (
+                <button type="button" onClick={() => setMode("edit")} className="flex h-40 w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-slate-500 hover:border-violet-400 hover:text-violet-700">
+                  <Icon value="i:photo" size={24} /><span className="text-sm">{t("ยังไม่มีรูปอ้างอิง", "No reference images yet")}</span><span className="text-xs font-medium">{t("+ เพิ่มรูป", "+ Add images")}</span>
+                </button>
+              )}
+              <div className="rounded-xl border border-slate-200 px-3.5 py-2.5">
+                <div className="mb-1 text-[11px] font-medium text-slate-500">{t("บรีฟ / โน้ต", "Brief / notes")}</div>
+                {hasBrief
+                  ? <div className="prose prose-sm max-w-none text-slate-800 leading-relaxed" dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(f.brief) }} />
+                  : <div className="text-sm text-slate-400">{t("ยังไม่มีบรีฟ — กด แก้ไข เพื่อเขียน", "No brief yet — click Edit to write one")}</div>}
+                {f.refLinks.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">{f.refLinks.map((l) => (
+                    <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-50"><Icon value="i:link" /><span className="truncate">{l.url.replace(/^https?:\/\/(www\.)?/, "")}</span></a>
+                  ))}</div>
+                )}
+              </div>
+              <ImageLightbox images={imgs.map((key) => ({ url: r2ImageUrl(key, 1600) ?? "", label: f.refNotes[key] || null }))} index={lbIdx} onClose={() => setLbIdx(-1)} onIndex={(i) => { setLbIdx(i); setViewImg(i); }} thumbnails={imgs.length > 1} />
             </div>
           </div>
         );

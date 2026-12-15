@@ -33,6 +33,10 @@ export function ImageUploadRulesPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // ?spot=<key> (มาจากปุ่มเฟืองตั้งค่าขนาดรูปในแต่ละจุด) → ไฮไลต์ + เลื่อนไปแถวนั้น
+  const [focusSpot, setFocusSpot] = useState<string | null>(null);
+  useEffect(() => { setFocusSpot(new URLSearchParams(window.location.search).get("spot")); }, []);
+  useEffect(() => { if (focusSpot && rules.length) document.getElementById(`spot-${focusSpot}`)?.scrollIntoView({ block: "center", behavior: "smooth" }); }, [focusSpot, rules.length]);
   const [history, setHistory] = useState<ActivityEntry[]>([]);
   const [histLoading, setHistLoading] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -98,7 +102,7 @@ export function ImageUploadRulesPanel() {
         <div className="hidden md:grid grid-cols-[1.5fr_1.5fr_6.5rem_5.5rem_10rem_7rem] gap-3 px-4 py-2 text-[11px] text-slate-400 border-b border-slate-100">
           <span>{t("จุดที่อัปรูป", "Upload spot")}</span><span>{t("ตอนอัป", "On upload")}</span><span>{t("ขนาดสูงสุด", "Max size")}</span><span>{t("คุณภาพ", "Quality")}</span><span>{t("ไฟล์ไม่เกิน", "Max file size")}</span><span />
         </div>
-        {rules.map((r) => <RuleRow key={r.spot} rule={r} canEdit={canEdit} busy={busy === r.spot} onSave={(p) => void save(r, p)} />)}
+        {rules.map((r) => <RuleRow key={r.spot} rule={r} canEdit={canEdit} busy={busy === r.spot} onSave={(p) => void save(r, p)} focus={focusSpot === r.spot} />)}
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[12px] text-slate-600 space-y-1">
@@ -121,7 +125,7 @@ export function ImageUploadRulesPanel() {
   );
 }
 
-function RuleRow({ rule, canEdit, busy, onSave }: { rule: ImageUploadRule; canEdit: boolean; busy: boolean; onSave: (p: Patch | "reset") => void }) {
+function RuleRow({ rule, canEdit, busy, onSave, focus }: { rule: ImageUploadRule; canEdit: boolean; busy: boolean; onSave: (p: Patch | "reset") => void; focus?: boolean }) {
   const t = useT();
   const def = UPLOAD_SPOT_BY_KEY[rule.spot];
   const [px, setPx] = useState(rule.max_px == null ? "" : String(rule.max_px));
@@ -160,7 +164,7 @@ function RuleRow({ rule, canEdit, busy, onSave }: { rule: ImageUploadRule; canEd
   const seg = (on: boolean) => `h-8 px-2.5 text-[12px] ${on ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"} disabled:opacity-60`;
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-[1.5fr_1.5fr_6.5rem_5.5rem_10rem_7rem] gap-2 md:gap-3 px-4 py-3 border-b border-slate-100 last:border-b-0 md:items-center">
+    <div id={`spot-${rule.spot}`} className={`grid grid-cols-1 md:grid-cols-[1.5fr_1.5fr_6.5rem_5.5rem_10rem_7rem] gap-2 md:gap-3 px-4 py-3 border-b border-slate-100 last:border-b-0 md:items-center ${focus ? "bg-amber-50 ring-2 ring-inset ring-amber-300" : ""}`}>
       <div className="min-w-0">
         <p className="text-[13px] font-medium text-slate-800">{t(def.label, def.label_en)}</p>
         <p className="text-[11px] text-slate-400 leading-snug">{t(def.hint, def.hint_en)}</p>
