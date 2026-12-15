@@ -48,9 +48,12 @@ import { brandProfileFilled, brandProfileLines, type BrandProfile } from "@/lib/
 import { platformMeta, type PlatformOpt } from "../use-options";
 import { pickPostSlot, recTimesForDay, type SlotTaken } from "@/lib/content-post-slot";
 import { useMassPlanPhotos } from "./mass-plan-photos";
+import { MassPlanOverview } from "./mass-plan-overview";
+import { LabelManagerModal } from "@/app/marketing/skus/label-manager";
+import type { MarketingSkuLabel } from "@/lib/marketing/sku-list";
 
 type Step = "photos" | "setup" | "draft" | "review" | "done";
-type Pillar = { id: string; name: string; is_active?: boolean };
+type Pillar = MarketingSkuLabel;
 
 const WD_TH = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"]; // ไทย (ไม่ห่อ — wd() เลือกตามภาษา)
 const WD_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -98,6 +101,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
 
   // ── ค่าตั้งต้นที่โหลดครั้งเดียวต่อการเปิด ──
   const [pillars, setPillars] = useState<Pillar[]>([]);
+  const [allPillars, setAllPillars] = useState<Pillar[]>([]);   // รวมที่ปิดใช้ — ป๊อปจัดการแนว
   const [bpMap, setBpMap] = useState<BrandPlatformMap>({});
   const [bpFormats, setBpFormats] = useState<BrandFormatMap>({});
   const [capCfg, setCapCfg] = useState<CaptionConfig>({});
@@ -117,7 +121,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       ]);
       setTrendRows(((tj as { data?: TrendRowLike[] }).data ?? []));
       const ps = ((pj as { data?: Pillar[] }).data ?? []).filter((p) => p.is_active !== false);
-      setPillars(ps);
+      setPillars(ps); setAllPillars((pj as { data?: Pillar[] }).data ?? []);
       setSelPillars(new Set(ps.map((p) => p.name)));
       setBpMap(bp.map); setBpFormats(bp.formats); setCapCfg(cfg); setRecTimes(rt);
     })();
@@ -170,6 +174,34 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [campaign, setCampaign] = useState("");
   const [extra, setExtra] = useState("");
   const [setupErr, setSetupErr] = useState<string | null>(null);
+  // แนวคอนเทนต์: เพิ่มเองได้ · แก้/ลบ/ชื่ออังกฤษ ในป๊อปกลาง LabelManagerModal (ป้ายการตลาดชนิด pillar · ใช้ร่วมทุกแบรนด์)
+  const [pillarMgr, setPillarMgr] = useState(false);
+  const [newPillar, setNewPillar] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const reloadPillars = async (selectName?: string) => {
+    const j = await apiFetch("/api/marketing/sku-labels?kind=pillar").then((r) => r.json()).catch(() => ({}));
+    const all = ((j as { data?: Pillar[] }).data ?? []);
+    const ps = all.filter((p) => p.is_active !== false);
+    setAllPillars(all); setPillars(ps);
+    setSelPillars((cur) => { const n = new Set([...cur].filter((x) => ps.some((p) => p.name === x))); if (selectName) n.add(selectName); return n; });
+  };
+  const addPillar = async () => {
+    const name = (newPillar ?? "").trim();
+    if (!name) return;
+    if (pillars.some((p) => p.name === name)) { setSelPillars((s0) => new Set(s0).add(name)); setNewPillar(null); return; }
+    const r = await apiFetch("/api/marketing/sku-labels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "pillar", name }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) { pushToast("error", j.error || t("เพิ่มแนวไม่สำเร็จ", "Couldn't add the style")); return; }
+    setNewPillar(null);
+    await reloadPillars(name);
+    pushToast("success", t(`เพิ่มแนว "${name}" แล้ว — แก้ชื่อ/ชื่ออังกฤษ/ลบ ได้ที่ ⚙ จัดการแนว`, `Added "${name}" — edit or delete in ⚙ Manage`));
+  };
+  // ปุ่มลัดช่วงวัน
+  const setRange = (kind: "week" | "2w" | "next") => {
+    if (kind === "week") { const toSun = (7 - weekdayOf(today)) % 7; setStart(today); setEnd(addDaysKey(today, toSun)); }
+    else if (kind === "2w") { setStart(today); setEnd(addDaysKey(today, 13)); }
+    else { const [y, m] = today.slice(0, 7).split("-").map(Number); const ym = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`; const r = monthRange(ym); setStart(r.start); setEnd(r.end); }
+  };
   useEffect(() => { if (!brandId && brands[0]) setBrandId(defaultBrandId ?? brands[0].id); }, [brands, brandId, defaultBrandId]);
 
   useEffect(() => {
@@ -553,6 +585,10 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
 
   return (
     <>
+      {pillarMgr && (
+        <LabelManagerModal open onClose={() => setPillarMgr(false)} kinds={["pillar"]} pillars={allPillars} canEdit={canRemember}
+          title={t("แนวคอนเทนต์", "Content styles")} onChanged={() => void reloadPillars()} />
+      )}
       <ERPModal open={open} onClose={onClose} size="xl" storageKey="content-mass-plan" hasUnsavedChanges={dirty}
         title={t("วางแผนแบบ Mass", "Mass planning")}
         description={t("ตั้งโจทย์ → ให้ AI ร่างหลายวันหลายแพลตฟอร์ม → ตรวจ → ลงปฏิทินเป็นร่างทีเดียว (ไม่ทับของเดิม)", "Brief → AI drafts many posts → review → add as drafts (never overwrites)")}
@@ -571,8 +607,9 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
 
         {step === "photos" && photos.body}
         {step === "setup" && (
-          <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+          <div className="min-w-0 space-y-4">
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
               <label className="block">
                 <span className="mb-1 block text-xs text-slate-500">{t("แบรนด์", "Brand")}</span>
                 <select value={brandId} onChange={(e) => setBrandId(e.target.value)} className={inputCls}>
@@ -588,20 +625,24 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 <input type="date" value={end} min={start || today} onChange={(e) => setEnd(e.target.value)} className={inputCls} />
               </label>
             </div>
-            {brandId && (
-              <div className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs ${cardFilled.done ? "border-slate-200 bg-slate-50 text-slate-600" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
-                <Icon name={cardFilled.done ? "note" : "warning"} />
-                <span className="font-medium">{t("การ์ดรู้จักแบรนด์", "Brand card")}</span>
-                <span>{card == null ? t("กำลังโหลด…", "Loading…")
-                  : cardFilled.done ? t(`กรอกแล้ว ${cardFilled.done}/${cardFilled.total} — AI ใช้ข้อมูลนี้วางแผนและเขียนแคปชั่น`, `${cardFilled.done}/${cardFilled.total} filled — AI uses it`)
-                  : t("ยังไม่ได้ทำ — AI จะรู้จักแบรนด์น้อย แผนออกมากลาง ๆ", "Not set — AI knows little about this brand")}</span>
-                {!!card?.highlights.length && <span className="text-slate-500">· {t(`สินค้าเด่น ${card.highlights.length} รุ่น`, `${card.highlights.length} highlighted products`)}</span>}
-                <button type="button" onClick={() => setCardOpen(true)} className="ml-auto h-7 px-2.5 text-xs text-violet-700 border border-violet-200 bg-white rounded-lg hover:bg-violet-50">{cardFilled.done ? t("เปิดการ์ด", "Open card") : t("ทำการ์ด", "Set up card")}</button>
-              </div>
-            )}
+            <div className="-mt-2 flex flex-wrap items-center gap-1.5">
+              {([["week", t("สัปดาห์นี้", "This week")], ["2w", t("2 สัปดาห์", "2 weeks")], ["next", t("เดือนหน้า", "Next month")]] as ["week" | "2w" | "next", string][]).map(([k, l]) => (
+                <button key={k} type="button" onClick={() => setRange(k)} className="h-7 px-2.5 rounded-full border border-slate-200 bg-white text-xs text-slate-600 hover:border-violet-300 hover:text-violet-700">{l}</button>
+              ))}
+              {rangeOk && <span className="text-[11px] text-slate-400">{t(`${daysInRange(start, end)} วัน`, `${daysInRange(start, end)} days`)}</span>}
+              {brandId && card != null && (
+                <button type="button" onClick={() => setCardOpen(true)}
+                  className={`ml-auto inline-flex items-center gap-1 h-7 px-2.5 rounded-full border text-[11px] ${cardFilled.done ? "border-slate-200 bg-slate-50 text-slate-600" : "border-amber-200 bg-amber-50 text-amber-800"}`}
+                  title={cardFilled.done ? t("AI ใช้ข้อมูลนี้วางแผนและเขียนแคปชั่น", "AI uses it to plan and write") : t("ยังไม่ได้ทำ — AI จะรู้จักแบรนด์น้อย แผนออกมากลาง ๆ", "Not set — AI knows little about this brand")}>
+                  <Icon name={cardFilled.done ? "note" : "warning"} />
+                  {cardFilled.done ? t(`การ์ดแบรนด์ ${cardFilled.done}/${cardFilled.total}`, `Brand card ${cardFilled.done}/${cardFilled.total}`) : t("การ์ดรู้จักแบรนด์ยังไม่ทำ · ทำการ์ด", "No brand card · set up")}
+                  {!!card?.highlights.length && <span className="text-slate-500">· {t(`เด่น ${card.highlights.length}`, `${card.highlights.length} hero`)}</span>}
+                </button>
+              )}
+            </div>
             <div>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-slate-500">{t("แพลตฟอร์มและความถี่ (กดชื่อเพื่อเลือก)", "Platforms and frequency (click a name to pick)")}</span>
+                <span className="text-xs font-medium text-slate-600">{t("แพลตฟอร์ม & ความถี่ (กดโลโก้เพื่อเลือก)", "Platforms & frequency (click a logo)")}</span>
                 <div className="flex items-center gap-1.5">
                   {preset && (
                     <button type="button" onClick={applyPreset} className="h-7 px-2.5 inline-flex items-center gap-1 text-xs text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50">
@@ -613,30 +654,30 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                   )}
                 </div>
               </div>
-              <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-4">
                 {massPlatforms.map((p) => {
                   const on = selPlats.has(p.code);
                   const f = freqOf(p.code);
                   const hint = freqHint(p.code).text;
                   return (
-                    <div key={p.code} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 ${on ? "" : "bg-slate-50/60"}`}>
-                      <button type="button" onClick={() => togglePlat(p.code)} className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left">
-                        <input type="checkbox" checked={on} readOnly tabIndex={-1} aria-hidden className="pointer-events-none h-4 w-4 shrink-0 accent-violet-600" />
-                        <PlatformIcon code={p.code} iconKey={platformMeta(p.code)?.icon_key ?? null} size={16} />
-                        <span className={`text-sm ${on ? "font-medium text-slate-800" : "text-slate-500"}`}>{p.label}</span>
-                        {!p.useCaption && <span className="text-[11px] text-slate-400">{t("ลงแค่รูป", "image only")}</span>}
-                        {hint && <span className="hidden truncate text-[11px] text-slate-400 sm:inline">· {t("ทั่วไป", "typical")} {hint}</span>}
+                    <div key={p.code} className={`rounded-xl border-[1.5px] p-2 transition ${on ? "border-violet-300 bg-white" : "border-slate-200 bg-slate-50/70"}`}>
+                      <button type="button" onClick={() => togglePlat(p.code)} className="flex w-full min-w-0 items-center gap-1.5 text-left" aria-pressed={on}>
+                        <span className={on ? "" : "opacity-50 grayscale"}><PlatformIcon code={p.code} iconKey={platformMeta(p.code)?.icon_key ?? null} size={20} /></span>
+                        <span className={`min-w-0 flex-1 truncate text-xs ${on ? "font-medium text-slate-800" : "text-slate-500"}`}>{p.label}</span>
+                        <input type="checkbox" checked={on} readOnly tabIndex={-1} aria-hidden className="pointer-events-none h-3.5 w-3.5 shrink-0 accent-violet-600" />
                       </button>
-                      {on && (
-                        <div className="flex items-center gap-2">
-                          <StepInput value={f.n} onChange={(v) => { if (v != null) setPlatFreq(p.code, { n: v }); }} min={1} max={FREQ_MAX[f.unit]} integer className="h-8 w-24" ariaLabel={t(`จำนวนครั้ง ${p.label}`, `${p.label} count`)} />
-                          <select value={f.unit} onChange={(e) => setPlatFreq(p.code, { unit: e.target.value as MassFreqUnit })}
-                            className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm focus:border-violet-400 focus:outline-none">
-                            <option value="week">{t("ครั้ง/สัปดาห์", "per week")}</option>
-                            <option value="month">{t("ครั้ง/เดือน", "per month")}</option>
+                      {on ? (
+                        <div className="mt-1.5 flex items-center gap-1">
+                          <StepInput value={f.n} onChange={(v) => { if (v != null) setPlatFreq(p.code, { n: v }); }} min={1} max={FREQ_MAX[f.unit]} integer className="h-7 w-[4.5rem]" ariaLabel={t(`จำนวนครั้ง ${p.label}`, `${p.label} count`)} />
+                          <select value={f.unit} onChange={(e) => setPlatFreq(p.code, { unit: e.target.value as MassFreqUnit })} aria-label={t("หน่วย", "Unit")}
+                            className="h-7 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-1 text-[11px] focus:border-violet-400 focus:outline-none">
+                            <option value="week">{t("/สัปดาห์", "/week")}</option>
+                            <option value="month">{t("/เดือน", "/month")}</option>
                           </select>
-                          <span className="w-16 text-right text-xs text-slate-500">≈ {platCount(p.code)} {t("ชิ้น", "posts")}</span>
+                          <span className="shrink-0 text-[11px] font-medium text-violet-700">≈{platCount(p.code)}</span>
                         </div>
+                      ) : (
+                        <div className="mt-1 truncate text-[10px] text-slate-400">{!p.useCaption ? t("ลงแค่รูป", "image only") : ""}{!p.useCaption && hint ? " · " : ""}{hint ? `${t("ทั่วไป", "typical")} ${hint}` : ""}</div>
                       )}
                     </div>
                   );
@@ -670,22 +711,35 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 </label>
               )}
             </div>
-            {pillars.length > 0 && (
-              <div>
-                <div className="mb-1.5 text-xs text-slate-500">{t("แนวคอนเทนต์ที่ใช้ได้", "Content pillars")}</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {pillars.map((p) => {
-                    const on = selPillars.has(p.name);
-                    return (
-                      <button key={p.id} type="button" className={chipCls(on)}
-                        onClick={() => setSelPillars((s) => { const n = new Set(s); if (n.has(p.name)) n.delete(p.name); else n.add(p.name); return n; })}>
-                        {on && <Icon name="done" />} {p.name}
-                      </button>
-                    );
-                  })}
-                </div>
+            <div>
+              <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-slate-600">{t("แนวคอนเทนต์", "Content styles")}</span>
+                {canRemember && <button type="button" onClick={() => setPillarMgr(true)} className="ml-auto h-7 px-2 inline-flex items-center gap-1 text-[11px] text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon name="settings" /> {t("จัดการแนว (แก้ชื่อ/อังกฤษ/ลบ)", "Manage styles")}</button>}
               </div>
-            )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {pillars.map((p) => {
+                  const on = selPillars.has(p.name);
+                  return (
+                    <button key={p.id} type="button" className={chipCls(on)}
+                      onClick={() => setSelPillars((s0) => { const n = new Set(s0); if (n.has(p.name)) n.delete(p.name); else n.add(p.name); return n; })}>
+                      {on && <Icon name="done" />} {t(p.name, p.name_en || p.name)}
+                    </button>
+                  );
+                })}
+                {canRemember && (newPillar == null ? (
+                  <button type="button" onClick={() => setNewPillar("")} className="h-8 px-3 rounded-full border border-dashed border-violet-300 text-sm text-violet-700 hover:bg-violet-50">＋ {t("เพิ่มแนว", "Add style")}</button>
+                ) : (
+                  <span className="inline-flex items-center gap-1">
+                    <input autoFocus value={newPillar} maxLength={60} onChange={(e) => setNewPillar(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addPillar(); } if (e.key === "Escape") setNewPillar(null); }}
+                      placeholder={t("เช่น แกะกล่อง", "e.g. Unboxing")} className="h-8 w-36 rounded-full border border-violet-300 px-3 text-sm focus:outline-none" />
+                    <button type="button" onClick={() => void addPillar()} disabled={!newPillar.trim()} className="h-8 px-3 rounded-full bg-violet-600 text-sm text-white disabled:opacity-50">{t("เพิ่ม", "Add")}</button>
+                    <button type="button" onClick={() => setNewPillar(null)} className="h-8 px-2 text-sm text-slate-500">{t("ยกเลิก", "Cancel")}</button>
+                  </span>
+                ))}
+                {!pillars.length && !canRemember && <span className="text-xs text-slate-400">{t("ยังไม่มีแนวคอนเทนต์", "No styles yet")}</span>}
+              </div>
+            </div>
             <label className="block">
               <span className="mb-1 block text-xs text-slate-500">{t("สินค้า / แคมเปญช่วงนี้", "Products / campaign")}</span>
               <textarea value={campaign} onChange={(e) => setCampaign(e.target.value)} rows={2} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-violet-400 focus:outline-none"
@@ -709,6 +763,14 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               </div>
               {products.length > 0 && <p className="mt-1 text-[11px] text-slate-400">{t("AI จะใส่รหัสสินค้าต่อโพสต์ → ลงปฏิทินแล้วระบบผูกสินค้าให้เอง (ตัวแรก = สินค้าหลัก)", "AI tags each post with product codes → products get linked when added")}</p>}
             </div>
+            <button type="button" onClick={() => setMoreOpen((v) => !v)} className="flex w-full items-center gap-2 text-left text-sm font-medium text-slate-700">
+              <Icon value={moreOpen ? "i:chevron-down" : "i:chevron-right"} /> {t("ตั้งค่าเพิ่ม", "More settings")}
+              <span className="truncate text-xs font-normal text-slate-500">
+                {[chosenTrends.length ? t(`เทรนด์ ${chosenTrends.length}`, `${chosenTrends.length} trends`) : "", specialDays.length ? t(`วันสำคัญ ${specialDays.length}`, `${specialDays.length} key dates`) : "", extra.trim() ? t("มีคำสั่งเพิ่ม", "extra notes") : "", brief.tone ? t("พรอมต์แคปชั่นแบรนด์ ✓", "brand caption prompt ✓") : ""].filter(Boolean).join(" · ")}
+              </span>
+            </button>
+            {moreOpen && (
+              <div className="space-y-3">
             <label className="block">
               <span className="mb-1 block text-xs text-slate-500">{t("สั่งเพิ่ม (ไม่บังคับ)", "Extra instructions (optional)")}</span>
               <input value={extra} onChange={(e) => setExtra(e.target.value)} className={inputCls} placeholder={t("เช่น เน้นลูกค้าผู้หญิงวัยทำงาน · ห้ามใช้คำว่าถูกที่สุด", "e.g. target working women")} />
@@ -748,7 +810,15 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               {brief.tone && <div><Icon name="note" /> {t("ใช้แนวทางการเขียนของแบรนด์ที่ตั้งไว้ (พรอมต์แคปชั่น) ด้วย", "Uses the brand's caption prompt as tone")}</div>}
               <div><Icon name="ai" /> {t("ปุ่ม AI ในระบบ: ใช้เวลาประมาณ 30–90 วินาที · ค่าใช้จ่ายราว 1–3 บาทต่อครั้ง ตามจำนวนโพสต์ (ไม่ส่งรูป) · ยังไม่ลงปฏิทินจนกว่าจะกดยืนยันในหน้าตรวจ", "AI in system: ~30–90s · about 1–3 THB per run · nothing is saved until you confirm")}</div>
             </div>
+              </div>
+            )}
             {setupErr && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{setupErr}</div>}
+          </div>
+          <div className="min-w-0 lg:sticky lg:top-0 lg:self-start">
+            <MassPlanOverview start={start < today ? today : start} end={end}
+              plats={chosen.map((p) => ({ code: p.code, label: p.label, count: platCount(p.code) }))}
+              existingDates={existing.map((x) => x.date).filter((d): d is string => !!d)} specialDays={specialDays} production={production} />
+          </div>
           </div>
         )}
 
