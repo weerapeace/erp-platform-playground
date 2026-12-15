@@ -7,6 +7,7 @@
 import { NextResponse } from "next/server";
 import { cleanBags, cleanChecks, cleanItems, cleanLayPieces, cleanBagViews, cleanGroups, cleanHardware, cleanSettings, cleanSizes, type LayBag, type LaySize } from "@/lib/fabric-lay";
 import { clean3d } from "@/lib/fabric-lay-3d";
+import { MAX_IMPORT_FILES, cleanImportState } from "@/lib/fabric-lay-import";
 
 export const VIEW_PERM = "fabric_lay.view";
 export const EDIT_PERM = "fabric_lay.edit";
@@ -91,7 +92,22 @@ export const PATTERNS: Resource = {
       const d = (body.defaults ?? {}) as Record<string, unknown>;
       const hw = cleanHardware(d.hardware), groups = cleanGroups(d.groups);
       const m3 = clean3d(d.model3d);
-      patch.defaults = { ...(hw ? { hardware: hw } : {}), ...(groups.length ? { groups } : {}), ...(m3 ? { model3d: m3 } : {}) };
+      const keepImports = (before?.defaults as { imports?: unknown } | null | undefined)?.imports;   // การเลือกชิ้นที่จำไว้ต่อไฟล์ — บันทึกแบบตัดปกติไม่ลบ
+      patch.defaults = { ...(hw ? { hardware: hw } : {}), ...(groups.length ? { groups } : {}), ...(m3 ? { model3d: m3 } : {}), ...(keepImports && typeof keepImports === "object" ? { imports: keepImports } : {}) };
+    }
+    if ("import_state" in body) {   // จำการเลือกชิ้นจากไฟล์เวกเตอร์ (lib/fabric-lay-import · เจ้าของขอ 2026-12-15)
+      const b = (body.import_state ?? {}) as { file?: unknown; state?: unknown };
+      const file = String(b.file ?? "");
+      if (!/^[\w-]{8,64}$/.test(file)) return { ok: false, error: "ไฟล์ต้นฉบับไม่ถูกต้อง" };
+      const st = b.state == null ? null : cleanImportState(b.state);
+      if (b.state != null && !st) return { ok: false, error: "ข้อมูลการเลือกชิ้นไม่ถูกต้องหรือใหญ่เกิน" };
+      const base = ((patch.defaults ?? before?.defaults ?? {}) as Record<string, unknown>);
+      const imp = { ...((base.imports && typeof base.imports === "object" ? base.imports : {}) as Record<string, unknown>) };
+      delete imp[file];
+      if (st) imp[file] = st;
+      const keys = Object.keys(imp);
+      for (const k of keys.slice(0, Math.max(0, keys.length - MAX_IMPORT_FILES))) delete imp[k];
+      patch.defaults = { ...base, imports: imp };
     }
     if ("bag_views" in body) {
       const r = cleanBagViews(body.bag_views);

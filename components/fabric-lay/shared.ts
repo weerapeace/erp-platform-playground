@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { BagView, LayGroup, LayHardware, LayBag, LayCheck, LayItem, LayPiece, LaySettings, LaySize } from "@/lib/fabric-lay";
 import type { Lay3d } from "@/lib/fabric-lay-3d";
+import type { ImportState } from "@/lib/fabric-lay-import";
 
 export const HOME = "/master/fabric-lay";
 export const planHref = (id: string) => `${HOME}/plans/${id}`;
@@ -28,7 +29,7 @@ export type PatternRow = {
   design_sheet_id: string | null; design_sheet_code: string | null; bag_image: string | null;
   piece_count: number; sizes?: LaySize[] | null; note: string | null; is_active: boolean; created_at: string; updated_at: string; deleted_at: string | null;
 };
-export type Pattern = PatternRow & { pieces: LayPiece[]; bag_views?: BagView[] | null; defaults?: { hardware?: LayHardware | null; groups?: LayGroup[] | null; model3d?: Lay3d | null } | null; pattern_project_id?: string | null };
+export type Pattern = PatternRow & { pieces: LayPiece[]; bag_views?: BagView[] | null; defaults?: { hardware?: LayHardware | null; groups?: LayGroup[] | null; model3d?: Lay3d | null; /** การเลือกชิ้นที่จำไว้ต่อไฟล์ต้นฉบับ (lib/fabric-lay-import) */ imports?: Record<string, ImportState> | null } | null; pattern_project_id?: string | null };
 
 export type PlanRow = {
   id: string; code: string; name: string; fabric_id: string; bags: LayBag[]; note: string | null;

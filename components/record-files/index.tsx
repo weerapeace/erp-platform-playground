@@ -4,7 +4,7 @@
  *   เก็บไฟล์ใน Supabase Storage (bucket record-files) · ทะเบียน erp_record_files · ผูก (entityType, entityId)
  *   ลบไฟล์ออกจากช่อง = ลบไฟล์จริง · ลบ record ถาวร = ลบไฟล์ตามไปด้วย (cascade ที่ฝั่ง API)
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
@@ -43,7 +43,9 @@ const iconOf = (f: RecordFile): string => {
   return "📎";
 };
 
-export function RecordFilesField({ entityType, entityId, actor, readonly, title, description, maxItems, maxSizeBytes, noUpload = false, hideWhenEmpty = false, openWith }: {
+export function RecordFilesField({ entityType, entityId, actor, readonly, title, description, maxItems, maxSizeBytes, noUpload = false, hideWhenEmpty = false, openWith, fileAction }: {
+  /** ปุ่มเพิ่มต่อไฟล์จากหน้าที่ใช้ (เช่น แบบตัด: "เลือกชิ้นต่อ" ของไฟล์เวกเตอร์) · คืน null = ไม่มีปุ่ม */
+  fileAction?: (f: { id: string; file_name: string; url: string | null }) => ReactNode;
   entityType: string; entityId: string; actor?: string; readonly?: boolean;
   title?: string; description?: string; maxItems?: number; maxSizeBytes?: number;
   /** ซ่อนช่องอัปเพิ่ม (ยังเปิด/ลบได้) — เช่น ไฟล์เดิมของสินค้าที่ย้ายไปแนบใน Drive แล้ว */
@@ -135,6 +137,7 @@ export function RecordFilesField({ entityType, entityId, actor, readonly, title,
                     <span className="block text-[12px] text-slate-700 truncate">{f.file_name}</span>
                     <span className="block text-[10px] text-slate-400">{fmtBytes(f.size_bytes)}</span>
                   </span>
+                  {fileAction?.(f)}
                   {f.url && showOpenWith && <OpenWithButtons variant="icon" file={{ name: f.file_name, size: f.size_bytes }} source={{ type: "url", url: f.url, key: `record-file:${f.id}` }} />}
                   {f.url && <a href={f.url} target="_blank" rel="noreferrer" className="text-[11px] text-indigo-600 hover:underline shrink-0" title={t("เปิด/ดาวน์โหลด", "Open/download")}>{t("↗ เปิด", "↗ Open")}</a>}
                   {!readonly && (

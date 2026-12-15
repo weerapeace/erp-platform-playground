@@ -34,6 +34,8 @@ import { ToggleSwitch } from "@/components/toggle-switch";
 import { RecordFilesField, uploadRecordFile } from "@/components/record-files";
 import { useUserPref } from "@/lib/use-user-pref";
 import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
+import type { ImportState } from "@/lib/fabric-lay-import";
 import { API, HOME, api, shrinkToJpeg, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 import dynamic from "next/dynamic";
 import { PieceScaleView } from "./piece-scale-view";
@@ -62,6 +64,9 @@ export function PatternEditor({ id }: { id: string }) {
   const [srcOpen, setSrcOpen] = useState(false);      // ป๊อปดึงจากตั๋วช่าง / Drive / สตูดิโอ
   const [importFrom, setImportFrom] = useState<string | null>(null);   // แหล่งของไฟล์ที่กำลังเลือกชิ้น (จดลงโน้ตชิ้น)
   const [importFile, setImportFile] = useState<File | null>(null);
+  const importSrc = useRef<{ fileId: string | null; pending: Promise<string | null> | null }>({ fileId: null, pending: null });   // ไฟล์ต้นฉบับของหน้าต่างเลือกชิ้น (จำการเลือกต่อไฟล์)
+  const [imports, setImports] = useState<Record<string, ImportState>>({});
+  const [reopening, setReopening] = useState<string | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
   const [cur, setCur] = useState("");          // ไซส์ที่เปิดอยู่ (key)
   const [ask, askNode] = useAsk();
@@ -81,7 +86,7 @@ export function PatternEditor({ id }: { id: string }) {
     try {
       const p = await api<Pattern>(`${API}/patterns/${id}`);
       const d: Doc = migrateGroups({ name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [], hardware: p.defaults?.hardware ?? SILVER, groups: p.defaults?.groups ?? [], model3d: p.defaults?.model3d ?? null });
-      setRow(p); setDoc(d); setSaved(key(d)); past.current = []; future.current = []; setNoteOpen(!!d.note.trim());
+      setRow(p); setDoc(d); setSaved(key(d)); setImports(p.defaults?.imports ?? {}); past.current = []; future.current = []; setNoteOpen(!!d.note.trim());
       setCur((c) => (sizeTabs(d.sizes).some((s) => s.key === c) ? c : sizeTabs(d.sizes)[0].key));
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
   }, [id]);
@@ -208,16 +213,43 @@ export function PatternEditor({ id }: { id: string }) {
     const part: LayPart = mine.some((p) => p.part === "front") ? (mine.some((p) => p.part === "back") ? "side" : "back") : "front";
     addPieces([{ id: newId("p"), part, name: "", shape: rectShape(w, h), count, mirror: false, allow: 1, src: "rect" }]);
   };
-  const openFile = async (file: File) => {
+  /** จำการเลือกชิ้นของไฟล์นี้ (ไฟล์ใหม่ = รออัปไฟล์ต้นฉบับเสร็จก่อน จะได้รหัสไฟล์) */
+  const saveImportState = async (s: ImportState) => {
+    if (!row) return;
+    const fid = importSrc.current.fileId ?? (importSrc.current.pending ? await importSrc.current.pending : null);
+    if (!fid) return;
+    importSrc.current.fileId = fid;
+    setImports((m) => ({ ...m, [fid]: s }));
+    try {
+      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { import_state: { file: fid, state: s } } });
+      if (p.defaults?.imports) setImports(p.defaults.imports);
+    } catch (e) { toast.warning(tr("จำการเลือกชิ้นของไฟล์นี้ไม่สำเร็จ", "Could not save this file's piece choices") + (e instanceof Error ? ` — ${e.message}` : "")); }
+  };
+  /** เปิดไฟล์ต้นฉบับที่เก็บไว้ → หน้าต่างเลือกชิ้น (ไม่ต้องอัปใหม่) */
+  const reopenFile = async (fileId: string, name: string, url: string) => {
+    setReopening(fileId);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      await openFile(new File([blob], name, { type: blob.type }), fileId);
+    } catch { toast.error(tr("เปิดไฟล์ต้นฉบับไม่สำเร็จ — ลองดาวน์โหลดแล้วโยนเข้าใหม่", "Could not open the source file — download it and drop it in again")); }
+    finally { setReopening(null); }
+  };
+  /** fileId = เปิดไฟล์ที่เก็บไว้แล้ว (ไม่อัปซ้ำ · ใช้การเลือกที่จำไว้) */
+  const openFile = async (file: File, fileId?: string) => {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
     try {
       if (IMPORT_EXTS.includes(ext)) {   // .ai .pdf .dxf .svg → หน้าต่างเลือกชิ้น + เช็กขนาด · เก็บไฟล์ต้นฉบับไว้ในแบบตัดด้วย (ไว้แก้ไข)
+        importSrc.current = { fileId: fileId ?? null, pending: null };
         setImportFile(file);
+        if (fileId) return;
         if (row && canEdit && file.size <= 50 * 1024 * 1024) {
-          uploadRecordFile({ entityType: "fabric_lay_patterns", entityId: row.id, file })
-            .then(() => { setFilesTick((n) => n + 1); toast.info(`เก็บไฟล์ ${file.name} ไว้ในไฟล์ต้นฉบับแล้ว`); })
-            .catch(() => toast.warning(`เก็บไฟล์ต้นฉบับ ${file.name} ไม่สำเร็จ — ชิ้นยังนำเข้าได้ตามปกติ`));
-        } else if (file.size > 50 * 1024 * 1024) toast.warning("ไฟล์ใหญ่เกิน 50MB — ไม่ได้เก็บไฟล์ต้นฉบับ (ชิ้นยังนำเข้าได้)");
+          const up = uploadRecordFile({ entityType: "fabric_lay_patterns", entityId: row.id, file });
+          importSrc.current.pending = up.then((r) => r.id, () => null);
+          up.then(() => { setFilesTick((n) => n + 1); toast.info(tr(`เก็บไฟล์ ${file.name} ไว้ในไฟล์ต้นฉบับแล้ว — เปิดเลือกชิ้นต่อได้จากกล่องไฟล์ต้นฉบับ`, `Saved ${file.name} to source files — reopen it from there to pick more pieces`)); })
+            .catch(() => toast.warning(tr(`เก็บไฟล์ต้นฉบับ ${file.name} ไม่สำเร็จ — ชิ้นยังนำเข้าได้ตามปกติ`, `Could not save ${file.name} — pieces can still be imported`)));
+        } else if (file.size > 50 * 1024 * 1024) toast.warning(tr("ไฟล์ใหญ่เกิน 50MB — ไม่ได้เก็บไฟล์ต้นฉบับ (ชิ้นยังนำเข้าได้)", "File over 50MB — not saved as a source file (pieces can still be imported)"));
       }
       else if (file.type.startsWith("image/")) {
         setBusy("กำลังอัปรูปชิ้น…");
@@ -344,8 +376,19 @@ export function PatternEditor({ id }: { id: string }) {
           )}
 
           <div className="rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2">
-            <RecordFilesField entityType="fabric_lay_patterns" entityId={row.id} readonly={ro} title="ไฟล์ต้นฉบับ (ไว้แก้ไข)"
-              description="ไฟล์ที่โยนเข้ามา (AI · PDF · DXF · SVG) เก็บไว้ให้เอง · ดาวน์โหลดไปแก้แล้วโยนใหม่ได้ · ไฟล์ละไม่เกิน 50MB" key={filesTick} />
+            <RecordFilesField entityType="fabric_lay_patterns" entityId={row.id} readonly={ro} title={t("ไฟล์ต้นฉบับ (ไว้แก้ไข)", "Source files (for editing)")}
+              description={t("ไฟล์ที่โยนเข้ามา (AI · PDF · DXF · SVG) เก็บไว้ให้เอง · กด \"เลือกชิ้นต่อ\" = เปิดไฟล์เดิมเลือกชิ้นเพิ่ม (จำการตั้งค่าไว้) · ไฟล์ละไม่เกิน 50MB", "Imported files (AI · PDF · DXF · SVG) are kept here · \"Pick more\" reopens a file with its saved settings · up to 50MB each")} key={filesTick}
+              fileAction={(f) => {
+                const ext = f.file_name.split(".").pop()?.toLowerCase() ?? "";
+                if (!f.url || !IMPORT_EXTS.includes(ext) || ro) return null;
+                const used = imports[f.id]?.done.length ?? 0;
+                return (
+                  <button type="button" disabled={!!reopening} onClick={() => void reopenFile(f.id, f.file_name, f.url!)}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50">
+                    <Icon value="i:shape" size={12} /> {reopening === f.id ? t("กำลังเปิด…", "Opening…") : t("เลือกชิ้นต่อ", "Pick more")}{used ? <span className="font-normal text-indigo-500">· {t(`ใช้แล้ว ${used}`, `${used} used`)}</span> : null}
+                  </button>
+                );
+              }} />
           </div>
 
           <div className="grid gap-3 lg:grid-cols-2">
@@ -446,6 +489,7 @@ export function PatternEditor({ id }: { id: string }) {
         title="ลบชิ้นนี้?" confirmText="ลบชิ้น"
         message={<>ลบ <b>{delP ? `${letterMap.get(delP.id) ?? ""} · ${delP.name || partLabel(delP.part)}` : ""}</b> ออกจากแบบตัด ไซส์ {curLabel} · แผนวางที่ใช้แบบตัดนี้จะไม่มีชิ้นนี้หลังบันทึก · ลบแล้วยังกด “ย้อนกลับ” ได้ก่อนบันทึก</>} />
       <PatternImportModal file={importFile} sizeLabel={curLabel} room={MAX_PIECES - doc.pieces.length}
+        saved={importSrc.current.fileId ? imports[importSrc.current.fileId] ?? null : null} onState={canEdit ? (s) => void saveImportState(s) : undefined}
         takenBodies={shown.filter((p) => p.part === "front" || p.part === "back").length}
         onClose={() => { setImportFile(null); setImportFrom(null); }}
         onImport={(ps) => { setImportFile(null); addPieces(importFrom ? ps.map((p) => ({ ...p, note: p.note ? p.note : importFrom.slice(0, 300) })) : ps); setImportFrom(null); }} />
