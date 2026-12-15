@@ -5,6 +5,8 @@
  *   การ์ด "หน้าใน ERP" + เส้นเชื่อม (pages · plinks · poff) — เจ้าของเลือก 2026-12-14 ข้อ 5-7
  */
 import { isErpPageHref } from "@/lib/menu-pages";
+import type { FlowScene } from "@/lib/flowchart";
+import { cleanWfFlow, cleanWfInk, type WfInk } from "@/lib/workflow-canvas-draw";
 export type WfPoint = { x: number; y: number };
 export type WfNote = { id: string; x: number; y: number; text: string; color: WfNoteColor; w?: number };
 export const WF_NOTE_COLORS = ["amber", "sky", "rose", "emerald", "violet"] as const;
@@ -30,8 +32,10 @@ export type WfPageLink = { a: string; b: string; label?: string };
 export type WfLayout = { pos: Record<string, WfPoint>; icons: Record<string, string>; notes: WfNote[]; crew: WfCrew[]; links: WfLink[]; cards: WfCard[]; frames: WfFrame[]; pins: WfPin[];
   pages: WfPage[]; plinks: WfPageLink[];
   /** เส้นอัตโนมัติ (หน้า↔ขั้น) ที่ผู้ใช้ซ่อน — "<pageId>><key>" */
-  poff: string[] };
-export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [], pins: [], pages: [], plinks: [], poff: [] };
+  poff: string[];
+  /** ✏️ ชั้นวาด (แถบบน 2026-12-15): กล่อง/ข้อความ/คำถาม/รายการ/รูปทรง… + ลูกศร = FlowScene ของกระดานกลาง · ink = เส้นปากกา — lib/workflow-canvas-draw */
+  flow: FlowScene; ink: WfInk[] };
+export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [], pins: [], pages: [], plinks: [], poff: [], flow: { kind: "flowchart", v: 1, nodes: [], edges: [] }, ink: [] };
 
 /** ขนาดโลก (พิกัดแคนวาส) — แคนวาสไม่มีขอบ (เจ้าของสั่ง 2026-12-14): พิกัดติดลบได้ · ไกลสุด ±WF_LIMIT */
 export const WF_BOX = { w: 136, h: 82 };
@@ -156,7 +160,7 @@ export function cleanWfLayout(v: unknown): WfLayout {
     plinks.push({ a: r.a, b: r.b, ...(label ? { label } : {}) });
   }
   const poff = [...new Set((Array.isArray(o.poff) ? o.poff : []).filter((v): v is string => typeof v === "string" && /^[a-z0-9_\-:.]{1,60}>[a-z0-9_\-:.]{1,60}$/.test(v) && pages.some((g) => v.startsWith(`${g.id}>`))))].slice(0, 300);
-  return { pos, icons, notes, crew, links, cards, frames, pins, pages, plinks, poff };
+  return { pos, icons, notes, crew, links, cards, frames, pins, pages, plinks, poff, flow: cleanWfFlow(o.flow), ink: cleanWfInk(o.ink) };
 }
 
 /** ลิงก์ → path ล้วน (ตัด ?query #hash และ / ท้าย) ใช้เทียบหน้า */
