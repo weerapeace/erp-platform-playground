@@ -623,3 +623,173 @@ describe("ค่าตั้งทีวี: เวลางาน + ค่า�
     expect(cleanTvSettings({ head: { fmt: "x" } }).head.fmt).toBeUndefined();
   });
 });
+
+// ── กล่องรายการ/ปฏิทิน: หน้าตาแถว · กระดานพลิก · ปฏิทินแบบรายการ ──
+import {
+  cleanRowFmt, patchRowFmt, cleanJobColors, jobColorOf, TV_JOB_PALETTE, flipSets, isLateRow,
+  bkkYmd, dueDateText, charClusters, initialsOf, calCycleDays, calListLines,
+} from "@/lib/tv-rows";
+import { cleanRowPresets, NEW_LIST_FIELDS } from "@/lib/tv-dashboard";
+
+const RD = (id: string, due: string | null, daysOverdue: number | null = null): StatusRow =>
+  ({ ...R(id, daysOverdue), due } as StatusRow);
+// 14 ธ.ค. 17:30 UTC = 15 ธ.ค. 00:30 เวลาไทย (กับดักเขตเวลา)
+const NOW_BKK = new Date("2026-12-14T17:30:00Z");
+
+describe("หน้าตาแถว (rowFmt) + สีประเภทงาน + ชุดหน้าตา", () => {
+  it("cleanRowFmt: ค่าแปลกทิ้ง · ว่างหมด = undefined (แบบเดิม)", () => {
+    expect(cleanRowFmt(undefined)).toBeUndefined();
+    expect(cleanRowFmt({})).toBeUndefined();
+    expect(cleanRowFmt({ image: { size: "xl", shape: "blob" } })).toBeUndefined();
+    expect(cleanRowFmt({ title: { size: "l", lines: 2, bold: true, color: "#AABBCC" } })).toEqual({ title: { size: "l", lines: 2, bold: true, color: "#aabbcc" } });
+    expect(cleanRowFmt({ title: { lines: 3, bold: "yes", color: "red" } })).toBeUndefined();
+    expect(cleanRowFmt({ progress: { thick: 99 } })).toEqual({ progress: { thick: 16 } });
+    expect(cleanRowFmt({ progress: { thick: 0 } })).toEqual({ progress: { thick: 2 } });
+    expect(cleanRowFmt({ status: { pos: "before" } })).toBeUndefined(); // สถานะวางหน้าชื่อไม่ได้
+    expect(cleanRowFmt({ status: { pos: "under", style: "dot" } })).toEqual({ status: { pos: "under", style: "dot" } });
+    expect(cleanRowFmt({ jobType: { style: "chip", pos: "before" } })).toEqual({ jobType: { style: "chip", pos: "before" } });
+  });
+  it("patchRowFmt: แก้ช่องเดียว · null = คืนค่าเริ่มช่องนั้น", () => {
+    const a = patchRowFmt(undefined, "image", { size: "l" });
+    expect(a).toEqual({ image: { size: "l" } });
+    const b = patchRowFmt(a, "image", { shape: "circle" });
+    expect(b).toEqual({ image: { size: "l", shape: "circle" } });
+    const c = patchRowFmt(b, "due", { style: "both" });
+    expect(patchRowFmt(c, "image", null)).toEqual({ due: { style: "both" } });
+    expect(patchRowFmt(patchRowFmt(undefined, "code", { size: "s" }), "code", null)).toBeUndefined();
+  });
+  it("สีประเภทงาน: ตั้งเอง > สีชุดตั้งต้นตาม key (คงที่) · ค่าเสียทิ้ง", () => {
+    expect(jobColorOf("opt", { opt: "#123456" })).toBe("#123456");
+    expect(TV_JOB_PALETTE).toContain(jobColorOf("opt"));
+    expect(jobColorOf("opt")).toBe(jobColorOf("opt"));
+    expect(cleanJobColors({ opt: "#ABCDEF", bad: "blue", "": "#000000" })).toEqual({ opt: "#abcdef" });
+    expect(cleanJobColors([])).toBeUndefined();
+    expect(cleanJobColors({ x: 1 })).toBeUndefined();
+  });
+  it("cleanRowPresets: ต้องมี id+ชื่อ · id ซ้ำทิ้ง · ช่องเพี้ยนทิ้ง", () => {
+    expect(cleanRowPresets(undefined)).toBeUndefined();
+    expect(cleanRowPresets([{ id: "a", name: " " }])).toBeUndefined();
+    const p = cleanRowPresets([
+      { id: "a", name: "แบบโรงงาน", cols: ["image", "title", "bogus"], fmt: { image: { size: "l" } } },
+      { id: "a", name: "ซ้ำ" },
+      { id: "b", name: "เปล่า", fmt: { nope: 1 } },
+    ]);
+    expect(p).toEqual([{ id: "a", name: "แบบโรงงาน", cols: ["image", "title"], fmt: { image: { size: "l" } } }, { id: "b", name: "เปล่า" }]);
+  });
+  it("cleanTvSettings: เก็บ jobColors/rowPresets · ไม่มี = ไม่เพิ่มคีย์ (ของเดิมไม่เปลี่ยน)", () => {
+    const base = cleanTvSettings({});
+    expect("jobColors" in base).toBe(false);
+    expect("rowPresets" in base).toBe(false);
+    const s = cleanTvSettings({ jobColors: { opt: "#111111" }, rowPresets: [{ id: "x", name: "X" }] });
+    expect(s.jobColors).toEqual({ opt: "#111111" });
+    expect(s.rowPresets).toEqual([{ id: "x", name: "X" }]);
+  });
+});
+
+describe("cleanLayout: ค่าใหม่ของกล่องรายการ/ปฏิทิน", () => {
+  const L = (w: Record<string, unknown>): TvWidget => cleanLayout({ widgets: [{ id: "a", type: "list", x: 0, y: 0, w: 6, h: 6, ...w }] }).widgets[0];
+  it("ผังเก่า (ไม่มีค่าใหม่) = เหมือนเดิมทุกตัว ไม่มีคีย์ใหม่โผล่", () => {
+    const w = L({ cols: ["code", "title"] });
+    for (const k of ["calLook", "calSpeed", "calNear", "calHold", "rowFmt", "listAnim", "flipStyle", "flipSec", "flipRows", "flipBoard"]) expect((w as Record<string, unknown>)[k]).toBeUndefined();
+    expect(w.cols).toEqual(["code", "title"]);
+  });
+  it("รับค่าถูก · ตัดค่าเพี้ยน · จำกัดช่วง", () => {
+    const w = L({ listAnim: "flip", flipStyle: "char", flipSec: 999, flipRows: 0, flipBoard: true, rowFmt: { image: { size: "s" } }, cols: ["jobType", "title"] });
+    expect(w.listAnim).toBe("flip");
+    expect(w.flipStyle).toBe("char");
+    expect(w.flipSec).toBe(60);
+    expect(w.flipRows).toBe(1);
+    expect(w.flipBoard).toBe(true);
+    expect(w.rowFmt).toEqual({ image: { size: "s" } });
+    expect(w.cols).toEqual(["jobType", "title"]);
+    const bad = L({ listAnim: "spin", flipStyle: "x", rowFmt: { junk: 1 } });
+    expect(bad.listAnim).toBeUndefined();
+    expect(bad.flipStyle).toBeUndefined();
+    expect(bad.rowFmt).toBeUndefined();
+  });
+  it("ปฏิทิน: แบบ/แอนิเมชัน/ความเร็ว/near/hold", () => {
+    const c = cleanLayout({ widgets: [{ id: "c", type: "calendar", x: 0, y: 0, w: 8, h: 6, calLook: "swap", calAnim: "corner", calSpeed: 5, calNear: true, calHold: false }] }).widgets[0];
+    expect(c.calLook).toBe("swap");
+    expect(c.calAnim).toBe("corner");
+    expect(c.calSpeed).toBe(5);
+    expect(c.calNear).toBe(true);
+    expect(c.calHold).toBe(false);
+    const d = cleanLayout({ widgets: [{ id: "c", type: "calendar", x: 0, y: 0, w: 8, h: 6, calLook: "3d", calAnim: "zoom", calSpeed: 4 }] }).widgets[0];
+    expect(d.calLook).toBeUndefined();
+    expect(d.calAnim).toBeUndefined();
+    expect(d.calSpeed).toBeUndefined();
+  });
+  it("กล่องรายการใหม่ตั้งต้น = รูป + ชื่องาน (ไม่มีรหัส)", () => {
+    expect(NEW_LIST_FIELDS).toContain("image");
+    expect(NEW_LIST_FIELDS).toContain("title");
+    expect(NEW_LIST_FIELDS).not.toContain("code");
+  });
+});
+
+describe("กระดานพลิก: แบ่งชุด + งานเลยกำหนดติดบน", () => {
+  const rows = (n: number, late: number[] = []) => Array.from({ length: n }, (_, i) => RD(`r${i}`, null, late.includes(i) ? 2 : null));
+  it("ไม่มีแถว = [] · ชุดละ N แถว", () => {
+    expect(flipSets([], 5, isLateRow)).toEqual([]);
+    const s = flipSets(rows(12), 5, isLateRow);
+    expect(s.map((x) => x.length)).toEqual([5, 5, 2]);
+  });
+  it("งานเลยกำหนดติดบนทุกชุด (ไม่เกินครึ่งชุด ที่เกินไปวนในชุดปกติ)", () => {
+    const s = flipSets(rows(10, [3, 7, 8, 9]), 4, isLateRow);
+    for (const set of s) expect(set.slice(0, 2).map((r) => r.id)).toEqual(["r3", "r7"]);
+    const all = s.flatMap((x) => x.slice(2).map((r) => r.id));
+    expect(all).toContain("r8");
+    expect(all).toContain("r9");
+    expect(s.every((x) => x.length <= 4)).toBe(true);
+  });
+  it("ทุกแถวเลยกำหนด/ชุดละ 1 แถว ยังทำงาน", () => {
+    expect(flipSets(rows(2, [0, 1]), 6, isLateRow)).toEqual([rows(2, [0, 1]).slice(0, 2)].map((x) => x.map((r) => expect.objectContaining({ id: r.id }))));
+    expect(flipSets(rows(3, [0]), 1, isLateRow).length).toBe(3);
+  });
+});
+
+describe("ตัวช่วยข้อความ + เวลาไทย", () => {
+  it("bkkYmd: ตีกลับวันตามเวลาไทย ไม่ใช่ UTC", () => {
+    expect(bkkYmd(NOW_BKK)).toBe("2026-12-15");
+    expect(bkkYmd(NOW_BKK, 7)).toBe("2026-12-22");
+    expect(bkkYmd(new Date("2026-12-31T18:00:00Z"), 0)).toBe("2027-01-01");
+  });
+  it("dueDateText / charClusters / initialsOf", () => {
+    expect(dueDateText("2026-12-17")).toBe("17 ธ.ค.");
+    expect(dueDateText("2026-01-01T00:00:00Z")).toBe("1 ม.ค.");
+    expect(dueDateText(null)).toBe("");
+    expect(charClusters("ที่นี่")).toEqual(["ที่", "นี่"]);
+    expect(charClusters("AB 1")).toEqual(["A", "B", " ", "1"]);
+    expect(initialsOf("สมชาย ใจดี")).toBe("สจ");
+    expect(initialsOf("Ai Test")).toBe("AT");
+    expect(initialsOf("")).toBe("?");
+    expect(initialsOf("แก้ว, บี")).toBe("ก");
+  });
+});
+
+describe("ปฏิทิน: วันที่วน (near) + แบบรายการ", () => {
+  it("calCycleDays: วนจากวันนี้ · near = วันนี้–+7 + วันที่มีงานเลยกำหนด", () => {
+    const days = calendarDays(NOW_BKK, "month");
+    const by = new Map<string, StatusRow[]>([
+      ["2026-12-03", [RD("old", "2026-12-03", 12)]],
+      ["2026-12-05", [RD("done-ish", "2026-12-05")]],
+      ["2026-12-15", [RD("today", "2026-12-15")]],
+      ["2026-12-22", [RD("wk", "2026-12-22")]],
+      ["2026-12-28", [RD("far", "2026-12-28")]],
+    ]);
+    expect(calCycleDays(days, by, NOW_BKK).map((d) => d.ymd)).toEqual(["2026-12-15", "2026-12-22", "2026-12-28", "2026-12-03", "2026-12-05"]);
+    expect(calCycleDays(days, by, NOW_BKK, true).map((d) => d.ymd)).toEqual(["2026-12-15", "2026-12-22", "2026-12-03"]);
+  });
+  it("calListLines: เลยกำหนดบนสุด (เลยนานก่อน) → วันนี้/พรุ่งนี้/วันถัดไป · ไม่มีกำหนดไม่โชว์", () => {
+    const rows = [
+      RD("n", null), RD("late2", "2026-12-13", 2), RD("late9", "2026-12-06", 9), RD("pastok", "2026-12-10"),
+      RD("d17", "2026-12-17"), RD("tom", "2026-12-16"), RD("tod", "2026-12-15"), RD("far", "2026-12-30"),
+    ];
+    const all = calListLines(rows, NOW_BKK, "2026-12-31");
+    expect(all.map((l) => l.r.id)).toEqual(["late9", "late2", "tod", "tom", "d17", "far"]);
+    expect(all[0].label).toBe("เลยกำหนด");
+    expect(all[2].label).toBe("วันนี้ · 15 ธ.ค.");
+    expect(all[3].label).toBe("พรุ่งนี้ · 16 ธ.ค.");
+    expect(all[4].label).toBe("พฤ. 17 ธ.ค.");
+    expect(calListLines(rows, NOW_BKK, "2026-12-31", true).map((l) => l.r.id)).toEqual(["late9", "late2", "tod", "tom", "d17"]);
+  });
+});

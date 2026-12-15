@@ -84,6 +84,8 @@ export type StatusRow = {
   qty?: number | null;
   /** R2 key รูปสินค้า (เติมเฉพาะข้อมูลที่ส่งให้ทีวี · lib/tv-dashboard-server) */
   image?: string | null;
+  /** ประเภทงาน (เฉพาะงาน WIP: erp_creative_tasks.task_type → ป้ายจาก erp_creative_options kind=task_type) — ทีวีใช้โชว์ชิป/จุดสี */
+  jobType?: { key: string; label: string } | null;
 };
 
 export type StatusCount = { key: string; label: string; n: number; tone: StatusTone };

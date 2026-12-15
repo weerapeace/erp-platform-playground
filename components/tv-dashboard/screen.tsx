@@ -21,6 +21,11 @@ import {
   type TvCalDay, type TvColor, type TvGoalState, type TvLookFlags, type TvRowField, type TvTodayCounts, type TvWidget,
 } from "@/lib/tv-dashboard";
 import type { TvPageTransition } from "@/lib/tv-dashboard";
+import { NEW_LIST_FIELDS } from "@/lib/tv-dashboard";
+import {
+  TV_CAL_SWAP_SEC, TV_FLIP_SEC_DEFAULT, TV_SIZE_K, calCycleDays, calListLines, charClusters, dueDateText, flipSets, initialsOf, isLateRow, jobColorOf,
+  type TvCalLine, type TvFlipStyle, type TvRowFmt, type TvSize,
+} from "@/lib/tv-rows";
 import { TvPageLayer } from "./page-layer";
 import { ClockBody, CountdownHourglass, TimeText } from "./clock-faces";
 import { fmtLeft, type TvClockFormat, type TvClockZone } from "@/lib/tv-clock";
@@ -77,6 +82,10 @@ const useLook = () => useContext(LookCtx);
 const TodayCtx = createContext<TvTodayCounts>({});
 const QrCtx = createContext<string | null>(null);   // ลิงก์ QR ของจอ (หน้าสถานะแผนก) ให้กล่อง QR ใช้
 export const TvTodayProvider = TodayCtx.Provider;
+/** แถวรายการ: สีประเภทงาน (ค่าตั้งทีวี jobColors) · hold = มีประกาศด่วนขึ้นจออยู่ (ปฏิทินหยุดวน) */
+type RowCtxV = { jobColors?: Record<string, string> | null; hold?: boolean };
+const RowCtx = createContext<RowCtxV>({});
+export const TvRowCtxProvider = RowCtx.Provider;
 
 const usePal = () => palForLook(useLook());
 /** สีพื้นจอตามธีม (หน้าแก้ layout ใช้วาดพื้น) */
@@ -100,6 +109,11 @@ export function TvLookStyles() {
 @keyframes tvScan{from{transform:translateY(-220px)}to{transform:translateY(1100px)}}
 @keyframes tvGrid{from{transform:translate(0,0)}to{transform:translate(-60px,-60px)}}
 @keyframes tvGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes tvFlipRow{from{transform:perspective(900px) rotateX(-90deg);opacity:0}to{transform:perspective(900px) rotateX(0deg);opacity:1}}
+@keyframes tvFlipChar{from{transform:perspective(300px) rotateX(-90deg)}to{transform:perspective(300px) rotateX(0deg)}}
+@keyframes tvFadeIn{from{opacity:0}to{opacity:1}}
+@keyframes tvShrink{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@keyframes tvSpotIn{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}
 .tvd-chart [class*="text-slate"]{color:#cbd5e1!important}
 .tvd-chart [class*="bg-slate-50"],.tvd-chart [class*="bg-slate-100"]{background-color:rgba(148,163,184,.15)!important}
 .tvd-chart svg text{fill:#e2e8f0}
@@ -193,12 +207,12 @@ function CountNum({ value }: { value: number }) {
 }
 
 /** รูปสินค้าในแถว (ข้อเสนอ 3-4) — ไม่มีรูป/โหลดไม่ได้ = ไอคอนกล่อง */
-function Thumb({ image, size }: { image?: string | null; size: number }) {
+function Thumb({ image, size, radius = 10 }: { image?: string | null; size: number; radius?: number | string }) {
   const P = usePal();
   const [bad, setBad] = useState(false);
   const src = image && !bad ? r2ImageUrl(image, Math.round(size * 1.5)) : null;
   return (
-    <div className="flex shrink-0 items-center justify-center overflow-hidden" style={{ width: size, height: size, borderRadius: 10, background: P.thumbBg, color: P.thumbIcon, marginRight: 14 }}>
+    <div className="flex shrink-0 items-center justify-center overflow-hidden" style={{ width: size, height: size, borderRadius: radius, background: P.thumbBg, color: P.thumbIcon, marginRight: 14 }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       {src ? <img src={src} alt="" loading="lazy" onError={() => setBad(true)} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Icon value="i:package" size={Math.round(size * 0.55)} />}
     </div>
@@ -212,11 +226,79 @@ const boxPx = (w: Pick<TvWidget, "h">) => w.h * TV_CELL_PX - 14 - 80;
 const fitList = (w: Pick<TvWidget, "h">, rowH: number) => Math.max(1, Math.floor((boxPx(w) + ROW_GAP) / (rowH + ROW_GAP)));
 const fitReady = (w: Pick<TvWidget, "h">, rowH: number) => Math.max(1, Math.floor((boxPx(w) - 40 + ROW_GAP) / (rowH + ROW_GAP)));
 const MAX_ROLL = 30;
+const MAX_FLIP = 60;
+/** แถบ "ชุด 1/3" ของกระดานพลิกสูง 30 → แถวต่อชุดที่พอดีกล่อง */
+const FLIP_HEAD = 30;
+const flipFit = (w: Pick<TvWidget, "h">, rowH: number) => Math.max(1, Math.floor((boxPx(w) - FLIP_HEAD + ROW_GAP) / (rowH + ROW_GAP)));
+
+/** ขนาดแถว (รูป · สูง · ตัวหนังสือ) ของกล่องรายการ / ปฏิทินแบบรายการ — ไม่ตั้งหน้าตาช่อง (rowFmt) = เท่าเดิมทุกพิกเซล */
+function rowSizing(w: Pick<TvWidget, "rowFmt">, M: ReturnType<typeof rowMetrics>, k: number, cols?: TvRowField[]) {
+  const f = w.rowFmt;
+  const base = cols ? (cols.includes("image") ? M.thumb || 40 : 0) : M.thumb;
+  const imgK = TV_SIZE_K[f?.image?.size ?? "m"];
+  const fs = Math.round(28 * k);
+  let rowH = Math.round(Math.max(M.list, base * imgK + 4) * k);
+  if (f && cols?.includes("title")) {
+    if (f.title?.lines === 2) rowH += Math.round(fs * TV_SIZE_K[f.title.size ?? "m"] * 1.15);
+    const under = (cols.includes("jobType") && f.jobType?.pos === "under") || (cols.includes("status") && f.status?.pos === "under");
+    if (under) rowH += Math.round(fs * 0.9);
+  }
+  return { thumb: Math.round(base * k * imgK), rowH, fs };
+}
+
+/** กระดานพลิกแบบสนามบิน — ชุดละ N แถว พลิกทุก X วิ · มุมขวาบน "ชุด 1/3" + แถบนับถอยหลังบาง ๆ
+ *  พลิก: ทีละแถวไล่กัน (transform rotateX · เบาเครื่อง) / ทีละตัวอักษร / จางเปลี่ยน · จอนิ่ง = ค้างชุดแรก · ประกาศด่วนขึ้น (hold) = หยุดพลิก
+ *  ธีมกระดานดำตัวเหลือง (flipBoard) · ห้าม flex gap (WebView เก่า) */
+function FlipBoard<T>({ sets, w, render, hold }: {
+  sets: T[][]; w: Pick<TvWidget, "flipStyle" | "flipSec" | "flipBoard">; hold?: boolean;
+  render: (item: T, i: number, x: { style?: CSSProperties; charDelay?: number }) => ReactNode;
+}) {
+  const L = useLook(), P = usePal();
+  const sec = w.flipSec ?? TV_FLIP_SEC_DEFAULT;
+  const style: TvFlipStyle = w.flipStyle ?? "row";
+  const n = sets.length;
+  const run = L.motion && n > 1 && !hold;
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    if (!run) return;
+    const t = setInterval(() => setI((x) => x + 1), sec * 1000);
+    return () => clearInterval(t);
+  }, [run, n, sec]);
+  const idx = n ? i % n : 0;
+  const board = !!w.flipBoard;
+  const x = (k: number): { style?: CSSProperties; charDelay?: number } => {
+    if (!L.motion || i === 0) return {};
+    if (style === "fade") return { style: { animation: "tvFadeIn .6s ease-out both" } };
+    if (style === "char") return { charDelay: k * 90 };
+    return { style: { animation: "tvFlipRow .55s ease-out both", animationDelay: `${k * 90}ms`, transformOrigin: "50% 0" } };
+  };
+  return (
+    <div className="flex h-full flex-col" style={board ? { background: "#0a0a0a", borderRadius: 12, padding: "4px 8px" } : undefined}>
+      {n > 1 && (
+        <div className="flex shrink-0 items-center justify-end" style={{ height: FLIP_HEAD }}>
+          <span className="tabular-nums" style={{ fontSize: 20, fontWeight: 600, marginRight: 10, color: board ? "#facc15" : P.sub }}>ชุด {idx + 1}/{n}</span>
+          <span style={{ display: "inline-block", width: 90, height: 4, borderRadius: 2, overflow: "hidden", background: board ? "rgba(250,204,21,0.25)" : "rgba(148,163,184,0.3)" }}>
+            <span key={i} style={{ display: "block", height: "100%", background: board ? "#facc15" : P.bar, transformOrigin: "left", animation: run ? `tvShrink ${sec}s linear both` : undefined }} />
+          </span>
+        </div>
+      )}
+      <div key={i} className="min-h-0 flex-1 overflow-hidden">{(sets[idx] ?? []).map((it, k) => render(it, k, x(k)))}</div>
+    </div>
+  );
+}
+
+/** ตัวหนังสือพลิกทีละตัว (กระดานพลิกแบบ "ทีละตัวอักษร") — สระ/วรรณยุกต์ไทยติดพยัญชนะ · ยาวเกิน 40 ตัว ตัวที่เหลือไม่พลิก */
+function FlipText({ text, delay }: { text: string; delay: number }) {
+  const cs = charClusters(text);
+  return <>{cs.slice(0, 40).map((c, i) => <span key={i} style={{ display: "inline-block", whiteSpace: "pre", animation: "tvFlipChar .35s ease-out both", animationDelay: `${delay + i * 22}ms` }}>{c}</span>)}{cs.length > 40 ? cs.slice(40).join("") : null}</>;
+}
 
 /** รายการเลื่อนขึ้นวน (ข้อเสนอ 5) — แถวเกินกล่อง + เปิดแอนิเมชัน = ต่อแถวซ้ำ 2 ชุดแล้วเลื่อนครึ่งหนึ่งวนไป · ไม่งั้นตัดเท่าที่พอดี */
-function Roll<T>({ items, fit, render }: { items: T[]; fit: number; render: (r: T, key: string) => ReactNode }) {
+function Roll<T>({ items, fit, render, force }: { items: T[]; fit: number; render: (r: T, key: string) => ReactNode; force?: boolean }) {
   const L = useLook();
-  if (!L.scroll || items.length <= fit) return <>{items.slice(0, fit).map((r, k) => render(r, `a${k}`))}</>;
+  // force = กล่องตั้ง "เลื่อนขึ้นช้า ๆ" เอง (ไม่ขึ้นกับสวิตช์เลื่อนวนของจอ แต่จอนิ่ง = ไม่เลื่อน)
+  const on = force === undefined ? L.scroll : force && L.motion;
+  if (!on || items.length <= fit) return <>{items.slice(0, fit).map((r, k) => render(r, `a${k}`))}</>;
   const list = items.slice(0, MAX_ROLL);
   return (
     <div style={{ animation: `tvRoll ${list.length * 3}s linear infinite` }}>
@@ -282,13 +364,22 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
     case "list": {
       const all = rowsFor(card, w);
       const cols = w.cols;
-      const thumb = cols ? (cols.includes("image") ? M.thumb || 40 : 0) : M.thumb;
-      const rowH = Math.round(Math.max(M.list, thumb + 4) * k);
+      const { thumb, rowH, fs } = rowSizing(w, M, k, cols);
       const fit = fitList(w, rowH);
+      if (!all.length) return shell(<Muted ok>{w.overdueOnly ? "ไม่มีงานเลยกำหนด" : "ไม่มีงานค้าง"}</Muted>);
+      const line = (r: StatusRow, key: string, x?: { style?: CSSProperties; charDelay?: number }) => (
+        <RowLine key={key} r={r} wide={w.w >= 8} alert={alert} h={rowH} thumb={thumb} cols={cols} fs={fs} fmt={w.rowFmt} board={!!w.flipBoard && w.listAnim === "flip"} style={x?.style} charDelay={x?.charDelay} />
+      );
+      // กระดานพลิกแบบสนามบิน: ชุดละ N แถว · งานเลยกำหนดติดบนทุกชุด
+      if (w.listAnim === "flip") {
+        const per = w.flipRows ?? flipFit(w, rowH);
+        return shell(<div className="h-full" style={{ paddingTop: 8 }}><FlipBoard sets={flipSets(all.slice(0, MAX_FLIP), per, isLateRow)} w={w} render={(r, i, x) => line(r, `${r.id}|${i}`, x)} /></div>);
+      }
+      // ว่าง = แบบเดิม (เลื่อนวนตามสวิตช์ของจอ) · scroll = เลื่อนขึ้นช้า ๆ เสมอ · none = นิ่ง
       // เลื่อนวน = เห็นครบทุกแถว (สูงสุด 30) · ไม่เลื่อน = ตามจำนวนที่ตั้ง (ไม่เกินที่กล่องพอดี)
-      const rows = L.scroll ? all : all.slice(0, Math.min(w.limit ?? 8, fit));
-      if (!rows.length) return shell(<Muted ok>{w.overdueOnly ? "ไม่มีงานเลยกำหนด" : "ไม่มีงานค้าง"}</Muted>);
-      return shell(<div style={{ paddingTop: 8 }}><Roll items={rows} fit={fit} render={(r, key) => <RowLine key={key} r={r} wide={w.w >= 8} alert={alert} h={rowH} thumb={Math.round(thumb * k)} cols={cols} fs={Math.round(28 * k)} />} /></div>);
+      const scrolls = w.listAnim ? w.listAnim === "scroll" && L.motion : L.scroll;
+      const rows = scrolls ? all : all.slice(0, Math.min(w.limit ?? 8, fit));
+      return shell(<div style={{ paddingTop: 8 }}><Roll items={rows} fit={fit} force={w.listAnim ? w.listAnim === "scroll" : undefined} render={(r, key) => line(r, key)} /></div>);
     }
     case "ready": {
       const rows = rowsFor(card, w);
@@ -480,38 +571,148 @@ function dueColor(P: TvPal, r: StatusRow, alert: boolean) {
 }
 
 /** แถบความคืบหน้า (ข้อเสนอ 7) — บาง ๆ ชิดล่างแถว · วิ่งตอนขึ้นจอ */
-function ProgressBar({ pct }: { pct: number }) {
+function ProgressBar({ pct, thick = 5, color }: { pct: number; thick?: number; color?: string }) {
   const L = useLook(), P = usePal();
-  return <div className="pointer-events-none" style={{ position: "absolute", left: 0, bottom: 0, height: 5, width: `${Math.max(3, Math.min(100, pct))}%`, background: P.bar, transformOrigin: "left", animation: L.motion ? "tvGrow 1.4s ease-out" : undefined }} />;
+  return <div className="pointer-events-none" style={{ position: "absolute", left: 0, bottom: 0, height: thick, width: `${Math.max(3, Math.min(100, pct))}%`, background: color ?? P.bar, transformOrigin: "left", animation: L.motion ? "tvGrow 1.4s ease-out" : undefined }} />;
 }
 
 /** แถวรายการ — cols = ช่องที่เลือกเอง (เรียงตามลำดับ) · ไม่ได้เลือก = แบบเดิม (ช่องตามความกว้างกล่อง) */
-function RowLine({ r, wide, alert, h, thumb, cols, fs = 28 }: { r: StatusRow; wide: boolean; alert: boolean; h: number; thumb: number; cols?: TvRowField[]; fs?: number }) {
+const sizeK = (s?: TvSize) => TV_SIZE_K[s ?? "m"];
+/** กระดานดำตัวเหลือง (ธีมกระดานพลิก) */
+const BOARD = { row: "#161616", late: "#3b0d0d", fg: "#facc15", sub: "#fde68a" };
+
+/** แถวรายการ — cols = ช่องที่เลือกเอง (เรียงตามลำดับ) · ไม่ได้เลือก = แบบเดิม (ช่องตามความกว้างกล่อง)
+ *  fmt = หน้าตาแต่ละช่อง (lib/tv-rows TvRowFmt · ว่าง = แบบเดิมทุกพิกเซล) · ช่องที่ตั้งตำแหน่ง (หน้าชื่อ/ต่อท้ายชื่อ/ใต้ชื่อ/ท้ายแถว) ไม่ตามลำดับที่ลาก
+ *  board = ธีมกระดานพลิกดำ-เหลือง · charDelay = พลิกทีละตัวอักษร (เริ่มที่ ms) */
+function RowLine({ r, wide, alert, h, thumb, cols, fs = 28, fmt, board, style, charDelay }: {
+  r: StatusRow; wide: boolean; alert: boolean; h: number; thumb: number; cols?: TvRowField[]; fs?: number;
+  fmt?: TvRowFmt; board?: boolean; style?: CSSProperties; charDelay?: number;
+}) {
   const L = useLook(), P = usePal();
+  const { jobColors } = useContext(RowCtx);
   const late = (r.daysOverdue ?? 0) > 0;
   const pill = P.pill[r.tone];
-  const sub = alert ? "#fee2e2" : P.sub;
+  const sub = alert ? "#fee2e2" : board ? BOARD.sub : P.sub;
   if (cols) {
+    const f = fmt ?? {};
     const hasTitle = cols.includes("title");
-    const cell = (f: TvRowField): ReactNode => {
-      switch (f) {
-        case "image": return thumb > 0 ? <Thumb key={f} image={r.image} size={thumb} /> : null;
-        case "code": return r.code ? <span key={f} className="shrink-0 font-semibold tabular-nums" style={{ marginRight: 16, fontFamily: P.mono ? MONO : undefined }}>{r.code}</span> : null;
-        case "title": return <span key={f} className="min-w-0 flex-1 truncate" style={{ marginRight: 8 }}>{r.title}{cols.includes("note") && r.note && <span style={{ color: sub }}> · {r.note}</span>}</span>;
-        case "note": return hasTitle || !r.note ? null : <span key={f} className="min-w-0 flex-1 truncate" style={{ color: sub, marginRight: 8 }}>{r.note}</span>;
-        case "owner": return r.owner ? <span key={f} className="shrink-0 truncate" style={{ maxWidth: "22%", marginLeft: 12, color: sub }}>{r.owner}</span> : null;
-        case "brand": return r.brand ? <span key={f} className="shrink-0 truncate" style={{ maxWidth: "18%", marginLeft: 12, color: sub }}>{r.brand}</span> : null;
-        case "status": return <span key={f} className="shrink-0 rounded-lg px-2" style={{ fontSize: Math.round(fs * 0.86), marginLeft: 12, background: alert ? "rgba(255,255,255,0.2)" : pill[0], color: alert ? "#fff" : pill[1] }}>{r.status}</span>;
-        case "due": return <span key={f} className="shrink-0 font-semibold" style={{ marginLeft: 12, color: dueColor(P, r, alert) }}>{dueText(r)}</span>;
-        case "qty": return r.qty != null ? <span key={f} className="shrink-0 tabular-nums" style={{ marginLeft: 12 }}>× {fmtN(r.qty)}</span> : null;
-        case "progress": return null;   // แถบบาง ๆ ชิดล่างแถว (วาดด้านล่าง)
+    const txt = (s: string) => (charDelay != null ? <FlipText text={s} delay={charDelay} /> : s);
+    // ตำแหน่งที่ตั้งเอง (ต้องมีชื่องาน · ไม่งั้นตามลำดับ) · ท้ายแถว = ใช้ได้เสมอ
+    const posOf = (k: TvRowField) => {
+      const p = k === "jobType" ? f.jobType?.pos : k === "status" ? f.status?.pos : undefined;
+      return p === "end" || hasTitle ? p : undefined;
+    };
+    const flow = cols.filter((k) => !posOf(k));
+    const at = (p: string) => cols.filter((k) => posOf(k) === p);
+    const pct = r.progress != null ? Math.max(0, Math.min(100, Math.round(r.progress))) : null;
+    const progStyle = f.progress?.style ?? "line";
+    const progColor = f.progress?.color ?? P.bar;
+    const showPct = f.progress?.showPct ?? (progStyle === "bar" || progStyle === "ring");
+    const cell = (k: TvRowField, place: "flow" | "before" | "after" | "under" | "end" = "flow"): ReactNode => {
+      const ml = place === "before" ? 0 : place === "under" ? 0 : 12;
+      const mr = place === "before" || place === "under" ? 10 : 0;
+      switch (k) {
+        case "image": {
+          const shape = f.image?.shape;
+          return thumb > 0 ? <Thumb key={k} image={r.image} size={thumb} radius={shape === "circle" ? "50%" : shape === "square" ? 3 : 10} /> : null;
+        }
+        case "code": return r.code ? <span key={k} className="shrink-0 font-semibold tabular-nums" style={{ marginRight: 16, fontSize: f.code?.size ? Math.round(fs * sizeK(f.code.size)) : undefined, fontFamily: P.mono || board ? MONO : undefined }}>{txt(r.code)}</span> : null;
+        case "title": return titleCell();
+        case "note": return hasTitle || !r.note ? null : <span key={k} className="min-w-0 flex-1 truncate" style={{ color: sub, marginRight: 8 }}>{r.note}</span>;
+        case "owner": {
+          if (!r.owner) return null;
+          if (f.owner?.style === "avatar") {
+            const d = Math.round(fs * 1.25);
+            return <span key={k} title={r.owner} className="flex shrink-0 items-center justify-center font-semibold" style={{ width: d, height: d, borderRadius: "50%", marginLeft: ml, marginRight: mr, fontSize: Math.round(d * 0.42), background: board ? "#facc15" : "#475569", color: board ? "#111" : "#fff" }}>{initialsOf(r.owner)}</span>;
+          }
+          return <span key={k} className="shrink-0 truncate" style={{ maxWidth: "22%", marginLeft: 12, color: sub }}>{r.owner}</span>;
+        }
+        case "brand": return r.brand ? <span key={k} className="shrink-0 truncate" style={{ maxWidth: "18%", marginLeft: 12, color: sub }}>{r.brand}</span> : null;
+        case "jobType": {
+          if (!r.jobType) return null;
+          const c = jobColorOf(r.jobType.key, jobColors);
+          const jfs = Math.round(fs * 0.75 * sizeK(f.jobType?.size));
+          const st = f.jobType?.style ?? "chip";
+          if (st === "chip") return <span key={k} className="shrink-0 whitespace-nowrap rounded-lg font-semibold" style={{ marginLeft: ml, marginRight: mr, padding: "1px 10px", fontSize: jfs, background: c, color: "#fff" }}>{r.jobType.label}</span>;
+          if (st === "text") return <span key={k} className="shrink-0 whitespace-nowrap font-semibold" style={{ marginLeft: ml, marginRight: mr, fontSize: jfs, color: alert ? "#fff" : c }}>{r.jobType.label}</span>;
+          return (
+            <span key={k} className="flex shrink-0 items-center whitespace-nowrap" style={{ marginLeft: ml, marginRight: mr, fontSize: jfs, color: sub }}>
+              <span style={{ display: "inline-block", width: Math.round(jfs * 0.7), height: Math.round(jfs * 0.7), borderRadius: "50%", background: c, marginRight: 6 }} />{r.jobType.label}
+            </span>
+          );
+        }
+        case "status": {
+          const st = f.status?.style ?? "pill";
+          const sk = sizeK(f.status?.size);
+          if (st === "pill") return <span key={k} className="shrink-0 whitespace-nowrap rounded-lg px-2" style={{ fontSize: Math.round(fs * 0.86 * sk), marginLeft: ml, marginRight: mr, background: alert ? "rgba(255,255,255,0.2)" : pill[0], color: alert ? "#fff" : pill[1] }}>{r.status}</span>;
+          if (st === "tag") return <span key={k} className="shrink-0 whitespace-nowrap" style={{ fontSize: Math.round(fs * 0.66 * sk), marginLeft: ml, marginRight: mr, padding: "0 6px", borderRadius: 6, boxShadow: `inset 0 0 0 2px ${alert ? "#fff" : TONE_HEX[r.tone]}`, color: alert ? "#fff" : board ? BOARD.fg : TONE_HEX[r.tone] }}>{r.status}</span>;
+          if (st === "dot") {
+            const d = Math.round(fs * 0.5 * sk);
+            return <span key={k} title={r.status} className="flex shrink-0 items-center whitespace-nowrap" style={{ marginLeft: ml, marginRight: mr, fontSize: Math.round(fs * 0.7 * sk), color: sub }}><span style={{ display: "inline-block", width: d, height: d, borderRadius: "50%", background: TONE_HEX[r.tone], marginRight: 6 }} />{r.status}</span>;
+          }
+          return <span key={k} className="shrink-0 whitespace-nowrap font-semibold" style={{ marginLeft: ml, marginRight: mr, fontSize: Math.round(fs * 0.8 * sk), color: alert ? "#fff" : board ? BOARD.fg : TONE_HEX[r.tone] }}>{r.status}</span>;
+        }
+        case "due": {
+          const ds = f.due?.style ?? "rel";
+          const date = dueDateText(r.due);
+          const t = ds === "date" ? date || dueText(r) : ds === "both" && date ? `${dueText(r)} · ${date}` : dueText(r);
+          return <span key={k} className="shrink-0 whitespace-nowrap font-semibold" style={{ marginLeft: 12, fontSize: f.due?.size ? Math.round(fs * sizeK(f.due.size)) : undefined, color: dueColor(P, r, alert) }}>{t}</span>;
+        }
+        case "qty": return r.qty != null ? <span key={k} className="shrink-0 tabular-nums" style={{ marginLeft: 12 }}>× {fmtN(r.qty)}</span> : null;
+        case "progress": {
+          if (pct == null || progStyle === "line") return progStyle === "line" && showPct && pct != null ? <span key={k} className="shrink-0 tabular-nums" style={{ marginLeft: 12, color: sub, fontSize: Math.round(fs * 0.8) }}>{pct}%</span> : null;
+          const pctTxt = <span className="tabular-nums" style={{ marginLeft: 8, fontSize: Math.round(fs * 0.8), color: sub }}>{pct}%</span>;
+          if (progStyle === "pct") return <span key={k} className="shrink-0 tabular-nums font-semibold" style={{ marginLeft: 12, color: alert ? "#fff" : progColor }}>{pct}%</span>;
+          if (progStyle === "bar") {
+            const th = f.progress?.thick ?? 10;
+            return (
+              <span key={k} className="flex shrink-0 items-center" style={{ marginLeft: 12 }}>
+                <span style={{ display: "inline-block", width: Math.round(fs * 4), height: th, borderRadius: th, overflow: "hidden", background: "rgba(148,163,184,0.3)" }}>
+                  <span style={{ display: "block", height: "100%", width: `${Math.max(3, pct)}%`, background: alert ? "#fff" : progColor, transformOrigin: "left", animation: L.motion ? "tvGrow 1.4s ease-out" : undefined }} />
+                </span>{showPct && pctTxt}
+              </span>
+            );
+          }
+          const d = Math.round(fs * 1.3), sw = Math.min(d / 3, f.progress?.thick ?? 5), rad = (d - sw) / 2, C = 2 * Math.PI * rad;
+          return (
+            <span key={k} className="flex shrink-0 items-center" style={{ marginLeft: 12 }}>
+              <svg width={d} height={d} style={{ transform: "rotate(-90deg)" }}>
+                <circle cx={d / 2} cy={d / 2} r={rad} fill="none" stroke="rgba(148,163,184,0.3)" strokeWidth={sw} />
+                <circle cx={d / 2} cy={d / 2} r={rad} fill="none" stroke={alert ? "#fff" : progColor} strokeWidth={sw} strokeLinecap="round" strokeDasharray={`${(C * pct) / 100} ${C}`} />
+              </svg>{showPct && pctTxt}
+            </span>
+          );
+        }
       }
     };
+    const titleCell = (): ReactNode => {
+      const tf = f.title;
+      const before = at("before"), after = at("after"), under = at("under");
+      const note = cols.includes("note") && r.note ? <span style={{ color: sub, fontWeight: 400 }}> · {r.note}</span> : null;
+      // ไม่ตั้งอะไรเลย = แบบเดิม
+      if (!tf && !before.length && !after.length && !under.length) return <span key="title" className="min-w-0 flex-1 truncate" style={{ marginRight: 8 }}>{txt(r.title)}{note}</span>;
+      const two = tf?.lines === 2;
+      const tStyle: CSSProperties = {
+        fontSize: tf?.size ? Math.round(fs * sizeK(tf.size)) : undefined, fontWeight: tf?.bold ? 700 : undefined, color: alert ? undefined : tf?.color,
+        ...(two ? { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", whiteSpace: "normal", lineHeight: 1.15, overflow: "hidden" } : {}),
+      };
+      return (
+        <div key="title" className="min-w-0 flex-1" style={{ marginRight: 8 }}>
+          <div className="flex min-w-0 items-center">
+            {before.map((k) => cell(k, "before"))}
+            <span className={`min-w-0 ${two ? "" : "truncate"}`} style={tStyle}>{txt(r.title)}{note}</span>
+            {after.map((k) => cell(k, "after"))}
+          </div>
+          {under.length > 0 && <div className="flex min-w-0 items-center overflow-hidden" style={{ marginTop: 2 }}>{under.map((k) => cell(k, "under"))}</div>}
+        </div>
+      );
+    };
     return (
-      <div className="relative flex items-center overflow-hidden rounded-xl px-3" style={{ height: h, fontSize: fs, marginBottom: ROW_GAP, background: alert ? ALERT_ROW : late ? P.rowLate : P.row }}>
-        {cols.map(cell)}
+      <div className="relative flex items-center overflow-hidden rounded-xl px-3" style={{ height: h, fontSize: fs, marginBottom: ROW_GAP, background: alert ? ALERT_ROW : board ? (late ? BOARD.late : BOARD.row) : late ? P.rowLate : P.row, ...(board ? { color: BOARD.fg, fontFamily: MONO } : {}), ...style }}>
+        {flow.map((k) => cell(k))}
         {!hasTitle && !(cols.includes("note") && r.note) && <span className="flex-1" />}
-        {cols.includes("progress") && r.progress != null && <ProgressBar pct={r.progress} />}
+        {at("end").map((k) => cell(k, "end"))}
+        {cols.includes("progress") && pct != null && progStyle === "line" && <ProgressBar pct={r.progress ?? 0} thick={f.progress?.thick} color={f.progress?.color} />}
       </div>
     );
   }
@@ -560,20 +761,60 @@ function ReadyCol({ label, n, rows, fit, tone, alert }: { label: string; n: numb
 const CAL_DOW = ["จ", "อ", "พ", "พฤ", "ศ", "ส", "อา"];
 const CAL_TODAY = "#0ea5e9", CAL_LATE = "#ef4444";
 function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[]; now: Date; alert: boolean }) {
+  const L = useLook();
+  const { hold } = useContext(RowCtx);
+  const look = w.calLook ?? "grid";
+  // สลับเองทุก 1 นาที (จอนิ่ง/หน้าจัดจอตอนหยุด = โชว์ตาราง)
+  const [swapList, setSwapList] = useState(false);
+  useEffect(() => {
+    if (look !== "swap" || !L.motion) { setSwapList(false); return; }
+    const t = setInterval(() => setSwapList((x) => !x), TV_CAL_SWAP_SEC * 1000);
+    return () => clearInterval(t);
+  }, [look, L.motion]);
+  const paused = !!hold && w.calHold !== false;
+  if (look === "list" || (look === "swap" && swapList)) return <CalList w={w} rows={rows} now={now} alert={alert} paused={paused} />;
+  return <CalGrid w={w} rows={rows} now={now} alert={alert} paused={paused} />;
+}
+
+/** วนทีละขั้นทุก sec วินาที (run=false = ค้างขั้นที่ 0) */
+function useStep(count: number, sec: number, run: boolean): number {
+  const [s, setS] = useState(0);
+  useEffect(() => {
+    setS(0);
+    if (!run || count < 2) return;
+    const t = setInterval(() => setS((x) => (x + 1) % count), sec * 1000);
+    return () => clearInterval(t);
+  }, [count, sec, run]);
+  return count ? s % count : 0;
+}
+
+function CalGrid({ w, rows, now, alert, paused }: { w: TvWidget; rows: StatusRow[]; now: Date; alert: boolean; paused: boolean }) {
   const P = usePal(), L = useLook();
   const qtyPct = (w.calQty ?? 70) / 100;
   const mode = w.calMode ?? "month";
   const days = calendarDays(now, mode);
   const { byDay, before } = bucketByDue(rows, days);
   const weeks = days.length / 7;
+  const anim = w.calAnim ?? "spot";
+  // แผงข้าง / แถบล่าง = ตารางเล็กลง (คิดขนาดรูปจากพื้นที่ที่เหลือ)
+  const side = anim === "side", strip = anim === "strip";
+  const fitW: TvWidget = side ? { ...w, w: w.w * 0.7 } : strip ? { ...w, h: Math.max(2, w.h * 0.7) } : w;
   // ขนาดช่องวัน → ขนาดรูป (lib calendarFit · ตัวหนังสือไม่พอที่ = ซ่อนเอง)
-  const fit = calendarFit(w, weeks);
+  const fit = calendarFit(fitW, weeks);
   const TOP = CAL_TOP_PX, DOWH = fit.dowH, DATE = fit.dateH, textFs = fit.textFs;
   const cw: TvWidget = fit.text ? w : { ...w, showCode: false, showName: false };
   const head = mode === "month"
     ? now.toLocaleDateString("th-TH", { month: "long", year: "numeric", timeZone: "Asia/Bangkok" })
     : `สัปดาห์ ${days[0].day} ${TH_MON[days[0].month]} – ${days[6].day} ${TH_MON[days[6].month]}`;
   const lateBefore = before.filter((r) => (r.daysOverdue ?? -1) > 0);
+  // วันที่วนโชว์ (เริ่มวันนี้ · near = วันนี้+7 + วันที่เลยกำหนด) · ป๊อป/ไฮไลต์/มุม มีช่วงพักโชว์ปฏิทินเต็ม
+  const order = calCycleDays(days, byDay, now, !!w.calNear);
+  const panel = side || strip;
+  const animOn = L.motion && anim !== "none" && !alert;
+  const rest = panel ? 0 : SPOT_REST;
+  const step = useStep(order.length ? order.length + rest : 0, w.calSpeed ?? SPOT_SEC, animOn && !paused);
+  const focus = order.length && step < order.length && (animOn || panel) ? order[step] : null;
+  const glowDay = anim === "glow" && animOn ? focus?.ymd : null;
   const cell = (d: TvCalDay) => {
     const items = byDay.get(d.ymd) ?? [];
     const late = items.some((r) => (r.daysOverdue ?? -1) > 0);
@@ -582,12 +823,15 @@ function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[];
     const extra = items.length - shown.length;
     const opacity = !d.inMonth ? 0.3 : d.isPast ? (late ? 0.9 : 0.4) : 1;
     const border = d.isToday ? CAL_TODAY : late ? CAL_LATE : null;
+    const glow = glowDay === d.ymd;
+    const gc = d.isToday ? CAL_TODAY : late ? CAL_LATE : "#38bdf8";
     return (
-      <div key={d.ymd} className="min-w-0 flex-1" style={{ padding: 3 }}>
+      <div key={d.ymd} className="min-w-0 flex-1" style={{ padding: 3, ...(anim === "glow" ? { position: "relative", zIndex: glow ? 3 : 1 } : {}) }}>
         <div className="relative h-full overflow-hidden rounded-xl" style={{
-          padding: "4px 6px 6px", opacity,
+          padding: "4px 6px 6px", opacity: glow ? 1 : opacity,
           background: alert ? "rgba(255,255,255,0.14)" : items.length ? P.calItem : P.calEmpty,
-          boxShadow: border ? `inset 0 0 0 4px ${border}` : undefined,
+          boxShadow: glow ? `inset 0 0 0 4px ${gc}, 0 0 26px 6px ${gc}` : border ? `inset 0 0 0 4px ${border}` : undefined,
+          ...(anim === "glow" ? { transform: glow ? "scale(1.07)" : "scale(1)", transition: "transform .45s ease-out, box-shadow .45s ease-out" } : {}),
         }}>
           <div className="flex items-center font-semibold tabular-nums" style={{ height: DATE, fontSize: mode === "month" ? 26 : 30, lineHeight: 1 }}>
             <span className="rounded-lg" style={d.isToday ? { background: CAL_TODAY, color: "#fff", padding: "2px 8px" } : undefined}>
@@ -606,10 +850,8 @@ function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[];
       </div>
     );
   };
-  const spotOn = L.motion && (w.calAnim ?? "spot") === "spot" && !alert;
-  return (
-    <div className="relative flex h-full flex-col" style={{ paddingTop: 6 }}>
-      {spotOn && <CalSpotlight days={days} byDay={byDay} w={w} qtyPct={qtyPct} />}
+  const grid = (
+    <>
       <div className="flex shrink-0 items-center" style={{ height: TOP }}>
         <span className="shrink-0 font-semibold" style={{ fontSize: 28, color: alert ? "#fff" : P.text }}>{head}</span>
         {lateBefore.length > 0 && (
@@ -628,6 +870,97 @@ function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[];
           <div key={wk} className="flex min-h-0 flex-1">{days.slice(wk * 7, wk * 7 + 7).map(cell)}</div>
         ))}
       </div>
+    </>
+  );
+  const items = focus ? byDay.get(focus.ymd) ?? [] : [];
+  if (side) {
+    return (
+      <div className="relative flex h-full" style={{ paddingTop: 6 }}>
+        <div className="flex h-full min-w-0 flex-col" style={{ width: "70%" }}>{grid}</div>
+        <div className="min-w-0 flex-1" style={{ marginLeft: 12 }}><CalFocus d={focus} items={items} w={w} qtyPct={qtyPct} mode="side" size={Math.round(Math.max(70, Math.min(150, (w.w * CELL_W * 0.3 - 70) / 2)))} /></div>
+      </div>
+    );
+  }
+  if (strip) {
+    return (
+      <div className="relative flex h-full flex-col" style={{ paddingTop: 6 }}>
+        <div className="flex min-h-0 flex-col" style={{ height: "70%" }}>{grid}</div>
+        <div className="min-h-0 flex-1" style={{ marginTop: 8 }}><CalFocus d={focus} items={items} w={w} qtyPct={qtyPct} mode="strip" size={Math.round(Math.max(50, Math.min(150, w.h * CELL_H * 0.3 - 70)))} /></div>
+      </div>
+    );
+  }
+  return (
+    <div className="relative flex h-full flex-col" style={{ paddingTop: 6 }}>
+      {anim === "spot" && focus && <CalSpotlight d={focus} byDay={byDay} w={w} qtyPct={qtyPct} />}
+      {anim === "corner" && focus && (
+        <div key={focus.ymd} style={{ position: "absolute", right: 6, bottom: 6, width: "36%", height: "44%", zIndex: 5, animation: "tvSpotIn .35s ease-out" }}>
+          <CalFocus d={focus} items={items} w={w} qtyPct={qtyPct} mode="corner" size={Math.round(Math.max(56, Math.min(130, w.h * CELL_H * 0.44 - 110)))} />
+        </div>
+      )}
+      {grid}
+    </div>
+  );
+}
+
+/** รายละเอียดวันที่กำลังวน — แผงข้าง / แถบล่าง / การ์ดมุม (เบา: เปลี่ยนวัน = จางเข้า) */
+function CalFocus({ d, items, w, qtyPct, mode, size }: { d: TvCalDay | null; items: StatusRow[]; w: TvWidget; qtyPct: number; mode: "side" | "strip" | "corner"; size: number }) {
+  const P = usePal();
+  const box: CSSProperties = { height: "100%", borderRadius: 18, background: P.calItem, overflow: "hidden", padding: mode === "strip" ? "8px 14px" : "10px 14px", ...(mode === "corner" ? { background: P.card, boxShadow: "0 0 0 4px #38bdf8, 0 14px 40px rgba(0,0,0,0.45)" } : {}) };
+  if (!d) return <div className="flex items-center justify-center text-center" style={{ ...box, fontSize: 24, color: P.sub }}>ไม่มีงานในช่วงนี้</div>;
+  const late = items.some(isLateRow);
+  const max = mode === "corner" ? 3 : mode === "strip" ? 8 : 6;
+  const shown = items.slice(0, max);
+  const more = items.length - shown.length;
+  const headEl = (
+    <div className="shrink-0" style={{ color: P.text, ...(mode === "strip" ? { width: 150, marginRight: 16 } : { marginBottom: 8 }) }}>
+      <span className="font-bold tabular-nums" style={{ fontSize: mode === "corner" ? 40 : 52, lineHeight: 1 }}>{d.day}</span>
+      <span style={{ fontSize: 24, color: P.sub, marginLeft: 8 }}>{CAL_DOW[d.dow]} · {TH_MON[d.month]}</span>
+      <div style={{ fontSize: 22, color: d.isToday ? CAL_TODAY : late ? CAL_LATE : P.sub }}>{d.isToday ? "ส่งวันนี้" : late ? "เลยกำหนด" : "ต้องส่ง"} {items.length} งาน</div>
+    </div>
+  );
+  return (
+    <div key={d.ymd} className={mode === "strip" ? "flex items-center" : "flex flex-col"} style={{ ...box, animation: mode === "corner" ? undefined : "tvFadeIn .4s ease-out" }}>
+      {headEl}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-wrap items-start overflow-hidden">
+        {shown.map((r) => <div key={r.id} style={{ marginBottom: 6 }}><SpotItem r={r} size={size} w={w} qtyPct={qtyPct} gap={10} /></div>)}
+        {more > 0 && <div className="shrink-0 self-center font-bold" style={{ fontSize: 32, color: P.sub }}>+{more}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** ปฏิทินแบบรายการตามวัน — เลยกำหนดอยู่บนสุด แล้วเรียงตามวันครบ · แถว/ช่อง/หน้าตาชุดเดียวกับกล่องรายการ
+ *  แอนิเมชัน: กระดานพลิก (ค่าเริ่ม) / เลื่อนขึ้นช้า ๆ / นิ่ง */
+function CalList({ w, rows, now, alert, paused }: { w: TvWidget; rows: StatusRow[]; now: Date; alert: boolean; paused: boolean }) {
+  const L = useLook(), P = usePal();
+  const k = TV_FONT_SCALE[w.font ?? "m"].k;
+  const days = calendarDays(now, w.calMode ?? "month");
+  const lines = calListLines(rows, now, days[days.length - 1].ymd, !!w.calNear);
+  const cols = w.cols ?? NEW_LIST_FIELDS;
+  const { thumb, rowH, fs } = rowSizing(w, rowMetrics(L), k, cols);
+  if (!lines.length) return <Muted ok>ไม่มีงานที่ต้องส่งในช่วงนี้</Muted>;
+  const headH = Math.round(30 * k);
+  const anim = w.listAnim ?? "flip";
+  const fitN = Math.max(1, Math.floor((boxPx(w) - (anim === "flip" ? FLIP_HEAD : 0) + ROW_GAP) / (rowH + ROW_GAP + headH * 0.5)));
+  const per = w.flipRows ?? fitN;
+  const board = !!w.flipBoard && anim === "flip";
+  const one = (ln: TvCalLine, prev: TvCalLine | undefined, key: string, x?: { style?: CSSProperties; charDelay?: number }) => (
+    <div key={key} style={x?.style}>
+      {(!prev || prev.g !== ln.g) && (
+        <div className="truncate font-semibold" style={{ height: headH, lineHeight: `${headH}px`, fontSize: Math.round(22 * k), color: alert ? "#fff" : ln.late ? CAL_LATE : board ? BOARD.fg : P.sub }}>{ln.label}</div>
+      )}
+      <RowLine r={ln.r} wide={w.w >= 8} alert={alert} h={rowH} thumb={thumb} cols={cols} fs={fs} fmt={w.rowFmt} board={board} charDelay={x?.charDelay} />
+    </div>
+  );
+  if (anim === "flip") {
+    // หัววันที่ขึ้นที่แถวแรกของชุด และเมื่อวันเปลี่ยน
+    const sets = flipSets(lines.slice(0, MAX_FLIP), per, (l) => l.late).map((s) => s.map((ln, i) => ({ ln, prev: s[i - 1] })));
+    return <div className="h-full" style={{ paddingTop: 6 }}><FlipBoard sets={sets} w={w} hold={paused} render={(x, i, a) => one(x.ln, x.prev, `${x.ln.r.id}|${i}`, a)} /></div>;
+  }
+  const list = anim === "scroll" ? lines.slice(0, MAX_ROLL) : lines.slice(0, per);
+  return (
+    <div style={{ paddingTop: 6 }}>
+      <Roll items={list.map((ln, i) => ({ ln, prev: list[i - 1] }))} fit={per} force={anim === "scroll" && !paused} render={(x, key) => one(x.ln, x.prev, key)} />
     </div>
   );
 }
@@ -660,20 +993,9 @@ function CalItem({ r, size, itemW, w, fs, badge, alert, qtyPct = 0.7 }: { r: Sta
 
 /** ปฏิทินแบบ B (เจ้าของเลือก 2026-12-08): ขยายเด่นทีละวันที่มีงาน ทุก 3 วิ — รูปใหญ่ จำนวนเล็กข้างล่าง · ครบรอบพักโชว์ปฏิทินเต็ม 6 วิ */
 const SPOT_SEC = 3, SPOT_REST = 2;
-function CalSpotlight({ days, byDay, w, qtyPct }: { days: TvCalDay[]; byDay: Map<string, StatusRow[]>; w: TvWidget; qtyPct: number }) {
+//   ลำดับวัน + จังหวะวน (เร็ว 3/5/8 วิ · เฉพาะวันใกล้ ๆ) อยู่ที่ CalGrid (lib/tv-rows calCycleDays) — ที่นี่วาดการ์ดของวันที่ได้รับ
+function CalSpotlight({ d, byDay, w, qtyPct }: { d: TvCalDay; byDay: Map<string, StatusRow[]>; w: TvWidget; qtyPct: number }) {
   const P = usePal();
-  // วันที่มีงาน เริ่มจากวันนี้ (วันที่ผ่านไปแล้วต่อท้าย)
-  const list = days.filter((d) => d.inMonth && (byDay.get(d.ymd)?.length ?? 0) > 0);
-  const start = list.findIndex((d) => !d.isPast || d.isToday);
-  const order = start > 0 ? [...list.slice(start), ...list.slice(0, start)] : list;
-  const [step, setStep] = useState(0);
-  useEffect(() => {
-    if (!order.length) return;
-    const t = setInterval(() => setStep((s) => (s + 1) % (order.length + SPOT_REST)), SPOT_SEC * 1000);
-    return () => clearInterval(t);
-  }, [order.length]);
-  if (!order.length || step >= order.length) return null;
-  const d = order[step];
   const items = (byDay.get(d.ymd) ?? []).slice(0, 5);
   const more = (byDay.get(d.ymd)?.length ?? 0) - items.length;
   const size = items.length <= 2 ? 300 : items.length === 3 ? 240 : 190;
@@ -693,13 +1015,13 @@ function CalSpotlight({ days, byDay, w, qtyPct }: { days: TvCalDay[]; byDay: Map
     </div>
   );
 }
-function SpotItem({ r, size, w, qtyPct }: { r: StatusRow; size: number; w: TvWidget; qtyPct: number }) {
+function SpotItem({ r, size, w, qtyPct, gap = 20 }: { r: StatusRow; size: number; w: TvWidget; qtyPct: number; gap?: number }) {
   const P = usePal();
   const [bad, setBad] = useState(false);
   const src = r.image && !bad ? r2ImageUrl(r.image, Math.round(size * 1.3)) : null;
   const name = r.title.replace(/\s×\s[\d,.]+$/, "");
   return (
-    <div className="shrink-0 text-center" style={{ width: size, marginRight: 20 }}>
+    <div className="shrink-0 text-center" style={{ width: size, marginRight: gap }}>
       <div className="overflow-hidden" style={{ width: size, height: size, borderRadius: 18, background: P.thumbBg, color: P.text }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {src ? <img src={src} alt="" onError={() => setBad(true)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
@@ -780,7 +1102,9 @@ export function ScanLayer() {
 }
 
 /** จอเต็ม 1 แผนก (หัว + widget ทั้งหมด) — ใช้ใน TvStage · look = หน้าตา/แอนิเมชันของจอนี้ (ไม่ส่ง = ขาวนิ่งแบบเดิม) */
-export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look, today, qr, noHeader, page }: {
+export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look, today, qr, noHeader, page, jobColors, hold }: {
+  /** สีประเภทงาน (ค่าตั้งทีวี) · hold = มีประกาศด่วนขึ้นจอ → ปฏิทินหยุดวน */
+  jobColors?: Record<string, string> | null; hold?: boolean;
   title: string; icon?: string; widgets: TvWidget[]; summary: DeptSummary | null; now: Date; updatedAt?: string | null; headerExtra?: ReactNode; look?: TvLookFlags;
   /** ยอดวันนี้ (กล่องเป้า) · qr = ลิงก์เต็มที่หัวจอ (หน้าสถานะแผนก) */
   today?: TvTodayCounts; qr?: string | null;
@@ -795,6 +1119,7 @@ export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, he
     <TvLookProvider look={L}>
       <QrCtx.Provider value={qr ?? null}>
       <TodayCtx.Provider value={today ?? NO_TODAY}>
+      <RowCtx.Provider value={{ jobColors, hold }}>
       <div className="overflow-hidden" style={{ ...FILL, background: P.page, fontFamily: P.skin.font ?? "inherit" }}>
         <TvBackdrop pal={P} />
         <TvLookStyles />
@@ -806,6 +1131,7 @@ export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, he
         </TvPageLayer>
         {L.scan && <ScanLayer />}
       </div>
+      </RowCtx.Provider>
       </TodayCtx.Provider>
       </QrCtx.Provider>
     </TvLookProvider>

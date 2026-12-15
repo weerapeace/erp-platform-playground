@@ -461,7 +461,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
             <TvScreenView
               title={cur.label} icon={cur.icon} widgets={multiPage ? pageWidgets(cur.layout, pg) : cur.layout.widgets} summary={cur.summary} now={now} look={deptLook}
               page={{ key: `${cur.dept}|${pg}`, transition: pages[pg].transition, animate: pageAnim }}
-              today={feed.today} qr={absoluteUrl(`/status/${cur.dept}`)}
+              today={feed.today} qr={absoluteUrl(`/status/${cur.dept}`)} jobColors={settings.jobColors} hold={urgents.length > 0}
               updatedAt={updatedAt} noHeader={head.on}
               headerExtra={paused || pageChip ? <>{paused ? <span className="flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1 text-slate-900" style={{ fontSize: 28, fontWeight: 600 }}><Icon value="i:hourglass" size={30} />หยุดอยู่</span> : null}{pageChip}</> : null}
             />

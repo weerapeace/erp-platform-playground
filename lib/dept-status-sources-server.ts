@@ -446,15 +446,20 @@ const TASK_STATUS: { key: string; label: string; tone: StatusCount["tone"] }[] =
   { key: "ready", label: "พร้อมทำ", tone: "neutral" },
   { key: "backlog", label: "รอคิว", tone: "muted" },
 ];
+/** ป้ายประเภทงาน (erp_creative_options kind=task_type · key → label) — อ่านไม่ได้ = ว่าง (โชว์ key แทน) */
+async function taskTypeLabels(admin: Admin): Promise<Map<string, string>> {
+  const { data } = await admin.from("erp_creative_options").select("key, label").eq("kind", "task_type");
+  return new Map(((data ?? []) as { key: string; label: string | null }[]).map((o) => [o.key, o.label || o.key]));
+}
 /** งานสร้างสรรค์/สินค้าที่ยังไม่จบ (กระดาน WIP) — คนทำ = ผู้รับงาน (ตัวเดียวกับรายการงาน) · คืบหน้า = ความพร้อมสินค้า x/8 */
 async function creativeTasks({ admin }: { admin: Admin }): Promise<SourceResult> {
   const { data, error } = await admin.from("erp_creative_tasks")
-    .select("id, task_no, title, status, due_date, readiness_done, readiness_total, brand:brands!brand_id(name)")
+    .select("id, task_no, title, status, task_type, due_date, readiness_done, readiness_total, brand:brands!brand_id(name)")
     .eq("is_active", true).in("status", TASK_STATUS.map((s) => s.key)).limit(3000);
   if (error) throw new Error(error.message);
-  type T = { id: string; task_no: string | null; title: string | null; status: string; due_date: string | null; readiness_done: number | null; readiness_total: number | null; brand: { name: string } | { name: string }[] | null };
+  type T = { id: string; task_no: string | null; title: string | null; status: string; task_type: string | null; due_date: string | null; readiness_done: number | null; readiness_total: number | null; brand: { name: string } | { name: string }[] | null };
   const list = (data ?? []) as T[];
-  const asg = await taskAssigneesMap(admin, list.map((t) => t.id));
+  const [asg, typeLabels] = await Promise.all([taskAssigneesMap(admin, list.map((t) => t.id)), taskTypeLabels(admin)]);
   const today = bkkToday();
   const rows: StatusRow[] = list.map((t) => {
     const st = TASK_STATUS.find((s) => s.key === t.status)!;
@@ -466,6 +471,7 @@ async function creativeTasks({ admin }: { admin: Admin }): Promise<SourceResult>
       due, daysOverdue: daysOverdue(due, today),
       progress: t.readiness_total ? Math.round(((t.readiness_done ?? 0) / t.readiness_total) * 100) : null,
       href: `/tasks?task=${t.id}`, brand: one(t.brand)?.name ?? null,
+      jobType: t.task_type ? { key: t.task_type, label: typeLabels.get(t.task_type) ?? t.task_type } : null,
     };
   });
   const counts = TASK_STATUS.map((s) => ({ key: s.key, label: s.label, n: list.filter((t) => t.status === s.key).length, tone: s.tone })).filter((c) => c.n > 0);

@@ -9,6 +9,7 @@ import { bangkokClock } from "@/lib/discord-events";
 import { DEFAULT_CUSTOM_THEME, cleanCdStyle, cleanCustomTheme, cleanDeco, cleanThemeKey, isThemeKey, type TvCdStyle, type TvCustomTheme, type TvDeco, type TvThemeKey } from "@/lib/tv-themes";
 import { cleanHandoff, type TvHandoff } from "@/lib/tv-handoff";
 import { cleanClock, cleanShift, DEFAULT_TV_SHIFT, type TvClock, type TvClockFormat, type TvShift } from "@/lib/tv-clock";
+import { cleanJobColors, cleanRowFmt, TV_CAL_ANIMS, TV_CAL_LOOKS, TV_FLIP_STYLES, TV_LIST_ANIMS, type TvCalAnim, type TvCalLook, type TvFlipStyle, type TvListAnim, type TvRowFmt } from "@/lib/tv-rows";
 import { DEPARTMENTS, deptByKey, sortRows, type DeptKey, type DeptSummary, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
 
 export const TV_COLS = 16;
@@ -29,11 +30,16 @@ export const TV_GOAL_SOURCES: Record<TvGoalSource, { label: string; unit: string
 export type TvGoalKey = TvGoalSource | `${TvGoalSource}_docs`;
 export type TvTodayCounts = Partial<Record<TvGoalKey, number>>;
 /** ช่องที่โชว์ในแถวตาราง (เลือก + เรียงได้ต่อกล่อง · ว่าง = แบบเดิม) */
-export type TvRowField = "image" | "code" | "title" | "note" | "owner" | "status" | "due" | "qty" | "progress" | "brand";
+export type TvRowField = "image" | "code" | "title" | "note" | "owner" | "status" | "due" | "qty" | "progress" | "brand" | "jobType";
 export const TV_ROW_FIELDS: [TvRowField, string][] = [
   ["image", "รูปสินค้า"], ["code", "รหัส"], ["title", "ชื่องาน"], ["note", "หมายเหตุ"], ["owner", "คนทำ"],
-  ["status", "สถานะ"], ["due", "กำหนดส่ง"], ["qty", "จำนวน"], ["progress", "ความคืบหน้า"], ["brand", "แบรนด์"],
+  ["status", "สถานะ"], ["due", "กำหนดส่ง"], ["qty", "จำนวน"], ["progress", "ความคืบหน้า"], ["brand", "แบรนด์"], ["jobType", "ประเภทงาน"],
 ];
+export const TV_ROW_FIELD_EN: Record<TvRowField, string> = {
+  image: "Product image", code: "Code", title: "Job name", note: "Note", owner: "Owner", status: "Status", due: "Due", qty: "Qty", progress: "Progress", brand: "Brand", jobType: "Job type",
+};
+/** กล่องรายการที่เพิ่มใหม่ (เจ้าของเลือก 2026-12-15): รูปสินค้า + ชื่องาน ไม่โชว์รหัส · กล่องเก่าไม่ตั้ง cols = แบบเดิม */
+export const NEW_LIST_FIELDS: TvRowField[] = ["image", "title", "jobType", "status", "due", "progress"];
 /** ค่าเริ่มของกล่องที่ยังไม่เคยเลือกช่อง (หน้าตาเหมือนก่อนมีตัวเลือก) */
 export const DEFAULT_ROW_FIELDS: TvRowField[] = ["image", "code", "title", "note", "status", "due", "progress"];
 export type TvRowSort = "late" | "code" | "progress" | "qty";
@@ -77,7 +83,21 @@ export type TvWidget = {
   showCode?: boolean;
   showName?: boolean;
   /** ปฏิทิน: แอนิเมชัน "spot" = ขยายเด่นทีละวันที่มีงาน ทุก 3 วิ (ค่าเริ่ม) · "none" = ไม่มี */
-  calAnim?: "spot" | "none";
+  calAnim?: TvCalAnim;
+  /** ปฏิทิน: แบบ (ว่าง = ตารางทั้งเดือน) · วินาทีต่อวันตอนวน (ว่าง = 3) · near = วนเฉพาะวันนี้+7 วัน+วันที่เลยกำหนด · calHold false = ไม่หยุดตอนประกาศด่วน */
+  calLook?: TvCalLook;
+  calSpeed?: 3 | 5 | 8;
+  calNear?: boolean;
+  calHold?: boolean;
+  /** แถว (กล่องรายการ + ปฏิทินแบบรายการ): หน้าตาแต่ละช่อง (lib/tv-rows) */
+  rowFmt?: TvRowFmt;
+  /** แอนิเมชันรายการ: กล่องรายการ ว่าง = แบบเดิม (เลื่อนวนตามหน้าตาจอ) · ปฏิทินแบบรายการ ว่าง = กระดานพลิก */
+  listAnim?: TvListAnim;
+  /** กระดานพลิก: แบบพลิก · พลิกทุกกี่วิ · ชุดละกี่แถว (ว่าง = เท่าที่พอดีกล่อง) · ธีมกระดานดำตัวเหลือง */
+  flipStyle?: TvFlipStyle;
+  flipSec?: number;
+  flipRows?: number;
+  flipBoard?: boolean;
   /** ปฏิทิน: ขนาดรูป / ตัวเลขจำนวน (% · ว่าง = 100 / 70) */
   calImg?: number;
   calQty?: number;
@@ -227,7 +247,17 @@ export function cleanLayout(v: unknown): TvLayout {
       calMode: o.calMode === "week" ? "week" : o.calMode === "month" ? "month" : undefined,
       showCode: o.showCode === true || undefined,
       showName: o.showName === true || undefined,
-      calAnim: o.calAnim === "none" ? "none" : o.calAnim === "spot" ? "spot" : undefined,
+      calAnim: TV_CAL_ANIMS.some(([k]) => k === o.calAnim) ? (o.calAnim as TvCalAnim) : undefined,
+      calLook: TV_CAL_LOOKS.some(([k]) => k === o.calLook) ? (o.calLook as TvCalLook) : undefined,
+      calSpeed: o.calSpeed === 5 || o.calSpeed === 8 || o.calSpeed === 3 ? o.calSpeed : undefined,
+      calNear: o.calNear === true || undefined,
+      calHold: o.calHold === false ? false : undefined,
+      rowFmt: cleanRowFmt(o.rowFmt),
+      listAnim: TV_LIST_ANIMS.some(([k]) => k === o.listAnim) ? (o.listAnim as TvListAnim) : undefined,
+      flipStyle: TV_FLIP_STYLES.some(([k]) => k === o.flipStyle) ? (o.flipStyle as TvFlipStyle) : undefined,
+      flipSec: o.flipSec == null || o.flipSec === "" ? undefined : clampN(o.flipSec, 3, 60, 8),
+      flipRows: o.flipRows == null || o.flipRows === "" ? undefined : clampN(o.flipRows, 1, 20, 6),
+      flipBoard: o.flipBoard === true || undefined,
       calImg: o.calImg == null || o.calImg === "" ? undefined : clampN(o.calImg, 50, 150, 100),
       calQty: o.calQty == null || o.calQty === "" ? undefined : clampN(o.calQty, 40, 150, 70),
       anim: animOf(o.anim),
@@ -242,7 +272,7 @@ export function cleanLayout(v: unknown): TvLayout {
       goalPace: o.goalPace === false ? false : undefined,
       goalCelebrate: o.goalCelebrate === false ? false : undefined,
       goalBehindPct: o.goalBehindPct == null || o.goalBehindPct === "" ? undefined : clampN(o.goalBehindPct, 1, 100, 20),
-      cols: listOf(o.cols, (x) => TV_ROW_FIELDS.some(([k]) => k === x), 10) as TvRowField[] | undefined,
+      cols: listOf(o.cols, (x) => TV_ROW_FIELDS.some(([k]) => k === x), 11) as TvRowField[] | undefined,
       statuses: listOf(o.statuses, (x) => x.length <= 80, 20),
       brands: listOf(o.brands, (x) => x.length <= 80, 20),
       sort: o.sort && TV_ROW_SORT_LABEL[o.sort as TvRowSort] ? (o.sort as TvRowSort) : undefined,
@@ -393,7 +423,7 @@ export function layoutProblems(layout: TvLayout): LayoutProblem[] {
     const rowsFit = rowsThatFit(w);
     if ((w.type === "list" || w.type === "ready") && (w.limit ?? 8) > rowsFit)
       out.push({ id: w.id, kind: "small", msg: `"${name}" ใส่ ${w.limit ?? 8} แถว แต่กล่องสูงพออ่านได้แค่ ${rowsFit} แถว — ตัวหนังสือจะเล็กหรือถูกตัด`, blocking: false });
-    if (w.type === "calendar") {
+    if (w.type === "calendar" && w.calLook !== "list") {
       const f = calendarFit(w, (w.calMode ?? "month") === "week" ? 1 : 5);
       if (f.size < 56) out.push({ id: w.id, kind: "small", msg: `"${name}" รูปสินค้าในปฏิทินเล็กเกินอ่านจากไกล — ขยายกล่อง${(w.calMode ?? "month") === "month" ? ` หรือเปลี่ยนเป็น "สัปดาห์เดียว"` : ""}`, blocking: false });
       else if ((w.showCode || w.showName) && !f.text) out.push({ id: w.id, kind: "small", msg: `"${name}" กล่องเล็กเกินโชว์รหัส/ชื่อใต้รูป — ซ่อนให้อัตโนมัติ (ขยายกล่องถ้าอยากเห็น)`, blocking: false });
@@ -1187,7 +1217,30 @@ export type TvSettings = {
   shift: TvShift;
   /** ค่าตั้งนาฬิกาตั้งต้นของกล่องนาฬิกาใหม่ทุกจอ (ปุ่ม "ใช้เป็นค่าเริ่มต้น" ในหน้าจัดจอ) · null = แบบเดิม */
   clockDef: TvClock | null;
+  /** สีประเภทงาน (key → #hex) ตั้งครั้งเดียวใช้ทุกจอ · ไม่ตั้ง = สีชุดตั้งต้น (lib/tv-rows jobColorOf) · ค่ากลางเท่านั้น */
+  jobColors?: Record<string, string>;
+  /** ชุดหน้าตาแถวที่บันทึกไว้ (ใช้ซ้ำกับกล่องรายการ/ปฏิทินอื่น) · ค่ากลางเท่านั้น */
+  rowPresets?: TvRowPreset[];
 };
+/** ชุดหน้าตาแถว: ช่องที่โชว์ + ลำดับ + หน้าตาแต่ละช่อง */
+export type TvRowPreset = { id: string; name: string; cols?: TvRowField[]; fmt?: TvRowFmt };
+export const TV_ROW_PRESET_MAX = 30;
+export function cleanRowPresets(v: unknown): TvRowPreset[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const seen = new Set<string>();
+  const out: TvRowPreset[] = [];
+  for (const raw of v.slice(0, TV_ROW_PRESET_MAX)) {
+    if (!raw || typeof raw !== "object") continue;
+    const o = raw as Record<string, unknown>;
+    const id = str(o.id, 40), name = (str(o.name, 60) ?? "").trim();
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    const cols = listOf(o.cols, (x) => TV_ROW_FIELDS.some(([k]) => k === x), 11) as TvRowField[] | undefined;
+    const fmt = cleanRowFmt(o.fmt);
+    out.push({ id, name, ...(cols ? { cols } : {}), ...(fmt ? { fmt } : {}) });
+  }
+  return out.length ? out : undefined;
+}
 export type TvOverscan = { top: number; right: number; bottom: number; left: number };
 export const TV_OVERSCAN_MAX = 10;
 export const NO_OVERSCAN: TvOverscan = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -1271,6 +1324,8 @@ export function cleanTvSettings(v: unknown): TvSettings {
     head: cleanHead(o.head),
     shift: cleanShift(o.shift),
     clockDef: cleanClock(o.clockDef) ?? null,
+    ...(cleanJobColors(o.jobColors) ? { jobColors: cleanJobColors(o.jobColors)! } : {}),
+    ...(cleanRowPresets(o.rowPresets) ? { rowPresets: cleanRowPresets(o.rowPresets)! } : {}),
   };
 }
 // ── ตั้งค่าแยกทีละเครื่อง (เจ้าของเลือก 2026-12-07) ──

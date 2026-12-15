@@ -24,12 +24,12 @@ import { shortcutKey } from "@/lib/shortcut-key";
 import { DEPARTMENTS, deptByKey, type DeptKey, type DeptSummary } from "@/lib/dept-status";
 import {
   TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, METRIC_LABEL, COLOR_LABEL, TV_GOAL_SOURCES,
-  DEFAULT_GOAL_FROM, DEFAULT_GOAL_TO, DEFAULT_ROW_FIELDS, TH_DOW_SHORT, TV_FONT_SCALE, TV_GOAL_STYLE_LABEL, TV_ROW_FIELDS, TV_ROW_SORT_LABEL,
+  DEFAULT_GOAL_FROM, DEFAULT_GOAL_TO, DEFAULT_ROW_FIELDS, TH_DOW_SHORT, TV_FONT_SCALE, TV_GOAL_STYLE_LABEL, TV_ROW_SORT_LABEL,
   clampWidget, cleanLayout, findSpot, goalSourcesOf, goalTitle, layoutProblems, newWidgetId, overlaps, templateFor,
   addPage, duplicatePage, layoutPages, movePage, moveWidgetToPage, pageOf, pageWidgets, patchPage, removePage, setRotate, tvPageCount, deptCycleSeconds,
   TV_PAGE_TRANSITION_LABEL, TV_PAGE_MIN_SEC, TV_PAGE_MAX_SEC, TV_MAX_PAGES, type TvPage, type TvPageTransition,
   type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor, type TvGoalSource,
-  type TvFontScale, type TvGoalStyle, type TvRowField, type TvRowSort,
+  type TvFontScale, type TvGoalStyle, type TvRowSort,
 } from "@/lib/tv-dashboard";
 import { ERPDateTime24, ERPTime24 } from "@/components/form";
 import type { TvBrand, TvFeed } from "@/lib/tv-dashboard-server";
@@ -46,6 +46,9 @@ import { TvClockEnvProvider } from "./clock-faces";
 import { TvClockSettings } from "./clock-settings";
 import { DEFAULT_TV_SHIFT, type TvClock } from "@/lib/tv-clock";
 import { useT } from "@/components/i18n";
+import { TvRowCtxProvider } from "./screen";
+import { CalendarAnimSettings, FlipSettings, RowFieldsEditor, type RowKit } from "./row-settings";
+import { NEW_LIST_FIELDS, type TvRowPreset } from "@/lib/tv-dashboard";
 import { TvCustomThemeEditor } from "./theme-editor";
 import { seedOf, themeLabel, type TvCustomTheme, type TvThemeKey } from "@/lib/tv-themes";
 import { TV_HO_MAX_COLORS, TV_HO_MAX_REFS, TV_HO_QUICK_COLORS, TV_HO_REF_PX, TV_HO_REFRESH, cleanHandoff, handoffHeader, handoffSpec, type TvHandoff } from "@/lib/tv-handoff";
@@ -150,6 +153,29 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
     toast.undo(clockDef ? "ตั้งเป็นค่าเริ่มต้นของกล่องนาฬิกาใหม่แล้ว" : "ล้างค่าเริ่มต้นกล่องนาฬิกาแล้ว", () => { void put(before); });
     return true;
   };
+  /** บันทึกค่าตั้งทีวีบางส่วน (สีประเภทงาน · ชุดหน้าตาแถว) ทันที — ไม่ทับร่างธีม/แอนิเมชันที่ลองอยู่ · audit ที่ API · ย้อนกลับได้ */
+  const saveSettingsPart = async (patch: { jobColors?: Record<string, string>; rowPresets?: TvRowPreset[] }, msg: string): Promise<boolean> => {
+    if (!tvSet) return false;
+    const keys = Object.keys(patch) as (keyof typeof patch)[];
+    const prev = Object.fromEntries(keys.map((k) => [k, tvSet[k]])) as typeof patch;
+    const put = async (p: typeof patch, base: TvSettings) => {
+      const r = await apiFetch("/api/tv/admin", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings: { ...base, ...p } }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { toast.error(j.error ?? "บันทึกไม่สำเร็จ"); return null; }
+      const s = j.settings as TvSettings;
+      setTvSet(s);
+      setAnimDraft((d) => (d ? { ...d, jobColors: s.jobColors, rowPresets: s.rowPresets } : s));
+      return s;
+    };
+    const saved = await put(patch, tvSet);
+    if (!saved) return false;
+    toast.undo(msg, async () => { await put(prev, saved); });
+    return true;
+  };
+  const rowKit: RowKit = {
+    jobColors: tvSet?.jobColors, presets: tvSet?.rowPresets, saveSettings: saveSettingsPart,
+    jobTypes: [...new Map((summary?.cards ?? []).flatMap((c) => c.rows).filter((r) => r.jobType).map((r) => [r.jobType!.key, r.jobType!])).values()],
+  };
 
   const tryPop = () => {
     const row = summary?.cards.find((c) => c.hasData && c.rows.length)?.rows[0] ?? null;
@@ -248,7 +274,9 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       ...(type === "kpi" ? { metric: "open" as TvMetric, color: "blue" as TvColor } : {}),
       ...(type === "chart" ? { chart: "pie" as const } : {}),
       ...(type === "list" || type === "ready" ? { limit: 6 } : {}),
-      ...(type === "calendar" ? { calMode: "month" as const } : {}),
+      // กล่องใหม่ (เจ้าของเลือก 2026-12-15): รายการ = รูป + ชื่องาน ไม่มีรหัส · ปฏิทิน = ไฮไลต์ในช่อง
+      ...(type === "list" ? { cols: NEW_LIST_FIELDS } : {}),
+      ...(type === "calendar" ? { calMode: "month" as const, calAnim: "glow" as const } : {}),
       ...(type === "text" ? { text: "ข้อความประกาศ" } : {}),
       ...(type === "clock" && tvSet?.clockDef ? { clk: tvSet.clockDef } : {}),
       ...(cp > 0 ? { pg: cp } : {}),
@@ -644,6 +672,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
               <TvStage onScale={setScale}>
                 <TvClockEnvProvider value={{ shift: animDraft?.shift ?? DEFAULT_TV_SHIFT, logo: brand?.logo ?? null }}>
                 <TvLookProvider look={shownLook}>
+                <TvRowCtxProvider value={{ jobColors: animDraft?.jobColors ?? tvSet?.jobColors }}>
                 <div className="absolute inset-0 overflow-hidden" style={{ background: tvPageBg(shownLook) }} onPointerDown={() => setSel(null)}>
                   <TvLookStyles />
                   {shownLook.grid && <GridLayer />}
@@ -682,6 +711,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                     </div>
                   )}
                 </div>
+                </TvRowCtxProvider>
                 </TvLookProvider>
                 </TvClockEnvProvider>
               </TvStage>
@@ -733,7 +763,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                 เลือกกล่องบนจอ<br />หรือกด เพิ่มกล่อง ทางซ้าย
               </div>
             ) : (
-              <WidgetPanel key={selected.id} w={selected} dept={dept} deptLabel={def.label} cards={cards} summary={summary} layout={layout}
+              <WidgetPanel key={selected.id} kit={rowKit} w={selected} dept={dept} deptLabel={def.label} cards={cards} summary={summary} layout={layout}
                 onPatch={(p) => patchWidget(selected.id, p)} onNudge={(dx, dy, dw, dh) => nudge(selected.id, dx, dy, dw, dh)}
                 onRemove={() => removeWidget(selected.id)} onDuplicate={() => duplicate(selected.id)}
                 pages={pages} onMovePage={(to) => widgetToPage(selected.id, to)}
@@ -856,9 +886,11 @@ function Field({ label, children, hint }: { label: string; children: React.React
 
 /** แผงตั้งค่ากล่องที่เลือก (เจ้าของเลือก 2026-12-08 ข้อ 1-5,7)
  *  ข้อมูล · แสดงอะไร (ช่องในแถว + เรียง + กรองหลายสถานะ/แบรนด์) · เป้า · หน้าตา (ขนาดตัวอักษร/สี) · ตำแหน่ง/ขนาด (ปุ่ม + พิมพ์เลข) · คัดลอกไปจออื่น */
-function WidgetPanel({ w, dept, deptLabel, layout, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, pages, onMovePage, clock }: {
+function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, pages, onMovePage, clock }: {
   /** กล่องนาฬิกา: เวลางานกลาง + ค่าเริ่มต้นกล่องใหม่ (clock-settings.tsx) */
   clock: { shift: TvSettings["shift"] | null; clockDef: TvClock | null; saveDef?: (c: TvClock | null) => Promise<boolean> };
+  /** แถวรายการ: สีประเภทงาน + ชุดหน้าตาแถว (ค่าตั้งทีวี) */
+  kit: RowKit;
   /** หลายหน้า: ย้ายกล่องไปหน้าอื่น */
   pages: TvPage[]; onMovePage: (pg: number) => void;
   /** แท็บส่งต่อ: ชื่อแผนก + ทั้งจอ (ปุ่ม คัดลอกทั้งจอ) */
@@ -943,7 +975,8 @@ function WidgetPanel({ w, dept, deptLabel, layout, cards, summary, onPatch, onNu
 
       {(w.type === "list" || w.type === "ready") && (
         <Section title="แสดงอะไรในตาราง" icon="i:table">
-          {w.type === "list" && <ColPicker value={w.cols} onChange={(cols) => onPatch({ cols })} />}
+          {w.type === "list" && <RowFieldsEditor w={w} base={DEFAULT_ROW_FIELDS} onPatch={onPatch} kit={kit} />}
+          {w.type === "list" && <FlipSettings w={w} onPatch={onPatch} />}
           <Field label="เรียงลำดับ">
             <select className={inputCls} value={w.sort ?? "late"} onChange={(e) => onPatch({ sort: e.target.value === "late" ? undefined : (e.target.value as TvRowSort) })}>
               {(Object.keys(TV_ROW_SORT_LABEL) as TvRowSort[]).map((s) => <option key={s} value={s}>{TV_ROW_SORT_LABEL[s]}</option>)}
@@ -975,14 +1008,13 @@ function WidgetPanel({ w, dept, deptLabel, layout, cards, summary, onPatch, onNu
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!w.showCode} onChange={(e) => onPatch({ showCode: e.target.checked || undefined })} />โชว์รหัส</label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!w.showName} onChange={(e) => onPatch({ showName: e.target.checked || undefined })} />โชว์ชื่อสินค้า</label>
           </div>
-          <div className="space-y-1">
-            <span className="text-xs font-medium text-slate-600">แอนิเมชันปฏิทิน</span>
-            <select className={inputCls} value={w.calAnim ?? "spot"} onChange={(e) => onPatch({ calAnim: e.target.value as "spot" | "none" })}>
-              <option value="spot">ขยายเด่นทีละวันที่มีงาน (ทุก 3 วิ)</option>
-              <option value="none">ไม่มี (ปฏิทินนิ่ง)</option>
-            </select>
-            <span className="block text-[11px] text-slate-400">กด ▶ ดูแอนิเมชัน ด้านบนเพื่อดูผล · วนครบทุกวันแล้วพักโชว์ปฏิทินเต็ม 6 วิ</span>
-          </div>
+          <CalendarAnimSettings w={w} onPatch={onPatch} />
+          {(w.calLook === "list" || w.calLook === "swap") && (
+            <>
+              <RowFieldsEditor w={w} base={NEW_LIST_FIELDS} onPatch={onPatch} kit={kit} />
+              <FlipSettings w={w} onPatch={onPatch} calendar />
+            </>
+          )}
           <div className="space-y-1">
             <span className="text-xs font-medium text-slate-600">ขนาด</span>
             <label className="flex items-center gap-2 text-sm"><span className="w-24 shrink-0">รูปสินค้า</span>
@@ -1292,47 +1324,6 @@ function Chips({ options, value, onChange }: { options: [string, string][]; valu
 /** ปุ่มเลือก 1 ตัว (ของกลาง ScrollTabs) */
 function Seg({ options, value, onChange }: { options: [string, string][]; value: string; onChange: (v: string) => void }) {
   return <ScrollTabs items={options.map(([k, label]) => ({ key: k, label }))} activeKey={value} onChange={onChange} />;
-}
-
-/** ช่องในแถวตาราง: ติ๊กเลือก + ลูกศรเรียง · ไม่เคยตั้ง = แบบเดิม */
-function ColPicker({ value, onChange }: { value?: TvRowField[]; onChange: (v: TvRowField[] | undefined) => void }) {
-  const cur = value ?? DEFAULT_ROW_FIELDS;
-  const order: TvRowField[] = [...cur, ...TV_ROW_FIELDS.map(([k]) => k).filter((k) => !cur.includes(k))];
-  const label = (k: TvRowField) => TV_ROW_FIELDS.find(([x]) => x === k)?.[1] ?? k;
-  const move = (k: TvRowField, dir: -1 | 1) => {
-    const i = cur.indexOf(k), j = i + dir;
-    if (i < 0 || j < 0 || j >= cur.length) return;
-    const next = [...cur]; [next[i], next[j]] = [next[j], next[i]];
-    onChange(next);
-  };
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center text-xs font-medium text-slate-600">
-        ช่องที่โชว์ในแต่ละแถว (เรียงซ้าย → ขวา)
-        {value && <button type="button" onClick={() => onChange(undefined)} className="ml-auto text-[11px] font-normal text-blue-600 underline">คืนค่าเริ่ม</button>}
-      </div>
-      <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-        {order.map((k) => {
-          const on = cur.includes(k);
-          const i = cur.indexOf(k);
-          return (
-            <div key={k} className={`flex items-center gap-2 px-2 py-1 text-sm ${on ? "" : "text-slate-400"}`}>
-              <input type="checkbox" checked={on} onChange={(e) => {
-                const next = e.target.checked ? [...cur, k] : cur.filter((x) => x !== k);
-                onChange(next.length ? next : ["title"]);
-              }} />
-              <span className="min-w-0 flex-1">{label(k)}</span>
-              {on && <>
-                <button type="button" disabled={i === 0} onClick={() => move(k, -1)} aria-label={`เลื่อน ${label(k)} ขึ้น`} className="rounded p-0.5 hover:bg-slate-100 disabled:opacity-25"><Icon value="i:chevron-up" size={14} /></button>
-                <button type="button" disabled={i === cur.length - 1} onClick={() => move(k, 1)} aria-label={`เลื่อน ${label(k)} ลง`} className="rounded p-0.5 hover:bg-slate-100 disabled:opacity-25"><Icon value="i:chevron-down" size={14} /></button>
-              </>}
-            </div>
-          );
-        })}
-      </div>
-      <span className="block text-[11px] text-slate-400">ช่องที่ไม่มีข้อมูลในแถวนั้นจะไม่โชว์เอง · &quot;รูปสินค้า&quot; ติ๊กแล้วโชว์แม้ปิดรูปในหน้าตาจอ</span>
-    </div>
-  );
 }
 
 function NumRow({ label, value, min, max, onSet }: { label: string; value: number; min: number; max: number; onSet: (v: number) => void }) {
