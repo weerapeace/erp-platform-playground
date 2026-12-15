@@ -146,3 +146,15 @@ describe("กระเป๋า 3D — ชั้นคู่ของ CLO (ผ�
     expect(meshTwins(m)).toEqual([null, 0, 0, null, 3, 3, null, null, null]);
   });
 });
+
+describe("กระเป๋า 3D — ผิวคู่ทับกัน ตัวไหนอยู่ล่าง", () => {
+  it("ผิวในที่จับกับชิ้นอื่น = อยู่ล่าง · ไม่ใช่ผ้าแพ้ชิ้นจริง · ชิ้นคนละขนาดไม่เกี่ยว", async () => {
+    const { meshUnder } = await import("@/lib/fabric-lay-3d");
+    const m = [
+      { area: 2265, piece: "front" }, { area: 2253, piece: "bottom" }, { area: 4.4 },
+      { area: 4835, piece: "none" }, { area: 4811, piece: "bottom" }, { area: 5.6 },
+      { area: 131 }, { area: 132 }, { area: 13 },
+    ];
+    expect(meshUnder(m)).toEqual([false, true, false, true, false, false, true, false, false]);
+  });
+});

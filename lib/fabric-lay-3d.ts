@@ -175,6 +175,23 @@ export function meshTwins(meshes: Pick<Lay3dMesh, "piece" | "area">[]): (number 
 }
 
 /**
+ * ชั้นที่ต้องดันลึก (ผิวคู่ทับกันห่าง ~1 มม.): ของคู่ที่ติดกัน พื้นที่เท่ากัน → ตัวที่ "ด้อยกว่า" อยู่ล่าง
+ *   ด้อยกว่า = ยังไม่จับ < ไม่ใช่ผ้า < จับกับชิ้นแล้ว · เท่ากัน = พื้นที่เล็กกว่า (ผิวใน)
+ *   กันลายด่างเมื่อผิวในถูกจับกับชิ้นอื่น (เช่น ผิวในของหน้า → ก้น) — ผิวที่ชนะโชว์ด้านนอก (เจ้าของเจอ 2026-12-15 รอบ 2)
+ */
+export function meshUnder(meshes: Pick<Lay3dMesh, "piece" | "area">[]): boolean[] {
+  const out = meshes.map(() => false);
+  const rank = (m: Pick<Lay3dMesh, "piece">) => (!m.piece ? 0 : m.piece === "none" ? 1 : 2);
+  for (let i = 1; i < meshes.length; i++) {
+    const a = meshes[i - 1], b = meshes[i];
+    if (out[i - 1] || !(a.area > 0 && b.area > 0) || Math.abs(a.area - b.area) / Math.max(a.area, b.area) >= 0.06) continue;
+    const loseB = rank(b) < rank(a) || (rank(b) === rank(a) && b.area <= a.area);
+    out[loseB ? i : i - 1] = true;
+  }
+  return out;
+}
+
+/**
  * จับคู่ใหม่จากรูปทรง (ปุ่ม "จับคู่อัตโนมัติ" ในป๊อป · เจ้าของขอ 2026-12-15)
  *   เก็บคู่ที่คนเลือกเอง / ตรงชื่อ / "ไม่ใช่ผ้า" ไว้ · ที่เหลือเดาใหม่ด้วย พื้นที่ + สัดส่วนกว้าง:ยาว (หมุน 90° ก็นับ) · ชิ้นตัด ×2 รับได้ 2 ชิ้น
  *   ห่างเกินไป (คะแนน > 0.45) = ไม่เดา · คืนค่า meshes ใหม่ + จำนวนที่เดาได้
