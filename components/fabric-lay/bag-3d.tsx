@@ -181,7 +181,16 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
       if (cn) { cx /= cn; cy /= cn; cz /= cn; }
       for (const p of parts) {
         const geo = new T.BufferGeometry();
-        geo.setAttribute("position", new T.BufferAttribute(p.pos, 3));
+        // ผิวล่าง (ผิวคู่ทับกัน): ดันเข้าหาจุดกลางกระเป๋า 0.3 ซม. — ผ้าจำลองของ CLO ผิวคู่ตัดกันไปมา ดันลึกอย่างเดียวยังมีจุดโผล่ (เจ้าของเจอ 2026-12-15)
+        let pos = p.pos;
+        if (p.under && cn) {
+          pos = new Float32Array(p.pos.length);
+          for (let i = 0; i < pos.length; i += 3) {
+            const dx = p.pos[i] - cx, dy = p.pos[i + 1] - cy, dz = p.pos[i + 2] - cz, d = Math.hypot(dx, dy, dz) || 1, k = 0.3 / d;
+            pos[i] = p.pos[i] - dx * k; pos[i + 1] = p.pos[i + 1] - dy * k; pos[i + 2] = p.pos[i + 2] - dz * k;
+          }
+        }
+        geo.setAttribute("position", new T.BufferAttribute(pos, 3));
         geo.setAttribute("uv", new T.BufferAttribute(turnUv(p.uv, p.rot ?? 0, !!p.flip), 2));
         geo.setIndex(new T.BufferAttribute(p.idx, 1));
         geo.computeVertexNormals();
