@@ -35,6 +35,7 @@ import { BlockLibrary } from "./block-library";
 import { BlockPreview } from "./block-preview";
 import { BlockDetail } from "./block-detail";
 import { downloadStorefrontZip } from "./download";
+import { StorefrontAiPanel } from "./ai-panel";
 
 const UNDO_MAX = 60;
 type Meta = Pick<StorefrontDesign, "name" | "name_en" | "design_date" | "brand_id" | "campaign_id" | "note">;
@@ -315,10 +316,16 @@ export function StorefrontEditor({ id }: { id: string }) {
             ))}
           </div>
           {rightTab === "ai" ? (
-            <div className="py-6 text-center text-xs text-slate-500">
-              <div className="mb-1 text-2xl text-violet-300"><Icon value="i:sparkles" /></div>
-              {t("AI การตลาด (แนะนำสินค้าหลัก + จัดเลย์เอาต์ เป็นร่างให้ตรวจ) — มาในเฟสถัดไป", "Marketing AI (key products + layout as a draft to review) — coming in a later phase")}
-            </div>
+            <StorefrontAiPanel designId={id} brandId={meta.brand_id} campaignId={meta.campaign_id} blocks={blocks} selected={sel} readOnly={readOnly}
+              onApply={(next, msg) => { setBlocks(next); toast.undo(msg, () => doUndo()); }}
+              onAddProducts={(ps) => {
+                if (!sel) return;
+                const have = new Set((sel.products ?? []).map((p) => p.parent_sku_id));
+                const add = ps.filter((p) => !have.has(p.parent_sku_id));
+                if (!add.length) { toast.info(t("สินค้าเหล่านี้อยู่ในบล็อกแล้ว", "Already in the block")); return; }
+                patchSel({ products: [...(sel.products ?? []), ...add].slice(0, 60) });
+                toast.undo(t(`เพิ่มสินค้า ${add.length} ตัวเข้าบล็อก`, `Added ${add.length} products to the block`), () => doUndo());
+              }} />
           ) : sel ? (
             <BlockDetail block={sel} blocks={blocks} readOnly={readOnly} brandId={meta.brand_id} campaignEnd={campaignEnd}
               onChange={patchSel} onDelete={() => deleteBlock(sel.id)} />
