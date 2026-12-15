@@ -179,7 +179,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
   if (action === "image_look") {
     const r = await driftImageLooks(admin, listingId, userId);
-    return r.ok ? json({ looks: r.looks, slots: r.slots, slotable: r.slotable, error: null }) : json({ looks: null, error: r.error }, r.status);
+    return r.ok ? json({ looks: r.looks, slots: r.slots, slotable: r.slotable, check: r.check ?? null, error: null }) : json({ looks: null, error: r.error }, r.status);
   }
   if (action === "adopt_images") {
     const k = ["images", "desc_images", "variant_images"].includes(String(body.key)) ? (String(body.key) as ImageAdoptKey) : null;

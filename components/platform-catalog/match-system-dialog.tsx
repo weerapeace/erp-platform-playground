@@ -150,8 +150,10 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
   // เทียบหน้าตารูป (ดึงรูปทั้ง 2 ฝั่ง · ช้ากว่าตรวจปกติ → ทำแยกหลังเปิด ไม่บังหน้า)
   const hasTable = !!check?.items.some((i) => (i.key === "options" && (i.table?.length ?? 0) > 0 && i.table!.some((r) => r.shop?.image && r.sys.image))
     || ((i.key === "images" || i.key === "desc_images") && (i.media?.before.length ?? 0) > 0 && (i.media?.after.length ?? 0) > 0));
+  const lookCheckAt = useRef<string | null>(null);   // ผลตรวจที่มาจากการเทียบหน้าตารูปเอง — ไม่ต้องเทียบซ้ำ
   useEffect(() => {
     if (!open || !listingId || !hasTable) return;
+    if (check?.checked_at && check.checked_at === lookCheckAt.current) return;
     let alive = true;
     setLookBusy(true);
     apiFetch("/api/platform-catalog/drift", { method: "POST", body: JSON.stringify({ action: "image_look", listing_id: listingId }) })
@@ -160,6 +162,8 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
         setLooks((j?.looks ?? {}) as Record<string, Look>);
         if (j?.slots) setSlotLooks(j.slots as Record<SlotKey, Look[]>);
         if (j?.slotable) setSlotable(j.slotable as Record<SlotKey, boolean>);
+        // รูปที่หน้าตาเหมือนกันจริง ระบบจำว่าตรงแล้ว → ผลตรวจใหม่ (ไม่ล้างที่เลือกไว้) + ป้ายบนแถวร้านเปลี่ยนตาม
+        if (j?.check) { lookCheckAt.current = (j.check as Check).checked_at; setCheck(j.check as Check); onChangedRef.current?.(j.check as Check); }
       })
       .catch(() => { if (alive) { setLooks({}); setSlotLooks({ images: [], desc_images: [] }); } })
       .finally(() => { if (alive) setLookBusy(false); });

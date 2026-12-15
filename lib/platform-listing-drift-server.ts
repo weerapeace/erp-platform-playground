@@ -14,7 +14,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isGoneStatus } from "@/lib/platform-listing-health";
 import {
-  attrValSig, compareAll, coreValue, descImages, driftIssues, driftValueSig, listSig, looksHtml, mixSlots, plainText, replaceSlots, rowKeepSig, shopVariantImageSig, shopVariantOf, sysVariantImageSig,
+  attrValSig, compareAll, coreValue, descImages, driftIssues, driftValueSig, listSig, looksHtml, mixSlots, plainText, replaceSlots, rowKeepSig, shopVariantImageSig, shopVariantOf, sysVariantImageSig, vimgRowsWith,
   type AttrValues, type DriftItem, type DriftKey, type DriftRowOnly, type DriftSlotOnly, type RowKeepKey, type SlotKey, type ShopValues, type ShopVariant, type SysSync, type SystemValues,
 } from "@/lib/platform-listing-drift";
 import { isLookAlike, type LookHash } from "@/lib/image-hash";
@@ -549,6 +549,7 @@ async function loadCtx(admin: Admin, listingId: string, userId: string | null, o
     loadDescImageRefs(admin, row.matched_parent_sku_id),
   ]);
   sysR.sys.title = title.text;
+  if (title.code) sysR.sys.parentCode = title.code;
   sysR.sys.descImageRefs = descRefs;
   applyPriceOverride(sysR.sys, priceOverride);
   const base = { code, listingId, parentId: row.matched_parent_sku_id, sys: narrowSys(sysR.sys, only), sync, descGuard, titleHistory: title.history };
@@ -618,17 +619,17 @@ async function descriptionGuard(admin: Admin, code: string, parentId: string, pl
  * ชื่อที่ควรอยู่บนร้าน = ตัวเลือกชื่อกลาง (lib/listing-title): ร่างที่คนแก้เอง → ชื่อสำหรับแพลตฟอร์ม → ชื่อสินค้า
  * ร่างที่เก็บชื่อเวอร์ชันเก่าไว้ (สำเนาตอนเตรียม) = ใช้ชื่อล่าสุด — 🐛 2026-11-21 LY22 ร่าง Shopee/Lazada เก็บชื่อเก่า เช็กเลยบอก "ตรง"
  */
-async function systemTitle(admin: Admin, code: string, parentId: string, platformId: string): Promise<{ text: string; history: string[] }> {
+async function systemTitle(admin: Admin, code: string, parentId: string, platformId: string): Promise<{ text: string; history: string[]; code: string | null }> {
   const shop = ({ shopee: "Shopee", lazada: "Lazada", tiktok: "TikTok", line_shopping: "LINE" } as Record<string, string>)[code] ?? code;
   const [{ data: p }, { data: d }, hTh, hPf] = await Promise.all([
-    admin.from("parent_skus_v2").select("name_th, name_platform").eq("id", parentId).maybeSingle(),
+    admin.from("parent_skus_v2").select("code, name_th, name_platform").eq("id", parentId).maybeSingle(),
     admin.from("platform_listing_drafts").select("title").eq("parent_sku_id", parentId).eq("platform_id", platformId).maybeSingle(),
     loadFieldHistoryValues(admin as Parameters<typeof loadFieldHistoryValues>[0], "parent_skus_v2", parentId, "name_th"),
     loadFieldHistoryValues(admin as Parameters<typeof loadFieldHistoryValues>[0], "parent_skus_v2", parentId, "name_platform"),
   ]);
-  const pr = (p ?? {}) as { name_th?: string | null; name_platform?: string | null };
+  const pr = (p ?? {}) as { code?: string | null; name_th?: string | null; name_platform?: string | null };
   const history = [...hTh, ...hPf];
-  return { text: pickListingTitle((d as { title?: string | null } | null)?.title ?? null, { name_th: pr.name_th ?? null, name_platform: pr.name_platform ?? null, name_history: history }, shop).text, history };
+  return { text: pickListingTitle((d as { title?: string | null } | null)?.title ?? null, { name_th: pr.name_th ?? null, name_platform: pr.name_platform ?? null, name_history: history }, shop).text, history, code: pr.code ?? null };
 }
 const normTitle = (s: string | null | undefined) => String(s ?? "").replace(/\s+/g, " ").trim();
 
@@ -839,7 +840,7 @@ export async function markDriftSent(admin: Admin, listingId: string, keys: Drift
         ...(c.sync ?? {}),
         ...(keys.includes("images") ? { images_sys: listSig(c.sys.imageRefs), images_shop: c.shop.imageSig, images_at: new Date().toISOString() } : {}),
         ...(keys.includes("desc_images") ? { desc_images_sys: listSig(c.sys.descImageRefs ?? []), desc_images_shop: listSig(c.shop.descImageUrls ?? descImages(c.shop.description)) } : {}),
-        ...(keys.includes("variant_images") ? { vimg_sys: sysVariantImageSig(c.sys), vimg_shop: shopVariantImageSig(c.shop) } : {}),
+        ...(keys.includes("variant_images") ? { vimg_sys: sysVariantImageSig(c.sys), vimg_shop: shopVariantImageSig(c.shop), vimg_rows: vimgRowsWith(c.sync, c.sys, c.shop, c.sys.variants.map((v) => v.code)) } : {}),
       };
       const { data } = await admin.from("platform_catalog_listings").select("raw").eq("id", listingId).maybeSingle();
       const raw = ((data as { raw?: Record<string, unknown> | null } | null)?.raw ?? {}) as Record<string, unknown>;
@@ -989,7 +990,7 @@ export async function undoAdoptShopPrices(admin: Admin, listingId: string, befor
  * same = หน้าตาเหมือน · diff = ต่าง · unknown = เทียบไม่ได้ (โหลดไม่ได้/รูปเรียบ/ฝั่งใดไม่มีรูป) · ไม่จด ไม่แตะอะไร
  */
 export type SlotLooks = Record<SlotKey, ("same" | "diff" | "unknown")[]>;
-export async function driftImageLooks(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown">; slots: SlotLooks; slotable: Record<SlotKey, boolean> } | DriftFail> {
+export async function driftImageLooks(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown">; slots: SlotLooks; slotable: Record<SlotKey, boolean>; check?: DriftCheck | null } | DriftFail> {
   const r = await loadCtx(admin, listingId, userId);
   if (!r.ok) return r;
   const c = r.ctx;
@@ -1043,7 +1044,28 @@ export async function driftImageLooks(admin: Admin, listingId: string, userId: s
     const m = /^(images|desc_images)#(\d+)$/.exec(code);
     if (m) { slots[m[1] as SlotKey][Number(m[2])] = v; delete looks[code]; }
   }
-  return { ok: true, looks, slots, slotable };
+  // หน้าตาเหมือนกันจริง = จำว่าตรงแล้ว แล้วตรวจใหม่ (🐛 2026-12-15 BSAC007 "ไม่มีตัวที่ไม่เหมือนแล้ว ทำไมยังส้ม")
+  //   รูปตัวเลือก: จำทีละรหัสที่เหมือน · รูปหลัก/รูปในรายละเอียด: จำทั้งชุดเมื่อทุกช่องเหมือนและจำนวนเท่ากัน
+  let healed = false;
+  try {
+    const now = itemsOf(c);
+    const stateOf = (k: DriftKey) => now.find((x) => x.key === k)?.state;
+    const sameCodes = Object.entries(looks).filter(([, v]) => v === "same").map(([k]) => k);
+    if (sameCodes.length && stateOf("variant_images") === "diff") healed = await rememberVimgRows(admin, listingId, userId, sameCodes, c);
+    const allSame = (k: SlotKey) => { const { sys, shop } = slotSrc[k]; const n = k === "images" ? c.sys.imageRefs.length : (c.sys.descImageRefs ?? []).length; const m = k === "images" ? (c.shop.imageUrls ?? []).length : (c.shop.descImageUrls ?? descImages(c.shop.description)).length; return n > 0 && n === m && sys.length === n && shop.length === m && slots[k].every((x) => x === "same"); };
+    const patch: SysSync = {
+      ...(allSame("images") && stateOf("images") !== "same" ? { images_sys: listSig(c.sys.imageRefs), images_shop: c.shop.imageSig, images_at: new Date().toISOString() } : {}),
+      ...(allSame("desc_images") && stateOf("desc_images") !== "same" ? { desc_images_sys: listSig(c.sys.descImageRefs ?? []), desc_images_shop: listSig(c.shop.descImageUrls ?? descImages(c.shop.description)) } : {}),
+    };
+    if (Object.keys(patch).length) {
+      const { raw, sync } = await readSync(admin, listingId);
+      const { error } = await admin.from("platform_catalog_listings").update({ raw: { ...raw, sys_sync: { ...sync, ...patch } } }).eq("id", listingId);
+      if (!error) healed = true;
+    }
+  } catch { /* จำไม่ได้ = ผลตรวจเดิม */ }
+  if (!healed) return { ok: true, looks, slots, slotable };
+  const chk = await checkListingDrift(admin, listingId, userId);
+  return { ok: true, looks, slots, slotable, check: chk.ok ? chk : null };
 }
 
 // ───────── รูป: "ใช้ของร้าน" = ดึงรูปบนร้านเข้าคลังรูปของระบบ (เจ้าของเลือก 2026-12-15 "อัปเดตให้ตรง รอบ 2" ข้อ 3 · แบบ ค) ─────────
@@ -1262,7 +1284,19 @@ export async function adoptShopImages(admin: Admin, listingId: string, key: Imag
     action: "update", entityType: central ? "parent_skus_v2" : "platform_listing_draft", entityId: central ? parentId : null, actorId: userId, actorName: null,
     metadata: { parent_sku_id: parentId, platform_id: r.row.platform_id, source: "drift_adopt_images", listing_id: listingId, key, central, failed, changes: auditDiff(auditOld, auditNew) },
   });
+  // ดึงรูปตัวเลือกของร้านเข้าระบบแล้ว = แถวนั้นตรงกันแล้ว → จำทีละรหัส (🐛 2026-12-15 BSAC007: ดึงแล้วยังขึ้น "เปลี่ยนหลังส่งล่าสุด")
+  if (key === "variant_images") await rememberVimgRows(admin, listingId, userId, ok.map((p) => String(p.at))).catch(() => null);
   return { ok: true, before, changed: ok.length, failed, check: await checkListingDrift(admin, listingId, userId) };
+}
+/** จำรูปตัวเลือกทีละรหัสว่า "ตรงกัน" ตามค่าตอนนี้ (ดึงสดใหม่ · ไม่แตะร้าน/ระบบ · แค่สถานะเทียบ) */
+async function rememberVimgRows(admin: Admin, listingId: string, userId: string | null, codes: string[], pre?: Ctx): Promise<boolean> {
+  let c = pre;
+  if (!c) { const r = await loadCtx(admin, listingId, userId); if (!r.ok) return false; c = r.ctx; }
+  const { raw, sync } = await readSync(admin, listingId);
+  const rows = vimgRowsWith(sync, c.sys, c.shop, codes);
+  if (JSON.stringify(rows) === JSON.stringify(sync.vimg_rows ?? {})) return false;
+  const { error } = await admin.from("platform_catalog_listings").update({ raw: { ...raw, sys_sync: { ...sync, vimg_rows: rows } } }).eq("id", listingId);
+  return !error;
 }
 /** ย้อน "ดึงรูปร้านเข้าระบบ" — คืนทุกจุดที่แก้ (รูปที่ดึงมายังอยู่ในคลัง) */
 export async function undoAdoptShopImages(admin: Admin, listingId: string, before: ImageAdoptBefore, userId: string | null): Promise<{ ok: true; check: DriftCheck | DriftFail } | DriftFail> {

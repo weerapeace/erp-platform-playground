@@ -296,3 +296,34 @@ describe("รูปทีละช่อง (2026-12-15)", () => {
     expect(replaceSlots(["r2:a", "r2:b"], { 1: "r2:x", 3: "r2:y" })).toEqual(["r2:a", "r2:x", "r2:y"]);
   });
 });
+
+import { vimgPairSig, vimgRowsWith, sysVariantImageSig as vSysSig, shopVariantImageSig as vShopSig } from "@/lib/platform-listing-drift";
+describe("BSAC007 (2026-12-15): รหัสท้ายชื่อ + รูปตัวเลือกทีละรหัส", () => {
+  it("ชื่อบนร้านต่อรหัสสินค้าแม่ไว้ท้าย = ตรง", () => {
+    const s = sys({ title: "เข็มกลัด เซ็ต 3 ชิ้น", parentCode: "BSAC007" });
+    expect(compareTitle(s, shop({ title: "เข็มกลัด เซ็ต 3 ชิ้น BSAC007" })).state).toBe("same");
+    expect(compareTitle(s, shop({ title: "เข็มกลัด เซ็ต 3 ชิ้น BSAC008" })).state).toBe("diff");
+    expect(compareTitle(sys({ title: "เข็มกลัด เซ็ต 3 ชิ้น" }), shop({ title: "เข็มกลัด เซ็ต 3 ชิ้น BSAC007" })).state).toBe("diff");
+  });
+  it("ลายเซ็นทั้งชุดไม่ตรง → บอกทีละรหัสจาก vimg_rows", () => {
+    const s = sys({ variants: [{ code: "A", values: ["ดำ"], price: 1, image: "r2:a2" }, { code: "B", values: ["ขาว"], price: 1, image: "r2:b" }] });
+    const sh = shop({ variants: [{ code: "A", label: "ดำ", price: 1, image: "https://a" }, { code: "B", label: "ขาว", price: 1, image: "https://b2" }] });
+    const old = { vimg_sys: "x", vimg_shop: "y" };
+    const legacy = compareVariantImages(s, sh, old);
+    expect(legacy.state).toBe("diff");
+    expect(legacy.rows?.length).toBe(2);
+    // ดึงรูป A เข้าระบบแล้ว → จำ A · B ยังต่าง
+    const one = compareVariantImages(s, sh, { ...old, vimg_rows: vimgRowsWith(old, s, sh, ["a"]) });
+    expect(one.state).toBe("diff");
+    expect(one.rows?.map((r) => r.label)).toEqual(["B"]);
+    expect(one.before).toBe("ต่าง 1 จาก 2 รูป");
+    const all = compareVariantImages(s, sh, { ...old, vimg_rows: vimgRowsWith(old, s, sh, ["A", "B"]) });
+    expect(all.state).toBe("same");
+    // รูปบนร้านเปลี่ยนอีก → เตือนแถวนั้น
+    const sh2 = shop({ variants: [{ code: "A", label: "ดำ", price: 1, image: "https://a-new" }, { code: "B", label: "ขาว", price: 1, image: "https://b2" }] });
+    expect(compareVariantImages(s, sh2, { ...old, vimg_rows: vimgRowsWith(old, s, sh, ["A", "B"]) }).rows?.map((r) => r.label)).toEqual(["A"]);
+    expect(vimgPairSig("r2:a2", "https://a")).toBe(vimgRowsWith(null, s, sh, ["A"]).A);
+    // ลายเซ็นทั้งชุดยังตรง = ตรง (แบบเดิม)
+    expect(compareVariantImages(s, sh, { vimg_sys: vSysSig(s), vimg_shop: vShopSig(sh) }).state).toBe("same");
+  });
+});

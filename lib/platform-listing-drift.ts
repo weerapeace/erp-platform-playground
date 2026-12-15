@@ -68,6 +68,7 @@ export type SysVariant = { code: string; values: string[]; price: number | null;
 export type AttrValues = Record<string, { id?: string; name?: string }[]>;
 export type SystemValues = {
   description: string; imageRefs: string[]; variants: SysVariant[]; /** ชื่อที่จะส่ง (lib/listing-title) */ title?: string;
+  /** รหัสสินค้าแม่ (เช่น BSAC007) — ชื่อบนร้านที่ต่อรหัสนี้ไว้ท้าย = ถือว่าตรง */ parentCode?: string;
   /** ข้อมูลจำเพาะที่ระบบจะส่ง (2026-11-23 · ตอนนี้ Shopee) + ชื่อช่อง · ไม่มี = ไม่เทียบเรื่องนี้ */ attrs?: AttrValues; attrNames?: Record<string, string>;
   /** รูปในรายละเอียด (รูป Description ของ Parent SKU · "r2:<key>") */ descImageRefs?: string[];
   /**
@@ -122,6 +123,11 @@ export type SysSync = {
   images_sys?: string | null; images_shop?: string | null; images_at?: string | null;
   desc_images_sys?: string | null; desc_images_shop?: string | null;
   vimg_sys?: string | null; vimg_shop?: string | null;
+  /**
+   * รูปตัวเลือกทีละรหัส (2026-12-15 BSAC007 "อัปเดตแล้วสถานะไม่เปลี่ยน") — vimg_rows[รหัส] = vimgPairSig(รูประบบ, รูปบนร้าน) ตอนที่รู้ว่าตรงกัน
+   * (ส่งขึ้นร้าน · ดึงรูปร้านเข้าระบบ · เทียบหน้าตารูปแล้วเหมือน) — ลายเซ็นทั้งชุด (vimg_sys) ไม่ตรงแล้ว ยังบอกได้ว่าตรง/ต่างทีละตัว
+   */
+  vimg_rows?: Record<string, string>;
   /**
    * "ข้าม (ถือว่าตรง)" ต่อเรื่อง (เจ้าของเลือก 2026-11-24 หน้าอัปเดตให้ตรง ข้อ 1) — sig = ลายเซ็นค่าทั้ง 2 ฝั่งตอนกดข้าม (driftValueSig)
    * ฝั่งร้านหรือระบบเปลี่ยน = ลายเซ็นไม่ตรง = เตือนใหม่เอง · ลบ = เลิกข้าม
@@ -290,6 +296,9 @@ export function compareTitle(sys: SystemValues, shop: ShopValues): Omit<DriftIte
   const a = String(shop.title ?? "").replace(/\s+/g, " ").trim(), b = String(sys.title ?? "").replace(/\s+/g, " ").trim();
   if (!b || shop.title == null) return { key: "title", state: "unknown", summary: "เทียบชื่อไม่ได้", before: a || "—", after: b || "—" };
   if (a === b) return { key: "title", state: "same", summary: "ชื่อตรง", before: a, after: b };
+  // ชื่อบนร้านต่อรหัสสินค้าแม่ไว้ท้าย (ร้านนิยมใส่ไว้ให้ค้นเจอ · เจ้าของ 2026-12-15 BSAC007) = ถือว่าตรง
+  const pc = String(sys.parentCode ?? "").trim();
+  if (pc && a.toLowerCase() === `${b} ${pc}`.toLowerCase()) return { key: "title", state: "same", summary: "ชื่อตรง", before: a, after: b, note: `บนร้านต่อรหัส ${pc} ไว้ท้ายชื่อ — ถือว่าตรง` };
   return { key: "title", state: "diff", summary: "ชื่อไม่ตรง", before: a || "(ว่าง)", after: b };
 }
 
@@ -312,6 +321,19 @@ export function compareDescImages(sys: SystemValues, shop: ShopValues, sync: Sys
   return { ...base, state: "unknown", summary: "ยังไม่เคยส่งรูปในรายละเอียดจากระบบ", note: "จำนวนรูปเท่ากัน แต่ยังบอกไม่ได้ว่าเป็นชุดเดียวกัน" };
 }
 
+/** ลายเซ็นรูปตัวเลือก 1 แถว (รูประบบ + รูปบนร้าน) — จำไว้ใน sys_sync.vimg_rows */
+export const vimgPairSig = (sysRef: string | null | undefined, shopUrl: string | null | undefined) => listSig([String(sysRef ?? ""), String(shopUrl ?? "")]);
+export const vimgDiffSummary = (n: number, of: number) => `รูปตัวเลือกต่าง ${n} จาก ${of}`;
+/** แถวรูปตัวเลือกที่ "รู้ว่าตรง" ตอนนี้ → บันทึกลง vimg_rows (ไม่แตะแถวอื่น) */
+export function vimgRowsWith(sync: SysSync | null | undefined, sys: SystemValues, shop: ShopValues, codes: Iterable<string>): Record<string, string> {
+  const out = { ...(sync?.vimg_rows ?? {}) };
+  for (const c of codes) {
+    const v = sys.variants.find((x) => normCode(x.code) === normCode(c));
+    const img = v ? shopVariantOf(shop.variants, v.code)?.image : null;
+    if (v?.image && img) out[normCode(v.code)] = vimgPairSig(v.image, img);
+  }
+  return out;
+}
 /** ลายเซ็นรูปตัวเลือกฝั่งระบบ / ฝั่งร้าน (รหัส:รูป ตามลำดับรหัส) */
 export const sysVariantImageSig = (sys: SystemValues) => listSig(sys.variants.filter((v) => v.image).map((v) => `${v.code.trim().toUpperCase()}:${v.image}`).sort());
 export const shopVariantImageSig = (shop: ShopValues) => listSig(shop.variants.filter((v) => v.image).map((v) => `${String(v.code ?? "").trim().toUpperCase()}:${v.image}`).sort());
@@ -323,9 +345,14 @@ export function compareVariantImages(sys: SystemValues, shop: ShopValues, sync: 
   const withImg = sys.variants.filter((v) => v.image && shopVariantOf(shop.variants, v.code));
   const base = { key: "variant_images" as const, before: `${shop.variants.filter((v) => v.image).length} รูป`, after: `${withImg.length} รูป` };
   if (!withImg.length) return { ...base, state: "unknown", summary: "ระบบไม่มีรูปตัวเลือก" };
-  if (sync?.vimg_sys) {
-    const same = sync.vimg_sys === sysVariantImageSig(sys) && (!sync.vimg_shop || sync.vimg_shop === shopVariantImageSig(shop));
-    return same ? { ...base, state: "same", summary: "รูปตัวเลือกตรง" } : { ...base, state: "diff", summary: "รูปตัวเลือกเปลี่ยนหลังส่งล่าสุด" };
+  if (sync?.vimg_sys || sync?.vimg_rows) {
+    if (sync.vimg_sys && sync.vimg_sys === sysVariantImageSig(sys) && (!sync.vimg_shop || sync.vimg_shop === shopVariantImageSig(shop))) return { ...base, state: "same", summary: "รูปตัวเลือกตรง" };
+    // ทีละรหัส: แถวที่จำไว้ว่าตรง (ส่ง/ดึง/หน้าตาเหมือน) และทั้ง 2 ฝั่งยังเป็นรูปเดิม = ตรง
+    const bad = withImg.filter((v) => sync.vimg_rows?.[normCode(v.code)] !== vimgPairSig(v.image, shopVariantOf(shop.variants, v.code)?.image));
+    if (!bad.length) return { ...base, state: "same", summary: "รูปตัวเลือกตรง" };
+    return { ...base, state: "diff", summary: vimgDiffSummary(bad.length, withImg.length), before: `ต่าง ${bad.length} จาก ${withImg.length} รูป`,
+      rows: bad.map((v) => ({ label: v.code, before: "รูปบนร้าน", after: "รูปตามระบบ" })),
+      ...(sync.vimg_rows ? {} : { note: "รูปเปลี่ยนหลังส่งล่าสุด — เปิดหน้าอัปเดตให้ตรง ระบบจะเทียบหน้าตารูปทีละตัวให้" }) };
   }
   const missing = withImg.filter((v) => !shopVariantOf(shop.variants, v.code)?.image);
   if (missing.length) return { ...base, state: "diff", summary: `ตัวเลือกบนร้านไม่มีรูป ${missing.length}`, rows: missing.map((v) => ({ label: v.code, before: "(ไม่มีรูป)", after: "รูปตามระบบ" })) };
@@ -396,7 +423,9 @@ function applyRowKeep<T extends Omit<DriftItem, "sendable" | "cannot">>(it: T, s
   if (!it.rows?.length || it.state !== "diff") return out;
   const rows = it.rows.filter((r) => !kept.has(normCode(r.label)));
   if (rows.length === it.rows.length) return out;
-  if (rows.length) return { ...out, rows, summary: `${it.key === "price" ? "ราคาไม่ตรง" : it.key === "options" ? "ชื่อตัวเลือกไม่ตรง" : "ตัวเลือกบนร้านไม่มีรูป"} ${rows.length}`, before: rows[0].before, after: rows[0].after };
+  const of = Number(String(it.after).replace(/\D/g, "")) || it.rows.length;   // จำนวนรูปตัวเลือกในระบบ ("17 รูป")
+  if (rows.length && it.key === "variant_images") return { ...out, rows, summary: vimgDiffSummary(rows.length, of), before: `ต่าง ${rows.length} จาก ${of} รูป` };
+  if (rows.length) return { ...out, rows, summary: `${it.key === "price" ? "ราคาไม่ตรง" : "ชื่อตัวเลือกไม่ตรง"} ${rows.length}`, before: rows[0].before, after: rows[0].after };
   return { ...out, rows: undefined, state: "same", summary: `ตรง (ใช้ของร้าน ${it.rows.length} แถว)`, note: "เลือก “ใช้ของร้าน” ไว้ทีละแถว · ถ้าบนร้านหรือในระบบเปลี่ยนอีกจะเตือนใหม่" };
 }
 
