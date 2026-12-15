@@ -19,6 +19,8 @@ import { tr } from "@/lib/lang";
 import { useSWRLite, mutateSWR } from "@/lib/swr-lite";
 import { activePresets, type PlanPreset } from "@/lib/content-plan-presets";
 import { listPlanPresets, postPlanPresets, PLAN_PRESETS_SWR_KEY } from "../../data";
+import { useJobTypes } from "./job-types";
+import { jobTypeName } from "@/lib/content-job-types";
 import type { PlatformOpt } from "../../use-options";
 
 export function usePlanPresets() {
@@ -94,7 +96,7 @@ export function TypePlatformChips({ postTypes, platforms, all, onChange }: {
   );
 }
 
-type Draft = { name: string; name_en: string; post_types: string[]; platforms: string[]; time: string };
+type Draft = { name: string; name_en: string; post_types: string[]; platforms: string[]; time: string; job_type: string };
 
 /** เพิ่ม/แก้ 1 ชุด — preset = แก้ · initial = ค่าเริ่ม (บันทึกจากที่เลือกเองในป๊อปแผน) */
 export function PresetEditModal({ open, onClose, preset, initial, platforms, onSaved }: {
@@ -103,9 +105,10 @@ export function PresetEditModal({ open, onClose, preset, initial, platforms, onS
   const t = useT();
   const toast = useToast();
   const { set } = usePlanPresets();
+  const { active: jobTypes } = useJobTypes();
   const mk = (): Draft => preset
-    ? { name: preset.name, name_en: preset.name_en ?? "", post_types: preset.post_types, platforms: preset.platforms, time: preset.time ?? "" }
-    : { name: initial?.name ?? "", name_en: initial?.name_en ?? "", post_types: initial?.post_types ?? [], platforms: initial?.platforms ?? [], time: initial?.time ?? "" };
+    ? { name: preset.name, name_en: preset.name_en ?? "", post_types: preset.post_types, platforms: preset.platforms, time: preset.time ?? "", job_type: preset.job_type ?? "" }
+    : { name: initial?.name ?? "", name_en: initial?.name_en ?? "", post_types: initial?.post_types ?? [], platforms: initial?.platforms ?? [], time: initial?.time ?? "", job_type: initial?.job_type ?? "" };
   const [d, setD] = useState<Draft>(mk);
   const [orig, setOrig] = useState<Draft>(mk);
   const [err, setErr] = useState<string | null>(null);
@@ -116,7 +119,7 @@ export function PresetEditModal({ open, onClose, preset, initial, platforms, onS
     if (!d.post_types.length && !d.platforms.length) { setErr(t("เลือกประเภทหรือช่องทางอย่างน้อย 1 อย่าง", "Pick at least one type or channel")); return; }
     setSaving(true);
     try {
-      const next = await postPlanPresets({ action: "save", preset: { id: preset?.id, name: d.name.trim(), name_en: d.name_en.trim() || null, post_types: d.post_types, platforms: d.platforms, time: d.time || null } });
+      const next = await postPlanPresets({ action: "save", preset: { id: preset?.id, name: d.name.trim(), name_en: d.name_en.trim() || null, post_types: d.post_types, platforms: d.platforms, time: d.time || null, job_type: d.job_type || null } });
       set(next);
       const saved = preset ? next.find((x) => x.id === preset.id) : next.find((x) => x.name === d.name.trim() && !x.deleted_at);
       toast.success(preset ? t("แก้ชุดแล้ว", "Set updated") : t("บันทึกเป็นชุดใหม่แล้ว", "Saved as a new set"));
@@ -145,6 +148,13 @@ export function PresetEditModal({ open, onClose, preset, initial, platforms, onS
           <input type="time" value={d.time} onChange={(e) => setD({ ...d, time: e.target.value })} className="h-9 w-[110px] rounded-lg border border-slate-200 px-2 text-sm" />
           {d.time && <button type="button" onClick={() => setD({ ...d, time: "" })} className="text-[11px] text-slate-400 hover:text-rose-600">{t("ล้าง", "Clear")}</button>}
           <span className="text-[11px] text-slate-400">{t("ว่าง = ใช้เวลาแนะนำของระบบ", "Empty = system suggestion")}</span>
+        </label>
+        <label className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-600">{t("ประเภทงานของชุดนี้", "Job type for this set")}</span>
+          <select value={d.job_type} onChange={(e) => setD({ ...d, job_type: e.target.value })} className="h-9 rounded-lg border border-slate-200 px-2 text-sm">
+            <option value="">{t("— ไม่ตั้ง (เลือกเองในแผน) —", "— None (pick in the plan) —")}</option>
+            {jobTypes.map((x) => <option key={x.id} value={x.id}>{jobTypeName(x)}</option>)}
+          </select>
         </label>
         {err && <p className="text-xs text-rose-600">{err}</p>}
       </div>

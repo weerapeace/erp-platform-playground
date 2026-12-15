@@ -66,7 +66,7 @@ export const SELECT = `id, content_no, title, task_id, campaign_id, brand_id, sk
   platforms, status, approval_status, scheduled_at, published_at, published_url, product_links, posted_links, post_status, platform_images, platform_formats, story_settings, note,
   discount_value, discount_is_percent, color_source,
   is_template, template_icon, is_active, created_at, updated_at, assignee_id, assignee_ids,
-  pillar_id, goal, brief, ref_image_keys, ref_links, ref_notes, placements, album_id, plan_state, plan_reason, due_date,
+  pillar_id, goal, brief, ref_image_keys, ref_links, ref_notes, job_type, placements, album_id, plan_state, plan_reason, due_date,
   brand:brands!brand_id(name, color, shop_channels),
   campaign:erp_creative_campaigns!campaign_id(name, kind),
   sku:skus_v2!sku_id(code, name_th, color, color_th, list_price, fake_price),

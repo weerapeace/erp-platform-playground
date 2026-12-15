@@ -28,6 +28,7 @@ import type { TaskImagesPayload } from "@/lib/task-images";
 import type { ChecklistSummary } from "@/lib/record-tasks";
 import type { QuickCheckParent } from "@/lib/product-listing-checks";
 import type { PlanPreset } from "@/lib/content-plan-presets";
+import type { JobType } from "@/lib/content-job-types";
 
 // ---- Types (ตรงกับ output ของ /api/creative-tasks) ----
 export type CreativeTask = {
@@ -455,6 +456,23 @@ export async function listPlanPresets(): Promise<PlanPreset[]> {
   const j = await jsonOrThrow(await apiFetch("/api/content-calendar/plan-presets"));
   return (j.data as PlanPreset[]) ?? [];
 }
+
+// ประเภทงาน (วัตถุประสงค์) ของแผนคอนเทนต์ — ui_config ใช้ร่วมทั้งทีม (lib/content-job-types)
+export const JOB_TYPES_SWR_KEY = "creative:job-types";
+export async function listJobTypes(): Promise<JobType[]> {
+  const j = await jsonOrThrow(await apiFetch("/api/content-calendar/job-types"));
+  return (j.data as JobType[]) ?? [];
+}
+export async function postJobTypes(body: { action: "save"; job_type: Partial<JobType> } | { action: "remove" | "restore"; id: string } | { action: "reorder"; ids: string[] }): Promise<JobType[]> {
+  const j = await jsonOrThrow(await apiFetch("/api/content-calendar/job-types", { method: "POST", body: JSON.stringify(body) }));
+  return (j.data as JobType[]) ?? [];
+}
+/** parent_sku_id ที่ติดป้ายการตลาด NEW IN (ไว้ติ๊กประเภท "สินค้าใหม่" ให้เอง) */
+export async function newInParentIds(ids: string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const j = await jsonOrThrow(await apiFetch("/api/content-calendar/job-types?new_in=" + encodeURIComponent(ids.join(","))));
+  return (j.data as string[]) ?? [];
+}
 export async function postPlanPresets(body: { action: "save"; preset: Partial<PlanPreset> } | { action: "remove" | "restore"; id: string } | { action: "reorder"; ids: string[] }): Promise<PlanPreset[]> {
   const j = await jsonOrThrow(await apiFetch("/api/content-calendar/plan-presets", { method: "POST", body: JSON.stringify(body) }));
   return (j.data as PlanPreset[]) ?? [];
@@ -495,7 +513,8 @@ export type ContentItem = {
   assignee_ids?: string[] | null; assignees?: { id: string; name: string }[];   // ผู้รับผิดชอบหลายคน (m2m)
   // ฝั่งวางแผน (หน้า /marketing/content-plan): แนวคอนเทนต์ (marketing_sku_labels kind=pillar) · เป้าหมาย · บรีฟ · รูปอ้างอิง
   pillar_id?: string | null; goal?: string | null; brief?: string | null; ref_image_keys?: string[]; ref_image_urls?: string[];
-  ref_notes?: Record<string, string> | null;   // โน้ตสั้นต่อรูปอ้างอิง { r2_key: โน้ต } (ป๊อปเพิ่มแผน)
+  ref_notes?: Record<string, string> | null;
+  job_type?: string | null;   // ประเภทงาน (lib/content-job-types) เช่น new_in / restock   // โน้ตสั้นต่อรูปอ้างอิง { r2_key: โน้ต } (ป๊อปเพิ่มแผน)
   ref_links?: { url: string; label?: string }[];   // ลิงก์อ้างอิงของบรีฟ (คู่กับรูปอ้างอิง) — ป๊อปโพสต์ "รายการงานที่ต้องการ"
   placements?: string[];   // ลงที่ไหน แบบแบ่งประเภท "ประเภท:ช่องทาง" (platforms ยังเก็บช่องทางรวมเหมือนเดิม)
   album_id?: string | null;   // สร้างจากอัลบั้ม Contents (คลังไฟล์ › Contents)

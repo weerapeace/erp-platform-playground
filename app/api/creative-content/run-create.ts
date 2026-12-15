@@ -22,7 +22,8 @@ export type ContentCreateBody = {
   products?: { parent_sku_id?: string | null; sku_id?: string | null }[];   // สินค้าหลายตัว — แถวแรก = ตัวหลัก (ทับ sku_id/parent_sku_id)
   pillar_id?: string | null; goal?: string | null; brief?: string | null; ref_image_keys?: string[];   // ฝั่งวางแผน (หน้า /marketing/content-plan)
   ref_links?: unknown;
-  ref_notes?: unknown;     // โน้ตสั้นต่อรูปอ้างอิง { r2_key: โน้ต }     // ลิงก์ Ref ของบรีฟ [{url,label?}]
+  ref_notes?: unknown;
+  job_type?: string | null;   // ประเภทงาน (lib/content-job-types)     // โน้ตสั้นต่อรูปอ้างอิง { r2_key: โน้ต }     // ลิงก์ Ref ของบรีฟ [{url,label?}]
   placements?: string[];   // ลงที่ไหน แบบแบ่งประเภท "ประเภท:ช่องทาง"
   album_id?: string | null;        // สร้างจากอัลบั้ม Contents (คลังไฟล์) — สถานะอัลบั้มคิดจากโพสต์พวกนี้
   album_asset_ids?: string[];
@@ -63,7 +64,8 @@ export async function runContentCreate(admin: SupabaseClient, body: ContentCreat
     pillar_id: body.pillar_id || null, goal: body.goal || null, brief: body.brief?.trim() || null,
     ref_image_keys: Array.isArray(body.ref_image_keys) ? body.ref_image_keys : [],
     ref_links: normalizeTaskLinks(body.ref_links),
-    ref_notes: normalizeRefNotes(body.ref_notes),   // เฉพาะ http/https ตัดซ้ำ (ตัวทำความสะอาดลิงก์กลาง)
+    ref_notes: normalizeRefNotes(body.ref_notes),
+    job_type: typeof body.job_type === "string" && /^[a-z0-9_-]{1,40}$/i.test(body.job_type) ? body.job_type : null,   // เฉพาะ http/https ตัดซ้ำ (ตัวทำความสะอาดลิงก์กลาง)
     placements: Array.isArray(body.placements) ? body.placements : [],
     ...(albumId ? { album_id: albumId } : {}),
     ...(body.plan_state ? { plan_state: body.plan_state, plan_reason: body.plan_reason?.trim() || null } : {}),

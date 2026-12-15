@@ -17,6 +17,8 @@ export type PlanPreset = {
   platforms: string[];
   /** เวลาโพสต์แนะนำ "HH:MM" (ว่าง = ใช้เวลาแนะนำของระบบ) */
   time?: string | null;
+  /** ประเภทงานที่ชุดนี้ตั้งให้ (lib/content-job-types) — ว่าง = ไม่เปลี่ยนประเภทงานตอนเลือกชุด */
+  job_type?: string | null;
   sort_order: number;
   deleted_at?: string | null;
   updated_at?: string | null;
@@ -57,6 +59,7 @@ export function cleanPreset(r: unknown): PlanPreset | null {
   return {
     id, name, name_en: typeof o.name_en === "string" && o.name_en.trim() ? o.name_en.trim().slice(0, 60) : null,
     post_types: strArr(o.post_types, 6), platforms: strArr(o.platforms, 20), time,
+    job_type: typeof o.job_type === "string" && CODE_RE.test(o.job_type) ? o.job_type : null,
     sort_order: Number.isFinite(Number(o.sort_order)) ? Number(o.sort_order) : 0,
     deleted_at: typeof o.deleted_at === "string" ? o.deleted_at : null,
     updated_at: typeof o.updated_at === "string" ? o.updated_at : null,

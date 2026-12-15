@@ -44,6 +44,9 @@ import { useCanHover } from "@/lib/use-can-hover";
 import { createPortal } from "react-dom";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { noteToText } from "@/lib/rich-note";
+import { SearchableSelect } from "@/components/searchable-select";
+import { findJobType, jobTypeName } from "@/lib/content-job-types";
+import { useJobTypes, ManageJobTypesModal } from "./plan-cards/job-types";
 import { useAuth } from "@/components/auth";
 import dynamic from "next/dynamic";
 import { useRefreshRules } from "@/app/marketing/content-plan/plan-refresh";
@@ -113,6 +116,7 @@ type CalEntry = {
   planReason?: string | null;                 // เหตุผลที่ AI เสนอ (การ์ดชมพู)
   brief?: string | null;                      // บรีฟแบบข้อความย่อ (แผน — โชว์บรรทัดเล็กใต้ชื่อ + ในคำอธิบาย)
   refKeys?: string[];                         // รูปอ้างอิงของบรีฟ (r2_key) — รูปเล็กบนการ์ดแผน
+  jobType?: string | null;                    // ประเภทงาน (lib/content-job-types) — จุดสีบนการ์ด + ตัวกรอง
 };
 const isPlanish = (e: CalEntry) => !!e.planKind && e.planKind !== "real";
 
@@ -335,6 +339,8 @@ export function ContentCalendarView() {
   const [albumOpen, setAlbumOpen] = useState<string | null>(null);   // ป๊อปอัลบั้ม (กดในกล่อง "อัลบั้มรอลง")
   const [brandFilter, setBrandFilter] = useState<string>("all");   // "all" | brandId
   const [platformFilter, setPlatformFilter] = useState<string>("all");   // "all" | platform value
+  const [jobFilter, setJobFilter] = useState<string>("all");             // "all" | ประเภทงาน id | "none" = ไม่ระบุ
+  const { all: jobTypesAll, active: jobTypesActive } = useJobTypes();
   const [statusFilter, setStatusFilter] = useState<string>("all");   // "all" | สถานะ (ตามโหมด)
   const [notReady, setNotReady] = useState(false);   // ⚠ ยังไม่พร้อม = โพสต์ที่ยังขาดแคปชั่นหรือรูปในแพลตฟอร์มใดแพลตฟอร์มหนึ่ง (ใช้ร่วมกับตัวกรองอื่นได้)
   const [offset, setOffset] = useState(0);                          // เลื่อนเดือน (0 = เดือนนี้)
@@ -420,6 +426,7 @@ export function ContentCalendarView() {
   const ctx = useContextMenu();
   const [planModal, setPlanModal] = useState<{ item: ContentItem | null; date: string | null } | null>(null);
   const [recurOpen, setRecurOpen] = useState(false);   // 🔁 ป๊อปเทมเพลตประจำ
+  const [jobTypesOpen, setJobTypesOpen] = useState(false);   // 🎯 จัดการประเภทงาน
   const [ideasOpen, setIdeasOpen] = useState(false);   // ✨ ป๊อปให้ AI ช่วยคิด
   const targetsSWR = usePlanTargets();
   const targetsFor = useCallback((brandId: string, ymKey: string) => monthTargetRows(targetsSWR.data, items, ymKey, brandId), [targetsSWR.data, items]);
@@ -482,7 +489,7 @@ export function ContentCalendarView() {
           fileCount: c.file_count ?? c.image_count ?? 0, formats: c.platform_formats ?? {},
           albumId: c.album_id ?? null,
           planKind, planReason: c.plan_reason ?? null,
-          brief: c.brief ? noteToText(c.brief).replace(/\s+/g, " ").trim().slice(0, 200) || null : null, refKeys: c.ref_image_keys ?? [],
+          brief: c.brief ? noteToText(c.brief).replace(/\s+/g, " ").trim().slice(0, 200) || null : null, refKeys: c.ref_image_keys ?? [], jobType: c.job_type ?? null,
           // แผน/ข้อเสนอ: ป้ายสถานะ = ชนิดการ์ด (ไม่ใช่ "ร่าง")
           ...(planKind !== "real" ? { statusLabel: tr(PLAN_CARD_LABEL[planKind].th, PLAN_CARD_LABEL[planKind].en), statusCls: PLAN_CARD_CLS[planKind] } : {}),
         };
@@ -523,11 +530,12 @@ export function ContentCalendarView() {
       && (brandFilter === "all" || e.brand_id === brandFilter)
       && (platformFilter === "all" || e.platforms.includes(platformFilter))
       && (statusFilter === "all" || e.status === statusFilter)
+      && (jobFilter === "all" || (jobFilter === "none" ? !e.jobType : e.jobType === jobFilter))
       && (!notReady || isNotReady(e)),
     ),
-    [entries, brandFilter, platformFilter, statusFilter, notReady, isNotReady, showPlans],
+    [entries, brandFilter, platformFilter, statusFilter, jobFilter, notReady, isNotReady, showPlans],
   );
-  const hasFilter = brandFilter !== "all" || platformFilter !== "all" || statusFilter !== "all" || notReady;
+  const hasFilter = brandFilter !== "all" || platformFilter !== "all" || statusFilter !== "all" || jobFilter !== "all" || notReady;
 
   // เดือนที่กำลังดู
   const base = useMemo(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + offset, 1); }, [offset]);
@@ -886,7 +894,8 @@ export function ContentCalendarView() {
     // 🧭 แผน / ข้อเสนอ AI / แผนเลยกำหนด — การ์ดเส้นประ ไม่มีไอคอนความพร้อม (ยังไม่ใช่โพสต์จริง)
     if (isPlanish(e)) {
       const sel = planSel.has(e.id);
-      const planTip = [PLAN_CARD_LABEL[e.planKind!] ? t(PLAN_CARD_LABEL[e.planKind!].th, PLAN_CARD_LABEL[e.planKind!].en) : "", e.title, e.meta, e.planReason ? `${t("เหตุผล", "Why")}: ${e.planReason}` : "", e.brief ? `${t("บรีฟ", "Brief")}: ${e.brief}` : "", e.refKeys?.length ? t(`รูปอ้างอิง ${e.refKeys.length} รูป`, `${e.refKeys.length} reference image(s)`) : "", t("คลิกขวา/กดค้าง = เมนู", "Right-click / long-press = menu")].filter(Boolean).join(" · ");
+      const jt = findJobType(jobTypesAll, e.jobType);
+      const planTip = [PLAN_CARD_LABEL[e.planKind!] ? t(PLAN_CARD_LABEL[e.planKind!].th, PLAN_CARD_LABEL[e.planKind!].en) : "", jt ? `${t("ประเภทงาน", "Job type")}: ${jobTypeName(jt)}` : "", e.title, e.meta, e.planReason ? `${t("เหตุผล", "Why")}: ${e.planReason}` : "", e.brief ? `${t("บรีฟ", "Brief")}: ${e.brief}` : "", e.refKeys?.length ? t(`รูปอ้างอิง ${e.refKeys.length} รูป`, `${e.refKeys.length} reference image(s)`) : "", t("คลิกขวา/กดค้าง = เมนู", "Right-click / long-press = menu")].filter(Boolean).join(" · ");
       return (
         <div className="relative" {...ctx.bind(() => cardMenu(e), { title: e.title })}>
           <button draggable={canEditPlan && e.planKind !== "recurring"} onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
@@ -895,7 +904,7 @@ export function ContentCalendarView() {
             {planSm.mode && <span className={`h-3 w-3 shrink-0 rounded-sm border text-[8px] leading-none flex items-center justify-center ${sel ? "bg-blue-600 border-blue-600 text-white" : "bg-white border-slate-400"}`}>{sel ? "✓" : ""}</span>}
             <Icon value={e.planKind === "proposal" ? "i:sparkles" : e.planKind === "overdue" ? "i:alert-triangle" : e.planKind === "recurring" ? "i:repeat" : "i:compass"} size={10} className="shrink-0 opacity-70" />
             <span className="flex-1 min-w-0">
-              <span className="block truncate">{e.time && e.planKind !== "proposal" ? `${e.time} ` : ""}{e.title}</span>
+              <span className="block truncate">{jt && <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle" style={{ background: jt.color }} />}{e.time && e.planKind !== "proposal" ? `${e.time} ` : ""}{e.title}</span>
               {/* บรีฟตามไปโชว์ (ข้อความย่อ + รูปเล็ก) — เจ้าของเลือก 2026-12-15 ข้อ 7 */}
               {(e.brief || !!e.refKeys?.length) && <span className="mt-0.5 flex items-center gap-1 opacity-75">
                 {e.refKeys?.slice(0, 2).map((k) => <img key={k} src={r2ImageUrl(k, 60) ?? ""} alt="" className="h-3.5 w-3.5 shrink-0 rounded-sm object-cover" />)}
@@ -966,6 +975,7 @@ export function ContentCalendarView() {
     { type: "section", key: "s", label: t("ตั้งค่าแผน", "Plan settings") },
     { key: "old", label: t("หน้าวางแผนแบบเดิม", "Old planning page"), icon: "i:compass", hint: refreshAlerts ? t(`รอบเปลี่ยน ${refreshAlerts}`, `${refreshAlerts} refresh`) : undefined, onSelect: () => setMode("plan") },
     { key: "recur", label: t("เทมเพลตประจำ", "Recurring templates"), icon: "i:repeat", onSelect: () => setRecurOpen(true) },
+    { key: "jobtypes", label: t("จัดการประเภทงาน", "Manage job types"), icon: "i:target", onSelect: () => setJobTypesOpen(true) },
     { key: "ai", label: t("ให้ AI ช่วยคิด", "AI plan ideas"), icon: "i:sparkles", hint: proposals.length ? String(proposals.length) : undefined, onSelect: () => setIdeasOpen(true) },
     { key: "targets", label: t("ตั้งเป้ารายเดือน", "Monthly targets"), icon: "i:target", onSelect: () => window.open("/marketing/content-plan", "_blank", "noopener") },
     { type: "toggle", key: "show", label: t("แสดงแผนในปฏิทิน", "Show plans on calendar"), on: showPlans, onSelect: () => setShowPlans(!showPlans) },
@@ -1112,10 +1122,19 @@ export function ContentCalendarView() {
               </button>
             )}
           </div>
+          {/* 🎯 ประเภทงาน — กรองตามวัตถุประสงค์ (สินค้าใหม่ · รีสต็อก · ประกาศ …) */}
+          {mode === "content" && jobTypesActive.length > 0 && (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide shrink-0">{t("ประเภทงาน", "Job type")}</span>
+              <SearchableSelect value={jobFilter} onChange={(v) => setJobFilter(v || "all")} className="w-[170px]"
+                options={[{ value: "all", label: t("ทั้งหมด", "All") }, { value: "none", label: t("— ไม่ระบุ —", "— Not set —") },
+                  ...jobTypesActive.map((x) => ({ value: x.id, label: jobTypeName(x) }))]} />
+            </div>
+          )}
           <div className="ml-auto flex items-center gap-2 text-xs text-slate-500">
             <span title={L.countTip}>{t("เดือนนี้แสดง", "This month showing")} <b className="text-slate-700 tabular-nums">{scheduledThisMonth}</b> / {counts.total} {t("รายการ", "items")}</span>
             {hasFilter && (
-              <button onClick={() => { setBrandFilter("all"); setPlatformFilter("all"); setStatusFilter("all"); setNotReady(false); }} className="h-7 px-2.5 rounded-md border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-100">✕ {t("ล้างตัวกรอง", "Clear")}</button>
+              <button onClick={() => { setBrandFilter("all"); setPlatformFilter("all"); setStatusFilter("all"); setJobFilter("all"); setNotReady(false); }} className="h-7 px-2.5 rounded-md border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-100">✕ {t("ล้างตัวกรอง", "Clear")}</button>
             )}
           </div>
         </div>
@@ -1477,6 +1496,7 @@ export function ContentCalendarView() {
           defaultBrandId={brandFilter === "all" ? null : brandFilter} brands={brands} platforms={platforms} targets={targetsFor}
           onSaved={onPlanSaved} onDelete={canDelPlan ? (id) => { setPlanModal(null); void planActions.remove([id], planModal.item?.plan_state === "proposal" ? "proposal" : "plan"); } : undefined} />
       )}
+      {jobTypesOpen && <ManageJobTypesModal open onClose={() => setJobTypesOpen(false)} />}
       {recurOpen && (
         <ERPModal open onClose={() => setRecurOpen(false)} size="xl" title={t("เทมเพลตประจำ", "Recurring templates")}>
           <p className="mb-3 text-xs text-slate-500">{t("ตั้งรอบโพสต์ประจำ (ทุกวัน · ทุกสัปดาห์ · ทุก 2 สัปดาห์ · ทุกเดือน · ทุก N วัน) — รอบจะขึ้นในปฏิทินเป็นการ์ดส้ม กดการ์ด = เปลี่ยนเป็นโพสต์จริง / สร้างงาน / ข้าม", "Set recurring posts — rounds show on the calendar as orange cards; click one to make it real, create a task or skip")}</p>

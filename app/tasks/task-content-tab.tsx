@@ -24,6 +24,8 @@ import {
 
 import { loadBriefBoardItems } from "./brief-board-items";
 import { noteToText } from "@/lib/rich-note";
+import { findJobType } from "@/lib/content-job-types";
+import { JobTypeTag, useJobTypes } from "./content-calendar/plan-cards/job-types";
 import type { PlanTaskSource } from "./content-calendar/plan-cards/plan-modal";
 import type { ContentCreatePreset } from "./content/content-create-modal";
 import { todayBangkok } from "@/lib/date";
@@ -231,11 +233,14 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
 
 // บรีฟของแผน/คอนเทนต์ที่มอบให้คนทำ (ข้อความย่อ + รูปอ้างอิงเล็ก) — เจ้าของเลือก 2026-12-15 ข้อ 7
 function BriefPeek({ c }: { c: ContentItem }) {
+  const { all: jobTypes } = useJobTypes();
+  const jt = findJobType(jobTypes, c.job_type);
   const text = c.brief ? noteToText(c.brief).replace(/\s+/g, " ").trim() : "";
   const keys = c.ref_image_keys ?? [];
-  if (!text && !keys.length) return null;
+  if (!text && !keys.length && !jt) return null;
   return (
     <span className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500" title={text || undefined}>
+      {jt && <JobTypeTag jt={jt} size="xs" />}
       {keys.slice(0, 3).map((k) => <img key={k} src={r2ImageUrl(k, 80) ?? ""} alt="" className="h-5 w-5 shrink-0 rounded object-cover border border-slate-200" />)}
       {keys.length > 3 && <span className="shrink-0 text-[10px] text-slate-400">+{keys.length - 3}</span>}
       {text && <span className="truncate">{text}</span>}

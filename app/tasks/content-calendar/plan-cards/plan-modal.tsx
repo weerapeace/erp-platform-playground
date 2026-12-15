@@ -27,14 +27,16 @@ import { todayBangkok } from "@/lib/date";
 import { noteToHtml, isEmptyNote } from "@/lib/rich-note";
 import { useUserPref } from "@/lib/use-user-pref";
 import { autoPlanTitle, matchPreset, type PlanPreset } from "@/lib/content-plan-presets";
-import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
+import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, newInParentIds, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
+import { JOB_TYPE_NEW_IN, findJobType, jobTypeName } from "@/lib/content-job-types";
+import { JobTypePicker, ManageJobTypesModal, useJobTypes } from "./job-types";
 import type { PlatformOpt } from "../../use-options";
 import type { TargetRow } from "./use-plan-targets";
 import type { BriefRefLink } from "../../content/brief-ref-slots";
-import { PresetCards, PresetEditModal, ManagePresetsModal, TypePlatformChips, usePlanPresets, presetName } from "./plan-presets";
+import { PresetCards, PresetEditModal, ManagePresetsModal, TypePlatformChips, usePlanPresets } from "./plan-presets";
 import { BriefBox, MAX_PLAN_REF_IMAGES } from "./brief-box";
 
-type Form = { title: string; brand_id: string; post_types: string[]; date: string; time: string; platforms: string[]; products: ParentSkuPickerValue[]; brief: string;
+type Form = { jobType: string | null; title: string; brand_id: string; post_types: string[]; date: string; time: string; platforms: string[]; products: ParentSkuPickerValue[]; brief: string;
   assignee: UserPickerValue | null; due: string; refKeys: string[]; refLinks: BriefRefLink[]; refNotes: Record<string, string> };
 
 /** งานต้นทาง (กล่องคอนเทนต์ในลิ้นชักงาน) — เติมค่าให้ + ผูกงาน + รูปอ้างอิงจากกระดานบรีฟ */
@@ -54,7 +56,7 @@ const productsOf = (c: ContentItem): ParentSkuPickerValue[] => {
 };
 
 const fromItem = (c: ContentItem): Form => ({
-  title: c.title ?? "", brand_id: c.brand_id ?? "", post_types: splitPostTypes(c.post_type),
+  jobType: c.job_type ?? null, title: c.title ?? "", brand_id: c.brand_id ?? "", post_types: splitPostTypes(c.post_type),
   date: c.scheduled_at ? c.scheduled_at.slice(0, 10) : "", time: c.scheduled_at ? c.scheduled_at.slice(11, 16) : "10:00",
   platforms: c.platforms ?? [], products: productsOf(c), brief: noteToHtml(c.brief),
   assignee: (() => { const a = c.assignees?.[0] ?? (c.assignee_id ? { id: c.assignee_id, name: c.assignee_label ?? "" } : null); return a ? ({ id: a.id, code: null, name: a.name } as UserPickerValue) : null; })(),
@@ -78,10 +80,12 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   const { lang } = useLang();
   const toast = useToast();
   const { active: presets, loading: presetsLoading } = usePlanPresets();
+  const { all: jobTypesAll, active: jobTypes, loading: jobTypesLoading } = useJobTypes();
+  const [manageJobsOpen, setManageJobsOpen] = useState(false);
   const [lastPreset, setLastPreset] = useUserPref<string>(LAST_PRESET_PREF, "", parsePref);
   const enabled = useMemo(() => platforms.map((p) => p.value), [platforms]);
 
-  const blank = useMemo<Form>(() => ({ title: "", brand_id: defaultBrandId ?? task?.brand_id ?? "", post_types: [], date: defaultDate ?? "", time: "10:00", platforms: [],
+  const blank = useMemo<Form>(() => ({ jobType: null, title: "", brand_id: defaultBrandId ?? task?.brand_id ?? "", post_types: [], date: defaultDate ?? "", time: "10:00", platforms: [],
     products: task?.parent ? [task.parent] : [], brief: noteToHtml(task?.brief ?? ""),
     assignee: null, due: "", refKeys: (task?.refImages ?? []).map((x) => x.key).slice(0, MAX_PLAN_REF_IMAGES), refLinks: [], refNotes: {} }), [defaultBrandId, defaultDate, task]);
   // ช่องมอบงาน: เปิดจากงาน · หรือแผนเดิมที่มีคนรับ/วันส่งอยู่แล้ว
@@ -106,7 +110,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
     setF(v); setOrig(v); setErr(null); setTitleAuto(!item); presetInit.current = false; userPicked.current = false;
   }, [open, item, blank]);
 
-  const applyPreset = (p: PlanPreset, base: Form): Form => ({ ...base, post_types: p.post_types, platforms: p.platforms.filter((x) => enabled.includes(x)) });
+  const applyPreset = (p: PlanPreset, base: Form): Form => ({ ...base, post_types: p.post_types, platforms: p.platforms.filter((x) => enabled.includes(x)), ...(p.job_type ? { jobType: p.job_type } : {}) });
 
   // เลือกชุดตอนเปิด: แก้ = ชุดที่ตรงกับค่าจริง (ไม่ตรง = กำหนดเอง) · เพิ่มใหม่ = ชุดที่ใช้ล่าสุด (ไม่นับเป็น "ยังไม่ได้บันทึก")
   useEffect(() => {
@@ -137,8 +141,9 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   const dirty = JSON.stringify(dirtyKeys(f)) !== JSON.stringify(dirtyKeys(orig));
   const upd = (p: Partial<Form>) => { setF((x) => ({ ...x, ...p })); setErr(null); };
 
-  // ✏️ ชื่อแผนอัตโนมัติ = ชื่อชุด (กำหนดเอง = ประเภทที่เลือก) + สินค้า (แบบ A: ตัวแรก + อีก N รุ่น)
-  const autoHead = curPreset ? presetName(curPreset) : postTypeLabel(f.post_types.join(","));
+  // ✏️ ชื่อแผนอัตโนมัติ = ประเภทงาน + สินค้า (แบบ A: ตัวแรก + อีก N รุ่น) — ชุดประเภท+ช่องทางไม่เอามาตั้งชื่อ (เจ้าของสั่ง 2026-12-15)
+  const curJob = findJobType(jobTypesAll, f.jobType);
+  const autoHead = curJob ? jobTypeName(curJob) : "";
   const autoTitle = autoPlanTitle(autoHead, f.products, lang === "en" ? "en" : "th") || (task?.title ?? "");
   useEffect(() => { if (open && titleAuto) setF((x) => (x.title === autoTitle ? x : { ...x, title: autoTitle })); }, [open, titleAuto, autoTitle]);
 
@@ -175,13 +180,25 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
     return [...rows, ...old.filter((r) => !r.parent_sku_id && r.sku_id).map((r) => ({ parent_sku_id: null, sku_id: r.sku_id }))];
   };
 
+  // เพิ่มรุ่นที่ติดป้ายการตลาด NEW IN และยังไม่ได้เลือกประเภทงาน → ติ๊ก "สินค้าใหม่" ให้เอง
+  const addProducts = (vs: ParentSkuPickerValue[]) => {
+    const added = vs.filter((v) => !f.products.some((x) => x.id === v.id));
+    upd({ products: [...f.products, ...added] });
+    if (f.jobType || !added.length || !jobTypes.some((x) => x.id === JOB_TYPE_NEW_IN)) return;
+    void newInParentIds(added.map((v) => v.id)).then((ids) => {
+      if (!ids.length) return;
+      setF((x) => (x.jobType ? x : { ...x, jobType: JOB_TYPE_NEW_IN }));
+      toast.info(t("รุ่นนี้ติดป้าย NEW IN — ตั้งประเภทงานเป็น \"สินค้าใหม่\" ให้แล้ว", "This model is tagged NEW IN — job type set to \"New in\""));
+    }).catch(() => {});
+  };
+
   const save = async (asReal: boolean) => {
-    if (!f.title.trim()) { setErr(t("ใส่ชื่อแผนก่อน (หรือเลือกชุด/สินค้า ให้ตั้งชื่ออัตโนมัติ)", "Enter a title first (or pick a set/product for an automatic title)")); return; }
+    if (!f.title.trim()) { setErr(t("ใส่ชื่อแผนก่อน (หรือเลือกประเภทงาน/สินค้า ให้ตั้งชื่ออัตโนมัติ)", "Enter a title first (or pick a job type/product for an automatic title)")); return; }
     setSaving(asReal ? "real" : "plan");
     const first = f.products[0] ?? null;
     const briefVal = isEmptyNote(f.brief) ? null : f.brief;
     const full: Record<string, unknown> = {
-      title: f.title.trim(), brand_id: f.brand_id || null, post_type: joinPostTypes(f.post_types), platforms: f.platforms,
+      job_type: f.jobType, title: f.title.trim(), brand_id: f.brand_id || null, post_type: joinPostTypes(f.post_types), platforms: f.platforms,
       scheduled_at: f.date ? `${f.date}T${f.time || "10:00"}` : null,
       parent_sku_id: first?.id ?? null, product_name: first?.name ?? null, products: productsPayload(),
       brief: briefVal, ref_image_keys: f.refKeys, ref_links: f.refLinks,
@@ -193,6 +210,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
     const body: Record<string, unknown> = { plan_state: asReal ? null : "plan" };
     if (!item) Object.assign(body, full);
     else {
+      if (f.jobType !== orig.jobType) body.job_type = full.job_type;
       if (f.title !== orig.title) body.title = full.title;
       if (f.brand_id !== orig.brand_id) body.brand_id = full.brand_id;
       if (f.post_types.join() !== orig.post_types.join()) body.post_type = full.post_type;
@@ -244,6 +262,16 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
         </div>
       )}>
       <div className="space-y-3">
+        {/* ⓪ ประเภทงาน — บอกพนักงานว่างานนี้ทำเพื่ออะไร */}
+        <div>
+          <div className="mb-1 flex items-center gap-2">
+            <span className={label}>{t("ประเภทงาน", "Job type")}</span>
+            <span className="text-[11px] text-slate-400">{t("บอกพนักงานว่างานนี้ทำเพื่ออะไร", "Tells staff what this job is for")}</span>
+            <button type="button" onClick={() => setManageJobsOpen(true)} className="ml-auto text-[11px] text-violet-700 hover:underline"><Icon value="i:adjustments" size={11} className="mr-0.5" />{t("จัดการ", "Manage")}</button>
+          </div>
+          <JobTypePicker value={f.jobType} onChange={(v) => upd({ jobType: v })} list={curJob && curJob.deleted_at ? [...jobTypes, curJob] : jobTypes} loading={jobTypesLoading} />
+        </div>
+
         {/* ① ชุดประเภท + ช่องทาง */}
         <div>
           <div className="mb-1 flex items-center gap-2">
@@ -301,7 +329,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
           )}
           <div className="mt-1">
             <ParentSkuPicker value={null} onChange={() => {}} disableCreate exclude={f.products.map((p) => p.id)}
-              onPickMany={(vs) => upd({ products: [...f.products, ...vs.filter((v) => !f.products.some((x) => x.id === v.id))] })}
+              onPickMany={addProducts}
               placeholder={f.products.length ? t("+ เพิ่มรุ่นอื่น…", "+ Add another model…") : t("เลือกรุ่นสินค้า (ติ๊กได้หลายรุ่น)…", "Pick models (tick several)…")} />
           </div>
         </div>
@@ -372,9 +400,10 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
         )}
       </div>
       {savePresetOpen && <PresetEditModal open platforms={platforms} onClose={() => setSavePresetOpen(false)}
-        initial={{ post_types: f.post_types, platforms: f.platforms, time: timeTouched && f.date ? f.time : "" }}
+        initial={{ post_types: f.post_types, platforms: f.platforms, time: timeTouched && f.date ? f.time : "", job_type: f.jobType ?? "" }}
         onSaved={(p) => { setPresetSel(p.id); setLastPreset(p.id); }} />}
       {manageOpen && <ManagePresetsModal open platforms={platforms} onClose={() => setManageOpen(false)} />}
+      {manageJobsOpen && <ManageJobTypesModal open onClose={() => setManageJobsOpen(false)} />}
     </ERPModal>
   );
 }
