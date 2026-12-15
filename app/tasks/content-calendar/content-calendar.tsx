@@ -736,6 +736,9 @@ export function ContentCalendarView() {
   }, [items, itemsSWR, tasks, tasksSWR, pushToast, t]);
 
   const brandColor = (id: string | null | undefined) => brands.find((b) => b.id === id)?.color || "#cbd5e1";
+  // แถวของสัปดาห์นี้ในตารางเดือน (−1 = เดือนที่ดูไม่มีวันนี้)
+  const focusRow = todayBangkok().slice(0, 7) === ym ? Math.floor((first + Number(todayBangkok().slice(8, 10)) - 1) / 7) : -1;
+  const brandOf = (id: string | null | undefined) => (id ? brands.find((b) => b.id === id) ?? null : null);
   const activeStyle = brandFilter !== "all" ? (styleMap[brandFilter] ?? null) : null;   // สไตล์ของแบรนด์ที่เลือก (แบนเนอร์)
   const weekdays = [t("อา", "Sun"), t("จ", "Mon"), t("อ", "Tue"), t("พ", "Wed"), t("พฤ", "Thu"), t("ศ", "Fri"), t("ส", "Sat")];
   const entryById = (id: string) => filtered.find((e) => e.id === id) ?? entries.find((e) => e.id === id) ?? null;
@@ -916,7 +919,8 @@ export function ContentCalendarView() {
   };
 
   // การ์ดในช่องวัน (ใช้ร่วม 2 โหมด) — งาน: มีรูปปก + ขอบแดงถ้าเลยกำหนด
-  const Chip = ({ e }: { e: CalEntry }) => {
+  // big = การ์ดใหญ่ในแถว "สัปดาห์นี้" (รูปปกใหญ่ขึ้น · ชื่อ 2 บรรทัด) — เจ้าของเลือก 2026-12-15 (แบบ D + สัปดาห์ขยายของแบบ B)
+  const Chip = ({ e, big = false }: { e: CalEntry; big?: boolean }) => {
     const tip = [e.title, e.sub, e.meta, e.platforms.slice(0, 3).map((p) => platformLabel(p)).join(" · "), e.statusLabel].filter(Boolean).join(" · ");
     const plats = e.kind === "content" ? platReadiness(e, pset) : [];
     const story = e.kind === "content" && e.isStory;   // Story = การ์ดเล็กจาง ๆ ไม่ให้เด่นกว่าโพสต์ปกติ
@@ -956,7 +960,7 @@ export function ContentCalendarView() {
           onClick={(ev) => { ev.stopPropagation(); setQuickView(null); setDetail({ kind: e.kind, id: e.id }); }} title={canHover ? undefined : tip}
           className={story
             ? "w-full text-left text-[9px] leading-tight px-1 py-px rounded border border-pink-100 bg-pink-50/50 text-pink-700/80 flex items-center gap-1 cursor-pointer hover:border-pink-300"
-            : `w-full text-left text-[10px] leading-tight px-1.5 py-1 rounded border flex items-center gap-1.5 cursor-pointer ${e.overdue ? "bg-red-50 border-red-300 text-red-700" : e.planKind === "real" && showPlans ? PLAN_CARD_CLS.real : e.statusCls}`}>
+            : `w-full text-left text-[10px] leading-tight px-1.5 py-1 rounded border flex items-center gap-1.5 cursor-pointer ${big ? "flex-wrap gap-y-1" : ""} ${e.overdue ? "bg-red-50 border-red-300 text-red-700" : e.planKind === "real" && showPlans ? PLAN_CARD_CLS.real : e.statusCls}`}>
           {story ? (
             <>
               <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: brandColor(e.brand_id) }} />
@@ -966,10 +970,13 @@ export function ContentCalendarView() {
             </>
           ) : (
             <>
-              <Thumb e={e} size="xs" />
+              <Thumb e={e} size={big ? "sm" : "xs"} />
               {e.planKind === "real" && showPlans && <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${e.statusDot}`} title={e.statusLabel} />}
-              <span className="truncate flex-1 min-w-0">{e.time ? `${e.time} ` : ""}{e.title}</span>
+              <span className={big ? "order-last basis-full line-clamp-2 whitespace-normal text-[11px] font-medium" : "truncate flex-1 min-w-0"}>{e.time ? `${e.time} ` : ""}{e.title}</span>
+              {big && <span className="flex-1" />}
               {e.albumId && <span className="shrink-0 opacity-60" title={t("สร้างจากอัลบั้ม Contents", "Made from a Contents album")}><Icon name="library" size={10} /></span>}
+              {/* โลโก้แบรนด์ หน้าโลโก้แพลตฟอร์ม (เจ้าของเลือก 2026-12-15) · ชี้ = ชื่อแบรนด์ */}
+              <BrandMark brand={brandOf(e.brand_id)} size={14} className="!rounded" />
               {/* ไอคอนแพลตฟอร์ม วงสี = พร้อม/ขาด/โพสต์แล้ว */}
               <PlatIcons list={plats} onGo={(code) => void goPost(e.id, code)} postedLinks={e.postedLinks} />
               {/* สรุปผลลง: ✓ลงแล้ว/ทั้งหมด · ! = โพสต์อัตโนมัติล้ม */}
@@ -1401,19 +1408,21 @@ export function ContentCalendarView() {
               {weekdays.map((d) => <div key={d} className="py-1">{d}</div>)}
             </div>
             <div className="hidden sm:grid grid-cols-7 gap-1.5">
-              {Array.from({ length: first }).map((_, i) => <div key={`e${i}`} />)}
+              {Array.from({ length: first }).map((_, i) => <div key={`e${i}`} className={focusRow === 0 ? "rounded-lg bg-violet-50/40" : ""} />)}
               {Array.from({ length: days }).map((_, i) => {
                 const day = i + 1;
                 const key = `${ym}-${String(day).padStart(2, "0")}`;
                 const list = byDay[key] ?? [];
                 const isToday = key === todayKey;
                 const isOver = overKey === key;
+                const focus = Math.floor((first + i) / 7) === focusRow;   // แถว "สัปดาห์นี้" = ช่องสูง การ์ดใหญ่
+                const cap = focus ? 8 : 4;
                 return (
                   <div key={day} onClick={() => setDayPick(key)} {...ctx.bind(() => dayMenu(key), { title: new Date(`${key}T00:00:00`).toLocaleDateString(t("th-TH", "en-US"), { weekday: "short", day: "numeric", month: "short" }) })}
                     onDragOver={(e) => { e.preventDefault(); if (overKey !== key) setOverKey(key); }}
                     onDragLeave={() => setOverKey((k) => (k === key ? null : k))}
                     onDrop={(ev) => onDropDay(key, ev)}
-                    className={`group relative min-h-[104px] rounded-lg border p-1.5 align-top cursor-pointer transition-colors ${isOver ? "border-violet-400 bg-violet-50 ring-1 ring-violet-300" : isToday ? "border-violet-300 bg-violet-50/40" : "border-slate-100 hover:bg-slate-50"}`}>
+                    className={`group relative ${focus ? "min-h-[200px] bg-violet-50/20" : "min-h-[104px]"} rounded-lg border p-1.5 align-top cursor-pointer transition-colors ${isOver ? "border-violet-400 bg-violet-50 ring-1 ring-violet-300" : isToday ? "border-violet-300 bg-violet-50/40" : "border-slate-100 hover:bg-slate-50"}`}>
                     <div className="flex items-center justify-between mb-1">
                       <span className={`text-xs px-0.5 ${isToday ? "font-semibold text-violet-700" : "text-slate-400"}`}>
                         {isToday ? <span className="inline-flex items-center justify-center h-5 min-w-5 px-1 rounded-full bg-violet-600 text-white">{day}</span> : day}
@@ -1421,8 +1430,8 @@ export function ContentCalendarView() {
                       <span className="opacity-0 group-hover:opacity-100 text-slate-300 hover:text-violet-600 text-sm leading-none" title={L.addTip}>＋</span>
                     </div>
                     <div className="space-y-1">
-                      {list.slice(0, 4).map((e) => <Chip key={e.id} e={e} />)}
-                      {list.length > 4 && <button type="button" onClick={(ev) => { ev.stopPropagation(); setDayPick(key); }} className="w-full rounded px-0.5 text-left text-[10px] text-violet-600 hover:bg-violet-50 hover:underline">+{list.length - 4} {t("อื่น ๆ", "more")}</button>}
+                      {list.slice(0, cap).map((e) => <Chip key={e.id} e={e} big={focus} />)}
+                      {list.length > cap && <button type="button" onClick={(ev) => { ev.stopPropagation(); setDayPick(key); }} className="w-full rounded px-0.5 text-left text-[10px] text-violet-600 hover:bg-violet-50 hover:underline">+{list.length - cap} {t("อื่น ๆ", "more")}</button>}
                     </div>
                     {/* 📖 แถบ Story ของวัน: มีแล้ว = จุดสีแบรนด์ (✓ ถ้าโพสต์แล้ว) · ยังไม่มี = ปุ่ม ＋ สร้าง Story ลงวันนี้ · วันที่ผ่านมาแล้วและไม่มี = ขีดแดงจาง */}
                     {mode === "content" && storyMode && (() => {
