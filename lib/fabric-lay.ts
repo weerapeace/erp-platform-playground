@@ -8,7 +8,7 @@
  *   สูตรเรขาคณิต (เส้นตัด/เผื่อเย็บ/พลิก) ใช้ของกลาง lib/pattern-shape ทั้งหมด — ไม่เขียนซ้ำ
  *   หน้าจอ: components/fabric-lay · ภาพสรุป JPEG: components/fabric-lay/summary-image.ts
  */
-import { cleanAllow, cleanShape, fitShape, mirrorShape, moveShape, pieceGeometry, rotateShape, shapeBox, type Pt, type Shape } from "@/lib/pattern-shape";
+import { cleanAllow, cleanShape, fitShape, flattenShape, mirrorShape, moveShape, pieceGeometry, rotateShape, shapeBox, type Pt, type Shape } from "@/lib/pattern-shape";
 
 // ─── ส่วนของกระเป๋า ──────────────────────────────────────────────────────────
 export const LAY_PARTS = [
@@ -70,6 +70,113 @@ export type PatternLike = { pieces: LayPiece[]; sizes?: LaySize[] | null; defaul
 /** ชิ้นที่กระเป๋าใบนี้ต้องใช้ (ตามไซส์ที่เลือก) */
 export const bagPieces = (bag: Pick<LayBag, "pattern_id" | "size">, patterns: Record<string, PatternLike | undefined>): LayPiece[] =>
   piecesOfSize(patterns[bag.pattern_id]?.pieces ?? [], bag.size);
+/** ชิ้นที่ต้องวางบนผ้าของใบนี้ — ชิ้นที่ตัดต่อ (bag.splits) แทนด้วยส่วนย่อย */
+export const layPieces = (bag: Pick<LayBag, "pattern_id" | "size" | "splits">, patterns: Record<string, PatternLike | undefined>): LayPiece[] =>
+  splitAll(bagPieces(bag, patterns), bag.splits);
+export function splitAll(pieces: LayPiece[], splits: Record<string, LaySplit> | undefined): LayPiece[] {
+  if (!splits || !Object.keys(splits).length) return pieces;
+  return pieces.flatMap((p) => (splits[p.id] ? splitPiece(p, splits[p.id]) : [p]));
+}
+export const splitPartId = (pid: string, k: number) => `${pid}-j${k}`;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+/** ตัดรูป (Sutherland–Hodgman) เก็บฝั่ง ≤ c (less) หรือ ≥ c */
+function clipHalf(P: Pt[], ax: 0 | 1, c: number, less: boolean): Pt[] {
+  if (!Number.isFinite(c) || !P.length) return P;
+  const ins = (q: Pt) => (less ? q[ax] <= c + 1e-9 : q[ax] >= c - 1e-9);
+  const cross = (a: Pt, b: Pt): Pt => { const t = (c - a[ax]) / (b[ax] - a[ax] || 1e-12); const q: Pt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; q[ax] = c; return q; };
+  const out: Pt[] = [];
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i], b = P[(i + 1) % P.length];
+    if (ins(a)) { out.push(a); if (!ins(b)) out.push(cross(a, b)); } else if (ins(b)) out.push(cross(a, b));
+  }
+  return out;
+}
+/** ตัดเส้น (เส้นพับ/เส้นใน) ให้อยู่ในช่วง lo..hi ของแกน */
+function clipLine(L: Pt[], ax: 0 | 1, lo: number, hi: number): Pt[][] {
+  const out: Pt[][] = []; let cur: Pt[] = [];
+  const inR = (q: Pt) => q[ax] >= lo - 1e-9 && q[ax] <= hi + 1e-9;
+  const at = (a: Pt, b: Pt, c: number): Pt => { const t = (c - a[ax]) / (b[ax] - a[ax] || 1e-12); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+  for (let i = 0; i < L.length; i++) {
+    const q = L[i];
+    if (inR(q)) { if (!cur.length && i > 0) { const p = L[i - 1]; cur.push(at(p, q, p[ax] < lo ? lo : hi)); } cur.push(q); }
+    else if (cur.length) { cur.push(at(L[i - 1], q, q[ax] < lo ? lo : hi)); out.push(cur); cur = []; }
+  }
+  if (cur.length > 1) out.push(cur);
+  return out.filter((l) => l.length > 1);
+}
+/**
+ * ตัดชิ้นเป็นส่วน ๆ ตามแนวตัด (เฉพาะแผน — แบบตัดจริงไม่เปลี่ยน · เจ้าของขอ 2026-12-15)
+ *   ขอบรอยต่อได้เผื่อเย็บต่อ (seam) · ขอบอื่นเผื่อเท่าเดิม · เส้นรอยต่อโชว์เป็นเส้นใน · รูเจาะอยู่กับส่วนที่มันอยู่ทั้งรู
+ */
+export function splitPiece(p: LayPiece, s: LaySplit): LayPiece[] {
+  const sew = flattenShape(p.shape);
+  if (sew.length < 3) return [p];
+  const ax: 0 | 1 = s.dir === "v" ? 0 : 1, b = polyBoxOf(sew);
+  const o = ax ? b.y : b.x, len = ax ? b.h : b.w;
+  const cuts = [...new Set(s.at.map((v) => r2(v)).filter((v) => v > 0.5 && v < len - 0.5))].sort((x, y) => x - y).slice(0, MAX_SPLIT_CUTS);
+  if (!cuts.length) return [p];
+  const seam = cleanAllow(s.seam);
+  const bounds = [-Infinity, ...cuts.map((c) => o + c), Infinity];
+  const n = bounds.length - 1, out: LayPiece[] = [];
+  for (let k = 0; k < n; k++) {
+    const lo = bounds[k], hi = bounds[k + 1];
+    let P = clipHalf(clipHalf(sew, ax, lo, false), ax, hi, true);
+    P = P.filter((q, i) => { const r = P[(i + 1) % P.length]; return Math.hypot(q[0] - r[0], q[1] - r[1]) > 1e-6; });
+    if (P.length < 3 || polyArea(P) < 0.01) continue;
+    const onCut = (q: Pt) => (Number.isFinite(lo) && Math.abs(q[ax] - lo) < 1e-6) || (Number.isFinite(hi) && Math.abs(q[ax] - hi) < 1e-6);
+    const allowEdges = P.map((q, i) => { const r = P[(i + 1) % P.length]; return onCut(q) && onCut(r) && Math.abs(q[ax] - r[ax]) < 1e-6 ? seam : p.allow; });
+    const seams: Pt[][] = [];
+    P.forEach((q, i) => { const r = P[(i + 1) % P.length]; if (allowEdges[i] === seam && onCut(q) && onCut(r) && Math.abs(q[ax] - r[ax]) < 1e-6) seams.push([q, r]); });
+    const holes = (p.holes ?? []).filter((h) => { const hb = polyBoxOf(flattenShape(h)); const a = ax ? hb.y : hb.x, z = a + (ax ? hb.h : hb.w); return a >= lo - 1e-6 && z <= hi + 1e-6; });
+    const inner = [...(p.inner ?? []).flatMap((l) => clipLine(l, ax, lo, hi)), ...seams];
+    out.push({
+      ...p, id: splitPartId(p.id, k), name: `${p.name} · ${k + 1}/${n}`,
+      shape: { k: "path", nodes: P.map(([x, y]) => ({ x: r3(x), y: r3(y) })) }, holes, inner, allowEdges,
+      joinOf: p.id, joinIdx: k, joinN: n, at: undefined,
+    });
+  }
+  return out.length > 1 ? out : [p];
+}
+/** จุดตัดที่แนะนำ: ชิ้นที่ยาวเกินผ้า (หมุนแล้วก็ไม่พอ) → แบ่งเท่า ๆ กันให้แต่ละส่วนพอดีผ้า · พอดีอยู่แล้ว = null */
+export function suggestSplit(p: Pick<LayPiece, "shape" | "holes" | "allow">, W: number, H: number, seam = 1): LaySplit | null {
+  const L = pieceLocal(p, true);
+  const fits = (w: number, h: number) => (w <= W + 1e-6 && h <= H + 1e-6) || (w <= H + 1e-6 && h <= W + 1e-6);
+  if (fits(L.w, L.h)) return null;
+  const sb = polyBoxOf(flattenShape(p.shape));
+  for (const dir of (sb.w >= sb.h ? ["v", "h"] : ["h", "v"]) as ("v" | "h")[]) {
+    const len = dir === "v" ? sb.w : sb.h, other = dir === "v" ? L.h : L.w;
+    for (let n = 2; n <= MAX_SPLIT_CUTS + 1; n++) {
+      const part = len / n + p.allow + seam;
+      if (fits(dir === "v" ? part : other, dir === "v" ? other : part)) return { dir, at: Array.from({ length: n - 1 }, (_, i) => r2((len * (i + 1)) / n)), seam };
+    }
+  }
+  return null;
+}
+/** กรอบเส้นเย็บของชิ้นในพิกัดรูป (แบบตัด) ลบกรอบเส้นตัด = มุมซ้ายบนของกรอบเส้นตัดในพิกัดรูป (ใช้ย้ายส่วนที่ตัดต่อให้ตรงที่เดิม) */
+export function flattenSewBox(p: Pick<LayPiece, "shape" | "holes" | "allow" | "allowEdges">): { x: number; y: number; w: number; h: number } {
+  const L = pieceLocal(p, true), sb = polyBoxOf(flattenShape(p.shape)), lb = polyBoxOf(L.sew);
+  return { x: sb.x - lb.x, y: sb.y - lb.y, w: L.w, h: L.h };
+}
+/** บรรทัดในใบตัด: ชิ้นไหนตัดต่อ กี่ส่วน เส้นไหน เผื่อเย็บต่อเท่าไหร่ */
+export function joinNotes(bag: Pick<LayBag, "splits">, pieces: LayPiece[]): string[] {
+  return pieces.flatMap((p) => {
+    const s = bag.splits?.[p.id]; if (!s) return [];
+    const n = splitPiece(p, s).length; if (n < 2) return [];
+    return [`ต่อผ้า: ${p.name} = ${n} ส่วน (เส้น${s.dir === "v" ? "ตั้ง" : "นอน"}ที่ ${s.at.join(", ")} ซม. · เผื่อเย็บต่อ ${s.seam} ซม./ฝั่ง) — เย็บต่อก่อนประกอบ`];
+  });
+}
+function cleanSplits(raw: unknown): Record<string, LaySplit> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const out: Record<string, LaySplit> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_PIECES)) {
+    const o = (v ?? {}) as Record<string, unknown>;
+    if (!ID.test(k) || (o.dir !== "v" && o.dir !== "h") || !Array.isArray(o.at)) continue;
+    const at = [...new Set(o.at.map(fin).filter((x): x is number => x != null && x > 0 && x < 500).map(r2))].sort((a, b) => a - b).slice(0, MAX_SPLIT_CUTS);
+    if (at.length) out[k] = { dir: o.dir, at, seam: cleanAllow(o.seam ?? 1) };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function cleanSizes(raw: unknown): Clean<LaySize[]> {
   if (raw == null) return { ok: true, value: [] };
   if (!Array.isArray(raw)) return { ok: false, error: "ข้อมูลไซส์ไม่ถูกรูปแบบ" };
@@ -120,6 +227,10 @@ export type LayPiece = {
   skip?: boolean;
   /** มุมซ้ายบนของเส้นเย็บในไฟล์ต้นฉบับ (ซม.) — มุมมอง "ขนาดจริง" วางชิ้นตามไฟล์ (เจ้าของขอ 2026-12-10) · ไม่มี = เรียงอัตโนมัติ */
   at?: Pt;
+  /** ส่วนของชิ้นที่ตัดต่อในแผน (ไม่เก็บในแบบตัด · สร้างจาก bag.splits): ชิ้นเดิม · ส่วนที่ · ทั้งหมดกี่ส่วน */
+  joinOf?: string; joinIdx?: number; joinN?: number;
+  /** เผื่อเย็บรายขอบ (ส่วนที่ตัดต่อ: ขอบรอยต่อ = เผื่อเย็บต่อ) */
+  allowEdges?: number[];
 };
 /** ชิ้นนี้ทำจากอะไร: ผ้าลาย (ตัดจากผ้าบนกระดาน) · สีพื้น (สี + วัตถุดิบ ไม่ต้องวางบนผ้า) */
 export type LayMaterial = { id: string; code: string; name: string; image?: string | null };
@@ -166,7 +277,12 @@ export type LayBag = {
   groups?: Record<string, Omit<LayGroup, "key" | "name">>;
   /** รูปกระเป๋า 3D ที่เก็บไว้ (R2 key) — ภาพย่อในรายการแผน + รูปตั้งต้นให้ AI (รอบ 3D 2026-12-12) */
   snap3d?: string;
+  /** ตัดชิ้นเป็นหลายส่วนเพื่อต่อผ้า เฉพาะแผนนี้ (รหัสชิ้น → แนวตัด) · แบบตัดจริงไม่เปลี่ยน (เจ้าของขอ 2026-12-15) */
+  splits?: Record<string, LaySplit>;
 };
+/** ตัดต่อชิ้น: dir v = เส้นตั้ง (แบ่งซ้าย-ขวา) · h = เส้นนอน · at = ระยะจากขอบซ้าย/บนของเส้นเย็บ (ซม.) · seam = เผื่อเย็บต่อแต่ละฝั่ง */
+export type LaySplit = { dir: "v" | "h"; at: number[]; seam: number };
+export const MAX_SPLIT_CUTS = 4;
 export type LayItem = {
   id: string; bag: string; piece: string; copy: number;
   /** ตรงกลางชิ้น (กรอบเส้นตัด) บนผ้า ซม. */
@@ -285,8 +401,8 @@ export function cleanGroupOverrides(raw: unknown): Record<string, Omit<LayGroup,
   return Object.keys(out).length ? out : undefined;
 }
 /** ชิ้นนี้ของกระเป๋าใบนี้ทำจากอะไร (ใบ → แบบตัด → ผ้าลาย) · ชิ้นที่ชี้กลุ่ม = ค่ากลุ่ม (ใบเปลี่ยนทั้งกลุ่มได้) · กลุ่มถูกลบ = ผ้าลาย */
-export function fillOf(bag: Pick<LayBag, "fills" | "groups"> | null | undefined, piece: Pick<LayPiece, "id" | "fill">, groups?: LayGroup[] | null): LayFill {
-  const raw = bag?.fills?.[piece.id] ?? piece.fill ?? { kind: "fabric" as const };
+export function fillOf(bag: Pick<LayBag, "fills" | "groups"> | null | undefined, piece: Pick<LayPiece, "id" | "fill" | "joinOf">, groups?: LayGroup[] | null): LayFill {
+  const raw = bag?.fills?.[piece.joinOf ?? piece.id] ?? piece.fill ?? { kind: "fabric" as const };
   if (raw.kind !== "group") return raw;
   const g = groups?.find((x) => x.key === raw.group);
   if (!g) return { kind: "fabric" };
@@ -294,8 +410,8 @@ export function fillOf(bag: Pick<LayBag, "fills" | "groups"> | null | undefined,
   const v = ov ?? g;
   return { kind: "plain", color: v.color, ...(v.th ? { th: v.th } : {}), ...(v.en ? { en: v.en } : {}), ...(v.material ? { material: v.material } : {}), group: g.key };
 }
-export const isPlain = (bag: Pick<LayBag, "fills" | "groups"> | null | undefined, piece: Pick<LayPiece, "id" | "fill">, groups?: LayGroup[] | null) => {
-  const f = bag?.fills?.[piece.id] ?? piece.fill;
+export const isPlain = (bag: Pick<LayBag, "fills" | "groups"> | null | undefined, piece: Pick<LayPiece, "id" | "fill" | "joinOf">, groups?: LayGroup[] | null) => {
+  const f = bag?.fills?.[piece.joinOf ?? piece.id] ?? piece.fill;
   return f?.kind === "plain" || f?.kind === "group" ? fillOf(bag, piece, groups).kind === "plain" : false;
 };
 /** สีอะไหล่ของใบนี้ (ใบ → แบบตัด → ไม่ระบุ) */
@@ -338,6 +454,7 @@ export function cleanBags(raw: unknown): Clean<LayBag[]> {
     const pa = String(o.print_ai ?? "");
     if (pa === "none" || (ID.test(pa) && bag.results?.some((r) => r.key === pa))) bag.print_ai = pa;
     const s3 = String(o.snap3d ?? ""); if (s3 && IMG_KEY.test(s3)) bag.snap3d = s3;
+    const sp = cleanSplits(o.splits); if (sp) bag.splits = sp;
     out.push(bag);
   }
   return { ok: true, value: out };
@@ -385,8 +502,8 @@ export const normRot = (d: number): number => { const v = ((d % 360) + 360) % 36
 export type PieceLocal = { cut: Pt[]; sew: Pt[]; holes: Pt[][]; inner: Pt[][]; w: number; h: number; area: number };
 
 /** รูปชิ้นในกรอบของตัวเอง (มุมซ้ายบนของกรอบเส้นตัด = 0,0) · withAllow=false = ใช้เส้นเย็บเป็นเส้นตัด */
-export function pieceLocal(p: Pick<LayPiece, "shape" | "holes" | "allow"> & { inner?: Pt[][] }, withAllow = true): PieceLocal {
-  const g = pieceGeometry({ shape: p.shape, holes: p.holes ?? [], allow: withAllow ? p.allow : 0 });
+export function pieceLocal(p: Pick<LayPiece, "shape" | "holes" | "allow"> & { inner?: Pt[][]; allowEdges?: number[] }, withAllow = true): PieceLocal {
+  const g = pieceGeometry({ shape: p.shape, holes: p.holes ?? [], allow: withAllow ? p.allow : 0, allowEdges: withAllow ? p.allowEdges : null });
   const box = g.cutBox;
   const sh = (P: Pt[]): Pt[] => P.map(([x, y]) => [x - box.x, y - box.y] as Pt);
   return { cut: sh(g.cut), sew: sh(g.sew), holes: g.holesCut.map(sh), inner: (p.inner ?? []).map(sh), w: box.w, h: box.h, area: g.cutArea };
@@ -427,11 +544,14 @@ export function polyArea(P: Pt[]): number {
 export function placeAll(items: LayItem[], bags: LayBag[], patterns: Record<string, { pieces: LayPiece[] } | undefined>, withAllow = true): Placed[] {
   const bagBy = new Map(bags.map((b) => [b.key, b]));
   const cache = new Map<string, PieceLocal>();
+  const list = new Map<string, LayPiece[]>();   // ชิ้นของแต่ละใบ (รวมส่วนที่ตัดต่อ)
   const out: Placed[] = [];
   for (const it of items) {
     const bag = bagBy.get(it.bag); if (!bag) continue;
-    const piece = patterns[bag.pattern_id]?.pieces.find((p) => p.id === it.piece); if (!piece) continue;
-    const ck = `${bag.pattern_id}:${piece.id}`;
+    let ps = list.get(bag.key);
+    if (!ps) { ps = splitAll(patterns[bag.pattern_id]?.pieces ?? [], bag.splits); list.set(bag.key, ps); }
+    const piece = ps.find((p) => p.id === it.piece); if (!piece) continue;
+    const ck = piece.joinOf ? `${bag.key}:${piece.id}` : `${bag.pattern_id}:${piece.id}`;
     let local = cache.get(ck);
     if (!local) { local = pieceLocal(piece, withAllow); cache.set(ck, local); }
     const m = itemMatrix(it, local.w, local.h);
@@ -608,7 +728,7 @@ export function layIssues(placed: Placed[], W: number, H: number, cutZones: Pt[]
 export type BagStatus = { bag: LayBag; need: number; placed: number; missing: { piece: LayPiece; copy: number }[] };
 export function bagStatus(bags: LayBag[], items: LayItem[], patterns: Record<string, PatternLike | undefined>): BagStatus[] {
   return bags.map((bag) => {
-    const pieces = bagPieces(bag, patterns).filter((p) => !isPlain(bag, p, patterns[bag.pattern_id]?.defaults?.groups) && !p.skip);   // ชิ้นสีพื้น / ติ๊ก "ไม่ต้องวาง" ไม่ต้องวางบนผ้า
+    const pieces = layPieces(bag, patterns).filter((p) => !isPlain(bag, p, patterns[bag.pattern_id]?.defaults?.groups) && !p.skip);   // ชิ้นสีพื้น / ติ๊ก "ไม่ต้องวาง" ไม่ต้องวางบนผ้า
     const have = new Set(items.filter((i) => i.bag === bag.key).map((i) => `${i.piece}#${i.copy}`));
     const missing: { piece: LayPiece; copy: number }[] = [];
     let need = 0;

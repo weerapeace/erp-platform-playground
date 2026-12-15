@@ -22,9 +22,10 @@ import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-sta
 import { WorkStage, useFillHeight, useWorkStage, type WorkStageState } from "@/components/work-stage";
 import { useMediaQuery } from "@/lib/use-media-query";
 import {
-  BAG_COLORS, MAX_RESULTS, type LayResult, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, resolveRegions, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
-  type LayBag, type LayItem, type LayPiece, type LaySettings,
+  BAG_COLORS, MAX_RESULTS, type LayResult, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, layPieces, joinNotes, suggestSplit, applyM, flattenSewBox, resolvePins, resolveRegions, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  type LayBag, type LayItem, type LayPiece, type LaySettings, type LaySplit, type Placed,
 } from "@/lib/fabric-lay";
+import { SplitModal } from "./split-modal";
 import { polyD, type Pt } from "@/lib/pattern-shape";
 
 import { canvasToJpeg, downloadBlob, renderAiPages, renderBagSummary, stackCanvases } from "./summary-image";
@@ -38,7 +39,7 @@ import { MockupModal, type MockPage } from "./mockup-modal";
 import { Bag3dModal, type Bag3dBuild } from "./bag3d-modal";
 import { ModelPanel, PlainPanel } from "./customer-panels";
 import { bagParts, type PieceLook } from "./bag3d-build";
-import { pieceTexture, renderMockup, type MockFill } from "./mockup";
+import { joinedTexture, pieceTexture, renderMockup, type MockFill } from "./mockup";
 import { loadMockExtra } from "./mockup-layers";
 import { avgImageColor, useColorNames } from "./fill-editor";
 import { loadImageEl } from "@/components/image-crop-picker";
@@ -70,6 +71,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const [doc, setDoc] = useState<Doc | null>(null);
   const [saved, setSaved] = useState("");
   const [sel, setSel] = useState<string | null>(null);
+  const [splitPop, setSplitPop] = useState<{ bag: string; piece: string } | null>(null);   // ตัดต่อชิ้น (เฉพาะแผน)
   const [busy, setBusy] = useState<string | null>(null);
   const [aiPop, setAiPop] = useState<{ start: number } | null>(null);   // ป๊อปให้ AI (เริ่มที่ใบไหน)
   const [mockPop, setMockPop] = useState<{ start: number } | null>(null);
@@ -118,7 +120,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const status = useMemo(() => (doc ? bagStatus(doc.bags, doc.items, patterns) : []), [doc, patterns]);
   const letters = useMemo(() => {
     const m = new Map<string, string>();
-    for (const b of doc?.bags ?? []) for (const [k, v] of bagLetters(placed, b.key, bagPieces(b, patterns))) m.set(k, v);
+    for (const b of doc?.bags ?? []) for (const [k, v] of bagLetters(placed, b.key, layPieces(b, patterns))) m.set(k, v);
     return m;
   }, [placed, doc?.bags, patterns]);
   const usedArea = placed.reduce((s, p) => s + p.area, 0);
@@ -137,6 +139,40 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const flip = () => { if (free) setItem(free.item.id, { flip: !free.item.flip }); };
   const nudge = (dx: number, dy: number) => { if (free) setItem(free.item.id, { x: r2(free.item.x + dx), y: r2(free.item.y + dy) }); };
   const toggleLock = () => { if (selPlaced) setItem(selPlaced.item.id, { locked: selPlaced.item.locked ? undefined : true }); };
+
+  // ── ตัดต่อชิ้น (เฉพาะแผนนี้ · แบบตัดจริงไม่เปลี่ยน) ──
+  /** จุดกลางของชิ้น to บนผ้า ถ้าวางต่อจากชิ้น/ส่วน a (ใช้พิกัดรูปเดียวกัน) */
+  const centerFrom = (a: Placed, to: LayPiece): Pt => {
+    const A = flattenSewBox(a.piece), B = flattenSewBox(to);
+    return applyM(a.m, [B.x + B.w / 2 - A.x, B.y + B.h / 2 - A.y]);
+  };
+  const setPieceSplit = (bagKey: string, pid: string, split: LaySplit | null) => {
+    const b = doc?.bags.find((x) => x.key === bagKey); if (!b) return;
+    const orig = bagPieces(b, patterns).find((x) => x.id === pid); if (!orig) return;
+    const old = placed.filter((x) => x.bag.key === bagKey && (x.piece.id === pid || x.piece.joinOf === pid));
+    if (old.some((x) => x.item.locked)) { toast.info(t("มีส่วนของชิ้นนี้ล็อกอยู่ — ปลดล็อกก่อน", "Part of this piece is locked — unlock it first")); return; }
+    const splits = { ...(b.splits ?? {}) };
+    if (split) splits[pid] = split; else delete splits[pid];
+    const next = layPieces({ ...b, splits }, patterns).filter((x) => x.id === pid || x.joinOf === pid);
+    const anchor = new Map<number, Placed>();
+    for (const x of [...old].sort((p, q) => (p.piece.joinIdx ?? 0) - (q.piece.joinIdx ?? 0))) if (!anchor.has(x.item.copy)) anchor.set(x.item.copy, x);
+    const add: LayItem[] = [];
+    for (const [copy, a] of anchor) for (const np of next) {
+      const c = centerFrom(a, np);
+      add.push({ id: newId("i"), bag: bagKey, piece: np.id, copy, x: r2(c[0]), y: r2(c[1]), rot: a.item.rot, flip: a.item.flip });
+    }
+    const gone = new Set(old.map((x) => x.item.id));
+    apply((d) => ({ ...d, bags: d.bags.map((x) => (x.key === bagKey ? { ...x, splits: Object.keys(splits).length ? splits : undefined } : x)), items: [...d.items.filter((i) => !gone.has(i.id)), ...add] }));
+    setSel(add[0]?.id ?? null); setSplitPop(null);
+    toast.undo(split ? t(`ตัด “${orig.name}” เป็น ${next.length} ส่วนแล้ว — ลากวางแยกกันได้ (แบบตัดจริงไม่เปลี่ยน)`, `Split “${orig.name}” into ${next.length} parts — drag them apart (the pattern is unchanged)`)
+      : t(`รวม “${orig.name}” กลับเป็นชิ้นเดียวแล้ว`, `Merged “${orig.name}” back into one piece`), () => keyRef.current.undo());
+  };
+  /** ชิ้นผ้าลายที่ยาวเกินผ้า (ยังไม่ได้ตัดต่อ) → แนะนำตัดต่อ */
+  const tooBig = useMemo(() => {
+    const m = new Map<string, LayPiece[]>();
+    for (const b of doc?.bags ?? []) m.set(b.key, bagPieces(b, patterns).filter((p) => !p.skip && !b.splits?.[p.id] && fillOf(b, p, patterns[b.pattern_id]?.defaults?.groups ?? []).kind !== "plain" && !!suggestSplit(p, W, H)));
+    return m;
+  }, [doc?.bags, patterns, W, H]);
 
   /** วางชิ้นที่ยังขาดของใบนี้ (หรือชิ้นเดียว) ลงที่ว่างบนผ้า */
   const placeMissing = (bag: LayBag, only?: { piece: LayPiece; copy: number }) => {
@@ -253,9 +289,9 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   // ── JPEG / ChatGPT ──
   const fabricFull = imgUrl(fabric?.image_key) ?? "";
   const bagInfo = (b: LayBag) => {
-    const p = patterns[b.pattern_id], pieces = bagPieces(b, patterns);
-    const views = viewsOf(p).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 1200), pins: resolvePins(v.pins, pieces) }));
-    return { key: b.key, label: b.label, color: b.color, name: p?.name ?? t("(แบบตัดถูกลบ)", "(pattern deleted)"), image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces, views, materials: materialSummary(b, pieces, p?.defaults?.groups) };
+    const p = patterns[b.pattern_id], raw = bagPieces(b, patterns), pieces = layPieces(b, patterns);
+    const views = viewsOf(p).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 1200), pins: resolvePins(v.pins, raw) }));
+    return { key: b.key, label: b.label, color: b.color, name: p?.name ?? t("(แบบตัดถูกลบ)", "(pattern deleted)"), image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces, views, materials: [...materialSummary(b, raw, p?.defaults?.groups), ...joinNotes(b, raw)] };
   };
   /** คำสั่งสร้างรูปของใบนี้ (ตัวอักษรตามชิ้นที่วางจริง) */
   /** ชิ้นชื่อนี้ของใบนี้เป็นสีพื้นไหม (ชิ้นสีพื้นที่เคยวางไว้บนผ้า ไม่นับเป็นผ้าลาย) */
@@ -286,6 +322,21 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     toast.success(t("ได้รูปแล้ว — อยู่ในช่อง “รูปที่ GPT สร้าง” ของใบนี้", "Done — the image is in this bag's “GPT images”"));
     return res.image;
   };
+  /** ผ้าของชิ้น (ตัวที่ copy) จากที่วางจริง · ชิ้นที่ตัดต่อ = ประกอบจากทุกส่วน + ขีดรอยต่อ · ไม่มี = null */
+  const texOf = (b: LayBag, p: LayPiece, copy: number, mine: Placed[], fab: HTMLImageElement, tex: Map<string, HTMLCanvasElement>, maxPx: number): HTMLCanvasElement | null => {
+    const sp = b.splits?.[p.id];
+    if (sp) {
+      const all = mine.filter((x) => x.piece.joinOf === p.id), own = all.filter((x) => x.item.copy === copy);
+      const parts = own.length ? own : all.filter((x) => x.item.copy === (all[0]?.item.copy ?? 0));
+      const key = `j:${p.id}:${parts[0]?.item.copy ?? 0}`;
+      let tx = tex.get(key) ?? null; if (!tx) { tx = joinedTexture(fab, W, H, p, sp, parts, maxPx); if (tx) tex.set(key, tx); }
+      return tx;
+    }
+    const pl = mine.find((x) => x.piece.id === p.id && x.item.copy === copy) ?? mine.find((x) => x.piece.id === p.id);
+    if (!pl) return null;
+    let tx = tex.get(pl.item.id); if (!tx) { tx = pieceTexture(fab, W, H, pl, maxPx); tex.set(pl.item.id, tx); }
+    return tx;
+  };
   /** ภาพจำลองของใบนี้: ทุกด้านที่ตั้งพื้นที่ผ้าไว้ · ผ้าของชิ้นที่วางจริง / สีพื้น · ชิ้นที่ยังไม่วาง = ข้าม (บอกในภาพ) */
   const mockupsOf = async (b: LayBag): Promise<MockPage[]> => {
     if (!fabric || !fabricFull) return [];
@@ -304,9 +355,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       const fills = new Map<string, MockFill>(rs.map((r) => {
         const f = fillOf(b, r.hit, gOf(b));
         if (f.kind === "plain") return [r.id, { color: f.color }];
-        const pl = mine.find((x) => x.piece.id === r.hit.id);
-        if (!pl) { missing.add(r.hit.name); return [r.id, null]; }
-        let tx = tex.get(pl.item.id); if (!tx) { tx = pieceTexture(fab, W, H, pl); tex.set(pl.item.id, tx); }
+        const tx = texOf(b, r.hit, 0, mine, fab, tex, 900);
+        if (!tx) { missing.add(r.hit.name); return [r.id, null]; }
         return [r.id, { texture: tx }];
       }));
       out.push({ label: v.label, canvas: renderMockup(photo, rs, (id) => fills.get(id) ?? null, 1400, await loadMockExtra(v)), missing: [...missing], ids: rs.map((r) => r.hit.id) });
@@ -325,9 +375,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     const look = (p: LayPiece, copy: number): PieceLook => {
       const f = fillOf(b, p, gOf(b));
       if (f.kind === "plain") return { color: f.color };
-      const pl = mine.find((x) => x.piece.id === p.id && x.item.copy === copy) ?? mine.find((x) => x.piece.id === p.id);
-      if (!pl || !fab) { missing.add(p.name); return {}; }
-      let tx = tex.get(pl.item.id); if (!tx) { tx = pieceTexture(fab, W, H, pl, 1024); tex.set(pl.item.id, tx); }
+      const tx = fab ? texOf(b, p, copy, mine, fab, tex, 1024) : null;
+      if (!tx) { missing.add(p.name); return {}; }
       return { tex: tx };
     };
     const r = await bagParts(pat?.defaults?.model3d ?? null, pieces, look, hardwareOf(b, pat?.defaults)?.color ?? null, hot);
@@ -562,7 +611,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const styleBag = doc.bags.find((x) => x.key === styleKey) ?? null;
   const curB = doc.bags.find((x) => x.key === curBag) ?? doc.bags[0] ?? null;
   const curSt = curB ? status.find((s) => s.bag.key === curB.key) ?? null : null;
-  const hotId = selPlaced && curB && selPlaced.bag.key === curB.key ? selPlaced.piece.id : null;
+  const hotId = selPlaced && curB && selPlaced.bag.key === curB.key ? (selPlaced.piece.joinOf ?? selPlaced.piece.id) : null;
   const curSig = curB ? JSON.stringify([placed.filter((x) => x.bag.key === curB.key).map((x) => [x.item.id, x.m]), curB.fills ?? null, curB.groups ?? null, curB.hardware ?? null, curB.size ?? null]) : "";
   const curP = curB ? patterns[curB.pattern_id] : undefined;
   /** กดชิ้นบนโมเดล 3D: แท็บสีพื้น = เลือกชิ้น/ถามเปลี่ยนเป็นสีพื้น · แท็บวางผ้า = เลือกชิ้นนั้นบนผ้า (กรอบเหลือง) */
@@ -571,7 +620,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     const pc = bagPieces(curB, patterns).find((x) => x.id === pieceId); if (!pc) return;
     const isPlain = fillOf(curB, pc, gOf(curB)).kind === "plain";
     if (ctab === "plain" || isPlain) { setPlainFocus((f) => ({ id: pieceId, n: (f?.n ?? 0) + 1 })); if (ctab !== "plain") setCtab("plain"); return; }
-    const mine = placed.filter((x) => x.bag.key === curB.key && x.piece.id === pieceId);
+    const mine = placed.filter((x) => x.bag.key === curB.key && (x.piece.id === pieceId || x.piece.joinOf === pieceId));
     const hit = mine.find((x) => x.item.copy === copy) ?? mine[0];
     if (!hit) { toast.info(t(`“${pc.name}” ยังไม่ได้วางบนผ้า — กดชื่อชิ้นในแถบ “ยังไม่วาง” เพื่อวาง`, `“${pc.name}” isn't on the fabric yet — tap it under “Not placed”`)); return; }
     setSel(hit.item.id);
@@ -687,6 +736,10 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 <div className={`text-xs ${done ? "font-medium text-green-700" : st.need ? "text-orange-700" : "text-slate-500"}`}>
                   {!st.need ? (ps.length ? t("ทุกชิ้นเป็นสีพื้น — ไม่ต้องวางบนผ้า", "All pieces are plain colour — nothing to place") : t("แบบตัดนี้ยังไม่มีชิ้น — เปิดแบบตัดแล้วเพิ่มชิ้น", "This pattern has no pieces yet")) : done ? t(`ครบ ${st.need} ชิ้นผ้าลาย`, `All ${st.need} pieces placed`) : t(`วางแล้ว ${st.placed}/${st.need} ชิ้น`, `Placed ${st.placed}/${st.need} pieces`)}
                 </div>
+                {editable && (tooBig.get(b.key)?.length ?? 0) > 0 && (tooBig.get(b.key) ?? []).map((pc) => (
+                  <button key={`big${pc.id}`} type="button" onClick={() => setSplitPop({ bag: b.key, piece: pc.id })} title={t("ชิ้นนี้ยาวเกินผ้า — แบ่งเป็นส่วน ๆ แล้วเย็บต่อ (เฉพาะแผนนี้)", "This piece is longer than the fabric — split it and sew the parts together (this plan only)")}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-1 text-left text-[11px] text-amber-800 hover:bg-amber-100"><Icon value="i:scissors" size={12} />{t(`“${pc.name}” ยาวเกินผ้า · ตัดต่อ?`, `“${pc.name}” too long · split?`)}</button>
+                ))}
                 {st.missing.length > 0 && editable && <>
                   <div className="flex flex-wrap gap-1">
                     {st.missing.slice(0, 12).map((m) => (
@@ -804,12 +857,16 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                   }}
                 </LayStage>
                 </div>
+                {splitPop && (() => { const sb = doc.bags.find((x) => x.key === splitPop.bag); const sp = sb ? bagPieces(sb, patterns).find((x) => x.id === splitPop.piece) ?? null : null;
+                  return <SplitModal open piece={sp} current={sb?.splits?.[splitPop.piece] ?? null} W={W} H={H} onClose={() => setSplitPop(null)}
+                    onApply={(s2) => setPieceSplit(splitPop.bag, splitPop.piece, s2)} onMerge={() => setPieceSplit(splitPop.bag, splitPop.piece, null)} />; })()}
                 {/* แผงตั้งค่าชิ้น — กล่องลอย ลากย้ายได้ */}
                 {selPlaced && (
                   <PiecePanel key={selPlaced.item.id} p={selPlaced} letter={letters.get(selPlaced.item.id) ?? ""} editable={editable} W={W} H={H} pos={panelPos} onDragStart={dragPanel}
                     onClose={() => setSel(null)} onSetRot={(r) => setItem(selPlaced.item.id, { rot: normRot(r) })} onRotate={rotate} onFlip={flip} onLock={toggleLock}
                     onPos={(x, y) => setItem(selPlaced.item.id, { x, y })} onNote={(n) => setItem(selPlaced.item.id, { note: n || undefined })}
-                    canUndo={past.current.length > 0} onUndo={undo} onRemove={() => removeItem(selPlaced.item.id)} />
+                    canUndo={past.current.length > 0} onUndo={undo} onRemove={() => removeItem(selPlaced.item.id)}
+                    tooBig={!!tooBig.get(selPlaced.bag.key)?.some((x) => x.id === selPlaced.piece.id)} onSplit={() => setSplitPop({ bag: selPlaced.bag.key, piece: selPlaced.piece.joinOf ?? selPlaced.piece.id })} />
                 )}
                 {/* คำแนะนำ — อยู่เหนือแถบซูมของพื้นที่งาน (มุมซ้ายล่าง) */}
                 <div className="pointer-events-none absolute bottom-12 left-3 z-10 max-w-[calc(100%-1.5rem)] rounded-md bg-slate-900/60 px-2 py-1 text-[11px] text-white">
@@ -891,10 +948,11 @@ function LayStage({ opts, children, ...rest }: { opts: Parameters<typeof useWork
 }
 
 /** แผงตั้งค่าชิ้นที่เลือก — กล่องลอยบนผ้า ลากหัวแผงเพื่อย้าย (ตามดีไซน์รูป 1) */
-function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSetRot, onRotate, onFlip, onLock, onPos, onNote, canUndo, onUndo, onRemove }: {
+function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSetRot, onRotate, onFlip, onLock, onPos, onNote, canUndo, onUndo, onRemove, tooBig, onSplit }: {
   p: ReturnType<typeof placeAll>[number]; letter: string; editable: boolean; W: number; H: number; pos: { r: number; t: number };
   onDragStart: (e: React.PointerEvent) => void; onClose: () => void; onSetRot: (r: number) => void; onRotate: (d: number) => void; onFlip: () => void; onLock: () => void;
   onPos: (x: number, y: number) => void; onNote: (n: string) => void; canUndo: boolean; onUndo: () => void; onRemove: () => void;
+  /** ชิ้นยาวเกินผ้า → แนะนำตัดต่อ */ tooBig?: boolean; onSplit?: () => void;
 }) {
   const t = useT();
   const [note, setNote] = useState(p.item.note ?? "");
@@ -928,6 +986,11 @@ function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSe
           <button type="button" disabled={locked} onClick={onFlip} className={p.item.flip ? onBtn : btn}>{t("พลิก (M)", "Flip (M)")}</button>
           <button type="button" onClick={onLock} className={locked ? onBtn : btn}>{locked ? t("ปลดล็อก", "Unlock") : t("ล็อกชิ้น", "Lock")}</button>
         </div>
+        {onSplit && (p.piece.joinOf
+          ? <button type="button" disabled={locked} onClick={onSplit} className={`${btn} inline-flex items-center justify-center gap-1`}><Icon value="i:scissors" size={13} />{t(`ส่วน ${(p.piece.joinIdx ?? 0) + 1}/${p.piece.joinN} · แก้จุดตัด / รวมกลับ`, `Part ${(p.piece.joinIdx ?? 0) + 1}/${p.piece.joinN} · edit cut / merge`)}</button>
+          : <button type="button" disabled={locked} onClick={onSplit} className={`${tooBig ? "rounded-md border border-amber-300 bg-amber-50 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-40" : btn} inline-flex items-center justify-center gap-1`}
+              title={t("แบ่งชิ้นไว้วางบนผ้าเฉพาะแผนนี้ (ต่อผ้า) — แบบตัดจริงไม่เปลี่ยน", "Split the piece for this plan only (join fabric) — the pattern is unchanged")}>
+              <Icon value="i:scissors" size={13} />{tooBig ? t("ยาวเกินผ้า · ตัดต่อ", "Too long · split to join") : t("ตัดต่อ (เฉพาะแผนนี้)", "Split to join (this plan)")}</button>)}
       </>}
       <input disabled={!editable} value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== (p.item.note ?? "") && onNote(note.trim())} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
         placeholder={t("โน้ตชิ้นนี้…", "Note for this piece…")} title={t("โน้ตไปอยู่ในคำอธิบาย JPEG", "The note goes into the JPEG description")} className="h-8 w-full rounded-md border border-slate-300 px-2 text-xs placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none" />

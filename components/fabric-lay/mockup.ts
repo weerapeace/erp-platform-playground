@@ -5,7 +5,8 @@
  *   renderMockup: รูปกระเป๋า → แปะผ้า/สีพื้นในแต่ละพื้นที่ → คูณเงาจากรูปจริง (ร่อง/รอยพับ/แสงยังอยู่)
  * ใช้ที่: mockup-modal (กระดานวาง พนักงาน+ลูกค้า) · mockup-editor (ตั้งพื้นที่ในหน้าแบบตัด · ดูตัวอย่างด้วยลายทดสอบ)
  */
-import { invertM, polyBoxOf, type M6, type MockRegion, type Placed } from "@/lib/fabric-lay";
+import { invertM, polyBoxOf, type LayPiece, type LaySplit, type M6, type MockRegion, type Placed } from "@/lib/fabric-lay";
+import { flattenShape } from "@/lib/pattern-shape";
 
 type Pt = [number, number];
 const mul = (A: M6, B: M6): M6 => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
@@ -26,6 +27,37 @@ export function pieceTexture(fab: HTMLImageElement, W: number, H: number, p: Pla
   ctx.setTransform(T[0], T[1], T[2], T[3], T[4], T[5]);
   ctx.drawImage(fab, 0, 0);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return cv;
+}
+
+/**
+ * ผ้าของชิ้นที่ตัดต่อ (bag.splits): ประกอบผ้าจากแต่ละส่วนที่วางกลับเป็นรูปชิ้นเดิม + ขีดรอยต่อ (3D / ภาพจำลอง · เจ้าของขอ 2026-12-15)
+ *   parts = ส่วนที่วางแล้วของชิ้นนี้ (ส่วนที่ยังไม่วาง = เว้นว่าง)
+ */
+export function joinedTexture(fab: HTMLImageElement, W: number, H: number, orig: Pick<LayPiece, "shape">, split: LaySplit, parts: Placed[], maxPx = 900): HTMLCanvasElement | null {
+  if (!parts.length) return null;
+  const P0 = flattenShape(orig.shape), S0 = polyBoxOf(P0);
+  const k = Math.min(maxPx / Math.max(S0.w, S0.h, 1), 40);
+  const cv = document.createElement("canvas");
+  cv.width = Math.max(2, Math.round(S0.w * k)); cv.height = Math.max(2, Math.round(S0.h * k));
+  const ctx = cv.getContext("2d")!;
+  const path = (P: [number, number][]) => { ctx.beginPath(); P.forEach(([x, y], i) => (i ? ctx.lineTo((x - S0.x) * k, (y - S0.y) * k) : ctx.moveTo((x - S0.x) * k, (y - S0.y) * k))); ctx.closePath(); };
+  for (const pl of parts) {
+    const Pp = flattenShape(pl.piece.shape), Sp = polyBoxOf(Pp);
+    const tx = pieceTexture(fab, W, H, pl, Math.max(64, (maxPx * Math.max(Sp.w, Sp.h)) / Math.max(S0.w, S0.h, 1)));
+    ctx.save(); path(Pp); ctx.clip();
+    ctx.drawImage(tx, (Sp.x - S0.x) * k - 0.5, (Sp.y - S0.y) * k - 0.5, Sp.w * k + 1, Sp.h * k + 1);
+    ctx.restore();
+  }
+  // รอยต่อ: เส้นเข้มบาง ๆ ตามจุดตัด (อยู่ในรูปชิ้นเท่านั้น)
+  ctx.save(); path(P0); ctx.clip();
+  ctx.strokeStyle = "rgba(20,20,20,0.45)"; ctx.lineWidth = Math.max(1.5, 0.25 * k);
+  for (const a of split.at) {
+    ctx.beginPath();
+    if (split.dir === "v") { ctx.moveTo(a * k, 0); ctx.lineTo(a * k, cv.height); } else { ctx.moveTo(0, a * k); ctx.lineTo(cv.width, a * k); }
+    ctx.stroke();
+  }
+  ctx.restore();
   return cv;
 }
 

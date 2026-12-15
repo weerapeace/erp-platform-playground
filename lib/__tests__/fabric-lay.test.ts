@@ -299,3 +299,54 @@ describe("รหัสชิ้นอัตโนมัติ", () => {
     expect(cleanLayPieces([{ ...front, name: "" }])).toMatchObject({ ok: true, value: [{ name: "" }] });
   });
 });
+
+describe("ตัดต่อชิ้นเฉพาะแผน (bag.splits)", () => {
+  const rect = { id: "pc1", part: "side", name: "Side bottom", shape: { k: "rect", x: 0, y: 0, w: 134, h: 36 }, count: 1, mirror: false, allow: 1, src: "rect" } as unknown as LayPiece;
+  it("แบ่ง 2 ส่วน: ขอบรอยต่อเผื่อเย็บต่อ · ขอบอื่นเท่าเดิม · ชื่อบอกส่วน", async () => {
+    const { splitPiece, pieceLocal } = await import("@/lib/fabric-lay");
+    const ps = splitPiece(rect, { dir: "v", at: [67], seam: 1.5 });
+    expect(ps.map((p) => p.id)).toEqual(["pc1-j0", "pc1-j1"]);
+    expect(ps[0].name).toBe("Side bottom · 1/2");
+    const L0 = pieceLocal(ps[0]), L1 = pieceLocal(ps[1]);
+    expect(L0.w).toBeCloseTo(67 + 1 + 1.5, 1); expect(L0.h).toBeCloseTo(38, 1);
+    expect(L1.w).toBeCloseTo(67 + 1 + 1.5, 1);
+    expect(ps[0].inner?.length).toBe(1);   // เส้นรอยต่อ
+  });
+  it("หลายจุดตัด + จุดตัดนอกชิ้นไม่นับ · ไม่มีจุดตัด = ชิ้นเดิม", async () => {
+    const { splitPiece } = await import("@/lib/fabric-lay");
+    expect(splitPiece(rect, { dir: "v", at: [40, 90, 200], seam: 1 }).length).toBe(3);
+    expect(splitPiece(rect, { dir: "v", at: [0.2], seam: 1 })).toEqual([rect]);
+  });
+  it("แนะนำจุดตัดเมื่อยาวเกินผ้า · ใช้กับสถานะครบ/ขาด และสีของชิ้นเดิม", async () => {
+    const { suggestSplit, bagStatus, fillOf, cleanBags } = await import("@/lib/fabric-lay");
+    expect(suggestSplit(rect, 130, 115)).toEqual({ dir: "v", at: [67], seam: 1 });
+    expect(suggestSplit(rect, 170, 115)).toBeNull();
+    const pid = "00000000-0000-0000-0000-000000000001";
+    const r = cleanBags([{ key: "b1", pattern_id: pid, label: "ใบ", color: "#112233", splits: { pc1: { dir: "v", at: [67], seam: 1 }, "bad id!": { dir: "v", at: [1] } }, fills: { pc1: { kind: "plain", color: "#ff0000" } } }]);
+    expect(r.ok && r.value[0].splits).toEqual({ pc1: { dir: "v", at: [67], seam: 1 } });
+    const bag = r.ok ? { ...r.value[0], fills: undefined } : null!;
+    const st = bagStatus([bag], [], { [pid]: { pieces: [rect] } });
+    expect(st[0].missing.map((m) => m.piece.id)).toEqual(["pc1-j0", "pc1-j1"]);
+    expect(fillOf({ fills: { pc1: { kind: "plain", color: "#ff0000" } } }, { id: "pc1-j1", joinOf: "pc1" }).kind).toBe("plain");
+  });
+});
+
+describe("ตัดต่อ — ส่วนที่ได้อยู่ตรงที่ชิ้นเดิมวางไว้", () => {
+  it("หมุน 90° แล้วตัด: เส้นเย็บของแต่ละส่วนทับตำแหน่งเดิมบนผ้า", async () => {
+    const { splitPiece, pieceLocal, itemMatrix, applyM, flattenSewBox } = await import("@/lib/fabric-lay");
+    const rect = { id: "pc1", part: "side", name: "S", shape: { k: "rect", x: 5, y: 3, w: 134, h: 36 }, count: 1, mirror: false, allow: 1, src: "rect" } as unknown as LayPiece;
+    const L = pieceLocal(rect), it = { x: 60, y: 80, rot: 90, flip: true };
+    const mA = itemMatrix(it, L.w, L.h), A = flattenSewBox(rect);
+    const world = (q: [number, number]) => applyM(mA, [q[0] - A.x, q[1] - A.y]);
+    for (const p of splitPiece(rect, { dir: "v", at: [50], seam: 1 })) {
+      const B = flattenSewBox(p), c = world([B.x + B.w / 2, B.y + B.h / 2]);
+      const mB = itemMatrix({ ...it, x: c[0], y: c[1] }, B.w, B.h);
+      const LB = pieceLocal(p);
+      // จุดเส้นเย็บแรกของส่วนนี้ ต้องตรงกับจุดเดียวกันเมื่อคิดจากชิ้นเดิม
+      const q = p.shape.k === "path" ? p.shape.nodes[0] : null!;
+      const viaPart = applyM(mB, [q.x - B.x, q.y - B.y]), viaOrig = world([q.x, q.y]);
+      expect(viaPart[0]).toBeCloseTo(viaOrig[0], 4); expect(viaPart[1]).toBeCloseTo(viaOrig[1], 4);
+      expect(LB.w).toBeGreaterThan(0);
+    }
+  });
+});
