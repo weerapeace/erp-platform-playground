@@ -20,7 +20,9 @@ import { platformMeta } from "../use-options";
 
 export const MASS_POST_PHOTOS_MAX = 10;
 
-export function MassReviewBoard({ posts, pillars, products, labelOf, onPatch, onPickProducts }: {
+export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onPatch, onPickProducts }: {
+  /** เทรนด์จากบอร์ด (T2: กดใส่ช่องเทรนด์คลิกเดียว) */
+  trends: { title: string; summary: string | null }[];
   posts: MassPost[];
   pillars: MarketingSkuLabel[];
   products: MassProduct[];
@@ -70,6 +72,7 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, onPatch, on
     return (
       <span className={`flex min-w-0 items-center gap-1 truncate rounded px-1 text-[11px] ${!p.include || p.blocked ? "opacity-40 line-through" : lv === "warn" ? "bg-amber-50 text-amber-800" : lv === "error" ? "bg-red-50 text-red-700" : "bg-violet-50 text-violet-800"}`}>
         {p.captions.slice(0, 3).map((c) => <PlatformIcon key={c.platform} code={c.platform} iconKey={platformMeta(c.platform)?.icon_key ?? null} size={10} />)}
+        {p.trendSlot && <Icon name="hot" />}
         {!!p.photos?.length && <Icon name="image" />}
         <span className="truncate">{p.time} {p.title}</span>
       </span>
@@ -85,6 +88,20 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, onPatch, on
         </label>
         <button type="button" onClick={close} className="ml-auto text-xs text-slate-500 hover:text-slate-800">{t("ปิด", "Close")}</button>
       </div>
+      {p.trendSlot && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-2">
+          <div className="mb-1 text-[11px] text-amber-800"><Icon name="hot" /> {t("ช่องเทรนด์ — กดเทรนด์เพื่อใส่ (คลิกเดียว)", "Trend slot — click a trend to fill")}</div>
+          {trends.length ? (
+            <div className="flex flex-wrap gap-1">
+              {trends.slice(0, 12).map((tr) => (
+                <button key={tr.title} type="button" title={tr.summary ?? undefined}
+                  onClick={() => onPatch(p.key, { title: tr.title, trend: tr.title, captions: p.captions.map((c) => ({ ...c, idea: c.idea || (tr.summary ?? "") })) }, true)}
+                  className={`h-6 rounded-full border px-2 text-[11px] ${p.trend === tr.title ? "border-amber-400 bg-white text-amber-900" : "border-amber-200 bg-white/60 text-amber-800 hover:bg-white"}`}>{tr.title}</button>
+              ))}
+            </div>
+          ) : <div className="text-[11px] text-amber-700">{t("ยังไม่มีบอร์ดเทรนด์ช่วงนี้ — ลงเป็นช่องว่างไว้ก่อน แล้วเติมในการ์ดทีหลัง", "No trends yet — keep it empty and fill later")} · <a href="/tasks/trends" target="_blank" rel="noreferrer" className="underline">{t("เพิ่มเทรนด์", "Add trends")}</a></div>}
+        </div>
+      )}
       <input value={p.title} onChange={(e) => onPatch(p.key, { title: e.target.value }, true)} className="h-8 w-full rounded-lg border border-slate-200 px-2 font-medium" aria-label={t("หัวข้อ", "Title")} />
       <div className="flex gap-1.5">
         <input type="date" value={p.date} onChange={(e) => onPatch(p.key, { date: e.target.value }, true)} className="h-8 flex-1 rounded-lg border border-slate-200 px-2 text-xs" aria-label={t("วันที่", "Date")} />

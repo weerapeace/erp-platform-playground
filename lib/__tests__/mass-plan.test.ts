@@ -245,3 +245,15 @@ describe("mass-plan: เลือกสินค้า + เลือกบอ�
     expect(selectableTrends(rows, "me", "2026-11-01", "2026-11-30").map((r) => r.id)).toEqual(["b", "d", "a"]);
   });
 });
+
+import { trendSlotPosts } from "@/lib/marketing/mass-plan";
+describe("trendSlotPosts (T1 เว้นช่องเทรนด์)", () => {
+  it("วางช่องในวันที่โพสต์น้อยสุดของแต่ละสัปดาห์ ไม่วางวันที่ผ่านแล้ว", () => {
+    const posts = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-20"].map((date) => ({ date }));
+    const s = trendSlotPosts(posts, { start: "2026-12-14", end: "2026-12-27", todayKey: "2026-12-15", perWeek: 1, platforms: ["facebook"], time: "19:00", title: "slot" });
+    expect(s.map((x) => x.date)).toEqual(["2026-12-19", "2026-12-24"]);
+    expect(s[0].trendSlot).toBe(true);
+    expect(s[0].captions[0]).toMatchObject({ platform: "facebook", caption: "" });
+    expect(trendSlotPosts(posts, { start: "2026-12-14", end: "2026-12-27", todayKey: "2026-12-15", perWeek: 0, platforms: ["facebook"], time: "19:00", title: "x" })).toEqual([]);
+  });
+});

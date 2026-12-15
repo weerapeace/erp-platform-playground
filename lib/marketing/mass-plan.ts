@@ -404,6 +404,8 @@ export type MassPost = {
   productIds: string[];
   /** รูปที่แนบต่อโพสต์ (R2 key) — แนบเข้าคอนเทนต์หลังลงปฏิทิน */
   photos?: { key: string; name: string }[];
+  /** ช่องว่างที่เว้นไว้ให้เทรนด์ (T1) — เลือกเทรนด์ใส่ทีหลังได้ในคลิกเดียว (T2) */
+  trendSlot?: boolean;
   captions: MassCaption[];
   /** ผลตรวจทั้งหมด (ระดับโพสต์ + ระดับแถว) · rowIssues = เฉพาะที่มาจากแถว (ไม่เปลี่ยนเมื่อแก้วัน/หัวข้อ) */
   issues: MassIssue[]; rowIssues: MassIssue[];
@@ -491,6 +493,32 @@ export function groupMassPlan(rows: MassRawRow[], ctx: GroupContext): { posts: M
  * ตรวจระดับโพสต์ (วันที่ผ่าน/วันผิด · ไม่มีแพลตฟอร์ม · ชนของเดิม) แล้วรวมกับผลตรวจของแถว
  * เรียกซ้ำได้หลังผู้ใช้แก้วัน/เวลา/หัวข้อในหน้าตรวจ — ค่า include กลับเป็นค่าตามกติกา
  */
+/**
+ * T1 เว้นช่องให้เทรนด์ (เจ้าของเลือก 2026-12-15): ทุกช่วง 7 วันนับจาก start → วางช่องว่าง perWeek ช่อง ในวันที่โพสต์น้อยสุด
+ * (เสมอกัน = วันกลางช่วง) · ไม่วางวันที่ผ่านแล้ว · ช่องเป็นโพสต์ร่าง ไม่มีแคปชั่น
+ */
+export function trendSlotPosts(posts: Pick<MassPost, "date">[], o: { start: string; end: string; todayKey: string; perWeek: number; platforms: string[]; time: string; title: string }): MassPost[] {
+  if (o.perWeek <= 0 || !o.platforms.length || o.end < o.start) return [];
+  const count = new Map<string, number>();
+  for (const p of posts) count.set(p.date, (count.get(p.date) ?? 0) + 1);
+  const out: MassPost[] = [];
+  const total = daysInRange(o.start, o.end);
+  for (let w = 0; w < total; w += 7) {
+    const days = Array.from({ length: Math.min(7, total - w) }, (_, i) => addDaysKey(o.start, w + i)).filter((d) => d >= o.todayKey);
+    if (days.length < 2) continue;
+    const mid = days.length / 2;
+    const ranked = days.map((d, i) => ({ d, n: count.get(d) ?? 0, far: Math.abs(i - mid) })).sort((a, b) => a.n - b.n || a.far - b.far);
+    for (const { d } of ranked.slice(0, Math.min(o.perWeek, days.length - 1))) {
+      out.push({
+        key: `trend-slot:${d}`, date: d, time: o.time, title: o.title, pillarId: null, pillarRaw: "", trend: "", productIds: [],
+        captions: o.platforms.map((platform) => ({ platform, caption: "", hashtags: "", idea: "" })),
+        issues: [], rowIssues: [], include: true, blocked: false, lines: [], trendSlot: true,
+      });
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export function checkPost(p: MassPost, ctx: Pick<GroupContext, "platforms" | "todayKey" | "existing">): MassPost {
   const label = (code: string) => ctx.platforms.find((x) => x.code === code)?.label ?? code;
   const issues: MassIssue[] = [];

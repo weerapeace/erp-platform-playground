@@ -32,7 +32,7 @@ import { dateKeyOf } from "@/lib/marketing/content-plan";
 import {
   addDaysKey, briefFromCaptions, buildMassPlanPrompt, checkPost, countForRange, daysInRange, freqFromMonthly, freqHint, groupMassPlan, matchPlatform,
   freqLabel, monthRange, monthlyFromFreq, normTime, normalizeHashtagText, parseMassPlanText, platformRule, postLevel, productionRange, rowsFromGrid, specialDaysBetween,
-  activeTrends, massPostBrief, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
+  activeTrends, massPostBrief, trendSlotPosts, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
   FREQ_MAX, MASS_AI_MAX_ROWS, MASS_CONTEXT_SOURCES, type MassContextSource, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
   type MassProduct, type TrendRowLike,
   type MassFreq, type MassFreqUnit, type MassIssue, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow,
@@ -155,6 +155,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [skuOpen, setSkuOpen] = useState(false);
   const [skuTarget, setSkuTarget] = useState<string | null>(null);   // เลือกสินค้าให้โพสต์นี้ (หน้าตรวจ)
   const [reviewView, setReviewView] = useState<"calendar" | "table">("calendar");
+  const [trendSlots, setTrendSlots] = useState(1);   // T1: เว้นช่องให้เทรนด์ ช่อง/สัปดาห์
   const [photoErr, setPhotoErr] = useState<string | null>(null);
   const catalogRef = useRef<SkuPickerCatalog | null>(null);
   const loadCatalog = useCallback(async (): Promise<SkuPickerCatalog> => {
@@ -378,7 +379,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       products,
     });
     if (!g.posts.length) { setDraftErr(g.errors[0]?.text ?? t("ไม่พบแถวที่อ่านได้ — ตรวจว่าวางทั้งตาราง (มีวันที่ แพลตฟอร์ม หัวข้อ)", "No readable rows — paste the whole table")); return false; }
-    setPosts(g.posts); setRowErrors(g.errors); setExpanded(new Set()); setDraftErr(null); setStep("review");
+    const slots = trendSlotPosts(g.posts, { start: start < today ? today : start, end, todayKey: today, perWeek: trendSlots, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("ช่องเทรนด์ (เลือกเทรนด์ใส่ทีหลัง)", "Trend slot (pick a trend later)") });
+    setPosts([...g.posts, ...slots.map((s0) => checkPost(s0, checkCtx))]); setRowErrors(g.errors); setExpanded(new Set()); setDraftErr(null); setStep("review");
     return true;
   };
   const checkPaste = () => {
@@ -817,6 +819,13 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 })}
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+              <Icon name="hot" /> {t("เว้นช่องว่างให้เทรนด์", "Leave trend slots")}
+              {[0, 1, 2].map((n) => (
+                <button key={n} type="button" onClick={() => setTrendSlots(n)} className={chipCls(trendSlots === n)}>{n === 0 ? t("ไม่เว้น", "None") : t(`${n} ช่อง/สัปดาห์`, `${n}/week`)}</button>
+              ))}
+              <span className="text-[11px] text-slate-400">{t("ลงเป็นร่างว่าง ๆ · เทรนด์มาเมื่อไหร่ กดเลือกเทรนด์ใส่ได้คลิกเดียว", "Empty drafts · pick a trend in one click later")}</span>
+            </div>
             <button type="button" onClick={() => setMoreOpen((v) => !v)} className="flex w-full items-center gap-2 text-left text-sm font-medium text-slate-700">
               <Icon value={moreOpen ? "i:chevron-down" : "i:chevron-right"} /> {t("ตั้งค่าเพิ่ม", "More settings")}
               <span className="truncate text-xs font-normal text-slate-500">
@@ -959,6 +968,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             </div>
             {reviewView === "calendar" && (
               <MassReviewBoard posts={posts} pillars={pillars} products={products} labelOf={labelOf}
+                trends={(chosenTrends.length ? chosenTrends : trendOptions).map((r) => ({ title: r.title.trim(), summary: r.summary ?? null }))}
                 onPatch={(key, patch, recheck) => updatePost(key, patch, recheck)}
                 onPickProducts={(key) => { setSkuTarget(key); setSkuOpen(true); }} />
             )}
