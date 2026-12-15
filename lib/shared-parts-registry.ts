@@ -1980,6 +1980,15 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ชั้นของชิ้นบนผืน (การ์ด · ผืนหน้าเว็บ · ตัวแก้ภาพ) ที่ต้องมีกลุ่ม/ซ่อน/ล็อก → LayersPanel",
   },
   {
+    key: "storefront-designer", label: "แต่งหน้าร้าน Shopee/Lazada/TikTok (ตัวแต่ง + รายการเวอร์ชัน + ตารางจับคู่บล็อก)", code: "StorefrontEditor · StorefrontVersionList · BlockLibrary · BlockPreview · BlockDetail · PlatformDoneLogo · lib/storefront-blocks", category: "feature",
+    source: { path: "components/storefront-designer", names: ["StorefrontEditor", "StorefrontVersionList", "BlockLibrary", "BlockPreview", "BlockDetail", "PlatformDoneLogo"] },
+    what: "แต่งหน้าร้านออนไลน์ชุดเดียวด้วยบล็อกกลาง แล้วดูว่าในแต่ละร้านบล็อกชื่ออะไร ใส่ได้กี่อัน (ร้านไม่มี = ข้าม + แนะนำตัวแทน · เกินโควต้า = เตือน) · หน้าร้านจำลองสลับดู 3 ร้าน · เลเยอร์ลากสลับ · ย้อนกลับ/ประวัติ/ถังขยะ · เก็บเป็นเวอร์ชันตามวันที่ ใช้อยู่ได้ทีละอันต่อแบรนด์ · ระบบไม่โพสต์ขึ้นร้าน (พนักงานไปแต่งในหน้าผู้ขายเอง) · ชื่อ/โควต้าบล็อกแก้ที่ lib/storefront-blocks ที่เดียว",
+    when: "งานแต่งหน้าร้านบนแพลตฟอร์ม (แท็บ แต่งหน้าร้าน ในกล่องแคมเปญหน้า /tasks · หน้าเต็ม /tasks/storefront/[id]) · ที่อื่นอยากโชว์รายการเวอร์ชันหน้าร้าน = StorefrontVersionList · โลโก้ร้านแบบ มี=สี/ไม่มี=จาง+ขีดฆ่า = PlatformDoneLogo",
+    notWhen: "รูปปก/แบนเนอร์โปรของสินค้า → promo-covers · หน้าเว็บของเราเอง → ตัวจัดหน้าเว็บ (website sections) · ลงสินค้าขึ้นร้าน → AddToPlatformWizard",
+    doc: "storefront-designer.md",
+    note: "เฟส 1 (2026-12-15): ตาราง 3 ร้าน + รายการเวอร์ชัน + ตัวแต่งพื้นฐาน (ภาพนิ่ง) · เฟส 2: บล็อกขยับได้จริง · รูปรายร้าน · ครอป/ย่อครบทุกร้าน · โหลดรูปทั้งชุด · ดูเทียบ 2 เวอร์ชัน · เฟส 3: AI การตลาด · ชื่อ Lazada บางตัวรอเจ้าของยืนยัน (unsure) · LINE + โมดูลพิเศษ Lazada ยังไม่ทำ",
+  },
+  {
     key: "layers-panel", label: "แผงชั้น (ลากสลับ · เลือกหลายชั้น · กลุ่ม)", code: "LayersPanel · useLayerActions · lib/layer-tree", category: "layout",
     source: { path: "components/layers-panel", names: ["LayersPanel", "useLayerActions"] },
     what: "แผงชั้นของชิ้นบนผืน: ลากแถวสลับชั้น (เมาส์ลากทั้งแถว · นิ้วกดค้าง/จับ ⠿ · แตะ ⠿ = เมนู) · เลือกหลายชั้น Ctrl/Shift+คลิก หรือวงกลมหน้าแถว แล้วแถบคำสั่งกลาง (จัดกลุ่ม · แยกกลุ่ม · ซ่อน · ล็อก · ลบ) · กลุ่มชั้นเดียว พับ/กาง · 👁/🔒 หัวกลุ่ม = ทั้งกลุ่ม · ดับเบิลคลิกชื่อ = เปลี่ยนชื่อ · รูปย่อหน้าแถว · ชี้แถว = ไฮไลต์บนผืน (onHover) · Ctrl+G / Ctrl+Shift+G / Delete · ทุกคำสั่ง = onChange ครั้งเดียว (ย้อนได้ทีละขั้น) · ลบ = แจ้งผลมีปุ่มย้อนกลับ · คลิกขวาแถว = เมนูกลาง",

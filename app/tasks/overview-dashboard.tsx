@@ -36,6 +36,9 @@ import { WipCalendar } from "./wip-calendar";
 import { MyPatternTicketsBox, useMyPatternTickets } from "./my-pattern-tickets";
 import { todayBangkok } from "@/lib/date";
 import dynamic from "next/dynamic";
+import { SplitHandle, useSplitWidth } from "@/components/split-handle";
+// แท็บแต่งหน้าร้าน — โหลดเมื่อเปิดแท็บเท่านั้น (ไม่ถ่วงหน้าแรก)
+const StorefrontVersionList = dynamic(() => import("@/components/storefront-designer/version-list").then((m) => m.StorefrontVersionList), { ssr: false });
 // ป๊อปเพิ่มงานอื่นๆ (บอร์ด WIP) — โหลดเมื่อกด ＋
 // ⚡ ป๊อปส่ง GIF โหลดตอนกดเปิดครั้งแรก (ตรวจความเร็ว 2026-12-07)
 // ⚡ ป๊อปแต่งหน้าภาพรวม (~60KB) โหลดตอนกดแต่งหน้าครั้งแรก — ค่าธีมอยู่ ./overview-theme (ตรวจความเร็ว 2026-12-07)
@@ -290,6 +293,11 @@ export function OverviewDashboard({
     .slice(0, 6), [campaigns, openByCampaign]);
   const campFolded = theme.kanban.campaignsFolded === true;   // กล่องแคมเปญพับอยู่ (จำต่อคน)
   const setCampFolded = (v: boolean) => onThemeChange({ ...theme, kanban: { ...theme.kanban, campaignsFolded: v } });
+  // แท็บในกล่อง: แคมเปญที่กำลังทำ | แต่งหน้าร้าน (จำแท็บล่าสุดต่อคน · 2026-12-15) + ลากขยายความกว้างกล่อง (ของกลาง SplitHandle · จำต่อคน)
+  const campTab = theme.kanban.campaignsTab === "storefront" ? "storefront" : "campaigns";
+  const setCampTab = (v: "campaigns" | "storefront") => onThemeChange({ ...theme, kanban: { ...theme.kanban, campaignsTab: v } });
+  const campSplit = useSplitWidth("tasks-campaign-box", { min: 288, max: 760, reserve: 560, cssVar: "--camp-w" });
+  const campWide = (campSplit.width ?? 0) >= 400;
 
   const heroLine = mineCount > 0
     ? `${t("คุณมีงานในมือ", "You have")} ${mineCount} ${t("งาน", "tasks on your plate")}${counts.overdue ? ` · ${t("เกินกำหนด", "overdue")} ${counts.overdue}` : ""}`
@@ -569,7 +577,7 @@ export function OverviewDashboard({
       )}
 
       {/* ── 3 คอลัมน์เรียงข้างกัน: ตัวกรอง (แคบ) | Kanban/ตาราง (กว้าง) | แคมเปญ (แคบ) ── */}
-      <div className="flex flex-col lg:flex-row gap-4 items-stretch">
+      <div ref={campSplit.containerRef} className="flex flex-col lg:flex-row gap-4 items-stretch">
         {/* คอลัมน์ 1 — ตัวกรอง: ประเภทงาน + แบรนด์ (แนวตั้ง) · พับได้ (ค่าเริ่มต้น = พับ → ปุ่มเล็กบนหัวบอร์ดแทน) */}
         {theme.show.filters && filtersOpen && (
           <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-3 lg:w-52 lg:shrink-0 space-y-3">
@@ -707,20 +715,32 @@ export function OverviewDashboard({
             <Icon value="i:chevron-left" className="hidden text-slate-400 lg:inline-block" />
           </button>
         )}
-        {theme.show.campaigns && !campFolded && (
-          <section className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col lg:w-72 lg:shrink-0">
-            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-100">
-              <button type="button" onClick={() => setCampFolded(true)} aria-expanded title={t("พับเก็บ", "Collapse")}
-                className="flex min-w-0 flex-1 items-center gap-1 text-left text-sm font-semibold text-slate-700">
-                <Icon value="i:ad" className="mr-0.5" /><span className="truncate">{t("แคมเปญที่กำลังทำ", "Active campaigns")}</span>
-                <Icon value="i:chevron-up" className="ml-auto text-slate-400 lg:hidden" />
-              </button>
-              <Link href="/tasks/campaigns" style={{ color: theme.accent }} className="shrink-0 text-xs font-medium hover:underline">{t("ดูทั้งหมด", "See all")} →</Link>
-              <button type="button" onClick={() => setCampFolded(true)} aria-label={t("พับเป็นแถบแคบ", "Collapse to a strip")} title={t("พับเป็นแถบแคบ", "Collapse to a strip")}
-                className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 lg:inline-flex">
-                <Icon value="i:chevron-right" />
+        {theme.show.campaigns && !campFolded && (<>
+          {/* เส้นลากขยายความกว้างกล่อง (PC เท่านั้น · ดับเบิลคลิก = ค่าเริ่ม) */}
+          <SplitHandle split={campSplit} className="hidden lg:flex -mx-3" label={t("ปรับความกว้างกล่อง", "resize the box")}
+            title={t("ลากเพื่อปรับความกว้างกล่อง · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize the box · double-click = default")} />
+          <section style={campSplit.style("18rem")} className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col lg:w-[var(--camp-w)] lg:shrink-0">
+            <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-0 border-b border-slate-100">
+              {/* แท็บ: แคมเปญที่กำลังทำ | แต่งหน้าร้าน (จำแท็บล่าสุด) */}
+              <div role="tablist" className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto">
+                {([["campaigns", "i:ad", t("แคมเปญที่กำลังทำ", "Active campaigns")], ["storefront", "i:building-store", t("แต่งหน้าร้าน", "Storefront")]] as const).map(([k, icon, label]) => {
+                  const on = campTab === k;
+                  return (
+                    <button key={k} type="button" role="tab" aria-selected={on} onClick={() => setCampTab(k)}
+                      style={on ? { borderColor: theme.accent, color: theme.accent } : undefined}
+                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-1.5 pb-2 text-sm font-semibold transition-colors ${on ? "" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
+                      <Icon value={icon} />{label}
+                    </button>
+                  );
+                })}
+              </div>
+              {campTab === "campaigns" && <Link href="/tasks/campaigns" style={{ color: theme.accent }} className="mb-2 shrink-0 text-xs font-medium hover:underline">{t("ดูทั้งหมด", "See all")} →</Link>}
+              <button type="button" onClick={() => setCampFolded(true)} aria-label={t("พับเก็บ", "Collapse")} title={t("พับเก็บ", "Collapse")}
+                className="mb-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+                <Icon value="i:chevron-up" className="lg:hidden" /><Icon value="i:chevron-right" className="hidden lg:inline-block" />
               </button>
             </div>
+            {campTab === "storefront" ? <StorefrontVersionList wide={campWide} /> : (
             <div className="p-2">
               {activeCampaigns.length === 0 ? (
                 <div className="py-8 text-center">
@@ -761,8 +781,9 @@ export function OverviewDashboard({
                 </div>
               )}
             </div>
+            )}
           </section>
-        )}
+        </>)}
       </div>
 
       {customizerSeen.current && <OverviewCustomizer open={customizing} theme={theme} canUpload={canUpload} isAdmin={isAdmin} onChange={onThemeChange} onClose={() => setCustomizing(false)} />}
