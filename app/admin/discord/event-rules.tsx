@@ -13,17 +13,18 @@ import { ToggleSwitch } from "@/components/toggle-switch";
 import { BottomSheet } from "@/components/modal";
 import { askLeaveUnsaved } from "@/components/modal/ask-dialog";
 import { ErrorState, LoadingState } from "@/components/state-views";
+import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import {
   DISCORD_EVENTS, buildDiscordMessage, templateOf,
   type DiscordEventDef, type DiscordEventKey, type DiscordEventRule, type DiscordEventSettings,
 } from "@/lib/discord-events";
 
-type Channel = { id: string; name: string; guild: string };
+export type Channel = { id: string; name: string; guild: string };
 type Card = { enabled: boolean; channel_id: string | null; channel_name: string | null; last: { at?: string; error?: string | null } | null };
 type LogRow = { id: string; event_key: string; label: string; summary: string; status: string; attempts: number; error: string | null; channel_name: string | null; grouped: number | null; created_at: string; sent_at: string | null; next_try_at: string; test: boolean };
 type Data = { settings: DiscordEventSettings; cards: Record<"parent_photo" | "sample_images", Card>; log: LogRow[]; held: number; global_on: boolean; bot_ready: boolean };
-type RowState = Pick<DiscordEventRule, "enabled" | "channel_id" | "channel_name"> & Partial<DiscordEventRule>;
+export type RowState = Pick<DiscordEventRule, "enabled" | "channel_id" | "channel_name"> & Partial<DiscordEventRule>;
 
 const JSON_HDR = { "Content-Type": "application/json" };
 const btn = "text-xs px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1";
@@ -251,34 +252,39 @@ export function DiscordEventRules({ channels, onChanged }: { channels: Channel[]
   );
 }
 
-function RoomSelect({ channels, value, disabled, onPick }: { channels: Channel[]; value: RowState; disabled?: boolean; onPick: (c: Channel) => void }) {
+/** ตัวเลือกห้อง Discord (ใช้ร่วมกับป๊อปตั้งค่าแจ้งเตือนใน Workflow) */
+export function RoomSelect({ channels, value, disabled, onPick, className }: { channels: Channel[]; value: RowState; disabled?: boolean; onPick: (c: Channel) => void; className?: string }) {
+  const t = useT();
   const lost = !!value.channel_id && !channels.some((c) => c.id === value.channel_id);
   return (
     <select value={value.channel_id ?? ""} disabled={disabled} onChange={(e) => { const c = channels.find((x) => x.id === e.target.value); if (c) onPick(c); }}
-      className="text-sm border border-slate-200 rounded-lg px-2 py-1 w-full">
-      <option value="" disabled>เลือกห้อง…</option>
-      {lost && <option value={value.channel_id!}>#{value.channel_name ?? "?"} (บอทมองไม่เห็นแล้ว)</option>}
+      className={className ?? "text-sm border border-slate-200 rounded-lg px-2 py-1 w-full"}>
+      <option value="" disabled>{t("เลือกห้อง…", "Pick a channel…")}</option>
+      {lost && <option value={value.channel_id!}>#{value.channel_name ?? "?"} {t("(บอทมองไม่เห็นแล้ว)", "(bot can't see it)")}</option>}
       {channels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
     </select>
   );
 }
 
 /** แก้ข้อความ + ดูตัวอย่างหน้าตาใน Discord (ข้อเสนอ 2) + ทดสอบ · จอเล็กมีห้อง/สวิตช์ในนี้ด้วย */
-function RuleEditor({ def, rule, channels, busy, onTest, onSave, onClose, mobile }: {
-  def: DiscordEventDef; rule: RowState; channels: Channel[]; busy: string | null; mobile?: boolean;
+/** แก้ข้อความ + ตัวอย่าง + ทดสอบ (ใช้ร่วมกับป๊อปตั้งค่าแจ้งเตือนใน Workflow · hideClose = ป๊อปมีปุ่มปิดเอง) */
+export function RuleEditor({ def, rule, channels, busy, onTest, onSave, onClose, mobile, hideClose, onDirty }: {
+  def: DiscordEventDef; rule: RowState; channels: Channel[]; busy: string | null; mobile?: boolean; hideClose?: boolean; onDirty?: (dirty: boolean) => void;
   onTest: (key: DiscordEventKey, template?: string | null) => void;
   onSave: (key: DiscordEventKey, p: Partial<DiscordEventRule>, msg: string) => Promise<boolean | undefined> | void;
   onClose: () => void;
 }) {
+  const t = useT();
   const saved = templateOf(def, rule as DiscordEventRule);
   const [tpl, setTpl] = useState(saved);
   useEffect(() => { setTpl(saved); }, [saved]);
   const dirty = def.kind === "text" && tpl !== saved;
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   const preview = useMemo(() => def.kind === "text"
     ? buildDiscordMessage(def, { template: tpl }, [{ id: "p", event_key: def.key, vars: def.sample, link: "https://…/tasks?task=…", created_at: new Date().toISOString() }]).content
     : "", [def, tpl]);
   const close = async () => { if (!dirty || await askLeaveUnsaved()) onClose(); };
-  const save = async () => { const ok = await onSave(def.key, { template: tpl }, `บันทึกข้อความ ${def.label} แล้ว`); if (ok !== false && mobile) onClose(); };
+  const save = async () => { const ok = await onSave(def.key, { template: tpl }, t(`บันทึกข้อความ ${def.label} แล้ว`, `Saved message for ${def.label}`)); if (ok !== false && mobile) onClose(); };
 
   return (
     <div className="space-y-2">
@@ -293,9 +299,9 @@ function RuleEditor({ def, rule, channels, busy, onTest, onSave, onClose, mobile
           )}
         </div>
       )}
-      <div className="text-xs text-slate-500">เกิดที่: {def.where}{!def.live ? " · ยังไม่เชื่อมกับระบบนั้น (ตั้งค่าไว้ก่อนได้)" : ""}</div>
+      <div className="text-xs text-slate-500">{t("เกิดที่", "Happens in")}: {def.where}{!def.live ? t(" · ยังไม่เชื่อมกับระบบนั้น (ตั้งค่าไว้ก่อนได้)", " · not connected yet (you can set it up now)") : ""}</div>
       {def.kind === "card" ? (
-        <div className="text-xs rounded-lg bg-slate-50 text-slate-600 px-3 py-2">เรื่องนี้ส่งเป็นการ์ดพร้อมรูปตัวอย่าง 4 รูป (ระบบเดิม) — แก้ข้อความไม่ได้ · รวบทุก 10 นาที · ช่วงเงียบจะเก็บไว้ส่งรวมรอบแรกหลังเงียบ</div>
+        <div className="text-xs rounded-lg bg-slate-50 text-slate-600 px-3 py-2">{t("เรื่องนี้ส่งเป็นการ์ดพร้อมรูปตัวอย่าง 4 รูป (ระบบเดิม) — แก้ข้อความไม่ได้ · รวบทุก 10 นาที · ช่วงเงียบจะเก็บไว้ส่งรวมรอบแรกหลังเงียบ", "Sent as a card with 4 sample photos (built-in) — the text can't be edited · batched every 10 min · held during quiet hours")}</div>
       ) : (
         <div className="grid gap-2 lg:grid-cols-2">
           <div className="space-y-1">
@@ -303,22 +309,22 @@ function RuleEditor({ def, rule, channels, busy, onTest, onSave, onClose, mobile
             <div className="flex flex-wrap gap-1">
               {def.vars.map((v) => <button key={v.key} type="button" className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 hover:bg-slate-200" title={v.label} onClick={() => setTpl((t) => `${t}{${v.key}}`)}>{`{${v.key}}`} {v.label}</button>)}
             </div>
-            {tpl !== def.defaultTpl && <button type="button" className="text-xs text-blue-600 hover:underline" onClick={() => setTpl(def.defaultTpl)}>ใช้ข้อความเดิมของระบบ</button>}
+            {tpl !== def.defaultTpl && <button type="button" className="text-xs text-blue-600 hover:underline" onClick={() => setTpl(def.defaultTpl)}>{t("ใช้ข้อความเดิมของระบบ", "Use the default message")}</button>}
           </div>
           <div>
-            <div className="text-[11px] text-slate-500 mb-1">ตัวอย่างใน Discord</div>
+            <div className="text-[11px] text-slate-500 mb-1">{t("ตัวอย่างใน Discord", "Discord preview")}</div>
             <div className="rounded-lg bg-[#313338] text-[#dbdee1] px-3 py-2 text-[13px] leading-relaxed">
-              <div className="text-white text-[13px] font-medium mb-0.5">ERP บอท <span className="text-[10px] px-1 rounded bg-[#5865f2] text-white align-middle">APP</span></div>
+              <div className="text-white text-[13px] font-medium mb-0.5">{t("ERP บอท", "ERP bot")} <span className="text-[10px] px-1 rounded bg-[#5865f2] text-white align-middle">APP</span></div>
               <div className="whitespace-pre-wrap break-words">{preview}</div>
             </div>
           </div>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {def.kind === "text" && <button type="button" className={`${btn} border-blue-200 text-blue-700`} disabled={!dirty || busy === "save"} onClick={() => void save()}><Icon value="i:check" /> บันทึกข้อความ</button>}
-        <button type="button" className={btn} disabled={!rule.channel_id || !!busy?.startsWith("test")} onClick={() => onTest(def.key, def.kind === "text" ? tpl : undefined)}><Icon value="i:send" /> {busy === `test:${def.key}` ? "กำลังส่ง…" : "ส่งทดสอบ"}</button>
-        <button type="button" className={btn} onClick={() => void close()}>ปิด</button>
-        {dirty && <span className="text-xs text-amber-600">ยังไม่ได้บันทึก</span>}
+        {def.kind === "text" && <button type="button" className={`${btn} border-blue-200 text-blue-700`} disabled={!dirty || busy === "save"} onClick={() => void save()}><Icon value="i:check" /> {t("บันทึกข้อความ", "Save message")}</button>}
+        <button type="button" className={btn} disabled={!rule.channel_id || !!busy?.startsWith("test")} onClick={() => onTest(def.key, def.kind === "text" ? tpl : undefined)}><Icon value="i:send" /> {busy === `test:${def.key}` ? t("กำลังส่ง…", "Sending…") : t("ส่งทดสอบ", "Send test")}</button>
+        {!hideClose && <button type="button" className={btn} onClick={() => void close()}>{t("ปิด", "Close")}</button>}
+        {dirty && <span className="text-xs text-amber-600">{t("ยังไม่ได้บันทึก", "Not saved yet")}</span>}
       </div>
     </div>
   );

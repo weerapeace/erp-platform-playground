@@ -19,6 +19,8 @@ import { builtinFor, builtinNeedsSetup, builtinOn, type BuiltinChannel, type Bui
 import { cleanReviewFlow } from "@/lib/task-review-flow";
 
 // ตั้งกลุ่ม LINE ในป๊อป (ตัวเดียวกับหน้า /admin/line) — โหลดเมื่อกดเท่านั้น
+// ✏️ ป๊อปตั้งค่าตรงนั้น (Discord ห้อง/ข้อความ · 09:00 งานพร้อม · กระดิ่ง) — โหลดเมื่อกดเท่านั้น
+const BuiltinAlertPopup = dynamic(() => import("./builtin-alert-popup").then((m) => m.BuiltinAlertPopup), { ssr: false });
 const LineSlotSetup = dynamic(() => import("@/components/line-console").then((m) => m.LineSlotSetup), { ssr: false });
 // แก้ข้อความ LINE ครีเอทีฟในป๊อป (ตัวเดียวกับหน้า /tasks/settings แท็บ LINE · ข้อ 4 · 2026-12-15)
 const LineSettings = dynamic(() => import("@/app/tasks/line-settings").then((m) => m.LineSettings), { ssr: false });
@@ -81,6 +83,9 @@ export function BuiltinAlerts({ flow, compact, hideHead, onChanged }: { flow: Bu
   const [busy, setBusy] = useState<string | null>(null);
   const [slotPop, setSlotPop] = useState<{ slot: string; label: string } | null>(null);
   const [tplPop, setTplPop] = useState(false);
+  const [editPop, setEditPop] = useState<{ label: string; ch: BuiltinChannel; key: string; focusRoom?: boolean } | null>(null);
+  /** แถวไหนแก้ในป๊อปได้ (Discord ตามเหตุการณ์ · 09:00 งานพร้อม · กระดิ่ง) — อย่างอื่นยังไปหน้าเดิม */
+  const popable = (sw: BuiltinSwitch) => sw.kind === "discord" || sw.kind === "ready" || sw.kind === "bell";
   const jumped = useRef(false);
 
   const flip = async (key: string, label: string, sw: BuiltinSwitch, on: boolean) => {
@@ -161,7 +166,9 @@ export function BuiltinAlerts({ flow, compact, hideHead, onChanged }: { flow: Bu
                       </button>
                     )}
                     {setup && !on ? (
-                      c.sw.kind === "line" && can.line ? null : <Link href={c.edit ?? "/admin/discord"} className="text-[11px] text-amber-700 hover:underline">{c.ch === "line" ? t("ยังไม่ได้ตั้งกลุ่ม", "No group set") : t("ยังไม่ได้ตั้งห้อง", "No channel set")}</Link>
+                      c.sw.kind === "line" && can.line ? null : popable(c.sw)
+                        ? <button type="button" onClick={() => setEditPop({ label: t(a.th, a.en), ch: c, key, focusRoom: true })} className="text-[11px] text-amber-700 hover:underline">{t("ยังไม่ได้ตั้งห้อง", "No channel set")}</button>
+                        : <Link href={c.edit ?? "/admin/discord"} className="text-[11px] text-amber-700 hover:underline">{c.ch === "line" ? t("ยังไม่ได้ตั้งกลุ่ม", "No group set") : t("ยังไม่ได้ตั้งห้อง", "No channel set")}</Link>
                     ) : (
                       <button type="button" role="switch" aria-checked={on} disabled={!editable || busy === key} onClick={() => void flip(key, t(a.th, a.en), c.sw, !on)}
                         title={editable ? undefined : t("แอดมินเป็นคนเปิด/ปิด", "Admins can switch this")}
@@ -178,6 +185,8 @@ export function BuiltinAlerts({ flow, compact, hideHead, onChanged }: { flow: Bu
                     )}
                     {c.edit === LINE_TPL_EDIT && can.line
                       ? <button type="button" onClick={() => setTplPop(true)} className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700" title={t("แก้ข้อความ LINE", "Edit LINE message")}><Icon value="i:pencil" size={12} /></button>
+                      : popable(c.sw)
+                      ? <button type="button" onClick={() => setEditPop({ label: t(a.th, a.en), ch: c, key })} className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700" title={t("ตั้งค่าแจ้งเตือนนี้", "Set up this alert")}><Icon value="i:pencil" size={12} /></button>
                       : c.edit && <Link href={c.edit} className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700" title={t("แก้ข้อความ / ห้อง / กลุ่ม", "Edit message / channel / group")}><Icon value="i:pencil" size={12} /></Link>}
                   </div>
                 );
@@ -190,6 +199,11 @@ export function BuiltinAlerts({ flow, compact, hideHead, onChanged }: { flow: Bu
         <ERPModal open onClose={() => setSlotPop(null)} size="md" title={t(`ตั้งกลุ่ม LINE · ${slotPop.label}`, `Set LINE group · ${slotPop.label}`)}>
           <LineSlotSetup slot={slotPop.slot} onSaved={() => void load()} />
         </ERPModal>
+      )}
+      {editPop && (
+        <BuiltinAlertPopup target={editPop} can={canFor(editPop.ch.sw, can)} onClose={() => setEditPop(null)} onChanged={() => void load()}
+          bellOn={builtinOn(editPop.ch.sw, st)} onBellFlip={(v) => void flip(editPop.key, editPop.label, editPop.ch.sw, v)}
+          others={rows.flatMap((r) => r.channels.flatMap((c) => c.sw.kind === "discord" && builtinNeedsSetup(c.sw, st) ? [{ key: c.sw.key, label: t(r.th, r.en) }] : []))} />
       )}
       {tplPop && (
         <ERPModal open onClose={() => setTplPop(false)} size="lg" title={t("ข้อความ LINE ของงาน (กลุ่มครีเอทีฟ)", "Task LINE messages (creative group)")}>
