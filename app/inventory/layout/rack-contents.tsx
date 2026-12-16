@@ -17,7 +17,7 @@ import { HoverImage } from "@/components/hover-image";
 import { ERPModal } from "@/components/modal";
 import { exportTable } from "@/lib/export";
 import {
-  rackLines, binCounts, orphanLines, outOfRange, boxesOfStack, floorContents, holdersOfFloor, holderBinLabel, holderBinCode, holderBinTotal, holderIdOf,
+  rackLines, binCounts, orphanLines, outOfRange, boxesOfStack, floorContents, holdersOfFloor, holderBinLabel, holderBinCode, holderBinsAt, holderIdOf,
   stockKey, stockBadge, unlocatedRows, PICK_REASONS,
   type WhBox, type WhBinItem, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRackLine, type WhFloorContentRow,
   type WhHolder, type WhStockRow, type PickReason,
@@ -218,8 +218,7 @@ function AddBar({ holder, ops, level, bin, onSpot, prefill }: { holder: WhHolder
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { if (level) setLv(level); if (bin) setBn(bin); }, [level, bin]);
   useEffect(() => { if (prefill) { setSku(prefill.sku); setQty(String(prefill.qty)); setErr(null); } }, [prefill]);
-  const total = holderBinTotal(holder);
-  const L = Math.min(lv, holder.levels), B = Math.min(bn, total);
+  const L = Math.min(lv, holder.levels), total = Math.max(1, holderBinsAt(holder, L)), B = Math.min(bn, total);   // ราวตะขอ: ช่องต่อระดับไม่เท่ากัน
   const submit = async () => {
     const q = Number(qty);
     if (!sku) { setErr("เลือกสินค้าก่อน"); return; }
@@ -347,14 +346,14 @@ function MoveForm({ item, tree, holder, boxes, onMove, onCancel }: { item: WhBin
   const rackCode = new Map(tree.racks.map((r) => [r.id, r.code]));
   const [target, setTarget] = useState(`h:${holder.id}`);
   const th = target.startsWith("h:") ? holders.find((h) => h.id === target.slice(2)) : undefined;
-  const [lv, setLv] = useState(Math.min(item.level, holder.levels)), [bn, setBn] = useState(Math.min(item.bin, holderBinTotal(holder)));   // ของนอกช่อง = เริ่มที่ช่องที่ยังมีอยู่
+  const [lv, setLv] = useState(Math.min(item.level, holder.levels)), [bn, setBn] = useState(Math.min(item.bin, Math.max(1, holderBinsAt(holder, Math.min(item.level, holder.levels)))));   // ของนอกช่อง = เริ่มที่ช่องที่ยังมีอยู่
   const [qty, setQty] = useState(String(item.qty));
   const [err, setErr] = useState<string | null>(null);
   const go = () => {
     const q = Number(qty);
     if (!(q > 0 && q <= item.qty)) { setErr(`จำนวนต้องอยู่ระหว่าง 0 ถึง ${fmt(item.qty)}`); return; }
     if (th) {
-      const L = Math.min(lv, th.levels), B = Math.min(bn, holderBinTotal(th));
+      const L = Math.min(lv, th.levels), B = Math.min(bn, Math.max(1, holderBinsAt(th, L)));
       if (th.id === holderIdOf(item) && L === item.level && B === item.bin) { setErr("เลือกช่องอื่นที่ไม่ใช่ช่องเดิม"); return; }
       onMove(spotOf(th, L, B), q);
     } else if (target.startsWith("b:")) onMove({ box_id: target.slice(2) }, q);
@@ -368,7 +367,7 @@ function MoveForm({ item, tree, holder, boxes, onMove, onCancel }: { item: WhBin
       {th && (
         <div className="mt-1 grid grid-cols-2 gap-1.5">
           <select className={input} value={Math.min(lv, th.levels)} onChange={(e) => setLv(Number(e.target.value))} aria-label="ระดับปลายทาง">{range(th.levels).reverse().map((l) => <option key={l} value={l}>ระดับ {l}</option>)}</select>
-          <select className={input} value={Math.min(bn, holderBinTotal(th))} onChange={(e) => setBn(Number(e.target.value))} aria-label="ช่องปลายทาง">{range(holderBinTotal(th)).map((b) => <option key={b} value={b}>{holderBinLabel(th, b).replace("ช.", "ช่อง ")}</option>)}</select>
+          <select className={input} value={Math.min(bn, Math.max(1, holderBinsAt(th, Math.min(lv, th.levels))))} onChange={(e) => setBn(Number(e.target.value))} aria-label="ช่องปลายทาง">{range(Math.max(1, holderBinsAt(th, Math.min(lv, th.levels)))).map((b) => <option key={b} value={b}>{holderBinLabel(th, b).replace("ช.", "ช่อง ")}</option>)}</select>
         </div>
       )}
       {th && th.warehouse_id && holder.warehouse_id && th.warehouse_id !== holder.warehouse_id && item.sku_id && <p className="mt-1 text-amber-700"><Icon name="alert-triangle" className="mr-0.5" />คนละโซนสต็อก — ระบบจะถามยืนยันการโอนสต็อกก่อน</p>}
@@ -464,7 +463,7 @@ function CountModal({ holder, lines, items, stock, ops, prefix, onClose }: { hol
             <div className="mb-1 text-xs font-medium text-slate-600">เจอของที่ยังไม่มีในรายการ</div>
             <div className="grid grid-cols-2 gap-1.5">
               <select className={input} value={nl.level} onChange={(e) => setNl({ ...nl, level: Number(e.target.value) })} aria-label="ระดับ">{range(holder.levels).reverse().map((l) => <option key={l} value={l}>ระดับ {l}</option>)}</select>
-              <select className={input} value={nl.bin} onChange={(e) => setNl({ ...nl, bin: Number(e.target.value) })} aria-label="ช่อง">{range(holderBinTotal(holder)).map((b) => <option key={b} value={b}>{holderBinLabel(holder, b).replace("ช.", "ช่อง ")}</option>)}</select>
+              <select className={input} value={nl.bin} onChange={(e) => setNl({ ...nl, bin: Number(e.target.value) })} aria-label="ช่อง">{range(Math.max(1, holderBinsAt(holder, nl.level))).map((b) => <option key={b} value={b}>{holderBinLabel(holder, b).replace("ช.", "ช่อง ")}</option>)}</select>
             </div>
             <div className="mt-1.5"><SkuPicker value={nl.sku} placeholder="ค้นสินค้า / ยิงบาร์โค้ด" salesOnly={false} onChange={(v) => setNl({ ...nl, sku: v })} /></div>
             <div className="mt-1.5 flex gap-1.5">

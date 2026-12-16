@@ -240,9 +240,9 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
               <div className="rounded-xl border border-slate-200 p-2.5">
                 <div className="mb-1.5 flex items-center gap-2 text-xs text-slate-500"><Icon name="map-pin" />{holder.title} · แตะช่องเพื่อเลือก</div>
                 <div className="overflow-x-auto">
-                  <div className="inline-grid gap-1" style={{ gridTemplateColumns: `repeat(${holderBinTotal(holder)}, minmax(30px, 1fr))` }}>
+                  <div className="inline-grid gap-1" style={{ gridTemplateColumns: `repeat(${holder.perLevel ? Math.max(1, ...holder.perLevel) : holderBinTotal(holder)}, minmax(30px, 1fr))` }}>
                     {Array.from({ length: holder.levels }, (_, i) => holder.levels - i).flatMap((level) =>
-                      Array.from({ length: holderBinTotal(holder) }, (_, b) => {
+                      Array.from({ length: holder.perLevel ? Math.max(1, ...holder.perLevel) : holderBinTotal(holder) }, (_, b) => {
                         const s = floorAll.find((x) => x.holder.id === holder.id && x.level === level && x.bin === b + 1);
                         if (!s) return <span key={`${level}-${b}`} />;
                         const on = spot === s;

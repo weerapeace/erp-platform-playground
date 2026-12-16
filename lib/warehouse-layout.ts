@@ -1081,7 +1081,9 @@ export type WhItemKind =
   // คลังเฟอร์นิเจอร์ของคลัง (lib/warehouse-catalog · ref = key) แยกตามการติดตั้ง — ใช้กติกาชน/ดูดผนัง/วางบนโต๊ะของชนิดนั้น
   | "obj" | "obj_table" | "obj_desk" | "obj_wall" | "obj_ceil"
   // กล่องอะไหล่หน้าเปิด (2026-12-11): ตั้ง/ซ้อนเป็นตาราง · แผงแขวนกล่องตั้งพื้น · แผงแขวนกล่องติดผนัง — กล่อง 1 ใบ = 1 ช่องเก็บ
-  | "parts_bin" | "louver_panel" | "wall_louver";
+  | "parts_bin" | "louver_panel" | "wall_louver"
+  // ราวตะขอหลายชั้น / ราวเข็มขัด (2026-12-16): ชั้นเตี้ยลงไปข้างหน้า · ตะขอแยกจำนวนต่อชั้น · ตะขอ 1 ตัว = 1 ช่องเก็บ (hookCfgOf)
+  | "hook_rack";
 export type WhFloorItem = {
   id: string; floor_id: string; kind: WhItemKind; label: string;
   pos_x: number; pos_y: number; width: number; depth: number;
@@ -1191,6 +1193,8 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   // ขนาดเริ่ม = binItemSize(ชนิด, ระดับ, ช่อง, ขนาดกล่องเริ่ม C3 / C1 / C1) — เทสต์ warehouse-parts-bin เช็กให้ตรงกัน
   parts_bin: { label: "กล่องอะไหล่ (ตั้ง/ซ้อน)", icon: "box", w: 0.6, d: 0.47, h: 0.54, color: "#2563EB", storage: { levels: 3, bins: 2, prefix: "PB" }, small: true },
   louver_panel: { label: "แผงแขวนกล่อง (ตั้งพื้น)", icon: "layout-grid", w: 0.77, d: 0.28, h: 1.03, color: "#2563EB", storage: { levels: 4, bins: 4, prefix: "LP" } },
+  // ขนาดเริ่ม = ราวเข็มขัด 3 ชั้น กว้าง 75 ลึก 45 สูงรวม 187 ซม. (ชั้นบน 177 + ยอดเสา 10) · ตะขอ 10 ตัว/ชั้น · ระดับ 1 = ชั้นล่าง (หน้าสุด)
+  hook_rack: { label: "ราวตะขอหลายชั้น (ราวเข็มขัด)", label_en: "Multi-tier hook rack (belt rack)", icon: "hanger", w: 0.75, d: 0.45, h: 1.87, color: "#D8DCDF", storage: { levels: 3, bins: 10, prefix: "HK" } },
   wall_louver: { label: "แผงแขวนกล่องติดผนัง", icon: "layout-grid", w: 0.9, d: 0.27, h: 0.57, color: "#2563EB", storage: { levels: 3, bins: 5, prefix: "LW" }, wall: { elev: 0.9 } },
   obj_table: { label: "โต๊ะ/ตู้เตี้ย", icon: "table", w: 1.2, d: 0.6, h: 0.75, color: "#D6D3D1", ref: true, surface: true },
   obj_desk: { label: "ของบนโต๊ะ", icon: "device-desktop", w: 0.3, d: 0.3, h: 0.3, color: "#D6D3D1", ref: true, small: true },
@@ -1479,7 +1483,9 @@ export function cleanImageUrl(v: unknown): string | null {
 /** ของ 1 รายการที่วางตรงในช่อง (ไม่อยู่ในกล่อง) — แค่จดไว้ ยังไม่ตัด/เพิ่มสต็อกจริง */
 export type WhBinItem = WhBoxLine & { id: string; floor_id: string; rack_id: string | null; item_id?: string | null; level: number; bin: number; note: string };
 /** ที่เก็บของ: ชั้นวาง หรือ ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน (วัตถุที่มีช่อง) · ชั้นเลื่อน = ช่องเรียงต่อกันทุกตู้ย่อย (ตู้ที่ u = ช่อง u*bins+1 .. (u+1)*bins) */
-export type WhHolder = { id: string; kind: "rack" | "item"; code: string; floor_id: string; levels: number; bins: number; units: string[]; warehouse_id: string | null; title: string };
+export type WhHolder = { id: string; kind: "rack" | "item"; code: string; floor_id: string; levels: number; bins: number; units: string[]; warehouse_id: string | null; title: string;
+  /** ช่องต่อระดับไม่เท่ากัน (ราวตะขอ: ตะขอ × ฝั่ง ของแต่ละชั้น · [0] = ระดับ 1) — ไม่มี = ทุกระดับ bins × units */
+  perLevel?: number[] };
 export const holderIdOf = (it: Pick<WhBinItem, "rack_id" | "item_id">) => it.rack_id ?? it.item_id ?? "";
 export function holderOf(tree: Pick<WhLayoutTree, "racks" | "items">, id: string): WhHolder | null {
   const r = tree.racks.find((x) => x.id === id);
@@ -1489,7 +1495,8 @@ export function holderOf(tree: Pick<WhLayoutTree, "racks" | "items">, id: string
   if (!it || !def?.storage) return null;
   const code = it.label || def.storage.prefix;
   const units = it.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(it) }, (_, i) => mobileUnitCode(it.label || "M", i)) : [code];
-  return { id: it.id, kind: "item", code, floor_id: it.floor_id, levels: it.levels, bins: it.bins, units, warehouse_id: it.warehouse_id ?? null, title: `${def.label} ${code}` };
+  return { id: it.id, kind: "item", code, floor_id: it.floor_id, levels: it.levels, bins: it.bins, units, warehouse_id: it.warehouse_id ?? null, title: `${def.label} ${code}`,
+    ...(it.kind === "hook_rack" ? { perLevel: hookSlotsPerLevel(it) } : {}) };
 }
 /** ที่เก็บทุกตัวในชั้น (ชั้นวาง + ตู้ที่มีช่อง) */
 export function holdersOfFloor(tree: Pick<WhLayoutTree, "racks" | "items">, floorId: string): WhHolder[] {
@@ -1497,6 +1504,8 @@ export function holdersOfFloor(tree: Pick<WhLayoutTree, "racks" | "items">, floo
   return ids.map((id) => holderOf(tree, id)!).filter(Boolean).sort((a, b) => a.code.localeCompare(b.code, "th", { numeric: true }));
 }
 export const holderBinTotal = (h: Pick<WhHolder, "bins" | "units">) => h.bins * h.units.length;
+/** จำนวนช่องในระดับนั้น — ราวตะขอแต่ละชั้นมีตะขอไม่เท่ากัน · ที่เก็บอื่น = holderBinTotal */
+export const holderBinsAt = (h: Pick<WhHolder, "bins" | "units" | "perLevel">, level: number) => (h.perLevel ? h.perLevel[level - 1] ?? 0 : holderBinTotal(h));
 /** ชื่อช่องสั้น ๆ: "ช.2" · ชั้นเลื่อน = "M-01B ช.2" */
 export function holderBinLabel(h: Pick<WhHolder, "bins" | "units">, bin: number): string {
   if (h.units.length <= 1) return `ช.${bin}`;
@@ -1521,7 +1530,7 @@ export function rackLines(rackId: string, items: WhBinItem[], boxes: WhBox[]): W
   return out.sort((a, c) => (c.level - a.level) || (a.bin - c.bin) || (a.kind === c.kind ? 0 : a.kind === "bin" ? -1 : 1) || (a.kind === "box" && c.kind === "box" ? a.box.layer - c.box.layer : 0));
 }
 /** ของที่อยู่นอกช่องของที่เก็บนี้ (ระดับ/ช่องถูกลดไปแล้ว) — ต้องโชว์ให้ย้ายได้ ไม่ใช่หายจากรายการ (เจ้าของสั่ง 2026-12-05) */
-export const outOfRange = (h: Pick<WhHolder, "levels" | "bins" | "units">, level: number, bin: number) => level > h.levels || bin > h.bins * Math.max(1, h.units.length);
+export const outOfRange = (h: Pick<WhHolder, "levels" | "bins" | "units" | "perLevel">, level: number, bin: number) => level > h.levels || bin > (h.perLevel ? h.perLevel[level - 1] ?? 0 : h.bins * Math.max(1, h.units.length));
 export function orphanLines(h: WhHolder, items: WhBinItem[], boxes: WhBox[]): WhRackLine[] {
   return rackLines(h.id, items, boxes).filter((x) => outOfRange(h, x.level, x.bin));
 }
@@ -1536,7 +1545,7 @@ export function shrinkBlock(before: WhHolder, after: WhHolder, items: WhBinItem[
   const cut = spots.filter((x) => outOfRange(after, x.level, x.bin) && !outOfRange(before, x.level, x.bin));
   if (!cut.length) return null;
   const lv = [...new Set(cut.filter((x) => x.level > after.levels).map((x) => x.level))].sort((a, b) => a - b);
-  const where = lv.length ? `ระดับ ${lv.length > 1 ? `${lv[0]}–${lv[lv.length - 1]}` : lv[0]}` : `ช่องที่ ${after.bins * Math.max(1, after.units.length) + 1} ขึ้นไป`;
+  const where = lv.length ? `ระดับ ${lv.length > 1 ? `${lv[0]}–${lv[lv.length - 1]}` : lv[0]}` : after.perLevel ? `ตะขอที่จะตัดออก` : `ช่องที่ ${after.bins * Math.max(1, after.units.length) + 1} ขึ้นไป`;
   return `${before.title} ${where} ยังมีของ ${cut.length} รายการ — ย้ายของออกก่อนแล้วค่อยลด`;
 }
 /** จำนวนรายการต่อช่อง ("ระดับ:ช่อง" → n) — นับของวางตรง + กล่อง (กล่องว่างก็นับ 1) */
@@ -1983,8 +1992,9 @@ export function darkBins(racks: WhRack[], items: WhFloorItem[], sc: LightScene, 
     if (!def?.storage || it.kind === "mobile_shelf" || it.parked) continue;
     const n = FRONT[it.rot] ?? FRONT[0], lh = it.height / Math.max(1, it.levels);
     const span = it.rot % 2 ? it.depth : it.width;
-    for (let l = 0; l < it.levels; l++) for (let b = 0; b < it.bins; b++) {
-      const c = ((b + 0.5) / it.bins) * span;
+    const per = it.kind === "hook_rack" ? hookSlotsPerLevel(it) : null;   // ราวตะขอ: ตะขอแต่ละชั้นไม่เท่ากัน (ประมาณจุดวัดแสงตามแนวกว้าง)
+    for (let l = 0; l < it.levels; l++) for (let b = 0, nb = per ? per[l] ?? 0 : it.bins; b < nb; b++) {
+      const c = ((b + 0.5) / nb) * span;
       const fx = n.x > 0 ? it.pos_x + it.width + 0.02 : n.x < 0 ? it.pos_x - 0.02 : it.pos_x + c;
       const fy = n.y > 0 ? it.pos_y + it.depth + 0.02 : n.y < 0 ? it.pos_y - 0.02 : it.pos_y + c;
       const lux = Math.round(illuminanceAt({ x: fx, y: fy, z: it.elev + (l + 0.5) * lh }, tilt(n), sc));
@@ -2038,7 +2048,7 @@ export function floorBinIndex(tree: Pick<WhLayoutTree, "racks" | "items">, build
   const out = new Map<string, { holder: WhHolder; level: number; bin: number }>();
   for (const h of holdersOfFloor(tree, floor.id))
     for (let level = 1; level <= h.levels; level++)
-      for (let bin = 1; bin <= holderBinTotal(h); bin++) out.set(holderBinCode(prefix, h, level, bin).toUpperCase(), { holder: h, level, bin });
+      for (let bin = 1; bin <= holderBinsAt(h, level); bin++) out.set(holderBinCode(prefix, h, level, bin).toUpperCase(), { holder: h, level, bin });
   return out;
 }
 
@@ -2421,11 +2431,14 @@ export const isBinKind = (k: WhItemKind): k is BinKind => (BIN_KINDS as readonly
 export type BinShape = "hopper" | "crate" | "basket";
 /** ป้ายหน้ากล่อง: รหัสช่อง · รหัสสินค้าในกล่อง (ว่าง = รหัสช่อง) · ไม่แสดงตัวหนังสือ */
 export type BinLabel = "code" | "product" | "none";
-export type BinCfg = { shape?: BinShape; label?: BinLabel; /** ชื่อขนาดที่เลือก (C1…) — ไว้โชว์เท่านั้น */ size?: string };
+export type BinCfg = { shape?: BinShape; label?: BinLabel; /** ชื่อขนาดที่เลือก (C1…) — ไว้โชว์เท่านั้น */ size?: string;
+  /** ราวตะขอ (เก็บช่องเดียวกัน bin_cfg): ตะขอต่อชั้น ([0] = ชั้นล่าง) · ระยะต่างชั้น (ม.) · ยาวตะขอ (ม.) · ตะขอ 2 ฝั่ง — ดู hookCfgOf */
+  hooks?: number[]; step?: number; hook?: number; two?: boolean };
 export const BIN_SHAPES: BinShape[] = ["hopper", "crate", "basket"];
 export const BIN_LABELS: BinLabel[] = ["code", "product", "none"];
 /** ล้างค่าตั้งกล่อง (API) — ค่าเริ่ม (หน้าเปิด · รหัสช่อง) ไม่เก็บ · ชนิดอื่น = null */
 export function cleanBinCfg(kind: WhItemKind, v: unknown): BinCfg | null {
+  if (kind === "hook_rack") return cleanHookCfg(v);
   if (!isBinKind(kind) || !v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>, out: BinCfg = {};
   if (BIN_SHAPES.includes(o.shape as BinShape) && o.shape !== "hopper") out.shape = o.shape as BinShape;
@@ -2572,4 +2585,62 @@ export function homePatch(r: WheelRect): { pos_x: number; pos_y: number; width: 
   const out: { pos_x: number; pos_y: number; width: number; depth: number; wheels: WheelCfg; rot?: number } = { pos_x: h.x, pos_y: h.y, width: h.w, depth: h.d, wheels };
   if (typeof r.rot === "number") out.rot = h.rot ?? 0;
   return out;
+}
+
+// ══ ราวตะขอหลายชั้น / ราวเข็มขัด (2026-12-16 · เจ้าของเลือก "ราวเข็มขัดในคลัง 3D แบบ A · ข้อเสนอ 1 2 3 5") ══
+// 1 วัตถุ = ฐานสี่เหลี่ยม + ราวหลายชั้น เตี้ยลงไปข้างหน้า (ชั้นบนอยู่หลัง) · แต่ละชั้นตั้งจำนวนตะขอเองได้
+// ตะขอ 1 ตัว = 1 ช่องเก็บ (ใช้ระบบช่องเดิมทั้งหมด: ของในช่อง · รหัสช่อง · นับสต๊อก · ตัวเลือกช่องเก็บ) — ไม่มีตารางใหม่
+// ระดับ = ชั้นของราว (1 = ชั้นล่างสุด/หน้าสุด) · ช่อง = ตะขอนับจากซ้าย (ตะขอ 2 ฝั่ง: ฝั่งหลังต่อเลขจากฝั่งหน้า)
+// ค่าตั้งเก็บใน bin_cfg (ช่องเดียวกับกล่องอะไหล่) · ขนาดรวมใช้ width/depth/height ของวัตถุ · levels = จำนวนชั้น · bins = ตะขอมากสุดในชั้นเดียว
+export const HOOK_LIMITS = { tiers: [1, 5], hooks: [1, 20], step: [0.1, 0.5], len: [0.05, 0.25] } as const;
+/** ยอดเสาเหนือราวชั้นบน (ม.) · ความสูงฐาน (ม.) */
+export const HOOK_FINIAL = 0.1, HOOK_BASE = 0.08;
+export type HookCfg = { hooks: number[]; step: number; len: number; two: boolean };
+const r3h = (x: number) => Math.round(x * 1000) / 1000;
+/** ล้างค่าตั้งราวตะขอ (API) — ค่าเริ่ม (ระยะ 30 ซม. · ตะขอ 12 ซม. · ฝั่งเดียว) ไม่เก็บ */
+export function cleanHookCfg(v: unknown): BinCfg | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>, out: BinCfg = {};
+  if (Array.isArray(o.hooks) && o.hooks.length) out.hooks = o.hooks.slice(0, HOOK_LIMITS.tiers[1]).map((x) => Math.round(clamp(num(x, 10), HOOK_LIMITS.hooks[0], HOOK_LIMITS.hooks[1])));
+  if (o.step != null && Number.isFinite(Number(o.step))) { const s = r3h(clamp(Number(o.step), HOOK_LIMITS.step[0], HOOK_LIMITS.step[1])); if (s !== 0.3) out.step = s; }
+  if (o.hook != null && Number.isFinite(Number(o.hook))) { const s = r3h(clamp(Number(o.hook), HOOK_LIMITS.len[0], HOOK_LIMITS.len[1])); if (s !== 0.12) out.hook = s; }
+  if (o.two === true) out.two = true;
+  return Object.keys(out).length ? out : null;
+}
+/** ค่าตั้งราวตะขอพร้อมค่าเริ่ม · ชั้นที่ยังไม่ได้ตั้งตะขอ = bins (จำนวนเดิม) */
+export function hookCfgOf(it: Pick<WhFloorItem, "levels" | "bins" | "bin_cfg">): HookCfg {
+  const c = it.bin_cfg ?? {}, n = Math.round(clamp(it.levels || 1, HOOK_LIMITS.tiers[0], HOOK_LIMITS.tiers[1]));
+  const hooks = Array.from({ length: n }, (_, i) => Math.round(clamp(num(c.hooks?.[i], it.bins || 10), HOOK_LIMITS.hooks[0], HOOK_LIMITS.hooks[1])));
+  return { hooks, step: c.step ?? 0.3, len: c.hook ?? 0.12, two: !!c.two };
+}
+/** ช่องเก็บต่อระดับ = ตะขอ × ฝั่ง ([0] = ระดับ 1 ชั้นล่าง) */
+export function hookSlotsPerLevel(it: Pick<WhFloorItem, "levels" | "bins" | "bin_cfg">): number[] {
+  const c = hookCfgOf(it);
+  return c.hooks.map((h) => h * (c.two ? 2 : 1));
+}
+/** แก้ค่าตั้งราวตะขอ → ค่าที่ต้องส่ง updateItem (levels/bins/bin_cfg ไปด้วยกันเสมอ) · เปลี่ยนจำนวนชั้น = ชั้นใหม่ใช้ตะขอเท่าชั้นบนสุดเดิม */
+export function hookPatch(it: Pick<WhFloorItem, "levels" | "bins" | "bin_cfg">, p: Partial<HookCfg> & { tiers?: number }): Pick<WhFloorItem, "levels" | "bins" | "bin_cfg"> {
+  const c = hookCfgOf(it), n = Math.round(clamp(p.tiers ?? c.hooks.length, HOOK_LIMITS.tiers[0], HOOK_LIMITS.tiers[1]));
+  const src = p.hooks ?? c.hooks, hooks = Array.from({ length: n }, (_, i) => src[i] ?? src[src.length - 1] ?? 10);
+  const cfg = cleanHookCfg({ ...(it.bin_cfg ?? {}), hooks, step: p.step ?? c.step, hook: p.len ?? c.len, two: p.two ?? c.two });
+  return { levels: n, bins: Math.max(...hooks), bin_cfg: cfg };
+}
+export type HookTier = { level: number; /** แนวลึกของเสา/ราว (ม. จากหลัง) */ y: number; /** ยอดเสา (ไม่รวมหัวเสา) */ top: number; /** ความสูงราวตะขอ */ bar: number; hooks: number };
+export type HookCell = { level: number; bin: number; x: number; y: number; z: number; /** 1 = ยื่นไปหน้า · -1 = ยื่นไปหลัง */ dir: 1 | -1; len: number };
+/** ตำแหน่งชั้นและตะขอทุกตัว (พิกัดในตัววัตถุก่อนหมุน · y = 0 ด้านหลัง · หน้า = y สูง) — ตัวเดียวกับที่วาด/กด/รหัสช่อง */
+export function hookLayout(it: Pick<WhFloorItem, "levels" | "bins" | "bin_cfg" | "height">, W: number, D: number): { tiers: HookTier[]; cells: HookCell[]; cfg: HookCfg } {
+  const cfg = hookCfgOf(it), n = cfg.hooks.length;
+  const yb = Math.min(D / 2, 0.04 + (cfg.two ? cfg.len : 0)), yf = Math.max(yb, D - cfg.len - 0.03);
+  const tiers: HookTier[] = [], cells: HookCell[] = [], m = Math.min(0.05, W * 0.08);
+  for (let l = 1; l <= n; l++) {
+    const y = n > 1 ? yf - ((l - 1) * (yf - yb)) / (n - 1) : (yb + yf) / 2;
+    const top = Math.max(HOOK_BASE + 0.25, it.height - HOOK_FINIAL - (n - l) * cfg.step), bar = top - 0.05, k = cfg.hooks[l - 1];
+    tiers.push({ level: l, y, top, bar, hooks: k });
+    for (let j = 0; j < k; j++) {
+      const x = m + ((j + 0.5) * (W - 2 * m)) / k;
+      cells.push({ level: l, bin: j + 1, x, y, z: bar, dir: 1, len: cfg.len });
+      if (cfg.two) cells.push({ level: l, bin: k + j + 1, x, y, z: bar, dir: -1, len: cfg.len });
+    }
+  }
+  return { tiers, cells, cfg };
 }

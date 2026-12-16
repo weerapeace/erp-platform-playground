@@ -410,7 +410,8 @@ async function rackSpot(admin: Admin, v: Row): Promise<Spot> {
     if (!data || data.deleted_at) throw new Bad("ไม่พบตู้นี้ (อาจถูกลบไปแล้ว) — รีเฟรชหน้าแล้วลองใหม่", 404);
     const h = holderOf({ racks: [], items: [numify(data as Row) as unknown as WhFloorItem] }, String(data.id));
     if (!h) throw new Bad("ของชิ้นนี้ไม่มีช่องเก็บของ");
-    if (!(level >= 1 && level <= h.levels && bin >= 1 && bin <= h.bins * h.units.length)) throw new Bad("ไม่มีช่องนี้ในตู้");
+    // ราวตะขอ: แต่ละชั้นมีตะขอไม่เท่ากัน (perLevel)
+    if (!(level >= 1 && level <= h.levels && bin >= 1 && bin <= (h.perLevel ? h.perLevel[level - 1] ?? 0 : h.bins * h.units.length))) throw new Bad("ไม่มีช่องนี้ในตู้");
     return { floor_id: String(data.floor_id), rack_id: null, item_id: String(data.id), level, bin, warehouse_id: (data.warehouse_id as string) ?? null, code: h.code };
   }
   if (!isUuid(v.rack_id)) throw new Bad("ยังไม่ได้เลือกช่องที่จะวาง");

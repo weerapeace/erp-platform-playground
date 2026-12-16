@@ -85,7 +85,7 @@ export function WarehouseScopePickerModal({ open, onClose, onConfirm, busy, roun
     for (const h of holders) {
       if (h.floor_id !== fl.floor.id) continue;
       const st = picked.has(h.id) ? "busy" : busy?.has(h.id) ? "diff" : null;
-      if (st) for (let l = 1; l <= h.levels; l++) for (let b = 1; b <= h.bins * h.units.length; b++) bins[`${h.id}:${l}:${b}`] = st;
+      if (st) for (let l = 1; l <= h.levels; l++) for (let b = 1; b <= (h.perLevel ? h.perLevel[l - 1] ?? 0 : h.bins * h.units.length); b++) bins[`${h.id}:${l}:${b}`] = st;
     }
     return floorModel(tree, fl.floor.id, {
       editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: null,

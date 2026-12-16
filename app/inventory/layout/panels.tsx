@@ -21,6 +21,10 @@ import { SideDock, type SideDockLayout, type SideDockPanel } from "@/components/
 import { whDockDefs, whDockPresets, WH_DOCK_DEFAULT, type WhDockId } from "./panel-dock";
 import { ColorInput } from "@/components/color-picker";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
+import nextDynamic from "next/dynamic";
+import { hookRackGlb } from "@/components/warehouse-3d/models-hooks";
+/** หน้าอัปโหลดคลังโมเดล 3D กลาง (ราวตะขอ → ส่งไฟล์ .glb เข้าคลัง) — โหลดเฉพาะตอนกด */
+const HookUploadModal = nextDynamic(() => import("@/components/model-library/upload-flow").then((m) => m.ModelUploadModal), { ssr: false });
 
 import {
   rackTotalHeight, rackTotalLimit, levelHeightsForTotal, RACK_HEIGHT_PRESETS, LEN_UNITS, toLenUnit, fromLenUnit, type LenUnit,
@@ -39,6 +43,7 @@ import {
   stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, HEADROOM, type StairBody, type StairRail, stairRoomDoor, type RoomDoorSide, spanFloorIds,
   isBinKind, binCfgOf, binCellCm, binItemSize, binSizeList, boxSizeList, BIN_COLORS, BIN_SHAPES, BIN_LABELS, type BinCfg, type BinShape, type BinLabel,
   isWheeled, homeOf, atHome, type WheelCfg,
+  hookCfgOf, hookPatch, hookSlotsPerLevel, HOOK_LIMITS, itemBaseSize,
 } from "@/lib/warehouse-layout";
 
 export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box" | "decor"; id: string; level?: number; bin?: number } | null;
@@ -1300,6 +1305,7 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
   const def = ITEM_DEF[item.kind];
   const storage = isStorageItem(item);
   const bin = isBinKind(item.kind);   // กล่องอะไหล่/แผงแขวน: ขนาด สี จำนวน อยู่ใน BinFields แทน
+  const hook = item.kind === "hook_rack";   // ราวตะขอ: ขนาด สี ชั้น ตะขอ อยู่ใน HookFields แทน
   const st = Math.min(snap, 0.1);
   return (
     <div className={card}>
@@ -1307,7 +1313,7 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
       <ItemPriceLine item={item} />
       <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
       {!def.wall && !item.parked && <WheelField p={item} onChange={(w, l) => api.updateItem(item.id, { wheels: w }, l)} />}
-      {bin ? <BinFields key={item.id} item={item} sizes={binSizes} api={api} /> : (
+      {hook ? <HookFields key={item.id} item={item} api={api} /> : bin ? <BinFields key={item.id} item={item} sizes={binSizes} api={api} /> : (
         <>
           <div className="pt-1 text-sm text-slate-500">สี</div>
           <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c })} auto={{ label: "สีเริ่ม", color: (item.ref && WH_CAT_BY_KEY[item.ref]?.color) || def.color }} />
@@ -1323,7 +1329,7 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
         return lv ? <NumField label={tr("จำนวนชั้น / ลิ้นชัก", "Shelves / drawers")} value={Math.min(lv[1], Math.max(lv[0], item.levels || lv[2]))} min={lv[0]} max={lv[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} /> : null;
       })()}
       {def.ceil && <LenField label={tr("สูงจากพื้น (ติดเพดาน)", "Height from floor (ceiling)")} value={item.elev} stepM={0.05} min={1} max={3} onCommit={(v) => api.updateItem(item.id, { elev: v })} />}
-      {storage && !bin && (
+      {storage && !bin && !hook && (
         <>
           <NumField label="ระดับ" value={item.levels} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} />
           <NumField label={item.kind === "mobile_shelf" ? "ช่องต่อระดับ (ต่อตู้)" : "ช่องต่อระดับ"} value={item.bins} min={LIMITS.bins[0]} max={LIMITS.bins[1]} onCommit={(v) => api.updateItem(item.id, { bins: v })} />
@@ -1400,6 +1406,9 @@ function ItemView({ item, building, floor, sel, onSelectBin, onClear }: {
   const units = item.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(item) }, (_, i) => mobileUnitCode(item.label || "M", i)) : [item.label || def.storage?.prefix || "?"];
   // ช่องของชั้นเลื่อน: ช่องที่ (ตู้ × ช่องต่อระดับ) → แยกเป็นตู้ + ช่อง
   const pickBin = sel?.bin && sel.level ? { unit: Math.floor((sel.bin - 1) / item.bins), bin: ((sel.bin - 1) % item.bins) + 1, level: sel.level } : null;
+  // ราวตะขอ: แต่ละชั้นมีตะขอไม่เท่ากัน (ตะขอ 2 ฝั่ง = เลขต่อกัน) → แถวยาวไม่เท่ากัน · ช่อง = ตะขอ
+  const per = item.kind === "hook_rack" ? hookSlotsPerLevel(item) : null, cols = per ? Math.max(1, ...per) : item.bins;
+  const slotTxt = per ? tr("ตะขอ", "Hook") : tr("ช่อง", "Slot");
   return (
     <div className="space-y-3">
       <div className={card}>
@@ -1418,12 +1427,12 @@ function ItemView({ item, building, floor, sel, onSelectBin, onClear }: {
               {Array.from({ length: item.levels }, (_, i) => item.levels - i).map((lv) => (
                 <div key={lv} className="flex items-center gap-1.5">
                   <span className="w-12 shrink-0 text-[11px] text-slate-500">ระดับ {lv}</span>
-                  <div className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${item.bins}, minmax(0, 1fr))` }}>
-                    {Array.from({ length: item.bins }, (_, b) => b + 1).map((bn) => {
+                  <div className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+                    {Array.from({ length: per ? per[lv - 1] ?? 0 : item.bins }, (_, b) => b + 1).map((bn) => {
                       const on = pickBin?.unit === ui && pickBin.level === lv && pickBin.bin === bn;
                       return (
                         <button key={bn} type="button" onClick={() => onSelectBin(lv, ui * item.bins + bn)}
-                          className={`h-8 rounded-md border text-[11px] ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>ช่อง {bn}</button>
+                          className={`h-8 rounded-md border text-[11px] ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>{per ? bn : `${slotTxt} ${bn}`}</button>
                       );
                     })}
                   </div>
@@ -1618,6 +1627,61 @@ function BinFields({ item, sizes, api }: { item: WhFloorItem; sizes: WhBoxSize[]
         {BIN_LABELS.map((s) => <button key={s} type="button" aria-pressed={cfg.label === s} className={seg(cfg.label === s)} onClick={() => api.updateItem(item.id, { bin_cfg: withCfg({ label: s }) }, t("ตั้งป้ายหน้ากล่อง", "Set front label"))}>{t(...BIN_LABEL_TXT[s])}</button>)}
       </div>
       <p className="text-xs text-slate-500">{t("กล่อง 1 ใบ = 1 ช่องเก็บ (ใส่ของ · นับสต๊อก · เลือกช่อง ได้เหมือนช่องบนชั้นวาง) · ลากมุมในภาพ = กล่องทุกใบโตตาม · ป้ายมีตัวหนังสือเมื่อเลือกอยู่ หรือมีไม่เกิน 8 ใบ", "1 bin = 1 storage slot (put away · stock count · bin picker work like rack slots) · drag a corner = every bin resizes · label text shows when selected or ≤ 8 bins")}</p>
+    </div>
+  );
+}
+/** ราวตะขอหลายชั้น / ราวเข็มขัด (2026-12-16 · แบบ A: ปรับในแผงข้าง) — ขนาด · จำนวนชั้น · ระยะต่างชั้น · ยาวตะขอ · ตะขอแยกชั้น · 2 ฝั่ง · สี · ส่งเข้าคลังโมเดล 3D
+ *  ทุกปุ่มผ่าน api.updateItem → ย้อนกลับได้ (Ctrl+Z) · บันทึกผังลงประวัติ (auditDiff) · ลดตะขอที่มีของแขวนอยู่ = ระบบกันไว้ (shrinkBlock) */
+function HookFields({ item, api }: { item: WhFloorItem; api: EditApi }) {
+  const t = useT();
+  const { can, permsReady } = useAuth();
+  const [files, setFiles] = useState<File[] | null>(null);
+  if (item.kind !== "hook_rack") return null;
+  const cfg = hookCfgOf(item), base = itemBaseSize(item), odd = item.rot % 2 === 1;
+  const n = cfg.hooks.length, slots = hookSlotsPerLevel(item).reduce((a, b) => a + b, 0);
+  const set = (p: Parameters<typeof hookPatch>[1], label: string) => api.updateItem(item.id, hookPatch(item, p), label);
+  const front = (m: number) => (odd ? { depth: m } : { width: m }), deep = (m: number) => (odd ? { width: m } : { depth: m });
+  const seg = (on: boolean) => `h-8 flex-1 rounded-lg border px-1 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
+  const exportGlb = () => {
+    const name = `${t("ราวเข็มขัด", "Belt rack")} ${item.label || ""}`.trim();
+    const buf = hookRackGlb(item, base.w, base.d, itemColor(item));
+    setFiles([new File([buf], `${name.replace(/[\\/:*?"<>|]+/g, " ")}.glb`, { type: "model/gltf-binary" })]);
+  };
+  return (
+    <div className="space-y-1">
+      <div className="pt-1 text-sm text-slate-500">{t("สีราว", "Rack colour")}</div>
+      <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c }, t("เปลี่ยนสีราว", "Change rack colour"))} auto={{ label: t("โครเมียม", "Chrome"), color: ITEM_DEF.hook_rack.color }} />
+      <SizeHead title={t("ขนาด", "Size")} />
+      <div className="flex items-center gap-1">
+        <span className="mr-1 text-xs text-slate-500">{t("ขนาดสำเร็จ", "Presets")}</span>
+        {[0.6, 0.75, 1].map((w) => (
+          <button key={w} type="button" aria-pressed={Math.abs(base.w - w) < 0.005} className={seg(Math.abs(base.w - w) < 0.005)} onClick={() => api.updateItem(item.id, front(w), t(`ราวกว้าง ${w * 100} ซม.`, `Rack ${w * 100} cm wide`))}>{w * 100} {t("ซม.", "cm")}</button>
+        ))}
+      </div>
+      <LenField label={t("กว้าง", "Width")} value={base.w} stepM={0.05} min={0.3} max={2} onCommit={(v) => api.updateItem(item.id, front(v), t("ปรับความกว้างราว", "Rack width"))} />
+      <LenField label={t("ลึกฐาน", "Base depth")} value={base.d} stepM={0.05} min={0.25} max={1} onCommit={(v) => api.updateItem(item.id, deep(v), t("ปรับความลึกราว", "Rack depth"))} />
+      <LenField label={t("สูงรวม (ถึงหัวเสา)", "Overall height")} value={item.height} stepM={0.05} min={0.6} max={2.5} onCommit={(v) => api.updateItem(item.id, { height: v }, t("ปรับความสูงราว", "Rack height"))} />
+      <SizeHead title={t("ชั้นและตะขอ", "Tiers and hooks")} />
+      <NumField label={t("จำนวนชั้น", "Tiers")} value={n} min={HOOK_LIMITS.tiers[0]} max={HOOK_LIMITS.tiers[1]} onCommit={(v) => set({ tiers: v }, t(`ราว ${v} ชั้น`, `${v} tiers`))} />
+      <LenField label={t("ชั้นต่างกัน (สูง)", "Height between tiers")} value={cfg.step} stepM={0.05} min={HOOK_LIMITS.step[0]} max={HOOK_LIMITS.step[1]} onCommit={(v) => set({ step: v }, t("ปรับระยะต่างชั้น", "Tier spacing"))} />
+      <LenField label={t("ยาวตะขอ", "Hook length")} value={cfg.len} stepM={0.01} min={HOOK_LIMITS.len[0]} max={HOOK_LIMITS.len[1]} onCommit={(v) => set({ len: v }, t("ปรับความยาวตะขอ", "Hook length"))} />
+      <div className="pt-1 text-xs text-slate-500">{t("ตะขอแต่ละชั้น (ต่อฝั่ง)", "Hooks per tier (each side)")}</div>
+      {Array.from({ length: n }, (_, i) => n - i).map((lv) => (
+        <NumField key={lv} label={lv === n && n > 1 ? t(`ชั้น ${lv} (บน)`, `Tier ${lv} (top)`) : lv === 1 && n > 1 ? t(`ชั้น ${lv} (ล่าง)`, `Tier ${lv} (bottom)`) : t(`ชั้น ${lv}`, `Tier ${lv}`)} unit={t("ตัว", "pcs")}
+          value={cfg.hooks[lv - 1]} min={HOOK_LIMITS.hooks[0]} max={HOOK_LIMITS.hooks[1]}
+          onCommit={(v) => set({ hooks: cfg.hooks.map((h, i) => (i === lv - 1 ? v : h)) }, t(`ชั้น ${lv} ตะขอ ${v} ตัว`, `Tier ${lv}: ${v} hooks`))} />
+      ))}
+      <div className="flex gap-1 pt-1">
+        <button type="button" aria-pressed={!cfg.two} className={seg(!cfg.two)} onClick={() => set({ two: false }, t("ตะขอฝั่งเดียว", "Hooks on one side"))}>{t("ตะขอด้านหน้า", "Front only")}</button>
+        <button type="button" aria-pressed={cfg.two} className={seg(cfg.two)} onClick={() => set({ two: true }, t("ตะขอ 2 ฝั่ง", "Hooks on both sides"))}>{t("หน้า + หลัง", "Front + back")}</button>
+      </div>
+      <p className="text-xs text-slate-500">{t(`ตะขอรวม ${slots} ตัว = ${slots} ช่องเก็บ · ใส่เข็มขัด/สินค้าลงตะขอได้ในโหมดดูของ (แตะตะขอในภาพ) · ลดตะขอที่ยังมีของแขวนไม่ได้`, `${slots} hooks = ${slots} storage slots · hang products on a hook in view mode (tap a hook) · hooks that still hold goods can't be removed`)}</p>
+      {permsReady && can("models3d.upload") && (
+        <button type="button" className={`${btn} mt-1 w-full`} onClick={exportGlb} title={t("ไฟล์ที่ส่งไปจะปรับขนาดไม่ได้แล้ว — ราวในคลังนี้ยังปรับได้เหมือนเดิม", "The exported file can't be resized — this rack stays adjustable")}>
+          <Icon name="box" />{t("ส่งเข้าคลังโมเดล 3D (.glb)", "Send to 3D model library (.glb)")}
+        </button>
+      )}
+      {files && <HookUploadModal files={files} onClose={() => setFiles(null)} onSaved={() => setFiles(null)} />}
     </div>
   );
 }

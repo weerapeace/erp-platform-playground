@@ -11,6 +11,7 @@ import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, Stag
 import { drawShopShape, shopShape } from "./models-extra";
 import { drawCatShape } from "./models-catalog";
 import { drawBinItem } from "./models-bins";
+import { drawHookRack } from "./models-hooks";
 import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
@@ -933,6 +934,20 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
         hitBin: (l, b) => !!o.hits?.includes(`bin:${it.id}:${l}:${b}`),
         tint: (l, b) => countTintOf(o, it.id, l, b),
         showText: sel || binCells(it).length <= 8,
+        pickOf: (l, b) => `i:${it.id}:${l}:${b}`,
+      });
+      break;
+    }
+    case "hook_rack": {
+      // ราวตะขอหลายชั้น / ราวเข็มขัด — ตะขอทุกตัวกดแยกเป็นช่องเก็บ (models-hooks.ts)
+      const codeAt = new Map<string, string>();
+      for (const g of o.binItems ?? []) if (holderIdOf(g) === it.id && !codeAt.has(`${g.level}:${g.bin}`)) codeAt.set(`${g.level}:${g.bin}`, g.code || g.name || "•");
+      drawHookRack(it, W0, D0, c, {
+        add,
+        goods: (l, b) => codeAt.get(`${l}:${b}`) ?? null,
+        selBin: (l, b) => o.selected?.kind === "item" && o.selected.id === it.id && o.selected.level === l && o.selected.bin === b,
+        hitBin: (l, b) => !!o.hits?.includes(`bin:${it.id}:${l}:${b}`),
+        tint: (l, b) => countTintOf(o, it.id, l, b),
         pickOf: (l, b) => `i:${it.id}:${l}:${b}`,
       });
       break;

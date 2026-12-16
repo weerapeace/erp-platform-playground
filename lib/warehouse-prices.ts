@@ -29,7 +29,7 @@ export const WH_PRICE: Record<string, number> = {
 const CAT_PRICE: Record<string, number> = { shelf: 2500, cabinet: 4500, desk: 4500, chair: 1800, it: 9000, print: 6000, av: 9000, safety: 2500, whgear: 3000, desktop: 300, break: 5000, utility: 4000, decor: 1000 };
 /** ราคาประมาณของวัตถุชนิดเดิม (ไม่ได้มาจากคลัง) */
 export const KIND_PRICE: Partial<Record<WhItemKind, number>> = {
-  bookcase: 3500, mobile_shelf: 4500, wall_shelf: 900, pegboard: 1500, wall_pegboard: 1200, hanger: 1800, wall_hanger: 800,
+  bookcase: 3500, mobile_shelf: 4500, wall_shelf: 900, pegboard: 1500, wall_pegboard: 1200, hanger: 1800, wall_hanger: 800, hook_rack: 1900,
   cabinet: 4500, glass_cabinet: 7500, locker: 6500, wall_cabinet: 3500, pc_desk: 3500, worktable: 4500, chair: 1500, label_printer: 4500, whiteboard: 1800,
   extinguisher: 1200, wall_extinguisher: 1200, nogo_sign: 300, cart: 2500, pallet: 450, box_stack: 0, scale: 3500, trash_bin: 600, railing: 1500, stanchion: 900,
   lamp_tube: 450, lamp_panel: 1200, lamp_highbay: 3500, lamp_strip: 800, lamp_pendant: 1500, lamp_downlight: 450, lamp_spot: 650,

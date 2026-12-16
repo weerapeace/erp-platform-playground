@@ -6,7 +6,7 @@
  */
 import {
   binCode, rackColor, wallSegments, openingSeg, isOpening, openingLen, WALL_T, ZONE_KIND_LABEL, stockZoneColor, NO_ZONE_TONE,
-  ITEM_DEF, itemColor, itemBaseSize, isStorageItem, mobileUnits, mobileUnitCode, boxSizeText, boxColor, rackLines, holderBinLabel, type WhBox, type WhBinItem, type WhHolder,
+  ITEM_DEF, itemColor, itemBaseSize, isStorageItem, hookSlotsPerLevel, mobileUnits, mobileUnitCode, boxSizeText, boxColor, rackLines, holderBinLabel, type WhBox, type WhBinItem, type WhHolder,
   type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhStockZone, type WallSeg, type WhFloorItem,
 } from "@/lib/warehouse-layout";
 
@@ -199,9 +199,12 @@ function itemTables(o: FloorPlanPrintOpts, it: WhFloorItem): string[] {
   const sw = o.color ? `<span class="sw" style="background:${itemColor(it)}"></span>` : "";
   return codes.map((code) => {
     const rows: string[] = [];
-    for (let lv = it.levels; lv >= 1; lv--) rows.push(`<tr><th>ระดับ ${lv}</th>${Array.from({ length: it.bins }, (_, i) => `<td>${escapeHtml(binCode(o.building, o.floor, { code }, lv, i + 1))}</td>`).join("")}</tr>`);
-    return `<div class="rack"><div class="rh">${sw}<b>${escapeHtml(code)}</b><span>${escapeHtml(def.label)} · ${it.levels} ระดับ × ${it.bins} ช่อง</span></div>
-<table><thead><tr><th></th>${Array.from({ length: it.bins }, (_, i) => `<th>ช่อง ${i + 1}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+    // ราวตะขอ: แต่ละชั้นมีตะขอไม่เท่ากัน → แถวสั้นเติมช่องว่าง
+    const per = it.kind === "hook_rack" ? hookSlotsPerLevel(it) : null, cols = per ? Math.max(1, ...per) : it.bins;
+    for (let lv = it.levels; lv >= 1; lv--) rows.push(`<tr><th>ระดับ ${lv}</th>${Array.from({ length: cols }, (_, i) => (per && i >= (per[lv - 1] ?? 0) ? "<td></td>" : `<td>${escapeHtml(binCode(o.building, o.floor, { code }, lv, i + 1))}</td>`)).join("")}</tr>`);
+    const dims = per ? `${it.levels} ชั้น · ตะขอรวม ${per.reduce((a, b) => a + b, 0)} ตัว` : `${it.levels} ระดับ × ${it.bins} ช่อง`;
+    return `<div class="rack"><div class="rh">${sw}<b>${escapeHtml(code)}</b><span>${escapeHtml(def.label)} · ${dims}</span></div>
+<table><thead><tr><th></th>${Array.from({ length: cols }, (_, i) => `<th>${per ? "ตะขอ" : "ช่อง"} ${i + 1}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   });
 }
 

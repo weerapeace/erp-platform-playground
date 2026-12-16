@@ -10,7 +10,7 @@
  * สีสถานะรอบนับ (ยังไม่นับ/กำลังนับ/นับแล้ว/ต่างมาก) ใช้ binCountStatus ใน lib/warehouse-layout ตัวเดียวกับหน้าผังคลัง
  */
 import {
-  holdersOfFloor, holderBinTotal, holderBinCode, holderIdOf, rackLevelHeights,
+  holdersOfFloor, holderBinsAt, holderBinCode, holderIdOf, rackLevelHeights,
   type WhBinCountStatus, type WhBinItem, type WhBox, type WhBuilding, type WhCountLineLite, type WhFloor, type WhHolder, type WhLayoutTree,
 } from "./warehouse-layout";
 
@@ -35,7 +35,7 @@ export function floorSpots(tree: TreeLite, building: Pick<WhBuilding, "code">, f
   const out: BinSpot[] = [];
   for (const h of hs)
     for (let level = 1; level <= h.levels; level++)
-      for (let bin = 1; bin <= holderBinTotal(h); bin++) out.push({ code: holderBinCode(prefix, h, level, bin), holder: h, level, bin, floorId: floor.id });
+      for (let bin = 1; bin <= holderBinsAt(h, level); bin++) out.push({ code: holderBinCode(prefix, h, level, bin), holder: h, level, bin, floorId: floor.id });
   return out;
 }
 

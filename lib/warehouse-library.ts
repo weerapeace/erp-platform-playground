@@ -60,7 +60,7 @@ export const LIB_CATS: LibCat[] = [
 
 /** หมวดของวัตถุแต่ละชนิด (ไฟทุกดวง = โหมดไฟ) */
 export const ITEM_CAT: Record<WhItemKind, string> = {
-  bookcase: "shelf", mobile_shelf: "shelf", wall_shelf: "shelf", pegboard: "shelf", wall_pegboard: "shelf", hanger: "shelf", wall_hanger: "shelf",
+  bookcase: "shelf", mobile_shelf: "shelf", wall_shelf: "shelf", pegboard: "shelf", wall_pegboard: "shelf", hanger: "shelf", wall_hanger: "shelf", hook_rack: "shelf",
   cabinet: "cabinet", glass_cabinet: "cabinet", locker: "cabinet", wall_cabinet: "cabinet",
   pc_desk: "desk", worktable: "desk",
   chair: "chair",
@@ -87,6 +87,7 @@ export const ITEM_EN: Record<WhItemKind, string> = {
   lamp_wall: "Wall lamp", lamp_under: "Under-shelf light", lamp_task: "Task / QC lamp", lamp_emergency: "Emergency light", lamp_exit: "Lit exit sign", lamp_pole: "Yard pole light", lamp_flood: "Floodlight", lamp_bollard: "Path bollard light",
   shop: "Shop fixture", model: "3D model",
   obj: "Object", obj_table: "Table / low unit", obj_desk: "Desk item", obj_wall: "Wall item", obj_ceil: "Ceiling item",
+  hook_rack: "Multi-tier hook rack (belt rack)",
   parts_bin: "Stackable parts bins", louver_panel: "Louvered bin panel (floor stand)", wall_louver: "Wall louvered bin panel",
 };
 
