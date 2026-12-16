@@ -7,6 +7,7 @@
  *   FloorCountModal   ป๊อป: ก่อนเปิด (แยกโซน · แบ่งคนนับ · เตือนชั้นวางที่ยังไม่ตั้งโซน/มีคนนับอยู่)
  *                     กำลังนับ (ความคืบหน้า · คนนับ · ของที่ขยับหลังนับ · นับต่อ · พิมพ์ทั้งชั้น · ยกเลิก+ย้อน)
  *                     นับครบ (ผลต่าง · ปรับยอดของชั้นนี้ = แบบ B · โซนมีช่องชั้นอื่นค้าง = พิมพ์ยืนยัน) · ประวัติรอบของชั้น
+ *   ชั้นวางยังไม่ตั้งโซน → เลือกโซนในป๊อปได้เลย (floor-zone-fix.tsx · สิทธิ์แก้ผัง)
  *   ของกลางที่ใช้: ERPModal · ConfirmDialog · toast.undo · UserPicker · codeRange · countBinHref · /api/inventory/count/round (apply + floor_id)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -22,8 +23,9 @@ import { codeRange } from "@/lib/stock-count-parts";
 import { splitAssignments, type FloorAssignment } from "@/lib/floor-count";
 import { TYPED_CONFIRM_WORD } from "@/lib/stock-count-round";
 import type { RackCountApi } from "./rack-count-pop";
+import { FloorZoneFix, type ZoneFixOption } from "./floor-zone-fix";
 
-type SetupHolder = { id: string; code: string; warehouse_id: string | null; bins: string[] };
+type SetupHolder = { id: string; kind?: "rack" | "item"; code: string; warehouse_id: string | null; bins: string[] };
 type Person = { by: string | null; by_name: string | null; codes: string[]; total: number; done: number; next: string | null; last_at: string | null; last_by: string | null };
 type Link = { count_id: string; count_no: string | null; warehouse_id: string; status: string; applied_at: string | null; zone_code: string; zone_name: string | null; bins_here: number; bins_elsewhere: number };
 type Active = {
@@ -34,8 +36,8 @@ type Active = {
 };
 type Hist = { id: string; round_no: string | null; status: string; started_at: string; started_by_name: string | null; done_at: string | null; applied_at: string | null; applied_by: string | null; cancelled_at: string | null; cancel_reason: string | null };
 type Data = {
-  active: Active | null; history: Hist[]; can: { adjust: boolean; approve: boolean };
-  setup: { holders: number; bins: number; zones: { warehouse_id: string; code: string; name: string | null; holders: number; bins: number }[]; no_zone: string[]; list: SetupHolder[]; layout_href: string };
+  active: Active | null; history: Hist[]; can: { adjust: boolean; approve: boolean; layout_edit?: boolean };
+  setup: { holders: number; bins: number; zones: { warehouse_id: string; code: string; name: string | null; holders: number; bins: number }[]; no_zone: string[]; list: SetupHolder[]; layout_href: string; stock_zones?: ZoneFixOption[] };
 };
 
 export function useFloorCount(floorId: string | null, enabled: boolean) {
@@ -93,9 +95,10 @@ export function FloorCountButton({ api, onOpen }: { api: FloorCountApi; onOpen: 
   );
 }
 
-export function FloorCountModal({ open, onClose, api, racks, floorId, where, myEmail }: {
+export function FloorCountModal({ open, onClose, api, racks, floorId, where, myEmail, onLayoutChanged }: {
   open: boolean; onClose: () => void; api: FloorCountApi; racks: RackCountApi; floorId: string;
   /** "ตึก NCM ชั้น 2F" */ where: string; myEmail: string | null;
+  /** ตั้งโซนชั้นวางจากป๊อปแล้ว → โหลดผังใหม่ (สี 3D + กันผังเก่าในเครื่องบันทึกทับ) */ onLayoutChanged?: () => void;
 }) {
   const t = useT(); const { lang } = useLang(); const toast = useToast(); const router = useRouter();
   const [counters, setCounters] = useState<{ by: string | null; by_name: string | null }[]>([]);
@@ -215,12 +218,7 @@ export function FloorCountModal({ open, onClose, api, racks, floorId, where, myE
                   ))}
                   {!d.setup.zones.length && <p className="px-2 py-2 text-xs text-slate-500">{t("ยังไม่มีชั้นวางที่ตั้งโซนสต๊อก", "No rack has a stock zone yet")}</p>}
                 </div>
-                {d.setup.no_zone.length > 0 && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                    <Icon name="alert-triangle" /> {t(`ยังไม่ได้ตั้งโซนสต๊อก ${d.setup.no_zone.length} ตัว (${codeRange(d.setup.no_zone)}) — ไม่เข้ารอบนับ · กด "จัดผัง" แล้วเลือกโซนให้ชั้นวางก่อน`,
-                      `${d.setup.no_zone.length} without a stock zone (${codeRange(d.setup.no_zone)}) won't be counted. Use "Arrange" to set their zone first.`)}
-                  </div>
-                )}
+                <FloorZoneFix holders={list} zones={d.setup.stock_zones ?? []} canEdit={!!d.can.layout_edit} onChanged={() => { void api.reload(); void racks.reload(); onLayoutChanged?.(); }} />
                 {zoned.length > 0 && (
                   <div className="rounded-lg border border-slate-100 p-2">
                     <div className="mb-1.5 text-xs font-medium text-slate-700">{t("คนนับ (ไม่เลือก = ใครก็ได้ หยิบชั้นวางเอง)", "Counters (none = anyone picks racks)")}</div>

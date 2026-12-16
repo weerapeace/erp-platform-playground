@@ -3040,7 +3040,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
               })()}
               {floor && building && !editable && (
                 <FloorCountModal open={floorPop} onClose={() => setFloorPop(false)} api={floorCount} racks={rackCount} floorId={floor.id}
-                  where={`${building.name} ${tr("ชั้น", "floor")} ${floor.name}`} myEmail={authUser?.email ?? null} />
+                  where={`${building.name} ${tr("ชั้น", "floor")} ${floor.name}`} myEmail={authUser?.email ?? null} onLayoutChanged={() => void reloadQuiet()} />
               )}
               {floor && building && floorList && (
                 <FloorContentsModal open={floorList} onClose={() => setFloorList(false)} tree={tree} items={data.binItems ?? []} boxes={data.boxes ?? []} building={building} floor={floor} onGo={goFloorRow} />

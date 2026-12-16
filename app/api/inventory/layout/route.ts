@@ -18,6 +18,7 @@ import {
  *   ตัวใหม่ = สร้าง · ค่าเปลี่ยน = แก้ · ตัวที่หายไปจากชุด = ย้ายถังขยะ (deleted_at) · ส่ง id ที่อยู่ในถังกลับมา = คืนให้
  *   → หน้าเว็บกด "ย้อนกลับ" = ส่งชุดก่อนหน้าซ้ำ ได้ผลกลับเหมือนเดิม · ทุกการเปลี่ยนลงประวัติ (changes: auditDiff)
  *   action: save_sites · save_site {site_id, buildings} · save_building {building_id, floors} · save_floor {floor_id, racks, zones, parts?}
+ *   set_zone {holders:[{kind,id,warehouse_id}]} = ตั้งโซนสต็อกให้ชั้นวาง/ตู้ (ป๊อปเปิดรอบนับชั้น) · ตอบ prev ไว้ย้อน
  *   รอบ 2: save_template {template} · delete_template / restore_template {id} (เทมเพลตชั้นวางของเรา)
  *          save_version {floor_id, label, auto} (จดผังชั้นจากฐานข้อมูล · auto ที่เหมือนเวอร์ชันล่าสุด = ไม่จดซ้ำ)
  *          rename_version {id, label} · delete_version / undelete_version {id} · GET ?versions=<floor_id> = รายการเวอร์ชัน
@@ -904,6 +905,44 @@ export async function POST(request: NextRequest) {
         await writeAuditMany(admin, audits);
         await syncLocations(admin, skus);
         return NextResponse.json({ error: null, changed });
+      }
+      case "set_zone": {
+        // ตั้งโซนสต็อกให้ชั้นวาง/ตู้ทีละหลายตัว (ป๊อป "เปิดรอบนับชั้น" · ค่าเดียวกับช่อง "โซนสต็อก" ในโหมดจัดผัง)
+        // แตะแค่ warehouse_id — ไม่ส่งทั้งชั้น (กันทับงานจัดผังของคนอื่น) · ตอบค่าเดิมกลับไว้ย้อน
+        // { holders: [{ kind: "rack" | "item", id, warehouse_id: uuid | null }] }   (สิทธิ์ stock.layout_edit ที่หัว POST)
+        const list = (Array.isArray(body.holders) ? body.holders : []).slice(0, 200) as Row[];
+        if (!list.length) throw new Bad("เลือกชั้นวางก่อน");
+        const zoneIds = [...new Set(list.map((h) => h.warehouse_id).filter((z) => z != null))];
+        if (!zoneIds.every(isUuid) || !list.every((h) => (h.kind === "rack" || h.kind === "item") && isUuid(h.id))) throw new Bad("ข้อมูลไม่ถูกต้อง");
+        if (zoneIds.length) {
+          const { data: zs } = await admin.from("erp_playground_warehouses").select("id").in("id", zoneIds as string[]).eq("active", true);
+          if ((zs ?? []).length !== zoneIds.length) throw new Bad("ไม่พบโซนสต็อกนี้", 404);
+        }
+        const prev: { kind: string; id: string; warehouse_id: string | null }[] = [];
+        const holderIds: string[] = [];
+        for (const h of list) {
+          const kind = h.kind as "rack" | "item";
+          const { data: before } = await admin.from(T[kind]).select("*").eq("id", h.id).is("deleted_at", null).maybeSingle();
+          if (!before) continue;
+          const to = (h.warehouse_id as string | null) ?? null;
+          if ((before.warehouse_id ?? null) === to) continue;
+          const { error } = await admin.from(T[kind]).update({ warehouse_id: to, updated_at: new Date().toISOString() }).eq("id", h.id);
+          if (error) throw new Bad("บันทึกโซนไม่ได้ ลองใหม่อีกครั้ง", 500);
+          prev.push({ kind, id: String(h.id), warehouse_id: (before.warehouse_id as string | null) ?? null });
+          holderIds.push(String(h.id));
+          audits.push({ action: "update", entityType: ENTITY[kind], entityId: String(h.id), actorId: who.id, actorName: who.name,
+            metadata: { label: labelOf(kind, before as Row), via: "floor_count_pop", changes: auditDiff({ warehouse_id: before.warehouse_id ?? null }, { warehouse_id: to }) } });
+        }
+        await writeAuditMany(admin, audits);
+        if (holderIds.length) {
+          // รหัสช่องในยอดคงเหลือคิดตามโซน — ของที่วางอยู่ในชั้นวางเหล่านี้ต้องคิดใหม่
+          const [{ data: a }, { data: b }] = await Promise.all([
+            admin.from(BIN_ITEMS).select("sku_id").in("rack_id", holderIds).is("deleted_at", null),
+            admin.from(BIN_ITEMS).select("sku_id").in("item_id", holderIds).is("deleted_at", null),
+          ]);
+          await syncLocations(admin, [...((a ?? []) as Row[]), ...((b ?? []) as Row[])].map((x) => x.sku_id as string));
+        }
+        return NextResponse.json({ error: null, changed: prev.length, prev });
       }
       case "adjust_to_located": {
         // หลังนับ: ปรับยอดระบบของ SKU ในโซน = ของในช่องรวมทุกช่องของโซนนั้น (คำนวณที่เซิร์ฟเวอร์เอง ไม่เชื่อตัวเลขจากเครื่อง)

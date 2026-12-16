@@ -36,7 +36,7 @@ type Admin = ReturnType<typeof supabaseAdmin>;
 const LINE_COLS = "count_id, product_id, new_item_id, product_sku, product_name, system_qty, counted_qty, damaged_qty, sample_qty, location_code, counted_by, counted_at";
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const likeEsc = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
-type ZoneHolder = HolderBins & { warehouse_id: string | null };
+type ZoneHolder = HolderBins & { warehouse_id: string | null; kind: "rack" | "item" };
 
 /** ชั้น + ตึก + ที่เก็บบนผัง (ไม่นับตัวที่ลบ/จอดที่พัก) พร้อมรหัสช่อง */
 async function loadFloor(admin: Admin, floorId: string) {
@@ -52,7 +52,7 @@ async function loadFloor(admin: Admin, floorId: string) {
   const idx = floorBinIndex(tree, building as WhBuilding, floor as WhFloor);
   const byHolder = new Map<string, ZoneHolder>();
   for (const [code, b] of idx) {
-    const h = byHolder.get(b.holder.id) ?? { id: b.holder.id, code: b.holder.code, warehouse_id: b.holder.warehouse_id ?? null, bins: [] };
+    const h = byHolder.get(b.holder.id) ?? { id: b.holder.id, kind: b.holder.kind, code: b.holder.code, warehouse_id: b.holder.warehouse_id ?? null, bins: [] };
     h.bins.push(code); byHolder.set(b.holder.id, h);
   }
   const holders = [...byHolder.values()].sort((a, b) => a.code.localeCompare(b.code, "th", { numeric: true }));
@@ -74,9 +74,11 @@ export async function GET(request: NextRequest) {
   try {
     const f = await loadFloor(admin, floorId);
     if (!f) return bad("ไม่พบชั้นนี้", 404);
-    const [{ data: rows }, canAdjust, canApprove] = await Promise.all([
+    const [{ data: rows }, canAdjust, canApprove, canLayout, { data: allZones }] = await Promise.all([
       admin.from("erp_wh_floor_counts").select("*").eq("floor_id", floorId).order("started_at", { ascending: false }).limit(12),
-      apiCan(request, "stock.adjust"), apiCan(request, "stock.count_approve"),
+      apiCan(request, "stock.adjust"), apiCan(request, "stock.count_approve"), apiCan(request, "stock.layout_edit"),
+      // ตัวเลือกโซนในป๊อป (ตั้งโซนให้ชั้นวางที่ยังไม่ตั้ง) = ชุดเดียวกับช่อง "โซนสต็อก" ในโหมดจัดผัง
+      admin.from("erp_playground_warehouses").select("id, code, name").eq("active", true).order("code"),
     ]);
     const list = ((rows ?? []) as Record<string, unknown>[]).map(rowOf);
     const whIds = [...new Set([...f.holders.map((h) => h.warehouse_id), ...list.flatMap((r) => r.rounds.map((x) => x.warehouse_id))].filter(Boolean) as string[])];
@@ -92,7 +94,8 @@ export async function GET(request: NextRequest) {
     const setup = {
       holders: f.holders.length, bins: f.holders.reduce((s, h) => s + h.bins.length, 0),
       zones: [...zones.values()], no_zone: f.holders.filter((h) => !h.warehouse_id).map((h) => h.code),
-      list: f.holders.map((h) => ({ id: h.id, code: h.code, warehouse_id: h.warehouse_id, bins: h.bins })),
+      list: f.holders.map((h) => ({ id: h.id, kind: h.kind, code: h.code, warehouse_id: h.warehouse_id, bins: h.bins })),
+      stock_zones: ((allZones ?? []) as { id: string; code: string; name: string | null }[]).map((z) => ({ id: String(z.id), code: String(z.code), name: z.name ?? null })),
       layout_href: `/inventory/layout?site=${f.building.site_id ?? ""}&b=${f.building.id}&f=${f.floor.id}`,
     };
 
@@ -151,7 +154,7 @@ export async function GET(request: NextRequest) {
       };
     }
     return NextResponse.json({
-      active, setup, can: { adjust: canAdjust, approve: canApprove },
+      active, setup, can: { adjust: canAdjust, approve: canApprove, layout_edit: canLayout },
       history: list.filter((r) => r.id !== cur?.id).map((r) => ({ id: r.id, round_no: r.round_no, status: r.status, started_at: r.started_at, started_by_name: r.started_by_name ?? r.started_by,
         done_at: r.done_at, applied_at: r.applied_at, applied_by: r.applied_by, cancelled_at: r.cancelled_at, cancel_reason: r.cancel_reason })),
       error: null,
