@@ -303,10 +303,10 @@ export function LayersPanel({ els, sels, canEdit, onSelect, onPatch, onLayer, on
 }
 
 /* ───────── แผงแต่งชิ้น (แผงขวา) ───────── */
-function Row({ label, children }: { label: string; children: ReactNode }) {
+export function Row({ label, children }: { label: string; children: ReactNode }) {
   return <label className="flex items-center gap-2 text-[12px] text-[var(--ui-text-2)]"><span className="w-16 shrink-0">{label}</span><span className="flex min-w-0 flex-1 items-center gap-2">{children}</span></label>;
 }
-function Slider({ value, min, max, step, onChange, fmt }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void; fmt?: (v: number) => string }) {
+export function Slider({ value, min, max, step, onChange, fmt }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void; fmt?: (v: number) => string }) {
   return <><input type="range" className="min-w-0 flex-1" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} /><span className="w-10 text-right tabular-nums text-[11.5px]">{fmt ? fmt(value) : value}</span></>;
 }
 

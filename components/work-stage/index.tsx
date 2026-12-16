@@ -328,6 +328,7 @@ export function WorkStage({ ws, children, className = "", style, viewportClassNa
     <div className={`relative min-h-0 overflow-hidden ${className}`} style={style}>
       <div
         {...viewportProps}
+        data-work-stage=""
         ref={ws._attach}
         className={`absolute inset-0 overflow-auto overscroll-contain transition-colors ${viewportClassName}`}
         style={{ ...viewportProps?.style, cursor, touchAction: "pan-x pan-y", userSelect: panMode || panning ? "none" : undefined }}

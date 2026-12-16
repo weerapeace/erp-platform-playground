@@ -13,6 +13,7 @@
  */
 import { tr } from "@/lib/lang";
 import { festivalOf, motionPose, type MotionPose } from "./motions";
+import { applyItemExit } from "./item-fx";
 import type { FullTiming, PromoScene, SceneItem } from "./render";
 import type { PromoTexts } from "./types";
 
@@ -99,7 +100,9 @@ function floatProduct(ctx: CanvasRenderingContext2D, it: SceneItem | undefined, 
   if (scale <= 0.001 || alpha <= 0.001) return;
   ctx.save();
   ctx.globalAlpha *= clamp(alpha);
-  ctx.translate(cx, cy); if (rot) ctx.rotate(rot);
+  ctx.translate(cx, cy);
+  if (!applyItemExit(ctx, it?.exitPose, Math.min(bw, bh))) { ctx.restore(); return; }   // ท่าออกรายชิ้น (item-fx.ts)
+  if (rot) ctx.rotate(rot);
   if (!applyPoseEx(ctx, scale, bw, bh, ex)) { ctx.restore(); return; }
   const x = -bw / 2, y = -bh / 2, s = Math.min(bw, bh);
   if (hasImg(it) && it.transparent === true && !card) {
@@ -113,12 +116,13 @@ function floatProduct(ctx: CanvasRenderingContext2D, it: SceneItem | undefined, 
   }
   ctx.restore();
 }
-/** ท่าโผล่: ใช้ท่าจากคลังท่าถ้าฉากเลือกไว้ · ไม่เลือก = ป๊อปเด้ง */
-function entrance(sc: PromoScene, p: number): MotionPose {
-  if (sc.motion) return motionPose(sc.motion, p);
+/** ท่าโผล่: ท่ารายชิ้น (ถ้าตั้ง · item-fx.ts) → ท่าของฉาก → ป๊อปเด้ง */
+function entrance(sc: PromoScene, p: number, it?: SceneItem): MotionPose {
+  const m = it?.fxIn ?? sc.motion;
+  if (m) return motionPose(m, p);
   return { scale: p > 0 ? easeOutBack(p) : 0, alpha: clamp(p * 3), dx: 0, dy: 0, rot: 0 };
 }
-const speedOf = (sc: PromoScene) => sc.motion?.speed ?? 1;
+const speedOf = (sc: PromoScene, it?: SceneItem) => (it?.fxIn ?? sc.motion)?.speed ?? 1;
 
 /** กล่องของขวัญ (กล่องเขียว ริบบิ้น+โบว์ชมพู ตามบอร์ด) วางกลาง (cx,cy) ขนาด s */
 function giftBox(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, u: number) {
@@ -196,13 +200,16 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
     sc.items.forEach((it, i) => {
       const s = tm.items[i], e = i < n - 1 ? tm.items[i + 1] : tm.title - 0.05;
       if (t < s || t > e) return;
-      const pIn = prog(t, s, 0.28 / speedOf(sc)), pOut = prog(t, e - 0.14, 0.14);
+      const pIn = prog(t, s, 0.28 / speedOf(sc, it)), pOut = prog(t, e - 0.14, 0.14);
       let scale: number, rot: number, alpha = clamp(pIn * 3) * (1 - pOut), dx = 0, dy = 0, ex: PoseEx | undefined;
-      if (sc.motion) { const q = motionPose(sc.motion, pIn); scale = q.scale; rot = q.rot; alpha = q.alpha * (1 - pOut); dx = q.dx * sw; dy = q.dy * sw; ex = q; }
+      const mo = it.fxIn ?? sc.motion;
+      if (mo) { const q = motionPose(mo, pIn); scale = q.scale; rot = q.rot; alpha = q.alpha * (1 - pOut); dx = q.dx * sw; dy = q.dy * sw; ex = q; }
       else { scale = pIn < 1 ? 0.5 + 0.5 * easeOutBack(pIn) : 1; rot = (1 - easeOut(pIn)) * -0.14; }
       if (alpha <= 0) return;
       ctx.save(); ctx.globalAlpha *= alpha;
-      ctx.translate(cx + dx, cy + dy); ctx.rotate(rot);
+      ctx.translate(cx + dx, cy + dy);
+      if (!applyItemExit(ctx, it.exitPose, sw)) { ctx.restore(); return; }
+      ctx.rotate(rot);
       if (!applyPoseEx(ctx, scale, sw, sh, ex)) { ctx.restore(); return; }
       const x = -sw / 2, y = -sh / 2, pad = sw * 0.057, r = sw * 0.28;
       ctx.shadowColor = "rgba(0,0,0,0.3)"; ctx.shadowBlur = sw * 0.08; ctx.shadowOffsetY = sw * 0.04;
@@ -338,9 +345,9 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
     const bh = Math.max(80 * u, (pBottom - pTop) * 0.92), bw = Math.min(area.w * 0.72, bh * 0.76);
     const cx = area.x + area.w / 2, cy = pTop + (pBottom - pTop) / 2;
     if (it) {
-      const p = prog(t, tm.items[0], 0.5 / speedOf(sc));
+      const p = prog(t, tm.items[0], 0.5 / speedOf(sc, it));
       if (p > 0) {
-        const q = entrance(sc, p), bob = p >= 1 ? Math.sin((t - tm.items[0]) * 2.6) * 12 * u : 0;
+        const q = entrance(sc, p, it), bob = p >= 1 ? Math.sin((t - tm.items[0]) * 2.6) * 12 * u : 0;
         floatProduct(ctx, it, cx + q.dx * bw, cy + q.dy * bh + bob, bw, bh, q.scale, q.alpha, q.rot, sc.font, !!sc.options.card, q);
       }
     }
@@ -405,12 +412,12 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
     spots.forEach((sp, i) => {
       const extra = i >= 1 ? extras[i - 1] : undefined;
       const start = extra ? tm.items[i] : t0 + 0.5 + i * 0.25;
-      const p = prog(t, start, 0.45 / speedOf(sc));
+      const p = prog(t, start, 0.45 / speedOf(sc, extra));
       if (p <= 0) return;
       const fl = Math.sin(t * 1.8 + i * 1.3) * 10 * u;
       const x = cx + sp.x * bw * 1.05, y = cy + sp.y * bh * 0.85 + fl;
       if (extra) {
-        const q = entrance(sc, p), z = s * 0.46;
+        const q = entrance(sc, p, extra), z = s * 0.46;
         floatProduct(ctx, extra, x + q.dx * z, y + q.dy * z, z, z, q.scale, q.alpha, sp.rot + q.rot, sc.font, !!sc.options.card, q);
         return;
       }
@@ -430,9 +437,9 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
     });
     ctx.restore();
     if (main) {
-      const p = prog(t, t0, 0.5 / speedOf(sc));
+      const p = prog(t, t0, 0.5 / speedOf(sc, main));
       if (p > 0) {
-        const q = entrance(sc, p), bob = p >= 1 ? Math.sin((t - t0) * 2.2) * 10 * u : 0;
+        const q = entrance(sc, p, main), bob = p >= 1 ? Math.sin((t - t0) * 2.2) * 10 * u : 0;
         floatProduct(ctx, main, cx + q.dx * bw, cy + q.dy * bh + bob, bw, bh, q.scale, q.alpha, q.rot, sc.font, !!sc.options.card, q);
       }
     }
@@ -571,8 +578,8 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
     };
     const product = (cx: number, cy: number, bw: number, bh: number, rot: number) => {
       if (!it) return;
-      const p = prog(t, tm.items[0], 0.45 / speedOf(sc)); if (p <= 0) return;
-      const q = entrance(sc, p), bob = p >= 1 ? Math.sin((t - tm.items[0]) * 2) * 8 * u : 0;
+      const p = prog(t, tm.items[0], 0.45 / speedOf(sc, it)); if (p <= 0) return;
+      const q = entrance(sc, p, it), bob = p >= 1 ? Math.sin((t - tm.items[0]) * 2) * 8 * u : 0;
       floatProduct(ctx, it, cx + q.dx * bw, cy + q.dy * bh + bob, bw, bh, q.scale, q.alpha, rot + q.rot, sc.font, !!sc.options.card, q);
     };
     if (variant === 0) {
@@ -615,8 +622,8 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
     its.forEach((it, i) => {
       const r = Math.floor(i / cols), c = i % cols, inRow = Math.min(cols, n - r * cols);
       const x0 = gx + (gw - (inRow * cellW + (inRow - 1) * gap)) / 2;
-      const p = prog(t, tm.items[i], 0.45 / speedOf(sc)); if (p <= 0) return;
-      const q = entrance(sc, p);
+      const p = prog(t, tm.items[i], 0.45 / speedOf(sc, it)); if (p <= 0) return;
+      const q = entrance(sc, p, it);
       const cx = x0 + c * (cellW + gap) + cellW / 2, cy = gy + r * (cellH + gap) + cellH / 2;
       ctx.save(); ctx.globalAlpha *= clamp(q.alpha); ctx.translate(cx + q.dx * cellW, cy + q.dy * cellH); ctx.rotate(q.rot);
       if (!applyPoseEx(ctx, q.scale, cellW, cellH, q)) { ctx.restore(); return; }

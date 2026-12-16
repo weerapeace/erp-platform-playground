@@ -102,6 +102,19 @@ function cleanScenes(v: unknown): PromoSceneData[] | null {
     if (typeof x.motion === "string" && /^(c:[0-9a-f-]{36}|[a-z_]{2,20})$/.test(x.motion)) sc.motion = x.motion;
     const fx = cleanSceneFx(x.fx); if (fx) sc.fx = fx;
     const els = cleanElements(x.elements); if (els?.length) sc.elements = els;
+    if (isObj(x.item_fx)) {   // ท่าเข้า/ออกรายชิ้น (lib/promo-video/item-fx.ts)
+      const keyOk = (k: unknown): k is string => typeof k === "string" && /^(c:[0-9a-f-]{36}|[a-z_]{2,20})$/.test(k);
+      const ifx: Record<string, { in?: string; out?: string; out_at?: number }> = {};
+      for (const [sku, v] of Object.entries(x.item_fx).slice(0, PROMO_MAX_ITEMS * 2)) {
+        if (!isObj(v) || sku.length > 64) continue;
+        const o: { in?: string; out?: string; out_at?: number } = {};
+        if (keyOk(v.in)) o.in = v.in;
+        if (keyOk(v.out)) o.out = v.out;
+        const at = secs(v.out_at); if (at != null) o.out_at = at;
+        if (Object.keys(o).length) ifx[sku] = o;
+      }
+      if (Object.keys(ifx).length) sc.item_fx = ifx;
+    }
     if (isObj(x.timing)) {
       const t = x.timing; const tm: Record<string, unknown> = {};
       for (const k of ["title", "subtitle", "price", "cta", "out", "loop", "deco"]) { const s = secs(t[k]); if (s != null) tm[k] = s; }

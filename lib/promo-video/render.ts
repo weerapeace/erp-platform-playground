@@ -11,8 +11,11 @@ import { drawFestivalBack, drawFestivalFront, festivalOf, motionPose, type Motio
 import { applyCamera, applyGroupFx, drawBgFx, drawDeco, drawShine, drawTitleFx, drawTransition, priceBadgePose, priceTextAt, strikeProgress, transitionLength, type ResolvedFx } from "./fx";
 import { drawElements, type PromoElement } from "./elements";
 import { TEMPLATE_ENGINES, TEMPLATE_ITEM_LEN, TEMPLATE_NEEDS_PNG, sharedTextsOf, templateTiming } from "./template-engines";
+import { applyItemExit, itemExitPoseAt, type ItemExit, type ItemExitPose } from "./item-fx";
 
-export type SceneItem = { name: string; code: string; img: HTMLImageElement | null; transparent: boolean | null };
+/** fxIn / exit = ท่าเข้า-ออกรายชิ้นของฉากนี้ (item-fx.ts) · exitPose = ท่าทางตอนออก ณ เฟรมที่กำลังวาด (drawPromoFrame คิดให้) */
+export type SceneItem = { name: string; code: string; img: HTMLImageElement | null; transparent: boolean | null;
+  fxIn?: ResolvedMotion | null; exit?: ItemExit | null; exitPose?: ItemExitPose | null };
 /** ฉาก 1 ฉากที่พร้อมวาด · timing = ค่าที่ผู้ใช้เลื่อน (ไม่ใส่ = ตามเทมเพลต) · duration = ความยาวที่ผู้ใช้ตั้ง */
 export type PromoScene = {
   engine: string; items: SceneItem[]; texts: PromoTexts; options: PromoOptions; font: string;
@@ -117,7 +120,9 @@ function drawItem(ctx: CanvasRenderingContext2D, it: SceneItem, cx: number, cy: 
   if (scale <= 0.001 || alpha <= 0.001) return;
   ctx.save();
   ctx.globalAlpha *= alpha;
-  ctx.translate(cx, cy); if (rot) ctx.rotate(rot); ctx.scale(scale * (ex?.sx ?? 1), scale * (ex?.sy ?? 1));
+  ctx.translate(cx, cy);
+  if (!applyItemExit(ctx, it.exitPose, size)) { ctx.restore(); return; }
+  if (rot) ctx.rotate(rot); ctx.scale(scale * (ex?.sx ?? 1), scale * (ex?.sy ?? 1));
   const half = size / 2;
   if (ex?.reveal) {   // ท่าปัดเปิด / วงกลมขยาย
     const { kind, p, dir } = ex.reveal;
@@ -267,8 +272,8 @@ type Engine = (ctx: CanvasRenderingContext2D, w: number, h: number, t: number, s
 const ENGINES: Record<string, Engine> = {
   pop(ctx, w, h, t, sc, tm, area) {
     const slots = gridSlots(sc.items.length, area);
-    const m = sc.motion;
     sc.items.forEach((it, i) => {
+      const m = it.fxIn ?? sc.motion;   // ท่าโผล่รายชิ้น (ถ้าตั้ง) ก่อนท่าของฉาก
       const p = prog(t, tm.items[i], ANIM_LEN.item.pop / (m?.speed ?? 1));
       const bob = p >= 1 ? Math.sin((t - i * 0.3) * 2.2) * 0.015 : 0;
       if (m && m.base !== "pop") {
@@ -299,6 +304,8 @@ function drawBackground(ctx: CanvasRenderingContext2D, w: number, h: number, t: 
 export function drawPromoFrame(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, sc: PromoScene, boxes?: ElementBox[]) {
   const e = ENGINES[sc.engine] ?? ENGINES.pop;
   const tm = sceneTiming(sc.engine, sc.items.length, sc.timing, sc.duration);
+  // ท่าออกรายชิ้น: คิดท่าทาง ณ เฟรมนี้ใส่ไว้ในชิ้น (ตัววาดทุกเทมเพลตอ่าน exitPose)
+  if (sc.items.some((it) => it.exit)) sc = { ...sc, items: sc.items.map((it) => (it.exit ? { ...it, exitPose: itemExitPoseAt(it.exit, t, tm.end) } : it)) };
   const L = resolveLayout(w, h, sc.options.layout);
   const area = itemsArea(w, h, L);
   const fx = sc.fx;
@@ -322,6 +329,21 @@ export function drawPromoFrame(ctx: CanvasRenderingContext2D, w: number, h: numb
   });
   drawElements(ctx, w, h, t, sc.elements, sc.font);
   ctx.restore();
+}
+
+/** สินค้าชิ้นไหนอยู่ตรงจุด (x,y = px ของเฟรม) — กดสินค้าบนจอแล้วเปิดแผงสินค้า · ไม่โดน = -1
+ *  ป๊อป = ช่องตารางที่ใกล้สุด · เทมเพลตชิ้นเดียว/สินค้าหลักชิ้นเดียว = ชิ้นแรก (ถ้ากดในกลุ่มสินค้า) */
+export function itemAt(sc: PromoScene, w: number, h: number, x: number, y: number): number {
+  const n = sc.items.length; if (!n) return -1;
+  const a = itemsArea(w, h, resolveLayout(w, h, sc.options.layout));
+  const inside = x >= a.x && x <= a.x + a.w && y >= a.y && y <= a.y + a.h;
+  if (sc.engine === "pop") {
+    const slots = gridSlots(n, a);
+    let best = -1, bd = Infinity;
+    slots.forEach((s, i) => { const d = Math.hypot(x - s.x, y - s.y); if (d < s.size * 0.6 && d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  return inside && n === 1 ? 0 : -1;
 }
 
 /* ───────── ทั้งวิดีโอ (หลายฉาก) ───────── */

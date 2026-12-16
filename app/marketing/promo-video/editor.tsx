@@ -27,20 +27,24 @@ import { listBrands, type BrandOption } from "@/app/tasks/data";
 import { listContentAlbums } from "@/components/asset-library/contents/data";
 import { useAuth } from "@/components/auth";
 import { festivalOf, resolveMotion } from "@/lib/promo-video/motions";
-import { motionMapOf, resolveSceneFx } from "@/lib/promo-video/scenes";
+import { motionMapOf, resolveSceneFx, sceneItemsOf } from "@/lib/promo-video/scenes";
+import { itemExitLen, itemExitStart, setItemFx } from "@/lib/promo-video/item-fx";
+import { reorder, stepTime } from "@/lib/promo-video/timeline-math";
+import { EL_KIND_LABEL } from "@/lib/promo-video/elements";
+import { BottomSheet } from "@/components/modal";
 import { CAMPAIGN_MAX_ITEMS, CAMPAIGN_PARTS, TEMPLATE_EXTRA_TEXTS, TEMPLATE_HINT, engineUsesMotion } from "@/lib/promo-video/template-engines";
 import {
-  ANIM_LEN, ASPECT_SIZE, itemAnimLen, ENGINE_NEEDS_PNG, minSceneDuration, resolveLayout, sceneLength, sceneTiming, unsafeBoxes, videoDuration, videoSpans,
+  ANIM_LEN, ASPECT_SIZE, itemAnimLen, itemAt, ENGINE_NEEDS_PNG, minSceneDuration, resolveLayout, sceneLength, sceneTiming, unsafeBoxes, videoDuration, videoSpans,
   type BoxKey, type ElementBox, type PromoScene, fxTimes } from "@/lib/promo-video/render";
 import {
   PROMO_ASPECTS, PROMO_MAX_ITEMS, PROMO_MAX_SCENES,
-  type PromoAspect, type PromoItem, type PromoLockKey, type PromoMotion, type PromoOptions, type PromoPoint, type PromoProject, type PromoSceneData, type PromoTemplate, type PromoTexts,
+  type PromoAspect, type PromoItem, type PromoItemFx, type PromoLockKey, type PromoMotion, type PromoOptions, type PromoPoint, type PromoProject, type PromoSceneData, type PromoTemplate, type PromoTexts,
 } from "@/lib/promo-video/types";
 import { PromoStage, StageOverlay, useSceneItems, useStageFont } from "./stage";
 import { Timeline, type TimelineScene, type TimingKey } from "./timeline";
 import { ExportModal } from "./export-modal";
 import { ErpPriceBox, FestivalSection, HeadlineAI, MotionSection, MusicRow, erpPriceOf, isOutOfStock, priceWarnings, useErpLive } from "./panels";
-import { ItemModal, cutoutItem } from "./item-modal";
+import { ItemInspector, cutoutItem } from "./item-inspector";
 import { WholeModelModal } from "./whole-model-modal";
 import { AiDraftModal, type AppliedDraft } from "./ai-draft-modal";
 import { motionPreset, type FxSlot, type MotionCat, type PromoSceneFx } from "@/lib/promo-video/motion-catalog";
@@ -178,12 +182,12 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   }, [p]);
   const scenes: PromoScene[] = useMemo(() => sceneData.map((sd) => ({
     engine: tplOf(sd.template_key)?.engine ?? "pop",
-    items: itemsOf(sd).map((it) => byId[it.sku_id]).filter(Boolean),
+    items: p ? sceneItemsOf(p, sd, byId, motionMap) : [],   // + ท่าเข้า/ออกรายชิ้น (item_fx)
     texts: p?.texts ?? {}, options: p?.options ?? {}, font, timing: sd.timing, duration: sd.duration,
     motion: sd.motion ? resolveMotion(sd.motion, motionMap) : null,
     fx: resolveSceneFx(sd.fx, motionMap),
     elements: sd.elements,
-  })), [sceneData, tplOf, itemsOf, byId, p?.texts, p?.options, font, motionMap]);
+  })), [sceneData, tplOf, p, byId, font, motionMap]);
   const spans = useMemo(() => videoSpans(scenes), [scenes]);
   const duration = videoDuration(scenes);
   const cur = Math.min(sel, Math.max(0, sceneData.length - 1));
@@ -209,11 +213,14 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [sels, setSels] = useState<string[]>([]);
   const setElSel = (id: string | null) => setSels(id ? [id] : []);
   /** แตะ = เลือกชิ้นเดียว · add (Shift/Ctrl) = เพิ่ม/เอาออกจากที่เลือก */
-  const selectEl = (id: string | null, add = false) => setSels((cur) => (!id ? [] : add ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id]));
+  const selectEl = (id: string | null, add = false) => { if (id) setItemOpen(null); setSels((cur) => (!id ? [] : add ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id])); };
   const [railTab, setRailTab] = useState<RailTab>("tpl");
   const [mySets, setMySets] = useUserPref<MyElementSet[]>("promo_video_my_sets", [], parseMySets);
+  /** ประวัติ Ctrl+Z ของ "ฉาก" ทั้งหมด (ชิ้นอิสระ · ย้าย/ลบ/ยืดฉาก · จังหวะ · ท่ารายชิ้น) — ตัวเดียวทั้งหน้า */
   const elPast = useRef<PromoSceneData[][]>([]);
   const elFuture = useRef<PromoSceneData[][]>([]);
+  /** ลากในแถบเวลา: ลงประวัติครั้งเดียวต่อการลาก 1 ครั้ง */
+  const dragRec = useRef(false);
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => { const f = (e: KeyboardEvent) => keyRef.current(e); window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
   const elImgKeys = useMemo(() => sceneData.flatMap((sd) => elementImageKeys(sd.elements)).join("|"), [sceneData]);
@@ -223,8 +230,14 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   if (p.deleted_at) return <div className="p-6"><ErrorState title={t("งานนี้อยู่ในถังขยะ", "This video is in the trash")} hint={<>{t("กู้คืนจากถังขยะในหน้ารายการก่อน จึงแก้ต่อได้", "Restore it from the trash on the list page to keep editing")} · <Link href="/marketing/promo-video" className="underline">{t("ไปหน้ารายการ", "Go to the list")}</Link></>} /></div>;
 
   /* ── ฉาก ── */
-  const setScenes = (next: PromoSceneData[]) => change({ scenes: next, template_key: next[0]?.template_key ?? p.template_key });
-  const patchScene = (i: number, patch: Partial<PromoSceneData>) => setScenes(sceneData.map((s, k) => (k === i ? { ...s, ...patch } : s)));
+  /** rec = ลงประวัติ Ctrl+Z ก่อนเปลี่ยน (ค่าเริ่ม = ลง · ระหว่างลากต่อเนื่อง/ย้อน-ทำซ้ำ = ไม่ลง) */
+  const setScenes = (next: PromoSceneData[], rec = true) => {
+    if (rec) { elPast.current = [...elPast.current.slice(-49), sceneData]; elFuture.current = []; }
+    change({ scenes: next, template_key: next[0]?.template_key ?? p.template_key });
+  };
+  const patchScene = (i: number, patch: Partial<PromoSceneData>, rec = true) => setScenes(sceneData.map((s, k) => (k === i ? { ...s, ...patch } : s)), rec);
+  /** ลากต่อเนื่อง: ลงประวัติเฉพาะครั้งแรกของการลาก (done = ปล่อยเมาส์) */
+  const recFor = (done: boolean) => { const rec = !dragRec.current; dragRec.current = !done; return rec; };
 
   /* ── ชิ้นอิสระแบบ Canva (เรื่อง ง + ข้อเสนอ 1-6) · ทุกการแก้ Ctrl+Z ย้อนได้ · ลบ = แจ้งเตือนมีปุ่มย้อนกลับ ── */
   const curEls: PromoElement[] = sceneData[cur]?.elements ?? [];
@@ -232,7 +245,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const elSel = selIds.length === 1 ? selIds[0] : null;
   const selEl = curEls.find((e) => e.id === elSel) ?? null;
   const remember = () => { elPast.current = [...elPast.current.slice(-49), sceneData]; elFuture.current = []; };
-  const setEls = (next: PromoElement[], rec = true) => { if (rec) remember(); patchScene(cur, { elements: next }); };
+  const setEls = (next: PromoElement[], rec = true) => patchScene(cur, { elements: next }, rec);
   const patchEl = (id: string, patch: Partial<PromoElement>, rec = true) => setEls(curEls.map((e) => (e.id === id ? { ...e, ...patch } : e)), rec);
   const fullMsg = () => toast.error(t(`ใส่ได้สูงสุด ${EL_MAX} ชิ้นต่อฉาก`, `Up to ${EL_MAX} pieces per scene`));
   const addEl = (el: Omit<PromoElement, "id">) => {
@@ -262,17 +275,34 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const dupEl = (id: string) => { const r = duplicateElement(curEls, id); if (!r.id) { fullMsg(); return; } setEls(r.els); setElSel(r.id); };
   const layerEl = (id: string, to: 1 | -1 | "top" | "bottom") => setEls(moveLayer(curEls, id, to));
   const alignEl = (id: string, cmd: AlignCmd) => setEls(alignElements(curEls, [id], cmd, (e) => elBoxH(e, W, H, font)));
-  const undoEls = () => { const prev = elPast.current.pop(); if (!prev) return false; elFuture.current.push(sceneData); setScenes(prev); return true; };
-  const redoEls = () => { const nx = elFuture.current.pop(); if (!nx) return false; elPast.current.push(sceneData); setScenes(nx); return true; };
+  const undoEls = () => { const prev = elPast.current.pop(); if (!prev) return false; elFuture.current.push(sceneData); setScenes(prev, false); if (cur >= prev.length) setSel(Math.max(0, prev.length - 1)); return true; };
+  const redoEls = () => { const nx = elFuture.current.pop(); if (!nx) return false; elPast.current.push(sceneData); setScenes(nx, false); if (cur >= nx.length) setSel(Math.max(0, nx.length - 1)); return true; };
   const elMenu = (el: PromoElement) => elementMenu(t, el, canEdit, { duplicate: () => dupEl(el.id), remove: () => removeEl(el.id), layer: (to) => layerEl(el.id, to), patch: (pt) => patchEl(el.id, pt) });
   keyRef.current = (e) => {
     const tg = e.target as HTMLElement | null;
     if (tg?.closest?.("input, textarea, select, [contenteditable=\"true\"], [role=\"dialog\"]")) return;
     const k = shortcutKey(e); const mod = e.ctrlKey || e.metaKey;
-    if (mod && k === "z" && !e.shiftKey) { if (undoEls()) e.preventDefault(); return; }
-    if (mod && (k === "y" || (k === "z" && e.shiftKey))) { if (redoEls()) e.preventDefault(); return; }
+    if (mod && k === "z" && !e.shiftKey) { if (canEdit && undoEls()) e.preventDefault(); return; }
+    if (mod && (k === "y" || (k === "z" && e.shiftKey))) { if (canEdit && redoEls()) e.preventDefault(); return; }
     if (mod && k === "a" && curEls.length) { e.preventDefault(); setSels(curEls.filter((x) => !x.hidden).map((x) => x.id)); return; }
-    if (!selIds.length || !canEdit) return;
+    // แถบเวลา (ข้อเสนอ 1): Space เล่น/หยุด · ←/→ ทีละ 0.1 วิ (Shift = 1 วิ) · Home/End · Delete ลบฉาก · Ctrl+D ทำซ้ำฉาก
+    // Space: เมาส์อยู่บนจองาน = มือจับเลื่อนของ WorkStage (ไม่แย่ง) · กดค้าง (repeat) = ไม่สลับซ้ำ · โฟกัสปุ่ม = ให้ปุ่มทำงานตามปกติ
+    if (e.key === " " && !mod) {
+      if (e.repeat || e.defaultPrevented || tg?.closest?.("button, a") || document.querySelector("[data-work-stage]:hover")) return;
+      e.preventDefault(); setPlaying((v) => !v); return;
+    }
+    if (e.key === "Escape" && itemOpen) { setItemOpen(null); return; }
+    if (!selIds.length) {
+      const jump = (tt: number) => { e.preventDefault(); setPlaying(false); setTime(tt); const i = spans.findIndex((s) => tt < s.end); if (i >= 0) setSel(i); };
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") { jump(stepTime(time, (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1), duration)); return; }
+      if (e.key === "Home") { jump(0); return; }
+      if (e.key === "End") { jump(Math.max(0, duration - 0.01)); return; }
+      if (!canEdit || itemOpen) return;
+      if (mod && k === "d") { e.preventDefault(); onDuplicate(cur); return; }
+      if ((e.key === "Delete" || e.key === "Backspace") && sceneData.length > 1) { e.preventDefault(); onDelete(cur); return; }
+      return;
+    }
+    if (!canEdit) return;
     if (mod && k === "d") { e.preventDefault(); dupEls(selIds); return; }
     if (e.key === "Escape") { setSels([]); return; }
     if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (selIds.length === 1) removeEl(selIds[0]); else removeEls(selIds); return; }
@@ -353,19 +383,37 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const undoScenes = (msg: string, before: PromoSceneData[], selBefore: number) => toast.undo(msg, () => { setScenes(before); setSel(selBefore); });
   const seekScene = (i: number) => { setSel(i); setPlaying(false); setTime((spans[i]?.start ?? 0) + 0.01); };
 
-  const onResize = (i: number, len: number) => patchScene(i, { duration: Math.round(len * 100) / 100 });
-  const onTiming = (i: number, key: TimingKey, start: number) => {
-    const sd = sceneData[i]; const tm = { ...(sd.timing ?? {}) };
+  const onResize = (i: number, len: number, done = true) => patchScene(i, { duration: Math.round(len * 100) / 100 }, recFor(done));
+  const onTiming = (i: number, key: TimingKey, start: number, done = true) => {
+    const sd = sceneData[i]; const rec = recFor(done);
+    if (key.startsWith("itemout:")) {   // ท่าออกรายชิ้น
+      const it = itemsOf(sd)[Number(key.slice(8))]; if (!it) return;
+      patchScene(i, { item_fx: setItemFx(sd.item_fx, it.sku_id, { ...(sd.item_fx?.[it.sku_id] ?? {}), out_at: start }) }, rec);
+      return;
+    }
+    if (key.startsWith("el:")) {   // ชิ้นอิสระ (ข้อเสนอ 3)
+      const id = key.slice(3);
+      patchScene(i, { elements: (sd.elements ?? []).map((el) => (el.id === id ? { ...el, at: Math.round(start * 100) / 100 } : el)) }, rec);
+      return;
+    }
+    const tm = { ...(sd.timing ?? {}) };
     if (key.startsWith("item:")) {
       const idx = Number(key.slice(5)); const n = itemsOf(sd).length;
       const arr = Array.from({ length: n }, (_, k) => tm.items?.[k] ?? null); arr[idx] = start; tm.items = arr;
     } else tm[key as "title" | "subtitle" | "price" | "cta" | "out" | "loop" | "deco"] = start;
-    patchScene(i, { timing: tm });
+    patchScene(i, { timing: tm }, rec);
   };
-  const onResetTiming = (i: number) => patchScene(i, { timing: undefined, duration: null });
+  const onResetTiming = (i: number) => { const before = sceneData, selBefore = cur; patchScene(i, { timing: undefined, duration: null }); undoScenes(t("คืนจังหวะตามเทมเพลตแล้ว", "Timing reset"), before, selBefore); };
   const onMove = (i: number, dir: -1 | 1) => {
     const j = i + dir; if (j < 0 || j >= sceneData.length) return;
     const next = [...sceneData]; [next[i], next[j]] = [next[j], next[i]]; setScenes(next); setSel(j);
+  };
+  /** ลากก้อนฉากไปวางที่ใหม่ (ย้อนได้ทั้ง Ctrl+Z และปุ่มในแจ้งเตือน) */
+  const onReorder = (from: number, to: number) => {
+    const next = reorder(sceneData, from, to); if (next === sceneData) return;
+    const before = sceneData, selBefore = cur;
+    setScenes(next); setSel(to); setPlaying(false); setTime((videoSpans(reorder(scenes, from, to))[to]?.start ?? 0) + 0.01);
+    undoScenes(t(`ย้ายฉาก ${from + 1} ไปเป็นฉาก ${to + 1} แล้ว`, `Moved scene ${from + 1} to ${to + 1}`), before, selBefore);
   };
   const onDuplicate = (i: number) => {
     if (sceneData.length >= PROMO_MAX_SCENES) return;
@@ -407,10 +455,11 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     setScenes(made); setSel(0); setTime(0); setPlaying(true);
     undoScenes(t(`สร้างแคมเปญ ${made.length} ฉากแล้ว`, `Created a ${made.length}-scene campaign`), before, selBefore);
   };
-  const toggleSceneItem = (skuId: string) => {
-    const sd = sceneData[cur]; const ids = (sd.item_ids ?? p.items.map((x) => x.sku_id));
+  const toggleSceneItem = (skuId: string, at = cur) => {
+    const sd = sceneData[at]; if (!sd) return;
+    const ids = (sd.item_ids ?? p.items.map((x) => x.sku_id));
     const nextIds = ids.includes(skuId) ? ids.filter((x) => x !== skuId) : p.items.map((x) => x.sku_id).filter((x) => x === skuId || ids.includes(x));
-    patchScene(cur, { item_ids: nextIds.length === p.items.length ? null : nextIds, timing: undefined });
+    patchScene(at, { item_ids: nextIds.length === p.items.length ? null : nextIds, timing: undefined });
   };
 
   /* ── ของในงาน ── */
@@ -515,6 +564,44 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     toast.undo(t("ใส่ร่างจาก AI แล้ว", "AI draft applied"), () => change(before));
   };
 
+  /* ── แผงสินค้าทีละชิ้น (แบบ A · แทนหน้าต่างสินค้าเดิม) — PC = แผงขวา · มือถือ/มุมมองไม่มีแผงขวา = แผ่นล่าง ── */
+  const itemSel = p.items.find((i) => i.sku_id === itemOpen) ?? null;
+  const pvNow = pvPanels(lay.view);
+  const itemInPanel = !!itemSel && isDesk && (!lockDesk || pvNow.right || pvNow.merged);
+  const openItem = (sku: string) => { setSels([]); setItemOpen(sku); setOneTab("edit"); };
+  const itemInspector = (sheet: boolean) => {
+    if (!itemSel || !curData || !curScene) return null;
+    const sku = itemSel.sku_id;
+    const inList = itemsOf(curData); const idx = inList.findIndex((x) => x.sku_id === sku);
+    const tm = sceneTiming(curScene.engine, curScene.items.length, curScene.timing, curScene.duration);
+    const fx = curData.item_fx?.[sku];
+    const withFx = (sd: PromoSceneData, f: PromoItemFx | undefined) => ({ ...sd, item_fx: setItemFx(sd.item_fx, sku, f) });
+    return (
+      <ItemInspector key={sku} item={itemSel} loaded={byId[sku]} live={live} texts={p.texts} canEdit={canEdit} custom={motions} sheet={sheet}
+        scene={{ index: cur, length: sceneLength(curScene), supportsFx: engineUsesMotion(curScene.engine), inScene: idx >= 0, start: idx >= 0 ? tm.items[idx] ?? 0 : 0, fx,
+          inScenes: sceneData.map((sd) => itemsOf(sd).some((x) => x.sku_id === sku)) }}
+        onChange={(patch) => patchItem(sku, patch)}
+        onBegin={remember}
+        onFx={(f, rec) => patchScene(cur, { item_fx: setItemFx(curData.item_fx, sku, f) }, rec !== false)}
+        onStart={(sec, rec) => { if (idx < 0) return; const t0 = { ...(curData.timing ?? {}) }; const arr = Array.from({ length: inList.length }, (_, k) => t0.items?.[k] ?? null); arr[idx] = sec; patchScene(cur, { timing: { ...t0, items: arr } }, rec !== false); }}
+        onToggleScene={(i) => toggleSceneItem(sku, i)}
+        onFxAllItems={() => {
+          const before = sceneData, selBefore = cur;
+          const pick = { in: fx?.in, out: fx?.out };
+          patchScene(cur, { item_fx: inList.reduce((acc, it) => setItemFx(acc, it.sku_id, { ...(acc?.[it.sku_id] ?? {}), ...pick }), curData.item_fx) });
+          undoScenes(t("ใช้ท่านี้กับทุกชิ้นในฉากแล้ว", "Applied to every product in this scene"), before, selBefore);
+        }}
+        onFxAllScenes={() => {
+          const before = sceneData, selBefore = cur;
+          setScenes(sceneData.map((sd) => (itemsOf(sd).some((x) => x.sku_id === sku) ? withFx(sd, { ...(sd.item_fx?.[sku] ?? {}), in: fx?.in, out: fx?.out }) : sd)));
+          undoScenes(t(`ใช้ท่าของ ${itemSel.code} ทุกฉากแล้ว`, `Applied ${itemSel.code}'s moves to every scene`), before, selBefore);
+        }}
+        onRemove={() => { const i = p.items.findIndex((x) => x.sku_id === sku); setItemOpen(null); if (i >= 0) removeItem(i); }}
+        onUsePrice={(tx) => { const before = p.texts; change({ texts: { ...p.texts, ...tx } }); toast.undo(t("ใช้ราคานี้ในคลิปแล้ว", "Price applied"), () => change({ texts: before })); }}
+        onClose={() => setItemOpen(null)} />
+    );
+  };
+
   /* ── จัดวาง / พื้นที่ปลอดภัย ── */
   const [W, H] = ASPECT_SIZE[p.aspect];
   const L = resolveLayout(W, H, p.options.layout);
@@ -561,11 +648,18 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
 
   const tlScenes: TimelineScene[] = sceneData.map((sd, i) => {
     const sc = scenes[i];
+    const tm = sceneTiming(sc.engine, sc.items.length, sc.timing, sc.duration);
+    const fxOk = engineUsesMotion(sc.engine);
     return {
-      id: sd.id, label: tplName(tplOf(sd.template_key)), engine: sc.engine, itemNames: itemsOf(sd).map((x) => x.code),
+      id: sd.id, label: tplName(tplOf(sd.template_key)), engine: sc.engine, itemNames: itemsOf(sd).map((x) => x.code), itemIds: itemsOf(sd).map((x) => x.sku_id),
       length: sceneLength(sc), minLength: minSceneDuration(sc.engine, sc.items.length, sc.timing),
-      timing: sceneTiming(sc.engine, sc.items.length, sc.timing, sc.duration), hasCustomTiming: !!sd.timing || sd.duration != null,
-      fx: sc.fx ? fxTimes(sc, sceneTiming(sc.engine, sc.items.length, sc.timing, sc.duration)) : undefined,
+      timing: tm, hasCustomTiming: !!sd.timing || sd.duration != null,
+      fx: sc.fx ? fxTimes(sc, tm) : undefined,
+      itemOut: fxOk ? sc.items.map((it) => (it.exit ? { start: itemExitStart(it.exit, tm.end), len: itemExitLen(it.exit.motion) } : null)) : undefined,
+      elements: (sd.elements ?? []).filter((el) => !el.hidden).map((el) => ({
+        id: el.id, label: el.name || el.text?.split("\n")[0]?.slice(0, 18) || t(EL_KIND_LABEL[el.kind][0], EL_KIND_LABEL[el.kind][1]),
+        start: el.at ?? 0, len: el.dur ?? 0.4, timed: (el.anim ?? "none") !== "none",
+      })),
     };
   });
 
@@ -624,7 +718,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         const dotTitle = s?.transparent === true ? t("PNG พื้นใส", "Transparent PNG") : s?.transparent === false ? t("รูปมีพื้นหลัง", "Has a background") : t("กำลังตรวจรูป", "Checking image");
         return (
           <div key={it.sku_id} className={`group flex shrink-0 items-center gap-1.5 rounded-full border bg-[var(--ui-panel)] py-1 pl-1 pr-2 ${isOutOfStock(live, it) ? "border-[var(--ui-danger-border)]" : "border-[var(--ui-border)]"}`} title={`${it.code} · ${it.name}`}>
-            <button className="flex items-center gap-1.5" onClick={() => setItemOpen(it.sku_id)} aria-label={t(`จัดการ ${it.code}`, `Manage ${it.code}`)}>
+            <button className="flex items-center gap-1.5" onClick={() => openItem(it.sku_id)} aria-label={t(`จัดการ ${it.code}`, `Manage ${it.code}`)}>
               {it.image_key
                 // eslint-disable-next-line @next/next/no-img-element
                 ? <img src={r2ImageUrl(it.cutout_key || it.image_key, 64) ?? ""} alt="" className="h-6 w-6 rounded-full object-cover" />
@@ -708,7 +802,14 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   );
   const stageBox = (
       <div className="relative rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]" style={{ width: stageW + 2 }}
-        onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-el-box]")) setElSel(null); }}>
+        onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-el-box]")) setElSel(null); }}
+        onClick={(e) => {   // กดสินค้าบนจอ = เปิดแผงสินค้า (ไม่ใช่ตอนจัดวาง/กดชิ้นอิสระ)
+          if (arrange || (e.target as HTMLElement).closest("[data-el-box]") || !curScene) return;
+          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          const k = itemAt(curScene, W, H, ((e.clientX - r.left) / stageW) * W, ((e.clientY - r.top) / stageH) * H);
+          const sku = k >= 0 && curData ? itemsOf(curData)[k]?.sku_id : null;
+          if (sku) openItem(sku);
+        }}>
         <div className="relative overflow-hidden rounded-xl">
           <PromoStage scenes={scenes} aspect={p.aspect} width={stageW} playing={playing} time={time} onTime={setTime} onBoxes={setBoxes} />
         </div>
@@ -742,8 +843,10 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     <Timeline scenes={tlScenes} spans={spans} time={time} selected={cur} canEdit={canEdit} compact={!isDesk}
       hasTexts={{ title: !!p.texts.title, subtitle: !!p.texts.subtitle, price: !!p.texts.price, cta: !!p.texts.cta }}
       onSeek={(tt) => { setPlaying(false); setTime(tt); const i = spans.findIndex((s) => tt < s.end); if (i >= 0) setSel(i); }}
-      onSelect={(i) => seekScene(i)} onResize={(i, len) => onResize(i, len)} onMove={onMove} onDuplicate={onDuplicate} onDelete={onDelete}
-      onAddCopy={onAddCopy} onAddPerItem={onAddPerItem} onTiming={(i, k, s) => onTiming(i, k, s)} onResetTiming={onResetTiming}
+      onSelect={(i) => seekScene(i)} onResize={(i, len, done) => onResize(i, len, done)} onMove={onMove} onReorder={onReorder} onDuplicate={onDuplicate} onDelete={onDelete}
+      onAddCopy={onAddCopy} onAddPerItem={onAddPerItem} onTiming={(i, k, s, done) => onTiming(i, k, s, done)} onResetTiming={onResetTiming}
+      onMotionAll={(i) => applyStyleAll(sceneData[i]?.motion ?? null, sceneData[i]?.fx ?? null, t(`ใช้ท่าของฉาก ${i + 1} กับทุกฉากแล้ว`, `Applied scene ${i + 1}'s motion to every scene`))}
+      onOpenItem={openItem}
       footer={<MusicRow music={p.options.music} duration={duration} canEdit={canEdit} playing={playing} time={time} onChange={(m) => setOpt({ music: m })} onBeatSync={beatSync}
         scenes={scenes} sfx={p.options.sfx} onSfx={(v) => setOpt({ sfx: v })} />} />
   );
@@ -759,6 +862,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const extraTexts = new Set(scenes.flatMap((sc) => TEMPLATE_EXTRA_TEXTS[sc.engine] ?? []));
   const panel = (
     <div className="space-y-3">
+      {itemInPanel && itemInspector(false)}
       {selEl && <ElementInspector el={selEl} canEdit={canEdit} sceneLen={curScene ? sceneLength(curScene) : 3}
         onPatch={(pt, rec) => patchEl(selEl.id, pt, rec !== false)} onBegin={remember} onDuplicate={() => dupEl(selEl.id)} onDelete={() => removeEl(selEl.id)}
         onLayer={(to) => layerEl(selEl.id, to)} onAlign={(cmd) => alignEl(selEl.id, cmd)} onClose={() => setElSel(null)} />}
@@ -847,15 +951,17 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       title={t("เลือกสินค้าใส่วิดีโอ", "Pick products for the video")} description={t(`ใส่ได้สูงสุด ${PROMO_MAX_ITEMS} ชิ้น · รูปสินค้าดึงจาก ERP`, `Up to ${PROMO_MAX_ITEMS} items · photos come from the ERP`)}
       onConfirm={(skus) => { setPickOpen(false); addSkus(skus); }} />
   );
-  const itemSel = p.items.find((i) => i.sku_id === itemOpen) ?? null;
+
   const exporter = <>
     <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} scenes={scenes} aspect={p.aspect} name={p.name} loading={imgLoading}
       sizes={p.options.sizes ?? [p.aspect]} onSizes={(sz) => setOpt({ sizes: sz })}
       albumId={p.album_id} onAlbum={(id) => change({ album_id: id })} autoAlbum={!!p.options.autoAlbum} onAutoAlbum={(v) => setOpt({ autoAlbum: v })}
       music={p.options.music} checks={checks} texts={p.texts} aiItems={aiItems} brandId={brandId} caption={p.caption ?? ""} onCaption={(c) => change({ caption: c })} canEdit={canEdit} />
-    <ItemModal item={itemSel} loaded={itemSel ? byId[itemSel.sku_id] : undefined} live={live} texts={p.texts} canEdit={canEdit} onClose={() => setItemOpen(null)}
-      onChange={(patch) => itemSel && patchItem(itemSel.sku_id, patch)} onRemove={() => { const i = p.items.findIndex((x) => x.sku_id === itemOpen); if (i >= 0) removeItem(i); }}
-      onUsePrice={(tx) => { const before = p.texts; change({ texts: { ...p.texts, ...tx } }); toast.undo(t("ใช้ราคานี้ในคลิปแล้ว", "Price applied"), () => change({ texts: before })); }} />
+    {itemSel && !itemInPanel && (
+      <BottomSheet open onClose={() => setItemOpen(null)} title={itemSel.code} subtitle={itemSel.name} backKey="promo-item">
+        {itemInspector(true)}
+      </BottomSheet>
+    )}
     <WholeModelModal open={wholeOpen} onClose={() => setWholeOpen(false)} room={PROMO_MAX_ITEMS - p.items.length} haveIds={p.items.map((i) => i.sku_id)}
       onAdd={(skus) => { const before = p.items; addSkus(skus); toast.undo(t(`ใส่ทั้งรุ่นแล้ว ${skus.length} ชิ้น`, `Added ${skus.length} from the model`), () => change({ items: before })); }} />
     <AiDraftModal open={aiOpen} onClose={() => setAiOpen(false)} brands={brands} defaultBrandId={brandId} initialPrompt={aiPrompt} onApply={applyDraft} />

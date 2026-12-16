@@ -38,7 +38,11 @@ export type PromoSceneData = { id: string; template_key: string; item_ids: strin
   /** ท่าหมวดอื่นของฉากนี้ (key ใน motion-catalog หรือ "c:<id>") */
   fx?: PromoSceneFx;
   /** ชิ้นอิสระแบบ Canva (ข้อความ/รูปทรง/สติกเกอร์/ป้าย/รูป) · ลำดับ = ชั้น (ท้าย = บนสุด) · lib/promo-video/elements.ts */
-  elements?: PromoElement[] };
+  elements?: PromoElement[];
+  /** ท่าเข้า/ท่าออกรายชิ้นของสินค้าในฉากนี้ (key = sku_id) · ไม่ใส่ = ตามท่าของฉาก · lib/promo-video/item-fx.ts */
+  item_fx?: Record<string, PromoItemFx> };
+/** in = ท่าโผล่ · out = ท่าออก (key ใน motion-catalog หรือ "c:<id>") · out_at = วินาทีในฉากที่เริ่มออก (ไม่ใส่ = ก่อนจบฉาก) */
+export type PromoItemFx = { in?: string; out?: string; out_at?: number };
 export const PROMO_MAX_SCENES = 12;
 
 export type PromoProject = {

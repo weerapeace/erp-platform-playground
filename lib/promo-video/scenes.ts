@@ -9,6 +9,7 @@ import { loadPromoImage } from "./media";
 import { resolveFx, resolveMotion } from "./motions";
 import type { ResolvedFx } from "./fx";
 import { FX_SINGLE_SLOTS, type PromoSceneFx } from "./motion-catalog";
+import { resolveItemFx } from "./item-fx";
 import type { PromoScene, SceneItem } from "./render";
 import type { PromoItem, PromoMotion, PromoProject, PromoSceneData, PromoTemplate } from "./types";
 
@@ -33,11 +34,21 @@ export function resolveSceneFx(fx: PromoSceneFx | undefined, motions: MotionMap 
   return { ...r, deco, badge: fx.badge };
 }
 
+/** สินค้าในฉาก (รูปที่โหลดแล้ว) + ท่าเข้า/ออกรายชิ้นของฉากนี้ (item_fx · item-fx.ts) */
+export function sceneItemsOf(p: Pick<PromoProject, "items">, sd: PromoSceneData, byId: Record<string, SceneItem>, motions: MotionMap = {}): SceneItem[] {
+  return itemsOfScene(p, sd).map((it) => {
+    const base = byId[it.sku_id]; if (!base) return null;
+    const fx = sd.item_fx?.[it.sku_id]; if (!fx) return base;
+    const r = resolveItemFx(fx, (k) => resolveMotion(k, motions), (k) => resolveFx(k, "out", motions));
+    return { ...base, fxIn: r.fxIn, exit: r.exit };
+  }).filter((x): x is SceneItem => !!x);
+}
+
 export function buildScenes(p: PromoProject, templates: PromoTemplate[], byId: Record<string, SceneItem>, font: string, motions: MotionMap = {}): PromoScene[] {
   const tplOf = (key: string) => templates.find((x) => x.key === key) ?? templates[0];
   return sceneDataOf(p).map((sd) => ({
     engine: tplOf(sd.template_key)?.engine ?? "pop",
-    items: itemsOfScene(p, sd).map((it) => byId[it.sku_id]).filter(Boolean),
+    items: sceneItemsOf(p, sd, byId, motions),
     texts: p.texts, options: p.options, font, timing: sd.timing, duration: sd.duration,
     motion: sd.motion ? resolveMotion(sd.motion, motions) : null,
     fx: resolveSceneFx(sd.fx, motions),
