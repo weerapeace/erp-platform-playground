@@ -1,6 +1,6 @@
 /**
  * ส่งราคา ERP → LINE SHOPPING — /api/line-shopping/push-prices
- *  POST { brand_id, parent_sku_id? }  (products.platforms.edit)
+ *  POST { brand_id, parent_sku_id? }  (products.platforms.publish)
  *   → สินค้า LINE ที่จับคู่ ERP แล้ว (platform_catalog_listings, source ใด ๆ, มี matched + raw.line.variants)
  *   → map แต่ละ variant (variantId, sku) → ราคาขายใน ERP (skus_v2.list_price) → PATCH /products/{id}/prices
  *   → คืนผลรายสินค้า (ok/ผิดพลาด+ข้อความจาก LINE) เพื่อยืนยัน/ปรับรูปแบบ
@@ -23,7 +23,7 @@ export const revalidate = 0;
 const asStr = (v: unknown): string | null => { const s = v == null ? "" : String(v).trim(); return s || null; };
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const denied = await guardApi(request, "products.platforms.edit"); if (denied) return denied;
+  const denied = await guardApi(request, "products.platforms.publish"); if (denied) return denied;   // แตะร้านจริง = สิทธิ์ลงขาย (เท่าร้านอื่น · เดิมแค่ edit)
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   let body: { brand_id?: string; parent_sku_id?: string };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }

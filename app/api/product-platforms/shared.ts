@@ -3,7 +3,7 @@
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import type { BulkListingItem } from "@/lib/product-listing-context";
-import { prepareDraft, listingCtx, normalizePriceRule, platformPrice, sellableVariants, draftImageCount, type PriceRule } from "@/lib/platform-listing-builder";
+import { prepareDraft, listingCtx, normalizePriceRule, sellableVariants, draftImageCount, type PriceRule } from "@/lib/platform-listing-builder";
 import { requiredChecks } from "@/lib/platform-required-fields";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -78,7 +78,7 @@ export function readinessOf(platformCode: string, item: BulkListingItem, default
     platform_category: String(d?.category_path || item.platformCategory || ""),
     central_category_id: item.parent.platform_category_id ?? null, mapped_category: item.platformCategory || "",
     variant_count: vs.length, image_count: d ? draftImageCount(platformCode, d) : item.images.length,
-    price_erp: range(erpPrices), price_platform: range(erpPrices.map((n) => platformPrice(n, rule))),
+    price_erp: range(erpPrices), price_platform: range(erpPrices),   // ⚠️ ตัวส่งยังไม่ใช้ "+X%" (รอเจ้าของเลือก) → โชว์ราคาที่ส่งจริง = ราคา ERP
     status, status_label: STATUS_LABEL[status],
     ready_now: ready, ready_label: ready ? "พร้อม" : `ขาด ${blockers.length} ข้อ`,
     missing: blockers.map((c) => c.note ? `${c.label} (${c.note})` : c.label).join(" · "),

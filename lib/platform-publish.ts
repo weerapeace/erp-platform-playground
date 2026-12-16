@@ -44,6 +44,8 @@ export async function publishOne(admin: Admin, parentSkuId: string, platformId: 
   if (!platform) throw new Error("ไม่พบแพลตฟอร์ม");
   if (platform.capabilities?.api !== true) throw new Error(`ยังไม่เปิดลงสินค้าจริงบน ${platform.name_th} — ตอนนี้ "เตรียมลงสินค้า" (บันทึกร่าง) ได้อย่างเดียว`);
   if (!draft) throw new Error("ยังไม่มีร่างสำหรับแพลตฟอร์มนี้");
+  // ตัวจำลองเลิกใช้ (2026-12-16) — ร้านที่ต่อจริงแล้ว (เช่น LINE capabilities.api=true) ห้ามใส่รหัสปลอม MOCK-… ทับ ไม่งั้นระบบเข้าใจว่าลงแล้วและบล็อกการลงจริง
+  if (!draft.platform_product_id) throw new Error(`ส่งขึ้น ${platform.name_th} จริงที่ปุ่ม "ลงสินค้า" ของร้านนั้น (มีตัวอย่างก่อนส่ง) — ปุ่มนี้ไม่ได้ส่งขึ้นร้านจริง`);
 
   const variants = ((skus ?? []) as any[]).map((s) => ({ has_price: s.list_price != null && Number(s.list_price) > 0, has_image: !!s.cover_image_r2_key }));
   const v = validateForPublish(draft, variants);

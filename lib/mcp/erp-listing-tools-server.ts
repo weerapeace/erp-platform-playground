@@ -280,7 +280,7 @@ async function prepareTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
         const tx = texts.find((t) => t.code === pf.code && t.pid === it.parent.id);
         return {
           shop: pf.name_th, product: String(it.parent.code ?? ""), draft: it.draft ? (it.draft.platform_product_id ? "already on shop — skipped" : "update existing draft") : "new draft",
-          options: vs.length, price: lo != null ? (rule.mode === "pct" ? `${lo} → ${platformPrice(lo, rule)}` : `${lo}`) : "no price",
+          options: vs.length, price: lo != null ? (rule.mode === "pct" ? `${lo} (+${rule.pct}% not applied when sending yet — shop gets ${lo})` : `${lo}`) : "no price",
           title: tx?.title ?? undefined, description: tx?.description ? `${tx.description.slice(0, 120)}…` : undefined,
         };
       });
@@ -350,6 +350,8 @@ type Card = {
   stock_by_option?: Record<string, number>; add_stock_link?: string;
   /** แบรนด์สินค้าเปลี่ยนหลังทำร่าง (DB trigger parent_brand_changed) — เตือนให้ตรวจก่อนส่ง */
   brand_changed?: string;
+  /** ตั้ง +X% ไว้แต่ตัวส่งยังไม่ใช้ — บอกตามจริง */
+  price_note?: string;
 };
 /** สต๊อกตอนลงแบบปิดขาย/ร่าง (เปิดขาย = ยอดพร้อมขายจากสต๊อกรวม ต่อตัวเลือก — lib/listing-open-stock) */
 const STOCK_NOTE: Record<string, string> = { shopee: "0 (ปิดขาย · เปิดขาย = ยอดจากสต๊อกรวม)", tiktok: "1 ในร่าง (TikTok บังคับ) — แก้ก่อนเผยแพร่", line_shopping: "ตามที่ตั้งใน LINE (ปิดขาย · เปิดขาย = ยอดจากสต๊อกรวม)", lazada: "0 (ปิดขาย · เปิดขาย = ยอดจากสต๊อกรวม)" };
@@ -388,10 +390,14 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
     const rule = normalizePriceRule((it?.draft?.extra as Record<string, unknown> | null)?.price_rule ?? null);
     const opts = sellableVariants(it?.variants ?? []).map((v) => {
       const base = (v.sale_price ?? 0) > 0 ? Number(v.sale_price) : Number(v.fake_price ?? 0);
-      return { code: v.code, label: v.option_value ?? v.color ?? v.name, price: base > 0 ? platformPrice(base, rule) : null };
+      // ⚠️ ตัวส่งของร้านยังไม่ใช้กติกา "+X%" (รอเจ้าของเลือก 2026-12-16) → การ์ดโชว์ราคาที่ส่งจริง = ราคา ERP
+      return { code: v.code, label: v.option_value ?? v.color ?? v.name, price: base > 0 ? base : null };
     });
+    const ruleNote = rule.mode === "pct" && opts.some((o) => o.price != null && platformPrice(o.price, rule) !== o.price)
+      ? T(ctx, `ราคา +${rule.pct}% ที่ตั้งไว้ในร่างยังไม่ถูกใช้ตอนส่ง — ร้านจะได้ราคา ERP ตามที่แสดง`, `The +${rule.pct}% price rule in the draft is not applied when sending yet — the shop gets the ERP price shown`)
+      : undefined;
     cards.push({
-      product: p.code, name: p.name, title: rd?.title ?? null, images: rd?.images ?? 0, category: rd?.category ?? null, options: opts,
+      product: p.code, name: p.name, title: rd?.title ?? null, images: rd?.images ?? 0, category: rd?.category ?? null, options: opts, price_note: ruleNote,
       stock: STOCK_NOTE[code] ?? "—", send_as: ttLive ? "ขายจริง (TikTok ตรวจก่อนขึ้นหน้าร้าน)" : cr.mode === "draft" ? "ฉบับร่างในหลังร้าน (ยังไม่ขาย)" : wantOnSale ? "เปิดขายทันที" : "ปิดขาย (ยังไม่มีลูกค้าเห็น)",
       ready: !!rd && !rd.on_shop && !rd.error && rd.missing.length === 0,
       missing: rd?.missing.length ? rd.missing : undefined, on_shop: rd?.on_shop ?? undefined, check_error: rd?.error ?? undefined,
@@ -538,7 +544,7 @@ export async function undoListingPublish(ctx: AiConnectCtx, m: Record<string, un
   const shop = String(m.shop ?? ""); const pid = String(m.product_id ?? ""); const platformId = String(m.platform_id ?? "");
   if (shop === "tiktok") {
     // ร่างใน Seller Center (ยังไม่ขาย) → ลบด้วยตัวลบสินค้าบนร้านตัวกลาง (เก็บสำเนาลงถังขยะ · TikTok กู้คืนได้) · เจ้าของเลือก 2026-12-03 ข้อ ง
-    if (m.display !== "onsale") {
+    if (!String(m.display ?? "").startsWith("onsale")) {   // ขายจริงเก็บเป็น "onsale (TikTok review)" — เดิมเช็ก !== "onsale" เลยหลงไปทางลบร่างทุกครั้ง
       if (!ctx.can(REMOVE_PERMISSION)) return { ok: false, note: "deleting a TikTok draft needs the shop-delete permission (admin) — ask an admin, or delete it in Seller Center" };
       const { data: lr } = await ctx.admin.from("platform_catalog_listings").select("id").eq("platform_id", platformId).eq("external_product_id", pid).maybeSingle();
       const listingId = (lr as { id: string } | null)?.id;

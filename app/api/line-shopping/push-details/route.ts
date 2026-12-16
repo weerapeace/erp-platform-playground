@@ -1,6 +1,6 @@
 /**
  * ส่งรายละเอียดสินค้า ERP → LINE SHOPPING (ชื่อ/รายละเอียด/แบรนด์/หมวด) — /api/line-shopping/push-details
- *  POST { brand_id, parent_sku_id? }  (products.platforms.edit)
+ *  POST { brand_id, parent_sku_id? }  (products.platforms.publish)
  *   → สินค้า LINE ที่จับคู่ ERP + มีร่าง (platform_listing_drafts) → PATCH /products/{id} (lineUpdateProduct)
  *   หมายเหตุ: ยังไม่ส่งรูป/น้ำหนัก/บาร์โค้ด (เฟสย่อยถัดไป — รูปต้องเป็น URL สาธารณะ)
  */
@@ -24,7 +24,7 @@ function catIdOf(path: unknown): string | null {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const denied = await guardApi(request, "products.platforms.edit"); if (denied) return denied;
+  const denied = await guardApi(request, "products.platforms.publish"); if (denied) return denied;   // แตะร้านจริง = สิทธิ์ลงขาย (เท่าร้านอื่น · เดิมแค่ edit)
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   let body: { brand_id?: string; parent_sku_id?: string };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }

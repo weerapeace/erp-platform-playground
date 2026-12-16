@@ -374,7 +374,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   };
   if (pick.action === "ai_connect.doc_create" || pick.action === "ai_connect.doc_edit") what[pick.action] = describeDocUndo(ctx, pick.action, m);
   if (pick.action === "ai_connect.plan") what[pick.action] = describePlanUndo(ctx, m);
-  if (pick.action === "ai_connect.listing_publish" && m.shop === "tiktok" && m.display !== "onsale") what[pick.action] = T(ctx, `ร่าง TikTok ของ ${String(m.code ?? "")} (จะลบออกจาก Seller Center · เก็บสำเนาในถังขยะ กู้คืนได้)`, `the TikTok draft of ${String(m.code ?? "")} (it will be deleted from Seller Center · a copy stays in the trash, recoverable)`);
+  if (pick.action === "ai_connect.listing_publish" && m.shop === "tiktok" && !String(m.display ?? "").startsWith("onsale")) what[pick.action] = T(ctx, `ร่าง TikTok ของ ${String(m.code ?? "")} (จะลบออกจาก Seller Center · เก็บสำเนาในถังขยะ กู้คืนได้)`, `the TikTok draft of ${String(m.code ?? "")} (it will be deleted from Seller Center · a copy stays in the trash, recoverable)`);
   if (pick.action === "ai_connect.listing_update") what[pick.action] = T(ctx, `การแก้ ${String(m.code ?? "")} บน ${String(m.shop_name ?? m.shop ?? "")} (ส่งค่าเดิมกลับขึ้นร้าน)`, `the edit of ${String(m.code ?? "")} on ${String(m.shop_name ?? m.shop ?? "")} (the old values are sent back to the shop)`);
   const desc = what[pick.action] ?? pick.action;
   if (!confirm) return json({ say: T(ctx, `จะย้อน${desc} ยืนยันไหมครับ`, `I'll undo ${desc}. Confirm?`), would_undo: desc, at: pick.created_at, next: "Call again with confirm=true after a yes." });

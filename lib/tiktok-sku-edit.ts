@@ -257,7 +257,7 @@ export function buildTiktokSkusPayload(rawSkus: unknown, groups: TiktokOptGroup[
     const sku: Obj = { id };
     for (const f of COPY_FIELDS) if (raw[f] != null && raw[f] !== "") sku[f] = clone(raw[f]);
     const price = obj(raw.price);
-    const amount = s(price?.sale_price) || s(price?.tax_exclusive_price);
+    const amount = s(price?.tax_exclusive_price) || s(price?.sale_price);   // ร้านไทยใช้ tax_exclusive_price เหมือนหน้าดู (tiktok-shop.ts) — เดิมหยิบ sale_price ก่อน แก้ชื่อ/รูปตัวเลือกแล้วราคาทุก SKU เปลี่ยนตาม
     if (!amount) errors.push(`SKU ${s(raw.seller_sku) || id}: ไม่รู้ราคาบนร้าน — ดึงตัวนี้จาก TikTok ใหม่`);
     sku.price = { amount, currency: s(price?.currency) || "THB" };
     if (opts.includeInventory) {

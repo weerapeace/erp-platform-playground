@@ -22,6 +22,7 @@ import { listingCtx } from "@/lib/platform-listing-builder";
 import { PlatformIcon } from "@/components/platform-icon";
 import { PlatformCategoryPicker } from "@/components/platform-category-picker";
 import { listingLinks } from "@/lib/platform-links";
+import { tr } from "@/lib/lang";
 
 // ตัวแก้สินค้ากลาง (SKU) — เปิดจากตัวจัดการเพื่อแก้ราคา/สี/รูป หรือเพิ่มสีใหม่ · dynamic กัน import วน
 const MasterRecordDrawer = dynamic(() => import("@/components/master-crud").then((m) => m.MasterRecordDrawer), { ssr: false });
@@ -144,7 +145,6 @@ export function ProductPlatformManager({ parentSkuId, onClose, canEdit = true, c
   const [accounts, setAccounts] = useState<Record<string, Account>>({});
   const [active, setActive] = useState<string>("");
   const [catInput, setCatInput] = useState("");
-  const [publishing, setPublishing] = useState(false);
   const [skuEditor, setSkuEditor] = useState<{ recordId: string | null } | null>(null); // แก้/เพิ่มสี (SKU)
   const [matrixOpen, setMatrixOpen] = useState(false); // ตัวช่วยสร้าง SKU หลายชั้น
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -431,29 +431,7 @@ export function ProductPlatformManager({ parentSkuId, onClose, canEdit = true, c
     try { await navigator.clipboard.writeText(shopLink); toast("success", "คัดลอกลิงก์สินค้าแล้ว"); }
     catch { toast("error", "คัดลอกไม่ได้ — กดค้างที่ลิงก์เพื่อคัดลอกเอง"); }
   };
-  const publishOnePlatform = async () => {
-    if (!ready) { toast("error", "ข้อมูลยังไม่ครบ — ดูเช็คลิสต์"); return; }
-    if (!account?.is_active) { toast("error", "แบรนด์นี้ยังไม่มีร้านสำหรับแพลตฟอร์มนี้"); return; }
-    setPublishing(true);
-    try {
-      const r = await apiFetch("/api/product-platforms/publish", { method: "POST", body: JSON.stringify({ parent_sku_id: parentSkuId, platform_id: active }) });
-      const j = await r.json(); if (j.error) throw new Error(j.error);
-      toast("success", `ลงขายแล้ว (จำลอง) · ${j.platform_product_id ?? ""}`);
-      await load();
-    } catch (e) { toast("error", (e as Error).message); } finally { setPublishing(false); }
-  };
-  const publishAll = async () => {
-    setPublishing(true);
-    try {
-      const r = await apiFetch("/api/product-platforms/publish", { method: "POST", body: JSON.stringify({ parent_sku_id: parentSkuId, all: true }) });
-      const j = await r.json(); if (j.error) throw new Error(j.error);
-      const res = (j.results ?? []) as { ok: boolean }[];
-      const okN = res.filter((x) => x.ok).length;
-      const failN = res.length - okN;
-      toast(failN ? "info" : "success", `ลงขายสำเร็จ ${okN}${failN ? ` · ไม่สำเร็จ ${failN} (ดูในแต่ละแพลตฟอร์ม)` : ""}`);
-      await load();
-    } catch (e) { toast("error", (e as Error).message); } finally { setPublishing(false); }
-  };
+  // ปุ่ม "📤 ลงขาย" ตัวจำลอง (ใส่รหัสปลอม MOCK-…) เอาออกแล้ว 2026-12-16 — ลงร้านจริงใช้ตัวส่งของแต่ละร้าน (มีตัวอย่างก่อนส่ง)
 
   // เช็คลิสต์ "ฟิลด์จำเป็น" ตามแพลตฟอร์มที่เลือก (LINE / Lazada มี spec เฉพาะ · อื่น ๆ ใช้ชุดทั่วไป)
   // ค่าที่ตัวตรวจใช้ประกอบจากของกลาง listingCtx — ตัวเดียวกับหน้า 📤 ลงสินค้าบนแพลตฟอร์ม
@@ -543,7 +521,7 @@ export function ProductPlatformManager({ parentSkuId, onClose, canEdit = true, c
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${ready ? "text-emerald-700 bg-emerald-50 border-emerald-200" : "text-amber-700 bg-amber-50 border-amber-200"}`}>{ready ? "✓ พร้อมลงขาย" : "⚠ ข้อมูลยังไม่ครบ"}</span>
                   {account?.is_active ? <span className="text-xs text-slate-400">ร้าน: {account.label || "—"}</span> : <span className="text-xs text-amber-600">⚠ แบรนด์นี้ยังไม่มีร้าน {activePf.name_th} <a href="/admin/platform-accounts" target="_blank" rel="noopener noreferrer" className="underline">ตั้งร้าน</a></span>}
-                  {published && <span className="text-xs text-emerald-600">✅ ลงขายแล้ว (จำลอง){activeDraft.platform_product_id ? ` · ${activeDraft.platform_product_id}` : ""}</span>}
+                  {published && <span className="text-xs text-emerald-600">✅ {tr("อยู่บนร้านแล้ว", "On the shop")}{activeDraft.platform_product_id ? ` · ${activeDraft.platform_product_id}` : ""}</span>}
                   {activeDraft.last_sync_status === "failed" && <span className="text-xs text-rose-600" title={activeDraft.last_error ?? ""}>⚠ ส่งไม่สำเร็จ</span>}
                 </div>
 
@@ -786,13 +764,12 @@ export function ProductPlatformManager({ parentSkuId, onClose, canEdit = true, c
             )}
 
             <div className="border-t border-slate-200 px-5 py-3 flex items-center justify-between gap-2 shrink-0">
-              <span className="text-[11px] text-slate-400">{dirty ? <span className="text-amber-600 font-medium">● มีข้อมูลที่ยังไม่บันทึก</span> : canRealPublish ? "แก้แล้วกด “บันทึก” · ลงขายเป็นแบบจำลอง (mock)" : `แก้แล้วกด “บันทึก” · ${activePf?.name_th ?? "ร้านนี้"} ยังไม่เปิดลงสินค้าจริง (บันทึกร่างได้)`}</span>
+              <span className="text-[11px] text-slate-400">{dirty ? <span className="text-amber-600 font-medium">● มีข้อมูลที่ยังไม่บันทึก</span> : canRealPublish ? tr("แก้แล้วกด “บันทึก” · ส่งขึ้นร้านจริงที่ปุ่ม “ลงสินค้า” (มีตัวอย่างก่อนส่ง)", "Edit, then press “Save” · send to the shop with the “List product” button (preview first)") : `แก้แล้วกด “บันทึก” · ${activePf?.name_th ?? "ร้านนี้"} ยังไม่เปิดลงสินค้าจริง (บันทึกร่างได้)`}</span>
               <div className="flex items-center gap-2 shrink-0">
                 <button onClick={() => { if (!dirty || window.confirm("มีข้อมูลที่ยังไม่ได้บันทึก — ออกโดยไม่บันทึก?")) onClose(); }} className="h-9 px-4 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">ปิด</button>
                 {canEdit && <button onClick={saveAll} disabled={!dirty || savingAll} className={`h-9 px-4 text-sm font-medium rounded-lg ${dirty ? "text-white bg-emerald-600 hover:bg-emerald-700" : "text-slate-400 bg-slate-100 cursor-not-allowed"} disabled:opacity-60`}>{savingAll ? "กำลังบันทึก..." : "💾 บันทึก"}</button>}
                 {canPublish && !canRealPublish && <button disabled title={`ยังไม่ได้เชื่อม ${activePf?.name_th ?? "ร้านนี้"} แบบลงสินค้าจริง — ตอนนี้บันทึกร่างไว้ก่อน`} className="h-9 px-4 text-sm font-medium text-slate-500 bg-slate-200 rounded-lg cursor-not-allowed">ยังไม่เปิดลงสินค้าจริง</button>}
-                {canPublish && canRealPublish && <button onClick={publishOnePlatform} disabled={!canPublish || publishing || !ready || !account?.is_active} title={!canPublish ? "ไม่มีสิทธิ์ลงขาย" : !account?.is_active ? "ยังไม่มีร้าน" : !ready ? "ข้อมูลยังไม่ครบ" : ""} className="h-9 px-4 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:bg-slate-300 disabled:cursor-not-allowed">{publishing ? "..." : published ? "🔄 ส่ง update" : "📤 ลงขาย"}</button>}
-              </div>
+                              </div>
             </div>
           </>
         )}

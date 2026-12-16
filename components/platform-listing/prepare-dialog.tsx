@@ -10,6 +10,7 @@ import { ERPModal } from "@/components/modal";
 import { ERPFormField, ERPInput } from "@/components/form";
 import { apiFetch } from "@/lib/api";
 import { platformPrice, normalizePriceRule } from "@/lib/platform-listing-builder";
+import { tr } from "@/lib/lang";
 
 export type PrepareRow = { id: string; code: string; status: string };
 type Summary = { created: number; updated: number; skipped_listed: number; failed: number; ready: number; not_ready: number };
@@ -109,6 +110,7 @@ export function PrepareListingDialog({ open, platform, rows, onClose, onDone }: 
               %
             </label>
             <p className="text-xs text-slate-500">ตัวอย่าง: ราคา ERP 75 บาท → บนร้าน <b>{platformPrice(75, rule).toLocaleString("th-TH")} บาท</b> (ปัดขึ้นเป็นบาทเต็ม)</p>
+            {mode === "pct" && <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">{tr("ยังไม่ถูกใช้ตอนส่งขึ้นร้าน — ตอนนี้ร้านได้ราคา ERP เท่าเดิม (บันทึกไว้ในร่างก่อน)", "Not applied when sending to the shop yet — the shop still gets the ERP price (saved in the draft for now)")}</p>}
           </fieldset>
           <ERPFormField label="ร่างที่มีอยู่แล้ว" hint="ไม่ติ๊ก = เติมเฉพาะช่องที่ยังว่าง (ไม่ทับที่แก้เองไว้) · ติ๊ก = ทับชื่อ รายละเอียด หมวด รูป ด้วยค่าจาก ERP">
             <label className="flex items-center gap-2 text-sm min-h-[40px]">

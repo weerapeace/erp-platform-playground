@@ -289,7 +289,15 @@ async function markGone(admin: Admin, actor: RemoveActor, row: Row, shop: Remove
     status: LISTING_GONE_STATUS, updated_at: now,
     raw: { ...(row.raw ?? {}), removed_by_erp: { at: now, by: actor.id, by_name: actor.name, note, ...(trashId ? { trash_id: trashId } : {}) } },
   }).eq("id", row.id);
+  // ลบออกจากร้านจริงแล้ว → ร่างของสินค้านี้ต้องเลิกจำรหัสบนร้าน ไม่งั้นลงใหม่ไม่ได้ ("มีบนร้านแล้ว — ไม่สร้างซ้ำ") · กู้คืน (TikTok) ใส่กลับใน recoverOne
+  let draftsCleared = 0;
+  if (trashId && row.external_product_id) {
+    const { data: cleared } = await admin.from("platform_listing_drafts").update({ platform_product_id: null, updated_at: now })
+      .eq("platform_id", row.platform_id).eq("platform_product_id", String(row.external_product_id)).select("id");
+    draftsCleared = Array.isArray(cleared) ? cleared.length : 0;
+  }
   await audit(admin, actor, row, shop, trashId ? "delete" : "check", {
+    ...(draftsCleared ? { drafts_unlinked: draftsCleared } : {}),
     ok: true, note, trash_id: trashId ?? null,
     changes: auditDiff({ status: statusBefore ?? row.status ?? "?" }, { status: LISTING_GONE_STATUS }).map((c) => ({ ...c, label: "สถานะบนร้าน" })),
   });
@@ -308,6 +316,10 @@ async function recoverOne(admin: Admin, shop: RemoveShop, row: Row, actor: Remov
   const raw = { ...(c?.raw ?? row.raw ?? {}) }; delete raw.removed_by_erp;
   await admin.from("platform_catalog_listings").update({ raw, ...(isGoneStatus(c?.status) ? { status: "SELLER_DEACTIVATED" } : {}), updated_at: now }).eq("id", row.id);
   await admin.from("platform_listing_trash").update({ restored_at: now, restored_by: actor.id }).eq("listing_id", row.id).is("restored_at", null);
+  if (row.matched_parent_sku_id && row.external_product_id) {
+    await admin.from("platform_listing_drafts").update({ platform_product_id: String(row.external_product_id), updated_at: now })
+      .eq("platform_id", row.platform_id).eq("parent_sku_id", row.matched_parent_sku_id).is("platform_product_id", null);
+  }
   await audit(admin, actor, row, shop, "recover", { ok: true, changes: auditDiff({ status: LISTING_GONE_STATUS }, { status: "SELLER_DEACTIVATED" }).map((x) => ({ ...x, label: "สถานะบนร้าน" })) });
   return { listing_id: row.id, ok: true, state: "unlisted", warnings: ["กู้คืนแล้ว — สินค้ากลับมาเป็นปิดขาย (เปิดขายเองในลิ้นชักเมื่อพร้อม)"] };
 }
