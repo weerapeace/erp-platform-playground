@@ -5,7 +5,7 @@
  */
 import { dockDefaults, parseSideDock, type SideDockDef, type SideDockLayout, type SideDockPreset } from "@/components/side-dock";
 
-export type WhDockId = "sel" | "info" | "count" | "light" | "lib" | "tpl" | "add" | "help" | "ver" | "color" | "size" | "trash";
+export type WhDockId = "sel" | "info" | "count" | "light" | "speed" | "lib" | "tpl" | "add" | "help" | "ver" | "color" | "size" | "trash";
 type T = (th: string, en: string) => string;
 // [id, ไทย, อังกฤษ, ไอคอน, กางไว้ตอนเริ่ม]
 const RAW: [WhDockId, string, string, string, boolean][] = [
@@ -13,6 +13,7 @@ const RAW: [WhDockId, string, string, string, boolean][] = [
   ["info", "ข้อมูลชั้น", "Floor info", "info-circle", true],
   ["count", "นับสต็อก", "Stock count", "clipboard-check", true],
   ["light", "แสงไฟ", "Lighting", "bulb", true],
+  ["speed", "ความเร็วขาย", "Sales speed", "chart-bar", true],
   ["lib", "คลังวัตถุ", "Object library", "box", true],
   ["tpl", "เทมเพลตชั้นวาง", "Rack templates", "layout-grid", false],
   ["add", "เพิ่มโครง/โซน", "Add racks & zones", "plus", true],
@@ -22,7 +23,7 @@ const RAW: [WhDockId, string, string, string, boolean][] = [
   ["size", "ขนาดพื้น", "Floor size", "ruler", false],
   ["trash", "ถังขยะ", "Trash", "trash", false],
 ];
-const VIEW_IDS: WhDockId[] = ["info", "count", "light"];
+const VIEW_IDS: WhDockId[] = ["info", "count", "light", "speed"];
 
 /** แผงทั้งหมด (ไว้อ่าน/จำค่า) */
 export function whDockAll(t: T): SideDockDef<WhDockId>[] {

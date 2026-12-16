@@ -97,6 +97,8 @@ type Opts = {
   lit?: { off: string[] } | null;
   /** ระบายสีความคืบหน้ารอบนับ (S2): "<ที่เก็บ>:<ระดับ>:<ช่อง>" → นับแล้ว / ต่างมาก / กำลังนับ · ช่องที่ไม่มีใน map = ยังไม่นับ · null = ไม่ระบาย */
   countTint?: { bins: Record<string, "ok" | "diff" | "busy">; pendingOnly?: boolean } | null;
+  /** สีตามความเร็วขาย (ตัวแนะนำการเก็บ 2026-12-16): "<ที่เก็บ>:<ระดับ>:<ช่อง>" → สี (#hex) ของตัวที่เร็วสุดในช่อง · ช่องว่าง = จาง · มาก่อนสีรอบนับ */
+  speedTint?: { bins: Record<string, string> } | null;
   /** หน้าสาขา (2026-12-09): กลางคืน = ผนังมืด + หน้าต่างชั้นที่ไฟเปิดอยู่ (lit = id ชั้น) เรืองแสง · null = กลางวัน */
   night?: { lit: string[] } | null;
   /** หน้าสาขา ข้อเสนอ 6: เปิดดูข้างในชั้นนี้ (ชั้นบนยกออก) · null = ไม่เปิด */
@@ -121,6 +123,7 @@ const GOODS = "#5DCAA5";
 export const COUNT_TINT = { no: "#B4B2A9", busy: "#378ADD", ok: "#639922", diff: "#EF9F27" } as const;
 export const COUNT_TINT_LABEL = { no: "ยังไม่นับ", busy: "กำลังนับ", ok: "นับแล้ว", diff: "ต่างจากระบบมาก" } as const;
 function countTintOf(o: Opts, holderId: string, level: number, bin: number): { color: string; opacity: number } | null {
+  if (o.speedTint) { const c = o.speedTint.bins[`${holderId}:${level}:${bin}`]; return c ? { color: c, opacity: 0.6 } : { color: COUNT_TINT.no, opacity: 0.12 }; }
   if (!o.countTint) return null;
   const st = o.countTint.bins[`${holderId}:${level}:${bin}`];
   if (!st) return { color: COUNT_TINT.no, opacity: o.countTint.pendingOnly ? 0.5 : 0.3 };

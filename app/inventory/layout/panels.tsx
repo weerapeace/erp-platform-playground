@@ -77,7 +77,7 @@ export type EditApi = {
   addRack: (at?: PlaceSpot) => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string, n?: number) => void; deleteRack: (id: string) => void;
   addZone: (kind: WhZoneKind, at?: { pos_x: number; pos_y: number; width: number; depth: number; label?: string }) => void; updateZone: (id: string, patch: Partial<WhFloorZone>) => void; rotateZone: (id: string, n?: number) => void; deleteZone: (id: string) => void;
   /** โซนสี: แก้ชื่อ/สี/โซนสต๊อก ทุกชิ้นของโซนเดียวกัน (ชื่อ+สีเดียวกัน) · ลบทั้งโซน */
-  updatePaintZone: (id: string, patch: Pick<Partial<WhFloorZone>, "label" | "color" | "warehouse_id">) => void; deletePaintZone: (id: string) => void;
+  updatePaintZone: (id: string, patch: Pick<Partial<WhFloorZone>, "label" | "color" | "warehouse_id" | "speed_role">) => void; deletePaintZone: (id: string) => void;
   /** ทำสำเนาตัวที่เลือก (Ctrl+D) · เพิ่มเป็นแถว · จัดแนวหลายตัว · ขยับ · แก้/ลบหลายตัว */
   duplicate: () => void;
   addRow: (o: { perRow: number; rows: number; aisle: number }) => void;
@@ -753,6 +753,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
                   </select>
                 </label>
               )}
+              <PaintZoneSpeedRole zone={zone} onChange={(v) => api.updatePaintZone(zone.id, { speed_role: v })} />
               <SizeHead />
               <LenField label="กว้าง (ชิ้นนี้)" value={zone.width} stepM={0.1} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { width: v })} />
               <LenField label="ลึก (ชิ้นนี้)" value={zone.depth} stepM={0.1} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { depth: v })} />
@@ -1133,6 +1134,25 @@ function ColumnSpanFields({ part, api, floors }: { part: WhFloorPart; api: EditA
         {t(`โผล่ที่ชั้น ${ids.map(name).join(", ")}`, `Shows on ${ids.map(name).join(", ")}`)}
         {ids.length > 1 ? t(" · เสาต้นเดียว ย้าย/ปรับขนาด/ลบที่ชั้นไหนก็เปลี่ยนทุกชั้น", " · one column: move/resize/delete on any floor changes all") : ""}
       </p>
+    </div>
+  );
+}
+
+/** โซนสี = โซนขายดี / โซนของช้า (ตัวแนะนำการเก็บ 2026-12-16 ข้อ 3.2) — ใช้ในคำแนะนำ "ควรย้าย" */
+function PaintZoneSpeedRole({ zone, onChange }: { zone: WhFloorZone; onChange: (v: "fast" | "slow" | null) => void }) {
+  const t = useT();
+  const cur = zone.speed_role ?? null;
+  const opts: [("fast" | "slow" | null), string][] = [[null, t("ไม่กำหนด", "None")], ["fast", t("โซนขายดี", "Fast zone")], ["slow", t("โซนของช้า", "Slow zone")]];
+  return (
+    <div className="py-1 text-sm">
+      <span className="text-slate-500">{t("บทบาทตามความเร็วขาย", "Sales-speed role")}</span>
+      <div className="mt-0.5 flex gap-1">
+        {opts.map(([v, label]) => (
+          <button key={String(v)} type="button" onClick={() => v !== cur && onChange(v)} aria-pressed={v === cur}
+            className={`h-8 flex-1 rounded-lg border px-1.5 text-xs ${v === cur ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>
+        ))}
+      </div>
+      <p className="mt-0.5 text-[11px] text-slate-400">{t("ใช้ในแผง \"ความเร็วขาย\" — ของขายดีควรอยู่โซนขายดี ของไม่ขยับควรอยู่โซนของช้า", "Used by the \"Sales speed\" panel — fast items belong in fast zones, idle items in slow zones")}</p>
     </div>
   );
 }

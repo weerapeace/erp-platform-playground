@@ -13,6 +13,7 @@ import type { RecordTask } from "@/app/api/record-tasks/route";
 import { DESIGN_WAITING } from "@/lib/design-sheet-waiting";
 import { TEAM_PLAN_CHECK } from "@/lib/team-plan";
 import { CREATIVE_TASK_CHECK } from "@/lib/creative-task-checklist";
+import { WH_MOVE_CHECK } from "@/lib/warehouse-move-check";
 import { writeAudit } from "@/lib/audit";
 import { bellAllowed } from "@/lib/bell-switch";
 
@@ -82,6 +83,17 @@ const TARGETS: Record<string, { entity: string; presetType: string | null; link:
     },
   },
   // ✅ เช็กลิสต์ในงานของแผนงานทีม — กดกระดิ่งแล้วเปิดงานนั้นบนกระดาน
+  // ✅ งานย้ายของในคลัง (ตัวแนะนำการเก็บ ผังคลัง 3D · record_id = ชั้น) — กดกระดิ่งแล้วเปิดชั้นนั้น
+  [WH_MOVE_CHECK.moduleKey]: {
+    entity: WH_MOVE_CHECK.recordType, presetType: null,
+    link: (id) => `/inventory/layout?f=${encodeURIComponent(id)}`,
+    label: async (admin, id) => {
+      const { data } = await admin.from("erp_wh_floors").select("name, erp_wh_buildings ( name )").eq("id", id).maybeSingle();
+      const d = data as { name: string; erp_wh_buildings: { name: string } | { name: string }[] | null } | null;
+      const b = d ? (Array.isArray(d.erp_wh_buildings) ? d.erp_wh_buildings[0] : d.erp_wh_buildings) : null;
+      return d ? `ย้ายของ ${b?.name ?? ""} ชั้น ${d.name}`.replace(/\s+/g, " ").trim() : null;
+    },
+  },
   [TEAM_PLAN_CHECK.moduleKey]: {
     entity: TEAM_PLAN_CHECK.recordType, presetType: TEAM_PLAN_CHECK.presetType,
     link: (id) => `/tasks/plan?item=${encodeURIComponent(id)}`,

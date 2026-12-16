@@ -43,7 +43,9 @@ export type WhFloorZone = { id: string; floor_id: string; label: string; kind: W
   /** โซนสี (ปูพื้น · 2026-12-09): สีที่ตั้งเอง · ไม่ใส่ = ตามโซนสต๊อก (warehouse_id) หรือสีตามประเภท */
   color?: string | null;
   /** โซนสี: ผูกกับคลัง/โซนสต๊อก (FG · RAW …) = สีเดียวกับแถบโซน */
-  warehouse_id?: string | null };
+  warehouse_id?: string | null;
+  /** โซนสี: บทบาทตามความเร็วขาย (2026-12-16 ข้อ 3.2) fast = โซนขายดี · slow = โซนของช้า · ไม่ใส่ = ไม่กำหนด — ใช้ในคำแนะนำการเก็บ (lib/warehouse-slotting) */
+  speed_role?: "fast" | "slow" | null };
 /** paint = โซนสีปูพื้น (ทับพื้นได้ทุกที่ ไม่กันการวางของ · หลายชิ้นชื่อ+สีเดียวกัน = โซนเดียวกัน) */
 export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other" | "paint";
 /** โครงอาคารในชั้น — ประตู/หน้าต่าง = กรอบบนแนวผนัง (ผนังรอบตึก: ตำแหน่งติดลบ/เกินพื้นได้ เพราะผนังอยู่นอกพื้น) */
@@ -782,6 +784,7 @@ export function cleanZone(v: Partial<WhFloorZone>): Omit<WhFloorZone, "id" | "fl
     depth: clamp(num(v.depth, 2), LIMITS.zoneSize[0], LIMITS.zoneSize[1]),
     color: kind === "paint" && isHexColor(v.color) ? v.color.toUpperCase() : null,
     warehouse_id: kind === "paint" && typeof v.warehouse_id === "string" && UUID_RE.test(v.warehouse_id) ? v.warehouse_id : null,
+    speed_role: kind === "paint" && (v.speed_role === "fast" || v.speed_role === "slow") ? v.speed_role : null,
   };
 }
 

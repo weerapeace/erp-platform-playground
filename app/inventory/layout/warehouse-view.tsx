@@ -48,6 +48,7 @@ import { ViewPanel, EditPanel, BoxSearch, holdKey, LenUnitCtx, type BoxPlace, ty
 import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useUserPref } from "@/lib/use-user-pref";
 import { SideDock, type SideDockLayout, type SideDockPanel } from "@/components/side-dock";
+import { useSlotting, SpeedCard } from "./speed-panel";
 import { whDockDefs, whDockPresets, parseWhDock, WH_DOCK_DEFAULT, type WhDockId } from "./panel-dock";
 import { useFileRefUrls } from "@/components/file-ref";
 import { itemDisplayName, itemsToShopPlan } from "@/lib/warehouse-library";
@@ -75,6 +76,8 @@ type HistHook = { undo: () => void; redo: () => void };
 const RANK = { sites: 0, site: 1, building: 2, floor: 3 } as const;
 const tKey = (t: Target) => (t.kind === "sites" ? "sites" : `${t.kind}:${t.id}`);
 const newId = () => crypto.randomUUID();
+const EMPTY_BIN_ITEMS: WhBinItem[] = [];
+const EMPTY_BOXES: WhBox[] = [];
 const pickTree = (d: WhLayoutResponse): WhLayoutTree => ({ sites: d.sites, buildings: d.buildings, floors: d.floors, racks: d.racks, zones: d.zones, parts: d.parts ?? [], items: d.items ?? [] });
 /** โหมดทดลองวางผัง: ระหว่างทดลอง ห้ามคำสั่งที่แตะของจริง (ใส่/ย้ายของในช่อง · กล่อง · สต็อก · คืนจากถังขยะ) */
 let draftLock = false;
@@ -239,12 +242,17 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         const first = !n.siteId;
         const want = first ? { ...n, ...readNavFromUrl() } : n;
         const siteId = json.sites.some((s) => s.id === want.siteId) ? want.siteId! : json.sites[0]?.id ?? null;
-        const b = json.buildings.find((x) => x.id === want.buildingId && x.site_id === siteId);
+        // ลิงก์ที่มีแค่ชั้น (?f= จากกระดิ่งงานย้ายของ) → หาตึก/สาขาให้เอง
+        const wf = first && want.floorId && !want.buildingId ? json.floors.find((x) => x.id === want.floorId) : undefined;
+        const wb = wf ? json.buildings.find((x) => x.id === wf.building_id) : undefined;
+        if (wb) { want.buildingId = wb.id; want.siteId = wb.site_id; }
+        const siteId2 = wb ? wb.site_id : siteId;
+        const b = json.buildings.find((x) => x.id === want.buildingId && x.site_id === siteId2);
         const f = b ? json.floors.find((x) => x.id === want.floorId && x.building_id === b.id) : undefined;
         let level: Level = first ? (f ? "floor" : b ? "building" : "site") : n.level;
         if (level === "floor" && !f) level = b ? "building" : "site";
         if (level === "building" && !b) level = "site";
-        return { level, siteId, buildingId: b?.id ?? null, floorId: f?.id ?? null };
+        return { level, siteId: siteId2, buildingId: b?.id ?? null, floorId: f?.id ?? null };
       });
     } catch (e) { setError(e instanceof Error ? e.message : "โหลดไม่ได้"); }
     finally { setLoading(false); }
@@ -468,6 +476,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
 
   // ── นับสต๊อก (S2): ระบายสีช่องตามรอบนับ ──
   const countOv = useCountOverlay();
+  // ── ตัวแนะนำการเก็บตามความเร็วขาย (2026-12-16 ข้อ 3.1-3.4) · โหลดยอดเมื่อเปิดแผงหรือระบายสี ──
+  const [speedOpen, setSpeedOpen] = useState(false);
+  const slotTree = useMemo(() => (data ? pickTree(data) : null), [data]);
+  const slot = useSlotting({ tree: slotTree, building: building ?? null, floorId: nav.level === "floor" && floor ? floor.id : null, binItems: data?.binItems ?? EMPTY_BIN_ITEMS, boxes: data?.boxes ?? EMPTY_BOXES, open: speedOpen });
   const binIndex = useMemo(() => (data && building && floor ? floorBinIndex(pickTree(data), building, floor) : null), [data, building, floor]);
   // ── นับสต๊อกต่อชั้นวาง (2026-12-16): โหมดดูของ = แตะชั้นวางแล้วป๊อป + สีสถานะนับตลอด (ไม่ต้องเลือกรอบ) + แถบสรุปชั้น ──
   const rackCount = useRackCount(nav.level === "floor" && floor ? floor.id : null, !editable && nav.level === "floor" && !preview);
@@ -516,7 +528,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, hideLabels, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
+    const o = { modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, hideLabels, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null, speedTint: nav.level === "floor" && !countOv.active ? slot.tint : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -537,7 +549,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (nav.level === "floor" && floor) return floorModel(t, floor.id, { ...o, park: editable });
     if (nav.level === "building" && building) return buildingModel(t, building.id, o);
     return siteModel(t, site.id, { ...o, night: siteNight ? { lit: litFloors } : null, peekFloor: editable ? null : peek });
-  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones, wheelOn, hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint, slot.tint, countOv.active, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones, wheelOn, hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ฉากแสง + แผนที่ความสว่าง + ช่องมืด (คิดจากผังชั้นที่เห็นอยู่ · ร่างก็ได้)
   const lightCalc = useMemo(() => {
@@ -926,6 +938,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const [selAuto, setSelAuto] = useState(false);
   useEffect(() => { setSelAuto(!!sel && editable); }, [sel?.kind, sel?.id, editable]);   // eslint-disable-line react-hooks/exhaustive-deps
   const dockLayout = useMemo(() => ({ ...dockPref, icons: false, active: selAuto && sel ? "sel" as const : dockPref.active ?? null }), [dockPref, selAuto, sel]);
+  useEffect(() => { setSpeedOpen(dockLayout.active === "speed"); }, [dockLayout.active]);
   const setDockLayout = (l: SideDockLayout<WhDockId>) => {
     const auto = selAuto && !!sel && l.active === "sel";   // ยังเปิด "แก้ชิ้นนี้" จากการเลือกอยู่ → จำเมนูเดิมไว้
     if (!auto) setSelAuto(false);
@@ -2795,7 +2808,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       dark={dark} />;
                   })() : null;
   const dockMode = nav.level === "floor" && !!floor && !!building && !preview;
-  const dockExtra: Partial<Record<WhDockId, SideDockPanel>> = { ...(countEl ? { count: { content: countEl } } : {}), ...(lightEl ? { light: { content: lightEl } } : {}) };
+  const speedEl = nav.level === "floor" && floor && building && !preview && tree ? <SpeedCard s={slot} floorId={floor.id} canEditLayout={!!data?.canEdit} onGoto={(code) => { if (data) openLoc(data, code); }} /> : null;
+  const dockExtra: Partial<Record<WhDockId, SideDockPanel>> = { ...(countEl ? { count: { content: countEl } } : {}), ...(lightEl ? { light: { content: lightEl } } : {}), ...(speedEl ? { speed: { content: speedEl, badge: slot.moves.length || undefined } } : {}) };
   const dockDefs = whDockDefs(tr, editable ? "edit" : "view");
   const dockPresets = whDockPresets(tr).filter((p) => editable || p.key !== "layout");
   const crumbBtn = "rounded-md px-1.5 py-0.5 text-blue-700 hover:bg-blue-50";
