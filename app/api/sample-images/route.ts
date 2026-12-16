@@ -55,7 +55,14 @@ const CHUNK = 200;   // แบ่งรายการ id/key ยาว ๆ ก�
 const NAME_MAX = 80;
 
 type Admin = ReturnType<typeof supabaseAdmin>;
-const chunks = <T,>(xs: T[]): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += CHUNK) out.push(xs.slice(i, i + CHUNK)); return out; };
+const chunks = <T,>(xs: T[], size = CHUNK): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += size) out.push(xs.slice(i, i + size)); return out; };
+/** ยิงทุกก้อนพร้อมกัน (เดิมต่อคิวทีละก้อน → หน้า SAMPLE รอ 20+ รอบ · 2026-12-16) แล้วรวมผล · ก้อนไหนพัง = โยน error เหมือนเดิม */
+async function inChunks<T, R>(xs: T[], run: (part: T[]) => PromiseLike<{ data: unknown; error: { message: string } | null }>, size = CHUNK): Promise<R[]> {
+  const res = await Promise.all(chunks(xs, size).map((part) => run(part)));
+  const out: R[] = [];
+  for (const { data, error } of res) { if (error) throw new Error(error.message); out.push(...((data ?? []) as R[])); }
+  return out;
+}
 
 type AssetLite = { id: string; r2_key: string; file_name: string | null; width: number | null; height: number | null; status: string | null; created_at: string; updated_at: string | null; keywords: string | null; ext: string | null; size_bytes: number | null; master_url: string | null; drive_file_id: string | null; preview_via: string | null };
 type BrandRow = SampleBrand & { is_customer_job: boolean | null };
@@ -65,19 +72,11 @@ type AlbumRow = { id: string; name: string; description: string | null; created_
 async function sheetsByKey(admin: Admin, keys: string[]): Promise<Map<string, SampleSheetRef[]>> {
   const out = new Map<string, SampleSheetRef[]>();
   if (!keys.length) return out;
-  const links: { file_path: string; entity_id: string }[] = [];
-  for (const part of chunks(keys)) {
-    const { data, error } = await admin.from("erp_playground_attachments").select("file_path, entity_id")
-      .eq("entity_type", "design_sheet").in("file_path", part);
-    if (error) throw new Error(error.message);
-    links.push(...((data ?? []) as typeof links));
-  }
+  const links = await inChunks<string, { file_path: string; entity_id: string }>(keys, (part) =>
+    admin.from("erp_playground_attachments").select("file_path, entity_id").eq("entity_type", "design_sheet").in("file_path", part));
   const sheets = new Map<string, SampleSheetRef>();
-  for (const part of chunks([...new Set(links.map((l) => l.entity_id))])) {
-    const { data, error } = await admin.from("design_sheets").select("id, code, name, brand_id").in("id", part);
-    if (error) throw new Error(error.message);
-    for (const s of (data ?? []) as SampleSheetRef[]) sheets.set(s.id, s);
-  }
+  for (const s of await inChunks<string, SampleSheetRef>([...new Set(links.map((l) => l.entity_id))], (part) =>
+    admin.from("design_sheets").select("id, code, name, brand_id").in("id", part))) sheets.set(s.id, s);
   for (const l of links) {
     const s = sheets.get(l.entity_id);
     if (!s) continue;
@@ -143,18 +142,14 @@ export async function GET(request: NextRequest) {
     const ids = albumsRaw.map((a) => a.id);
 
     // รูปในอัลบั้มทั้งหมด (asset อยู่ได้หลายอัลบั้ม ผ่าน asset_collection_map)
-    const map: { asset_id: string; collection_id: string; sort_order: number | null }[] = [];
-    for (const part of chunks(ids)) {
-      const { data, error: e } = await admin.from("asset_collection_map").select("asset_id, collection_id, sort_order").in("collection_id", part);
-      if (e) throw new Error(e.message);
-      map.push(...((data ?? []) as typeof map));
-    }
+    // ใบงานที่มีสินค้าเดียวกัน ไม่ต้องรอรูป → เริ่มยิงพร้อมกันตั้งแต่ตอนนี้ (พังก็แค่ไม่โชว์ชิป)
+    const allCodesEarly = [...new Set(albumsRaw.flatMap((a) => codeList(a.parent_sku_codes) ?? []))];
+    const sheetsP = allCodesEarly.length ? sheetsForCodes(admin, allCodesEarly).catch(() => []) : Promise.resolve([]);
+    const map = await inChunks<string, { asset_id: string; collection_id: string; sort_order: number | null }>(ids, (part) =>
+      admin.from("asset_collection_map").select("asset_id, collection_id, sort_order").in("collection_id", part), 40);   // ทีละ 40 อัลบั้ม: ฐานข้อมูลตอบได้ไม่เกิน 1,000 แถวต่อครั้ง (200 อัลบั้มแรกมี 1,002 รูป → รูปหลุดเงียบ · 2026-12-16)
     const assets = new Map<string, AssetLite>();
-    for (const part of chunks([...new Set(map.map((m) => m.asset_id))])) {
-      const { data, error: e } = await admin.from("assets").select("id, r2_key, file_name, width, height, status, created_at, updated_at, keywords, ext, size_bytes, master_url, drive_file_id, preview_via").in("id", part);
-      if (e) throw new Error(e.message);
-      for (const a of (data ?? []) as AssetLite[]) assets.set(a.id, a);
-    }
+    for (const a of await inChunks<string, AssetLite>([...new Set(map.map((m) => m.asset_id))], (part) =>
+      admin.from("assets").select("id, r2_key, file_name, width, height, status, created_at, updated_at, keywords, ext, size_bytes, master_url, drive_file_id, preview_via").in("id", part))) assets.set(a.id, a);
     const moved = await sheetsByKey(admin, [...new Set([...assets.values()].map((a) => a.r2_key).filter(Boolean))]);
 
     const albumsOfAsset = new Map<string, string[]>();
@@ -183,7 +178,7 @@ export async function GET(request: NextRequest) {
     // ใบงานออกแบบที่มีสินค้าเดียวกัน (สเปก §11 แบบ A) — ค้นครั้งเดียวจากรหัสทุกอัลบั้ม · พังก็แค่ไม่โชว์ชิป
     const allCodes = [...new Set(albums.flatMap((a) => a.parent_sku_codes ?? []))];
     if (allCodes.length) {
-      const sheets = await sheetsForCodes(admin, allCodes).catch(() => []);
+      const sheets = await sheetsP;
       for (const a of albums) {
         const mine = new Set((a.parent_sku_codes ?? []).map((c) => c.toUpperCase()));
         const hit = sheets.filter((s) => s.parent_codes.some((c) => mine.has(c))).map(({ id, code, name }) => ({ id, code, name }));
