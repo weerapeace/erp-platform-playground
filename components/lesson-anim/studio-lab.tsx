@@ -15,6 +15,7 @@ import { shortcutKey } from "@/lib/shortcut-key";
 import { tr } from "@/lib/lang";
 import { useToast } from "@/components/toast";
 import { buildStudioPrintBody } from "./studio-print";
+import { Chips, Section, Slider, useHistoryState } from "./studio-ui";
 import { StudioSetupsMenu } from "./studio-setups";
 import { soloResult, svgToCanvas, useCameraTools } from "./studio-tools";
 import { Studio3D, webglAvailable } from "./studio-3d";
@@ -72,58 +73,6 @@ function moveAt(s: StudioSetup, m: MoveKey, t: number): StudioSetup {
 const GROUP_EN: Record<string, string> = { คน: "People", อารมณ์ภาพ: "Mood", สินค้า: "Product", กลางแจ้ง: "Outdoor" };
 const fmtTime = (t: number) => `${Math.floor(t)}:${t % 1 ? "30" : "00"}`;
 
-// ───────── ย้อนกลับ/ทำซ้ำ ─────────
-function useHistoryState(init: () => StudioSetup) {
-  const [s, setS] = useState<StudioSetup>(init);
-  // ค่าปัจจุบันเก็บใน ref (ไม่ทำงานข้างเคียงใน setState — โหมด dev ของ React เรียกซ้ำ 2 รอบ)
-  const cur = useRef<StudioSetup>(s);
-  const past = useRef<StudioSetup[]>([]);
-  const future = useRef<StudioSetup[]>([]);
-  const lastKey = useRef<{ k: string; t: number } | null>(null);
-  const commit = (n: StudioSetup) => { cur.current = n; setS(n); };
-  /** key = รวมการเปลี่ยนต่อเนื่อง (ลากแถบ/ลากไฟ) เป็นก้าวเดียว */
-  const change = useCallback((fn: (o: StudioSetup) => StudioSetup, key?: string) => {
-    const o = cur.current, now = Date.now();
-    const merge = key && lastKey.current?.k === key && now - lastKey.current.t < 900;
-    if (!merge) { past.current.push(o); if (past.current.length > 80) past.current.shift(); future.current = []; }
-    lastKey.current = key ? { k: key, t: now } : null;
-    commit(fn(o));
-  }, []);
-  const undo = useCallback(() => { const p = past.current.pop(); if (!p) return; future.current.push(cur.current); lastKey.current = null; commit(p); }, []);
-  const redo = useCallback(() => { const f = future.current.pop(); if (!f) return; past.current.push(cur.current); lastKey.current = null; commit(f); }, []);
-  return { s, change, undo, redo, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
-}
-
-// ───────── ชิ้นเล็ก ๆ ─────────
-function Section({ title, children, open = true }: { title: string; children: ReactNode; open?: boolean }) {
-  return (
-    <details open={open} className="group rounded-xl border border-slate-200 bg-white">
-      <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[13px] font-medium text-slate-700">
-        {title}<span className="text-slate-400 transition group-open:rotate-180"><Icon name="chevron-down" /></span>
-      </summary>
-      <div className="space-y-2 border-t border-slate-100 px-3 py-2.5">{children}</div>
-    </details>
-  );
-}
-function Slider({ label, value, min, max, step, fmt, onChange, k }: { label: string; value: number; min: number; max: number; step: number; fmt: (v: number) => string; onChange: (v: number, key: string) => void; k: string }) {
-  return (
-    <label className="flex items-center gap-2 text-[12px] text-slate-600">
-      <span className="w-[68px] shrink-0">{label}</span>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value), k)} className="min-w-0 flex-1 accent-indigo-600" aria-label={label} />
-      <span className="w-14 shrink-0 text-right font-medium text-slate-700">{fmt(value)}</span>
-    </label>
-  );
-}
-function Chips<T extends string>({ value, options, onPick }: { value: T; options: [T, string][]; onPick: (v: T) => void }) {
-  return (
-    <div className="flex flex-wrap gap-1">
-      {options.map(([k, l]) => (
-        <button key={k} type="button" onClick={() => onPick(k)}
-          className={`rounded-full border px-2.5 py-1 text-[12px] ${value === k ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
-      ))}
-    </div>
-  );
-}
 const sel = "h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-[12px]";
 
 // ───────── ผังบน ─────────
@@ -750,7 +699,7 @@ export function StudioLab(props: { initial?: StudioSetup; variant?: "page" | "em
 
 function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; variant?: "page" | "embed" }) {
   const recipes = useMemo(() => RECIPES.map((f) => f()), []);
-  const { s, change, undo, redo, canUndo, canRedo } = useHistoryState(() => (variant === "page" || initial ? loadLast(initial) : defaultSetup()));
+  const { s, change, undo, redo, canUndo, canRedo } = useHistoryState<StudioSetup>(() => (variant === "page" || initial ? loadLast(initial) : defaultSetup()));
   const [selId, setSelId] = useState<string | null>(s.items[0]?.id ?? null);
   const [recipe, setRecipe] = useState<StudioRecipe | null>(null);
   const [view2, setView2] = useState<"plan" | "side">("plan");
@@ -823,7 +772,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const removeExtra = (id: string) => { change((o) => ({ ...o, extras: (o.extras ?? []).filter((e) => e.id !== id) })); if (selExtra === id) setSelExtra(null); toast.success(tr("ลบแล้ว — กด Ctrl+Z หรือปุ่มย้อนกลับเพื่อเอาคืน", "Removed — press Ctrl+Z or Undo to bring it back")); };
   const setShot = (id: string, patch: Partial<StudioShot>, key?: string) => change((o) => ({ ...o, shots: (o.shots ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x)) }), key);
   const addShot = () => { if (shots.length >= MAX_SHOTS) return; change((o) => ({ ...o, shots: [...(o.shots ?? []), captureShot(o, tr(`ช็อต ${(o.shots ?? []).length + 1}`, `Shot ${(o.shots ?? []).length + 1}`))] })); };
-  const useShot = (id: string) => { const sh = shots.find((x) => x.id === id); if (sh) change((o) => applyShot(o, sh)); };
+  const goShot = (id: string) => { const sh = shots.find((x) => x.id === id); if (sh) change((o) => applyShot(o, sh)); };
   const moveShot = (i: number, dir: -1 | 1) => change((o) => { const l = [...(o.shots ?? [])]; const j = i + dir; if (j < 0 || j >= l.length) return o; [l[i], l[j]] = [l[j], l[i]]; return { ...o, shots: l }; });
   const removeShot = (id: string) => { change((o) => ({ ...o, shots: (o.shots ?? []).filter((x) => x.id !== id) })); toast.success(tr("ลบช็อตแล้ว — กด Ctrl+Z หรือปุ่มย้อนกลับเพื่อเอาคืน", "Shot removed — press Ctrl+Z or Undo to bring it back")); };
   const isCurrent = (sh: StudioShot) => Math.abs(sh.camA - s.camA) < 1 && sh.lens === s.lens && sh.camH === s.camH && (sh.camDist ?? null) === (s.camDist ?? null);
@@ -1213,7 +1162,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
                 <span>{sh.lens}mm · {sh.frame} · {sh.camA}°</span>
                 <span className="truncate">· {inf.inFrame.join(", ")}</span>
                 {cur ? <span className="ml-auto text-indigo-600">{tr("มุมนี้อยู่", "Current")}</span>
-                  : <button type="button" onClick={() => useShot(sh.id)} className="ml-auto text-indigo-600 hover:underline">{tr("ใช้มุมนี้", "Use angle")}</button>}
+                  : <button type="button" onClick={() => goShot(sh.id)} className="ml-auto text-indigo-600 hover:underline">{tr("ใช้มุมนี้", "Use angle")}</button>}
               </div>
               <div className="flex items-center gap-1 pl-7">
                 <input className={`${inp} flex-1`} value={sh.note} placeholder={tr("โน้ต เช่น ดันกล้องเข้า / ให้นางแบบเดินออก", "Note, e.g. push in / model walks out")} onChange={(e) => setShot(sh.id, { note: e.target.value.slice(0, 300) }, `sno${sh.id}`)} aria-label={tr("โน้ตช็อต", "Shot note")} />
@@ -1268,7 +1217,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         <span className="ml-auto text-[11px] text-slate-400">{view2 === "plan" ? tr("ลากไฟ/กล้องได้", "Drag lights/camera") : tr("ลากไฟขึ้น-ลง · ลากปุ่มกลม = เอียง", "Drag lights up/down · drag the dot to tilt")}</span>
       </div>
       <div className="min-h-0 lg:flex-1">{view2 === "plan"
-        ? <PlanView s={sv} r={r} selId={selExtra && isExtra(selExtra) ? selExtra : selKey} beams={beams} onShot={useShot}
+        ? <PlanView s={sv} r={r} selId={selExtra && isExtra(selExtra) ? selExtra : selKey} beams={beams} onShot={goShot}
             onSelect={(id) => { if (isExtra(id)) setSelExtra(id); else { setSelExtra(null); setSelId(id); } }}
             onMove={(id, a, d) => (isExtra(id) ? setExtra(id, { a, d }, `mx${id}`) : setItem(id, { a, d }, `mv${id}`))} onCam={(a) => set("camA", a, "cam")} onPower={(id, p) => setItem(id, { power: p }, `p${id}`)} />
         : <SideView s={sv} beams={beams} selId={selItem && isLight(selItem) ? selItem.id : s.items.find(isLight)?.id ?? null} onHeight={(id, h) => { setSelId(id); setItem(id, { h }, `h${id}`); }} onTilt={(id, t) => { setSelId(id); setItem(id, { tilt: t }, `t${id}`); }} />}</div>

@@ -17,7 +17,7 @@ import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
-import { cleanSetup, type StudioSetup } from "@/lib/studio-light";
+import { cleanSetup } from "@/lib/studio-light";
 import type { SavedView } from "@/app/api/saved-views/route";
 
 export const SETUPS_TABLE = "studio:setups";
@@ -25,14 +25,27 @@ const ACTIVE_KEY = "erp.studioLab.activeSetup.v1";
 type Row = Pick<SavedView, "id" | "label" | "config" | "owner_id" | "owner_name" | "visibility" | "description" | "updated_at">;
 const deletedAt = (r: Row) => (typeof r.config?._deleted_at === "string" ? (r.config._deleted_at as string) : null);
 /** ค่าชุดไฟเทียบกันได้ (ตัดค่าเสริม/ id ไฟ) — ไว้ดูว่าแก้แล้วยังไม่บันทึกไหม */
-const sig = (v: unknown) => { const c = cleanSetup(v); return JSON.stringify({ ...c, items: c.items.map(({ id: _id, ...rest }) => rest) }); };
+const studioSig = (v: unknown) => { const c = cleanSetup(v); return JSON.stringify({ ...c, items: c.items.map(({ id: _id, ...rest }) => rest) }); };
+/** ชนิดของที่บันทึก — เมนูเดียวกันใช้ได้ทั้งชุดไฟ (สตูดิโอ) และแผนถ่ายหนัง (โหมดหนัง) · เก็บคนละ table_id ในระบบมุมมองที่บันทึกกลาง */
+export type SetupKit = {
+  table: string; link: string; th: string; en: string; ens: string; En: string; Ens: string;
+  clean: (v: unknown) => unknown; sig: (v: unknown) => string; count: (cfg: Record<string, unknown>) => string; hintTh: string; hintEn: string;
+};
+export const STUDIO_KIT: SetupKit = {
+  table: SETUPS_TABLE, link: "setup", th: "ชุดไฟ", en: "setup", ens: "setups", En: "Setup", Ens: "Setups",
+  clean: cleanSetup, sig: studioSig,
+  count: (c) => { const n = Array.isArray(c.items) ? (c.items as { kind?: string }[]).filter((i) => i?.kind === "light").length : 0; return `${n} ${tr("ไฟ", n === 1 ? "light" : "lights")}`; },
+  hintTh: "จัดไฟให้พอใจแล้วกด", hintEn: "light the scene, then press",
+};
 const readActive = () => { try { return localStorage.getItem(ACTIVE_KEY); } catch { return null; } };
 const writeActive = (id: string | null) => { try { if (id) localStorage.setItem(ACTIVE_KEY, id); else localStorage.removeItem(ACTIVE_KEY); } catch { /* ไม่จำก็ได้ */ } };
 
-export function StudioSetupsMenu({ s, onLoad, openId }: {
-  s: StudioSetup;
+export function StudioSetupsMenu({ s, onLoad, openId, kit: K = STUDIO_KIT }: {
+  s: unknown;
+  /** ชนิดของที่บันทึก (ไม่ใส่ = ชุดไฟของสตูดิโอ) */
+  kit?: SetupKit;
   /** เปิดชุดไฟ (ผู้เรียกใส่ลงประวัติ → Ctrl+Z ย้อนได้) */
-  onLoad: (setup: StudioSetup, label: string) => void;
+  onLoad: (setup: never, label: string) => void;
   /** เปิดชุดนี้ทันทีเมื่อโหลดรายการเสร็จ (จากลิงก์ ?setup=) */
   openId?: string | null;
 }) {
@@ -49,11 +62,11 @@ export function StudioSetupsMenu({ s, onLoad, openId }: {
 
   const load = useCallback(async () => {
     try {
-      const j = await apiFetch(`/api/saved-views?table_id=${encodeURIComponent(SETUPS_TABLE)}`).then((r) => r.json());
+      const j = await apiFetch(`/api/saved-views?table_id=${encodeURIComponent(K.table)}`).then((r) => r.json());
       if (j.error) throw new Error(j.error);
       setRows((j.data ?? []) as Row[]); setState("ready");
     } catch { setState("error"); }
-  }, []);
+  }, [K.table]);
   useEffect(() => { void load(); }, [load]);
 
   const mine = (r: Row) => r.owner_id === user?.id;
@@ -65,16 +78,16 @@ export function StudioSetupsMenu({ s, onLoad, openId }: {
     trash: rows.filter((r) => deletedAt(r) && canEdit(r)),
   };
   const active = live.find((r) => r.id === activeId) ?? null;
-  const dirty = useMemo(() => !!active && sig(active.config) !== sig(s), [active, s]);
+  const dirty = useMemo(() => !!active && K.sig(active.config) !== K.sig(s), [active, s, K]);
 
   const choose = (id: string | null) => { setActiveId(id); writeActive(id); };
-  const open = (r: Row) => { choose(r.id); onLoad(cleanSetup(r.config), r.label); };
+  const open = (r: Row) => { choose(r.id); onLoad(K.clean(r.config) as never, r.label); };
   // เปิดจากลิงก์
   useEffect(() => {
     if (opened.current || !openId || state !== "ready") return;
     opened.current = true;
     const r = live.find((x) => x.id === openId);
-    if (r) open(r); else toast.error(tr("ไม่พบชุดไฟจากลิงก์ (อาจถูกลบ หรือไม่ได้แชร์ให้ทีม)", "Setup from the link wasn't found (deleted or not shared)"));
+    if (r) open(r); else toast.error(tr(`ไม่พบ${K.th}จากลิงก์ (อาจถูกลบ หรือไม่ได้แชร์ให้ทีม)`, `${K.En} from the link wasn't found (deleted or not shared)`));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, state]);
 
@@ -87,22 +100,22 @@ export function StudioSetupsMenu({ s, onLoad, openId }: {
     setBusy(true);
     try { await fn(); } catch (e) { toast.error(e instanceof Error ? e.message : tr("ทำไม่สำเร็จ", "Something went wrong")); } finally { setBusy(false); }
   };
-  const cfg = (extra?: Record<string, unknown>) => ({ ...(cleanSetup(s) as unknown as Record<string, unknown>), ...extra });
+  const cfg = (extra?: Record<string, unknown>) => ({ ...(K.clean(s) as Record<string, unknown>), ...extra });
 
   const create = (visibility: "personal" | "team", base?: Row) => run(async () => {
     const label = await askText({
-      title: base ? tr("ทำสำเนาชุดไฟ", "Duplicate setup") : visibility === "team" ? tr("บันทึกชุดไฟใหม่ (ของทีม)", "Save new setup (team)") : tr("บันทึกชุดไฟใหม่ (ของฉัน)", "Save new setup (mine)"),
+      title: base ? tr(`ทำสำเนา${K.th}`, `Duplicate ${K.en}`) : visibility === "team" ? tr(`บันทึก${K.th}ใหม่ (ของทีม)`, `Save new ${K.en} (team)`) : tr(`บันทึก${K.th}ใหม่ (ของฉัน)`, `Save new ${K.en} (mine)`),
       initial: base ? tr(`${base.label} (สำเนา)`, `${base.label} (copy)`) : "", placeholder: tr("เช่น Rembrandt ร้านกระเป๋า", "e.g. Rembrandt for the bag shop"), required: true, confirmText: tr("บันทึก", "Save"),
     });
     if (!label) return;
     const config = base ? { ...base.config, _deleted_at: undefined } : cfg();
-    const j = await call("/api/saved-views", { method: "POST", body: JSON.stringify({ table_id: SETUPS_TABLE, label: label.slice(0, 80), config, visibility: "personal", description: base?.description ?? null, actor: user?.name }) });
+    const j = await call("/api/saved-views", { method: "POST", body: JSON.stringify({ table_id: K.table, label: label.slice(0, 80), config, visibility: "personal", description: base?.description ?? null, actor: user?.name }) });
     const row = j.data as Row | null;
     if (row?.id && visibility === "team") await call(`/api/saved-views?id=${row.id}`, { method: "PATCH", body: JSON.stringify({ visibility: "team" }) });
     await load();
     if (row?.id && !base) choose(row.id);
     setTab(visibility === "team" ? "team" : "mine");
-    toast.success(tr(`บันทึกชุดไฟ "${label}" แล้ว`, `Saved setup "${label}"`));
+    toast.success(tr(`บันทึก${K.th} "${label}" แล้ว`, `Saved ${K.en} "${label}"`));
   });
   const overwrite = (r: Row) => run(async () => {
     const before = r.config;
@@ -114,7 +127,7 @@ export function StudioSetupsMenu({ s, onLoad, openId }: {
     }, { ms: 10000, label: tr("ย้อนกลับ", "Undo") });
   });
   const rename = (r: Row) => run(async () => {
-    const label = await askText({ title: tr("เปลี่ยนชื่อชุดไฟ", "Rename setup"), initial: r.label, required: true, confirmText: tr("บันทึก", "Save") });
+    const label = await askText({ title: tr(`เปลี่ยนชื่อ${K.th}`, `Rename ${K.en}`), initial: r.label, required: true, confirmText: tr("บันทึก", "Save") });
     if (!label || label === r.label) return;
     await call(`/api/saved-views?id=${r.id}`, { method: "PATCH", body: JSON.stringify({ label: label.slice(0, 80) }) });
     await load();
@@ -142,14 +155,13 @@ export function StudioSetupsMenu({ s, onLoad, openId }: {
     await load();
   });
   const copyLink = async (r: Row) => {
-    const url = `${location.origin}/misc/learn/studio?setup=${r.id}`;
+    const url = `${location.origin}/misc/learn/studio?${K.link}=${r.id}`;
     try { await navigator.clipboard.writeText(url); toast.success(r.visibility === "personal" ? tr("คัดลอกลิงก์แล้ว — ชุดนี้ยังเป็นของฉัน คนอื่นเปิดไม่ได้จนกว่าจะแชร์ทีม", "Link copied — this setup is private; others can't open it until you share it") : tr("คัดลอกลิงก์แล้ว", "Link copied")); }
     catch { toast.error(tr("คัดลอกไม่ได้", "Couldn't copy")); }
   };
 
   const iconBtn = "rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30";
   const fmt = (iso: string) => { try { return new Date(iso).toLocaleDateString(tr("th-TH", "en-GB"), { day: "numeric", month: "short" }); } catch { return ""; } };
-  const n = (r: Row) => (Array.isArray(r.config?.items) ? (r.config.items as { kind?: string }[]).filter((i) => i?.kind === "light").length : 0);
 
   return (
     <Popover align="left" panelClassName="w-[22rem] max-w-[calc(100vw-1.5rem)] py-1"
@@ -157,7 +169,7 @@ export function StudioSetupsMenu({ s, onLoad, openId }: {
         <button type="button" onClick={toggle} disabled={busy}
           className={`inline-flex h-8 max-w-[18rem] items-center gap-1.5 rounded-lg border px-2.5 text-[12px] ${isOpen ? "border-slate-400 bg-slate-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
           <Icon name="folder" />
-          <span className="truncate font-medium text-slate-800">{active ? active.label : tr("ชุดไฟของฉัน", "My setups")}</span>
+          <span className="truncate font-medium text-slate-800">{active ? active.label : tr(`${K.th}ของฉัน`, `My ${K.ens}`)}</span>
           {dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={tr("แก้แล้วยังไม่บันทึก", "Unsaved changes")} />}
           <Icon name="chevron-down" />
         </button>
@@ -171,10 +183,10 @@ export function StudioSetupsMenu({ s, onLoad, openId }: {
             ))}
           </div>
           {state === "loading" && <div className="space-y-1 py-2">{[0, 1].map((i) => <div key={i} className="h-9 animate-pulse rounded-lg bg-slate-100" />)}</div>}
-          {state === "error" && <div className="py-3 text-center text-[12px] text-rose-600">{tr("โหลดชุดไฟไม่สำเร็จ", "Couldn't load setups")} · <button type="button" className="underline" onClick={() => { setState("loading"); void load(); }}>{tr("ลองใหม่", "Retry")}</button></div>}
+          {state === "error" && <div className="py-3 text-center text-[12px] text-rose-600">{tr(`โหลด${K.th}ไม่สำเร็จ`, `Couldn't load ${K.ens}`)} · <button type="button" className="underline" onClick={() => { setState("loading"); void load(); }}>{tr("ลองใหม่", "Retry")}</button></div>}
           {state === "ready" && lists[tab].length === 0 && (
             <div className="py-3 text-center text-[12px] text-slate-400">
-              {tab === "trash" ? tr("ถังขยะว่าง", "Trash is empty") : tab === "team" ? tr("ยังไม่มีชุดไฟที่แชร์ให้ทีม", "No team setups yet") : tr("ยังไม่มีชุดไฟ — จัดไฟให้พอใจแล้วกด \"บันทึกชุดนี้\"", "No setups yet — light the scene, then press \"Save this setup\"")}
+              {tab === "trash" ? tr("ถังขยะว่าง", "Trash is empty") : tab === "team" ? tr(`ยังไม่มี${K.th}ที่แชร์ให้ทีม`, `No team ${K.ens} yet`) : tr(`ยังไม่มี${K.th} — ${K.hintTh} "บันทึกชุดนี้"`, `No ${K.ens} yet — ${K.hintEn} "Save this ${K.en}"`)}
             </div>
           )}
           {state === "ready" && lists[tab].map((r) => (
@@ -187,7 +199,7 @@ export function StudioSetupsMenu({ s, onLoad, openId }: {
                   <span className="min-w-0">
                     <span className={`block truncate ${r.id === activeId ? "font-semibold text-indigo-700" : "text-slate-800"}`}>{r.label}</span>
                     <span className="block truncate text-[10px] text-slate-400">
-                      {n(r)} {tr("ไฟ", n(r) === 1 ? "light" : "lights")} · {fmt(r.updated_at)}{!mine(r) && r.owner_name ? ` · ${tr("โดย", "by")} ${r.owner_name}` : ""}{r.id === activeId ? ` · ${tr("ใช้อยู่", "in use")}` : ""}
+                      {K.count(r.config ?? {})} · {fmt(r.updated_at)}{!mine(r) && r.owner_name ? ` · ${tr("โดย", "by")} ${r.owner_name}` : ""}{r.id === activeId ? ` · ${tr("ใช้อยู่", "in use")}` : ""}
                     </span>
                   </span>
                 </button>
@@ -211,7 +223,7 @@ export function StudioSetupsMenu({ s, onLoad, openId }: {
           ))}
           <div className="my-1 border-t border-slate-100" />
           <div className="flex flex-wrap gap-1.5 py-1">
-            <button type="button" disabled={busy} onClick={() => { close(); void create("personal"); }} className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 text-[12px] text-white hover:bg-indigo-700 disabled:opacity-50"><Icon name="add" /> {tr("บันทึกชุดนี้", "Save this setup")}</button>
+            <button type="button" disabled={busy} onClick={() => { close(); void create("personal"); }} className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 text-[12px] text-white hover:bg-indigo-700 disabled:opacity-50"><Icon name="add" /> {tr("บันทึกชุดนี้", `Save this ${K.en}`)}</button>
             {canShare && <button type="button" disabled={busy} onClick={() => { close(); void create("team"); }} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="users" /> {tr("บันทึกเป็นของทีม", "Save for the team")}</button>}
           </div>
           {active && dirty && <p className="pb-1.5 text-[11px] text-amber-700">{tr(`แก้ "${active.label}" แล้วยังไม่บันทึก — กดปุ่มบันทึกทับที่ชื่อชุด`, `"${active.label}" has unsaved changes — use the save icon on its row`)}</p>}
