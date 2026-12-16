@@ -35,12 +35,8 @@ import { StatusPanel, UNIT, statusRuleCount, statusRules } from "@/components/ta
 import { useReviewFlowBadge } from "@/components/task-workflow/review-flow-card";
 import { FlowRuleRows, wfRuleItems } from "@/components/task-workflow/rule-rows";
 import { BuiltinAlerts, useBuiltinAlertState } from "@/components/task-workflow/builtin-alerts";
-import { AllSystemAlerts } from "@/components/task-workflow/all-alerts";
 import { builtinLineBoxes } from "@/lib/builtin-alerts";
 import { useRuleToggles } from "@/components/flow-map/steps/step-popup";
-import { AlertRulePopup } from "@/components/flow-map/steps/alert-popup";
-import { ChainRulePopup } from "@/components/flow-map/steps/chain-popup";
-import { FlowStepRules } from "@/components/flow-map/steps/rules";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { TASKS_SETTINGS_PERM } from "@/lib/creative-perms";
 import { FLOW_NODES } from "@/lib/flow-map";
@@ -49,10 +45,17 @@ import type { EvDoc } from "@/lib/doc-events";
 import type { FlowRule } from "@/lib/flow-steps";
 import { PlanScopeList, type PlanScopeStore } from "@/components/team-plan/scope-list";
 import { PlanTray, type TrayTab } from "@/components/team-plan/plan-tray";
-import { PlanEditModal } from "@/components/team-plan/edit-modal";
 import { listPlanItems, patchPlanItem } from "@/lib/team-plan-client";
 import { EV_DOCS } from "@/lib/doc-events";
 import { dueLabel, isOverdue, isPlanDone, planTargetOf, type PlanItem } from "@/lib/team-plan";
+import dynamic from "next/dynamic";
+
+// ป๊อป/แผงที่เปิดเมื่อกดเท่านั้น → โหลดตอนเปิด (ตัวแก้กฎแจ้งเตือนดึงตัวแก้การ์ด Discord/รูป GIF/ตัวเลือกข้อมูล ~หลายร้อย KB)
+const AllSystemAlerts = dynamic(() => import("@/components/task-workflow/all-alerts").then((m) => m.AllSystemAlerts), { ssr: false });
+const AlertRulePopup = dynamic(() => import("@/components/flow-map/steps/alert-popup").then((m) => m.AlertRulePopup), { ssr: false });
+const ChainRulePopup = dynamic(() => import("@/components/flow-map/steps/chain-popup").then((m) => m.ChainRulePopup), { ssr: false });
+const FlowStepRules = dynamic(() => import("@/components/flow-map/steps/rules").then((m) => m.FlowStepRules), { ssr: false });
+const PlanEditModal = dynamic(() => import("@/components/team-plan/edit-modal").then((m) => m.PlanEditModal), { ssr: false });
 
 type Flow = "task" | "post" | "pt";
 const isFlow = (v: string | null): v is Flow => v === "task" || v === "post" || v === "pt";

@@ -556,3 +556,9 @@ export const CHAIN_TEMPLATES: ChainTemplate[] = [
 ];
 /** แบบสำเร็จที่ใช้กับเอกสารนี้ได้ (เฉพาะที่ผ่าน chainProblems) */
 export const templatesFor = (doc: EvDoc): ChainTemplate[] => CHAIN_TEMPLATES.filter((x) => (!x.docs || x.docs.includes(doc)) && (x.id !== "overdue_task" || EV_DOCS[doc].dueCols.length > 0));
+
+/** ลิงก์ไปหน้าตั้งค่าอัตโนมัติ (เบา — หน้าที่แค่ต้องการลิงก์ไม่ต้องโหลดป๊อปกฎ) */
+export const automationHref = (doc?: EvDoc, rule?: string) => {
+  const q = [doc ? `doc=${doc}` : "", rule && rule !== "new" ? `rule=${rule}` : ""].filter(Boolean).join("&");
+  return `/master/automation${q ? `?${q}` : ""}`;
+};

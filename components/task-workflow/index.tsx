@@ -14,22 +14,26 @@ import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { ScrollTabs } from "@/components/scroll-tabs";
-import { LineRefBotSettings, LineRefInbox } from "./line-ref-bot";
 import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { statusColor } from "@/lib/creative-status-colors";
-import { templatesFor, type ChainRule } from "@/lib/automation-chain";
+import { automationHref, templatesFor, type ChainRule } from "@/lib/automation-chain";
 import type { EvDoc } from "@/lib/doc-events";
 import { stepRules } from "@/lib/flow-step-about";
 import { TW_SETTINGS_HREF, TW_STEP, layoutStatuses, twItemHref, twLabel, type TwData, type TwFlow, type TwStatus, type TwTask } from "@/lib/task-workflow";
 import { useFlowSteps } from "@/components/flow-map/steps/use-flow-steps";
 import { StepRulesTab } from "@/components/flow-map/steps/step-popup";
-import { ChainRulePopup, automationHref } from "@/components/flow-map/steps/chain-popup";
 import { FlowInbox } from "@/components/flow-map/steps/inbox";
 import { ReviewFlowCard, useReviewFlowBadge } from "./review-flow-card";
 import { BuiltinAlerts } from "./builtin-alerts";
 import { CH, ruleLine } from "@/components/flow-map/steps";
+import dynamic from "next/dynamic";
+
+// แท็บ/ป๊อปที่เปิดเมื่อกดเท่านั้น → โหลดตอนเปิด (หน้าแคนวาส /tasks/workflow เบาลง)
+const LineRefBotSettings = dynamic(() => import("./line-ref-bot").then((m) => m.LineRefBotSettings), { ssr: false });
+const LineRefInbox = dynamic(() => import("./line-ref-bot").then((m) => m.LineRefInbox), { ssr: false });
+const ChainRulePopup = dynamic(() => import("@/components/flow-map/steps/chain-popup").then((m) => m.ChainRulePopup), { ssr: false });
 
 const fmt = (n: number) => n.toLocaleString("th-TH");
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`);

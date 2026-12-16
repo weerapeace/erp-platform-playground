@@ -12,6 +12,8 @@
  */
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
+
 import { ERPModal } from "@/components/modal";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
@@ -26,13 +28,15 @@ import { BUILTIN_AUTOMATIONS, actionLabel, chainLoop, chainProblems, condLabel, 
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { useToast } from "@/components/toast";
 import type { EvDoc } from "@/lib/doc-events";
-import { ChainRulePopup } from "./chain-popup";
 import { FlowInternalNotes, type useFlowNotes } from "../notes";
 import { FlowRequestBox, type useFlowBasket } from "../request";
 import type { FlowStepsApi } from "./use-flow-steps";
 import { FlowStepRules } from "./rules";
-import { AlertRulePopup } from "./alert-popup";
 import { stepLook } from "./step-look";
+
+// ป๊อปแก้กฎเปิดเมื่อกดเท่านั้น → โหลดตอนเปิด
+const AlertRulePopup = dynamic(() => import("./alert-popup").then((m) => m.AlertRulePopup), { ssr: false });
+const ChainRulePopup = dynamic(() => import("./chain-popup").then((m) => m.ChainRulePopup), { ssr: false });
 
 type Health = Parameters<typeof FlowRequestBox>[0]["health"];
 type Count = { text: string; n: number | null; bad: boolean; label?: string };

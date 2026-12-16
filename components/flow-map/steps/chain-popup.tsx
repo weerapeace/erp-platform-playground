@@ -13,10 +13,8 @@ import { ChainRules } from "@/components/automation/chain-rules";
 import type { EvDoc } from "@/lib/doc-events";
 import type { FlowStepsApi } from "./use-flow-steps";
 
-export const automationHref = (doc?: EvDoc, rule?: string) => {
-  const q = [doc ? `doc=${doc}` : "", rule && rule !== "new" ? `rule=${rule}` : ""].filter(Boolean).join("&");
-  return `/master/automation${q ? `?${q}` : ""}`;
-};
+import { automationHref } from "@/lib/automation-chain";
+export { automationHref };
 
 /** rule = id ของกฎ หรือ "new" (กฎใหม่ เลือกเอกสารของขั้นไว้ให้) */
 export function ChainRulePopup({ rule, doc, api, onClose }: { rule: string; doc?: EvDoc; api: FlowStepsApi; onClose: () => void }) {

@@ -7,6 +7,8 @@
  *   ใช้ที่: /tasks/workflow (แผงขวาของแคนวาส) · ห้ามใช้: หน้าแผนงานเต็ม → TeamPlanBoard
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import dynamic from "next/dynamic";
+
 import Link from "next/link";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -14,7 +16,8 @@ import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
 import { createPlanItem, deletePlanItem, listPlanItems, patchPlanItem } from "@/lib/team-plan-client";
 import { PRIORITY_META, isOverdue, isPlanDone, linkedHref, planTargetOf, type PlanItem, type Priority } from "@/lib/team-plan";
-import { PlanEditModal } from "./edit-modal";
+
+const PlanEditModal = dynamic(() => import("./edit-modal").then((m) => m.PlanEditModal), { ssr: false });
 
 export type PlanScopeTarget = { id: string; label: string };
 /** ข้อมูลแผนงานที่หน้าแม่ถือเอง (แชร์กับแคนวาส — ติ๊กที่ไหนก็ตรงกัน) · ไม่ส่ง = โหลดเอง */

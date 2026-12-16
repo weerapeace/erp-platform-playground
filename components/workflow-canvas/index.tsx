@@ -29,7 +29,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as RDE, type MutableRefObject, type PointerEvent as RPE, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { Icon, useIconSettings } from "@/components/icon";
-import { IconPickerModal } from "@/components/icon/icon-picker-modal";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { BoardFullscreenButton, BoardToolbox, type BoardTool, type BoardToolGroup } from "@/components/board-kit";
@@ -57,6 +56,7 @@ import { WF_FLOW_MAX_EDGES, WF_FLOW_MAX_NODES, WF_INK_COLORS, thinInk, inkBounds
 import { FlowEditPanel, FlowEdgesSvg, FlowInlineEdit, FlowItemView, InkSvg, WF_FX_CSS } from "./flow-layer";
 
 // ชิ้นของกระดานวาดกลาง (โหลดตอนกดเท่านั้น)
+const IconPickerModal = dynamic(() => import("@/components/icon/icon-picker-modal").then((m) => m.IconPickerModal), { ssr: false });
 const ShapePalette = dynamic(() => import("@/components/flowchart-board/shape-palette").then((m) => m.ShapePalette), { ssr: false });
 const AppIconModal = dynamic(() => import("@/components/flowchart-board/app-icon-modal").then((m) => m.AppIconModal), { ssr: false });
 const StoragePlaceModal = dynamic(() => import("@/components/flowchart-board/place-modal").then((m) => m.StoragePlaceModal), { ssr: false });
