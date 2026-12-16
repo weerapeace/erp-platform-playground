@@ -25,7 +25,16 @@ const COLOR: Record<Tone, { ring: string; tint: string }> = {
   amber: { ring: "rgba(217,119,6,0.85)", tint: "rgba(245,158,11,0.12)" },
 };
 
-export function ScreenFlash({ pulse }: { pulse: FlashPulse | null }) {
+/** สีตอนยิงของคนนี้ (หน้าตาของฉัน → แอปนี้ · ชุดตาบอดสี/เลือกเอง) — ไม่ส่ง = เขียว/แดง/เหลืองเดิม */
+export type FlashColors = { ok: string; bad: string; warn: string };
+const rgba = (hex: string, a: number) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+};
+
+export function ScreenFlash({ pulse, colors }: { pulse: FlashPulse | null; colors?: FlashColors }) {
   const [on, setOn] = useState(false);
   useEffect(() => {
     if (!pulse) return;
@@ -34,9 +43,11 @@ export function ScreenFlash({ pulse }: { pulse: FlashPulse | null }) {
     return () => window.clearTimeout(t);
   }, [pulse]);
   if (!pulse) return null;
-  const c = COLOR[pulseTone(pulse.kind)];
+  const tone = pulseTone(pulse.kind);
+  const hex = colors ? (tone === "green" ? colors.ok : tone === "red" ? colors.bad : colors.warn) : null;
+  const c = hex && rgba(hex, 0.88) ? { ring: rgba(hex, 0.88)!, tint: rgba(hex, tone === "red" ? 0.18 : 0.11)! } : COLOR[tone];
   return (
-    <div aria-hidden className="pointer-events-none fixed inset-0 z-[70] transition-opacity duration-300"
+    <div aria-hidden data-pk-keep-color className="pointer-events-none fixed inset-0 z-[70] transition-opacity duration-300"
       style={{ opacity: on ? 1 : 0, boxShadow: `inset 0 0 0 10px ${c.ring}`, background: c.tint }} />
   );
 }

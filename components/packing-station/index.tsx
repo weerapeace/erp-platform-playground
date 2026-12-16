@@ -50,6 +50,8 @@ import { OrderTimeCell } from "./pack-pics";
 import { playPackSound, setPackMasterVolume, type PackSound } from "./sounds";
 import { usePackSoundBank } from "./sound-bank";
 import { ScreenFlash, vibrateFor, type FlashPulse } from "./screen-flash";
+import { openMyLook, useMyLook, useMyLookSection } from "@/components/my-look/store";
+import { flashColors, setSectionField } from "@/lib/my-look";
 import { CamScanFab } from "./cam-scan-fab";
 import { PhoneModeSheet, ModeChip, PairPcModal, PcPairBadge, GunBadge, GunTestCard } from "./phone-modes";
 import { RemotePhone } from "./remote-phone";
@@ -190,7 +192,18 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const busyRef = useRef(false);
   const isPhone = useMediaQuery("(max-width: 1023px)");
   const soundBank = usePackSoundBank();                              // ชุดเสียงกลาง (ใช้ร่วมทุกโต๊ะ)
-  useEffect(() => { setPackMasterVolume(settings.soundVolume); }, [settings.soundVolume]);
+  // หน้าตาของฉัน → แอปนี้ (ตามคน ทุกเครื่อง · lib/my-look "packing"): สีตอนยิง · ความดังของฉัน · ขนาดรูป · พื้นมืด · โชว์กล้อง/บรรจุภัณฑ์
+  const look = useMyLookSection("packing");
+  const { me: myLook, setMe: setMyLook } = useMyLook();
+  const lookFlash = useMemo(() => flashColors(look), [look]);
+  useEffect(() => { setPackMasterVolume(settings.soundVolume * (Number(look.volume ?? 100) / 100)); }, [settings.soundVolume, look.volume]);
+  // พื้นมืด: กลับสีทั้งหน้า (รูป/วิดีโอ/สีตอนยิงกลับคืน) — เฉพาะตอนอยู่หน้าแพ็ค
+  useEffect(() => {
+    if (!look.dark) return;
+    const root = document.documentElement;
+    root.setAttribute("data-pk-dark", "");
+    return () => root.removeAttribute("data-pk-dark");
+  }, [look.dark]);
   const [pulse, setPulse] = useState<FlashPulse | null>(null);        // ไฟเต็มจอ (ข้อเสนอ 4 รอบมือถือ)
   const [lastScanAt, setLastScanAt] = useState<number | null>(null); // แถบสถานะ: เครื่องสแกนยิงล่าสุดเมื่อไหร่
   const [manualOpen, setManualOpen] = useState(false);               // มือถือ: ช่องพิมพ์เลขซ่อนหลังปุ่ม "พิมพ์เอง" (ไม่เด้งคีย์บอร์ด)
@@ -867,7 +880,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   // ── กล้อง: มีกล้อง = ภาพสด · ไม่ใช้/เสีย = แถบเหลืองเล็ก แพ็คต่อได้ (ข้อเสนอ 5) ──
   const camera = (
     <>
-      <div className={`relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900 ${camOk || (camScanOnly && rec.status === "on") || ((settings.record || camScanOnly) && rec.status === "starting") ? "" : "hidden"}`}>
+      <div className={`relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900 ${camOk || (camScanOnly && rec.status === "on") || ((settings.record || camScanOnly) && rec.status === "starting") ? "" : "hidden"} ${look.showCam === false ? "pointer-events-none fixed -left-[9999px] top-0 w-72 opacity-0" : ""}`}>
         <video ref={rec.videoRef} className="hidden" muted playsInline />
         <canvas ref={rec.canvasRef} className="block aspect-video max-h-[28vh] w-full object-contain lg:max-h-none" />
         {rec.status === "starting" && <div className="absolute inset-0 grid place-items-center text-sm text-slate-200">{t("กำลังเปิดกล้อง…", "Starting camera…")}</div>}
@@ -948,6 +961,9 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
             <Icon name="test" /> {trialBusy ? t("กำลังเตรียมออเดอร์ตัวอย่าง…", "Preparing sample orders…") : t("เข้าโหมดทดลอง", "Enter trial mode")}
           </button>
         )}
+        <button type="button" onClick={() => openMyLook("app")} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50" title={t("แต่งหน้าแพ็คของฉัน: สีตอนยิง เสียง ขนาดรูป พื้นมืด", "My packing look: scan colours, sound, image size, dark")}>
+          <Icon value="i:palette" /> {t("หน้าตาของฉัน", "My look")}
+        </button>
         <Link href="/print/packing-cards" target="_blank" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50">
           <Icon name="print" /> {t("พิมพ์การ์ดคำสั่ง", "Print command cards")}
         </Link>
@@ -974,7 +990,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       {tab === "summary" && <PackSummaryTab onOpenClip={(orderNo) => { setClipsQuery(orderNo); setTab("clips"); }} />}
 
       {tab === "station" && !remotePhone && <StationStatus lastScanAt={lastScanAt} record={settings.record} camStatus={rec.status} recording={rec.recording} elapsed={rec.elapsed} awake={awake} station={settings.station} />}
-      {tab === "station" && <ScreenFlash pulse={pulse} />}
+      {tab === "station" && <ScreenFlash pulse={pulse} colors={lookFlash} />}
       {/* 📷 มือถือ: ปุ่มลอยยิงด้วยกล้อง (2026-12-16 ข้อเสนอ 1) — ใช้กล้องตัวที่อัดคลิป · ไม่โชว์ตอนเปิดช่องพิมพ์ */}
       {/*   แบบ C (เครื่องยิง) / แบบ A (จอเครื่องยิง) ไม่ต้องใช้ปุ่มนี้ · แบบ B = เปิด/ปิดการอ่านอย่างเดียว ไม่เปิดอัดคลิป */}
       {tab === "station" && isPhone && !manualOpen && (pm === "" || pm === "camera") && (
@@ -1062,7 +1078,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                 )}
 
                 {active && <RiskyBuyerBanner risk={activeRisk} className="text-base" />}
-                {active && <OrderPanel a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")} boxes={boxes} showPack={settings.showPackaging} onTogglePack={(v) => updateSettings({ ...settings, showPackaging: v })} onManual={(key) => setManualFor(key)} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} onGiftTick={giftTick} onGiftSkip={giftSkip} onGiftUnskip={giftUnskip} />}
+                {active && <OrderPanel a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")} boxes={boxes} showPack={!!look.showPack} imgSize={String(look.imgSize ?? "m")} onTogglePack={(v) => setMyLook(setSectionField(myLook, "packing", "showPack", v))} onManual={(key) => setManualFor(key)} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} onGiftTick={giftTick} onGiftSkip={giftSkip} onGiftUnskip={giftUnskip} />}
                 {active && isPhone && !manualOpen && (
                   <div className="grid grid-cols-2 gap-2">
                     <button type="button" onClick={undoLast} disabled={!active.history.length} className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-2.5 text-sm disabled:opacity-40"><Icon name="back" /> {t("ย้อนการยิง", "Undo scan")}</button>
@@ -1123,8 +1139,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 }
 
 // ── แผงออเดอร์ที่กำลังแพ็ค ──
-function OrderPanel({ a, special, station, onAck, boxes, showPack, onTogglePack, onManual, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
-  a: Active; special: SpecialItem[]; station: string; onAck: () => void; boxes: BoxSize[]; showPack: boolean; onTogglePack: (v: boolean) => void; onManual: (key: string) => void; onMinus: (key: string) => void; onBox: (name: string) => void; onUndoLast: () => void; onClose: () => void;
+function OrderPanel({ a, special, station, onAck, boxes, showPack, imgSize, onTogglePack, onManual, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
+  a: Active; special: SpecialItem[]; station: string; onAck: () => void; boxes: BoxSize[]; showPack: boolean; imgSize: string; onTogglePack: (v: boolean) => void; onManual: (key: string) => void; onMinus: (key: string) => void; onBox: (name: string) => void; onUndoLast: () => void; onClose: () => void;
   onGiftTick: (key: string, pick: string | null) => void; onGiftSkip: (key: string, reason: string) => void; onGiftUnskip: (key: string) => void;
 }) {
   const t = useT();
@@ -1219,7 +1235,7 @@ function OrderPanel({ a, special, station, onAck, boxes, showPack, onTogglePack,
             const img = r2ImageUrl(l.info.image_key, 160);
             return (
               <li key={l.key} className={`flex items-center gap-3 px-3 py-2 ${done ? "bg-emerald-50" : ""}`}>
-                <HoverImage url={img ? r2ImageUrl(l.info.image_key, 480) : null} size={56} previewSize={300} rounded="rounded-lg" />
+                <HoverImage url={img ? r2ImageUrl(l.info.image_key, 480) : null} size={imgSize === "s" ? 40 : imgSize === "l" ? 84 : 56} previewSize={imgSize === "l" ? 360 : 300} rounded="rounded-lg" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-slate-900">{l.info.name}</p>
                   <p className="truncate text-xs text-slate-500">

@@ -20,6 +20,9 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { ThemePreview } from "@/components/erp-theme/preview";
 import { paletteFromImageKey } from "@/components/erp-theme/palette-from-image";
 import { ThemeAssignPanel } from "@/components/erp-theme/assign-panel";
+import dynamic from "next/dynamic";
+// แท็บ "แต่งเองของพนักงาน" (หน้าตาของฉัน · ธีมกลางเฟส 5) — โหลดตอนเปิดแท็บ
+const MyLookTeamPanel = dynamic(() => import("@/components/my-look/team-panel").then((m) => m.MyLookTeamPanel), { ssr: false });
 import { Popover } from "@/components/popover";
 import {
   DEFAULT_THEME_CONFIG, THEME_PRESETS, mergeThemeConfig, normalizeThemeConfig, presetConfig, type ErpThemeConfig,
@@ -42,17 +45,18 @@ export default function ThemesPage() {
   const router = useRouter();
   const [trash, setTrash] = useState(false);
   // แท็บ: คลังธีม | แอปใช้ธีมไหน (?tab=apps&app=<key> มาจากปุ่มทางลัดในหน้าตั้งค่าแอป)
-  const [tab, setTabState] = useState<"library" | "apps">("library");
+  const [tab, setTabState] = useState<"library" | "apps" | "personal">("library");
   const [focusApp, setFocusApp] = useState<string | null>(null);
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     if (sp.get("tab") === "apps") setTabState("apps");
+    if (sp.get("tab") === "personal") setTabState("personal");
     setFocusApp(sp.get("app"));
   }, []);
-  const setTab = (t: "library" | "apps") => {
+  const setTab = (t: "library" | "apps" | "personal") => {
     setTabState(t);
     const u = new URL(window.location.href);
-    if (t === "apps") u.searchParams.set("tab", "apps"); else { u.searchParams.delete("tab"); u.searchParams.delete("app"); }
+    if (t === "apps" || t === "personal") u.searchParams.set("tab", t); else { u.searchParams.delete("tab"); u.searchParams.delete("app"); }
     window.history.replaceState(null, "", u.toString());
   };
   const [rows, setRows] = useState<ThemeRow[] | null>(null);
@@ -132,13 +136,13 @@ export default function ThemesPage() {
         </div>
 
         <div className="flex gap-1 mb-4 border-b border-slate-200">
-          {([["library", "คลังธีม"], ["apps", "แอปใช้ธีมไหน"]] as const).map(([k, l]) => (
+          {([["library", "คลังธีม"], ["apps", "แอปใช้ธีมไหน"], ["personal", "แต่งเองของพนักงาน"]] as const).map(([k, l]) => (
             <button key={k} type="button" onClick={() => setTab(k)}
               className={`h-9 px-3 -mb-px border-b-2 text-sm ${tab === k ? "border-blue-600 text-blue-700 font-medium" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{l}</button>
           ))}
         </div>
 
-        {tab === "apps" ? <ThemeAssignPanel focusApp={focusApp} /> : (<>
+        {tab === "personal" ? <MyLookTeamPanel /> : tab === "apps" ? <ThemeAssignPanel focusApp={focusApp} /> : (<>
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อธีม…" className="h-9 flex-1 min-w-[180px] rounded-lg border border-slate-200 px-3 text-sm" />
           <button type="button" onClick={() => setTrash((v) => !v)} className={`h-9 px-3 rounded-lg border text-sm inline-flex items-center gap-1.5 ${trash ? "bg-slate-800 text-white border-slate-800" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>

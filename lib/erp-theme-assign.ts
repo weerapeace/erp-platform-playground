@@ -17,6 +17,9 @@ export const isThemeScope = (s: unknown): s is string =>
 export type ActiveThemes = {
   company: { theme_id: string; config: ErpThemeConfig } | null;
   apps: Record<string, { theme_id: string; config: ErpThemeConfig }>;
+  /** ทุกธีมที่เผยแพร่ — ให้แต่ละคนเลือกเองใน "หน้าตาของฉัน" (เฟส 5 · lib/my-look) */
+  catalog?: { id: string; name: string }[];
+  library?: Record<string, ErpThemeConfig>;
 };
 export const EMPTY_ACTIVE: ActiveThemes = { company: null, apps: {} };
 

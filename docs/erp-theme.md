@@ -247,3 +247,6 @@
 - **เข้าหน้า:** `data-tm-enter` = fade / up / zoom / blur (ค่าเดิม "1" = fade) · ThemeApplier ใส่ `.tm-enter` ที่ `[data-tm-page]` ตอนเปลี่ยนหน้าแล้วถอดภายใน 0.9 วิ · ⚠️ แบบ up/zoom/blur ใช้ transform/filter ชั่วครู่ — ป๊อปที่เปิดภายในครึ่งวินาทีแรกหลังเปลี่ยนหน้าอาจขยับนิดหน่อย
 - **อนุภาค:** `components/erp-theme/particles.tsx` (ThemeParticles · ของกลาง ใช้ทั้งพรีวิวและหน้าจริง) · หน้าจริง = fixed หลังเนื้อหา (เห็นตามช่องว่าง) · `themeEffects().particles` = null บนมือถือ/ปิดแอนิเมชัน · ไม่พิมพ์ออกกระดาษ
 - **ป้ายด่วน:** `URGENT_STATUSES` ใน `lib/status-config` (submitted · waiting_approval · pending · waiting · low_stock) → StatusBadge กลาง (components/data-table) ติด `data-tm-urgent` · ธีมใส่ `data-tm-fx-badge` + `--tm-anim-badge` · วงสีเหลืองอำพัน (สีป้ายยังล็อก) · ป้ายที่หน้าเขียนเองยังไม่ขยับ (ติด `data-tm-urgent` เองได้)
+
+## เฟส 5 — หน้าตาของฉัน (แต่งรายคน · 2026-12-16)
+แต่ละคนเลือกธีม (คลัง + สำเร็จรูป · แยกต่อแอปได้) · ขนาดตัวอักษร · แอนิเมชัน · ส่วนของแอป — ลำดับธีม: ของฉัน → แอป → บริษัท · ค่าทีม/ล็อกที่ `/admin/themes?tab=personal` · รายละเอียด `docs/my-look.md`

@@ -20,10 +20,13 @@ const emit = () => subs.forEach((f) => f());
 
 function clean(raw: unknown): ActiveThemes | null {
   if (!raw || typeof raw !== "object") return null;
-  const r = raw as { company?: { theme_id: string; config: unknown } | null; apps?: Record<string, { theme_id: string; config: unknown }> };
+  const r = raw as { company?: { theme_id: string; config: unknown } | null; apps?: Record<string, { theme_id: string; config: unknown }>; catalog?: { id: string; name: string }[]; library?: Record<string, unknown> };
   const apps: ActiveThemes["apps"] = {};
   for (const [k, v] of Object.entries(r.apps ?? {})) if (v?.theme_id) apps[k] = { theme_id: v.theme_id, config: normalizeThemeConfig(v.config) };
-  return { company: r.company?.theme_id ? { theme_id: r.company.theme_id, config: normalizeThemeConfig(r.company.config) } : null, apps };
+  const library: Record<string, ReturnType<typeof normalizeThemeConfig>> = {};
+  for (const [k, v] of Object.entries(r.library ?? {})) library[k] = normalizeThemeConfig(v);
+  const catalog = Array.isArray(r.catalog) ? r.catalog.filter((c) => c && typeof c.id === "string").map((c) => ({ id: c.id, name: String(c.name ?? "") })) : [];
+  return { company: r.company?.theme_id ? { theme_id: r.company.theme_id, config: normalizeThemeConfig(r.company.config) } : null, apps, catalog, library };
 }
 
 function readCache() {

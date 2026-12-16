@@ -1,7 +1,8 @@
 "use client";
 /**
  * ThemeApplier (ธีมกลาง ERP เฟส 3–4) — ทาธีมของแอปที่เปิดอยู่ลงทั้งหน้า
- *   ลำดับ: ธีมของแอป → ธีมบริษัท → ไม่มี (ล้างทุกอย่าง = หน้าตาเดิม)
+ *   ลำดับ: ธีมที่เลือกเองใน "หน้าตาของฉัน" (เฟส 5 · lib/my-look) → ธีมของแอป → ธีมบริษัท → ไม่มี (ล้างทุกอย่าง = หน้าตาเดิม)
+ *   + ขนาดตัวอักษร/ปุ่มของคน (font-size ที่ <html>) + แอนิเมชันตามคน (ซิงก์กับ motion-pref ในเครื่อง)
  *   - ตัวแปร --tm-* ที่ <html> (สี ฟอนต์ ไล่สี แถบบน) → ป๊อปอัป/ลิ้นชักที่ลอยออกนอกกล่องได้สีเดียวกัน
  *   - attr data-tm-* ที่ <html> → CSS ใน app/globals.css "ธีมกลาง เฟส 4" (ปุ่มหลักไล่สี/แสงวิ่ง · แถบบน · เมนูข้าง · แถวตาราง · เข้าหน้า)
  *   - วาดชั้นพื้นหลังทั้งหน้า (fixed หลังเนื้อหา) + มาสคอตมุมขวาล่าง (กดทะลุได้)
@@ -18,7 +19,10 @@ import { themeForApp } from "@/lib/erp-theme-assign";
 import { CARD_SELECTOR, EFFECT_ATTRS, themeEffects, type ThemeEffects, type ThemeLayer } from "@/lib/erp-theme-effects";
 import { ensureThemeFonts, useActiveThemes } from "./active-themes";
 import { ThemeParticles } from "./particles";
-import { useIsMobileScreen, useMotionPref } from "./motion-pref";
+import { getUserMotionOff, setUserMotionOff, useIsMobileScreen, useMotionPref } from "./motion-pref";
+import { useMyLook } from "@/components/my-look/store";
+import { MyLookHost } from "@/components/my-look/host";
+import { configForPick, setGlobal, themePickFor } from "@/lib/my-look";
 
 let appliedVars: string[] = [];
 
@@ -27,11 +31,14 @@ export function useThemeEffects(appKey: string | null | undefined): { cfg: ErpTh
   const active = useActiveThemes();
   const mobile = useIsMobileScreen();
   const motion = useMotionPref();
-  const cfg = themeForApp(active, appKey ?? null);
+  const { me, team } = useMyLook();
+  // หน้าตาของฉัน: ธีมที่คนนี้เลือกเอง (เฉพาะแอปนี้ → ทุกแอป · ล็อกโดยทีม = ค่าทีม) ชนะธีมของแอป/บริษัท
+  const personal = configForPick(themePickFor(me, team, appKey ?? null), active?.library);
+  const cfg = personal ?? themeForApp(active, appKey ?? null);
   const sig = cfg ? JSON.stringify(cfg) : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const fx = useMemo(() => themeEffects(cfg, { mobile, motionOff: motion !== "on" }), [sig, mobile, motion]);
-  const scope = !cfg ? null : appKey && active?.apps[appKey] ? `app:${appKey}` : "company";
+  const scope = !cfg ? null : personal ? "me" : appKey && active?.apps[appKey] ? `app:${appKey}` : "company";
   return { cfg, fx, scope };
 }
 
@@ -46,6 +53,28 @@ export function layerStyle(l: ThemeLayer): React.CSSProperties {
 export function ThemeApplier({ appKey, decor = true }: { appKey: string | null | undefined; decor?: boolean }) {
   const { cfg, fx, scope } = useThemeEffects(appKey);
   const pathname = usePathname();
+  const { me, team, setMe, global } = useMyLook();
+
+  // หน้าตาของฉัน: ขนาดตัวอักษร/ปุ่ม (ทั้งหน้าขยายตาม rem)
+  useEffect(() => {
+    const root = document.documentElement;
+    if (root.dataset.themePreview === "1") return;
+    root.style.fontSize = global.size === 100 ? "" : `${global.size}%`;
+  }, [global.size]);
+
+  // แอนิเมชันตามคน (ข้อ 3): ค่าในบัญชี (หรือค่าทีม/ค่าเริ่ม) ชนะ → ซิงก์ลงเครื่อง (motion-pref เดิมทุกจุดใช้ต่อได้)
+  //   ย้ายครั้งเดียว: เครื่องเคยปิดไว้แต่บัญชียังไม่ตั้ง → รอโหลดค่าบัญชี 3 วิ แล้วย้ายค่าเครื่องขึ้นบัญชี (จำว่าย้ายแล้ว — กดคืนค่าภายหลังไม่ย้ายซ้ำ)
+  useEffect(() => {
+    const MIGRATED = "erp-my-look-motion-migrated";
+    const migrated = () => { try { return localStorage.getItem(MIGRATED) === "1"; } catch { return true; } };
+    const markMigrated = () => { try { localStorage.setItem(MIGRATED, "1"); } catch { /* ข้าม */ } };
+    const sync = (m: "on" | "off") => { if ((m === "off") !== getUserMotionOff()) setUserMotionOff(m === "off"); };
+    const mine = team.locks.includes("global.motion") ? global.motion : me.global.motion;
+    if (mine) { sync(mine); markMigrated(); return; }
+    if (migrated() || !getUserMotionOff()) { markMigrated(); sync(global.motion); return; }
+    const t = setTimeout(() => { if (!me.global.motion && getUserMotionOff()) setMe(setGlobal(me, "motion", "off")); markMigrated(); }, 3000);
+    return () => clearTimeout(t);
+  }, [me, team, global.motion, setMe]);
   const sig = cfg ? JSON.stringify(cfg) + JSON.stringify(fx.attrs) : "";
 
   useEffect(() => {
@@ -119,9 +148,12 @@ export function ThemeApplier({ appKey, decor = true }: { appKey: string | null |
     return () => document.removeEventListener("pointerdown", onDown);
   }, [rippleOn, decor]);
 
-  if (!decor || !cfg) return null;
+  // ตัวเปิดแผงหน้าตาของฉัน (ทุกหน้าที่มีตัวทาธีม · ไม่มีธีมก็เปิดได้)
+  const host = <MyLookHost appKey={appKey ?? null} />;
+  if (!decor || !cfg) return host;
   return (
     <>
+      {host}
       {fx.page && <div aria-hidden className="tm-page-layer" style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none", ...layerStyle(fx.page) }} />}
       {fx.particles && <ThemeParticles kind={fx.particles.kind} color={fx.particles.color} speed={fx.particles.speed} fixed />}
       {fx.mascot && (

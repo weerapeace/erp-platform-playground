@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useAuth, usePermission, roleLabel, roleColor } from "@/components/auth";
 import { Icon } from "@/components/icon";
-import { setUserMotionOff, useMotionPref } from "@/components/erp-theme/motion-pref";
+import { openMyLook } from "@/components/my-look/store";
 import { LangToggle, useT } from "@/components/i18n";
 import { openPipWindow, pipSupported } from "@/components/pip-window";
 import { DEPLOY_PIP_SIZE } from "@/lib/deploy-queue";
@@ -23,7 +23,6 @@ import { ThemeSync } from "@/components/theme-sync";
 import { SecurityDevices } from "@/components/security-devices";
 import { ERPModal } from "@/components/modal";
 import { KeyboardShortcutsModal } from "@/components/keyboard-shortcuts";
-import { getTheme, setTheme } from "@/lib/theme";
 import { HOVER_DELAY_CHOICES, readHoverDelay, setHoverDelay } from "@/lib/hover-delay";
 import { DeviceModeToggle, DeviceQrPanel, DEVICE_ICON, DEVICE_LABEL, useCanPreviewDevice, type DeviceMode, type DeviceLayout, type DeviceQrOpts } from "@/components/device-view";
 import { DevicePreviewModal } from "@/components/device-preview";
@@ -45,31 +44,9 @@ import { AppChangeMenuRow, useAppChangeMenu } from "@/components/app-change/menu
 /** มุมมองอุปกรณ์ (ส่งมาจากเชลล์แอปเดี่ยว) — เลือกดูแบบแท็บเล็ต/มือถือบนจอนี้ + QR เปิด/ติดตั้งบนเครื่องจริง */
 export type AccountMenuDevice = { mode: DeviceMode; viewport: DeviceLayout; onChange: (m: DeviceMode) => void; qr?: DeviceQrOpts };
 
-const SWATCHES = ["#7c3aed", "#2563eb", "#0891b2", "#059669", "#ea580c", "#e11d48", "#475569"];
 const MENU_W = 288;   // กว้างเท่ากันทุกที่ (w-72)
 
 const ROW = "flex w-full items-center gap-1.5 text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 border-t border-slate-100";
-
-/** แอนิเมชันของธีม (แสงวิ่งบนปุ่ม · เข้าหน้า · มาสคอต · ตัวเลขนับขึ้น) — เปิด/ปิด ต่อเครื่อง */
-function ThemeMotionRow() {
-  const t = useT();
-  const pref = useMotionPref();
-  const off = pref !== "on";
-  return (
-    <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-t border-slate-100">
-      <span className="text-xs text-slate-700 flex items-center gap-1.5">
-        <Icon name="design" /> {t("แอนิเมชันของธีม", "Theme animations")}
-        {pref === "system" && <span className="text-[10px] text-slate-400">({t("เครื่องตั้งลดการเคลื่อนไหว", "reduced by device")})</span>}
-      </span>
-      <div className="flex gap-0.5">
-        {([[false, t("เปิด", "On")], [true, t("ปิด", "Off")]] as const).map(([v, l]) => (
-          <button key={String(v)} type="button" disabled={pref === "system"} onClick={() => setUserMotionOff(v)}
-            className={`h-6 px-2 rounded text-[10px] disabled:opacity-50 ${off === v ? "bg-slate-700 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{l}</button>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 /** หัวหมวดในเมนู (แถบเทาบาง ๆ) */
 function HoverDelayRow() {
@@ -118,7 +95,6 @@ export function AccountMenu({ onDark = false, device, compact = false, placement
   const [securityOpen, setSecurityOpen] = useState(false);   // ความปลอดภัยเป็น popup (ไม่ออกจากหน้า)
   const [keysOpen, setKeysOpen] = useState(false);           // คีย์ลัด (Keyboard Shortcuts)
   const [pushOpenOpen, setPushOpenOpen] = useState(false);   // หลังส่งขึ้นร้าน: เปิดหน้าให้เช็ก (components/push-open)
-  const [cur, setCur] = useState<string | null>(getTheme());
   const [qrOpen, setQrOpen] = useState(false);                       // ป๊อป QR เปิดบนแท็บเล็ต/มือถือ
   const [qrLayout, setQrLayout] = useState<DeviceLayout>("tablet");  // QR สำหรับเครื่องแบบไหน
   const pwa = usePwaInstall();                                        // ติดตั้งแอปนี้บนเครื่องที่กำลังใช้อยู่ (แท็บเล็ต/มือถือไม่มีปุ่มที่หัว)
@@ -164,7 +140,6 @@ export function AccountMenu({ onDark = false, device, compact = false, placement
     } catch { router.push("/admin/deploy"); }
   };
 
-  const pick = (c: string | null) => { setTheme(c); setCur(getTheme()); };
   const avatar = user.avatar ? (user.avatar.startsWith("http") ? user.avatar : `/api/r2-image?key=${encodeURIComponent(user.avatar)}`) : null;
   const initial = (user.name || user.email).charAt(0).toUpperCase();
 
@@ -245,29 +220,16 @@ export function AccountMenu({ onDark = false, device, compact = false, placement
       </button>
 
       <MenuSection label={t("หน้าตา", "Appearance")} />
-      {/* สีธีม (accent) */}
-      <div className="px-3 py-2 border-t border-slate-100">
-        <div className="text-[11px] text-slate-500 mb-1.5 flex items-center gap-1"><Icon value="🎨" /> {t("สีธีม (ส่วนตัว)", "Theme colour (personal)")}</div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {SWATCHES.map((c) => (
-            <button key={c} type="button" onClick={() => pick(c)} title={c}
-              style={{ backgroundColor: c }}
-              className={`w-6 h-6 rounded-full border-2 ${cur === c ? "border-slate-700" : "border-white shadow-sm"}`} />
-          ))}
-          <label title={t("เลือกสีอื่น", "Pick another colour")}
-            className="w-6 h-6 rounded-full border border-dashed border-slate-300 flex items-center justify-center text-slate-400 text-[11px] cursor-pointer hover:border-slate-400">
-            ＋<input type="color" className="sr-only" onChange={(e) => pick(e.target.value)} />
-          </label>
-          <button type="button" onClick={() => pick(null)} className="ml-1 text-[10px] text-slate-400 hover:text-slate-600">{t("รีเซ็ต", "Reset")}</button>
-        </div>
-      </div>
+      {/* หน้าตาของฉัน (ธีมกลาง เฟส 5 · components/my-look) — ธีม · ขนาดตัวอักษร · แอนิเมชัน · ส่วนของแอป · สีเน้นเดิมย้ายเข้าไปแล้ว */}
+      <button type="button" onClick={() => { close(); openMyLook(); }} className={ROW}>
+        <Icon value="i:palette" /> <span className="flex-1">{t("หน้าตาของฉัน", "My look")}</span>
+        <span className="text-[10px] text-slate-400">{t("ธีม · ขนาด · แอนิเมชัน", "Theme · size · motion")}</span>
+      </button>
       {/* ภาษา — ปุ่มกลางตัวเดียวกับแถบบน (สลับแล้วโหลดหน้าใหม่) */}
       <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-t border-slate-100">
         <span className="text-xs text-slate-700 flex items-center gap-1.5"><Icon value="🌐" /> ภาษา / Language</span>
         <LangToggle />
       </div>
-      {/* แอนิเมชันของธีม (ธีมกลาง เฟส 4 ข้อ 4 · components/erp-theme/motion-pref) — ต่อเครื่อง */}
-      <ThemeMotionRow />
       {/* ชี้รูปแล้วเห็นรูปใหญ่ — หน่วงก่อนโชว์ (ของกลาง HoverImage · lib/hover-delay) · มือถือไม่มีชี้ ซ่อนไว้ */}
       <HoverDelayRow />
       {/* คีย์ลัด — มีประโยชน์เฉพาะจอที่มีคีย์บอร์ด (ซ่อนบนมือถือ) */}

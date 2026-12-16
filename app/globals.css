@@ -458,3 +458,9 @@ html[data-erp-embed] [data-shell-root] > main { padding-top: 0 !important; paddi
 .ri-track::-moz-range-track { background: transparent; }
 .ri-track:disabled { opacity: 0.5; cursor: default; }
 @media (pointer: coarse) { .ri-track { height: 14px; } .ri-track::-webkit-slider-thumb { width: 22px; height: 22px; } }
+
+/* ── หน้าตาของฉัน → แพ็คสินค้า: พื้นมืด (components/my-look · lib/my-look "packing".dark) ──
+   กลับสีทั้งหน้าเฉพาะตอนอยู่หน้าแพ็ค (ตั้ง data-pk-dark ที่ <html>) · รูป/วิดีโอ/ภาพกล้อง/สีตอนยิง กลับคืนสีจริง
+   ใส่ที่ <html> (ไม่ใส่ที่กล่องในหน้า) เพื่อไม่ให้แถบล่าง/ไฟเต็มจอที่เป็น fixed เพี้ยนตำแหน่ง */
+html[data-pk-dark] { filter: invert(1) hue-rotate(180deg); background: #fff; }
+html[data-pk-dark] img, html[data-pk-dark] video, html[data-pk-dark] canvas, html[data-pk-dark] [data-pk-keep-color] { filter: invert(1) hue-rotate(180deg); }

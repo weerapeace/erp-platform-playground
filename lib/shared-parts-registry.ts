@@ -1111,6 +1111,13 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "พรีวิวในตัวแก้ธีม (ใช้ ThemePreviewBridge — ตัวทาธีมจะไม่ทาทับเมื่อมี data-theme-preview) · เว็บร้าน",
   },
   {
+    key: "my-look", label: "หน้าตาของฉัน (แต่งหน้าตารายคน · ธีมกลางเฟส 5)", code: "openMyLook · useMyLook · useMyLookSection · MyLookPanel · lib/my-look", category: "system",
+    source: { path: "components/my-look", names: ["openMyLook", "useMyLook", "useMyLookSection", "MyLookPanel", "MyLookHost"] },
+    what: "แผงแต่งหน้าตาของแต่ละคน (เมนูบัญชี → หน้าตาของฉัน · ปุ่มในแอป openMyLook(app)) — แท็บ ทุกแอป (ธีมจากคลัง/สำเร็จรูป แยกต่อแอปได้ · ขนาดตัวอักษร/ปุ่ม · แอนิเมชัน) · แอปนี้ (ส่วนที่แอปลงทะเบียนใน MY_LOOK_SECTIONS เช่น แพ็คสินค้า) · อื่น ๆ (ตัวแต่งเดิม) · เก็บต่อคน useUserPref my_look (ตามไปทุกเครื่อง) + ค่าทีม/ล็อก ui_config admin_my_look (/admin/themes แท็บ แต่งเองของพนักงาน) · ThemeApplier ทาให้เอง · ย้อนกลับ/คืนค่าได้",
+    when: "แอปที่อยากให้พนักงานแต่งหน้าตาเอง → เพิ่ม SectionDef ใน lib/my-look + หน้าจอใน components/my-look/sections แล้วอ่านค่าด้วย useMyLookSection(id)",
+    notWhen: "ค่าตั้งของเครื่อง (กล้อง/ชื่อโต๊ะ) → localStorage ของหน้านั้น · ธีมของทั้งบริษัท/แอป → /admin/themes · ห้ามทำตัวแต่งหน้าตารายคนแยกอีกตัว",
+  },
+  {
     key: "theme-particles", label: "อนุภาคตกแต่ง (หิมะ/ดาว/ฟอง/ซากุระ)", code: "ThemeParticles", category: "feature",
     source: { path: "components/erp-theme/particles", names: ["ThemeParticles"] },
     what: "อนุภาคลอยด้วย CSS ล้วน ตำแหน่งคงที่ กดทะลุได้ เคารพลดการเคลื่อนไหว ไม่พิมพ์ · fixed = เต็มจอหลังเนื้อหา · ไม่ fixed = เต็มกล่องแม่",
