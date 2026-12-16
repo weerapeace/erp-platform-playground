@@ -378,8 +378,8 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
     const spots: { x: number; y: number; k: number; shape: "circle" | "square"; color: string; rot: number }[] = [
       { x: -0.62, y: -0.55, k: 0.36, shape: "circle", color: "#8FD9B6", rot: 0 },
       { x: 0.62, y: -0.4, k: 0.3, shape: "square", color: "#F2B8B5", rot: 0.26 },
-      { x: -0.58, y: 0.55, k: 0.3, shape: "square", color: "#F7D88A", rot: -0.12 },
-      { x: 0.6, y: 0.6, k: 0.42, shape: "circle", color: "#B9AEF5", rot: 0 },
+      { x: -0.6, y: 0.42, k: 0.3, shape: "square", color: "#F7D88A", rot: -0.12 },
+      { x: 0.62, y: 0.46, k: 0.42, shape: "circle", color: "#B9AEF5", rot: 0 },
     ];
     const extras = sc.items.slice(1, 4);
     spots.forEach((sp, i) => {
@@ -590,7 +590,7 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
     const cols = Math.min(3, n), rows = Math.ceil(n / cols), gap = 18 * u;
     const gx = w * 0.083, gw = w - gx * 2, cellW = (gw - gap * (cols - 1)) / cols;
     const tall = h / w > 1.4;
-    const cellH = Math.min(cellW * 1.2, ((tall ? 0.28 : 0.3) * h - gap * (rows - 1)) / rows);
+    const cellH = Math.min(cellW * 1.2, ((tall ? 0.25 : 0.28) * h - gap * (rows - 1)) / rows);
     const gy = h * (tall ? 0.3 : 0.33);
     its.forEach((it, i) => {
       const r = Math.floor(i / cols), c = i % cols, inRow = Math.min(cols, n - r * cols);

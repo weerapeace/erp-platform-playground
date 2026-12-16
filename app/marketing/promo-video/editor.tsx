@@ -59,7 +59,11 @@ const newId = () => Math.random().toString(36).slice(2, 10);
 export const FALLBACK_TEMPLATES: PromoTemplate[] = [
   { id: "pop", key: "pop", engine: "pop", name: "ป๊อปทีละชิ้น", name_en: "Pop one by one", description: null, description_en: null, is_system: true, sort_order: 1 },
   { id: "unbox", key: "unbox", engine: "unbox", name: "แกะกล่องโชว์ทีละชิ้น", name_en: "Unbox reveal", description: null, description_en: null, is_system: true, sort_order: 2 },
-  { id: "slide", key: "slide", engine: "slide", name: "เลื่อนสไลด์", name_en: "Slide show", description: null, description_en: null, is_system: true, sort_order: 3 },
+  { id: "slide", key: "slide", engine: "slide", name: "สไลด์เลื่อนไปเรื่อย ๆ", name_en: "Conveyor slide", description: null, description_en: null, is_system: true, sort_order: 3 },
+  // เทมเพลตตามบอร์ดออกแบบ (ตัววาด template-engines.ts) — ใส่ไว้ให้ฉากวาดถูกตั้งแต่ก่อนโหลดรายการจากฐานข้อมูลเสร็จ
+  ...([["price", "ราคาเด้ง / ลดราคา", "Price drop"], ["hero", "สินค้าลอย + ของตกแต่ง", "Hero + decorations"], ["kb", "ซูมช้า + ข้อความลอย", "Slow zoom + text"], ["ba", "ก่อน-หลัง", "Before / after"],
+    ["campaign", "แคมเปญหลายฉาก", "Multi-scene campaign"], ["camp_open", "ฉากเปิดเทศกาล", "Festival opening"], ["camp_item", "ฉากสินค้า + ส่วนลด", "Product + discount"], ["camp_close", "ฉากปิดรวมสินค้า", "Closing with all products"]] as const)
+    .map(([k, name, name_en], i) => ({ id: k, key: k, engine: k, name, name_en, description: null, description_en: null, is_system: true, sort_order: 4 + i })),
 ];
 
 type SaveState = "saved" | "pending" | "saving" | "error";
