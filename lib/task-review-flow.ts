@@ -75,7 +75,7 @@ export const REVIEW_STATUS = "need_review";
 /** กด "ส่งงาน" ได้จากสถานะไหน + เดินผ่านสถานะอะไรบ้าง (ตามเส้นทางเดิมในฐานข้อมูล: ต้องผ่าน "กำลังทำ" ก่อนส่งตรวจ) */
 export function submitPath(status: string | null | undefined): string[] | null {
   switch (status) {
-    case "in_progress": return [REVIEW_STATUS];
+    case "in_progress": case "details_done": case "listing_done": return [REVIEW_STATUS];
     case "backlog": case "ready": case "revision": case "blocked": return ["in_progress", REVIEW_STATUS];
     default: return null;
   }
@@ -119,7 +119,7 @@ export function parseReviewCustomId(cid: string): { act: ReviewAct; taskId: stri
 
 // ── 🏬 รอลงสินค้า (เจ้าของเลือก 2026-12-14 แบบ A) ──
 /** สถานะก่อนส่งตรวจ ("กำลังดำเนินการ" บนบอร์ด) — ป้ายรอลงสินค้าขึ้นเฉพาะสถานะเหล่านี้ */
-export const PRE_REVIEW_STATUSES = ["backlog", "ready", "in_progress", "revision", "blocked"] as const;
+export const PRE_REVIEW_STATUSES = ["backlog", "ready", "in_progress", "details_done", "listing_done", "revision", "blocked"] as const;
 export const WAIT_LISTING_LABEL = { th: "รอลงสินค้า", en: "Waiting for listing" } as const;
 type ListingFacts = { status: string; readiness_done?: number | null; readiness_total?: number | null; listing_done?: number | null; listing_total?: number | null };
 /** ① รายละเอียดครบ แต่ ② ลงร้านยังไม่ครบ → { done, total } · ไม่ใช่ = null */
@@ -134,4 +134,34 @@ export function waitingListing(t: ListingFacts): { done: number; total: number }
 export function listingGateText(missing: string[]): { th: string; en: string } {
   const list = missing.join(", ");
   return { th: `ยังลงร้านไม่ครบ: ${list} — ลงให้ครบ (หรือกด "ข้ามร้านนี้") ก่อนส่งงาน`, en: `Not listed yet: ${list} — finish listing (or skip the shop) before submitting` };
+}
+
+// ── 🪜 สถานะย่อยในช่วง "กำลังดำเนินการ" (เจ้าของเลือก 2026-12-16 แบบ A + ข้อ 1-4) ──
+//   กำลังทำ → รายละเอียดครบ (ชุด ① ครบ) → ลงร้านครบ (ชุด ② ครบ · ร้านที่ "ข้าม" = ครบ) → คนกด "ส่งงาน" → รอตรวจ
+//   ระบบขยับให้เองทั้งไปและกลับ (ข้อ 1-2) · ตัวทำงาน = lib/task-progress-stage-server · ป้าย "รอลงสินค้า" แยกเลิกใช้บนการ์ด/หัวงาน (ข้อ 3)
+export const DETAILS_DONE = "details_done";
+export const LISTING_DONE = "listing_done";
+/** 3 สถานะที่ระบบสลับกันเองตามความพร้อม (ทุกตัวนับเป็น "กำลังทำ") */
+export const PROGRESS_STAGES = ["in_progress", DETAILS_DONE, LISTING_DONE] as const;
+export const isProgressStage = (s: string | null | undefined) => (PROGRESS_STAGES as readonly string[]).includes(String(s ?? ""));
+export type StageFacts = {
+  status: string;
+  /** ชุด ① ครบไหม (null = งานไม่ผูกสินค้า/ไม่มีข้อเช็ก) */
+  coreOk: boolean | null;
+  listing_done?: number | null; listing_total?: number | null;
+  /** เคยเช็กร้านแล้วหรือยัง — เช็กแล้วแต่ไม่มีร้านให้ลง (total ว่าง) = ถือว่าลงครบ */
+  listing_at?: string | null;
+};
+/** สถานะที่ควรเป็นตอนนี้ · null = ไม่ต้องเปลี่ยน (ไม่ใช่ 3 สถานะนี้ / ตรงอยู่แล้ว) */
+export function progressStageFor(t: StageFacts): string | null {
+  if (!isProgressStage(t.status)) return null;
+  let want: string;
+  if (t.coreOk !== true) want = "in_progress";
+  else {
+    const lt = Number(t.listing_total ?? 0), ld = Number(t.listing_done ?? 0);
+    const listingKnown = lt > 0 || !!t.listing_at;
+    if (!listingKnown) want = t.status === LISTING_DONE ? LISTING_DONE : DETAILS_DONE;   // ยังไม่รู้ผลร้าน → ไม่ถอยจากลงร้านครบ
+    else want = lt === 0 || ld >= lt ? LISTING_DONE : DETAILS_DONE;
+  }
+  return want === t.status ? null : want;
 }

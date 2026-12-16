@@ -14,7 +14,7 @@ export function cleanAutoReviewSettings(v: unknown): AutoReviewSettings {
 }
 
 /** สถานะที่กฎย้ายได้ (ก่อนส่งตรวจ) · ไปข้างหน้าอย่างเดียว */
-export const AUTO_REVIEW_FROM = ["backlog", "ready", "in_progress"] as const;
+export const AUTO_REVIEW_FROM = ["backlog", "ready", "in_progress", "details_done", "listing_done"] as const;
 export const AUTO_REVIEW_TO = "need_review";
 /** สถานะที่ต้องโชว์ป้ายเตือนถ้าความพร้อมตก (ไม่ย้ายกลับเอง) */
 export const AUTO_REVIEW_WATCH = AUTO_REVIEW_TO;
@@ -37,12 +37,13 @@ export function decideAutoReview(input: {
   if (input.readiness.done < input.readiness.total) return { action: "none", reason: "not_ready" };
   if (!(AUTO_REVIEW_FROM as readonly string[]).includes(input.status)) return { action: "none", reason: "wrong_status" };
   if (input.autoMovedAt) return { action: "none", reason: "already_moved" };
-  return { action: "move", force: input.status !== "in_progress" };
+  return { action: "move", force: !["in_progress", "details_done", "listing_done"].includes(input.status) };
 }
 
 /** ป้ายบนการ์ด: พร้อมส่งตรวจ (ยังไม่ย้าย เช่น ปิดกฎไว้) / ความพร้อมตกหลังเข้ารอตรวจ */
 export function autoReviewBadge(t: { status: string; readiness_core_ok?: boolean | null }): "ready" | "dropped" | null {
-  if (t.readiness_core_ok === true && (AUTO_REVIEW_FROM as readonly string[]).includes(t.status)) return "ready";
+  // รายละเอียดครบ = ร้านยังไม่ครบ → ยังไม่พร้อมส่ง (สถานะบอกอยู่แล้ว ไม่ต้องมีป้าย)
+  if (t.readiness_core_ok === true && t.status !== "details_done" && (AUTO_REVIEW_FROM as readonly string[]).includes(t.status)) return "ready";
   if (t.readiness_core_ok === false && t.status === AUTO_REVIEW_WATCH) return "dropped";
   return null;
 }

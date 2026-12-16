@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canReviewTask, cleanReviewFlow, detailsApproved, parseReviewCustomId, reviewCustomId, reviewOverdue, submitPath } from "@/lib/task-review-flow";
+import { canReviewTask, cleanReviewFlow, detailsApproved, parseReviewCustomId, reviewCustomId, reviewOverdue, submitPath, progressStageFor, PROGRESS_STAGES, isProgressStage } from "@/lib/task-review-flow";
 import { listingDone, listingShopItems, taskShops } from "@/lib/task-listing-check";
 import { readinessFocusTarget } from "@/lib/task-readiness";
 
@@ -106,5 +106,28 @@ describe("รอลงสินค้า (แบบ A · เจ้าของ�
     const m = listingGateText(["Lazada", "LINE"]);
     expect(m.th).toContain("Lazada, LINE");
     expect(m.en).toContain("Not listed yet: Lazada, LINE");
+  });
+});
+
+describe("progressStageFor — กำลังทำ → รายละเอียดครบ → ลงร้านครบ (2026-12-16)", () => {
+  const base = { status: "in_progress", coreOk: true as boolean | null, listing_done: 0, listing_total: 4, listing_at: "2026-12-16T00:00:00Z" as string | null };
+  it("① ครบ ร้านยังไม่ครบ → รายละเอียดครบ", () => expect(progressStageFor(base)).toBe("details_done"));
+  it("① ครบ ร้านครบ (ข้าม = ครบ) → ลงร้านครบ", () => expect(progressStageFor({ ...base, listing_done: 4 })).toBe("listing_done"));
+  it("ไม่มีร้านให้ลง (เช็กแล้ว) → ลงร้านครบ", () => expect(progressStageFor({ ...base, listing_done: null as unknown as number, listing_total: null as unknown as number })).toBe("listing_done"));
+  it("ยังไม่เคยเช็กร้าน → รายละเอียดครบ", () => expect(progressStageFor({ ...base, listing_total: null as unknown as number, listing_at: null })).toBe("details_done"));
+  it("ยังไม่เคยเช็กร้าน + อยู่ลงร้านครบแล้ว → ไม่ถอย", () => expect(progressStageFor({ ...base, status: "listing_done", listing_total: null as unknown as number, listing_at: null })).toBeNull());
+  it("ข้อ 2: ① ไม่ครบแล้ว → ถอยกลับกำลังทำ", () => {
+    expect(progressStageFor({ ...base, status: "details_done", coreOk: false })).toBe("in_progress");
+    expect(progressStageFor({ ...base, status: "listing_done", coreOk: null })).toBe("in_progress");
+  });
+  it("ข้อ 2: ร้านหลุด → ลงร้านครบ ถอยเป็น รายละเอียดครบ", () => expect(progressStageFor({ ...base, status: "listing_done", listing_done: 3 })).toBe("details_done"));
+  it("ตรงอยู่แล้ว = ไม่เปลี่ยน", () => expect(progressStageFor({ ...base, status: "details_done" })).toBeNull());
+  it("สถานะอื่น (รอคิว/ต้องแก้/รอตรวจ) ไม่แตะ", () => {
+    for (const s of ["backlog", "ready", "revision", "need_review", "done"]) expect(progressStageFor({ ...base, status: s, listing_done: 4 })).toBeNull();
+  });
+  it("ส่งงานได้จากทั้ง 3 สถานะ + ป้ายรอลงสินค้ายังคิดได้", () => {
+    for (const s of PROGRESS_STAGES) expect(submitPath(s)).toEqual(["need_review"]);
+    expect(isProgressStage("details_done")).toBe(true);
+    expect(isProgressStage("need_review")).toBe(false);
   });
 });

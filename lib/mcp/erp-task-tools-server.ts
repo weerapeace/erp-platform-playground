@@ -33,8 +33,9 @@ const err = (msg: string): Result => ({ content: [{ type: "text", text: msg }], 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** ช่องใหญ่ของบอร์ด WIP (app/tasks/overview-kanban WIP_ACTIVE_STATUSES) */
-const WIP = ["backlog", "ready", "in_progress"];
-const STATUS_TH: Record<string, string> = { backlog: "รอคิว", ready: "พร้อมทำ", in_progress: "กำลังทำ", need_review: "รอตรวจ", revision: "ต้องแก้", approved: "อนุมัติแล้ว", scheduled: "ตั้งเวลาโพสต์", blocked: "ติดปัญหา" };
+const WIP = ["backlog", "ready", "in_progress", "details_done", "listing_done"];
+const IN_PROGRESS = ["in_progress", "details_done", "listing_done"];   // กำลังทำ + สถานะย่อยที่ระบบขยับให้เอง (2026-12-16)
+const STATUS_TH: Record<string, string> = { backlog: "รอคิว", ready: "พร้อมทำ", in_progress: "กำลังทำ", details_done: "รายละเอียดครบ", listing_done: "ลงร้านครบ", need_review: "รอตรวจ", revision: "ต้องแก้", approved: "อนุมัติแล้ว", scheduled: "ตั้งเวลาโพสต์", blocked: "ติดปัญหา" };
 const taskUrl = (id: string) => `${appBaseUrl()}/tasks?task=${id}`;
 const productUrl = (id: string) => `${appBaseUrl()}/master/parent-skus?open=${encodeURIComponent(id)}`;
 /** เกินกำหนดกี่วัน (เทียบวันที่ไทย) · ลบ = อีกกี่วันถึงกำหนด · null = ไม่กำหนด */
@@ -295,7 +296,7 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
       let cq = ctx.admin.from("erp_creative_tasks").select("status").eq("is_active", true).in("status", Object.keys(STATUS_TH)).limit(2000);
       if (only) cq = cq.in("id", only);
       if (brandIds) cq = cq.in("brand_id", brandIds);
-      const statuses = scope === "in_progress" ? ["in_progress"] : WIP;
+      const statuses = scope === "in_progress" ? IN_PROGRESS : WIP;
       let q = ctx.admin.from("erp_creative_tasks")
         .select("id, task_no, title, task_type, status, due_date, brand_id, priority, readiness_done, readiness_total")
         .eq("is_active", true).in("status", statuses).order("due_date", { ascending: true, nullsFirst: false }).limit(300);

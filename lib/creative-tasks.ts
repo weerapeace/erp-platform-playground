@@ -7,7 +7,7 @@
 import { tr } from "./lang";
 
 export type CreativeStatus =
-  | "backlog" | "ready" | "in_progress" | "need_review" | "revision"
+  | "backlog" | "ready" | "in_progress" | "details_done" | "listing_done" | "need_review" | "revision"
   | "approved" | "scheduled" | "published" | "done" | "blocked" | "cancelled";
 
 export type CreativePriority = "urgent" | "high" | "normal" | "low";
@@ -21,6 +21,8 @@ export const STATUS_META: Record<CreativeStatus, { label: string; label_en: stri
   backlog:     { label: "รอคิว",        label_en: "Queue",       cls: "bg-slate-50 text-slate-600 border-slate-200",     dot: "bg-slate-400" },
   ready:       { label: "พร้อมทำ",      label_en: "Ready",       cls: "bg-sky-50 text-sky-700 border-sky-200",           dot: "bg-sky-500" },
   in_progress: { label: "กำลังทำ",      label_en: "In progress", cls: "bg-indigo-50 text-indigo-700 border-indigo-200",  dot: "bg-indigo-500" },
+  details_done:{ label: "รายละเอียดครบ", label_en: "Details done", cls: "bg-cyan-50 text-cyan-700 border-cyan-200",       dot: "bg-cyan-500" },
+  listing_done:{ label: "ลงร้านครบ",    label_en: "Listed",      cls: "bg-teal-50 text-teal-700 border-teal-200",         dot: "bg-teal-500" },
   need_review: { label: "รอตรวจ",       label_en: "In review",   cls: "bg-amber-50 text-amber-700 border-amber-200",     dot: "bg-amber-500" },
   revision:    { label: "ต้องแก้",      label_en: "Needs fix",   cls: "bg-orange-50 text-orange-700 border-orange-200",   dot: "bg-orange-500" },
   approved:    { label: "อนุมัติแล้ว",  label_en: "Approved",    cls: "bg-emerald-50 text-emerald-700 border-emerald-200",dot: "bg-emerald-500" },
@@ -98,6 +100,8 @@ export const TRANSITIONS: Record<CreativeStatus, CreativeStatus[]> = {
   backlog:     ["ready", "in_progress", "cancelled"],
   ready:       ["in_progress", "cancelled"],
   in_progress: ["need_review", "blocked", "cancelled"],
+  details_done:["need_review", "blocked", "cancelled"],
+  listing_done:["need_review", "blocked", "cancelled"],
   need_review: ["approved", "revision", "cancelled"],
   revision:    ["in_progress", "cancelled"],
   approved:    ["scheduled", "published", "done"],
@@ -113,6 +117,8 @@ export const PRIMARY_ACTIONS: Record<CreativeStatus, { to: CreativeStatus; label
   backlog:     [{ to: "in_progress", get label() { return tr("▶ เริ่มงาน", "▶ Start"); } }],
   ready:       [{ to: "in_progress", get label() { return tr("▶ เริ่มงาน", "▶ Start"); } }],
   in_progress: [{ to: "need_review", get label() { return tr("📤 ส่งตรวจ", "📤 Submit for review"); } }, { to: "blocked", get label() { return tr("⚠ ติดปัญหา", "⚠ Blocked"); } }],
+  details_done:[{ to: "need_review", get label() { return tr("📤 ส่งตรวจ", "📤 Submit for review"); } }, { to: "blocked", get label() { return tr("⚠ ติดปัญหา", "⚠ Blocked"); } }],
+  listing_done:[{ to: "need_review", get label() { return tr("📤 ส่งตรวจ", "📤 Submit for review"); } }, { to: "blocked", get label() { return tr("⚠ ติดปัญหา", "⚠ Blocked"); } }],
   need_review: [{ to: "approved", get label() { return tr("✓ อนุมัติ", "✓ Approve"); } }, { to: "revision", get label() { return tr("↩ ตีกลับแก้", "↩ Send back"); } }],
   revision:    [{ to: "in_progress", get label() { return tr("▶ แก้ต่อ", "▶ Continue fixing"); } }],
   approved:    [{ to: "published", get label() { return tr("🚀 เผยแพร่", "🚀 Publish"); } }, { to: "scheduled", get label() { return tr("🗓 ตั้งเวลา", "🗓 Schedule"); } }],
@@ -125,7 +131,7 @@ export const PRIMARY_ACTIONS: Record<CreativeStatus, { to: CreativeStatus; label
 
 /** ความคืบหน้าอัตโนมัติตามสถานะ (Option 2 ในสเปค — แก้เองทับได้) */
 export const STATUS_PROGRESS: Record<CreativeStatus, number> = {
-  backlog: 0, ready: 5, in_progress: 30, need_review: 70, revision: 50,
+  backlog: 0, ready: 5, in_progress: 30, details_done: 45, listing_done: 60, need_review: 70, revision: 50,
   approved: 85, scheduled: 90, published: 95, done: 100, blocked: 30, cancelled: 0,
 };
 

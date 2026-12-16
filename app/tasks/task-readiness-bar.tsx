@@ -19,7 +19,7 @@ import { getTaskQuickCheck } from "./data";
 import { platformLabel } from "./use-options";
 import type { PlatformListedStatus } from "./task-platform-listing";
 import type { FieldFocusTarget } from "@/lib/field-focus";
-import { listingGateText, submitPath, PRE_REVIEW_STATUSES, REVIEW_STATUS, WAIT_LISTING_LABEL } from "@/lib/task-review-flow";
+import { listingGateText, submitPath, PRE_REVIEW_STATUSES, REVIEW_STATUS } from "@/lib/task-review-flow";
 import { listingDone, type ListingShop, type ListingShopItem } from "@/lib/task-listing-check";
 
 const SkuMultiPickerModal = dynamic(() => import("@/components/sku-multi-picker").then((m) => m.SkuMultiPickerModal), { ssr: false });
@@ -307,7 +307,7 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
         )}
         {taskStatus === REVIEW_STATUS && <p className="text-[11px] text-amber-700">⏳ {t("ส่งงานแล้ว — รอหัวหน้าอนุมัติ (Discord / ในระบบ)", "Submitted — waiting for approval (Discord / in app)")}</p>}
         {waitListing && (
-          <p className="text-[11px] text-amber-700"><span className="mr-1 inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 py-px font-medium">{t(WAIT_LISTING_LABEL.th, WAIT_LISTING_LABEL.en)} {lDone}/{shops.length}</span>
+          <p className="text-[11px] text-amber-700">
             {t(`ยังขาด: ${missShops.join(", ")} · ลงครบแล้วกดส่งงานได้`, `Missing: ${missShops.join(", ")} · submit once all are listed`)}</p>
         )}
         {onSubmit && steps && (

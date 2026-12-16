@@ -12,7 +12,8 @@ import { writeAudit, auditChangeMeta } from "@/lib/audit";
 import { SELECT, flattenTask, validateTaskFields } from "@/app/api/creative-tasks/shared";
 import { canTransition as canTransitionDB, findTransition, getStatusMeta, REVIEW_KINDS } from "@/lib/creative-statuses-server";
 import { listingGateMissing } from "@/lib/task-listing-check-server";
-import { listingGateText, REVIEW_STATUS } from "@/lib/task-review-flow";
+import { isProgressStage, listingGateText, REVIEW_STATUS } from "@/lib/task-review-flow";
+import { syncTaskProgressStage } from "@/lib/task-progress-stage-server";
 import { notify, employeeLabelMap, employeeAuthId, setTaskAssignees, taskAssigneesMap, setTaskReviewers, taskReviewersMap, userIdsReviewers } from "@/lib/creative-tasks-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -228,6 +229,12 @@ export async function updateCreativeTask(
   if (patch.status === "need_review" && current.status !== "need_review") {
     const send = () => sendTaskReviewCard(admin, id, actor).then(() => undefined, () => undefined);
     try { after(send); } catch { void send(); }
+  }
+
+  // 🪜 มีคนย้ายเข้า "กำลังทำ" (เช่น ต้องแก้ → แก้ต่อ) → ขยับเป็น รายละเอียดครบ/ลงร้านครบ ตามความพร้อมจริง (เจ้าของเลือก 2026-12-16)
+  if (typeof patch.status === "string" && isProgressStage(patch.status) && patch.status !== current.status) {
+    const sync = () => syncTaskProgressStage(admin, id).then(() => undefined, () => undefined);
+    try { after(sync); } catch { void sync(); }
   }
 
   if (notifyTarget?.empId) {

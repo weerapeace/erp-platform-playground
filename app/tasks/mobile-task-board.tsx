@@ -8,7 +8,6 @@
  * ดีไซน์อ้างอิงแอปงานบนมือถือ (Trello / Asana / ClickUp): ไม่โชว์คอลัมน์ข้างกันบนจอแคบ
  */
 import { useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import { waitingListing, WAIT_LISTING_LABEL } from "@/lib/task-review-flow";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { BottomSheet } from "@/components/modal/bottom-sheet";
@@ -255,7 +254,6 @@ function SwipeCard({ task, open, onOpenChange, onTap, onNext, onMore }: {
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
             {task.brand_label && <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full" style={{ background: (task.brand_color as string) || "#cbd5e1" }} />{task.brand_label as string}</span>}
             <span className={`rounded border px-1.5 py-px text-[10px] font-medium ${st.cls}`}>{st.label}</span>
-            {(() => { const w = waitingListing(task); return w ? <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-px text-[10px] font-medium text-amber-800">{t(WAIT_LISTING_LABEL.th, WAIT_LISTING_LABEL.en)} {w.done}/{w.total}</span> : null; })()}
             {task.due_date && <span>· {String(task.due_date).slice(5, 10).split("-").reverse().join("/")}</span>}
           </div>
           <div className="mt-1.5 flex items-center gap-2">

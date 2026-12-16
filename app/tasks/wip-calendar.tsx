@@ -44,7 +44,7 @@ const imageKeyOf = (t: CreativeTask): string | null =>
 const dueOf = (t: CreativeTask) => (t.due_date ? String(t.due_date).slice(0, 10) : null);
 const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 // สีป้ายปฏิทินตามแบบที่ผู้ใช้เลือกในตั้งค่าปฏิทิน (สถานะ / ความด่วน / คนทำ)
-const STATUS_HEX: Record<string, string> = { backlog: "#94a3b8", ready: "#0ea5e9", in_progress: "#6366f1", need_review: "#f59e0b", revision: "#f97316", approved: "#10b981" };
+const STATUS_HEX: Record<string, string> = { backlog: "#94a3b8", ready: "#0ea5e9", in_progress: "#6366f1", details_done: "#06b6d4", listing_done: "#14b8a6", need_review: "#f59e0b", revision: "#f97316", approved: "#10b981" };
 const URGENCY_HEX: Record<string, string> = { urgent: "#dc2626", high: "#f97316", normal: "#64748b", low: "#cbd5e1" };
 const PERSON_HEX = ["#6366f1", "#0f766e", "#db2777", "#ca8a04", "#7c3aed", "#0284c7", "#16a34a", "#ea580c"];
 const personHex = (id: string | null) => { if (!id) return "#94a3b8"; let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PERSON_HEX[h % PERSON_HEX.length]; };

@@ -8,7 +8,7 @@
 // ============================================================
 
 import { Icon } from "@/components/icon";
-import { waitingListing, WAIT_LISTING_LABEL } from "@/lib/task-review-flow";
+import { DETAILS_DONE, LISTING_DONE } from "@/lib/task-review-flow";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
 import {
@@ -173,7 +173,7 @@ export function OverviewKanban({ tasks, statuses, brands, cfg, accent, statusCol
 // · การ์ดในช่องใหญ่เลือกได้ 1–6 คอลัมน์ (cfg.wipCols) · เรียงกำหนดส่งเก่าสุดก่อน / ลำดับของฉัน
 // · ลากการ์ด = เปลี่ยนสถานะผ่าน workflow เดิม (onMoveStatus) · ระหว่างลาก ช่องที่ลงไม่ได้จะจางลง
 // ============================================================
-export const WIP_ACTIVE_STATUSES = ["backlog", "ready", "in_progress"];   // ชิปกรองในช่องใหญ่
+export const WIP_ACTIVE_STATUSES = ["backlog", "ready", "in_progress", DETAILS_DONE, LISTING_DONE];   // ชิปกรองในช่องใหญ่ · รายละเอียดครบ/ลงร้านครบ = ระบบขยับให้เอง (เจ้าของเลือก 2026-12-16)
 const WIP_REVIEW = "need_review";
 const WIP_FIX = "revision";
 const WIP_LANE = "__wip__";
@@ -181,8 +181,9 @@ const WIP_OTHER = "__other__";
 const WIP_CLOSED = "__closed__";
 const WIP_LANE_TARGET = "in_progress";   // ลากเข้าช่องใหญ่ = กลับไป "กำลังทำ" (เช่น ต้องแก้ → แก้ต่อ)
 const LATE = "__late__";
-/** ชิปกรอง "รอลงสินค้า" (รายละเอียดครบ แต่ลงร้านยังไม่ครบ) — เจ้าของเลือก 2026-12-14 ข้อ 5 */
-const WAIT_LIST = "__wait_listing__";
+/** ช่องใหญ่ จัดกลุ่ม: สถานะ = แบ่ง 3 คอลัมน์ย่อย กำลังทำ → รายละเอียดครบ → ลงร้านครบ (เจ้าของเลือก 2026-12-16 ข้อ 4 · แทนชิป "รอลงสินค้า" เดิม) */
+const STAGE_COLS = ["in_progress", DETAILS_DONE, LISTING_DONE] as const;
+const stageOf = (s: string) => (s === DETAILS_DONE || s === LISTING_DONE ? s : "in_progress");
 export const isWipStatus = (s?: string | null) => !!s && (WIP_ACTIVE_STATUSES.includes(s) || s === WIP_REVIEW || s === WIP_FIX);
 const inBigLane = (s: string) => WIP_ACTIVE_STATUSES.includes(s) || s === WIP_FIX;
 
@@ -365,7 +366,7 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
     return { active: rest.filter((x) => inBigLane(x.status)), review: rest.filter((x) => x.status === WIP_REVIEW), other };
   }, [sorted, otherTypes]);
   const laneOf = (task: CreativeTask) => (isOtherTask(task, otherTypes) ? WIP_OTHER : inBigLane(task.status) ? WIP_LANE : task.status);
-  const activeShown = subFilter === LATE ? lanes.active.filter((x) => isLate(x, today)) : subFilter === WAIT_LIST ? lanes.active.filter((x) => !!waitingListing(x)) : subFilter ? lanes.active.filter((x) => x.status === subFilter) : lanes.active;
+  const activeShown = subFilter === LATE ? lanes.active.filter((x) => isLate(x, today)) : subFilter ? lanes.active.filter((x) => x.status === subFilter) : lanes.active;
   const activeTask = tasks.find((x) => x.id === activeId) ?? null;
   // ระหว่างลาก: ช่องที่เปลี่ยนสถานะไปไม่ได้ (ตามเส้นทางใน DB) → จาง · ช่องงานอื่นๆ/ปิดแล้ว ลากลงไม่ได้ (ไม่ใช่สถานะ)
   const blockedFor = (lane: string) => {
@@ -485,22 +486,23 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   // ชิปกรอง: ทั้งหมด → กำลังทำ → พร้อมทำ → รอคิว · ต้องแก้ (แดง) · เกินกำหนด (ส้ม)
   const lateN = lanes.active.filter((x) => isLate(x, today)).length;
   const fixN = lanes.active.filter((x) => x.status === WIP_FIX).length;
-  const waitN = lanes.active.filter((x) => !!waitingListing(x)).length;
   const subChips: [string, string, number, string?][] = [
     ["", t("ทั้งหมด", "All"), lanes.active.length],
     ...[...WIP_ACTIVE_STATUSES].reverse().map((s): [string, string, number] => [s, statusMeta(s).label, lanes.active.filter((x) => x.status === s).length]),
     ...(fixN || subFilter === WIP_FIX ? [[WIP_FIX, statusMeta(WIP_FIX).label, fixN, "red"] as [string, string, number, string]] : []),
     ...(lateN || subFilter === LATE ? [[LATE, t("เกินกำหนด", "Overdue"), lateN, "orange"] as [string, string, number, string]] : []),
-    ...(waitN || subFilter === WAIT_LIST ? [[WAIT_LIST, t(WAIT_LISTING_LABEL.th, WAIT_LISTING_LABEL.en), waitN, "amber"] as [string, string, number, string]] : []),
   ];
   const sortBtn = (v: "due" | "manual", label: ReactNode, title: string) => {
     const on = (v === "manual") === manual;
     return <button type="button" title={title} onClick={() => onCfgChange?.({ ...cfg, wipSort: v })}
       className={`h-6 px-2 text-[11px] font-medium rounded-md ${on ? "bg-slate-800 text-white" : "text-slate-500 hover:text-slate-700"}`}>{label}</button>;
   };
+  // จัดกลุ่ม "สถานะ" + ไม่ได้กรองสถานะเดียว → แบ่ง 3 คอลัมน์ย่อย (เจ้าของเลือก 2026-12-16 ข้อ 4) · การ์ดต่อคอลัมน์ย่อย = คอลัมน์ที่ตั้งไว้ ÷ 3
+  const showStages = group === "status" && !WIP_ACTIVE_STATUSES.includes(subFilter);
+  const stageCols = Math.max(1, Math.round(cols / 3));
   const card = (tk: CreativeTask) => <WipCard key={tk.id} task={tk} cfg={bigCfg} extra={bigExtra} animCls={animCls} dropHint={!!activeId} today={today} onClick={() => onCardClick(tk.id)} />;
   const activeLane = (
-    <WipLane key={WIP_LANE} id={WIP_LANE} wide={!expand} width={expand ? "w-72" : undefined} minWidth={expand ? undefined : cols * (cols > 3 ? 180 : 220)}
+    <WipLane key={WIP_LANE} id={WIP_LANE} wide={!expand} width={expand ? "w-72" : undefined} minWidth={expand ? undefined : (showStages ? Math.max(cols, 3) : cols) * (cols > 3 ? 180 : 220)}
       label={t("กำลังดำเนินการ", "In progress")} count={lanes.active.length} barColor={accent} blocked={blockedFor(WIP_LANE)}
       actions={onCreate && <LaneBtn onClick={onCreate} title={t("สร้างงานใหม่", "New task")}><Icon value="i:plus" /></LaneBtn>}
       chips={
@@ -549,6 +551,24 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
               <div style={grid(cols)}>{g.list.map(card)}</div>
             </div>
           ))}
+        </div>
+      ) : showStages ? (
+        // 3 คอลัมน์ย่อย กำลังทำ → รายละเอียดครบ → ลงร้านครบ · ช่องถูกบีบ (ขยายช่องข้าง) = เรียงซ้อนลงมาแทน
+        <div className={expand ? "space-y-3" : "grid grid-cols-3 gap-2 items-start"}>
+          {STAGE_COLS.map((k) => {
+            const list = activeShown.filter((x) => stageOf(x.status) === k);
+            const m = statusMeta(k);
+            return (
+              <div key={k} className={expand ? "" : "min-w-0 rounded-lg border border-slate-200/70 bg-white/60 p-1.5"}>
+                <div className="flex items-center gap-1.5 px-0.5 mb-1.5 text-xs font-semibold text-slate-600">
+                  <span className={`h-2 w-2 rounded-full shrink-0 ${m.dot}`} />
+                  <span className="truncate">{m.label}</span>
+                  <span className="text-[11px] font-medium text-slate-400 bg-white border border-slate-200 rounded-full px-1.5">{list.length}</span>
+                </div>
+                {list.length === 0 ? empty(t("ยังไม่มีงาน", "No tasks yet")) : <div style={grid(expand ? 1 : stageCols)}>{list.map(card)}</div>}
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div style={grid(cols)}>{activeShown.map(card)}</div>

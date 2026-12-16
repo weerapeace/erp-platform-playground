@@ -218,7 +218,7 @@ async function briefing(ctx: AiConnectCtx): Promise<Result> {
   const lines: string[] = [];
   if (ctx.can("tasks.view")) {
     const mine = await taskIdsForUser(ctx.admin, ctx.user.id);
-    const base = () => ctx.admin.from("erp_creative_tasks").select("id, task_no, title, due_date, readiness_done, readiness_total").eq("is_active", true).in("status", ["backlog", "ready", "in_progress"]).limit(300);
+    const base = () => ctx.admin.from("erp_creative_tasks").select("id, task_no, title, due_date, readiness_done, readiness_total").eq("is_active", true).in("status", ["backlog", "ready", "in_progress", "details_done", "listing_done"]).limit(300);
     let { data } = mine.length ? await base().in("id", mine) : { data: [] as unknown[] };
     let scope = "mine";
     if (!(data ?? []).length) { ({ data } = await base()); scope = "board"; }

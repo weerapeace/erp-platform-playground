@@ -442,6 +442,8 @@ const TASK_STATUS: { key: string; label: string; tone: StatusCount["tone"] }[] =
   { key: "blocked", label: "ติดปัญหา", tone: "danger" },
   { key: "revision", label: "ต้องแก้", tone: "danger" },
   { key: "need_review", label: "รอตรวจ", tone: "warning" },
+  { key: "listing_done", label: "ลงร้านครบ", tone: "info" },
+  { key: "details_done", label: "รายละเอียดครบ", tone: "info" },
   { key: "in_progress", label: "กำลังทำ", tone: "info" },
   { key: "ready", label: "พร้อมทำ", tone: "neutral" },
   { key: "backlog", label: "รอคิว", tone: "muted" },

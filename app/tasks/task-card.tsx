@@ -21,7 +21,6 @@ import { PRIORITY_META, priorityLabel, isOverdue, type CreativeTask, type Creati
 import type { KanbanTheme, CardLook } from "./overview-customizer";
 import { BrandStrip } from "@/components/brand-strip";
 import { autoReviewBadge } from "@/lib/task-auto-review";
-import { waitingListing, WAIT_LISTING_LABEL } from "@/lib/task-review-flow";
 
 /** ค่าตั้งต้นของการ์ด (เปิดเฉพาะที่ระบุ) — ใช้กับการ์ดนอกบอร์ด เช่น "งานของฉัน" / กระดานลากวาง */
 export function taskCardCfg(p: Partial<KanbanTheme>): KanbanTheme {
@@ -226,9 +225,8 @@ export function TaskCard({ task, cfg: rawCfg, dragging, extra: rawExtra }: { tas
           </div>
         )}
         {/* ป้ายกฎ 8/8 → รอตรวจ: พร้อมส่งตรวจ (ยังไม่ย้าย) / ความพร้อมตกหลังเข้ารอตรวจ (ไม่ย้ายกลับเอง) — lib/task-auto-review */}
-        {/* 🏬 รอลงสินค้า x/y = รายละเอียดครบ แต่ลงร้านยังไม่ครบ (ยังอยู่กำลังทำ · แทนป้าย "พร้อมส่งตรวจ") — เจ้าของเลือก 2026-12-14 */}
-        {(() => { const w = waitingListing(task); if (w) return <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800" title={t("รายละเอียดครบแล้ว — ลงร้านให้ครบก่อนส่งตรวจ", "Details done — finish listing before review")}><Icon value="i:building-store" />{t(WAIT_LISTING_LABEL.th, WAIT_LISTING_LABEL.en)} {w.done}/{w.total}</div>;
-          const b = autoReviewBadge(task); return b === "ready"
+        {/* ป้าย "รอลงสินค้า x/y" เลิกแล้ว — สถานะ "รายละเอียดครบ / ลงร้านครบ" บอกแทน (เจ้าของเลือก 2026-12-16 ข้อ 3) */}
+        {(() => { const b = autoReviewBadge(task); return b === "ready"
           ? <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700" title={t("ความพร้อมสินค้าครบทุกข้อ — ระบบจะย้ายไปรอตรวจให้ (ถ้าเปิดกฎไว้)", "Fully ready — moves to review automatically (if the rule is on)")}><Icon value="i:check" />{t("พร้อมส่งตรวจ", "Ready for review")}</div>
           : b === "dropped"
           ? <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700" title={t("เข้ารอตรวจแล้วแต่ความพร้อมสินค้าไม่ครบแล้ว (เช่น รูปถูกลบ) — เปิดงานดูว่าขาดอะไร", "In review but readiness dropped — open the task to see what's missing")}><Icon value="i:alert-triangle" />{t("ความพร้อมตก", "Readiness dropped")}</div>

@@ -42,7 +42,7 @@ export const EV_STATUS: Record<string, { th: string; en: string }> = {
   purchase: { th: "สั่งซื้อแล้ว", en: "Ordered" }, received: { th: "รับแล้ว", en: "Received" }, good: { th: "ดี", en: "Good" },
   defect: { th: "เสีย", en: "Defect" }, repair: { th: "ซ่อม", en: "Repair" }, design: { th: "ออกแบบ", en: "Designing" },
   quoted: { th: "เสนอราคา", en: "Quoted" }, sent_customer: { th: "ส่งลูกค้า", en: "Sent to customer" }, revising: { th: "แก้ไข", en: "Revising" },
-  sku_created: { th: "สร้าง SKU แล้ว", en: "SKU created" }, backlog: { th: "รอทำ", en: "Backlog" }, in_progress: { th: "กำลังทำ", en: "In progress" },
+  sku_created: { th: "สร้าง SKU แล้ว", en: "SKU created" }, backlog: { th: "รอทำ", en: "Backlog" }, in_progress: { th: "กำลังทำ", en: "In progress" }, details_done: { th: "รายละเอียดครบ", en: "Details done" }, listing_done: { th: "ลงร้านครบ", en: "Listed" },
   need_review: { th: "รอตรวจ", en: "Needs review" }, revision: { th: "แก้งาน", en: "Revision" }, new: { th: "ใหม่", en: "New" },
   review: { th: "ตรวจ", en: "Review" }, pending: { th: "รอดำเนินการ", en: "Pending" }, checked: { th: "ตรวจแล้ว", en: "Checked" },
   closed: { th: "ปิดแล้ว", en: "Closed" }, repairing: { th: "กำลังซ่อม", en: "Repairing" }, shipped_back: { th: "ส่งกลับแล้ว", en: "Shipped back" },
@@ -110,7 +110,7 @@ export const EV_DOCS: Record<EvDoc, EvDocDef> = {
     fields: { name: F("ชื่องาน", "Name"), status: F("สถานะ", "Status", "status"), deadline: F("กำหนดส่ง", "Deadline", "date"), appointment_date: F("วันนัด", "Appointment", "date"), waiting_for: F("รออะไร", "Waiting for"), note: F("โน้ต", "Note") },
     dueCols: ["deadline", "appointment_date"], closed: ["sku_created", "cancelled", "approved"], creatorCol: "created_by", soft: "is_active", attach: true, comment: true },
   task: { img: { r2: "cover_image_r2_key" }, dept: "design", th: "งาน (Task)", en: "Task", table: "erp_creative_tasks", noCol: "task_no", titleCol: "title", href: "/tasks", open: "/tasks?task={id}",
-    statuses: ["backlog", "ready", "in_progress", "need_review", "revision", "approved", "done", "cancelled"],
+    statuses: ["backlog", "ready", "in_progress", "details_done", "listing_done", "need_review", "revision", "approved", "done", "cancelled"],
     fields: { title: F("ชื่องาน", "Title"),
       // รหัสใช้ในเงื่อนไข (lib/automation-chain PRODUCT_TASK_TYPES) · ในข้อความ = {ประเภทงาน} ชื่อจาก erp_task_types
       task_type: F("ประเภทงาน (รหัส)", "Task type (key)", "text", { msg: { th: "ประเภทงาน", en: "Task type" }, ref: { table: "erp_task_types", key: "code", th: "name_th", en: "name_en" } }),

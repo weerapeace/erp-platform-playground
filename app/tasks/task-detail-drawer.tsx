@@ -6,6 +6,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { progressStageFor } from "@/lib/task-review-flow";
 import { ERPInput, ERPSelect } from "@/components/form";
 import { UserPicker, ParentSkuPicker } from "@/components/pickers";
 import type { UserPickerValue } from "@/components/pickers";
@@ -41,7 +42,6 @@ import { taskTypeLabel, useCreativeOptions } from "./use-options";
 import { PlatformChip } from "./platform-chip";
 import { TaskPlatformListing, usePlatformListedStatus } from "./task-platform-listing";
 import { TaskReadinessBar } from "./task-readiness-bar";
-import { waitingListing, WAIT_LISTING_LABEL } from "@/lib/task-review-flow";
 import type { FieldFocusTarget } from "@/lib/field-focus";
 import { TaskPhotoShots } from "./task-photo-shots";
 
@@ -373,10 +373,8 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
           <div className="p-5 pb-4 space-y-4">
             {/* status row */}
             <div className="flex items-center gap-2 flex-wrap">
-              <StatusBadge status={d.status} />
-              {(() => { const w = waitingListing(listingLive === undefined ? d : { ...d, listing_done: listingLive?.done ?? null, listing_total: listingLive?.total ?? null }); return w ? (
-                <span title={t("รายละเอียดครบแล้ว — ลงร้านให้ครบก่อนส่งตรวจ", "Details done — finish listing before review")} className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border border-amber-200 bg-amber-50 text-amber-800">{t(WAIT_LISTING_LABEL.th, WAIT_LISTING_LABEL.en)} {w.done}/{w.total}</span>
-              ) : null; })()}
+              {/* สถานะย่อย รายละเอียดครบ/ลงร้านครบ: ผลร้านที่เพิ่งเช็กในลิ้นชัก → โชว์ทันที (เซิร์ฟเวอร์จดตามเบื้องหลัง · เจ้าของเลือก 2026-12-16) */}
+              <StatusBadge status={listingLive === undefined ? d.status : (progressStageFor({ status: d.status, coreOk: d.readiness_core_ok ?? null, listing_done: listingLive?.done ?? null, listing_total: listingLive?.total ?? null, listing_at: "live" }) ?? d.status)} />
               <PriorityBadge priority={d.priority} />
               <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${APPROVAL_META[d.approval_status].cls}`}>{t("อนุมัติ", "Approval")}: {approvalLabel(d.approval_status)}</span>
               <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${ASSET_META[d.asset_status].cls}`}>{assetLabel(d.asset_status)}</span>

@@ -6,6 +6,8 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadReadinessParents } from "@/lib/task-readiness-server";
 import { readinessOff, type ReadinessMode } from "@/lib/task-readiness";
+import { syncTaskProgressStage } from "@/lib/task-progress-stage-server";
+import { PRE_REVIEW_STATUSES } from "@/lib/task-review-flow";
 import { listingShopItems, taskShops, LISTING_SHOPS, type ListingShop, type ListingShopItem, type ParentShopFacts } from "@/lib/task-listing-check";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -117,13 +119,15 @@ export async function saveTaskListing(admin: Admin, taskId: string, v: { done: n
   const done = v?.done ?? null, total = v?.total ?? null;
   const changed = !cur || cur.listing_done !== done || cur.listing_total !== total;
   await admin.from("erp_creative_tasks").update(changed ? { listing_done: done, listing_total: total, listing_at: new Date().toISOString() } : { listing_at: new Date().toISOString() }).eq("id", taskId);
+  // 🪜 ผลร้านเปลี่ยน → รายละเอียดครบ ↔ ลงร้านครบ (เจ้าของเลือก 2026-12-16)
+  if (changed) await syncTaskProgressStage(admin, taskId).catch(() => undefined);
   return changed;
 }
 /** เติมผลให้งานก่อนส่งตรวจที่รายละเอียดครบแล้วแต่ยังไม่เคยเช็กร้าน (หรือเช็กเกิน 6 ชม.) — ทีละไม่กี่งาน · คืนจำนวนที่ทำ */
 export async function fillMissingListing(admin: Admin, limit = 6): Promise<number> {
   const stale = new Date(Date.now() - 6 * 3600_000).toISOString();
   const { data } = await admin.from("erp_creative_tasks").select("id, readiness_done, readiness_total, listing_done, listing_total, listing_at")
-    .eq("is_active", true).in("status", ["backlog", "ready", "in_progress", "revision", "blocked"]).not("readiness_total", "is", null)
+    .eq("is_active", true).in("status", [...PRE_REVIEW_STATUSES]).not("readiness_total", "is", null)
     .or(`listing_at.is.null,listing_at.lt.${stale}`).order("listing_at", { ascending: true, nullsFirst: true }).limit(limit * 4);
   type R = { id: string; readiness_done: number | null; readiness_total: number | null; listing_done: number | null; listing_total: number | null };
   const rows = ((data ?? []) as R[]).filter((x) => (x.readiness_total ?? 0) > 0 && (x.readiness_done ?? 0) >= (x.readiness_total ?? 0)).slice(0, limit);

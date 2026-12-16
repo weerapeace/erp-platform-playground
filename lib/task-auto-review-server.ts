@@ -12,6 +12,8 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { updateCreativeTask } from "@/lib/creative-task-update-server";
 import { computeTaskReadiness, loadReadinessRules } from "@/lib/task-readiness-server";
+import { syncTaskProgressStage } from "@/lib/task-progress-stage-server";
+import { isProgressStage } from "@/lib/task-review-flow";
 import { AUTO_REVIEW_FROM, AUTO_REVIEW_KEY, AUTO_REVIEW_NOTE, AUTO_REVIEW_TO, AUTO_REVIEW_WATCH, cleanAutoReviewSettings, decideAutoReview, type AutoReviewSettings } from "@/lib/task-auto-review";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -41,6 +43,8 @@ export async function autoReviewTask(admin: Admin, taskId: string, ctx?: { setti
   if (coreOk !== t.readiness_core_ok) patch.readiness_core_ok = coreOk;
   if (coreOk !== true && t.auto_review_at) patch.auto_review_at = null;
   if (Object.keys(patch).length) await admin.from("erp_creative_tasks").update(patch).eq("id", t.id);
+  // 🪜 กำลังทำ ↔ รายละเอียดครบ ↔ ลงร้านครบ (เจ้าของเลือก 2026-12-16) — ใช้ผลชุด ① ที่เพิ่งคิด
+  if (isProgressStage(t.status)) { try { await syncTaskProgressStage(admin, t.id, coreOk); } catch { /* ตรวจรายวันเก็บตก */ } }
 
   const settings = ctx?.settings ?? await loadAutoReviewSettings(admin);
   const enabled = settings.enabled && (!settings.flow || reviewFlowFor(settings.flow, t.task_type).auto_move);
