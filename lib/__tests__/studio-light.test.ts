@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { dofRange, fitDistance, frameRect, subjectDistance, subjectScale } from "../studio-light";
 import { RECIPES, SUN_ID, applyRecipe, backdropOf, cameraResult, beamAt, explain, canUseMod, cleanSetup, computeStudio, defaultSetup, fitMod, gearList, kelvinRgb, modSpec, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
 
 const one = (patch: Partial<StudioLight>, extra: Partial<StudioSetup> = {}): StudioSetup => ({
@@ -159,5 +160,48 @@ describe("studio-light", () => {
     expect(cleanSetup({ backdrop: "brick" }).backdrop).toBe("gray");
     const l = cleanSetup({ items: [{ kind: "light", color: "#ABCDEF", aim: "bg" }, { kind: "light", color: "red", aim: "x" }] }).items as StudioLight[];
     expect([l[0].color, l[0].aim, l[1].color, l[1].aim]).toEqual(["#abcdef", "bg", undefined, undefined]);
+  });
+
+  it("กล้อง 2026-12-16: เซนเซอร์เล็กเบลอน้อยลง · มือถือ f/1.8 คงที่ · โฟกัสฉากหลัง = ตัวแบบเบลอ · ระยะชัด · ล็อกระยะกล้อง · กรอบภาพ", () => {
+    const base = one({ mod: "softbox", a: 40, d: 1.2 }, { subject: "half" });
+    const m = { ...base, cam: { mode: "manual" as const, f: 2, shutter: 125, iso: 400 } };
+    const ff = cameraResult(m, computeStudio(m));
+    const aps = cameraResult({ ...m, sensor: "aps" }, computeStudio(m));
+    expect(aps.blur).toBeLessThan(ff.blur);
+    expect(aps.blur).toBeGreaterThan(ff.blur / 2);
+    const ph = { ...base, sensor: "phone" as const };
+    const phone = cameraResult(ph, computeStudio(ph));
+    expect(phone.f).toBe(1.8);
+    expect(Math.abs(phone.ev)).toBeLessThan(1);
+    // โฟกัสที่ฉากหลัง: ฉากหลังคม ตัวแบบเบลอ
+    const bg = cameraResult({ ...m, focus: "bg" }, computeStudio(m));
+    expect(ff.blurSubj).toBe(0);
+    expect(bg.blurSubj).toBeGreaterThan(0);
+    expect(bg.blur).toBeCloseTo(0, 5);
+    expect(bg.dof.at).toBeCloseTo(ff.dof.at + m.bgDist, 5);
+    // ระยะชัดคร่อมจุดโฟกัส · รูรับแสงแคบ = ชัดลึกขึ้น
+    expect(ff.dof.near).toBeLessThan(ff.dof.at);
+    expect(ff.dof.far).toBeGreaterThan(ff.dof.at);
+    const d8 = cameraResult({ ...m, cam: { ...m.cam, f: 8 } }, computeStudio(m)).dof;
+    expect(d8.far - d8.near).toBeGreaterThan(ff.dof.far - ff.dof.near);
+    // สูตรมาตรฐาน: 50mm f/2.8 ที่ 3 ม. (c 0.03) ≈ 2.73–3.33 ม. (ตรงกับเครื่องคิดระยะชัดทั่วไป)
+    const r = dofRange(50, 2.8, 3, 0.03);
+    expect(r.near).toBeCloseTo(2.73, 1); expect(r.far).toBeCloseTo(3.33, 1);
+    expect(dofRange(24, 16, 5, 0.03).far).toBe(Infinity);
+    // ล็อกระยะกล้อง: เลนส์ยาวขึ้น ตัวแบบใหญ่ขึ้น · ไม่ล็อก = พอดีกรอบเสมอ
+    const locked = { ...m, camDist: fitDistance(m) };
+    expect(subjectScale(locked)).toBeCloseTo(1, 5);
+    expect(subjectScale({ ...locked, lens: m.lens * 2 })).toBeCloseTo(2, 5);
+    expect(subjectDistance({ ...m, lens: 135 })).toBeGreaterThan(subjectDistance({ ...m, lens: 35 }));
+    expect(subjectScale({ ...m, lens: 135 })).toBe(1);
+    // ค่าใหม่ผ่าน cleanSetup
+    const c = cleanSetup({ frame: "9:16", sensor: "phone", focus: "bg", camDist: 99 });
+    expect([c.frame, c.sensor, c.focus, c.camDist]).toEqual(["9:16", "phone", "bg", 20]);
+    const d = cleanSetup({ frame: "3:1", sensor: "x" });
+    expect([d.frame, d.sensor, d.focus, d.camDist]).toEqual(["4:3", "ff", "subject", null]);
+    // กรอบ 9:16 ในจอ 4:3: เต็มความสูง กว้างราว 42%
+    const f = frameRect("9:16");
+    expect(f.h).toBe(1); expect(f.w).toBeCloseTo(0.421875, 4); expect(f.x + f.w / 2).toBeCloseTo(0.5, 5);
+    expect(frameRect("16:9").w).toBe(1);
   });
 });

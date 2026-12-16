@@ -66,8 +66,41 @@ export type StudioSetup = {
   cam: { mode: "auto" | "manual"; f: number; shutter: number; iso: number };
   /** ภาพนิ่ง / วิดีโอ — วิดีโอใช้แฟลชไม่ได้ · ชัตเตอร์ล็อก 1/50 (กฎ 180° ที่ 25fps) */
   media: "photo" | "video";
+  /** กรอบภาพ (เจ้าของเลือก 2026-12-16): 4:3 = เต็มจอ · 9:16/4:5/1:1/16:9 = กรอบตามแพลตฟอร์ม (มืดนอกกรอบ) */
+  frame?: FrameRatio;
+  /** เซนเซอร์: ff = ฟูลเฟรม · aps = APS-C · phone = มือถือ — เลนส์เป็นค่าเทียบฟูลเฟรมเสมอ (กรอบภาพเท่าเดิม ต่างที่ความเบลอ) */
+  sensor?: SensorKind;
+  /** โฟกัสที่ไหน: subject = ตัวแบบ (ค่าเริ่ม) · bg = ฉากหลัง (ตัวแบบเบลอแทน) */
+  focus?: "subject" | "bg";
+  /** null/ไม่มี = ล็อกขนาดตัวแบบ (เปลี่ยนเลนส์แล้วกล้องเดินเข้า-ออกเอง) · ตัวเลข = ล็อกระยะกล้อง (ม.) เปลี่ยนเลนส์แล้วตัวแบบใหญ่/เล็กลง */
+  camDist?: number | null;
   items: StudioItem[];
 };
+
+export type FrameRatio = "4:3" | "9:16" | "4:5" | "1:1" | "16:9";
+export const FRAMES: { key: FrameRatio; w: number; h: number; get label(): string }[] = [
+  { key: "4:3", w: 4, h: 3, get label() { return tr("เต็มจอ", "Full"); } },
+  { key: "9:16", w: 9, h: 16, get label() { return tr("9:16 รีล/สตอรี่", "9:16 Reels/Story"); } },
+  { key: "4:5", w: 4, h: 5, get label() { return tr("4:5 ฟีด", "4:5 Feed"); } },
+  { key: "1:1", w: 1, h: 1, get label() { return "1:1"; } },
+  { key: "16:9", w: 16, h: 9, get label() { return tr("16:9 วิดีโอ", "16:9 Video"); } },
+];
+/** กรอบภาพในจอกล้อง 4:3 (สัดส่วนของกว้าง/สูงจอ 0-1) */
+export function frameRect(r: FrameRatio | undefined): { x: number; y: number; w: number; h: number } {
+  const f = FRAMES.find((x) => x.key === r) ?? FRAMES[0];
+  const ar = f.w / f.h, box = 4 / 3;
+  const w = ar >= box ? 1 : ar / box, h = ar >= box ? box / ar : 1;
+  return { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
+}
+export type SensorKind = "ff" | "aps" | "phone";
+/** ตัวคูณเซนเซอร์ (crop) · มือถือ = กล้องหลักรุ่นทั่วไปประมาณ 4 เท่า (รูรับแสงคงที่ f/1.8) */
+export const SENSORS: Record<SensorKind, { crop: number; label: string; note: string }> = {
+  ff: { crop: 1, get label() { return "Full frame"; }, get note() { return tr("เซนเซอร์ใหญ่ หลังเบลอง่ายที่สุด", "Big sensor — easiest background blur"); } },
+  aps: { crop: 1.5, get label() { return "APS-C"; }, get note() { return tr("กล้องมิเรอร์เลสทั่วไป เบลอน้อยกว่าฟูลเฟรมนิดหน่อย", "Typical mirrorless — a little less blur than full frame"); } },
+  phone: { crop: 4, get label() { return tr("มือถือ", "Phone"); }, get note() { return tr("เซนเซอร์เล็ก รูรับแสงคงที่ f/1.8 — หลังแทบไม่เบลอ (โหมดพอร์ตเทรตใช้ซอฟต์แวร์เบลอแทน)", "Small sensor, fixed f/1.8 — background barely blurs (portrait mode fakes it in software)"); } },
+};
+export const PHONE_F = 1.8;
+export const sensorOf = (s: Pick<StudioSetup, "sensor">) => SENSORS[s.sensor ?? "ff"];
 
 export const F_LIST = [1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22] as const;
 export const SHUTTER_LIST = [15, 30, 60, 125, 250, 500, 1000, 2000] as const;   // ตัวหาร (1/x วินาที)
@@ -265,6 +298,10 @@ export function cleanSetup(v: unknown): StudioSetup {
       return { mode: c.mode === "manual" ? "manual" as const : "auto" as const, f: snap(c.f, F_LIST, d.cam.f), shutter: snap(c.shutter, SHUTTER_LIST, d.cam.shutter), iso: snap(c.iso, ISO_LIST, d.cam.iso) };
     })(),
     media: o.media === "video" ? "video" : "photo",
+    frame: FRAMES.some((f) => f.key === o.frame) ? (o.frame as FrameRatio) : "4:3",
+    sensor: pick(o.sensor, ["ff", "aps", "phone"] as const, "ff"),
+    focus: o.focus === "bg" ? "bg" : "subject",
+    camDist: o.camDist == null ? null : num(o.camDist, 0.3, 20, 3),
     items,
   };
 }
@@ -496,7 +533,11 @@ export function frameHeight(s: StudioSetup): number {
   return s.subject === "face" ? 0.42 : s.subject === "half" ? 0.95 : 2.05;
 }
 /** ระยะกล้อง→ตัวแบบ (ม.) — เลนส์ยาวต้องถอยไกลเพื่อให้ตัวแบบเต็มกรอบเท่าเดิม (เซนเซอร์ฟูลเฟรม สูง 24 มม.) */
-export const subjectDistance = (s: StudioSetup) => (frameHeight(s) * s.lens) / 24;
+export const subjectDistance = (s: StudioSetup) => (s.camDist != null ? s.camDist : (frameHeight(s) * s.lens) / 24);
+/** ระยะที่กล้องยืนตอนตัวแบบเต็มกรอบพอดี (ใช้ตอนกดล็อกระยะกล้อง) */
+export const fitDistance = (s: StudioSetup) => (frameHeight(s) * s.lens) / 24;
+/** ตัวแบบใหญ่แค่ไหนเทียบตอนเต็มกรอบ (1 = พอดี · ล็อกระยะกล้องแล้วเปลี่ยนเลนส์ ค่านี้จะเปลี่ยน) */
+export const subjectScale = (s: StudioSetup) => fitDistance(s) / subjectDistance(s);
 
 export type CameraResult = {
   f: number; shutter: number; iso: number;
@@ -504,8 +545,19 @@ export type CameraResult = {
   mult: number;          // ตัวคูณความสว่างของภาพ (2^ev)
   blur: number;          // ฉากหลังเบลอ = สัดส่วนของความสูงภาพ (วงกลมพร่ามัว)
   noise: number;         // เม็ดน้อยส์ 0-1
+  /** ตัวแบบเบลอ (ตอนโฟกัสที่ฉากหลัง) = สัดส่วนของความสูงภาพ */
+  blurSubj: number;
+  /** ระยะชัด: โฟกัสที่ · ชัดตั้งแต่ · ถึง (ม. · Infinity = ไม่สิ้นสุด) · กล้องห่างตัวแบบ */
+  dof: { at: number; near: number; far: number; camDist: number };
   notes: string[];
 };
+/** ระยะชัดลึก (ม.) — f = ทางยาวโฟกัสจริง (มม.) · c = วงพร่ามัวที่ยอมรับได้ (มม.) */
+export function dofRange(fmm: number, N: number, distM: number, c: number): { near: number; far: number } {
+  const s = distM * 1000, H = (fmm * fmm) / (N * c) + fmm;
+  const near = (s * (H - fmm)) / (H + s - 2 * fmm) / 1000;
+  const far = s < H ? (s * (H - fmm)) / (H - s) / 1000 : Infinity;
+  return { near: Math.max(0, near), far };
+}
 
 /** ค่ากล้องที่ใช้จริง + ภาพสว่าง/มืดกี่สต็อป · อ้างอิง: ค่ารูรับแสงแนะนำของ computeStudio = ISO 400 · 1/125 */
 export function cameraResult(s: StudioSetup, r: StudioResult): CameraResult {
@@ -517,7 +569,21 @@ export function cameraResult(s: StudioSetup, r: StudioResult): CameraResult {
   const shutTerm = (sh: number) => Math.log2(cont * (125 / sh) + (1 - cont));   // แฟลช: ชัตเตอร์ไม่มีผล (คุมแค่แสงห้อง)
   const nearest = (list: readonly number[], v: number) => list.reduce((a, b) => (Math.abs(Math.log(b / v)) < Math.abs(Math.log(a / v)) ? b : a));
   let f: number, shutter: number, iso: number;
-  if (s.cam.mode === "auto") {
+  const phone = s.sensor === "phone";
+  if (phone) {
+    // มือถือ: รูรับแสงคงที่ — คุมแสงด้วย ISO + ชัตเตอร์
+    f = PHONE_F;
+    if (s.cam.mode === "auto") {
+      const fp = f;
+      const evAt = (sh: number, is: number) => Math.log2((raw * raw) / (fp * fp)) + shutTerm(sh) + Math.log2(is / 400);
+      let best = { sh: video ? VIDEO_SHUTTER : 125, iso: 100, e: Infinity };
+      for (const sh of video ? [VIDEO_SHUTTER] : SHUTTER_LIST.filter((x) => x >= 60)) for (const is of ISO_LIST) {
+        const e = Math.abs(evAt(sh, is)) + (is > 800 ? 0.05 : 0);
+        if (e < best.e) best = { sh, iso: is, e };
+      }
+      shutter = best.sh; iso = best.iso;
+    } else { shutter = video ? VIDEO_SHUTTER : s.cam.shutter; iso = s.cam.iso; }
+  } else if (s.cam.mode === "auto") {
     shutter = video ? VIDEO_SHUTTER : 125;
     const need = raw * Math.pow(2, shutTerm(shutter) / 2);   // รูรับแสงที่พอดีที่ ISO 400 + ชัตเตอร์นี้
     iso = 400;
@@ -530,8 +596,17 @@ export function cameraResult(s: StudioSetup, r: StudioResult): CameraResult {
   const ev = r.lights.length || r.sky ? Math.log2((raw * raw) / (f * f)) + shutTerm(shutter) + Math.log2(iso / 400) : -6;
   const evR = Math.round(ev * 10) / 10;
   // ฉากหลังเบลอ: วงกลมพร่ามัวบนเซนเซอร์ = F² / (N·(u−F)) × ระยะฉาก/(u+ระยะฉาก) → เทียบความสูงเซนเซอร์ 24 มม.
-  const F = s.lens / 1000, u = Math.max(F * 2, subjectDistance(s)), bg = s.location === "outdoor" ? 8 : s.bgDist;
-  const blur = ((F * F) / (f * (u - F))) * (bg / (u + bg)) / 0.024;
+  // เซนเซอร์เล็ก: เลนส์จริงสั้นลง (เลนส์/crop) + เซนเซอร์เตี้ยลง → ความเบลอเทียบภาพลดลงราว 1/crop
+  const crop = sensorOf(s).crop;
+  const F = s.lens / crop / 1000, u = Math.max(F * 2, subjectDistance(s)), bg = s.location === "outdoor" ? 8 : s.bgDist;
+  const sensH = 0.024 / crop;
+  const onBg = s.focus === "bg";
+  const fd = onBg ? u + bg : u;                                   // ระยะที่โฟกัส
+  const discAt = (D: number) => ((F * F) / (f * (fd - F))) * (Math.abs(D - fd) / D) / sensH;
+  const blur = discAt(u + bg);
+  const blurSubj = onBg ? discAt(u) : 0;
+  const dr = dofRange(s.lens / crop, f, fd, 0.03 / crop);
+  const dof = { at: fd, near: dr.near, far: dr.far, camDist: u };
   const noise = Math.max(0, Math.min(1, Math.log2(iso / 800) / 3));
   const notes: string[] = [];
   if (evR > 0.4) notes.push(tr(`ภาพสว่างเกิน ${evR.toFixed(1)} สต็อป — หรี่รูรับแสง (เลข f มากขึ้น) เร่งชัตเตอร์ หรือลด ISO`, `Overexposed by ${evR.toFixed(1)} stops — close the aperture (higher f-number), use a faster shutter, or lower the ISO`));
@@ -541,7 +616,9 @@ export function cameraResult(s: StudioSetup, r: StudioResult): CameraResult {
   if (!video && cont > 0.5 && shutter < Math.min(125, s.lens)) notes.push(tr(`ชัตเตอร์ 1/${shutter} ช้ากว่า 1/${Math.round(s.lens)} — ถือกล้องมือเปล่าภาพอาจสั่น ใช้ขาตั้งกล้อง`, `Shutter 1/${shutter} is slower than 1/${Math.round(s.lens)} — handheld shots may blur; use a tripod`));
   if (!video && cont < 0.95 && shutter > 250) notes.push(tr(`แฟลชใช้ชัตเตอร์เร็วสุดราว 1/250 — 1/${shutter} ภาพจะมีแถบดำ (เกิน sync speed)`, `Flash syncs up to about 1/250 — at 1/${shutter} you'll get a black band (beyond sync speed)`));
   if (video) notes.push(tr("วิดีโอ 25fps: ชัตเตอร์ล็อก 1/50 (กฎ 180°) การเคลื่อนไหวดูเป็นธรรมชาติ — คุมความสว่างด้วยรูรับแสง ISO หรือ ND", "Video 25fps: shutter locked at 1/50 (180° rule) for natural motion — control brightness with aperture, ISO or ND"));
-  return { f, shutter, iso, ev: evR, mult: Math.pow(2, Math.max(-4, Math.min(4, ev))), blur: Math.max(0, blur), noise, notes };
+  if (phone && !video) notes.push(tr("มือถือรูรับแสงคงที่ f/1.8 — อยากให้หลังเบลอ ให้ตัวแบบห่างฉากมาก ๆ และเข้าใกล้ตัวแบบ", "Phones have a fixed f/1.8 — for a blurred background, move the subject far from the backdrop and get closer"));
+  if (onBg && blurSubj > 0.004) notes.push(tr("โฟกัสอยู่ที่ฉากหลัง — ตัวแบบเบลอ (แตะตัวแบบในจอเพื่อโฟกัสกลับ)", "Focus is on the background — the subject is blurred (tap the subject to refocus)"));
+  return { f, shutter, iso, ev: evR, mult: Math.pow(2, Math.max(-4, Math.min(4, ev))), blur: Math.max(0, blur), blurSubj: Math.max(0, blurSubj), dof, noise, notes };
 }
 
 /** ผลแสงหลังใส่ค่ากล้อง (ภาพสว่าง/มืดตามจริง) — ใช้วาดจอกล้อง */

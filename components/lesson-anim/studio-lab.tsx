@@ -9,7 +9,7 @@
  *   เจ้าของเลือก 2026-11-28 (แบบ widget + ข้อ 1 มุมข้าง · 2 ตัวเลขช่างไฟ · 3 แววตา · 4 รายการอุปกรณ์ · 6 3D = รอบถัดไป)
  * คู่มือ docs/studio-sim.md
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { tr } from "@/lib/lang";
@@ -24,6 +24,7 @@ const ModelPicker = nextDynamic(() => import("@/components/model-library/picker"
 import { BackdropDefs, BackdropPicker, LightGlyph, ModPicker, TypePicker, backdropFill } from "./studio-glyphs";
 import {
   BACKDROPS, BAG_COLORS, BAG_MATERIALS, BAG_SHAPES, CONTROLS, F_LIST, ISO_LIST, LIGHT_TYPES, MAX_ITEMS, POSES, RECIPES, SHUTTER_LIST, SKIES, SKIN, SUBJECTS, sunElevation,
+  FRAMES, PHONE_F, SENSORS, fitDistance, frameRect, sensorOf, subjectScale, type FrameRatio, type SensorKind,
   applyRecipe, backdropOf, cameraResult, lightRgb, withCamera, RGB_PRESETS, type CameraResult, cleanSetup, computeStudio, defaultSetup, explain, fitMod, gearList, kelvinRgb, modSpec, newControl, newLight, planXZ, ratioText, shadeAt,
   type BagMaterial, type BagShape, type ControlKind, type LightType, type ModifierKey, type StudioControl, type StudioItem,
   type SkyKind, type StudioLight, type StudioRecipe, type StudioResult, type StudioSetup, type SubjectKind, type V3,
@@ -375,7 +376,7 @@ function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId
 }
 
 // ───────── จอกล้อง ─────────
-function CameraView({ s, r, dof = 0 }: { s: StudioSetup; r: StudioResult; dof?: number }) {
+function CameraView({ s, r, dof = 0, dofSubj = 0 }: { s: StudioSetup; r: StudioResult; dof?: number; dofSubj?: number }) {
   const uid = useId().replace(/:/g, "");
   const g = (n: string) => `${n}${uid}`;
   const ex = r.exposure;
@@ -387,7 +388,7 @@ function CameraView({ s, r, dof = 0 }: { s: StudioSetup; r: StudioResult; dof?: 
   const ratio = r.ratio ?? 1;
   const shadowK = clamp(1 - 1 / ratio, 0, 0.92);   // เงาเข้มแค่ไหน (ตามอัตราส่วนไฟ)
   const soft = key?.soft ?? 0.5;
-  const zoom = s.lens / 85;
+  const zoom = (s.lens / 85) * subjectScale(s);   // ล็อกระยะกล้อง = ตัวแบบใหญ่/เล็กตามเลนส์
 
   // ไล่แสงแนวนอน (9 จุดรอบทรงกระบอก) + แนวตั้ง
   const hStops = (alb: readonly number[], ny = 0.12) => [-85, -64, -42, -21, 0, 21, 42, 64, 85].map((t, i) => {
@@ -548,6 +549,7 @@ function CameraView({ s, r, dof = 0 }: { s: StudioSetup; r: StudioResult; dof?: 
         <filter id={g("ws")} x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation={blur} /></filter>
         <filter id={g("fs")} x="-50%" y="-200%" width="200%" height="500%"><feGaussianBlur stdDeviation={1.5 + soft * 10} /></filter>
         <filter id={g("dof")} x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation={dof * 300} /></filter>
+        <filter id={g("dofs")} x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation={dofSubj * 300} /></filter>
       </defs>
       <g filter={dof * 300 > 0.5 ? `url(#${g("dof")})` : undefined}>
       <rect width="400" height="300" fill={`url(#${g("bg")})`} />
@@ -563,8 +565,10 @@ function CameraView({ s, r, dof = 0 }: { s: StudioSetup; r: StudioResult; dof?: 
       {/* เงาบนฉากหลัง: ชิดฉาก = เงาเข้มชัด · ห่างฉาก = จาง/หลุดเฟรม */}
       {wallShadow > 0.02 && <ellipse cx={200 + sdx} cy={person ? 150 + sdy : 160 + sdy} rx={subjW * 0.9} ry={person ? 110 * zoom : 60 * zoom} fill="#000" opacity={wallShadow} filter={`url(#${g("ws")})`} />}
       </g>
+      <g filter={dofSubj * 300 > 0.5 ? `url(#${g("dofs")})` : undefined}>
       {floorY && <ellipse cx={200 - kd[0] * 60 * zoom} cy={floorY} rx={(person ? 40 : 82) * zoom + soft * 26} ry={7 + Math.max(0, 1 - kd[1]) * 5} fill="#000" opacity={clamp(0.25 + shadowK * 0.6, 0, 0.85)} filter={`url(#${g("fs")})`} />}
       {body}
+      </g>
       <text x="12" y="20" fontSize="12" fill="#F1F5F9" opacity="0.9">{hintTop}</text>
       <circle cx="384" cy="16" r="5" fill="#E24B4A" />
     </svg>
@@ -580,7 +584,30 @@ function loadLast(initial?: StudioSetup): StudioSetup {
 
 const CAM_KEY = "erp.studioLab.cam.v1";
 /** จอกล้อง: 3D (ค่าเริ่มต้น) · 2D (สำรอง — เครื่องไม่มีการ์ดจอ 3D / โหลดไม่ได้ / ผู้ใช้เลือกเอง) */
-function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResult; cam: CameraResult; onTurn: (turn: number) => void; video: ReactNode }) {
+/** ระยะเป็นภาษาคน: ซม. / ม. / ไม่สิ้นสุด */
+function fmtM(m: number) { return !Number.isFinite(m) || m > 99 ? tr("ไม่สิ้นสุด", "infinity") : m < 1 ? `${Math.round(m * 100)} ${tr("ซม.", "cm")}` : `${m.toFixed(m < 10 ? 2 : 1)} ${tr("ม.", "m")}`; }
+
+/** กรอบภาพตามแพลตฟอร์ม + แถบที่ปุ่ม/แคปชั่นโซเชียลบัง (9:16) — วางทับจอกล้อง ไม่รับคลิก */
+function FrameOverlay({ frame }: { frame?: FrameRatio }) {
+  if (!frame || frame === "4:3") return null;
+  const f = frameRect(frame);
+  return (
+    <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden rounded-lg" aria-hidden="true">
+      <div className="absolute outline outline-1 outline-white/80" style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%`, boxShadow: "0 0 0 9999px rgba(10,14,22,0.6)" }}>
+        {frame === "9:16" && (
+          <>
+            <div className="absolute inset-x-0 top-0 h-[8%] border-b border-dashed border-rose-400 bg-rose-500/25" />
+            <div className="absolute inset-x-0 bottom-0 h-[20%] border-t border-dashed border-rose-400 bg-rose-500/25" />
+            <div className="absolute bottom-[20%] right-0 top-[45%] w-[15%] border-l border-dashed border-rose-400 bg-rose-500/25" />
+            <span className="absolute bottom-1 left-1 rounded bg-rose-700 px-1 text-[9px] leading-tight text-white">{tr("ปุ่ม/แคปชั่น IG·TikTok บัง", "IG/TikTok buttons & caption cover this")}</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CameraBox({ s, r, cam, onTurn, onSet, video }: { s: StudioSetup; r: StudioResult; cam: CameraResult; onTurn: (turn: number) => void; onSet: (p: Partial<StudioSetup>, key?: string) => void; video: ReactNode }) {
   // ปุ่มกลางเมาส์ลาก / สองนิ้วลาก = หมุนตัวแบบ (เจ้าของเลือก 2026-11-29)
   const wrapRef = useRef<HTMLDivElement>(null);
   const turnDrag = useRef<{ x: number; turn: number } | null>(null);
@@ -603,6 +630,16 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
   };
   const pMove = (e: RPointerEvent<HTMLDivElement>) => { const d = turnDrag.current; if (d) onTurn(Math.round(norm180(d.turn + (e.clientX - d.x) * 0.6))); };
   const pUp = () => { turnDrag.current = null; };
+  // แตะจอเพื่อโฟกัส (เจ้าของเลือก 2026-12-16): แตะกลางภาพ (ตัวแบบ) = โฟกัสตัวแบบ · แตะข้าง ๆ (ฉากหลัง) = โฟกัสฉากหลัง
+  const tapFocus = (e: RMouseEvent<HTMLDivElement>) => {
+    const tg = e.target as HTMLElement;
+    if (e.button !== 0 || tg.closest("button,a,input,[role=slider]") || tg.style.cursor === "crosshair") return;   // crosshair = ตัววัดแสงเปิดอยู่
+    const box = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - box.left) / box.width;
+    const half = clamp((SUBJECTS[s.subject].person ? 0.12 : 0.16) * subjectScale(s), 0.05, 0.45);
+    const want = Math.abs(x - 0.5) <= half ? "subject" : "bg";
+    if ((s.focus ?? "subject") !== want) onSet({ focus: want });
+  };
   const [mode, setMode] = useState<"3d" | "2d">(() => {
     let saved: string | null = null;
     try { saved = localStorage.getItem(CAM_KEY); } catch { /* อ่านไม่ได้ */ }
@@ -624,12 +661,12 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
   const rv = tools.soloId ? soloResult(r, tools.soloId) : r;
   return (
     <div>
-    <div ref={wrapRef} className={`relative ${turnDrag.current ? "cursor-grabbing" : ""}`} onPointerDown={pDown} onPointerMove={pMove} onPointerUp={pUp} onPointerCancel={pUp}
+    <div ref={wrapRef} className={`relative cursor-crosshair ${turnDrag.current ? "cursor-grabbing" : ""}`} onClick={tapFocus} onPointerDown={pDown} onPointerMove={pMove} onPointerUp={pUp} onPointerCancel={pUp}
       onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={(e) => e.preventDefault()}>
-      {(!show3d || !ready3d) && <CameraView s={s} r={rv} dof={dof} />}
+      {(!show3d || !ready3d) && <CameraView s={s} r={rv} dof={dof} dofSubj={cam.blurSubj * 0.4} />}
       {show3d && (
         <div className={ready3d ? "" : "pointer-events-none absolute inset-0 opacity-0"}>
-          <Studio3D s={s} r={rv} blur={dof} captureRef={cap3d} onReady={() => setReady3d(true)} onFail={() => { setFailed(true); setReady3d(false); }} />
+          <Studio3D s={s} r={rv} blur={dof} blurSubj={cam.blurSubj * 0.4} captureRef={cap3d} onReady={() => setReady3d(true)} onFail={() => { setFailed(true); setReady3d(false); }} />
         </div>
       )}
       {show3d && !ready3d && <span className="absolute bottom-2 left-2 rounded bg-black/55 px-2 py-0.5 text-[11px] text-white">{tr("กำลังโหลดภาพ 3D…", "Loading 3D view…")}</span>}
@@ -639,6 +676,8 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
           <rect width="100%" height="100%" filter="url(#sl-grain)" />
         </svg>
       )}
+      <FrameOverlay frame={s.frame} />
+      <span className="pointer-events-none absolute left-2 top-7 z-[6] rounded bg-amber-300 px-1.5 py-0.5 text-[10px] font-medium text-amber-950">{s.focus === "bg" ? tr("โฟกัส: ฉากหลัง", "Focus: background") : tr("โฟกัส: ตัวแบบ", "Focus: subject")}</span>
       {tools.overlay}
       <div className="absolute right-2 top-9 z-10">{video}</div>
       <div className="absolute right-2 top-2 flex overflow-hidden rounded-md border border-white/40 bg-black/45 text-[11px] font-medium text-white backdrop-blur-sm" role="group" aria-label={tr("แบบจอกล้อง", "Camera view type")}>
@@ -651,6 +690,18 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
         ))}
       </div>
     </div>
+    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+      <span className="text-[11px] text-slate-500">{tr("กรอบภาพ", "Frame")}</span>
+      {FRAMES.map((f) => (
+        <button key={f.key} type="button" onClick={() => onSet({ frame: f.key })} className={`rounded-full border px-2 py-0.5 text-[11px] ${(s.frame ?? "4:3") === f.key ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{f.label}</button>
+      ))}
+    </div>
+    <p className="mt-1 text-[11px] leading-snug text-slate-600">
+      <Icon name="target" /> {tr("ชัด", "Sharp")} <b>{fmtM(cam.dof.near)} – {fmtM(cam.dof.far)}</b>
+      {Number.isFinite(cam.dof.far) && cam.dof.far < 99 && <> ({tr("ระยะชัด", "depth")} {fmtM(cam.dof.far - cam.dof.near)})</>}
+      {" · "}{tr("กล้องห่างตัวแบบ", "Camera to subject")} {fmtM(cam.dof.camDist)} · {sensorOf(s).label}
+      <span className="text-slate-400"> · {tr("แตะในภาพเพื่อย้ายโฟกัส (กลาง = ตัวแบบ · ข้าง = ฉากหลัง)", "tap the image to move focus (centre = subject · sides = background)")}</span>
+    </p>
     {tools.bar}
     </div>
   );
@@ -852,7 +903,24 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
 
   const cameraBox = (
     <Section title={tr("กล้อง", "Camera")} open={variant === "page"}>
+      <div className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">{tr("กล้อง", "Camera")}</span>
+        <Chips<SensorKind> value={s.sensor ?? "ff"} options={(Object.keys(SENSORS) as SensorKind[]).map((k): [SensorKind, string] => [k, SENSORS[k].label])} onPick={(v) => set("sensor", v)} />
+      </div>
+      <p className="text-[11px] leading-snug text-slate-400">{sensorOf(s).note}</p>
       <Slider label={tr("เลนส์", "Lens")} k="lens" value={s.lens} min={24} max={135} step={1} fmt={(v) => `${v}mm`} onChange={(v, k) => set("lens", v, k)} />
+      <div className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">{tr("เปลี่ยนเลนส์", "Lens change")}</span>
+        <Chips value={s.camDist != null ? "dist" : "size"} options={[["size", tr("ล็อกขนาดตัวแบบ", "Keep subject size")], ["dist", tr("ล็อกระยะกล้อง", "Keep camera spot")]]}
+          onPick={(v) => set("camDist", v === "dist" ? Math.round(fitDistance(s) * 10) / 10 : null)} />
+      </div>
+      {s.camDist != null ? (
+        <>
+          <Slider label={tr("ระยะกล้อง", "Camera dist.")} k="camDist" value={s.camDist} min={0.3} max={12} step={0.1} fmt={(v) => `${v.toFixed(1)} ${tr("ม.", "m")}`} onChange={(v, k) => set("camDist", v, k)} />
+          <p className="text-[11px] leading-snug text-slate-400">
+            {tr(`กล้องยืนที่เดิม — เลนส์ยาว = ตัวแบบใหญ่ขึ้น (ตอนนี้ ${Math.round(subjectScale(s) * 100)}% ของกรอบพอดี)`, `Camera stays put — longer lens = bigger subject (now ${Math.round(subjectScale(s) * 100)}% of a full fit)`)}{" "}
+            <button type="button" onClick={() => set("camDist", Math.round(fitDistance(s) * 10) / 10)} className="text-indigo-600 hover:underline">{tr("พอดีกรอบ", "Fit frame")}</button>
+          </p>
+        </>
+      ) : <p className="text-[11px] leading-snug text-slate-400">{tr("ตัวแบบเต็มกรอบเท่าเดิม กล้องเดินเข้า-ออกเอง — ลองเลนส์ 35 กับ 135 ดูฉากหลังถูก “บีบ” เข้ามา", "Subject keeps filling the frame, the camera walks in/out — try 35mm vs 135mm and watch the background get “compressed”")}</p>}
       <Slider label={tr("มุมกล้อง", "Camera angle")} k="camA" value={s.camA} min={-90} max={90} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => set("camA", v, k)} />
       <Slider label={tr("ความสูงกล้อง", "Camera height")} k="camH" value={s.camH} min={-30} max={45} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => set("camH", v, k)} />
       <label className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">{tr("ไวต์บาลานซ์", "White balance")}</span>
@@ -913,10 +981,12 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         <p className="text-[11px] text-slate-400">{tr("บนจอกล้อง: กดปุ่มกลางเมาส์ค้างแล้วลาก (มือถือ: ลาก 2 นิ้ว) = หมุนตัวแบบรอบตัว", "On the camera view: hold the middle mouse button and drag (phone: two-finger drag) to spin the subject")}</p>
       </Section>
       <Section title={tr("ค่ากล้อง (รูรับแสง · ชัตเตอร์ · ISO)", "Camera settings (aperture · shutter · ISO)")}>
-        <Chips value={s.cam.mode} options={[["auto", tr("อัตโนมัติ", "Auto")], ["manual", tr("ตั้งเอง", "Manual")]]} onPick={(v) => setCam(v === "manual" ? { mode: v, f: cam.f, shutter: s.media === "video" ? s.cam.shutter : cam.shutter, iso: cam.iso } : { mode: v })} />
+        <Chips value={s.cam.mode} options={[["auto", tr("อัตโนมัติ", "Auto")], ["manual", tr("ตั้งเอง", "Manual")]]} onPick={(v) => setCam(v === "manual" ? { mode: v, f: s.sensor === "phone" ? s.cam.f : cam.f, shutter: s.media === "video" ? s.cam.shutter : cam.shutter, iso: cam.iso } : { mode: v })} />
         {s.cam.mode === "manual" ? (
           <>
-            <Slider label={tr("รูรับแสง", "Aperture")} k="cF" value={idx(F_LIST, s.cam.f)} min={0} max={F_LIST.length - 1} step={1} fmt={(i) => `f/${F_LIST[i]}`} onChange={(i, k) => setCam({ f: F_LIST[i] }, k)} />
+            {s.sensor === "phone"
+              ? <p className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">{tr("รูรับแสง", "Aperture")}</span><span className="font-medium text-slate-700">f/{PHONE_F} {tr("(มือถือคงที่)", "(fixed on phones)")}</span></p>
+              : <Slider label={tr("รูรับแสง", "Aperture")} k="cF" value={idx(F_LIST, s.cam.f)} min={0} max={F_LIST.length - 1} step={1} fmt={(i) => `f/${F_LIST[i]}`} onChange={(i, k) => setCam({ f: F_LIST[i] }, k)} />}
             {s.media === "video"
               ? <p className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">{tr("ชัตเตอร์", "Shutter")}</span><span className="font-medium text-slate-700">{tr("1/50 (ล็อกในโหมดวิดีโอ)", "1/50 (locked in video)")}</span></p>
               : <Slider label={tr("ชัตเตอร์", "Shutter")} k="cS" value={idx(SHUTTER_LIST, s.cam.shutter)} min={0} max={SHUTTER_LIST.length - 1} step={1} fmt={(i) => `1/${SHUTTER_LIST[i]}`} onChange={(i, k) => setCam({ shutter: SHUTTER_LIST[i] }, k)} />}
@@ -1044,7 +1114,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         {recipeBar}
         <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
           {views}
-          <div><p className="mb-1 text-[12px] text-slate-500">{tr("จอกล้อง (ภาพที่ถ่ายได้)", "Camera view (the shot)")}</p><CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} video={videoToggle} />{videoBar}</div>
+          <div><p className="mb-1 text-[12px] text-slate-500">{tr("จอกล้อง (ภาพที่ถ่ายได้)", "Camera view (the shot)")}</p><CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} onSet={(p, k) => change((o) => ({ ...o, ...p }), k)} video={videoToggle} />{videoBar}</div>
         </div>
         {readout}
         {shotBox}
@@ -1072,7 +1142,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
               <div ref={rowRef} className="flex flex-col gap-2 lg:flex-row lg:gap-0">
                 <div className="sticky top-0 z-20 bg-white lg:static lg:shrink-0" style={{ flexBasis: `${split * 100}%` }}>
                   <p className="mb-1 flex items-center gap-1 text-[12px] text-slate-500"><Icon name="lock" /> {tr("จอกล้อง (ภาพที่ถ่ายได้) — ล็อกอยู่กับที่", "Camera view (the shot) — stays in place")}</p>
-                  <CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} video={videoToggle} />{videoBar}
+                  <CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} onSet={(p, k) => change((o) => ({ ...o, ...p }), k)} video={videoToggle} />{videoBar}
                 </div>
                 <div onPointerDown={splitDrag} role="separator" aria-orientation="vertical" aria-label={tr("ลากปรับขนาดจอกล้อง/ผัง", "Drag to resize camera/plan")}
                   className="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center lg:flex"><span className="h-10 w-1 rounded-full bg-slate-200 group-hover:bg-indigo-400" /></div>

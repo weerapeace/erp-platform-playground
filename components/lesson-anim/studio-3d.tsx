@@ -41,7 +41,7 @@ function framing(s: StudioSetup): { target: [number, number, number]; aim: [numb
 const posAround = (aim: number[], a: number, h: number, d: number): [number, number, number] =>
   [aim[0] + d * Math.sin(rad(a)) * Math.cos(rad(h)), aim[1] + d * Math.sin(rad(h)), aim[2] + d * Math.cos(rad(a)) * Math.cos(rad(h))];
 
-type Stage = { update: (s: StudioSetup, r: StudioResult, blur?: number) => void; resize: () => void; dispose: () => void; capture: () => HTMLCanvasElement };
+type Stage = { update: (s: StudioSetup, r: StudioResult, blur?: number, blurSubj?: number) => void; resize: () => void; dispose: () => void; capture: () => HTMLCanvasElement };
 /** เลเยอร์ของตัวแบบ — แยกวาดเพื่อทำฉากหลังเบลอ (ระยะชัดตื้น) โดยตัวแบบยังคม */
 const SUBJ_L = 4;
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -57,6 +57,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
   const canBlur = !!octx && "filter" in octx;
   const buf = document.createElement("canvas"); const bctx = buf.getContext("2d");
   let blurFrac = 0;
+  let subjFrac = 0;   // ตัวแบบเบลอ (โฟกัสที่ฉากหลัง)
   renderer.physicallyCorrectLights = true;
   renderer.outputEncoding = T.sRGBEncoding;
   renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -352,7 +353,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
       }
       womanMeshes = meshes;
       woman = pivot; womanState = "ready";
-      if (last) update(last[0], last[1], blurFrac);
+      if (last) update(last[0], last[1], blurFrac, subjFrac);
     }, undefined, () => { womanState = "failed"; })).catch(() => { womanState = "failed"; });
   }
   // โมเดลสินค้าจากคลังโมเดล 3D กลาง (แทนกระเป๋าที่วาด) — โหลดครั้งเดียวต่อไฟล์ · ขนาด = สูงจริงที่ตั้งในคลัง
@@ -367,7 +368,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
       if (disposed) return;
       gltf.scene.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; if (o.material && "envMap" in o.material) { o.material.envMap = cubeRT.texture; o.material.envMapIntensity = 0.4; } } });
       prodModels.set(ref, { state: "ready", obj: gltf.scene });
-      if (last) update(last[0], last[1], blurFrac);
+      if (last) update(last[0], last[1], blurFrac, subjFrac);
     }).catch(() => { prodModels.set(ref, { state: "failed", obj: null }); });
   }
   function buildProdModel(s: StudioSetup, src: any) {
@@ -426,8 +427,8 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     if (subject) subject.visible = true;
     // ไฟทุกดวง + ของที่ทำเงา (flag/สกริม/ขาไฟ) ต้องอยู่เลเยอร์ตัวแบบด้วย ตัวแบบจะได้รับแสง/เงาครบตอนแยกวาด
     scene.traverse((o: any) => { if (o.isLight || (o.isMesh && o.castShadow && !bgObjs.has(o) && !o.layers.test(subjMask))) o.layers.enable(SUBJ_L); });
-    const px = blurFrac * canvas.height;
-    if (!canBlur || px < 0.6) {
+    const px = blurFrac * canvas.height, spx = subjFrac * canvas.height;
+    if (!canBlur || (px < 0.6 && spx < 0.6)) {
       over.style.display = "none";
       camera.layers.set(0); camera.layers.enable(SUBJ_L);
       renderer.render(scene, camera);
@@ -444,16 +445,17 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     if (over.width !== canvas.width || over.height !== canvas.height) { over.width = canvas.width; over.height = canvas.height; }
     const c = octx!;
     c.filter = "none"; c.drawImage(canvas, 0, 0);
-    c.filter = `blur(${px.toFixed(1)}px)`; c.drawImage(canvas, 0, 0);
-    c.filter = "none"; c.drawImage(buf, 0, 0);
+    if (px >= 0.6) { c.filter = `blur(${px.toFixed(1)}px)`; c.drawImage(canvas, 0, 0); }
+    c.filter = spx >= 0.6 ? `blur(${spx.toFixed(1)}px)` : "none"; c.drawImage(buf, 0, 0);
+    c.filter = "none";
     over.style.display = "block";
     camera.layers.set(0); camera.layers.enable(SUBJ_L);
   };
   const subjMask = (() => { const l = new T.Layers(); l.set(SUBJ_L); return l; })();
   const schedule = () => { if (!raf) raf = requestAnimationFrame(draw); };
 
-  function update(s: StudioSetup, r: StudioResult, blur = 0) {
-    last = [s, r]; blurFrac = blur;
+  function update(s: StudioSetup, r: StudioResult, blur = 0, blurSubj = 0) {
+    last = [s, r]; blurFrac = blur; subjFrac = blurSubj;
     const fr = framing(s);
     const aim = fr.aim;
     const wb = r.wbRgb, ex = r.exposure;
@@ -501,7 +503,8 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     cubeCam.position.set(aim[0], aim[1], aim[2] + (s.subject === "bag" ? 0.02 : 0.08));
     // กล้อง: เลนส์ (ฟูลเฟรม สูง 24 มม.) → มุมรับภาพ · ระยะถอยให้ตัวแบบเต็มกรอบเท่าเดิม (เลนส์ยาว = ถอยไกล ฉากหลังแคบลง)
     const fov = 2 * Math.atan(12 / s.lens);
-    const dist = fr.frameH / 2 / Math.tan(fov / 2);
+    // ล็อกระยะกล้อง (camDist) = กล้องยืนที่เดิม เปลี่ยนเลนส์แล้วตัวแบบใหญ่/เล็กลง
+    const dist = s.camDist != null ? s.camDist : fr.frameH / 2 / Math.tan(fov / 2);
     camera.fov = (fov * 180) / PI;
     const t = fr.target;
     const cp = posAround(t, s.camA, s.camH, dist);
@@ -680,12 +683,12 @@ export function webglAvailable(): boolean {
   } catch { return false; }
 }
 
-export function Studio3D({ s, r, blur = 0, onReady, onFail, captureRef }: { s: StudioSetup; r: StudioResult; blur?: number; onReady?: () => void; onFail: () => void; captureRef?: { current: (() => HTMLCanvasElement | null) | null } }) {
+export function Studio3D({ s, r, blur = 0, blurSubj = 0, onReady, onFail, captureRef }: { s: StudioSetup; r: StudioResult; blur?: number; blurSubj?: number; onReady?: () => void; onFail: () => void; captureRef?: { current: (() => HTMLCanvasElement | null) | null } }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<Stage | null>(null);
-  const latest = useRef({ s, r, blur });
-  latest.current = { s, r, blur };
+  const latest = useRef({ s, r, blur, blurSubj });
+  latest.current = { s, r, blur, blurSubj };
   const cbs = useRef({ onReady, onFail });
   cbs.current = { onReady, onFail };
 
@@ -697,17 +700,17 @@ export function Studio3D({ s, r, blur = 0, onReady, onFail, captureRef }: { s: S
       try { st = createStage(T, canvasRef.current, boxRef.current, () => cbs.current.onFail()); }
       catch { cbs.current.onFail(); return; }
       stageRef.current = st;
-      st.update(latest.current.s, latest.current.r, latest.current.blur);
+      st.update(latest.current.s, latest.current.r, latest.current.blur, latest.current.blurSubj);
       ro = new ResizeObserver(() => st.resize()); ro.observe(boxRef.current);
       requestAnimationFrame(() => alive && cbs.current.onReady?.());
     }).catch(() => alive && cbs.current.onFail());
     return () => { alive = false; ro?.disconnect(); stageRef.current?.dispose(); stageRef.current = null; };
   }, []);
 
-  useEffect(() => { stageRef.current?.update(s, r, blur); }, [s, r, blur]);
+  useEffect(() => { stageRef.current?.update(s, r, blur, blurSubj); }, [s, r, blur, blurSubj]);
   useEffect(() => {
     if (!captureRef) return;
-    captureRef.current = () => { const st = stageRef.current; if (!st) return null; st.update(latest.current.s, latest.current.r, latest.current.blur); return st.capture(); };
+    captureRef.current = () => { const st = stageRef.current; if (!st) return null; st.update(latest.current.s, latest.current.r, latest.current.blur, latest.current.blurSubj); return st.capture(); };
     return () => { captureRef.current = null; };
   }, [captureRef]);
 
