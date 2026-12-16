@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import {
+  FULL_RECT, GEO0, apply, bakeFilterSvg, clampAngle, contentSize, editorLayout, fillMethods, geoMatrix, inv, lineToAngle, mul, registerFillMethod, subscribeFillMethods,
+} from "@/lib/image-editor";
+
+const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
+
+describe("geoMatrix", () => {
+  it("ไม่แปลง = เลื่อนให้กึ่งกลางเป็น 0,0", () => {
+    const m = geoMatrix(200, 100, GEO0);
+    const p = apply(m, { x: 0, y: 0 });
+    close(p.x, -100); close(p.y, -50);
+  });
+  it("หมุนขวา 90 = มุมซ้ายบนไปอยู่ขวาบน", () => {
+    const m = geoMatrix(200, 100, { ...GEO0, turns: 1 });
+    const p = apply(m, { x: 0, y: 0 });   // (-100,-50) หมุน 90 ตามเข็ม → (50,-100)
+    close(p.x, 50); close(p.y, -100);
+  });
+  it("กลับซ้าย-ขวา + ยืด", () => {
+    const m = geoMatrix(200, 100, { ...GEO0, flipX: true, sx: 1.5 });
+    const p = apply(m, { x: 0, y: 0 });
+    close(p.x, 150); close(p.y, -50);
+  });
+  it("inv · m = เดิม", () => {
+    const m = geoMatrix(300, 120, { turns: 3, flipX: true, flipY: false, angle: 12, sx: 1.2, sy: 0.8 });
+    const q = apply(mul(inv(m), m), { x: 37, y: 91 });
+    close(q.x, 37, 1e-6); close(q.y, 91, 1e-6);
+  });
+});
+
+describe("contentSize", () => {
+  it("หมุน 90 สลับกว้างสูง", () => {
+    const c = contentSize(200, 100, { ...GEO0, turns: 1 }, false);
+    close(c.w, 100); close(c.h, 200);
+  });
+  it("หมุนองศา: กรอบนอกใหญ่ขึ้น · ซ่อนมุม = เล็กลงแต่สัดส่วนเดิม", () => {
+    const out = contentSize(200, 100, { ...GEO0, angle: 10 }, false);
+    const inn = contentSize(200, 100, { ...GEO0, angle: 10 }, true);
+    expect(out.w).toBeGreaterThan(200);
+    expect(inn.w).toBeLessThan(200);
+    close(inn.w / inn.h, 2, 1e-9);
+  });
+  it("กรอบในสุดอยู่ในรูปที่หมุนจริง (มุมทั้ง 4 กลับไปอยู่ในรูปเดิม)", () => {
+    const g = { ...GEO0, angle: 17 };
+    const inn = contentSize(300, 200, g, true);
+    const back = inv(geoMatrix(300, 200, g));
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const p = apply(back, { x: (sx * inn.w) / 2, y: (sy * inn.h) / 2 });
+      expect(p.x).toBeGreaterThan(-1e-6); expect(p.x).toBeLessThan(300 + 1e-6);
+      expect(p.y).toBeGreaterThan(-1e-6); expect(p.y).toBeLessThan(200 + 1e-6);
+    }
+  });
+});
+
+describe("editorLayout", () => {
+  const base = { imgW: 400, imgH: 200, geo: GEO0, hide: true, zoom: 1, ox: 0, oy: 0, rect: FULL_RECT, maxSide: 4000 };
+  it("ตามรูปเดิม = ขนาดเดิม · มุมรูปตรงมุมกรอบ", () => {
+    const L = editorLayout({ ...base, aspect: "orig" });
+    expect([L.frameW, L.frameH, L.outW, L.outH]).toEqual([400, 200, 400, 200]);
+    const p = apply(L.m, { x: 0, y: 0 });
+    close(p.x, 0); close(p.y, 0);
+  });
+  it("1:1 = กรอบจัตุรัส รูปอยู่กลาง (เติมสีบนล่าง)", () => {
+    const L = editorLayout({ ...base, aspect: "1:1" });
+    expect([L.frameW, L.frameH]).toEqual([400, 400]);
+    const p = apply(L.m, { x: 0, y: 0 });
+    close(p.x, 0); close(p.y, 100);
+  });
+  it("กรอบอิสระ = ตัดตาม % · หมุน 90 คิดหลังหมุน (แบบเดียวกับ ImageFreeCropModal)", () => {
+    const L = editorLayout({ ...base, geo: { ...GEO0, turns: 1 }, aspect: "free", rect: { x: 50, y: 25, w: 50, h: 50 } });
+    expect([Math.round(L.frameW), Math.round(L.frameH)]).toEqual([100, 200]);
+    // มุมซ้ายล่างของรูปเดิม (0,200) หลังหมุนขวา 90 = มุมซ้ายบนของรูปหลังหมุน → อยู่ที่ (-50%·200, -25%·400) ของกรอบ
+    const p = apply(L.m, { x: 0, y: 200 });
+    close(p.x, -100); close(p.y, -100);
+  });
+  it("บังคับสัดส่วนชนะกรอบอิสระ", () => {
+    const L = editorLayout({ ...base, aspect: "free", lockAspect: 2 / 1 });
+    close(L.frameW / L.frameH, 2);
+  });
+  it("ไม่เกิน maxSide", () => {
+    const L = editorLayout({ ...base, aspect: "orig", maxSide: 100 });
+    expect(Math.max(L.outW, L.outH)).toBe(100);
+  });
+});
+
+describe("ตั้งตรงด้วยเส้น", () => {
+  it("เส้นเอียงลง 10° → หมุนกลับ −10°", () => {
+    const rad = (10 * Math.PI) / 180;
+    close(lineToAngle({ x: 0, y: 0 }, { x: Math.cos(rad) * 100, y: Math.sin(rad) * 100 }), -10, 0.05);
+  });
+  it("เส้นเกือบตั้ง → ทำให้ตั้งตรง", () => {
+    close(lineToAngle({ x: 0, y: 0 }, { x: 5, y: 100 }), 2.9, 0.05);
+  });
+  it("จำกัด ±45", () => { expect(clampAngle(60)).toBe(45); expect(clampAngle(-50)).toBe(-45); });
+});
+
+describe("วิธีเติมยางลบ (เพิ่มได้)", () => {
+  it("มีวิธีเกลี่ยเป็นค่าเริ่ม และเติมพิกเซลที่ระบายจริง", async () => {
+    const m = fillMethods()[0];
+    expect(m.key).toBe("smooth");
+    const w = 5, h = 5, d = new Uint8ClampedArray(w * h * 4).fill(200), mask = new Uint8Array(w * h);
+    const c = (2 * w + 2) * 4; d[c] = 0; d[c + 1] = 0; d[c + 2] = 0; mask[2 * w + 2] = 1;
+    await m.run(d, w, h, mask);
+    expect(d[c]).toBeGreaterThan(150);
+  });
+  it("registerFillMethod เพิ่ม/แทนตาม key + แจ้งผู้ฟัง", () => {
+    let n = 0;
+    const off = subscribeFillMethods(() => { n++; });
+    registerFillMethod({ key: "test-ai", th: "ทดสอบ", en: "Test", hintTh: "", hintEn: "", run: () => undefined });
+    registerFillMethod({ key: "test-ai", th: "ทดสอบ 2", en: "Test 2", hintTh: "", hintEn: "", run: () => undefined });
+    off();
+    expect(n).toBe(2);
+    expect(fillMethods().filter((x) => x.key === "test-ai")).toHaveLength(1);
+    expect(fillMethods().find((x) => x.key === "test-ai")?.th).toBe("ทดสอบ 2");
+  });
+});
+
+describe("bakeFilterSvg", () => {
+  it("ไม่มีค่าแต่ง = null", () => { expect(bakeFilterSvg(undefined, "u", 100)).toBeNull(); expect(bakeFilterSvg({}, "u", 100)).toBeNull(); });
+  it("ปรับสี = ฟิลเตอร์ SVG ล้วน (ไม่มี CSS function) · เงาไม่อบลงไฟล์", () => {
+    const f = bakeFilterSvg({ adj: { sat: 30, contrast: 10, shadow: { color: "#000000", x: 1, y: 1, blur: 2, amount: 50 } } }, "uid1", 1000);
+    expect(f?.filter).toBe("url(#uid1)");
+    expect(f?.defs).toContain("saturate");
+    expect(f?.defs).not.toContain("feOffset");
+  });
+});
