@@ -1477,10 +1477,10 @@ function ItemView({ item, building, floor, sel, onSelectBin, onClear }: {
 /** ที่อยู่กล่องเป็นภาษาคน: ตึก/ชั้น · กอง K-01 ชั้นที่ 2 · หรือ ชั้นวาง R-01 ระดับ 2 ช่อง 1 */
 export function boxWhere(bx: WhBox, tree: WhLayoutTree, withFloor = true): string {
   const fl = tree.floors.find((f) => f.id === bx.floor_id), bd = fl ? tree.buildings.find((b) => b.id === fl.building_id) : undefined;
-  const head = withFloor && fl && bd ? `${bd.name} ชั้น ${fl.name} · ` : "";
-  if (bx.stack_id) { const st = tree.items.find((x) => x.id === bx.stack_id); return `${head}กอง ${st?.label || "?"} · ชั้นที่ ${bx.layer}`; }
+  const head = withFloor && fl && bd ? tr(`${bd.name} ชั้น ${fl.name} · `, `${bd.name} floor ${fl.name} · `) : "";
+  if (bx.stack_id) { const st = tree.items.find((x) => x.id === bx.stack_id); return head + tr(`กอง ${st?.label || "?"} · ชั้นที่ ${bx.layer}`, `Stack ${st?.label || "?"} · layer ${bx.layer}`); }
   const r = tree.racks.find((x) => x.id === bx.rack_id);
-  return `${head}ชั้นวาง ${r?.code ?? "?"} ระดับ ${bx.level} ช่อง ${bx.bin}${bx.layer > 1 ? ` (ซ้อนชั้นที่ ${bx.layer})` : ""}`;
+  return head + tr(`ชั้นวาง ${r?.code ?? "?"} ระดับ ${bx.level} ช่อง ${bx.bin}${bx.layer > 1 ? ` (ซ้อนชั้นที่ ${bx.layer})` : ""}`, `Rack ${r?.code ?? "?"} level ${bx.level} bin ${bx.bin}${bx.layer > 1 ? ` (stacked layer ${bx.layer})` : ""}`);
 }
 const labelsHref = (ids: string[]) => `/inventory/layout/box-labels?ids=${ids.join(",")}`;
 
@@ -1906,6 +1906,7 @@ export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickB
   /** ของที่วางตรงในช่อง (ข้อเสนอ 2: ค้นเจอด้วย → ไปชั้นนั้น + ไฮไลต์ช่อง) */
   binItems?: WhBinItem[]; onPickBin?: (it: WhBinItem, all: WhBinItem[]) => void;
 }) {
+  const t = useT();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const res = searchBoxes(boxes, q);
@@ -1914,26 +1915,27 @@ export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickB
   const binWhere = (it: WhBinItem) => {
     const fl = tree.floors.find((f) => f.id === it.floor_id), bd = fl ? tree.buildings.find((b) => b.id === fl.building_id) : undefined;
     const h = holderOf(tree, holderIdOf(it));
-    return `${h ? holderBinCode(bd && fl ? `${bd.code}-${fl.name}-` : "", h, it.level, it.bin) : `${rackCode.get(it.rack_id ?? "") ?? "?"}-${it.level}-${it.bin}`} · ${h?.kind === "item" ? "วางในตู้" : "วางในช่อง"}`;
+    return `${h ? holderBinCode(bd && fl ? `${bd.code}-${fl.name}-` : "", h, it.level, it.bin) : `${rackCode.get(it.rack_id ?? "") ?? "?"}-${it.level}-${it.bin}`} · ${h?.kind === "item" ? t("วางในตู้", "In cabinet") : t("วางในช่อง", "In bin")}`;
   };
   if (!boxes.length && !binItems.length) return null;
   return (
     <div className="relative">
       <div className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2">
         <Icon name="search" className="text-slate-400" />
-        <input className="w-36 bg-transparent text-sm outline-none sm:w-48" placeholder="ค้นของ / รหัสกล่อง" value={q}
+        <input className="w-36 bg-transparent text-sm outline-none sm:w-48" placeholder={t("ค้นของ / รหัสกล่อง", "Search goods / box code")} value={q}
           onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); setOpen(false); onClear(); } }} />
-        {q && <button type="button" onClick={() => { setQ(""); setOpen(false); onClear(); }} aria-label="ล้างคำค้น"><Icon name="x" className="text-slate-400" /></button>}
+        {q && <button type="button" onClick={() => { setQ(""); setOpen(false); onClear(); }} aria-label={t("ล้างคำค้น", "Clear search")}><Icon name="x" className="text-slate-400" /></button>}
       </div>
       {open && q.trim() && (
         <div className="absolute right-0 z-20 mt-1 max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-          {!res.length && !binRes.length && <div className="p-2 text-sm text-slate-500">ไม่เจอของที่มี &quot;{q}&quot;</div>}
+          {!res.length && !binRes.length && <div className="p-2 text-sm text-slate-500">{t(`ไม่เจอของที่มี "${q}"`, `Nothing found for "${q}"`)}</div>}
           {binRes.slice(0, 30).map((it) => (
             <button key={it.id} type="button" onClick={() => { onPickBin?.(it, binRes); setOpen(false); }} className="block w-full rounded-lg px-2 py-1.5 text-left hover:bg-slate-50">
               <span className="flex items-center gap-1.5 text-sm"><span className="h-3 w-3 rounded-sm bg-emerald-400" /><b className="truncate font-medium">{it.code || it.name}</b><span className="shrink-0 text-slate-600">×{fmt(it.qty)}</span></span>
               <span className="block truncate text-[11px] text-slate-500">{binWhere(it)}</span>
             </button>
           ))}
+          {binRes.length > 30 && <div className="p-2 text-xs text-slate-500">{t(`และอีก ${binRes.length - 30} รายการในช่อง — พิมพ์ให้เจาะจงขึ้น`, `${binRes.length - 30} more bin items — type more to narrow down`)}</div>}
           {res.slice(0, 30).map((b) => {
             const s = q.trim().toLowerCase();
             const hit = b.contents.find((x) => (x.code ?? "").toLowerCase().includes(s) || (x.name ?? "").toLowerCase().includes(s));
@@ -1943,11 +1945,11 @@ export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickB
                   <span className="flex items-center gap-1.5 text-sm"><span className="h-3 w-3 rounded-sm" style={{ background: boxColor(b) }} /><b className="font-medium">{b.code}</b>{hit && <span className="truncate text-slate-600">{hit.code} ×{fmt(hit.qty)}</span>}</span>
                   <span className="block truncate text-[11px] text-slate-500">{boxWhere(b, tree)}</span>
                 </button>
-                {onHold && <button type="button" onClick={() => { onHold(b); setOpen(false); }} title="หยิบไปวาง" className={`${btn} h-8 shrink-0 px-2 text-xs`}><Icon name="hand-click" />หยิบ</button>}
+                {onHold && <button type="button" onClick={() => { onHold(b); setOpen(false); }} title={t("หยิบไปวาง", "Pick up to place")} className={`${btn} h-8 shrink-0 px-2 text-xs`}><Icon name="hand-click" />{t("หยิบ", "Pick")}</button>}
               </div>
             );
           })}
-          {res.length > 30 && <div className="p-2 text-xs text-slate-500">และอีก {res.length - 30} กล่อง — พิมพ์ให้เจาะจงขึ้น</div>}
+          {res.length > 30 && <div className="p-2 text-xs text-slate-500">{t(`และอีก ${res.length - 30} กล่อง — พิมพ์ให้เจาะจงขึ้น`, `${res.length - 30} more boxes — type more to narrow down`)}</div>}
         </div>
       )}
     </div>

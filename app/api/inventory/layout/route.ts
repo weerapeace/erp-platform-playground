@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
+import { fetchAllPages, type PageResult } from "@/lib/fetch-all";
 import { cleanFloorPaint } from "@/lib/warehouse-paint";
 import {
   binLocations, placedByZone, type WhBinLoc,
@@ -41,6 +42,11 @@ export const revalidate = 0;
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
+/** ทั้งตารางแบบแบ่งหน้า — PostgREST ตัดที่ 1,000 แถวเงียบ ๆ (ใส่ limit ใหญ่ ๆ ก็ไม่ช่วย) · โหลดไม่ครบ = error (ห้ามใช้ข้อมูลครึ่ง ๆ) · query ต้อง order คงที่ (ใส่ id ท้าย) */
+async function allRows(mk: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<{ data: Row[] | null; error: unknown }> {
+  try { return { data: await fetchAllPages<Row>((a, z) => mk(a, z) as PromiseLike<PageResult<Row>>, { strict: true, maxRows: 500_000 }), error: null }; }
+  catch (e) { return { data: null, error: e }; }
+}
 /** ชนิดในผัง (กล่องแยกจัดการด้วยคำสั่งของตัวเอง) */
 type TK = Exclude<WhTrashKind, "box" | "bin_item">;
 
@@ -133,10 +139,10 @@ export async function GET(request: NextRequest) {
       admin.from(T.site).select("id, deleted_at"),
       admin.from(T.building).select("id, code, site_id, deleted_at"),
       admin.from(T.floor).select("id, name, building_id, deleted_at"),
-      admin.from(T.rack).select("*"),
-      admin.from(T.item).select("*"),
-      admin.from(BIN_ITEMS).select("rack_id, item_id, level, bin, sku_id, qty").is("deleted_at", null).limit(20000),
-      admin.from(BOXES).select("rack_id, level, bin, contents").is("deleted_at", null).not("rack_id", "is", null).limit(20000),
+      allRows((a, z) => admin.from(T.rack).select("*").order("id").range(a, z)),
+      allRows((a, z) => admin.from(T.item).select("*").order("id").range(a, z)),
+      allRows((a, z) => admin.from(BIN_ITEMS).select("id, rack_id, item_id, level, bin, sku_id, qty").is("deleted_at", null).order("id").range(a, z)),
+      allRows((a, z) => admin.from(BOXES).select("id, rack_id, level, bin, contents").is("deleted_at", null).not("rack_id", "is", null).order("id").range(a, z)),
     ]);
     const le = ls.error ?? lb.error ?? lf.error ?? lr.error ?? li.error ?? lbi.error ?? lbx.error;
     if (le) return NextResponse.json({ error: "โหลดที่อยู่ช่องไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
@@ -159,17 +165,17 @@ export async function GET(request: NextRequest) {
     admin.from(T.site).select("*").order("sort").order("created_at"),
     admin.from(T.building).select("*").order("sort").order("code"),
     admin.from(T.floor).select("*").order("sort").order("name"),
-    admin.from(T.rack).select("*").order("code"),
+    allRows((a, z) => admin.from(T.rack).select("*").order("code").order("id").range(a, z)),
     admin.from(T.zone).select("*").order("created_at"),
     admin.from(T.part).select("*").order("created_at"),
-    admin.from(T.item).select("*").order("created_at"),
+    allRows((a, z) => admin.from(T.item).select("*").order("created_at").order("id").range(a, z)),
     admin.from(TEMPLATES).select("id, name, width, depth, levels, bins, level_heights, color, warehouse_id").is("deleted_at", null).order("created_at"),
-    admin.from(BOXES).select(BOX_COLS + ", deleted_at").order("layer").limit(20000),
+    allRows((a, z) => admin.from(BOXES).select(BOX_COLS + ", deleted_at").order("layer").order("id").range(a, z)),
     admin.from(BOX_SIZES).select("id, name, name_en, w_cm, d_cm, h_cm, kind").is("deleted_at", null).order("created_at"),
     admin.from("erp_playground_warehouses").select("id, code, name, kind").eq("active", true).order("code"),
     admin.from(ZONE_COLORS).select("warehouse_id, color"),
     apiCan(request, "stock.layout_edit"),
-    admin.from(BIN_ITEMS).select(BIN_COLS + ", deleted_at").order("created_at").limit(20000),
+    allRows((a, z) => admin.from(BIN_ITEMS).select(BIN_COLS + ", deleted_at").order("created_at").order("id").range(a, z)),
   ]);
   const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? p.error ?? it.error ?? tp.error ?? bx.error ?? bs.error ?? wh.error ?? zc.error ?? bi.error;
   if (err) return NextResponse.json({ error: "โหลดผังคลังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
@@ -490,13 +496,16 @@ async function syncLocations(admin: Admin, skuIds: (string | null | undefined)[]
   if (!ids.length) return;
   try {
     const [bi, rk, it, fl, bd, bal] = await Promise.all([
-      admin.from(BIN_ITEMS).select("sku_id, rack_id, item_id, level, bin, qty").in("sku_id", ids).is("deleted_at", null),
-      admin.from(T.rack).select("id, floor_id, code, levels, bins, warehouse_id").is("deleted_at", null),
-      admin.from(T.item).select("*").is("deleted_at", null).not("warehouse_id", "is", null),
+      allRows((a, z) => admin.from(BIN_ITEMS).select("id, sku_id, rack_id, item_id, level, bin, qty").in("sku_id", ids).is("deleted_at", null).order("id").range(a, z)),
+      allRows((a, z) => admin.from(T.rack).select("id, floor_id, code, levels, bins, warehouse_id").is("deleted_at", null).order("id").range(a, z)),
+      allRows((a, z) => admin.from(T.item).select("*").is("deleted_at", null).not("warehouse_id", "is", null).order("id").range(a, z)),
       admin.from(T.floor).select("id, building_id, name"),
       admin.from(T.building).select("id, code"),
       admin.from("erp_playground_stock_balances").select("product_id, warehouse_id, location_code").in("product_id", ids),
     ]);
+    // โหลดไม่ครบ = ไม่แตะที่อยู่เลย (ชั้นวางหายจากรายการ → ที่อยู่ถูกล้างผิด ๆ)
+    const se = bi.error ?? rk.error ?? it.error ?? fl.error ?? bd.error ?? bal.error;
+    if (se) throw se;
     const tree = { racks: ((rk.data ?? []) as Row[]).map((x) => numify(x)) as unknown as WhRack[], items: ((it.data ?? []) as Row[]).map((x) => numify(x)) as unknown as WhFloorItem[] };
     const fm = new Map(((fl.data ?? []) as Row[]).map((f) => [String(f.id), f])), bm = new Map(((bd.data ?? []) as Row[]).map((b) => [String(b.id), String(b.code)]));
     const cands = new Map<string, { code: string; qty: number }[]>();
@@ -949,12 +958,14 @@ export async function POST(request: NextRequest) {
         if (!isUuid(body.sku_id) || !isUuid(body.warehouse_id)) throw new Bad("ข้อมูลไม่ครบ");
         await needPerm(request, "stock.adjust", "ปรับยอดสต็อก");
         const [rk, it, bi, bx, bal] = await Promise.all([
-          admin.from(T.rack).select("id").eq("warehouse_id", body.warehouse_id).is("deleted_at", null),
-          admin.from(T.item).select("id").eq("warehouse_id", body.warehouse_id).is("deleted_at", null),
-          admin.from(BIN_ITEMS).select("rack_id, item_id, qty").eq("sku_id", body.sku_id).is("deleted_at", null),
-          admin.from(BOXES).select("rack_id, contents").not("rack_id", "is", null).is("deleted_at", null),
+          allRows((a, z) => admin.from(T.rack).select("id").eq("warehouse_id", body.warehouse_id).is("deleted_at", null).order("id").range(a, z)),
+          allRows((a, z) => admin.from(T.item).select("id").eq("warehouse_id", body.warehouse_id).is("deleted_at", null).order("id").range(a, z)),
+          allRows((a, z) => admin.from(BIN_ITEMS).select("id, rack_id, item_id, qty").eq("sku_id", body.sku_id).is("deleted_at", null).order("id").range(a, z)),
+          allRows((a, z) => admin.from(BOXES).select("id, rack_id, contents").not("rack_id", "is", null).is("deleted_at", null).order("id").range(a, z)),
           admin.from("erp_playground_stock_balances").select("qty_on_hand").eq("product_id", body.sku_id).eq("warehouse_id", body.warehouse_id).maybeSingle(),
         ]);
+        // โหลดไม่ครบ/พัง = ห้ามปรับยอด (เคยนับของในช่องได้ 0 แล้วตัดสต็อกออกผิด)
+        if (rk.error || it.error || bi.error || bx.error || bal.error) throw new Bad("โหลดของในช่องไม่ครบ ยังไม่ได้ปรับยอด ลองใหม่อีกครั้ง", 503);
         const holders = new Set([...((rk.data ?? []) as Row[]), ...((it.data ?? []) as Row[])].map((x) => String(x.id)));
         let located = 0;
         for (const r of (bi.data ?? []) as Row[]) if (holders.has(String(r.rack_id ?? r.item_id))) located += Number(r.qty);
