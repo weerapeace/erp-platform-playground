@@ -1,0 +1,106 @@
+/**
+ * POST /api/promo-video/ai — AI ของสตูดิโอวิดีโอโปรโมท (ระยะ 5) · ผลทุกแบบเป็น "ร่าง" ผู้ใช้กดใช้เอง (ย้อนกลับได้) ไม่บันทึกเอง
+ *   { mode: "draft",   prompt, brand_id? }                    → ร่างคลิปจากประโยคเดียว: ชื่องาน · ข้อความ · ฉาก · คำค้นสินค้า · ชุดเทศกาล
+ *   { mode: "caption", brand_id?, texts, items, extra? }      → หัวข้อ 5 แบบ + แคปชัน + แฮชแท็ก ตามโทนแบรนด์ (การ์ดรู้จักแบรนด์)
+ *   { mode: "check",   frames (JPEG data URL ≤4), texts, items, local[] } → รายการปัญหาที่ AI เห็นในภาพ (ตัวสะกด · ข้อความชน/อ่านยาก · ราคาขัดกัน)
+ * สิทธิ์: tasks.edit + ai.caption · ด่านเงิน aiChat("ai.promo_video", place draft|check|caption) · ไม่ส่งต้นทุน/ราคาทุน
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { apiCan, guardApi } from "@/lib/api-auth";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { aiChat } from "@/lib/paid-services-server";
+import { imageParts } from "@/lib/ai-caption";
+import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
+import { FESTIVALS } from "@/lib/promo-video/motions";
+import { isUuid } from "@/lib/promo-video/server";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const maxDuration = 90;
+
+const str = (v: unknown, n = 500) => (typeof v === "string" ? v.trim().slice(0, n) : "");
+const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
+
+function textsBlock(t: unknown): string {
+  const o = (t && typeof t === "object" ? t : {}) as Record<string, unknown>;
+  return [["หัวข้อ", o.title], ["ข้อความรอง", o.subtitle], ["ราคาโปร", o.price], ["ราคาเดิม", o.old_price], ["ปุ่ม", o.cta]]
+    .map(([k, v]) => `${k}: ${str(v, 120) || "-"}`).join("\n");
+}
+function itemsBlock(it: unknown): string {
+  const arr = Array.isArray(it) ? it.slice(0, 8) : [];
+  return arr.map((x) => {
+    const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    const price = typeof o.price === "number" ? ` · ราคาขายใน ERP ${o.price}` : "";
+    return `- ${str(o.code, 60)} ${str(o.name, 120)}${price}`;
+  }).join("\n") || "-";
+}
+
+export async function POST(request: NextRequest): Promise<NextResponse> {
+  const denied = await guardApi(request, "tasks.edit"); if (denied) return denied;
+  if (!(await apiCan(request, "ai.caption"))) return bad("คุณยังไม่ได้รับสิทธิ์ใช้ AI (ai.caption) — ขอสิทธิ์จากผู้ดูแลระบบ", 401);
+  let b: Record<string, unknown>;
+  try { b = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
+  const mode = b.mode;
+  const brandId = isUuid(b.brand_id) ? b.brand_id : null;
+  const admin = supabaseAdmin();
+  const profile = brandId ? await brandProfileBlock(admin, brandId).catch(() => "") : "";
+  const brandLine = profile ? `ข้อมูลแบรนด์ (เขียนให้ตรงโทนนี้):\n${profile}` : "ไม่ได้เลือกแบรนด์ — ใช้โทนขายของออนไลน์ทั่วไป สุภาพ กระชับ";
+
+  try {
+    if (mode === "draft") {
+      const prompt = str(b.prompt, 600);
+      if (!prompt) return bad("พิมพ์สิ่งที่อยากได้ก่อน เช่น \"โปร 12.12 กระเป๋า Pixie ทุกสี เหลือ 990\"");
+      const out = await aiChat("ai.promo_video",
+        "คุณคือครีเอทีฟทำคลิปโปรโมทสินค้าสั้น (TikTok / Reels / Facebook) ตอบเป็น JSON ตามรูปแบบที่ขอเท่านั้น",
+        [{ type: "text", text: [
+          brandLine, "",
+          `คำขอจากผู้ใช้: ${prompt}`, "",
+          "เทมเพลตฉากที่มี: pop (สินค้าป๊อปทีละชิ้นเป็นตาราง) · unbox (แกะกล่องแล้วสินค้าลอยออก) · slide (สไลด์ทีละชิ้นเต็มจอ พร้อมชื่อ)",
+          `ชุดเทศกาลที่มี: ${FESTIVALS.map((f) => `${f.key} (${f.name})`).join(" · ")} · ไม่เข้าเทศกาลไหน = null`,
+          "ข้อความบนจอต้องสั้น อ่านทันในพริบตา: หัวข้อ ≤ 22 ตัวอักษร · ข้อความรอง ≤ 32 · ปุ่ม ≤ 14 · ราคาเขียนแบบ ฿990 (ไม่รู้ราคา = เว้นว่าง)",
+          "search = คำค้นสินค้าในระบบ (รหัสรุ่นหรือชื่อสินค้าที่ผู้ใช้พูดถึง สั้น ๆ คำเดียวหรือสองคำ) · ไม่พูดถึงสินค้า = \"\"",
+          "ฉาก 1-4 ฉาก · per_item=true = แตกเป็นฉากละสินค้า (ใช้กับ slide หรือเมื่อผู้ใช้อยากโชว์ทีละตัว)",
+          "",
+          "ตอบ JSON: {\"name\":\"ชื่องานสั้น\",\"texts\":{\"title\":\"\",\"subtitle\":\"\",\"price\":\"\",\"old_price\":\"\",\"cta\":\"\"},\"scenes\":[{\"template\":\"pop|unbox|slide\",\"per_item\":false}],\"search\":\"\",\"festival\":null,\"aspect\":\"9:16|4:5|1:1|16:9\",\"note\":\"อธิบายสั้น ๆ ว่าคิดแบบนี้เพราะอะไร\"}",
+        ].join("\n") }], 900, undefined, { request, place: "draft" });
+      return NextResponse.json({ data: out, error: null });
+    }
+
+    if (mode === "caption") {
+      const extra = str(b.extra, 400);
+      const out = await aiChat("ai.promo_video",
+        "คุณคือนักเขียนคอนเทนต์ขายของออนไลน์ภาษาไทย ตอบเป็น JSON ตามรูปแบบที่ขอเท่านั้น",
+        [{ type: "text", text: [
+          brandLine, "",
+          "คลิปโปรโมทนี้มีข้อความบนจอ:", textsBlock(b.texts), "",
+          "สินค้าในคลิป:", itemsBlock(b.items), "",
+          extra ? `ผู้ใช้ขอเพิ่ม: ${extra}` : "",
+          "ทำ: 1) หัวข้อบนจอ 5 แบบ (ต่างแนวกัน) (≤ 22 ตัวอักษร ดึงดูด ไม่ใช้อีโมจิ) 2) แคปชันโพสต์ 3-6 บรรทัด (ใช้อีโมจิได้พอดี · มีชวนกดสั่ง) 3) แฮชแท็ก 5-10 อัน",
+          "ห้ามแต่งราคา/ส่วนลดที่ไม่มีในข้อมูล",
+          "ตอบ JSON: {\"headlines\":[\"\",\"\",\"\",\"\",\"\"],\"caption\":\"\",\"hashtags\":[\"#...\"]}",
+        ].filter(Boolean).join("\n") }], 900, undefined, { request, place: "caption" });
+      return NextResponse.json({ data: out, error: null });
+    }
+
+    if (mode === "check") {
+      const frames = (Array.isArray(b.frames) ? b.frames : []).filter((f): f is string => typeof f === "string" && f.startsWith("data:image/jpeg;base64,") && f.length < 600_000).slice(0, 4);
+      if (!frames.length) return bad("ไม่มีภาพจากคลิปให้ตรวจ");
+      const local = (Array.isArray(b.local) ? b.local : []).map((x) => str(x, 160)).filter(Boolean).slice(0, 12);
+      const out = await aiChat("ai.promo_video",
+        "คุณคือผู้ตรวจคุณภาพคลิปโฆษณาก่อนโพสต์ ดูภาพเฟรมจากคลิปแล้วหาปัญหาที่คนดูจะเห็น ตอบเป็น JSON ตามรูปแบบที่ขอเท่านั้น",
+        [{ type: "text", text: [
+          brandLine, "",
+          "ข้อความที่ตั้งใจใส่:", textsBlock(b.texts), "",
+          "สินค้า:", itemsBlock(b.items), "",
+          local.length ? `ระบบตรวจเจอแล้ว (ไม่ต้องพูดซ้ำ): ${local.join(" · ")}` : "",
+          "ตรวจจากภาพ: ตัวสะกดผิด · ข้อความชนกัน/ทับสินค้า/อ่านยาก (สีกลืนพื้น) · สินค้าถูกตัดขอบ/เล็กเกิน · ราคาโปรมากกว่าราคาเดิม · ข้อความไม่ตรงโทนแบรนด์",
+          "ภาพเรียงตามเวลาในคลิป (ภาพที่ 1 = ต้นคลิป) · ไม่เจอปัญหา = issues ว่าง",
+          "level: block = ควรแก้ก่อนโพสต์ · warn = แนะนำ · ตอบ JSON: {\"issues\":[{\"level\":\"block|warn\",\"text\":\"ปัญหา + วิธีแก้ สั้น ๆ\",\"frame\":1}],\"summary\":\"สรุป 1 บรรทัด\"}",
+        ].filter(Boolean).join("\n") }, ...imageParts(frames, "low")], 900, undefined, { request, place: "check" });
+      return NextResponse.json({ data: out, error: null });
+    }
+  } catch (e) {
+    return bad((e as Error).message || "AI ตอบไม่สำเร็จ ลองใหม่อีกครั้ง", 502);
+  }
+  return bad("ไม่รู้จักคำสั่งนี้");
+}

@@ -1,81 +1,229 @@
 "use client";
 /**
- * หน้าต่างส่งออกวิดีโอ — อัดจากผืนภาพในเบราว์เซอร์ (ตัววาดเดียวกับจอตัวอย่าง) แล้วดาวน์โหลดลงเครื่อง
- *   MP4 ถ้าเบราว์เซอร์อัดได้ (Chrome/Edge รุ่นใหม่ · Safari) ไม่งั้นได้ WebM · ใช้เวลาเท่าความยาวคลิป (อัดตามเวลาจริง)
+ * หน้าต่างส่งออกวิดีโอ — อัดจากผืนภาพในเบราว์เซอร์ (ตัววาดเดียวกับจอตัวอย่าง)
+ *   ระยะ 3: ติ๊กหลายขนาดพร้อมกัน · ปลายทาง = ดาวน์โหลด และ/หรือ อัลบั้มคอนเทนต์ (อัปเบื้องหลังด้วยของกลาง startAlbumUploadTask)
+ *           → อัปเสร็จ "สร้างโพสต์ + ตั้งเวลา" = ป๊อปสร้างโพสต์กลาง (ContentCreateModal) แล้วเปิดลิ้นชักโพสต์ (คิวโพสต์ FB/IG + ตั้งเวลา อยู่ในนั้น)
+ *   ระยะ 5: ตรวจก่อนส่งออก = ระบบตรวจเอง (ราคา/สต๊อก/พื้นที่ปลอดภัย/PNG) + ให้ AI ดูภาพ 3-4 เฟรม
+ *   ระยะ 6: มีเพลง = รวมเสียงเข้าไฟล์
+ *   อัดตามเวลาจริง ใช้เวลาเท่าความยาวคลิป × จำนวนขนาด · ต้องเปิดหน้านี้ไว้จนเสร็จ
  */
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
+import { useAuth } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
+import { AlbumSelect } from "@/components/album-picker";
+import { createContentAlbum, getContentAlbum, listContentAlbums, startAlbumUploadTask, type ContentAlbum } from "@/components/asset-library/contents/data";
+import type { ContentCreatePreset, ContentCreatedResult } from "@/app/tasks/content/content-create-modal";
+import { listBrands, type BrandOption } from "@/app/tasks/data";
 import { ASPECT_SIZE, drawVideoFrame, videoDuration, type PromoScene } from "@/lib/promo-video/render";
-import { canRecordVideo, downloadBlob, pickVideoMime, recordCanvas } from "@/lib/promo-video/media";
-import type { PromoAspect } from "@/lib/promo-video/types";
+import { canRecordVideo, downloadBlob, loadMusic, pickVideoMime, recordCanvas } from "@/lib/promo-video/media";
+import { CheckPanel, type PromoCheck } from "./check-panel";
+import { CaptionBox } from "./panels";
+import { PROMO_ASPECTS, type PromoAspect, type PromoMusic, type PromoTexts } from "@/lib/promo-video/types";
+
+const ContentCreateModal = dynamic(() => import("@/app/tasks/content/content-create-modal").then((m) => m.ContentCreateModal), { ssr: false });
+const ContentDrawer = dynamic(() => import("@/app/tasks/content/content-drawer").then((m) => m.ContentDrawer), { ssr: false });
 
 const btnLine = "h-9 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
 const btnMain = "h-9 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
-const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "promo-video";
+export const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "promo-video";
+const ASPECT_LABEL: Record<PromoAspect, [string, string]> = { "9:16": ["TikTok / Reels", "TikTok / Reels"], "4:5": ["ฟีด IG / FB", "IG / FB feed"], "1:1": ["สี่เหลี่ยม", "Square"], "16:9": ["แนวนอน YouTube", "Landscape"] };
 
-export function ExportModal({ open, onClose, scenes, aspect, name, loading }: {
+export type ExportFile = { aspect: PromoAspect; file: File };
+/** อัดคลิป 1 ขนาด (ใช้ร่วมกับส่งออกทีละหลายงาน) */
+export async function recordPromo(canvas: HTMLCanvasElement, scenes: PromoScene[], aspect: PromoAspect, name: string, music: PromoMusic | null | undefined,
+  opts: { onProgress?: (p: number) => void; signal?: AbortSignal } = {}): Promise<ExportFile> {
+  const [W, H] = ASPECT_SIZE[aspect];
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("no canvas");
+  const buffer = music?.key ? await loadMusic(music.key).catch(() => null) : null;
+  const out = await recordCanvas(canvas, videoDuration(scenes), (tt) => { drawVideoFrame(ctx, W, H, tt, scenes); },
+    { ...opts, audio: buffer && music ? { buffer, offset: music.offset, volume: music.volume } : null });
+  return { aspect, file: new File([out.blob], `${safeName(name)}-${aspect.replace(":", "x")}.${out.ext}`, { type: out.blob.type }) };
+}
+
+type Phase = "idle" | "rec" | "done";
+export function ExportModal({ open, onClose, scenes, aspect, name, loading, sizes, onSizes, albumId, onAlbum, autoAlbum, onAutoAlbum, music, checks, texts, aiItems, brandId, caption, onCaption, canEdit }: {
   open: boolean; onClose: () => void; scenes: PromoScene[]; aspect: PromoAspect; name: string; loading: boolean;
+  sizes: PromoAspect[]; onSizes: (s: PromoAspect[]) => void;
+  albumId: string | null; onAlbum: (id: string | null) => void; autoAlbum: boolean; onAutoAlbum: (v: boolean) => void;
+  music: PromoMusic | null | undefined; checks: PromoCheck[]; texts: PromoTexts; aiItems: { code: string; name: string; price?: number | null }[];
+  brandId: string | null; caption: string; onCaption: (c: string) => void; canEdit: boolean;
 }) {
   const t = useT();
   const toast = useToast();
-  const [state, setState] = useState<"idle" | "rec" | "done">("idle");
-  const [progress, setProgress] = useState(0);
-  const [result, setResult] = useState<{ ext: string; size: number } | null>(null);
+  const { can } = useAuth();
+  const canAlbum = can("assets.upload");
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [step, setStep] = useState<{ i: number; n: number; p: number }>({ i: 0, n: 0, p: 0 });
+  const [files, setFiles] = useState<ExportFile[]>([]);
+  const [download, setDownload] = useState(true);
+  const [albums, setAlbums] = useState<ContentAlbum[]>([]);
+  const [uploaded, setUploaded] = useState<"no" | "uploading" | "done">("no");
+  const [queue, setQueue] = useState(false);
+  const [postAt, setPostAt] = useState("");
+  const [brands, setBrands] = useState<BrandOption[]>([]);
+  const [postPreset, setPostPreset] = useState<ContentCreatePreset | null>(null);
+  const [drawerId, setDrawerId] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const queueRef = useRef(false);
+  useEffect(() => { queueRef.current = queue && can("tasks.edit"); }, [queue, can]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [W, H] = ASPECT_SIZE[aspect];
   const duration = videoDuration(scenes);
   const hasItems = scenes.some((s) => s.items.length > 0);
   const supported = typeof window !== "undefined" && canRecordVideo();
-  const willMp4 = typeof window !== "undefined" && pickVideoMime().includes("mp4");
+  const willMp4 = typeof window !== "undefined" && pickVideoMime(!!music).includes("mp4");
+  const pick = sizes.length ? sizes : [aspect];
+  const toAlbum = canAlbum && autoAlbum && !!albumId;
+  const albumName = albums.find((a) => a.id === albumId)?.name ?? "";
 
-  useEffect(() => { if (open) { setState("idle"); setProgress(0); setResult(null); } }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    setPhase("idle"); setStep({ i: 0, n: 0, p: 0 }); setFiles([]); setUploaded("no");
+    if (canAlbum) listContentAlbums().then(setAlbums).catch(() => {});
+  }, [open, canAlbum]);
+
+  const toggleSize = (a: PromoAspect) => onSizes(pick.includes(a) ? (pick.length > 1 ? pick.filter((x) => x !== a) : pick) : PROMO_ASPECTS.filter((x) => x === a || pick.includes(x)));
+
+  const sendToAlbum = (list: ExportFile[]) => {
+    if (!albumId) return;
+    setUploaded("uploading");
+    startAlbumUploadTask({ albumId, albumName: albumName || name, files: list.map((f) => f.file), existingKeys: [], onEnd: () => { setUploaded("done"); if (queueRef.current) void openPost(list); } });
+  };
 
   const start = async () => {
     const c = canvasRef.current; if (!c) return;
-    c.width = W; c.height = H;
-    const ctx = c.getContext("2d"); if (!ctx) return;
     abort.current = new AbortController();
-    setState("rec"); setProgress(0);
+    setPhase("rec"); setFiles([]);
+    const done: ExportFile[] = [];
     try {
-      const out = await recordCanvas(c, duration, (tt) => { drawVideoFrame(ctx, W, H, tt, scenes); }, { onProgress: setProgress, signal: abort.current.signal });
-      downloadBlob(out.blob, `${safeName(name)}-${aspect.replace(":", "x")}.${out.ext}`);
-      setResult({ ext: out.ext, size: out.blob.size }); setState("done");
+      for (let i = 0; i < pick.length; i++) {
+        setStep({ i, n: pick.length, p: 0 });
+        const f = await recordPromo(c, scenes, pick[i], name, music, { onProgress: (p) => setStep({ i, n: pick.length, p }), signal: abort.current.signal });
+        done.push(f);
+        if (download) downloadBlob(f.file, f.file.name);
+      }
+      setFiles(done); setPhase("done");
+      if (toAlbum) sendToAlbum(done);
     } catch (e) {
-      setState("idle");
+      setFiles(done); setPhase(done.length ? "done" : "idle");
       if ((e as Error).name !== "AbortError") toast.error(t("ส่งออกไม่สำเร็จ", "Export failed"), { details: (e as Error).message });
     }
   };
+
+  const openPost = async (made: ExportFile[] = files) => {
+    if (!albumId) return;
+    try {
+      if (!brands.length) setBrands(await listBrands().catch(() => []));
+      const al = await getContentAlbum(albumId, true);
+      const names = new Set(made.map((f) => f.file.name));
+      const ids = al.files.filter((f) => names.has(f.file_name)).map((f) => f.id);
+      if (!ids.length) { toast.error(t("ยังไม่เห็นไฟล์ในอัลบั้ม — รออัปเสร็จสักครู่แล้วลองใหม่", "Files aren't in the album yet — wait a moment and retry")); return; }
+      const vertical = made.some((f) => f.aspect === "9:16");
+      setPostPreset({
+        title: name, platforms: ["facebook", "instagram"], post_types: ["video"],
+        platform_formats: vertical ? { facebook: "reels", instagram: "reels" } : { facebook: "video", instagram: "video" },
+        album: { id: al.id, name: al.name, asset_ids: ids, caption: caption || al.caption_draft },
+      });
+    } catch (e) { toast.error((e as Error).message); }
+  };
   const close = () => { abort.current?.abort(); onClose(); };
+  const pct = Math.round(((step.i + step.p) / Math.max(1, step.n)) * 100);
+  const say = (type: string, m: string) => (type === "error" ? toast.error(m) : toast.success(m));
+  const [autoPost, setAutoPost] = useState<{ platforms: string[]; at: string | null } | null>(null);
 
   return (
-    <ERPModal open={open} onClose={close} title={t("ส่งออกวิดีโอ", "Export video")} size="sm" closeOnBackdrop={state !== "rec"}
-      footer={state === "rec"
-        ? <button className={btnLine} onClick={() => abort.current?.abort()}>{t("ยกเลิก", "Cancel")}</button>
-        : <><button className={btnLine} onClick={close}>{t("ปิด", "Close")}</button>
-            <button className={btnMain} onClick={start} disabled={!supported || loading || !hasItems}><Icon name="download" /> {state === "done" ? t("ส่งออกอีกครั้ง", "Export again") : t("เริ่มส่งออก", "Start export")}</button></>}>
-      <div className="space-y-3 text-[13px] text-[#1C1C1B]">
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-lg bg-[#F6F5F2] p-2"><div className="text-[11px] text-[#6B6B66]">{t("ขนาด", "Size")}</div><div className="font-semibold">{aspect} · {W}×{H}</div></div>
-          <div className="rounded-lg bg-[#F6F5F2] p-2"><div className="text-[11px] text-[#6B6B66]">{t("ความยาว", "Length")}</div><div className="font-semibold">{duration.toFixed(1)} {t("วิ", "s")} · {scenes.length} {t("ฉาก", "scenes")}</div></div>
-          <div className="rounded-lg bg-[#F6F5F2] p-2"><div className="text-[11px] text-[#6B6B66]">{t("ไฟล์", "File")}</div><div className="font-semibold">{willMp4 ? "MP4" : "WebM"}</div></div>
-        </div>
-        {!supported && <div className="rounded-lg bg-[#FDECEA] p-2 text-[#9B2C20]">{t("เบราว์เซอร์นี้อัดวิดีโอไม่ได้ ลองเปิดด้วย Chrome หรือ Edge", "This browser can't record video. Try Chrome or Edge.")}</div>}
-        {supported && !willMp4 && <div className="rounded-lg bg-[#FFF8E6] p-2 text-[#7A5A00]">{t("เบราว์เซอร์นี้อัด MP4 ไม่ได้ จะได้ไฟล์ WebM แทน (ใช้ Chrome/Edge รุ่นใหม่จะได้ MP4)", "This browser can't record MP4, so you'll get WebM. Use a recent Chrome or Edge for MP4.")}</div>}
-        {loading && <div className="text-[#6B6B66]">{t("รอรูปสินค้าโหลดให้ครบก่อน…", "Waiting for product photos to load…")}</div>}
-        {state === "rec" && (
+    <>
+      <ERPModal open={open && !postPreset && !drawerId} onClose={close} title={t("ส่งออกวิดีโอ", "Export video")} size="md" closeOnBackdrop={phase !== "rec"}
+        footer={phase === "rec"
+          ? <button className={btnLine} onClick={() => abort.current?.abort()}>{t("ยกเลิก", "Cancel")}</button>
+          : <><button className={btnLine} onClick={close}>{t("ปิด", "Close")}</button>
+            <button className={btnMain} onClick={start} disabled={!supported || loading || !hasItems || (!download && !toAlbum)}>
+              <Icon name="download" /> {phase === "done" ? t("ส่งออกอีกครั้ง", "Export again") : t(`เริ่มส่งออก (ได้ ${pick.length} ไฟล์)`, `Export (${pick.length} file${pick.length > 1 ? "s" : ""})`)}</button></>}>
+        <div className="space-y-3 text-[13px] text-[#1C1C1B]">
           <div>
-            <div className="mb-1 text-[#55534E]">{t("กำลังอัด… ห้ามปิดหน้านี้", "Recording… keep this page open")} {Math.round(progress * 100)}%</div>
-            <div className="h-2 overflow-hidden rounded-full bg-[#ECEAE5]"><div className="h-full bg-[#F26B1D] transition-[width]" style={{ width: `${Math.round(progress * 100)}%` }} /></div>
+            <div className="mb-1 text-[12px] font-semibold text-[#55534E]">{t("ขนาดคลิป (ทำพร้อมกันได้)", "Clip sizes (made together)")}</div>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {PROMO_ASPECTS.map((a) => {
+                const on = pick.includes(a); const [W, H] = ASPECT_SIZE[a];
+                return (
+                  <button key={a} disabled={phase === "rec"} onClick={() => toggleSize(a)}
+                    className={`rounded-lg border p-2 text-left ${on ? "border-[#F26B1D] bg-[#FFF1E8]" : "border-[#E6E5E1] bg-white"}`}>
+                    <div className="flex items-center gap-1 font-semibold">{on && <Icon name="check" size={12} />}{a}</div>
+                    <div className="text-[11px] text-[#6B6B66]">{t(...ASPECT_LABEL[a])} · {W}×{H}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-1 text-[11.5px] text-[#6B6B66]">{t(`ยาว ${duration.toFixed(1)} วิ · ${scenes.length} ฉาก · ไฟล์ ${willMp4 ? "MP4" : "WebM"}${music ? " + เพลง" : ""} · ใช้เวลาประมาณ ${Math.ceil(duration * pick.length)} วิ`, `${duration.toFixed(1)} s · ${scenes.length} scenes · ${willMp4 ? "MP4" : "WebM"}${music ? " + music" : ""} · about ${Math.ceil(duration * pick.length)} s to make`)}</div>
           </div>
-        )}
-        {state === "done" && result && <div className="rounded-lg bg-[#E8F6EE] p-2 text-[#1E6B41]">{t(`ดาวน์โหลดแล้ว (.${result.ext} · ${(result.size / 1048576).toFixed(1)} MB) — ดูในโฟลเดอร์ดาวน์โหลด`, `Downloaded (.${result.ext} · ${(result.size / 1048576).toFixed(1)} MB) — check your Downloads folder`)}</div>}
-        <p className="text-[11.5px] text-[#8A8984]">{t("อัดตามเวลาจริง ใช้เวลาเท่าความยาวคลิป · ไฟล์ยังไม่เก็บในระบบ (ระยะ 3 จะส่งเข้าอัลบั้มคอนเทนต์ได้)", "Records in real time, as long as the clip · the file isn't stored in the ERP yet (phase 3 sends it to content albums)")}</p>
-      </div>
-      <canvas ref={canvasRef} className="hidden" />
-    </ERPModal>
+
+          <div className="space-y-1.5 rounded-lg border border-[#E6E5E1] p-2.5">
+            <div className="text-[12px] font-semibold text-[#55534E]">{t("ส่งไปที่", "Send to")}</div>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={download} onChange={(e) => setDownload(e.target.checked)} />{t("ดาวน์โหลดลงเครื่อง", "Download to this device")}</label>
+            {canAlbum ? (
+              <>
+                <label className="flex items-center gap-2"><input type="checkbox" checked={autoAlbum} onChange={(e) => onAutoAlbum(e.target.checked)} />{t("เข้าอัลบั้มคอนเทนต์อัตโนมัติ (เก็บใน Google Drive ของอัลบั้ม)", "Add to a content album automatically (stored in the album's Google Drive)")}</label>
+                {autoAlbum && (
+                  <AlbumSelect albums={albums.map((a) => ({ id: a.id, name: a.name, group: a.brand_name }))} value={albumId ?? ""} onChange={(id) => onAlbum(id || null)}
+                    noneLabel={t("— เลือกอัลบั้ม —", "— Pick an album —")} createPermission="assets.upload"
+                    onCreate={async (nm) => { const a = await createContentAlbum({ name: nm }); setAlbums((l) => [a, ...l]); return a.id; }} />
+                )}
+                {autoAlbum && !albumId && <div className="text-[11.5px] text-[#9A5B00]">{t("เลือกหรือสร้างอัลบั้มก่อน — งานนี้จะจำอัลบั้มไว้ ครั้งหน้าเข้าอัตโนมัติ", "Pick or create an album — this project remembers it next time")}</div>}
+              </>
+            ) : <div className="text-[11.5px] text-[#8A8984]">{t("ส่งเข้าอัลบั้มต้องมีสิทธิ์อัปไฟล์คลัง (assets.upload)", "Sending to an album needs the assets.upload permission")}</div>}
+            {canAlbum && can("tasks.edit") && (
+              <>
+                <label className={`flex items-center gap-2 ${toAlbum ? "" : "opacity-50"}`}><input type="checkbox" disabled={!toAlbum} checked={queue && toAlbum} onChange={(e) => setQueue(e.target.checked)} />{t("คิวโพสต์ Facebook / Instagram (สร้างโพสต์จากไฟล์ในอัลบั้ม)", "Facebook / Instagram post queue (post from the album files)")}</label>
+                {queue && toAlbum && (
+                  <label className="flex flex-wrap items-center gap-2 pl-6 text-[12.5px]">{t("ตั้งเวลาโพสต์", "Post time")}
+                    <input type="datetime-local" value={postAt} onChange={(e) => setPostAt(e.target.value)} className="h-8 rounded-md border border-[#DCDBD6] px-2" />
+                    <span className="text-[11.5px] text-[#8A8984]">{t("ว่าง = ตั้งในหน้าสร้างโพสต์ · ลงปฏิทินคอนเทนต์", "Empty = set it in the post form · goes to the content calendar")}</span>
+                  </label>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-[#E6E5E1] p-2.5">
+            <CaptionBox brandId={brandId} caption={caption} texts={texts} items={aiItems} canEdit={canEdit} onCaption={onCaption} />
+          </div>
+
+          <div className="space-y-1.5 rounded-lg border border-[#E6E5E1] p-2.5">
+            <div className="text-[12px] font-semibold text-[#55534E]">{t("ตรวจก่อนส่งออก", "Check before export")}</div>
+            <CheckPanel compact checks={checks} scenes={scenes} aspect={aspect} texts={texts} aiItems={aiItems} brandId={brandId} />
+          </div>
+
+          {!supported && <div className="rounded-lg bg-[#FDECEA] p-2 text-[#9B2C20]">{t("เบราว์เซอร์นี้อัดวิดีโอไม่ได้ ลองเปิดด้วย Chrome หรือ Edge", "This browser can't record video. Try Chrome or Edge.")}</div>}
+          {loading && <div className="text-[#6B6B66]">{t("รอรูปสินค้าโหลดให้ครบก่อน…", "Waiting for product photos to load…")}</div>}
+          {phase === "rec" && (
+            <div>
+              <div className="mb-1 text-[#55534E]">{t(`กำลังอัดขนาด ${pick[step.i]} (${step.i + 1}/${step.n}) — ห้ามปิดหน้านี้`, `Recording ${pick[step.i]} (${step.i + 1}/${step.n}) — keep this page open`)} {pct}%</div>
+              <div className="h-2 overflow-hidden rounded-full bg-[#ECEAE5]"><div className="h-full bg-[#F26B1D] transition-[width]" style={{ width: `${pct}%` }} /></div>
+            </div>
+          )}
+          {phase === "done" && files.length > 0 && (
+            <div className="space-y-2 rounded-lg bg-[#E8F6EE] p-2.5 text-[#1E6B41]">
+              <div>{t(`เสร็จ ${files.length} ไฟล์`, `${files.length} file(s) done`)} · {files.map((f) => `${f.aspect} (${(f.file.size / 1048576).toFixed(1)} MB)`).join(" · ")}</div>
+              {!download && <div className="flex flex-wrap gap-1.5">{files.map((f) => <button key={f.aspect} className={btnLine + " h-8"} onClick={() => downloadBlob(f.file, f.file.name)}><Icon name="download" /> {f.aspect}</button>)}</div>}
+              {toAlbum && uploaded === "uploading" && <div className="text-[#55534E]">{t("กำลังอัปเข้าอัลบั้ม (ดูความคืบหน้ามุมขวาล่าง · ปิดหน้าต่างนี้ได้)", "Uploading to the album (progress at bottom right · you can close this)")}</div>}
+              {!toAlbum && canAlbum && albumId && uploaded === "no" && <button className={btnLine + " h-8"} onClick={() => sendToAlbum(files)}>{t("ส่งเข้าอัลบั้มที่ผูกไว้", "Send to the linked album")}</button>}
+              {uploaded === "done" && can("tasks.edit") && (
+                <button className={btnMain} onClick={() => void openPost()}><Icon name="plus" /> {t("สร้างโพสต์ + ตั้งเวลาโพสต์ FB/IG", "Create post + schedule FB/IG")}</button>
+              )}
+            </div>
+          )}
+        </div>
+        <canvas ref={canvasRef} className="hidden" />
+      </ERPModal>
+      {postPreset && (
+        <ContentCreateModal open onClose={() => setPostPreset(null)} preset={postPreset} brands={brands} campaigns={[]} defaultBrandId={brandId} defaultDate={postAt || null} pushToast={say}
+          onCreated={(r: ContentCreatedResult) => { setPostPreset(null); setAutoPost(queue ? { platforms: r.platforms, at: r.scheduled_at ?? (postAt || null) } : null); setDrawerId(r.id); toast.success(t("สร้างโพสต์แล้ว — ตั้งคิวโพสต์/เวลาในลิ้นชักนี้", "Post created — set the queue/time in this drawer")); }} />
+      )}
+      {drawerId && <ContentDrawer contentId={drawerId} brands={brands} autoPost={autoPost} onClose={() => setDrawerId(null)} onChanged={() => {}} onDeleted={() => setDrawerId(null)} pushToast={say} />}
+    </>
   );
 }

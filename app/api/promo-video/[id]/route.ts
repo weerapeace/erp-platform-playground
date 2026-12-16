@@ -85,7 +85,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   if (b.action === "duplicate") {
     const actor = await requestActor(supabaseFromRequest(request));
     const { data, error } = await admin.from(PROJECTS).insert({
-      name: `${p.name} (สำเนา)`.slice(0, 120), template_key: p.template_key, aspect: p.aspect, items: p.items, texts: p.texts, options: p.options, scenes: p.scenes, note: p.note,
+      name: `${p.name} (สำเนา)`.slice(0, 120), template_key: p.template_key, aspect: p.aspect, items: p.items, texts: p.texts, options: p.options, scenes: p.scenes, note: p.note, album_id: p.album_id, caption: p.caption,
       created_by: actor.id, created_by_name: actor.name, updated_by: actor.id, updated_by_name: actor.name,
     }).select(PROJECT_SELECT).single();
     if (error || !data) return bad("ทำสำเนาไม่สำเร็จ กรุณาลองใหม่", 500);

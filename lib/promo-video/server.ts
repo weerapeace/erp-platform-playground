@@ -5,7 +5,11 @@ import { PROMO_ASPECTS, PROMO_MAX_ITEMS, PROMO_MAX_SCENES, type PromoItem, type 
 
 export const PROJECTS = "erp_promo_video_projects";
 export const TEMPLATES = "erp_promo_video_templates";
-export const PROJECT_SELECT = "id, name, template_key, aspect, items, texts, options, scenes, note, created_by_name, updated_by_name, created_at, updated_at, deleted_at, deleted_by_name";
+export const PROJECT_SELECT = "id, name, template_key, aspect, items, texts, options, scenes, note, album_id, caption, created_by_name, updated_by_name, created_at, updated_at, deleted_at, deleted_by_name";
+export const MOTIONS = "erp_promo_video_motions";
+export const MOTION_SELECT = "id, name, name_en, base, params, sort_order, created_by_name, updated_at, deleted_at";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
 export const TEMPLATE_SELECT = "id, key, engine, name, name_en, description, description_en, is_system, sort_order";
 
 const str = (v: unknown, max: number): string => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -30,6 +34,7 @@ function cleanItems(v: unknown): PromoItem[] | null {
       sku_id: x.sku_id.slice(0, 64), code: str(x.code, 80), name: str(x.name, 200),
       image_key: typeof x.image_key === "string" ? x.image_key.slice(0, 400) : null,
       color: typeof x.color === "string" ? x.color.slice(0, 60) : null,
+      cutout_key: typeof x.cutout_key === "string" && x.cutout_key ? x.cutout_key.slice(0, 400) : null,
     });
   }
   return out;
@@ -49,6 +54,19 @@ function cleanOptions(v: unknown): Record<string, unknown> | null {
   if (typeof v.card === "boolean") out.card = v.card;
   if (v.safe === "tiktok" || v.safe === "reels" || v.safe === "off") out.safe = v.safe;
   if (Array.isArray(v.locks)) out.locks = v.locks.filter((k) => ["title", "price", "cta", "items"].includes(k as string)).slice(0, 4);
+  if (Array.isArray(v.sizes)) out.sizes = PROMO_ASPECTS.filter((a) => (v.sizes as unknown[]).includes(a));
+  if (typeof v.autoAlbum === "boolean") out.autoAlbum = v.autoAlbum;
+  if (v.brandId === null || isUuid(v.brandId)) out.brandId = v.brandId;
+  if (v.festival === null || (typeof v.festival === "string" && /^[a-z0-9_-]{1,30}$/.test(v.festival))) out.festival = v.festival;
+  if (v.music === null) out.music = null;
+  else if (isObj(v.music) && typeof v.music.key === "string" && v.music.key) {
+    const m = v.music; const key = v.music.key as string; const n = (x: unknown, a: number, b: number, d: number) => (typeof x === "number" && isFinite(x) ? Math.max(a, Math.min(b, x)) : d);
+    out.music = {
+      key: key.slice(0, 400), name: str(m.name, 120) || "music", volume: n(m.volume, 0, 1, 0.8), offset: n(m.offset, 0, 600, 0), duration: n(m.duration, 0, 600, 0),
+      bpm: typeof m.bpm === "number" && m.bpm >= 40 && m.bpm <= 240 ? Math.round(m.bpm * 10) / 10 : null,
+      beats: Array.isArray(m.beats) ? m.beats.filter((b): b is number => typeof b === "number" && isFinite(b) && b >= 0).slice(0, 600).map((b) => Math.round(b * 1000) / 1000) : [],
+    };
+  }
   if (isObj(v.layout)) {
     const L: Record<string, unknown> = {};
     for (const k of ["title", "price", "cta", "items"]) {
@@ -77,6 +95,7 @@ function cleanScenes(v: unknown): PromoSceneData[] | null {
       item_ids: Array.isArray(x.item_ids) ? x.item_ids.filter((i): i is string => typeof i === "string").map((i) => i.slice(0, 64)).slice(0, PROMO_MAX_ITEMS) : null,
       duration: secs(x.duration) ?? null,
     };
+    if (typeof x.motion === "string" && /^(c:[0-9a-f-]{36}|[a-z]{2,20})$/.test(x.motion)) sc.motion = x.motion;
     if (isObj(x.timing)) {
       const t = x.timing; const tm: Record<string, unknown> = {};
       for (const k of ["title", "subtitle", "price", "cta"]) { const s = secs(t[k]); if (s != null) tm[k] = s; }
@@ -110,10 +129,34 @@ export function cleanProjectPatch(b: Record<string, unknown>, opts: { creating?:
   if ("options" in b) { const o = cleanOptions(b.options); if (!o) return { patch, error: "ค่าตั้งไม่ถูกต้อง" }; patch.options = o; }
   if ("scenes" in b) { const sc = cleanScenes(b.scenes); if (!sc) return { patch, error: "ข้อมูลฉากไม่ถูกต้อง" }; patch.scenes = sc; }
   if ("note" in b) patch.note = str(b.note, 2000) || null;
+  if ("caption" in b) patch.caption = str(b.caption, 5000) || null;
+  if ("album_id" in b) {
+    if (b.album_id !== null && !isUuid(b.album_id)) return { patch, error: "อัลบั้มไม่ถูกต้อง" };
+    patch.album_id = b.album_id;
+  }
   return { patch };
 }
 
 /** ช่องที่ "แก้บ่อย" (ข้อความ/สี) ไม่ลง audit ทุกครั้งที่บันทึกอัตโนมัติ — ลงเฉพาะเมื่อชื่อ/เทมเพลต/ขนาด/สินค้าเปลี่ยน */
-export const AUDITED_FIELDS = ["name", "template_key", "aspect", "items", "note"];
+export const AUDITED_FIELDS = ["name", "template_key", "aspect", "items", "note", "album_id"];
 /** ฉาก: ลง audit เมื่อ "จำนวนฉาก/เทมเพลตของฉาก/สินค้าในฉาก" เปลี่ยน (ไม่ลงตอนเลื่อนจังหวะ/ยืดเวลา ซึ่งบันทึกถี่) */
 export const sceneAuditShape = (s: unknown) => (Array.isArray(s) ? s.map((x) => (isObj(x) ? `${x.template_key}:${Array.isArray(x.item_ids) ? x.item_ids.length : "all"}` : "")).join(",") : "");
+
+/** ท่าเคลื่อนไหวที่ผู้ใช้บันทึก — ตรวจก่อนบันทึก */
+export function cleanMotionPatch(b: Record<string, unknown>, creating = false): { patch: Record<string, unknown>; error?: string } {
+  const patch: Record<string, unknown> = {};
+  if ("name" in b || creating) { const n = str(b.name, 60); if (!n) return { patch, error: "กรุณาตั้งชื่อท่า" }; patch.name = n; }
+  if ("name_en" in b) patch.name_en = str(b.name_en, 60) || null;
+  if ("base" in b || creating) {
+    const k = str(b.base, 20);
+    if (!["pop", "bounce", "fade", "rise", "drop", "zoom", "spin", "swing"].includes(k)) return { patch, error: "ท่าตั้งต้นไม่ถูกต้อง" };
+    patch.base = k;
+  }
+  if ("params" in b) {
+    const p = isObj(b.params) ? b.params : {};
+    const n = (x: unknown, a: number, c: number, d: number) => (typeof x === "number" && isFinite(x) ? Math.max(a, Math.min(c, Math.round(x * 100) / 100)) : d);
+    patch.params = { speed: n(p.speed, 0.4, 2.5, 1), overshoot: n(p.overshoot, 0, 2.5, 1), dir: ["up", "down", "left", "right"].includes(p.dir as string) ? p.dir : "up" };
+  }
+  if ("sort_order" in b && typeof b.sort_order === "number") patch.sort_order = Math.round(b.sort_order);
+  return { patch };
+}

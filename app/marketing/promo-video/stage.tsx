@@ -9,6 +9,7 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ASPECT_SIZE, SAFE_ZONES, drawVideoFrame, videoDuration, type BoxKey, type ElementBox, type PromoScene, type SafePlatform, type SceneItem } from "@/lib/promo-video/render";
 import { loadPromoImage } from "@/lib/promo-video/media";
+import { itemImageKey } from "@/lib/promo-video/scenes";
 import type { PromoAspect, PromoItem, PromoLayout, PromoLockKey, PromoPoint } from "@/lib/promo-video/types";
 
 export function useStageFont(): string {
@@ -20,11 +21,11 @@ export function useStageFont(): string {
 /** โหลดรูปสินค้าทุกชิ้น (จำในหน่วยความจำ — เปลี่ยนเทมเพลตไม่ต้องโหลดใหม่) · คืนตาม sku_id */
 export function useSceneItems(items: PromoItem[]): { byId: Record<string, SceneItem>; list: SceneItem[]; loading: boolean } {
   const [loaded, setLoaded] = useState<Record<string, { img: HTMLImageElement | null; transparent: boolean | null }>>({});
-  const keys = items.map((i) => i.image_key ?? "").join("|");
+  const keys = items.map((i) => itemImageKey(i) ?? "").join("|");
   useEffect(() => {
     let alive = true;
     for (const it of items) {
-      const k = it.image_key ?? "";
+      const k = itemImageKey(it) ?? "";
       if (!k || loaded[k]) continue;
       void loadPromoImage(k).then((r) => { if (alive) setLoaded((m) => ({ ...m, [k]: r })); });
     }
@@ -33,12 +34,13 @@ export function useSceneItems(items: PromoItem[]): { byId: Record<string, SceneI
   }, [keys]);
   const byId: Record<string, SceneItem> = {};
   const list = items.map((it) => {
-    const r = it.image_key ? loaded[it.image_key] : undefined;
-    const s = { name: it.name, code: it.code, img: r?.img ?? null, transparent: r ? r.transparent : null };
+    const key = itemImageKey(it);
+    const r = key ? loaded[key] : undefined;
+    const s = { name: it.name, code: it.code, img: r?.img ?? null, transparent: r ? (it.cutout_key ? true : r.transparent) : null };
     byId[it.sku_id] = s;
     return s;
   });
-  const loading = items.some((it) => it.image_key && !loaded[it.image_key]);
+  const loading = items.some((it) => { const k = itemImageKey(it); return !!k && !loaded[k]; });
   return { byId, list, loading };
 }
 

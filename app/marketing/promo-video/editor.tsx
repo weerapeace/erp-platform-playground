@@ -1,6 +1,10 @@
 "use client";
 /**
  * สตูดิโอวิดีโอโปรโมท — หน้าแก้งาน (ระยะ 2: หลายฉาก · แถบเวลาง่าย/ละเอียด · พื้นที่ปลอดภัย · เส้นช่วย · ลากวาง · ล็อก)
+ *   ระยะ 3-6 (วางตามบอร์ด Claude Design): แถบบน = แบรนด์ · ตรวจด้วย AI · ทำหลายคลิป · ส่งออก
+ *     ของในงานนี้ = กดสินค้า → หน้าต่างสินค้า (ตัดพื้น/ราคา ERP/สต๊อก) · ป้ายหมดสต๊อก · ใส่ทั้งรุ่น
+ *     แผงซ้าย = กล่อง AI ทำคลิปจากประโยค · ชุดเทศกาล · เทมเพลต | แผงขวา = AI คิดหัวข้อ 5 แบบ · ราคา ERP · ท่าเข้า
+ *     แถบเวลา = แถวเพลง · ลงจังหวะ | หน้าต่างส่งออก = หลายขนาด · อัลบั้ม/คิวโพสต์/ตั้งเวลา · แคปชัน AI · ตรวจก่อนส่งออก
  *   PC: หัว + แถบ "ของในงานนี้" + [เทมเพลต (ใช้กับฉากที่เลือก) | จอ + เครื่องมือ + แถบเวลา | ข้อความ/สินค้าในฉาก/สี/เตือน]
  *   มือถือ: จอบนสุด · เครื่องมือ · แถบเวลา · ชิปเทมเพลต · ของในงาน · แผงข้อความ · ปุ่มส่งออกติดล่าง
  *   ข้อมูลฉากเก็บใน scenes (ว่าง = ฉากเดียวจาก template_key — งานจากระยะ 1) · ตำแหน่ง/ล็อก/พื้นที่ปลอดภัย เก็บใน options
@@ -16,18 +20,30 @@ import { SkuMultiPickerModal } from "@/components/sku-multi-picker";
 import type { SkuPickerValue } from "@/components/pickers";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { getPromoProject, listPromoTemplates, updatePromoProject } from "@/lib/promo-video/client";
+import { getPromoProject, listPromoMotions, listPromoTemplates, updatePromoProject } from "@/lib/promo-video/client";
+import { listBrands, type BrandOption } from "@/app/tasks/data";
+import { listContentAlbums } from "@/components/asset-library/contents/data";
+import { useAuth } from "@/components/auth";
+import { festivalOf, resolveMotion } from "@/lib/promo-video/motions";
+import { motionMapOf } from "@/lib/promo-video/scenes";
 import {
   ANIM_LEN, ASPECT_SIZE, ENGINE_NEEDS_PNG, minSceneDuration, resolveLayout, sceneLength, sceneTiming, unsafeBoxes, videoDuration, videoSpans,
   type BoxKey, type ElementBox, type PromoScene,
 } from "@/lib/promo-video/render";
 import {
   PROMO_ASPECTS, PROMO_MAX_ITEMS, PROMO_MAX_SCENES,
-  type PromoAspect, type PromoItem, type PromoLockKey, type PromoOptions, type PromoPoint, type PromoProject, type PromoSceneData, type PromoTemplate, type PromoTexts,
+  type PromoAspect, type PromoItem, type PromoLockKey, type PromoMotion, type PromoOptions, type PromoPoint, type PromoProject, type PromoSceneData, type PromoTemplate, type PromoTexts,
 } from "@/lib/promo-video/types";
 import { PromoStage, StageOverlay, useSceneItems, useStageFont } from "./stage";
 import { Timeline, type TimelineScene, type TimingKey } from "./timeline";
 import { ExportModal } from "./export-modal";
+import { ErpPriceBox, FestivalSection, HeadlineAI, MotionSection, MusicRow, erpPriceOf, isOutOfStock, priceWarnings, useErpLive } from "./panels";
+import { ItemModal, cutoutItem } from "./item-modal";
+import { WholeModelModal } from "./whole-model-modal";
+import { AiDraftModal, type AppliedDraft } from "./ai-draft-modal";
+import { MotionLibraryModal } from "./motion-library-modal";
+import { CheckModal, type PromoCheck } from "./check-panel";
+import { BatchModal } from "./batch-modal";
 
 const btnLine = "h-9 shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
 const btnMain = "h-9 shrink-0 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
@@ -60,6 +76,18 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [arrange, setArrange] = useState(false);
   const [guides, setGuides] = useState(false);
   const [boxes, setBoxes] = useState<ElementBox[]>([]);
+  const [brands, setBrands] = useState<BrandOption[]>([]);
+  const [motions, setMotions] = useState<PromoMotion[]>([]);
+  const [albumName, setAlbumName] = useState("");
+  const [itemOpen, setItemOpen] = useState<string | null>(null);
+  const [wholeOpen, setWholeOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [checkOpen, setCheckOpen] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [libOpen, setLibOpen] = useState(false);
+  const [cutAll, setCutAll] = useState<string | null>(null);
+  const { can } = useAuth();
   const pending = useRef<Partial<PromoProject>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -69,6 +97,12 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   }, [id]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { listPromoTemplates().then((ts) => { if (ts.length) setTemplates(ts); }).catch(() => { /* ใช้ชุดสำรอง */ }); }, []);
+  useEffect(() => { listBrands().then(setBrands).catch(() => {}); listPromoMotions().then(setMotions).catch(() => {}); }, []);
+  const albumId = p?.album_id ?? null;
+  useEffect(() => {
+    if (!albumId || !can("assets.upload")) { setAlbumName(""); return; }
+    listContentAlbums().then((l) => setAlbumName(l.find((a) => a.id === albumId)?.name ?? "")).catch(() => {});
+  }, [albumId, can]);
 
   const flush = useCallback(async () => {
     const patch = pending.current; pending.current = {};
@@ -92,6 +126,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   }, [flush]);
 
   const { byId, loading: imgLoading } = useSceneItems(p?.items ?? []);
+  const live = useErpLive(p?.items ?? []);
+  const motionMap = useMemo(() => motionMapOf(motions), [motions]);
   const tplOf = useCallback((key: string) => templates.find((x) => x.key === key) ?? templates[0], [templates]);
 
   /* ข้อมูลฉาก (ว่าง = ฉากเดียวจาก template_key ของงาน) */
@@ -105,7 +141,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     engine: tplOf(sd.template_key)?.engine ?? "pop",
     items: itemsOf(sd).map((it) => byId[it.sku_id]).filter(Boolean),
     texts: p?.texts ?? {}, options: p?.options ?? {}, font, timing: sd.timing, duration: sd.duration,
-  })), [sceneData, tplOf, itemsOf, byId, p?.texts, p?.options, font]);
+    motion: sd.motion ? resolveMotion(sd.motion, motionMap) : null,
+  })), [sceneData, tplOf, itemsOf, byId, p?.texts, p?.options, font, motionMap]);
   const spans = useMemo(() => videoSpans(scenes), [scenes]);
   const duration = videoDuration(scenes);
   const cur = Math.min(sel, Math.max(0, sceneData.length - 1));
@@ -179,6 +216,81 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     const next = [...p.items]; [next[idx], next[j]] = [next[j], next[idx]]; change({ items: next });
   };
 
+  /* ── ระยะ 4: สินค้า (หน้าต่างสินค้า · ทั้งรุ่น · หมดสต๊อก · ตัดพื้น · ราคา ERP) ── */
+  const patchItem = (skuId: string, patch: Partial<PromoItem>) => change({ items: p.items.map((i) => (i.sku_id === skuId ? { ...i, ...patch } : i)) });
+  const outItems = p.items.filter((it) => isOutOfStock(live, it));
+  const removeOut = () => {
+    const before = p.items;
+    change({ items: before.filter((it) => !isOutOfStock(live, it)) });
+    toast.undo(t(`เอาสินค้าหมดสต๊อกออก ${outItems.length} ชิ้น`, `Removed ${outItems.length} out-of-stock item(s)`), () => change({ items: before }));
+  };
+  const erp = erpPriceOf(live, p.items);
+  const useErpPrice = () => {
+    if (!erp.list.length) return;
+    const before = p.texts;
+    change({ texts: { ...p.texts, price: erp.list.length > 1 ? t(`เริ่ม ฿${erp.list[0].toLocaleString("en-US")}`, `From ฿${erp.list[0].toLocaleString("en-US")}`) : `฿${erp.list[0].toLocaleString("en-US")}`, old_price: erp.fake.length ? `฿${erp.fake[erp.fake.length - 1].toLocaleString("en-US")}` : p.texts.old_price ?? "" } });
+    toast.undo(t("ใช้ราคาจาก ERP แล้ว", "Using the ERP price"), () => change({ texts: before }));
+  };
+  const cutAllOpaque = async (list: PromoItem[]) => {
+    const before = p.items; const keys: Record<string, string> = {}; let fail = 0;
+    for (let i = 0; i < list.length; i++) {
+      setCutAll(t(`กำลังตัดพื้น ${i + 1}/${list.length} · ${list[i].code}`, `Removing background ${i + 1}/${list.length} · ${list[i].code}`));
+      try { keys[list[i].sku_id] = await cutoutItem(list[i], byId[list[i].sku_id]); } catch { fail++; }
+    }
+    setCutAll(null);
+    if (Object.keys(keys).length) {
+      change({ items: before.map((it) => (keys[it.sku_id] ? { ...it, cutout_key: keys[it.sku_id] } : it)) });
+      toast.undo(t(`ตัดพื้นแล้ว ${Object.keys(keys).length} ชิ้น`, `Removed background on ${Object.keys(keys).length}`), () => change({ items: before }));
+    }
+    if (fail) toast.error(t(`ตัดพื้นไม่สำเร็จ ${fail} ชิ้น — ลองในหน้าต่างสินค้าทีละชิ้น`, `${fail} failed — try one by one in the product window`));
+  };
+
+  /* ── ระยะ 6: ชุดเทศกาล · เพลง + ลงจังหวะ ── */
+  const pickFestival = (key: string | null) => {
+    const before = { festival: p.options.festival ?? null, bg: p.options.bg, accent: p.options.accent };
+    const fp = festivalOf(key);
+    setOpt(fp ? { festival: fp.key, bg: fp.bg, accent: fp.accent } : { festival: null });
+    toast.undo(fp ? t(`ใช้ชุดเทศกาล ${fp.name}`, `Using the ${fp.name_en} pack`) : t("เอาชุดเทศกาลออก", "Festival pack removed"), () => setOpt(before));
+  };
+  const beatSync = () => {
+    const m = p.options.music; if (!m?.beats.length) return;
+    const beats = m.beats.map((b) => b - m.offset).filter((b) => b >= 0);
+    const near = (x: number, lo: number, hi: number) => { let best: number | null = null; for (const b of beats) { if (b < lo || b > hi) continue; if (best == null || Math.abs(b - x) < Math.abs(best - x)) best = b; } return best; };
+    const before = sceneData; let cursor = 0;
+    const next = sceneData.map((sd, i) => {
+      const sc = scenes[i]; const len = sceneLength(sc); const min = minSceneDuration(sc.engine, sc.items.length, sc.timing);
+      const end = near(cursor + len, cursor + min, cursor + len + 2.5);
+      const newLen = end != null ? Math.round((end - cursor) * 100) / 100 : len;
+      const tm = sceneTiming(sc.engine, sc.items.length, sc.timing, newLen);
+      const items = tm.items.map((x) => { const b = near(cursor + x, cursor, cursor + newLen - 0.6); return b != null ? Math.round((b - cursor) * 100) / 100 : x; });
+      cursor += newLen;
+      return { ...sd, duration: newLen, timing: { ...(sd.timing ?? {}), items } };
+    });
+    setScenes(next);
+    toast.undo(t("ลงจังหวะแล้ว — ความยาวฉากและจังหวะโผล่ตรงบีท", "Beat-synced scene lengths and entrances"), () => setScenes(before));
+  };
+
+  /* ── ระยะ 5: ใช้ร่างจาก AI ── */
+  const applyDraft = (d: AppliedDraft) => {
+    const before = { name: p.name, texts: p.texts, aspect: p.aspect, scenes: p.scenes, template_key: p.template_key, options: p.options, items: p.items };
+    const have = new Set(p.items.map((i) => i.sku_id));
+    const items = [...p.items, ...d.skus.filter((s) => !have.has(s.id)).map((s) => ({ sku_id: s.id, code: s.code, name: s.name, image_key: s.image_key ?? null, color: s.color ?? null }))].slice(0, PROMO_MAX_ITEMS);
+    const tplKey = (eng: string) => templates.find((x) => x.engine === eng)?.key ?? templates[0].key;
+    const made: PromoSceneData[] = [];
+    for (const sc of d.scenes) {
+      if (sc.per_item && items.length > 1) for (const it of items) made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: [it.sku_id], duration: null });
+      else made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: null, duration: null });
+    }
+    const sc = made.slice(0, PROMO_MAX_SCENES);
+    const fp = festivalOf(d.festival);
+    change({
+      name: d.name || p.name, texts: { ...p.texts, ...d.texts }, aspect: d.aspect ?? p.aspect, items, scenes: sc, template_key: sc[0]?.template_key ?? p.template_key,
+      options: { ...p.options, brandId: d.brandId ?? p.options.brandId ?? null, ...(fp ? { festival: fp.key, bg: fp.bg, accent: fp.accent } : {}) },
+    });
+    setSel(0); setAiPrompt("");
+    toast.undo(t("ใส่ร่างจาก AI แล้ว", "AI draft applied"), () => change(before));
+  };
+
   /* ── จัดวาง / พื้นที่ปลอดภัย ── */
   const [W, H] = ASPECT_SIZE[p.aspect];
   const L = resolveLayout(W, H, p.options.layout);
@@ -219,7 +331,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const curScene = scenes[cur];
   const curData = sceneData[cur];
   const needsPng = !!ENGINE_NEEDS_PNG[curScene?.engine ?? "pop"];
-  const opaque = p.items.filter((it) => byId[it.sku_id]?.transparent === false);
+  const opaque = p.items.filter((it) => !it.cutout_key && byId[it.sku_id]?.transparent === false);
   const saveLabel = save === "saving" ? t("กำลังบันทึก…", "Saving…") : save === "pending" ? t("ยังไม่บันทึก", "Unsaved") : save === "error" ? t("บันทึกไม่สำเร็จ", "Not saved") : t("บันทึกแล้ว", "Saved");
   const labelOf: Record<BoxKey, string> = { title: t("หัวข้อ", "Headline"), subtitle: t("ข้อความรอง", "Subheading"), price: t("ราคา", "Price"), cta: t("ปุ่มชวนซื้อ", "Call to action"), items: t("กลุ่มสินค้า", "Products") };
 
@@ -232,6 +344,29 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     };
   });
 
+  /* ── ตรวจก่อนส่งออก (ระบบตรวจเอง · ข้อที่แก้ได้มีปุ่ม "แก้ให้") ── */
+  const floats = scenes.some((sc) => ENGINE_NEEDS_PNG[sc.engine]);
+  const opaqueAll = p.items.filter((it) => !it.cutout_key && byId[it.sku_id]?.transparent === false);
+  const pw = priceWarnings(t, p.texts, live, p.items);
+  const firstAt = scenes[0] ? sceneTiming(scenes[0].engine, scenes[0].items.length, scenes[0].timing, scenes[0].duration).items[0] : undefined;
+  const checks: PromoCheck[] = [];
+  if (safePf) checks.push(unsafe.length
+    ? { key: "safe", ok: false, text: t(`โดนปุ่ม/แคปชัน ${safePf === "tiktok" ? "TikTok" : "Reels"} บัง: ${[...unsafeKeys].map((k) => labelOf[k]).join(" · ")}`, `Covered by ${safePf === "tiktok" ? "TikTok" : "Reels"} buttons: ${[...unsafeKeys].map((k) => labelOf[k]).join(" · ")}`), fix: fixUnsafe }
+    : { key: "safe", ok: true, text: t("ไม่มีชิ้นไหนโดนปุ่มแอปบัง", "Nothing is covered by app buttons") });
+  if (floats && opaqueAll.length) checks.push({ key: "png", ok: false, text: t(`รูป ${opaqueAll.length} ชิ้นยังมีพื้นหลัง (สินค้าจะไม่ลอยสวย)`, `${opaqueAll.length} photos still have a background`), detail: opaqueAll.map((i) => i.code).join(" · "), fix: () => cutAllOpaque(opaqueAll), fixLabel: t("ลบพื้นให้", "Remove") });
+  if (!p.texts.price && erp.list.length) checks.push({ key: "noprice", ok: false, text: t("ยังไม่ได้ใส่ราคาในคลิป", "No price in the clip yet"), fix: useErpPrice, fixLabel: t("ใช้ราคา ERP", "Use ERP price") });
+  else if (pw.length) checks.push({ key: "price", ok: false, text: pw[0], detail: pw.slice(1).join(" · ") || undefined, fix: erp.list.length ? useErpPrice : undefined, fixLabel: t("ใช้ราคา ERP", "Use ERP price") });
+  else if (erp.list.length) checks.push({ key: "price", ok: true, text: t("ราคาในคลิปตรงกับ ERP", "Clip price matches the ERP"), detail: t(`เช็กแล้ว ${p.items.filter((i) => live.prices[i.code]?.list_price).length}/${p.items.length} ชิ้น`, `checked ${p.items.filter((i) => live.prices[i.code]?.list_price).length}/${p.items.length}`) });
+  if (outItems.length) checks.push({ key: "stock", ok: false, text: t(`หมดสต๊อก ${outItems.length} ชิ้น: ${outItems.map((i) => i.code).join(" · ")}`, `${outItems.length} out of stock: ${outItems.map((i) => i.code).join(" · ")}`), fix: removeOut, fixLabel: t("เอาออก", "Remove") });
+  else if (Object.keys(live.stock).length) checks.push({ key: "stock", ok: true, text: t("สินค้าทุกชิ้นมีของ", "Every product is in stock") });
+  if (firstAt != null && firstAt > 1.05) checks.push({ key: "late", ok: false, text: t(`สินค้าโผล่วินาทีที่ ${firstAt.toFixed(1)}`, `First product shows at ${firstAt.toFixed(1)}s`), detail: t("คลิปที่คนดูจบเยอะมักโชว์สินค้าภายใน 1 วิแรก", "Clips people finish usually show the product within 1s"),
+    fix: () => { const sc = scenes[0]; const tm = sceneTiming(sc.engine, sc.items.length, sc.timing, sc.duration); const shift = firstAt - 0.4; patchScene(0, { timing: { ...(sceneData[0].timing ?? {}), items: tm.items.map((x) => Math.max(0.2, Math.round((x - shift) * 100) / 100)) } }); } });
+  if (is916) checks.push(duration >= 7 && duration <= 15
+    ? { key: "len", ok: true, text: t(`ความยาว ${duration.toFixed(0)} วิ เหมาะกับ Reels/TikTok`, `${duration.toFixed(0)}s suits Reels/TikTok`) }
+    : { key: "len", ok: false, text: t(`ความยาว ${duration.toFixed(0)} วิ`, `Length ${duration.toFixed(0)}s`), detail: t("ช่วงที่คนดูจบเยอะคือ 7-15 วิ", "7–15s gets the most full views") });
+  const aiItems = p.items.map((i) => ({ code: i.code, name: i.name, price: live.prices[i.code]?.list_price ?? null }));
+  const brandId = p.options.brandId ?? null;
+
   /* ── ส่วนประกอบ (ใช้ทั้ง PC และมือถือ) ── */
   const header = (
     <div className="flex items-center gap-2 border-b border-[#E6E5E1] bg-white px-3 py-2">
@@ -242,6 +377,12 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       <select value={p.aspect} disabled={!canEdit} onChange={(e) => change({ aspect: e.target.value as PromoAspect })} className="h-9 shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-2 text-[13px]" aria-label={t("ขนาด", "Size")}>
         {PROMO_ASPECTS.map((a) => <option key={a} value={a}>{a}</option>)}
       </select>
+      <select value={brandId ?? ""} disabled={!canEdit} onChange={(e) => setOpt({ brandId: e.target.value || null })} className="hidden h-9 max-w-[160px] shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-2 text-[13px] md:block" aria-label={t("แบรนด์", "Brand")}>
+        <option value="">{t("แบรนด์: —", "Brand: —")}</option>
+        {brands.map((b) => <option key={b.id} value={b.id}>{t(`แบรนด์: ${b.name}`, `Brand: ${b.name}`)}</option>)}
+      </select>
+      <button className={btnLine} onClick={() => setCheckOpen(true)} disabled={!p.items.length} title={t("ตรวจด้วย AI", "AI check")}><Icon name="sparkles" /><span className="hidden lg:inline"> {t("ตรวจด้วย AI", "AI check")}</span>{checks.some((c) => !c.ok) && <span className="ml-1 rounded-full bg-[#F26B1D] px-1.5 text-[11px] text-white">{checks.filter((c) => !c.ok).length}</span>}</button>
+      {canEdit && <button className={btnLine} onClick={() => setBatchOpen(true)} disabled={!p.items.length} title={t("ทำหลายคลิป", "Make many clips")}><Icon name="stack-2" /><span className="hidden lg:inline"> {t("ทำหลายคลิป", "Many clips")}</span></button>}
       {isDesk && <button className={btnMain} onClick={() => setExportOpen(true)} disabled={!p.items.length}><Icon name="download" /> {t("ส่งออก MP4", "Export MP4")}</button>}
     </div>
   );
@@ -254,12 +395,15 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         const dot = s?.transparent === true ? "#2E9E5B" : s?.transparent === false ? (needsPng ? "#E0A100" : "#B3B1AB") : "#D1D0CB";
         const dotTitle = s?.transparent === true ? t("PNG พื้นใส", "Transparent PNG") : s?.transparent === false ? t("รูปมีพื้นหลัง", "Has a background") : t("กำลังตรวจรูป", "Checking image");
         return (
-          <div key={it.sku_id} className="group flex shrink-0 items-center gap-1.5 rounded-full border border-[#DCDBD6] bg-white py-1 pl-1 pr-2" title={`${it.code} · ${it.name}`}>
-            {it.image_key
-              // eslint-disable-next-line @next/next/no-img-element
-              ? <img src={r2ImageUrl(it.image_key, 64) ?? ""} alt="" className="h-6 w-6 rounded-full object-cover" />
-              : <span className="h-6 w-6 rounded-full bg-[#E8E6E1]" />}
-            <span className="whitespace-nowrap text-[12px] text-[#1C1C1B]">{it.code}</span>
+          <div key={it.sku_id} className={`group flex shrink-0 items-center gap-1.5 rounded-full border bg-white py-1 pl-1 pr-2 ${isOutOfStock(live, it) ? "border-[#F5B5B5]" : "border-[#DCDBD6]"}`} title={`${it.code} · ${it.name}`}>
+            <button className="flex items-center gap-1.5" onClick={() => setItemOpen(it.sku_id)} aria-label={t(`จัดการ ${it.code}`, `Manage ${it.code}`)}>
+              {it.image_key
+                // eslint-disable-next-line @next/next/no-img-element
+                ? <img src={r2ImageUrl(it.cutout_key || it.image_key, 64) ?? ""} alt="" className="h-6 w-6 rounded-full object-cover" />
+                : <span className="h-6 w-6 rounded-full bg-[#E8E6E1]" />}
+              <span className="whitespace-nowrap text-[12px] text-[#1C1C1B]">{it.code}</span>
+              {isOutOfStock(live, it) && <span className="whitespace-nowrap rounded bg-[#FDECEA] px-1 text-[10.5px] font-semibold text-[#B42318]">{t("หมดสต๊อก", "Out of stock")}</span>}
+            </button>
             <span className="h-2 w-2 rounded-full" style={{ background: dot }} title={dotTitle} />
             {canEdit && <>
               <button className="hidden text-[#8A8984] hover:text-[#1C1C1B] group-hover:inline" onClick={() => moveItem(i, -1)} aria-label={t("เลื่อนซ้าย", "Move left")}><Icon name="chevron-right" className="rotate-180" /></button>
@@ -270,6 +414,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         );
       })}
       {canEdit && p.items.length < PROMO_MAX_ITEMS && <button className={btnLine + " rounded-full"} onClick={() => setPickOpen(true)}><Icon name="plus" /> {t("เพิ่มสินค้า", "Add products")}</button>}
+      {canEdit && p.items.length < PROMO_MAX_ITEMS && <button className={btnLine + " rounded-full"} onClick={() => setWholeOpen(true)}><Icon name="plus" /> {t("ใส่ทั้งรุ่น", "Whole model")}</button>}
+      {p.items.length > 0 && <span className="shrink-0 whitespace-nowrap pl-1 text-[11px] text-[#8A8984]">{t("แตะรูป = จัดการ", "Tap = manage")}</span>}
       {!p.items.length && <span className="whitespace-nowrap text-[12px] text-[#8A8984]">{t("ยังไม่มีสินค้า — กด \"เพิ่มสินค้า\"", "No products yet — press \"Add products\"")}</span>}
     </div>
   );
@@ -289,6 +435,15 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     </div>
   );
 
+  const aiBox = canEdit && can("ai.caption") ? (
+    <div className="space-y-1.5 rounded-xl border border-[#CFC4F5] bg-[#F5F2FF] p-2.5">
+      <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#3F2A9E]"><Icon name="sparkles" /> {t("ให้ AI ทำคลิปจากประโยคเดียว", "AI: a clip from one sentence")}</div>
+      <textarea value={aiPrompt} onChange={(e) => setAiPrompt(e.target.value)} rows={2} placeholder={t("เช่น โปร 12.12 กระเป๋า Pixie ทุกสี เหลือ 990", "e.g. 12.12 sale, Pixie bags every color, 990")} className="w-full rounded-md border border-[#DCD3FA] bg-white p-1.5 text-[12.5px]" />
+      <button className="h-8 w-full rounded-md bg-[#5B3FD9] text-[12.5px] font-semibold text-white hover:bg-[#4C33C2] disabled:opacity-40" disabled={!aiPrompt.trim()} onClick={() => setAiOpen(true)}>{t("ทำร่างให้ดู", "Draft it")}</button>
+    </div>
+  ) : null;
+  const festival = <FestivalSection value={p.options.festival} canEdit={canEdit} onPick={pickFestival} />;
+
   const stageW = isDesk ? (p.aspect === "16:9" ? 560 : p.aspect === "9:16" ? 300 : 420) : Math.min(320, typeof window !== "undefined" ? window.innerWidth - 32 : 320);
   const stageH = (stageW * H) / W;
   const tools = (
@@ -299,7 +454,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         <Icon name="shield-check" /> {t("พื้นที่ปลอดภัย", "Safe zone")}{safePf ? `: ${safePf === "tiktok" ? "TikTok" : "Reels"}` : ""}
       </button>
       <button className={tool(guides)} onClick={() => setGuides((v) => !v)}><Icon name="layout-grid" /> {t("เส้นช่วย", "Guides")}</button>
-      {canEdit && <button className={tool(arrange)} onClick={startArrange}><Icon name="move" /> {arrange ? t("เสร็จจัดวาง", "Done arranging") : t("จัดวาง/ล็อก", "Arrange/lock")}</button>}
+      {canEdit && <button className={tool(arrange)} onClick={startArrange}><Icon name="grip-vertical" /> {arrange ? t("เสร็จจัดวาง", "Done arranging") : t("จัดวาง/ล็อก", "Arrange/lock")}</button>}
       {canEdit && arrange && p.options.layout && Object.keys(p.options.layout).length > 0 && <button className={tool(false)} onClick={resetLayout}><Icon name="arrow-back-up" /> {t("คืนตำแหน่ง", "Reset positions")}</button>}
     </div>
   );
@@ -331,7 +486,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       hasTexts={{ title: !!p.texts.title, subtitle: !!p.texts.subtitle, price: !!p.texts.price, cta: !!p.texts.cta }}
       onSeek={(tt) => { setPlaying(false); setTime(tt); const i = spans.findIndex((s) => tt < s.end); if (i >= 0) setSel(i); }}
       onSelect={(i) => seekScene(i)} onResize={(i, len) => onResize(i, len)} onMove={onMove} onDuplicate={onDuplicate} onDelete={onDelete}
-      onAddCopy={onAddCopy} onAddPerItem={onAddPerItem} onTiming={(i, k, s) => onTiming(i, k, s)} onResetTiming={onResetTiming} />
+      onAddCopy={onAddCopy} onAddPerItem={onAddPerItem} onTiming={(i, k, s) => onTiming(i, k, s)} onResetTiming={onResetTiming}
+      footer={<MusicRow music={p.options.music} duration={duration} canEdit={canEdit} playing={playing} time={time} onChange={(m) => setOpt({ music: m })} onBeatSync={beatSync} />} />
   );
 
   const field = (k: keyof PromoTexts, label: string, ph: string) => (
@@ -349,6 +505,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
           <div className="font-semibold">{t(`รูป ${opaque.length} ชิ้นยังมีพื้นหลัง`, `${opaque.length} images still have a background`)}</div>
           <div className="mt-0.5">{t("เทมเพลตนี้วางสินค้าลอยบนพื้น ควรใช้ PNG พื้นใส — ตอนนี้ระบบวางบนการ์ดขาวให้ก่อน", "This template floats products, so a transparent PNG looks best. For now they sit on a white card.")}</div>
           <div className="mt-1 text-[11.5px]">{opaque.map((it) => it.code).join(" · ")}</div>
+          {canEdit && opaqueAll.length > 0 && <button className="mt-2 rounded-md border border-[#E8C66A] bg-white px-2 py-1 text-[12px] font-medium" disabled={!!cutAll} onClick={() => void cutAllOpaque(opaqueAll)}><Icon name="scissors" /> {cutAll ?? t("ลบพื้นให้ทุกชิ้น", "Remove all backgrounds")}</button>}
         </div>
       )}
       {p.items.length > 0 && (
@@ -367,14 +524,17 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
           </div>
         </div>
       )}
+      {curData && <MotionSection value={curData.motion} engine={curScene?.engine ?? "pop"} custom={motions} canEdit={canEdit} onChange={(k) => patchScene(cur, { motion: k })} onManage={() => setLibOpen(true)} />}
       <div className={`${card} space-y-2 p-3`}>
         <div className="text-[13px] font-semibold text-[#1C1C1B]">{t("ข้อความ (ทุกฉาก)", "Text (all scenes)")}</div>
         {field("title", t("หัวข้อ", "Headline"), t("ลดแรง 12.12", "12.12 big sale"))}
+        {can("ai.caption") && <HeadlineAI brandId={brandId} texts={p.texts} items={p.items} live={live} canEdit={canEdit} onPick={(h) => setTexts("title", h)} />}
         {field("subtitle", t("ข้อความรอง", "Subheading"), t("กระเป๋า Pixie ทุกสี", "Pixie bags, every color"))}
         <div className="grid grid-cols-2 gap-2">
           {field("price", t("ราคาโปร", "Promo price"), "฿990")}
           {field("old_price", t("ราคาเดิม", "Old price"), "฿1,290")}
         </div>
+        <ErpPriceBox live={live} items={p.items} texts={p.texts} canEdit={canEdit} onApply={(tx) => { const before = p.texts; change({ texts: { ...p.texts, ...tx } }); toast.undo(t("ใช้ราคาจาก ERP แล้ว", "Using the ERP price"), () => change({ texts: before })); }} />
         {field("cta", t("ปุ่มชวนซื้อ", "Call to action"), t("สั่งซื้อเลย", "Shop now"))}
       </div>
       <div className={`${card} space-y-2 p-3`}>
@@ -396,7 +556,22 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       title={t("เลือกสินค้าใส่วิดีโอ", "Pick products for the video")} description={t(`ใส่ได้สูงสุด ${PROMO_MAX_ITEMS} ชิ้น · รูปสินค้าดึงจาก ERP`, `Up to ${PROMO_MAX_ITEMS} items · photos come from the ERP`)}
       onConfirm={(skus) => { setPickOpen(false); addSkus(skus); }} />
   );
-  const exporter = <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} scenes={scenes} aspect={p.aspect} name={p.name} loading={imgLoading} />;
+  const itemSel = p.items.find((i) => i.sku_id === itemOpen) ?? null;
+  const exporter = <>
+    <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} scenes={scenes} aspect={p.aspect} name={p.name} loading={imgLoading}
+      sizes={p.options.sizes ?? [p.aspect]} onSizes={(sz) => setOpt({ sizes: sz })}
+      albumId={p.album_id} onAlbum={(id) => change({ album_id: id })} autoAlbum={!!p.options.autoAlbum} onAutoAlbum={(v) => setOpt({ autoAlbum: v })}
+      music={p.options.music} checks={checks} texts={p.texts} aiItems={aiItems} brandId={brandId} caption={p.caption ?? ""} onCaption={(c) => change({ caption: c })} canEdit={canEdit} />
+    <ItemModal item={itemSel} loaded={itemSel ? byId[itemSel.sku_id] : undefined} live={live} texts={p.texts} canEdit={canEdit} onClose={() => setItemOpen(null)}
+      onChange={(patch) => itemSel && patchItem(itemSel.sku_id, patch)} onRemove={() => { const i = p.items.findIndex((x) => x.sku_id === itemOpen); if (i >= 0) removeItem(i); }}
+      onUsePrice={(tx) => { const before = p.texts; change({ texts: { ...p.texts, ...tx } }); toast.undo(t("ใช้ราคานี้ในคลิปแล้ว", "Price applied"), () => change({ texts: before })); }} />
+    <WholeModelModal open={wholeOpen} onClose={() => setWholeOpen(false)} room={PROMO_MAX_ITEMS - p.items.length} haveIds={p.items.map((i) => i.sku_id)}
+      onAdd={(skus) => { const before = p.items; addSkus(skus); toast.undo(t(`ใส่ทั้งรุ่นแล้ว ${skus.length} ชิ้น`, `Added ${skus.length} from the model`), () => change({ items: before })); }} />
+    <AiDraftModal open={aiOpen} onClose={() => setAiOpen(false)} brands={brands} defaultBrandId={brandId} initialPrompt={aiPrompt} onApply={applyDraft} />
+    <MotionLibraryModal open={libOpen} onClose={() => setLibOpen(false)} items={scenes[cur]?.items ?? []} font={font} aspect={p.aspect} canEdit={canEdit} onChanged={setMotions} />
+    <CheckModal open={checkOpen} onClose={() => setCheckOpen(false)} checks={checks} scenes={scenes} aspect={p.aspect} texts={p.texts} aiItems={aiItems} brandId={brandId} />
+    {batchOpen && <BatchModal open onClose={() => setBatchOpen(false)} project={p} templates={templates} font={font} motions={motionMap} sizes={p.options.sizes ?? [p.aspect]} albumId={p.album_id} albumName={albumName} />}
+  </>;
 
   if (isDesk) {
     return (
@@ -404,6 +579,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         {header}{basket}
         <div className="grid flex-1 grid-cols-[232px_minmax(0,1fr)_300px] gap-4 p-4">
           <div className="space-y-2">
+            {aiBox}
+            {festival}
             <div className="text-[13px] font-semibold text-[#1C1C1B]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
             {templateList(false)}
           </div>
@@ -424,6 +601,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       <div className="px-3">{timeline}</div>
       <div className="px-3 pt-2 text-[12px] font-semibold text-[#55534E]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
       {templateList(true)}
+      <div className="space-y-2 px-3 pb-2">{aiBox}{festival}</div>
       {basket}
       <div className="p-3">{panel}</div>
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#E6E5E1] bg-white p-3">

@@ -18,7 +18,7 @@ import { detectAssetType, extOf, sha256Hex } from "@/lib/assets";
 import { LIBRARY_FOLDER_LABEL, attachTags } from "@/app/api/assets/shared";
 import { analyzeImageBuffer } from "@/lib/image-hash-server";
 
-const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "video/mp4", "video/webm", "video/quicktime", "application/json"]);
+const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "video/mp4", "video/webm", "video/quicktime", "application/json", "audio/wav"]);   // audio/wav = เพลงประกอบสตูดิโอวิดีโอ (ตัดเหลือสั้น ~3 MB ในเบราว์เซอร์ก่อนส่ง)
 const MAX_SIZE = 10 * 1024 * 1024;        // 10 MB (รูป/PDF บิล/ใบรับ)
 const MAX_SIZE_VIDEO = 25 * 1024 * 1024;  // 25 MB (วิดีโอสั้น — คลิปยาวให้ใช้ลิงก์ YouTube/TikTok/Drive)
 const SAFE_KEY = /^[a-zA-Z0-9._/-]+$/;

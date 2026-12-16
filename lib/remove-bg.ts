@@ -5,7 +5,7 @@
  *   มีการ์ดจอ (WebGPU) = เร็ว · ไม่มี = ใช้ CPU (ช้ากว่าแต่ได้ผลเท่ากัน)
  *   ทดสอบ 2026-10-21 กับรูปลุคจริง: ตัวคนหาย 0.3% (กระโปรงตาข่ายโปร่ง) · พื้นหลังค้าง 0.02%
  * ใช้กับ: ช่องรูปที่ตั้ง removeBg (ตอนนี้ = รูปลุคของ Section รันเวย์ลุค) ผ่าน ImageUploadField
- * ไม่เหมาะ: รูปสินค้าล้วนไม่มีคน (AI ตัวนี้ฝึกกับรูปคน)
+ * ไม่เหมาะ: รูปสินค้าล้วนไม่มีคน (AI ตัวนี้ฝึกกับรูปคน) → ใช้ removePlainBackground (ท้ายไฟล์ · ตัดพื้นเรียบ ไม่ใช้ AI) แทน
  */
 
 const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1";
@@ -77,4 +77,56 @@ export async function removeBackground(src: string, opts: { trim?: boolean; onSt
   if (!out) throw new Error("บันทึกรูปไม่สำเร็จ");
   const ext = out.type === "image/webp" ? "webp" : "png";
   return new File([out], `cutout-${Date.now()}.${ext}`, { type: out.type });
+}
+
+/**
+ * ✂️ ตัดพื้นเรียบของรูปสินค้า (ไม่ใช้ AI · เร็ว · ไม่ต้องโหลดอะไร) — เหมาะกับรูปสินค้าถ่ายพื้นขาว/พื้นสีเดียว
+ *   หาสีพื้นจากขอบรูป → ไล่ลบจากขอบเข้าไปเฉพาะพิกเซลที่สีใกล้พื้น (ตัวสินค้าสีเดียวกับพื้นแต่อยู่ด้านในจะไม่ถูกลบ) → ขอบนุ่ม → ตัดขอบใส
+ *   พื้นไม่เรียบ (ลบได้ < 4% หรือ > 96%) = โยน Error ให้ผู้ใช้ลองแบบ AI (removeBackground) แทน
+ * ใช้ที่: สตูดิโอวิดีโอโปรโมท (ปุ่ม "ตัดพื้น" ในของในงานนี้) · src ต้องอ่านพิกเซลได้ (รูปโหลดแบบ crossOrigin)
+ */
+export async function removePlainBackground(src: HTMLImageElement | HTMLCanvasElement, opts: { maxSide?: number } = {}): Promise<File> {
+  const sw = src instanceof HTMLImageElement ? src.naturalWidth : src.width;
+  const sh = src instanceof HTMLImageElement ? src.naturalHeight : src.height;
+  if (!sw || !sh) throw new Error("รูปยังโหลดไม่เสร็จ");
+  const k = Math.min(1, (opts.maxSide ?? 1400) / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("เบราว์เซอร์นี้ตัดพื้นไม่ได้");
+  ctx.drawImage(src, 0, 0, w, h);
+  const im = ctx.getImageData(0, 0, w, h); const d = im.data;
+  // สีพื้น = ค่ากลางของพิกเซลรอบขอบ · ความต่างของขอบบอกว่าพื้นเรียบแค่ไหน
+  const edge: number[][] = [];
+  const pushPx = (x: number, y: number) => { const i = (y * w + x) * 4; edge.push([d[i], d[i + 1], d[i + 2]]); };
+  for (let x = 0; x < w; x += 2) { pushPx(x, 0); pushPx(x, h - 1); }
+  for (let y = 0; y < h; y += 2) { pushPx(0, y); pushPx(w - 1, y); }
+  const med = [0, 1, 2].map((ch) => { const a = edge.map((p) => p[ch]).sort((p, q) => p - q); return a[a.length >> 1]; });
+  const dist = (i: number) => Math.hypot(d[i] - med[0], d[i + 1] - med[1], d[i + 2] - med[2]);
+  const spread = edge.reduce((s, p) => s + Math.hypot(p[0] - med[0], p[1] - med[1], p[2] - med[2]), 0) / edge.length;
+  const tol = Math.max(16, Math.min(60, spread * 2.5 + 12));
+  // ไล่จากขอบ (เฉพาะที่ติดกันและสีใกล้พื้น)
+  const bg = new Uint8Array(w * h); const q = new Int32Array(w * h); let qh = 0, qt = 0;
+  const seed = (x: number, y: number) => { const p = y * w + x; if (!bg[p] && dist(p * 4) < tol) { bg[p] = 1; q[qt++] = p; } };
+  for (let x = 0; x < w; x++) { seed(x, 0); seed(x, h - 1); }
+  for (let y = 0; y < h; y++) { seed(0, y); seed(w - 1, y); }
+  while (qh < qt) {
+    const p = q[qh++]; const x = p % w, y = (p / w) | 0;
+    if (x > 0) seed(x - 1, y); if (x < w - 1) seed(x + 1, y); if (y > 0) seed(x, y - 1); if (y < h - 1) seed(x, y + 1);
+  }
+  const ratio = qt / (w * h);
+  if (ratio < 0.04 || ratio > 0.96) throw new Error("พื้นหลังรูปนี้ไม่เรียบพอ — ลองแบบ AI แทน");
+  // ขอบนุ่ม: พิกเซลสินค้าที่ติดพื้น ใส่ความโปร่งตามความใกล้สีพื้น
+  for (let p = 0; p < w * h; p++) {
+    const i = p * 4;
+    if (bg[p]) { d[i + 3] = 0; continue; }
+    const x = p % w, y = (p / w) | 0;
+    const nearBg = (x > 0 && bg[p - 1]) || (x < w - 1 && bg[p + 1]) || (y > 0 && bg[p - w]) || (y < h - 1 && bg[p + w]);
+    if (nearBg) { const a = Math.max(0, Math.min(1, (dist(i) - tol * 0.6) / (tol * 0.8))); d[i + 3] = Math.round(d[i + 3] * Math.max(0.25, a)); }
+  }
+  ctx.putImageData(im, 0, 0);
+  const out = trimTransparent(c);
+  const blob = await new Promise<Blob | null>((res) => out.toBlob(res, "image/webp", 0.92)) ?? await new Promise<Blob | null>((res) => out.toBlob(res, "image/png"));
+  if (!blob) throw new Error("บันทึกรูปไม่สำเร็จ");
+  return new File([blob], `cutout-${Date.now()}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type });
 }

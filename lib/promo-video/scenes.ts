@@ -1,0 +1,42 @@
+"use client";
+/**
+ * สตูดิโอวิดีโอโปรโมท — แปลงงานที่บันทึก → ฉากที่พร้อมวาด (ใช้ร่วม: หน้าแก้งาน · ส่งออกทีละหลายงาน)
+ *   sceneDataOf = ฉากที่บันทึก (ว่าง = ฉากเดียวจาก template_key — งานระยะ 1)
+ *   buildScenes = ฉาก + รูปสินค้าที่โหลดแล้ว + ท่าเคลื่อนไหว → PromoScene[] ให้ drawVideoFrame
+ *   loadProjectItems = โหลดรูปสินค้าทุกชิ้นของงาน (รูปตัดพื้นก่อน ถ้ามี) — แบบไม่ใช้ hook
+ */
+import { loadPromoImage } from "./media";
+import { resolveMotion } from "./motions";
+import type { PromoScene, SceneItem } from "./render";
+import type { PromoItem, PromoMotion, PromoProject, PromoSceneData, PromoTemplate } from "./types";
+
+export const itemImageKey = (it: PromoItem) => it.cutout_key || it.image_key;
+
+export function sceneDataOf(p: Pick<PromoProject, "scenes" | "template_key">): PromoSceneData[] {
+  return p.scenes.length ? p.scenes : [{ id: "s1", template_key: p.template_key, item_ids: null, duration: null }];
+}
+export function itemsOfScene(p: Pick<PromoProject, "items">, sd: PromoSceneData): PromoItem[] {
+  if (!sd.item_ids) return p.items;
+  return sd.item_ids.map((i) => p.items.find((x) => x.sku_id === i)).filter((x): x is PromoItem => !!x);
+}
+export type MotionMap = Record<string, { base: string; params: PromoMotion["params"] }>;
+export const motionMapOf = (ms: PromoMotion[]): MotionMap => Object.fromEntries(ms.map((m) => [m.id, { base: m.base, params: m.params }]));
+
+export function buildScenes(p: PromoProject, templates: PromoTemplate[], byId: Record<string, SceneItem>, font: string, motions: MotionMap = {}): PromoScene[] {
+  const tplOf = (key: string) => templates.find((x) => x.key === key) ?? templates[0];
+  return sceneDataOf(p).map((sd) => ({
+    engine: tplOf(sd.template_key)?.engine ?? "pop",
+    items: itemsOfScene(p, sd).map((it) => byId[it.sku_id]).filter(Boolean),
+    texts: p.texts, options: p.options, font, timing: sd.timing, duration: sd.duration,
+    motion: sd.motion ? resolveMotion(sd.motion, motions) : null,
+  }));
+}
+
+export async function loadProjectItems(p: Pick<PromoProject, "items">): Promise<Record<string, SceneItem>> {
+  const out: Record<string, SceneItem> = {};
+  await Promise.all(p.items.map(async (it) => {
+    const r = await loadPromoImage(itemImageKey(it));
+    out[it.sku_id] = { name: it.name, code: it.code, img: r.img, transparent: it.cutout_key ? true : r.transparent };
+  }));
+  return out;
+}

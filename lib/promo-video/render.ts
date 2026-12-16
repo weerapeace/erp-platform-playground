@@ -7,12 +7,15 @@
  *   เพิ่มเทมเพลตใหม่ = เพิ่ม engine ใน ENGINES (ชื่อ engine ตรงกับคอลัมน์ engine ใน erp_promo_video_templates)
  */
 import type { PromoAspect, PromoLayout, PromoOptions, PromoTexts, PromoTiming, PromoPoint } from "./types";
+import { drawFestivalBack, drawFestivalFront, festivalOf, motionPose, type ResolvedMotion } from "./motions";
 
 export type SceneItem = { name: string; code: string; img: HTMLImageElement | null; transparent: boolean | null };
 /** ฉาก 1 ฉากที่พร้อมวาด · timing = ค่าที่ผู้ใช้เลื่อน (ไม่ใส่ = ตามเทมเพลต) · duration = ความยาวที่ผู้ใช้ตั้ง */
 export type PromoScene = {
   engine: string; items: SceneItem[]; texts: PromoTexts; options: PromoOptions; font: string;
   timing?: PromoTiming; duration?: number | null;
+  /** ท่าโผล่ของสินค้า (ใช้กับเทมเพลตป๊อป) · ไม่ใส่ = ป๊อปเด้งตามเดิม */
+  motion?: ResolvedMotion | null;
 };
 export type BoxKey = "title" | "subtitle" | "price" | "cta" | "items";
 export type ElementBox = { key: BoxKey; x: number; y: number; w: number; h: number };
@@ -91,11 +94,11 @@ function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
 }
 
 /** วางรูปสินค้าในกล่อง (พอดีกล่อง ไม่ตัด) · รูปไม่ใส = วางบนการ์ดขาวมุมมน */
-function drawItem(ctx: CanvasRenderingContext2D, it: SceneItem, cx: number, cy: number, size: number, scale: number, alpha: number, card: boolean) {
+function drawItem(ctx: CanvasRenderingContext2D, it: SceneItem, cx: number, cy: number, size: number, scale: number, alpha: number, card: boolean, rot = 0) {
   if (scale <= 0.001 || alpha <= 0.001) return;
   ctx.save();
   ctx.globalAlpha *= alpha;
-  ctx.translate(cx, cy); ctx.scale(scale, scale);
+  ctx.translate(cx, cy); if (rot) ctx.rotate(rot); ctx.scale(scale, scale);
   const half = size / 2;
   const useCard = card || it.transparent === false;
   if (useCard) {
@@ -224,10 +227,18 @@ type Engine = (ctx: CanvasRenderingContext2D, w: number, h: number, t: number, s
 const ENGINES: Record<string, Engine> = {
   pop(ctx, w, h, t, sc, tm, area) {
     const slots = gridSlots(sc.items.length, area);
+    const m = sc.motion;
     sc.items.forEach((it, i) => {
-      const p = prog(t, tm.items[i], ANIM_LEN.item.pop);
+      const p = prog(t, tm.items[i], ANIM_LEN.item.pop / (m?.speed ?? 1));
       const bob = p >= 1 ? Math.sin((t - i * 0.3) * 2.2) * 0.015 : 0;
-      drawItem(ctx, it, slots[i].x, slots[i].y, slots[i].size, p > 0 ? easeOutBack(p) + bob : 0, clamp(p * 3), !!sc.options.card);
+      if (m && m.base !== "pop") {
+        if (p <= 0) return;
+        const q = motionPose(m, p), sz = slots[i].size;
+        drawItem(ctx, it, slots[i].x + q.dx * sz, slots[i].y + q.dy * sz, sz, q.scale + bob, q.alpha, !!sc.options.card, q.rot);
+        return;
+      }
+      const sp = m ? motionPose(m, p).scale : (p > 0 ? easeOutBack(p) : 0);
+      drawItem(ctx, it, slots[i].x, slots[i].y, slots[i].size, p > 0 ? sp + bob : 0, clamp(p * 3), !!sc.options.card);
     });
   },
   unbox(ctx, w, h, t, sc, tm, area) {
@@ -306,9 +317,12 @@ export function drawPromoFrame(ctx: CanvasRenderingContext2D, w: number, h: numb
   const area = itemsArea(w, h, L);
   ctx.save();
   drawBackground(ctx, w, h, t, sc.options.bg || "#F6E7DC");
+  const fest = festivalOf(sc.options.festival);
+  if (fest) drawFestivalBack(ctx, w, h, t, fest, sc.font);
   e(ctx, w, h, t, sc, tm, area);
   if (sc.items.length) boxes?.push({ key: "items", ...area });
   drawTexts(ctx, w, h, t, sc, tm, L, boxes);
+  if (fest) drawFestivalFront(ctx, w, h, t, fest);
   ctx.restore();
 }
 

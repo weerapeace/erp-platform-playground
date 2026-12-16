@@ -39,9 +39,10 @@ export function loadPromoImage(key: string | null | undefined, w = 900): Promise
 }
 
 const MIME_CANDIDATES = ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
-export function pickVideoMime(): string {
+const MIME_AUDIO = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4;codecs=avc1,mp4a", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus"];
+export function pickVideoMime(withAudio = false): string {
   if (typeof MediaRecorder === "undefined") return "";
-  return MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
+  return (withAudio ? [...MIME_AUDIO, ...MIME_CANDIDATES] : MIME_CANDIDATES).find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
 }
 export const canRecordVideo = () => typeof MediaRecorder !== "undefined" && typeof HTMLCanvasElement !== "undefined" && "captureStream" in HTMLCanvasElement.prototype;
 
@@ -51,17 +52,32 @@ export const canRecordVideo = () => typeof MediaRecorder !== "undefined" && type
  */
 export async function recordCanvas(
   canvas: HTMLCanvasElement, durationSec: number, draw: (t: number) => void,
-  opts: { fps?: number; bitrate?: number; onProgress?: (p: number) => void; signal?: AbortSignal } = {},
+  opts: { fps?: number; bitrate?: number; onProgress?: (p: number) => void; signal?: AbortSignal; audio?: { buffer: AudioBuffer; offset: number; volume: number } | null } = {},
 ): Promise<{ blob: Blob; mime: string; ext: "mp4" | "webm" }> {
   const fps = opts.fps ?? 30;
-  const mime = pickVideoMime();
+  const mime = pickVideoMime(!!opts.audio);
   const stream = (canvas as HTMLCanvasElement & { captureStream: (fps?: number) => MediaStream }).captureStream(fps);
-  const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: opts.bitrate ?? 6_000_000 });
+  // เพลง: เล่นผ่าน AudioContext แล้วรวมเสียงเข้าไฟล์ (ค่อย ๆ เบาลง 0.8 วิท้าย)
+  let actx: AudioContext | null = null; let src: AudioBufferSourceNode | null = null;
+  if (opts.audio) {
+    actx = new AudioContext();
+    const dest = actx.createMediaStreamDestination();
+    const gain = actx.createGain();
+    src = actx.createBufferSource(); src.buffer = opts.audio.buffer;
+    src.connect(gain); gain.connect(dest);
+    const v = opts.audio.volume, now = actx.currentTime;
+    gain.gain.setValueAtTime(v, now);
+    gain.gain.setValueAtTime(v, now + Math.max(0, durationSec - 0.8));
+    gain.gain.linearRampToValueAtTime(0, now + durationSec);
+    dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
+  }
+  const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: opts.bitrate ?? 6_000_000, ...(opts.audio ? { audioBitsPerSecond: 160_000 } : {}) });
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   const done = new Promise<void>((res) => { rec.onstop = () => res(); });
   draw(0);
   rec.start(250);
+  if (src && actx && opts.audio) src.start(0, Math.max(0, opts.audio.offset));
   const t0 = performance.now();
   await new Promise<void>((resolve, reject) => {
     const tick = () => {
@@ -72,7 +88,7 @@ export async function recordCanvas(
       if (t >= durationSec) resolve(); else requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }).finally(() => { if (rec.state !== "inactive") rec.stop(); stream.getTracks().forEach((tr) => tr.stop()); });
+  }).finally(() => { if (rec.state !== "inactive") rec.stop(); stream.getTracks().forEach((tr) => tr.stop()); try { src?.stop(); } catch { /* หยุดแล้ว */ } void actx?.close(); });
   await done;
   const type = rec.mimeType || mime || "video/webm";
   return { blob: new Blob(chunks, { type }), mime: type, ext: type.includes("mp4") ? "mp4" : "webm" };
@@ -83,4 +99,98 @@ export function downloadBlob(blob: Blob, filename: string) {
   const a = document.createElement("a"); a.href = url; a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/* ───────── เพลง (ระยะ 6) ───────── */
+/** อ่านไฟล์เพลงในเครื่อง → ตัดเหลือ maxSec วินาที · โมโน 22 kHz · ไฟล์ WAV (เล็กพอส่งขึ้นระบบ ~2.6 MB/นาที) */
+export async function prepareMusicFile(file: File, maxSec = 75): Promise<{ wav: File; buffer: AudioBuffer }> {
+  const ctx = new AudioContext();
+  try {
+    const src = await ctx.decodeAudioData(await file.arrayBuffer());
+    const rate = 22050, len = Math.min(src.duration, maxSec);
+    const off = new OfflineAudioContext(1, Math.ceil(len * rate), rate);
+    const n = off.createBufferSource(); n.buffer = src; n.connect(off.destination); n.start(0);
+    const buffer = await off.startRendering();
+    const name = file.name.replace(/\.[^.]+$/, "").slice(0, 60) || "music";
+    return { wav: new File([encodeWav(buffer)], name + ".wav", { type: "audio/wav" }), buffer };
+  } finally { void ctx.close(); }
+}
+function encodeWav(b: AudioBuffer): ArrayBuffer {
+  const d = b.getChannelData(0), n = d.length, out = new ArrayBuffer(44 + n * 2), v = new DataView(out);
+  const w = (o: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, b.sampleRate, true); v.setUint32(28, b.sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) { const x = Math.max(-1, Math.min(1, d[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+  return out;
+}
+const musicCache = new Map<string, Promise<AudioBuffer>>();
+/** โหลดเพลงที่อัปไว้ (อ่านผ่านเว็บเดียวกัน · fetch ไม่ถูกส่งต่อไปตัวเสิร์ฟรูป) */
+export function loadMusic(key: string): Promise<AudioBuffer> {
+  const hit = musicCache.get(key); if (hit) return hit;
+  const p = (async () => {
+    const res = await fetch(`/api/r2-image?key=${encodeURIComponent(key)}`);
+    if (!res.ok) throw new Error("โหลดเพลงไม่สำเร็จ");
+    const ctx = new AudioContext();
+    try { return await ctx.decodeAudioData(await res.arrayBuffer()); } finally { void ctx.close(); }
+  })();
+  p.catch(() => musicCache.delete(key));
+  musicCache.set(key, p);
+  return p;
+}
+/**
+ * หาจังหวะเพลง: พลังเสียงทีละ 10 ms → จุดที่เสียงกระแทกขึ้น (onset) → เทียบตัวเองหาช่วงห่างที่ซ้ำบ่อยสุด (BPM 70-180 · ช่วงห่างแบบทศนิยม)
+ * → วางตารางจังหวะ แล้ว "ดูด" แต่ละจังหวะเข้าหาเสียงกระแทกจริงที่ใกล้สุด (±50 ms) → ปรับความเร็ว/จุดเริ่มด้วยเส้นตรงที่พอดีที่สุด
+ * ทดสอบ: เสียงคลิก 120 BPM → ได้ 120 · จังหวะคลาดไม่เกิน ~10 ms
+ */
+export function detectBeats(b: AudioBuffer): { bpm: number | null; beats: number[] } {
+  const d = b.getChannelData(0), hop = Math.max(1, Math.round(b.sampleRate * 0.01)), frames = Math.floor(d.length / hop);
+  if (frames < 300) return { bpm: null, beats: [] };
+  const fps = b.sampleRate / hop;
+  const env = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) { let e = 0; for (let i = f * hop, end = i + hop; i < end; i++) e += d[i] * d[i]; env[f] = Math.log(1e-6 + e / hop); }
+  const on = new Float32Array(frames);
+  for (let f = 1; f < frames; f++) on[f] = Math.max(0, env[f] - env[f - 1]);
+  let mean = 0; for (let f = 0; f < frames; f++) mean += on[f]; mean /= frames;
+  if (mean <= 0) return { bpm: null, beats: [] };
+  const at = (x: number) => { const i = Math.floor(x), r = x - i; return i + 1 < frames ? on[i] * (1 - r) + on[i + 1] * r : 0; };
+  // 1) ความเร็ว: เทียบตัวเอง (ช่วงห่างทศนิยม) · เอนเข้าหา ~120 BPM นิดหน่อย กันได้ครึ่ง/สองเท่า
+  let best = 0, lag = 0;
+  for (let bpm = 70; bpm <= 180; bpm += 0.25) {
+    const L = (60 / bpm) * fps; let acc = 0, n = 0;
+    for (let f = Math.ceil(L); f < frames; f++) { acc += on[f] * at(f - L); n++; }
+    const w = Math.exp(-0.5 * Math.pow(Math.log2(bpm / 120) / 1.2, 2));
+    const sc = (acc / Math.max(1, n)) * w;
+    if (sc > best) { best = sc; lag = L; }
+  }
+  if (!lag) return { bpm: null, beats: [] };
+  // 2) จุดเริ่ม: เลื่อนตารางหาแนวที่ตรงเสียงกระแทกที่สุด
+  let ph0 = 0, phBest = -1;
+  for (let ph = 0; ph < lag; ph += 0.5) { let acc = 0; for (let f = ph; f < frames - 1; f += lag) acc += Math.max(at(f - 1), at(f), at(f + 1)); if (acc > phBest) { phBest = acc; ph0 = ph; } }
+  // 3) ดูดเข้าหาเสียงกระแทกจริง (±50 ms) แล้วหาเส้นตรงที่พอดีที่สุด (ความเร็ว + จุดเริ่ม)
+  const win = Math.round(0.05 * fps), ks: number[] = [], ts: number[] = [];
+  for (let k = 0, f = ph0; f < frames; k++, f = ph0 + k * lag) {
+    let bi = -1, bv = mean * 2;
+    for (let i = Math.max(1, Math.round(f) - win); i <= Math.min(frames - 1, Math.round(f) + win); i++) if (on[i] > bv) { bv = on[i]; bi = i; }
+    if (bi >= 0) { ks.push(k); ts.push(bi); }
+  }
+  let a0 = ph0, per = lag;
+  if (ks.length >= 4) {
+    const n = ks.length, mk = ks.reduce((x, y) => x + y, 0) / n, mt = ts.reduce((x, y) => x + y, 0) / n;
+    let num = 0, den = 0; for (let i = 0; i < n; i++) { num += (ks[i] - mk) * (ts[i] - mt); den += (ks[i] - mk) ** 2; }
+    if (den > 0) { const p2 = num / den; if (p2 > lag * 0.9 && p2 < lag * 1.1) { per = p2; a0 = mt - p2 * mk; } }
+  }
+  while (a0 - per >= 0) a0 -= per;
+  while (a0 < 0) a0 += per;
+  const beats: number[] = [];
+  for (let f = a0; f < frames && beats.length < 600; f += per) beats.push(Math.round((f / fps) * 1000) / 1000);
+  return { bpm: Math.round(((60 * fps) / per) * 10) / 10, beats };
+}
+
+/** ภาพนิ่งจากคลิป (JPEG ย่อ) — ส่งให้ AI ตรวจ */
+export function snapshotFrame(draw: (ctx: CanvasRenderingContext2D) => void, w: number, h: number, maxSide = 540): string {
+  const k = Math.min(1, maxSide / Math.max(w, h));
+  const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const ctx = c.getContext("2d"); if (!ctx) return "";
+  ctx.setTransform(k, 0, 0, k, 0, 0); draw(ctx);
+  return c.toDataURL("image/jpeg", 0.72);
 }

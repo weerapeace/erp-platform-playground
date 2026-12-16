@@ -5,7 +5,7 @@
  *   ละเอียด: ฉากที่เลือก แยกแถวทีละชิ้น (หัวข้อ · ข้อความรอง · สินค้าแต่ละชิ้น · ราคา · ปุ่ม) · ลากแถบ = เลื่อนเวลาเข้า · ‹ › ทีละ 0.05 วิ
  *   ค่าที่ลาก ส่งกลับทาง callback (done=false ระหว่างลาก · true ตอนปล่อย = บันทึก)
  */
-import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ANIM_LEN, itemAnimLen, type FullTiming, type SceneSpan } from "@/lib/promo-video/render";
@@ -28,8 +28,10 @@ function useWidth<T extends HTMLElement>() {
   return [ref, w] as const;
 }
 
-export function Timeline({ scenes, spans, time, selected, canEdit, compact, hasTexts, onSeek, onSelect, onResize, onMove, onDuplicate, onDelete, onAddCopy, onAddPerItem, onTiming, onResetTiming }: {
+export function Timeline({ scenes, spans, time, selected, canEdit, compact, hasTexts, onSeek, onSelect, onResize, onMove, onDuplicate, onDelete, onAddCopy, onAddPerItem, onTiming, onResetTiming, footer }: {
   scenes: TimelineScene[]; spans: SceneSpan[]; time: number; selected: number; canEdit: boolean; compact: boolean;
+  /** แถวเสริมใต้แถบเวลา (เช่น แถวเพลง · ลงจังหวะ) */
+  footer?: ReactNode;
   hasTexts: { title: boolean; subtitle: boolean; price: boolean; cta: boolean };
   onSeek: (t: number) => void; onSelect: (i: number) => void;
   onResize: (i: number, len: number, done: boolean) => void; onMove: (i: number, dir: -1 | 1) => void;
@@ -76,6 +78,7 @@ export function Timeline({ scenes, spans, time, selected, canEdit, compact, hasT
             onSeek={onSeek} onSelect={onSelect} onResize={onResize} onMove={onMove} onDuplicate={onDuplicate} onDelete={onDelete} />
         : scenes[selected] && <DetailTrack scene={scenes[selected]} index={selected} span={spans[selected]} time={time} canEdit={canEdit} hasTexts={hasTexts}
             onSeek={onSeek} onTiming={onTiming} onResetTiming={onResetTiming} onResize={onResize} />}
+      {footer}
     </div>
   );
 }
