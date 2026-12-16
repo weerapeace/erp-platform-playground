@@ -43,6 +43,18 @@ export async function setOpsStockInEnabled(admin: Admin, on: boolean): Promise<v
   if (error) throw new Error("บันทึกการตั้งค่าไม่สำเร็จ");
 }
 
+export const CUT_AT_PACKED_KEY = "order_ops_cut_at_packed";
+/** งานพิเศษ: ตัดออกจากงานค้างตั้งแต่ร้านแพ็กแล้ว (ไม่รอส่งแล้ว) — ยังไม่ตั้ง = เปิด (เจ้าของเลือก 2026-12-16 · ช่วงยังไม่ใช้หน้าแพ็กของในระบบ)
+ *  ปิด = แพ็กแล้วยังนับค้าง + เตือน "แพ็กแล้ว งานยังไม่เสร็จ" (ใช้ตอนแพ็กด้วยระบบนี้จริง) · กติกาอยู่ที่ lib/order-ops-stage orderClosedForOps */
+export async function opsCutAtPacked(admin: Admin): Promise<boolean> {
+  const { data } = await admin.from("ui_config").select("value").eq("key", CUT_AT_PACKED_KEY).maybeSingle();
+  return ((data?.value ?? null) as { on?: unknown } | null)?.on !== false;
+}
+export async function setOpsCutAtPacked(admin: Admin, on: boolean): Promise<void> {
+  const { error } = await admin.from("ui_config").upsert({ key: CUT_AT_PACKED_KEY, value: { on }, updated_at: new Date().toISOString() }, { onConflict: "key" });
+  if (error) throw new Error("บันทึกการตั้งค่าไม่สำเร็จ");
+}
+
 /** ย้าย/ย้อนครั้งล่าสุด — โชว์ "ย้ายแล้ว X รายการ เมื่อ … โดย …" ในหน้าตั้งค่าตลอด */
 export const LEGACY_LAST_KEY = "order_ops_legacy_last";
 export type LegacyLast = { kind: "import" | "undo"; at: string; by: string | null; count: number };
@@ -146,6 +158,7 @@ export type LegacyPlan = {
   imported: { instructions: number; waitlist: number };
   last: LegacyLast | null;
   stock_in: boolean;
+  cut_packed: boolean;
   by_month: { month: string; total: number; linked: number }[];
   not_order_samples: string[];
   samples: (MappedInstruction & { linked: boolean })[];
@@ -277,6 +290,7 @@ export async function planLegacyImport(admin: Admin): Promise<LegacyPlan> {
     imported: { instructions: d.count ?? 0, waitlist: e.count ?? 0 },
     last: await legacyLast(admin),
     stock_in: await opsStockInEnabled(admin),
+    cut_packed: await opsCutAtPacked(admin),
   };
 }
 

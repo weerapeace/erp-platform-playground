@@ -13,7 +13,7 @@ export const INS_STAGES: InsStage[] = ["waiting", "incomplete", "print", "wait",
 
 /** ป้าย/สี/ไอคอนต่อขั้น — tone ตาม lib/tone (5 สีตามความหมาย) */
 export const INS_STAGE_INFO: Record<InsStage, { no: number; label: string; label_en: string; short: string; short_en: string; tone: "neutral" | "warning" | "info" | "success"; icon: string; hint: string; hint_en: string }> = {
-  waiting:    { no: 1, label: "รอสร้างคำสั่ง",        label_en: "Waiting for instruction", short: "รอสร้างคำสั่ง", short_en: "Waiting", tone: "neutral", icon: "i:plus",          hint: "ลูกค้าฝากงานไว้ ยังไม่มีคำสั่ง · ไม่นับที่ส่งแล้ว/ยกเลิก", hint_en: "Customer left a request, no instruction yet · excludes shipped/cancelled" },
+  waiting:    { no: 1, label: "รอสร้างคำสั่ง",        label_en: "Waiting for instruction", short: "รอสร้างคำสั่ง", short_en: "Waiting", tone: "neutral", icon: "i:plus",          hint: "ลูกค้าฝากงานไว้ ยังไม่มีคำสั่ง · ไม่นับที่แพ็ก/ส่งแล้ว/ยกเลิก", hint_en: "Customer left a request, no instruction yet · excludes packed/shipped/cancelled" },
   incomplete: { no: 2, label: "กรอกไม่ครบ",           label_en: "Incomplete", short: "กรอกไม่ครบ",   short_en: "Incomplete", tone: "warning", icon: "i:alert-triangle", hint: "มีคำสั่งแล้ว แต่ยังขาดข้อมูล เช่น ชื่อที่จะสลัก", hint_en: "Has an instruction but info is missing, e.g. the name to engrave" },
   print:      { no: 3, label: "รอพิมพ์",               label_en: "To print", short: "รอพิมพ์",       short_en: "To print", tone: "info",    icon: "i:printer",        hint: "ใบสลัก / การ์ด ยังพิมพ์ไม่ครบ", hint_en: "Engrave sheet / card not fully printed" },
   wait:       { no: 4, label: "พิมพ์แล้ว รอของ/รอส่ง", label_en: "Printed, awaiting goods/shipping", short: "รอของ/รอส่ง",   short_en: "Awaiting goods/ship", tone: "neutral", icon: "i:package",        hint: "พิมพ์ครบแล้ว (หรือไม่ต้องพิมพ์) รอทำงาน/รอส่ง", hint_en: "All printed (or no print needed), waiting for work/shipping" },
@@ -44,10 +44,19 @@ export function instructionMissing(ins: StageIns, boxOf?: (command: string) => s
   return [...new Set(out)];
 }
 
-/** ขั้นของ 1 แถว (ออเดอร์) — null = ไม่อยู่ในขั้นไหน (ออเดอร์ส่งแล้ว/ยกเลิก และยังไม่มีคำสั่ง) */
+/** ร้านปิดงานออเดอร์นี้แล้ว = ไม่นับเป็นงานค้าง (เจ้าของเลือก 2026-12-16)
+ *  ส่งแล้ว/ยกเลิก = ปิดเสมอ · แพ็กแล้ว (ร้านนัดขนส่งแล้ว status packed หรือแพ็กที่หน้าแพ็กของ packed_at) = ปิดเมื่อเปิดสวิตช์
+ *  "ตัดงานค้างตั้งแต่แพ็กแล้ว" (ui_config order_ops_cut_at_packed · ยังไม่ตั้ง = เปิด) — กล่องปิดแล้ว งานพิเศษไม่ทันแล้ว ไม่ต้องเตือนต่อ */
+export function orderClosedForOps(status: string | null | undefined, packedAt: string | null | undefined, cutAtPacked: boolean): boolean {
+  if (status === "shipped" || status === "cancelled") return true;
+  return cutAtPacked && (status === "packed" || !!packedAt);
+}
+
+/** ขั้นของ 1 แถว (ออเดอร์) — null = ไม่อยู่ในขั้นไหน (ร้านแพ็ก/ส่งแล้ว หรือยกเลิก และงานยังไม่เสร็จ → ไม่นับค้าง · ดูได้ที่ "แพ็ก/ส่งแล้ว ยังไม่ปิดงาน") */
 export function stageOf(r: { work: "none" | "todo" | "done"; closed?: boolean; print: { state: string }; missing: string[] }): InsStage | null {
   if (r.work === "done") return "done";
-  if (r.work === "none") return r.closed ? null : "waiting";
+  if (r.closed) return null;
+  if (r.work === "none") return "waiting";
   if (r.missing.length) return "incomplete";
   if (r.print.state === "todo") return "print";
   return "wait";
@@ -103,8 +112,8 @@ export function noteRowChecks(now = Date.now()) {
     open: (r: NoteFilterRow) => !r.closed,
     /** ต้องส่งภายในพรุ่งนี้ (เวลาไทย) หรือเลยกำหนด */
     dueSoon: (r: NoteFilterRow) => !r.closed && r.work !== "done" && special(r) && !!r.ship_by_at && new Date(r.ship_by_at).getTime() < endTomorrow && r.status !== "shipped",
-    /** แพ็กแล้วแต่งานพิเศษยังไม่เสร็จ */
-    packedUndone: (r: NoteFilterRow) => (!!r.packed_at || r.status === "packed") && r.work !== "done" && special(r) && r.status !== "cancelled",
+    /** แพ็ก/ส่งแล้วแต่งานพิเศษยังไม่เสร็จ — ไว้ไล่ดูย้อนหลัง (ตอนเปิดสวิตช์ตัดที่แพ็ก แถวพวกนี้ไม่นับในงานค้าง) */
+    packedUndone: (r: NoteFilterRow) => (!!r.packed_at || r.status === "packed" || r.status === "shipped") && r.work !== "done" && special(r) && r.status !== "cancelled",
     doneToday: (r: NoteFilterRow) => r.instructions.some((x) => x.status === "done" && new Date(String(x.done_at ?? 0)).getTime() >= startToday),
   };
 }

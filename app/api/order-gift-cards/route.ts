@@ -21,8 +21,9 @@ import { aiChat, featureAccess } from "@/lib/paid-services-server";
 import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
 import { whoAmI } from "@/lib/order-ops-server";
 import { shopCodeGuesses } from "@/lib/packing";
-import { countStages, filterNoteRows, instructionMissing, noteRowChecks, stageOf, type InsStage, type StageIns } from "@/lib/order-ops-stage";
-import { commandBoxOf, engraveOfOrder, engraveSkuMaps, ENGRAVE_MODE_LABEL, ENGRAVE_NO_WARN_STATUSES, isEngraveMode, specialWrapCodes, type EngraveMode } from "@/lib/order-ops";
+import { countStages, filterNoteRows, instructionMissing, noteRowChecks, orderClosedForOps, stageOf, type InsStage, type StageIns } from "@/lib/order-ops-stage";
+import { opsCutAtPacked } from "@/lib/order-ops-legacy-server";
+import { commandBoxOf, engraveOfOrder, engraveSkuMaps, ENGRAVE_MODE_LABEL, isEngraveMode, specialWrapCodes, type EngraveMode } from "@/lib/order-ops";
 import { chatAdapter } from "@/lib/chat/registry";
 import { printSummaryOf } from "@/lib/print-log-server";
 import { CHAT_CHANNELS, type ChatChannel } from "@/lib/chat/types";
@@ -240,6 +241,8 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
   const state = sp.get("state") ?? (sp.get("tab") === "engrave_missing" ? "engrave_missing" : sp.get("tab") ? "all" : "no_ins");
   const kindF = sp.get("kind") ?? (["card", "engrave", "other"].includes(sp.get("tab") ?? "") ? sp.get("tab") ?? "" : "");
   const wantSuggest = full || kindF === "engrave" || state === "engrave_missing";
+  // ตัดงานค้างตั้งแต่ร้านแพ็กแล้ว (สวิตช์ในตั้งค่า · ยังไม่ตั้ง = เปิด · เจ้าของเลือก 2026-12-16)
+  const cutP = opsCutAtPacked(admin);
   // ความเร็ว (2026-12-15): คำถามที่ไม่ต้องรอกันยิงพร้อมกันรอบเดียว — เดิมเรียงต่อกัน ~8 ทอด
   const modeP = admin.from("parent_skus_v2").select("id, engrave_mode").in("engrave_mode", ["optional", "required"]);
   const optP = admin.from("order_ops_options").select("kind, label, value, is_active").in("kind", ["engrave_sku_type", "engrave_sku_pos", "special_wrap", "instruction_command"]);
@@ -360,8 +363,11 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
   const cards = group(cardsRes), kinds = group(kindsRes), ins = group(insRes), items = group(itemsRes);
   const engPrints = await engPrintsP;
   /** สถานะงาน + สถานะพิมพ์ของ 1 แถว (ข้อ 3) */
-  const workOf = (list: Row[], cardList: Row[], orderStatus: string | null) => {
-    const closed = (ENGRAVE_NO_WARN_STATUSES as readonly string[]).includes(String(orderStatus ?? ""));
+  const cutAtPacked = await cutP;
+  /** ร้านแพ็ก/ส่งแล้ว หรือยกเลิก = ไม่นับค้าง · ไม่เตือน (กติกา lib/order-ops-stage) */
+  const closedOf = (status: string | null, packedAt: string | null) => orderClosedForOps(status, packedAt, cutAtPacked);
+  const workOf = (list: Row[], cardList: Row[], orderStatus: string | null, packedAt: string | null = null) => {
+    const closed = closedOf(orderStatus, packedAt);
     const work = !list.length ? "none" : list.some((x) => x.status !== "done") ? "todo" : "done";
     const engNeed = list.filter((x) => x.engrave === true && str(x.engrave_text));
     const engDone = engNeed.filter((x) => engPrints.has(String(x.id)));
@@ -388,10 +394,10 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     const gift = String(o.ls_gift) === "true";   // ลูกค้าติ๊ก "เป็นของขวัญ" ในร้าน (LINE)
     return {
       ...info, special_wrap: wraps, gift, kind: { ...kind, card: kind.card || wraps.length > 0 || (gift && !k), chat: insList.some((x) => x.via_chat === true) }, kind_auto: kindAuto, overridden: !!k, cards: cardList, instructions: insList,
-      engrave: { sources: eg.sources, items: eg.items.filter((i) => i.engrave), needs_name: kind.engrave && eg.needsName && !insList.some((x) => x.engrave === true && str(x.engrave_text)) },
+      engrave: { sources: eg.sources, items: eg.items.filter((i) => i.engrave), needs_name: kind.engrave && eg.needsName && !insList.some((x) => x.engrave === true && str(x.engrave_text)) && !closedOf(info.status, info.packed_at) },
       parents,
       chat_ready: !!(info.platform_code && (CHAT_CHANNELS as readonly string[]).includes(info.platform_code) && chatAdapter(info.platform_code as ChatChannel)),
-      ...workOf(insList, cardList, info.status),
+      ...workOf(insList, cardList, info.status, info.packed_at),
       not_special: notSpecial.has(info.id),
     };
   }).filter((r) => r.note || r.gift || r.kind.engrave || r.instructions.length || r.special_wrap.length);
@@ -436,12 +442,14 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     card_todo: live.filter((r) => r.kind.card && !r.cards.some((c) => c.printed_at || c.hand_written_at)).length,
     engrave: live.filter((r) => r.kind.engrave).length,
     engrave_missing: live.filter((r) => r.engrave.needs_name).length,
-    // ยังไม่ส่งไปคำสั่งสลัก (ไม่นับที่ส่งแล้ว/ยกเลิก) — ตัวเลขบนปุ่มส่วน "งานเข้า"
-    engrave_todo: live.filter((r) => r.kind.engrave && !r.instructions.some((i) => i.engrave) && !(ENGRAVE_NO_WARN_STATUSES as readonly string[]).includes(String(r.status ?? ""))).length,
+    // ยังไม่ส่งไปคำสั่งสลัก (ไม่นับที่แพ็ก/ส่งแล้ว/ยกเลิก) — ตัวเลขบนปุ่มส่วน "งานเข้า"
+    engrave_todo: live.filter((r) => r.kind.engrave && !r.instructions.some((i) => i.engrave) && !r.closed).length,
     other: live.filter((r) => r.note && !r.kind.card && !r.kind.engrave).length,
     all: live.length,
     due_soon: live.filter(chk.dueSoon).length,
     packed_undone: live.filter(chk.packedUndone).length,
+    /** สวิตช์ตัดที่แพ็ก (1 = เปิด) — หน้าจอใช้เปลี่ยนชื่อการ์ดเป็น "แพ็ก/ส่งแล้ว ยังไม่ปิดงาน" */
+    cut_packed: cutAtPacked ? 1 : 0,
     hidden: rows.length - live.length,
     ...Object.fromEntries(Object.entries(countStages(live as unknown as { stage: InsStage | null }[])).map(([k, v]) => [`stage_${k}`, v])),
     open: (live as unknown as { stage: InsStage | null }[]).filter((r) => r.stage && r.stage !== "done").length,

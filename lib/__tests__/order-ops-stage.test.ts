@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countStages, filterNoteRows, instructionMissing, stageOf, stageText, INS_STAGES } from "../order-ops-stage";
+import { countStages, filterNoteRows, instructionMissing, orderClosedForOps, stageOf, stageText, INS_STAGES } from "../order-ops-stage";
 
 const box = (c: string) => (c.includes("การ์ด") ? "card" : c.includes("เปลี่ยน") ? "swap" : "none");
 
@@ -23,6 +23,19 @@ describe("order-ops-stage (สถานะคำสั่งพิเศษ 5 �
     expect(stageOf({ work: "todo", print: { state: "todo" }, missing: ["ชื่อที่จะสลัก"] })).toBe("incomplete");
     expect(stageOf({ work: "todo", print: { state: "todo" }, missing: [] })).toBe("print");
     expect(stageOf({ work: "todo", print: { state: "done" }, missing: [] })).toBe("wait");
+    // ร้านแพ็ก/ส่งแล้ว = ไม่นับค้าง แม้มีคำสั่งค้าง (2026-12-16) · เสร็จแล้วยังเป็น "เสร็จ"
+    expect(stageOf({ work: "todo", closed: true, print: { state: "todo" }, missing: [] })).toBeNull();
+    expect(stageOf({ work: "done", closed: true, print: { state: "done" }, missing: [] })).toBe("done");
+  });
+  it("ร้านปิดงาน: ส่งแล้ว/ยกเลิกเสมอ · แพ็กแล้วเมื่อเปิดสวิตช์", () => {
+    expect(orderClosedForOps("shipped", null, false)).toBe(true);
+    expect(orderClosedForOps("cancelled", null, false)).toBe(true);
+    expect(orderClosedForOps("packed", null, false)).toBe(false);
+    expect(orderClosedForOps("packed", null, true)).toBe(true);
+    expect(orderClosedForOps("new", "2026-12-16T10:00:00Z", true)).toBe(true);
+    expect(orderClosedForOps("new", "2026-12-16T10:00:00Z", false)).toBe(false);
+    expect(orderClosedForOps("new", null, true)).toBe(false);
+    expect(orderClosedForOps(null, null, true)).toBe(false);
   });
   it("ป้ายในตาราง + นับต่อขั้น", () => {
     expect(stageText("incomplete", ["ชื่อที่จะสลัก"])).toBe("กรอกไม่ครบ: ขาดชื่อที่จะสลัก");

@@ -35,6 +35,7 @@ type Plan = {
   imported: { instructions: number; waitlist: number };
   last: { kind: "import" | "undo"; at: string; by: string | null; count: number } | null;
   stock_in: boolean;
+  cut_packed: boolean;
 };
 type Applied = { added: { instructions: number; waitlist: number; cases?: number }; restored: { instructions: number; waitlist: number; cases?: number }; skipped: number; errors: string[] };
 /** งานซ่อม + ของคืน ที่จะเพิ่ม (ใหม่ + กู้ถังขยะ) */
@@ -93,7 +94,7 @@ export function LegacyImportPanel({ onChanged }: { onChanged: () => void }) {
   const t = useT();
   const toast = useToast();
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [busy, setBusy] = useState<"plan" | "apply" | "undo" | "trial" | "stock" | null>(null);
+  const [busy, setBusy] = useState<"plan" | "apply" | "undo" | "trial" | "stock" | "cut" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);   // ขั้น 2 กดยืนยันว่าเทียบแล้ว
   const [list, setList] = useState<ListKey | null>(null);
@@ -175,6 +176,17 @@ export function LegacyImportPanel({ onChanged }: { onChanged: () => void }) {
       setPlan((p) => (p ? { ...p, stock_in: on } : p));
       onChanged();
       toast.undo(on ? t("เปิดรับเข้าสต๊อกจริงแล้ว", "Real stock-in turned on") : t("ปิดรับเข้าสต๊อกจริงแล้ว (จดไว้อย่างเดียว)", "Real stock-in turned off (record only)"), () => void setStock(!on, false));
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(null); }
+  };
+  /** ตัดงานพิเศษออกจากงานค้างตั้งแต่ร้านแพ็กแล้ว (2026-12-16) — สลับได้ทันที ย้อนได้จากแจ้งผล */
+  const setCut = async (on: boolean) => {
+    setBusy("cut");
+    try {
+      await opsJson(API, { method: "PUT", body: JSON.stringify({ cut_packed: on }) });
+      setPlan((p) => (p ? { ...p, cut_packed: on } : p));
+      onChanged();
+      toast.undo(on ? t("ตัดงานค้างตั้งแต่แพ็กแล้ว", "Open jobs now end at packing") : t("ปิดแล้ว — แพ็กแล้วยังนับค้างและเตือน", "Off — packed orders still count as open and warn"), () => void setCut(!on));
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusy(null); }
   };
@@ -267,6 +279,21 @@ export function LegacyImportPanel({ onChanged }: { onChanged: () => void }) {
           {" · "}{t("วันสลับ: ย้ายจริงรอบสุดท้าย → สลับมาใช้ระบบนี้ → ล้างข้อมูลทดลอง (แถบเหลืองหน้างานพิเศษ) → เลิกใช้แอปเก่า", "Switch day: final import → switch to this system → clear trial data (yellow bar on the special instructions page) → stop using the old app")}
         </p>
       </div>
+
+      {/* ตัดงานค้างตั้งแต่ร้านแพ็กแล้ว (เจ้าของเลือก 2026-12-16 · ค่าเริ่ม = เปิด · ปิดเมื่อเริ่มแพ็กด้วยหน้าแพ็กของในระบบนี้) */}
+      {plan && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[13px]">
+          <Icon value="i:package" className="text-slate-500" />
+          <span className="min-w-0 flex-1">
+            <b className="font-medium text-slate-800">{t("งานพิเศษ: ตัดออกจากงานค้างตั้งแต่ร้านแพ็กแล้ว", "Special jobs: stop counting as open once the shop has packed")}</b>
+            <span className="block text-[12px] text-slate-500">{plan.cut_packed ? t("เปิดอยู่ — ออเดอร์ที่ร้านแพ็ก/ส่งแล้วไม่นับค้าง ไม่เตือนแดง · ดูย้อนหลังได้ที่ \"แพ็ก/ส่งแล้ว ยังไม่ปิดงาน\"", "On — orders packed/shipped by the shop are not open and don't warn · review them under \"Packed/shipped, not closed\"") : t("ปิดอยู่ — แพ็กแล้วยังนับค้าง + เตือน \"แพ็กแล้ว งานยังไม่เสร็จ\" (ใช้ตอนแพ็กด้วยหน้าแพ็กของในระบบนี้)", "Off — packed orders still count as open + warn \"Packed, work not done\" (use when packing with this system's packing page)")}</span>
+          </span>
+          <button type="button" role="switch" aria-checked={plan.cut_packed} disabled={!!busy} onClick={() => void setCut(!plan.cut_packed)}
+            className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${plan.cut_packed ? "bg-emerald-500" : "bg-slate-300"}`} aria-label={t("ตัดงานค้างตั้งแต่แพ็กแล้ว", "Stop counting as open once packed")}>
+            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${plan.cut_packed ? "left-[1.375rem]" : "left-0.5"}`} />
+          </button>
+        </div>
+      )}
 
       {/* รับเข้าสต๊อก (ทำปุ่มไว้ ปิดจนกว่าเปิดที่นี่ · เจ้าของเลือก 2026-12-06) */}
       {plan && (

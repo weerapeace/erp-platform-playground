@@ -3,7 +3,7 @@
 //   GET    = ทดลองย้าย (ไม่เขียนอะไร) → ตัวเลขเทียบ + จับคู่ออเดอร์รายเดือน + ตัวอย่าง
 //   POST   = ย้ายจริง (เพิ่มเฉพาะแถวใหม่ · รันซ้ำได้) · ลงประวัติ
 //   DELETE = ย้อนการย้าย (แถวที่ยังไม่มีใครแก้ → ถังขยะ) · ลงประวัติ
-//   PUT    { trial_mode: boolean } = เปิด/ปิดโหมดทดลอง · { stock_in: boolean } = สวิตช์รับเข้าสต๊อกตัดสต๊อกจริง · ลงประวัติ (ย้อนได้ = สลับกลับ)
+//   PUT    { trial_mode: boolean } = เปิด/ปิดโหมดทดลอง · { stock_in: boolean } = สวิตช์รับเข้าสต๊อกตัดสต๊อกจริง · { cut_packed: boolean } = ตัดงานค้างตั้งแต่แพ็กแล้ว · ลงประวัติ (ย้อนได้ = สลับกลับ)
 // ============================================================
 
 import { NextResponse } from "next/server";
@@ -11,7 +11,7 @@ import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { auditChangeMeta, writeAudit } from "@/lib/audit";
 import { whoAmI } from "@/lib/order-ops-server";
-import { applyLegacyImport, opsStockInEnabled, opsTrialMode, planLegacyImport, setLegacyLast, setOpsStockInEnabled, setOpsTrialMode, undoLegacyImport } from "@/lib/order-ops-legacy-server";
+import { applyLegacyImport, opsCutAtPacked, opsStockInEnabled, opsTrialMode, planLegacyImport, setLegacyLast, setOpsCutAtPacked, setOpsStockInEnabled, setOpsTrialMode, undoLegacyImport } from "@/lib/order-ops-legacy-server";
 
 export const maxDuration = 60;
 
@@ -53,7 +53,17 @@ export async function PUT(request: Request) {
   const denied = await guardApi(request, "order_ops.manage");
   if (denied) return denied;
   const admin = supabaseAdmin();
-  const body = (await request.json().catch(() => ({}))) as { trial_mode?: unknown; stock_in?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { trial_mode?: unknown; stock_in?: unknown; cut_packed?: unknown };
+  // สวิตช์ "ตัดงานค้างตั้งแต่ร้านแพ็กแล้ว" (งานพิเศษ · 2026-12-16) — ลงประวัติ ย้อนได้ = สลับกลับ
+  if (typeof body.cut_packed === "boolean") {
+    try {
+      const me = await whoAmI(request, admin);
+      const before = await opsCutAtPacked(admin);
+      await setOpsCutAtPacked(admin, body.cut_packed);
+      await writeAudit(admin, { action: "update", entityType: "order_ops_settings", entityId: "cut_at_packed", actorId: me.id, actorName: me.name, metadata: { name: "ตัดงานพิเศษออกจากงานค้างตั้งแต่ร้านแพ็กแล้ว", ...auditChangeMeta({ cut_packed: before }, { cut_packed: body.cut_packed }) } });
+      return NextResponse.json({ cut_packed: body.cut_packed });
+    } catch (e) { return fail(e); }
+  }
   if (typeof body.stock_in === "boolean") {
     try {
       const me = await whoAmI(request, admin);
