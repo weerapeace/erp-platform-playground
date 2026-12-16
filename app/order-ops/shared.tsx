@@ -82,7 +82,7 @@ export function TrialBanner({ trialCount, trialMode = true, onChanged }: { trial
         {/* ข้อความใหม่ให้เข้าใจง่าย + ปุ่มพาไปหัวข้อย้ายข้อมูลโดยตรง (สเปก 6 ธ.ค. 1.1) */}
         <b className="font-semibold">{t("ตอนนี้ยังเป็นระบบทดลอง", "This is still a trial system")}</b> {t("ข้อมูลจากแอปเก่ายังไม่เข้ามา · รายการที่สร้างตอนนี้ติดป้าย \"ทดลอง\"", "Data from the old app isn't in yet · items created now are tagged \"Trial\"")}
       </span>)}
-      {trialMode && canManage && <Link href="/order-ops/instructions?s=settings#migrate" className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700"><Icon value="i:arrow-right" /> {t("ไปหน้าย้ายข้อมูล", "Go to data import")}</Link>}
+      {trialMode && canManage && <Link href="/order-ops/instructions?s=settings&set=migrate" className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700"><Icon value="i:arrow-right" /> {t("ไปหน้าย้ายข้อมูล", "Go to data import")}</Link>}
       {canManage && trialCount > 0 && <button disabled={busy} onClick={clear} className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50">{t("ล้างข้อมูลทดลอง", "Clear trial data")} ({trialCount})</button>}
     </div>
   );
