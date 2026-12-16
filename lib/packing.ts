@@ -302,3 +302,11 @@ export type FinishMethod = (typeof FINISH_METHODS)[number];
 
 /** คลิปยาวสุด (วินาที) — เจ้าของกำหนด 60 */
 export const CLIP_MAX_SEC = 60;
+
+/** ปุ่มไอคอนใหญ่ในสถานีแพ็ค (big-choice.tsx): กดเลข 1-9 บนคีย์บอร์ด → ข้อที่เท่าไหร่ (null = ไม่ใช่) */
+export function choiceIndexFromKey(e: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }, count: number): number | null {
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (!/^[1-9]$/.test(e.key)) return null;
+  const i = Number(e.key) - 1;
+  return i < count ? i : null;
+}

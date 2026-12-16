@@ -57,6 +57,9 @@ import { isPhoneMode, modeCamera, newChannelId, readPair, writePair, bkkToday, n
 import { useWakeLock } from "./use-wake-lock";
 import { PackagingTab, PackagingChip } from "./packaging";
 import { ManualTickModal } from "./manual-tick";
+import { BigChoiceGrid } from "./big-choice";
+/** ไอคอนปุ่มใหญ่ "มีปัญหาอะไร?" (คลังไอคอนกลาง) */
+const PROBLEM_ICON: Record<string, string> = { missing: "package", wrong: "cancel", damaged: "warning", other: "edit" };
 import { HoverImage } from "@/components/hover-image";
 import { summarizePackaging } from "@/lib/packaging";
 import { packAlertSound } from "@/lib/packing-sound";
@@ -1069,11 +1072,14 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                   <div className="rounded-xl border-2 border-red-300 bg-red-50 p-4">
                     <p className="font-semibold text-red-800">{t("มีปัญหาอะไร? (กดเลือก = จบออเดอร์นี้ · แก้ทีหลังได้ใน \"แพ็คแล้ววันนี้\")", "What's the problem? (choosing one finishes this order · edit later in \"Packed today\")")}</p>
                     <input value={problemNote} onChange={(e) => setProblemNote(e.target.value)} placeholder={t("หมายเหตุ (ถ้ามี)", "Note (optional)")} className="mt-2 w-full rounded-lg border border-red-200 px-3 py-2 text-sm" />
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {PACK_PROBLEMS.map((p) => (
-                        <button key={p.key} type="button" onClick={() => { sound("warn"); void finish("problem", "button", p.key, problemNote.trim() || undefined); }} className="rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white">{lang === "en" ? p.en : p.label}</button>
-                      ))}
-                      <button type="button" onClick={() => setProblemOpen(false)} className="rounded-lg border border-red-200 px-3 py-2 text-sm text-red-700">{t("ยกเลิก", "Cancel")}</button>
+                    {/* 2026-12-16: ปุ่มไอคอนใหญ่แบบเดียวกับป๊อปติ๊กมือ (big-choice.tsx) · กดเลข 1-4 ได้ */}
+                    <div className="mt-2">
+                      <BigChoiceGrid tone="danger" options={PACK_PROBLEMS.map((p) => ({ key: p.key, label: lang === "en" ? p.en : p.label, icon: PROBLEM_ICON[p.key] ?? "help" }))}
+                        onPick={(k) => { sound("warn"); void finish("problem", "button", k, problemNote.trim() || undefined); }} />
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="hidden text-xs text-red-700 sm:inline">{t("กดเลข 1-4 บนคีย์บอร์ดเลือกได้เลย", "Press 1-4 on the keyboard to choose")}</span>
+                      <button type="button" onClick={() => setProblemOpen(false)} className="rounded-lg border border-red-200 bg-white px-4 py-2 text-sm text-red-700">{t("ยกเลิก", "Cancel")}</button>
                     </div>
                   </div>
                 )}
