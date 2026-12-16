@@ -21,11 +21,13 @@ export const RIBBON_UNDO_DAYS = 7;
 export const MATCH_HISTORY_DAYS = 45;
 export { MIGRATION_MIN_PCT };
 
-export type RibbonState = { cut_at: string; cut_by: string | null; undo_until: string; undone_at: string | null; undone_by: string | null; prev_mode: string };
+export type RibbonState = { cut_at: string; cut_by: string | null; undo_until: string; undone_at: string | null; undone_by: string | null; prev_mode: string; prev_buffer?: number | null; brand_cut?: boolean };
 export type OldAppTicks = { exported?: string | null; readonly?: string | null; cancelled?: string | null };
 export type BrandMigration = {
   shadow_from: string | null; shadow_by: string | null;
   opening_batch: string | null; opening_at: string | null; opening_source: string | null;
+  /** ชุดตั้งยอดก่อนหน้า (ตั้งซ้ำ/ตั้งใหม่ทั้งหมด) — ย้อนทีละชุดจากล่าสุด */
+  opening_prev?: { batch: string; at: string | null; source: string | null }[];
   old_app: OldAppTicks;
   ribbons: Record<string, RibbonState>;
 };
@@ -47,12 +49,13 @@ export function normalizeMigration(raw: unknown): MigrationState {
     const ribbons: Record<string, RibbonState> = {};
     for (const [ch, r0] of Object.entries(obj(b.ribbons))) {
       const r = obj(r0); const cut = iso(r.cut_at); const until = iso(r.undo_until);
-      if (cut && until) ribbons[ch] = { cut_at: cut, cut_by: str(r.cut_by), undo_until: until, undone_at: iso(r.undone_at), undone_by: str(r.undone_by), prev_mode: str(r.prev_mode) ?? "dry_run" };
+      if (cut && until) ribbons[ch] = { cut_at: cut, cut_by: str(r.cut_by), undo_until: until, undone_at: iso(r.undone_at), undone_by: str(r.undone_by), prev_mode: str(r.prev_mode) ?? "dry_run", prev_buffer: typeof r.prev_buffer === "number" ? r.prev_buffer : null, brand_cut: r.brand_cut === true };
     }
     const oa = obj(b.old_app);
     brands[id] = {
       shadow_from: iso(b.shadow_from), shadow_by: str(b.shadow_by),
       opening_batch: str(b.opening_batch), opening_at: iso(b.opening_at), opening_source: str(b.opening_source),
+      opening_prev: (Array.isArray(b.opening_prev) ? b.opening_prev : []).map((p) => obj(p)).filter((p) => str(p.batch)).map((p) => ({ batch: str(p.batch) as string, at: iso(p.at), source: str(p.source) })).slice(-10),
       old_app: { exported: iso(oa.exported), readonly: iso(oa.readonly), cancelled: iso(oa.cancelled) },
       ribbons,
     };
@@ -150,7 +153,77 @@ export type OpeningRow = {
   gap: number;
   /** ยอดร้านต้นทางดูเป็น "ยอดลอย" (90–100 · ข้อมูลจริง IG Lazada 442 SKU = 100 พอดี) → ค่าเริ่มไม่ตั้ง ให้เจ้าของเลือกเอง */
   suspect: boolean;
+  /** ยอดที่เสนอมาจากไหน: ร้านต้นทาง · ไฟล์โปรแกรมเดิม (เติมตัวที่ต้นทางไม่มี · 2026-12-16) · null = ไม่มียอด */
+  from?: "source" | "file" | null;
+  /** ยอดจากไฟล์ Zort/BigSeller (พร้อมขาย) ถ้าอัปมา */
+  file_qty?: number | null;
 };
+
+/** SKU นี้มียอดในคลังออนไลน์แล้ว (ตั้งไว้แล้ว / ขายตัดไปแล้ว) — ค่าเริ่มไม่ทับ (เจ้าของเลือก 2026-12-16 ข้อ 3) */
+export const openingAlreadySet = (r: Pick<OpeningRow, "current">) => r.current != null && Number.isFinite(r.current) && r.current >= 0;
+
+/** ค่าเริ่มในช่อง "ตั้งเป็น" — ยอดลอย = ไม่ตั้ง · ตั้งไว้แล้ว = ไม่ทับ (เว้นเปิด "ตั้งใหม่ทั้งหมด" ข้อ 5) */
+export function openingDefault(r: OpeningRow, overwrite: boolean): number | null {
+  if (r.suspect && r.from !== "file") return null;
+  if (!overwrite && openingAlreadySet(r)) return null;
+  return r.proposed;
+}
+
+/** ยอดจากไฟล์โปรแกรมเดิมที่จับคู่ SKU แล้ว (server หาให้ · current = ยอดคลังออนไลน์ตอนนี้) */
+export type OpeningFileLine = { sku_id: string; sku_code: string | null; qty: number; current: number | null };
+
+/**
+ * เติมจากไฟล์ Zort/BigSeller (เจ้าของเลือก 2026-12-16 ข้อ 2) — เฉพาะ SKU ที่ร้านต้นทางไม่มียอด
+ *   แถวที่ต้นทางมียอดแล้ว = ไม่แตะ (จดยอดไฟล์ไว้ดูเทียบ) · SKU ที่ไม่มีในร้านไหนเลย = เพิ่มแถวใหม่
+ *   ยอดในไฟล์ = ยอดพร้อมขาย → บวกรอส่ง (เหมือนยอดร้าน) · ติดลบ = 0
+ */
+export function mergeOpeningFile(rows: OpeningRow[], file: OpeningFileLine[]): OpeningRow[] {
+  const byId = new Map(rows.map((r) => [r.sku_id, { ...r }]));
+  for (const f of file) {
+    const qty = Math.max(0, Math.floor(Number(f.qty) || 0));
+    const r = byId.get(f.sku_id);
+    if (r) {
+      r.file_qty = qty;
+      if (r.proposed == null) { r.proposed = qty + Math.max(0, r.pending); r.from = "file"; }
+      continue;
+    }
+    byId.set(f.sku_id, { sku_id: f.sku_id, sku_code: f.sku_code, pending: 0, current: f.current, shops: {}, proposed: qty, conflict: false, gap: 0, suspect: false, from: "file", file_qty: qty });
+  }
+  return [...byId.values()];
+}
+
+// ───────── ✂️ ตัดริบบิ้นทั้งแบรนด์ปุ่มเดียว (เจ้าของเลือก 2026-12-16 แบบ A) ─────────
+export type RibbonChannelInput = { id: string; label: string; supported: boolean; ready: boolean; cut: boolean; gates: { ok: boolean; detail: string; detail_en: string }[] };
+/** ร้านที่จะตัด / ร้านที่ยังไม่พร้อม (ต้องพร้อมครบทุกร้านถึงกดได้ — ไม่ตัดครึ่ง ๆ กลาง ๆ) / ตัดไปแล้ว / ระบบส่งไม่ได้ (LINE) */
+export function brandRibbonPlan<T extends RibbonChannelInput>(channels: T[]) {
+  const live = channels.filter((c) => c.supported);
+  const targets = live.filter((c) => !c.cut);
+  const blocked = targets.filter((c) => !c.ready);
+  return {
+    targets, blocked,
+    already: live.filter((c) => c.cut),
+    unsupported: channels.filter((c) => !c.supported),
+    ready: targets.length > 0 && blocked.length === 0,
+  };
+}
+/** เผื่อ (กันของไว้ไม่โชว์บนร้าน) ที่แนะนำตอนตัดริบบิ้น — เหลือ 3 โชว์ 2 (ข้อ 7) */
+export const RIBBON_BUFFER_DEFAULT = 1;
+export const RIBBON_BUFFER_MAX = 20;
+
+// ───────── โหมดโปร: ดึงออเดอร์ Shopee/Lazada ถี่ขึ้นชั่วคราว (ข้อ 8) ─────────
+export const PROMO_KEY = "order_pull_promo";
+/** ดึงทุกกี่นาทีตอนเปิดโหมดโปร (ปกติ 15 นาที) */
+export const PROMO_EVERY_MIN = 5;
+/** ระยะที่เลือกได้ (ชั่วโมง) — หมดเวลาแล้วปิดเอง กันลืมเปิดค้าง */
+export const PROMO_HOURS = [6, 24, 72] as const;
+export type PromoState = { until: string | null; by: string | null; last_pull: string | null };
+export function normalizePromo(raw: unknown): PromoState {
+  const o = obj(raw);
+  return { until: iso(o.until), by: str(o.by), last_pull: iso(o.last_pull) };
+}
+export const promoActive = (p: PromoState, now = Date.now()) => !!p.until && Date.parse(p.until) > now;
+/** ถึงรอบดึงหรือยัง (ตัวตั้งเวลาวิ่งทุก 2 นาที · ดึงจริงทุก PROMO_EVERY_MIN) */
+export const promoDue = (p: PromoState, now = Date.now()) => promoActive(p, now) && (!p.last_pull || now - Date.parse(p.last_pull) >= PROMO_EVERY_MIN * 60_000 - 30_000);
 /** ช่วงยอดที่สงสัยว่าเป็นยอดลอย/ยอดสมมติ (ห้ามเอาไปเป็นยอดจริงเงียบ ๆ) */
 export const PLACEHOLDER_MIN = 90;
 export const PLACEHOLDER_MAX = 100;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeMigration, shopMatch, matchStreak, ribbonGates, planPcts, buildOpening, canUndoRibbon, ribbonCut, bkkDate, type DayMatch } from "@/lib/stock-migration";
+import { normalizeMigration, openingDefault, openingAlreadySet, mergeOpeningFile, brandRibbonPlan, normalizePromo, promoActive, promoDue, type OpeningRow, shopMatch, matchStreak, ribbonGates, planPcts, buildOpening, canUndoRibbon, ribbonCut, bkkDate, type DayMatch } from "@/lib/stock-migration";
 import type { PlanLine } from "@/lib/online-stock-sync";
 
 const line = (p: Partial<PlanLine>): PlanLine => ({
@@ -98,4 +98,72 @@ describe("ribbon undo", () => {
 
 describe("bkkDate", () => {
   it("เวลาไทย", () => { expect(bkkDate(new Date("2026-12-14T18:00:00Z"))).toBe("2026-12-15"); });
+});
+
+// ───── รอบ 2 (2026-12-16): ไม่ทับ · เติมจากไฟล์ · ตัดริบบิ้นทั้งแบรนด์ · โหมดโปร ─────
+const orow = (p: Partial<OpeningRow>): OpeningRow => ({ sku_id: "s1", sku_code: "A", pending: 0, current: null, shops: {}, proposed: 5, conflict: false, gap: 0, suspect: false, ...p });
+
+describe("openingDefault (ข้อ 3 ไม่ทับ / ข้อ 5 ตั้งใหม่ทั้งหมด)", () => {
+  it("ยังไม่มียอด = ตั้งตามที่เสนอ", () => { expect(openingDefault(orow({}), false)).toBe(5); });
+  it("มียอดแล้ว = ไม่ทับ เว้นเปิดตั้งใหม่ทั้งหมด", () => {
+    expect(openingDefault(orow({ current: 3 }), false)).toBeNull();
+    expect(openingDefault(orow({ current: 0 }), false)).toBeNull();
+    expect(openingDefault(orow({ current: 3 }), true)).toBe(5);
+  });
+  it("ยอดติดลบ (ตัดตามออเดอร์ก่อนตั้งต้น) = ยังไม่นับว่าตั้งแล้ว", () => {
+    expect(openingAlreadySet({ current: -2 })).toBe(false);
+    expect(openingDefault(orow({ current: -2 }), false)).toBe(5);
+  });
+  it("ยอดลอย = ไม่ตั้ง (แม้ตั้งใหม่ทั้งหมด)", () => { expect(openingDefault(orow({ suspect: true }), true)).toBeNull(); });
+});
+
+describe("mergeOpeningFile (ข้อ 2 เติมจากไฟล์)", () => {
+  it("เติมเฉพาะตัวที่ต้นทางไม่มี + บวกรอส่ง · ตัวที่มีแล้วไม่แตะ แต่จดยอดไฟล์", () => {
+    const out = mergeOpeningFile([orow({ sku_id: "a", proposed: 4 }), orow({ sku_id: "b", proposed: null, pending: 2 })], [
+      { sku_id: "a", sku_code: "A", qty: 9, current: null }, { sku_id: "b", sku_code: "B", qty: 3, current: null }, { sku_id: "c", sku_code: "C", qty: -1, current: 7 },
+    ]);
+    const by = Object.fromEntries(out.map((r) => [r.sku_id, r]));
+    expect(by.a.proposed).toBe(4); expect(by.a.file_qty).toBe(9); expect(by.a.from).toBeUndefined();
+    expect(by.b.proposed).toBe(5); expect(by.b.from).toBe("file");
+    expect(by.c.proposed).toBe(0); expect(by.c.current).toBe(7); expect(by.c.from).toBe("file");
+  });
+});
+
+describe("brandRibbonPlan (แบบ A ปุ่มเดียวทั้งแบรนด์)", () => {
+  const ch = (id: string, p: { supported?: boolean; ready?: boolean; cut?: boolean } = {}) => ({ id, label: id, supported: true, ready: true, cut: false, gates: [], ...p });
+  it("พร้อมครบ = กดได้ · LINE ไม่รวม", () => {
+    const p = brandRibbonPlan([ch("shopee"), ch("lazada"), ch("line", { supported: false, ready: false })]);
+    expect(p.ready).toBe(true); expect(p.targets.map((c) => c.id)).toEqual(["shopee", "lazada"]); expect(p.unsupported.map((c) => c.id)).toEqual(["line"]);
+  });
+  it("ร้านเดียวไม่พร้อม = กดไม่ได้ทั้งแบรนด์", () => {
+    const p = brandRibbonPlan([ch("shopee"), ch("lazada", { ready: false })]);
+    expect(p.ready).toBe(false); expect(p.blocked.map((c) => c.id)).toEqual(["lazada"]);
+  });
+  it("ตัดครบแล้ว = ไม่มีเป้า", () => {
+    const p = brandRibbonPlan([ch("shopee", { cut: true })]);
+    expect(p.ready).toBe(false); expect(p.targets).toHaveLength(0); expect(p.already).toHaveLength(1);
+  });
+});
+
+describe("โหมดโปร (ข้อ 8)", () => {
+  const now = Date.parse("2026-12-16T10:00:00Z");
+  it("หมดเวลา = ปิดเอง", () => {
+    expect(promoActive(normalizePromo({ until: "2026-12-16T09:00:00Z" }), now)).toBe(false);
+    expect(promoActive(normalizePromo({ until: "2026-12-16T12:00:00Z" }), now)).toBe(true);
+    expect(promoActive(normalizePromo(null), now)).toBe(false);
+  });
+  it("ดึงทุก ~5 นาที", () => {
+    const on = { until: "2026-12-16T12:00:00Z", by: null };
+    expect(promoDue(normalizePromo({ ...on, last_pull: null }), now)).toBe(true);
+    expect(promoDue(normalizePromo({ ...on, last_pull: "2026-12-16T09:58:00Z" }), now)).toBe(false);
+    expect(promoDue(normalizePromo({ ...on, last_pull: "2026-12-16T09:55:10Z" }), now)).toBe(true);
+  });
+});
+
+describe("normalizeMigration รอบ 2", () => {
+  it("เก็บชุดตั้งยอดก่อนหน้า + ค่ากันไว้เดิมของริบบิ้น", () => {
+    const s = normalizeMigration({ brands: { x: { opening_prev: [{ batch: "b1", at: "2026-12-01T00:00:00Z" }, { nope: 1 }], ribbons: { c: { cut_at: "2026-12-10T00:00:00Z", undo_until: "2026-12-17T00:00:00Z", prev_buffer: 2, brand_cut: true } } } } });
+    expect(s.brands.x.opening_prev).toEqual([{ batch: "b1", at: "2026-12-01T00:00:00Z", source: null }]);
+    expect(s.brands.x.ribbons.c.prev_buffer).toBe(2); expect(s.brands.x.ribbons.c.brand_cut).toBe(true);
+  });
 });

@@ -17,6 +17,40 @@ export type CompareTool = (typeof COMPARE_TOOLS)[number];
 export type CompareRow = { code: string; sku_id: string | null; sku_code: string | null; erp: number | null; ext: number; diff: number | null; status: "same" | "diff" | "no_sku" };
 export type CompareSummary = { tool: CompareTool; at: string; by: string | null; file: string | null; total: number; same: number; diff: number; no_sku: number; pct_same: number };
 
+/**
+ * หา SKU จากรหัสในไฟล์โปรแกรมเดิม (ใช้ร่วม: เทียบยอด + ตั้งสต๊อกกลางเติมจากไฟล์ · lib/stock-migration-server)
+ *   รหัสตรง (ไม่สนตัวพิมพ์/ช่องว่าง · SKU ที่ใช้อยู่ชนะ) → คู่รหัสที่หน้าซิงค์สต๊อก BigSeller เคยจับไว้
+ *   key ของแผนที่ = รหัสตัวพิมพ์ใหญ่ (trim)
+ */
+export async function resolveExternalCodes(admin: Admin, codes: string[]) {
+  const orig = new Map<string, string>();
+  for (const c of codes) { const code = String(c ?? "").trim(); if (code && !orig.has(code.toUpperCase())) orig.set(code.toUpperCase(), code); }
+  const keys = [...orig.keys()];
+  const byCode = new Map<string, { id: string; code: string }>();
+  for (const c of chunks(keys, 300)) {
+    const variants = [...new Set(c.flatMap((k) => [k, orig.get(k)!]))];
+    const { data } = await admin.from("skus_v2").select("id, code, is_active").in("code", variants);
+    for (const s of (data ?? []) as { id: string; code: string; is_active: boolean | null }[]) { const k = s.code.trim().toUpperCase(); if (!byCode.has(k) || s.is_active !== false) byCode.set(k, s); }
+  }
+  // คู่รหัสจากหน้าซิงค์สต๊อก BigSeller (รหัสในโปรแกรมเดิม → SKU)
+  const viaMap = new Map<string, string>();
+  const missing = keys.filter((k) => !byCode.has(k));
+  for (const c of chunks(missing, 200)) {
+    const variants = [...new Set(c.flatMap((k) => [k, orig.get(k)!]))];
+    const { data } = await admin.from("marketplace_sku_mappings").select("marketplace_sku, sku_id").eq("platform", "bigseller").in("marketplace_sku", variants).not("sku_id", "is", null);
+    for (const m of (data ?? []) as { marketplace_sku: string; sku_id: string }[]) viaMap.set(m.marketplace_sku.trim().toUpperCase(), m.sku_id);
+  }
+  const idCode = new Map<string, string>();
+  for (const c of chunks([...new Set(viaMap.values())], 300)) { const { data } = await admin.from("skus_v2").select("id, code").in("id", c); for (const s of (data ?? []) as { id: string; code: string }[]) idCode.set(s.id, s.code); }
+  /** รหัสในไฟล์ → SKU (หรือ null) */
+  const skuOf = (code: string): { id: string; code: string | null } | null => {
+    const k = String(code ?? "").trim().toUpperCase();
+    const s = byCode.get(k); if (s) return s;
+    const id = viaMap.get(k); return id ? { id, code: idCode.get(id) ?? null } : null;
+  };
+  return { byCode, viaMap, idCode, skuOf };
+}
+
 export async function compareExternal(admin: Admin, opts: { tool: CompareTool; rows: { code: string; qty: number }[]; file?: string | null; actor: { name: string | null } }): Promise<{ rows: CompareRow[]; summary: CompareSummary }> {
   // รวมรหัสซ้ำในไฟล์ (หลายคลังในโปรแกรมเดิม = รวมยอด)
   const ext = new Map<string, { code: string; qty: number }>();
@@ -27,23 +61,8 @@ export async function compareExternal(admin: Admin, opts: { tool: CompareTool; r
     ext.set(k, { code: cur?.code ?? code, qty: (cur?.qty ?? 0) + (Number(r.qty) || 0) });
   }
   const keys = [...ext.keys()];
-  const byCode = new Map<string, { id: string; code: string }>();
-  for (const c of chunks(keys, 300)) {
-    const variants = [...new Set(c.flatMap((k) => [k, ext.get(k)!.code]))];
-    const { data } = await admin.from("skus_v2").select("id, code, is_active").in("code", variants);
-    for (const s of (data ?? []) as { id: string; code: string; is_active: boolean | null }[]) { const k = s.code.trim().toUpperCase(); if (!byCode.has(k) || s.is_active !== false) byCode.set(k, s); }
-  }
-  // คู่รหัสจากหน้าซิงค์สต๊อก BigSeller (รหัสในโปรแกรมเดิม → SKU)
-  const viaMap = new Map<string, string>();
-  const missing = keys.filter((k) => !byCode.has(k));
-  for (const c of chunks(missing, 200)) {
-    const variants = [...new Set(c.flatMap((k) => [k, ext.get(k)!.code]))];
-    const { data } = await admin.from("marketplace_sku_mappings").select("marketplace_sku, sku_id").eq("platform", "bigseller").in("marketplace_sku", variants).not("sku_id", "is", null);
-    for (const m of (data ?? []) as { marketplace_sku: string; sku_id: string }[]) viaMap.set(m.marketplace_sku.trim().toUpperCase(), m.sku_id);
-  }
+  const { byCode, viaMap, idCode } = await resolveExternalCodes(admin, keys.map((k) => ext.get(k)!.code));
   const mappedIds = [...new Set(viaMap.values())];
-  const idCode = new Map<string, string>();
-  for (const c of chunks(mappedIds, 300)) { const { data } = await admin.from("skus_v2").select("id, code").in("id", c); for (const s of (data ?? []) as { id: string; code: string }[]) idCode.set(s.id, s.code); }
   // ยอดคลังออนไลน์
   const { data: wh } = await admin.from("erp_playground_warehouses").select("id").eq("code", ONLINE_WAREHOUSE_CODE).maybeSingle();
   const whId = (wh as { id?: string } | null)?.id;

@@ -73,3 +73,12 @@
 - ⚠️ **ห้ามใช้** `loadSkuStock` (lib/sku-stock) เป็นยอดขึ้นร้าน: รวมทุกคลัง (วัตถุดิบ/ผลิต/สินค้าสำเร็จ + ตารางเก่า) และไม่หักออเดอร์รอส่ง — ตัวอย่างจริง CTL006-01 ได้ −154
 - ส่งยอดขึ้นร้าน = `pushListingStock` (lib/online-stock-push-server) ผ่านล็อกเดิมเท่านั้น · ตัด/คืนสต๊อก = ledger กลาง (`erp_stock_post_internal` · lib/online-stock-ledger-server · lib/stock-adjust-server)
 - รายการที่ลงใหม่แล้วเปิดขายด้วยยอด ERP มีป้ายใน `platform_catalog_listings.raw.erp_stock` = {managed, initial, at, by} (เขียนโดย lib/listing-open-stock-server markErpStock · อ่านด้วย `isErpStockManaged(raw)` จาก lib/listing-open-stock) — วันย้าย: รายการเหล่านี้ใช้ยอดระบบเราอยู่แล้ว · ยอดเปิดขาย = `getOnlineAvailable(..., { shop, brand_id }).send` (หักยอดกันไว้แล้วในตัว ห้ามหักซ้ำ)
+
+## รอบ 2 (2026-12-16 · เจ้าของเลือกแบบ A + ข้อ 1-8)
+
+- **ตัดริบบิ้นทั้งแบรนด์ปุ่มเดียว** — ปุ่มใหญ่ขวาบน: ทุกร้านของแบรนด์ที่ระบบส่งยอดได้ (LINE ไม่รวม) เปลี่ยนเป็น "ส่งจริง" พร้อมกัน
+  - ต้องพร้อมครบทุกร้าน (ไม่ตัดครึ่ง ๆ) · ติ๊ก "ปิดซิงก์ในโปรแกรมเดิมแล้ว" + พิมพ์ "ตัดริบบิ้น" · ย้อนทั้งแบรนด์ได้ 7 วัน (ปุ่มย้อนในแจ้งผล / ลิงก์ใต้ปุ่ม) · ย้อนเฉพาะร้านยังได้
+  - server: `cutBrandRibbon` / `undoBrandRibbon` (lib/stock-migration-server) · กติกา `brandRibbonPlan`
+- **กันของไว้** (ข้อ 7) — ตั้งทุกร้านของแบรนด์ทีเดียว (`stock_sync_channels.buffer_qty`) · ตั้งตอนตัดริบบิ้นได้ (ค่าแนะนำ 1) · ย้อนแล้วคืนค่าเดิม
+- **ตั้งยอดกลาง** — ไม่ทับตัวที่มียอดแล้ว (≥ 0 · server เช็กซ้ำ) · สวิตช์ "ตั้งใหม่ทั้งหมด" ต้องพิมพ์ยืนยัน · อัปไฟล์ Zort/BigSeller เติมตัวที่ร้านต้นทางไม่มี (จับคู่รหัสด้วย `resolveExternalCodes` ตัวเดียวกับหน้าเทียบยอด · ข้ามแบรนด์อื่น) · ตั้งหลายรอบได้ ย้อนทีละชุดจากล่าสุด (`opening_prev`)
+- **โหมดโปร** (ข้อ 8) — `/api/cron/order-promo` (vercel cron ทุก 5 นาที) ดึง Shopee + Lazada ด้วยตัวดึงเดิม `pullShop` เฉพาะตอนเปิด · เปิด 6 ชม./1 วัน/3 วัน แล้วปิดเอง · ui_config `order_pull_promo` · สิทธิ์ `platform_orders.manage`
