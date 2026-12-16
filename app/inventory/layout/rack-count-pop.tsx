@@ -16,7 +16,7 @@ import { useToast } from "@/components/toast";
 import { useT, useLang } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { COUNT_TINT } from "@/components/warehouse-3d";
-import { holderBinCode, holderBinLabel, countBinHref, type WhHolder } from "@/lib/warehouse-layout";
+import { holderBinCode, holderBinLabel, holderBinsAt, countBinHref, type WhHolder } from "@/lib/warehouse-layout";
 import { rackCountSummary, type RackCountInfo, type RackRound } from "@/lib/rack-count-status";
 
 type T = (th: string, en: string) => string;
@@ -111,6 +111,8 @@ export function RackCountModal({ open, onClose, holder, info, prefix, where, zon
 
   const levels = Array.from({ length: holder.levels }, (_, i) => holder.levels - i);
   const binsPer = holder.bins * holder.units.length;
+  // ราวตะขอ: ตะขอแต่ละชั้นไม่เท่ากัน → นับช่องรวมจากทุกชั้น
+  const binsTxt = holder.perLevel ? t(`${holder.levels} ชั้น · ตะขอ ${holder.perLevel.reduce((a, b) => a + b, 0)} ตัว`, `${holder.levels} tiers · ${holder.perLevel.reduce((a, b) => a + b, 0)} hooks`) : t(`${holder.levels} ระดับ × ${binsPer} ช่อง`, `${holder.levels} levels × ${binsPer} bins`);
   const i = info;
   const go = (countId: string | null, code: string | null) => { onClose(); router.push(countBinHref(code ?? holderBinCode(prefix, holder, 1, 1), countId, holder.warehouse_id)); };
 
@@ -178,7 +180,7 @@ export function RackCountModal({ open, onClose, holder, info, prefix, where, zon
   return (
     <>
       <ERPModal open={open} onClose={onClose} size="md" defaultExpanded={false} storageKey="wh3d-rack-count"
-        title={holder.title} description={[zoneName, where, t(`${holder.levels} ระดับ × ${binsPer} ช่อง`, `${holder.levels} levels × ${binsPer} bins`)].filter(Boolean).join(" · ")}>
+        title={holder.title} description={[zoneName, where, binsTxt].filter(Boolean).join(" · ")}>
         {!i && api.loading ? <p className="text-sm text-slate-500">{t("กำลังโหลดสถานะนับ…", "Loading count status…")}</p> : (
           <div className="space-y-3">
             <div className={`rounded-lg border px-3 py-2 text-sm ${i ? toneOf(i) : TONE.none}`}>
@@ -192,7 +194,7 @@ export function RackCountModal({ open, onClose, holder, info, prefix, where, zon
                 <div key={lv} className="flex min-w-0 items-center gap-2 border-b border-slate-100 px-2 py-1.5 last:border-b-0">
                   <span className="w-16 shrink-0 text-xs text-slate-500">{t("ระดับ", "Level")} {lv}</span>
                   <div className="flex min-w-0 flex-wrap gap-1">
-                    {Array.from({ length: binsPer }, (_, k) => k + 1).map((b) => {
+                    {Array.from({ length: holderBinsAt(holder, lv) }, (_, k) => k + 1).map((b) => {
                       const code = holderBinCode(prefix, holder, lv, b).toUpperCase();
                       const st = i?.bin_state[code];
                       const color = st === "skip" ? "#D3D1C7" : st ? COUNT_TINT[st] : COUNT_TINT.no;
