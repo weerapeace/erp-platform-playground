@@ -1402,6 +1402,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "warehouse-bin-picker.md",
   },
   {
+    key: "warehouse-where", label: "ของอยู่ไหน (ค้นที่เก็บทุกตึก/ชั้น)", code: "WarehouseWherePanel · WarehouseWhereModal · SkuWhereList", category: "feature",
+    source: { path: "components/warehouse-where" },
+    what: "พิมพ์รหัส/ชื่อ · ยิงบาร์โค้ด (ScanInput) · ถ่าย/เลือกรูป (ค้นจากรูป เสียเงินต่อครั้ง โชว์ราคา AiPriceTag) → การ์ดต่อสินค้า รูป รหัส ชื่อ + \"อยู่ใน N ที่ · รวม X · ในระบบ Y\" + ป้ายขาด/เกิน → แถวละช่อง/กล่อง (ตึก·ชั้น · ชั้นวาง·ระดับ·ช่อง · กล่อง · จำนวน) กด = เปิดผัง 3D ที่นั้น (กรอบส้ม) · อ่านทั้งของวางตรงในช่องและของในกล่อง (แบ่งหน้าครบ) · ยังไม่มีของผูกช่อง = ชวนเปิดรอบนับ · ไม่มีเงิน/ต้นทุน · สิทธิ์ stock.view · กติกา pure lib/warehouse-where (มีเทสต์) · API /api/inventory/where",
+    when: "อยากรู้ว่าของอยู่ช่องไหน: หน้า /inventory/where · ปุ่ม \"ของอยู่ไหน\" + แผงในผัง 3D · แท็บ \"อยู่ที่ไหน\" ในป๊อป SKU/Parent (SkuWhereList) · ลิงก์ในหน้านับสต๊อก",
+    notWhen: "เลือกช่องเพื่อบันทึก (นับ/รับเข้า/ย้าย) ใช้ WarehouseBinPickerModal · ค้นกล่อง/ของบนชั้นที่เปิดอยู่ในผัง ใช้ BoxSearch เดิม · ห้ามเขียนตัวรวมที่เก็บเอง ใช้ wherePlaces (lib/warehouse-where)",
+    doc: "warehouse-where.md",
+  },
+  {
     key: "print-history", label: "ป้ายพิมพ์แล้ว N ครั้ง", code: "PrintHistoryBadge", category: "print",
     source: { path: "components/print-history" },
     what: "บอกว่าเอกสารนี้พิมพ์ไปกี่ครั้ง ล่าสุดเมื่อไหร่ ใครพิมพ์",

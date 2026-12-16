@@ -203,6 +203,8 @@ export default function CountPage() {
           </div>
           <div className="flex shrink-0 gap-2">
             <a href="/inventory/count/new-items" title={t("ของที่เจอตอนนับแต่ยังไม่มีในระบบ — ฝ่ายถ่ายรูปใส่รูป แล้ว AI ช่วยกรอก", "Items found while counting that are not in the system — photo team adds photos, AI helps fill")} className="inline-flex h-9 items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-3 text-sm text-amber-800 hover:bg-amber-100"><Icon name="camera" /><span className="hidden sm:inline">{t("สินค้าใหม่รอรูป", "New items · photos")}</span></a>
+            {/* ของอยู่ไหน (ค้นทุกตึก/ชั้น · components/warehouse-where) */}
+            <a href="/inventory/where" title={t("ของอยู่ไหน — ค้นทุกตึกทุกชั้น", "Where is it? — search every building and floor")} className="inline-flex h-9 items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-3 text-sm text-orange-800 hover:bg-orange-100"><Icon name="map-pin" /><span className="hidden sm:inline">{t("ของอยู่ไหน", "Where is it?")}</span></a>
             <a href="/inventory" className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">รายการสต๊อก</a>
           </div>
         </div>

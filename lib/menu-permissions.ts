@@ -93,7 +93,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/admin/stock-migration", keys: ["stock.view", "stock.adjust", "products.platforms.edit", "products.platforms.manage_accounts"] },   // ย้ายระบบสต๊อก — ดู / ตั้งสต๊อกกลาง / เริ่มใช้คู่+ติ๊กเช็กลิสต์ / ตัดริบบิ้น+ย้อน
   { href: "/master/dead-stock", keys: ["products.platforms.view", "products.cost.view", "products.edit"] },   // สินค้าจมทุน + ขายดี — ดู / เห็นต้นทุน / กรอกต้นทุนเร็ว
   { href: "/master/reorder", keys: ["products.platforms.view", "products.platforms.edit", "pr.create", "products.edit"] },   // แนะนำสั่งซื้อ/สั่งผลิต — ดู / ตั้งค่ารายรุ่น / ขอซื้อ / สั่งผลิต
-  { href: "/inventory/layout", keys: ["stock.view", "stock.layout_edit"] },   // คลัง 3D — ดูผัง / จัดผัง (เพิ่ม/แก้/ลบ ตึก ชั้น ชั้นวาง)
+  { href: "/inventory/layout", keys: ["stock.view", "stock.layout_edit"] },
+  { href: "/inventory/where", keys: ["stock.view"] },   // ของอยู่ไหน — ค้นที่เก็บทุกตึก/ชั้น (ดูอย่างเดียว · ค้นจากรูปเสียเงินต่อครั้ง)   // คลัง 3D — ดูผัง / จัดผัง (เพิ่ม/แก้/ลบ ตึก ชั้น ชั้นวาง)
   // สตูดิโอแพทเทิร์น (แอปหลัก) — ดู / สร้าง-แก้ / ลบแพทเทิร์น
   { href: "/pattern-studio", prefixes: ["pattern_studio."] },
   // 📦 แพ็คสินค้า — แพ็ค / ดูคลิป / แดชบอร์ดคนแพ็ค / ตั้งค่า (docs/packing-station.md · 2026-11-17)

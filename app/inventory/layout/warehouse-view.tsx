@@ -54,6 +54,8 @@ import { useFileRefUrls } from "@/components/file-ref";
 import { itemDisplayName, itemsToShopPlan } from "@/lib/warehouse-library";
 import { itemPrice } from "@/lib/warehouse-prices";
 import { tr } from "@/lib/lang";
+import dynamic from "next/dynamic";
+import type { WherePlace } from "@/lib/warehouse-where";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
 import { ConfirmDialog } from "@/components/modal";
 import { CountCard, useCountOverlay } from "./count-panel";
@@ -101,6 +103,9 @@ function readNavFromUrl(): Partial<Nav> {
 
 /** คำสั่งจากแท็บภาพรวมคลัง (หน้าเดียวกัน): กรองโซน / ไปช่อง · n เปลี่ยน = สั่งใหม่ */
 export type WhViewRequest = { zone?: string | null; loc?: string; n: number };
+// ของอยู่ไหน — โหลดตอนเปิดเท่านั้น
+const WarehouseWherePanel = dynamic(() => import("@/components/warehouse-where").then((m) => m.WarehouseWherePanel), { ssr: false });
+const WarehouseWhereModal = dynamic(() => import("@/components/warehouse-where").then((m) => m.WarehouseWhereModal), { ssr: false });
 
 export function WarehouseView({ embedded = false, zoneTotals, request }: {
   /** อยู่ในหน้าแท็บ (หัวเรื่องอยู่ที่หน้าแม่) */
@@ -176,6 +181,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const deepBox = useRef(false);
   /** ป๊อป "ของทั้งชั้น" */
   const [floorList, setFloorList] = useState(false);
+  const [whereOpen, setWhereOpen] = useState(false);
   /** ยอดสต็อกจริงของโซนที่ผังใช้ (ผูกสต็อกแบบ A · โหลดแยก) */
   const [stockRaw, setStockRaw] = useState<{ rows: WhStockRow[]; canMove: boolean; canAdjust: boolean; key: string } | null>(null);
   /** ป๊อปยืนยัน (โอนสต็อก / ปรับยอด) แบบรอคำตอบ */
@@ -2809,7 +2815,16 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   })() : null;
   const dockMode = nav.level === "floor" && !!floor && !!building && !preview;
   const speedEl = nav.level === "floor" && floor && building && !preview && tree ? <SpeedCard s={slot} floorId={floor.id} canEditLayout={!!data?.canEdit} onGoto={(code) => { if (data) openLoc(data, code); }} /> : null;
-  const dockExtra: Partial<Record<WhDockId, SideDockPanel>> = { ...(countEl ? { count: { content: countEl } } : {}), ...(lightEl ? { light: { content: lightEl } } : {}), ...(speedEl ? { speed: { content: speedEl, badge: slot.moves.length || undefined } } : {}) };
+  // ของอยู่ไหน (ค้นทุกตึก/ชั้น · ของกลาง components/warehouse-where) — กดแถว = เลื่อนผังในหน้าเดิมไปที่นั้น (กรอบส้ม)
+  const openWhere = (p: WherePlace) => {
+    const d = dataRef.current; if (!d) return;
+    setWhereOpen(false);
+    if (p.bin_code) { if (!openLoc(d, p.bin_code)) toast.error(tr(`ไม่พบช่อง ${p.bin_code} ในผัง (อาจถูกย้ายหรือลบ)`, `Bin ${p.bin_code} not found in the layout (moved or deleted?)`)); return; }
+    const bx = p.box_code ? (d.boxes ?? []).find((b) => b.code === p.box_code) : undefined;
+    if (bx) { setSearchHits([bx.id]); api.findBox(bx); }
+  };
+  const whereEl = nav.level === "floor" && !preview ? <WarehouseWherePanel autoFocus={false} onOpen={openWhere} /> : null;
+  const dockExtra: Partial<Record<WhDockId, SideDockPanel>> = { ...(whereEl ? { where: { content: whereEl } } : {}), ...(countEl ? { count: { content: countEl } } : {}), ...(lightEl ? { light: { content: lightEl } } : {}), ...(speedEl ? { speed: { content: speedEl, badge: slot.moves.length || undefined } } : {}) };
   const dockDefs = whDockDefs(tr, editable ? "edit" : "view");
   const dockPresets = whDockPresets(tr).filter((p) => editable || p.key !== "layout");
   const crumbBtn = "rounded-md px-1.5 py-0.5 text-blue-700 hover:bg-blue-50";
@@ -2872,6 +2887,11 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                     </>
                   )}
                 </div>
+                <button type="button" onClick={() => setWhereOpen(true)} title={tr("ของอยู่ไหน — ค้นทุกตึกทุกชั้น (รหัส · ชื่อ · บาร์โค้ด · รูป)", "Where is it? — search every building and floor (code · name · barcode · photo)")}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 text-xs font-medium text-orange-800 hover:bg-orange-100">
+                  <Icon name="map-pin" />{tr("ของอยู่ไหน", "Where is it?")}
+                </button>
+                {whereOpen && <WarehouseWhereModal open onClose={() => setWhereOpen(false)} onOpen={openWhere} />}
                 <BoxSearch tree={tree} boxes={data.boxes ?? []} onPick={(bx, all) => { setSearchHits(all.filter((b) => b.floor_id === bx.floor_id).map((b) => b.id)); api.findBox(bx); }} onClear={() => setSearchHits([])}
                   onHold={editable ? (bx) => {
                     // กล่องอยู่ชั้นที่เปิดอยู่ = ถือเลย · อยู่ชั้นอื่น = ไปชั้นนั้นก่อนแล้วค่อยถือ

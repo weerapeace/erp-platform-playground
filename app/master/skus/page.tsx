@@ -23,6 +23,9 @@ import { SkuSwatchLinks } from "@/components/sku-swatch-links";
 import { useAuth } from "@/components/auth";
 import { AddToPlanModal, type PlanSource } from "@/components/team-plan/add-to-plan";
 
+// ของอยู่ไหนในคลัง — โหลดตอนเปิดแท็บเท่านั้น
+const SkuWhereList = dynamic(() => import("@/components/warehouse-where").then((m) => m.SkuWhereList), { ssr: false });
+
 // F20: client-only render — กัน Worker 1102 (SSR component หนัก)
 const MasterCRUDPage = dynamic(
   () => import("@/components/master-crud").then((m) => m.MasterCRUDPage),
@@ -161,6 +164,10 @@ export default function SkusV2Page() {
       // 🎨 ชิ้นนี้อยู่บนแผ่น Swatch ไหน (แปะท้ายแท็บ "ความสัมพันธ์" · ไม่มี = ไม่โชว์)
       key: "swatch_links", label: "อยู่บนแผ่น Swatch", icon: "🎨", inTab: "relations",
       render: ({ recordId }) => recordId ? <div className="pt-2"><SkuSwatchLinks skuId={recordId} /></div> : null,
+    }, {
+      // 📍 ของอยู่ไหนในคลัง (ทุกตึก/ชั้น · components/warehouse-where) — กดแถว = เปิดผัง 3D ที่ช่องนั้น
+      key: "where", label: tr("อยู่ที่ไหน", "Where is it?"), icon: "📍",
+      render: ({ recordId }) => <div className="p-3"><SkuWhereList skuId={recordId} /></div>,
     }, {
       // 📜 ประวัติซื้อ-ขาย ของ SKU นี้ (ใบสั่งซื้อ/ใบขอซื้อ + ใบขาย/ใบเสนอราคา)
       key: "trade_history", label: "ประวัติซื้อ-ขาย-ผลิต", icon: "📜",
