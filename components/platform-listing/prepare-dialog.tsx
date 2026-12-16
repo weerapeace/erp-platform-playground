@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { ERPFormField, ERPInput } from "@/components/form";
 import { apiFetch } from "@/lib/api";
-import { platformPrice, normalizePriceRule } from "@/lib/platform-listing-builder";
+import { normalizePriceRule } from "@/lib/platform-listing-builder";
 import { tr } from "@/lib/lang";
 
 export type PrepareRow = { id: string; code: string; status: string };
@@ -22,8 +22,6 @@ export function PrepareListingDialog({ open, platform, rows, onClose, onDone }: 
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [mode, setMode] = useState<"same" | "pct">("same");
-  const [pct, setPct] = useState("5");
   const [overwrite, setOverwrite] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -35,11 +33,10 @@ export function PrepareListingDialog({ open, platform, rows, onClose, onDone }: 
   const listed = rows.filter((r) => r.status === "listed").length;
   const withDraft = rows.filter((r) => r.status === "ready" || r.status === "missing").length;
   const todo = rows.length - listed;
-  const rule = useMemo(() => normalizePriceRule({ mode, pct: Number(pct) }), [mode, pct]);
-  const pctOk = mode === "same" || (Number(pct) > 0 && Number(pct) <= 100);
+  const rule = useMemo(() => normalizePriceRule(null), []);
 
   const run = async () => {
-    if (!platform || !pctOk) return;
+    if (!platform) return;
     setBusy(true); setError(null);
     const total: Summary = { created: 0, updated: 0, skipped_listed: 0, failed: 0, ready: 0, not_ready: 0 };
     const ids = rows.map((r) => r.id);
@@ -71,7 +68,7 @@ export function PrepareListingDialog({ open, platform, rows, onClose, onDone }: 
       ) : (
         <>
           <button onClick={onClose} disabled={busy} className="h-9 px-4 text-sm border border-slate-200 rounded-lg disabled:opacity-50">ยกเลิก</button>
-          <button onClick={run} disabled={busy || todo === 0 || !pctOk}
+          <button onClick={run} disabled={busy || todo === 0}
             className="h-9 px-4 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40">
             {busy ? `กำลังเตรียม ${progress}/${rows.length}...` : `เตรียมลงสินค้า ${todo.toLocaleString()} รายการ`}
           </button>
@@ -97,21 +94,7 @@ export function PrepareListingDialog({ open, platform, rows, onClose, onDone }: 
             {listed > 0 && <> · ข้ามที่ลงแล้ว {listed}</>}
             {withDraft > 0 && <> · มีร่างอยู่แล้ว {withDraft}</>}
           </div>
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium text-slate-600 mb-1">ราคาบน {platform?.name_th ?? "ร้าน"}</legend>
-            <label className="flex items-center gap-2 text-sm min-h-[40px]">
-              <input type="radio" name="prep-rule" checked={mode === "same"} onChange={() => setMode("same")} className="w-4 h-4" />
-              เท่ากับราคาขายใน ERP
-            </label>
-            <label className="flex items-center gap-2 text-sm min-h-[40px] flex-wrap">
-              <input type="radio" name="prep-rule" checked={mode === "pct"} onChange={() => setMode("pct")} className="w-4 h-4" />
-              บวกเพิ่มจากราคา ERP
-              <span className="w-20"><ERPInput type="number" min={1} max={100} step={1} value={pct} onChange={(e) => { setPct(e.target.value); setMode("pct"); }} error={!pctOk} aria-label="เปอร์เซ็นต์ที่บวกเพิ่ม" /></span>
-              %
-            </label>
-            <p className="text-xs text-slate-500">ตัวอย่าง: ราคา ERP 75 บาท → บนร้าน <b>{platformPrice(75, rule).toLocaleString("th-TH")} บาท</b> (ปัดขึ้นเป็นบาทเต็ม)</p>
-            {mode === "pct" && <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">{tr("ยังไม่ถูกใช้ตอนส่งขึ้นร้าน — ตอนนี้ร้านได้ราคา ERP เท่าเดิม (บันทึกไว้ในร่างก่อน)", "Not applied when sending to the shop yet — the shop still gets the ERP price (saved in the draft for now)")}</p>}
-          </fieldset>
+          <p className="text-xs text-slate-500">{tr(`ราคาบน ${platform?.name_th ?? "ร้าน"} = ราคาขายใน ERP · อยากให้ร้านไหนราคาต่าง แก้ราคาในลิ้นชักร้านนั้นได้ภายหลัง`, `Price on ${platform?.name_th ?? "the shop"} = the ERP sale price · to price a shop differently, edit it in that shop's drawer later`)}</p>
           <ERPFormField label="ร่างที่มีอยู่แล้ว" hint="ไม่ติ๊ก = เติมเฉพาะช่องที่ยังว่าง (ไม่ทับที่แก้เองไว้) · ติ๊ก = ทับชื่อ รายละเอียด หมวด รูป ด้วยค่าจาก ERP">
             <label className="flex items-center gap-2 text-sm min-h-[40px]">
               <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} className="w-4 h-4" />

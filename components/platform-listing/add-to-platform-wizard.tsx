@@ -130,8 +130,6 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   const [pfs, setPfs] = useState<Pf[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());          // platform code
   const [real, setReal] = useState<Set<string>>(new Set());              // code ที่เลือก "ลงจริง"
-  const [mode, setMode] = useState<"same" | "pct">("same");
-  const [pct, setPct] = useState("5");
   const [overwrite, setOverwrite] = useState(false);
   const [rows, setRows] = useState<Record<string, AddReadinessRow[]>>({}); // code → แถว
   const [checking, setChecking] = useState(false);
@@ -376,7 +374,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
     const pushSession = pushOpen.prepare(plan.filter((x) => x.decision === "publish" && liveCreateEndpoint(x.pf.code)).map((x) => ({ code: x.pf.code })));
     setRunning(true); stopRef.current = false;
     const res: Outcome[] = [];
-    const rule = normalizePriceRule({ mode, pct: Number(pct) });
+    const rule = normalizePriceRule(null);   // ร้านได้ราคา ERP เสมอ (เลิก +% 2026-12-16)
     const toCreate: { pf: Pf; id: string }[] = [];
     try {
       // 1) บันทึกร่าง (ทุกตัวที่ไม่ข้าม) — ร่างคือสิ่งที่ "ลงจริง" ใช้ส่งขึ้นร้าน
@@ -601,13 +599,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                         ))}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-sm">
-                        <span className="text-slate-500">ราคาในร่าง</span>
-                        <select value={mode} onChange={(e) => setMode(e.target.value as "same" | "pct")} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-sm">
-                          <option value="same">ใช้ราคาขายในระบบ</option>
-                          <option value="pct">บวกเพิ่ม % (ปัดขึ้น)</option>
-                        </select>
-                        {mode === "pct" && <input value={pct} onChange={(e) => setPct(e.target.value.replace(/[^0-9.]/g, ""))} className="h-8 w-16 rounded-md border border-slate-200 px-2 text-sm" aria-label="บวกเพิ่มกี่เปอร์เซ็นต์" />}
-                        <span className="ml-2 text-slate-500">ร่างเดิม</span>
+                        <span className="text-slate-500">ร่างเดิม</span>
                         <select value={overwrite ? "1" : "0"} onChange={(e) => setOverwrite(e.target.value === "1")} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-sm">
                           <option value="0">เติมเฉพาะช่องที่ว่าง</option>
                           <option value="1">เขียนทับด้วยข้อมูลในระบบ</option>

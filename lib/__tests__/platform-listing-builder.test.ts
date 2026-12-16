@@ -23,7 +23,7 @@ describe("กฎราคา", () => {
   it("ค่าผิด → เท่ากับ ERP · จำกัด 0–100%", () => {
     expect(normalizePriceRule(null)).toEqual({ mode: "same", pct: 0 });
     expect(normalizePriceRule({ mode: "pct", pct: 0 })).toEqual({ mode: "same", pct: 0 });
-    expect(normalizePriceRule({ mode: "pct", pct: 250 })).toEqual({ mode: "pct", pct: 100 });
+    expect(normalizePriceRule({ mode: "pct", pct: 250 })).toEqual({ mode: "same", pct: 0 });   // เลิก +% แล้ว — ร้านได้ราคา ERP เสมอ
   });
 });
 

@@ -17,7 +17,7 @@ import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { looksSpoken, spokenToCode } from "@/lib/voice-code";
 import { checkCreateReadiness } from "@/lib/platform-create-readiness-server";
 import { creatorOf, type CreateRunResult } from "@/lib/platform-create-registry";
-import { normalizePriceRule, platformPrice, sellableVariants, type PriceRule } from "@/lib/platform-listing-builder";
+import { normalizePriceRule, sellableVariants, type PriceRule } from "@/lib/platform-listing-builder";
 import { loadListingContexts } from "@/lib/product-listing-context";
 import { loadPlatformByCode, type PlatformRow } from "@/app/api/product-platforms/shared";
 import { prepareListings } from "@/app/api/product-platforms/prepare/run";
@@ -86,7 +86,6 @@ export const LISTING_TOOLS = [
         shops: { type: "array", items: { type: "string" }, description: "shopee / tiktok / line / lazada" },
         products: { type: "array", items: { type: "string" } },
         brand: { type: "string" }, only_not_listed: { type: "boolean" },
-        price_pct: { type: "number", description: "Raise price by this % (rounded up). 0/absent = ERP price" },
         overwrite: { type: "boolean", description: "Replace existing draft fields with ERP values (default: only fill empty ones)" },
         texts: { type: "array", items: { type: "object", properties: { product: { type: "string" }, shop: { type: "string" }, title: { type: "string" }, description: { type: "string" } }, required: ["shop"], additionalProperties: false } },
         confirm: { type: "boolean" },
@@ -243,7 +242,7 @@ async function prepareTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
   if (ctx.mode === "read") return err("This connection is read-only.");
   const { codes, bad } = await resolveShops(args.shops);
   if (!codes.length) return err(`Unknown shop${bad.length ? `: ${bad.join(", ")}` : ""}. Use shopee / tiktok / line / lazada.`);
-  const rule: PriceRule = normalizePriceRule(Number(args.price_pct) > 0 ? { mode: "pct", pct: Number(args.price_pct) } : null);
+  const rule: PriceRule = normalizePriceRule(null);   // ร้านได้ราคา ERP เสมอ (เลิก +% 2026-12-16)
   const overwrite = args.overwrite === true;
   const platforms = (await Promise.all(codes.map((c) => loadPlatformByCode(ctx.admin, c)))).filter((x): x is PlatformRow => !!x);
 
@@ -280,7 +279,7 @@ async function prepareTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
         const tx = texts.find((t) => t.code === pf.code && t.pid === it.parent.id);
         return {
           shop: pf.name_th, product: String(it.parent.code ?? ""), draft: it.draft ? (it.draft.platform_product_id ? "already on shop — skipped" : "update existing draft") : "new draft",
-          options: vs.length, price: lo != null ? (rule.mode === "pct" ? `${lo} (+${rule.pct}% not applied when sending yet — shop gets ${lo})` : `${lo}`) : "no price",
+          options: vs.length, price: lo != null ? `${lo}` : "no price",
           title: tx?.title ?? undefined, description: tx?.description ? `${tx.description.slice(0, 120)}…` : undefined,
         };
       });
@@ -350,8 +349,6 @@ type Card = {
   stock_by_option?: Record<string, number>; add_stock_link?: string;
   /** แบรนด์สินค้าเปลี่ยนหลังทำร่าง (DB trigger parent_brand_changed) — เตือนให้ตรวจก่อนส่ง */
   brand_changed?: string;
-  /** ตั้ง +X% ไว้แต่ตัวส่งยังไม่ใช้ — บอกตามจริง */
-  price_note?: string;
 };
 /** สต๊อกตอนลงแบบปิดขาย/ร่าง (เปิดขาย = ยอดพร้อมขายจากสต๊อกรวม ต่อตัวเลือก — lib/listing-open-stock) */
 const STOCK_NOTE: Record<string, string> = { shopee: "0 (ปิดขาย · เปิดขาย = ยอดจากสต๊อกรวม)", tiktok: "1 ในร่าง (TikTok บังคับ) — แก้ก่อนเผยแพร่", line_shopping: "ตามที่ตั้งใน LINE (ปิดขาย · เปิดขาย = ยอดจากสต๊อกรวม)", lazada: "0 (ปิดขาย · เปิดขาย = ยอดจากสต๊อกรวม)" };
@@ -387,17 +384,12 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
   for (const p of found) {
     const [rd] = await checkCreateReadiness(ctx.admin, p.id, [code], ctx.user.id);
     const it = ctxBy.get(p.id);
-    const rule = normalizePriceRule((it?.draft?.extra as Record<string, unknown> | null)?.price_rule ?? null);
     const opts = sellableVariants(it?.variants ?? []).map((v) => {
       const base = (v.sale_price ?? 0) > 0 ? Number(v.sale_price) : Number(v.fake_price ?? 0);
-      // ⚠️ ตัวส่งของร้านยังไม่ใช้กติกา "+X%" (รอเจ้าของเลือก 2026-12-16) → การ์ดโชว์ราคาที่ส่งจริง = ราคา ERP
-      return { code: v.code, label: v.option_value ?? v.color ?? v.name, price: base > 0 ? base : null };
+      return { code: v.code, label: v.option_value ?? v.color ?? v.name, price: base > 0 ? base : null };   // ร้านได้ราคา ERP
     });
-    const ruleNote = rule.mode === "pct" && opts.some((o) => o.price != null && platformPrice(o.price, rule) !== o.price)
-      ? T(ctx, `ราคา +${rule.pct}% ที่ตั้งไว้ในร่างยังไม่ถูกใช้ตอนส่ง — ร้านจะได้ราคา ERP ตามที่แสดง`, `The +${rule.pct}% price rule in the draft is not applied when sending yet — the shop gets the ERP price shown`)
-      : undefined;
     cards.push({
-      product: p.code, name: p.name, title: rd?.title ?? null, images: rd?.images ?? 0, category: rd?.category ?? null, options: opts, price_note: ruleNote,
+      product: p.code, name: p.name, title: rd?.title ?? null, images: rd?.images ?? 0, category: rd?.category ?? null, options: opts,
       stock: STOCK_NOTE[code] ?? "—", send_as: ttLive ? "ขายจริง (TikTok ตรวจก่อนขึ้นหน้าร้าน)" : cr.mode === "draft" ? "ฉบับร่างในหลังร้าน (ยังไม่ขาย)" : wantOnSale ? "เปิดขายทันที" : "ปิดขาย (ยังไม่มีลูกค้าเห็น)",
       ready: !!rd && !rd.on_shop && !rd.error && rd.missing.length === 0,
       missing: rd?.missing.length ? rd.missing : undefined, on_shop: rd?.on_shop ?? undefined, check_error: rd?.error ?? undefined,

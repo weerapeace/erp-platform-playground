@@ -27,10 +27,10 @@ export type PriceRule = { mode: "same" | "pct"; pct: number };
 export const DEFAULT_PRICE_RULE: PriceRule = { mode: "same", pct: 0 };
 
 /** กฎราคาจากค่าที่ส่งมา (กันค่าผิด) — บวกได้ 0–100% */
-export function normalizePriceRule(v: unknown): PriceRule {
-  const r = (v && typeof v === "object") ? v as Record<string, unknown> : {};
-  const pct = Math.min(100, Math.max(0, Math.round(Number(r.pct) || 0)));
-  return r.mode === "pct" && pct > 0 ? { mode: "pct", pct } : DEFAULT_PRICE_RULE;
+export function normalizePriceRule(_v: unknown): PriceRule {
+  // เลิกตัวเลือก "บวกเพิ่ม %" แล้ว (เจ้าของเลือก 2026-12-16) — ตัวส่งของร้านไม่เคยใช้ ร้านได้ราคา ERP เสมอ
+  // ราคารายร้านที่ต่างจาก ERP = แก้ราคาในลิ้นชักร้านนั้นเอง · ค่า pct ที่ค้างในร่างเก่าถูกมองข้าม
+  return DEFAULT_PRICE_RULE;
 }
 /** ราคาบนร้าน = ราคาขาย ERP (+%) ปัดขึ้นเป็นบาทเต็ม */
 export function platformPrice(price: number, rule: PriceRule): number {
