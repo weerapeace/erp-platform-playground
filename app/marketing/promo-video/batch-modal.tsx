@@ -22,8 +22,8 @@ import type { PromoAspect, PromoItem, PromoProject, PromoTemplate } from "@/lib/
 import { recordPromo, type ExportFile } from "./export-modal";
 import { baht } from "./panels";
 
-const btnLine = "h-9 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
-const btnMain = "h-9 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
+const btnLine = "h-9 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
+const btnMain = "h-9 rounded-lg bg-[var(--ui-accent)] px-3 text-[13px] font-semibold text-white hover:bg-[var(--ui-accent-hover)] disabled:opacity-40";
 
 export function BatchModal({ open, onClose, project, templates, font, motions, sizes, albumId, albumName }: {
   open: boolean; onClose: () => void; project: PromoProject; templates: PromoTemplate[]; font: string; motions: MotionMap;
@@ -108,22 +108,22 @@ export function BatchModal({ open, onClose, project, templates, font, motions, s
           : <><button className={btnLine} onClick={onClose}>{t("ปิด", "Close")}</button>
             <button className={btnMain} disabled={!todo.length || (!download && !(toAlbum && canAlbum))} onClick={start}>{t(`ทำ ${todo.length} คลิป`, `Make ${todo.length} clips`)}</button></>}>
         <div className="space-y-3 text-[13px]">
-          <div className="rounded-lg bg-[#F6F5F2] p-2.5">
-            {t("งานนี้ (ฉาก ข้อความ สี เพลง ท่า เหมือนเดิม)", "This video (same scenes, text, colors, music, motion)")} × {t(`สินค้า ${list.length} ชิ้น`, `${list.length} products`)} = <b>{t(`${todo.length} คลิป`, `${todo.length} clips`)}</b> <span className="text-[#6B6B66]">{t("(คลิปละ 1 สินค้า)", "(1 product per clip)")}</span>
+          <div className="rounded-lg bg-[var(--ui-page)] p-2.5">
+            {t("งานนี้ (ฉาก ข้อความ สี เพลง ท่า เหมือนเดิม)", "This video (same scenes, text, colors, music, motion)")} × {t(`สินค้า ${list.length} ชิ้น`, `${list.length} products`)} = <b>{t(`${todo.length} คลิป`, `${todo.length} clips`)}</b> <span className="text-[var(--ui-text-3)]">{t("(คลิปละ 1 สินค้า)", "(1 product per clip)")}</span>
           </div>
           <div className="max-h-[240px] space-y-1 overflow-y-auto">
             {list.map((it) => {
               const out = isOut(it), pr = prices[it.code];
               return (
-                <div key={it.sku_id} className={`flex items-center gap-2 rounded-lg border px-2 py-1 ${out && skipOut ? "border-[#F5B5B5] bg-[#FEF2F2] opacity-70" : "border-[#E6E5E1]"}`}>
+                <div key={it.sku_id} className={`flex items-center gap-2 rounded-lg border px-2 py-1 ${out && skipOut ? "border-[var(--ui-danger-border)] bg-[var(--ui-danger-bg)] opacity-70" : "border-[var(--ui-border-soft)]"}`}>
                   {it.image_key
                     // eslint-disable-next-line @next/next/no-img-element
                     ? <img src={r2ImageUrl(it.cutout_key || it.image_key, 64) ?? ""} alt="" className="h-8 w-8 rounded object-contain" />
-                    : <span className="h-8 w-8 rounded bg-[#E8E6E1]" />}
-                  <span className="min-w-0 flex-1 truncate">{it.code} <span className="text-[#8A8984]">{it.name}</span></span>
-                  {out && <span className="rounded bg-[#FDECEA] px-1.5 text-[11px] text-[#B42318]">{t("หมด", "Out")}</span>}
+                    : <span className="h-8 w-8 rounded bg-[var(--ui-raised)]" />}
+                  <span className="min-w-0 flex-1 truncate">{it.code} <span className="text-[var(--ui-muted)]">{it.name}</span></span>
+                  {out && <span className="rounded bg-[var(--ui-danger-bg)] px-1.5 text-[11px] text-[var(--ui-danger-text)]">{t("หมด", "Out")}</span>}
                   <span className="w-16 text-right tabular-nums">{pr?.list_price ? baht(pr.list_price) : "-"}</span>
-                  {!run && <button className="text-[#8A8984] hover:text-[#C0392B]" aria-label={t("เอาออก", "Remove")} onClick={() => setList(list.filter((x) => x.sku_id !== it.sku_id))}><Icon name="x" /></button>}
+                  {!run && <button className="text-[var(--ui-muted)] hover:text-[var(--ui-danger-text)]" aria-label={t("เอาออก", "Remove")} onClick={() => setList(list.filter((x) => x.sku_id !== it.sku_id))}><Icon name="x" /></button>}
                 </div>
               );
             })}
@@ -136,19 +136,19 @@ export function BatchModal({ open, onClose, project, templates, font, motions, s
             <label className="flex items-center gap-2"><input type="checkbox" checked={download} onChange={(e) => setDownload(e.target.checked)} />{t("ดาวน์โหลดลงเครื่อง", "Download to this device")}</label>
             {canAlbum
               ? <label className="flex items-center gap-2"><input type="checkbox" checked={toAlbum} onChange={(e) => setToAlbum(e.target.checked)} />{t(`เข้าอัลบั้มคอนเทนต์ "${albumName}" ทั้งหมด`, `Add all to the content album "${albumName}"`)}</label>
-              : <div className="text-[11.5px] text-[#8A8984]">{t("อยากให้เข้าอัลบั้ม: เลือกอัลบั้มในหน้าต่างส่งออกก่อน", "To send to an album, pick one in the export window first")}</div>}
+              : <div className="text-[11.5px] text-[var(--ui-muted)]">{t("อยากให้เข้าอัลบั้ม: เลือกอัลบั้มในหน้าต่างส่งออกก่อน", "To send to an album, pick one in the export window first")}</div>}
           </div>
-          <div className="rounded-lg bg-[#FFF8E6] p-2 text-[12px] text-[#7A5A00]">
+          <div className="rounded-lg bg-[var(--ui-warn-bg)] p-2 text-[12px] text-[var(--ui-warn-text)]">
             {t(`ทำในเบราว์เซอร์นี้ทีละคลิป ประมาณ ${Math.ceil((clipLen * todo.length * sizeList.length) / 60)} นาที — เปิดหน้านี้ไว้จนเสร็จ (เว็บจริงอยู่บน Vercel ซึ่งอัดวิดีโอบนเซิร์ฟเวอร์ไม่ได้)`,
               `Made in this browser one by one, about ${Math.ceil((clipLen * todo.length * sizeList.length) / 60)} min — keep this page open (the live site runs on Vercel, which can't record video on the server)`)}
           </div>
           {run && (
             <div>
-              <div className="mb-1 text-[#55534E]">{t(`กำลังทำคลิป ${run.i + 1}/${run.n} · ${run.label}`, `Making clip ${run.i + 1}/${run.n} · ${run.label}`)} {pct}%</div>
-              <div className="h-2 overflow-hidden rounded-full bg-[#ECEAE5]"><div className="h-full bg-[#F26B1D] transition-[width]" style={{ width: `${pct}%` }} /></div>
+              <div className="mb-1 text-[var(--ui-text-2)]">{t(`กำลังทำคลิป ${run.i + 1}/${run.n} · ${run.label}`, `Making clip ${run.i + 1}/${run.n} · ${run.label}`)} {pct}%</div>
+              <div className="h-2 overflow-hidden rounded-full bg-[var(--ui-raised)]"><div className="h-full bg-[var(--ui-accent)] transition-[width]" style={{ width: `${pct}%` }} /></div>
             </div>
           )}
-          {!run && done > 0 && <div className="rounded-lg bg-[#E8F6EE] p-2 text-[#1E6B41]">{t(`เสร็จแล้ว ${done} คลิป`, `${done} clips done`)}</div>}
+          {!run && done > 0 && <div className="rounded-lg bg-[var(--ui-ok-bg)] p-2 text-[var(--ui-ok-text)]">{t(`เสร็จแล้ว ${done} คลิป`, `${done} clips done`)}</div>}
         </div>
         <canvas ref={canvasRef} className="hidden" />
       </ERPModal>

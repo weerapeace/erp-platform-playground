@@ -1,0 +1,107 @@
+/*
+ * 🌙 สว่าง / มืด กลาง (ของกลาง · ui-mode) — เจ้าของเลือก 2026-12-16 "แบบ B น้ำเงินกลางคืน"
+ *
+ * 1) ตัวแปรสี --ui-* : หน้าใหม่ที่อยากรองรับโหมดมืดให้ใช้ bg-[var(--ui-panel)] text-[var(--ui-text)] ฯลฯ แทนสีตายตัว
+ *    ค่าสว่าง = สีโทนอุ่นเดิมของสตูดิโอวิดีโอ · ค่ามืด = น้ำเงินกลางคืน
+ * 2) ชั้นมืดของชิ้นส่วนกลาง : ตอน <html data-ui-mode="dark"> คลาสสีขาว/เทาของ tailwind (ป๊อปอัป · เมนูข้าง · แถบบน · dropdown · ช่องกรอก)
+ *    ถูกเปลี่ยนเป็นโทนมืด → หน้าที่ยังเขียนสีตายตัวก็มืดตามได้พอใช้
+ * ตอนนี้เปิดเฉพาะตอนอยู่ในหน้าที่เรียก useUiDarkScope (สตูดิโอวิดีโอ) · ทำโหมดมืดทั้ง ERP ภายหลัง = ตั้ง data-ui-mode ที่ <html> ทั้งระบบ
+ * ห้ามใช้กับ: สีในตัววิดีโอ/รูปที่ส่งออก (ต้องเป็นสีจริง) · ป้ายสถานะที่สีมีความหมาย (ใช้ --ui-danger-* ฯลฯ)
+ * คู่มือ docs/ui-mode.md
+ */
+:root {
+  --ui-page: #F6F5F2;
+  --ui-page-2: #FBFAF8;
+  --ui-panel: #FFFFFF;
+  --ui-raised: #E8E6E1;
+  --ui-hover: #F1F0EC;
+  --ui-border: #DCDBD6;
+  --ui-border-soft: #E6E5E1;
+  --ui-border-strong: #BDBBB5;
+  --ui-text: #1C1C1B;
+  --ui-text-2: #55534E;
+  --ui-text-3: #6B6B66;
+  --ui-muted: #8A8984;
+  --ui-accent: #F26B1D;
+  --ui-accent-hover: #DB5C12;
+  --ui-accent-strong: #C4520F;
+  --ui-accent-soft: #FFF1E8;
+  --ui-accent-text: #C4520F;
+  --ui-danger-bg: #FDECEA;
+  --ui-danger-text: #B42318;
+  --ui-danger-border: #F5B5B5;
+  --ui-warn-bg: #FFF8E6;
+  --ui-warn-text: #9A5B00;
+  --ui-warn-border: #F3D48A;
+  --ui-ok-bg: #E8F6EE;
+  --ui-ok-text: #1E6B41;
+  --ui-ai-bg: #F5F2FF;
+  --ui-ai-text: #3F2A9E;
+  --ui-ai-border: #CFC4F5;
+  --ui-ai-fill: #5B3FD9;
+  --ui-info-bg: #EEF4FF;
+  --ui-info-text: #1D4ED8;
+  --ui-info-border: #9DB7E8;
+}
+html[data-ui-mode="dark"] {
+  color-scheme: dark;
+  --ui-page: #0E1320;
+  --ui-page-2: #121828;
+  --ui-panel: #161D2C;
+  --ui-raised: #1E2738;
+  --ui-hover: #1B2333;
+  --ui-border: #2A354B;
+  --ui-border-soft: #232D40;
+  --ui-border-strong: #3A4763;
+  --ui-text: #E5EAF3;
+  --ui-text-2: #B8C2D4;
+  --ui-text-3: #A3AEC2;
+  --ui-muted: #8B97AD;
+  --ui-accent: #F26B1D;
+  --ui-accent-hover: #FF7F33;
+  --ui-accent-strong: #F5A46E;
+  --ui-accent-soft: #3A2618;
+  --ui-accent-text: #F5A46E;
+  --ui-danger-bg: #3A1D22;
+  --ui-danger-text: #F28B82;
+  --ui-danger-border: #6B2E35;
+  --ui-warn-bg: #3A3018;
+  --ui-warn-text: #F3C969;
+  --ui-warn-border: #6B5520;
+  --ui-ok-bg: #17332A;
+  --ui-ok-text: #7FD49B;
+  --ui-ai-bg: #2A2344;
+  --ui-ai-text: #CFC4FF;
+  --ui-ai-border: #4B3F86;
+  --ui-ai-fill: #6E54F0;
+  --ui-info-bg: #1B2A47;
+  --ui-info-text: #8AB4F8;
+  --ui-info-border: #34507F;
+}
+
+/* ── ชั้นมืดของชิ้นส่วนกลาง (เปิดเมื่อ html[data-ui-mode=dark]) ── */
+html[data-ui-mode="dark"] body { background-color: var(--ui-page); color: var(--ui-text); }
+html[data-ui-mode="dark"] :is(.bg-white, .bg-white\/90, .bg-white\/95, .bg-slate-50\/80) { background-color: var(--ui-panel) !important; }
+html[data-ui-mode="dark"] :is(.bg-slate-50, .bg-gray-50, .bg-stone-50, .bg-neutral-50) { background-color: var(--ui-page-2) !important; }
+html[data-ui-mode="dark"] :is(.bg-slate-100, .bg-gray-100, .bg-stone-100, .bg-slate-200, .bg-gray-200) { background-color: var(--ui-raised) !important; }
+html[data-ui-mode="dark"] :is(.hover\:bg-slate-50, .hover\:bg-slate-100, .hover\:bg-gray-50, .hover\:bg-gray-100, .hover\:bg-white):hover { background-color: var(--ui-hover) !important; }
+html[data-ui-mode="dark"] :is(.text-slate-900, .text-slate-800, .text-gray-900, .text-gray-800, .text-black, .hover\:text-slate-900:hover, .hover\:text-slate-700:hover) { color: var(--ui-text) !important; }
+html[data-ui-mode="dark"] :is(.text-slate-700, .text-slate-600, .text-gray-700, .text-gray-600) { color: var(--ui-text-2) !important; }
+html[data-ui-mode="dark"] :is(.text-slate-500, .text-slate-400, .text-gray-500, .text-gray-400) { color: var(--ui-muted) !important; }
+html[data-ui-mode="dark"] :is(.border-slate-100, .border-slate-200, .border-slate-300, .border-gray-100, .border-gray-200, .border-gray-300, .border-black\/10, .divide-slate-100 > *, .divide-slate-200 > *) { border-color: var(--ui-border) !important; }
+html[data-ui-mode="dark"] :is(.bg-blue-50, .bg-orange-50) { background-color: var(--ui-accent-soft) !important; }
+html[data-ui-mode="dark"] :is(.text-blue-700, .text-blue-600, .text-orange-700, .text-orange-600) { color: var(--ui-accent-text) !important; }
+html[data-ui-mode="dark"] :is(.bg-red-50, .bg-rose-50) { background-color: var(--ui-danger-bg) !important; }
+html[data-ui-mode="dark"] :is(.text-red-700, .text-red-600, .text-rose-700, .text-rose-600) { color: var(--ui-danger-text) !important; }
+html[data-ui-mode="dark"] :is(.bg-amber-50, .bg-yellow-50) { background-color: var(--ui-warn-bg) !important; }
+html[data-ui-mode="dark"] :is(.text-amber-700, .text-amber-800, .text-yellow-700, .text-yellow-800) { color: var(--ui-warn-text) !important; }
+html[data-ui-mode="dark"] :is(.bg-emerald-50, .bg-green-50) { background-color: var(--ui-ok-bg) !important; }
+html[data-ui-mode="dark"] :is(.text-emerald-700, .text-green-700, .text-emerald-600, .text-green-600) { color: var(--ui-ok-text) !important; }
+html[data-ui-mode="dark"] :is(.bg-violet-50, .bg-purple-50) { background-color: var(--ui-ai-bg) !important; }
+html[data-ui-mode="dark"] :is(.text-violet-700, .text-purple-700) { color: var(--ui-ai-text) !important; }
+html[data-ui-mode="dark"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+  background-color: var(--ui-page-2); color: var(--ui-text); border-color: var(--ui-border);
+}
+html[data-ui-mode="dark"] ::placeholder { color: var(--ui-muted); opacity: 1; }
+html[data-ui-mode="dark"] [data-shell-root] { background-color: var(--ui-page) !important; }
+html[data-ui-mode="dark"] :is([data-shell-chrome], [data-shell-topbar]) { background-color: var(--ui-panel) !important; border-color: var(--ui-border) !important; }

@@ -12,8 +12,8 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { listSkusOfParent } from "@/lib/promo-video/client";
 import { baht } from "./panels";
 
-const btnLine = "h-9 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
-const btnMain = "h-9 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
+const btnLine = "h-9 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
+const btnMain = "h-9 rounded-lg bg-[var(--ui-accent)] px-3 text-[13px] font-semibold text-white hover:bg-[var(--ui-accent-hover)] disabled:opacity-40";
 
 export function WholeModelModal({ open, onClose, room, haveIds, onAdd }: {
   open: boolean; onClose: () => void; room: number; haveIds: string[]; onAdd: (skus: SkuPickerValue[]) => void;
@@ -45,22 +45,22 @@ export function WholeModelModal({ open, onClose, room, haveIds, onAdd }: {
         <button className={btnMain} disabled={!sel.length} onClick={() => { onAdd(rows.filter((r) => sel.includes(r.id))); onClose(); }}>{t(`ใส่ ${sel.length} ชิ้น`, `Add ${sel.length}`)}</button></>}>
       <div className="space-y-3">
         <ParentSkuPicker value={parent} onChange={setParent} placeholder={t("ค้นรุ่น (Parent SKU)…", "Search a model (Parent SKU)…")} disableCreate />
-        {loading && <div className="text-[13px] text-[#6B6B66]">{t("กำลังโหลด…", "Loading…")}</div>}
-        {err && <div className="text-[13px] text-[#B42318]">{err}</div>}
-        {parent && !loading && !rows.length && !err && <div className="text-[13px] text-[#6B6B66]">{t("รุ่นนี้ยังไม่มี SKU ที่ขายได้", "This model has no sellable SKUs")}</div>}
+        {loading && <div className="text-[13px] text-[var(--ui-text-3)]">{t("กำลังโหลด…", "Loading…")}</div>}
+        {err && <div className="text-[13px] text-[var(--ui-danger-text)]">{err}</div>}
+        {parent && !loading && !rows.length && !err && <div className="text-[13px] text-[var(--ui-text-3)]">{t("รุ่นนี้ยังไม่มี SKU ที่ขายได้", "This model has no sellable SKUs")}</div>}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {rows.map((r) => {
             const have = haveIds.includes(r.id), on = sel.includes(r.id);
             return (
               <button key={r.id} disabled={have} onClick={() => toggle(r.id)}
-                className={`flex items-center gap-2 rounded-lg border p-1.5 text-left disabled:opacity-50 ${on ? "border-[#F26B1D] bg-[#FFF1E8]" : "border-[#E6E5E1] bg-white"}`}>
+                className={`flex items-center gap-2 rounded-lg border p-1.5 text-left disabled:opacity-50 ${on ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)]" : "border-[var(--ui-border-soft)] bg-[var(--ui-panel)]"}`}>
                 {r.image_key
                   // eslint-disable-next-line @next/next/no-img-element
                   ? <img src={r2ImageUrl(r.image_key, 96) ?? ""} alt="" className="h-10 w-10 rounded object-cover" />
-                  : <span className="h-10 w-10 rounded bg-[#E8E6E1]" />}
+                  : <span className="h-10 w-10 rounded bg-[var(--ui-raised)]" />}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[12px] font-medium">{r.code}</span>
-                  <span className="block truncate text-[11px] text-[#6B6B66]">{have ? t("อยู่ในงานแล้ว", "Already added") : `${r.color ?? ""}${r.list_price ? ` · ${baht(r.list_price)}` : ""}`}</span>
+                  <span className="block truncate text-[11px] text-[var(--ui-text-3)]">{have ? t("อยู่ในงานแล้ว", "Already added") : `${r.color ?? ""}${r.list_price ? ` · ${baht(r.list_price)}` : ""}`}</span>
                 </span>
                 {on && <Icon name="check" />}
               </button>

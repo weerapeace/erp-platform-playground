@@ -147,25 +147,25 @@ export function StageOverlay({ width, height, boxes, safe, guides, arrange, layo
         <div className="absolute inset-x-0 top-0" style={{ height: `${z.top * 100}%`, background: "repeating-linear-gradient(45deg,rgba(220,38,38,.22) 0 6px,rgba(220,38,38,.08) 6px 12px)" }} />
         <div className="absolute inset-x-0 bottom-0" style={{ height: `${z.bottom * 100}%`, background: "repeating-linear-gradient(45deg,rgba(220,38,38,.22) 0 6px,rgba(220,38,38,.08) 6px 12px)" }} />
         <div className="absolute right-0" style={{ top: `${z.rightFrom * 100}%`, bottom: `${z.bottom * 100}%`, width: `${z.right * 100}%`, background: "repeating-linear-gradient(45deg,rgba(220,38,38,.22) 0 6px,rgba(220,38,38,.08) 6px 12px)" }} />
-        <div className="absolute bottom-1 left-1 rounded bg-[#B91C1C] px-1.5 py-0.5 text-[10px] text-white">{t("ส่วนที่โดนบัง", "Covered by app")} · {safe === "tiktok" ? "TikTok" : "Reels"}</div>
+        <div className="absolute bottom-1 left-1 rounded bg-[var(--ui-danger-text)] px-1.5 py-0.5 text-[10px] text-white">{t("ส่วนที่โดนบัง", "Covered by app")} · {safe === "tiktok" ? "TikTok" : "Reels"}</div>
       </>}
       {(guides || arrange) && <>
-        <div className="absolute inset-y-0 border-l border-dashed border-[#2563EB]/40" style={{ left: "50%" }} />
-        <div className="absolute inset-x-0 border-t border-dashed border-[#2563EB]/40" style={{ top: "50%" }} />
-        {guides && [1 / 3, 2 / 3].map((f) => <div key={`v${f}`} className="absolute inset-y-0 border-l border-dotted border-[#2563EB]/25" style={{ left: `${f * 100}%` }} />)}
-        {guides && [1 / 3, 2 / 3].map((f) => <div key={`h${f}`} className="absolute inset-x-0 border-t border-dotted border-[#2563EB]/25" style={{ top: `${f * 100}%` }} />)}
+        <div className="absolute inset-y-0 border-l border-dashed border-[var(--ui-info-text)]/40" style={{ left: "50%" }} />
+        <div className="absolute inset-x-0 border-t border-dashed border-[var(--ui-info-text)]/40" style={{ top: "50%" }} />
+        {guides && [1 / 3, 2 / 3].map((f) => <div key={`v${f}`} className="absolute inset-y-0 border-l border-dotted border-[var(--ui-info-text)]/25" style={{ left: `${f * 100}%` }} />)}
+        {guides && [1 / 3, 2 / 3].map((f) => <div key={`h${f}`} className="absolute inset-x-0 border-t border-dotted border-[var(--ui-info-text)]/25" style={{ top: `${f * 100}%` }} />)}
       </>}
-      {snapX != null && <div className="absolute inset-y-0 border-l-2 border-[#F26B1D]" style={{ left: `${snapX * 100}%` }} />}
-      {snapY != null && <div className="absolute inset-x-0 border-t-2 border-[#F26B1D]" style={{ top: `${snapY * 100}%` }} />}
+      {snapX != null && <div className="absolute inset-y-0 border-l-2 border-[var(--ui-accent)]" style={{ left: `${snapX * 100}%` }} />}
+      {snapY != null && <div className="absolute inset-x-0 border-t-2 border-[var(--ui-accent)]" style={{ top: `${snapY * 100}%` }} />}
       {arrange && boxes.filter((b) => b.key !== "subtitle").map((b) => {
         const key = b.key as PromoLockKey;
         const locked = locks.includes(key);
         const bad = unsafeKeys.has(b.key);
         return (
           <div key={b.key} onPointerDown={(e) => down(e, key)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-            className={`pointer-events-auto absolute rounded-md border-2 ${locked ? "cursor-not-allowed border-[#8A8984]" : bad ? "cursor-move border-[#DC2626]" : "cursor-move border-[#2563EB]"} bg-white/5`}
+            className={`pointer-events-auto absolute rounded-md border-2 ${locked ? "cursor-not-allowed border-[var(--ui-muted)]" : bad ? "cursor-move border-[var(--ui-danger-text)]" : "cursor-move border-[var(--ui-info-text)]"} bg-white/5`}
             style={{ left: b.x * width, top: b.y * height, width: Math.max(24, b.w * width), height: Math.max(18, b.h * height), touchAction: "none" }}>
-            <div className={`absolute -top-5 left-0 flex items-center gap-1 whitespace-nowrap rounded px-1 text-[10px] text-white ${locked ? "bg-[#8A8984]" : bad ? "bg-[#DC2626]" : "bg-[#2563EB]"}`}>
+            <div className={`absolute -top-5 left-0 flex items-center gap-1 whitespace-nowrap rounded px-1 text-[10px] text-white ${locked ? "bg-[var(--ui-muted)]" : bad ? "bg-[var(--ui-danger-text)]" : "bg-[var(--ui-info-text)]"}`}>
               {t(...LABEL[b.key])}
               {canEdit && <button onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onToggleLock(key); }} aria-label={locked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} title={locked ? t("ปลดล็อก", "Unlock") : t("ล็อกไม่ให้ลาก", "Lock in place")}>
                 <Icon name={locked ? "lock" : "lock-open"} size={11} />

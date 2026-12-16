@@ -1,5 +1,6 @@
 "use client";
 
+import { useShellCompact } from "@/lib/shell-compact";
 import { shortcutKey } from "@/lib/shortcut-key";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -457,6 +458,9 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
     if (saved === "1" || saved === "0") setNavCollapsed(saved === "1");
     else if (typeof window !== "undefined" && window.innerWidth < 1024) setNavCollapsed(true);   // จอเล็ก → พับให้
   }, []);
+  // หน้าที่ขอจอกว้าง (สตูดิโอวิดีโอ) → พับชั่วคราว ไม่แตะค่าที่ผู้ใช้ตั้ง (lib/shell-compact)
+  const compactReq = useShellCompact();
+  const navFolded = navCollapsed || compactReq;
   const toggleNavCollapsed = () => setNavCollapsed((c) => { const n = !c; localStorage.setItem("nav_collapsed", n ? "1" : "0"); return n; });
   // เมนูแม่ที่กางอยู่ใน sidebar (accordion) — เก็บชุด id
   const [openNav, setOpenNav] = useState<Set<string>>(() => new Set());
@@ -466,7 +470,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
   const onFocusRoute = FOCUS_ROUTES.some((r) => pathname === r || pathname.startsWith(r + "/"));
   const [focus, setFocus] = useState(false);
   useEffect(() => { setFocus(FOCUS_ROUTES.some((r) => pathname === r || pathname.startsWith(r + "/"))); }, [pathname]);
-  const navExpanded = !navCollapsed || navHover;   // กางจริงเมื่อ ไม่พับ หรือ กำลัง hover
+  const navExpanded = !navFolded || navHover;   // กางจริงเมื่อ ไม่พับ หรือ กำลัง hover
   // embed mode — เปิดหน้าในกรอบแอปเดี่ยว (?embed=1) → ซ่อน sidebar/แถบ App ของ shell (กันเมนูซ้อน)
   // "ติดหนึบ": จำโหมด embed ต่อแท็บ (sessionStorage เฉพาะตอนอยู่ใน iframe) → กดลิงก์ในหน้าไปหน้าอื่น
   // ในแอปเดี่ยวแล้ว embed ไม่หลุด (เดิม embed อยู่แค่ url แรก พอ navigate ในกรอบ chrome เต็มโผล่กลับ)
@@ -859,7 +863,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
 
       {/* Sidebar */}
       <aside data-shell-chrome=""
-        onMouseEnter={() => navCollapsed && setNavHover(true)}
+        onMouseEnter={() => navFolded && setNavHover(true)}
         onMouseLeave={() => setNavHover(false)}
         className={`
         ${focus ? "!hidden" : ""}

@@ -14,8 +14,8 @@ import { aiPromoDraft, searchSkus, type AiDraft } from "@/lib/promo-video/client
 import { festivalOf } from "@/lib/promo-video/motions";
 import { PROMO_ASPECTS, PROMO_MAX_ITEMS, type PromoAspect, type PromoTexts } from "@/lib/promo-video/types";
 
-const btnLine = "h-9 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
-const btnMain = "h-9 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
+const btnLine = "h-9 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
+const btnMain = "h-9 rounded-lg bg-[var(--ui-accent)] px-3 text-[13px] font-semibold text-white hover:bg-[var(--ui-accent-hover)] disabled:opacity-40";
 const ENGINES = ["pop", "unbox", "slide"];
 
 export type AppliedDraft = {
@@ -81,35 +81,35 @@ export function AiDraftModal({ open, onClose, brands, defaultBrandId, onApply, a
       <div className="space-y-3 text-[13px]">
         <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={3} autoFocus
           placeholder={t("เช่น โปร 12.12 กระเป๋า Pixie ทุกสี เหลือ 990 จาก 1,290 อยากได้แบบแกะกล่องแล้วโชว์ทีละสี", "e.g. 12.12 sale, Pixie bags in every color, now 990 from 1,290, unbox then show each color")}
-          className="w-full rounded-lg border border-[#DCDBD6] p-2.5" />
-        <select value={brandId ?? ""} onChange={(e) => setBrandId(e.target.value || null)} className="h-9 w-full rounded-lg border border-[#DCDBD6] bg-white px-2" aria-label={t("แบรนด์", "Brand")}>
+          className="w-full rounded-lg border border-[var(--ui-border)] p-2.5" />
+        <select value={brandId ?? ""} onChange={(e) => setBrandId(e.target.value || null)} className="h-9 w-full rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2" aria-label={t("แบรนด์", "Brand")}>
           <option value="">{t("— แบรนด์ (ให้ AI เขียนตามโทน) —", "— Brand (for its tone) —")}</option>
           {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
-        {err && <div className="rounded-lg bg-[#FDECEA] p-2 text-[#9B2C20]">{err}</div>}
+        {err && <div className="rounded-lg bg-[var(--ui-danger-bg)] p-2 text-[var(--ui-danger-text)]">{err}</div>}
         {draft && (
-          <div className="space-y-2 rounded-xl border border-[#E6E5E1] bg-[#FBFAF8] p-3">
+          <div className="space-y-2 rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-page-2)] p-3">
             <div className="font-semibold">{draft.name}</div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[12.5px]">
-              <span className="text-[#6B6B66]">{t("หัวข้อ", "Headline")}</span><span>{tx.title || "-"}</span>
-              <span className="text-[#6B6B66]">{t("ข้อความรอง", "Subheading")}</span><span>{tx.subtitle || "-"}</span>
-              <span className="text-[#6B6B66]">{t("ราคา", "Price")}</span><span>{tx.price || "-"} {tx.old_price ? <s className="text-[#8A8984]">{tx.old_price}</s> : null}</span>
-              <span className="text-[#6B6B66]">{t("ปุ่ม", "CTA")}</span><span>{tx.cta || "-"}</span>
-              <span className="text-[#6B6B66]">{t("ฉาก", "Scenes")}</span><span>{scenes.map((s) => `${({ pop: t("ป๊อปทีละชิ้น", "Pop one by one"), unbox: t("แกะกล่อง", "Unbox"), slide: t("เลื่อนสไลด์", "Slide") } as Record<string, string>)[s.template] ?? s.template}${s.per_item ? t(" (ฉากละชิ้น)", " (per item)") : ""}`).join(" → ") || t("ป๊อปทีละชิ้น", "Pop one by one")}</span>
-              <span className="text-[#6B6B66]">{t("เทศกาล", "Festival")}</span><span>{fest ? t(fest.name, fest.name_en) : "-"}</span>
+              <span className="text-[var(--ui-text-3)]">{t("หัวข้อ", "Headline")}</span><span>{tx.title || "-"}</span>
+              <span className="text-[var(--ui-text-3)]">{t("ข้อความรอง", "Subheading")}</span><span>{tx.subtitle || "-"}</span>
+              <span className="text-[var(--ui-text-3)]">{t("ราคา", "Price")}</span><span>{tx.price || "-"} {tx.old_price ? <s className="text-[var(--ui-muted)]">{tx.old_price}</s> : null}</span>
+              <span className="text-[var(--ui-text-3)]">{t("ปุ่ม", "CTA")}</span><span>{tx.cta || "-"}</span>
+              <span className="text-[var(--ui-text-3)]">{t("ฉาก", "Scenes")}</span><span>{scenes.map((s) => `${({ pop: t("ป๊อปทีละชิ้น", "Pop one by one"), unbox: t("แกะกล่อง", "Unbox"), slide: t("เลื่อนสไลด์", "Slide") } as Record<string, string>)[s.template] ?? s.template}${s.per_item ? t(" (ฉากละชิ้น)", " (per item)") : ""}`).join(" → ") || t("ป๊อปทีละชิ้น", "Pop one by one")}</span>
+              <span className="text-[var(--ui-text-3)]">{t("เทศกาล", "Festival")}</span><span>{fest ? t(fest.name, fest.name_en) : "-"}</span>
             </div>
-            {draft.note && <div className="text-[12px] text-[#6B6B66]">{draft.note}</div>}
+            {draft.note && <div className="text-[12px] text-[var(--ui-text-3)]">{draft.note}</div>}
             <div className="text-[12px] font-semibold">{skus.length ? t(`สินค้าที่ค้นเจอ "${draft.search}" (ติ๊กที่จะใส่)`, `Products found for "${draft.search}" (tick to add)`) : t("ไม่พบสินค้าจากคำค้น — เพิ่มสินค้าเองได้ภายหลัง", "No products found — add them yourself later")}</div>
             <div className="flex flex-wrap gap-1.5">
               {skus.map((s) => {
                 const on = pick.includes(s.id);
                 return (
                   <button key={s.id} onClick={() => setPick((p) => (on ? p.filter((x) => x !== s.id) : p.length >= PROMO_MAX_ITEMS ? p : [...p, s.id]))}
-                    className={`flex items-center gap-1.5 rounded-full border py-0.5 pl-0.5 pr-2 text-[12px] ${on ? "border-[#F26B1D] bg-[#FFF1E8]" : "border-[#DCDBD6] bg-white text-[#8A8984]"}`}>
+                    className={`flex items-center gap-1.5 rounded-full border py-0.5 pl-0.5 pr-2 text-[12px] ${on ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)]" : "border-[var(--ui-border)] bg-[var(--ui-panel)] text-[var(--ui-muted)]"}`}>
                     {s.image_key
                       // eslint-disable-next-line @next/next/no-img-element
                       ? <img src={r2ImageUrl(s.image_key, 64) ?? ""} alt="" className="h-6 w-6 rounded-full object-cover" />
-                      : <span className="h-6 w-6 rounded-full bg-[#E8E6E1]" />}
+                      : <span className="h-6 w-6 rounded-full bg-[var(--ui-raised)]" />}
                     {s.code}{on && <Icon name="check" size={11} />}
                   </button>
                 );

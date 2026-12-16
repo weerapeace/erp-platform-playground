@@ -15,9 +15,9 @@ import { detectBeats, loadMusic, prepareMusicFile } from "@/lib/promo-video/medi
 import { BASE_MOTIONS, FESTIVALS, nextFestival } from "@/lib/promo-video/motions";
 import type { PromoItem, PromoMotion, PromoMusic, PromoTexts } from "@/lib/promo-video/types";
 
-const card = "rounded-xl border border-[#E6E5E1] bg-white";
-const btnSm = "h-8 shrink-0 rounded-md border border-[#DCDBD6] bg-white px-2 text-[12px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
-const btnSmMain = "h-8 shrink-0 rounded-md bg-[#F26B1D] px-2.5 text-[12px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
+const card = "rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]";
+const btnSm = "h-8 shrink-0 rounded-md border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2 text-[12px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
+const btnSmMain = "h-8 shrink-0 rounded-md bg-[var(--ui-accent)] px-2.5 text-[12px] font-semibold text-white hover:bg-[var(--ui-accent-hover)] disabled:opacity-40";
 export const baht = (n: number) => `฿${n.toLocaleString("en-US")}`;
 const numOf = (s: string | number | undefined | null) => { const m = String(s ?? "").replace(/,/g, "").match(/\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
 
@@ -73,17 +73,17 @@ export function ErpPriceBox({ live, items, texts, canEdit, onApply }: {
     onApply({ price: list.length > 1 ? t(`เริ่ม ${baht(list[0])}`, `From ${baht(list[0])}`) : baht(list[0]), old_price: fake.length ? baht(fake[fake.length - 1]) : texts.old_price ?? "" });
   };
   return (
-    <div className="space-y-1.5 rounded-lg bg-[#F6F5F2] p-2 text-[12px]">
+    <div className="space-y-1.5 rounded-lg bg-[var(--ui-page)] p-2 text-[12px]">
       <div className="flex items-center gap-2">
-        <span className="text-[#55534E]">{t("ราคาใน ERP:", "ERP price:")}</span>
-        <span className="font-semibold text-[#1C1C1B]">{live.loading ? "…" : list.length ? list.map(baht).join(" / ") : t("ไม่มีราคา", "no price")}</span>
-        {fake.length > 0 && <span className="text-[#8A8984] line-through">{fake.map(baht).join(" / ")}</span>}
+        <span className="text-[var(--ui-text-2)]">{t("ราคาใน ERP:", "ERP price:")}</span>
+        <span className="font-semibold text-[var(--ui-text)]">{live.loading ? "…" : list.length ? list.map(baht).join(" / ") : t("ไม่มีราคา", "no price")}</span>
+        {fake.length > 0 && <span className="text-[var(--ui-muted)] line-through">{fake.map(baht).join(" / ")}</span>}
         <span className="flex-1" />
         <button className={btnSm} onClick={live.reload} title={t("โหลดใหม่", "Reload")} aria-label={t("โหลดใหม่", "Reload")}><Icon name="refresh" /></button>
         {canEdit && <button className={btnSm} disabled={!list.length} onClick={apply}>{t("ใช้ราคาจาก ERP", "Use ERP price")}</button>}
       </div>
-      {warns.map((w) => <div key={w} className="flex gap-1.5 text-[#9A5B00]"><Icon name="alert-triangle" />{w}</div>)}
-      {out.length > 0 && <div className="flex gap-1.5 text-[#B42318]"><Icon name="alert-triangle" />{t(`หมดสต๊อก: ${out.map((i) => i.code).join(" · ")}`, `Out of stock: ${out.map((i) => i.code).join(" · ")}`)}</div>}
+      {warns.map((w) => <div key={w} className="flex gap-1.5 text-[var(--ui-warn-text)]"><Icon name="alert-triangle" />{w}</div>)}
+      {out.length > 0 && <div className="flex gap-1.5 text-[var(--ui-danger-text)]"><Icon name="alert-triangle" />{t(`หมดสต๊อก: ${out.map((i) => i.code).join(" · ")}`, `Out of stock: ${out.map((i) => i.code).join(" · ")}`)}</div>}
     </div>
   );
 }
@@ -97,20 +97,20 @@ export function MotionSection({ value, engine, custom, canEdit, onChange, onMana
   return (
     <div className={`${card} space-y-2 p-3`}>
       <div className="flex items-center gap-2">
-        <div className="flex-1 text-[13px] font-semibold text-[#1C1C1B]">{t("ท่าโผล่ของสินค้า", "Product entrance")}</div>
+        <div className="flex-1 text-[13px] font-semibold text-[var(--ui-text)]">{t("ท่าโผล่ของสินค้า", "Product entrance")}</div>
         <button className={btnSm} onClick={onManage}><Icon name="layout-grid" /> {t("คลังท่า", "Motion library")}</button>
       </div>
-      {!usable && <div className="text-[11.5px] text-[#8A8984]">{t("ใช้กับเทมเพลต \"ป๊อปทีละชิ้น\" — ฉากนี้ใช้ท่าของเทมเพลตเอง", "Works with the \"Pop one by one\" template — this scene uses its template's motion")}</div>}
+      {!usable && <div className="text-[11.5px] text-[var(--ui-muted)]">{t("ใช้กับเทมเพลต \"ป๊อปทีละชิ้น\" — ฉากนี้ใช้ท่าของเทมเพลตเอง", "Works with the \"Pop one by one\" template — this scene uses its template's motion")}</div>}
       <div className="flex flex-wrap gap-1.5">
         {BASE_MOTIONS.map((m) => {
           const on = (value || "pop") === m.key;
           return <button key={m.key} disabled={!canEdit || !usable} onClick={() => onChange(m.key === "pop" ? null : m.key)}
-            className={`rounded-full border px-2.5 py-1 text-[12px] disabled:opacity-40 ${on ? "border-[#F26B1D] bg-[#FFF1E8] text-[#C4520F]" : "border-[#DCDBD6] bg-white text-[#1C1C1B]"}`}>{t(m.name, m.name_en)}</button>;
+            className={`rounded-full border px-2.5 py-1 text-[12px] disabled:opacity-40 ${on ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)] text-[var(--ui-accent-strong)]" : "border-[var(--ui-border)] bg-[var(--ui-panel)] text-[var(--ui-text)]"}`}>{t(m.name, m.name_en)}</button>;
         })}
         {custom.map((m) => {
           const on = value === `c:${m.id}`;
           return <button key={m.id} disabled={!canEdit || !usable} onClick={() => onChange(`c:${m.id}`)}
-            className={`rounded-full border border-dashed px-2.5 py-1 text-[12px] disabled:opacity-40 ${on ? "border-[#2563EB] bg-[#EEF4FF] text-[#1D4ED8]" : "border-[#9DB7E8] bg-white text-[#1C1C1B]"}`}>{t(m.name, m.name_en || m.name)}</button>;
+            className={`rounded-full border border-dashed px-2.5 py-1 text-[12px] disabled:opacity-40 ${on ? "border-[var(--ui-info-text)] bg-[var(--ui-info-bg)] text-[var(--ui-info-text)]" : "border-[var(--ui-info-border)] bg-[var(--ui-panel)] text-[var(--ui-text)]"}`}>{t(m.name, m.name_en || m.name)}</button>;
         })}
       </div>
     </div>
@@ -125,7 +125,7 @@ export function FestivalSection({ value, canEdit, onPick }: { value: string | nu
   return (
     <div className="space-y-2">
       {next && (
-        <button disabled={!canEdit} onClick={() => onPick(next.pack.key)} className="flex w-full items-center gap-2 rounded-lg bg-[#FFF1E8] px-2.5 py-1.5 text-left text-[12px] text-[#9A4210] disabled:opacity-70">
+        <button disabled={!canEdit} onClick={() => onPick(next.pack.key)} className="flex w-full items-center gap-2 rounded-lg bg-[var(--ui-accent-soft)] px-2.5 py-1.5 text-left text-[12px] text-[var(--ui-accent-strong)] disabled:opacity-70">
           <Icon name="calendar" />
           <span className="flex-1">{next.days === 0
             ? t(`วันนี้ ${next.pack.name} · ใช้ชุดตกแต่ง ${next.pack.name}`, `${next.pack.name_en} is today · use its decoration pack`)
@@ -133,11 +133,11 @@ export function FestivalSection({ value, canEdit, onPick }: { value: string | nu
         </button>
       )}
       <div className="flex flex-wrap gap-1.5">
-        <button disabled={!canEdit} onClick={() => onPick(null)} className={`rounded-full border px-2.5 py-1 text-[12px] ${!value ? "border-[#F26B1D] bg-[#FFF1E8] text-[#C4520F]" : "border-[#DCDBD6] bg-white"}`}>{t("ไม่ใช้ชุดเทศกาล", "No festival")}</button>
+        <button disabled={!canEdit} onClick={() => onPick(null)} className={`rounded-full border px-2.5 py-1 text-[12px] ${!value ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)] text-[var(--ui-accent-strong)]" : "border-[var(--ui-border)] bg-[var(--ui-panel)]"}`}>{t("ไม่ใช้ชุดเทศกาล", "No festival")}</button>
         {order.map((f) => (
           <button key={f.key} disabled={!canEdit} onClick={() => onPick(f.key)}
-            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] ${value === f.key ? "border-[#F26B1D] bg-[#FFF1E8] text-[#C4520F]" : "border-[#DCDBD6] bg-white text-[#1C1C1B]"}`}>
-            <span className="h-3 w-3 rounded-full border border-black/10" style={{ background: `linear-gradient(135deg, ${f.bg} 50%, ${f.accent} 50%)` }} />{t(`ชุดเทศกาล ${f.name}`, `${f.name_en} pack`)}
+            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] ${value === f.key ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)] text-[var(--ui-accent-strong)]" : "border-[var(--ui-border)] bg-[var(--ui-panel)] text-[var(--ui-text)]"}`}>
+            <span className="h-3 w-3 rounded-full border border-[var(--ui-border)]" style={{ background: `linear-gradient(135deg, ${f.bg} 50%, ${f.accent} 50%)` }} />{t(`ชุดเทศกาล ${f.name}`, `${f.name_en} pack`)}
           </button>
         ))}
       </div>
@@ -173,16 +173,16 @@ export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playi
   };
   const ticks = music ? music.beats.map((b) => b - music.offset).filter((x) => x >= 0 && x <= duration) : [];
   return (
-    <div className="mt-2 border-t border-[#EEEDE9] pt-2 text-[12px]">
+    <div className="mt-2 border-t border-[var(--ui-raised)] pt-2 text-[12px]">
       <div className="flex items-center gap-2">
-        <span className="w-24 shrink-0 font-semibold text-[#55534E]">{t("เพลง · ลงจังหวะ", "Music · beat")}</span>
-        <button className="relative h-7 min-w-0 flex-1 overflow-hidden rounded-md border border-[#E6E5E1] bg-[#F7F6F2] text-left" onClick={() => (music ? setOpen((v) => !v) : canEdit && fileRef.current?.click())} disabled={!!busy || (!music && !canEdit)}>
+        <span className="w-24 shrink-0 font-semibold text-[var(--ui-text-2)]">{t("เพลง · ลงจังหวะ", "Music · beat")}</span>
+        <button className="relative h-7 min-w-0 flex-1 overflow-hidden rounded-md border border-[var(--ui-border-soft)] bg-[var(--ui-page)] text-left" onClick={() => (music ? setOpen((v) => !v) : canEdit && fileRef.current?.click())} disabled={!!busy || (!music && !canEdit)}>
           {music ? <>
-            <span className="absolute inset-y-0 left-0 bg-[#EDE8FF]" style={{ width: `${Math.min(100, ((music.duration - music.offset) / Math.max(0.1, duration)) * 100)}%` }} />
-            {ticks.map((b, i) => <span key={i} className="absolute top-1 bottom-1 w-[2px] rounded bg-[#F26B1D]" style={{ left: `${(b / Math.max(0.1, duration)) * 100}%` }} />)}
-            <span className="absolute left-0 top-0 h-full w-[2px] bg-[#1C1C1B]" style={{ left: `${(Math.min(time, duration) / Math.max(0.1, duration)) * 100}%` }} />
-            <span className="relative truncate px-2 leading-7 text-[#1C1C1B]">{music.name}{music.bpm ? ` · ${Math.round(music.bpm)} BPM` : ""}</span>
-          </> : <span className="px-2 leading-7 text-[#8A8984]">{busy ?? (canEdit ? t("+ ใส่เพลง (MP3/M4A/WAV)", "+ Add music (MP3/M4A/WAV)") : t("ไม่มีเพลง", "No music"))}</span>}
+            <span className="absolute inset-y-0 left-0 bg-[var(--ui-ai-bg)]" style={{ width: `${Math.min(100, ((music.duration - music.offset) / Math.max(0.1, duration)) * 100)}%` }} />
+            {ticks.map((b, i) => <span key={i} className="absolute top-1 bottom-1 w-[2px] rounded bg-[var(--ui-accent)]" style={{ left: `${(b / Math.max(0.1, duration)) * 100}%` }} />)}
+            <span className="absolute left-0 top-0 h-full w-[2px] bg-[var(--ui-text)]" style={{ left: `${(Math.min(time, duration) / Math.max(0.1, duration)) * 100}%` }} />
+            <span className="relative truncate px-2 leading-7 text-[var(--ui-text)]">{music.name}{music.bpm ? ` · ${Math.round(music.bpm)} BPM` : ""}</span>
+          </> : <span className="px-2 leading-7 text-[var(--ui-muted)]">{busy ?? (canEdit ? t("+ ใส่เพลง (MP3/M4A/WAV)", "+ Add music (MP3/M4A/WAV)") : t("ไม่มีเพลง", "No music"))}</span>}
         </button>
         {music && canEdit && <button className={btnSm} disabled={!music.beats.length} onClick={onBeatSync} title={t("ความยาวฉาก + จังหวะโผล่ ตามบีท", "Scene lengths + entrances on the beat")}>{t("ลงจังหวะ", "Beat-sync")}</button>}
         <input ref={fileRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(f); }} />
@@ -196,8 +196,8 @@ export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playi
             <input type="range" min={0} max={Math.max(0, music.duration - Math.min(duration, music.duration))} step={0.1} disabled={!canEdit} value={music.offset} onChange={(e) => onChange({ ...music, offset: Number(e.target.value) })} className="flex-1" />
             <span className="w-8 text-right tabular-nums">{music.offset.toFixed(1)}</span></label>
           {canEdit && <button className={btnSm} disabled={!!busy} onClick={() => fileRef.current?.click()}>{t("เปลี่ยนเพลง", "Change")}</button>}
-          {canEdit && <button className={btnSm + " text-[#B42318]"} onClick={() => { const b = music; onChange(null); setOpen(false); toast.undo(t("เอาเพลงออกแล้ว", "Music removed"), () => onChange(b)); }}>{t("เอาเพลงออก", "Remove")}</button>}
-          <span className="w-full text-[11.5px] text-[#8A8984]">{t("ระบบตัดเหลือ 75 วินาทีแรก · ขีดส้ม = จังหวะ · ใช้เพลงที่มีสิทธิ์ใช้เท่านั้น", "We keep the first 75 s · orange ticks = beats · use music you have rights to")}{music.duration - music.offset < duration ? t(" · เพลงสั้นกว่าคลิป ช่วงท้ายจะเงียบ", " · music is shorter than the clip") : ""}</span>
+          {canEdit && <button className={btnSm + " text-[var(--ui-danger-text)]"} onClick={() => { const b = music; onChange(null); setOpen(false); toast.undo(t("เอาเพลงออกแล้ว", "Music removed"), () => onChange(b)); }}>{t("เอาเพลงออก", "Remove")}</button>}
+          <span className="w-full text-[11.5px] text-[var(--ui-muted)]">{t("ระบบตัดเหลือ 75 วินาทีแรก · ขีดส้ม = จังหวะ · ใช้เพลงที่มีสิทธิ์ใช้เท่านั้น", "We keep the first 75 s · orange ticks = beats · use music you have rights to")}{music.duration - music.offset < duration ? t(" · เพลงสั้นกว่าคลิป ช่วงท้ายจะเงียบ", " · music is shorter than the clip") : ""}</span>
         </div>
       )}
     </div>
@@ -255,13 +255,13 @@ export function HeadlineAI({ brandId, texts, items, live, canEdit, onPick }: {
   if (!canEdit) return null;
   return (
     <div className="space-y-1">
-      <button className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-[#CFC4F5] bg-[#F5F2FF] text-[12.5px] font-medium text-[#3F2A9E] hover:bg-[#ECE6FF] disabled:opacity-50" disabled={busy} onClick={run}>
+      <button className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-[var(--ui-ai-border)] bg-[var(--ui-ai-bg)] text-[12.5px] font-medium text-[var(--ui-ai-text)] hover:bg-[var(--ui-ai-bg)] disabled:opacity-50" disabled={busy} onClick={run}>
         <Icon name="sparkles" /> {busy ? t("AI กำลังคิด…", "AI is thinking…") : t("AI คิดหัวข้อให้ 5 แบบ", "AI: 5 headline ideas")}
       </button>
-      {!brandId && heads.length === 0 && <div className="text-[11px] text-[#8A8984]">{t("เลือกแบรนด์ที่แถบบน AI จะเขียนตามโทนแบรนด์", "Pick a brand in the top bar so AI matches its tone")}</div>}
+      {!brandId && heads.length === 0 && <div className="text-[11px] text-[var(--ui-muted)]">{t("เลือกแบรนด์ที่แถบบน AI จะเขียนตามโทนแบรนด์", "Pick a brand in the top bar so AI matches its tone")}</div>}
       {heads.map((h) => (
         <button key={h} onClick={() => { const before = texts.title ?? ""; onPick(h); toast.undo(t("เปลี่ยนหัวข้อแล้ว", "Headline changed"), () => onPick(before)); }}
-          className="block w-full rounded-md border border-[#E6E5E1] bg-[#FBFAF8] px-2 py-1 text-left text-[12.5px] hover:border-[#F26B1D]">{h}</button>
+          className="block w-full rounded-md border border-[var(--ui-border-soft)] bg-[var(--ui-page-2)] px-2 py-1 text-left text-[12.5px] hover:border-[var(--ui-accent)]">{h}</button>
       ))}
     </div>
   );
@@ -286,13 +286,13 @@ export function CaptionBox({ brandId, caption, texts, items, canEdit, onCaption 
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2">
-        <div className="flex-1 text-[12px] font-semibold text-[#55534E]">{t("แคปชัน + แฮชแท็ก (AI ร่างให้)", "Caption + hashtags (AI draft)")}</div>
+        <div className="flex-1 text-[12px] font-semibold text-[var(--ui-text-2)]">{t("แคปชัน + แฮชแท็ก (AI ร่างให้)", "Caption + hashtags (AI draft)")}</div>
         {canEdit && <button className={btnSm} disabled={busy} onClick={run}><Icon name="sparkles" /> {busy ? t("กำลังเขียน…", "Writing…") : caption ? t("ร่างใหม่", "Redraft") : t("ให้ AI ร่าง", "Draft with AI")}</button>}
         {caption && <button className={btnSm} onClick={() => { void navigator.clipboard?.writeText(caption); toast.success(t("คัดลอกแล้ว", "Copied")); }} aria-label={t("คัดลอก", "Copy")}><Icon name="copy" /></button>}
       </div>
       <textarea value={caption} disabled={!canEdit} onChange={(e) => onCaption(e.target.value)} rows={4}
         placeholder={t("แคปชันโพสต์ — ใช้ตอนสร้างโพสต์จากคลิปนี้ · AI เขียนตามโทนแบรนด์ที่เลือกไว้", "Post caption — used when creating a post from this clip · AI follows the selected brand's tone")}
-        className="w-full rounded-md border border-[#DCDBD6] p-2 text-[12.5px]" />
+        className="w-full rounded-md border border-[var(--ui-border)] p-2 text-[12.5px]" />
     </div>
   );
 }

@@ -1079,6 +1079,22 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ป้ายสถานะ (ร่าง/อนุมัติ/ไม่อนุมัติ) — ห้ามใช้ blue-*/violet-* เพราะจะเปลี่ยนตามธีม · เว็บร้าน (storefront) มีระบบธีมของตัวเอง (lib/website-theme)",
   },
   {
+    key: "ui-mode", label: "โหมดสว่าง / มืด (ตัวแปรสี --ui-* + ปุ่มสลับ จำรายคน)", code: "useUiMode · useUiDarkScope · UiModeToggle", category: "system",
+    source: { path: "lib/ui-mode", names: ["useUiMode", "useUiDarkScope"] },
+    what: "ตัวแปรสี --ui-* (สว่าง = โทนอุ่นเดิม · มืด = น้ำเงินกลางคืน) ใน app/ui-mode.css · useUiMode(area) จำ สว่าง/มืด/ตามเครื่อง รายคนใน user_ui_prefs key ui_mode · useUiDarkScope(dark) ตั้ง <html data-ui-mode=dark> ขณะหน้าเปิด → ป๊อปอัป/เมนูข้าง/แถบบน/ช่องกรอกที่ยังใช้สีขาว-เทาของ tailwind มืดตาม · ปุ่มสลับ components/ui-mode-toggle",
+    when: "หน้าที่อยากมีโหมดมืด (เริ่มที่สตูดิโอวิดีโอ) → ใช้สี bg-[var(--ui-panel)] / text-[var(--ui-text)] ฯลฯ + วาง UiModeToggle + เรียก useUiDarkScope · ทำโหมดมืดทั้ง ERP ภายหลัง = area \"erp\" ที่เชลล์",
+    notWhen: "สีในวิดีโอ/รูป/ใบพิมพ์ที่ส่งออก (ต้องเป็นสีจริง) · สีหลักของแบรนด์/แอป → ธีมกลาง erp-theme · เว็บร้าน → lib/website-theme",
+    doc: "ui-mode.md",
+  },
+  {
+    key: "shell-compact", label: "ขอยุบเมนูข้างชั่วคราว (หน้าจอกว้าง)", code: "useShellCompactRequest", category: "system",
+    source: { path: "lib/shell-compact", names: ["useShellCompactRequest", "useShellCompact"] },
+    what: "หน้าที่เรียก useShellCompactRequest() → เชลล์พับเมนูข้างเหลือไอคอน (เอาเมาส์วางยังกางได้) โดยไม่แตะค่าพับ/กางที่ผู้ใช้ตั้งเอง · ออกจากหน้า = กลับเหมือนเดิม",
+    when: "หน้าทำงานที่ต้องการพื้นที่กว้าง (ตัวแต่งวิดีโอ · กระดาน) แต่ยังอยากให้เข้าเมนูได้",
+    notWhen: "อยากซ่อนเมนูทั้งหมด → FOCUS_ROUTES ในเชลล์ · แอปเดี่ยว/embed มีวิธีของตัวเอง",
+    doc: "ui-mode.md",
+  },
+  {
     key: "erp-theme-config", label: "ค่าตั้งธีม 9 หมวด + ธีมสำเร็จรูป + เช็กสีอ่านยาก", code: "lib/erp-theme-config", category: "system",
     source: { path: "lib/erp-theme-config" },
     what: "normalizeThemeConfig (กรองค่าธีมให้ครบ/อยู่ในช่วง · รวมเอฟเฟกต์/ขอบ/เงาจาก lib/erp-theme-fx) · THEME_PRESETS 8 ชุด · themeIssues + autoFixContrast (เตือน/แก้สีอ่านยาก) · paletteFromPixels (ดูดสีจากรูป) · mobileLiteConfig (โหมดเบามือถือ) · themeCssVars (ตัวแปร CSS ทั้งชุด) · ข้อมูลอยู่ตาราง erp_themes / erp_theme_versions ผ่าน /api/themes",

@@ -16,7 +16,7 @@ import { aiPromoCheck, type AiCheck } from "@/lib/promo-video/client";
 import type { PromoAspect, PromoTexts } from "@/lib/promo-video/types";
 
 export type PromoCheck = { key: string; ok: boolean; text: string; detail?: string; fix?: () => void | Promise<void>; fixLabel?: string };
-const btnSm = "h-7 shrink-0 rounded-md border border-[#DCDBD6] bg-white px-2 text-[12px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
+const btnSm = "h-7 shrink-0 rounded-md border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2 text-[12px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
 
 export function CheckPanel({ checks, scenes, aspect, texts, aiItems, brandId, compact }: {
   checks: PromoCheck[]; scenes: PromoScene[]; aspect: PromoAspect; texts: PromoTexts;
@@ -45,27 +45,27 @@ export function CheckPanel({ checks, scenes, aspect, texts, aiItems, brandId, co
   return (
     <div className="space-y-2 text-[13px]">
       <div className="flex items-center gap-2">
-        <span className="flex-1 text-[12.5px] text-[#55534E]">{t(`ผ่าน ${good.length} · ควรแก้ ${bad.length + aiIssues.length}`, `${good.length} passed · ${bad.length + aiIssues.length} to fix`)}</span>
+        <span className="flex-1 text-[12.5px] text-[var(--ui-text-2)]">{t(`ผ่าน ${good.length} · ควรแก้ ${bad.length + aiIssues.length}`, `${good.length} passed · ${bad.length + aiIssues.length} to fix`)}</span>
         {canFixAll && <button className={btnSm} disabled={!!fixing} onClick={fixAll}>{t("แก้ให้ทั้งหมด", "Fix all")}</button>}
-        <button className="h-7 rounded-md border border-[#CFC4F5] bg-[#F5F2FF] px-2 text-[12px] font-medium text-[#3F2A9E] disabled:opacity-50" disabled={ai.busy || !scenes.some((s) => s.items.length)} onClick={runAi}>
+        <button className="h-7 rounded-md border border-[var(--ui-ai-border)] bg-[var(--ui-ai-bg)] px-2 text-[12px] font-medium text-[var(--ui-ai-text)] disabled:opacity-50" disabled={ai.busy || !scenes.some((s) => s.items.length)} onClick={runAi}>
           <Icon name="sparkles" /> {ai.busy ? t("AI กำลังดูคลิป…", "AI is watching…") : ai.res ? t("ให้ AI ดูอีกครั้ง", "Ask AI again") : t("ให้ AI ดูภาพในคลิป", "Let AI look at the clip")}
         </button>
       </div>
       {bad.map((c) => (
-        <div key={c.key} className="flex items-start gap-2 rounded-lg border border-[#F3D48A] bg-[#FFF8E6] p-2 text-[#7A5A00]">
+        <div key={c.key} className="flex items-start gap-2 rounded-lg border border-[var(--ui-warn-border)] bg-[var(--ui-warn-bg)] p-2 text-[var(--ui-warn-text)]">
           <Icon name="alert-triangle" />
           <div className="min-w-0 flex-1"><div className="font-medium">{c.text}</div>{c.detail && !compact && <div className="text-[12px] opacity-90">{c.detail}</div>}</div>
           {c.fix && <button className={btnSm} disabled={!!fixing} onClick={() => void fix(c)}>{fixing === c.key ? "…" : c.fixLabel ?? t("แก้ให้", "Fix")}</button>}
         </div>
       ))}
       {aiIssues.map((x, i) => (
-        <div key={`ai${i}`} className={`flex items-start gap-2 rounded-lg border p-2 ${x.level === "block" ? "border-[#F5B5B5] bg-[#FEF2F2] text-[#991B1B]" : "border-[#E3D7FB] bg-[#F8F5FF] text-[#3F2A9E]"}`}>
+        <div key={`ai${i}`} className={`flex items-start gap-2 rounded-lg border p-2 ${x.level === "block" ? "border-[var(--ui-danger-border)] bg-[var(--ui-danger-bg)] text-[var(--ui-danger-text)]" : "border-[var(--ui-ai-bg)] bg-[var(--ui-ai-bg)] text-[var(--ui-ai-text)]"}`}>
           <Icon name="sparkles" /><div className="min-w-0 flex-1">{x.frame ? t(`ฉาก ${x.frame}: `, `Scene ${x.frame}: `) : ""}{x.text}</div>
         </div>
       ))}
-      {ai.res && !aiIssues.length && <div className="flex items-center gap-2 rounded-lg bg-[#F8F5FF] p-2 text-[#3F2A9E]"><Icon name="sparkles" />{ai.res.summary || t("AI ไม่เจอปัญหาในภาพ", "AI found no issues")}</div>}
+      {ai.res && !aiIssues.length && <div className="flex items-center gap-2 rounded-lg bg-[var(--ui-ai-bg)] p-2 text-[var(--ui-ai-text)]"><Icon name="sparkles" />{ai.res.summary || t("AI ไม่เจอปัญหาในภาพ", "AI found no issues")}</div>}
       {good.map((c) => (
-        <div key={c.key} className="flex items-start gap-2 px-2 text-[#1E6B41]"><Icon name="check" /><div><span>{c.text}</span>{c.detail && !compact && <span className="text-[12px] text-[#4F7A60]"> · {c.detail}</span>}</div></div>
+        <div key={c.key} className="flex items-start gap-2 px-2 text-[var(--ui-ok-text)]"><Icon name="check" /><div><span>{c.text}</span>{c.detail && !compact && <span className="text-[12px] text-[var(--ui-ok-text)]"> · {c.detail}</span>}</div></div>
       ))}
     </div>
   );
@@ -75,7 +75,7 @@ export function CheckModal({ open, onClose, ...rest }: { open: boolean; onClose:
   const t = useT();
   return (
     <ERPModal open={open} onClose={onClose} title={t("AI ตรวจคลิปก่อนส่งออก", "AI check before export")} size="md"
-      footer={<button className="h-9 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px]" onClick={onClose}>{t("ปิด", "Close")}</button>}>
+      footer={<button className="h-9 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px]" onClick={onClose}>{t("ปิด", "Close")}</button>}>
       <CheckPanel {...rest} />
     </ERPModal>
   );

@@ -28,8 +28,8 @@ import { PROMO_ASPECTS, type PromoAspect, type PromoMusic, type PromoTexts } fro
 const ContentCreateModal = dynamic(() => import("@/app/tasks/content/content-create-modal").then((m) => m.ContentCreateModal), { ssr: false });
 const ContentDrawer = dynamic(() => import("@/app/tasks/content/content-drawer").then((m) => m.ContentDrawer), { ssr: false });
 
-const btnLine = "h-9 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
-const btnMain = "h-9 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
+const btnLine = "h-9 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
+const btnMain = "h-9 rounded-lg bg-[var(--ui-accent)] px-3 text-[13px] font-semibold text-white hover:bg-[var(--ui-accent-hover)] disabled:opacity-40";
 export const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "promo-video";
 const ASPECT_LABEL: Record<PromoAspect, [string, string]> = { "9:16": ["TikTok / Reels", "TikTok / Reels"], "4:5": ["ฟีด IG / FB", "IG / FB feed"], "1:1": ["สี่เหลี่ยม", "Square"], "16:9": ["แนวนอน YouTube", "Landscape"] };
 
@@ -144,26 +144,26 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
           : <><button className={btnLine} onClick={close}>{t("ปิด", "Close")}</button>
             <button className={btnMain} onClick={start} disabled={!supported || loading || !hasItems || (!download && !toAlbum)}>
               <Icon name="download" /> {phase === "done" ? t("ส่งออกอีกครั้ง", "Export again") : t(`เริ่มส่งออก (ได้ ${pick.length} ไฟล์)`, `Export (${pick.length} file${pick.length > 1 ? "s" : ""})`)}</button></>}>
-        <div className="space-y-3 text-[13px] text-[#1C1C1B]">
+        <div className="space-y-3 text-[13px] text-[var(--ui-text)]">
           <div>
-            <div className="mb-1 text-[12px] font-semibold text-[#55534E]">{t("ขนาดคลิป (ทำพร้อมกันได้)", "Clip sizes (made together)")}</div>
+            <div className="mb-1 text-[12px] font-semibold text-[var(--ui-text-2)]">{t("ขนาดคลิป (ทำพร้อมกันได้)", "Clip sizes (made together)")}</div>
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {PROMO_ASPECTS.map((a) => {
                 const on = pick.includes(a); const [W, H] = ASPECT_SIZE[a];
                 return (
                   <button key={a} disabled={phase === "rec"} onClick={() => toggleSize(a)}
-                    className={`rounded-lg border p-2 text-left ${on ? "border-[#F26B1D] bg-[#FFF1E8]" : "border-[#E6E5E1] bg-white"}`}>
+                    className={`rounded-lg border p-2 text-left ${on ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)]" : "border-[var(--ui-border-soft)] bg-[var(--ui-panel)]"}`}>
                     <div className="flex items-center gap-1 font-semibold">{on && <Icon name="check" size={12} />}{a}</div>
-                    <div className="text-[11px] text-[#6B6B66]">{t(...ASPECT_LABEL[a])} · {W}×{H}</div>
+                    <div className="text-[11px] text-[var(--ui-text-3)]">{t(...ASPECT_LABEL[a])} · {W}×{H}</div>
                   </button>
                 );
               })}
             </div>
-            <div className="mt-1 text-[11.5px] text-[#6B6B66]">{t(`ยาว ${duration.toFixed(1)} วิ · ${scenes.length} ฉาก · ไฟล์ ${willMp4 ? "MP4" : "WebM"}${music ? " + เพลง" : ""} · ใช้เวลาประมาณ ${Math.ceil(duration * pick.length)} วิ`, `${duration.toFixed(1)} s · ${scenes.length} scenes · ${willMp4 ? "MP4" : "WebM"}${music ? " + music" : ""} · about ${Math.ceil(duration * pick.length)} s to make`)}</div>
+            <div className="mt-1 text-[11.5px] text-[var(--ui-text-3)]">{t(`ยาว ${duration.toFixed(1)} วิ · ${scenes.length} ฉาก · ไฟล์ ${willMp4 ? "MP4" : "WebM"}${music ? " + เพลง" : ""} · ใช้เวลาประมาณ ${Math.ceil(duration * pick.length)} วิ`, `${duration.toFixed(1)} s · ${scenes.length} scenes · ${willMp4 ? "MP4" : "WebM"}${music ? " + music" : ""} · about ${Math.ceil(duration * pick.length)} s to make`)}</div>
           </div>
 
-          <div className="space-y-1.5 rounded-lg border border-[#E6E5E1] p-2.5">
-            <div className="text-[12px] font-semibold text-[#55534E]">{t("ส่งไปที่", "Send to")}</div>
+          <div className="space-y-1.5 rounded-lg border border-[var(--ui-border-soft)] p-2.5">
+            <div className="text-[12px] font-semibold text-[var(--ui-text-2)]">{t("ส่งไปที่", "Send to")}</div>
             <label className="flex items-center gap-2"><input type="checkbox" checked={download} onChange={(e) => setDownload(e.target.checked)} />{t("ดาวน์โหลดลงเครื่อง", "Download to this device")}</label>
             {canAlbum ? (
               <>
@@ -173,44 +173,44 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
                     noneLabel={t("— เลือกอัลบั้ม —", "— Pick an album —")} createPermission="assets.upload"
                     onCreate={async (nm) => { const a = await createContentAlbum({ name: nm }); setAlbums((l) => [a, ...l]); return a.id; }} />
                 )}
-                {autoAlbum && !albumId && <div className="text-[11.5px] text-[#9A5B00]">{t("เลือกหรือสร้างอัลบั้มก่อน — งานนี้จะจำอัลบั้มไว้ ครั้งหน้าเข้าอัตโนมัติ", "Pick or create an album — this project remembers it next time")}</div>}
+                {autoAlbum && !albumId && <div className="text-[11.5px] text-[var(--ui-warn-text)]">{t("เลือกหรือสร้างอัลบั้มก่อน — งานนี้จะจำอัลบั้มไว้ ครั้งหน้าเข้าอัตโนมัติ", "Pick or create an album — this project remembers it next time")}</div>}
               </>
-            ) : <div className="text-[11.5px] text-[#8A8984]">{t("ส่งเข้าอัลบั้มต้องมีสิทธิ์อัปไฟล์คลัง (assets.upload)", "Sending to an album needs the assets.upload permission")}</div>}
+            ) : <div className="text-[11.5px] text-[var(--ui-muted)]">{t("ส่งเข้าอัลบั้มต้องมีสิทธิ์อัปไฟล์คลัง (assets.upload)", "Sending to an album needs the assets.upload permission")}</div>}
             {canAlbum && can("tasks.edit") && (
               <>
                 <label className={`flex items-center gap-2 ${toAlbum ? "" : "opacity-50"}`}><input type="checkbox" disabled={!toAlbum} checked={queue && toAlbum} onChange={(e) => setQueue(e.target.checked)} />{t("คิวโพสต์ Facebook / Instagram (สร้างโพสต์จากไฟล์ในอัลบั้ม)", "Facebook / Instagram post queue (post from the album files)")}</label>
                 {queue && toAlbum && (
                   <label className="flex flex-wrap items-center gap-2 pl-6 text-[12.5px]">{t("ตั้งเวลาโพสต์", "Post time")}
-                    <input type="datetime-local" value={postAt} onChange={(e) => setPostAt(e.target.value)} className="h-8 rounded-md border border-[#DCDBD6] px-2" />
-                    <span className="text-[11.5px] text-[#8A8984]">{t("ว่าง = ตั้งในหน้าสร้างโพสต์ · ลงปฏิทินคอนเทนต์", "Empty = set it in the post form · goes to the content calendar")}</span>
+                    <input type="datetime-local" value={postAt} onChange={(e) => setPostAt(e.target.value)} className="h-8 rounded-md border border-[var(--ui-border)] px-2" />
+                    <span className="text-[11.5px] text-[var(--ui-muted)]">{t("ว่าง = ตั้งในหน้าสร้างโพสต์ · ลงปฏิทินคอนเทนต์", "Empty = set it in the post form · goes to the content calendar")}</span>
                   </label>
                 )}
               </>
             )}
           </div>
 
-          <div className="rounded-lg border border-[#E6E5E1] p-2.5">
+          <div className="rounded-lg border border-[var(--ui-border-soft)] p-2.5">
             <CaptionBox brandId={brandId} caption={caption} texts={texts} items={aiItems} canEdit={canEdit} onCaption={onCaption} />
           </div>
 
-          <div className="space-y-1.5 rounded-lg border border-[#E6E5E1] p-2.5">
-            <div className="text-[12px] font-semibold text-[#55534E]">{t("ตรวจก่อนส่งออก", "Check before export")}</div>
+          <div className="space-y-1.5 rounded-lg border border-[var(--ui-border-soft)] p-2.5">
+            <div className="text-[12px] font-semibold text-[var(--ui-text-2)]">{t("ตรวจก่อนส่งออก", "Check before export")}</div>
             <CheckPanel compact checks={checks} scenes={scenes} aspect={aspect} texts={texts} aiItems={aiItems} brandId={brandId} />
           </div>
 
-          {!supported && <div className="rounded-lg bg-[#FDECEA] p-2 text-[#9B2C20]">{t("เบราว์เซอร์นี้อัดวิดีโอไม่ได้ ลองเปิดด้วย Chrome หรือ Edge", "This browser can't record video. Try Chrome or Edge.")}</div>}
-          {loading && <div className="text-[#6B6B66]">{t("รอรูปสินค้าโหลดให้ครบก่อน…", "Waiting for product photos to load…")}</div>}
+          {!supported && <div className="rounded-lg bg-[var(--ui-danger-bg)] p-2 text-[var(--ui-danger-text)]">{t("เบราว์เซอร์นี้อัดวิดีโอไม่ได้ ลองเปิดด้วย Chrome หรือ Edge", "This browser can't record video. Try Chrome or Edge.")}</div>}
+          {loading && <div className="text-[var(--ui-text-3)]">{t("รอรูปสินค้าโหลดให้ครบก่อน…", "Waiting for product photos to load…")}</div>}
           {phase === "rec" && (
             <div>
-              <div className="mb-1 text-[#55534E]">{t(`กำลังอัดขนาด ${pick[step.i]} (${step.i + 1}/${step.n}) — ห้ามปิดหน้านี้`, `Recording ${pick[step.i]} (${step.i + 1}/${step.n}) — keep this page open`)} {pct}%</div>
-              <div className="h-2 overflow-hidden rounded-full bg-[#ECEAE5]"><div className="h-full bg-[#F26B1D] transition-[width]" style={{ width: `${pct}%` }} /></div>
+              <div className="mb-1 text-[var(--ui-text-2)]">{t(`กำลังอัดขนาด ${pick[step.i]} (${step.i + 1}/${step.n}) — ห้ามปิดหน้านี้`, `Recording ${pick[step.i]} (${step.i + 1}/${step.n}) — keep this page open`)} {pct}%</div>
+              <div className="h-2 overflow-hidden rounded-full bg-[var(--ui-raised)]"><div className="h-full bg-[var(--ui-accent)] transition-[width]" style={{ width: `${pct}%` }} /></div>
             </div>
           )}
           {phase === "done" && files.length > 0 && (
-            <div className="space-y-2 rounded-lg bg-[#E8F6EE] p-2.5 text-[#1E6B41]">
+            <div className="space-y-2 rounded-lg bg-[var(--ui-ok-bg)] p-2.5 text-[var(--ui-ok-text)]">
               <div>{t(`เสร็จ ${files.length} ไฟล์`, `${files.length} file(s) done`)} · {files.map((f) => `${f.aspect} (${(f.file.size / 1048576).toFixed(1)} MB)`).join(" · ")}</div>
               {!download && <div className="flex flex-wrap gap-1.5">{files.map((f) => <button key={f.aspect} className={btnLine + " h-8"} onClick={() => downloadBlob(f.file, f.file.name)}><Icon name="download" /> {f.aspect}</button>)}</div>}
-              {toAlbum && uploaded === "uploading" && <div className="text-[#55534E]">{t("กำลังอัปเข้าอัลบั้ม (ดูความคืบหน้ามุมขวาล่าง · ปิดหน้าต่างนี้ได้)", "Uploading to the album (progress at bottom right · you can close this)")}</div>}
+              {toAlbum && uploaded === "uploading" && <div className="text-[var(--ui-text-2)]">{t("กำลังอัปเข้าอัลบั้ม (ดูความคืบหน้ามุมขวาล่าง · ปิดหน้าต่างนี้ได้)", "Uploading to the album (progress at bottom right · you can close this)")}</div>}
               {!toAlbum && canAlbum && albumId && uploaded === "no" && <button className={btnLine + " h-8"} onClick={() => sendToAlbum(files)}>{t("ส่งเข้าอัลบั้มที่ผูกไว้", "Send to the linked album")}</button>}
               {uploaded === "done" && can("tasks.edit") && (
                 <button className={btnMain} onClick={() => void openPost()}><Icon name="plus" /> {t("สร้างโพสต์ + ตั้งเวลาโพสต์ FB/IG", "Create post + schedule FB/IG")}</button>

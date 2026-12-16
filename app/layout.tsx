@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "./ui-mode.css";
 import { AuthProvider } from "@/components/auth";
 import { ToastProvider } from "@/components/toast";
 import { LanguageProvider } from "@/components/i18n";

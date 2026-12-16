@@ -10,6 +10,8 @@
  *   ข้อมูลฉากเก็บใน scenes (ว่าง = ฉากเดียวจาก template_key — งานจากระยะ 1) · ตำแหน่ง/ล็อก/พื้นที่ปลอดภัย เก็บใน options
  *   บันทึกอัตโนมัติ (~1 วิ) · ลบฉาก/เอาสินค้าออก/ทำฉากละสินค้า ย้อนกลับได้จากแจ้งเตือนมุมจอ
  */
+import { UiModeToggle } from "@/components/ui-mode-toggle";
+import { useShellCompactRequest } from "@/lib/shell-compact";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
@@ -46,10 +48,10 @@ import { CheckModal, type PromoCheck } from "./check-panel";
 import { BatchModal } from "./batch-modal";
 import { RecordHistoryDrawer } from "@/components/activity-feed/record-history-drawer";
 
-const btnLine = "h-9 shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
-const btnMain = "h-9 shrink-0 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
-const tool = (on: boolean) => `h-8 shrink-0 rounded-md border px-2 text-[12px] ${on ? "border-[#2563EB] bg-[#EEF4FF] text-[#1D4ED8]" : "border-[#DCDBD6] bg-white text-[#1C1C1B] hover:bg-[#F6F5F2]"} disabled:opacity-40`;
-const card = "rounded-xl border border-[#E6E5E1] bg-white";
+const btnLine = "h-9 shrink-0 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
+const btnMain = "h-9 shrink-0 rounded-lg bg-[var(--ui-accent)] px-3 text-[13px] font-semibold text-white hover:bg-[var(--ui-accent-hover)] disabled:opacity-40";
+const tool = (on: boolean) => `h-8 shrink-0 rounded-md border px-2 text-[12px] ${on ? "border-[var(--ui-info-text)] bg-[var(--ui-info-bg)] text-[var(--ui-info-text)]" : "border-[var(--ui-border)] bg-[var(--ui-panel)] text-[var(--ui-text)] hover:bg-[var(--ui-page)]"} disabled:opacity-40`;
+const card = "rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]";
 const newId = () => Math.random().toString(36).slice(2, 10);
 
 export const FALLBACK_TEMPLATES: PromoTemplate[] = [
@@ -90,6 +92,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [libOpen, setLibOpen] = useState(false);
   const [cutAll, setCutAll] = useState<string | null>(null);
   const { can } = useAuth();
+  useShellCompactRequest();   // ยุบเมนูข้างตอนแต่งวิดีโอ ให้จอกว้าง (ออกจากหน้า = กลับเหมือนเดิม)
   const pending = useRef<Partial<PromoProject>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** สำเนาล่าสุดของงาน — งานที่ใช้เวลานาน (ตัดพื้น · อัปโหลดเพลง · แก้ให้ทั้งหมด) ต้องต่อจากค่าล่าสุด ไม่ใช่ค่าตอนกด */
@@ -397,20 +400,21 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
 
   /* ── ส่วนประกอบ (ใช้ทั้ง PC และมือถือ) ── */
   const header = (
-    <div className="flex items-center gap-2 border-b border-[#E6E5E1] bg-white px-3 py-2">
+    <div className="flex items-center gap-2 border-b border-[var(--ui-border-soft)] bg-[var(--ui-panel)] px-3 py-2">
       <Link href="/marketing/promo-video" className={btnLine + " flex items-center"} aria-label={t("กลับ", "Back")}><Icon name="arrow-left" /></Link>
       <input value={p.name} disabled={!canEdit} onChange={(e) => change({ name: e.target.value })} onBlur={() => { if (!p.name.trim()) change({ name: t("งานไม่มีชื่อ", "Untitled") }); }}
-        className="h-9 min-w-0 flex-1 rounded-lg border border-transparent px-2 text-[15px] font-semibold text-[#1C1C1B] hover:border-[#DCDBD6] focus:border-[#DCDBD6]" />
-      <span className={`hidden shrink-0 text-[12px] sm:inline ${save === "error" ? "text-[#C0392B]" : "text-[#8A8984]"}`}>{saveLabel}</span>
-      <select value={p.aspect} disabled={!canEdit} onChange={(e) => change({ aspect: e.target.value as PromoAspect })} className="h-9 shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-2 text-[13px]" aria-label={t("ขนาด", "Size")}>
+        className="h-9 min-w-0 flex-1 rounded-lg border border-transparent px-2 text-[15px] font-semibold text-[var(--ui-text)] hover:border-[var(--ui-border)] focus:border-[var(--ui-border)]" />
+      <span className={`hidden shrink-0 text-[12px] sm:inline ${save === "error" ? "text-[var(--ui-danger-text)]" : "text-[var(--ui-muted)]"}`}>{saveLabel}</span>
+      <select value={p.aspect} disabled={!canEdit} onChange={(e) => change({ aspect: e.target.value as PromoAspect })} className="h-9 shrink-0 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2 text-[13px]" aria-label={t("ขนาด", "Size")}>
         {PROMO_ASPECTS.map((a) => <option key={a} value={a}>{a}</option>)}
       </select>
-      <select value={brandId ?? ""} disabled={!canEdit} onChange={(e) => setOpt({ brandId: e.target.value || null })} className="hidden h-9 max-w-[160px] shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-2 text-[13px] md:block" aria-label={t("แบรนด์", "Brand")}>
+      <select value={brandId ?? ""} disabled={!canEdit} onChange={(e) => setOpt({ brandId: e.target.value || null })} className="hidden h-9 max-w-[160px] shrink-0 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2 text-[13px] md:block" aria-label={t("แบรนด์", "Brand")}>
         <option value="">{t("แบรนด์: —", "Brand: —")}</option>
         {brands.map((b) => <option key={b.id} value={b.id}>{t(`แบรนด์: ${b.name}`, `Brand: ${b.name}`)}</option>)}
       </select>
 
-      <button className={btnLine} onClick={() => setCheckOpen(true)} disabled={!p.items.length} title={t("ตรวจด้วย AI", "AI check")}><Icon name="sparkles" /><span className="hidden lg:inline"> {t("ตรวจด้วย AI", "AI check")}</span>{checks.some((c) => !c.ok) && <span className="ml-1 rounded-full bg-[#F26B1D] px-1.5 text-[11px] text-white">{checks.filter((c) => !c.ok).length}</span>}</button>
+      <button className={btnLine} onClick={() => setCheckOpen(true)} disabled={!p.items.length} title={t("ตรวจด้วย AI", "AI check")}><Icon name="sparkles" /><span className="hidden lg:inline"> {t("ตรวจด้วย AI", "AI check")}</span>{checks.some((c) => !c.ok) && <span className="ml-1 rounded-full bg-[var(--ui-accent)] px-1.5 text-[11px] text-white">{checks.filter((c) => !c.ok).length}</span>}</button>
+      <UiModeToggle area="promo-video" className={btnLine} />
       <button className={btnLine} onClick={() => setHistoryOpen(true)} title={t("ประวัติการแก้", "Edit history")} aria-label={t("ประวัติการแก้", "Edit history")}><Icon name="history" /><span className="hidden xl:inline"> {t("ประวัติ", "History")}</span></button>
       {canEdit && <button className={btnLine} onClick={() => setBatchOpen(true)} disabled={!p.items.length} title={t("ทำหลายคลิป", "Make many clips")}><Icon name="stack-2" /><span className="hidden lg:inline"> {t("ทำหลายคลิป", "Many clips")}</span></button>}
       {isDesk && <button className={btnMain} onClick={() => setExportOpen(true)} disabled={!p.items.length}><Icon name="download" /> {t("ส่งออก MP4", "Export MP4")}</button>}
@@ -418,35 +422,35 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   );
 
   const basket = (
-    <div className="flex items-center gap-2 overflow-x-auto border-b border-[#E6E5E1] bg-[#FBFAF8] px-3 py-2">
-      <span className="shrink-0 text-[12px] font-semibold text-[#55534E]">{t("ของในงานนี้", "In this video")}</span>
+    <div className="flex items-center gap-2 overflow-x-auto border-b border-[var(--ui-border-soft)] bg-[var(--ui-page-2)] px-3 py-2">
+      <span className="shrink-0 text-[12px] font-semibold text-[var(--ui-text-2)]">{t("ของในงานนี้", "In this video")}</span>
       {p.items.map((it, i) => {
         const s = byId[it.sku_id];
         const dot = s?.transparent === true ? "#2E9E5B" : s?.transparent === false ? (needsPng ? "#E0A100" : "#B3B1AB") : "#D1D0CB";
         const dotTitle = s?.transparent === true ? t("PNG พื้นใส", "Transparent PNG") : s?.transparent === false ? t("รูปมีพื้นหลัง", "Has a background") : t("กำลังตรวจรูป", "Checking image");
         return (
-          <div key={it.sku_id} className={`group flex shrink-0 items-center gap-1.5 rounded-full border bg-white py-1 pl-1 pr-2 ${isOutOfStock(live, it) ? "border-[#F5B5B5]" : "border-[#DCDBD6]"}`} title={`${it.code} · ${it.name}`}>
+          <div key={it.sku_id} className={`group flex shrink-0 items-center gap-1.5 rounded-full border bg-[var(--ui-panel)] py-1 pl-1 pr-2 ${isOutOfStock(live, it) ? "border-[var(--ui-danger-border)]" : "border-[var(--ui-border)]"}`} title={`${it.code} · ${it.name}`}>
             <button className="flex items-center gap-1.5" onClick={() => setItemOpen(it.sku_id)} aria-label={t(`จัดการ ${it.code}`, `Manage ${it.code}`)}>
               {it.image_key
                 // eslint-disable-next-line @next/next/no-img-element
                 ? <img src={r2ImageUrl(it.cutout_key || it.image_key, 64) ?? ""} alt="" className="h-6 w-6 rounded-full object-cover" />
-                : <span className="h-6 w-6 rounded-full bg-[#E8E6E1]" />}
-              <span className="whitespace-nowrap text-[12px] text-[#1C1C1B]">{it.code}</span>
-              {isOutOfStock(live, it) && <span className="whitespace-nowrap rounded bg-[#FDECEA] px-1 text-[10.5px] font-semibold text-[#B42318]">{t("หมดสต๊อก", "Out of stock")}</span>}
+                : <span className="h-6 w-6 rounded-full bg-[var(--ui-raised)]" />}
+              <span className="whitespace-nowrap text-[12px] text-[var(--ui-text)]">{it.code}</span>
+              {isOutOfStock(live, it) && <span className="whitespace-nowrap rounded bg-[var(--ui-danger-bg)] px-1 text-[10.5px] font-semibold text-[var(--ui-danger-text)]">{t("หมดสต๊อก", "Out of stock")}</span>}
             </button>
             <span className="h-2 w-2 rounded-full" style={{ background: dot }} title={dotTitle} />
             {canEdit && <>
-              <button className={`${isDesk ? "hidden group-hover:inline" : "inline px-0.5"} text-[#8A8984] hover:text-[#1C1C1B]`} onClick={() => moveItem(i, -1)} aria-label={t("เลื่อนซ้าย", "Move left")}><Icon name="chevron-right" className="rotate-180" /></button>
-              <button className={`${isDesk ? "hidden group-hover:inline" : "inline px-0.5"} text-[#8A8984] hover:text-[#1C1C1B]`} onClick={() => moveItem(i, 1)} aria-label={t("เลื่อนขวา", "Move right")}><Icon name="chevron-right" /></button>
-              <button className="text-[#8A8984] hover:text-[#C0392B]" onClick={() => removeItem(i)} aria-label={t("เอาออก", "Remove")}><Icon name="x" /></button>
+              <button className={`${isDesk ? "hidden group-hover:inline" : "inline px-0.5"} text-[var(--ui-muted)] hover:text-[var(--ui-text)]`} onClick={() => moveItem(i, -1)} aria-label={t("เลื่อนซ้าย", "Move left")}><Icon name="chevron-right" className="rotate-180" /></button>
+              <button className={`${isDesk ? "hidden group-hover:inline" : "inline px-0.5"} text-[var(--ui-muted)] hover:text-[var(--ui-text)]`} onClick={() => moveItem(i, 1)} aria-label={t("เลื่อนขวา", "Move right")}><Icon name="chevron-right" /></button>
+              <button className="text-[var(--ui-muted)] hover:text-[var(--ui-danger-text)]" onClick={() => removeItem(i)} aria-label={t("เอาออก", "Remove")}><Icon name="x" /></button>
             </>}
           </div>
         );
       })}
       {canEdit && p.items.length < PROMO_MAX_ITEMS && <button className={btnLine + " rounded-full"} onClick={() => setPickOpen(true)}><Icon name="plus" /> {t("เพิ่มสินค้า", "Add products")}</button>}
       {canEdit && p.items.length < PROMO_MAX_ITEMS && <button className={btnLine + " rounded-full"} onClick={() => setWholeOpen(true)}><Icon name="plus" /> {t("ใส่ทั้งรุ่น", "Whole model")}</button>}
-      {p.items.length > 0 && <span className="shrink-0 whitespace-nowrap pl-1 text-[11px] text-[#8A8984]">{t("แตะรูป = จัดการ", "Tap = manage")}</span>}
-      {!p.items.length && <span className="whitespace-nowrap text-[12px] text-[#8A8984]">{t("ยังไม่มีสินค้า — กด \"เพิ่มสินค้า\"", "No products yet — press \"Add products\"")}</span>}
+      {p.items.length > 0 && <span className="shrink-0 whitespace-nowrap pl-1 text-[11px] text-[var(--ui-muted)]">{t("แตะรูป = จัดการ", "Tap = manage")}</span>}
+      {!p.items.length && <span className="whitespace-nowrap text-[12px] text-[var(--ui-muted)]">{t("ยังไม่มีสินค้า — กด \"เพิ่มสินค้า\"", "No products yet — press \"Add products\"")}</span>}
     </div>
   );
 
@@ -456,9 +460,9 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         const on = x.key === curData?.template_key;
         return (
           <button key={x.key} disabled={!canEdit} onClick={() => patchScene(cur, { template_key: x.key, timing: undefined })}
-            className={`shrink-0 overflow-hidden rounded-lg border text-left ${on ? "border-[#F26B1D] ring-2 ring-[#F26B1D]/30" : "border-[#E6E5E1] hover:border-[#BDBBB5]"}`}>
+            className={`shrink-0 overflow-hidden rounded-lg border text-left ${on ? "border-[var(--ui-accent)] ring-2 ring-[var(--ui-accent)]/30" : "border-[var(--ui-border-soft)] hover:border-[var(--ui-border-strong)]"}`}>
             {!mini && curScene && <PromoStage scenes={[{ ...curScene, engine: x.engine, timing: undefined, duration: undefined }]} aspect={p.aspect} width={96} quality={0.2} />}
-            <div className={`truncate px-2 py-1 text-[12px] ${on ? "font-semibold text-[#C4520F]" : "text-[#1C1C1B]"}`}>{tplName(x)}</div>
+            <div className={`truncate px-2 py-1 text-[12px] ${on ? "font-semibold text-[var(--ui-accent-strong)]" : "text-[var(--ui-text)]"}`}>{tplName(x)}</div>
           </button>
         );
       })}
@@ -466,10 +470,10 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   );
 
   const aiBox = canEdit && can("ai.caption") ? (
-    <div className="space-y-1.5 rounded-xl border border-[#CFC4F5] bg-[#F5F2FF] p-2.5">
-      <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#3F2A9E]"><Icon name="sparkles" /> {t("ให้ AI ทำคลิปจากประโยคเดียว", "AI: a clip from one sentence")}</div>
-      <textarea value={aiPrompt} onChange={(e) => setAiPrompt(e.target.value)} rows={2} placeholder={t("เช่น โปร 12.12 กระเป๋า Pixie ทุกสี เหลือ 990", "e.g. 12.12 sale, Pixie bags every color, 990")} className="w-full rounded-md border border-[#DCD3FA] bg-white p-1.5 text-[12.5px]" />
-      <button className="h-8 w-full rounded-md bg-[#5B3FD9] text-[12.5px] font-semibold text-white hover:bg-[#4C33C2] disabled:opacity-40" disabled={!aiPrompt.trim()} onClick={() => setAiOpen(true)}>{t("ทำร่างให้ดู", "Draft it")}</button>
+    <div className="space-y-1.5 rounded-xl border border-[var(--ui-ai-border)] bg-[var(--ui-ai-bg)] p-2.5">
+      <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--ui-ai-text)]"><Icon name="sparkles" /> {t("ให้ AI ทำคลิปจากประโยคเดียว", "AI: a clip from one sentence")}</div>
+      <textarea value={aiPrompt} onChange={(e) => setAiPrompt(e.target.value)} rows={2} placeholder={t("เช่น โปร 12.12 กระเป๋า Pixie ทุกสี เหลือ 990", "e.g. 12.12 sale, Pixie bags every color, 990")} className="w-full rounded-md border border-[var(--ui-ai-border)] bg-[var(--ui-panel)] p-1.5 text-[12.5px]" />
+      <button className="h-8 w-full rounded-md bg-[var(--ui-ai-fill)] text-[12.5px] font-semibold text-white hover:opacity-90 disabled:opacity-40" disabled={!aiPrompt.trim()} onClick={() => setAiOpen(true)}>{t("ทำร่างให้ดู", "Draft it")}</button>
     </div>
   ) : null;
   const festival = <FestivalSection value={p.options.festival} canEdit={canEdit} onPick={pickFestival} />;
@@ -479,7 +483,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const tools = (
     <div className="flex flex-wrap items-center justify-center gap-1.5">
       <button className={tool(false)} onClick={() => setPlaying((v) => !v)} aria-label={playing ? t("หยุด", "Pause") : t("เล่น", "Play")}><Icon name={playing ? "player-pause" : "player-play"} /></button>
-      <span className="w-24 text-center text-[12px] tabular-nums text-[#6B6B66]">{Math.min(time, duration).toFixed(1)} / {duration.toFixed(1)} {t("วิ", "s")}</span>
+      <span className="w-24 text-center text-[12px] tabular-nums text-[var(--ui-text-3)]">{Math.min(time, duration).toFixed(1)} / {duration.toFixed(1)} {t("วิ", "s")}</span>
       <button className={tool(!!safePf)} onClick={cycleSafe} disabled={!is916 || !canEdit} title={is916 ? t("กดสลับ: ปิด → TikTok → Reels", "Tap to switch: off → TikTok → Reels") : t("ใช้กับขนาด 9:16", "For 9:16 only")}>
         <Icon name="shield-check" /> {t("พื้นที่ปลอดภัย", "Safe zone")}{safePf ? `: ${safePf === "tiktok" ? "TikTok" : "Reels"}` : ""}
       </button>
@@ -490,7 +494,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   );
   const stage = (
     <div className="flex flex-col items-center gap-2">
-      <div className="relative rounded-xl border border-[#E6E5E1] bg-white" style={{ width: stageW + 2 }}>
+      <div className="relative rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]" style={{ width: stageW + 2 }}>
         <div className="relative overflow-hidden rounded-xl">
           <PromoStage scenes={scenes} aspect={p.aspect} width={stageW} playing={playing} time={time} onTime={setTime} onBoxes={setBoxes} />
         </div>
@@ -501,13 +505,13 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       </div>
       {tools}
       {unsafe.length > 0 && (
-        <div className="flex max-w-[560px] flex-wrap items-center gap-2 rounded-lg border border-[#F5B5B5] bg-[#FEF2F2] px-3 py-2 text-[12.5px] text-[#991B1B]">
+        <div className="flex max-w-[560px] flex-wrap items-center gap-2 rounded-lg border border-[var(--ui-danger-border)] bg-[var(--ui-danger-bg)] px-3 py-2 text-[12.5px] text-[var(--ui-danger-text)]">
           <Icon name="alert-triangle" />
           <span>{t("โดนปุ่ม/แคปชันของแอปบัง:", "Covered by app buttons/caption:")} {[...unsafeKeys].map((k) => labelOf[k]).join(" · ")}</span>
-          {canEdit && <button className="rounded-md border border-[#F5B5B5] bg-white px-2 py-0.5 text-[12px]" onClick={fixUnsafe}>{t("ย้ายเข้าที่ปลอดภัย", "Move to safe area")}</button>}
+          {canEdit && <button className="rounded-md border border-[var(--ui-danger-border)] bg-[var(--ui-panel)] px-2 py-0.5 text-[12px]" onClick={fixUnsafe}>{t("ย้ายเข้าที่ปลอดภัย", "Move to safe area")}</button>}
         </div>
       )}
-      {arrange && <div className="text-[11.5px] text-[#6B6B66]">{t("ลากกรอบเพื่อย้าย · ดูดเข้าเส้นกลาง/ขอบพื้นที่ปลอดภัย · แม่กุญแจ = ล็อก · ตำแหน่งใช้กับทุกฉาก", "Drag boxes to move · snaps to center and safe edges · lock icon = lock · positions apply to all scenes")}</div>}
+      {arrange && <div className="text-[11.5px] text-[var(--ui-text-3)]">{t("ลากกรอบเพื่อย้าย · ดูดเข้าเส้นกลาง/ขอบพื้นที่ปลอดภัย · แม่กุญแจ = ล็อก · ตำแหน่งใช้กับทุกฉาก", "Drag boxes to move · snaps to center and safe edges · lock icon = lock · positions apply to all scenes")}</div>}
     </div>
   );
 
@@ -522,31 +526,31 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
 
   const field = (k: keyof PromoTexts, label: string, ph: string) => (
     <label className="block">
-      <span className="text-[12px] text-[#55534E]">{label}</span>
+      <span className="text-[12px] text-[var(--ui-text-2)]">{label}</span>
       <input value={p.texts[k] ?? ""} disabled={!canEdit} onChange={(e) => setTexts(k, e.target.value)} placeholder={ph}
-        className="mt-0.5 h-9 w-full rounded-lg border border-[#DCDBD6] px-2.5 text-[14px]" />
+        className="mt-0.5 h-9 w-full rounded-lg border border-[var(--ui-border)] px-2.5 text-[14px]" />
     </label>
   );
   const sceneIds = curData?.item_ids ?? p.items.map((x) => x.sku_id);
   const panel = (
     <div className="space-y-3">
       {needsPng && opaque.length > 0 && (
-        <div className="rounded-lg border border-[#F3D48A] bg-[#FFF8E6] p-3 text-[12.5px] text-[#7A5A00]">
+        <div className="rounded-lg border border-[var(--ui-warn-border)] bg-[var(--ui-warn-bg)] p-3 text-[12.5px] text-[var(--ui-warn-text)]">
           <div className="font-semibold">{t(`รูป ${opaque.length} ชิ้นยังมีพื้นหลัง`, `${opaque.length} images still have a background`)}</div>
           <div className="mt-0.5">{t("เทมเพลตนี้วางสินค้าลอยบนพื้น ควรใช้ PNG พื้นใส — ตอนนี้ระบบวางบนการ์ดขาวให้ก่อน", "This template floats products, so a transparent PNG looks best. For now they sit on a white card.")}</div>
           <div className="mt-1 text-[11.5px]">{opaque.map((it) => it.code).join(" · ")}</div>
-          {canEdit && opaqueAll.length > 0 && <button className="mt-2 rounded-md border border-[#E8C66A] bg-white px-2 py-1 text-[12px] font-medium" disabled={!!cutAll} onClick={() => void cutAllOpaque(opaqueAll)}><Icon name="scissors" /> {cutAll ?? t("ลบพื้นให้ทุกชิ้น", "Remove all backgrounds")}</button>}
+          {canEdit && opaqueAll.length > 0 && <button className="mt-2 rounded-md border border-[var(--ui-warn-border)] bg-[var(--ui-panel)] px-2 py-1 text-[12px] font-medium" disabled={!!cutAll} onClick={() => void cutAllOpaque(opaqueAll)}><Icon name="scissors" /> {cutAll ?? t("ลบพื้นให้ทุกชิ้น", "Remove all backgrounds")}</button>}
         </div>
       )}
       {p.items.length > 0 && (
         <div className={`${card} p-3`}>
-          <div className="mb-1.5 text-[13px] font-semibold text-[#1C1C1B]">{t(`สินค้าในฉาก ${cur + 1}`, `Products in scene ${cur + 1}`)}</div>
+          <div className="mb-1.5 text-[13px] font-semibold text-[var(--ui-text)]">{t(`สินค้าในฉาก ${cur + 1}`, `Products in scene ${cur + 1}`)}</div>
           <div className="flex flex-wrap gap-1.5">
             {p.items.map((it) => {
               const on = sceneIds.includes(it.sku_id);
               return (
                 <button key={it.sku_id} disabled={!canEdit} onClick={() => toggleSceneItem(it.sku_id)}
-                  className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] ${on ? "border-[#F26B1D] bg-[#FFF1E8] text-[#C4520F]" : "border-[#DCDBD6] bg-white text-[#8A8984]"}`}>
+                  className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] ${on ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)] text-[var(--ui-accent-strong)]" : "border-[var(--ui-border)] bg-[var(--ui-panel)] text-[var(--ui-muted)]"}`}>
                   <Icon name={on ? "check" : "plus"} size={11} /> {it.code}
                 </button>
               );
@@ -556,7 +560,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       )}
       {curData && <MotionSection value={curData.motion} engine={curScene?.engine ?? "pop"} custom={motions} canEdit={canEdit} onChange={(k) => patchScene(cur, { motion: k })} onManage={() => setLibOpen(true)} />}
       <div className={`${card} space-y-2 p-3`}>
-        <div className="text-[13px] font-semibold text-[#1C1C1B]">{t("ข้อความ (ทุกฉาก)", "Text (all scenes)")}</div>
+        <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t("ข้อความ (ทุกฉาก)", "Text (all scenes)")}</div>
         {field("title", t("หัวข้อ", "Headline"), t("ลดแรง 12.12", "12.12 big sale"))}
         {can("ai.caption") && <HeadlineAI brandId={brandId} texts={p.texts} items={p.items} live={live} canEdit={canEdit} onPick={(h) => setTexts("title", h)} />}
         {field("subtitle", t("ข้อความรอง", "Subheading"), t("กระเป๋า Pixie ทุกสี", "Pixie bags, every color"))}
@@ -568,12 +572,12 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         {field("cta", t("ปุ่มชวนซื้อ", "Call to action"), t("สั่งซื้อเลย", "Shop now"))}
       </div>
       <div className={`${card} space-y-2 p-3`}>
-        <div className="text-[13px] font-semibold text-[#1C1C1B]">{t("สี", "Colors")}</div>
-        <div className="flex items-center gap-3 text-[12px] text-[#55534E]">
-          <label className="flex items-center gap-1.5">{t("พื้น", "Background")}<input type="color" disabled={!canEdit} value={p.options.bg || "#F6E7DC"} onChange={(e) => setOpt({ bg: e.target.value })} className="h-8 w-10 rounded border border-[#DCDBD6]" /></label>
-          <label className="flex items-center gap-1.5">{t("สีเน้น", "Accent")}<input type="color" disabled={!canEdit} value={p.options.accent || "#F26B1D"} onChange={(e) => setOpt({ accent: e.target.value })} className="h-8 w-10 rounded border border-[#DCDBD6]" /></label>
+        <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t("สี", "Colors")}</div>
+        <div className="flex items-center gap-3 text-[12px] text-[var(--ui-text-2)]">
+          <label className="flex items-center gap-1.5">{t("พื้น", "Background")}<input type="color" disabled={!canEdit} value={p.options.bg || "#F6E7DC"} onChange={(e) => setOpt({ bg: e.target.value })} className="h-8 w-10 rounded border border-[var(--ui-border)]" /></label>
+          <label className="flex items-center gap-1.5">{t("สีเน้น", "Accent")}<input type="color" disabled={!canEdit} value={p.options.accent || "#F26B1D"} onChange={(e) => setOpt({ accent: e.target.value })} className="h-8 w-10 rounded border border-[var(--ui-border)]" /></label>
         </div>
-        <label className="flex items-center gap-2 text-[12.5px] text-[#1C1C1B]">
+        <label className="flex items-center gap-2 text-[12.5px] text-[var(--ui-text)]">
           <input type="checkbox" disabled={!canEdit} checked={!!p.options.card} onChange={(e) => setOpt({ card: e.target.checked })} />
           {t("วางสินค้าบนการ์ดขาวทุกชิ้น", "Put every product on a white card")}
         </label>
@@ -606,13 +610,13 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
 
   if (isDesk) {
     return (
-      <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[#F6F5F2]">
+      <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[var(--ui-page)]">
         {header}{basket}
         <div className="grid flex-1 grid-cols-[232px_minmax(0,1fr)_300px] gap-4 p-4">
           <div className="space-y-2">
             {aiBox}
             {festival}
-            <div className="text-[13px] font-semibold text-[#1C1C1B]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
+            <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
             {templateList(false)}
           </div>
           <div className="min-w-0 space-y-3">
@@ -626,14 +630,14 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     );
   }
   return (
-    <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[#F6F5F2] pb-20">
+    <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[var(--ui-page)] pb-20">
       {header}
       <div className="p-4">{stage}</div>
       <div className="px-3">{timeline}</div>
-      <div className="px-3 pt-2 text-[12px] font-semibold text-[#55534E]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
+      <div className="px-3 pt-2 text-[12px] font-semibold text-[var(--ui-text-2)]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
       {templateList(true)}
       <div className="space-y-2 px-3 pb-2">
-        <select value={brandId ?? ""} disabled={!canEdit} onChange={(e) => setOpt({ brandId: e.target.value || null })} className="h-9 w-full rounded-lg border border-[#DCDBD6] bg-white px-2 text-[13px] md:hidden" aria-label={t("แบรนด์", "Brand")}>
+        <select value={brandId ?? ""} disabled={!canEdit} onChange={(e) => setOpt({ brandId: e.target.value || null })} className="h-9 w-full rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2 text-[13px] md:hidden" aria-label={t("แบรนด์", "Brand")}>
           <option value="">{t("แบรนด์: —", "Brand: —")}</option>
           {brands.map((b) => <option key={b.id} value={b.id}>{t(`แบรนด์: ${b.name}`, `Brand: ${b.name}`)}</option>)}
         </select>
@@ -641,7 +645,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       </div>
       {basket}
       <div className="p-3">{panel}</div>
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#E6E5E1] bg-white p-3">
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--ui-border-soft)] bg-[var(--ui-panel)] p-3">
         <button className={btnMain + " h-11 w-full"} onClick={() => setExportOpen(true)} disabled={!p.items.length}><Icon name="download" /> {t("ส่งออกวิดีโอ", "Export video")}</button>
       </div>
       {picker}{exporter}

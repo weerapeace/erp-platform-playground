@@ -18,9 +18,9 @@ import type { SceneItem } from "@/lib/promo-video/render";
 import type { PromoItem, PromoTexts } from "@/lib/promo-video/types";
 import { baht, isOutOfStock, type ErpLive } from "./panels";
 
-const btnLine = "h-9 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
-const btnMain = "h-9 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
-const checker = { backgroundImage: "linear-gradient(45deg,#E8E6E1 25%,transparent 25%,transparent 75%,#E8E6E1 75%),linear-gradient(45deg,#E8E6E1 25%,transparent 25%,transparent 75%,#E8E6E1 75%)", backgroundSize: "16px 16px", backgroundPosition: "0 0,8px 8px" };
+const btnLine = "h-9 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
+const btnMain = "h-9 rounded-lg bg-[var(--ui-accent)] px-3 text-[13px] font-semibold text-white hover:bg-[var(--ui-accent-hover)] disabled:opacity-40";
+const checker = { backgroundImage: "linear-gradient(45deg,var(--ui-raised) 25%,transparent 25%,transparent 75%,var(--ui-raised) 75%),linear-gradient(45deg,var(--ui-raised) 25%,transparent 25%,transparent 75%,var(--ui-raised) 75%)", backgroundSize: "16px 16px", backgroundPosition: "0 0,8px 8px" };
 const numOf = (s: string | undefined) => { const m = (s ?? "").replace(/,/g, "").match(/\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
 
 /** ตัดพื้นรูปสินค้า 1 ชิ้น → r2 key ของรูปใหม่ (ใช้ร่วม: หน้าต่างสินค้า · ปุ่ม "ตัดพื้นให้ทุกชิ้น") */
@@ -79,18 +79,18 @@ export function ItemModal({ item, loaded, live, texts, canEdit, onClose, onChang
   return (
     <ERPModal open onClose={onClose} title={`${item.code}`} description={item.name} size="md" closeOnBackdrop={!busy}
       footer={<>
-        {canEdit && <button className={btnLine + " mr-auto text-[#B42318]"} onClick={() => { onRemove(); onClose(); }}><Icon name="trash" /> {t("เอาออกจากงาน", "Remove from video")}</button>}
+        {canEdit && <button className={btnLine + " mr-auto text-[var(--ui-danger-text)]"} onClick={() => { onRemove(); onClose(); }}><Icon name="trash" /> {t("เอาออกจากงาน", "Remove from video")}</button>}
         <button className={btnMain} onClick={onClose}>{t("เสร็จ", "Done")}</button>
       </>}>
       <div className="grid gap-4 text-[13px] sm:grid-cols-[200px_minmax(0,1fr)]">
         <div className="space-y-2">
-          <div className="flex aspect-square items-center justify-center overflow-hidden rounded-xl border border-[#E6E5E1]" style={checker}>
+          <div className="flex aspect-square items-center justify-center overflow-hidden rounded-xl border border-[var(--ui-border-soft)]" style={checker}>
             {key
               // eslint-disable-next-line @next/next/no-img-element
               ? <img src={r2ImageUrl(key, 480) ?? ""} alt="" className="max-h-full max-w-full object-contain" />
-              : <span className="text-[#8A8984]">{t("ไม่มีรูป", "No image")}</span>}
+              : <span className="text-[var(--ui-muted)]">{t("ไม่มีรูป", "No image")}</span>}
           </div>
-          <div className={`text-[12px] ${transparent ? "text-[#1E6B41]" : transparent === false ? "text-[#9A5B00]" : "text-[#8A8984]"}`}>
+          <div className={`text-[12px] ${transparent ? "text-[var(--ui-ok-text)]" : transparent === false ? "text-[var(--ui-warn-text)]" : "text-[var(--ui-muted)]"}`}>
             {transparent ? t("✓ พื้นใส — สินค้าลอยสวย", "✓ Transparent — floats nicely") : transparent === false ? t("รูปนี้มีพื้นหลังทึบ สินค้าจะไม่ลอยสวย ใช้ PNG พื้นใส หรือให้ระบบลบพื้นให้", "This photo has a solid background. Use a transparent PNG or let us remove it.") : t("กำลังตรวจรูป…", "Checking image…")}
           </div>
           {canEdit && (
@@ -99,26 +99,26 @@ export function ItemModal({ item, loaded, live, texts, canEdit, onClose, onChang
               {item.cutout_key && <button className={btnLine} disabled={!!busy} onClick={original}><Icon name="arrow-back-up" /> {t("ใช้รูปเดิม (ย้อนกลับ)", "Use original (undo)")}</button>}
               <button className={btnLine} disabled={!!busy} onClick={() => fileRef.current?.click()}><Icon name="upload" /> {t("อัปโหลด PNG เอง", "Upload my PNG")}</button>
               <input ref={fileRef} type="file" accept="image/png,image/webp" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); }} />
-              {busy && <div className="text-[12px] text-[#6B6B66]">{busy}</div>}
+              {busy && <div className="text-[12px] text-[var(--ui-text-3)]">{busy}</div>}
             </div>
           )}
         </div>
         <div className="space-y-3">
           <label className="block">
-            <span className="text-[12px] text-[#55534E]">{t("ชื่อที่โชว์ในวิดีโอ", "Name shown in the video")}</span>
-            <input value={item.name} disabled={!canEdit} onChange={(e) => onChange({ name: e.target.value })} className="mt-0.5 h-9 w-full rounded-lg border border-[#DCDBD6] px-2.5" />
+            <span className="text-[12px] text-[var(--ui-text-2)]">{t("ชื่อที่โชว์ในวิดีโอ", "Name shown in the video")}</span>
+            <input value={item.name} disabled={!canEdit} onChange={(e) => onChange({ name: e.target.value })} className="mt-0.5 h-9 w-full rounded-lg border border-[var(--ui-border)] px-2.5" />
           </label>
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-lg border border-[#E6E5E1] p-2">
-              <div className="flex items-center gap-1.5 text-[12px] text-[#55534E]">{t("ราคาเดิม", "Full price")}<span className="rounded bg-[#E7F1FF] px-1.5 text-[10.5px] text-[#1D4ED8]">{t("จาก ERP", "from ERP")}</span></div>
+            <div className="rounded-lg border border-[var(--ui-border-soft)] p-2">
+              <div className="flex items-center gap-1.5 text-[12px] text-[var(--ui-text-2)]">{t("ราคาเดิม", "Full price")}<span className="rounded bg-[var(--ui-info-bg)] px-1.5 text-[10.5px] text-[var(--ui-info-text)]">{t("จาก ERP", "from ERP")}</span></div>
               <div className="text-[15px] font-semibold">{live.loading ? "…" : erp?.fake_price ? baht(erp.fake_price) : "-"}</div>
-              {erp?.fake_price && clipO != null && clipO !== erp.fake_price && <div className="text-[11.5px] text-[#9A5B00]">{t(`ในคลิปเขียน ${baht(clipO)}`, `Clip says ${baht(clipO)}`)}</div>}
+              {erp?.fake_price && clipO != null && clipO !== erp.fake_price && <div className="text-[11.5px] text-[var(--ui-warn-text)]">{t(`ในคลิปเขียน ${baht(clipO)}`, `Clip says ${baht(clipO)}`)}</div>}
             </div>
-            <div className="rounded-lg border border-[#E6E5E1] p-2">
-              <div className="flex items-center gap-1.5 text-[12px] text-[#55534E]">{t("ราคาขาย", "Selling price")}<span className="rounded bg-[#E7F1FF] px-1.5 text-[10.5px] text-[#1D4ED8]">{t("จาก ERP", "from ERP")}</span></div>
+            <div className="rounded-lg border border-[var(--ui-border-soft)] p-2">
+              <div className="flex items-center gap-1.5 text-[12px] text-[var(--ui-text-2)]">{t("ราคาขาย", "Selling price")}<span className="rounded bg-[var(--ui-info-bg)] px-1.5 text-[10.5px] text-[var(--ui-info-text)]">{t("จาก ERP", "from ERP")}</span></div>
               <div className="text-[15px] font-semibold">{live.loading ? "…" : erp?.list_price ? baht(erp.list_price) : "-"}</div>
-              {priceOk === true && <div className="text-[11.5px] text-[#1E6B41]">{t("✓ ตรงกับราคาในคลิป", "✓ Matches the clip price")}</div>}
-              {priceOk === false && <div className="text-[11.5px] text-[#9A5B00]">{t(`ในคลิปเขียน ${baht(clipP!)}`, `Clip says ${baht(clipP!)}`)}</div>}
+              {priceOk === true && <div className="text-[11.5px] text-[var(--ui-ok-text)]">{t("✓ ตรงกับราคาในคลิป", "✓ Matches the clip price")}</div>}
+              {priceOk === false && <div className="text-[11.5px] text-[var(--ui-warn-text)]">{t(`ในคลิปเขียน ${baht(clipP!)}`, `Clip says ${baht(clipP!)}`)}</div>}
             </div>
           </div>
           {canEdit && erp?.list_price ? (
@@ -126,10 +126,10 @@ export function ItemModal({ item, loaded, live, texts, canEdit, onClose, onChang
               {t("ใช้ราคานี้ในคลิป", "Use this price in the clip")}
             </button>
           ) : null}
-          <div className={`rounded-lg p-2 text-[12.5px] ${out ? "bg-[#FDECEA] text-[#9B2C20]" : "bg-[#F6F5F2] text-[#55534E]"}`}>
+          <div className={`rounded-lg p-2 text-[12.5px] ${out ? "bg-[var(--ui-danger-bg)] text-[var(--ui-danger-text)]" : "bg-[var(--ui-page)] text-[var(--ui-text-2)]"}`}>
             {!st ? t("ยังไม่มีข้อมูลสต๊อก", "No stock data yet") : out ? t(`หมดสต๊อก (พร้อมขาย ${st.available})`, `Out of stock (available ${st.available})`) : t(`พร้อมขาย ${st.available.toLocaleString()} ชิ้น`, `${st.available.toLocaleString()} available`)}
           </div>
-          <div className="text-[11.5px] text-[#8A8984]">{t("รูปที่ตัดพื้นเก็บเฉพาะในงานวิดีโอนี้ — รูปสินค้าในระบบไม่เปลี่ยน", "The cut-out is stored for this video only — the product photo in the ERP is unchanged")}</div>
+          <div className="text-[11.5px] text-[var(--ui-muted)]">{t("รูปที่ตัดพื้นเก็บเฉพาะในงานวิดีโอนี้ — รูปสินค้าในระบบไม่เปลี่ยน", "The cut-out is stored for this video only — the product photo in the ERP is unchanged")}</div>
         </div>
       </div>
     </ERPModal>
