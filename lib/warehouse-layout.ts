@@ -2085,6 +2085,36 @@ export function countBinHref(code: string, countId: string | null, warehouseId?:
   return `/inventory/count?${q.toString()}`;
 }
 
+/**
+ * อ่านสิ่งที่สแกน/พิมพ์ว่าเป็น "ช่องเก็บ" ไหม (คู่กับ countBinHref · ป้ายที่ระบบพิมพ์เอง)
+ *   - QR ใบนับชั้นวาง  …/inventory/count?…&loc=A-2F-R-03-1-1   → { kind: "bin", code }
+ *   - QR ป้ายชั้นวาง/ตู้ …/inventory/layout?rack=<id>           → { kind: "holder", id }
+ *   - รหัสช่องตรง ๆ (ตึก-ชั้น-ที่เก็บ-ระดับ-ช่อง)                → { kind: "maybe_bin", code } — ต้องเทียบผังจริงก่อน (อาจเป็นรหัส SKU)
+ *   - อย่างอื่น = null (ถือเป็นสินค้า)
+ */
+export type BinScan = { kind: "bin" | "maybe_bin"; code: string } | { kind: "holder"; id: string };
+const BIN_CODE_RE = /^[^\s-]+-[^\s-]+-\S+-\d{1,2}-\d{1,2}$/;
+export function parseBinScan(raw: string | null | undefined): BinScan | null {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  if (/\/inventory\/(count|layout)(\/?)(\?|$)/i.test(s)) {
+    let u: URL | null = null;
+    try { u = new URL(s, "https://scan.invalid"); } catch { u = null; }
+    if (!u) return null;
+    if (/^\/inventory\/count\/?$/i.test(u.pathname)) {
+      const loc = (u.searchParams.get("loc") ?? "").trim().toUpperCase().replace(/\s+/g, "");
+      return loc ? { kind: "bin", code: loc } : null;
+    }
+    if (/^\/inventory\/layout\/?$/i.test(u.pathname)) {
+      const id = (u.searchParams.get("rack") ?? "").trim();
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? { kind: "holder", id } : null;
+    }
+    return null;
+  }
+  const c = s.toUpperCase().replace(/\s+/g, "");
+  return BIN_CODE_RE.test(c) ? { kind: "maybe_bin", code: c } : null;
+}
+
 /** บรรทัดผลนับเท่าที่ต้องใช้ระบายสี (ตรงกับ CountLine ของ /api/inventory/count) */
 export type WhCountLineLite = { product_id: string | null; new_item_id?: string | null; product_sku: string | null; system_qty: number; counted_qty: number | null; location_code?: string | null; counted_by?: string | null; counted_at?: string | null };
 /** ok = นับแล้ว (ตรง หรือต่างนิดเดียว) · diff = ต่างจากยอดระบบมาก (ตามเกณฑ์) · busy = กำลังนับ (มีคนบันทึกในช่องนี้ภายใน 10 นาที) */

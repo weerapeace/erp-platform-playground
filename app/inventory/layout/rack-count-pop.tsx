@@ -18,6 +18,7 @@ import { apiFetch } from "@/lib/api";
 import { COUNT_TINT } from "@/components/warehouse-3d";
 import { holderBinCode, holderBinLabel, holderBinsAt, countBinHref, type WhHolder } from "@/lib/warehouse-layout";
 import { rackCountSummary, type RackCountInfo, type RackRound } from "@/lib/rack-count-status";
+import { FloorZoneFix, type ZoneFixOption } from "./floor-zone-fix";
 
 type T = (th: string, en: string) => string;
 
@@ -93,11 +94,13 @@ export function RackCountBar({ api, tintOn, onTint, tintLocked, extra }: { api: 
 }
 
 /** ป๊อปชั้นวาง (แตะชั้นวางในโหมดดูของ) */
-export function RackCountModal({ open, onClose, holder, info, prefix, where, zoneName, api, onShowContents }: {
+export function RackCountModal({ open, onClose, holder, info, prefix, where, zoneName, api, onShowContents, stockZones, canEditLayout, onLayoutChanged }: {
   open: boolean; onClose: () => void; holder: WhHolder | null; info: RackCountInfo | null;
   /** prefix รหัสช่องของชั้นนี้ เช่น "A-2F-" */ prefix: string;
   /** "ตึก NCM ชั้น 2F" */ where: string; zoneName: string | null;
   api: RackCountApi; onShowContents: () => void;
+  /** ชั้นวางยังไม่มีโซน → เลือกโซนในป๊อปได้เลย (ตัวเดียวกับป๊อปเปิดรอบนับชั้น) */
+  stockZones?: ZoneFixOption[]; canEditLayout?: boolean; onLayoutChanged?: () => void;
 }) {
   const t = useT(); const { lang } = useLang(); const toast = useToast(); const router = useRouter();
   const [busyAsk, setBusyAsk] = useState<{ text: string; go: () => void } | null>(null);
@@ -208,8 +211,9 @@ export function RackCountModal({ open, onClose, holder, info, prefix, where, zon
               ))}
             </div>
 
+            {!holder.warehouse_id && <FloorZoneFix holders={[holder]} zones={stockZones ?? []} canEdit={!!canEditLayout} onChanged={() => { setErr(null); void api.reload(); onLayoutChanged?.(); }} />}
             {err && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{err}</p>}
-            <button type="button" onClick={start} disabled={starting}
+            <button type="button" onClick={start} disabled={starting || !holder.warehouse_id}
               className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
               <Icon name="clipboard-check" />{starting ? t("กำลังเปิด…", "Opening…") : startLabel}
             </button>

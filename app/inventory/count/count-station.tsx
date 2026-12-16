@@ -38,6 +38,8 @@ import { CountSavedPanel } from "./count-saved-panel";
 import { CountScanBox } from "./count-scan-box";
 import { CountBinCard } from "./count-bin-card";
 import { trialLog } from "./trial-log";
+import { findBinByCode, holderBinCode, holderOf, parseBinScan, type WhHolder } from "@/lib/warehouse-layout";
+import { findNextUncountedBin, layoutTreeOf, loadWarehouseLayout } from "@/components/warehouse-bin-picker/shared";
 import { StripHeader, skuPresence, stripDirty, stripDraft, stripFrom, uploadCountPhotos, useFillRules, type StripValue } from "./count-info-strip";
 
 // ป๊อปอัปข้อมูลสินค้า (session 2 · ฟอร์มเดียวทั้งเพิ่มใหม่/แก้ไข) — โหลดตอนกดเปิดเท่านั้น
@@ -185,10 +187,53 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
 
   // ── สแกน: เจอ = เข้ากำลังนับ (+1) · ไม่เจอ = แจ้ง + ปุ่มเพิ่มเป็นสินค้าใหม่ ──
   const [notFound, setNotFound] = useState<string | null>(null);
+  // สแกนป้ายช่อง/ป้ายชั้นวาง (QR ที่ระบบพิมพ์) หรือพิมพ์รหัสช่อง → เปลี่ยนช่องให้เอง แล้วสแกนสินค้าต่อ · true = เป็นเรื่องช่อง (จัดการแล้ว)
+  const scanBin = async (code: string): Promise<boolean> => {
+    const p = parseBinScan(code);
+    if (!p) return false;
+    let data: Awaited<ReturnType<typeof loadWarehouseLayout>>;
+    try { data = await loadWarehouseLayout(); }
+    catch { if (p.kind === "maybe_bin") return false; feedback(false); toast.error(t("โหลดผังคลังไม่ได้ — สแกนป้ายช่องอีกครั้ง", "Couldn't load the warehouse layout — scan the bin label again")); return true; }
+    const tree = layoutTreeOf(data);
+    let holder: WhHolder | null = null; let target: string | null = null;
+    if (p.kind === "holder") {
+      const h = holderOf(tree, p.id);
+      if (h) {
+        holder = h;
+        // ป้ายชั้นวาง = ไปช่องแรกที่ยังไม่นับของชั้นวางนั้น (นับครบแล้ว = ช่องแรก)
+        const r = await findNextUncountedBin({ warehouseId: session.warehouse_id, lines, current: null, holders: [h.id] }).catch(() => null);
+        const fl = tree.floors.find((x) => x.id === h.floor_id); const bd = fl ? tree.buildings.find((x) => x.id === fl.building_id) : null;
+        target = r?.code ?? (fl && bd ? holderBinCode(`${bd.code}-${fl.name}-`, h, 1, 1).toUpperCase() : null);
+      }
+    } else {
+      const ref = findBinByCode(tree, p.code);
+      if (ref) { holder = ref.holder; target = ref.code.toUpperCase(); }
+      else if (p.kind === "maybe_bin") return false;   // ไม่ใช่ช่องบนผัง = อาจเป็นรหัสสินค้า → ค้นสินค้าต่อ
+    }
+    if (!holder || !target) { feedback(false); toast.warning(t("ไม่พบช่อง/ชั้นวางนี้บนผังคลัง (อาจถูกลบหรือย้ายแล้ว) — ยังนับช่องเดิมอยู่", "This bin/rack isn't on the layout (deleted or moved?) — still on the current bin")); return true; }
+    const zc = (id: string | null | undefined) => data.stockZones.find((z) => z.id === id)?.code ?? "—";
+    const hc = holder.code;
+    if (session.warehouse_id && holder.warehouse_id !== session.warehouse_id) {
+      feedback(false);
+      toast.warning(holder.warehouse_id
+        ? t(`ช่อง ${target} อยู่โซน ${zc(holder.warehouse_id)} — ไม่อยู่ในรอบนับนี้ (โซน ${zc(session.warehouse_id)}) · ยังนับช่องเดิมอยู่`, `Bin ${target} is in zone ${zc(holder.warehouse_id)}, not in this count (zone ${zc(session.warehouse_id)}) — still on the current bin`)
+        : t(`${hc} ยังไม่ได้ตั้งโซนสต๊อก — ไม่อยู่ในรอบนับนี้ · ตั้งโซนในผังคลัง 3D ก่อน`, `${hc} has no stock zone — not in this count. Set its zone in the 3D layout first`));
+      return true;
+    }
+    feedback(true); setNotFound(null);
+    const outOfPart = !!myHolders?.length && !myHolders.includes(holder.id);
+    const at = target;
+    requestBin(at, () => {
+      toast.success(t(`ตอนนี้นับช่อง ${at} — สแกนสินค้าต่อได้เลย`, `Now counting bin ${at} — scan items next`));
+      if (outOfPart) toast.warning(t(`${hc} ไม่อยู่ในส่วนนับของคุณ — นับได้ แต่บอกคนที่รับส่วนนั้นด้วย`, `${hc} isn't in your part — fine to count, but tell whoever has it`));
+    });
+    return true;
+  };
   const onScan = async (raw: string) => {
     const code = raw.trim();
     if (!code || locked) return;
-    if (!binReady) { feedback(false); toast.warning("เลือกช่องเก็บจากคลัง 3D ก่อน (หรือเมนู ⋮ \"ยังไม่มีบนผัง\")"); return; }
+    if (await scanBin(code)) return;
+    if (!binReady) { feedback(false); toast.warning(t("สแกนป้ายช่อง หรือเลือกช่องเก็บจากคลัง 3D ก่อน (หรือเมนู ⋮ \"ยังไม่มีบนผัง\")", "Scan a bin label or pick a bin from the 3D layout first (or menu ⋮ \"Not on the map\")")); return; }
     setNotFound(null);
     const up = code.toUpperCase();
     const mine = pending.find((p) => p.kind === "sku" && (p.code.toUpperCase() === up || (p.barcode ?? "").toUpperCase() === up));
@@ -394,7 +439,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       {/* การ์ดบน: สแกน+ค้นหา 70% · ช่องเก็บ 30% */}
       <div className="grid gap-3 md:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
         <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3">
-          <span className="text-xs font-medium text-slate-600">สแกนบาร์โค้ด หรือค้นหา SKU <span className="font-normal text-slate-400">(สแกนตัวเดิมซ้ำ = +1)</span></span>
+          <span className="text-xs font-medium text-slate-600">{t("สแกนบาร์โค้ด หรือค้นหา SKU", "Scan a barcode or search SKU")} <span className="font-normal text-slate-400">{t("(สแกนตัวเดิมซ้ำ = +1 · สแกนป้ายช่อง = เปลี่ยนช่อง)", "(same code again = +1 · bin label = switch bin)")}</span></span>
           <div className="mt-1 flex items-start gap-2">
             <div className="min-w-0 flex-1">
               <CountScanBox onScan={(c) => void onScan(c)} onPickSku={pickSku} onPickNew={(n) => addNew(n)} newItems={newItems} paused={!!switchTo} disabled={locked} />

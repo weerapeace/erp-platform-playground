@@ -3056,7 +3056,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                 const z = h?.warehouse_id ? data.stockZones.find((x) => x.id === h.warehouse_id) : null;
                 return <RackCountModal open={!!h && !editable} onClose={() => setRackPop(null)} holder={h} info={h ? rackCount.map.get(h.id) ?? null : null}
                   prefix={building && floor ? `${building.code}-${floor.name}-` : ""} where={building && floor ? `${building.name} ${tr("ชั้น", "floor")} ${floor.name}` : ""}
-                  zoneName={z ? `${tr("โซน", "Zone")} ${z.code.replace(/^WH-/, "")}` : null} api={rackCount} onShowContents={() => { /* ชั้นวางเลือกอยู่แล้ว → แผงของในชั้นวางเปิดตาม */ }} />;
+                  zoneName={z ? `${tr("โซน", "Zone")} ${z.code.replace(/^WH-/, "")}` : null} api={rackCount} onShowContents={() => { /* ชั้นวางเลือกอยู่แล้ว → แผงของในชั้นวางเปิดตาม */ }}
+                  stockZones={data.stockZones} canEditLayout={!!data.canEdit} onLayoutChanged={() => void reloadQuiet()} />;
               })()}
               {floor && building && !editable && (
                 <FloorCountModal open={floorPop} onClose={() => setFloorPop(false)} api={floorCount} racks={rackCount} floorId={floor.id}
