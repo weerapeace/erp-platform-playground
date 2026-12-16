@@ -18,6 +18,7 @@ import { buildStudioPrintBody } from "./studio-print";
 import { StudioSetupsMenu } from "./studio-setups";
 import { soloResult, svgToCanvas, useCameraTools } from "./studio-tools";
 import { Studio3D, webglAvailable } from "./studio-3d";
+import { SAFE_ZONES } from "@/lib/promo-video/render";
 import nextDynamic from "next/dynamic";
 // ป๊อปอัปเลือกโมเดลกลาง (คลังโมเดล 3D กลาง · รอบ 2) — โหลดเมื่อกด
 const ModelPicker = nextDynamic(() => import("@/components/model-library/picker").then((m) => m.ModelPicker), { ssr: false });
@@ -617,17 +618,20 @@ const CAM_KEY = "erp.studioLab.cam.v1";
 function fmtM(m: number) { return !Number.isFinite(m) || m > 99 ? tr("ไม่สิ้นสุด", "infinity") : m < 1 ? `${Math.round(m * 100)} ${tr("ซม.", "cm")}` : `${m.toFixed(m < 10 ? 2 : 1)} ${tr("ม.", "m")}`; }
 
 /** กรอบภาพตามแพลตฟอร์ม + แถบที่ปุ่ม/แคปชั่นโซเชียลบัง (9:16) — วางทับจอกล้อง ไม่รับคลิก */
+// แถบที่โดนบัง = ตัวเลขชุดเดียวกับสตูดิโอวิดีโอโปรโมท (SAFE_ZONES) · เอาค่าที่กว้างกว่าของ TikTok/Reels ให้ปลอดภัยทั้ง 2 แอป
+const SAFE = (() => { const z = Object.values(SAFE_ZONES); return { top: Math.max(...z.map((x) => x.top)), bottom: Math.max(...z.map((x) => x.bottom)), right: Math.max(...z.map((x) => x.right)), rightFrom: Math.min(...z.map((x) => x.rightFrom)) }; })();
 function FrameOverlay({ frame }: { frame?: FrameRatio }) {
   if (!frame || frame === "4:3") return null;
   const f = frameRect(frame);
+  const pc = (v: number) => `${(v * 100).toFixed(1)}%`;
   return (
     <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden rounded-lg" aria-hidden="true">
       <div className="absolute outline outline-1 outline-white/80" style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%`, boxShadow: "0 0 0 9999px rgba(10,14,22,0.6)" }}>
         {frame === "9:16" && (
           <>
-            <div className="absolute inset-x-0 top-0 h-[8%] border-b border-dashed border-rose-400 bg-rose-500/25" />
-            <div className="absolute inset-x-0 bottom-0 h-[20%] border-t border-dashed border-rose-400 bg-rose-500/25" />
-            <div className="absolute bottom-[20%] right-0 top-[45%] w-[15%] border-l border-dashed border-rose-400 bg-rose-500/25" />
+            <div className="absolute inset-x-0 top-0 border-b border-dashed border-rose-400 bg-rose-500/25" style={{ height: pc(SAFE.top) }} />
+            <div className="absolute inset-x-0 bottom-0 border-t border-dashed border-rose-400 bg-rose-500/25" style={{ height: pc(SAFE.bottom) }} />
+            <div className="absolute right-0 border-l border-dashed border-rose-400 bg-rose-500/25" style={{ top: pc(SAFE.rightFrom), bottom: pc(SAFE.bottom), width: pc(SAFE.right) }} />
             <span className="absolute bottom-1 left-1 rounded bg-rose-700 px-1 text-[9px] leading-tight text-white">{tr("ปุ่ม/แคปชั่น IG·TikTok บัง", "IG/TikTok buttons & caption cover this")}</span>
           </>
         )}
