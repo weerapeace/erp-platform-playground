@@ -43,6 +43,7 @@ import { OrderTimeCell } from "./pack-pics";
 import { playPackSound, setPackMasterVolume, type PackSound } from "./sounds";
 import { usePackSoundBank } from "./sound-bank";
 import { ScreenFlash, vibrateFor, type FlashPulse } from "./screen-flash";
+import { CamScanFab } from "./cam-scan-fab";
 import { useWakeLock } from "./use-wake-lock";
 import { PackagingTab, PackagingChip } from "./packaging";
 import { ManualTickModal } from "./manual-tick";
@@ -177,9 +178,10 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const setAct = useCallback((a: Active | null) => { activeRef.current = a; setActive(a); }, []);
   // เสียง + ไฟเต็มจอ + สั่น (ตั้งปิดแยกกันได้ในตั้งค่าสถานี)
   const sound = useCallback((k: PackSound) => {
-    if (settings.screenFlash) { setPulse({ kind: k, at: Date.now() }); vibrateFor(k); }
+    if (settings.screenFlash) setPulse({ kind: k, at: Date.now() });
+    if (settings.vibrate) vibrateFor(k);
     if (settings.sound) playPackSound(k);
-  }, [settings.sound, settings.screenFlash]);
+  }, [settings.sound, settings.screenFlash, settings.vibrate]);
   const say = useCallback((tone: Flash["tone"], text: string, snd?: PackSound) => {
     setFlash({ tone, text, at: Date.now() });
     if (snd) sound(snd);
@@ -754,6 +756,12 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 
       {tab === "station" && <StationStatus lastScanAt={lastScanAt} record={settings.record} camStatus={rec.status} recording={rec.recording} elapsed={rec.elapsed} awake={awake} station={settings.station} />}
       {tab === "station" && <ScreenFlash pulse={pulse} />}
+      {/* 📷 มือถือ: ปุ่มลอยยิงด้วยกล้อง (2026-12-16 ข้อเสนอ 1) — ใช้กล้องตัวที่อัดคลิป · ไม่โชว์ตอนเปิดช่องพิมพ์ */}
+      {tab === "station" && isPhone && !manualOpen && (
+        <CamScanFab on={settings.camScan && settings.record} starting={rec.status === "starting"} canDetect={rec.canDetect} raised={!!active && show("pack")}
+          onToggle={() => updateSettings({ ...settings, camScan: !(settings.camScan && settings.record), record: true })}
+          onUnsupported={() => toast.warning(t("เครื่องนี้อ่านบาร์โค้ดจากกล้องไม่ได้ (iPhone) — ใช้เครื่องยิง หรือกด \"พิมพ์เอง\"", "This device can't read barcodes with the camera (iPhone) — use a scanner or tap \"Type it\""))} />
+      )}
 
       {tab === "station" && isPhone && (
         <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
@@ -781,7 +789,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
             {isPhone && !manualOpen && show("queue") && (
               <button type="button" onClick={() => setManualOpen(true)} className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-2 text-sm text-slate-600"><Icon name="edit" /> {t("พิมพ์เลขออเดอร์ / เลขพัสดุเอง", "Type order / tracking no.")}</button>
             )}
-            {show("queue") && <PackQueue refreshKey={refreshKey} activeOrderId={active?.data.order.id ?? null} meId={packerId} onPick={(r) => void pickFromQueue(r)} />}
+            {show("queue") && <PackQueue refreshKey={refreshKey} activeOrderId={active?.data.order.id ?? null} meId={packerId} onPick={(r) => void pickFromQueue(r)} phone={isPhone} />}
           </div>
 
           {/* ขวา: ออเดอร์ + แพ็คแล้ววันนี้ */}
@@ -864,11 +872,14 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                 {active && (
                   // z-[35] = ทับแถบเมนูล่างของแอป (z-30) ตอนกำลังแพ็ค — เดิมเมนูทับปุ่ม "แพ็คเสร็จ" บนจอแคบ กดแล้วหลุดออกจากหน้า (เจอตอนทดสอบ 2026-11-19)
                   <div className="fixed inset-x-0 bottom-0 z-[35] flex gap-2 border-t border-slate-200 bg-white p-3 shadow-lg lg:static lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none" style={isPhone ? { paddingBottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" } : undefined}>
-                    <button type="button" onClick={() => requestDone("button")} className={`flex-1 rounded-xl py-4 text-xl font-bold text-white ${allChecked(active.lines) && !giftsLeft(active).length ? "bg-emerald-600 hover:bg-emerald-700" : "bg-emerald-600/70"}`}>
-                      {t("แพ็คเสร็จ", "Done packing")} <span className="hidden text-sm font-normal lg:inline">{t("(Space / แป้นเหยียบ / การ์ด)", "(Space / pedal / card)")}</span>
+                    {/* มือถือ (2026-12-16 ข้อเสนอ 2): ปุ่มสูง 64px กดด้วยนิ้วโป้ง · ปุ่มแพ็คเสร็จบอกจำนวนที่เช็กแล้ว · ของเสีย/มีปัญหา มีไอคอน */}
+                    <button type="button" onClick={() => requestDone("button")} className={`flex-1 rounded-xl py-4 text-xl font-bold text-white ${isPhone ? "min-h-[64px]" : ""} ${allChecked(active.lines) && !giftsLeft(active).length ? "bg-emerald-600 hover:bg-emerald-700" : "bg-emerald-600/70"}`}>
+                      {t("แพ็คเสร็จ", "Done packing")}
+                      {isPhone ? <span className="ml-1.5 text-base font-semibold tabular-nums opacity-90">{checkProgress(active.lines).done}/{checkProgress(active.lines).total}</span>
+                        : <span className="hidden text-sm font-normal lg:inline"> {t("(Space / แป้นเหยียบ / การ์ด)", "(Space / pedal / card)")}</span>}
                     </button>
-                    <button type="button" onClick={() => openDefect()} className="rounded-xl border-2 border-orange-300 px-3 text-sm font-semibold text-orange-700">{t("ของเสีย", "Defect")}</button>
-                    <button type="button" onClick={() => setProblemOpen((v) => !v)} className="rounded-xl border-2 border-red-300 px-4 text-sm font-semibold text-red-700">{t("มีปัญหา", "Problem")}</button>
+                    <button type="button" onClick={() => openDefect()} className={`rounded-xl border-2 border-orange-300 text-sm font-semibold text-orange-700 ${isPhone ? "flex min-h-[64px] w-[72px] flex-col items-center justify-center gap-0.5" : "px-3"}`}>{isPhone && <Icon name="warning" className="text-lg" />}{t("ของเสีย", "Defect")}</button>
+                    <button type="button" onClick={() => setProblemOpen((v) => !v)} className={`rounded-xl border-2 border-red-300 text-sm font-semibold text-red-700 ${isPhone ? "flex min-h-[64px] w-[72px] flex-col items-center justify-center gap-0.5" : "px-4"}`}>{isPhone && <Icon name="cancel" className="text-lg" />}{t("มีปัญหา", "Problem")}</button>
                   </div>
                 )}
               </>

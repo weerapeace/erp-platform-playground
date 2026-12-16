@@ -33,7 +33,8 @@ export type StationSettingsValue = {
   sound: boolean;         // เสียงตอบรับ
   soundVolume: number;    // ความดังรวมของเครื่องนี้ 0–1 (ชุดเสียงตั้งกลาง)
   camScan: boolean;       // อ่านบาร์โค้ดจากกล้อง (มือถือ)
-  screenFlash: boolean;   // ไฟเต็มจอเขียว/แดง + สั่น (ข้อเสนอ 4 รอบมือถือ)
+  screenFlash: boolean;   // ไฟเต็มจอเขียว/แดง (ข้อเสนอ 4 รอบมือถือ)
+  vibrate: boolean;       // สั่นเครื่องตอนยิงถูก/ผิด (Android · แยกจากไฟเต็มจอ 2026-12-16 ข้อเสนอ 4)
   wakeLock: boolean;      // จอไม่ดับระหว่างอยู่หน้าสถานี (ข้อเสนอ 2 รอบมือถือ)
   keepDays: number;       // เก็บคลิปในเครื่องกี่วัน
   showPackaging: boolean; // โชว์บรรจุภัณฑ์ที่ต้องใส่ใต้สินค้า (รอบ 6 · สวิตช์ในหน้าเช็กของ)
@@ -41,7 +42,7 @@ export type StationSettingsValue = {
   clipStore: "browser" | "folder"; // ที่เก็บคลิป: ในเบราว์เซอร์อย่างเดียว / + สำเนาลงโฟลเดอร์ (2026-12-06)
 };
 
-export const DEFAULT_SETTINGS: StationSettingsValue = { station: "", deviceId: "", record: true, sound: true, soundVolume: 1, camScan: false, screenFlash: true, wakeLock: true, keepDays: 14, showPackaging: true, arrangeOnFinish: false, clipStore: "browser" };
+export const DEFAULT_SETTINGS: StationSettingsValue = { station: "", deviceId: "", record: true, sound: true, soundVolume: 1, camScan: false, screenFlash: true, vibrate: true, wakeLock: true, keepDays: 14, showPackaging: true, arrangeOnFinish: false, clipStore: "browser" };
 
 export function loadSettings(): StationSettingsValue {
   try {
@@ -52,7 +53,7 @@ export function loadSettings(): StationSettingsValue {
       station: typeof v.station === "string" ? v.station.slice(0, 40) : "",
       deviceId: typeof v.deviceId === "string" ? v.deviceId : "",
       record: v.record !== false, sound: v.sound !== false, camScan: v.camScan === true,
-      screenFlash: v.screenFlash !== false, wakeLock: v.wakeLock !== false, showPackaging: v.showPackaging !== false, arrangeOnFinish: v.arrangeOnFinish === true,
+      screenFlash: v.screenFlash !== false, vibrate: v.vibrate !== false, wakeLock: v.wakeLock !== false, showPackaging: v.showPackaging !== false, arrangeOnFinish: v.arrangeOnFinish === true,
       soundVolume: Number.isFinite(Number(v.soundVolume)) ? Math.min(1, Math.max(0, Number(v.soundVolume))) : 1,
       keepDays: (KEEP_DAY_CHOICES as readonly number[]).includes(Number(v.keepDays)) ? Number(v.keepDays) : 14,
       clipStore: v.clipStore === "folder" ? "folder" : "browser",
@@ -145,7 +146,8 @@ export function StationSettings({ value, onChange, devices, canDetect, mime, sou
         </SectionBlock>
 
         <SectionBlock id="pk-set-screen" tone="violet" title={t("หน้าจอและเสียง", "Screen & sound")} bodyClassName="grid gap-2 p-3">
-          <Toggle label={t("ไฟเต็มจอ + สั่น", "Full-screen flash + vibrate")} hint={t("ยิงถูก = ขอบจอเขียว · ผิด = แดง + สั่น · เตือน = เหลือง — เห็นจากไกล ๆ ไม่ต้องอ่าน (สั่นได้เฉพาะ Android)", "Correct scan = green edge · Wrong = red + vibrate · Warning = yellow — visible from afar, no reading needed (vibrate on Android only)")} checked={value.screenFlash} onChange={(v) => set({ screenFlash: v })} />
+          <Toggle label={t("ไฟเต็มจอ", "Full-screen flash")} hint={t("ยิงถูก = ขอบจอเขียว · ผิด = แดง · เตือน = เหลือง — เห็นจากไกล ๆ ไม่ต้องอ่าน", "Correct scan = green edge · Wrong = red · Warning = yellow — visible from afar, no reading needed")} checked={value.screenFlash} onChange={(v) => set({ screenFlash: v })} />
+          <Toggle label={t("สั่นเครื่อง", "Vibrate")} hint={t("ยิงถูก = สั่นสั้น · แพ็คเสร็จ = สั่น 2 จังหวะ · ผิด = สั่นยาว — ไม่ต้องมองจอก็รู้ (Android เท่านั้น iPhone ไม่รองรับ)", "Correct scan = short buzz · Done = double buzz · Wrong = long buzz — know without looking (Android only, not iPhone)")} checked={value.vibrate} onChange={(v) => set({ vibrate: v })} />
           <Toggle label={t("จอไม่ดับระหว่างแพ็ค", "Keep screen on while packing")} hint={t("เปิดหน้าสถานีแพ็คไว้ จอมือถือ/แท็บเล็ตจะไม่ล็อกเอง (กินแบตเพิ่มนิดหน่อย)", "While the packing station is open, the phone/tablet screen won't lock (uses a bit more battery)")} checked={value.wakeLock} onChange={(v) => set({ wakeLock: v })} />
           <SoundSettings bank={soundBank} enabled={value.sound} volume={value.soundVolume} onEnabled={(v) => set({ sound: v })} onVolume={(v) => set({ soundVolume: v })} />
         </SectionBlock>

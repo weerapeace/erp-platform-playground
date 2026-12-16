@@ -6,17 +6,17 @@
  */
 import { useEffect, useState } from "react";
 import type { PackSound } from "@/lib/packing-sound";
+import { vibratePattern } from "@/lib/packing-phone";
 
 export type FlashPulse = { kind: PackSound; at: number };
 type Tone = "green" | "red" | "amber";
 
 export const pulseTone = (k: PackSound): Tone => (k === "ok" || k === "done" ? "green" : k === "warn" || k === "dup" ? "amber" : "red");
-/** สั่น (Android) — ผิด/ยกเลิก/เกิน สั่นยาว · เตือน/ซ้ำ สั่นสั้น · ถูก ไม่สั่น */
+/** สั่น (Android) — ถูก = สั้น · เสร็จ = 2 จังหวะ · เตือน = กลาง · ผิด = ยาว 2 ครั้ง (แบบสั่น: lib/packing-phone · 2026-12-16 ข้อเสนอ 4) */
 export function vibrateFor(k: PackSound) {
   if (typeof navigator === "undefined" || !navigator.vibrate) return;
-  const t = pulseTone(k);
-  if (t === "red") navigator.vibrate([200, 80, 200]);
-  else if (t === "amber") navigator.vibrate(120);
+  const p = vibratePattern(k);
+  if (p != null) { try { navigator.vibrate(p); } catch { /* บางเครื่องไม่มี */ } }
 }
 
 const COLOR: Record<Tone, { ring: string; tint: string }> = {
