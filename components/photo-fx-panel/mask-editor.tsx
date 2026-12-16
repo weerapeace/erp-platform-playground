@@ -70,6 +70,8 @@ export type MaskEditorProps = {
   /** image = รูปที่ตัดตามหน้ากากแล้ว (ยางลบใช้) · mask = หน้ากาก PNG */
   onSave: (r: { image: Blob; mask: Blob }) => Promise<void> | void;
   onClose: () => void;
+  /** ชั้นป๊อป (เปิดซ้อนบนป๊อปที่ตั้ง zIndex สูง เช่น ตัวแต่งรูปกลาง) */
+  zIndex?: number;
 };
 
 export function MaskEditor(props: MaskEditorProps) {
@@ -78,7 +80,7 @@ export function MaskEditor(props: MaskEditorProps) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
-    <ERPModal open onClose={busy ? () => undefined : props.onClose} size="xl" hasUnsavedChanges={dirty && !busy} closeOnBackdrop={false} storageKey="mask-editor"
+    <ERPModal open onClose={busy ? () => undefined : props.onClose} size="xl" hasUnsavedChanges={dirty && !busy} closeOnBackdrop={false} storageKey="mask-editor" zIndex={props.zIndex}
       title={props.title ?? (erase ? t("ยางลบ", "Eraser") : t("แก้หน้ากาก", "Edit mask"))}
       description={erase
         ? t("ระบาย/เลือกส่วนที่ไม่อยากได้แล้วลบ · สีขาว = คืน · รูปต้นฉบับเก็บไว้เสมอ · กด ? ดูคีย์ลัด", "Paint or select parts to erase · white = restore · the original is always kept · press ? for shortcuts")

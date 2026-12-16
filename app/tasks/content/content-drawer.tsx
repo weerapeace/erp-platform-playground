@@ -46,7 +46,7 @@ import { InfoHint } from "@/components/info-hint";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { MediaPlatformCheck } from "./media-platform-check";
 import { uploadPreparedImage } from "@/components/image-attach";
-const ImageEditModal = dynamic(() => import("@/components/image-edit-modal").then((m) => m.ImageEditModal), { ssr: false });
+const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 import { subStatusDot, subStatusLabel } from "../subtask-status";
 import { BrandSelect } from "@/components/brand-select";
 import { RowMenu, CSection } from "./content-ui";
@@ -1381,7 +1381,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
         confirmText={t("เอาออก", "Remove")} />
       {albumSync.ui}
       {editImg && (
-        <ImageEditModal open src={r2ImageUrl(editImg.key, 2400) ?? ""} fileName={editImg.name} zIndex={10000} onClose={() => setEditImg(null)}
+        <ImageEditor open src={r2ImageUrl(editImg.key, 2400) ?? ""} fileName={editImg.name} zIndex={10000} onClose={() => setEditImg(null)}
           onSave={async (r) => {
             const up = await uploadPreparedImage(new File([r.blob], r.fileName, { type: r.type }), { fileName: r.fileName });
             await onAttachImage(up);

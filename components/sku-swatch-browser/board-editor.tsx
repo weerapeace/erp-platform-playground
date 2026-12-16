@@ -2,7 +2,7 @@
 
 /**
  * ตัวแก้แผงผ้า (ใช้ร่วม 2 ที่: ป๊อป "เพิ่มแผ่น Swatch" + โหมดตั้งค่าของแผ่นที่มีอยู่)
- *   - หลายรูปต่อแผ่น: เพิ่ม (ลากมาวางที่ช่อง "+ เพิ่มรูป"/บนรูป · Ctrl+V · เลือกไฟล์ทีละหลายรูป) · ✂️ ครอป + หมุน (ImageFreeCropModal) · เลื่อนลำดับ · ตั้งเป็นปก (= รูปแรก) · ลบ
+ *   - หลายรูปต่อแผ่น: เพิ่ม (ลากมาวางที่ช่อง "+ เพิ่มรูป"/บนรูป · Ctrl+V · เลือกไฟล์ทีละหลายรูป) · ✂️ ครอป + หมุน (ตัวแต่งรูปกลาง ImageEditor mode crop-rotate) · เลื่อนลำดับ · ตั้งเป็นปก (= รูปแรก) · ลบ
  *   - ซูมรูป: Ctrl + หมุนลูกกลิ้ง / ปุ่ม − % + (ของกลาง ZoomBox)
  *   - ชิ้นบนรูป (รอบ 2 · 2026-11-14 หลังเจ้าของลองรูปจริง):
  *       🎯 คลิกที่สี = ระบบไล่หาพื้นที่สีเดียวกันแล้วตีกรอบพอดีชิ้น + สีเฉลี่ยทั้งชิ้น (ทำในเครื่อง ฟรี · ปรับ "ความไวสี" ได้)
@@ -13,8 +13,10 @@
  * สถานะทั้งหมดอยู่ใน useBoardDraft — ผู้เรียกเป็นคนบันทึก (อัปรูปที่ค้าง + POST/PATCH /api/sku-swatches)
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { ImageRegions } from "@/components/image-regions";
-import { ImageFreeCropModal, type FreeCropResult } from "@/components/image-crop-picker";
+import type { ImageEditorResult as FreeCropResult } from "@/components/image-editor";
+import { tr } from "@/lib/lang";
 import { ZoomBox, ZoomControls } from "@/components/zoom-box";
 import { ColorInput } from "@/components/color-picker";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
@@ -28,6 +30,8 @@ import { useUserPref } from "@/lib/use-user-pref";
 import { usePhotoCapture, PhotoCaptureButtons } from "@/components/photo-capture";
 import { Icon } from "@/components/icon";
 import { fitAtPoint, imageSize, readPhotoChips, readPhotoLabels, sampleColors, tempId, useColorNamer, type DraftChip, type DraftPhoto } from "./swatch-tools";
+// ตัวแต่งรูปกลางโหลดตอนกดครอปครั้งแรก (ไม่ถ่วงหน้าแผงผ้า)
+const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 
 /** ราคาโดยประมาณต่อรูป (บาท) — ตรงกับ costHint ใน lib/paid-services ("ai.swatch_read") · วัดจริง 2026-11-14 ≈ ฿0.09 */
 const AI_COST_HINT = "~฿0.1/รูป";
@@ -576,11 +580,11 @@ export function BoardEditor({ draft, codes, onCreateSku, onOverlay, layout = "mo
 
       {cap.ui}
       {cropPhoto && (
-        <ImageFreeCropModal open src={cropPhoto.src} onClose={() => setCropKey(null)}
-          title="✂️ ครอป / หมุนรูปแผง"
-          onDone={(r) => {
+        <ImageEditor open src={cropPhoto.src} onClose={() => setCropKey(null)} mode="crop-rotate"
+          title={tr("ครอป / หมุนรูปแผง", "Crop / rotate board photo")} saveLabel={tr("ใช้ส่วนนี้", "Use this part")}
+          onSave={(r) => {
             const dropped = draft.applyCrop(cropPhoto.key, r);
-            if (dropped) toast.warning(`ชิ้นที่อยู่นอกกรอบครอปถูกเอาออก ${dropped} ชิ้น`);
+            if (dropped) toast.warning(tr(`ชิ้นที่อยู่นอกกรอบครอปถูกเอาออก ${dropped} ชิ้น`, `${dropped} piece(s) outside the crop were removed`));
           }} />
       )}
       <ConfirmDialog open={!!askFind} onClose={() => setAskFind(null)}

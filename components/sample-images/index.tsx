@@ -55,9 +55,9 @@ import { BrandDot, SampleAlbumCard, SampleAlbumPath, SampleBrandBar, SamplePhoto
 import { linkAlbumProduct, reorderAlbumsFlat, loadAlbumZipFiles, saveAlbumKeywords, savePhotoKeywords, replaceSamplePhoto, restoreSamplePhotoVersion } from "./api";
 import dynamic from "next/dynamic";
 import { AssetFileVersions } from "@/components/asset-library/resize-versions";
-import type { ImageEditResult } from "@/components/image-edit-modal";
+import type { ImageEditorResult as ImageEditResult } from "@/components/image-editor";
 // ตัวแต่งรูป (ครอป · เติมขอบ · ขยับ · ยางลบ) โหลดเมื่อกดแต่งรูปเท่านั้น
-const ImageEditModal = dynamic(() => import("@/components/image-edit-modal").then((m) => m.ImageEditModal), { ssr: false });
+const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 import { KeywordChips, PhotoKeywordsDialog } from "./keywords";
 import { downloadImagesAsZip } from "@/lib/zip";
 import { fetchR2Blob } from "@/lib/r2-image";
@@ -1472,9 +1472,9 @@ export function SampleImagesPage() {
           </>);
         }} />
 
-      {/* แต่งรูป (ของกลาง ImageEditModal · 2026-12-10): ครอปตามสัดส่วน · ซูมเกินขอบเติมสีพื้น · ลากขยับ/จัดกลาง · ยางลบ → แทนที่ไฟล์ เก็บต้นฉบับ */}
+      {/* แต่งรูป (ของกลาง ImageEditor · 2026-12-16 · เดิม ImageEditModal): ครอปตามสัดส่วน · ซูมเกินขอบเติมสีพื้น · ลากขยับ/จัดกลาง · ยางลบ → แทนที่ไฟล์ เก็บต้นฉบับ */}
       {editing && (
-        <ImageEditModal open src={sampleImgUrl(editing.r2_key, undefined, editing.rev)} fileName={editing.file_name} zIndex={10000}
+        <ImageEditor open src={sampleImgUrl(editing.r2_key, undefined, editing.rev)} fileName={editing.file_name} zIndex={10000}
           onClose={() => setEditing(null)} onSave={(r) => saveEdited(editing, r)} />
       )}
 

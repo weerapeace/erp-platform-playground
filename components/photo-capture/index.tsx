@@ -21,12 +21,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useCanHover } from "@/lib/use-can-hover";
 import dynamic from "next/dynamic";
 import { prepareResizedImage } from "@/components/image-attach";
 // ป๊อปครอป / ดัดให้ตรง / กล้องในเว็บ โหลดตอนเปิดใช้ครั้งแรก — ไม่ถ่วงทุกหน้าที่มีช่องอัปรูป (ลดขนาดโค้ด 2026-11-21)
-const ImageFreeCropModal = dynamic(() => import("@/components/image-crop-picker").then((m) => m.ImageFreeCropModal), { ssr: false });
+const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 const StraightenModal = dynamic(() => import("./straighten-modal").then((m) => m.StraightenModal), { ssr: false });
 const WebCameraModal = dynamic(() => import("./web-camera").then((m) => m.WebCameraModal), { ssr: false });
 const PhoneRelayModal = dynamic(() => import("./phone-relay").then((m) => m.PhoneRelayModal), { ssr: false });
@@ -63,6 +64,7 @@ async function shrink(files: File[], maxSide: number): Promise<File[]> {
 
 export function usePhotoCapture(o: PhotoCaptureOptions) {
   const { multiple = true, maxSide = 2400, libraryAccept = "image/*", disabled, facing = "environment", zIndex } = o;
+  const tt = useT();
   const toast = useToast();
   const canHover = useCanHover();
   const touch = !canHover;
@@ -178,7 +180,7 @@ export function usePhotoCapture(o: PhotoCaptureOptions) {
                   <span className="absolute left-1.5 top-1.5 text-[11px] px-1.5 rounded bg-slate-900/70 text-white">รูป {i + 1}</span>
                 </div>
                 <div className="flex items-center gap-1 p-1.5">
-                  <button type="button" onClick={() => setCropId(t.id)} className="flex-1 h-9 text-[12.5px] rounded-md border border-slate-200 hover:bg-slate-50">ครอป / หมุน</button>
+                  <button type="button" onClick={() => setCropId(t.id)} className="flex-1 h-9 text-[12.5px] rounded-md border border-slate-200 hover:bg-slate-50">{tt("แต่งรูป (ครอป · หมุน)", "Edit (crop · rotate)")}</button>
                   <button type="button" onClick={() => setStraightId(t.id)} className="flex-1 h-9 text-[12.5px] rounded-md border border-slate-200 hover:bg-slate-50">ดัดให้ตรง</button>
                   <button type="button" onClick={() => removeItem(t.id)} aria-label="เอารูปนี้ออก" className="w-9 h-9 rounded-md border border-rose-200 text-rose-600 hover:bg-rose-50"><Icon name="delete" /></button>
                 </div>
@@ -188,8 +190,9 @@ export function usePhotoCapture(o: PhotoCaptureOptions) {
         )}
       </ERPModal>
       {cropItem && (
-        <ImageFreeCropModal open src={cropItem.url} onClose={() => setCropId(null)} maxSide={maxSide || 4000} zIndex={zIndex ? zIndex + 1 : undefined}
-          onDone={(r) => replaceItem(cropItem.id, r.blob)} />
+        <ImageEditor open src={cropItem.url} fileName="photo.jpg" title={tt("แต่งรูปก่อนใส่", "Edit before adding")} saveLabel={tt("ใช้รูปนี้", "Use this photo")}
+          onClose={() => setCropId(null)} maxSide={maxSide || 4000} zIndex={zIndex ? zIndex + 1 : undefined}
+          onSave={(r) => replaceItem(cropItem.id, r.blob)} />
       )}
       {straightItem && (
         <StraightenModal open src={straightItem.url} onClose={() => setStraightId(null)} maxSide={maxSide || 4000} zIndex={zIndex ? zIndex + 1 : undefined}

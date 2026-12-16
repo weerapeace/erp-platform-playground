@@ -81,6 +81,7 @@ export const SAME_JOB_LABEL: Record<string, string> = {
   "drawing-board": "กระดานวาด / แผนผัง",
   "icon-pick": "เลือกไอคอน",
   "choice-look": "ตัวเลือก (ปุ่มเลือก / แท็บ / ไทล์)",
+  "image-edit": "แต่งรูปเป็นไฟล์ใหม่ (ครอป / หมุน / ยางลบ)",
 };
 
 /**
@@ -99,6 +100,7 @@ export const JOB_VERDICT_LABEL: Record<JobVerdict, { label: string; hint: string
 };
 
 export const SAME_JOB_VERDICT: Record<string, { verdict: JobVerdict; why: string }> = {
+  "image-edit": { verdict: "merge", why: "2026-12-16 เจ้าของสั่งรวม: ตัวแต่งรูปกลาง ImageEditor ทำได้ครบ (ครอปเกินขอบ/กรอบอิสระ · หมุน 90 + องศา · แต่งสี · ยางลบ) · ย้ายทุกจุดที่ใช้ ImageEditModal / ImageFreeCropModal แล้ว · ImageCropPicker ยังใช้ต่อเพราะมีขั้นเลือกรูปจากกลุ่ม SKU + อัปโหลด (ปุ่มแต่งเพิ่มเปิด ImageEditor) · ตัวเก่ารอเจ้าของอนุญาตลบ" },
   "icon-pick": { verdict: "merge", why: "2026-11-23 รวมแล้ว: ช่องไอคอนทุกที่ใช้ IconField · IconPicker ชื่อเดิมเป็นแค่ทางผ่านไป IconField · ป๊อปใหญ่ IconPickerModal เป็นส่วน \"ดูทั้งหมด\" ของ IconField (ใช้ตรงที่ /admin/icons)" },
   "select": { verdict: "keep", why: "ดูโค้ดแล้ว (2026-11-07) ไม่ใช่ตัวซ้ำ: แบบที่ 2 พิมพ์แล้วสั่งทำทันที + ปักดาวโปรด (ใช้ย้ายหมวดในหน้าจัดเว็บร้าน) · ตัวหลักเป็นช่องเลือกที่เก็บค่าในฟอร์ม" },
   "popup": { verdict: "keep", why: "ดูโค้ดแล้ว (2026-11-07) ไม่ใช่ตัวซ้ำ: ป๊อปฝังหน้าอื่นต้องใช้พื้นที่เต็มไม่มีขอบ มีปุ่มเปิดเต็มจอ และกันเมาส์หลุดตอนลาก ซึ่งป๊อปอัปกลางยังไม่มี · ใช้ผ่าน EmbedModal เท่านั้น" },
@@ -2336,6 +2338,17 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "ต้องตัดรูปทิ้งจริงก่อนเก็บ เช่น ครอปรูปแผงผ้าตอนเพิ่มแผ่น Swatch · ตัดลายจากรูปสินค้าไปเป็นจุดสี",
     notWhen: "แค่เลื่อน/ซูมการแสดงผลของรูปเดิม (ไม่สร้างไฟล์ใหม่) ให้ใช้ ImageCropBox · วาด/เขียนบนรูป ให้ใช้ ImageMarkup · ครอปเกินขอบรูป (เติมสีพื้น) / ลากขยับสินค้าในกรอบ / ยางลบเชือก ให้ใช้ ImageEditModal",
     doc: "image-crop-picker.md",
+    sameJob: "image-edit",
+    note: "ImageFreeCropModal เลิกใช้แล้ว (2026-12-16 ย้ายไป ImageEditor) · ImageCropPicker ยังใช้ (ขั้นเลือกรูป + ปุ่มแต่งเพิ่ม = ImageEditor) · loadImageEl ยังใช้หลายไฟล์ ห้ามลบ",
+  },
+  {
+    key: "image-editor", label: "ตัวแต่งรูปกลาง: ครอป · แปลงรูป · แต่งสี · ยางลบ → ไฟล์ใหม่", code: "ImageEditor", category: "file",
+    source: { path: "components/image-editor", names: ["ImageEditor"] },
+    what: "ป๊อปแต่งรูปตัวเดียวครบ (เจ้าของเลือกแบบ A 2026-12-16): แท็บครอป/แปลงรูป (ปุ่มสลับ) — สัดส่วน ตามรูป/อิสระ/1:1/4:5/3:4 · ซูมเกินขอบเติมสี (อัตโนมัติ/ขาว/เลือกเอง/ใส) · ลากขยับ+จัดกลาง · กรอบอิสระลากมุม/ขอบ · หมุนองศาอิสระมีเส้นตาราง · ตั้งตรงด้วยการลากเส้นตามขอบ · หมุน 90 · กลับซ้าย-ขวา/บน-ล่าง · ยืดกว้าง/สูง · ซ่อนมุมที่หมุน — แท็บแต่งสี/แสง = PhotoFxPanel แล้วอบลงไฟล์ (ฟิลเตอร์ SVG ชุดเดียวกับจอ) — แท็บยางลบ = แปรงเร็ว + เครื่องมือเลือกละเอียด (MaskEditor) + วิธีเติมเลือกได้ (registerFillMethod เพิ่มวิธีใหม่ เช่น AI ในเบราว์เซอร์) · กดค้างดูก่อน/หลัง · ย้อน Ctrl+Z · ถามก่อนปิด · คืน Blob + rotation/rect · 2 ภาษา · ตรรกะ lib/image-editor (เทสต์)",
+    when: "ทุกที่ที่แต่งรูปแล้วได้ไฟล์ใหม่: รูป SAMPLE · ลิ้นชักคอนเทนต์ · ถาดตรวจรูปหลังถ่าย · แผงผ้า Swatch (mode=\"crop-rotate\") · ป๊อปครอปจากรูป SKU (ปุ่มแต่งเพิ่ม · lockAspect)",
+    notWhen: "แต่งชิ้นบนแผ่นออกแบบแบบเก็บค่า (ไม่แก้ไฟล์) ให้ใช้ PhotoFxPanel · แค่เลื่อน/ซูมการแสดงผล ให้ใช้ ImageCropBox · ดัด 4 มุม (ถ่ายเฉียง) ให้ใช้ StraightenModal · วาด/เขียนบนรูป ให้ใช้ ImageMarkup",
+    doc: "image-editor.md",
+    sameJob: "image-edit", primary: true,
   },
   {
     key: "image-edit-modal", label: "แต่งรูป: ครอปเกินขอบ + เติมสีพื้น + ขยับ + ยางลบ", code: "ImageEditModal", category: "file",
@@ -2344,6 +2357,7 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "แต่งรูปสินค้า/รูปตัวอย่างก่อนใช้งาน เช่น ลบเชือกแขวนกระเป๋า · จัดสินค้าให้อยู่กลางรูปสัดส่วนร้านค้า · หน้า SAMPLE Images (บันทึกผ่าน /api/assets/[id]/replace เก็บต้นฉบับเป็นเวอร์ชัน)",
     notWhen: "ตัดเฉพาะส่วนในรูป + หมุน 90° ให้ใช้ ImageFreeCropModal · วาด/เขียนลูกศรบนรูป ให้ใช้ ImageMarkup · ลบพื้นหลังทั้งรูป/ทำเงา ไม่ใช่งานนี้ · พื้นมีลายซับซ้อน ยางลบอาจเห็นรอย",
     doc: "image-edit-modal.md",
+    sameJob: "image-edit", replacedBy: "image-editor",
   },
   {
     key: "photo-fx-panel", label: "แผงแต่งรูปแบบ Photoshop (ไม่ทำลายต้นฉบับ)", code: "PhotoFxPanel · EraseModal · MaskEditor", category: "file",

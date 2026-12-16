@@ -649,7 +649,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
         </div>
       </div>
       {maskJob && (
-        <MaskEditor mode="erase" imageUrl={maskJob.url} title={t("เลือกส่วนที่จะลบ (แล้วเติมให้)", "Select what to erase (then fill)")}
+        <MaskEditor mode="erase" imageUrl={maskJob.url} zIndex={zIndex ? zIndex + 1 : undefined} title={t("เลือกส่วนที่จะลบ (แล้วเติมให้)", "Select what to erase (then fill)")}
           onSave={async (r) => { await applyMask(r.mask); }} onClose={closeMaskTool} />
       )}
     </ERPModal>

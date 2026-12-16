@@ -22,6 +22,11 @@ import { ImageCropBox, useImageSize, type CropValue } from "@/components/image-c
 import { ImageRegions } from "@/components/image-regions";
 import { ZoomBox, ZoomControls } from "@/components/zoom-box";
 import { canvasBgWindow } from "@/lib/website-canvas";
+import dynamic from "next/dynamic";
+import { useT } from "@/components/i18n";
+import type { ImageEditorResult } from "@/components/image-editor";
+// ตัวแต่งรูปกลาง (ปุ่ม "แต่งเพิ่ม" · เจ้าของเลือกข้อ 5 · 2026-12-16) โหลดตอนกดครั้งแรก
+const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 
 // ───────────────────────────── ตัวช่วยตัด/หมุนรูป (ใช้ได้ทั้งไฟล์ในเครื่องและรูป r2) ─────────────────────────────
 
@@ -252,6 +257,8 @@ export function ImageCropPicker({
   const [sel, setSel] = useState<string | null>(null);
   const [crop, setCrop] = useState<CropValue>({ x: 50, y: 50, zoom: 250 });
   const [busy, setBusy] = useState(false);
+  const tt = useT();
+  const [fullEdit, setFullEdit] = useState(false);
   const size = useImageSize(sel);
   const box = { w: aspect, h: 1 };
   const win = size ? canvasBgWindow(size, box, crop) : null;
@@ -340,8 +347,21 @@ export function ImageCropPicker({
       setBusy(false);
     }
   };
+  /** แต่งเพิ่มในตัวแต่งรูปกลาง (หมุน · แต่งสี · ยางลบ) → อัปไฟล์ที่แต่งแล้ว → onDone เหมือนปุ่มใช้ส่วนนี้ */
+  const useEdited = async (r: ImageEditorResult) => {
+    const fd = new FormData();
+    fd.append("file", new File([r.blob], r.fileName, { type: r.type }));
+    fd.append("folder", folder);
+    fd.append("no_library", "1");
+    const j = await apiFetch("/api/admin/upload", { method: "POST", body: fd }).then((x) => x.json());
+    if (!j.r2_key) throw new Error(j.error ?? tt("อัปโหลดไม่สำเร็จ", "Upload failed"));
+    setFullEdit(false);
+    onDone(j.r2_key);
+    onClose();
+  };
 
   return (
+    <>
     <ERPModal
       open={open}
       onClose={onClose}
@@ -363,6 +383,10 @@ export function ImageCropPicker({
           <div className="flex items-center gap-2">
             <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm text-slate-600 hover:bg-slate-100">
               ยกเลิก
+            </button>
+            <button type="button" disabled={!sel || busy} onClick={() => setFullEdit(true)} title={tt("หมุน · แต่งสี · ยางลบ ในตัวแต่งรูปกลาง", "Rotate · colour · eraser in the image editor")}
+              className="px-3 py-1.5 rounded-lg text-sm border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+              {tt("แต่งเพิ่ม…", "More edits…")}
             </button>
             <button type="button" disabled={!sel || !win || busy} onClick={use} className="px-4 py-1.5 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">
               {busy ? "กำลังครอป…" : "✂️ ใช้ส่วนนี้"}
@@ -422,5 +446,10 @@ export function ImageCropPicker({
         </div>
       )}
     </ERPModal>
+    {fullEdit && sel && (
+      <ImageEditor open src={imgUrl(sel, 3200)} fileName="crop.webp" lockAspect={aspect} outWidth={outSize} outType="image/webp" saveLabel={tt("ใช้รูปนี้", "Use this image")}
+        onClose={() => setFullEdit(false)} onSave={useEdited} />
+    )}
+    </>
   );
 }
