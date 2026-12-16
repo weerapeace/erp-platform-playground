@@ -8,7 +8,7 @@
  *                  เตือนเมื่อมีคนกำลังนับ (ข้อ 4) · หัวหน้าเปิดให้นับใหม่/ย้อน + ประวัติ (ข้อ 6) · พิมพ์ใบนับมี QR (ข้อ 7)
  *   ของกลางที่ใช้: ERPModal · ConfirmDialog · toast.undo · COUNT_TINT · holderBinCode · open_scope ของ /api/inventory/count
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
@@ -68,10 +68,10 @@ const toneOf = (i: RackCountInfo) => (i.state === "done" ? (i.diff ? TONE.diff :
 const roundStatus = (r: RackRound, t: T) => (r.reverted ? t("ปรับกลับแล้ว", "Reverted") : r.applied ? t("ปรับยอดแล้ว", "Stock adjusted") : r.status === "counting" ? t("รอปิดรอบ", "Round open") : r.status);
 
 /** แถบสรุปบนผัง (ข้อ 3) + เปิด/ปิดสีสถานะนับ (ข้อ 1) */
-export function RackCountBar({ api, tintOn, onTint }: { api: RackCountApi; tintOn: boolean; onTint: (v: boolean) => void }) {
+export function RackCountBar({ api, tintOn, onTint, tintLocked, extra }: { api: RackCountApi; tintOn: boolean; onTint: (v: boolean) => void; /** มีรอบนับชั้นเปิดอยู่ = สีเปิดเสมอ */ tintLocked?: boolean; /** ปุ่มรอบนับชั้น (floor-count-pop) */ extra?: ReactNode }) {
   const t = useT();
   const s = api.summary;
-  if (!s.total && !api.loading && !api.error) return null;
+  if (!s.total && !api.loading && !api.error && !extra) return null;
   const chip = "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs";
   return (
     <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs" role="status">
@@ -80,12 +80,13 @@ export function RackCountBar({ api, tintOn, onTint }: { api: RackCountApi; tintO
       {s.counting > 0 && <span className={`${chip} border-blue-200 bg-blue-50 text-blue-800`}><span className="h-2 w-2 rounded-full" style={{ background: COUNT_TINT.busy }} />{t("กำลังนับ", "Counting")} {s.counting}</span>}
       {s.diff > 0 && <span className={`${chip} border-amber-200 bg-amber-50 text-amber-800`}><span className="h-2 w-2 rounded-full" style={{ background: COUNT_TINT.diff }} />{t("ต่างมาก", "Big diff")} {s.diff}</span>}
       <span className={`${chip} border-slate-200 bg-white text-slate-600`}><span className="h-2 w-2 rounded-full" style={{ background: COUNT_TINT.no }} />{t("ยังไม่นับ", "Not counted")} {s.none + s.partial}</span>
-      <button type="button" onClick={() => onTint(!tintOn)} aria-pressed={tintOn} title={t("ระบายสีชั้นวางตามสถานะนับ", "Colour racks by count status")}
-        className={`${chip} ${tintOn ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>
-        <Icon name={tintOn ? "eye" : "eye-off"} />{t("สีสถานะนับ", "Count colours")}
+      <button type="button" onClick={() => onTint(!tintOn)} aria-pressed={tintOn || !!tintLocked} disabled={tintLocked} title={tintLocked ? t("มีรอบนับชั้นเปิดอยู่ — แสดงสีสถานะนับตลอด", "A floor count is open — colours stay on") : t("ระบายสีชั้นวางตามสถานะนับ", "Colour racks by count status")}
+        className={`${chip} ${tintOn || tintLocked ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>
+        <Icon name={tintOn || tintLocked ? "eye" : "eye-off"} />{t("สีสถานะนับ", "Count colours")}
       </button>
       <button type="button" onClick={() => void api.reload()} title={t("โหลดสถานะนับล่าสุด", "Reload count status")} aria-label={t("โหลดสถานะนับล่าสุด", "Reload count status")}
         className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"><Icon name="refresh" className={api.loading ? "animate-spin" : ""} /></button>
+      {extra}
       {api.error && <span className="text-red-600">{t("โหลดสถานะนับไม่ได้", "Couldn't load count status")}</span>}
     </div>
   );

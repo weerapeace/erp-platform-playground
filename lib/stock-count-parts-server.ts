@@ -27,7 +27,7 @@ async function loadTree(admin: Admin): Promise<Pick<WhLayoutTree, "buildings" | 
 const holderCode = (tree: Awaited<ReturnType<typeof loadTree>>, id: string) =>
   tree.racks.find((r) => r.id === id)?.code ?? tree.items.find((x) => x.id === id)?.label ?? id.slice(0, 6);
 
-export async function openScopeParts(admin: Admin, actor: Actor, input: { holders: string[]; by: string | null; by_name: string | null; allowOverlap?: boolean }) {
+export async function openScopeParts(admin: Admin, actor: Actor, input: { holders: string[]; by: string | null; by_name: string | null; allowOverlap?: boolean; checkOnly?: boolean }) {
   const tree = await loadTree(admin);
   const { zones, noZone } = splitByZone(tree, input.holders);
   if (!zones.size) return { error: noZone.length ? "ที่เก็บที่เลือกยังไม่ได้ตั้งโซนสต็อก — ไปตั้งในผังคลัง 3D ก่อน" : "ไม่พบชั้นวางที่เลือกบนผังคลัง", status: 400 as const };
@@ -41,6 +41,8 @@ export async function openScopeParts(admin: Admin, actor: Actor, input: { holder
       error: "บางชั้นวางมีคนนับอยู่แล้ว", status: 409 as const,
     };
   }
+  // เช็กอย่างเดียว (รอบนับชั้น: เช็กทั้งชั้นก่อน แล้วค่อยแบ่งให้หลายคน — กันเปิดได้ครึ่งเดียว)
+  if (input.checkOnly) return { rounds: [], no_zone: noZone.length, status: 200 as const };
 
   const out: { id: string; count_no: string | null; warehouse_id: string; opened: boolean; label: string; part_id: string }[] = [];
   for (const [wh, ids] of zones) {

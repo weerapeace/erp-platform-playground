@@ -1,6 +1,6 @@
 /**
  * ขั้นตอนรอบนับ — ฝั่งเซิร์ฟเวอร์ (⚠️ server เท่านั้น · ใช้ supabaseAdmin)
- *   loadWarehouseBins  ช่องทั้งหมดบนผังคลัง 3D ของแต่ละโซนสต็อก (ชั้นวาง/ตู้ที่ผูก warehouse_id · ตัวที่จอดไว้ที่พักไม่นับ)
+ *   loadWarehouseBins  ช่องทั้งหมดบนผังคลัง 3D ของแต่ละโซนสต็อก (ชั้นวาง/ตู้ที่ผูก warehouse_id · ตัวที่จอดไว้ที่พัก/ลบแล้ว ไม่นับ)
  *   notifyStaleCounts  รอบนับที่เปิดเกิน STALE_DAYS วัน → กระดิ่งกลาง (erp_notify · กฎ "stock.count_stale" + คนเปิดรอบ) วันละครั้ง
  *                      เรียกจากตัวตั้งเวลา /api/cron/stock-daily (ไม่เพิ่ม cron ใหม่)
  * กติกา pure อยู่ lib/stock-count-round.ts
@@ -19,10 +19,10 @@ export async function loadWarehouseBins(admin: Admin, warehouseIds: string[]): P
   for (const w of want) out.set(w, []);
   if (!want.size) return out;
   const [b, f, r, it] = await Promise.all([
-    admin.from("erp_wh_buildings").select("*").order("sort").order("code"),
-    admin.from("erp_wh_floors").select("*").order("sort").order("name"),
-    admin.from("erp_wh_racks").select("*").order("code"),
-    admin.from("erp_wh_floor_items").select("*").order("created_at"),
+    admin.from("erp_wh_buildings").select("*").is("deleted_at", null).order("sort").order("code"),
+    admin.from("erp_wh_floors").select("*").is("deleted_at", null).order("sort").order("name"),
+    admin.from("erp_wh_racks").select("*").is("deleted_at", null).order("code"),
+    admin.from("erp_wh_floor_items").select("*").is("deleted_at", null).order("created_at"),
   ]);
   const racks = ((r.data ?? []) as WhRack[]).filter((x) => !x.parked);
   const items = ((it.data ?? []) as (WhFloorItem & { parked?: boolean })[]).filter((x) => !x.parked);

@@ -12,6 +12,7 @@
  *   decide / undo_decision  ยืนยันยอด หรือ ไม่ปรับ (หลายรายการ · ไม่บังคับ) / ย้อน      stock.count_approve
  *   set_thresholds          เกณฑ์ผลต่างของรอบ (% · ชิ้น)                              stock.count_approve
  *   apply                   ปิดรอบ: ปรับยอด + ของเสียเข้า WH-SCRAP + ตัดจ่ายตัวอย่าง (ต้องครบทุกช่อง)  stock.adjust
+ *                           + floor_id = ปรับจากรอบนับชั้น (แบบ B): ครบเฉพาะช่องของชั้นนั้น · โซนมีช่องชั้นอื่นค้าง = พิมพ์ยืนยัน
  *   revert                  ปรับกลับทั้งรอบ (รายการปรับสวนทาง ไม่ลบประวัติ)            stock.adjust + stock.count_approve
  * ทุกการแก้ลง audit_logs (changes: auditDiff)
  * 2026-12-09: นับซ้ำ/อนุมัติไม่บังคับแล้ว (เกินเกณฑ์ = ป้ายเตือน) · บรรทัดนับมี damaged_qty / sample_qty
@@ -23,6 +24,7 @@ import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { loadWarehouseBins } from "@/lib/stock-count-round-server";
+import { zoneFloorSplit } from "@/lib/floor-count";
 import {
   skuTotals, varianceOf, reviewOf, binProgress, nextBin, lastCountedBin, roundReadiness, applyPreview, staleInfo, cleanThresholds,
   sameCounterWarning, TYPED_CONFIRM_OVER, TYPED_CONFIRM_WORD,
@@ -268,7 +270,20 @@ export async function POST(request: NextRequest) {
       await audit("count_review_cleanup", { count_no: c.count_no, removed: stale.map((r) => ({ sku: r.product_sku, status: r.status, recount_qty: r.recount_qty })) });
     }
     const live = reviews.filter((r) => !stale.includes(r));
-    const all = c.warehouse_id ? (await loadWarehouseBins(admin, [c.warehouse_id])).get(c.warehouse_id) ?? [] : [];
+    let all = c.warehouse_id ? (await loadWarehouseBins(admin, [c.warehouse_id])).get(c.warehouse_id) ?? [] : [];
+    // ปรับจากรอบนับชั้น (แบบ B · /api/inventory/count/floor) — เช็กครบเฉพาะช่องของชั้นนั้น
+    //   โซนนี้มีช่องที่ชั้นอื่นยังไม่นับ = เสี่ยงยอดเพี้ยน (ของที่วางชั้นอื่นจะไม่ถูกนับรวม) → ต้องพิมพ์ยืนยัน
+    let floorRisk: string[] = [];
+    if (typeof body.floor_id === "string" && body.floor_id) {
+      const { data: fl } = await admin.from("erp_wh_floors").select("id, name, building_id").eq("id", body.floor_id).maybeSingle();
+      const { data: bd } = fl ? await admin.from("erp_wh_buildings").select("code").eq("id", (fl as { building_id: string }).building_id).maybeSingle() : { data: null };
+      if (!fl || !bd) return bad("ไม่พบชั้นนี้", 404);
+      const split = zoneFloorSplit(all, `${(bd as { code: string }).code}-${(fl as { name: string }).name}-`);
+      floorRisk = binProgress(split.elsewhere, lines, skippedOf(c)).remaining;
+      if (floorRisk.length && body.confirm !== TYPED_CONFIRM_WORD)
+        return NextResponse.json({ error: `โซนนี้ยังมี ${floorRisk.length} ช่องที่ชั้นอื่นยังไม่นับ — พิมพ์ "${TYPED_CONFIRM_WORD}" ถ้าจะปรับยอดจากชั้นนี้เลย`, need_confirm: true, elsewhere: floorRisk.length }, { status: 400 });
+      all = split.onFloor;
+    }
     const p = binProgress(all, lines, skippedOf(c));
     const ready = roundReadiness({ status: c.status, totals, reviews: live, th, bins: p });
     if (!ready.ready) return NextResponse.json({ error: "ยังปรับยอดไม่ได้", blockers: ready.blockers }, { status: 400 });
@@ -280,7 +295,7 @@ export async function POST(request: NextRequest) {
       count_no: c.count_no, adjusted: data, increase: preview.filter((x) => x.delta > 0).reduce((s, x) => s + x.delta, 0),
       decrease: preview.filter((x) => x.delta < 0).reduce((s, x) => s + x.delta, 0), skipped_bins: skippedOf(c).length,
       to_scrap: preview.reduce((s, x) => s + x.damaged, 0), samples_out: preview.reduce((s, x) => s + x.sample, 0),
-      over_unchecked: ready.overUnchecked,
+      over_unchecked: ready.overUnchecked, ...(typeof body.floor_id === "string" && body.floor_id ? { floor_id: body.floor_id, floor_risk_bins: floorRisk.length } : {}),
       changes: auditDiff({ status: "counting" }, { status: "applied" }),
     });
     return NextResponse.json({ adjusted: data, error: null });

@@ -37,8 +37,8 @@ export async function GET(request: NextRequest) {
     if (!floor) return bad("ไม่พบชั้นนี้", 404);
     const [{ data: building }, { data: racks }, { data: items }] = await Promise.all([
       admin.from("erp_wh_buildings").select("*").eq("id", (floor as WhFloor).building_id).maybeSingle(),
-      admin.from("erp_wh_racks").select("*").eq("floor_id", floorId),
-      admin.from("erp_wh_floor_items").select("*").eq("floor_id", floorId),
+      admin.from("erp_wh_racks").select("*").eq("floor_id", floorId).is("deleted_at", null),
+      admin.from("erp_wh_floor_items").select("*").eq("floor_id", floorId).is("deleted_at", null),
     ]);
     if (!building) return bad("ไม่พบตึกของชั้นนี้", 404);
     const tree = { racks: ((racks ?? []) as WhRack[]).filter((r) => !r.parked), items: ((items ?? []) as (WhFloorItem & { parked?: boolean })[]).filter((x) => !x.parked) };
