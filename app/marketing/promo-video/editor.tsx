@@ -51,6 +51,11 @@ import { RecordHistoryDrawer } from "@/components/activity-feed/record-history-d
 import { WorkStage, useFillHeight, useWorkStage } from "@/components/work-stage";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { useUserPref } from "@/lib/use-user-pref";
+import { ElementInspector, ElementRail, ElementsOverlay, Fold, LayersPanel, MySetsPanel, elBoxH, elementMenu, type RailTab } from "./elements-ui";
+import { EL_MAX, MY_SETS_MAX, alignElements, cloneSet, duplicateElement, elementImageKeys, moveLayer, newElId, parseMySets, preloadElementImages, type AlignCmd, type MyElementSet, type PromoElement } from "@/lib/promo-video/elements";
+import { loadPromoImage } from "@/lib/promo-video/media";
+import { keyFromImageUrl } from "@/lib/promo-video/image-sources";
+import { shortcutKey } from "@/lib/shortcut-key";
 import { DEFAULT_PV_LAYOUT, PV_VIEWS, PV_VIEW_LABEL, parsePvLayout, pvPanels, pvTimelineShare, type PvLayoutPref } from "@/lib/promo-video/layout";
 
 const btnLine = "h-9 shrink-0 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
@@ -177,6 +182,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     texts: p?.texts ?? {}, options: p?.options ?? {}, font, timing: sd.timing, duration: sd.duration,
     motion: sd.motion ? resolveMotion(sd.motion, motionMap) : null,
     fx: resolveSceneFx(sd.fx, motionMap),
+    elements: sd.elements,
   })), [sceneData, tplOf, itemsOf, byId, p?.texts, p?.options, font, motionMap]);
   const spans = useMemo(() => videoSpans(scenes), [scenes]);
   const duration = videoDuration(scenes);
@@ -199,6 +205,16 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const fillRef = useRef<HTMLDivElement>(null);
   const fillH = useFillHeight(fillRef, { enabled: lockDesk, min: 460, gap: 0 });
   const [oneTab, setOneTab] = useState<"tpl" | "edit">("edit");
+  /** ชิ้นอิสระแบบ Canva (เรื่อง ง + ข้อเสนอ 1-6) — เลือกอยู่ · แท็บแผงซ้าย · ชุดของฉัน (รายคน) · ประวัติ Ctrl+Z */
+  const [elSel, setElSel] = useState<string | null>(null);
+  const [railTab, setRailTab] = useState<RailTab>("tpl");
+  const [mySets, setMySets] = useUserPref<MyElementSet[]>("promo_video_my_sets", [], parseMySets);
+  const elPast = useRef<PromoSceneData[][]>([]);
+  const elFuture = useRef<PromoSceneData[][]>([]);
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => { const f = (e: KeyboardEvent) => keyRef.current(e); window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
+  const elImgKeys = useMemo(() => sceneData.flatMap((sd) => elementImageKeys(sd.elements)).join("|"), [sceneData]);
+  useEffect(() => { if (elImgKeys) void preloadElementImages(elImgKeys.split("|"), (k) => loadPromoImage(k, 1200)); }, [elImgKeys]);
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={load} /></div>;
   if (!p) return <LoadingState />;
   if (p.deleted_at) return <div className="p-6"><ErrorState title={t("งานนี้อยู่ในถังขยะ", "This video is in the trash")} hint={<>{t("กู้คืนจากถังขยะในหน้ารายการก่อน จึงแก้ต่อได้", "Restore it from the trash on the list page to keep editing")} · <Link href="/marketing/promo-video" className="underline">{t("ไปหน้ารายการ", "Go to the list")}</Link></>} /></div>;
@@ -206,6 +222,46 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   /* ── ฉาก ── */
   const setScenes = (next: PromoSceneData[]) => change({ scenes: next, template_key: next[0]?.template_key ?? p.template_key });
   const patchScene = (i: number, patch: Partial<PromoSceneData>) => setScenes(sceneData.map((s, k) => (k === i ? { ...s, ...patch } : s)));
+
+  /* ── ชิ้นอิสระแบบ Canva (เรื่อง ง + ข้อเสนอ 1-6) · ทุกการแก้ Ctrl+Z ย้อนได้ · ลบ = แจ้งเตือนมีปุ่มย้อนกลับ ── */
+  const curEls: PromoElement[] = sceneData[cur]?.elements ?? [];
+  const selEl = curEls.find((e) => e.id === elSel) ?? null;
+  const remember = () => { elPast.current = [...elPast.current.slice(-49), sceneData]; elFuture.current = []; };
+  const setEls = (next: PromoElement[], rec = true) => { if (rec) remember(); patchScene(cur, { elements: next }); };
+  const patchEl = (id: string, patch: Partial<PromoElement>, rec = true) => setEls(curEls.map((e) => (e.id === id ? { ...e, ...patch } : e)), rec);
+  const fullMsg = () => toast.error(t(`ใส่ได้สูงสุด ${EL_MAX} ชิ้นต่อฉาก`, `Up to ${EL_MAX} pieces per scene`));
+  const addEl = (el: Omit<PromoElement, "id">) => {
+    if (curEls.length >= EL_MAX) { fullMsg(); return; }
+    const id = newElId(); setEls([...curEls, { ...el, id }]); setElSel(id);
+    const sp = spans[cur];   // หยุดที่จังหวะที่ชิ้นใหม่โผล่แล้ว จะได้เห็นทันที
+    if (sp) { setPlaying(false); setTime(Math.min(sp.end - 0.02, sp.start + (el.at ?? 0) + (el.dur ?? 0.4) + 0.05)); }
+  };
+  const removeEl = (id: string) => {
+    if (!curEls.some((e) => e.id === id)) return;
+    const before = sceneData;
+    setEls(curEls.filter((e) => e.id !== id)); if (elSel === id) setElSel(null);
+    toast.undo(t("ลบชิ้นแล้ว", "Piece deleted"), () => setScenes(before));
+  };
+  const dupEl = (id: string) => { const r = duplicateElement(curEls, id); if (!r.id) { fullMsg(); return; } setEls(r.els); setElSel(r.id); };
+  const layerEl = (id: string, to: 1 | -1 | "top" | "bottom") => setEls(moveLayer(curEls, id, to));
+  const alignEl = (id: string, cmd: AlignCmd) => setEls(alignElements(curEls, [id], cmd, (e) => elBoxH(e, W, H, font)));
+  const undoEls = () => { const prev = elPast.current.pop(); if (!prev) return false; elFuture.current.push(sceneData); setScenes(prev); return true; };
+  const redoEls = () => { const nx = elFuture.current.pop(); if (!nx) return false; elPast.current.push(sceneData); setScenes(nx); return true; };
+  const elMenu = (el: PromoElement) => elementMenu(t, el, canEdit, { duplicate: () => dupEl(el.id), remove: () => removeEl(el.id), layer: (to) => layerEl(el.id, to), patch: (pt) => patchEl(el.id, pt) });
+  keyRef.current = (e) => {
+    const tg = e.target as HTMLElement | null;
+    if (tg?.closest?.("input, textarea, select, [contenteditable=\"true\"], [role=\"dialog\"]")) return;
+    const k = shortcutKey(e); const mod = e.ctrlKey || e.metaKey;
+    if (mod && k === "z" && !e.shiftKey) { if (undoEls()) e.preventDefault(); return; }
+    if (mod && (k === "y" || (k === "z" && e.shiftKey))) { if (redoEls()) e.preventDefault(); return; }
+    if (!selEl || !canEdit) return;
+    if (mod && k === "d") { e.preventDefault(); dupEl(selEl.id); return; }
+    if (e.key === "Escape") { setElSel(null); return; }
+    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeEl(selEl.id); return; }
+    const st = e.shiftKey ? 0.05 : 0.005;
+    const mv = ({ ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] } as Record<string, number[]>)[e.key];
+    if (mv && !selEl.locked) { e.preventDefault(); patchEl(selEl.id, { x: Math.round((selEl.x + mv[0]) * 1000) / 1000, y: Math.round((selEl.y + mv[1]) * 1000) / 1000 }, !e.repeat); }
+  };
   /** ใส่/เอาออกท่าของช่องหนึ่งในฉาก i (key null = เอาออก · ของตกแต่ง = สลับมี/ไม่มี) */
   /** ฉาก sd หลังใส่/เอาออกท่าของช่องหนึ่ง (ของตกแต่ง: toggle = สลับมี/ไม่มี · ไม่ toggle = ใส่ถ้ายังไม่มี) */
   const withSlot = (sd: PromoSceneData, slot: FxSlot, key: string | null, toggle = true): PromoSceneData => {
@@ -629,13 +685,16 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     </div>
   );
   const stageBox = (
-      <div className="relative rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]" style={{ width: stageW + 2 }}>
+      <div className="relative rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]" style={{ width: stageW + 2 }}
+        onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-el-box]")) setElSel(null); }}>
         <div className="relative overflow-hidden rounded-xl">
           <PromoStage scenes={scenes} aspect={p.aspect} width={stageW} playing={playing} time={time} onTime={setTime} onBoxes={setBoxes} />
         </div>
         <StageOverlay width={stageW} height={stageH} boxes={boxes} safe={safePf} guides={guides} arrange={arrange}
           layout={{ title: L.title, price: L.price, cta: L.cta, items: L.items }} locks={locks} unsafeKeys={unsafeKeys} canEdit={canEdit}
           onMove={(k, pt) => onMoveBox(k, pt)} onToggleLock={onToggleLock} onScale={onScale} />
+        {!arrange && <ElementsOverlay width={stageW} height={stageH} frameW={W} frameH={H} els={curEls} sel={elSel} font={font} canEdit={canEdit}
+          onSelect={setElSel} onChange={(id, pt) => patchEl(id, pt, false)} onBeginChange={remember} menuFor={elMenu} />}
         {imgLoading && <div className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white">{t("กำลังโหลดรูป…", "Loading images…")}</div>}
       </div>
   );
@@ -678,6 +737,19 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const extraTexts = new Set(scenes.flatMap((sc) => TEMPLATE_EXTRA_TEXTS[sc.engine] ?? []));
   const panel = (
     <div className="space-y-3">
+      {selEl && <ElementInspector el={selEl} canEdit={canEdit} sceneLen={curScene ? sceneLength(curScene) : 3}
+        onPatch={(pt, rec) => patchEl(selEl.id, pt, rec !== false)} onBegin={remember} onDuplicate={() => dupEl(selEl.id)} onDelete={() => removeEl(selEl.id)}
+        onLayer={(to) => layerEl(selEl.id, to)} onAlign={(cmd) => alignEl(selEl.id, cmd)} onClose={() => setElSel(null)} />}
+      <div className={`${card} space-y-1.5 p-3`}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13px] font-semibold text-[var(--ui-text)]"><Icon name="stack" /> {t(`ชั้นในฉาก ${cur + 1}`, `Layers · scene ${cur + 1}`)}</span>
+          <span className="flex gap-1">
+            <button className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--ui-border)] disabled:opacity-30" disabled={!canEdit || !elPast.current.length} onClick={undoEls} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("ย้อนกลับ", "Undo")}><Icon name="arrow-back-up" /></button>
+            <button className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--ui-border)] disabled:opacity-30" disabled={!canEdit || !elFuture.current.length} onClick={redoEls} title={t("ทำซ้ำคำสั่ง (Ctrl+Y)", "Redo (Ctrl+Y)")} aria-label={t("ทำซ้ำคำสั่ง", "Redo")}><Icon name="arrow-forward-up" /></button>
+          </span>
+        </div>
+        <LayersPanel els={curEls} sel={elSel} canEdit={canEdit} onSelect={setElSel} onPatch={(id, pt) => patchEl(id, pt)} onLayer={layerEl} onDelete={removeEl} />
+      </div>
       {needsPng && opaque.length > 0 && (
         <div className="rounded-lg border border-[var(--ui-warn-border)] bg-[var(--ui-warn-bg)] p-3 text-[12.5px] text-[var(--ui-warn-text)]">
           <div className="font-semibold">{t(`รูป ${opaque.length} ชิ้นยังมีพื้นหลัง`, `${opaque.length} images still have a background`)}</div>
@@ -769,25 +841,37 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     {batchOpen && <BatchModal open onClose={() => setBatchOpen(false)} project={p} templates={templates} font={font} motions={motionMap} sizes={p.options.sizes ?? [p.aspect]} albumId={p.album_id} albumName={albumName} />}
   </>;
 
-  const leftCol = (
+  /* แผงซ้ายแบบ Canva: แถบไอคอน + เทมเพลตพับได้ + ของแต่ง + แบรนด์ + ชุดของฉัน */
+  const brandRow = brands.find((b) => b.id === brandId);
+  const brandKit = brandRow ? { name: brandRow.name, color: brandRow.color, logo_key: keyFromImageUrl(brandRow.logo_url) } : null;
+  const tplBlock = (mini: boolean) => (
     <div className="space-y-2">
-      {aiBox}
-      {festival}
-      <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
-      {templateList(false)}
+      {(aiBox || festival) && <Fold title={t("ให้ AI ร่าง · ชุดเทศกาล", "AI draft · festival sets")}>{aiBox}{festival}</Fold>}
+      <Fold title={t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}>{templateList(mini)}</Fold>
     </div>
   );
+  const mine = (
+    <MySetsPanel sets={mySets} curCount={curEls.length} canEdit={canEdit}
+      onSave={(name) => { setMySets([{ id: newElId(), name, elements: curEls, at: new Date().toISOString() }, ...mySets].slice(0, MY_SETS_MAX)); toast.success(t("บันทึกเป็นชุดของฉันแล้ว", "Saved to my sets")); }}
+      onApply={(s) => { const add = cloneSet(s.elements, EL_MAX - curEls.length); if (!add.length) { fullMsg(); return; } const before = sceneData; setEls([...curEls, ...add]); toast.undo(t(`ใส่ชุด "${s.name}" แล้ว`, `Added "${s.name}"`), () => setScenes(before)); }}
+      onRename={(id, name) => setMySets(mySets.map((x) => (x.id === id ? { ...x, name } : x)))}
+      onDelete={(s) => { const before = mySets; setMySets(mySets.filter((x) => x.id !== s.id)); toast.undo(t("ลบชุดแล้ว", "Set deleted"), () => setMySets(before)); }} />
+  );
+  const rail = (mini: boolean) => (
+    <ElementRail tab={railTab} onTab={setRailTab} templates={tplBlock(mini)} onAdd={addEl} items={p.items} brand={brandKit} font={font} canEdit={canEdit} mine={mine} compact={mini} />
+  );
+  const leftCol = rail(false);
   if (lockDesk) {
     // ล็อกจอ: ทั้งชุดสูงพอดีจอ (useFillHeight) · จอวิดีโอใน WorkStage · แผงซ้าย/ขวา/แถบเวลา เลื่อนในตัวเอง
     const pv = pvPanels(lay.view);
     const share = pvTimelineShare(lay.view);
     const scrollCol = "min-h-0 overflow-y-auto overscroll-contain";
-    const cols = pv.left ? "grid-cols-[232px_minmax(0,1fr)_300px]" : pv.merged ? "grid-cols-[minmax(0,1fr)_320px]" : "grid-cols-[minmax(0,1fr)]";
+    const cols = pv.left ? "grid-cols-[288px_minmax(0,1fr)_300px]" : pv.merged ? "grid-cols-[minmax(0,1fr)_320px]" : "grid-cols-[minmax(0,1fr)]";
     return (
       <div className="flex flex-col bg-[var(--ui-page)]">
         {header}{basket}
         <div ref={fillRef} style={{ height: fillH ?? undefined }} className={`grid min-h-[460px] grid-rows-[minmax(0,1fr)] gap-3 p-3 ${cols}`}>
-          {pv.left && <div className={`${scrollCol} pr-1`}>{leftCol}</div>}
+          {pv.left && <div className="min-h-0">{leftCol}</div>}
           <div className="flex min-h-0 min-w-0 flex-col gap-2">
             <WorkStage ws={ws} className="min-h-[200px] flex-1 rounded-xl border border-[var(--ui-border-soft)]" viewportClassName="bg-[var(--ui-page-2)]">
               {stageBox}
@@ -801,7 +885,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
             <div className="flex min-h-0 flex-col gap-2">
               <ScrollTabs ariaLabel={t("แผง", "Panel")} activeKey={oneTab} onChange={(k) => setOneTab(k as "tpl" | "edit")}
                 items={[{ key: "edit", label: t("แต่งฉาก", "Edit scene") }, { key: "tpl", label: t("เทมเพลต · AI", "Templates · AI") }]} />
-              <div className={`${scrollCol} flex-1 pr-1`}>{oneTab === "tpl" ? leftCol : panel}</div>
+              {oneTab === "tpl" ? <div className="min-h-0 flex-1">{leftCol}</div> : <div className={`${scrollCol} flex-1 pr-1`}>{panel}</div>}
             </div>
           )}
         </div>
@@ -813,7 +897,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     return (
       <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[var(--ui-page)]">
         {header}{basket}
-        <div className="grid flex-1 grid-cols-[232px_minmax(0,1fr)_300px] gap-4 p-4">
+        <div className="grid flex-1 grid-cols-[288px_minmax(0,1fr)_300px] gap-4 p-4">
           {leftCol}
           <div className="min-w-0 space-y-3">
             <div className="flex justify-center">{stage}</div>
@@ -836,14 +920,12 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       ) : header}
       <div className="p-4">{lay.locked ? <div className="flex flex-col items-center gap-2">{tools}{stageNotes}</div> : stage}</div>
       <div className="px-3">{timeline}</div>
-      <div className="px-3 pt-2 text-[12px] font-semibold text-[var(--ui-text-2)]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
-      {templateList(true)}
-      <div className="space-y-2 px-3 pb-2">
+      <div className="space-y-2 px-3 pb-2 pt-2">
         <select value={brandId ?? ""} disabled={!canEdit} onChange={(e) => setOpt({ brandId: e.target.value || null })} className="h-9 w-full rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2 text-[13px] md:hidden" aria-label={t("แบรนด์", "Brand")}>
           <option value="">{t("แบรนด์: —", "Brand: —")}</option>
           {brands.map((b) => <option key={b.id} value={b.id}>{t(`แบรนด์: ${b.name}`, `Brand: ${b.name}`)}</option>)}
         </select>
-        {aiBox}{festival}
+        {rail(true)}
       </div>
       {basket}
       <div className="p-3">{panel}</div>

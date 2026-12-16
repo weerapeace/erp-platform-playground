@@ -20,7 +20,8 @@ import { createContentAlbum, getContentAlbum, listContentAlbums, startAlbumUploa
 import type { ContentCreatePreset, ContentCreatedResult } from "@/app/tasks/content/content-create-modal";
 import { listBrands, type BrandOption } from "@/app/tasks/data";
 import { ASPECT_SIZE, drawVideoFrame, sceneTiming, videoDuration, type PromoScene } from "@/lib/promo-video/render";
-import { canRecordVideo, downloadBlob, loadMusic, pickVideoMime, recordCanvas } from "@/lib/promo-video/media";
+import { canRecordVideo, downloadBlob, loadMusic, loadPromoImage, pickVideoMime, recordCanvas } from "@/lib/promo-video/media";
+import { elementImageKeys, preloadElementImages } from "@/lib/promo-video/elements";
 import { buildSoundtrack } from "@/lib/promo-video/sfx";
 import { renderPromoCover, renderPromoGif } from "@/lib/promo-video/gif";
 import { CheckPanel, type PromoCheck } from "./check-panel";
@@ -42,6 +43,7 @@ export async function recordPromo(canvas: HTMLCanvasElement, scenes: PromoScene[
   const [W, H] = ASPECT_SIZE[aspect];
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d"); if (!ctx) throw new Error(tr("เบราว์เซอร์นี้วาดภาพไม่ได้", "This browser cannot draw the video"));
+  await preloadElementImages(scenes.flatMap((s) => elementImageKeys(s.elements)), (k) => loadPromoImage(k, 1200));   // รูปของชิ้นอิสระ (ทำหลายคลิปยังไม่ได้โหลด)
   const buffer = music?.key ? await loadMusic(music.key).catch(() => null) : null;
   const sfx = scenes[0]?.options.sfx;
   // มีเสียงประกอบท่า → ผสมเพลง + เสียงประกอบเป็นก้อนเดียวก่อนอัด (เหมือนที่ได้ยินในจอตัวอย่าง)

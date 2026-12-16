@@ -41,6 +41,7 @@ export function buildScenes(p: PromoProject, templates: PromoTemplate[], byId: R
     texts: p.texts, options: p.options, font, timing: sd.timing, duration: sd.duration,
     motion: sd.motion ? resolveMotion(sd.motion, motions) : null,
     fx: resolveSceneFx(sd.fx, motions),
+    elements: sd.elements,
   }));
 }
 

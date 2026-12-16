@@ -9,6 +9,7 @@
 import type { PromoAspect, PromoLayout, PromoOptions, PromoTexts, PromoTiming, PromoPoint } from "./types";
 import { drawFestivalBack, drawFestivalFront, festivalOf, motionPose, type MotionPose, type ResolvedMotion } from "./motions";
 import { applyCamera, applyGroupFx, drawBgFx, drawDeco, drawShine, drawTitleFx, drawTransition, priceBadgePose, priceTextAt, strikeProgress, transitionLength, type ResolvedFx } from "./fx";
+import { drawElements, type PromoElement } from "./elements";
 import { TEMPLATE_ENGINES, TEMPLATE_ITEM_LEN, TEMPLATE_NEEDS_PNG, sharedTextsOf, templateTiming } from "./template-engines";
 
 export type SceneItem = { name: string; code: string; img: HTMLImageElement | null; transparent: boolean | null };
@@ -20,6 +21,8 @@ export type PromoScene = {
   motion?: ResolvedMotion | null;
   /** ท่าหมวดอื่น (ออก/วน/หัวข้อ/ราคา/เปลี่ยนฉาก/กล้อง/พื้นหลัง/ของตกแต่ง) · ไม่ใส่ = แบบเดิม · ตัววาดอยู่ fx.ts */
   fx?: ResolvedFx | null;
+  /** ชิ้นอิสระแบบ Canva (วาดบนสุดของฉาก · elements.ts) */
+  elements?: PromoElement[];
 };
 export type BoxKey = "title" | "subtitle" | "price" | "cta" | "items";
 export type ElementBox = { key: BoxKey; x: number; y: number; w: number; h: number };
@@ -317,6 +320,7 @@ export function drawPromoFrame(ctx: CanvasRenderingContext2D, w: number, h: numb
     area, firstItem: ft.deco?.start ?? 0.3, priceAt: sc.texts.price ? (tm.deco ?? tm.price) : null,
     pricePt: sc.texts.price ? { x: L.price.x * w, y: L.price.y * h } : null, accent, font: sc.font, badge: fx.badge,
   });
+  drawElements(ctx, w, h, t, sc.elements, sc.font);
   ctx.restore();
 }
 

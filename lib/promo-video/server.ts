@@ -2,6 +2,7 @@
  * สตูดิโอวิดีโอโปรโมท — ตัวช่วยฝั่ง API (ชื่อตาราง · ตรวจ/ทำความสะอาดข้อมูลก่อนบันทึก)
  */
 import { cleanSceneFx, isCatalogKey } from "./motion-catalog";
+import { cleanElements } from "./elements";
 import { PROMO_ASPECTS, PROMO_MAX_ITEMS, PROMO_MAX_SCENES, type PromoItem, type PromoProject, type PromoSceneData } from "./types";
 
 export const PROJECTS = "erp_promo_video_projects";
@@ -100,6 +101,7 @@ function cleanScenes(v: unknown): PromoSceneData[] | null {
     };
     if (typeof x.motion === "string" && /^(c:[0-9a-f-]{36}|[a-z_]{2,20})$/.test(x.motion)) sc.motion = x.motion;
     const fx = cleanSceneFx(x.fx); if (fx) sc.fx = fx;
+    const els = cleanElements(x.elements); if (els?.length) sc.elements = els;
     if (isObj(x.timing)) {
       const t = x.timing; const tm: Record<string, unknown> = {};
       for (const k of ["title", "subtitle", "price", "cta", "out", "loop", "deco"]) { const s = secs(t[k]); if (s != null) tm[k] = s; }

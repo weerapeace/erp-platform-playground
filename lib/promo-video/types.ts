@@ -1,4 +1,6 @@
 import type { PromoSceneFx } from "./motion-catalog";
+import type { PromoElement } from "./elements";
+export type { PromoElement } from "./elements";
 export type { PromoSceneFx } from "./motion-catalog";
 /**
  * สตูดิโอวิดีโอโปรโมท — ชนิดข้อมูลกลาง (ใช้ทั้งหน้าเว็บและ API) · คู่มือ docs/promo-video.md
@@ -34,7 +36,9 @@ export type PromoOptions = {
 /** ฉาก 1 ฉากที่บันทึก · item_ids = null แปลว่าใช้สินค้าทุกชิ้นในงาน · duration = null ตามเทมเพลต */
 export type PromoSceneData = { id: string; template_key: string; item_ids: string[] | null; duration: number | null; timing?: PromoTiming; motion?: string | null;
   /** ท่าหมวดอื่นของฉากนี้ (key ใน motion-catalog หรือ "c:<id>") */
-  fx?: PromoSceneFx };
+  fx?: PromoSceneFx;
+  /** ชิ้นอิสระแบบ Canva (ข้อความ/รูปทรง/สติกเกอร์/ป้าย/รูป) · ลำดับ = ชั้น (ท้าย = บนสุด) · lib/promo-video/elements.ts */
+  elements?: PromoElement[] };
 export const PROMO_MAX_SCENES = 12;
 
 export type PromoProject = {
