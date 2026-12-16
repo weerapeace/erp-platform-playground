@@ -74,8 +74,59 @@ export type StudioSetup = {
   focus?: "subject" | "bg";
   /** null/ไม่มี = ล็อกขนาดตัวแบบ (เปลี่ยนเลนส์แล้วกล้องเดินเข้า-ออกเอง) · ตัวเลข = ล็อกระยะกล้อง (ม.) เปลี่ยนเลนส์แล้วตัวแบบใหญ่/เล็กลง */
   camDist?: number | null;
+  /** ช็อตลิสต์ (เจ้าของเลือก 2026-12-16 ข้อ 2): มุมกล้องที่เก็บไว้ · กดใช้ = ย้ายกล้องกลับไปมุมนั้น */
+  shots?: StudioShot[];
+  /** คนเพิ่ม + พร็อพ (ข้อ 3) — โชว์ในผังบนและจอ 3D · ยังไม่เข้าการคำนวณแสง */
+  extras?: StudioExtra[];
   items: StudioItem[];
 };
+
+export type StudioShot = { id: string; name: string; camA: number; camH: number; lens: number; camDist: number | null; frame: FrameRatio; focus: "subject" | "bg"; note: string };
+export type ExtraKind = "person" | "table" | "sofa" | "chair" | "stand" | "model";
+export type StudioExtra = { id: string; kind: ExtraKind; name: string; a: number; d: number; turn: number; model?: { ref: string; name: string; h: number } | null };
+export const MAX_SHOTS = 12;
+export const MAX_EXTRAS = 6;
+export const EXTRA_KINDS: Record<ExtraKind, { label: string; w: number; dep: number; h: number }> = {
+  person: { get label() { return tr("คน", "Person"); }, w: 0.45, dep: 0.3, h: 1.68 },
+  table: { get label() { return tr("โต๊ะ", "Table"); }, w: 1.2, dep: 0.7, h: 0.75 },
+  sofa: { get label() { return tr("โซฟา", "Sofa"); }, w: 1.8, dep: 0.85, h: 0.85 },
+  chair: { get label() { return tr("เก้าอี้", "Chair"); }, w: 0.5, dep: 0.5, h: 0.9 },
+  stand: { get label() { return tr("แท่นวางสินค้า", "Display stand"); }, w: 0.5, dep: 0.5, h: 0.6 },
+  model: { get label() { return tr("โมเดลจากคลัง 3D", "3D library model"); }, w: 0.6, dep: 0.6, h: 1 },
+};
+/** ตัวอักษรกล้องของช็อต: A, B, C … */
+export const shotLetter = (i: number) => String.fromCharCode(65 + (i % 26));
+/** เก็บมุมกล้องตอนนี้เป็นช็อตใหม่ */
+export function captureShot(s: StudioSetup, name: string): StudioShot {
+  return { id: newId(), name: name.slice(0, 80), camA: s.camA, camH: s.camH, lens: s.lens, camDist: s.camDist ?? null, frame: s.frame ?? "4:3", focus: s.focus ?? "subject", note: "" };
+}
+/** ใช้มุมกล้องของช็อต (ค่าอื่นของฉากไม่เปลี่ยน) */
+export const applyShot = (s: StudioSetup, sh: StudioShot): StudioSetup => ({ ...s, camA: sh.camA, camH: sh.camH, lens: sh.lens, camDist: sh.camDist, frame: sh.frame, focus: sh.focus });
+/** ขนาดภาพของช็อต (บอกเองจากกรอบ) + ใครอยู่ในเฟรม */
+export function shotInfo(s: StudioSetup, sh: StudioShot): { size: string; sizeEn: string; inFrame: string[] } {
+  const v = applyShot(s, sh);
+  const H = frameHeight(v) / subjectScale(v);   // กรอบสูงจริงกี่เมตร ณ ตัวแบบ
+  let size: [string, string];
+  if (v.subject === "bag") {
+    const k = H / bagHeight(v);
+    size = k < 1.4 ? ["ดีเทล", "Detail"] : k < 3.2 ? ["เต็มชิ้น", "Product"] : ["ภาพกว้าง", "Wide"];
+  } else {
+    size = H < 0.3 ? ["ใกล้มาก", "Extreme close-up"] : H < 0.6 ? ["ภาพใกล้", "Close-up"] : H < 1.2 ? ["ครึ่งตัว", "Medium"] : H < 2.4 ? ["เต็มตัว", "Full"] : ["ภาพกว้าง", "Wide"];
+  }
+  const u = subjectDistance(v);
+  const [cx, cz] = planXZ(v.camA, u);
+  const half = Math.atan((16 * frameRect(v.frame).w) / v.lens);   // ครึ่งมุมรับภาพแนวนอน (เซนเซอร์ 32×24)
+  const ang = (x: number, z: number) => Math.atan2(x - cx, z - cz);
+  const a0 = ang(0, 0);
+  const inFrame = [v.subject === "bag" ? (v.bag.model?.name || tr("สินค้า", "Product")) : tr("ตัวแบบ", "Subject")];
+  for (const e of v.extras ?? []) {
+    const [x, z] = planXZ(e.a, e.d);
+    let d = ang(x, z) - a0; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+    const toward = (x - cx) * -cx + (z - cz) * -cz > 0;   // อยู่หน้ากล้อง
+    if (toward && Math.abs(d) <= half + Math.atan(EXTRA_KINDS[e.kind].w / 2 / Math.max(0.3, Math.hypot(x - cx, z - cz)))) inFrame.push(e.name || EXTRA_KINDS[e.kind].label);
+  }
+  return { size: size[0], sizeEn: size[1], inFrame };
+}
 
 export type FrameRatio = "4:3" | "9:16" | "4:5" | "1:1" | "16:9";
 export const FRAMES: { key: FrameRatio; w: number; h: number; get label(): string }[] = [
@@ -302,6 +353,20 @@ export function cleanSetup(v: unknown): StudioSetup {
     sensor: pick(o.sensor, ["ff", "aps", "phone"] as const, "ff"),
     focus: o.focus === "bg" ? "bg" : "subject",
     camDist: o.camDist == null ? null : num(o.camDist, 0.3, 20, 3),
+    shots: (Array.isArray(o.shots) ? o.shots : []).slice(0, MAX_SHOTS).flatMap((x): StudioShot[] => {
+      if (!x || typeof x !== "object") return [];
+      const t = x as Record<string, unknown>;
+      return [{ id: typeof t.id === "string" && t.id ? t.id.slice(0, 40) : newId(), name: typeof t.name === "string" ? t.name.slice(0, 80) : "", camA: num(t.camA, -90, 90, 0), camH: num(t.camH, -30, 45, 5), lens: num(t.lens, 24, 200, 85),
+        camDist: t.camDist == null ? null : num(t.camDist, 0.3, 20, 3), frame: FRAMES.some((f) => f.key === t.frame) ? (t.frame as FrameRatio) : "4:3", focus: t.focus === "bg" ? "bg" : "subject", note: typeof t.note === "string" ? t.note.slice(0, 300) : "" }];
+    }),
+    extras: (Array.isArray(o.extras) ? o.extras : []).slice(0, MAX_EXTRAS).flatMap((x): StudioExtra[] => {
+      if (!x || typeof x !== "object") return [];
+      const t = x as Record<string, unknown>;
+      const kind = pick(t.kind, Object.keys(EXTRA_KINDS) as ExtraKind[], "person");
+      const model = cleanBagModel(t.model);
+      if (kind === "model" && !model) return [];
+      return [{ id: typeof t.id === "string" && t.id ? t.id.slice(0, 40) : newId(), kind, name: typeof t.name === "string" ? t.name.slice(0, 60) : "", a: num(t.a, -180, 180, 40), d: num(t.d, 0.3, 4, 1), turn: Math.round(num(t.turn, -180, 180, 0)), ...(kind === "model" ? { model } : {}) }];
+    }),
     items,
   };
 }

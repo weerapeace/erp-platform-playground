@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyShot, captureShot, shotInfo, shotLetter } from "../studio-light";
 import { dofRange, fitDistance, frameRect, subjectDistance, subjectScale } from "../studio-light";
 import { RECIPES, SUN_ID, applyRecipe, backdropOf, cameraResult, beamAt, explain, canUseMod, cleanSetup, computeStudio, defaultSetup, fitMod, gearList, kelvinRgb, modSpec, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
 
@@ -203,5 +204,34 @@ describe("studio-light", () => {
     const f = frameRect("9:16");
     expect(f.h).toBe(1); expect(f.w).toBeCloseTo(0.421875, 4); expect(f.x + f.w / 2).toBeCloseTo(0.5, 5);
     expect(frameRect("16:9").w).toBe(1);
+  });
+
+  it("ช็อตลิสต์ + คนและพร็อพ 2026-12-16: เก็บ/ใช้มุม · ขนาดภาพบอกเอง · ใครอยู่ในเฟรม · cleanSetup", () => {
+    const base = { ...defaultSetup(), subject: "full" as const, lens: 50, camA: 0 };
+    const sh = captureShot(base, "เปิดฉาก");
+    expect(shotInfo(base, sh).size).toBe("เต็มตัว");
+    expect(shotInfo({ ...base, subject: "face" }, sh).size).toBe("ภาพใกล้");
+    // ล็อกระยะกล้องไกล + เลนส์สั้น = ภาพกว้าง
+    const wide = captureShot({ ...base, lens: 24, camDist: 6 }, "กว้าง");
+    expect(shotInfo(base, wide).size).toBe("ภาพกว้าง");
+    // ใช้มุม: เปลี่ยนแค่กล้อง ไฟเท่าเดิม
+    const moved = applyShot({ ...base, camA: 60, lens: 135 }, sh);
+    expect([moved.camA, moved.lens, moved.items.length]).toEqual([0, 50, base.items.length]);
+    // คนเพิ่มข้าง ๆ อยู่ในเฟรมภาพกว้าง · คนด้านหลังกล้องไม่อยู่
+    const withCast = { ...base, extras: [
+      { id: "p2", kind: "person" as const, name: "นางแบบ 2", a: 90, d: 0.6, turn: 0 },
+      { id: "t", kind: "table" as const, name: "", a: 0, d: 30, turn: 0 },
+    ] };
+    const inf = shotInfo(withCast, wide);
+    expect(inf.inFrame).toContain("นางแบบ 2");
+    expect(inf.inFrame).not.toContain("โต๊ะ");
+    expect(shotLetter(0) + shotLetter(2)).toBe("AC");
+    // cleanSetup: ช็อต/พร็อพผิด ๆ ถูกกรอง · โมเดลไม่มีไฟล์ตัดทิ้ง · จำนวนจำกัด
+    const c = cleanSetup({ shots: [{ name: "x", lens: 999, camA: 170, frame: "bad" }, null], extras: [{ kind: "model" }, { kind: "sofa", d: 99 }, ...Array(10).fill({ kind: "chair" })] });
+    expect(c.shots!.length).toBe(1);
+    expect([c.shots![0].lens, c.shots![0].camA, c.shots![0].frame]).toEqual([200, 90, "4:3"]);
+    expect(c.extras!.length).toBe(5);   // 6 ช่อง − โมเดลไม่มีไฟล์ 1
+    expect(c.extras![0]).toMatchObject({ kind: "sofa", d: 4 });
+    expect(cleanSetup({}).shots).toEqual([]);
   });
 });

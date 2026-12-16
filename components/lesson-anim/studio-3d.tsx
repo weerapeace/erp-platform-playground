@@ -390,6 +390,47 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
   // ── ไฟ (เก็บไว้ตาม id เพื่อไม่สร้างเงาใหม่ทุกครั้งที่ลาก)
   type Rig = { spot: any; subs: any[]; panel: any; shapeKey: string };
   const rigs = new Map<string, Rig>();
+  // คนเพิ่ม + พร็อพ (ช็อตลิสต์ 2026-12-16 ข้อ 3) — สร้างใหม่เมื่อรายการเปลี่ยน · อยู่เลเยอร์ฉากหลัง (เบลอตามฉากหลัง)
+  const cast = new T.Group(); scene.add(cast);
+  let castKey = "";
+  const castMat = {
+    wood: new T.MeshStandardMaterial({ color: srgb("#8a6a4a"), roughness: 0.7 }),
+    fabric: new T.MeshStandardMaterial({ color: srgb("#7d8694"), roughness: 0.95 }),
+    white: new T.MeshStandardMaterial({ color: srgb("#e8e6e1"), roughness: 0.6 }),
+  };
+  function propBox(w: number, h: number, d: number, m: any, x = 0, y = 0, z = 0) {
+    const o = new T.Mesh(new T.BoxGeometry(w, h, d), m); o.position.set(x, y + h / 2, z); o.castShadow = true; o.receiveShadow = true; return o;
+  }
+  function buildExtra(s: StudioSetup, e: NonNullable<StudioSetup["extras"]>[number]): any {
+    const g = new T.Group();
+    if (e.kind === "person") {
+      if (womanState === "ready" && woman) { const c = woman.clone(true); c.rotation.set(0, 0, 0); c.position.set(0, 0, 0); g.add(c); g.userData.shared = true; }
+      else g.add(buildPerson(s));
+    } else if (e.kind === "table") {
+      g.add(propBox(1.2, 0.04, 0.7, castMat.wood, 0, 0.71));
+      for (const [x, z] of [[-0.55, -0.3], [0.55, -0.3], [-0.55, 0.3], [0.55, 0.3]]) g.add(propBox(0.05, 0.71, 0.05, castMat.wood, x, 0, z));
+    } else if (e.kind === "sofa") {
+      g.add(propBox(1.8, 0.42, 0.85, castMat.fabric)); g.add(propBox(1.8, 0.45, 0.2, castMat.fabric, 0, 0.42, -0.33));
+      g.add(propBox(0.18, 0.22, 0.85, castMat.fabric, -0.81, 0.42)); g.add(propBox(0.18, 0.22, 0.85, castMat.fabric, 0.81, 0.42));
+    } else if (e.kind === "chair") {
+      g.add(propBox(0.46, 0.04, 0.46, castMat.wood, 0, 0.45)); g.add(propBox(0.46, 0.45, 0.04, castMat.wood, 0, 0.49, -0.21));
+      for (const [x, z] of [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]]) g.add(propBox(0.04, 0.45, 0.04, castMat.wood, x, 0, z));
+    } else if (e.kind === "stand") {
+      g.add(propBox(0.5, 0.6, 0.5, castMat.white));
+    } else if (e.kind === "model" && e.model) {
+      loadProdModel(e.model.ref);
+      const pm = prodModels.get(e.model.ref);
+      if (pm?.state === "ready") {
+        const inner = pm.obj.clone(true); g.add(inner); inner.updateMatrixWorld(true);
+        const b = new T.Box3().setFromObject(inner), sz = b.getSize(new T.Vector3()), c = b.getCenter(new T.Vector3());
+        inner.position.set(-c.x, -b.min.y, -c.z); g.scale.setScalar(e.model.h / 100 / Math.max(1e-4, sz.y));
+        g.userData.shared = true;
+      } else g.add(propBox(0.4, e.model.h / 100, 0.4, castMat.white));
+    }
+    const [x, z] = [e.d * Math.sin(rad(e.a)), e.d * Math.cos(rad(e.a))];
+    g.position.set(x, 0, z); g.rotation.y = rad(e.turn);
+    return g;
+  }
   const extras = new T.Group(); scene.add(extras);   // รีเฟล็ก / V-flat / flag — สร้างใหม่ทุกครั้ง (เบา ไม่มีเงา)
   const panelMatCache: any[] = [];
 
@@ -501,6 +542,14 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     if (useWoman) poseHead(s.pose.head, s.pose.nod);
     else if (subject.userData.head) { subject.userData.head.rotation.set(-rad(s.pose.nod), rad(s.pose.head), 0, "YXZ"); }
     cubeCam.position.set(aim[0], aim[1], aim[2] + (s.subject === "bag" ? 0.02 : 0.08));
+    // คนเพิ่ม + พร็อพ
+    const ex2 = s.extras ?? [];
+    const ck = JSON.stringify([ex2, womanState, ex2.map((e) => (e.model ? prodModels.get(e.model.ref)?.state ?? "" : "")), s.skin]);
+    if (ck !== castKey) {
+      castKey = ck;
+      while (cast.children.length) { const c = cast.children.pop(); if (!c.userData.shared) disposeTree(c); }
+      for (const e of ex2) cast.add(buildExtra(s, e));
+    }
     // กล้อง: เลนส์ (ฟูลเฟรม สูง 24 มม.) → มุมรับภาพ · ระยะถอยให้ตัวแบบเต็มกรอบเท่าเดิม (เลนส์ยาว = ถอยไกล ฉากหลังแคบลง)
     const fov = 2 * Math.atan(12 / s.lens);
     // ล็อกระยะกล้อง (camDist) = กล้องยืนที่เดิม เปลี่ยนเลนส์แล้วตัวแบบใหญ่/เล็กลง

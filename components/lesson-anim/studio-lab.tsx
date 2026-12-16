@@ -24,6 +24,7 @@ const ModelPicker = nextDynamic(() => import("@/components/model-library/picker"
 import { BackdropDefs, BackdropPicker, LightGlyph, ModPicker, TypePicker, backdropFill } from "./studio-glyphs";
 import {
   BACKDROPS, BAG_COLORS, BAG_MATERIALS, BAG_SHAPES, CONTROLS, F_LIST, ISO_LIST, LIGHT_TYPES, MAX_ITEMS, POSES, RECIPES, SHUTTER_LIST, SKIES, SKIN, SUBJECTS, sunElevation,
+  EXTRA_KINDS, MAX_EXTRAS, MAX_SHOTS, applyShot, captureShot, newId, shotInfo, shotLetter, type ExtraKind, type StudioExtra, type StudioShot,
   FRAMES, PHONE_F, SENSORS, fitDistance, frameRect, sensorOf, subjectScale, type FrameRatio, type SensorKind,
   applyRecipe, backdropOf, cameraResult, lightRgb, withCamera, RGB_PRESETS, type CameraResult, cleanSetup, computeStudio, defaultSetup, explain, fitMod, gearList, kelvinRgb, modSpec, newControl, newLight, planXZ, ratioText, shadeAt,
   type BagMaterial, type BagShape, type ControlKind, type LightType, type ModifierKey, type StudioControl, type StudioItem,
@@ -128,7 +129,7 @@ const sel = "h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-[1
 const PX = 42, CX = 150, CY = 128, CAM_D = 2.5;
 function itemLabel(it: StudioItem) { return isLight(it) ? `${LIGHT_TYPES[it.type].label} · ${modSpec(it).label}` : CONTROLS[it.kind].label; }
 
-function PlanView({ s, r, selId, beams, onSelect, onMove, onCam, onPower }: { s: StudioSetup; r: StudioResult; selId: string | null; beams: boolean; onSelect: (id: string) => void; onMove: (id: string, a: number, d: number) => void; onCam: (a: number) => void; onPower?: (id: string, p: number) => void }) {
+function PlanView({ s, r, selId, beams, onSelect, onMove, onCam, onPower, onShot }: { s: StudioSetup; r: StudioResult; selId: string | null; beams: boolean; onSelect: (id: string) => void; onMove: (id: string, a: number, d: number) => void; onCam: (a: number) => void; onShot?: (id: string) => void; onPower?: (id: string, p: number) => void }) {
   const ref = useRef<SVGSVGElement>(null);
   const drag = useRef<string | null>(null);
   // ปรับ % ที่ตัวไฟ (เจ้าของเลือก 2026-11-30): ลากวงแหวนขึ้น-ลง หรือหมุนล้อเมาส์บนไฟ
@@ -202,6 +203,34 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam, onPower }: { s:
       {subjPerson
         ? <g transform={`rotate(${-s.pose.turn} ${CX} ${CY})`}><ellipse cx={CX} cy={CY} rx="16" ry="11" fill="#CBD5E1" stroke="#64748B" /><g transform={`rotate(${-s.pose.head} ${CX} ${CY})`}><circle cx={CX} cy={CY} r="7" fill="#94A3B8" /><circle cx={CX} cy={CY + 8} r="2.5" fill="#64748B" /></g></g>
         : <g transform={`rotate(${-s.pose.turn} ${CX} ${CY})`}><rect x={CX - 14} y={CY - 7} width="28" height="14" rx="3" fill={s.bag.color} stroke="#475569" /><path d={`M${CX - 4} ${CY + 8} L${CX} ${CY + 12} L${CX + 4} ${CY + 8}`} fill="none" stroke="#475569" strokeWidth="1.2" /></g>}
+      {/* คนเพิ่ม + พร็อพ (ลากได้) */}
+      {(s.extras ?? []).map((e) => {
+        const [x, y] = xy(e.a, e.d); const on = e.id === selId; const K = EXTRA_KINDS[e.kind];
+        const w = Math.max(10, K.w * PX), h = Math.max(8, K.dep * PX);
+        return (
+          <g key={e.id} onPointerDown={start(e.id)} className="cursor-grab">
+            <g transform={`rotate(${-e.turn} ${x} ${y})`}>
+              {e.kind === "person"
+                ? <><ellipse cx={x} cy={y} rx="14" ry="10" fill="#E2E8F0" stroke={on ? "#4F46E5" : "#64748B"} strokeWidth={on ? 2 : 1} /><circle cx={x} cy={y} r="6" fill="#94A3B8" /><path d={`M${x} ${y + 6} v5`} stroke="#64748B" strokeWidth="2" /></>
+                : <rect x={x - w / 2} y={y - h / 2} width={w} height={h} rx="2" fill={e.kind === "sofa" ? "#CBD5E1" : e.kind === "stand" ? "#F8FAFC" : "#D6C3A5"} stroke={on ? "#4F46E5" : "#64748B"} strokeWidth={on ? 2 : 1} strokeDasharray={e.kind === "model" ? "3 2" : undefined} />}
+            </g>
+            <circle cx={x} cy={y} r="14" fill="transparent" />
+            <text x={x} y={y + Math.max(h / 2, 10) + 10} fontSize="9" fill={on ? "#4F46E5" : "#64748B"} textAnchor="middle" pointerEvents="none">{e.name || K.label}</text>
+          </g>
+        );
+      })}
+      {/* กล้องของช็อตที่เก็บไว้ (A B C …) — กด = ย้ายกล้องไปมุมนั้น */}
+      {(s.shots ?? []).map((sh, i) => {
+        if (Math.abs(sh.camA - s.camA) < 1 && sh.lens === s.lens) return null;
+        const [x, y] = xy(sh.camA, CAM_D + 0.35);
+        return (
+          <g key={sh.id} onPointerDown={(e) => e.stopPropagation()} onClick={() => onShot?.(sh.id)} className={onShot ? "cursor-pointer" : undefined} opacity="0.75">
+            <title>{`${shotLetter(i)} · ${sh.name || tr("ช็อต", "Shot")} · ${sh.lens}mm`}</title>
+            <circle cx={x} cy={y} r="9" fill="#FFFFFF" stroke="#6366F1" strokeDasharray="2 2" />
+            <text x={x} y={y + 3.5} fontSize="10" fontWeight="700" fill="#4F46E5" textAnchor="middle">{shotLetter(i)}</text>
+          </g>
+        );
+      })}
       {/* กล้อง */}
       <g transform={`translate(${camX},${camY}) rotate(${-s.camA})`} onPointerDown={start("__cam")} className="cursor-grab">
         <rect x="-13" y="-6" width="26" height="15" rx="3" fill="#475569" /><rect x="-5" y="-12" width="10" height="7" rx="1.5" fill="#475569" />
@@ -775,6 +804,25 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const gear = useMemo(() => gearList(s), [s]);
   const selItem = s.items.find((i) => i.id === selId) ?? s.items[0] ?? null;
   const selKey = selItem?.id ?? null;
+  // คนเพิ่ม + พร็อพ · ช็อตลิสต์ (เจ้าของเลือก 2026-12-16 ข้อ 2-3)
+  const [selExtra, setSelExtra] = useState<string | null>(null);
+  const [extraPick, setExtraPick] = useState(false);
+  const extras = s.extras ?? [], shots = s.shots ?? [];
+  const isExtra = (id: string) => extras.some((e) => e.id === id);
+  const setExtra = (id: string, patch: Partial<StudioExtra>, key?: string) => change((o) => ({ ...o, extras: (o.extras ?? []).map((e) => (e.id === id ? { ...e, ...patch } : e)) }), key);
+  const addExtra = (kind: ExtraKind, model?: StudioExtra["model"]) => {
+    if (extras.length >= MAX_EXTRAS) return;
+    const n = extras.filter((e) => e.kind === kind).length;
+    const e: StudioExtra = { id: newId(), kind, name: kind === "person" ? tr(`นางแบบ ${n + 2}`, `Model ${n + 2}`) : kind === "model" ? model?.name ?? "" : "", a: [40, -40, 70, -70, 25, -25][extras.length % 6], d: kind === "person" ? 0.8 : 1.3, turn: 0, ...(model ? { model } : {}) };
+    change((o) => ({ ...o, extras: [...(o.extras ?? []), e] })); setSelExtra(e.id);
+  };
+  const removeExtra = (id: string) => { change((o) => ({ ...o, extras: (o.extras ?? []).filter((e) => e.id !== id) })); if (selExtra === id) setSelExtra(null); toast.success(tr("ลบแล้ว — กด Ctrl+Z หรือปุ่มย้อนกลับเพื่อเอาคืน", "Removed — press Ctrl+Z or Undo to bring it back")); };
+  const setShot = (id: string, patch: Partial<StudioShot>, key?: string) => change((o) => ({ ...o, shots: (o.shots ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x)) }), key);
+  const addShot = () => { if (shots.length >= MAX_SHOTS) return; change((o) => ({ ...o, shots: [...(o.shots ?? []), captureShot(o, tr(`ช็อต ${(o.shots ?? []).length + 1}`, `Shot ${(o.shots ?? []).length + 1}`))] })); };
+  const useShot = (id: string) => { const sh = shots.find((x) => x.id === id); if (sh) change((o) => applyShot(o, sh)); };
+  const moveShot = (i: number, dir: -1 | 1) => change((o) => { const l = [...(o.shots ?? [])]; const j = i + dir; if (j < 0 || j >= l.length) return o; [l[i], l[j]] = [l[j], l[i]]; return { ...o, shots: l }; });
+  const removeShot = (id: string) => { change((o) => ({ ...o, shots: (o.shots ?? []).filter((x) => x.id !== id) })); toast.success(tr("ลบช็อตแล้ว — กด Ctrl+Z หรือปุ่มย้อนกลับเพื่อเอาคืน", "Shot removed — press Ctrl+Z or Undo to bring it back")); };
+  const isCurrent = (sh: StudioShot) => Math.abs(sh.camA - s.camA) < 1 && sh.lens === s.lens && sh.camH === s.camH && (sh.camDist ?? null) === (s.camDist ?? null);
 
   useEffect(() => { if (variant !== "page") return; try { localStorage.setItem(LS_KEY, JSON.stringify(s)); } catch { /* เก็บไม่ได้ ไม่เป็นไร */ } }, [s, variant]);
   useEffect(() => {
@@ -1093,6 +1141,119 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
     </Section>
   );
 
+  // สตอรี่บอร์ด: วาดภาพลายเส้นของทุกช็อตแบบซ่อนไว้ แล้วพิมพ์หน้าละ 8 ช็อต (ระบบพิมพ์กลาง)
+  const [boarding, setBoarding] = useState(false);
+  const boardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!boarding) return;
+    const t = setTimeout(async () => {
+      try {
+        const svgs = [...(boardRef.current?.querySelectorAll(":scope > div > svg") ?? [])].map((el) => el.outerHTML);
+        const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+        const cells = shots.map((sh, i) => { const inf = shotInfo(s, sh);
+          return `<td style="width:50%;padding:6px;vertical-align:top"><div style="border:1px solid #cbd5e1;border-radius:6px;overflow:hidden">${svgs[i] ?? ""}</div>
+            <div style="font:600 12px sans-serif;margin-top:4px">${shotLetter(i)}. ${esc(sh.name)}</div>
+            <div style="font:11px sans-serif;color:#475569">${esc(tr(inf.size, inf.sizeEn))} · ${sh.lens}mm · ${sh.frame} · ${esc(inf.inFrame.join(", "))}</div>
+            ${sh.note ? `<div style="font:11px sans-serif;color:#334155">${esc(sh.note)}</div>` : ""}</td>`; });
+        const pages: string[] = [];
+        for (let i = 0; i < cells.length; i += 8) {
+          const rows: string[] = [];
+          for (let j = i; j < Math.min(i + 8, cells.length); j += 2) rows.push(`<tr>${cells[j]}${cells[j + 1] ?? "<td></td>"}</tr>`);
+          pages.push(`<div style="page-break-after:always"><h2 style="font:700 16px sans-serif;margin:0 0 6px">${esc(tr("สตอรี่บอร์ด", "Storyboard"))} — ${esc(tr("สตูดิโอจำลอง", "Studio simulator"))} (${Math.floor(i / 8) + 1}/${Math.ceil(cells.length / 8)})</h2><table style="width:100%;border-collapse:collapse">${rows.join("")}</table></div>`);
+        }
+        const { printReportHtmlInNewWindow } = await import("@/components/report");
+        printReportHtmlInNewWindow(pages.join(""));
+      } catch { toast.error(tr("เปิดหน้าพิมพ์ไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't open the print page — try again")); }
+      setBoarding(false);
+    }, 80);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boarding]);
+  const boardStage = boarding && (
+    <div ref={boardRef} aria-hidden="true" style={{ position: "fixed", left: -10000, top: 0, width: 400 }}>
+      {shots.map((sh) => { const v = applyShot(s, sh); const rv = computeStudio(v); const cv = cameraResult(v, rv);
+        return <div key={sh.id}><CameraView s={v} r={withCamera(rv, cv)} dof={cv.blur * 0.4} dofSubj={cv.blurSubj * 0.4} /></div>; })}
+    </div>
+  );
+  const exportShots = async () => {
+    try {
+      const { exportTable } = await import("@/lib/export");
+      const rows = shots.map((sh, i) => { const inf = shotInfo(s, sh); return { no: shotLetter(i), name: sh.name, size: tr(inf.size, inf.sizeEn), lens: `${sh.lens}mm`, frame: sh.frame, angle: `${sh.camA}°`, height: `${sh.camH}°`, focus: sh.focus === "bg" ? tr("ฉากหลัง", "Background") : tr("ตัวแบบ", "Subject"), who: inf.inFrame.join(", "), note: sh.note }; });
+      await exportTable({ format: "excel", filename: "studio-shot-list", rows, context: { entityType: "studio_shot_list", mode: "visible", totalRows: rows.length },
+        columns: [{ key: "no", header: tr("ช็อต", "Shot") }, { key: "name", header: tr("ชื่อ", "Name") }, { key: "size", header: tr("ขนาดภาพ", "Shot size") }, { key: "lens", header: tr("เลนส์", "Lens") }, { key: "frame", header: tr("กรอบ", "Frame") },
+          { key: "angle", header: tr("มุมกล้อง", "Camera angle") }, { key: "height", header: tr("ความสูงกล้อง", "Camera height") }, { key: "focus", header: tr("โฟกัส", "Focus") }, { key: "who", header: tr("ในเฟรม", "In frame") }, { key: "note", header: tr("โน้ต", "Note") }] });
+    } catch { toast.error(tr("ส่งออกไม่สำเร็จ ลองใหม่อีกครั้ง", "Export failed — try again")); }
+  };
+  const inp = "h-7 min-w-0 rounded-md border border-slate-200 bg-white px-1.5 text-[12px] text-slate-700";
+  const shotsBox = (
+    <Section title={tr(`ช็อตลิสต์ (${shots.length}/${MAX_SHOTS})`, `Shot list (${shots.length}/${MAX_SHOTS})`)} open={variant === "page"}>
+      <div className="flex flex-wrap gap-1">
+        <button type="button" onClick={addShot} disabled={shots.length >= MAX_SHOTS} className="h-7 rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-[12px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-40">{tr("+ เก็บมุมกล้องนี้", "+ Save this angle")}</button>
+        <button type="button" onClick={() => setBoarding(true)} disabled={!shots.length || boarding} className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="print" /> {tr("พิมพ์สตอรี่บอร์ด", "Print storyboard")}</button>
+        <button type="button" onClick={() => void exportShots()} disabled={!shots.length} className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="download" /> Excel</button>
+      </div>
+      {!shots.length && <p className="py-1 text-[12px] text-slate-400">{tr("จัดกล้องให้ได้มุมที่ชอบ แล้วกด “เก็บมุมกล้องนี้” — ทำได้หลายมุม (A B C …) ระบบบอกขนาดภาพและใครอยู่ในเฟรมให้เอง", "Set up an angle you like, then press “Save this angle” — save several (A B C …); shot size and who's in frame are worked out for you")}</p>}
+      <div className="space-y-1">
+        {shots.map((sh, i) => { const inf = shotInfo(s, sh); const cur = isCurrent(sh);
+          return (
+            <div key={sh.id} className={`space-y-1 rounded-lg border p-1.5 ${cur ? "border-indigo-300 bg-indigo-50/60" : "border-slate-200"}`}>
+              <div className="flex items-center gap-1">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">{shotLetter(i)}</span>
+                <input className={`${inp} flex-1`} value={sh.name} onChange={(e) => setShot(sh.id, { name: e.target.value.slice(0, 80) }, `sn${sh.id}`)} aria-label={tr("ชื่อช็อต", "Shot name")} />
+                <button type="button" onClick={() => moveShot(i, -1)} disabled={i === 0} aria-label={tr("เลื่อนขึ้น", "Move up")} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon name="chevron-up" /></button>
+                <button type="button" onClick={() => moveShot(i, 1)} disabled={i === shots.length - 1} aria-label={tr("เลื่อนลง", "Move down")} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon name="chevron-down" /></button>
+                <button type="button" onClick={() => removeShot(sh.id)} aria-label={tr("ลบช็อต", "Delete shot")} className="text-slate-400 hover:text-rose-600"><Icon name="trash" /></button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1 pl-7 text-[11px] text-slate-500">
+                <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">{tr(inf.size, inf.sizeEn)}</span>
+                <span>{sh.lens}mm · {sh.frame} · {sh.camA}°</span>
+                <span className="truncate">· {inf.inFrame.join(", ")}</span>
+                {cur ? <span className="ml-auto text-indigo-600">{tr("มุมนี้อยู่", "Current")}</span>
+                  : <button type="button" onClick={() => useShot(sh.id)} className="ml-auto text-indigo-600 hover:underline">{tr("ใช้มุมนี้", "Use angle")}</button>}
+              </div>
+              <div className="flex items-center gap-1 pl-7">
+                <input className={`${inp} flex-1`} value={sh.note} placeholder={tr("โน้ต เช่น ดันกล้องเข้า / ให้นางแบบเดินออก", "Note, e.g. push in / model walks out")} onChange={(e) => setShot(sh.id, { note: e.target.value.slice(0, 300) }, `sno${sh.id}`)} aria-label={tr("โน้ตช็อต", "Shot note")} />
+                {cur ? null : <button type="button" onClick={() => setShot(sh.id, { camA: s.camA, camH: s.camH, lens: s.lens, camDist: s.camDist ?? null, frame: s.frame ?? "4:3", focus: s.focus ?? "subject" })} title={tr("เก็บมุมกล้องตอนนี้ทับช็อตนี้", "Overwrite this shot with the current angle")} className="shrink-0 text-[11px] text-slate-400 hover:text-slate-700">{tr("อัปเดตมุม", "Update")}</button>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Section>
+  );
+  const selE = extras.find((e) => e.id === selExtra) ?? null;
+  const castBox = (
+    <Section title={tr(`คนและพร็อพ (${extras.length}/${MAX_EXTRAS})`, `People and props (${extras.length}/${MAX_EXTRAS})`)} open={false}>
+      <div className="flex flex-wrap gap-1">
+        {(["person", "table", "sofa", "chair", "stand"] as ExtraKind[]).map((k) => (
+          <button key={k} type="button" onClick={() => addExtra(k)} disabled={extras.length >= MAX_EXTRAS} className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40">+ {EXTRA_KINDS[k].label}</button>
+        ))}
+        <button type="button" onClick={() => setExtraPick(true)} disabled={extras.length >= MAX_EXTRAS} className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="box" /> {tr("+ จากคลัง 3D", "+ From 3D library")}</button>
+      </div>
+      <div className="space-y-1">
+        {extras.map((e) => (
+          <div key={e.id} className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[12px] ${e.id === selExtra ? "border-indigo-300 bg-indigo-50" : "border-transparent hover:bg-slate-50"}`}>
+            <button type="button" onClick={() => setSelExtra(e.id)} className="min-w-0 flex-1 truncate text-left">{e.name || EXTRA_KINDS[e.kind].label} <span className="text-slate-400">· {EXTRA_KINDS[e.kind].label}</span></button>
+            <button type="button" onClick={() => { if (extras.length < MAX_EXTRAS) change((o) => ({ ...o, extras: [...(o.extras ?? []), { ...e, id: newId(), a: clamp(e.a + 25, -180, 180) }] })); }} disabled={extras.length >= MAX_EXTRAS} aria-label={tr("ทำซ้ำ", "Duplicate")} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon name="copy" /></button>
+            <button type="button" onClick={() => removeExtra(e.id)} aria-label={tr("ลบ", "Delete")} className="text-slate-400 hover:text-rose-600"><Icon name="trash" /></button>
+          </div>
+        ))}
+      </div>
+      {selE && (
+        <div className="space-y-1.5 rounded-lg bg-slate-50 p-2">
+          <label className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">{tr("ชื่อ", "Name")}</span>
+            <input className={`${inp} flex-1`} value={selE.name} placeholder={EXTRA_KINDS[selE.kind].label} onChange={(ev) => setExtra(selE.id, { name: ev.target.value.slice(0, 60) }, `en${selE.id}`)} /></label>
+          <Slider label={tr("หันตัว", "Turn")} k={`et${selE.id}`} value={selE.turn} min={-180} max={180} step={5} fmt={(v) => `${v}°`} onChange={(v, k) => setExtra(selE.id, { turn: v }, k)} />
+          <Slider label={tr("ระยะจากตัวแบบ", "From subject")} k={`ed${selE.id}`} value={selE.d} min={0.3} max={4} step={0.1} fmt={(v) => `${v.toFixed(1)} ${tr("ม.", "m")}`} onChange={(v, k) => setExtra(selE.id, { d: v }, k)} />
+          <Slider label={tr("มุมรอบ", "Angle")} k={`ea${selE.id}`} value={selE.a} min={-180} max={180} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setExtra(selE.id, { a: v }, k)} />
+        </div>
+      )}
+      <p className="text-[11px] leading-snug text-slate-400">{tr("ลากในผังบนได้ · เห็นในจอ 3D (จอลายเส้นยังไม่วาด) · ยังไม่บังแสง/สะท้อนแสงในตัวเลขช่างไฟ", "Drag in the top view · shows in the 3D view (not the drawing view) · not yet counted in the light numbers")}</p>
+      {extraPick && <ModelPicker open={extraPick} onClose={() => setExtraPick(false)} title={tr("เลือกพร็อพจากคลังโมเดล 3D", "Pick a prop from the 3D model library")} placeLabel={tr("วางในฉาก", "Place in scene")}
+        onPick={(m) => addExtra("model", { ref: m.model_ref, name: m.name, h: clamp(Number(m.h) || 80, 3, 300) })} />}
+    </Section>
+  );
+
   const views = (
     <div className="flex h-full min-h-0 flex-col">
       <div className="mb-1 flex flex-wrap items-center gap-1 text-[12px]">
@@ -1103,7 +1264,9 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         <span className="ml-auto text-[11px] text-slate-400">{view2 === "plan" ? tr("ลากไฟ/กล้องได้", "Drag lights/camera") : tr("ลากไฟขึ้น-ลง · ลากปุ่มกลม = เอียง", "Drag lights up/down · drag the dot to tilt")}</span>
       </div>
       <div className="min-h-0 lg:flex-1">{view2 === "plan"
-        ? <PlanView s={sv} r={r} selId={selKey} beams={beams} onSelect={setSelId} onMove={(id, a, d) => setItem(id, { a, d }, `mv${id}`)} onCam={(a) => set("camA", a, "cam")} onPower={(id, p) => setItem(id, { power: p }, `p${id}`)} />
+        ? <PlanView s={sv} r={r} selId={selExtra && isExtra(selExtra) ? selExtra : selKey} beams={beams} onShot={useShot}
+            onSelect={(id) => { if (isExtra(id)) setSelExtra(id); else { setSelExtra(null); setSelId(id); } }}
+            onMove={(id, a, d) => (isExtra(id) ? setExtra(id, { a, d }, `mx${id}`) : setItem(id, { a, d }, `mv${id}`))} onCam={(a) => set("camA", a, "cam")} onPower={(id, p) => setItem(id, { power: p }, `p${id}`)} />
         : <SideView s={sv} beams={beams} selId={selItem && isLight(selItem) ? selItem.id : s.items.find(isLight)?.id ?? null} onHeight={(id, h) => { setSelId(id); setItem(id, { h }, `h${id}`); }} onTilt={(id, t) => { setSelId(id); setItem(id, { tilt: t }, `t${id}`); }} />}</div>
     </div>
   );
@@ -1120,7 +1283,8 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         {shotBox}
         {explainBox}
         {toolbar}
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">{itemsBox}<div className="space-y-2">{subjectBox}{cameraBox}{gearBox}</div></div>
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">{itemsBox}<div className="space-y-2">{subjectBox}{cameraBox}{shotsBox}{castBox}{gearBox}</div></div>
+        {boardStage}
       </div>
     );
   }
@@ -1158,12 +1322,12 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         </div>
         {panelOpen && (
           <aside className="space-y-2 lg:sticky lg:top-2 lg:max-h-[calc(100vh-1rem)] lg:self-start lg:overflow-y-auto lg:pr-1" aria-label={tr("เครื่องมือ", "Tools")}>
-            {itemsBox}{shotBox}{subjectBox}{cameraBox}
+            {itemsBox}{shotsBox}{shotBox}{subjectBox}{castBox}{cameraBox}
           </aside>
         )}
-        {!panelOpen && <div className="space-y-2 lg:hidden">{itemsBox}{shotBox}{subjectBox}{cameraBox}</div>}
+        {!panelOpen && <div className="space-y-2 lg:hidden">{itemsBox}{shotsBox}{shotBox}{subjectBox}{castBox}{cameraBox}</div>}
       </div>
-      {printStage}
+      {printStage}{boardStage}
     </div>
   );
 }
