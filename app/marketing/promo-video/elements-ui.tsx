@@ -195,27 +195,33 @@ export function elBoxH(el: PromoElement, W: number, H: number, font: string): nu
 }
 
 const SNAP = 0.012;
-export function ElementsOverlay({ width, height, frameW, frameH, els, sel, font, canEdit, onSelect, onChange, onBeginChange, menuFor }: {
-  width: number; height: number; frameW: number; frameH: number; els: PromoElement[]; sel: string | null; font: string; canEdit: boolean;
-  onSelect: (id: string | null) => void;
-  /** แก้ระหว่างลาก (ลงประวัติ Ctrl+Z ครั้งเดียวตอนเริ่ม — onBeginChange) */
-  onChange: (id: string, patch: Partial<PromoElement>) => void;
+export function ElementsOverlay({ width, height, frameW, frameH, els, sels, font, canEdit, onSelect, onChange, onBeginChange, menuFor }: {
+  width: number; height: number; frameW: number; frameH: number; els: PromoElement[];
+  /** ชิ้นที่เลือกอยู่ (หลายชิ้นได้ · Shift/Ctrl+คลิก = เพิ่ม/เอาออก) */
+  sels: string[]; font: string; canEdit: boolean;
+  onSelect: (id: string | null, add?: boolean) => void;
+  /** แก้ระหว่างลาก (ลงประวัติ Ctrl+Z ครั้งเดียวตอนเริ่ม — onBeginChange) · ลากชิ้นที่เลือกไว้หลายชิ้น = ย้ายไปด้วยกัน */
+  onChange: (patches: Record<string, Partial<PromoElement>>) => void;
   onBeginChange: () => void;
   menuFor: (el: PromoElement) => ContextMenuItem[];
 }) {
   const t = useT();
   const ctx = useContextMenu();
-  const drag = useRef<{ id: string; mode: "move" | "size"; sx: number; sy: number; ox: number; oy: number; ow: number; oh: number; ofs?: number; began: boolean } | null>(null);
+  const drag = useRef<{ id: string; mode: "move" | "size"; sx: number; sy: number; ox: number; oy: number; ow: number; oh: number; ofs?: number; began: boolean; group: { id: string; x: number; y: number }[] } | null>(null);
   const [snap, setSnap] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
   const down = (e: RPointerEvent, el: PromoElement, mode: "move" | "size") => {
     e.stopPropagation();
     if (e.button === 2) return;
-    onSelect(el.id);
+    if (e.shiftKey || e.ctrlKey || e.metaKey) { onSelect(el.id, true); return; }
+    const inGroup = sels.includes(el.id) && sels.length > 1 && mode === "move";
+    if (!inGroup) onSelect(el.id);
     if (!canEdit || el.locked) return;
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag.current = { id: el.id, mode, sx: e.clientX, sy: e.clientY, ox: el.x, oy: el.y, ow: el.w, oh: el.h, ofs: el.fs, began: false };
+    const group = inGroup ? els.filter((x) => sels.includes(x.id) && !x.locked).map((x) => ({ id: x.id, x: x.x, y: x.y })) : [{ id: el.id, x: el.x, y: el.y }];
+    drag.current = { id: el.id, mode, sx: e.clientX, sy: e.clientY, ox: el.x, oy: el.y, ow: el.w, oh: el.h, ofs: el.fs, began: false, group };
   };
   const move = (e: RPointerEvent) => {
     const d = drag.current; if (!d) return;
@@ -223,15 +229,16 @@ export function ElementsOverlay({ width, height, frameW, frameH, els, sel, font,
     if (!d.began) { if (Math.abs(dx) + Math.abs(dy) < 0.004) return; d.began = true; onBeginChange(); }
     if (d.mode === "move") {
       let x = d.ox + dx, y = d.oy + dy;
-      const sx = Math.abs(x - 0.5) < SNAP, sy = Math.abs(y - 0.5) < SNAP;
+      const sx = d.group.length === 1 && Math.abs(x - 0.5) < SNAP, sy = d.group.length === 1 && Math.abs(y - 0.5) < SNAP;
       if (sx) x = 0.5; if (sy) y = 0.5;
       setSnap({ x: sx, y: sy });
-      onChange(d.id, { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 });
+      const mx = x - d.ox, my = y - d.oy;
+      onChange(Object.fromEntries(d.group.map((g) => [g.id, { x: r3(g.x + mx), y: r3(g.y + my) }])));
     } else {
       const k = Math.max(0.15, (d.ow + dx * 2) / d.ow);   // ลากมุม = ขยายรอบจุดกลาง
-      const patch: Partial<PromoElement> = { w: Math.round(d.ow * k * 1000) / 1000, h: Math.round(d.oh * k * 1000) / 1000 };
-      if (d.ofs) patch.fs = Math.round(Math.min(0.4, d.ofs * k) * 1000) / 1000;
-      onChange(d.id, patch);
+      const patch: Partial<PromoElement> = { w: r3(d.ow * k), h: r3(d.oh * k) };
+      if (d.ofs) patch.fs = r3(Math.min(0.4, d.ofs * k));
+      onChange({ [d.id]: patch });
     }
   };
   const up = () => { drag.current = null; setSnap({ x: false, y: false }); };
@@ -243,16 +250,16 @@ export function ElementsOverlay({ width, height, frameW, frameH, els, sel, font,
       {els.map((el) => {
         if (el.hidden) return null;
         const bh = elBoxH(el, frameW, frameH, font);
-        const on = el.id === sel;
+        const on = sels.includes(el.id);
         return (
           <div key={el.id} data-el-box="1"
             className={`pointer-events-auto absolute ${on ? "outline outline-2 outline-[var(--ui-accent)]" : "outline-dashed outline-1 outline-transparent hover:outline-[var(--ui-accent)]"} ${el.locked ? "cursor-default" : canEdit ? "cursor-move" : ""}`}
             style={{ left: (el.x - el.w / 2) * width, top: (el.y - bh / 2) * height, width: el.w * width, height: Math.max(8, bh * height), transform: el.rot ? `rotate(${el.rot}deg)` : undefined, touchAction: "none" }}
             onPointerDown={(e) => down(e, el, "move")} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onSelect(el.id); ctx.open(e, menuFor(el), { title: el.name || t(EL_KIND_LABEL[el.kind][0], EL_KIND_LABEL[el.kind][1]) }); }}
+            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!sels.includes(el.id)) onSelect(el.id); ctx.open(e, menuFor(el), { title: el.name || t(EL_KIND_LABEL[el.kind][0], EL_KIND_LABEL[el.kind][1]) }); }}
             title={el.name || t(EL_KIND_LABEL[el.kind][0], EL_KIND_LABEL[el.kind][1])}>
             {on && el.locked && <span className="absolute -top-5 left-0 rounded bg-[var(--ui-accent)] px-1 text-[10px] text-white"><Icon name="lock" /></span>}
-            {on && canEdit && !el.locked && (
+            {on && sels.length === 1 && canEdit && !el.locked && (
               <span className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-white bg-[var(--ui-accent)]"
                 onPointerDown={(e) => down(e, el, "size")} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label={t("ย่อ/ขยาย", "Resize")} />
             )}
@@ -265,9 +272,9 @@ export function ElementsOverlay({ width, height, frameW, frameH, els, sel, font,
 }
 
 /* ───────── ชั้น (ข้อเสนอ 1) ───────── */
-export function LayersPanel({ els, sel, canEdit, onSelect, onPatch, onLayer, onDelete }: {
-  els: PromoElement[]; sel: string | null; canEdit: boolean;
-  onSelect: (id: string) => void; onPatch: (id: string, p: Partial<PromoElement>) => void;
+export function LayersPanel({ els, sels, canEdit, onSelect, onPatch, onLayer, onDelete }: {
+  els: PromoElement[]; sels: string[]; canEdit: boolean;
+  onSelect: (id: string, add?: boolean) => void; onPatch: (id: string, p: Partial<PromoElement>) => void;
   onLayer: (id: string, to: 1 | -1) => void; onDelete: (id: string) => void;
 }) {
   const t = useT();
@@ -279,8 +286,8 @@ export function LayersPanel({ els, sel, canEdit, onSelect, onPatch, onLayer, onD
         const i = els.length - 1 - ri;
         const label = el.name || (el.kind === "text" || el.kind === "badge" ? (el.text || "").split("\n")[0].slice(0, 24) : "") || t(EL_KIND_LABEL[el.kind][0], EL_KIND_LABEL[el.kind][1]);
         return (
-          <li key={el.id} className={`flex items-center gap-1 rounded-md px-1 ${el.id === sel ? "bg-[var(--ui-info-bg)]" : "hover:bg-[var(--ui-page)]"}`}>
-            <button className={`min-w-0 flex-1 truncate py-1 text-left text-[12px] ${el.hidden ? "text-[var(--ui-muted)] line-through" : "text-[var(--ui-text)]"}`} onClick={() => onSelect(el.id)}>
+          <li key={el.id} className={`flex items-center gap-1 rounded-md px-1 ${sels.includes(el.id) ? "bg-[var(--ui-info-bg)]" : "hover:bg-[var(--ui-page)]"}`}>
+            <button className={`min-w-0 flex-1 truncate py-1 text-left text-[12px] ${el.hidden ? "text-[var(--ui-muted)] line-through" : "text-[var(--ui-text)]"}`} onClick={(e) => onSelect(el.id, e.shiftKey || e.ctrlKey || e.metaKey)}>
               <span className="mr-1 text-[10.5px] text-[var(--ui-muted)]">{t(EL_KIND_LABEL[el.kind][0], EL_KIND_LABEL[el.kind][1])}</span>{label}
             </button>
             <button className={ib} disabled={!canEdit || i === els.length - 1} onClick={() => onLayer(el.id, 1)} title={t("ขึ้นชั้นบน", "Bring forward")}><Icon name="chevron-up" /></button>
@@ -474,6 +481,47 @@ export function MySetsPanel({ sets, curCount, canEdit, onSave, onApply, onRename
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/* ───────── แผงเมื่อเลือกหลายชิ้น ───────── */
+export function MultiInspector({ count, canEdit, onAlign, onDistribute, onDuplicate, onDelete, onLock, onClear }: {
+  count: number; canEdit: boolean;
+  onAlign: (cmd: AlignCmd) => void; onDistribute: (axis: "x" | "y") => void;
+  onDuplicate: () => void; onDelete: () => void; onLock: (on: boolean) => void; onClear: () => void;
+}) {
+  const t = useT();
+  const tb = "flex h-7 min-w-7 items-center justify-center gap-1 rounded-md border border-[var(--ui-border)] bg-[var(--ui-panel)] px-1.5 text-[12px] hover:bg-[var(--ui-page)] disabled:opacity-40";
+  const ALIGN = [["left", "align-left", "ชิดซ้ายเท่ากัน", "Align left"], ["hcenter", "align-center", "กึ่งกลางเท่ากัน", "Align centers"], ["right", "align-right", "ชิดขวาเท่ากัน", "Align right"],
+    ["top", "chevron-up", "ชิดบนเท่ากัน", "Align top"], ["vcenter", "align-center", "กลางแนวตั้งเท่ากัน", "Align middles"], ["bottom", "chevron-down", "ชิดล่างเท่ากัน", "Align bottom"]] as const;
+  return (
+    <div className="space-y-2.5 rounded-xl border border-[var(--ui-accent)]/40 bg-[var(--ui-panel)] p-3">
+      <div className="flex items-center gap-2">
+        <span className="rounded bg-[var(--ui-info-bg)] px-1.5 text-[11px] text-[var(--ui-info-text)]">{t(`เลือก ${count} ชิ้น`, `${count} selected`)}</span>
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--ui-text-3)]">{t("ลากชิ้นใดก็ได้ = ย้ายไปด้วยกัน", "Drag any of them to move together")}</span>
+        <button className={tb} onClick={onClear} title={t("เลิกเลือก (Esc)", "Deselect (Esc)")} aria-label={t("เลิกเลือก", "Deselect")}><Icon name="x" /></button>
+      </div>
+      <div className="space-y-1">
+        <div className="text-[11.5px] text-[var(--ui-text-3)]">{t("จัดแนวให้ตรงกัน", "Line them up")}</div>
+        <div className="flex flex-wrap gap-1">
+          {ALIGN.map(([cmd, ic, th, en]) => <button key={cmd} className={tb} disabled={!canEdit} onClick={() => onAlign(cmd)} title={t(th, en)} aria-label={t(th, en)}><Icon name={ic} /></button>)}
+        </div>
+      </div>
+      <div className="space-y-1">
+        <div className="text-[11.5px] text-[var(--ui-text-3)]">{t("เว้นระยะเท่ากัน (ตั้งแต่ 3 ชิ้น · ชิ้นหัว-ท้ายอยู่ที่เดิม)", "Space evenly (3+ pieces · first and last stay put)")}</div>
+        <div className="flex flex-wrap gap-1">
+          <button className={tb} disabled={!canEdit || count < 3} onClick={() => onDistribute("x")}><Icon name="columns" /> {t("แนวนอน", "Horizontal")}</button>
+          <button className={tb} disabled={!canEdit || count < 3} onClick={() => onDistribute("y")}><Icon name="layout-list" /> {t("แนวตั้ง", "Vertical")}</button>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1 border-t border-[var(--ui-border-soft)] pt-2">
+        <button className={tb} disabled={!canEdit} onClick={onDuplicate} title="Ctrl+D"><Icon name="copy" /> {t("ทำซ้ำทั้งหมด", "Duplicate all")}</button>
+        <button className={tb} disabled={!canEdit} onClick={() => onLock(true)}><Icon name="lock" /> {t("ล็อก", "Lock")}</button>
+        <button className={tb} disabled={!canEdit} onClick={() => onLock(false)}><Icon name="lock-open" /> {t("ปลดล็อก", "Unlock")}</button>
+        <button className={tb + " text-[var(--ui-danger-text)]"} disabled={!canEdit} onClick={onDelete} title="Delete"><Icon name="trash" /> {t("ลบทั้งหมด", "Delete all")}</button>
+      </div>
+      <div className="text-[11px] text-[var(--ui-muted)]">{t("Shift/Ctrl+คลิก = เพิ่ม/เอาออกจากที่เลือก · Ctrl+A = เลือกทุกชิ้นในฉาก · ลูกศร = ขยับพร้อมกัน", "Shift/Ctrl+click adds or removes · Ctrl+A selects all in the scene · arrows nudge together")}</div>
     </div>
   );
 }

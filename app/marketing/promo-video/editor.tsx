@@ -51,8 +51,8 @@ import { RecordHistoryDrawer } from "@/components/activity-feed/record-history-d
 import { WorkStage, useFillHeight, useWorkStage } from "@/components/work-stage";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { useUserPref } from "@/lib/use-user-pref";
-import { ElementInspector, ElementRail, ElementsOverlay, Fold, LayersPanel, MySetsPanel, elBoxH, elementMenu, type RailTab } from "./elements-ui";
-import { EL_MAX, MY_SETS_MAX, alignElements, cloneSet, duplicateElement, elementImageKeys, moveLayer, newElId, parseMySets, preloadElementImages, type AlignCmd, type MyElementSet, type PromoElement } from "@/lib/promo-video/elements";
+import { ElementInspector, ElementRail, ElementsOverlay, Fold, LayersPanel, MultiInspector, MySetsPanel, elBoxH, elementMenu, type RailTab } from "./elements-ui";
+import { EL_MAX, MY_SETS_MAX, alignElements, cloneSet, distributeElements, duplicateElement, elementImageKeys, moveLayer, newElId, parseMySets, preloadElementImages, type AlignCmd, type MyElementSet, type PromoElement } from "@/lib/promo-video/elements";
 import { loadPromoImage } from "@/lib/promo-video/media";
 import { keyFromImageUrl } from "@/lib/promo-video/image-sources";
 import { shortcutKey } from "@/lib/shortcut-key";
@@ -206,7 +206,10 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const fillH = useFillHeight(fillRef, { enabled: lockDesk, min: 460, gap: 0 });
   const [oneTab, setOneTab] = useState<"tpl" | "edit">("edit");
   /** ชิ้นอิสระแบบ Canva (เรื่อง ง + ข้อเสนอ 1-6) — เลือกอยู่ · แท็บแผงซ้าย · ชุดของฉัน (รายคน) · ประวัติ Ctrl+Z */
-  const [elSel, setElSel] = useState<string | null>(null);
+  const [sels, setSels] = useState<string[]>([]);
+  const setElSel = (id: string | null) => setSels(id ? [id] : []);
+  /** แตะ = เลือกชิ้นเดียว · add (Shift/Ctrl) = เพิ่ม/เอาออกจากที่เลือก */
+  const selectEl = (id: string | null, add = false) => setSels((cur) => (!id ? [] : add ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id]));
   const [railTab, setRailTab] = useState<RailTab>("tpl");
   const [mySets, setMySets] = useUserPref<MyElementSet[]>("promo_video_my_sets", [], parseMySets);
   const elPast = useRef<PromoSceneData[][]>([]);
@@ -225,6 +228,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
 
   /* ── ชิ้นอิสระแบบ Canva (เรื่อง ง + ข้อเสนอ 1-6) · ทุกการแก้ Ctrl+Z ย้อนได้ · ลบ = แจ้งเตือนมีปุ่มย้อนกลับ ── */
   const curEls: PromoElement[] = sceneData[cur]?.elements ?? [];
+  const selIds = sels.filter((id) => curEls.some((e) => e.id === id));
+  const elSel = selIds.length === 1 ? selIds[0] : null;
   const selEl = curEls.find((e) => e.id === elSel) ?? null;
   const remember = () => { elPast.current = [...elPast.current.slice(-49), sceneData]; elFuture.current = []; };
   const setEls = (next: PromoElement[], rec = true) => { if (rec) remember(); patchScene(cur, { elements: next }); };
@@ -239,9 +244,21 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const removeEl = (id: string) => {
     if (!curEls.some((e) => e.id === id)) return;
     const before = sceneData;
-    setEls(curEls.filter((e) => e.id !== id)); if (elSel === id) setElSel(null);
+    setEls(curEls.filter((e) => e.id !== id)); setSels((cur) => cur.filter((x) => x !== id));
     toast.undo(t("ลบชิ้นแล้ว", "Piece deleted"), () => setScenes(before));
   };
+  /* หลายชิ้นพร้อมกัน */
+  const removeEls = (ids: string[]) => {
+    if (!ids.length) return; const before = sceneData;
+    setEls(curEls.filter((e) => !ids.includes(e.id))); setSels([]);
+    toast.undo(t(`ลบ ${ids.length} ชิ้นแล้ว`, `Deleted ${ids.length} pieces`), () => setScenes(before));
+  };
+  const dupEls = (ids: string[]) => {
+    let list = curEls; const made: string[] = [];
+    for (const id of ids) { const r = duplicateElement(list, id); if (!r.id) { fullMsg(); break; } list = r.els; made.push(r.id); }
+    if (made.length) { setEls(list); setSels(made); }
+  };
+  const patchEls = (patches: Record<string, Partial<PromoElement>>, rec = true) => setEls(curEls.map((e) => (patches[e.id] ? { ...e, ...patches[e.id] } : e)), rec);
   const dupEl = (id: string) => { const r = duplicateElement(curEls, id); if (!r.id) { fullMsg(); return; } setEls(r.els); setElSel(r.id); };
   const layerEl = (id: string, to: 1 | -1 | "top" | "bottom") => setEls(moveLayer(curEls, id, to));
   const alignEl = (id: string, cmd: AlignCmd) => setEls(alignElements(curEls, [id], cmd, (e) => elBoxH(e, W, H, font)));
@@ -254,13 +271,18 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     const k = shortcutKey(e); const mod = e.ctrlKey || e.metaKey;
     if (mod && k === "z" && !e.shiftKey) { if (undoEls()) e.preventDefault(); return; }
     if (mod && (k === "y" || (k === "z" && e.shiftKey))) { if (redoEls()) e.preventDefault(); return; }
-    if (!selEl || !canEdit) return;
-    if (mod && k === "d") { e.preventDefault(); dupEl(selEl.id); return; }
-    if (e.key === "Escape") { setElSel(null); return; }
-    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeEl(selEl.id); return; }
+    if (mod && k === "a" && curEls.length) { e.preventDefault(); setSels(curEls.filter((x) => !x.hidden).map((x) => x.id)); return; }
+    if (!selIds.length || !canEdit) return;
+    if (mod && k === "d") { e.preventDefault(); dupEls(selIds); return; }
+    if (e.key === "Escape") { setSels([]); return; }
+    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (selIds.length === 1) removeEl(selIds[0]); else removeEls(selIds); return; }
     const st = e.shiftKey ? 0.05 : 0.005;
     const mv = ({ ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] } as Record<string, number[]>)[e.key];
-    if (mv && !selEl.locked) { e.preventDefault(); patchEl(selEl.id, { x: Math.round((selEl.x + mv[0]) * 1000) / 1000, y: Math.round((selEl.y + mv[1]) * 1000) / 1000 }, !e.repeat); }
+    if (mv) {
+      e.preventDefault();
+      const r3 = (v: number) => Math.round(v * 1000) / 1000;
+      patchEls(Object.fromEntries(curEls.filter((x) => selIds.includes(x.id) && !x.locked).map((x) => [x.id, { x: r3(x.x + mv[0]), y: r3(x.y + mv[1]) }])), !e.repeat);
+    }
   };
   /** ใส่/เอาออกท่าของช่องหนึ่งในฉาก i (key null = เอาออก · ของตกแต่ง = สลับมี/ไม่มี) */
   /** ฉาก sd หลังใส่/เอาออกท่าของช่องหนึ่ง (ของตกแต่ง: toggle = สลับมี/ไม่มี · ไม่ toggle = ใส่ถ้ายังไม่มี) */
@@ -693,8 +715,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         <StageOverlay width={stageW} height={stageH} boxes={boxes} safe={safePf} guides={guides} arrange={arrange}
           layout={{ title: L.title, price: L.price, cta: L.cta, items: L.items }} locks={locks} unsafeKeys={unsafeKeys} canEdit={canEdit}
           onMove={(k, pt) => onMoveBox(k, pt)} onToggleLock={onToggleLock} onScale={onScale} />
-        {!arrange && <ElementsOverlay width={stageW} height={stageH} frameW={W} frameH={H} els={curEls} sel={elSel} font={font} canEdit={canEdit}
-          onSelect={setElSel} onChange={(id, pt) => patchEl(id, pt, false)} onBeginChange={remember} menuFor={elMenu} />}
+        {!arrange && <ElementsOverlay width={stageW} height={stageH} frameW={W} frameH={H} els={curEls} sels={selIds} font={font} canEdit={canEdit}
+          onSelect={selectEl} onChange={(pts) => patchEls(pts, false)} onBeginChange={remember} menuFor={elMenu} />}
         {imgLoading && <div className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white">{t("กำลังโหลดรูป…", "Loading images…")}</div>}
       </div>
   );
@@ -740,6 +762,11 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       {selEl && <ElementInspector el={selEl} canEdit={canEdit} sceneLen={curScene ? sceneLength(curScene) : 3}
         onPatch={(pt, rec) => patchEl(selEl.id, pt, rec !== false)} onBegin={remember} onDuplicate={() => dupEl(selEl.id)} onDelete={() => removeEl(selEl.id)}
         onLayer={(to) => layerEl(selEl.id, to)} onAlign={(cmd) => alignEl(selEl.id, cmd)} onClose={() => setElSel(null)} />}
+      {selIds.length > 1 && <MultiInspector count={selIds.length} canEdit={canEdit} onClear={() => setSels([])}
+        onAlign={(cmd) => setEls(alignElements(curEls, selIds, cmd, (e) => elBoxH(e, W, H, font)))}
+        onDistribute={(axis) => setEls(distributeElements(curEls, selIds, axis))}
+        onDuplicate={() => dupEls(selIds)} onDelete={() => removeEls(selIds)}
+        onLock={(on) => patchEls(Object.fromEntries(selIds.map((id) => [id, { locked: on }])))} />}
       <div className={`${card} space-y-1.5 p-3`}>
         <div className="flex items-center justify-between gap-2">
           <span className="text-[13px] font-semibold text-[var(--ui-text)]"><Icon name="stack" /> {t(`ชั้นในฉาก ${cur + 1}`, `Layers · scene ${cur + 1}`)}</span>
@@ -748,7 +775,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
             <button className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--ui-border)] disabled:opacity-30" disabled={!canEdit || !elFuture.current.length} onClick={redoEls} title={t("ทำซ้ำคำสั่ง (Ctrl+Y)", "Redo (Ctrl+Y)")} aria-label={t("ทำซ้ำคำสั่ง", "Redo")}><Icon name="arrow-forward-up" /></button>
           </span>
         </div>
-        <LayersPanel els={curEls} sel={elSel} canEdit={canEdit} onSelect={setElSel} onPatch={(id, pt) => patchEl(id, pt)} onLayer={layerEl} onDelete={removeEl} />
+        <LayersPanel els={curEls} sels={selIds} canEdit={canEdit} onSelect={selectEl} onPatch={(id, pt) => patchEl(id, pt)} onLayer={layerEl} onDelete={removeEl} />
       </div>
       {needsPng && opaque.length > 0 && (
         <div className="rounded-lg border border-[var(--ui-warn-border)] bg-[var(--ui-warn-bg)] p-3 text-[12.5px] text-[var(--ui-warn-text)]">
