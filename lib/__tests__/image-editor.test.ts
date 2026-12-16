@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FULL_RECT, GEO0, apply, bakeFilterSvg, clampAngle, contentSize, editorLayout, fillMethods, geoMatrix, inv, lineToAngle, mul, registerFillMethod, subscribeFillMethods,
-  cloneStamp,
+  cloneStamp, paintMask, refineMask,
 } from "@/lib/image-editor";
 
 const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
@@ -195,5 +195,32 @@ describe("cloneStamp (แปรงโคลน)", () => {
     const { w, h, d, m } = make();
     cloneStamp(d, w, h, m, 100, 0, "copy", 4);
     expect(d[(9 * w + 9) * 4]).toBe(9);
+  });
+});
+
+describe("refineMask / paintMask (ลบพื้นหลัง)", () => {
+  const raw = Uint8ClampedArray.from([0, 30, 128, 255, 255, 255]);
+  it("shrink 0 + feather 0 = เหมือนเดิม", () => {
+    expect(Array.from(refineMask(raw, 6, 1, 0, 0))).toEqual(Array.from(raw));
+  });
+  it("shrink ตัดขอบจางทิ้ง แต่ตัวสินค้ายังทึบ", () => {
+    const r = refineMask(raw, 6, 1, 5, 0);
+    expect(r[1]).toBe(0);
+    expect(r[2]).toBeLessThan(128);
+    expect(r[3]).toBe(255);
+  });
+  it("feather ทำขอบนุ่ม (ไล่ค่า) · ไม่แตะของเดิม", () => {
+    const hard = Uint8ClampedArray.from([0, 0, 0, 255, 255, 255]);
+    const r = refineMask(hard, 6, 1, 0, 1);
+    expect(r[2]).toBeGreaterThan(0);
+    expect(r[3]).toBeLessThan(255);
+    expect(hard[2]).toBe(0);
+  });
+  it("paintMask keep = ทึบขึ้น · erase = ใสลง · นอกเส้นไม่แตะ", () => {
+    const m = Uint8ClampedArray.from([0, 0, 255, 255]);   // 2×2
+    const s = Uint8ClampedArray.from([255]);
+    expect(Array.from(paintMask(m, 2, s, 1, 1, 0, 0, "keep"))).toEqual([255, 0, 255, 255]);
+    expect(Array.from(paintMask(m, 2, s, 1, 1, 1, 1, "erase"))).toEqual([0, 0, 255, 0]);
+    expect(Array.from(m)).toEqual([0, 0, 255, 255]);
   });
 });

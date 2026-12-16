@@ -298,3 +298,36 @@ export function cloneStamp(data: Uint8ClampedArray, w: number, h: number, mask: 
     }
   }
 }
+
+// ── ลบพื้นหลัง (ข้อ 1): แก้ขอบหน้ากาก ──
+/**
+ * หน้ากากตัวสินค้า (0..255) → ปรับขอบ · shrink 0..10 = ตัดขอบที่จาง ๆ ทิ้ง (ลบเงา/ขอบพื้นติดมา) · feather px = ขอบนุ่ม
+ * คืนอาร์เรย์ใหม่ (ไม่แตะของเดิม)
+ */
+export function refineMask(raw: Uint8ClampedArray, w: number, h: number, shrink: number, feather: number): Uint8ClampedArray {
+  const n = w * h, out = new Uint8ClampedArray(n), t = Math.max(0, Math.min(10, shrink)) * 0.06;
+  for (let i = 0; i < n; i++) out[i] = t > 0 ? Math.max(0, Math.min(1, (raw[i] / 255 - t) / (1 - t))) * 255 : raw[i];
+  const r = Math.round(Math.max(0, feather));
+  if (!r) return out;
+  const a = new Float32Array(n), one = new Float32Array(n).fill(1);
+  for (let i = 0; i < n; i++) a[i] = out[i];
+  const num = boxSum(a, w, h, r), den = boxSum(one, w, h, r);
+  for (let i = 0; i < n; i++) out[i] = num[i] / den[i];
+  return out;
+}
+
+/** แปรงแก้หน้ากาก: keep = ทาให้ทึบ (เก็บไว้) · erase = ทาให้ใส (ลบออก) · stroke = ความทึบของเส้น 0..255 (ช่อง sw×sh ที่ x0,y0) · คืนอาร์เรย์ใหม่ */
+export function paintMask(raw: Uint8ClampedArray, w: number, stroke: Uint8ClampedArray, sw: number, sh: number, x0: number, y0: number, mode: "keep" | "erase"): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(raw), h = raw.length / w;
+  for (let y = 0; y < sh; y++) {
+    const Y = y + y0;
+    if (Y < 0 || Y >= h) continue;
+    for (let x = 0; x < sw; x++) {
+      const X = x + x0, a = stroke[y * sw + x] / 255;
+      if (!a || X < 0 || X >= w) continue;
+      const i = Y * w + X;
+      out[i] = mode === "keep" ? Math.max(out[i], a * 255) : out[i] * (1 - a);
+    }
+  }
+  return out;
+}

@@ -36,11 +36,12 @@ import { floodSimilar, WAND_TOL_DEFAULT } from "@/lib/avatar-cut";
 import {
   ANGLE_MAX, FULL_RECT, GEO0, STRETCH_MAX, STRETCH_MIN, apply, bakeFilterSvg, clampAngle, editorLayout, fillMethods, inv, isGeo0, lineToAngle, mul,
   EXPORT0, EXPORT_PRESETS, encodeUnder, exportSize, isExportCfg, type ExportCfg,
-  cloneStamp, isCloneMode, type CloneMode,
+  cloneStamp, isCloneMode, paintMask, refineMask, type CloneMode,
   fillBox, subscribeFillMethods, type EditAspect, type FillProgress, type EditorLayout, type Geo, type Mat, type Rect,
 } from "@/lib/image-editor";
 import { bakeSvgFilter, canvasToBlob } from "./bake";
-import { lamaAvailable, lamaFill } from "@/lib/lama-eraser";   // ลงทะเบียนวิธีเติม AI LaMa
+import { lamaAvailable, lamaFill } from "@/lib/lama-eraser";
+import { onnxAvailable } from "@/lib/onnx-run";   // ลงทะเบียนวิธีเติม AI LaMa
 import { FreeCropBox } from "./free-crop-box";
 
 export type ImageEditorOutType = "image/jpeg" | "image/png" | "image/webp";
@@ -74,9 +75,13 @@ export type ImageEditorProps = {
   saveLabel?: string;
 };
 
-type Tool = "hand" | "crop" | "rotate" | "brush" | "clone" | "rect" | "lasso" | "wand" | "color" | "pick" | "zoom";
+type Tool = "hand" | "crop" | "rotate" | "brush" | "clone" | "bg" | "rect" | "lasso" | "wand" | "color" | "pick" | "zoom";
 type St = { aspect: EditAspect; zoom: number; ox: number; oy: number; rect: Rect; geo: Geo; hide: boolean; look?: PhotoLook };
-type Op = { kind: "st"; st: St; key?: string; at: number } | { kind: "px"; x: number; y: number; data: ImageData };
+/** ลบพื้นหลัง (ข้อ 1): รูปก่อนตัด + หน้ากาก (0..255 · แก้ด้วยแปรงได้) + ค่าแก้ขอบ */
+type CutBase = { px: Uint8ClampedArray };
+type CutState = { raw: Uint8ClampedArray; shrink: number; feather: number };
+type Op = { kind: "st"; st: St; key?: string; at: number } | { kind: "px"; x: number; y: number; data: ImageData }
+  | { kind: "cut"; base: CutBase; prev: CutState | null; key?: string; at: number };
 /** พื้นที่เลือก (พิกัดกรอบรูป × k) */
 type SelState = { w: number; h: number; k: number; lk: string; data: Sel };
 
@@ -179,6 +184,10 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const cloneOff = useRef<{ dx: number; dy: number } | null>(null);
   const [cloneArm, setCloneArm] = useState(false);   // มือถือ: แตะถัดไป = ตั้งจุดต้นแบบ
   const [cloneMode, setCloneMode] = useUserPref<CloneMode>("image_edit_clone_mode", "blend", isCloneMode);
+  // ลบพื้นหลัง (ข้อ 1): งานตัดที่กำลังแก้ · แปรงแก้ เก็บไว้/ลบออก
+  const cut = useRef<({ base: CutBase } & CutState) | null>(null);
+  const [cutBrush, setCutBrush] = useState<"keep" | "erase">("erase");
+  const [, setCutRev] = useState(0);
   const line = useRef<{ a: { x: number; y: number }; b: { x: number; y: number } } | null>(null);
   const box = useRef<{ a: { x: number; y: number }; b: { x: number; y: number }; op: SelOp } | null>(null);
   const lasso = useRef<{ pts: { x: number; y: number }[]; op: SelOp } | null>(null);
@@ -330,7 +339,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     const bw = brush * sc;
     const s = stroke.current;
     if (s && s.length) {
-      g.strokeStyle = tool === "clone" ? "rgba(219,39,119,.3)" : "rgba(239,68,68,.45)"; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = bw;
+      g.strokeStyle = tool === "clone" ? "rgba(219,39,119,.3)" : tool === "bg" && cutBrush === "keep" ? "rgba(22,163,74,.45)" : "rgba(239,68,68,.45)"; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = bw;
       g.beginPath(); g.moveTo(s[0].x, s[0].y); s.forEach((p) => g.lineTo(p.x, p.y)); if (s.length === 1) g.lineTo(s[0].x + 0.1, s[0].y); g.stroke();
     }
     if (tool === "clone") {
@@ -345,12 +354,12 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
         g.beginPath(); g.moveTo(at.x - 7 * px, at.y); g.lineTo(at.x + 7 * px, at.y); g.moveTo(at.x, at.y - 7 * px); g.lineTo(at.x, at.y + 7 * px); g.stroke();
       }
     }
-    if ((tool === "brush" || tool === "clone") && cursor) {
+    if ((tool === "brush" || tool === "clone" || tool === "bg") && cursor) {
       g.lineWidth = px;
       g.strokeStyle = "rgba(255,255,255,.9)"; g.beginPath(); g.arc(cursor.x, cursor.y, bw / 2 + px, 0, Math.PI * 2); g.stroke();
       g.strokeStyle = "rgba(15,23,42,.85)"; g.beginPath(); g.arc(cursor.x, cursor.y, bw / 2, 0, Math.PI * 2); g.stroke();
     }
-  }, [dispW, dispH, brush, sc, tool, cursor, guide, compare, cloneSrc, toScreen]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dispW, dispH, brush, sc, tool, cursor, guide, compare, cloneSrc, toScreen, cutBrush]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { drawOverlay(); }, [drawOverlay, rev, toScreen]);
 
   // ── ประวัติ ──
@@ -370,17 +379,97 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       const op = h[h.length - 1];
       if (!op) return h;
       if (op.kind === "st") setSt(op.st);
+      else if (op.kind === "cut") undoCut(op);
       else { work.current?.getContext("2d")?.putImageData(op.data, op.x, op.y); setRev((v) => v + 1); }
       return h.slice(0, -1);
     });
   }, []);
   const resetAll = () => {
-    hist.slice().reverse().forEach((op) => { if (op.kind === "px") work.current?.getContext("2d")?.putImageData(op.data, op.x, op.y); });
+    hist.slice().reverse().forEach((op) => {
+      if (op.kind === "px") work.current?.getContext("2d")?.putImageData(op.data, op.x, op.y);
+      else if (op.kind === "cut" && !op.prev) work.current?.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(op.base.px), imgW, imgH), 0, 0);
+    });
+    cut.current = null; setCutRev((v) => v + 1);
     setHist([]); setSt(st0()); setSel(null); setRev((v) => v + 1);
+  };
+
+  // ── ลบพื้นหลัง (ข้อ 1) ──
+  /** วางรูปก่อนตัด × หน้ากากที่แก้ขอบแล้ว ลงรูปที่กำลังแต่ง */
+  const drawCut = (base: CutBase, c: CutState) => {
+    const g = work.current?.getContext("2d");
+    if (!g) return;
+    const m = refineMask(c.raw, imgW, imgH, c.shrink, c.feather), px = new Uint8ClampedArray(base.px);
+    for (let i = 0; i < m.length; i++) px[i * 4 + 3] = (px[i * 4 + 3] * m[i]) / 255;
+    g.putImageData(new ImageData(px, imgW, imgH), 0, 0);
+    setRev((v) => v + 1);
+  };
+  /** ตั้งงานตัดใหม่ (ย้อนได้) · key เดียวกันติด ๆ กัน (ลากแถบ) = ขั้นย้อนเดียว */
+  const setCut = (base: CutBase, next: CutState, key?: string) => {
+    const prev = cut.current && cut.current.base === base ? { raw: cut.current.raw, shrink: cut.current.shrink, feather: cut.current.feather } : null;
+    setHist((h) => {
+      const last = h[h.length - 1], now = Date.now();
+      if (key && last && last.kind === "cut" && last.key === key && last.base === base && now - last.at < 1200) return [...h.slice(0, -1), { ...last, at: now }];
+      return [...h.slice(1 - HIST_MAX), { kind: "cut", base, prev, key, at: now }];
+    });
+    cut.current = { base, ...next }; setCutRev((v) => v + 1);
+    drawCut(base, next);
+  };
+  const undoCut = (op: Extract<Op, { kind: "cut" }>) => {
+    if (op.prev) { cut.current = { base: op.base, ...op.prev }; drawCut(op.base, op.prev); }
+    else { cut.current = null; work.current?.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(op.base.px), imgW, imgH), 0, 0); setRev((v) => v + 1); }
+    setCutRev((v) => v + 1);
+  };
+  /** งานตัดที่ใช้อยู่ หรือเริ่มใหม่จากรูปตอนนี้ (หน้ากาก = ความทึบเดิมของรูป) */
+  const cutBaseNow = (): { base: CutBase; raw: Uint8ClampedArray } | null => {
+    if (cut.current) return { base: cut.current.base, raw: cut.current.raw };
+    const g = work.current?.getContext("2d", { willReadFrequently: true });
+    if (!g) return null;
+    const px = g.getImageData(0, 0, imgW, imgH).data, raw = new Uint8ClampedArray(imgW * imgH);
+    for (let i = 0; i < raw.length; i++) raw[i] = px[i * 4 + 3];
+    const base = new Uint8ClampedArray(px);
+    for (let i = 0; i < raw.length; i++) base[i * 4 + 3] = 255;   // ส่วนที่ใสอยู่แล้วคืนได้ด้วยแปรง "เก็บไว้" (ถ้ายังมีสีเดิม)
+    return { base: { px: base }, raw };
+  };
+  const runCut = async () => {
+    const w = work.current;
+    if (!w || busy) return;
+    const now = cutBaseNow();
+    if (!now) return;
+    setBusy(true);
+    try {
+      const src = mk(imgW, imgH), sg = src.getContext("2d");
+      if (!sg) return;
+      sg.putImageData(new ImageData(new Uint8ClampedArray(now.base.px), imgW, imgH), 0, 0);
+      const { productMask } = await import("@/lib/remove-bg");
+      const raw = await productMask(src, imgW, imgH, (p) => setFillMsg(p.stage === "download"
+        ? { th: `กำลังโหลด AI ลบพื้น (ครั้งแรก 179MB)`, en: "Downloading the AI (first time, 179MB)", pct: p.pct }
+        : p.stage === "prepare" ? { th: "กำลังเตรียม AI…", en: "Preparing AI…" } : { th: "AI กำลังหาตัวสินค้า…", en: "AI is finding the product…" }));
+      setCut(now.base, { raw, shrink: cut.current?.shrink ?? 2, feather: cut.current?.feather ?? 1 });
+      if (fillPref === "auto" || fillPref === "ai") setFillPref(canClear ? "none" : "#ffffff");   // สีพื้นเดิม (ดูดจากขอบ)/AI ต่อพื้น ไม่ใช่สิ่งที่อยากได้หลังลบพื้น
+    } catch {
+      toast.error(t("AI ลบพื้นไม่สำเร็จ ลองใหม่ หรือใช้แปรง \"ลบออก\" ระบายเอง", "AI background removal failed. Try again or paint with the Erase brush."));
+    } finally { setBusy(false); setFillMsg(null); }
+  };
+  const applyCutBrush = () => {
+    const s = stroke.current;
+    stroke.current = null;
+    drawOverlay();
+    if (!s || !s.length || !sc) return;
+    const sm = strokeToSrc(s), now = cutBaseNow();
+    if (!sm || !now) return;
+    const a = new Uint8ClampedArray(sm.rw * sm.rh);
+    for (let i = 0; i < a.length; i++) a[i] = sm.md[i * 4 + 3];
+    const raw = paintMask(now.raw, imgW, a, sm.rw, sm.rh, sm.x0, sm.y0, cutBrush);
+    setCut(now.base, { raw, shrink: cut.current?.shrink ?? 0, feather: cut.current?.feather ?? 0 });
+  };
+  const cutRefine = (next: Partial<Pick<CutState, "shrink" | "feather">>) => {
+    const c = cut.current;
+    if (c) setCut(c.base, { raw: c.raw, shrink: next.shrink ?? c.shrink, feather: next.feather ?? c.feather }, "cut-refine");
   };
 
   // ── ยางลบ: mask (พิกัดรูปต้นฉบับ) → เติมด้วยวิธีที่เลือก ──
   const runFill = async (srcMask: Uint8Array, mw: number, mh: number) => {
+    cut.current = null;   // แก้พิกเซลแล้ว = ปิดงานตัด (ย้อนยังได้ตามลำดับ)
     const w = work.current;
     const g = w?.getContext("2d", { willReadFrequently: true });
     if (!w || !g) return;
@@ -449,6 +538,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
 
   /** แปรงโคลน: คัดลอกจากจุดต้นแบบมาวางตามเส้นที่ระบาย (ย้อนได้ Ctrl+Z) */
   const applyClone = () => {
+    cut.current = null;
     const s = stroke.current, w = work.current, off = cloneOff.current;
     stroke.current = null;
     drawOverlay();
@@ -583,7 +673,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     pts.current.set(e.pointerId, p);
     if (pts.current.size >= 2) { cancelGesture(); return; }   // 2 นิ้ว = ซูม/เลื่อนของพื้นที่งาน
     switch (tool) {
-      case "brush": stroke.current = [p]; drawOverlay(); return;
+      case "brush": case "bg": stroke.current = [p]; drawOverlay(); return;
       case "clone": {
         const q = apply(inv(toScreen), p);
         if (e.altKey || cloneArm) {
@@ -620,7 +710,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   };
   const onMove = (e: RPointerEvent<HTMLCanvasElement>) => {
     const p = local(e);
-    if (tool === "brush" || tool === "clone") setCursor(p);
+    if (tool === "brush" || tool === "clone" || tool === "bg") setCursor(p);
     if (!pts.current.has(e.pointerId)) return;
     pts.current.set(e.pointerId, p);
     if (pts.current.size >= 2) return;
@@ -639,7 +729,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     const had = pts.current.has(e.pointerId);
     pts.current.delete(e.pointerId);
     if (!had) return;
-    if (stroke.current) { if (tool === "clone") applyClone(); else void applyBrush(); return; }
+    if (stroke.current) { if (tool === "clone") applyClone(); else if (tool === "bg") applyCutBrush(); else void applyBrush(); return; }
     const bx = box.current;
     if (bx) {
       box.current = null; drawOverlay();
@@ -686,7 +776,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       if (ctrl && e.shiftKey && k === "i") { e.preventDefault(); if (sel) setSel({ ...sel, data: invertSel(sel.data) }); return; }
       if (ctrl) return;
       if ((k === "delete" || k === "backspace") && sel) { e.preventDefault(); void eraseSel(); return; }
-      if ((tool === "brush" || tool === "clone") && (k === "[" || k === "]")) { e.preventDefault(); setBrush((b) => stepBrush(b, k === "]" ? 1 : -1, BRUSH_MAX)); }
+      if ((tool === "brush" || tool === "clone" || tool === "bg") && (k === "[" || k === "]")) { e.preventDefault(); setBrush((b) => stepBrush(b, k === "]" ? 1 : -1, BRUSH_MAX)); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -783,6 +873,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   ] : [
     { key: "view", label: t("ดูรูป", "View"), tools: [T("hand", "i:hand-stop", "มือ เลื่อนรูป", "Hand", "H"), T("zoom", "i:zoom-in", "ซูม", "Zoom", "Z")] },
     { key: "frame", label: t("ครอป / แปลงรูป", "Crop / transform"), tools: [T("crop", "i:crop", "ครอป", "Crop", "C"), T("rotate", "i:ve-rotate-right", "หมุน / ตั้งตรง", "Rotate / straighten", "R")] },
+    { key: "bg", label: t("พื้นหลัง", "Background"), tools: [T("bg", "i:scissors", "ลบพื้นหลัง", "Remove background")] },
     { key: "erase", label: t("ยางลบ", "Eraser"), tools: [
       T("brush", "i:eraser", "แปรงยางลบ", "Eraser brush", "B"),
       T("clone", "i:copy", "แปรงโคลน (Alt+คลิก = จุดต้นแบบ)", "Clone brush (Alt+click = source)", "S"),
@@ -935,6 +1026,47 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     </>
   );
 
+  const cutOn = !!cut.current;
+  const bgPanel = (
+    <>
+      {onnxAvailable() ? (
+        <div>
+          <button type="button" onClick={() => void runCut()} disabled={busy} className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 text-[13px] font-medium text-white hover:bg-violet-700 disabled:opacity-50">
+            <Icon value="i:sparkles" />{cutOn ? t("ให้ AI ลบพื้นใหม่", "Run AI again") : t("ลบพื้นอัตโนมัติ (AI)", "Remove background (AI)")}
+          </button>
+          <p className={`mt-1 ${hint}`}>{t("ฟรี · ทำในเครื่อง รูปไม่ออกไปไหน · ครั้งแรกโหลด AI 179MB · ราว 5-15 วิ", "Free · runs on this device, the photo stays here · first time downloads 179MB · about 5-15 s")}</p>
+        </div>
+      ) : <p className={hint}>{t("เครื่องนี้ใช้ AI ลบพื้นไม่ได้ (หน่วยความจำน้อย) — ใช้แปรง \"ลบออก\" ด้านล่าง หรือไม้กายสิทธิ์แทน", "This device can't run the AI (low memory) — use the Erase brush below or the magic wand")}</p>}
+      <div>
+        <div className="mb-1 text-slate-500">{t("พื้นหลัง", "Background")}</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canClear && <button type="button" onClick={() => setFillPref("none")} className={seg(fillPref === "none")}>{t("ใส", "Transparent")}</button>}
+          {!canClear && !outType && <button type="button" onClick={() => { setExp({ ...exp, preset: "custom", type: "image/png" }); setFillPref("none"); }} className={seg(false)} title={t("เปลี่ยนไฟล์เป็น PNG เพื่อให้พื้นใสได้", "Switch the file to PNG so it can be transparent")}>{t("ใส (PNG)", "Transparent (PNG)")}</button>}
+          <button type="button" onClick={() => setFillPref("#ffffff")} className={seg(fillPref === "#ffffff")}>{t("ขาว", "White")}</button>
+          <label className={`${seg(fillPref.startsWith("#") && fillPref !== "#ffffff")} inline-flex cursor-pointer items-center gap-1.5`}>
+            <span className="h-3.5 w-3.5 rounded-full border border-slate-300" style={{ background: fillPref.startsWith("#") ? fillPref : "#e2e8f0" }} />{t("สีอื่น", "Colour")}
+            <input type="color" className="sr-only" value={fillPref.startsWith("#") ? fillPref : "#ffffff"} onChange={(e) => setFillPref(e.target.value)} aria-label={t("สีพื้นหลัง", "Background colour")} />
+          </label>
+        </div>
+      </div>
+      {cutOn && (
+        <div className="space-y-2">
+          <RangeInput label={t("ตัดขอบที่จาง (ลบเงา/ขอบพื้นติด)", "Tighten edge (remove halo)")} min={0} max={10} value={cut.current?.shrink ?? 0} onChange={(v) => cutRefine({ shrink: v })} />
+          <RangeInput label={t("ขอบนุ่ม", "Soft edge")} min={0} max={10} unit="px" value={cut.current?.feather ?? 0} onChange={(v) => cutRefine({ feather: v })} />
+        </div>
+      )}
+      <div>
+        <div className="mb-1 text-slate-500">{t("แปรงแก้ · [ ]", "Fix brush · [ ]")}</div>
+        <div className="mb-1.5 flex gap-1.5">
+          <button type="button" onClick={() => setCutBrush("keep")} className={seg(cutBrush === "keep")}>{t("เก็บไว้", "Keep")}</button>
+          <button type="button" onClick={() => setCutBrush("erase")} className={seg(cutBrush === "erase")}>{t("ลบออก", "Erase")}</button>
+        </div>
+        <RangeInput min={2} max={BRUSH_MAX} value={brush} unit="px" ariaLabel={t("ขนาดแปรง", "Brush size")} onChange={(v) => setBrush(v)} />
+        <p className={`mt-1 ${hint}`}>{t("ระบายตรงที่ AI ตัดพลาด: \"เก็บไว้\" = เอากลับมา · \"ลบออก\" = ทำให้ใส · ย้อนได้ Ctrl+Z", "Paint where the AI got it wrong: Keep = bring back · Erase = make clear · Ctrl+Z to undo")}</p>
+      </div>
+    </>
+  );
+
   const clonePanel = (
     <>
       <div>
@@ -983,6 +1115,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     rotate: { th: simple ? "หมุน" : "หมุน / ตั้งตรง", en: simple ? "Rotate" : "Rotate / straighten" },
     brush: { th: "แปรงยางลบ", en: "Eraser brush" },
     clone: { th: "แปรงโคลน · Alt+คลิก = จุดต้นแบบ", en: "Clone brush · Alt+click = source" },
+    bg: { th: "ลบพื้นหลัง", en: "Remove background" },
     rect: { th: "เลือกสี่เหลี่ยม", en: "Rectangle select" },
     lasso: { th: "บ่วงบาศ", en: "Lasso" },
     wand: { th: "ไม้กายสิทธิ์", en: "Magic wand" },
@@ -1001,6 +1134,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     : tool === "rotate" ? rotatePanel
     : tool === "brush" ? brushPanel
     : tool === "clone" ? clonePanel
+    : tool === "bg" ? bgPanel
     : SEL_TOOLS.includes(tool) ? selPanel
     : tool === "color" ? (
       <PhotoFxPanel value={st.look} prefScope="image-editor" targetId={src}
@@ -1011,7 +1145,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     : tool === "pick" ? <>{fillPicker}</>
     : viewPanel;
 
-  const cursorCls = tool === "brush" || tool === "clone" ? "cursor-none" : tool === "rotate" && !simple ? "cursor-crosshair" : SEL_TOOLS.includes(tool) || tool === "pick" ? "cursor-crosshair" : tool === "zoom" ? "cursor-zoom-in" : canPan ? "cursor-grab" : "";
+  const cursorCls = tool === "brush" || tool === "clone" || tool === "bg" ? "cursor-none" : tool === "rotate" && !simple ? "cursor-crosshair" : SEL_TOOLS.includes(tool) || tool === "pick" ? "cursor-crosshair" : tool === "zoom" ? "cursor-zoom-in" : canPan ? "cursor-grab" : "";
   // ── ไฟล์ที่ได้ (ข้อ 2): ชุดสำเร็จรูป · ด้านยาว · ชนิดไฟล์ · คุณภาพ · ไม่เกิน MB ──
   const outPx = outSize(L.outW, L.outH);
   const typeLabel = type === "image/png" ? "PNG" : type === "image/webp" ? "WebP" : "JPG";

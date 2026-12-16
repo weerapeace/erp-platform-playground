@@ -8,6 +8,8 @@
  * ไม่เหมาะ: รูปสินค้าล้วนไม่มีคน (AI ตัวนี้ฝึกกับรูปคน) → ใช้ removePlainBackground (ท้ายไฟล์ · ตัดพื้นเรียบ ไม่ใช้ AI) แทน
  */
 
+import { runOnnx, onnxAvailable, type OnnxProgress } from "@/lib/onnx-run";
+
 const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1";
 const MODEL = "Xenova/modnet";
 
@@ -129,4 +131,47 @@ export async function removePlainBackground(src: HTMLImageElement | HTMLCanvasEl
   const blob = await new Promise<Blob | null>((res) => out.toBlob(res, "image/webp", 0.92)) ?? await new Promise<Blob | null>((res) => out.toBlob(res, "image/png"));
   if (!blob) throw new Error("บันทึกรูปไม่สำเร็จ");
   return new File([blob], `cutout-${Date.now()}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ✂️ ลบพื้นหลังรูปสินค้าด้วย AI (IS-Net general use · Apache-2.0 ใช้เชิงพาณิชย์ได้) — ตัวแต่งรูปกลางใช้
+//   ดีกับรูปสินค้า/ของทั่วไป (ไม่ใช่แค่รูปคนแบบ MODNet ด้านบน) · ทำในเครื่อง ฟรี · รูปไม่ถูกส่งออกไปไหน
+//   โมเดล 179MB เก็บใน R2 ของเรา (models/isnet · ตัดช่องผลที่ไม่ใช้ออก ผลเหมือนต้นฉบับ) โหลดครั้งแรกแล้วเบราว์เซอร์จำ
+//   การ์ดจอ (WebGPU) เร็ว · ไม่มี = CPU ช้ากว่าแต่ได้ผลเท่ากัน
+//   ทำไมไม่ใช่ BiRefNet (2026-12-16): ที่ 1024px เกินหน่วยความจำของตัวรัน AI ในเบราว์เซอร์ (4GB) ทั้ง CPU และการ์ดจอ
+// ─────────────────────────────────────────────────────────────────────────────
+export const PRODUCT_MASK_MODEL = { key: "models/isnet/isnet-mask.onnx", size: 178647604 };
+export const productMaskAvailable = onnxAvailable;
+const PM = 1024;
+
+/**
+ * AI หาตัวสินค้าในรูป → ค่าความทึบ 0..255 ต่อพิกเซล (255 = ตัวสินค้า · 0 = พื้นหลัง) ขนาด w×h เท่ารูป
+ * src = รูปที่อ่านพิกเซลได้ (canvas / รูปที่โหลดแบบ crossOrigin)
+ */
+export async function productMask(src: CanvasImageSource, w: number, h: number, onProgress?: (p: OnnxProgress) => void, opts: { eps?: ("webgpu" | "wasm")[] } = {}): Promise<Uint8ClampedArray> {
+  const c = document.createElement("canvas"); c.width = PM; c.height = PM;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  if (!g) throw new Error("canvas");
+  g.imageSmoothingQuality = "high";
+  g.drawImage(src, 0, 0, PM, PM);
+  // IS-Net: (ค่าสี/255 − 0.5) ตามแบบที่โมเดลฝึกมา
+  const px = g.getImageData(0, 0, PM, PM).data, n = PM * PM, input = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) for (let ch = 0; ch < 3; ch++) input[ch * n + i] = px[i * 4 + ch] / 255 - 0.5;
+  const { outputs } = await runOnnx(PRODUCT_MASK_MODEL, [{ data: input, dims: [1, 3, PM, PM] }], { onProgress, eps: opts.eps });
+  const o = outputs[0].data;
+  // ผลเป็น 0..1 แต่ไม่เต็มช่วง → ยืดให้เต็ม (แบบเดียวกับต้นฉบับ)
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) { if (o[i] < lo) lo = o[i]; if (o[i] > hi) hi = o[i]; }
+  const span = hi - lo > 1e-6 ? hi - lo : 1;
+  const im = g.createImageData(PM, PM);
+  for (let i = 0; i < n; i++) im.data[i * 4 + 3] = Math.round(((o[i] - lo) / span) * 255);
+  g.clearRect(0, 0, PM, PM); g.putImageData(im, 0, 0);
+  const out = document.createElement("canvas"); out.width = w; out.height = h;
+  const og = out.getContext("2d", { willReadFrequently: true });
+  if (!og) throw new Error("canvas");
+  og.imageSmoothingQuality = "high";
+  og.drawImage(c, 0, 0, w, h);
+  const d = og.getImageData(0, 0, w, h).data, m = new Uint8ClampedArray(w * h);
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3];
+  return m;
 }
