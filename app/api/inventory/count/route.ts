@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAudit, auditDiff } from "@/lib/audit";
+import { onNewItemDeleted, syncNewItemPhotoSubtask } from "@/lib/stock-count-photo-task-server";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { applyNewItemParent } from "@/lib/count-item-edit-server";
 import { openScopeParts, updatePart } from "@/lib/stock-count-parts-server";
@@ -476,6 +477,8 @@ export async function POST(request: NextRequest) {
         await admin.from("erp_stock_count_lines").update({ product_name: (patch.name as string | null) ?? before.temp_code }).eq("new_item_id", item.id).is("product_id", null);
       }
       await writeAudit(admin, { action: "update", entityType: "erp_stock_count_new_items", entityId: String(item.id), actorId: user?.id ?? null, actorName: actor, metadata: { temp_code: before.temp_code, changes: auditDiff(pickNewItem(before), pickNewItem(after)) } });
+      // ส่งฝ่ายถ่ายรูปไว้ + รูปเปลี่ยน → ติ๊กงานย่อยของชิ้นนี้ (lib/stock-count-photo-task-server)
+      if ("images" in patch) await syncNewItemPhotoSubtask(admin, after as { id: string; data: Record<string, unknown> | null; images: { key: string; slot?: string }[] | null });
       return NextResponse.json({ item: after as CountNewItem, error: null });
     }
 
@@ -523,6 +526,7 @@ export async function POST(request: NextRequest) {
     const { error } = await admin.from("erp_stock_count_new_items").update({ deleted_at: del ? new Date().toISOString() : null, status: del ? "cancelled" : "pending", updated_at: new Date().toISOString() }).eq("id", id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     await writeAudit(admin, { action: del ? "delete" : "restore", entityType: "erp_stock_count_new_items", entityId: id, actorId: user?.id ?? null, actorName: actor, metadata: { temp_code: before.temp_code, ...(del ? { lines: removedLines } : {}) } });
+    await onNewItemDeleted(admin, before as { data: Record<string, unknown> | null }, !del);   // งานย่อยถ่ายรูป: ลบ = ยกเลิก · คืน = เปิดใหม่
     return NextResponse.json({ error: null });
   }
 
@@ -535,6 +539,8 @@ export async function POST(request: NextRequest) {
     const { data, error } = await admin.rpc("erp_stock_count_link_new_item", { p_new_item_id: id, p_sku_id: sku_id, p_actor: actor });
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
     await writeAudit(admin, { action: "link_sku", entityType: "erp_stock_count_new_items", entityId: id, actorId: user?.id ?? null, actorName: actor, metadata: { sku_id, moved_lines: data } });
+    // รวมเข้า SKU เดิม = ไม่ต้องถ่ายรูปแล้ว → ยกเลิกงานย่อยถ่ายรูปของชิ้นนี้ (ถ้าส่งไว้)
+    { const { data: ni } = await admin.from("erp_stock_count_new_items").select("data").eq("id", id).maybeSingle(); if (ni) await onNewItemDeleted(admin, ni as { data: Record<string, unknown> | null }, false); }
     // Parent ที่จำไว้ตอนนับ (สเปกข้อ 5 · count-parent-tools) → ใส่ให้ SKU จริง (ไม่ทับแม่เดิม)
     const parent = await applyNewItemParent(admin, id, sku_id, { id: user?.id ?? null, name: actor });
     return NextResponse.json({ moved: data, parent_applied: parent.applied, error: null });

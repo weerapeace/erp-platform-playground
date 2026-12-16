@@ -6,7 +6,8 @@
  *   ฝ่ายถ่ายรูป: ใส่รูป 3 แบบ (รูปสินค้า · รายละเอียด · ขนาด) — วางทีเดียวทั้งหมด ระบบเดาแบบให้ เปลี่ยนได้
  *   แล้วเปิด "กรอกข้อมูล" → ฟอร์มสินค้ากลาง (ProductFormModal): AI อ่านรูป · ค้นจากรูปว่ามีของเดิมไหม · อนุมัติสร้าง SKU จริง
  *   ลบ = ลบแบบเก็บไว้ (ย้อนกลับได้จากแจ้งเตือน) · ทุกการแก้ลง audit ที่ /api/inventory/count
- *   ข้อมูล: /api/inventory/count/new-product op list_pending · บันทึก: /api/inventory/count action save_new_item
+ *   ส่งฝ่ายถ่ายรูป (ข้อ 2.2): แต่ละชิ้นเลือก ส่ง (งานใหม่ / เพิ่มเข้างานเดิม) หรือ ไม่ส่ง (สต๊อกอย่างเดียว) · ติ๊กหลายชิ้นส่งทีเดียวได้ · เปลี่ยนใจได้
+ *   ข้อมูล: /api/inventory/count/new-product op list_pending / photo_send · บันทึก: /api/inventory/count action save_new_item
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
@@ -20,6 +21,10 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useFileDrop } from "@/components/file-drop";
 import { openTempLabelPrint } from "@/components/barcode-print/open";
+import { ERPModal } from "@/components/modal";
+import { Choice } from "@/components/choice";
+import { useSelectMode, SelectModeBar } from "@/components/select-mode";
+import { CreativeTaskPicker, type CreativeTaskPickerValue } from "@/components/pickers/master";
 import { apiFetch } from "@/lib/api";
 import { dataToDraft, draftToData } from "@/lib/count-new-product";
 import { PHOTO_SLOTS, PHOTO_SLOT_LABEL, guessSlots, type PhotoSlot } from "@/lib/product-photo-read";
@@ -33,7 +38,10 @@ type Row = CountNewItem & {
   count: { id: string; count_no: string | null; status: string | null; trial: boolean } | null;
   counted: { qty: number; bins: string[] };
 };
-type Filter = "need_photo" | "has_photo" | "all";
+type Filter = "need_photo" | "has_photo" | "no_send" | "all";
+type PhotoState = { send: boolean; task_id?: string | null; task_no?: string | null; subtask_id?: string | null } | null;
+const photoOf = (r: Row): PhotoState => { const p = ((r.data ?? {}) as Record<string, unknown>).photo; return p && typeof p === "object" ? (p as PhotoState) : null; };
+const noSend = (r: Row) => photoOf(r)?.send === false;
 
 const img = (k: string, w = 240) => `/api/r2-image?key=${encodeURIComponent(k)}&w=${w}`;
 const hasProductPhoto = (r: Row) => (r.images ?? []).some((x) => (x.slot ?? "product") === "product");
@@ -67,6 +75,9 @@ export default function NewItemsPage() {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<Record<string, number>>({});
   const [formId, setFormId] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [sendIds, setSendIds] = useState<string[] | null>(null);
+  const focusId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("id") : null;
 
   const load = useCallback(async () => {
     setErr(null);
@@ -77,10 +88,15 @@ export default function NewItemsPage() {
 
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (rows ?? []).filter((r) => (filter === "all" ? true : filter === "need_photo" ? !hasProductPhoto(r) : hasProductPhoto(r)))
+    return (rows ?? []).filter((r) => (focusId && filter === "all" ? r.id === focusId : true))
+      .filter((r) => (filter === "all" ? true : filter === "no_send" ? noSend(r) : filter === "need_photo" ? !noSend(r) && !hasProductPhoto(r) : !noSend(r) && hasProductPhoto(r)))
       .filter((r) => !s || r.temp_code.toLowerCase().includes(s) || (r.name ?? "").toLowerCase().includes(s) || (r.count?.count_no ?? "").toLowerCase().includes(s));
-  }, [rows, filter, q]);
-  const nNeed = (rows ?? []).filter((r) => !hasProductPhoto(r)).length;
+  }, [rows, filter, q, focusId]);
+  const nNeed = (rows ?? []).filter((r) => !noSend(r) && !hasProductPhoto(r)).length;
+  const nNo = (rows ?? []).filter(noSend).length;
+  // ลิงก์จากงานย่อยใน /tasks (?id=) → เปิดแท็บทั้งหมดแล้วโชว์ชิ้นนั้น
+  useEffect(() => { if (focusId) setFilter("all"); }, [focusId]);
+  const sm = useSelectMode({ order: shown.map((r) => r.id), selected: picked, onChange: setPicked });
 
   const patchRow = (id: string, fn: (r: Row) => Row) => setRows((rs) => (rs ?? []).map((r) => (r.id === id ? fn(r) : r)));
   const saveImages = async (r: Row, images: Img[], undoMsg?: string) => {
@@ -132,7 +148,8 @@ export default function NewItemsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <ScrollTabs activeKey={filter} onChange={(k) => setFilter(k as Filter)} items={[
             { key: "need_photo", label: t("รอรูป", "Need photos"), count: rows ? nNeed : null },
-            { key: "has_photo", label: t("มีรูปแล้ว · รอกรอก/อนุมัติ", "Has photos · to fill/approve"), count: rows ? rows.length - nNeed : null },
+            { key: "has_photo", label: t("มีรูปแล้ว · รอกรอก/อนุมัติ", "Has photos · to fill/approve"), count: rows ? rows.length - nNeed - nNo : null },
+            { key: "no_send", label: t("ไม่ส่ง · สต๊อกอย่างเดียว", "Not sent · stock only"), count: rows ? nNo : null },
             { key: "all", label: t("ทั้งหมด", "All"), count: rows?.length ?? null },
           ]} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นรหัส NEW- / ชื่อ / รอบนับ", "Search NEW- code / name / round")}
@@ -147,9 +164,16 @@ export default function NewItemsPage() {
           </div>
         )}
 
+        {sm.mode && (
+          <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 p-2">
+            <SelectModeBar count={picked.size} total={shown.length} onAll={sm.selectAll} onClear={sm.exit} unit={t("ชิ้น", "items")} />
+            <button type="button" onClick={() => setSendIds([...picked])} className="h-9 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"><Icon name="camera" /> {t(`ส่งถ่ายรูป / ไม่ส่ง (${picked.size})`, `Send to photo / not (${picked.size})`)}</button>
+          </div>
+        )}
         <div className="grid gap-3 lg:grid-cols-2">
           {shown.map((r) => (
             <ItemCard key={r.id} row={r} busy={(busy[r.id] ?? 0) > 0}
+              checked={picked.has(r.id)} onCheck={(e) => sm.pick(r.id, e)} onSend={() => setSendIds([r.id])}
               onAdd={(files, slot) => void addPhotos(r, files, slot)}
               onSlot={(key, slot) => void saveImages(r, r.images.map((x) => (x.key === key ? { ...x, slot } : x)))}
               onRemoveImg={(key) => void saveImages(r, r.images.filter((x) => x.key !== key), t("เอารูปออกแล้ว", "Photo removed"))}
@@ -158,6 +182,10 @@ export default function NewItemsPage() {
         </div>
       </div>
 
+      {sendIds && (
+        <PhotoSendModal rows={(rows ?? []).filter((r) => sendIds.includes(r.id))} onClose={() => setSendIds(null)}
+          onDone={() => { setSendIds(null); setPicked(new Set()); void load(); }} />
+      )}
       {formRow && (
         <ProductFormModal mode="new-saved" title={`${t("ข้อมูลสินค้า", "Product info")} · ${formRow.temp_code}`}
           initial={{ draft: dataToDraft((formRow.data ?? {}) as Record<string, unknown>), name: formRow.name ?? "", parent: null }} lockParent
@@ -186,8 +214,8 @@ export default function NewItemsPage() {
   );
 }
 
-function ItemCard({ row: r, busy, onAdd, onSlot, onRemoveImg, onOpen, onDelete }: {
-  row: Row; busy: boolean;
+function ItemCard({ row: r, busy, checked, onCheck, onSend, onAdd, onSlot, onRemoveImg, onOpen, onDelete }: {
+  row: Row; busy: boolean; checked: boolean; onCheck: (e: React.MouseEvent) => void; onSend: () => void;
   onAdd: (files: File[], slot?: PhotoSlot) => void;
   onSlot: (key: string, slot: PhotoSlot) => void;
   onRemoveImg: (key: string) => void;
@@ -198,9 +226,11 @@ function ItemCard({ row: r, busy, onAdd, onSlot, onRemoveImg, onOpen, onDelete }
   const drop = useFileDrop((files) => onAdd(files), { accept: "image/", onReject: () => toast.error(t("วางได้เฉพาะรูป", "Images only")) });
   const d = (r.data ?? {}) as Record<string, unknown>;
   const summary = [d.type_name, d.color].filter(Boolean).join(" · ");
+  const ph = photoOf(r);
   return (
     <div {...drop.guard} className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-start gap-2">
+        <input type="checkbox" checked={checked} readOnly onClick={(e) => { e.stopPropagation(); onCheck(e); }} aria-label={t(`เลือก ${r.temp_code}`, `Select ${r.temp_code}`)} className="mt-1 h-4 w-4 accent-blue-600" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono text-sm font-semibold text-slate-800">{r.temp_code}</span>
@@ -208,6 +238,12 @@ function ItemCard({ row: r, busy, onAdd, onSlot, onRemoveImg, onOpen, onDelete }
             {r.count?.count_no && <span className="rounded bg-slate-100 px-1.5 text-[11px] text-slate-600">{t("รอบ", "Round")} {r.count.count_no}</span>}
           </div>
           <div className="truncate text-sm text-slate-700">{r.name || t("ยังไม่มีชื่อ", "No name yet")}{summary ? <span className="text-slate-400"> · {summary}</span> : null}</div>
+          <button type="button" onClick={onSend} title={t("ส่งให้ฝ่ายถ่ายรูป หรือไม่ส่ง (เปลี่ยนได้)", "Send to the photo team or not (changeable)")}
+            className={`mt-0.5 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${ph?.send ? "border-blue-200 bg-blue-50 text-blue-700" : ph?.send === false ? "border-slate-200 bg-slate-50 text-slate-600" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+            <Icon name="camera" />
+            {ph?.send ? t(`ส่งถ่ายรูปแล้ว · งาน ${ph.task_no ?? ""}`, `Sent to photo · task ${ph.task_no ?? ""}`) : ph?.send === false ? t("ไม่ส่ง · ทำสต๊อกอย่างเดียว", "Not sent · stock only") : t("ยังไม่ส่งถ่ายรูป — กดเลือก", "Not sent to photo yet — choose")}
+          </button>
+          {ph?.send && ph.task_id && <a href={`/tasks?task=${ph.task_id}`} className="ml-1.5 text-[11px] text-blue-600 hover:underline">{t("เปิดงาน", "Open task")}</a>}
           <div className="text-[12px] text-slate-500">{t("นับได้", "Counted")} <b>{r.counted.qty}</b>{r.counted.bins.length ? ` · ${t("ช่อง", "Bin")} ${r.counted.bins.join(", ")}` : ""}</div>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -246,5 +282,60 @@ function ItemCard({ row: r, busy, onAdd, onSlot, onRemoveImg, onOpen, onDelete }
       </div>
       <div className="mt-1 text-[11px] text-slate-400">{t("ลากรูปทั้งหมดมาวางบนการ์ดนี้ทีเดียวได้ — ระบบเดาว่ารูปไหนเป็นแบบไหน", "Drop all photos onto this card at once — the system guesses which photo is which")}</div>
     </div>
+  );
+}
+
+/** ส่งฝ่ายถ่ายรูป / ไม่ส่ง — 1 ชิ้นหรือหลายชิ้น · เปลี่ยนใจได้ (งานย่อยเดิมถูกยกเลิก แล้วทำใหม่) */
+function PhotoSendModal({ rows, onClose, onDone }: { rows: Row[]; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const toast = useToast();
+  const canCreate = usePermission("tasks.create");
+  const canEditTask = usePermission("tasks.edit");
+  const trial = rows.some((r) => r.count?.trial);
+  const cur = rows.length === 1 ? photoOf(rows[0]) : null;
+  type M = "new" | "existing" | "none" | "undecided";
+  const [mode, setMode] = useState<M>(trial ? "none" : cur?.send === false ? "none" : cur?.send ? "existing" : canCreate ? "new" : "none");
+  const [task, setTask] = useState<CreativeTaskPickerValue | null>(cur?.send && cur.task_id ? { id: cur.task_id, code: cur.task_no ?? null, name: cur.task_no ?? "" } : null);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (mode === "existing" && !task) { toast.warning(t("เลือกงานที่จะเพิ่มเข้าก่อน", "Pick a task first")); return; }
+    setSaving(true);
+    try {
+      const j = await post("/api/inventory/count/new-product", { op: "photo_send", ids: rows.map((r) => r.id), mode, task_id: task?.id ?? null });
+      const tk = j.task as { id: string; task_no: string } | null;
+      toast.success(mode === "none" ? t(`ไม่ส่ง ${rows.length} ชิ้น — ทำสต๊อกอย่างเดียว`, `${rows.length} item(s) set to stock only`)
+        : mode === "undecided" ? t("กลับเป็นยังไม่ตัดสินแล้ว", "Back to undecided")
+        : t(`ส่งถ่ายรูป ${j.changed} ชิ้น · งาน ${tk?.task_no ?? ""}`, `Sent ${j.changed} item(s) · task ${tk?.task_no ?? ""}`));
+      onDone();
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); }
+    finally { setSaving(false); }
+  };
+  return (
+    <ERPModal open onClose={onClose} size="md" title={t(`ส่งฝ่ายถ่ายรูป · ${rows.length} ชิ้น`, `Photo team · ${rows.length} item(s)`)}
+      description={rows.map((r) => r.temp_code).join(", ")}
+      footer={
+        <div className="flex w-full justify-end gap-2">
+          <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+          <button type="button" disabled={saving} onClick={() => void save()} className="h-9 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}</button>
+        </div>
+      }>
+      <div className="space-y-3">
+        {trial && <div className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-800">{t("มีชิ้นจากรอบทดลองนับ — ส่งงานถ่ายรูปไม่ได้ (เลือกไม่ส่งได้)", "Some items are from a trial round — they cannot be sent to the photo team")}</div>}
+        <Choice use="action" value={mode} onChange={(k) => setMode(k as M)} collapseAt={false} collapseAtMobile={false} options={[
+          { key: "new", label: "ส่ง · สร้างงานใหม่", label_en: "Send · new task", icon: "plus", hint: "งาน /tasks ประเภทสินค้าใหม่ · ผู้รับผิดชอบว่าง ฝ่ายรูปรับเอง", hint_en: "New-product task in /tasks · no assignee, photo team picks it up", disabled: trial || !canCreate, title: !canCreate ? t("ไม่มีสิทธิ์สร้างงาน", "No permission to create tasks") : undefined },
+          { key: "existing", label: "ส่ง · เพิ่มเข้างานที่มีอยู่", label_en: "Send · add to existing task", icon: "link", hint: "เช่น ทำเป็นชุดเดียวกัน", hint_en: "e.g. shoot as one set", disabled: trial || !canEditTask, title: !canEditTask ? t("ไม่มีสิทธิ์แก้งาน", "No permission to edit tasks") : undefined },
+          { key: "none", label: "ไม่ส่ง · สต๊อกอย่างเดียว", label_en: "Don't send · stock only", icon: "box", hint: "ไม่ขาย · สร้าง SKU ได้โดยไม่ต้องมีรูป", hint_en: "Not for sale · SKU can be created without photos" },
+          ...(cur ? [{ key: "undecided" as const, label: "ยังไม่ตัดสิน", label_en: "Undecided", icon: "history", hint: "ยกเลิกที่เลือกไว้", hint_en: "Clear the choice" }] : []),
+        ]} />
+        {mode === "existing" && (
+          <div>
+            <div className="mb-1 text-xs text-slate-500">{t("เลือกงาน (ค้นเลขงาน / ชื่องาน)", "Pick a task (search no. / title)")}</div>
+            <CreativeTaskPicker value={task} onChange={(v) => setTask(v as CreativeTaskPickerValue | null)} />
+          </div>
+        )}
+        {(mode === "new" || mode === "existing") && <p className="text-[11px] text-slate-500">{t("1 ชิ้น = 1 งานย่อย · ได้รูปสินค้าแล้วระบบติ๊กงานย่อยให้เอง · งานเดิมที่มีของอื่นด้วย ระบบติ๊กแค่ส่วนของสินค้าใหม่", "1 item = 1 subtask · ticked automatically once a product photo arrives · in an existing task only the new-item subtasks are ticked")}</p>}
+        {cur?.send && (mode === "none" || mode === "undecided" || (mode === "existing" && task?.id !== cur.task_id) || mode === "new") && <p className="text-[11px] text-amber-700">{t(`งานย่อยเดิมในงาน ${cur.task_no ?? ""} จะถูกยกเลิก`, `The old subtask in task ${cur.task_no ?? ""} will be cancelled`)}</p>}
+      </div>
+    </ERPModal>
   );
 }

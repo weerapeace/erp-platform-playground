@@ -12,6 +12,7 @@
  *   approve        { new_item_id }                   → อนุมัติ: สร้าง SKU จริง + แท็ก + ร้าน/ราคา + รูป + ย้ายผลนับ (ข้อ 1) + ทำลายนิ้วมือรูป (สแกนจากรูปจำได้) · รอบทดลองนับ = ห้าม
  *   photo_match    { image_key }                     → หาสินค้าเดิมที่หน้าตาเหมือนรูปนี้ (image-embeddings · ~0.005 บาท) → { ready, indexed, rows }
  *   list_pending   { }                               → สินค้าใหม่รอตรวจทุกรอบ (หน้ารอรูป/ฝ่ายถ่ายรูป) + จำนวนที่นับ + ช่องเก็บ
+ *   photo_send     { ids[], mode: new|existing|none|undecided, task_id? } → ส่งฝ่ายถ่ายรูป (งาน /tasks) หรือไม่ส่ง (สต๊อกอย่างเดียว) · lib/stock-count-photo-task-server
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -20,6 +21,7 @@ import { apiCan, guardApi } from "@/lib/api-auth";
 import { writeAuditId, auditDiff } from "@/lib/audit";
 import { aiChat } from "@/lib/paid-services-server";
 import { embedR2Image, imageSearchReady, IMAGE_EMBED_MODEL, toPgVector } from "@/lib/image-embed-server";
+import { setNewItemsPhotoSend, syncNewItemPhotoSubtask, type PhotoSendMode } from "@/lib/stock-count-photo-task-server";
 import {
   DEFAULT_NAME_PATTERN, NAME_PARTS, dataToDraft, dataToSkuColumns, draftToData, normCode, suggestNextCode,
   type NamePart, type NpDraft,
@@ -295,6 +297,28 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ rows: list.map((x) => ({ ...x, count: x.count_id ? cMap.get(x.count_id) ?? null : null, counted: qty.get(x.id) ?? { qty: 0, bins: [] } })) });
   }
 
+  // ── ส่งฝ่ายถ่ายรูป / ไม่ส่ง (ข้อ 2.2) ──
+  if (op === "photo_send") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const mode = str(body.mode) as PhotoSendMode;
+    if (!["new", "existing", "none", "undecided"].includes(mode)) return bad("เลือกว่าจะส่งหรือไม่ส่ง");
+    if (mode === "new" && !(await apiCan(request, "tasks.create"))) return bad("ไม่มีสิทธิ์สร้างงาน — ให้หัวหน้าหรือฝ่ายรูปกดส่งแทน", 403);
+    if (mode === "existing" && !(await apiCan(request, "tasks.edit"))) return bad("ไม่มีสิทธิ์เพิ่มงานย่อยในงาน — ให้หัวหน้าหรือฝ่ายรูปกดส่งแทน", 403);
+    const ids = (Array.isArray(body.ids) ? body.ids : []).map(str).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 200);
+    if (!ids.length) return bad("เลือกสินค้าใหม่ก่อน");
+    const { data: items, error } = await admin.from("erp_stock_count_new_items").select("id, temp_code, name, data, images, count_id, status").in("id", ids).is("deleted_at", null);
+    if (error) return bad("โหลดสินค้าใหม่ไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
+    const list = (items ?? []) as { id: string; temp_code: string; name: string | null; data: Record<string, unknown> | null; images: { key: string; slot?: string }[] | null; count_id: string | null; status: string }[];
+    const countIds = [...new Set(list.map((x) => x.count_id).filter((x): x is string => !!x))];
+    const { data: counts } = countIds.length ? await admin.from("erp_stock_counts").select("*").in("id", countIds) : { data: [] };
+    const cs = (counts ?? []) as Record<string, unknown>[];
+    if (mode !== "none" && mode !== "undecided" && cs.some(isTrialCount)) return bad("มีชิ้นจากรอบทดลองนับ — รอบทดลองส่งงานถ่ายรูปไม่ได้");
+    const a = await actorOf(request);
+    const r = await setNewItemsPhotoSend(admin, list, mode, str(body.task_id) || null, { id: a.id, name: a.name }, cs.map((c) => String(c.count_no ?? "")).filter(Boolean));
+    if (!r.ok) return bad(r.error, r.status);
+    return NextResponse.json({ task: r.task, changed: r.changed, error: null });
+  }
+
   // ── อนุมัติ → สร้าง SKU จริง ──
   if (op === "approve") {
     const denied = await guardApi(request, "stock.count.approve_new"); if (denied) return denied;
@@ -364,6 +388,7 @@ export async function POST(request: NextRequest) {
           }
         } catch { /* ข้าม */ }
       }
+      await syncNewItemPhotoSubtask(admin, { id: item.id, data: item.data, images: item.images ?? [] }, { done: true });
       return NextResponse.json({ sku: { id: skuId, code, name }, moved, audit_id: auditId, indexed });
     } catch (e) {
       await cleanup().catch(() => {});
