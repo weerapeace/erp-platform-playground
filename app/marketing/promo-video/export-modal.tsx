@@ -19,9 +19,10 @@ import { AlbumSelect } from "@/components/album-picker";
 import { createContentAlbum, getContentAlbum, listContentAlbums, startAlbumUploadTask, type ContentAlbum } from "@/components/asset-library/contents/data";
 import type { ContentCreatePreset, ContentCreatedResult } from "@/app/tasks/content/content-create-modal";
 import { listBrands, type BrandOption } from "@/app/tasks/data";
-import { ASPECT_SIZE, drawVideoFrame, videoDuration, type PromoScene } from "@/lib/promo-video/render";
+import { ASPECT_SIZE, drawVideoFrame, sceneTiming, videoDuration, type PromoScene } from "@/lib/promo-video/render";
 import { canRecordVideo, downloadBlob, loadMusic, pickVideoMime, recordCanvas } from "@/lib/promo-video/media";
 import { buildSoundtrack } from "@/lib/promo-video/sfx";
+import { renderPromoCover, renderPromoGif } from "@/lib/promo-video/gif";
 import { CheckPanel, type PromoCheck } from "./check-panel";
 import { CaptionBox } from "./panels";
 import { PROMO_ASPECTS, type PromoAspect, type PromoMusic, type PromoTexts } from "@/lib/promo-video/types";
@@ -140,6 +141,33 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
   const say = (type: string, m: string) => (type === "error" ? toast.error(m) : toast.success(m));
   const [autoPost, setAutoPost] = useState<{ platforms: string[]; at: string | null } | null>(null);
 
+  /* GIF + รูปปก (ข้อเสนอข้อ 10) — ขนาดแรกที่ติ๊ก · ดาวน์โหลด + เข้าอัลบั้มที่ผูกไว้ (ถ้ามีสิทธิ์และผูกอัลบั้มแล้ว) */
+  const [extra, setExtra] = useState<{ kind: "gif" | "cover"; p: number } | null>(null);
+  const extraAbort = useRef<AbortController | null>(null);
+  const extraOut = (blob: Blob, ext: "gif" | "jpg") => {
+    const file = new File([blob], `${safeName(name)}-${pick[0].replace(":", "x")}${ext === "jpg" ? "-cover" : ""}.${ext}`, { type: blob.type });
+    downloadBlob(file, file.name);
+    if (canAlbum && albumId) startAlbumUploadTask({ albumId, albumName: albumName || name, files: [file], existingKeys: [], onEnd: () => {} });
+    toast.success(canAlbum && albumId
+      ? t(`ได้ ${ext.toUpperCase()} แล้ว (${(file.size / 1048576).toFixed(1)} MB) · ดาวน์โหลด + ส่งเข้าอัลบั้ม “${albumName || name}”`, `${ext.toUpperCase()} ready (${(file.size / 1048576).toFixed(1)} MB) · downloaded + sent to “${albumName || name}”`)
+      : t(`ได้ ${ext.toUpperCase()} แล้ว (${(file.size / 1048576).toFixed(1)} MB) · ดาวน์โหลดแล้ว`, `${ext.toUpperCase()} ready (${(file.size / 1048576).toFixed(1)} MB) · downloaded`));
+  };
+  const makeGif = async () => {
+    extraAbort.current = new AbortController(); setExtra({ kind: "gif", p: 0 });
+    try { extraOut(await renderPromoGif(scenes, pick[0], { onProgress: (p) => setExtra({ kind: "gif", p }), signal: extraAbort.current.signal }), "gif"); }
+    catch (e) { if ((e as Error).name !== "AbortError") toast.error(t("ทำ GIF ไม่สำเร็จ", "Couldn't make the GIF"), { details: (e as Error).message }); }
+    finally { setExtra(null); }
+  };
+  const makeCover = async () => {
+    setExtra({ kind: "cover", p: 0 });
+    const s0 = scenes[0];
+    const tm = s0 ? sceneTiming(s0.engine, s0.items.length, s0.timing, s0.duration) : null;
+    const at = tm ? Math.min(tm.end - 0.1, Math.max(tm.price, ...tm.items, tm.title) + 0.9) : 1;
+    try { extraOut(await renderPromoCover(scenes, pick[0], at), "jpg"); }
+    catch (e) { toast.error(t("ทำรูปปกไม่สำเร็จ", "Couldn't make the cover"), { details: (e as Error).message }); }
+    finally { setExtra(null); }
+  };
+
   return (
     <>
       <ERPModal open={open && !postPreset && !drawerId} onClose={close} title={t("ส่งออกวิดีโอ", "Export video")} size="md" closeOnBackdrop={phase !== "rec"}
@@ -221,6 +249,17 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
               )}
             </div>
           )}
+          <div className="space-y-1.5 rounded-lg border border-[var(--ui-border-soft)] p-2.5">
+            <div className="text-[12px] font-semibold text-[var(--ui-text-2)]">{t("ไฟล์อื่น", "Other files")} <span className="font-normal text-[var(--ui-text-3)]">· {pick[0]}{canAlbum && albumId ? t(" · เข้าอัลบั้มที่ผูกไว้ด้วย", " · also goes to the linked album") : ""}</span></div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button className={btnLine + " h-8"} disabled={!!extra || phase === "rec" || loading || !hasItems} onClick={() => void makeGif()} title={t("ภาพเคลื่อนไหวไม่มีเสียง ด้านยาว 480px · ใช้ในแชต/เว็บ", "Silent animation, 480px long side · for chat/web")}>{t("ทำ GIF", "Make GIF")}</button>
+              <button className={btnLine + " h-8"} disabled={!!extra || phase === "rec" || loading || !hasItems} onClick={() => void makeCover()} title={t("ภาพนิ่งจากฉากแรกตอนของเข้าครบ", "A still from the first scene once everything is in")}>{t("บันทึกรูปปก (JPG)", "Save cover (JPG)")}</button>
+              {extra?.kind === "gif" && <>
+                <span className="text-[12px] text-[var(--ui-text-2)]">{t("กำลังทำ GIF…", "Making GIF…")} {Math.round(extra.p * 100)}%</span>
+                <button className={btnLine + " h-8"} onClick={() => extraAbort.current?.abort()}>{t("ยกเลิก", "Cancel")}</button>
+              </>}
+            </div>
+          </div>
         </div>
         <canvas ref={canvasRef} className="hidden" />
       </ERPModal>
