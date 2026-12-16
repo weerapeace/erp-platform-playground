@@ -21,6 +21,7 @@ import type { ContentCreatePreset, ContentCreatedResult } from "@/app/tasks/cont
 import { listBrands, type BrandOption } from "@/app/tasks/data";
 import { ASPECT_SIZE, drawVideoFrame, videoDuration, type PromoScene } from "@/lib/promo-video/render";
 import { canRecordVideo, downloadBlob, loadMusic, pickVideoMime, recordCanvas } from "@/lib/promo-video/media";
+import { buildSoundtrack } from "@/lib/promo-video/sfx";
 import { CheckPanel, type PromoCheck } from "./check-panel";
 import { CaptionBox } from "./panels";
 import { PROMO_ASPECTS, type PromoAspect, type PromoMusic, type PromoTexts } from "@/lib/promo-video/types";
@@ -41,8 +42,11 @@ export async function recordPromo(canvas: HTMLCanvasElement, scenes: PromoScene[
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d"); if (!ctx) throw new Error(tr("เบราว์เซอร์นี้วาดภาพไม่ได้", "This browser cannot draw the video"));
   const buffer = music?.key ? await loadMusic(music.key).catch(() => null) : null;
-  const out = await recordCanvas(canvas, videoDuration(scenes), (tt) => { drawVideoFrame(ctx, W, H, tt, scenes); },
-    { ...opts, audio: buffer && music ? { buffer, offset: music.offset, volume: music.volume } : null });
+  const sfx = scenes[0]?.options.sfx;
+  // มีเสียงประกอบท่า → ผสมเพลง + เสียงประกอบเป็นก้อนเดียวก่อนอัด (เหมือนที่ได้ยินในจอตัวอย่าง)
+  const mixed = sfx?.on ? await buildSoundtrack(scenes, buffer && music ? { buffer, offset: music.offset, volume: music.volume } : null, sfx).catch(() => null) : null;
+  const audio = mixed ? { buffer: mixed, offset: 0, volume: 1 } : buffer && music ? { buffer, offset: music.offset, volume: music.volume } : null;
+  const out = await recordCanvas(canvas, videoDuration(scenes), (tt) => { drawVideoFrame(ctx, W, H, tt, scenes); }, { ...opts, audio });
   return { aspect, file: new File([out.blob], `${safeName(name)}-${aspect.replace(":", "x")}.${out.ext}`, { type: out.blob.type }) };
 }
 

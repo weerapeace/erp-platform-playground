@@ -588,7 +588,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       onSeek={(tt) => { setPlaying(false); setTime(tt); const i = spans.findIndex((s) => tt < s.end); if (i >= 0) setSel(i); }}
       onSelect={(i) => seekScene(i)} onResize={(i, len) => onResize(i, len)} onMove={onMove} onDuplicate={onDuplicate} onDelete={onDelete}
       onAddCopy={onAddCopy} onAddPerItem={onAddPerItem} onTiming={(i, k, s) => onTiming(i, k, s)} onResetTiming={onResetTiming}
-      footer={<MusicRow music={p.options.music} duration={duration} canEdit={canEdit} playing={playing} time={time} onChange={(m) => setOpt({ music: m })} onBeatSync={beatSync} />} />
+      footer={<MusicRow music={p.options.music} duration={duration} canEdit={canEdit} playing={playing} time={time} onChange={(m) => setOpt({ music: m })} onBeatSync={beatSync}
+        scenes={scenes} sfx={p.options.sfx} onSfx={(v) => setOpt({ sfx: v })} />} />
   );
 
   const field = (k: keyof PromoTexts, label: string, ph: string) => (

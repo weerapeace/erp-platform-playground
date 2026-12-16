@@ -12,6 +12,8 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { getSkuPrices, getSkuStock, aiPromoCaption, uploadPromoFile, type SkuLive } from "@/lib/promo-video/client";
 import { detectBeats, loadMusic, prepareMusicFile } from "@/lib/promo-video/media";
+import { buildSoundtrack } from "@/lib/promo-video/sfx";
+import type { PromoScene } from "@/lib/promo-video/render";
 import { FESTIVALS, nextFestival } from "@/lib/promo-video/motions";
 import { MOTION_PRESETS, motionDef, type FxSlot, type MotionCat } from "@/lib/promo-video/motion-catalog";
 import type { SceneMotionValue } from "./motion-library-modal";
@@ -196,16 +198,18 @@ export function FestivalSection({ value, canEdit, onPick }: { value: string | nu
 }
 
 /* ───────── เพลง · ลงจังหวะ (ระยะ 6) — แถวใต้แถบเวลา ตามบอร์ด ───────── */
-export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playing, time }: {
+export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playing, time, scenes, sfx, onSfx }: {
   music: PromoMusic | null | undefined; duration: number; canEdit: boolean; playing: boolean; time: number;
   onChange: (m: PromoMusic | null) => void; onBeatSync: () => void;
+  /** เสียงประกอบท่า (ข้อเสนอข้อ 6) · scenes = ไว้คิดว่าเสียงตรงไหน */
+  scenes?: PromoScene[]; sfx?: { on: boolean; volume: number } | null; onSfx?: (v: { on: boolean; volume: number }) => void;
 }) {
   const t = useT();
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  usePreviewMusic(music, playing, time, duration);
+  usePreviewMusic(music, playing, time, duration, scenes, sfx);
 
   const pick = async (f: File) => {
     try {
@@ -250,17 +254,39 @@ export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playi
           <span className="w-full text-[11.5px] text-[var(--ui-muted)]">{t("ระบบตัดเหลือ 75 วินาทีแรก · ขีดส้ม = จังหวะ · ใช้เพลงที่มีสิทธิ์ใช้เท่านั้น", "We keep the first 75 s · orange ticks = beats · use music you have rights to")}{music.duration - music.offset < duration ? t(" · เพลงสั้นกว่าคลิป ช่วงท้ายจะเงียบ", " · music is shorter than the clip") : ""}</span>
         </div>
       )}
+      {onSfx && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="w-24 shrink-0 font-semibold text-[var(--ui-text-2)]">{t("เสียงประกอบท่า", "Move sounds")}</span>
+          <label className="flex items-center gap-1.5 text-[var(--ui-text)]">
+            <input type="checkbox" disabled={!canEdit} checked={!!sfx?.on} onChange={(e) => onSfx({ on: e.target.checked, volume: sfx?.volume ?? 0.6 })} />
+            {t("วูบตอนเปลี่ยนฉาก · ป๊อปตอนสินค้าโผล่ · ติ๊งตอนราคา", "Whoosh on transitions · pop on items · ding on price")}
+          </label>
+          {sfx?.on && <label className="flex min-w-[160px] flex-1 items-center gap-2">{t("ความดัง", "Volume")}
+            <input type="range" min={0} max={1} step={0.05} disabled={!canEdit} value={sfx.volume} onChange={(e) => onSfx({ on: true, volume: Number(e.target.value) })} className="flex-1" />
+            <span className="w-8 text-right tabular-nums">{Math.round(sfx.volume * 100)}</span></label>}
+        </div>
+      )}
     </div>
   );
 }
 /** เล่นเพลงตามจอตัวอย่าง (เล่น/หยุด/กระโดดตามแถบเวลา) */
-function usePreviewMusic(music: PromoMusic | null | undefined, playing: boolean, time: number, duration: number) {
+function usePreviewMusic(music: PromoMusic | null | undefined, playing: boolean, time: number, duration: number, scenes?: PromoScene[], sfx?: { on: boolean; volume: number } | null) {
   const ctxRef = useRef<AudioContext | null>(null);
-  const [buf, setBuf] = useState<AudioBuffer | null>(null);
+  const [rawBuf, setBuf] = useState<AudioBuffer | null>(null);
+  // เปิดเสียงประกอบ → ผสมเพลง + เสียงประกอบเป็นก้อนเดียว (รอแก้เสร็จ 0.4 วิ ค่อยผสมใหม่) แล้วเล่นก้อนนั้นแทนเพลง
+  const [mixed, setMixed] = useState<AudioBuffer | null>(null);
+  const sfxOn = !!sfx?.on && (sfx?.volume ?? 0) > 0;
+  useEffect(() => {
+    if (!sfxOn || !scenes?.length) { setMixed(null); return; }
+    let alive = true;
+    const tm = setTimeout(() => { void buildSoundtrack(scenes, rawBuf && music ? { buffer: rawBuf, offset: music.offset, volume: music.volume } : null, sfx).then((b) => { if (alive) setMixed(b); }).catch(() => {}); }, 400);
+    return () => { alive = false; clearTimeout(tm); };
+  }, [sfxOn, sfx, scenes, rawBuf, music]);
+  const buf = mixed ?? rawBuf;
   const timeRef = useRef(time);
   useEffect(() => { timeRef.current = time; }, [time]);
   useEffect(() => { let alive = true; setBuf(null); if (music?.key) loadMusic(music.key).then((b) => { if (alive) setBuf(b); }).catch(() => {}); return () => { alive = false; }; }, [music?.key]);
-  const vol = music?.volume ?? 0, offset = music?.offset ?? 0;
+  const vol = mixed ? 1 : music?.volume ?? 0, offset = mixed ? 0 : music?.offset ?? 0;
   useEffect(() => {
     if (!buf || !playing) return;
     const ctx = ctxRef.current ?? (ctxRef.current = new AudioContext());

@@ -27,6 +27,8 @@ export type PromoOptions = {
   brandId?: string | null;
   /** ระยะ 6: ชุดเทศกาล · เพลง */
   festival?: string | null; music?: PromoMusic | null;
+  /** เสียงประกอบท่า (วูบ/ป๊อป/ติ๊ง/ตุบ · lib/promo-video/sfx.ts) · ไม่มี/ปิด = เงียบ */
+  sfx?: { on: boolean; volume: number } | null;
 };
 
 /** ฉาก 1 ฉากที่บันทึก · item_ids = null แปลว่าใช้สินค้าทุกชิ้นในงาน · duration = null ตามเทมเพลต */
