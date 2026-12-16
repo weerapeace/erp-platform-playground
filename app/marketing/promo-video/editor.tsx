@@ -223,7 +223,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     const sd = sceneData[cur]; const its = itemsOf(sd);
     if (its.length < 2) { toast.error(t("ต้องมีสินค้าอย่างน้อย 2 ชิ้นในฉากนี้", "This scene needs at least 2 products")); return; }
     const room = PROMO_MAX_SCENES - (sceneData.length - 1);
-    const made = its.slice(0, room).map((it) => ({ id: newId(), template_key: sd.template_key, item_ids: [it.sku_id], duration: null }));
+    // ท่าเคลื่อนไหวติดไปทุกฉากที่แยก (รอยต่อเข้าฉากเก็บไว้แค่ฉากแรก)
+    const made = its.slice(0, room).map((it, k) => { const fx = sd.fx && k > 0 ? (({ transition: _x, ...r }) => (void _x, Object.keys(r).length ? r : undefined))(sd.fx) : sd.fx; return { id: newId(), template_key: sd.template_key, item_ids: [it.sku_id], duration: null, ...(sd.motion ? { motion: sd.motion } : {}), ...(fx ? { fx } : {}) }; });
     const before = sceneData; const selBefore = cur;
     const next = [...sceneData]; next.splice(cur, 1, ...made); setScenes(next);
     undoScenes(t(`แยกเป็น ${made.length} ฉากแล้ว`, `Split into ${made.length} scenes`), before, selBefore);
