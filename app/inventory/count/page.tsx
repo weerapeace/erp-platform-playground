@@ -16,6 +16,7 @@ import { ConfirmDialog } from "@/components/modal";
 import { WarehousePicker, type WarehousePickerValue } from "@/components/pickers/master";   // ตรงตัว ไม่ลากตัวเลือก SKU ทั้งชุดมาตอนเปิดหน้า
 import { usePermission, AccessDenied, useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import type { CountSession, CountLine, CountNewItem, CountSkuSummary } from "@/app/api/inventory/count/route";
@@ -40,6 +41,7 @@ type Active = { session: CountSession; lines: CountLine[]; newItems: CountNewIte
 export default function CountPage() {
   const canView = usePermission("stock.view");
   const toast = useToast();
+  const t = useT();
 
   const [sessions, setSessions] = useState<CountSession[]>([]);
   const [loading, setLoading] = useState(true);
@@ -182,7 +184,10 @@ export default function CountPage() {
             <h1 className="text-xl font-semibold text-slate-800 sm:text-2xl">นับสต๊อก</h1>
             <p className="mt-0.5 hidden text-sm text-slate-500 sm:block">นับจบที่ชั้นในหน้าเดียว: ช่องเก็บ → สแกน → จำนวน → รูป → ข้อมูลขาย → บันทึกครั้งเดียว</p>
           </div>
-          <a href="/inventory" className="inline-flex h-9 shrink-0 items-center rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">รายการสต๊อก</a>
+          <div className="flex shrink-0 gap-2">
+            <a href="/inventory/count/new-items" title={t("ของที่เจอตอนนับแต่ยังไม่มีในระบบ — ฝ่ายถ่ายรูปใส่รูป แล้ว AI ช่วยกรอก", "Items found while counting that are not in the system — photo team adds photos, AI helps fill")} className="inline-flex h-9 items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-3 text-sm text-amber-800 hover:bg-amber-100"><Icon name="camera" /><span className="hidden sm:inline">{t("สินค้าใหม่รอรูป", "New items · photos")}</span></a>
+            <a href="/inventory" className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">รายการสต๊อก</a>
+          </div>
         </div>
 
         {error && <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}

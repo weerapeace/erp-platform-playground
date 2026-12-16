@@ -32,7 +32,7 @@ export type CountLine = {
 /** สินค้าใหม่ที่เจอตอนนับ (ยังไม่มี SKU) — ตาราง erp_stock_count_new_items */
 export type CountNewItem = {
   id: string; count_id: string | null; temp_code: string; name: string | null;
-  data: Record<string, unknown>; images: { key: string; primary?: boolean }[];
+  data: Record<string, unknown>; images: { key: string; primary?: boolean; slot?: "product" | "detail" | "size" }[];
   status: "pending" | "linked" | "cancelled"; linked_sku_id: string | null; linked_at: string | null;
   created_by: string | null; created_at: string; updated_at: string; deleted_at: string | null;
 };

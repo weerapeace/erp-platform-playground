@@ -1,0 +1,250 @@
+"use client";
+
+/**
+ * สินค้าใหม่รอรูป (/inventory/count/new-items) — 2026-12-16
+ *   ระหว่างนับเจอของไม่มีในระบบ → ใส่ชื่อชั่วคราว + จำนวน ได้รหัส NEW-xxxx (หน้านับ) → มาโผล่ที่นี่
+ *   ฝ่ายถ่ายรูป: ใส่รูป 3 แบบ (รูปสินค้า · รายละเอียด · ขนาด) — วางทีเดียวทั้งหมด ระบบเดาแบบให้ เปลี่ยนได้
+ *   แล้วเปิด "กรอกข้อมูล" → ฟอร์มสินค้ากลาง (ProductFormModal): AI อ่านรูป · ค้นจากรูปว่ามีของเดิมไหม · อนุมัติสร้าง SKU จริง
+ *   ลบ = ลบแบบเก็บไว้ (ย้อนกลับได้จากแจ้งเตือน) · ทุกการแก้ลง audit ที่ /api/inventory/count
+ *   ข้อมูล: /api/inventory/count/new-product op list_pending · บันทึก: /api/inventory/count action save_new_item
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { PlaygroundShell } from "@/components/playground-shell";
+import { usePermission, AccessDenied } from "@/components/auth";
+import { LoadingState } from "@/components/state-views";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { Icon } from "@/components/icon";
+import { useFileDrop } from "@/components/file-drop";
+import { openTempLabelPrint } from "@/components/barcode-print/open";
+import { apiFetch } from "@/lib/api";
+import { dataToDraft, draftToData } from "@/lib/count-new-product";
+import { PHOTO_SLOTS, PHOTO_SLOT_LABEL, guessSlots, type PhotoSlot } from "@/lib/product-photo-read";
+import type { CountNewItem } from "@/app/api/inventory/count/route";
+
+const ProductFormModal = dynamic(() => import("../new-product-form"), { ssr: false });
+
+type Img = { key: string; primary?: boolean; slot?: PhotoSlot };
+type Row = CountNewItem & {
+  images: Img[];
+  count: { id: string; count_no: string | null; status: string | null; trial: boolean } | null;
+  counted: { qty: number; bins: string[] };
+};
+type Filter = "need_photo" | "has_photo" | "all";
+
+const img = (k: string, w = 240) => `/api/r2-image?key=${encodeURIComponent(k)}&w=${w}`;
+const hasProductPhoto = (r: Row) => (r.images ?? []).some((x) => (x.slot ?? "product") === "product");
+
+async function post(url: string, body: Record<string, unknown>) {
+  const res = await apiFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || j.error) throw new Error(j.error || `(${res.status})`);
+  return j;
+}
+/** ส่งรูปจากฝ่ายถ่ายรูป — ย่อไม่เกิน 2400px (ใช้ต่อเป็นรูปขายได้) */
+async function uploadPhotos(files: File[]): Promise<{ keys: string[]; errors: string[] }> {
+  const { prepareResizedImage, uploadPreparedImage } = await import("@/components/image-attach");
+  const keys: string[] = [], errors: string[] = [];
+  for (const f of files) {
+    try {
+      let p = f; try { p = await prepareResizedImage(f, 2400); } catch { /* ส่งตัวเดิม */ }
+      keys.push((await uploadPreparedImage(p, { folder: "stock-count" })).r2_key);
+    } catch (e) { errors.push(e instanceof Error ? e.message : "upload failed"); }
+  }
+  return { keys, errors };
+}
+
+export default function NewItemsPage() {
+  const t = useT();
+  const toast = useToast();
+  const canView = usePermission("stock.view");
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("need_photo");
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState<Record<string, number>>({});
+  const [formId, setFormId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setErr(null);
+    try { const j = await post("/api/inventory/count/new-product", { op: "list_pending" }); setRows(j.rows as Row[]); }
+    catch (e) { setErr(e instanceof Error ? e.message : t("โหลดไม่สำเร็จ", "Load failed")); }
+  }, [t]);
+  useEffect(() => { if (canView) void load(); }, [canView, load]);
+
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return (rows ?? []).filter((r) => (filter === "all" ? true : filter === "need_photo" ? !hasProductPhoto(r) : hasProductPhoto(r)))
+      .filter((r) => !s || r.temp_code.toLowerCase().includes(s) || (r.name ?? "").toLowerCase().includes(s) || (r.count?.count_no ?? "").toLowerCase().includes(s));
+  }, [rows, filter, q]);
+  const nNeed = (rows ?? []).filter((r) => !hasProductPhoto(r)).length;
+
+  const patchRow = (id: string, fn: (r: Row) => Row) => setRows((rs) => (rs ?? []).map((r) => (r.id === id ? fn(r) : r)));
+  const saveImages = async (r: Row, images: Img[], undoMsg?: string) => {
+    const before = r.images ?? [];
+    patchRow(r.id, (x) => ({ ...x, images }));
+    try {
+      await post("/api/inventory/count", { action: "save_new_item", item: { id: r.id, images } });
+      if (undoMsg) toast.undo(undoMsg, () => void saveImages({ ...r, images }, before));
+    } catch (e) { patchRow(r.id, (x) => ({ ...x, images: before })); toast.error(e instanceof Error ? e.message : t("บันทึกรูปไม่สำเร็จ", "Could not save photos")); }
+  };
+  const addPhotos = async (r: Row, files: File[], slot?: PhotoSlot) => {
+    if (!files.length) return;
+    setBusy((b) => ({ ...b, [r.id]: (b[r.id] ?? 0) + files.length }));
+    const { keys, errors } = await uploadPhotos(files);
+    setBusy((b) => ({ ...b, [r.id]: Math.max(0, (b[r.id] ?? 0) - files.length) }));
+    if (errors.length) toast.error(errors.join(" · "));
+    if (!keys.length) return;
+    const cur = rows?.find((x) => x.id === r.id)?.images ?? r.images ?? [];
+    const slots = slot ? keys.map(() => slot) : guessSlots(files.slice(0, keys.length).map((f) => f.name), cur.map((x) => x.slot ?? "product"));
+    const add: Img[] = keys.map((k, i) => ({ key: k, slot: slots[i], primary: !cur.some((x) => x.primary) && i === 0 && slots[i] === "product" }));
+    await saveImages({ ...r, images: cur }, [...cur, ...add]);
+    if (!slot && keys.length > 1) toast.info(t("ระบบเดาแบบรูปให้แล้ว — ถ้าไม่ตรง เปลี่ยนที่ป้ายใต้รูป", "Photo types guessed — change them on the label under each photo if wrong"));
+  };
+  const remove = async (r: Row) => {
+    try {
+      await post("/api/inventory/count", { action: "delete_new_item", id: r.id });
+      setRows((rs) => (rs ?? []).filter((x) => x.id !== r.id));
+      toast.undo(t(`ลบ ${r.temp_code} แล้ว (ผลนับของมันถูกเก็บไว้)`, `Deleted ${r.temp_code} (its counts are kept)`), async () => {
+        try { await post("/api/inventory/count", { action: "restore_new_item", id: r.id }); void load(); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนไม่สำเร็จ", "Undo failed")); }
+      });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ลบไม่สำเร็จ", "Delete failed")); }
+  };
+
+  if (!canView) return <PlaygroundShell><AccessDenied /></PlaygroundShell>;
+  const formRow = formId ? rows?.find((r) => r.id === formId) ?? null : null;
+
+  return (
+    <PlaygroundShell>
+      <div className="mx-auto max-w-6xl space-y-3 p-3 sm:p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/inventory/count" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label={t("กลับหน้านับสต๊อก", "Back to stock count")}><Icon name="arrow-left" /></Link>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-lg font-semibold text-slate-800">{t("สินค้าใหม่รอรูป", "New items waiting for photos")}</h1>
+            <p className="text-xs text-slate-500">{t("ของที่เจอตอนนับแต่ยังไม่มีในระบบ · ฝ่ายถ่ายรูปใส่รูป 3 แบบ แล้วให้ AI ช่วยอ่านสี/วัสดุ/ขนาด ก่อนสร้าง SKU จริง", "Items found while counting that are not in the system yet · the photo team adds 3 photo types, then AI reads color/material/size before a real SKU is created")}</p>
+          </div>
+          <button type="button" onClick={() => void load()} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon name="refresh" /> {t("โหลดใหม่", "Reload")}</button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <ScrollTabs activeKey={filter} onChange={(k) => setFilter(k as Filter)} items={[
+            { key: "need_photo", label: t("รอรูป", "Need photos"), count: rows ? nNeed : null },
+            { key: "has_photo", label: t("มีรูปแล้ว · รอกรอก/อนุมัติ", "Has photos · to fill/approve"), count: rows ? rows.length - nNeed : null },
+            { key: "all", label: t("ทั้งหมด", "All"), count: rows?.length ?? null },
+          ]} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นรหัส NEW- / ชื่อ / รอบนับ", "Search NEW- code / name / round")}
+            className="h-9 min-w-[12rem] flex-1 rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-400 sm:max-w-xs" />
+        </div>
+
+        {err && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"><Icon name="alert-triangle" /> {err} <button type="button" onClick={() => void load()} className="ml-2 underline">{t("ลองใหม่", "Retry")}</button></div>}
+        {!rows && !err && <LoadingState />}
+        {rows && shown.length === 0 && (
+          <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">
+            {filter === "need_photo" ? t("ไม่มีสินค้าใหม่ที่รอรูป", "No new items waiting for photos") : t("ไม่มีรายการ", "Nothing here")}
+          </div>
+        )}
+
+        <div className="grid gap-3 lg:grid-cols-2">
+          {shown.map((r) => (
+            <ItemCard key={r.id} row={r} busy={(busy[r.id] ?? 0) > 0}
+              onAdd={(files, slot) => void addPhotos(r, files, slot)}
+              onSlot={(key, slot) => void saveImages(r, r.images.map((x) => (x.key === key ? { ...x, slot } : x)))}
+              onRemoveImg={(key) => void saveImages(r, r.images.filter((x) => x.key !== key), t("เอารูปออกแล้ว", "Photo removed"))}
+              onOpen={() => setFormId(r.id)} onDelete={() => void remove(r)} />
+          ))}
+        </div>
+      </div>
+
+      {formRow && (
+        <ProductFormModal mode="new-saved" title={`${t("ข้อมูลสินค้า", "Product info")} · ${formRow.temp_code}`}
+          initial={{ draft: dataToDraft((formRow.data ?? {}) as Record<string, unknown>), name: formRow.name ?? "", parent: null }} lockParent
+          itemId={formRow.id} tempCode={formRow.temp_code} qty={formRow.counted.qty} disabled={formRow.count?.trial}
+          description={formRow.count?.trial ? t("รอบทดลองนับ — สร้าง SKU จริงไม่ได้", "Trial count round — a real SKU cannot be created") : undefined}
+          images={{
+            list: formRow.images.map((im) => ({ id: im.key, key: im.key, slot: im.slot ?? "product", url: img(im.key), primary: !!im.primary, removable: true })),
+            onAdd: (fs) => void addPhotos(formRow, fs),
+            onRemove: (id) => void saveImages(formRow, formRow.images.filter((x) => x.key !== id), t("เอารูปออกแล้ว", "Photo removed")),
+            onPrimary: (id) => void saveImages(formRow, formRow.images.map((x) => ({ ...x, primary: x.key === id }))),
+            onSlot: (id, slot) => void saveImages(formRow, formRow.images.map((x) => (x.key === id ? { ...x, slot } : x))),
+            busy: (busy[formRow.id] ?? 0) > 0, note: t("รูปบันทึกทันทีที่ใส่", "Photos save as soon as they are added"),
+          }}
+          onSave={async (v) => {
+            try {
+              const j = await post("/api/inventory/count", { action: "save_new_item", item: { id: formRow.id, name: v.name.trim(), data: { ...(formRow.data ?? {}), ...draftToData(v.draft) } } });
+              patchRow(formRow.id, (x) => ({ ...x, ...(j.item as CountNewItem), images: x.images }));
+              toast.success(t("บันทึกแล้ว", "Saved"));
+              return true;
+            } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); return false; }
+          }}
+          onClose={() => setFormId(null)}
+          onApproved={() => { setFormId(null); void load(); }} />
+      )}
+    </PlaygroundShell>
+  );
+}
+
+function ItemCard({ row: r, busy, onAdd, onSlot, onRemoveImg, onOpen, onDelete }: {
+  row: Row; busy: boolean;
+  onAdd: (files: File[], slot?: PhotoSlot) => void;
+  onSlot: (key: string, slot: PhotoSlot) => void;
+  onRemoveImg: (key: string) => void;
+  onOpen: () => void; onDelete: () => void;
+}) {
+  const t = useT();
+  const toast = useToast();
+  const drop = useFileDrop((files) => onAdd(files), { accept: "image/", onReject: () => toast.error(t("วางได้เฉพาะรูป", "Images only")) });
+  const d = (r.data ?? {}) as Record<string, unknown>;
+  const summary = [d.type_name, d.color].filter(Boolean).join(" · ");
+  return (
+    <div {...drop.guard} className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-sm font-semibold text-slate-800">{r.temp_code}</span>
+            {r.count?.trial && <span className="rounded bg-violet-50 px-1.5 text-[11px] text-violet-700">{t("รอบทดลอง", "Trial round")}</span>}
+            {r.count?.count_no && <span className="rounded bg-slate-100 px-1.5 text-[11px] text-slate-600">{t("รอบ", "Round")} {r.count.count_no}</span>}
+          </div>
+          <div className="truncate text-sm text-slate-700">{r.name || t("ยังไม่มีชื่อ", "No name yet")}{summary ? <span className="text-slate-400"> · {summary}</span> : null}</div>
+          <div className="text-[12px] text-slate-500">{t("นับได้", "Counted")} <b>{r.counted.qty}</b>{r.counted.bins.length ? ` · ${t("ช่อง", "Bin")} ${r.counted.bins.join(", ")}` : ""}</div>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" onClick={() => openTempLabelPrint([{ code: r.temp_code, name: r.name, qty: Math.max(1, Math.floor(r.counted.qty || 1)) }])} title={t("พิมพ์ป้ายรหัสชั่วคราว", "Print temp-code label")}
+            className="h-8 rounded-lg border border-slate-200 px-2 text-xs text-slate-600 hover:bg-slate-50"><Icon name="printer" /> <span className="hidden sm:inline">{t("ป้าย", "Label")}</span></button>
+          <button type="button" onClick={onOpen} className="h-8 rounded-lg border border-blue-200 px-2.5 text-xs text-blue-700 hover:bg-blue-50"><Icon name="sparkles" /> {t("กรอกข้อมูล / AI อ่านรูป", "Fill info / AI read")}</button>
+          <button type="button" onClick={onDelete} title={t("ลบ (ย้อนกลับได้)", "Delete (undoable)")} aria-label={t("ลบ", "Delete")} className="grid h-8 w-8 place-items-center rounded-lg text-red-500 hover:bg-red-50"><Icon name="trash" /></button>
+        </div>
+      </div>
+
+      <div {...drop.zone(`new-item-${r.id}`)} className={`mt-2 grid grid-cols-3 gap-2 rounded-lg p-1 ${drop.over ? "bg-blue-50 ring-2 ring-blue-300" : ""}`}>
+        {PHOTO_SLOTS.map((slot) => {
+          const list = (r.images ?? []).filter((x) => (x.slot ?? "product") === slot);
+          return (
+            <div key={slot} className="min-w-0">
+              <div className="mb-1 text-[11px] font-medium text-slate-500">{t(PHOTO_SLOT_LABEL[slot].th, PHOTO_SLOT_LABEL[slot].en)}</div>
+              <div className="flex flex-wrap gap-1">
+                {list.map((im) => (
+                  <div key={im.key} className="relative h-20 w-20 overflow-hidden rounded-lg border border-slate-200">
+                    <img src={img(im.key, 160)} alt="" className="h-full w-full object-cover" />
+                    <button type="button" onClick={() => onRemoveImg(im.key)} aria-label={t("เอารูปออก", "Remove photo")} className="absolute right-0.5 top-0.5 grid h-5 w-5 place-items-center rounded-full bg-white/90 text-[10px] text-red-600 shadow"><Icon name="x" /></button>
+                    <select value={im.slot ?? "product"} onChange={(e) => onSlot(im.key, e.target.value as PhotoSlot)} title={t("แบบรูป", "Photo type")}
+                      className="absolute inset-x-0 bottom-0 h-5 w-full appearance-none bg-slate-800/75 text-center text-[10px] text-white outline-none">
+                      {PHOTO_SLOTS.map((sl) => <option key={sl} value={sl}>{t(PHOTO_SLOT_LABEL[sl].th, PHOTO_SLOT_LABEL[sl].en)}</option>)}
+                    </select>
+                  </div>
+                ))}
+                <label className="grid h-20 w-20 cursor-pointer place-items-center rounded-lg border-2 border-dashed border-slate-200 text-slate-400 hover:border-blue-300 hover:text-blue-500">
+                  <Icon name={busy ? "refresh" : "plus"} className={busy ? "animate-spin" : ""} />
+                  <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; onAdd(fs, slot); }} />
+                </label>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1 text-[11px] text-slate-400">{t("ลากรูปทั้งหมดมาวางบนการ์ดนี้ทีเดียวได้ — ระบบเดาว่ารูปไหนเป็นแบบไหน", "Drop all photos onto this card at once — the system guesses which photo is which")}</div>
+    </div>
+  );
+}

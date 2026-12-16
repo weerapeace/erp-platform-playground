@@ -1210,6 +1210,15 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ตอนโหลดหน้า ให้ใช้ LoadingState",
   },
   {
+    key: "product-photo-read", label: "AI อ่านรูปสินค้าเติมข้อมูล", code: "ProductPhotoReadButton · aiTone · readProductPhotos · guessSlots", category: "feature",
+    source: { path: "components/product-photo-read" },
+    what: "ปุ่ม \"AI อ่านรูป\" + ป้ายราคา → AI อ่านรูปสินค้า (รูปสินค้า · รายละเอียด · ขนาด) ออกมาเป็น ชื่อ สี (ตรงรายการสีเท่านั้น) วัสดุ จุดเด่น ขนาด กว้าง×ยาว×สูง วงใน น้ำหนัก → ป๊อปเทียบ \"ตอนนี้ → AI เดา\" ติ๊กเลือกช่องก่อนใส่ (ช่องที่มีค่าแล้วไม่ติ๊กให้) · ไม่บันทึกเอง · guessSlots = เดาแบบรูปจากชื่อไฟล์/ลำดับ · ราคา ~0.3–0.8 บาท/ครั้ง (ai.product_photo_read)",
+    when: "ฟอร์มสินค้าที่มีรูปแล้วแต่ข้อมูลยังไม่ครบ — ฟอร์มสินค้าใหม่หน้านับ (ProductFormModal) · หน้าสินค้าใหม่รอรูป · ต่อหน้าสินค้าได้ (ส่ง current = ค่าปัจจุบัน แล้ว onApply ใส่ลงฟอร์ม)",
+    notWhen: "แก้หลายสินค้าพร้อมกันลงฐานข้อมูลเลย (ต้องมีหน้าตัวอย่างก่อนบันทึกเสมอ ห้ามรันชุดเอง) · อ่านบิล/ใบเสร็จ ใช้ตัวอ่านบิลเดิม · หาสินค้าจากรูป ใช้ image-embeddings (photo_match / match_sku_images)",
+    doc: "product-photo-read.md",
+    note: "สิทธิ์: products.edit หรือ stock.view · ขนาดตอบเป็น ซม. (ผู้เรียกแปลงเป็น มม. เอง) · ไม่มีไม้บรรทัด/ตัวเลขในรูป = AI ไม่เดาขนาด",
+  },
+  {
     key: "ai-price-tag", label: "ป้ายราคาปุ่ม AI", code: "AiPriceTag · useAiCostNotice · useAiPrice", category: "state",
     source: { path: "components/ai-price-tag" },
     what: "ป้ายข้างปุ่มที่กดให้ AI ทำผ่าน API (เจ้าของสั่ง 2026-12-14): แอดมิน (admin.paid_services) เห็น ~ราคาต่อครั้ง + รุ่น (ม่วง = เครดิต Claude · ส้ม = เงินบาท) ชี้/แตะ = ยอดฟีเจอร์นี้เดือนนี้ · กดเสร็จแจ้งมุมจอราคาจริง (useAiCostNotice) · พนักงานเห็นแค่ \"ใช้ได้อีก N ครั้ง\" · ราคาคิดจากศูนย์ AI ที่เดียว (/api/ai/price · lib/ai-price-server)",

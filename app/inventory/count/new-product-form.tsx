@@ -21,6 +21,9 @@ import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { PhotoCapture } from "@/components/photo-capture";
 import { useFileDrop } from "@/components/file-drop";
+import { useT } from "@/components/i18n";
+import { ProductPhotoReadButton } from "@/components/product-photo-read";
+import { PHOTO_SLOTS, PHOTO_SLOT_LABEL, type PhotoReadResult, type PhotoSlot } from "@/lib/product-photo-read";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
@@ -67,12 +70,16 @@ function useNamePattern() {
 }
 
 export type FormValues = { draft: NpDraft; name: string; parent: ParentSkuPickerValue | null };
-export type FormImage = { id: string; url: string; primary?: boolean; badge?: string; tone?: "new" | "gone" | "fail"; removable?: boolean };
+export type FormImage = { id: string; url: string; primary?: boolean; badge?: string; tone?: "new" | "gone" | "fail"; removable?: boolean;
+  /** กุญแจรูปใน R2 (ให้ AI อ่าน/ค้นจากรูปได้) · slot = แบบรูปจากฝ่ายถ่ายรูป */
+  key?: string; slot?: PhotoSlot };
 export type FormImagesApi = {
   list: FormImage[];
   onAdd?: (files: File[]) => void;
   onRemove?: (id: string) => void;
   onPrimary?: (id: string) => void;
+  /** เปลี่ยนแบบรูป (รูปสินค้า / รายละเอียด / ขนาด) */
+  onSlot?: (id: string, slot: PhotoSlot) => void;
   busy?: boolean;
   /** ข้อความใต้กล่อง (เช่น "รูปส่งตอนกดบันทึก") */
   note?: string;
@@ -122,6 +129,7 @@ type CodeCheck = { code: string; sku: { id: string; code: string; name_th: strin
 export default function ProductFormModal(props: ProductFormModalProps) {
   const { mode, title, initial, images, itemId = null, tempCode = null, qty = null, disabled, lockCode, lockParent, lockUnit } = props;
   const toast = useToast();
+  const t = useT();
   const canApprove = usePermission("stock.count.approve_new");
   const canCost = usePermission("products.cost.view");
   const { items: types } = useOptions("type");
@@ -150,6 +158,11 @@ export default function ProductFormModal(props: ProductFormModalProps) {
   const [voicePreview, setVoicePreview] = useState<Partial<NpDraft> | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [listen, setListen] = useState(false);
+  // ค่าที่ AI อ่านจากรูปใส่ให้ (โชว์สีฟ้า "AI เดา" จนคนแก้ช่องนั้น)
+  const [aiVals, setAiVals] = useState<Record<string, string>>({});
+  const [match, setMatch] = useState<{ busy: boolean; ready?: boolean; indexed?: number; rows?: PhotoMatchRow[]; error?: string } | null>(null);
+  const [linkTo, setLinkTo] = useState<PhotoMatchRow | null>(null);
+  const [linking, setLinking] = useState(false);
 
   const setDraft = (p: Partial<NpDraft>) => setV((x) => ({ ...x, draft: { ...x.draft, ...p } }));
   const set = <K extends keyof NpDraft>(k: K, val: NpDraft[K]) => setDraft({ [k]: val } as Partial<NpDraft>);
@@ -160,6 +173,52 @@ export default function ProductFormModal(props: ProductFormModalProps) {
   const colorItem = useMemo(() => colors.find((c) => normName(c.name) === normName(draft.color)) ?? null, [colors, draft.color]);
   const bad = invalidNumbers(draft);
   const unit = lockUnit ? "cm" : draft.size_unit;
+  const isAi = (k: string, cur: string) => aiVals[k] !== undefined && aiVals[k] !== "" && aiVals[k] === cur;
+  const aiCls = (k: string, cur: string) => (isAi(k, cur) ? " !border-sky-400 bg-sky-50 text-sky-900" : "");
+  const aiTag = (k: string, cur: string) => (isAi(k, cur) ? <span className="ml-1 rounded bg-sky-100 px-1 text-[10px] font-medium text-sky-700">{t("AI เดา", "AI guess")}</span> : null);
+  const photoKeys = (images?.list ?? []).filter((x) => x.key && x.tone !== "gone").map((x) => ({ key: x.key!, slot: x.slot ?? "product" }));
+  const conv = (cm: number | undefined) => (cm == null ? undefined : String(unit === "mm" ? Math.round(cm * 100) / 10 : cm));
+  const applyAi = (f: PhotoReadResult) => {
+    const prev = v;
+    const p: Partial<NpDraft> = {};
+    const mark: Record<string, string> = {};
+    const put = (k: keyof NpDraft, val: string | undefined) => { if (val != null && val !== "") { (p as Record<string, string>)[k] = val; mark[k] = val; } };
+    put("color", f.color);
+    put("size_l", conv(f.size_l)); put("size_h", conv(f.size_h)); put("size_t", conv(f.size_t));
+    put("inner_w", conv(f.inner_w)); put("inner_h", conv(f.inner_h));
+    put("weight_g", f.weight_g != null ? String(f.weight_g) : undefined);
+    const extra = [f.material ? `${t("วัสดุ", "Material")}: ${f.material}` : "", f.highlights ? `${t("จุดเด่น", "Highlights")}: ${f.highlights}` : ""].filter(Boolean).join(" · ");
+    if (extra) put("note", draft.note.trim() ? `${draft.note.trim()}\n${extra}` : extra);
+    setV((x) => {
+      const next = { ...x, draft: { ...x.draft, ...p } };
+      if (f.name) { next.name = f.name; next.draft = { ...next.draft, name_auto: false }; mark.__name = f.name; }
+      return next;
+    });
+    setAiVals((m) => ({ ...m, ...mark }));
+    toast.undo(t(`AI ใส่ให้ ${Object.keys(mark).length} ช่อง (สีฟ้า) — ตรวจก่อนบันทึก`, `AI filled ${Object.keys(mark).length} field(s) (blue) — check before saving`), () => { setV(prev); setAiVals({}); });
+  };
+  const runMatch = async () => {
+    const im = photoKeys.find((x) => x.slot === "product") ?? photoKeys[0];
+    if (!im) return;
+    setMatch({ busy: true });
+    try {
+      const j = await npPost<{ ready: boolean; indexed: number; rows: PhotoMatchRow[]; error?: string }>({ op: "photo_match", image_key: im.key });
+      setMatch({ busy: false, ready: j.ready, indexed: j.indexed, rows: j.rows, error: j.error });
+    } catch (e) { setMatch({ busy: false, error: e instanceof Error ? e.message : t("ค้นจากรูปไม่สำเร็จ", "Photo search failed") }); }
+  };
+  const linkExisting = async () => {
+    if (!linkTo || !itemId || linking) return;
+    setLinking(true);
+    try {
+      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "link_new_item", id: itemId, sku_id: linkTo.id }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || j.error) throw new Error(j.error || t("รวมเข้าสินค้าเดิมไม่สำเร็จ", "Could not merge into the existing product"));
+      toast.success(t(`รวมจำนวนที่นับเข้า ${linkTo.code} แล้ว`, `Counted qty merged into ${linkTo.code}`));
+      setLinkTo(null);
+      props.onApproved?.({ id: linkTo.id, code: linkTo.code });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("รวมเข้าสินค้าเดิมไม่สำเร็จ", "Could not merge into the existing product")); }
+    finally { setLinking(false); }
+  };
   // กรอบสี ต้องมี (แดง) / ควรมี (เหลือง) — กรอกแล้วหาย
   const filled: Record<FillField, boolean> = {
     photo: (images?.list ?? []).some((x) => x.tone !== "gone"), supplier: !!draft.supplier_id, buy_price: !!draft.buy_price.trim(),
@@ -343,6 +402,50 @@ export default function ProductFormModal(props: ProductFormModalProps) {
 
           {/* 1) รูป */}
           {images && <div className={ring("photo").replace("rounded-lg", "rounded-xl")}><ImagesBox api={images} disabled={disabled} /></div>}
+          {images && !disabled && photoKeys.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <ProductPhotoReadButton images={photoKeys} colors={colors.map((c) => c.name)} type={typeItem?.name} name={v.name}
+                current={{ name: v.name, color: draft.color, size_l: draft.size_l, size_h: draft.size_h, size_t: draft.size_t, inner_w: draft.inner_w, inner_h: draft.inner_h, weight_g: draft.weight_g }}
+                onApply={applyAi} />
+              {mode !== "sku" && (
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <button type="button" disabled={match?.busy} onClick={() => void runMatch()} title={t("ค้นจากรูปว่ามีสินค้านี้ในระบบแล้วหรือยัง (กันสร้างซ้ำ · ~0.005 บาท/ครั้ง)", "Search by photo whether this product already exists (avoid duplicates · ~0.005 THB each)")}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                    <Icon name={match?.busy ? "refresh" : "search"} className={match?.busy ? "animate-spin" : ""} /> {t("มีสินค้านี้แล้วไหม? (ค้นจากรูป)", "Already exists? (photo search)")}
+                  </button>
+                </span>
+              )}
+            </div>
+          )}
+          {match && !match.busy && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-2 text-[13px]">
+              <div className="mb-1 flex items-center gap-2 text-slate-600">
+                <Icon name="search" />
+                {match.ready === false ? t("ระบบค้นด้วยรูปยังไม่พร้อม — ผู้ดูแลต้องเปิดที่ศูนย์ AI", "Photo search is not ready — an admin must turn it on in the AI center")
+                  : match.error ? match.error
+                  : match.rows?.length ? t("อาจเป็นสินค้าเดิมตัวนี้ — ตรวจก่อนสร้างใหม่", "This may be an existing product — check before creating")
+                  : t(`ไม่เจอสินค้าที่หน้าตาเหมือน (คลังรูปค้นได้ ${match.indexed ?? 0} รูป)`, `No look-alike found (${match.indexed ?? 0} photos searchable)`)}
+                <button type="button" onClick={() => setMatch(null)} className="ml-auto text-slate-400 hover:text-slate-700" aria-label={t("ปิด", "Close")}><Icon name="x" /></button>
+              </div>
+              {!!match.rows?.length && (
+                <div className="flex flex-wrap gap-2">
+                  {match.rows.map((r) => (
+                    <div key={r.id} className="flex w-[15rem] items-center gap-2 rounded-lg border border-slate-200 bg-white p-1.5">
+                      {r.cover_image_r2_key || r.image_key ? <img src={`/api/r2-image?key=${encodeURIComponent(r.cover_image_r2_key || r.image_key)}&w=96`} alt="" className="h-12 w-12 shrink-0 rounded object-cover" /> : <div className="h-12 w-12 shrink-0 rounded bg-slate-100" />}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-mono text-[12px]">{r.code}</div>
+                        <div className="truncate text-[12px] text-slate-600">{r.name_th}</div>
+                        <div className="text-[11px] text-slate-400">{t("เหมือน", "Match")} {Math.round(r.similarity * 100)}%</div>
+                      </div>
+                      {mode === "new-saved" && itemId
+                        ? <button type="button" onClick={() => setLinkTo(r)} className="shrink-0 rounded border border-blue-200 px-1.5 py-0.5 text-[11px] text-blue-700 hover:bg-blue-50">{t("ใช่ตัวนี้", "It's this")}</button>
+                        : props.onOpenSku && <button type="button" onClick={() => props.onOpenSku?.(r.id)} className="shrink-0 rounded border border-blue-200 px-1.5 py-0.5 text-[11px] text-blue-700 hover:bg-blue-50">{t("นับตัวนี้แทน", "Count this instead")}</button>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 2) ประเภท · สถานะ */}
           <div className="grid gap-3 sm:grid-cols-2">
@@ -415,12 +518,13 @@ export default function ProductFormModal(props: ProductFormModalProps) {
               {mode !== "sku" && <button type="button" onClick={() => setPatternOpen(true)} className="text-[12px] text-slate-400 hover:text-slate-700">รูปแบบชื่อ</button>}
             </div>
             <input value={v.name} disabled={disabled} onChange={(e) => setV((x) => ({ ...x, name: e.target.value, draft: x.draft.name_auto && mode !== "sku" ? { ...x.draft, name_auto: false } : x.draft }))}
-              placeholder={autoName || "ชื่อสินค้า"} className={inputCls} />
+              placeholder={autoName || "ชื่อสินค้า"} className={`${inputCls}${aiCls("__name", v.name)}`} />
+            {aiTag("__name", v.name)}
           </div>
 
           {/* 5) ตัวเลือก | หน่วย | ราคาขาย */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <div><span className={lbl}>ตัวเลือก (สี/ขนาด)</span>
+            <div className={isAi("color", draft.color) ? "rounded-lg ring-2 ring-sky-300" : ""}><span className={lbl}>ตัวเลือก (สี/ขนาด){aiTag("color", draft.color)}</span>
               <OptionPicker kind="color" value={colorItem?.id ?? null} disabled={disabled} placeholder={draft.color && !colorItem ? draft.color : "เลือก"}
                 onChange={(_id, it) => set("color", it?.name ?? "")} /></div>
             <div className={ring("uom")}><span className={lbl}>หน่วย{pill("uom")}</span>
@@ -449,15 +553,15 @@ export default function ProductFormModal(props: ProductFormModalProps) {
             </div>
             <div className="grid grid-cols-3 gap-3">
               {(["size_l", "size_h", "size_t"] as const).map((k, i) => (
-                <label key={k} className="block"><span className="text-[11px] text-slate-400">{["กว้าง", "ยาว", "สูง"][i]}</span>
-                  <input inputMode="decimal" value={draft[k]} disabled={disabled} onChange={(e) => set(k, e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes(k) ? "border-red-400" : ""}`} /></label>
+                <label key={k} className="block"><span className="text-[11px] text-slate-400">{["กว้าง", "ยาว", "สูง"][i]}{aiTag(k, draft[k])}</span>
+                  <input inputMode="decimal" value={draft[k]} disabled={disabled} onChange={(e) => set(k, e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes(k) ? "border-red-400" : ""}${aiCls(k, draft[k])}`} /></label>
               ))}
-              <label className="block"><span className="text-[11px] text-slate-400">วงใน แนวนอน</span>
-                <input inputMode="decimal" value={draft.inner_w} disabled={disabled} onChange={(e) => set("inner_w", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("inner_w") ? "border-red-400" : ""}`} /></label>
-              <label className="block"><span className="text-[11px] text-slate-400">วงใน แนวตั้ง</span>
-                <input inputMode="decimal" value={draft.inner_h} disabled={disabled} onChange={(e) => set("inner_h", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("inner_h") ? "border-red-400" : ""}`} /></label>
-              <label className="block"><span className="text-[11px] text-slate-400">น้ำหนัก (กรัม)</span>
-                <input inputMode="decimal" value={draft.weight_g} disabled={disabled} onChange={(e) => set("weight_g", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("weight_g") ? "border-red-400" : ""}`} /></label>
+              <label className="block"><span className="text-[11px] text-slate-400">วงใน แนวนอน{aiTag("inner_w", draft.inner_w)}</span>
+                <input inputMode="decimal" value={draft.inner_w} disabled={disabled} onChange={(e) => set("inner_w", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("inner_w") ? "border-red-400" : ""}${aiCls("inner_w", draft.inner_w)}`} /></label>
+              <label className="block"><span className="text-[11px] text-slate-400">วงใน แนวตั้ง{aiTag("inner_h", draft.inner_h)}</span>
+                <input inputMode="decimal" value={draft.inner_h} disabled={disabled} onChange={(e) => set("inner_h", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("inner_h") ? "border-red-400" : ""}${aiCls("inner_h", draft.inner_h)}`} /></label>
+              <label className="block"><span className="text-[11px] text-slate-400">น้ำหนัก (กรัม){aiTag("weight_g", draft.weight_g)}</span>
+                <input inputMode="decimal" value={draft.weight_g} disabled={disabled} onChange={(e) => set("weight_g", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("weight_g") ? "border-red-400" : ""}${aiCls("weight_g", draft.weight_g)}`} /></label>
             </div>
           </div>
 
@@ -489,9 +593,9 @@ export default function ProductFormModal(props: ProductFormModalProps) {
             <OptionPicker kind="tag" multi value={draft.tag_ids} disabled={disabled} onChange={(ids) => set("tag_ids", ids)} placeholder="พิมพ์ชื่อแท็ก หรือเลือกจากที่มี" /></div>
 
           {/* 10) หมายเหตุ */}
-          <label className={`block${ring("note")}`}><span className={lbl}>หมายเหตุ{pill("note")}</span>
+          <label className={`block${ring("note")}`}><span className={lbl}>หมายเหตุ{pill("note")}{aiTag("note", draft.note)}</span>
             <textarea value={draft.note} disabled={disabled} onChange={(e) => set("note", e.target.value)} rows={4} placeholder="เช่น มีรอยตำหนิเล็กน้อย · ตัวล็อกแบบกด · เก็บคู่กับรุ่น…"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-100 disabled:bg-slate-50" /></label>
+              className={`w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-100 disabled:bg-slate-50${aiCls("note", draft.note)}`} /></label>
 
           {/* อนุมัติสร้าง SKU จริง (สินค้าใหม่ที่บันทึกแล้ว) */}
           {mode === "new-saved" && itemId && (
@@ -527,6 +631,11 @@ export default function ProductFormModal(props: ProductFormModalProps) {
         onSaved={(p) => { setPattern(p); if (draft.name_auto) setName(composeName(draft, p)); }} />
       {historyOpen && <PriceHistoryModal onClose={() => setHistoryOpen(false)} supplierId={draft.supplier_id} supplierName={draft.supplier_name} />}
       {wizard && <SupplierWizard onClose={() => setWizard(false)} onCreated={(p) => { setSuppliers((arr) => [...arr, { id: p.id, name: p.name }].sort((a, b) => a.name.localeCompare(b.name, "th"))); setDraft({ supplier_id: p.id, supplier_name: p.name }); setWizard(false); }} />}
+      <ConfirmDialog open={!!linkTo} onClose={() => setLinkTo(null)} onConfirm={() => void linkExisting()} loading={linking}
+        title={t("รวมเข้าสินค้าเดิม?", "Merge into the existing product?")}
+        message={t(`จำนวนที่นับของ ${tempCode ?? "สินค้าใหม่"} ทุกช่องจะย้ายไปที่ ${linkTo?.code ?? ""} ${linkTo?.name_th ?? ""} (ช่องที่นับไว้แล้ว = รวมยอด) แล้วสินค้าใหม่ตัวนี้จะปิดไป — ย้อนกลับเองไม่ได้ ต้องแก้ผลนับที่ตาราง`,
+          `All counted qty of ${tempCode ?? "this new item"} moves to ${linkTo?.code ?? ""} ${linkTo?.name_th ?? ""} (bins already counted are added up) and this new item closes — this cannot be undone automatically; fix counts in the table if needed`)}
+        confirmText={t("รวมเข้าตัวนี้", "Merge")} />
       <ConfirmDialog open={approveOpen} onClose={() => setApproveOpen(false)} onConfirm={() => void approve()} loading={approving}
         title={`อนุมัติสร้าง SKU ${code}?`} confirmText="อนุมัติ สร้าง SKU"
         message={<>
@@ -540,6 +649,7 @@ export default function ProductFormModal(props: ProductFormModalProps) {
 // ─────────── กล่องรูป (ลากวาง · Ctrl+V · เลือกไฟล์ · ถ่ายจากมือถือ) ───────────
 function ImagesBox({ api, disabled }: { api: FormImagesApi; disabled?: boolean }) {
   const toast = useToast();
+  const t = useT();
   const canAdd = !!api.onAdd && !disabled;
   const drop = useFileDrop((files) => api.onAdd?.(files), { accept: "image/", disabled: !canAdd, onReject: () => toast.error("วางได้เฉพาะรูป") });
   return (
@@ -555,7 +665,14 @@ function ImagesBox({ api, disabled }: { api: FormImagesApi; disabled?: boolean }
               {api.onRemove && p.removable !== false && !disabled && (
                 <button type="button" onClick={() => api.onRemove?.(p.id)} title={p.tone === "gone" ? "เอากลับ" : "เอารูปนี้ออก"} className="absolute right-1 top-1 rounded bg-white/90 px-1 text-xs text-slate-600"><Icon name={p.tone === "gone" ? "arrow-back-up" : "x"} /></button>
               )}
-              {p.badge && <div className={`absolute inset-x-0 bottom-0 py-0.5 text-center text-[10px] text-white ${p.tone === "gone" || p.tone === "fail" ? "bg-red-600/85" : p.tone === "new" ? "bg-blue-600/80" : "bg-slate-700/70"}`}>{p.badge}</div>}
+              {api.onSlot && p.slot && p.tone !== "gone" && !disabled && (
+                <select value={p.slot} onChange={(e) => api.onSlot?.(p.id, e.target.value as PhotoSlot)} title={t("แบบรูป", "Photo type")}
+                  className="absolute inset-x-0 bottom-0 h-5 w-full appearance-none bg-slate-800/75 text-center text-[10px] text-white outline-none">
+                  {PHOTO_SLOTS.map((sl) => <option key={sl} value={sl}>{t(PHOTO_SLOT_LABEL[sl].th, PHOTO_SLOT_LABEL[sl].en)}</option>)}
+                </select>
+              )}
+              {!api.onSlot && p.slot && <div className="absolute inset-x-0 bottom-0 bg-slate-800/70 py-0.5 text-center text-[10px] text-white">{t(PHOTO_SLOT_LABEL[p.slot].th, PHOTO_SLOT_LABEL[p.slot].en)}</div>}
+              {p.badge && !p.slot && <div className={`absolute inset-x-0 bottom-0 py-0.5 text-center text-[10px] text-white ${p.tone === "gone" || p.tone === "fail" ? "bg-red-600/85" : p.tone === "new" ? "bg-blue-600/80" : "bg-slate-700/70"}`}>{p.badge}</div>}
             </div>
           ))}
           {canAdd && (
@@ -574,6 +691,8 @@ function ImagesBox({ api, disabled }: { api: FormImagesApi; disabled?: boolean }
     </div>
   );
 }
+
+type PhotoMatchRow = { id: string; code: string; name_th: string | null; color: string | null; cover_image_r2_key: string | null; image_key: string; similarity: number };
 
 // ─────────── Copy จากสินค้าอื่น (สเปก A4) ───────────
 type CopyData = { draft: Partial<NpDraft>; familyIds: string[]; name: string; parent: ParentSkuPickerValue | null; label: string };

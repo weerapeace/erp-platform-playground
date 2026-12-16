@@ -11,6 +11,8 @@
  * คู่มือ: docs/barcode-print.md
  */
 
+import { PRINT_PAYLOAD_KEY, countLabelOpts } from "./labels";
+
 export type BarcodePrintRequest = { skuId: string | null | undefined; qty: number };
 export type BarcodePrintResult = { opened: number; skipped: number };
 
@@ -43,4 +45,19 @@ export function openBarcodePrint(items: BarcodePrintRequest[], roll?: string): B
   if (!url) return { opened: 0, skipped };
   window.open(url, "_blank");
   return { opened: items.length - skipped, skipped };
+}
+
+/** ฉลากรหัสชั่วคราว (สินค้าใหม่ที่ยังไม่มี SKU · NEW-0412) — แปะของไว้ก่อน สแกนรหัสนี้ในหน้านับก็เจอ
+ *  ส่งข้อมูลทางหน้าพิมพ์เดิม (sessionStorage payload · แก้จำนวน/แม่แบบต่อได้บนหน้าพิมพ์) · ไม่มีระบบพิมพ์ใหม่
+ *  พอเป็น SKU จริงแล้ว ใช้ openBarcodePrint ตามปกติ */
+export type TempLabelRequest = { code: string; name?: string | null; qty?: number };
+export function openTempLabelPrint(items: TempLabelRequest[], roll = "roll3-40x25"): number {
+  const list = items.filter((x) => x.code && x.code.trim()).map((x) => ({
+    code: x.code.trim(), barcode: x.code.trim(), name: (x.name ?? "").trim() || x.code.trim(), price: null,
+    qty: Math.max(1, Math.min(999, Math.floor(Number(x.qty) || 1))),
+  }));
+  if (!list.length) return 0;
+  sessionStorage.setItem(PRINT_PAYLOAD_KEY, JSON.stringify({ items: list, opts: countLabelOpts(roll) }));
+  window.open("/print/barcode-labels", "_blank");
+  return list.length;
 }

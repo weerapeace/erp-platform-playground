@@ -9,7 +9,9 @@
  *   price_history  { sku_id?, supplier_id? }         → ประวัติราคาซื้อ (ต้องเห็นต้นทุนได้)
  *   get_settings / set_settings { name_pattern }     → รูปแบบชื่ออัตโนมัติ (ตั้งได้ · สิทธิ์จัดการตัวเลือก)
  *   voice_parse    { text, options }                 → AI แยกคำพูดลงช่อง (ปิดได้ที่ศูนย์ AI · ปิด = หน้าเว็บใช้ตัวแยกฟรีแทน)
- *   approve        { new_item_id }                   → อนุมัติ: สร้าง SKU จริง + แท็ก + ร้าน/ราคา + รูป + ย้ายผลนับ (ข้อ 1)
+ *   approve        { new_item_id }                   → อนุมัติ: สร้าง SKU จริง + แท็ก + ร้าน/ราคา + รูป + ย้ายผลนับ (ข้อ 1) + ทำลายนิ้วมือรูป (สแกนจากรูปจำได้) · รอบทดลองนับ = ห้าม
+ *   photo_match    { image_key }                     → หาสินค้าเดิมที่หน้าตาเหมือนรูปนี้ (image-embeddings · ~0.005 บาท) → { ready, indexed, rows }
+ *   list_pending   { }                               → สินค้าใหม่รอตรวจทุกรอบ (หน้ารอรูป/ฝ่ายถ่ายรูป) + จำนวนที่นับ + ช่องเก็บ
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -17,6 +19,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { writeAuditId, auditDiff } from "@/lib/audit";
 import { aiChat } from "@/lib/paid-services-server";
+import { embedR2Image, imageSearchReady, IMAGE_EMBED_MODEL, toPgVector } from "@/lib/image-embed-server";
 import {
   DEFAULT_NAME_PATTERN, NAME_PARTS, dataToDraft, dataToSkuColumns, draftToData, normCode, suggestNextCode,
   type NamePart, type NpDraft,
@@ -31,6 +34,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim());
 const numOrNull = (v: unknown) => { if (v === "" || v == null) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+
+/** รอบทดลองนับ (โหมดทดลอง — อีก session ทำ) · รองรับชื่อช่องที่อาจใช้ ไม่มีช่อง = ไม่ใช่รอบทดลอง */
+function isTrialCount(c: Record<string, unknown>): boolean {
+  return c.is_trial === true || c.trial === true || c.mode === "trial" || c.kind === "trial";
+}
 
 async function actorOf(request: NextRequest) {
   try {
@@ -242,6 +250,51 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // ── หาสินค้าเดิมจากรูป (กันสร้างซ้ำ · ข้อ 2.5) ──
+  if (op === "photo_match") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const key = str(body.image_key);
+    if (!/^[\w\-./]{3,300}$/.test(key) || key.includes("..")) return bad("ไม่พบรูป");
+    const { count: indexed } = await admin.from("sku_image_embeddings").select("id", { count: "exact", head: true }).eq("model", IMAGE_EMBED_MODEL).is("deleted_at", null);
+    if (!(await imageSearchReady({ request }))) return NextResponse.json({ ready: false, indexed: indexed ?? 0, rows: [] });
+    try {
+      const vec = await embedR2Image(key, { request });
+      const { data: hits, error } = await admin.rpc("match_sku_images", { query: toPgVector(vec), p_model: IMAGE_EMBED_MODEL, group_ids: null, match_count: 8 });
+      if (error) return bad("ค้นจากรูปไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
+      const list = ((hits ?? []) as { sku_id: string; image_key: string; similarity: number }[]).filter((h) => h.similarity >= 0.55);
+      const ids = list.map((h) => h.sku_id);
+      const { data: skus } = ids.length ? await admin.from("skus_v2").select("id, code, name_th, color, cover_image_r2_key").in("id", ids) : { data: [] };
+      const byId = new Map(((skus ?? []) as { id: string; code: string; name_th: string | null; color: string | null; cover_image_r2_key: string | null }[]).map((x) => [x.id, x]));
+      const rows = list.map((h) => ({ ...byId.get(h.sku_id), id: h.sku_id, image_key: h.image_key, similarity: Math.round(h.similarity * 1000) / 1000 })).filter((x) => x.code).sort((a, b) => b.similarity - a.similarity);
+      return NextResponse.json({ ready: true, indexed: indexed ?? 0, rows });
+    } catch (e) {
+      return NextResponse.json({ ready: true, indexed: indexed ?? 0, rows: [], error: e instanceof Error ? e.message : "ค้นจากรูปไม่สำเร็จ" });
+    }
+  }
+
+  // ── สินค้าใหม่รอตรวจทุกรอบ (หน้ารอรูป) ──
+  if (op === "list_pending") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const { data: items, error } = await admin.from("erp_stock_count_new_items").select("*").eq("status", "pending").is("deleted_at", null).order("created_at", { ascending: false }).limit(300);
+    if (error) return bad("โหลดรายการไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
+    const list = (items ?? []) as { id: string; count_id: string | null }[];
+    const countIds = [...new Set(list.map((x) => x.count_id).filter((x): x is string => !!x))];
+    const ids = list.map((x) => x.id);
+    const [{ data: counts }, { data: lines }] = await Promise.all([
+      countIds.length ? admin.from("erp_stock_counts").select("*").in("id", countIds) : Promise.resolve({ data: [] }),
+      ids.length ? admin.from("erp_stock_count_lines").select("new_item_id, location_code, counted_qty").in("new_item_id", ids).is("product_id", null) : Promise.resolve({ data: [] }),
+    ]);
+    const cMap = new Map(((counts ?? []) as Record<string, unknown>[]).map((c) => [String(c.id), { id: String(c.id), count_no: c.count_no ?? null, status: c.status ?? null, trial: isTrialCount(c) }]));
+    const qty = new Map<string, { qty: number; bins: string[] }>();
+    for (const l of (lines ?? []) as { new_item_id: string; location_code: string | null; counted_qty: number | null }[]) {
+      const q = qty.get(l.new_item_id) ?? { qty: 0, bins: [] };
+      q.qty += Number(l.counted_qty ?? 0);
+      if (l.location_code && !q.bins.includes(l.location_code)) q.bins.push(l.location_code);
+      qty.set(l.new_item_id, q);
+    }
+    return NextResponse.json({ rows: list.map((x) => ({ ...x, count: x.count_id ? cMap.get(x.count_id) ?? null : null, counted: qty.get(x.id) ?? { qty: 0, bins: [] } })) });
+  }
+
   // ── อนุมัติ → สร้าง SKU จริง ──
   if (op === "approve") {
     const denied = await guardApi(request, "stock.count.approve_new"); if (denied) return denied;
@@ -249,8 +302,12 @@ export async function POST(request: NextRequest) {
     if (!UUID.test(id)) return bad("ไม่พบสินค้าใหม่");
     const { data: it } = await admin.from("erp_stock_count_new_items").select("*").eq("id", id).is("deleted_at", null).maybeSingle();
     if (!it) return bad("ไม่พบสินค้าใหม่ (อาจถูกลบไปแล้ว)", 404);
-    const item = it as { id: string; temp_code: string; name: string | null; data: Record<string, unknown>; images: { key: string; primary?: boolean }[] | null; status: string; count_id: string | null; parent_sku_id?: string | null; linked_sku_id: string | null };
+    const item = it as { id: string; temp_code: string; name: string | null; data: Record<string, unknown>; images: { key: string; primary?: boolean; slot?: string }[] | null; status: string; count_id: string | null; parent_sku_id?: string | null; linked_sku_id: string | null };
     if (item.status !== "pending") return bad(item.linked_sku_id ? "สินค้านี้อนุมัติ/เชื่อม SKU ไปแล้ว" : "สินค้านี้ไม่ได้อยู่ในสถานะรอตรวจ");
+    if (item.count_id) {
+      const { data: cnt } = await admin.from("erp_stock_counts").select("*").eq("id", item.count_id).maybeSingle();
+      if (cnt && isTrialCount(cnt as Record<string, unknown>)) return bad("รอบนี้เป็นรอบทดลองนับ — สินค้าใหม่ในรอบทดลองสร้าง SKU จริงไม่ได้");
+    }
     const data = draftToData(dataToDraft(item.data));
     const code = normCode(data.sku_code);
     if (!code) return bad("ยังไม่มีรหัส SKU — กรอกรหัสก่อนอนุมัติ");
@@ -261,7 +318,9 @@ export async function POST(request: NextRequest) {
 
     const a = await actorOf(request);
     const imgs = (item.images ?? []).filter((x) => x?.key);
-    const ordered = [...imgs.filter((x) => x.primary), ...imgs.filter((x) => !x.primary)].map((x) => x.key);
+    // รูปหลัก → รูปสินค้า (ฝ่ายถ่ายรูป) → รายละเอียด → ขนาด → อื่น ๆ · รูปแรก = รูปปก
+    const rank = (x: { primary?: boolean; slot?: string }) => (x.primary ? 0 : x.slot === "product" ? 1 : x.slot === "detail" ? 2 : x.slot === "size" ? 3 : 4);
+    const ordered = [...imgs].sort((x, y) => rank(x) - rank(y)).map((x) => x.key);
     const cols: Record<string, unknown> = { ...dataToSkuColumns(data, name) };
     if (ordered[0]) cols.cover_image_r2_key = ordered[0];
     if (item.parent_sku_id) cols.parent_sku_id = item.parent_sku_id;
@@ -294,7 +353,18 @@ export async function POST(request: NextRequest) {
         action: "create", entityType: "skus_v2", entityId: skuId, actorId: a.id, actorName: a.name,
         metadata: { via: "stock_count_approve", new_item_id: id, temp_code: item.temp_code, count_id: item.count_id, code, moved_lines: moved, family_ids: famIds, images: ordered.length, changes: auditDiff({}, cols) },
       });
-      return NextResponse.json({ sku: { id: skuId, code, name }, moved, audit_id: auditId });
+      // ทำลายนิ้วมือรูปหลัก → สแกนจากรูปจำสินค้านี้ได้ (ไม่พร้อม/พลาด = ข้าม ไม่กระทบการอนุมัติ)
+      let indexed = false;
+      if (ordered[0]) {
+        try {
+          if (await imageSearchReady({ request })) {
+            const vec = await embedR2Image(ordered[0], { request });
+            const { error } = await admin.from("sku_image_embeddings").upsert({ sku_id: skuId, image_key: ordered[0], source: "cover", model: IMAGE_EMBED_MODEL, embedding: toPgVector(vec), created_by: a.id }, { onConflict: "sku_id,image_key,model" });
+            indexed = !error;
+          }
+        } catch { /* ข้าม */ }
+      }
+      return NextResponse.json({ sku: { id: skuId, code, name }, moved, audit_id: auditId, indexed });
     } catch (e) {
       await cleanup().catch(() => {});
       return bad(e instanceof Error ? e.message : "อนุมัติไม่สำเร็จ", 500);

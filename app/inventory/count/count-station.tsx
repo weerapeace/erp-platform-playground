@@ -18,6 +18,9 @@ import dynamic from "next/dynamic";
 import { ConfirmDialog } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { openTempLabelPrint } from "@/components/barcode-print/open";
+import { guessSlots, type PhotoSlot } from "@/lib/product-photo-read";
 import { Icon } from "@/components/icon";
 import { useScanInBox } from "@/components/scan-input/use-scan-in-box";
 import { playTone } from "@/components/sound-slot/player";
@@ -63,7 +66,7 @@ type Pending = {
   item?: CountNewItem | null; scannedCode?: string;
   qty: string; damaged: string; sample: string; extraOpen: boolean; open: boolean;
   strip?: StripValue;
-  np?: NpDraft; npOrig?: NpDraft; npName?: string; npImages?: { key: string; primary?: boolean }[]; npUploading?: number;
+  np?: NpDraft; npOrig?: NpDraft; npName?: string; npImages?: { key: string; primary?: boolean; slot?: PhotoSlot }[]; npUploading?: number;
   countKey?: string; newKey?: string; savedSig?: string; error?: string;
 };
 const keyOf = (p: Pending) => (p.kind === "sku" ? { product_id: p.skuId } : p.item ? { new_item_id: p.item.id } : null);
@@ -78,6 +81,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   myHolders?: string[];
 }) {
   const toast = useToast();
+  const t = useT();
   const locked = session.status !== "counting";
   const binStoreKey = `stock_count_bin_${session.id}`;
   const pendStoreKey = `stock_count_pending_${session.id}`;
@@ -170,7 +174,8 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       qty, damaged: opts.extra?.damaged ?? "", sample: opts.extra?.sample ?? "", extraOpen: !!(opts.extra?.damaged || opts.extra?.sample), open: true,
       np, npOrig: item ? np : EMPTY_DRAFT, npName: item?.name ?? "", npImages: item?.images ?? [], npUploading: 0,
     }]);
-    if (!item) setFormKey(key); else focusQty(key);
+    // เจอของไม่มีในระบบ = ใส่ชื่อชั่วคราว + จำนวน แล้วนับต่อ (ไม่เปิดฟอร์มใหญ่ · กรอกละเอียด/รูป ทีหลังได้)
+    if (item) focusQty(key);
   };
 
   // ── สแกน: เจอ = เข้ากำลังนับ (+1) · ไม่เจอ = แจ้ง + ปุ่มเพิ่มเป็นสินค้าใหม่ ──
@@ -225,7 +230,9 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     const { keys, errors } = await uploadCountPhotos(files);
     upd(key, (p) => {
       const cur = p.npImages ?? [];
-      const add = keys.map((k, i) => ({ key: k, primary: !cur.some((x) => x.primary) && i === 0 }));
+      // เดาแบบรูปจากชื่อไฟล์/ลำดับ (รูปสินค้า → รายละเอียด → ขนาด) · เปลี่ยนได้ที่ป้ายใต้รูป
+      const slots = guessSlots(files.slice(0, keys.length).map((f) => f.name), cur.map((x) => x.slot).filter((x): x is PhotoSlot => !!x));
+      const add = keys.map((k, i) => ({ key: k, primary: !cur.some((x) => x.primary) && i === 0, slot: slots[i] }));
       return { ...p, npUploading: Math.max(0, (p.npUploading ?? 0) - files.length), npImages: [...cur, ...add] };
     });
     if (errors.length) toast.error(errors.join(" · "));
@@ -259,6 +266,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     const done: string[] = [];
     const fails: { key: string; msg: string }[] = [];
     let lastNewNp: NpDraft | null = null;
+    const created: { code: string; name: string; qty: number }[] = [];
     try {
       for (const p0 of pending) {
         let p = p0;
@@ -271,6 +279,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
             const item = j.item as CountNewItem;
             p = { ...p, item, newKey, code: item.temp_code, npOrig: p.np };
             upd(p.key, () => p);
+            created.push({ code: item.temp_code, name: (p.npName ?? "").trim(), qty: Math.max(1, Math.floor(num(p.qty) ?? 1)) });
           } catch (e) { fails.push({ key: p.key, msg: `สร้างสินค้าใหม่ไม่สำเร็จ: ${e instanceof Error ? e.message : ""}` }); upd(p.key, (x) => ({ ...x, newKey })); continue; }
         }
         const k = keyOf(p);
@@ -317,7 +326,10 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       if (lastNewNp) { saveSticky(lastNewNp); setLastNp(cloneForNewColor(lastNewNp)); }
       await reload();
       if (fails.length) { feedback(false); toast.warning(`บันทึกแล้ว ${done.length} · ยังไม่สำเร็จ ${fails.length} รายการ — ข้อมูลยังอยู่ กดบันทึกอีกครั้ง`); return false; }
-      toast.success(`บันทึก ${done.length} รายการ · ${binLabel(loc)}`);
+      if (created.length) {
+        toast.action(t(`บันทึก ${done.length} รายการ · ได้รหัสชั่วคราว ${created.map((c) => c.code).join(", ")} — พิมพ์ป้ายแปะของไว้ก่อน`, `Saved ${done.length} · temp code ${created.map((c) => c.code).join(", ")} — print a label to stick on it`),
+          t("พิมพ์ป้าย", "Print label"), () => { openTempLabelPrint(created); });
+      } else toast.success(`บันทึก ${done.length} รายการ · ${binLabel(loc)}`);
       return true;
     } finally { setSaving(false); }
   };
@@ -458,11 +470,26 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
                         : <div className="px-3 py-2 text-sm text-slate-500">กำลังโหลดข้อมูลสินค้า…</div>
                     )}
                     {p.open && p.kind === "new" && (
+                      <div className="flex flex-wrap items-center gap-2 px-1 pt-2">
+                        <input value={p.npName ?? ""} disabled={locked} autoFocus={!p.item && !p.npName}
+                          onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, npName: v, np: { ...(x.np ?? EMPTY_DRAFT), name_auto: false } })); }}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); focusQty(p.key); } }}
+                          placeholder={t("ชื่อชั่วคราว เช่น ห่วงทองวงใหญ่ (Enter = ไปช่องจำนวน)", "Temporary name, e.g. big gold ring (Enter = go to qty)")}
+                          aria-label={t("ชื่อสินค้าใหม่", "New product name")}
+                          className="h-9 min-w-0 flex-1 rounded-lg border border-amber-300 bg-amber-50/40 px-2 text-sm outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-100" />
+                        {p.item && (
+                          <button type="button" onClick={() => openTempLabelPrint([{ code: p.item!.temp_code, name: p.npName || p.item!.name, qty: Math.max(1, Math.floor(num(p.qty) ?? 1)) }])}
+                            title={t("พิมพ์ป้ายรหัสชั่วคราวแปะของ — สแกนรหัสนี้ในหน้านับก็เจอ", "Print a temp-code label — scanning it on the count page finds this item")}
+                            className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50"><Icon name="printer" /> {t("พิมพ์ป้าย", "Print label")}</button>
+                        )}
+                      </div>
+                    )}
+                    {p.open && p.kind === "new" && (
                       <div className="flex flex-wrap items-center gap-2 px-1 pt-2 text-xs text-slate-600">
                         {(p.npImages ?? []).slice(0, 4).map((im) => <img key={im.key} src={img(im.key, 80)} alt="" className="h-10 w-10 rounded object-cover" />)}
                         <span className="min-w-0 flex-1">
                           <span className="font-mono">{p.np?.sku_code || p.item?.temp_code || "ยังไม่มีรหัส"}</span>{p.np?.type_name ? ` · ${p.np.type_name}` : ""}{p.np?.color ? ` · ${p.np.color}` : ""}
-                          <span className="block text-[11px] text-amber-700">รอตรวจสอบ · เก็บไว้กับรหัสชั่วคราวจนหัวหน้าอนุมัติ</span>
+                          <span className="block text-[11px] text-amber-700">{t("รอตรวจสอบ · เก็บไว้กับรหัสชั่วคราวจนหัวหน้าอนุมัติ · รูป/ข้อมูลละเอียด เติมทีหลังได้ (หน้ารอรูปสินค้าใหม่)", "Pending · kept under the temp code until approved · photos/details can be added later (new-items photo page)")}</span>
                         </span>
                         <button type="button" disabled={locked} onClick={() => setFormKey(p.key)} className="h-8 rounded-lg border border-blue-200 px-3 text-xs text-blue-700 hover:bg-blue-50"><Icon name="pencil" /> กรอกข้อมูลสินค้า</button>
                       </div>
@@ -495,7 +522,8 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
           initial={{ draft: formItem.np ?? EMPTY_DRAFT, name: formItem.npName ?? "", parent: null }} lockParent parentHint="ตั้ง Parent ได้ที่ปุ่มแก้ไขในตาราง “บันทึกในรอบนี้”"
           itemId={formItem.item?.id ?? null} tempCode={formItem.item?.temp_code ?? null} qty={num(formItem.qty)} disabled={locked} saveLabel="ใช้ข้อมูลนี้"
           images={{
-            list: (formItem.npImages ?? []).map((im) => ({ id: im.key, url: img(im.key, 240), primary: !!im.primary, removable: true })),
+            list: (formItem.npImages ?? []).map((im) => ({ id: im.key, key: im.key, slot: im.slot ?? "product", url: img(im.key, 240), primary: !!im.primary, removable: true })),
+            onSlot: (id, slot) => upd(formItem.key, (x) => ({ ...x, npImages: (x.npImages ?? []).map((im) => (im.key === id ? { ...im, slot } : im)) })),
             onAdd: (fs) => void addNewPhotos(formItem.key, fs),
             onRemove: (id) => upd(formItem.key, (x) => ({ ...x, npImages: (x.npImages ?? []).filter((im) => im.key !== id) })),
             onPrimary: (id) => upd(formItem.key, (x) => ({ ...x, npImages: (x.npImages ?? []).map((im) => ({ ...im, primary: im.key === id })) })),
