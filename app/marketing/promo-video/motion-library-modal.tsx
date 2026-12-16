@@ -3,7 +3,7 @@
  * คลังท่าเคลื่อนไหว (ระยะ 6 · ตามบอร์ด "คลังท่าเคลื่อนไหว")
  *   ซ้าย: ค้นหา + การ์ดท่า (ท่าพื้นฐาน 8 ท่า + ท่าของฉัน) · ขวา: ตัวอย่างสดกับสินค้าจริงของงาน + ปรับ แรง/เร็ว/ทิศทาง
  *   บันทึกเป็นท่าใหม่ · แก้ชื่อ (ไทย/อังกฤษ) + ค่า · ลบ = ไปถังขยะก่อน (ย้อนกลับ/กู้คืนได้)
- *   ฉากที่ใช้ท่าที่ถูกลบ → กลับไปใช้ท่าพื้นฐานของท่านั้นเอง (ไม่พัง)
+ *   ฉากที่ใช้ท่าที่ถูกลบ → กลับไปใช้ท่าป๊อปเด้ง (ไม่พัง) · กู้ท่าคืน = ฉากกลับมาใช้ท่าเดิม
  */
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "@/components/i18n";
@@ -137,7 +137,7 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
             <button className={btnMain} disabled={busy} onClick={saveNew}>{t("บันทึกเป็นท่าใหม่", "Save as new motion")}</button>
             {sel.id && <button className={btnLine} disabled={busy} onClick={saveEdit}>{t("บันทึกการแก้ (ชื่อ ไทย/อังกฤษ + ค่า)", "Save changes (names + values)")}</button>}
             {sel.id && <button className={btnLine + " border-[#E8B4B4] text-[#9A2A2A]"} onClick={() => void remove()}><Icon name="trash" /> {t("ลบ (ไปถังขยะก่อน)", "Delete (to trash first)")}</button>}
-            {sel.id && <div className="rounded-lg bg-[#FFF4D6] px-2.5 py-2 text-[12px] leading-relaxed text-[#7A4B00]">{t("ถ้าลบ ฉากที่ใช้ท่านี้จะกลับไปใช้ท่าพื้นฐานแทน (กู้คืนจากถังขยะได้)", "If deleted, scenes using it fall back to the base motion (restore from trash anytime)")}</div>}
+            {sel.id && <div className="rounded-lg bg-[#FFF4D6] px-2.5 py-2 text-[12px] leading-relaxed text-[#7A4B00]">{t("ถ้าลบ ฉากที่ใช้ท่านี้จะกลับไปใช้ท่า “ป๊อปเด้ง” แทน — กู้คืนจากถังขยะแล้วฉากกลับมาใช้ท่านี้เหมือนเดิม", "If deleted, scenes using it fall back to “Pop” — restore it from the trash and they use it again")}</div>}
           </>}
         </aside>
       </div>

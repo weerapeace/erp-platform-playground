@@ -57,10 +57,13 @@ export function BatchModal({ open, onClose, project, templates, font, motions, s
   }, [open, key]);
 
   const isOut = (it: PromoItem) => { const s = stock[it.sku_id]; return !!s && s.available <= 0; };
+  /** ฉากของคลิป 1 สินค้า: ฉาก "ชิ้นละฉาก" ที่ต่อกันหลายฉาก → เหลือฉากเดียว (ไม่งั้นสินค้าเดิมซ้ำหลายรอบ คลิปยาวขึ้นหลายเท่า) */
+  const clipScenes = project.scenes.filter((s, i, all) => !(s.item_ids?.length === 1 && all[i - 1]?.item_ids?.length === 1 && all[i - 1].template_key === s.template_key))
+    .map((s) => ({ ...s, item_ids: null, timing: undefined }));
   const todo = list.filter((it) => !(skipOut && isOut(it)));
   const outN = list.length - todo.length;
   const sizeList: PromoAspect[] = allSizes && sizes.length ? sizes : [project.aspect];
-  const clipLen = videoDuration(buildScenes({ ...project, items: list.slice(0, 1) }, templates, {}, font, motions));
+  const clipLen = videoDuration(buildScenes({ ...project, items: list.slice(0, 1), scenes: clipScenes }, templates, {}, font, motions));
 
   const start = async () => {
     const c = canvasRef.current; if (!c || !todo.length) return;
@@ -70,8 +73,9 @@ export function BatchModal({ open, onClose, project, templates, font, motions, s
       for (let i = 0; i < todo.length; i++) {
         const it = todo[i];
         const pr = prices[it.code];
-        const texts = useErp && pr?.list_price ? { ...project.texts, price: baht(pr.list_price), old_price: pr.fake_price ? baht(pr.fake_price) : "" } : project.texts;
-        const one: PromoProject = { ...project, items: [it], texts, scenes: (project.scenes.length ? project.scenes : []).map((s) => ({ ...s, item_ids: null, timing: undefined })) };
+        // ราคาจาก ERP ทุกคลิป: ชิ้นที่ไม่มีราคาใน ERP = ไม่โชว์ราคา (กันใช้ราคาของสินค้าอื่นที่พิมพ์ไว้ในงาน)
+        const texts = !useErp ? project.texts : pr?.list_price ? { ...project.texts, price: baht(pr.list_price), old_price: pr.fake_price ? baht(pr.fake_price) : "" } : { ...project.texts, price: "", old_price: "" };
+        const one: PromoProject = { ...project, items: [it], texts, scenes: clipScenes };
         setRun({ i, n: todo.length, p: 0, label: it.code });
         const byId = await loadProjectItems(one);
         const scenes = buildScenes(one, templates, byId, font, motions);

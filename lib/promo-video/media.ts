@@ -3,6 +3,7 @@
  * สตูดิโอวิดีโอโปรโมท — โหลดรูปสินค้า · ตรวจว่าเป็น PNG พื้นใสจริงไหม · อัดผืนภาพเป็นไฟล์วิดีโอ
  *   รูป /api/r2-image ถูกส่งต่อไปตัวเสิร์ฟรูปคนละโดเมน → ต้องโหลดแบบ crossOrigin ไม่งั้นอัดวิดีโอ/อ่านสีไม่ได้ (docs/image-worker.md)
  */
+import { tr } from "@/lib/lang";
 import { r2ImageUrl } from "@/lib/r2-image";
 
 export type LoadedImage = { img: HTMLImageElement | null; transparent: boolean | null };
@@ -69,9 +70,11 @@ export async function recordCanvas(
     gain.gain.setValueAtTime(v, now);
     gain.gain.setValueAtTime(v, now + Math.max(0, durationSec - 0.8));
     gain.gain.linearRampToValueAtTime(0, now + durationSec);
-    dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
+    dest.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
   }
-  const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: opts.bitrate ?? 6_000_000, ...(opts.audio ? { audioBitsPerSecond: 160_000 } : {}) });
+  let rec: MediaRecorder;
+  try { rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: opts.bitrate ?? 6_000_000, ...(opts.audio ? { audioBitsPerSecond: 160_000 } : {}) }); }
+  catch (e) { stream.getTracks().forEach((track) => track.stop()); void actx?.close(); throw e; }   // อัดไม่ได้ = ปิดเสียง/ภาพที่เปิดไว้ ไม่ค้าง
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   const done = new Promise<void>((res) => { rec.onstop = () => res(); });
@@ -129,7 +132,7 @@ export function loadMusic(key: string): Promise<AudioBuffer> {
   const hit = musicCache.get(key); if (hit) return hit;
   const p = (async () => {
     const res = await fetch(`/api/r2-image?key=${encodeURIComponent(key)}`);
-    if (!res.ok) throw new Error("โหลดเพลงไม่สำเร็จ");
+    if (!res.ok) throw new Error(tr("โหลดเพลงไม่สำเร็จ", "Couldn't load the music"));
     const ctx = new AudioContext();
     try { return await ctx.decodeAudioData(await res.arrayBuffer()); } finally { void ctx.close(); }
   })();

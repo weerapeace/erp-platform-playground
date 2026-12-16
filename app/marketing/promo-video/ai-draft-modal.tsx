@@ -95,7 +95,7 @@ export function AiDraftModal({ open, onClose, brands, defaultBrandId, onApply, a
               <span className="text-[#6B6B66]">{t("ข้อความรอง", "Subheading")}</span><span>{tx.subtitle || "-"}</span>
               <span className="text-[#6B6B66]">{t("ราคา", "Price")}</span><span>{tx.price || "-"} {tx.old_price ? <s className="text-[#8A8984]">{tx.old_price}</s> : null}</span>
               <span className="text-[#6B6B66]">{t("ปุ่ม", "CTA")}</span><span>{tx.cta || "-"}</span>
-              <span className="text-[#6B6B66]">{t("ฉาก", "Scenes")}</span><span>{scenes.map((s) => `${s.template}${s.per_item ? t(" (ฉากละชิ้น)", " (per item)") : ""}`).join(" → ") || "pop"}</span>
+              <span className="text-[#6B6B66]">{t("ฉาก", "Scenes")}</span><span>{scenes.map((s) => `${({ pop: t("ป๊อปทีละชิ้น", "Pop one by one"), unbox: t("แกะกล่อง", "Unbox"), slide: t("เลื่อนสไลด์", "Slide") } as Record<string, string>)[s.template] ?? s.template}${s.per_item ? t(" (ฉากละชิ้น)", " (per item)") : ""}`).join(" → ") || t("ป๊อปทีละชิ้น", "Pop one by one")}</span>
               <span className="text-[#6B6B66]">{t("เทศกาล", "Festival")}</span><span>{fest ? t(fest.name, fest.name_en) : "-"}</span>
             </div>
             {draft.note && <div className="text-[12px] text-[#6B6B66]">{draft.note}</div>}

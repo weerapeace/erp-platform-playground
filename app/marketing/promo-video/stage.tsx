@@ -110,6 +110,7 @@ export function StageOverlay({ width, height, boxes, safe, guides, arrange, layo
   onMove: (key: PromoLockKey, p: PromoPoint, done: boolean) => void; onToggleLock: (key: PromoLockKey) => void; onScale: (s: number) => void;
 }) {
   const t = useT();
+  const last = useRef<{ x: number; y: number } | null>(null);   // จุดล่าสุด (ดูดเส้นแล้ว) — ปล่อยเมาส์ = บันทึกจุดนี้
   const drag = useRef<{ key: PromoLockKey; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
   const [snapX, setSnapX] = useState<number | null>(null);
   const [snapY, setSnapY] = useState<number | null>(null);
@@ -131,11 +132,13 @@ export function StageOverlay({ width, height, boxes, safe, guides, arrange, layo
     const sy = lineY.find((l) => Math.abs(l - y) < SNAP) ?? null; if (sy != null) y = sy;
     setSnapX(sx); setSnapY(sy);
     d.moved = true;
-    onMove(d.key, { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 }, false);
+    last.current = { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+    onMove(d.key, last.current, false);
   };
   const up = (e: RPointerEvent) => {
     const d = drag.current; drag.current = null; setSnapX(null); setSnapY(null);
-    if (d?.moved) onMove(d.key, { x: Math.round((d.ox + (e.clientX - d.sx) / width) * 1000) / 1000, y: Math.round((d.oy + (e.clientY - d.sy) / height) * 1000) / 1000 }, true);
+    if (d?.moved) onMove(d.key, last.current ?? { x: Math.round((d.ox + (e.clientX - d.sx) / width) * 1000) / 1000, y: Math.round((d.oy + (e.clientY - d.sy) / height) * 1000) / 1000 }, true);
+    last.current = null;
   };
 
   return (

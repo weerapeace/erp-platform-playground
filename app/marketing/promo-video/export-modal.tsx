@@ -7,6 +7,7 @@
  *   ระยะ 6: มีเพลง = รวมเสียงเข้าไฟล์
  *   อัดตามเวลาจริง ใช้เวลาเท่าความยาวคลิป × จำนวนขนาด · ต้องเปิดหน้านี้ไว้จนเสร็จ
  */
+import { tr } from "@/lib/lang";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
@@ -38,7 +39,7 @@ export async function recordPromo(canvas: HTMLCanvasElement, scenes: PromoScene[
   opts: { onProgress?: (p: number) => void; signal?: AbortSignal } = {}): Promise<ExportFile> {
   const [W, H] = ASPECT_SIZE[aspect];
   canvas.width = W; canvas.height = H;
-  const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("no canvas");
+  const ctx = canvas.getContext("2d"); if (!ctx) throw new Error(tr("เบราว์เซอร์นี้วาดภาพไม่ได้", "This browser cannot draw the video"));
   const buffer = music?.key ? await loadMusic(music.key).catch(() => null) : null;
   const out = await recordCanvas(canvas, videoDuration(scenes), (tt) => { drawVideoFrame(ctx, W, H, tt, scenes); },
     { ...opts, audio: buffer && music ? { buffer, offset: music.offset, volume: music.volume } : null });

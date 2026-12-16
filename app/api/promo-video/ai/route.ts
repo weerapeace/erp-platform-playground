@@ -19,6 +19,18 @@ export const revalidate = 0;
 export const maxDuration = 90;
 
 const str = (v: unknown, n = 500) => (typeof v === "string" ? v.trim().slice(0, n) : "");
+/** ทำความสะอาดร่างจาก AI — AI อาจตอบตัวเลขแทนข้อความ (เช่น price: 990) ทำให้หน้าแก้พัง */
+function cleanDraft(o: Record<string, unknown>) {
+  const s = (v: unknown, n: number) => (typeof v === "number" && isFinite(v) ? String(v) : str(v, n));
+  const tx = (o.texts && typeof o.texts === "object" ? o.texts : {}) as Record<string, unknown>;
+  let price = s(tx.price, 40), old = s(tx.old_price, 40);
+  if (/^\d[\d,.]*$/.test(price)) price = "฿" + price;
+  if (/^\d[\d,.]*$/.test(old)) old = "฿" + old;
+  const scenes = (Array.isArray(o.scenes) ? o.scenes : []).slice(0, 4).map((x) => { const r = (x && typeof x === "object" ? x : {}) as Record<string, unknown>; return { template: ["pop", "unbox", "slide"].includes(String(r.template)) ? String(r.template) : "pop", per_item: r.per_item === true }; });
+  const festival = typeof o.festival === "string" && FESTIVALS.some((f) => f.key === o.festival) ? o.festival : null;
+  const aspect = ["9:16", "4:5", "1:1", "16:9"].includes(String(o.aspect)) ? String(o.aspect) : "9:16";
+  return { name: s(o.name, 80), texts: { title: s(tx.title, 60), subtitle: s(tx.subtitle, 80), price, old_price: old, cta: s(tx.cta, 30) }, scenes: scenes.length ? scenes : [{ template: "pop", per_item: false }], search: s(o.search, 60), festival, aspect, note: s(o.note, 400) };
+}
 const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
 
 function textsBlock(t: unknown): string {
@@ -63,7 +75,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           "",
           "ตอบ JSON: {\"name\":\"ชื่องานสั้น\",\"texts\":{\"title\":\"\",\"subtitle\":\"\",\"price\":\"\",\"old_price\":\"\",\"cta\":\"\"},\"scenes\":[{\"template\":\"pop|unbox|slide\",\"per_item\":false}],\"search\":\"\",\"festival\":null,\"aspect\":\"9:16|4:5|1:1|16:9\",\"note\":\"อธิบายสั้น ๆ ว่าคิดแบบนี้เพราะอะไร\"}",
         ].join("\n") }], 900, undefined, { request, place: "draft" });
-      return NextResponse.json({ data: out, error: null });
+      return NextResponse.json({ data: cleanDraft(out), error: null });
     }
 
     if (mode === "caption") {

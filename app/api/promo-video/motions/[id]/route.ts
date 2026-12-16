@@ -27,6 +27,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
   const denied = await guardApi(request, "tasks.edit"); if (denied) return denied;
   const before = await load((await ctx.params).id);
   if (!before) return bad("ไม่พบท่านี้", 404);
+  if (before.deleted_at) return bad("ท่านี้อยู่ในถังขยะ — กู้คืนก่อนแก้", 409);
   let b: Record<string, unknown>;
   try { b = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
   const { patch, error } = cleanMotionPatch(b);

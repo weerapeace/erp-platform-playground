@@ -5,6 +5,7 @@
  *   ชื่อที่โชว์ในวิดีโอ · ราคาเดิม/ราคาโปร "จาก ERP" + บอกว่าตรงกับราคาในคลิปไหม · สต๊อก · เอาออกจากงาน
  *   รูปตัดพื้นเก็บแยก (cutout_key) — รูปสินค้าในระบบไม่ถูกแตะ
  */
+import { tr } from "@/lib/lang";
 import { useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -28,7 +29,7 @@ export async function cutoutItem(it: PromoItem, loaded: SceneItem | undefined, o
   if (loaded?.img) { try { onStage?.("plain"); file = await removePlainBackground(loaded.img); } catch { file = null; } }
   if (!file) {
     const src = r2ImageUrl(it.image_key, 1200);
-    if (!src) throw new Error("no image");
+    if (!src) throw new Error(tr("สินค้านี้ไม่มีรูป", "This product has no image"));
     onStage?.("ai"); file = await removeBackground(src, { trim: true });
   }
   onStage?.("saving");

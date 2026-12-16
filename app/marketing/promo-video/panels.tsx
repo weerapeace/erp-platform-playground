@@ -19,7 +19,7 @@ const card = "rounded-xl border border-[#E6E5E1] bg-white";
 const btnSm = "h-8 shrink-0 rounded-md border border-[#DCDBD6] bg-white px-2 text-[12px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
 const btnSmMain = "h-8 shrink-0 rounded-md bg-[#F26B1D] px-2.5 text-[12px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
 export const baht = (n: number) => `฿${n.toLocaleString("en-US")}`;
-const numOf = (s: string | undefined) => { const m = (s ?? "").replace(/,/g, "").match(/\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
+const numOf = (s: string | number | undefined | null) => { const m = String(s ?? "").replace(/,/g, "").match(/\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
 
 /* ───────── ราคา + สต๊อกจาก ERP (ระยะ 4) ───────── */
 export type ErpLive = { prices: Record<string, SkuLive>; stock: Record<string, { on_hand: number; available: number }>; loading: boolean; reload: () => void };
@@ -214,6 +214,7 @@ function usePreviewMusic(music: PromoMusic | null | undefined, playing: boolean,
   useEffect(() => {
     if (!buf || !playing) return;
     const ctx = ctxRef.current ?? (ctxRef.current = new AudioContext());
+    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
     const gain = ctx.createGain(); gain.gain.value = vol; gain.connect(ctx.destination);
     const startAt = (tt: number) => { const s = ctx.createBufferSource(); s.buffer = buf; s.connect(gain); s.start(0, Math.min(buf.duration, offset + tt)); return s; };
     let src = startAt(timeRef.current % Math.max(0.1, duration));
@@ -225,7 +226,12 @@ function usePreviewMusic(music: PromoMusic | null | undefined, playing: boolean,
     }, 120);
     return () => { clearInterval(iv); try { src.stop(); } catch { /* หยุดไปแล้ว */ } gain.disconnect(); };
   }, [buf, playing, duration, vol, offset]);
-  useEffect(() => () => { void ctxRef.current?.close(); }, []);
+  // เบราว์เซอร์ไม่ให้เปิดเสียงก่อนผู้ใช้แตะจอ (เปิดงานที่มีเพลงอยู่แล้ว = เงียบ) → แตะ/กดครั้งแรกแล้วปลุกเสียง
+  useEffect(() => {
+    const wake = () => { const c = ctxRef.current; if (c && c.state === "suspended") void c.resume().catch(() => {}); };
+    window.addEventListener("pointerdown", wake); window.addEventListener("keydown", wake);
+    return () => { window.removeEventListener("pointerdown", wake); window.removeEventListener("keydown", wake); void ctxRef.current?.close(); };
+  }, []);
 }
 
 /* ───────── AI คิดหัวข้อ 5 แบบ (ระยะ 5) — แผงขวา ตามบอร์ด ───────── */

@@ -27,7 +27,7 @@ import { useAuth } from "@/components/auth";
 import { festivalOf, resolveMotion } from "@/lib/promo-video/motions";
 import { motionMapOf } from "@/lib/promo-video/scenes";
 import {
-  ANIM_LEN, ASPECT_SIZE, ENGINE_NEEDS_PNG, minSceneDuration, resolveLayout, sceneLength, sceneTiming, unsafeBoxes, videoDuration, videoSpans,
+  ANIM_LEN, ASPECT_SIZE, itemAnimLen, ENGINE_NEEDS_PNG, minSceneDuration, resolveLayout, sceneLength, sceneTiming, unsafeBoxes, videoDuration, videoSpans,
   type BoxKey, type ElementBox, type PromoScene,
 } from "@/lib/promo-video/render";
 import {
@@ -44,6 +44,7 @@ import { AiDraftModal, type AppliedDraft } from "./ai-draft-modal";
 import { MotionLibraryModal } from "./motion-library-modal";
 import { CheckModal, type PromoCheck } from "./check-panel";
 import { BatchModal } from "./batch-modal";
+import { RecordHistoryDrawer } from "@/components/activity-feed/record-history-drawer";
 
 const btnLine = "h-9 shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] hover:bg-[#F6F5F2] disabled:opacity-40";
 const btnMain = "h-9 shrink-0 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
@@ -85,11 +86,17 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [aiPrompt, setAiPrompt] = useState("");
   const [checkOpen, setCheckOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [libOpen, setLibOpen] = useState(false);
   const [cutAll, setCutAll] = useState<string | null>(null);
   const { can } = useAuth();
   const pending = useRef<Partial<PromoProject>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** สำเนาล่าสุดของงาน — งานที่ใช้เวลานาน (ตัดพื้น · อัปโหลดเพลง · แก้ให้ทั้งหมด) ต้องต่อจากค่าล่าสุด ไม่ใช่ค่าตอนกด */
+  const latest = useRef<PromoProject | null>(null);
+  latest.current = p;
+  const saving = useRef<Promise<void>>(Promise.resolve());
+  const failed = useRef(false);
 
   const load = useCallback(async () => {
     setErr(null);
@@ -104,15 +111,29 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     listContentAlbums().then((l) => setAlbumName(l.find((a) => a.id === albumId)?.name ?? "")).catch(() => {});
   }, [albumId, can]);
 
-  const flush = useCallback(async () => {
-    const patch = pending.current; pending.current = {};
-    if (!Object.keys(patch).length) return;
-    setSave("saving");
-    try { await updatePromoProject(id, patch); setSave(Object.keys(pending.current).length ? "pending" : "saved"); }
-    catch (e) { setSave("error"); toast.error(t("บันทึกไม่สำเร็จ", "Couldn't save"), { details: (e as Error).message }); pending.current = { ...patch, ...pending.current }; }
+  /** บันทึกทีละรอบ (รอรอบก่อนเสร็จก่อน — กันรอบเก่าไปทับรอบใหม่) · พลาด = ลองใหม่เองใน 8 วิ (แจ้งครั้งเดียว) */
+  const flush = useCallback((): Promise<void> => {
+    const run = async () => {
+      const patch = pending.current; pending.current = {};
+      if (!Object.keys(patch).length) return;
+      setSave("saving");
+      try { await updatePromoProject(id, patch); failed.current = false; setSave(Object.keys(pending.current).length ? "pending" : "saved"); }
+      catch (e) {
+        setSave("error"); pending.current = { ...patch, ...pending.current };
+        if (!failed.current) toast.error(t("บันทึกไม่สำเร็จ — จะลองใหม่เอง", "Couldn't save — retrying"), { details: (e as Error).message });
+        failed.current = true;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => { void flush(); }, 8000);
+      }
+    };
+    saving.current = saving.current.then(run, run);
+    return saving.current;
   }, [id, toast, t]);
-  const change = useCallback((patch: Partial<PromoProject>) => {
-    if (!canEdit) return;
+  /** แก้งาน: ส่งค่าที่เปลี่ยน หรือฟังก์ชันที่คิดจากค่าล่าสุด (ใช้กับงานที่รอนาน) */
+  const change = useCallback((patchOrFn: Partial<PromoProject> | ((cur: PromoProject) => Partial<PromoProject>)) => {
+    if (!canEdit || !latest.current) return;
+    const patch = typeof patchOrFn === "function" ? patchOrFn(latest.current) : patchOrFn;
+    latest.current = { ...latest.current, ...patch };
     setP((x) => (x ? { ...x, ...patch } : x));
     pending.current = { ...pending.current, ...patch };
     setSave("pending");
@@ -149,6 +170,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
 
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={load} /></div>;
   if (!p) return <LoadingState />;
+  if (p.deleted_at) return <div className="p-6"><ErrorState title={t("งานนี้อยู่ในถังขยะ", "This video is in the trash")} hint={<>{t("กู้คืนจากถังขยะในหน้ารายการก่อน จึงแก้ต่อได้", "Restore it from the trash on the list page to keep editing")} · <Link href="/marketing/promo-video" className="underline">{t("ไปหน้ารายการ", "Go to the list")}</Link></>} /></div>;
 
   /* ── ฉาก ── */
   const setScenes = (next: PromoSceneData[]) => change({ scenes: next, template_key: next[0]?.template_key ?? p.template_key });
@@ -198,8 +220,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   };
 
   /* ── ของในงาน ── */
-  const setTexts = (k: keyof PromoTexts, v: string) => change({ texts: { ...p.texts, [k]: v } });
-  const setOpt = (o: Partial<PromoOptions>) => change({ options: { ...p.options, ...o } });
+  const setTexts = (k: keyof PromoTexts, v: string) => change((c) => ({ texts: { ...c.texts, [k]: v } }));
+  const setOpt = (o: Partial<PromoOptions>) => change((c) => ({ options: { ...c.options, ...o } }));
   const addSkus = (skus: SkuPickerValue[]) => {
     const have = new Set(p.items.map((i) => i.sku_id));
     const add: PromoItem[] = skus.filter((s) => !have.has(s.id)).map((s) => ({ sku_id: s.id, code: s.code, name: s.name, image_key: s.image_key ?? null, color: s.color ?? null }));
@@ -217,30 +239,32 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   };
 
   /* ── ระยะ 4: สินค้า (หน้าต่างสินค้า · ทั้งรุ่น · หมดสต๊อก · ตัดพื้น · ราคา ERP) ── */
-  const patchItem = (skuId: string, patch: Partial<PromoItem>) => change({ items: p.items.map((i) => (i.sku_id === skuId ? { ...i, ...patch } : i)) });
+  const patchItem = (skuId: string, patch: Partial<PromoItem>) => change((c) => ({ items: c.items.map((i) => (i.sku_id === skuId ? { ...i, ...patch } : i)) }));
   const outItems = p.items.filter((it) => isOutOfStock(live, it));
   const removeOut = () => {
-    const before = p.items;
-    change({ items: before.filter((it) => !isOutOfStock(live, it)) });
+    const before = latest.current?.items ?? p.items;
+    change((c) => ({ items: c.items.filter((it) => !isOutOfStock(live, it)) }));
     toast.undo(t(`เอาสินค้าหมดสต๊อกออก ${outItems.length} ชิ้น`, `Removed ${outItems.length} out-of-stock item(s)`), () => change({ items: before }));
   };
   const erp = erpPriceOf(live, p.items);
   const useErpPrice = () => {
     if (!erp.list.length) return;
-    const before = p.texts;
-    change({ texts: { ...p.texts, price: erp.list.length > 1 ? t(`เริ่ม ฿${erp.list[0].toLocaleString("en-US")}`, `From ฿${erp.list[0].toLocaleString("en-US")}`) : `฿${erp.list[0].toLocaleString("en-US")}`, old_price: erp.fake.length ? `฿${erp.fake[erp.fake.length - 1].toLocaleString("en-US")}` : p.texts.old_price ?? "" } });
+    const before = latest.current?.texts ?? p.texts;
+    change((c) => ({ texts: { ...c.texts, price: erp.list.length > 1 ? t(`เริ่ม ฿${erp.list[0].toLocaleString("en-US")}`, `From ฿${erp.list[0].toLocaleString("en-US")}`) : `฿${erp.list[0].toLocaleString("en-US")}`, old_price: erp.fake.length ? `฿${erp.fake[erp.fake.length - 1].toLocaleString("en-US")}` : c.texts.old_price ?? "" } }));
     toast.undo(t("ใช้ราคาจาก ERP แล้ว", "Using the ERP price"), () => change({ texts: before }));
   };
   const cutAllOpaque = async (list: PromoItem[]) => {
-    const before = p.items; const keys: Record<string, string> = {}; let fail = 0;
+    const keys: Record<string, string> = {}; let fail = 0;
     for (let i = 0; i < list.length; i++) {
       setCutAll(t(`กำลังตัดพื้น ${i + 1}/${list.length} · ${list[i].code}`, `Removing background ${i + 1}/${list.length} · ${list[i].code}`));
       try { keys[list[i].sku_id] = await cutoutItem(list[i], byId[list[i].sku_id]); } catch { fail++; }
     }
     setCutAll(null);
     if (Object.keys(keys).length) {
-      change({ items: before.map((it) => (keys[it.sku_id] ? { ...it, cutout_key: keys[it.sku_id] } : it)) });
-      toast.undo(t(`ตัดพื้นแล้ว ${Object.keys(keys).length} ชิ้น`, `Removed background on ${Object.keys(keys).length}`), () => change({ items: before }));
+      const prev: Record<string, string | null> = {};
+      change((c) => ({ items: c.items.map((it) => { if (!keys[it.sku_id]) return it; prev[it.sku_id] = it.cutout_key ?? null; return { ...it, cutout_key: keys[it.sku_id] }; }) }));
+      // ย้อนกลับ = คืนรูปเดิมเฉพาะชิ้นที่ตัด (ไม่แตะสิ่งที่แก้ระหว่างนั้น)
+      toast.undo(t(`ตัดพื้นแล้ว ${Object.keys(keys).length} ชิ้น`, `Removed background on ${Object.keys(keys).length}`), () => change((c) => ({ items: c.items.map((it) => (it.sku_id in prev ? { ...it, cutout_key: prev[it.sku_id] } : it)) })));
     }
     if (fail) toast.error(t(`ตัดพื้นไม่สำเร็จ ${fail} ชิ้น — ลองในหน้าต่างสินค้าทีละชิ้น`, `${fail} failed — try one by one in the product window`));
   };
@@ -262,9 +286,13 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       const end = near(cursor + len, cursor + min, cursor + len + 2.5);
       const newLen = end != null ? Math.round((end - cursor) * 100) / 100 : len;
       const tm = sceneTiming(sc.engine, sc.items.length, sc.timing, newLen);
-      const items = tm.items.map((x) => { const b = near(cursor + x, cursor, cursor + newLen - 0.6); return b != null ? Math.round((b - cursor) * 100) / 100 : x; });
-      cursor += newLen;
-      return { ...sd, duration: newLen, timing: { ...(sd.timing ?? {}), items } };
+      // ชิ้นต้องเข้าครบก่อนจบฉาก (ท่าเข้า + 0.6 วิ) ไม่งั้นฉากยืด → ฉากถัดไปหลุดจังหวะ
+      const room = newLen - 0.6 - itemAnimLen(sc.engine);
+      const items = tm.items.map((x) => { const b = near(cursor + x, cursor, cursor + room); return b != null ? Math.round((b - cursor) * 100) / 100 : x; });
+      const timing = { ...(sd.timing ?? {}), items };
+      const realLen = sceneTiming(sc.engine, sc.items.length, timing, newLen).end;
+      cursor += realLen;
+      return { ...sd, duration: realLen, timing };
     });
     setScenes(next);
     toast.undo(t("ลงจังหวะแล้ว — ความยาวฉากและจังหวะโผล่ตรงบีท", "Beat-synced scene lengths and entrances"), () => setScenes(before));
@@ -381,7 +409,9 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         <option value="">{t("แบรนด์: —", "Brand: —")}</option>
         {brands.map((b) => <option key={b.id} value={b.id}>{t(`แบรนด์: ${b.name}`, `Brand: ${b.name}`)}</option>)}
       </select>
+
       <button className={btnLine} onClick={() => setCheckOpen(true)} disabled={!p.items.length} title={t("ตรวจด้วย AI", "AI check")}><Icon name="sparkles" /><span className="hidden lg:inline"> {t("ตรวจด้วย AI", "AI check")}</span>{checks.some((c) => !c.ok) && <span className="ml-1 rounded-full bg-[#F26B1D] px-1.5 text-[11px] text-white">{checks.filter((c) => !c.ok).length}</span>}</button>
+      <button className={btnLine} onClick={() => setHistoryOpen(true)} title={t("ประวัติการแก้", "Edit history")} aria-label={t("ประวัติการแก้", "Edit history")}><Icon name="history" /><span className="hidden xl:inline"> {t("ประวัติ", "History")}</span></button>
       {canEdit && <button className={btnLine} onClick={() => setBatchOpen(true)} disabled={!p.items.length} title={t("ทำหลายคลิป", "Make many clips")}><Icon name="stack-2" /><span className="hidden lg:inline"> {t("ทำหลายคลิป", "Many clips")}</span></button>}
       {isDesk && <button className={btnMain} onClick={() => setExportOpen(true)} disabled={!p.items.length}><Icon name="download" /> {t("ส่งออก MP4", "Export MP4")}</button>}
     </div>
@@ -406,8 +436,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
             </button>
             <span className="h-2 w-2 rounded-full" style={{ background: dot }} title={dotTitle} />
             {canEdit && <>
-              <button className="hidden text-[#8A8984] hover:text-[#1C1C1B] group-hover:inline" onClick={() => moveItem(i, -1)} aria-label={t("เลื่อนซ้าย", "Move left")}><Icon name="chevron-right" className="rotate-180" /></button>
-              <button className="hidden text-[#8A8984] hover:text-[#1C1C1B] group-hover:inline" onClick={() => moveItem(i, 1)} aria-label={t("เลื่อนขวา", "Move right")}><Icon name="chevron-right" /></button>
+              <button className={`${isDesk ? "hidden group-hover:inline" : "inline px-0.5"} text-[#8A8984] hover:text-[#1C1C1B]`} onClick={() => moveItem(i, -1)} aria-label={t("เลื่อนซ้าย", "Move left")}><Icon name="chevron-right" className="rotate-180" /></button>
+              <button className={`${isDesk ? "hidden group-hover:inline" : "inline px-0.5"} text-[#8A8984] hover:text-[#1C1C1B]`} onClick={() => moveItem(i, 1)} aria-label={t("เลื่อนขวา", "Move right")}><Icon name="chevron-right" /></button>
               <button className="text-[#8A8984] hover:text-[#C0392B]" onClick={() => removeItem(i)} aria-label={t("เอาออก", "Remove")}><Icon name="x" /></button>
             </>}
           </div>
@@ -570,6 +600,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     <AiDraftModal open={aiOpen} onClose={() => setAiOpen(false)} brands={brands} defaultBrandId={brandId} initialPrompt={aiPrompt} onApply={applyDraft} />
     <MotionLibraryModal open={libOpen} onClose={() => setLibOpen(false)} items={scenes[cur]?.items ?? []} font={font} aspect={p.aspect} canEdit={canEdit} onChanged={setMotions} />
     <CheckModal open={checkOpen} onClose={() => setCheckOpen(false)} checks={checks} scenes={scenes} aspect={p.aspect} texts={p.texts} aiItems={aiItems} brandId={brandId} />
+    {historyOpen && <RecordHistoryDrawer target={{ entityType: "erp_promo_video_projects", entityId: p.id, title: p.name }} onClose={() => setHistoryOpen(false)} />}
     {batchOpen && <BatchModal open onClose={() => setBatchOpen(false)} project={p} templates={templates} font={font} motions={motionMap} sizes={p.options.sizes ?? [p.aspect]} albumId={p.album_id} albumName={albumName} />}
   </>;
 
@@ -601,7 +632,13 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       <div className="px-3">{timeline}</div>
       <div className="px-3 pt-2 text-[12px] font-semibold text-[#55534E]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
       {templateList(true)}
-      <div className="space-y-2 px-3 pb-2">{aiBox}{festival}</div>
+      <div className="space-y-2 px-3 pb-2">
+        <select value={brandId ?? ""} disabled={!canEdit} onChange={(e) => setOpt({ brandId: e.target.value || null })} className="h-9 w-full rounded-lg border border-[#DCDBD6] bg-white px-2 text-[13px] md:hidden" aria-label={t("แบรนด์", "Brand")}>
+          <option value="">{t("แบรนด์: —", "Brand: —")}</option>
+          {brands.map((b) => <option key={b.id} value={b.id}>{t(`แบรนด์: ${b.name}`, `Brand: ${b.name}`)}</option>)}
+        </select>
+        {aiBox}{festival}
+      </div>
       {basket}
       <div className="p-3">{panel}</div>
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#E6E5E1] bg-white p-3">
