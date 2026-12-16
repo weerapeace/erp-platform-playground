@@ -14,7 +14,8 @@ export type PromoPoint = { x: number; y: number };
 /** ตำแหน่งที่ผู้ใช้ลากบนจอ (สัดส่วน 0-1 ของกว้าง/สูง) · ไม่มี = ตามค่าตั้งต้นของสัดส่วนจอ */
 export type PromoLayout = { title?: PromoPoint; price?: PromoPoint; cta?: PromoPoint; items?: PromoPoint & { s?: number } };
 /** เวลาเริ่มที่ผู้ใช้เลื่อนในแถบเวลาละเอียด (วินาทีในฉาก) · ไม่มี = ตามเทมเพลต */
-export type PromoTiming = { title?: number; subtitle?: number; items?: (number | null)[]; price?: number; cta?: number };
+/** out / loop / deco = เวลาเริ่มท่าออก / ท่าวน / ของตกแต่ง ที่ผู้ใช้เลื่อนบนไทม์ไลน์ (ไม่ใส่ = ระบบคิดให้ · render.ts fxTimes) */
+export type PromoTiming = { title?: number; subtitle?: number; items?: (number | null)[]; price?: number; cta?: number; out?: number; loop?: number; deco?: number };
 export type PromoLockKey = "title" | "price" | "cta" | "items";
 /** เพลงประกอบ (ไฟล์ WAV สั้นใน R2 · ตัดให้เหลือเท่าที่ใช้ตอนอัป) · beats = จังหวะที่ตรวจได้ (วินาทีในไฟล์) */
 export type PromoMusic = { key: string; name: string; volume: number; offset: number; duration: number; bpm: number | null; beats: number[] };

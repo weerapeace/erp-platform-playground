@@ -75,8 +75,8 @@ export function drawBgFx(ctx: CanvasRenderingContext2D, w: number, h: number, t:
 }
 
 /* ───────── กลุ่มสินค้า: ท่าออก + ท่าวน ───────── */
-/** ขยับทั้งกลุ่มสินค้า (เรียกหลัง ctx.save ก่อนวาดสินค้า) · loopFrom = เวลาที่สินค้าเข้าครบ · end = จบฉาก */
-export function applyGroupFx(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, area: Area, loopFrom: number, end: number, out: ResolvedMotion | null, loop: ResolvedMotion | null) {
+/** ขยับทั้งกลุ่มสินค้า (เรียกหลัง ctx.save ก่อนวาดสินค้า) · loopFrom = เวลาที่สินค้าเข้าครบ · outStart/outLen = ช่วงท่าออก (render.ts fxTimes) */
+export function applyGroupFx(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, area: Area, loopFrom: number, outStart: number, outLen: number, out: ResolvedMotion | null, loop: ResolvedMotion | null) {
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2;
   let s = 1, sx = 1, x = 0, y = 0, r = 0, a = 1;
   if (loop && t > loopFrom) {
@@ -87,7 +87,7 @@ export function applyGroupFx(ctx: CanvasRenderingContext2D, w: number, h: number
     else if (loop.base === "loop_sway") r += Math.sin(lt * 1.7 * sp) * 0.05 * k;
   }
   if (out) {
-    const d = 0.5 / out.speed, p = prog(t, end - d - 0.05, d), e = easeIn(p);
+    const p = prog(t, outStart, outLen), e = easeIn(p);
     const dv = dirVec(out.dir);
     if (out.base === "out_fade") a = 1 - p;
     else if (out.base === "out_zoom") { s *= 1 + e * 1.8 * out.overshoot; a = 1 - p; }

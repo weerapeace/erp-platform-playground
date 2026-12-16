@@ -31,8 +31,7 @@ import { motionMapOf, resolveSceneFx } from "@/lib/promo-video/scenes";
 import { CAMPAIGN_MAX_ITEMS, CAMPAIGN_PARTS, TEMPLATE_EXTRA_TEXTS, TEMPLATE_HINT, engineUsesMotion } from "@/lib/promo-video/template-engines";
 import {
   ANIM_LEN, ASPECT_SIZE, itemAnimLen, ENGINE_NEEDS_PNG, minSceneDuration, resolveLayout, sceneLength, sceneTiming, unsafeBoxes, videoDuration, videoSpans,
-  type BoxKey, type ElementBox, type PromoScene,
-} from "@/lib/promo-video/render";
+  type BoxKey, type ElementBox, type PromoScene, fxTimes } from "@/lib/promo-video/render";
 import {
   PROMO_ASPECTS, PROMO_MAX_ITEMS, PROMO_MAX_SCENES,
   type PromoAspect, type PromoItem, type PromoLockKey, type PromoMotion, type PromoOptions, type PromoPoint, type PromoProject, type PromoSceneData, type PromoTemplate, type PromoTexts,
@@ -233,7 +232,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     if (key.startsWith("item:")) {
       const idx = Number(key.slice(5)); const n = itemsOf(sd).length;
       const arr = Array.from({ length: n }, (_, k) => tm.items?.[k] ?? null); arr[idx] = start; tm.items = arr;
-    } else tm[key as "title" | "subtitle" | "price" | "cta"] = start;
+    } else tm[key as "title" | "subtitle" | "price" | "cta" | "out" | "loop" | "deco"] = start;
     patchScene(i, { timing: tm });
   };
   const onResetTiming = (i: number) => patchScene(i, { timing: undefined, duration: null });
@@ -439,6 +438,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       id: sd.id, label: tplName(tplOf(sd.template_key)), engine: sc.engine, itemNames: itemsOf(sd).map((x) => x.code),
       length: sceneLength(sc), minLength: minSceneDuration(sc.engine, sc.items.length, sc.timing),
       timing: sceneTiming(sc.engine, sc.items.length, sc.timing, sc.duration), hasCustomTiming: !!sd.timing || sd.duration != null,
+      fx: sc.fx ? fxTimes(sc, sceneTiming(sc.engine, sc.items.length, sc.timing, sc.duration)) : undefined,
     };
   });
 

@@ -100,7 +100,7 @@ function cleanScenes(v: unknown): PromoSceneData[] | null {
     const fx = cleanSceneFx(x.fx); if (fx) sc.fx = fx;
     if (isObj(x.timing)) {
       const t = x.timing; const tm: Record<string, unknown> = {};
-      for (const k of ["title", "subtitle", "price", "cta"]) { const s = secs(t[k]); if (s != null) tm[k] = s; }
+      for (const k of ["title", "subtitle", "price", "cta", "out", "loop", "deco"]) { const s = secs(t[k]); if (s != null) tm[k] = s; }
       if (Array.isArray(t.items)) tm.items = t.items.slice(0, PROMO_MAX_ITEMS).map((s) => secs(s) ?? null);
       sc.timing = tm;
     }

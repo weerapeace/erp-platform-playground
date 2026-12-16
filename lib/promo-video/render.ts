@@ -45,7 +45,7 @@ const easeInOut = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /* ───────── จังหวะ ───────── */
-export type FullTiming = { title: number; subtitle: number; items: number[]; price: number; cta: number; end: number };
+export type FullTiming = { title: number; subtitle: number; items: number[]; price: number; cta: number; end: number; out?: number; loop?: number; deco?: number };
 
 function defaultTiming(engine: string, n: number): FullTiming {
   const tt = templateTiming(engine, n);   // เทมเพลตใน template-engines.ts
@@ -62,6 +62,7 @@ export function sceneTiming(engine: string, n: number, over?: PromoTiming, durat
   const pick = (v: unknown, def: number) => (typeof v === "number" && isFinite(v) && v >= 0 ? v : def);
   const items = d.items.map((v, i) => pick(o.items?.[i], v));
   const t: FullTiming = { title: pick(o.title, d.title), subtitle: pick(o.subtitle, d.subtitle), items, price: pick(o.price, d.price), cta: pick(o.cta, d.cta), end: d.end };
+  for (const k of ["out", "loop", "deco"] as const) { const v = o[k]; if (typeof v === "number" && isFinite(v) && v >= 0) t[k] = v; }
   const lastIn = Math.max(t.title + ANIM_LEN.title, t.subtitle + ANIM_LEN.subtitle, t.price + ANIM_LEN.price, t.cta + ANIM_LEN.cta, ...items.map((s) => s + itemAnimLen(engine)));
   const minEnd = r2(lastIn + 0.6);
   const want = typeof duration === "number" && duration > 0 ? duration : Math.max(d.end, minEnd);
@@ -70,6 +71,17 @@ export function sceneTiming(engine: string, n: number, over?: PromoTiming, durat
 }
 export const minSceneDuration = (engine: string, n: number, over?: PromoTiming) => sceneTiming(engine, n, over, 0.01).end;
 export function promoDuration(engine: string, n: number, over?: PromoTiming, duration?: number | null): number { return sceneTiming(engine, n, over, duration).end; }
+/** เวลาเริ่ม/ยาวของท่าออก · ท่าวน · ของตกแต่ง (ตัววาดกับไทม์ไลน์ใช้ตัวเดียวกัน) · ไม่มีท่านั้น = null */
+export function fxTimes(sc: PromoScene, tm: FullTiming): { out: { start: number; len: number } | null; loop: { start: number; len: number } | null; deco: { start: number; len: number } | null } {
+  const fx = sc.fx;
+  const itemsDone = Math.max(0, ...tm.items) + itemAnimLen(sc.engine);
+  const outLen = fx?.out ? 0.5 / fx.out.speed : 0;
+  return {
+    out: fx?.out ? { start: Math.min(tm.out ?? tm.end - outLen - 0.05, Math.max(0, tm.end - outLen)), len: outLen } : null,
+    loop: fx?.loop ? { start: tm.loop ?? itemsDone, len: Math.max(0.3, tm.end - (tm.loop ?? itemsDone)) } : null,
+    deco: fx?.deco.length ? { start: tm.deco ?? (tm.items.length ? Math.min(...tm.items) : 0.3), len: 0.6 } : null,
+  };
+}
 export const sceneLength = (sc: PromoScene) => promoDuration(sc.engine, sc.items.length, sc.timing, sc.duration);
 
 /* ───────── ตำแหน่ง ───────── */
@@ -294,15 +306,15 @@ export function drawPromoFrame(ctx: CanvasRenderingContext2D, w: number, h: numb
   const fest = festivalOf(sc.options.festival);
   if (fest) drawFestivalBack(ctx, w, h, t, fest, sc.font);
   if (fx?.bg) drawBgFx(ctx, w, h, t, fx.bg, accent);
-  const loopFrom = Math.max(0, ...tm.items) + itemAnimLen(sc.engine);
-  if (fx?.out || fx?.loop) { ctx.save(); applyGroupFx(ctx, w, h, t, area, loopFrom, tm.end, fx.out, fx.loop); e(ctx, w, h, t, sc, tm, area, L); ctx.restore(); }
+  const ft = fxTimes(sc, tm), loopFrom = ft.loop?.start ?? 0;
+  if (fx?.out || fx?.loop) { ctx.save(); applyGroupFx(ctx, w, h, t, area, loopFrom, ft.out?.start ?? tm.end, ft.out?.len ?? 0.5, fx.out, fx.loop); e(ctx, w, h, t, sc, tm, area, L); ctx.restore(); }
   else e(ctx, w, h, t, sc, tm, area, L);
   if (fx?.loop) drawShine(ctx, t, area, loopFrom, fx.loop);
   if (sc.items.length) boxes?.push({ key: "items", ...area });
   drawTexts(ctx, w, h, t, sharedTextsOf(sc), tm, L, boxes);
   if (fest) drawFestivalFront(ctx, w, h, t, fest);
   if (fx?.deco.length) drawDeco(ctx, w, h, t, fx.deco, {
-    area, firstItem: tm.items.length ? Math.min(...tm.items) : 0.3, priceAt: sc.texts.price ? tm.price : null,
+    area, firstItem: ft.deco?.start ?? 0.3, priceAt: sc.texts.price ? (tm.deco ?? tm.price) : null,
     pricePt: sc.texts.price ? { x: L.price.x * w, y: L.price.y * h } : null, accent, font: sc.font, badge: fx.badge,
   });
   ctx.restore();

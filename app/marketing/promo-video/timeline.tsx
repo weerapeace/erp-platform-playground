@@ -10,8 +10,10 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ANIM_LEN, itemAnimLen, type FullTiming, type SceneSpan } from "@/lib/promo-video/render";
 
-export type TimelineScene = { id: string; label: string; engine: string; itemNames: string[]; length: number; minLength: number; timing: FullTiming; hasCustomTiming: boolean };
-export type TimingKey = "title" | "subtitle" | "price" | "cta" | `item:${number}`;
+/** fx = ช่วงเวลาของท่าออก/ท่าวน/ของตกแต่ง (มีเฉพาะท่าที่ฉากใช้ · render.ts fxTimes) → แถวลากเลื่อนได้ในโหมดละเอียด */
+export type TimelineScene = { id: string; label: string; engine: string; itemNames: string[]; length: number; minLength: number; timing: FullTiming; hasCustomTiming: boolean;
+  fx?: { out: { start: number; len: number } | null; loop: { start: number; len: number } | null; deco: { start: number; len: number } | null } };
+export type TimingKey = "title" | "subtitle" | "price" | "cta" | "out" | "loop" | "deco" | `item:${number}`;
 
 const btn = "h-8 shrink-0 rounded-md border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2 text-[12px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
 const fmt = (s: number) => s.toFixed(s < 10 ? 2 : 1);
@@ -162,6 +164,9 @@ function DetailTrack({ scene, index, span, time, canEdit, hasTexts, onSeek, onTi
   scene.itemNames.forEach((n, i) => rows.push({ key: `item:${i}`, label: n, start: scene.timing.items[i], len: itemAnimLen(scene.engine) }));
   if (hasTexts.price) rows.push({ key: "price", label: t("ราคา", "Price"), start: scene.timing.price, len: ANIM_LEN.price });
   if (hasTexts.cta) rows.push({ key: "cta", label: t("ปุ่มชวนซื้อ", "Call to action"), start: scene.timing.cta, len: ANIM_LEN.cta });
+  if (scene.fx?.loop) rows.push({ key: "loop", label: t("ท่าวน", "Loop"), start: scene.fx.loop.start, len: Math.min(scene.fx.loop.len, Math.max(0.3, scene.length - scene.fx.loop.start)) });
+  if (scene.fx?.deco) rows.push({ key: "deco", label: t("ของตกแต่ง", "Decorations"), start: scene.fx.deco.start, len: scene.fx.deco.len });
+  if (scene.fx?.out) rows.push({ key: "out", label: t("ท่าออก", "Exit"), start: scene.fx.out.start, len: scene.fx.out.len });
 
   const clampStart = (s: number, len: number) => Math.max(0, Math.min(Math.round(s * 20) / 20, Math.max(0, 60 - len)));
   const down = (e: RPointerEvent, r: (typeof rows)[number]) => {
