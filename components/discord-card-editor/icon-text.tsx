@@ -186,6 +186,9 @@ export function IconTextBox({ value, onChange, example, placeholder, single, var
 
   /** ห่อข้อความที่เลือกด้วยสไตล์ (ลบสไตล์ชนิดเดียวกันข้างในก่อน) · open = null → เอาสไตล์ออก */
   const wrap = (p: Prop, open: string | null) => {
+    // กำลังปรับในเมนูลอย (แถบเลื่อนขนาด · ช่องตัวเลข · สี) → แต่งเสร็จแล้วคืนเคอร์เซอร์ให้ช่องนั้น ไม่ให้ตัวคุมหลุด
+    const prev = document.activeElement as HTMLElement | null;
+    const back = prev && prev !== ref.current && prev.closest("[data-tm-menu]") ? prev : null;
     restore();
     const s = window.getSelection(), root = ref.current;
     if (!s?.rangeCount || s.isCollapsed || !root) { needSel(); return; }
@@ -198,8 +201,18 @@ export function IconTextBox({ value, onChange, example, placeholder, single, var
     box.querySelectorAll<HTMLElement>("*").forEach((el) => stripProp(el, p));
     const inner = box.innerHTML;
     s.removeAllRanges(); s.addRange(r);
-    document.execCommand("insertHTML", false, open ? `${open}${inner}</span>` : inner);
+    // ใส่ป้ายชั่วคราว → แต่งเสร็จแล้วเลือกข้อความเดิมค้างไว้ (กดแต่งต่อได้เลย ไม่ต้องลากเลือกใหม่)
+    const html = open ? `${open.replace(/^<span\b/, "<span data-ts-new=\"1\"")}${inner}</span>` : `<span data-ts-new="1">${inner}</span>`;
+    document.execCommand("insertHTML", false, html);
+    const el = root.querySelector<HTMLElement>("[data-ts-new]");
+    if (el) {
+      const r2 = document.createRange();
+      if (open) { el.removeAttribute("data-ts-new"); r2.selectNodeContents(el); }
+      else { const kids = [...el.childNodes]; el.replaceWith(...kids); if (kids.length) { r2.setStartBefore(kids[0]); r2.setEndAfter(kids[kids.length - 1]); } }
+      s.removeAllRanges(); s.addRange(r2);
+    }
     emit(); saveRange();
+    back?.focus();
   };
   const toggleCode = () => {
     restore();
