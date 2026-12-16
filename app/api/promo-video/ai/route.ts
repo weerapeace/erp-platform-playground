@@ -13,7 +13,7 @@ import { imageParts } from "@/lib/ai-caption";
 import { aiMotionCatalogText, cleanSceneFx, motionDef } from "@/lib/promo-video/motion-catalog";
 import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
 import { FESTIVALS } from "@/lib/promo-video/motions";
-import { isUuid } from "@/lib/promo-video/server";
+import { isUuid, loadBrandStyle } from "@/lib/promo-video/server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -64,6 +64,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const admin = supabaseAdmin();
   const profile = brandId ? await brandProfileBlock(admin, brandId).catch(() => "") : "";
   const brandLine = profile ? `ข้อมูลแบรนด์ (เขียนให้ตรงโทนนี้):\n${profile}` : "ไม่ได้เลือกแบรนด์ — ใช้โทนขายของออนไลน์ทั่วไป สุภาพ กระชับ";
+  // สไตล์ท่าประจำแบรนด์ (ตั้งในสตูดิโอ) → ให้ AI ใช้เป็นค่าตั้งต้น เว้นผู้ใช้ขอแบบอื่น
+  const brandStyle = mode === "draft" && brandId ? await loadBrandStyle(admin, brandId).catch(() => null) : null;
+  const styleLine = brandStyle ? `แบรนด์นี้มีสไตล์ท่าประจำ (ใช้เป็นค่าตั้งต้นทุกฉาก เว้นแต่คำขอ/คลิปตัวอย่างบอกแบบอื่น): motion=${brandStyle.motion ?? "pop"} fx=${JSON.stringify(brandStyle.fx ?? {})}${brandStyle.note ? ` · หมายเหตุ: ${brandStyle.note}` : ""}` : "";
 
   try {
     if (mode === "draft") {
@@ -73,7 +76,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const out = await aiChat("ai.promo_video",
         "คุณคือครีเอทีฟทำคลิปโปรโมทสินค้าสั้น (TikTok / Reels / Facebook) ตอบเป็น JSON ตามรูปแบบที่ขอเท่านั้น",
         [{ type: "text", text: [
-          brandLine, "",
+          brandLine, styleLine, "",
           `คำขอจากผู้ใช้: ${prompt || "(ไม่ได้พิมพ์ — ทำตามคลิปตัวอย่างที่แนบ)"}`, "",
           frames.length ? `แนบภาพตัวอย่าง ${frames.length} ภาพ (ภาพเรียงตามเวลาในคลิปตัวอย่าง) — ดูว่าคลิปนั้นใช้ท่าเคลื่อนไหว/รอยต่อ/ของตกแต่งแบบไหน โทนอะไร แล้วเลือกท่าจากคลังด้านล่างที่ใกล้เคียงที่สุด (ไม่ต้องลอกข้อความในภาพ)` : "",
           "เทมเพลตฉากที่มี: pop (สินค้าป๊อปทีละชิ้นเป็นตาราง) · unbox (แกะกล่องแล้วสินค้าลอยออก) · slide (สไลด์ทีละชิ้นเต็มจอ พร้อมชื่อ)",

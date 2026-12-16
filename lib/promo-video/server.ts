@@ -164,3 +164,28 @@ export function cleanMotionPatch(b: Record<string, unknown>, creating = false): 
   if ("sort_order" in b && typeof b.sort_order === "number") patch.sort_order = Math.round(b.sort_order);
   return { patch };
 }
+
+/* ───────── สไตล์ท่าประจำแบรนด์ (ข้อเสนอข้อ 7) — ui_config ───────── */
+export const BRAND_STYLE_KEY = "promo_video_brand_styles";
+export type BrandMotionStyle = { motion: string | null; fx: import("./motion-catalog").PromoSceneFx | null; note?: string; updated_at?: string; updated_by_name?: string | null };
+type UiAdmin = ReturnType<typeof import("@/lib/supabase-admin").supabaseAdmin>;
+export async function loadBrandStyles(admin: UiAdmin): Promise<Record<string, BrandMotionStyle>> {
+  const { data, error } = await admin.from("ui_config").select("value").eq("key", BRAND_STYLE_KEY).maybeSingle();
+  if (error) throw new Error("load brand styles");
+  const v = (data as { value?: unknown } | null)?.value;
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, BrandMotionStyle>) : {};
+}
+/** ตรวจสไตล์ที่ส่งมา (ท่าต้องอยู่ในคลัง · ท่าของฉัน c:uuid ไม่รับ เพราะลบได้ภายหลัง) */
+export function cleanBrandStyle(v: unknown): BrandMotionStyle | null {
+  if (!v || typeof v !== "object") return null;
+  const x = v as Record<string, unknown>;
+  const motion = typeof x.motion === "string" && isCatalogKey(x.motion) ? x.motion : null;
+  const fx = cleanSceneFx(x.fx, false) ?? null;
+  if (!motion && !fx) return null;
+  const note = typeof x.note === "string" ? x.note.trim().slice(0, 200) : "";
+  return { motion, fx, ...(note ? { note } : {}) };
+}
+export async function loadBrandStyle(admin: UiAdmin, brandId: string | null): Promise<BrandMotionStyle | null> {
+  if (!brandId) return null;
+  return (await loadBrandStyles(admin).catch(() => ({} as Record<string, BrandMotionStyle>)))[brandId] ?? null;
+}

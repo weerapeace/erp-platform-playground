@@ -80,3 +80,8 @@ export async function uploadPromoFile(file: File, folder: "promo-video" | "promo
   if (!res.ok || !j.r2_key) throw new Error(j.error || tr("อัปโหลดไม่สำเร็จ", "Upload failed"));
   return j.r2_key as string;
 }
+
+/* สไตล์ท่าประจำแบรนด์ (ui_config · ข้อเสนอข้อ 7) */
+export type BrandMotionStyle = { motion: string | null; fx: PromoSceneFx | null; note?: string; updated_at?: string; updated_by_name?: string | null };
+export const getBrandStyle = (brandId: string) => call<BrandMotionStyle | null>(`/api/promo-video/brand-style?brand_id=${encodeURIComponent(brandId)}`);
+export const saveBrandStyle = (brandId: string, style: BrandMotionStyle | null) => call<BrandMotionStyle | null>("/api/promo-video/brand-style", json("PUT", { brand_id: brandId, style }));

@@ -22,7 +22,7 @@ import { SkuMultiPickerModal } from "@/components/sku-multi-picker";
 import type { SkuPickerValue } from "@/components/pickers";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { getPromoProject, listPromoMotions, listPromoTemplates, updatePromoProject } from "@/lib/promo-video/client";
+import { getPromoProject, listPromoMotions, listPromoTemplates, updatePromoProject, getBrandStyle, saveBrandStyle, type BrandMotionStyle } from "@/lib/promo-video/client";
 import { listBrands, type BrandOption } from "@/app/tasks/data";
 import { listContentAlbums } from "@/components/asset-library/contents/data";
 import { useAuth } from "@/components/auth";
@@ -178,6 +178,14 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const duration = videoDuration(scenes);
   const cur = Math.min(sel, Math.max(0, sceneData.length - 1));
 
+  /** สไตล์ท่าประจำแบรนด์ (ข้อเสนอข้อ 7) — โหลดตามแบรนด์ที่เลือก */
+  const [brandStyle, setBrandStyle] = useState<BrandMotionStyle | null>(null);
+  const styleBrandId = p?.options.brandId ?? null;
+  useEffect(() => {
+    setBrandStyle(null); if (!styleBrandId) return;
+    let alive = true; getBrandStyle(styleBrandId).then((s) => { if (alive) setBrandStyle(s); }).catch(() => {});
+    return () => { alive = false; };
+  }, [styleBrandId]);
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={load} /></div>;
   if (!p) return <LoadingState />;
   if (p.deleted_at) return <div className="p-6"><ErrorState title={t("งานนี้อยู่ในถังขยะ", "This video is in the trash")} hint={<>{t("กู้คืนจากถังขยะในหน้ารายการก่อน จึงแก้ต่อได้", "Restore it from the trash on the list page to keep editing")} · <Link href="/marketing/promo-video" className="underline">{t("ไปหน้ารายการ", "Go to the list")}</Link></>} /></div>;
@@ -205,16 +213,44 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     }));
     undoScenes(t(`ใช้ท่า “${label}” กับทุกฉากแล้ว`, `Applied “${label}” to every scene`), before, selBefore);
   };
-  /** ชุดท่าสำเร็จรูป (ข้อเสนอข้อ 1) — แทนท่าเดิมทุกฉาก · ย้อนกลับได้ */
-  const applyPreset = (key: string) => {
-    const pr = motionPreset(key); if (!pr) return;
+  /** ใส่ท่าชุดหนึ่ง (ชุดสำเร็จรูป/สไตล์แบรนด์) ทุกฉาก — แทนท่าเดิม · ย้อนกลับได้ */
+  const applyStyleAll = (motion: string | null, sfx: PromoSceneFx | null, msg: string) => {
     const before = sceneData, selBefore = cur;
     setScenes(sceneData.map((sd, i) => {
-      const fx: PromoSceneFx = { ...pr.fx, ...(pr.fx.deco ? { deco: [...pr.fx.deco] } : {}) };
+      const fx: PromoSceneFx = { ...(sfx ?? {}), ...(sfx?.deco ? { deco: [...sfx.deco] } : {}) };
       if (i === 0) delete fx.transition;
-      return { ...sd, motion: engineUsesMotion(tplOf(sd.template_key)?.engine ?? "pop") && pr.motion !== "pop" ? pr.motion : null, fx };
+      return { ...sd, motion: motion && motion !== "pop" && engineUsesMotion(tplOf(sd.template_key)?.engine ?? "pop") ? motion : null, fx: Object.keys(fx).length ? fx : undefined };
     }));
-    undoScenes(t(`ใส่ชุดท่า “${pr.name}” ทุกฉากแล้ว`, `Applied the “${pr.name_en}” style to every scene`), before, selBefore);
+    undoScenes(msg, before, selBefore);
+  };
+  /** ชุดท่าสำเร็จรูป (ข้อเสนอข้อ 1) */
+  const applyPreset = (key: string) => {
+    if (key === "__brand") { if (brandStyle) applyStyleAll(brandStyle.motion, brandStyle.fx, t("ใส่สไตล์แบรนด์ทุกฉากแล้ว", "Applied the brand style to every scene")); return; }
+    const pr = motionPreset(key); if (!pr) return;
+    applyStyleAll(pr.motion, pr.fx, t(`ใส่ชุดท่า “${pr.name}” ทุกฉากแล้ว`, `Applied the “${pr.name_en}” style to every scene`));
+  };
+  /** สไตล์ท่าประจำแบรนด์ (ข้อเสนอข้อ 7) — โหลดตามแบรนด์ที่เลือก · บันทึกจากฉากที่เปิดอยู่ · ลบได้ (ย้อนกลับได้) */
+  const saveSceneAsBrandStyle = async () => {
+    const sd = sceneData[cur]; if (!sd || !styleBrandId) return;
+    const prev = brandStyle;
+    const custom = (k: string | null | undefined) => !!k && k.startsWith("c:");
+    const fx: PromoSceneFx = { ...(sd.fx ?? {}) };
+    for (const k of Object.keys(fx) as (keyof PromoSceneFx)[]) { const v = fx[k]; if (typeof v === "string" && custom(v)) delete fx[k]; }
+    if (fx.deco) fx.deco = fx.deco.filter((k) => !custom(k));
+    try {
+      const saved = await saveBrandStyle(styleBrandId, { motion: custom(sd.motion) ? null : sd.motion ?? null, fx });
+      setBrandStyle(saved);
+      toast.undo(t("บันทึกท่าของฉากนี้เป็นสไตล์แบรนด์แล้ว — AI จะใช้เป็นค่าตั้งต้น", "Saved this scene's moves as the brand style — AI drafts will start from it"),
+        () => { void saveBrandStyle(styleBrandId, prev).then(setBrandStyle).catch(() => {}); });
+    } catch (e) { toast.error(t("บันทึกสไตล์แบรนด์ไม่สำเร็จ", "Couldn't save the brand style"), { details: (e as Error).message }); }
+  };
+  const clearBrandStyle = async () => {
+    if (!styleBrandId || !brandStyle) return;
+    const prev = brandStyle;
+    try {
+      await saveBrandStyle(styleBrandId, null); setBrandStyle(null);
+      toast.undo(t("ลบสไตล์แบรนด์แล้ว", "Brand style removed"), () => { void saveBrandStyle(styleBrandId, prev).then(setBrandStyle).catch(() => {}); });
+    } catch (e) { toast.error(t("ลบสไตล์แบรนด์ไม่สำเร็จ", "Couldn't remove the brand style"), { details: (e as Error).message }); }
   };
   /** คำบนป้าย/ริบบิ้นของฉากนี้ (ข้อเสนอข้อ 3) */
   const setBadge = (i: number, text: string) => {
@@ -634,7 +670,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       )}
       {curData && <MotionSection value={curData} engine={curScene?.engine ?? "pop"} custom={motions} canEdit={canEdit}
         onOpen={(c) => { setLibCat(c); setLibOpen(true); }} onClear={(slot, k) => setSceneSlot(cur, slot, slot === "deco" ? k : null)}
-        onPreset={applyPreset} onBadge={(v) => setBadge(cur, v)} />}
+        onPreset={applyPreset} onBadge={(v) => setBadge(cur, v)}
+        brandStyle={styleBrandId ? { has: !!brandStyle, onSave: () => void saveSceneAsBrandStyle(), onClear: () => void clearBrandStyle() } : undefined} />}
       <div className={`${card} space-y-2 p-3`}>
         <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t("ข้อความ (ทุกฉาก)", "Text (all scenes)")}</div>
         {field("title", t("หัวข้อ", "Headline"), t("ลดแรง 12.12", "12.12 big sale"))}

@@ -94,12 +94,14 @@ export function ErpPriceBox({ live, items, texts, canEdit, onApply }: {
 }
 
 /* ───────── ท่าโผล่ของสินค้า (ระยะ 6) — แผงขวา "ท่าเข้า" ตามบอร์ด ───────── */
-export function MotionSection({ value, engine, custom, canEdit, onOpen, onClear, onPreset, onBadge }: {
+export function MotionSection({ value, engine, custom, canEdit, onOpen, onClear, onPreset, onBadge, brandStyle }: {
   value: SceneMotionValue; engine: string; custom: PromoMotion[]; canEdit: boolean;
   /** เปิดคลังท่าที่หมวดนี้ */ onOpen: (cat: MotionCat) => void;
   /** เอาท่าของช่องนี้ออก (ท่าเข้า = กลับเป็นป๊อปเด้ง · ของตกแต่ง = เอาชิ้นนี้ออก) */ onClear: (slot: FxSlot, key: string) => void;
   /** ใส่ชุดท่าสำเร็จรูปทุกฉาก */ onPreset?: (key: string) => void;
   /** คำบนป้าย/ริบบิ้นของฉากนี้ */ onBadge?: (text: string) => void;
+  /** สไตล์ท่าประจำแบรนด์ (มีเมื่อเลือกแบรนด์แล้ว) · has = ตั้งไว้แล้ว → มีปุ่ม "สไตล์แบรนด์" ในชุดท่า */
+  brandStyle?: { has: boolean; onSave: () => void; onClear: () => void };
 }) {
   const t = useT();
   const usable = engineUsesMotion(engine);
@@ -128,11 +130,19 @@ export function MotionSection({ value, engine, custom, canEdit, onOpen, onClear,
         <div className="space-y-1">
           <div className="text-[11.5px] text-[var(--ui-text-3)]">{t("ชุดท่าสำเร็จรูป — กดเดียวใส่ครบทุกฉาก (ย้อนกลับได้)", "Ready-made styles — one tap fills every scene (undo-able)")}</div>
           <div className="flex flex-wrap gap-1.5">
+            {brandStyle?.has && <button title={t("ท่าที่บันทึกไว้เป็นสไตล์ของแบรนด์นี้", "Moves saved as this brand's style")} onClick={() => onPreset("__brand")}
+              className="rounded-full border border-[var(--ui-accent)] bg-[var(--ui-accent-soft)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ui-accent-text)]">{t("★ สไตล์แบรนด์", "★ Brand style")}</button>}
             {MOTION_PRESETS.map((pr) => (
               <button key={pr.key} title={t(pr.desc, pr.desc_en)} onClick={() => onPreset(pr.key)}
                 className="rounded-full border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2.5 py-1 text-[12px] text-[var(--ui-text)] hover:border-[var(--ui-accent)] hover:bg-[var(--ui-accent-soft)]">{t(pr.name, pr.name_en)}</button>
             ))}
           </div>
+          {brandStyle && (
+            <div className="flex flex-wrap gap-x-3 text-[11.5px]">
+              <button className="text-[var(--ui-accent-text)] hover:underline" onClick={brandStyle.onSave}>{brandStyle.has ? t("อัปเดตสไตล์แบรนด์จากฉากนี้", "Update brand style from this scene") : t("บันทึกท่าฉากนี้เป็นสไตล์แบรนด์", "Save this scene's moves as the brand style")}</button>
+              {brandStyle.has && <button className="text-[var(--ui-danger-text)] hover:underline" onClick={brandStyle.onClear}>{t("ลบสไตล์แบรนด์", "Remove brand style")}</button>}
+            </div>
+          )}
         </div>
       )}
       <div className="divide-y divide-[var(--ui-border-soft)]">
