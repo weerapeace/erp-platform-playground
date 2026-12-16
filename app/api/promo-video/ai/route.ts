@@ -1,6 +1,6 @@
 /**
  * POST /api/promo-video/ai — AI ของสตูดิโอวิดีโอโปรโมท (ระยะ 5) · ผลทุกแบบเป็น "ร่าง" ผู้ใช้กดใช้เอง (ย้อนกลับได้) ไม่บันทึกเอง
- *   { mode: "draft",   prompt, brand_id? }                    → ร่างคลิปจากประโยคเดียว: ชื่องาน · ข้อความ · ฉาก · คำค้นสินค้า · ชุดเทศกาล
+ *   { mode: "draft",   prompt, brand_id?, frames? }           → ร่างคลิปจากประโยคเดียว: ชื่องาน · ข้อความ · ฉาก (+ ท่าเคลื่อนไหวจากคลัง motion-catalog) · คำค้นสินค้า · ชุดเทศกาล · frames = ภาพจากคลิปตัวอย่าง
  *   { mode: "caption", brand_id?, texts, items, extra? }      → หัวข้อ 5 แบบ + แคปชัน + แฮชแท็ก ตามโทนแบรนด์ (การ์ดรู้จักแบรนด์)
  *   { mode: "check",   frames (JPEG data URL ≤4), texts, items, local[] } → รายการปัญหาที่ AI เห็นในภาพ (ตัวสะกด · ข้อความชน/อ่านยาก · ราคาขัดกัน)
  * สิทธิ์: tasks.edit + ai.caption · ด่านเงิน aiChat("ai.promo_video", place draft|check|caption) · ไม่ส่งต้นทุน/ราคาทุน
@@ -10,6 +10,7 @@ import { apiCan, guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { aiChat } from "@/lib/paid-services-server";
 import { imageParts } from "@/lib/ai-caption";
+import { aiMotionCatalogText, cleanSceneFx, motionDef } from "@/lib/promo-video/motion-catalog";
 import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
 import { FESTIVALS } from "@/lib/promo-video/motions";
 import { isUuid } from "@/lib/promo-video/server";
@@ -26,10 +27,16 @@ function cleanDraft(o: Record<string, unknown>) {
   let price = s(tx.price, 40), old = s(tx.old_price, 40);
   if (/^\d[\d,.]*$/.test(price)) price = "฿" + price;
   if (/^\d[\d,.]*$/.test(old)) old = "฿" + old;
-  const scenes = (Array.isArray(o.scenes) ? o.scenes : []).slice(0, 4).map((x) => { const r = (x && typeof x === "object" ? x : {}) as Record<string, unknown>; return { template: ["pop", "unbox", "slide"].includes(String(r.template)) ? String(r.template) : "pop", per_item: r.per_item === true }; });
+  const scenes = (Array.isArray(o.scenes) ? o.scenes : []).slice(0, 4).map((x, i) => {
+    const r = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    const motion = motionDef(typeof r.motion === "string" ? r.motion : null)?.slot === "motion" ? String(r.motion) : null;
+    const fx = cleanSceneFx(r.fx, false);
+    if (fx && i === 0) delete fx.transition;   // ฉากแรกไม่มีรอยต่อ
+    return { template: ["pop", "unbox", "slide"].includes(String(r.template)) ? String(r.template) : "pop", per_item: r.per_item === true, motion, fx };
+  });
   const festival = typeof o.festival === "string" && FESTIVALS.some((f) => f.key === o.festival) ? o.festival : null;
   const aspect = ["9:16", "4:5", "1:1", "16:9"].includes(String(o.aspect)) ? String(o.aspect) : "9:16";
-  return { name: s(o.name, 80), texts: { title: s(tx.title, 60), subtitle: s(tx.subtitle, 80), price, old_price: old, cta: s(tx.cta, 30) }, scenes: scenes.length ? scenes : [{ template: "pop", per_item: false }], search: s(o.search, 60), festival, aspect, note: s(o.note, 400) };
+  return { name: s(o.name, 80), texts: { title: s(tx.title, 60), subtitle: s(tx.subtitle, 80), price, old_price: old, cta: s(tx.cta, 30) }, scenes: scenes.length ? scenes : [{ template: "pop", per_item: false, motion: null, fx: undefined }], search: s(o.search, 60), festival, aspect, note: s(o.note, 400), motion_note: s(o.motion_note, 300) };
 }
 const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
 
@@ -61,20 +68,27 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
     if (mode === "draft") {
       const prompt = str(b.prompt, 600);
-      if (!prompt) return bad("พิมพ์สิ่งที่อยากได้ก่อน เช่น \"โปร 12.12 กระเป๋า Pixie ทุกสี เหลือ 990\"");
+      const frames = (Array.isArray(b.frames) ? b.frames : []).filter((f): f is string => typeof f === "string" && f.startsWith("data:image/jpeg;base64,") && f.length < 600_000).slice(0, 4);
+      if (!prompt && !frames.length) return bad("พิมพ์สิ่งที่อยากได้ก่อน เช่น \"โปร 12.12 กระเป๋า Pixie ทุกสี เหลือ 990\"");
       const out = await aiChat("ai.promo_video",
         "คุณคือครีเอทีฟทำคลิปโปรโมทสินค้าสั้น (TikTok / Reels / Facebook) ตอบเป็น JSON ตามรูปแบบที่ขอเท่านั้น",
         [{ type: "text", text: [
           brandLine, "",
-          `คำขอจากผู้ใช้: ${prompt}`, "",
+          `คำขอจากผู้ใช้: ${prompt || "(ไม่ได้พิมพ์ — ทำตามคลิปตัวอย่างที่แนบ)"}`, "",
+          frames.length ? `แนบภาพตัวอย่าง ${frames.length} ภาพ (ภาพเรียงตามเวลาในคลิปตัวอย่าง) — ดูว่าคลิปนั้นใช้ท่าเคลื่อนไหว/รอยต่อ/ของตกแต่งแบบไหน โทนอะไร แล้วเลือกท่าจากคลังด้านล่างที่ใกล้เคียงที่สุด (ไม่ต้องลอกข้อความในภาพ)` : "",
           "เทมเพลตฉากที่มี: pop (สินค้าป๊อปทีละชิ้นเป็นตาราง) · unbox (แกะกล่องแล้วสินค้าลอยออก) · slide (สไลด์ทีละชิ้นเต็มจอ พร้อมชื่อ)",
           `ชุดเทศกาลที่มี: ${FESTIVALS.map((f) => `${f.key} (${f.name})`).join(" · ")} · ไม่เข้าเทศกาลไหน = null`,
           "ข้อความบนจอต้องสั้น อ่านทันในพริบตา: หัวข้อ ≤ 22 ตัวอักษร · ข้อความรอง ≤ 32 · ปุ่ม ≤ 14 · ราคาเขียนแบบ ฿990 (ไม่รู้ราคา = เว้นว่าง)",
           "search = คำค้นสินค้าในระบบ (รหัสรุ่นหรือชื่อสินค้าที่ผู้ใช้พูดถึง สั้น ๆ คำเดียวหรือสองคำ) · ไม่พูดถึงสินค้า = \"\"",
           "ฉาก 1-4 ฉาก · per_item=true = แตกเป็นฉากละสินค้า (ใช้กับ slide หรือเมื่อผู้ใช้อยากโชว์ทีละตัว)",
           "",
-          "ตอบ JSON: {\"name\":\"ชื่องานสั้น\",\"texts\":{\"title\":\"\",\"subtitle\":\"\",\"price\":\"\",\"old_price\":\"\",\"cta\":\"\"},\"scenes\":[{\"template\":\"pop|unbox|slide\",\"per_item\":false}],\"search\":\"\",\"festival\":null,\"aspect\":\"9:16|4:5|1:1|16:9\",\"note\":\"อธิบายสั้น ๆ ว่าคิดแบบนี้เพราะอะไร\"}",
-        ].join("\n") }], 900, undefined, { request, place: "draft" });
+          "คลังท่าเคลื่อนไหว (เลือกได้เฉพาะ key ในนี้ · ใส่เฉพาะช่องที่ช่วยให้คลิปดีขึ้น ไม่ต้องใส่ทุกช่อง · [..] = เหมาะกับ):",
+          aiMotionCatalogText(),
+          "motion ใช้ได้กับ template pop และ unbox (slide ใช้ท่าของตัวเอง) · fx ใช้ได้ทุก template · ของตกแต่งไม่เกิน 3 ชิ้น · fx.badge = คำบนป้าย/ริบบิ้น (สั้น ≤ 8 ตัว เช่น SALE, NEW, -30%)",
+          "เลือกให้เข้ากับโทน: ลดราคา = ตัวเลข/ขีดฆ่า/ป้าย · หรู = จาง เบลอ ซูมช้า โบเก้ · น่ารัก = เด้ง เยลลี่ ประกาย · มินิมอล = ท่าน้อย นิ่ง",
+          "",
+          "ตอบ JSON: {\"name\":\"ชื่องานสั้น\",\"texts\":{\"title\":\"\",\"subtitle\":\"\",\"price\":\"\",\"old_price\":\"\",\"cta\":\"\"},\"scenes\":[{\"template\":\"pop|unbox|slide\",\"per_item\":false,\"motion\":\"pop\",\"fx\":{\"out\":\"\",\"loop\":\"\",\"title\":\"\",\"price\":\"\",\"transition\":\"\",\"camera\":\"\",\"bg\":\"\",\"deco\":[],\"badge\":\"\"}}],\"search\":\"\",\"festival\":null,\"aspect\":\"9:16|4:5|1:1|16:9\",\"note\":\"อธิบายสั้น ๆ ว่าคิดแบบนี้เพราะอะไร\",\"motion_note\":\"เลือกท่าพวกนี้เพราะอะไร (ถ้ามีคลิปตัวอย่าง บอกว่าเห็นอะไรในคลิป)\"}",
+        ].filter((x) => x !== null).join("\n") }, ...imageParts(frames, "low")], 1400, undefined, { request, place: "draft" });
       return NextResponse.json({ data: cleanDraft(out), error: null });
     }
 

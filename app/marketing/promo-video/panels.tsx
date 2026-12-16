@@ -12,7 +12,9 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { getSkuPrices, getSkuStock, aiPromoCaption, uploadPromoFile, type SkuLive } from "@/lib/promo-video/client";
 import { detectBeats, loadMusic, prepareMusicFile } from "@/lib/promo-video/media";
-import { BASE_MOTIONS, FESTIVALS, nextFestival } from "@/lib/promo-video/motions";
+import { FESTIVALS, nextFestival } from "@/lib/promo-video/motions";
+import { motionDef, type FxSlot, type MotionCat } from "@/lib/promo-video/motion-catalog";
+import type { SceneMotionValue } from "./motion-library-modal";
 import { engineUsesMotion } from "@/lib/promo-video/template-engines";
 import type { PromoItem, PromoMotion, PromoMusic, PromoTexts } from "@/lib/promo-video/types";
 
@@ -90,28 +92,53 @@ export function ErpPriceBox({ live, items, texts, canEdit, onApply }: {
 }
 
 /* ───────── ท่าโผล่ของสินค้า (ระยะ 6) — แผงขวา "ท่าเข้า" ตามบอร์ด ───────── */
-export function MotionSection({ value, engine, custom, canEdit, onChange, onManage }: {
-  value: string | null | undefined; engine: string; custom: PromoMotion[]; canEdit: boolean; onChange: (k: string | null) => void; onManage: () => void;
+export function MotionSection({ value, engine, custom, canEdit, onOpen, onClear }: {
+  value: SceneMotionValue; engine: string; custom: PromoMotion[]; canEdit: boolean;
+  /** เปิดคลังท่าที่หมวดนี้ */ onOpen: (cat: MotionCat) => void;
+  /** เอาท่าของช่องนี้ออก (ท่าเข้า = กลับเป็นป๊อปเด้ง · ของตกแต่ง = เอาชิ้นนี้ออก) */ onClear: (slot: FxSlot, key: string) => void;
 }) {
   const t = useT();
   const usable = engineUsesMotion(engine);
+  const nameOf = (k: string) => {
+    if (k.startsWith("c:")) { const m = custom.find((x) => `c:${x.id}` === k); return m ? t(m.name, m.name_en || m.name) : t("(ท่าที่ลบไปแล้ว)", "(deleted motion)"); }
+    const d = motionDef(k); return d ? t(d.name, d.name_en) : k;
+  };
+  const rows: { cat: MotionCat; slot: FxSlot; label: string; keys: string[] }[] = [
+    { cat: "in", slot: "motion", label: t("ท่าเข้า", "Entrance"), keys: [value.motion || "pop"] },
+    { cat: "out", slot: "out", label: t("ท่าออก", "Exit"), keys: value.fx?.out ? [value.fx.out] : [] },
+    { cat: "loop", slot: "loop", label: t("ท่าวน", "Loop"), keys: value.fx?.loop ? [value.fx.loop] : [] },
+    { cat: "text", slot: "title", label: t("หัวข้อ", "Headline"), keys: value.fx?.title ? [value.fx.title] : [] },
+    { cat: "text", slot: "price", label: t("ราคา", "Price"), keys: value.fx?.price ? [value.fx.price] : [] },
+    { cat: "transition", slot: "transition", label: t("เข้าฉากนี้", "Transition in"), keys: value.fx?.transition ? [value.fx.transition] : [] },
+    { cat: "camera", slot: "camera", label: t("กล้อง", "Camera"), keys: value.fx?.camera ? [value.fx.camera] : [] },
+    { cat: "bg", slot: "bg", label: t("พื้นหลัง", "Background"), keys: value.fx?.bg ? [value.fx.bg] : [] },
+    { cat: "deco", slot: "deco", label: t("ของตกแต่ง", "Decorations"), keys: value.fx?.deco ?? [] },
+  ];
   return (
     <div className={`${card} space-y-2 p-3`}>
       <div className="flex items-center gap-2">
-        <div className="flex-1 text-[13px] font-semibold text-[var(--ui-text)]">{t("ท่าโผล่ของสินค้า", "Product entrance")}</div>
-        <button className={btnSm} onClick={onManage}><Icon name="layout-grid" /> {t("คลังท่า", "Motion library")}</button>
+        <div className="flex-1 text-[13px] font-semibold text-[var(--ui-text)]">{t("ท่าเคลื่อนไหวของฉากนี้", "This scene's motion")}</div>
+        <button className={btnSm} onClick={() => onOpen("in")}><Icon name="layout-grid" /> {t("คลังท่า", "Motion library")}</button>
       </div>
-      {!usable && <div className="text-[11.5px] text-[var(--ui-muted)]">{t("เทมเพลตนี้ใช้ท่าของตัวเอง — ท่าโผล่ใช้กับป๊อป · แกะกล่อง · ราคาเด้ง · สินค้าลอย · ฉากแคมเปญ", "This template uses its own motion — entrances work with Pop, Unbox, Price drop, Hero and campaign scenes")}</div>}
-      <div className="flex flex-wrap gap-1.5">
-        {BASE_MOTIONS.map((m) => {
-          const on = (value || "pop") === m.key;
-          return <button key={m.key} disabled={!canEdit || !usable} onClick={() => onChange(m.key === "pop" ? null : m.key)}
-            className={`rounded-full border px-2.5 py-1 text-[12px] disabled:opacity-40 ${on ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)] text-[var(--ui-accent-strong)]" : "border-[var(--ui-border)] bg-[var(--ui-panel)] text-[var(--ui-text)]"}`}>{t(m.name, m.name_en)}</button>;
-        })}
-        {custom.map((m) => {
-          const on = value === `c:${m.id}`;
-          return <button key={m.id} disabled={!canEdit || !usable} onClick={() => onChange(`c:${m.id}`)}
-            className={`rounded-full border border-dashed px-2.5 py-1 text-[12px] disabled:opacity-40 ${on ? "border-[var(--ui-info-text)] bg-[var(--ui-info-bg)] text-[var(--ui-info-text)]" : "border-[var(--ui-info-border)] bg-[var(--ui-panel)] text-[var(--ui-text)]"}`}>{t(m.name, m.name_en || m.name)}</button>;
+      <div className="divide-y divide-[var(--ui-border-soft)]">
+        {rows.map((r) => {
+          const off = r.slot === "motion" && !usable;
+          return (
+            <div key={r.slot} className="flex items-center gap-2 py-1.5">
+              <span className="w-[86px] shrink-0 text-[12px] text-[var(--ui-text-3)]">{r.label}</span>
+              <div className="flex min-w-0 flex-1 flex-wrap gap-1">
+                {off && <span className="text-[11.5px] text-[var(--ui-muted)]">{t("ใช้ท่าของเทมเพลต", "Template's own")}</span>}
+                {!off && r.keys.map((k) => (
+                  <span key={k} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--ui-accent)] bg-[var(--ui-accent-soft)] py-0.5 pl-2 pr-1 text-[12px] text-[var(--ui-accent-strong)]">
+                    <span className="truncate">{nameOf(k)}</span>
+                    {canEdit && !(r.slot === "motion" && k === "pop") && <button aria-label={t("เอาออก", "Remove")} className="rounded-full px-1 hover:bg-[var(--ui-panel)]" onClick={() => onClear(r.slot, k)}>×</button>}
+                  </span>
+                ))}
+                {!off && !r.keys.length && <span className="text-[11.5px] text-[var(--ui-muted)]">{r.slot === "transition" ? t("จางเข้า (ปกติ)", "Crossfade (default)") : t("ไม่ใช้", "None")}</span>}
+              </div>
+              {!off && <button className="shrink-0 text-[12px] text-[var(--ui-info-text)] disabled:opacity-40" disabled={!canEdit} onClick={() => onOpen(r.cat)}>{r.keys.length && r.slot !== "deco" ? t("เปลี่ยน", "Change") : t("+ เพิ่ม", "+ Add")}</button>}
+            </div>
+          );
         })}
       </div>
     </div>

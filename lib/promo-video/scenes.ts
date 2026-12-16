@@ -6,7 +6,9 @@
  *   loadProjectItems = โหลดรูปสินค้าทุกชิ้นของงาน (รูปตัดพื้นก่อน ถ้ามี) — แบบไม่ใช้ hook
  */
 import { loadPromoImage } from "./media";
-import { resolveMotion } from "./motions";
+import { resolveFx, resolveMotion } from "./motions";
+import type { ResolvedFx } from "./fx";
+import { FX_SINGLE_SLOTS, type PromoSceneFx } from "./motion-catalog";
 import type { PromoScene, SceneItem } from "./render";
 import type { PromoItem, PromoMotion, PromoProject, PromoSceneData, PromoTemplate } from "./types";
 
@@ -22,6 +24,15 @@ export function itemsOfScene(p: Pick<PromoProject, "items">, sd: PromoSceneData)
 export type MotionMap = Record<string, { base: string; params: PromoMotion["params"] }>;
 export const motionMapOf = (ms: PromoMotion[]): MotionMap => Object.fromEntries(ms.map((m) => [m.id, { base: m.base, params: m.params }]));
 
+/** ท่าหมวดอื่นของฉาก → พร้อมวาด · ไม่มีอะไรเลย = null */
+export function resolveSceneFx(fx: PromoSceneFx | undefined, motions: MotionMap = {}): ResolvedFx | null {
+  if (!fx) return null;
+  const r = Object.fromEntries(FX_SINGLE_SLOTS.map((k) => [k, resolveFx(fx[k], k, motions)])) as Omit<ResolvedFx, "deco" | "badge">;
+  const deco = (fx.deco ?? []).map((k) => resolveFx(k, "deco", motions)).filter((x): x is NonNullable<typeof x> => !!x);
+  if (!deco.length && FX_SINGLE_SLOTS.every((k) => !r[k])) return null;
+  return { ...r, deco, badge: fx.badge };
+}
+
 export function buildScenes(p: PromoProject, templates: PromoTemplate[], byId: Record<string, SceneItem>, font: string, motions: MotionMap = {}): PromoScene[] {
   const tplOf = (key: string) => templates.find((x) => x.key === key) ?? templates[0];
   return sceneDataOf(p).map((sd) => ({
@@ -29,6 +40,7 @@ export function buildScenes(p: PromoProject, templates: PromoTemplate[], byId: R
     items: itemsOfScene(p, sd).map((it) => byId[it.sku_id]).filter(Boolean),
     texts: p.texts, options: p.options, font, timing: sd.timing, duration: sd.duration,
     motion: sd.motion ? resolveMotion(sd.motion, motions) : null,
+    fx: resolveSceneFx(sd.fx, motions),
   }));
 }
 

@@ -7,7 +7,8 @@
  *   เพิ่มเทมเพลตใหม่ = เพิ่ม engine ใน ENGINES (ชื่อ engine ตรงกับคอลัมน์ engine ใน erp_promo_video_templates)
  */
 import type { PromoAspect, PromoLayout, PromoOptions, PromoTexts, PromoTiming, PromoPoint } from "./types";
-import { drawFestivalBack, drawFestivalFront, festivalOf, motionPose, type ResolvedMotion } from "./motions";
+import { drawFestivalBack, drawFestivalFront, festivalOf, motionPose, type MotionPose, type ResolvedMotion } from "./motions";
+import { applyCamera, applyGroupFx, drawBgFx, drawDeco, drawShine, drawTitleFx, drawTransition, priceBadgePose, priceTextAt, strikeProgress, transitionLength, type ResolvedFx } from "./fx";
 import { TEMPLATE_ENGINES, TEMPLATE_ITEM_LEN, TEMPLATE_NEEDS_PNG, sharedTextsOf, templateTiming } from "./template-engines";
 
 export type SceneItem = { name: string; code: string; img: HTMLImageElement | null; transparent: boolean | null };
@@ -17,6 +18,8 @@ export type PromoScene = {
   timing?: PromoTiming; duration?: number | null;
   /** ท่าโผล่ของสินค้า (ใช้กับเทมเพลตป๊อป) · ไม่ใส่ = ป๊อปเด้งตามเดิม */
   motion?: ResolvedMotion | null;
+  /** ท่าหมวดอื่น (ออก/วน/หัวข้อ/ราคา/เปลี่ยนฉาก/กล้อง/พื้นหลัง/ของตกแต่ง) · ไม่ใส่ = แบบเดิม · ตัววาดอยู่ fx.ts */
+  fx?: ResolvedFx | null;
 };
 export type BoxKey = "title" | "subtitle" | "price" | "cta" | "items";
 export type ElementBox = { key: BoxKey; x: number; y: number; w: number; h: number };
@@ -95,12 +98,22 @@ function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
 }
 
 /** วางรูปสินค้าในกล่อง (พอดีกล่อง ไม่ตัด) · รูปไม่ใส = วางบนการ์ดขาวมุมมน */
-function drawItem(ctx: CanvasRenderingContext2D, it: SceneItem, cx: number, cy: number, size: number, scale: number, alpha: number, card: boolean, rot = 0) {
+function drawItem(ctx: CanvasRenderingContext2D, it: SceneItem, cx: number, cy: number, size: number, scale: number, alpha: number, card: boolean, rot = 0, ex?: Pick<MotionPose, "sx" | "sy" | "reveal" | "blur">) {
   if (scale <= 0.001 || alpha <= 0.001) return;
   ctx.save();
   ctx.globalAlpha *= alpha;
-  ctx.translate(cx, cy); if (rot) ctx.rotate(rot); ctx.scale(scale, scale);
+  ctx.translate(cx, cy); if (rot) ctx.rotate(rot); ctx.scale(scale * (ex?.sx ?? 1), scale * (ex?.sy ?? 1));
   const half = size / 2;
+  if (ex?.reveal) {   // ท่าปัดเปิด / วงกลมขยาย
+    const { kind, p, dir } = ex.reveal;
+    if (p <= 0) { ctx.restore(); return; }
+    ctx.beginPath();
+    if (kind === "circle") ctx.arc(0, 0, size * 0.75 * p, 0, Math.PI * 2);
+    else if (dir[0]) ctx.rect(dir[0] > 0 ? -half - 4 : half + 4 - (size + 8) * p, -half - 4, (size + 8) * p, size + 8);
+    else ctx.rect(-half - 4, dir[1] > 0 ? half + 4 - (size + 8) * p : -half - 4, size + 8, (size + 8) * p);
+    ctx.clip();
+  }
+  if (ex?.blur && ex.blur > 0.3) ctx.filter = `blur(${((ex.blur * size) / 300).toFixed(1)}px)`;
   const useCard = card || it.transparent === false;
   if (useCard) {
     ctx.shadowColor = "rgba(0,0,0,0.18)"; ctx.shadowBlur = size * 0.08; ctx.shadowOffsetY = size * 0.03;
@@ -144,11 +157,13 @@ function drawTexts(ctx: CanvasRenderingContext2D, w: number, h: number, t: numbe
     const s = fitText(ctx, title, 800, 64 * u, w * 0.86, sc.font);
     const tw = ctx.measureText(title).width;
     boxes?.push({ key: "title", x: tx - tw / 2, y: ty - s * 0.85, w: tw, h: s * 1.05 });
-    if (p > 0) {
+    if (sc.fx?.title) drawTitleFx(ctx, sc.fx.title, title, tx, ty, s, sc.font, t, tm.title, w, accent, "#1C1C1B");
+    else if (p > 0) {
       ctx.save(); ctx.globalAlpha *= p; ctx.translate(0, (1 - p) * -30 * u);
       ctx.fillStyle = "#1C1C1B"; ctx.fillText(title, tx, ty);
       ctx.restore();
     }
+    ctx.textAlign = "center";
   }
   if (subtitle) {
     const p = easeOut(prog(t, tm.subtitle, ANIM_LEN.subtitle));
@@ -169,19 +184,28 @@ function drawTexts(ctx: CanvasRenderingContext2D, w: number, h: number, t: numbe
     const oldH = old_price ? 40 * u : 0;
     boxes?.push({ key: "price", x: px - bw / 2, y: py - bh / 2 - oldH, w: bw, h: bh + oldH });
     const p = prog(t, tm.price, ANIM_LEN.price);
+    const pf = sc.fx?.price ?? null, pose = priceBadgePose(pf, t, tm.price), strike = strikeProgress(pf, t, tm.price);
     if (p > 0) {
-      const s = easeOutBack(p);
-      ctx.save(); ctx.translate(px, py); ctx.scale(s, s);
-      ctx.font = `800 ${ps}px ${sc.font}`;
-      ctx.fillStyle = accent; rr(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2); ctx.fill();
-      ctx.fillStyle = "#ffffff"; ctx.textBaseline = "middle"; ctx.fillText(price, 0, 2 * u);
+      const s = pose ? pose.scale : easeOutBack(p);
+      // ราคาเดิม (ท่าขีดฆ่า: โผล่ก่อน แล้วเส้นแดงวิ่งขีด ก่อนป้ายราคาใหม่เด้ง)
       if (old_price) {
+        ctx.save(); ctx.translate(px, py); if (strike == null) ctx.scale(s, s);
         ctx.font = `600 ${Math.round(28 * u)}px ${sc.font}`; ctx.fillStyle = "#55534E";
         const ow = ctx.measureText(old_price).width; const oy = -bh / 2 - 22 * u;
+        ctx.globalAlpha *= strike == null ? 1 : clamp(p * 3);
         ctx.fillText(old_price, 0, oy);
-        ctx.strokeStyle = "#55534E"; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(-ow / 2 - 4 * u, oy); ctx.lineTo(ow / 2 + 4 * u, oy); ctx.stroke();
+        const q = strike ?? 1;
+        ctx.strokeStyle = strike == null ? "#55534E" : "#D7263D"; ctx.lineWidth = (strike == null ? 3 : 5) * u;
+        ctx.beginPath(); ctx.moveTo(-ow / 2 - 4 * u, oy); ctx.lineTo(-ow / 2 - 4 * u + (ow + 8 * u) * q, oy); ctx.stroke();
+        ctx.restore();
       }
-      ctx.restore();
+      if (s > 0.001) {
+        ctx.save(); ctx.translate(px, py); if (pose?.rot) ctx.rotate(pose.rot); ctx.scale(s, s); if (pose) ctx.globalAlpha *= pose.alpha;
+        ctx.font = `800 ${ps}px ${sc.font}`;
+        ctx.fillStyle = accent; rr(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2); ctx.fill();
+        ctx.fillStyle = "#ffffff"; ctx.textBaseline = "middle"; ctx.fillText(priceTextAt(pf, price, t, tm.price), 0, 2 * u);
+        ctx.restore();
+      }
     }
   }
   if (cta) {
@@ -235,7 +259,7 @@ const ENGINES: Record<string, Engine> = {
       if (m && m.base !== "pop") {
         if (p <= 0) return;
         const q = motionPose(m, p), sz = slots[i].size;
-        drawItem(ctx, it, slots[i].x + q.dx * sz, slots[i].y + q.dy * sz, sz, q.scale + bob, q.alpha, !!sc.options.card, q.rot);
+        drawItem(ctx, it, slots[i].x + q.dx * sz, slots[i].y + q.dy * sz, sz, q.scale + bob, q.alpha, !!sc.options.card, q.rot, q);
         return;
       }
       const sp = m ? motionPose(m, p).scale : (p > 0 ? easeOutBack(p) : 0);
@@ -262,14 +286,25 @@ export function drawPromoFrame(ctx: CanvasRenderingContext2D, w: number, h: numb
   const tm = sceneTiming(sc.engine, sc.items.length, sc.timing, sc.duration);
   const L = resolveLayout(w, h, sc.options.layout);
   const area = itemsArea(w, h, L);
+  const fx = sc.fx;
+  const accent = sc.options.accent || "#F26B1D";
   ctx.save();
+  if (fx?.camera) applyCamera(ctx, w, h, t, tm.end, fx.camera, sc.options.music?.bpm, [...tm.items, ...(sc.texts.price ? [tm.price] : [])]);
   drawBackground(ctx, w, h, t, sc.options.bg || "#F6E7DC");
   const fest = festivalOf(sc.options.festival);
   if (fest) drawFestivalBack(ctx, w, h, t, fest, sc.font);
-  e(ctx, w, h, t, sc, tm, area, L);
+  if (fx?.bg) drawBgFx(ctx, w, h, t, fx.bg, accent);
+  const loopFrom = Math.max(0, ...tm.items) + itemAnimLen(sc.engine);
+  if (fx?.out || fx?.loop) { ctx.save(); applyGroupFx(ctx, w, h, t, area, loopFrom, tm.end, fx.out, fx.loop); e(ctx, w, h, t, sc, tm, area, L); ctx.restore(); }
+  else e(ctx, w, h, t, sc, tm, area, L);
+  if (fx?.loop) drawShine(ctx, t, area, loopFrom, fx.loop);
   if (sc.items.length) boxes?.push({ key: "items", ...area });
   drawTexts(ctx, w, h, t, sharedTextsOf(sc), tm, L, boxes);
   if (fest) drawFestivalFront(ctx, w, h, t, fest);
+  if (fx?.deco.length) drawDeco(ctx, w, h, t, fx.deco, {
+    area, firstItem: tm.items.length ? Math.min(...tm.items) : 0.3, priceAt: sc.texts.price ? tm.price : null,
+    pricePt: sc.texts.price ? { x: L.price.x * w, y: L.price.y * h } : null, accent, font: sc.font, badge: fx.badge,
+  });
   ctx.restore();
 }
 
@@ -288,8 +323,16 @@ export function drawVideoFrame(ctx: CanvasRenderingContext2D, w: number, h: numb
   let i = spans.findIndex((s) => t < s.end);
   if (i < 0) i = spans.length - 1;
   const local = t - spans[i].start;
+  const tr = i > 0 ? scenes[i].fx?.transition ?? null : null;
+  const trLen = transitionLength(tr);
+  if (tr && local < trLen) {   // เปลี่ยนฉากตามท่าที่เลือก (fx.ts)
+    const prev = scenes[i - 1];
+    drawTransition(ctx, w, h, local / trLen, tr, scenes[i].options.accent || "#F26B1D",
+      () => drawPromoFrame(ctx, w, h, sceneLength(prev), prev), () => drawPromoFrame(ctx, w, h, local, scenes[i]));
+    return i;
+  }
   drawPromoFrame(ctx, w, h, local, scenes[i], boxes);
-  if (i > 0 && local < SCENE_FADE) {
+  if (i > 0 && !tr && local < SCENE_FADE) {
     ctx.save(); ctx.globalAlpha = 1 - local / SCENE_FADE;
     const prev = scenes[i - 1];
     drawPromoFrame(ctx, w, h, sceneLength(prev), prev);

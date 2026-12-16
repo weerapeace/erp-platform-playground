@@ -1,6 +1,7 @@
 /**
  * สตูดิโอวิดีโอโปรโมท — ตัวช่วยฝั่ง API (ชื่อตาราง · ตรวจ/ทำความสะอาดข้อมูลก่อนบันทึก)
  */
+import { cleanSceneFx, isCatalogKey } from "./motion-catalog";
 import { PROMO_ASPECTS, PROMO_MAX_ITEMS, PROMO_MAX_SCENES, type PromoItem, type PromoProject, type PromoSceneData } from "./types";
 
 export const PROJECTS = "erp_promo_video_projects";
@@ -95,7 +96,8 @@ function cleanScenes(v: unknown): PromoSceneData[] | null {
       item_ids: Array.isArray(x.item_ids) ? x.item_ids.filter((i): i is string => typeof i === "string").map((i) => i.slice(0, 64)).slice(0, PROMO_MAX_ITEMS) : null,
       duration: secs(x.duration) ?? null,
     };
-    if (typeof x.motion === "string" && /^(c:[0-9a-f-]{36}|[a-z]{2,20})$/.test(x.motion)) sc.motion = x.motion;
+    if (typeof x.motion === "string" && /^(c:[0-9a-f-]{36}|[a-z_]{2,20})$/.test(x.motion)) sc.motion = x.motion;
+    const fx = cleanSceneFx(x.fx); if (fx) sc.fx = fx;
     if (isObj(x.timing)) {
       const t = x.timing; const tm: Record<string, unknown> = {};
       for (const k of ["title", "subtitle", "price", "cta"]) { const s = secs(t[k]); if (s != null) tm[k] = s; }
@@ -149,7 +151,7 @@ export function cleanMotionPatch(b: Record<string, unknown>, creating = false): 
   if ("name_en" in b) patch.name_en = str(b.name_en, 60) || null;
   if ("base" in b || creating) {
     const k = str(b.base, 20);
-    if (!["pop", "bounce", "fade", "rise", "drop", "zoom", "spin", "swing"].includes(k)) return { patch, error: "ท่าตั้งต้นไม่ถูกต้อง" };
+    if (!isCatalogKey(k)) return { patch, error: "ท่าตั้งต้นไม่ถูกต้อง" };
     patch.base = k;
   }
   if ("params" in b) {

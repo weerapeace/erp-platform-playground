@@ -5,8 +5,11 @@
  *   ชุดเทศกาล = สีพื้น/สีเน้น + ลายประดับที่วาดหลังสินค้า (drawFestivalBack) และหน้าสินค้า (drawFestivalFront)
  */
 import type { PromoMotionParams } from "./types";
+import { MOTION_CATALOG, motionDef, type FxSlot } from "./motion-catalog";
 
-export type MotionPose = { scale: number; alpha: number; dx: number; dy: number; rot: number };
+/** (เทมเพลตที่วาดสินค้าเอง ใน template-engines ใช้แค่ scale/alpha/dx/dy/rot — ช่องเสริมด้านล่างไม่มีผลที่นั่น จึงใส่ alpha ไว้ให้ท่าดูนุ่มเสมอ)
+ *  sx/sy = ยืดหดแยกแกน (เยลลี่/พลิก) · reveal = เผยทีละส่วน (ปัด/วงกลม · 0..1) · blur = px ที่ขนาดสินค้า 100 */
+export type MotionPose = { scale: number; alpha: number; dx: number; dy: number; rot: number; sx?: number; sy?: number; reveal?: { kind: "wipe" | "circle"; p: number; dir: number[] }; blur?: number };
 type MotionFn = (p: number, k: { overshoot: number; dir: number[] }) => MotionPose;
 
 const clamp = (x: number, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -32,17 +35,18 @@ const FNS: Record<string, MotionFn> = {
   zoom: (p, k) => ({ scale: 1 + (1 - back(clamp(p), 1.2 * k.overshoot)) * 1.6, alpha: clamp(p * 2), dx: 0, dy: 0, rot: 0 }),
   spin: (p, k) => ({ scale: p > 0 ? back(p, 1.2 * k.overshoot) : 0, alpha: clamp(p * 3), dx: 0, dy: 0, rot: (1 - easeOut(clamp(p))) * -Math.PI * 1.2 }),
   swing: (p, k) => ({ scale: p > 0 ? easeOut(clamp(p * 1.6)) : 0, alpha: clamp(p * 3), dx: 0, dy: 0, rot: Math.sin(p * Math.PI * 3) * (1 - p) * 0.5 * k.overshoot }),
+  /* ท่าเข้าใหม่ 8 ท่า (2026-12-16) */
+  flip: (p) => { const e = easeOut(clamp(p)); return { scale: 1, alpha: clamp(p * 4), dx: 0, dy: 0, rot: 0, sx: Math.max(0.02, Math.abs(Math.cos((1 - e) * Math.PI / 2))), sy: 1 }; },
+  blur: (p) => { const e = easeOut(clamp(p)); return { scale: 1.06 - 0.06 * e, alpha: e, dx: 0, dy: 0, rot: 0, blur: (1 - e) * 14 }; },
+  jelly: (p, k) => { if (p <= 0) return { scale: 0, alpha: 0, dx: 0, dy: 0, rot: 0 }; const w = Math.sin(p * Math.PI * 4) * (1 - p) * 0.35 * k.overshoot; return { scale: easeOut(clamp(p * 2.5)), alpha: clamp(p * 4), dx: 0, dy: 0, rot: 0, sx: 1 + w, sy: 1 - w }; },
+  roll: (p, k) => { const e = back(clamp(p), 0.8 * k.overshoot); return { scale: 1, alpha: clamp(p * 3), dx: k.dir[0] * (1 - e) * 1.6, dy: k.dir[1] * (1 - e) * 1.6, rot: -(1 - easeOut(clamp(p))) * Math.PI * 2 * (k.dir[0] >= 0 ? 1 : -1) }; },
+  wipe: (p, k) => ({ scale: 1, alpha: clamp(p * 2.5), dx: 0, dy: 0, rot: 0, reveal: { kind: "wipe", p: easeOut(clamp(p)), dir: k.dir } }),
+  circle: (p) => ({ scale: 1, alpha: clamp(p * 2.5), dx: 0, dy: 0, rot: 0, reveal: { kind: "circle", p: easeOut(clamp(p)), dir: [0, 0] } }),
+  glitch: (p, k) => { const j = p < 0.75 ? (Math.sin(p * 97) > 0 ? 1 : -1) * (1 - p) * 0.12 * k.overshoot : 0; return { scale: 1, alpha: p <= 0 ? 0 : p < 0.6 ? (Math.sin(p * 61) > -0.3 ? 1 : 0.25) : 1, dx: j, dy: j * 0.3, rot: 0 }; },
+  farfly: (p, k) => { const e = back(clamp(p), 0.9 * k.overshoot); return { scale: 0.08 + 0.92 * e, alpha: clamp(p * 2), dx: 0, dy: -(1 - e) * 0.6, rot: 0 }; },
 };
-export const BASE_MOTIONS: { key: string; name: string; name_en: string; dir?: boolean }[] = [
-  { key: "pop", name: "ป๊อปเด้ง", name_en: "Pop" },
-  { key: "bounce", name: "สปริง", name_en: "Spring" },
-  { key: "fade", name: "จางเข้า", name_en: "Fade in" },
-  { key: "rise", name: "ลอยเข้า", name_en: "Slide in", dir: true },
-  { key: "drop", name: "ตกกระเด้ง", name_en: "Drop" },
-  { key: "zoom", name: "ซูมเข้า", name_en: "Zoom in" },
-  { key: "spin", name: "หมุนเข้า", name_en: "Spin in" },
-  { key: "swing", name: "แกว่ง", name_en: "Swing" },
-];
+/** ท่าเข้าทั้งหมด (ชื่อ/คำอธิบายอยู่ในทะเบียน motion-catalog) */
+export const BASE_MOTIONS: { key: string; name: string; name_en: string; dir?: boolean }[] = MOTION_CATALOG.filter((d) => d.cat === "in").map((d) => ({ key: d.key, name: d.name, name_en: d.name_en, dir: d.dir }));
 export const isBaseMotion = (k: string) => k in FNS;
 
 /** ท่าที่พร้อมใช้ (ตั้งต้น หรือ ที่ผู้ใช้บันทึก) */
@@ -54,6 +58,18 @@ export function resolveMotion(key: string | null | undefined, custom?: Record<st
   }
   return { base: key && isBaseMotion(key) ? key : "pop", speed: 1, overshoot: 1, dir: "up" };
 }
+/** ท่าหมวดอื่น (ท่าออก/วน/ข้อความ/เปลี่ยนฉาก/กล้อง/พื้นหลัง/ของตกแต่ง) ของช่อง slot · ไม่ตรงช่อง/ไม่มี = null */
+export function resolveFx(key: string | null | undefined, slot: FxSlot, custom?: Record<string, { base: string; params: PromoMotionParams }>): ResolvedMotion | null {
+  if (!key) return null;
+  if (key.startsWith("c:")) {
+    const c = custom?.[key.slice(2)];
+    if (!c || motionDef(c.base)?.slot !== slot) return null;
+    return { base: c.base, speed: clamp(c.params.speed ?? 1, 0.4, 2.5), overshoot: clamp(c.params.overshoot ?? 1, 0, 2.5), dir: c.params.dir ?? "up" };
+  }
+  return motionDef(key)?.slot === slot ? { base: key, speed: 1, overshoot: 1, dir: "up" } : null;
+}
+export const dirVec = (d: string) => DIRS[d] ?? DIRS.up;
+
 /** ท่าของสินค้า ณ ความคืบหน้า p (0..1 ของเวลาโผล่ · speed ปรับแล้วข้างนอก) */
 export function motionPose(m: ResolvedMotion, p: number): MotionPose {
   return FNS[m.base](clamp(p), { overshoot: m.overshoot, dir: DIRS[m.dir] ?? DIRS.up });

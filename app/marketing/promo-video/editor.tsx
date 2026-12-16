@@ -27,8 +27,8 @@ import { listBrands, type BrandOption } from "@/app/tasks/data";
 import { listContentAlbums } from "@/components/asset-library/contents/data";
 import { useAuth } from "@/components/auth";
 import { festivalOf, resolveMotion } from "@/lib/promo-video/motions";
-import { motionMapOf } from "@/lib/promo-video/scenes";
-import { CAMPAIGN_MAX_ITEMS, CAMPAIGN_PARTS, TEMPLATE_EXTRA_TEXTS, TEMPLATE_HINT } from "@/lib/promo-video/template-engines";
+import { motionMapOf, resolveSceneFx } from "@/lib/promo-video/scenes";
+import { CAMPAIGN_MAX_ITEMS, CAMPAIGN_PARTS, TEMPLATE_EXTRA_TEXTS, TEMPLATE_HINT, engineUsesMotion } from "@/lib/promo-video/template-engines";
 import {
   ANIM_LEN, ASPECT_SIZE, itemAnimLen, ENGINE_NEEDS_PNG, minSceneDuration, resolveLayout, sceneLength, sceneTiming, unsafeBoxes, videoDuration, videoSpans,
   type BoxKey, type ElementBox, type PromoScene,
@@ -44,6 +44,7 @@ import { ErpPriceBox, FestivalSection, HeadlineAI, MotionSection, MusicRow, erpP
 import { ItemModal, cutoutItem } from "./item-modal";
 import { WholeModelModal } from "./whole-model-modal";
 import { AiDraftModal, type AppliedDraft } from "./ai-draft-modal";
+import type { FxSlot, MotionCat, PromoSceneFx } from "@/lib/promo-video/motion-catalog";
 import { MotionLibraryModal } from "./motion-library-modal";
 import { CheckModal, type PromoCheck } from "./check-panel";
 import { BatchModal } from "./batch-modal";
@@ -91,6 +92,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [batchOpen, setBatchOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [libOpen, setLibOpen] = useState(false);
+  const [libCat, setLibCat] = useState<MotionCat>("in");
   const [cutAll, setCutAll] = useState<string | null>(null);
   const { can } = useAuth();
   useShellCompactRequest();   // ยุบเมนูข้างตอนแต่งวิดีโอ ให้จอกว้าง (ออกจากหน้า = กลับเหมือนเดิม)
@@ -167,6 +169,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     items: itemsOf(sd).map((it) => byId[it.sku_id]).filter(Boolean),
     texts: p?.texts ?? {}, options: p?.options ?? {}, font, timing: sd.timing, duration: sd.duration,
     motion: sd.motion ? resolveMotion(sd.motion, motionMap) : null,
+    fx: resolveSceneFx(sd.fx, motionMap),
   })), [sceneData, tplOf, itemsOf, byId, p?.texts, p?.options, font, motionMap]);
   const spans = useMemo(() => videoSpans(scenes), [scenes]);
   const duration = videoDuration(scenes);
@@ -179,6 +182,15 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   /* ── ฉาก ── */
   const setScenes = (next: PromoSceneData[]) => change({ scenes: next, template_key: next[0]?.template_key ?? p.template_key });
   const patchScene = (i: number, patch: Partial<PromoSceneData>) => setScenes(sceneData.map((s, k) => (k === i ? { ...s, ...patch } : s)));
+  /** ใส่/เอาออกท่าของช่องหนึ่งในฉาก i (key null = เอาออก · ของตกแต่ง = สลับมี/ไม่มี) */
+  const setSceneSlot = (i: number, slot: FxSlot, key: string | null) => {
+    const sd = sceneData[i]; if (!sd) return;
+    if (slot === "motion") { patchScene(i, { motion: key && key !== "pop" ? key : null }); return; }
+    const fx: PromoSceneFx = { ...(sd.fx ?? {}) };
+    if (slot === "deco") { const cur = fx.deco ?? []; const next = key ? (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key].slice(0, 7)) : []; if (next.length) fx.deco = next; else delete fx.deco; }
+    else if (key) fx[slot] = key; else delete fx[slot];
+    patchScene(i, { fx: Object.keys(fx).length ? fx : undefined });
+  };
   const undoScenes = (msg: string, before: PromoSceneData[], selBefore: number) => toast.undo(msg, () => { setScenes(before); setSel(selBefore); });
   const seekScene = (i: number) => { setSel(i); setPlaying(false); setTime((spans[i]?.start ?? 0) + 0.01); };
 
@@ -328,10 +340,12 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     const tplKey = (eng: string) => templates.find((x) => x.engine === eng)?.key ?? templates[0].key;
     const made: PromoSceneData[] = [];
     for (const sc of d.scenes) {
-      if (sc.per_item && items.length > 1) for (const it of items) made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: [it.sku_id], duration: null });
-      else made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: null, duration: null });
+      const mv = { ...(sc.motion && engineUsesMotion(sc.template) ? { motion: sc.motion } : {}), ...(sc.fx ? { fx: sc.fx } : {}) };   // ท่าที่ AI เลือก
+      if (sc.per_item && items.length > 1) for (const it of items) made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: [it.sku_id], duration: null, ...mv });
+      else made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: null, duration: null, ...mv });
     }
     const sc = made.slice(0, PROMO_MAX_SCENES);
+    if (sc[0]?.fx?.transition) { const { transition: _t, ...rest } = sc[0].fx; void _t; sc[0] = { ...sc[0], fx: Object.keys(rest).length ? rest : undefined }; }
     const fp = festivalOf(d.festival);
     change({
       name: d.name || p.name, texts: { ...p.texts, ...d.texts }, aspect: d.aspect ?? p.aspect, items, scenes: sc, template_key: sc[0]?.template_key ?? p.template_key,
@@ -583,7 +597,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
           <Icon name="info-circle" className="mt-0.5 shrink-0" /> <span>{t(...TEMPLATE_HINT[curScene.engine])}</span>
         </div>
       )}
-      {curData && <MotionSection value={curData.motion} engine={curScene?.engine ?? "pop"} custom={motions} canEdit={canEdit} onChange={(k) => patchScene(cur, { motion: k })} onManage={() => setLibOpen(true)} />}
+      {curData && <MotionSection value={curData} engine={curScene?.engine ?? "pop"} custom={motions} canEdit={canEdit}
+        onOpen={(c) => { setLibCat(c); setLibOpen(true); }} onClear={(slot, k) => setSceneSlot(cur, slot, slot === "deco" ? k : null)} />}
       <div className={`${card} space-y-2 p-3`}>
         <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t("ข้อความ (ทุกฉาก)", "Text (all scenes)")}</div>
         {field("title", t("หัวข้อ", "Headline"), t("ลดแรง 12.12", "12.12 big sale"))}
@@ -633,7 +648,9 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     <WholeModelModal open={wholeOpen} onClose={() => setWholeOpen(false)} room={PROMO_MAX_ITEMS - p.items.length} haveIds={p.items.map((i) => i.sku_id)}
       onAdd={(skus) => { const before = p.items; addSkus(skus); toast.undo(t(`ใส่ทั้งรุ่นแล้ว ${skus.length} ชิ้น`, `Added ${skus.length} from the model`), () => change({ items: before })); }} />
     <AiDraftModal open={aiOpen} onClose={() => setAiOpen(false)} brands={brands} defaultBrandId={brandId} initialPrompt={aiPrompt} onApply={applyDraft} />
-    <MotionLibraryModal open={libOpen} onClose={() => setLibOpen(false)} items={scenes[cur]?.items ?? []} font={font} aspect={p.aspect} canEdit={canEdit} onChanged={setMotions} />
+    <MotionLibraryModal open={libOpen} onClose={() => setLibOpen(false)} items={scenes[cur]?.items ?? []} font={font} aspect={p.aspect} canEdit={canEdit} onChanged={setMotions}
+      startCat={libCat} value={curData ?? undefined} texts={scenes[cur]?.texts} options={scenes[cur]?.options}
+      onApply={(d, key) => setSceneSlot(cur, d.slot, key)} />
     <CheckModal open={checkOpen} onClose={() => setCheckOpen(false)} checks={checks} scenes={scenes} aspect={p.aspect} texts={p.texts} aiItems={aiItems} brandId={brandId} />
     {historyOpen && <RecordHistoryDrawer target={{ entityType: "erp_promo_video_projects", entityId: p.id, title: p.name }} onClose={() => setHistoryOpen(false)} />}
     {batchOpen && <BatchModal open onClose={() => setBatchOpen(false)} project={p} templates={templates} font={font} motions={motionMap} sizes={p.options.sizes ?? [p.aspect]} albumId={p.album_id} albumName={albumName} />}
