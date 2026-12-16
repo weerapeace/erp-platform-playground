@@ -23,7 +23,7 @@ import { WorkStage, useFillHeight, useWorkStage, type WorkStageState } from "@/c
 import { useMediaQuery } from "@/lib/use-media-query";
 import {
   BAG_COLORS, MAX_RESULTS, type LayResult, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, layPieces, joinNotes, isLining, layerNotes, suggestSplit, applyM, flattenSewBox, resolvePins, resolveRegions, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
-  type LayBag, type LayItem, type LayPiece, type LaySettings, type LaySplit, type Placed,
+  type LayBag, type LayGroup, type LayItem, type LayPiece, type LaySettings, type LaySplit, type Placed,
 } from "@/lib/fabric-lay";
 import { SplitModal } from "./split-modal";
 import { ScrollTabs } from "@/components/scroll-tabs";
@@ -39,6 +39,7 @@ import { AiCopyModal } from "./ai-copy-modal";
 import { MockupModal, type MockPage } from "./mockup-modal";
 import { Bag3dModal, type Bag3dBuild } from "./bag3d-modal";
 import { ModelPanel, PlainPanel } from "./customer-panels";
+import { FillCapsules } from "./fill-editor";
 import { bagParts, type PieceLook } from "./bag3d-build";
 import { joinedTexture, pieceTexture, renderMockup, type MockFill } from "./mockup";
 import { loadMockExtra } from "./mockup-layers";
@@ -186,6 +187,14 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     return m;
   }, [doc?.bags, patterns, W, H]);
 
+  /** วางชิ้นที่ขาด 1 ชิ้น ณ จุดที่ปล่อย (ลากจากรายการ "ยังไม่วาง" ตอนเต็มจอ) · จุด = กลางชิ้น */
+  const placeAt = (bag: LayBag, m: { piece: LayPiece; copy: number }, c: Pt) => {
+    if (!doc) return;
+    const L = pieceLocal(m.piece, true);
+    const it = newItem(bag.key, m.piece, m.copy, [Math.min(Math.max(0, c[0] - L.w / 2), Math.max(0, W - L.w)), Math.min(Math.max(0, c[1] - L.h / 2), Math.max(0, H - L.h))]);
+    apply((d) => ({ ...d, items: [...d.items, it] }));
+    setSel(it.id);
+  };
   /** วางชิ้นที่ยังขาดของใบนี้ (หรือชิ้นเดียว) ลงที่ว่างบนผ้า */
   const placeMissing = (bag: LayBag, only?: { piece: LayPiece; copy: number }) => {
     if (!doc) return;
@@ -514,6 +523,29 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   // ── ลากบนกระดาน ──
   const svgRef = useRef<SVGSVGElement>(null);
   const fsStage = useFullscreenStage("fabric_lay_board_fullscreen", { phoneAlways: false });
+  /** เต็มจอ (แบบ A · เจ้าของเลือก 2026-12-16): 3D ซ้าย (เปิด/ปิด จำต่อคน) · รายการ "ยังไม่วาง" + แผงชิ้น ติดขวา */
+  const [fs3d, setFs3d] = useUserPref<boolean>("fabric_lay_fs_3d", true, (r) => (typeof r === "boolean" ? r : null));
+  /** แถบคีย์ลัด: โชว์ครั้งแรก กด × แล้วย่อเป็นปุ่ม ? (จำต่อคน) */
+  const [hintOpen, setHintOpen] = useUserPref<boolean>("fabric_lay_hint_open", true, (r) => (typeof r === "boolean" ? r : null));
+  /** ลากชิ้นจากรายการ "ยังไม่วาง" ลงผ้า (ตอนเต็มจอ) */
+  const [trayDrag, setTrayDrag] = useState<{ x: number; y: number; label: string } | null>(null);
+  const startTrayDrag = (bag: LayBag, m: { piece: LayPiece; copy: number }, label: string) => (e: React.PointerEvent) => {
+    if (!editable || e.button !== 0) return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY; let moved = false;
+    const move = (ev: PointerEvent) => { if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return; moved = true; setTrayDrag({ x: ev.clientX, y: ev.clientY, label }); };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      setTrayDrag(null);
+      if (!moved) { placeMissing(bag, m); return; }   // กดเฉย ๆ = วางที่ว่างให้เอง
+      const svg = svgRef.current, ctm = svg?.getScreenCTM(), box = svg?.getBoundingClientRect();
+      if (!svg || !ctm || !box || ev.clientX < box.left || ev.clientX > box.right || ev.clientY < box.top || ev.clientY > box.bottom) return;
+      const p = svg.createSVGPoint(); p.x = ev.clientX; p.y = ev.clientY;
+      const q = p.matrixTransform(ctm.inverse());
+      placeAt(bag, m, [q.x, q.y]);
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  };
   const miniPlaced = useDeferredValue(placed);   // ภาพย่อในแผนที่ย่อ — วาดทีหลังกระดานหลัก ไม่หน่วงตอนลาก
   const drag = useRef<{ id: string; dx: number; dy: number; moved: boolean } | null>(null);
   const toCm = (e: React.PointerEvent): Pt | null => {
@@ -613,6 +645,21 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const selBag0 = selPlaced?.bag.key ?? null;
   const [plainFocus, setPlainFocus] = useState<{ id: string; n: number } | null>(null);
   useEffect(() => { if (selBag0) setCurBag(selBag0); }, [selBag0]);
+
+  /** เต็มจอบนจอกว้าง = แบบ A (แถบข้าง) */
+  const fsDock = fsStage.on && wide;
+  const trayItems = (status ?? []).flatMap((st) => st.missing.filter((m) => inLayer(m.piece)).map((m) => ({ bag: st.bag, m, label: `${m.piece.name}${m.piece.count > 1 ? ` ${m.copy + 1}` : ""}` })));
+  /** ส่วนเสริมของแผงชิ้น: ตัดต่อ + ชิ้นนี้ทำจาก (เปลี่ยนแล้วย้อนกลับได้ด้วยปุ่มย้อนของหน้า) */
+  const panelExtra = (sp: NonNullable<typeof selPlaced>) => {
+    const pid = sp.piece.joinOf ?? sp.piece.id;
+    const base0 = bagPieces(sp.bag, patterns).find((x) => x.id === pid) ?? sp.piece;
+    return {
+      tooBig: !!tooBig.get(sp.bag.key)?.some((x) => x.id === sp.piece.id),
+      onSplit: () => setSplitPop({ bag: sp.bag.key, piece: pid }),
+      fill: fillOf(sp.bag, base0, gOf(sp.bag)), groups: gOf(sp.bag),
+      onFill: (f: LayFill) => updateBag(sp.bag.key, { fills: { ...(sp.bag.fills ?? {}), [pid]: f } }, f.kind === "plain" ? t(`${base0.name} = สีพื้น (ไม่ต้องวางบนผ้า)`, `${base0.name} = plain colour (not laid on fabric)`) : t(`เปลี่ยนวัสดุของ ${base0.name} แล้ว`, `Changed ${base0.name}'s material`)),
+    };
+  };
 
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={() => void load()} /></div>;
   if (!plan || !doc) return <div className="p-6"><LoadingState /></div>;
@@ -804,6 +851,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 </span>
                 {/* ซูม/พอดีจอ/ขนาดจริง/มือจับ = แถบของพื้นที่งานกลาง (มุมซ้ายล่างของผ้า) */}
                 <span className="ml-auto flex items-center gap-1.5">
+                  {fsStage.on && wide && <button type="button" aria-pressed={fs3d} onClick={() => setFs3d(!fs3d)} title={t("โชว์/ซ่อน โมเดล 3D ด้านซ้าย", "Show/hide the 3D model on the left")} className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 ${fs3d ? "border-indigo-400 text-white" : "border-slate-600 hover:text-white"}`}><Icon value="i:cube" size={14} /> 3D</button>}
                   <button type="button" onClick={fsStage.toggle} className="hover:text-white">{fsStage.on ? t("ออกจากเต็มจอ", "Exit full screen") : t("เต็มจอ", "Full screen")}</button>
                 </span>
               </div>
@@ -817,8 +865,14 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                   ]} />
                 </div>
               )}
+              <div className="flex min-h-0 flex-1">
+              {fsDock && fs3d && curB && (
+                <div className="mb-4 ml-3 mt-2 flex w-[30%] max-w-[420px] shrink-0 flex-col overflow-hidden rounded-lg bg-white">
+                  <ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} />
+                </div>
+              )}
               {/* พื้นที่ผ้า (ขอบเว้นรอบ) */}
-              <div ref={areaRef} className="relative mx-3 mb-4 mt-2 min-h-[360px] flex-1 overflow-hidden rounded-lg md:mx-10 md:mb-7">
+              <div ref={areaRef} className={`relative mb-4 mt-2 min-h-[360px] min-w-0 flex-1 overflow-hidden rounded-lg ${fsDock ? "mx-3" : "mx-3 md:mx-10 md:mb-7"}`}>
                 {eyedrop && (
                   <div className="absolute inset-0 z-30 cursor-crosshair rounded-lg ring-4 ring-rose-400/70" onClick={(e) => void pickFabricColor(e)} role="button" aria-label={t("กดบนผ้าเพื่อดูดสี", "Tap the fabric to pick a colour")}>
                     <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-rose-600 px-3 py-1 text-xs text-white shadow">{t("กดบนผ้าตรงสีที่ต้องการ · Esc = ยกเลิก", "Tap the fabric on the colour you want · Esc = cancel")}</div>
@@ -882,20 +936,58 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 {splitPop && (() => { const sb = doc.bags.find((x) => x.key === splitPop.bag); const sp = sb ? bagPieces(sb, patterns).find((x) => x.id === splitPop.piece) ?? null : null;
                   return <SplitModal open piece={sp} current={sb?.splits?.[splitPop.piece] ?? null} W={W} H={H} onClose={() => setSplitPop(null)}
                     onApply={(s2) => setPieceSplit(splitPop.bag, splitPop.piece, s2)} onMerge={() => setPieceSplit(splitPop.bag, splitPop.piece, null)} />; })()}
-                {/* แผงตั้งค่าชิ้น — กล่องลอย ลากย้ายได้ */}
-                {selPlaced && (
+                {/* แผงตั้งค่าชิ้น — กล่องลอย ลากย้ายได้ (เต็มจอ = ติดขวาแทน) */}
+                {selPlaced && !fsDock && (
                   <PiecePanel key={selPlaced.item.id} p={selPlaced} letter={letters.get(selPlaced.item.id) ?? ""} editable={editable} W={W} H={H} pos={panelPos} onDragStart={dragPanel}
                     onClose={() => setSel(null)} onSetRot={(r) => setItem(selPlaced.item.id, { rot: normRot(r) })} onRotate={rotate} onFlip={flip} onLock={toggleLock}
                     onPos={(x, y) => setItem(selPlaced.item.id, { x, y })} onNote={(n) => setItem(selPlaced.item.id, { note: n || undefined })}
                     canUndo={past.current.length > 0} onUndo={undo} onRemove={() => removeItem(selPlaced.item.id)}
-                    tooBig={!!tooBig.get(selPlaced.bag.key)?.some((x) => x.id === selPlaced.piece.id)} onSplit={() => setSplitPop({ bag: selPlaced.bag.key, piece: selPlaced.piece.joinOf ?? selPlaced.piece.id })} />
+                    {...panelExtra(selPlaced)} />
                 )}
                 {/* คำแนะนำ — อยู่เหนือแถบซูมของพื้นที่งาน (มุมซ้ายล่าง) */}
-                <div className="pointer-events-none absolute bottom-12 left-3 z-10 max-w-[calc(100%-1.5rem)] rounded-md bg-slate-900/60 px-2 py-1 text-[11px] text-white">
-                  <span className="hidden md:inline">{t("R หมุน 90° · M พลิก · Delete เอาออก · Ctrl+ลูกกลิ้ง ซูม · Space ค้าง/ปุ่มกลางเมาส์ ลากเลื่อน", "R rotate 90° · M flip · Delete remove · Ctrl+wheel zoom · hold Space / middle mouse to pan")}</span>
-                  <span className="md:hidden">{t("แตะชิ้นเพื่อเลือก แล้วลากด้วยนิ้ว · ถ่าง 2 นิ้ว = ซูม/เลื่อน", "Tap a piece, then drag · pinch to zoom/pan")}</span>
-                </div>
+                {hintOpen ? (
+                  <div className="absolute bottom-12 left-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-md bg-slate-900/60 px-2 py-1 text-[11px] text-white">
+                    <span className="hidden md:inline">{t("R หมุน 90° · M พลิก · Delete เอาออก · Ctrl+ลูกกลิ้ง ซูม · Space ค้าง/ปุ่มกลางเมาส์ ลากเลื่อน", "R rotate 90° · M flip · Delete remove · Ctrl+wheel zoom · hold Space / middle mouse to pan")}</span>
+                    <span className="md:hidden">{t("แตะชิ้นเพื่อเลือก แล้วลากด้วยนิ้ว · ถ่าง 2 นิ้ว = ซูม/เลื่อน", "Tap a piece, then drag · pinch to zoom/pan")}</span>
+                    <button type="button" onClick={() => setHintOpen(false)} aria-label={t("ซ่อนคำแนะนำ", "Hide tips")} className="rounded px-1 hover:bg-white/20">×</button>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => setHintOpen(true)} aria-label={t("คีย์ลัด", "Shortcuts")} title={t("คีย์ลัด", "Shortcuts")} className="absolute bottom-12 left-3 z-10 h-6 w-6 rounded-full bg-slate-900/60 text-xs text-white hover:bg-slate-900/80">?</button>
+                )}
               </div>
+              {fsDock && (
+                <div className="mb-4 mr-3 mt-2 flex w-[240px] shrink-0 flex-col gap-2 overflow-y-auto">
+                  {editable && (
+                    <div className="rounded-lg bg-white p-2 text-slate-800">
+                      <div className="flex items-center gap-1 text-xs font-semibold">{t("ยังไม่วาง", "Not placed")} <span className="text-slate-400">{trayItems.length}</span></div>
+                      {trayItems.length === 0
+                        ? <div className="mt-1 text-[11px] text-emerald-700">{t("วางครบทุกชิ้นแล้ว", "Every piece is placed")}</div>
+                        : <>
+                            <div className="mt-1.5 flex flex-col gap-1">
+                              {trayItems.slice(0, 40).map(({ bag, m, label }) => (
+                                <button key={`${bag.key}:${m.piece.id}#${m.copy}`} type="button" onPointerDown={startTrayDrag(bag, m, label)} title={t("ลากลงผ้า หรือกดให้วางที่ว่าง", "Drag onto the fabric, or tap to place in a free spot")}
+                                  className="flex cursor-grab touch-none items-center gap-1.5 rounded-md border border-dashed border-slate-300 bg-white px-2 py-1 text-left text-xs hover:bg-slate-50 active:cursor-grabbing">
+                                  <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: bag.color }} />
+                                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                                  {doc.bags.length > 1 && <span className="shrink-0 text-[10px] text-slate-400">{bag.label}</span>}
+                                </button>
+                              ))}
+                            </div>
+                            <button type="button" onClick={() => { const n = placeAllMissing(); if (n) toast.success(t(`วางให้แล้ว ${n} ชิ้น`, `Placed ${n} pieces`)); }} className="mt-1.5 w-full rounded-md bg-indigo-50 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">{t("วางที่ขาดทั้งหมด", "Place all missing")}</button>
+                          </>}
+                    </div>
+                  )}
+                  {selPlaced
+                    ? <PiecePanel key={selPlaced.item.id} docked p={selPlaced} letter={letters.get(selPlaced.item.id) ?? ""} editable={editable} W={W} H={H} pos={panelPos} onDragStart={dragPanel}
+                        onClose={() => setSel(null)} onSetRot={(r) => setItem(selPlaced.item.id, { rot: normRot(r) })} onRotate={rotate} onFlip={flip} onLock={toggleLock}
+                        onPos={(x, y) => setItem(selPlaced.item.id, { x, y })} onNote={(n) => setItem(selPlaced.item.id, { note: n || undefined })}
+                        canUndo={past.current.length > 0} onUndo={undo} onRemove={() => removeItem(selPlaced.item.id)}
+                        {...panelExtra(selPlaced)} />
+                    : <div className="rounded-lg bg-white/10 p-2 text-[11px] text-slate-300">{t("กดชิ้นบนผ้าเพื่อตั้งค่า", "Tap a piece on the fabric to edit it")}</div>}
+                </div>
+              )}
+              </div>
+              {trayDrag && <div className="pointer-events-none fixed z-[100] -translate-x-1/2 -translate-y-1/2 rounded-md border border-indigo-400 bg-white px-2 py-1 text-xs text-slate-800 shadow-lg" style={{ left: trayDrag.x, top: trayDrag.y }}>{trayDrag.label}</div>}
             </div>
           </FullscreenStage>
 
@@ -971,7 +1063,9 @@ function LayStage({ opts, children, ...rest }: { opts: Parameters<typeof useWork
 }
 
 /** แผงตั้งค่าชิ้นที่เลือก — กล่องลอยบนผ้า ลากหัวแผงเพื่อย้าย (ตามดีไซน์รูป 1) */
-function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSetRot, onRotate, onFlip, onLock, onPos, onNote, canUndo, onUndo, onRemove, tooBig, onSplit }: {
+function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSetRot, onRotate, onFlip, onLock, onPos, onNote, canUndo, onUndo, onRemove, tooBig, onSplit, docked, fill, groups, onFill }: {
+  /** ติดในแถบขวา (เต็มจอ) แทนกล่องลอย */ docked?: boolean;
+  /** ชิ้นนี้ทำจาก (ผ้าลาย / สีพื้น / กลุ่มวัสดุ) */ fill?: LayFill; groups?: LayGroup[]; onFill?: (f: LayFill) => void;
   p: ReturnType<typeof placeAll>[number]; letter: string; editable: boolean; W: number; H: number; pos: { r: number; t: number };
   onDragStart: (e: React.PointerEvent) => void; onClose: () => void; onSetRot: (r: number) => void; onRotate: (d: number) => void; onFlip: () => void; onLock: () => void;
   onPos: (x: number, y: number) => void; onNote: (n: string) => void; canUndo: boolean; onUndo: () => void; onRemove: () => void;
@@ -981,6 +1075,7 @@ function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSe
   const [note, setNote] = useState(p.item.note ?? "");
   const [rot, setRot] = useState(String(p.item.rot));
   const [fine, setFine] = useState(false);
+  const [more, setMore] = useState(!!p.item.note || !!p.piece.joinOf);   // ปุ่มที่ใช้น้อย พับไว้ (มีโน้ต/ตัดต่อแล้ว = เปิดให้เห็น)
   useEffect(() => setRot(String(p.item.rot)), [p.item.rot]);
   const sew = polyBoxOf(p.local.sew);
   const locked = !!p.item.locked, can = editable && !locked;
@@ -988,10 +1083,10 @@ function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSe
   const onBtn = "rounded-md border border-indigo-600 bg-indigo-50 py-1.5 text-xs font-semibold text-indigo-600 disabled:opacity-40";
   const small = "h-7 rounded-md border border-slate-200 px-2 text-[11px] hover:bg-slate-50 disabled:opacity-40";
   return (
-    <div className="absolute z-20 flex w-[236px] max-w-[calc(100%-1rem)] flex-col gap-2 rounded-xl bg-white p-2.5 text-slate-800 shadow-[0_8px_24px_rgba(15,23,42,0.35)]"
-      style={{ right: pos.r, top: pos.t }} onPointerDown={(e) => e.stopPropagation()}>
-      <div onPointerDown={onDragStart} title={t("ลากเพื่อย้ายแผง", "Drag to move")} className="flex cursor-grab touch-none select-none items-center gap-1.5 active:cursor-grabbing">
-        <Icon value="i:grip-vertical" size={14} className="text-slate-400" />
+    <div className={docked ? "flex flex-col gap-2 rounded-lg bg-white p-2.5 text-slate-800" : "absolute z-20 flex w-[236px] max-w-[calc(100%-1rem)] flex-col gap-2 rounded-xl bg-white p-2.5 text-slate-800 shadow-[0_8px_24px_rgba(15,23,42,0.35)]"}
+      style={docked ? undefined : { right: pos.r, top: pos.t }} onPointerDown={(e) => e.stopPropagation()}>
+      <div onPointerDown={docked ? undefined : onDragStart} title={docked ? undefined : t("ลากเพื่อย้ายแผง", "Drag to move")} className={`flex select-none items-center gap-1.5 ${docked ? "" : "cursor-grab touch-none active:cursor-grabbing"}`}>
+        {!docked && <Icon value="i:grip-vertical" size={14} className="text-slate-400" />}
         <b className="text-sm">{t("ชิ้น", "Piece")} {letter}</b>
         <span className="min-w-0 truncate text-xs text-slate-500" title={`${p.bag.label} · ${partLabel(p.piece.part)}${p.piece.count > 1 ? ` · ชิ้นที่ ${p.item.copy + 1}/${p.piece.count}` : ""}`}>{p.piece.name}</span>
         <button type="button" onClick={onClose} aria-label={t("ปิด", "Close")} className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200">×</button>
@@ -1005,23 +1100,35 @@ function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSe
         <div className="grid grid-cols-4 gap-1">
           {[0, 90, 180, 270].map((d) => <button key={d} type="button" disabled={locked} onClick={() => onSetRot(d)} className={normRot(p.item.rot) === d ? onBtn : btn}>{d}°</button>)}
         </div>
-        <div className="grid grid-cols-2 gap-1">
-          <button type="button" disabled={locked} onClick={onFlip} className={p.item.flip ? onBtn : btn}>{t("พลิก (M)", "Flip (M)")}</button>
-          <button type="button" onClick={onLock} className={locked ? onBtn : btn}>{locked ? t("ปลดล็อก", "Unlock") : t("ล็อกชิ้น", "Lock")}</button>
-        </div>
-        {onSplit && (p.piece.joinOf
-          ? <button type="button" disabled={locked} onClick={onSplit} className={`${btn} inline-flex items-center justify-center gap-1`}><Icon value="i:scissors" size={13} />{t(`ส่วน ${(p.piece.joinIdx ?? 0) + 1}/${p.piece.joinN} · แก้จุดตัด / รวมกลับ`, `Part ${(p.piece.joinIdx ?? 0) + 1}/${p.piece.joinN} · edit cut / merge`)}</button>
-          : <button type="button" disabled={locked} onClick={onSplit} className={`${tooBig ? "rounded-md border border-amber-300 bg-amber-50 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-40" : btn} inline-flex items-center justify-center gap-1`}
-              title={t("แบ่งชิ้นไว้วางบนผ้าเฉพาะแผนนี้ (ต่อผ้า) — แบบตัดจริงไม่เปลี่ยน", "Split the piece for this plan only (join fabric) — the pattern is unchanged")}>
-              <Icon value="i:scissors" size={13} />{tooBig ? t("ยาวเกินผ้า · ตัดต่อ", "Too long · split to join") : t("ตัดต่อ (เฉพาะแผนนี้)", "Split to join (this plan)")}</button>)}
+        <button type="button" disabled={locked} onClick={onFlip} className={p.item.flip ? onBtn : btn}>{t("พลิก (M)", "Flip (M)")}</button>
+        {tooBig && onSplit && !p.piece.joinOf && (
+          <button type="button" disabled={locked} onClick={onSplit} className="inline-flex items-center justify-center gap-1 rounded-md border border-amber-300 bg-amber-50 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-40"><Icon value="i:scissors" size={13} />{t("ยาวเกินผ้า · ตัดต่อ", "Too long · split to join")}</button>
+        )}
       </>}
-      <input disabled={!editable} value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== (p.item.note ?? "") && onNote(note.trim())} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        placeholder={t("โน้ตชิ้นนี้…", "Note for this piece…")} title={t("โน้ตไปอยู่ในคำอธิบาย JPEG", "The note goes into the JPEG description")} className="h-8 w-full rounded-md border border-slate-300 px-2 text-xs placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none" />
-      {editable && <>
-        <div className="flex gap-1">
+      {fill && onFill && groups && (
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] text-slate-500">{t("ชิ้นนี้ทำจาก", "Made from")}</span>
+          <FillCapsules value={fill} groups={groups} ro={!editable || locked} onChange={onFill} />
+        </div>
+      )}
+      <button type="button" onClick={() => setMore((v) => !v)} aria-expanded={more} className="text-left text-[11px] text-slate-500 hover:text-slate-800">{more ? "▾" : "▸"} {t("เพิ่มเติม (ล็อก · ตัดต่อ · โน้ต · เอาออก)", "More (lock · split · note · remove)")}</button>
+      {more && <>
+        {editable && <>
+          <button type="button" onClick={onLock} className={locked ? onBtn : btn}>{locked ? t("ปลดล็อก", "Unlock") : t("ล็อกชิ้น", "Lock")}</button>
+          {onSplit && (p.piece.joinOf
+            ? <button type="button" disabled={locked} onClick={onSplit} className={`${btn} inline-flex items-center justify-center gap-1`}><Icon value="i:scissors" size={13} />{t(`ส่วน ${(p.piece.joinIdx ?? 0) + 1}/${p.piece.joinN} · แก้จุดตัด / รวมกลับ`, `Part ${(p.piece.joinIdx ?? 0) + 1}/${p.piece.joinN} · edit cut / merge`)}</button>
+            : !tooBig && <button type="button" disabled={locked} onClick={onSplit} className={`${btn} inline-flex items-center justify-center gap-1`}
+                title={t("แบ่งชิ้นไว้วางบนผ้าเฉพาะแผนนี้ (ต่อผ้า) — แบบตัดจริงไม่เปลี่ยน", "Split the piece for this plan only (join fabric) — the pattern is unchanged")}>
+                <Icon value="i:scissors" size={13} />{t("ตัดต่อ (เฉพาะแผนนี้)", "Split to join (this plan)")}</button>)}
+        </>}
+        <input disabled={!editable} value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== (p.item.note ?? "") && onNote(note.trim())} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          placeholder={t("โน้ตชิ้นนี้…", "Note for this piece…")} title={t("โน้ตไปอยู่ในคำอธิบาย JPEG", "The note goes into the JPEG description")} className="h-8 w-full rounded-md border border-slate-300 px-2 text-xs placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none" />
+        {editable && <div className="flex gap-1">
           <button type="button" disabled={!canUndo} onClick={onUndo} className={`${btn} flex-1`}>{t("ย้อนกลับ", "Undo")}</button>
           <button type="button" disabled={locked} onClick={onRemove} className="flex-1 rounded-md border border-red-200 bg-red-50 py-1.5 text-xs text-red-700 hover:bg-red-100 disabled:opacity-40">{t("เอาออก", "Remove")}</button>
-        </div>
+        </div>}
+      </>}
+      {editable && <>
         {/* ปรับละเอียด (ของเดิม — พับไว้ ไม่ให้แผงรก) */}
         <button type="button" onClick={() => setFine((v) => !v)} aria-expanded={fine} className="text-left text-[11px] text-slate-500 hover:text-slate-800">{fine ? "▾" : "▸"} ปรับละเอียด (องศา · ชิดขอบ)</button>
         {fine && (
