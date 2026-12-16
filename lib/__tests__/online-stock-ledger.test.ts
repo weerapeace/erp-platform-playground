@@ -42,14 +42,42 @@ describe("planReturns", () => {
   });
 });
 
+describe("ตัดราย SKU (รอบก่อนพังกลางใบ / จับคู่ใหม่)", () => {
+  const o = (id: string): ShipOrder => ({ id, order_no: id, status: "shipped", source: "shopee_api", stock_deducted: false, ordered_at: "2026-12-10T00:00:00Z", packed_at: null });
+  const it2 = (order_id: string, sku_id: string | null, qty: number): ShipItem => ({ order_id, sku_id, qty, code: sku_id });
+  const FROM2 = "2026-12-01T00:00:00Z";
+  it("ตัดต่อเฉพาะ SKU ที่ยังไม่ตัด", () => {
+    const p = planShipDeductions([o("A")], [it2("A", "s1", 1), it2("A", "s2", 2)], new Set(), new Set(["s1", "s2"]), FROM2, new Set(), new Map([["A", new Set(["s1"])]]));
+    expect(p.lines.map((l) => [l.sku_id, l.qty])).toEqual([["s2", 2]]);
+  });
+  it("ตัดครบแล้ว = ไม่มีอะไรตัด", () => {
+    const p = planShipDeductions([o("A")], [it2("A", "s1", 1)], new Set(), new Set(["s1"]), FROM2, new Set(), new Map([["A", new Set(["s1"])]]));
+    expect(p.lines).toEqual([]);
+  });
+  it("SKU ที่ตัดไปแล้วหายจากใบ (จับคู่ใหม่) = ข้ามทั้งใบ", () => {
+    const p = planShipDeductions([o("A")], [it2("A", "s9", 1)], new Set(), new Set(["s9"]), FROM2, new Set(), new Map([["A", new Set(["s1"])]]));
+    expect(p.lines).toEqual([]);
+    expect(p.skipped[0].reason).toContain("จับคู่ SKU เปลี่ยน");
+  });
+  it("SKU ซ้ำในใบเดียวกันรวมเป็นบรรทัดเดียว", () => {
+    const p = planShipDeductions([o("A")], [it2("A", "s1", 1), it2("A", "s1", 2)], new Set(), new Set(["s1"]), FROM2);
+    expect(p.lines.map((l) => [l.sku_id, l.qty])).toEqual([["s1", 3]]);
+  });
+  it("ทางเดิมตัดแล้ว (done) = ข้ามทั้งใบ", () => {
+    expect(planShipDeductions([o("A")], [it2("A", "s1", 1)], new Set(["A"]), new Set(["s1"]), FROM2).lines).toEqual([]);
+  });
+});
+
 describe("ค่าตั้ง + ออเดอร์ค้าง", () => {
   it("เปิดได้ต้องมีเวลาเริ่ม", () => {
     expect(normalizeLedgerSettings({ enabled: true }).enabled).toBe(false);
     expect(normalizeLedgerSettings({ enabled: true, from: FROM, inflight: ["a", 1] })).toMatchObject({ enabled: true, inflight: ["a"], returns: true });
   });
-  it("ค้างตอนเปิด = ยังไม่แพ็ก ยังไม่ส่ง ไม่ใช่เมล", () => {
+  it("ค้างตอนเปิด = ยังไม่ส่ง (รวมแพ็กแล้ว) ไม่ใช่เมล", () => {
     expect(isInflightAtEnable({ status: "new", source: "shopee_api", packed_at: null })).toBe(true);
-    expect(isInflightAtEnable({ status: "packed", source: "shopee_api", packed_at: "x" })).toBe(false);
+    // แพ็กแล้ว = ของยังอยู่ในยอดคลัง (ยอดตั้งต้น = ยอดร้าน + รอส่งรวมแพ็กแล้ว) → ต้องตัดตอนส่ง
+    expect(isInflightAtEnable({ status: "packed", source: "shopee_api", packed_at: "x" })).toBe(true);
+    expect(isInflightAtEnable({ status: "shipped", source: "shopee_api", packed_at: "x" })).toBe(false);
     expect(isInflightAtEnable({ status: "new", source: "email", packed_at: null })).toBe(false);
     expect(leftShelfAfter({ id: "z", ordered_at: null, packed_at: null }, Date.parse(FROM), new Set())).toBe(false);
   });

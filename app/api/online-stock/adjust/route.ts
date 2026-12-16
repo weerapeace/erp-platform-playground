@@ -60,7 +60,12 @@ export async function POST(request: NextRequest) {
         if (!lines.length) return NextResponse.json({ error: "ยังไม่มีรายการ" }, { status: 400 });
         return NextResponse.json(await applyAdjust(admin, { lines, reason: body.reason, note: body.note ? String(body.note).slice(0, 200) : null, source: String(body.source ?? "manual").slice(0, 40), actor }));
       }
-      case "undo": return NextResponse.json(await undoAdjust(admin, String(body.batch ?? ""), actor));
+      case "undo": {
+        // ยอดตั้งต้นจากหน้าย้ายระบบ ต้องย้อนที่หน้านั้น (มีด่านกันย้อนหลังตัดริบบิ้น + เคลียร์สถานะขั้น 2) · แก้ 2026-12-16
+        const b = (await listAdjustBatches(admin)).find((x) => x.id === String(body.batch ?? ""));
+        if (b?.source === "migration_opening") return NextResponse.json({ error: "ชุดนี้ตั้งจากหน้า ตั้งค่า › ย้ายระบบสต๊อก — ย้อนที่หน้านั้น (ขั้น 2)" }, { status: 400 });
+        return NextResponse.json(await undoAdjust(admin, String(body.batch ?? ""), actor));
+      }
       case "transfer": {
         const lines = Array.isArray(body.lines) ? (body.lines as { sku_id?: unknown; qty?: unknown }[]).map((l) => ({ sku_id: String(l.sku_id ?? ""), qty: Number(l.qty) })).filter((l) => l.sku_id).slice(0, 2000) : [];
         if (!lines.length) return NextResponse.json({ error: "ยังไม่มีรายการ" }, { status: 400 });

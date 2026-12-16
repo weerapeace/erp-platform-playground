@@ -3,15 +3,15 @@
  * ใช้: /api/online-stock/ledger (ดูแผน/ตั้งค่า/รันเอง) · /api/cron/online-stock-ledger (ตัวตั้งเวลา — ทำงานเฉพาะเมื่อเปิด)
  * เขียน ledger ผ่าน erp_stock_post_internal ตัวกลางเดิม (มี audit ในตัว) · ไม่แตะ platform_orders / after_sales_cases
  *
- * ⭐ ของกลางให้หน้ารับคืน: postOnlineReturnIn(admin, caseId, lines, actor) — คืนชิ้นดีเข้าคลังออนไลน์ (กันคืนซ้ำต่อเรื่อง)
+ * ⭐ ของกลางให้หน้ารับคืน: postOnlineReturnIn(admin, caseId, lines, actor) — คืนชิ้นดีเข้าคลังออนไลน์ (กันคืนซ้ำราย SKU ต่อเรื่อง)
  *    หน้ารับคืนควรเรียกตัวนี้แทนการเรียก erp_stock_post_internal เอง (reference เดียวกัน = ตัวตั้งเวลาไม่คืนซ้ำ)
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { explodeSetLines } from "@/lib/sku-set-server";
-import { ONLINE_WAREHOUSE_CODE, loadStockMappings } from "@/lib/online-stock-server";
+import { ONLINE_WAREHOUSE_CODE, loadStockMappings, skuIdsByCode } from "@/lib/online-stock-server";
 import {
-  LEDGER_SETTINGS_KEY, REF_SHIP, REF_RETURN, REF_LEGACY, normalizeLedgerSettings, planShipDeductions, planReturns, isInflightAtEnable,
+  LEDGER_SETTINGS_KEY, REF_SHIP, REF_RETURN, REF_LEGACY, INFLIGHT_STATUSES, normalizeLedgerSettings, planShipDeductions, planReturns, isInflightAtEnable,
   type LedgerSettings, type ShipOrder, type ShipItem, type ShipPlan, type ReturnCase, type ReturnPlanLine,
 } from "@/lib/online-stock-ledger";
 
@@ -36,10 +36,14 @@ async function onlineWarehouseId(admin: Admin): Promise<string | null> {
   return (data as { id?: string } | null)?.id ?? null;
 }
 
-/** ออเดอร์/เรื่องที่มีรายการใน ledger แล้ว (กันตัด/คืนซ้ำ) */
-async function doneRefs(admin: Admin, types: string[], ids: string[]): Promise<Set<string>> {
-  const rows = await inChunks(ids, 200, async (part) => ((await admin.from("erp_playground_stock_movements").select("reference_id").in("reference_type", types).in("reference_id", part)).data ?? []) as { reference_id: string }[]);
-  return new Set(rows.map((r) => r.reference_id));
+type DoneRow = { reference_id: string; reference_type: string; product_id: string };
+/**
+ * รายการใน ledger ของออเดอร์/เรื่องเหล่านี้ (กันตัด/คืนซ้ำ) — อ่านครบทุกหน้า · อ่านพัง = โยน
+ * (เดิมพังแล้วได้ "ยังไม่เคยตัด" → ตัดซ้ำ · แก้ 2026-12-16)
+ */
+async function doneRows(admin: Admin, types: string[], ids: string[]): Promise<DoneRow[]> {
+  return inChunks(ids, 100, (part) => fetchAllPages<DoneRow>((a, b) => admin.from("erp_playground_stock_movements").select("reference_id, reference_type, product_id")
+    .in("reference_type", types).in("reference_id", part).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: DoneRow[] | null; error: unknown }>, { strict: true }), 4);
 }
 
 export type LedgerPreview = { settings: LedgerSettings; ship: ShipPlan; returns: ReturnPlanLine[]; counted: number; inflight_now: number };
@@ -60,13 +64,23 @@ export async function previewLedger(admin: Admin, opts: { from?: string } = {}):
   ]);
   const shipped = orders.filter((o) => o.status === "shipped");
   type It = { order_id: string; matched_sku_id: string | null; qty: number | string | null; sku_code: string | null };
-  const [rawItems, done] = await Promise.all([
-    inChunks(shipped.map((o) => o.id), 150, async (part) => ((await admin.from("platform_order_items").select("order_id, matched_sku_id, qty, sku_code").in("order_id", part)).data ?? []) as It[]),
-    doneRefs(admin, [REF_SHIP, REF_LEGACY], shipped.map((o) => o.id)),
+  const [rawItems, doneList] = await Promise.all([
+    inChunks(shipped.map((o) => o.id), 150, async (part) => {
+      const r = await admin.from("platform_order_items").select("order_id, matched_sku_id, qty, sku_code").in("order_id", part);
+      if (r.error) throw new Error(`อ่านรายการออเดอร์ไม่สำเร็จ: ${r.error.message}`);
+      return (r.data ?? []) as It[];
+    }),
+    doneRows(admin, [REF_SHIP, REF_LEGACY], shipped.map((o) => o.id)),
   ]);
+  // ทางเดิม (ยืนยันในศูนย์ออเดอร์) = ตัดครบทั้งใบ · ตัวตัดอัตโนมัติ = จดราย SKU (พังกลางใบ รอบหน้าตัดต่อเฉพาะที่ขาด)
+  const done = new Set(doneList.filter((r) => r.reference_type === REF_LEGACY).map((r) => r.reference_id));
+  const doneLines = new Map<string, Set<string>>();
+  for (const r of doneList) if (r.reference_type === REF_SHIP) (doneLines.get(r.reference_id) ?? doneLines.set(r.reference_id, new Set()).get(r.reference_id)!).add(r.product_id);
+  // รายการที่ยังไม่ผูก SKU → หาจากรหัส (กติกาเดียวกับ "รอส่ง" หน้าสต๊อกรวม · ไม่งั้นจองไว้แต่ไม่เคยตัด → สต๊อกกลางเด้งขึ้นหลังส่ง)
+  const byCode = await skuIdsByCode(admin, rawItems.filter((it) => !it.matched_sku_id && it.sku_code).map((it) => it.sku_code!));
   // 🎁 ชุดสินค้า → ตัดชิ้นในชุด (ชุดไม่มียอดของตัวเอง · lib/sku-set-server · เจ้าของเลือก 2026-12-03)
-  const items: ShipItem[] = (await explodeSetLines(admin, rawItems.map((it) => ({ order_id: it.order_id, sku_id: it.matched_sku_id, qty: num(it.qty), code: it.sku_code })))).lines;
-  const ship = planShipDeductions(shipped, items, done, new Set(counted.map((c) => c.product_id)), from, new Set(settings.inflight));
+  const items: ShipItem[] = (await explodeSetLines(admin, rawItems.map((it) => ({ order_id: it.order_id, sku_id: it.matched_sku_id ?? (it.sku_code ? byCode.get(it.sku_code.trim()) ?? null : null), qty: num(it.qty), code: it.sku_code })))).lines;
+  const ship = planShipDeductions(shipped, items, done, new Set(counted.map((c) => c.product_id)), from, new Set(settings.inflight), doneLines);
 
   // รับคืน: หา SKU จากรหัสถ้ารายการไม่มี sku_id
   const rc: ReturnCase[] = cases.map((c) => ({
@@ -78,8 +92,9 @@ export async function previewLedger(admin: Admin, opts: { from?: string } = {}):
   // คู่รหัสร้านที่จับไว้ (ตัวจับคู่สินค้า) ก่อน → แล้วค่อยรหัสตรง
   for (const m of (await loadStockMappings(admin)).values()) if (m.sku_id && m.is_active !== false && !codeMap.has(m.marketplace_sku)) codeMap.set(m.marketplace_sku, m.sku_id);
   for (const part of chunks(codes, 300)) { const { data } = await admin.from("skus_v2").select("id, code").in("code", part); for (const s of (data ?? []) as { id: string; code: string }[]) { if (!codeMap.has(s.code)) codeMap.set(s.code, s.id); } }
-  const retDone = await doneRefs(admin, [REF_RETURN], rc.map((c) => c.id));
-  const returns = settings.returns ? planReturns(rc, retDone, from, (code) => (code ? codeMap.get(code) ?? null : null)) : [];
+  // คืนแล้วราย SKU ต่อเรื่อง (เรื่องที่คืนพังกลางทาง รอบหน้าคืนต่อเฉพาะชิ้นที่ขาด)
+  const retPosted = new Set((await doneRows(admin, [REF_RETURN], rc.map((c) => c.id))).map((r) => `${r.reference_id}|${r.product_id}`));
+  const returns = settings.returns ? planReturns(rc, new Set(), from, (code) => (code ? codeMap.get(code) ?? null : null)).filter((l) => !retPosted.has(`${l.case_id}|${l.sku_id}`)) : [];
   return { settings, ship, returns, counted: counted.length, inflight_now: orders.filter(isInflightAtEnable).length };
 }
 
@@ -90,7 +105,7 @@ export async function setLedgerEnabled(admin: Admin, enabled: boolean, actor: st
   if (enabled && !before.enabled) {
     const since = new Date(Date.now() - 60 * 86400_000).toISOString();
     const open = await fetchAllPages<{ id: string; status: string; source: string | null; packed_at: string | null }>((a, b) => admin.from("platform_orders").select("id, status, source, packed_at")
-      .in("status", ["new", "confirmed"]).gte("ordered_at", since).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: { id: string; status: string; source: string | null; packed_at: string | null }[] | null; error: unknown }>);
+      .in("status", INFLIGHT_STATUSES).gte("ordered_at", since).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: { id: string; status: string; source: string | null; packed_at: string | null }[] | null; error: unknown }>);
     after = { enabled: true, from: new Date().toISOString(), returns: returns ?? before.returns, inflight: open.filter(isInflightAtEnable).map((o) => o.id), updated_at: new Date().toISOString(), updated_by: actor };
   } else {
     after = { ...before, enabled, returns: returns ?? before.returns, updated_at: new Date().toISOString(), updated_by: actor };
@@ -114,9 +129,12 @@ export async function runLedger(admin: Admin, actor: string): Promise<LedgerRunR
     const { error } = await admin.rpc("erp_stock_post_internal", { p_movement_type: "out", p_product_id: l.sku_id, p_to_warehouse_id: null, p_from_warehouse_id: wh, p_qty: l.qty, p_unit_cost: 0, p_reference_type: REF_SHIP, p_reference_id: l.order_id, p_reference_label: `ขายออนไลน์ ${l.order_no ?? ""}`.trim(), p_actor: actor });
     if (error) base.errors.push(`${l.order_no ?? "?"} ${l.code ?? ""}: ${error.message}`); else { base.lines++; orders.add(l.order_id); }
   }
-  for (const r of p.returns) {
-    const res = await postOnlineReturnIn(admin, r.case_id, [{ sku_id: r.sku_id, qty: r.qty }], actor, r.order_no);
-    if (res.error) base.errors.push(`คืน ${r.order_no ?? ""}: ${res.error}`); else base.returns += res.posted;
+  // รวมทุกรายการของเรื่องเดียวกันเป็น 1 ครั้ง (เดิมเรียกทีละรายการ → รายการที่ 2 เป็นต้นไปเจอ "เรื่องนี้คืนแล้ว" = ไม่เคยคืน · แก้ 2026-12-16)
+  const byCase = new Map<string, { order_no: string | null; lines: { sku_id: string; qty: number }[] }>();
+  for (const r of p.returns) (byCase.get(r.case_id) ?? byCase.set(r.case_id, { order_no: r.order_no, lines: [] }).get(r.case_id)!).lines.push({ sku_id: r.sku_id, qty: r.qty });
+  for (const [caseId, c] of byCase) {
+    const res = await postOnlineReturnIn(admin, caseId, c.lines, actor, c.order_no);
+    if (res.error) base.errors.push(`คืน ${c.order_no ?? ""}: ${res.error}`); else base.returns += res.posted;
   }
   return { ran: true, ...base, shipped_orders: orders.size };
 }
@@ -128,13 +146,17 @@ export async function runLedger(admin: Admin, actor: string): Promise<LedgerRunR
 export async function postOnlineReturnIn(admin: Admin, caseId: string, lines: { sku_id: string; qty: number }[], actor: string, orderNo?: string | null): Promise<{ posted: number; error: string | null }> {
   const wh = await onlineWarehouseId(admin);
   if (!wh) return { posted: 0, error: "ไม่พบคลัง WH-ONLINE" };
-  if ((await doneRefs(admin, [REF_RETURN], [caseId])).has(caseId)) return { posted: 0, error: null };
+  // กันคืนซ้ำราย SKU ในเรื่องนี้ (เดิมราย "เรื่อง" → คืนพังกลางเรื่อง = ชิ้นที่เหลือไม่เคยคืน · แก้ 2026-12-16)
+  const already = new Set((await doneRows(admin, [REF_RETURN], [caseId])).map((r) => r.product_id));
   let posted = 0;
-  // 🎁 คืนชุด = คืนเข้าชิ้นในชุด (lib/sku-set-server)
-  const pieces = (await explodeSetLines(admin, lines.map((l) => ({ sku_id: l.sku_id as string | null, qty: l.qty })))).lines;
+  // 🎁 คืนชุด = คืนเข้าชิ้นในชุด (lib/sku-set-server) · SKU เดียวกันรวมเป็นครั้งเดียว
+  const agg = new Map<string, number>();
+  for (const l of (await explodeSetLines(admin, lines.map((l) => ({ sku_id: l.sku_id as string | null, qty: l.qty })))).lines) {
+    if (l.sku_id && l.qty > 0) agg.set(l.sku_id, (agg.get(l.sku_id) ?? 0) + l.qty);
+  }
+  const pieces = [...agg].map(([sku_id, qty]) => ({ sku_id, qty }));
   for (const l of pieces) {
-    if (!l.sku_id) continue;
-    if (!(l.qty > 0)) continue;
+    if (already.has(l.sku_id)) continue;
     const { error } = await admin.rpc("erp_stock_post_internal", { p_movement_type: "in", p_product_id: l.sku_id, p_to_warehouse_id: wh, p_from_warehouse_id: null, p_qty: l.qty, p_unit_cost: 0, p_reference_type: REF_RETURN, p_reference_id: caseId, p_reference_label: `รับคืนออนไลน์ ${orderNo ?? ""}`.trim(), p_actor: actor });
     if (error) return { posted, error: error.message };
     posted++;

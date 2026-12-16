@@ -8,7 +8,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { isReportOnly } from "@/lib/platform-order-status";
-import { ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
+import { ONLINE_WAREHOUSE_CODE, skuIdsByCode } from "@/lib/online-stock-server";
 import { loadSetRecipes } from "@/lib/sku-set-server";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,19 +53,36 @@ export async function getOnlineAvailable(admin: Admin, skuIds: string[], opts: {
   // รอส่ง: รายการของออเดอร์ที่ยังไม่ส่ง (ไม่นับออเดอร์จากเมล) · ชุดที่รอส่ง = จองชิ้นด้วย
   const since = new Date(Date.now() - PENDING_MAX_DAYS * 86400_000).toISOString();
   const lookFor = [...new Set([...all, ...[...recipes.keys()]])];
-  type It = { matched_sku_id: string | null; qty: number | string | null; po: { status: string; source: string | null; ordered_at: string | null } | { status: string; source: string | null; ordered_at: string | null }[] | null };
+  type It = { matched_sku_id: string | null; sku_code: string | null; qty: number | string | null; po: { status: string; source: string | null; ordered_at: string | null } | { status: string; source: string | null; ordered_at: string | null }[] | null };
   const pending = new Map<string, number>();
   const add = (id: string, q: number) => pending.set(id, (pending.get(id) ?? 0) + q);
-  for (const c of chunks(lookFor, 200)) {
-    const rows = await fetchAllPages<It>((a, b) => admin.from("platform_order_items").select("matched_sku_id, qty, po:platform_orders!inner(status, source, ordered_at)")
-      .in("matched_sku_id", c).in("po.status", PENDING_STATUSES).gte("po.ordered_at", since).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: It[] | null; error: unknown }>);
+  const take = (rows: It[], idOf: (r: It) => string | null | undefined) => {
     for (const r of rows) {
       const o = Array.isArray(r.po) ? r.po[0] : r.po;
-      if (!o || isReportOnly(o.source) || !r.matched_sku_id) continue;
+      const sid = idOf(r);
+      if (!o || isReportOnly(o.source) || !sid) continue;
       const q = Number(r.qty) || 0;
-      add(r.matched_sku_id, q);
-      for (const p of recipes.get(r.matched_sku_id)?.items ?? []) add(p.sku_id, q * Math.max(1, Math.floor(Number(p.qty) || 1)));
+      add(sid, q);
+      for (const p of recipes.get(sid)?.items ?? []) add(p.sku_id, q * Math.max(1, Math.floor(Number(p.qty) || 1)));
     }
+  };
+  // อ่านครบทุกหน้า · พัง = โยน (รอส่งขาด = ใส่ยอดขึ้นร้านเกิน)
+  const sel = "matched_sku_id, sku_code, qty, po:platform_orders!inner(status, source, ordered_at)";
+  for (const c of chunks(lookFor, 200)) {
+    take(await fetchAllPages<It>((a, b) => admin.from("platform_order_items").select(sel)
+      .in("matched_sku_id", c).in("po.status", PENDING_STATUSES).gte("po.ordered_at", since).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: It[] | null; error: unknown }>, { strict: true }), (r) => r.matched_sku_id);
+  }
+  // รายการที่ยังไม่ผูก SKU แต่รหัสตรง = จองด้วย (กติกาเดียวกับหน้าสต๊อกรวม · แก้ 2026-12-16 เดิมนับแค่ที่ผูกแล้ว → ยอดขึ้นร้านสูงเกิน)
+  const codeRows = await Promise.all(chunks(lookFor, 300).map(async (c) => {
+    const r = await admin.from("skus_v2").select("id, code").in("id", c);
+    if (r.error) throw new Error(`อ่านรหัส SKU ไม่สำเร็จ: ${r.error.message}`);
+    return (r.data ?? []) as { id: string; code: string }[];
+  }));
+  const codes = [...new Set(codeRows.flat().map((s) => s.code?.trim()).filter((x): x is string => !!x))];
+  const idByCode = await skuIdsByCode(admin, codes);   // รหัสซ้ำ = ตัวที่เปิดใช้งาน (ให้ตรงกับหน้าสต๊อกรวม)
+  for (const c of chunks(codes, 200)) {
+    take(await fetchAllPages<It>((a, b) => admin.from("platform_order_items").select(sel)
+      .in("sku_code", c).is("matched_sku_id", null).in("po.status", PENDING_STATUSES).gte("po.ordered_at", since).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: It[] | null; error: unknown }>, { strict: true }), (r) => (r.sku_code ? idByCode.get(r.sku_code.trim()) : null));
   }
   const buffer = await shopBuffer(admin, opts.shop, opts.brand_id);
 

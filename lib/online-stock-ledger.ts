@@ -31,9 +31,14 @@ export function leftShelfAfter(o: Pick<ShipOrder, "id" | "ordered_at" | "packed_
   const ord = Date.parse(o.ordered_at ?? ""); if (Number.isFinite(ord) && ord >= fromMs) return true;
   const pk = Date.parse(o.packed_at ?? ""); return Number.isFinite(pk) && pk >= fromMs;
 }
-/** ออเดอร์ค้างตอนเปิด (ยังไม่แพ็ก ยังไม่ส่ง · ไม่ใช่จากเมล) — จดไว้ให้ตัดตอนส่งภายหลัง */
+/**
+ * ออเดอร์ค้างตอนเปิด (ยังไม่ส่ง · ไม่ใช่จากเมล) — จดไว้ให้ตัดตอนส่งภายหลัง
+ * รวม "แพ็กแล้ว" ด้วย (แก้ 2026-12-16): สต๊อกกลาง = คลังออนไลน์ − รอส่ง (นับแพ็กแล้ว) และยอดตั้งต้น = ยอดร้าน + รอส่ง
+ *   → ของที่แพ็กไว้ยังอยู่ในยอดคลัง ต้องตัดตอนส่ง ไม่งั้นส่งแล้วสต๊อกกลางเด้งขึ้นเท่าจำนวนนั้น
+ */
+export const INFLIGHT_STATUSES = ["new", "confirmed", "packed"];
 export const isInflightAtEnable = (o: Pick<ShipOrder, "status" | "source" | "packed_at">) =>
-  (o.status === "new" || o.status === "confirmed") && !o.packed_at && (o.source ?? "") !== "email";
+  INFLIGHT_STATUSES.includes(o.status) && (o.source ?? "") !== "email";
 export type ShipItem = { order_id: string; sku_id: string | null; qty: number; code: string | null };
 
 export type ShipPlanLine = { order_id: string; order_no: string | null; sku_id: string; qty: number; code: string | null };
@@ -41,10 +46,13 @@ export type ShipPlan = { lines: ShipPlanLine[]; orders: number; skipped: { reaso
 
 /**
  * ออเดอร์ไหน/รายการไหนต้องตัด
- * @param done   ออเดอร์ที่มีรายการตัดใน ledger แล้ว (REF_SHIP หรือ REF_LEGACY)
+ * @param done    ออเดอร์ที่ตัดครบแล้วทั้งใบ (ทางเดิม REF_LEGACY · หรือผู้เรียกที่ไม่ส่ง doneLines)
  * @param counted SKU ที่มีแถวยอดในคลังออนไลน์แล้ว (นับแล้ว) — ยังไม่นับ = ข้าม (บอกว่าข้าม)
+ * @param doneLines ออเดอร์ → SKU ที่ตัดไปแล้ว (REF_SHIP) · ตัดต่อเฉพาะ SKU ที่ยังไม่ตัด (รอบก่อนพังกลางใบ = ไม่ค้างตลอดไป)
+ *   SKU ที่ตัดไปแล้วไม่อยู่ในใบตอนนี้ (จับคู่ใหม่หลังตัด) = ข้ามทั้งใบให้ตรวจเอง (กันตัดซ้ำคนละ SKU)
+ * รายการ SKU เดียวกันในใบเดียวกันรวมเป็นบรรทัดเดียว
  */
-export function planShipDeductions(orders: ShipOrder[], items: ShipItem[], done: Set<string>, counted: Set<string>, from: string, inflight: Set<string> = new Set()): ShipPlan {
+export function planShipDeductions(orders: ShipOrder[], items: ShipItem[], done: Set<string>, counted: Set<string>, from: string, inflight: Set<string> = new Set(), doneLines: Map<string, Set<string>> = new Map()): ShipPlan {
   const fromMs = Date.parse(from);
   const byOrder = new Map<string, ShipItem[]>();
   for (const it of items) (byOrder.get(it.order_id) ?? byOrder.set(it.order_id, []).get(it.order_id)!).push(it);
@@ -55,15 +63,22 @@ export function planShipDeductions(orders: ShipOrder[], items: ShipItem[], done:
     if (o.stock_deducted) continue;
     if (done.has(o.id)) continue;
     if (!leftShelfAfter(o, fromMs, inflight)) continue;
-    let any = false;
-    for (const it of byOrder.get(o.id) ?? []) {
+    const its = byOrder.get(o.id) ?? [];
+    const posted = doneLines.get(o.id);
+    if (posted?.size) {
+      const inOrder = new Set(its.map((it) => it.sku_id).filter(Boolean));
+      if ([...posted].some((sid) => !inOrder.has(sid))) { skipped.push({ reason: "จับคู่ SKU เปลี่ยนหลังตัดไปแล้ว — ตรวจเอง", order_no: o.order_no, code: null }); continue; }
+    }
+    const agg = new Map<string, ShipPlanLine>();
+    for (const it of its) {
       if (!it.sku_id) { skipped.push({ reason: "จับคู่ SKU ไม่ได้", order_no: o.order_no, code: it.code }); continue; }
+      if (posted?.has(it.sku_id)) continue;
       if (!counted.has(it.sku_id)) { skipped.push({ reason: "SKU นี้ยังไม่ได้นับในคลังออนไลน์", order_no: o.order_no, code: it.code }); continue; }
       if (!(it.qty > 0)) continue;
-      lines.push({ order_id: o.id, order_no: o.order_no, sku_id: it.sku_id, qty: it.qty, code: it.code });
-      any = true;
+      const cur = agg.get(it.sku_id);
+      if (cur) cur.qty += it.qty; else agg.set(it.sku_id, { order_id: o.id, order_no: o.order_no, sku_id: it.sku_id, qty: it.qty, code: it.code });
     }
-    if (any) n++;
+    if (agg.size) { lines.push(...agg.values()); n++; }
   }
   return { lines, orders: n, skipped };
 }

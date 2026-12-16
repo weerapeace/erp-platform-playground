@@ -107,12 +107,12 @@ export function OnlineStockAdjustView({ onChanged }: { onChanged: () => void }) 
   const bCols: ColumnDef<BRow>[] = [
     { id: "when_text", accessorKey: "when_text", header: "เมื่อ", size: 120 },
     { id: "reason_text", accessorKey: "reason_text", header: "เหตุผล", size: 160, cell: ({ row }) => <span className="text-xs">{row.original.reason_text}{row.original.note ? <span className="text-slate-400"> · {row.original.note}</span> : null}</span> },
-    { id: "source", accessorKey: "source", header: "จาก", size: 140, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.source.startsWith("import:") ? `นำเข้า ${row.original.source.slice(7)}` : row.original.source === "bulk" ? "ปรับหลายตัว" : row.original.source === "compare" ? "เทียบโปรแกรมเดิม" : "ปรับทีละตัว"}</span> },
+    { id: "source", accessorKey: "source", header: "จาก", size: 140, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.source.startsWith("import:") ? `นำเข้า ${row.original.source.slice(7)}` : row.original.source === "bulk" ? "ปรับหลายตัว" : row.original.source === "compare" ? "เทียบโปรแกรมเดิม" : row.original.source === "migration_opening" ? "หน้าย้ายระบบ (ยอดตั้งต้น)" : "ปรับทีละตัว"}</span> },
     { id: "lines", accessorKey: "lines", header: "รายการ", size: 70 },
     { id: "up", accessorKey: "up", header: "เพิ่ม/ลด", size: 100, cell: ({ row }) => <span className="text-xs tabular-nums"><span className="text-emerald-700">+{n0(row.original.up)}</span> / <span className="text-rose-600">−{n0(row.original.down)}</span></span> },
     { id: "by", accessorKey: "by", header: "ใคร", size: 160, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.by ?? "—"}{row.original.undone_at ? <span className="ml-1 rounded bg-amber-50 px-1.5 text-amber-800">ย้อนแล้ว</span> : null}</span> },
   ];
-  const bActions: RowAction<BRow>[] = canAdjust ? [{ id: "undo", label: "ย้อนทั้งชุด", variant: "danger", showLabel: true, defaultPlacement: "inline", onClick: (b) => setUndoAsk(b), show: (b) => !b.undone_at }] : [];
+  const bActions: RowAction<BRow>[] = canAdjust ? [{ id: "undo", label: "ย้อนทั้งชุด", variant: "danger", showLabel: true, defaultPlacement: "inline", onClick: (b) => setUndoAsk(b), show: (b) => !b.undone_at && b.source !== "migration_opening" }] : [];
 
   return (
     <div className="space-y-4">

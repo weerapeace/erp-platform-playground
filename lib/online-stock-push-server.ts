@@ -127,15 +127,24 @@ export async function runAutoSend(admin: Admin, actor: string, only?: { channel_
     res.channels++;
     let lines: PlanLine[] = linesToSend(ov.lines[ch.id] ?? []);
     if (only?.code) lines = lines.filter((l) => l.code === only.code).slice(0, 1);
+    // ส่งเฉพาะรายการบนร้านของแบรนด์นี้ — รหัสเดียวกันอาจอยู่ทั้ง 2 แบรนด์ (ข้อมูลจริง 2026-12-16 มี) · แบรนด์อื่นอาจยังให้ Zort/BigSeller ส่งอยู่
+    const ids = [...new Set(lines.flatMap((l) => l.listing_ids ?? []))];
+    const own = new Set<string>();
+    for (let i = 0; i < ids.length; i += 300) {
+      const { data, error } = await admin.from("platform_catalog_listings").select("id, brand_id").in("id", ids.slice(i, i + 300));
+      if (error) throw new Error(`อ่านรายการบนร้านไม่สำเร็จ: ${error.message}`);
+      for (const r of (data ?? []) as { id: string; brand_id: string | null }[]) if (r.brand_id === ch.brand_id) own.add(r.id);
+    }
+    const sentKey = (code: string) => `${ch.shop}|${ch.brand_id}|${code}`;
     const byListing = new Map<string, PushEntry[]>();
     for (const l of lines) {
-      const k = `${l.shop}|${l.code}`; const prev = last[k];
+      const prev = last[sentKey(l.code)];
       if (!only && prev && prev.qty === l.send && now - Date.parse(prev.at) < RESEND_MS) { res.skipped_recent++; continue; }
-      for (const lid of l.listing_ids ?? []) (byListing.get(lid) ?? byListing.set(lid, []).get(lid)!).push({ code: l.code, qty: l.send! });
+      for (const lid of l.listing_ids ?? []) if (own.has(lid)) (byListing.get(lid) ?? byListing.set(lid, []).get(lid)!).push({ code: l.code, qty: l.send! });
     }
     for (const [lid, entries] of byListing) {
       const r = await pushListingStock(admin, ch.shop, lid, entries);
-      for (const e of r.sent) { last[`${ch.shop}|${e.code}`] = { qty: e.qty, at: new Date().toISOString() }; res.sent++; }
+      for (const e of r.sent) { last[sentKey(e.code)] = { qty: e.qty, at: new Date().toISOString() }; res.sent++; }
       for (const f of r.failed) res.failed.push({ shop: ch.shop, ...f });
       await writeAudit(admin, { action: "update", entityType: "platform_catalog_listings", entityId: lid, actorName: actor, metadata: { what: "online_stock.push", shop: ch.shop, channel: ch.label, sent: r.sent, failed: r.failed } });
     }

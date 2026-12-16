@@ -30,6 +30,11 @@ const CHUNK = 200;
 const chunks = <T,>(xs: T[], n = CHUNK): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
 const num = (v: unknown) => Number(v) || 0;
 /** ถามเป็นชุดพร้อมกันทีละ conc ชุด (เร็วกว่าเรียงทีละชุด · ไม่ยิง DB พร้อมกันเยอะเกิน) */
+/** ผลจาก Supabase ที่ต้องครบ — พัง = โยน (ห้ามได้ข้อมูลครึ่งเดียวเงียบ ๆ: รอส่งขาด → สต๊อกกลางสูงเกิน → ส่งยอดขึ้นร้านเกิน) */
+function must<R>(res: { data: unknown; error: { message?: string } | null }, what: string): R[] {
+  if (res.error) throw new Error(`อ่าน${what}ไม่สำเร็จ: ${res.error.message ?? "ข้อผิดพลาด"} — ลองใหม่อีกครั้ง`);
+  return (res.data ?? []) as R[];
+}
 async function inChunks<T, R>(xs: T[], size: number, fn: (part: T[]) => PromiseLike<R[]>, conc = 6): Promise<R[]> {
   const parts = chunks(xs, size); const out: R[] = [];
   for (let i = 0; i < parts.length; i += conc) for (const r of await Promise.all(parts.slice(i, i + conc).map(fn))) out.push(...r);
@@ -123,7 +128,7 @@ export async function loadLowRules(admin: Admin): Promise<LowRules> {
 type SkuInfo = { id: string; code: string; name_th: string | null; color_th: string | null; parent_sku_id: string | null; cover_image_r2_key: string | null; is_active: boolean | null };
 async function skusByCode(admin: Admin, codes: string[]): Promise<Map<string, SkuInfo>> {
   const out = new Map<string, SkuInfo>();
-  const rows = await inChunks([...new Set(codes)], 300, async (part) => ((await admin.from("skus_v2").select("id, code, name_th, color_th, parent_sku_id, cover_image_r2_key, is_active").in("code", part)).data ?? []) as SkuInfo[]);
+  const rows = await inChunks([...new Set(codes)], 300, async (part) => must<SkuInfo>(await admin.from("skus_v2").select("id, code, name_th, color_th, parent_sku_id, cover_image_r2_key, is_active").in("code", part), "รหัส SKU"));
   for (const s of rows) {
     const cur = out.get(s.code);
     if (!cur || (cur.is_active === false && s.is_active !== false)) out.set(s.code, s);   // รหัสซ้ำ = ใช้ตัวที่เปิดใช้งาน
@@ -131,8 +136,13 @@ async function skusByCode(admin: Admin, codes: string[]): Promise<Map<string, Sk
   return out;
 }
 async function skusById(admin: Admin, ids: string[]): Promise<Map<string, SkuInfo>> {
-  const rows = await inChunks([...new Set(ids)], 300, async (part) => ((await admin.from("skus_v2").select("id, code, name_th, color_th, parent_sku_id, cover_image_r2_key, is_active").in("id", part)).data ?? []) as SkuInfo[]);
+  const rows = await inChunks([...new Set(ids)], 300, async (part) => must<SkuInfo>(await admin.from("skus_v2").select("id, code, name_th, color_th, parent_sku_id, cover_image_r2_key, is_active").in("id", part), "SKU"));
   return new Map(rows.map((s) => [s.id, s]));
+}
+/** รหัส (ตัดช่องว่างหัวท้าย) → id SKU · กติกาเดียวกับ "รอส่ง" ในหน้าสต๊อกรวม (รหัสซ้ำ = ตัวที่เปิดใช้งาน) — ตัวตัดคลังใช้ตัวนี้ ให้ตัดตรงกับที่จองไว้ */
+export async function skuIdsByCode(admin: Admin, codes: string[]): Promise<Map<string, string>> {
+  const m = await skusByCode(admin, codes.map((c) => c.trim()).filter(Boolean));
+  return new Map([...m].map(([code, s]) => [code, s.id]));
 }
 
 type OrderLite = { id: string; status: string; source: string | null; order_no: string | null; ordered_at: string | null; platform_id: string | null };
@@ -168,9 +178,9 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     loadLowRules(admin),
     admin.from("erp_playground_warehouses").select("id").eq("code", ONLINE_WAREHOUSE_CODE).maybeSingle(),
     fetchAllPages<OrderLite>((from, to) => admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id")
-      .gte("ordered_at", since).neq("status", "cancelled").order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>),
+      .gte("ordered_at", since).neq("status", "cancelled").order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>, { strict: true }),
     fetchAllPages<OrderLite>((from, to) => admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id")
-      .in("status", PENDING_STATUSES).gte("ordered_at", pendingSince).order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>),
+      .in("status", PENDING_STATUSES).gte("ordered_at", pendingSince).order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>, { strict: true }),
     loadShopFreshness(admin, pids),
     loadStockMappings(admin),
     admin.from("ui_config").select("value").eq("key", FLOAT_RULES_KEY).maybeSingle(),
@@ -205,7 +215,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   // ➕ 2026-12-05: ขาย 14 วันล่าสุด (ดูว่าขายเร่งขึ้นไหม · lib/reorder demandRate)
   const since14 = new Date(now - 14 * 86400_000).toISOString();
   const recent14Ids = new Set(recentOrders.filter((o) => (o.ordered_at ?? "") >= since14).map((o) => o.id));
-  const items = await inChunks(orderIds, 150, async (part) => ((await admin.from("platform_order_items").select("order_id, sku_code, matched_sku_id, qty").in("order_id", part)).data ?? []) as ItemLite[]);
+  const items = await inChunks(orderIds, 150, async (part) => must<ItemLite>(await admin.from("platform_order_items").select("order_id, sku_code, matched_sku_id, qty").in("order_id", part), "รายการออเดอร์"));
 
   const skuCodeMap = await skusByCode(admin, [...[...perCode.values()].map((c) => c.code), ...items.filter((i) => !i.matched_sku_id && i.sku_code).map((i) => i.sku_code!.trim())]);
   const byId = new Map<string, SkuInfo>([...skuCodeMap.values()].map((s) => [s.id, s]));

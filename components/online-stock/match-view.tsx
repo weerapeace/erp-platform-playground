@@ -114,7 +114,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const saveEngrave = async (next: { letters: string; maxDigits: number; enabled: boolean }) => {
     setSaving(true);
     try {
-      const body = { engrave: { enabled: next.enabled, maxDigits: next.maxDigits, letters: next.letters.split(/[s,]+/).filter(Boolean) } };
+      const body = { engrave: { enabled: next.enabled, maxDigits: next.maxDigits, letters: next.letters.split(/[\s,]+/).filter(Boolean) } };
       const r = await apiFetch("/api/online-stock/rules", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
@@ -305,7 +305,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
       <p className="text-[11px] text-slate-400">&quot;ตัดไซซ์ท้ายรหัส&quot; = ระบบเห็นว่าเป็นไซซ์ของสีนั้น — ไซซ์ต้องมี SKU ของตัวเอง กด &quot;จับคู่อัตโนมัติ&quot; หรือติ๊กแล้ว &quot;สร้าง SKU ไซซ์&quot; (ยืนยันตามที่เดาจะข้ามแถวไซซ์) · สินค้าที่ยังไม่มีในระบบ (เช่น IG-P001) ต้องสร้าง SKU ก่อนที่ <Link href="/master/skus" className="underline">หน้า SKU</Link> แล้วกลับมาจับคู่ · หรือกด &quot;ไม่ต้องจับคู่&quot; ถ้าไม่ต้องการซิงก์ตัวนั้น</p>
 
       <ConfirmDialog open={!!bulkAsk} onClose={() => setBulkAsk(null)} title={`ยืนยันจับคู่ ${n0(bulkAsk?.length ?? 0)} รหัสตามที่ระบบเดา`}
-        message={`ระบบจะจับคู่ตามคอลัมน์ "ระบบเดาว่าเป็น" ทุกแถวที่เห็นในกลุ่มนี้ (ร้าน/คำค้นที่กรองอยู่) · ย้อนกลับได้ทันทีจากแจ้งผลมุมจอ หรือยกเลิกทีละคู่ในแท็บ "จับคู่แล้ว" · ไม่แตะอะไรบนร้าน`}
+        message={`ระบบจะจับคู่ตามคอลัมน์ "ระบบเดาว่าเป็น" ทุกแถวของร้านและกลุ่มตัวเดาที่เลือกอยู่ (ไม่ขึ้นกับช่องค้นหา — ดูจำนวนบนปุ่ม) · ย้อนกลับได้ทันทีจากแจ้งผลมุมจอ หรือยกเลิกทีละคู่ในแท็บ "จับคู่แล้ว" · ไม่แตะอะไรบนร้าน`}
         confirmText="ยืนยันจับคู่" loading={saving} onConfirm={() => { const rows = bulkAsk ?? []; setBulkAsk(null); void accept(rows); }} />
 
       <ConfirmDialog open={!!sizeAsk} onClose={() => setSizeAsk(null)} loading={saving} title={`สร้าง SKU ไซซ์ให้ ${n0(sizeAsk?.length ?? 0)} รหัส?`}

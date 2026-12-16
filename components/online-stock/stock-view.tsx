@@ -10,13 +10,15 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
+import { LoadingState } from "@/components/state-views";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type BulkAction, type RowAction } from "@/components/data-table";
 import { HoverImage } from "@/components/hover-image";
 import { Icon } from "@/components/icon";
 import { ERPSelect } from "@/components/form";
 import { useAuth } from "@/components/auth";
-import { PrCreateModal, type PrCreateItem } from "@/components/pr-create-modal";
+import type { PrCreateItem } from "@/components/pr-create-modal";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { toneClass } from "@/lib/tone";
@@ -24,14 +26,20 @@ import {
   ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, STOCK_VIEWS, FLAG_META, COVER_WARN_DAYS, MISMATCH_TOLERANCE, deriveStock, inView, countViews, coverLabel, suggestRefillQty, centralStock, shopGaps, displayName,
   type OnlineStockRow, type StockView, type StockShop, type LowRules, type StockFlag,
 } from "@/lib/online-stock";
-import { OnlineStockDrawer } from "./sku-drawer";
 import { FlagBadges } from "./flag-badges";
-import { OnlineStockMatchView } from "./match-view";
-import { OnlineStockSyncView } from "./sync-view";
-import { OnlineStockAdjustView } from "./adjust-view";
-import { OnlineStockCompareView } from "./compare-view";
-import { StockAdjustModal, StockTransferModal, type AdjustRow } from "./adjust-modal";
+import type { AdjustRow } from "./adjust-modal";
 import { RefreshShops } from "./refresh-shops";
+
+// แท็บอื่น / ลิ้นชัก / ป๊อป โหลดเมื่อเปิดใช้ (2026-12-16: โค้ดหน้าแรกโต 511→572KB เพราะโหลดทุกแท็บพร้อมกัน)
+const tabLoading = () => <LoadingState />;
+const OnlineStockMatchView = dynamic(() => import("./match-view").then((m) => m.OnlineStockMatchView), { ssr: false, loading: tabLoading });
+const OnlineStockSyncView = dynamic(() => import("./sync-view").then((m) => m.OnlineStockSyncView), { ssr: false, loading: tabLoading });
+const OnlineStockAdjustView = dynamic(() => import("./adjust-view").then((m) => m.OnlineStockAdjustView), { ssr: false, loading: tabLoading });
+const OnlineStockCompareView = dynamic(() => import("./compare-view").then((m) => m.OnlineStockCompareView), { ssr: false, loading: tabLoading });
+const OnlineStockDrawer = dynamic(() => import("./sku-drawer").then((m) => m.OnlineStockDrawer), { ssr: false });
+const StockAdjustModal = dynamic(() => import("./adjust-modal").then((m) => m.StockAdjustModal), { ssr: false });
+const StockTransferModal = dynamic(() => import("./adjust-modal").then((m) => m.StockTransferModal), { ssr: false });
+const PrCreateModal = dynamic(() => import("@/components/pr-create-modal").then((m) => m.PrCreateModal), { ssr: false });
 
 export const PRINT_IDS_KEY = "online-stock-print-ids";
 // สต๊อกรวม (เจ้าของเลือก 2026-12-03 ข้อ 1-6): สต๊อก · ปรับ/นำเข้า · เทียบโปรแกรมเดิม · จับคู่ · ย้ายระบบ/ส่งยอดขึ้นร้าน

@@ -58,7 +58,11 @@ export function OnlineStockCompareView({ onChanged }: { onChanged: () => void })
     if (!parsed || !codeCol || !qtyCol) { toast.error("เลือกคอลัมน์รหัสและยอดก่อน"); return; }
     setBusy(true);
     try {
-      const data = parsed.rows.map((r) => ({ code: String(r[codeCol] ?? "").trim(), qty: Number(String(r[qtyCol] ?? "").replace(/,/g, "")) || 0 })).filter((r) => r.code);
+      // ช่องยอดว่าง/ไม่ใช่ตัวเลข = ข้ามแถวนั้น (เดิมนับเป็น 0 → ขึ้น "ไม่ตรง" ผิด ๆ และกดใช้ยอดแล้วสต๊อกกลายเป็น 0)
+      const all = parsed.rows.map((r) => { const raw = String(r[qtyCol] ?? "").replace(/,/g, "").trim(); return { code: String(r[codeCol] ?? "").trim(), qty: raw === "" ? NaN : Number(raw) }; }).filter((r) => r.code);
+      const data = all.filter((r) => Number.isFinite(r.qty));
+      if (!data.length) throw new Error("คอลัมน์ยอดว่างทุกแถว — เลือกคอลัมน์ยอดใหม่");
+      if (data.length < all.length) toast.info(`ข้าม ${n0(all.length - data.length)} แถวที่ช่องยอดว่างหรือไม่ใช่ตัวเลข`);
       const j = await postAdjust({ action: "compare", tool, rows: data, file: parsed.name }) as { rows: CompareRow[]; summary: CompareSummary };
       setRows(j.rows.map((r) => ({ ...r, key: r.code, status_text: r.status === "same" ? "ตรง" : r.status === "diff" ? `ต่าง ${r.diff! > 0 ? "+" : ""}${n0(r.diff!)}` : "ไม่พบ SKU ในระบบ" })));
       setSummary(j.summary); setLast((p) => ({ ...p, [tool]: j.summary })); setFilter(j.summary.diff ? "diff" : "all"); setResetKey((k) => k + 1);
