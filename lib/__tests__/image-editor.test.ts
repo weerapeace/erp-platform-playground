@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FULL_RECT, GEO0, apply, bakeFilterSvg, clampAngle, contentSize, editorLayout, fillMethods, geoMatrix, inv, lineToAngle, mul, registerFillMethod, subscribeFillMethods,
-  cloneStamp, paintMask, refineMask,
+  cloneStamp, isDataMask, paintMask, refineMask,
 } from "@/lib/image-editor";
 
 const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
@@ -222,5 +222,18 @@ describe("refineMask / paintMask (ลบพื้นหลัง)", () => {
     expect(Array.from(paintMask(m, 2, s, 1, 1, 0, 0, "keep"))).toEqual([255, 0, 255, 255]);
     expect(Array.from(paintMask(m, 2, s, 1, 1, 1, 1, "erase"))).toEqual([0, 0, 255, 0]);
     expect(Array.from(m)).toEqual([0, 0, 255, 255]);
+  });
+});
+
+describe("bakeFilterSvg + มาสก์ชิ้นปรับ (ข้อ 9)", () => {
+  const look = { pieces: [{ id: "a", kind: "hueSat" as const, fx: { light: 30 }, mask: { src: "data:image/png;base64,AAAA" } }] };
+  it("ส่งขนาดมา = ใส่มาสก์ (feImage) · ไม่ส่ง = ทั้งรูปเหมือนเดิม", () => {
+    expect(bakeFilterSvg(look, "u", 800, { w: 800, h: 600 })?.defs).toContain("feImage");
+    expect(bakeFilterSvg(look, "u", 800)?.defs).not.toContain("feImage");
+  });
+  it("มาสก์ที่ไม่ใช่ data URL (r2: ของการ์ด) ไม่ใช้", () => {
+    const r2 = { pieces: [{ ...look.pieces[0], mask: { src: "r2:x.png" } }] };
+    expect(bakeFilterSvg(r2, "u", 800, { w: 800, h: 600 })?.defs).not.toContain("feImage");
+    expect(isDataMask("r2:x.png")).toBe(false);
   });
 });

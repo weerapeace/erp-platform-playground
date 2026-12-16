@@ -30,13 +30,13 @@ import { fetchR2Blob } from "@/lib/r2-image";
 import { useUserPref } from "@/lib/use-user-pref";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { ASPECTS, contentBox, edgeColor, fromHex, maskBounds, snapCenter, toHex } from "@/lib/image-edit";
-import { fxDefsSvg, fxKey, type PhotoLook } from "@/lib/photo-fx";
+import { fxDefsSvg, fxKey, type FxPiece, type PhotoLook } from "@/lib/photo-fx";
 import { combineSel, dragRect, invertSel, isEmptySel, selEdges, selFromAlpha, selFromBinary, stepBrush, type Sel, type SelOp } from "@/lib/mask-select";
 import { floodSimilar, WAND_TOL_DEFAULT } from "@/lib/avatar-cut";
 import {
   ANGLE_MAX, FULL_RECT, GEO0, STRETCH_MAX, STRETCH_MIN, apply, bakeFilterSvg, clampAngle, editorLayout, fillMethods, inv, isGeo0, lineToAngle, mul,
   EXPORT0, EXPORT_PRESETS, encodeUnder, exportSize, isExportCfg, type ExportCfg,
-  cloneStamp, isCloneMode, paintMask, refineMask, type CloneMode,
+  cloneStamp, isCloneMode, isDataMask, paintMask, refineMask, type CloneMode,
   fillBox, subscribeFillMethods, type EditAspect, type FillProgress, type EditorLayout, type Geo, type Mat, type Rect,
 } from "@/lib/image-editor";
 import { bakeSvgFilter, canvasToBlob } from "./bake";
@@ -247,7 +247,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const sc = ws.scale > 0 && Number.isFinite(ws.scale) ? ws.scale : 0;
   const dispW = Math.max(1, Math.round(DL.frameW * sc)), dispH = Math.max(1, Math.round(DL.frameH * sc));
   const toScreen = useMemo(() => mul(S(sc), DL.m), [sc, DL]);
-  const fx = useMemo(() => bakeFilterSvg(st.look, `ied_${fxKey(st.look ?? {})}`, dispW), [st.look, dispW]);
+  const fx = useMemo(() => bakeFilterSvg(st.look, `ied_${fxKey(st.look ?? {})}_${dispW}x${dispH}`, dispW, { w: dispW, h: dispH }), [st.look, dispW, dispH]);
   const bk = () => Math.min(Math.min(2, window.devicePixelRatio || 1), MAX_BACK / Math.max(dispW, dispH));
 
   // เครื่องมือมือ = มือจับของพื้นที่งาน (ปุ่มมือในแถบซูมก็ตัวเดียวกัน) · ที่เหลือเก็บใน state
@@ -624,6 +624,31 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     const url = URL.createObjectURL(await canvasToBlob(c, "image/png"));
     setMaskJob({ url, L, k });
   };
+  // ── มาสก์ชิ้นปรับ (ข้อ 9): ปรับแสง/สีเฉพาะส่วน → อบลงไฟล์ · มาสก์ตรงกรอบรูปที่ได้ · เก็บเป็น data URL ในค่าแต่ง (ย้อนได้ตามประวัติ) ──
+  const [fxMaskJob, setFxMaskJob] = useState<{ url: string; piece: string; mask?: string } | null>(null);
+  const openFxMask = async (pc: FxPiece) => {
+    const w = work.current;
+    if (!w) return;
+    const k = selK();
+    const c = mk(L.frameW * k, L.frameH * k), g = c.getContext("2d");
+    if (!g) return;
+    setM(g, mul(S(k), L.m)); g.drawImage(w, 0, 0);
+    setFxMaskJob({ url: URL.createObjectURL(await canvasToBlob(c, "image/png")), piece: pc.id, mask: isDataMask(pc.mask?.src) ? pc.mask?.src : undefined });
+  };
+  const closeFxMask = () => { if (fxMaskJob) URL.revokeObjectURL(fxMaskJob.url); setFxMaskJob(null); };
+  const saveFxMask = async (blob: Blob) => {
+    const job = fxMaskJob;
+    if (!job) return;
+    // ย่อเหลือด้านยาว ≤1024 (มาสก์ขอบนุ่มอยู่แล้ว · ค่าแต่งไม่บวม)
+    const bmp = await createImageBitmap(blob), k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+    const c = mk(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
+    c.getContext("2d")?.drawImage(bmp, 0, 0, c.width, c.height);
+    const src = c.toDataURL("image/png"), look = st.look;
+    closeFxMask();
+    if (!look?.pieces) return;
+    change({ look: { ...look, pieces: look.pieces.map((pc) => (pc.id === job.piece ? { ...pc, mask: { ...pc.mask, src } } : pc)) } });
+    toast.success(t("ใส่มาสก์แล้ว — ชิ้นปรับนี้ทำงานเฉพาะส่วนสีขาว", "Mask saved — this layer now only affects the white areas"));
+  };
   const closeMaskTool = () => { if (maskJob) URL.revokeObjectURL(maskJob.url); setMaskJob(null); };
   const applyMask = async (maskBlob: Blob) => {
     const job = maskJob;
@@ -823,7 +848,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       const ai = aiOn ? await makeAiFill() : null;
       if (ai) g.drawImage(ai, 0, 0, img.width, img.height);
       else { setM(g, mul(S(k), L.m)); g.drawImage(w, 0, 0); }
-      const f = bakeFilterSvg(st.look, "ied_bake", L.outW);
+      const f = bakeFilterSvg(st.look, "ied_bake", L.outW, { w: L.outW, h: L.outH });
       if (f) {
         try { img = await bakeSvgFilter(img, f.defs, f.filter); }
         catch { throw new Error(t("เบราว์เซอร์นี้อบสีลงไฟล์ไม่ได้ ลองใช้ Chrome", "This browser can't bake colors into the file. Try Chrome.")); }
@@ -1156,7 +1181,8 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       <PhotoFxPanel value={st.look} prefScope="image-editor" targetId={src}
         preview={{ src: thumb, wMm: 100, hMm: (100 * imgH) / imgW }}
         onChange={(look, key) => change({ look }, key ? `look:${key}` : undefined)}
-        onUndo={undo} canUndo={hist.length > 0} onCompare={setCompare} />
+        onUndo={undo} canUndo={hist.length > 0} onCompare={setCompare}
+        pieceMask={{ thumb: (s) => (isDataMask(s) ? s : null), onEdit: (pc) => { void openFxMask(pc); } }} />
     )
     : tool === "pick" ? <>{fillPicker}</>
     : viewPanel;
@@ -1277,6 +1303,11 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       {maskJob && (
         <MaskEditor mode="erase" imageUrl={maskJob.url} zIndex={zIndex ? zIndex + 1 : undefined} title={t("เลือกส่วนที่จะลบ (แล้วเติมให้)", "Select what to erase (then fill)")}
           onSave={async (r) => { await applyMask(r.mask); }} onClose={closeMaskTool} />
+      )}
+      {fxMaskJob && (
+        <MaskEditor mode="mask" imageUrl={fxMaskJob.url} maskUrl={fxMaskJob.mask ?? null} zIndex={zIndex ? zIndex + 1 : undefined}
+          title={t("ปรับเฉพาะส่วน — ระบายส่วนที่จะโดนปรับ", "Adjust only part — paint the area to adjust")}
+          onSave={async (r) => { await saveFxMask(r.mask); }} onClose={closeFxMask} />
       )}
     </ERPModal>
   );

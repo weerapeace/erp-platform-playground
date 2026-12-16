@@ -171,7 +171,8 @@ export function subscribeFillMethods(f: () => void) { subs.add(f); return () => 
 /** หน่วย "มม." ของค่าแต่ง (เบลอ/เงา) = ความกว้างรูป ÷ 100 */
 export const lookPxPerMm = (widthPx: number) => Math.max(0.01, widthPx / 100);
 /** ค่าแต่งทั้งก้อน (ชั้นหลัก + ชิ้นซ้อน) → <filter> SVG ล้วน (ไม่ใช้ CSS filter → อบลงไฟล์ได้ผลเดียวกับจอ) · ไม่มีค่าแต่ง = null */
-export function bakeFilterSvg(look: PhotoLook | undefined, uid: string, widthPx: number): { defs: string; filter: string } | null {
+/** sizePx = ขนาดรูปที่วาด (px) — ส่งมา = ใช้มาสก์ของชิ้นปรับ (ข้อ 9 · ปรับเฉพาะส่วน) · มาสก์ต้องเป็น data URL (อบลงไฟล์ผ่าน SVG โหลดลิงก์นอกไม่ได้) */
+export function bakeFilterSvg(look: PhotoLook | undefined, uid: string, widthPx: number, sizePx?: { w: number; h: number }): { defs: string; filter: string } | null {
   if (!look) return null;
   // เงา/เรือง/โหมดผสม/กลับด้าน = ค่าของชิ้นบนแผ่นงาน ไม่ใช่ของไฟล์รูป (กลับด้านใช้แท็บแปลงรูป)
   const { shadow: _s, glow: _g, blend: _b, flipY: _f, ...main } = resolveLook(look);
@@ -180,12 +181,16 @@ export function bakeFilterSvg(look: PhotoLook | undefined, uid: string, widthPx:
   for (const pc of look.pieces ?? []) {
     if (pc.hidden) continue;
     const { shadow: _ps, glow: _pg, blend: _pb, flipY: _pf, ...fx } = pc.fx;
-    if (hasFx(fx)) pieces.push({ ...pc, fx, mask: undefined });
+    const mask = sizePx && pc.mask && isDataMask(pc.mask.src) ? pc.mask : undefined;
+    if (hasFx(fx)) pieces.push({ ...pc, fx, mask });
   }
   if (!pieces.length) return null;
-  const r = renderPieces(pieces, uid, lookPxPerMm(widthPx));
+  const r = renderPieces(pieces, uid, lookPxPerMm(widthPx), sizePx ? { sizePx, maskHref: (m) => (isDataMask(m.src) ? m.src : null) } : {});
   return r.filter ? { defs: r.defs, filter: r.filter } : null;
 }
+
+/** มาสก์ชิ้นปรับในตัวแต่งรูป = รูป PNG ในตัว (data URL) ไม่อัปโหลด · ลิงก์อื่น (r2:) = ของแผ่นงานการ์ด ใช้ที่นี่ไม่ได้ */
+export const isDataMask = (s: string | undefined) => !!s && s.startsWith("data:image/");
 
 // ─── ตั้งขนาด/คุณภาพไฟล์ตอนบันทึก (เจ้าของเลือกข้อ 2 · 2026-12-16) ───
 export type ExportType = "image/jpeg" | "image/png" | "image/webp";
