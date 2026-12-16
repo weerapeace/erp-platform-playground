@@ -50,6 +50,14 @@ const nextConfig: NextConfig = {
         { key: "Content-Security-Policy", value: `frame-ancestors ${FRAME_ANCESTORS.join(" ")}` },
         { key: "X-Content-Type-Options", value: "nosniff" },
       ],
+    }, {
+      // 🧪 หน้าทดสอบ AI ในเบราว์เซอร์ (public/lab/*) — เปิด "cross-origin isolated" ให้ AI ใช้ CPU หลายแกน (LaMa 12 วิ → ~4 วิ)
+      //    credentialless = ยังโหลดสคริปต์/โมเดลจาก CDN ได้ · ใส่เฉพาะ /lab ไม่กระทบหน้าอื่น
+      source: "/lab/:path*",
+      headers: [
+        { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+        { key: "Cross-Origin-Embedder-Policy", value: "credentialless" },
+      ],
     }];
   },
   async redirects() {

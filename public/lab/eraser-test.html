@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ทดสอบยางลบ AI ในเบราว์เซอร์ · Eraser test</title>
+<!--
+  หน้าทดสอบชั่วคราว (เจ้าของสั่ง 2026-12-16): เทียบยางลบ 3 แบบกับรูปจริง
+    1) แบบเดิม = lib/image-edit inpaint (เกลี่ยจากรอบข้าง · คัดลอกตรรกะมาไว้ที่นี่)
+    2) MI-GAN (MIT · ~28MB) — huggingface.co/andraniksargsyan/migan migan_pipeline_v2.onnx
+    3) LaMa (Apache-2.0 · ~208MB) — huggingface.co/Carve/LaMa-ONNX lama_fp32.onnx
+  ทำงานในเครื่องผู้ใช้ทั้งหมด (onnxruntime-web · WebGPU ถ้ามี ไม่งั้น CPU) · รูปไม่ถูกส่งออกไปไหน · โมเดลเก็บใน Cache ของเบราว์เซอร์
+  ไม่ต้องล็อกอิน · ไม่แตะฐานข้อมูล · ลบไฟล์นี้ได้เมื่อทดสอบเสร็จ
+-->
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1115);--ink:light-dark(#111,#eee);--mut:light-dark(#666,#9aa);--line:light-dark(#e5e7eb,#2a2f38);--acc:#6d4aff;--soft:light-dark(#f4f2ff,#1d1934);--card:light-dark(#fafafa,#161a21)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,"Noto Sans Thai",sans-serif}
+header{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:18px;margin:0}
+main{max-width:1240px;margin:0 auto;padding:16px}
+button,.btn{font:inherit;font-size:14px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button.on{background:var(--soft);border-color:var(--acc);color:var(--acc)}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.mut{color:var(--mut);font-size:13px}
+#stageWrap{position:relative;margin-top:12px;background:repeating-conic-gradient(var(--line) 0 25%,transparent 0 50%) 0 0/18px 18px;border-radius:12px;display:flex;justify-content:center;align-items:center;min-height:240px;overflow:hidden;touch-action:none}
+#stageWrap canvas{display:block;max-width:100%;max-height:62vh}
+#ov{position:absolute;pointer-events:none}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:32px 16px;text-align:center;margin-top:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.card h3{font-size:15px;margin:0 0 2px;display:flex;justify-content:space-between;gap:8px}
+.card canvas{width:100%;border-radius:8px;display:block;margin-top:8px;background:#ddd;cursor:zoom-in}
+.bar{height:6px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.tag{font-size:12px;padding:1px 8px;border-radius:8px;background:var(--soft);color:var(--acc);white-space:nowrap}
+#big{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;z-index:9;flex-direction:column;gap:10px;padding:12px}
+#big canvas{max-width:100%;max-height:85vh;touch-action:none}
+#big .mut{color:#ccc}
+input[type=range]{width:160px}
+@media(max-width:600px){input[type=range]{width:120px}}
+</style>
+</head>
+<body>
+<header>
+  <h1 data-t="ทดสอบยางลบ: แบบเดิม · MI-GAN · LaMa|Eraser test: current · MI-GAN · LaMa"></h1>
+  <div class="row"><span class="mut" id="dev"></span><button id="lang">EN</button></div>
+</header>
+<main>
+  <p class="mut" data-t="อัปรูป → ระบายสีแดงทับสิ่งที่อยากลบ → กด “ลบด้วยทั้ง 3 แบบ” · ทุกอย่างทำในเครื่องนี้ รูปไม่ถูกส่งออกไปไหน · ครั้งแรกต้องโหลดโมเดล (MI-GAN 28MB · LaMa 208MB) ครั้งต่อไปเปิดทันที|Upload a photo → paint red over what to remove → press “Erase with all 3” · everything runs on this device, the photo never leaves it · first run downloads the models (MI-GAN 28MB · LaMa 208MB), later runs open instantly"></p>
+
+  <div id="drop">
+    <div class="row" style="justify-content:center">
+      <label class="btn pri"><input type="file" id="file" accept="image/*" hidden><span data-t="เลือกรูป|Choose photo"></span></label>
+      <button id="samplePlain" data-t="ตัวอย่าง: พื้นเรียบ (แบบรูปสินค้า)|Sample: plain studio background"></button>
+      <button id="sample" data-t="ตัวอย่าง: พื้นลายผ้า|Sample: fabric background"></button>
+    </div>
+    <p class="mut" data-t="หรือลากรูปมาวาง / Ctrl+V|or drop a photo / Ctrl+V"></p>
+  </div>
+
+  <div id="tools" hidden>
+    <div class="row" style="margin-top:12px">
+      <span class="mut" data-t="ขนาดแปรง|Brush"></span><input type="range" id="brush" min="4" max="120" value="28"><span id="bv" class="mut"></span>
+      <button id="undo" data-t="↶ ย้อน|↶ Undo"></button>
+      <button id="clear" data-t="ล้างที่ระบาย|Clear mask"></button>
+      <button id="newImg" data-t="เปลี่ยนรูป|Change photo"></button>
+    </div>
+    <div id="stageWrap"><canvas id="cv"></canvas><canvas id="ov"></canvas></div>
+    <div class="row" style="margin-top:12px">
+      <button class="pri" id="run" data-t="ลบด้วยทั้ง 3 แบบ|Erase with all 3"></button>
+      <label class="row mut"><input type="checkbox" id="useLama" checked> <span data-t="รวม LaMa (208MB · มือถือเก่าอาจช้า/หน่วยความจำไม่พอ)|Include LaMa (208MB · old phones may be slow/run out of memory)"></span></label>
+      <label class="row mut"><input type="checkbox" id="cpu"> <span data-t="บังคับใช้ CPU|Force CPU"></span></label>
+    </div>
+  </div>
+
+  <div class="grid" id="results"></div>
+  <p class="mut" style="margin-top:16px" data-t="กดรูปผลลัพธ์เพื่อดูใหญ่ · กดค้างบนรูปใหญ่ = ดูรูปก่อนลบ · เวลาไม่นับรอบโหลดโมเดลครั้งแรก|Tap a result to enlarge · press and hold the big view = see before · time excludes the first model download"></p>
+</main>
+<div id="big"><canvas id="bigCv"></canvas><div class="mut" id="bigCap"></div><button id="bigClose" data-t="ปิด|Close"></button></div>
+
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.all.min.js"></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+let lang = "th";
+try { lang = localStorage.getItem("eraser_test_lang") || "th"; } catch {}
+const tt = (s) => { const [th, en] = s.split("|"); return lang === "en" ? (en || th) : th; };
+const applyLang = () => { document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = tt(el.dataset.t); }); $("lang").textContent = lang === "en" ? "ไทย" : "EN"; document.documentElement.lang = lang; renderCards(); };
+$("lang").onclick = () => { lang = lang === "en" ? "th" : "en"; try { localStorage.setItem("eraser_test_lang", lang); } catch {} applyLang(); };
+
+const MODELS = {
+  migan: { url: "https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx", size: 28079181 },
+  lama: { url: "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx", size: 208044816 },
+};
+ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) : 1;
+const hasGPU = !!navigator.gpu;
+$("dev").textContent = (hasGPU ? "WebGPU ✓" : "CPU") + " · " + (navigator.hardwareConcurrency || "?") + " cores";
+
+const MAXW = 2048, S = 512;
+const cv = $("cv"), ov = $("ov"), ctx = cv.getContext("2d", { willReadFrequently: true });
+let orig = null;            // ImageData ต้นฉบับ (ย่อแล้ว)
+let mask = null;            // canvas หน้ากาก (ขาว = ลบ)
+let mctx = null;
+let undoStack = [];
+const results = { cur: null, migan: null, lama: null };
+const NAMES = { cur: "แบบเดิม (เกลี่ย · ฟรี ไม่ใช้ AI)|Current (blend · no AI)", migan: "MI-GAN (AI เล็ก 28MB)|MI-GAN (small AI 28MB)", lama: "LaMa (AI ใหญ่ 208MB)|LaMa (large AI 208MB)" };
+
+// ── เปิดรูป ──
+async function openBlob(blob) {
+  const bmp = await createImageBitmap(blob);
+  const k = Math.min(1, MAXW / Math.max(bmp.width, bmp.height));
+  setImage(bmp, Math.round(bmp.width * k), Math.round(bmp.height * k));
+}
+function setImage(src, w, h) {
+  cv.width = w; cv.height = h; ctx.drawImage(src, 0, 0, w, h);
+  orig = ctx.getImageData(0, 0, w, h);
+  mask = document.createElement("canvas"); mask.width = w; mask.height = h; mctx = mask.getContext("2d", { willReadFrequently: true });
+  undoStack = []; Object.keys(results).forEach((k) => (results[k] = null));
+  $("drop").hidden = true; $("tools").hidden = false;
+  requestAnimationFrame(() => { syncOv(); drawOv(); renderCards(); });
+}
+$("file").onchange = (e) => { const f = e.target.files[0]; if (f) openBlob(f); e.target.value = ""; };
+$("newImg").onclick = () => { $("drop").hidden = false; $("tools").hidden = true; };
+document.addEventListener("paste", (e) => { const it = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/")); if (it) openBlob(it.getAsFile()); });
+$("drop").addEventListener("dragover", (e) => e.preventDefault());
+$("drop").addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openBlob(f); });
+$("samplePlain").onclick = () => drawSample(true);
+$("sample").onclick = () => drawSample(false);
+function drawSample(plain) {
+  const w = 1200, h = 900, c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d");
+  const img = g.createImageData(w, h); let s = 7; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { if (plain) { const v = 236 - y * 0.02 - Math.abs(x - 600) * 0.015 - Math.max(0, 140 - Math.hypot(x - 600, (y - 800) * 2.2)) * 0.25 + (rnd() - 0.5) * 4; const i = (y * w + x) * 4; img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v + 1; img.data[i + 3] = 255; continue; } const weave = ((x >> 3) + (y >> 3)) % 2 ? 18 : -18; const v = 196 + weave + Math.sin(y / 3) * 6 + (rnd() - 0.5) * 18; const i = (y * w + x) * 4; img.data[i] = v + 12; img.data[i + 1] = v + 4; img.data[i + 2] = v - 10; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  g.fillStyle = "#1d2440"; g.fillRect(450, 520, 300, 260); g.fillStyle = "#c33"; g.fillRect(540, 520, 30, 260); g.fillStyle = "#fff"; g.fillRect(585, 520, 30, 260); g.fillStyle = "#c33"; g.fillRect(630, 520, 30, 260);
+  g.strokeStyle = "#e8e8e8"; g.lineWidth = 10; g.beginPath(); g.moveTo(470, 525); g.lineTo(600, 160); g.lineTo(730, 525); g.stroke();
+  g.strokeStyle = "#555"; g.lineWidth = 6; g.beginPath(); g.moveTo(600, 0); g.lineTo(600, 160); g.stroke();
+  setImage(c, w, h);
+}
+
+// ── ระบายหน้ากาก ──
+function syncOv() { const r = cv.getBoundingClientRect(), p = $("stageWrap").getBoundingClientRect(); ov.width = cv.width; ov.height = cv.height; Object.assign(ov.style, { left: r.left - p.left + "px", top: r.top - p.top + "px", width: r.width + "px", height: r.height + "px" }); }
+function drawOv() { const o = ov.getContext("2d"); o.clearRect(0, 0, ov.width, ov.height); o.globalAlpha = 0.5; o.drawImage(mask, 0, 0); o.globalCompositeOperation = "source-in"; o.fillStyle = "#ff2a2a"; o.fillRect(0, 0, ov.width, ov.height); o.globalCompositeOperation = "source-over"; o.globalAlpha = 1; }
+addEventListener("resize", () => { if (mask) { syncOv(); drawOv(); } });
+const brushPx = () => +$("brush").value * (cv.width / cv.getBoundingClientRect().width);
+$("brush").oninput = () => ($("bv").textContent = $("brush").value + "px");
+$("bv").textContent = $("brush").value + "px";
+let last = null;
+const toImg = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) }; };
+function dab(a, b) { mctx.strokeStyle = mctx.fillStyle = "#fff"; mctx.lineCap = "round"; mctx.lineWidth = brushPx(); mctx.beginPath(); mctx.moveTo(a.x, a.y); mctx.lineTo(b.x, b.y); mctx.stroke(); drawOv(); }
+$("stageWrap").addEventListener("pointerdown", (e) => { if (!mask) return; undoStack.push(mctx.getImageData(0, 0, mask.width, mask.height)); if (undoStack.length > 30) undoStack.shift(); last = toImg(e); dab(last, last); $("stageWrap").setPointerCapture(e.pointerId); });
+$("stageWrap").addEventListener("pointermove", (e) => { if (!last) return; const p = toImg(e); dab(last, p); last = p; });
+const up = () => (last = null);
+$("stageWrap").addEventListener("pointerup", up); $("stageWrap").addEventListener("pointercancel", up);
+$("undo").onclick = () => { const s = undoStack.pop(); if (s) { mctx.putImageData(s, 0, 0); drawOv(); } };
+$("clear").onclick = () => { undoStack.push(mctx.getImageData(0, 0, mask.width, mask.height)); mctx.clearRect(0, 0, mask.width, mask.height); drawOv(); };
+addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") { e.preventDefault(); $("undo").click(); } });
+
+// ── การ์ดผลลัพธ์ ──
+function renderCards() {
+  $("results").innerHTML = Object.keys(NAMES).map((k) => {
+    const r = results[k];
+    const st = !r ? "" : r.err ? `<span class="tag" style="color:#c00">${esc(r.err)}</span>` : r.busy ? `<span class="tag">${esc(r.busy)}</span>` : `<span class="tag">${r.ms} ms${r.ep ? " · " + r.ep : ""}</span>`;
+    return `<div class="card"><h3><span>${tt(NAMES[k])}</span>${st}</h3>${r && r.pct != null ? `<div class="bar"><i style="width:${r.pct}%"></i></div>` : ""}<canvas id="res-${k}" ${r && r.canvas ? "" : 'style="display:none"'}></canvas>${r && r.canvas ? `<div class="row" style="margin-top:8px"><a class="btn" id="dl-${k}" download="erase-${k}.png">${tt("บันทึกรูป|Save image")}</a></div>` : ""}</div>`;
+  }).join("");
+  for (const k of Object.keys(NAMES)) {
+    const r = results[k]; if (!r || !r.canvas) continue;
+    const c = $("res-" + k); c.width = r.canvas.width; c.height = r.canvas.height; c.getContext("2d").drawImage(r.canvas, 0, 0);
+    c.onclick = () => openBig(k);
+    const a = $("dl-" + k); if (a) r.canvas.toBlob((b) => { a.href = URL.createObjectURL(b); });
+  }
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const setR = (k, v) => { results[k] = { ...(results[k] || {}), ...v }; renderCards(); };
+
+// ── ดูใหญ่ + กดค้างดูก่อนลบ ──
+let bigKey = null;
+function openBig(k) { bigKey = k; const c = $("bigCv"), r = results[k].canvas; c.width = r.width; c.height = r.height; c.getContext("2d").drawImage(r, 0, 0); $("bigCap").textContent = tt(NAMES[k]) + " · " + tt("กดค้าง = ก่อนลบ|hold = before"); $("big").style.display = "flex"; }
+$("bigCv").addEventListener("pointerdown", () => { const c = $("bigCv"); c.getContext("2d").putImageData(orig, 0, 0); });
+const back = () => { if (bigKey) $("bigCv").getContext("2d").drawImage(results[bigKey].canvas, 0, 0); };
+$("bigCv").addEventListener("pointerup", back); $("bigCv").addEventListener("pointerleave", back);
+$("bigClose").onclick = () => ($("big").style.display = "none");
+
+// ── ตัวช่วย ──
+function maskBox(md, w, h) { let x0 = w, y0 = h, x1 = -1, y1 = -1; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (md[(y * w + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }; }
+// กรอบที่ส่งให้ AI: รอบที่ระบาย + ขอบ ให้ AI เห็นของรอบข้าง (ทำสี่เหลี่ยมจัตุรัสถ้าได้)
+function cropBox(b, w, h) {
+  const side = Math.max(256, Math.round(Math.max(b.w, b.h) * 1.6) + 64);
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  let cw = Math.min(side, w), ch = Math.min(side, h);
+  let x = Math.round(Math.max(0, Math.min(w - cw, cx - cw / 2))), y = Math.round(Math.max(0, Math.min(h - ch, cy - ch / 2)));
+  return { x, y, w: cw, h: ch };
+}
+const nextFrame = () => new Promise((r) => setTimeout(r, 30));
+
+// วางผลจาก AI (canvas ขนาดกรอบ) กลับลงรูป เฉพาะที่ระบาย + ขอบนุ่ม
+function composite(outCanvas, box) {
+  const res = document.createElement("canvas"); res.width = cv.width; res.height = cv.height; const rc = res.getContext("2d"); rc.putImageData(orig, 0, 0);
+  const t = document.createElement("canvas"); t.width = box.w; t.height = box.h; const tc = t.getContext("2d");
+  tc.drawImage(outCanvas, 0, 0, box.w, box.h);
+  const m = document.createElement("canvas"); m.width = box.w; m.height = box.h; const mc = m.getContext("2d");
+  mc.filter = `blur(${Math.max(1, Math.round(box.w / 400))}px)`; mc.drawImage(mask, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+  tc.globalCompositeOperation = "destination-in"; tc.drawImage(m, 0, 0);
+  rc.drawImage(t, box.x, box.y);
+  return res;
+}
+
+// ── 1) แบบเดิม: เกลี่ยจากรอบข้าง (ตรรกะเดียวกับ lib/image-edit inpaint) ──
+function inpaint(data, w, h, mk, smoothPasses = 2) {
+  const known = new Uint8Array(w * h); let todo = [];
+  for (let i = 0; i < w * h; i++) { if (mk[i]) todo.push(i); else known[i] = 1; }
+  const filled = todo.slice(); if (!todo.length) return 0; const nb = [-1, 0, 1]; let guard = 0;
+  while (todo.length && guard++ < w + h) {
+    const next = [], ready = [];
+    for (const i of todo) { const x = i % w, y = (i - x) / w; let r = 0, g = 0, b = 0, al = 0, n = 0;
+      for (const dy of nb) for (const dx of nb) { if (!dx && !dy) continue; const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; const j = yy * w + xx; if (!known[j]) continue; const wt = dx && dy ? 0.7 : 1, p = j * 4; r += data[p] * wt; g += data[p + 1] * wt; b += data[p + 2] * wt; al += data[p + 3] * wt; n += wt; }
+      if (n) ready.push([i, r / n, g / n, b / n, al / n]); else next.push(i); }
+    if (!ready.length) break;
+    for (const [i, r, g, b, a] of ready) { const p = i * 4; data[p] = r; data[p + 1] = g; data[p + 2] = b; data[p + 3] = a; known[i] = 1; }
+    todo = next;
+  }
+  for (let s = 0; s < smoothPasses; s++) { const copy = data.slice(); for (const i of filled) { const x = i % w, y = (i - x) / w; let r = 0, g = 0, b = 0, n = 0; for (const dy of nb) for (const dx of nb) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; const p = (yy * w + xx) * 4; r += copy[p]; g += copy[p + 1]; b += copy[p + 2]; n++; } const p = i * 4; data[p] = r / n; data[p + 1] = g / n; data[p + 2] = b / n; } }
+  return filled.length;
+}
+async function runCurrent(box) {
+  setR("cur", { busy: tt("กำลังลบ…|Erasing…"), pct: null, err: null, canvas: null });
+  await nextFrame();
+  const t0 = performance.now();
+  const id = new ImageData(new Uint8ClampedArray(orig.data), orig.width, orig.height);
+  const sub = ctxSub(id, box);
+  const md = mctx.getImageData(box.x, box.y, box.w, box.h).data; const mk = new Uint8Array(box.w * box.h);
+  for (let i = 0; i < mk.length; i++) mk[i] = md[i * 4 + 3] > 20 ? 1 : 0;
+  inpaint(sub.data, box.w, box.h, mk);
+  const res = document.createElement("canvas"); res.width = cv.width; res.height = cv.height; const rc = res.getContext("2d"); rc.putImageData(orig, 0, 0); rc.putImageData(sub, box.x, box.y);
+  setR("cur", { busy: null, ms: Math.round(performance.now() - t0), ep: "JS", canvas: res });
+}
+function ctxSub(id, b) { const c = document.createElement("canvas"); c.width = id.width; c.height = id.height; const g = c.getContext("2d"); g.putImageData(id, 0, 0); return g.getImageData(b.x, b.y, b.w, b.h); }
+
+// ── โหลดโมเดล (จำใน Cache ของเบราว์เซอร์) ──
+async function fetchModel(key, onPct) {
+  const { url, size } = MODELS[key];
+  let cache = null; try { cache = await caches.open("erp-eraser-models-v1"); const hit = await cache.match(url); if (hit) { onPct(100); return new Uint8Array(await hit.arrayBuffer()); } } catch {}
+  const res = await fetch(url); if (!res.ok) throw new Error("download " + res.status);
+  const total = +res.headers.get("content-length") || size; const reader = res.body.getReader(); const buf = new Uint8Array(total); let got = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; buf.set(value, got); got += value.length; onPct(Math.round((got / total) * 100)); }
+  const out = got === total ? buf : buf.slice(0, got);
+  try { if (cache) await cache.put(url, new Response(out)); } catch {}
+  return out;
+}
+const sessions = {};
+const bytesOf = {};
+// LaMa ใช้ WebGPU ไม่ได้ (ตัว FFT ของมันพังบน WebGPU ของ onnxruntime-web 1.20) → ใช้ CPU เสมอ
+async function getSession(key, forceCpu) {
+  const want = forceCpu || key === "lama" || $("cpu").checked ? "wasm" : hasGPU ? "webgpu" : "wasm";
+  if (sessions[key] && sessions[key].ep === want) return sessions[key];
+  setR(key, { busy: tt("กำลังโหลดโมเดล…|Downloading model…"), pct: 0, err: null, canvas: null });
+  const bytes = bytesOf[key] || (bytesOf[key] = await fetchModel(key, (p) => { results[key].pct = p; const bar = document.querySelector(`#results .card:nth-child(${key === "migan" ? 2 : 3}) .bar i`); if (bar) bar.style.width = p + "%"; }));
+  setR(key, { busy: tt("กำลังเตรียม AI…|Preparing AI…"), pct: null });
+  await nextFrame();
+  let s = null, ep = want;
+  if (want === "webgpu") { try { s = await ort.InferenceSession.create(bytes, { executionProviders: ["webgpu"] }); } catch (e) { console.warn(key, "webgpu failed → wasm", e); ep = "wasm"; } }
+  if (!s) s = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
+  return (sessions[key] = { s, ep });
+}
+
+// ภาพกรอบ → 512×512 (CHW) + หน้ากาก 512 (ขยายขอบนิด กันเศษเส้นค้าง)
+function prep(box) {
+  const c = document.createElement("canvas"); c.width = S; c.height = S; const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(cv, box.x, box.y, box.w, box.h, 0, 0, S, S);
+  const px = g.getImageData(0, 0, S, S).data;
+  const m = document.createElement("canvas"); m.width = S; m.height = S; const mg = m.getContext("2d", { willReadFrequently: true });
+  mg.drawImage(mask, box.x, box.y, box.w, box.h, 0, 0, S, S);
+  const mraw = mg.getImageData(0, 0, S, S).data; const hole = new Uint8Array(S * S);
+  for (let i = 0; i < S * S; i++) hole[i] = mraw[i * 4 + 3] > 10 ? 1 : 0;
+  const d = new Uint8Array(S * S); const R = 3;   // ขยายขอบหน้ากาก 3px
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { if (!hole[y * S + x]) continue; for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < S && yy < S) d[yy * S + xx] = 1; } }
+  return { px, hole: d };
+}
+function toCanvas(get) { const c = document.createElement("canvas"); c.width = S; c.height = S; const g = c.getContext("2d"); const im = g.createImageData(S, S); for (let i = 0; i < S * S; i++) { im.data[i * 4] = get(0, i); im.data[i * 4 + 1] = get(1, i); im.data[i * 4 + 2] = get(2, i); im.data[i * 4 + 3] = 255; } g.putImageData(im, 0, 0); return c; }
+
+// รันบนการ์ดจอไม่ผ่าน → สลับไป CPU แล้วลองใหม่ครั้งเดียว
+async function runSafe(key, getS, setS, feeds) {
+  try { return await getS().run(feeds); }
+  catch (e) { if (sessions[key] && sessions[key].ep === "webgpu") { console.warn(key, "GPU run failed → CPU", e); const n = await getSession(key, true); setS(n); return await n.s.run(feeds); } throw e; }
+}
+async function runAI(key, box) {
+  try {
+    let { s, ep } = await getSession(key);
+    setR(key, { busy: tt("กำลังลบ…|Erasing…"), pct: null });
+    await nextFrame();
+    const { px, hole } = prep(box); const N = S * S;
+    const t0 = performance.now(); let out;
+    if (key === "migan") {
+      const img = new Uint8Array(3 * N), mk = new Uint8Array(N);
+      for (let i = 0; i < N; i++) { img[i] = px[i * 4]; img[N + i] = px[i * 4 + 1]; img[2 * N + i] = px[i * 4 + 2]; mk[i] = hole[i] ? 0 : 255; }
+      const r = await runSafe(key, () => s, (n) => { s = n.s; ep = n.ep; }, { image: new ort.Tensor("uint8", img, [1, 3, S, S]), mask: new ort.Tensor("uint8", mk, [1, 1, S, S]) });
+      const o = r[s.outputNames[0]].data; out = toCanvas((c, i) => o[c * N + i]);
+    } else {
+      const img = new Float32Array(3 * N), mk = new Float32Array(N);
+      for (let i = 0; i < N; i++) { img[i] = px[i * 4] / 255; img[N + i] = px[i * 4 + 1] / 255; img[2 * N + i] = px[i * 4 + 2] / 255; mk[i] = hole[i]; }
+      const r = await runSafe(key, () => s, (n) => { s = n.s; ep = n.ep; }, { image: new ort.Tensor("float32", img, [1, 3, S, S]), mask: new ort.Tensor("float32", mk, [1, 1, S, S]) });
+      const o = r[s.outputNames[0]].data; out = toCanvas((c, i) => o[c * N + i]);
+    }
+    const ms = Math.round(performance.now() - t0);
+    setR(key, { busy: null, ms, ep: ep === "webgpu" ? "GPU" : "CPU", canvas: composite(out, box) });
+  } catch (e) {
+    console.error(key, e);
+    setR(key, { busy: null, pct: null, err: tt("ไม่สำเร็จ|Failed") + ": " + (e && e.message ? e.message.slice(0, 80) : e) });
+  }
+}
+
+$("run").onclick = async () => {
+  if (!mask) return;
+  const b = maskBox(mctx.getImageData(0, 0, mask.width, mask.height).data, mask.width, mask.height);
+  if (!b) { alert(tt("ระบายสีแดงทับสิ่งที่อยากลบก่อน|Paint over what to remove first")); return; }
+  const box = cropBox(b, cv.width, cv.height);
+  $("run").disabled = true;
+  if (!$("useLama").checked) results.lama = null;
+  try {
+    await runCurrent(box);
+    await runAI("migan", box);
+    if ($("useLama").checked) await runAI("lama", box);
+  } finally { $("run").disabled = false; }
+};
+applyLang();
+}
+</script>
+</body>
+</html>
