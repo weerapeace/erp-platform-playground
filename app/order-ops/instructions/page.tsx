@@ -32,7 +32,9 @@ import Link from "next/link";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { ExpandableText } from "@/components/expandable-text";
 import { useT } from "@/components/i18n";
-import { InstructionSettings } from "../instruction-settings";
+import nextDynamic from "next/dynamic";
+// หน้าตั้งค่า (แม่แบบ/ตัวออกแบบการ์ด/ย้ายข้อมูล …) โหลดเฉพาะตอนเปิดแท็บตั้งค่า — หน้างานพิเศษไม่ต้องลากโค้ดก้อนนี้มาด้วย
+const InstructionSettings = nextDynamic(() => import("../instruction-settings").then((m) => m.InstructionSettings), { ssr: false, loading: () => <LoadingState /> });
 import { ChatCaptureReview } from "../chat-capture-review";
 import { GIFT_INBOX_TABS, GiftInbox, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
 
