@@ -274,6 +274,11 @@ export const NOTIFY_TOPICS: NotifyTopic[] = [
     send: [B("ผู้ตรวจ"), G("กลุ่มครีเอทีฟ", ["creative", "main"], "subtask_submitted")],
     note: "เป็นงานย่อยครีเอทีฟทุกชนิด (รวมงานคอนเทนต์) ไม่ใช่เฉพาะใบงานออกแบบ — ใบงานออกแบบเองยังไม่มีแจ้งเตือนของตัวเอง",
     files: ["app/api/creative-tasks/[id]/subtasks/route.ts", "lib/creative-tasks-server.ts"] },
+  { id: "task_submitted", area: "creative", label: "ส่งงานรอตรวจ (กดส่งงาน)", events: [],
+    when: "กดปุ่ม ส่งงาน ในลิ้นชักงาน / ย้ายงานเข้ารอตรวจ (ส่งพร้อมการ์ด Discord อนุมัติ/ขอแก้)",
+    send: [G("กลุ่มครีเอทีฟ", ["creative", "main"], "task_submitted")],
+    note: "เปิด/ปิดได้ที่กล่อง รอตรวจ บนผัง Workflow (แท็บแจ้งเตือน) หรือศูนย์ LINE",
+    files: ["lib/creative-task-update-server.ts", "lib/creative-tasks-server.ts"] },
   { id: "creative_review", area: "creative", label: "รอตรวจ · อนุมัติ · ถูกพูดถึง · รับงานย่อย",
     events: ["task_need_review", "task_approve", "task_reject", "task_revise", "task_mention", "subtask_assigned", "subtask_self_join"],
     when: "เปลี่ยนสถานะงาน / @ชื่อในคอมเมนต์ / มอบงานย่อย",
@@ -562,6 +567,7 @@ export const NOTIFY_SAMPLES: Record<string, NotifySample> = {
     bell: ["รออนุมัติงานย่อย: {ชนิดงานย่อย}", "{เลขงาน} {ชื่องาน}"],
     line: "ส่งงานย่อยรอตรวจ · {ชนิดงานย่อย}\n{เลขงาน} {ชื่องาน}\nโดย {ชื่อ}\n[ปุ่ม เปิดดูงาน]",
   },
+  task_submitted: { line: "📤 ส่งงานรอตรวจ {เลขงาน}\n• {ชื่องาน}\n👤 ส่งโดย: {ชื่อ}\n✅ รายละเอียด 8/8 · ร้าน 4/4\n[ปุ่ม เปิดดูงาน]" },
   china_pay: { line: "{ข้อความที่พนักงานกดส่งจากแอปโอนเงินจีน — บิล / ยอดโอน / เรตหยวน}" },
 };
 
@@ -633,7 +639,7 @@ export const NOTIFY_LABEL_EN: Record<string, string> = {
   platform_cross_daily: "Cross-shop check summary (09:10)", orders_pull_problem: "Shop order sync problem (every 15 min)", promo_cover_failed: "Promo cover: send / revert failed",
   promo_cover_info: "Promo cover: ends in 24 h / final summary", promo_reminder: "Promotions: loss / running out / unused coupons / ended (08:50)", chat_inbox: "Customer chat message (/chat)",
   website_design_review: "Website design review request", task_due: "Tasks overdue / due soon (daily)", creative_new_task: "New creative task / assigned",
-  content_assigned: "Content / plan assigned", subtask_submitted: "Subtask sent for review", creative_review: "Review · approved · mentioned · subtask taken",
+  content_assigned: "Content / plan assigned", subtask_submitted: "Subtask sent for review", task_submitted: "Task submitted for review (Submit)", creative_review: "Review · approved · mentioned · subtask taken",
   pattern_ticket_approval: "Pattern ticket: submitted · approved · sent back", design_sheet_send: "Send design sheet summary (manual)", china_pay: "China bills / transfers / yuan rate",
   subscription_renewal: "Service renewal due (08:00)", platform_connection_expiring: "Shop connection expiring / renewal failed (07:30)", cat_reminder: "Cat reminders (08:00)",
   debt_due: "Debt due (08:10)", cashflow_low_cash: "Cash will drop below the reserve (08:05)", cashflow_daily_summary: "Daily cash summary (08:05)", perf_regression: "System got slower (04:00)",

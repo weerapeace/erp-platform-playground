@@ -20,6 +20,14 @@ export const LINE_TEMPLATES: LineTemplateDef[] = [
     defaultTpl: "🟡 งานย่อยรอตรวจ/อนุมัติ\n• {subtask}\n📋 {task}\n👤 ส่งโดย: {submitter}\n🔗 เปิดงาน: {link}",
     vars: ["subtask", "task", "submitter", "link"],
   },
+  {
+    // กดปุ่ม "ส่งงาน" ในลิ้นชัก / ย้ายเข้ารอตรวจ (เจ้าของเลือก 2026-12-16 ข้อ ก1) · เปิด/ปิด/แก้ที่กล่อง "รอตรวจ" บนผัง Workflow
+    key: "task_submitted",
+    label: "ส่งงานรอตรวจ",
+    labelEn: "Task submitted for review",
+    defaultTpl: "📤 ส่งงานรอตรวจ {task_no}\n• {title}\n👤 ส่งโดย: {submitter}\n✅ รายละเอียด {readiness} · ร้าน {listing}\n🔗 เปิดงาน: {link}",
+    vars: ["task_no", "title", "submitter", "readiness", "listing", "link"],
+  },
 ];
 
 /** แปลงค่าฟิลด์เป็นข้อความ (array→คั่นด้วย , · object/null→ว่าง) */

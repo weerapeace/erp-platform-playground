@@ -82,6 +82,7 @@ export const LINE_SYSTEMS: LineSystemDef[] = [
     events: [
       { key: "new_task",          label: "มีงานครีเอทีฟใหม่ / มอบหมายงาน", slot: "creative", icon: "🆕", fallbackMain: true },
       { key: "subtask_submitted", label: "ส่งงานย่อยรอตรวจ",              slot: "creative", icon: "📤", fallbackMain: true },
+      { key: "task_submitted",    label: "ส่งงานรอตรวจ (กดส่งงาน)",        slot: "creative", icon: "📤", fallbackMain: true },
     ],
   },
   {

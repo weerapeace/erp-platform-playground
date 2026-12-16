@@ -36,8 +36,8 @@ describe("built-in alerts registry", () => {
   });
   it("LINE badges sit on the right boxes and hide when off / no group", () => {
     const s: BuiltinState = { bellOff: {}, lineOff: {}, lineSlots: { creative: true }, discord: {}, ready: { on: false, channel: null, channel_id: null }, review: { on: false }, discordAll: true, lineAll: true };
-    expect(builtinLineBoxes("task", s, "todo", false)).toEqual({ todo: ["สร้างงานใหม่"], need_review: ["งานย่อย: มอบ / ขอเข้าร่วม / ส่งงาน"] });
-    expect(builtinLineBoxes("task", { ...s, lineOff: { new_task: true } }, "todo", true)).toEqual({ need_review: ["Subtasks: assigned / joined / submitted"] });
+    expect(builtinLineBoxes("task", s, "todo", false)).toEqual({ todo: ["สร้างงานใหม่"], need_review: ["ส่งตรวจ (กดส่งงาน)", "งานย่อย: มอบ / ขอเข้าร่วม / ส่งงาน"] });
+    expect(builtinLineBoxes("task", { ...s, lineOff: { new_task: true } }, "todo", true)).toEqual({ need_review: ["Sent for review (Submit)", "Subtasks: assigned / joined / submitted"] });
     expect(builtinLineBoxes("task", { ...s, lineSlots: {} }, "todo", false)).toEqual({});
   });
   it("every notification topic has an English name", () => {

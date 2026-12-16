@@ -14,7 +14,8 @@ import { canTransition as canTransitionDB, findTransition, getStatusMeta, REVIEW
 import { listingGateMissing } from "@/lib/task-listing-check-server";
 import { isProgressStage, listingGateText, REVIEW_STATUS } from "@/lib/task-review-flow";
 import { syncTaskProgressStage } from "@/lib/task-progress-stage-server";
-import { notify, employeeLabelMap, employeeAuthId, setTaskAssignees, taskAssigneesMap, setTaskReviewers, taskReviewersMap, userIdsReviewers } from "@/lib/creative-tasks-server";
+import { taskLiffLink } from "@/lib/line-task-view";
+import { pushTasksLineTpl, taskLink, notify, employeeLabelMap, employeeAuthId, setTaskAssignees, taskAssigneesMap, setTaskReviewers, taskReviewersMap, userIdsReviewers } from "@/lib/creative-tasks-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type UpdateTaskFail = { ok: false; status: number; error: string; extra?: Record<string, unknown> };
@@ -227,7 +228,21 @@ export async function updateCreativeTask(
 
   // 📤 เข้า "รอตรวจ" → การ์ดมีปุ่ม อนุมัติ/ขอแก้ ใน Discord (ตั้งช่องทางที่ ui_config task_review_flow · lib/task-review-flow)
   if (patch.status === "need_review" && current.status !== "need_review") {
-    const send = () => sendTaskReviewCard(admin, id, actor).then(() => undefined, () => undefined);
+    // + LINE กลุ่มครีเอทีฟ "ส่งงานรอตรวจ" (แม่แบบ task_submitted · ปิดได้ที่กล่องรอตรวจบนผัง / ศูนย์ LINE · เจ้าของเลือก 2026-12-16 ข้อ ก1)
+    const line = async () => {
+      let submitter = actor.email ?? "";
+      if (actor.id) {
+        const { data: prof } = await admin.from("user_profiles").select("display_name").eq("id", actor.id).maybeSingle();
+        submitter = (prof as { display_name?: string | null } | null)?.display_name || submitter;
+      }
+      const c = current as Record<string, unknown>;
+      const frac = (d: unknown, t: unknown) => (t != null && Number(t) > 0 ? `${Number(d ?? 0)}/${Number(t)}` : "-");
+      await pushTasksLineTpl(admin, "task_submitted", {
+        ...c, submitter, readiness: frac(c.readiness_done, c.readiness_total), listing: frac(c.listing_done, c.listing_total),
+        link: taskLiffLink(String(id)), link_full: taskLink(String(id)),
+      });
+    };
+    const send = () => Promise.all([sendTaskReviewCard(admin, id, actor), line()]).then(() => undefined, () => undefined);
     try { after(send); } catch { void send(); }
   }
 

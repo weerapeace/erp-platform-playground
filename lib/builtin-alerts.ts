@@ -87,8 +87,9 @@ export const BUILTIN_ALERTS: BuiltinAlert[] = [
     disc("task_created"),
   ] },
   { id: "task_assign", flow: "task", th: "มอบงาน / เพิ่มคนทำ", en: "Assigned / people added", channels: [bell("คนที่ถูกเพิ่ม", "People added", ["task_assigned"])] },
-  { id: "task_review", flow: "task", th: "ส่งตรวจ (รอตรวจ)", en: "Sent for review", channels: [
+  { id: "task_review", flow: "task", box: "need_review", th: "ส่งตรวจ (กดส่งงาน)", en: "Sent for review (Submit)", channels: [
     bell("ผู้ตรวจ", "Reviewers", ["task_need_review"]),
+    { ch: "line", to: "กลุ่มครีเอทีฟ", to_en: "Creative group", sw: { kind: "line", event: "task_submitted", slot: "creative", fallbackMain: true }, edit: LINE_EDIT },
     { ch: "discord", to: "การ์ดอนุมัติ/ขอแก้", to_en: "Approve / changes card", sw: { kind: "review" }, edit: DISCORD_EDIT, note: "ตั้งละเอียดที่กล่อง “รอตรวจ” ในผัง", note_en: "More settings on the “Review” box in the chart" },
   ] },
   { id: "task_result", flow: "task", th: "อนุมัติ / ไม่ผ่าน / ให้แก้", en: "Approved / rejected / changes", channels: [bell("คนทำ", "Assignee", ["task_approve", "task_reject", "task_revise"])] },
