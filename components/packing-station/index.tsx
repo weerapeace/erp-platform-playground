@@ -10,6 +10,8 @@
  * งานพิเศษ (สเปก 6 ธ.ค. · เจ้าของเลือกแบบบล็อก + ข้อเสนอ 1,2,3,5): ออเดอร์มีสลักชื่อ/ห่อ/การ์ด = กล่องชมพูตัวใหญ่ติดบนจอ
  *   ต้องรับทราบก่อน (การ์ด *PK-ACK · ปุ่ม · Space/Enter/แป้นเหยียบ) ถึงจะยิงสินค้า/จบได้ · เสียง "งานพิเศษ" ดังซ้ำทุก 5 วิ จนรับทราบ
  *   รับทราบแล้วย่อเป็นแถบเล็ก · บันทึกใคร/เมื่อไร/โต๊ะไหน ลง packing_sessions + audit + ฝังในคลิป
+ * 📱 มือถือ 3 แบบ (2026-12-16 · lib/packing-remote): C มือถือ+เครื่องยิงบลูทูธ (อัดคลิปในมือถือ) · A ยิงให้คอม (จับคู่ QR · คอมอัด+บันทึก)
+ *   · B กล้องมือถืออ่านบาร์โค้ดอย่างเดียว (ไม่มีคลิป) — แบบที่ใช้ต่อท้ายชื่อโต๊ะใน packing_sessions.station
  * ⚠️ ไม่ตัดสต๊อก ไม่ส่งสถานะไปร้านค้า
  * 🧪 โหมดทดลอง (2026-12-16 · เจ้าของเลือก widget + ข้อเสนอ 1-4): ปุ่ม "เข้าโหมดทดลอง" → ทุกอย่างทำงานเหมือนจริงแต่ไม่บันทึก
  *   ทุกคำขอผ่าน packFetch (./trial) → lib/packing-trial ตอบจากหน่วยความจำ · คลิปซ้อมอยู่ในหน่วยความจำ · ออกจากโหมด = ทิ้งทั้งหมด
@@ -48,6 +50,10 @@ import { playPackSound, setPackMasterVolume, type PackSound } from "./sounds";
 import { usePackSoundBank } from "./sound-bank";
 import { ScreenFlash, vibrateFor, type FlashPulse } from "./screen-flash";
 import { CamScanFab } from "./cam-scan-fab";
+import { PhoneModeSheet, ModeChip, PairPcModal, PcPairBadge, GunBadge, GunTestCard } from "./phone-modes";
+import { RemotePhone } from "./remote-phone";
+import { useRemotePc } from "./remote-link";
+import { isPhoneMode, modeCamera, newChannelId, readPair, writePair, bkkToday, needsGunTest, type PhoneMode, type RemoteCmd, type RemoteState } from "@/lib/packing-remote";
 import { useWakeLock } from "./use-wake-lock";
 import { PackagingTab, PackagingChip } from "./packaging";
 import { ManualTickModal } from "./manual-tick";
@@ -116,6 +122,10 @@ const needsAck = (a: Active | null): boolean => !!a && !a.ackAt && specialOf(a.d
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
 const defectBlockText = () => tr("ออเดอร์นี้มีของเสีย — เลือก \"ส่งชิ้นใหม่แทน\" หรือ \"แจ้งลูกค้า (รอของ)\" ก่อนจบ", "This order has a defect — choose \"Replace\" or \"Tell customer\" before finishing");
 const ackBlockText = () => tr("ยังไม่รับทราบงานพิเศษ — อ่านกล่องสีชมพู แล้วยิงการ์ด \"รับทราบ\" ก่อน", "Special work not acknowledged — read the pink box, then scan the \"Acknowledged\" card first");
+// 📱 แบบการใช้มือถือ + การจับคู่ (lib/packing-remote) — จำในเครื่องนี้
+const LS_MODE = "pack.phoneMode", LS_PAIR_PC = "pack.remote.pc", LS_PAIR_PHONE = "pack.remote.phone", LS_GUN_TEST = "pack.gunTestDay";
+const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k: string, v: string | null) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* ที่เก็บเต็ม/ปิด — ใช้ได้แค่รอบนี้ */ } };
 const jpost = (body: Record<string, unknown>) => packFetch("/api/packing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export function PackingStation({ packerName, packerId }: { packerName: string; packerId: string | null }) {
@@ -188,7 +198,29 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const activeRisk = activeOrderId ? orderRisks.get(activeOrderId) ?? null : null;
   const riskWarned = useRef<string | null>(null);
   const awake = useWakeLock(settings.wakeLock && tab === "station"); // จอไม่ดับระหว่างแพ็ค
-  usePageOwnsBottomBar(isPhone && !!active && tab === "station");   // มือถือ: แถบปุ่มจบของหน้านี้อยู่ล่างจอ แทนแถบเมนูแอป
+  // 📱 แบบการใช้มือถือ 3 แบบ (2026-12-16 เจ้าของเลือก A+B+C ข้อเสนอ 1-8): gun = มือถือ+เครื่องยิง · pair = ยิงให้คอม · camera = กล้องมือถือ (ไม่มีคลิป)
+  const [phoneMode, setPhoneModeState] = useState<PhoneMode>("");
+  const [modeSheet, setModeSheet] = useState(false);
+  const [phonePair, setPhonePair] = useState<string | null>(null);     // มือถือ: ห้องที่จับคู่กับคอม
+  const [pcPair, setPcPair] = useState<string | null>(null);           // คอม: ห้องที่เปิดให้มือถือจับคู่
+  const [pairModal, setPairModal] = useState(false);
+  const [gunTestDay, setGunTestDay] = useState<string | null>(null);
+  useEffect(() => {
+    const m = lsGet(LS_MODE);
+    if (isPhoneMode(m)) setPhoneModeState(m);
+    setPcPair(readPair(lsGet(LS_PAIR_PC)));
+    setPhonePair(readPair(lsGet(LS_PAIR_PHONE)));
+    setGunTestDay(lsGet(LS_GUN_TEST));
+    // ลิงก์จาก QR (/packing?pair=…) = มือถือจับคู่ทันที
+    const url = new URL(window.location.href);
+    const p = url.searchParams.get("pair");
+    if (p && /^[a-f0-9]{32}$/i.test(p)) {
+      setPhonePair(p.toLowerCase()); lsSet(LS_PAIR_PHONE, writePair(p.toLowerCase()));
+      setPhoneModeState("pair"); lsSet(LS_MODE, "pair");
+      url.searchParams.delete("pair"); window.history.replaceState(null, "", url.toString());
+    }
+  }, []);
+  usePageOwnsBottomBar(isPhone && tab === "station" && (!!active || (phoneMode === "pair" && !!phonePair)));   // มือถือ: แถบปุ่มจบของหน้านี้อยู่ล่างจอ แทนแถบเมนูแอป
 
   const setAct = useCallback((a: Active | null) => { activeRef.current = a; setActive(a); }, []);
   // เสียง + ไฟเต็มจอ + สั่น (ตั้งปิดแยกกันได้ในตั้งค่าสถานี)
@@ -211,10 +243,13 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const clipConf = usePackClipConfig();
   const clipSec = clipConf.maxSec;
   const [clipsQuery, setClipsQuery] = useState<string | undefined>(undefined);
+  const pm: PhoneMode = isPhone ? phoneMode : "";          // แบบมือถือใช้เฉพาะจอเล็ก · คอมใช้แบบเดิม
+  const remotePhone = pm === "pair";                         // มือถือแบบ A = จอเครื่องยิงของคอม (ไม่แพ็คเอง)
   const rec = useClipRecorder({
     maxSec: clipSec,
     deviceId: settings.deviceId || undefined,
-    enabled: settings.record && tab === "station",
+    // แบบ B: เปิดกล้องไว้อ่านบาร์โค้ดอย่างเดียว (ไม่อัด) · แบบ A ฝั่งมือถือ: ไม่เปิดกล้องตัวนี้ (จอเครื่องยิงใช้กล้องของ ScanInput)
+    enabled: (settings.record || settings.camScan) && tab === "station" && !remotePhone,
     readBarcodes: settings.camScan,
     onBarcode: (code) => { setLastScanAt(Date.now()); void handleScanRef.current(code); },
     onAutoStop: () => {
@@ -225,6 +260,32 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const recRef = useRef(rec);
   useEffect(() => { recRef.current = rec; });
   const camOk = settings.record && rec.status === "on";
+  const camScanOnly = !settings.record && settings.camScan;   // แบบ B: ภาพกล้องไว้เล็งบาร์โค้ด ไม่มีคลิป
+
+  // 📱 ฝั่งคอมแบบ A: มือถือที่จับคู่ส่งรหัส/คำสั่งปุ่มเข้ามา → คอมทำเหมือนยิงเอง (บันทึกด้วยสิทธิ์ของคอม)
+  const remoteCmdRef = useRef<(c: RemoteCmd) => void>(() => {});
+  const remoteState = useMemo<RemoteState | null>(() => {
+    if (!pcPair) return null;
+    const a = active;
+    const p = a ? checkProgress(a.lines) : { done: 0, total: 0 };
+    return {
+      station: settings.station, order_no: a?.data.order.order_no ?? null, box: a ? a.boxUsed ?? a.data.box?.name ?? null : null,
+      lines: a ? a.lines.slice(0, 40).map((l) => ({ code: l.info.sku_code ?? l.info.shop_code ?? "", name: l.info.name.slice(0, 60), n: itemCount(l), qty: l.qty })) : [],
+      done: p.done, total: p.total, flash: flash ? { tone: flash.tone, text: flash.text } : null, at: flash?.at ?? Date.now(),
+    };
+  }, [pcPair, active, flash, settings.station]);
+  const remotePc = useRemotePc(isPhone ? null : pcPair, {
+    onScan: (code) => { setLastScanAt(Date.now()); void handleScanRef.current(code); },
+    onCmd: (c) => remoteCmdRef.current(c),
+    state: remoteState,
+  });
+  // บันทึกว่าแพ็คแบบไหน (ไปกับชื่อโต๊ะใน packing_sessions.station · ไม่ต้องเพิ่มช่องในฐานข้อมูล)
+  const stationLabel = useMemo(() => {
+    const base = settings.station;
+    const tag = !isPhone && remotePc.phone && Date.now() - remotePc.phone.at < 60_000 ? `ยิงจากมือถือ${remotePc.phone.name ? ` ${remotePc.phone.name}` : ""}`
+      : pm === "gun" ? "มือถือ+เครื่องยิง" : pm === "camera" ? "กล้องมือถือ" : "";
+    return [base, tag].filter(Boolean).join(" · ").slice(0, 60);
+  }, [settings.station, isPhone, remotePc.phone, pm]);
 
   // ทะเบียนกล่อง + ลบคลิปในเครื่องที่เก่าเกินกำหนด + ขอเบราว์เซอร์อย่าลบที่เก็บเอง
   useEffect(() => {
@@ -240,8 +301,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const overlayFor = useCallback((d: Lookup, ack?: { at: string; by: string | null } | null) => {
     const sp = specialOf(d);
     const extra = sp.length ? `${tr("งานพิเศษ", "Special")}: ${specialSummary(sp, 60, getLang())} · ${ack ? `${tr("รับทราบ", "Ack")} ${hhmm(ack.at)} ${ack.by ?? ""}`.trim() : tr("ยังไม่รับทราบ", "not acknowledged")}` : undefined;
-    return { order: d.order.order_no ?? "-", tracking: d.order.tracking_no ?? d.order.package_no ?? "", packer: packerName, station: settings.station, extra };
-  }, [packerName, settings.station]);
+    return { order: d.order.order_no ?? "-", tracking: d.order.tracking_no ?? d.order.package_no ?? "", packer: packerName, station: stationLabel, extra };
+  }, [packerName, stationLabel]);
 
   // ── ค้นออเดอร์ (รหัสที่ยิง หรือ id จากคิว) ──
   const lookup = useCallback(async (q: { code?: string; orderId?: string }): Promise<{ data?: Lookup; notFound?: boolean; error?: string }> => {
@@ -260,7 +321,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     setPending(null); setBlocked(null);
     let sessionId: string | null = null;
     try {
-      const r = await jpost({ action: "start", order_id: d.order.id, scanned_code: d.scanned_code, station: settings.station });
+      const r = await jpost({ action: "start", order_id: d.order.id, scanned_code: d.scanned_code, station: stationLabel });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { say("error", j.error || tr("เริ่มแพ็คไม่สำเร็จ", "Couldn't start packing"), "error"); return; }
       sessionId = j.session?.id ?? null;
@@ -280,7 +341,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     else if (sp.length) say("warn", tr(`ออเดอร์ ${d.order.order_no ?? ""} มีงานพิเศษ ${sp.length} อย่าง — อ่านแล้วยิงการ์ด "รับทราบ"`, `Order ${d.order.order_no ?? ""} has ${sp.length} special task(s) — read, then scan the "Acknowledged" card`), "special");
     else if (gp) say("warn", tr(`ออเดอร์ ${d.order.order_no ?? ""} มีของแถม ${gp} ชิ้น — อย่าลืมใส่ (กล่องสีส้ม)`, `Order ${d.order.order_no ?? ""} has ${gp} free gift(s) — don't forget (orange box)`), "warn");
     else say("ok", tr(`เปิดออเดอร์ ${d.order.order_no ?? ""}`, `Opened order ${d.order.order_no ?? ""}`), "ok");
-  }, [overlayFor, say, setAct, settings.record, settings.station]);
+  }, [overlayFor, say, setAct, settings.record, stationLabel]);
 
   // ── จบออเดอร์ (หยุดกล้องก่อน แล้วบันทึกเบื้องหลัง ไม่ให้ออเดอร์ถัดไปรอ) ──
   const reopenRef = useRef<(a: Active, sessionId: string) => void>(() => {});
@@ -637,7 +698,39 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const handleScanRef = useRef(handleScan);
   useEffect(() => { handleScanRef.current = handleScan; }, [handleScan]);
 
-  useScanGun((code) => { setLastScanAt(Date.now()); setTyped(""); void handleScan(code); }, { enabled: tab === "station", allowIn: manualRef });   // allowIn: เคอร์เซอร์รออยู่ช่องยิงก็ยังอ่านแป้นไทยถูก
+  // 📱 แบบ C: ทดสอบเครื่องยิงวันละครั้ง (ยิงแรกของวันไม่นับเป็นออเดอร์) · กันคีย์บอร์ดบนจอเด้ง (เอาเคอร์เซอร์ออกจากช่องพิมพ์หลังยิง)
+  const gunTestPending = pm === "gun" && needsGunTest(gunTestDay);
+  useScanGun((code) => {
+    setLastScanAt(Date.now()); setTyped("");
+    if (pm === "gun") {
+      const el = document.activeElement as HTMLElement | null;
+      if (el && el !== manualRef.current && /^(INPUT|TEXTAREA)$/.test(el.tagName)) el.blur();
+      if (gunTestPending) { const d = bkkToday(); lsSet(LS_GUN_TEST, d); setGunTestDay(d); say("ok", tr(`เครื่องยิงใช้ได้ (${code}) — เริ่มแพ็คได้เลย`, `Scanner works (${code}) — start packing`), "ok"); return; }
+    }
+    void handleScan(code);
+  }, { enabled: tab === "station" && !remotePhone, allowIn: manualRef });   // allowIn: เคอร์เซอร์รออยู่ช่องยิงก็ยังอ่านแป้นไทยถูก
+  // คำสั่งปุ่มจากมือถือแบบ A → ทำที่คอม
+  useEffect(() => {
+    remoteCmdRef.current = (c) => {
+      if (c === "done") requestDone("button");
+      else if (c === "undo") undoLast();
+      else if (c === "defect") openDefect();
+      else if (c === "problem") { if (activeRef.current) { setProblemOpen(true); sound("warn"); } }
+    };
+  }, [openDefect, requestDone, sound, undoLast]);
+  const pickPhoneMode = (m: PhoneMode) => {
+    if (m === "pair" && activeRef.current) { toast.warning(tr("จบหรือปิดออเดอร์ที่กำลังแพ็คก่อน แล้วค่อยสลับเป็น \"ยิงให้คอม\"", "Finish or close the current order before switching to \"Scanner for computer\"")); return; }
+    setModeSheet(false); setPhoneModeState(m); lsSet(LS_MODE, m || null);
+    const cam = modeCamera(m);
+    if (cam) updateSettings({ ...settings, ...cam });
+  };
+  const newPcPair = () => { const ch = newChannelId(); remotePc.bye(); setPcPair(ch); lsSet(LS_PAIR_PC, writePair(ch)); };
+  const openPairModal = () => { if (!pcPair) newPcPair(); setPairModal(true); };
+  const unpairPc = () => { remotePc.bye(); setPcPair(null); lsSet(LS_PAIR_PC, null); setPairModal(false); toast.success(tr("ยกเลิกการจับคู่มือถือแล้ว", "Phone unpaired")); };
+  const unpairPhone = () => { setPhonePair(null); lsSet(LS_PAIR_PHONE, null); };
+  // มือถือเปิดหน้าแพ็คครั้งแรก (ยังไม่เลือกแบบ) → ถามครั้งเดียว (ข้อเสนอ 4)
+  const modeAsked = useRef(false);
+  useEffect(() => { if (!modeAsked.current && isPhone && tab === "station" && !phoneMode && !lsGet(LS_MODE)) { modeAsked.current = true; setModeSheet(true); } }, [isPhone, tab, phoneMode]);
 
   // แป้นเหยียบ / Spacebar / F9 = จบ · Ctrl+Z = ย้อนการยิงล่าสุด (ไม่นับตอนพิมพ์ในช่อง หรือเป็นส่วนหนึ่งของการยิงรัว)
   useEffect(() => {
@@ -762,7 +855,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   // ── กล้อง: มีกล้อง = ภาพสด · ไม่ใช้/เสีย = แถบเหลืองเล็ก แพ็คต่อได้ (ข้อเสนอ 5) ──
   const camera = (
     <>
-      <div className={`relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900 ${camOk || (settings.record && rec.status === "starting") ? "" : "hidden"}`}>
+      <div className={`relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900 ${camOk || (camScanOnly && rec.status === "on") || ((settings.record || camScanOnly) && rec.status === "starting") ? "" : "hidden"}`}>
         <video ref={rec.videoRef} className="hidden" muted playsInline />
         <canvas ref={rec.canvasRef} className="block aspect-video max-h-[28vh] w-full object-contain lg:max-h-none" />
         {rec.status === "starting" && <div className="absolute inset-0 grid place-items-center text-sm text-slate-200">{t("กำลังเปิดกล้อง…", "Starting camera…")}</div>}
@@ -775,7 +868,9 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       {!settings.record && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <Icon name="warning" className="mt-0.5" />
-          <div className="min-w-0 flex-1"><b>{t("ไม่ใช้กล้อง", "Camera off")}</b> — {t("แพ็คได้ปกติ แต่ออเดอร์จะไม่มีคลิป", "you can pack as usual, but orders won't have a clip")}
+          <div className="min-w-0 flex-1">{camScanOnly
+            ? <><b>{t("ไม่มีคลิป", "No clip")}</b> — {t("กล้องอ่านบาร์โค้ดอย่างเดียว ออเดอร์จะไม่มีคลิปหลักฐาน", "the camera only reads barcodes; orders won't have a proof clip")}</>
+            : <><b>{t("ไม่ใช้กล้อง", "Camera off")}</b> — {t("แพ็คได้ปกติ แต่ออเดอร์จะไม่มีคลิป", "you can pack as usual, but orders won't have a clip")}</>}
             <button type="button" onClick={() => updateSettings({ ...settings, record: true })} className="ml-2 text-xs text-amber-800 underline">{t("เปิดกล้อง", "Turn camera on")}</button>
           </div>
         </div>
@@ -844,7 +939,19 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         <Link href="/print/packing-cards" target="_blank" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50">
           <Icon name="print" /> {t("พิมพ์การ์ดคำสั่ง", "Print command cards")}
         </Link>
+        {/* 📱 คอม: จับคู่มือถือให้เป็นเครื่องยิง (แบบ A) */}
+        {!isPhone && <PcPairBadge phone={pcPair ? remotePc.phone : null} onOpen={openPairModal} />}
       </div>
+      {!isPhone && pcPair && (
+        <PairPcModal open={pairModal} onClose={() => setPairModal(false)} origin={typeof window === "undefined" ? "" : window.location.origin} ch={pcPair} station={settings.station}
+          phone={remotePc.phone} onUnpair={unpairPc} onNewCode={newPcPair} />
+      )}
+      <PhoneModeSheet open={modeSheet} value={phoneMode} onPick={pickPhoneMode} onClose={() => setModeSheet(false)} />
+      {tab === "station" && isPhone && phoneMode && <ModeChip mode={phoneMode} onChange={() => setModeSheet(true)} />}
+      {tab === "station" && remotePhone && (
+        <RemotePhone ch={phonePair} packerName={packerName} onPair={(ch) => { setPhonePair(ch); lsSet(LS_PAIR_PHONE, writePair(ch)); }} onUnpair={unpairPhone} onSwitch={pickPhoneMode} />
+      )}
+      {tab === "station" && pm === "gun" && (gunTestPending ? <GunTestCard onSkip={() => { const d = bkkToday(); lsSet(LS_GUN_TEST, d); setGunTestDay(d); }} /> : <GunBadge lastScanAt={lastScanAt} />)}
 
       {tab === "clips" && trial.on && <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800">{t(`คลิปซ้อม — เก็บในหน่วยความจำ ${TRIAL_CLIP_LIMIT} คลิปล่าสุด ออกจากโหมดแล้วหายทั้งหมด (คลิปจริงยังอยู่ ไม่ถูกแตะ)`, `Practice clips — kept in memory (latest ${TRIAL_CLIP_LIMIT}); all gone when you exit (real clips are untouched)`)}</p>}
       {tab === "clips" && <LocalClipsPanel key={`${trial.on ? "trial" : "real"}:${clipsQuery ?? ""}`} keepDays={settings.keepDays} initialQuery={clipsQuery} store={trial.on ? trialClipStore : undefined} />}
@@ -854,16 +961,17 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         clipCfg={clipConf.config} canManage={clipConf.canManage} onClipCfg={clipConf.save} onOpenClips={() => { setClipsQuery(undefined); setTab("clips"); }} />}
       {tab === "summary" && <PackSummaryTab onOpenClip={(orderNo) => { setClipsQuery(orderNo); setTab("clips"); }} />}
 
-      {tab === "station" && <StationStatus lastScanAt={lastScanAt} record={settings.record} camStatus={rec.status} recording={rec.recording} elapsed={rec.elapsed} awake={awake} station={settings.station} />}
+      {tab === "station" && !remotePhone && <StationStatus lastScanAt={lastScanAt} record={settings.record} camStatus={rec.status} recording={rec.recording} elapsed={rec.elapsed} awake={awake} station={settings.station} />}
       {tab === "station" && <ScreenFlash pulse={pulse} />}
       {/* 📷 มือถือ: ปุ่มลอยยิงด้วยกล้อง (2026-12-16 ข้อเสนอ 1) — ใช้กล้องตัวที่อัดคลิป · ไม่โชว์ตอนเปิดช่องพิมพ์ */}
-      {tab === "station" && isPhone && !manualOpen && (
-        <CamScanFab on={settings.camScan && settings.record} starting={rec.status === "starting"} canDetect={rec.canDetect} raised={!!active && show("pack")}
-          onToggle={() => updateSettings({ ...settings, camScan: !(settings.camScan && settings.record), record: true })}
+      {/*   แบบ C (เครื่องยิง) / แบบ A (จอเครื่องยิง) ไม่ต้องใช้ปุ่มนี้ · แบบ B = เปิด/ปิดการอ่านอย่างเดียว ไม่เปิดอัดคลิป */}
+      {tab === "station" && isPhone && !manualOpen && (pm === "" || pm === "camera") && (
+        <CamScanFab on={pm === "camera" ? settings.camScan : settings.camScan && settings.record} starting={rec.status === "starting"} canDetect={rec.canDetect} raised={!!active && show("pack")}
+          onToggle={() => updateSettings(pm === "camera" ? { ...settings, camScan: !settings.camScan, record: false } : { ...settings, camScan: !(settings.camScan && settings.record), record: true })}
           onUnsupported={() => toast.warning(t("เครื่องนี้อ่านบาร์โค้ดจากกล้องไม่ได้ (iPhone) — ใช้เครื่องยิง หรือกด \"พิมพ์เอง\"", "This device can't read barcodes with the camera (iPhone) — use a scanner or tap \"Type it\""))} />
       )}
 
-      {tab === "station" && isPhone && (
+      {tab === "station" && isPhone && !remotePhone && (
         <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
           {([["queue", t("คิว", "Queue")], ["pack", active ? t("กำลังแพ็ค", "Packing") : t("แพ็ค", "Pack")], ["done", trial.on ? `${t("แพ็คแล้ว", "Packed")} ${trialPacked}` : t("แพ็คแล้ว", "Packed")]] as [PhoneTab, string][]).map(([k, label]) => (
             <button key={k} type="button" onClick={() => setPhoneTab(k)} className={`rounded-lg py-1.5 text-sm font-medium ${phoneTab === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"}`}>
@@ -873,7 +981,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         </div>
       )}
 
-      {tab === "station" && (
+      {tab === "station" && !remotePhone && (
         <div className="grid gap-3 lg:grid-cols-[minmax(320px,0.9fr)_1.4fr]">
           {/* ซ้าย: กล้อง + ช่องยิง + คิวรอแพ็ค */}
           <div className="flex flex-col gap-3">
