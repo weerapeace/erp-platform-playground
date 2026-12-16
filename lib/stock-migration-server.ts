@@ -14,7 +14,7 @@ import { applyAdjust, undoAdjust } from "@/lib/stock-adjust-server";
 import { ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
 import { resolveExternalCodes } from "@/lib/stock-compare-server";
 import { EXTERNAL_SYNC_KEY, EXTERNAL_TOOL_LABEL, type ExternalSync, type PlanLine, type SyncMode } from "@/lib/online-stock-sync";
-import type { StockShop } from "@/lib/online-stock";
+import { ONLINE_STOCK_SHOPS, type StockShop } from "@/lib/online-stock";
 import {
   MIGRATION_KEY, RIBBON_UNDO_DAYS, MATCH_HISTORY_DAYS, normalizeMigration, emptyBrand, bkkDate, shopMatch, matchStreak, ribbonGates, planPcts,
   buildOpening, canUndoRibbon, ribbonCut, RIBBON_UNSUPPORTED_SHOPS, mergeOpeningFile, openingAlreadySet, brandRibbonPlan, RIBBON_BUFFER_MAX,
@@ -325,7 +325,7 @@ export async function undoBrandRibbon(admin: Admin, brandId: string, actor: Acto
 // ───────── กันของไว้ (ข้อ 7) — ตั้งทุกร้านของแบรนด์ทีเดียว ─────────
 /** qty = ชิ้นที่กันไว้ไม่โชว์บนร้าน · ทุกร้านของแบรนด์ (คืนค่าเดิมรายร้านไว้ทำปุ่มย้อน) · prev = ย้อนกลับเป็นค่ารายร้าน */
 export async function setBrandBuffer(admin: Admin, brandId: string, set: { qty: number } | { prev: Record<string, number> }) {
-  const { data } = await admin.from("stock_sync_channels").select("id, buffer_qty").eq("brand_id", brandId).eq("is_active", true);
+  const { data } = await admin.from("stock_sync_channels").select("id, buffer_qty").eq("brand_id", brandId).eq("is_active", true).in("provider", [...ONLINE_STOCK_SHOPS]);   // ไม่รวมแถวเทียบ BigSeller (provider bigseller)
   const rows = (data ?? []) as { id: string; buffer_qty: number | string | null }[];
   if (!rows.length) throw new Error("แบรนด์นี้ยังไม่มีร้านที่ตั้งส่งยอด");
   const prev = Object.fromEntries(rows.map((r) => [r.id, Number(r.buffer_qty) || 0]));
