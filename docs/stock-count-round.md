@@ -54,3 +54,17 @@
 ชิ้นส่วน: `lib/stock-count-trial.ts` (pure · เทสต์ `lib/__tests__/stock-count-trial.test.ts`) · `lib/stock-count-trial-server.ts` · `app/api/inventory/count/trial/route.ts` · `app/inventory/count/trial-bar.tsx` · `app/inventory/count/trial-log.ts` · migration `202702161700_stock_count_trial.sql`
 
 ข้อควรรู้: แท็ก/ประเภท และ Parent ที่ตั้งจากหน้านับ (ของกลาง OptionPicker / count-parent-tools) ยังเขียนลง SKU จริงทันทีแม้ในรอบทดลอง (เป็นข้อมูลจัดหมวด ย้อนได้) — ไม่ใช่สต๊อก
+
+## ปิดรอบตามส่วนต่าง + กันงานชนกัน (2026-12-16)
+
+| เรื่อง | กติกา | ที่อยู่ |
+|---|---|---|
+| ของขาย/รับระหว่างนับ | ครั้งแรกที่สินค้าถูกนับในรอบ ระบบจดยอดในระบบตอนนั้น (`system_snap_at`) · ปิดรอบ = ยอดปัจจุบัน + (นับได้ − ยอดตอนนับ) — ไม่ทับยอดทั้งก้อน · ติดลบ = 0 | trigger `erp_stock_count_lines_snap` · `erp_stock_count_apply` · สูตรเดียวกันใน `applyTarget()` (lib/stock-count-round.ts) |
+| สรุปหลังปิดรอบ | `apply_summary` มี `moved` (เคลื่อนไหวระหว่างนับ) · `applied` (ปรับจริง) · `clamped` · แผงรอบโชว์คอลัมน์ "ระหว่างนับ" | round-panel.tsx |
+| ปรับกลับ | ย้อนตาม `applied` (รอบเก่าที่ไม่มี = สูตรเดิม) | `erp_stock_count_revert` |
+| เริ่มนับพร้อมกัน | หา/เปิดรอบ + ต่อส่วนนับในฐานข้อมูลทีเดียว (ล็อกต่อคลัง+ชนิด) · แก้ส่วนนับรวมเฉพาะช่องที่แก้ | `erp_stock_count_add_part` · `erp_stock_count_patch_part` |
+| สองคนนับช่องเดียวกัน | หน้านับส่ง `expect_qty` · ยอดเปลี่ยนโดยคนอื่น = 409 → ป๊อป "รวมยอด / ทับด้วยยอดของฉัน / ยกเลิก" (`mergeCountQty`) | put_line ใน /api/inventory/count · count-station.tsx |
+| รอบทดลอง ↔ รอบจริง ซ้อนชั้นวาง | ไม่ห้าม แค่เตือน (`other_kind_overlaps`) | lib/stock-count-parts-server.ts |
+| เปิดรอบทดลอง | เปิด + ติดธงในทรานแซกชันเดียว | `erp_stock_count_open_kind` |
+| add_needed | อ่านเป็นก้อน strict (ไม่ชนเพดาน 1,000 แถว) | /api/inventory/count |
+| ทางปิดรอบเก่า (`/api/inventory/count` action apply) | ปิดแล้ว (410) — ใช้แผงปิดรอบ (`/api/inventory/count/round`) เท่านั้น | |

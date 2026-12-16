@@ -196,3 +196,22 @@ export function cleanThresholds(v: { pct?: unknown; abs?: unknown }): Thresholds
   if (!isFinite(pct) || !isFinite(abs) || pct < 0 || abs < 0 || pct > 1000) return null;
   return { pct: Math.round(pct * 100) / 100, abs: Math.round(abs * 100) / 100 };
 }
+
+/**
+ * ยอดหลังปิดรอบ (ตัวเดียวกับ SQL erp_stock_count_apply — แก้ที่หนึ่งต้องแก้อีกที่)
+ *   system = ยอดในระบบตอนสินค้านั้นถูกนับครั้งแรกในรอบ (system_snap_at) · current = ยอดตอนกดปิดรอบ
+ *   ขาย/รับ/โอนหลังนับ (moved = current − system) ยังอยู่ครบ → target = นับได้ + moved (ไม่ทับยอดทั้งก้อน)
+ *   ติดลบ (ขายออกมากกว่าที่นับได้) = ตั้งเป็น 0 + clamped
+ */
+export function applyTarget(physical: number, system: number, current: number): { target: number; moved: number; applied: number; clamped: boolean } {
+  const moved = current - system;
+  let target = physical + moved;
+  const clamped = target < 0;
+  if (clamped) target = 0;
+  return { target, moved, applied: target - current, clamped };
+}
+
+/** สองคนนับสินค้าเดียวกันในช่องเดียวกัน → "รวมยอด" = ยอดที่อีกคนบันทึก + ส่วนที่เรานับเพิ่มจากยอดที่เราเห็นตอนเริ่ม */
+export function mergeCountQty(theirs: number, mine: number, seen: number | null): number {
+  return Math.max(0, theirs + mine - (seen ?? 0));
+}

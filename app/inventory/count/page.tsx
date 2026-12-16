@@ -125,6 +125,14 @@ export default function CountPage() {
     finally { setOpening(false); }
   };
 
+  /** ชั้นวางซ้อนกับรอบอีกชนิด (ทดลอง ↔ จริง) — ไม่ห้าม แค่เตือน */
+  const warnOtherKind = (ov: unknown) => {
+    if (!Array.isArray(ov) || !ov.length) return;
+    const list = (ov as { code: string; count_no: string | null }[]).map((o) => `${o.code} (${o.count_no ?? ""})`).join(", ");
+    toast.warning(trialMode
+      ? t(`ระวัง: ${list} มีรอบนับจริงกำลังนับอยู่ — ผลรอบทดลองไม่เข้ารอบจริง`, `Heads-up: ${list} is also in a real count round — trial results don't go into it`)
+      : t(`ระวัง: ${list} มีรอบทดลองนับอยู่ — นับในรอบจริงนี้ด้วย (ผลรอบทดลองไม่ปรับสต๊อก)`, `Heads-up: ${list} is also in a trial round — count it in this real round too (trial results never change stock)`));
+  };
   const openScope = async (body: Record<string, unknown>) => {
     setScopeSaving(true); setError(null);
     try {
@@ -139,6 +147,7 @@ export default function CountPage() {
       const rounds = (j.rounds ?? []) as { id: string; count_no: string | null; opened: boolean; label: string }[];
       setScopeOpen(false); setOverlapAsk(null);
       toast.success(rounds.map((r) => `${r.opened ? "เปิดรอบ" : "เพิ่มส่วนนับในรอบ"} ${r.count_no ?? ""} · ${r.label}`).join(" / ") + (j.no_zone ? ` · ข้าม ${j.no_zone} ที่เก็บที่ยังไม่ตั้งโซน` : ""));
+      warnOtherKind(j.other_kind_overlaps);
       await loadSessions();
       if (rounds[0]) await openSession(rounds[0].id);
     } catch (e) { setError(e instanceof Error ? e.message : "เปิดรอบไม่สำเร็จ"); }

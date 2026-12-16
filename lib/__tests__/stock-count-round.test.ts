@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   skuTotals, isOverThreshold, varianceOf, reviewOf, binProgress, nextBin, lastCountedBin, applyPreview,
-  roundReadiness, staleInfo, cleanThresholds, sameCounterWarning, lineCounted,
+  roundReadiness, staleInfo, cleanThresholds, sameCounterWarning, lineCounted, applyTarget, mergeCountQty,
   type RoundLine, type CountReview, type Thresholds,
 } from "../stock-count-round";
 
@@ -144,5 +144,25 @@ describe("รอบค้าง + เกณฑ์", () => {
     expect(cleanThresholds({ pct: "10", abs: 5 })).toEqual({ pct: 10, abs: 5 });
     expect(cleanThresholds({ pct: -1, abs: 5 })).toBeNull();
     expect(cleanThresholds({ pct: "x", abs: 5 })).toBeNull();
+  });
+});
+
+describe("ปิดรอบตามส่วนต่าง (ของขายระหว่างนับไม่เด้งกลับ)", () => {
+  it("ระบบ 10 นับได้ 9 ขายระหว่างรอบ 3 → เหลือ 6 (ไม่ใช่ 9)", () => {
+    expect(applyTarget(9, 10, 7)).toEqual({ target: 6, moved: -3, applied: -1, clamped: false });
+  });
+  it("ไม่มีเคลื่อนไหว = ยอดที่นับได้", () => {
+    expect(applyTarget(12, 10, 10)).toEqual({ target: 12, moved: 0, applied: 2, clamped: false });
+  });
+  it("รับเข้าระหว่างนับ = บวกเพิ่มให้", () => {
+    expect(applyTarget(10, 10, 15).target).toBe(15);
+  });
+  it("ขายออกมากกว่าที่นับได้ → 0 ไม่ติดลบ", () => {
+    expect(applyTarget(1, 10, 5)).toEqual({ target: 0, moved: -5, applied: -5, clamped: true });
+  });
+  it("รวมยอดเมื่อสองคนนับช่องเดียวกัน", () => {
+    expect(mergeCountQty(5, 3, null)).toBe(8);
+    expect(mergeCountQty(5, 7, 4)).toBe(8);   // เราเห็น 4 แล้วนับเพิ่มเป็น 7 (+3)
+    expect(mergeCountQty(0, 0, 4)).toBe(0);
   });
 });

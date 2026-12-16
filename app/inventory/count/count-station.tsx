@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { ConfirmDialog } from "@/components/modal";
+import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
@@ -25,7 +25,7 @@ import { Icon } from "@/components/icon";
 import { useScanInBox } from "@/components/scan-input/use-scan-in-box";
 import { playTone } from "@/components/sound-slot/player";
 import { apiFetch } from "@/lib/api";
-import { isOverThreshold } from "@/lib/stock-count-round";
+import { isOverThreshold, mergeCountQty } from "@/lib/stock-count-round";
 import type { SkuPickerValue } from "@/components/pickers";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
 import type { CountDraft, SkuMaster } from "@/lib/count-item-edit";
@@ -50,9 +50,12 @@ const img = (key: string, w = 120) => `/api/r2-image?key=${encodeURIComponent(ke
 const post = async (body: Record<string, unknown>) => {
   const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await res.json().catch(() => ({ error: `เซิร์ฟเวอร์ตอบผิดรูปแบบ (${res.status})` }));
-  if (!res.ok || j.error) throw new Error(j.error || `ส่งไม่สำเร็จ (${res.status})`);
+  if (!res.ok || j.error) throw Object.assign(new Error(j.error || `ส่งไม่สำเร็จ (${res.status})`), { conflict: j.conflict as CountConflictInfo | undefined });
   return j;
 };
+/** 409 จาก put_line: มีคนอื่นบันทึกยอดช่องนี้ไปแล้วระหว่างที่เรานับ */
+type CountConflictInfo = { qty: number; by: string | null; at: string | null };
+type CountConflict = CountConflictInfo & { key: string; code: string; mine: number; seen: number | null };
 
 /** ติ๊ด + สั่น (เจอ = สั้นเสียงสูง · ไม่เจอ = ยาวเสียงต่ำ) */
 function feedback(ok: boolean) {
@@ -251,6 +254,19 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
 
   // ── บันทึกทั้งหมด ──
   const [saving, setSaving] = useState(false);
+  // สองคนนับสินค้าเดียวกันในช่องเดียวกัน → ถาม "รวม / ทับ" (ไม่ทับเงียบ ๆ)
+  const [conflicts, setConflicts] = useState<CountConflict[]>([]);
+  const resolveConflicts = async (how: "merge" | "mine") => {
+    const list = conflicts;
+    if (how === "merge") {
+      // รวม = ยอดที่อีกคนบันทึก + ส่วนที่เรานับเพิ่มจากยอดที่เราเห็นตอนเริ่ม
+      setPending((ps) => ps.map((p) => { const c = list.find((x) => x.key === p.key); return c ? { ...p, qty: String(mergeCountQty(c.qty, c.mine, c.seen)), savedSig: undefined } : p; }));
+    }
+    setConflicts([]);
+    // หลังโหลดใหม่ ยอดที่หน้าจอเห็น = ยอดของอีกคนแล้ว → บันทึกรอบนี้ไม่ชนซ้ำ
+    requestAnimationFrame(() => { void saveAllRef.current(); });
+  };
+  const saveAllRef = useRef<() => Promise<boolean>>(async () => false);
   const saveAll = async (): Promise<boolean> => {
     if (saving || locked || !pending.length) return false;
     if (!binReady) { toast.warning("เลือกช่องเก็บจากคลัง 3D ก่อน"); return false; }
@@ -269,6 +285,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     setSaving(true);
     const done: string[] = [];
     const fails: { key: string; msg: string }[] = [];
+    const clash: CountConflict[] = [];
     let lastNewNp: NpDraft | null = null;
     const created: { code: string; name: string; qty: number }[] = [];
     try {
@@ -292,12 +309,16 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
         if (p.savedSig !== sig && k) {
           const countKey = p.countKey ?? newClientKey();
           try {
-            const body: Record<string, unknown> = { action: "put_line", count_id: session.id, ...k, location_code: loc, qty: num(p.qty), mode: "set", client_key: countKey };
+            const body: Record<string, unknown> = { action: "put_line", count_id: session.id, ...k, location_code: loc, qty: num(p.qty), mode: "set", client_key: countKey, expect_qty: baseQty(k) };
             if (p.damaged.trim() !== "") body.damaged_qty = num(p.damaged);
             if (p.sample.trim() !== "") body.sample_qty = num(p.sample);
             await post(body);
             p = { ...p, savedSig: sig, countKey: undefined };
-          } catch (e) { errs.push(e instanceof Error ? e.message : "บันทึกผลนับไม่สำเร็จ"); p = { ...p, countKey }; }
+          } catch (e) {
+            const cf = (e as { conflict?: CountConflictInfo }).conflict;
+            if (cf) clash.push({ ...cf, key: p.key, code: p.code, mine: num(p.qty) ?? 0, seen: baseQty(k) });
+            errs.push(e instanceof Error ? e.message : "บันทึกผลนับไม่สำเร็จ"); p = { ...p, countKey };
+          }
         }
         // 2) ข้อมูลสินค้า SKU เดิม → ร่างในรอบ
         if (p.kind === "sku" && p.skuId && p.strip) {
@@ -329,6 +350,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       setPending((ps) => ps.filter((x) => !done.includes(x.key)));
       if (lastNewNp) { saveSticky(lastNewNp); setLastNp(cloneForNewColor(lastNewNp)); }
       await reload();
+      if (clash.length) setConflicts(clash);
       if (fails.length) { feedback(false); toast.warning(`บันทึกแล้ว ${done.length} · ยังไม่สำเร็จ ${fails.length} รายการ — ข้อมูลยังอยู่ กดบันทึกอีกครั้ง`); return false; }
       if (created.length) {
         toast.action(t(`บันทึก ${done.length} รายการ · ได้รหัสชั่วคราว ${created.map((c) => c.code).join(", ")} — พิมพ์ป้ายแปะของไว้ก่อน`, `Saved ${done.length} · temp code ${created.map((c) => c.code).join(", ")} — print a label to stick on it`),
@@ -337,6 +359,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       return true;
     } finally { setSaving(false); }
   };
+  saveAllRef.current = saveAll;
 
   // ── เปลี่ยนช่อง: มีรายการค้าง → บันทึกก่อน ──
   const [switchTo, setSwitchTo] = useState<null | { code: string | null; then?: () => void }>(null);
@@ -544,6 +567,25 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
           onOpenNewItem={(id) => { setFormKey(null); const n = newItems.find((x) => x.id === id); if (n) addNew(n); else toast.info("สินค้าใหม่ตัวนั้นอยู่รอบนับอื่น"); }}
           onApproved={() => { const k = formItem.key; setFormKey(null); setPending((ps) => ps.filter((x) => x.key !== k)); void reload(); }} />
       )}
+      <ERPModal open={conflicts.length > 0} onClose={() => setConflicts([])} size="sm"
+        title={t("มีคนนับช่องนี้แล้ว", "Someone already counted this bin")}
+        footer={<div className="flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => setConflicts([])} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">{t("ยกเลิก (ยังไม่บันทึก)", "Cancel (don't save)")}</button>
+          <button type="button" onClick={() => void resolveConflicts("mine")} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-800 hover:bg-amber-100">{t("ทับด้วยยอดของฉัน", "Replace with my count")}</button>
+          <button type="button" onClick={() => void resolveConflicts("merge")} className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700">{t("รวมยอด", "Add together")}</button>
+        </div>}>
+        <p className="mb-2 text-sm text-slate-600">{t(`ระหว่างที่คุณนับ มีคนบันทึกยอดในช่อง ${binLabel(loc)} ไปแล้ว — เลือกว่าจะรวมยอด หรือใช้ยอดของคุณแทน`, `While you were counting, someone saved a count in bin ${binLabel(loc)}. Add the counts together, or use yours instead?`)}</p>
+        <ul className="space-y-1.5 text-sm">
+          {conflicts.map((c) => (
+            <li key={c.key} className="rounded-lg bg-slate-50 px-2.5 py-1.5">
+              <div className="font-medium">{c.code}</div>
+              <div className="text-xs text-slate-600">
+                {t(`${c.by ?? "คนอื่น"} นับได้ ${fmt(c.qty)} · คุณนับ ${fmt(c.mine)} → รวม = ${fmt(mergeCountQty(c.qty, c.mine, c.seen))}`, `${c.by ?? "Someone"} counted ${fmt(c.qty)} · you counted ${fmt(c.mine)} → together = ${fmt(mergeCountQty(c.qty, c.mine, c.seen))}`)}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </ERPModal>
       <ConfirmDialog open={!!switchTo} onClose={() => setSwitchTo(null)} loading={saving}
         onConfirm={async () => { const t = switchTo; if (!t) return; const ok = await saveAll(); if (ok) { setSwitchTo(null); applyBin(t.code); t.then?.(); } else setSwitchTo(null); }}
         title="บันทึกรายการที่กำลังนับก่อนเปลี่ยนช่อง?"

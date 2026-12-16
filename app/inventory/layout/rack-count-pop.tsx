@@ -131,6 +131,7 @@ export function RackCountModal({ open, onClose, holder, info, prefix, where, zon
       if (!res.ok || j.error) throw new Error(j.error || t("เริ่มนับไม่ได้", "Couldn't start counting"));
       const r = (j.rounds ?? [])[0] as { id: string; count_no: string | null; opened: boolean } | undefined;
       if (!r) throw new Error(t("เริ่มนับไม่ได้", "Couldn't start counting"));
+      if (Array.isArray(j.other_kind_overlaps) && j.other_kind_overlaps.length) toast.warning(t("ระวัง: ชั้นวางนี้อยู่ในรอบทดลองนับด้วย — ผลรอบทดลองไม่ปรับสต๊อก นับในรอบจริงนี้ให้ครบ", "Heads-up: this rack is also in a trial count round — trial results never change stock, count it fully in this real round"));
       toast.success(r.opened ? t(`เปิดรอบนับ ${r.count_no ?? ""} แล้ว`, `Opened count round ${r.count_no ?? ""}`) : t(`เพิ่มชั้นวางนี้ในรอบ ${r.count_no ?? ""} แล้ว`, `Added to round ${r.count_no ?? ""}`));
       void api.reload();
       go(r.id, i?.next_bin ?? null);

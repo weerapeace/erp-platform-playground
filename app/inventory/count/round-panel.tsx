@@ -474,13 +474,19 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
               {round.apply_summary.length > 0 && (
                 <div className="mt-2 max-h-80 overflow-auto rounded-lg border border-slate-100">
                   <table className="w-full text-sm">
-                    <thead><tr className="bg-slate-50 text-[11px] text-slate-400"><th className="px-3 py-1.5 text-left font-medium">SKU</th><th className="px-2 py-1.5 text-right font-medium">ก่อน</th><th className="px-2 py-1.5 text-right font-medium">หลัง</th><th className="px-2 py-1.5 text-right font-medium">ต่าง</th><th className="px-2 py-1.5 text-right font-medium">เสีย/ตัวอย่าง</th></tr></thead>
+                    <thead><tr className="bg-slate-50 text-[11px] text-slate-400"><th className="px-3 py-1.5 text-left font-medium">SKU</th><th className="px-2 py-1.5 text-right font-medium">ก่อน</th><th className="px-2 py-1.5 text-right font-medium">หลัง</th><th className="px-2 py-1.5 text-right font-medium">ต่าง</th><th className="px-2 py-1.5 text-right font-medium" title={tx("ขาย/รับ/โอน หลังนับสินค้านั้น — ระบบนับรวมให้ ไม่เด้งกลับ", "Sold/received/moved after the item was counted — kept, not undone")}>{tx("ระหว่างนับ", "During count")}</th><th className="px-2 py-1.5 text-right font-medium">เสีย/ตัวอย่าง</th></tr></thead>
                     <tbody>{round.apply_summary.map((x) => (
-                      <tr key={x.product_id} className="border-t border-slate-50"><td className="px-3 py-1 font-mono text-[11px]">{x.sku}</td><td className="px-2 py-1 text-right tabular-nums text-slate-500">{fmt(x.before)}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(x.after)}</td><td className={`px-2 py-1 text-right font-mono text-xs ${x.after - x.before >= 0 ? "text-emerald-600" : "text-red-600"}`}>{signed(x.after - x.before)}</td><td className="px-2 py-1 text-right text-[11px] text-slate-500">{[x.damaged ? `เสีย ${fmt(x.damaged)}` : "", x.sample ? `ตัวอย่าง ${fmt(x.sample)}` : ""].filter(Boolean).join(" · ") || "—"}</td></tr>
+                      <tr key={x.product_id} className="border-t border-slate-50"><td className="px-3 py-1 font-mono text-[11px]">{x.sku}</td><td className="px-2 py-1 text-right tabular-nums text-slate-500">{fmt(x.before)}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(x.after)}</td><td className={`px-2 py-1 text-right font-mono text-xs ${x.after - x.before >= 0 ? "text-emerald-600" : "text-red-600"}`}>{signed(x.after - x.before)}</td><td className="px-2 py-1 text-right font-mono text-xs text-slate-500">{x.moved ? signed(x.moved) : "—"}{x.clamped ? " *" : ""}</td><td className="px-2 py-1 text-right text-[11px] text-slate-500">{[x.damaged ? `เสีย ${fmt(x.damaged)}` : "", x.sample ? `ตัวอย่าง ${fmt(x.sample)}` : ""].filter(Boolean).join(" · ") || "—"}</td></tr>
                     ))}</tbody>
                   </table>
                 </div>
               )}
+              {(() => {
+                const mv = round.apply_summary.filter((x) => x.moved);
+                if (!mv.length) return null;
+                const net = mv.reduce((s, x) => s + (x.moved ?? 0), 0);
+                return <p className="mt-2 text-[11px] text-slate-500">{tx(`${mv.length} SKU มีขาย/รับ/โอน ระหว่างนับ (รวม ${signed(net)}) — ระบบนับรวมให้แล้ว ไม่เด้งกลับ`, `${mv.length} SKUs moved during the count (net ${signed(net)}) — kept in stock, not undone`)}{mv.some((x) => x.clamped) ? tx(" · * ยอดติดลบ ตั้งเป็น 0", " · * would go negative, set to 0") : ""}</p>;
+              })()}
               {round.skipped.length > 0 && <p className="mt-2 text-[11px] text-slate-500">ข้าม {round.skipped.length} ช่อง: {round.skipped.map((s) => `${s.code} (${s.reason})`).join(" · ")}</p>}
             </>
           ) : <p className="mt-2 text-xs text-slate-500">รอบนี้ปรับก่อนมีหน้าสรุป — ดูประวัติการปรับได้ที่หน้าความเคลื่อนไหวสต๊อก</p>}
@@ -495,6 +501,7 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
           {moveText && <p>{moveText}</p>}
           {ready.overUnchecked > 0 && <p className="text-amber-700">ต่างเกินเกณฑ์ยังไม่ได้นับซ้ำ {fmt(ready.overUnchecked)} รายการ</p>}
           {round.skipped.length > 0 && <p>ข้าม {round.skipped.length} ช่อง (ตามเหตุผลที่ใส่ไว้)</p>}
+          <p className="text-xs text-slate-500">{tx("ของที่ขาย/รับ/โอน หลังนับสินค้านั้น ระบบนับรวมให้ (ปรับแค่ส่วนต่างที่นับได้ ไม่ทับยอด)", "Anything sold/received/moved after an item was counted is kept (only the counted difference is applied, stock isn't overwritten)")}</p>
           <p className="text-xs text-slate-500">ยอดสต๊อกจริงเปลี่ยนทันที · ย้อนได้ด้วย &quot;ปรับกลับทั้งรอบ&quot; (สร้างรายการปรับสวนทาง ประวัติยังอยู่ครบ)</p>
         </div>}
         requireTyped={preview.length > TYPED_CONFIRM_OVER ? TYPED_CONFIRM_WORD : undefined}

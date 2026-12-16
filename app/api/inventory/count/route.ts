@@ -8,7 +8,7 @@ import { fetchAllPages } from "@/lib/fetch-all";
 import { applyNewItemParent } from "@/lib/count-item-edit-server";
 import { openScopeParts, updatePart } from "@/lib/stock-count-parts-server";
 import { cleanPartInput, type CountPart } from "@/lib/stock-count-parts";
-import { isTrialCount, isTrialNewItem, TRIAL_BLOCK_MSG } from "@/lib/stock-count-trial-server";
+import { isTrialNewItem, TRIAL_BLOCK_MSG } from "@/lib/stock-count-trial-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -151,14 +151,10 @@ export async function POST(request: NextRequest) {
       whId = (w as { id?: string } | null)?.id;
     }
     if (!whId) return NextResponse.json({ error: "เลือกคลังก่อน" }, { status: 400 });
-    const { data, error } = await admin.rpc("erp_stock_count_open", { p_warehouse_id: whId, p_actor: actor });
+    // เปิดรอบ + ชนิด (จริง/ทดลอง) ในทรานแซกชันเดียว — ไม่มีช่วงที่รอบทดลองเป็นรอบจริง (โหมดทดลองนับ · lib/stock-count-trial)
+    const { data, error } = await admin.rpc("erp_stock_count_open_kind", { p_warehouse_id: whId, p_actor: actor, p_trial: body.trial === true });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    // รอบทดลอง (โหมดทดลองนับ · lib/stock-count-trial) — ติดธงทันทีหลังเปิด · ติดไม่สำเร็จ = ยกเลิกรอบทิ้ง (ไม่ปล่อยให้กลายเป็นรอบจริง)
-    if (body.trial === true) {
-      const { error: e2 } = await admin.from("erp_stock_counts").update({ is_trial: true }).eq("id", String(data));
-      if (e2) { await admin.from("erp_stock_counts").update({ status: "cancelled" }).eq("id", String(data)); return NextResponse.json({ error: "เปิดรอบทดลองไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 }); }
-      await writeAudit(admin, { action: "create", entityType: "erp_stock_counts", entityId: String(data), actorId: user?.id ?? null, actorName: actor, metadata: { trial: true, warehouse_id: whId } });
-    }
+    if (body.trial === true) await writeAudit(admin, { action: "create", entityType: "erp_stock_counts", entityId: String(data), actorId: user?.id ?? null, actorName: actor, metadata: { trial: true, warehouse_id: whId } });
     return NextResponse.json({ id: data, error: null });
   }
 
@@ -213,15 +209,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: null });
   }
 
+  // ทางเก่า (ไม่มีหน้าจอใช้แล้ว) — ข้ามด่านตรวจครบทุกช่อง/พิมพ์ยืนยัน/สิทธิ์อนุมัติ → ปิด ให้ไปใช้ /api/inventory/count/round { action: "apply" }
   if (action === "apply") {
-    const denied = await guardApi(request, "stock.adjust"); if (denied) return denied;
-    if (!body.count_id) return NextResponse.json({ error: "ไม่พบรอบนับ" }, { status: 400 });
-    const locked = await lockedReason(admin, body.count_id);
-    if (locked) return NextResponse.json({ error: locked }, { status: 400 });
-    if (await isTrialCount(admin, String(body.count_id))) return NextResponse.json({ error: "รอบนี้เป็นรอบทดลอง ปรับสต๊อกจริงไม่ได้ — กด \"เปลี่ยนเป็นรอบจริง\" ก่อน" }, { status: 400 });
-    const { data, error } = await admin.rpc("erp_stock_count_apply", { p_count_id: body.count_id, p_actor: actor });
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ adjusted: data, error: null });
+    return NextResponse.json({ error: "ปรับยอดจากรอบนับได้ที่แผง \"ปิดรอบ\" ในหน้านับสต๊อกเท่านั้น (ทางนี้ปิดแล้ว)" }, { status: 410 });
   }
 
   // สแกนบาร์โค้ด → หา SKU + นับ +1 (เพิ่ม line ถ้ายังไม่มี)
@@ -295,30 +285,42 @@ export async function POST(request: NextRequest) {
     const codes = [...new Set(sums.map((s) => String(s.component_sku ?? "").trim()).filter(Boolean))];
     if (codes.length === 0) return NextResponse.json({ added: 0, skipped: 0, not_in_sku: 0, error: null });
 
-    const { data: skus } = await admin.from("skus_v2").select("id, code, name_th").in("code", codes.slice(0, 2000));
-    const skuList = (skus ?? []) as { id: string; code: string; name_th: string | null }[];
-
-    // ตัดตัวที่อยู่ในรอบนับแล้วออก (กดซ้ำได้ ไม่เพิ่มซ้ำ)
-    const { data: exist } = await admin.from("erp_stock_count_lines").select("product_id").eq("count_id", count_id).limit(5000);
-    const has = new Set(((exist ?? []) as { product_id: string }[]).map((x) => String(x.product_id)));
+    // ⚠️ PostgREST ตัดที่ 1,000 แถว + .in() ยาวเกินพัง → อ่านเป็นก้อน ๆ แบบ strict (อ่านไม่ครบ = หยุด ไม่เพิ่มแถวซ้ำ)
+    let skuList: { id: string; code: string; name_th: string | null }[] = [];
+    let has: Set<string>;
+    try {
+      for (let i = 0; i < codes.length; i += 300) {
+        const chunk = codes.slice(i, i + 300);
+        skuList = skuList.concat(await fetchAllPages<{ id: string; code: string; name_th: string | null }>((from, to) =>
+          admin.from("skus_v2").select("id, code, name_th").in("code", chunk).order("id").range(from, to), { strict: true }));
+      }
+      // ตัดตัวที่อยู่ในรอบนับแล้วออก (กดซ้ำได้ ไม่เพิ่มซ้ำ) — อ่านครบทุกแถว
+      const exist = await fetchAllPages<{ product_id: string | null }>((from, to) =>
+        admin.from("erp_stock_count_lines").select("product_id").eq("count_id", count_id).order("id").range(from, to), { strict: true });
+      has = new Set(exist.map((x) => String(x.product_id)));
+    } catch { return NextResponse.json({ error: "อ่านรายการไม่ครบ ลองใหม่อีกครั้ง (ยังไม่ได้เพิ่มอะไร)" }, { status: 503 }); }
     const fresh = skuList.filter((s) => !has.has(String(s.id)));
     if (fresh.length === 0) return NextResponse.json({ added: 0, skipped: skuList.length, not_in_sku: codes.length - skuList.length, error: null });
 
     // ยอดในระบบตอนนี้ (ส่วนใหญ่ = 0 เพราะยังไม่เคยตั้งต้น)
     const balByProduct = new Map<string, number>();
     if (cnt.warehouse_id) {
-      const { data: bals } = await admin.from("erp_playground_stock_balances")
-        .select("product_id, qty_on_hand").eq("warehouse_id", cnt.warehouse_id)
-        .in("product_id", fresh.map((s) => s.id)).limit(5000);
-      for (const b of (bals ?? []) as { product_id: string; qty_on_hand: number }[]) balByProduct.set(String(b.product_id), Number(b.qty_on_hand) || 0);
+      for (let i = 0; i < fresh.length; i += 300) {
+        const { data: bals } = await admin.from("erp_playground_stock_balances")
+          .select("product_id, qty_on_hand").eq("warehouse_id", cnt.warehouse_id)
+          .in("product_id", fresh.slice(i, i + 300).map((s) => s.id));
+        for (const b of (bals ?? []) as { product_id: string; qty_on_hand: number }[]) balByProduct.set(String(b.product_id), Number(b.qty_on_hand) || 0);
+      }
     }
 
     const rows = fresh.map((s) => ({
       count_id, product_id: s.id, product_sku: s.code, product_name: s.name_th ?? s.code,
       system_qty: balByProduct.get(String(s.id)) ?? 0, counted_qty: null,
     }));
-    const { error } = await admin.from("erp_stock_count_lines").insert(rows);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await admin.from("erp_stock_count_lines").insert(rows.slice(i, i + 500));
+      if (error) return NextResponse.json({ error: error.message, added: i }, { status: 500 });
+    }
 
     await admin.from("audit_logs").insert({
       actor_user_id: user?.id ?? null, action: "count_add_needed", entity_type: "erp_stock_counts", entity_id: count_id,
@@ -416,12 +418,23 @@ export async function POST(request: NextRequest) {
     if (locked) return NextResponse.json({ error: locked }, { status: 400 });
     // ค่าเดิมของช่องนี้ (ไว้ลงประวัติ "จากอะไรเป็นอะไร")
     const putLoc = typeof body.location_code === "string" && body.location_code.trim() ? body.location_code.trim() : null;
-    let prevQ = admin.from("erp_stock_count_lines").select("id, counted_qty, damaged_qty, sample_qty").eq("count_id", count_id);
+    let prevQ = admin.from("erp_stock_count_lines").select("id, counted_qty, damaged_qty, sample_qty, counted_by, counted_at").eq("count_id", count_id);
     prevQ = product_id ? prevQ.eq("product_id", product_id) : prevQ.eq("new_item_id", new_item_id as string).is("product_id", null);
     prevQ = putLoc ? prevQ.eq("location_code", putLoc) : prevQ.is("location_code", null);
     const { data: prevLine } = await prevQ.limit(1).maybeSingle();
     const prevRow = prevLine as { counted_qty?: number | null; damaged_qty?: number | null; sample_qty?: number | null } | null;
     const prevQty = prevRow?.counted_qty ?? null;
+    // สองคนนับสินค้าเดียวกันในช่องเดียวกัน: ยอดในช่องเปลี่ยนไปจากที่หน้าจอเห็นล่าสุด (expect_qty) และคนบันทึกเป็นคนอื่น
+    //   → ยังไม่เขียน คืน 409 conflict ให้หน้าจอถาม "รวม / ทับ" (ส่ง expect_qty = ยอดล่าสุดที่เห็น เพื่อยืนยัน)
+    if (body.mode !== "add" && "expect_qty" in body) {
+      const expect = body.expect_qty == null || body.expect_qty === "" ? null : Number(body.expect_qty);
+      const by = (prevLine as { counted_by?: string | null } | null)?.counted_by ?? null;
+      if (prevQty != null && (expect == null || Number(prevQty) !== expect) && (by ?? "").toLowerCase() !== (actor ?? "").toLowerCase()) {
+        return NextResponse.json({
+          error: `มีคนนับช่องนี้แล้ว ${Number(prevQty)} ชิ้น`, conflict: { qty: Number(prevQty), by, at: (prevLine as { counted_at?: string | null } | null)?.counted_at ?? null },
+        }, { status: 409 });
+      }
+    }
     const { data, error } = await admin.rpc("erp_stock_count_put_line", {
       p_count_id: count_id, p_product_id: product_id, p_new_item_id: new_item_id,
       p_location_code: typeof body.location_code === "string" ? body.location_code : null,

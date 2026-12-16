@@ -45,7 +45,7 @@ type CountRow = {
 export type RoundInfo = {
   id: string; count_no: string | null; status: string; created_at: string; actor: string | null;
   thresholds: Thresholds; paused_at: string | null; paused_by: string | null; last_location: string | null;
-  skipped: SkippedBin[]; apply_summary: { product_id: string; sku: string; system: number; before: number; after: number; physical?: number; damaged?: number; sample?: number; adjusted?: boolean }[] | null;
+  skipped: SkippedBin[]; apply_summary: { product_id: string; sku: string; system: number; before: number; after: number; physical?: number; damaged?: number; sample?: number; adjusted?: boolean; moved?: number; applied?: number; clamped?: boolean }[] | null;
   applied_at: string | null; applied_by: string | null; reverted_at: string | null; reverted_by: string | null;
 };
 export type RoundResume = {
