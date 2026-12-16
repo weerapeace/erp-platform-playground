@@ -13,6 +13,10 @@
 import { UiModeToggle } from "@/components/ui-mode-toggle";
 import { useShellCompactRequest } from "@/lib/shell-compact";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { FileDropHint, useFileDrop } from "@/components/file-drop";
+import { removeBackground } from "@/lib/remove-bg";
+import { QuickMode } from "./quick-mode";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
@@ -22,7 +26,7 @@ import { SkuMultiPickerModal } from "@/components/sku-multi-picker";
 import type { SkuPickerValue } from "@/components/pickers";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { getPromoProject, listPromoMotions, listPromoTemplates, updatePromoProject, getBrandStyle, saveBrandStyle, type BrandMotionStyle } from "@/lib/promo-video/client";
+import { getPromoProject, listPromoMotions, listPromoTemplates, updatePromoProject, getBrandStyle, saveBrandStyle, uploadPromoFile, type BrandMotionStyle } from "@/lib/promo-video/client";
 import { listBrands, type BrandOption } from "@/app/tasks/data";
 import { listContentAlbums } from "@/components/asset-library/contents/data";
 import { useAuth } from "@/components/auth";
@@ -58,7 +62,7 @@ import { useUserPref } from "@/lib/use-user-pref";
 import { CreateTab } from "./create-tab";
 import { ElementInspector, ElementRail, ElementsOverlay, Fold, LayersPanel, MultiInspector, MySetsPanel, elBoxH, elementMenu, type RailTab } from "./elements-ui";
 import { EL_MAX, MY_SETS_MAX, alignElements, cloneSet, distributeElements, duplicateElement, elementImageKeys, moveLayer, newElId, parseMySets, preloadElementImages, type AlignCmd, type MyElementSet, type PromoElement } from "@/lib/promo-video/elements";
-import { loadPromoImage } from "@/lib/promo-video/media";
+import { detectTransparency, loadPromoImage } from "@/lib/promo-video/media";
 import { keyFromImageUrl } from "@/lib/promo-video/image-sources";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { DEFAULT_PV_LAYOUT, PV_VIEWS, PV_VIEW_LABEL, parsePvLayout, pvPanels, pvTimelineShare, type PvLayoutPref } from "@/lib/promo-video/layout";
@@ -111,6 +115,16 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [libOpen, setLibOpen] = useState(false);
   const [libCat, setLibCat] = useState<MotionCat>("in");
   const [cutAll, setCutAll] = useState<string | null>(null);
+  /** โหมดด่วน 3 ขั้น (quick-mode.tsx) — งานใหม่จากหน้ารายการเปิดมาโหมดนี้ (?quick=1) · "แต่งละเอียด" = หน้าแก้เต็ม */
+  const sp = useSearchParams();
+  const [quick, setQuick] = useState(sp.get("quick") === "1");
+  /** ช่องสินค้าที่กำลังเปลี่ยน (เลือกสินค้าอื่นจาก ERP) · ช่องที่กำลังตัดพื้นรูปจากเครื่อง */
+  const [swapFor, setSwapFor] = useState<string | null>(null);
+  const [slotBusy, setSlotBusy] = useState<string | null>(null);
+  const [exportPack, setExportPack] = useState(false);
+  /** ลากรูปจากเครื่องมาวางบนสินค้าบนจอ = เปลี่ยนรูปชิ้นนั้น (ตัวจัดการจริงตั้งค่าหลังโหลดงาน) */
+  const stageDropRef = useRef<(files: File[], point?: { x: number; y: number }) => void>(() => {});
+  const stageDrop = useFileDrop((files, _k, info) => stageDropRef.current(files, info?.point), { accept: ["image/"], disabled: !canEdit, paste: false });
   const { can } = useAuth();
   useShellCompactRequest();   // ยุบเมนูข้างตอนแต่งวิดีโอ ให้จอกว้าง (ออกจากหน้า = กลับเหมือนเดิม)
   const pending = useRef<Partial<PromoProject>>({});
@@ -561,8 +575,9 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     const made: PromoSceneData[] = [];
     for (const sc of d.scenes) {
       const mv = { ...(sc.motion && engineUsesMotion(sc.template) ? { motion: sc.motion } : {}), ...(sc.fx ? { fx: sc.fx } : {}) };   // ท่าที่ AI เลือก
-      if (sc.per_item && items.length > 1) for (const it of items) made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: [it.sku_id], duration: null, ...mv });
-      else made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: null, duration: null, ...mv });
+      const dur = sc.duration ?? null;   // ความยาวตามคลิปตัวอย่าง (โหมดด่วน) · ไม่มี = ตามเทมเพลต
+      if (sc.per_item && items.length > 1) for (const it of items) made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: [it.sku_id], duration: dur, ...mv });
+      else made.push({ id: newId(), template_key: tplKey(sc.template), item_ids: null, duration: dur, ...mv });
     }
     const sc = made.slice(0, PROMO_MAX_SCENES);
     if (sc[0]?.fx?.transition) { const { transition: _t, ...rest } = sc[0].fx; void _t; sc[0] = { ...sc[0], fx: Object.keys(rest).length ? rest : undefined }; }
@@ -578,7 +593,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   /* ── แผงสินค้าทีละชิ้น (แบบ A · แทนหน้าต่างสินค้าเดิม) — PC = แผงขวา · มือถือ/มุมมองไม่มีแผงขวา = แผ่นล่าง ── */
   const itemSel = p.items.find((i) => i.sku_id === itemOpen) ?? null;
   const pvNow = pvPanels(lay.view);
-  const itemInPanel = !!itemSel && isDesk && (!lockDesk || pvNow.right || pvNow.merged);
+  const itemInPanel = !quick && !!itemSel && isDesk && (!lockDesk || pvNow.right || pvNow.merged);
   const openItem = (sku: string) => { setSels([]); setItemOpen(sku); setOneTab("edit"); };
   const itemInspector = (sheet: boolean) => {
     if (!itemSel || !curData || !curScene) return null;
@@ -611,6 +626,37 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         onUsePrice={(tx) => { const before = p.texts; change({ texts: { ...p.texts, ...tx } }); toast.undo(t("ใช้ราคานี้ในคลิปแล้ว", "Price applied"), () => change({ texts: before })); }}
         onClose={() => setItemOpen(null)} />
     );
+  };
+
+  /* ── โหมดด่วน: เปลี่ยนช่องสินค้า (สินค้าอื่นใน ERP · รูปจากเครื่อง) — ย้อนกลับได้ทุกครั้ง ── */
+  const swapSku = (oldSku: string, s: SkuPickerValue) => {
+    if (p.items.some((i) => i.sku_id === s.id)) { toast.error(t(`${s.code} อยู่ในงานนี้แล้ว`, `${s.code} is already in this video`)); return; }
+    const before = { items: p.items, scenes: p.scenes };
+    const old = p.items.find((i) => i.sku_id === oldSku);
+    const items = p.items.map((i) => (i.sku_id === oldSku ? { sku_id: s.id, code: s.code, name: s.name, image_key: s.image_key ?? null, color: s.color ?? null } : i));
+    // ฉากที่ระบุสินค้าชิ้นนี้ + ท่ารายชิ้น ย้ายไปชิ้นใหม่ (ตำแหน่ง/จังหวะเหมือนเดิม)
+    const scenesNext = p.scenes.map((sc) => {
+      const ids = sc.item_ids?.map((x) => (x === oldSku ? s.id : x)) ?? null;
+      const fx = sc.item_fx && sc.item_fx[oldSku] ? Object.fromEntries(Object.entries(sc.item_fx).map(([k, v]) => [k === oldSku ? s.id : k, v])) : sc.item_fx;
+      return { ...sc, item_ids: ids, ...(fx ? { item_fx: fx } : {}) };
+    });
+    change({ items, scenes: scenesNext });
+    toast.undo(t(`เปลี่ยน ${old?.code ?? ""} เป็น ${s.code} แล้ว`, `Swapped ${old?.code ?? ""} for ${s.code}`), () => change(before));
+  };
+  const swapFile = async (sku: string, file: File) => {
+    const it = p.items.find((i) => i.sku_id === sku); if (!it) return;
+    setSlotBusy(sku);
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      // PNG/WebP พื้นใสอยู่แล้ว = ใช้เลย · รูปมีพื้น = ตัดพื้นให้ (lib/remove-bg ทำในเครื่อง ไม่เสียเงิน)
+      const out = detectTransparency(img) ? file : await removeBackground(url, { trim: true });
+      const k = await uploadPromoFile(new File([out], `${it.code}-swap.${out.name.split(".").pop() || "png"}`, { type: out.type }), "promo-video");
+      const before = it.cutout_key ?? null;
+      patchItem(sku, { cutout_key: k });
+      toast.undo(t(`เปลี่ยนรูป ${it.code} แล้ว (ตัดพื้นให้แล้ว)`, `Swapped ${it.code}'s picture (background removed)`), () => patchItem(sku, { cutout_key: before }));
+    } catch (e) { toast.error(t("เปลี่ยนรูปไม่สำเร็จ", "Couldn't swap the picture"), { details: (e as Error).message }); }
+    finally { URL.revokeObjectURL(url); setSlotBusy(null); }
   };
 
   /* ── จัดวาง / พื้นที่ปลอดภัย ── */
@@ -716,6 +762,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       <UiModeToggle area="promo-video" className={btnLine} />
       <button className={btnLine} onClick={() => setHistoryOpen(true)} title={t("ประวัติการแก้", "Edit history")} aria-label={t("ประวัติการแก้", "Edit history")}><Icon name="history" /><span className="hidden xl:inline"> {t("ประวัติ", "History")}</span></button>
       {canEdit && <button className={btnLine} onClick={() => setBatchOpen(true)} disabled={!p.items.length} title={t("ทำหลายคลิป", "Make many clips")}><Icon name="stack-2" /><span className="hidden lg:inline"> {t("ทำหลายคลิป", "Many clips")}</span></button>}
+      <button className={btnLine} onClick={() => setQuick(true)} title={t("โหมดด่วน 3 ขั้น: คลิปตัวอย่าง → เปลี่ยนรูป → ส่งออก", "Quick mode: reference clip → swap pictures → export")}><Icon name="bolt" /><span className="hidden xl:inline"> {t("โหมดด่วน", "Quick mode")}</span></button>
       {isDesk && <button className={btnMain} onClick={() => setExportOpen(true)} disabled={!p.items.length}><Icon name="download" /> {t("ส่งออก MP4", "Export MP4")}</button>}
     </div>
   );
@@ -777,7 +824,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   ) : null;
   const festival = <FestivalSection value={p.options.festival} canEdit={canEdit} onPick={pickFestival} />;
 
-  const stageW = lockDesk ? Math.max(40, W * ws.scale) : isDesk ? (p.aspect === "16:9" ? 560 : p.aspect === "9:16" ? 300 : 420) : Math.min(320, typeof window !== "undefined" ? window.innerWidth - 32 : 320,
+  const stageW = quick ? (isDesk ? (p.aspect === "16:9" ? 520 : p.aspect === "9:16" ? 320 : 400) : Math.min(300, typeof window !== "undefined" ? window.innerWidth - 32 : 300))
+    : lockDesk ? Math.max(40, W * ws.scale) : isDesk ? (p.aspect === "16:9" ? 560 : p.aspect === "9:16" ? 300 : 420) : Math.min(320, typeof window !== "undefined" ? window.innerWidth - 32 : 320,
       lay.locked && typeof window !== "undefined" ? Math.max(120, (window.innerHeight * 0.42 * W) / H) : 320);
   const stageH = (stageW * H) / W;
   /** ปุ่มล็อกจอ + เลือกมุมมอง (มุมมองใช้กับ PC ตอนล็อก) */
@@ -811,16 +859,28 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       {layoutCtl}
     </div>
   );
+  /** สินค้าที่จุดนี้บนจอ (พิกัดจอ) — ใช้ทั้งกดและลากรูปมาวาง */
+  const skuAtPoint = (el: HTMLElement, x: number, y: number) => {
+    if (!curScene || !curData) return null;
+    const r = el.getBoundingClientRect();
+    const k = itemAt(curScene, W, H, ((x - r.left) / stageW) * W, ((y - r.top) / stageH) * H);
+    return k >= 0 ? itemsOf(curData)[k]?.sku_id ?? null : null;
+  };
+  stageDropRef.current = (files, point) => {
+    const box = document.querySelector<HTMLElement>("[data-promo-stage-box]");
+    const sku = box && point ? skuAtPoint(box, point.x, point.y) : null;
+    if (!sku) { toast.error(t("วางรูปให้ตรงสินค้าบนจอ — หรือใช้ช่องสินค้าในขั้น 2", "Drop the picture right on a product — or use the product slots")); return; }
+    void swapFile(sku, files[0]);
+  };
   const stageBox = (
-      <div className="relative rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]" style={{ width: stageW + 2 }}
+      <div data-promo-stage-box="" {...stageDrop.zone("stage")} className="relative rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]" style={{ width: stageW + 2 }}
         onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-el-box]")) setElSel(null); }}
-        onClick={(e) => {   // กดสินค้าบนจอ = เปิดแผงสินค้า (ไม่ใช่ตอนจัดวาง/กดชิ้นอิสระ)
-          if (arrange || (e.target as HTMLElement).closest("[data-el-box]") || !curScene) return;
-          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          const k = itemAt(curScene, W, H, ((e.clientX - r.left) / stageW) * W, ((e.clientY - r.top) / stageH) * H);
-          const sku = k >= 0 && curData ? itemsOf(curData)[k]?.sku_id : null;
-          if (sku) openItem(sku);
+        onClick={(e) => {   // กดสินค้าบนจอ = เปิดแผงสินค้า · โหมดด่วน = เปลี่ยนเป็นสินค้าอื่น (ไม่ใช่ตอนจัดวาง/กดชิ้นอิสระ)
+          if (arrange || (e.target as HTMLElement).closest("[data-el-box]")) return;
+          const sku = skuAtPoint(e.currentTarget as HTMLElement, e.clientX, e.clientY);
+          if (sku) { if (quick) setSwapFor(sku); else openItem(sku); }
         }}>
+        <FileDropHint show={stageDrop.over === "stage"} label={t("วางรูปบนสินค้าที่จะเปลี่ยน", "Drop on the product to swap")} />
         <div className="relative overflow-hidden rounded-xl">
           <PromoStage scenes={scenes} aspect={p.aspect} width={stageW} playing={playing} time={time} onTime={setTime} onBoxes={setBoxes} />
         </div>
@@ -962,9 +1022,16 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       title={t("เลือกสินค้าใส่วิดีโอ", "Pick products for the video")} description={t(`ใส่ได้สูงสุด ${PROMO_MAX_ITEMS} ชิ้น · รูปสินค้าดึงจาก ERP`, `Up to ${PROMO_MAX_ITEMS} items · photos come from the ERP`)}
       onConfirm={(skus) => { setPickOpen(false); addSkus(skus); }} />
   );
+  const swapPicker = (
+    <SkuMultiPickerModal open={!!swapFor} onClose={() => setSwapFor(null)} excludeIds={p.items.map((i) => i.sku_id)}
+      title={t(`เปลี่ยน ${p.items.find((i) => i.sku_id === swapFor)?.code ?? ""} เป็นสินค้า…`, `Swap ${p.items.find((i) => i.sku_id === swapFor)?.code ?? ""} for…`)}
+      description={t("เลือก 1 ชิ้น · ตำแหน่ง/จังหวะ/ท่าเหมือนเดิม", "Pick one · same spot, timing and moves")}
+      onConfirm={(skus) => { const old = swapFor; setSwapFor(null); if (old && skus[0]) swapSku(old, skus[0]); }} />
+  );
 
   const exporter = <>
-    <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} scenes={scenes} aspect={p.aspect} name={p.name} loading={imgLoading}
+    <ExportModal open={exportOpen} onClose={() => { setExportOpen(false); setExportPack(false); }} scenes={scenes} aspect={p.aspect} name={p.name} loading={imgLoading}
+      products={p.items.map((i) => ({ code: i.code, key: i.cutout_key || i.image_key }))} startPack={exportPack}
       sizes={p.options.sizes ?? [p.aspect]} onSizes={(sz) => setOpt({ sizes: sz })}
       albumId={p.album_id} onAlbum={(id) => change({ album_id: id })} autoAlbum={!!p.options.autoAlbum} onAutoAlbum={(v) => setOpt({ autoAlbum: v })}
       music={p.options.music} checks={checks} texts={p.texts} aiItems={aiItems} brandId={brandId} caption={p.caption ?? ""} onCaption={(c) => change({ caption: c })} canEdit={canEdit} />
@@ -1006,6 +1073,26 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       create={<CreateTab canEdit={canEdit} canAi={can("ai.caption")} onAdd={addEls} brand={brandKit} brandId={brandId} brandColors={brandKit?.color && /^#[0-9a-f]{6}$/i.test(brandKit.color) ? [brandKit.color] : []} aspect={W / H} compact={mini} />} />
   );
   const leftCol = rail(false);
+  if (quick) {
+    return (
+      <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[var(--ui-page)]">
+        <div className="flex items-center gap-2 border-b border-[var(--ui-border-soft)] bg-[var(--ui-panel)] px-3 py-2">
+          <Link href="/marketing/promo-video" className={btnLine + " flex items-center"} aria-label={t("กลับ", "Back")}><Icon name="arrow-left" /></Link>
+          <input value={p.name} disabled={!canEdit} onChange={(e) => change({ name: e.target.value })} onBlur={() => { if (!p.name.trim()) change({ name: t("งานไม่มีชื่อ", "Untitled") }); }}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-transparent px-2 text-[15px] font-semibold text-[var(--ui-text)] hover:border-[var(--ui-border)] focus:border-[var(--ui-border)]" />
+          <span className={`hidden shrink-0 text-[12px] sm:inline ${save === "error" ? "text-[var(--ui-danger-text)]" : "text-[var(--ui-muted)]"}`}>{saveLabel}</span>
+          <span className="hidden shrink-0 rounded-full bg-[var(--ui-accent-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--ui-accent)] sm:inline">{t("โหมดด่วน", "Quick mode")}</span>
+          <button className={btnLine} onClick={() => setQuick(false)}><Icon name="adjustments" /><span className="hidden sm:inline"> {t("แต่งละเอียด", "Fine-tune")}</span></button>
+        </div>
+        <QuickMode name={p.name} items={p.items} sceneCount={scenes.length} duration={duration} canEdit={canEdit} brandId={brandId} brands={brands}
+          stage={<div className="flex flex-col items-center gap-2">{stageBox}{stageNotes}</div>} slotBusy={slotBusy}
+          onPlan={applyDraft} onSwapSku={(sku) => setSwapFor(sku)} onSwapFile={(sku, f) => void swapFile(sku, f)}
+          onAddItems={() => setPickOpen(true)} onRemoveItem={(sku) => { const i = p.items.findIndex((x) => x.sku_id === sku); if (i >= 0) removeItem(i); }}
+          onExport={(pack) => { setExportPack(pack); setExportOpen(true); }} onAdvanced={() => setQuick(false)} />
+        {picker}{swapPicker}{exporter}
+      </div>
+    );
+  }
   if (lockDesk) {
     // ล็อกจอ: ทั้งชุดสูงพอดีจอ (useFillHeight) · จอวิดีโอใน WorkStage · แผงซ้าย/ขวา/แถบเวลา เลื่อนในตัวเอง
     const pv = pvPanels(lay.view);
@@ -1034,7 +1121,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
             </div>
           )}
         </div>
-        {picker}{exporter}
+        {picker}{swapPicker}{exporter}
       </div>
     );
   }
@@ -1050,7 +1137,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
           </div>
           {panel}
         </div>
-        {picker}{exporter}
+        {picker}{swapPicker}{exporter}
       </div>
     );
   }
@@ -1077,7 +1164,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--ui-border-soft)] bg-[var(--ui-panel)] p-3">
         <button className={btnMain + " h-11 w-full"} onClick={() => setExportOpen(true)} disabled={!p.items.length}><Icon name="download" /> {t("ส่งออกวิดีโอ", "Export video")}</button>
       </div>
-      {picker}{exporter}
+      {picker}{swapPicker}{exporter}
     </div>
   );
 }

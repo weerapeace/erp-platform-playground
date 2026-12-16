@@ -201,24 +201,28 @@ export function snapshotFrame(draw: (ctx: CanvasRenderingContext2D) => void, w: 
 /** ภาพตัวอย่างจากไฟล์ที่ผู้ใช้แนบ (คลิป = ดึง n ภาพกระจายตลอดคลิป · รูป = 1 ภาพ) → JPEG ย่อ ส่งให้ AI ดูท่า
  *  ทำในเบราว์เซอร์ทั้งหมด (ไม่อัปโหลดไฟล์คลิปขึ้นเซิร์ฟเวอร์) */
 export async function framesFromFile(file: File, n = 4, maxSide = 512): Promise<string[]> {
+  return (await framesWithTimes(file, n, maxSide)).frames;
+}
+/** เหมือน framesFromFile แต่บอกวินาทีของแต่ละภาพ + ความยาวคลิป (รูปนิ่ง = len 0) — ใช้ "ทำตามคลิปตัวอย่าง" */
+export async function framesWithTimes(file: File, n = 4, maxSide = 512): Promise<{ frames: string[]; times: number[]; len: number }> {
   const url = URL.createObjectURL(file);
   const shot = (src: CanvasImageSource, w: number, h: number) => snapshotFrame((ctx) => ctx.drawImage(src, 0, 0, w, h), w, h, maxSide);
   try {
     if (file.type.startsWith("image/")) {
       const img = new Image(); img.src = url; await img.decode();
-      return [shot(img, img.naturalWidth, img.naturalHeight)];
+      return { frames: [shot(img, img.naturalWidth, img.naturalHeight)], times: [0], len: 0 };
     }
-    if (!file.type.startsWith("video/")) return [];
+    if (!file.type.startsWith("video/")) return { frames: [], times: [], len: 0 };
     const v = document.createElement("video");
     v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
     await new Promise<void>((ok, bad) => { v.onloadeddata = () => ok(); v.onerror = () => bad(new Error("เปิดคลิปไม่ได้")); setTimeout(() => bad(new Error("เปิดคลิปไม่ทัน")), 15000); });
     const d = isFinite(v.duration) && v.duration > 0 ? v.duration : 1;
-    const out: string[] = [];
+    const out: string[] = []; const times: number[] = [];
     for (let i = 0; i < n; i++) {
       const at = Math.min(d - 0.05, (d * (i + 0.5)) / n);
       await new Promise<void>((ok) => { v.onseeked = () => ok(); v.currentTime = Math.max(0, at); setTimeout(ok, 4000); });
-      const f = shot(v, v.videoWidth, v.videoHeight); if (f) out.push(f);
+      const f = shot(v, v.videoWidth, v.videoHeight); if (f) { out.push(f); times.push(Math.round(at * 10) / 10); }
     }
-    return out;
+    return { frames: out, times, len: d };
   } finally { URL.revokeObjectURL(url); }
 }

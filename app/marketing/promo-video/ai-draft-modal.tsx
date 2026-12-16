@@ -25,7 +25,7 @@ const ENGINES = ["pop", "unbox", "slide"];
 
 export type AppliedDraft = {
   name: string; texts: PromoTexts; aspect: PromoAspect | null; festival: string | null;
-  scenes: { template: string; per_item: boolean; motion?: string | null; fx?: PromoSceneFx }[]; skus: SkuPickerValue[]; brandId: string | null;
+  scenes: { template: string; per_item: boolean; motion?: string | null; fx?: PromoSceneFx; duration?: number | null }[]; skus: SkuPickerValue[]; brandId: string | null;
 };
 
 export function AiDraftModal({ open, onClose, brands, defaultBrandId, onApply, applyLabel, initialPrompt }: {

@@ -57,7 +57,7 @@ function ProjectList({ canEdit }: { canEdit: boolean }) {
     setBusy(true);
     try {
       const p = await createPromoProject({ name: newName.trim(), template_key: "pop", aspect: "9:16", texts: { title: newName.trim(), cta: t("สั่งซื้อเลย", "Shop now") } });
-      router.push(`/marketing/promo-video?id=${p.id}`);
+      router.push(`/marketing/promo-video?id=${p.id}&quick=1`);
     } catch (e) { toast.error((e as Error).message); setBusy(false); }
   };
   const remove = async (p: PromoProject) => {

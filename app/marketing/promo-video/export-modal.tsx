@@ -6,6 +6,7 @@
  *   ระยะ 5: ตรวจก่อนส่งออก = ระบบตรวจเอง (ราคา/สต๊อก/พื้นที่ปลอดภัย/PNG) + ให้ AI ดูภาพ 3-4 เฟรม
  *   ระยะ 6: มีเพลง = รวมเสียงเข้าไฟล์
  *   อัดตามเวลาจริง ใช้เวลาเท่าความยาวคลิป × จำนวนขนาด · ต้องเปิดหน้านี้ไว้จนเสร็จ
+ *   2026-12-16: ความคมชัด HD (×1.5 = 1080) · "ชุดสำหรับ CapCut" ZIP เดียว (คลิปเต็ม · ทีละฉาก · ไม่มีตัวหนังสือ · PNG สินค้า · ไฟล์บอกเวลา) — lib/promo-video/capcut-pack.ts
  */
 import { tr } from "@/lib/lang";
 import dynamic from "next/dynamic";
@@ -19,7 +20,9 @@ import { AlbumSelect } from "@/components/album-picker";
 import { createContentAlbum, getContentAlbum, listContentAlbums, startAlbumUploadTask, type ContentAlbum } from "@/components/asset-library/contents/data";
 import type { ContentCreatePreset, ContentCreatedResult } from "@/app/tasks/content/content-create-modal";
 import { listBrands, type BrandOption } from "@/app/tasks/data";
-import { ASPECT_SIZE, drawVideoFrame, sceneTiming, videoDuration, type PromoScene } from "@/lib/promo-video/render";
+import { ASPECT_SIZE, drawVideoFrame, sceneTiming, videoDuration, videoSpans, type PromoScene } from "@/lib/promo-video/render";
+import { buildZip, type ZipEntry } from "@/lib/zip";
+import { QUALITY_SCALE, packReadme, productFileName, qualityBitrate, sceneAlone, sceneFileName, scaledSize, withoutText, type ExportQuality } from "@/lib/promo-video/capcut-pack";
 import { canRecordVideo, downloadBlob, loadMusic, loadPromoImage, pickVideoMime, recordCanvas } from "@/lib/promo-video/media";
 import { elementImageKeys, preloadElementImages } from "@/lib/promo-video/elements";
 import { buildSoundtrack } from "@/lib/promo-video/sfx";
@@ -39,9 +42,11 @@ const ASPECT_LABEL: Record<PromoAspect, [string, string]> = { "9:16": ["TikTok /
 export type ExportFile = { aspect: PromoAspect; file: File };
 /** อัดคลิป 1 ขนาด (ใช้ร่วมกับส่งออกทีละหลายงาน) */
 export async function recordPromo(canvas: HTMLCanvasElement, scenes: PromoScene[], aspect: PromoAspect, name: string, music: PromoMusic | null | undefined,
-  opts: { onProgress?: (p: number) => void; signal?: AbortSignal } = {}): Promise<ExportFile> {
+  opts: { onProgress?: (p: number) => void; signal?: AbortSignal; quality?: ExportQuality; fileName?: string } = {}): Promise<ExportFile> {
   const [W, H] = ASPECT_SIZE[aspect];
-  canvas.width = W; canvas.height = H;
+  const q = opts.quality ?? "std"; const k = QUALITY_SCALE[q];
+  const [CW, CH] = scaledSize(W, H, q);
+  canvas.width = CW; canvas.height = CH;
   const ctx = canvas.getContext("2d"); if (!ctx) throw new Error(tr("เบราว์เซอร์นี้วาดภาพไม่ได้", "This browser cannot draw the video"));
   await preloadElementImages(scenes.flatMap((s) => elementImageKeys(s.elements)), (k) => loadPromoImage(k, 1200));   // รูปของชิ้นอิสระ (ทำหลายคลิปยังไม่ได้โหลด)
   const buffer = music?.key ? await loadMusic(music.key).catch(() => null) : null;
@@ -49,13 +54,20 @@ export async function recordPromo(canvas: HTMLCanvasElement, scenes: PromoScene[
   // มีเสียงประกอบท่า → ผสมเพลง + เสียงประกอบเป็นก้อนเดียวก่อนอัด (เหมือนที่ได้ยินในจอตัวอย่าง)
   const mixed = sfx?.on ? await buildSoundtrack(scenes, buffer && music ? { buffer, offset: music.offset, volume: music.volume } : null, sfx).catch(() => null) : null;
   const audio = mixed ? { buffer: mixed, offset: 0, volume: 1 } : buffer && music ? { buffer, offset: music.offset, volume: music.volume } : null;
-  const out = await recordCanvas(canvas, videoDuration(scenes), (tt) => { drawVideoFrame(ctx, W, H, tt, scenes); }, { ...opts, audio });
-  return { aspect, file: new File([out.blob], `${safeName(name)}-${aspect.replace(":", "x")}.${out.ext}`, { type: out.blob.type }) };
+  // HD = วาดผังเดิม (720) แล้วขยายทั้งผืน → หน้าตาเหมือนจอตัวอย่างทุกอย่าง แต่คมขึ้น
+  const out = await recordCanvas(canvas, videoDuration(scenes), (tt) => { ctx.setTransform(k, 0, 0, k, 0, 0); drawVideoFrame(ctx, W, H, tt, scenes); },
+    { onProgress: opts.onProgress, signal: opts.signal, audio, bitrate: qualityBitrate(q) });
+  const fname = opts.fileName ? `${opts.fileName}.${out.ext}` : `${safeName(name)}-${aspect.replace(":", "x")}${q === "hd" ? "-hd" : ""}.${out.ext}`;
+  return { aspect, file: new File([out.blob], fname, { type: out.blob.type }) };
 }
 
 type Phase = "idle" | "rec" | "done";
-export function ExportModal({ open, onClose, scenes, aspect, name, loading, sizes, onSizes, albumId, onAlbum, autoAlbum, onAutoAlbum, music, checks, texts, aiItems, brandId, caption, onCaption, canEdit }: {
+export function ExportModal({ open, onClose, scenes, aspect, name, loading, sizes, onSizes, albumId, onAlbum, autoAlbum, onAutoAlbum, music, checks, texts, aiItems, brandId, caption, onCaption, canEdit, products = [], startPack = false }: {
   open: boolean; onClose: () => void; scenes: PromoScene[]; aspect: PromoAspect; name: string; loading: boolean;
+  /** รูปสินค้าสำหรับชุด CapCut (key = รูปตัดพื้นถ้ามี) */
+  products?: { code: string; key: string | null }[];
+  /** เปิดมาที่ส่วน "ชุดสำหรับ CapCut" (จากโหมดด่วน) */
+  startPack?: boolean;
   sizes: PromoAspect[]; onSizes: (s: PromoAspect[]) => void;
   albumId: string | null; onAlbum: (id: string | null) => void; autoAlbum: boolean; onAutoAlbum: (v: boolean) => void;
   music: PromoMusic | null | undefined; checks: PromoCheck[]; texts: PromoTexts; aiItems: { code: string; name: string; price?: number | null }[];
@@ -80,6 +92,10 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
   const queueRef = useRef(false);
   useEffect(() => { queueRef.current = queue && can("tasks.edit"); }, [queue, can]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const packRef = useRef<HTMLDivElement>(null);
+  const [quality, setQuality] = useState<ExportQuality>("hd");
+  const [pack, setPack] = useState({ full: true, perScene: true, noText: true, png: true, music: false });
+  const [packing, setPacking] = useState<{ label: string; i: number; n: number; p: number } | null>(null);
   const duration = videoDuration(scenes);
   const hasItems = scenes.some((s) => s.items.length > 0);
   const supported = typeof window !== "undefined" && canRecordVideo();
@@ -92,7 +108,8 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
     if (!open) return;
     setPhase("idle"); setStep({ i: 0, n: 0, p: 0 }); setFiles([]); setUploaded("no");
     if (canAlbum) listContentAlbums().then(setAlbums).catch(() => {});
-  }, [open, canAlbum]);
+    if (startPack) setTimeout(() => packRef.current?.scrollIntoView({ block: "center" }), 150);
+  }, [open, canAlbum, startPack]);
 
   const toggleSize = (a: PromoAspect) => onSizes(pick.includes(a) ? (pick.length > 1 ? pick.filter((x) => x !== a) : pick) : PROMO_ASPECTS.filter((x) => x === a || pick.includes(x)));
 
@@ -110,7 +127,7 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
     try {
       for (let i = 0; i < pick.length; i++) {
         setStep({ i, n: pick.length, p: 0 });
-        const f = await recordPromo(c, scenes, pick[i], name, music, { onProgress: (p) => setStep({ i, n: pick.length, p }), signal: abort.current.signal });
+        const f = await recordPromo(c, scenes, pick[i], name, music, { onProgress: (p) => setStep({ i, n: pick.length, p }), signal: abort.current.signal, quality });
         done.push(f);
         if (download) downloadBlob(f.file, f.file.name);
       }
@@ -138,6 +155,50 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
       });
     } catch (e) { toast.error((e as Error).message); }
   };
+  /* ชุดสำหรับ CapCut — อัดทีละไฟล์ (ตามเวลาจริง) แล้วรวมเป็น ZIP เดียว · ขนาดแรกที่ติ๊ก */
+  const packJobs = () => {
+    const jobs: { label: string; path: string; scenes: PromoScene[] }[] = [];
+    if (pack.full) jobs.push({ label: t("คลิปเต็ม", "Full clip"), path: "full", scenes });
+    if (pack.noText) jobs.push({ label: t("คลิปไม่มีตัวหนังสือ", "Clip without text"), path: "no-text/full", scenes: withoutText(scenes) });
+    if (pack.perScene && scenes.length > 1) scenes.forEach((sc, i) => jobs.push({ label: t(`ฉาก ${i + 1}`, `Scene ${i + 1}`), path: `scenes/${sceneFileName(i, "x").replace(/\.x$/, "")}`, scenes: sceneAlone(sc) }));
+    return jobs;
+  };
+  const packSeconds = packJobs().reduce((s, j) => s + videoDuration(j.scenes), 0);
+  const makePack = async () => {
+    const c = canvasRef.current; if (!c) return;
+    abort.current = new AbortController();
+    const jobs = packJobs(); const entries: ZipEntry[] = [];
+    const n = jobs.length + (pack.png && products.length ? 1 : 0);
+    try {
+      for (let i = 0; i < jobs.length; i++) {
+        const j = jobs[i];
+        setPacking({ label: j.label, i, n, p: 0 });
+        const f = await recordPromo(c, j.scenes, pick[0], name, pack.music ? music : null, { quality, signal: abort.current.signal, fileName: "x", onProgress: (p) => setPacking({ label: j.label, i, n, p }) });
+        const ext = f.file.name.split(".").pop() || "mp4";
+        entries.push({ name: `${j.path}.${ext}`, data: new Uint8Array(await f.file.arrayBuffer()) });
+      }
+      if (pack.png && products.length) {
+        setPacking({ label: t("รูปสินค้า PNG", "Product PNGs"), i: jobs.length, n, p: 0 });
+        for (let i = 0; i < products.length; i++) {
+          const r = await loadPromoImage(products[i].key, 1600).catch(() => null);
+          if (!r?.img) continue;
+          const cv = document.createElement("canvas"); cv.width = r.img.naturalWidth; cv.height = r.img.naturalHeight;
+          cv.getContext("2d")?.drawImage(r.img, 0, 0);
+          const blob = await new Promise<Blob | null>((ok) => cv.toBlob(ok, "image/png"));
+          if (blob) entries.push({ name: `products/${productFileName(products[i].code, i)}`, data: new Uint8Array(await blob.arrayBuffer()) });
+          setPacking({ label: t("รูปสินค้า PNG", "Product PNGs"), i: jobs.length, n, p: (i + 1) / products.length });
+        }
+      }
+      const readme = packReadme(name, scenes, videoSpans(scenes), entries.map((e) => e.name));
+      entries.push({ name: "อ่านก่อน-README.txt", data: new TextEncoder().encode("﻿" + readme) });
+      const zip = buildZip(entries);
+      downloadBlob(new Blob([zip as BlobPart], { type: "application/zip" }), `${safeName(name)}-capcut-${pick[0].replace(":", "x")}.zip`);
+      toast.success(t(`ได้ชุด CapCut แล้ว ${entries.length} ไฟล์ (${(zip.length / 1048576).toFixed(1)} MB)`, `CapCut pack ready: ${entries.length} files (${(zip.length / 1048576).toFixed(1)} MB)`));
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") toast.error(t("ทำชุด CapCut ไม่สำเร็จ", "Couldn't make the CapCut pack"), { details: (e as Error).message });
+    } finally { setPacking(null); }
+  };
+
   const close = () => { abort.current?.abort(); onClose(); };
   const pct = Math.round(((step.i + step.p) / Math.max(1, step.n)) * 100);
   const say = (type: string, m: string) => (type === "error" ? toast.error(m) : toast.success(m));
@@ -172,11 +233,11 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
 
   return (
     <>
-      <ERPModal open={open && !postPreset && !drawerId} onClose={close} title={t("ส่งออกวิดีโอ", "Export video")} size="md" closeOnBackdrop={phase !== "rec"}
-        footer={phase === "rec"
+      <ERPModal open={open && !postPreset && !drawerId} onClose={close} title={t("ส่งออกวิดีโอ", "Export video")} size="md" closeOnBackdrop={phase !== "rec" && !packing}
+        footer={phase === "rec" || packing
           ? <button className={btnLine} onClick={() => abort.current?.abort()}>{t("ยกเลิก", "Cancel")}</button>
           : <><button className={btnLine} onClick={close}>{t("ปิด", "Close")}</button>
-            <button className={btnMain} onClick={start} disabled={!supported || loading || !hasItems || (!download && !toAlbum)}>
+            <button className={btnMain} onClick={start} disabled={!supported || loading || !hasItems || (!download && !toAlbum) || !!packing}>
               <Icon name="download" /> {phase === "done" ? t("ส่งออกอีกครั้ง", "Export again") : t(`เริ่มส่งออก (ได้ ${pick.length} ไฟล์)`, `Export (${pick.length} file${pick.length > 1 ? "s" : ""})`)}</button></>}>
         <div className="space-y-3 text-[13px] text-[var(--ui-text)]">
           <div>
@@ -188,12 +249,47 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
                   <button key={a} disabled={phase === "rec"} onClick={() => toggleSize(a)}
                     className={`rounded-lg border p-2 text-left ${on ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)]" : "border-[var(--ui-border-soft)] bg-[var(--ui-panel)]"}`}>
                     <div className="flex items-center gap-1 font-semibold">{on && <Icon name="check" size={12} />}{a}</div>
-                    <div className="text-[11px] text-[var(--ui-text-3)]">{t(...ASPECT_LABEL[a])} · {W}×{H}</div>
+                    <div className="text-[11px] text-[var(--ui-text-3)]">{t(...ASPECT_LABEL[a])} · {scaledSize(W, H, quality).join("×")}</div>
                   </button>
                 );
               })}
             </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px]">
+              <span className="text-[var(--ui-text-2)]">{t("ความคมชัด", "Quality")}</span>
+              {(["hd", "std"] as const).map((q) => (
+                <button key={q} disabled={phase === "rec" || !!packing} onClick={() => setQuality(q)}
+                  className={`rounded-md border px-2 py-0.5 ${quality === q ? "border-[var(--ui-accent)] bg-[var(--ui-accent-soft)] font-semibold" : "border-[var(--ui-border-soft)]"}`}>
+                  {q === "hd" ? t("HD 1080 (แนะนำ · ใช้ต่อใน CapCut)", "HD 1080 (best for CapCut)") : t("มาตรฐาน 720 (ไฟล์เล็ก · เครื่องช้า)", "Standard 720 (smaller · slow PCs)")}
+                </button>
+              ))}
+            </div>
             <div className="mt-1 text-[11.5px] text-[var(--ui-text-3)]">{t(`ยาว ${duration.toFixed(1)} วิ · ${scenes.length} ฉาก · ไฟล์ ${willMp4 ? "MP4" : "WebM"}${music ? " + เพลง" : ""} · ใช้เวลาประมาณ ${Math.ceil(duration * pick.length)} วิ`, `${duration.toFixed(1)} s · ${scenes.length} scenes · ${willMp4 ? "MP4" : "WebM"}${music ? " + music" : ""} · about ${Math.ceil(duration * pick.length)} s to make`)}</div>
+          </div>
+
+          <div ref={packRef} className={`space-y-1.5 rounded-lg border p-2.5 ${startPack ? "border-[var(--ui-accent)]" : "border-[var(--ui-border-soft)]"}`}>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="text-[12px] font-semibold text-[var(--ui-text-2)]">{t("ชุดสำหรับ CapCut (ZIP เดียว)", "CapCut pack (one ZIP)")}</div>
+              <span className="text-[11.5px] text-[var(--ui-text-3)]">{t(`ขนาด ${pick[0]} · ${quality === "hd" ? "HD 1080" : "720"} · ใช้เวลาประมาณ ${Math.ceil(packSeconds)} วิ`, `${pick[0]} · ${quality === "hd" ? "HD 1080" : "720"} · about ${Math.ceil(packSeconds)} s`)}</span>
+            </div>
+            <div className="grid gap-1 sm:grid-cols-2">
+              {([
+                ["full", t("คลิปเต็ม", "Full clip")],
+                ["perScene", t("แยกไฟล์ทีละฉาก", "One file per scene")],
+                ["noText", t("คลิปไม่มีตัวหนังสือ (ไปพิมพ์ใน CapCut)", "Clip without text (type it in CapCut)")],
+                ["png", t("รูปสินค้า PNG (พื้นใสถ้าตัดพื้นแล้ว)", "Product PNGs (transparent if cut out)")],
+                ["music", t("ใส่เพลงในคลิป (ปิด = ไปใส่ใน CapCut)", "Keep music (off = add it in CapCut)")],
+              ] as const).map(([k, label]) => (
+                <label key={k} className="flex items-center gap-2"><input type="checkbox" checked={pack[k]} disabled={!!packing} onChange={(e) => setPack((v) => ({ ...v, [k]: e.target.checked }))} />{label}</label>
+              ))}
+            </div>
+            <div className="text-[11.5px] text-[var(--ui-text-3)]">{t("ในชุดมีไฟล์ \"อ่านก่อน\" บอกเวลาแต่ละฉาก + ข้อความทั้งหมด ก๊อปไปวางใน CapCut ได้", "Includes a README with each scene's timing and all the text, ready to paste into CapCut")}</div>
+            {packing
+              ? <div>
+                  <div className="mb-1 text-[var(--ui-text-2)]">{t(`กำลังทำ ${packing.label} (${packing.i + 1}/${packing.n}) — ห้ามปิดหน้านี้`, `Making ${packing.label} (${packing.i + 1}/${packing.n}) — keep this page open`)} {Math.round(((packing.i + packing.p) / Math.max(1, packing.n)) * 100)}%</div>
+                  <div className="h-2 overflow-hidden rounded-full bg-[var(--ui-raised)]"><div className="h-full bg-[var(--ui-accent)] transition-[width]" style={{ width: `${Math.round(((packing.i + packing.p) / Math.max(1, packing.n)) * 100)}%` }} /></div>
+                </div>
+              : <button className={startPack ? btnMain : btnLine} disabled={!supported || loading || !hasItems || phase === "rec" || (!pack.full && !pack.noText && !(pack.perScene && scenes.length > 1) && !pack.png)} onClick={() => void makePack()}>
+                  <Icon name="download" /> {t("ทำชุด CapCut (ZIP)", "Make CapCut pack (ZIP)")}</button>}
           </div>
 
           <div className="space-y-1.5 rounded-lg border border-[var(--ui-border-soft)] p-2.5">

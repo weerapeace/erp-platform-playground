@@ -58,12 +58,13 @@ export async function searchSkus(q: string, limit = 8): Promise<SkuPickerValue[]
 }
 
 /* ── ระยะ 5: AI ── */
-export type AiDraft = { name?: string; texts?: PromoTexts; scenes?: { template?: string; per_item?: boolean; motion?: string | null; fx?: PromoSceneFx }[]; motion_note?: string; search?: string; festival?: string | null; aspect?: string; note?: string };
+export type AiDraft = { name?: string; texts?: PromoTexts; scenes?: { template?: string; per_item?: boolean; motion?: string | null; fx?: PromoSceneFx; duration?: number | null }[]; motion_note?: string; search?: string; festival?: string | null; aspect?: string; note?: string };
 export type AiCaption = { headlines?: string[]; caption?: string; hashtags?: string[] };
 export type AiCheck = { issues?: { level?: string; text?: string; frame?: number }[]; summary?: string };
 type AiItem = { code: string; name: string; price?: number | null };
 /** frames = ภาพจากคลิป/รูปตัวอย่างที่อยากได้ท่าแบบนั้น (≤4 · JPEG data URL · framesFromFile) */
-export const aiPromoDraft = (prompt: string, brandId: string | null, frames: string[] = []) => call<AiDraft>("/api/promo-video/ai", json("POST", { mode: "draft", prompt, brand_id: brandId, frames }));
+export const aiPromoDraft = (prompt: string, brandId: string | null, frames: string[] = [], ref?: { clip_len: number; frame_times: number[] }) =>
+  call<AiDraft>("/api/promo-video/ai", json("POST", { mode: "draft", prompt, brand_id: brandId, frames, ...(ref ?? {}) }));
 export const aiPromoCaption = (b: { brand_id: string | null; texts: PromoTexts; items: AiItem[]; extra?: string }) => call<AiCaption>("/api/promo-video/ai", json("POST", { mode: "caption", ...b }));
 export const aiPromoCheck = (b: { brand_id: string | null; texts: PromoTexts; items: AiItem[]; frames: string[]; local: string[] }) => call<AiCheck>("/api/promo-video/ai", json("POST", { mode: "check", ...b }));
 
