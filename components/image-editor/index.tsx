@@ -36,6 +36,7 @@ import { floodSimilar, WAND_TOL_DEFAULT } from "@/lib/avatar-cut";
 import {
   ANGLE_MAX, FULL_RECT, GEO0, STRETCH_MAX, STRETCH_MIN, apply, bakeFilterSvg, clampAngle, editorLayout, fillMethods, inv, isGeo0, lineToAngle, mul,
   EXPORT0, EXPORT_PRESETS, encodeUnder, exportSize, isExportCfg, type ExportCfg,
+  cloneStamp, isCloneMode, type CloneMode,
   fillBox, subscribeFillMethods, type EditAspect, type FillProgress, type EditorLayout, type Geo, type Mat, type Rect,
 } from "@/lib/image-editor";
 import { bakeSvgFilter, canvasToBlob } from "./bake";
@@ -73,7 +74,7 @@ export type ImageEditorProps = {
   saveLabel?: string;
 };
 
-type Tool = "hand" | "crop" | "rotate" | "brush" | "rect" | "lasso" | "wand" | "color" | "pick" | "zoom";
+type Tool = "hand" | "crop" | "rotate" | "brush" | "clone" | "rect" | "lasso" | "wand" | "color" | "pick" | "zoom";
 type St = { aspect: EditAspect; zoom: number; ox: number; oy: number; rect: Rect; geo: Geo; hide: boolean; look?: PhotoLook };
 type Op = { kind: "st"; st: St; key?: string; at: number } | { kind: "px"; x: number; y: number; data: ImageData };
 /** พื้นที่เลือก (พิกัดกรอบรูป × k) */
@@ -173,6 +174,11 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const pts = useRef<Map<number, { x: number; y: number }>>(new Map());
   const stroke = useRef<{ x: number; y: number }[] | null>(null);
+  // แปรงโคลน (ข้อ 6): จุดต้นแบบ (พิกัดรูป) · ระยะห่างคงที่ตั้งแต่เส้นแรกหลังเลือกจุด (แบบ aligned)
+  const [cloneSrc, setCloneSrc] = useState<{ x: number; y: number } | null>(null);
+  const cloneOff = useRef<{ dx: number; dy: number } | null>(null);
+  const [cloneArm, setCloneArm] = useState(false);   // มือถือ: แตะถัดไป = ตั้งจุดต้นแบบ
+  const [cloneMode, setCloneMode] = useUserPref<CloneMode>("image_edit_clone_mode", "blend", isCloneMode);
   const line = useRef<{ a: { x: number; y: number }; b: { x: number; y: number } } | null>(null);
   const box = useRef<{ a: { x: number; y: number }; b: { x: number; y: number }; op: SelOp } | null>(null);
   const lasso = useRef<{ pts: { x: number; y: number }[]; op: SelOp } | null>(null);
@@ -324,15 +330,27 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     const bw = brush * sc;
     const s = stroke.current;
     if (s && s.length) {
-      g.strokeStyle = "rgba(239,68,68,.45)"; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = bw;
+      g.strokeStyle = tool === "clone" ? "rgba(219,39,119,.3)" : "rgba(239,68,68,.45)"; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = bw;
       g.beginPath(); g.moveTo(s[0].x, s[0].y); s.forEach((p) => g.lineTo(p.x, p.y)); if (s.length === 1) g.lineTo(s[0].x + 0.1, s[0].y); g.stroke();
     }
-    if (tool === "brush" && cursor) {
+    if (tool === "clone") {
+      // วงชมพู = จุดที่กำลังคัดลอกมา (ตามเคอร์เซอร์เมื่อเริ่มระบายแล้ว · ก่อนนั้น = จุดที่ตั้งไว้)
+      const off = cloneOff.current;
+      let at: { x: number; y: number } | null = null;
+      if (off && cursor) { const q = apply(inv(toScreen), cursor); at = apply(toScreen, { x: q.x + off.dx, y: q.y + off.dy }); }
+      else if (cloneSrc) at = apply(toScreen, cloneSrc);
+      if (at) {
+        g.lineWidth = 1.5 * px; g.strokeStyle = "rgba(219,39,119,.95)";
+        g.beginPath(); g.arc(at.x, at.y, bw / 2, 0, Math.PI * 2); g.stroke();
+        g.beginPath(); g.moveTo(at.x - 7 * px, at.y); g.lineTo(at.x + 7 * px, at.y); g.moveTo(at.x, at.y - 7 * px); g.lineTo(at.x, at.y + 7 * px); g.stroke();
+      }
+    }
+    if ((tool === "brush" || tool === "clone") && cursor) {
       g.lineWidth = px;
       g.strokeStyle = "rgba(255,255,255,.9)"; g.beginPath(); g.arc(cursor.x, cursor.y, bw / 2 + px, 0, Math.PI * 2); g.stroke();
       g.strokeStyle = "rgba(15,23,42,.85)"; g.beginPath(); g.arc(cursor.x, cursor.y, bw / 2, 0, Math.PI * 2); g.stroke();
     }
-  }, [dispW, dispH, brush, sc, tool, cursor, guide, compare]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dispW, dispH, brush, sc, tool, cursor, guide, compare, cloneSrc, toScreen]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { drawOverlay(); }, [drawOverlay, rev, toScreen]);
 
   // ── ประวัติ ──
@@ -397,12 +415,8 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     return any ? mask : null;
   };
 
-  /** เส้นแปรง (พิกัดจอ) → mask พิกัดรูป → เติม */
-  const applyBrush = async () => {
-    const s = stroke.current, w = work.current;
-    stroke.current = null;
-    drawOverlay();
-    if (!s || !s.length || !w || !sc) return;
+  /** เส้นแปรง (พิกัดจอ) → ช่องพิกัดรูป + ความทึบของเส้น (0..255) · รัศมีแปรงเป็น px ของรูป */
+  const strokeToSrc = (s: { x: number; y: number }[]) => {
     const toSrc = inv(toScreen);
     const ip = s.map((p) => apply(toSrc, p));
     const r = brush / 2 * Math.max(st.geo.sx, st.geo.sy, 1 / Math.min(st.geo.sx, st.geo.sy)) / Math.max(1e-6, Math.sqrt(Math.abs(DL.m[0] * DL.m[3] - DL.m[1] * DL.m[2])));
@@ -416,11 +430,50 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     setM(mg, mul([1, 0, 0, 1, -x0, -y0], toSrc));
     mg.strokeStyle = "#000"; mg.lineCap = "round"; mg.lineJoin = "round"; mg.lineWidth = brush * sc;
     mg.beginPath(); mg.moveTo(s[0].x, s[0].y); s.forEach((p) => mg.lineTo(p.x, p.y)); if (s.length === 1) mg.lineTo(s[0].x + 0.1, s[0].y); mg.stroke();
-    const md = mg.getImageData(0, 0, rw, rh).data;
+    return { x0, y0, rw, rh, r, md: mg.getImageData(0, 0, rw, rh).data };
+  };
+  /** เส้นแปรง (พิกัดจอ) → mask พิกัดรูป → เติม */
+  const applyBrush = async () => {
+    const s = stroke.current, w = work.current;
+    stroke.current = null;
+    drawOverlay();
+    if (!s || !s.length || !w || !sc) return;
+    const sm = strokeToSrc(s);
+    if (!sm) return;
+    const { x0, y0, rw, rh, md } = sm;
     const full = new Uint8Array(imgW * imgH);
     let any = 0;
     for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) if (md[(y * rw + x) * 4 + 3] > 40) { full[(y + y0) * imgW + x + x0] = 1; any++; }
     if (any) await runFill(full, imgW, imgH);
+  };
+
+  /** แปรงโคลน: คัดลอกจากจุดต้นแบบมาวางตามเส้นที่ระบาย (ย้อนได้ Ctrl+Z) */
+  const applyClone = () => {
+    const s = stroke.current, w = work.current, off = cloneOff.current;
+    stroke.current = null;
+    drawOverlay();
+    const g = w?.getContext("2d", { willReadFrequently: true });
+    if (!s || !s.length || !w || !g || !sc || !off) return;
+    const sm = strokeToSrc(s);
+    if (!sm) return;
+    const pad = Math.ceil(sm.r) * 2 + 6, dx = Math.round(off.dx), dy = Math.round(off.dy);
+    // ช่องที่ต้องใช้ = เส้น ∪ เส้นที่เลื่อนไปจุดต้นแบบ + ขอบไว้ดูสีรอบ ๆ
+    const bx0 = Math.max(0, Math.min(sm.x0, sm.x0 + dx) - pad), by0 = Math.max(0, Math.min(sm.y0, sm.y0 + dy) - pad);
+    const bx1 = Math.min(imgW, Math.max(sm.x0, sm.x0 + dx) + sm.rw + pad), by1 = Math.min(imgH, Math.max(sm.y0, sm.y0 + dy) + sm.rh + pad);
+    const bw = bx1 - bx0, bh = by1 - by0;
+    if (bw <= 0 || bh <= 0) return;
+    const mask = new Float32Array(bw * bh);
+    let any = 0;
+    for (let y = 0; y < sm.rh; y++) for (let x = 0; x < sm.rw; x++) {
+      const a = sm.md[(y * sm.rw + x) * 4 + 3] / 255, X = x + sm.x0 - bx0, Y = y + sm.y0 - by0;
+      if (a > 0 && X >= 0 && Y >= 0 && X < bw && Y < bh) { mask[Y * bw + X] = a; any++; }
+    }
+    if (!any) return;
+    const before = g.getImageData(bx0, by0, bw, bh), region = g.getImageData(bx0, by0, bw, bh);
+    cloneStamp(region.data, bw, bh, mask, dx, dy, cloneMode, Math.max(3, Math.round(sm.r)));
+    g.putImageData(region, bx0, by0);
+    setHist((h) => [...h.slice(1 - HIST_MAX), { kind: "px", x: bx0, y: by0, data: before }]);
+    setRev((v) => v + 1);
   };
 
   // ── เลือกบนรูป (สี่เหลี่ยม · บ่วงบาศ · ไม้กายสิทธิ์) — พิกัดกรอบรูป × k ──
@@ -531,6 +584,16 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     if (pts.current.size >= 2) { cancelGesture(); return; }   // 2 นิ้ว = ซูม/เลื่อนของพื้นที่งาน
     switch (tool) {
       case "brush": stroke.current = [p]; drawOverlay(); return;
+      case "clone": {
+        const q = apply(inv(toScreen), p);
+        if (e.altKey || cloneArm) {
+          setCloneSrc(q); cloneOff.current = null; setCloneArm(false);
+          return;
+        }
+        if (!cloneSrc) { toast.info(t("กด Alt ค้างแล้วคลิกจุดต้นแบบก่อน (มือถือ: กด \"ตั้งจุดต้นแบบ\")", "Alt+click a source point first (phone: tap \"Set source\")")); return; }
+        if (!cloneOff.current) cloneOff.current = { dx: cloneSrc.x - q.x, dy: cloneSrc.y - q.y };
+        stroke.current = [p]; drawOverlay(); return;
+      }
       case "rotate": if (!simple) { line.current = { a: p, b: p }; drawOverlay(); } return;
       case "rect": box.current = { a: p, b: p, op: opOf(e) }; return;
       case "lasso": lasso.current = { pts: [p], op: opOf(e) }; return;
@@ -557,7 +620,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   };
   const onMove = (e: RPointerEvent<HTMLCanvasElement>) => {
     const p = local(e);
-    if (tool === "brush") setCursor(p);
+    if (tool === "brush" || tool === "clone") setCursor(p);
     if (!pts.current.has(e.pointerId)) return;
     pts.current.set(e.pointerId, p);
     if (pts.current.size >= 2) return;
@@ -576,7 +639,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     const had = pts.current.has(e.pointerId);
     pts.current.delete(e.pointerId);
     if (!had) return;
-    if (stroke.current) { void applyBrush(); return; }
+    if (stroke.current) { if (tool === "clone") applyClone(); else void applyBrush(); return; }
     const bx = box.current;
     if (bx) {
       box.current = null; drawOverlay();
@@ -623,7 +686,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       if (ctrl && e.shiftKey && k === "i") { e.preventDefault(); if (sel) setSel({ ...sel, data: invertSel(sel.data) }); return; }
       if (ctrl) return;
       if ((k === "delete" || k === "backspace") && sel) { e.preventDefault(); void eraseSel(); return; }
-      if (tool === "brush" && (k === "[" || k === "]")) { e.preventDefault(); setBrush((b) => stepBrush(b, k === "]" ? 1 : -1, BRUSH_MAX)); }
+      if ((tool === "brush" || tool === "clone") && (k === "[" || k === "]")) { e.preventDefault(); setBrush((b) => stepBrush(b, k === "]" ? 1 : -1, BRUSH_MAX)); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -722,6 +785,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     { key: "frame", label: t("ครอป / แปลงรูป", "Crop / transform"), tools: [T("crop", "i:crop", "ครอป", "Crop", "C"), T("rotate", "i:ve-rotate-right", "หมุน / ตั้งตรง", "Rotate / straighten", "R")] },
     { key: "erase", label: t("ยางลบ", "Eraser"), tools: [
       T("brush", "i:eraser", "แปรงยางลบ", "Eraser brush", "B"),
+      T("clone", "i:copy", "แปรงโคลน (Alt+คลิก = จุดต้นแบบ)", "Clone brush (Alt+click = source)", "S"),
       T("rect", "i:marquee-2", "เลือกสี่เหลี่ยม", "Rectangle select", "M"),
       T("lasso", "i:lasso", "บ่วงบาศ", "Lasso", "L"),
       T("wand", "i:wand", "ไม้กายสิทธิ์", "Magic wand", "W"),
@@ -871,6 +935,27 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     </>
   );
 
+  const clonePanel = (
+    <>
+      <div>
+        <div className="mb-1 text-slate-500">{t("ขนาดแปรง (px ของรูป) · [ ]", "Brush size (image px) · [ ]")}</div>
+        <RangeInput min={2} max={BRUSH_MAX} value={brush} unit="px" ariaLabel={t("ขนาดแปรง", "Brush size")} onChange={(v) => setBrush(v)} />
+      </div>
+      <div>
+        <div className="mb-1 text-slate-500">{t("แบบ", "Mode")}</div>
+        <div className="flex gap-1.5">
+          <button type="button" onClick={() => setCloneMode("blend")} className={seg(cloneMode === "blend")}>{t("กลมกลืน", "Blend")}</button>
+          <button type="button" onClick={() => setCloneMode("copy")} className={seg(cloneMode === "copy")}>{t("คัดลอกตรง", "Copy")}</button>
+        </div>
+        <p className={`mt-1 ${hint}`}>{cloneMode === "blend" ? t("เอาลายจากจุดต้นแบบ แต่ปรับสี/แสงให้เข้ากับรอบ ๆ — เหมาะลบรอย/ฝุ่น", "Takes texture from the source but matches the surrounding colour — good for spots and dust") : t("คัดลอกจากจุดต้นแบบตรง ๆ — เหมาะทำซ้ำลาย/ของ", "Copies the source as is — good for repeating a pattern or object")}</p>
+      </div>
+      <div className="rounded-lg bg-pink-50 p-2 text-[11.5px] leading-relaxed text-pink-800">
+        {cloneSrc ? t("ตั้งจุดต้นแบบแล้ว (วงสีชมพู) · ระบายที่จะแก้ · Alt+คลิกใหม่ = เปลี่ยนจุด", "Source set (pink ring) · paint where to fix · Alt+click again to change") : t("1) กด Alt ค้าง แล้วคลิกจุดที่จะคัดลอก  2) ระบายตรงที่จะแก้", "1) Hold Alt and click where to copy from  2) Paint over what to fix")}
+      </div>
+      <button type="button" onClick={() => setCloneArm((v) => !v)} className={`${btn} ${cloneArm ? "border-pink-400 bg-pink-50 text-pink-700" : ""}`}><Icon value="i:target" />{cloneArm ? t("แตะรูปเพื่อตั้งจุด…", "Tap the image…") : t("ตั้งจุดต้นแบบ", "Set source")}</button>
+    </>
+  );
+
   const selPanel = (
     <>
       <p className={hint}>
@@ -897,6 +982,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     crop: { th: "ครอป", en: "Crop" },
     rotate: { th: simple ? "หมุน" : "หมุน / ตั้งตรง", en: simple ? "Rotate" : "Rotate / straighten" },
     brush: { th: "แปรงยางลบ", en: "Eraser brush" },
+    clone: { th: "แปรงโคลน · Alt+คลิก = จุดต้นแบบ", en: "Clone brush · Alt+click = source" },
     rect: { th: "เลือกสี่เหลี่ยม", en: "Rectangle select" },
     lasso: { th: "บ่วงบาศ", en: "Lasso" },
     wand: { th: "ไม้กายสิทธิ์", en: "Magic wand" },
@@ -914,6 +1000,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const panel = tool === "crop" ? cropPanel
     : tool === "rotate" ? rotatePanel
     : tool === "brush" ? brushPanel
+    : tool === "clone" ? clonePanel
     : SEL_TOOLS.includes(tool) ? selPanel
     : tool === "color" ? (
       <PhotoFxPanel value={st.look} prefScope="image-editor" targetId={src}
@@ -924,7 +1011,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     : tool === "pick" ? <>{fillPicker}</>
     : viewPanel;
 
-  const cursorCls = tool === "brush" ? "cursor-none" : tool === "rotate" && !simple ? "cursor-crosshair" : SEL_TOOLS.includes(tool) || tool === "pick" ? "cursor-crosshair" : tool === "zoom" ? "cursor-zoom-in" : canPan ? "cursor-grab" : "";
+  const cursorCls = tool === "brush" || tool === "clone" ? "cursor-none" : tool === "rotate" && !simple ? "cursor-crosshair" : SEL_TOOLS.includes(tool) || tool === "pick" ? "cursor-crosshair" : tool === "zoom" ? "cursor-zoom-in" : canPan ? "cursor-grab" : "";
   // ── ไฟล์ที่ได้ (ข้อ 2): ชุดสำเร็จรูป · ด้านยาว · ชนิดไฟล์ · คุณภาพ · ไม่เกิน MB ──
   const outPx = outSize(L.outW, L.outH);
   const typeLabel = type === "image/png" ? "PNG" : type === "image/webp" ? "WebP" : "JPG";

@@ -236,3 +236,65 @@ export async function encodeUnder(encode: (q: number, scale: number) => Promise<
   }
   return { blob, q, scale, fit: false };
 }
+
+// ── แปรงโคลน (ข้อ 6) ──
+export type CloneMode = "copy" | "blend";
+export const isCloneMode = (v: unknown): CloneMode | null => (v === "copy" || v === "blend" ? v : null);
+
+/** เบลอแบบกล่อง (ผลรวม · ขอบนอก = 0) · ใช้คู่กับน้ำหนัก แล้วหารกันเอง */
+function boxSum(a: Float32Array, w: number, h: number, r: number): Float32Array {
+  const t = new Float32Array(a.length), o = new Float32Array(a.length);
+  for (let y = 0; y < h; y++) {
+    let s = 0;
+    const row = y * w;
+    for (let x = -r; x < w + r; x++) {
+      if (x + r < w) s += a[row + x + r];
+      if (x - r - 1 >= 0) s -= a[row + x - r - 1];
+      if (x >= 0 && x < w) t[row + x] = s;
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let y = -r; y < h + r; y++) {
+      if (y + r < h) s += t[(y + r) * w + x];
+      if (y - r - 1 >= 0) s -= t[(y - r - 1) * w + x];
+      if (y >= 0 && y < h) o[y * w + x] = s;
+    }
+  }
+  return o;
+}
+
+/**
+ * แปรงโคลน: คัดลอกพิกเซลจากจุดต้นแบบ (x+dx, y+dy) มาวางในส่วนที่ระบาย (mask 0..1 ขอบนุ่มได้)
+ * · "copy" = คัดลอกตรง ๆ · "blend" = คัดลอกลาย แต่ปรับสี/แสงให้เข้ากับพื้นรอบ ๆ จุดที่วาง (แบบ healing)
+ * แก้ data ในที่ · อ่านจากสำเนาก่อนแก้ (ไม่คัดลอกของที่เพิ่งวาง) · r = รัศมีที่ใช้ดูสีรอบ ๆ (≈ ขนาดแปรง)
+ */
+export function cloneStamp(data: Uint8ClampedArray, w: number, h: number, mask: Float32Array, dx: number, dy: number, mode: CloneMode, r = 8) {
+  const n = w * h, orig = new Uint8ClampedArray(data);
+  dx = Math.round(dx); dy = Math.round(dy);
+  const srcAt = (i: number) => { const x = (i % w) + dx, y = ((i / w) | 0) + dy; return x < 0 || y < 0 || x >= w || y >= h ? -1 : y * w + x; };
+  let diff: Float32Array[] | null = null;
+  if (mode === "blend") {
+    // ส่วนต่างสี (จุดวาง − ต้นแบบ) วัดจากพื้นรอบ ๆ ที่ไม่ได้ระบาย แล้วเกลี่ยเข้าไปข้างใน
+    const wt = new Float32Array(n);
+    for (let i = 0; i < n; i++) wt[i] = mask[i] > 0.01 || srcAt(i) < 0 ? 0 : 1;
+    const den = boxSum(boxSum(wt, w, h, r), w, h, r);
+    diff = [0, 1, 2].map((c) => {
+      const e = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const s = srcAt(i); if (wt[i]) e[i] = orig[i * 4 + c] - orig[s * 4 + c]; }
+      const num = boxSum(boxSum(e, w, h, r), w, h, r);
+      for (let i = 0; i < n; i++) num[i] = den[i] > 1e-3 ? num[i] / den[i] : 0;
+      return num;
+    });
+  }
+  for (let i = 0; i < n; i++) {
+    const a = mask[i];
+    if (a <= 0) continue;
+    const s = srcAt(i);
+    if (s < 0) continue;
+    for (let c = 0; c < 4; c++) {
+      const v = orig[s * 4 + c] + (diff && c < 3 ? diff[c][i] : 0);
+      data[i * 4 + c] = orig[i * 4 + c] * (1 - a) + v * a;
+    }
+  }
+}

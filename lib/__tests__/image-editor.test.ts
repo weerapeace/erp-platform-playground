@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FULL_RECT, GEO0, apply, bakeFilterSvg, clampAngle, contentSize, editorLayout, fillMethods, geoMatrix, inv, lineToAngle, mul, registerFillMethod, subscribeFillMethods,
+  cloneStamp,
 } from "@/lib/image-editor";
 
 const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
@@ -159,5 +160,40 @@ describe("ตั้งขนาด/คุณภาพไฟล์ (ข้อ 2)"
   it("isExportCfg กรองค่าแปลก", async () => {
     const { isExportCfg } = await import("@/lib/image-editor");
     expect(isExportCfg({ preset: "x", type: "image/gif", width: -5, quality: 9, maxMB: "a" })).toEqual({ preset: "orig", type: "auto", width: 0, quality: 1, maxMB: 0 });
+  });
+});
+
+describe("cloneStamp (แปรงโคลน)", () => {
+  // รูป 40×20: ซ้ายสว่าง 200 มีจุด 9 ตรงกลาง · ขวามืด 100 มีลาย (ช่องสลับ +20)
+  const make = () => {
+    const w = 40, h = 20, d = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4, v = x < 20 ? 200 : 100 + ((x + y) % 2) * 20;
+      d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+    }
+    for (let y = 8; y < 12; y++) for (let x = 8; x < 12; x++) { const i = (y * w + x) * 4; d[i] = d[i + 1] = d[i + 2] = 9; }
+    const m = new Float32Array(w * h);
+    for (let y = 8; y < 12; y++) for (let x = 8; x < 12; x++) m[y * w + x] = 1;
+    return { w, h, d, m };
+  };
+  it("copy = คัดลอกลายจากต้นแบบตรง ๆ", () => {
+    const { w, h, d, m } = make();
+    cloneStamp(d, w, h, m, 20, 0, "copy", 4);
+    expect(d[(9 * w + 9) * 4]).toBe(100 + ((29 + 9) % 2) * 20);
+    expect(d[(9 * w + 10) * 4]).toBe(100 + ((30 + 9) % 2) * 20);
+    expect(d[(2 * w + 2) * 4]).toBe(200);   // นอกส่วนที่ระบาย ไม่แตะ
+  });
+  it("blend = ได้ลายจากต้นแบบ แต่ความสว่างเข้ากับพื้นรอบ ๆ (ไม่มีจุดดำเหลือ)", () => {
+    const { w, h, d, m } = make();
+    cloneStamp(d, w, h, m, 20, 0, "blend", 4);
+    const a = d[(9 * w + 9) * 4], b = d[(9 * w + 10) * 4];
+    expect(Math.abs(b - a)).toBeGreaterThan(10);           // ยังเห็นลาย
+    expect((a + b) / 2).toBeGreaterThan(185);              // สว่างเท่าพื้น 200
+    expect((a + b) / 2).toBeLessThan(215);
+  });
+  it("ต้นแบบหลุดขอบรูป = ไม่แตะ", () => {
+    const { w, h, d, m } = make();
+    cloneStamp(d, w, h, m, 100, 0, "copy", 4);
+    expect(d[(9 * w + 9) * 4]).toBe(9);
   });
 });
