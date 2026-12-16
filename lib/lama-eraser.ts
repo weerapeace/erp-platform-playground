@@ -7,9 +7,16 @@
  * ลงทะเบียนเองตอน import (registerFillMethod) · ตัวแต่งรูปกลาง import ไฟล์นี้ไว้แล้ว
  */
 import { registerFillMethod, type FillProgress } from "@/lib/image-editor";
+import { r2ReadableUrl } from "@/lib/r2-image";
 
-/** ไฟล์โมเดล (Apache-2.0) — ถ้าย้ายไปเก็บ R2 ของเราเอง แก้ที่นี่ที่เดียว */
-export const LAMA_MODEL = { url: "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx", size: 208044816 };
+/** ไฟล์โมเดล (Apache-2.0 · ต้นทาง huggingface.co/Carve/LaMa-ONNX lama_fp32.onnx) — เก็บใน R2 ของเราเอง (เจ้าของสั่ง 2026-12-16 ไม่พึ่งเว็บคนอื่น)
+ *  เสิร์ฟผ่านตัวเสิร์ฟรูป erp-img (ไม่ผ่าน Vercel · อนุญาตข้ามโดเมน) · เปลี่ยนรุ่น = อัปไฟล์ชื่อใหม่แล้วแก้ key/size ที่นี่ที่เดียว */
+export const LAMA_MODEL = { key: "models/lama/lama_fp32.onnx", size: 208044816 };
+/** ที่อยู่เต็มของไฟล์โมเดล (worker ต้องใช้ที่อยู่เต็ม) */
+export function lamaModelUrl(): string {
+  const u = r2ReadableUrl(`/api/r2-image?key=${encodeURIComponent(LAMA_MODEL.key)}`);
+  return new URL(u, window.location.origin).toString();
+}
 const S = 512;
 const DILATE = 3;
 
@@ -47,7 +54,7 @@ function infer(img: Float32Array, mask: Float32Array, progress?: (p: FillProgres
     };
     const onErr = (e: ErrorEvent) => { w.removeEventListener("message", onMsg); w.removeEventListener("error", onErr); worker?.terminate(); worker = null; reject(new Error(e.message || "worker")); };
     w.addEventListener("message", onMsg); w.addEventListener("error", onErr);
-    w.postMessage({ id, url: LAMA_MODEL.url, size: LAMA_MODEL.size, img, mask }, [img.buffer, mask.buffer]);
+    w.postMessage({ id, url: lamaModelUrl(), size: LAMA_MODEL.size, img, mask }, [img.buffer, mask.buffer]);
   });
 }
 

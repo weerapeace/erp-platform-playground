@@ -68,7 +68,7 @@ registerFillMethod({
 
 ## ยางลบ AI LaMa (วิธีเติม `lama` · เจ้าของเลือก 2026-12-16)
 `lib/lama-eraser.ts` + worker `public/workers/lama-eraser.js` (onnxruntime-web 1.20.1 wasm · ลอกจากหน้าทดสอบ `/lab/eraser-test.html`)
-- ทำในเครื่องผู้ใช้ รูปไม่ออกไปไหน · ฟรี · ครั้งแรกโหลดโมเดล 208MB (จำใน Cache `erp-eraser-models-v1`) · ไฟล์โมเดลตั้งที่ `LAMA_MODEL` ที่เดียว (ตอนนี้ Hugging Face)
+- ทำในเครื่องผู้ใช้ รูปไม่ออกไปไหน · ฟรี · ครั้งแรกโหลดโมเดล 208MB (จำใน Cache `erp-eraser-models-v1`) · ไฟล์โมเดลเก็บใน R2 ของเราเอง `models/lama/lama_fp32.onnx` เสิร์ฟผ่าน erp-img (เจ้าของสั่ง 2026-12-16 · ไม่พึ่ง Hugging Face) · เปลี่ยนรุ่น = อัปชื่อใหม่แล้วแก้ `LAMA_MODEL` ที่เดียว
 - รันใน Web Worker → หน้าไม่ค้าง · หน้า ERP ทั่วไปไม่ได้ cross-origin isolated = CPU แกนเดียว ~12 วิ (ถ้าวันหลังเปิด header COOP/COEP ทั้งเว็บ worker ใช้หลายแกนเอง ~4-5 วิ)
 - LaMa บน WebGPU พัง → wasm เสมอ · ส่งกรอบรอบที่ลบ + ขอบ 1.6 เท่า (`FillMethod.context` → `fillBox`) ย่อ 512 · ขยายหน้ากาก 3px · วางกลับเฉพาะที่ลบ + ขอบนุ่ม
 - เป็นค่าเริ่มของยางลบเมื่อเครื่องไหว (หน่วยความจำ ≥ 4GB) · ผู้ใช้เลือกวิธีอื่นแล้วจำต่อคน (`image_edit_fill_method`) · แบบเกลี่ยเก็บไว้เป็นตัวสำรอง (เร็ว/มือถือเก่า)
