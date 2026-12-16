@@ -10,7 +10,7 @@
  * สเปก 6 ธ.ค. (งานพิเศษ): แถวที่มีสลักชื่อ/ห่อ/การ์ด = ป้ายชมพู "งานพิเศษ" (แดง "ยังไม่ได้ทำ" ถ้าหน้าคำสั่งพิเศษยังไม่เสร็จ) + กรอง "เฉพาะงานพิเศษ" (ข้อเสนอ 3)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { Icon } from "@/components/icon";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { shipDue, SHIP_DUE_LABEL } from "@/lib/platform-order-status";
@@ -66,7 +66,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
 
   const load = useCallback(async () => {
     try {
-      const r = await apiFetch("/api/packing?queue=1");
+      const r = await packFetch("/api/packing?queue=1");
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || tr("โหลดคิวไม่สำเร็จ", "Couldn't load the queue")); return; }
       setError(null); setRows(j.queue ?? []); setPrep(j.gift_prep?.items?.length ? j.gift_prep as GiftPrep : null);

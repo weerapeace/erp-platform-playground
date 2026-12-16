@@ -4,6 +4,15 @@
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
 import type { UrgentAlertConfig } from "@/lib/packing-urgent";
+/** = TRIAL_FLAG_KEY ใน lib/packing-trial (เขียนตรงนี้ไม่ import เพื่อไม่ให้ป๊อปในกรอบนอกต้องโหลดกติกาแพ็คทั้งก้อน · เทสต์เช็กว่าตรงกัน) */
+export const URGENT_TRIAL_FLAG_KEY = "erp.packing.trial";
+
+/**
+ * 🧪 โหมดทดลองของสถานีแพ็ค: ป๊อปนี้อยู่กรอบนอก (คนละหน้าเว็บกับสถานี) → ดูธง sessionStorage ที่สถานีตั้งไว้
+ * กำลังซ้อม = กดรับทราบแค่ในหน้านี้ (ไม่บันทึก · คนอื่นยังเด้ง) · ออกจากโหมด = ล้างที่รับทราบไว้ ป๊อปกลับมาเหมือนเดิม
+ */
+const localAcks = new Set<string>();
+const trialOn = (): boolean => { try { return sessionStorage.getItem(URGENT_TRIAL_FLAG_KEY) === "1"; } catch { return false; } };
 
 export type UrgentOrder = {
   id: string; order_no: string | null; carrier: string | null; ship_by_at: string | null; ordered_at: string | null;

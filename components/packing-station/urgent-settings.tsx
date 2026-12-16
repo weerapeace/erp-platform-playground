@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { useT, useLang } from "@/components/i18n";
-import { apiFetch } from "@/lib/api";
+import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { URGENT_ALERT_DEFAULT, URGENT_REPEAT_CHOICES, type UrgentAlertConfig } from "@/lib/packing-urgent";
 import { getAudioCtx, playPackSound } from "./sounds";
 import { fetchUrgent, setUrgentAck, type UrgentOrder } from "./urgent-api";
@@ -37,12 +37,12 @@ export function UrgentAlertSettings() {
   }, [t]);
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
-    apiFetch("/api/menu/apps").then((r) => r.json()).then((j) => setApps(((j?.data ?? []) as AppRow[]).filter((a) => a.key && a.label))).catch(() => { /* ไม่มีรายการ = โชว์แค่ที่ตั้งไว้ */ });
+    packFetch("/api/menu/apps").then((r) => r.json()).then((j) => setApps(((j?.data ?? []) as AppRow[]).filter((a) => a.key && a.label))).catch(() => { /* ไม่มีรายการ = โชว์แค่ที่ตั้งไว้ */ });
   }, []);
 
   const save = async (patch: Partial<UrgentAlertConfig>, undoable = true) => {
     const before = cfg;
-    const r = await apiFetch("/api/packing/urgent", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+    const r = await packFetch("/api/packing/urgent", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { toast.error(j.error || t("บันทึกไม่สำเร็จ", "Couldn't save — try again")); return; }
     setCfg(j.config);

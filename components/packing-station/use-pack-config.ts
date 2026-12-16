@@ -5,7 +5,7 @@
  * บันทึกแล้วแจ้งผลมีปุ่ม "ย้อนกลับ" (ส่งค่าเดิมกลับไป · ลงประวัติทุกครั้ง)
  */
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { useToast } from "@/components/toast";
 import { tr, getLang } from "@/lib/lang";
 import { PACK_CLIP_DEFAULT, clipMaxSec, cleanPackClipConfig, clipMinLabel, type PackClipConfig } from "@/lib/packing-config";
@@ -16,14 +16,14 @@ export function usePackClipConfig() {
   const [canManage, setCanManage] = useState(false);
 
   useEffect(() => {
-    apiFetch("/api/packing/config").then((r) => r.json()).then((j: { config?: unknown; can_manage?: boolean }) => {
+    packFetch("/api/packing/config").then((r) => r.json()).then((j: { config?: unknown; can_manage?: boolean }) => {
       if (j.config) setConfig(cleanPackClipConfig(j.config));
       setCanManage(j.can_manage === true);
     }).catch(() => { /* ใช้ค่าเริ่ม 1 นาที */ });
   }, []);
 
   const put = useCallback(async (next: PackClipConfig): Promise<boolean> => {
-    const r = await apiFetch("/api/packing/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) });
+    const r = await packFetch("/api/packing/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { toast.error(j.error || tr("บันทึกไม่สำเร็จ ลองใหม่", "Couldn't save — try again")); return false; }
     setConfig(cleanPackClipConfig(j.config));

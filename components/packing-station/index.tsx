@@ -11,10 +11,14 @@
  *   ต้องรับทราบก่อน (การ์ด *PK-ACK · ปุ่ม · Space/Enter/แป้นเหยียบ) ถึงจะยิงสินค้า/จบได้ · เสียง "งานพิเศษ" ดังซ้ำทุก 5 วิ จนรับทราบ
  *   รับทราบแล้วย่อเป็นแถบเล็ก · บันทึกใคร/เมื่อไร/โต๊ะไหน ลง packing_sessions + audit + ฝังในคลิป
  * ⚠️ ไม่ตัดสต๊อก ไม่ส่งสถานะไปร้านค้า
+ * 🧪 โหมดทดลอง (2026-12-16 · เจ้าของเลือก widget + ข้อเสนอ 1-4): ปุ่ม "เข้าโหมดทดลอง" → ทุกอย่างทำงานเหมือนจริงแต่ไม่บันทึก
+ *   ทุกคำขอผ่าน packFetch (./trial) → lib/packing-trial ตอบจากหน่วยความจำ · คลิปซ้อมอยู่ในหน่วยความจำ · ออกจากโหมด = ทิ้งทั้งหมด
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { apiFetch } from "@/lib/api";
+import { packFetch, usePackTrial, enterPackTrial, exitPackTrial, restartPackTrial, clearStaleTrialFlag, trialClipStore, isPackTrial } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
+import { buildTrialSamples, trialSummary, trialPackedCount, trialLabels, isTrialId, TRIAL_LABELS_KEY, TRIAL_WRONG_CODE, TRIAL_CLIP_LIMIT, type TrialItem } from "@/lib/packing-trial";
+import { ConfirmDialog } from "@/components/modal";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { useScanGun } from "@/components/scan-input/use-scan-gun";
@@ -112,7 +116,7 @@ const needsAck = (a: Active | null): boolean => !!a && !a.ackAt && specialOf(a.d
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
 const defectBlockText = () => tr("ออเดอร์นี้มีของเสีย — เลือก \"ส่งชิ้นใหม่แทน\" หรือ \"แจ้งลูกค้า (รอของ)\" ก่อนจบ", "This order has a defect — choose \"Replace\" or \"Tell customer\" before finishing");
 const ackBlockText = () => tr("ยังไม่รับทราบงานพิเศษ — อ่านกล่องสีชมพู แล้วยิงการ์ด \"รับทราบ\" ก่อน", "Special work not acknowledged — read the pink box, then scan the \"Acknowledged\" card first");
-const jpost = (body: Record<string, unknown>) => apiFetch("/api/packing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const jpost = (body: Record<string, unknown>) => packFetch("/api/packing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export function PackingStation({ packerName, packerId }: { packerName: string; packerId: string | null }) {
   const toast = useToast();
@@ -142,8 +146,19 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     if (sp.get("tab") === "defects") { setTab("defects"); setDeepCase(sp.get("case")); }
-    void apiFetch("/api/packing/defects?stats=1").then((r) => r.json()).then((j) => { if (j.stats) setDefectsCount(j.stats.open); }).catch(() => {});
+    clearStaleTrialFlag();          // 🧪 เปิดหน้าใหม่ = หน่วยความจำว่าง → ล้างธงโหมดทดลองที่อาจค้าง
+    return () => exitPackTrial();   // ออกจากหน้า = ออกจากโหมดทดลองด้วย (ไม่มีอะไรค้าง)
   }, []);
+  // 🧪 โหมดทดลอง (lib/packing-trial)
+  const trial = usePackTrial();
+  const [trialBusy, setTrialBusy] = useState(false);
+  const [askTrialExit, setAskTrialExit] = useState(false);
+  const [askTrialRestart, setAskTrialRestart] = useState(false);
+  const settingsBeforeTrial = useRef<StationSettingsValue | null>(null);
+  // ตัวเลขของเสีย: เข้า/ออกโหมดทดลอง = นับใหม่จากที่ที่ถูก (ซ้อม = หน่วยความจำ · ปกติ = ระบบจริง)
+  useEffect(() => {
+    void packFetch("/api/packing/defects?stats=1").then((r) => r.json()).then((j) => { if (j.stats) setDefectsCount(j.stats.open); }).catch(() => {});
+  }, [trial.on]);
   const [typed, setTyped] = useState("");
   const [savingCount, setSavingCount] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -213,7 +228,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 
   // ทะเบียนกล่อง + ลบคลิปในเครื่องที่เก่าเกินกำหนด + ขอเบราว์เซอร์อย่าลบที่เก็บเอง
   useEffect(() => {
-    apiFetch("/api/packing?boxes=1").then((r) => r.json()).then((j: { boxes?: BoxSize[] }) => setBoxes(j.boxes ?? [])).catch(() => {});
+    packFetch("/api/packing?boxes=1").then((r) => r.json()).then((j: { boxes?: BoxSize[] }) => setBoxes(j.boxes ?? [])).catch(() => {});
     void requestPersist();
     void pruneClips(settings.keepDays).catch(() => {});
     if (settings.clipStore === "folder") void pruneFolder(settings.keepDays).catch(() => {});
@@ -232,7 +247,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const lookup = useCallback(async (q: { code?: string; orderId?: string }): Promise<{ data?: Lookup; notFound?: boolean; error?: string }> => {
     try {
       const qs = q.orderId ? `order_id=${encodeURIComponent(q.orderId)}` : `code=${encodeURIComponent(q.code ?? "")}`;
-      const r = await apiFetch(`/api/packing?${qs}`);
+      const r = await packFetch(`/api/packing?${qs}`);
       const j = await r.json().catch(() => ({}));
       if (r.status === 404 && j.not_found) return { notFound: true, error: j.error };
       if (!r.ok) return { error: j.error || tr("ค้นออเดอร์ไม่สำเร็จ ลองใหม่", "Couldn't find the order — try again") };
@@ -253,7 +268,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     setAct({ sessionId, data: d, lines: restore?.lines ?? toLines(d.items), gifts: restore?.gifts ?? toGiftLines(d.gifts), history: restore?.history ?? [], boxUsed: restore?.boxUsed ?? null, wrongScans: [], overScans: 0, checkedAt: restore?.checkedAt ?? null, ackAt: null, ackBy: null, defects: [] });
     setPhoneTab("pack");
     // ของเสียที่เคยแจ้งไว้ของออเดอร์นี้ (เปิดกลับมาแพ็ค = ยังบล็อกอยู่ถ้ายังไม่เลือกทางไปต่อ)
-    void apiFetch(`/api/packing/defects?order_id=${encodeURIComponent(d.order.id)}`).then((r) => r.json()).then((j) => {
+    void packFetch(`/api/packing/defects?order_id=${encodeURIComponent(d.order.id)}`).then((r) => r.json()).then((j) => {
       const cur = activeRef.current;
       if (cur && cur.data.order.id === d.order.id && Array.isArray(j.cases) && j.cases.length) setAct({ ...cur, defects: j.cases as DefectCase[] });
     }).catch(() => {});
@@ -291,14 +306,14 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         if (clip) {
           const sha = await sha256Hex(clip.blob);
           const id = `${a.sessionId ?? a.data.order.id}-${Date.now()}`;
-          await saveClip({
+          await (isPackTrial() ? trialClipStore.saveClip : saveClip)({   // 🧪 ซ้อม = เก็บในหน่วยความจำ (ไม่ลง IndexedDB)
             id, session_id: a.sessionId, order_id: a.data.order.id, order_no: a.data.order.order_no, tracking_no: a.data.order.tracking_no,
             packer: packerName, station: settings.station || null, status, created_at: new Date().toISOString(),
             mime: clip.mime, size: clip.blob.size, duration_sec: clip.duration_sec, sha256: sha, video: clip.blob, snapshot: clip.snapshot,
           });
           clipMeta = { store: "local", local_id: id, size: clip.blob.size, duration_sec: clip.duration_sec, mime: clip.mime, sha256: sha, snapshot: !!clip.snapshot };
           // ข้อเสนอ 1 (2026-12-06): เก็บสำเนาเป็นไฟล์ลงโฟลเดอร์/ไดรฟ์ NAS ที่ตั้งไว้ (ไม่มีสิทธิ์/หลุด = เตือน แต่คลิปในเบราว์เซอร์ยังอยู่)
-          if (settings.clipStore === "folder") {
+          if (settings.clipStore === "folder" && !isPackTrial()) {
             const name = clipFileName({ order_no: a.data.order.order_no, created_at: new Date().toISOString(), mime: clip.mime });
             const ok = await writeToFolder(name, clip.blob).catch(() => false);
             if (!ok) toast.warning(tr("เก็บสำเนาลงโฟลเดอร์ไม่ได้ (ไดรฟ์หลุด/ต้องอนุญาตอีกครั้ง) — คลิปยังอยู่ในเครื่องนี้ · ไปที่ ตั้งค่าสถานี › ที่เก็บคลิป", "Couldn't copy to the folder (drive disconnected / needs permission again) — the clip is still on this device · go to Station settings › Clip storage"));
@@ -327,7 +342,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
             // ข้อเสนอ 1: ย้อนออเดอร์ที่เพิ่งจบได้ 10 วิ (เปิดกลับมาแพ็คต่อ พร้อมผลเช็กของเดิม)
             const sid = a.sessionId;
             toast.action(`${status === "done" ? tr("แพ็คเสร็จ", "Packed") : tr("บันทึกมีปัญหา", "Saved as problem")} · ${a.data.order.order_no ?? ""}`, tr("ย้อนกลับ", "Undo"), () => reopenRef.current(a, sid), { variant: status === "done" ? "success" : "warning", ms: 10_000 });
-            if (status === "done" && settings.arrangeOnFinish && sid) {
+            if (status === "done" && settings.arrangeOnFinish && sid && isPackTrial()) toast.info(tr("โหมดทดลอง — ไม่นัดส่งกับร้าน", "Trial mode — shipping isn't arranged with the shop"));
+            else if (status === "done" && settings.arrangeOnFinish && sid) {
               const o = a.data.order;
               arrangeTimers.current.set(sid, setTimeout(() => { arrangeTimers.current.delete(sid); void arrangeAfterPack({ id: o.id, order_no: o.order_no, source: o.source ?? null, status: o.status, platform_status: o.platform_status }, toast); }, 10_500));
             }
@@ -351,6 +367,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 
   // ย้อนกลับจากแจ้งเตือน: ยกเลิกบันทึกเดิม (voided · เก็บประวัติ) แล้วเปิดออเดอร์เดิมพร้อมผลเช็กของ
   reopenRef.current = (a: Active, sessionId: string) => {
+    if (isTrialId(sessionId) !== isPackTrial()) { toast.warning(tr("ย้อนกลับไม่ได้ — สลับโหมดทดลองไปแล้ว", "Can't undo — trial mode was switched")); return; }
     if (activeRef.current) { toast.warning(tr("จบหรือปิดออเดอร์ที่กำลังแพ็คก่อน แล้วค่อยกดแพ็คใหม่จาก \"แพ็คแล้ววันนี้\"", "Finish or close the current order first, then re-pack from \"Packed today\"")); return; }
     const t = arrangeTimers.current.get(sessionId);
     if (t) { clearTimeout(t); arrangeTimers.current.delete(sessionId); }   // ย้อนกลับก่อนครบ 10 วิ = ไม่นัดส่ง
@@ -468,7 +485,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     const a = activeRef.current;
     setDefectSaving(true);
     try {
-      const r = await apiFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      const r = await packFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
         action: "create", sku: d.sku, qty: d.qty, defect_code: d.code, found_at: d.found_at, images: d.images, note: d.note,
         platform_order_id: d.found_at === "packing" && a ? a.data.order.id : null, packing_session_id: d.found_at === "packing" && a ? a.sessionId : null, station: settings.station,
       }) });
@@ -481,7 +498,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       setDefectsCount((n) => (n == null ? n : n + 1));
       say("warn", tr(`บันทึกของเสีย ${c.case_no ?? ""} แล้ว — แจ้งทีมผลิต/QC แล้ว`, `Defect ${c.case_no ?? ""} saved — production/QC notified`), "warn");
       toast.action(tr(`บันทึกของเสีย ${c.case_no ?? ""}`, `Defect ${c.case_no ?? ""} saved`), tr("ย้อนกลับ", "Undo"), () => {
-        void apiFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "delete", id: c.id }) }).then((rr) => {
+        void packFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "delete", id: c.id }) }).then((rr) => {
           if (!rr.ok) { toast.error(tr("ย้อนกลับไม่สำเร็จ", "Couldn't undo")); return; }
           const now = activeRef.current;
           if (now) setAct({ ...now, defects: now.defects.filter((x) => x.id !== c.id) });
@@ -498,7 +515,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const defectOrderAction = useCallback(async (c: DefectCase, oa: DefectOrderAction) => {
     setDefectBusy(true);
     try {
-      const r = await apiFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "order_action", id: c.id, order_action: oa }) });
+      const r = await packFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "order_action", id: c.id, order_action: oa }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.case) { say("error", j.error || tr("บันทึกไม่สำเร็จ", "Couldn't save"), "error"); return; }
       const cur = activeRef.current;
@@ -692,7 +709,54 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const giftUnskip = (key: string) => { const a = activeRef.current; if (a) setAct({ ...a, gifts: a.gifts.map((g) => (g.key === key ? { ...g, skipped: false, reason: null } : g)) }); };
   const setBox = (name: string) => { const a = activeRef.current; if (a) setAct({ ...a, boxUsed: name }); };
 
-  const updateSettings = (v: StationSettingsValue) => { setSettings(v); saveSettings(v); };
+  const updateSettings = (v: StationSettingsValue) => { setSettings(v); if (!isPackTrial()) saveSettings(v); };   // 🧪 ซ้อม = ไม่จำลงเครื่อง (ออกแล้วคืนค่าเดิม)
+
+  // ── 🧪 โหมดทดลอง: เข้า · เริ่มใหม่ · ออก ──
+  const resetStationView = () => {
+    if (recRef.current.recording) void recRef.current.stop({ discard: true });
+    autoClipRef.current = null; recRef.current.setOverlay(null);
+    setAct(null); setPending(null); setBlocked(null); setDefectDraft(null); setProblemOpen(false); setProblemNote(""); setFlash(null); setManualFor(null);
+    doneConfirmAt.current = 0; setPhoneTab("queue");
+  };
+  const enterTrial = async () => {
+    if (activeRef.current || pendingRef.current) { toast.warning(tr("จบหรือปิดออเดอร์ที่กำลังแพ็คก่อน แล้วค่อยเข้าโหมดทดลอง", "Finish or close the current order before entering trial mode")); return; }
+    if (savingCount > 0) { toast.warning(tr("รอบันทึกออเดอร์ก่อนหน้าให้เสร็จก่อน", "Wait for the previous order to finish saving")); return; }
+    setTrialBusy(true);
+    try {
+      // ข้อเสนอ 4: ยืมสินค้าจริงจากคิว (อ่านอย่างเดียว) ใส่ออเดอร์ตัวอย่าง → ยิงบาร์โค้ดบนของจริงได้ · คิวว่าง = สินค้าจำลอง
+      const borrowed: TrialItem[] = [];
+      try {
+        const q = await packFetch("/api/packing?queue=1").then((r) => r.json()) as { queue?: { id: string }[] };
+        for (const row of (q.queue ?? []).slice(0, 4)) {
+          const d = await packFetch(`/api/packing?order_id=${encodeURIComponent(row.id)}`).then((r) => (r.ok ? r.json() : null)) as Lookup | null;
+          if (d?.items) borrowed.push(...(d.items.filter((i) => i.codes.length) as unknown as TrialItem[]));
+          if (borrowed.length >= 3) break;
+        }
+      } catch { /* ไม่มีสินค้าจริงก็ซ้อมได้ (สินค้าจำลอง) */ }
+      const samples = buildTrialSamples(borrowed, boxes, Date.now(), getLang());
+      settingsBeforeTrial.current = settings;
+      enterPackTrial({ id: packerId, name: packerName }, samples);
+      try { localStorage.setItem(TRIAL_LABELS_KEY, JSON.stringify(trialLabels(samples))); } catch { /* พิมพ์ใบปะหน้าตัวอย่างไม่ได้ แต่ซ้อมได้ */ }
+      resetStationView(); setTab("station"); bump();
+      toast.success(tr("เข้าโหมดทดลองแล้ว — ลองแพ็คได้เลย ไม่มีอะไรบันทึกจริง", "Trial mode on — pack away, nothing is saved for real"));
+    } finally { setTrialBusy(false); }
+  };
+  const restartTrial = () => {
+    setAskTrialRestart(false);
+    resetStationView(); restartPackTrial(); bump();
+    toast.success(tr("เริ่มซ้อมใหม่แล้ว — ล้างผลเดิมหมด", "Trial restarted — previous results cleared"));
+  };
+  const exitTrial = () => {
+    if (savingCount > 0) { toast.warning(tr("รอบันทึกให้เสร็จก่อน แล้วค่อยออก", "Wait for saving to finish, then exit")); return; }
+    setAskTrialExit(false);
+    resetStationView(); exitPackTrial();
+    if (settingsBeforeTrial.current) { setSettings(settingsBeforeTrial.current); settingsBeforeTrial.current = null; }
+    setClipsQuery(undefined); setTab("station"); bump();
+    toast.success(tr("ออกจากโหมดทดลองแล้ว — กลับมาบันทึกจริง", "Trial mode off — back to saving for real"));
+  };
+  const trialSum = trial.state ? trialSummary(trial.state) : null;
+  const trialPacked = trial.state ? trialPackedCount(trial.state) : 0;
+  const trialWrong = (trialSum?.wrongScans ?? 0) + (active?.wrongScans.length ?? 0);
   const show = (pt: PhoneTab) => !isPhone || phoneTab === pt;   // มือถือ: แยกแท็บ · PC: เห็นหมด
 
   // ── กล้อง: มีกล้อง = ภาพสด · ไม่ใช้/เสีย = แถบเหลืองเล็ก แพ็คต่อได้ (ข้อเสนอ 5) ──
@@ -734,6 +798,36 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 
   return (
     <div className="flex flex-col gap-3 pb-28 lg:pb-4">
+      {/* 🧪 แถบม่วงโหมดทดลอง — ติดบนจอตลอด ทุกแท็บ */}
+      {trial.on && (
+        <div role="status" className="sticky top-0 z-30 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-violet-600 px-3 py-2 text-sm text-white shadow-md">
+          <span className="inline-flex items-center gap-1.5 font-bold"><Icon name="test" /> {t("โหมดทดลอง · ไม่บันทึกจริง", "Trial mode · nothing is saved")}</span>
+          <span className="text-violet-100">{t(`แพ็คแล้ว ${trialPacked} · ยิงผิด ${trialWrong}`, `Packed ${trialPacked} · Wrong scans ${trialWrong}`)}</span>
+          <span className="flex-1" />
+          <Link href="/print/packing-cards?trial=1" target="_blank" className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-xs hover:bg-white/25"><Icon name="print" /> {t("พิมพ์ใบปะหน้าตัวอย่าง", "Print sample labels")}</Link>
+          <button type="button" onClick={() => setAskTrialRestart(true)} className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-xs hover:bg-white/25"><Icon name="refresh" /> {t("เริ่มใหม่", "Restart")}</button>
+          <button type="button" onClick={() => setAskTrialExit(true)} className="rounded-lg bg-white px-3 py-1 text-xs font-semibold text-violet-800 hover:bg-violet-50">{t("ออกจากโหมด", "Exit trial")}</button>
+        </div>
+      )}
+      <ConfirmDialog open={askTrialRestart} onClose={() => setAskTrialRestart(false)} onConfirm={restartTrial} title={t("เริ่มซ้อมใหม่?", "Restart the trial?")}
+        message={t("ล้างออเดอร์ที่ซ้อมไป คลิปซ้อม และของเสียที่แจ้งในโหมดนี้ทั้งหมด (ยังอยู่ในโหมดทดลอง)", "Clears every practice order, practice clip and defect from this session (you stay in trial mode)")} confirmText={t("เริ่มใหม่", "Restart")} />
+      <ConfirmDialog open={askTrialExit} onClose={() => setAskTrialExit(false)} onConfirm={exitTrial} title={t("ออกจากโหมดทดลอง?", "Exit trial mode?")} confirmText={t("ออกจากโหมด", "Exit trial")}
+        message={(
+          <div className="space-y-2 text-sm">
+            <p>{t("สรุปผลการซ้อม (ไม่บันทึกที่ไหน — อยากเก็บไว้ให้แคปหน้าจอ)", "Practice summary (not saved anywhere — take a screenshot to keep it)")}</p>
+            {trialSum && (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {([
+                  [t("ออเดอร์ที่แพ็ค", "Orders packed"), trialSum.orders], [t("แพ็คเสร็จ", "Done"), trialSum.done], [t("มีปัญหา", "Problem"), trialSum.problem],
+                  [t("ยิงผิดชิ้น", "Wrong scans"), trialSum.wrongScans], [t("ยิงเกินจำนวน", "Over scans"), trialSum.overScans], [t("เวลาเฉลี่ย/ออเดอร์", "Avg time/order"), trialSum.avgSec == null ? "—" : mmss(trialSum.avgSec)],
+                ] as [string, string | number][]).map(([k, v]) => (
+                  <div key={k} className="rounded-lg bg-slate-100 px-2 py-1.5"><p className="text-xs text-slate-500">{k}</p><p className="text-lg font-bold tabular-nums text-slate-900">{v}</p></div>
+                ))}
+              </div>
+            )}
+            <p className="text-slate-600">{t("ออกแล้ว: ล้างทุกอย่างกลับเหมือนก่อนเข้า (คลิปซ้อมถูกลบ · ตั้งค่าที่ลองเปลี่ยนคืนค่าเดิม)", "After exit: everything resets to how it was (practice clips deleted · settings you changed go back)")}</p>
+          </div>
+        )} />
       <div className="flex flex-wrap items-center gap-2">
         <ScrollTabs activeKey={tab} className="min-w-0 flex-1">
           {([["station", t("สถานีแพ็ค", "Packing station")], ["defects", `${t("ของเสียรอจัดการ", "Defects")}${defectsCount ? ` (${defectsCount})` : ""}`], ["clips", t("คลิปในเครื่องนี้", "Clips on this device")], ["packaging", t("บรรจุภัณฑ์", "Packaging")], ["settings", t("ตั้งค่าสถานี", "Station settings")], ["summary", t("สรุปการทำงาน", "Work summary")]] as [Tab, string][]).map(([k, label]) => (
@@ -741,13 +835,19 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
               className={`shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{label}</button>
           ))}
         </ScrollTabs>
-        <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-800">{t("ช่วงทดลอง · คลิปเก็บในเครื่องนี้", "Trial · clips stay on this device")}</span>
+        {!trial.on && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-800">{t("ช่วงทดลอง · คลิปเก็บในเครื่องนี้", "Trial · clips stay on this device")}</span>}
+        {!trial.on && (
+          <button type="button" onClick={() => void enterTrial()} disabled={trialBusy} className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50">
+            <Icon name="test" /> {trialBusy ? t("กำลังเตรียมออเดอร์ตัวอย่าง…", "Preparing sample orders…") : t("เข้าโหมดทดลอง", "Enter trial mode")}
+          </button>
+        )}
         <Link href="/print/packing-cards" target="_blank" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50">
           <Icon name="print" /> {t("พิมพ์การ์ดคำสั่ง", "Print command cards")}
         </Link>
       </div>
 
-      {tab === "clips" && <LocalClipsPanel key={clipsQuery ?? ""} keepDays={settings.keepDays} initialQuery={clipsQuery} />}
+      {tab === "clips" && trial.on && <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800">{t(`คลิปซ้อม — เก็บในหน่วยความจำ ${TRIAL_CLIP_LIMIT} คลิปล่าสุด ออกจากโหมดแล้วหายทั้งหมด (คลิปจริงยังอยู่ ไม่ถูกแตะ)`, `Practice clips — kept in memory (latest ${TRIAL_CLIP_LIMIT}); all gone when you exit (real clips are untouched)`)}</p>}
+      {tab === "clips" && <LocalClipsPanel key={`${trial.on ? "trial" : "real"}:${clipsQuery ?? ""}`} keepDays={settings.keepDays} initialQuery={clipsQuery} store={trial.on ? trialClipStore : undefined} />}
       {tab === "packaging" && <PackagingTab />}
       {tab === "defects" && <DefectsTab onCount={setDefectsCount} initialCaseId={deepCase} onOpenClip={(orderNo) => { setClipsQuery(orderNo); setTab("clips"); }} />}
       {tab === "settings" && <StationSettings value={settings} onChange={updateSettings} devices={rec.devices} canDetect={rec.canDetect} mime={rec.mime} soundBank={soundBank}
@@ -765,7 +865,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 
       {tab === "station" && isPhone && (
         <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
-          {([["queue", t("คิว", "Queue")], ["pack", active ? t("กำลังแพ็ค", "Packing") : t("แพ็ค", "Pack")], ["done", t("แพ็คแล้ว", "Packed")]] as [PhoneTab, string][]).map(([k, label]) => (
+          {([["queue", t("คิว", "Queue")], ["pack", active ? t("กำลังแพ็ค", "Packing") : t("แพ็ค", "Pack")], ["done", trial.on ? `${t("แพ็คแล้ว", "Packed")} ${trialPacked}` : t("แพ็คแล้ว", "Packed")]] as [PhoneTab, string][]).map(([k, label]) => (
             <button key={k} type="button" onClick={() => setPhoneTab(k)} className={`rounded-lg py-1.5 text-sm font-medium ${phoneTab === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"}`}>
               {label}{k === "pack" && active ? " ●" : ""}
             </button>
@@ -828,6 +928,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                     <div>
                       <Icon name="package" className="text-5xl text-slate-300" />
                       <p className="mt-2 text-xl font-semibold text-slate-700">{t("ยิงใบปะหน้า หรือกดเลือกจากคิว", "Scan a shipping label or pick from the queue")}</p>
+                      {trial.on && <p className="mt-1 text-sm text-violet-700">{t(`โหมดทดลอง: เลือกออเดอร์ตัวอย่าง TRIAL-… บนสุดของคิว หรือยิงใบปะหน้าจริง (อ่านอย่างเดียว) · ซ้อมยิงผิดชิ้น = ยิง ${TRIAL_WRONG_CODE}`, `Trial mode: pick a TRIAL-… sample at the top of the queue or scan a real label (read only) · practise a wrong scan = scan ${TRIAL_WRONG_CODE}`)}</p>}
                       <button type="button" onClick={() => openDefect()} className="mt-3 inline-flex items-center gap-1 rounded-lg border border-orange-300 bg-orange-50 px-3 py-1.5 text-sm text-orange-800"><Icon name="warning" /> {t("แจ้งของเสีย (เจอในคลัง/ลูกค้าคืน)", "Report a defect (warehouse / customer return)")}</button>
                       <p className="mt-1 text-sm text-slate-500">{camOk ? t(`กล้องจะเริ่มอัดทันที (ไม่เกิน ${clipMinLabel(clipSec / 60)}) · `, `The camera starts recording right away (up to ${clipMinLabel(clipSec / 60, "en")}) · `) : ""}{t("ยิงใบถัดไป = จบใบเดิมอัตโนมัติ · เครื่องยิงเสียก็เลือกจากคิวได้", "Scanning the next label finishes the current one · if the scanner breaks, pick from the queue")}</p>
                       {isPhone && (

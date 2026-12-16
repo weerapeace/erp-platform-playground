@@ -7,7 +7,7 @@
  * กดการ์ด = ดูรายการออเดอร์เบื้องหลัง → ปุ่ม "ดูคลิป" ไปแท็บคลิปพร้อมเลขออเดอร์ · รายการ "ควรตรวจ" พร้อมสาเหตุ
  */
 import { useEffect, useMemo, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
 import { ErrorState, LoadingState } from "@/components/state-views";
@@ -79,7 +79,7 @@ export function PackSummaryTab({ onOpenClip }: { onOpenClip: (orderNo: string) =
     if (station) qs.set("station", station);
     let alive = true;
     setRes(null); setError(null);
-    apiFetch(`/api/packing/summary?${qs}`).then(async (r) => {
+    packFetch(`/api/packing/summary?${qs}`).then(async (r) => {
       const j = await r.json().catch(() => ({}));
       if (!alive) return;
       if (!r.ok) setError(j.error || t("โหลดสรุปไม่สำเร็จ", "Couldn't load summary")); else setRes(j as Resp);

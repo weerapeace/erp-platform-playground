@@ -7,7 +7,7 @@
  *   ทุกการเปลี่ยน audit ที่ API (/api/packing/defects) · ช่วงแรกจดอย่างเดียว ไม่ตัด/ย้ายสต๊อก
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -35,7 +35,7 @@ type Session = { id: string; packer_name: string | null; station: string | null;
 const TONE: Record<string, string> = {
   warn: "bg-amber-100 text-amber-800", info: "bg-sky-100 text-sky-800", purple: "bg-violet-100 text-violet-800", neutral: "bg-slate-100 text-slate-700", success: "bg-emerald-100 text-emerald-800",
 };
-const post = (body: Record<string, unknown>) => apiFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const post = (body: Record<string, unknown>) => packFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const fmtTime = (iso: string) => new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
 
 export function DefectStatusBadge({ status }: { status: string }) {
@@ -73,7 +73,7 @@ export function DefectsTab({ onCount, onOpenClip, initialCaseId }: { onCount?: (
       if (from) p.set("from", from);
       if (to) p.set("to", to);
       if (trash) p.set("trash", "1");
-      const r = await apiFetch(`/api/packing/defects?${p}`);
+      const r = await packFetch(`/api/packing/defects?${p}`);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || t("โหลดไม่สำเร็จ", "Couldn't load"));
       setRows(j.rows ?? []); setStats(j.stats ?? null);
@@ -181,7 +181,7 @@ function DefectCaseDrawer({ id, onClose, onChanged, onOpenClip, nav }: {
     if (!id) { setC(null); return; }
     let live = true;
     setLoading(true); setEdit(null);
-    apiFetch(`/api/packing/defects?id=${encodeURIComponent(id)}`).then((r) => r.json()).then((j) => {
+    packFetch(`/api/packing/defects?id=${encodeURIComponent(id)}`).then((r) => r.json()).then((j) => {
       if (!live) return;
       setC(j.case ?? null); setSession(j.session ?? null);
       setDecision((j.case?.decision as DefectDecision) ?? ""); setNote(j.case?.decision_note ?? "");

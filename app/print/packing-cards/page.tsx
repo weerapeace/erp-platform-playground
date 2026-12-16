@@ -5,6 +5,8 @@
  * พิมพ์ A4 แล้วตัด/เคลือบติดโต๊ะ: แพ็คเสร็จ · มีปัญหา · อัดใหม่ · ยกเลิก · ย้อนการยิง · รับทราบ · ของเสีย · บันทึก + การ์ดรหัสของเสีย D… + การ์ดกล่องทุกขนาด (ยิงการ์ดกล่อง = ตั้งกล่องที่ใช้จริง)
  * ทุกใบพิมพ์ไทย (บรรทัดหลัก) + อังกฤษ (บรรทัดรอง) ในใบเดียว · บาร์โค้ดตัวเดียว ค่าไม่เปลี่ยนตามภาษา (สเปก 6 ธ.ค. ข้อ 4)
  * รหัสขึ้นต้น *PK- (lib/packing PACK_CMD_PREFIX) · พิมพ์เป็น Code128 เท่านั้น (Code39 ใช้ * เป็นตัวคั่น อ่านเพี้ยน)
+ * 🧪 ?trial=1 (โหมดทดลอง · ข้อเสนอ 4): ใบปะหน้าตัวอย่าง + บาร์โค้ดสินค้าของออเดอร์ตัวอย่าง + บาร์โค้ด "สินค้าผิด" ไว้ซ้อมด้วยเครื่องยิงจริง
+ *   รายการมาจาก localStorage ที่สถานีเขียนไว้ตอนเข้าโหมด (lib/packing-trial TRIAL_LABELS_KEY · ออกจากโหมดแล้วลบ)
  */
 import { LoadingState } from "@/components/state-views";
 import { useEffect, useRef, useState } from "react";
@@ -13,6 +15,7 @@ import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
 import { PACK_COMMANDS, BOX_CARD_EN, boxCommandCode, boxSizeText, defectCommandCode, type BoxSize } from "@/lib/packing";
 import { defectCodeEn } from "@/lib/packing-defect";
+import { TRIAL_LABELS_KEY, TRIAL_WRONG_CODE, type TrialLabel } from "@/lib/packing-trial";
 
 function Barcode({ value, height = 70 }: { value: string; height?: number }) {
   const ref = useRef<SVGSVGElement>(null);
@@ -33,6 +36,12 @@ export default function PackingCardsPrintPage() {
   const [err, setErr] = useState<string | null>(null);
   // 🧯 การ์ดรหัสของเสีย D01… (รายการเดียวกับ QC) — สเปก 7 ธ.ค.
   const [codes, setCodes] = useState<{ code: string; name: string }[] | null>(null);
+  // 🧪 ใบปะหน้าตัวอย่าง (โหมดทดลอง) — null = ไม่ได้เปิดแบบ ?trial=1
+  const [trialLabels, setTrialLabels] = useState<TrialLabel[] | null>(null);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("trial") !== "1") return;
+    try { setTrialLabels(JSON.parse(localStorage.getItem(TRIAL_LABELS_KEY) ?? "[]") as TrialLabel[]); } catch { setTrialLabels([]); }
+  }, []);
   useEffect(() => {
     apiFetch("/api/packing/defects?codes=1").then(async (r) => { const j = await r.json().catch(() => ({})); setCodes(r.ok ? j.codes ?? [] : []); }).catch(() => setCodes([]));
   }, []);
@@ -56,6 +65,40 @@ export default function PackingCardsPrintPage() {
       </div>
 
       <div className="mx-auto max-w-[190mm] bg-white p-4 print:max-w-none print:p-0">
+        {trialLabels && (
+          <div className="mb-6">
+            <h2 className="mb-1 text-base font-bold text-violet-800">ใบปะหน้าตัวอย่าง (โหมดทดลอง) / Sample labels (trial mode)</h2>
+            <p className="mb-2 text-xs text-slate-500">ใช้ซ้อมกับสถานีแพ็คตอนอยู่ในโหมดทดลองเท่านั้น · นอกโหมดยิงแล้วจะ &quot;ไม่พบออเดอร์&quot; · Only works while the station is in trial mode</p>
+            {trialLabels.length === 0 ? <p className="text-sm text-red-600">ไม่พบรายการ — เข้าโหมดทดลองที่สถานีแพ็คก่อน แล้วกด &quot;พิมพ์ใบปะหน้าตัวอย่าง&quot; ใหม่ / Enter trial mode at the station first</p> : (
+              <div className="grid grid-cols-2 gap-3">
+                {trialLabels.map((l) => (
+                  <div key={l.code} className="card rounded-xl border-4 border-dashed border-violet-500 p-3">
+                    <p className="text-xs font-semibold text-violet-700">ตัวอย่าง · ห้ามส่งจริง / SAMPLE · DO NOT SHIP</p>
+                    <p className="text-lg font-black leading-tight text-slate-900">{l.code}</p>
+                    <p className="mb-2 text-sm text-slate-600">{l.hint}</p>
+                    <Barcode value={l.code} height={60} />
+                    <div className="mt-2 space-y-1.5 border-t border-slate-200 pt-2">
+                      {l.items.map((i, n) => (
+                        <div key={`${i.code}-${n}`} className="text-center">
+                          <p className="truncate text-xs text-slate-700">{i.name} × {i.qty}</p>
+                          <Barcode value={i.code} height={30} />
+                          <p className="font-mono text-[10px] text-slate-500">{i.code}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <div className="card rounded-xl border-4 border-red-500 p-3 text-center">
+                  <p className="text-2xl font-black text-red-700">สินค้าผิด</p>
+                  <p className="text-lg font-semibold text-red-600">Wrong item</p>
+                  <p className="mb-2 text-xs text-slate-600">ยิงตอนกำลังแพ็ค = ซ้อมจอแดง &quot;ไม่อยู่ในออเดอร์&quot;</p>
+                  <Barcode value={TRIAL_WRONG_CODE} height={60} />
+                  <p className="mt-1 font-mono text-xs text-slate-500">{TRIAL_WRONG_CODE}</p>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-4">
           {PACK_COMMANDS.map((c) => {
             const key = c.code.replace("*PK-", "");

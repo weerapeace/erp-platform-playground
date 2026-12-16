@@ -6,7 +6,7 @@
  *   ลองค้นออเดอร์ให้ด้วย (GET อ่านอย่างเดียว ไม่เริ่มแพ็ค)
  */
 import { useEffect, useRef, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
 import { typedChar } from "@/lib/shortcut-key";
@@ -43,7 +43,7 @@ export function ScannerTest() {
         return;
       }
       setFound(t("กำลังลองค้นออเดอร์…", "Looking up order…"));
-      apiFetch(`/api/packing?code=${encodeURIComponent(r.text)}`)
+      packFetch(`/api/packing?code=${encodeURIComponent(r.text)}`)
         .then(async (res) => { const j = await res.json().catch(() => ({})); setFound(res.ok ? `${t("เจอออเดอร์", "Found order")} ${j.order?.order_no ?? ""}` : res.status === 404 ? t("ไม่ใช่เลขออเดอร์/เลขพัสดุ (ถ้ายิงสินค้า ปกติ)", "Not an order/tracking no. (normal if you scanned a product)") : t("ค้นไม่ได้ตอนนี้", "Can't look up right now")); })
         .catch(() => setFound(t("ค้นไม่ได้ (เน็ตหลุด)", "Can't look up (connection lost)")));
     };

@@ -6,7 +6,7 @@
  *   แปลงไฟล์ที่อัป/อัดจากไมค์: ถอดเสียง → โมโน 22.05kHz → ตัดเงียบหัว + เหลือ ≤2 วิ → WAV data URL
  */
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { tr } from "@/lib/lang";
 import { isPackSound, PACK_SOUND_KEYS, SOUND_MAX_SEC, type PackSound } from "@/lib/packing-sound";
 import { toSoundWav } from "@/components/sound-slot/convert";
@@ -25,7 +25,7 @@ async function audioFor(m: SoundMeta): Promise<string | null> {
     const hit = JSON.parse(localStorage.getItem(CACHE + m.key) ?? "null") as { at: string; audio: string } | null;
     if (hit && hit.at === m.updated_at) return hit.audio;
   } catch { /* ไม่มีแคช */ }
-  const r = await apiFetch(`/api/packing/sounds?key=${m.key}`);
+  const r = await packFetch(`/api/packing/sounds?key=${m.key}`);
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.audio) return null;
   try { localStorage.setItem(CACHE + m.key, JSON.stringify({ at: j.updated_at, audio: j.audio })); } catch { /* เต็ม/โหมดส่วนตัว — โหลดใหม่ครั้งหน้า */ }
@@ -37,7 +37,7 @@ async function audioFor(m: SoundMeta): Promise<string | null> {
 const loadedSig: Partial<Record<PackSound, string>> = {};
 export async function loadOnePackSound(key: PackSound): Promise<void> {
   try {
-    const r = await apiFetch("/api/packing/sounds");
+    const r = await packFetch("/api/packing/sounds");
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return;
     const m = ((j.sounds ?? []) as SoundMeta[]).find((s) => s.key === key) ?? blank(key);
@@ -60,7 +60,7 @@ export function usePackSoundBank() {
 
   const reload = useCallback(async () => {
     try {
-      const r = await apiFetch("/api/packing/sounds");
+      const r = await packFetch("/api/packing/sounds");
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || tr("โหลดชุดเสียงไม่สำเร็จ — ใช้เสียงเดิมไปก่อน", "Couldn't load sounds — using the default sounds for now")); return; }
       const rows = new Map<string, SoundMeta>(((j.sounds ?? []) as SoundMeta[]).filter((s) => isPackSound(s.key)).map((s) => [s.key, s]));
@@ -77,7 +77,7 @@ export function usePackSoundBank() {
 
   /** บันทึก 1 เสียง (หัวหน้า) → โหลดชุดใหม่ */
   const save = useCallback(async (key: PackSound, patch: { volume?: number; audio?: string | null; audio_name?: string; duration_ms?: number; restore_prev?: boolean }): Promise<string | null> => {
-    const r = await apiFetch("/api/packing/sounds", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, ...patch }) });
+    const r = await packFetch("/api/packing/sounds", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, ...patch }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return j.error || tr("บันทึกไม่สำเร็จ", "Couldn't save — try again");
     await reload();

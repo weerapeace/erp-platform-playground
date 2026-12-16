@@ -6,7 +6,7 @@
  * สิทธิ์: คนแพ็คแก้ของตัวเองภายในวันนี้ · หัวหน้า (packing.manage) แก้ได้ทุกใบ — ตัดสินที่ API (can_edit)
  */
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
@@ -44,7 +44,7 @@ export function TodayPacked({ refreshKey, boxes, onRepack, onChanged }: { refres
 
   const load = useCallback(async () => {
     try {
-      const r = await apiFetch("/api/packing?today=1");
+      const r = await packFetch("/api/packing?today=1");
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || tr("โหลดไม่สำเร็จ", "Couldn't load")); return; }
       setError(null); setRows(j.sessions ?? []); setMeId(j.me?.id ?? null);
@@ -58,7 +58,7 @@ export function TodayPacked({ refreshKey, boxes, onRepack, onChanged }: { refres
   };
 
   const post = async (body: Record<string, unknown>): Promise<boolean> => {
-    const r = await apiFetch("/api/packing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const r = await packFetch("/api/packing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { toast.error(j.error || t("บันทึกไม่สำเร็จ", "Couldn't save — try again")); return false; }
     return true;

@@ -9,7 +9,7 @@
  * ทุกการเปลี่ยนมีปุ่มย้อนกลับในแจ้งผล · ลบ Set = เข้าถัง กู้คืนได้
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { r2ImageUrl } from "@/lib/r2-image";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
@@ -24,7 +24,7 @@ import { PACK_FLAG_PRESETS, PACK_NOTE_MAX, SET_QTY_MAX } from "@/lib/packaging";
 
 const API = "/api/packing/packaging";
 const post = async (body: Record<string, unknown>): Promise<{ ok: boolean; j: Record<string, unknown> }> => {
-  const r = await apiFetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await packFetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
   return { ok: r.ok, j };
 };
@@ -89,7 +89,7 @@ function useSets() {
   const t = useT();
   const reload = useCallback(async () => {
     try {
-      const r = await apiFetch(API);
+      const r = await packFetch(API);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || t("โหลด Set ไม่สำเร็จ", "Couldn't load sets")); return; }
       setData(j); setError(null);
@@ -320,7 +320,7 @@ function ParentSetTable({ sets, canEdit }: { sets: SetRow[]; canEdit: boolean })
     if (q.trim()) qs.set("q", q.trim());
     if (missing) qs.set("missing", "1");
     try {
-      const r = await apiFetch(`${API}?${qs}`);
+      const r = await packFetch(`${API}?${qs}`);
       const j = await r.json().catch(() => ({}));
       if (my !== seq.current) return;
       if (!r.ok) { setError(j.error || t("โหลดไม่สำเร็จ", "Couldn't load")); return; }
@@ -411,7 +411,7 @@ export function UsageReport() {
   useEffect(() => {
     const [from, to] = (RANGES.find((r) => r[0] === range) ?? RANGES[1])[3]();
     setRes(null);
-    apiFetch(`${API}?usage=1&from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`)
+    packFetch(`${API}?usage=1&from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`)
       .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) setError(j.error || t("โหลดไม่สำเร็จ", "Couldn't load")); else { setError(null); setRes(j); } })
       .catch(() => setError(t("เน็ตหลุด — โหลดไม่ได้", "Connection lost — couldn't load")));
   }, [range, t]);
@@ -463,7 +463,7 @@ export function ParentPackingTab({ parentId }: { parentId: string }) {
 
   const load = useCallback(async () => {
     try {
-      const r = await apiFetch(`${API}?parent=${encodeURIComponent(parentId)}`);
+      const r = await packFetch(`${API}?parent=${encodeURIComponent(parentId)}`);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || t("โหลดไม่สำเร็จ", "Couldn't load")); return; }
       setData(j); setError(null); setForm(formOf(j.parent));

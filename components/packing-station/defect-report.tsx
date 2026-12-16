@@ -9,7 +9,7 @@
  *   useDefectCodes    = รหัสของเสีย (รายการเดียวกับ QC) + ตั้งค่า + สิทธิ์
  */
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { packFetch, usePackTrial } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
 import { ImageAttachKeys, uploadResizedImage } from "@/components/image-attach";
@@ -25,7 +25,7 @@ export function useDefectCodes(enabled = true) {
   const [data, setData] = useState(codesCache);
   const reload = useCallback(async () => {
     try {
-      const r = await apiFetch("/api/packing/defects?codes=1");
+      const r = await packFetch("/api/packing/defects?codes=1");
       const j = await r.json();
       if (r.ok) { codesCache = { codes: j.codes ?? [], discount: j.config?.discount !== false, canDecide: !!j.can_decide, canManage: !!j.can_manage }; setData(codesCache); }
     } catch { /* ใช้ค่าเดิม */ }
@@ -40,6 +40,7 @@ export function DefectReportPanel({ draft, onChange, codes, items, orderNo, savi
 }) {
   const t = useT();
   const { lang } = useLang();
+  const trial = usePackTrial().on;
   const [snapping, setSnapping] = useState(false);
   const set = (p: Partial<DefectDraft>) => onChange({ ...draft, ...p });
   const takePhoto = async () => {
@@ -118,13 +119,15 @@ export function DefectReportPanel({ draft, onChange, codes, items, orderNo, savi
         <div>
           <div className="mb-1 flex items-center gap-2">
             <p className="text-xs font-medium text-orange-900">{t("รูปของเสีย", "Photos")}</p>
-            {snap && (
+            {snap && !trial && (
               <button type="button" onClick={() => void takePhoto()} disabled={snapping} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-orange-300 bg-white px-2 py-1 text-xs text-orange-900 disabled:opacity-50">
                 <Icon name="camera" /> {snapping ? t("กำลังถ่าย…", "Taking…") : t("ถ่ายจากกล้องโต๊ะ", "Snap station camera")}
               </button>
             )}
           </div>
-          <ImageAttachKeys value={draft.images} onChange={(images) => set({ images })} folder="packing-defects" library={false} />
+          {/* 🧪 โหมดทดลอง: ไม่อัปโหลดรูปขึ้นที่เก็บจริง */}
+          {trial ? <p className="rounded-lg bg-violet-50 px-2 py-1.5 text-xs text-violet-800">{t("โหมดทดลอง — ไม่แนบรูป (ไม่อัปโหลดขึ้นระบบ)", "Trial mode — no photos (nothing is uploaded)")}</p>
+            : <ImageAttachKeys value={draft.images} onChange={(images) => set({ images })} folder="packing-defects" library={false} />}
         </div>
         <div>
           <p className="mb-1 text-xs font-medium text-orange-900">{t("หมายเหตุ", "Note")}</p>
