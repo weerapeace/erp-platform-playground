@@ -186,7 +186,10 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const [selSt, setSelSt] = useState<string | null>(null);   // เส้นสถานะที่เลือก "<จาก>><ไป>"
   const [askLink, setAskLink] = useState<{ a: string; b: string } | null>(null);   // ลากเส้นกล่อง→กล่อง: ถามว่าเป็นกติกาจริงหรือลูกศรวาด
   const [newSt, setNewSt] = useState<string | null>(null);   // ช่องตั้งชื่อสถานะใหม่ (null = ปิด)
-  const [panelOff, setPanelOff] = useState<string | null>(null);   // ปิดแผงแก้ไขของที่เลือกชุดนี้ (เลือกใหม่ = เปิดเอง)
+  const [panelOff, setPanelOff] = useState<string | null>(null);
+  // กล่องที่ผู้ใช้กดเลือกเอง — หน้าเลือกขั้นที่งานเยอะสุดให้ตอนโหลด ซึ่งไม่ควรเปิดแผง/รับ Delete เอง
+  const [boxPick, setBoxPick] = useState<string | null>(null);
+  const boxOn = !!sel && boxPick === sel;   // ปิดแผงแก้ไขของที่เลือกชุดนี้ (เลือกใหม่ = เปิดเอง)
   const [anim, setAnim] = useState(true);
   const [mode, setMode] = useUserPref<Mode>(`wf-canvas-mode:${prefKey}`, "live", parseMode);
   const plan = stage && mode === "plan";
@@ -524,10 +527,10 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyA" && draw && canEdit && hover.current) { e.preventDefault(); selectAll(); }
       else if ((e.key === "Delete" || e.key === "Backspace") && selLink && canEdit) { e.preventDefault(); removeLinkLine(selLink); }
       else if ((e.key === "Delete" || e.key === "Backspace") && canEdit && (selFlow || selEdge || selInk)) { e.preventDefault(); if (selFlow) delFlow(selFlow); else if (selEdge) delEdge(selEdge); else if (selInk) delInk(selInk); }
-      else if ((e.key === "Delete" || e.key === "Backspace") && selSt && onTransitionDelete) { e.preventDefault(); delSt(selSt); }
-      else if ((e.key === "Delete" || e.key === "Backspace") && draw && sel && hover.current && onStatusDelete && !selFlow && !selEdge && !selInk) { e.preventDefault(); onStatusDelete(sel); }
+      else if ((e.key === "Delete" || e.key === "Backspace") && selSt && onTransitionDelete && edges.some((x) => `${x.a}>${x.b}` === selSt && x.allowed)) { e.preventDefault(); delSt(selSt); }
+      else if ((e.key === "Delete" || e.key === "Backspace") && draw && boxOn && sel && hover.current && onStatusDelete && !selFlow && !selEdge && !selInk) { e.preventDefault(); onStatusDelete(sel); }
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyC" && (selFlow || multi.size) && draw) copySel();
-      else if ((e.ctrlKey || e.metaKey) && e.code === "KeyC" && draw && sel && hover.current && onStatusAdd) {
+      else if ((e.ctrlKey || e.metaKey) && e.code === "KeyC" && draw && boxOn && sel && hover.current && onStatusAdd) {
         // คัดลอกกล่องสถานะ → Ctrl+V = เพิ่มสถานะใหม่ชื่อเดียวกัน (สำเนา)
         void navigator.clipboard?.writeText(`wf-status:${sel}`).then(() => toast.info(t("คัดลอกกล่องสถานะแล้ว — กด Ctrl+V เพื่อเพิ่มสถานะใหม่จากกล่องนี้", "Step copied — press Ctrl+V to add a new step from it"))).catch(() => {});
       }
@@ -695,7 +698,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       if (d.pick === "box") {
         if (tool === "link" && canEdit && crewSel) toggleLink(crewSel, d.id);
         else if (e.shiftKey && draw) { const r = `b:${d.id}`; setMulti((m) => { const n = new Set(m); if (n.has(r)) n.delete(r); else n.add(r); return n; }); }
-        else { setSelSt(null); onPick(d.id); }
+        else { setSelSt(null); setBoxPick(d.id); onPick(d.id); }
       } else if (d.pick === "crew") onCrewPick?.(crewSel === d.id ? null : d.id);
       else if (d.pick === "pin") onRuleOpen?.(d.id);
       else if (d.pick === "page") setSelPage((v) => (v === d.id ? null : d.id));
@@ -759,7 +762,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
 
   // ── ✏️ ชั้นวาด: กล่อง · ลูกศร · ปากกา (ข้อมูลชุดเดียวกับกระดานวาดกลาง) ──
   const flowById = useMemo(() => new Map(lay.flow.nodes.map((n) => [n.id, n])), [lay.flow.nodes]);
-  const pickOnly = (k: "flow" | "edge" | "ink" | null, id: string | null = null) => { setSelFlow(k === "flow" ? id : null); setSelEdge(k === "edge" ? id : null); setSelInk(k === "ink" ? id : null); setSelSt(null); };
+  const pickOnly = (k: "flow" | "edge" | "ink" | null, id: string | null = null) => { setSelFlow(k === "flow" ? id : null); setSelEdge(k === "edge" ? id : null); setSelInk(k === "ink" ? id : null); setSelSt(null); setBoxPick(null); };
   // ── 🎞 เส้นสถานะ (เส้นกติกาจริง · เจ้าของเลือก 2026-12-16): กดได้ · ปรับแอนิเมชัน/ความเร็ว/สี · ลบ (ถามยืนยันที่ผู้เรียก) ──
   const pickSt = (a: string, b: string, add: boolean) => {
     if (add && draw) { const r = stRef(a, b); setMulti((m) => { const n = new Set(m); if (n.has(r)) n.delete(r); else n.add(r); return n; }); return; }
@@ -1002,7 +1005,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       { key: "st-sp", type: "submenu", icon: "i:run", label: t("ความเร็ว", "Speed"), items: WF_EDGE_SPEEDS.map((v): ContextMenuItem => ({ key: String(v), type: "radio", checked: (one?.sp ?? 1) === v, label: t(...SPEED_LABEL[v]), onSelect: () => setStStyle(keys, { sp: v }) })) },
       { key: "st-c", type: "submenu", icon: "i:palette", label: t("สีเส้น", "Line colour"), items: WF_EDGE_COLORS.map((c, i): ContextMenuItem => ({ key: c, type: "radio", checked: (one?.c ?? WF_EDGE_COLORS[0]) === c, label: [t("เทา", "Grey"), t("ม่วง", "Violet"), t("ฟ้า", "Blue"), t("เขียว", "Green"), t("ส้ม", "Amber"), t("แดง", "Red")][i], onSelect: () => setStStyle(keys, { c: i === 0 ? undefined : c }) })) },
       { key: "st-reset", icon: "i:refresh", label: t("คืนแบบเดิม", "Reset look"), onSelect: () => setStStyle(keys, { an: undefined, sp: undefined, c: undefined }) },
-      ...(keys.length === 1 && onTransitionDelete ? [{ key: "st-del", icon: "i:trash", label: t("ลบเส้นทางจริงนี้…", "Delete this real route…"), hint: "Del", danger: true, onSelect: () => delSt(keys[0]) } as ContextMenuItem] : []),
+      ...(keys.length === 1 && onTransitionAdd && !edges.some((x) => `${x.a}>${x.b}` === keys[0] && x.allowed) ? [{ key: "st-add", icon: "i:lock", label: t("ทำเป็นเส้นทางจริง", "Make it a real route"), onSelect: () => { const [a, b] = keys[0].split(">"); onTransitionAdd(a, b); } } as ContextMenuItem] : []),
+      ...(keys.length === 1 && onTransitionDelete && edges.some((x) => `${x.a}>${x.b}` === keys[0] && x.allowed) ? [{ key: "st-del", icon: "i:trash", label: t("ลบเส้นทางจริงนี้…", "Delete this real route…"), hint: "Del", danger: true, onSelect: () => delSt(keys[0]) } as ContextMenuItem] : []),
     ];
   };
   const menuFor = (ref: string | null, w: WfPoint): ContextMenuItem[] => {
@@ -1026,7 +1030,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       const stKeys = refs.filter((r) => r.startsWith("l:")).map((r) => r.slice(2));
       return [
         { type: "section", key: "s", label: t(`เลือกอยู่ ${refs.length} ชิ้น`, `${refs.length} selected`) },
-        ...(refs.some((r) => /^[bfnp]:/.test(r)) ? [fxMenu(refs)] : []),
+        ...(refs.some((r) => /^[bfnp]:/.test(r)) ? [fxMenu(refs.filter((r) => /^[bfnp]:/.test(r)))] : []),
         ...(stKeys.length ? stMenu(stKeys).filter((x) => x.key !== "st-del") : []),
         ...(flows.length ? [colorMenu(undefined, (c) => setFlow({ ...lay.flow, nodes: lay.flow.nodes.map((n) => (flows.includes(n.id) ? { ...n, data: { ...n.data, color: c } } : n)) }))] : []),
         ...(flows.length ? [{ key: "copy", icon: "i:copy", label: t("คัดลอก", "Copy"), hint: "Ctrl+C", onSelect: copySel }] : []),
@@ -1184,8 +1188,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
 
   const selNode = nodes.find((n) => n.key === sel);
   // แผงแก้ไขเปิดเองเมื่อเลือกของ (ปิดด้วย × = ซ่อนจนกว่าจะเลือกอย่างอื่น)
-  const selSig = multi.size ? `m:${[...multi].sort().join(",")}` : selSt ? `l:${selSt}` : selEdge ? `e:${selEdge}` : selFlow ? `f:${selFlow}` : selInk ? "" : sel ? `b:${sel}` : "";
-  const showPanel = draw && canEdit && (pop === "style" || (!!selSig && panelOff !== selSig && tool === "select" && !editFlow && !editEdge));
+  const selSig = multi.size ? `m:${[...multi].sort().join(",")}` : selSt ? `l:${selSt}` : selEdge ? `e:${selEdge}` : selFlow ? `f:${selFlow}` : selInk ? "" : boxOn ? `b:${sel}` : "";
+  const showPanel = draw && canEdit && !adding && !askLink && newSt === null && (pop === "style" || (!pop && !!selSig && panelOff !== selSig && tool === "select" && !editFlow && !editEdge));
   // ➕ เพิ่มสถานะ (ของจริง) — ตั้งชื่อแล้ววางกลางจอ
   const submitNewSt = async () => {
     const label = (newSt ?? "").trim();
@@ -1602,7 +1606,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
               );
             })()}
           </div>
-          {on && draw && canEdit && tool === "select" && ([["left-full top-1/2 -translate-y-1/2 ml-1", "r"], ["right-full top-1/2 -translate-y-1/2 mr-1", "l"], ["bottom-full left-1/2 -translate-x-1/2 mb-1", "t"], ["top-full left-1/2 -translate-x-1/2 mt-1", "b"]] as const).map(([pos, k]) => (
+          {on && boxOn && draw && canEdit && tool === "select" && ([["left-full top-1/2 -translate-y-1/2 ml-1", "r"], ["right-full top-1/2 -translate-y-1/2 mr-1", "l"], ["bottom-full left-1/2 -translate-x-1/2 mb-1", "t"], ["top-full left-1/2 -translate-x-1/2 mt-1", "b"]] as const).map(([pos, k]) => (
             <span key={k} role="button" aria-label={t("ลากไปกล่องอื่นเพื่อเชื่อมเส้น", "Drag to another box to connect")} title={t("ลากไปกล่องอื่นเพื่อเชื่อมเส้น", "Drag to another box to connect")}
               onPointerDown={(e) => down(e, "sline", n.key)}
               className={`absolute z-10 h-3.5 w-3.5 cursor-crosshair rounded-full border-2 border-white bg-emerald-500 shadow ${pos}`} />
@@ -1875,11 +1879,13 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
       )}
       {showPanel && (() => {
         // แผงแก้ไขของที่เลือก (เปิดเองเมื่อเลือก · เจ้าของเลือก 2026-12-16): สี · แอนิเมชัน · แบบเส้น · ลบ — คลิกขวาได้เหมือนเดิม
-        const refs = multi.size ? [...multi] : selSt ? [stRef(...(selSt.split(">") as [string, string]))] : selFlow ? [`f:${selFlow}`] : sel && !selEdge && !selInk ? [`b:${sel}`] : [];
+        const refs = multi.size ? [...multi] : selSt ? [stRef(...(selSt.split(">") as [string, string]))] : selFlow ? [`f:${selFlow}`] : (boxOn || pop === "style") && sel && !selEdge && !selInk ? [`b:${sel}`] : [];
         const stKeys = refs.filter((r) => r.startsWith("l:")).map((r) => r.slice(2));
         const stOne = stKeys.length === 1 && !multi.size ? stKeys[0] : null;
         const stCur = stKeys.length ? wfEdgeStyleOf(lay, ...(stKeys[0].split(">") as [string, string])) : null;
-        const boxOne = !multi.size && !selSt && !selFlow && !selEdge && !selInk && sel ? nodeByKey.get(sel) ?? null : null;
+        const boxOne = !multi.size && !selSt && !selFlow && !selEdge && !selInk && boxOn && sel ? nodeByKey.get(sel) ?? null : null;
+        const stEdge = stOne ? edges.find((x) => `${x.a}>${x.b}` === stOne) : undefined;
+        const stReal = !!stEdge?.allowed;
         const flows = refs.filter((r) => r.startsWith("f:")).map((r) => r.slice(2));
         const fxRefs = refs.filter((r) => /^[bfnp]:/.test(r));
         const curFx = fxRefs.length === 1 ? lay.fx[fxRefs[0]] : undefined;
@@ -1888,13 +1894,13 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
         const setEAnim = (v: "on" | "off" | null) => e && setFlow({ ...lay.flow, edges: lay.flow.edges.map((x) => { if (x.id !== e.id) return x; const { anim: _a, ...rest } = x; void _a; return v ? { ...rest, anim: v } : rest; }) });
         return (
           <div data-wf-scroll className={`absolute z-30 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg ${phone ? "inset-x-2 bottom-[4.5rem] max-h-[45%]" : "left-[4.5rem] top-2 max-h-[calc(100%-1rem)] w-72"}`} onPointerDown={(ev) => ev.stopPropagation()}>
-            <div className="flex items-center text-[12.5px] font-medium text-slate-700">{stOne ? t("เส้นทางจริง", "Real route") : boxOne ? t("กล่องสถานะ", "Work step") : t("แก้ไขที่เลือก", "Edit selection")}{refs.length > 1 ? <span className="ml-1 font-normal text-slate-500">{t(`(${refs.length} ชิ้น)`, `(${refs.length} items)`)}</span> : null}<button type="button" onClick={() => { setPop(null); setPanelOff(selSig); }} className="ml-auto p-0.5 text-slate-400" aria-label={t("ปิด", "Close")}><Icon value="i:x" size={12} /></button></div>
+            <div className="flex items-center text-[12.5px] font-medium text-slate-700">{stOne ? (stReal ? t("เส้นทางจริง", "Real route") : t("เส้นการย้ายงาน", "Work-move line")) : boxOne ? t("กล่องสถานะ", "Work step") : t("แก้ไขที่เลือก", "Edit selection")}{refs.length > 1 ? <span className="ml-1 font-normal text-slate-500">{t(`(${refs.length} ชิ้น)`, `(${refs.length} items)`)}</span> : null}<button type="button" onClick={() => { setPop(null); setPanelOff(selSig); }} className="ml-auto p-0.5 text-slate-400" aria-label={t("ปิด", "Close")}><Icon value="i:x" size={12} /></button></div>
             {(stOne || boxOne) && (
               <div className="flex items-start gap-1.5 rounded-lg bg-violet-50 px-2 py-1.5 text-[11.5px] text-violet-900">
                 <Icon value="i:lock" size={12} className="mt-0.5 shrink-0" />
                 <span className="min-w-0">
                   <span className="font-medium">{stOne ? `${nodeByKey.get(stOne.split(">")[0])?.label ?? ""} → ${nodeByKey.get(stOne.split(">")[1])?.label ?? ""}` : boxOne!.label}</span>
-                  <span className="block text-violet-700">{stOne ? t("ของจริงในระบบ: งานเปลี่ยนสถานะตามเส้นนี้ได้ · ปรับหน้าตาได้อิสระ", "Real rule: work can move along this line · the look is free to change") : t(`ของจริงในระบบ · มีงานอยู่ ${fmt(boxOne!.count)} ${unit[0]}`, `Real step · ${fmt(boxOne!.count)} ${unit[1]} here`)}</span>
+                  <span className="block text-violet-700">{stOne ? (stReal ? t("ของจริงในระบบ: งานเปลี่ยนสถานะตามเส้นนี้ได้ · ปรับหน้าตาได้อิสระ", "Real rule: work can move along this line · the look is free to change") : t(`มีงานย้ายตามเส้นนี้ ${stEdge?.n ?? 0} ครั้ง แต่ยังไม่มีกติกาให้ย้าย`, `Work moved this way ${stEdge?.n ?? 0} times, but there is no rule for it`)) : t(`ของจริงในระบบ · มีงานอยู่ ${fmt(boxOne!.count)} ${unit[0]}`, `Real step · ${fmt(boxOne!.count)} ${unit[1]} here`)}</span>
                 </span>
               </div>
             )}
@@ -1915,9 +1921,10 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
                 <button type="button" onClick={() => setStStyle(stKeys, { an: undefined, sp: undefined, c: undefined })} className={chip(false)}><Icon value="i:refresh" size={12} /> {t("คืนแบบเดิม", "Reset")}</button>
                 <button type="button" title={t("เส้นสถานะที่ยังไม่ได้ตั้งเอง จะใช้หน้าตานี้", "Status lines you haven't styled will use this look")}
                   onClick={() => { commit({ ...lay, edef: { ...lay.edef, sys: { an: stCur.an, sp: stCur.sp, ...(stCur.c ? { c: stCur.c } : {}) } } }); toast.undo(t("ตั้งเป็นค่าเริ่มต้นของเส้นสถานะแล้ว", "Set as the default for status lines"), () => undo()); }} className={chip(false)}>{t("ใช้เป็นค่าเริ่มต้นทุกเส้น", "Use as default")}</button>
-                {stOne && onTransitionDelete && <button type="button" onClick={() => delSt(stOne)} className="ml-auto rounded-lg border border-rose-200 px-2 py-1 text-[12px] text-rose-700 hover:bg-rose-50"><Icon value="i:trash" size={12} /> {t("ลบเส้นทาง…", "Delete route…")}</button>}
+                {stOne && !stReal && onTransitionAdd && <button type="button" onClick={() => { const [a, b] = stOne.split(">"); onTransitionAdd(a, b); }} className="ml-auto rounded-lg border border-violet-300 bg-violet-50 px-2 py-1 text-[12px] text-violet-800 hover:bg-violet-100"><Icon value="i:lock" size={12} /> {t("ทำเป็นเส้นทางจริง", "Make it a real route")}</button>}
+                {stOne && stReal && onTransitionDelete && <button type="button" onClick={() => delSt(stOne)} className="ml-auto rounded-lg border border-rose-200 px-2 py-1 text-[12px] text-rose-700 hover:bg-rose-50"><Icon value="i:trash" size={12} /> {t("ลบเส้นทาง…", "Delete route…")}</button>}
               </div>
-              {stOne && !onTransitionDelete && <div className="text-[11px] text-slate-400">{t("ลบเส้นทางจริงได้เฉพาะคนที่มีสิทธิ์ตั้งค่าสถานะงาน", "Only people who can set up work steps can delete real routes")}</div>}
+              {stOne && stReal && !onTransitionDelete && <div className="text-[11px] text-slate-400">{t("ลบเส้นทางจริงได้เฉพาะคนที่มีสิทธิ์ตั้งค่าสถานะงาน", "Only people who can set up work steps can delete real routes")}</div>}
             </>)}
             {boxOne && (
               <div className="flex flex-wrap gap-1">
