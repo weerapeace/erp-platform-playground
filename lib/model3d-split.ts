@@ -6,7 +6,7 @@
  *   ใช้ในเบราว์เซอร์เท่านั้น
  */
 import { loadFbxLoader, loadGltfLoader, type Three } from "@/lib/three-loader";
-import { writeGlb, type GlbImage, type GlbMaterial, type GlbMesh } from "@/lib/glb-writer";
+import { cleanExtras, mergeExtras, writeGlb, type GlbImage, type GlbMaterial, type GlbMesh } from "@/lib/glb-writer";
 import { M3D_TEX_MAX } from "@/lib/models3d";
 import { baseName, parseMtl, parseObj, type ObjMaterial } from "@/lib/obj-reader";
 
@@ -200,6 +200,7 @@ export async function pieceToGlb(T: Three, obj: Three, name: string): Promise<{ 
       name: m.name, color: [m.color?.r ?? 1, m.color?.g ?? 1, m.color?.b ?? 1, m.opacity ?? 1],
       metallic: m.metalness ?? 0, roughness: m.roughness ?? 1, alphaMode, alphaCutoff: m.alphaTest || undefined, doubleSided: m.side === T.DoubleSide,
       emissive: m.emissive ? [m.emissive.r, m.emissive.g, m.emissive.b] : undefined,
+      extras: cleanExtras(m.userData),
     };
     out.map = await texIndex(m.map, alphaMode !== "OPAQUE");
     out.normalMap = await texIndex(m.normalMap, false);
@@ -209,8 +210,16 @@ export async function pieceToGlb(T: Three, obj: Three, name: string): Promise<{ 
 
   const list: Three[] = [];
   obj.traverse((o: Three) => { if (o.isMesh && o.visible !== false && o.geometry?.attributes?.position) list.push(o); });
+  // ข้อมูลกำกับของชิ้น = รวม userData ของกลุ่มแม่ (ใต้ตัวโมเดล) ลงมาถึงชิ้นนี้ · ชื่อกลุ่มแม่เก็บใน _path (กลุ่มย่อยในไฟล์ไม่หาย)
+  const extrasOf = (o: Three) => {
+    const chain: Three[] = [];
+    for (let p = o; p && p !== obj; p = p.parent) chain.unshift(p);
+    const path = chain.slice(0, -1).map((p) => p.name).filter(Boolean).join("/");
+    return mergeExtras([...chain.map((p) => p.userData), path ? { _path: path } : null]);
+  };
   for (const o of list) {
     const g = o.geometry.clone();
+    const extras = extrasOf(o);
     g.applyMatrix4(new T.Matrix4().multiplyMatrices(toOrigin, o.matrixWorld));
     if (!g.attributes.normal) g.computeVertexNormals();
     const pos = floats(g.attributes.position, 3);
@@ -238,12 +247,12 @@ export async function pieceToGlb(T: Three, obj: Three, name: string): Promise<{ 
       }
       meshes.push({
         name: o.name || name, positions: pos, normals: nor, uvs: uv, colors: col, colorSize: col && g.attributes.color.itemSize === 4 ? 4 : 3,
-        indices: whole ? undefined : vcount < 65536 ? Uint16Array.from(idx) : Uint32Array.from(idx), material: mi,
+        indices: whole ? undefined : vcount < 65536 ? Uint16Array.from(idx) : Uint32Array.from(idx), material: mi, extras,
       });
     }
     g.dispose();
   }
-  return { bytes: writeGlb({ name, meshes, materials, images }), tris };
+  return { bytes: writeGlb({ name, meshes, materials, images, extras: cleanExtras(obj.userData) }), tris };
 }
 
 /** รูปตัวอย่างนิ่ง 320×320 (.webp · พื้นโปร่ง) — ใช้ตัววาดตัวเดียวทั้งชุด แล้วคืนค่าเมื่อเสร็จ */

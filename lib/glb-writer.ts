@@ -3,6 +3,8 @@
  *   ใช้ตอน "แยกไฟล์ชุดเป็นทีละโมเดล" + "ย่อรูปพื้นผิว" ในเบราว์เซอร์ (lib/model3d-split.ts) — ไม่มีส่วนที่ต้องใช้เบราว์เซอร์ เทสต์ได้
  *   รองรับ: ตำแหน่ง · ทิศผิว · พิกัดรูป · สีจุด · ดัชนี · วัสดุแบบ PBR (สี โลหะ ความหยาบ รูปสี รูปนูน สีเรืองแสง ความโปร่ง สองหน้า)
  *   ไม่รองรับ: แอนิเมชัน/กระดูก (ต้นไม้ หิน เฟอร์ฯ ไม่ใช้) — ตัดทิ้งตอนแยกชิ้น
+ *   ข้อมูลกำกับ (glTF "extras" · 2026-12-16 เจ้าของเลือก "ทำขั้นเล็ก"): ของทั้งโมเดล → โหนดบนสุด · ของแต่ละชิ้น → โหนดชิ้น · ของวัสดุ → วัสดุ
+ *     เก็บต่อในไฟล์เฉย ๆ (ยังไม่มีหน้าจอโชว์/ไม่ลงฐานข้อมูล) — ไฟล์ที่อัปจากนี้ไปไม่เสียข้อมูล วันหน้าค่อยทำหน้าอ่าน
  */
 export type GlbImage = { bytes: Uint8Array; mime: "image/png" | "image/jpeg" };
 export type GlbMaterial = {
@@ -16,6 +18,8 @@ export type GlbMaterial = {
   alphaMode: "OPAQUE" | "MASK" | "BLEND";
   alphaCutoff?: number;
   doubleSided: boolean;
+  /** ข้อมูลกำกับของวัสดุ (glTF extras) — ผ่าน cleanExtras แล้ว */
+  extras?: Record<string, unknown>;
 };
 export type GlbMesh = {
   name: string;
@@ -26,8 +30,43 @@ export type GlbMesh = {
   colorSize?: 3 | 4;
   indices?: Uint32Array | Uint16Array;
   material: number;
+  /** ข้อมูลกำกับของชิ้นนี้ (glTF extras บนโหนดชิ้น) — ผ่าน cleanExtras แล้ว */
+  extras?: Record<string, unknown>;
 };
-export type GlbInput = { name: string; meshes: GlbMesh[]; materials: GlbMaterial[]; images: GlbImage[] };
+export type GlbInput = { name: string; meshes: GlbMesh[]; materials: GlbMaterial[]; images: GlbImage[]; /** ข้อมูลกำกับของทั้งโมเดล (โหนดบนสุด) */ extras?: Record<string, unknown> };
+
+/** คีย์ที่โปรแกรมอ่านไฟล์ใส่เองใน userData (ไม่ใช่ข้อมูลของผู้ใช้) — ไม่เก็บ */
+const EXTRAS_SKIP = new Set(["gltfExtensions", "transformData", "targetNames"]);
+const EXTRAS_MAX_BYTES = 32 * 1024;
+/** ล้างข้อมูลกำกับให้เขียนลงไฟล์ได้ปลอดภัย: เหลือแค่ข้อความ/ตัวเลข/จริงเท็จ/รายการ/กลุ่ม (ลึกไม่เกิน 6 ชั้น · ข้อความยาวไม่เกิน 2,000 ตัว)
+ *  ตัดของโปรแกรม (วัตถุ 3D · ฟังก์ชัน) · ว่าง = undefined · ใหญ่เกิน 32 KB = ไม่เก็บ (กันไฟล์บวม) */
+export function cleanExtras(v: unknown): Record<string, unknown> | undefined {
+  const walk = (x: unknown, depth: number): unknown => {
+    if (x == null || typeof x === "boolean") return x ?? undefined;
+    if (typeof x === "number") return Number.isFinite(x) ? x : undefined;
+    if (typeof x === "string") return x.slice(0, 2000);
+    if (depth > 6 || typeof x !== "object") return undefined;
+    if (Array.isArray(x)) { const a = x.slice(0, 200).map((y) => walk(y, depth + 1)).filter((y) => y !== undefined); return a.length ? a : undefined; }
+    const proto = Object.getPrototypeOf(x);
+    if (proto !== Object.prototype && proto !== null) return undefined;   // วัตถุ 3D/รูป/บัฟเฟอร์ ฯลฯ
+    const o: Record<string, unknown> = {};
+    for (const [k, y] of Object.entries(x as Record<string, unknown>).slice(0, 200)) {
+      if (EXTRAS_SKIP.has(k)) continue;
+      const w = walk(y, depth + 1);
+      if (w !== undefined) o[k.slice(0, 100)] = w;
+    }
+    return Object.keys(o).length ? o : undefined;
+  };
+  const out = walk(v, 0);
+  if (!out || typeof out !== "object" || Array.isArray(out)) return undefined;
+  return new TextEncoder().encode(JSON.stringify(out)).byteLength > EXTRAS_MAX_BYTES ? undefined : (out as Record<string, unknown>);
+}
+/** รวมข้อมูลกำกับจากกลุ่มแม่ลงมาถึงชิ้น (ตัวล่างทับตัวบน) — กลุ่มย่อยในไฟล์ไม่หายตอนแยกชิ้น */
+export function mergeExtras(chain: unknown[]): Record<string, unknown> | undefined {
+  const o: Record<string, unknown> = {};
+  for (const x of chain) { const c = cleanExtras(x); if (c) Object.assign(o, c); }
+  return cleanExtras(o);
+}
 
 const FLOAT = 5126, U16 = 5123, U32 = 5125, ARRAY = 34962, ELEMENT = 34963;
 const pad4 = (n: number) => (n + 3) & ~3;
@@ -76,7 +115,8 @@ export function writeGlb(inp: GlbInput): Uint8Array {
     if (m.indices?.length) prim.indices = addAccessor(m.indices, 1, ELEMENT);
     if (m.material >= 0 && m.material < inp.materials.length) prim.material = m.material;
     meshes.push({ name: m.name, primitives: [prim] });
-    nodes.push({ name: m.name, mesh: meshes.length - 1 });
+    const ex = cleanExtras(m.extras);
+    nodes.push({ name: m.name, mesh: meshes.length - 1, ...(ex ? { extras: ex } : {}) });
     (nodes[0].children as number[]).push(nodes.length - 1);
   }
 
@@ -90,9 +130,13 @@ export function writeGlb(inp: GlbInput): Uint8Array {
     if (mt.emissive && mt.emissive.some((v) => v > 0)) o.emissiveFactor = mt.emissive.map((v) => clamp01(v));
     if (mt.alphaMode !== "OPAQUE") o.alphaMode = mt.alphaMode;
     if (mt.alphaMode === "MASK") o.alphaCutoff = mt.alphaCutoff ?? 0.5;
+    const ex = cleanExtras(mt.extras);
+    if (ex) o.extras = ex;
     return o;
   });
   if ((nodes[0].children as number[]).length === 0) delete nodes[0].children;
+  const rootEx = cleanExtras(inp.extras);
+  if (rootEx) nodes[0].extras = rootEx;
 
   const json: Record<string, unknown> = {
     asset: { version: "2.0", generator: "ERP model library" },
