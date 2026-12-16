@@ -288,11 +288,29 @@ export type RackLabelOpts = {
   /** QR (data-url) ต่อชั้นวาง — สแกนแล้วเปิดคลัง 3D ที่ชั้นวางนั้น */
   qr: Record<string, string>;
   printedAt: string;
+  /** ใบนับ (คลัง 3D ป๊อปชั้นวาง · 2026-12-16 ข้อเสนอ 7): ทุกช่องมีแถว · ไม่โชว์ยอดในระบบ (นับแบบไม่เห็นยอด) · ช่องเขียน "นับได้" · QR เปิดหน้านับ */
+  countSheet?: boolean;
 };
+/** ใบนับรายชั้นวาง: ช่องละแถว (มีของ = ชื่อของ + ช่องเขียนจำนวน · ว่าง = ช่องเขียนของที่เจอ) */
+function countSheetLevels(rack: RackLabelOpts["racks"][number]["rack"], lines: ReturnType<typeof rackLines>): string {
+  const binsPer = rack.bins * rack.units.length;
+  return Array.from({ length: rack.levels }, (_, i) => rack.levels - i).map((lv) => {
+    const rows = Array.from({ length: binsPer }, (_, k) => k + 1).map((b) => {
+      const ls = lines.filter((x) => x.level === lv && x.bin === b);
+      const bin = escapeHtml(holderBinLabel(rack, b).replace("ช.", "ช่อง "));
+      if (!ls.length) return `<tr><td class="b">${bin}</td><td class="c"></td><td class="empty">ว่าง — เจอของให้เขียนรหัส/ชื่อ</td><td class="w"></td></tr>`;
+      return ls.map((x, n) => `<tr><td class="b">${n ? "" : bin}</td><td class="c">${escapeHtml(x.line.code)}</td><td>${escapeHtml(x.line.name)}${x.kind === "box" ? ` <span class="bx">กล่อง ${escapeHtml(x.box.code)}</span>` : ""}</td><td class="w">${x.line.unit ? `<span class="u">${escapeHtml(x.line.unit)}</span>` : ""}</td></tr>`).join("");
+    }).join("");
+    return `<div class="lv"><div class="lvh">ระดับ ${lv}${lv === rack.levels ? " (บนสุด)" : lv === 1 ? " (ล่าง)" : ""}</div><table><tr class="hd"><td class="b">ช่อง</td><td class="c">รหัส</td><td>สินค้า</td><td class="w">นับได้</td></tr>${rows}</table></div>`;
+  }).join("");
+}
 /** ใบพิมพ์ป้ายติดชั้นวาง: 1 ชั้นวาง = 1 หน้า A4 · รหัสตัวใหญ่ + QR + ของแยกตามระดับ (บน→ล่าง) · ของในกล่องบอกรหัสกล่อง */
 export function buildRackLabels(o: RackLabelOpts): string {
   const page = ({ rack, where }: RackLabelOpts["racks"][number]) => {
     const lines = rackLines(rack.id, o.items, o.boxes);
+    if (o.countSheet) {
+      return `<section class="pg"><div class="top"><div><div class="sub">ใบนับสต๊อก</div><div class="code">${escapeHtml(rack.code)}</div><div class="sub">${escapeHtml(rack.title)} · ${escapeHtml(where)} · ${rack.levels} ระดับ × ${rack.bins * rack.units.length} ช่อง</div></div>${o.qr[rack.id] ? `<img class="qr" src="${o.qr[rack.id]}" alt="QR ${escapeHtml(rack.code)}"/>` : ""}</div>${countSheetLevels(rack, lines)}<div class="sign"><span>นับโดย ____________________</span><span>วันที่ ____ / ____ / ______</span><span>เวลา ______</span></div><div class="foot">พิมพ์ ${escapeHtml(o.printedAt)} · สแกน QR เพื่อเปิดหน้านับที่ชั้นวางนี้ แล้วกรอกผลตามใบนี้ · ใบนี้ไม่โชว์ยอดในระบบ (นับตามของจริง)</div></section>`;
+    }
     const levels = Array.from({ length: rack.levels }, (_, i) => rack.levels - i).map((lv) => {
       const ls = lines.filter((x) => x.level === lv);
       const rows = ls.map((x) => `<tr><td class="b">${escapeHtml(holderBinLabel(rack, x.bin).replace("ช.", "ช่อง "))}</td><td class="c">${escapeHtml(x.line.code)}</td><td>${escapeHtml(x.line.name)}${x.kind === "box" ? ` <span class="bx">กล่อง ${escapeHtml(x.box.code)}</span>` : ""}</td><td class="q">${(Math.round(x.line.qty * 1000) / 1000).toLocaleString("th-TH")}${x.line.unit ? " " + escapeHtml(x.line.unit) : ""}</td></tr>`).join("");
@@ -309,6 +327,8 @@ export function buildRackLabels(o: RackLabelOpts): string {
 table { width: 100%; border-collapse: collapse; font-size: 11.5px; } td { border-bottom: 0.4px solid #D3D1C7; padding: 1mm 1.5mm; vertical-align: top; }
 td.b { width: 22mm; white-space: nowrap; color: #5F5E5A; } td.c { width: 30mm; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; white-space: nowrap; } td.q { width: 24mm; text-align: right; font-weight: 600; white-space: nowrap; }
 .bx { font-size: 9.5px; color: #854F0B; background: #FAEEDA; border-radius: 1mm; padding: 0 1mm; } .empty { font-size: 11px; color: #888780; padding: 1mm 2mm; }
-.foot { font-size: 9.5px; color: #888780; margin-top: 3mm; }`;
-  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>ป้ายชั้นวาง ${o.racks.length} ตัว</title><style>${css}</style></head><body>${o.racks.map(page).join("")}</body></html>`;
+.foot { font-size: 9.5px; color: #888780; margin-top: 3mm; }
+td.w { width: 26mm; border-left: 0.4px solid #D3D1C7; text-align: right; } td.empty { color: #888780; font-size: 10.5px; } .u { font-size: 9.5px; color: #888780; }
+tr.hd td { font-size: 10px; color: #5F5E5A; border-bottom: 0.8px solid #888780; } .sign { display: flex; gap: 8mm; font-size: 12px; margin-top: 5mm; }`;
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${o.countSheet ? "ใบนับ" : "ป้ายชั้นวาง"} ${o.racks.length} ตัว<style>${css}</style></head><body>${o.racks.map(page).join("")}</body></html>`;
 }

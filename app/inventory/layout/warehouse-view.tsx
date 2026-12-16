@@ -56,6 +56,10 @@ import { tr } from "@/lib/lang";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
 import { ConfirmDialog } from "@/components/modal";
 import { CountCard, useCountOverlay } from "./count-panel";
+import { RackCountBar, RackCountModal, useRackCount } from "./rack-count-pop";
+import { rackTintOf } from "@/lib/rack-count-status";
+
+const RACK_TINT_KEY = "erp.wh3d.rackCountTint";
 import { WheelBar } from "./wheel-bar";
 
 const SNAP_KEY = "wh3d.snap";
@@ -463,13 +467,26 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   // ── นับสต๊อก (S2): ระบายสีช่องตามรอบนับ ──
   const countOv = useCountOverlay();
   const binIndex = useMemo(() => (data && building && floor ? floorBinIndex(pickTree(data), building, floor) : null), [data, building, floor]);
+  // ── นับสต๊อกต่อชั้นวาง (2026-12-16): โหมดดูของ = แตะชั้นวางแล้วป๊อป + สีสถานะนับตลอด (ไม่ต้องเลือกรอบ) + แถบสรุปชั้น ──
+  const rackCount = useRackCount(nav.level === "floor" && floor ? floor.id : null, !editable && nav.level === "floor" && !preview);
+  const [rackTintOn, setRackTintOnState] = useState(true);
+  useEffect(() => { try { if (window.localStorage.getItem(RACK_TINT_KEY) === "0") setRackTintOnState(false); } catch { /* ไม่เป็นไร */ } }, []);
+  const setRackTintOn = (v: boolean) => { setRackTintOnState(v); try { window.localStorage.setItem(RACK_TINT_KEY, v ? "1" : "0"); } catch { /* ไม่เป็นไร */ } };
+  const [rackPop, setRackPop] = useState<string | null>(null);
+  useEffect(() => { setRackPop(null); }, [floor?.id, editable]);
   const countTint = useMemo(() => {
-    if (!countOv.active || !binIndex) return null;
+    if (!binIndex) return null;
     const bins: Record<string, "ok" | "diff" | "busy"> = {};
     let counted = 0;
-    for (const [code, b] of binIndex) { const st = countOv.status.get(code); if (st) { bins[`${b.holder.id}:${b.level}:${b.bin}`] = st; counted++; } }
-    return { bins, pendingOnly: countOv.pendingOnly, counted, total: binIndex.size };
-  }, [countOv.active, countOv.status, countOv.pendingOnly, binIndex]);
+    if (countOv.active) {
+      for (const [code, b] of binIndex) { const st = countOv.status.get(code); if (st) { bins[`${b.holder.id}:${b.level}:${b.bin}`] = st; counted++; } }
+      return { bins, pendingOnly: countOv.pendingOnly, counted, total: binIndex.size };
+    }
+    // ไม่ได้เลือกรอบ: ระบายทั้งชั้นวางตามสถานะชั้นวาง (เขียว = นับเสร็จ · ส้ม = ต่างมาก · ฟ้า = กำลังนับ · เทา = ยังไม่นับ)
+    if (editable || !rackTintOn || !rackCount.list.length) return null;
+    for (const [, b] of binIndex) { const info = rackCount.map.get(b.holder.id); const st = info ? rackTintOf(info) : null; if (st) bins[`${b.holder.id}:${b.level}:${b.bin}`] = st; }
+    return { bins, pendingOnly: false, counted: 0, total: binIndex.size };
+  }, [countOv.active, countOv.status, countOv.pendingOnly, binIndex, editable, rackTintOn, rackCount.list, rackCount.map]);
 
   // โมเดล .glb ที่วางในผัง (คลังโมเดลของแอปจัดร้าน) → ลิงก์ไฟล์ · ไม่มีสิทธิ์ไฟล์หมวดนี้ = null (เห็นกล่องตัวแทน)
   const modelRefs = useMemo(() => (data?.items ?? []).filter((x) => x.kind === "model" && x.ref && (!floor || x.floor_id === floor.id)).map((x) => x.ref as string), [data?.items, floor]);
@@ -976,6 +993,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       }
       const g = groupIds(k.id);
       if (g) { setSel(null); setMulti(g); return; }   // แตะชิ้นในกลุ่ม = เลือกทั้งกลุ่ม
+      // ตู้/ล็อกเกอร์ที่เก็บของได้ (โหมดดูของ · ไม่รวมชั้นเลื่อน ที่แตะเพื่อเลื่อนเปิด) = ป๊อปสถานะนับเหมือนชั้นวาง
+      if (!editable && it && it.kind !== "mobile_shelf" && ITEM_DEF[it.kind]?.storage && !(sel?.kind === "item" && sel.id === k.id)) setRackPop(k.id);
       // กล่องอะไหล่ (โหมดดูของ): แตะกล่อง = เลือกช่องนั้นเลย (เหมือนช่องบนชั้นวาง)
       setMulti([]); setSel(!editable && k.level && k.bin ? { kind: "item", id: k.id, level: k.level, bin: k.bin } : { kind: "item", id: k.id });
       return;
@@ -1000,6 +1019,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         return;
       }
       setMulti([]);
+      // ดูของ: แตะชั้นวางตัวใหม่ = ป๊อปสถานะนับ (แตะช่องอื่นในชั้นวางเดิม = เลือกช่องตามเดิม ไม่ป๊อปซ้ำ)
+      if (k.kind === "rack" && !editable && !(sel?.kind === "rack" && sel.id === k.id)) setRackPop(k.id);
       if (k.kind === "rack") setSel({ kind: "rack", id: k.id, level: editable ? undefined : k.level, bin: editable ? undefined : k.bin });
       else setSel({ kind: "zone", id: k.id });
     }
@@ -2855,6 +2876,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                 )}
               </div>
 
+              {!editable && nav.level === "floor" && floor && !preview && <RackCountBar api={rackCount} tintOn={rackTintOn} onTint={setRackTintOn} />}
               {draft && editable && nav.level === "floor" && (
                 <DraftBar draft={draft} drafts={drafts} summary={draftCmp ? draftSummary(draftCmp) : ""} changed={draftHasChanges(draftCmp)}
                   compareOn={compareOn} busy={draftBusy} onCompare={setCompareOn} onSwitch={(id) => void openDraft(id)} onNew={() => void newDraft()} onDuplicate={() => void newDraft(draft.id)}
@@ -2986,6 +3008,13 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                 <ConfirmDialog open title={confirmAsk.title} message={confirmAsk.message} confirmText={confirmAsk.confirmText} cancelText="ยกเลิก"
                   onClose={() => { confirmAsk.resolve(false); setConfirmAsk(null); }} onConfirm={() => { confirmAsk.resolve(true); setConfirmAsk(null); }} />
               )}
+              {(() => {
+                const h = rackPop && tree ? holderOf(tree, rackPop) : null;
+                const z = h?.warehouse_id ? data.stockZones.find((x) => x.id === h.warehouse_id) : null;
+                return <RackCountModal open={!!h && !editable} onClose={() => setRackPop(null)} holder={h} info={h ? rackCount.map.get(h.id) ?? null : null}
+                  prefix={building && floor ? `${building.code}-${floor.name}-` : ""} where={building && floor ? `${building.name} ${tr("ชั้น", "floor")} ${floor.name}` : ""}
+                  zoneName={z ? `${tr("โซน", "Zone")} ${z.code.replace(/^WH-/, "")}` : null} api={rackCount} onShowContents={() => { /* ชั้นวางเลือกอยู่แล้ว → แผงของในชั้นวางเปิดตาม */ }} />;
+              })()}
               {floor && building && floorList && (
                 <FloorContentsModal open={floorList} onClose={() => setFloorList(false)} tree={tree} items={data.binItems ?? []} boxes={data.boxes ?? []} building={building} floor={floor} onGo={goFloorRow} />
               )}
