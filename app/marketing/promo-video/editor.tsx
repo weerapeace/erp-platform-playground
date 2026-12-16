@@ -44,7 +44,7 @@ import { ErpPriceBox, FestivalSection, HeadlineAI, MotionSection, MusicRow, erpP
 import { ItemModal, cutoutItem } from "./item-modal";
 import { WholeModelModal } from "./whole-model-modal";
 import { AiDraftModal, type AppliedDraft } from "./ai-draft-modal";
-import type { FxSlot, MotionCat, PromoSceneFx } from "@/lib/promo-video/motion-catalog";
+import { motionPreset, type FxSlot, type MotionCat, type PromoSceneFx } from "@/lib/promo-video/motion-catalog";
 import { MotionLibraryModal } from "./motion-library-modal";
 import { CheckModal, type PromoCheck } from "./check-panel";
 import { BatchModal } from "./batch-modal";
@@ -187,12 +187,41 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const setScenes = (next: PromoSceneData[]) => change({ scenes: next, template_key: next[0]?.template_key ?? p.template_key });
   const patchScene = (i: number, patch: Partial<PromoSceneData>) => setScenes(sceneData.map((s, k) => (k === i ? { ...s, ...patch } : s)));
   /** ใส่/เอาออกท่าของช่องหนึ่งในฉาก i (key null = เอาออก · ของตกแต่ง = สลับมี/ไม่มี) */
-  const setSceneSlot = (i: number, slot: FxSlot, key: string | null) => {
-    const sd = sceneData[i]; if (!sd) return;
-    if (slot === "motion") { patchScene(i, { motion: key && key !== "pop" ? key : null }); return; }
+  /** ฉาก sd หลังใส่/เอาออกท่าของช่องหนึ่ง (ของตกแต่ง: toggle = สลับมี/ไม่มี · ไม่ toggle = ใส่ถ้ายังไม่มี) */
+  const withSlot = (sd: PromoSceneData, slot: FxSlot, key: string | null, toggle = true): PromoSceneData => {
+    if (slot === "motion") return { ...sd, motion: key && key !== "pop" ? key : null };
     const fx: PromoSceneFx = { ...(sd.fx ?? {}) };
-    if (slot === "deco") { const cur = fx.deco ?? []; const next = key ? (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key].slice(0, 7)) : []; if (next.length) fx.deco = next; else delete fx.deco; }
+    if (slot === "deco") { const cur = fx.deco ?? []; const next = key ? (cur.includes(key) ? (toggle ? cur.filter((k) => k !== key) : cur) : [...cur, key].slice(0, 7)) : []; if (next.length) fx.deco = next; else delete fx.deco; }
     else if (key) fx[slot] = key; else delete fx[slot];
+    return { ...sd, fx: Object.keys(fx).length ? fx : undefined };
+  };
+  const setSceneSlot = (i: number, slot: FxSlot, key: string | null) => { const sd = sceneData[i]; if (sd) patchScene(i, withSlot(sd, slot, key)); };
+  /** ใช้ท่ากับทุกฉาก (ข้อเสนอข้อ 2) · ท่าเข้าข้ามเทมเพลตที่ใช้ท่าของตัวเอง · รอยต่อข้ามฉากแรก · ย้อนกลับได้ */
+  const setSlotAll = (slot: FxSlot, key: string, label: string) => {
+    const before = sceneData, selBefore = cur;
+    setScenes(sceneData.map((sd, i) => {
+      if (slot === "motion" && !engineUsesMotion(tplOf(sd.template_key)?.engine ?? "pop")) return sd;
+      if (slot === "transition" && i === 0) return sd;
+      return withSlot(sd, slot, key, false);
+    }));
+    undoScenes(t(`ใช้ท่า “${label}” กับทุกฉากแล้ว`, `Applied “${label}” to every scene`), before, selBefore);
+  };
+  /** ชุดท่าสำเร็จรูป (ข้อเสนอข้อ 1) — แทนท่าเดิมทุกฉาก · ย้อนกลับได้ */
+  const applyPreset = (key: string) => {
+    const pr = motionPreset(key); if (!pr) return;
+    const before = sceneData, selBefore = cur;
+    setScenes(sceneData.map((sd, i) => {
+      const fx: PromoSceneFx = { ...pr.fx, ...(pr.fx.deco ? { deco: [...pr.fx.deco] } : {}) };
+      if (i === 0) delete fx.transition;
+      return { ...sd, motion: engineUsesMotion(tplOf(sd.template_key)?.engine ?? "pop") && pr.motion !== "pop" ? pr.motion : null, fx };
+    }));
+    undoScenes(t(`ใส่ชุดท่า “${pr.name}” ทุกฉากแล้ว`, `Applied the “${pr.name_en}” style to every scene`), before, selBefore);
+  };
+  /** คำบนป้าย/ริบบิ้นของฉากนี้ (ข้อเสนอข้อ 3) */
+  const setBadge = (i: number, text: string) => {
+    const sd = sceneData[i]; if (!sd) return;
+    const fx: PromoSceneFx = { ...(sd.fx ?? {}) };
+    if (text.trim()) fx.badge = text.slice(0, 12); else delete fx.badge;
     patchScene(i, { fx: Object.keys(fx).length ? fx : undefined });
   };
   const undoScenes = (msg: string, before: PromoSceneData[], selBefore: number) => toast.undo(msg, () => { setScenes(before); setSel(selBefore); });
@@ -603,7 +632,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         </div>
       )}
       {curData && <MotionSection value={curData} engine={curScene?.engine ?? "pop"} custom={motions} canEdit={canEdit}
-        onOpen={(c) => { setLibCat(c); setLibOpen(true); }} onClear={(slot, k) => setSceneSlot(cur, slot, slot === "deco" ? k : null)} />}
+        onOpen={(c) => { setLibCat(c); setLibOpen(true); }} onClear={(slot, k) => setSceneSlot(cur, slot, slot === "deco" ? k : null)}
+        onPreset={applyPreset} onBadge={(v) => setBadge(cur, v)} />}
       <div className={`${card} space-y-2 p-3`}>
         <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t("ข้อความ (ทุกฉาก)", "Text (all scenes)")}</div>
         {field("title", t("หัวข้อ", "Headline"), t("ลดแรง 12.12", "12.12 big sale"))}
@@ -655,7 +685,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     <AiDraftModal open={aiOpen} onClose={() => setAiOpen(false)} brands={brands} defaultBrandId={brandId} initialPrompt={aiPrompt} onApply={applyDraft} />
     <MotionLibraryModal open={libOpen} onClose={() => setLibOpen(false)} items={scenes[cur]?.items ?? []} font={font} aspect={p.aspect} canEdit={canEdit} onChanged={setMotions}
       startCat={libCat} value={curData ?? undefined} texts={scenes[cur]?.texts} options={scenes[cur]?.options}
-      onApply={(d, key) => setSceneSlot(cur, d.slot, key)} />
+      onApply={(d, key) => setSceneSlot(cur, d.slot, key)}
+      onApplyAll={sceneData.length > 1 ? (d, key, label) => setSlotAll(d.slot, key, label) : undefined} />
     <CheckModal open={checkOpen} onClose={() => setCheckOpen(false)} checks={checks} scenes={scenes} aspect={p.aspect} texts={p.texts} aiItems={aiItems} brandId={brandId} />
     {historyOpen && <RecordHistoryDrawer target={{ entityType: "erp_promo_video_projects", entityId: p.id, title: p.name }} onClose={() => setHistoryOpen(false)} />}
     {batchOpen && <BatchModal open onClose={() => setBatchOpen(false)} project={p} templates={templates} font={font} motions={motionMap} sizes={p.options.sizes ?? [p.aspect]} albumId={p.album_id} albumName={albumName} />}

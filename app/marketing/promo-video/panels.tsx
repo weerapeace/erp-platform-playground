@@ -13,7 +13,7 @@ import { Icon } from "@/components/icon";
 import { getSkuPrices, getSkuStock, aiPromoCaption, uploadPromoFile, type SkuLive } from "@/lib/promo-video/client";
 import { detectBeats, loadMusic, prepareMusicFile } from "@/lib/promo-video/media";
 import { FESTIVALS, nextFestival } from "@/lib/promo-video/motions";
-import { motionDef, type FxSlot, type MotionCat } from "@/lib/promo-video/motion-catalog";
+import { MOTION_PRESETS, motionDef, type FxSlot, type MotionCat } from "@/lib/promo-video/motion-catalog";
 import type { SceneMotionValue } from "./motion-library-modal";
 import { engineUsesMotion } from "@/lib/promo-video/template-engines";
 import type { PromoItem, PromoMotion, PromoMusic, PromoTexts } from "@/lib/promo-video/types";
@@ -92,10 +92,12 @@ export function ErpPriceBox({ live, items, texts, canEdit, onApply }: {
 }
 
 /* ───────── ท่าโผล่ของสินค้า (ระยะ 6) — แผงขวา "ท่าเข้า" ตามบอร์ด ───────── */
-export function MotionSection({ value, engine, custom, canEdit, onOpen, onClear }: {
+export function MotionSection({ value, engine, custom, canEdit, onOpen, onClear, onPreset, onBadge }: {
   value: SceneMotionValue; engine: string; custom: PromoMotion[]; canEdit: boolean;
   /** เปิดคลังท่าที่หมวดนี้ */ onOpen: (cat: MotionCat) => void;
   /** เอาท่าของช่องนี้ออก (ท่าเข้า = กลับเป็นป๊อปเด้ง · ของตกแต่ง = เอาชิ้นนี้ออก) */ onClear: (slot: FxSlot, key: string) => void;
+  /** ใส่ชุดท่าสำเร็จรูปทุกฉาก */ onPreset?: (key: string) => void;
+  /** คำบนป้าย/ริบบิ้นของฉากนี้ */ onBadge?: (text: string) => void;
 }) {
   const t = useT();
   const usable = engineUsesMotion(engine);
@@ -120,6 +122,17 @@ export function MotionSection({ value, engine, custom, canEdit, onOpen, onClear 
         <div className="flex-1 text-[13px] font-semibold text-[var(--ui-text)]">{t("ท่าเคลื่อนไหวของฉากนี้", "This scene's motion")}</div>
         <button className={btnSm} onClick={() => onOpen("in")}><Icon name="layout-grid" /> {t("คลังท่า", "Motion library")}</button>
       </div>
+      {onPreset && canEdit && (
+        <div className="space-y-1">
+          <div className="text-[11.5px] text-[var(--ui-text-3)]">{t("ชุดท่าสำเร็จรูป — กดเดียวใส่ครบทุกฉาก (ย้อนกลับได้)", "Ready-made styles — one tap fills every scene (undo-able)")}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {MOTION_PRESETS.map((pr) => (
+              <button key={pr.key} title={t(pr.desc, pr.desc_en)} onClick={() => onPreset(pr.key)}
+                className="rounded-full border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2.5 py-1 text-[12px] text-[var(--ui-text)] hover:border-[var(--ui-accent)] hover:bg-[var(--ui-accent-soft)]">{t(pr.name, pr.name_en)}</button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="divide-y divide-[var(--ui-border-soft)]">
         {rows.map((r) => {
           const off = r.slot === "motion" && !usable;
@@ -141,6 +154,15 @@ export function MotionSection({ value, engine, custom, canEdit, onOpen, onClear 
           );
         })}
       </div>
+      {onBadge && (value.fx?.deco ?? []).some((k) => { const b = k.startsWith("c:") ? custom.find((m) => `c:${m.id}` === k)?.base : k; return b === "dc_badge" || b === "dc_ribbon"; }) && (
+        <label className="flex items-center gap-2 text-[12px] text-[var(--ui-text-3)]">
+          <span className="w-[86px] shrink-0">{t("คำบนป้าย", "Badge text")}</span>
+          <input defaultValue={value.fx?.badge ?? ""} key={value.fx?.badge ?? ""} disabled={!canEdit} maxLength={12} placeholder="SALE"
+            onBlur={(e) => { if (e.target.value !== (value.fx?.badge ?? "")) onBadge(e.target.value); }}
+            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+            className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-2 text-[12.5px] text-[var(--ui-text)]" />
+        </label>
+      )}
     </div>
   );
 }

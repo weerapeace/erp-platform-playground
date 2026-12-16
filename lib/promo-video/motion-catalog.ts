@@ -132,3 +132,25 @@ export function cleanSceneFx(x: unknown, allowCustom = true): PromoSceneFx | und
   if (typeof o.badge === "string" && o.badge.trim()) out.badge = o.badge.trim().slice(0, 12);
   return Object.keys(out).length ? out : undefined;
 }
+
+/* ───────── ชุดท่าสำเร็จรูป (2026-12-16 · ข้อเสนอข้อ 1) ─────────
+ *  กดเดียวใส่ท่าครบทุกหมวดในทุกฉาก · ท่าเข้าใส่เฉพาะเทมเพลตที่รับท่าเข้า · รอยต่อไม่ใส่ฉากแรก
+ *  เพิ่มชุดใหม่ = เพิ่มแถวที่นี่ (key ทุกตัวต้องอยู่ใน MOTION_CATALOG — เทสต์ตรวจให้) */
+export type MotionPreset = { key: string; name: string; name_en: string; desc: string; desc_en: string; fits: MotionFit[]; motion: string; fx: PromoSceneFx };
+export const MOTION_PRESETS: MotionPreset[] = [
+  { key: "sale_hot", name: "ลดราคาแรง", name_en: "Hot sale", desc: "เด้งแรง ตัวเลขวิ่ง ปั๊มตรา คอนเฟตติ", desc_en: "Punchy pops, counting price, stamp, confetti", fits: ["sale", "energetic"],
+    motion: "zoom", fx: { title: "tx_shake", price: "pr_count", transition: "tr_flash", camera: "cam_beat", loop: "loop_pulse", deco: ["dc_badge", "dc_confetti"], badge: "SALE" } },
+  { key: "sale_clean", name: "ลดราคาเรียบ", name_en: "Clean sale", desc: "ขีดฆ่าราคาเดิม เส้นใต้หัวข้อ ผลักเลื่อน", desc_en: "Strike old price, underline, push", fits: ["sale", "minimal"],
+    motion: "rise", fx: { title: "tx_under", price: "pr_strike", transition: "tr_push", deco: ["dc_circle"] } },
+  { key: "luxury", name: "หรูเรียบ", name_en: "Luxury", desc: "เบลอเข้า ซูมช้า โบเก้ แสงวิ้ง จางดำ", desc_en: "Blur in, slow zoom, bokeh, shine, dip to black", fits: ["luxury"],
+    motion: "blur", fx: { out: "out_fade", loop: "loop_shine", title: "tx_type", transition: "tr_black", camera: "cam_ken", bg: "bg_bokeh", deco: ["dc_sparkle"] } },
+  { key: "cute", name: "น่ารักสดใส", name_en: "Cute & bright", desc: "เยลลี่ ตัวอักษรตก ลายจุด ประกายดาว", desc_en: "Jelly, letter drop, dots, sparkles", fits: ["cute"],
+    motion: "jelly", fx: { loop: "loop_wiggle", title: "tx_letter", transition: "tr_iris", bg: "bg_pattern", deco: ["dc_sparkle"] } },
+  { key: "festival", name: "เทศกาลฉลอง", name_en: "Festive", desc: "พลิกการ์ด ม่านเลื่อน ริบบิ้นมุม คอนเฟตติ", desc_en: "Card flip, curtain, corner ribbon, confetti", fits: ["festival"],
+    motion: "flip", fx: { title: "tx_word", price: "pr_stamp", transition: "tr_curtain", bg: "bg_hue", deco: ["dc_ribbon", "dc_confetti"], badge: "12.12" } },
+  { key: "minimal", name: "มินิมอล", name_en: "Minimal", desc: "ท่าน้อย จางเข้า-ออก ตัดตรง", desc_en: "Few moves: fade in/out, straight cuts", fits: ["minimal"],
+    motion: "fade", fx: { out: "out_fade", transition: "tr_cut" } },
+  { key: "energetic", name: "สนุกเร็ว", name_en: "Fast & fun", desc: "พุ่งจากไกล ปัดเร็ว กล้องสั่น เส้นวิ่งรอบกรอบ", desc_en: "Fly in, whip pans, shake, running border", fits: ["energetic"],
+    motion: "farfly", fx: { out: "out_zoom", title: "tx_word", transition: "tr_whip", camera: "cam_shake", deco: ["dc_border", "dc_arrow"] } },
+];
+export const motionPreset = (key: string | null | undefined) => MOTION_PRESETS.find((p) => p.key === key) ?? null;

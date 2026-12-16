@@ -41,11 +41,13 @@ export function slotValues(v: SceneMotionValue, d: MotionDef | null): string[] {
   const x = v.fx?.[d.slot]; return x ? [x] : [];
 }
 
-export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit, onChanged, startCat = "in", value, texts, options, onApply }: {
+export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit, onChanged, startCat = "in", value, texts, options, onApply, onApplyAll }: {
   open: boolean; onClose: () => void; items: SceneItem[]; font: string; aspect: PromoAspect; canEdit: boolean; onChanged: (list: PromoMotion[]) => void;
   startCat?: MotionCat; value?: SceneMotionValue; texts?: PromoTexts; options?: PromoOptions;
   /** ใส่/เอาออกท่าในฉากปัจจุบัน · key = null = เอาออก (ท่าเข้า = กลับเป็นป๊อปเด้ง) · ของตกแต่ง: ส่ง key ที่มีอยู่ = สลับเอาออก */
   onApply?: (d: MotionDef, key: string | null) => void;
+  /** ใช้ท่ากับทุกฉาก (ไม่ใส่ = งานมีฉากเดียว) · label = ชื่อท่าไว้แจ้งผล */
+  onApplyAll?: (d: MotionDef, key: string, label: string) => void;
 }) {
   const t = useT();
   const toast = useToast();
@@ -55,6 +57,8 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
   const [cat, setCat] = useState<MotionCat>(startCat);
   const [sel, setSel] = useState<Sel>(fromBase("pop"));
   const [busy, setBusy] = useState(false);
+  /** การ์ดที่ชี้เมาส์/แตะอยู่ → เล่นตัวอย่างเล็กในการ์ด (ข้อเสนอข้อ 5) */
+  const [hover, setHover] = useState<{ base: string; params: Params } | null>(null);
   const reload = async () => { const l = await listPromoMotions(); setList(l); onChanged(l); return l; };
   useEffect(() => {
     if (!open) return;
@@ -66,13 +70,14 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
   }, [open, startCat]);
 
   const def = motionDef(sel.base);
-  const custom = useMemo(() => ({ x: { base: sel.base, params: sel.params } }), [sel.base, sel.params]);
   /** ตัวอย่างขยับตามหมวด (ใช้สินค้า/ข้อความจริงของฉาก) */
-  const scenes: PromoScene[] = useMemo(() => {
+  const previewOf = (baseKey: string, params: Params): PromoScene[] => {
+    const custom = { x: { base: baseKey, params } };
+    const pd = motionDef(baseKey);
     const its = items.slice(0, 3);
     const title = texts?.title || t("ลดแรง 12.12", "12.12 big sale"), price = texts?.price || "฿990", old_price = texts?.old_price || "฿1,290";
     const base: PromoScene = { engine: "pop", items: its, texts: {}, options: { ...(options ?? {}), layout: undefined, festival: null }, font, duration: 2.6 };
-    const slot = def?.slot ?? "motion";
+    const slot = pd?.slot ?? "motion";
     const r = slot === "motion" ? null : resolveFx("c:x", slot, custom);
     const fx = (patch: Partial<ResolvedFx>): ResolvedFx => ({ ...NO_FX, ...patch });
     switch (slot) {
@@ -90,7 +95,11 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
       case "deco": return [{ ...base, texts: { price }, duration: 3, fx: fx({ deco: r ? [r] : [] }) }];
       default: return [base];
     }
-  }, [items, font, def?.slot, custom, texts?.title, texts?.price, texts?.old_price, options, t]);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const scenes = useMemo(() => previewOf(sel.base, sel.params), [items, font, sel.base, sel.params, texts?.title, texts?.price, texts?.old_price, options, t]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const hoverScenes = useMemo(() => (hover ? previewOf(hover.base, hover.params) : null), [hover, items, font, options]);
 
   const tabs = MOTION_CATS.map((c) => ({ key: c.key, label: t(c.name, c.name_en), count: MOTION_CATALOG.filter((d) => d.cat === c.key).length + list.filter((m) => motionDef(m.base)?.cat === c.key).length }));
   const needle = q.trim().toLowerCase();
@@ -99,13 +108,14 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
   const inScene = (k: string) => (value ? slotValues(value, motionDef(baseOfKey(k))).includes(k) : false);
   const cards = [
     ...MOTION_CATALOG.filter((d) => (needle || d.cat === cat) && match(`${d.name} ${d.name_en} ${d.desc} ${d.desc_en}`)).map((d) => ({
-      k: d.key, th: d.name, en: d.name_en, desc: t(d.desc, d.desc_en), fits: d.fits, mine: false, isNew: !!d.isNew,
+      k: d.key, th: d.name, en: d.name_en, desc: t(d.desc, d.desc_en), fits: d.fits, mine: false, isNew: !!d.isNew, base: d.key, params: DEF,
       pick: () => { setSel(fromBase(d.key)); if (needle) setCat(d.cat); },
     })),
     ...list.filter((m) => (needle || motionDef(m.base)?.cat === cat) && match(`${m.name} ${m.name_en ?? ""}`)).map((m) => {
       const bd = motionDef(m.base);
       return {
         k: `c:${m.id}`, th: m.name, en: m.name_en || "", desc: bd ? t(`ปรับจาก ${bd.name}`, `From ${bd.name_en}`) : "", fits: bd?.fits ?? [], mine: true, isNew: false,
+        base: m.base, params: { speed: m.params.speed ?? 1, overshoot: m.params.overshoot ?? 1, dir: m.params.dir ?? "up" } as Params,
         pick: () => { setSel({ id: m.id, base: m.base, name: m.name, name_en: m.name_en ?? "", params: { speed: m.params.speed ?? 1, overshoot: m.params.overshoot ?? 1, dir: m.params.dir ?? "up" } }); if (bd) setCat(bd.cat); },
       };
     }),
@@ -141,7 +151,7 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
     } catch (e) { toast.error((e as Error).message); }
   };
   /** ใช้กับฉากนี้ · ปรับค่าแล้วแต่ยังไม่บันทึก → บันทึกเป็นท่าของฉันก่อน (ค่าที่ปรับจะได้ไม่หาย) */
-  const apply = async () => {
+  const apply = async (all = false) => {
     if (!onApply || !def) return;
     let key = selKey;
     if (!sel.id && !isDefault(sel.params)) {
@@ -150,7 +160,8 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
       catch (e) { toast.error(t("บันทึกไม่สำเร็จ", "Couldn't save"), { details: (e as Error).message }); return; }
       finally { setBusy(false); }
     }
-    onApply(def, key);
+    if (all && onApplyAll) onApplyAll(def, key, sel.id ? sel.name : t(def.name, def.name_en));
+    else onApply(def, key);
   };
   const used = inScene(selKey);
   const slider = (k: "speed" | "overshoot", label: string, min: number, max: number) => (
@@ -180,7 +191,7 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
             {cards.map((c) => {
               const u = inScene(c.k);
               return (
-                <button key={c.k} onClick={c.pick} className={`relative flex flex-col gap-0.5 rounded-xl border bg-[var(--ui-panel)] p-2.5 text-left ${c.k === selKey ? "border-2 border-[var(--ui-ai-fill)]" : "border-[var(--ui-raised)] hover:border-[var(--ui-border-strong)]"}`}>
+                <button key={c.k} onClick={c.pick} onPointerEnter={() => setHover({ base: c.base, params: c.params })} onPointerLeave={() => setHover(null)} className={`relative flex flex-col gap-0.5 rounded-xl border bg-[var(--ui-panel)] p-2.5 text-left ${c.k === selKey ? "border-2 border-[var(--ui-ai-fill)]" : "border-[var(--ui-raised)] hover:border-[var(--ui-border-strong)]"}`}>
                   <span className="pr-10 text-[13px] font-semibold">{t(c.th, c.en || c.th)}</span>
                   {c.en && <span className="text-[11.5px] text-[var(--ui-text-3)]">{t(c.en, c.th)}</span>}
                   {c.desc && <span className="line-clamp-2 text-[11.5px] leading-snug text-[var(--ui-text-2)]">{c.desc}</span>}
@@ -190,6 +201,9 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
                   </span>
                   {u && <span className="absolute right-2 top-2 rounded-md bg-[var(--ui-accent-soft)] px-1.5 py-0.5 text-[10.5px] text-[var(--ui-accent-text)]">{t("ใช้อยู่", "In use")}</span>}
                   {!u && c.isNew && <span className="absolute right-2 top-2 rounded-md bg-[var(--ui-info-bg)] px-1.5 py-0.5 text-[10.5px] text-[var(--ui-info-text)]">{t("ใหม่", "New")}</span>}
+                  {hoverScenes && hover?.base === c.base && hover.params === c.params && (
+                    <span className="pointer-events-none absolute bottom-2 right-2 overflow-hidden rounded-md bg-[#1F1D24] shadow-md"><PromoStage scenes={hoverScenes} aspect="1:1" width={64} quality={0.35} /></span>
+                  )}
                 </button>
               );
             })}
@@ -219,6 +233,7 @@ export function MotionLibraryModal({ open, onClose, items, font, aspect, canEdit
           {onApply && canEdit && def && (
             <div className="flex flex-col gap-1.5">
               {!used && <button className={btnMain} disabled={busy} onClick={() => void apply()}><Icon name="check" /> {def.slot === "deco" ? t("เพิ่มในฉากนี้", "Add to this scene") : t("ใช้กับฉากนี้", "Use in this scene")}</button>}
+              {onApplyAll && <button className={btnLine} disabled={busy} onClick={() => void apply(true)}>{t("ใช้กับทุกฉาก", "Use in every scene")}</button>}
               {used && <div className="rounded-lg bg-[var(--ui-accent-soft)] px-2.5 py-2 text-[12px] text-[var(--ui-accent-text)]">{t("ฉากนี้ใช้ท่านี้อยู่", "This scene uses this motion")}</div>}
               {used && !(def.slot === "motion" && selKey === "pop") && <button className={btnLine} onClick={() => onApply(def, def.slot === "deco" ? selKey : null)}>{def.slot === "motion" ? t("กลับเป็นป๊อปเด้ง", "Back to Pop") : t("เอาออกจากฉากนี้", "Remove from this scene")}</button>}
               {def.slot === "motion" && <div className="text-[11.5px] text-[var(--ui-muted)]">{t("ท่าเข้าใช้กับ ป๊อป · แกะกล่อง · ราคาเด้ง · สินค้าลอย · ฉากแคมเปญ · หมวดอื่นใช้ได้ทุกเทมเพลต", "Entrance works with Pop, Unbox, Price drop, Hero and campaign scenes · other categories work with every template")}</div>}
