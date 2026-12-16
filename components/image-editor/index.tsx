@@ -41,7 +41,8 @@ import {
 } from "@/lib/image-editor";
 import { bakeSvgFilter, canvasToBlob } from "./bake";
 import { lamaAvailable, lamaFill } from "@/lib/lama-eraser";
-import { onnxAvailable } from "@/lib/onnx-run";   // ลงทะเบียนวิธีเติม AI LaMa
+import { onnxAvailable } from "@/lib/onnx-run";
+import { maxUpscale, upscaleAvailable, type UpscaleFactor } from "@/lib/ai-upscale";   // ลงทะเบียนวิธีเติม AI LaMa
 import { FreeCropBox } from "./free-crop-box";
 
 export type ImageEditorOutType = "image/jpeg" | "image/png" | "image/webp";
@@ -256,7 +257,10 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     if (x !== "hand") setToolState(x);
     setCursor(null); stroke.current = null; line.current = null; box.current = null; lasso.current = null;
   }, [ws]);
-  useEffect(() => { if (open) ws.setHand(!simple); }, [open, src]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) ws.setHand(!simple); }, [open, src]);
+  // ขยายด้วย AI (ข้อ 8) — ไม่จำข้ามรูป (กันลืมเปิดไว้แล้วบันทึกช้าทุกครั้ง)
+  const [up, setUp] = useState<UpscaleFactor>(1);
+  useEffect(() => { if (open) setUp(1); }, [open, src]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // พื้นที่เลือกผูกกับรูปที่แปลงแล้ว → แปลง/ครอปใหม่ = ล้างที่เลือก
   useEffect(() => { setSel((s) => (s && s.lk !== lk ? null : s)); }, [lk]);
@@ -824,6 +828,17 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
         try { img = await bakeSvgFilter(img, f.defs, f.filter); }
         catch { throw new Error(t("เบราว์เซอร์นี้อบสีลงไฟล์ไม่ได้ ลองใช้ Chrome", "This browser can't bake colors into the file. Try Chrome.")); }
       }
+      // ขยายด้วย AI (ข้อ 8): เติมสีพื้นก่อน (ขอบไม่มืด) แล้วขยายทีละชิ้น
+      const upNow = Math.min(up, maxUpscale(img.width, img.height)) as UpscaleFactor;
+      if (upNow > 1) {
+        let s0 = img;
+        if (fill) { s0 = mk(img.width, img.height); const fg = s0.getContext("2d"); if (fg) { fg.fillStyle = fill; fg.fillRect(0, 0, s0.width, s0.height); fg.drawImage(img, 0, 0); } }
+        const { aiUpscale } = await import("@/lib/ai-upscale");
+        img = await aiUpscale(s0, upNow as 2 | 4, (p) => setFillMsg(p.downloading != null
+          ? { th: "กำลังโหลด AI ขยายรูป (2.5MB)", en: "Downloading the upscaler (2.5MB)", pct: p.downloading }
+          : { th: `AI กำลังขยาย ${upNow}× · ชิ้น ${p.done}/${p.total}${p.etaSec != null && p.done < p.total ? ` · เหลือราว ${p.etaSec} วิ` : ""}`, en: `AI upscaling ${upNow}× · tile ${p.done}/${p.total}${p.etaSec != null && p.done < p.total ? ` · ~${p.etaSec}s left` : ""}`, pct: Math.round((p.done / p.total) * 100) }));
+        setFillMsg(null);
+      }
       const base = outSize(img.width, img.height);
       const src = img;
       let ow = base.w, oh = base.h;
@@ -849,7 +864,8 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   };
 
   const dirty = hist.length > 0 && !(sameSt(st, st0()) && !hist.some((h) => h.kind === "px"));
-  const canSave = dirty || exportOn;
+  const upF = Math.min(up, maxUpscale(L.outW, L.outH)) as UpscaleFactor;
+  const canSave = dirty || exportOn || upF > 1;
   const zoomPct = Math.round(st.zoom * 100);
   const seg = (on: boolean) => `h-8 px-2.5 rounded-lg border text-[12.5px] ${on ? "border-violet-400 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
   const btn = "inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12.5px] text-slate-600 hover:bg-slate-50 disabled:opacity-40";
@@ -1147,7 +1163,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
 
   const cursorCls = tool === "brush" || tool === "clone" || tool === "bg" ? "cursor-none" : tool === "rotate" && !simple ? "cursor-crosshair" : SEL_TOOLS.includes(tool) || tool === "pick" ? "cursor-crosshair" : tool === "zoom" ? "cursor-zoom-in" : canPan ? "cursor-grab" : "";
   // ── ไฟล์ที่ได้ (ข้อ 2): ชุดสำเร็จรูป · ด้านยาว · ชนิดไฟล์ · คุณภาพ · ไม่เกิน MB ──
-  const outPx = outSize(L.outW, L.outH);
+  const outPx = outSize(L.outW * upF, L.outH * upF);
   const typeLabel = type === "image/png" ? "PNG" : type === "image/webp" ? "WebP" : "JPG";
   const pickPreset = (k: ExportCfg["preset"]) => {
     const p = EXPORT_PRESETS.find((x) => x.key === k);
@@ -1192,6 +1208,17 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       {!outType && !outWidth && type !== "image/png" && (
         <RangeInput label={t("คุณภาพ", "Quality")} min={40} max={100} unit="%" value={Math.round(exp.quality * 100)} onChange={(v) => setExp({ ...exp, preset: "custom", quality: v / 100 })} />
       )}
+      {upscaleAvailable() && (
+        <div>
+          <div className="mb-1 text-slate-500">{t("ขยายด้วย AI (คมกว่ายืดธรรมดา)", "AI upscale (sharper than plain resize)")}</div>
+          <div className="flex gap-1.5">
+            {([1, 2, 4] as const).map((k) => (
+              <button key={k} type="button" disabled={k > maxUpscale(L.outW, L.outH)} onClick={() => setUp(k)} className={`${seg(up === k)} disabled:opacity-40`}>{k === 1 ? t("ปิด", "Off") : `${k}×`}</button>
+            ))}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400">{t("ฟรี · ทำในเครื่องตอนกดบันทึก · รูปใหญ่ใช้เวลาหลายวินาที (บอกเวลาที่เหลือ) · ไม่จำข้ามรูป", "Free · runs on this device when you save · big photos take a while (shows time left) · not remembered")}</p>
+        </div>
+      )}
       {!outType && !outWidth && <button type="button" onClick={() => setExp(EXPORT0)} className="self-start text-[11.5px] text-violet-600 hover:underline">{t("กลับค่าเริ่ม", "Reset")}</button>}
     </div>
   );
@@ -1210,8 +1237,8 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
         <div className="flex w-full items-center justify-between gap-2">
           <Popover zIndex={(zIndex ?? 70) + 10} trigger={(toggle, on) => (
             <button type="button" onClick={toggle} aria-expanded={on} title={t("ตั้งขนาด/ชนิด/คุณภาพไฟล์", "File size / type / quality")}
-              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11.5px] tabular-nums ${on || exportOn ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
-              <Icon value="i:file" />{`${outPx.w}×${outPx.h} · ${typeLabel}`}{!outWidth && exp.maxMB > 0 ? ` · ≤${exp.maxMB}MB` : ""}<Icon value="i:chevron-down" />
+              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11.5px] tabular-nums ${on || exportOn || upF > 1 ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
+              <Icon value="i:file" />{`${outPx.w}×${outPx.h} · ${typeLabel}`}{upF > 1 ? ` · AI ${upF}×` : ""}{!outWidth && exp.maxMB > 0 ? ` · ≤${exp.maxMB}MB` : ""}<Icon value="i:chevron-down" />
             </button>
           )}>{() => exportPanel}</Popover>
           <div className="ml-auto flex gap-2">
