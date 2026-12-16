@@ -261,7 +261,7 @@ export async function POST(request: NextRequest) {
     if (!(await imageSearchReady({ request }))) return NextResponse.json({ ready: false, indexed: indexed ?? 0, rows: [] });
     try {
       const vec = await embedR2Image(key, { request });
-      const { data: hits, error } = await admin.rpc("match_sku_images", { query: toPgVector(vec), p_model: IMAGE_EMBED_MODEL, group_ids: null, match_count: 8 });
+      const { data: hits, error } = await admin.rpc("match_sku_images", { query: toPgVector(vec), p_model: IMAGE_EMBED_MODEL, group_ids: null, match_count: 12 });
       if (error) return bad("ค้นจากรูปไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
       const list = ((hits ?? []) as { sku_id: string; image_key: string; similarity: number }[]).filter((h) => h.similarity >= 0.55);
       const ids = list.map((h) => h.sku_id);

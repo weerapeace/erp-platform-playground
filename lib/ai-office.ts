@@ -389,7 +389,7 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
   {
     id: "look-hash", zone: "marketing", kind: "auto", icon: "🧬",
     title: "ผู้ทำลายนิ้วมือรูป", titleEn: "Image fingerprinter",
-    does: "คำนวณลายนิ้วมือรูปในคลัง เพื่อหารูปซ้ำหรือรูปหน้าตาคล้ายกัน",
+    does: "คำนวณลายนิ้วมือรูปในคลัง เพื่อหารูปซ้ำหรือรูปหน้าตาคล้ายกัน · เก็บรูปปก SKU ที่เพิ่งสร้าง/แก้ เข้าระบบค้นด้วยรูป (หน้านับสต๊อก/สแกนอะไหล่)",
     trigger: `${DAILY} 10:45`, cron: "/api/cron/asset-look-hash", everyHours: 24,
     can: ["อ่านรูปในคลัง", "บันทึกลายนิ้วมือรูป"], cannot: ["ลบหรือรวมรูปเอง"],
     source: "บันทึกรอบล่าสุด + จำนวนรูปที่ยังไม่มีลายนิ้วมือ", href: "/master/assets",

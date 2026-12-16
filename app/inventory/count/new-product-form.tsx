@@ -424,7 +424,7 @@ export default function ProductFormModal(props: ProductFormModalProps) {
                 {match.ready === false ? t("ระบบค้นด้วยรูปยังไม่พร้อม — ผู้ดูแลต้องเปิดที่ศูนย์ AI", "Photo search is not ready — an admin must turn it on in the AI center")
                   : match.error ? match.error
                   : match.rows?.length ? t("อาจเป็นสินค้าเดิมตัวนี้ — ตรวจก่อนสร้างใหม่", "This may be an existing product — check before creating")
-                  : t(`ไม่เจอสินค้าที่หน้าตาเหมือน (คลังรูปค้นได้ ${match.indexed ?? 0} รูป)`, `No look-alike found (${match.indexed ?? 0} photos searchable)`)}
+                  : t(`ไม่เจอสินค้าที่หน้าตาเหมือน (คลังรูปค้นได้ ${(match.indexed ?? 0).toLocaleString()} รูป · สินค้าสำเร็จรูปที่ยังไม่ได้เก็บรูป ค้นไม่เจอ — เก็บได้ที่หน้า "คลังรูปสำหรับค้นด้วยรูป")`, `No look-alike found (${(match.indexed ?? 0).toLocaleString()} photos searchable · finished goods not yet indexed can't be found — index them on the Photo search index page)`)}
                 <button type="button" onClick={() => setMatch(null)} className="ml-auto text-slate-400 hover:text-slate-700" aria-label={t("ปิด", "Close")}><Icon name="x" /></button>
               </div>
               {!!match.rows?.length && (

@@ -47,11 +47,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const detail = String(form.get("detail") ?? "") === "1";
 
   const admin = supabaseAdmin();
-  let groupIds: string[] | null = null;
-  if (groups.length) {
-    const { data: g } = await admin.from("material_groups").select("id").in("code", groups);
-    groupIds = ((g ?? []) as { id: string }[]).map((x) => x.id);
-  }
+  // ไม่ระบุหมวด = ทุกหมวดวัตถุดิบ (ไม่รวมสินค้าสำเร็จรูป ที่เริ่มเก็บรูปเข้าระบบค้น 2026-12-16 สำหรับหน้านับสต๊อก)
+  let gq = admin.from("material_groups").select("id");
+  if (groups.length) gq = gq.in("code", groups);
+  const { data: g } = await gq;
+  const groupIds = ((g ?? []) as { id: string }[]).map((x) => x.id);
+  if (!groupIds.length) return NextResponse.json({ data: [], ready: true });
 
   let vector: number[];
   try { vector = await embedImage(await file.arrayBuffer(), { request }); }
@@ -61,7 +62,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const { data: hits, error } = await admin.rpc("match_sku_images", {
-    query: toPgVector(vector), p_model: IMAGE_EMBED_MODEL, group_ids: groupIds && groupIds.length ? groupIds : null, match_count: limit,
+    query: toPgVector(vector), p_model: IMAGE_EMBED_MODEL, group_ids: groupIds, match_count: limit,
   });
   if (error) return NextResponse.json({ error: "ค้นหาไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 });
   const rows = ((hits ?? []) as { sku_id: string; image_key: string; similarity: number }[])

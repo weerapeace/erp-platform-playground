@@ -7,6 +7,9 @@
  * POST /api/admin/image-embeddings { groups?: string[] (id), limit?: number }
  *        → ทำลายนิ้วมือรูปปกที่ยังไม่ได้ทำ ทีละชุด (≤40) · { done, failed, remaining } — หน้าจอกดวนจน remaining = 0
  *
+ * GET  ?kind=fg  → { ready, brands: [{ id ("none" = ไม่มีแบรนด์), name, total, indexed, to_index }] } สินค้าสำเร็จรูป (ไม่มีกลุ่มวัตถุดิบ) แยกตามแบรนด์ของ Parent
+ * POST { kind: "fg", brands?: string[] } → เก็บรูปปกสินค้าสำเร็จรูป (ไม่ส่งแบรนด์ = ทุกแบรนด์) · ตัวทำจริง lib/image-index-server
+ *
  * สิทธิ์: ดู = products.view · ทำลายนิ้วมือ (เสียเงิน ~0.005 บาท/รูป) = admin.paid_services
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -14,7 +17,9 @@ import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { writeAuditFor } from "@/lib/audit";
-import { embedR2Image, imageSearchReady, ImageSearchNotReady, IMAGE_EMBED_MODEL, toPgVector } from "@/lib/image-embed-server";
+import { imageSearchReady, ImageSearchNotReady, IMAGE_EMBED_MODEL } from "@/lib/image-embed-server";
+import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { NO_BRAND, brandOf, embKey, embedCovers, hasCover, loadEmb as loadEmbAll, loadIndexSkus, parentBrands } from "@/lib/image-index-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -44,10 +49,35 @@ async function loadBomUses(): Promise<Map<string, number>> {
   return m;
 }
 
+/** สินค้าสำเร็จรูป แยกตามแบรนด์ */
+async function fgSummary(request: NextRequest): Promise<NextResponse> {
+  const db = admin();
+  const [skus, emb] = await Promise.all([loadIndexSkus(db, "fg"), loadEmbAll(db)]);
+  const pb = await parentBrands(db, skus.map((s) => s.parent_sku_id ?? ""));
+  const done = new Set(emb.map((e) => embKey(e.sku_id, e.image_key)));
+  const embSku = new Set(emb.map((e) => e.sku_id));
+  const agg = new Map<string, { total: number; indexed: number; to_index: number }>();
+  for (const s of skus) {
+    if (!hasCover(s)) continue;
+    const b = brandOf(s, pb);
+    const a = agg.get(b) ?? { total: 0, indexed: 0, to_index: 0 };
+    a.total++;
+    if (embSku.has(s.id)) a.indexed++;
+    if (!done.has(embKey(s.id, s.cover_image_r2_key))) a.to_index++;
+    agg.set(b, a);
+  }
+  const ids = [...agg.keys()].filter((x) => x !== NO_BRAND);
+  const { data: bs } = ids.length ? await db.from("brands").select("id, name").in("id", ids) : { data: [] };
+  const name = new Map(((bs ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
+  const brands = [...agg].map(([id, a]) => ({ id, name: id === NO_BRAND ? null : name.get(id) ?? null, ...a })).sort((x, y) => y.total - x.total);
+  return NextResponse.json({ ready: await imageSearchReady({ request }), brands });
+}
+
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.view");
   if (denied) return denied;
   const sp = new URL(request.url).searchParams;
+  if (sp.get("kind") === "fg") return fgSummary(request);
   const [skus, emb, uses, { data: groups }] = await Promise.all([
     loadSkus(), loadEmb(), loadBomUses(),
     admin().from("material_groups").select("id, code, name").order("name"),
@@ -85,37 +115,34 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "admin.paid_services");
   if (denied) return denied;
-  const body = (await request.json().catch(() => ({}))) as { groups?: string[]; limit?: number; skip?: string[] };
+  const body = (await request.json().catch(() => ({}))) as { groups?: string[]; limit?: number; skip?: string[]; kind?: string; brands?: string[] };
   const groups = new Set((body.groups ?? []).filter((x) => typeof x === "string"));
   // รหัสที่รูปเสีย (อ่านไม่ได้จริง) รอบก่อน ๆ — ข้ามไป ไม่งั้นค้างหัวคิวทุกชุด
   const skip = new Set((body.skip ?? []).filter((x) => typeof x === "string").slice(0, 2000));
   const limit = Math.min(40, Math.max(1, Number(body.limit) || 20));
   if (!(await imageSearchReady({ request }))) return NextResponse.json({ error: new ImageSearchNotReady().message }, { status: 503 });
 
+  // สินค้าสำเร็จรูป (แยกตามแบรนด์ของ Parent)
+  if (body.kind === "fg") {
+    const db = admin();
+    const brands = new Set((body.brands ?? []).filter((x) => typeof x === "string"));
+    const [fg, embAll] = await Promise.all([loadIndexSkus(db, "fg"), loadEmbAll(db)]);
+    const pb = brands.size ? await parentBrands(db, fg.map((s) => s.parent_sku_id ?? "")) : new Map<string, string | null>();
+    const doneFg = new Set(embAll.map((e) => embKey(e.sku_id, e.image_key)));
+    const todoFg = fg.filter((s) => hasCover(s) && !skip.has(s.code) && (!brands.size || brands.has(brandOf(s, pb))) && !doneFg.has(embKey(s.id, s.cover_image_r2_key)));
+    const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
+    const r = await embedCovers(db, todoFg.slice(0, limit), { request }, user?.id ?? null);
+    if (r.ok) await writeAuditFor(request, db, { action: "image_index_batch", entityType: "sku_image_embeddings", metadata: { kind: "fg", done: r.ok, failed: r.failed.length, rate_limited: r.rateLimited, brands: [...brands] } });
+    return NextResponse.json({ done: r.ok, failed: r.failed, rateLimited: r.rateLimited, remaining: Math.max(0, todoFg.length - r.ok - r.failed.length) });
+  }
+
   const [skus, emb] = await Promise.all([loadSkus(), loadEmb()]);
   const done = new Set(emb.map((e) => `${e.sku_id}|${e.image_key}`));
   const todo = skus.filter((s) => hasImg(s) && !skip.has(s.code) && (!groups.size || groups.has(s.material_group_id ?? "")) && !done.has(`${s.id}|${s.cover_image_r2_key}`));
   const batch = todo.slice(0, limit);
 
-  let ok = 0;
-  let rateLimited = 0;   // โดน Google จำกัดต่อนาที (429) — ยังอยู่ในคิว รอแล้วทำต่อ ไม่นับเป็นรูปเสีย
-  const failed: { code: string; error: string }[] = [];
-  const CONC = 4;
-  for (let i = 0; i < batch.length; i += CONC) {
-    await Promise.all(batch.slice(i, i + CONC).map(async (s) => {
-      try {
-        const v = await embedR2Image(s.cover_image_r2_key!, { request });
-        const { error } = await admin().from("sku_image_embeddings").upsert({
-          sku_id: s.id, image_key: s.cover_image_r2_key, source: "cover", model: IMAGE_EMBED_MODEL, embedding: toPgVector(v), deleted_at: null,
-        }, { onConflict: "sku_id,image_key,model" });
-        if (error) throw new Error(error.message);
-        ok++;
-      } catch (e) {
-        if ((e as { status?: number })?.status === 429) { rateLimited++; return; }
-        failed.push({ code: s.code, error: String((e as Error)?.message ?? e).slice(0, 160) });
-      }
-    }));
-  }
+  // โดน Google จำกัดต่อนาที (429) — ยังอยู่ในคิว รอแล้วทำต่อ ไม่นับเป็นรูปเสีย · ตัวทำจริงใช้ร่วมกับสินค้าสำเร็จรูป/งานกลางคืน
+  const { ok, failed, rateLimited } = await embedCovers(admin(), batch.map((s) => ({ ...s, parent_sku_id: null })), { request });
   if (ok) await writeAuditFor(request, admin(), { action: "image_index_batch", entityType: "sku_image_embeddings", metadata: { done: ok, failed: failed.length, rate_limited: rateLimited, groups: [...groups] } });
   return NextResponse.json({ done: ok, failed, rateLimited, remaining: Math.max(0, todo.length - ok - failed.length) });
 }

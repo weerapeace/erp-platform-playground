@@ -4,6 +4,8 @@
  * ทุกวัน (vercel.json) · รูปที่อัปผ่าน /api/admin/upload ได้ลายนิ้วมือทันทีอยู่แล้ว
  * ตัวนี้ตามเก็บรูปที่เข้าคลังทางอื่น (คลังกลาง / Google Drive / รูปแม่ / งานพิมพ์ ฯลฯ) ภายใน 7 วันล่าสุด
  * ใช้กับของกลาง components/duplicate-upload (ป๊อปถามรูปซ้ำ) · วิธีคิด lib/image-hash.ts
+ * + 2026-12-16 พ่วง: เก็บรูปปก SKU ที่เพิ่งสร้าง/แก้ (3 วันล่าสุด) เข้าระบบค้นด้วยรูป (lib/image-index-server · ~0.005 บาท/รูป · ศูนย์ AI ปิดได้)
+ *   ไม่ไล่ของค้างทั้งคลัง — อันนั้นแอดมินกดเองที่ /master/parts-images
  * เรียกได้ 2 ทาง: Vercel Cron (lib/cron-auth) หรือคนที่มีสิทธิ์ files.upload (กดเอง/ทดสอบ)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -13,6 +15,8 @@ import { isTrustedCron } from "@/lib/cron-auth";
 import { r2GetObject } from "@/lib/r2";
 import { analyzeImageBuffer } from "@/lib/image-hash-server";
 import { recordWorkerRun } from "@/lib/ai-office-runs";
+import { imageSearchReady } from "@/lib/image-embed-server";
+import { indexRecentCovers } from "@/lib/image-index-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -56,6 +60,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       } catch { skipped++; }
     }
   }));
-  await recordWorkerRun(admin, "look-hash", { ok: true, summary: `ทำลายนิ้วมือรูป ${filled} รูป · ข้าม ${skipped}` });
-  return NextResponse.json({ ok: true, checked: rows.length, filled, skipped });
+  // เก็บรูปปก SKU ใหม่เข้าระบบค้นด้วยรูป (ปิดในศูนย์ AI / ไม่มีรหัส Gemini = ข้าม · พังไม่กระทบงานข้างบน)
+  let skuIndex: Record<string, number> | null = null;
+  let skuNote = "";
+  try {
+    if (await imageSearchReady({ place: "cron" })) {
+      skuIndex = await indexRecentCovers(admin, { days: 3, limit: 120, ctx: { place: "cron", userId: null } });
+      skuNote = ` · รูปปก SKU ใหม่เข้าระบบค้น ${skuIndex.ok}${skuIndex.failed ? ` (พลาด ${skuIndex.failed})` : ""}`;
+    }
+  } catch (e) { skuNote = ` · เก็บรูปปก SKU ไม่สำเร็จ: ${e instanceof Error ? e.message : ""}`; }
+  await recordWorkerRun(admin, "look-hash", { ok: true, summary: `ทำลายนิ้วมือรูป ${filled} รูป · ข้าม ${skipped}${skuNote}` });
+  return NextResponse.json({ ok: true, checked: rows.length, filled, skipped, sku_index: skuIndex });
 }
