@@ -12,6 +12,8 @@ import type { TextStyle } from "@/lib/text-style";
 export type ElKind = "text" | "shape" | "sticker" | "badge" | "image";
 export type ElShape = "rect" | "round" | "circle" | "star" | "heart" | "burst" | "ribbon";
 export type ElAnim = "none" | "fade" | "pop" | "up" | "left" | "zoom";
+/** ท่าขยับวนตลอดฉาก (หลังโผล่แล้ว) — ภาพขยับได้ในวิดีโอ ส่งออกได้ทุกแบบ (แท็บสร้าง ข้อเสนอ 5) */
+export type ElLoop = "none" | "pulse" | "wiggle" | "float" | "spin" | "blink" | "swing";
 export type ElOutline = { color: string; width: number };
 
 export type PromoElement = {
@@ -30,11 +32,17 @@ export type PromoElement = {
   shadow?: boolean;
   /** โผล่: ท่า · วินาทีในฉาก · ยาว */
   anim?: ElAnim; at?: number; dur?: number;
+  loop?: ElLoop;
 };
 
 export const EL_MAX = 30;
 export const EL_SHAPES: ElShape[] = ["rect", "round", "circle", "star", "heart", "burst", "ribbon"];
 export const EL_ANIMS: ElAnim[] = ["none", "fade", "pop", "up", "left", "zoom"];
+export const EL_LOOPS: readonly ElLoop[] = ["none", "pulse", "wiggle", "float", "spin", "blink", "swing"];
+export const EL_LOOP_LABEL: Record<ElLoop, [string, string]> = {
+  none: ["ไม่ขยับ", "Still"], pulse: ["เต้นตุบ", "Pulse"], wiggle: ["ส่าย", "Wiggle"], float: ["ลอยขึ้นลง", "Float"],
+  spin: ["หมุน", "Spin"], blink: ["วิบวับ", "Twinkle"], swing: ["แกว่ง", "Swing"],
+};
 export const EL_KIND_LABEL: Record<ElKind, [string, string]> = {
   text: ["ข้อความ", "Text"], shape: ["รูปทรง", "Shape"], sticker: ["สติกเกอร์", "Sticker"], badge: ["ป้าย", "Badge"], image: ["รูป", "Image"],
 };
@@ -101,6 +109,7 @@ export function cleanElements(raw: unknown): PromoElement[] | undefined {
     if (typeof x.anim === "string" && (EL_ANIMS as string[]).includes(x.anim) && x.anim !== "none") el.anim = x.anim as ElAnim;
     if (x.at != null) el.at = Math.round(num(x.at, 0, 120, 0) * 100) / 100;
     if (x.dur != null) el.dur = Math.round(num(x.dur, 0.1, 3, 0.4) * 100) / 100;
+    if (typeof x.loop === "string" && (EL_LOOPS as readonly string[]).includes(x.loop) && x.loop !== "none") el.loop = x.loop as ElLoop;
     out.push(el);
   }
   return out;
@@ -171,7 +180,21 @@ export function searchPresets(q: string, list: ElPreset[] = EL_PRESETS): ElPrese
 
 /* ───────── จังหวะโผล่ ───────── */
 /** ท่า ณ เวลา t → { alpha, dx, dy, scale } (ยังไม่ถึงเวลา = alpha 0) */
-export function elPose(el: PromoElement, t: number): { alpha: number; dx: number; dy: number; scale: number } {
+export function elPose(el: PromoElement, t: number): { alpha: number; dx: number; dy: number; scale: number; rot: number } {
+  const base = enterPose(el, t);
+  const lp = el.loop ?? "none";
+  if (lp === "none") return { ...base, rot: 0 };
+  // ขยับวนเริ่มหลังโผล่เสร็จ (ไม่ทับท่าโผล่) · รอบละ ~1.2 วิ
+  const lt = Math.max(0, t - (el.at ?? 0) - (el.anim && el.anim !== "none" ? (el.dur ?? 0.4) : 0));
+  const w = Math.sin(lt * Math.PI * 2 / 1.2);
+  if (lp === "pulse") return { ...base, scale: base.scale * (1 + 0.06 * (1 - Math.cos(lt * Math.PI * 2 / 1.2)) / 2), rot: 0 };
+  if (lp === "wiggle") return { ...base, rot: 6 * Math.sin(lt * Math.PI * 2 / 0.5) * (lt % 2.4 < 0.6 ? 1 : 0) };
+  if (lp === "float") return { ...base, dy: base.dy + 0.012 * w, rot: 0 };
+  if (lp === "spin") return { ...base, rot: (lt * 90) % 360 };
+  if (lp === "blink") return { ...base, alpha: base.alpha * (0.55 + 0.45 * (0.5 + 0.5 * Math.cos(lt * Math.PI * 2 / 0.9))), rot: 0 };
+  return { ...base, rot: 10 * w };   // swing
+}
+function enterPose(el: PromoElement, t: number): { alpha: number; dx: number; dy: number; scale: number } {
   const a = el.anim ?? "none";
   if (a === "none") return { alpha: 1, dx: 0, dy: 0, scale: 1 };
   const p = clamp((t - (el.at ?? 0)) / (el.dur ?? 0.4), 0, 1);
@@ -291,7 +314,7 @@ export function drawElements(ctx: CanvasRenderingContext2D, W: number, H: number
     ctx.save();
     ctx.globalAlpha *= pose.alpha * (el.opacity ?? 1);
     ctx.translate((el.x + pose.dx) * W, (el.y + pose.dy) * H);
-    if (el.rot) ctx.rotate((el.rot * Math.PI) / 180);
+    if (el.rot || pose.rot) ctx.rotate((((el.rot ?? 0) + pose.rot) * Math.PI) / 180);
     if (pose.scale !== 1) ctx.scale(pose.scale, pose.scale);
     if (el.shadow) { ctx.shadowColor = "rgba(0,0,0,0.28)"; ctx.shadowBlur = W * 0.02; ctx.shadowOffsetY = W * 0.008; }
     if (el.kind === "shape" || el.kind === "badge") {

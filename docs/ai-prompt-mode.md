@@ -69,3 +69,4 @@ const ai = useAiPrompt("ai.xxx");            // ai.mode = โหมดที่�
 | ปุ่ม | key | ที่ไหน |
 |---|---|---|
 | สร้างการ์ดด้วย AI — การ์ดเรียบ / การ์ดพับ (EN + ไทย) | `copy.gift_card_flat` · `copy.gift_card_flat_th` · `copy.gift_card_fold` · `copy.gift_card_fold_th` | แม่แบบการ์ด → ปุ่ม "Prompt การ์ด AI" (docs/order-gift-cards.md) |
+| สตูดิโอวิดีโอ — แผ่นสติกเกอร์ / ภาพสมจริง / พื้นหลังฉาก | `copy.promo_sticker_sheet` · `copy.promo_real_image` · `copy.promo_background` | สตูดิโอวิดีโอโปรโมท → แผงซ้าย แท็บ สร้าง → Gemini / ChatGPT (prompt อยู่ `lib/promo-video/create-prompts.ts`) |

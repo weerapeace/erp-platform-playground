@@ -20,15 +20,16 @@ import { useContextMenu, type ContextMenuItem } from "@/components/context-menu"
 import { useBrandSwatches } from "@/lib/brand-swatches";
 import { r2ImageUrl } from "@/lib/r2-image";
 import {
-  EL_ANIMS, EL_ANIM_LABEL, EL_KIND_LABEL, EL_PRESETS, EL_SHAPES, EL_SHAPE_LABEL, drawElements, measureText, searchPresets,
+  EL_ANIMS, EL_ANIM_LABEL, EL_LOOPS, EL_LOOP_LABEL, EL_KIND_LABEL, EL_PRESETS, EL_SHAPES, EL_SHAPE_LABEL, drawElements, measureText, searchPresets,
   type AlignCmd, type ElPreset, type MyElementSet, type PromoElement,
 } from "@/lib/promo-video/elements";
 import type { PromoItem } from "@/lib/promo-video/types";
 
 type T = (th: string, en: string) => string;
-export type RailTab = "tpl" | "text" | "shape" | "sticker" | "badge" | "image" | "brand" | "mine";
+export type RailTab = "tpl" | "create" | "text" | "shape" | "sticker" | "badge" | "image" | "brand" | "mine";
 const RAIL: { key: RailTab; icon: string; th: string; en: string }[] = [
   { key: "tpl", icon: "layout-grid", th: "เทมเพลต", en: "Templates" },
+  { key: "create", icon: "wand", th: "สร้าง", en: "Create" },
   { key: "text", icon: "typography", th: "ข้อความ", en: "Text" },
   { key: "shape", icon: "square", th: "รูปทรง", en: "Shapes" },
   { key: "sticker", icon: "sparkles", th: "สติกเกอร์", en: "Stickers" },
@@ -57,7 +58,7 @@ function PresetThumb({ el, font, size = 84 }: { el: Omit<PromoElement, "id">; fo
 }
 
 /* ───────── แผงซ้าย ───────── */
-export function ElementRail({ tab, onTab, templates, onAdd, items, brand, font, canEdit, mine, compact = false }: {
+export function ElementRail({ tab, onTab, templates, onAdd, items, brand, font, canEdit, mine, create, compact = false }: {
   tab: RailTab; onTab: (t: RailTab) => void;
   /** ของในแท็บเทมเพลต (กล่อง AI · ชุดเทศกาล · เทมเพลต — พับได้) */
   templates: ReactNode;
@@ -67,6 +68,8 @@ export function ElementRail({ tab, onTab, templates, onAdd, items, brand, font, 
   font: string; canEdit: boolean;
   /** แท็บ "ของฉัน" (ชุดที่บันทึกไว้) */
   mine: ReactNode;
+  /** แท็บ "สร้าง" (Claude วาด · Gemini/ChatGPT · แยกชิ้น — create-tab.tsx) */
+  create: ReactNode;
   /** มือถือ = แท็บแนวนอนด้านบน */
   compact?: boolean;
 }) {
@@ -90,6 +93,7 @@ export function ElementRail({ tab, onTab, templates, onAdd, items, brand, font, 
     if (q.trim()) return found.length ? grid(found) : <div className="text-[12px] text-[var(--ui-muted)]">{t("ไม่พบของแต่งที่ตรงคำค้น", "Nothing matches")}</div>;
     if (tab === "tpl") return templates;
     if (tab === "mine") return mine;
+    if (tab === "create") return create;
     if (tab === "image") return (
       <div className="space-y-2">
         <div className="text-[11.5px] text-[var(--ui-text-3)]">{t("แตะรูปสินค้าในงาน = วางเป็นรูปอิสระ (ย้าย/ย่อ/หมุนได้)", "Tap a product photo to place it freely")}</div>
@@ -402,6 +406,11 @@ export function ElementInspector({ el, canEdit, sceneLen, onPatch, onBegin, onDu
           <Row label={t("เริ่มวินาที", "Starts at")}><Slider value={Math.min(el.at ?? 0, sceneLen)} min={0} max={Math.max(0.5, sceneLen)} step={0.05} onChange={(v) => !ro && live({ at: Math.round(v * 100) / 100 })} fmt={(v) => v.toFixed(2)} /></Row>
           <Row label={t("ยาว", "Length")}><Slider value={el.dur ?? 0.4} min={0.1} max={2} step={0.05} onChange={(v) => !ro && live({ dur: Math.round(v * 100) / 100 })} fmt={(v) => v.toFixed(2)} /></Row>
         </>}
+        <Row label={t("ขยับวน", "Loop motion")}>
+          <select disabled={ro} value={el.loop ?? "none"} onChange={(e) => onPatch({ loop: e.target.value === "none" ? undefined : e.target.value as PromoElement["loop"] })} className="h-7 min-w-0 flex-1 rounded-md border border-[var(--ui-border)] bg-[var(--ui-panel)] px-1 text-[12px]">
+            {EL_LOOPS.map((a) => <option key={a} value={a}>{t(EL_LOOP_LABEL[a][0], EL_LOOP_LABEL[a][1])}</option>)}
+          </select>
+        </Row>
       </div>
 
       <div className="space-y-1.5 border-t border-[var(--ui-border-soft)] pt-2">

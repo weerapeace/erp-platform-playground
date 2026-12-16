@@ -55,6 +55,7 @@ import { RecordHistoryDrawer } from "@/components/activity-feed/record-history-d
 import { WorkStage, useFillHeight, useWorkStage } from "@/components/work-stage";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { useUserPref } from "@/lib/use-user-pref";
+import { CreateTab } from "./create-tab";
 import { ElementInspector, ElementRail, ElementsOverlay, Fold, LayersPanel, MultiInspector, MySetsPanel, elBoxH, elementMenu, type RailTab } from "./elements-ui";
 import { EL_MAX, MY_SETS_MAX, alignElements, cloneSet, distributeElements, duplicateElement, elementImageKeys, moveLayer, newElId, parseMySets, preloadElementImages, type AlignCmd, type MyElementSet, type PromoElement } from "@/lib/promo-video/elements";
 import { loadPromoImage } from "@/lib/promo-video/media";
@@ -253,6 +254,15 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     const id = newElId(); setEls([...curEls, { ...el, id }]); setElSel(id);
     const sp = spans[cur];   // หยุดที่จังหวะที่ชิ้นใหม่โผล่แล้ว จะได้เห็นทันที
     if (sp) { setPlaying(false); setTime(Math.min(sp.end - 0.02, sp.start + (el.at ?? 0) + (el.dur ?? 0.4) + 0.05)); }
+  };
+  /** ใส่หลายชิ้นทีเดียว (แท็บสร้าง) · เต็มโควตาฉาก = ใส่เท่าที่ได้ · ย้อนกลับได้ทั้งชุด */
+  const addEls = (els: Omit<PromoElement, "id">[]) => {
+    const add = els.slice(0, Math.max(0, EL_MAX - curEls.length)).map((e) => ({ ...e, id: newElId() }));
+    if (!add.length) { fullMsg(); return; }
+    const before = sceneData;
+    setEls([...curEls, ...add]); setElSel(add[add.length - 1].id);
+    if (add.length < els.length) fullMsg();
+    toast.undo(t(`ใส่ ${add.length} ชิ้นลงฉากแล้ว`, `Added ${add.length} piece(s)`), () => setScenes(before));
   };
   const removeEl = (id: string) => {
     if (!curEls.some((e) => e.id === id)) return;
@@ -992,7 +1002,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       onDelete={(s) => { const before = mySets; setMySets(mySets.filter((x) => x.id !== s.id)); toast.undo(t("ลบชุดแล้ว", "Set deleted"), () => setMySets(before)); }} />
   );
   const rail = (mini: boolean) => (
-    <ElementRail tab={railTab} onTab={setRailTab} templates={tplBlock(mini)} onAdd={addEl} items={p.items} brand={brandKit} font={font} canEdit={canEdit} mine={mine} compact={mini} />
+    <ElementRail tab={railTab} onTab={setRailTab} templates={tplBlock(mini)} onAdd={addEl} items={p.items} brand={brandKit} font={font} canEdit={canEdit} mine={mine} compact={mini}
+      create={<CreateTab canEdit={canEdit} canAi={can("ai.caption")} onAdd={addEls} brand={brandKit} brandId={brandId} brandColors={brandKit?.color && /^#[0-9a-f]{6}$/i.test(brandKit.color) ? [brandKit.color] : []} aspect={W / H} compact={mini} />} />
   );
   const leftCol = rail(false);
   if (lockDesk) {

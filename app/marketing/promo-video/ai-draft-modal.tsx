@@ -11,6 +11,7 @@ import { motionDef, type PromoSceneFx } from "@/lib/promo-video/motion-catalog";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
+import { AiPriceTag } from "@/components/ai-price-tag";
 import type { SkuPickerValue } from "@/components/pickers";
 import type { BrandOption } from "@/app/tasks/data";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -99,7 +100,7 @@ export function AiDraftModal({ open, onClose, brands, defaultBrandId, onApply, a
   const tx = draft?.texts ?? {};
   return (
     <ERPModal open={open} onClose={onClose} title={t("ทำคลิปจากประโยคเดียว (AI)", "Make a clip from one sentence (AI)")} size="md" closeOnBackdrop={!busy}
-      footer={<><button className={btnLine} onClick={onClose}>{t("ยกเลิก", "Cancel")}</button>
+      footer={<><AiPriceTag k="ai.promo_video" place="draft" className="mr-auto" /><button className={btnLine} onClick={onClose}>{t("ยกเลิก", "Cancel")}</button>
         {draft ? <><button className={btnLine} disabled={busy} onClick={() => void run()}>{t("ร่างใหม่", "Redo")}</button>
           <button className={btnMain} disabled={busy} onClick={apply}>{applyLabel ?? t("ใช้ร่างนี้", "Use this draft")}</button></>
           : <button className={btnMain} disabled={busy || reading || (!prompt.trim() && !frames.length)} onClick={() => void run()}>{busy ? t("AI กำลังคิด…", "AI is thinking…") : t("ให้ AI ร่าง", "Draft with AI")}</button>}</>}>

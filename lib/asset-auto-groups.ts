@@ -14,7 +14,7 @@
 export const LIBRARY_FOLDER_LABEL: Record<string, string> = {
   "parent-skus": "สินค้า (Parent)", "skus": "สินค้า (SKU)",
   "app-icons": "ไอคอนแอป", "erp-icons": "ไอคอนระบบ", "anim-icons": "ไอคอนขยับ", "section-icons": "ไอคอนหมวด", "overview-theme": "ธีมภาพรวม",
-  "design-sheets": "งานออกแบบ", "uploads": "อัปทั่วไป", "tv-urgent": "ประกาศด่วนทีวี",
+  "design-sheets": "งานออกแบบ", "uploads": "อัปทั่วไป", "promo-ai": "AI สร้าง (สตูดิโอวิดีโอ)", "tv-urgent": "ประกาศด่วนทีวี",
   "storefront-hero": "รูปเปิดหน้าสินค้า (เว็บ)", "storefront-products": "รูปสินค้า (เว็บ)",
   "storefront-videos": "วิดีโอเว็บ", "storefront-images": "รูปเว็บ", "storefront-drops": "ปกชุดมาใหม่ (เว็บ)",
   "color-swatches": "จุดสี (ทะเบียนสี)",
@@ -45,6 +45,7 @@ export const FOLDER_GROUPS: FolderGroupDef[] = [
   { key: "library", th: "อัปเข้าคลังโดยตรง", en: "Uploaded to library", icon: "i:cloud-upload#64748b", folders: ["library", "library-full", "uploads", "gallery"] },
   { key: "creative", th: "งาน Creative", en: "Creative work", icon: "i:sparkles#db2777",
     folders: ["creative-tasks", "creative-content", "content-albums", "content-calendar", "content-refs", "content-brief", "studio-review", "task-canvas", "photo-shots", "photo-shot-refs", "team-plan"] },
+  { key: "ai-made", th: "AI สร้าง", en: "AI-made", icon: "i:sparkles#7c3aed", folders: ["promo-ai"] },
   { key: "promo", th: "ปกโปรโมชัน", en: "Promo covers", icon: "i:speakerphone#ea580c", folders: ["promo-covers", "banner"] },
   { key: "canvas", th: "กระดานวาด", en: "Sketch boards", icon: "i:pencil#0d9488", folders: ["canvassketch", "canvas-sketch", "canvas-line", "flowchart-page-previews"] },
   { key: "web-decor", th: "รูปตกแต่งเว็บ", en: "Website decor", icon: "i:layout-dashboard#0ea5e9",

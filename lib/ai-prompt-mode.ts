@@ -15,6 +15,7 @@ import { COPY_PROMPT_DEFAULT, ELEMENT_PROMPT_DEFAULT, STUDIO_COPY_KEY, STUDIO_EL
 import { COPY_SETS_PROMPT_DEFAULT, STUDIO_COPY_SETS_KEY } from "@/lib/creative-studio-copy";
 import { STUDIO_READ_KEY } from "@/lib/creative-studio-refs";
 import { DL_SIDE_KEY, SIDE_PROMPT_DEFAULT } from "@/lib/design-library-ai";
+import { COPY_PROMPT_VARS, PROMPT_BG_DEFAULT, PROMPT_BG_KEY, PROMPT_REAL_DEFAULT, PROMPT_REAL_KEY, PROMPT_SHEET_DEFAULT, PROMPT_SHEET_KEY } from "@/lib/promo-video/create-prompts";
 import { CARD_FLAT_VARS, CARD_FOLD_VARS, CARD_PROMPT_DEFAULTS, CARD_PROMPT_KEYS } from "@/lib/gift-card-ai-prompt";
 
 export const AI_PROMPTS_TABLE = "ai_prompts";
@@ -115,6 +116,17 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
     templateNote: "คัดลอกไปวางใน ChatGPT / Gemini พร้อมรูป reference · ตัวแปรระบบใส่ให้จากแม่แบบและตัวเลือกในป๊อป",
     templateNoteEn: "Copied into ChatGPT / Gemini with a reference image · the system fills the variables from the template and the popup options",
   })),
+  // ── สตูดิโอวิดีโอโปรโมท → แท็บ สร้าง → Gemini / ChatGPT (คัดลอกอย่างเดียว · วางรูปกลับ → แยกชิ้น/ลงฉาก)
+  ...([
+    [PROMPT_SHEET_KEY, "สตูดิโอวิดีโอ — แผ่นสติกเกอร์ (หลายชิ้น)", "Promo video — sticker sheet", PROMPT_SHEET_DEFAULT],
+    [PROMPT_REAL_KEY, "สตูดิโอวิดีโอ — ภาพสมจริงชิ้นเดียว", "Promo video — realistic single image", PROMPT_REAL_DEFAULT],
+    [PROMPT_BG_KEY, "สตูดิโอวิดีโอ — พื้นหลังฉาก", "Promo video — scene background", PROMPT_BG_DEFAULT],
+  ] as const).map(([key, th, en, def]): AiPromptButton => ({
+    key, th, en, result: "image", defaultPrompt: def, vars: [...COPY_PROMPT_VARS], apps: ["gemini", "chatgpt"], copyOnly: true,
+    where: "สตูดิโอวิดีโอโปรโมท → แผงซ้าย แท็บ สร้าง → Gemini / ChatGPT",
+    templateNote: "ผู้ใช้คัดลอกไปวางใน Gemini / ChatGPT ของตัวเอง แล้ววางรูปกลับ · แผ่นสติกเกอร์ระบบแยกชิ้นให้เอง (พื้นขาวล้วนจะแยกได้ดีสุด)",
+    templateNoteEn: "Users paste it into their own Gemini / ChatGPT, then drop the image back · sticker sheets are split into pieces automatically (plain white backgrounds split best)",
+  })),
   // ── คลังหนังสือ
   {
     key: "ai.book_photo", th: "โยนรูปให้ AI — อ่านชื่อหนังสือจากรูป", result: "text", defaultPrompt: WRAP_PROMPT_DEFAULT, vars: WRAP_VARS, apps: ["chatgpt", "gemini"],
@@ -127,7 +139,7 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
  */
 export const AI_PROMPT_NOT_NEEDED = new Set([
   "cf.translate", "ai.voice_listen", "ai.voice_assistant", "ai.marketing_weekly", "ai.design_line", "ai.design_idea", "ai.order_capture",
-  "ai.transcribe", "ai.image_search", "ai.book_cover_web", "easyslip.verify", "shippop.shipping", "line.push", "email.send",
+  "ai.transcribe", "ai.image_search", "ai.book_cover_web", "ai.promo_svg_art", "ai.promo_svg_art_cheap", "easyslip.verify", "shippop.shipping", "line.push", "email.send",
 ]);
 export const promptButton = (key: string) => AI_PROMPT_BUTTONS.find((b) => b.key === key) ?? null;
 
