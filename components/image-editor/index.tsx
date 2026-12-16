@@ -39,7 +39,7 @@ import {
   fillBox, subscribeFillMethods, type EditAspect, type FillProgress, type EditorLayout, type Geo, type Mat, type Rect,
 } from "@/lib/image-editor";
 import { bakeSvgFilter, canvasToBlob } from "./bake";
-import { lamaAvailable } from "@/lib/lama-eraser";   // ลงทะเบียนวิธีเติม AI LaMa
+import { lamaAvailable, lamaFill } from "@/lib/lama-eraser";   // ลงทะเบียนวิธีเติม AI LaMa
 import { FreeCropBox } from "./free-crop-box";
 
 export type ImageEditorOutType = "image/jpeg" | "image/png" | "image/webp";
@@ -89,7 +89,7 @@ const ASPECT_KEYS: EditAspect[] = ["orig", "free", "1:1", "4:5", "3:4"];
 const SEL_TOOLS: Tool[] = ["rect", "lasso", "wand"];
 const isAspect = (v: unknown): EditAspect | null => (ASPECT_KEYS.includes(v as EditAspect) ? (v as EditAspect) : null);
 const isMethodKey = (v: unknown): string | null => (typeof v === "string" && /^[a-z0-9_-]{1,40}$/.test(v) ? v : null);
-const isFill = (v: unknown): string | null => (v === "auto" || v === "none" || (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)) ? v : null);
+const isFill = (v: unknown): string | null => (v === "auto" || v === "none" || v === "ai" || (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)) ? v : null);
 const S = (k: number): Mat => [k, 0, 0, k, 0, 0];
 const setM = (g: CanvasRenderingContext2D, m: Mat) => g.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
 const mk = (w: number, h: number) => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
@@ -181,7 +181,11 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   // วิธีเติม: ที่เลือกไว้ล่าสุด (ต่อคน) · ยังไม่เคยเลือก = AI LaMa ถ้าเครื่องไหว ไม่งั้นเกลี่ย
   const okMethod = (k: string) => { const m = methods.find((x) => x.key === k); return !!m && (m.available ? m.available() : true); };
   const fillKey = fillKeyPref && okMethod(fillKeyPref) ? fillKeyPref : lamaAvailable() && okMethod("lama") ? "lama" : "smooth";
-  const fill = fillPref === "none" && canClear ? null : fillPref === "auto" || fillPref === "none" ? autoColor : fillPref;
+  const fill = fillPref === "none" && canClear ? null : fillPref === "auto" || fillPref === "none" || fillPref === "ai" ? autoColor : fillPref;
+  // ข้อ 5: "AI ต่อพื้น" — ส่วนที่เกินรูปเติมด้วย LaMa (ทำครั้งเดียวต่อรูป/การแปลง แล้วจำไว้)
+  const aiOn = fillPref === "ai" && lamaAvailable();
+  const aiFill = useRef<{ key: string; c: HTMLCanvasElement } | null>(null);
+  const [aiRev, setAiRev] = useState(0);
 
   // ── เปิดรูป ──
   useEffect(() => {
@@ -257,9 +261,11 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       g.drawImage(o, (cv.width - o.width * k) / 2, (cv.height - o.height * k) / 2, o.width * k, o.height * k);
       return;
     }
+    const ai = aiFill.current;
+    if (aiOn && !freeEdit && ai && ai.key === `${lk}#${rev}`) { g.drawImage(ai.c, 0, 0, cv.width, cv.height); return; }
     setM(g, mul(S(b), toScreen));
     g.drawImage(w, 0, 0);
-  }, [ready, rev, toScreen, dispW, dispH, sc, compare]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, rev, toScreen, dispW, dispH, sc, compare, aiOn, aiRev, lk, freeEdit]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── พื้นที่เลือก: สีม่วงทับ + ขอบ ──
   useEffect(() => {
@@ -623,6 +629,29 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** ข้อ 5: รูปในกรอบ (ขนาดไฟล์ที่ได้) + ส่วนที่เกินรูปเติมด้วย AI LaMa · จำไว้จนรูป/การแปลงเปลี่ยน */
+  const makeAiFill = async (): Promise<HTMLCanvasElement | null> => {
+    const key = `${lk}#${rev}`, w = work.current;
+    if (aiFill.current?.key === key) return aiFill.current.c;
+    if (!w) return null;
+    const c = mk(L.outW, L.outH), g = c.getContext("2d", { willReadFrequently: true });
+    if (!g) return null;
+    g.imageSmoothingQuality = "high";
+    setM(g, mul(S(L.outW / L.frameW), L.m)); g.drawImage(w, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0);
+    const id = g.getImageData(0, 0, c.width, c.height), n = c.width * c.height, mask = new Uint8Array(n);
+    let any = 0;
+    for (let i = 0; i < n; i++) if (id.data[i * 4 + 3] < 250) { mask[i] = 1; any++; }
+    if (any) { await lamaFill(id.data, c.width, c.height, mask, setFillMsg); g.putImageData(id, 0, 0); }
+    aiFill.current = { key, c }; setAiRev((v) => v + 1);
+    return c;
+  };
+  const previewAiFill = async () => {
+    setBusy(true);
+    try { await makeAiFill(); }
+    catch { toast.error(t("AI ต่อพื้นไม่สำเร็จ ลองใหม่ หรือเลือกสีเติมแทน", "AI extend failed. Try again or pick a fill colour.")); }
+    finally { setBusy(false); setFillMsg(null); }
+  };
+
   // ── บันทึก (อบทุกอย่างลงไฟล์) ──
   const save = async () => {
     const w = work.current;
@@ -634,7 +663,9 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       const g = img.getContext("2d");
       if (!g) throw new Error("canvas");
       g.imageSmoothingQuality = "high";
-      setM(g, mul(S(k), L.m)); g.drawImage(w, 0, 0);
+      const ai = aiOn ? await makeAiFill() : null;
+      if (ai) g.drawImage(ai, 0, 0, img.width, img.height);
+      else { setM(g, mul(S(k), L.m)); g.drawImage(w, 0, 0); }
       const f = bakeFilterSvg(st.look, "ied_bake", L.outW);
       if (f) {
         try { img = await bakeSvgFilter(img, f.defs, f.filter); }
@@ -721,10 +752,20 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
           style={{ background: /^#/.test(fillPref) && fillPref !== "#ffffff" ? fillPref : "conic-gradient(#f87171,#facc15,#4ade80,#60a5fa,#c084fc,#f87171)" }}>
           <input type="color" value={/^#/.test(fillPref) ? fillPref : autoColor} onChange={(e) => setFillPref(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("เลือกสีเอง", "Pick a color")} />
         </label>
+        {lamaAvailable() && !lockAspect && (
+          <button type="button" onClick={() => setFillPref("ai")} title={t("AI ต่อพื้น (LaMa ในเครื่อง · ฟรี)", "AI extend (LaMa on this device · free)")} aria-label={t("AI ต่อพื้น", "AI extend")} aria-pressed={fillPref === "ai"}
+            className={`inline-flex h-7 items-center gap-0.5 rounded-full border border-slate-300 px-2 text-[11px] ${fillPref === "ai" ? "bg-violet-600 text-white ring-2 ring-violet-500 ring-offset-1" : "bg-white text-violet-700"}`}><Icon value="i:sparkles" />AI</button>
+        )}
         {canClear && sw("", fillPref === "none", t("ใส (ไม่เติม)", "Transparent"), () => setFillPref("none"), "repeating-conic-gradient(#cbd5e1 0 25%,#fff 0 50%) 0 0/10px 10px")}
         <button type="button" onClick={() => setTool("pick")} className={`${btn} h-7 w-7 px-0`} title={t("ดูดสีจากรูป (I)", "Pick from image (I)")} aria-label={t("ดูดสีจากรูป", "Pick from image")}><Icon value="i:color-picker" /></button>
       </div>
       <div className="mt-1 text-[11.5px] text-slate-400">{t("วงแรก = ดูดสีพื้นจากขอบรูปให้เอง", "First = matched from the image edge")}</div>
+      {aiOn && (
+        <div className="mt-2 rounded-lg bg-violet-50 p-2 text-[11.5px] leading-relaxed text-violet-800">
+          {t("AI วาดพื้นต่อในส่วนที่เกินรูป (ทำในเครื่อง ~10-15 วิ) · ไม่กดดูก่อน = ทำตอนบันทึก", "AI paints the background beyond the edges (on this device, ~10-15 s) · if you don't preview, it runs on save")}
+          {aiFill.current?.key !== `${lk}#${rev}` && <button type="button" onClick={() => void previewAiFill()} disabled={busy} className={`${btn} mt-1.5 w-full`}><Icon value="i:sparkles" />{t("ดูผล AI ต่อพื้น", "Preview AI extend")}</button>}
+        </div>
+      )}
     </div>
   );
 
