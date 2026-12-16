@@ -199,14 +199,18 @@ const wipCollision: CollisionDetection = (args) => {
   return rectIntersection(args).filter((c) => c.id !== args.active.id);
 };
 
-// ป้ายมุมการ์ด: ต้องแก้ (แดง) · เกินกำหนด (ส้มแดง)
-function CornerBadges({ fix, late }: { fix?: boolean; late?: boolean }) {
+/** พร้อมลง = รายละเอียดครบ (สถานะ details_done) หรือชุด ① ครบแล้วแต่ระบบยังไม่ทันขยับสถานะ */
+const readyToList = (task: CreativeTask) => task.status === DETAILS_DONE || (task.status === "in_progress" && task.readiness_core_ok === true);
+// ป้ายมุมการ์ด: ต้องแก้ (แดง) · พร้อมลง (เขียว · แทนเกินกำหนด) · เกินกำหนด (ส้มแดง)
+//   พร้อมลง = ชุด ① รายละเอียดครบแล้ว รอลงร้าน (เจ้าของขอ 2026-12-16) — การ์ดยังมี "⚠ เกิน x วัน" บอกวันเกินอยู่
+function CornerBadges({ fix, late, ready }: { fix?: boolean; late?: boolean; ready?: boolean }) {
   const t = useT();
-  if (!fix && !late) return null;
+  if (!fix && !late && !ready) return null;
   return (
     <span className="pointer-events-none absolute right-1.5 top-1.5 z-10 flex flex-col items-end gap-0.5">
       {fix && <span className="rounded-md bg-red-600 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-white shadow-sm">{t("ต้องแก้", "Fix")}</span>}
-      {late && <span className="rounded-md bg-orange-500 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-white shadow-sm">{t("เกินกำหนด", "Overdue")}</span>}
+      {ready && <span className="rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-white shadow-sm">{t("พร้อมลง", "Ready to list")}</span>}
+      {late && !ready && <span className="rounded-md bg-orange-500 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-white shadow-sm">{t("เกินกำหนด", "Overdue")}</span>}
     </span>
   );
 }
@@ -220,7 +224,7 @@ function WipCard({ task, cfg, extra, animCls, onClick, dropHint, today, host }: 
     <div ref={setRef} {...drag.listeners} {...drag.attributes} onClick={onClick}
       className={`relative h-full rounded-lg cursor-grab active:cursor-grabbing touch-none ${host ? "tt-host" : ""} ${animCls ?? ""} ${drag.isDragging ? "opacity-40" : ""} ${dropHint && drop.isOver ? "ring-2 ring-violet-400 ring-offset-2" : ""}`}>
       {/* การ์ดแนวยาว (งานอื่นๆ) วันส่งเกินขึ้นตัวแดงในแถวอยู่แล้ว → ป้ายมุมเฉพาะ "ต้องแก้" ไม่ให้ทับวันส่ง */}
-      <CornerBadges fix={task.status === WIP_FIX} late={!host && !isTerminal(task.status) && isLate(task, today)} />
+      <CornerBadges fix={task.status === WIP_FIX} late={!host && !isTerminal(task.status) && isLate(task, today)} ready={readyToList(task)} />
       <CardBody task={task} cfg={cfg} extra={extra} />
     </div>
   );
@@ -488,7 +492,8 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   const fixN = lanes.active.filter((x) => x.status === WIP_FIX).length;
   const subChips: [string, string, number, string?][] = [
     ["", t("ทั้งหมด", "All"), lanes.active.length],
-    ...[...WIP_ACTIVE_STATUSES].reverse().map((s): [string, string, number] => [s, statusMeta(s).label, lanes.active.filter((x) => x.status === s).length]),
+    // ลำดับ: รายละเอียดครบ → ลงร้านครบ → กำลังทำ → พร้อมทำ → รอคิว (เจ้าของขอ 2026-12-16)
+    ...[DETAILS_DONE, LISTING_DONE, "in_progress", "ready", "backlog"].map((s): [string, string, number] => [s, statusMeta(s).label, lanes.active.filter((x) => x.status === s).length]),
     ...(fixN || subFilter === WIP_FIX ? [[WIP_FIX, statusMeta(WIP_FIX).label, fixN, "red"] as [string, string, number, string]] : []),
     ...(lateN || subFilter === LATE ? [[LATE, t("เกินกำหนด", "Overdue"), lateN, "orange"] as [string, string, number, string]] : []),
   ];

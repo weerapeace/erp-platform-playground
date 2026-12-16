@@ -11,7 +11,8 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { fillMissingReadiness } from "@/lib/task-readiness-server";
 import { fillMissingAutoReview } from "@/lib/task-auto-review-server";
 import { fillMissingListing } from "@/lib/task-listing-check-server";
-import { waitingListing } from "@/lib/task-review-flow";
+import { progressStageFor, waitingListing } from "@/lib/task-review-flow";
+import { syncTaskProgressStages } from "@/lib/task-progress-stage-server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
@@ -98,6 +99,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   // รายละเอียดครบแล้วแต่ยังไม่เคยเช็กร้าน (หรือเช็กนานแล้ว) → เช็กเบื้องหลังทีละไม่กี่งาน (ป้าย "รอลงสินค้า")
   if (rows.some((r) => waitingListing({ ...(r as { status: string; readiness_done?: number | null; readiness_total?: number | null }), listing_done: 0, listing_total: 1 }) && (r.listing_at == null || Date.parse(String(r.listing_at)) < Date.now() - 6 * 3600_000)))
     after(async () => { try { await fillMissingListing(admin, 6); } catch { /* รอบหน้าลองใหม่ */ } });
+  // 🪜 สถานะย่อยไม่ตรงผลความพร้อม (เช่น ชุด ① ครบแต่ยังอยู่ "กำลังทำ" เพราะยังไม่มีอะไรมาสะกิด) → ขยับเบื้องหลังทีละไม่กี่งาน
+  //    แก้เคสชิป "รายละเอียดครบ 0" ทั้งที่การ์ด 8/8 (2026-12-16) · ตัวตัดสินเดียวกับตัวขยับหลัก (progressStageFor)
+  const staleStage = rows.filter((r) => progressStageFor({
+    status: String(r.status ?? ""), coreOk: (r.readiness_core_ok as boolean | null) ?? null,
+    listing_done: r.listing_done as number | null, listing_total: r.listing_total as number | null, listing_at: r.listing_at as string | null,
+  })).map((r) => String(r.id)).slice(0, 10);
+  if (staleStage.length) after(async () => { try { await syncTaskProgressStages(admin, staleStage); } catch { /* ตรวจรายวันเก็บตก */ } });
   return NextResponse.json({ data: items, total: count ?? items.length, error: null });
 }
 
