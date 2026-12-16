@@ -59,7 +59,7 @@ import { RecordHistoryDrawer } from "@/components/activity-feed/record-history-d
 import { WorkStage, useFillHeight, useWorkStage } from "@/components/work-stage";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { useUserPref } from "@/lib/use-user-pref";
-import { CreateTab } from "./create-tab";
+import { CreateTab, type CreateSeed } from "./create-tab";
 import { ElementInspector, ElementRail, ElementsOverlay, Fold, LayersPanel, MultiInspector, MySetsPanel, elBoxH, elementMenu, type RailTab } from "./elements-ui";
 import { EL_MAX, MY_SETS_MAX, alignElements, cloneSet, distributeElements, duplicateElement, elementImageKeys, moveLayer, newElId, parseMySets, preloadElementImages, type AlignCmd, type MyElementSet, type PromoElement } from "@/lib/promo-video/elements";
 import { detectTransparency, loadPromoImage } from "@/lib/promo-video/media";
@@ -230,6 +230,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   /** แตะ = เลือกชิ้นเดียว · add (Shift/Ctrl) = เพิ่ม/เอาออกจากที่เลือก */
   const selectEl = (id: string | null, add = false) => { if (id) setItemOpen(null); setSels((cur) => (!id ? [] : add ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id])); };
   const [railTab, setRailTab] = useState<RailTab>("tpl");
+  /** ชิ้นจากคลังที่กด "แก้ต่อด้วย Claude" */
+  const [seed, setSeed] = useState<CreateSeed | null>(null);
   const [mySets, setMySets] = useUserPref<MyElementSet[]>("promo_video_my_sets", [], parseMySets);
   /** ประวัติ Ctrl+Z ของ "ฉาก" ทั้งหมด (ชิ้นอิสระ · ย้าย/ลบ/ยืดฉาก · จังหวะ · ท่ารายชิ้น) — ตัวเดียวทั้งหน้า */
   const elPast = useRef<PromoSceneData[][]>([]);
@@ -1070,7 +1072,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   );
   const rail = (mini: boolean) => (
     <ElementRail tab={railTab} onTab={setRailTab} templates={tplBlock(mini)} onAdd={addEl} items={p.items} brand={brandKit} font={font} canEdit={canEdit} mine={mine} compact={mini}
-      create={<CreateTab canEdit={canEdit} canAi={can("ai.caption")} onAdd={addEls} brand={brandKit} brandId={brandId} brandColors={brandKit?.color && /^#[0-9a-f]{6}$/i.test(brandKit.color) ? [brandKit.color] : []} aspect={W / H} compact={mini} />} />
+      onEditWithClaude={(it) => { setSeed({ key: Date.now(), item: it }); setRailTab("create"); }}
+      create={<CreateTab canEdit={canEdit} canAi={can("ai.caption")} onAdd={addEls} seed={seed} brand={brandKit} brandId={brandId} brandColors={brandKit?.color && /^#[0-9a-f]{6}$/i.test(brandKit.color) ? [brandKit.color] : []} aspect={W / H} compact={mini} />} />
   );
   const leftCol = rail(false);
   if (quick) {

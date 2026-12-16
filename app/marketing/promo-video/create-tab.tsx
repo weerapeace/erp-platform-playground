@@ -23,6 +23,8 @@ import { EL_LOOP_LABEL, type ElLoop, type PromoElement } from "@/lib/promo-video
 import { SVG_ART_KINDS, svgArtKey, type SvgArtKind, type SvgArtQuality, type SvgArtVariant } from "@/lib/promo-video/svg-art";
 import { PROMPT_BG_KEY, PROMPT_REAL_KEY, PROMPT_SHEET_KEY, fillCopyPrompt } from "@/lib/promo-video/create-prompts";
 import { cropPiece, planSplit } from "@/lib/promo-video/split-image";
+import type { LibItem } from "@/lib/promo-video/element-library";
+import { SaveActions, libApi, type SaveMode, type SaveTarget } from "./element-library";
 
 type Mode = "claude" | "gem" | "split";
 /** ใส่หลายชิ้นในครั้งเดียว (หน้าแก้ทำย้อนกลับได้ทั้งชุด) */
@@ -72,7 +74,10 @@ const placeSize = (w: number, h: number, size: number, aspect: number) => {
   return { w: ew, h: Math.min(0.95, ew * r * aspect) };
 };
 
-export function CreateTab({ canEdit, canAi, onAdd, brand, brandId, brandColors, aspect, compact = false }: {
+/** ชิ้นจากคลังที่จะ "แก้ต่อด้วย Claude" (key เปลี่ยน = โหลดใหม่) */
+export type CreateSeed = { key: number; item: LibItem };
+
+export function CreateTab({ canEdit, canAi, onAdd, brand, brandId, brandColors, aspect, seed = null, compact = false }: {
   canEdit: boolean;
   /** มีสิทธิ์ใช้ AI (ai.caption) — ไม่มี = ปิดปุ่ม Claude วาด (Gemini/แยกชิ้นใช้ได้) */
   canAi: boolean;
@@ -82,6 +87,7 @@ export function CreateTab({ canEdit, canAi, onAdd, brand, brandId, brandColors, 
   brandColors: string[];
   /** กว้าง/สูงของเฟรมงานนี้ (9:16 = 0.5625) */
   aspect: number;
+  seed?: CreateSeed | null;
   compact?: boolean;
 }) {
   const t = useT();
@@ -91,6 +97,7 @@ export function CreateTab({ canEdit, canAi, onAdd, brand, brandId, brandColors, 
   const [mode, setMode] = useState<Mode>("claude");
   const [splitSrc, setSplitSrc] = useState<{ url: string; name: string } | null>(null);
   const toSplit = (url: string, name: string) => { setSplitSrc({ url, name }); setMode("split"); };
+  useEffect(() => { if (seed) setMode("claude"); }, [seed]);
   return (
     <div className="space-y-2.5">
       <Choice use="one" fill value={mode} onChange={(m) => setMode(m as Mode)} collapseAt={false} options={[
@@ -98,16 +105,17 @@ export function CreateTab({ canEdit, canAi, onAdd, brand, brandId, brandColors, 
         { key: "gem", label: "Gemini / ChatGPT", icon: "external-link" },
         { key: "split", label: "แยกชิ้น", label_en: "Split", icon: "layout-grid" },
       ]} />
-      {mode === "claude" && <ClaudePanel canEdit={canEdit && canAi} onAdd={add} brand={brand} brandId={brandId} brandColors={brandColors} aspect={aspect} compact={compact} />}
+      {mode === "claude" && <ClaudePanel canEdit={canEdit && canAi} canSave={canEdit} seed={seed} onAdd={add} brand={brand} brandId={brandId} brandColors={brandColors} aspect={aspect} compact={compact} />}
       {mode === "gem" && <GeminiPanel canEdit={canEdit} onAdd={add} brand={brand} brandColors={brandColors} aspect={aspect} onSheet={toSplit} phone={compact} />}
       {mode === "split" && <SplitPanel canEdit={canEdit} onAdd={add} aspect={aspect} src={splitSrc} onSrc={setSplitSrc} />}
-      <div className="text-[11px] text-[var(--ui-muted)]"><Icon name="folder" /> {t("ทุกชิ้นที่ใส่ลงฉากเก็บเข้าคลังไฟล์ อัลบั้ม \"AI สร้าง\" ด้วย ใช้ซ้ำงานอื่นได้", "Everything you add is also saved to the file library album \"AI-made\" for reuse")}</div>
+      <div className="text-[11px] text-[var(--ui-muted)]"><Icon name="books" /> {t("บันทึกเข้าคลัง = ไปอยู่แท็บตามหมวด (ป้าย · สติกเกอร์ · ข้อความ · กรอบ+พื้นหลัง) ทั้งทีมใช้ซ้ำได้ · รูปทุกชิ้นอยู่คลังไฟล์ อัลบั้ม \"AI สร้าง\" ด้วย", "Saved pieces show up in the matching tab (Badges · Stickers · Text · Frames) for the whole team · every image is also in the file library album \"AI-made\"")}</div>
     </div>
   );
 }
 
 /* ───────── Claude วาด ───────── */
-function ClaudePanel({ canEdit, onAdd, brand, brandId, brandColors, aspect, compact }: { canEdit: boolean; onAdd: Add; brand: { name: string } | null; brandId: string | null; brandColors: string[]; aspect: number; compact: boolean }) {
+type Variant = SvgArtVariant & { url: string };
+function ClaudePanel({ canEdit, canSave, seed, onAdd, brand, brandId, brandColors, aspect, compact }: { canEdit: boolean; canSave: boolean; seed: CreateSeed | null; onAdd: Add; brand: { name: string } | null; brandId: string | null; brandColors: string[]; aspect: number; compact: boolean }) {
   const t = useT();
   const toast = useToast();
   const [req, setReq] = useState("");
@@ -116,13 +124,21 @@ function ClaudePanel({ canEdit, onAdd, brand, brandId, brandColors, aspect, comp
   const [animated, setAnimated] = useState(false);
   const [useBrand, setUseBrand] = useState(true);
   const [busy, setBusy] = useState<"draw" | "edit" | "add" | null>(null);
-  const [variants, setVariants] = useState<(SvgArtVariant & { url: string })[]>([]);
+  const [variants, setVariants] = useState<Variant[]>([]);
+  /** ชิ้นในคลังที่กำลังแก้ต่อ (บันทึกทับได้) */
+  const [seedItem, setSeedItem] = useState<LibItem | null>(null);
   const [sel, setSel] = useState(0);
   const [editText, setEditText] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const cost = useAiCostNotice(svgArtKey(quality));
   const blobUrl = useBlobUrls();
   const n = 4;
+  useEffect(() => {
+    if (!seed?.item.svg) return;
+    const it = seed.item;
+    setKind(it.kind); setSeedItem(it); setSel(0); setErr(null); setEditText("");
+    setVariants([{ name: it.name, svg: it.svg!, loop: it.loop ?? "none", url: blobUrl(new Blob([it.svg!], { type: "image/svg+xml" })) }]);
+  }, [seed, blobUrl]);
 
   const run = async (edit: boolean) => {
     if (!canEdit || busy) return;
@@ -149,15 +165,35 @@ function ClaudePanel({ canEdit, onAdd, brand, brandId, brandColors, aspect, comp
     finally { setBusy(null); }
   };
 
-  const add = async () => {
+  /** แบบที่เลือก → PNG พื้นใส → คลังไฟล์ (คืน key + ขนาดบนจอ) */
+  const render = async (v: Variant, k: SvgArtKind) => {
+    const png = await svgToPng(v.svg, k === "pattern" ? 1600 : 1024);
+    const key = await uploadPromoFile(new File([png.blob], `claude-${k}-${Date.now()}.png`, { type: "image/png" }), "promo-ai");
+    return { key, sz: k === "pattern" ? { w: 1, h: 1 } : placeSize(png.w, png.h, 0.45, aspect) };
+  };
+  const go = async (mode: SaveMode, tg: SaveTarget) => {
     const v = variants[sel]; if (!v || busy) return;
     setBusy("add");
     try {
-      const png = await svgToPng(v.svg, kind === "pattern" ? 1600 : 1024);
-      const key = await uploadPromoFile(new File([png.blob], `claude-${kind}-${Date.now()}.png`, { type: "image/png" }), "promo-ai");
-      const full = kind === "pattern";
-      const sz = full ? { w: 1, h: 1 } : placeSize(png.w, png.h, 0.45, aspect);
-      onAdd([{ kind: "image", image_key: key, name: v.name, x: 0.5, y: full ? 0.5 : 0.3, ...sz, anim: full ? "fade" : "pop", at: full ? 0 : 0.2, ...(v.loop !== "none" ? { loop: v.loop } : {}) }]);
+      const { key, sz } = await render(v, tg.kind);
+      const full = tg.kind === "pattern";
+      if (mode !== "save") onAdd([{ kind: "image", image_key: key, name: v.name, x: 0.5, y: full ? 0.5 : 0.3, ...sz, anim: full ? "fade" : "pop", at: full ? 0 : 0.2, ...(v.loop !== "none" ? { loop: v.loop } : {}) }]);
+      if (mode !== "place") {
+        const it = await libApi.create({ kind: tg.kind, cat_id: tg.catId, scope: tg.scope, name: v.name, image_key: key, svg: v.svg, loop: v.loop, w: sz.w, h: sz.h, source: "claude" });
+        toast.undo(t(`บันทึก "${v.name}" เข้าคลังแล้ว`, `Saved "${v.name}" to the library`), () => libApi.remove(it).catch(() => {}));
+      }
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  /** บันทึกทับชิ้นเดิมในคลัง (แก้ต่อด้วย Claude) · ย้อนกลับ = คืนรูป/โค้ดเดิม */
+  const overwrite = async (tg: SaveTarget) => {
+    const v = variants[sel], old = seedItem; if (!v || !old || busy) return;
+    setBusy("add");
+    try {
+      const { key, sz } = await render(v, tg.kind);
+      const it = await libApi.update(old.id, { image_key: key, svg: v.svg, loop: v.loop, w: sz.w, h: sz.h, kind: tg.kind, cat_id: tg.catId ?? old.cat_id, scope: tg.scope });
+      setSeedItem(it);
+      toast.undo(t(`บันทึกทับ "${old.name}" แล้ว`, `Replaced "${old.name}"`), () => libApi.update(old.id, { image_key: old.image_key, svg: old.svg, loop: old.loop, w: old.w, h: old.h, kind: old.kind, cat_id: old.cat_id, scope: old.scope }).then(setSeedItem).catch(() => {}));
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(null); }
   };
@@ -207,10 +243,8 @@ function ClaudePanel({ canEdit, onAdd, brand, brandId, brandColors, aspect, comp
               <Icon name={busy === "edit" ? "refresh" : "edit"} className={busy === "edit" ? "animate-spin" : ""} /> {t("แก้", "Edit")}
             </button>
           </div>
-          <button disabled={!canEdit || !!busy} onClick={() => void add()}
-            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-md border border-[var(--ui-accent)] bg-[var(--ui-info-bg)] text-[12.5px] font-medium text-[var(--ui-info-text)] disabled:opacity-50">
-            <Icon name={busy === "add" ? "refresh" : "plus"} className={busy === "add" ? "animate-spin" : ""} /> {t("ใส่แบบที่เลือกลงฉาก", "Add the selected one")}
-          </button>
+          <SaveActions defaultKind={kind} busy={busy === "add"} disabled={!canSave || !!busy} onRun={(m, tg) => void go(m, tg)}
+            overwrite={seedItem && canSave ? { name: seedItem.name, onRun: (tg) => void overwrite(tg) } : null} />
         </div>
       )}
     </div>
@@ -320,22 +354,27 @@ function SplitPanel({ canEdit, onAdd, aspect, src, onSrc }: { canEdit: boolean; 
   }, [src, t, blobUrl]);
 
   const picked = pieces.filter((p) => p.on);
-  const save = async (place: boolean) => {
+  const save = async (mode: SaveMode, tg: SaveTarget) => {
     if (!picked.length || busy) return;
     setBusy(true);
+    const saved: LibItem[] = [];
     try {
       const base = (src?.name ?? "piece").replace(/\.\w+$/, "").slice(0, 24) || "piece";
       let i = 0;
       const els: Omit<PromoElement, "id">[] = [];
       for (const p of picked) {
         const key = await uploadPromoFile(new File([p.blob], `${base}_${String(i + 1).padStart(2, "0")}.png`, { type: "image/png" }), "promo-ai");
-        if (place) els.push({ kind: "image", image_key: key, name: `${base} ${i + 1}`, x: 0.25 + (i % 3) * 0.25, y: 0.25 + Math.floor(i / 3) % 4 * 0.17, ...placeSize(p.w, p.h, 0.24, aspect), anim: "pop", at: 0.2 + i * 0.08 });
+        const sz = placeSize(p.w, p.h, 0.24, aspect), name = `${base} ${i + 1}`;
+        if (mode !== "save") els.push({ kind: "image", image_key: key, name, x: 0.25 + (i % 3) * 0.25, y: 0.25 + Math.floor(i / 3) % 4 * 0.17, ...sz, anim: "pop", at: 0.2 + i * 0.08 });
+        if (mode !== "place") saved.push(await libApi.create({ kind: tg.kind, cat_id: tg.catId, scope: tg.scope, name, image_key: key, w: sz.w, h: sz.h, source: "split" }));
         i++;
       }
-      if (place) onAdd(els);
-      if (!place) toast.success(t(`เก็บ ${picked.length} ชิ้นเข้าคลังแล้ว`, `Saved ${picked.length} pieces to the library`));
+      if (els.length) onAdd(els);
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    finally {
+      setBusy(false);
+      if (saved.length) toast.undo(t(`บันทึก ${saved.length} ชิ้นเข้าคลังแล้ว`, `Saved ${saved.length} pieces to the library`), () => Promise.all(saved.map((s) => libApi.remove(s))).then(() => {}).catch(() => {}));
+    }
   };
 
   return (
@@ -370,11 +409,7 @@ function SplitPanel({ canEdit, onAdd, aspect, src, onSrc }: { canEdit: boolean; 
               </button>
             ))}
           </div>
-          <button disabled={!canEdit || busy || !picked.length} onClick={() => void save(true)}
-            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-[var(--ui-accent)] text-[12.5px] font-medium text-white disabled:opacity-50">
-            <Icon name={busy ? "refresh" : "plus"} className={busy ? "animate-spin" : ""} /> {t(`ใส่ ${picked.length} ชิ้นลงฉาก`, `Add ${picked.length} pieces`)}
-          </button>
-          <button disabled={!canEdit || busy || !picked.length} onClick={() => void save(false)} className="h-8 w-full rounded-md border border-[var(--ui-border)] bg-[var(--ui-panel)] text-[12px] disabled:opacity-50">{t("เก็บเข้าคลังอย่างเดียว", "Save to library only")}</button>
+          <SaveActions defaultKind="sticker" count={picked.length} busy={busy} disabled={!canEdit || busy || !picked.length} onRun={(m, tg) => void save(m, tg)} />
         </>
       )}
     </div>

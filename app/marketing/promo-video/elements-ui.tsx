@@ -24,9 +24,11 @@ import {
   type AlignCmd, type ElPreset, type MyElementSet, type PromoElement,
 } from "@/lib/promo-video/elements";
 import type { PromoItem } from "@/lib/promo-video/types";
+import type { LibItem } from "@/lib/promo-video/element-library";
+import { LibrarySearch, LibrarySection } from "./element-library";
 
 type T = (th: string, en: string) => string;
-export type RailTab = "tpl" | "create" | "text" | "shape" | "sticker" | "badge" | "image" | "brand" | "mine";
+export type RailTab = "tpl" | "create" | "text" | "shape" | "sticker" | "badge" | "frame" | "image" | "brand" | "mine";
 const RAIL: { key: RailTab; icon: string; th: string; en: string }[] = [
   { key: "tpl", icon: "layout-grid", th: "เทมเพลต", en: "Templates" },
   { key: "create", icon: "wand", th: "สร้าง", en: "Create" },
@@ -34,6 +36,7 @@ const RAIL: { key: RailTab; icon: string; th: string; en: string }[] = [
   { key: "shape", icon: "square", th: "รูปทรง", en: "Shapes" },
   { key: "sticker", icon: "sparkles", th: "สติกเกอร์", en: "Stickers" },
   { key: "badge", icon: "tag", th: "ป้าย", en: "Badges" },
+  { key: "frame", icon: "square-rounded", th: "กรอบ+พื้นหลัง", en: "Frames" },
   { key: "image", icon: "photo", th: "รูป", en: "Images" },
   { key: "brand", icon: "palette", th: "แบรนด์", en: "Brand" },
   { key: "mine", icon: "bookmark", th: "ของฉัน", en: "Mine" },
@@ -58,7 +61,7 @@ function PresetThumb({ el, font, size = 84 }: { el: Omit<PromoElement, "id">; fo
 }
 
 /* ───────── แผงซ้าย ───────── */
-export function ElementRail({ tab, onTab, templates, onAdd, items, brand, font, canEdit, mine, create, compact = false }: {
+export function ElementRail({ tab, onTab, templates, onAdd, items, brand, font, canEdit, mine, create, onEditWithClaude, compact = false }: {
   tab: RailTab; onTab: (t: RailTab) => void;
   /** ของในแท็บเทมเพลต (กล่อง AI · ชุดเทศกาล · เทมเพลต — พับได้) */
   templates: ReactNode;
@@ -70,6 +73,8 @@ export function ElementRail({ tab, onTab, templates, onAdd, items, brand, font, 
   mine: ReactNode;
   /** แท็บ "สร้าง" (Claude วาด · Gemini/ChatGPT · แยกชิ้น — create-tab.tsx) */
   create: ReactNode;
+  /** คลังของแต่ง: คลิกขวาชิ้น → แก้ต่อด้วย Claude (หน้าแก้สลับไปแท็บสร้าง) */
+  onEditWithClaude: (it: LibItem) => void;
   /** มือถือ = แท็บแนวนอนด้านบน */
   compact?: boolean;
 }) {
@@ -90,7 +95,12 @@ export function ElementRail({ tab, onTab, templates, onAdd, items, brand, font, 
   );
   const addImage = (key: string) => onAdd({ kind: "image", image_key: key, x: 0.5, y: 0.5, w: 0.5, h: 0.3, anim: "pop", at: 0.2 });
   const body = (() => {
-    if (q.trim()) return found.length ? grid(found) : <div className="text-[12px] text-[var(--ui-muted)]">{t("ไม่พบของแต่งที่ตรงคำค้น", "Nothing matches")}</div>;
+    if (q.trim()) return (
+      <div className="space-y-2">
+        <LibrarySearch q={q} canEdit={canEdit} onAdd={onAdd} />
+        {found.length ? grid(found) : <div className="text-[12px] text-[var(--ui-muted)]">{t("ไม่พบของแต่งสำเร็จรูปที่ตรงคำค้น", "No ready-made elements match")}</div>}
+      </div>
+    );
     if (tab === "tpl") return templates;
     if (tab === "mine") return mine;
     if (tab === "create") return create;
@@ -132,7 +142,13 @@ export function ElementRail({ tab, onTab, templates, onAdd, items, brand, font, 
         </div>
       );
     }
-    return grid(EL_PRESETS.filter((p) => p.tab === tab));
+    const presets = EL_PRESETS.filter((p) => p.tab === tab);
+    return (
+      <div className="space-y-2">
+        <LibrarySection tab={tab} canEdit={canEdit} onAdd={onAdd} onEditWithClaude={onEditWithClaude} compact={compact} />
+        {presets.length > 0 && <>{tab !== "shape" && <div className="text-[11.5px] text-[var(--ui-text-3)]">{t("สำเร็จรูป", "Ready-made")}</div>}{grid(presets)}</>}
+      </div>
+    );
   })();
 
   const search = (

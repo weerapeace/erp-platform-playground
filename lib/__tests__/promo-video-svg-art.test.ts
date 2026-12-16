@@ -92,8 +92,8 @@ describe("แยกชิ้น (split-image)", () => {
 describe("ขยับวน (loop)", () => {
   const base: PromoElement = { id: "a", kind: "shape", x: 0.5, y: 0.5, w: 0.2, h: 0.2 };
   it("keeps valid loops only", () => {
-    expect(cleanElements([{ ...base, loop: "swing" }])[0].loop).toBe("swing");
-    expect(cleanElements([{ ...base, loop: "dance" as never }])[0].loop).toBeUndefined();
+    expect((cleanElements([{ ...base, loop: "swing" }]) ?? [])[0]?.loop).toBe("swing");
+    expect((cleanElements([{ ...base, loop: "dance" as never }]) ?? [])[0]?.loop).toBeUndefined();
   });
   it("moves over time without breaking the entrance", () => {
     const sw = { ...base, loop: "swing" as const };
@@ -104,5 +104,37 @@ describe("ขยับวน (loop)", () => {
     expect(elPose(base, 1).rot).toBe(0);
     const pop = { ...base, anim: "pop" as const, at: 1, loop: "pulse" as const };
     expect(elPose(pop, 0.5).alpha).toBe(0);
+  });
+});
+
+import { cleanLibCat, cleanLibItem, libKindsOfTab, libToElement, searchLib, sortLib, type LibItem } from "@/lib/promo-video/element-library";
+
+describe("คลังของแต่ง (element-library)", () => {
+  const it0 = (over: Partial<LibItem>): LibItem => ({ id: "a", kind: "price", cat_id: null, name: "ลด 50%", name_en: null, image_key: "promo-ai/x.png", svg: null, loop: null, w: 0.4, h: 0.2,
+    scope: "team", source: "claude", created_by: null, created_by_name: null, updated_at: "2026-12-16T00:00:00Z", deleted_at: null, ...over });
+  it("maps categories to rail tabs", () => {
+    expect(libKindsOfTab("badge")).toEqual(["price"]);
+    expect(libKindsOfTab("frame")).toEqual(["frame", "pattern"]);
+    expect(libKindsOfTab("shape")).toEqual([]);
+  });
+  it("validates new items and patches", () => {
+    expect(cleanLibItem({ kind: "x", name: "a", image_key: "k" }, true).error).toBeTruthy();
+    expect(cleanLibItem({ kind: "price", name: "", image_key: "k" }, true).error).toBeTruthy();
+    expect(cleanLibItem({ kind: "price", name: "a", image_key: "https://evil/x.png" }, true).error).toBeTruthy();
+    const ok = cleanLibItem({ kind: "price", name: "a", image_key: "k", loop: "swing", w: 9, scope: "me", svg: "<svg viewBox=\"0 0 1 1\"><script>x</script><rect/></svg>" }, true).patch;
+    expect(ok).toMatchObject({ kind: "price", loop: "swing", w: null, scope: "me" });
+    expect(String(ok.svg)).not.toContain("script");
+    expect(cleanLibItem({ cat_id: "nope" }, false).patch.cat_id).toBeNull();
+    expect(cleanLibCat({ kind: "sticker", name: " น่ารัก " }, true).patch).toMatchObject({ kind: "sticker", name: "น่ารัก" });
+  });
+  it("turns a saved piece into a scene element", () => {
+    expect(libToElement(it0({ loop: "pulse" }))).toMatchObject({ kind: "image", w: 0.4, h: 0.2, loop: "pulse", anim: "pop" });
+    expect(libToElement(it0({ kind: "pattern" }))).toMatchObject({ w: 1, h: 1, anim: "fade" });
+  });
+  it("searches names + subcategory and puts starred first", () => {
+    const items = [it0({ id: "a", name: "ลด 50%" }), it0({ id: "b", name: "ซานต้า", cat_id: "c1", updated_at: "2026-12-17T00:00:00Z" })];
+    expect(searchLib(items, [{ id: "c1", kind: "price", name: "คริสต์มาส", name_en: "Xmas", sort_order: 0, deleted_at: null }], "xmas").map((i) => i.id)).toEqual(["b"]);
+    expect(sortLib(items, []).map((i) => i.id)).toEqual(["b", "a"]);
+    expect(sortLib(items, ["a"]).map((i) => i.id)).toEqual(["a", "b"]);
   });
 });
