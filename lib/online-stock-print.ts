@@ -1,7 +1,9 @@
 /**
  * พิมพ์รายการสต็อกขายออนไลน์ (ข้อเสนอ 6) — ใบรายการใกล้หมด/หมด/ทั้งกลุ่ม · ตั้งค่าหน้าพิมพ์ด้วยของกลาง ListPrintPanel
  * หน้าพิมพ์: app/print/online-stock · ข้อมูล = /api/online-stock (กรองกลุ่มด้วย lib/online-stock inView)
+ * 2 ภาษา: ป้ายทั้งหมดเป็นฟังก์ชัน (เรียกตอน render) ใช้ tr() · 2026-12-16
  */
+import { tr } from "@/lib/lang";
 import { buildReportHtml, type ReportTemplate } from "@/lib/template";
 import {
   defaultListPrintSettings, escapeHtml as esc, fitListColumns, listPrintCss, renderListTable, resolveListColumns,
@@ -9,36 +11,36 @@ import {
 } from "@/lib/list-print";
 import { ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, FLAG_META, deriveStock, coverLabel, suggestRefillQty, type OnlineStockRow } from "@/lib/online-stock";
 
-export const OS_PRINT_TITLE = "รายการสต็อกขายออนไลน์";
+export const osPrintTitle = () => tr("รายการสต็อกขายออนไลน์", "Online stock list");
 
 export function osPrintColumns(): ListPrintColumn[] {
   return [
-    { key: "img", label: "รูป" },
-    { key: "sku", label: "รหัส", mono: true, widthMm: 30, minMm: 20 },
-    { key: "name", label: "สินค้า" },
-    { key: "sold", label: "ขาย 30 วัน", widthMm: 16, align: "right" },
-    { key: "pending", label: "รอส่ง", widthMm: 12, align: "right" },
+    { key: "img", label: tr("รูป", "Image") },
+    { key: "sku", label: tr("รหัส", "Code"), mono: true, widthMm: 30, minMm: 20 },
+    { key: "name", label: tr("สินค้า", "Product") },
+    { key: "sold", label: tr("ขาย 30 วัน", "Sold 30d"), widthMm: 16, align: "right" },
+    { key: "pending", label: tr("รอส่ง", "To ship"), widthMm: 12, align: "right" },
     ...ONLINE_STOCK_SHOPS.map((s) => ({ key: s, label: STOCK_SHOP_LABEL[s], widthMm: 14, align: "right" as const })),
-    { key: "cover", label: "พอขาย", widthMm: 16, align: "right" },
-    { key: "refill", label: "แนะนำเติม", widthMm: 16, align: "right" },
-    { key: "flags", label: "ป้ายเตือน", widthMm: 34, minMm: 20 },
-    { key: "note", label: "จดเพิ่ม", blank: "line", widthMm: 25 },
+    { key: "cover", label: tr("พอขาย", "Days left"), widthMm: 16, align: "right" },
+    { key: "refill", label: tr("แนะนำเติม", "Suggested refill"), widthMm: 16, align: "right" },
+    { key: "flags", label: tr("ป้ายเตือน", "Alerts"), widthMm: 34, minMm: 20 },
+    { key: "note", label: tr("จดเพิ่ม", "Notes"), blank: "line", widthMm: 25 },
   ];
 }
-export const OS_PRINT_SORTS = [{ value: "", label: "ขายมากก่อน" }, { value: "cover", label: "ใกล้หมดก่อน (พอขายน้อยสุด)" }, { value: "code", label: "รหัสสินค้า" }];
-export const OS_PRINT_GROUPS = [{ value: "", label: "ไม่จัดกลุ่ม" }];
+export const osPrintSorts = () => [{ value: "", label: tr("ขายมากก่อน", "Best sellers first") }, { value: "cover", label: tr("ใกล้หมดก่อน (พอขายน้อยสุด)", "Running out first (fewest days left)") }, { value: "code", label: tr("รหัสสินค้า", "Product code") }];
+export const osPrintGroups = () => [{ value: "", label: tr("ไม่จัดกลุ่ม", "No grouping") }];
 export const osPrintDefaults = (): ListPrintSettings => defaultListPrintSettings(osPrintColumns(), {
   orientation: "landscape", image: "none", density: "normal", signature: false,
   columns: osPrintColumns().map((c) => ({ key: c.key, on: c.key !== "img" && c.key !== "note" })),
 });
-export const OS_PRINT_PRESETS: ListPrintPreset[] = [
-  { id: "os-normal", name: "ปกติ (ค่าเริ่ม)", settings: { orientation: "landscape", density: "normal" } },
-  { id: "os-compact", name: "แน่น ประหยัดกระดาษ", settings: { orientation: "portrait", density: "compact" } },
+export const osPrintPresets = (): ListPrintPreset[] => [
+  { id: "os-normal", name: tr("ปกติ (ค่าเริ่ม)", "Normal (default)"), settings: { orientation: "landscape", density: "normal" } },
+  { id: "os-compact", name: tr("แน่น ประหยัดกระดาษ", "Compact, saves paper"), settings: { orientation: "portrait", density: "compact" } },
 ];
 
 export function buildOnlineStockPrint(input: { rows: OnlineStockRow[]; settings: ListPrintSettings; printedAt: string; subtitle: string; origin?: string; windowDays?: number }): { html: string; title: string; groupCounts: number[]; lines: number } {
   const s = input.settings;
-  const title = s.title.trim() || OS_PRINT_TITLE;
+  const title = s.title.trim() || osPrintTitle();
   const enriched = input.rows.map((r) => ({ r, d: deriveStock(r, input.windowDays) }));
   const sorted = [...enriched].sort((a, b) =>
     s.sortBy === "cover" ? (a.d.coverDays ?? Infinity) - (b.d.coverDays ?? Infinity) || b.r.sold - a.r.sold
@@ -51,15 +53,15 @@ export function buildOnlineStockPrint(input: { rows: OnlineStockRow[]; settings:
     sku: `<b class="mono">${esc(r.code)}</b>`,
     name: esc([r.name, r.color].filter(Boolean).join(" · ") || r.parent_code || ""),
     sold: num(r.sold), pending: r.pending ? num(r.pending) : "",
-    ...Object.fromEntries(ONLINE_STOCK_SHOPS.map((sh) => [sh, r.shops[sh] ? num(r.shops[sh]!.stock) : `<span class="no-img">ไม่ลง</span>`])),
+    ...Object.fromEntries(ONLINE_STOCK_SHOPS.map((sh) => [sh, r.shops[sh] ? num(r.shops[sh]!.stock) : `<span class="no-img">${tr("ไม่ลง", "not listed")}</span>`])),
     cover: esc(coverLabel(d.coverDays)),
     refill: d.perDay > 0 ? num(suggestRefillQty(r, d)) : "",
-    flags: `<span class="sub">${esc(d.flags.map((f) => FLAG_META[f].label).join(", "))}</span>`,
+    flags: `<span class="sub">${esc(d.flags.map((f) => tr(FLAG_META[f].label, FLAG_META[f].label_en)).join(", "))}</span>`,
     note: "",
   })));
-  const body = sorted.length ? table : `<div class="wb-empty">ไม่มีรายการ</div>`;
-  const sub = `${input.subtitle} · ${sorted.length.toLocaleString("th-TH")} รายการ · ยอด = ที่แต่ละร้านแสดง ณ เวลาที่ดึงล่าสุด`;
-  const header = `<div class="wb-head"><div><div class="wb-title">${esc(title)}</div><div class="wb-sub">${esc(sub)}</div></div><div class="wb-no">พิมพ์ ${esc(input.printedAt)}</div></div>`;
+  const body = sorted.length ? table : `<div class="wb-empty">${tr("ไม่มีรายการ", "Nothing to print")}</div>`;
+  const sub = tr(`${input.subtitle} · ${sorted.length.toLocaleString("th-TH")} รายการ · ยอด = ที่แต่ละร้านแสดง ณ เวลาที่ดึงล่าสุด`, `${input.subtitle} · ${sorted.length.toLocaleString("th-TH")} items · stock = what each shop showed at the last pull`);
+  const header = `<div class="wb-head"><div><div class="wb-title">${esc(title)}</div><div class="wb-sub">${esc(sub)}</div></div><div class="wb-no">${tr("พิมพ์", "Printed")} ${esc(input.printedAt)}</div></div>`;
   const tpl: ReportTemplate = { paper_size: s.paper, orientation: s.orientation, header_html: "{{{header}}}", body_html: "{{{body}}}", footer_html: "", custom_css: OS_CSS + listPrintCss(s) };
   return { html: buildReportHtml(tpl, { header, body }, `${title} ${input.printedAt.replace(/\//g, "-")}`), title, groupCounts: [sorted.length + 1], lines: sorted.length };
 }

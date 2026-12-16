@@ -6,7 +6,7 @@
  *   กดแถว = ลิ้นชัก SKU (ข้อเสนอ 1) · ติ๊กแล้ว "ขอซื้อ/สั่งเติม" = PrCreateModal กลาง (ข้อเสนอ 2) · "พิมพ์" = /print/online-stock (ข้อเสนอ 6)
  *   ปุ่ม "ดึงยอดจากร้าน" = RefreshShops (ข้อเสนอ 4) · จุดเตือนใกล้หมด ตั้งในลิ้นชัก (ข้อเสนอ 3)
  * ⚠️ ดูอย่างเดียว — โปรแกรมเดิม (Louis Montini = Zort · IG International = BigSeller) ยังเป็นคนส่งยอดขึ้นร้าน หน้านี้ไม่ส่งอะไรขึ้นร้าน
- * กติกา lib/online-stock · ข้อมูล GET /api/online-stock
+ * กติกา lib/online-stock · ข้อมูล GET /api/online-stock · 2 ภาษา (useT / tr) 2026-12-16
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -18,6 +18,8 @@ import { HoverImage } from "@/components/hover-image";
 import { Icon } from "@/components/icon";
 import { ERPSelect } from "@/components/form";
 import { useAuth } from "@/components/auth";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import type { PrCreateItem } from "@/components/pr-create-modal";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -44,13 +46,14 @@ const PrCreateModal = dynamic(() => import("@/components/pr-create-modal").then(
 export const PRINT_IDS_KEY = "online-stock-print-ids";
 // สต๊อกรวม (เจ้าของเลือก 2026-12-03 ข้อ 1-6): สต๊อก · ปรับ/นำเข้า · เทียบโปรแกรมเดิม · จับคู่ · ย้ายระบบ/ส่งยอดขึ้นร้าน
 type OnlineStockTab = "stock" | "adjust" | "compare" | "match" | "sync";
-const TABS: { key: OnlineStockTab; label: string }[] = [
-  { key: "stock", label: "สต๊อกรวม" },
-  { key: "adjust", label: "ปรับ / นำเข้า" },
-  { key: "compare", label: "เทียบโปรแกรมเดิม" },
-  { key: "match", label: "จับคู่รหัสร้าน" },
-  { key: "sync", label: "ย้ายระบบ / ส่งยอดขึ้นร้าน" },
+const tabs = (): { key: OnlineStockTab; label: string }[] => [
+  { key: "stock", label: tr("สต๊อกรวม", "Stock") },
+  { key: "adjust", label: tr("ปรับ / นำเข้า", "Adjust / import") },
+  { key: "compare", label: tr("เทียบโปรแกรมเดิม", "Compare old app") },
+  { key: "match", label: tr("จับคู่รหัสร้าน", "Match shop codes") },
+  { key: "sync", label: tr("ย้ายระบบ / ส่งยอดขึ้นร้าน", "Migration / send to shops") },
 ];
+const TAB_KEYS: OnlineStockTab[] = ["stock", "adjust", "compare", "match", "sync"];
 
 type ApiResult = {
   rows: OnlineStockRow[]; unmatched: Partial<Record<StockShop, number>>; variants: Partial<Record<StockShop, number>>;
@@ -67,11 +70,11 @@ type TableRow = OnlineStockRow & Record<StockShop, number | null> & {
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
 const sinceLabel = (iso: string | null | undefined) => {
-  if (!iso) return "ยังไม่เคยดึง";
+  if (!iso) return tr("ยังไม่เคยดึง", "never pulled");
   const mins = Math.round((Date.now() - Date.parse(iso)) / 60000);
-  if (mins < 60) return `${Math.max(1, mins)} นาทีก่อน`;
-  const h = Math.round(mins / 60); if (h < 48) return `${h} ชม.ก่อน`;
-  return `${Math.round(h / 24)} วันก่อน`;
+  if (mins < 60) return tr(`${Math.max(1, mins)} นาทีก่อน`, `${Math.max(1, mins)} min ago`);
+  const h = Math.round(mins / 60); if (h < 48) return tr(`${h} ชม.ก่อน`, `${h} h ago`);
+  return tr(`${Math.round(h / 24)} วันก่อน`, `${Math.round(h / 24)} days ago`);
 };
 function StockCell({ v, lowAt }: { v: number | null | undefined; lowAt: number }) {
   if (v === undefined) return <span className="text-slate-300">–</span>;
@@ -82,6 +85,7 @@ function StockCell({ v, lowAt }: { v: number | null | undefined; lowAt: number }
 
 export function OnlineStockView() {
   const { can } = useAuth();
+  const t = useT();
   const canEdit = can("products.platforms.edit");
   const [data, setData] = useState<ApiResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -108,10 +112,10 @@ export function OnlineStockView() {
   const toAdjust = (r: TableRow): AdjustRow => ({ sku_id: r.sku_id, code: r.code, erp: r.erp, fg: r.fg ?? null });
   // แท็บ: สต็อก / จับคู่รหัสร้าน — จำใน URL (?tab=match) ให้ลิงก์ตรงเข้าแท็บได้
   const [tab, setTabState] = useState<OnlineStockTab>("stock");
-  useEffect(() => { const t = new URLSearchParams(window.location.search).get("tab"); if (TABS.some((x) => x.key === t)) setTabState(t as OnlineStockTab); }, []);
-  const setTab = (t: OnlineStockTab) => {
-    setTabState(t);
-    try { const u = new URL(window.location.href); if (t === "stock") u.searchParams.delete("tab"); else u.searchParams.set("tab", t); window.history.replaceState(null, "", u.toString()); } catch { /* ไม่เป็นไร */ }
+  useEffect(() => { const q = new URLSearchParams(window.location.search).get("tab"); if (TAB_KEYS.some((x) => x === q)) setTabState(q as OnlineStockTab); }, []);
+  const setTab = (next: OnlineStockTab) => {
+    setTabState(next);
+    try { const u = new URL(window.location.href); if (next === "stock") u.searchParams.delete("tab"); else u.searchParams.set("tab", next); window.history.replaceState(null, "", u.toString()); } catch { /* ไม่เป็นไร */ }
   };
 
   const load = useCallback(async (fresh = false) => {
@@ -119,9 +123,9 @@ export function OnlineStockView() {
     try {
       const r = await apiFetch(`/api/online-stock${fresh ? "?fresh=1" : ""}`);
       const j = (await r.json()) as ApiResult;
-      if (!r.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
+      if (!r.ok || j.error) throw new Error(j.error || tr("โหลดไม่สำเร็จ", "Couldn't load"));
       setData(j);
-    } catch (e) { setError(e instanceof Error ? e.message : "เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่"); }
+    } catch (e) { setError(e instanceof Error ? e.message : tr("เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่", "Couldn't load the data — please try again")); }
     finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -138,8 +142,8 @@ export function OnlineStockView() {
     const gaps = shopGaps(r);
     return { ...r, ...shopVals, available: r.erp == null ? null : r.erp - r.pending, central: centralStock(r), gaps,
       gaps_text: gaps.map((g) => `${STOCK_SHOP_LABEL[g.shop]} ${g.diff > 0 ? "+" : ""}${g.diff}`).join(", "), ref: d.ref, cover_days: d.coverDays == null ? null : Math.floor(d.coverDays), flags: d.flags,
-      flags_text: d.flags.map((f) => FLAG_META[f].label).join(", "), name_text: displayName(r) };
-  }), [byBrand, view, data]);
+      flags_text: d.flags.map((f) => t(FLAG_META[f].label, FLAG_META[f].label_en)).join(", "), name_text: displayName(r) };
+  }), [byBrand, view, data, t]);
   // ?sku=<sku_id> → เปิดลิ้นชัก SKU นั้นทันทีหลังโหลด (ทางลัด "ดูสต๊อก" จากหน้าสินค้าที่ขายได้) · ครั้งเดียว
   const skuLinked = useRef(false);
   useEffect(() => {
@@ -166,14 +170,14 @@ export function OnlineStockView() {
     id: s, accessorKey: s, header: STOCK_SHOP_LABEL[s], size: 82,
     cell: ({ row }) => {
       const c = row.original.shops[s];
-      return <span title={c && c.listings > 1 ? `ลงไว้ ${c.listings} รายการ (โชว์ค่ามากสุด)` : undefined}><StockCell v={c ? c.stock : undefined} lowAt={row.original.low_at} />{c && c.listings > 1 && <span className="ml-0.5 text-[10px] text-slate-400">×{c.listings}</span>}</span>;
+      return <span title={c && c.listings > 1 ? t(`ลงไว้ ${c.listings} รายการ (โชว์ค่ามากสุด)`, `${c.listings} listings (showing the highest)`) : undefined}><StockCell v={c ? c.stock : undefined} lowAt={row.original.low_at} />{c && c.listings > 1 && <span className="ml-0.5 text-[10px] text-slate-400">×{c.listings}</span>}</span>;
     },
   });
   const hasFg = rows.some((r) => (r.fg ?? 0) !== 0);
   const hasBin = rows.some((r) => !!r.bin);
   const columns: ColumnDef<TableRow>[] = [
     {
-      id: "code", accessorKey: "code", header: "สินค้า", size: 300,
+      id: "code", accessorKey: "code", header: t("สินค้า", "Product"), size: 300,
       cell: ({ row }) => {
         const r = row.original;
         return (
@@ -189,65 +193,65 @@ export function OnlineStockView() {
       },
     },
     {
-      id: "central", accessorKey: "central", header: "สต๊อกกลาง", size: 110,
-      meta: { help: `ของจริงที่ขายได้ตอนนี้ = มีในคลังออนไลน์ (${data?.erp_warehouse ?? "WH-ONLINE"}) − จองให้ออเดอร์รอส่ง · ตัวเลขเดียวที่ใช้เทียบกับร้านและใช้ส่งยอดขึ้นร้านเมื่อเปิดย้ายระบบ` },
+      id: "central", accessorKey: "central", header: t("สต๊อกกลาง", "Central stock"), size: 110,
+      meta: { help: t(`ของจริงที่ขายได้ตอนนี้ = มีในคลังออนไลน์ (${data?.erp_warehouse ?? "WH-ONLINE"}) − จองให้ออเดอร์รอส่ง · ตัวเลขเดียวที่ใช้เทียบกับร้านและใช้ส่งยอดขึ้นร้านเมื่อเปิดย้ายระบบ`, `What can really be sold now = in the online warehouse (${data?.erp_warehouse ?? "WH-ONLINE"}) − reserved for orders to ship · the one number compared with shops and sent to shops after migration`) },
       cell: ({ row }) => {
         const r = row.original;
         if (r.central == null) return (
           <div onClick={(e) => e.stopPropagation()}>
-            <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("neutral")}`}>ยังไม่ตั้งยอด</span>
-            {canAdjust && <button type="button" onClick={() => setTab("compare")} className="block text-[11px] text-blue-700 underline">ตั้งจาก Zort/BigSeller</button>}
+            <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("neutral")}`}>{t("ยังไม่ตั้งยอด", "Not set yet")}</span>
+            {canAdjust && <button type="button" onClick={() => setTab("compare")} className="block text-[11px] text-blue-700 underline">{t("ตั้งจาก Zort/BigSeller", "Set from Zort/BigSeller")}</button>}
           </div>
         );
         return (
           <div>
             <span className={`tabular-nums font-semibold ${r.central <= 0 ? "text-rose-600" : r.central <= r.low_at ? "text-amber-700" : "text-slate-900"}`}>{n0(r.central)}</span>
-            <div className="text-[11px] text-slate-400">มี {n0(r.erp ?? 0)}{r.pending ? ` − จอง ${n0(r.pending)}` : ""}</div>
+            <div className="text-[11px] text-slate-400">{t("มี", "Have")} {n0(r.erp ?? 0)}{r.pending ? t(` − จอง ${n0(r.pending)}`, ` − reserved ${n0(r.pending)}`) : ""}</div>
           </div>
         );
       },
     },
     ...(showShops ? ONLINE_STOCK_SHOPS.map(shopCol) : []),
     {
-      id: "gaps_text", accessorKey: "gaps_text", header: "ร้านไม่ตรง", size: 170,
-      meta: { help: `ร้านที่โชว์ยอดต่างจากสต๊อกกลางเกิน ${MISMATCH_TOLERANCE} ชิ้น · + = ร้านโชว์มากกว่าของจริง (เสี่ยงขายเกิน) · − = ร้านโชว์น้อยกว่า (เสียยอดขาย) · ยังไม่ตั้งยอดกลาง = เทียบร้านกันเอง` },
+      id: "gaps_text", accessorKey: "gaps_text", header: t("ร้านไม่ตรง", "Shops off"), size: 170,
+      meta: { help: t(`ร้านที่โชว์ยอดต่างจากสต๊อกกลางเกิน ${MISMATCH_TOLERANCE} ชิ้น · + = ร้านโชว์มากกว่าของจริง (เสี่ยงขายเกิน) · − = ร้านโชว์น้อยกว่า (เสียยอดขาย) · ยังไม่ตั้งยอดกลาง = เทียบร้านกันเอง`, `Shops showing more than ${MISMATCH_TOLERANCE} away from central stock · + = shop shows more than real (risk of overselling) · − = shop shows less (lost sales) · no central stock yet = shops compared with each other`) },
       cell: ({ row }) => {
         const r = row.original;
         if (r.gaps.length) return <div className="flex flex-wrap gap-1">{r.gaps.slice(0, 2).map((g) => <span key={g.shop} className={`rounded px-1.5 py-px text-[11px] ${toneClass(g.diff > 0 ? "danger" : "warning")}`}>{STOCK_SHOP_LABEL[g.shop]} {g.diff > 0 ? "+" : ""}{n0(g.diff)}</span>)}{r.gaps.length > 2 && <span className="text-[11px] text-slate-400">+{r.gaps.length - 2}</span>}</div>;
-        if (r.central == null) return r.flags.includes("mismatch") ? <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("warning")}`}>ร้านโชว์ต่างกันเอง</span> : <span className="text-slate-300">–</span>;
-        return ONLINE_STOCK_SHOPS.some((s) => r.shops[s]) ? <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("success")}`}>ตรงกัน</span> : <span className="text-slate-300">–</span>;
+        if (r.central == null) return r.flags.includes("mismatch") ? <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("warning")}`}>{t("ร้านโชว์ต่างกันเอง", "Shops differ")}</span> : <span className="text-slate-300">–</span>;
+        return ONLINE_STOCK_SHOPS.some((s) => r.shops[s]) ? <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("success")}`}>{t("ตรงกัน", "Match")}</span> : <span className="text-slate-300">–</span>;
       },
     },
-    { id: "sold", accessorKey: "sold", header: `ขาย ${data?.window_days ?? 30} วัน`, size: 86, meta: { help: "จำนวนชิ้นที่ขายได้ทุกร้านรวมกันใน 30 วันล่าสุด (ไม่นับที่ยกเลิก)" }, cell: ({ row }) => <span className="tabular-nums">{row.original.sold ? n0(row.original.sold) : <span className="text-slate-300">0</span>}</span> },
-    { id: "pending", accessorKey: "pending", header: "รอส่ง", size: 74, meta: { help: "ชิ้นในออเดอร์ที่ยังไม่ได้ส่ง (ใหม่/ยืนยัน/แพ็กแล้ว) — ถูกจองไว้ หักออกจากสต๊อกกลางแล้ว" }, cell: ({ row }) => row.original.pending ? <span className="tabular-nums font-medium text-blue-700" title={`${row.original.pending_orders} ออเดอร์`}>{n0(row.original.pending)}</span> : <span className="text-slate-300">–</span> },
-    { id: "cover_days", accessorKey: "cover_days", header: "พอขายอีก", size: 90, meta: { help: `ของที่เหลือพอขายอีกกี่วันตามยอดขายเฉลี่ย 30 วัน · น้อยกว่า ${COVER_WARN_DAYS} วัน = ควรเติม` }, cell: ({ row }) => {
+    { id: "sold", accessorKey: "sold", header: t(`ขาย ${data?.window_days ?? 30} วัน`, `Sold ${data?.window_days ?? 30}d`), size: 86, meta: { help: t("จำนวนชิ้นที่ขายได้ทุกร้านรวมกันใน 30 วันล่าสุด (ไม่นับที่ยกเลิก)", "Pieces sold across all shops in the last 30 days (cancelled not counted)") }, cell: ({ row }) => <span className="tabular-nums">{row.original.sold ? n0(row.original.sold) : <span className="text-slate-300">0</span>}</span> },
+    { id: "pending", accessorKey: "pending", header: t("รอส่ง", "To ship"), size: 74, meta: { help: t("ชิ้นในออเดอร์ที่ยังไม่ได้ส่ง (ใหม่/ยืนยัน/แพ็กแล้ว) — ถูกจองไว้ หักออกจากสต๊อกกลางแล้ว", "Pieces in orders not shipped yet (new / confirmed / packed) — reserved and already taken off central stock") }, cell: ({ row }) => row.original.pending ? <span className="tabular-nums font-medium text-blue-700" title={t(`${row.original.pending_orders} ออเดอร์`, `${row.original.pending_orders} orders`)}>{n0(row.original.pending)}</span> : <span className="text-slate-300">–</span> },
+    { id: "cover_days", accessorKey: "cover_days", header: t("พอขายอีก", "Days left"), size: 90, meta: { help: t(`ของที่เหลือพอขายอีกกี่วันตามยอดขายเฉลี่ย 30 วัน · น้อยกว่า ${COVER_WARN_DAYS} วัน = ควรเติม`, `How many days the stock lasts at the 30-day average · under ${COVER_WARN_DAYS} days = refill`) }, cell: ({ row }) => {
       const d = row.original.cover_days;
       return <span className={`tabular-nums ${d != null && d < COVER_WARN_DAYS ? "font-semibold text-amber-700" : "text-slate-600"}`}>{coverLabel(d)}</span>;
     } },
     // คอลัมน์ที่ข้อมูลว่างทุกแถว = ซ่อนเอง (สเปก 6 ธ.ค. ข้อ 2) · ยังดูได้ในลิ้นชักเมื่อกดแถว
-    ...(hasFg ? [{ id: "fg", accessorKey: "fg", header: "คลังสินค้าสำเร็จ", size: 100, meta: { help: "สินค้าสำเร็จรูปในคลังผลิต (WH-FG) ที่ยังไม่ได้โอนมาคลังออนไลน์ — โอนเข้าได้จากปุ่มในแถว" }, cell: ({ row }) => row.original.fg ? <span className="tabular-nums text-slate-600">{n0(row.original.fg)}</span> : <span className="text-slate-300">–</span> } as ColumnDef<TableRow>] : []),
-    ...(hasBin ? [{ id: "bin", accessorKey: "bin", header: "ช่องหลัก", size: 84, meta: { help: "ชั้น/ช่องที่เก็บของ SKU นี้ในคลังออนไลน์ (ใช้ตอนหยิบของ)" }, cell: ({ row }) => row.original.bin ? <span className="font-mono text-xs">{row.original.bin}</span> : <span className="text-slate-300">–</span> } as ColumnDef<TableRow>] : []),
-    { id: "low_at", accessorKey: "low_at", header: "จุดเตือน", size: 76, meta: { help: "เหลือเท่านี้หรือน้อยกว่า = ขึ้นป้ายใกล้หมด · ตั้งเองรายรุ่นได้ในลิ้นชัก" }, cell: ({ row }) => <span className={`tabular-nums text-xs ${row.original.low_at_custom ? "font-medium text-slate-700" : "text-slate-400"}`} title={row.original.low_at_custom ? "ตั้งเองรายรุ่น" : "ค่าเริ่ม"}>≤ {row.original.low_at}</span> },
-    { id: "flags_text", accessorKey: "flags_text", header: "ป้ายเตือน", size: 160, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.flags_text || "—"}</span> },
-    { id: "parent_code", accessorKey: "parent_code", header: "รุ่น", size: 110 },
-    { id: "name_text", accessorKey: "name_text", header: "ชื่อ/สี", size: 180 },
+    ...(hasFg ? [{ id: "fg", accessorKey: "fg", header: t("คลังสินค้าสำเร็จ", "Finished goods"), size: 100, meta: { help: t("สินค้าสำเร็จรูปในคลังผลิต (WH-FG) ที่ยังไม่ได้โอนมาคลังออนไลน์ — โอนเข้าได้จากปุ่มในแถว", "Finished goods in the production warehouse (WH-FG) not moved to the online warehouse yet — move them with the row button") }, cell: ({ row }) => row.original.fg ? <span className="tabular-nums text-slate-600">{n0(row.original.fg)}</span> : <span className="text-slate-300">–</span> } as ColumnDef<TableRow>] : []),
+    ...(hasBin ? [{ id: "bin", accessorKey: "bin", header: t("ช่องหลัก", "Main bin"), size: 84, meta: { help: t("ชั้น/ช่องที่เก็บของ SKU นี้ในคลังออนไลน์ (ใช้ตอนหยิบของ)", "Shelf / bin holding this SKU in the online warehouse (for picking)") }, cell: ({ row }) => row.original.bin ? <span className="font-mono text-xs">{row.original.bin}</span> : <span className="text-slate-300">–</span> } as ColumnDef<TableRow>] : []),
+    { id: "low_at", accessorKey: "low_at", header: t("จุดเตือน", "Alert level"), size: 76, meta: { help: t("เหลือเท่านี้หรือน้อยกว่า = ขึ้นป้ายใกล้หมด · ตั้งเองรายรุ่นได้ในลิ้นชัก", "At or below this = shows Low stock · set per model in the side panel") }, cell: ({ row }) => <span className={`tabular-nums text-xs ${row.original.low_at_custom ? "font-medium text-slate-700" : "text-slate-400"}`} title={row.original.low_at_custom ? t("ตั้งเองรายรุ่น", "Set for this model") : t("ค่าเริ่ม", "Default")}>≤ {row.original.low_at}</span> },
+    { id: "flags_text", accessorKey: "flags_text", header: t("ป้ายเตือน", "Alerts"), size: 160, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.flags_text || "—"}</span> },
+    { id: "parent_code", accessorKey: "parent_code", header: t("รุ่น", "Model"), size: 110 },
+    { id: "name_text", accessorKey: "name_text", header: t("ชื่อ/สี", "Name / colour"), size: 180 },
   ];
 
   const rowActions: RowAction<TableRow>[] = canAdjust ? [
-    { id: "adjust", label: "ปรับสต๊อก", iconKey: "edit", showLabel: true, defaultPlacement: "inline", onClick: (r) => setAdjustRows([toAdjust(r)]) },
-    { id: "transfer", label: "โอนเข้าคลังออนไลน์", defaultPlacement: "menu", onClick: (r) => setTransferRows([toAdjust(r)]), show: (r) => (r.fg ?? 0) > 0 },
+    { id: "adjust", label: t("ปรับสต๊อก", "Adjust stock"), iconKey: "edit", showLabel: true, defaultPlacement: "inline", onClick: (r) => setAdjustRows([toAdjust(r)]) },
+    { id: "transfer", label: t("โอนเข้าคลังออนไลน์", "Move to online warehouse"), defaultPlacement: "menu", onClick: (r) => setTransferRows([toAdjust(r)]), show: (r) => (r.fg ?? 0) > 0 },
   ] : [];
   const bulkActions: BulkAction<TableRow>[] = [
     ...(canAdjust ? [
-      { label: "ปรับหลายตัว", keepSelection: true, onClick: (sel: TableRow[]) => setAdjustRows(sel.map(toAdjust)) },
-      { label: "โอนเข้าคลังออนไลน์", keepSelection: true, onClick: (sel: TableRow[]) => setTransferRows(sel.filter((r) => (r.fg ?? 0) > 0).map(toAdjust)) },
+      { label: t("ปรับหลายตัว", "Adjust selected"), keepSelection: true, onClick: (sel: TableRow[]) => setAdjustRows(sel.map(toAdjust)) },
+      { label: t("โอนเข้าคลังออนไลน์", "Move to online warehouse"), keepSelection: true, onClick: (sel: TableRow[]) => setTransferRows(sel.filter((r) => (r.fg ?? 0) > 0).map(toAdjust)) },
     ] : []),
     ...(can("pr.create") ? [{
-      label: "ขอซื้อ / สั่งเติม",
+      label: t("ขอซื้อ / สั่งเติม", "Request purchase / refill"),
       onClick: (sel: TableRow[]) => setPrItems(sel.map((r) => ({ sku_id: r.sku_id, code: r.code, name: r.name_text || r.code, image: r2ImageUrl(r.image_key, 120), image_key: r.image_key }))),
     }] : []),
     {
-      label: "พิมพ์รายการ",
+      label: t("พิมพ์รายการ", "Print list"),
       keepSelection: true,
       onClick: (sel: TableRow[]) => {
         try { sessionStorage.setItem(PRINT_IDS_KEY, JSON.stringify(sel.map((r) => r.sku_id))); } catch { /* เก็บไม่ได้ = พิมพ์ทั้งกลุ่ม */ }
@@ -263,28 +267,28 @@ export function OnlineStockView() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-slate-900">สต๊อกรวม</h1>
-          <p className="text-xs text-slate-500">ยอดทุกคลังทุกร้านในที่เดียว · ปรับ/นำเข้า/โอนคลังได้ (ย้อนกลับได้) · ตอนนี้ Zort ส่งยอดให้ Louis Montini · BigSeller ส่งยอดให้ IG International — ระบบนี้ยังไม่ส่งอะไรขึ้นร้านจนกว่าจะเปิดย้ายระบบรายร้าน</p>
+          <h1 className="text-lg font-semibold text-slate-900">{t("สต๊อกรวม", "Online stock")}</h1>
+          <p className="text-xs text-slate-500">{t("ยอดทุกคลังทุกร้านในที่เดียว · ปรับ/นำเข้า/โอนคลังได้ (ย้อนกลับได้) · ตอนนี้ Zort ส่งยอดให้ Louis Montini · BigSeller ส่งยอดให้ IG International — ระบบนี้ยังไม่ส่งอะไรขึ้นร้านจนกว่าจะเปิดย้ายระบบรายร้าน", "Every warehouse and shop in one place · adjust / import / transfer (can be undone) · today Zort sends stock for Louis Montini and BigSeller for IG International — this system sends nothing to shops until migration is switched on per shop")}</p>
           {data && (
             <p className="mt-0.5 text-[11px] text-slate-400">
-              อัปเดตจากร้าน: {ONLINE_STOCK_SHOPS.map((s) => `${STOCK_SHOP_LABEL[s]} ${sinceLabel(data.fresh[s])}`).join(" · ")}
+              {t("อัปเดตจากร้าน", "Updated from shops")}: {ONLINE_STOCK_SHOPS.map((s) => `${STOCK_SHOP_LABEL[s]} ${sinceLabel(data.fresh[s])}`).join(" · ")}
             </p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-40"><ERPSelect value={brandId} onChange={(e) => setBrandId(e.target.value)} options={[{ value: "", label: "ทุกแบรนด์" }, ...brands.map((b) => ({ value: b.id, label: b.name }))]} /></div>
+          <div className="w-40"><ERPSelect value={brandId} onChange={(e) => setBrandId(e.target.value)} options={[{ value: "", label: t("ทุกแบรนด์", "All brands") }, ...brands.map((b) => ({ value: b.id, label: b.name }))]} /></div>
           {canEdit && <RefreshShops onDone={() => void load(true)} />}
           <button type="button" onClick={() => window.open(`/print/online-stock?view=${view}${brandId ? `&brand=${brandId}` : ""}`, "_blank", "noopener")}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:printer" />พิมพ์</button>
-          <Link href="/inventory/count" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:clipboard-check" />นับสต็อก</Link>
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:printer" />{t("พิมพ์", "Print")}</button>
+          <Link href="/inventory/count" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:clipboard-check" />{t("นับสต็อก", "Stock count")}</Link>
         </div>
       </div>
 
       <div className="flex gap-1 border-b border-slate-200">
-        {TABS.map((t) => (
-          <button key={t.key} type="button" onClick={() => setTab(t.key)}
-            className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t.key ? "border-blue-600 font-medium text-blue-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
-            {t.label}{t.key === "match" && data && unmatchedTotal > 0 ? <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-800">{n0(unmatchedTotal)}</span> : null}
+        {tabs().map((tb) => (
+          <button key={tb.key} type="button" onClick={() => setTab(tb.key)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === tb.key ? "border-blue-600 font-medium text-blue-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
+            {tb.label}{tb.key === "match" && data && unmatchedTotal > 0 ? <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-800">{n0(unmatchedTotal)}</span> : null}
           </button>
         ))}
       </div>
@@ -295,10 +299,10 @@ export function OnlineStockView() {
         {STOCK_VIEWS.map((v) => {
           const on = view === v.key;
           return (
-            <button key={v.key} type="button" title={v.hint} onClick={() => { setView(on && v.key !== "all" ? "all" : v.key); setResetKey((k) => k + 1); }}
+            <button key={v.key} type="button" title={t(v.hint, v.hint_en)} onClick={() => { setView(on && v.key !== "all" ? "all" : v.key); setResetKey((k) => k + 1); }}
               className={`min-w-[112px] shrink-0 rounded-xl border px-3 py-2 text-left transition sm:min-w-0 ${on ? "border-blue-400 bg-blue-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
               <div className={`text-lg font-semibold tabular-nums ${on ? "text-blue-800" : "text-slate-800"}`}>{data ? n0(counts[v.key]) : "…"}</div>
-              <div className="text-[11px] leading-tight text-slate-500">{v.label}</div>
+              <div className="text-[11px] leading-tight text-slate-500">{t(v.label, v.label_en)}</div>
             </button>
           );
         })}
@@ -306,7 +310,7 @@ export function OnlineStockView() {
 
       {data && stale.length > 0 && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-          <Icon value="i:clock" className="mr-1" />ยอดจาก {stale.map((s) => `${STOCK_SHOP_LABEL[s]} (เช็กล่าสุด ${new Date(data.fresh[s]!).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })})`).join(", ")} เก่าเกิน 1 วัน — ปกติระบบดึงเองทุกชั่วโมง ถ้ายังเก่าอยู่แปลว่าตัวดึงของร้านนั้นมีปัญหา · กด &quot;ดึงยอดจากร้าน&quot; เพื่อลองดึงเอง
+          <Icon value="i:clock" className="mr-1" />{t("ยอดจาก", "Stock from")} {stale.map((s) => `${STOCK_SHOP_LABEL[s]} (${t("เช็กล่าสุด", "last checked")} ${new Date(data.fresh[s]!).toLocaleString(t("th-TH", "en-GB"), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })})`).join(", ")} {t("เก่าเกิน 1 วัน — ปกติระบบดึงเองทุกชั่วโมง ถ้ายังเก่าอยู่แปลว่าตัวดึงของร้านนั้นมีปัญหา · กด \"ดึงยอดจากร้าน\" เพื่อลองดึงเอง", "is over 1 day old — normally pulled every hour, so that shop's puller may be broken · press \"Pull from shops\" to try now")}
         </div>
       )}
       {data && unmatchedTotal > 0 && (
@@ -314,8 +318,8 @@ export function OnlineStockView() {
           {unmatchedTotal > 0 && (
             <div>
               <Icon value="i:alert-triangle" className="mr-1" />
-              ตัวเลือกบนร้าน {n0(unmatchedTotal)} ตัว หา SKU ในระบบด้วยรหัสไม่เจอ (ไม่อยู่ในตาราง) — {ONLINE_STOCK_SHOPS.filter((s) => data.unmatched[s]).map((s) => `${STOCK_SHOP_LABEL[s]} ${n0(data.unmatched[s]!)}`).join(" · ")}
-              {" · "}<button type="button" onClick={() => setTab("match")} className="underline">ไปจับคู่รหัสร้าน</button>
+              {t(`ตัวเลือกบนร้าน ${n0(unmatchedTotal)} ตัว หา SKU ในระบบด้วยรหัสไม่เจอ (ไม่อยู่ในตาราง)`, `${n0(unmatchedTotal)} shop variants have no SKU with that code (not in the table)`)} — {ONLINE_STOCK_SHOPS.filter((s) => data.unmatched[s]).map((s) => `${STOCK_SHOP_LABEL[s]} ${n0(data.unmatched[s]!)}`).join(" · ")}
+              {" · "}<button type="button" onClick={() => setTab("match")} className="underline">{t("ไปจับคู่รหัสร้าน", "Go match shop codes")}</button>
             </div>
           )}
         </div>
@@ -324,7 +328,7 @@ export function OnlineStockView() {
       <div className="flex justify-end">
         <button type="button" onClick={() => setShowShops(!showShops)} aria-expanded={showShops}
           className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs ${showShops ? "border-blue-300 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-          {showShops ? <>ซ่อนยอดแต่ละร้าน <Icon value="i:chevron-left" /></> : <>แสดงยอดแต่ละร้าน ({ONLINE_STOCK_SHOPS.length}) <Icon value="i:chevron-right" /></>}
+          {showShops ? <>{t("ซ่อนยอดแต่ละร้าน", "Hide per-shop stock")} <Icon value="i:chevron-left" /></> : <>{t("แสดงยอดแต่ละร้าน", "Show per-shop stock")} ({ONLINE_STOCK_SHOPS.length}) <Icon value="i:chevron-right" /></>}
         </button>
       </div>
       <DataTable<TableRow>
@@ -333,8 +337,8 @@ export function OnlineStockView() {
         loading={loading && !data}
         error={error ?? undefined}
         onRetry={() => void load(true)}
-        emptyMessage={view === "all" ? "ยังไม่มีสินค้าบนร้านที่จับรหัสกับระบบได้" : "ไม่มีสินค้าในกลุ่มนี้"}
-        searchPlaceholder="ค้นรหัส SKU / รุ่น / ชื่อ / สี"
+        emptyMessage={view === "all" ? t("ยังไม่มีสินค้าบนร้านที่จับรหัสกับระบบได้", "No shop products matched to SKUs yet") : t("ไม่มีสินค้าในกลุ่มนี้", "Nothing in this group")}
+        searchPlaceholder={t("ค้นรหัส SKU / รุ่น / ชื่อ / สี", "Search SKU / model / name / colour")}
         searchableKeys={["code", "parent_code", "name_text"]}
         onRowClick={(r) => setOpen(r)}
         rowActions={rowActions}
@@ -346,7 +350,7 @@ export function OnlineStockView() {
         tableId="online-stock"
         exportFilename="online-stock"
         exportEntityType="online_stock"
-        exportExtraColumns={[{ key: "central", header: "สต๊อกกลาง" }, ...ONLINE_STOCK_SHOPS.map((s) => ({ key: s, header: STOCK_SHOP_LABEL[s] })), { key: "gaps_text", header: "ร้านไม่ตรง" }, { key: "name_text", header: "ชื่อ/สี" }]}
+        exportExtraColumns={[{ key: "central", header: t("สต๊อกกลาง", "Central stock") }, ...ONLINE_STOCK_SHOPS.map((s) => ({ key: s, header: STOCK_SHOP_LABEL[s] })), { key: "gaps_text", header: t("ร้านไม่ตรง", "Shops off") }, { key: "name_text", header: t("ชื่อ/สี", "Name / colour") }]}
         canCheck={(p) => can(p as Parameters<typeof can>[0])}
         pageSize={50}
         enableCards
@@ -362,7 +366,7 @@ export function OnlineStockView() {
       {adjustRows && <StockAdjustModal rows={adjustRows} onClose={() => setAdjustRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {transferRows && <StockTransferModal rows={transferRows} onClose={() => setTransferRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {prItems && (
-        <PrCreateModal items={prItems} sourceNote="จากหน้าสต็อกขายออนไลน์ (ใกล้หมด/ควรเติม)" onClose={() => setPrItems(null)}
+        <PrCreateModal items={prItems} sourceNote={t("จากหน้าสต็อกขายออนไลน์ (ใกล้หมด/ควรเติม)", "From the online stock page (low / refill)")} onClose={() => setPrItems(null)}
           onCreated={() => { setPrItems(null); setResetKey((k) => k + 1); }} />
       )}
     </div>

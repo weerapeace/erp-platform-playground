@@ -3,6 +3,7 @@
 /** ป้ายเตือนสต็อก (หมด / ไม่ตรงกัน / ใกล้หมด …) — ใช้ในตารางและลิ้นชักของหน้าสต็อกขายออนไลน์ · ความหมายป้ายอยู่ lib/online-stock FLAG_META */
 import { FLAG_META, type StockFlag } from "@/lib/online-stock";
 import { toneClass } from "@/lib/tone";
+import { useT } from "@/components/i18n";
 
 // สีป้าย = ของกลาง lib/tone (5 สีตามความหมาย)
 const TONE_CLS: Record<"danger" | "warning" | "muted", string> = {
@@ -10,9 +11,10 @@ const TONE_CLS: Record<"danger" | "warning" | "muted", string> = {
 };
 
 export function FlagBadges({ flags, max = 3 }: { flags: StockFlag[]; max?: number }) {
+  const t = useT();
   return (
     <span className="flex flex-wrap gap-1">
-      {flags.slice(0, max).map((f) => <span key={f} className={`rounded px-1.5 py-px text-[11px] ${TONE_CLS[FLAG_META[f].tone]}`}>{FLAG_META[f].label}</span>)}
+      {flags.slice(0, max).map((f) => <span key={f} className={`rounded px-1.5 py-px text-[11px] ${TONE_CLS[FLAG_META[f].tone]}`}>{t(FLAG_META[f].label, FLAG_META[f].label_en)}</span>)}
       {flags.length > max && <span className="text-[11px] text-slate-400">+{flags.length - max}</span>}
     </span>
   );

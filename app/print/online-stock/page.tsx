@@ -15,16 +15,18 @@ import { ListPrintPanel } from "@/components/report/list-print-panel";
 import { useListPrintSettings } from "@/components/report/use-list-print-settings";
 import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { estimateListPages } from "@/lib/list-print";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { STOCK_VIEWS, inView, type OnlineStockRow, type StockView } from "@/lib/online-stock";
-import { OS_PRINT_GROUPS, OS_PRINT_PRESETS, OS_PRINT_SORTS, OS_PRINT_TITLE, buildOnlineStockPrint, osPrintColumns, osPrintDefaults } from "@/lib/online-stock-print";
+import { osPrintGroups, osPrintPresets, osPrintSorts, osPrintTitle, buildOnlineStockPrint, osPrintColumns, osPrintDefaults } from "@/lib/online-stock-print";
 
 const PRINT_IDS_KEY = "online-stock-print-ids";
 
 function Inner() {
   const sp = useSearchParams();
+  const t = useT();
   const { can } = useAuth();
   const canView = usePermission("products.platforms.view");
   const viewParam = sp.get("view") as StockView | null;
@@ -38,10 +40,10 @@ function Inner() {
     if (!canView) return;
     apiFetch("/api/online-stock").then(async (r) => {
       const j = await r.json();
-      if (!r.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
+      if (!r.ok || j.error) throw new Error(j.error || t("โหลดไม่สำเร็จ", "Load failed"));
       setAll({ rows: j.rows as OnlineStockRow[], window_days: Number(j.window_days) || 30 });
-    }).catch((e) => setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ กรุณาลองใหม่"));
-  }, [canView]);
+    }).catch((e) => setErr(e instanceof Error ? e.message : t("โหลดไม่สำเร็จ กรุณาลองใหม่", "Load failed, please try again")));
+  }, [canView, t]);
 
   const rows = useMemo(() => {
     if (!all) return [];
@@ -54,11 +56,12 @@ function Inner() {
   const defaults = useMemo(() => osPrintDefaults(), []);
   const print = useListPrintSettings({ reportKey: "online-stock", family: "online-stock", available, defaults });
   const s = print.settings;
-  const subtitle = selectedOnly ? "เฉพาะที่เลือก" : STOCK_VIEWS.find((v) => v.key === view)?.label ?? "";
+  const viewMeta = STOCK_VIEWS.find((v) => v.key === view);
+  const subtitle = selectedOnly ? t("เฉพาะที่เลือก", "Selected only") : viewMeta ? t(viewMeta.label, viewMeta.label_en) : "";
   const result = useMemo(() => buildOnlineStockPrint({
     rows, settings: s, subtitle, windowDays: all?.window_days, origin: typeof window !== "undefined" ? window.location.origin : "",
-    printedAt: new Date().toLocaleDateString("th-TH", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Bangkok" }),
-  }), [rows, s, subtitle, all]);
+    printedAt: new Date().toLocaleDateString(t("th-TH", "en-GB"), { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Bangkok" }),
+  }), [rows, s, subtitle, all, t]);
   const doPrint = () => { if (result.html) printReportHtmlInNewWindow(result.html); };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && shortcutKey(e) === "p") { e.preventDefault(); doPrint(); } };
@@ -66,22 +69,22 @@ function Inner() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  if (!canView) return <AccessDenied message="ต้องมีสิทธิ์ดูสินค้าบนแพลตฟอร์ม (products.platforms.view)" />;
+  if (!canView) return <AccessDenied message={t("ต้องมีสิทธิ์ดูสินค้าบนแพลตฟอร์ม (products.platforms.view)", "You need permission to view platform products (products.platforms.view)")} />;
   if (err) return <div className="min-h-screen bg-slate-100 p-6"><div className="rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-700">{err}</div></div>;
   if (!all) return <LoadingState />;
   return (
     <div className="min-h-screen bg-slate-100">
       <div className="no-print sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-100 px-4 py-3 sm:gap-3 sm:px-6">
-        <a href="/master/online-stock" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:arrow-left" />กลับ</a>
-        <span className="min-w-0 truncate text-sm text-slate-600">{subtitle} · {result.lines} รายการ</span>
+        <a href="/master/online-stock" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:arrow-left" />{t("กลับ", "Back")}</a>
+        <span className="min-w-0 truncate text-sm text-slate-600">{subtitle} · {t(`${result.lines} รายการ`, `${result.lines} items`)}</span>
         <div className="flex-1" />
-        <button onClick={doPrint} disabled={!result.html} className="h-9 rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">พิมพ์ / บันทึก PDF</button>
+        <button onClick={doPrint} disabled={!result.html} className="h-9 rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t("พิมพ์ / บันทึก PDF", "Print / Save PDF")}</button>
       </div>
       <div className="flex flex-col items-start gap-4 px-4 py-6 lg:flex-row">
         <div className="w-full min-w-0 flex-1"><ListPrintFrame html={result.html} state={print} maxWidth={s.orientation === "landscape" ? 1180 : 840} onPrint={doPrint} /></div>
-        <aside className="no-print order-first w-full shrink-0 rounded-xl border border-slate-200 bg-white p-4 lg:order-none lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-84px)] lg:w-[330px] lg:overflow-y-auto" aria-label="ตั้งค่าหน้าพิมพ์">
-          <ListPrintPanel state={print} available={available} companies={[]} sorts={OS_PRINT_SORTS} groups={OS_PRINT_GROUPS} builtinPresets={OS_PRINT_PRESETS}
-            estimatedPages={estimateListPages(result.groupCounts, s)} pageGroups={result.groupCounts} defaultTitle={OS_PRINT_TITLE} canSaveTeam={can("admin.users")} />
+        <aside className="no-print order-first w-full shrink-0 rounded-xl border border-slate-200 bg-white p-4 lg:order-none lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-84px)] lg:w-[330px] lg:overflow-y-auto" aria-label={t("ตั้งค่าหน้าพิมพ์", "Print settings")}>
+          <ListPrintPanel state={print} available={available} companies={[]} sorts={osPrintSorts()} groups={osPrintGroups()} builtinPresets={osPrintPresets()}
+            estimatedPages={estimateListPages(result.groupCounts, s)} pageGroups={result.groupCounts} defaultTitle={osPrintTitle()} canSaveTeam={can("admin.users")} />
         </aside>
       </div>
     </div>

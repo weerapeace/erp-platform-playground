@@ -14,7 +14,8 @@ import { baseOfCode } from "@/lib/product-listing-context";
 export type MatchSku = { id: string; code: string; color: string | null; parent_id: string | null };
 export type MatchConfidence = "high" | "medium" | "low";
 /** score = คะแนนความมั่นใจ 0-100 (สเปก 6 ธ.ค. ข้อ 4.1) · ≥ HIGH_SCORE = ชุดมั่นใจสูง ยืนยันทั้งชุดได้ */
-export type MatchSuggestion = { sku: MatchSku; confidence: MatchConfidence; why: string; score: number };
+/** why = เหตุผลภาษาไทย (หน้าจอเช็ก startsWith("ตัดไซซ์") — ห้ามเปลี่ยนคำ) · why_en = ภาษาอังกฤษ */
+export type MatchSuggestion = { sku: MatchSku; confidence: MatchConfidence; why: string; why_en: string; score: number };
 export const HIGH_SCORE = 95;
 
 // ───────── รหัสสลักชื่อ (สเปก 6 ธ.ค. ข้อ 5 · เจ้าของเลือกแบบ 1) ─────────
@@ -75,27 +76,27 @@ export function suggestSku(
   const code = shopCode ? normalizeShopCode(shopCode) : "";
   if (code) {
     const exact = byCode.get(code) ?? byCode.get(code.toUpperCase());
-    if (exact) return { sku: exact, confidence: "high", score: code === shopCode ? 100 : 99, why: code === shopCode ? "รหัสตรง" : "รหัสตรง (ตัดช่องว่าง/ตัวเลขนำหน้า)" };
+    if (exact) return { sku: exact, confidence: "high", score: code === shopCode ? 100 : 99, why: code === shopCode ? "รหัสตรง" : "รหัสตรง (ตัดช่องว่าง/ตัวเลขนำหน้า)", why_en: code === shopCode ? "Same code" : "Same code (spaces / leading digits removed)" };
     const lower = code.toLowerCase();
     const ci = parentSkus.find((s) => s.code.toLowerCase() === lower);
-    if (ci) return { sku: ci, confidence: "high", score: 98, why: "รหัสตรง (ไม่สนตัวพิมพ์)" };
+    if (ci) return { sku: ci, confidence: "high", score: 98, why: "รหัสตรง (ไม่สนตัวพิมพ์)", why_en: "Same code (ignoring case)" };
     const sl = bySlashless?.get(slashlessKey(code));
-    if (sl && !/\/\d+/.test(code)) return { sku: sl, confidence: "high", score: 97, why: `รหัสตรง (ในระบบมี /เลข ต่อท้ายสี: ${sl.code})` };
+    if (sl && !/\/\d+/.test(code)) return { sku: sl, confidence: "high", score: 97, why: `รหัสตรง (ในระบบมี /เลข ต่อท้ายสี: ${sl.code})`, why_en: `Same code (system adds /number after the colour: ${sl.code})` };
     const eb = engrave ? engraveBase(code, engrave) : null;
     const e = eb ? byCode.get(eb.base) ?? parentSkus.find((s) => s.code.toUpperCase() === eb.base) : undefined;
-    if (eb && e) return { sku: e, confidence: "high", score: 96, why: `รหัสสลักชื่อ (${eb.suffix}) → ตัวฐาน ${e.code}` };
+    if (eb && e) return { sku: e, confidence: "high", score: 96, why: `รหัสสลักชื่อ (${eb.suffix}) → ตัวฐาน ${e.code}`, why_en: `Engraving code (${eb.suffix}) → base ${e.code}` };
     const base = baseOfCode(code);
     const b = base ? byCode.get(base) ?? parentSkus.find((s) => s.code === base) : undefined;
-    if (b) return { sku: b, confidence: "medium", score: 80, why: `ตัดไซซ์ท้ายรหัส (${code} → ${b.code})` };
+    if (b) return { sku: b, confidence: "medium", score: 80, why: `ตัดไซซ์ท้ายรหัส (${code} → ${b.code})`, why_en: `Size suffix removed (${code} → ${b.code})` };
     const sb = base && !/\/\d+/.test(base) ? bySlashless?.get(slashlessKey(base)) : undefined;
-    if (sb) return { sku: sb, confidence: "medium", score: 78, why: `ตัดไซซ์ท้ายรหัส (${code} → ${sb.code} · ในระบบมี /เลข ต่อท้ายสี)` };
+    if (sb) return { sku: sb, confidence: "medium", score: 78, why: `ตัดไซซ์ท้ายรหัส (${code} → ${sb.code} · ในระบบมี /เลข ต่อท้ายสี)`, why_en: `Size suffix removed (${code} → ${sb.code} · system adds /number after the colour)` };
   }
   const lab = norm(label);
   if (lab && parentSkus.length) {
     const hits = parentSkus.filter((s) => s.color && norm(s.color).length >= 2 && lab.includes(norm(s.color)));
-    if (hits.length === 1) return { sku: hits[0], confidence: "medium", score: 70, why: `ชื่อสีตรง (${hits[0].color})` };
+    if (hits.length === 1) return { sku: hits[0], confidence: "medium", score: 70, why: `ชื่อสีตรง (${hits[0].color})`, why_en: `Same colour name (${hits[0].color})` };
   }
-  if (parentSkus.length === 1) return { sku: parentSkus[0], confidence: "low", score: 50, why: "รุ่นนี้มี SKU เดียว" };
+  if (parentSkus.length === 1) return { sku: parentSkus[0], confidence: "low", score: 50, why: "รุ่นนี้มี SKU เดียว", why_en: "Only one SKU in this model" };
   return null;
 }
 
@@ -117,3 +118,4 @@ export function resolveSku(
 }
 
 export const CONFIDENCE_LABEL: Record<MatchConfidence, string> = { high: "มั่นใจ", medium: "น่าจะใช่", low: "เดา" };
+export const CONFIDENCE_LABEL_EN: Record<MatchConfidence, string> = { high: "Confident", medium: "Likely", low: "Guess" };

@@ -29,7 +29,7 @@ async function inChunks<T, R>(xs: T[], size: number, fn: (part: T[]) => PromiseL
 export type MatchQueueItem = {
   key: string; shop: StockShop; code: string; brand_id: string | null;
   listing_id: string; title: string | null; label: string; stock: number | null; listings: number;
-  suggestion: { sku_id: string; code: string; color: string | null; confidence: MatchConfidence; why: string; score: number } | null;
+  suggestion: { sku_id: string; code: string; color: string | null; confidence: MatchConfidence; why: string; why_en?: string; score: number } | null;
   /** ขายอยู่ไหม (เจ้าของเลือก 2026-12-02): สถานะรายการบนร้าน · ยอดขาย 1 ปี · ขายล่าสุด */
   listing_status: string | null; sold_365: number; last_sold: string | null;
   /** ขาย 30 วันล่าสุด (เรียงตัวขายดีก่อน · สเปก 6 ธ.ค. ข้อ 4.4) */
@@ -117,7 +117,7 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
     items.push({
       key: k, shop: v.shop, code: v.code, brand_id: v.brand, listing_id: v.listing.id, title: v.listing.title, label: v.label, stock: v.stock, listings: v.listings,
       listing_status: v.listing_status, sold_365: sold.get(mapKey(v.shop, v.code.trim()))?.qty ?? 0, sold_30: sold.get(mapKey(v.shop, v.code.trim()))?.qty30 ?? 0, last_sold: sold.get(mapKey(v.shop, v.code.trim()))?.last ?? null,
-      suggestion: sug ? { sku_id: sug.sku.id, code: sug.sku.code, color: sug.sku.color, confidence: sug.confidence, why: sug.why, score: sug.score } : null,
+      suggestion: sug ? { sku_id: sug.sku.id, code: sug.sku.code, color: sug.sku.color, confidence: sug.confidence, why: sug.why, why_en: sug.why_en, score: sug.score } : null,
     });
   }
   const rank: Record<string, number> = { high: 0, medium: 1, low: 2, none: 3 };

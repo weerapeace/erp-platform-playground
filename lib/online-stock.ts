@@ -9,6 +9,7 @@
  *   ยอด "ในระบบ" = คลังออนไลน์ WH-ONLINE ใน ledger กลาง (ตอนนี้ยังว่าง)
  *   ออเดอร์จากเมล = นับเป็นยอดขาย แต่ไม่นับเป็น "รอส่ง" (ร้านส่งไปแล้ว · ห้ามตัดสต็อก)
  */
+import { tr } from "@/lib/lang";
 
 export const ONLINE_STOCK_SHOPS = ["shopee", "lazada", "tiktok", "line_shopping"] as const;
 export type StockShop = (typeof ONLINE_STOCK_SHOPS)[number];
@@ -104,15 +105,16 @@ export function displayName(r: Pick<OnlineStockRow, "name" | "color" | "parent_n
 }
 
 export type StockFlag = "out_all" | "out_some" | "mismatch" | "low" | "refill" | "sold_out" | "not_listed" | "placeholder";
-export const FLAG_META: Record<StockFlag, { label: string; tone: "danger" | "warning" | "muted" }> = {
-  out_all: { label: "หมดทุกร้าน", tone: "danger" },
-  out_some: { label: "หมดบางร้าน", tone: "danger" },
-  sold_out: { label: "ขายได้แต่หมด", tone: "danger" },
-  mismatch: { label: "ร้านไม่ตรงกัน", tone: "warning" },
-  low: { label: "ใกล้หมด", tone: "warning" },
-  refill: { label: "ควรเติม", tone: "warning" },
-  not_listed: { label: "ไม่อยู่บนร้าน", tone: "muted" },
-  placeholder: { label: "ยอด 100 พอดี (ยอดลอย?)", tone: "muted" },
+/** ป้ายเตือน · label_en = ภาษาอังกฤษ (แสดงด้วย t(label, label_en) หรือ flagLabel()) */
+export const FLAG_META: Record<StockFlag, { label: string; label_en: string; tone: "danger" | "warning" | "muted" }> = {
+  out_all: { label: "หมดทุกร้าน", label_en: "Out in all shops", tone: "danger" },
+  out_some: { label: "หมดบางร้าน", label_en: "Out in some shops", tone: "danger" },
+  sold_out: { label: "ขายได้แต่หมด", label_en: "Selling but out", tone: "danger" },
+  mismatch: { label: "ร้านไม่ตรงกัน", label_en: "Shops differ", tone: "warning" },
+  low: { label: "ใกล้หมด", label_en: "Low stock", tone: "warning" },
+  refill: { label: "ควรเติม", label_en: "Refill", tone: "warning" },
+  not_listed: { label: "ไม่อยู่บนร้าน", label_en: "Not listed", tone: "muted" },
+  placeholder: { label: "ยอด 100 พอดี (ยอดลอย?)", label_en: "Exactly 100 (placeholder?)", tone: "muted" },
 };
 
 export type StockDerived = {
@@ -161,16 +163,16 @@ export function stockTier(r: OnlineStockRow, d: StockDerived = deriveStock(r)): 
   if (d.flags.includes("not_listed")) return "later";
   return null;
 }
-export const STOCK_VIEWS: { key: StockView; label: string; hint: string }[] = [
-  { key: "all", label: "SKU ทั้งหมด", hint: "ทุกตัวที่อยู่บนร้าน หรือขาย/รอส่งใน 30 วัน" },
-  { key: "urgent", label: "ด่วน", hint: "ขายได้แต่บางร้านหมด หรือออเดอร์รอส่งมากกว่าของที่มี — ทำวันนี้" },
-  { key: "review", label: "ควรดู", hint: "มียอดขาย/รอส่ง แต่ร้านโชว์ไม่ตรง ใกล้หมด หรือควรเติม" },
-  { key: "later", label: "ไว้ทีหลัง", hint: "ไม่มียอดขาย 30 วัน หรือขายแต่ไม่อยู่บนร้าน" },
-  { key: "mismatch", label: "ร้านโชว์ไม่ตรงกัน", hint: `ยอดต่างกันเกิน ${MISMATCH_TOLERANCE} ชิ้น — เสี่ยงขายเกิน/เสียยอด` },
-  { key: "sold_out", label: "ขายได้แต่หมด", hint: "ขายใน 30 วัน แต่บางร้าน/ทุกร้านขึ้น 0" },
-  { key: "low", label: "ใกล้หมด / ควรเติม", hint: `เหลือ ≤ จุดเตือน หรือพอขาย < ${COVER_WARN_DAYS} วัน` },
-  { key: "not_listed", label: "ขายแต่ไม่อยู่บนร้าน", hint: "มีออเดอร์ แต่หารายการบนร้านด้วยรหัสนี้ไม่เจอ" },
-  { key: "pending", label: "มีออเดอร์รอส่ง", hint: "ออเดอร์ใหม่/ยืนยัน/แพ็กแล้ว ยังไม่ส่ง" },
+export const STOCK_VIEWS: { key: StockView; label: string; label_en: string; hint: string; hint_en: string }[] = [
+  { key: "all", label: "SKU ทั้งหมด", label_en: "All SKUs", hint: "ทุกตัวที่อยู่บนร้าน หรือขาย/รอส่งใน 30 วัน", hint_en: "Everything listed on a shop, or sold / waiting to ship in 30 days" },
+  { key: "urgent", label: "ด่วน", label_en: "Urgent", hint: "ขายได้แต่บางร้านหมด หรือออเดอร์รอส่งมากกว่าของที่มี — ทำวันนี้", hint_en: "Selling but out in some shops, or more to ship than in stock — do today" },
+  { key: "review", label: "ควรดู", label_en: "Review", hint: "มียอดขาย/รอส่ง แต่ร้านโชว์ไม่ตรง ใกล้หมด หรือควรเติม", hint_en: "Has sales / orders but shops differ, low, or needs refill" },
+  { key: "later", label: "ไว้ทีหลัง", label_en: "Later", hint: "ไม่มียอดขาย 30 วัน หรือขายแต่ไม่อยู่บนร้าน", hint_en: "No sales in 30 days, or sold but not listed" },
+  { key: "mismatch", label: "ร้านโชว์ไม่ตรงกัน", label_en: "Shops differ", hint: `ยอดต่างกันเกิน ${MISMATCH_TOLERANCE} ชิ้น — เสี่ยงขายเกิน/เสียยอด`, hint_en: `Off by more than ${MISMATCH_TOLERANCE} — risk of overselling / lost sales` },
+  { key: "sold_out", label: "ขายได้แต่หมด", label_en: "Selling but out", hint: "ขายใน 30 วัน แต่บางร้าน/ทุกร้านขึ้น 0", hint_en: "Sold in 30 days but some / all shops show 0" },
+  { key: "low", label: "ใกล้หมด / ควรเติม", label_en: "Low / refill", hint: `เหลือ ≤ จุดเตือน หรือพอขาย < ${COVER_WARN_DAYS} วัน`, hint_en: `At or below the alert level, or less than ${COVER_WARN_DAYS} days left` },
+  { key: "not_listed", label: "ขายแต่ไม่อยู่บนร้าน", label_en: "Sold, not listed", hint: "มีออเดอร์ แต่หารายการบนร้านด้วยรหัสนี้ไม่เจอ", hint_en: "Has orders but no shop listing with this code" },
+  { key: "pending", label: "มีออเดอร์รอส่ง", label_en: "Waiting to ship", hint: "ออเดอร์ใหม่/ยืนยัน/แพ็กแล้ว ยังไม่ส่ง", hint_en: "New / confirmed / packed orders not shipped yet" },
 ];
 
 const ATTENTION: StockFlag[] = ["out_all", "out_some", "sold_out", "mismatch", "low", "refill", "not_listed"];
@@ -204,9 +206,9 @@ export function matchesSearch(r: Pick<OnlineStockRow, "code" | "name" | "parent_
 /** "พอขายอีก" เป็นข้อความ */
 export function coverLabel(days: number | null): string {
   if (days == null) return "—";
-  if (days < 1) return "< 1 วัน";
-  if (days >= 365) return "> 1 ปี";
-  return `${Math.floor(days)} วัน`;
+  if (days < 1) return tr("< 1 วัน", "< 1 day");
+  if (days >= 365) return tr("> 1 ปี", "> 1 year");
+  return tr(`${Math.floor(days)} วัน`, `${Math.floor(days)} days`);
 }
 
 /** จำนวนที่แนะนำให้เติม = พอขาย COVER_WARN_DAYS×2 วัน (ปัดขึ้น) − ของที่เหลือ · อย่างน้อย 1 */
@@ -255,11 +257,11 @@ export function setDefaultLowAt(rules: LowRules, value: number): LowRules {
 // ───────── ประวัติเคลื่อนไหวในลิ้นชัก ─────────
 
 export type StockEventKind = "sale" | "cancel" | "return" | "move";
-export const EVENT_META: Record<StockEventKind, { label: string; icon: string }> = {
-  sale: { label: "ขายออก", icon: "i:shopping-cart" },
-  cancel: { label: "ยกเลิก", icon: "i:x" },
-  return: { label: "รับคืน", icon: "i:package-import" },
-  move: { label: "ปรับ/โอนคลัง", icon: "i:arrows-exchange" },
+export const EVENT_META: Record<StockEventKind, { label: string; label_en: string; icon: string }> = {
+  sale: { label: "ขายออก", label_en: "Sold", icon: "i:shopping-cart" },
+  cancel: { label: "ยกเลิก", label_en: "Cancelled", icon: "i:x" },
+  return: { label: "รับคืน", label_en: "Returned", icon: "i:package-import" },
+  move: { label: "ปรับ/โอนคลัง", label_en: "Adjust / transfer", icon: "i:arrows-exchange" },
 };
 export type StockEvent = { at: string; kind: StockEventKind; qty: number; label: string; sub: string | null; href: string | null };
 

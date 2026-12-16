@@ -8,17 +8,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { apiFetch } from "@/lib/api";
-import { ADJUST_MODES, ADJUST_MODE_LABEL, ADJUST_REASONS, ADJUST_REASON_LABEL, adjustDelta, type AdjustMode, type AdjustReason } from "@/lib/stock-adjust";
+import { ADJUST_MODES, ADJUST_MODE_LABEL, ADJUST_MODE_LABEL_EN, ADJUST_REASONS, ADJUST_REASON_LABEL, ADJUST_REASON_LABEL_EN, adjustDelta, type AdjustMode, type AdjustReason } from "@/lib/stock-adjust";
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
 export type AdjustRow = { sku_id: string; code: string; erp: number | null; fg?: number | null };
-export const WAREHOUSE_OPTIONS = [{ code: "WH-ONLINE", label: "คลังออนไลน์" }, { code: "WH-FG", label: "คลังสินค้าสำเร็จ" }];
+export const WAREHOUSE_OPTIONS = [{ code: "WH-ONLINE", label: "คลังออนไลน์", label_en: "Online warehouse" }, { code: "WH-FG", label: "คลังสินค้าสำเร็จ", label_en: "Finished goods warehouse" }];
 
 export async function postAdjust(body: Record<string, unknown>) {
   const r = await apiFetch("/api/online-stock/adjust", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error ?? "ทำรายการไม่สำเร็จ");
+  if (!r.ok) throw new Error(j.error ?? tr("ทำรายการไม่สำเร็จ", "Action failed"));
   return j;
 }
 
@@ -28,6 +30,7 @@ export async function postAdjust(body: Record<string, unknown>) {
  */
 export function StockAdjustModal({ rows, onClose, onDone, defaultReason, defaultMode, defaultNote, source }: { rows: AdjustRow[]; onClose: () => void; onDone: () => void; defaultReason?: AdjustReason; defaultMode?: AdjustMode; defaultNote?: string; source?: string }) {
   const toast = useToast();
+  const t = useT();
   const [mode, setMode] = useState<AdjustMode>(defaultMode ?? (rows.length > 1 ? "set" : "add"));
   const [wh, setWh] = useState("WH-ONLINE");
   const [reason, setReason] = useState<AdjustReason | "">(defaultReason ?? "");
@@ -58,51 +61,51 @@ export function StockAdjustModal({ rows, onClose, onDone, defaultReason, default
   const bad = lines.filter((l) => l.res?.error);
 
   const save = async () => {
-    if (!reason) { setErr("เลือกเหตุผลก่อน"); return; }
-    if (!ready.length) { setErr("ยังไม่มีรายการที่เปลี่ยนยอด"); return; }
+    if (!reason) { setErr(t("เลือกเหตุผลก่อน", "Pick a reason first")); return; }
+    if (!ready.length) { setErr(t("ยังไม่มีรายการที่เปลี่ยนยอด", "No rows change the stock yet")); return; }
     setBusy(true); setErr(null);
     try {
       const j = await postAdjust({ action: "apply", reason, note: note || null, source: source ?? (rows.length > 1 ? "bulk" : "manual"), lines: ready.map((l) => ({ sku_id: l.r.sku_id, warehouse: wh, mode, qty: l.q })) }) as { batch: string | null; applied: number; skipped: { code: string; error: string }[] };
-      if (j.batch) toast.undo(`ปรับสต๊อกแล้ว ${n0(j.applied)} รายการ${j.skipped.length ? ` · ข้าม ${j.skipped.length}` : ""}`, async () => {
+      if (j.batch) toast.undo(t(`ปรับสต๊อกแล้ว ${n0(j.applied)} รายการ${j.skipped.length ? ` · ข้าม ${j.skipped.length}` : ""}`, `Stock adjusted: ${n0(j.applied)} items${j.skipped.length ? ` · skipped ${j.skipped.length}` : ""}`), async () => {
         const u = await postAdjust({ action: "undo", batch: j.batch }) as { undone: number; skipped: { code: string; error: string }[] };
-        if (u.skipped.length) toast.error(`ย้อนได้ ${u.undone} · ย้อนไม่ได้ ${u.skipped.length}: ${u.skipped.slice(0, 2).map((s) => `${s.code} ${s.error}`).join(" · ")}`); else toast.success("ย้อนกลับแล้ว");
+        if (u.skipped.length) toast.error(t(`ย้อนได้ ${u.undone} · ย้อนไม่ได้ ${u.skipped.length}: ${u.skipped.slice(0, 2).map((s) => `${s.code} ${s.error}`).join(" · ")}`, `Undone ${u.undone} · couldn't undo ${u.skipped.length}: ${u.skipped.slice(0, 2).map((s) => `${s.code} ${s.error}`).join(" · ")}`)); else toast.success(t("ย้อนกลับแล้ว", "Undone"));
         onDone();
       });
-      else toast.error(`บันทึกไม่ได้: ${j.skipped.slice(0, 3).map((s) => `${s.code} ${s.error}`).join(" · ")}`);
+      else toast.error(t(`บันทึกไม่ได้: ${j.skipped.slice(0, 3).map((s) => `${s.code} ${s.error}`).join(" · ")}`, `Couldn't save: ${j.skipped.slice(0, 3).map((s) => `${s.code} ${s.error}`).join(" · ")}`));
       onDone(); onClose();
-    } catch (e) { setErr(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+    } catch (e) { setErr(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); }
     finally { setBusy(false); }
   };
 
   return (
-    <ERPModal open onClose={() => !busy && onClose()} size={rows.length > 1 ? "lg" : "md"} title={rows.length > 1 ? `ปรับสต๊อก ${n0(rows.length)} รายการ` : `ปรับสต๊อก ${rows[0]?.code ?? ""}`}
-      description="ลงประวัติทุกครั้ง · ย้อนกลับได้จากแจ้งผลมุมจอ หรือแท็บ ปรับ/นำเข้า › ประวัติ · ไม่ส่งอะไรขึ้นร้าน"
+    <ERPModal open onClose={() => !busy && onClose()} size={rows.length > 1 ? "lg" : "md"} title={rows.length > 1 ? t(`ปรับสต๊อก ${n0(rows.length)} รายการ`, `Adjust stock: ${n0(rows.length)} items`) : t(`ปรับสต๊อก ${rows[0]?.code ?? ""}`, `Adjust stock ${rows[0]?.code ?? ""}`)}
+      description={t("ลงประวัติทุกครั้ง · ย้อนกลับได้จากแจ้งผลมุมจอ หรือแท็บ ปรับ/นำเข้า › ประวัติ · ไม่ส่งอะไรขึ้นร้าน", "Always logged · undo from the corner notice or the Adjust/Import › History tab · nothing is sent to shops")}
       footer={<div className="flex flex-wrap items-center justify-end gap-2">
         {err && <span className="mr-auto text-xs text-red-600">{err}</span>}
-        <button type="button" onClick={onClose} disabled={busy} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">ยกเลิก</button>
-        <button type="button" onClick={() => void save()} disabled={busy || !ready.length} className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">บันทึก {ready.length ? `${n0(ready.length)} รายการ` : ""}</button>
+        <button type="button" onClick={onClose} disabled={busy} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+        <button type="button" onClick={() => void save()} disabled={busy || !ready.length} className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t("บันทึก", "Save")} {ready.length ? t(`${n0(ready.length)} รายการ`, `${n0(ready.length)} items`) : ""}</button>
       </div>}>
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2">
           {ADJUST_MODES.map((m) => (
             <button key={m} type="button" onClick={() => setMode(m)} className={`h-9 rounded-lg border px-3 text-sm ${mode === m ? "border-blue-400 bg-blue-50 font-medium text-blue-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-              {m === "add" ? "+ " : m === "sub" ? "− " : ""}{ADJUST_MODE_LABEL[m]}
+              {m === "add" ? "+ " : m === "sub" ? "− " : ""}{t(ADJUST_MODE_LABEL[m], ADJUST_MODE_LABEL_EN[m])}
             </button>
           ))}
           <select value={wh} onChange={(e) => setWh(e.target.value)} className="ml-auto h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm">
-            {WAREHOUSE_OPTIONS.map((w) => <option key={w.code} value={w.code}>{w.label}</option>)}
+            {WAREHOUSE_OPTIONS.map((w) => <option key={w.code} value={w.code}>{t(w.label, w.label_en)}</option>)}
           </select>
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
           <select value={reason} onChange={(e) => setReason(e.target.value as AdjustReason)} className={`h-9 rounded-lg border bg-white px-2 text-sm ${reason ? "border-slate-300" : "border-amber-400"}`}>
-            <option value="">เลือกเหตุผล…</option>
-            {ADJUST_REASONS.map((r) => <option key={r} value={r}>{ADJUST_REASON_LABEL[r]}</option>)}
+            <option value="">{t("เลือกเหตุผล…", "Pick a reason…")}</option>
+            {ADJUST_REASONS.map((r) => <option key={r} value={r}>{t(ADJUST_REASON_LABEL[r], ADJUST_REASON_LABEL_EN[r])}</option>)}
           </select>
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="หมายเหตุ (ไม่บังคับ)" className="h-9 rounded-lg border border-slate-300 px-2 text-sm" />
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("หมายเหตุ (ไม่บังคับ)", "Note (optional)")} className="h-9 rounded-lg border border-slate-300 px-2 text-sm" />
         </div>
         <div className="max-h-[50vh] overflow-auto rounded-lg border border-slate-200">
           <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500"><tr><th className="px-3 py-1.5 text-left font-medium">SKU</th><th className="px-3 py-1.5 text-right font-medium">มีอยู่</th><th className="px-3 py-1.5 text-right font-medium">{mode === "set" ? "ตั้งเป็น" : "จำนวน"}</th><th className="px-3 py-1.5 text-right font-medium">หลังปรับ</th></tr></thead>
+            <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500"><tr><th className="px-3 py-1.5 text-left font-medium">SKU</th><th className="px-3 py-1.5 text-right font-medium">{t("มีอยู่", "On hand")}</th><th className="px-3 py-1.5 text-right font-medium">{mode === "set" ? t("ตั้งเป็น", "Set to") : t("จำนวน", "Qty")}</th><th className="px-3 py-1.5 text-right font-medium">{t("หลังปรับ", "After")}</th></tr></thead>
             <tbody>{lines.map(({ r, b, raw, res }) => (
               <tr key={r.sku_id} className="border-t border-slate-100">
                 <td className="px-3 py-1.5 font-mono text-xs">{r.code}</td>
@@ -116,12 +119,12 @@ export function StockAdjustModal({ rows, onClose, onDone, defaultReason, default
         </div>
         {rows.length > 1 && (
           <div className="flex items-center justify-end gap-2 text-xs text-slate-600">
-            ใส่จำนวนเดียวกันทุกแถว
+            {t("ใส่จำนวนเดียวกันทุกแถว", "Same qty for all rows")}
             <input type="number" min={0} value={allQty} onChange={(e) => setAllQty(e.target.value)} className="h-8 w-20 rounded border border-slate-300 px-2 text-right text-sm" />
-            <button type="button" onClick={() => setQty(Object.fromEntries(rows.map((r) => [r.sku_id, allQty])))} className="h-8 rounded border border-slate-200 px-2 hover:bg-slate-50">ใส่</button>
+            <button type="button" onClick={() => setQty(Object.fromEntries(rows.map((r) => [r.sku_id, allQty])))} className="h-8 rounded border border-slate-200 px-2 hover:bg-slate-50">{t("ใส่", "Apply")}</button>
           </div>
         )}
-        {bad.length > 0 && <p className="text-xs text-red-600">{n0(bad.length)} แถวบันทึกไม่ได้ (ดูคอลัมน์หลังปรับ) — จะข้ามแถวนั้น</p>}
+        {bad.length > 0 && <p className="text-xs text-red-600">{t(`${n0(bad.length)} แถวบันทึกไม่ได้ (ดูคอลัมน์หลังปรับ) — จะข้ามแถวนั้น`, `${n0(bad.length)} rows can't be saved (see the After column) — they will be skipped`)}</p>}
       </div>
     </ERPModal>
   );
@@ -129,6 +132,7 @@ export function StockAdjustModal({ rows, onClose, onDone, defaultReason, default
 
 export function StockTransferModal({ rows, onClose, onDone }: { rows: AdjustRow[]; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
+  const t = useT();
   const usable = rows.filter((r) => (r.fg ?? 0) > 0);
   const [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(usable.map((r) => [r.sku_id, String(r.fg ?? 0)])));
   const [busy, setBusy] = useState(false);
@@ -140,26 +144,26 @@ export function StockTransferModal({ rows, onClose, onDone }: { rows: AdjustRow[
     try {
       const j = await postAdjust({ action: "transfer", from: "WH-FG", to: "WH-ONLINE", lines: lines.map((l) => ({ sku_id: l.r.sku_id, qty: l.q })) }) as { batch: string; moved: number; skipped: { sku_id: string; error: string }[] };
       const movedLines = lines.filter((l) => !j.skipped.some((s) => s.sku_id === l.r.sku_id));
-      toast.undo(`โอนเข้าคลังออนไลน์ ${n0(j.moved)} รายการ${j.skipped.length ? ` · ข้าม ${j.skipped.length}` : ""}`, async () => {
+      toast.undo(t(`โอนเข้าคลังออนไลน์ ${n0(j.moved)} รายการ${j.skipped.length ? ` · ข้าม ${j.skipped.length}` : ""}`, `Moved to online warehouse: ${n0(j.moved)} items${j.skipped.length ? ` · skipped ${j.skipped.length}` : ""}`), async () => {
         await postAdjust({ action: "transfer", from: "WH-ONLINE", to: "WH-FG", undo_of: j.batch, lines: movedLines.map((l) => ({ sku_id: l.r.sku_id, qty: l.q })) });
-        toast.success("โอนกลับแล้ว"); onDone();
+        toast.success(t("โอนกลับแล้ว", "Moved back")); onDone();
       });
       onDone(); onClose();
-    } catch (e) { setErr(e instanceof Error ? e.message : "โอนไม่สำเร็จ"); }
+    } catch (e) { setErr(e instanceof Error ? e.message : t("โอนไม่สำเร็จ", "Transfer failed")); }
     finally { setBusy(false); }
   };
 
   return (
-    <ERPModal open onClose={() => !busy && onClose()} size="md" title="โอนเข้าคลังออนไลน์" description="จากคลังสินค้าสำเร็จ (WH-FG) → คลังออนไลน์ (WH-ONLINE) · ลงประวัติ · ย้อน = โอนกลับ"
+    <ERPModal open onClose={() => !busy && onClose()} size="md" title={t("โอนเข้าคลังออนไลน์", "Move to online warehouse")} description={t("จากคลังสินค้าสำเร็จ (WH-FG) → คลังออนไลน์ (WH-ONLINE) · ลงประวัติ · ย้อน = โอนกลับ", "From finished goods (WH-FG) → online warehouse (WH-ONLINE) · logged · undo = move back")}
       footer={<div className="flex flex-wrap items-center justify-end gap-2">
         {err && <span className="mr-auto text-xs text-red-600">{err}</span>}
-        <button type="button" onClick={onClose} disabled={busy} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">ยกเลิก</button>
-        <button type="button" onClick={() => void save()} disabled={busy || !lines.length} className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">โอน {lines.length ? `${n0(lines.length)} รายการ` : ""}</button>
+        <button type="button" onClick={onClose} disabled={busy} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+        <button type="button" onClick={() => void save()} disabled={busy || !lines.length} className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t("โอน", "Move")} {lines.length ? t(`${n0(lines.length)} รายการ`, `${n0(lines.length)} items`) : ""}</button>
       </div>}>
-      {usable.length === 0 ? <p className="py-6 text-center text-sm text-slate-500">รายการที่เลือกไม่มีของในคลังสินค้าสำเร็จ</p> : (
+      {usable.length === 0 ? <p className="py-6 text-center text-sm text-slate-500">{t("รายการที่เลือกไม่มีของในคลังสินค้าสำเร็จ", "The selected items have no finished goods stock")}</p> : (
         <div className="max-h-[55vh] overflow-auto rounded-lg border border-slate-200">
           <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500"><tr><th className="px-3 py-1.5 text-left font-medium">SKU</th><th className="px-3 py-1.5 text-right font-medium">คลังสินค้าสำเร็จ</th><th className="px-3 py-1.5 text-right font-medium">คลังออนไลน์</th><th className="px-3 py-1.5 text-right font-medium">โอน</th></tr></thead>
+            <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500"><tr><th className="px-3 py-1.5 text-left font-medium">SKU</th><th className="px-3 py-1.5 text-right font-medium">{t("คลังสินค้าสำเร็จ", "Finished goods")}</th><th className="px-3 py-1.5 text-right font-medium">{t("คลังออนไลน์", "Online")}</th><th className="px-3 py-1.5 text-right font-medium">{t("โอน", "Move")}</th></tr></thead>
             <tbody>{usable.map((r) => (
               <tr key={r.sku_id} className="border-t border-slate-100">
                 <td className="px-3 py-1.5 font-mono text-xs">{r.code}</td>
