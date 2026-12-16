@@ -54,6 +54,7 @@ import { ImageDropBox } from "@/components/upload-resize";
 import { UploadProgress } from "@/components/upload-progress";
 import { buildPhotoSheet, PHOTO_SHEET_MAX } from "@/lib/marketing/mass-photo-sheet";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { AiPriceTag, useAiCostNotice } from "@/components/ai-price-tag";
 import { LabelManagerModal } from "@/app/marketing/skus/label-manager";
 import type { MarketingSkuLabel } from "@/lib/marketing/sku-list";
 
@@ -162,7 +163,44 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [reviewView, setReviewView] = useState<"calendar" | "table">("calendar");
   const [trendSlots, setTrendSlots] = useState(1);
   // แผ่นรวมรูป R01… (แนบไปกับ prompt → AI ตอบเลขรูป → แจกรูปเข้าโพสต์เอง)
-  const [sheetPhotos, setSheetPhotos] = useState<{ key: string; name: string }[]>([]);
+  // desc: undefined = ยังไม่ได้ถาม · null = ยังไม่มีคำบรรยาย · string = AI อ่านไว้แล้ว (เก็บที่คลังรูป)
+  const [sheetPhotos, setSheetPhotos] = useState<{ key: string; name: string; desc?: string | null }[]>([]);
+  const [descBusy, setDescBusy] = useState<string | null>(null);   // "all" | r2_key
+  const [descErr, setDescErr] = useState<string | null>(null);
+  const [descOpen, setDescOpen] = useState(false);
+  const descNotice = useAiCostNotice("ai.photo_describe");
+  const mergeDescs = (items: { key: string; description: string | null }[]) => {
+    const m = new Map(items.map((x) => [x.key, x.description]));
+    setSheetPhotos((cur) => cur.map((p) => (m.has(p.key) ? { ...p, desc: m.get(p.key) ?? null } : p)));
+  };
+  // รูปที่เพิ่งใส่ → ถามคำบรรยายที่มีอยู่แล้ว (ฟรี ไม่เรียก AI)
+  const askKeys = sheetPhotos.filter((p) => p.desc === undefined).map((p) => p.key).join(",");
+  useEffect(() => {
+    if (!askKeys) return;
+    let alive = true;
+    apiFetch(`/api/marketing/photo-describe?keys=${encodeURIComponent(askKeys)}`).then((r) => r.json())
+      .then((j) => { if (alive) mergeDescs((j.data?.items ?? []) as { key: string; description: string | null }[]); })
+      .catch(() => { if (alive) mergeDescs(askKeys.split(",").map((key) => ({ key, description: null }))); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askKeys]);
+  const describeSheet = async (one?: string) => {
+    const keys = one ? [one] : sheetPhotos.filter((p) => !p.desc).map((p) => p.key);
+    if (!keys.length) return;
+    setDescBusy(one ?? "all"); setDescErr(null);
+    try {
+      const r = await apiFetch("/api/marketing/photo-describe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys, force: !!one }) });
+      const j = await r.json().catch(() => ({}));
+      if (j.data?.items) mergeDescs(j.data.items);
+      if (!r.ok || j.error) throw new Error(j.error ?? `HTTP ${r.status}`);
+      const read = Number(j.data?.read ?? 0);
+      const failed = (j.data?.failed ?? []) as { key: string; error: string }[];
+      if (failed.length) setDescErr(t(`อ่านไม่สำเร็จ ${failed.length} รูป: `, `${failed.length} photo(s) failed: `) + failed[0].error);
+      setDescOpen(true);
+      if (read > 0 && !(await descNotice.notify(read, t(`AI อ่านรูปแล้ว ${read} รูป`, `AI described ${read} photo(s)`)))) pushToast("success", t(`AI อ่านรูปแล้ว ${read} รูป — เก็บคำบรรยายไว้ใช้ครั้งหน้าฟรี`, `Described ${read} photo(s) — saved for next time`));
+    } catch (e) { setDescErr((e as Error).message); }
+    finally { setDescBusy(null); }
+  };
   const [sheetBusy, setSheetBusy] = useState(false);
   const sheetUp = useMassPhotoUpload();   // T1: เว้นช่องให้เทรนด์ ช่อง/สัปดาห์
   const [photoErr, setPhotoErr] = useState<string | null>(null);
@@ -294,6 +332,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     searchTrends,
     dataLines: ctxReady ? ctxData!.lines : [],
     photoCount: sheetPhotos.length,
+    photoDescs: sheetPhotos.map((p) => p.desc ?? null),
   };
   const cardFilled = brandProfileFilled(card?.profile);
   const platCount = (code: string) => (rangeOk ? countForRange(freqOf(code), start < today ? today : start, end) : 0);
@@ -436,7 +475,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     try {
       const r = await aiMassPlan({
         brand_id: brandId, start: start < today ? today : start, end, freq: brief.freq, share, platforms: chosen.map((p) => p.code),
-        sources: [...srcSel], product_ids: products.map((x) => x.id), trend_ids: chosenTrends.map((x) => x.id as string),
+        sources: [...srcSel], photo_keys: sheetPhotos.map((p) => p.key), product_ids: products.map((x) => x.id), trend_ids: chosenTrends.map((x) => x.id as string),
         pillars: brief.pillars, campaign, extra, tone: brief.tone, recommended_times: recTimesText,
       });
       setAiNote({ model: r.model, warnings: r.warnings });
@@ -928,6 +967,19 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 <div className="text-sm font-medium text-slate-800"><Icon name="image" /> {t("แผ่นรวมรูปมีเลข (ไม่บังคับ)", "Numbered photo sheet (optional)")}</div>
                 <span className="text-xs text-slate-500">{t("ใส่รูปที่จะใช้ → ดาวน์โหลดแผ่นรวม R01… แนบไปพร้อม prompt → AI ตอบเลขรูป → วางกลับแล้วรูปเข้าแต่ละโพสต์เอง", "Add photos → download the R01… sheet → attach with the prompt → paste back and photos go to each post")}</span>
                 <div className="flex-1" />
+                {sheetPhotos.length > 0 && (() => {
+                  const left = sheetPhotos.filter((p) => !p.desc).length;
+                  return (
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <button type="button" onClick={() => void describeSheet()} disabled={!!descBusy || left === 0}
+                        title={t("AI อ่านแต่ละรูปครั้งเดียว เก็บคำบรรยายไว้ที่คลังรูป — ใช้กับ AI ในระบบและใส่ใน prompt · รูปที่อ่านแล้วไม่อ่านซ้ำ", "AI reads each photo once and saves a description — used by in-system AI and the prompt · already-read photos are skipped")}
+                        className="h-8 px-3 inline-flex items-center gap-1.5 text-sm text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50 disabled:opacity-50">
+                        <Icon name="ai" /> {descBusy === "all" ? t("กำลังอ่านรูป…", "Reading photos…") : left ? t(`AI อ่านรูป (${left} รูปที่ยังไม่อ่าน)`, `AI describe (${left} unread)`) : t("อ่านครบทุกรูปแล้ว", "All photos described")}
+                      </button>
+                      {left > 0 && <AiPriceTag k="ai.photo_describe" times={left} />}
+                    </span>
+                  );
+                })()}
                 {sheetPhotos.length > 0 && (
                   <button type="button" onClick={() => void downloadSheet()} disabled={sheetBusy} className="h-8 px-3 inline-flex items-center gap-1.5 text-sm text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50 disabled:opacity-50">
                     <Icon name="download" /> {sheetBusy ? t("กำลังทำ…", "Building…") : t(`ดาวน์โหลดแผ่นรวม (${sheetPhotos.length} รูป)`, `Download sheet (${sheetPhotos.length})`)}
@@ -941,9 +993,33 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={r2ImageUrl(ph.key, 160) ?? ""} alt={ph.name} className="h-16 w-16 rounded-md border border-slate-200 object-cover" />
                       <span className="absolute left-0 top-0 rounded-br-md rounded-tl-md bg-violet-600 px-1 text-[10px] font-medium text-white">{photoRef(i + 1)}</span>
+                      {ph.desc && <span title={ph.desc} className="absolute bottom-0 right-0 rounded-tl-md rounded-br-md bg-emerald-600 px-1 text-[10px] text-white"><Icon name="done" /></span>}
                       <button type="button" onClick={() => removeSheetPhoto(ph.key)} aria-label={t("เอาออก", "Remove")} className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-white text-xs text-slate-600 shadow">×</button>
                     </span>
                   ))}
+                </div>
+              )}
+              {descErr && <div className="mt-2 text-xs text-rose-600">{descErr}</div>}
+              {sheetPhotos.some((p) => p.desc) && (
+                <div className="mt-2">
+                  <button type="button" onClick={() => setDescOpen((v) => !v)} className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-slate-900">
+                    <Icon value={descOpen ? "i:chevron-up" : "i:chevron-down"} /> {t(`คำบรรยายรูปที่ AI อ่านไว้ (${sheetPhotos.filter((p) => p.desc).length}/${sheetPhotos.length})`, `Saved photo descriptions (${sheetPhotos.filter((p) => p.desc).length}/${sheetPhotos.length})`)}
+                  </button>
+                  {descOpen && (
+                    <ul className="mt-1 space-y-1">
+                      {sheetPhotos.map((ph, i) => ph.desc ? (
+                        <li key={ph.key} className="flex items-start gap-2 rounded-md bg-slate-50 px-2 py-1 text-xs text-slate-700">
+                          <span className="shrink-0 font-medium text-violet-700">{photoRef(i + 1)}</span>
+                          <span className="min-w-0 flex-1">{ph.desc}</span>
+                          <button type="button" onClick={() => void describeSheet(ph.key)} disabled={!!descBusy}
+                            title={t("ให้ AI อ่านรูปนี้ใหม่ (คิดเงิน 1 ครั้ง · คำเดิมเก็บในประวัติ)", "Re-read this photo (1 paid run · old text kept in history)")}
+                            className="shrink-0 inline-flex items-center gap-1 text-violet-700 hover:underline disabled:opacity-50">
+                            <Icon name="refresh" /> {descBusy === ph.key ? t("กำลังอ่าน…", "Reading…") : t("อ่านใหม่", "Re-read")}
+                          </button>
+                        </li>
+                      ) : null)}
+                    </ul>
+                  )}
                 </div>
               )}
               {sheetPhotos.length < PHOTO_SHEET_MAX && (

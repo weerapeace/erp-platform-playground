@@ -157,6 +157,10 @@ export type MassPlanBrief = {
   dataLines?: string[];
   /** จำนวนรูปในแผ่นรวมรูป (R01…) ที่แนบไปกับ prompt — มี = เพิ่มคอลัมน์ "รูปที่ใช้" */
   photoCount?: number;
+  /** คำบรรยายรูปที่ AI อ่านเก็บไว้ (ลำดับตรงกับ R01…) · ว่าง = ยังไม่ได้อ่าน */
+  photoDescs?: (string | null)[];
+  /** true = AI ไม่เห็นแผ่นรวมรูป (AI ในระบบ) ใช้คำบรรยายแทน */
+  photoTextOnly?: boolean;
 };
 
 /** แหล่งข้อมูลประกอบ prompt (ตัวโหลดอยู่ mass-plan-context-server) */
@@ -228,7 +232,10 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
     lines.push("", "เทรนด์ที่ทีมคัดไว้ (ใช้กับโพสต์ที่เข้ากับแบรนด์เท่านั้น ไม่ต้องทุกโพสต์):",
       ...b.trends.map((t) => `- ${trendLabel(t)}${t.summary ? `: ${t.summary}` : ""}${t.url ? ` · ที่มา ${t.url}` : ""}`));
   }
-  if (b.photoCount) lines.push("", `แนบแผ่นรวมรูปมาด้วย ${b.photoCount} รูป มีเลขกำกับ ${photoRef(1)}–${photoRef(b.photoCount)} — ดูรูปจริงแล้ววางแผน/เขียนแคปชั่นให้ตรงกับรูป ใส่เลขรูปที่ใช้ในคอลัมน์ "รูปที่ใช้" (หลายรูปคั่นด้วย , · เรื่องเดียวกันหลายแพลตฟอร์มใช้รูปชุดเดียวกัน · ใช้รูปให้ครบก่อนคิดโพสต์ที่ต้องถ่ายใหม่ · โพสต์ที่ไม่มีรูปเหมาะ ให้เว้นว่าง)`);
+  if (b.photoCount && b.photoTextOnly) lines.push("", `มีรูปให้ใช้ ${b.photoCount} รูป เลข ${photoRef(1)}–${photoRef(b.photoCount)} (ดูจากคำบรรยายด้านล่าง) — วางแผน/เขียนแคปชั่นให้ตรงกับรูป แล้วบอกเลขรูปที่ใช้ของแต่ละโพสต์`);
+  else if (b.photoCount) lines.push("", `แนบแผ่นรวมรูปมาด้วย ${b.photoCount} รูป มีเลขกำกับ ${photoRef(1)}–${photoRef(b.photoCount)} — ดูรูปจริงแล้ววางแผน/เขียนแคปชั่นให้ตรงกับรูป ใส่เลขรูปที่ใช้ในคอลัมน์ "รูปที่ใช้" (หลายรูปคั่นด้วย , · เรื่องเดียวกันหลายแพลตฟอร์มใช้รูปชุดเดียวกัน · ใช้รูปให้ครบก่อนคิดโพสต์ที่ต้องถ่ายใหม่ · โพสต์ที่ไม่มีรูปเหมาะ ให้เว้นว่าง)`);
+  const descs = (b.photoDescs ?? []).slice(0, b.photoCount ?? 0).map((d, i) => (d?.trim() ? `- ${photoRef(i + 1)}: ${d.trim()}` : "")).filter(Boolean);
+  if (descs.length) lines.push("", "คำบรรยายรูป (AI อ่านไว้ก่อน — ใช้ประกอบ ไม่ต้องยกคำไปใส่แคปชั่นตรง ๆ):", ...descs);
   if (b.dataLines?.length) lines.push("", "ข้อมูลจริงจากระบบ (ใช้ตัดสินใจ — ห้ามแต่งตัวเลขเพิ่ม):", ...b.dataLines);
   lines.push("", "วิธีเขียนของแต่ละแพลตฟอร์ม:", ...plats.map((p) => `- ${p.label}: ${platformRule(p)}`));
   if (b.extra?.trim()) lines.push("", `คำสั่งเพิ่มครั้งนี้: ${b.extra.trim()}`);

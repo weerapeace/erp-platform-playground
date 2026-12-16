@@ -25,9 +25,10 @@ import { bangkokDateKey } from "@/lib/marketing/content-plan";
 import { brandHighlights, loadBrandProfile } from "@/lib/marketing/brand-profile-server";
 import { brandProfileLines } from "@/lib/marketing/brand-profile";
 import { loadMassPlanContext, normSources } from "@/lib/marketing/mass-plan-context-server";
+import { loadPhotoDescriptions } from "@/lib/marketing/photo-describe-server";
 import {
   activeTrends, briefFreq, buildMassPlanContext, toMassTrend, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS, type MassProduct, type TrendRowLike, countForRange, daysInRange, isRealDate, normFreq, normTime, platformRule, specialDaysBetween, thaiDateLabel,
-  MASS_AI_MAX_ROWS, type MassFreq, type MassPlanBrief, type MassPlatform, type MassRawRow,
+  MASS_AI_MAX_ROWS, parsePhotoRefs, photoRef, type MassFreq, type MassPlanBrief, type MassPlatform, type MassRawRow,
 } from "@/lib/marketing/mass-plan";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +40,7 @@ const MAX_DAYS = 62;
 const MAX_ROWS = MASS_AI_MAX_ROWS;
 
 // ไอเดียรูป/คลิปใช้ร่วมทุกแพลตฟอร์มของโพสต์ (จังหวะแรกตอบสั้น = เร็ว ไม่โดนตัดกลางทางตอนเลือกหลายแพลตฟอร์ม)
-type PlanPost = { date: string; time: string; title: string; pillar: string; platforms: string[]; idea: string; trend: string; products: string[] };
+type PlanPost = { date: string; time: string; title: string; pillar: string; platforms: string[]; idea: string; trend: string; products: string[]; photos: string[] };
 const str = (v: unknown, n = 2000) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -77,6 +78,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       : admin.from("erp_creative_trends").select("id, title, summary, heat, brand_id, source_url, start_date, end_date, is_active").eq("is_active", true).limit(100),
     sources.length ? loadMassPlanContext(admin, { brandId, start, end, sources }).catch(() => null) : Promise.resolve(null),
   ]);
+  // รูปในแผ่นรวม: อ่านคำบรรยายที่เก็บไว้จากคลังรูปเอง (ไม่เชื่อข้อความจากเบราว์เซอร์) · AI ในระบบไม่เห็นรูป ใช้คำบรรยายแทน
+  const photoKeys = (Array.isArray(body.photo_keys) ? body.photo_keys : []).map((k) => str(k, 400)).filter(Boolean).slice(0, 40);   // = PHOTO_SHEET_MAX (ไฟล์นั้นใช้ในเบราว์เซอร์เท่านั้น)
+  const photoDescs = photoKeys.length ? (await loadPhotoDescriptions(admin, photoKeys)).items.map((x) => x.description) : [];
+  const photoN = photoDescs.some(Boolean) ? photoKeys.length : 0;   // ยังไม่มีคำบรรยายสักรูป = ไม่ให้ AI เดาเลขรูป
   // สินค้าที่เลือก: ชื่อ/รหัส/ป้ายจาก SKU การตลาด (โหลดเองฝั่งเซิร์ฟเวอร์ ไม่เชื่อชื่อจากหน้าเว็บ)
   let products: MassProduct[] = [];
   if (productIds.length) {
@@ -112,6 +117,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       : activeTrends((trendRows ?? []) as TrendRowLike[], brandId, start, end),
     products,
     dataLines: ctxData?.lines ?? [],
+    photoCount: photoN, photoDescs, photoTextOnly: true,
   };
   const totalRows = platforms.reduce((sum, p) => sum + countForRange(briefFreq(brief, p.code), start, end), 0);
   if (totalRows > MAX_ROWS) return NextResponse.json({ error: `ขอเยอะเกินไปสำหรับครั้งเดียว (≈ ${totalRows} โพสต์รวมทุกแพลตฟอร์ม · AI ร่างได้ครั้งละไม่เกิน ${MAX_ROWS}) — ลดความถี่หรือช่วงวัน หรือใช้ปุ่ม "ขอ prompt" แทน` }, { status: 400 });
@@ -128,7 +134,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       [{ type: "text", text: [
         context, "",
         `วันนี้คือ ${thaiDateLabel(today)} — วางตารางโพสต์ในช่วง ${start} ถึง ${end} (ยังไม่ต้องเขียนแคปชั่น)`,
-        `ตอบ JSON: {"posts":[{"date":"YYYY-MM-DD","time":"HH:MM","title":"หัวข้อสั้น","pillar":"ชื่อแนวจากรายการ","platforms":["code"],"idea":"ไอเดียรูป/คลิปสั้น ๆ 1 บรรทัด"${brief.trends?.length ? ',"trend":"ชื่อเทรนด์จากรายการที่ใช้ (ไม่ใช้ = เว้นว่าง)"' : ""}${products.length ? ',"products":["รหัสสินค้าจากรายการที่โพสต์นี้พูดถึง"]' : ""}}]}`,
+        `ตอบ JSON: {"posts":[{"date":"YYYY-MM-DD","time":"HH:MM","title":"หัวข้อสั้น","pillar":"ชื่อแนวจากรายการ","platforms":["code"],"idea":"ไอเดียรูป/คลิปสั้น ๆ 1 บรรทัด"${brief.trends?.length ? ',"trend":"ชื่อเทรนด์จากรายการที่ใช้ (ไม่ใช้ = เว้นว่าง)"' : ""}${products.length ? ',"products":["รหัสสินค้าจากรายการที่โพสต์นี้พูดถึง"]' : ""}${photoN ? ',"photos":["เลขรูปที่ใช้ เช่น R01"]' : ""}}]}`,
         `- code ที่ใช้ได้: ${codes}`,
         "- จำนวนโพสต์ของแต่ละแพลตฟอร์มให้ใกล้ตัวเลข ≈ ที่ระบุด้านบน กระจายทั้งช่วง ไม่กองวันเดียว · ลงวันสำคัญให้รับกัน",
         share
@@ -144,7 +150,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const plats = (Array.isArray(o.platforms) ? o.platforms : []).map(String).filter((c) => valid.has(c));
       if (!isRealDate(date) || date < start || date > end || !plats.length || !str(o.title)) return null;
       const codes = (Array.isArray(o.products) ? o.products : []).map((c) => str(c, 60)).filter((c) => products.some((x) => x.code.toLowerCase() === c.toLowerCase()));
-      return { date, time: normTime(str(o.time, 8)) || "10:00", title: str(o.title, 120), pillar: str(o.pillar, 60), platforms: [...new Set(plats)], idea: str(o.idea, 300), trend: str(o.trend, 120), products: [...new Set(codes)] };
+      return { date, time: normTime(str(o.time, 8)) || "10:00", title: str(o.title, 120), pillar: str(o.pillar, 60), platforms: [...new Set(plats)], idea: str(o.idea, 300), trend: str(o.trend, 120), products: [...new Set(codes)],
+        photos: parsePhotoRefs((Array.isArray(o.photos) ? o.photos : []).map(String).join(","), photoN).map(photoRef) };
     }).filter((p): p is PlanPost => !!p).slice(0, MAX_ROWS);
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
@@ -183,7 +190,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const rows: MassRawRow[] = plan.flatMap((post, i) => post.platforms.map((code) => {
     const c = captions.get(`${i}|${code}`);
-    return { line: i + 1, date: post.date, time: post.time, platform: code, pillar: post.pillar, title: post.title, caption: c?.caption ?? "", hashtags: c?.hashtags ?? "", idea: post.idea, trend: post.trend, product: post.products.join(", ") };
+    return { line: i + 1, date: post.date, time: post.time, platform: code, pillar: post.pillar, title: post.title, caption: c?.caption ?? "", hashtags: c?.hashtags ?? "", idea: post.idea, trend: post.trend, product: post.products.join(", "), photo: post.photos.join(", ") };
   }));
 
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
