@@ -12,7 +12,7 @@
  *   สีในวิดีโอเป็นสีจริงตามบอร์ด (ไม่ใช่ตัวแปรธีมของหน้าเว็บ)
  */
 import { tr } from "@/lib/lang";
-import { festivalOf, motionPose } from "./motions";
+import { festivalOf, motionPose, type MotionPose } from "./motions";
 import type { FullTiming, PromoScene, SceneItem } from "./render";
 import type { PromoTexts } from "./types";
 
@@ -76,12 +76,31 @@ function photoCard(ctx: CanvasRenderingContext2D, it: SceneItem | undefined, x: 
   else placeholder(ctx, it, x, y, w, h, font);
   ctx.restore();
 }
+/** ส่วนเสริมของท่าโผล่ (ยืดหดแยกแกน · เผยทีละส่วน · เบลอ) — เรียกหลัง translate/rotate · w×h = กรอบชิ้นงาน
+ *  ตรรกะเดียวกับ drawItem ใน render.ts · คืน false = ยังไม่เห็น (เผย 0) → ข้ามการวาด · ctx.restore() ล้าง clip/filter ให้เอง */
+type PoseEx = Pick<MotionPose, "sx" | "sy" | "reveal" | "blur">;
+function applyPoseEx(ctx: CanvasRenderingContext2D, scale: number, w: number, h: number, ex?: PoseEx): boolean {
+  ctx.scale(scale * (ex?.sx ?? 1), scale * (ex?.sy ?? 1));
+  if (ex?.reveal) {
+    const { kind, p, dir } = ex.reveal;
+    if (p <= 0) return false;
+    const hw = w / 2 + 4, hh = h / 2 + 4;
+    ctx.beginPath();
+    if (kind === "circle") ctx.arc(0, 0, Math.hypot(w, h) * 0.55 * p, 0, Math.PI * 2);
+    else if (dir[0]) ctx.rect(dir[0] > 0 ? -hw : hw - hw * 2 * p, -hh, hw * 2 * p, hh * 2);
+    else ctx.rect(-hw, dir[1] > 0 ? hh - hh * 2 * p : -hh, hw * 2, hh * 2 * p);
+    ctx.clip();
+  }
+  if (ex?.blur && ex.blur > 0.3) ctx.filter = `blur(${((ex.blur * Math.min(w, h)) / 300).toFixed(1)}px)`;
+  return true;
+}
 /** สินค้า "ลอย" กลางกรอบ (cx,cy) ขนาด bw×bh — รูปพื้นใสวางลอยมีเงา · รูปมีพื้นวางบนการ์ดมุมมน */
-function floatProduct(ctx: CanvasRenderingContext2D, it: SceneItem | undefined, cx: number, cy: number, bw: number, bh: number, scale: number, alpha: number, rot: number, font: string, card: boolean) {
+function floatProduct(ctx: CanvasRenderingContext2D, it: SceneItem | undefined, cx: number, cy: number, bw: number, bh: number, scale: number, alpha: number, rot: number, font: string, card: boolean, ex?: PoseEx) {
   if (scale <= 0.001 || alpha <= 0.001) return;
   ctx.save();
   ctx.globalAlpha *= clamp(alpha);
-  ctx.translate(cx, cy); if (rot) ctx.rotate(rot); ctx.scale(scale, scale);
+  ctx.translate(cx, cy); if (rot) ctx.rotate(rot);
+  if (!applyPoseEx(ctx, scale, bw, bh, ex)) { ctx.restore(); return; }
   const x = -bw / 2, y = -bh / 2, s = Math.min(bw, bh);
   if (hasImg(it) && it.transparent === true && !card) {
     ctx.shadowColor = "rgba(0,0,0,0.22)"; ctx.shadowBlur = s * 0.07; ctx.shadowOffsetY = s * 0.04;
@@ -95,7 +114,7 @@ function floatProduct(ctx: CanvasRenderingContext2D, it: SceneItem | undefined, 
   ctx.restore();
 }
 /** ท่าโผล่: ใช้ท่าจากคลังท่าถ้าฉากเลือกไว้ · ไม่เลือก = ป๊อปเด้ง */
-function entrance(sc: PromoScene, p: number) {
+function entrance(sc: PromoScene, p: number): MotionPose {
   if (sc.motion) return motionPose(sc.motion, p);
   return { scale: p > 0 ? easeOutBack(p) : 0, alpha: clamp(p * 3), dx: 0, dy: 0, rot: 0 };
 }
@@ -178,12 +197,13 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
       const s = tm.items[i], e = i < n - 1 ? tm.items[i + 1] : tm.title - 0.05;
       if (t < s || t > e) return;
       const pIn = prog(t, s, 0.28 / speedOf(sc)), pOut = prog(t, e - 0.14, 0.14);
-      let scale: number, rot: number, alpha = clamp(pIn * 3) * (1 - pOut), dx = 0, dy = 0;
-      if (sc.motion) { const q = motionPose(sc.motion, pIn); scale = q.scale; rot = q.rot; alpha = q.alpha * (1 - pOut); dx = q.dx * sw; dy = q.dy * sw; }
+      let scale: number, rot: number, alpha = clamp(pIn * 3) * (1 - pOut), dx = 0, dy = 0, ex: PoseEx | undefined;
+      if (sc.motion) { const q = motionPose(sc.motion, pIn); scale = q.scale; rot = q.rot; alpha = q.alpha * (1 - pOut); dx = q.dx * sw; dy = q.dy * sw; ex = q; }
       else { scale = pIn < 1 ? 0.5 + 0.5 * easeOutBack(pIn) : 1; rot = (1 - easeOut(pIn)) * -0.14; }
       if (alpha <= 0) return;
       ctx.save(); ctx.globalAlpha *= alpha;
-      ctx.translate(cx + dx, cy + dy); ctx.rotate(rot); ctx.scale(scale, scale);
+      ctx.translate(cx + dx, cy + dy); ctx.rotate(rot);
+      if (!applyPoseEx(ctx, scale, sw, sh, ex)) { ctx.restore(); return; }
       const x = -sw / 2, y = -sh / 2, pad = sw * 0.057, r = sw * 0.28;
       ctx.shadowColor = "rgba(0,0,0,0.3)"; ctx.shadowBlur = sw * 0.08; ctx.shadowOffsetY = sw * 0.04;
       ctx.fillStyle = "#ffffff"; rr(ctx, x, y, sw, sh, r); ctx.fill();
@@ -321,7 +341,7 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
       const p = prog(t, tm.items[0], 0.5 / speedOf(sc));
       if (p > 0) {
         const q = entrance(sc, p), bob = p >= 1 ? Math.sin((t - tm.items[0]) * 2.6) * 12 * u : 0;
-        floatProduct(ctx, it, cx + q.dx * bw, cy + q.dy * bh + bob, bw, bh, q.scale, q.alpha, q.rot, sc.font, !!sc.options.card);
+        floatProduct(ctx, it, cx + q.dx * bw, cy + q.dy * bh + bob, bw, bh, q.scale, q.alpha, q.rot, sc.font, !!sc.options.card, q);
       }
     }
     ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -391,7 +411,7 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
       const x = cx + sp.x * bw * 1.05, y = cy + sp.y * bh * 0.85 + fl;
       if (extra) {
         const q = entrance(sc, p), z = s * 0.46;
-        floatProduct(ctx, extra, x + q.dx * z, y + q.dy * z, z, z, q.scale, q.alpha, sp.rot + q.rot, sc.font, !!sc.options.card);
+        floatProduct(ctx, extra, x + q.dx * z, y + q.dy * z, z, z, q.scale, q.alpha, sp.rot + q.rot, sc.font, !!sc.options.card, q);
         return;
       }
       const k = easeOutBack(p), r = s * sp.k * 0.5;
@@ -413,7 +433,7 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
       const p = prog(t, t0, 0.5 / speedOf(sc));
       if (p > 0) {
         const q = entrance(sc, p), bob = p >= 1 ? Math.sin((t - t0) * 2.2) * 10 * u : 0;
-        floatProduct(ctx, main, cx + q.dx * bw, cy + q.dy * bh + bob, bw, bh, q.scale, q.alpha, q.rot, sc.font, !!sc.options.card);
+        floatProduct(ctx, main, cx + q.dx * bw, cy + q.dy * bh + bob, bw, bh, q.scale, q.alpha, q.rot, sc.font, !!sc.options.card, q);
       }
     }
   },
@@ -553,7 +573,7 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
       if (!it) return;
       const p = prog(t, tm.items[0], 0.45 / speedOf(sc)); if (p <= 0) return;
       const q = entrance(sc, p), bob = p >= 1 ? Math.sin((t - tm.items[0]) * 2) * 8 * u : 0;
-      floatProduct(ctx, it, cx + q.dx * bw, cy + q.dy * bh + bob, bw, bh, q.scale, q.alpha, rot + q.rot, sc.font, !!sc.options.card);
+      floatProduct(ctx, it, cx + q.dx * bw, cy + q.dy * bh + bob, bw, bh, q.scale, q.alpha, rot + q.rot, sc.font, !!sc.options.card, q);
     };
     if (variant === 0) {
       word(pct ? tr("ส่วนลด", "Discount") : tr("ราคาพิเศษ", "Special price"), w * 0.083, h * 0.12, "500", 52 * u, "#3A2F2A", tm.title);
@@ -598,7 +618,8 @@ export const TEMPLATE_ENGINES: Record<string, TEngine> = {
       const p = prog(t, tm.items[i], 0.45 / speedOf(sc)); if (p <= 0) return;
       const q = entrance(sc, p);
       const cx = x0 + c * (cellW + gap) + cellW / 2, cy = gy + r * (cellH + gap) + cellH / 2;
-      ctx.save(); ctx.globalAlpha *= clamp(q.alpha); ctx.translate(cx + q.dx * cellW, cy + q.dy * cellH); ctx.rotate(q.rot); ctx.scale(q.scale, q.scale);
+      ctx.save(); ctx.globalAlpha *= clamp(q.alpha); ctx.translate(cx + q.dx * cellW, cy + q.dy * cellH); ctx.rotate(q.rot);
+      if (!applyPoseEx(ctx, q.scale, cellW, cellH, q)) { ctx.restore(); return; }
       ctx.shadowColor = "rgba(94,20,49,0.25)"; ctx.shadowBlur = 14 * u; ctx.shadowOffsetY = 6 * u;
       ctx.fillStyle = "#ffffff"; rr(ctx, -cellW / 2, -cellH / 2, cellW, cellH, 16 * u); ctx.fill();
       ctx.shadowColor = "transparent";
