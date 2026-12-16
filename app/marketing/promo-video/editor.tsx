@@ -418,6 +418,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const onDuplicate = (i: number) => {
     if (sceneData.length >= PROMO_MAX_SCENES) return;
     const next = [...sceneData]; next.splice(i + 1, 0, { ...sceneData[i], id: newId() }); setScenes(next); setSel(i + 1);
+    setPlaying(false); setTime((spans[i]?.end ?? 0) + 0.01);   // เส้นแดงไปอยู่ฉากใหม่ (เดิมค้างที่ฉากเก่า)
   };
   const onDelete = (i: number) => {
     if (sceneData.length <= 1) return;

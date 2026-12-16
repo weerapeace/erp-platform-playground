@@ -107,14 +107,14 @@ export function Timeline({ scenes, spans, time, selected, canEdit, compact, hasT
   const sceneMenu = (i: number): ContextMenuItem[] => {
     const d = !canEdit;
     return [
-      { key: "enter", label: t("เข้าไปแต่งในฉาก", "Edit inside the scene"), icon: "zoom-in", shortcut: "Enter", onSelect: () => enter(i) },
-      { key: "dup", label: t("ทำซ้ำฉาก", "Duplicate scene"), icon: "copy", shortcut: "D", disabled: d || scenes.length >= 12, onSelect: () => onDuplicate(i) },
+      { key: "enter", label: t("เข้าไปแต่งในฉาก", "Edit inside the scene"), icon: "zoom-in", shortcut: t("ดับเบิลคลิก", "Double-click"), onSelect: () => enter(i) },
+      { key: "dup", label: t("ทำซ้ำฉาก", "Duplicate scene"), icon: "copy", shortcut: "Ctrl+D", disabled: d || scenes.length >= 12, onSelect: () => onDuplicate(i) },
       { key: "prev", label: t("ย้ายไปก่อน", "Move earlier"), icon: "arrow-left", disabled: d || i === 0, onSelect: () => onMove(i, -1) },
       { key: "next", label: t("ย้ายไปหลัง", "Move later"), icon: "chevron-right", disabled: d || i === scenes.length - 1, onSelect: () => onMove(i, 1) },
       { type: "divider", key: "d1" },
       ...(onMotionAll && scenes.length > 1 ? [{ key: "all", label: t("ใช้ท่าของฉากนี้ทุกฉาก", "Use this scene's motion everywhere"), icon: "stack", disabled: d, onSelect: () => onMotionAll(i) } as ContextMenuItem] : []),
       { key: "reset", label: t("คืนจังหวะตามเทมเพลต", "Reset timing"), icon: "arrow-back-up", disabled: d || !scenes[i]?.hasCustomTiming, onSelect: () => onResetTiming(i) },
-      { key: "del", label: t("ลบฉาก", "Delete scene"), icon: "trash", danger: true, disabled: d || scenes.length <= 1, onSelect: () => onDelete(i) },
+      { key: "del", label: t("ลบฉาก", "Delete scene"), icon: "trash", danger: true, shortcut: "Delete", disabled: d || scenes.length <= 1, onSelect: () => onDelete(i) },
     ];
   };
 
@@ -185,8 +185,9 @@ function ScenesTrack({ scenes, spans, total, time, selected, canEdit, compact, z
   useEffect(() => setViewW(width), [width]);
   const contentW = Math.max(width, total * pps);
   // ยืดเวลาฉาก (ขอบขวา)
-  const rs = useRef<{ i: number; sx: number; len: number } | null>(null);
-  const rsCalc = (e: RPointerEvent) => { const d = rs.current!; return Math.max(scenes[d.i].minLength, Math.round((d.len + (e.clientX - d.sx) / pps) * 10) / 10); };
+  // ใช้สเกลตอนเริ่มลาก (ฉากยาวขึ้นแล้วสเกลหด → ถ้าใช้สเกลใหม่ ขอบจะวิ่งเกินเมาส์)
+  const rs = useRef<{ i: number; sx: number; len: number; pps: number } | null>(null);
+  const rsCalc = (e: RPointerEvent) => { const d = rs.current!; return Math.max(scenes[d.i].minLength, Math.round((d.len + (e.clientX - d.sx) / d.pps) * 10) / 10); };
   // ลากก้อนฉาก = ย้ายลำดับ (เกิน 6px ถึงนับว่าลาก ไม่งั้น = กดเลือก)
   const mv = useRef<{ i: number; sx: number; moved: boolean } | null>(null);
   const justDragged = useRef(false);
@@ -210,7 +211,7 @@ function ScenesTrack({ scenes, spans, total, time, selected, canEdit, compact, z
               const m = bindMenu(i);
               return (
                 <div key={s.id}
-                  onContextMenu={m.onContextMenu} onClickCapture={m.onClickCapture}
+                  onContextMenu={(e) => { onSelect(i); m.onContextMenu(e); }} onClickCapture={m.onClickCapture}
                   onPointerDown={(e) => {
                     m.onPointerDown(e);
                     if (e.button !== 0 || !canEdit) return;
@@ -238,7 +239,7 @@ function ScenesTrack({ scenes, spans, total, time, selected, canEdit, compact, z
                   <div className={`truncate text-[11.5px] ${on ? "font-semibold text-[var(--ui-accent-strong)]" : "text-[var(--ui-text)]"}`}>{i + 1}. {s.label}</div>
                   {!compact && <div className="truncate text-[10.5px] text-[var(--ui-muted)]">{s.itemNames.length} {t("ชิ้น", "items")} · {fmt(s.length)} {t("วิ", "s")}</div>}
                   {canEdit && (
-                    <div onPointerDown={(e) => { e.stopPropagation(); (e.target as HTMLElement).setPointerCapture(e.pointerId); rs.current = { i, sx: e.clientX, len: s.length }; }}
+                    <div onPointerDown={(e) => { e.stopPropagation(); (e.target as HTMLElement).setPointerCapture(e.pointerId); rs.current = { i, sx: e.clientX, len: s.length, pps }; }}
                       onPointerMove={(e) => { e.stopPropagation(); if (rs.current) onResize(rs.current.i, rsCalc(e), false); }}
                       onPointerUp={(e) => { e.stopPropagation(); if (rs.current) { const len = rsCalc(e); const k = rs.current.i; rs.current = null; onResize(k, len, true); } }}
                       onPointerCancel={() => { rs.current = null; }} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
@@ -323,8 +324,8 @@ function PiecesTrack({ scene, index, span, time, canEdit, hasTexts, zoom, setZoo
     return pts;
   };
   const clampStart = (s: number, len: number) => Math.max(0, Math.min(Math.round(s * 100) / 100, Math.max(0, 60 - len)));
-  const calc = (e: RPointerEvent) => {
-    const d = drag.current!;
+  /** d ส่งเข้ามาตรง ๆ (ตอนปล่อยเมาส์ drag.current ถูกล้างแล้ว — เคยพังตรงนี้) */
+  const calc = (e: RPointerEvent, d: NonNullable<typeof drag.current>) => {
     const raw = d.s0 + (e.clientX - d.sx) / pps;
     if (e.altKey) { setGuide(null); return clampStart(raw, d.len); }
     const r = snapTime(raw, d.len, snapPoints(d.key), 7 / pps);
@@ -338,8 +339,8 @@ function PiecesTrack({ scene, index, span, time, canEdit, hasTexts, zoom, setZoo
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     drag.current = { key, sx: e.clientX, s0: start, len, moved: false };
   };
-  const move = (e: RPointerEvent) => { const d = drag.current; if (!d) return; if (!d.moved && Math.abs(e.clientX - d.sx) < 3) return; d.moved = true; onTiming(index, d.key, calc(e), false); };
-  const up = (e: RPointerEvent) => { const d = drag.current; drag.current = null; setGuide(null); if (d?.moved) onTiming(index, d.key, calc(e), true); };
+  const move = (e: RPointerEvent) => { const d = drag.current; if (!d) return; if (!d.moved && Math.abs(e.clientX - d.sx) < 3) return; d.moved = true; onTiming(index, d.key, calc(e, d), false); };
+  const up = (e: RPointerEvent) => { const d = drag.current; drag.current = null; if (d?.moved) onTiming(index, d.key, calc(e, d), true); setGuide(null); };
 
   const allBars = rows.flatMap((r) => [{ key: r.key, label: r.label, start: r.start, len: r.len, drag: r.drag }, ...(r.out ? [{ key: r.out.key, label: `${r.label} · ${t("ออก", "exit")}`, start: r.out.start, len: r.out.len, drag: true }] : [])]);
   const selBar = allBars.find((b) => b.key === sel);
@@ -357,7 +358,7 @@ function PiecesTrack({ scene, index, span, time, canEdit, hasTexts, zoom, setZoo
         <div className="shrink-0" style={{ width: LABEL_W }}>
           <div className="h-5 border-b border-[var(--ui-border-soft)]" />
           {rows.map((r) => (
-            <div key={r.key} className={`flex h-7 items-center gap-1 truncate border-b border-[var(--ui-hover)] pr-2 text-[11.5px] ${r.skuId ? "cursor-pointer text-[var(--ui-text)] hover:text-[var(--ui-accent-strong)]" : "text-[var(--ui-text-2)]"}`}
+            <div key={r.key} className={`flex h-7 select-none items-center gap-1 truncate border-b border-[var(--ui-hover)] pr-2 text-[11.5px] ${r.skuId ? "cursor-pointer text-[var(--ui-text)] hover:text-[var(--ui-accent-strong)]" : "text-[var(--ui-text-2)]"}`}
               title={r.skuId ? t("ดับเบิลคลิก = เปิดแผงสินค้า", "Double-click to open the product panel") : r.label}
               onDoubleClick={() => r.skuId && onOpenItem?.(r.skuId)}>
               {r.kind === "el" && <Icon name="shape" size={11} />}{r.skuId && <Icon name="package" size={11} />}<span className="truncate">{r.label}</span>
