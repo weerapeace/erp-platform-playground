@@ -48,6 +48,10 @@ import { MotionLibraryModal } from "./motion-library-modal";
 import { CheckModal, type PromoCheck } from "./check-panel";
 import { BatchModal } from "./batch-modal";
 import { RecordHistoryDrawer } from "@/components/activity-feed/record-history-drawer";
+import { WorkStage, useFillHeight, useWorkStage } from "@/components/work-stage";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { useUserPref } from "@/lib/use-user-pref";
+import { DEFAULT_PV_LAYOUT, PV_VIEWS, PV_VIEW_LABEL, parsePvLayout, pvPanels, pvTimelineShare, type PvLayoutPref } from "@/lib/promo-video/layout";
 
 const btnLine = "h-9 shrink-0 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
 const btnMain = "h-9 shrink-0 rounded-lg bg-[var(--ui-accent)] px-3 text-[13px] font-semibold text-white hover:bg-[var(--ui-accent-hover)] disabled:opacity-40";
@@ -186,6 +190,15 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     let alive = true; getBrandStyle(styleBrandId).then((s) => { if (alive) setBrandStyle(s); }).catch(() => {});
     return () => { alive = false; };
   }, [styleBrandId]);
+
+  /** ล็อกจอ + มุมมอง (เรื่อง ก + ข · จำรายคน) — PC ล็อก = ทั้งชุดสูงพอดีจอ จอวิดีโอใน WorkStage (ซูม/เลื่อนได้) แผงข้างเลื่อนในตัวเอง */
+  const [lay, setLay] = useUserPref<PvLayoutPref>("promo_video_layout", DEFAULT_PV_LAYOUT, parsePvLayout);
+  const lockDesk = isDesk && lay.locked;
+  const [stageCW, stageCH] = ASPECT_SIZE[p?.aspect ?? "9:16"];
+  const ws = useWorkStage({ prefKey: "promo-video", content: { w: stageCW, h: stageCH }, pad: 20 });
+  const fillRef = useRef<HTMLDivElement>(null);
+  const fillH = useFillHeight(fillRef, { enabled: lockDesk, min: 460, gap: 0 });
+  const [oneTab, setOneTab] = useState<"tpl" | "edit">("edit");
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={load} /></div>;
   if (!p) return <LoadingState />;
   if (p.deleted_at) return <div className="p-6"><ErrorState title={t("งานนี้อยู่ในถังขยะ", "This video is in the trash")} hint={<>{t("กู้คืนจากถังขยะในหน้ารายการก่อน จึงแก้ต่อได้", "Restore it from the trash on the list page to keep editing")} · <Link href="/marketing/promo-video" className="underline">{t("ไปหน้ารายการ", "Go to the list")}</Link></>} /></div>;
@@ -581,8 +594,27 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   ) : null;
   const festival = <FestivalSection value={p.options.festival} canEdit={canEdit} onPick={pickFestival} />;
 
-  const stageW = isDesk ? (p.aspect === "16:9" ? 560 : p.aspect === "9:16" ? 300 : 420) : Math.min(320, typeof window !== "undefined" ? window.innerWidth - 32 : 320);
+  const stageW = lockDesk ? Math.max(40, W * ws.scale) : isDesk ? (p.aspect === "16:9" ? 560 : p.aspect === "9:16" ? 300 : 420) : Math.min(320, typeof window !== "undefined" ? window.innerWidth - 32 : 320,
+      lay.locked && typeof window !== "undefined" ? Math.max(120, (window.innerHeight * 0.42 * W) / H) : 320);
   const stageH = (stageW * H) / W;
+  /** ปุ่มล็อกจอ + เลือกมุมมอง (มุมมองใช้กับ PC ตอนล็อก) */
+  const layoutCtl = <>
+    <button className={tool(lay.locked)} onClick={() => setLay({ ...lay, locked: !lay.locked })}
+      title={lay.locked ? t("ล็อกจออยู่ — แถบบนและจอวิดีโออยู่กับที่ · กดเพื่อให้เลื่อนทั้งหน้า", "Screen locked — top bars and video stay put · tap to scroll the whole page") : t("กดเพื่อล็อกจอ — แถบบนและจอวิดีโออยู่กับที่", "Tap to lock — top bars and video stay put")}>
+      <Icon name={lay.locked ? "lock" : "lock-open"} /> {lay.locked ? t("ล็อกจอ", "Locked") : t("ปลดล็อก", "Unlocked")}
+    </button>
+    {lockDesk && (
+      <span className="inline-flex shrink-0 overflow-hidden rounded-md border border-[var(--ui-border)]" role="group" aria-label={t("มุมมอง", "View")}>
+        {PV_VIEWS.map((v) => {
+          const [th, en, ic] = PV_VIEW_LABEL[v]; const on = lay.view === v;
+          return <button key={v} onClick={() => setLay({ ...lay, view: v })} aria-pressed={on} title={t(th, en)}
+            className={`flex h-8 items-center gap-1 px-2 text-[12px] ${on ? "bg-[var(--ui-info-bg)] text-[var(--ui-info-text)]" : "bg-[var(--ui-panel)] text-[var(--ui-text)] hover:bg-[var(--ui-page)]"}`}>
+            <Icon name={ic} /><span className="hidden 2xl:inline">{t(th, en)}</span>
+          </button>;
+        })}
+      </span>
+    )}
+  </>;
   const tools = (
     <div className="flex flex-wrap items-center justify-center gap-1.5">
       <button className={tool(false)} onClick={() => setPlaying((v) => !v)} aria-label={playing ? t("หยุด", "Pause") : t("เล่น", "Play")}><Icon name={playing ? "player-pause" : "player-play"} /></button>
@@ -593,10 +625,10 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       <button className={tool(guides)} onClick={() => setGuides((v) => !v)}><Icon name="layout-grid" /> {t("เส้นช่วย", "Guides")}</button>
       {canEdit && <button className={tool(arrange)} onClick={startArrange}><Icon name="grip-vertical" /> {arrange ? t("เสร็จจัดวาง", "Done arranging") : t("จัดวาง/ล็อก", "Arrange/lock")}</button>}
       {canEdit && arrange && p.options.layout && Object.keys(p.options.layout).length > 0 && <button className={tool(false)} onClick={resetLayout}><Icon name="arrow-back-up" /> {t("คืนตำแหน่ง", "Reset positions")}</button>}
+      {layoutCtl}
     </div>
   );
-  const stage = (
-    <div className="flex flex-col items-center gap-2">
+  const stageBox = (
       <div className="relative rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]" style={{ width: stageW + 2 }}>
         <div className="relative overflow-hidden rounded-xl">
           <PromoStage scenes={scenes} aspect={p.aspect} width={stageW} playing={playing} time={time} onTime={setTime} onBoxes={setBoxes} />
@@ -606,7 +638,8 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
           onMove={(k, pt) => onMoveBox(k, pt)} onToggleLock={onToggleLock} onScale={onScale} />
         {imgLoading && <div className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white">{t("กำลังโหลดรูป…", "Loading images…")}</div>}
       </div>
-      {tools}
+  );
+  const stageNotes = <>
       {unsafe.length > 0 && (
         <div className="flex max-w-[560px] flex-wrap items-center gap-2 rounded-lg border border-[var(--ui-danger-border)] bg-[var(--ui-danger-bg)] px-3 py-2 text-[12.5px] text-[var(--ui-danger-text)]">
           <Icon name="alert-triangle" />
@@ -615,6 +648,12 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         </div>
       )}
       {arrange && <div className="text-[11.5px] text-[var(--ui-text-3)]">{t("ลากกรอบเพื่อย้าย · ดูดเข้าเส้นกลาง/ขอบพื้นที่ปลอดภัย · แม่กุญแจ = ล็อก · ตำแหน่งใช้กับทุกฉาก", "Drag boxes to move · snaps to center and safe edges · lock icon = lock · positions apply to all scenes")}</div>}
+  </>;
+  const stage = (
+    <div className="flex flex-col items-center gap-2">
+      {stageBox}
+      {tools}
+      {stageNotes}
     </div>
   );
 
@@ -730,17 +769,52 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     {batchOpen && <BatchModal open onClose={() => setBatchOpen(false)} project={p} templates={templates} font={font} motions={motionMap} sizes={p.options.sizes ?? [p.aspect]} albumId={p.album_id} albumName={albumName} />}
   </>;
 
+  const leftCol = (
+    <div className="space-y-2">
+      {aiBox}
+      {festival}
+      <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
+      {templateList(false)}
+    </div>
+  );
+  if (lockDesk) {
+    // ล็อกจอ: ทั้งชุดสูงพอดีจอ (useFillHeight) · จอวิดีโอใน WorkStage · แผงซ้าย/ขวา/แถบเวลา เลื่อนในตัวเอง
+    const pv = pvPanels(lay.view);
+    const share = pvTimelineShare(lay.view);
+    const scrollCol = "min-h-0 overflow-y-auto overscroll-contain";
+    const cols = pv.left ? "grid-cols-[232px_minmax(0,1fr)_300px]" : pv.merged ? "grid-cols-[minmax(0,1fr)_320px]" : "grid-cols-[minmax(0,1fr)]";
+    return (
+      <div className="flex flex-col bg-[var(--ui-page)]">
+        {header}{basket}
+        <div ref={fillRef} style={{ height: fillH ?? undefined }} className={`grid min-h-[460px] grid-rows-[minmax(0,1fr)] gap-3 p-3 ${cols}`}>
+          {pv.left && <div className={`${scrollCol} pr-1`}>{leftCol}</div>}
+          <div className="flex min-h-0 min-w-0 flex-col gap-2">
+            <WorkStage ws={ws} className="min-h-[200px] flex-1 rounded-xl border border-[var(--ui-border-soft)]" viewportClassName="bg-[var(--ui-page-2)]">
+              {stageBox}
+            </WorkStage>
+            {tools}
+            {stageNotes}
+            <div className={`${scrollCol} shrink-0`} style={lay.view === "timeline" ? { height: `${share * 100}%` } : { maxHeight: `${share * 100}%` }}>{timeline}</div>
+          </div>
+          {pv.right && <div className={`${scrollCol} pr-1`}>{panel}</div>}
+          {pv.merged && (
+            <div className="flex min-h-0 flex-col gap-2">
+              <ScrollTabs ariaLabel={t("แผง", "Panel")} activeKey={oneTab} onChange={(k) => setOneTab(k as "tpl" | "edit")}
+                items={[{ key: "edit", label: t("แต่งฉาก", "Edit scene") }, { key: "tpl", label: t("เทมเพลต · AI", "Templates · AI") }]} />
+              <div className={`${scrollCol} flex-1 pr-1`}>{oneTab === "tpl" ? leftCol : panel}</div>
+            </div>
+          )}
+        </div>
+        {picker}{exporter}
+      </div>
+    );
+  }
   if (isDesk) {
     return (
       <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[var(--ui-page)]">
         {header}{basket}
         <div className="grid flex-1 grid-cols-[232px_minmax(0,1fr)_300px] gap-4 p-4">
-          <div className="space-y-2">
-            {aiBox}
-            {festival}
-            <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
-            {templateList(false)}
-          </div>
+          {leftCol}
           <div className="min-w-0 space-y-3">
             <div className="flex justify-center">{stage}</div>
             {timeline}
@@ -753,8 +827,14 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   }
   return (
     <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[var(--ui-page)] pb-20">
-      {header}
-      <div className="p-4">{stage}</div>
+      {lay.locked ? (
+        // มือถือ ล็อกจอ = แถบบน + จอวิดีโอ ติดบนสุดตอนเลื่อน (จอย่อให้ไม่เกิน ~42% ของความสูงจอ)
+        <div className="sticky top-0 z-10 bg-[var(--ui-page)] shadow-sm">
+          {header}
+          <div className="flex justify-center px-4 py-2">{stageBox}</div>
+        </div>
+      ) : header}
+      <div className="p-4">{lay.locked ? <div className="flex flex-col items-center gap-2">{tools}{stageNotes}</div> : stage}</div>
       <div className="px-3">{timeline}</div>
       <div className="px-3 pt-2 text-[12px] font-semibold text-[var(--ui-text-2)]">{t(`เทมเพลต · ฉาก ${cur + 1}`, `Template · scene ${cur + 1}`)}</div>
       {templateList(true)}
