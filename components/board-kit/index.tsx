@@ -60,7 +60,7 @@ function useIsPhone() {
  *   มือถือ: แถบล่างของกระดาน (ไอคอน + ชื่อสั้น) · ปุ่มกลุ่ม = แตะแล้วเลือกตัวในกลุ่ม · ปุ่ม ? = ปุ่มลัดทั้งหมด
  *   เครื่องมือที่ซ่อนยังใช้ปุ่มลัดได้
  */
-export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true, layout = "float", phone: phoneMode = "overlay", wrap = false }: {
+export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true, layout = "float", phone: phoneMode = "overlay", wrap = false, size = "md" }: {
   prefKey: string;
   groups: BoardToolGroup[];
   /** ปุ่มลัดเพิ่มในป๊อป ? (เช่น { keys: "Ctrl+S", label: "บันทึก" }) */
@@ -74,8 +74,11 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   defaultFold?: boolean;
   /** แถบตั้ง (float/rail): ยาวเกินกระดาน = กางเป็นคอลัมน์ที่ 2, 3 ตามที่จำเป็น แทนการเลื่อนในแถบ (แคนวาส Workflow 2026-12-15) */
   wrap?: boolean;
+  /** lg = ปุ่ม/ไอคอนใหญ่ขึ้น (แถบตั้ง PC · แคนวาส Workflow 2026-12-16) · md = ขนาดเดิม */
+  size?: "md" | "lg";
 }) {
   const phone = useIsPhone();
+  const big = size === "lg";
   const [pos, setPos] = useUserPref<ToolboxPos>(prefKey, DEFAULT_TOOLBOX_POS, parseToolboxPos);
   const [cfg, setCfg] = useUserPref<ToolboxCfg>(`${prefKey}_cfg`, EMPTY_TOOLBOX_CFG, parseToolboxCfg);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
@@ -261,7 +264,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
                 <button type="button" disabled={!stacked && t.disabled} aria-pressed={t.active} aria-haspopup={stacked ? "menu" : undefined}
                   onClick={(e) => (stacked ? openFly(s.id, e.currentTarget, true) : run(t, s.id))}
                   className={`relative flex min-w-[3.25rem] flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-[10px] leading-tight disabled:opacity-40 ${t.active ? "bg-indigo-50 text-indigo-700" : "text-slate-600"}`}>
-                  <Icon value={t.icon} size={18} />
+                  <Icon value={t.icon} size={big ? 22 : 18} />
                   <span className="max-w-[4.5rem] truncate">{t.label}</span>
                   {stacked ? <StackMark /> : null}
                 </button>
@@ -283,7 +286,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   const cur = float ? drag ?? (area ? clampToolboxPos(pos, boxSize, area) : pos) : { x: 8, y: 8 };
   const maxH = area ? Math.max(120, area.h - cur.y - 8) : undefined;
   // wrap: จำนวนปุ่มต่อคอลัมน์ ตามความสูงที่เหลือ (หัวลาก + ปุ่มแก้แถบ ~60px · ปุ่มละ 34px)
-  const wrapRows = wrap && maxH ? Math.max(3, Math.floor((maxH - 64) / 34)) : 0;
+  const wrapRows = wrap && maxH ? Math.max(3, Math.floor((maxH - 64) / (big ? 42 : 34))) : 0;
   const railBtn = (s: { id: string; tools: BoardTool[] }) => {
     const t = lead(s), stacked = s.tools.length > 1;
     return (
@@ -292,8 +295,8 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
         onClick={() => slotClick(s)}
         onContextMenu={(e) => { if (stacked) { e.preventDefault(); openFly(s.id, e.currentTarget); } }}
         onPointerEnter={(e) => { if (!fly) showTip(t, e.currentTarget, stacked); }} onPointerLeave={() => setTip(null)}
-        className={`relative flex h-8 w-8 flex-shrink-0 touch-none items-center justify-center rounded-lg disabled:opacity-40 ${t.active ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200" : "text-slate-600 hover:bg-slate-100"} ${tear?.id === s.id ? "opacity-40" : ""}`}>
-        <Icon value={t.icon} size={17} />
+        className={`relative flex ${big ? "h-10 w-10" : "h-8 w-8"} flex-shrink-0 touch-none items-center justify-center rounded-lg disabled:opacity-40 ${t.active ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200" : "text-slate-600 hover:bg-slate-100"} ${tear?.id === s.id ? "opacity-40" : ""}`}>
+        <Icon value={t.icon} size={big ? 22 : 17} />
         {stacked ? (
           <span role="button" aria-label={tr("เครื่องมืออื่นในกลุ่ม", "More tools in this group")}
             onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); openFly(s.id, (e.currentTarget.parentElement as HTMLElement)); }}
@@ -305,7 +308,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   return (
     <>
       <div ref={boxRef} data-board-toolbox
-        className={`absolute z-10 flex ${wrapRows ? "" : "w-11"} flex-col items-center rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur`}
+        className={`absolute z-10 flex ${wrapRows ? "" : big ? "w-[3.25rem]" : "w-11"} flex-col items-center rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur`}
         style={{ left: cur.x, top: cur.y, maxHeight: maxH }}
         onPointerDown={(e) => e.stopPropagation()}>
         {float ? (
@@ -316,7 +319,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
           </div>
         ) : null}
         {wrapRows ? (
-          <div className="grid grid-flow-col justify-items-center gap-0.5" style={{ gridTemplateRows: `repeat(${Math.min(wrapRows, slotGroups.reduce((n, g) => n + g.slots.filter((s) => !tornIds.has(s.id)).length, 0))}, 2rem)` }}>
+          <div className="grid grid-flow-col justify-items-center gap-0.5" style={{ gridTemplateRows: `repeat(${Math.min(wrapRows, slotGroups.reduce((n, g) => n + g.slots.filter((s) => !tornIds.has(s.id)).length, 0))}, ${big ? "2.5rem" : "2rem"})` }}>
             {slotGroups.flatMap((g) => g.slots.filter((s) => !tornIds.has(s.id))).map(railBtn)}
           </div>
         ) : (

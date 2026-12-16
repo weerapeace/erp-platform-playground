@@ -17,7 +17,7 @@ export type TrayItem = { id: string; title: string; due_at: string | null; assig
 export type TrayTab<T extends TrayItem = TrayItem> = { key: string; label: string; filter: (t: T) => boolean };
 const FOLD_KEY = "team-plan-tray-fold";
 
-export function PlanTray<T extends TrayItem>({ items, tabs, title, bp = "md", selectedId, onPick, renderExtra, renderLead, keyOf = (t) => t.id, canDrag, dragData, footer, mobileOpen, onMobileClose, emptyText, height }: {
+export function PlanTray<T extends TrayItem>({ items, tabs, title, bp = "md", selectedId, onPick, renderExtra, renderLead, keyOf = (t) => t.id, canDrag, dragData, footer, mobileOpen, onMobileClose, emptyText, height, inline = false }: {
   items: T[];
   tabs: TrayTab<T>[];
   title?: string;
@@ -40,6 +40,8 @@ export function PlanTray<T extends TrayItem>({ items, tabs, title, bp = "md", se
   emptyText?: string;
   /** ความสูงบน PC (เท่ากระดาน) */
   height: string;
+  /** วางในหน้า/แท็บตรง ๆ (ไม่เป็นคอลัมน์พับได้ ไม่เป็นลิ้นชักมือถือ) — แคนวาส Workflow ย้ายถาดเข้าแท็บแผนงาน 2026-12-16 · height = สูงสุด */
+  inline?: boolean;
 }) {
   const tx = useT();
   const head = title ?? tx("งานในแผน", "Plan items");
@@ -68,8 +70,8 @@ export function PlanTray<T extends TrayItem>({ items, tabs, title, bp = "md", se
           className="inline-flex h-6 items-center gap-0.5 rounded border border-slate-200 px-1.5 text-[11px] text-slate-500 hover:bg-slate-50">
           ⇅ {sort === "due" ? tx("กำหนด", "Due") : tx("ความด่วน", "Priority")}
         </button>
-        <button type="button" onClick={() => setFolded(true)} className={`hidden h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-100 ${wideOnly}`} title={tx("พับถาด", "Fold tray")} aria-label={tx("พับถาด", "Fold tray")}>›</button>
-        <button type="button" onClick={onMobileClose} className={`inline-flex h-7 w-7 items-center justify-center rounded text-slate-500 hover:bg-slate-100 ${narrowOnly}`} aria-label={tx("ปิด", "Close")}><Icon name="cancel" /></button>
+        <button type="button" onClick={() => setFolded(true)} className={`hidden h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-100 ${inline ? "" : wideOnly}`} title={tx("พับถาด", "Fold tray")} aria-label={tx("พับถาด", "Fold tray")}>›</button>
+        <button type="button" onClick={onMobileClose} className={`${inline ? "hidden" : "inline-flex"} h-7 w-7 items-center justify-center rounded text-slate-500 hover:bg-slate-100 ${narrowOnly}`} aria-label={tx("ปิด", "Close")}><Icon name="cancel" /></button>
       </div>
       {tabs.length > 1 && (
         <div className="flex flex-wrap gap-1 px-3 pb-1.5">
@@ -114,6 +116,7 @@ export function PlanTray<T extends TrayItem>({ items, tabs, title, bp = "md", se
     </div>
   );
 
+  if (inline) return <div style={{ maxHeight: height }} className="flex flex-col rounded-xl border border-slate-200 bg-white">{body}</div>;
   return (
     <>
       {/* PC: คอลัมน์ขวา / แถบพับ */}

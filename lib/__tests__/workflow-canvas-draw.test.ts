@@ -99,3 +99,14 @@ describe("workflow canvas drawing layer", () => {
     expect(cleanWfLayout({ fx: { "f:n-a": "glow" } }).fx).toEqual({ "f:n-a": "glow" });
   });
 });
+
+describe("เส้นสถานะ: หน้าตาที่ตั้งเอง (est/edef)", () => {
+  it("เก็บเฉพาะค่าที่ถูกต้อง และคืนค่าเริ่มต้นเมื่อไม่ได้ตั้ง", async () => {
+    const { wfEdgeStyleOf } = await import("@/lib/workflow-canvas");
+    const lay = cleanWfLayout({ est: { "a>b": { an: "dash", sp: 2, c: "#2563eb" }, "bad key!": { an: "dots" }, "c>d": { an: "zzz", sp: 9 } }, edef: { sys: { an: "none" }, draw: "off" } });
+    expect(lay.est).toEqual({ "a>b": { an: "dash", sp: 2, c: "#2563eb" } });
+    expect(lay.edef).toEqual({ sys: { an: "none" }, draw: "off" });
+    expect(wfEdgeStyleOf(lay, "a", "b")).toMatchObject({ an: "dash", sp: 2 });
+    expect(wfEdgeStyleOf(lay, "x", "y")).toMatchObject({ an: "none", sp: 1 });
+  });
+});

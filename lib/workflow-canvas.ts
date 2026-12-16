@@ -36,7 +36,47 @@ export type WfLayout = { pos: Record<string, WfPoint>; icons: Record<string, str
   /** ✏️ ชั้นวาด (แถบบน 2026-12-15): กล่อง/ข้อความ/คำถาม/รายการ/รูปทรง… + ลูกศร = FlowScene ของกระดานกลาง · ink = เส้นปากกา — lib/workflow-canvas-draw */
   flow: FlowScene; ink: WfInk[];
   /** แอนิเมชันรายชิ้น (เมนูคลิกขวา) — คีย์ b:<ขั้น> · f:<ชิ้นวาด> · n:<โน้ต> · p:<การ์ดหน้า> */
-  fx: Record<string, WfFx> };
+  fx: Record<string, WfFx>;
+  /** 🎞 หน้าตาเส้นสถานะ (เส้นกติกาจริง) รายเส้น — คีย์ "<จาก>><ไป>" (เจ้าของเลือก 2026-12-16) */
+  est?: Record<string, WfEdgeStyle>;
+  /** ค่าเริ่มต้นตามชนิดเส้น (ข้อเสนอ 5): sys = เส้นสถานะ · draw = ลูกศรที่วาดเอง (on/off · ไม่ตั้ง = อัตโนมัติ) */
+  edef?: { sys?: WfEdgeStyle; draw?: "on" | "off" } };
+/** หน้าตาเส้นสถานะ: an = แอนิเมชัน (จุดวิ่ง · เส้นประวิ่ง · นิ่ง) · sp = ความเร็ว · c = สีเส้น */
+export const WF_EDGE_ANIMS = ["dots", "dash", "none"] as const;
+export type WfEdgeAnim = (typeof WF_EDGE_ANIMS)[number];
+export const WF_EDGE_SPEEDS = [0.5, 1, 2] as const;
+export const WF_EDGE_COLORS = ["#94a3b8", "#7c3aed", "#2563eb", "#059669", "#d97706", "#e11d48"] as const;
+export type WfEdgeStyle = { an?: WfEdgeAnim; sp?: number; c?: string };
+/** ล้างค่าหน้าตาเส้น 1 ชุด (ค่าไม่รู้จัก = ทิ้ง) */
+export function cleanWfEdgeStyle(v: unknown): WfEdgeStyle | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const r = v as Record<string, unknown>, out: WfEdgeStyle = {};
+  if ((WF_EDGE_ANIMS as readonly unknown[]).includes(r.an)) out.an = r.an as WfEdgeAnim;
+  if ((WF_EDGE_SPEEDS as readonly unknown[]).includes(r.sp)) out.sp = r.sp as number;
+  if ((WF_EDGE_COLORS as readonly unknown[]).includes(r.c)) out.c = r.c as string;
+  return Object.keys(out).length ? out : null;
+}
+/** ล้างหน้าตาเส้นสถานะทั้งชุด — คีย์ "<จาก>><ไป>" สูงสุด 300 */
+export function cleanWfEst(v: unknown): Record<string, WfEdgeStyle> {
+  const out: Record<string, WfEdgeStyle> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (Object.keys(out).length >= 300) break;
+    const st = /^[a-z0-9_-]{1,60}>[a-z0-9_-]{1,60}$/.test(k) ? cleanWfEdgeStyle(x) : null;
+    if (st) out[k] = st;
+  }
+  return out;
+}
+export function cleanWfEdef(v: unknown): NonNullable<WfLayout["edef"]> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const r = v as Record<string, unknown>, sys = cleanWfEdgeStyle(r.sys);
+  return { ...(sys ? { sys } : {}), ...(r.draw === "on" || r.draw === "off" ? { draw: r.draw } : {}) };
+}
+/** หน้าตาจริงของเส้นสถานะ 1 เส้น (รายเส้น > ค่าเริ่มต้นของชนิด > ค่าระบบ: จุดวิ่ง ความเร็วปกติ) */
+export function wfEdgeStyleOf(lay: Pick<WfLayout, "est" | "edef">, a: string, b: string): Required<Pick<WfEdgeStyle, "an" | "sp">> & { c?: string } {
+  const own = lay.est?.[`${a}>${b}`], def = lay.edef?.sys;
+  return { an: own?.an ?? def?.an ?? "dots", sp: own?.sp ?? def?.sp ?? 1, c: own?.c ?? def?.c };
+}
 export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [], pins: [], pages: [], plinks: [], poff: [], flow: { kind: "flowchart", v: 1, nodes: [], edges: [] }, ink: [], fx: {} };
 
 /** ขนาดโลก (พิกัดแคนวาส) — แคนวาสไม่มีขอบ (เจ้าของสั่ง 2026-12-14): พิกัดติดลบได้ · ไกลสุด ±WF_LIMIT */
@@ -177,7 +217,7 @@ export function cleanWfLayout(v: unknown): WfLayout {
     plinks.push({ a: r.a, b: r.b, ...(label ? { label } : {}) });
   }
   const poff = [...new Set((Array.isArray(o.poff) ? o.poff : []).filter((v): v is string => typeof v === "string" && /^[a-z0-9_\-:.]{1,60}>[a-z0-9_\-:.]{1,60}$/.test(v) && pages.some((g) => v.startsWith(`${g.id}>`))))].slice(0, 300);
-  return { pos, icons, notes, crew, links, cards, frames, pins, pages, plinks, poff, flow: cleanWfFlow(o.flow), ink: cleanWfInk(o.ink), fx: cleanWfFx(o.fx) };
+  return { pos, icons, notes, crew, links, cards, frames, pins, pages, plinks, poff, flow: cleanWfFlow(o.flow), ink: cleanWfInk(o.ink), fx: cleanWfFx(o.fx), est: cleanWfEst(o.est), edef: cleanWfEdef(o.edef) };
 }
 
 /** ลิงก์ → path ล้วน (ตัด ?query #hash และ / ท้าย) ใช้เทียบหน้า */

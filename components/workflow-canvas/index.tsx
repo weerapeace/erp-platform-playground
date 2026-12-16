@@ -33,13 +33,13 @@ import { IconPickerModal } from "@/components/icon/icon-picker-modal";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { BoardFullscreenButton, BoardToolbox, type BoardTool, type BoardToolGroup } from "@/components/board-kit";
-import { PersonAvatar, PersonFigure } from "@/components/seat-map";
+import { PersonFigure } from "@/components/seat-map";
 import type { PersonChibi } from "@/lib/avatar-parts";
 import { isTypingTarget } from "@/lib/board-kit";
 import { useUserPref } from "@/lib/use-user-pref";
 import { EV_DOCS, EV_DOC_KEYS } from "@/lib/doc-events";
 import {
-  WF_FX, WF_FX_META, type WfFx,
+  WF_FX, WF_FX_META, type WfFx, WF_EDGE_ANIMS, WF_EDGE_SPEEDS, WF_EDGE_COLORS, wfEdgeStyleOf, type WfEdgeAnim, type WfEdgeStyle,
   WF_BOX, WF_CARD, WF_CREW, WF_FRAME_COLORS, WF_LIMIT, WF_NOTE_COLORS, WF_PAGE, WF_PAGE_MAX, WF_PIN, wfAutoCrew, wfBounds, wfInFrame, wfMoveFrame, wfNearestBox, wfOwnersOf, wfPageAutoLinks, wfPagePath, wfPageRef, wfToggleLink,
   type WfCard, type WfCrew, type WfPin, type WfFrame, type WfFrameColor, type WfLayout, type WfLink, type WfNote, type WfNoteColor, type WfPage, type WfPoint,
 } from "@/lib/workflow-canvas";
@@ -107,7 +107,7 @@ const clampW = (v: number) => Math.max(-WF_LIMIT, Math.min(WF_LIMIT, v));
 type Tool = "select" | "hand" | "link" | "arrow" | "pen";
 type ArrowShape = "straight" | "curve" | "step";
 type Mode = "live" | "plan";
-type DragKind = "box" | "note" | "pan" | "crew" | "zone" | "link" | "card" | "frame" | "frameSize" | "pin" | "page" | "plink" | "flow" | "flowSize" | "ink" | "marq" | "group";
+type DragKind = "box" | "note" | "pan" | "crew" | "zone" | "link" | "card" | "frame" | "frameSize" | "pin" | "page" | "plink" | "flow" | "flowSize" | "ink" | "marq" | "group" | "sline";
 type Drag = { kind: DragKind; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; pick?: "box" | "crew" | "card" | "pin" | "page" | "flow" };
 type Rect = { x: number; y: number; w: number; h: number };
 type Inside = { keys: Set<string>; notes: Set<string>; crew: Set<string>; cards: Set<string>; pins: Set<string>; pages: Set<string>; flows: Set<string>; ink: Set<string> };
@@ -116,6 +116,11 @@ type Ghost = { ops: BoardVoiceOp[]; refs: BoardRefMap; result: BoardApplyResult 
 const parseMode = (v: unknown): Mode | null => (v === "plan" || v === "live" ? v : null);
 type Layers = { alert: boolean; auto: boolean };
 const parseLayers = (v: unknown): Layers | null => (v && typeof v === "object" ? { alert: (v as Layers).alert !== false, auto: (v as Layers).auto !== false } : null);
+const parseBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
+/** เลือกเส้นสถานะ (เส้นกติกาจริง) — ref ในกลุ่มเลือกหลายชิ้น "l:<จาก>><ไป>" */
+const stRef = (a: string, b: string) => `l:${a}>${b}`;
+const ANIM_LABEL: Record<WfEdgeAnim, [string, string]> = { dots: ["จุดวิ่ง", "Moving dots"], dash: ["เส้นประวิ่ง", "Moving dashes"], none: ["นิ่ง", "Still"] };
+const SPEED_LABEL: Record<number, [string, string]> = { 0.5: ["ช้า", "Slow"], 1: ["ปกติ", "Normal"], 2: ["เร็ว", "Fast"] };
 
 function useReducedMotion() {
   const [r, setR] = useState(false);
@@ -131,7 +136,8 @@ function useReducedMotion() {
 
 export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSave, people, sel, onPick, onPersonPick, unit, prefKey, height = 560,
   stage = false, crewInfo, crewSel = null, onCrewPick, ruleCards, onRulePick, zones, onZonePick, zoneSel = null, planCount,
-  planCards, onCardToggle, onCardOpen, onCardStep, onCardAssign, apiRef, rulePins, onRuleOpen, onRuleNew }: {
+  planCards, onCardToggle, onCardOpen, onCardStep, onCardAssign, apiRef, rulePins, onRuleOpen, onRuleNew,
+  onStatusAdd, onStatusDelete, onTransitionAdd, onTransitionDelete }: {
   nodes: WfNode[]; edges: WfEdge[]; defaultPos: Record<string, WfPoint>;
   layout: WfLayout; canEdit: boolean;
   /** บันทึกค่าใหม่ (ผู้เรียกยิง API) · false = ไม่สำเร็จ */
@@ -157,6 +163,13 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   apiRef?: MutableRefObject<WfCanvasApi | null>;
   /** การ์ดกฎบนแคนวาส (ตำแหน่งเก็บใน lay.pins) · onRuleOpen = กดการ์ด · onRuleNew = ดับเบิลคลิกข้างกล่อง (ขั้นนั้น / null) */
   rulePins?: WfRulePin[]; onRuleOpen?: (pid: string) => void; onRuleNew?: (key: string | null) => void;
+  /** 🔒 แก้ "ของจริงในระบบ" จากแคนวาส (เจ้าของเลือก 2026-12-16) — ส่งมาเฉพาะคนมีสิทธิ์ตั้งค่า + เส้นทางที่ตั้งได้ (ผู้เรียกถามยืนยัน/บันทึกประวัติ/ย้อนกลับเอง)
+   *   onStatusAdd = เพิ่มสถานะ (คืน key ใหม่ · null = ไม่สำเร็จ) · onStatusDelete = ลบสถานะ (ผู้เรียกกันกรณียังมีงานค้าง)
+   *   onTransitionAdd / onTransitionDelete = เพิ่ม/ลบเส้นทางจริง (งานย้ายจาก a ไป b ได้) */
+  onStatusAdd?: (label: string) => Promise<string | null>;
+  onStatusDelete?: (key: string) => void;
+  onTransitionAdd?: (a: string, b: string) => void;
+  onTransitionDelete?: (a: string, b: string) => void;
 }) {
   const t = useT();
   const toast = useToast();
@@ -168,7 +181,12 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const past = useRef<WfLayout[]>([]), future = useRef<WfLayout[]>([]);
   const [, bump] = useState(0);
   const [tool, setTool] = useState<Tool>("select");
-  const [showPeople, setShowPeople] = useState(true);
+  // คนถืองานบนกล่อง: ปิดไว้ก่อน (เจ้าของสั่ง 2026-12-16) · เปิดแล้วโชว์ตัวเต็ม · จำต่อคน
+  const [showPeople, setShowPeople] = useUserPref<boolean>(`wf-canvas-people:${prefKey}`, false, parseBool);
+  const [selSt, setSelSt] = useState<string | null>(null);   // เส้นสถานะที่เลือก "<จาก>><ไป>"
+  const [askLink, setAskLink] = useState<{ a: string; b: string } | null>(null);   // ลากเส้นกล่อง→กล่อง: ถามว่าเป็นกติกาจริงหรือลูกศรวาด
+  const [newSt, setNewSt] = useState<string | null>(null);   // ช่องตั้งชื่อสถานะใหม่ (null = ปิด)
+  const [panelOff, setPanelOff] = useState<string | null>(null);   // ปิดแผงแก้ไขของที่เลือกชุดนี้ (เลือกใหม่ = เปิดเอง)
   const [anim, setAnim] = useState(true);
   const [mode, setMode] = useUserPref<Mode>(`wf-canvas-mode:${prefKey}`, "live", parseMode);
   const plan = stage && mode === "plan";
@@ -501,12 +519,18 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       if (e.code === "Space" && !e.ctrlKey && !e.metaKey && hover.current) { e.preventDefault(); if (!space) setSpace(true); return; }
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyY") { e.preventDefault(); redo(); }
-      else if (e.key === "Escape") { setSelLink(null); setLinkEnd(null); setAdding(false); setSelPage(null); setArrowFrom(null); setPop(null); pickOnly(null); setMulti(new Set()); setEditEdge(null); if (tool === "arrow" || tool === "pen") setTool("select"); }
+      else if (e.key === "Escape") { setSelSt(null); setAskLink(null); setNewSt(null); setSelLink(null); setLinkEnd(null); setAdding(false); setSelPage(null); setArrowFrom(null); setPop(null); pickOnly(null); setMulti(new Set()); setEditEdge(null); if (tool === "arrow" || tool === "pen") setTool("select"); }
       else if ((e.key === "Delete" || e.key === "Backspace") && canEdit && draw && multi.size) { e.preventDefault(); delMulti(); }
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyA" && draw && canEdit && hover.current) { e.preventDefault(); selectAll(); }
       else if ((e.key === "Delete" || e.key === "Backspace") && selLink && canEdit) { e.preventDefault(); removeLinkLine(selLink); }
       else if ((e.key === "Delete" || e.key === "Backspace") && canEdit && (selFlow || selEdge || selInk)) { e.preventDefault(); if (selFlow) delFlow(selFlow); else if (selEdge) delEdge(selEdge); else if (selInk) delInk(selInk); }
+      else if ((e.key === "Delete" || e.key === "Backspace") && selSt && onTransitionDelete) { e.preventDefault(); delSt(selSt); }
+      else if ((e.key === "Delete" || e.key === "Backspace") && draw && sel && hover.current && onStatusDelete && !selFlow && !selEdge && !selInk) { e.preventDefault(); onStatusDelete(sel); }
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyC" && (selFlow || multi.size) && draw) copySel();
+      else if ((e.ctrlKey || e.metaKey) && e.code === "KeyC" && draw && sel && hover.current && onStatusAdd) {
+        // คัดลอกกล่องสถานะ → Ctrl+V = เพิ่มสถานะใหม่ชื่อเดียวกัน (สำเนา)
+        void navigator.clipboard?.writeText(`wf-status:${sel}`).then(() => toast.info(t("คัดลอกกล่องสถานะแล้ว — กด Ctrl+V เพื่อเพิ่มสถานะใหม่จากกล่องนี้", "Step copied — press Ctrl+V to add a new step from it"))).catch(() => {});
+      }
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyD" && selFlow && canEdit) { e.preventDefault(); dupFlow(selFlow); }
     };
     const onUp = (e: KeyboardEvent) => { if (e.code === "Space") setSpace(false); };
@@ -515,6 +539,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     const onPaste = (e: ClipboardEvent) => {
       if (!draw || !canEdit || !hover.current || isTypingTarget(e.target as HTMLElement | null)) return;
       const txt = e.clipboardData?.getData("text/plain") ?? "";
+      const stCopy = /^wf-status:([a-z0-9_-]{1,60})$/.exec(txt.trim());
+      if (stCopy) { e.preventDefault(); const src = nodeByKey.get(stCopy[1]); if (src && onStatusAdd) setNewSt(t(`${src.label} (สำเนา)`, `${src.label} (copy)`)); return; }
       if (txt.trim()) { e.preventDefault(); pasteText(txt); }
     };
     window.addEventListener("keydown", onKey); window.addEventListener("keyup", onUp); window.addEventListener("blur", onBlur); window.addEventListener("paste", onPaste);
@@ -555,6 +581,14 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
         return;
       }
       setArrowFrom(null);
+    }
+    // 🔗 จุดเขียวข้างกล่องสถานะ: ลากไปกล่องอื่น = เส้นใหม่ (กล่องสถานะ → ถามว่าเส้นทางจริง/ลูกศรวาด)
+    if (kind === "sline") {
+      if (!canEdit || !draw) return;
+      setLinkEnd(toWorld(e.clientX, e.clientY));
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      setDrag({ kind: "sline", id, sx: e.clientX, sy: e.clientY, ox: 0, oy: 0, moved: false });
+      return;
     }
     const pick = kind === "flow" ? "flow" as const : kind === "box" ? "box" as const : kind === "crew" ? "crew" as const : kind === "card" ? "card" as const : kind === "pin" ? "pin" as const : kind === "page" ? "page" as const : undefined;
     const panning = middle || space || tool === "hand";
@@ -601,7 +635,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     if (!drag.moved) setDrag({ ...drag, moved: true });
     if (drag.kind === "pan") { setView((v) => ({ ...v, x: drag.ox + dx, y: drag.oy + dy })); return; }
-    if (drag.kind === "link" || drag.kind === "plink") { setLinkEnd(toWorld(e.clientX, e.clientY)); return; }
+    if (drag.kind === "link" || drag.kind === "plink" || drag.kind === "sline") { setLinkEnd(toWorld(e.clientX, e.clientY)); return; }
     if (drag.kind === "flowSize") {
       setLive({ id: drag.id, x: Math.round(Math.max(40, drag.ox + dx / view.s) / 4) * 4, y: Math.round(Math.max(28, drag.oy + dy / view.s) / 4) * 4 });
       return;
@@ -642,6 +676,14 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       if (!lay.plinks.some((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a))) commit({ ...lay, plinks: [...lay.plinks, { a, b }] });
       return;
     }
+    if (d.kind === "sline") {
+      const w = toWorld(e.clientX, e.clientY), n = boxAt(w);
+      setLinkEnd(null);
+      if (n && n.key !== d.id) { connect(wfBoxRef(d.id), wfBoxRef(n.key)); return; }
+      const f = [...lay.flow.nodes].reverse().find((x) => x.type !== "zone" && w.x >= x.position.x && w.x <= x.position.x + x.width && w.y >= x.position.y && w.y <= x.position.y + x.height);
+      if (f) connect(wfBoxRef(d.id), f.id);
+      return;
+    }
     if (d.kind === "link") {
       const n = boxAt(toWorld(e.clientX, e.clientY));
       setLinkEnd(null);
@@ -652,7 +694,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       if (d.kind === "group") setMulti(new Set());
       if (d.pick === "box") {
         if (tool === "link" && canEdit && crewSel) toggleLink(crewSel, d.id);
-        else onPick(d.id);
+        else if (e.shiftKey && draw) { const r = `b:${d.id}`; setMulti((m) => { const n = new Set(m); if (n.has(r)) n.delete(r); else n.add(r); return n; }); }
+        else { setSelSt(null); onPick(d.id); }
       } else if (d.pick === "crew") onCrewPick?.(crewSel === d.id ? null : d.id);
       else if (d.pick === "pin") onRuleOpen?.(d.id);
       else if (d.pick === "page") setSelPage((v) => (v === d.id ? null : d.id));
@@ -716,7 +759,18 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
 
   // ── ✏️ ชั้นวาด: กล่อง · ลูกศร · ปากกา (ข้อมูลชุดเดียวกับกระดานวาดกลาง) ──
   const flowById = useMemo(() => new Map(lay.flow.nodes.map((n) => [n.id, n])), [lay.flow.nodes]);
-  const pickOnly = (k: "flow" | "edge" | "ink" | null, id: string | null = null) => { setSelFlow(k === "flow" ? id : null); setSelEdge(k === "edge" ? id : null); setSelInk(k === "ink" ? id : null); };
+  const pickOnly = (k: "flow" | "edge" | "ink" | null, id: string | null = null) => { setSelFlow(k === "flow" ? id : null); setSelEdge(k === "edge" ? id : null); setSelInk(k === "ink" ? id : null); setSelSt(null); };
+  // ── 🎞 เส้นสถานะ (เส้นกติกาจริง · เจ้าของเลือก 2026-12-16): กดได้ · ปรับแอนิเมชัน/ความเร็ว/สี · ลบ (ถามยืนยันที่ผู้เรียก) ──
+  const pickSt = (a: string, b: string, add: boolean) => {
+    if (add && draw) { const r = stRef(a, b); setMulti((m) => { const n = new Set(m); if (n.has(r)) n.delete(r); else n.add(r); return n; }); return; }
+    pickOnly(null); setMulti(new Set()); setSelLink(null); setSelSt(`${a}>${b}`);
+  };
+  const setStStyle = (keys: string[], p: WfEdgeStyle) => {
+    const est = { ...(lay.est ?? {}) };
+    for (const k of keys) { const next: WfEdgeStyle = { ...est[k], ...p }; for (const f of Object.keys(next) as (keyof WfEdgeStyle)[]) if (next[f] === undefined) delete next[f]; if (Object.keys(next).length) est[k] = next; else delete est[k]; }
+    commit({ ...lay, est });
+  };
+  const delSt = (k: string) => { const [a, b] = k.split(">"); if (a && b && onTransitionDelete) { setSelSt(null); onTransitionDelete(a, b); } };
   const setFlow = (flow: FlowScene) => commit({ ...lay, flow });
   const addFlow = (kind: FlowKind, data?: Partial<FlowSceneNode["data"]>, p?: WfPoint, edit = false) => {
     if (lay.flow.nodes.length >= WF_FLOW_MAX_NODES) { toast.error(t(`วางได้สูงสุด ${WF_FLOW_MAX_NODES} ชิ้นต่อแคนวาส`, `Up to ${WF_FLOW_MAX_NODES} items per canvas`)); return; }
@@ -750,8 +804,14 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const tickFlow = (id: string, item: string, done: boolean) => patchFlow(id, (n) => ({ ...n, data: { ...n.data, items: toggleTodo(n.data.items ?? [], item, done, "") } }));
   // ลูกศร: แตะต้นทาง แล้วแตะปลายทาง (กล่องสถานะ · โน้ต · การ์ดหน้า · ของในชั้นวาด)
   const kindOfRef = (ref: string): FlowKind | undefined => flowById.get(ref)?.type;
-  const connect = (a: string, b: string) => {
+  const connect = (a: string, b: string, ask = true) => {
     if (a === b) return;
+    // กล่องสถานะ → กล่องสถานะ (คนมีสิทธิ์): ถามก่อนว่าเป็นเส้นทางจริง หรือแค่ลูกศรวาด
+    const ea = wfEndOf(a), eb = wfEndOf(b);
+    if (ask && onTransitionAdd && ea.kind === "box" && eb.kind === "box") {
+      if (edges.some((x) => x.a === ea.key && x.b === eb.key && x.allowed)) { toast.info(t("2 ขั้นนี้มีเส้นทางจริงอยู่แล้ว", "These steps are already connected")); return; }
+      setAskLink({ a: ea.key, b: eb.key }); return;
+    }
     if (wfHasArrow(lay.flow.edges, a, b)) { toast.info(t("2 อย่างนี้มีลูกศรต่อกันอยู่แล้ว", "These two are already connected")); return; }
     if (lay.flow.edges.length >= WF_FLOW_MAX_EDGES) { toast.error(t("ลูกศรเต็มแล้ว", "Too many arrows")); return; }
     const label = autoEdgeLabel(kindOfRef(a), lay.flow.edges.filter((e) => e.source === a).map((e) => e.label), t);
@@ -879,7 +939,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const delMulti = () => {
     const ins = insideOfMulti(multi);
     const n = ins.flows.size + ins.notes.size + ins.pages.size + ins.ink.size;
-    if (!n) { toast.info(t("กล่องสถานะและคน ลบจากแคนวาสไม่ได้ — เลือกชิ้นที่วาดเอง", "Steps and people can't be deleted here — pick items you drew")); return; }
+    if (!n) { toast.info(t("ของจริงในระบบ (กล่องสถานะ · เส้นทางจริง) ลบทีละอัน — กดเลือกอันเดียวแล้วกด Delete", "Real system items (steps · real routes) are deleted one at a time — pick one, then press Delete")); return; }
     const pageRefs = new Set([...ins.pages].map((id) => wfPageRef(id)));
     commit({
       ...lay,
@@ -907,6 +967,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const edgeRuns = (e: FlowScene["edges"][number]) => {
     if (!fxOn) return false;
     if (e.anim) return e.anim === "on";
+    if (lay.edef?.draw) return lay.edef.draw === "on";
     // อัตโนมัติ (ข้อ 6): วิ่งเมื่อขั้นปลายทางมีงานอยู่
     const r = wfEndOf(e.target);
     return r.kind === "box" && (nodeByKey.get(r.key)?.count ?? 0) > 0;
@@ -933,6 +994,17 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       { key: "off", type: "radio", checked: cur === "off", label: t("ไม่วิ่ง", "Don't run"), onSelect: () => set("off") },
     ] };
   };
+  /** เมนูเส้นสถานะ (keys = "<จาก>><ไป>" · หลายเส้นได้) */
+  const stMenu = (keys: string[]): ContextMenuItem[] => {
+    const one = keys.length === 1 ? lay.est?.[keys[0]] : undefined;
+    return [
+      { key: "st-an", type: "submenu", icon: "i:sparkles", label: t("แอนิเมชันเส้น", "Line animation"), items: WF_EDGE_ANIMS.map((a): ContextMenuItem => ({ key: a, type: "radio", checked: one?.an === a, label: t(...ANIM_LABEL[a]), onSelect: () => setStStyle(keys, { an: a }) })) },
+      { key: "st-sp", type: "submenu", icon: "i:run", label: t("ความเร็ว", "Speed"), items: WF_EDGE_SPEEDS.map((v): ContextMenuItem => ({ key: String(v), type: "radio", checked: (one?.sp ?? 1) === v, label: t(...SPEED_LABEL[v]), onSelect: () => setStStyle(keys, { sp: v }) })) },
+      { key: "st-c", type: "submenu", icon: "i:palette", label: t("สีเส้น", "Line colour"), items: WF_EDGE_COLORS.map((c, i): ContextMenuItem => ({ key: c, type: "radio", checked: (one?.c ?? WF_EDGE_COLORS[0]) === c, label: [t("เทา", "Grey"), t("ม่วง", "Violet"), t("ฟ้า", "Blue"), t("เขียว", "Green"), t("ส้ม", "Amber"), t("แดง", "Red")][i], onSelect: () => setStStyle(keys, { c: i === 0 ? undefined : c }) })) },
+      { key: "st-reset", icon: "i:refresh", label: t("คืนแบบเดิม", "Reset look"), onSelect: () => setStStyle(keys, { an: undefined, sp: undefined, c: undefined }) },
+      ...(keys.length === 1 && onTransitionDelete ? [{ key: "st-del", icon: "i:trash", label: t("ลบเส้นทางจริงนี้…", "Delete this real route…"), hint: "Del", danger: true, onSelect: () => delSt(keys[0]) } as ContextMenuItem] : []),
+    ];
+  };
   const menuFor = (ref: string | null, w: WfPoint): ContextMenuItem[] => {
     if (!draw) return [];
     const paste: ContextMenuItem = { key: "paste", icon: "i:clipboard", label: t("วาง", "Paste"), hint: "Ctrl+V", onSelect: pasteFromClipboard };
@@ -951,9 +1023,11 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     // กลุ่มที่ลากคลุมไว้
     if (multi.size > 1 && multi.has(ref)) {
       const refs = [...multi], flows = refs.filter((r) => r.startsWith("f:")).map((r) => r.slice(2));
+      const stKeys = refs.filter((r) => r.startsWith("l:")).map((r) => r.slice(2));
       return [
         { type: "section", key: "s", label: t(`เลือกอยู่ ${refs.length} ชิ้น`, `${refs.length} selected`) },
-        fxMenu(refs),
+        ...(refs.some((r) => /^[bfnp]:/.test(r)) ? [fxMenu(refs)] : []),
+        ...(stKeys.length ? stMenu(stKeys).filter((x) => x.key !== "st-del") : []),
         ...(flows.length ? [colorMenu(undefined, (c) => setFlow({ ...lay.flow, nodes: lay.flow.nodes.map((n) => (flows.includes(n.id) ? { ...n, data: { ...n.data, color: c } } : n)) }))] : []),
         ...(flows.length ? [{ key: "copy", icon: "i:copy", label: t("คัดลอก", "Copy"), hint: "Ctrl+C", onSelect: copySel }] : []),
         { key: "clear", icon: "i:x", label: t("เลิกเลือก", "Clear selection"), hint: "Esc", onSelect: () => setMulti(new Set()) },
@@ -1000,6 +1074,11 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
         { key: "del", icon: "i:trash", label: t("ลบเส้นปากกา", "Delete pen line"), hint: "Del", danger: true, onSelect: () => delInk(id) },
       ];
     }
+    if (pre === "l") {
+      const [a, b] = id.split(">"); if (!a || !b) return [];
+      pickSt(a, b, false);
+      return [{ type: "section", key: "s", label: `${nodeByKey.get(a)?.label ?? a} → ${nodeByKey.get(b)?.label ?? b}` }, ...stMenu([id])];
+    }
     if (pre === "b") {
       const n = nodeByKey.get(id); if (!n) return [];
       return [
@@ -1008,6 +1087,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
         { key: "icon", icon: "i:sparkles", label: t("เปลี่ยนไอคอน…", "Change icon…"), onSelect: () => setIconFor(id) },
         { key: "arrow", icon: "i:arrows-horizontal", label: t("ลากลูกศรจากขั้นนี้", "Draw an arrow from this step"), onSelect: () => { setTool("arrow"); setArrowFrom(wfBoxRef(id)); } },
         ...(onRuleNew ? [{ key: "rule", icon: "i:bolt", label: t("อัตโนมัติ / แจ้งเตือน…", "Automation / alert…"), onSelect: () => onRuleNew(id) }] : []),
+        ...(onStatusAdd ? [{ key: "copy", icon: "i:copy", label: t("คัดลอกเป็นสถานะใหม่…", "Copy as a new step…"), onSelect: () => setNewSt(t(`${n.label} (สำเนา)`, `${n.label} (copy)`)) }] : []),
+        ...(onStatusDelete ? [{ key: "del", icon: "i:trash", label: t("ลบสถานะนี้…", "Delete this step…"), hint: "Del", danger: true, onSelect: () => onStatusDelete(id) } as ContextMenuItem] : []),
       ];
     }
     if (pre === "n") {
@@ -1102,6 +1183,18 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const selPageLine = selLink && (selLink.startsWith("pa:") || selLink.startsWith("pm:")) ? [...autoPaths, ...manualPaths].find((x) => x.id === selLink) ?? null : null;
 
   const selNode = nodes.find((n) => n.key === sel);
+  // แผงแก้ไขเปิดเองเมื่อเลือกของ (ปิดด้วย × = ซ่อนจนกว่าจะเลือกอย่างอื่น)
+  const selSig = multi.size ? `m:${[...multi].sort().join(",")}` : selSt ? `l:${selSt}` : selEdge ? `e:${selEdge}` : selFlow ? `f:${selFlow}` : selInk ? "" : sel ? `b:${sel}` : "";
+  const showPanel = draw && canEdit && (pop === "style" || (!!selSig && panelOff !== selSig && tool === "select" && !editFlow && !editEdge));
+  // ➕ เพิ่มสถานะ (ของจริง) — ตั้งชื่อแล้ววางกลางจอ
+  const submitNewSt = async () => {
+    const label = (newSt ?? "").trim();
+    if (!label || !onStatusAdd) return;
+    const c = centerWorld();
+    setNewSt(null);
+    const key = await onStatusAdd(label);
+    if (key) commit({ ...lay, pos: { ...lay.pos, [key]: { x: Math.round(c.x - WF_BOX.w / 2), y: Math.round(c.y - WF_BOX.h / 2) } } });
+  };
   const historyTools: BoardTool[] = [
     { key: "undo", icon: "i:arrow-back-up", label: t("ย้อนกลับ", "Undo"), hint: "Ctrl+Z", disabled: !past.current.length, onClick: undo },
     { key: "redo", icon: "i:arrow-forward-up", label: t("ทำซ้ำ", "Redo"), hint: "Ctrl+Shift+Z", disabled: !future.current.length, onClick: redo },
@@ -1115,7 +1208,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   ] };
   const showGroup: BoardToolGroup = { key: "show", label: t("แสดง", "Show"), tools: [
     ...(stage ? [{ key: "mode", stack: "show", icon: "i:clipboard-list", label: plan ? t("โหมดวางแผน (กดเพื่อดูงานสด)", "Planning mode (click for live work)") : t("โหมดดูงานสด (กดเพื่อวางแผน)", "Live mode (click to plan)"), hotkey: "M", active: plan, onClick: () => setMode(plan ? "live" : "plan") }] : []),
-    ...(!plan ? [{ key: "people", stack: "show", icon: "i:users", label: t("คนถืองาน", "Who holds work"), hotkey: "P", active: showPeople, onClick: () => setShowPeople((v) => !v) }] : []),
+    ...(!plan ? [{ key: "people", stack: "show", icon: "i:users", label: showPeople ? t("ซ่อนคนถืองาน", "Hide who holds work") : t("แสดงคนถืองาน (ตัวเต็ม)", "Show who holds work (full figure)"), hotkey: "P", active: showPeople, onClick: () => setShowPeople(!showPeople) }] : []),
     ...(rulePins ? [
       { key: "lay-alert", stack: "show", icon: "i:bell", label: layers.alert ? t("ซ่อนการ์ดแจ้งเตือน", "Hide alert cards") : t("แสดงการ์ดแจ้งเตือน", "Show alert cards"), active: layers.alert, onClick: () => setLayers({ ...layers, alert: !layers.alert }) },
       { key: "lay-auto", stack: "show", icon: "i:bolt", label: layers.auto ? t("ซ่อนการ์ดอัตโนมัติ", "Hide automation cards") : t("แสดงการ์ดอัตโนมัติ", "Show automation cards"), active: layers.auto, onClick: () => setLayers({ ...layers, auto: !layers.auto }) },
@@ -1130,33 +1223,36 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
 
   // ✏️ แบบแผนงาน (เจ้าของเลือก 2026-12-15 รอบ 2): คน/แสดงผล/ย้อน = แถบบน · เครื่องมือวาด = แถบซ้าย (กางคอลัมน์เพิ่มตามที่จำเป็น)
   const phone = fs.phone;
-  const add = (key: string, kind: FlowKind, hotkey?: string, edit = false): BoardTool => ({ key, stack: phone ? "add" : undefined, icon: FLOW_KIND_META[kind].icon, label: t(FLOW_KIND_META[kind].th, FLOW_KIND_META[kind].en), hotkey, onClick: () => addFlow(kind, undefined, undefined, edit) });
-  const arrowTool = (s: ArrowShape, icon: string, th: string, en: string, hotkey?: string): BoardTool => ({ key: `arrow-${s}`, stack: phone ? "arrow" : undefined, icon, label: t(`ลูกศร${th}`, `${en} arrow`), hotkey, active: tool === "arrow" && arrowShape === s,
+  const add = (key: string, kind: FlowKind, hotkey?: string, edit = false, stack = "shape"): BoardTool => ({ key, stack, icon: FLOW_KIND_META[kind].icon, label: t(FLOW_KIND_META[kind].th, FLOW_KIND_META[kind].en), hotkey, onClick: () => addFlow(kind, undefined, undefined, edit) });
+  const arrowTool = (s: ArrowShape, icon: string, th: string, en: string, hotkey?: string): BoardTool => ({ key: `arrow-${s}`, stack: "line", icon, label: t(`ลูกศร${th}`, `${en} arrow`), hotkey, active: tool === "arrow" && arrowShape === s,
     onClick: () => { if (tool === "arrow" && arrowShape === s) { setTool("select"); setArrowFrom(null); } else { setArrowShape(s); setTool("arrow"); setArrowFrom(null); pickOnly(null); } } });
-  const iconTool: BoardTool = { key: "icon", stack: phone ? "add" : undefined, icon: "i:sparkles", label: selNode ? t(`ไอคอน “${selNode.label}”`, `Icon for “${selNode.label}”`) : t("ไอคอน (เลือกกล่องสถานะก่อน)", "Icon (pick a step first)"), hotkey: "I", disabled: !selNode, onClick: () => selNode && setIconFor(selNode.key) };
+  const iconTool: BoardTool = { key: "icon", stack: "sys", icon: "i:sparkles", label: selNode ? t(`ไอคอน “${selNode.label}”`, `Icon for “${selNode.label}”`) : t("ไอคอน (เลือกกล่องสถานะก่อน)", "Icon (pick a step first)"), hotkey: "I", disabled: !selNode, onClick: () => selNode && setIconFor(selNode.key) };
   const groups: BoardToolGroup[] = draw ? [
     navGroup,
     ...(canEdit ? [
       { key: "insert", label: t("เพิ่ม", "Add"), tools: [
         add("step", "step", "B", true), add("text", "text", "T", true), add("start", "start", "S", true), add("question", "question", "Q", true),
-        add("storage", "storage", undefined, true), add("file", "file", undefined, true), add("folder", "folder", undefined, true),
-        { key: "page", stack: phone ? "add" : undefined, icon: "i:file-plus", label: t("หน้าใน ERP", "ERP page"), hotkey: "E", active: pagePick, onClick: () => setPagePick(true) },
-        { key: "note", stack: phone ? "add" : undefined, icon: "i:note", label: t("โน้ต", "Note"), hotkey: "N", onClick: addNote },
-        add("todo", "todo", undefined, true), add("bullet", "bullet", undefined, true),
+        add("storage", "storage", undefined, true, "sys"), add("file", "file", undefined, true, "sys"), add("folder", "folder", undefined, true, "sys"),
+        { key: "page", stack: "sys", icon: "i:file-plus", label: t("หน้าใน ERP", "ERP page"), hotkey: "E", active: pagePick, onClick: () => setPagePick(true) },
+        { key: "note", stack: "note", icon: "i:note", label: t("โน้ต", "Note"), hotkey: "N", onClick: addNote },
+        add("todo", "todo", undefined, true, "note"), add("bullet", "bullet", undefined, true, "note"),
         iconTool,
-        { key: "appicon", stack: phone ? "add" : undefined, icon: "i:apps", label: t("ไอคอนแอป", "App icon"), onClick: () => setAppFor("new") },
-        ...(onRuleNew ? [{ key: "auto", stack: phone ? "add" : undefined, icon: "i:bolt", label: sel ? t("อัตโนมัติ / แจ้งเตือน ของขั้นที่เลือก", "Automation / alert for the picked step") : t("อัตโนมัติ / แจ้งเตือน", "Automation / alert"), onClick: () => onRuleNew(sel ?? null) }] : []),
-        { key: "frame", stack: phone ? "add" : undefined, icon: "i:circle-dashed", label: t("กรอบโซน", "Zone"), hotkey: "G", onClick: addFrame },
-        { key: "shape", stack: phone ? "add" : undefined, icon: "i:category", label: t("รูปทรง", "Shapes"), active: pop === "shape", onClick: () => setPop(pop === "shape" ? null : "shape") },
+        { key: "appicon", stack: "sys", icon: "i:apps", label: t("ไอคอนแอป", "App icon"), onClick: () => setAppFor("new") },
+        ...(onRuleNew ? [{ key: "auto", stack: undefined, icon: "i:bolt", label: sel ? t("อัตโนมัติ / แจ้งเตือน ของขั้นที่เลือก", "Automation / alert for the picked step") : t("อัตโนมัติ / แจ้งเตือน", "Automation / alert"), onClick: () => onRuleNew(sel ?? null) }] : []),
+        { key: "frame", stack: "note", icon: "i:circle-dashed", label: t("กรอบโซน", "Zone"), hotkey: "G", onClick: addFrame },
+        { key: "shape", stack: "shape", icon: "i:category", label: t("รูปทรง", "Shapes"), active: pop === "shape", onClick: () => setPop(pop === "shape" ? null : "shape") },
       ] },
       { key: "lines", label: t("เส้น", "Lines"), tools: [
         arrowTool("straight", "i:arrows-horizontal", "ตรง", "Straight", "R"), arrowTool("curve", "i:vector-bezier", "โค้ง", "Curved"), arrowTool("step", "i:corner-down-right", "หักมุม", "Elbow"),
-        { key: "pen", icon: "i:brush", label: t("ปากกาวาดเส้นอิสระ", "Freehand pen"), hotkey: "D", active: tool === "pen", onClick: () => { if (tool === "pen") { setTool("select"); setPop(null); } else { setTool("pen"); setPop("pen"); pickOnly(null); } } },
+        { key: "pen", stack: "line", icon: "i:brush", label: t("ปากกาวาดเส้นอิสระ", "Freehand pen"), hotkey: "D", active: tool === "pen", onClick: () => { if (tool === "pen") { setTool("select"); setPop(null); } else { setTool("pen"); setPop("pen"); pickOnly(null); } } },
       ] },
       { key: "format", label: t("จัด", "Format"), tools: [
-        { key: "style", icon: "i:palette", label: t("สไตล์ (สี · แอนิเมชัน ของที่เลือก)", "Style (colour · animation of selection)"), active: pop === "style", onClick: () => setPop(pop === "style" ? null : "style") },
-        { key: "paste", icon: "i:clipboard", label: t("วาง", "Paste"), hint: "Ctrl+V", onClick: pasteFromClipboard },
+        { key: "style", stack: "fmt", icon: "i:palette", label: t("สไตล์ (สี · แอนิเมชัน ของที่เลือก)", "Style (colour · animation of selection)"), active: pop === "style", onClick: () => setPop(pop === "style" ? null : "style") },
+        { key: "paste", stack: "fmt", icon: "i:clipboard", label: t("วาง", "Paste"), hint: "Ctrl+V", onClick: pasteFromClipboard },
       ] },
+      ...(onStatusAdd ? [{ key: "status", label: t("สถานะ", "Steps"), tools: [
+        { key: "status-add", icon: "i:square-plus", label: t("เพิ่มสถานะงาน (กล่องจริงในระบบ)", "Add a work step (real step in the system)"), hotkey: "K", active: newSt !== null, onClick: () => setNewSt(newSt === null ? "" : null) },
+      ] }] : []),
     ] : []),
   ] : [
     navGroup,
@@ -1270,17 +1366,29 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
         <marker id="wf-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#10b981" /></marker>
       </defs>
       {paths.map(({ e, d, lx, ly }, i) => {
-        const lit = sel === e.a || sel === e.b;
-        const sw = e.n && !plan ? 1.6 + (e.n / maxN) * 3 : 1.4;
+        const k = `${e.a}>${e.b}`, on = selSt === k || inMulti(stRef(e.a, e.b));
+        const lit = on || sel === e.a || sel === e.b;
+        const sw = (e.n && !plan ? 1.6 + (e.n / maxN) * 3 : 1.4) + (on ? 1 : 0);
         const id = `wf-p-${i}`;
+        // หน้าตาที่ตั้งเอง (รายเส้น / ค่าเริ่มต้นของเส้นสถานะ) เล่นทุกโหมด · ไม่ตั้ง = แบบเดิม (วิ่งเมื่อมีงานย้าย)
+        const custom = !!(lay.est?.[k] ?? lay.edef?.sys), st = wfEdgeStyleOf(lay, e.a, e.b);
+        const run = custom ? fxOn && st.an !== "none" : animOn && e.n > 0;
+        const base = st.c ?? (e.n ? "#94a3b8" : "#cbd5e1"), stroke = on ? "#7c3aed" : lit ? "#7c3aed" : base;
+        const dur = (custom ? 2.4 : 3.6 - (e.n / maxN) * 2) / st.sp;
         return (
-          <g key={`${e.a}>${e.b}`} opacity={e.allowed ? 1 : 0.7}>
-            <path id={id} d={d} fill="none" stroke={lit ? "#7c3aed" : e.n ? "#94a3b8" : "#cbd5e1"} strokeWidth={sw} strokeDasharray={e.n ? undefined : "4 4"} markerEnd={lit ? "url(#wf-ar2)" : "url(#wf-ar)"} className={animOn && e.n ? "wf-flow" : undefined} />
-            {animOn && e.n > 0 && Array.from({ length: Math.min(3, 1 + Math.floor((e.n / maxN) * 3)) }).map((_, j, arr) => (
-              <circle key={j} r={3.5} fill={lit ? "#7c3aed" : "#8b5cf6"} opacity={0.85}>
-                <animateMotion dur={`${(3.6 - (e.n / maxN) * 2).toFixed(2)}s`} begin={`${(j * (3.6 - (e.n / maxN) * 2)) / arr.length}s`} repeatCount="indefinite"><mpath href={`#${id}`} /></animateMotion>
+          <g key={k} opacity={e.allowed ? 1 : 0.7}>
+            <path id={id} d={d} fill="none" stroke={stroke} strokeWidth={sw} strokeDasharray={run && st.an === "dash" ? undefined : e.n || custom ? undefined : "4 4"} markerEnd={lit ? "url(#wf-ar2)" : "url(#wf-ar)"}
+              className={run && (st.an === "dash" || (!custom && e.n)) ? "wf-flow" : undefined} style={run && st.an === "dash" ? { animationDuration: `${(1.3 / st.sp).toFixed(2)}s` } : undefined} />
+            {run && st.an === "dots" && Array.from({ length: custom ? 2 : Math.min(3, 1 + Math.floor((e.n / maxN) * 3)) }).map((_, j, arr) => (
+              <circle key={j} r={3.5} fill={lit ? "#7c3aed" : st.c ?? "#8b5cf6"} opacity={0.85}>
+                <animateMotion dur={`${dur.toFixed(2)}s`} begin={`${((j * dur) / arr.length).toFixed(2)}s`} repeatCount="indefinite"><mpath href={`#${id}`} /></animateMotion>
               </circle>
             ))}
+            {/* จุดกดเส้น (กว้างกว่าเส้นจริง) — กด = เลือก · Shift+กด = เลือกหลายเส้น · คลิกขวา = เมนู */}
+            {draw && canEdit && <path d={d} fill="none" stroke="transparent" strokeWidth={16} data-wf-ref={stRef(e.a, e.b)} style={{ pointerEvents: "stroke", cursor: "pointer" }}
+              onPointerDown={(ev) => { if (ev.button !== 0 || tool !== "select" || space) return; ev.stopPropagation(); pickSt(e.a, e.b, ev.shiftKey); }}>
+              <title>{t(`${nodeByKey.get(e.a)?.label ?? e.a} → ${nodeByKey.get(e.b)?.label ?? e.b} · กดเพื่อแก้`, `${nodeByKey.get(e.a)?.label ?? e.a} → ${nodeByKey.get(e.b)?.label ?? e.b} · click to edit`)}</title>
+            </path>}
             {e.n > 0 && !plan && (<>
               <rect x={lx - 14} y={ly - 10} width={28} height={20} rx={10} fill="white" stroke={lit ? "#c4b5fd" : "#e2e8f0"} />
               <text x={lx} y={ly + 4} textAnchor="middle" fontSize={11} fill={lit ? "#5b21b6" : "#475569"} fontWeight={600}>{e.n}</text>
@@ -1365,6 +1473,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
           </g>
         );
       })}
+      {linkEnd && drag?.kind === "sline" && allPos[drag.id] && (() => { const a = center(drag.id); return <path d={`M${a.x} ${a.y} L${linkEnd.x} ${linkEnd.y}`} stroke="#10b981" strokeWidth={2.2} strokeDasharray="6 4" fill="none" />; })()}
       {linkEnd && drag?.kind === "link" && crewById.get(drag.id) && (() => { const a = crewAnchor(crewById.get(drag.id)!); return <path d={`M${a.x} ${a.y} L${linkEnd.x} ${linkEnd.y}`} stroke="#f97316" strokeWidth={2} strokeDasharray="6 4" fill="none" />; })()}
     </svg>
 
@@ -1436,13 +1545,14 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       return (
         <div key={n.key} className={`absolute transition-opacity ${dim ? "opacity-35" : ""}`} style={{ left: p.x, top: p.y, width: WF_BOX.w, height: WF_BOX.h }}>
           {ppl.length > 0 && (
-            <div className="absolute -top-9 right-1 flex flex-row-reverse items-end" onPointerDown={(e) => e.stopPropagation()}>
-              {ppl.length > 5 && <span className="ml-0.5 mb-1 rounded-full bg-slate-700 px-1.5 text-[10px] text-white">+{ppl.length - 5}</span>}
-              {ppl.slice(0, 5).map((pp, i) => (
+            <div className="absolute bottom-full right-0 mb-0.5 flex flex-row-reverse items-end" onPointerDown={(e) => e.stopPropagation()}>
+              {ppl.length > 4 && <span className="ml-0.5 mb-1 rounded-full bg-slate-700 px-1.5 text-[10px] text-white">+{ppl.length - 4}</span>}
+              {/* ตัวเต็ม (เจ้าของสั่ง 2026-12-16 · ไม่ใช้หัวกลม) — ย่อให้พอดีหัวกล่อง */}
+              {ppl.slice(0, 4).map((pp, i) => (
                 <button key={pp.id} type="button" title={t(`${pp.name} · ${pp.n} ${unit[0]}`, `${pp.name} · ${pp.n} ${unit[1]}`)} onClick={() => onPersonPick?.(pp)}
-                  className={`group relative -ml-2 ${animOn ? "wf-bob" : ""}`} style={{ animationDelay: `${i * 0.35}s` }}>
-                  <PersonAvatar p={{ id: pp.id, name: pp.name, photo: pp.photo, chibi: pp.chibi }} size={34} busy={pp.n} />
-                  <span className="absolute -right-1 -top-1 min-w-[16px] rounded-full bg-violet-600 px-1 text-[9.5px] font-semibold leading-4 text-white">{pp.n}</span>
+                  className={`group relative -ml-1 h-[52px] w-[38px] ${animOn ? "wf-bob" : ""}`} style={{ animationDelay: `${i * 0.35}s` }}>
+                  <span className="absolute bottom-0 left-1/2 origin-bottom" style={{ transform: "translateX(-50%) scale(0.66)" }}><PersonFigure p={{ id: pp.id, name: pp.name, photo: pp.photo, chibi: pp.chibi }} busy={0} /></span>
+                  <span className="absolute -right-1 top-0 min-w-[16px] rounded-full bg-violet-600 px-1 text-[9.5px] font-semibold leading-4 text-white">{pp.n}</span>
                 </button>
               ))}
             </div>
@@ -1460,6 +1570,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
               <span className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700"><Icon value={icon} size={15} /><span className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-1 ring-white ${n.dot}`} aria-hidden /></span>
               <span className={`truncate text-[12px] ${on ? "font-medium text-violet-900" : "text-slate-600"}`}>{n.label}</span>
               {n.off && <span className="shrink-0 text-[10px] text-slate-400">{t("(ปิดใช้)", "(off)")}</span>}
+              {draw && <span className="ml-auto shrink-0 text-slate-300" title={t("ของจริงในระบบ — ลบ/แก้แล้วกระทบงานจริง", "Real system step — changes affect real work")}><Icon value="i:lock" size={11} /></span>}
             </div>
             {plan ? (<>
               <div className={`mt-1.5 truncate text-[12.5px] leading-tight ${owners.length ? "font-medium text-orange-800" : "text-amber-600"}`} title={owners.map((o) => o.name).join(", ")}>
@@ -1472,7 +1583,30 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
                 ? <div className={`mt-0.5 truncate text-[10.5px] ${n.bad ? "text-rose-600" : "text-slate-400"}`} title={n.note}>{n.note || "-"}</div>
                 : <div className={`mt-0.5 truncate text-[10.5px] ${n.overdue ? "text-rose-600" : "text-transparent"}`}>{n.overdue ? t(`เกินกำหนด ${n.overdue}`, `${n.overdue} overdue`) : "-"}</div>}
             </>)}
+            {draw && stage && (() => {
+              // ✅ ตั้งค่าครบหรือยัง (ข้อเสนอ 2): แจ้งเตือน · อัตโนมัติ · คนรับผิดชอบ — ส้ม = ยังไม่มี กดเพื่อเพิ่ม
+              const nA = (rulePins ?? []).filter((r) => r.kind === "alert" && r.boxes.includes(n.key)).length;
+              const nC = (rulePins ?? []).filter((r) => r.kind === "auto" && r.boxes.includes(n.key)).length;
+              const chip = (ok: boolean, icon: string, tip: string, go?: () => void) => (
+                <button key={icon} type="button" title={tip} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); go?.(); }}
+                  className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-full ring-1 ${ok ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-amber-50 text-amber-700 ring-amber-300"}`}>
+                  <Icon value={icon} size={10} />
+                </button>
+              );
+              return (
+                <div className="absolute bottom-1 right-1 flex gap-0.5">
+                  {rulePins && chip(nA > 0, "i:bell", nA ? t(`แจ้งเตือน ${nA} กฎ`, `${nA} alert rules`) : t("ยังไม่มีแจ้งเตือน — กดเพื่อเพิ่ม", "No alerts yet — click to add"), onRuleNew && canEdit ? () => onRuleNew(n.key) : undefined)}
+                  {rulePins && chip(nC > 0, "i:bolt", nC ? t(`อัตโนมัติ ${nC} กฎ`, `${nC} automations`) : t("ยังไม่มีอัตโนมัติ — กดเพื่อเพิ่ม", "No automation yet — click to add"), onRuleNew && canEdit ? () => onRuleNew(n.key) : undefined)}
+                  {chip(owners.length > 0, "i:user-check", owners.length ? t(`คนรับผิดชอบ: ${owners.map((o) => o.name).join(", ")}`, `Owner: ${owners.map((o) => o.name).join(", ")}`) : t("ยังไม่มีคนรับผิดชอบ — กดเพิ่มคน แล้วลากจุดส้มมาที่กล่อง", "No owner yet — add a person, then drag their orange dot here"), canEdit ? () => { setAdding(true); } : undefined)}
+                </div>
+              );
+            })()}
           </div>
+          {on && draw && canEdit && tool === "select" && ([["left-full top-1/2 -translate-y-1/2 ml-1", "r"], ["right-full top-1/2 -translate-y-1/2 mr-1", "l"], ["bottom-full left-1/2 -translate-x-1/2 mb-1", "t"], ["top-full left-1/2 -translate-x-1/2 mt-1", "b"]] as const).map(([pos, k]) => (
+            <span key={k} role="button" aria-label={t("ลากไปกล่องอื่นเพื่อเชื่อมเส้น", "Drag to another box to connect")} title={t("ลากไปกล่องอื่นเพื่อเชื่อมเส้น", "Drag to another box to connect")}
+              onPointerDown={(e) => down(e, "sline", n.key)}
+              className={`absolute z-10 h-3.5 w-3.5 cursor-crosshair rounded-full border-2 border-white bg-emerald-500 shadow ${pos}`} />
+          ))}
           {cards.length > 0 && (
             <div className="absolute left-0 top-full mt-3.5 w-full space-y-1" onPointerDown={(e) => e.stopPropagation()}>
               {cards.slice(0, 2).map((c) => (
@@ -1684,7 +1818,16 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
         {worldInner}
       </div>
       <style>{`@keyframes wfDash{to{stroke-dashoffset:-20}}@keyframes wfBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}.wf-flow{stroke-dasharray:7 6;animation:wfDash 1.3s linear infinite}.wf-bob{animation:wfBob 2.4s ease-in-out infinite}`}</style>
-      <BoardToolbox prefKey={draw ? `${prefKey}_draw` : prefKey} groups={groups} wrap={draw} defaultFold />
+      <BoardToolbox prefKey={draw ? `${prefKey}_draw` : prefKey} groups={groups} wrap={draw} defaultFold size={draw ? "lg" : "md"}
+        extraShortcuts={draw ? [
+          { keys: "Delete", label: t("ลบของที่เลือก (กล่องสถานะ/เส้นทางจริง = ถามยืนยันก่อน)", "Delete selection (steps / real routes ask first)") },
+          { keys: "Ctrl+C / Ctrl+V", label: t("คัดลอก / วาง (กล่องสถานะ = เพิ่มสถานะใหม่จากกล่องนั้น)", "Copy / paste (a step = add a new step from it)") },
+          { keys: "Ctrl+D", label: t("ทำซ้ำชิ้นที่วาด", "Duplicate a drawn item") },
+          { keys: "Ctrl+Z / Ctrl+Shift+Z", label: t("ย้อนกลับ / ทำซ้ำ", "Undo / redo") },
+          { keys: "Ctrl+A", label: t("เลือกทั้งหมด", "Select all") },
+          { keys: "Shift+คลิก", label: t("เลือกหลายชิ้น (กล่อง · เส้น) แล้วปรับแอนิเมชันพร้อมกัน", "Pick several (steps · lines) and set animation together") },
+          { keys: "Esc", label: t("เลิกเลือก", "Clear selection") },
+        ] : []} />
       <div className="absolute right-2 top-2 z-20 flex items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
         {stage && <span className={`rounded-full px-2 py-0.5 text-[11px] shadow-sm ${plan ? "bg-orange-100 text-orange-800" : "bg-white/90 text-slate-500"}`}>{plan ? t("โหมดวางแผน", "Planning mode") : t("ดูงานสด", "Live")}</span>}
         {tool === "arrow" && <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[11px] text-white shadow-sm">{arrowFrom ? t("แตะปลายทาง", "Tap where it goes") : t("แตะต้นทาง แล้วแตะปลายทาง", "Tap the start, then the end")}</span>}
@@ -1695,17 +1838,48 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
         <span className="rounded-full bg-white/90 px-2 py-0.5 text-[11px] tabular-nums text-slate-500 shadow-sm">{Math.round(view.s * 100)}%</span>
       </div>
       {draw && pop === "shape" && canEdit && (
-        <div className="absolute left-14 top-2 z-30"><ShapePalette t={t} onPick={(k) => addFlow("shape", { shape: k }, undefined, true)} /></div>
+        <div className="absolute left-[4.5rem] top-2 z-30"><ShapePalette t={t} onPick={(k) => addFlow("shape", { shape: k }, undefined, true)} /></div>
       )}
       {draw && pop === "pen" && tool === "pen" && (
-        <div className="absolute left-14 top-2 z-30 flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1.5 shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="absolute left-[4.5rem] top-2 z-30 flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1.5 shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
           <span className="text-[12px] text-slate-600">{t("สีปากกา", "Pen colour")}</span>
           {WF_INK_COLORS.map((c) => <button key={c} type="button" aria-label={c} onClick={() => setPenColor(c)} className={`h-5 w-5 rounded-full ${penColor === c ? "ring-2 ring-violet-400 ring-offset-1" : ""}`} style={{ background: c }} />)}
         </div>
       )}
-      {draw && pop === "style" && canEdit && (() => {
-        // แผงสไตล์ = ทางปกติ (ไม่ต้องคลิกขวา): สี · แอนิเมชัน · แบบเส้น · ลบ ของที่เลือก
-        const refs = multi.size ? [...multi] : selFlow ? [`f:${selFlow}`] : sel ? [`b:${sel}`] : [];
+      {askLink && (
+        <div className="absolute left-1/2 top-12 z-40 w-[min(22rem,calc(100%-1rem))] -translate-x-1/2 space-y-2 rounded-xl border border-violet-200 bg-white p-3 shadow-xl" onPointerDown={(e) => e.stopPropagation()} role="dialog">
+          <div className="text-[13px] font-medium text-slate-800">{t(`เชื่อม “${nodeByKey.get(askLink.a)?.label}” → “${nodeByKey.get(askLink.b)?.label}” เป็นแบบไหน?`, `Connect “${nodeByKey.get(askLink.a)?.label}” → “${nodeByKey.get(askLink.b)?.label}” as…`)}</div>
+          <button type="button" onClick={() => { const v = askLink; setAskLink(null); onTransitionAdd?.(v.a, v.b); }} className="flex w-full items-start gap-2 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-2 text-left hover:bg-violet-100">
+            <Icon value="i:lock" size={14} className="mt-0.5 text-violet-700" />
+            <span><span className="block text-[12.5px] font-medium text-violet-900">{t("เส้นทางจริง", "Real route")}</span><span className="block text-[11.5px] text-violet-700">{t("งานเปลี่ยนสถานะจากกล่องแรกไปกล่องที่สองได้จริง", "Work can really move from the first step to the second")}</span></span>
+          </button>
+          <button type="button" onClick={() => { const v = askLink; setAskLink(null); connect(wfBoxRef(v.a), wfBoxRef(v.b), false); }} className="flex w-full items-start gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-left hover:bg-slate-50">
+            <Icon value="i:arrows-horizontal" size={14} className="mt-0.5 text-slate-600" />
+            <span><span className="block text-[12.5px] font-medium text-slate-800">{t("ลูกศรวาดเฉย ๆ", "Just a drawn arrow")}</span><span className="block text-[11.5px] text-slate-500">{t("แค่ภาพบนแคนวาส ไม่เปลี่ยนกติกางาน", "Only a picture — work rules stay the same")}</span></span>
+          </button>
+          <button type="button" onClick={() => setAskLink(null)} className="w-full text-center text-[12px] text-slate-500 hover:text-slate-700">{t("ยกเลิก", "Cancel")}</button>
+        </div>
+      )}
+      {newSt !== null && onStatusAdd && (
+        <form className="absolute left-1/2 top-12 z-40 w-[min(20rem,calc(100%-1rem))] -translate-x-1/2 space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xl" onPointerDown={(e) => e.stopPropagation()}
+          onSubmit={(e) => { e.preventDefault(); void submitNewSt(); }}>
+          <div className="flex items-center gap-1.5 text-[13px] font-medium text-slate-800"><Icon value="i:square-plus" size={14} />{t("เพิ่มสถานะงานใหม่", "Add a new work step")}</div>
+          <input autoFocus value={newSt} onChange={(e) => setNewSt(e.target.value)} maxLength={60} placeholder={t("เช่น รอแก้ปก", "e.g. Waiting for cover fix")}
+            className="h-9 w-full rounded-lg border border-slate-200 px-2.5 text-[13px] outline-none focus:ring-2 focus:ring-violet-300" />
+          <div className="text-[11.5px] text-slate-500">{t("เพิ่มลงระบบงานจริง (ตั้งชื่ออังกฤษ/สี/ลำดับต่อได้ที่ตั้งค่าสถานะ) · เพิ่มแล้วลากจุดเขียวต่อเส้นทาง", "Adds a real step (set English name/colour/order in step settings) · then drag a green dot to connect it")}</div>
+          <div className="flex justify-end gap-1.5">
+            <button type="button" onClick={() => setNewSt(null)} className="h-8 rounded-lg border border-slate-200 px-3 text-[12.5px] text-slate-600 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+            <button type="submit" disabled={!newSt.trim()} className="h-8 rounded-lg bg-violet-600 px-3 text-[12.5px] text-white hover:bg-violet-700 disabled:opacity-40">{t("เพิ่มสถานะ", "Add step")}</button>
+          </div>
+        </form>
+      )}
+      {showPanel && (() => {
+        // แผงแก้ไขของที่เลือก (เปิดเองเมื่อเลือก · เจ้าของเลือก 2026-12-16): สี · แอนิเมชัน · แบบเส้น · ลบ — คลิกขวาได้เหมือนเดิม
+        const refs = multi.size ? [...multi] : selSt ? [stRef(...(selSt.split(">") as [string, string]))] : selFlow ? [`f:${selFlow}`] : sel && !selEdge && !selInk ? [`b:${sel}`] : [];
+        const stKeys = refs.filter((r) => r.startsWith("l:")).map((r) => r.slice(2));
+        const stOne = stKeys.length === 1 && !multi.size ? stKeys[0] : null;
+        const stCur = stKeys.length ? wfEdgeStyleOf(lay, ...(stKeys[0].split(">") as [string, string])) : null;
+        const boxOne = !multi.size && !selSt && !selFlow && !selEdge && !selInk && sel ? nodeByKey.get(sel) ?? null : null;
         const flows = refs.filter((r) => r.startsWith("f:")).map((r) => r.slice(2));
         const fxRefs = refs.filter((r) => /^[bfnp]:/.test(r));
         const curFx = fxRefs.length === 1 ? lay.fx[fxRefs[0]] : undefined;
@@ -1713,8 +1887,46 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
         const chip = (on: boolean) => `rounded-lg border px-2 py-1 text-[12px] ${on ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 hover:bg-slate-50"}`;
         const setEAnim = (v: "on" | "off" | null) => e && setFlow({ ...lay.flow, edges: lay.flow.edges.map((x) => { if (x.id !== e.id) return x; const { anim: _a, ...rest } = x; void _a; return v ? { ...rest, anim: v } : rest; }) });
         return (
-          <div data-wf-scroll className="absolute left-14 top-2 z-30 w-72 space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg" onPointerDown={(ev) => ev.stopPropagation()}>
-            <div className="flex items-center text-[12.5px] font-medium text-slate-700">{t("สไตล์", "Style")}{refs.length > 1 ? <span className="ml-1 font-normal text-slate-500">{t(`(${refs.length} ชิ้น)`, `(${refs.length} items)`)}</span> : null}<button type="button" onClick={() => setPop(null)} className="ml-auto p-0.5 text-slate-400" aria-label={t("ปิด", "Close")}><Icon value="i:x" size={12} /></button></div>
+          <div data-wf-scroll className={`absolute z-30 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg ${phone ? "inset-x-2 bottom-[4.5rem] max-h-[45%]" : "left-[4.5rem] top-2 max-h-[calc(100%-1rem)] w-72"}`} onPointerDown={(ev) => ev.stopPropagation()}>
+            <div className="flex items-center text-[12.5px] font-medium text-slate-700">{stOne ? t("เส้นทางจริง", "Real route") : boxOne ? t("กล่องสถานะ", "Work step") : t("แก้ไขที่เลือก", "Edit selection")}{refs.length > 1 ? <span className="ml-1 font-normal text-slate-500">{t(`(${refs.length} ชิ้น)`, `(${refs.length} items)`)}</span> : null}<button type="button" onClick={() => { setPop(null); setPanelOff(selSig); }} className="ml-auto p-0.5 text-slate-400" aria-label={t("ปิด", "Close")}><Icon value="i:x" size={12} /></button></div>
+            {(stOne || boxOne) && (
+              <div className="flex items-start gap-1.5 rounded-lg bg-violet-50 px-2 py-1.5 text-[11.5px] text-violet-900">
+                <Icon value="i:lock" size={12} className="mt-0.5 shrink-0" />
+                <span className="min-w-0">
+                  <span className="font-medium">{stOne ? `${nodeByKey.get(stOne.split(">")[0])?.label ?? ""} → ${nodeByKey.get(stOne.split(">")[1])?.label ?? ""}` : boxOne!.label}</span>
+                  <span className="block text-violet-700">{stOne ? t("ของจริงในระบบ: งานเปลี่ยนสถานะตามเส้นนี้ได้ · ปรับหน้าตาได้อิสระ", "Real rule: work can move along this line · the look is free to change") : t(`ของจริงในระบบ · มีงานอยู่ ${fmt(boxOne!.count)} ${unit[0]}`, `Real step · ${fmt(boxOne!.count)} ${unit[1]} here`)}</span>
+                </span>
+              </div>
+            )}
+            {stKeys.length > 0 && stCur && (<>
+              <div>
+                <div className="mb-1 text-[11px] text-slate-500">{t("แอนิเมชันเส้น", "Line animation")}{!fxOn ? t(" (ปิดภาพเคลื่อนไหวอยู่)", " (motion is off)") : ""}</div>
+                <div className="flex flex-wrap gap-1">{WF_EDGE_ANIMS.map((a) => <button key={a} type="button" onClick={() => setStStyle(stKeys, { an: a })} className={chip(stCur.an === a)}>{t(...ANIM_LABEL[a])}</button>)}</div>
+              </div>
+              <div>
+                <div className="mb-1 text-[11px] text-slate-500">{t("ความเร็ว", "Speed")}</div>
+                <div className="flex flex-wrap gap-1">{WF_EDGE_SPEEDS.map((v) => <button key={v} type="button" onClick={() => setStStyle(stKeys, { sp: v })} className={chip(stCur.sp === v)}>{t(...SPEED_LABEL[v])}</button>)}</div>
+              </div>
+              <div>
+                <div className="mb-1 text-[11px] text-slate-500">{t("สีเส้น", "Line colour")}</div>
+                <div className="flex flex-wrap gap-1.5">{WF_EDGE_COLORS.map((c, i) => <button key={c} type="button" aria-label={c} onClick={() => setStStyle(stKeys, { c: i === 0 ? undefined : c })} className={`h-6 w-6 rounded-full ${(stCur.c ?? WF_EDGE_COLORS[0]) === c ? "ring-2 ring-violet-400 ring-offset-1" : ""}`} style={{ background: c }} />)}</div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <button type="button" onClick={() => setStStyle(stKeys, { an: undefined, sp: undefined, c: undefined })} className={chip(false)}><Icon value="i:refresh" size={12} /> {t("คืนแบบเดิม", "Reset")}</button>
+                <button type="button" title={t("เส้นสถานะที่ยังไม่ได้ตั้งเอง จะใช้หน้าตานี้", "Status lines you haven't styled will use this look")}
+                  onClick={() => { commit({ ...lay, edef: { ...lay.edef, sys: { an: stCur.an, sp: stCur.sp, ...(stCur.c ? { c: stCur.c } : {}) } } }); toast.undo(t("ตั้งเป็นค่าเริ่มต้นของเส้นสถานะแล้ว", "Set as the default for status lines"), () => undo()); }} className={chip(false)}>{t("ใช้เป็นค่าเริ่มต้นทุกเส้น", "Use as default")}</button>
+                {stOne && onTransitionDelete && <button type="button" onClick={() => delSt(stOne)} className="ml-auto rounded-lg border border-rose-200 px-2 py-1 text-[12px] text-rose-700 hover:bg-rose-50"><Icon value="i:trash" size={12} /> {t("ลบเส้นทาง…", "Delete route…")}</button>}
+              </div>
+              {stOne && !onTransitionDelete && <div className="text-[11px] text-slate-400">{t("ลบเส้นทางจริงได้เฉพาะคนที่มีสิทธิ์ตั้งค่าสถานะงาน", "Only people who can set up work steps can delete real routes")}</div>}
+            </>)}
+            {boxOne && (
+              <div className="flex flex-wrap gap-1">
+                <span className="w-full text-[11px] text-slate-500">{t("ลากจุดเขียวรอบกล่องไปกล่องอื่น = เชื่อมเส้น", "Drag a green dot around the box to another box = connect")}</span>
+                {onRuleNew && <button type="button" onClick={() => onRuleNew(boxOne.key)} className={chip(false)}><Icon value="i:bell" size={12} /> {t("แจ้งเตือน/อัตโนมัติ", "Alert/automation")}</button>}
+                {onStatusAdd && <button type="button" onClick={() => setNewSt(t(`${boxOne.label} (สำเนา)`, `${boxOne.label} (copy)`))} className={chip(false)}><Icon value="i:copy" size={12} /> {t("คัดลอกเป็นสถานะใหม่", "Copy as new step")}</button>}
+                {onStatusDelete && <button type="button" onClick={() => onStatusDelete(boxOne.key)} className="ml-auto rounded-lg border border-rose-200 px-2 py-1 text-[12px] text-rose-700 hover:bg-rose-50" aria-label={t("ลบสถานะ", "Delete step")}><Icon value="i:trash" size={12} /></button>}
+              </div>
+            )}
             {flows.length > 0 && (
               <div className="flex flex-wrap gap-1.5">{FLOW_COLORS.map((c) => <button key={c} type="button" onClick={() => setFlow({ ...lay.flow, nodes: lay.flow.nodes.map((n) => (flows.includes(n.id) ? { ...n, data: { ...n.data, color: c } } : n)) })} className="rounded-lg border px-1.5 py-1 text-[11.5px]" style={{ borderColor: FLOW_PALETTE[c].stroke, background: FLOW_PALETTE[c].fill, color: FLOW_PALETTE[c].text }}>{t(FLOW_PALETTE[c].th, FLOW_PALETTE[c].en)}</button>)}</div>
             )}
@@ -1735,6 +1947,9 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
                   <button type="button" onClick={() => setEAnim(null)} className={chip(!e.anim)}>{t("อัตโนมัติ", "Auto")}</button>
                   <button type="button" onClick={() => setEAnim("on")} className={chip(e.anim === "on")}>{t("วิ่งตลอด", "Always")}</button>
                   <button type="button" onClick={() => setEAnim("off")} className={chip(e.anim === "off")}>{t("ไม่วิ่ง", "Off")}</button>
+                  <button type="button" title={t("ลูกศรที่ยังไม่ได้ตั้งเอง จะใช้แบบนี้", "Arrows you haven't set will use this")}
+                    onClick={() => { const { draw: _d, ...rest } = lay.edef ?? {}; void _d; commit({ ...lay, edef: e.anim ? { ...rest, draw: e.anim } : rest }); toast.undo(t("ตั้งเป็นค่าเริ่มต้นของลูกศรแล้ว", "Set as the default for arrows"), () => undo()); }}
+                    className={chip(false)}>{t("ใช้เป็นค่าเริ่มต้น", "Use as default")}</button>
                 </div>
               </div>
               <div className="flex gap-1">
@@ -1751,7 +1966,7 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
               </div>
             )}
             {multi.size > 0 && <button type="button" onClick={delMulti} className="w-full rounded-lg border border-rose-200 px-2 py-1 text-[12px] text-rose-700 hover:bg-rose-50"><Icon value="i:trash" size={12} /> {t("ลบที่เลือก", "Delete selected")}</button>}
-            {!refs.length && !e && <div className="text-[12px] text-slate-500">{t("เลือกชิ้นบนแคนวาสก่อน (คลิก หรือลากคลุมหลายชิ้น) แล้วตั้งสี/แอนิเมชันที่นี่ · คลิกขวาที่ชิ้นก็ได้", "Pick something first (click, or drag a box around several), then set colour/animation here · or right-click it")}</div>}
+            {!refs.length && !e && !stKeys.length && <div className="text-[12px] text-slate-500">{t("เลือกชิ้นบนแคนวาสก่อน (คลิก หรือลากคลุมหลายชิ้น) แล้วตั้งสี/แอนิเมชันที่นี่ · คลิกขวาที่ชิ้นก็ได้", "Pick something first (click, or drag a box around several), then set colour/animation here · or right-click it")}</div>}
           </div>
         );
       })()}
@@ -1785,7 +2000,7 @@ ${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · dr
           onClose={() => { setPanel(null); setGhost(null); }} notify={(m, v) => (v === "error" ? toast.error(m) : toast.success(m))} />
       )}
       {adding && (
-        <div data-wf-scroll className="absolute left-14 top-2 z-30 w-72 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
+        <div data-wf-scroll className="absolute left-[4.5rem] top-2 z-30 w-72 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
           <div className="mb-1.5 flex items-center gap-1 text-[12.5px] font-medium text-slate-700"><Icon value="i:user-plus" size={13} />{t("เพิ่มคนบนแคนวาส", "Add a person to the canvas")}
             <button type="button" onClick={() => setAdding(false)} className="ml-auto p-0.5 text-slate-400 hover:text-slate-700" aria-label={t("ปิด", "Close")}><Icon value="i:x" size={12} /></button></div>
           <UserPicker value={null} placeholder={t("ค้นหาชื่อคน…", "Search people…")} onChange={(u) => { if (u) addCrew({ id: u.id, name: u.name }); }} />

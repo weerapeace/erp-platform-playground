@@ -41,7 +41,8 @@ import { useRuleToggles } from "@/components/flow-map/steps/step-popup";
 import { AlertRulePopup } from "@/components/flow-map/steps/alert-popup";
 import { ChainRulePopup } from "@/components/flow-map/steps/chain-popup";
 import { FlowStepRules } from "@/components/flow-map/steps/rules";
-import { ERPModal } from "@/components/modal";
+import { ConfirmDialog, ERPModal } from "@/components/modal";
+import { TASKS_SETTINGS_PERM } from "@/lib/creative-perms";
 import { FLOW_NODES } from "@/lib/flow-map";
 import { STEP_DOC } from "@/lib/flow-step-about";
 import type { EvDoc } from "@/lib/doc-events";
@@ -89,7 +90,6 @@ function WorkflowCanvasPage() {
   const { user, can } = useAuth();
   const canPlanEdit = can("tasks.edit");
   const canvasApi = useRef<WfCanvasApi | null>(null);
-  const [trayOpen, setTrayOpen] = useState(false);
   const [editing, setEditing] = useState<PlanItem | null>(null);
   // แผนงานทีม (ชุดเดียวกับแผงขวา + หน้าแผนงาน) — หน้านี้ถือเอง แชร์ให้แคนวาส/ถาด/รายการ
   const [planItems, setPlanItems] = useState<PlanItem[] | null>(null);
@@ -129,6 +129,77 @@ function WorkflowCanvasPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flow, fetchData]);
   useEffect(() => { void load(); }, [load]);
+  // โหลดตัวเลข/สถานะใหม่ โดยไม่แตะผังบนแคนวาส (หลังเพิ่ม/ลบสถานะหรือเส้นทาง)
+  const reloadData = useCallback(async () => {
+    const r = await fetchData(cur).catch(() => null);
+    const j = r?.ok ? await r.json().catch(() => null) : null;
+    if (j?.data) setData(j.data as Data);
+  }, [fetchData, cur]);
+
+  // 🔒 แก้ของจริงจากแคนวาส (เจ้าของเลือก 2026-12-16): เฉพาะเส้นทางงาน (Task) ที่ตั้งได้จากฐานข้อมูล + คนมีสิทธิ์ตั้งค่าแอปงาน
+  //   API เดิมของหน้าตั้งค่าสถานะ (/api/creative-statuses) — บันทึกประวัติที่ API · ลบสถานะ = ปิดใช้ (กู้คืนได้) · ทุกอย่างมีปุ่มย้อนกลับ
+  const canSteps = flow === "task" && can(TASKS_SETTINGS_PERM);
+  const [ask, setAsk] = useState<{ kind: "route"; a: string; b: string } | { kind: "step"; key: string } | null>(null);
+  const [asking, setAsking] = useState(false);
+  const stepsApi = useCallback(async () => {
+    const j = await apiFetch("/api/creative-statuses").then((r) => r.json()).catch(() => null);
+    return { statuses: (j?.statuses ?? []) as { id: string; key: string; label: string }[], transitions: (j?.transitions ?? []) as { id: string; from_key: string; to_key: string; label: string; kind: string }[] };
+  }, []);
+  const callJson = async (url: string, init?: RequestInit) => {
+    const r = await apiFetch(url, init);
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(j?.error || t("บันทึกไม่สำเร็จ", "Couldn't save"));
+    return j;
+  };
+  const postRoute = (body: { from_key: string; to_key: string; label?: string; kind?: string }) => callJson("/api/creative-statuses/transitions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const onTransitionAdd = async (a: string, b: string) => {
+    try {
+      await postRoute({ from_key: a, to_key: b });
+      await reloadData();
+      toast.undo(t(`เพิ่มเส้นทาง ${name(a)} → ${name(b)} แล้ว`, `Added route ${name(a)} → ${name(b)}`), async () => {
+        const { transitions } = await stepsApi(); const tr = transitions.find((x) => x.from_key === a && x.to_key === b);
+        if (tr) { await callJson(`/api/creative-statuses/transitions?id=${encodeURIComponent(tr.id)}`, { method: "DELETE" }); await reloadData(); }
+      });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("เพิ่มเส้นทางไม่สำเร็จ", "Couldn't add the route")); }
+  };
+  const doDeleteRoute = async (a: string, b: string) => {
+    const { transitions } = await stepsApi();
+    const tr = transitions.find((x) => x.from_key === a && x.to_key === b);
+    if (!tr) { toast.info(t("เส้นนี้เป็นการย้ายงานที่เกิดขึ้นจริง ไม่ใช่กติกา — ไม่มีอะไรให้ลบ", "This line shows real moves, not a rule — nothing to delete")); return; }
+    await callJson(`/api/creative-statuses/transitions?id=${encodeURIComponent(tr.id)}`, { method: "DELETE" });
+    await reloadData();
+    toast.undo(t(`ลบเส้นทาง ${name(a)} → ${name(b)} แล้ว`, `Deleted route ${name(a)} → ${name(b)}`), async () => { await postRoute({ from_key: a, to_key: b, label: tr.label, kind: tr.kind }); await reloadData(); });
+  };
+  const onStatusAdd = async (label: string): Promise<string | null> => {
+    try {
+      const j = await callJson("/api/creative-statuses", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label }) });
+      const row = j?.data as { id: string; key: string } | undefined;
+      await reloadData();
+      if (row) toast.undo(t(`เพิ่มสถานะ “${label}” แล้ว`, `Added step “${label}”`), async () => { await callJson(`/api/creative-statuses/${row.id}`, { method: "DELETE" }); await reloadData(); });
+      return row?.key ?? null;
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("เพิ่มสถานะไม่สำเร็จ", "Couldn't add the step")); return null; }
+  };
+  const onStatusDelete = (key: string) => {
+    const n = data?.counts[key]?.n ?? 0;
+    if (n > 0) { toast.error(t(`ลบ “${name(key)}” ไม่ได้ — ยังมีงานค้างในสถานะนี้ ${n} ${u} ย้ายงานออกก่อน`, `Can't delete “${name(key)}” — ${n} ${uEn} are still in this step. Move them first`)); return; }
+    setAsk({ kind: "step", key });
+  };
+  const doDeleteStep = async (key: string) => {
+    const { statuses } = await stepsApi();
+    const row = statuses.find((x) => x.key === key);
+    if (!row) { toast.error(t("หาสถานะนี้ไม่เจอ ลองรีเฟรชหน้า", "Couldn't find this step — refresh the page")); return; }
+    await callJson(`/api/creative-statuses/${row.id}`, { method: "DELETE" });
+    if (sel === key) setSel(null);
+    await reloadData();
+    toast.undo(t(`ลบสถานะ “${row.label}” แล้ว`, `Deleted step “${row.label}”`), async () => { await callJson(`/api/creative-statuses/${row.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_active: true }) }); await reloadData(); });
+  };
+  const runAsk = async () => {
+    if (!ask) return;
+    setAsking(true);
+    try { if (ask.kind === "route") await doDeleteRoute(ask.a, ask.b); else await doDeleteStep(ask.key); setAsk(null); }
+    catch (e) { toast.error(e instanceof Error ? e.message : t("ลบไม่สำเร็จ", "Couldn't delete")); }
+    finally { setAsking(false); }
+  };
 
   // ทางแยก "รอลงสินค้า" (งานเท่านั้น) — โหลดทีหลัง ไม่ถ่วงผัง
   useEffect(() => {
@@ -302,18 +373,12 @@ function WorkflowCanvasPage() {
                   zones={zones} zoneSel={shop} onZonePick={(_, k) => setShop((v) => (v === k ? null : k))} planCount={planCountByKey}
                   planCards={planItems ? planCards : undefined} onCardToggle={canPlanEdit ? (id) => void onCardToggle(id) : undefined}
                   onCardOpen={(id) => { const it = itemById.get(id); if (it) setEditing(it); }}
-                  onCardStep={(id, k) => void onCardStep(id, k)} onCardAssign={(id, p) => void onCardAssign(id, p)} apiRef={canvasApi} />
+                  onCardStep={(id, k) => void onCardStep(id, k)} onCardAssign={(id, p) => void onCardAssign(id, p)} apiRef={canvasApi}
+                  onStatusAdd={canSteps ? onStatusAdd : undefined} onStatusDelete={canSteps ? onStatusDelete : undefined}
+                  onTransitionAdd={canSteps ? (a, b) => void onTransitionAdd(a, b) : undefined} onTransitionDelete={canSteps ? (a, b) => setAsk({ kind: "route", a, b }) : undefined} />
                 <div className="truncate text-[11.5px] text-slate-500">{t("ลากจุดส้มจากตัวละครไปที่กล่อง = รับผิดชอบ · กดตัวละคร = ดูขั้นของเขา · Ctrl+ลูกกลิ้ง = ซูม · Space ค้าง + ลาก = เลื่อน", "Drag a person's orange dot to a step = responsible · click a person = their steps · Ctrl+wheel = zoom · hold Space + drag = pan")}</div>
               </div>
-              <PlanTray<PlanItem> items={trayItems} tabs={trayTabs} title={t("ถาดแผนงาน", "Plan tray")} bp="lg" height={`${canvasH}px`}
-                onPick={(it) => { if (!canEdit) { setEditing(it); return; } canvasApi.current?.placeCard(it.id.toLowerCase()); setTrayOpen(false); }}
-                canDrag={() => canEdit} mobileOpen={trayOpen} onMobileClose={() => setTrayOpen(false)}
-                emptyText={t("ทุกงานอยู่บนแคนวาสแล้ว", "Everything is on the canvas")}
-                footer={canEdit ? t("กด = วางบนแคนวาส · ลากลงแคนวาส = วางตรงที่ปล่อย", "Click = place on canvas · drag onto the canvas = drop there") : t("ดูอย่างเดียว", "View only")} />
               <div className="min-w-0 space-y-3 lg:w-[340px] lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
-                <button type="button" onClick={() => setTrayOpen(true)} className="lg:hidden inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-700">
-                  <Icon value="i:checklist" size={14} />{t(`ถาดแผนงาน (${trayItems.length})`, `Plan tray (${trayItems.length})`)}
-                </button>
                 {crewPerson && <CrewPanel person={crewPerson} info={crewAll[crewPerson.id]} lay={cur} name={name} onStep={(k) => { pickStep(k); }} onClose={() => setCrewSel(null)} />}
                 {who && sel && <PersonTasks flow={flow} status={sel} who={who} statusName={name(sel)} onClose={() => setWho(null)} onOpenTask={onOpenTask} />}
                 {shop && typeof lane === "object" && lane && <ShopPanel lane={lane} shop={shop} onClose={() => setShop(null)} />}
@@ -348,7 +413,13 @@ function WorkflowCanvasPage() {
                   </div>
                 )}
                 {/* แผนงานโหลดไว้ตลอด (ป้ายจำนวนบนกล่อง) · ซ่อนเมื่ออยู่แท็บขั้น */}
-                <div className={tab === "plan" ? "" : "hidden"}>
+                <div className={tab === "plan" ? "space-y-3" : "hidden"}>
+                  {/* ถาดแผนงาน (งานที่ยังไม่อยู่บนแคนวาส) — ย้ายเข้าแท็บนี้ 2026-12-16 · กด = วางบนแคนวาส · ลากลงแคนวาสได้ */}
+                  <PlanTray<PlanItem> items={trayItems} tabs={trayTabs} title={t("ถาดแผนงาน · ยังไม่อยู่บนแคนวาส", "Plan tray · not on the canvas yet")} height="300px" inline
+                    onPick={(it) => { if (!canEdit) { setEditing(it); return; } canvasApi.current?.placeCard(it.id.toLowerCase()); }}
+                    canDrag={() => canEdit} mobileOpen={false} onMobileClose={() => {}}
+                    emptyText={t("ทุกงานอยู่บนแคนวาสแล้ว", "Everything is on the canvas")}
+                    footer={canEdit ? t("กด = วางบนแคนวาส · ลากลงแคนวาส = วางตรงที่ปล่อย", "Click = place on canvas · drag onto the canvas = drop there") : t("ดูอย่างเดียว", "View only")} />
                   <PlanScopeList kind={WF_PLAN_KIND} targets={planTargets} focus={crewSel ? null : sel ? wfPlanTarget(flow, sel) : null}
                     person={crewPerson ? { id: crewPerson.id, name: crewPerson.name } : null} onCounts={setPlanCount} store={planStore} />
                 </div>
@@ -366,6 +437,11 @@ function WorkflowCanvasPage() {
           <FlowStepRules step={step} stepLabel={FLOW_NODES[step]?.label ?? step} api={api} />
         </ERPModal>
       )}
+      <ConfirmDialog open={!!ask} onClose={() => !asking && setAsk(null)} onConfirm={() => void runAsk()} loading={asking} variant="danger"
+        title={ask?.kind === "route" ? t("ลบเส้นทางจริง?", "Delete this real route?") : t("ลบสถานะงาน?", "Delete this work step?")}
+        message={ask?.kind === "route" ? t(`หลังลบ งานจะย้ายจาก “${name(ask.a)}” ไป “${name(ask.b)}” ไม่ได้อีก (มีผลกับทุกคน) · ย้อนกลับได้จากแจ้งเตือนมุมจอ`, `After this, work can't move from “${name(ask.a)}” to “${name(ask.b)}” (affects everyone) · undo from the corner notice`)
+          : ask ? t(`สถานะ “${name(ask.key)}” จะถูกปิดใช้ (ไม่มีงานค้างแล้ว) · กู้คืนได้จากปุ่มย้อนกลับ หรือหน้าตั้งค่าสถานะ`, `Step “${name(ask.key)}” will be turned off (no open work) · restore with undo or in step settings`) : ""}
+        confirmText={t("ลบ", "Delete")} />
       {editing && (
         <PlanEditModal item={(planItems ?? []).find((x) => x.id === editing.id) ?? editing} canEdit={canPlanEdit} me={user?.id ?? ""}
           onClose={() => setEditing(null)} onSaved={(list) => upsertPlan(list)}
