@@ -53,7 +53,7 @@ export type OrderHit = {
 };
 
 /** ที่อยู่ผู้รับ → ข้อความ (ชื่อ เบอร์ ที่อยู่ ตำบล อำเภอ จังหวัด รหัสไปรษณีย์) */
-function shipToLine(raw: unknown): string | null {
+export function shipToLine(raw: unknown): string | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   const s = ["name", "phone", "address", "subdistrict", "district", "province", "postal"].map((k) => String(o[k] ?? "").trim()).filter(Boolean).join(" ");

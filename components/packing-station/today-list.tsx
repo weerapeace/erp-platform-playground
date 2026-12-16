@@ -20,6 +20,7 @@ export type TodaySession = {
   id: string; order_id: string; order_no: string | null; status: string; packer_id: string | null; packer_name: string | null; station: string | null;
   started_at: string; finished_at: string | null; duration_sec: number; box_used: string | null; box_suggested: string | null;
   problem: string | null; problem_note: string | null; has_clip: boolean; edited_at: string | null; can_edit: boolean;
+  /** 📦 บันทึกนี้เป็นงานส่งของตามไป (id งาน) */ followup_id?: string | null;
   /** 2026-12-06 สเปก 6.1/6.3: รูปสินค้า + เวลาลูกค้าสั่ง (เหมือนในคิว) */ ordered_at?: string | null; pics?: PackPic[];
 };
 
@@ -105,6 +106,7 @@ export function TodayPacked({ refreshKey, boxes, onRepack, onChanged }: { refres
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-1 text-sm font-medium text-slate-900">
                     <span className="truncate">{s.order_no ?? "-"}</span>
+                    {s.followup_id && <span className="shrink-0 rounded-full bg-violet-600 px-1.5 text-[10px] font-semibold text-white">{t("ส่งตาม", "Follow-up")}</span>}
                     <span className={`rounded-full px-2 py-0.5 text-[11px] ${TONE[s.status] ?? "bg-slate-100 text-slate-600"}`}>{packStatusLabel(s.status, lang)}{s.status === "problem" && problemLabel(s.problem) ? `: ${problemLabel(s.problem)}` : ""}</span>
                     {!s.has_clip && s.status !== "voided" && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">{t("ไม่มีคลิป", "No clip")}</span>}
                     {s.edited_at && <span className="text-[11px] text-slate-400">{t("แก้แล้ว", "Edited")}</span>}

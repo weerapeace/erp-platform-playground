@@ -31,6 +31,7 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { WaitView } from "../wait-view";
 import { DefectsTab } from "@/components/packing-station/defects-tab";
+import { FollowupView } from "./followup-view";   // 📦 ส่งของตามไป (lib/order-followup · 2026-12-16)
 import { caseStatusInfo, caseStatusList, defaultCaseStatus, nextCaseStatuses, type CaseKind } from "@/lib/order-ops";
 import {
   Field, HistoryList, OptionChips, OptionsManager, OrderEntry, Pill, TrashToggle, TrialBanner, TrialPill,
@@ -63,17 +64,19 @@ export default function AfterSalesPage() {
   );
 }
 
-type Tab = "wait" | "repair" | "return" | "defect";
+type Tab = "wait" | "repair" | "return" | "defect" | "followup";
 /** หัวหน้า + แท็บ รอของ · ซ่อม · เปลี่ยน/คืน (ตัวเลขงานค้างบนแท็บ) */
 function Body() {
   const router = useRouter();
   const sp = useSearchParams();
   const k = sp.get("kind");
   // เปิดหน้ามา = แท็บแรก "รอของ" เสมอ (สเปก 6 ธ.ค. ภาคผนวก 3.1) · ?kind=repair / ?kind=return = ลิงก์ตรงแท็บ
-  const tab: Tab = k === "repair" ? "repair" : k === "return" ? "return" : k === "defect" ? "defect" : "wait";
-  const [counts, setCounts] = useState<{ wait?: number; repair?: number; ret?: number; defect?: number }>({});
+  const tab: Tab = k === "repair" ? "repair" : k === "return" ? "return" : k === "defect" ? "defect" : k === "followup" ? "followup" : "wait";
+  const [counts, setCounts] = useState<{ wait?: number; repair?: number; ret?: number; defect?: number; followup?: number }>({});
+  const t = useT();
   const [bump, setBump] = useState(0);
   useEffect(() => {
+    void opsJson<{ count: number }>("/api/order-ops/followups?count=1").then((r) => setCounts((c) => ({ ...c, followup: r.count }))).catch(() => {});
     void opsJson<{ stats: { open?: number } | null }>("/api/packing/defects?stats=1").then((r) => setCounts((c) => ({ ...c, defect: r.stats?.open }))).catch(() => {});
     void opsJson<{ summary: { waiting?: number } }>("/api/order-ops?t=waitlist&page=1&page_size=10").then((r) => setCounts((c) => ({ ...c, wait: r.summary.waiting }))).catch(() => {});
     void opsJson<{ summary: Summary }>("/api/order-ops?t=cases&kind=repair&page=1&page_size=1").then((r) => setCounts((c) => ({ ...c, repair: (r.summary.repairing ?? 0) + (r.summary.ready ?? 0), ret: r.summary.returns_open }))).catch(() => {});
@@ -82,7 +85,8 @@ function Body() {
     { key: "wait", label: "รอของ", icon: "clock", badge: counts.wait },
     { key: "repair", label: "ซ่อม", icon: "tool", badge: counts.repair },
     { key: "return", label: "เปลี่ยน / คืน", icon: "arrows-exchange", badge: counts.ret },
-    { key: "defect", label: "ของเสีย", icon: "warning", badge: counts.defect },   // 🧯 ของเสียจากหน้าแพ็ค (สเปก 7 ธ.ค. · ตัวเดียวกับแท็บในหน้าแพ็ค)
+    { key: "defect", label: "ของเสีย", icon: "warning", badge: counts.defect },
+    { key: "followup", label: t("ส่งของตามไป", "Follow-up shipments"), icon: "truck", badge: counts.followup },   // 📦 ลูกค้าไม่ได้ของแถม/ของไม่ครบ → ส่งตาม   // 🧯 ของเสียจากหน้าแพ็ค (สเปก 7 ธ.ค. · ตัวเดียวกับแท็บในหน้าแพ็ค)
   ];
   return (
     <>
@@ -91,15 +95,16 @@ function Body() {
         <p className="text-sm text-slate-500">งานหลังขายที่ต้องติดตามกับลูกค้า — รอของเข้า · ซ่อม · เปลี่ยน/คืน/ตีกลับ · ผูกกับออเดอร์ในศูนย์ออเดอร์ด้วยเลขออเดอร์</p>
       </div>
       <ScrollTabs activeKey={tab} className="mb-3 border-b border-slate-200">
-        {tabs.map((t) => (
-          <button key={t.key} type="button" data-tab-key={t.key} onClick={() => router.replace(t.key === "wait" ? "/order-ops/after-sales" : `/order-ops/after-sales?kind=${t.key}`)}
-            className={`-mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm ${tab === t.key ? "border-sky-600 font-medium text-sky-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}>
-            <Icon name={t.icon} className="h-4 w-4" /> {t.label}
-            {!!t.badge && <span className="rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-700">{t.badge}</span>}
+        {tabs.map((tb) => (
+          <button key={tb.key} type="button" data-tab-key={tb.key} onClick={() => router.replace(tb.key === "wait" ? "/order-ops/after-sales" : `/order-ops/after-sales?kind=${tb.key}`)}
+            className={`-mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm ${tab === tb.key ? "border-sky-600 font-medium text-sky-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}>
+            <Icon name={tb.icon} className="h-4 w-4" /> {tb.label}
+            {!!tb.badge && <span className="rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-700">{tb.badge}</span>}
           </button>
         ))}
       </ScrollTabs>
-      {tab === "defect" ? <DefectsTab onCount={(n) => setCounts((c) => ({ ...c, defect: n }))} initialCaseId={sp.get("case")} />
+      {tab === "followup" ? <FollowupView onCount={(n) => setCounts((c) => ({ ...c, followup: n }))} />
+        : tab === "defect" ? <DefectsTab onCount={(n) => setCounts((c) => ({ ...c, defect: n }))} initialCaseId={sp.get("case")} />
         : tab === "wait" ? <WaitView bump={bump} onSummary={(s) => setCounts((c) => ({ ...c, wait: s.waiting }))} />
         : <CasesView key={tab} onSummary={(x) => setCounts((c) => ({ ...c, repair: (x.repairing ?? 0) + (x.ready ?? 0), ret: x.returns_open }))} />}
     </>

@@ -32,6 +32,8 @@ export type QueueRow = {
   special?: { engrave: boolean; todo: boolean } | null;
   /** 🎁 ของแถมตามยอด (pieces = จำนวนชิ้นรวม · rules = ชื่อกติกา) · null = ไม่มี */
   gift?: { pieces: number; rules: string[] } | null;
+  /** 📦 งานส่งของตามไป (lib/order-followup) — id แถว = "fu:<id งาน>" · order_no = ออเดอร์เดิม */
+  followup?: { id: string; case_no: string | null; topic: string | null } | null;
 };
 type GiftPrep = { orders: number; items: { sku_id: string | null; code: string; name: string; qty: number }[] };
 
@@ -42,8 +44,8 @@ function loadView(): { compact: boolean; sort: Sort } {
   catch { return { compact: false, sort: "ordered" }; }
 }
 
-type Filter = "all" | "urgent" | "late" | "today" | "instant" | "special" | "gift" | "ord-today" | "ord-before" | string;
-const FIXED: Filter[] = ["all", "urgent", "late", "today", "instant", "special", "gift", "ord-today", "ord-before"];
+type Filter = "all" | "urgent" | "late" | "today" | "instant" | "special" | "gift" | "followup" | "ord-today" | "ord-before" | string;
+const FIXED: Filter[] = ["all", "urgent", "late", "today", "instant", "special", "gift", "followup", "ord-today", "ord-before"];
 
 /** 🌐 ป้ายกำหนดส่งภาษาอังกฤษ (ไทยใช้ SHIP_DUE_LABEL ของกลาง) */
 const SHIP_DUE_LABEL_EN: Record<string, string> = { late: "Overdue", today: "Ship today", tomorrow: "Ship by tomorrow", later: "", none: "" };
@@ -87,11 +89,12 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
       if (filter === "instant" && !isAlarmCarrier(r.carrier)) return false;
       if (filter === "special" && !r.special) return false;
       if (filter === "gift" && !r.gift) return false;
+      if (filter === "followup" && !r.followup) return false;
       if (filter === "ord-today" && bkkDay(r.ordered_at) !== todayKey) return false;
       if (filter === "ord-before" && (!r.ordered_at || bkkDay(r.ordered_at) === todayKey)) return false;
       if (!FIXED.includes(filter) && r.platform_code !== filter) return false;
       if (!s) return true;
-      return `${r.order_no ?? ""} ${r.tracking_no ?? ""} ${r.package_no ?? ""} ${r.items.map((i) => `${i.code ?? ""} ${i.name ?? ""}`).join(" ")}`.toLowerCase().includes(s);
+      return `${r.followup?.case_no ?? ""} ${r.order_no ?? ""} ${r.tracking_no ?? ""} ${r.package_no ?? ""} ${r.items.map((i) => `${i.code ?? ""} ${i.name ?? ""}`).join(" ")}`.toLowerCase().includes(s);
     });
     // เรียง "สั่งก่อน" = เวลาสั่งเก่าสุดก่อน (ไม่มีเวลาไว้ท้าย) · "กำหนดส่ง" = ลำดับจาก API (ใกล้ครบกำหนดก่อน)
     // Instant ขึ้นบนสุดเสมอ (ต้องแพ็คใน 2 ชม.)
@@ -106,8 +109,9 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
   const instantCount = (rows ?? []).filter((r) => isAlarmCarrier(r.carrier)).length;
   const specialCount = (rows ?? []).filter((r) => r.special).length;
   const giftCount = (rows ?? []).filter((r) => r.gift).length;
+  const followupCount = (rows ?? []).filter((r) => r.followup).length;
 
-  const chips: [Filter, string][] = [["all", t("ทั้งหมด", "All")], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ...(specialCount ? [["special", `${t("งานพิเศษ", "Special")} ${specialCount}`] as [Filter, string]] : []), ...(giftCount ? [["gift", `${t("มีของแถม", "With gift")} ${giftCount}`] as [Filter, string]] : []), ["late", t("เลยกำหนด", "Overdue")], ["today", t("ส่งวันนี้", "Ship today")], ["ord-today", t("สั่งวันนี้", "Ordered today")], ["ord-before", t("สั่งก่อนวันนี้", "Ordered before today")], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
+  const chips: [Filter, string][] = [["all", t("ทั้งหมด", "All")], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ...(specialCount ? [["special", `${t("งานพิเศษ", "Special")} ${specialCount}`] as [Filter, string]] : []), ...(giftCount ? [["gift", `${t("มีของแถม", "With gift")} ${giftCount}`] as [Filter, string]] : []), ...(followupCount ? [["followup", `${t("ส่งของตามไป", "Follow-up")} ${followupCount}`] as [Filter, string]] : []), ["late", t("เลยกำหนด", "Overdue")], ["today", t("ส่งวันนี้", "Ship today")], ["ord-today", t("สั่งวันนี้", "Ordered today")], ["ord-before", t("สั่งก่อนวันนี้", "Ordered before today")], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -183,6 +187,11 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
                       {r.special && (
                         <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white ${r.special.todo ? "bg-red-600" : "bg-pink-600"}`} title={r.special.todo ? t("หน้าคำสั่งพิเศษยังไม่กดเสร็จ / การ์ดยังไม่พิมพ์", "Not marked done on the special instructions page / card not printed") : t("มีงานพิเศษ — ต้องรับทราบก่อนแพ็ค", "Has special work — acknowledge before packing")}>
                           <Icon name="gift" /> {r.special.engrave ? t("สลักชื่อ", "Engrave") : t("งานพิเศษ", "Special")}{r.special.todo ? t(" · ยังไม่ได้ทำ", " · not done") : ""}
+                        </span>
+                      )}
+                      {r.followup && (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-violet-600 px-2 py-0.5 text-[11px] font-semibold text-white" title={r.followup.case_no ?? ""}>
+                          <Icon name="truck" /> {t("ส่งของตามไป", "Follow-up")}
                         </span>
                       )}
                       {r.gift && (

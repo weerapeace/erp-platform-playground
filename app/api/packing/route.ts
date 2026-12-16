@@ -35,6 +35,8 @@ import { reqLang, reqT, langT } from "@/lib/lang-server";
 import { evaluateOrdersGifts, giftSkuInfo, syncGiftStock } from "@/lib/gift-rules-server";
 import { cleanPackGifts, giftPrepList, type GiftEval } from "@/lib/gift-rules";
 import type { Lang } from "@/lib/lang";
+import { followupGiftRows, followupIdFromQueue, isFollowupNo, shouldAutoFollowup } from "@/lib/order-followup";
+import { autoFollowupFromSession, followupById, followupPackLookup, followupQueueRows, syncFollowupFromPack } from "@/lib/order-followup-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -414,7 +416,9 @@ async function queue(admin: Admin, lang: Lang = "th") {
     };
   });
   const prep = giftRes ? giftPrepList([...giftRes.byOrder.values()].map((e) => e.applied)) : { orders: 0, items: [] };
-  return NextResponse.json({ queue: out, gift_prep: prep, error: null });
+  // 📦 งานส่งของตามไปที่ "รอแพ็ค" ต่อท้ายคิว (ป้าย "ส่งของตามไป") — พัง = คิวปกติยังมา
+  const fu = await followupQueueRows(admin).catch((e) => { console.error("[packing] followup queue", e); return []; });
+  return NextResponse.json({ queue: [...out, ...fu], gift_prep: prep, error: null });
 }
 
 // ── บันทึกการแพ็ควันนี้ (เวลาไทย) — แก้ / ยกเลิก / แพ็คใหม่ ได้ตามสิทธิ์ ──
@@ -424,7 +428,7 @@ async function today(request: Request, admin: Admin) {
   const now = Date.now();
   const start = new Date(Date.UTC(new Date(now + 7 * 3600_000).getUTCFullYear(), new Date(now + 7 * 3600_000).getUTCMonth(), new Date(now + 7 * 3600_000).getUTCDate()) - 7 * 3600_000).toISOString();
   const { data, error } = await admin.from("packing_sessions")
-    .select("id, order_id, status, packer_id, packer_name, station, started_at, finished_at, duration_sec, box_used, box_suggested, problem, problem_note, clip, edited_at, platform_orders(order_no, external_order_id, ordered_at, created_at)")
+    .select("id, order_id, status, packer_id, packer_name, station, started_at, finished_at, duration_sec, box_used, box_suggested, problem, problem_note, clip, edited_at, followup_case_id, platform_orders(order_no, external_order_id, ordered_at, created_at)")
     .gte("started_at", start).in("status", ["done", "problem", "voided"]).order("started_at", { ascending: false }).limit(300);
   if (error) return NextResponse.json({ sessions: [], error: reqT(request)("โหลดบันทึกวันนี้ไม่สำเร็จ", "Couldn't load today's records") }, { status: 500 });
   const pics = await loadOrderPics(admin, [...new Set(((data ?? []) as Row[]).map((r) => String(r.order_id)))]).catch(() => new Map<string, ReturnType<typeof queuePics>>());
@@ -436,7 +440,7 @@ async function today(request: Request, admin: Admin) {
       status: String(r.status), packer_id: str(r.packer_id), packer_name: str(r.packer_name), station: str(r.station),
       started_at: String(r.started_at), finished_at: str(r.finished_at), duration_sec: Number(r.duration_sec) || 0,
       box_used: str(r.box_used), box_suggested: str(r.box_suggested), problem: str(r.problem), problem_note: str(r.problem_note),
-      has_clip: !!r.clip, edited_at: str(r.edited_at),
+      has_clip: !!r.clip, edited_at: str(r.edited_at), followup_id: str(r.followup_case_id),
       can_edit: canEditPackSession({ packer_id: str(r.packer_id), started_at: String(r.started_at), status: String(r.status) }, { id: me.id, manager }, now),
     };
   });
@@ -445,7 +449,8 @@ async function today(request: Request, admin: Admin) {
 
 /** หลังแก้/ยกเลิกบันทึก → คำนวณ "แพ็คแล้วเมื่อไหร่" ของออเดอร์ใหม่จากบันทึกทั้งหมด (ไม่มีเสร็จ = กลับเข้าคิว) */
 async function syncPackedAt(admin: Admin, orderId: string) {
-  const { data } = await admin.from("packing_sessions").select("status, finished_at, packer_id").eq("order_id", orderId);
+  // งานส่งของตามไป (followup_case_id) ไม่นับ — ไม่ให้สถานะ "แพ็คแล้ว" ของออเดอร์เดิมเพี้ยน
+  const { data } = await admin.from("packing_sessions").select("status, finished_at, packer_id").eq("order_id", orderId).is("followup_case_id", null);
   const p = packedFromSessions(((data ?? []) as Row[]).map((r) => ({ status: String(r.status), finished_at: str(r.finished_at), packer_id: str(r.packer_id) })));
   await admin.from("platform_orders").update(p).eq("id", orderId);
 }
@@ -453,7 +458,7 @@ async function syncPackedAt(admin: Admin, orderId: string) {
 async function loadEditable(request: Request, admin: Admin, sessionId: string | null, me: { id: string | null }) {
   const t = reqT(request);
   if (!sessionId) return { error: NextResponse.json({ error: t("ไม่ได้ระบุบันทึกที่จะแก้", "No record chosen to edit") }, { status: 400 }) };
-  const { data } = await admin.from("packing_sessions").select("id, order_id, status, packer_id, started_at, box_used, problem, problem_note, gifts").eq("id", sessionId).maybeSingle();
+  const { data } = await admin.from("packing_sessions").select("id, order_id, status, packer_id, started_at, box_used, problem, problem_note, gifts, followup_case_id").eq("id", sessionId).maybeSingle();
   const s = data as Row | null;
   if (!s) return { error: NextResponse.json({ error: t("ไม่พบบันทึกการแพ็คนี้", "Packing record not found") }, { status: 404 }) };
   const manager = await apiCan(request, "packing.manage");
@@ -475,6 +480,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
   if (sp.get("queue") === "1") return queue(admin, lang);
   if (sp.get("today") === "1") return today(request, admin);
+  // 📦 งานส่งของตามไป (lib/order-followup): เลือกจากคิว (order_id = "fu:<id งาน>") หรือยิงเลขงาน FU-YYYYMM-0000
+  const fuId = followupIdFromQueue(sp.get("order_id"));
+  const code0 = (sp.get("code") ?? "").trim();
+  if (fuId || (!sp.get("order_id") && isFollowupNo(code0))) {
+    const r = await followupPackLookup(admin, fuId ? { id: fuId } : { caseNo: code0.toUpperCase() }, langT(lang));
+    return NextResponse.json(r.body, { status: r.status });
+  }
   return lookup(admin, sp.get("code") ?? "", sp.get("order_id"), lang);
 }
 
@@ -520,10 +532,24 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!orderId) return NextResponse.json({ error: t("ไม่ได้ระบุออเดอร์", "No order given") }, { status: 400 });
     const { data: o } = await admin.from("platform_orders").select("id, status, platform_status").eq("id", orderId).maybeSingle();
     if (!o) return NextResponse.json({ error: t("ไม่พบออเดอร์", "Order not found") }, { status: 404 });
+    // 📦 งานส่งของตามไป: ออเดอร์เดิมส่งไปแล้ว = ไม่ใช้ด่านห้ามแพ็คของออเดอร์ (ด่านของงานอยู่ใน followupPackLookup)
+    const followupId = str(body.followup_id);
+    if (followupId) {
+      const fc = await followupById(admin, followupId);
+      if (!fc || fc.deleted_at || fc.platform_order_id !== orderId) return NextResponse.json({ error: t("ไม่พบงานส่งของตามไปนี้", "Follow-up shipment not found") }, { status: 404 });
+      if (fc.status === "shipped" || fc.status === "closed" || fc.status === "cancelled") return NextResponse.json({ error: t("งานส่งตามนี้ส่ง/ปิดไปแล้ว — ไม่ต้องแพ็ค", "This follow-up is already shipped/closed — no packing needed") }, { status: 409 });
+      if (me.id) await admin.from("packing_sessions").update({ status: "abandoned", updated_at: new Date().toISOString() }).eq("followup_case_id", followupId).eq("packer_id", me.id).eq("status", "packing");
+      const { data, error } = await admin.from("packing_sessions").insert({
+        order_id: orderId, followup_case_id: followupId, scanned_code: cleanScanCode(String(body.scanned_code ?? "")) || null,
+        packer_id: me.id, packer_name: me.name, station: str(body.station)?.slice(0, 60) ?? null,
+      }).select("id, started_at").single();
+      if (error) return NextResponse.json({ error: t("เริ่มบันทึกการแพ็คไม่สำเร็จ ลองใหม่", "Couldn't start the packing record — try again") }, { status: 500 });
+      return NextResponse.json({ session: data, error: null });
+    }
     const gate = packGate({ status: String((o as Row).status ?? ""), platform_status: str((o as Row).platform_status) }, lang);
     if (gate.level === "block") return NextResponse.json({ error: gate.reasons[0] }, { status: 409 });
     // บันทึก "กำลังแพ็ค" ค้างของคนเดิมในออเดอร์นี้ (รีเฟรช/เน็ตหลุด) = ปิดเป็นข้าม ไม่ให้คิวโชว์ว่ายังแพ็คอยู่
-    if (me.id) await admin.from("packing_sessions").update({ status: "abandoned", updated_at: new Date().toISOString() }).eq("order_id", orderId).eq("packer_id", me.id).eq("status", "packing");
+    if (me.id) await admin.from("packing_sessions").update({ status: "abandoned", updated_at: new Date().toISOString() }).eq("order_id", orderId).eq("packer_id", me.id).eq("status", "packing").is("followup_case_id", null);
     const { data, error } = await admin.from("packing_sessions").insert({
       order_id: orderId, scanned_code: cleanScanCode(String(body.scanned_code ?? "")) || null,
       packer_id: me.id, packer_name: me.name, station: str(body.station)?.slice(0, 60) ?? null,
@@ -536,11 +562,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const id = str(body.session_id);
     const status = String(body.status ?? "") as PackFinishStatus;
     if (!id || !PACK_FINISH_STATUSES.includes(status)) return NextResponse.json({ error: t("ข้อมูลไม่ครบ", "Missing information") }, { status: 400 });
-    const { data: s } = await admin.from("packing_sessions").select("id, order_id, status, started_at, special_ack_at, special_ack_by_name").eq("id", id).maybeSingle();
+    const { data: s } = await admin.from("packing_sessions").select("id, order_id, status, started_at, special_ack_at, special_ack_by_name, followup_case_id").eq("id", id).maybeSingle();
     const sess = s as Row | null;
     if (!sess) return NextResponse.json({ error: t("ไม่พบบันทึกการแพ็คนี้", "Packing record not found") }, { status: 404 });
     if (sess.status !== "packing") return NextResponse.json({ ok: true, already: true, error: null });   // ส่งซ้ำ (เน็ตกระตุก) = ไม่บันทึกซ้ำ
     const now = new Date();
+    const fuCaseId = str(sess.followup_case_id);
+    const fuCase = fuCaseId ? await followupById(admin, fuCaseId) : null;
     const problem = PACK_PROBLEMS.some((p) => p.key === body.problem) ? String(body.problem) : null;
     const method = (FINISH_METHODS as readonly string[]).includes(String(body.finish_method)) ? String(body.finish_method) : null;
     const patch: Row = {
@@ -552,12 +580,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       problem_note: status === "problem" ? (str(body.problem_note)?.slice(0, 500) ?? null) : null,
       finish_method: method, clip: clipMeta(body.clip),
       packaging: status === "done" ? packagingMeta(body.packaging) : null,
-      gifts: status === "abandoned" ? null : cleanPackGifts(body.gifts),
+      // งานส่งตาม: ของแถมในงาน = ใส่แล้ว (ให้ตัดสต๊อกของแถมตามสวิตช์เดิม) · ออเดอร์ปกติ = ตามที่หน้าแพ็คส่งมา
+      gifts: status === "abandoned" ? null : fuCase ? (status === "done" ? followupGiftRows(fuCase.items) : null) : cleanPackGifts(body.gifts),
     };
     const { error } = await admin.from("packing_sessions").update(patch).eq("id", id).eq("status", "packing");
     if (error) return NextResponse.json({ error: t("บันทึกการแพ็คไม่สำเร็จ", "Couldn't save the packing record") }, { status: 500 });
-    if (status === "done") {
+    if (status === "done" && !fuCaseId) {
       await admin.from("platform_orders").update({ packed_at: now.toISOString(), packed_by: me.id }).eq("id", String(sess.order_id));
+    }
+    // 📦 งานส่งตาม: แพ็คเสร็จ = "แพ็คแล้ว รอเลขพัสดุ" (ไม่แตะ packed_at ของออเดอร์เดิม)
+    if (fuCaseId && status === "done") await syncFollowupFromPack(admin, fuCaseId, true, me, id).catch((e) => console.error("[packing] followup sync", e));
+    // 📦 ข้อเสนอ 5: แพ็คเสร็จแต่ข้ามของแถม → เปิดงานส่งตามรอไว้ให้เอง (โหมดทดลองไม่มาถึงตรงนี้ — packFetch ตอบในเครื่อง)
+    let autoFollowupId: string | null = null;
+    if (!fuCaseId && shouldAutoFollowup(status, patch.gifts as ReturnType<typeof cleanPackGifts>)) {
+      autoFollowupId = await autoFollowupFromSession(admin, id, me).catch((e) => { console.error("[packing] auto followup", e); return null; });
     }
     // 🎁 ตัดสต๊อกของแถมที่ใส่จริง (เฉพาะเมื่อเปิดสวิตช์ · พลาด = จดในประวัติ ไม่ขวางการแพ็ค)
     let giftStockError: string | null = null;
@@ -572,10 +608,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       await writeAudit(admin, {
         action: status === "done" ? "packing.done" : "packing.problem", entityType: "platform_orders", entityId: String(sess.order_id),
         actorId: me.id, actorName: me.name,
-        metadata: { session_id: id, duration_sec: patch.duration_sec, box_used: patch.box_used, box_suggested: patch.box_suggested, problem: patch.problem, problem_note: patch.problem_note, finish_method: method, special_ack_at: str(sess.special_ack_at), special_ack_by: str(sess.special_ack_by_name), gifts: giftRows?.map((g) => `${g.code}×${g.qty}${g.given ? "" : ` (ข้าม${g.reason ? `: ${g.reason}` : ""})`}`) ?? undefined, gift_stock_error: giftStockError ?? undefined },
+        metadata: { session_id: id, followup_case_id: fuCaseId ?? undefined, auto_followup_id: autoFollowupId ?? undefined, duration_sec: patch.duration_sec, box_used: patch.box_used, box_suggested: patch.box_suggested, problem: patch.problem, problem_note: patch.problem_note, finish_method: method, special_ack_at: str(sess.special_ack_at), special_ack_by: str(sess.special_ack_by_name), gifts: giftRows?.map((g) => `${g.code}×${g.qty}${g.given ? "" : ` (ข้าม${g.reason ? `: ${g.reason}` : ""})`}`) ?? undefined, gift_stock_error: giftStockError ?? undefined },
       });
     }
-    return NextResponse.json({ ok: true, duration_sec: patch.duration_sec, error: null });
+    return NextResponse.json({ ok: true, duration_sec: patch.duration_sec, followup_id: autoFollowupId, error: null });
   }
 
   // 🎁 รับทราบงานพิเศษ (สเปก 6 ธ.ค. · บล็อก: ยังไม่รับทราบ ยิงสินค้า/จบไม่ได้) — ครั้งเดียวต่อบันทึกการแพ็ค · ส่งซ้ำ = ไม่บันทึกซ้ำ
@@ -609,6 +645,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       if (error) return NextResponse.json({ error: t("ยกเลิกบันทึกเดิมไม่สำเร็จ", "Couldn't cancel the old record") }, { status: 500 });
       await syncPackedAt(admin, String(s.order_id));
       await syncGiftStock(admin, { id: String(s.id), status: "voided", gifts: s.gifts }, me.name).catch((e) => console.error("[packing] gift stock return", e));   // 🎁 คืนสต๊อกของแถมที่เคยตัด
+      if (s.followup_case_id) await syncFollowupFromPack(admin, String(s.followup_case_id), false, me, String(s.id)).catch((e) => console.error("[packing] followup sync", e));   // 📦 งานส่งตามกลับ "รอแพ็ค"
       await writeAudit(admin, {
         action: "packing.reopen", entityType: "platform_orders", entityId: String(s.order_id), actorId: me.id, actorName: me.name,
         metadata: { session_id: s.id, changes: auditDiff({ status: s.status }, { status: "voided" }), reason: str(body.reason)?.slice(0, 200) ?? "เปิดกลับมาแพ็คใหม่" },
@@ -641,6 +678,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (patch.status !== undefined) {
       await syncPackedAt(admin, String(s.order_id));
       await syncGiftStock(admin, { id: String(s.id), status, gifts: s.gifts }, me.name).catch((e) => console.error("[packing] gift stock sync", e));   // 🎁 done = ตัด · อื่น ๆ = คืน
+      if (s.followup_case_id) await syncFollowupFromPack(admin, String(s.followup_case_id), status === "done", me, String(s.id)).catch((e) => console.error("[packing] followup sync", e));
     }
     await writeAudit(admin, {
       action: "packing.edit", entityType: "platform_orders", entityId: String(s.order_id), actorId: me.id, actorName: me.name,
