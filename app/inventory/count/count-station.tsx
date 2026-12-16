@@ -37,6 +37,7 @@ import { getMasters, postEdit, useRoundThresholds } from "./count-edit-api";
 import { CountSavedPanel } from "./count-saved-panel";
 import { CountScanBox } from "./count-scan-box";
 import { CountBinCard } from "./count-bin-card";
+import { trialLog } from "./trial-log";
 import { StripHeader, skuPresence, stripDirty, stripDraft, stripFrom, uploadCountPhotos, useFillRules, type StripValue } from "./count-info-strip";
 
 // ป๊อปอัปข้อมูลสินค้า (session 2 · ฟอร์มเดียวทั้งเพิ่มใหม่/แก้ไข) — โหลดตอนกดเปิดเท่านั้น
@@ -97,6 +98,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   const loc = offMap ? null : normBin(bin);
   const binReady = offMap || !!loc;
   useEffect(() => { try { if (!offMap) localStorage.setItem(binStoreKey, bin); } catch { /* */ } }, [bin, offMap, binStoreKey]);
+  useEffect(() => { if (binReady) trialLog(session.id, session.is_trial, "bin", { loc }); }, [loc, binReady, session.id, session.is_trial]);   // โหมดทดลอง: เวลาต่อช่อง
   const skuImageOf = useMemo(() => {
     const m = new Map(skus.filter((x) => x.cover_image_r2_key).map((x) => [x.code.toUpperCase(), img(x.cover_image_r2_key!)]));
     return (code: string) => m.get(code.toUpperCase()) ?? null;
@@ -187,23 +189,25 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     setNotFound(null);
     const up = code.toUpperCase();
     const mine = pending.find((p) => p.kind === "sku" && (p.code.toUpperCase() === up || (p.barcode ?? "").toUpperCase() === up));
-    if (mine) { feedback(true); upd(mine.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined })); focusQty(mine.key); return; }
+    const tl = (k: "scan_ok" | "scan_miss") => trialLog(session.id, session.is_trial, k, { code, loc });   // โหมดทดลอง: สแกนติด/ไม่ติด
+    if (mine) { tl("scan_ok"); feedback(true); upd(mine.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined })); focusQty(mine.key); return; }
     const ni = newItems.find((n) => n.temp_code.toUpperCase() === up);
-    if (ni) { feedback(true); addNew(ni, { plusOne: true }); return; }
+    if (ni) { tl("scan_ok"); feedback(true); addNew(ni, { plusOne: true }); return; }
     try {
       // หารหัสตรงตัว (รหัส SKU หรือบาร์โค้ด · ไม่สนตัวพิมพ์)
       const res = await apiFetch("/api/pickers/skus", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codes: [code] }) });
       const j = await res.json();
       const rows = (j.data ?? []) as { id: string; code: string; name?: string | null; name_th?: string | null; barcode?: string | null; image_key?: string | null; cover_image_r2_key?: string | null }[];
       const hit = rows.find((r) => r.code?.toUpperCase() === up || (r.barcode ?? "").toUpperCase() === up);
-      if (!hit) { feedback(false); setNotFound(code); return; }
-      feedback(true);
+      if (!hit) { tl("scan_miss"); feedback(false); setNotFound(code); return; }
+      tl("scan_ok"); feedback(true);
       const k = hit.image_key ?? hit.cover_image_r2_key;
       addSku({ id: hit.id, code: hit.code, name: String(hit.name ?? hit.name_th ?? hit.code), image: k ? img(k) : skuImageOf(hit.code), barcode: hit.barcode }, { plusOne: true });
     } catch { feedback(false); toast.error("ค้นรหัสไม่สำเร็จ — ลองอีกครั้ง"); }
   };
   const pickSku = (v: SkuPickerValue) => {
     if (!binReady) { toast.warning("เลือกช่องเก็บจากคลัง 3D ก่อน"); return; }
+    trialLog(session.id, session.is_trial, "pick", { code: v.code, loc });   // โหมดทดลอง: ต้องเลือกเอง (ไม่ได้สแกน)
     addSku({ id: v.id, code: v.code, name: v.name, image: v.image_key ? img(v.image_key) : null, barcode: v.barcode });
   };
 

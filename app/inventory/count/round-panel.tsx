@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { useSelectMode, SelectModeBar } from "@/components/select-mode";
@@ -54,6 +55,7 @@ export function RoundResumeList({ onResume, onCancel, refreshKey = 0 }: {
   refreshKey?: number;
 }) {
   const [rounds, setRounds] = useState<RoundResume[] | null>(null);
+  const tx = useT();
   useEffect(() => {
     let alive = true;
     apiFetch("/api/inventory/count/round").then((r) => r.json()).then((j) => { if (alive) setRounds(j.error ? [] : (j.rounds as RoundResume[])); }).catch(() => { if (alive) setRounds([]); });
@@ -76,6 +78,7 @@ export function RoundResumeList({ onResume, onCancel, refreshKey = 0 }: {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="font-mono text-xs">{r.count_no}</span>
               <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{r.warehouse_name ?? "—"}</span>
+              {r.is_trial && <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800"><Icon name="flask" />{tx("ทดลอง", "Trial")}</span>}
               {r.paused_at && <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">พักไว้</span>}
               {r.stale && <span className="rounded border border-amber-300 px-2 py-0.5 text-[11px] text-amber-700">ค้าง {r.stale_days} วัน</span>}
               <span className="text-xs text-slate-500">{r.bins_total ? `นับแล้ว ${fmt(r.bins_done)} / ${fmt(r.bins_total)} ช่อง` : `นับแล้ว ${fmt(r.skus_counted)} / ${fmt(r.skus_total)} SKU`}</span>
@@ -158,6 +161,7 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
   const sm = useSelectMode({ order: rows.map((r) => r.product_id), selected, onChange: setSelected, enabled: tab === "over" && !!info?.canApprove });
 
   const locked = session.status !== "counting";
+  const tx = useT();
   const round = info?.round;
   const last = lastCountedBin(lines);
   const lastLoc = round?.paused_at && round.last_location ? round.last_location : last?.code ?? round?.last_location ?? null;
@@ -431,7 +435,9 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
             <span className="font-medium text-slate-700">ปิดรอบ · ปรับยอดเข้าสต๊อก</span>
             <span className="text-xs text-slate-500">ขยับ {fmt(preview.length)} SKU · เพิ่ม {signed(inc)} · ลด {fmt(dec)} ชิ้น{moveText ? ` · ${moveText}` : ""}</span>
             <span className="flex-1" />
-            {info.canAdjust ? (
+            {session.is_trial ? (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800"><Icon name="flask" />{tx("รอบทดลอง — ปรับยอดจริงไม่ได้ · ดูรายงาน / เปลี่ยนเป็นรอบจริง ที่แถบเหลืองด้านบน", "Trial round — stock is not adjusted · see the report / switch to a real round in the yellow bar above")}</span>
+            ) : info.canAdjust ? (
               <button onClick={() => { setBlockers(ready.blockers); if (ready.ready) setConfirmApply(true); }} disabled={busy || preview.length === 0}
                 className="h-9 rounded-lg bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-40">
                 ปิดรอบ ปรับยอดตามนับ{preview.length ? ` (${fmt(preview.length)})` : ""}

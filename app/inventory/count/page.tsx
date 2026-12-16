@@ -21,6 +21,7 @@ import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import type { CountSession, CountLine, CountNewItem, CountSkuSummary } from "@/app/api/inventory/count/route";
 import { normBin } from "./count-helpers";
+import { markTrialRound } from "./trial-log";
 import { CountPartsList } from "./count-parts";
 import { activeParts, busyHolders, myPartHolders } from "@/lib/stock-count-parts";
 // ป๊อปเลือกขอบเขตจากผังคลัง 3D (ของกลาง warehouse-bin-picker โหมดขอบเขต) — โหลดตอนกดเปิดเท่านั้น
@@ -28,6 +29,7 @@ import { activeParts, busyHolders, myPartHolders } from "@/lib/stock-count-parts
 const CountStation = dynamic(() => import("./count-station").then((m) => m.CountStation), { ssr: false, loading: () => <LoadingState /> });
 const RoundPanel = dynamic(() => import("./round-panel").then((m) => m.RoundPanel), { ssr: false });
 const RoundResumeList = dynamic(() => import("./round-panel").then((m) => m.RoundResumeList), { ssr: false });
+const TrialBar = dynamic(() => import("./trial-bar").then((m) => m.TrialBar), { ssr: false });   // โหมดทดลองนับ (lib/stock-count-trial)
 const WarehouseScopePickerModal = dynamic(() => import("@/components/warehouse-bin-picker/scope").then((m) => m.WarehouseScopePickerModal), { ssr: false });
 
 const STATUS: Record<string, { label: string; cls: string }> = {
@@ -40,8 +42,11 @@ type Active = { session: CountSession; lines: CountLine[]; newItems: CountNewIte
 
 export default function CountPage() {
   const canView = usePermission("stock.view");
+  const canAdjust = usePermission("stock.adjust");
   const toast = useToast();
   const t = useT();
+  /** โหมดทดลองนับ: เปิดรอบใหม่เป็นรอบทดลอง (ปุ่ม "เปิดรอบทดลอง" / ติ๊กในทางเปิดทั้งคลัง) */
+  const [trialMode, setTrialMode] = useState(false);
 
   const [sessions, setSessions] = useState<CountSession[]>([]);
   const [loading, setLoading] = useState(true);
@@ -84,6 +89,7 @@ export default function CountPage() {
     const res = await apiFetch(`/api/inventory/count?id=${encodeURIComponent(id)}&with_sku=1`);
     const j = await res.json();
     if (j.error) { setError(j.error); return; }
+    markTrialRound(j.session.id, j.session.is_trial);
     setActive({ session: j.session, lines: j.lines, newItems: j.new_items ?? [], skus: j.skus ?? [] });
   }, []);
   const reload = useCallback(async () => { if (active) await openSession(active.session.id); }, [active, openSession]);
@@ -101,7 +107,7 @@ export default function CountPage() {
   }, [canView, openSession]);
   useEffect(() => {
     if (!linkWh || loading) return;
-    const s = sessions.find((x) => x.status === "counting" && x.warehouse_id === linkWh);
+    const s = sessions.find((x) => x.status === "counting" && !x.is_trial && x.warehouse_id === linkWh);
     if (s) { setLinkWh(null); void openSession(s.id); }
   }, [linkWh, loading, sessions, openSession]);
 
@@ -109,10 +115,10 @@ export default function CountPage() {
     if (!openWh && !warehouseCode && !warehouseId) { setError("เลือกคลังก่อน"); return; }
     setOpening(true); setError(null);
     try {
-      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(warehouseCode ? { action: "open", warehouse_code: warehouseCode } : { action: "open", warehouse_id: warehouseId ?? openWh!.id }) });
+      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(warehouseCode ? { action: "open", warehouse_code: warehouseCode } : { action: "open", warehouse_id: warehouseId ?? openWh!.id }), ...(trialMode && !warehouseId ? { trial: true } : {}) }) });
       const j = await res.json();
       if (j.error) throw new Error(j.error);
-      toast.success("เปิดรอบนับแล้ว — ถ่ายยอดปัจจุบันเรียบร้อย");
+      toast.success(trialMode && !warehouseId ? t("เปิดรอบทดลองแล้ว — นับได้จริง แต่ไม่แตะสต๊อกจริง", "Trial round opened — counts are real, stock is untouched") : "เปิดรอบนับแล้ว — ถ่ายยอดปัจจุบันเรียบร้อย");
       await loadSessions();
       await openSession(j.id);
     } catch (e) { setError(e instanceof Error ? e.message : "เปิดรอบไม่สำเร็จ"); }
@@ -122,7 +128,7 @@ export default function CountPage() {
   const openScope = async (body: Record<string, unknown>) => {
     setScopeSaving(true); setError(null);
     try {
-      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "open_scope", ...body }) });
+      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "open_scope", ...body, ...(trialMode ? { trial: true } : {}) }) });
       const j = await res.json();
       if (res.status === 409 && Array.isArray(j.overlaps)) {
         const list = (j.overlaps as { code: string; count_no: string | null; by: string | null }[]).map((o) => `${o.code} (${o.count_no ?? ""} · ${o.by ?? "ไม่ระบุคน"})`).join(", ");
@@ -138,8 +144,10 @@ export default function CountPage() {
     } catch (e) { setError(e instanceof Error ? e.message : "เปิดรอบไม่สำเร็จ"); }
     finally { setScopeSaving(false); }
   };
-  const busy = useMemo(() => busyHolders(sessions), [sessions]);
-  const roundOfZone = useCallback((wh: string) => sessions.find((x) => x.status === "counting" && x.warehouse_id === wh)?.count_no ?? null, [sessions]);
+  // รอบทดลองกับรอบจริงแยกกัน: ป๊อปเลือกขอบเขตเห็นเฉพาะชนิดเดียวกับที่จะเปิด
+  const sameKind = useMemo(() => sessions.filter((x) => !!x.is_trial === trialMode), [sessions, trialMode]);
+  const busy = useMemo(() => busyHolders(sameKind), [sameKind]);
+  const roundOfZone = useCallback((wh: string) => sameKind.find((x) => x.status === "counting" && x.warehouse_id === wh)?.count_no ?? null, [sameKind]);
 
   const setSessionStatus = async (s: CountSession, action: "cancel" | "reopen") => {
     setStatusBusy(true); setError(null);
@@ -207,9 +215,13 @@ export default function CountPage() {
             <div className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
               <div className="mb-2 text-sm font-medium text-slate-700">เปิดรอบนับใหม่</div>
               <div className="flex flex-wrap items-center gap-2">
-                <button onClick={() => setScopeOpen(true)} disabled={scopeSaving}
+                <button onClick={() => { setTrialMode(false); setScopeOpen(true); }} disabled={scopeSaving}
                   className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-                  <Icon name="map-pin" />{scopeSaving ? "กำลังเปิด…" : "เลือกขอบเขตจากคลัง 3D"}
+                  <Icon name="map-pin" />{scopeSaving && !trialMode ? "กำลังเปิด…" : "เลือกขอบเขตจากคลัง 3D"}
+                </button>
+                <button onClick={() => { setTrialMode(true); setScopeOpen(true); }} disabled={scopeSaving} title={t("นับ/สแกนจริง แต่ไม่แตะสต๊อกจริง — ไว้ลองว่าระบบพร้อมไหม จบแล้วได้รายงานสุขภาพระบบ", "Scan and count for real without touching stock — ends with a system health report")}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border-2 border-amber-300 bg-amber-50 px-3 text-sm font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50">
+                  <Icon name="flask" />{scopeSaving && trialMode ? t("กำลังเปิด…", "Opening…") : t("เปิดรอบทดลอง", "Open a trial round")}
                 </button>
                 <span className="text-xs text-slate-500">เลือกทั้งตึก / ทั้งชั้น / ทั้งโซน / ชั้นวางที่จะนับ — ระบบรู้คลังจากชั้นวางเอง</span>
               </div>
@@ -222,9 +234,10 @@ export default function CountPage() {
                   <div className="mt-1"><WarehousePicker value={openWh} onChange={setOpenWh} /></div>
                 </div>
                 <button onClick={() => void openNew()} disabled={opening || !openWh}
-                  className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-                  {opening ? "กำลังเปิด…" : "เปิดรอบนับ"}
+                  className={`h-10 rounded-lg px-4 text-sm font-medium text-white disabled:opacity-50 ${trialMode ? "bg-amber-600 hover:bg-amber-700" : "bg-blue-600 hover:bg-blue-700"}`}>
+                  {opening ? "กำลังเปิด…" : trialMode ? t("เปิดรอบทดลอง", "Open trial round") : "เปิดรอบนับ"}
                 </button>
+                <label className="inline-flex h-10 items-center gap-1.5 text-xs text-amber-800"><input type="checkbox" checked={trialMode} onChange={(e) => setTrialMode(e.target.checked)} />{t("เป็นรอบทดลอง", "Trial round")}</label>
                 <button onClick={() => void openNew("WH-ONLINE")} disabled={opening}
                   className="h-10 rounded-lg border border-blue-300 bg-blue-50 px-3 text-sm font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50">
                   ＋ รอบนับคลังออนไลน์ (WH-ONLINE)
@@ -244,6 +257,7 @@ export default function CountPage() {
                       <li key={s.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm">
                         <span className="font-mono text-xs">{s.count_no}</span>
                         <span className="min-w-0 flex-1 truncate">{s.warehouse_name ?? s.warehouse_code ?? "—"} <span className="text-xs text-slate-400">{s.created_at?.slice(0, 10)}</span></span>
+                        {s.is_trial && <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800"><Icon name="flask" />{t("ทดลอง", "Trial")}</span>}
                         <span className={`rounded border px-2 py-0.5 text-[11px] ${st.cls}`}>{st.label}</span>
                         {s.status === "counting" && (
                           <button onClick={() => setCancelTarget(s)} disabled={statusBusy} className="rounded-md border border-red-200 px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50">ยกเลิกรอบ</button>
@@ -272,7 +286,7 @@ export default function CountPage() {
               <select value={active.session.id} onChange={(e) => void openSession(e.target.value)}
                 className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm sm:flex-none">
                 {[active.session, ...counting.filter((s) => s.id !== active.session.id)].map((s) => (
-                  <option key={s.id} value={s.id}>{s.count_no} · {s.warehouse_name ?? s.warehouse_code ?? "—"}{activeParts(s.parts).length ? ` · ${activeParts(s.parts).map((p) => p.label).join(" + ")}` : ""}</option>
+                  <option key={s.id} value={s.id}>{s.count_no}{s.is_trial ? ` · ${t("ทดลอง", "trial")}` : ""} · {s.warehouse_name ?? s.warehouse_code ?? "—"}{activeParts(s.parts).length ? ` · ${activeParts(s.parts).map((p) => p.label).join(" + ")}` : ""}</option>
                 ))}
               </select>
               <span className={`rounded border px-2 py-0.5 text-[11px] ${(STATUS[active.session.status] ?? STATUS.counting).cls}`}>{(STATUS[active.session.status] ?? STATUS.counting).label}</span>
@@ -297,8 +311,13 @@ export default function CountPage() {
                   )}
                 </div>
                 <CountPartsList countId={active.session.id} parts={active.session.parts} editable={!isLocked} me={me} onChanged={async () => { await reload(); await loadSessions(); }} />
-                {!isLocked && <button type="button" onClick={() => setScopeOpen(true)} className="mt-1.5 text-xs text-blue-700 hover:underline">＋ เพิ่มส่วนนับจากคลัง 3D</button>}
+                {!isLocked && <button type="button" onClick={() => { setTrialMode(!!active.session.is_trial); setScopeOpen(true); }} className="mt-1.5 text-xs text-blue-700 hover:underline">＋ เพิ่มส่วนนับจากคลัง 3D</button>}
               </div>
+            )}
+            {(active.session.is_trial || active.session.trial_converted_at) && (
+              <TrialBar session={active.session} canAdjust={canAdjust}
+                onChanged={async () => { await reload(); await loadSessions(); }}
+                onDiscarded={() => { setActive(null); void loadSessions(); }} />
             )}
             <CountStation key={`${active.session.id}:${stationKey}`} session={active.session} lines={active.lines} newItems={active.newItems} skus={active.skus}
               reload={reload} initialLoc={linkLoc} myHolders={onlyMine ? myHolders : undefined} />

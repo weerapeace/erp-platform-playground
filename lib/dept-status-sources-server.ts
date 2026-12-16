@@ -421,7 +421,7 @@ async function stockProblems({ admin }: { admin: Admin }): Promise<SourceResult>
 
 /** รอบนับสต๊อกที่ยังเปิดอยู่ */
 async function stockCounts({ admin }: { admin: Admin }): Promise<SourceResult> {
-  const { data, error } = await admin.from("erp_stock_counts").select("id, count_no, warehouse_id, status, actor, created_at").eq("status", "counting").order("created_at").limit(500);
+  const { data, error } = await admin.from("erp_stock_counts").select("id, count_no, warehouse_id, status, actor, created_at").eq("status", "counting").eq("is_trial", false).order("created_at").limit(500);   // รอบทดลองไม่นับ (lib/stock-count-trial)
   if (error) throw new Error(error.message);
   const wh = await warehouseNames(admin);
   const today = bkkToday();

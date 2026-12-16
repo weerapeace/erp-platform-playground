@@ -27,12 +27,13 @@ async function loadTree(admin: Admin): Promise<Pick<WhLayoutTree, "buildings" | 
 const holderCode = (tree: Awaited<ReturnType<typeof loadTree>>, id: string) =>
   tree.racks.find((r) => r.id === id)?.code ?? tree.items.find((x) => x.id === id)?.label ?? id.slice(0, 6);
 
-export async function openScopeParts(admin: Admin, actor: Actor, input: { holders: string[]; by: string | null; by_name: string | null; allowOverlap?: boolean; checkOnly?: boolean }) {
+export async function openScopeParts(admin: Admin, actor: Actor, input: { holders: string[]; by: string | null; by_name: string | null; allowOverlap?: boolean; checkOnly?: boolean; trial?: boolean }) {
   const tree = await loadTree(admin);
   const { zones, noZone } = splitByZone(tree, input.holders);
   if (!zones.size) return { error: noZone.length ? "ที่เก็บที่เลือกยังไม่ได้ตั้งโซนสต็อก — ไปตั้งในผังคลัง 3D ก่อน" : "ไม่พบชั้นวางที่เลือกบนผังคลัง", status: 400 as const };
 
-  const { data: counting } = await admin.from("erp_stock_counts").select("id, count_no, status, warehouse_id, actor, parts, created_at").eq("status", "counting").order("created_at", { ascending: false });
+  const { data: counting } = await admin.from("erp_stock_counts").select("id, count_no, status, warehouse_id, actor, parts, created_at").eq("status", "counting").eq("is_trial", !!input.trial).order("created_at", { ascending: false });
+  // รอบทดลอง (lib/stock-count-trial) แยกขาดจากรอบจริง: ส่วนนับจริงไม่ไปต่อรอบทดลอง · ทดลองไม่ไปต่อรอบจริง · เช็กซ้อนเฉพาะชนิดเดียวกัน
   const rounds = (counting ?? []) as Round[];
   if (!input.allowOverlap) {
     const ov = partOverlaps(rounds, [...zones.values()].flat());
@@ -60,11 +61,11 @@ export async function openScopeParts(admin: Admin, actor: Actor, input: { holder
       created_by: actor.email, created_at: new Date().toISOString(), cancelled_at: null, cancelled_by: null,
     };
     const parts = [...(round.parts ?? []), part];
-    const { error } = await admin.from("erp_stock_counts").update({ parts, updated_at: new Date().toISOString() }).eq("id", round.id);
+    const { error } = await admin.from("erp_stock_counts").update({ parts, ...(opened && input.trial ? { is_trial: true } : {}), updated_at: new Date().toISOString() }).eq("id", round.id);
     if (error) return { error: error.message, status: 500 as const };
     await writeAudit(admin, {
       action: opened ? "create" : "update", entityType: "erp_stock_counts", entityId: round.id, actorId: actor.id, actorName: actor.email,
-      metadata: { count_no: round.count_no, add_part: { label: part.label, holders: ids.length, by: part.by }, opened },
+      metadata: { count_no: round.count_no, add_part: { label: part.label, holders: ids.length, by: part.by }, opened, ...(input.trial ? { trial: true } : {}) },
     });
     out.push({ id: round.id, count_no: round.count_no, warehouse_id: wh, opened, label: part.label, part_id: part.id });
   }

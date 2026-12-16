@@ -40,7 +40,7 @@ export async function loadWarehouseBins(admin: Admin, warehouseIds: string[]): P
 
 /** เตือนรอบค้าง (วันละครั้งต่อรอบ) — คืนจำนวนรอบที่เตือน */
 export async function notifyStaleCounts(admin: Admin, now = Date.now()): Promise<{ rounds: number; sent: number }> {
-  const { data } = await admin.from("erp_stock_counts").select("id, count_no, warehouse_id, actor, created_at, stale_notified_at").eq("status", "counting");
+  const { data } = await admin.from("erp_stock_counts").select("id, count_no, warehouse_id, actor, created_at, stale_notified_at").eq("status", "counting").eq("is_trial", false);   // รอบทดลองไม่เตือน
   const rows = ((data ?? []) as { id: string; count_no: string | null; warehouse_id: string | null; actor: string | null; created_at: string; stale_notified_at: string | null }[])
     .filter((c) => staleInfo(c.created_at, now).stale && (!c.stale_notified_at || now - Date.parse(c.stale_notified_at) > 20 * 3600_000));
   if (!rows.length) return { rounds: 0, sent: 0 };

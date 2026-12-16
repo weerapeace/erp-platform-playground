@@ -7,6 +7,7 @@ import { fetchAllPages } from "@/lib/fetch-all";
 import { applyNewItemParent } from "@/lib/count-item-edit-server";
 import { openScopeParts, updatePart } from "@/lib/stock-count-parts-server";
 import { cleanPartInput, type CountPart } from "@/lib/stock-count-parts";
+import { isTrialCount, isTrialNewItem, TRIAL_BLOCK_MSG } from "@/lib/stock-count-trial-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -17,6 +18,9 @@ export type CountSession = {
   status: string; note: string | null; created_at: string; applied_at: string | null;
   /** ส่วนนับจากผังคลัง 3D (ขอบเขต + คนนับ) · lib/stock-count-parts */
   parts?: CountPart[] | null;
+  /** รอบทดลอง (lib/stock-count-trial) — นับ/สแกนจริง แต่ปรับสต๊อกจริงไม่ได้ · ไม่เข้ารายงาน */
+  is_trial?: boolean | null;
+  trial_converted_at?: string | null;
 };
 export type CountLine = {
   id: string; product_id: string | null; product_sku: string | null; product_name: string | null;
@@ -148,6 +152,12 @@ export async function POST(request: NextRequest) {
     if (!whId) return NextResponse.json({ error: "เลือกคลังก่อน" }, { status: 400 });
     const { data, error } = await admin.rpc("erp_stock_count_open", { p_warehouse_id: whId, p_actor: actor });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    // รอบทดลอง (โหมดทดลองนับ · lib/stock-count-trial) — ติดธงทันทีหลังเปิด · ติดไม่สำเร็จ = ยกเลิกรอบทิ้ง (ไม่ปล่อยให้กลายเป็นรอบจริง)
+    if (body.trial === true) {
+      const { error: e2 } = await admin.from("erp_stock_counts").update({ is_trial: true }).eq("id", String(data));
+      if (e2) { await admin.from("erp_stock_counts").update({ status: "cancelled" }).eq("id", String(data)); return NextResponse.json({ error: "เปิดรอบทดลองไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 }); }
+      await writeAudit(admin, { action: "create", entityType: "erp_stock_counts", entityId: String(data), actorId: user?.id ?? null, actorName: actor, metadata: { trial: true, warehouse_id: whId } });
+    }
     return NextResponse.json({ id: data, error: null });
   }
 
@@ -157,7 +167,7 @@ export async function POST(request: NextRequest) {
     const denied = await guardApi(request, "stock.view"); if (denied) return denied;
     const inp = cleanPartInput({ holders: body.holders, by: body.by, by_name: body.by_name });
     if (!inp) return NextResponse.json({ error: "เลือกชั้นวางอย่างน้อย 1 ตัว" }, { status: 400 });
-    const r = await openScopeParts(admin, { id: user?.id ?? null, email: actor }, { holders: inp.holders, by: inp.by, by_name: inp.by_name, allowOverlap: body.allow_overlap === true });
+    const r = await openScopeParts(admin, { id: user?.id ?? null, email: actor }, { holders: inp.holders, by: inp.by, by_name: inp.by_name, allowOverlap: body.allow_overlap === true, trial: body.trial === true });
     const { status, ...rest } = r;
     return NextResponse.json({ error: null, ...rest }, { status });
   }
@@ -207,6 +217,7 @@ export async function POST(request: NextRequest) {
     if (!body.count_id) return NextResponse.json({ error: "ไม่พบรอบนับ" }, { status: 400 });
     const locked = await lockedReason(admin, body.count_id);
     if (locked) return NextResponse.json({ error: locked }, { status: 400 });
+    if (await isTrialCount(admin, String(body.count_id))) return NextResponse.json({ error: "รอบนี้เป็นรอบทดลอง ปรับสต๊อกจริงไม่ได้ — กด \"เปลี่ยนเป็นรอบจริง\" ก่อน" }, { status: 400 });
     const { data, error } = await admin.rpc("erp_stock_count_apply", { p_count_id: body.count_id, p_actor: actor });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ adjusted: data, error: null });
@@ -520,6 +531,7 @@ export async function POST(request: NextRequest) {
     const denied = await guardApi(request, "stock.view"); if (denied) return denied;
     const id = typeof body.id === "string" ? body.id : "", sku_id = typeof body.sku_id === "string" ? body.sku_id : "";
     if (!id || !sku_id) return NextResponse.json({ error: "ต้องมีสินค้าใหม่ + SKU" }, { status: 400 });
+    if (await isTrialNewItem(admin, id)) return NextResponse.json({ error: TRIAL_BLOCK_MSG }, { status: 400 });
     const { data, error } = await admin.rpc("erp_stock_count_link_new_item", { p_new_item_id: id, p_sku_id: sku_id, p_actor: actor });
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
     await writeAudit(admin, { action: "link_sku", entityType: "erp_stock_count_new_items", entityId: id, actorId: user?.id ?? null, actorName: actor, metadata: { sku_id, moved_lines: data } });

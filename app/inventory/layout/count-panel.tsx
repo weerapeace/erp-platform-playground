@@ -14,12 +14,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { COUNT_TINT, COUNT_TINT_LABEL } from "@/components/warehouse-3d";
 import { CountLegend, DiffRuleField } from "@/components/warehouse-bin-picker";
 import { useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
 import { binBusyBy, binCountStatus, countBinHref, holderBinCode, type WhBinCountStatus, type WhCountLineLite, type WhHolder } from "@/lib/warehouse-layout";
 
-type CountSessionLite = { id: string; count_no: string | null; warehouse_id: string | null; warehouse_code: string | null; warehouse_name: string | null; status: string; created_at: string };
+type CountSessionLite = { id: string; count_no: string | null; warehouse_id: string | null; warehouse_code: string | null; warehouse_name: string | null; status: string; created_at: string; is_trial?: boolean | null };
 type CountLineRow = WhCountLineLite & { id: string; product_name: string | null; counted_by?: string | null; counted_at?: string | null };
 
 const PICK_KEY = "erp.wh3d.countRound";
@@ -97,7 +98,7 @@ export function CountCard({ overlay, prefix, totalBins, countedBins, holder, lev
   const counting = (sessions ?? []).filter((s) => s.status === "counting");
   const others = (sessions ?? []).filter((s) => s.status !== "counting").slice(0, 10);
   const picked = (sessions ?? []).find((s) => s.id === countId) ?? null;
-  const label = (s: CountSessionLite) => `${s.count_no ?? s.id.slice(0, 8)} · ${s.warehouse_code ?? "?"}${s.status !== "counting" ? ` (${STATUS_TH[s.status] ?? s.status})` : ""}`;
+  const label = (s: CountSessionLite) => `${s.count_no ?? s.id.slice(0, 8)} · ${s.warehouse_code ?? "?"}${s.status !== "counting" ? ` (${STATUS_TH[s.status] ?? s.status})` : ""}${s.is_trial ? ` · ${tr("ทดลอง", "trial")}` : ""}`;
   const pct = totalBins ? Math.round((countedBins / totalBins) * 100) : 0;
 
   const code = holder && level && bin ? holderBinCode(prefix, holder, level, bin) : null;
@@ -107,7 +108,7 @@ export function CountCard({ overlay, prefix, totalBins, countedBins, holder, lev
   // รอบที่จะใช้นับช่องนี้: รอบที่เลือกไว้ (ถ้ายังนับอยู่และโซนตรง) → รอบที่เปิดอยู่ของโซนนี้ → ไม่มี = ไปเปิดรอบที่หน้านับ
   const target = holder
     ? (picked && picked.status === "counting" && (!holder.warehouse_id || picked.warehouse_id === holder.warehouse_id) ? picked : null)
-      ?? counting.find((s) => holder.warehouse_id && s.warehouse_id === holder.warehouse_id) ?? null
+      ?? counting.find((s) => !s.is_trial && holder.warehouse_id && s.warehouse_id === holder.warehouse_id) ?? null   // รอบทดลองต้องเลือกเอง ไม่หยิบให้อัตโนมัติ
     : null;
 
   return (

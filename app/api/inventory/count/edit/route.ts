@@ -22,6 +22,7 @@ import { writeAudit, writeAuditId, auditDiff } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { EDIT_FIELDS, type CountDraft, type DraftData } from "@/lib/count-item-edit";
 import { loadSkuMasters } from "@/lib/count-item-edit-server";
+import { isTrialCount, TRIAL_BLOCK_MSG } from "@/lib/stock-count-trial-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -262,6 +263,7 @@ export async function POST(request: NextRequest) {
     const productId = body.product_id;
     const keys = Array.isArray(body.keys) ? [...new Set(body.keys.filter((k): k is string => typeof k === "string" && k.startsWith("stock-count/")))] : [];
     if (!isUuid(productId) || !keys.length) return NextResponse.json({ error: "ไม่มีรูปที่จะแนบ" }, { status: 400 });
+    if (await isTrialCount(admin, isUuid(body.count_id) ? String(body.count_id) : null)) return NextResponse.json({ error: TRIAL_BLOCK_MSG }, { status: 400 });
     const db = supabaseFromRequest(request);
     const out: { key: string; id: string | null }[] = [];
     for (const key of keys) {
@@ -281,6 +283,7 @@ export async function POST(request: NextRequest) {
   // ── อัปเดต SKU หลักเสร็จ → จดว่าส่งแล้ว + ประวัติ เก่า → ใหม่ ──
   if (action === "mark_synced") {
     const denied = await guardApi(request, "products.edit"); if (denied) return denied;
+    if (await isTrialCount(admin, isUuid(body.count_id) ? String(body.count_id) : null)) return NextResponse.json({ error: TRIAL_BLOCK_MSG }, { status: 400 });
     const { data: d } = await admin.from("erp_stock_count_item_drafts").select("*").eq("count_id", String(body.count_id)).eq("product_id", String(body.product_id)).maybeSingle();
     if (!d) return NextResponse.json({ error: "ไม่พบร่าง" }, { status: 404 });
     const now = new Date().toISOString();

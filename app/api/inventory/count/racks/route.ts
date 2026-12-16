@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 const LINE_COLS = "count_id, product_id, new_item_id, product_sku, system_qty, counted_qty, damaged_qty, sample_qty, location_code, counted_by, counted_at";
-const SES_COLS = "id, count_no, status, warehouse_id, created_at, applied_at, reverted_at, skipped_locations, parts";
+const SES_COLS = "id, count_no, status, warehouse_id, created_at, applied_at, reverted_at, skipped_locations, parts, is_trial";
 /** ผลต่างระดับ SKU ต้องใช้บรรทัดทั้งรอบ — โหลดเต็มเฉพาะรอบล่าสุดไม่เกินเท่านี้ (รอบเก่ากว่าดูผลต่างจากบรรทัดของชั้นนี้) */
 const FULL_ROUNDS = 4;
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
@@ -48,13 +48,18 @@ export async function GET(request: NextRequest) {
     const holders: RackHolderBins[] = [...byHolder].map(([id, bins]) => ({ id, bins }));
     const prefix = `${(building as WhBuilding).code}-${(floor as WhFloor).name}-`;
 
-    const [floorLines, { data: open }, { data: resets }] = await Promise.all([
+    const [floorLines0, { data: open }, { data: resets }] = await Promise.all([
       fetchAllPages<RackCountLine>((from, to) => admin.from("erp_stock_count_lines").select(LINE_COLS).ilike("location_code", `${likeEsc(prefix)}%`).order("id").range(from, to), { strict: true }),
-      admin.from("erp_stock_counts").select(SES_COLS).eq("status", "counting"),
+      admin.from("erp_stock_counts").select(SES_COLS).eq("status", "counting").eq("is_trial", false),
       admin.from("erp_wh_rack_count_resets").select("*").eq("floor_id", floorId).order("reopened_at", { ascending: false }).limit(500),
     ]);
-    const ids = [...new Set(floorLines.map((l) => l.count_id))];
-    const { data: touched } = ids.length ? await admin.from("erp_stock_counts").select(SES_COLS).in("id", ids) : { data: [] };
+    const ids0 = [...new Set(floorLines0.map((l) => l.count_id))];
+    const { data: touched0 } = ids0.length ? await admin.from("erp_stock_counts").select(SES_COLS).in("id", ids0) : { data: [] };
+    // รอบทดลอง (lib/stock-count-trial) ไม่นับเป็นสถานะการนับของผังคลัง
+    const trial = new Set(((touched0 ?? []) as { id: string; is_trial?: boolean }[]).filter((s) => s.is_trial).map((s) => s.id));
+    const touched = ((touched0 ?? []) as unknown as (RackCountSession & { is_trial?: boolean })[]).filter((s) => !trial.has(s.id));
+    const floorLines = floorLines0.filter((l) => !trial.has(l.count_id));
+    const ids = ids0.filter((id) => !trial.has(id));
     const sessions = new Map<string, RackCountSession>();
     for (const s of [...(touched ?? []), ...(open ?? [])] as RackCountSession[]) sessions.set(s.id, s);
     // ผลต่างระดับ SKU: รอบล่าสุดที่ยังไม่ยกเลิก โหลดบรรทัดทั้งรอบ

@@ -16,6 +16,7 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { draftChanges, draftImageChanges, showValue, type CountDraft, type FieldChange, type SkuMaster } from "@/lib/count-item-edit";
 import { postEdit, sendJson } from "./count-edit-api";
+import { isTrialRound } from "./trial-log";
 
 export type SyncItem = { master: SkuMaster; draft: CountDraft };
 type Names = { uoms: Map<string, string>; partners: Map<string, string> };
@@ -92,7 +93,7 @@ async function syncOne(countId: string, it: SyncItem): Promise<{ errors: string[
   const keyToId = new Map<string, string>();
   if (im.images_add?.length) {
     try {
-      const j = await postEdit({ action: "attach_images", product_id: m.id, keys: im.images_add.map((x) => x.key) });
+      const j = await postEdit({ action: "attach_images", count_id: countId, product_id: m.id, keys: im.images_add.map((x) => x.key) });
       for (const a of (j.attached ?? []) as { key: string; id: string | null }[]) if (a.id) keyToId.set(a.key, a.id);
     } catch (e) { errors.push(e instanceof Error ? e.message : "แนบรูปไม่สำเร็จ"); }
   }
@@ -129,9 +130,11 @@ export function CountMasterSyncDialog({ open, items, countId, names, onClose, on
 
   const rows = useMemo(() => items.map((it) => ({ it, ch: draftChanges(it.master, it.draft.data), im: draftImageChanges(it.draft.data) })), [items]);
   const chosen = rows.filter((r) => !skip.has(r.it.master.id));
+  const trial = isTrialRound(countId);   // โหมดทดลองนับ: ห้ามเขียนข้อมูลสินค้าจริง (เซิร์ฟเวอร์กันซ้ำที่ attach_images / mark_synced)
 
   const run = async () => {
     if (!chosen.length || busy) return;
+    if (trial) { toast.warning("รอบนี้เป็นรอบทดลอง — อัปเดต SKU หลักไม่ได้ (เปลี่ยนเป็นรอบจริงก่อน)"); return; }
     setBusy(true);
     const allUndo: { it: SyncItem; steps: UndoStep[] }[] = [];
     const nextFails: Record<string, string[]> = {};
@@ -167,7 +170,8 @@ export function CountMasterSyncDialog({ open, items, countId, names, onClose, on
         <div className="flex w-full flex-wrap items-center justify-end gap-2">
           <span className="mr-auto text-xs text-slate-500">ย้อนกลับได้จากปุ่มในแจ้งเตือนหลังอัปเดต · รูปที่ลบกู้ได้ที่ประวัติเวอร์ชันของหน้าสินค้า</span>
           <button type="button" onClick={onClose} disabled={busy} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">ยกเลิก</button>
-          <button type="button" onClick={() => void run()} disabled={busy || !chosen.length}
+          {trial && <span className="w-full text-xs font-medium text-amber-700">รอบทดลอง — อัปเดต SKU หลักไม่ได้ (ค่าที่แก้เก็บเป็นร่างในรอบไว้ เปลี่ยนเป็นรอบจริงแล้วค่อยอัปเดต)</span>}
+          <button type="button" onClick={() => void run()} disabled={busy || !chosen.length || trial}
             className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
             {busy ? "กำลังอัปเดต…" : `ยืนยันอัปเดต ${chosen.length} รายการ`}
           </button>

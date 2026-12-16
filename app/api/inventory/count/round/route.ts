@@ -40,6 +40,7 @@ type CountRow = {
   paused_at: string | null; paused_by: string | null; last_location: string | null; variance_pct: number; variance_abs: number;
   skipped_locations: SkippedBin[] | null; apply_summary: unknown; applied_at: string | null; applied_by: string | null;
   reverted_at: string | null; reverted_by: string | null;
+  is_trial?: boolean | null;
 };
 export type RoundInfo = {
   id: string; count_no: string | null; status: string; created_at: string; actor: string | null;
@@ -51,6 +52,8 @@ export type RoundResume = {
   id: string; count_no: string | null; warehouse_name: string | null; created_at: string; stale_days: number; stale: boolean;
   paused_at: string | null; paused_by: string | null; last_location: string | null; last_at: string | null; last_by: string | null;
   bins_total: number; bins_done: number; next_bin: string | null; skus_counted: number; skus_total: number;
+  /** รอบทดลอง (lib/stock-count-trial) — ไม่เตือนรอบค้าง */
+  is_trial: boolean;
 };
 
 const LINE_COLS = "product_id, new_item_id, product_sku, product_name, system_qty, counted_qty, damaged_qty, sample_qty, location_code, counted_by, counted_at";
@@ -120,13 +123,13 @@ export async function GET(request: NextRequest) {
     const last = lastCountedBin(lines);
     const lastLoc = c.paused_at && c.last_location ? c.last_location : last?.code ?? c.last_location;
     const totals = skuTotals(lines);
-    const st = staleInfo(c.created_at);
+    const st = c.is_trial ? { days: staleInfo(c.created_at).days, stale: false } : staleInfo(c.created_at);
     rounds.push({
       id: c.id, count_no: c.count_no, warehouse_name: whName.get(c.warehouse_id ?? "") ?? null, created_at: c.created_at,
       stale_days: st.days, stale: st.stale, paused_at: c.paused_at, paused_by: c.paused_by,
       last_location: lastLoc ?? null, last_at: c.paused_at ?? last?.at ?? null, last_by: c.paused_by ?? last?.by ?? null,
       bins_total: p.total, bins_done: p.counted + p.skipped, next_bin: nextBin(all, p.remaining, lastLoc),
-      skus_counted: totals.filter((t) => t.counted != null).length, skus_total: totals.length,
+      skus_counted: totals.filter((t) => t.counted != null).length, skus_total: totals.length, is_trial: !!c.is_trial,
     });
   }
   return NextResponse.json({ rounds, error: null }, { headers: { "Cache-Control": "no-store" } });
@@ -263,6 +266,8 @@ export async function POST(request: NextRequest) {
   }
 
   if (action === "apply") {
+    // รอบทดลอง (lib/stock-count-trial) ปรับสต๊อกจริงไม่ได้ — ฐานข้อมูลกันซ้ำอีกชั้น (trigger erp_stock_counts_trial_guard)
+    if (c.is_trial) return bad("รอบนี้เป็นรอบทดลอง ปรับสต๊อกจริงไม่ได้ — กด \"เปลี่ยนเป็นรอบจริง\" ก่อน");
     // แถวตรวจที่ยอดครั้งแรกเปลี่ยนไปแล้ว และ SKU นั้นไม่เกินเกณฑ์แล้ว = ไม่ใช้แล้ว (ลบ) — กันฐานข้อมูลใช้ยอดนับซ้ำเก่า
     const stale = reviews.filter((r) => { const t = totals.find((x) => x.product_id === r.product_id); return !!t && num(r.first_qty) !== (t.counted ?? 0) && varianceOf(t, th) !== "over"; });
     if (stale.length) {
