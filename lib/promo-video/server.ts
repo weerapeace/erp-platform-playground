@@ -42,7 +42,7 @@ function cleanItems(v: unknown): PromoItem[] | null {
 function cleanTexts(v: unknown): Record<string, string> | null {
   if (!isObj(v)) return null;
   const out: Record<string, string> = {};
-  for (const k of ["title", "subtitle", "price", "old_price", "cta"]) if (k in v) out[k] = str(v[k], 120);
+  for (const k of ["title", "subtitle", "price", "old_price", "cta", "brand", "hl1", "hl2", "hl3"]) if (k in v) out[k] = str(v[k], 120);
   return out;
 }
 function cleanOptions(v: unknown): Record<string, unknown> | null {

@@ -8,6 +8,7 @@
  */
 import type { PromoAspect, PromoLayout, PromoOptions, PromoTexts, PromoTiming, PromoPoint } from "./types";
 import { drawFestivalBack, drawFestivalFront, festivalOf, motionPose, type ResolvedMotion } from "./motions";
+import { TEMPLATE_ENGINES, TEMPLATE_ITEM_LEN, TEMPLATE_NEEDS_PNG, sharedTextsOf, templateTiming } from "./template-engines";
 
 export type SceneItem = { name: string; code: string; img: HTMLImageElement | null; transparent: boolean | null };
 /** ฉาก 1 ฉากที่พร้อมวาด · timing = ค่าที่ผู้ใช้เลื่อน (ไม่ใส่ = ตามเทมเพลต) · duration = ความยาวที่ผู้ใช้ตั้ง */
@@ -25,10 +26,10 @@ export const ASPECT_SIZE: Record<PromoAspect, [number, number]> = {
 };
 
 /** เทมเพลตไหนวางสินค้า "ลอย" บนพื้น (ควรเป็น PNG พื้นใส) */
-export const ENGINE_NEEDS_PNG: Record<string, boolean> = { pop: true, unbox: true, slide: false };
+export const ENGINE_NEEDS_PNG: Record<string, boolean> = { pop: true, ...TEMPLATE_NEEDS_PNG };
 
 /** ระยะเวลาท่าเข้าของแต่ละชิ้น (วินาที) — แถบในแถบเวลาละเอียดยาวเท่านี้ */
-export const ANIM_LEN = { title: 0.5, subtitle: 0.5, price: 0.5, cta: 0.45, item: { pop: 0.45, unbox: 0.6, slide: 1.6 } as Record<string, number> };
+export const ANIM_LEN = { title: 0.5, subtitle: 0.5, price: 0.5, cta: 0.45, item: { pop: 0.45, ...TEMPLATE_ITEM_LEN } as Record<string, number> };
 export const itemAnimLen = (engine: string) => ANIM_LEN.item[engine] ?? 0.5;
 /** ช่วงเปลี่ยนฉาก (จางซ้อน) */
 export const SCENE_FADE = 0.25;
@@ -44,9 +45,9 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 export type FullTiming = { title: number; subtitle: number; items: number[]; price: number; cta: number; end: number };
 
 function defaultTiming(engine: string, n: number): FullTiming {
+  const tt = templateTiming(engine, n);   // เทมเพลตใน template-engines.ts
+  if (tt) return tt;
   const m = Math.max(1, n);
-  if (engine === "unbox") { const price = 1.0 + m * 0.6 + 0.3; return { title: 0.05, subtitle: 0.25, items: Array.from({ length: n }, (_, i) => 1.0 + i * 0.6), price, cta: price + 0.45, end: price + 2.6 }; }
-  if (engine === "slide") { const price = m * 1.6 + 0.2; return { title: 0.05, subtitle: 0.25, items: Array.from({ length: n }, (_, i) => i * 1.6), price, cta: price + 0.45, end: price + 2.6 }; }
   const price = 0.5 + m * 0.5 + 0.2;
   return { title: 0.05, subtitle: 0.25, items: Array.from({ length: n }, (_, i) => 0.5 + i * 0.5), price, cta: price + 0.45, end: price + 2.6 };
 }
@@ -222,7 +223,7 @@ function gridSlots(n: number, a: { x: number; y: number; w: number; h: number })
 }
 
 type Area = { x: number; y: number; w: number; h: number };
-type Engine = (ctx: CanvasRenderingContext2D, w: number, h: number, t: number, sc: PromoScene, tm: FullTiming, area: Area) => void;
+type Engine = (ctx: CanvasRenderingContext2D, w: number, h: number, t: number, sc: PromoScene, tm: FullTiming, area: Area, L?: FullLayout) => void;
 
 const ENGINES: Record<string, Engine> = {
   pop(ctx, w, h, t, sc, tm, area) {
@@ -241,61 +242,7 @@ const ENGINES: Record<string, Engine> = {
       drawItem(ctx, it, slots[i].x, slots[i].y, slots[i].size, p > 0 ? sp + bob : 0, clamp(p * 3), !!sc.options.card);
     });
   },
-  unbox(ctx, w, h, t, sc, tm, area) {
-    const u = Math.min(w, h) / 720;
-    const accent = sc.options.accent || "#F26B1D";
-    const bw = Math.min(w * 0.5, area.w * 0.6), bh = h * 0.13, bx = area.x + area.w / 2 - bw / 2, by = area.y + area.h - bh * 0.6;
-    const first = tm.items.length ? Math.min(...tm.items) : 1;
-    const lid = easeInOut(prog(t, Math.max(0, first - 0.7), 0.6)) * 0.62;
-    const fade = 1 - prog(t, tm.price - 0.3, 0.5);
-    const slots = gridSlots(sc.items.length, { ...area, h: area.h * 0.85 });
-    sc.items.forEach((it, i) => {
-      const p = easeOut(prog(t, tm.items[i], ANIM_LEN.item.unbox));
-      if (p <= 0) return;
-      const sx = bx + bw / 2, sy = by + bh * 0.3;
-      const x = sx + (slots[i].x - sx) * p, y = sy + (slots[i].y - sy) * p;
-      drawItem(ctx, it, x, y, slots[i].size, 0.3 + 0.7 * p, clamp(p * 2), !!sc.options.card);
-    });
-    if (fade > 0) {
-      ctx.save(); ctx.globalAlpha *= fade;
-      ctx.fillStyle = "#C98A55"; rr(ctx, bx, by, bw, bh, 10 * u); ctx.fill();
-      ctx.fillStyle = accent; ctx.fillRect(bx + bw / 2 - 14 * u, by, 28 * u, bh);
-      // ฝากล่อง: พับขึ้นรอบบานพับซ้าย แล้วจางไปพร้อมกล่อง
-      const lh = bh * 0.32;
-      ctx.save(); ctx.translate(bx, by); ctx.rotate(-lid * 1.9);
-      ctx.fillStyle = "#B57843"; rr(ctx, 0, -lh, bw, lh, 8 * u); ctx.fill();
-      ctx.fillStyle = accent; ctx.fillRect(bw / 2 - 14 * u, -lh, 28 * u, lh);
-      ctx.restore(); ctx.restore();
-    }
-  },
-  slide(ctx, w, h, t, sc, tm, area) {
-    const n = sc.items.length;
-    const u = Math.min(w, h) / 720;
-    const size = Math.min(area.w * 0.86, area.h * 0.9);
-    const cx = area.x + area.w / 2, cy = area.y + area.h / 2 - 20 * u;
-    sc.items.forEach((it, i) => {
-      const s = tm.items[i];
-      const next = i < n - 1 ? tm.items[i + 1] : Infinity;
-      const pin = easeOut(prog(t, s, 0.4));
-      const pout = isFinite(next) ? easeInOut(prog(t, next - 0.35, 0.35)) : 0;
-      if (pin <= 0 || pout >= 1) return;
-      const x = cx + (1 - pin) * w * 0.9 - pout * w * 0.9;
-      drawItem(ctx, it, x, cy, size, 1, 1, sc.options.card !== false);
-      if (pout < 0.5) {
-        ctx.save(); ctx.globalAlpha *= pin * (1 - pout * 2);
-        ctx.textAlign = "center"; ctx.fillStyle = "#1C1C1B";
-        fitText(ctx, it.name, 600, 30 * u, w * 0.8, sc.font);
-        ctx.fillText(it.name, x, cy + size / 2 + 40 * u);
-        ctx.restore();
-      }
-    });
-    // จบ: แถวรูปย่อทุกชิ้น
-    const endP = easeOut(prog(t, tm.price - 0.4, 0.5));
-    if (endP > 0 && n > 1) {
-      const ts = Math.min((w * 0.86) / n, h * 0.1);
-      sc.items.forEach((it, i) => drawItem(ctx, it, w / 2 - (n * ts) / 2 + ts * (i + 0.5), area.y + area.h + ts * 0.2, ts * 0.86, endP, endP, true));
-    }
-  },
+  ...TEMPLATE_ENGINES,   // แกะกล่อง · สไลด์ · ราคาเด้ง · ฮีโร่ · ซูมช้า · ก่อน-หลัง · แคมเปญ (template-engines.ts)
 };
 
 export const promoEngines = () => Object.keys(ENGINES);
@@ -319,9 +266,9 @@ export function drawPromoFrame(ctx: CanvasRenderingContext2D, w: number, h: numb
   drawBackground(ctx, w, h, t, sc.options.bg || "#F6E7DC");
   const fest = festivalOf(sc.options.festival);
   if (fest) drawFestivalBack(ctx, w, h, t, fest, sc.font);
-  e(ctx, w, h, t, sc, tm, area);
+  e(ctx, w, h, t, sc, tm, area, L);
   if (sc.items.length) boxes?.push({ key: "items", ...area });
-  drawTexts(ctx, w, h, t, sc, tm, L, boxes);
+  drawTexts(ctx, w, h, t, sharedTextsOf(sc), tm, L, boxes);
   if (fest) drawFestivalFront(ctx, w, h, t, fest);
   ctx.restore();
 }

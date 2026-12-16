@@ -13,6 +13,7 @@ import { Icon } from "@/components/icon";
 import { getSkuPrices, getSkuStock, aiPromoCaption, uploadPromoFile, type SkuLive } from "@/lib/promo-video/client";
 import { detectBeats, loadMusic, prepareMusicFile } from "@/lib/promo-video/media";
 import { BASE_MOTIONS, FESTIVALS, nextFestival } from "@/lib/promo-video/motions";
+import { engineUsesMotion } from "@/lib/promo-video/template-engines";
 import type { PromoItem, PromoMotion, PromoMusic, PromoTexts } from "@/lib/promo-video/types";
 
 const card = "rounded-xl border border-[var(--ui-border-soft)] bg-[var(--ui-panel)]";
@@ -93,14 +94,14 @@ export function MotionSection({ value, engine, custom, canEdit, onChange, onMana
   value: string | null | undefined; engine: string; custom: PromoMotion[]; canEdit: boolean; onChange: (k: string | null) => void; onManage: () => void;
 }) {
   const t = useT();
-  const usable = engine === "pop";
+  const usable = engineUsesMotion(engine);
   return (
     <div className={`${card} space-y-2 p-3`}>
       <div className="flex items-center gap-2">
         <div className="flex-1 text-[13px] font-semibold text-[var(--ui-text)]">{t("ท่าโผล่ของสินค้า", "Product entrance")}</div>
         <button className={btnSm} onClick={onManage}><Icon name="layout-grid" /> {t("คลังท่า", "Motion library")}</button>
       </div>
-      {!usable && <div className="text-[11.5px] text-[var(--ui-muted)]">{t("ใช้กับเทมเพลต \"ป๊อปทีละชิ้น\" — ฉากนี้ใช้ท่าของเทมเพลตเอง", "Works with the \"Pop one by one\" template — this scene uses its template's motion")}</div>}
+      {!usable && <div className="text-[11.5px] text-[var(--ui-muted)]">{t("เทมเพลตนี้ใช้ท่าของตัวเอง — ท่าโผล่ใช้กับป๊อป · แกะกล่อง · ราคาเด้ง · สินค้าลอย · ฉากแคมเปญ", "This template uses its own motion — entrances work with Pop, Unbox, Price drop, Hero and campaign scenes")}</div>}
       <div className="flex flex-wrap gap-1.5">
         {BASE_MOTIONS.map((m) => {
           const on = (value || "pop") === m.key;

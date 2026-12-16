@@ -6,7 +6,8 @@ export const PROMO_ASPECTS: PromoAspect[] = ["9:16", "4:5", "1:1", "16:9"];
 
 /** ของในงาน 1 ชิ้น (สินค้าที่เลือกจาก SkuMultiPickerModal) */
 export type PromoItem = { sku_id: string; code: string; name: string; image_key: string | null; color?: string | null; cutout_key?: string | null };
-export type PromoTexts = { title?: string; subtitle?: string; price?: string; old_price?: string; cta?: string };
+/** brand = ชื่อแบรนด์ (แกะกล่อง/ฉากปิดแคมเปญ) · hl1-hl3 = จุดเด่น 3 บรรทัด (ซูมช้า + ข้อความลอย) */
+export type PromoTexts = { title?: string; subtitle?: string; price?: string; old_price?: string; cta?: string; brand?: string; hl1?: string; hl2?: string; hl3?: string };
 export type PromoPoint = { x: number; y: number };
 /** ตำแหน่งที่ผู้ใช้ลากบนจอ (สัดส่วน 0-1 ของกว้าง/สูง) · ไม่มี = ตามค่าตั้งต้นของสัดส่วนจอ */
 export type PromoLayout = { title?: PromoPoint; price?: PromoPoint; cta?: PromoPoint; items?: PromoPoint & { s?: number } };

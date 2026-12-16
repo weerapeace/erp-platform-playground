@@ -28,6 +28,7 @@ import { listContentAlbums } from "@/components/asset-library/contents/data";
 import { useAuth } from "@/components/auth";
 import { festivalOf, resolveMotion } from "@/lib/promo-video/motions";
 import { motionMapOf } from "@/lib/promo-video/scenes";
+import { CAMPAIGN_MAX_ITEMS, CAMPAIGN_PARTS, TEMPLATE_EXTRA_TEXTS, TEMPLATE_HINT } from "@/lib/promo-video/template-engines";
 import {
   ANIM_LEN, ASPECT_SIZE, itemAnimLen, ENGINE_NEEDS_PNG, minSceneDuration, resolveLayout, sceneLength, sceneTiming, unsafeBoxes, videoDuration, videoSpans,
   type BoxKey, type ElementBox, type PromoScene,
@@ -215,6 +216,24 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     const next = [...sceneData]; next.splice(cur, 1, ...made); setScenes(next);
     undoScenes(t(`แยกเป็น ${made.length} ฉากแล้ว`, `Split into ${made.length} scenes`), before, selBefore);
     if (made.length < its.length) toast.error(t(`ใส่ได้สูงสุด ${PROMO_MAX_SCENES} ฉาก — ทำให้ ${made.length} ชิ้นแรก`, `Up to ${PROMO_MAX_SCENES} scenes — made the first ${made.length}`));
+  };
+  /** แคมเปญหลายฉาก: เปิดเทศกาล → แกะกล่อง → ฉากละสินค้า → ปิดรวมสินค้า (แทนฉากเดิมทั้งหมด · ย้อนได้) */
+  const makeCampaign = () => {
+    if (!p.items.length) { toast.error(t("ใส่สินค้าก่อน แล้วค่อยกด \"แคมเปญหลายฉาก\"", "Add products first, then pick \"Campaign\"")); return; }
+    const keyOf = (eng: string) => templates.find((x) => x.engine === eng)?.key;
+    const k = { open: keyOf(CAMPAIGN_PARTS.open), unbox: keyOf(CAMPAIGN_PARTS.unbox), item: keyOf(CAMPAIGN_PARTS.item), close: keyOf(CAMPAIGN_PARTS.close) };
+    if (!k.open || !k.unbox || !k.item || !k.close) { toast.error(t("ยังไม่มีเทมเพลตฉากแคมเปญในระบบ", "Campaign scene templates are not set up yet")); return; }
+    const its = p.items.slice(0, CAMPAIGN_MAX_ITEMS);
+    const ids = its.length === p.items.length ? null : its.map((x) => x.sku_id);
+    const made: PromoSceneData[] = [
+      { id: newId(), template_key: k.open, item_ids: [], duration: null },
+      { id: newId(), template_key: k.unbox, item_ids: ids, duration: null },
+      ...its.map((it) => ({ id: newId(), template_key: k.item as string, item_ids: [it.sku_id], duration: null })),
+      { id: newId(), template_key: k.close, item_ids: ids, duration: null },
+    ].slice(0, PROMO_MAX_SCENES);
+    const before = sceneData; const selBefore = cur;
+    setScenes(made); setSel(0); setTime(0); setPlaying(true);
+    undoScenes(t(`สร้างแคมเปญ ${made.length} ฉากแล้ว`, `Created a ${made.length}-scene campaign`), before, selBefore);
   };
   const toggleSceneItem = (skuId: string) => {
     const sd = sceneData[cur]; const ids = (sd.item_ids ?? p.items.map((x) => x.sku_id));
@@ -459,7 +478,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       {templates.map((x) => {
         const on = x.key === curData?.template_key;
         return (
-          <button key={x.key} disabled={!canEdit} onClick={() => patchScene(cur, { template_key: x.key, timing: undefined })}
+          <button key={x.key} disabled={!canEdit} onClick={() => (x.engine === "campaign" ? makeCampaign() : patchScene(cur, { template_key: x.key, timing: undefined }))}
             className={`shrink-0 overflow-hidden rounded-lg border text-left ${on ? "border-[var(--ui-accent)] ring-2 ring-[var(--ui-accent)]/30" : "border-[var(--ui-border-soft)] hover:border-[var(--ui-border-strong)]"}`}>
             {!mini && curScene && <PromoStage scenes={[{ ...curScene, engine: x.engine, timing: undefined, duration: undefined }]} aspect={p.aspect} width={96} quality={0.2} />}
             <div className={`truncate px-2 py-1 text-[12px] ${on ? "font-semibold text-[var(--ui-accent-strong)]" : "text-[var(--ui-text)]"}`}>{tplName(x)}</div>
@@ -532,6 +551,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     </label>
   );
   const sceneIds = curData?.item_ids ?? p.items.map((x) => x.sku_id);
+  const extraTexts = new Set(scenes.flatMap((sc) => TEMPLATE_EXTRA_TEXTS[sc.engine] ?? []));
   const panel = (
     <div className="space-y-3">
       {needsPng && opaque.length > 0 && (
@@ -558,6 +578,11 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
           </div>
         </div>
       )}
+      {curScene && TEMPLATE_HINT[curScene.engine] && (
+        <div className="flex gap-1.5 rounded-lg border border-[var(--ui-info-border)] bg-[var(--ui-info-bg)] px-2.5 py-2 text-[12px] text-[var(--ui-info-text)]">
+          <Icon name="info-circle" className="mt-0.5 shrink-0" /> <span>{t(...TEMPLATE_HINT[curScene.engine])}</span>
+        </div>
+      )}
       {curData && <MotionSection value={curData.motion} engine={curScene?.engine ?? "pop"} custom={motions} canEdit={canEdit} onChange={(k) => patchScene(cur, { motion: k })} onManage={() => setLibOpen(true)} />}
       <div className={`${card} space-y-2 p-3`}>
         <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t("ข้อความ (ทุกฉาก)", "Text (all scenes)")}</div>
@@ -570,6 +595,12 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         </div>
         <ErpPriceBox live={live} items={p.items} texts={p.texts} canEdit={canEdit} onApply={(tx) => { const before = p.texts; change({ texts: { ...p.texts, ...tx } }); toast.undo(t("ใช้ราคาจาก ERP แล้ว", "Using the ERP price"), () => change({ texts: before })); }} />
         {field("cta", t("ปุ่มชวนซื้อ", "Call to action"), t("สั่งซื้อเลย", "Shop now"))}
+        {extraTexts.has("brand") && field("brand", t("ชื่อแบรนด์", "Brand name"), "Pixie")}
+        {extraTexts.has("hl1") && <>
+          {field("hl1", t("จุดเด่นที่ 1", "Highlight 1"), t("หนังแท้ นุ่มมือ", "Genuine soft leather"))}
+          {field("hl2", t("จุดเด่นที่ 2", "Highlight 2"), t("ใส่ของได้เยอะ", "Roomy inside"))}
+          {field("hl3", t("จุดเด่นที่ 3", "Highlight 3"), t("ส่งฟรีทั่วไทย", "Free shipping"))}
+        </>}
       </div>
       <div className={`${card} space-y-2 p-3`}>
         <div className="text-[13px] font-semibold text-[var(--ui-text)]">{t("สี", "Colors")}</div>
