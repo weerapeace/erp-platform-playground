@@ -8,7 +8,7 @@ import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
-import { ASPECT_SIZE, drawPromoFrame, promoDuration, type PromoScene } from "@/lib/promo-video/render";
+import { ASPECT_SIZE, drawVideoFrame, videoDuration, type PromoScene } from "@/lib/promo-video/render";
 import { canRecordVideo, downloadBlob, pickVideoMime, recordCanvas } from "@/lib/promo-video/media";
 import type { PromoAspect } from "@/lib/promo-video/types";
 
@@ -16,8 +16,8 @@ const btnLine = "h-9 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px
 const btnMain = "h-9 rounded-lg bg-[#F26B1D] px-3 text-[13px] font-semibold text-white hover:bg-[#DB5C12] disabled:opacity-40";
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "promo-video";
 
-export function ExportModal({ open, onClose, scene, aspect, name, loading }: {
-  open: boolean; onClose: () => void; scene: PromoScene; aspect: PromoAspect; name: string; loading: boolean;
+export function ExportModal({ open, onClose, scenes, aspect, name, loading }: {
+  open: boolean; onClose: () => void; scenes: PromoScene[]; aspect: PromoAspect; name: string; loading: boolean;
 }) {
   const t = useT();
   const toast = useToast();
@@ -27,7 +27,8 @@ export function ExportModal({ open, onClose, scene, aspect, name, loading }: {
   const abort = useRef<AbortController | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [W, H] = ASPECT_SIZE[aspect];
-  const duration = promoDuration(scene.engine, scene.items.length);
+  const duration = videoDuration(scenes);
+  const hasItems = scenes.some((s) => s.items.length > 0);
   const supported = typeof window !== "undefined" && canRecordVideo();
   const willMp4 = typeof window !== "undefined" && pickVideoMime().includes("mp4");
 
@@ -40,7 +41,7 @@ export function ExportModal({ open, onClose, scene, aspect, name, loading }: {
     abort.current = new AbortController();
     setState("rec"); setProgress(0);
     try {
-      const out = await recordCanvas(c, duration, (tt) => drawPromoFrame(ctx, W, H, tt, scene), { onProgress: setProgress, signal: abort.current.signal });
+      const out = await recordCanvas(c, duration, (tt) => { drawVideoFrame(ctx, W, H, tt, scenes); }, { onProgress: setProgress, signal: abort.current.signal });
       downloadBlob(out.blob, `${safeName(name)}-${aspect.replace(":", "x")}.${out.ext}`);
       setResult({ ext: out.ext, size: out.blob.size }); setState("done");
     } catch (e) {
@@ -55,11 +56,11 @@ export function ExportModal({ open, onClose, scene, aspect, name, loading }: {
       footer={state === "rec"
         ? <button className={btnLine} onClick={() => abort.current?.abort()}>{t("ยกเลิก", "Cancel")}</button>
         : <><button className={btnLine} onClick={close}>{t("ปิด", "Close")}</button>
-            <button className={btnMain} onClick={start} disabled={!supported || loading || !scene.items.length}><Icon name="download" /> {state === "done" ? t("ส่งออกอีกครั้ง", "Export again") : t("เริ่มส่งออก", "Start export")}</button></>}>
+            <button className={btnMain} onClick={start} disabled={!supported || loading || !hasItems}><Icon name="download" /> {state === "done" ? t("ส่งออกอีกครั้ง", "Export again") : t("เริ่มส่งออก", "Start export")}</button></>}>
       <div className="space-y-3 text-[13px] text-[#1C1C1B]">
         <div className="grid grid-cols-3 gap-2">
           <div className="rounded-lg bg-[#F6F5F2] p-2"><div className="text-[11px] text-[#6B6B66]">{t("ขนาด", "Size")}</div><div className="font-semibold">{aspect} · {W}×{H}</div></div>
-          <div className="rounded-lg bg-[#F6F5F2] p-2"><div className="text-[11px] text-[#6B6B66]">{t("ความยาว", "Length")}</div><div className="font-semibold">{duration.toFixed(1)} {t("วิ", "s")}</div></div>
+          <div className="rounded-lg bg-[#F6F5F2] p-2"><div className="text-[11px] text-[#6B6B66]">{t("ความยาว", "Length")}</div><div className="font-semibold">{duration.toFixed(1)} {t("วิ", "s")} · {scenes.length} {t("ฉาก", "scenes")}</div></div>
           <div className="rounded-lg bg-[#F6F5F2] p-2"><div className="text-[11px] text-[#6B6B66]">{t("ไฟล์", "File")}</div><div className="font-semibold">{willMp4 ? "MP4" : "WebM"}</div></div>
         </div>
         {!supported && <div className="rounded-lg bg-[#FDECEA] p-2 text-[#9B2C20]">{t("เบราว์เซอร์นี้อัดวิดีโอไม่ได้ ลองเปิดด้วย Chrome หรือ Edge", "This browser can't record video. Try Chrome or Edge.")}</div>}

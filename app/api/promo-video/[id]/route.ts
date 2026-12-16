@@ -11,7 +11,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { requestActor } from "@/lib/request-actor";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
-import { AUDITED_FIELDS, PROJECTS, PROJECT_SELECT, cleanProjectPatch, toProject } from "@/lib/promo-video/server";
+import { AUDITED_FIELDS, PROJECTS, PROJECT_SELECT, cleanProjectPatch, sceneAuditShape, toProject } from "@/lib/promo-video/server";
 import type { PromoProject } from "@/lib/promo-video/types";
 
 export const dynamic = "force-dynamic";
@@ -50,6 +50,9 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
   if (e || !data) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
   const audited = Object.fromEntries(Object.entries(patch).filter(([k]) => AUDITED_FIELDS.includes(k)));
   const changes = auditDiff(before as unknown as Record<string, unknown>, audited);
+  if ("scenes" in patch && sceneAuditShape(before.scenes) !== sceneAuditShape(patch.scenes)) {
+    changes.push(...auditDiff({ scenes: sceneAuditShape(before.scenes) || "-" }, { scenes: sceneAuditShape(patch.scenes) || "-" }));
+  }
   if (changes.length) await writeAuditFor(request, admin, { action: "update", entityType: PROJECTS, entityId: before.id, metadata: { name: before.name, changes } });
   return NextResponse.json({ data: toProject(data as Record<string, unknown>), error: null });
 }
@@ -82,7 +85,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   if (b.action === "duplicate") {
     const actor = await requestActor(supabaseFromRequest(request));
     const { data, error } = await admin.from(PROJECTS).insert({
-      name: `${p.name} (สำเนา)`.slice(0, 120), template_key: p.template_key, aspect: p.aspect, items: p.items, texts: p.texts, options: p.options, note: p.note,
+      name: `${p.name} (สำเนา)`.slice(0, 120), template_key: p.template_key, aspect: p.aspect, items: p.items, texts: p.texts, options: p.options, scenes: p.scenes, note: p.note,
       created_by: actor.id, created_by_name: actor.name, updated_by: actor.id, updated_by_name: actor.name,
     }).select(PROJECT_SELECT).single();
     if (error || !data) return bad("ทำสำเนาไม่สำเร็จ กรุณาลองใหม่", 500);
