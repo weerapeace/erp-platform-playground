@@ -492,8 +492,8 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   const fixN = lanes.active.filter((x) => x.status === WIP_FIX).length;
   const subChips: [string, string, number, string?][] = [
     ["", t("ทั้งหมด", "All"), lanes.active.length],
-    // ลำดับ: รายละเอียดครบ → ลงร้านครบ → กำลังทำ → พร้อมทำ → รอคิว (เจ้าของขอ 2026-12-16)
-    ...[DETAILS_DONE, LISTING_DONE, "in_progress", "ready", "backlog"].map((s): [string, string, number] => [s, statusMeta(s).label, lanes.active.filter((x) => x.status === s).length]),
+    // ลำดับตามขั้นงาน: กำลังทำ → รายละเอียดครบ → ลงร้านครบ → พร้อมทำ → รอคิว (เจ้าของขอ 2026-12-16 รอบ 2)
+    ...["in_progress", DETAILS_DONE, LISTING_DONE, "ready", "backlog"].map((s): [string, string, number] => [s, statusMeta(s).label, lanes.active.filter((x) => x.status === s).length]),
     ...(fixN || subFilter === WIP_FIX ? [[WIP_FIX, statusMeta(WIP_FIX).label, fixN, "red"] as [string, string, number, string]] : []),
     ...(lateN || subFilter === LATE ? [[LATE, t("เกินกำหนด", "Overdue"), lateN, "orange"] as [string, string, number, string]] : []),
   ];
