@@ -19,11 +19,13 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, type ReactNode, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 
-export function Popover({ trigger, children, panelClassName = "", align = "left" }: {
+export function Popover({ trigger, children, panelClassName = "", align = "left", zIndex = 80 }: {
   trigger: (toggle: () => void, open: boolean) => ReactNode;
   children: (close: () => void) => ReactNode;
   panelClassName?: string;
   align?: "left" | "right";
+  /** ชั้นซ้อน (เปิดในป๊อปที่ตั้ง zIndex สูง เช่น ตัวแต่งรูปกลาง → ส่งค่าที่สูงกว่า) · ค่าเริ่ม 80 */
+  zIndex?: number;
 }) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -35,13 +37,13 @@ export function Popover({ trigger, children, panelClassName = "", align = "left"
     const r = el.getBoundingClientRect();
     const spaceBelow = window.innerHeight - r.bottom;
     const above = spaceBelow < 240 && r.top > spaceBelow;
-    const s: CSSProperties = { position: "fixed", zIndex: 80 };
+    const s: CSSProperties = { position: "fixed", zIndex };
     if (align === "right") s.right = Math.max(8, window.innerWidth - r.right);
     else s.left = Math.min(Math.max(8, r.left), window.innerWidth - 280);
     if (above) { s.bottom = window.innerHeight - r.top + 4; s.maxHeight = r.top - 12; }
     else { s.top = r.bottom + 4; s.maxHeight = spaceBelow - 12; }
     setStyle(s);
-  }, [align]);
+  }, [align, zIndex]);
 
   useLayoutEffect(() => { if (open) place(); }, [open, place]);
 

@@ -24,6 +24,7 @@ import { PhotoFxPanel } from "@/components/photo-fx-panel";
 import { MaskEditor } from "@/components/photo-fx-panel/mask-editor";
 import { BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
 import { WorkStage, useWorkStage } from "@/components/work-stage";
+import { Popover } from "@/components/popover";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { fetchR2Blob } from "@/lib/r2-image";
 import { useUserPref } from "@/lib/use-user-pref";
@@ -34,6 +35,7 @@ import { combineSel, dragRect, invertSel, isEmptySel, selEdges, selFromAlpha, se
 import { floodSimilar, WAND_TOL_DEFAULT } from "@/lib/avatar-cut";
 import {
   ANGLE_MAX, FULL_RECT, GEO0, STRETCH_MAX, STRETCH_MIN, apply, bakeFilterSvg, clampAngle, editorLayout, fillMethods, inv, isGeo0, lineToAngle, mul,
+  EXPORT0, EXPORT_PRESETS, encodeUnder, exportSize, isExportCfg, type ExportCfg,
   fillBox, subscribeFillMethods, type EditAspect, type FillProgress, type EditorLayout, type Geo, type Mat, type Rect,
 } from "@/lib/image-editor";
 import { bakeSvgFilter, canvasToBlob } from "./bake";
@@ -132,7 +134,13 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const usePref = !simple && !lockAspect;
   const [aspectPref, setAspectPref] = useUserPref<EditAspect>("image_edit_aspect", "orig", isAspect);
   const [fillPref, setFillPref] = useUserPref<string>("image_edit_fill", "auto", isFill);
-  const type: ImageEditorOutType = outType ?? (/\.png$/i.test(fileName) ? "image/png" : "image/jpeg");
+  // ตั้งไฟล์ตอนบันทึก (ข้อ 2) — ผู้เรียกล็อก outType/outWidth = ใช้ค่านั้น ไม่ให้แก้
+  const [exp, setExp] = useUserPref<ExportCfg>("image_edit_export", EXPORT0, isExportCfg);
+  const srcType: ImageEditorOutType = /\.png$/i.test(fileName) ? "image/png" : "image/jpeg";
+  const type: ImageEditorOutType = outType ?? (exp.type !== "auto" ? exp.type : srcType);
+  const exportOn = (!outWidth && (exp.width > 0 || exp.maxMB > 0)) || (!outType && exp.type !== "auto" && exp.type !== srcType);
+  /** ขนาดไฟล์ผลลัพธ์ (ก่อนย่อเพิ่มเพื่อให้ไม่เกิน MB) */
+  const outSize = (w: number, h: number) => (outWidth ? { w: Math.round(outWidth), h: Math.max(1, Math.round((outWidth * h) / w)) } : exportSize(w, h, exp.width));
   const canClear = type !== "image/jpeg";
   const st0 = useCallback((): St => ({ aspect: simple ? "free" : lockAspect ? "orig" : aspectPref, zoom: 1, ox: 0, oy: 0, rect: FULL_RECT, geo: GEO0, hide: true }), [simple, lockAspect, aspectPref]);
 
@@ -632,13 +640,22 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
         try { img = await bakeSvgFilter(img, f.defs, f.filter); }
         catch { throw new Error(t("เบราว์เซอร์นี้อบสีลงไฟล์ไม่ได้ ลองใช้ Chrome", "This browser can't bake colors into the file. Try Chrome.")); }
       }
-      const ow = outWidth ? Math.round(outWidth) : img.width, oh = outWidth ? Math.max(1, Math.round((outWidth * img.height) / img.width)) : img.height;
-      const out = mk(ow, oh), og = out.getContext("2d");
-      if (!og) throw new Error("canvas");
-      if (fill) { og.fillStyle = fill; og.fillRect(0, 0, ow, oh); }
-      og.imageSmoothingQuality = "high";
-      og.drawImage(img, 0, 0, ow, oh);
-      const blob = await canvasToBlob(out, type, type === "image/webp" ? 0.9 : 0.92);
+      const base = outSize(img.width, img.height);
+      const src = img;
+      let ow = base.w, oh = base.h;
+      const encode = async (q: number, scale: number) => {
+        ow = Math.max(1, Math.round(base.w * scale)); oh = Math.max(1, Math.round(base.h * scale));
+        const out = mk(ow, oh), og = out.getContext("2d");
+        if (!og) throw new Error("canvas");
+        if (fill) { og.fillStyle = fill; og.fillRect(0, 0, ow, oh); }
+        og.imageSmoothingQuality = "high";
+        og.drawImage(src, 0, 0, ow, oh);
+        return canvasToBlob(out, type, q);
+      };
+      const q0 = outType || outWidth ? (type === "image/webp" ? 0.9 : 0.92) : exp.quality;
+      const r = await encodeUnder(encode, { quality: q0, maxBytes: !outWidth && exp.maxMB > 0 ? exp.maxMB * 1048576 : 0, lossy: type !== "image/png" });
+      const blob = r.blob;
+      if (!r.fit) toast.warning(t(`ย่อไฟล์ให้ไม่เกิน ${exp.maxMB} MB ไม่ได้ · เล็กสุด ${(blob.size / 1048576).toFixed(1)} MB`, `Could not get under ${exp.maxMB} MB · smallest ${(blob.size / 1048576).toFixed(1)} MB`));
       await onSave({ blob, w: ow, h: oh, fileName: outName(fileName, type), type, rotation: st.geo.turns, rect: st.aspect === "free" && !lockAspect ? st.rect : FULL_RECT });
       setHist([]);
       onClose();
@@ -648,6 +665,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   };
 
   const dirty = hist.length > 0 && !(sameSt(st, st0()) && !hist.some((h) => h.kind === "px"));
+  const canSave = dirty || exportOn;
   const zoomPct = Math.round(st.zoom * 100);
   const seg = (on: boolean) => `h-8 px-2.5 rounded-lg border text-[12.5px] ${on ? "border-violet-400 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
   const btn = "inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12.5px] text-slate-600 hover:bg-slate-50 disabled:opacity-40";
@@ -866,6 +884,56 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     : viewPanel;
 
   const cursorCls = tool === "brush" ? "cursor-none" : tool === "rotate" && !simple ? "cursor-crosshair" : SEL_TOOLS.includes(tool) || tool === "pick" ? "cursor-crosshair" : tool === "zoom" ? "cursor-zoom-in" : canPan ? "cursor-grab" : "";
+  // ── ไฟล์ที่ได้ (ข้อ 2): ชุดสำเร็จรูป · ด้านยาว · ชนิดไฟล์ · คุณภาพ · ไม่เกิน MB ──
+  const outPx = outSize(L.outW, L.outH);
+  const typeLabel = type === "image/png" ? "PNG" : type === "image/webp" ? "WebP" : "JPG";
+  const pickPreset = (k: ExportCfg["preset"]) => {
+    const p = EXPORT_PRESETS.find((x) => x.key === k);
+    if (!p) { setExp({ ...exp, preset: "custom" }); return; }
+    setExp({ preset: p.key, width: p.long, type: p.type, quality: p.quality, maxMB: p.maxMB });
+    if (p.square && !lockAspect && !simple && st.aspect !== "1:1") change({ aspect: "1:1", ox: 0, oy: 0, rect: FULL_RECT });
+  };
+  const exportPanel = (
+    <div className="flex w-72 flex-col gap-3 p-3 text-[12.5px] text-slate-600">
+      {outWidth ? (
+        <p className={hint}>{t(`หน้านี้กำหนดขนาดไว้ ${outPx.w}×${outPx.h} px`, `This page sets the size: ${outPx.w}×${outPx.h} px`)}</p>
+      ) : (<>
+        <div>
+          <div className="mb-1 text-slate-500">{t("ใช้กับ", "For")}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {EXPORT_PRESETS.map((p) => <button key={p.key} type="button" onClick={() => pickPreset(p.key)} className={seg(exp.preset === p.key)}>{t(p.th, p.en)}</button>)}
+            <button type="button" onClick={() => pickPreset("custom")} className={seg(exp.preset === "custom")}>{t("กำหนดเอง", "Custom")}</button>
+          </div>
+        </div>
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-slate-500">{t("ด้านยาวสุด (px · 0 = ตามรูป)", "Longest side (px · 0 = as is)")}</span>
+          <input type="number" min={0} max={8000} step={10} value={exp.width || 0} onChange={(e) => setExp({ ...exp, preset: "custom", width: Math.max(0, Math.min(8000, Math.round(Number(e.target.value) || 0))) })}
+            className="h-8 w-24 rounded-lg border border-slate-200 px-2 text-right tabular-nums" aria-label={t("ด้านยาวสุด", "Longest side")} />
+        </label>
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-slate-500">{t("ไม่เกิน (MB · 0 = ไม่จำกัด)", "Max size (MB · 0 = no limit)")}</span>
+          <input type="number" min={0} max={50} step={0.1} value={exp.maxMB || 0} onChange={(e) => setExp({ ...exp, preset: "custom", maxMB: Math.max(0, Math.min(50, Number(e.target.value) || 0)) })}
+            className="h-8 w-24 rounded-lg border border-slate-200 px-2 text-right tabular-nums" aria-label={t("ไม่เกินกี่ MB", "Max MB")} />
+        </label>
+      </>)}
+      {outType ? <p className={hint}>{t(`ชนิดไฟล์: ${typeLabel} (หน้านี้กำหนด)`, `File type: ${typeLabel} (set by this page)`)}</p> : (
+        <div>
+          <div className="mb-1 text-slate-500">{t("ชนิดไฟล์", "File type")}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {([["auto", t("ตามเดิม", "Same")], ["image/jpeg", "JPG"], ["image/png", "PNG"], ["image/webp", "WebP"]] as const).map(([k, lb]) => (
+              <button key={k} type="button" onClick={() => setExp({ ...exp, preset: "custom", type: k })} className={seg(exp.type === k)}>{lb}</button>
+            ))}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400">{t("PNG = พื้นใสได้ ไฟล์ใหญ่ · WebP = เล็กสุด เหมาะเว็บ", "PNG = transparency, big file · WebP = smallest, good for web")}</p>
+        </div>
+      )}
+      {!outType && !outWidth && type !== "image/png" && (
+        <RangeInput label={t("คุณภาพ", "Quality")} min={40} max={100} unit="%" value={Math.round(exp.quality * 100)} onChange={(v) => setExp({ ...exp, preset: "custom", quality: v / 100 })} />
+      )}
+      {!outType && !outWidth && <button type="button" onClick={() => setExp(EXPORT0)} className="self-start text-[11.5px] text-violet-600 hover:underline">{t("กลับค่าเริ่ม", "Reset")}</button>}
+    </div>
+  );
+
   const toolbox = <BoardToolbox prefKey={simple ? "image_editor_simple_toolbox" : "image_editor_toolbox"} groups={groups} layout={phone ? "bar" : "rail"} extraShortcuts={shortcuts} />;
 
   return (
@@ -878,10 +946,15 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       </>}
       footer={
         <div className="flex w-full items-center justify-between gap-2">
-          <span className="hidden text-[11.5px] text-slate-400 sm:inline">{t(`ได้รูป ${outWidth ?? L.outW}×${outWidth ? Math.round((outWidth * L.outH) / L.outW) : L.outH} px`, `Output ${outWidth ?? L.outW}×${outWidth ? Math.round((outWidth * L.outH) / L.outW) : L.outH} px`)}</span>
+          <Popover zIndex={(zIndex ?? 70) + 10} trigger={(toggle, on) => (
+            <button type="button" onClick={toggle} aria-expanded={on} title={t("ตั้งขนาด/ชนิด/คุณภาพไฟล์", "File size / type / quality")}
+              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11.5px] tabular-nums ${on || exportOn ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
+              <Icon value="i:file" />{`${outPx.w}×${outPx.h} · ${typeLabel}`}{!outWidth && exp.maxMB > 0 ? ` · ≤${exp.maxMB}MB` : ""}<Icon value="i:chevron-down" />
+            </button>
+          )}>{() => exportPanel}</Popover>
           <div className="ml-auto flex gap-2">
             <button type="button" onClick={onClose} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100">{t("ยกเลิก", "Cancel")}</button>
-            <button type="button" onClick={() => void save()} disabled={busy || !ready || !dirty} className="h-9 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">{busy ? t("กำลังบันทึก…", "Saving…") : (saveLabel ?? t("บันทึก", "Save"))}</button>
+            <button type="button" onClick={() => void save()} disabled={busy || !ready || !canSave} className="h-9 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">{busy ? t("กำลังบันทึก…", "Saving…") : (saveLabel ?? t("บันทึก", "Save"))}</button>
           </div>
         </div>
       }>

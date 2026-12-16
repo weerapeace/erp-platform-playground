@@ -138,3 +138,26 @@ describe("fillBox (กรอบที่ส่งให้วิธีเติ�
     expect(c.x + c.w).toBeLessThanOrEqual(1000); expect(c.y + c.h).toBeLessThanOrEqual(800); expect(c.w).toBe(256);
   });
 });
+
+describe("ตั้งขนาด/คุณภาพไฟล์ (ข้อ 2)", () => {
+  it("exportSize ย่อตามด้านยาว ไม่ขยายเกินจริง", async () => {
+    const { exportSize } = await import("@/lib/image-editor");
+    expect(exportSize(2000, 1000, 1080)).toEqual({ w: 1080, h: 540 });
+    expect(exportSize(800, 600, 1080)).toEqual({ w: 800, h: 600 });
+    expect(exportSize(800, 600, 0)).toEqual({ w: 800, h: 600 });
+  });
+  it("encodeUnder ลดคุณภาพก่อน แล้วค่อยย่อ", async () => {
+    const { encodeUnder } = await import("@/lib/image-editor");
+    const enc = async (q: number, s: number) => new Blob([new Uint8Array(Math.round(1000 * q * s * s))]);
+    const a = await encodeUnder(enc, { quality: 0.9, maxBytes: 700, lossy: true });
+    expect(a.fit).toBe(true); expect(a.scale).toBe(1); expect(a.q).toBeLessThanOrEqual(0.7);
+    const b = await encodeUnder(enc, { quality: 0.9, maxBytes: 300, lossy: true });
+    expect(b.fit).toBe(true); expect(b.q).toBe(0.5); expect(b.scale).toBeLessThan(1);
+    const c = await encodeUnder(enc, { quality: 1, maxBytes: 600, lossy: false });
+    expect(c.q).toBe(1); expect(c.scale).toBeLessThan(1); expect(c.blob.size).toBeLessThanOrEqual(600);
+  });
+  it("isExportCfg กรองค่าแปลก", async () => {
+    const { isExportCfg } = await import("@/lib/image-editor");
+    expect(isExportCfg({ preset: "x", type: "image/gif", width: -5, quality: 9, maxMB: "a" })).toEqual({ preset: "orig", type: "auto", width: 0, quality: 1, maxMB: 0 });
+  });
+});

@@ -186,3 +186,53 @@ export function bakeFilterSvg(look: PhotoLook | undefined, uid: string, widthPx:
   const r = renderPieces(pieces, uid, lookPxPerMm(widthPx));
   return r.filter ? { defs: r.defs, filter: r.filter } : null;
 }
+
+// ─── ตั้งขนาด/คุณภาพไฟล์ตอนบันทึก (เจ้าของเลือกข้อ 2 · 2026-12-16) ───
+export type ExportType = "image/jpeg" | "image/png" | "image/webp";
+export type ExportPreset = "orig" | "shopee" | "ig" | "web" | "custom";
+/** ค่าที่จำต่อคน · type "auto" = ตามไฟล์เดิม (png → png · อื่น ๆ → jpg) · width 0 = ไม่ย่อ · maxMB 0 = ไม่จำกัด */
+export type ExportCfg = { preset: ExportPreset; width: number; type: ExportType | "auto"; quality: number; maxMB: number };
+export const EXPORT0: ExportCfg = { preset: "orig", width: 0, type: "auto", quality: 0.92, maxMB: 0 };
+/** ชุดสำเร็จรูป: ด้านยาว (px) · ชนิดไฟล์ · คุณภาพ · square = บังคับสัดส่วน 1:1 */
+export const EXPORT_PRESETS: { key: ExportPreset; th: string; en: string; long: number; type: ExportType | "auto"; quality: number; maxMB: number; square?: boolean }[] = [
+  { key: "orig", th: "ตามรูป", en: "As is", long: 0, type: "auto", quality: 0.92, maxMB: 0 },
+  { key: "shopee", th: "Shopee 1:1", en: "Shopee 1:1", long: 1024, type: "image/jpeg", quality: 0.9, maxMB: 2, square: true },
+  { key: "ig", th: "IG 1080", en: "IG 1080", long: 1080, type: "image/jpeg", quality: 0.9, maxMB: 0 },
+  { key: "web", th: "เว็บ", en: "Web", long: 1600, type: "image/webp", quality: 0.85, maxMB: 0.5 },
+];
+export function isExportCfg(v: unknown): ExportCfg | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Partial<ExportCfg>;
+  const preset = (["orig", "shopee", "ig", "web", "custom"] as const).includes(o.preset as ExportPreset) ? (o.preset as ExportPreset) : "orig";
+  const type = (["auto", "image/jpeg", "image/png", "image/webp"] as const).includes(o.type as ExportType) ? (o.type as ExportCfg["type"]) : "auto";
+  const num = (x: unknown, lo: number, hi: number, d: number) => (typeof x === "number" && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d);
+  return { preset, type, width: Math.round(num(o.width, 0, 8000, 0)), quality: num(o.quality, 0.4, 1, 0.92), maxMB: num(o.maxMB, 0, 50, 0) };
+}
+/** ขนาดไฟล์ผลลัพธ์จากขนาดรูปที่แต่งแล้ว: width = ด้านยาวสุด (ไม่ขยายเกินรูปจริง) */
+export function exportSize(w: number, h: number, long: number): { w: number; h: number } {
+  if (!(long > 0) || Math.max(w, h) <= long) return { w, h };
+  const k = long / Math.max(w, h);
+  return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
+}
+/**
+ * เข้ารหัสให้ไม่เกิน maxBytes: ลดคุณภาพทีละขั้น (jpg/webp ถึง 0.5) แล้วค่อยย่อรูปทีละ 15% (สูงสุด 8 ครั้ง)
+ * encode(q, scale) = ไฟล์ที่คุณภาพ q ขนาด scale × เดิม · คืนไฟล์ + ขั้นที่ใช้ · ทำไม่ได้ = ไฟล์เล็กสุดที่ได้ + fit:false
+ */
+export async function encodeUnder(encode: (q: number, scale: number) => Promise<Blob>, opt: { quality: number; maxBytes: number; lossy: boolean }): Promise<{ blob: Blob; q: number; scale: number; fit: boolean }> {
+  let q = opt.quality, scale = 1;
+  let blob = await encode(q, scale);
+  if (!(opt.maxBytes > 0) || blob.size <= opt.maxBytes) return { blob, q, scale, fit: true };
+  if (opt.lossy) {
+    while (q > 0.5 + 1e-6) {
+      q = Math.max(0.5, Math.round((q - 0.08) * 100) / 100);
+      blob = await encode(q, scale);
+      if (blob.size <= opt.maxBytes) return { blob, q, scale, fit: true };
+    }
+  }
+  for (let i = 0; i < 8; i++) {
+    scale = Math.round(scale * 0.85 * 1000) / 1000;
+    blob = await encode(q, scale);
+    if (blob.size <= opt.maxBytes) return { blob, q, scale, fit: true };
+  }
+  return { blob, q, scale, fit: false };
+}
