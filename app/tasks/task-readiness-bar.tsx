@@ -23,7 +23,8 @@ import { listingGateText, submitPath, PRE_REVIEW_STATUSES, REVIEW_STATUS } from 
 import { listingDone, type ListingShop, type ListingShopItem } from "@/lib/task-listing-check";
 
 const SkuMultiPickerModal = dynamic(() => import("@/components/sku-multi-picker").then((m) => m.SkuMultiPickerModal), { ssr: false });
-const AddToPlatformWizard = dynamic(() => import("@/components/platform-listing/add-to-platform-wizard").then((m) => m.AddToPlatformWizard), { ssr: false });
+// ลงแพลตฟอร์มจากงาน = ทีละร้าน (เจ้าของเลือก 2026-12-16 ข้อ ข1-ข4 · แทนตัวช่วยแบบติ๊กทุกร้าน)
+const TaskListingShopsModal = dynamic(() => import("./task-listing-shops-modal").then((m) => m.TaskListingShopsModal), { ssr: false });
 type ListingCheck = { mode: string; shops: ListingShopItem[]; platformIds: Partial<Record<ListingShop, string>> };
 
 let rulesCache: Promise<ReadinessRules> | null = null;
@@ -341,7 +342,7 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
                   );
                 })}
                 {!lAll && (
-                  <button type="button" onClick={() => { if (addColor) { const it = shops.find((x) => x.state === "missing"); const pid = it?.parentIds[0] ?? parents?.[0]?.id; if (pid) onOpenParent(pid, { tab: "platforms" }); } else setWizardOpen(true); }}
+                  <button type="button" onClick={() => setWizardOpen(true)}
                     className="h-6 rounded-full border border-violet-300 bg-violet-600 px-2.5 text-[11px] font-medium text-white hover:bg-violet-700">
                     {addColor ? t("ส่งสีใหม่ขึ้นร้าน", "Send new colours to shops") : t("ลงแพลตฟอร์ม", "List on shops")}
                   </button>
@@ -351,10 +352,8 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
           </div>
         )}
         {wizardOpen && (
-          <AddToPlatformWizard open brandId={brandId ?? null}
-            parents={(parents ?? []).map((p) => ({ id: p.id, code: p.code ?? "", name: p.name ?? null }))}
-            initialPlatformCodes={shops.filter((x) => x.state === "missing").map((x) => x.shop)}
-            onClose={() => setWizardOpen(false)} onDone={() => { void status.reload(); loadListing(); }} />
+          <TaskListingShopsModal parents={(parents ?? []).map((p) => ({ id: p.id, code: p.code ?? null, name: p.name ?? null }))}
+            onClose={() => { setWizardOpen(false); void status.reload(); loadListing(); }} />
         )}
       </div>
     );

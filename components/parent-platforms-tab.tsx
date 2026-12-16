@@ -27,6 +27,10 @@
  *   แถว = โลโก้ร้าน · รูปจากร้านจริง (ไม่มี = กรอบเส้นประ) · ชื่อร้าน · ราคา · "ไม่ตรง N เรื่อง"/"ตรงกับระบบ"/สถานะยังไม่ลง
  *   กดแถว = กาง/พับ (หลายร้านได้): บุลเลตเรื่องที่ไม่ตรง + ปุ่มหลัก "อัปเดตให้ตรง" (MatchSystemDialog) + เปิดในร้าน/คัดลอกลิงก์ + ปุ่มไอคอนเดิมทุกตัว
  *   หัว: ตัวตั้งเทียบ (รูป/ชื่อ/ราคาในระบบ) + "N จาก M ร้านข้อมูลไม่ตรง" + "อัปเดตทั้งหมด" (เปิดหน้าอัปเดตให้ตรงทีละร้านที่ไม่ตรงต่อกันไป)
+ * เจ้าของเลือก 2026-12-16 (ลงทีละร้าน ข1-ข4 · เปิดจากงาน app/tasks/task-listing-shops-modal → perShop):
+ *   perShop = ซ่อน "ลงทุกร้าน" · ลงร้านนี้เสร็จ → ตัวช่วยมีปุ่ม "ไปร้านถัดไป" (นับถอยหลังเมื่อสำเร็จหมด)
+ *   ทุกโหมด: ร้านที่ยังไม่ลง → ป้าย "ต่างจาก <ร้านที่ลงแล้ว>: ชื่อ · รายละเอียด" + "ใช้เหมือน…" · ปุ่มคัดลอกชื่อ/รายละเอียดไปร้านที่ยังไม่ลง
+ *     (เขียนลงร่างผ่าน PATCH /api/product-platforms เดิม · ประวัติ auditDiff ฝั่ง API · ย้อนกลับในแจ้งผล · ไม่ส่งขึ้นร้าน)
  * ของกลาง: /api/product-platforms (guardApi products.platforms.view) · MatchSystemDialog · ProductPlatformManager · PlatformDraftEditorModal · AddToPlatformWizard · ListingDrawer · ListingLinks
  */
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
@@ -73,7 +77,7 @@ const MatchSystemDialog = dynamic(() => import("@/components/platform-catalog/ma
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
 /** ป้าย "แบรนด์เปลี่ยน" ของร่าง (DB trigger parent_brand_changed · supabase/migrations/202701260500) */
 type BrandChanged = { from?: string | null; from_id?: string | null; to?: string | null; to_id?: string | null; at?: string | null; on_shop?: boolean } | null;
-type Draft = { title?: string | null; category_path?: string | null; image_keys?: string[]; status?: string | null; platform_product_id?: string | null; last_sync_status?: string | null; brand_changed?: BrandChanged };
+type Draft = { title?: string | null; description?: string | null; category_path?: string | null; image_keys?: string[]; status?: string | null; platform_product_id?: string | null; last_sync_status?: string | null; brand_changed?: BrandChanged };
 type Account = { label: string | null; is_active: boolean; external_shop_id?: string | null };
 type Parent = { code?: string; name_platform?: string; name_th?: string; platform_category_id?: string | null; platform_category_name?: string | null; brand_id?: string | null; brand_name?: string | null };
 type Matched = Record<string, MatchedListing>;
@@ -85,7 +89,7 @@ const SHOP_CHECKABLE = new Set(["lazada", "shopee", "tiktok", "line_shopping"]);
 /** ลงขายแล้ว — กฎกลาง lib/platform-visibility (ผู้ช่วยเสียงใช้ตัวเดียวกัน) */
 const isOnSaleOf = (d: Draft | undefined, m: Matched[string] | undefined) => isListingOnSale(d, m);
 
-export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
+export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: string | null; /** ลงทีละร้าน (เปิดจากงาน) — ซ่อน "ลงทุกร้าน" + ปุ่มไปร้านถัดไป */ perShop?: boolean }) {
   const [loading, setLoading] = useState(true);
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -97,6 +101,8 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
   const [draftFor, setDraftFor] = useState<string | null>(null);  // platform id ที่เปิดหน้าแก้ร่าง (หน้าดูก่อนส่งของร้าน)
   const [matched, setMatched] = useState<Matched>({});   // platform_id → รายการบนร้านที่จับคู่สินค้านี้อยู่
   const [addOn, setAddOn] = useState<string | null>(null);    // platform code ที่เปิดตัวช่วยลงสินค้า
+  const [triedCodes, setTriedCodes] = useState<string[]>([]);  // ลงทีละร้าน: ร้านที่ลง/บันทึกร่างไปแล้วรอบนี้ (ไม่วนกลับมาเป็น "ร้านถัดไป")
+  const [copyingDraft, setCopyingDraft] = useState(false);
   const [openListing, setOpenListing] = useState<string | null>(null);   // id รายการบนร้าน (platform_catalog_listings) ที่เปิดลิ้นชักอยู่
   const [showHidden, setShowHidden] = useState(false);        // กด "แสดง" ร้านที่ยังไม่เชื่อม
   const [showBrandHidden, setShowBrandHidden] = useState(false);   // กด "แสดง" ร้านที่แบรนด์สั่งซ่อน
@@ -324,6 +330,36 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
   const toggleRow = (id: string) => setOpenRows((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const copyLink = async (url: string) => { if (await copyText(url)) toast.success(t("คัดลอกลิงก์แล้ว", "Link copied")); else toast.error(t("คัดลอกไม่สำเร็จ", "Couldn't copy")); };
   const matchCur = matchQ ? matchQ.items[matchQ.i] : null;
+  // ── ข2: เทียบกับร้านที่ลงแล้ว + คัดลอกชื่อ/รายละเอียดไปร้านที่ยังไม่ลง (ลงร่างเท่านั้น) ──
+  const refPf = shown.find((p) => isOnSale(p) && !!(matched[p.id]?.title ?? "").trim()) ?? null;
+  const refTitle = refPf ? (matched[refPf.id]?.title ?? "").trim() : "";
+  const refDesc = refPf ? (drafts[refPf.id]?.description ?? "").trim() : "";
+  const unsentPfs = shown.filter((p) => !isOnSale(p) && isSellingPlatform(p.code) && !!accounts[p.id]?.is_active && !hiddenCodes.includes(p.code));
+  const patchDraft = async (p: Platform, body: Record<string, unknown>) => {
+    const j = await apiFetch("/api/product-platforms", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_sku_id: parentId, platform_id: p.id, ...body }) }).then((r) => r.json());
+    if (j.error) throw new Error(String(j.error));
+  };
+  const copyDraftTo = async (vals: { title?: string; description?: string }, targets: Platform[], fromName: string) => {
+    if (!parentId || !targets.length || copyingDraft) return;
+    const keys = (["title", "description"] as const).filter((k) => (vals[k] ?? "").trim());
+    if (!keys.length) return;
+    const what = keys.map((k) => (k === "title" ? t("ชื่อ", "title") : t("รายละเอียด", "description"))).join(" + ");
+    const before = targets.map((p) => ({ p, v: Object.fromEntries(keys.map((k) => [k, drafts[p.id]?.[k] ?? ""])) }));
+    setCopyingDraft(true);
+    let okN = 0;
+    try {
+      for (const p of targets) { await patchDraft(p, Object.fromEntries(keys.map((k) => [k, vals[k]]))); okN++; }
+      toast.action(t(`คัดลอก${what}จาก ${fromName} ไป ${targets.map((p) => p.name_th).join(", ")} แล้ว (ลงร่าง · ยังไม่ส่งขึ้นร้าน)`, `Copied ${what} from ${fromName} to ${targets.map((p) => p.name_th).join(", ")} (draft only · not sent)`), t("ย้อนกลับ", "Undo"), () => {
+        void (async () => {
+          try { for (const b of before) await patchDraft(b.p, b.v); toast.success(t("ย้อนกลับแล้ว", "Undone")); }
+          catch (e) { toast.error(t(`ย้อนกลับไม่สำเร็จ: ${(e as Error).message}`, `Undo failed: ${(e as Error).message}`)); }
+          await load();
+        })();
+      });
+    } catch (e) {
+      toast.error(t(`คัดลอกไม่สำเร็จ${okN ? ` (สำเร็จ ${okN} ร้าน)` : ""}: ${(e as Error).message}`, `Copy failed${okN ? ` (${okN} shops done)` : ""}: ${(e as Error).message}`));
+    } finally { setCopyingDraft(false); await load(); }
+  };
 
   return (
     <div className="space-y-4">
@@ -357,7 +393,7 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
         <CentralCategoryPicker value={parent?.platform_category_id ?? null} disabled={savingCat}
           onChange={(id) => void saveCat(id ?? "")} placeholder={t("— ยังไม่เลือก —", "— not set —")} className="min-w-[12rem] flex-1 max-w-sm" webParentId={parentId ?? null} />
         <span className="ml-auto" />
-        {canAdd && allCodes.length > 1 && (
+        {canAdd && !perShop && allCodes.length > 1 && (
           <button type="button" onClick={() => setAddOn("__all")} title={t("ดูก่อนส่งทีละร้าน แล้วลงทุกร้านในครั้งเดียว (ร้านที่ยังไม่เปิดลงจริงจะบันทึกร่างไว้ · ไม่รวมร้านที่ซ่อน)", "Preview each shop, then list on all at once (shops not live yet save a draft · hidden shops excluded)")}
             className="h-8 shrink-0 rounded-lg border border-slate-200 px-2.5 text-slate-700 hover:bg-slate-50">{t(`ลงทุกร้าน (${allCodes.length})`, `List on all (${allCodes.length})`)}</button>
         )}
@@ -398,6 +434,15 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
         const badge = rd ? readinessText(rd) : null;
         // ลงขายแล้ว = ชื่อบนร้านจริง (รอบดึงสินค้าล่าสุด) · ยังไม่ลง = ชื่อที่จะส่ง (🐛 2026-11-21 LY22)
         const shopTitle = onSale && onShop?.title ? onShop.title : null;
+        // ข2: ร้านที่ยังไม่ลง เทียบกับร้านที่ลงแล้ว (ชื่อบนร้านจริง · รายละเอียดในร่างของร้านนั้น)
+        const myTitle = (rdv?.title || d.title || parent?.name_platform || parent?.name_th || "").trim();
+        const myDesc = (d.description ?? "").trim();
+        const diffKeys: ("title" | "description")[] = refPf && refPf.id !== p.id && !onSale && unsentPfs.includes(p)
+          ? [...(refTitle && myTitle !== refTitle ? ["title" as const] : []), ...(refDesc && myDesc !== refDesc ? ["description" as const] : [])] : [];
+        const copyTargets = unsentPfs.filter((x) => x.id !== p.id);
+        const copySrc = onSale ? { title: (onShop?.title ?? "").trim() || undefined, description: (d.description ?? "").trim() || undefined }
+          : { title: (d.title ?? "").trim() || undefined, description: myDesc || undefined };
+        const canCopyOut = canAdd && copyTargets.length > 0 && !!(copySrc.title || copySrc.description) && (onSale || unsentPfs.includes(p));
         const name = shopTitle || rdv?.title || d.title || parent?.name_platform || parent?.name_th || "—";
         const auto = (mappings[p.id] ?? "").trim();            // หมวดของร้านนี้จากหมวดกลาง
         const catValue = rdv?.category || d.category_path || auto || null;
@@ -445,7 +490,7 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
                 <span className="truncate font-medium text-slate-800 sm:w-40 sm:shrink-0">{p.name_th}</span>
                 <span className="hidden w-28 shrink-0 text-slate-700 sm:block">{onSale ? fmtBaht(pv.sale ?? pv.price) : "—"}</span>
                 <span className={`truncate text-[13px] sm:flex-1 sm:text-sm ${statusCls}`}>
-                  {status.text}{shopState ? ` · ${shopState}` : ""}{d.brand_changed ? t(" · แบรนด์เปลี่ยน", " · brand changed") : ""}{stale ? t(" · ข้อมูลร้านเก่า", " · shop data stale") : ""}
+                  {status.text}{shopState ? ` · ${shopState}` : ""}{diffKeys.length && refPf ? t(` · ต่างจาก ${refPf.name_th}`, ` · differs from ${refPf.name_th}`) : ""}{d.brand_changed ? t(" · แบรนด์เปลี่ยน", " · brand changed") : ""}{stale ? t(" · ข้อมูลร้านเก่า", " · shop data stale") : ""}
                 </span>
               </span>
               <span className="shrink-0 text-sm text-slate-700 sm:hidden">{onSale ? fmtBaht(pv.sale ?? pv.price) : ""}</span>
@@ -459,6 +504,25 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
                   <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
                     {drDiff.map((i) => <li key={i.key}><span className="font-medium">{DRIFT_LABEL[i.key]}</span> <span className="text-slate-500">— {i.summary}</span></li>)}
                   </ul>
+                )}
+                {diffKeys.length > 0 && refPf && (
+                  <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    <p className="font-medium">{t(`ต่างจาก ${refPf.name_th} (ที่ลงแล้ว)`, `Differs from ${refPf.name_th} (already listed)`)}</p>
+                    {diffKeys.includes("title") && <p className="text-xs break-words">{t("ชื่อ", "Title")}: <span className="text-slate-700">{myTitle || "—"}</span> · {refPf.name_th}: <span className="text-slate-700">{refTitle}</span></p>}
+                    {diffKeys.includes("description") && <p className="text-xs">{t("รายละเอียดเขียนไม่เหมือนกัน", "The descriptions are written differently")}</p>}
+                    {canAdd && (
+                      <button type="button" disabled={copyingDraft} onClick={() => void copyDraftTo({ title: diffKeys.includes("title") ? refTitle : undefined, description: diffKeys.includes("description") ? refDesc : undefined }, [p], refPf.name_th)}
+                        className="mt-1 h-8 rounded-lg border border-amber-300 bg-white px-2.5 text-xs text-amber-900 hover:bg-amber-100 disabled:opacity-50">{t(`ใช้เหมือน ${refPf.name_th} (ลงร่าง)`, `Use ${refPf.name_th}'s (draft)`)}</button>
+                    )}
+                  </div>
+                )}
+                {canCopyOut && (
+                  <button type="button" disabled={copyingDraft} onClick={() => void copyDraftTo(copySrc, copyTargets, p.name_th)}
+                    title={t("เขียนลงร่างของร้านที่ยังไม่ลง (ยังไม่ส่งขึ้นร้าน · ย้อนกลับได้)", "Writes into the drafts of shops not listed yet (not sent · undoable)")}
+                    className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                    {t(`คัดลอก${copySrc.title ? "ชื่อ" : ""}${copySrc.title && copySrc.description ? "/" : ""}${copySrc.description ? "รายละเอียด" : ""}นี้ไปร้านที่ยังไม่ลง (${copyTargets.map((x) => x.name_th).join(", ")})`,
+                       `Copy this ${[copySrc.title ? "title" : "", copySrc.description ? "description" : ""].filter(Boolean).join("/")} to shops not listed (${copyTargets.map((x) => x.name_th).join(", ")})`)}
+                  </button>
                 )}
                 {onSale && dr?.error && <p className="text-sm text-slate-500">{t("เทียบไม่สำเร็จ", "Compare failed")}: {dr.error}</p>}
                 {!onSale && rd && rd.missing.length > 0 && (
@@ -583,8 +647,15 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
         <ListingDrawer listingId={openListing} canPublish={canPublish} onClose={() => { setOpenListing(null); void load(); }} />
       )}
       {addOn && parentId && (
-        <AddToPlatformWizard open parents={[{ id: parentId, code: parent?.code ?? "", name: parent?.name_th || parent?.name_platform || null }]}
-          initialPlatformCodes={addOn === "__all" ? allCodes : [addOn]} onClose={() => setAddOn(null)} onDone={() => void load()} />
+        <AddToPlatformWizard key={addOn} open skipPick={perShop && addOn !== "__all"} parents={[{ id: parentId, code: parent?.code ?? "", name: parent?.name_th || parent?.name_platform || null }]}
+          initialPlatformCodes={addOn === "__all" ? allCodes : [addOn]} onClose={() => setAddOn(null)}
+          onDone={() => { const c = addOn; setTriedCodes((s) => (s.includes(c) ? s : [...s, c])); void load(); }}
+          next={(() => {
+            // ลงทีละร้าน: ร้านถัดไปที่ยังไม่ลง (ไม่นับร้านที่เพิ่งทำรอบนี้)
+            if (!perShop || addOn === "__all") return undefined;
+            const nx = shown.find((p) => allCodes.includes(p.code) && p.code !== addOn && !triedCodes.includes(p.code));
+            return nx ? { label: nx.name_th, onGo: () => setAddOn(nx.code) } : undefined;
+          })()} />
       )}
       {draftPf && parentId && (
         <PlatformDraftEditorModal open parentId={parentId} parentLabel={parentLabel} platform={draftPf} canEdit={canAdd} canEditPrice={canEditPrice}

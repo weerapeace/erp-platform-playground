@@ -60,6 +60,7 @@ import {
 } from "@/lib/platform-add-plan";
 import { CategoryFix, patchProductPlatforms, type FixSaved } from "./category-fix";
 import { WordHitsBanner } from "@/components/platform-catalog/banned-words-check";
+import { useT } from "@/components/i18n";
 import type { WordHit } from "@/lib/banned-words";
 
 const ProductPlatformManager = dynamic(() => import("@/components/product-platform-manager").then((m) => m.ProductPlatformManager), { ssr: false });
@@ -102,7 +103,30 @@ function AfterDisplayChoice({ value, onChange, label }: { value: AfterDisplay; o
 }
 const STEPS = ["เลือกร้าน", "ดูและแก้รายละเอียด", "สต๊อก", "ยืนยัน"];
 
-export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, initialPlatformCodes = [], sources }: {
+/** ผลการลง → ปุ่ม "ไปร้านถัดไป" (ลงทีละร้าน · เจ้าของเลือก 2026-12-16 ข้อ ข3) · สำเร็จหมด = นับถอยหลัง 4 วิ แล้วไปเอง (กด "อยู่หน้านี้" ได้) */
+function NextShopFooter({ next, auto, onClose }: { next?: { label: string; onGo: () => void }; auto: boolean; onClose: () => void }) {
+  const t = useT();
+  const [left, setLeft] = useState<number | null>(next && auto ? 4 : null);
+  useEffect(() => {
+    if (left == null || !next) return;
+    if (left <= 0) { next.onGo(); return; }
+    const id = setTimeout(() => setLeft((s) => (s == null ? s : s - 1)), 1000);
+    return () => clearTimeout(id);
+  }, [left, next]);
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {next && left != null && <button type="button" onClick={() => setLeft(null)} className="h-9 px-3 text-sm rounded-lg text-slate-500 hover:bg-slate-50">{t("อยู่หน้านี้", "Stay here")}</button>}
+      <button type="button" onClick={onClose} className={next ? "h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50" : "h-9 px-4 text-sm rounded-lg bg-violet-600 text-white hover:bg-violet-700"}>{t("ปิด", "Close")}</button>
+      {next && (
+        <button type="button" onClick={next.onGo} className="h-9 px-4 text-sm rounded-lg bg-violet-600 text-white hover:bg-violet-700">
+          {t(`ไปร้านถัดไป: ${next.label}`, `Next shop: ${next.label}`)}{left != null ? ` (${left})` : ""} →
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, initialPlatformCodes = [], sources, next, skipPick = false }: {
   open: boolean;
   onClose: () => void;
   /** ลงเสร็จ (มีอะไรเปลี่ยน) — ให้หน้าแม่โหลดใหม่ */
@@ -114,6 +138,10 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   initialPlatformCodes?: string[];
   /** ลงร้านอื่นจากรายการบนร้าน: parent id → รายการต้นทาง (ไม่ส่ง = ลงจากข้อมูลในระบบตามเดิม) */
   sources?: Record<string, CopySourceRef>;
+  /** ลงทีละร้าน: ร้านถัดไปที่ยังไม่ลง → ปุ่มในหน้าผล (ไม่ส่ง = ปุ่มปิดอย่างเดียวตามเดิม) */
+  next?: { label: string; onGo: () => void };
+  /** ลงทีละร้าน: ร้านถูกเลือกมาแล้ว → ข้ามขั้น "เลือกร้าน" ไปหน้าดู/แก้ของร้านนั้นเลย */
+  skipPick?: boolean;
 }) {
   const { can } = useAuth();
   const toast = useToast();
@@ -273,6 +301,14 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
     }
     if (step === 3) setStep(4);
   };
+
+  // ลงทีละร้าน: ร้านเลือกมาแล้ว → เข้าขั้นดู/แก้เลย (ครั้งเดียวต่อการเปิด)
+  const autoPickRef = useRef(false);
+  useEffect(() => {
+    if (!skipPick || autoPickRef.current || step !== 1 || !pfs || !pickedPfs.length) return;
+    autoPickRef.current = true;
+    void goNext();
+  }, [skipPick, step, pfs, pickedPfs.length]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- แผน (ต่อร้าน × สินค้า) ----------
   const plan = useMemo(() => {
@@ -457,7 +493,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   const title = outcomes ? "ผลการลงสินค้า" : copyMode ? `ลงร้านอื่นจาก ${sourceNames} · ${list.length.toLocaleString()} สินค้า` : `ลงสินค้า · ${list.length.toLocaleString()} สินค้า`;
 
   const footer = outcomes ? (
-    <div className="flex justify-end"><button type="button" onClick={onClose} className="h-9 px-4 text-sm rounded-lg bg-violet-600 text-white hover:bg-violet-700">ปิด</button></div>
+    <NextShopFooter next={next} auto={fails.length === 0} onClose={onClose} />
   ) : (
     <div className="flex items-center justify-between gap-2">
       <button type="button" onClick={goBack} disabled={step === 1 || running} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:invisible">ย้อนกลับ</button>
