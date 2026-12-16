@@ -75,8 +75,10 @@ export function useWorkStage(opts: {
   startReady?: boolean;
   /** ครั้งแรกเลื่อนไปขอบบน (ผังที่อ่านจากบนลงล่าง) แทนกลางงาน */
   startTop?: boolean;
+  /** ลูกกลิ้ง: ctrl = Ctrl/⌘ + ลูกกลิ้งถึงซูม (ค่าเริ่ม · หมุนเฉย ๆ = เลื่อน) · zoom = หมุนเฉย ๆ ก็ซูม (ตัวแต่งรูปกลาง · เจ้าของเลือก 2026-12-16) */
+  wheel?: "ctrl" | "zoom";
 }): WorkStageState {
-  const { prefKey, content, pad = 16, realScale, minFit = 0.05, scopeRef, startScale, startReady = true, startTop = false } = opts;
+  const { prefKey, content, pad = 16, realScale, minFit = 0.05, scopeRef, startScale, startReady = true, startTop = false, wheel = "ctrl" } = opts;
   const viewportRef = useRef<HTMLDivElement>(null);
   // เก็บกล่องเลื่อนเป็น state ด้วย: พื้นที่งานที่โผล่ทีหลัง (เช่น หลังกด "สร้างบล็อกแรก") จะผูกลูกกลิ้ง/วัดขนาดใหม่เอง
   const [node, setNode] = useState<HTMLDivElement | null>(null);
@@ -166,7 +168,7 @@ export function useWorkStage(opts: {
   useEffect(() => {
     const el = node; if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (wheel !== "zoom" && !(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
       const r = el.getBoundingClientRect();
       zoomTo(live.current.zoom * wheelFactor(e.deltaY, e.deltaMode), e.clientX - r.left, e.clientY - r.top);
@@ -196,7 +198,7 @@ export function useWorkStage(opts: {
       el.removeEventListener("touchend", onEnd);
       el.removeEventListener("touchcancel", onEnd);
     };
-  }, [zoomTo, node]);
+  }, [zoomTo, node, wheel]);
 
   // ปุ่มลัด + Space ค้าง (เมื่อชี้อยู่บนพื้นที่งาน หรือโฟกัสอยู่ในตัวแก้งาน · ไม่ใช่ตอนพิมพ์ในช่อง)
   useEffect(() => {
