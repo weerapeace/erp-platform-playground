@@ -17,6 +17,7 @@ import { uploadPromoFile } from "@/lib/promo-video/client";
 import type { SceneItem } from "@/lib/promo-video/render";
 import type { PromoItem, PromoTexts } from "@/lib/promo-video/types";
 import { baht, isOutOfStock, type ErpLive } from "./panels";
+import { ItemImagePicker } from "./item-images";
 
 const btnLine = "h-9 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-panel)] px-3 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-page)] disabled:opacity-40";
 const btnMain = "h-9 rounded-lg bg-[var(--ui-accent)] px-3 text-[13px] font-semibold text-white hover:bg-[var(--ui-accent-hover)] disabled:opacity-40";
@@ -73,11 +74,17 @@ export function ItemModal({ item, loaded, live, texts, canEdit, onClose, onChang
     } catch (e) { toast.error(t("อัปโหลดไม่สำเร็จ", "Upload failed"), { details: (e as Error).message }); }
     finally { setBusy(null); if (fileRef.current) fileRef.current.value = ""; }
   };
+  /** เลือกรูปจากแหล่งอื่น (เรื่อง ค) — เปลี่ยนแค่รูปในงานนี้ · ล้างรูปตัดพื้นเดิม · ย้อนกลับได้ */
+  const pickImage = (k: string) => {
+    const before = { image_key: item.image_key, cutout_key: item.cutout_key ?? null };
+    onChange({ image_key: k, cutout_key: null });
+    toast.undo(t("เปลี่ยนรูปที่ใช้แล้ว", "Photo changed"), () => onChange(before));
+  };
   const original = () => { const before = item.cutout_key ?? null; onChange({ cutout_key: null }); toast.undo(t("กลับไปใช้รูปเดิมแล้ว", "Back to the original photo"), () => onChange({ cutout_key: before })); };
 
   const transparent = item.cutout_key ? true : loaded?.transparent;
   return (
-    <ERPModal open onClose={onClose} title={`${item.code}`} description={item.name} size="md" closeOnBackdrop={!busy}
+    <ERPModal open onClose={onClose} title={`${item.code}`} description={item.name} size="lg" closeOnBackdrop={!busy}
       footer={<>
         {canEdit && <button className={btnLine + " mr-auto text-[var(--ui-danger-text)]"} onClick={() => { onRemove(); onClose(); }}><Icon name="trash" /> {t("เอาออกจากงาน", "Remove from video")}</button>}
         <button className={btnMain} onClick={onClose}>{t("เสร็จ", "Done")}</button>
@@ -131,6 +138,9 @@ export function ItemModal({ item, loaded, live, texts, canEdit, onClose, onChang
           </div>
           <div className="text-[11.5px] text-[var(--ui-muted)]">{t("รูปที่ตัดพื้นเก็บเฉพาะในงานวิดีโอนี้ — รูปสินค้าในระบบไม่เปลี่ยน", "The cut-out is stored for this video only — the product photo in the ERP is unchanged")}</div>
         </div>
+      </div>
+      <div className="mt-4 border-t border-[var(--ui-border-soft)] pt-3">
+        <ItemImagePicker skuId={item.sku_id} code={item.code} current={item.cutout_key ? null : item.image_key} canEdit={canEdit && !busy} onPick={pickImage} />
       </div>
     </ERPModal>
   );

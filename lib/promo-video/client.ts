@@ -39,6 +39,8 @@ export async function getSkuPrices(codes: string[]): Promise<Record<string, SkuL
   for (const r of rows) out[r.code] = { id: r.id, list_price: r.list_price ?? null, fake_price: r.fake_price ?? null, is_sale: r.sale_ok ?? null };
   return out;
 }
+/** รูปทุกแหล่งของสินค้า 1 ชิ้น (สีนี้ · รุ่น · สีอื่น · คำอธิบาย · เว็บ) — เลือกรูปที่ใช้ในวิดีโอ */
+export const listItemImages = (skuId: string) => call<import("./image-sources").ItemImagesData>(`/api/promo-video/images?sku_id=${encodeURIComponent(skuId)}`);
 export const getSkuStock = (skuIds: string[]) => call<Record<string, { on_hand: number; available: number }>>("/api/promo-video/stock", json("POST", { sku_ids: skuIds }));
 /** SKU ลูกทั้งหมดของรุ่น (Parent) · ตัวที่ขายได้ก่อน */
 export async function listSkusOfParent(parentId: string): Promise<SkuPickerValue[]> {
