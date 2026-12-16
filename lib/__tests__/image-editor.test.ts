@@ -124,3 +124,17 @@ describe("bakeFilterSvg", () => {
     expect(f?.defs).not.toContain("feOffset");
   });
 });
+
+describe("fillBox (กรอบที่ส่งให้วิธีเติม)", () => {
+  it("ไม่มี context = ส่วนที่ลบ + ขอบ 6px", async () => {
+    const { fillBox } = await import("@/lib/image-editor");
+    expect(fillBox({ x: 100, y: 100, w: 20, h: 10 }, 1000, 800)).toEqual({ x: 94, y: 94, w: 32, h: 22 });
+  });
+  it("context 1.6 = จัตุรัสรอบส่วนที่ลบ ไม่หลุดขอบรูป", async () => {
+    const { fillBox } = await import("@/lib/image-editor");
+    const b = fillBox({ x: 0, y: 0, w: 300, h: 100 }, 1000, 800, 1.6);
+    expect(b).toEqual({ x: 0, y: 0, w: 544, h: 544 });
+    const c = fillBox({ x: 900, y: 700, w: 50, h: 50 }, 1000, 800, 1.6);
+    expect(c.x + c.w).toBeLessThanOrEqual(1000); expect(c.y + c.h).toBeLessThanOrEqual(800); expect(c.w).toBe(256);
+  });
+});

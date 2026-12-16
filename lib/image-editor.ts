@@ -136,8 +136,19 @@ export interface FillMethod {
   hintTh: string; hintEn: string;
   /** ใช้ได้ในเครื่องนี้ไหม (เช่น AI ต้องมี WebGPU) · ไม่ใส่ = ได้เสมอ */
   available?: () => boolean;
-  /** เติมพิกเซลที่ mask=1 ใน data (RGBA ของกรอบย่อย) แก้ในที่ */
-  run: (data: Uint8ClampedArray, w: number, h: number, mask: Uint8Array) => void | Promise<void>;
+  /** ขอบรอบส่วนที่ลบที่ส่งให้ (เท่าของด้านยาวส่วนที่ลบ) — AI ต้องเห็นของรอบข้าง · ไม่ใส่ = ขอบนิดเดียว */
+  context?: number;
+  /** เติมพิกเซลที่ mask=1 ใน data (RGBA ของกรอบย่อย) แก้ในที่ · progress = บอกความคืบหน้า (โหลดโมเดล/กำลังคิด) */
+  run: (data: Uint8ClampedArray, w: number, h: number, mask: Uint8Array, progress?: (p: FillProgress) => void) => void | Promise<void>;
+}
+/** ความคืบหน้าของวิธีเติม (ข้อความ 2 ภาษา + % ถ้ารู้) */
+export type FillProgress = { th: string; en: string; pct?: number };
+/** กรอบที่ส่งให้วิธีเติม: ส่วนที่ลบ + ขอบ (context × ด้านยาว) ไม่เกินรูป */
+export function fillBox(b: { x: number; y: number; w: number; h: number }, imgW: number, imgH: number, context = 0, pad = 6) {
+  const side = context > 0 ? Math.max(256, Math.round(Math.max(b.w, b.h) * context) + 64) : 0;
+  const w = Math.min(imgW, Math.max(b.w + pad * 2, side)), h = Math.min(imgH, Math.max(b.h + pad * 2, side));
+  const x = Math.round(Math.max(0, Math.min(imgW - w, b.x + b.w / 2 - w / 2))), y = Math.round(Math.max(0, Math.min(imgH - h, b.y + b.h / 2 - h / 2)));
+  return { x, y, w: Math.round(w), h: Math.round(h) };
 }
 const methods: FillMethod[] = [{
   key: "smooth", th: "เกลี่ยจากรอบข้าง", en: "Blend from surroundings",

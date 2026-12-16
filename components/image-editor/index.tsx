@@ -34,9 +34,10 @@ import { combineSel, dragRect, invertSel, isEmptySel, selEdges, selFromAlpha, se
 import { floodSimilar, WAND_TOL_DEFAULT } from "@/lib/avatar-cut";
 import {
   ANGLE_MAX, FULL_RECT, GEO0, STRETCH_MAX, STRETCH_MIN, apply, bakeFilterSvg, clampAngle, editorLayout, fillMethods, inv, isGeo0, lineToAngle, mul,
-  subscribeFillMethods, type EditAspect, type EditorLayout, type Geo, type Mat, type Rect,
+  fillBox, subscribeFillMethods, type EditAspect, type FillProgress, type EditorLayout, type Geo, type Mat, type Rect,
 } from "@/lib/image-editor";
 import { bakeSvgFilter, canvasToBlob } from "./bake";
+import { lamaAvailable } from "@/lib/lama-eraser";   // ลงทะเบียนวิธีเติม AI LaMa
 import { FreeCropBox } from "./free-crop-box";
 
 export type ImageEditorOutType = "image/jpeg" | "image/png" | "image/webp";
@@ -85,6 +86,7 @@ const BRUSH_MAX = 400;
 const ASPECT_KEYS: EditAspect[] = ["orig", "free", "1:1", "4:5", "3:4"];
 const SEL_TOOLS: Tool[] = ["rect", "lasso", "wand"];
 const isAspect = (v: unknown): EditAspect | null => (ASPECT_KEYS.includes(v as EditAspect) ? (v as EditAspect) : null);
+const isMethodKey = (v: unknown): string | null => (typeof v === "string" && /^[a-z0-9_-]{1,40}$/.test(v) ? v : null);
 const isFill = (v: unknown): string | null => (v === "auto" || v === "none" || (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)) ? v : null);
 const S = (k: number): Mat => [k, 0, 0, k, 0, 0];
 const setM = (g: CanvasRenderingContext2D, m: Mat) => g.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
@@ -146,7 +148,8 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const [hist, setHist] = useState<Op[]>([]);
   const [toolState, setToolState] = useState<Tool>("crop");
   const [brush, setBrush] = useState(40);   // px ของรูป (วงแปรงบนจอโตตามซูม)
-  const [fillKey, setFillKey] = useState("smooth");
+  const [fillKeyPref, setFillKey] = useUserPref<string>("image_edit_fill_method", "", isMethodKey);
+  const [fillMsg, setFillMsg] = useState<FillProgress | null>(null);
   const [wandTol, setWandTol] = useState(WAND_TOL_DEFAULT);
   const [wandAll, setWandAll] = useState(false);
   const [sel, setSel] = useState<SelState | null>(null);
@@ -167,6 +170,9 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const lasso = useRef<{ pts: { x: number; y: number }[]; op: SelOp } | null>(null);
   const framePx = useRef<{ key: string; w: number; h: number; data: Uint8ClampedArray } | null>(null);
   const methods = useSyncExternalStore(subscribeFillMethods, fillMethods, fillMethods);
+  // วิธีเติม: ที่เลือกไว้ล่าสุด (ต่อคน) · ยังไม่เคยเลือก = AI LaMa ถ้าเครื่องไหว ไม่งั้นเกลี่ย
+  const okMethod = (k: string) => { const m = methods.find((x) => x.key === k); return !!m && (m.available ? m.available() : true); };
+  const fillKey = fillKeyPref && okMethod(fillKeyPref) ? fillKeyPref : lamaAvailable() && okMethod("lama") ? "lama" : "smooth";
   const fill = fillPref === "none" && canClear ? null : fillPref === "auto" || fillPref === "none" ? autoColor : fillPref;
 
   // ── เปิดรูป ──
@@ -346,22 +352,23 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     const w = work.current;
     const g = w?.getContext("2d", { willReadFrequently: true });
     if (!w || !g) return;
-    const b = maskBounds(srcMask, mw, mh, 6);
-    if (!b) return;
+    const mb = maskBounds(srcMask, mw, mh, 0);
+    if (!mb) return;
+    const method = methods.find((x) => x.key === fillKey) ?? methods[0];
+    const b = fillBox(mb, mw, mh, method.context ?? 0, 6);
     const m = new Uint8Array(b.w * b.h);
     for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) m[y * b.w + x] = srcMask[(y + b.y) * mw + x + b.x];
-    const method = methods.find((x) => x.key === fillKey) ?? methods[0];
     const before = g.getImageData(b.x, b.y, b.w, b.h);
     const region = g.getImageData(b.x, b.y, b.w, b.h);
     setBusy(true);
     try {
-      await method.run(region.data, b.w, b.h, m);
+      await method.run(region.data, b.w, b.h, m, setFillMsg);
       g.putImageData(region, b.x, b.y);
       setHist((h) => [...h.slice(1 - HIST_MAX), { kind: "px", x: b.x, y: b.y, data: before }]);
       setRev((v) => v + 1);
     } catch {
       toast.error(t("เติมส่วนที่ลบไม่สำเร็จ ลองวิธีเติมอื่น", "Couldn't fill the erased area. Try another fill method."));
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setFillMsg(null); }
   };
 
   /** รูปในกรอบ (กว้าง frame × k) → mask พิกัดรูปต้นฉบับ (ทึบ = ลบ) */
@@ -503,7 +510,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const local = (e: RPointerEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const cancelGesture = () => { drag.current = null; stroke.current = null; line.current = null; box.current = null; lasso.current = null; drawOverlay(); };
   const onDown = (e: RPointerEvent<HTMLCanvasElement>) => {
-    if (!ready || compare || e.button !== 0) return;
+    if (!ready || compare || busy || e.button !== 0) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const p = local(e);
     pts.current.set(e.pointerId, p);
@@ -595,7 +602,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       const tg = e.target as HTMLElement | null;
       if (tg && (/^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) || tg.isContentEditable)) return;
       const k = shortcutKey(e), ctrl = e.ctrlKey || e.metaKey;
-      if (ctrl && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); return; }
+      if (ctrl && k === "z" && !e.shiftKey) { e.preventDefault(); if (!busy) undo(); return; }
       if (simple) return;
       if (ctrl && k === "d") { e.preventDefault(); setSel(null); return; }
       if (ctrl && k === "a" && SEL_TOOLS.includes(tool)) { e.preventDefault(); const { w, h } = selDims(); putSel(new Uint8Array(w * h).fill(255), "set"); return; }
@@ -862,10 +869,10 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const toolbox = <BoardToolbox prefKey={simple ? "image_editor_simple_toolbox" : "image_editor_toolbox"} groups={groups} layout={phone ? "bar" : "rail"} extraShortcuts={shortcuts} />;
 
   return (
-    <ERPModal open={open} onClose={onClose} title={title ?? t(`แต่งรูป · ${fileName}`, `Edit image · ${fileName}`)} size="xl" loading={busy} zIndex={zIndex} hasUnsavedChanges={dirty}
+    <ERPModal open={open} onClose={onClose} title={title ?? t(`แต่งรูป · ${fileName}`, `Edit image · ${fileName}`)} size="xl" zIndex={zIndex} hasUnsavedChanges={dirty}
       headerActions={<>
-        <button type="button" onClick={undo} disabled={!hist.length} title={t("ย้อน (Ctrl+Z)", "Undo (Ctrl+Z)")} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12.5px] text-slate-600 hover:bg-slate-100 disabled:opacity-40"><Icon value="i:arrow-back-up" /><span className="hidden sm:inline">{t("ย้อน", "Undo")}</span></button>
-        <button type="button" onClick={resetAll} disabled={!dirty} className="h-8 rounded-lg px-2 text-[12.5px] text-slate-600 hover:bg-slate-100 disabled:opacity-40">{t("เริ่มใหม่", "Start over")}</button>
+        <button type="button" onClick={undo} disabled={!hist.length || busy} title={t("ย้อน (Ctrl+Z)", "Undo (Ctrl+Z)")} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12.5px] text-slate-600 hover:bg-slate-100 disabled:opacity-40"><Icon value="i:arrow-back-up" /><span className="hidden sm:inline">{t("ย้อน", "Undo")}</span></button>
+        <button type="button" onClick={resetAll} disabled={!dirty || busy} className="h-8 rounded-lg px-2 text-[12.5px] text-slate-600 hover:bg-slate-100 disabled:opacity-40">{t("เริ่มใหม่", "Start over")}</button>
         <button type="button" disabled={!ready} onPointerDown={() => setCompare(true)} onPointerUp={() => setCompare(false)} onPointerLeave={() => setCompare(false)} onPointerCancel={() => setCompare(false)}
           title={t("กดค้างเพื่อดูรูปก่อนแต่ง", "Hold to see the original")} className={`inline-flex h-8 select-none items-center gap-1 rounded-lg px-2 text-[12.5px] ${compare ? "bg-violet-100 text-violet-700" : "text-slate-600 hover:bg-slate-100"} disabled:opacity-40`}><Icon value="i:eye" /><span className="hidden sm:inline">{t("ก่อน/หลัง", "Before/after")}</span></button>
       </>}
@@ -894,6 +901,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
                     className={`absolute inset-0 h-full w-full touch-none ${cursorCls}`} />
                   {freeEdit && !compare && <FreeCropBox rect={st.rect} label={t("กรอบครอป", "Crop frame")} onStart={() => rec()} onChange={(r) => setSt((s) => ({ ...s, rect: r }))} />}
                 </div>
+                {fillMsg && <div role="status" className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-full bg-slate-900/85 px-3 py-1 text-[12px] text-white shadow">{t(fillMsg.th, fillMsg.en)}</div>}
               </WorkStage>
             )}
           {phone && toolbox}
