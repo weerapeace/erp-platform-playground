@@ -284,7 +284,7 @@ export function cleanShape(raw: unknown): Shape | null {
       if (ox || oy) { m.ox = ox ?? 0; m.oy = oy ?? 0; }
       nodes.push(m);
     }
-    if (nodes.length < 3) return null;
+    if (nodes.length < 2) return null;   // 2 จุด + เส้นโค้ง = ชิ้นโค้งจริง (PDF บางไฟล์) · เส้นตรง 2 จุดพื้นที่ 0 = ตกด้านล่าง
     const s: Shape = { k: "path", nodes };
     return shapeArea(s) > 0 ? s : null;
   }

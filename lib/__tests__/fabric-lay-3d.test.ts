@@ -168,3 +168,35 @@ describe("กระเป๋า 3D — ผิวไหนหันออก", ()
     expect(outwardShare(pos, [0, 2, 1], [0, 0, 0])).toBe(0);
   });
 });
+
+describe("แก้ 2026-12-17: หน่วยตอนยังไม่มีชิ้นแบบ · ชั้นตาม CLO ไม่แย่งชิ้น · ชิ้นโค้ง 2 จุด", () => {
+  it("เดาหน่วยจากขนาดกระเป๋า (ม. / ซม. / มม.)", async () => {
+    const { unitFromSpan } = await import("@/lib/fabric-lay-3d");
+    expect(unitFromSpan(0.42)).toBe(100);
+    expect(unitFromSpan(42)).toBe(1);
+    expect(unitFromSpan(12)).toBe(1);
+    expect(unitFromSpan(420)).toBe(0.1);
+  });
+  it("ยังไม่มีชิ้นแบบ + ไฟล์ ซม. = หน่วย 1 (เดิมเดา 100 พื้นที่เกิน 10,000 เท่า)", () => {
+    expect(matchMeshes([{ name: "Cloth_mesh", area: 1395 }], [], 47).scale).toBe(1);
+    expect(matchMeshes([{ name: "Cloth_mesh", area: 0.1395 }], [], 0.47).scale).toBe(100);
+  });
+  it("ชั้นตามของ CLO (ผิวใน + ขอบหนา) ไม่ถูกเดาเป็นชิ้นแบบ", async () => {
+    const { layerFollowers } = await import("@/lib/fabric-lay-3d");
+    const ms = [{ area: 1395 }, { area: 1391 }, { area: 8 }, { area: 58 }, { area: 57 }, { area: 1 }];
+    expect(layerFollowers(ms)).toEqual([false, true, true, false, true, true]);
+    expect(layerFollowers([{ area: 100 }, { area: 300 }, { area: 50 }])).toEqual([false, false, false]);
+    const sq = (s: number) => ({ k: "rect" as const, x: 0, y: 0, w: s, h: s });
+    const pieces = [
+      { id: "big", name: "แผงหน้า", shape: sq(37.35), holes: [], count: 1, allow: 0 },
+      { id: "tiny", name: "ชิ้นเล็ก", shape: sq(2.83), holes: [], count: 1, allow: 0 },
+    ] as unknown as Parameters<typeof matchMeshes>[1];
+    const r = matchMeshes([{ name: "Cloth_mesh", area: 1395 }, { name: "Cloth_mesh_1", area: 1391 }, { name: "Cloth_mesh_2", area: 8 }], pieces, 42);
+    expect(r.meshes.map((m) => m.piece ?? null)).toEqual(["big", null, null]);
+  });
+  it("ชิ้นโค้ง 2 จุดจาก PDF ผ่าน · เส้นตรง 2 จุดไม่ผ่าน", async () => {
+    const { cleanShape } = await import("@/lib/pattern-shape");
+    expect(cleanShape({ k: "path", nodes: [{ x: 9.811, y: 8.088 }, { x: 0, y: 0, ix: 9.951, iy: 0.65 }] })).not.toBeNull();
+    expect(cleanShape({ k: "path", nodes: [{ x: 9.811, y: 8.088 }, { x: 0, y: 0 }] })).toBeNull();
+  });
+});

@@ -114,7 +114,9 @@ export async function importClo(file: File, pieces: LayPiece[], upload: (blob: B
   });
   if (!raw.length) throw new Error(th("ไม่พบชิ้นในไฟล์ — ตอนส่งออกจาก CLO เลือก GLB และเอาตัวคน (avatar) ออก", "No pieces found — export GLB from CLO without the avatar"));
   const list = raw.length > MAX_3D_MESHES ? [...raw].sort((a, b) => b.area - a.area).slice(0, MAX_3D_MESHES) : raw;
-  const m = matchMeshes(list.map((x) => ({ name: x.name, area: x.area })), pieces);
+  let span = 0;
+  { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (const x of list) for (let i = 0; i < x.pos.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], x.pos[i]); hi[k] = Math.max(hi[k], x.pos[i]); } span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]); }
+  const m = matchMeshes(list.map((x) => ({ name: x.name, area: x.area })), pieces, span);
   const shapes: ShapeMesh[] = list.map((x, i) => {
     const n = normUv(x.pos, x.uv);
     const mm = m.meshes[i], p = mm.piece ? pieces.find((q) => q.id === mm.piece) : null;

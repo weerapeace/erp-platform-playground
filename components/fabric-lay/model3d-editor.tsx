@@ -15,7 +15,7 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import { letterOf, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
-import { MODEL3D_ACCEPT, meshPiece, meshTwins, rematchByShape, tinyMeshes, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
+import { MODEL3D_ACCEPT, meshPiece, meshTwins, pieceSewArea, rematchByShape, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
 import { Bag3DView, type Bag3dPart } from "./bag-3d";
 import { bagParts, importClo, loadShapes } from "./bag3d-build";
 import { FillCapsules } from "./fill-editor";
@@ -188,7 +188,12 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
   };
   const auto = () => {
     const r = rematchByShape(meshes, aspects, pieces);
-    setMeshes(r.meshes, t(`จับคู่อัตโนมัติจากรูปทรงแล้ว ${r.guessed} ชิ้น — ป้ายเหลือง = เดา ตรวจอีกที`, `Auto-matched ${r.guessed} pieces by shape — yellow = guess, please check`));
+    // ไฟล์เก่าที่อัปตอนยังไม่มีชิ้นแบบ = หน่วยผิด (พื้นที่เกิน/ขาดหลายสิบเท่า) จับคู่ไม่ได้ → บอกให้อัปไฟล์ซ้ำ
+    const fa = meshes.reduce((s, m) => s + (m.area || 0), 0), pa = pieces.filter((p) => !p.skip).reduce((s, p) => s + pieceSewArea(p) * Math.max(1, p.count), 0);
+    const offUnit = fa > 0 && pa > 0 && unitScale(fa, pa).scale !== 1;
+    setMeshes(r.meshes, offUnit
+      ? t(`จับคู่ได้ ${r.guessed} ชิ้น — หน่วยไฟล์ 3D ไม่ตรงกับแบบตัด กด "เปลี่ยนไฟล์" แล้วอัปไฟล์เดิมซ้ำ จะจับคู่ได้ครบขึ้น`, `Matched ${r.guessed} — the 3D file's unit doesn't fit the pattern. Use "Change file" and upload the same file again`)
+      : t(`จับคู่อัตโนมัติจากรูปทรงแล้ว ${r.guessed} ชิ้น — ป้ายเหลือง = เดา ตรวจอีกที`, `Auto-matched ${r.guessed} pieces by shape — yellow = guess, please check`));
   };
   const tinyToNone = () => setMeshes(meshes.map((m, i) => (tinyUnset.includes(i) ? { ...m, piece: "none", by: "user" } : m)), t(`ตั้งชิ้นเล็ก ${tinyUnset.length} ชิ้นเป็น "ไม่ใช่ผ้า" แล้ว`, `${tinyUnset.length} tiny pieces set to "not fabric"`));
 

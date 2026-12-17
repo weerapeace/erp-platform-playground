@@ -100,6 +100,32 @@ export function unitScale(fileArea: number, pieceArea: number): { scale: number;
   return { scale: best, diff: Math.round(diff * 10) / 10 };
 }
 
+/** เดาหน่วยจากขนาดกระเป๋า (ด้านยาวสุดในหน่วยไฟล์) เมื่อยังไม่มีชิ้นแบบให้เทียบ · กระเป๋า ≈ 40 ซม. · ไม่เดานิ้ว (CLO ส่งออก ม./ซม./มม.) */
+export function unitFromSpan(span: number): number {
+  if (!(span > 0)) return 100;
+  let best = 100;
+  for (const u of [100, 1, 0.1]) if (Math.abs(Math.log((span * u) / 40)) < Math.abs(Math.log((span * best) / 40))) best = u;
+  return best;
+}
+
+/**
+ * ชั้นตามของ CLO (ผิวใน = พื้นที่เท่าชั้นก่อนหน้า · ขอบหนา = เล็กกว่า 3% ของชั้นหลัก 1–2 ชั้นก่อนหน้า) โดยไม่สนว่าจับคู่แล้วหรือยัง
+ *   ใช้กันชั้นตามไปแย่งชิ้นแบบตอนเดาจากพื้นที่ (เจ้าของเจอ 2026-12-17: ขอบแผงหน้าแย่งชิ้นเล็ก) · ไฟล์ที่ไม่ใช่แบบ CLO (ชั้นตามน้อยกว่า 40%) = ไม่มีชั้นตาม
+ */
+export function layerFollowers(meshes: Pick<Lay3dMesh, "area">[]): boolean[] {
+  const out = meshes.map(() => false);
+  const same = (a: number, b: number) => a > 0 && b > 0 && Math.abs(a - b) / Math.max(a, b) < 0.06;
+  meshes.forEach((m, i) => {
+    if (i > 0 && !out[i - 1] && same(m.area, meshes[i - 1].area)) { out[i] = true; return; }
+    for (const j of [i - 1, i - 2]) if (j >= 0 && !out[j] && meshes[j].area > 0 && m.area < meshes[j].area * 0.03) { out[i] = true; return; }
+  });
+  // ไฟล์ CLO จริง = มีชุด 3 ชั้น (ผิว · ผิวใน · ขอบเล็ก) เรียงกันเยอะ · ไฟล์ทั่วไปที่มีชิ้นซ้าย/ขวาขนาดเท่ากันติดกัน ≠ CLO
+  let tri = 0;
+  for (let i = 0; i + 2 < meshes.length; i++) if (same(meshes[i].area, meshes[i + 1].area) && meshes[i + 2].area < meshes[i].area * 0.03) { tri++; i += 2; }
+  const live = meshes.filter((m) => m.area > 0).length;
+  return tri * 3 >= live * 0.4 ? out : meshes.map(() => false);
+}
+
 /** ชื่อ → ชิ้น: ตัวอักษร (A, B…) · ชื่อตรง · ชื่อมีคำนี้ */
 function byName(name: string, pieces: Pick<LayPiece, "id" | "name">[]): string | null {
   const r = meshBaseName(name).toLowerCase();
@@ -116,13 +142,14 @@ function byName(name: string, pieces: Pick<LayPiece, "id" | "name">[]): string |
  * จับคู่ชิ้นในโมเดลกับชิ้นแบบตัด · fileAreas = พื้นที่แต่ละชิ้นในหน่วยไฟล์
  *   1) ชื่อ  2) เดาหน่วยจากคู่ที่ชื่อตรง (ไม่มี = พื้นที่รวม)  3) ที่เหลือเดาจากพื้นที่ใกล้สุด (ชิ้นตัด ×2 รับได้ 2 ชิ้น) · ต่างเกิน 35% = ไม่เดา
  */
-export function matchMeshes(meshes: { name: string; area: number }[], pieces: LayPiece[]): { meshes: Lay3dMesh[]; scale: number; diff: number } {
+export function matchMeshes(meshes: { name: string; area: number }[], pieces: LayPiece[], span = 0): { meshes: Lay3dMesh[]; scale: number; diff: number } {
   const ids = meshes.map((m) => byName(m.name, pieces));
   const pa = new Map(pieces.map((p) => [p.id, pieceSewArea(p)]));
   let fa = 0, pA = 0;
   ids.forEach((id, i) => { if (id) { fa += meshes[i].area; pA += pa.get(id) ?? 0; } });
   if (!fa) { fa = meshes.reduce((s, m) => s + m.area, 0); pA = pieces.filter((p) => !p.skip).reduce((s, p) => s + (pa.get(p.id) ?? 0) * Math.max(1, p.count), 0); }
-  const { scale, diff } = unitScale(fa, pA);
+  const { scale, diff } = pA > 0 || !(span > 0) ? unitScale(fa, pA) : { scale: unitFromSpan(span), diff: 0 };   // ยังไม่มีชิ้นแบบ = เดาจากขนาดกระเป๋า (เดิมเดา 100 = พื้นที่เกินจริง 10,000 เท่า)
+  const follow = layerFollowers(meshes);
   const left = new Map(pieces.map((p) => [p.id, Math.max(1, p.count)]));
   ids.forEach((id) => { if (id) left.set(id, (left.get(id) ?? 1) - 1); });
   const out: Lay3dMesh[] = meshes.map((m, i) => {
@@ -132,7 +159,7 @@ export function matchMeshes(meshes: { name: string; area: number }[], pieces: La
     return p ? { name: m.name, area, piece: p.id, pname: p.name, by: "name" } : { name: m.name, area };
   });
   // เดาจากพื้นที่: ชิ้นใหญ่ก่อน
-  const order = out.map((m, i) => i).filter((i) => !out[i].piece).sort((a, b) => out[b].area - out[a].area);
+  const order = out.map((m, i) => i).filter((i) => !out[i].piece && !follow[i]).sort((a, b) => out[b].area - out[a].area);
   for (const i of order) {
     let best: LayPiece | null = null, err = Infinity;
     for (const p of pieces) {
@@ -239,12 +266,13 @@ export function rematchByShape(meshes: Lay3dMesh[], aspects: (number | null)[], 
     const n: Lay3dMesh = { ...m }; delete n.piece; delete n.pname; delete n.by; delete n.rot; return n;
   });
   const twin = meshTwins(out);   // ผิวใน/ขอบของชิ้นที่จับแล้ว = ไม่ต้องเดา
+  const follow = layerFollowers(out);   // ผิวใน/ขอบของชิ้นที่ยังไม่จับ = ไม่เดาเหมือนกัน (ไม่งั้นแย่งชิ้นแบบ)
   const left = new Map(pieces.filter((p) => !p.skip).map((p) => [p.id, Math.max(1, p.count)]));
   for (const m of out) if (m.piece && left.has(m.piece)) left.set(m.piece, (left.get(m.piece) ?? 1) - 1);
   const info = new Map(pieces.map((p) => { const b = sewBox(p); return [p.id, { a: pieceSewArea(p), w: b.w, h: b.h }]; }));
   const cand: { i: number; p: LayPiece; s: number }[] = [];
   out.forEach((m, i) => {
-    if (m.piece || !(m.area > 0) || twin[i] != null) return;
+    if (m.piece || !(m.area > 0) || twin[i] != null || follow[i]) return;
     const asp = aspects[i];
     for (const p of pieces) {
       const q = info.get(p.id); if (!q || !q.a || !left.has(p.id)) continue;
