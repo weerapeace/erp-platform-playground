@@ -388,7 +388,7 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     const needs = engNeed.length + cardList.length, ok = engDone.length + cardDone.length;
     return {
       work, closed,
-      print: { state: needs === 0 ? "none" : ok >= needs ? "done" : "todo", engrave_total: engNeed.length, engrave_printed: engDone.length, engrave_last: lastEng, card_total: cardList.length, card_printed: cardDone.length },
+      print: { state: needs === 0 ? "none" : ok >= needs ? "done" : "todo", engrave_total: engNeed.length, engrave_printed: engDone.length, engrave_last: lastEng, card_total: cardList.length, card_printed: cardDone.length, engrave_printed_ids: engDone.map((x) => String(x.id)) },
     };
   };
   let rows = allOrders.map((o) => {

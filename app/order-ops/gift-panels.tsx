@@ -59,7 +59,7 @@ type NoteRow = {
   not_special?: boolean;
   /** สถานะ 5 ขั้น + ช่องที่ยังขาด (lib/order-ops-stage · สเปก 6 ธ.ค. 1.2-1.3) — null = ส่งแล้ว/ยกเลิก ยังไม่มีคำสั่ง */
   stage?: InsStage | null; missing?: string[];
-  print: { state: "none" | "todo" | "done"; engrave_total: number; engrave_printed: number; engrave_last: string | null; card_total: number; card_printed: number };
+  print: { state: "none" | "todo" | "done"; engrave_total: number; engrave_printed: number; engrave_last: string | null; card_total: number; card_printed: number; engrave_printed_ids?: string[] };
 };
 type Counts = { due_soon: number; packed_undone: number; hidden: number; no_ins: number; ins_todo: number; print_todo: number; done_today: number; chat: number; card: number; card_todo: number; engrave: number; engrave_missing: number; engrave_todo: number; other: number; all: number; cards: number; open: number; stage_waiting: number; stage_incomplete: number; stage_print: number; stage_wait: number; stage_done: number; cut_packed: number };
 type CardRow = { id: string; platform_order_id: string | null; order_no: string | null; platform: string | null; brand_name: string | null; customer_note: string | null; message: string | null; note: string | null; print_count: number; printed_at: string | null; printed_by_name: string | null; hand_written_at: string | null; updated_at: string; updated_by_name: string | null; deleted_at: string | null };
@@ -789,7 +789,11 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         // กดแถว = ลิ้นชัก (สเปก 7.3 · เจ้าของเลือก 2026-12-05) · key = ใบ → เปลี่ยนใบแล้วฟอร์มเริ่มใหม่
         <InstructionForm key={insRow?.id ?? `new:${openFor ?? ""}:${insFor?.sku ?? ""}`} mode="drawer"
           row={insRow} prefill={insFor} options={opsOptions} onOptionsChanged={reloadOpsOptions} readOnly={!canEdit} canDelete={canDeleteIns}
-          pieces={openRowObj && openRowObj.instructions.length > 1 ? openRowObj.instructions.map((i, n) => ({ id: i.id, label: !i.sku ? t(`ชิ้นที่ ${n + 1}`, `Piece ${n + 1}`) : openRowObj.instructions.filter((x) => x.sku === i.sku).length > 1 ? `${i.sku} #${i.piece_no ?? 1}` : i.sku })) : undefined}
+          pieces={openRowObj && openRowObj.instructions.length > 1 ? openRowObj.instructions.map((i, n) => ({
+            id: i.id, label: !i.sku ? t(`ชิ้นที่ ${n + 1}`, `Piece ${n + 1}`) : openRowObj.instructions.filter((x) => x.sku === i.sku).length > 1 ? `${i.sku} #${i.piece_no ?? 1}` : i.sku,
+            // ชิ้นในกล่อง "ลูกค้าซื้อ" ของลิ้นชัก (เจ้าของเลือก 2026-12-17 ข้อ 1) — ชื่อสลัก + พิมพ์แล้วหรือยัง
+            sku: i.sku ?? null, piece_no: i.piece_no ?? null, engrave: i.engrave, engrave_text: i.engrave_text, printed: !!openRowObj.print.engrave_printed_ids?.includes(i.id),
+          })) : undefined}
           onPiece={(id) => void openExisting(id)}
           onAddPiece={openRowObj && canEdit && orderRow(openRowObj) && insRow ? () => openRow(openRowObj, null) : undefined}
           nav={openFor ? { ids: navRows.map((x) => x.id), id: openFor, onNavigate: (id) => { const n = navRows.find((x) => x.id === id); if (n) openRow(n); } } : undefined}
