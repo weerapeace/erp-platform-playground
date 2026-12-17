@@ -14,7 +14,7 @@ import { Icon } from "@/components/icon";
 // ============================================================
 // ไฟล์แนบของคอนเทนต์: รูป (ย่อก่อนอัป) / วิดีโอสั้น / ลิงก์ (พรีวิว OG เต็ม)
 // ============================================================
-export function ContentAttachments({ attachments, onAttachImage, onUploadVideo, onAddLink, onAddDriveVideo, onAddDriveImages, onDelete, pushToast, hideImageList = false, driveReady = false }: {
+export function ContentAttachments({ attachments, onAttachImage, onUploadVideo, onAddLink, onAddDriveVideo, onAddDriveImages, onDelete, pushToast, hideImageList = false, driveReady = false, imageInbox, onImageInboxTaken, parentDrop = false }: {
   attachments: ContentAttachment[];
   hideImageList?: boolean;   // คลังรูปด้านบนโชว์รูปอยู่แล้ว → ตรงนี้เหลือแค่ช่องอัปโหลด
   /** โพสต์นี้มีโฟลเดอร์ Drive รับต้นฉบับแล้ว — รูป: ต้นฉบับขึ้น Drive ให้ · วิดีโอ: อัปขึ้น Drive ไม่จำกัดขนาด */
@@ -27,6 +27,11 @@ export function ContentAttachments({ attachments, onAttachImage, onUploadVideo, 
   onAddDriveImages?: (files: DriveFileRef[]) => Promise<void>;   // รูปจาก Google Drive (ไม่ก็อปลงระบบ)
   onDelete: (id: string) => Promise<void>;
   pushToast: (type: ToastVariant, m: string) => void;
+  /** รูปที่ลากลงการ์ดแม่ → ส่งเข้า ImageAttach (ย่อ/ตรวจซ้ำ/อัปทางเดิม) */
+  imageInbox?: { files: File[]; n: number } | null;
+  onImageInboxTaken?: () => void;
+  /** การ์ดแม่รับลากวางเอง — กรอบรูปข้างในไม่รับ drop ซ้อน */
+  parentDrop?: boolean;
 }) {
   const t = useT();
   const [linkUrl, setLinkUrl] = useState("");
@@ -53,7 +58,7 @@ export function ContentAttachments({ attachments, onAttachImage, onUploadVideo, 
       {/* รูปภาพ */}
       <div>
         <p className="text-xs text-slate-500 mb-1"><Icon value="i:photo" className="mr-1" />{t("รูปภาพ", "Images")}</p>
-        <ImageAttach images={images.filter((a) => a.r2_key).map((a) => ({ id: a.id, r2_key: a.r2_key, file_name: a.file_name }))} onAttach={onAttachImage} onDelete={onDelete} pushToast={pushToast} hideList={hideImageList} />
+        <ImageAttach images={images.filter((a) => a.r2_key).map((a) => ({ id: a.id, r2_key: a.r2_key, file_name: a.file_name }))} onAttach={onAttachImage} onDelete={onDelete} pushToast={pushToast} hideList={hideImageList} inbox={imageInbox} onInboxTaken={onImageInboxTaken} parentDrop={parentDrop} />
         {driveReady && <p className="text-[10px] text-emerald-700 mt-0.5">{t("รูปย่อไว้โชว์และใช้โพสต์ · ต้นฉบับเต็มขึ้น Google Drive ให้อัตโนมัติ", "Previews for display/posting · full originals go to Google Drive automatically")}</p>}
         {onAddDriveImages && <DriveImageAdd existingKeys={images.map((a) => a.url ?? "").filter((u) => u.startsWith("drive:"))} onAdd={onAddDriveImages} pushToast={pushToast} />}
       </div>

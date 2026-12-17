@@ -62,6 +62,10 @@ import { postPageTarget } from "@/lib/platform-post-pages";
 import { AddToPlanModal } from "@/components/team-plan/add-to-plan";
 import { PlanLinkedBadge } from "@/components/team-plan/linked-badge";
 import { useCaptionDraft } from "./caption-draft-panel";
+import { useFileDrop, FileDropHint, filePathOf } from "@/components/file-drop";
+import { UploadProgress, type UploadProgressState } from "@/components/upload-progress";
+import { typeFromName } from "@/lib/media-upload-limits";
+import { resolveDriveLink } from "../data";
 
 
 // drawer สินค้ากลาง (ของกลาง) — เปิดดู Parent SKU จากในคอนเทนต์ · dynamic กัน import วน
@@ -624,6 +628,76 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   //    ไว้กด 📂 คัดลอกไปวางในช่องเลือกไฟล์ตอนอัปขึ้น Shopee/TikTok ฯลฯ — ใช้กับโพสต์ที่ไม่ได้ผูกงาน (งานที่ผูกส่ง path มาให้อยู่แล้ว)
   const onAddPath = async (path: string) => { await addContentAttachment(contentId, { kind: "path", url: path }); await loadAttachments(); };
 
+  // 📥 โยนไฟล์อะไรก็ได้ลงการ์ด "งานจริงที่ใช้ลง" (ลากวาง · ลากโฟลเดอร์ · Ctrl+V · เลือกหลายไฟล์) → แยกให้เอง (เจ้าของขอ 2026-12-17)
+  //    รูป → ส่งเข้า ImageAttach (ย่อ/ตรวจรูปซ้ำ/ต้นฉบับขึ้น Drive ทางเดิม) · วิดีโอ → onUploadVideo ทางเดิม · ชนิดอื่น → แจ้งชื่อไฟล์ที่ไม่รับ
+  //    วางข้อความ: ลิงก์ Google Drive → รูป/วิดีโอจาก Drive · ลิงก์อื่น → ลิงก์พรีวิว · path ในเครื่อง → Path ไฟล์
+  const [imageInbox, setImageInbox] = useState<{ files: File[]; n: number } | null>(null);
+  const [vidUp, setVidUp] = useState<UploadProgressState | null>(null);
+  const mediaPickRef = useRef<HTMLInputElement>(null);
+  const isTouch = useMediaQuery("(pointer: coarse)");
+  const openMediaPanel = () => { setMediaAdd(true); if (coll("media")) toggleColl("media"); };
+  const kindOf = (f: File): "image" | "video" | null => {
+    const ty = f.type && f.type !== "application/octet-stream" ? f.type : typeFromName(f.name);
+    return ty.startsWith("image/") ? "image" : ty.startsWith("video/") ? "video" : null;
+  };
+  const takeMediaFiles = async (files: File[]) => {
+    const imgs = files.filter((f) => kindOf(f) === "image");
+    const vids = files.filter((f) => kindOf(f) === "video");
+    const bad = files.filter((f) => !kindOf(f));
+    if (bad.length) {
+      const names = bad.slice(0, 3).map((f) => filePathOf(f)).join(", ") + (bad.length > 3 ? t(` และอีก ${bad.length - 3} ไฟล์`, ` and ${bad.length - 3} more`) : "");
+      pushToast("warning", t(`ไม่รับ ${bad.length} ไฟล์ (รับเฉพาะรูป/วิดีโอ): ${names}`, `Skipped ${bad.length} file(s) — only images/videos: ${names}`));
+    }
+    if (!imgs.length && !vids.length) return;
+    if (imgs.length) { openMediaPanel(); setImageInbox({ files: imgs, n: Date.now() }); }
+    for (const [i, v] of vids.entries()) {
+      // ไป Drive = กล่องงานเบื้องหลังมุมขวาล่างมี % ให้อยู่แล้ว · อัปตรง = โชว์ UploadProgress ในการ์ด
+      if (!driveInfo?.ok) setVidUp({ label: t("กำลังอัปวิดีโอ", "Uploading video"), name: v.name, size: v.size, pct: null, count: vids.length > 1 ? { current: i + 1, total: vids.length } : undefined });
+      try { await onUploadVideo(v); }
+      catch (e) { pushToast("error", t("อัปวิดีโอไม่สำเร็จ: ", "Video upload failed: ") + (e as Error).message); }
+    }
+    setVidUp(null);
+  };
+  const takeRef = useRef(takeMediaFiles); takeRef.current = takeMediaFiles;
+  const mediaDrop = useFileDrop((files) => { void takeRef.current(files); });
+  // วางลิงก์/ข้อความตอนเมาส์อยู่บนการ์ด (ไม่ได้พิมพ์อยู่ในช่องกรอก)
+  const mediaCardRef = useRef<HTMLDivElement>(null);
+  const mediaHover = useRef(false);
+  const pasteTextRef = useRef<(text: string) => Promise<void>>(async () => {});
+  pasteTextRef.current = async (text: string) => {
+    const items = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 20);
+    let added = 0;
+    for (const it of items) {
+      try {
+        if (/^https?:\/\/(drive|docs)\.google\.com\//i.test(it)) {
+          try {
+            const r = await resolveDriveLink(it, "image");
+            const fs = r.file ? [r.file] : r.files ?? [];
+            if (fs.length) { await onAddDriveImages(fs); added++; continue; }
+          } catch { /* ไม่ใช่รูป → ลองเป็นวิดีโอ */ }
+          await onAddDriveVideo(it); added++;
+        } else if (/^https?:\/\//i.test(it)) { await onAddLink(it); added++; }
+        else if (isLocalPath(it)) { await onAddPath(it); added++; }
+      } catch (e) { pushToast("error", (e as Error).message); }
+    }
+    if (added) openMediaPanel();
+    else if (items.length) pushToast("info", t("ข้อความที่วางไม่ใช่ลิงก์หรือไฟล์ — วางได้: รูป/วิดีโอ · ลิงก์ · ลิงก์ Google Drive · path ไฟล์", "Pasted text isn't a link or file — paste images/videos, links, Drive links or file paths"));
+  };
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented || !mediaHover.current || !mediaCardRef.current?.isConnected) return;
+      const a = document.activeElement as HTMLElement | null;
+      if (a && (["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName) || a.isContentEditable)) return;
+      if ((e.clipboardData?.files?.length ?? 0) > 0) return;   // ไฟล์ = useFileDrop รับ
+      const text = e.clipboardData?.getData("text/plain")?.trim();
+      if (!text) return;
+      e.preventDefault();
+      void pasteTextRef.current(text);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, []);
+
   // โน้ตต่อแพลตฟอร์ม (แก้ในตัว) — บันทึกตอนเลิกโฟกัส
   const setPlatNote = (platform: string, note: string) => setPset((ps) => ({ ...ps, [platform]: { ...ps[platform], note } }));
   const persistPset = async () => { try { await savePlatformSettings(pset); } catch (e) { pushToast("error", (e as Error).message); } };
@@ -1030,7 +1104,10 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
           </>);
           const mediaEl = (<>
             {!isHidden(dth, "media") && (
-            <div style={{ order: cOrderOf("media") }} className="border border-slate-200 rounded-xl bg-white p-3">
+            <div ref={mediaCardRef} {...mediaDrop.zone("media")} onMouseEnter={() => { mediaHover.current = true; }} onMouseLeave={() => { mediaHover.current = false; }}
+              style={{ order: cOrderOf("media") }} className={`relative border rounded-xl bg-white p-3 ${mediaDrop.over ? "border-violet-400 ring-2 ring-violet-200" : "border-slate-200"}`}>
+              <FileDropHint show={!!mediaDrop.over} label={mediaDrop.count > 1 ? t(`ปล่อยเพื่ออัป ${mediaDrop.count} ไฟล์ — แยกรูป/วิดีโอให้เอง`, `Drop to upload ${mediaDrop.count} files — sorted automatically`) : t("ปล่อยเพื่ออัป — แยกรูป/วิดีโอให้เอง", "Drop to upload — sorted automatically")} />
+              <input ref={mediaPickRef} type="file" accept="image/*,video/*" multiple hidden onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; if (fs.length) void takeMediaFiles(fs); }} />
               <div className="flex items-center justify-between gap-2 mb-2">
                 <button onClick={() => toggleColl("media")} className="text-sm font-semibold text-slate-700 flex items-center gap-1.5 min-w-0">
                   <span className="text-[10px] text-slate-300">{coll("media") ? "▸" : "▾"}</span><Icon value="i:photo" className="mr-1" />{cLabelOf("media")}
@@ -1055,6 +1132,18 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                       <Icon name="warning" /><span>{t("ยังเก็บต้นฉบับใน Drive ไม่ได้ — อัปได้ แต่จะเก็บแค่รูปย่อ:", "Originals can't go to Drive yet — only previews are kept:")} {driveInfo.reason}</span>
                     </div>
                   ))}
+                  {/* 📥 กล่องรับไฟล์ — ลากวางได้ทั้งการ์ด · มือถือ = แตะเลือกหลายไฟล์ */}
+                  {!mediaAdd && (
+                    <button type="button" onClick={() => mediaPickRef.current?.click()}
+                      className="mb-2 w-full rounded-lg border border-dashed border-slate-300 px-3 py-2 text-[11px] text-slate-500 hover:border-violet-300 hover:bg-violet-50/40 hover:text-violet-700">
+                      <Icon name="upload" className="mr-1" />
+                      {isTouch
+                        ? t("แตะเพื่อเลือกรูป/วิดีโอ (เลือกได้หลายไฟล์)", "Tap to pick images/videos (multiple)")
+                        : t("ลากไฟล์หรือโฟลเดอร์มาวางที่การ์ดนี้ · Ctrl+V วางรูปหรือลิงก์ · กดเพื่อเลือกไฟล์", "Drop files or folders on this card · Ctrl+V to paste images or links · click to choose")}
+                      <span className="block text-[10px] text-slate-400">{t("รูป → ย่อ + ต้นฉบับเข้า Drive · วิดีโอ → อัปเข้า Drive · ไฟล์ชนิดอื่นจะแจ้งว่าไม่รับ", "Images → resized + original to Drive · videos → Drive · other files are skipped")}</span>
+                    </button>
+                  )}
+                  {vidUp && <UploadProgress {...vidUp} className="mb-2" />}
                   {postImages.length === 0 && !mediaAdd ? (
                     Object.values(platformFormats).includes("story") && attachments.length === 0 ? (
                       // Story ที่ลงแผนไว้ก่อน (สร้างจากแถบ 📖 ในปฏิทินโดยยังไม่ใส่ไฟล์)
@@ -1127,7 +1216,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                   </div>
                   {mediaAdd && (
                     <div className="mt-3 pt-3 border-t border-slate-100">
-                      <ContentAttachments attachments={attachments} hideImageList onAttachImage={onAttachImage} onUploadVideo={onUploadVideo} onAddLink={onAddLink} onAddDriveVideo={onAddDriveVideo} onAddDriveImages={onAddDriveImages} onDelete={(id) => onDelAttachment(id)} pushToast={pushToast} driveReady={!!driveInfo?.ok} />
+                      <ContentAttachments attachments={attachments} hideImageList onAttachImage={onAttachImage} onUploadVideo={onUploadVideo} onAddLink={onAddLink} onAddDriveVideo={onAddDriveVideo} onAddDriveImages={onAddDriveImages} onDelete={(id) => onDelAttachment(id)} pushToast={pushToast} driveReady={!!driveInfo?.ok} imageInbox={imageInbox} onImageInboxTaken={() => setImageInbox(null)} parentDrop />
                     </div>
                   )}
                 </>

@@ -131,8 +131,14 @@ export async function uploadResizedImage(file: File, opts?: { folder?: string; m
   return uploadPreparedImage(prepared, { folder: opts?.folder, fileName: file.name });
 }
 
-export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1600, hideList = false, library = true, libraryKey, usage, contextLabel }: {
+export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1600, hideList = false, library = true, libraryKey, usage, contextLabel, inbox, onInboxTaken, parentDrop = false }: {
   images: Img[];
+  /** รูปที่หน้าแม่รับมาเอง (เช่น ลากไฟล์ลงทั้งการ์ด) → ส่งเข้าช่องนี้ให้ย่อ/ตรวจซ้ำ/อัปตามทางเดิม · n เปลี่ยน = ชุดใหม่ */
+  inbox?: { files: File[]; n: number } | null;
+  /** เรียกตอนรับชุด inbox แล้ว — หน้าแม่ควรตั้ง inbox เป็น null */
+  onInboxTaken?: () => void;
+  /** true = หน้าแม่รับลากวางเอง (กรอบนี้ไม่รับ drop ซ้อน · วิดีโอที่ลากมาจะได้ไม่หายในกรอบรูป) */
+  parentDrop?: boolean;
   /** original = ไฟล์ต้นฉบับก่อนย่อ (เช่น ป๊อปโพสต์ส่งต้นฉบับต่อขึ้น Google Drive) — ไม่ใช้ก็ไม่ต้องรับ */
   onAttach: (r: { r2_key: string; file_name: string; content_type: string; size_bytes: number }, original?: File) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -198,10 +204,20 @@ export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1
 
   // วางรูปจากคลิปบอร์ด (Ctrl+V) ขณะ component นี้แสดงอยู่
   const handleRef = useRef(handleFiles); handleRef.current = handleFiles;
+  // รูปจากหน้าแม่ (inbox) — ทำชุดละครั้ง
+  const inboxDone = useRef(0);
+  useEffect(() => {
+    if (!inbox || inbox.n === inboxDone.current || !inbox.files.length) return;
+    inboxDone.current = inbox.n;
+    onInboxTaken?.();   // หน้าแม่ล้างชุดนี้ทิ้ง — ปิด/เปิดช่องใหม่จะไม่อัปซ้ำ
+    void handleRef.current(inbox.files);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inbox]);
   // มือถือ: ปุ่มถ่ายรูป/เลือกจากคลัง (ของกลาง photo-capture) · ช่องนี้ย่อรูปเองอยู่แล้ว → maxSide 0
   const cap = usePhotoCapture({ onFiles: (fs) => handleFiles(fs), maxSide: 0 });
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented) return;   // ช่องอื่น (เช่น useFileDrop ของหน้าแม่) รับไปแล้ว — กันอัปซ้ำ
       if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName ?? "")) return;
       const fs = Array.from(e.clipboardData?.items ?? []).map((i) => i.getAsFile()).filter((f): f is File => !!f && f.type.startsWith("image/"));
       if (fs.length) { e.preventDefault(); void handleRef.current(fs); }
@@ -213,8 +229,8 @@ export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1
   return (
     <div>
       <div
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files); }}
+        onDragOver={parentDrop ? undefined : (e) => e.preventDefault()}
+        onDrop={parentDrop ? undefined : (e) => { e.preventDefault(); if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files); }}
         className="border border-dashed border-slate-300 rounded-lg p-2.5 text-center text-xs text-slate-400">
         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = ""; }} />
         {up ? <UploadProgress {...up} className="text-left" /> : cap.touch ? <><PhotoCaptureButtons capture={cap} size="sm" />{library && <LibraryButton touch onClick={() => setLibOpen(true)} />}<div className="mt-1.5">{rz.toggle}</div></> : <>📎 {t("ลากรูปมาวาง · วาง Ctrl+V ·", "Drag images · paste Ctrl+V ·")} <button onClick={() => fileRef.current?.click()} className="text-violet-700 underline">{t("เลือกไฟล์", "choose files")}</button>{library && <LibraryButton touch={false} onClick={() => setLibOpen(true)} />} {rz.toggle} <PhotoCaptureButtons capture={cap} className="ml-1" /></>}
