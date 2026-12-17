@@ -1670,6 +1670,14 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (!ids.size) return;
       commit((t) => ({ ...t, racks: t.racks.map((v) => (ids.has(v.id) ? { ...v, ...patch } : v)) }), [{ kind: "floor", id: floor.id }], `แก้ ${ids.size} ชั้นวาง`);
     },
+    recolorMany: (color) => {
+      if (!floor) return;
+      const ids = new Set(selectedIds);
+      const n = floorRacks.filter((r) => ids.has(r.id)).length + floorItems.filter((v) => ids.has(v.id)).length;
+      if (!n) return;
+      commit((t) => ({ ...t, racks: t.racks.map((v) => (ids.has(v.id) ? { ...v, color } : v)), items: t.items.map((v) => (ids.has(v.id) ? { ...v, color } : v)) }), [{ kind: "floor", id: floor.id }], tr(`เปลี่ยนสี ${n} ชิ้น`, `Recolour ${n} pieces`));
+      toast.undo(tr(`เปลี่ยนสี ${n} ชิ้นแล้ว`, `Recoloured ${n} pieces`), undo);
+    },
     deleteSelected: () => {
       if (nav.level === "site" && sel?.kind === "decor") { api.deleteDecor(sel.id); return; }
       if (!floor || !selectedIds.length) return;
@@ -2979,7 +2987,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       selected={sp && !sp.parked ? { id: sp.id, label: pieceLabel(sp) } : null} heldId={null}
                       onPark={parkPiece} onUnpark={(id) => api.hold({ kind: "unpark", id })} onSelect={(id) => { const p = parkable(id); if (p) setSel({ kind: p._k, id }); }} />;
                   })() : undefined}
-                  toolbox={<BoardToolbox prefKey="warehouse3d_toolbox_v2" defaultFold groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก (Shift = 1 ม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
+                  toolbox={<BoardToolbox prefKey="warehouse3d_toolbox_v3" dir="row" center groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก (Shift = 1 ม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
                   corner={<div className="flex gap-1">
                     {nav.level === "site" && (
                       <button type="button" onClick={() => setSiteNight(!siteNight)} aria-pressed={siteNight} aria-label={siteNight ? "กลางคืน" : "กลางวัน"} title={siteNight ? "กลับเป็นกลางวัน" : "กลางคืน — หน้าต่างชั้นที่เปิดไฟอยู่จะเรืองแสง"}
@@ -3046,7 +3054,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                         binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })} fullWalls={fullWalls} onFullWalls={setFullWalls}
                         boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)}
                         dock={dockMode ? { layout: dockLayout, setLayout: setDockLayout, extra: dockExtra } : undefined} /></LenUnitCtx.Provider>
-                    : dockMode ? <SideDock frame="rail" defs={dockDefs} presets={dockPresets} layout={dockLayout} setLayout={setDockLayout} defaultLayout={WH_DOCK_DEFAULT} panels={{ ...dockExtra, info: { content: <ViewPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
+                    : dockMode ? <SideDock frame="rail" floatKey="warehouse3d" defs={dockDefs} presets={dockPresets} layout={dockLayout} setLayout={setDockLayout} defaultLayout={WH_DOCK_DEFAULT} panels={{ ...dockExtra, info: { content: <ViewPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
                         onGoBuilding={goBuilding} onGoFloor={goFloor} boxes={data.boxes ?? []} onSelectBox={(id) => setSel({ kind: "box", id })}
                         binItems={data.binItems ?? []} binOps={data.canEdit ? binOps : undefined} stock={stockInfo}
                         onSelectBin={(rackId, level, bin, kind) => setSel({ kind: kind ?? "rack", id: rackId, level, bin })} onClear={clearSel} /> } }} />

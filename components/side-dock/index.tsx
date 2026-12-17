@@ -4,6 +4,8 @@
  *   แต่ละแผง: พับ/กาง (▾/▸) · ลาก ⋮⋮ สลับลำดับ · × ซ่อน (เปิดกลับที่เมนู "แผง ▾")
  *   ย่อทั้งแถบเหลือแถบไอคอน 44px (») — กดไอคอน = เปิดแผงนั้น · « = ขยายกลับ · + = เปิดแผงที่ซ่อน
  *   ชุดแผงสำเร็จรูป (presets) เช่น จัดผัง / นับสต็อก / แสงไฟ — กดทีเดียวโชว์เฉพาะแผงที่ใช้กับงานนั้น
+ *   frame="rail" + floatKey: ปุ่ม ↗ บนหัวเมนู = แยกแผงนั้นออกมาเป็นหน้าต่างลอย ลากไปไหนก็ได้ (FloatingPanel · จำตำแหน่ง/ขนาดรายคน)
+ *     ปิดหน้าต่างลอย = กลับเข้าแถบ · มือถือ (<1024px) ไม่ลอย ใช้แผ่นล่างตามเดิม · เพิ่ม 2026-12-17 (เจ้าของเลือกแบบ B)
  *   มือถือ (frame="plain"): แถวชิปเปิด/ปิดแผง + การ์ดพับได้เรียงลงมา
  *   ลำดับ/เปิด/โชว์/โหมดไอคอน จำต่อผู้ใช้ — หน้าเป็นคนเก็บด้วย useUserPref (ไฟล์นี้รับ layout + setLayout · parseSideDock อ่านค่าที่จำไว้แบบปลอดภัย)
  *
@@ -17,6 +19,7 @@ import { SplitHandle, type SplitWidth } from "@/components/split-handle";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { useT } from "@/components/i18n";
+import { FloatingPanel } from "@/components/floating-panel";
 
 export type SideDockDef<Id extends string = string> = {
   id: Id; title: string; icon: string; key?: string;
@@ -26,7 +29,8 @@ export type SideDockDef<Id extends string = string> = {
 };
 export type SideDockLayout<Id extends string = string> = { order: Id[]; shown: Record<Id, boolean>; open: Record<Id, boolean>; icons: boolean;
   /** frame="rail": เมนูที่เปิดอยู่ (ทีละเมนู · จำเมนูล่าสุด) */ active?: Id | null;
-  /** frame="rail": true = เปิดเมนูแบบดันภาพแคบลง · ไม่ใส่ = ลอยทับภาพ */ push?: boolean };
+  /** frame="rail": true = เปิดเมนูแบบดันภาพแคบลง · ไม่ใส่ = ลอยทับภาพ */ push?: boolean;
+  /** frame="rail" + floatKey: แผงที่แยกออกมาเป็นหน้าต่างลอย (จอคอม) */ floating?: Id[] };
 export type SideDockPanel = { content: ReactNode; badge?: ReactNode; grow?: boolean; actions?: ReactNode };
 /** ชุดแผงสำเร็จรูป: shown = แผงที่โชว์ (ที่เหลือซ่อน) · ลำดับตาม shown · open ไม่ใส่ = กางทุกแผงที่โชว์ */
 export type SideDockPreset<Id extends string = string> = { key: string; label: string; icon?: string; shown: Id[]; open?: Id[] };
@@ -51,7 +55,8 @@ export function parseSideDock<Id extends string>(defs: SideDockDef<Id>[], raw: u
     return o;
   };
   return { order: [...new Set(order)], shown: pick(r.shown, def.shown), open: pick(r.open, def.open), icons: r.icons === true,
-    ...(r.active && ids.includes(r.active) ? { active: r.active } : {}), ...(r.push === true ? { push: true } : {}) };
+    ...(r.active && ids.includes(r.active) ? { active: r.active } : {}), ...(r.push === true ? { push: true } : {}),
+    ...(Array.isArray(r.floating) && r.floating.some((x) => ids.includes(x as Id)) ? { floating: [...new Set(r.floating.filter((x): x is Id => ids.includes(x as Id)))] } : {}) };
 }
 
 /** เปิดแผง = ติดแถบ + กางออก · ถ้ายังไม่เปิดอยู่ ย้ายไปต่อท้ายแผงที่เปิดอยู่ (ซ้อนลงล่าง) · first = ย้ายขึ้นบนสุด */
@@ -107,10 +112,12 @@ type Props<Id extends string> = {
   defaultLayout?: SideDockLayout<Id>;
   /** ข้อความตอนซ่อนทุกแผง (ไม่ใส่ = ค่ากลาง) */
   emptyText?: string;
+  /** frame="rail": ใส่ = แยกแผงออกมาลอยได้ · ใช้เป็นชื่อจำตำแหน่งหน้าต่างลอยรายคน (เช่น "warehouse3d") */
+  floatKey?: string;
 };
 export const SIDE_DOCK_W = { def: 280, min: 240, max: 480 } as const;
 
-export function SideDock<Id extends string>({ defs, layout, setLayout, panels, frame = "aside", split, presets = [], defaultLayout, emptyText, sheetWidth = 340 }: Props<Id>) {
+export function SideDock<Id extends string>({ defs, layout, setLayout, panels, frame = "aside", split, presets = [], defaultLayout, emptyText, sheetWidth = 340, floatKey }: Props<Id>) {
   const t = useT();
   const meta = Object.fromEntries(defs.map((d) => [d.id, d])) as Record<Id, SideDockDef<Id>>;
   const enabled = new Set(defs.filter(isOn).map((p) => p.id));
@@ -134,7 +141,7 @@ export function SideDock<Id extends string>({ defs, layout, setLayout, panels, f
   };
   const presetOn = presets.length ? activeDockPreset(layout, presets, defs) : null;
 
-  if (frame === "rail") return <DockRail defs={defs} layout={layout} setLayout={setLayout} panels={panels} presets={presets} defaultLayout={defaultLayout} sheetWidth={sheetWidth} />;
+  if (frame === "rail") return <DockRail defs={defs} layout={layout} setLayout={setLayout} panels={panels} presets={presets} defaultLayout={defaultLayout} sheetWidth={sheetWidth} floatKey={floatKey} />;
 
   if (layout.icons) {
     return (
@@ -298,15 +305,29 @@ export function SideDockMenu<Id extends string>({ defs, layout, setLayout, close
 }
 
 /** แถบไอคอน + เมนูทีละอัน (frame="rail") — PC: แนวตั้งซ้าย เมนูลอยทับภาพ/ดันภาพ · มือถือ: แนวนอน + แผ่นเลื่อนขึ้นจากล่าง */
-function DockRail<Id extends string>({ defs, layout, setLayout, panels, presets, defaultLayout, sheetWidth }: {
+function DockRail<Id extends string>({ defs, layout, setLayout, panels, presets, defaultLayout, sheetWidth, floatKey }: {
   defs: SideDockDef<Id>[]; layout: SideDockLayout<Id>; setLayout: (l: SideDockLayout<Id>) => void; panels: Partial<Record<Id, SideDockPanel>>;
-  presets: SideDockPreset<Id>[]; defaultLayout?: SideDockLayout<Id>; sheetWidth: number;
+  presets: SideDockPreset<Id>[]; defaultLayout?: SideDockLayout<Id>; sheetWidth: number; floatKey?: string;
 }) {
   const t = useT();
   const meta = Object.fromEntries(defs.map((d) => [d.id, d])) as Record<Id, SideDockDef<Id>>;
   const icons = layout.order.filter((id) => layout.shown[id] && meta[id] && isOn(meta[id]) && panels[id]);
-  const act = layout.active && panels[layout.active] && meta[layout.active] ? layout.active : null;
-  const pick = (id: Id) => setLayout({ ...layout, active: act === id ? null : id });
+  // หน้าต่างลอย: จอคอมเท่านั้น (มือถือ = แผ่นล่างตามเดิม)
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    if (!floatKey || typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const on = () => setWide(mq.matches); on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [floatKey]);
+  const floats = floatKey && wide ? (layout.floating ?? []).filter((id) => meta[id] && isOn(meta[id])) : [];
+  const act = layout.active && panels[layout.active] && meta[layout.active] && !floats.includes(layout.active) ? layout.active : null;
+  const pick = (id: Id) => floats.includes(id)
+    ? setLayout({ ...layout, floating: floats.filter((x) => x !== id), active: id })   // กดไอคอนของแผงที่ลอยอยู่ = ดึงกลับเข้าแถบ
+    : setLayout({ ...layout, active: act === id ? null : id });
+  const detach = (id: Id) => setLayout({ ...layout, floating: [...floats.filter((x) => x !== id), id], active: null });
+  const dockBack = (id: Id) => setLayout({ ...layout, floating: floats.filter((x) => x !== id) });
   const close = () => setLayout({ ...layout, active: null });
   // Esc = ปิดเมนู (ไม่ทำงานตอนพิมพ์ในช่อง/ในป๊อปอัป)
   const closeRef = useRef(close); closeRef.current = close;
@@ -334,7 +355,7 @@ function DockRail<Id extends string>({ defs, layout, setLayout, panels, presets,
     <div className="flex h-full min-h-0 flex-col gap-2 lg:flex-row" data-side-dock="rail">
       <nav aria-label={t("เมนูแผง", "Panel menu")} className="flex shrink-0 items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 [scrollbar-width:none] lg:w-11 lg:flex-col lg:overflow-visible lg:py-1.5 [&::-webkit-scrollbar]:hidden">
         {icons.map((id) => {
-          const d = meta[id], on = act === id, p = panels[id]!;
+          const d = meta[id], on = act === id || floats.includes(id), p = panels[id]!;
           return (
             <button key={id} type="button" onClick={() => pick(id)} aria-pressed={on} aria-label={d.title} data-dock-icon={id}
               className={`group relative flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-[17px] lg:w-9 lg:px-0 ${on ? "bg-blue-50 text-blue-700 ring-1 ring-blue-300" : "text-slate-600 hover:bg-slate-100"}`}>
@@ -360,12 +381,28 @@ function DockRail<Id extends string>({ defs, layout, setLayout, panels, presets,
             <span className="text-slate-500"><Icon name={m.icon} /></span>
             <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">{m.title}{pn.badge != null && <span className="ml-1 font-normal text-slate-400">{pn.badge}</span>}</span>
             {pn.actions}
+            {floatKey && wide && act && (
+              <button type="button" onClick={() => detach(act)} title={t("แยกออกมาเป็นหน้าต่างลอย ลากไปไหนก็ได้", "Pop out as a floating window you can drag anywhere")} aria-label={t("แยกออกมาลอย", "Pop out")}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-blue-600 hover:bg-blue-50"><Icon name="external-link" /></button>
+            )}
             <button type="button" onClick={close} title={t("ปิด (Esc)", "Close (Esc)")} aria-label={t("ปิดเมนู", "Close menu")}
               className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"><Icon name="x" /></button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 lg:w-[var(--dock-w)] [&>*+*]:mt-2 [&_.rounded-xl]:border-slate-100">{pn.content}</div>
         </section>
       )}
+      {floats.map((id, i) => {
+        const fp = panels[id]; if (!fp) return null;
+        return (
+          <FloatingPanel key={id} open onClose={() => dockBack(id)} closeOnEscape={false} title={meta[id].title} width={sheetWidth} height={Math.min(620, typeof window !== "undefined" ? Math.round(window.innerHeight * 0.7) : 620)}
+            userPrefKey={`side_dock:${floatKey}:${id}`} initialPos={{ x: 80 + i * 28, y: 140 + i * 28 }}
+            headerExtra={<>{fp.actions}
+              <button type="button" onClick={() => setLayout({ ...layout, floating: floats.filter((x) => x !== id), active: id })} title={t("กลับเข้าแถบข้าง", "Dock back to the side bar")} aria-label={t("กลับเข้าแถบข้าง", "Dock back")}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200"><Icon name="layout-sidebar-right" /></button></>}>
+            <div className="p-2 [&>*+*]:mt-2 [&_.rounded-xl]:border-slate-100">{fp.content}</div>
+          </FloatingPanel>
+        );
+      })}
     </div>
   );
 }

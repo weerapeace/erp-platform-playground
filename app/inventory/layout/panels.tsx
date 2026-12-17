@@ -21,6 +21,7 @@ import { SideDock, type SideDockLayout, type SideDockPanel } from "@/components/
 import { whDockDefs, whDockPresets, WH_DOCK_DEFAULT, type WhDockId } from "./panel-dock";
 import { ColorInput } from "@/components/color-picker";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
+import { readRecentColors, rememberColor } from "@/lib/recent-colors";
 import nextDynamic from "next/dynamic";
 import { hookRackGlb } from "@/components/warehouse-3d/models-hooks";
 /** หน้าอัปโหลดคลังโมเดล 3D กลาง (ราวตะขอ → ส่งไฟล์ .glb เข้าคลัง) — โหลดเฉพาะตอนกด */
@@ -29,7 +30,7 @@ const HookUploadModal = nextDynamic(() => import("@/components/model-library/upl
 import {
   rackTotalHeight, rackTotalLimit, levelHeightsForTotal, RACK_HEIGHT_PRESETS, LEN_UNITS, toLenUnit, fromLenUnit, type LenUnit,
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
-  COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
+  SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   glassLevelsOf, ITEM_PRESETS,
   PART_KIND_LABEL, PART_STYLES, hasStyles, partStyle, floorNeighbor, KELVIN_PRESETS, kelvinHex, lampKelvin, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
   paintZoneColor, samePaintZone, PAINT_SWATCHES,
@@ -84,6 +85,8 @@ export type EditApi = {
   align: (mode: AlignMode) => void;
   moveBy: (dx: number, dy: number) => void;
   updateMany: (patch: Partial<WhRack>) => void;
+  /** เปลี่ยนสีทุกชิ้นที่เลือก (ชั้นวาง + วัตถุ) ทีเดียว · null = กลับสีเริ่ม · ย้อนได้ */
+  recolorMany: (color: string | null) => void;
   deleteSelected: () => void;
   /** สีของโซนสต็อก (ค่าตั้ง) · null = กลับไปสีเริ่มต้น */
   setZoneColor: (warehouseId: string, color: string | null) => void;
@@ -156,20 +159,31 @@ function ZoneChip({ z, zoneColors }: { z: WhStockZone | null | undefined; zoneCo
   );
 }
 
-/** แถวจุดสีให้เลือก · auto = ปุ่ม "ตามโซน" (ล้างสีเฉพาะตัว) */
+const AUTO_LABEL_EN: Record<string, string> = { "ค่าเริ่ม": "Default", "สีเริ่ม": "Default", "ตามวัสดุ": "By material", "เทาเข้ม": "Dark grey", "ตามโซน": "By zone", "ตามสินค้า": "By product" };
+/** ตัวเลือกสีของชิ้นในผัง (2026-12-17 เจ้าของเลือก "แม่สี → เฉด"): ปุ่มสีเริ่ม (auto = ล้างสีเฉพาะตัว) · สีที่ใช้ล่าสุด 8 สี ·
+ *  แม่สี→เฉด + เลือกเอง (ของกลาง ColorFamilyPicker ชุด general · จานสีเลือกเองมีดูดสีจากจอ) */
 function Swatches({ value, onPick, auto }: { value: string | null | undefined; onPick: (c: string | null) => void; auto?: { label: string; color: string } }) {
+  const t = useT();
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => { setRecent(readRecentColors()); }, []);
+  const pick = (c: string) => { setRecent(rememberColor(c)); onPick(c); };
+  const cur = value ? value.toLowerCase() : null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5 py-1">
-      {auto && (
-        <button type="button" onClick={() => onPick(null)} title="ใช้สีตามโซนสต็อก"
-          className={`inline-flex h-7 items-center gap-1 rounded-full border px-2 text-xs ${value === null ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600"}`}>
-          <span className="h-3 w-3 rounded-full" style={{ background: auto.color }} />{auto.label}
-        </button>
-      )}
-      {COLOR_SWATCHES.map((c) => (
-        <button key={c} type="button" onClick={() => onPick(c)} aria-label={`สี ${c}`} title={c}
-          className={`h-7 w-7 rounded-full border border-black/10 ${value?.toUpperCase() === c ? "ring-2 ring-blue-500 ring-offset-2" : ""}`} style={{ background: c }} />
-      ))}
+    <div className="space-y-1.5 py-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {auto && (
+          <button type="button" onClick={() => onPick(null)} title={t("ใช้สีเริ่มของชิ้นนี้ (ล้างสีที่ตั้งเอง)", "Use this piece's default colour")}
+            className={`inline-flex h-7 items-center gap-1 rounded-full border px-2 text-xs ${value === null ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600"}`}>
+            <span className="h-3 w-3 rounded-full border border-black/10" style={{ background: auto.color }} />{t(auto.label, AUTO_LABEL_EN[auto.label] ?? auto.label)}
+          </button>
+        )}
+        {recent.length > 0 && <span className="text-[11px] text-slate-400">{t("ใช้ล่าสุด", "Recent")}</span>}
+        {recent.map((c) => (
+          <button key={c} type="button" onClick={() => pick(c)} aria-label={t(`สี ${c}`, `Colour ${c}`)} title={c}
+            className={`h-6 w-6 rounded-full border border-black/10 ${cur === c ? "ring-2 ring-blue-500 ring-offset-1" : ""}`} style={{ background: c }} />
+        ))}
+      </div>
+      <ColorFamilyPicker set="general" value={cur ? { color: cur, th: cur, en: cur } : null} allowClear={false} onChange={(v) => { if (v) pick(v.color); }} />
     </div>
   );
 }
@@ -703,8 +717,12 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
                     {stockZones.map((z) => <option key={z.id} value={z.id}>{z.code.replace(/^WH-/, "")} · {z.name}</option>)}
                   </select>
                 </label>
-                <div className="mt-1 text-sm text-slate-500">สีชั้นวาง</div>
-                <Swatches value={undefined} onPick={(c) => api.updateMany({ color: c })} auto={{ label: "ตามโซน", color: NO_ZONE_TONE[1] }} />
+              </>
+            )}
+            {manyRacks.length + multiItemCount > 0 && (
+              <>
+                <div className="mt-2 text-sm text-slate-500">{t(`สีของที่เลือก (${manyRacks.length + multiItemCount} ชิ้น)`, `Colour of selected (${manyRacks.length + multiItemCount})`)}</div>
+                <Swatches value={undefined} onPick={(c) => api.recolorMany(c)} auto={{ label: "สีเริ่ม", color: NO_ZONE_TONE[1] }} />
               </>
             )}
             {multiItemCount > 0 && shopEdit && (
@@ -866,7 +884,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
 </> },
       trash: { content: <TrashList trash={trash} onRestore={api.restore} />, badge: trash.length ? trash.length : undefined },
     };
-    return <SideDock frame="rail" defs={whDockDefs(t, "edit")} presets={whDockPresets(t)} layout={dock?.layout ?? WH_DOCK_DEFAULT} setLayout={dock?.setLayout ?? (() => {})} panels={panels} defaultLayout={WH_DOCK_DEFAULT} />;
+    return <SideDock frame="rail" floatKey="warehouse3d" defs={whDockDefs(t, "edit")} presets={whDockPresets(t)} layout={dock?.layout ?? WH_DOCK_DEFAULT} setLayout={dock?.setLayout ?? (() => {})} panels={panels} defaultLayout={WH_DOCK_DEFAULT} />;
   }
   return null;
 }

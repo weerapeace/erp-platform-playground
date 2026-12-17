@@ -60,7 +60,7 @@ function useIsPhone() {
  *   มือถือ: แถบล่างของกระดาน (ไอคอน + ชื่อสั้น) · ปุ่มกลุ่ม = แตะแล้วเลือกตัวในกลุ่ม · ปุ่ม ? = ปุ่มลัดทั้งหมด
  *   เครื่องมือที่ซ่อนยังใช้ปุ่มลัดได้
  */
-export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true, layout = "float", phone: phoneMode = "overlay", wrap = false, size = "md" }: {
+export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true, layout = "float", phone: phoneMode = "overlay", wrap = false, size = "md", dir = "col", center = false }: {
   prefKey: string;
   groups: BoardToolGroup[];
   /** ปุ่มลัดเพิ่มในป๊อป ? (เช่น { keys: "Ctrl+S", label: "บันทึก" }) */
@@ -74,12 +74,17 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   defaultFold?: boolean;
   /** แถบตั้ง (float/rail): ยาวเกินกระดาน = กางเป็นคอลัมน์ที่ 2, 3 ตามที่จำเป็น แทนการเลื่อนในแถบ (แคนวาส Workflow 2026-12-15) */
   wrap?: boolean;
+  /** float: row = แถบนอนแนวยาว (เมนูกลุ่ม/ป้ายชื่อเปิดลงล่าง) · col = แถบตั้ง (ค่าเดิม) · เพิ่ม 2026-12-17 คลัง 3D */
+  dir?: "col" | "row";
+  /** float: ยังไม่เคยลากย้าย = วางกลางบนของกระดาน (ค่าเดิม = มุมซ้ายบน) */
+  center?: boolean;
   /** lg = ปุ่ม/ไอคอนใหญ่ขึ้น (แถบตั้ง PC · แคนวาส Workflow 2026-12-16) · md = ขนาดเดิม */
   size?: "md" | "lg";
 }) {
   const phone = useIsPhone();
   const big = size === "lg";
-  const [pos, setPos] = useUserPref<ToolboxPos>(prefKey, DEFAULT_TOOLBOX_POS, parseToolboxPos);
+  const [pos, setPos] = useUserPref<ToolboxPos>(prefKey, center ? { ...DEFAULT_TOOLBOX_POS, x: -1 } : DEFAULT_TOOLBOX_POS, parseToolboxPos);
+  const row = dir === "row" && layout === "float";
   const [cfg, setCfg] = useUserPref<ToolboxCfg>(`${prefKey}_cfg`, EMPTY_TOOLBOX_CFG, parseToolboxCfg);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -147,12 +152,12 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
     return r ? { x: cx - r.left, y: cy - r.top } : { x: cx, y: cy };
   };
   const openFly = (id: string, el: HTMLElement, up = false) => {
-    const r = el.getBoundingClientRect(), p = local(up ? r.left : r.right + 6, up ? r.top - 6 : r.top);
+    const r = el.getBoundingClientRect(), p = row && !up ? local(r.left, r.bottom + 6) : local(up ? r.left : r.right + 6, up ? r.top - 6 : r.top);
     setTip(null);
     setFly((f) => (f?.id === id ? null : { id, ...p, up }));
   };
   const showTip = (t: BoardTool, el: HTMLElement, stacked: boolean) => {
-    const r = el.getBoundingClientRect(), p = local(r.right + 8, r.top + r.height / 2);
+    const r = el.getBoundingClientRect(), p = row ? local(r.left, r.bottom + 14) : local(r.right + 8, r.top + r.height / 2);
     setTip({ label: stacked ? `${t.label} · ${tr("คลิกขวา = ตัวอื่นในกลุ่ม", "right-click = more in group")}` : t.label, keys: t.hotkey ?? t.hint, ...p });
   };
 
@@ -161,7 +166,8 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   const onGripDown = (e: ReactPointerEvent) => {
     if (e.button !== 0) return;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    start.current = { px: e.clientX, py: e.clientY, x: pos.x, y: pos.y };
+    const b = boxRef.current, par = b?.parentElement;
+    start.current = { px: e.clientX, py: e.clientY, x: b && par ? b.getBoundingClientRect().left - par.getBoundingClientRect().left : pos.x, y: pos.y };
   };
   const onGripMove = (e: ReactPointerEvent) => {
     const s = start.current; if (!s) return;
@@ -283,10 +289,11 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   }
 
   const float = layout === "float";
-  const cur = float ? drag ?? (area ? clampToolboxPos(pos, boxSize, area) : pos) : { x: 8, y: 8 };
-  const maxH = area ? Math.max(120, area.h - cur.y - 8) : undefined;
+  const placed = pos.x < 0 && area ? { ...pos, x: Math.round((area.w - boxSize.w) / 2) } : pos;   // center: ยังไม่เคยย้าย = กลางบน
+  const cur = float ? drag ?? (area ? clampToolboxPos(placed, boxSize, area) : placed) : { x: 8, y: 8 };
+  const maxH = row ? undefined : area ? Math.max(120, area.h - cur.y - 8) : undefined;
   // wrap: จำนวนปุ่มต่อคอลัมน์ ตามความสูงที่เหลือ (หัวลาก + ปุ่มแก้แถบ ~60px · ปุ่มละ 34px)
-  const wrapRows = wrap && maxH ? Math.max(3, Math.floor((maxH - 64) / (big ? 42 : 34))) : 0;
+  const wrapRows = wrap && maxH && !row ? Math.max(3, Math.floor((maxH - 64) / (big ? 42 : 34))) : 0;
   const railBtn = (s: { id: string; tools: BoardTool[] }) => {
     const t = lead(s), stacked = s.tools.length > 1;
     return (
@@ -308,12 +315,12 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   return (
     <>
       <div ref={boxRef} data-board-toolbox
-        className={`absolute z-10 flex ${wrapRows ? "" : big ? "w-[3.25rem]" : "w-11"} flex-col items-center rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur`}
-        style={{ left: cur.x, top: cur.y, maxHeight: maxH }}
+        className={`absolute z-10 flex ${row ? "h-11 flex-row" : `${wrapRows ? "" : big ? "w-[3.25rem]" : "w-11"} flex-col`} items-center rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur`}
+        style={{ left: cur.x, top: cur.y, maxHeight: maxH, maxWidth: row && area ? Math.max(160, area.w - cur.x - 8) : undefined }}
         onPointerDown={(e) => e.stopPropagation()}>
         {float ? (
           <div onPointerDown={onGripDown} onPointerMove={onGripMove} onPointerUp={onGripUp} onPointerCancel={onGripUp}
-            className="flex h-4 w-8 flex-shrink-0 cursor-grab touch-none select-none items-center justify-center rounded text-slate-300 hover:bg-slate-50 hover:text-slate-500 active:cursor-grabbing"
+            className={`flex ${row ? "h-8 w-4" : "h-4 w-8"} flex-shrink-0 cursor-grab touch-none select-none items-center justify-center rounded text-slate-300 hover:bg-slate-50 hover:text-slate-500 active:cursor-grabbing`}
             title={tr("ลากเพื่อย้ายแถบเครื่องมือ", "Drag to move the toolbar")}>
             <Icon value="i:grip-vertical" size={14} />
           </div>
@@ -323,28 +330,28 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
             {slotGroups.flatMap((g) => g.slots.filter((s) => !tornIds.has(s.id))).map(railBtn)}
           </div>
         ) : (
-        <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto overflow-x-hidden [scrollbar-width:thin]">
+        <div className={row ? "flex min-w-0 flex-row items-center gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]" : "flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto overflow-x-hidden [scrollbar-width:thin]"}>
           {slotGroups.map((g, gi) => {
             const shown = g.slots.filter((s) => !tornIds.has(s.id));
             if (!shown.length) return null;
             return (
-              <div key={g.group} className="flex flex-col items-center gap-0.5">
-                {gi > 0 ? <div className="my-0.5 h-px w-6 bg-slate-200" /> : null}
+              <div key={g.group} className={`flex ${row ? "flex-row" : "flex-col"} items-center gap-0.5`}>
+                {gi > 0 ? <div className={row ? "mx-0.5 h-6 w-px bg-slate-200" : "my-0.5 h-px w-6 bg-slate-200"} /> : null}
                 {shown.map(railBtn)}
               </div>
             );
           })}
         </div>
         )}
-        <div className="my-0.5 h-px w-6 flex-shrink-0 bg-slate-200" />
+        <div className={row ? "mx-0.5 h-6 w-px flex-shrink-0 bg-slate-200" : "my-0.5 h-px w-6 flex-shrink-0 bg-slate-200"} />
         <button type="button" onClick={() => setEditOpen(true)} aria-label={tr("แก้แถบเครื่องมือ", "Edit toolbar")}
-          onPointerEnter={(e) => setTip({ label: tr("แก้แถบเครื่องมือ (ซ่อน · เรียง · แผงลอย)", "Edit toolbar (hide · order · float)"), ...local(e.currentTarget.getBoundingClientRect().right + 8, e.currentTarget.getBoundingClientRect().top + 14) })}
+          onPointerEnter={(e) => setTip({ label: tr("แก้แถบเครื่องมือ (ซ่อน · เรียง · แผงลอย)", "Edit toolbar (hide · order · float)"), ...(row ? local(e.currentTarget.getBoundingClientRect().left, e.currentTarget.getBoundingClientRect().bottom + 14) : local(e.currentTarget.getBoundingClientRect().right + 8, e.currentTarget.getBoundingClientRect().top + 14)) })}
           onPointerLeave={() => setTip(null)}
           className="flex h-7 w-8 flex-shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100">
           <Icon value="i:dots-vertical" size={15} />
         </button>
         <button type="button" onClick={() => setHelpOpen(true)} aria-label={tr("ปุ่มลัดทั้งหมด", "All shortcuts")}
-          onPointerEnter={(e) => setTip({ label: tr("ปุ่มลัดทั้งหมด", "All shortcuts"), keys: "?", ...local(e.currentTarget.getBoundingClientRect().right + 8, e.currentTarget.getBoundingClientRect().top + 14) })}
+          onPointerEnter={(e) => setTip({ label: tr("ปุ่มลัดทั้งหมด", "All shortcuts"), keys: "?", ...(row ? local(e.currentTarget.getBoundingClientRect().left, e.currentTarget.getBoundingClientRect().bottom + 14) : local(e.currentTarget.getBoundingClientRect().right + 8, e.currentTarget.getBoundingClientRect().top + 14)) })}
           onPointerLeave={() => setTip(null)}
           className="flex h-7 w-8 flex-shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100">
           <Icon value="i:keyboard" size={15} />

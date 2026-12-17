@@ -11,6 +11,7 @@
  * - ไม่มี backdrop → คลิกข้างนอกไม่ปิด (ตั้งใจ) · กด Esc ปิด
  * - z-index 70 (อยู่เหนือ ERPModal z-50 · ใต้ FloatingDropdown 1000)
  * - userPrefKey = จำตำแหน่ง/ขนาด "รายคน" (user_ui_prefs ตามคนข้ามเครื่อง) แทน storageKey (ต่อเครื่อง) · เพิ่ม 2026-12-11
+ * - closeOnEscape={false} = กด Esc ไม่ปิด (เช่น แผงที่แยกจากแถบข้าง ที่ Esc ใช้ยกเลิกการเลือกชิ้นอยู่แล้ว) · เพิ่ม 2026-12-17
  * - minimizedBadge = ย่อแล้วเหลือปุ่มกลมมุมขวาล่างบอกตัวเลข กดขยายกลับ (ไม่ส่ง = ป้ายชื่อเดิม)
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -32,7 +33,7 @@ function WithUserPref({ prefKey, ...rest }: Omit<Props, "layout" | "onLayout"> &
   return <FloatingPanelBase {...rest} layout={layout} onLayout={setLayout} />;
 }
 
-function FloatingPanelBase({ open, onClose, title, icon, children, width = 440, height, footer, storageKey, autoSize = false, headerExtra, initialPos, minimizedBadge, layout, onLayout }: {
+function FloatingPanelBase({ open, onClose, title, icon, children, width = 440, height, footer, storageKey, autoSize = false, headerExtra, initialPos, minimizedBadge, layout, onLayout, closeOnEscape = true }: {
   open: boolean;
   onClose: () => void;
   title: string;
@@ -53,6 +54,8 @@ function FloatingPanelBase({ open, onClose, title, icon, children, width = 440, 
   initialPos?: Pos | null;
   /** ย่อแล้วเป็นปุ่มกลมบอกตัวเลขนี้ (เช่น จำนวนรายการค้าง) */
   minimizedBadge?: ReactNode;
+  /** false = กด Esc ไม่ปิดแผง (ค่าเริ่ม true) */
+  closeOnEscape?: boolean;
   /** ตำแหน่ง/ขนาดที่จำไว้รายคน (ผ่าน userPrefKey) */
   layout?: Layout | null;
   onLayout?: (v: Layout) => void;
@@ -98,11 +101,11 @@ function FloatingPanelBase({ open, onClose, title, icon, children, width = 440, 
 
   // Esc = ปิด
   useEffect(() => {
-    if (!open) return;
+    if (!open || !closeOnEscape) return;
     const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [open, onClose]);
+  }, [open, onClose, closeOnEscape]);
 
   // ลากหัว
   const onHeadDown = (e: React.PointerEvent) => {
