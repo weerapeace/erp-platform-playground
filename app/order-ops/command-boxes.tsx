@@ -25,6 +25,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { PHRASE_UNITS, choiceGroups, fillPhrase, phraseNeeds, phrasesOf, type CommandDetail } from "@/lib/order-ops";
 import { acceptsMessage, fillTexts, foldLine, groupTemplates, hasRole, isFolded, isSpecialTemplate, roleLook, roleTexts, stepRoleScale, suggestMessages, withRoleLook, type CardDoc } from "@/lib/gift-card-design";
 import { CardFontBar } from "@/components/card-designer/font-bar";
+import { EmbedModal } from "@/components/embed-modal";
 import { inputCls, labelText, optText, opsJson, type OptionRow } from "./shared";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -197,6 +198,8 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   /** หน้าตาที่แก้ในป๊อป (ย้ายข้อความ/เพิ่มข้อความ/ออกแบบเต็ม) — null = ใช้หน้าตาแม่แบบ/การ์ดเดิม */
   const [edited, setEdited] = useState<CardDoc | null>(null);
   const [full, setFull] = useState(false);
+  /** หน้าการ์ดที่เปิดเป็นป๊อปอยู่ (id การ์ด) — ปิดแล้วโหลดการ์ดใหม่ */
+  const [cardPage, setCardPage] = useState<string | null>(null);
   /** ขนาดข้อความลูกค้าเทียบแม่แบบ (ปุ่ม A-/A+ · 1 = เท่าแม่แบบ) — ตัวขนาดจริงอยู่ใน edited แล้ว ตัวนี้ไว้โชว์ % */
   const [scale, setScale] = useState(1);
   /** ป๊อปเลือกแม่แบบที่เปิดอยู่: false = ใส่ข้อความ · true = การ์ดสำเร็จรูป · null = ปิด */
@@ -377,8 +380,21 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
       )}
       <p className="text-[11px] text-slate-500">
         {card ? <>{tt("การ์ดของออเดอร์นี้:", "This order's card:")} {card.printed_at ? <span className="text-emerald-700">{tt("พิมพ์แล้ว", "printed")}</span> : card.hand_written_at ? <span className="text-emerald-700">{tt("เขียนมือแล้ว", "handwritten")}</span> : <span className="text-rose-600">{tt("ยังไม่พิมพ์", "not printed")}</span>} · {tt("บันทึกคำสั่ง = อัปเดตการ์ดใบนี้", "saving updates this card")}</> : orderId ? tt("บันทึกคำสั่ง = สร้างการ์ดของออเดอร์นี้ให้เลย (อยู่ใน การ์ดทั้งหมด พิมพ์ได้ทันที)", "Saving creates this order's card (in All cards, ready to print)") : tt("ยังไม่ผูกออเดอร์ — บันทึกแล้วสร้างการ์ดไม่ผูกออเดอร์", "No order linked — saving creates a card without an order")}
-        {card && <a href={`/order-ops/gift-cards/edit?id=${card.id}`} target="_blank" rel="noopener noreferrer" className="ml-2 text-sky-700 hover:underline">{tt("เปิดหน้าการ์ด ↗", "Open card ↗")}</a>}
+        {/* เปิดหน้าการ์ดเป็นป๊อปในหน้านี้ (ไม่เปิดแท็บใหม่ — แอปที่ติดตั้งจะเด้งไป Chrome · เจ้าของแจ้ง 2026-12-17) */}
+        {card && <button type="button" onClick={() => setCardPage(card.id)} className="ml-2 text-sky-700 hover:underline">{tt("เปิดหน้าการ์ด", "Open card")}</button>}
       </p>
+      {cardPage && (
+        <EmbedModal url={`/order-ops/gift-cards/edit?id=${cardPage}`} title={tt("หน้าการ์ด", "Card page")} storageKey="order-card-embed" zClass="z-[260]" portal
+          onClose={() => {
+            const id = cardPage; setCardPage(null);
+            // แก้ในหน้าการ์ดแล้ว = ใช้หน้าตาใหม่จากหน้าการ์ด (สถานะพิมพ์/เขียนมือก็อัปเดต)
+            void apiFetch(`/api/order-gift-cards?id=${id}`).then((r) => r.json()).then((c) => {
+              if (!c.card) return;
+              if (JSON.stringify(c.card.doc) !== JSON.stringify(card?.doc)) { setEdited(null); setScale(1); }
+              setCard(c.card);
+            }).catch(() => { /* โหลดไม่ได้ = ใช้ของเดิม */ });
+          }} />
+      )}
       {full && working && (
         <ERPModal open onClose={() => setFull(false)} title={tt(`ออกแบบการ์ด — ${labelText(options, "instruction_command", command)}`, `Design card — ${labelText(options, "instruction_command", command)}`)} size="xl" storageKey="order-ops-card-full" zIndex={70}
           footer={<div className="flex w-full items-center gap-2"><span className="flex-1 text-[11px] text-slate-500">{tt("แก้แล้วมีผลกับการ์ดของคำสั่งนี้ · บันทึกจริงตอนกด \"บันทึก\" ในป๊อปคำสั่ง", "Changes apply to this command's card · saved when you press \"Save\" in the order popup")}</span><button type="button" onClick={() => setFull(false)} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700">{tt("เสร็จ", "Done")}</button></div>}>
