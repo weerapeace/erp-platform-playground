@@ -55,6 +55,8 @@ import { itemDisplayName, itemsToShopPlan } from "@/lib/warehouse-library";
 import { itemPrice } from "@/lib/warehouse-prices";
 import { tr } from "@/lib/lang";
 import { followStacks, stackChild, stackBaseAt, stackClash, stackFits } from "@/lib/warehouse-stack";
+import { setActiveBoxTypes, type WhBoxType } from "@/lib/warehouse-box-types";
+import { HoverTip, type HoverBind } from "./box-extras";
 import dynamic from "next/dynamic";
 import type { WherePlace } from "@/lib/warehouse-where";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
@@ -84,7 +86,7 @@ const EMPTY_BOXES: WhBox[] = [];
 const pickTree = (d: WhLayoutResponse): WhLayoutTree => ({ sites: d.sites, buildings: d.buildings, floors: d.floors, racks: d.racks, zones: d.zones, parts: d.parts ?? [], items: d.items ?? [] });
 /** โหมดทดลองวางผัง: ระหว่างทดลอง ห้ามคำสั่งที่แตะของจริง (ใส่/ย้ายของในช่อง · กล่อง · สต็อก · คืนจากถังขยะ) */
 let draftLock = false;
-const DRAFT_SAFE = new Set(["save_draft", "create_draft", "apply_draft", "save_version", "rename_version", "delete_version", "undelete_version", "save_template", "delete_template", "restore_template", "save_zone_colors", "save_box_size", "delete_box_size"]);
+const DRAFT_SAFE = new Set(["save_draft", "create_draft", "apply_draft", "save_version", "rename_version", "delete_version", "undelete_version", "save_template", "delete_template", "restore_template", "save_zone_colors", "save_box_types", "save_box_size", "delete_box_size"]);
 /** ยิง POST ไป API ผังคลัง · พัง = throw ข้อความภาษาคน */
 async function post(body: unknown): Promise<Record<string, unknown>> {
   const act = String((body as { action?: unknown })?.action ?? "");
@@ -444,6 +446,9 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
 
   // ── ค่าที่ใช้บ่อย ────────────────────────────────────────────────────────────
   const tree = data ? pickTree(data) : null;
+  // ป้ายลอยตอนชี้เมาส์ (ข้อ 5) — ป้ายเก็บสถานะเอง หน้านี้ไม่วาดใหม่ตอนขยับเมาส์
+  const hoverRef = useRef<HoverBind["current"]>(null);
+  const hoverSrc = useMemo(() => ({ racks: data?.racks ?? [], boxes: data?.boxes ?? [], binItems: data?.binItems ?? [], fillStock: data?.fillStock }), [data]);
   const site = tree?.sites.find((s) => s.id === nav.siteId) ?? null;
   const building = tree?.buildings.find((b) => b.id === nav.buildingId) ?? null;
   const floor = tree?.floors.find((f) => f.id === nav.floorId) ?? null;
@@ -535,7 +540,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { fillStock: data.fillStock, modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, hideLabels, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null, speedTint: nav.level === "floor" && !countOv.active ? slot.tint : null };
+    setActiveBoxTypes(data.boxTypes);   // สีกล่องตามประเภท: รายการในแผง/ป้ายใช้ชุดเดียวกับภาพ
+    const o = { fillStock: data.fillStock, boxTypes: data.boxTypes, modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, hideLabels, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null, speedTint: nav.level === "floor" && !countOv.active ? slot.tint : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -1758,6 +1764,22 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       commit((t) => ({ ...t, racks: t.racks.filter((v) => !ids.has(v.id)), zones: t.zones.filter((v) => !ids.has(v.id)), items: t.items.filter((v) => !ids.has(v.id)), parts: t.parts.filter((v) => !ids.has(v.id)) }), [{ kind: "floor", id: floor.id }], `ลบ ${ids.size} ชิ้น`);
       clearSel();
       toast.undo(`ย้าย ${ids.size} ชิ้นไปถังขยะแล้ว`, undo);
+    },
+    saveBoxTypes: async (next, label) => {
+      // สีกล่องตามประเภทของ (ข้อ 7) = ค่าตั้งทั้งบริษัท · บันทึกทันที · ย้อนได้จากแจ้งผล
+      const d = dataRef.current; if (!d) return;
+      const prev = d.boxTypes ?? [];
+      const apply = (v: WhBoxType[]) => { const cur = dataRef.current; if (!cur) return; setActiveBoxTypes(v); const nd = { ...cur, boxTypes: v }; dataRef.current = nd; setData(nd); };
+      const save = async (v: WhBoxType[]) => {
+        const res = await apiFetch("/api/inventory/layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "save_box_types", types: v }) });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.error) throw new Error(json.error ?? tr("บันทึกสีกล่องไม่ได้", "Couldn't save box colours"));
+      };
+      apply(next);
+      try {
+        await save(next);
+        toast.undo(label, async () => { apply(prev); try { await save(prev); } catch { toast.error(tr("ย้อนสีกล่องไม่สำเร็จ", "Couldn't undo box colours")); } });
+      } catch (e) { apply(prev); toast.error(e instanceof Error ? e.message : tr("บันทึกสีกล่องไม่ได้", "Couldn't save box colours")); }
     },
     setZoneColor: async (warehouseId, color) => {
       // สีของโซนสต็อก = ค่าตั้ง (บันทึกทันที · ย้อนได้จากแจ้งผล)
@@ -3017,7 +3039,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
               <FullscreenStage fs={fs} className="">
               <div ref={panelSplit.containerRef} className={`flex flex-col gap-3 lg:grid ${dockMode ? "lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-2" : panelFolded ? "lg:gap-0 lg:grid-cols-[minmax(0,1fr)_14px_44px]" : "lg:gap-0 lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}) }}>
-                <Warehouse3D model={shownModel ?? stageModel ?? model} onPick={preview ? () => {} : onPick} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
+                <Warehouse3D model={shownModel ?? stageModel ?? model} onPick={preview ? () => {} : onPick} onHover={(p, x, y) => hoverRef.current?.(p, x, y)} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
                   canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onBoxSelect={onBoxSelect}
                   onOpeningHeight={(id, sill, top) => { if (id.startsWith("box:")) { const bx = (data?.boxes ?? []).find((b) => b.id === id.slice(4)); if (bx) api.resizeBoxes([bx], { w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: Math.round((top - sill) * 100), name: "" }); return; } const rk = floorRacks.find((v) => v.id === id); if (rk) { api.updateRack(id, { level_heights: levelHeightsForTotal(rk, top) }); return; } const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} tool={tool}
                   placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={onHeldMove} onPlaceCancel={() => setHeld(null)}
@@ -3100,6 +3122,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   {draft && <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs font-medium text-white">ร่าง: {draft.label || "ร่าง"} · ไม่กระทบผังจริง</span>}
                   {preview && <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs text-white">กำลังดูเวอร์ชัน {preview.label || fmtTime(preview.created_at)} — กรอบส้ม = จะเปลี่ยน · แดง = จะหายไป</span>}
                 </Warehouse3D>
+                {!preview && <HoverTip bind={hoverRef} src={hoverSrc} />}
                 {/* มือถือ: ลากขีดนี้ปรับความสูงภาพ (แผงข้างล่างได้ที่มากขึ้น/น้อยลง) · จอใหญ่: เส้นแบ่งลากปรับกว้างแผงขวา */}
                 {!fs.on && <div onPointerDown={stageGrip} role="separator" aria-orientation="horizontal" aria-label="ปรับความสูงภาพ" title="ลากเพื่อปรับความสูงภาพ"
                   className="-my-1.5 flex h-5 cursor-row-resize touch-none items-center justify-center lg:hidden"><span className="h-1 w-10 rounded-full bg-slate-300" /></div>}
@@ -3120,7 +3143,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   {!dockMode && dockExtra.count?.content}
                   {!dockMode && dockExtra.light?.content}
                   {editable
-                    ? <LenUnitCtx.Provider value={lenCtx}><EditPanel fillStock={data.fillStock} tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
+                    ? <LenUnitCtx.Provider value={lenCtx}><EditPanel fillStock={data.fillStock} boxTypes={data.boxTypes} tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
                         sel={sel} multi={multi} pickMany={pickMany} onPickMany={setPickMany} snap={snapStep} onSnap={changeSnap} minAisle={MIN_AISLE} api={api} onClear={clearSel}
                         binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })} fullWalls={fullWalls} onFullWalls={setFullWalls}
                         boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)}

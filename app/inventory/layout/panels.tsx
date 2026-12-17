@@ -24,6 +24,8 @@ import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { readRecentColors, rememberColor } from "@/lib/recent-colors";
 import { RackFillCard } from "./rack-fill-card";
 import { RackStackCard } from "./rack-stack-card";
+import { BoxTypesCard, BoxPhotos } from "./box-extras";
+import type { WhBoxType } from "@/lib/warehouse-box-types";
 import type { StackAlign } from "@/lib/warehouse-stack";
 import type { WhRackFill } from "@/lib/warehouse-fill";
 import nextDynamic from "next/dynamic";
@@ -94,6 +96,7 @@ export type EditApi = {
   /** ของเต็มชั้น: แก้หลายชั้นวางในขั้นเดียว (ย้อนได้ทีเดียว) · null = ล้าง */
   fillRacks: (next: Record<string, WhRackFill | null>, label: string) => void;
   stackRack: (id: string, baseId: string | null) => void;
+  saveBoxTypes: (next: WhBoxType[], label: string) => void;
   stackAlign: (id: string, align: StackAlign) => void;
   selectRack: (id: string) => void;
   deleteSelected: () => void;
@@ -573,8 +576,8 @@ function DecorCard({ dc, api, head }: { dc: WhDecor; api: EditApi; head: (t: str
 }
 
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
-  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls, dock, fillStock }: {
-  fillStock?: Record<string, number>;
+  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls, dock, fillStock, boxTypes = [] }: {
+  fillStock?: Record<string, number>; boxTypes?: WhBoxType[];
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
   multi: string[]; pickMany: boolean; onPickMany: (v: boolean) => void; snap: number; onSnap: (v: number) => void; minAisle: number;
@@ -884,7 +887,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         {<div id="whs-ver" className="scroll-mt-14"><VersionsCard versions={versions} err={versionsErr} api={api} onRetry={onRetryVersions} /></div>}
 </> },
       color: { content: <>
-        {<div id="whs-color" className="scroll-mt-14"><ZoneColorsCard stockZones={stockZones} zoneColors={zoneColors} api={api} /></div>}
+        {<div id="whs-color" className="scroll-mt-14 space-y-3"><ZoneColorsCard stockZones={stockZones} zoneColors={zoneColors} api={api} /><BoxTypesCard types={boxTypes} boxes={boxes} api={api} /></div>}
 </> },
       size: { content: <>
         {(
@@ -1542,10 +1545,10 @@ function BoxInfo({ bx, tree, boxes, onClear }: { bx: WhBox; tree: WhLayoutTree; 
     <div className={card}>
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2 text-base font-semibold"><span className="h-3.5 w-3.5 rounded-sm border border-black/10" style={{ background: boxColor(bx) }} />กล่อง {bx.code}</div>
+          <div className="flex items-center gap-2 text-base font-semibold"><span className="h-3.5 w-3.5 rounded-sm border border-black/10" style={{ background: boxColor(bx) }} />{tr("กล่อง", "Box")} {bx.code}</div>
           <div className="text-xs text-slate-500">{boxWhere(bx, tree)} · {boxSizeText(bx)}</div>
         </div>
-        <button type="button" className={`${btn} w-8 px-0`} onClick={onClear} aria-label="ปิด"><Icon name="x" /></button>
+        <button type="button" className={`${btn} w-8 px-0`} onClick={onClear} aria-label={tr("ปิด", "Close")}><Icon name="x" /></button>
       </div>
       <div className="mt-2 text-sm">
         {bx.contents.length ? bx.contents.map((l, i) => (
@@ -1553,11 +1556,12 @@ function BoxInfo({ bx, tree, boxes, onClear }: { bx: WhBox; tree: WhLayoutTree; 
             <span className="min-w-0 truncate"><span className="font-mono text-xs text-slate-500">{l.code}</span> {l.name}</span>
             <span className="shrink-0 font-medium">×{fmt(l.qty)}{l.unit ? ` ${l.unit}` : ""}</span>
           </div>
-        )) : <div className="text-slate-500">กล่องว่าง</div>}
+        )) : <div className="text-slate-500">{tr("กล่องว่าง", "Empty box")}</div>}
         {bx.note && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">{bx.note}</p>}
       </div>
-      <a href={labelsHref([bx.id])} target="_blank" rel="noopener" className={`${btn} mt-2 w-full`}><Icon name="printer" />พิมพ์ป้ายกล่อง</a>
-      <p className="mt-1 text-[11px] text-slate-400">จดไว้เฉย ๆ ยังไม่ตัด/เพิ่มสต็อกจริง</p>
+      <BoxPhotos boxId={bx.id} />
+      <a href={labelsHref([bx.id])} target="_blank" rel="noopener" className={`${btn} mt-2 w-full`}><Icon name="printer" />{tr("พิมพ์ป้ายกล่อง", "Print box label")}</a>
+      <p className="mt-1 text-[11px] text-slate-400">{tr("จดไว้เฉย ๆ ยังไม่ตัด/เพิ่มสต็อกจริง", "Notes only — real stock is not changed")}</p>
     </div>
   );
 }
@@ -1876,6 +1880,7 @@ function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLay
           onChange={(v) => { if (!v) return; const ex = lines.findIndex((x) => x.sku_id === v.id); setLines(ex >= 0 ? lines.map((x, j) => (j === ex ? { ...x, qty: x.qty + 1 } : x)) : [...lines, { sku_id: v.id, code: v.code, name: v.name, parent_code: v.parent_code ?? null, qty: 1, unit: v.uom_name ?? null, image_url: v.image_url ?? null }]); }} />
       </div>
       <TextField label="หมายเหตุ (ไม่ใส่ก็ได้)" value={bx.note || ""} maxLength={500} onCommit={(v) => api.saveBox(bx.id, { note: v })} />
+      <BoxPhotos boxId={bx.id} />
       <div className="mt-2 text-sm font-medium text-slate-700">ขนาดกล่อง</div>
       <SizeSelect value={matchSize?.id ?? CUSTOM_SIZE} sizes={sizes} onCustom={() => {}}
         onPick={(sz) => { if (sz.id) api.resizeBoxes([bx], sz); }} />

@@ -26,7 +26,14 @@ import { ScanInput } from "@/components/scan-input";
 import { usePhotoCapture } from "@/components/photo-capture";
 import { AiPriceTag, useAiCostNotice } from "@/components/ai-price-tag";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
-import { wherePlaceLines, whereSummary, type WherePlace, type WhereSummary } from "@/lib/warehouse-where";
+import { wherePlaceLines, whereSummary, type WhereBox, type WherePlace, type WhereSummary } from "@/lib/warehouse-where";
+/** QR ป้ายกล่อง …/inventory/layout?box=CODE → รหัสกล่อง (ไม่ดึงไฟล์ผังทั้งก้อนมาแค่เพื่ออ่านลิงก์ · กติกาเดียวกับ parseBinScan) */
+const boxQr = (q: string): { kind: "box"; code: string } | null => {
+  const m = /\/inventory\/layout\?(?:[^#\s]*&)?box=([^&#\s]{1,40})/i.exec(q);
+  if (!m) return null;
+  let code = m[1]; try { code = decodeURIComponent(code); } catch { /* ลิงก์เพี้ยน = ใช้ตามที่เห็น */ }
+  return { kind: "box", code: code.trim().toUpperCase() };
+};
 
 type Sku = { id: string; code: string; name: string; image_key: string | null; similarity?: number };
 type WhereResp = { error: string | null; places?: WherePlace[]; stock?: Record<string, number>; anyPlaced?: boolean };
@@ -123,6 +130,7 @@ export function WarehouseWherePanel({ initialQuery = "", onOpen, autoFocus = tru
   const cost = useAiCostNotice(PRICE_KEY);
   const [query, setQuery] = useState("");
   const [skus, setSkus] = useState<Sku[] | null>(null);
+  const [box, setBox] = useState<WhereBox | null>(null);   // สแกน QR ป้ายกล่อง / พิมพ์รหัสกล่อง (ข้อ 9)
   const [places, setPlaces] = useState<WherePlace[]>([]);
   const [stock, setStock] = useState<Record<string, number>>({});
   const [anyPlaced, setAnyPlaced] = useState<boolean | null>(null);
@@ -140,23 +148,36 @@ export function WarehouseWherePanel({ initialQuery = "", onOpen, autoFocus = tru
 
   const search = useCallback(async (raw: string) => {
     const q = raw.trim();
-    setQuery(q); setMode("text"); setError(null);
+    setQuery(q); setMode("text"); setError(null); setBox(null);
     last.current = () => void search(q);
     if (!q) { setSkus(null); return; }
     const my = ++seq.current;
     setBusy("text");
+    // QR ป้ายกล่อง = ดูของในกล่องอย่างเดียว · คำสั้นไม่มีเว้นวรรค = ลองหากล่องรหัสนี้ไปพร้อมกับค้นสินค้า
+    const scan = boxQr(q);
+    const boxCode = scan?.kind === "box" ? scan.code : /^\S{2,40}$/.test(q) ? q : null;
+    const boxReq = boxCode ? findBox(boxCode).catch(() => null) : Promise.resolve(null);
     try {
+      if (scan?.kind === "box") {
+        const bx = await boxReq;
+        if (my !== seq.current) return;
+        setQuery(scan.code); setBox(bx); setSkus([]); setPlaces([]);
+        if (!bx) setError(t(`ไม่พบกล่อง ${scan.code} บนผังคลัง (อาจถูกลบแล้ว)`, `Box ${scan.code} isn't on the warehouse map (it may have been deleted)`));
+        return;
+      }
       const res = await apiFetch(`/api/pickers/skus?search=${encodeURIComponent(q)}&limit=12`, { cache: "no-store" });
       const j = (await res.json().catch(() => ({}))) as { data?: { id: string; code: string; name: string; image_key: string | null }[]; error?: string | null };
       if (!res.ok || j.error) throw new Error(j.error ?? `HTTP ${res.status}`);
       await show((j.data ?? []).map((x) => ({ id: x.id, code: x.code, name: x.name, image_key: x.image_key })), my);
+      const bx = await boxReq;
+      if (my === seq.current) setBox(bx);
     } catch (e) { if (my === seq.current) setError(e instanceof Error ? e.message : String(e)); }
     finally { if (my === seq.current) setBusy(null); }
-  }, [show]);
+  }, [show, t]);
 
   const searchPhoto = useCallback(async (files: File[]) => {
     const f = files[0]; if (!f) return;
-    setMode("photo"); setError(null); setQuery("");
+    setMode("photo"); setError(null); setQuery(""); setBox(null);
     last.current = () => void searchPhoto(files);
     const my = ++seq.current;
     setBusy("photo");
@@ -209,12 +230,14 @@ export function WarehouseWherePanel({ initialQuery = "", onOpen, autoFocus = tru
         : error ? <ErrorState title={t("ค้นไม่สำเร็จ", "Search failed")} hint={error} onRetry={() => last.current()} />
         : skus == null ? (
           <EmptyState icon={<Icon name="search" size={28} />} title={t("ของอยู่ไหน", "Where is it?")} hint={t("ค้นได้ทุกตึกทุกชั้น — ทั้งของที่วางตรงในช่องและของในกล่อง", "Searches every building and floor — goods placed in bins and inside boxes")} />
+        ) : box && !skus.length ? (<BoxCard box={box} onOpen={onOpen} />
         ) : !skus.length ? (
           <EmptyState icon={<Icon name="search" size={28} />} title={mode === "photo" ? t("ไม่เจอสินค้าที่หน้าตาใกล้กัน", "No look-alike product found") : t(`ไม่พบสินค้า "${query}"`, `No product matches "${query}"`)}
             hint={mode === "photo" ? t("ลองถ่ายใหม่ให้เห็นสินค้าชัด ๆ หรือพิมพ์รหัสแทน", "Try a clearer photo, or type the code instead") : t("ลองพิมพ์รหัสให้ครบ หรือค้นด้วยชื่อ", "Try the full code, or search by name")} />
         ) : (
           <div className="space-y-2">
             <p className="text-xs text-slate-500">{mode === "photo" ? t("ผลค้นจากรูป", "Photo search results") : t(`ผลค้น "${query}" · ${skus.length} สินค้า`, `Results for "${query}" · ${skus.length} product(s)`)}</p>
+            {box && <BoxCard box={box} onOpen={onOpen} />}
             {ordered.map((s) => <SkuCard key={s.id} sku={s} places={bySku.get(s.id) ?? []} system={stock[s.id] ?? null} onOpen={onOpen} />)}
             {skus.length >= 12 && mode === "text" && <p className="text-center text-xs text-slate-400">{t("แสดง 12 ตัวแรก — พิมพ์ให้เจาะจงขึ้นถ้ายังไม่เจอ", "Showing the first 12 — type more to narrow down")}</p>}
           </div>
@@ -283,3 +306,45 @@ export function SkuWhereList({ skuId, parentId, query }: { skuId?: string | null
     </div>
   );
 }
+
+/** หากล่องตามรหัส (ข้อ 9) · ไม่เจอ = null */
+async function findBox(code: string): Promise<WhereBox | null> {
+  const res = await apiFetch(`/api/inventory/where?box=${encodeURIComponent(code)}`, { cache: "no-store" });
+  const j = (await res.json().catch(() => ({}))) as { box?: WhereBox | null; error?: string | null };
+  if (!res.ok || j.error) throw new Error(j.error ?? `HTTP ${res.status}`);
+  return j.box ?? null;
+}
+
+/** การ์ดกล่อง: อยู่ไหน + ของในกล่อง · กด = เปิดผัง 3D ไปที่กล่อง */
+function BoxCard({ box, onOpen }: { box: WhereBox; onOpen?: (p: WherePlace) => void }) {
+  const t = useT();
+  const where = box.holderKind === "stack"
+    ? t(`กอง ${box.holder || "?"} · ชั้นที่ ${box.layer}`, `Stack ${box.holder || "?"} · layer ${box.layer}`)
+    : box.stacked ? t(`ชั้นซ้อน ${box.holder} ระดับ ${box.level ?? "?"} ช่อง ${box.bin ?? "?"}`, `Stacked rack ${box.holder} level ${box.level ?? "?"} bin ${box.bin ?? "?"}`)
+    : t(`ชั้นวาง ${box.holder || "?"} ระดับ ${box.level ?? "?"} ช่อง ${box.bin ?? "?"}`, `Rack ${box.holder || "?"} level ${box.level ?? "?"} bin ${box.bin ?? "?"}`);
+  const place: WherePlace = { sku_id: "", qty: 0, building: box.building, floor: box.floor, holder: box.holder, level: box.level, bin: box.bin, bin_code: null, box_code: box.code, layer: box.layer, kind: box.holderKind === "stack" ? "box_in_stack" : "box_in_bin", href: box.href };
+  const go = onOpen ? () => onOpen(place) : undefined;
+  return (
+    <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="box" size={15} />{t(`กล่อง ${box.code}`, `Box ${box.code}`)}</div>
+          <div className="text-xs text-slate-500">{t(`${box.building} ชั้น ${box.floor}`, `${box.building} floor ${box.floor}`)} · {where}</div>
+        </div>
+        {go ? <button type="button" onClick={go} className={openBtn}><Icon name="map-pin" size={13} />{t("ดูในผัง", "Show on map")}</button>
+          : <a href={box.href} className={openBtn}><Icon name="map-pin" size={13} />{t("ดูในผัง", "Show on map")}</a>}
+      </div>
+      <div className="mt-2 space-y-1">
+        {box.contents.length ? box.contents.map((l, i) => (
+          <div key={i} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1 text-sm">
+            <span className="min-w-0 truncate"><span className="font-mono text-xs text-slate-500">{l.code}</span> {l.name}</span>
+            <span className="shrink-0 font-medium">×{(Math.round(l.qty * 100) / 100).toLocaleString()}{l.unit ? ` ${l.unit}` : ""}</span>
+          </div>
+        )) : <div className="text-xs text-slate-500">{t("กล่องว่าง", "Empty box")}</div>}
+        {box.note && <p className="rounded-lg bg-white p-2 text-xs text-slate-600">{box.note}</p>}
+      </div>
+      <p className="mt-1.5 text-[11px] text-slate-400">{t("ของในกล่องจดไว้ตอนจัดผัง — ยังไม่ใช่ยอดนับจริง", "Box contents are notes from the layout — not a real count")}</p>
+    </div>
+  );
+}
+const openBtn = "inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50";

@@ -29,6 +29,15 @@ export type WherePlace = {
   href: string;
 };
 
+/** ผลสแกน/ค้นรหัสกล่อง (ข้อ 9) — ที่อยู่ + ของในกล่อง (ไม่มีราคา/ต้นทุน) */
+export type WhereBox = {
+  id: string; code: string; building: string; floor: string;
+  /** รหัสชั้นวาง หรือ ชื่อกอง */
+  holder: string; holderKind: "rack" | "stack"; stacked: boolean;
+  level: number | null; bin: number | null; layer: number;
+  contents: { sku_id: string | null; code: string; name: string; qty: number; unit?: string | null; image_url?: string | null }[];
+  note: string; href: string;
+};
 type Tree = Pick<WhLayoutTree, "buildings" | "floors" | "racks" | "items">;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export const boxHref = (code: string) => `/inventory/layout?box=${encodeURIComponent(code)}`;

@@ -206,8 +206,24 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
         target = r?.code ?? (fl && bd ? holderBinCode(`${bd.code}-${fl.name}-`, h, 1, 1).toUpperCase() : null);
       }
     } else {
-      const ref = findBinByCode(tree, p.code);
+      // QR ป้ายกล่อง (หรือพิมพ์รหัสกล่องตรง ๆ) = ไปช่องที่กล่องนั้นวางอยู่ (ข้อ 9)
+      const bx = data.boxes.find((b) => b.code.toUpperCase() === p.code.toUpperCase());
+      const ref = p.kind === "box" ? null : findBinByCode(tree, p.code);
       if (ref) { holder = ref.holder; target = ref.code.toUpperCase(); }
+      else if (bx) {
+        const h = bx.rack_id ? holderOf(tree, bx.rack_id) : null;
+        const fl = h ? tree.floors.find((x) => x.id === h.floor_id) : null; const bd = fl ? tree.buildings.find((x) => x.id === fl.building_id) : null;
+        if (!h || !fl || !bd || bx.level == null || bx.bin == null) {
+          const st = bx.stack_id ? tree.items.find((x) => x.id === bx.stack_id) : null;
+          feedback(false);
+          toast.warning(st ? t(`กล่อง ${bx.code} อยู่ในกอง ${st.label || "?"} (ไม่ใช่ช่องชั้นวาง) — สแกนป้ายช่องที่จะนับแทน`, `Box ${bx.code} is in stack ${st.label || "?"} (not a rack bin) — scan the bin label instead`)
+            : t(`กล่อง ${bx.code} ยังไม่ได้วางในช่องไหน — สแกนป้ายช่องแทน`, `Box ${bx.code} isn't in any bin yet — scan the bin label instead`));
+          return true;
+        }
+        holder = h; target = holderBinCode(`${bd.code}-${fl.name}-`, h, bx.level, bx.bin).toUpperCase();
+        toast.info(t(`กล่อง ${bx.code} อยู่ช่อง ${target}`, `Box ${bx.code} is in bin ${target}`));
+      }
+      else if (p.kind === "box") { feedback(false); toast.warning(t(`ไม่พบกล่อง ${p.code} บนผังคลัง (อาจถูกลบแล้ว)`, `Box ${p.code} isn't on the warehouse map (it may have been deleted)`)); return true; }
       else if (p.kind === "maybe_bin") return false;   // ไม่ใช่ช่องบนผัง = อาจเป็นรหัสสินค้า → ค้นสินค้าต่อ
     }
     if (!holder || !target) { feedback(false); toast.warning(t("ไม่พบช่อง/ชั้นวางนี้บนผังคลัง (อาจถูกลบหรือย้ายแล้ว) — ยังนับช่องเดิมอยู่", "This bin/rack isn't on the layout (deleted or moved?) — still on the current bin")); return true; }

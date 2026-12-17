@@ -12,6 +12,7 @@ import {
   type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind, type WhBox, type WhBoxSize, type WhBinItem, type WhStockRow,
   type WhRackTemplate, type WhFloorSnapshot, type WhFloorVersion, type WhPartKind,
 } from "@/lib/warehouse-layout";
+import { BOX_TYPES_KEY, cleanBoxTypes } from "@/lib/warehouse-box-types";
 
 /**
  * ผังคลัง 3D — อ่าน/บันทึกผัง (สาขา › ตึก › ชั้นอาคาร › ชั้นวาง + โซนพื้น) · คู่มือ docs/warehouse-layout-3d.md
@@ -162,7 +163,7 @@ export async function GET(request: NextRequest) {
     if (one) out.bins = locs.filter((x) => x.warehouse_id === one);
     return NextResponse.json(out);
   }
-  const [s, b, f, r, z, p, it, tp, bx, bs, wh, zc, canEdit, bi] = await Promise.all([
+  const [s, b, f, r, z, p, it, tp, bx, bs, wh, zc, canEdit, bi, btc] = await Promise.all([
     admin.from(T.site).select("*").order("sort").order("created_at"),
     admin.from(T.building).select("*").order("sort").order("code"),
     admin.from(T.floor).select("*").order("sort").order("name"),
@@ -177,6 +178,7 @@ export async function GET(request: NextRequest) {
     admin.from(ZONE_COLORS).select("warehouse_id, color"),
     apiCan(request, "stock.layout_edit"),
     allRows((a, z) => admin.from(BIN_ITEMS).select(BIN_COLS + ", deleted_at").order("created_at").order("id").range(a, z)),
+    admin.from("ui_config").select("value").eq("key", BOX_TYPES_KEY).maybeSingle(),   // สีกล่องตามประเภท (อ่านไม่ได้ = ใช้สีอัตโนมัติ)
   ]);
   const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? p.error ?? it.error ?? tp.error ?? bx.error ?? bs.error ?? wh.error ?? zc.error ?? bi.error;
   if (err) return NextResponse.json({ error: "โหลดผังคลังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
@@ -235,6 +237,7 @@ export async function GET(request: NextRequest) {
     stockZones: (wh.data ?? []).map((w) => ({ id: String(w.id), code: String(w.code), name: String(w.name), kind: String(w.kind ?? "general") })),
     zoneColors: Object.fromEntries((zc.data ?? []).map((x) => [String(x.warehouse_id), String(x.color)])),
     trash: trash.slice(0, 100), canEdit, error: null, ...(fillStock ? { fillStock } : {}),
+    boxTypes: cleanBoxTypes(btc.error ? null : (btc.data as { value?: unknown } | null)?.value),
   };
   return NextResponse.json(body);
 }
@@ -701,6 +704,18 @@ export async function POST(request: NextRequest) {
           if (error) throw new Bad("บันทึกไม่ได้ ลองใหม่อีกครั้ง", 500);
           audits.push({ action: del ? "delete" : "restore", entityType: "wh_floor_version", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: String(row.label || "เวอร์ชันผังชั้น"), soft: del } });
         }
+        break;
+      }
+      case "save_box_types": {
+        // { types: WhBoxType[] } — ทั้งชุด (ลบ = ส่งชุดที่ไม่มีตัวนั้น) · ย้อนกลับ = ส่งชุดเดิม
+        if (!Array.isArray(body.types)) throw new Bad("ข้อมูลไม่ครบ");
+        const next = cleanBoxTypes(body.types);
+        const { data: prevRow, error: rErr } = await admin.from("ui_config").select("value").eq("key", BOX_TYPES_KEY).maybeSingle();
+        if (rErr) throw new Bad("อ่านข้อมูลเดิมไม่ได้", 500);
+        const prev = cleanBoxTypes((prevRow as { value?: unknown } | null)?.value);
+        const { error } = await admin.from("ui_config").upsert({ key: BOX_TYPES_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "key" });
+        if (error) throw new Bad("บันทึกสีกล่องไม่ได้ ลองใหม่อีกครั้ง", 500);
+        audits.push({ action: "update", entityType: "wh_box_types", entityId: BOX_TYPES_KEY, actorId: who.id, actorName: who.name, metadata: { label: "สีกล่องตามประเภทของ (คลัง 3D)", changes: auditDiff({ types: prev }, { types: next }) } });
         break;
       }
       case "save_zone_colors": {

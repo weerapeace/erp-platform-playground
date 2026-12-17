@@ -7,6 +7,7 @@
  * โครงอาคาร (รอบ 2): ผนังรอบตึกวาดเองจากขนาดตึก (นอกพื้น) · ผนังภายใน/เสา/บันได · ประตู/หน้าต่าง = ช่องเปิดบนแนวผนัง (ผนังเว้นช่องให้)
  * ชั้นวาง = ชั้นเหล็กเปิดโล่ง (เสา 4 มุม + แผ่นชั้นแต่ละระดับ + ฉากแบ่งช่องบาง ๆ) · สี = สีเฉพาะตัว → สีโซนสต็อก (ค่าตั้ง)
  */
+import type { WhBoxType } from "@/lib/warehouse-box-types";
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh, StageRoll } from "./engine";
 import { drawFillSlot } from "./models-fill";
 import { fillAt } from "@/lib/warehouse-fill";
@@ -64,6 +65,8 @@ export function parsePick(p: string | null): Pick | null {
 type Opts = {
   /** ของเต็มชั้น: สต๊อกวัตถุดิบ (sku_id → เมตร/จำนวนคงเหลือ) ไว้ย่อขนาดม้วน */
   fillStock?: Record<string, number>;
+  /** สีกล่องตามประเภทของ (lib/warehouse-box-types) — ใส่มาเพื่อให้ภาพวาดใหม่เมื่อแก้ค่าตั้ง */
+  boxTypes?: WhBoxType[];
   editable: boolean;
   stockZones: WhStockZone[];
   zoneColors?: Record<string, string>;
@@ -1283,7 +1286,7 @@ let selBoxRect: { id: string; x: number; y: number; z: number; w: number; d: num
 function boxMesh(b: WhBox, r: { x: number; y: number; z: number; w: number; d: number; h: number }, o: Opts): StageBox {
   const sel = o.selected?.kind === "box" && o.selected.id === b.id, hit = o.hits?.includes(b.id);
   if (sel) selBoxRect = { id: b.id, ...r };
-  return { ...r, color: boxColor(b), edges: true, outline: sel ? "sel" : hit ? "hit" : null, pick: `x:${b.id}`, dragId: o.editable ? `box:${b.id}` : undefined };
+  return { ...r, color: boxColor(b, o.boxTypes), edges: true, outline: sel ? "sel" : hit ? "hit" : null, pick: `x:${b.id}`, dragId: o.editable ? `box:${b.id}` : undefined };
 }
 /** วาดกล่องในกอง ซ้อนจากล่างขึ้นบน (กลางฐาน) · คืนความสูงรวม */
 function stackBoxes(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[], drags: StageDraggable[]): number {

@@ -13,7 +13,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { fetchAllPages, type PageResult } from "@/lib/fetch-all";
 import { loadSkuStock } from "@/lib/sku-stock";
 import { embedImage, imageSearchReady, ImageSearchNotReady, IMAGE_EMBED_MODEL, toPgVector } from "@/lib/image-embed-server";
-import { wherePlaces } from "@/lib/warehouse-where";
+import { boxHref, wherePlaces, type WhereBox } from "@/lib/warehouse-where";
 import type { WhBinItem, WhBox, WhBuilding, WhFloor, WhFloorItem, WhRack } from "@/lib/warehouse-layout";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +32,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   let ids = [...new Set((request.nextUrl.searchParams.get("ids") ?? "").split(",").map((s) => s.trim()).filter((s) => UUID.test(s)))].slice(0, 60);
   const parent = (request.nextUrl.searchParams.get("parent") ?? "").trim();
   const admin = supabaseAdmin();
+  // สแกน QR ป้ายกล่อง / พิมพ์รหัสกล่อง (ข้อ 9): ?box=BX-0001 → กล่องนี้อยู่ไหน + ของในกล่อง · ไม่เจอ = box: null (หน้าเว็บค้นสินค้าต่อ)
+  const boxCode = (request.nextUrl.searchParams.get("box") ?? "").trim().toUpperCase();
+  if (boxCode) {
+    if (boxCode.length > 40) return NextResponse.json({ error: null, box: null });
+    try { return NextResponse.json({ error: null, box: await findBoxByCode(admin, boxCode) }); }
+    catch { return NextResponse.json({ error: "หากล่องไม่สำเร็จ ลองใหม่อีกครั้ง", retryable: true }, { status: 503 }); }
+  }
   try {
     let skus: { id: string; code: string }[] = [];
     if (UUID.test(parent)) {
@@ -104,4 +111,32 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return [{ id: s.id, code: s.code, name_th: s.name_th, image_key: s.cover_image_r2_key || h.image_key, similarity: Math.round(Math.max(0, Math.min(1, h.similarity)) * 100) }];
   });
   return NextResponse.json({ ready: true, rows });
+}
+
+/** กล่องตามรหัส (ไม่สนตัวพิมพ์) + ที่อยู่เป็นภาษาคน · กล่อง/พ่อแม่ถูกลบ = null */
+async function findBoxByCode(admin: ReturnType<typeof supabaseAdmin>, code: string): Promise<WhereBox | null> {
+  const { data, error } = await admin.from("erp_wh_boxes").select("id, code, floor_id, stack_id, rack_id, level, bin, layer, contents, note").ilike("code", code.replace(/[%_\\]/g, (c) => `\\${c}`)).is("deleted_at", null).limit(1).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const b = data as Row;
+  const [fl, rk, st] = await Promise.all([
+    admin.from("erp_wh_floors").select("id, name, building_id, deleted_at").eq("id", String(b.floor_id)).maybeSingle(),
+    b.rack_id ? admin.from("erp_wh_racks").select("id, code, stack_on, deleted_at").eq("id", String(b.rack_id)).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    b.stack_id ? admin.from("erp_wh_floor_items").select("id, label, deleted_at").eq("id", String(b.stack_id)).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  ]);
+  if (fl.error || rk.error || st.error) throw fl.error ?? rk.error ?? st.error;
+  const floor = fl.data as Row | null;
+  if (!floor || floor.deleted_at) return null;
+  const { data: bd, error: bErr } = await admin.from("erp_wh_buildings").select("code, name, deleted_at").eq("id", String(floor.building_id)).maybeSingle();
+  if (bErr) throw bErr;
+  const building = bd as Row | null;
+  if (!building || building.deleted_at) return null;
+  const rack = rk.data as Row | null, stack = st.data as Row | null;
+  const holder = rack && !rack.deleted_at ? String(rack.code) : stack && !stack.deleted_at ? String(stack.label || "") : "";
+  return {
+    id: String(b.id), code: String(b.code), building: String(building.name || building.code), floor: String(floor.name),
+    holder, holderKind: rack ? "rack" : "stack", stacked: !!rack?.stack_on,
+    level: b.level == null ? null : Number(b.level), bin: b.bin == null ? null : Number(b.bin), layer: Number(b.layer) || 1,
+    contents: (Array.isArray(b.contents) ? b.contents : []) as WhereBox["contents"], note: String(b.note ?? ""), href: boxHref(String(b.code)),
+  };
 }

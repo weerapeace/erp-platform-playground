@@ -145,6 +145,8 @@ export type StageCallbacks = {
   onPlaceMove?: (cx: number, cy: number) => void;
   /** ถือของ: คลิกขวา = ยกเลิก */
   onPlaceCancel?: () => void;
+  /** เมาส์ลอยเหนือชิ้น (ไม่ได้กด · เมาส์เท่านั้น · สูงสุดเฟรมละครั้ง) → pick ของชิ้นนั้น + จุดเมาส์ · null = ออกจากชิ้น/กดลง/ออกนอกภาพ */
+  onHover?: (pick: string | null, clientX: number, clientY: number) => void;
 };
 export type Stage = {
   setModel: (m: StageModel) => void; rotate: (deg: number) => void; zoom: (f: number) => void; resetCamera: () => void;
@@ -802,6 +804,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const moveGroups = (ids: string[], dx: number, dy: number) => { for (const id of ids) { const g = groups.get(id); if (g) restGroup(g, dx, dy); } };
 
   function onDown(e: PointerEvent) {
+    hoverOff();
     el.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (spinTimer) { clearTimeout(spinTimer); spinTimer = 0; }
@@ -905,12 +908,28 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
     return { x: r3(x), y: r3(y), w: r3(w), d: r3(dd) };
   }
+  // เมาส์ลอยเหนือชิ้น → ชื่อ/จำนวน (ข้อ 5) · ยิงเส้นหาชิ้นสูงสุดเฟรมละครั้ง
+  let hoverRaf = 0, hoverAt: { x: number; y: number } | null = null, hoverPick: string | null = null;
+  function hoverOff() {
+    hoverAt = null;
+    if (hoverPick != null) { hoverPick = null; cb.onHover?.(null, 0, 0); }
+  }
+  function hoverTick() {
+    hoverRaf = 0;
+    const at = hoverAt; if (!at || !cb.onHover) return;
+    const pick = (hitAt(at.x, at.y)?.userData.pick as string | undefined) ?? null;
+    hoverPick = pick;
+    cb.onHover(pick, at.x, at.y);
+  }
+  const onLeave = () => hoverOff();
   function onMove(e: PointerEvent) {
     if (!pointers.has(e.pointerId)) {
       // ถือของ + เมาส์ลอยอยู่ (ไม่ได้กด) = เงาตามเมาส์
       if (placing() && e.pointerType === "mouse") { const f = floorAt(e.clientX, e.clientY); if (f) drawPlace(f.x, f.y); }
+      else if (e.pointerType === "mouse" && e.buttons === 0 && cb.onHover) { hoverAt = { x: e.clientX, y: e.clientY }; if (!hoverRaf) hoverRaf = requestAnimationFrame(hoverTick); }
       return;
     }
+    if (hoverAt || hoverPick != null) hoverOff();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (!drag) return;
     if (drag.kind === "pinch") {
@@ -1120,7 +1139,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const onCtx = (e: Event) => e.preventDefault();
   const onMid = (e: MouseEvent) => { if (e.button === 1) e.preventDefault(); };
   el.addEventListener("mousedown", onMid); el.addEventListener("auxclick", onMid);
-  el.addEventListener("pointerdown", onDown); el.addEventListener("pointermove", onMove);
+  el.addEventListener("pointerdown", onDown); el.addEventListener("pointermove", onMove); el.addEventListener("pointerleave", onLeave);
   el.addEventListener("pointerup", onUp); el.addEventListener("pointercancel", onCancel);
   el.addEventListener("wheel", onWheel, { passive: false }); el.addEventListener("contextmenu", onCtx);
 
@@ -1144,7 +1163,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     dispose: () => {
       if (raf) cancelAnimationFrame(raf);
       ro?.disconnect();
-      el.removeEventListener("pointerdown", onDown); el.removeEventListener("pointermove", onMove);
+      if (hoverRaf) cancelAnimationFrame(hoverRaf);
+      el.removeEventListener("pointerdown", onDown); el.removeEventListener("pointermove", onMove); el.removeEventListener("pointerleave", onLeave);
       el.removeEventListener("pointerup", onUp); el.removeEventListener("pointercancel", onCancel);
       el.removeEventListener("wheel", onWheel); el.removeEventListener("contextmenu", onCtx);
       window.removeEventListener("keydown", onKeySpin, true);

@@ -14,6 +14,7 @@
 import { cleanFill, type WhRackFill } from "./warehouse-fill";
 import { isStackAlign, type StackAlign } from "./warehouse-stack";
 import { tr } from "./lang";
+import { activeBoxTypes, boxTypeOf, type WhBoxType } from "./warehouse-box-types";
 import { cleanPartPaint, type FloorPaint, type PartPaint } from "@/lib/warehouse-paint";
 import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 
@@ -467,6 +468,8 @@ export type WhLayoutResponse = WhLayoutTree & {
   stockZones: WhStockZone[];
   /** ของเต็มชั้น: คงเหลือของวัตถุดิบที่ม้วนผูกไว้ (sku_id → จำนวนในหน่วยของวัตถุดิบ) · อ่านอย่างเดียว */
   fillStock?: Record<string, number>;
+  /** สีกล่องตามประเภทของ (ui_config · lib/warehouse-box-types) */
+  boxTypes?: WhBoxType[];
   /** สีที่ตั้งเองของแต่ละโซนสต็อก (warehouse_id → #RRGGBB) · ไม่มี = สีเริ่มต้นตามประเภทโซน */
   zoneColors: Record<string, string>;
   /** เทมเพลตชั้นวางของเรา (ชุดสำเร็จจากระบบ = SYSTEM_RACK_TEMPLATES) */
@@ -1395,8 +1398,10 @@ export function boxOverSlot(sz: { w_cm: number; d_cm: number; h_cm: number }, sl
 export const CARDBOARD = "#D9B27C";
 const BOX_PALETTE = ["#85B7EB", "#5DCAA5", "#FAC775", "#F0997B", "#AFA9EC", "#ED93B1", "#97C459", "#F09595", "#9FE1CB", "#B5D4F4"];
 /** สีกล่อง (ข้อเสนอ 6): สีที่ตั้งเอง → สีตามสินค้าแรก (รุ่นเดียวกันสีเดียวกัน) → สีกระดาษกล่องเปล่า */
-export function boxColor(b: Pick<WhBox, "color" | "contents">): string {
+export function boxColor(b: Pick<WhBox, "color" | "contents">, types: WhBoxType[] = activeBoxTypes()): string {
   if (isHexColor(b.color)) return b.color;
+  const ty = boxTypeOf(b.contents, types);   // สีตามประเภทของ (lib/warehouse-box-types · ตั้งได้)
+  if (ty) return ty.color;
   const first = b.contents?.[0];
   if (!first) return CARDBOARD;
   const key = (first.parent_code || first.code || first.name || "").toUpperCase();
@@ -2124,10 +2129,11 @@ export function countBinHref(code: string, countId: string | null, warehouseId?:
  * อ่านสิ่งที่สแกน/พิมพ์ว่าเป็น "ช่องเก็บ" ไหม (คู่กับ countBinHref · ป้ายที่ระบบพิมพ์เอง)
  *   - QR ใบนับชั้นวาง  …/inventory/count?…&loc=A-2F-R-03-1-1   → { kind: "bin", code }
  *   - QR ป้ายชั้นวาง/ตู้ …/inventory/layout?rack=<id>           → { kind: "holder", id }
+ *   - QR ป้ายกล่อง      …/inventory/layout?box=<รหัสกล่อง>     → { kind: "box", code }
  *   - รหัสช่องตรง ๆ (ตึก-ชั้น-ที่เก็บ-ระดับ-ช่อง)                → { kind: "maybe_bin", code } — ต้องเทียบผังจริงก่อน (อาจเป็นรหัส SKU)
  *   - อย่างอื่น = null (ถือเป็นสินค้า)
  */
-export type BinScan = { kind: "bin" | "maybe_bin"; code: string } | { kind: "holder"; id: string };
+export type BinScan = { kind: "bin" | "maybe_bin"; code: string } | { kind: "holder"; id: string } | { kind: "box"; code: string };
 const BIN_CODE_RE = /^[^\s-]+-[^\s-]+-\S+-\d{1,2}-\d{1,2}$/;
 export function parseBinScan(raw: string | null | undefined): BinScan | null {
   const s = String(raw ?? "").trim();
@@ -2141,6 +2147,9 @@ export function parseBinScan(raw: string | null | undefined): BinScan | null {
       return loc ? { kind: "bin", code: loc } : null;
     }
     if (/^\/inventory\/layout\/?$/i.test(u.pathname)) {
+      // QR ป้ายกล่อง …/inventory/layout?box=BX-0001 (หน้าป้ายกล่อง) → { kind: "box", code }
+      const box = (u.searchParams.get("box") ?? "").trim().toUpperCase();
+      if (box && box.length <= 40) return { kind: "box", code: box };
       const id = (u.searchParams.get("rack") ?? "").trim();
       return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? { kind: "holder", id } : null;
     }
