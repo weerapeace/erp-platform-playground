@@ -6,7 +6,9 @@
  * ของชิ้นไหนอยู่หมวดไหน = lib/warehouse-library.ts (แผงนี้แค่วาด) · การวางของ = api.hold เดิม (หยิบ → คลิกพื้น)
  * PC 3 คอลัมน์ · มือถือ (แผงล่างที่ลากขยายได้) 4 คอลัมน์
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLibThumb, libEntryObject, libThumbKey } from "@/components/warehouse-3d/lib-thumbs";
+import { loadThree, type Three } from "@/lib/three-loader";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
@@ -21,6 +23,9 @@ import { loadModels3d, useSignedRefs } from "@/components/model-library/shared";
 import { ModelThumb } from "@/components/model-library/card";
 import type { Model3d } from "@/lib/models3d";
 const ModelPicker = nextDynamic(() => import("@/components/model-library/picker").then((m) => m.ModelPicker), { ssr: false });
+// ตัวดูหมุนได้ของคลังโมเดลกลาง — โหลดตอนชี้ค้างครั้งแรกเท่านั้น · ใช้ตัวเดียวทั้งแผง
+const ModelViewer = nextDynamic(() => import("@/components/model-library/model-viewer").then((m) => m.ModelViewer), { ssr: false });
+type Peek = { e: LibEntry; label: string; x: number; y: number };
 import { useToast } from "@/components/toast";
 import {
   libraryEntries, libraryCats, searchLibrary, pushLibRecent, toggleLibFav, parseIdList, isLibMode, LIB_CATS, modelEntry, planEntry, planToGroup,
@@ -73,6 +78,7 @@ export function useShopModels(on: boolean): LibEntry[] {
 
 export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode: LibMode; onMode: (m: LibMode) => void; counts: Record<LibMode, number> }) {
   const t = useT();
+  const [peek, setPeek] = useState<Peek | null>(null);   // ชี้ค้าง/กดค้างการ์ด = ดูโมเดลหมุน (ตัวดูเดียวทั้งแผง)
   const { can, permsReady } = useAuth();
   const shopOk = permsReady && can("shop_planner.view");
   const m3dOk = permsReady && (can("models3d.view") || shopOk);
@@ -183,13 +189,14 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
       {shown.length > 0 ? (
         <div className="grid grid-cols-4 gap-1.5 lg:grid-cols-3">
           {shown.map((e) => <Tile key={e.id} e={e} on={isOn(e)} fav={favs.includes(e.id)} label={t(e.th, e.en)} sub={searching || curCat === "fav" || curCat === "recent" ? catName(e.cat) : undefined}
-            onPick={() => pick(e)} onFav={() => setFavs(toggleLibFav(favs, e.id))} api={api} thumb={e.model?.thumb_ref ? mThumbs[e.model.thumb_ref] : undefined} />)}
+            onPick={() => pick(e)} onFav={() => setFavs(toggleLibFav(favs, e.id))} api={api} thumb={e.model?.thumb_ref ? mThumbs[e.model.thumb_ref] : undefined} onPeek={setPeek} />)}
         </div>
       ) : (
         <div className="rounded-lg bg-slate-50 p-3 text-center text-xs text-slate-500">
           {searching ? t("ไม่พบในโหมดนี้", "Nothing in this mode") : t("ยังไม่มีของในหมวดนี้", "Nothing here yet")}
         </div>
       )}
+      {peek && <PeekViewer peek={peek} onClose={() => setPeek(null)} />}
       {elsewhere.length > 0 && (
         <div className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
           {t("เจอในโหมดอื่นด้วย:", "Also found in:")}{" "}
@@ -204,16 +211,59 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
   );
 }
 
-function Tile({ e, on, fav, label, sub, onPick, onFav, api, thumb }: { e: LibEntry; on: boolean; fav: boolean; label: string; sub?: string; onPick: () => void; onFav: () => void; api: EditApi; thumb?: string | null }) {
+/** ตัวดูโมเดลหมุน (ชี้ค้างการ์ด PC / กดค้างมือถือ) — ใช้ ModelViewer ของคลังโมเดลกลาง · ตัวเดียวทั้งแผง */
+function PeekViewer({ peek, onClose }: { peek: Peek; onClose: () => void }) {
+  const [obj, setObj] = useState<Three | null>(null);
+  const close = useRef(onClose); close.current = onClose;
+  useEffect(() => {
+    let alive = true;
+    setObj(null);
+    void loadThree().then((T) => { if (alive) { const o = libEntryObject(T, peek.e); if (o) setObj(o); else close.current(); } }).catch(() => close.current());
+    return () => { alive = false; };
+  }, [peek.e]);
+  const W = 200;
+  const x = typeof window === "undefined" ? peek.x : Math.max(8, Math.min(window.innerWidth - W - 8, peek.x));
+  const y = typeof window === "undefined" ? peek.y : Math.max(8, Math.min(window.innerHeight - 240, peek.y));
+  return (
+    <div className="pointer-events-none fixed z-[80] w-[200px] rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg" style={{ left: x, top: y }} role="tooltip">
+      <div className="overflow-hidden rounded-lg bg-gradient-to-b from-slate-100 to-slate-200">{obj ? <ModelViewer object={obj} height={170} /> : <div className="flex h-[170px] items-center justify-center text-[11px] text-slate-400">…</div>}</div>
+      <div className="truncate px-1 pt-1 text-center text-[11px] text-slate-600">{peek.label}</div>
+    </div>
+  );
+}
+
+function Tile({ e, on, fav, label, sub, onPick, onFav, api, thumb, onPeek }: { e: LibEntry; on: boolean; fav: boolean; label: string; sub?: string; onPick: () => void; onFav: () => void; api: EditApi; thumb?: string | null; onPeek: (p: Peek | null) => void }) {
   const t = useT();
   const h = toHold(e, label);
+  const ref = useRef<HTMLButtonElement>(null);
+  const pic = useLibThumb(e, ref);   // รูปโมเดล 3D ของชิ้นนี้ (null = ไอคอนเดิม)
+  const timer = useRef<number | null>(null);
+  const can3d = !!libThumbKey(e);
+  const stop = () => { if (timer.current) { window.clearTimeout(timer.current); timer.current = null; } onPeek(null); };
+  const startPeek = (delay: number) => {
+    if (!can3d) return;
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      const r = ref.current?.getBoundingClientRect(); if (!r) return;
+      const edge = ref.current?.closest(".grid")?.getBoundingClientRect().right ?? r.right;   // วางนอกแผง ไม่บังการ์ดข้าง ๆ
+      onPeek({ e, label, x: edge + 12, y: r.top - 20 });
+    }, delay);
+  };
+  useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
   return (
     <div className="relative">
-      <button type="button" onClick={onPick} aria-pressed={on} title={label}
-        onPointerLeave={(ev) => { if (h && ev.pointerType === "mouse" && ev.buttons === 1 && api.held !== e.id) api.hold(h); }}
+      <button ref={ref} type="button" onClick={() => { stop(); onPick(); }} aria-pressed={on} title={label}
+        onPointerEnter={(ev) => { if (ev.pointerType === "mouse" && ev.buttons === 0) startPeek(450); }}
+        onPointerDown={(ev) => { if (ev.pointerType !== "mouse") startPeek(500); }}
+        onPointerUp={(ev) => { if (ev.pointerType !== "mouse") stop(); }}
+        onContextMenu={(ev) => { if (can3d) ev.preventDefault(); }}
+        onPointerLeave={(ev) => { stop(); if (h && ev.pointerType === "mouse" && ev.buttons === 1 && api.held !== e.id) api.hold(h); }}
         className={`flex w-full select-none flex-col items-center gap-1 rounded-lg border px-1 pb-1.5 pt-2 text-center text-[11px] leading-tight ${on ? "border-blue-400 bg-blue-50 text-blue-700 ring-2 ring-blue-200" : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50"}`}>
         {e.model ? (
           <ModelThumb m={e.model} signed={e.model.thumb_ref ? thumb : undefined} compact className="h-9 w-9 overflow-hidden rounded-md bg-slate-100" />
+        ) : pic ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={pic} alt="" draggable={false} className="h-10 w-10 rounded-md bg-slate-100 object-contain" />
         ) : e.glyph ? (
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-100"><PartGlyph k={e.glyph} size={20} /></span>
         ) : (
