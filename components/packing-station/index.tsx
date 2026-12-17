@@ -30,6 +30,7 @@ import { RiskyBuyerBanner, useOrderRisks } from "@/components/risky-buyer";
 import { riskWarnText } from "@/lib/risky-buyers";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
+import { CopyButton } from "@/components/copy-button";   // 📋 ปุ่มคัดลอกเลขออเดอร์ (ของกลาง)
 import { decodeEngraveSku } from "@/lib/order-ops";
 import { useToast } from "@/components/toast";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -1272,7 +1273,7 @@ function OrderPanel({ half = false, a, special, station, onAck, boxes, showPack,
       {half && (
         // 🪟 ครึ่งจอ: ข้อมูลออเดอร์ย่อ วางขวาของกล้อง
         <div className="!col-span-1 !col-start-2 !row-start-1 min-w-0 rounded-xl border border-slate-200 bg-white p-2.5">
-          <p className="truncate text-lg font-bold text-slate-900">{o.order_no}</p>
+          <div className="flex min-w-0 items-center gap-1.5"><p className="truncate text-lg font-bold text-slate-900">{o.order_no}</p>{o.order_no && <CopyButton value={o.order_no} label={t("คัดลอก", "Copy")} doneLabel={t("คัดลอกแล้ว", "Copied")} title={t(`คัดลอกเลขออเดอร์ ${o.order_no}`, `Copy order no. ${o.order_no}`)} className="!px-2 !py-0.5" />}</div>
           <p className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">{[o.platform, o.carrier].filter(Boolean).join(" · ")}<OrderTimeCell orderedAt={o.ordered_at ?? null} carrier={o.carrier} /></p>
           <p className="truncate text-xs text-slate-500">{o.customer_name ?? ""}{o.tracking_no ? ` · ${t("พัสดุ", "Tracking")} ${o.tracking_no}` : ""}
             {o.cod_amount > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 text-amber-800">{t("เก็บปลายทาง", "COD")} ฿{o.cod_amount.toLocaleString()}</span>}</p>
@@ -1289,7 +1290,7 @@ function OrderPanel({ half = false, a, special, station, onAck, boxes, showPack,
       )}
       {!half && <div className="rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-xl font-bold text-slate-900">{o.order_no}</p>
+          <div className="flex min-w-0 items-center gap-2"><p className="text-xl font-bold text-slate-900">{o.order_no}</p>{o.order_no && <CopyButton value={o.order_no} label={t("คัดลอก", "Copy")} doneLabel={t("คัดลอกแล้ว", "Copied")} title={t(`คัดลอกเลขออเดอร์ ${o.order_no}`, `Copy order no. ${o.order_no}`)} />}</div>
           <span className="flex items-center gap-2 text-sm text-slate-500">{[o.platform, o.carrier].filter(Boolean).join(" · ")}<OrderTimeCell orderedAt={o.ordered_at ?? null} carrier={o.carrier} /></span>
         </div>
         <p className="mt-0.5 text-sm text-slate-600">

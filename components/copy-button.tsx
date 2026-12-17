@@ -24,7 +24,7 @@ export async function copyText(value: string): Promise<boolean> {
   } catch { return false; }
 }
 
-export function CopyButton({ value, title, className = "", label }: { value: string; title?: string; className?: string; /** มี = ปุ่มมีข้อความ (แทนไอคอนเล็ก) */ label?: string }) {
+export function CopyButton({ value, title, className = "", label, doneLabel }: { value: string; title?: string; className?: string; /** มี = ปุ่มมีข้อความ (แทนไอคอนเล็ก) */ label?: string; /** ข้อความหลังกด (ค่าเริ่มต้น "คัดลอกแล้ว") — ส่ง t("คัดลอกแล้ว","Copied") ให้สลับภาษา */ doneLabel?: string }) {
   const [done, setDone] = useState(false);
   if (!value) return null;
 
@@ -44,7 +44,7 @@ export function CopyButton({ value, title, className = "", label }: { value: str
       <button type="button" onClick={copy} title={title ?? `คัดลอก: ${value}`}
         className={`inline-flex items-center gap-1.5 shrink-0 rounded-lg border px-2.5 py-1 text-xs transition-colors ${done ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"} ${className}`}>
         {icon}
-        {done ? "คัดลอกแล้ว" : label}
+        {done ? (doneLabel ?? "คัดลอกแล้ว") : label}
       </button>
     );
   }
