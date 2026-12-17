@@ -8,6 +8,8 @@
 //   ป๊อปตั้งค่าการ์ด (card-settings.tsx · สิทธิ์ order_ops.manage) เปิดจากปุ่มมุมบน / ฟันเฟืองข้อความสำเร็จรูป / ฟันเฟืองแม่แบบ
 //   แก้แม่แบบ = ป๊อปในหน้านี้ (EmbedModal · ไม่เด้งออกไป Chrome ตอนใช้แอปที่ติดตั้ง) → ปิดป๊อปแล้วโหลดรายการใหม่ให้เอง
 // - 2026-12-17: แถบฟอนต์ข้อความ (ของกลาง CardFontBar) + ขนาดตัวอักษร — เก็บใน PreviewCard.font / scale ไม่แก้แม่แบบ
+// - 2026-12-17 (บั๊กเจ้าของเจอ): การ์ดสำเร็จรูป (ไม่มีช่องข้อความลูกค้า) ห้ามใส่ข้อความที่พิมพ์ — เดิม fillTexts เพิ่มช่องข้อความกลางการ์ดให้เอง
+//   ข้อความเลยไปโผล่ทับการ์ดสำเร็จรูป ทั้งตัวอย่าง · รูปที่บันทึก/คัดลอก · รูปย่อแม่แบบ (ข้อความยังเก็บไว้ในกล่อง สลับกลับไปแม่แบบกรอกได้ก็กลับมา)
 // ============================================================
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -88,8 +90,13 @@ export function CardTab({ value, onChange, brandId, options, customerName, fileN
   // ยังไม่ได้เลือกแม่แบบ / แม่แบบที่จำไว้ถูกลบ → จำตัวที่ใช้อยู่
   useEffect(() => { if (tpl && tpl.id !== value.templateId) onChange({ templateId: tpl.id }); }, [tpl?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const doc = useMemo(() => (tpl ? withRoleLook(fillTexts(tpl.doc, { message: value.message, to: value.to, from: value.from }), { font: value.font, scale: value.scale }) : null), [tpl, value.message, value.to, value.from, value.font, value.scale]);
-  const tplFont = useMemo(() => (tpl ? roleLook(fillTexts(tpl.doc, { message: value.message || " " }))?.font ?? null : null), [tpl, value.message]);
+  // สำเร็จรูป = ไม่ส่งข้อความ (ถึง/จาก ใส่ได้เฉพาะแม่แบบที่มีช่องนั้นอยู่แล้ว) · ฟอนต์/ขนาดที่เลือกใช้กับแม่แบบกรอกได้เท่านั้น (สำเร็จรูปไม่มีแถบฟอนต์ให้แก้)
+  const doc = useMemo(() => {
+    if (!tpl) return null;
+    if (!acceptsMessage(tpl.doc)) return fillTexts(tpl.doc, { to: value.to, from: value.from });
+    return withRoleLook(fillTexts(tpl.doc, { message: value.message, to: value.to, from: value.from }), { font: value.font, scale: value.scale });
+  }, [tpl, value.message, value.to, value.from, value.font, value.scale]);
+  const tplFont = useMemo(() => (tpl && acceptsMessage(tpl.doc) ? roleLook(fillTexts(tpl.doc, { message: value.message || " " }))?.font ?? null : null), [tpl, value.message]);
   const curFont = value.font || tplFont;
   const setFont = (f: string) => {
     const prev = value.font ?? "";
@@ -187,7 +194,7 @@ export function CardTab({ value, onChange, brandId, options, customerName, fileN
                   {items.map((x) => (
                     <button key={x.id} type="button" onClick={() => onChange({ templateId: x.id })} aria-pressed={x.id === tpl.id}
                       className={`rounded-lg border p-1.5 text-left ${x.id === tpl.id ? "border-violet-400 ring-2 ring-violet-200" : "border-slate-200 hover:border-slate-300"}`}>
-                      <CardPreview doc={faceDoc(fillTexts(x.doc, { message: value.message || t("ข้อความ", "Message") }), "out")} maxHeight={64} fold={foldLine(x.doc)} />
+                      <CardPreview doc={faceDoc(acceptsMessage(x.doc) ? fillTexts(x.doc, { message: value.message || t("ข้อความ", "Message") }) : x.doc, "out")} maxHeight={64} fold={foldLine(x.doc)} />
                       <div className="mt-1 truncate text-[11px] text-slate-600" title={x.name}>{x.name}</div>
                       {acceptsMessage(x.doc)
                         ? <span className="mt-0.5 inline-block rounded-full bg-emerald-50 px-1.5 text-[10px] text-emerald-700">{t(TEMPLATE_FILL_LABEL.fillable.th, TEMPLATE_FILL_LABEL.fillable.en)}</span>
