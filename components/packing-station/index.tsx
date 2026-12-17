@@ -103,6 +103,8 @@ type Active = {
   boxUsed: string | null;
   wrongScans: string[];
   overScans: number;
+  /** 🔴 ยิงเกินล่าสุด (แถวไหน · เมื่อไร) — แถวนั้นกระพริบแดง 2.5 วิ (2026-12-17 ข้อเสนอ 3) */
+  overFlash?: { key: string; at: number } | null;
   checkedAt: string | null;
   /** 🎁 รับทราบงานพิเศษเมื่อไร/ใคร (null = ยังไม่รับทราบ · ออเดอร์ไม่มีงานพิเศษไม่ต้องรับทราบ) */
   ackAt: string | null;
@@ -698,7 +700,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         return;
       }
       if (r.result.kind === "over") {
-        setAct({ ...a, overScans: a.overScans + 1 });
+        setAct({ ...a, overScans: a.overScans + 1, overFlash: { key: r.result.key, at: Date.now() } });
         say("error", tr("เกินจำนวนที่สั่ง — เอาชิ้นที่เกินออก", "More than ordered — take the extra item out"), "over"); return;
       }
     }
@@ -1159,6 +1161,19 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   );
 }
 
+/** ⭕ วงกลมความคืบหน้าต่อแถว (เช็กของ แบบ B · 2026-12-17) — เติมตามที่ยิง · ครบ = ติ๊กในวงเขียว · ยิงเกิน = แดง */
+function CheckRing({ n, qty, over }: { n: number; qty: number; over: boolean }) {
+  const r = 20, size = 52, c = 2 * Math.PI * r, pct = qty ? Math.min(1, n / qty) : 0, done = n >= qty;
+  const col = over ? "#dc2626" : done ? "#059669" : "#d97706";
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${n}/${qty}`} className="shrink-0">
+      <circle cx={size / 2} cy={size / 2} r={r} fill={done && !over ? "#ecfdf5" : over ? "#fef2f2" : "none"} stroke="#e2e8f0" strokeWidth={6} />
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={col} strokeWidth={6} strokeLinecap="round" strokeDasharray={`${c * pct} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} className="transition-all" />
+      <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle" fontSize={done && !over ? 22 : qty >= 10 ? 12 : 15} fontWeight={700} fill={col}>{done && !over ? "✓" : `${n}/${qty}`}</text>
+    </svg>
+  );
+}
+
 // ── แผงออเดอร์ที่กำลังแพ็ค ──
 function OrderPanel({ a, special, station, onAck, boxes, showPack, imgSize, onTogglePack, onManual, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
   a: Active; special: SpecialItem[]; station: string; onAck: () => void; boxes: BoxSize[]; showPack: boolean; imgSize: string; onTogglePack: (v: boolean) => void; onManual: (key: string) => void; onMinus: (key: string) => void; onBox: (name: string) => void; onUndoLast: () => void; onClose: () => void;
@@ -1173,6 +1188,17 @@ function OrderPanel({ a, special, station, onAck, boxes, showPack, imgSize, onTo
   const [boxOpen, setBoxOpen] = useState(false);
   const hasPack = a.lines.some((l) => l.info.packaging?.length);
   const packSum = useMemo(() => packagingSummary(a.lines), [a.lines]);
+  const allDone = p.total > 0 && p.done >= p.total;
+  // แถวที่ยังขาดอยู่บน แถวครบลงล่าง (ลำดับเดิมในกลุ่มไม่เปลี่ยน · ข้อเสนอ 4)
+  const sortedLines = useMemo(() => [...a.lines].sort((x, y) => Number(itemCount(x) >= x.qty) - Number(itemCount(y) >= y.qty)), [a.lines]);
+  // ยิงเกิน → แถวนั้นกระพริบแดง 2.5 วิ (ข้อเสนอ 3)
+  const [overKey, setOverKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!a.overFlash) return;
+    setOverKey(a.overFlash.key);
+    const tm = window.setTimeout(() => setOverKey(null), 2500);
+    return () => window.clearTimeout(tm);
+  }, [a.overFlash]);
   return (
     <div className="flex flex-col gap-3">
       <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -1230,9 +1256,15 @@ function OrderPanel({ a, special, station, onAck, boxes, showPack, imgSize, onTo
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white">
+      {/* ✅ เช็กของ (2026-12-17 เจ้าของเลือกแบบ B + ข้อเสนอ 1-5): หัวตัวโต+แถบคืบหน้า · วงกลมต่อแถว · แถวขาด=ขอบส้ม · ยิงเกิน=กระพริบแดง · แถวครบลงล่าง · ครบทั้งหมด=กรอบเขียวหนา */}
+      <div className={`relative rounded-xl bg-white ${allDone ? "border-2 border-emerald-500" : "border border-slate-200"}`}>
+        {allDone && <span aria-hidden className="absolute -right-2 -top-2 grid h-9 w-9 place-items-center rounded-full bg-emerald-600 text-xl font-bold text-white shadow">✓</span>}
+        <div className="h-2.5 overflow-hidden rounded-t-xl bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={p.total} aria-valuenow={p.done} aria-label={t("ความคืบหน้าการเช็กของ", "Item check progress")}>
+          <div className="h-full bg-emerald-500 transition-all" style={{ width: `${p.total ? (p.done / p.total) * 100 : 0}%` }} />
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2">
-          <p className="font-semibold text-slate-800">{t("เช็กของ", "Check items")} <span className={`ml-1 text-sm ${p.done >= p.total ? "text-emerald-700" : "text-slate-500"}`}>{p.done}/{p.total} {t("ชิ้น", "pcs")}</span></p>
+          <p className={`text-xl font-bold lg:text-2xl ${allDone ? "text-emerald-700" : "text-slate-900"}`}>{t(`เช็กแล้ว ${p.done} / ${p.total} ชิ้น`, `Checked ${p.done} / ${p.total} pcs`)}
+            <span className={`ml-2 text-sm font-semibold ${allDone ? "text-emerald-700" : "text-amber-700"}`}>{allDone ? t("ครบแล้ว ปิดกล่องได้", "All here — close the box") : t(`ขาดอีก ${p.total - p.done}`, `${p.total - p.done} to go`)}</span></p>
           <div className="flex flex-wrap items-center gap-1.5">
             {hasPack && <label className="inline-flex cursor-pointer items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={showPack} onChange={(e) => { onTogglePack(e.target.checked); e.target.blur(); }} /> {t("แสดงบรรจุภัณฑ์", "Show packaging")}</label>}
             <button type="button" onClick={onUndoLast} disabled={!a.history.length} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-40" title={t("Ctrl+Z หรือการ์ด ย้อนการยิง", "Ctrl+Z or the Undo Scan card")}>
@@ -1251,11 +1283,11 @@ function OrderPanel({ a, special, station, onAck, boxes, showPack, imgSize, onTo
           <p className="flex items-center gap-1.5 border-b border-pink-100 bg-pink-50 px-3 py-2 text-sm font-semibold text-pink-800"><Icon name="lock" /> {t("ล็อกอยู่ — รับทราบงานพิเศษด้านบนก่อน ถึงจะยิงสินค้าได้", "Locked — acknowledge the special work above before scanning items")}</p>
         )}
         <ul className={`divide-y divide-slate-100 ${special.length > 0 && !a.ackAt ? "pointer-events-none opacity-40" : ""}`}>
-          {a.lines.map((l) => {
-            const n = itemCount(l), done = n >= l.qty;
+          {sortedLines.map((l) => {
+            const n = itemCount(l), done = n >= l.qty, over = overKey === l.key;
             const img = r2ImageUrl(l.info.image_key, 160);
             return (
-              <li key={l.key} className={`flex items-center gap-3 px-3 py-2 ${done ? "bg-emerald-50" : ""}`}>
+              <li key={l.key} className={`flex items-center gap-3 border-l-4 px-3 py-2 ${over ? "animate-pulse border-l-red-600 bg-red-50" : done ? "border-l-transparent bg-emerald-50" : "border-l-amber-500"}`}>
                 <HoverImage url={img ? r2ImageUrl(l.info.image_key, 480) : null} size={imgSize === "s" ? 40 : imgSize === "l" ? 84 : 56} previewSize={imgSize === "l" ? 360 : 300} rounded="rounded-lg" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-slate-900">{l.info.name}</p>
@@ -1267,6 +1299,7 @@ function OrderPanel({ a, special, station, onAck, boxes, showPack, imgSize, onTo
                     {l.info.level === "parent" && <span className="ml-1 text-amber-700">{t("(รู้แค่รุ่น ไม่รู้สี)", "(model only, colour unknown)")}</span>}
                     {l.info.level === "none" && <span className="ml-1 text-amber-700">{t("(จับคู่สินค้าไม่ได้ — ติ๊กมือ)", "(product not matched — tick by hand)")}</span>}
                   </p>
+                  {over && <p className="text-sm font-bold text-red-700">{t("ยิงเกิน! เอาออก 1 ชิ้น", "Too many! Take 1 out")}</p>}
                   {l.manual > 0 && <p className="text-xs text-slate-500">{t("ติ๊กมือ", "Ticked by hand")} {l.manual} · {l.reason ? manualReasonLabel(l.reason, lang) : ""}</p>}
                   {showPack && !!l.info.packaging?.length && (
                     <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -1278,8 +1311,9 @@ function OrderPanel({ a, special, station, onAck, boxes, showPack, imgSize, onTo
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <div className="flex items-center gap-1.5">
                     <button type="button" onClick={() => onMinus(l.key)} disabled={n === 0} aria-label={t("ลดจำนวน 1 ชิ้น", "Remove 1 piece")} className="h-7 w-7 rounded-lg border border-slate-200 text-sm disabled:opacity-30">−</button>
-                    <span className={`min-w-[44px] text-center text-lg font-bold tabular-nums ${done ? "text-emerald-700" : "text-slate-700"}`}>{n}/{l.qty}</span>
+                    <CheckRing n={n} qty={l.qty} over={over} />
                   </div>
+                  {!done && <span className="text-xs font-semibold text-amber-700">{t(`ขาดอีก ${l.qty - n}`, `${l.qty - n} to go`)}</span>}
                   {!done && (
                     <button type="button" onClick={(e) => { e.currentTarget.blur(); onManual(l.key); }} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:border-slate-400">{t("ติ๊กมือ", "Tick by hand")}</button>
                   )}
