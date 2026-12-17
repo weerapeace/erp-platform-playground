@@ -6,6 +6,7 @@
  * GET  ?boxes=1             (packing.pack) → { boxes } ทะเบียนกล่อง (parcel_sizes ที่เปิดใช้)
  * GET  ?queue=1             (packing.pack) → { queue } ออเดอร์รอแพ็ค (ยังไม่แพ็ค · จ่ายแล้ว · ไม่ยกเลิก) + ใครกำลังแพ็คอยู่
  * GET  ?today=1             (packing.pack) → { sessions, me } บันทึกการแพ็ควันนี้ (เวลาไทย) + แก้ได้ไหม
+ *        &date=YYYY-MM-DD    ดูวันอื่น (เวลาไทย · 2026-12-17 โหลด Excel) · &full=1 = เพิ่มร้าน/เลขพัสดุ/สินค้า (สำหรับไฟล์ Excel)
  * POST { action:"start", order_id, scanned_code?, station? }                      (packing.pack) → { session }
  * POST { action:"finish", session_id, status: done|problem|abandoned, box_used?, box_suggested?, checks?, problem?, problem_note?, finish_method?, clip?, gifts? }
  *        🎁 gifts = ของแถมที่ควรได้/ใส่จริง (packing_sessions.gifts · lib/gift-rules) · เปิดสวิตช์ตัดสต๊อกของแถม = ตัดของแถมที่ใส่จริง (syncGiftStock) · ยกเลิก/แก้สถานะ = คืนให้เอง
@@ -426,15 +427,35 @@ async function today(request: Request, admin: Admin) {
   const me = await whoAmI(request, admin);
   const manager = await apiCan(request, "packing.manage");
   const now = Date.now();
-  const start = new Date(Date.UTC(new Date(now + 7 * 3600_000).getUTCFullYear(), new Date(now + 7 * 3600_000).getUTCMonth(), new Date(now + 7 * 3600_000).getUTCDate()) - 7 * 3600_000).toISOString();
+  const sp = new URL(request.url).searchParams;
+  const full = sp.get("full") === "1";
+  // วันที่ (เวลาไทย): ไม่ส่ง/ผิดรูปแบบ = วันนี้ · ช่วง = เที่ยงคืนไทยของวันนั้น ถึง +24 ชม. (ใช้ Date.UTC กันวันเพี้ยน)
+  const todayKey = new Date(now + 7 * 3600_000).toISOString().slice(0, 10);
+  const dayKey = /^\d{4}-\d{2}-\d{2}$/.test(sp.get("date") ?? "") && sp.get("date")! <= todayKey ? sp.get("date")! : todayKey;
+  const [y, m, d] = dayKey.split("-").map(Number);
+  const startMs = Date.UTC(y, m - 1, d) - 7 * 3600_000;
+  const start = new Date(startMs).toISOString(), end = new Date(startMs + 86_400_000).toISOString();
   const { data, error } = await admin.from("packing_sessions")
-    .select("id, order_id, status, packer_id, packer_name, station, started_at, finished_at, duration_sec, box_used, box_suggested, problem, problem_note, clip, edited_at, followup_case_id, platform_orders(order_no, external_order_id, ordered_at, created_at)")
-    .gte("started_at", start).in("status", ["done", "problem", "voided"]).order("started_at", { ascending: false }).limit(300);
+    .select(`id, order_id, status, packer_id, packer_name, station, started_at, finished_at, duration_sec, box_used, box_suggested, problem, problem_note, clip, edited_at, followup_case_id, platform_orders(order_no, external_order_id, ordered_at, created_at${full ? ", platform_id, tracking_no" : ""})`)
+    .gte("started_at", start).lt("started_at", end).in("status", ["done", "problem", "voided"]).order("started_at", { ascending: false }).limit(full ? 2000 : 300);
   if (error) return NextResponse.json({ sessions: [], error: reqT(request)("โหลดบันทึกวันนี้ไม่สำเร็จ", "Couldn't load today's records") }, { status: 500 });
-  const pics = await loadOrderPics(admin, [...new Set(((data ?? []) as Row[]).map((r) => String(r.order_id)))]).catch(() => new Map<string, ReturnType<typeof queuePics>>());
+  const pics = full ? new Map<string, ReturnType<typeof queuePics>>() : await loadOrderPics(admin, [...new Set(((data ?? []) as Row[]).map((r) => String(r.order_id)))]).catch(() => new Map<string, ReturnType<typeof queuePics>>());   // ไฟล์ Excel ไม่ใช้รูป
+  // 📊 full=1 (ไฟล์ Excel): ชื่อร้าน + รายการสินค้าทุกบรรทัดของออเดอร์
+  const plat = new Map<string, string>();
+  const itemsBy = new Map<string, { code: string | null; name: string | null; qty: number }[]>();
+  if (full && (data ?? []).length) {
+    const { data: plats } = await admin.from("erp_platforms").select("id, code, name_th");
+    for (const p of (plats ?? []) as Row[]) plat.set(String(p.id), str(p.name_th) ?? str(p.code) ?? "");
+    const ids = [...new Set(((data ?? []) as Row[]).map((r) => String(r.order_id)))];
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data: it } = await admin.from("platform_order_items").select("order_id, sku_code, name, qty").in("order_id", ids.slice(i, i + 200));
+      for (const x of (it ?? []) as Row[]) { const k = String(x.order_id); (itemsBy.get(k) ?? itemsBy.set(k, []).get(k)!).push({ code: str(x.sku_code), name: str(x.name), qty: Math.max(1, Math.round(Number(x.qty) || 1)) }); }
+    }
+  }
   const sessions = ((data ?? []) as Row[]).map((r) => {
     const po = (Array.isArray(r.platform_orders) ? r.platform_orders[0] : r.platform_orders) as Row | null;
     return {
+      ...(full ? { platform: po?.platform_id ? plat.get(String(po.platform_id)) ?? null : null, tracking_no: str(po?.tracking_no), items: itemsBy.get(String(r.order_id)) ?? [] } : {}),
       id: String(r.id), order_id: String(r.order_id), order_no: str(po?.order_no) ?? str(po?.external_order_id),
       ordered_at: str(po?.ordered_at) ?? str(po?.created_at), pics: pics.get(String(r.order_id)) ?? [],
       status: String(r.status), packer_id: str(r.packer_id), packer_name: str(r.packer_name), station: str(r.station),
@@ -444,7 +465,7 @@ async function today(request: Request, admin: Admin) {
       can_edit: canEditPackSession({ packer_id: str(r.packer_id), started_at: String(r.started_at), status: String(r.status) }, { id: me.id, manager }, now),
     };
   });
-  return NextResponse.json({ sessions, me: { id: me.id, manager }, error: null });
+  return NextResponse.json({ sessions, date: dayKey, me: { id: me.id, manager }, error: null });
 }
 
 /** หลังแก้/ยกเลิกบันทึก → คำนวณ "แพ็คแล้วเมื่อไหร่" ของออเดอร์ใหม่จากบันทึกทั้งหมด (ไม่มีเสร็จ = กลับเข้าคิว) */

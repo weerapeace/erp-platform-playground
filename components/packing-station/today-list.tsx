@@ -4,6 +4,8 @@
  * ✅ แพ็คแล้ววันนี้ — ดู / แก้ / ยกเลิกการแพ็ค / แพ็คใหม่ (เจ้าของสั่ง 2026-11-19: "ต้องย้อน แก้ได้ พนักงานจะได้กล้าใช้")
  * ข้อมูล /api/packing?today=1 · แก้ = POST edit (เก็บประวัติทุกครั้ง · แจ้งผลมีปุ่ม "ย้อนกลับ")
  * สิทธิ์: คนแพ็คแก้ของตัวเองภายในวันนี้ · หัวหน้า (packing.manage) แก้ได้ทุกใบ — ตัดสินที่ API (can_edit)
+ * 📊 2026-12-17 (เจ้าของเลือกข้อเสนอ 1-5): เลือกวันดูย้อนหลังได้ (DateInput) · โหลด Excel/CSV ผ่านตัวส่งออกกลาง lib/export
+ *   Excel = แผ่น "รายการ" + แผ่น "สรุปรายคน" (exportWorkbook) · CSV = แผ่นรายการ · รวมรายการที่ยกเลิกด้วย · ติ๊ก "ของฉัน" = เฉพาะของตัวเอง
  */
 import { useCallback, useEffect, useState } from "react";
 import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
@@ -14,6 +16,8 @@ import { tr, getLang } from "@/lib/lang";
 import { useToast } from "@/components/toast";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { PackPics, OrderTimeCell, type PackPic } from "./pack-pics";
+import { DateInput } from "@/components/date-input";
+import { exportTable, exportWorkbook, type ExportColumn } from "@/lib/export";
 import { PACK_PROBLEMS, packProblemLabel, packStatusLabel, type BoxSize, type PackEditStatus } from "@/lib/packing";
 
 export type TodaySession = {
@@ -29,6 +33,12 @@ const hhmm = (iso: string | null): string => (iso ? new Date(iso).toLocaleTimeSt
 const TONE: Record<string, string> = { done: "bg-emerald-100 text-emerald-800", problem: "bg-red-100 text-red-700", voided: "bg-slate-100 text-slate-500" };
 const problemLabel = (k: string | null) => packProblemLabel(k, getLang());
 
+const bkkDayKey = (): string => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+const mmssText = (s: number): string => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, "0")}`;
+const bkkDateTime = (iso: string | null): string => (iso ? new Date(new Date(iso).getTime() + 7 * 3600_000).toISOString().slice(0, 16).replace("T", " ") : "");
+/** แถวในไฟล์ Excel (full=1 ส่งร้าน/เลขพัสดุ/สินค้ามาเพิ่ม) */
+type ExportSession = TodaySession & { platform?: string | null; tracking_no?: string | null; items?: { code: string | null; name: string | null; qty: number }[] };
+
 type EditForm = { status: PackEditStatus; box_used: string; problem: string; problem_note: string };
 
 export function TodayPacked({ refreshKey, boxes, onRepack, onChanged }: { refreshKey: number; boxes: BoxSize[]; onRepack: (s: TodaySession) => void; onChanged: () => void }) {
@@ -42,16 +52,74 @@ export function TodayPacked({ refreshKey, boxes, onRepack, onChanged }: { refres
   const [saving, setSaving] = useState(false);
   const [mineOnly, setMineOnly] = useState(false);
   const [meId, setMeId] = useState<string | null>(null);
+  const [day, setDay] = useState<string>(bkkDayKey);          // วันที่ดู (เวลาไทย) — ค่าเริ่ม = วันนี้
+  const [exporting, setExporting] = useState(false);
+  const isToday = day === bkkDayKey();
 
   const load = useCallback(async () => {
     try {
-      const r = await packFetch("/api/packing?today=1");
+      const r = await packFetch(`/api/packing?today=1&date=${day}`);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || tr("โหลดไม่สำเร็จ", "Couldn't load")); return; }
       setError(null); setRows(j.sessions ?? []); setMeId(j.me?.id ?? null);
     } catch { setError(tr("เน็ตหลุด — โหลดไม่ได้", "Connection lost — couldn't load")); }
-  }, []);
+  }, [day]);
   useEffect(() => { void load(); }, [load, refreshKey]);
+
+  // 📊 โหลด Excel / CSV — ดึงชุดเต็ม (ร้าน · เลขพัสดุ · สินค้า) แล้วส่งให้ตัวส่งออกกลาง (บันทึกประวัติการส่งออกในตัว)
+  const download = async (format: "excel" | "csv") => {
+    setExporting(true);
+    try {
+      const r = await packFetch(`/api/packing?today=1&full=1&date=${day}`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { toast.error(j.error || tr("โหลดข้อมูลไม่สำเร็จ", "Couldn't load the data")); return; }
+      const list = ((j.sessions ?? []) as ExportSession[]).filter((x) => !mineOnly || x.packer_id === meId);
+      if (!list.length) { toast.warning(tr("ไม่มีรายการให้โหลด", "Nothing to download")); return; }
+      const L = getLang();
+      const rows = list.map((x) => ({
+        order_no: x.order_no ?? "", platform: x.platform ?? "", tracking_no: x.tracking_no ?? "",
+        finished: bkkDateTime(x.finished_at ?? x.started_at), packer: x.packer_name ?? "", station: x.station ?? "",
+        duration: mmssText(x.duration_sec), box: x.box_used ?? "",
+        status: `${packStatusLabel(x.status, L)}${x.status === "problem" && x.problem ? `: ${packProblemLabel(x.problem, L)}` : ""}`, note: x.problem_note ?? "",
+        items: (x.items ?? []).map((i) => `${i.code ?? i.name ?? "?"}${i.qty > 1 ? ` ×${i.qty}` : ""}`).join(", "),
+        pieces: (x.items ?? []).reduce((a, i) => a + i.qty, 0),
+        clip: x.has_clip ? tr("มี", "Yes") : tr("ไม่มี", "No"), followup: x.followup_id ? tr("ส่งของตามไป", "Follow-up") : "",
+      }));
+      const columns: ExportColumn[] = [
+        { key: "order_no", header: tr("เลขออเดอร์", "Order no."), width: 20 }, { key: "platform", header: tr("ร้าน", "Shop"), width: 12 },
+        { key: "tracking_no", header: tr("เลขพัสดุ", "Tracking no."), width: 20 }, { key: "finished", header: tr("แพ็คเสร็จเมื่อ", "Packed at"), width: 17 },
+        { key: "packer", header: tr("คนแพ็ค", "Packer"), width: 14 }, { key: "station", header: tr("โต๊ะ", "Station"), width: 10 },
+        { key: "duration", header: tr("ใช้เวลา (นาที:วิ)", "Time (min:s)"), width: 10 }, { key: "box", header: tr("กล่อง", "Box"), width: 8 },
+        { key: "status", header: tr("สถานะ", "Status"), width: 18 }, { key: "note", header: tr("หมายเหตุปัญหา", "Problem note"), width: 20 },
+        { key: "items", header: tr("สินค้า", "Items"), width: 36 }, { key: "pieces", header: tr("ชิ้น", "Pcs"), width: 6 },
+        { key: "clip", header: tr("คลิป", "Clip"), width: 6 }, { key: "followup", header: tr("ประเภท", "Type"), width: 12 },
+      ];
+      const context = { entityType: "packing_sessions", mode: "filtered_all" as const, totalRows: rows.length, filterDesc: `date=${day}${mineOnly ? " mine" : ""}` };
+      const filename = `${tr("แพ็คแล้ว", "packed")}-${day}`;
+      if (format === "csv") { await exportTable({ format: "csv", filename, rows, columns, context }); }
+      else {
+        // แผ่น 2: สรุปรายคน
+        const by = new Map<string, { packer: string; orders: number; done: number; problem: number; voided: number; sec: number }>();
+        for (const x of list) {
+          const k = x.packer_name ?? "-";
+          const a = by.get(k) ?? { packer: k, orders: 0, done: 0, problem: 0, voided: 0, sec: 0 };
+          if (x.status === "voided") a.voided++; else { a.orders++; if (x.status === "done") { a.done++; a.sec += x.duration_sec; } else a.problem++; }
+          by.set(k, a);
+        }
+        const sum = [...by.values()].sort((a, b) => b.orders - a.orders).map((a) => ({ ...a, avg: a.done ? mmssText(Math.round(a.sec / a.done)) : "" }));
+        await exportWorkbook({ filename, context, sheets: [
+          { name: tr("รายการ", "Orders"), columns, rows },
+          { name: tr("สรุปรายคน", "By packer"), rows: sum, columns: [
+            { key: "packer", header: tr("คนแพ็ค", "Packer"), width: 16 }, { key: "orders", header: tr("แพ็ค (ใบ)", "Packed (orders)"), width: 12 },
+            { key: "done", header: tr("เสร็จ", "Done"), width: 8 }, { key: "problem", header: tr("มีปัญหา", "Problem"), width: 9 },
+            { key: "voided", header: tr("ยกเลิก", "Voided"), width: 8 }, { key: "avg", header: tr("เฉลี่ย/ใบ (นาที:วิ)", "Avg/order (min:s)"), width: 14 },
+          ] },
+        ] });
+      }
+      toast.success(tr(`โหลดแล้ว ${rows.length} รายการ`, `Downloaded ${rows.length} rows`));
+    } catch (e) { toast.error(e instanceof Error ? e.message : tr("โหลดไฟล์ไม่สำเร็จ", "Couldn't download the file")); }
+    finally { setExporting(false); }
+  };
 
   const openEdit = (s: TodaySession) => {
     setEditing(s);
@@ -89,15 +157,22 @@ export function TodayPacked({ refreshKey, boxes, onRepack, onChanged }: { refres
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p className="font-semibold text-slate-800">{t("แพ็คแล้ววันนี้", "Packed today")} {rows ? `(${shown.length})` : ""}</p>
-        <div className="flex items-center gap-3 text-xs text-slate-500">
+        <p className="font-semibold text-slate-800">{isToday ? t("แพ็คแล้ววันนี้", "Packed today") : t("แพ็คแล้ว", "Packed")} {rows ? `(${shown.length})` : ""}</p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <DateInput value={day} onChange={(v) => { if (v) { setRows(null); setDay(v > bkkDayKey() ? bkkDayKey() : v); } }} className="w-36" />
+          <button type="button" onClick={() => void download("excel")} disabled={exporting || !rows?.length} className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50" title={t("โหลดรายการเป็น Excel (+ แผ่นสรุปรายคน)", "Download as Excel (+ by-packer sheet)")}>
+            <Icon name="download" /> {exporting ? t("กำลังเตรียม…", "Preparing…") : t("โหลด Excel", "Excel")}
+          </button>
+          <button type="button" onClick={() => void download("csv")} disabled={exporting || !rows?.length} className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50">CSV</button>
+        </div>
+        <div className="flex w-full items-center justify-between gap-3 text-xs text-slate-500">
           <span>{t("เสร็จ", "Done")} {done.length} · {t("มีปัญหา", "Problem")} {shown.filter((r) => r.status === "problem").length} · {t("เฉลี่ย", "Avg")} {fmtSec(avg)}</span>
           <label className="inline-flex cursor-pointer items-center gap-1"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> {t("ของฉัน", "Mine")}</label>
         </div>
       </div>
       {error ? <ErrorState title={t("โหลดไม่ได้", "Couldn't load")} hint={error} onRetry={() => void load()} />
         : !rows ? <LoadingState label={t("กำลังโหลด…", "Loading…")} />
-        : shown.length === 0 ? <p className="py-4 text-center text-sm text-slate-400">{t("ยังไม่มีออเดอร์ที่แพ็ควันนี้", "No orders packed today yet")}</p>
+        : shown.length === 0 ? <p className="py-4 text-center text-sm text-slate-400">{isToday ? t("ยังไม่มีออเดอร์ที่แพ็ควันนี้", "No orders packed today yet") : t("ไม่มีออเดอร์ที่แพ็ควันนั้น", "No orders were packed that day")}</p>
         : (
           <ul className="max-h-[45vh] divide-y divide-slate-100 overflow-auto">
             {shown.map((s) => (
