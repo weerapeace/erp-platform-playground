@@ -24,6 +24,7 @@ import { attachSpot, checklistStatus, followAttached, freeSpot, itemFromCatalog,
 import { LightSettings, ModelExtras, ModelLibrary, SignSettings, SurfacePanel } from "./item-extras";
 import { ShelfGoodsModal } from "./goods-modal";
 import { ModelSlot } from "./model-upload";
+import { ReferencePanel } from "./reference-panel";
 import { PromptPanel } from "./prompt-panel";
 import { Plan2D } from "./plan-2d";
 import { Plan3D, plan3dSnapshot } from "./plan-3d";
@@ -296,10 +297,12 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
       <SurfacePanel surfaces={data.surfaces} openWalls={data.openWalls} readOnly={readOnly}
         onChange={(surfaces: Surfaces | undefined) => commit((d) => { const { surfaces: _s, ...rest } = d; void _s; return surfaces ? { ...rest, surfaces } : rest; })} /></div>;
   const libSection = (
+    <>
+    {!readOnly && <ReferencePanel data={data} apply={items=>{commit(d=>({...d,items:[...d.items,...items]})); setView("3d"); setSel(items[0].id); if(phone) setMtab("detail");}} />}
     <details className="mb-2 rounded-lg border border-indigo-100 bg-indigo-50/40 px-2 py-1.5" open={libOpen} onToggle={(e) => setLibOpen((e.target as HTMLDetailsElement).open)}>
       <summary className="cursor-pointer select-none text-sm font-medium text-indigo-800"><Icon value="i:cube" /> โมเดลที่อัปเอง (ของทีม)</summary>
       {libOpen && <div className="pt-1.5"><ModelLibrary readOnly={readOnly} onAdd={addLibItem} /></div>}
-    </details>
+    </details></>
   );
 
   const bottomTabs = (
