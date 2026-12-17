@@ -91,10 +91,12 @@ export type GiftCounts = Partial<Counts>;
 /** การ์ดตัวเลขหลัก = ค้างทั้งหมด + สถานะ 5 ขั้น (สเปก 6 ธ.ค. 1.2) — ที่เหลืออยู่ใต้ "ดูทั้งหมด" */
 const MAIN_STATS: GiftInboxTab[] = ["open", ...INS_STAGES];
 
-export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
+export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSignal }: {
   tab: GiftInboxTab; onTab: (t: GiftInboxTab) => void; kind: GiftInboxKind; onKind: (k: GiftInboxKind) => void;
   /** เปิดคำสั่งใบนี้ทันที (ลิงก์เก่า ?s=orders&open=) */
   openIns?: string | null; onCounts?: (c: GiftCounts) => void;
+  /** เพิ่มทีละ 1 หลังกด "ดึงออเดอร์ตอนนี้" → โหลดรายการใหม่ (ไม่ล้างตัวกรอง) + บอกงานพิเศษที่เข้ามาใหม่ */
+  pullSignal?: number;
 }) {
   const [counts, setCounts] = useState<GiftCounts>({});
   const [statsOpen, setStatsOpen] = useState(false);
@@ -189,7 +191,7 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
           ? <button type="button" onClick={() => onTab("open")} className="inline-flex items-center gap-1 text-[12px] text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"><Icon value="i:arrow-back-up" /> {t("กลับรายการงานพิเศษ", "Back to special jobs")}</button>
           : <button type="button" onClick={() => onTab("hidden")} title={t("ออเดอร์ที่กด “ไม่ใช่งานพิเศษ” ไว้ — เช็กว่ากดผิดไหม กดกลับเป็นงานพิเศษได้", "Orders marked “not special” — check for mistakes; you can mark them special again")} className="inline-flex items-center gap-1 text-[12px] text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline"><Icon value="i:eye-off" /> {t("ที่กดไม่ใช่งานพิเศษ", "Marked not special")}{num("hidden") != null ? ` (${num("hidden")})` : ""}</button>}
       </div>
-      <NotesList tab={tab} kind={kind} days={days} range={range} dateField={dateField} searchAddon={dateAddon} onLocalCounts={setLocal} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
+      <NotesList pullSignal={pullSignal} tab={tab} kind={kind} days={days} range={range} dateField={dateField} searchAddon={dateAddon} onLocalCounts={setLocal} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
     </>
   );
 }
@@ -499,7 +501,8 @@ function GroupPill({ group }: { group: NoteRowGroup }) {
   return <span className={`mt-0.5 inline-block whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium ${g.cls}`} title={t("อยู่ในกลุ่มนี้", "In this group")}>{t(g.th, g.en)}</span>;
 }
 
-function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCounts, openIns, onCounts }: {
+function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCounts, openIns, onCounts, pullSignal = 0 }: {
+  pullSignal?: number;
   tab: GiftInboxTab; kind: GiftInboxKind; days: number; openIns?: string | null; onCounts: (c: Partial<Counts>) => void;
   /** ช่วงวันที่ + กรองตามวันไหน (เจ้าของเลือก 2026-12-17) · null = ไม่กรองในเครื่อง */
   range: { from: string; to: string } | null; dateField: NoteDateField;
@@ -553,13 +556,34 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
     setErr(null);
     try {
       const j = await gcJson<{ rows: NoteRow[]; counts: Counts; suggest?: { id: string; code: string | null; name: string | null }[] }>(`/api/order-gift-cards?view=notes&full=1&days=${days}`);
-      if (seq !== loadSeq.current) return;
+      if (seq !== loadSeq.current) return null;
       setAllRows(j.rows); setAllSuggest(j.suggest ?? []); onCountsRef.current(j.counts);
-    } catch (e) { if (seq === loadSeq.current) setErr((e as Error).message); }
+      return j.rows;
+    } catch (e) { if (seq === loadSeq.current) setErr((e as Error).message); return null; }
   }, [days]);
   // เปลี่ยนช่วงวัน = ข้อมูลคนละชุด → ล้างแล้วโหลดใหม่ · เปลี่ยนการ์ด/แท็บ = คัดในเครื่อง ไม่ต้องโหลด
   useEffect(() => { setAllRows(null); void load(); }, [load]);
   useEffect(() => { setResetKey((k) => k + 1); }, [tab, kind, days, range, dateField]);
+  // หลังกด "ดึงออเดอร์ตอนนี้" (ข้อเสนอ 5 · 2026-12-17): โหลดใหม่โดยไม่ล้างหน้า → แถวที่เพิ่งเข้ามา = ไฮไลต์เหลือง 30 วิ + บอกจำนวน
+  const [fresh, setFresh] = useState<Set<string>>(() => new Set());
+  const allRowsRef = useRef(allRows); allRowsRef.current = allRows;
+  const freshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seenSignal = useRef(pullSignal);
+  useEffect(() => {
+    if (pullSignal === seenSignal.current) return; // เปิดหน้าใหม่/โหลดใหม่ = ไม่นับ · นับเฉพาะตอนเพิ่งกดดึง
+    seenSignal.current = pullSignal;
+    const before = new Set((allRowsRef.current ?? []).map((r) => r.id));
+    void load().then((list) => {
+      if (!list) return;
+      const neu = list.filter((r) => !before.has(r.id) && !r.not_special);
+      if (neu.length) toast.success(t(`เข้ามาเป็นงานพิเศษใหม่ ${neu.length} งาน (แถวสีเหลือง)`, `${neu.length} new special job(s) (yellow rows)`));
+      else toast.info(t("ไม่มีงานพิเศษใหม่", "No new special jobs"));
+      setFresh(new Set(neu.map((r) => r.id)));
+      if (freshTimer.current) clearTimeout(freshTimer.current);
+      freshTimer.current = setTimeout(() => setFresh(new Set()), 30_000);
+    });
+  }, [pullSignal, load, toast, t]);
+  useEffect(() => () => { if (freshTimer.current) clearTimeout(freshTimer.current); }, []);
 
   /** เปิดคำสั่งที่มีอยู่ (โหลดใบเต็ม) */
   const openExisting = useCallback(async (id: string) => {
@@ -853,7 +877,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         selectionResetKey={resetKey}
         onRowClick={(r) => openRow(r)}
         // แถวที่เปิดลิ้นชักอยู่ = ฟ้า + ขีดซ้าย · เลยกำหนดส่ง = พื้นแดงอ่อน (ข้อเสนอ 5)
-        rowStyle={(r) => (r.id === openFor && (insFor || insRow)) ? { backgroundColor: "#eff6ff", boxShadow: "inset 3px 0 0 0 #3b82f6" } : overdue(r) ? { backgroundColor: "#fff1f2" } : undefined}
+        rowStyle={(r) => (r.id === openFor && (insFor || insRow)) ? { backgroundColor: "#eff6ff", boxShadow: "inset 3px 0 0 0 #3b82f6" } : fresh.has(r.id) ? { backgroundColor: "#fef9c3", boxShadow: "inset 3px 0 0 0 #eab308" } : overdue(r) ? { backgroundColor: "#fff1f2" } : undefined}
         onVisibleRowsChange={onVisible}
         pageSize={50}
         exportFilename="special-instructions"

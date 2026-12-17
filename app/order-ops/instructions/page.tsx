@@ -36,6 +36,7 @@ import nextDynamic from "next/dynamic";
 // หน้าตั้งค่า (แม่แบบ/ตัวออกแบบการ์ด/ย้ายข้อมูล …) โหลดเฉพาะตอนเปิดแท็บตั้งค่า — หน้างานพิเศษไม่ต้องลากโค้ดก้อนนี้มาด้วย
 const InstructionSettings = nextDynamic(() => import("../instruction-settings").then((m) => m.InstructionSettings), { ssr: false, loading: () => <LoadingState /> });
 import { ChatCaptureReview } from "../chat-capture-review";
+import { usePullAll } from "@/app/master/platform-orders/use-pull-all";
 import { GIFT_INBOX_TABS, GiftInbox, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
 
 type Summary = { todo?: number; engrave?: number; waiting?: number; done_today?: number; trial?: number; trial_mode?: number };
@@ -102,6 +103,10 @@ function Body() {
   const [engraveOpen, setEngraveOpen] = useState(false);
   const canEditIns = usePermission("order_ops.edit");
   const canDeleteIns = usePermission("order_ops.delete");
+  // ปุ่ม "ดึงออเดอร์ตอนนี้" (เจ้าของเลือก 2026-12-17 ข้อ 1-3, 5) — ตัวดึงเดียวกับศูนย์ออเดอร์ · คนแก้คำสั่งพิเศษกดได้
+  const canPullPO = usePermission("platform_orders.manage");
+  const [pullSignal, setPullSignal] = useState(0);
+  const pull = usePullAll({ canManage: canEditIns || canPullPO, onDone: () => setPullSignal((n) => n + 1), label: { th: "ดึงออเดอร์ตอนนี้", en: "Pull orders now" } });
   const { options: hubOptions, reload: reloadOptions } = useOpsOptions();
   const refresh = () => setBump((b) => b + 1);
 
@@ -128,7 +133,9 @@ function Body() {
           {/* คำอธิบาย: จอคอมโชว์เต็ม (ตัดบรรทัดเอง) · มือถือย่อ 2 บรรทัด + "อ่านเพิ่ม" (ของกลาง ExpandableText · สเปก 7.2 เจ้าของเลือก 2026-12-05) */}
           <ExpandableText className="max-w-[46rem] text-sm text-slate-500">{t("ออเดอร์ที่ลูกค้าฝากข้อความ/ซื้อสินค้าสลัก/แจ้งทางแชท → กดแถวสร้างคำสั่งพิเศษ → พิมพ์การ์ด/ใบสลัก → รอของ · เด้งเตือนที่หน้าแพ็กของตอนสแกนออเดอร์", "Orders with a customer message / engraved product / chat request → tap a row to create a special order → print the card/engrave sheet → wait for stock · a reminder pops up on the packing page when the order is scanned")}</ExpandableText>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col items-end gap-1">
+        <div className="flex flex-wrap justify-end gap-2">
+          {section === "inbox" && pull.pullButton}
           {canEditIns && <button type="button" onClick={() => setCapture("new")} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-3 text-sm font-medium text-sky-700 hover:bg-sky-50" title={t("วางรูปแคปแชท (Ctrl+V) ให้ AI อ่านชื่อสลัก/การ์ด/ห่อ แล้วตรวจก่อนบันทึก · แอปปุ่มลัดบนเครื่องก็เปิดหน้านี้", "Paste a chat screenshot (Ctrl+V) — AI reads the engraving/card/wrapping, you check before saving · the desktop hotkey app opens this too")}><Icon value="i:camera" /> {t("จากรูปแชท", "From chat picture")}</button>}
           {canEditIns && <button type="button" onClick={() => setChatNew(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title={t("ลูกค้าแจ้งทางแชท ไม่ได้ลงหมายเหตุในออเดอร์", "Customer told us in chat, not in the order note")}><Icon value="i:plus" /> {t("คำสั่งพิเศษ", "Special order")}</button>}
           <Link href="/order-ops/customer-preview" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50" title={t("ลูกค้ายังไม่สั่ง อยากเห็นก่อน — ลองสลักชื่อ/ทำการ์ดให้ดู แล้วส่งรูปในแชต", "Customer hasn't ordered yet — try the engraving/card and send the picture in chat")}><Icon value="i:wand" /> {t("ทำตัวอย่างให้ลูกค้า", "Customer preview")}</Link>
@@ -136,6 +143,8 @@ function Body() {
             <Link href="/order-ops/gift-cards/edit?new=1" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"><Icon value="i:plus" /> {t("การ์ดใหม่ (ไม่ผูกออเดอร์)", "New card (no order)")}</Link>
           )}
           {section === "inbox" && canDeleteIns && <button type="button" onClick={() => setTrashOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:trash" /> {t("ถังขยะคำสั่ง", "Jobs trash")}</button>}
+        </div>
+        {section === "inbox" && pull.pullButton && pull.lastPulled}
         </div>
       </div>
       {chatNew && (
@@ -156,9 +165,10 @@ function Body() {
           </button>
         ))}
       </ScrollTabs>
+      {section === "inbox" && pull.progress}
       {section === "inbox" && <TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={refresh} />}
       {section === "inbox" ? (
-        <GiftInbox key={bump} tab={inboxTab} kind={inboxKind} openIns={legacyOrders ? sp.get("open") : null}
+        <GiftInbox key={bump} pullSignal={pullSignal} tab={inboxTab} kind={inboxKind} openIns={legacyOrders ? sp.get("open") : null}
           onTab={(t) => go("inbox", { tab: t === "open" ? "" : t, kind: inboxKind })}
           onKind={(k) => go("inbox", { tab: inboxTab === "open" ? "" : inboxTab, kind: k })}
           onCounts={(c) => setGift((x) => ({ ...x, ...c }))} />
