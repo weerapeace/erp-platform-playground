@@ -10,9 +10,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import { Icon } from "@/components/icon";
 import { footprint, itemBox, openingSpan, placeInRoom, wallGaps, type PlanData, type PlanItem } from "@/lib/shop-planner";
 
+import { sketch, makeWalls, type Tool } from "@/lib/shop-sketch";
+import { useT } from "@/components/i18n";
 type View = { x: number; y: number; w: number; h: number };
 
-export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragStart, onMove, onDragEnd, height }: {
+export function Plan2D({ tool="select", onBuild, data, selectedId, warnIds, readOnly, onSelect, onDragStart, onMove, onDragEnd, height }: {
+  tool?: Tool;
+  onBuild?: (items:PlanItem[])=>void;
   data: PlanData;
   selectedId: string | null;
   warnIds: Set<string>;
@@ -49,9 +53,25 @@ export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragSt
     return { x: p.x, y: p.y };
   };
 
+  const t=useT();
+  const drawing=useRef<{id:number;start:{x:number;y:number}}|null>(null);
+  const [preview,setPreview]=useState<ReturnType<typeof sketch>|null>(null);
+  const cancel=()=>{drawing.current=null;setPreview(null)};
+  useEffect(()=>{
+    cancel();
+    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape")cancel()};
+    window.addEventListener("keydown",escape);
+    return ()=>window.removeEventListener("keydown",escape);
+  },[tool,readOnly]);
   const drag = useRef<{ mode: "item"; id: string; dx: number; dy: number; moved: boolean } | { mode: "pan"; sx: number; sy: number; v: View; moved: boolean } | null>(null);
 
   const onDown = (e: RPE<SVGSVGElement>) => {
+    if (!readOnly && tool!=="select") {
+      if(!e.isPrimary || e.button!==0 || drawing.current)return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drawing.current={id:e.pointerId,start:toCm(e)};
+      return;
+    }
     const target = (e.target as Element).closest("[data-item]");
     const p = toCm(e);
     if (target && !readOnly) {
@@ -67,6 +87,10 @@ export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragSt
     svgRef.current?.setPointerCapture(e.pointerId);
   };
   const onMoveEv = (e: RPE<SVGSVGElement>) => {
+    if(drawing.current){
+      if(drawing.current.id===e.pointerId)setPreview(sketch(tool,drawing.current.start,toCm(e),room));
+      return;
+    }
     const d = drag.current;
     if (!d) return;
     if (d.mode === "item") {
@@ -82,7 +106,14 @@ export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragSt
       setView({ ...d.v, x: d.v.x - dx, y: d.v.y - dy });
     }
   };
-  const onUp = () => {
+  const onUp = (e:RPE<SVGSVGElement>) => {
+    if(drawing.current){
+      if(drawing.current.id!==e.pointerId)return;
+      const {parts}=sketch(tool,drawing.current.start,toCm(e),room);
+      cancel();
+      if(!readOnly && e.type==="pointerup")onBuild?.(makeWalls(parts,room.h));
+      return;
+    }
     const d = drag.current;
     drag.current = null;
     if (!d) return;
@@ -126,7 +157,7 @@ export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragSt
 
   return (
     <div className="relative w-full select-none" style={{ height }}>
-      <svg ref={svgRef} className="h-full w-full touch-none" viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMidYMid meet"
+      <svg ref={svgRef} style={{cursor:tool==="select"?undefined:"crosshair"}} onLostPointerCapture={cancel} className="h-full w-full touch-none" viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMidYMid meet"
         onPointerDown={onDown} onPointerMove={onMoveEv} onPointerUp={onUp} onPointerCancel={onUp} role="img" aria-label="ผังร้านมองจากด้านบน">
         <rect x={view.x} y={view.y} width={view.w} height={view.h} fill="#f1f5f9" />
         {!open.has("n") && <rect x={-wallT} y={-wallT} width={room.w + wallT * 2} height={wallT} fill="#475569" />}
@@ -161,6 +192,10 @@ export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragSt
         <text x={0} y={-wallT - fs * 0.6} fontSize={fs} fill="#475569">{room.w} ซม.</text>
         <text x={-wallT - fs * 0.6} y={0} fontSize={fs} fill="#475569" transform={`rotate(-90 ${-wallT - fs * 0.6} 0)`} textAnchor="end">{room.d} ซม.</text>
         <text x={room.w / 2} y={room.d + wallT + fs * 1.4} fontSize={fs} fill="#94a3b8" textAnchor="middle">หน้าร้าน (ผนังล่าง)</text>
+        {preview && <g pointerEvents="none">
+          {preview.parts.map((p,i)=><rect key={i} x={p.x} y={p.y} width={p.w} height={p.d} stroke="#4338ca" fill="#818cf8" fillOpacity={0.75} strokeWidth={1.5/pxPerCm}/>)}
+          <text x={room.w/2} y={room.d/2} textAnchor="middle" fontSize={18/pxPerCm} fontWeight="bold" stroke="white" strokeWidth={4/pxPerCm} paintOrder="stroke" fill="#4338ca">{preview.label} {t("ซม.","cm")}</text>
+        </g>}
       </svg>
       <div className="absolute bottom-2 right-2 flex gap-1">
         <button type="button" onClick={() => zoom(1 / 1.25)} className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white/95 text-slate-700 shadow-sm hover:bg-slate-50" aria-label="ซูมเข้า"><Icon value="i:zoom-in" /></button>

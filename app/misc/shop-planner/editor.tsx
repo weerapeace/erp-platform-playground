@@ -10,6 +10,10 @@
  *          ลาก/หมุนชิ้นในภาพ 3D · เอาผนังออก · เต็มจอ (ของกลาง FullscreenStage + BoardFullscreenButton)
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "@/components/i18n";
+import { MAX_ITEMS } from "@/lib/shop-planner";
+import type { Tool } from "@/lib/shop-sketch";
+import { StudioShelf, SelectedPreview } from "./studio-shelf";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
@@ -47,6 +51,8 @@ function useIsPhone() {
 }
 
 export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan: PlanFull; canEdit: boolean; onBack: () => void; onRenamed: () => void }) {
+  const t=useT();
+  const [tool,setTool]=useState<Tool>("select");
   const toast = useToast();
   const phone = useIsPhone();
   const [plan, setPlan] = useState(initial);
@@ -56,7 +62,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   const [past, setPast] = useState<PlanData[]>([]);
   const [future, setFuture] = useState<PlanData[]>([]);
   const [sel, setSel] = useState<string | null>(null);
-  const [view, setView] = useState<"2d" | "3d">("2d");
+  const [view, setView] = useState<"2d" | "3d">("3d");
   const [bottom, setBottom] = useState<BottomTab>("summary");
   const [mtab, setMtab] = useState<MobileTab>("catalog");
   const [saving, setSaving] = useState(false);
@@ -135,6 +141,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   })), [commit]);
   const addItem = useCallback((key: string) => {
     if (readOnly) return;
+    setTool("select");
     const it0 = itemFromCatalog(key, 0, 0, dataRef.current.room.h);
     const pos = freeSpot(dataRef.current, it0);
     const it = { ...it0, ...pos };
@@ -257,11 +264,28 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const modelUrls = useMemo(() => rawUrls, [urlsKey]);
 
-  const stageH: number | string = fsStage.on ? (phone ? "calc(100dvh - 260px)" : "calc(100dvh - 120px)") : phone ? 340 : 520;
+  const build=(items:PlanItem[])=>{
+    if(readOnly)return;
+    if(!items.length)return toast.error(t("ลากห้องอย่างน้อย 50 × 50 ซม. หรือผนัง 20 ซม.","Minimum room 50 × 50 cm or wall 20 cm"));
+    if(data.items.length+items.length>MAX_ITEMS)return toast.error(t("จำนวนชิ้นเกินกำหนด","Too many items"));
+    const fresh=items.filter(n=>!data.items.some(i=>i.cat===n.cat && i.x===n.x && i.y===n.y && i.w===n.w && i.d===n.d && !i.rot));
+    if(!fresh.length)return toast.error(t("มีผนังตรงนี้แล้ว","Walls already exist here"));
+    commit(d=>({...d,items:[...d.items,...fresh]}));
+    setSel(fresh[0].id);
+  };
+  const tools=!readOnly && <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+    {(["select","room","wall"] as const).map((mode,i)=><button type="button" key={mode} aria-pressed={tool===mode}
+      onClick={()=>{setTool(mode);if(mode!=="select"){setView("2d");setSel(null)}}}
+      className={"flex items-center gap-1 rounded-lg px-3 py-2 text-sm "+(tool===mode?"bg-indigo-600 text-white":"hover:bg-indigo-50")}>
+      <Icon value={["i:pointer","i:square","i:line"][i]}/>{[t("เลือก","Select"),t("สร้างห้อง","Room"),t("กำแพง","Wall")][i]}</button>)}
+    <span className="px-2 text-xs text-slate-500">{tool==="room"?t("ลากจากมุมหนึ่งไปอีกมุม","Drag between opposite corners"):tool==="wall"?t("ลากแนวนอนหรือแนวตั้ง · หนา 10 ซม.","Drag horizontally or vertically · 10 cm thick"):data.room.w+" × "+data.room.d+" cm"}</span>
+  </div>;
+  const shelf=!readOnly && <StudioShelf add={addItem}/>;
+  const stageH: number | string = fsStage.on ? (phone ? "calc(100dvh - 260px)" : "calc(100dvh - 120px)") : phone ? 340 : "clamp(420px,56vh,780px)";
   const stage = (
     <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
       {view === "2d"
-        ? <Plan2D data={data} selectedId={sel} warnIds={warnIds} readOnly={readOnly} onSelect={pick} onDragStart={onDragStart} onMove={onMove} onDragEnd={() => {}} height={stageH} />
+        ? <Plan2D tool={tool} onBuild={build} data={data} selectedId={sel} warnIds={warnIds} readOnly={readOnly} onSelect={pick} onDragStart={onDragStart} onMove={onMove} onDragEnd={() => {}} height={stageH} />
         : <Plan3D data={data} selectedId={sel} onSelect={pick} height={stageH} readOnly={readOnly} modelUrls={modelUrls}
             onDragStart={onDragStart} onMove={onMove} onElev={onElev} onRotate={(id, dir) => rotate(id, dir)} />}
       <div className="absolute right-2 top-2 z-10"><BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} /></div>
@@ -296,9 +320,10 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
         onOpenWalls={(openWalls: Wall[]) => commit((d) => { const { openWalls: _old, ...rest } = d; void _old; return openWalls.length ? { ...rest, openWalls } : rest; })} />
       <SurfacePanel surfaces={data.surfaces} openWalls={data.openWalls} readOnly={readOnly}
         onChange={(surfaces: Surfaces | undefined) => commit((d) => { const { surfaces: _s, ...rest } = d; void _s; return surfaces ? { ...rest, surfaces } : rest; })} /></div>;
-  const libSection = (
-    <>
-    {!readOnly && <ReferencePanel data={data} apply={items=>{commit(d=>({...d,items:[...d.items,...items]})); setView("3d"); setSel(items[0].id); if(phone) setMtab("detail");}} />}
+  const reference = <>
+    {!readOnly && <ReferencePanel data={data} apply={items=>{commit(d=>({...d,items:[...d.items,...items]})); setTool("select");setView("3d"); setSel(items[0].id); if(phone) setMtab("detail");}} />}
+    </>;
+  const libSection = (<>
     <details className="mb-2 rounded-lg border border-indigo-100 bg-indigo-50/40 px-2 py-1.5" open={libOpen} onToggle={(e) => setLibOpen((e.target as HTMLDetailsElement).open)}>
       <summary className="cursor-pointer select-none text-sm font-medium text-indigo-800"><Icon value="i:cube" /> โมเดลที่อัปเอง (ของทีม)</summary>
       {libOpen && <div className="pt-1.5"><ModelLibrary readOnly={readOnly} onAdd={addLibItem} /></div>}
@@ -392,12 +417,13 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => (dirty ? setLeaveAsk(true) : onBack())} className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm hover:bg-slate-50"><Icon value="i:arrow-left" /> ผังทั้งหมด</button>
         <div className="min-w-0 flex-1">
+          <div className="font-bold text-indigo-700">Space Studio</div>
           <div className="flex items-center gap-2 truncate text-base font-medium">{plan.name}{dirty && <span className="h-2 w-2 flex-none rounded-full bg-amber-500" title="ยังไม่บันทึก" />}</div>
           <div className="text-[11px] text-slate-500">{plan.branch ? `${plan.branch} · ` : ""}v{plan.version} · บันทึก {fmtWhen(plan.updated_at)} · {data.room.w}×{data.room.d} ซม. · {data.items.length} ชิ้น · ~{fmtBaht(summary.totalPrice)}</div>
         </div>
         <div className="flex rounded-lg border border-slate-200 bg-white p-0.5 text-sm">
           {(["2d", "3d"] as const).map((v) => (
-            <button key={v} type="button" onClick={() => setView(v)} className={`rounded-md px-3 py-1 ${view === v ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{v === "2d" ? "ผัง 2D" : "3D"}</button>
+            <button key={v} type="button" onClick={() => {setTool("select");setView(v)}} className={`rounded-md px-3 py-1 ${view === v ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{v === "2d" ? "ผัง 2D" : "3D"}</button>
           ))}
         </div>
         <div className="flex gap-1">
@@ -418,26 +444,26 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
 
       {phone ? (
         <>
-          {stage}
+          {tools}{stage}{shelf}
           <ScrollTabs activeKey={mtab} onChange={(k) => setMtab(k as MobileTab)} items={[
             { key: "catalog", label: "คลัง", icon: "sofa", hidden: readOnly },
             { key: "detail", label: selected ? "ชิ้นที่เลือก" : "ห้อง/ประตู", icon: "dimensions" },
             { key: "bottom", label: "รายการ", icon: "list", count: warnings.length ? `เตือน ${warnings.length}` : null },
           ]} />
           <div className="rounded-xl border border-slate-200 bg-white p-3">
-            {mtab === "catalog" && !readOnly && <CatalogPanel onAdd={addItem} extra={libSection} />}
+            {mtab === "catalog" && !readOnly && <>{reference}<CatalogPanel onAdd={addItem} extra={libSection} /></>}
             {mtab === "detail" && detail}
             {(mtab === "bottom" || (mtab === "catalog" && readOnly)) && bottomTabs}
           </div>
         </>
       ) : (
         <>
-          <div className="grid grid-cols-[240px_minmax(0,1fr)_300px] gap-3">
-            <div className={`${fsStage.on ? "max-h-[calc(100dvh-120px)]" : "max-h-[520px]"} overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>
-              {readOnly ? <div className="text-sm text-slate-400">ดูได้อย่างเดียว</div> : <CatalogPanel onAdd={addItem} extra={libSection} />}
+          <div className="grid grid-cols-[minmax(210px,20%)_minmax(0,1fr)_minmax(245px,21%)] gap-3 rounded-2xl bg-slate-100/80 p-2">
+            <div className={`${fsStage.on ? "max-h-[calc(100dvh-120px)]" : "max-h-[calc(56vh+200px)]"} overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>
+              {readOnly ? <div className="text-sm text-slate-400">ดูได้อย่างเดียว</div> : <>{reference}<CatalogPanel onAdd={addItem} extra={libSection} /></>}
             </div>
-            {stage}
-            <div className={`${fsStage.on ? "max-h-[calc(100dvh-120px)]" : "max-h-[520px]"} overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>{detail}</div>
+            <div className="min-w-0 space-y-2">{tools}{stage}{shelf}</div>
+            <div className={`${fsStage.on ? "max-h-[calc(100dvh-120px)]" : "max-h-[calc(56vh+200px)]"} overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>{selected && !selected.model && <SelectedPreview item={selected}/>}{detail}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-3">{bottomTabs}</div>
         </>

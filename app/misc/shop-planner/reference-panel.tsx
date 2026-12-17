@@ -42,11 +42,11 @@ export function ReferencePanel({data,apply}:{data:PlanData;apply:(items:PlanItem
     finally{setBusy(false)}
   }
   const button="rounded-lg bg-indigo-600 p-2 text-white disabled:opacity-50";
-  return <details className="mb-2 rounded-xl border border-indigo-200 bg-indigo-50 p-2 text-sm">
-    <summary className="cursor-pointer font-semibold text-indigo-900">{t("จัดผัง 3D จากรูป","Photo to 3D layout")}</summary>
+  return <details open className="mb-2 rounded-xl border border-indigo-200 bg-white p-3 text-sm shadow-sm">
+    <summary className="cursor-pointer font-semibold text-indigo-900">{t("รูปอ้างอิง · จัดผัง 3D","Photo to 3D layout")}</summary>
     <div className="mt-2 grid gap-2 text-xs">
       <span>{size} {t("ซม. · ใช้ขนาดห้องปัจจุบัน","cm · Current room")}</span>
-      <label className="cursor-pointer rounded-lg border border-dashed border-indigo-300 bg-white p-2 text-center"
+      <label className="cursor-pointer rounded-lg border border-dashed border-indigo-300 bg-indigo-50/50 px-1 py-5 text-center"
         onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();e.stopPropagation();const f=e.dataTransfer.files[0];if(f)void load(f)}}>
         {image&&<img src={image} alt={t("รูปอ้างอิง","Reference")} className="mb-1 max-h-44 w-full object-contain"/>}
         {t("วางรูปหรือแตะเลือกไฟล์","Drop or choose photo")}
