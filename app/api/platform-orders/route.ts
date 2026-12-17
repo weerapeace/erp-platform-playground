@@ -68,7 +68,7 @@ type ListParams = {
   /** วงกลมแพลตฟอร์มที่ปิดไว้ (การ์ดแบรนด์ 2026-11-22) — คู่ แบรนด์|* : แพลตฟอร์ม|phone */
   off?: OffPair[];
   /** แท็บแบบ Zort (2026-11-23): รอชำระ = ผู้ซื้อยังไม่จ่าย · ส่งด่วน = ยังไม่ส่ง + ขนส่งด่วน (Instant/Same day) */
-  unpaid?: boolean; urgent?: boolean;
+  unpaid?: boolean; urgent?: boolean; toship?: boolean;
   /** แบบ B (2026-12-17): รอชำระ = เก็บปลายทาง ยังไม่ส่ง · จัดส่งด่วน = ยังไม่ส่ง + (Instant หรือ กำหนดส่งภายในวันนี้/เลยแล้ว) */
   cod?: boolean; rush?: boolean;
   /** ช่วงวันสั่ง (เวลาไทย YYYY-MM-DD) */
@@ -115,6 +115,8 @@ function applyFilters(q: any, p: ListParams) {
   }
   if (p.status && isPlatformOrderStatus(p.status)) q = q.eq("status", p.status);
   if (p.unpaid) q = q.neq("status", "cancelled").in("platform_status", UNPAID_PS);
+  // รอโอน แบบ Zort (เจ้าของสั่ง 2026-12-17) = จ่ายแล้ว ยังไม่ส่ง (รวมเก็บปลายทาง · รวมจองขนส่งแล้วรอรับ) · ไม่นับใบส่งจากคลัง Shopee
+  if (p.toship) q = q.in("status", OPEN_STATUSES).or(`platform_status.is.null,platform_status.not.in.(${NOT_ACTIVE_PS})`).or(NOT_PLATFORM_WH_OR);
   if (p.riskyIds) q = q.in("id", p.riskyIds.length ? p.riskyIds : ["00000000-0000-0000-0000-000000000000"]);
   // ส่งด่วน = Instant เท่านั้น (เจ้าของสั่ง 2026-12-06 · ตรงกับ isUrgentCarrier + เตือนในสถานีแพ็ค)
   if (p.urgent) q = q.in("status", OPEN_STATUSES).ilike("carrier", "%instant%");
@@ -296,7 +298,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const p: ListParams = {
     platformId: (sp.get("platform_id") ?? "").trim(), brandId: (sp.get("brand_id") ?? "").trim(),
     view: (sp.get("view") ?? "todo").trim(), status: (sp.get("status") ?? "").trim(), q: (sp.get("q") ?? "").trim(),
-    due: (sp.get("due") ?? "").trim(), invoice: (sp.get("invoice") ?? "").trim(), active: sp.get("active") === "1", booked: sp.get("booked") === "1", unpaid: sp.get("unpaid") === "1", urgent: sp.get("urgent") === "1",
+    due: (sp.get("due") ?? "").trim(), invoice: (sp.get("invoice") ?? "").trim(), active: sp.get("active") === "1", booked: sp.get("booked") === "1", unpaid: sp.get("unpaid") === "1", toship: sp.get("toship") === "1", urgent: sp.get("urgent") === "1",
     cod: sp.get("cod") === "1", rush: sp.get("rush") === "1", from: (sp.get("from") ?? "").trim(), to: (sp.get("to") ?? "").trim(),
     off: parseOff(sp.get("off") ?? ""), label: ["none", "done"].includes(sp.get("label") ?? "") ? String(sp.get("label")) : "",
     arrange: ["need", "done"].includes(sp.get("arrange") ?? "") ? String(sp.get("arrange")) : "",
@@ -318,7 +320,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       .then((r: { count: number | null }) => r.count ?? 0);
   // การ์ด = ทั้งร้าน/ทั้งมุมมอง ไม่ขึ้นกับตัวกรองย่อย (สถานะ/คำค้น/กำหนดส่ง/ใบกำกับ)
   //   ช่วงวันสั่ง (from/to) ไม่ล้าง — ตัวเลขทุกแท็บนับในช่วงวันที่เลือก (แบบ Zort)
-  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, urgent: false, cod: false, rush: false, label: "", labelIds: undefined, arrange: "", riskyIds: undefined };
+  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, toship: false, urgent: false, cod: false, rush: false, label: "", labelIds: undefined, arrange: "", riskyIds: undefined };
 
   // เรียง: ออเดอร์ล่าสุดก่อน (เจ้าของขอ 2026-11-22) · การ์ด "เลยกำหนดส่ง/ต้องส่งวันนี้" หรือ ?sort=due = ใกล้กำหนดส่งก่อน
   const byDue = sp.get("sort") === "due" || p.due === "late" || p.due === "today";
@@ -328,7 +330,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     : listQ.order("ordered_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
   listQ = listQ.range((page - 1) * size, page * size - 1);
   const sumP = sp.get("sum") === "1" ? sumTotals(admin, p) : Promise.resolve(null);   // วิ่งพร้อมรายการ ไม่รอกัน
-  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, urgentN, arrangeNeed, toPrint, riskyN, codN, rushN] = await Promise.all([
+  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, toshipN, urgentN, arrangeNeed, toPrint, riskyN, codN, rushN] = await Promise.all([
     listQ,
     Promise.all(PLATFORM_ORDER_STATUSES.map((st) => count({ ...scope, status: st }))),
     count({ ...scope, view: "todo", active: true }),
@@ -340,6 +342,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     count({ ...scope, view: "todo", booked: true }),
     loadBrandCards(admin, { ...p, ...scope, brandId: "", platformId: "", off: [], view: "todo", active: true }).catch(() => []),
     count({ ...scope, view: "todo", unpaid: true }),
+    count({ ...scope, view: "todo", toship: true }),
     count({ ...scope, view: "todo", urgent: true }),
     count({ ...scope, view: "todo", arrange: "need" }),
     ownLabel ? labelFilterIds(admin, { ...p, ...scope, view: "todo", arrange: "done", label: "none" }).then((x) => x.length).catch(() => 0) : Promise.resolve(0),
@@ -375,7 +378,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   return NextResponse.json({
     orders: listRows.map((r) => ({ ...r, ...productSummary(media.get(r.id) ?? []), stock: stockOf(media.get(r.id) ?? []), docs: { pick: pk.has(r.id), pack: pc.has(r.id) || !!r.packed_at, label: lb.has(r.id) } })),
     total: list.count ?? 0, page, page_size: size, sum_total: sumRes && sumRes.n === (list.count ?? -1) ? sumRes.sum : null,
-    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint, risky: riskyN, cod: codN, rush: rushN },
+    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, toship: toshipN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint, risky: riskyN, cod: codN, rush: rushN },
     own_label: ownLabel, error: null,
   });
 }

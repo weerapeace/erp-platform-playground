@@ -74,17 +74,17 @@ function dayHeadLabel(key: string, t: (th: string, en: string) => string): strin
 
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
 type Brand = { id: string; name: string };
-type Summary = { cod?: number; rush?: number; risky?: number; unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
+type Summary = { toship?: number; cod?: number; rush?: number; risky?: number; unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
 // วงกลมแพลตฟอร์มที่ปิดไว้ — จำต่อเครื่อง/ผู้ใช้ (เจ้าของเลือก 2026-11-22 ข้อ 2) · เปิดในโหมดส่วนตัว/ล้างข้อมูลเว็บ = เริ่มใหม่ (เปิดทุกวง)
 const OFF_KEY = "platform-orders.off.v1";
 const readOff = (): string[] => { try { const v = JSON.parse(localStorage.getItem(OFF_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 40) : []; } catch { return []; } };
 const saveOff = (v: string[]) => { try { localStorage.setItem(OFF_KEY, JSON.stringify(v)); } catch { /* เก็บไม่ได้ก็ยังใช้ได้ (แค่ไม่จำ) */ } };
-type CardKey = "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "cod" | "rush" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
+type CardKey = "toship" | "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "cod" | "rush" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
 const PAGE_SIZE = 50;
 /** การ์ดที่เปิดตรงจากลิงก์ ?card= ได้ (แท็บของมุม "ต้องจัดส่ง") */
-const URL_CARDS = new Set<CardKey>(["all", "todo", "arrange", "toprint", "unpaid", "cod", "rush", "urgent", "late", "today", "booked", "invoice", "risky", "shipped", "cancelled"]);
+const URL_CARDS = new Set<CardKey>(["toship", "all", "todo", "arrange", "toprint", "unpaid", "cod", "rush", "urgent", "late", "today", "booked", "invoice", "risky", "shipped", "cancelled"]);
 /** แท็บหลัก 5 แท็บแบบ Zort (เจ้าของเลือกแบบ B 2026-12-17) — ที่เหลืออยู่ในปุ่ม "ตัวกรองเพิ่ม" */
-const MAIN_CARDS: CardKey[] = ["all", "unpaid", "cod", "shipped", "rush"];
+const MAIN_CARDS: CardKey[] = ["all", "toship", "cod", "shipped", "rush"];
 
 /** การ์ด → ตัวกรองที่ส่งให้ API */
 function cardParams(k: CardKey): Record<string, string> {
@@ -95,6 +95,7 @@ function cardParams(k: CardKey): Record<string, string> {
     case "late": return { due: "late" };
     case "today": return { due: "today" };
     case "unpaid": return { unpaid: "1" };
+    case "toship": return { toship: "1" };                       // รอโอน แบบ Zort = จ่ายแล้ว ยังไม่ส่ง (2026-12-17)
     case "cod": return { cod: "1" };                               // รอชำระ = เก็บปลายทาง ยังไม่ส่ง (2026-12-17)
     case "rush": return { rush: "1" };                             // จัดส่งด่วน = Instant + เลยกำหนด + ต้องส่งวันนี้
     case "urgent": return { urgent: "1" };
@@ -363,7 +364,8 @@ function PlatformOrdersInner() {
     ? [{ key: "all", label: t("ยอดขายจากเมล", "Email sales"), n: summary?.view_total.history }, { key: "cancelled", label: t("ยกเลิก", "Cancelled"), n: summary?.by_status.cancelled }]
     : [
       { key: "all", label: t("ทั้งหมด", "All"), n: summary?.view_total.todo },
-      { key: "unpaid", label: t("รอโอน", "Awaiting payment"), n: summary?.unpaid, tip: t("ลูกค้ายังไม่จ่ายเงิน", "Customer hasn’t paid yet") },
+      // รอโอน แบบ Zort (เจ้าของสั่ง 2026-12-17): จ่ายแล้ว ยังไม่ส่ง · "ลูกค้ายังไม่จ่าย" ย้ายไปตัวกรองเพิ่ม
+      { key: "toship", label: t("รอโอน", "To hand over"), n: summary?.toship, tip: t("จ่ายแล้ว ยังไม่ส่ง (รวมเก็บปลายทาง และจองขนส่งแล้วรอรับ) · ไม่นับใบส่งจากคลัง Shopee", "Paid, not shipped yet (incl. COD and courier booked) · excludes Shopee-warehouse orders") },
       { key: "cod", label: t("รอชำระ", "COD pending"), n: summary?.cod, tip: t("เก็บเงินปลายทาง ยังไม่ส่ง (ยังไม่ได้เงิน)", "Cash on delivery, not shipped yet (not collected)") },
       { key: "shipped", label: t("สำเร็จ", "Completed"), n: summary?.by_status.shipped },
       // ข้อ 3.2: ตัวแดงเมื่อมีงาน + ⓘ บอกว่ารวมอะไร
@@ -373,6 +375,7 @@ function PlatformOrdersInner() {
   const moreCards: StatFilterCard[] = useMemo(() => [
     { key: "", label: t("ไม่เลือก", "None"), value: summary?.view_total.todo ?? null },
     { key: "todo", label: t("ต้องจัดส่ง", "To ship"), value: summary?.todo ?? null, keep: true },
+    { key: "unpaid", label: t("ลูกค้ายังไม่จ่าย", "Awaiting payment"), value: summary?.unpaid ?? null, tone: "warning" },
     { key: "arrange", label: t("รอนัดส่ง", "Awaiting arrange"), value: summary?.arrange_need ?? null, tone: "info" },
     ...(ownLabel || card === "toprint" ? [{ key: "toprint", label: t("รอพิมพ์ใบปะหน้า", "Label to print"), value: summary?.to_print ?? null }] : []),
     { key: "urgent", label: t("Instant 2 ชม.", "Instant 2 hr"), value: summary?.urgent ?? null, tone: "danger", alert: true },
