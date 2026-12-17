@@ -38,6 +38,7 @@ const OnlineStockMatchView = dynamic(() => import("./match-view").then((m) => m.
 const OnlineStockSyncView = dynamic(() => import("./sync-view").then((m) => m.OnlineStockSyncView), { ssr: false, loading: tabLoading });
 const OnlineStockAdjustView = dynamic(() => import("./adjust-view").then((m) => m.OnlineStockAdjustView), { ssr: false, loading: tabLoading });
 const OnlineStockCompareView = dynamic(() => import("./compare-view").then((m) => m.OnlineStockCompareView), { ssr: false, loading: tabLoading });
+const OnlineStockPlatformWhView = dynamic(() => import("./platform-wh-view").then((m) => m.OnlineStockPlatformWhView), { ssr: false, loading: tabLoading });
 const OnlineStockDrawer = dynamic(() => import("./sku-drawer").then((m) => m.OnlineStockDrawer), { ssr: false });
 const StockAdjustModal = dynamic(() => import("./adjust-modal").then((m) => m.StockAdjustModal), { ssr: false });
 const StockTransferModal = dynamic(() => import("./adjust-modal").then((m) => m.StockTransferModal), { ssr: false });
@@ -45,15 +46,16 @@ const PrCreateModal = dynamic(() => import("@/components/pr-create-modal").then(
 
 export const PRINT_IDS_KEY = "online-stock-print-ids";
 // สต๊อกรวม (เจ้าของเลือก 2026-12-03 ข้อ 1-6): สต๊อก · ปรับ/นำเข้า · เทียบโปรแกรมเดิม · จับคู่ · ย้ายระบบ/ส่งยอดขึ้นร้าน
-type OnlineStockTab = "stock" | "adjust" | "compare" | "match" | "sync";
+type OnlineStockTab = "stock" | "platform" | "adjust" | "compare" | "match" | "sync";
 const tabs = (): { key: OnlineStockTab; label: string }[] => [
   { key: "stock", label: tr("สต๊อกรวม", "Stock") },
+  { key: "platform", label: tr("คลัง Shopee", "Shopee warehouse") },   // คลังแพลตฟอร์ม (เจ้าของเลือก 2026-12-17 · platform-wh-view)
   { key: "adjust", label: tr("ปรับ / นำเข้า", "Adjust / import") },
   { key: "compare", label: tr("เทียบโปรแกรมเดิม", "Compare old app") },
   { key: "match", label: tr("จับคู่รหัสร้าน", "Match shop codes") },
   { key: "sync", label: tr("ย้ายระบบ / ส่งยอดขึ้นร้าน", "Migration / send to shops") },
 ];
-const TAB_KEYS: OnlineStockTab[] = ["stock", "adjust", "compare", "match", "sync"];
+const TAB_KEYS: OnlineStockTab[] = ["stock", "platform", "adjust", "compare", "match", "sync"];
 
 type ApiResult = {
   rows: OnlineStockRow[]; unmatched: Partial<Record<StockShop, number>>; variants: Partial<Record<StockShop, number>>;
@@ -285,7 +287,7 @@ export function OnlineStockView() {
       </div>
 
       <div className="flex gap-1 border-b border-slate-200">
-        {tabs().map((tb) => (
+        {tabs().filter((tb) => tb.key !== "platform" || can("stock.view")).map((tb) => (
           <button key={tb.key} type="button" onClick={() => setTab(tb.key)}
             className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === tb.key ? "border-blue-600 font-medium text-blue-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
             {tb.label}{tb.key === "match" && data && unmatchedTotal > 0 ? <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-800">{n0(unmatchedTotal)}</span> : null}
@@ -293,7 +295,7 @@ export function OnlineStockView() {
         ))}
       </div>
 
-      {tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : tab === "sync" ? <OnlineStockSyncView onGoMatch={() => setTab("match")} />
+      {tab === "platform" ? <OnlineStockPlatformWhView onChanged={() => void load(true)} /> : tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : tab === "sync" ? <OnlineStockSyncView onGoMatch={() => setTab("match")} />
         : tab === "adjust" ? <OnlineStockAdjustView onChanged={() => void load(true)} /> : tab === "compare" ? <OnlineStockCompareView onChanged={() => void load(true)} /> : (<>
       <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-5 sm:overflow-visible sm:px-0 lg:grid-cols-9">
         {STOCK_VIEWS.map((v) => {

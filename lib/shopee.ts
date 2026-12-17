@@ -344,7 +344,7 @@ export function shopeeItemToCatalogItem(base: Obj, models: { tiers: ShopeeSlimTi
 /** ช่วงเวลาที่ get_order_list รับได้ต่อครั้ง (15 วัน) */
 export const SHOPEE_ORDER_WINDOW_SEC = 15 * 86_400;
 /** ช่องเสริมที่ขอจาก get_order_detail — ไม่ขอ recipient_address (ไม่เก็บที่อยู่/เบอร์ผู้รับ) */
-export const SHOPEE_ORDER_FIELDS = "buyer_username,item_list,pay_time,package_list,shipping_carrier,payment_method,total_amount,cancel_by,cancel_reason,buyer_cancel_reason";
+export const SHOPEE_ORDER_FIELDS = "buyer_username,item_list,pay_time,package_list,shipping_carrier,payment_method,total_amount,cancel_by,cancel_reason,buyer_cancel_reason,fulfillment_flag";
 
 export type ShopeeOrderRef = { order_sn: string; order_status: string | null };
 export type ShopeeOrderPage = { orders: ShopeeOrderRef[]; more: boolean; nextCursor: string };
@@ -450,6 +450,8 @@ export function shopeeOrderToPlatformOrder(o: Obj, toInternal: (code: string | n
           status, update_time: num(o.update_time), pay_time: num(o.pay_time), ship_by_date: num(o.ship_by_date), days_to_ship: num(o.days_to_ship),
           cod, payment_method: str(o.payment_method), shipping_carrier: str(o.shipping_carrier),
           cancel_by: str(o.cancel_by), cancel_reason: str(o.cancel_reason), buyer_cancel_reason: str(o.buyer_cancel_reason),
+          // ใครเป็นคนส่ง: fulfilled_by_shopee = ส่งจากคลัง Shopee · fulfilled_by_local_seller = ร้านส่งเอง (เก็บตั้งแต่ 2026-12-17 · รอบ 2 ใช้ตัดคลัง Shopee · lib/platform-warehouse)
+          fulfillment_flag: str(o.fulfillment_flag),
           message_to_seller: str(o.message_to_seller),   // ข้อความลูกค้าถึงร้าน (ช่องปกติของ get_order_detail ไม่ต้องขอเพิ่ม) — โชว์ที่สถานีแพ็ค
           packages: pkgs.map((p) => ({ package_number: str(p.package_number), logistics_status: str(p.logistics_status) })).filter((p) => p.package_number),
         },

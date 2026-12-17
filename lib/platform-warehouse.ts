@@ -1,0 +1,136 @@
+/**
+ * คลังของแพลตฟอร์ม (Shopee ก่อน · Lazada/TikTok ใช้โครงเดียวกัน) — กติกา pure (มีเทสต์ lib/__tests__/platform-warehouse.test.ts)
+ *   เจ้าของเลือก 2026-12-17 รอบ 1: แท็บ "คลัง Shopee" ในหน้าสต็อกขายออนไลน์ · ใบส่งของไปฝากคลังแพลตฟอร์ม
+ *   ของที่ฝากคลังแพลตฟอร์มขายได้เฉพาะทางแพลตฟอร์มนั้น · แพลตฟอร์มเป็นคนแพ็คส่ง
+ *   ใบส่งของ: ร่าง → ส่งแล้ว (คลังต้นทาง → ระหว่างทาง) → รับแล้ว (ระหว่างทาง → คลังแพลตฟอร์ม · ส่วนที่ขาดตัดออก)
+ *   server: lib/platform-warehouse-server · API /api/online-stock/platform-wh · หน้าตา components/online-stock/platform-wh-view
+ *   คู่มือ docs/platform-warehouse.md
+ */
+import { tr } from "@/lib/lang";
+
+export type PlatformWhCode = "shopee" | "lazada" | "tiktok";
+export type PlatformWhDef = {
+  code: PlatformWhCode; label: string; label_en: string;
+  /** รหัสคลังของที่ฝากอยู่ / ระหว่างทาง (แถวใน erp_playground_warehouses) */
+  stock: string; transit: string;
+  /** เปิดใช้แล้ว (มีคลังในฐานข้อมูลแล้ว) — เพิ่มร้านใหม่ = สร้างคลัง 2 แถว + เปิดตรงนี้ */
+  enabled: boolean;
+  /** ค่าในออเดอร์ที่แปลว่า "แพลตฟอร์มส่งจากคลังของตัวเอง" (เก็บตั้งแต่รอบ 1 · รอบ 2 ใช้ตัดคลังอัตโนมัติ) */
+  fulfilledFlags: string[];
+};
+
+export const PLATFORM_WAREHOUSES: PlatformWhDef[] = [
+  { code: "shopee", label: "Shopee", label_en: "Shopee", stock: "WH-SHOPEE", transit: "WH-SHOPEE-TRANSIT", enabled: true, fulfilledFlags: ["fulfilled_by_shopee"] },
+  { code: "lazada", label: "Lazada", label_en: "Lazada", stock: "WH-LAZADA", transit: "WH-LAZADA-TRANSIT", enabled: false, fulfilledFlags: [] },
+  { code: "tiktok", label: "TikTok", label_en: "TikTok", stock: "WH-TIKTOK", transit: "WH-TIKTOK-TRANSIT", enabled: false, fulfilledFlags: [] },
+];
+export const enabledPlatformWarehouses = () => PLATFORM_WAREHOUSES.filter((p) => p.enabled);
+export const platformWhOf = (code: string | null | undefined): PlatformWhDef | null =>
+  PLATFORM_WAREHOUSES.find((p) => p.code === code && p.enabled) ?? null;
+
+/** คลังที่ส่งของออกไปฝากได้ (ของเราเอง) */
+export const SHIP_FROM_WAREHOUSES = [
+  { code: "WH-ONLINE", label: "คลังออนไลน์", label_en: "Online warehouse" },
+  { code: "WH-FG", label: "คลังสินค้าสำเร็จ", label_en: "Finished goods warehouse" },
+] as const;
+export const isShipFrom = (code: unknown): code is string => SHIP_FROM_WAREHOUSES.some((w) => w.code === code);
+
+export type ShipmentStatus = "draft" | "shipped" | "received" | "cancelled";
+export const SHIPMENT_STATUSES: ShipmentStatus[] = ["draft", "shipped", "received", "cancelled"];
+export const shipmentStatusLabel = (s: ShipmentStatus): string => ({
+  draft: tr("กำลังเตรียม", "Preparing"),
+  shipped: tr("ระหว่างทาง", "In transit"),
+  received: tr("รับแล้ว", "Received"),
+  cancelled: tr("ยกเลิก", "Cancelled"),
+})[s];
+/** โทนสีกลาง (lib/tone): ร่าง = ทั่วไป · ระหว่างทาง = ข้อมูล · รับแล้ว = เรียบร้อย · ยกเลิก = ด่วน */
+export const SHIPMENT_STATUS_TONE: Record<ShipmentStatus, "neutral" | "info" | "success" | "danger"> = { draft: "neutral", shipped: "info", received: "success", cancelled: "danger" };
+
+export type ShipmentAction = "edit" | "ship" | "receive" | "unreceive" | "cancel" | "delete" | "restore";
+/** ทำอะไรได้บ้างในสถานะนี้ (ลบ = ลงถังขยะ เฉพาะร่าง/ยกเลิก) */
+export function allowedActions(status: ShipmentStatus, deleted: boolean): ShipmentAction[] {
+  if (deleted) return ["restore"];
+  switch (status) {
+    case "draft": return ["edit", "ship", "cancel", "delete"];
+    case "shipped": return ["edit", "receive", "cancel"];
+    case "received": return ["edit", "unreceive"];
+    case "cancelled": return ["delete"];
+  }
+}
+export const canDo = (status: ShipmentStatus, deleted: boolean, a: ShipmentAction) => allowedActions(status, deleted).includes(a);
+/** ร่าง = แก้รายการได้ทั้งหมด · หลังส่งแล้ว = แก้ได้แค่เลขอ้างอิง/หมายเหตุ (ยอดสต็อกเดินไปแล้ว) */
+export const linesEditable = (status: ShipmentStatus) => status === "draft";
+
+export type ShipLineInput = { sku_id: string; qty: number; note?: string | null };
+/** ตรวจรายการก่อนบันทึก: ต้องมี SKU · จำนวนเต็ม > 0 · SKU ซ้ำรวมเป็นบรรทัดเดียว */
+export function cleanShipLines(raw: unknown): { lines: ShipLineInput[]; error: string | null } {
+  if (!Array.isArray(raw)) return { lines: [], error: tr("ยังไม่มีรายการ", "No items yet") };
+  const m = new Map<string, ShipLineInput>();
+  for (const r of raw.slice(0, 2000)) {
+    const o = (r ?? {}) as Record<string, unknown>;
+    const sku = typeof o.sku_id === "string" ? o.sku_id.trim() : "";
+    const qty = Number(o.qty);
+    if (!sku) continue;
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isInteger(qty)) return { lines: [], error: tr("จำนวนต้องเป็นเลขเต็มมากกว่า 0", "Quantity must be a whole number above 0") };
+    const note = typeof o.note === "string" && o.note.trim() ? o.note.trim().slice(0, 300) : null;
+    const cur = m.get(sku);
+    if (cur) cur.qty += qty; else m.set(sku, { sku_id: sku, qty, note });
+  }
+  const lines = [...m.values()];
+  return { lines, error: lines.length ? null : tr("ยังไม่มีรายการ", "No items yet") };
+}
+
+export type ReceiveLine = { id: string; qty: number; received: number };
+/** ตรวจยอดที่แพลตฟอร์มรับ: 0..ที่ส่ง (รับเกินไม่ได้ — ถ้าเกินจริงให้ปรับยอดคลังแยก) · ไม่กรอก = รับครบ */
+export function resolveReceive(lines: { id: string; qty: number }[], input: Record<string, unknown> | null | undefined): { lines: ReceiveLine[]; error: string | null } {
+  const out: ReceiveLine[] = [];
+  for (const l of lines) {
+    const raw = input?.[l.id];
+    const v = raw === undefined || raw === null || raw === "" ? l.qty : Number(raw);
+    if (!Number.isFinite(v) || v < 0 || !Number.isInteger(v)) return { lines: [], error: tr("ยอดรับต้องเป็นเลขเต็ม 0 ขึ้นไป", "Received quantity must be a whole number, 0 or more") };
+    if (v > l.qty) return { lines: [], error: tr("ยอดรับเกินที่ส่งไม่ได้ — ถ้ามีของเกินจริงให้ปรับยอดคลังแยก", "Received can't exceed what was sent — adjust the warehouse separately for extra stock") };
+    out.push({ id: l.id, qty: l.qty, received: v });
+  }
+  return { lines: out, error: null };
+}
+/** สรุปผลรับ: รับ X จาก Y · ขาด Z */
+export function receiveSummary(lines: { qty: number; received_qty: number | null }[]) {
+  const sent = lines.reduce((s, l) => s + l.qty, 0);
+  const got = lines.reduce((s, l) => s + (l.received_qty ?? 0), 0);
+  return { sent, got, short: Math.max(0, sent - got) };
+}
+
+/** แถวในแท็บคลังแพลตฟอร์ม (ต่อ SKU) */
+export type PlatformWhRow = {
+  sku_id: string; code: string; name: string | null; color: string | null; image_key: string | null; brand_id: string | null;
+  /** คลังออนไลน์ของเรา */ online: number;
+  /** คลังแพลตฟอร์ม */ stock: number;
+  /** ระหว่างทาง */ transit: number;
+  /** ขายที่แพลตฟอร์มส่งเอง (ช่วง window_days · นับจากป้ายในออเดอร์ — เริ่มนับตั้งแต่รอบ 1) */ sold: number;
+};
+export type PlatformWhView = "all" | "low" | "transit" | "empty";
+export const platformWhViews = (): { key: PlatformWhView; label: string }[] => [
+  { key: "all", label: tr("ทั้งหมด", "All") },
+  { key: "low", label: tr("ใกล้หมด", "Running low") },
+  { key: "transit", label: tr("มีของระหว่างทาง", "In transit") },
+  { key: "empty", label: tr("หมดในคลัง", "Out in warehouse") },
+];
+/** พอขายกี่วัน (null = ยังไม่มียอดขายให้คิด) */
+export function coverDays(r: Pick<PlatformWhRow, "stock" | "sold">, windowDays: number): number | null {
+  const perDay = windowDays > 0 ? r.sold / windowDays : 0;
+  if (perDay <= 0) return null;
+  return Math.floor(r.stock / perDay);
+}
+export const PLATFORM_WH_LOW_DAYS = 14;
+export function inPlatformWhView(v: PlatformWhView, r: PlatformWhRow, windowDays: number): boolean {
+  if (v === "transit") return r.transit > 0;
+  if (v === "empty") return r.stock <= 0;
+  if (v === "low") { const c = coverDays(r, windowDays); return r.stock > 0 && c !== null && c < PLATFORM_WH_LOW_DAYS; }
+  return true;
+}
+
+/** ป้ายผู้ส่งจากออเดอร์ (ช่อง fulfillment_flag ของ Shopee) → แพลตฟอร์มส่งเองไหม */
+export function isPlatformFulfilled(platform: PlatformWhCode, flag: string | null | undefined): boolean {
+  const def = PLATFORM_WAREHOUSES.find((p) => p.code === platform);
+  return !!flag && !!def && def.fulfilledFlags.includes(flag.trim().toLowerCase());
+}

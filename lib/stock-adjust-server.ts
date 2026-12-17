@@ -85,6 +85,9 @@ async function post(admin: Admin, a: { type: "in" | "out" | "transfer"; sku_id: 
   return error?.message ?? null;
 }
 
+/** ลงสต๊อก 1 รายการผ่าน ledger กลาง (สร้างแถวยอด 0 ให้คลังต้นทางก่อน) — ใช้ร่วมกับใบส่งของไปคลังแพลตฟอร์ม (lib/platform-warehouse-server) · คืนข้อความผิดพลาด หรือ null */
+export const postStockMovement = post;
+
 async function loadBatches(admin: Admin): Promise<AdjustBatch[]> {
   const { data } = await admin.from("ui_config").select("value").eq("key", BATCHES_KEY).maybeSingle();
   const v = (data as { value?: unknown } | null)?.value;
