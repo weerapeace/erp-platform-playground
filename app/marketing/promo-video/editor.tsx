@@ -732,6 +732,9 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
     ? { key: "safe", ok: false, text: t(`โดนปุ่ม/แคปชัน ${safePf === "tiktok" ? "TikTok" : "Reels"} บัง: ${[...unsafeKeys].map((k) => labelOf[k]).join(" · ")}`, `Covered by ${safePf === "tiktok" ? "TikTok" : "Reels"} buttons: ${[...unsafeKeys].map((k) => labelOf[k]).join(" · ")}`), fix: fixUnsafe }
     : { key: "safe", ok: true, text: t("ไม่มีชิ้นไหนโดนปุ่มแอปบัง", "Nothing is covered by app buttons") });
   if (floats && opaqueAll.length) checks.push({ key: "png", ok: false, text: t(`รูป ${opaqueAll.length} ชิ้นยังมีพื้นหลัง (สินค้าจะไม่ลอยสวย)`, `${opaqueAll.length} photos still have a background`), detail: opaqueAll.map((i) => i.code).join(" · "), fix: () => cutAllOpaque(opaqueAll), fixLabel: t("ลบพื้นให้", "Remove") });
+  const emptyScenes = sceneData.map((sd, i) => ({ sd, i })).filter(({ sd, i }) => sd.item_ids?.length === 0 && scenes[i]?.engine !== "camp_open" && p.items.length > 0);
+  if (emptyScenes.length) checks.push({ key: "empty", ok: false, text: t(`ฉาก ${emptyScenes.map((x) => x.i + 1).join(", ")} ไม่มีสินค้า (จอว่าง)`, `Scene ${emptyScenes.map((x) => x.i + 1).join(", ")} has no products (blank)`),
+    fix: () => setScenes(sceneData.map((sd, i) => (emptyScenes.some((x) => x.i === i) ? { ...sd, item_ids: null } : sd))), fixLabel: t("ใส่สินค้าทุกชิ้น", "Add all products") });
   if (!p.texts.price && erp.list.length) checks.push({ key: "noprice", ok: false, text: t("ยังไม่ได้ใส่ราคาในคลิป", "No price in the clip yet"), fix: useErpPrice, fixLabel: t("ใช้ราคา ERP", "Use ERP price") });
   else if (pw.length) checks.push({ key: "price", ok: false, text: pw[0], detail: pw.slice(1).join(" · ") || undefined, fix: erp.list.length ? useErpPrice : undefined, fixLabel: t("ใช้ราคา ERP", "Use ERP price") });
   else if (erp.list.length) checks.push({ key: "price", ok: true, text: t("ราคาในคลิปตรงกับ ERP", "Clip price matches the ERP"), detail: t(`เช็กแล้ว ${p.items.filter((i) => live.prices[i.code]?.list_price).length}/${p.items.length} ชิ้น`, `checked ${p.items.filter((i) => live.prices[i.code]?.list_price).length}/${p.items.length}`) });
@@ -807,7 +810,9 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
       {templates.map((x) => {
         const on = x.key === curData?.template_key;
         return (
-          <button key={x.key} disabled={!canEdit} onClick={() => (x.engine === "campaign" ? makeCampaign() : patchScene(cur, { template_key: x.key, timing: undefined }))}
+          <button key={x.key} disabled={!canEdit} onClick={() => (x.engine === "campaign" ? makeCampaign() : patchScene(cur, { template_key: x.key, timing: undefined,
+            // ฉากเปิดแคมเปญไม่มีสินค้า (item_ids = []) → เปลี่ยนเป็นเทมเพลตที่ต้องมีสินค้า = กลับไปใช้สินค้าทุกชิ้น (ไม่งั้นฉากว่างเงียบ ๆ)
+            ...(curData?.item_ids?.length === 0 && x.engine !== "camp_open" ? { item_ids: null } : {}) }))}
             className={`shrink-0 overflow-hidden rounded-lg border text-left ${on ? "border-[var(--ui-accent)] ring-2 ring-[var(--ui-accent)]/30" : "border-[var(--ui-border-soft)] hover:border-[var(--ui-border-strong)]"}`}>
             {!mini && curScene && <PromoStage scenes={[{ ...curScene, engine: x.engine, timing: undefined, duration: undefined }]} aspect={p.aspect} width={96} quality={0.2} />}
             <div className={`truncate px-2 py-1 text-[12px] ${on ? "font-semibold text-[var(--ui-accent-strong)]" : "text-[var(--ui-text)]"}`}>{tplName(x)}</div>
