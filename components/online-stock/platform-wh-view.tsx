@@ -4,6 +4,7 @@
  *   การ์ดตัวเลข = ตัวกรอง (กดซ้ำ = ทั้งหมด) · ตารางกลาง DataTable ต่อ SKU (คลังเรา / คลังแพลตฟอร์ม / ระหว่างทาง / ขายที่แพลตฟอร์มส่ง / พอขาย)
  *   ติ๊กแล้ว "ส่งไปคลัง" = เปิดใบส่งของพร้อมสินค้า · รายการใบส่งของ (ตารางกลาง) กด = เปิดใบ · ถังขยะ = ใบที่ลบ กู้คืนได้
  *   โครงรองรับหลายร้าน (lib/platform-warehouse PLATFORM_WAREHOUSES) — ตอนนี้เปิด Shopee ร้านเดียว
+ *   รอบ 2: ส่วนตัดคลังอัตโนมัติ (platform-wh-auto-panel) · ติ๊กแล้ว "ตั้งยอดคลัง" = ป๊อปปรับสต๊อกกลาง (StockAdjustModal) ตั้งคลังแพลตฟอร์มไว้
  *   ข้อมูล /api/online-stock/platform-wh · สิทธิ์ดู stock.view · ทำรายการ stock.adjust · 2 ภาษา
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -21,6 +22,8 @@ import {
 } from "@/lib/platform-warehouse";
 import type { Shipment } from "@/lib/platform-warehouse-server";
 import { PlatformWhShipmentModal, StatusPill, type ShipmentSeed } from "./platform-wh-shipment-modal";
+import { PlatformWhAutoPanel } from "./platform-wh-auto-panel";
+import { StockAdjustModal, type AdjustRow } from "./adjust-modal";
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
 type Overview = { rows: PlatformWhRow[]; window_days: number; fulfilled_orders: number; flag_seen: boolean };
@@ -43,6 +46,7 @@ export function OnlineStockPlatformWhView({ onChanged }: { onChanged?: () => voi
   const [view, setView] = useState<PlatformWhView>("all");
   const [open, setOpen] = useState<{ id: string | null; seed?: ShipmentSeed[] } | null>(null);
   const [resetKey, setResetKey] = useState(0);
+  const [adjust, setAdjust] = useState<AdjustRow[] | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -80,8 +84,9 @@ export function OnlineStockPlatformWhView({ onChanged }: { onChanged?: () => voi
     { id: "sold", accessorKey: "sold", header: t(`${pname} ส่งให้ ${wd} วัน`, `${pname} shipped ${wd}d`), meta: { help: t("ชิ้นที่ขายในออเดอร์ที่แพลตฟอร์มแพ็คส่งเองจากคลังของมัน", "Pieces sold in orders the platform packed and shipped from its own warehouse") }, cell: ({ getValue }) => <span className="tabular-nums">{n0(Number(getValue()) || 0)}</span> },
     { id: "cover", accessorKey: "cover", header: t("พอขาย", "Days left"), meta: { help: t("ของในคลังแพลตฟอร์มพอขายอีกกี่วัน ตามยอดขายเฉลี่ย", "How many days the platform stock lasts at the average sales rate") }, cell: ({ getValue }) => { const v = getValue() as number | null; return v === null ? <span className="text-slate-300">–</span> : <span className={`tabular-nums ${v < PLATFORM_WH_LOW_DAYS ? "font-medium text-amber-700" : ""}`}>{t(`${n0(v)} วัน`, `${n0(v)} d`)}</span>; } },
   ], [t, pname, wd]);
-  const bulkActions: BulkAction<Row>[] = canEdit ? [{ label: t(`ส่งไปคลัง ${pname}`, `Send to ${pname}`), onClick: (rs) => setOpen({ id: null, seed: seedOf(rs) }) }] : [];
-  const rowActions: RowAction<Row>[] = canEdit ? [{ label: t(`ส่งไปคลัง ${pname}`, `Send to ${pname}`), icon: <Icon value="i:truck-delivery" />, onClick: (r) => setOpen({ id: null, seed: seedOf([r]) }) }] : [];
+  const adjustOf = (rs: Row[]): AdjustRow[] => rs.map((r) => ({ sku_id: r.sku_id, code: r.code, erp: r.online, fg: null }));
+  const bulkActions: BulkAction<Row>[] = canEdit ? [{ label: t(`ส่งไปคลัง ${pname}`, `Send to ${pname}`), onClick: (rs) => setOpen({ id: null, seed: seedOf(rs) }) }, { label: t(`ตั้งยอดคลัง ${pname}`, `Set ${pname} stock`), onClick: (rs) => setAdjust(adjustOf(rs)) }] : [];
+  const rowActions: RowAction<Row>[] = canEdit ? [{ label: t(`ส่งไปคลัง ${pname}`, `Send to ${pname}`), icon: <Icon value="i:truck-delivery" />, onClick: (r) => setOpen({ id: null, seed: seedOf([r]) }) }, { label: t(`ตั้งยอดคลัง ${pname}`, `Set ${pname} stock`), icon: <Icon value="i:adjustments-horizontal" />, onClick: (r) => setAdjust(adjustOf([r])) }] : [];
 
   const shipRows: ShipRow[] = useMemo(() => ((showTrash ? trash : data?.shipments) ?? []).map((s) => ({
     ...s, from_text: s.from_warehouse === "WH-FG" ? t("คลังสินค้าสำเร็จ", "Finished goods") : t("คลังออนไลน์", "Online warehouse"),
@@ -121,8 +126,9 @@ export function OnlineStockPlatformWhView({ onChanged }: { onChanged?: () => voi
         {card("low", t(`ใกล้หมด (< ${PLATFORM_WH_LOW_DAYS} วัน)`, `Running low (< ${PLATFORM_WH_LOW_DAYS} d)`), totals.low, totals.low ? "text-amber-700" : "")}
         {card("empty", t("หมดในคลัง", "Out in warehouse"), totals.empty, totals.empty ? "text-rose-600" : "")}
       </div>
+      {def && <PlatformWhAutoPanel platform={platform} pname={pname} canEdit={canEdit} onChanged={changed} />}
       {data && !data.overview.flag_seen && (
-        <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800">{t(`ระบบเริ่มจดว่าออเดอร์ไหน ${pname} เป็นคนส่ง ตั้งแต่ 17 ธ.ค. 2569 — ยอด "${pname} ส่งให้" และ "พอขาย" จะเริ่มขึ้นเมื่อมีออเดอร์ใหม่เข้ามา · ตอนนี้ยังไม่ตัดคลัง ${pname} อัตโนมัติ (รอบถัดไป)`, `The system started recording which orders ${pname} ships on 17 Dec 2026 — "${pname} shipped" and "Days left" fill in as new orders arrive · the ${pname} warehouse isn't deducted automatically yet (next round)`)}</p>
+        <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800">{t(`ระบบเริ่มจดว่าออเดอร์ไหน ${pname} เป็นคนส่ง ตั้งแต่ 17 ธ.ค. 2569 — ยอด "${pname} ส่งให้" และ "พอขาย" จะเริ่มขึ้นเมื่อมีออเดอร์ใหม่เข้ามา`, `The system started recording which orders ${pname} ships on 17 Dec 2026 — "${pname} shipped" and "Days left" fill in as new orders arrive`)}</p>
       )}
 
       <div className="flex flex-wrap gap-1.5">
@@ -148,6 +154,7 @@ export function OnlineStockPlatformWhView({ onChanged }: { onChanged?: () => voi
         />
       </div>
 
+      {adjust && <StockAdjustModal rows={adjust} defaultWarehouse={def?.stock} defaultMode="set" defaultReason="opening" defaultNote={t(`ยอดตั้งต้นคลัง ${pname}`, `${pname} opening stock`)} source={`platform-wh:${platform}`} onClose={() => setAdjust(null)} onDone={() => { setAdjust(null); changed(); }} />}
       {open && <PlatformWhShipmentModal platform={platform} id={open.id} seed={open.seed} canEdit={canEdit} onClose={() => setOpen(null)} onChanged={changed} />}
     </div>
   );

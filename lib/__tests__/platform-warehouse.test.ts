@@ -79,3 +79,27 @@ describe("ป้ายผู้ส่งในออเดอร์", () => {
     expect(platformWhOf("lazada")).toBeNull();
   });
 });
+
+import { saleIntent, saleMoves, PLATFORM_WAREHOUSES as PW } from "@/lib/platform-warehouse";
+describe("รอบ 2: ตัดคลังตามออเดอร์ที่แพลตฟอร์มส่งเอง", () => {
+  const sp = PW[0];
+  const from = "2026-12-17T08:00:00Z";
+  const o = (st: string, flag = "fulfilled_by_shopee", at = "2026-12-17T09:00:00Z") => ({ platform_status: st, flag, ordered_at: at });
+  it("ปิดอยู่ = ไม่แตะเลย แม้ยกเลิก", () => { expect(saleIntent(sp, o("READY_TO_SHIP"), null)).toBe("keep"); expect(saleIntent(sp, o("CANCELLED"), null)).toBe("keep"); });
+  it("ตัดเมื่อ Shopee ส่งเอง + หลังวันเริ่ม + จ่ายแล้ว", () => {
+    expect(saleIntent(sp, o("READY_TO_SHIP"), from)).toBe("deduct");
+    expect(saleIntent(sp, o("COMPLETED"), from)).toBe("deduct");
+    expect(saleIntent(sp, o("UNPAID"), from)).toBe("keep");
+    expect(saleIntent(sp, o("READY_TO_SHIP", "fulfilled_by_local_seller"), from)).toBe("keep");
+    expect(saleIntent(sp, o("READY_TO_SHIP", "fulfilled_by_shopee", "2026-12-17T07:59:00Z"), from)).toBe("keep");
+    expect(saleIntent(sp, o("CANCELLED"), from)).toBe("zero");
+  });
+  it("ยอดต่าง: ตัดเพิ่ม / คืน / ไม่ซ้ำ", () => {
+    const want = new Map([["a", 2], ["b", 1]]);
+    expect(saleMoves("deduct", want, new Map())).toEqual([{ sku_id: "a", delta: 2 }, { sku_id: "b", delta: 1 }]);
+    expect(saleMoves("deduct", want, new Map([["a", 2], ["b", 1]]))).toEqual([]);
+    expect(saleMoves("deduct", want, new Map([["a", 4]]))).toEqual([{ sku_id: "a", delta: -2 }, { sku_id: "b", delta: 1 }]);
+    expect(saleMoves("zero", want, new Map([["a", 2]]))).toEqual([{ sku_id: "a", delta: -2 }]);
+    expect(saleMoves("keep", want, new Map())).toEqual([]);
+  });
+});

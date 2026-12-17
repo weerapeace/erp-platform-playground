@@ -15,7 +15,7 @@ import { ADJUST_MODES, ADJUST_MODE_LABEL, ADJUST_MODE_LABEL_EN, ADJUST_REASONS, 
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
 export type AdjustRow = { sku_id: string; code: string; erp: number | null; fg?: number | null };
-export const WAREHOUSE_OPTIONS = [{ code: "WH-ONLINE", label: "คลังออนไลน์", label_en: "Online warehouse" }, { code: "WH-FG", label: "คลังสินค้าสำเร็จ", label_en: "Finished goods warehouse" }];
+export const WAREHOUSE_OPTIONS = [{ code: "WH-ONLINE", label: "คลังออนไลน์", label_en: "Online warehouse" }, { code: "WH-FG", label: "คลังสินค้าสำเร็จ", label_en: "Finished goods warehouse" }, { code: "WH-SHOPEE", label: "คลัง Shopee (ฝากขาย)", label_en: "Shopee warehouse (consigned)" }];
 
 export async function postAdjust(body: Record<string, unknown>) {
   const r = await apiFetch("/api/online-stock/adjust", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -28,11 +28,11 @@ export async function postAdjust(body: Record<string, unknown>) {
  * ของกลาง: ใช้ได้จากหน้าอื่น (เช่น ตัวช่วยลงสินค้า › เพิ่มสต๊อก) — defaultMode/defaultReason/defaultNote ตั้งค่าเริ่ม · source = ป้ายในประวัติการปรับ
  *   ผลลง ledger กลาง · แจ้งผลมุมจอมีปุ่มย้อน · ประวัติดูที่หน้าสต๊อกรวม › ปรับ/นำเข้า
  */
-export function StockAdjustModal({ rows, onClose, onDone, defaultReason, defaultMode, defaultNote, source }: { rows: AdjustRow[]; onClose: () => void; onDone: () => void; defaultReason?: AdjustReason; defaultMode?: AdjustMode; defaultNote?: string; source?: string }) {
+export function StockAdjustModal({ rows, onClose, onDone, defaultReason, defaultMode, defaultNote, source, defaultWarehouse }: { rows: AdjustRow[]; onClose: () => void; onDone: () => void; defaultReason?: AdjustReason; defaultMode?: AdjustMode; defaultNote?: string; source?: string; /** คลังเริ่มต้น (ค่าเริ่ม WH-ONLINE) เช่น WH-SHOPEE จากแท็บคลัง Shopee */ defaultWarehouse?: string }) {
   const toast = useToast();
   const t = useT();
   const [mode, setMode] = useState<AdjustMode>(defaultMode ?? (rows.length > 1 ? "set" : "add"));
-  const [wh, setWh] = useState("WH-ONLINE");
+  const [wh, setWh] = useState(defaultWarehouse ?? "WH-ONLINE");
   const [reason, setReason] = useState<AdjustReason | "">(defaultReason ?? "");
   const [note, setNote] = useState(defaultNote ?? "");
   const [qty, setQty] = useState<Record<string, string>>({});
@@ -51,7 +51,7 @@ export function StockAdjustModal({ rows, onClose, onDone, defaultReason, default
   }, [rows, wh]);
 
   const lines = useMemo(() => rows.map((r) => {
-    const b = before[r.sku_id] ?? (wh === "WH-ONLINE" ? r.erp ?? 0 : r.fg ?? 0);
+    const b = before[r.sku_id] ?? (wh === "WH-ONLINE" ? r.erp ?? 0 : wh === "WH-FG" ? r.fg ?? 0 : 0);
     const raw = qty[r.sku_id] ?? "";
     const q = raw === "" ? NaN : Number(raw);
     const res = raw === "" ? null : adjustDelta(mode, q, b);

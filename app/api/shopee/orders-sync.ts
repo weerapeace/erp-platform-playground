@@ -7,6 +7,8 @@
 //   raw เดิม (raw.email) เก็บไว้ + เพิ่ม raw.shopee · ใบที่ตัดสต๊อกไปแล้ว (stock_deducted) ไม่เปลี่ยนที่มา/สถานะในระบบ แค่อัปเดตสถานะบนร้าน
 // ไม่เก็บที่อยู่/เบอร์ผู้รับ (PII ปิด) · ⚠️ อ่านอย่างเดียว ไม่แก้อะไรบนร้าน
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { platformWhOf } from "@/lib/platform-warehouse";
+import { syncPlatformWhSales } from "@/lib/platform-warehouse-server";
 import { shopeeToInternal } from "@/lib/platform-order-status";
 import { shopeeErrorText, shopeeGetOrderDetail, shopeeGetOrderList, shopeeGetTrackingNumber, shopeeIsRateLimit, shopeeOrderToPlatformOrder, SHOPEE_TRACKING_STATUSES, type ShopeeOrderMapped } from "@/lib/shopee";
 
@@ -112,6 +114,14 @@ export async function syncShopeeOrders(admin: SupabaseClient, args: {
         itemsCreated += Math.min(200, itemRows.length - i);
       }
       if (stopReason) break;
+
+      // คลัง Shopee รอบ 2: ใบที่ Shopee ส่งเอง → ตัด/คืนคลัง Shopee (ปิดอยู่ = ไม่ทำอะไร · ผิดพลาดไม่ทำให้การดึงล้ม)
+      const fbs = platformWhOf("shopee")?.fulfilledFlags ?? [];
+      const fbsIds = mapped.filter((m) => fbs.includes(String((m.head.raw.shopee as Record<string, unknown>)?.fulfillment_flag ?? ""))).map((m) => idOf.get(m.external_order_id)).filter((x): x is string => !!x);
+      if (fbsIds.length) {
+        try { const r = await syncPlatformWhSales(admin, "shopee", { orderIds: fbsIds }); if (r.errors.length) console.error("[shopee orders-sync] ตัดคลัง Shopee", r.errors.slice(0, 3)); }
+        catch (e) { console.error("[shopee orders-sync] ตัดคลัง Shopee", e); }
+      }
     }
 
     if (!page.more || !page.nextCursor || page.orders.length === 0) { done = true; break; }

@@ -27,12 +27,25 @@
 - ดึงออเดอร์ Shopee ขอช่อง `fulfillment_flag` เพิ่ม → เก็บที่ `platform_orders.raw.shopee.fulfillment_flag`
   - `fulfilled_by_shopee` = Shopee ส่งจากคลัง Shopee · `fulfilled_by_local_seller` = ร้านส่งเอง
 - ยอด "Shopee ส่งให้ 30 วัน" นับจากป้ายนี้ → ออเดอร์ก่อน 17 ธ.ค. 2569 ไม่มีป้าย (ไม่นับ)
-- **ยังไม่ตัดคลัง Shopee อัตโนมัติ** = รอบ 2 (รอดูว่าออเดอร์ใหม่มีป้ายมาจริง)
+- ตรวจแล้ว 17 ธ.ค.: ออเดอร์ 97 ใบแรกมีป้ายครบ (Shopee ส่งเอง 7 ใบ)
+
+## ตัดคลัง Shopee อัตโนมัติ (รอบ 2 · 2026-12-17)
+- เปิด/ปิดที่แถบ "ตัดคลัง Shopee อัตโนมัติ" ในแท็บ (สิทธิ์ stock.adjust) · เก็บที่ `erp_playground_warehouses.auto_deduct_from` (ว่าง = ปิด · ค่าเริ่ม)
+- ตัดเมื่อ: ป้าย = `fulfilled_by_shopee` + สั่งตั้งแต่วันเริ่มตัด + จ่ายเงินแล้ว (ไม่ใช่ UNPAID) → ลง ledger `out` จาก WH-SHOPEE · reference `platform_wh_sale` + id ออเดอร์
+- ยกเลิก (CANCELLED) → คืนเข้า WH-SHOPEE เท่าที่เคยตัด · คืนของ (TO_RETURN) ยังไม่คืนอัตโนมัติ (รอบ 3 เทียบยอดกับไฟล์ Shopee)
+- เรียกตอน: ทุกครั้งที่ดึงออเดอร์ Shopee (`app/api/shopee/orders-sync` · ผิดพลาดไม่ทำให้การดึงล้ม) + ตอนเปิด/เปลี่ยนวัน (กวาดย้อน) + ปุ่ม "ตรวจย้อนอีกรอบ"
+- คิดแบบ "ควรตัด − ตัดไปแล้ว" ต่อใบต่อ SKU → เรียกซ้ำไม่ตัดซ้ำ · ถ้าสองรอบชนกันจนเกิน รอบถัดไปคืนส่วนเกิน
+- ปิด = หยุดตัดใบใหม่ ไม่ย้อนของเก่า · ย้ายวันเริ่มไปข้างหน้า = ใบที่ตัดแล้วไม่ย้อน
+- สินค้าที่รหัสร้านจับคู่ SKU ไม่ได้ → ตัดไม่ได้ · แถบโชว์รายการให้ไปแก้ แล้วกดตรวจย้อน
+- ยอดตั้งต้น: ติ๊กสินค้า → "ตั้งยอดคลัง Shopee" (ป๊อปปรับสต๊อกกลาง เลือกคลัง WH-SHOPEE ไว้) หรือนำเข้าไฟล์ที่แท็บ ปรับ/นำเข้า คอลัมน์คลัง = WH-SHOPEE
+- ไม่แตะ `platform_orders.stock_deducted` (= ตัดคลังออนไลน์จากปุ่มยืนยัน · ใบ Shopee กดยืนยันไม่ได้อยู่แล้ว → ไม่ตัดซ้ำ)
+- ส่วน "ร้านส่งเอง → ตัด WH-ONLINE" ยังไม่ทำ (BigSeller/Zort ยังเป็นคนคุมยอดร้าน)
 
 ## ไฟล์
 - กติกา pure `lib/platform-warehouse.ts` (เทสต์ `lib/__tests__/platform-warehouse.test.ts`) — รายชื่อร้าน `PLATFORM_WAREHOUSES` (Lazada/TikTok ปิดไว้)
 - server `lib/platform-warehouse-server.ts` · API `/api/online-stock/platform-wh` (ดู `stock.view` · ทำรายการ `stock.adjust`)
-- หน้าตา `components/online-stock/platform-wh-view.tsx` + `platform-wh-shipment-modal.tsx`
+- หน้าตา `components/online-stock/platform-wh-view.tsx` + `platform-wh-shipment-modal.tsx` + `platform-wh-auto-panel.tsx`
+- ฐานข้อมูลรอบ 2 `supabase/migrations/202702171600_platform_wh_auto_deduct.sql`
 - ใบแพ็ค `lib/platform-warehouse-print.ts` + `app/print/platform-wh-shipment` (ของกลาง ListPrintPanel)
 - ฐานข้อมูล `supabase/migrations/202702171500_platform_warehouse_shipments.sql`: คอลัมน์ `erp_playground_warehouses.platform_code/platform_role` · คลัง `WH-SHOPEE` + `WH-SHOPEE-TRANSIT` · ตาราง `platform_wh_shipments` + `platform_wh_shipment_lines` (RLS ปิดเบราว์เซอร์ · ผ่าน API เท่านั้น) · เลขเอกสาร `platform_wh_shipment` = `WHS-{YYYY}{MM}-{0000}`
 
@@ -43,4 +56,4 @@
 
 ## ข้อจำกัดที่รู้
 - คลัง Shopee มีคลังเดียวรวมทุกแบรนด์ (SKU แยกแบรนด์อยู่แล้ว) — ถ้าภายหลังต้องแยกต่อร้าน×แบรนด์ ต้องเพิ่มคลังต่อร้าน
-- ยังไม่มี: ตัดคลัง Shopee ตามออเดอร์ / คืนของเข้าคลัง Shopee (รอบ 2) · เทียบยอดกับไฟล์ Shopee + แนะนำจำนวนเติม (รอบ 3)
+- ยังไม่มี: คืนของ (TO_RETURN) เข้าคลัง Shopee · เทียบยอดกับไฟล์ Shopee + แนะนำจำนวนเติม (รอบ 3)

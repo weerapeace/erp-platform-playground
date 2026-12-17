@@ -8,7 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit, auditDiff, auditLinesDiff } from "@/lib/audit";
 import { postStockMovement } from "@/lib/stock-adjust-server";
 import {
-  canDo, cleanShipLines, linesEditable, platformWhOf, resolveReceive, isShipFrom,
+  canDo, cleanShipLines, linesEditable, platformWhOf, resolveReceive, isShipFrom, saleIntent, saleMoves, REF_PLATFORM_SALE,
   type PlatformWhDef, type PlatformWhRow, type ShipmentStatus, type ShipmentAction,
 } from "@/lib/platform-warehouse";
 
@@ -331,4 +331,136 @@ export async function trashShipment(admin: Admin, id: string, restore: boolean, 
   if (error) throw new Error(error.message);
   await audit(admin, actor, restore ? "restore" : "delete", sh, { changes: [{ field: "deleted_at", old: sh.deleted_at, new: restore ? null : now }] });
   return getShipment(admin, id);
+}
+
+// ───────── รอบ 2: ตัดคลังแพลตฟอร์มอัตโนมัติตามออเดอร์ที่แพลตฟอร์มส่งเอง (เจ้าของสั่ง 2026-12-17) ─────────
+//   เรียกจากตัวดึงออเดอร์ (app/api/shopee/orders-sync ทุกหน้าที่ดึง) + ตอนเปิด/เปลี่ยนวันเริ่มตัด (กวาดย้อน)
+//   คิดแบบ "ยอดที่ควรตัด − ที่ตัดไปแล้ว" ต่อใบต่อ SKU → เรียกซ้ำกี่ครั้งก็ไม่ตัดซ้ำ · ถ้าสองรอบชนกันจนตัดเกิน รอบถัดไปคืนส่วนเกินให้เอง
+//   ไม่แตะ platform_orders.stock_deducted (อันนั้น = ตัดคลังออนไลน์จากปุ่มยืนยัน · ใบ Shopee กดยืนยันไม่ได้อยู่แล้ว)
+export type PlatformWhAuto = { from: string | null; warehouse_id: string };
+export type SaleSyncResult = { enabled: boolean; checked: number; deducted: number; returned: number; unmatched: number; errors: string[] };
+
+async function autoConfig(admin: Admin, def: PlatformWhDef): Promise<PlatformWhAuto | null> {
+  const { data } = await admin.from("erp_playground_warehouses").select("id, auto_deduct_from").eq("code", def.stock).maybeSingle();
+  const r = data as { id: string; auto_deduct_from: string | null } | null;
+  return r ? { from: r.auto_deduct_from, warehouse_id: r.id } : null;
+}
+
+type SaleOrderRow = { id: string; order_no: string | null; external_order_id: string | null; platform_status: string | null; ordered_at: string | null; flag: string | null };
+const saleOrderSelect = (def: PlatformWhDef) => `id, order_no, external_order_id, platform_status, ordered_at, flag:raw->${def.code}->>fulfillment_flag`;
+
+/** ตัด/คืนคลังแพลตฟอร์มของออเดอร์ที่ระบุ (orderIds) หรือกวาดทุกใบตั้งแต่วันเริ่มตัด (sweep) */
+export async function syncPlatformWhSales(admin: Admin, platform: string, opts: { orderIds?: string[]; sweep?: boolean; actor?: Actor }): Promise<SaleSyncResult> {
+  const res: SaleSyncResult = { enabled: false, checked: 0, deducted: 0, returned: 0, unmatched: 0, errors: [] };
+  const def = platformWhOf(platform); if (!def) return res;
+  const cfg = await autoConfig(admin, def);
+  if (!cfg?.from) return res;
+  res.enabled = true;
+
+  const orders: SaleOrderRow[] = [];
+  if (opts.orderIds?.length) {
+    for (const c of chunks([...new Set(opts.orderIds)], 200)) {
+      const { data, error } = await admin.from("platform_orders").select(saleOrderSelect(def)).in("id", c);
+      if (error) { res.errors.push(error.message); return res; }
+      orders.push(...((data ?? []) as unknown as SaleOrderRow[]));
+    }
+  } else if (opts.sweep) {
+    for (let off = 0; ; off += 1000) {
+      const { data, error } = await admin.from("platform_orders").select(saleOrderSelect(def))
+        .in(`raw->${def.code}->>fulfillment_flag`, def.fulfilledFlags).gte("ordered_at", cfg.from).order("ordered_at").range(off, off + 999);
+      if (error) { res.errors.push(error.message); return res; }
+      orders.push(...((data ?? []) as unknown as SaleOrderRow[]));
+      if ((data ?? []).length < 1000) break;
+    }
+  }
+  if (!orders.length) return res;
+  const ids = orders.map((o) => o.id);
+
+  // รายการสินค้า (จับคู่ SKU แล้ว) + ที่เคยตัดไว้
+  const want = new Map<string, Map<string, number>>(); const unmatched = new Map<string, number>();
+  const posted = new Map<string, Map<string, number>>();
+  for (const c of chunks(ids, 200)) {
+    const [{ data: it, error: e1 }, { data: mv, error: e2 }] = await Promise.all([
+      admin.from("platform_order_items").select("order_id, matched_sku_id, qty").in("order_id", c),
+      admin.from("erp_playground_stock_movements").select("reference_id, product_id, movement_type, qty").eq("reference_type", REF_PLATFORM_SALE).in("reference_id", c),
+    ]);
+    if (e1 || e2) { res.errors.push((e1 ?? e2)!.message); return res; }
+    for (const r of (it ?? []) as { order_id: string; matched_sku_id: string | null; qty: number | string }[]) {
+      const q = Math.max(0, Math.round(Number(r.qty) || 0)); if (!q) continue;
+      if (!r.matched_sku_id) { unmatched.set(r.order_id, (unmatched.get(r.order_id) ?? 0) + q); continue; }
+      const m = want.get(r.order_id) ?? new Map<string, number>(); m.set(r.matched_sku_id, (m.get(r.matched_sku_id) ?? 0) + q); want.set(r.order_id, m);
+    }
+    for (const r of (mv ?? []) as { reference_id: string; product_id: string; movement_type: string; qty: number | string }[]) {
+      const s = r.movement_type === "out" ? 1 : r.movement_type === "in" ? -1 : 0;
+      const m = posted.get(r.reference_id) ?? new Map<string, number>(); m.set(r.product_id, (m.get(r.product_id) ?? 0) + s * (Number(r.qty) || 0)); posted.set(r.reference_id, m);
+    }
+  }
+
+  const changes: { field: string; old: number; new: number }[] = [];
+  const actorName = opts.actor?.name ?? `auto:${def.code}_orders`;
+  for (const o of orders) {
+    const intent = saleIntent(def, o, cfg.from);
+    if (intent === "keep") continue;
+    res.checked++;
+    if (intent === "deduct" && unmatched.get(o.id)) res.unmatched += unmatched.get(o.id)!;
+    const moves = saleMoves(intent, want.get(o.id) ?? new Map(), posted.get(o.id) ?? new Map());
+    const no = o.order_no || o.external_order_id || o.id.slice(0, 8);
+    for (const m of moves) {
+      const err = await postStockMovement(admin, {
+        type: m.delta > 0 ? "out" : "in", sku_id: m.sku_id, from: m.delta > 0 ? cfg.warehouse_id : null, to: m.delta > 0 ? null : cfg.warehouse_id, qty: Math.abs(m.delta),
+        ref: REF_PLATFORM_SALE, refId: o.id, label: (m.delta > 0 ? `ขาย ${def.label} #${no}` : `คืนคลัง ${def.label} (ยกเลิก) #${no}`).slice(0, 200),
+        note: o.platform_status, actor: actorName,
+      });
+      if (err) { res.errors.push(`${no}: ${err}`); continue; }
+      if (m.delta > 0) res.deducted += m.delta; else res.returned += -m.delta;
+      const before = posted.get(o.id)?.get(m.sku_id) ?? 0;
+      changes.push({ field: `${no}:${m.sku_id}`, old: before, new: before + m.delta });
+    }
+  }
+  if (changes.length || res.errors.length) {
+    await writeAudit(admin, {
+      action: "update", entityType: "platform_wh_sale", entityId: null, actorId: opts.actor?.id ?? null, actorName,
+      metadata: { platform: def.code, sweep: !!opts.sweep, checked: res.checked, deducted: res.deducted, returned: res.returned, unmatched: res.unmatched, errors: res.errors.slice(0, 10), changes: changes.slice(0, 50) },
+    });
+  }
+  return res;
+}
+
+/** เปิด/ปิด/เปลี่ยนวันเริ่มตัด → เปิดแล้วกวาดออเดอร์ตั้งแต่วันนั้นทันที */
+export async function setPlatformWhAuto(admin: Admin, platform: string, from: string | null, actor: Actor): Promise<{ auto: PlatformWhAuto; result: SaleSyncResult | null }> {
+  const def = platformWhOf(platform); if (!def) throw new PlatformWhError("ไม่รู้จักร้านนี้");
+  if (from !== null && Number.isNaN(new Date(from).getTime())) throw new PlatformWhError("วันเริ่มตัดไม่ถูกต้อง");
+  const iso = from === null ? null : new Date(from).toISOString();
+  if (iso && new Date(iso).getTime() > Date.now() + 366 * 86400_000) throw new PlatformWhError("วันเริ่มตัดไกลเกินไป");
+  const cfg = await autoConfig(admin, def); if (!cfg) throw new PlatformWhError(`ยังไม่มีคลัง ${def.label} ในระบบ`, 500);
+  const { error } = await admin.from("erp_playground_warehouses").update({ auto_deduct_from: iso }).eq("id", cfg.warehouse_id);
+  if (error) throw new Error(error.message);
+  await writeAudit(admin, { action: "setting_change", entityType: "erp_playground_warehouses", entityId: cfg.warehouse_id, actorId: actor.id, actorName: actor.name,
+    metadata: { what: "platform_wh_auto_deduct", platform: def.code, changes: auditDiff({ auto_deduct_from: cfg.from }, { auto_deduct_from: iso }) } });
+  const result = iso ? await syncPlatformWhSales(admin, def.code, { sweep: true, actor }) : null;
+  return { auto: { from: iso, warehouse_id: cfg.warehouse_id }, result };
+}
+
+export type SaleMoveRow = { id: string; created_at: string; type: "out" | "in"; qty: number; code: string; label: string | null; order_id: string };
+/** สถานะการตัดอัตโนมัติ + รายการตัด/คืนล่าสุด 200 รายการ + ออเดอร์ที่มีสินค้าจับคู่ SKU ไม่ได้ (ตัดไม่ได้) */
+export async function loadPlatformWhAuto(admin: Admin, platform: string): Promise<{ from: string | null; moves: SaleMoveRow[]; unmatched: { order_no: string; sku_code: string | null; qty: number }[] }> {
+  const def = platformWhOf(platform); if (!def) throw new PlatformWhError("ไม่รู้จักร้านนี้");
+  const cfg = await autoConfig(admin, def);
+  if (!cfg) return { from: null, moves: [], unmatched: [] };
+  const { data: mv } = await admin.from("erp_playground_stock_movements").select("id, created_at, movement_type, qty, product_sku, reference_label, reference_id")
+    .eq("reference_type", REF_PLATFORM_SALE).order("created_at", { ascending: false }).limit(200);
+  const moves = ((mv ?? []) as { id: string; created_at: string; movement_type: string; qty: number | string; product_sku: string | null; reference_label: string | null; reference_id: string }[])
+    .map((m) => ({ id: m.id, created_at: m.created_at, type: (m.movement_type === "in" ? "in" : "out") as "in" | "out", qty: Number(m.qty) || 0, code: m.product_sku ?? "", label: m.reference_label, order_id: m.reference_id }));
+  const unmatched: { order_no: string; sku_code: string | null; qty: number }[] = [];
+  if (cfg.from) {
+    const { data: os } = await admin.from("platform_orders").select("id, order_no, external_order_id, platform_status")
+      .in(`raw->${def.code}->>fulfillment_flag`, def.fulfilledFlags).gte("ordered_at", cfg.from).limit(1000);
+    const live = ((os ?? []) as { id: string; order_no: string | null; external_order_id: string | null; platform_status: string | null }[]).filter((o) => !["CANCELLED", "UNPAID"].includes(String(o.platform_status ?? "").toUpperCase()));
+    const noOf = new Map(live.map((o) => [o.id, o.order_no || o.external_order_id || o.id.slice(0, 8)]));
+    for (const c of chunks([...noOf.keys()], 200)) {
+      const { data: it } = await admin.from("platform_order_items").select("order_id, sku_code, qty").in("order_id", c).is("matched_sku_id", null);
+      for (const r of (it ?? []) as { order_id: string; sku_code: string | null; qty: number | string }[]) unmatched.push({ order_no: noOf.get(r.order_id)!, sku_code: r.sku_code, qty: Number(r.qty) || 0 });
+    }
+  }
+  return { from: cfg.from, moves, unmatched };
 }

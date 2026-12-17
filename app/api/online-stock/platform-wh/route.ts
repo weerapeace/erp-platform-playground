@@ -8,6 +8,10 @@
  *   POST { action: "ship" | "unreceive" | "delete" | "restore", id }
  *   POST { action: "receive", id, received?: { [lineId]: qty } }   (ไม่กรอก = รับครบ)
  *   POST { action: "cancel", id, reason? }
+ *   รอบ 2 — ตัดคลังอัตโนมัติตามออเดอร์ที่แพลตฟอร์มส่งเอง:
+ *   GET ?platform=shopee&auto=1              → { from, moves, unmatched }
+ *   POST { action: "auto_set", platform, from: ISO | null }   (null = ปิด · เปิด = กวาดออเดอร์ตั้งแต่วันนั้นทันที)
+ *   POST { action: "auto_sweep", platform }                    (ตรวจย้อนอีกรอบ)
  *   กติกา lib/platform-warehouse · server lib/platform-warehouse-server · ลง ledger กลาง
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -17,6 +21,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import {
   PlatformWhError, loadPlatformWhOverview, listShipments, getShipment, createShipment, updateShipment,
   shipShipment, receiveShipment, unreceiveShipment, cancelShipment, trashShipment,
+  loadPlatformWhAuto, setPlatformWhAuto, syncPlatformWhSales,
 } from "@/lib/platform-warehouse-server";
 
 export const dynamic = "force-dynamic";
@@ -41,6 +46,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ shipment: await getShipment(admin, id) });
     }
     const platform = sp.get("platform") ?? "shopee";
+    if (sp.get("auto") === "1") return NextResponse.json(await loadPlatformWhAuto(admin, platform));
     if (sp.get("trash") === "1") return NextResponse.json({ shipments: await listShipments(admin, platform, { trash: true }) });
     const [overview, shipments] = await Promise.all([loadPlatformWhOverview(admin, platform), listShipments(admin, platform)]);
     return NextResponse.json({ overview, shipments });
@@ -60,7 +66,8 @@ export async function POST(request: NextRequest) {
   const admin = supabaseAdmin();
   const action = String(body.action ?? "");
   const id = String(body.id ?? "");
-  if (action !== "create" && !UUID_RE.test(id)) return NextResponse.json({ error: "ไม่พบใบส่งของ" }, { status: 404 });
+  const noId = action === "create" || action === "auto_set" || action === "auto_sweep";
+  if (!noId && !UUID_RE.test(id)) return NextResponse.json({ error: "ไม่พบใบส่งของ" }, { status: 404 });
   try {
     switch (action) {
       case "create": return NextResponse.json({ shipment: await createShipment(admin, { platform: String(body.platform ?? "shopee"), from_warehouse: str(body.from_warehouse), lines: body.lines, ref_no: strOrNull(body.ref_no), note: strOrNull(body.note) }, actor) });
@@ -71,6 +78,12 @@ export async function POST(request: NextRequest) {
       case "cancel": return NextResponse.json(await cancelShipment(admin, id, str(body.reason)?.trim().slice(0, 300) || null, actor));
       case "delete": return NextResponse.json({ shipment: await trashShipment(admin, id, false, actor) });
       case "restore": return NextResponse.json({ shipment: await trashShipment(admin, id, true, actor) });
+      case "auto_set": {
+        const from = body.from === null ? null : str(body.from);
+        if (from === undefined) return NextResponse.json({ error: "วันเริ่มตัดไม่ถูกต้อง" }, { status: 400 });
+        return NextResponse.json(await setPlatformWhAuto(admin, String(body.platform ?? "shopee"), from, actor));
+      }
+      case "auto_sweep": return NextResponse.json({ result: await syncPlatformWhSales(admin, String(body.platform ?? "shopee"), { sweep: true, actor }) });
       default: return NextResponse.json({ error: "ไม่รู้จักคำสั่งนี้" }, { status: 400 });
     }
   } catch (e) { return fail(e, action); }

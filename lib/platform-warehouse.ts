@@ -134,3 +134,31 @@ export function isPlatformFulfilled(platform: PlatformWhCode, flag: string | nul
   const def = PLATFORM_WAREHOUSES.find((p) => p.code === platform);
   return !!flag && !!def && def.fulfilledFlags.includes(flag.trim().toLowerCase());
 }
+
+// ───────── รอบ 2: ตัดคลังแพลตฟอร์มตามออเดอร์ที่แพลตฟอร์มส่งเอง (เจ้าของสั่ง 2026-12-17 "เริ่มรอบ 2") ─────────
+/** อ้างอิงในประวัติสต๊อก — reference_id = platform_orders.id · ตัด = out จากคลังแพลตฟอร์ม · คืน (ยกเลิก) = in */
+export const REF_PLATFORM_SALE = "platform_wh_sale";
+export type SaleOrder = { platform_status: string | null; flag: string | null; ordered_at: string | null };
+/**
+ * ออเดอร์นี้ควรตัดคลังแพลตฟอร์มไหม → "deduct" ตัดตามรายการ · "zero" คืนให้หมด (ยกเลิก) · "keep" ไม่แตะ (คงที่เคยตัดไว้)
+ *   ปิดอยู่ (from ว่าง) = keep ทุกใบ (ปิดแล้วไม่ย้อนของเก่า) · ยกเลิก = zero (เฉพาะใบที่เคยตัด ใบอื่นไม่มีอะไรให้คืน)
+ *   ตัดเมื่อ: ป้าย = แพลตฟอร์มส่งเอง + สั่งตั้งแต่วันเริ่มตัด + จ่ายเงินแล้ว (ไม่ใช่ UNPAID) · ย้ายวันเริ่มตัดไปข้างหน้า = ไม่ย้อนใบที่ตัดไปแล้ว
+ */
+export function saleIntent(def: PlatformWhDef, o: SaleOrder, from: string | null): "deduct" | "zero" | "keep" {
+  if (!from) return "keep";
+  const st = String(o.platform_status ?? "").toUpperCase();
+  if (st === "CANCELLED") return "zero";
+  if (!o.flag || !def.fulfilledFlags.includes(o.flag)) return "keep";
+  if (!o.ordered_at || new Date(o.ordered_at).getTime() < new Date(from).getTime()) return "keep";
+  if (st === "UNPAID" || st === "") return "keep";
+  return "deduct";
+}
+/** ยอดที่ควรตัด vs ที่ตัดไปแล้ว (ต่อ SKU) → ต้องลงเพิ่ม: delta > 0 = ตัดเพิ่ม · < 0 = คืน */
+export function saleMoves(intent: "deduct" | "zero" | "keep", want: Map<string, number>, posted: Map<string, number>): { sku_id: string; delta: number }[] {
+  if (intent === "keep") return [];
+  const target = intent === "zero" ? new Map<string, number>() : want;
+  const ids = new Set([...target.keys(), ...posted.keys()]);
+  const out: { sku_id: string; delta: number }[] = [];
+  for (const id of ids) { const d = (target.get(id) ?? 0) - (posted.get(id) ?? 0); if (d) out.push({ sku_id: id, delta: d }); }
+  return out;
+}
