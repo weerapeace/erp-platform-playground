@@ -221,7 +221,8 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
   const apply = () => run(async () => {
     const j = await post({ action: "apply", count_id: session.id, confirm: TYPED_CONFIRM_WORD });
     setConfirmApply(false); setBlockers([]);
-    toast.success(`ปิดรอบแล้ว — ขยับสต๊อก ${j.adjusted} SKU`);
+    const bins = Number(j.bin_sync?.bins ?? 0);
+    toast.success(tx(`ปิดรอบแล้ว — ขยับสต๊อก ${j.adjusted} SKU${bins ? ` · อัปเดตตำแหน่ง ${bins} ช่อง` : ""}`, `Round closed — ${j.adjusted} SKUs adjusted${bins ? ` · ${bins} bins updated on the map` : ""}`));
     await reload(); onStatusChange?.();
   });
   const revert = () => run(async () => {
@@ -487,6 +488,12 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
                 const net = mv.reduce((s, x) => s + (x.moved ?? 0), 0);
                 return <p className="mt-2 text-[11px] text-slate-500">{tx(`${mv.length} SKU มีขาย/รับ/โอน ระหว่างนับ (รวม ${signed(net)}) — ระบบนับรวมให้แล้ว ไม่เด้งกลับ`, `${mv.length} SKUs moved during the count (net ${signed(net)}) — kept in stock, not undone`)}{mv.some((x) => x.clamped) ? tx(" · * ยอดติดลบ ตั้งเป็น 0", " · * would go negative, set to 0") : ""}</p>;
               })()}
+              {round.bin_sync && round.bin_sync.bins > 0 && (
+                <p className="mt-2 text-[11px] text-slate-500">
+                  <Icon name="map-pin" /> {tx(`อัปเดตตำแหน่งของในช่อง ${round.bin_sync.bins} ช่อง (เพิ่ม ${round.bin_sync.inserted} · แก้จำนวน ${round.bin_sync.updated} · เอาออก ${round.bin_sync.removed})`, `Updated ${round.bin_sync.bins} bins on the map (added ${round.bin_sync.inserted} · qty changed ${round.bin_sync.updated} · removed ${round.bin_sync.removed})`)}
+                  {round.bin_sync.reverted_at ? tx(" · คืนเป็นแบบเดิมแล้ว", " · restored") : ""}
+                </p>
+              )}
               {round.skipped.length > 0 && <p className="mt-2 text-[11px] text-slate-500">ข้าม {round.skipped.length} ช่อง: {round.skipped.map((s) => `${s.code} (${s.reason})`).join(" · ")}</p>}
             </>
           ) : <p className="mt-2 text-xs text-slate-500">รอบนี้ปรับก่อนมีหน้าสรุป — ดูประวัติการปรับได้ที่หน้าความเคลื่อนไหวสต๊อก</p>}
@@ -502,6 +509,7 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
           {ready.overUnchecked > 0 && <p className="text-amber-700">ต่างเกินเกณฑ์ยังไม่ได้นับซ้ำ {fmt(ready.overUnchecked)} รายการ</p>}
           {round.skipped.length > 0 && <p>ข้าม {round.skipped.length} ช่อง (ตามเหตุผลที่ใส่ไว้)</p>}
           <p className="text-xs text-slate-500">{tx("ของที่ขาย/รับ/โอน หลังนับสินค้านั้น ระบบนับรวมให้ (ปรับแค่ส่วนต่างที่นับได้ ไม่ทับยอด)", "Anything sold/received/moved after an item was counted is kept (only the counted difference is applied, stock isn't overwritten)")}</p>
+          <p className="text-xs text-slate-500">{tx("ของในช่องบนผังคลัง 3D อัปเดตตามที่นับ (ช่องที่นับในรอบนี้ · ของในกล่องไม่แตะ)", "Bin contents on the 3D map are updated to match the count (bins counted in this round · boxes untouched)")}</p>
           <p className="text-xs text-slate-500">ยอดสต๊อกจริงเปลี่ยนทันที · ย้อนได้ด้วย &quot;ปรับกลับทั้งรอบ&quot; (สร้างรายการปรับสวนทาง ประวัติยังอยู่ครบ)</p>
         </div>}
         requireTyped={preview.length > TYPED_CONFIRM_OVER ? TYPED_CONFIRM_WORD : undefined}
@@ -509,7 +517,7 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
 
       <ConfirmDialog open={confirmRevert} onClose={() => { if (!busy) setConfirmRevert(false); }} onConfirm={() => void revert()} loading={busy}
         title="ปรับกลับทั้งรอบ?"
-        message={`ระบบจะสร้างรายการปรับสวนทาง ${round.apply_summary?.length ?? 0} SKU ให้ยอดกลับไปเท่าก่อนปรับ — รับตัวอย่างคืน · โอนของเสียกลับจาก WH-SCRAP · ปรับยอดสวนทาง (การรับ/จ่ายของที่เกิดหลังปรับยังนับอยู่ครบ) · ทำได้ครั้งเดียวต่อรอบ`}
+        message={`ระบบจะสร้างรายการปรับสวนทาง ${round.apply_summary?.length ?? 0} SKU ให้ยอดกลับไปเท่าก่อนปรับ — รับตัวอย่างคืน · โอนของเสียกลับจาก WH-SCRAP · ปรับยอดสวนทาง (การรับ/จ่ายของที่เกิดหลังปรับยังนับอยู่ครบ)${round.bin_sync?.bins ? ` · คืนของในช่อง ${round.bin_sync.bins} ช่องเป็นแบบก่อนปิดรอบ` : ""} · ทำได้ครั้งเดียวต่อรอบ`}
         requireTyped={TYPED_CONFIRM_WORD} confirmText="ปรับกลับ" variant="danger" />
     </div>
   );

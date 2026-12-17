@@ -24,6 +24,8 @@ import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { loadWarehouseBins } from "@/lib/stock-count-round-server";
+import { buildBinSyncPlan } from "@/lib/stock-count-bins-server";
+import { binSyncOf, type BinSyncResult } from "@/lib/stock-count-bins";
 import { zoneFloorSplit } from "@/lib/floor-count";
 import {
   skuTotals, varianceOf, reviewOf, binProgress, nextBin, lastCountedBin, roundReadiness, applyPreview, staleInfo, cleanThresholds,
@@ -40,13 +42,15 @@ type CountRow = {
   paused_at: string | null; paused_by: string | null; last_location: string | null; variance_pct: number; variance_abs: number;
   skipped_locations: SkippedBin[] | null; apply_summary: unknown; applied_at: string | null; applied_by: string | null;
   reverted_at: string | null; reverted_by: string | null;
-  is_trial?: boolean | null;
+  is_trial?: boolean | null; bin_sync?: unknown;
 };
 export type RoundInfo = {
   id: string; count_no: string | null; status: string; created_at: string; actor: string | null;
   thresholds: Thresholds; paused_at: string | null; paused_by: string | null; last_location: string | null;
   skipped: SkippedBin[]; apply_summary: { product_id: string; sku: string; system: number; before: number; after: number; physical?: number; damaged?: number; sample?: number; adjusted?: boolean; moved?: number; applied?: number; clamped?: boolean }[] | null;
   applied_at: string | null; applied_by: string | null; reverted_at: string | null; reverted_by: string | null;
+  /** ปิดรอบแล้วอัปเดตของในช่อง (ผังคลัง 3D) กี่ช่อง — lib/stock-count-bins */
+  bin_sync: BinSyncResult | null;
 };
 export type RoundResume = {
   id: string; count_no: string | null; warehouse_name: string | null; created_at: string; stale_days: number; stale: boolean;
@@ -86,6 +90,7 @@ function roundInfo(c: CountRow): RoundInfo {
     paused_at: c.paused_at, paused_by: c.paused_by, last_location: c.last_location, skipped: skippedOf(c),
     apply_summary: Array.isArray(c.apply_summary) ? (c.apply_summary as RoundInfo["apply_summary"]) : null,
     applied_at: c.applied_at, applied_by: c.applied_by, reverted_at: c.reverted_at, reverted_by: c.reverted_by,
+    bin_sync: binSyncOf(c.bin_sync),
   };
 }
 
@@ -158,7 +163,8 @@ export async function POST(request: NextRequest) {
     if (body.confirm !== TYPED_CONFIRM_WORD) return bad(`พิมพ์ "${TYPED_CONFIRM_WORD}" เพื่อปรับกลับ`);
     const { data, error } = await admin.rpc("erp_stock_count_revert", { p_count_id: c.id, p_actor: actor });
     if (error) return bad(error.message);
-    await audit("count_revert", { count_no: c.count_no, reverted: data, changes: auditDiff({ reverted_at: null }, { reverted_at: new Date().toISOString() }) });
+    const bs = binSyncOf(c.bin_sync);
+    await audit("count_revert", { count_no: c.count_no, reverted: data, ...(bs ? { bins_restored: bs.bins } : {}), changes: auditDiff({ reverted_at: null }, { reverted_at: new Date().toISOString() }) });
     return NextResponse.json({ reverted: data, error: null });
   }
 
@@ -294,8 +300,22 @@ export async function POST(request: NextRequest) {
     if (!ready.ready) return NextResponse.json({ error: "ยังปรับยอดไม่ได้", blockers: ready.blockers }, { status: 400 });
     const preview = applyPreview(totals, live);
     if (preview.length > TYPED_CONFIRM_OVER && body.confirm !== TYPED_CONFIRM_WORD) return bad(`ปรับเกิน ${TYPED_CONFIRM_OVER} รายการ — พิมพ์ "${TYPED_CONFIRM_WORD}" ก่อน`);
-    const { data, error } = await admin.rpc("erp_stock_count_apply", { p_count_id: c.id, p_actor: actor });
+    // ตำแหน่งของในช่องตามผลนับ (ผังคลัง 3D · หน้าของอยู่ไหน) — ทำในทรานแซกชันเดียวกับปรับยอด · อ่านไม่ครบ = ยังไม่ปิดรอบ
+    let plan: Awaited<ReturnType<typeof buildBinSyncPlan>>;
+    try { plan = await buildBinSyncPlan(admin, c.id); }
+    catch { return NextResponse.json({ error: "อ่านรายการนับ/ผังคลังไม่ครบ ลองใหม่อีกครั้ง (ยังไม่ได้ปรับยอด)" }, { status: 503 }); }
+    const { data, error } = await admin.rpc("erp_stock_count_apply_bins", { p_count_id: c.id, p_actor: actor, p_bins: plan.bins.length ? plan.bins : null });
     if (error) return bad(error.message);
+    const after = await loadCount(admin, c.id);
+    const binSync = binSyncOf(after?.bin_sync);
+    if (binSync && binSync.bins > 0) {
+      await writeAudit(admin, {
+        action: "count_bin_sync", entityType: "erp_stock_counts", entityId: c.id, actorId: user?.id ?? null, actorName: actor,
+        metadata: { count_no: c.count_no, bins: binSync.bins, inserted: binSync.inserted, updated: binSync.updated, removed: binSync.removed,
+          unmapped_bins: plan.unmapped.slice(0, 50), boxed_skus: plan.boxed,
+          changes: auditDiff({ bins_updated: 0 }, { bins_updated: binSync.bins }) },
+      });
+    }
     await audit("count_apply", {
       count_no: c.count_no, adjusted: data, increase: preview.filter((x) => x.delta > 0).reduce((s, x) => s + x.delta, 0),
       decrease: preview.filter((x) => x.delta < 0).reduce((s, x) => s + x.delta, 0), skipped_bins: skippedOf(c).length,
@@ -303,7 +323,7 @@ export async function POST(request: NextRequest) {
       over_unchecked: ready.overUnchecked, ...(typeof body.floor_id === "string" && body.floor_id ? { floor_id: body.floor_id, floor_risk_bins: floorRisk.length } : {}),
       changes: auditDiff({ status: "counting" }, { status: "applied" }),
     });
-    return NextResponse.json({ adjusted: data, error: null });
+    return NextResponse.json({ adjusted: data, bin_sync: binSync, unmapped_bins: plan.unmapped.length, error: null });
   }
 
   return bad("ไม่รู้จัก action");
