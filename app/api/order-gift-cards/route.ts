@@ -4,7 +4,8 @@
  * GET  ?view=notes&tab=card|engrave|engrave_missing|other|all&q=&days=   ออเดอร์ที่ลูกค้าเขียนหมายเหตุ + ออเดอร์สินค้าสลักชื่อ (ทุกร้านในศูนย์ออเดอร์) + การ์ด + คำสั่งสลัก
  *      ?view=cards&q=&status=                           การ์ดทั้งหมด (รวมการ์ดไม่ผูกออเดอร์)
  *      ?view=fill&exclude=a,b                          การ์ดวันนี้ที่ยังไม่พิมพ์ (เติมช่องว่างตอนพิมพ์ A5 แผ่นละ 4 ใบ)
- *      ?view=templates                                  แม่แบบ (ในตัว + ที่ออกแบบเอง) · ?view=fonts ฟอนต์ที่อัปโหลด
+ *      ?view=lookup&q=<เลขออเดอร์>                      ค้นในหน้าไม่เจอ → มีออเดอร์นี้ในศูนย์ออเดอร์ไหม สั่งเมื่อไหร่ (บอกเหตุผล)
+ *      ?view=templates                             แม่แบบ (ในตัว + ที่ออกแบบเอง) · ?view=fonts ฟอนต์ที่อัปโหลด
  *      ?id=<การ์ด> · ?order=<platform_order_id>          ข้อมูลหน้าเขียนการ์ด · ?template=<id> แม่แบบ 1 ใบ · ?ids=a,b การ์ดหลายใบ (หน้าพิมพ์)
  * POST {action:"save_card"} สร้าง/แก้การ์ด · "printed"/"unprint" ติ๊กพิมพ์แล้ว · "written" ติ๊กเขียนมือแล้ว · "revert" ย้อนการบันทึกครั้งก่อน
  *      "kind" แก้การคัดแยก · "engrave_mode" ตั้งสินค้าสลักชื่อของรุ่น (order_ops.manage) · "template_save" / "template_copy" แม่แบบ · "ai" ให้ AI เสนอข้อความ 3 แบบ
@@ -194,6 +195,17 @@ export async function GET(request: Request): Promise<NextResponse> {
       history = (h ?? []) as Row[];
     }
     return NextResponse.json({ card, order, note, draft, siblings, templates, history, kind: note ? classifyNote(note) : null });
+  }
+
+  // 🔎 ค้นไม่เจอในรายการ → บอกเหตุผล (เจ้าของเลือก 2026-12-17 ข้อ 2): มีเลขออเดอร์นี้ในศูนย์ออเดอร์ไหม · สั่งเมื่อไหร่ (เกินช่วงวันหรือเปล่า)
+  //   อ่านอย่างเดียว · ไม่เจอ = found:false
+  if (view === "lookup") {
+    const qq = cleanQ(sp.get("q") ?? "");
+    if (qq.length < 5) return NextResponse.json({ found: false });
+    const { data } = await admin.from("platform_orders").select("id, order_no, ordered_at, status, source")
+      .or(`order_no.eq.${qq},external_order_id.eq.${qq}`).order("ordered_at", { ascending: false }).limit(1);
+    const o = ((data ?? []) as Row[])[0];
+    return NextResponse.json(o ? { found: true, id: String(o.id), order_no: str(o.order_no), ordered_at: str(o.ordered_at), status: str(o.status), email: o.source === "email" } : { found: false });
   }
 
   // รายการการ์ดทั้งหมด

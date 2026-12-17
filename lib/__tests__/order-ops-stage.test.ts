@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countStages, filterNoteRows, instructionMissing, orderClosedForOps, stageOf, stageText, INS_STAGES } from "../order-ops-stage";
+import { countStages, filterNoteRows, noteRowGroup, instructionMissing, orderClosedForOps, stageOf, stageText, INS_STAGES } from "../order-ops-stage";
 
 const box = (c: string) => (c.includes("การ์ด") ? "card" : c.includes("เปลี่ยน") ? "swap" : "none");
 
@@ -70,5 +70,18 @@ describe("filterNoteRows — คัดรายการงานพิเศษ
     expect(ids("open", "card")).toEqual(["a", "d"]);
     expect(ids("due_soon")).toEqual(["d"]);
     expect(ids("done_today")).toEqual(["f"]);
+  });
+});
+
+describe("noteRowGroup — ป้ายกลุ่มตอนค้นทุกกลุ่ม", () => {
+  const base = { work: "none", closed: false, status: "ready", ship_by_at: null, packed_at: null, note: null, special_wrap: [], kind: { card: false, engrave: true }, print: { state: "none" }, engrave: { needs_name: false }, instructions: [], stage: "waiting" as const, not_special: false };
+  it("ค้าง / เสร็จ / ไม่ใช่งานพิเศษ", () => {
+    expect(noteRowGroup(base)).toBe("open");
+    expect(noteRowGroup({ ...base, work: "done", stage: "done" })).toBe("done");
+    expect(noteRowGroup({ ...base, not_special: true })).toBe("hidden");
+  });
+  it("ร้านแพ็กแล้ว คำสั่งยังไม่ทำ (เคส 26121748SW25H1) = แพ็ก/ส่งแล้ว ยังไม่ปิดงาน · ยกเลิก = ปิดแล้ว", () => {
+    expect(noteRowGroup({ ...base, work: "todo", closed: true, status: "packed", stage: null, instructions: [{ status: "todo" }] })).toBe("packed_undone");
+    expect(noteRowGroup({ ...base, closed: true, status: "cancelled", stage: null })).toBe("closed");
   });
 });

@@ -33,7 +33,7 @@ import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
-import { INS_STAGE_INFO, INS_STAGES, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, noteDaysForRange, stageText, type InsStage, type NoteDateField } from "@/lib/order-ops-stage";
+import { INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, noteDaysForRange, noteRowGroup, stageText, type InsStage, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
 import { DateRangeInput } from "@/components/date-input/range";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
@@ -216,7 +216,10 @@ function packShip(r: NoteRow): { th: string; en: string; cls: string; title?: st
     const title = r.packed_at ? fmt(r.packed_at) : undefined;
     // ตัดที่แพ็ก (สวิตช์เปิด · r.closed) = ไม่นับค้างแล้ว → ป้ายเทา ไม่เตือนแดง
     if (packedUndone(r)) return r.closed
-      ? { th: "แพ็กแล้ว ยังไม่ปิดงาน", en: "Packed, not closed", cls: "bg-slate-100 text-slate-600", title: tr("ร้านแพ็กแล้ว ไม่นับในงานค้าง", "Packed by the shop, not counted as open") }
+      // มีคำสั่งแล้วแต่ยังไม่กดเสร็จ = อาจแพ็กไปโดยยังไม่ทำงานพิเศษ → ส้มเตือนให้เช็ก (เจ้าของเลือก 2026-12-17 ข้อ 1) · ยังไม่มีคำสั่ง = เทาเหมือนเดิม
+      ? r.work === "todo"
+        ? { th: "แพ็กแล้ว · คำสั่งยังไม่ทำ", en: "Packed · instruction not done", cls: "bg-amber-100 text-amber-800", title: tr("ร้านแพ็กแล้ว แต่คำสั่งพิเศษยังไม่กดเสร็จ — เช็กว่าทำงานพิเศษแล้วหรือยัง ถ้าทำแล้วกดเสร็จได้เลย", "Packed by the shop but the instruction isn't marked done — check the special work was done, then mark it done") }
+        : { th: "แพ็กแล้ว ยังไม่ปิดงาน", en: "Packed, not closed", cls: "bg-slate-100 text-slate-600", title: tr("ร้านแพ็กแล้ว ไม่นับในงานค้าง", "Packed by the shop, not counted as open") }
       : { th: "แพ็กแล้ว งานยังไม่เสร็จ", en: "Packed, work not done", cls: "bg-rose-100 text-rose-700", title };
     return { th: `แพ็กแล้ว${hm}`, en: `Packed${hm}`, cls: "bg-emerald-50 text-emerald-700", title };
   }
@@ -327,7 +330,7 @@ function ProgressCell({ r, onMissing, onEngrave }: { r: NoteRow; onMissing?: (fi
         ? <button key={m} type="button" onClick={(e) => { e.stopPropagation(); onMissing(m); }} title={t("เปิดคำสั่งตรงช่องนี้", "Open the instruction at this field")} className="text-left text-[11px] font-medium text-amber-800 underline decoration-amber-300 underline-offset-2 hover:text-amber-900">{t("ขาด", "Missing: ")}{m}</button>
         : <span key={m} className="text-[11px] text-amber-800">{t("ขาด", "Missing: ")}{m}</span>)}
       <EngraveCountPill r={r} onOpen={onEngrave} />
-      {(r.instructions.length > 1 || r.closed) && <span className="text-[10px] text-slate-400">{[r.instructions.length > 1 ? `${r.instructions.length} ${t("คำสั่ง", "instructions")}` : "", r.closed ? (r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : t("ส่งแล้ว", "Shipped")) : ""].filter(Boolean).join(" · ")}</span>}
+      {(r.instructions.length > 1 || r.closed) && <span className="text-[10px] text-slate-400">{[r.instructions.length > 1 ? `${r.instructions.length} ${t("คำสั่ง", "instructions")}` : "", r.closed ? (r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : r.status === "shipped" ? t("ส่งแล้ว", "Shipped") : t("ร้านแพ็กแล้ว", "Packed by shop")) : ""].filter(Boolean).join(" · ")}</span>}
       <PrintIcons r={r} />
     </div>
   );
@@ -357,14 +360,14 @@ function PrintIcons({ r }: { r: NoteRow }) {
 function WorkPill({ r }: { r: NoteRow }) {
   const w = WORK_PILL[r.work];
   const t = useT();
-  return <div className="flex flex-col items-start gap-0.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${w.cls}`}>{t(w.label, w.label_en)}</span>{r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} {t("คำสั่ง", "instructions")}</span>}{r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : t("ส่งแล้ว", "Shipped")}</span>}</div>;
+  return <div className="flex flex-col items-start gap-0.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${w.cls}`}>{t(w.label, w.label_en)}</span>{r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} {t("คำสั่ง", "instructions")}</span>}{r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : r.status === "shipped" ? t("ส่งแล้ว", "Shipped") : t("ร้านแพ็กแล้ว", "Packed by shop")}</span>}</div>;
 }
 /** ตารางกลางโหลดทีหลัง (ตัวตาราง+ตัวเรียง/กรอง ~49KB) — เริ่มโหลดพร้อมดึงข้อมูลตอนเปิดหน้า ระหว่างนั้นเห็น "กำลังโหลด" อยู่แล้ว
  *  ไม่ให้หน้าเกินเพดานขนาดโค้ด 700KB (perf-check 2026-12-14 วัดได้ 741KB) */
 const loadDataTable = () => import("@/components/data-table");
 const DataTable = nextDynamic(() => loadDataTable().then((m) => ({ default: m.DataTable })), { ssr: false, loading: () => <LoadingState /> }) as unknown as typeof import("@/components/data-table").DataTable;
 /** แถวของตารางกลาง = แถวเดิม + ข้อความล้วนของแต่ละช่อง (ใช้ค้น · กรอง · ส่งออก Excel — ตารางกลางส่งออกค่าตามชื่อคอลัมน์) */
-type GridRow = NoteRow & { _search: string; order_txt: string; work_txt: string; note_txt: string; stage_txt: string; print_txt: string; ship_txt: string };
+type GridRow = NoteRow & { _group?: NoteRowGroup | null; _search: string; order_txt: string; work_txt: string; note_txt: string; stage_txt: string; print_txt: string; ship_txt: string };
 type TFn = (th: string, en: string) => string;
 /** ช่องค้นของตาราง (ค่าคงที่ — ส่ง array ใหม่ทุกรอบ ตารางจะกรองใหม่ทุกครั้งที่หน้าวาดใหม่) */
 const GRID_SEARCH_KEYS: (keyof GridRow)[] = ["_search"];
@@ -398,15 +401,22 @@ function toGridRow(r: NoteRow, t: TFn): GridRow {
   };
 }
 /** ช่องร้าน / ออเดอร์ (เหมือนเดิม — เจ้าของบอกใช้ง่ายดี) */
-function OrderCell({ r }: { r: NoteRow }) {
+function OrderCell({ r, group }: { r: NoteRow; group?: NoteRowGroup | null }) {
   const t = useT();
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-1"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" />{r.brand_name && <span className="truncate text-[10px] text-slate-400" title={r.brand_name}>{r.brand_name}</span>}</div>
       <div className="mt-0.5 truncate font-mono text-[12px] text-slate-800" title={r.order_no ?? ""}>{r.order_no}</div>
       <div className="text-[11px] text-slate-400">{fmt(r.ordered_at)}{!orderRow(r) ? t(" · ไม่ผูกศูนย์ออเดอร์", " · not linked to an order") : ""}</div>
+      {group && <GroupPill group={group} />}
     </div>
   );
+}
+/** ป้ายบอกว่าแถวอยู่กลุ่มไหน — โชว์เฉพาะตอนค้นทุกกลุ่ม (เจ้าของเลือกแบบ B 2026-12-17) */
+function GroupPill({ group }: { group: NoteRowGroup }) {
+  const t = useT();
+  const g = NOTE_ROW_GROUP_LABEL[group];
+  return <span className={`mt-0.5 inline-block whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium ${g.cls}`} title={t("อยู่ในกลุ่มนี้", "In this group")}>{t(g.th, g.en)}</span>;
 }
 
 function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCounts, openIns, onCounts }: {
@@ -433,6 +443,13 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
   const rows = useMemo(() => (dated ? filterNoteRows(dated, tab, kind) : null), [dated, tab, kind]);
   const onLocalRef = useRef(onLocalCounts); onLocalRef.current = onLocalCounts;
   useEffect(() => { onLocalRef.current(dated ? countNoteRowsLocal(dated, tab) : null); }, [dated, tab]);
+  // ค้นทุกกลุ่ม (เจ้าของเลือกแบบ B 2026-12-17 — เคยงง ค้นเลขออเดอร์ที่ร้านแพ็กแล้วใน "ค้างทั้งหมด" ไม่เจอ)
+  //   พิมพ์ค้น = ค้นจากทุกแถวในช่วงวัน ไม่สนการ์ด/แท็บที่เลือก + ป้ายบอกกลุ่มในแถว · กด "ดูเฉพาะกลุ่มที่เลือก" = ค้นในกลุ่มเดิม
+  const [search, setSearch] = useState("");
+  const [searchOnlyTab, setSearchOnlyTab] = useState(false);
+  const q = search.trim().toLowerCase();
+  const searchAll = !!q && !searchOnlyTab;
+  useEffect(() => { if (!q) setSearchOnlyTab(false); }, [q]);
   const suggest = kind === "engrave" || tab === "engrave_missing" ? allSuggest : [];
   const [err, setErr] = useState<string | null>(null);
   /** เปลี่ยนค่า = ล้างแถวที่ติ๊กในตารางกลาง (selectionResetKey) */
@@ -493,7 +510,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
   // ลิ้นชัก: ใบก่อน/ถัดไปตามลำดับที่เห็นในตาราง (ข้ามการ์ดไม่ผูกออเดอร์ — เปิดหน้าแก้การ์ดแยก)
   //   ส่งให้ Drawer กลาง (ปุ่ม ▲ n/N ▼ + ลูกศร ↑↓ ในตัว)
   const navRows = visibleRef.current.filter((x) => !x.id.startsWith("card:"));
-  const openRowObj = openFor ? (rows ?? []).find((x) => x.id === openFor) ?? null : null;
+  const openRowObj = openFor ? (allRows ?? []).find((x) => x.id === openFor) ?? null : null;
   const closeIns = () => { setInsFor(null); setInsRow(null); setOpenFor(null); setFocusField(null); };
   /** กดป้าย "สลัก 2/4": เปิดชิ้นแรกที่ยังไม่มีชื่อ · ทุกใบมีชื่อแต่ยังไม่ครบจำนวนที่สั่ง = เปิดใบใหม่ (ติ๊กชิ้นที่เหลือให้เอง) */
   const openEngraveGap = (r: NoteRow) => {
@@ -632,11 +649,42 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
   //   ช่องในตารางอ่านฟังก์ชันล่าสุดจาก ref → คอลัมน์จำไว้ได้ ไม่สร้างใหม่ทุกรอบ
   const live = useRef({ actions, openRow, openEngraveGap, canEdit });
   live.current = { actions, openRow, openEngraveGap, canEdit };
-  const gridRows = useMemo<GridRow[] | null>(() => rows ? rows.map((r) => toGridRow(r, t)) : null, [rows, t]);
+  const gridRows = useMemo<GridRow[] | null>(() => {
+    const base = searchAll ? dated : rows;
+    return base ? base.map((r) => ({ ...toGridRow(r, t), _group: searchAll ? noteRowGroup(r) : null })) : null;
+  }, [rows, dated, searchAll, t]);
+  /** จำนวนที่เจอ (ตัวเทียบเดียวกับตารางกลาง: ตัวเล็ก + มีคำนี้อยู่) */
+  const hits = useMemo(() => (q && gridRows ? gridRows.filter((r) => r._search.toLowerCase().includes(q)).length : 0), [q, gridRows]);
+  // ค้นทุกกลุ่มแล้วยังไม่เจอ → ถามเซิร์ฟเวอร์ว่ามีเลขออเดอร์นี้ไหม จะได้บอกเหตุผล (เจ้าของเลือก 2026-12-17 ข้อ 2)
+  const [lookup, setLookup] = useState<{ q: string; found: boolean; id?: string; order_no?: string | null; ordered_at?: string | null; email?: boolean } | null>(null);
+  useEffect(() => {
+    const raw = search.trim();
+    if (!searchAll || hits > 0 || raw.length < 5) { setLookup(null); return; }
+    let alive = true;
+    const tm = setTimeout(() => {
+      gcJson<{ found: boolean; id?: string; order_no?: string | null; ordered_at?: string | null; email?: boolean }>(`/api/order-gift-cards?view=lookup&q=${encodeURIComponent(raw)}`)
+        .then((j) => { if (alive) setLookup({ q: raw, ...j }); })
+        .catch(() => { if (alive) setLookup(null); });
+    }, 500);
+    return () => { alive = false; clearTimeout(tm); };
+  }, [search, searchAll, hits]);
+  const lookupMsg = (() => {
+    if (!lookup || lookup.q !== search.trim()) return null;
+    if (!lookup.found) return { text: t(`ไม่มีเลขออเดอร์ "${lookup.q}" ในศูนย์ออเดอร์ — เช็กตัวสะกด หรือออเดอร์อาจยังไม่ดึงเข้าระบบ`, `No order "${lookup.q}" in the order center — check the spelling, or the order may not be synced yet`), href: null };
+    const no = lookup.order_no ?? lookup.q;
+    const href = lookup.id ? `/master/platform-orders/${encodeURIComponent(lookup.id)}` : null;
+    if (lookup.email) return { text: t(`ออเดอร์ ${no} มาจากยอดขายทางอีเมล — หน้านี้ไม่รวมออเดอร์จากอีเมล`, `Order ${no} came from email sales — this page doesn't include email orders`), href };
+    // นอกช่วงวันที่: มีในรายการที่โหลดมาแต่ช่วงวันที่ที่เลือกตัดทิ้ง · หรือเก่ากว่าที่โหลดมา
+    const inAll = !!lookup.id && (allRows ?? []).some((r) => r.id === lookup.id);
+    const inDated = !!lookup.id && (dated ?? []).some((r) => r.id === lookup.id);
+    if ((inAll && !inDated) || (!inAll && lookup.ordered_at && new Date(lookup.ordered_at).getTime() < Date.now() - days * 86_400_000))
+      return { text: t(`ออเดอร์ ${no} สั่งเมื่อ ${fmt(lookup.ordered_at ?? null)} — อยู่นอกช่วงวันที่ที่เลือก ลองเปลี่ยนหรือล้างช่วงวันที่ข้างช่องค้นหา`, `Order ${no} was placed on ${fmt(lookup.ordered_at ?? null)} — outside the selected dates. Change or clear the date range next to the search box`), href };
+    return { text: t(`ออเดอร์ ${no} อยู่ในศูนย์ออเดอร์ แต่ไม่ใช่งานพิเศษ — ไม่มีข้อความลูกค้า ไม่ใช่สินค้าสลัก/ห่อพิเศษ และยังไม่มีคำสั่ง`, `Order ${no} is in the order center but isn't a special job — no customer message, no engraving/special-wrap item, and no instruction yet`), href };
+  })();
   const columns = useMemo<ColumnDef<GridRow>[]>(() => [
     // ร้าน/ออเดอร์ เหมือนเดิม · ความคืบหน้า = แบบ B · แพ็ก/ส่ง = ป้ายเดียว (ข้อ 2)
     { id: "order_txt", accessorKey: "order_txt", header: t("ร้าน / ออเดอร์", "Shop / order"), size: 150,
-      sortingFn: (a, b) => cmpStr(a.original.ordered_at ?? "", b.original.ordered_at ?? ""), cell: ({ row }) => <OrderCell r={row.original} /> },
+      sortingFn: (a, b) => cmpStr(a.original.ordered_at ?? "", b.original.ordered_at ?? ""), cell: ({ row }) => <OrderCell r={row.original} group={row.original._group} /> },
     { id: "work_txt", accessorKey: "work_txt", header: t("งาน (สินค้า / คำสั่ง)", "Job (product / instruction)"), size: 250, enableSorting: false, cell: ({ row }) => <WorkCell r={row.original} /> },
     { id: "note_txt", accessorKey: "note_txt", header: t("ข้อความลูกค้า", "Customer message"), size: 230,
       sortingFn: (a, b) => cmpStr(a.original.engrave.needs_name ? "0" : "1", b.original.engrave.needs_name ? "0" : "1"), cell: ({ row }) => <NoteCell r={row.original} /> },
@@ -676,6 +724,23 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
           </div>
         </div>
       )}
+      {/* กำลังค้น: บอกว่าค้นทุกกลุ่มหรือเฉพาะกลุ่ม + สลับได้ · ไม่เจอเลย = บอกเหตุผล (เจ้าของเลือกแบบ B + ข้อ 2 · 2026-12-17) */}
+      {q && (
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-slate-500">
+          <Icon value="i:search" />
+          <span>{searchAll ? t(`ค้นทุกกลุ่ม · เจอ ${hits} รายการ`, `Searching all groups · ${hits} found`) : t(`ค้นเฉพาะกลุ่มที่เลือก · เจอ ${hits} รายการ`, `Searching the selected group · ${hits} found`)}</span>
+          <button type="button" onClick={() => setSearchOnlyTab((v) => !v)} className="text-sky-700 underline-offset-2 hover:underline">
+            {searchAll ? t("ดูเฉพาะกลุ่มที่เลือก", "Only the selected group") : t("ค้นทุกกลุ่ม", "Search all groups")}
+          </button>
+        </div>
+      )}
+      {searchAll && hits === 0 && lookupMsg && (
+        <div className="mb-2 flex flex-wrap items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[13px] text-amber-900">
+          <Icon value="i:info" />
+          <span className="min-w-0 flex-1">{lookupMsg.text}</span>
+          {lookupMsg.href && <a href={lookupMsg.href} target="_blank" rel="noopener noreferrer" className="shrink-0 font-medium text-amber-800 underline underline-offset-2">{t("ดูออเดอร์", "View order")}</a>}
+        </div>
+      )}
       {/* ติ๊กหลายแถว = แถบคำสั่งลอยติดขอบล่างจอ (ตารางกลาง bulkBarPosition="bottom" → ของกลาง BulkActionBar) */}
       <DataTable<GridRow>
         tableId="order-ops-instructions"
@@ -684,6 +749,8 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         searchableKeys={GRID_SEARCH_KEYS}
         searchPlaceholder={t("ค้นเลขออเดอร์ / ชื่อลูกค้า / ชื่อสลัก / รหัสสินค้า", "Search order no. / customer / engraved name / product code")}
         searchAddon={searchAddon}
+        search={search}
+        onSearchChange={setSearch}
         bulkActions={bulkActions}
         bulkBarPosition="bottom"
         bulkUnit={t("ออเดอร์", "orders")}
@@ -699,14 +766,14 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         // มือถือ = 1 การ์ดต่อออเดอร์ (ข้อเสนอ 3 · การ์ดแบบกำหนดเองของตารางกลาง)
         renderCard={(r) => (
           <div className={`space-y-1.5 p-3 ${!overdue(r) && r.engrave.needs_name ? "bg-rose-50/40" : ""}`}>
-            <div className="flex items-center gap-2"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" /><span className="min-w-0 truncate font-mono text-[12px] text-slate-700">{r.order_no}</span><span className="flex-1" /><PackShipPill r={r} /></div>
+            <div className="flex items-center gap-2"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" /><span className="min-w-0 truncate font-mono text-[12px] text-slate-700">{r.order_no}</span>{r._group && <GroupPill group={r._group} />}<span className="flex-1" /><PackShipPill r={r} /></div>
             <WorkCell r={r} compact />
             <NoteCell r={r} />
             <ProgressCell r={r} onMissing={canEdit ? (m) => openRow(r, undefined, m) : undefined} onEngrave={canEdit ? () => openEngraveGap(r) : undefined} />
             <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-slate-400">{fmt(r.ordered_at)}</span>{actions(r)}</div>
           </div>
         )}
-        emptyMessage={tab === "open" ? t("ไม่มีงานค้าง", "No open jobs") : (INS_STAGES as string[]).includes(tab) ? t(`ไม่มีงานในขั้น "${INS_STAGE_INFO[tab as InsStage].label}"`, `No jobs in step "${INS_STAGE_INFO[tab as InsStage].label_en}"`) : tab === "no_ins" ? t("ไม่มีออเดอร์ที่ยังไม่สร้างคำสั่ง", "No orders without an instruction") : tab === "ins_todo" ? t("ไม่มีคำสั่งที่ยังไม่ทำ", "No instructions left to do") : tab === "engrave_missing" ? t("ไม่มีออเดอร์สลักชื่อที่ลูกค้ายังไม่บอกชื่อ", "No engraving orders missing a name") : tab === "print_todo" ? t("พิมพ์ครบทุกออเดอร์แล้ว", "Everything is printed") : tab === "done_today" ? t("วันนี้ยังไม่มีคำสั่งที่เสร็จ", "No instructions done today yet") : tab === "due_soon" ? t("ไม่มีงานที่ใกล้กำหนดส่ง", "Nothing due soon") : tab === "packed_undone" ? t("ไม่มีออเดอร์ที่แพ็ก/ส่งแล้วแต่งานยังไม่เสร็จ", "No packed/shipped orders with unfinished work") : tab === "hidden" ? t("ยังไม่มีออเดอร์ที่ตั้งว่าไม่ใช่งานพิเศษ", "No orders marked not special yet") : t("ไม่มีรายการในช่วงนี้", "Nothing in this period")}
+        emptyMessage={q ? (searchAll ? t(`ไม่เจอ "${search.trim()}" ในทุกกลุ่ม (ช่วงวันที่ที่เลือก)`, `"${search.trim()}" not found in any group (selected dates)`) : t(`ไม่เจอ "${search.trim()}" ในกลุ่มที่เลือก`, `"${search.trim()}" not found in the selected group`)) : tab === "open" ?t("ไม่มีงานค้าง", "No open jobs") : (INS_STAGES as string[]).includes(tab) ? t(`ไม่มีงานในขั้น "${INS_STAGE_INFO[tab as InsStage].label}"`, `No jobs in step "${INS_STAGE_INFO[tab as InsStage].label_en}"`) : tab === "no_ins" ? t("ไม่มีออเดอร์ที่ยังไม่สร้างคำสั่ง", "No orders without an instruction") : tab === "ins_todo" ? t("ไม่มีคำสั่งที่ยังไม่ทำ", "No instructions left to do") : tab === "engrave_missing" ? t("ไม่มีออเดอร์สลักชื่อที่ลูกค้ายังไม่บอกชื่อ", "No engraving orders missing a name") : tab === "print_todo" ? t("พิมพ์ครบทุกออเดอร์แล้ว", "Everything is printed") : tab === "done_today" ? t("วันนี้ยังไม่มีคำสั่งที่เสร็จ", "No instructions done today yet") : tab === "due_soon" ? t("ไม่มีงานที่ใกล้กำหนดส่ง", "Nothing due soon") : tab === "packed_undone" ? t("ไม่มีออเดอร์ที่แพ็ก/ส่งแล้วแต่งานยังไม่เสร็จ", "No packed/shipped orders with unfinished work") : tab === "hidden" ? t("ยังไม่มีออเดอร์ที่ตั้งว่าไม่ใช่งานพิเศษ", "No orders marked not special yet") : t("ไม่มีรายการในช่วงนี้", "Nothing in this period")}
       />
 
       {(insFor || insRow) && (

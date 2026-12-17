@@ -118,6 +118,23 @@ export function noteRowChecks(now = Date.now()) {
   };
 }
 
+/** แถวนี้อยู่ "กลุ่ม" ไหนของหน้า — ใช้โชว์ป้ายตอนค้นทุกกลุ่ม (เจ้าของเลือกแบบ B 2026-12-17)
+ *  hidden = กดไม่ใช่งานพิเศษ · open = ค้าง (ขั้น 1-4) · done = เสร็จ · packed_undone = ร้านแพ็ก/ส่งแล้ว งานยังไม่ปิด · closed = ยกเลิก/ปิดแล้ว */
+export type NoteRowGroup = "hidden" | "open" | "done" | "packed_undone" | "closed";
+export function noteRowGroup(r: NoteFilterRow, now = Date.now()): NoteRowGroup {
+  if (r.not_special) return "hidden";
+  if (r.stage === "done" || r.work === "done") return "done";
+  if (r.stage) return "open";
+  return noteRowChecks(now).packedUndone(r) ? "packed_undone" : "closed";
+}
+export const NOTE_ROW_GROUP_LABEL: Record<NoteRowGroup, { th: string; en: string; cls: string }> = {
+  open: { th: "ค้าง", en: "Open", cls: "bg-sky-50 text-sky-700" },
+  done: { th: "เสร็จแล้ว", en: "Done", cls: "bg-emerald-50 text-emerald-700" },
+  packed_undone: { th: "แพ็ก/ส่งแล้ว ยังไม่ปิดงาน", en: "Packed/shipped, not closed", cls: "bg-amber-50 text-amber-800" },
+  hidden: { th: "ไม่ใช่งานพิเศษ", en: "Not special", cls: "bg-slate-100 text-slate-500" },
+  closed: { th: "ปิดแล้ว", en: "Closed", cls: "bg-slate-100 text-slate-500" },
+};
+
 /** คัดแถวตามสถานะงาน (state) + ชนิด (kind) · state=hidden = เฉพาะที่กด "ไม่ใช่งานพิเศษ" · อื่น ๆ ไม่รวมแถวพวกนั้น
  *  ลำดับแถวคงตามที่ส่งเข้ามา */
 export function filterNoteRows<T extends NoteFilterRow>(rows: T[], state: string, kind: string, now = Date.now()): T[] {
