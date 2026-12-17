@@ -5,7 +5,8 @@
  *   POST { action: "apply", lines, reason, note?, source } → บันทึกทั้งชุด · stock.adjust
  *   POST { action: "undo", batch } → ย้อนทั้งชุด · stock.adjust
  *   POST { action: "transfer", lines:[{sku_id,qty}], from, to, undo_of? } → โอนคลัง · stock.adjust
- *   POST { action: "compare", tool: zort|bigseller, rows:[{code,qty}], file? } → เทียบยอด (อ่านอย่างเดียว) · stock.view
+ *   POST { action: "compare", tool: zort|bigseller, rows:[{code,qty,name?}], file? } → เทียบยอด (อ่านอย่างเดียว) · stock.view
+ *   POST { action: "decide", tool, items:[{code, decision: use|stop|non|later|null, sku_id?, name?}], undo? } → คำตัดสินรหัสที่ไม่พบ SKU (ย้อนได้ด้วยค่า previous) · stock.adjust · audit
  *   ลง ledger กลาง (erp_stock_post_internal) · ไม่ส่งอะไรขึ้นร้าน
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -13,7 +14,9 @@ import { guardApi, apiCan } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { previewAdjust, applyAdjust, undoAdjust, transferStock, listAdjustBatches, type AdjustInput } from "@/lib/stock-adjust-server";
-import { compareExternal, loadCompareSummaries, COMPARE_TOOLS, type CompareTool } from "@/lib/stock-compare-server";
+import { compareExternal, loadCompareSummaries, saveDecisions, COMPARE_TOOLS, type CompareTool } from "@/lib/stock-compare-server";
+import { isDecision, type Decision } from "@/lib/stock-compare-decision";
+import { writeAuditFor } from "@/lib/audit";
 import { ADJUST_MODES, isReason, type AdjustMode } from "@/lib/stock-adjust";
 
 export const dynamic = "force-dynamic";
@@ -46,7 +49,7 @@ export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
   const action = String(body.action ?? "");
-  const writing = action === "apply" || action === "undo" || action === "transfer";
+  const writing = action === "apply" || action === "undo" || action === "transfer" || action === "decide";
   if (writing && !(await apiCan(request, "stock.adjust"))) return NextResponse.json({ error: "ต้องมีสิทธิ์ปรับสต๊อก" }, { status: 403 });
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   const actor = { id: user?.id ?? null, name: user?.email ?? null };
@@ -74,9 +77,23 @@ export async function POST(request: NextRequest) {
       case "compare": {
         const tool = String(body.tool) as CompareTool;
         if (!(COMPARE_TOOLS as readonly string[]).includes(tool)) return NextResponse.json({ error: "เลือกโปรแกรมก่อน" }, { status: 400 });
-        const rows = Array.isArray(body.rows) ? (body.rows as { code?: unknown; qty?: unknown }[]).map((r) => ({ code: String(r.code ?? ""), qty: Number(r.qty) || 0 })).slice(0, 30000) : [];
+        const rows = Array.isArray(body.rows) ? (body.rows as { code?: unknown; qty?: unknown }[]).map((r) => ({ code: String(r.code ?? ""), qty: Number(r.qty) || 0, name: (r as { name?: unknown }).name ? String((r as { name?: unknown }).name) : null })).slice(0, 30000) : [];
         if (!rows.length) return NextResponse.json({ error: "ไฟล์ไม่มีรายการ" }, { status: 400 });
         return NextResponse.json(await compareExternal(admin, { tool, rows, file: body.file ? String(body.file).slice(0, 120) : null, actor }));
+      }
+      case "decide": {
+        const tool = String(body.tool) as CompareTool;
+        if (!(COMPARE_TOOLS as readonly string[]).includes(tool)) return NextResponse.json({ error: "เลือกโปรแกรมก่อน" }, { status: 400 });
+        const items: { code: string; decision: Decision | null; sku_id: string | null; name: string | null }[] = [];
+        for (const x of (Array.isArray(body.items) ? body.items : []).slice(0, 5000) as Record<string, unknown>[]) {
+          const code = String(x?.code ?? "").trim();
+          if (!code || !(x.decision == null || isDecision(x.decision))) continue;
+          items.push({ code, decision: x.decision == null ? null : (x.decision as Decision), sku_id: x.sku_id ? String(x.sku_id) : null, name: x.name ? String(x.name) : null });
+        }
+        if (!items.length) return NextResponse.json({ error: "ไม่ได้เลือกรายการ" }, { status: 400 });
+        const r = await saveDecisions(admin, tool, items, actor);
+        if (r.saved) await writeAuditFor(request, admin, { action: "update", entityType: "stock_compare_decisions", entityId: null, metadata: { what: body.undo ? "stock_compare.decide.undo" : "stock_compare.decide", tool, count: r.saved, changes: r.changes.slice(0, 200) } });
+        return NextResponse.json(r);
       }
     }
     return NextResponse.json({ error: "คำสั่งไม่ถูกต้อง" }, { status: 400 });
