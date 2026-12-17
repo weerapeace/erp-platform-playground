@@ -30,7 +30,7 @@ import { todayBangkok } from "@/lib/date";
 import { parseImportFile } from "@/lib/import";
 import { dateKeyOf } from "@/lib/marketing/content-plan";
 import {
-  addDaysKey, briefFromCaptions, buildMassPlanPrompt, checkPost, countForRange, daysInRange, freqFromMonthly, freqHint, groupMassPlan, matchPlatform,
+  addDaysKey, briefFromCaptions, buildMassPlanPrompt, checkPost, countForRange, daysInRange, freqFromMonthly, freqHint, freqHintTextEn, freqOverHint, groupMassPlan, matchPlatform,
   freqLabel, monthRange, monthlyFromFreq, normTime, normalizeHashtagText, parseMassPlanText, platformRule, postLevel, productionRange, rowsFromGrid, specialDaysBetween,
   activeTrends, massPostBrief, trendSlotPosts, photoRef, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
   FREQ_MAX, MASS_AI_MAX_ROWS, MASS_CONTEXT_SOURCES, type MassContextSource, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
@@ -764,27 +764,36 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                   )}
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {massPlatforms.map((p) => {
                   const on = selPlats.has(p.code);
                   const f = freqOf(p.code);
-                  const hint = freqHint(p.code).text;
+                  const hintTh = freqHint(p.code).text;
+                  const hint = hintTh ? t(hintTh, freqHintTextEn(hintTh)) : "";
+                  const over = on && freqOverHint(p.code, f);
                   return (
                     <div key={p.code} className={`rounded-xl border-[1.5px] p-2 transition ${on ? "border-violet-300 bg-white" : "border-slate-200 bg-slate-50/70"}`}>
                       <button type="button" onClick={() => togglePlat(p.code)} className="flex w-full min-w-0 items-center gap-1.5 text-left" aria-pressed={on}>
                         <span className={on ? "" : "opacity-50 grayscale"}><PlatformIcon code={p.code} iconKey={platformMeta(p.code)?.icon_key ?? null} size={20} /></span>
                         <span className={`min-w-0 flex-1 truncate text-xs ${on ? "font-medium text-slate-800" : "text-slate-500"}`}>{p.label}</span>
+                        {on && <span className="shrink-0 whitespace-nowrap rounded-full bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-700">{t(`≈${platCount(p.code)} โพสต์`, `≈${platCount(p.code)} posts`)}</span>}
                         <input type="checkbox" checked={on} readOnly tabIndex={-1} aria-hidden className="pointer-events-none h-3.5 w-3.5 shrink-0 accent-violet-600" />
                       </button>
                       {on ? (
-                        <div className="mt-1.5 flex items-center gap-1">
-                          <StepInput value={f.n} onChange={(v) => { if (v != null) setPlatFreq(p.code, { n: v }); }} min={1} max={FREQ_MAX[f.unit]} integer className="h-7 w-[4.5rem]" ariaLabel={t(`จำนวนครั้ง ${p.label}`, `${p.label} count`)} />
-                          <select value={f.unit} onChange={(e) => setPlatFreq(p.code, { unit: e.target.value as MassFreqUnit })} aria-label={t("หน่วย", "Unit")}
-                            className="h-7 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-1 text-[11px] focus:border-violet-400 focus:outline-none">
-                            <option value="week">{t("/สัปดาห์", "/week")}</option>
-                            <option value="month">{t("/เดือน", "/month")}</option>
-                          </select>
-                          <span className="shrink-0 text-[11px] font-medium text-violet-700">≈{platCount(p.code)}</span>
+                        <div className="mt-2 space-y-1.5">
+                          <StepInput value={f.n} onChange={(v) => { if (v != null) setPlatFreq(p.code, { n: v }); }} min={1} max={FREQ_MAX[f.unit]} integer
+                            className={`h-8 w-full [&_input]:text-base [&_input]:font-medium ${over ? "[&_input]:text-amber-600" : ""}`} ariaLabel={t(`จำนวนครั้ง ${p.label}`, `${p.label} count`)} />
+                          <div role="radiogroup" aria-label={t("หน่วย", "Unit")} className="flex h-7 overflow-hidden rounded-md border border-slate-200 text-[11px]">
+                            {([["week", t("ต่อสัปดาห์", "per week")], ["month", t("ต่อเดือน", "per month")]] as [MassFreqUnit, string][]).map(([u, l]) => (
+                              <button key={u} type="button" role="radio" aria-checked={f.unit === u} onClick={() => setPlatFreq(p.code, { unit: u })}
+                                className={`min-w-0 flex-1 truncate px-1 ${f.unit === u ? "bg-violet-50 font-medium text-violet-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
+                            ))}
+                          </div>
+                          {(hint || over) && (
+                            <div className={`truncate text-[10px] ${over ? "text-amber-600" : "text-slate-400"}`} title={hint}>
+                              {over ? t(`เกินช่วงทั่วไป (${hint})`, `Above typical (${hint})`) : `${t("ทั่วไป", "typical")} ${hint}`}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="mt-1 truncate text-[10px] text-slate-400">{!p.useCaption ? t("ลงแค่รูป", "image only") : ""}{!p.useCaption && hint ? " · " : ""}{hint ? `${t("ทั่วไป", "typical")} ${hint}` : ""}</div>

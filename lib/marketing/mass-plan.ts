@@ -102,6 +102,15 @@ export const PLATFORM_FREQ_HINT: Record<string, { def: MassFreq; text: string }>
   line_shopping: { def: { n: 1, unit: "week" }, text: "1–2/สัปดาห์" },
 };
 export const freqHint = (code: string) => PLATFORM_FREQ_HINT[code] ?? { def: { n: 3, unit: "week" as const }, text: "" };
+/** ข้อความช่วงทั่วไปเป็นภาษาอังกฤษ (หน้าจอโหมด EN) */
+export const freqHintTextEn = (text: string) => text.replace("/สัปดาห์", "/week").replace("/เดือน", "/month").replace("(ข้อความมีโควตา)", "(message quota)");
+/** ตั้งเกินช่วงทั่วไปไหม (เทียบเป็นต่อเดือน เพื่อให้ต่างหน่วยกันเทียบได้) · แพลตฟอร์มที่ไม่มีช่วงทั่วไป = ไม่เตือน */
+export function freqOverHint(code: string, f: MassFreq): boolean {
+  const m = /(\d+)(?:–(\d+))?\/(สัปดาห์|เดือน)/.exec(PLATFORM_FREQ_HINT[code]?.text ?? "");
+  if (!m) return false;
+  const top: MassFreq = { n: Number(m[2] ?? m[1]), unit: m[3] === "เดือน" ? "month" : "week" };
+  return monthlyFromFreq(f) > monthlyFromFreq(top);
+}
 
 /** ค่าที่ส่งมาจากหน้าเว็บ → ความถี่ที่ใช้ได้ (ผิดรูป = null) */
 export function normFreq(v: unknown): MassFreq | null {

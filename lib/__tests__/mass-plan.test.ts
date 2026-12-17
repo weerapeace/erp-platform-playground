@@ -272,3 +272,20 @@ describe("แผ่นรวมรูป R01… (C2 แจกรูปตาม�
     expect(g.posts[0].photos?.map((p) => p.key)).toEqual(["k2", "k1"]);
   });
 });
+
+import { freqOverHint, freqHintTextEn } from "@/lib/marketing/mass-plan";
+describe("freqOverHint — เตือนตั้งเกินช่วงทั่วไป", () => {
+  it("เกินเลขบนของช่วง = เตือน · ไม่เกิน = ไม่เตือน", () => {
+    expect(freqOverHint("facebook", { n: 5, unit: "week" })).toBe(false);
+    expect(freqOverHint("facebook", { n: 6, unit: "week" })).toBe(true);
+    expect(freqOverHint("website", { n: 2, unit: "week" })).toBe(true);
+  });
+  it("ต่างหน่วยเทียบเป็นต่อเดือน · ไม่มีช่วงทั่วไป = ไม่เตือน", () => {
+    expect(freqOverHint("line_oa", { n: 1, unit: "week" })).toBe(false);
+    expect(freqOverHint("line_oa", { n: 2, unit: "week" })).toBe(true);
+    expect(freqOverHint("unknown_platform", { n: 21, unit: "week" })).toBe(false);
+  });
+  it("แปลช่วงทั่วไปเป็นอังกฤษ", () => {
+    expect(freqHintTextEn("2–4/เดือน (ข้อความมีโควตา)")).toBe("2–4/month (message quota)");
+  });
+});
