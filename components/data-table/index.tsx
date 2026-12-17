@@ -1289,7 +1289,7 @@ export function DataTable<T extends Record<string, unknown>>({
     }
 
     if (globalSearch.trim()) {
-      const q = globalSearch.toLowerCase();
+      const q = globalSearch.trim().toLowerCase(); // ตัดช่องว่างหัว-ท้าย (วางเลขออเดอร์ที่ก๊อปมาติดช่องว่าง = เคยหาไม่เจอ · 2026-12-17)
       d = d.filter(row =>
         (searchableKeys.length > 0 ? searchableKeys : Object.keys(row) as (keyof T)[]).some(
           k => String(row[k] ?? "").toLowerCase().includes(q)
