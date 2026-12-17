@@ -109,3 +109,24 @@ export function sellerCenterHome(platformCode: string): { url: string; label: st
   if (code === "tiktok_shop" || code === "tiktok") return { url: "https://seller-th.tiktok.com/", label: "TikTok Seller Center" };
   return null;
 }
+
+/**
+ * ลิงก์ "ออเดอร์นี้" ในหลังร้าน (ปุ่มเปิดแพลตฟอร์มในป๊อปส่งด่วน · 2026-12-17)
+ *   direct = true → ลิงก์เข้าหน้าออเดอร์นั้นตรง · false → ไปได้แค่หน้ารายการออเดอร์ (ผู้เรียกคัดลอกเลขออเดอร์ให้วางค้นเอง)
+ *   Shopee: หน้าออเดอร์ใช้รหัสภายในที่ API ไม่ส่งมา (เรามีแค่ order_sn) → หน้ารายการ
+ *   Lazada: /apps/order/detail?tradeOrderId={เลขออเดอร์} · TikTok: /order/detail?order_no={เลขออเดอร์} (ยังไม่ได้ลองกับออเดอร์จริง → ผู้เรียกคัดลอกเลขไว้ด้วยเสมอ)
+ *   ไม่รู้จักแพลตฟอร์ม = หน้าแรกหลังร้าน (sellerCenterHome) · ไม่รู้เลย = null
+ */
+export function sellerOrderLink(platformCode: string | null | undefined, orderNo: string | null | undefined): { url: string; direct: boolean; label: string } | null {
+  const code = (platformCode || "").toLowerCase();
+  const no = String(orderNo ?? "").trim();
+  if (code === "shopee") return { url: "https://seller.shopee.co.th/portal/sale/order", direct: false, label: "Shopee" };
+  if (code === "lazada") return no
+    ? { url: `https://sellercenter.lazada.co.th/apps/order/detail?tradeOrderId=${encodeURIComponent(no)}`, direct: true, label: "Lazada" }
+    : { url: "https://sellercenter.lazada.co.th/apps/order/list", direct: false, label: "Lazada" };
+  if (code === "tiktok_shop" || code === "tiktok") return no
+    ? { url: `https://seller-th.tiktok.com/order/detail?order_no=${encodeURIComponent(no)}&shop_region=TH`, direct: true, label: "TikTok" }
+    : { url: "https://seller-th.tiktok.com/order", direct: false, label: "TikTok" };
+  const home = sellerCenterHome(code);
+  return home ? { url: home.url, direct: false, label: home.label } : null;
+}

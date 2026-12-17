@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listingLinks, platformShopUrl } from "./platform-links";
+import { listingLinks, platformShopUrl, sellerOrderLink } from "./platform-links";
 
 describe("platformShopUrl (ย้ายมาจากหน้าบัญชีร้าน — ผลต้องเหมือนเดิม)", () => {
   it("ลิงก์เต็ม = คืนเดิม · @handle = สร้างตามร้าน · ว่าง/ไม่รู้จัก = null", () => {
@@ -46,5 +46,17 @@ describe("listingLinks", () => {
   it("ไม่มีรหัส / ร้านที่ไม่รู้จัก = ไม่มีลิงก์", () => {
     expect(listingLinks("lazada", "", null)).toMatchObject({ storefront: null, sellerCenter: null });
     expect(listingLinks("website", "x", null)).toMatchObject({ storefront: null, sellerCenter: null });
+  });
+});
+
+describe("sellerOrderLink (ป๊อปส่งด่วน)", () => {
+  it("Shopee = หน้ารายการ (ไม่ตรง) · Lazada/TikTok = หน้าออเดอร์ตรง · ไม่มีเลข = หน้ารายการ · ไม่รู้จัก = null", () => {
+    expect(sellerOrderLink("shopee", "2612175GD9YG9A")).toEqual({ url: "https://seller.shopee.co.th/portal/sale/order", direct: false, label: "Shopee" });
+    expect(sellerOrderLink("lazada", "123")).toMatchObject({ url: "https://sellercenter.lazada.co.th/apps/order/detail?tradeOrderId=123", direct: true });
+    expect(sellerOrderLink("tiktok_shop", "577")).toMatchObject({ url: "https://seller-th.tiktok.com/order/detail?order_no=577&shop_region=TH", direct: true });
+    expect(sellerOrderLink("lazada", null)).toMatchObject({ direct: false });
+    expect(sellerOrderLink("line_shopping", "1")).toMatchObject({ url: "https://oaplus.line.biz/", direct: false });
+    expect(sellerOrderLink("unknown", "1")).toBeNull();
+    expect(sellerOrderLink(null, "1")).toBeNull();
   });
 });

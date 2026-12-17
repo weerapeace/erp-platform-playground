@@ -56,13 +56,22 @@ async function decorate(admin: Admin, rows: OrderRow[], acks: AckRow[], meId: st
   const pfIds = [...new Set(rows.map((r) => r.platform_id).filter(Boolean))] as string[];
   const brIds = [...new Set(rows.map((r) => r.brand_id).filter(Boolean))] as string[];
   const ackIds = [...new Set(acks.map((a) => a.user_id))];
-  const [items, pfs, brs, users, media] = await Promise.all([
+  const [items, pfs, brs, users, media, prints] = await Promise.all([
     admin.from("platform_order_items").select("order_id, sku_code, name, qty").in("order_id", ids),
     pfIds.length ? admin.from("erp_platforms").select("id, code, name_th").in("id", pfIds) : Promise.resolve({ data: [] }),
     brIds.length ? admin.from("brands").select("id, name").in("id", brIds) : Promise.resolve({ data: [] }),
     ackIds.length ? admin.from("user_profiles").select("id, display_name, username").in("id", ackIds) : Promise.resolve({ data: [] }),
     withImages ? orderItemsWithMedia(admin, ids).catch(() => null) : Promise.resolve(null),
+    // ป้าย "พิมพ์แล้ว" ในป๊อป (เจ้าของเลือก 2026-12-17) — ประวัติพิมพ์กลาง print_logs (ใบปะหน้า/ใบแพ็ก/ใบหยิบ ของศูนย์ออเดอร์)
+    withImages ? admin.from("print_logs").select("doc_type, doc_id, printed_at").in("doc_type", ["po_label", "po_pack", "po_pick"]).in("doc_id", ids) : Promise.resolve({ data: [] }),
   ]);
+  const printedOf = new Map<string, Partial<Record<"label" | "pack" | "pick", string>>>();
+  for (const l of ((prints as { data: unknown }).data ?? []) as { doc_type: string; doc_id: string; printed_at: string }[]) {
+    const k = l.doc_type.replace("po_", "") as "label" | "pack" | "pick";
+    const cur = printedOf.get(l.doc_id) ?? {};
+    if (!cur[k] || cur[k]! < l.printed_at) cur[k] = l.printed_at;
+    printedOf.set(l.doc_id, cur);
+  }
   const pf = new Map(((pfs.data ?? []) as { id: string; code: string; name_th: string | null }[]).map((p) => [p.id, p]));
   const br = new Map(((brs.data ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
   const us = new Map(((users.data ?? []) as { id: string; display_name: string | null; username: string | null }[]).map((u) => [u.id, u.display_name || u.username || "ไม่ทราบชื่อ"]));
@@ -86,6 +95,7 @@ async function decorate(admin: Admin, rows: OrderRow[], acks: AckRow[], meId: st
       items: its.slice(0, 3), item_count: its.length, qty_total: its.reduce((s, x) => s + x.qty, 0),
       ack_at: ra[0]?.acked_at ?? null, ack_by_name: names.length ? names.join(", ") : null, ack_names: names, ack_count: ra.length,
       me_acked: !!meId && ra.some((a) => a.user_id === meId),
+      printed: printedOf.get(r.id) ?? {},
     };
   });
 }

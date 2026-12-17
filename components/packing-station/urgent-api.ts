@@ -22,6 +22,8 @@ export type UrgentOrder = {
   ack_at: string | null; ack_by_name: string | null;
   /** รับทราบเฉพาะคน: ชื่อทุกคนที่กดแล้ว (ล่าสุดก่อน) · จำนวน · บัญชีนี้กดแล้วหรือยัง */
   ack_names?: string[]; ack_count?: number; me_acked?: boolean;
+  /** พิมพ์ล่าสุดเมื่อไหร่ ต่อชนิด (ใบปะหน้า/ใบแพ็ก/ใบหยิบ · ประวัติพิมพ์กลาง) — มีเฉพาะรายการในป๊อปเตือน */
+  printed?: Partial<Record<"label" | "pack" | "pick", string>>;
 };
 export type UrgentResp = { config: UrgentAlertConfig; orders: UrgentOrder[]; acked: UrgentOrder[]; can_manage: boolean; error: string | null };
 

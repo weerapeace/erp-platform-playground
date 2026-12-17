@@ -8,6 +8,11 @@
  *   เบราว์เซอร์ไม่ให้เว็บมีเสียงจนกว่าจะแตะจอ → แถบ "แตะเพื่อเปิดเสียงเตือน" ค้างจนกว่าจะเปิดเสียงได้ (ข้อ 2)
  *     (แตะในหน้าเมนูด้านใน = กรอบ iframe ไม่นับ ต้องแตะแถบนี้/ชั้นนอก 1 ครั้ง)
  *   กติกา lib/packing-urgent · API /api/packing/urgent · เสียงตั้งที่ ⚙️ สถานีแพ็ค › เสียงตอบรับ (แถว "งานส่งด่วนเข้า")
+ *   🖨 พิมพ์จากป๊อป (เจ้าของเลือกแบบ A + ข้อ 1,2,3,4,6 · 2026-12-17):
+ *     ทุกแถวมี "พิมพ์ในระบบ" (ใบปะหน้า/ใบแพ็ก/ใบหยิบ = หน้าพิมพ์เดิม /print/platform-orders) + ปุ่มเปิดหลังร้านแพลตฟอร์ม
+ *     หน้าพิมพ์เปิดเป็นป๊อปซ้อน (ของกลาง EmbedModal) ไม่เด้งออกจากแอปที่ติดตั้ง · ท้ายป๊อปมี "พิมพ์ใบปะหน้าทุกใบ"
+ *     หลังร้าน: ลิงก์จาก lib/platform-links › sellerOrderLink + คัดลอกเลขออเดอร์ให้เสมอ (Shopee ลิงก์ตรงออเดอร์ไม่ได้ → วางในช่องค้นหา)
+ *     ป้าย "พิมพ์แล้ว" จากประวัติพิมพ์กลาง (print_logs) · กดพิมพ์ไม่ถือว่ารับทราบ (เสียงยังดังจนกด "รับทราบ")
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
@@ -18,6 +23,9 @@ import { useToast } from "@/components/toast";
 import { useT, useLang } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { openInStandaloneApp } from "@/lib/app-go";
+import { EmbedModal } from "@/components/embed-modal";
+import { MenuBar } from "@/components/menu-bar";
+import { sellerOrderLink } from "@/lib/platform-links";
 import { dueLabel, URGENT_ALERT_DEFAULT, URGENT_POLL_MS, urgentAlertOn, type UrgentAlertConfig } from "@/lib/packing-urgent";
 import { getAudioCtx, playPackSound, setPackMasterVolume } from "./sounds";
 import { loadOnePackSound } from "./sound-bank";
@@ -40,6 +48,7 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
   const [busy, setBusy] = useState(false);
   const [pulse, setPulse] = useState<FlashPulse | null>(null);
   const [, setTick] = useState(0);                 // อัปเดต "เหลือกี่นาที"
+  const [printing, setPrinting] = useState<{ url: string; title: string } | null>(null);
   const on = allowed && urgentAlertOn(cfg, appKey);
 
   const activeRef = useRef(false);   // แอปนี้ต้องเตือนไหม (ตามค่าตั้งล่าสุด) — ไม่ต้อง = ถามห่าง ๆ แค่เช็กค่าตั้ง
@@ -112,6 +121,55 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
     if (!openInStandaloneApp(path)) window.open(path, "_blank");
   };
 
+  type PrintKind = "label" | "pack" | "pick";
+  const KIND_LABEL = (k: PrintKind) => (k === "label" ? t("ใบปะหน้า", "Shipping label") : k === "pack" ? t("ใบแพ็ก", "Packing slip") : t("ใบหยิบ", "Pick list"));
+  /** หน้าพิมพ์ของเรา (ตัวเดิม) เปิดเป็นป๊อปซ้อน — ไม่หลุดจากแอปที่ติดตั้ง */
+  const openPrint = (kind: PrintKind, list: UrgentOrder[]) => {
+    if (!list.length) return;
+    const q = new URLSearchParams({ kind, ids: list.map((o) => o.id).join(",") });
+    setPrinting({ url: `/print/platform-orders?${q}`, title: `${KIND_LABEL(kind)} · ${list.length === 1 ? list[0].order_no ?? "" : t(`${list.length} ใบ`, `${list.length} orders`)}` });
+  };
+  /** หลังร้านแพลตฟอร์ม: คัดลอกเลขออเดอร์ให้เสมอ แล้วเปิดหน้าออเดอร์ (ถ้าลิงก์ตรงได้) หรือหน้ารายการ */
+  const openPlatform = (o: UrgentOrder) => {
+    const link = sellerOrderLink(o.platform_code, o.order_no);
+    if (!link) { toast.error(t("แพลตฟอร์มนี้ยังไม่มีลิงก์หลังร้าน", "No seller center link for this platform")); return; }
+    const no = o.order_no ?? "";
+    const done = (copied: boolean) => {
+      if (!copied) toast.info(t(`เลขออเดอร์ ${no}`, `Order no. ${no}`));
+      else if (link.direct) toast.success(t(`คัดลอกเลขออเดอร์ ${no} ไว้แล้ว`, `Copied order no. ${no}`));
+      else toast.success(t(`คัดลอกเลขออเดอร์ ${no} แล้ว — วางในช่องค้นหาของ ${link.label} แล้วกดพิมพ์`, `Copied order no. ${no} — paste it into ${link.label}'s search box, then print`));
+    };
+    if (no && navigator.clipboard) void navigator.clipboard.writeText(no).then(() => done(true), () => done(false)); else done(false);
+    window.open(link.url, "_blank", "noopener");
+  };
+  const printMenu = (o: UrgentOrder) => (
+    <span className="inline-flex rounded-lg border border-slate-300 bg-white">
+      <MenuBar floating menus={[{ key: "print", label: t("พิมพ์ในระบบ", "Print here"), icon: "printer", align: "end", width: 200,
+        items: (["label", "pack", "pick"] as PrintKind[]).map((k) => ({ key: k, label: KIND_LABEL(k), icon: k === "label" ? "printer" : k === "pack" ? "package" : "list-check", onSelect: () => openPrint(k, [o]) })) }]} />
+    </span>
+  );
+  const platformBtn = (o: UrgentOrder, cls = "") => {
+    const link = sellerOrderLink(o.platform_code, o.order_no);
+    if (!link) return null;
+    return (
+      <button type="button" onClick={() => openPlatform(o)} title={link.direct ? t("เปิดออเดอร์นี้ในหลังร้าน", "Open this order in seller center") : t("เปิดหน้ารายการออเดอร์ + คัดลอกเลขออเดอร์", "Open order list + copy order no.")}
+        className={`inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] text-slate-700 hover:bg-slate-50 ${cls}`}>
+        <Icon value="i:external-link" />{link.label}
+      </button>
+    );
+  };
+  const printedBadge = (o: UrgentOrder) => {
+    const p = o.printed ?? {};
+    const kinds = (["label", "pack", "pick"] as PrintKind[]).filter((k) => p[k]);
+    if (!kinds.length) return null;
+    return (
+      <span className="ml-1 rounded-full bg-emerald-100 px-1.5 py-0.5 align-middle text-[11px] font-medium text-emerald-700"
+        title={kinds.map((k) => `${KIND_LABEL(k)} ${new Date(p[k]!).toLocaleString(lang === "en" ? "en-GB" : "th-TH", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })}`).join(" · ")}>
+        {p.label ? t("พิมพ์แล้ว", "Printed") : t(`พิมพ์${KIND_LABEL(kinds[0])}แล้ว`, `${KIND_LABEL(kinds[0])} printed`)}
+      </span>
+    );
+  };
+
   if (!on) return null;
   return (
     <>
@@ -127,6 +185,10 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
         title={both(`งานส่งด่วนเข้า ${orders.length} ใบ`, `Urgent order${orders.length > 1 ? "s" : ""} in: ${orders.length}`)} description={both(`เสียงดังซ้ำทุก ${cfg.repeatSec} วิ จนกว่าคุณจะกดรับทราบ — เงียบเฉพาะบัญชีคุณ`, `Sound repeats every ${cfg.repeatSec} s until you press Got it — silences your account only`)}
         footer={(
           <div className="flex w-full flex-wrap gap-2">
+            <button type="button" onClick={() => openPrint("label", orders)}
+              className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:w-auto">
+              <Icon value="i:printer" />{t(orders.length > 1 ? `พิมพ์ใบปะหน้าทุกใบ (${orders.length})` : "พิมพ์ใบปะหน้า", orders.length > 1 ? `Print all labels (${orders.length})` : "Print label")}
+            </button>
             <button type="button" onClick={openOrders} className="h-11 flex-1 rounded-lg border border-slate-300 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">{both("ดูออเดอร์", "View orders")}</button>
             <button type="button" onClick={() => void ack()} disabled={busy}
               className="h-11 flex-[2] rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60">
@@ -147,7 +209,7 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
                 <span className="hidden shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-700 sm:inline">{shortCarrier(o.carrier)}</span>
                 <OrderThumb order={o} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-slate-800">{o.platform ?? t("ออเดอร์", "Order")} · {o.order_no ?? "—"}</p>
+                  <p className="truncate text-sm font-medium text-slate-800">{o.platform ?? t("ออเดอร์", "Order")} · {o.order_no ?? "—"}{printedBadge(o)}</p>
                   <p className="truncate text-xs text-slate-500">
                     {first ? `${first.name ?? first.sku_code ?? t("สินค้า", "Item")} ×${first.qty}` : t("ไม่มีรายการสินค้า", "No items")}
                     {o.item_count > 1 ? t(` + อีก ${o.item_count - 1} รายการ`, ` + ${o.item_count - 1} more`) : ""}{o.brand ? ` · ${o.brand}` : ""}
@@ -157,13 +219,18 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
                     <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-700">{shortCarrier(o.carrier)}</span>
                     {due && <span className={`text-xs ${due.late ? "font-medium text-rose-600" : "text-amber-700"}`}>{due.text}</span>}
                   </p>
+                  {/* มือถือ: ปุ่มพิมพ์ + หลังร้าน ลงบรรทัดล่าง */}
+                  <div className="mt-2 flex items-center gap-2 sm:hidden">{printMenu(o)}{platformBtn(o, "flex-1")}</div>
                 </div>
                 {due && <span className={`hidden shrink-0 text-xs sm:inline ${due.late ? "font-medium text-rose-600" : "text-amber-700"}`}>{due.text}</span>}
+                <div className="hidden shrink-0 items-center gap-1.5 sm:flex">{printMenu(o)}{platformBtn(o)}</div>
               </li>
             );
           })}
         </ul>
       </ERPModal>
+      {printing && <EmbedModal url={printing.url} title={printing.title} zClass="z-[260]" portal storageKey="erp_urgent_print_popup"
+        onClose={() => { setPrinting(null); void refresh(); }} />}
     </>
   );
 }
