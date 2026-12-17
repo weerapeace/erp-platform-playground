@@ -20,7 +20,7 @@ export default function PackingPage() {
   return (
     <PlaygroundShell>
       <div className="mx-auto w-full max-w-7xl px-3 py-3 sm:px-4">
-        <div className="mb-3 flex items-start gap-3">
+        <div className="mb-3 flex items-start gap-3 sm:max-lg:hidden">{/* ครึ่งจอ: หัวนี้ย้ายไปแถบพับของสถานีแพ็ค */}
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-bold text-slate-900">{t("แพ็คสินค้า", "Pack orders")}</h1>
             <p className="text-sm text-slate-500">{t("ยิงใบปะหน้า → เช็กของ → ปิดกล่อง · กล้องอัดคลิปไว้เป็นหลักฐาน · จับเวลาคนแพ็ค", "Scan label → check items → close box · the camera records a clip as proof · packing is timed")}</p>
