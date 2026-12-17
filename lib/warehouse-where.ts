@@ -4,6 +4,7 @@
  *   สรุปต่อสินค้า: อยู่ใน N ที่ · รวมในช่อง X · ในระบบ Y (lib/sku-stock) · ขาด/เกิน/ตรง
  *   ไม่มีเงิน/ต้นทุนในผลลัพธ์ · ข้อมูลมาจาก /api/inventory/where (โหลดแบบแบ่งหน้าครบเสมอ)
  */
+import { tr } from "./lang";
 import {
   holderBinCode, holderIdOf, holderOf, layoutBinHref, ITEM_DEF,
   type WhBinItem, type WhBox, type WhLayoutTree,
@@ -53,7 +54,7 @@ export function wherePlaces(tree: Tree, binItems: WhBinItem[], boxes: WhBox[], s
     const h = holderOf(tree, holderIdOf(it)); const where = h ? fl.get(h.floor_id) : undefined;
     if (!h || !where) continue;
     const code = holderBinCode(where.prefix, h, it.level, it.bin);
-    put({ sku_id: it.sku_id, building: where.building, floor: where.floor, holder: h.code, level: it.level, bin: it.bin, bin_code: code, box_code: null, layer: null,
+    put({ sku_id: it.sku_id, building: where.building, floor: where.floor, holder: h.stackedOn ? tr(`${h.code} (ชั้นซ้อนบน ${h.stackedOn})`, `${h.code} (stacked on ${h.stackedOn})`) : h.code, level: it.level, bin: it.bin, bin_code: code, box_code: null, layer: null,
       kind: h.kind === "item" ? "cabinet" : "bin", href: layoutBinHref(code) }, Number(it.qty) || 0);
   }
   for (const bx of boxes) {
@@ -63,7 +64,7 @@ export function wherePlaces(tree: Tree, binItems: WhBinItem[], boxes: WhBox[], s
         const h = holderOf(tree, bx.rack_id); const where = h ? fl.get(h.floor_id) : undefined;
         if (!h || !where) continue;
         const code = holderBinCode(where.prefix, h, bx.level, bx.bin);
-        put({ sku_id: l.sku_id, building: where.building, floor: where.floor, holder: h.code, level: bx.level, bin: bx.bin, bin_code: code, box_code: bx.code, layer: bx.layer,
+        put({ sku_id: l.sku_id, building: where.building, floor: where.floor, holder: h.stackedOn ? tr(`${h.code} (ชั้นซ้อนบน ${h.stackedOn})`, `${h.code} (stacked on ${h.stackedOn})`) : h.code, level: bx.level, bin: bx.bin, bin_code: code, box_code: bx.code, layer: bx.layer,
           kind: "box_in_bin", href: boxHref(bx.code) }, Number(l.qty) || 0);
       } else if (bx.stack_id) {
         const st = tree.items.find((x) => x.id === bx.stack_id); const where = fl.get(bx.floor_id);

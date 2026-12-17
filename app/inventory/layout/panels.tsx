@@ -23,6 +23,8 @@ import { ColorInput } from "@/components/color-picker";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { readRecentColors, rememberColor } from "@/lib/recent-colors";
 import { RackFillCard } from "./rack-fill-card";
+import { RackStackCard } from "./rack-stack-card";
+import type { StackAlign } from "@/lib/warehouse-stack";
 import type { WhRackFill } from "@/lib/warehouse-fill";
 import nextDynamic from "next/dynamic";
 import { hookRackGlb } from "@/components/warehouse-3d/models-hooks";
@@ -91,6 +93,9 @@ export type EditApi = {
   recolorMany: (color: string | null) => void;
   /** ของเต็มชั้น: แก้หลายชั้นวางในขั้นเดียว (ย้อนได้ทีเดียว) · null = ล้าง */
   fillRacks: (next: Record<string, WhRackFill | null>, label: string) => void;
+  stackRack: (id: string, baseId: string | null) => void;
+  stackAlign: (id: string, align: StackAlign) => void;
+  selectRack: (id: string) => void;
   deleteSelected: () => void;
   /** สีของโซนสต็อก (ค่าตั้ง) · null = กลับไปสีเริ่มต้น */
   setZoneColor: (warehouseId: string, color: string | null) => void;
@@ -755,6 +760,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(rack.id, l, b, "rack")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
         {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxOnly} api={api} />}
+        {rack && <RackStackCard rack={rack} racks={tree.racks.filter((r) => r.floor_id === rack.floor_id && !r.parked)} items={tree.items.filter((x) => x.floor_id === rack.floor_id)} api={api} />}
         {rack && <RackFillCard key={rack.id} rack={rack} racks={tree.racks.filter((r) => r.floor_id === rack.floor_id && !r.parked)} boxes={boxes} items={binItems} stock={fillStock} api={api} selLevel={sel?.level} selBin={sel?.bin} />}
         {zone && zone.kind === "paint" && (() => {
           const group = samePaintZone(zone, tree.zones, stockZones, zoneColors);

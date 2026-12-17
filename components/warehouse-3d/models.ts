@@ -229,9 +229,13 @@ function floorInterior(tree: WhLayoutTree, floorId: string, o: Opts, dx: number,
     else drawItem(it, lo, B, L);
     top = Math.max(top, it.elev + it.height);
   }
-  for (const r of tree.racks.filter((x) => x.floor_id === floorId && !x.parked)) {
+  const liteRacks = tree.racks.filter((x) => x.floor_id === floorId && !x.parked);
+  for (const r of liteRacks) {
+    const b = r.stack_on ? liteRacks.find((v) => v.id === r.stack_on && !v.stack_on) : undefined, lift = b ? rackHeight(b) : 0;   // ชั้นซ้อน
+    const b0 = B.length;
     rackLite(r, rackColor(r, r.warehouse_id ? zm.get(r.warehouse_id) : null, o.zoneColors), dimmed(o, r) ? 0.2 : 1, B);
-    top = Math.max(top, rackHeight(r));
+    if (lift) for (let i = b0; i < B.length; i++) B[i].z += lift;
+    top = Math.max(top, rackHeight(r) + lift);
   }
   for (const x of B) { x.x += dx; x.y += dy; x.z += dz; x.pick = pick; x.dragId = undefined; x.outline = null; }
   for (const x of P) { x.x += dx; x.y += dy; x.z += dz; x.pick = pick; x.dragId = undefined; }
@@ -767,13 +771,28 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
       handles = { id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev, h: it.height, edges: ["n", "s", "e", "w"], rotate: true, min: 0.1 };
   }
   const racks = tree.racks.filter((x) => x.floor_id === floorId);
+  // ชั้นซ้อน (lib/warehouse-stack): วาดชั้นบนลอยเหนือหลังคาชั้นล่าง · ลากชั้นล่าง = ชั้นบนตามไปด้วย (carry)
+  const rackBy = new Map(racks.map((r) => [r.id, r]));
+  const stackBase = (r: WhRack) => { const b = r.stack_on ? rackBy.get(r.stack_on) : undefined; return b && !b.stack_on && !b.parked && !isWheeled(b) && !r.parked ? b : undefined; };
+  const topOf = new Map<string, string>();
+  for (const r of racks) { const b = stackBase(r); if (b) topOf.set(b.id, r.id); }
   for (const r of racks) {
     const z = r.warehouse_id ? zm.get(r.warehouse_id) : null;
+    const sb = stackBase(r), lift = sb ? rackHeight(sb) : 0;
+    const b0 = boxes.length, l0 = labels.length, d0 = draggables.length, r0 = ROLLS.length;
     openShelf(r, rackColor(r, z, o.zoneColors), o, boxes, draggables, labels);
-    const H = rackHeight(r);
+    if (lift) {
+      for (let i = b0; i < boxes.length; i++) boxes[i] = { ...boxes[i], z: boxes[i].z + lift };
+      for (let i = l0; i < labels.length; i++) labels[i] = { ...labels[i], z: labels[i].z + lift };
+      for (let i = d0; i < draggables.length; i++) draggables[i] = { ...draggables[i], z: draggables[i].z + lift };
+      for (let i = r0; i < ROLLS.length; i++) ROLLS[i] = { ...ROLLS[i], z: ROLLS[i].z + lift };
+    }
+    const H = rackHeight(r) + lift;
     area.h = Math.max(area.h, H);
     labels.push({ own: r.id, text: z ? `${r.code} · ${z.code.replace(/^WH-/, "")}` : r.code, x: r.pos_x + r.width / 2, y: r.pos_y + r.depth / 2, z: H + 0.45, size: 0.55 });
-    if (o.editable || isWheeled(r)) draggables.push({ id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0, ...wheelDrag(r, o) });
+    const top = topOf.get(r.id);
+    if (o.editable || isWheeled(r)) draggables.push({ id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: lift, ...wheelDrag(r, o), ...(top ? { carry: [top] } : {}) });
+    if (sb) continue;   // ชั้นซ้อน: ไม่มีจุดจับยืด/หมุนในภาพ (ขนาด/ชิดด้าน แก้ในการ์ด · หมุนตามชั้นล่าง)
     if (o.editable && single && !o.noHandles && !r.parked && o.selected?.kind === "rack" && o.selected.id === r.id)
       handles = { id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0, h: H, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5,
         // จุดจับบนสุด: ลากขึ้นลงปรับความสูงรวม (เจ้าของเลือกข้อเสนอ 1 · 2026-12-07) — ใช้ตัวลากเดียวกับหน้าต่าง/ประตู
@@ -785,7 +804,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     handles = { id: `box:${sb.id}`, x: sb.x, y: sb.y, w: sb.w, d: sb.d, z: sb.z, h: sb.h, edges: ["e", "s"], rotate: false, min: 0.05,
       vert: { cx: sb.x + sb.w / 2, cy: sb.y + sb.d / 2, sill: sb.z, top: sb.z + sb.h, canSill: false, minH: 0.05, maxTop: sb.z + 3 } };
   // พรีวิวเวอร์ชัน: ตัวที่จะเปลี่ยน/ได้คืน = กรอบส้ม · ตัวที่จะหายไป = แผ่นแดงจาง
-  for (const r of racks) if (o.hits?.includes(r.id)) boxes.push({ x: r.pos_x - 0.06, y: r.pos_y - 0.06, z: 0.01, w: r.width + 0.12, d: r.depth + 0.12, h: rackHeight(r) + 0.06, color: "#000000", opacity: 0, outline: "hit" });
+  for (const r of racks) if (o.hits?.includes(r.id)) boxes.push({ x: r.pos_x - 0.06, y: r.pos_y - 0.06, z: 0.01 + (stackBase(r) ? rackHeight(stackBase(r)!) : 0), w: r.width + 0.12, d: r.depth + 0.12, h: rackHeight(r) + 0.06, color: "#000000", opacity: 0, outline: "hit" });
   // ติดล้อ: อยู่นอกจุดจอด = แผ่นจาง ๆ + ป้ายที่จุดจอด (ข้อเสนอ 5)
   for (const p of [...racks, ...(tree.items ?? []).filter((x) => x.floor_id === floorId)] as (WhRack | WhFloorItem)[]) {
     const h = p.wheels?.home;

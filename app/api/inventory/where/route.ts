@@ -44,7 +44,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       all((a, z) => admin.from("erp_wh_sites").select("id").is("deleted_at", null).order("id").range(a, z)),
       all((a, z) => admin.from("erp_wh_buildings").select("id, site_id, code, name").is("deleted_at", null).order("id").range(a, z)),
       all((a, z) => admin.from("erp_wh_floors").select("id, building_id, name, sort").is("deleted_at", null).order("id").range(a, z)),
-      all((a, z) => admin.from("erp_wh_racks").select("id, floor_id, code, levels, bins, warehouse_id").is("deleted_at", null).order("id").range(a, z)),
+      all((a, z) => admin.from("erp_wh_racks").select("id, floor_id, code, levels, bins, warehouse_id, stack_on").is("deleted_at", null).order("id").range(a, z)),
       all((a, z) => admin.from("erp_wh_floor_items").select("*").is("deleted_at", null).order("id").range(a, z)),
       ids.length ? all((a, z) => admin.from("erp_wh_bin_items").select("id, floor_id, rack_id, item_id, level, bin, sku_id, code, name, qty").in("sku_id", ids).is("deleted_at", null).order("id").range(a, z)) : Promise.resolve([] as Row[]),
       all((a, z) => admin.from("erp_wh_boxes").select("id, code, floor_id, stack_id, rack_id, level, bin, layer, contents").is("deleted_at", null).order("id").range(a, z)),

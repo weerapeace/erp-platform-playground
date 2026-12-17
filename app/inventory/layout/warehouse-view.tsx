@@ -31,7 +31,7 @@ import {
   nextBuildingCode, nextFloorName, nextRackCode, copyFloorLayout, ZONE_KIND_LABEL, SNAP_STEPS,
   structureBlockers, partFits, snapOpening, wallSegments, openingsOnWall, openingSeg, isOpening, openingLen, PART_DEFAULT, PART_KIND_LABEL,
   SYSTEM_RACK_TEMPLATES, templateFromRack, floorSnapshot, diffSnapshot,
-  ITEM_DEF, itemBlockers, itemFits, magnetSnap, itemElevation, nextItemCode, rotatePieces, groupBBox, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
+  ITEM_DEF, rackTotalHeight, itemBlockers, itemFits, magnetSnap, itemElevation, nextItemCode, rotatePieces, groupBBox, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   snapWallItem, stairRailings, nogoHits, itemBaseSize, SYSTEM_BOX_SIZES, BOX_CM, boxesOfStack, stackHeight, sameProduct, holderOf, holderIdOf, locatedQty, stockKey, type WhBox, type WhBoxSize, type WhBinItem, type WhFloorContentRow, type WhStockRow,
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
@@ -54,6 +54,7 @@ import { useFileRefUrls } from "@/components/file-ref";
 import { itemDisplayName, itemsToShopPlan } from "@/lib/warehouse-library";
 import { itemPrice } from "@/lib/warehouse-prices";
 import { tr } from "@/lib/lang";
+import { followStacks, stackChild, stackBaseAt, stackClash, stackFits } from "@/lib/warehouse-stack";
 import dynamic from "next/dynamic";
 import type { WherePlace } from "@/lib/warehouse-where";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
@@ -347,7 +348,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     const dr = draftRef.current;
     if (dr && targets.some((t) => !(t.kind === "floor" && t.id === dr.floor_id))) { toast.warning("อยู่ในโหมดทดลอง — แก้ได้เฉพาะผังชั้นนี้ (กด \"ออก\" ที่แถบเหลืองก่อน)"); return; }
     const before = pickTree(d);
-    const next = fn(before);
+    const next = followStacks(fn(before));   // ชั้นซ้อนตามชั้นล่างเสมอ (ย้าย/หมุน/ยืด/ลบชั้นล่าง)
     // แก้ชั้นนี้ครั้งแรกในรอบ = จดผังเดิมไว้ก่อน (ประวัติผัง · ผังเหมือนเวอร์ชันล่าสุด = ไม่จดซ้ำ) · ร่างไม่ต้องจด
     for (const t of targets) if (!dr && t.kind === "floor" && d.floors.some((f) => f.id === t.id) && !touched.current.has(t.id)) {
       touched.current.add(t.id);
@@ -643,6 +644,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const floorRacksAll = tree && floor ? tree.racks.filter((r) => r.floor_id === floor.id) : [];
   const floorItemsAll = tree && floor ? tree.items.filter((x) => x.floor_id === floor.id) : [];
   const floorRacks = floorRacksAll.filter((r) => !r.parked);
+  /** ชั้นวางบนพื้น (ไม่รวมชั้นซ้อน — ชั้นซ้อนลอยอยู่บนชั้นล่าง ไม่กันพื้น · ตรวจชนใช้ตัวนี้) */
+  const groundRacks = floorRacks.filter((r) => !r.stack_on);
+  /** ชั้นบนของชั้นวางนี้ยังพอดีกับขนาดใหม่ไหม (ย่อชั้นล่างจนชั้นบนล้น = ไม่ให้ย่อ) */
+  const stackRoomOk = (r: Pick<WhRack, "id" | "width" | "depth">) => { const c = stackChild(floorRacks, r.id); return !c || (Math.max(c.width, c.depth) <= Math.max(r.width, r.depth) + 1e-6 && Math.min(c.width, c.depth) <= Math.min(r.width, r.depth) + 1e-6); };
+  /** ชั้นซ้อนขนาดใหม่ยังวางบนชั้นล่างได้ไหม */
+  const stackSizeOk = (r: WhRack, w: number, d: number) => { const b = floorRacks.find((v) => v.id === r.stack_on); return !!b && Math.max(w, d) <= Math.max(b.width, b.depth) + 1e-6 && Math.min(w, d) <= Math.min(b.width, b.depth) + 1e-6; };
   const floorZones = tree && floor ? tree.zones.filter((z) => z.floor_id === floor.id) : [];
   /** โซนที่กันการวาง (โซนสีปูพื้น = ทับได้ทุกที่ ไม่กันใคร · ไม่ชนใคร) */
   const solidZones = floorZones.filter((z) => z.kind !== "paint");
@@ -669,7 +676,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   /** ชิ้นติดล้อวางท่านี้ได้ไหม — ชิ้นเอียงใช้กรอบที่ครอบตัวเอียง (กันชนแบบเผื่อ) */
   // homeOnly = กลับจุดจอด: เช็กแค่ชั้นวาง/ของที่เลื่อนมาขวาง (ผนัง/เสาอยู่กับที่ — จุดจอดยอมรับไว้แล้วตอนตั้ง)
   const wheelFits = (w: WheelPiece, np: WhRack | WhFloorItem, homeOnly = false) => {
-    const racksW = floorRacks.filter((v) => v.id !== np.id).map(wheelBox);
+    const racksW = groundRacks.filter((v) => v.id !== np.id).map(wheelBox);
     const itemsW = floorItems.filter((v) => v.id !== np.id).map(wheelBox);
     if (homeOnly) { const bb = wheelBox(np); return ![...racksW, ...itemBlockers(itemsW)].some((o) => rectsOverlap(bb, o)); }
     if (w.k === "rack") return canPlace(wheelBox(np), [...racksW, ...structureBlockers(fitParts, area.w, area.d), ...itemBlockers(itemsW)], area.w, area.d);
@@ -833,14 +840,14 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       // เอาจากที่พักกลับลงพื้น: ชั้นวาง = เช็กชนแบบชั้นวาง · ตู้/กอง = เช็กแบบวัตถุ (หมุนได้ด้วย R)
       const p = parkedHere.find((x) => x.id === h.id); if (!p) return null;
       const spot = box();
-      if (p._k === "rack") return { spot, ok: canPlace({ ...spot, id: p.id }, [...floorRacks, ...blockers], area.w, area.d), z: 0, h: b.h };
+      if (p._k === "rack") return { spot, ok: canPlace({ ...spot, id: p.id }, [...groundRacks, ...blockers], area.w, area.d), z: 0, h: b.h };
       const { _k: _x, ...item } = p;
       const it: WhFloorItem = { ...item, ...spot, parked: false, rot: (item.rot + h.rot) % 4 };
       spot.rot = it.rot; spot.elev = itemElevation(it, floorItems, floorZones);
       return { spot, ok: itemFits({ ...it, elev: spot.elev }, floorItems, floorRacks, fitParts, area.w, area.d), z: spot.elev, h: b.h };
     }
     const spot = box();
-    return { spot, ok: canPlace(spot, [...floorRacks, ...blockers], area.w, area.d), z: 0, h: b.h };
+    return { spot, ok: canPlace(spot, [...groundRacks, ...blockers], area.w, area.d), z: 0, h: b.h };
   };
   const placeAt = (cx: number, cy: number) => {
     const h = heldRef.current; if (!h) return null;
@@ -1114,7 +1121,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     }
     if (!p.parked) return null;
     // จากที่พักลงพื้น
-    if (p._k === "rack") return { park: false, ok: canPlace({ id: p.id, width: p.width, depth: p.depth, pos_x: x, pos_y: y }, [...floorRacks, ...blockers], area.w, area.d) };
+    if (p._k === "rack") return { park: false, ok: canPlace({ id: p.id, width: p.width, depth: p.depth, pos_x: x, pos_y: y }, [...groundRacks, ...blockers], area.w, area.d) };
     const { _k: _x, ...item } = p;
     return { park: false, ok: itemFits({ ...item, parked: false, pos_x: x, pos_y: y }, floorItems, floorRacks, fitParts, area.w, area.d) };
   };
@@ -1123,7 +1130,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const groupFits = (ids: string[], dx: number, dy: number) => {
     const set = new Set(ids);
     const mv = <R extends { id: string; pos_x: number; pos_y: number }>(list: R[]) => list.map((v) => (set.has(v.id) ? { ...v, pos_x: v.pos_x + dx, pos_y: v.pos_y + dy } : v));
-    const rs = mv(floorRacks), zs = mv(floorZones), is = mv(floorItems), ps = mv(floorParts);
+    const rs = mv(groundRacks), zs = mv(floorZones), is = mv(floorItems), ps = mv(floorParts);
     return ps.filter((v) => set.has(v.id)).every((v) => canPlace(v, [...rs, ...itemBlockers(is)], area.w, area.d))
       && rs.filter((r) => set.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers.filter((b) => !set.has(b.id ?? ""))], area.w, area.d))
       && zs.filter((z) => set.has(z.id)).every((z) => canPlace(z, z.kind === "paint" ? [] : zs.filter((v) => v.kind !== "paint"), area.w, area.d))
@@ -1165,6 +1172,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (item && dragIds(id).length === 1) {
         const spot = ITEM_DEF[item.kind].wall && itemSpot.current?.id === id ? itemSpot.current.rect : null;
         return itemFits({ ...item, ...(spot ?? { pos_x: x, pos_y: y }) }, floorItems, floorRacks, fitParts, area.w, area.d);
+      }
+      // ชั้นซ้อน: ปล่อยบนชั้นวางที่รับได้ = ซ้อน · ชั้นซ้อนลากลงพื้น = ต้องไม่ชนอะไร
+      const rk = floorRacks.find((v) => v.id === id);
+      if (rk && dragIds(id).length === 1) {
+        if (stackBaseAt(rk, x, y, floorRacks)) return true;
+        if (rk.stack_on) return canPlace({ ...rk, pos_x: x, pos_y: y }, [...groundRacks, ...blockers], area.w, area.d);
       }
       const it = floorRacks.find((v) => v.id === id) ?? floorZones.find((v) => v.id === id) ?? floorParts.find((v) => v.id === id) ?? item;
       if (!it) return false;
@@ -1280,6 +1293,18 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     const others = (r ? floorRacks : zoneMates(z!)).filter((v) => !(multi.includes(v.id) && multi.includes(id)));
     setGaps(gapsAround({ ...it, pos_x: x, pos_y: y }, others, area.w, area.d));
   };
+  /** ชั้นซ้อนนี้ชนเพดาน/ไฟไหม (ข้อเสนอ 2.2) — ใช้ตอนวางซ้อน + การ์ดชั้นซ้อน */
+  const stackWarn = (top: WhRack, base: WhRack) => stackClash(rackTotalHeight(base) + rackTotalHeight(top), base,
+    floorItems.filter((v) => ITEM_DEF[v.kind]?.light || ITEM_DEF[v.kind]?.ceil).map((v) => ({ ...v, name: v.label || ITEM_DEF[v.kind].label })));
+  const stackOnto = (top: WhRack, base: WhRack) => {
+    if (!floor) return;
+    const label = tr(`ซ้อน ${top.code} บน ${base.code}`, `Stack ${top.code} on ${base.code}`);
+    commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === top.id ? { ...v, stack_on: base.id, stack_align: v.stack_align ?? "center" } : v)) }), [{ kind: "floor", id: floor.id }], label);
+    toast.undo(label, undo);
+    const w = stackWarn(top, base);
+    if (w.hits.length) toast.warning(tr(`ระวังชน: ${w.hits.join(", ")} (สูงรวม ${w.top} ม.)`, `Watch out — may hit: ${w.hits.join(", ")} (total ${w.top} m)`));
+    else if (w.tall) toast.warning(tr(`สูงรวม ${w.top} ม. — เช็กว่าไม่ชนเพดาน/คาน`, `Total height ${w.top} m — check the ceiling/beams`));
+  };
   const onDragEnd = (id: string, x: number, y: number) => {
     if (!tree) return;
     setGaps(null);
@@ -1327,6 +1352,16 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         setSel({ kind: "item", id });
         return;
       }
+      const rk = floorRacks.find((v) => v.id === id);
+      if (rk && dragIds(id).length === 1) {
+        const b = stackBaseAt(rk, x, y, floorRacks);
+        if (b) { if (rk.stack_on !== b.id) stackOnto(rk, b); setSel({ kind: "rack", id }); return; }
+        if (rk.stack_on) {
+          const label = tr(`ยก ${rk.code} ลงพื้น`, `Move ${rk.code} to the floor`);
+          commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === id ? { ...v, stack_on: null, stack_align: null, pos_x: x, pos_y: y } : v)) }), [{ kind: "floor", id: floor.id }], label);
+          toast.undo(label, undo); setSel({ kind: "rack", id }); return;
+        }
+      }
       const it = floorRacks.find((v) => v.id === id) ?? floorZones.find((v) => v.id === id) ?? floorItems.find((v) => v.id === id) ?? floorParts.find((v) => v.id === id);
       if (!it) return;
       const ids = new Set(dragIds(id));
@@ -1351,7 +1386,9 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (part) return partPatchOk(part, next);
     const item = floorItems.find((v) => v.id === id);
     if (item) return itemFits({ ...item, ...next }, floorItems, floorRacks, fitParts, area.w, area.d);
-    if (floorRacks.some((v) => v.id === id)) return canPlace(next, [...floorRacks, ...blockers], area.w, area.d);
+    const rk = floorRacks.find((v) => v.id === id);
+    if (rk?.stack_on) return stackSizeOk(rk, next.width, next.depth);
+    if (rk) return canPlace(next, [...groundRacks, ...blockers], area.w, area.d) && stackRoomOk(next);
     const zz = floorZones.find((v) => v.id === id);
     return canPlace(next, zz ? zoneMates(zz) : solidZones, area.w, area.d);
   };
@@ -1387,7 +1424,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (turns % 2 === 0) return true;
     const sw = <R extends { pos_x: number; pos_y: number; width: number; depth: number }>(r: R) => ({ ...r, pos_x: snapTo(r.pos_x + r.width / 2 - r.depth / 2, 0.01), pos_y: snapTo(r.pos_y + r.depth / 2 - r.width / 2, 0.01), width: r.depth, depth: r.width });
     const r = floorRacks.find((v) => v.id === id);
-    if (r) return canPlace(sw(r), [...floorRacks, ...blockers].filter((v) => v.id !== id), area.w, area.d);
+    if (r) return canPlace(sw(r), [...groundRacks, ...blockers].filter((v) => v.id !== id), area.w, area.d);
     const z = floorZones.find((v) => v.id === id);
     if (z) return canPlace(sw(z), zoneMates(z).filter((v) => v.id !== id), area.w, area.d);
     const it = floorItems.find((v) => v.id === id);
@@ -1577,7 +1614,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const nr = { ...r, ...patch };
       const geo = ["pos_x", "pos_y", "width", "depth"].some((k) => k in patch);
       if (r.parked && geo) { warn(`ชั้นวาง ${r.code} อยู่ที่พัก — วางกลับลงพื้นก่อน แล้วค่อยปรับขนาด/ตำแหน่ง`); return; }
-      if (!r.parked && geo && !canPlace(nr, [...floorRacks, ...blockers], area.w, area.d)) { warn("ขนาดใหม่ชนชั้นวางอื่น ผนัง/เสา หรือเกินพื้น — ลากไปที่ว่างก่อน"); return; }
+      if (r.stack_on && geo) {
+        if (!stackSizeOk(r, nr.width, nr.depth)) { warn(tr("ชั้นซ้อนต้องไม่ใหญ่กว่าชั้นล่าง", "A stacked rack can't be bigger than the rack below")); return; }
+      } else if (!r.parked && geo && !stackRoomOk(nr)) { warn(tr("ชั้นบน (ชั้นซ้อน) จะล้นชั้นวางนี้ — ย้ายชั้นบนออกก่อน", "The stacked rack on top would overhang — move it off first")); return; }
+      else if (!r.parked && geo && !canPlace(nr, [...groundRacks, ...blockers], area.w, area.d)) { warn("ขนาดใหม่ชนชั้นวางอื่น ผนัง/เสา หรือเกินพื้น — ลากไปที่ว่างก่อน"); return; }
       if (patch.code && tree.racks.some((v) => v.floor_id === floor.id && v.id !== id && v.code === patch.code)) { warn(`รหัส ${patch.code} มีชั้นวางอื่นใช้แล้วในชั้นนี้`); return; }
       { const why = shrinkWhy(id, { ...tree, racks: tree.racks.map((v) => (v.id === id ? nr : v)) }); if (why) { warn(why); return; } }
       commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === id ? nr : v)) }), [{ kind: "floor", id: floor.id }], `แก้ชั้นวาง ${r.code}`);
@@ -1587,7 +1627,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       // n = จำนวนครั้งทีละ 90° (กดค้างลากวน) · 180° = ชั้นวางสมมาตร หน้าตาเหมือนเดิม ไม่ต้องบันทึก
       if (!floor || n % 2 === 0) return;
       const r = floorRacks.find((v) => v.id === id); if (!r) return;
-      const nr = rotateRect(r, [...floorRacks, ...blockers], area.w, area.d, snapStep);
+      if (r.stack_on) { toast.info(tr("ชั้นซ้อนหมุนตามชั้นล่างเอง — หมุนชั้นล่างแทน หรือเปลี่ยน \"ชิดด้าน\"", "A stacked rack turns with the rack below — rotate that one, or change its alignment")); return; }
+      const nr = rotateRect(r, [...groundRacks, ...blockers], area.w, area.d, snapStep);
       if (!nr) { warn("ไม่มีที่ว่างพอให้หมุนชั้นวางนี้ — ขยับตัวข้าง ๆ ออกก่อน"); return; }
       commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === id ? { ...v, ...nr } : v)) }), [{ kind: "floor", id: floor.id }], `หมุนชั้นวาง ${r.code}`);
       if (nr.pos_x !== snapTo(r.pos_x + r.width / 2 - nr.width / 2, snapStep) || nr.pos_y !== snapTo(r.pos_y + r.depth / 2 - nr.depth / 2, snapStep)) toast.info("ที่เดิมแคบไป — เลื่อนไปที่ว่างใกล้สุดให้แล้ว (Ctrl+Z ย้อนได้)");
@@ -1602,7 +1643,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     duplicate: () => {
       // ทำสำเนาตัวที่เลือก (Ctrl+D) — วางที่ว่างใกล้สุดทางขวาของตัวเดิม
       if (!floor || !selectedIds.length) return;
-      const racks: (WhRack | (typeof blockers)[number])[] = [...floorRacks, ...blockers], zones = [...solidZones];
+      const racks: (WhRack | (typeof blockers)[number])[] = [...groundRacks, ...blockers], zones = [...solidZones];
       const codes = floorRacksAll.map((x) => x.code);
       const newRacks: WhRack[] = [], newZones: WhFloorZone[] = [];
       for (const id of selectedIds) {
@@ -1612,7 +1653,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         const list = r ? racks : z?.kind === "paint" ? [] : zones;
         const spot = findNearestFreeSpot(it.width, it.depth, r ? [...list, ...zones] : list, area.w, area.d, it.pos_x + it.width * 1.5 + 0.5, it.pos_y + it.depth / 2, snapStep);
         if (!spot) { warn("พื้นชั้นนี้ไม่มีที่ว่างพอสำหรับสำเนา"); break; }
-        if (r) { const n: WhRack = { ...r, id: newId(), code: nextRackCode(codes), pos_x: spot.x, pos_y: spot.y, wheels: r.wheels ? { ...r.wheels, home: null } : r.wheels /* สำเนาไม่เอาจุดจอดของตัวเดิม */ }; codes.push(n.code); racks.push(n); newRacks.push(n); }
+        if (r) { const n: WhRack = { ...r, id: newId(), code: nextRackCode(codes), pos_x: spot.x, pos_y: spot.y, stack_on: null, stack_align: null /* สำเนาชั้นซ้อน = วางบนพื้น */, wheels: r.wheels ? { ...r.wheels, home: null } : r.wheels /* สำเนาไม่เอาจุดจอดของตัวเดิม */ }; codes.push(n.code); racks.push(n); newRacks.push(n); }
         else if (z) { const n: WhFloorZone = { ...z, id: newId(), pos_x: spot.x, pos_y: spot.y }; zones.push(n); newZones.push(n); }
       }
       const n = newRacks.length + newZones.length;
@@ -1649,7 +1690,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const items = [...floorRacks, ...floorZones, ...floorItems, ...floorParts].filter((v) => multi.includes(v.id));
       const pos = alignRects(items, mode, snapStep);
       const mv = <R extends { id: string; pos_x: number; pos_y: number }>(v: R): R => { const p = pos.get(v.id); return p ? { ...v, pos_x: p.x, pos_y: p.y } : v; };
-      const rs = floorRacks.map(mv), zs = floorZones.map(mv), is = floorItems.map(mv), ps = floorParts.map(mv);
+      const rs = groundRacks.map(mv), zs = floorZones.map(mv), is = floorItems.map(mv), ps = floorParts.map(mv);
       const ok = ps.filter((v) => pos.has(v.id)).every((v) => canPlace(v, [...rs, ...itemBlockers(is)], area.w, area.d)) && rs.filter((r) => pos.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers.filter((b) => !pos.has(b.id ?? ""))], area.w, area.d)) && zs.filter((z) => pos.has(z.id)).every((z) => canPlace(z, zs, area.w, area.d))
         && is.filter((v) => pos.has(v.id)).every((v) => itemFits(v, is, rs, fitParts, area.w, area.d));
       if (!ok) { warn("จัดแนวแล้วจะทับกันหรือเกินพื้น — ขยับให้ห่างกันก่อน"); return; }
@@ -1678,6 +1719,29 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       commit((t) => ({ ...t, racks: t.racks.map((v) => (ids.has(v.id) ? { ...v, color } : v)), items: t.items.map((v) => (ids.has(v.id) ? { ...v, color } : v)) }), [{ kind: "floor", id: floor.id }], tr(`เปลี่ยนสี ${n} ชิ้น`, `Recolour ${n} pieces`));
       toast.undo(tr(`เปลี่ยนสี ${n} ชิ้นแล้ว`, `Recoloured ${n} pieces`), undo);
     },
+    stackRack: (id, baseId) => {
+      if (!floor) return;
+      const r = floorRacks.find((v) => v.id === id); if (!r) return;
+      if (baseId) {
+        const b = floorRacks.find((v) => v.id === baseId);
+        if (!b || !stackFits(b, r, floorRacks)) { warn(tr("ชั้นวางนี้รับไม่ได้ (เล็กกว่า · มีชั้นบนแล้ว · ติดล้อ)", "That rack can't take it (too small, already has one on top, or on wheels)")); return; }
+        stackOnto(r, b); return;
+      }
+      if (!r.stack_on) return;
+      const b = floorRacks.find((v) => v.id === r.stack_on);
+      const cx = b ? b.pos_x + b.width / 2 : r.pos_x, cy = b ? b.pos_y + b.depth / 2 : r.pos_y;
+      const spot = findNearestFreeSpot(r.width, r.depth, [...groundRacks, ...blockers, ...solidZones], area.w, area.d, cx, cy, snapStep);
+      if (!spot) { warn(tr("ไม่มีที่ว่างบนพื้นพอวางชั้นนี้ — ลากไปที่พักแทน", "No free floor space for this rack — drag it to the parking area instead")); return; }
+      const label = tr(`ยก ${r.code} ลงพื้น`, `Move ${r.code} to the floor`);
+      commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === id ? { ...v, stack_on: null, stack_align: null, pos_x: spot.x, pos_y: spot.y } : v)) }), [{ kind: "floor", id: floor.id }], label);
+      toast.undo(label, undo); setSel({ kind: "rack", id });
+    },
+    stackAlign: (id, align) => {
+      if (!floor) return;
+      const r = floorRacks.find((v) => v.id === id); if (!r?.stack_on || r.stack_align === align) return;
+      commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === id ? { ...v, stack_align: align } : v)) }), [{ kind: "floor", id: floor.id }], tr(`ชั้นซ้อน ${r.code}: ชิดด้าน`, `Stacked ${r.code}: align`));
+    },
+    selectRack: (id) => { setMulti([]); setSel({ kind: "rack", id }); },
     fillRacks: (next, label) => {
       if (!floor) return;
       const ids = Object.keys(next).filter((id) => floorRacks.some((r) => r.id === id));
@@ -1926,7 +1990,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         }
         return;
       }
-      if (!spot) spot = findFreeSpot(w, d, [...floorRacks, ...blockers, ...floorZones], area.w, area.d, Math.min(snapStep, 0.25)) ?? findFreeSpot(w, d, [...floorRacks, ...blockers], area.w, area.d, Math.min(snapStep, 0.25));
+      if (!spot) spot = findFreeSpot(w, d, [...floorRacks, ...blockers, ...floorZones], area.w, area.d, Math.min(snapStep, 0.25)) ?? findFreeSpot(w, d, [...groundRacks, ...blockers], area.w, area.d, Math.min(snapStep, 0.25));
       if (!spot) { warn("พื้นชั้นนี้ไม่มีที่ว่างพอสำหรับชิ้นนี้"); return; }
       const used = [...floorRacksAll.map((r) => r.code), ...floorItemsAll.map((x) => x.label).filter(Boolean)];
       const ni: WhFloorItem = { ...draft(spot.x, spot.y), id: newId(), label: kind === "box_stack" ? nextRackCode(used, "K") : nextItemCode(kind, used) };
@@ -2185,7 +2249,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     addFromTemplate: (tpl: WhRackTemplate, at?: PlaceSpot) => {
       if (!tree || !floor) return;
       const w = at?.width ?? Math.min(tpl.width, area.w), d = at?.depth ?? Math.min(tpl.depth, area.d);
-      const spot = at ? { x: at.pos_x, y: at.pos_y } : findFreeSpot(w, d, [...floorRacks, ...blockers, ...floorZones], area.w, area.d, snapStep) ?? findFreeSpot(w, d, [...floorRacks, ...blockers], area.w, area.d, snapStep);
+      const spot = at ? { x: at.pos_x, y: at.pos_y } : findFreeSpot(w, d, [...floorRacks, ...blockers, ...floorZones], area.w, area.d, snapStep) ?? findFreeSpot(w, d, [...groundRacks, ...blockers], area.w, area.d, snapStep);
       if (!spot) { warn("พื้นชั้นนี้ไม่มีที่ว่างพอสำหรับชั้นวางแบบนี้"); return; }
       const r: WhRack = { id: newId(), floor_id: floor.id, code: nextRackCode(floorRacksAll.map((x) => x.code)), pos_x: spot.x, pos_y: spot.y, width: w, depth: d, levels: tpl.levels, bins: tpl.bins,
         warehouse_id: tpl.warehouse_id ?? defaultZone(), color: tpl.color, level_heights: tpl.level_heights };

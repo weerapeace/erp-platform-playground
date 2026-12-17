@@ -12,6 +12,8 @@
  * คู่มือ: docs/warehouse-layout-3d.md
  */
 import { cleanFill, type WhRackFill } from "./warehouse-fill";
+import { isStackAlign, type StackAlign } from "./warehouse-stack";
+import { tr } from "./lang";
 import { cleanPartPaint, type FloorPaint, type PartPaint } from "@/lib/warehouse-paint";
 import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 
@@ -39,6 +41,9 @@ export type WhRack = {
   wheels?: WheelCfg | null;
   /** ของเต็มชั้น (2026-12-17 · lib/warehouse-fill) — ม้วนผ้า/ซิป/โฟม ฯลฯ ต่อระดับหรือต่อช่อง · null = ว่าง */
   fill?: WhRackFill | null;
+  /** ชั้นซ้อน: วางบนชั้นวาง id นี้ (lib/warehouse-stack · ตำแหน่งคำนวณจากชั้นล่างเสมอ) */
+  stack_on?: string | null;
+  stack_align?: StackAlign | null;
 };
 export type WhFloorZone = { id: string; floor_id: string; label: string; kind: WhZoneKind; pos_x: number; pos_y: number; width: number; depth: number;
   /** แบบย่อย (รอบ 2.5): ลิฟต์/บันได up | down | elevator · ทางเดิน both | fwd | back · ไม่ใส่ = ค่าเริ่ม */
@@ -678,7 +683,7 @@ export function copyFloorLayout(
   racks: WhRack[], zones: WhFloorZone[], newFloorId: string, newId: () => string, parts: WhFloorPart[] = [], items: WhFloorItem[] = [],
 ): { racks: WhRack[]; zones: WhFloorZone[]; parts: WhFloorPart[]; items: WhFloorItem[] } {
   return {
-    racks: racks.map((r) => ({ ...r, id: newId(), floor_id: newFloorId })),
+    racks: ((ids) => racks.map((r) => ({ ...r, id: ids.get(r.id)!, floor_id: newFloorId, stack_on: r.stack_on ? ids.get(r.stack_on) ?? null : null })))(new Map(racks.map((r) => [r.id, newId()]))),   // ชั้นซ้อนชี้ชั้นล่างตัวใหม่
     zones: zones.map((z) => ({ ...z, id: newId(), floor_id: newFloorId })),
     // เสาต่อทุกชั้นโผล่ที่ชั้นใหม่อยู่แล้ว (ไม่คัดลอกซ้ำ) · เสาช่วงชั้น → สำเนาเป็นเสาชั้นเดียว
     parts: parts.filter((p) => p.span !== "all").map((p) => ({ ...p, id: newId(), floor_id: newFloorId, ...(p.span ? { span: null } : {}) })),
@@ -792,6 +797,8 @@ export function cleanRack(v: Partial<WhRack>): Omit<WhRack, "id" | "floor_id"> {
     parked: v.parked === true,
     wheels: cleanWheels(v.wheels),
     fill: cleanFill(v.fill, levels, Math.round(clamp(num(v.bins, 3), LIMITS.bins[0], LIMITS.bins[1]))),
+    stack_on: typeof v.stack_on === "string" && /^[0-9a-f-]{36}$/i.test(v.stack_on) ? v.stack_on : null,
+    stack_align: typeof v.stack_on === "string" && isStackAlign(v.stack_align) ? v.stack_align : null,
   };
 }
 export function cleanZone(v: Partial<WhFloorZone>): Omit<WhFloorZone, "id" | "floor_id"> {
@@ -1510,11 +1517,17 @@ export type WhBinItem = WhBoxLine & { id: string; floor_id: string; rack_id: str
 /** ที่เก็บของ: ชั้นวาง หรือ ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน (วัตถุที่มีช่อง) · ชั้นเลื่อน = ช่องเรียงต่อกันทุกตู้ย่อย (ตู้ที่ u = ช่อง u*bins+1 .. (u+1)*bins) */
 export type WhHolder = { id: string; kind: "rack" | "item"; code: string; floor_id: string; levels: number; bins: number; units: string[]; warehouse_id: string | null; title: string;
   /** ช่องต่อระดับไม่เท่ากัน (ราวตะขอ: ตะขอ × ฝั่ง ของแต่ละชั้น · [0] = ระดับ 1) — ไม่มี = ทุกระดับ bins × units */
-  perLevel?: number[] };
+  perLevel?: number[];
+  /** ชั้นซ้อน: รหัสชั้นล่างที่วางอยู่ (lib/warehouse-stack) */
+  stackedOn?: string };
 export const holderIdOf = (it: Pick<WhBinItem, "rack_id" | "item_id">) => it.rack_id ?? it.item_id ?? "";
 export function holderOf(tree: Pick<WhLayoutTree, "racks" | "items">, id: string): WhHolder | null {
   const r = tree.racks.find((x) => x.id === id);
-  if (r) return { id: r.id, kind: "rack", code: r.code, floor_id: r.floor_id, levels: r.levels, bins: r.bins, units: [r.code], warehouse_id: r.warehouse_id ?? null, title: `ชั้นวาง ${r.code}` };
+  if (r) {
+    const base = r.stack_on ? tree.racks.find((x) => x.id === r.stack_on) : undefined;   // ชั้นซ้อน = บอกให้รู้ว่าอยู่บนชั้นไหน (เลือกช่อง/รอบนับ/ค้นของ)
+    return { id: r.id, kind: "rack", code: r.code, floor_id: r.floor_id, levels: r.levels, bins: r.bins, units: [r.code], warehouse_id: r.warehouse_id ?? null,
+      title: base ? tr(`ชั้นซ้อน ${r.code} (บน ${base.code})`, `Stacked rack ${r.code} (on ${base.code})`) : tr(`ชั้นวาง ${r.code}`, `Rack ${r.code}`), ...(base ? { stackedOn: base.code } : {}) };
+  }
   const it = tree.items.find((x) => x.id === id);
   const def = it ? ITEM_DEF[it.kind] : undefined;
   if (!it || !def?.storage) return null;
