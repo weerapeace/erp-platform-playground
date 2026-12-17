@@ -6,7 +6,8 @@
  *   นับเฉพาะตัวที่ "มีออเดอร์รอส่ง" และใกล้หมด/หมดในคลังออนไลน์ (กติกาเดียวกับแท็บสั่งซื้อเติม: refillCandidates · lib/online-stock)
  *   กด = ป๊อปรายการ + ปุ่ม "สั่งซื้อเติม" ไปแท็บสั่งซื้อเติม (/master/online-stock?tab=refill) — ไม่สร้างใบที่นี่
  *   โหลดช้ากว่าหน้า 3 วินาที (ไม่แย่งโหลดกับสถานีแพ็ค) · ข้อมูลจาก GET /api/online-stock (เก็บผล 60 วิ)
- * ของกลาง: ERPModal · HoverImage · Icon · useT
+ *   กดรหัส SKU / รุ่น = ลิ้นชักซ้อน SKU/Parent (useProductPeek) ไม่ออกจากแอปแพ็ค — เจ้าของเลือก 2026-12-17 ข้อเสนอ 6
+ * ของกลาง: ERPModal · MasterRecordDrawer (ผ่าน online-stock/product-peek) · HoverImage · Icon · useT
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -18,6 +19,7 @@ import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { refillCandidates, type OnlineStockRow } from "@/lib/online-stock";
+import { useProductPeek, PeekChip } from "@/components/online-stock/product-peek";
 
 export function PackLowStockChip({ className = "" }: { className?: string }) {
   const { can, permsReady } = useAuth();
@@ -26,6 +28,7 @@ export function PackLowStockChip({ className = "" }: { className?: string }) {
   const [rows, setRows] = useState<OnlineStockRow[] | null>(null);
   const [windowDays, setWindowDays] = useState(30);
   const [open, setOpen] = useState(false);
+  const peek = useProductPeek();
 
   useEffect(() => {
     if (!allowed) return;
@@ -60,7 +63,7 @@ export function PackLowStockChip({ className = "" }: { className?: string }) {
             {list.slice(0, 100).map((c) => (
               <li key={c.sku_id} className="flex items-center gap-2 px-2.5 py-2">
                 <HoverImage url={r2ImageUrl(c.row.image_key, 120)} size={36} rounded="rounded-md" />
-                <div className="min-w-0 flex-1"><div className="font-mono text-xs text-slate-700">{c.code}</div><div className="truncate text-xs text-slate-500">{c.name_text}</div></div>
+                <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-1"><PeekChip tone="slate" label={c.code} title={t("เปิด SKU (ซ้อนบนหน้านี้)", "Open SKU (on top of this page)")} onClick={() => peek.open("sku", c.sku_id)} />{c.row.parent_id && c.row.parent_code ? <PeekChip label={t(`รุ่น ${c.row.parent_code}`, `Model ${c.row.parent_code}`)} title={t("เปิด Parent SKU (ซ้อนบนหน้านี้)", "Open Parent SKU (on top of this page)")} onClick={() => peek.open("parent", c.row.parent_id!)} /> : null}</div><div className="truncate text-xs text-slate-500">{c.name_text}</div></div>
                 <div className="shrink-0 text-right text-xs">
                   <div className={c.left <= 0 ? "font-medium text-rose-600" : "font-medium text-amber-700"}>{c.left <= 0 ? t("หมด", "Out") : t(`เหลือ ${c.left}`, `${c.left} left`)}{c.from_shop ? <span className="ml-1 font-normal text-slate-400">{t("(ร้าน)", "(shop)")}</span> : null}</div>
                   <div className="text-slate-500">{t(`รอส่ง ${c.row.pending}`, `${c.row.pending} to ship`)}</div>
@@ -70,6 +73,7 @@ export function PackLowStockChip({ className = "" }: { className?: string }) {
           </ul>
         </ERPModal>
       )}
+      {peek.drawer}
     </>
   );
 }

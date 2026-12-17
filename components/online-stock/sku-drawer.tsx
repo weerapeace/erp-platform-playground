@@ -4,7 +4,8 @@
  * ลิ้นชัก SKU ในหน้าสต็อกขายออนไลน์ (ข้อเสนอ 1 + 3)
  *   ยอดแต่ละรายการบนร้าน · ออเดอร์รอส่ง · ประวัติ 90 วัน (ขายออก/ยกเลิก/รับคืน/ปรับ-โอนคลัง) · ยอดในระบบรายคลัง
  *   จุดเตือนใกล้หมดของรุ่นนี้ — แก้ได้ · ล้างกลับค่าเริ่มได้ · ย้อนกลับได้จากแจ้งผลมุมจอ (toast.undo) · audit ที่ API
- * ของกลาง: Drawer · HoverImage · Icon · useToast · apiFetch · ข้อมูล GET /api/online-stock/sku · บันทึก PATCH /api/online-stock/rules
+ *   กด "รุ่น XXX" / "เปิด SKU" = ลิ้นชักซ้อน Parent/SKU (useProductPeek · ไม่ออกจากหน้า) — เจ้าของเลือก 2026-12-17
+ * ของกลาง: Drawer · MasterRecordDrawer (ผ่าน product-peek) · HoverImage · Icon · useToast · apiFetch · ข้อมูล GET /api/online-stock/sku · บันทึก PATCH /api/online-stock/rules
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -25,6 +26,7 @@ import {
 } from "@/lib/online-stock";
 import type { OnlineStockSkuDetail } from "@/lib/online-stock-server";
 import { FlagBadges } from "./flag-badges";
+import { useProductPeek, PeekChip } from "./product-peek";
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
 const dt = (iso: string | null) => (iso ? new Date(iso).toLocaleString(tr("th-TH", "en-GB"), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }) : "—");
@@ -34,8 +36,10 @@ const NORMAL_STATUS = new Set(["normal", "active", "activate", "live", "approved
 const ORDER_STATUS_EN: Record<PlatformOrderStatus, string> = { new: "To ship", confirmed: "Confirmed (stock deducted)", packed: "Packed, awaiting carrier", shipped: "Shipped", cancelled: "Cancelled" };
 const shopLabel = (c: string | null) => (c && isStockShop(c) ? STOCK_SHOP_LABEL[c] : c ?? "—");
 
-export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, onFloat, onRefill, suggestQty }: {
+export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, onFloat, onRefill, suggestQty, onProductChanged }: {
   row: OnlineStockRow; windowDays: number; canEdit: boolean; onClose: () => void;
+  /** แก้ Parent/SKU ในลิ้นชักซ้อนแล้ว — ให้หน้าโหลดยอดใหม่ */
+  onProductChanged?: () => void;
   onLowAt: (parentId: string | null, lowAt: number, custom: boolean) => void;
   onFloat: (parentId: string | null, qty: number | null) => void;
   onRefill?: () => void; suggestQty: number;
@@ -59,6 +63,8 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
     }).catch((e) => setErr(e instanceof Error ? e.message : t("โหลดประวัติไม่สำเร็จ", "Couldn't load history")));
   };
   useEffect(loadDetail, [row.sku_id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // เปิด Parent / SKU ลูก เป็นลิ้นชักซ้อน (ไม่ออกจากหน้า) · แก้แล้วโหลดยอดในป๊อป + ตารางใหม่
+  const peek = useProductPeek(() => { loadDetail(); onProductChanged?.(); });
   useEffect(() => { setLowInput(String(row.low_at)); }, [row.low_at]);
 
   /** ตั้งจุดเตือน (value null = กลับค่าเริ่ม) · คืนค่าก่อนแก้ไว้ย้อนกลับ */
@@ -99,14 +105,18 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
   };
 
   return (
+    <>
     <Drawer open onClose={onClose} title={row.code} description={displayName(row) || undefined} size="lg" storageKey="online-stock-sku">
       <div className="space-y-4 text-sm">
         <div className="flex items-start gap-3">
           <HoverImage url={r2ImageUrl(row.image_key, 240)} size={64} previewSize={320} />
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="text-xs text-slate-500">{t("รุ่น", "Model")} {row.parent_code ?? "—"} · {t(`ขาย ${windowDays} วัน`, `Sold in ${windowDays} days`)} <b className="text-slate-700">{n0(row.sold)}</b> {t("ชิ้น", "pcs")} · {t(`เฉลี่ย ${d.perDay.toFixed(1)}/วัน`, `avg ${d.perDay.toFixed(1)}/day`)}</div>
+            <div className="text-xs text-slate-500">{t("รุ่น", "Model")} {row.parent_id && row.parent_code
+              ? <PeekChip label={row.parent_code} title={t("เปิด Parent SKU (ซ้อนบนหน้านี้)", "Open Parent SKU (on top of this page)")} onClick={() => peek.open("parent", row.parent_id!)} />
+              : row.parent_code ?? "—"} · {t(`ขาย ${windowDays} วัน`, `Sold in ${windowDays} days`)} <b className="text-slate-700">{n0(row.sold)}</b> {t("ชิ้น", "pcs")} · {t(`เฉลี่ย ${d.perDay.toFixed(1)}/วัน`, `avg ${d.perDay.toFixed(1)}/day`)}</div>
             <div className="text-xs text-slate-500">{t("พอขายอีก", "Enough for")} <b className="text-slate-700">{coverLabel(d.coverDays)}</b> ({t("คิดจากยอดสูงสุดที่ร้านโชว์", "based on highest shop stock")} {d.ref == null ? "—" : n0(d.ref)} − {t("รอส่ง", "to ship")} {n0(row.pending)})</div>
             {d.flags.length > 0 && <FlagBadges flags={d.flags} max={8} />}
+            <div><PeekChip tone="slate" label={t(`เปิด SKU ${row.code}`, `Open SKU ${row.code}`)} title={t("ดู/แก้ SKU นี้ (ซ้อนบนหน้านี้)", "View / edit this SKU (on top of this page)")} onClick={() => peek.open("sku", row.sku_id)} /></div>
           </div>
         </div>
 
@@ -235,6 +245,8 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
         )}
       </div>
     </Drawer>
+    {peek.drawer}
+    </>
   );
 }
 

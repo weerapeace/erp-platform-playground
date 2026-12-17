@@ -370,7 +370,7 @@ export function OnlineStockView() {
       {open && (
         <OnlineStockDrawer row={open} windowDays={data?.window_days ?? 30} canEdit={canEdit} onClose={() => setOpen(null)} onLowAt={applyLowAt} onFloat={applyFloat}
           onRefill={can("pr.create") ? () => { setPrToOnline(true); setPrItems([{ sku_id: open.sku_id, code: open.code, name: open.name_text || open.code, image: r2ImageUrl(open.image_key, 120), image_key: open.image_key, qty: open.sold > 0 ? suggestRefillQty(open) : null }]); } : undefined}
-          suggestQty={suggestRefillQty(open)} />
+          suggestQty={suggestRefillQty(open)} onProductChanged={() => void load(true)} />
       )}
       {adjustRows && <StockAdjustModal rows={adjustRows} onClose={() => setAdjustRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {transferRows && <StockTransferModal rows={transferRows} onClose={() => setTransferRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
