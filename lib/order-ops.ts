@@ -111,6 +111,67 @@ export function guessEngraveFromNote(note: string | null | undefined): { text: s
   return { text: best.text, type, position };
 }
 
+/* ───────────── สลักหลายชิ้น (เจ้าของเลือก 2026-12-17 แบบ A + ข้อเสนอ 1-7) ─────────────
+ * ออเดอร์ที่สั่งรุ่นเดียวกันหลายใบ / หลายรุ่นคละกัน → 1 ชิ้น = 1 ช่องชื่อ = 1 คำสั่ง (order_instructions.piece_no) */
+
+/** หมายเหตุลูกค้ามีหลายชื่อไหม — "ใบ1 Tom ใบ2 Amy" · "1.Tom 2.Amy" · ขึ้นบรรทัด/คอมมา/ทับ · ได้ไม่ถึง 2 ชื่อ = [] (ให้คนกดรับเอง ไม่ใส่ให้อัตโนมัติ) */
+export function guessEngraveNamesFromNote(note: string | null | undefined): string[] {
+  const s = (note || "").trim();
+  if (!s) return [];
+  const marker = /(?:ใบ|ชิ้น|อัน|ตัว|เส้น|กระเป๋า|piece|no\.?|#)\s*(?:ที่\s*)?\d+\s*[:.)\-=]?|(?:^|\s)\d+\s*[.)]\s*/gi;
+  let parts = s.split(marker).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) parts = s.split(/\r?\n|,|，|\/|;|\s+และ\s+|\s+กับ\s+/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return [];
+  const names = parts.map((p) => guessEngraveFromNote(p).text).filter((x): x is string => !!x);
+  return names.length >= 2 ? names : [];
+}
+
+/** วางรายชื่อหลายบรรทัด (คัดจากแชท) → รายชื่อ · ตัดเลขข้อ/ขีดนำหน้า ("1. Tom" · "- Amy") · บรรทัดว่างทิ้ง */
+export function splitPastedNames(text: string | null | undefined): string[] {
+  return (text || "").split(/\r?\n|\t/)
+    .map((x) => x.replace(/^\s*(?:[-*•]|\d+\s*[.)]|(?:ใบ|ชิ้น)\s*(?:ที่\s*)?\d+\s*[:.)\-=]?)\s*/, "").trim())
+    .filter(Boolean);
+}
+
+export type EngraveSlot = { text: string; skip?: boolean };
+
+/** เติมรายชื่อลงช่องที่ยังว่างตามลำดับ (ข้ามชิ้นที่ "ไม่สลัก") · left = ชื่อที่เหลือไม่มีช่องลง */
+export function fillEmptyEngraveSlots<T extends EngraveSlot>(slots: readonly T[], names: readonly string[]): { slots: T[]; used: number; left: string[] } {
+  const queue = [...names];
+  let used = 0;
+  const out = slots.map((s) => {
+    if (s.skip || s.text.trim() || !queue.length) return s;
+    used++;
+    return { ...s, text: queue.shift() as string };
+  });
+  return { slots: out, used, left: queue };
+}
+
+/** นับความครบของชื่อสลัก — active = ชิ้นที่ต้องสลัก · named = ใส่ชื่อแล้ว · missing = ตำแหน่งชิ้นที่ยังว่าง */
+export function engraveSlotProgress(slots: readonly EngraveSlot[]): { total: number; active: number; named: number; skipped: number; missing: number[] } {
+  const missing: number[] = [];
+  let active = 0, named = 0;
+  slots.forEach((s, i) => {
+    if (s.skip) return;
+    active++;
+    if (s.text.trim()) named++; else missing.push(i);
+  });
+  return { total: slots.length, active, named, skipped: slots.length - active, missing };
+}
+
+/** เลขชิ้นที่ยังว่างของ SKU หนึ่ง — ordered = ลูกค้าสั่งกี่ชิ้น · taken = เลขชิ้นที่มีคำสั่งแล้ว (null = ชิ้นที่ 1 ของใบเก่า) */
+export function freePieceNumbers(ordered: number, taken: readonly (number | null | undefined)[]): number[] {
+  const used = new Set(taken.map((n) => (n && n > 0 ? n : 1)));
+  const out: number[] = [];
+  for (let i = 1; i <= Math.max(0, ordered); i++) if (!used.has(i)) out.push(i);
+  return out;
+}
+
+/** เลขชิ้นถัดไปเมื่อเพิ่มชิ้นเกินที่สั่ง (ข้อเสนอ 7) */
+export function nextPieceNumber(used: readonly (number | null | undefined)[]): number {
+  return used.reduce<number>((m, n) => Math.max(m, n && n > 0 ? n : 1), 0) + 1;
+}
+
 /**
  * รหัสท้าย SKU บอกรูปแบบ/ตำแหน่งสลัก เช่น WK45-05G/2 = ฟอยทอง · ตรงกลาง
  * ตัวอักษรก่อน "/" = รูปแบบ · ตัวเลขหลัง "/" = ตำแหน่ง

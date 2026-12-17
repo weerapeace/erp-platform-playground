@@ -38,7 +38,7 @@ export const dynamic = "force-dynamic";
 type Row = Record<string, unknown>;
 
 const FIELDS: Record<OpsTableKey, readonly string[]> = {
-  instructions: ["order_no", "platform", "customer_name", "sku", "commands", "command_details", "engrave", "engrave_text", "engrave_type", "engrave_position", "engrave_font", "note", "status", "platform_order_id", "is_trial", "via_chat", "chat_note"],
+  instructions: ["order_no", "platform", "customer_name", "sku", "commands", "command_details", "engrave", "engrave_text", "engrave_type", "engrave_position", "engrave_font", "note", "status", "platform_order_id", "is_trial", "via_chat", "chat_note", "piece_no"],
   waitlist: ["order_no", "platform", "customer_name", "sku", "note", "informed", "platform_order_id", "is_trial", "expected_at"],
   cases: ["kind", "order_no", "platform", "customer_name", "sku", "qty", "topic", "detail", "resolution", "status", "replacement_sku", "shipping_charge", "shipping_refund", "bank_info", "shipping_address", "return_date", "images", "note", "platform_order_id", "is_trial",
     "return_type", "return_reason", "refund_amount", "refund_bank", "refund_account", "refund_account_name"],
@@ -58,9 +58,11 @@ const bad = (msg: string, status = 400) => NextResponse.json({ error: msg }, { s
 const uuidRe = /^[0-9a-f-]{36}$/i;
 
 /** คำสั่งที่มีอยู่แล้วของออเดอร์ + สินค้าเดียวกัน (ไม่นับถังขยะ) · ไม่มี SKU = นับใบที่ไม่มี SKU เหมือนกัน */
-async function findDuplicateInstruction(admin: ReturnType<typeof supabaseAdmin>, orderNo: string, sku: string | null): Promise<string | null> {
+async function findDuplicateInstruction(admin: ReturnType<typeof supabaseAdmin>, orderNo: string, sku: string | null, pieceNo: number | null = null): Promise<string | null> {
   let q = admin.from("order_instructions").select("id").eq("order_no", orderNo.trim()).is("deleted_at", null).limit(1);
   q = sku && sku.trim() ? q.eq("sku", sku.trim()) : q.is("sku", null);
+  // สลักหลายชิ้น (2026-12-17): รุ่นเดียวกันหลายใบ = คนละชิ้น · ใบเก่าไม่มีเลขชิ้น (null) = ชิ้นที่ 1
+  q = pieceNo && pieceNo > 1 ? q.eq("piece_no", pieceNo) : q.or("piece_no.is.null,piece_no.eq.1");
   const { data } = await q;
   return ((data ?? [])[0] as { id?: string } | undefined)?.id ?? null;
 }
@@ -83,6 +85,7 @@ function normalize(t: OpsTableKey, row: Row, before: Row | null): string | null 
     if ("command_details" in row) row.command_details = cleanCommandDetails(row.command_details, (row.commands ?? before?.commands ?? []) as string[]);
     if ("via_chat" in row) row.via_chat = row.via_chat === true;
     if ("chat_note" in row) row.chat_note = typeof row.chat_note === "string" && row.chat_note.trim() ? row.chat_note.trim().slice(0, 300) : null;
+    if ("piece_no" in row) { const n = Math.round(Number(row.piece_no)); row.piece_no = row.piece_no != null && Number.isFinite(n) && n >= 1 && n <= 999 ? n : null; }
     if (row.engrave_type && !(ENGRAVE_TYPES as readonly string[]).includes(String(row.engrave_type))) return "รูปแบบสลักไม่ถูกต้อง";
     if (row.engrave_position && !(ENGRAVE_POSITIONS as readonly string[]).includes(String(row.engrave_position))) return "ตำแหน่งสลักไม่ถูกต้อง";
     if ("status" in row && !["todo", "done"].includes(String(row.status))) return "สถานะไม่ถูกต้อง";
@@ -155,7 +158,7 @@ export async function GET(request: Request) {
     const no = cleanOrderNo(lookup);
     const [{ data: ins }, { data: cases }] = no
       ? await Promise.all([
-          admin.from("order_instructions").select("id, status, commands, engrave_text").eq("order_no", order?.order_no ?? no).is("deleted_at", null).limit(5),
+          admin.from("order_instructions").select("id, status, commands, engrave, engrave_text, sku, piece_no").eq("order_no", order?.order_no ?? no).is("deleted_at", null).limit(60),
           admin.from("after_sales_cases").select("id, kind, status, topic").eq("order_no", order?.order_no ?? no).is("deleted_at", null).limit(5),
         ])
       : [{ data: [] }, { data: [] }];
@@ -385,8 +388,9 @@ export async function POST(request: Request) {
   }
   // กันซ้ำ (สเปก 7.1 · เจ้าของเลือกข้อ 4): ออเดอร์ + สินค้าเดียวกันมีคำสั่งอยู่แล้ว → ไม่สร้างใบที่ 2 ส่ง id ใบเดิมกลับให้หน้าจอเปิดแทน
   if (t === "instructions" && row.order_no && body.allow_duplicate !== true) {
-    const dup = await findDuplicateInstruction(admin, String(row.order_no), (row.sku as string | null) ?? null);
-    if (dup) return NextResponse.json({ error: "ออเดอร์นี้ + สินค้านี้มีคำสั่งพิเศษอยู่แล้ว — เปิดใบเดิมให้แก้แทน", existing_id: dup }, { status: 409 });
+    const piece = typeof row.piece_no === "number" ? row.piece_no : null;
+    const dup = await findDuplicateInstruction(admin, String(row.order_no), (row.sku as string | null) ?? null, piece);
+    if (dup) return NextResponse.json({ error: piece && piece > 1 ? `ออเดอร์นี้ + สินค้านี้ ชิ้นที่ ${piece} มีคำสั่งพิเศษอยู่แล้ว — เปิดใบเดิมให้แก้แทน` : "ออเดอร์นี้ + สินค้านี้มีคำสั่งพิเศษอยู่แล้ว — เปิดใบเดิมให้แก้แทน", existing_id: dup }, { status: 409 });
   }
   if (t === "instructions" && row.status === "done") row.done_at = new Date().toISOString();
   const me = await whoAmI(request, admin);

@@ -40,7 +40,7 @@ import { EngraveLookHover } from "@/components/engrave-look";
 import { useOpsOptions } from "./shared";
 
 type CardMini = { id: string; message: string | null; printed_at: string | null; hand_written_at: string | null; updated_at: string };
-type InsMini = { id: string; status: string; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; engrave_font?: string | null; commands: string[]; command_details?: Record<string, CommandDetail> | null; via_chat?: boolean; chat_note?: string | null; note?: string | null; sku?: string | null; done_at?: string | null };
+type InsMini = { id: string; status: string; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; engrave_font?: string | null; commands: string[]; command_details?: Record<string, CommandDetail> | null; via_chat?: boolean; chat_note?: string | null; note?: string | null; sku?: string | null; done_at?: string | null; piece_no?: number | null };
 type NoteRow = {
   id: string; order_no: string | null; customer_name: string | null; status: string | null; ordered_at: string | null; ship_by_at: string | null; packed_at: string | null;
   platform: string | null; platform_code: string | null; brand_id: string | null; brand_name: string | null; note: string | null;
@@ -257,10 +257,31 @@ const WORK_PILL: Record<NoteRow["work"], { label: string; label_en: string; cls:
  *  แถบ 5 ช่อง + "n/5 ชื่อขั้น" (ชี้ = คำอธิบายขั้น) · ขั้น 2 มี "ขาด…" กดแล้วเปิดลิ้นชักตรงช่องนั้น · ไอคอนพิมพ์ ใบสลัก/การ์ด (เขียว = พิมพ์แล้ว · แดง = ยังไม่) */
 const STAGE_BAR: Record<InsStage, string> = { waiting: "bg-slate-400", incomplete: "bg-amber-500", print: "bg-sky-500", wait: "bg-violet-500", done: "bg-emerald-500" };
 const STAGE_TEXT: Record<InsStage, string> = { waiting: "text-slate-600", incomplete: "text-amber-800", print: "text-sky-800", wait: "text-violet-700", done: "text-emerald-700" };
-function ProgressCell({ r, onMissing }: { r: NoteRow; onMissing?: (field: string) => void }) {
+/** ป้าย "สลัก 2/4" (สลักหลายชิ้น · เจ้าของเลือก 2026-12-17 ข้อเสนอ 4) — ชื่อที่ใส่แล้ว / ชิ้นที่ลูกค้าสั่ง
+ *  โชว์เมื่อออเดอร์มีชิ้นสลักมากกว่า 1 · ไม่ครบ = สีเหลือง กดแล้วเปิดชิ้นที่ยังขาดชื่อ (ยังไม่มีใบ = เปิดใบใหม่ของชิ้นที่เหลือ) */
+function engraveCount(r: NoteRow): { named: number; total: number } | null {
+  const ordered = r.engrave.items.reduce((n, i) => n + Math.max(1, Number(i.qty) || 1), 0);
+  const ins = r.instructions.filter((i) => i.engrave);
+  const total = Math.max(ordered, ins.length);
+  if (total < 2) return null;
+  return { named: ins.filter((i) => (i.engrave_text ?? "").trim()).length, total };
+}
+function EngraveCountPill({ r, onOpen }: { r: NoteRow; onOpen?: () => void }) {
+  const t = useT();
+  const c = engraveCount(r);
+  if (!c) return null;
+  const ok = c.named >= c.total;
+  const cls = `inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium ${ok ? "bg-emerald-50 text-emerald-700" : "bg-amber-100 text-amber-800"}`;
+  const label = <><Icon name={ok ? "check" : "signature"} className="h-3 w-3" />{t(`สลัก ${c.named}/${c.total}`, `Engrave ${c.named}/${c.total}`)}</>;
+  const title = ok ? t("ใส่ชื่อสลักครบทุกชิ้นแล้ว", "Every piece has an engraving name") : t(`ยังขาดชื่อสลัก ${c.total - c.named} ชิ้น — กดเพื่อไปใส่`, `${c.total - c.named} piece(s) still need a name — click to fill in`);
+  return !ok && onOpen
+    ? <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} title={title} className={`${cls} underline decoration-amber-400 underline-offset-2 hover:bg-amber-200`}>{label}</button>
+    : <span title={title} className={cls}>{label}</span>;
+}
+function ProgressCell({ r, onMissing, onEngrave }: { r: NoteRow; onMissing?: (field: string) => void; onEngrave?: () => void }) {
   const st = r.stage;
   const t = useT();
-  if (!st) return <div className="flex flex-col items-start gap-1"><WorkPill r={r} /><PrintIcons r={r} /></div>;
+  if (!st) return <div className="flex flex-col items-start gap-1"><WorkPill r={r} /><EngraveCountPill r={r} onOpen={onEngrave} /><PrintIcons r={r} /></div>;
   const info = INS_STAGE_INFO[st];
   const miss = r.missing ?? [];
   const hint = t(info.hint, info.hint_en);
@@ -273,6 +294,7 @@ function ProgressCell({ r, onMissing }: { r: NoteRow; onMissing?: (field: string
       {st === "incomplete" && miss.map((m) => onMissing
         ? <button key={m} type="button" onClick={(e) => { e.stopPropagation(); onMissing(m); }} title={t("เปิดคำสั่งตรงช่องนี้", "Open the instruction at this field")} className="text-left text-[11px] font-medium text-amber-800 underline decoration-amber-300 underline-offset-2 hover:text-amber-900">{t("ขาด", "Missing: ")}{m}</button>
         : <span key={m} className="text-[11px] text-amber-800">{t("ขาด", "Missing: ")}{m}</span>)}
+      <EngraveCountPill r={r} onOpen={onEngrave} />
       {(r.instructions.length > 1 || r.closed) && <span className="text-[10px] text-slate-400">{[r.instructions.length > 1 ? `${r.instructions.length} ${t("คำสั่ง", "instructions")}` : "", r.closed ? (r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : t("ส่งแล้ว", "Shipped")) : ""].filter(Boolean).join(" · ")}</span>}
       <PrintIcons r={r} />
     </div>
@@ -429,6 +451,12 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
   const navRows = visibleRef.current.filter((x) => !x.id.startsWith("card:"));
   const openRowObj = openFor ? (rows ?? []).find((x) => x.id === openFor) ?? null : null;
   const closeIns = () => { setInsFor(null); setInsRow(null); setOpenFor(null); setFocusField(null); };
+  /** กดป้าย "สลัก 2/4": เปิดชิ้นแรกที่ยังไม่มีชื่อ · ทุกใบมีชื่อแต่ยังไม่ครบจำนวนที่สั่ง = เปิดใบใหม่ (ติ๊กชิ้นที่เหลือให้เอง) */
+  const openEngraveGap = (r: NoteRow) => {
+    const gap = r.instructions.find((i) => i.engrave && !(i.engrave_text ?? "").trim());
+    if (gap) { setOpenFor(r.id); setFocusField("ชื่อที่จะสลัก"); void openExisting(gap.id); return; }
+    openRow(r, null);
+  };
 
   /** ไม่ใช่งานพิเศษ (ซ่อน) / กลับเป็นงานพิเศษ — หลายออเดอร์ได้ · ย้อนกลับจากแจ้งผลมุมจอ (ข้อ 1) */
   const setNotSpecial = async (list: NoteRow[], value: boolean) => {
@@ -558,8 +586,8 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
 
   // ── ตาราง = ตารางกลาง DataTable (เจ้าของสั่ง 2026-12-14 แทนตารางเล็ก MiniTable) ──
   //   ช่องในตารางอ่านฟังก์ชันล่าสุดจาก ref → คอลัมน์จำไว้ได้ ไม่สร้างใหม่ทุกรอบ
-  const live = useRef({ actions, openRow, canEdit });
-  live.current = { actions, openRow, canEdit };
+  const live = useRef({ actions, openRow, openEngraveGap, canEdit });
+  live.current = { actions, openRow, openEngraveGap, canEdit };
   const gridRows = useMemo<GridRow[] | null>(() => rows ? rows.map((r) => toGridRow(r, t)) : null, [rows, t]);
   const columns = useMemo<ColumnDef<GridRow>[]>(() => [
     // ร้าน/ออเดอร์ เหมือนเดิม · ความคืบหน้า = แบบ B · แพ็ก/ส่ง = ป้ายเดียว (ข้อ 2)
@@ -571,7 +599,7 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
     { id: "stage_txt", accessorKey: "stage_txt", header: t("ความคืบหน้า", "Progress"), size: 165,
       meta: { filterable: true, filterType: "select", filterLabel: t("ขั้นงาน", "Step"), help: t("แถบ 5 ขั้น: 1 รอสร้างคำสั่ง · 2 กรอกไม่ครบ · 3 รอพิมพ์ · 4 พิมพ์แล้ว รอของ/รอส่ง · 5 เสร็จ — ไอคอนเขียว = พิมพ์แล้ว แดง = ยังไม่พิมพ์", "5 steps: 1 waiting · 2 incomplete · 3 to print · 4 printed, awaiting goods/shipping · 5 done — green icon = printed, red = not yet") },
       sortingFn: (a, b) => (a.original.stage ? INS_STAGE_INFO[a.original.stage].no : 9) - (b.original.stage ? INS_STAGE_INFO[b.original.stage].no : 9),
-      cell: ({ row }) => { const r = row.original; const l = live.current; return <ProgressCell r={r} onMissing={l.canEdit ? (m) => l.openRow(r, undefined, m) : undefined} />; } },
+      cell: ({ row }) => { const r = row.original; const l = live.current; return <ProgressCell r={r} onMissing={l.canEdit ? (m) => l.openRow(r, undefined, m) : undefined} onEngrave={l.canEdit ? () => l.openEngraveGap(r) : undefined} />; } },
     { id: "ship_txt", accessorKey: "ship_txt", header: t("แพ็ก / ส่ง", "Pack / ship"), size: 130,
       sortingFn: (a, b) => cmpStr(a.original.ship_by_at && !a.original.closed ? a.original.ship_by_at : "9999", b.original.ship_by_at && !b.original.closed ? b.original.ship_by_at : "9999"), cell: ({ row }) => <PackShipPill r={row.original} /> },
     { id: "act", header: "", size: 175, enableSorting: false, enableHiding: false, meta: { noExport: true }, cell: ({ row }) => live.current.actions(row.original) },
@@ -629,7 +657,7 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
             <div className="flex items-center gap-2"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" /><span className="min-w-0 truncate font-mono text-[12px] text-slate-700">{r.order_no}</span><span className="flex-1" /><PackShipPill r={r} /></div>
             <WorkCell r={r} compact />
             <NoteCell r={r} />
-            <ProgressCell r={r} onMissing={canEdit ? (m) => openRow(r, undefined, m) : undefined} />
+            <ProgressCell r={r} onMissing={canEdit ? (m) => openRow(r, undefined, m) : undefined} onEngrave={canEdit ? () => openEngraveGap(r) : undefined} />
             <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-slate-400">{fmt(r.ordered_at)}</span>{actions(r)}</div>
           </div>
         )}
@@ -640,7 +668,7 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
         // กดแถว = ลิ้นชัก (สเปก 7.3 · เจ้าของเลือก 2026-12-05) · key = ใบ → เปลี่ยนใบแล้วฟอร์มเริ่มใหม่
         <InstructionForm key={insRow?.id ?? `new:${openFor ?? ""}:${insFor?.sku ?? ""}`} mode="drawer"
           row={insRow} prefill={insFor} options={opsOptions} onOptionsChanged={reloadOpsOptions} readOnly={!canEdit} canDelete={canDeleteIns}
-          pieces={openRowObj && openRowObj.instructions.length > 1 ? openRowObj.instructions.map((i, n) => ({ id: i.id, label: i.sku || t(`ชิ้นที่ ${n + 1}`, `Piece ${n + 1}`) })) : undefined}
+          pieces={openRowObj && openRowObj.instructions.length > 1 ? openRowObj.instructions.map((i, n) => ({ id: i.id, label: !i.sku ? t(`ชิ้นที่ ${n + 1}`, `Piece ${n + 1}`) : openRowObj.instructions.filter((x) => x.sku === i.sku).length > 1 ? `${i.sku} #${i.piece_no ?? 1}` : i.sku })) : undefined}
           onPiece={(id) => void openExisting(id)}
           onAddPiece={openRowObj && canEdit && orderRow(openRowObj) && insRow ? () => openRow(openRowObj, null) : undefined}
           nav={openFor ? { ids: navRows.map((x) => x.id), id: openFor, onNavigate: (id) => { const n = navRows.find((x) => x.id === id); if (n) openRow(n); } } : undefined}
