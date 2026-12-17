@@ -5,6 +5,7 @@
  * พิมพ์ A4 แล้วตัด/เคลือบติดโต๊ะ: แพ็คเสร็จ · มีปัญหา · อัดใหม่ · ยกเลิก · ย้อนการยิง · รับทราบ · ของเสีย · บันทึก + การ์ดรหัสของเสีย D… + การ์ดกล่องทุกขนาด (ยิงการ์ดกล่อง = ตั้งกล่องที่ใช้จริง)
  * ทุกใบพิมพ์ไทย (บรรทัดหลัก) + อังกฤษ (บรรทัดรอง) ในใบเดียว · บาร์โค้ดตัวเดียว ค่าไม่เปลี่ยนตามภาษา (สเปก 6 ธ.ค. ข้อ 4)
  * รหัสขึ้นต้น *PK- (lib/packing PACK_CMD_PREFIX) · พิมพ์เป็น Code128 เท่านั้น (Code39 ใช้ * เป็นตัวคั่น อ่านเพี้ยน)
+ * 📖 การ์ดที่มี howto (เช่น ติ๊กมือ) พิมพ์วิธีใช้ตัวเล็กใต้บาร์โค้ด ไทย + อังกฤษ
  * ⚙️ ตั้งค่าก่อนพิมพ์ (เจ้าของสั่ง 2026-12-17 · แบบในวิดเจ็ต + ข้อเสนอ 1-3): บาร์โค้ด / QR / ทั้งสอง · ขนาด เล็ก/กลาง/ใหญ่ · ชุดสำเร็จรูป + ติ๊กทีละใบ
  *   QR ใส่ค่าเดียวกับบาร์โค้ด (*PK-…) → สถานีอ่านเหมือนเดิม (ต้องใช้เครื่องยิงแบบ 2D / กล้องมือถือ) · การ์ดที่ไม่ติ๊ก = ไม่พิมพ์
  *   ค่าที่เลือกจำในเครื่อง (localStorage SETTINGS_KEY) + ปุ่มรีเซ็ต · ชุดตั้งชื่อเอง = ของกลาง PrintPresetMenu (table_id print:packing-cards)
@@ -36,7 +37,7 @@ function Barcode({ value, height = 70, width = 2 }: { value: string; height?: nu
 
 const CMD_TONE: Record<string, string> = {
   DONE: "border-emerald-600 text-emerald-700", PROBLEM: "border-red-600 text-red-700", REDO: "border-sky-600 text-sky-700", SKIP: "border-slate-500 text-slate-700",
-  UNDO: "border-amber-500 text-amber-700", ACK: "border-pink-600 text-pink-700", DEFECT: "border-orange-600 text-orange-700", SAVE: "border-orange-600 text-orange-700",
+  UNDO: "border-amber-500 text-amber-700", ACK: "border-pink-600 text-pink-700", MANUAL: "border-violet-600 text-violet-700", DEFECT: "border-orange-600 text-orange-700", SAVE: "border-orange-600 text-orange-700",
 };
 
 // ── ตั้งค่าการพิมพ์ ──────────────────────────────────────────────────
@@ -44,7 +45,7 @@ type CodeFormat = "bar" | "qr" | "both";
 type CardSize = "s" | "m" | "l";
 type CardSettings = { fmt: CodeFormat; size: CardSize; sel: string[] };
 const SETTINGS_KEY = "packing-cards:print-settings:v1";
-const DAILY_CODES = ["DONE", "PROBLEM", "REDO", "SKIP", "UNDO", "ACK"].map((k) => `*PK-${k}`);
+const DAILY_CODES = ["DONE", "PROBLEM", "REDO", "SKIP", "UNDO", "ACK", "MANUAL"].map((k) => `*PK-${k}`);
 const DEFAULT_SETTINGS: CardSettings = { fmt: "bar", size: "m", sel: DAILY_CODES };
 /** ขนาด: คอลัมน์ต่อแถว A4 · ความสูงบาร์โค้ด · ความกว้างเส้น · ขนาด QR (px) · ตัวหนังสือ */
 const SIZE_SPEC: Record<CardSize, { cols: string; barH: number; barW: number; qr: number; title: string; sub: string; pad: string }> = {
@@ -275,6 +276,12 @@ export default function PackingCardsPrintPage() {
                   <p className="mb-3 text-sm text-slate-600">{c.hint}</p>
                   <CardCode value={c.code} fmt={cfg.fmt} size={cfg.size} />
                   <p className="mt-1 font-mono text-xs text-slate-500">{c.code}</p>
+                  {c.howto && (   /* 📖 วิธีใช้ตัวเล็กใต้บาร์โค้ด (เจ้าของขอ 2026-12-17) */
+                    <div className="mt-2 border-t border-slate-200 pt-1.5 text-left text-[10px] leading-snug text-slate-600">
+                      <p>{c.howto}</p>
+                      {c.howtoEn && <p className="text-slate-400">{c.howtoEn}</p>}
+                    </div>
+                  )}
                 </div>
               );
             })}

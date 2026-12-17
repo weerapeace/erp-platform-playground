@@ -26,16 +26,22 @@ export type PackCommand =
   | { kind: "defect" }
   | { kind: "defect_code"; code: string }
   | { kind: "save" }
+  | { kind: "manual" }
   | { kind: "box"; box: string };
 
 /** label = บรรทัดหลัก (ไทย) · en = บรรทัดรอง (อังกฤษ) — การ์ดใบเดียวพิมพ์ทั้งสองภาษา บาร์โค้ดไม่เปลี่ยนตามภาษา (สเปก 6 ธ.ค. ข้อ 4) */
-export const PACK_COMMANDS: { code: string; label: string; en: string; hint: string }[] = [
+/** howto / howtoEn = วิธีใช้ตัวเล็กใต้บาร์โค้ด (ไม่บังคับ · เจ้าของขอ 2026-12-17 "คู่มือที่บาร์โค้ดเล็ก ๆ") */
+export const PACK_COMMANDS: { code: string; label: string; en: string; hint: string; howto?: string; howtoEn?: string }[] = [
   { code: `${PACK_CMD_PREFIX}DONE`, label: "แพ็คเสร็จ", en: "Packing Done", hint: "จบออเดอร์นี้ เก็บคลิป" },
   { code: `${PACK_CMD_PREFIX}PROBLEM`, label: "มีปัญหา", en: "Problem", hint: "จบแบบมีปัญหา (ของขาด/ผิด/เสีย)" },
   { code: `${PACK_CMD_PREFIX}REDO`, label: "อัดใหม่", en: "Re-record", hint: "ทิ้งคลิปนี้ เริ่มอัดออเดอร์เดิมใหม่" },
   { code: `${PACK_CMD_PREFIX}SKIP`, label: "ยกเลิก", en: "Cancel", hint: "ปิดออเดอร์นี้โดยไม่บันทึกว่าแพ็คแล้ว" /* เดิม "ข้าม" — เจ้าของขอเปลี่ยน 2026-12-06 · รหัส *PK-SKIP เดิม การ์ดที่พิมพ์ไปแล้วยังยิงได้ */ },
   { code: `${PACK_CMD_PREFIX}UNDO`, label: "ย้อนการยิง", en: "Undo Scan", hint: "ยิงสินค้าผิดชิ้น — ลบการยิงครั้งล่าสุด" },
   { code: `${PACK_CMD_PREFIX}ACK`, label: "รับทราบ", en: "Acknowledged", hint: "รับทราบงานพิเศษ (สลักชื่อ/ห่อ/การ์ด) ก่อนยิงสินค้า" },
+  // ✋ ติ๊กมือด้วยการ์ด (เจ้าของสั่ง 2026-12-17 · แบบ B): ยิงครั้งที่ 1 = เลือกรายการแรกที่ยังไม่ครบ · ยิงครั้งที่ 2 = ติ๊ก 1 ชิ้น "ไม่มีสติกเกอร์บาร์โค้ด" · ยิงต่อ = วนรายการถัดไป
+  { code: `${PACK_CMD_PREFIX}MANUAL`, label: "ติ๊กมือ", en: "Hand Tick", hint: "สินค้าไม่มีบาร์โค้ด — ติ๊กแทนการยิงสินค้า",
+    howto: "ยิง 1 ครั้ง = เลือกรายการแรกที่ยังไม่ครบ · ยิงซ้ำ = ติ๊ก 1 ชิ้น (ไม่มีสติกเกอร์บาร์โค้ด) · ยิงต่อ = ชิ้นถัดไป · ยิง \"ย้อนการยิง\" = ยกเลิกการเลือก",
+    howtoEn: "Scan once = select the first unfinished item · scan again = tick 1 piece (no barcode sticker) · keep scanning = next piece · scan \"Undo Scan\" = cancel the selection" },
   // 🧯 ของเสีย (สเปก 7 ธ.ค.): ของเสีย → ยิงสินค้า → ยิงการ์ดรหัส D01… → บันทึก · การ์ดรหัส D พิมพ์จากรายการรหัสของเสีย (QC)
   { code: `${PACK_CMD_PREFIX}DEFECT`, label: "ของเสีย", en: "Defect", hint: "เปิดหน้าแจ้งของเสีย แล้วยิงสินค้าที่เสีย + การ์ดรหัส D" },
   { code: `${PACK_CMD_PREFIX}SAVE`, label: "บันทึก", en: "Save", hint: "บันทึกแจ้งของเสีย" },
@@ -59,6 +65,7 @@ export function parsePackCommand(raw: string): PackCommand | null {
   if (up === "ACK") return { kind: "ack" };
   if (up === "DEFECT") return { kind: "defect" };
   if (up === "SAVE") return { kind: "save" };
+  if (up === "MANUAL") return { kind: "manual" };
   if (/^D\d{2}$/.test(up)) return { kind: "defect_code", code: up };
   if (up.startsWith("BOX-") && rest.length > 4) return { kind: "box", box: rest.slice(4).trim() };
   return null;
@@ -236,6 +243,11 @@ export function allChecked(items: CheckItem[]): boolean {
 
 export function checkProgress(items: CheckItem[]): { done: number; total: number } {
   return items.reduce((a, it) => ({ done: a.done + Math.min(itemCount(it), it.qty), total: a.total + it.qty }), { done: 0, total: 0 });
+}
+
+/** ✋ การ์ดติ๊กมือ: รายการแรก (ตามลำดับเดิม) ที่ยังใส่ไม่ครบ — ไม่มี = null */
+export function firstUnfinishedKey(items: CheckItem[]): string | null {
+  return items.find((it) => itemCount(it) < it.qty)?.key ?? null;
 }
 
 // ── บันทึก ─────────────────────────────────────────────────────────────

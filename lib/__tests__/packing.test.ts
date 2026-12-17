@@ -181,3 +181,18 @@ describe("shopCodeGuesses — เดารหัสจากรหัสร้�
     expect(bestGuess("ZZZZ-1", (c) => known.has(c))).toBeNull();
   });
 });
+
+import { parsePackCommand as parseCmd2, firstUnfinishedKey, PACK_COMMANDS as CMDS2 } from "@/lib/packing";
+describe("การ์ดติ๊กมือ *PK-MANUAL", () => {
+  it("อ่านการ์ดได้ (ตัวเล็ก/เว้นวรรคก็ได้) และมีในรายการการ์ด", () => {
+    expect(parseCmd2("*PK-MANUAL")).toEqual({ kind: "manual" });
+    expect(parseCmd2(" *pk-manual ")).toEqual({ kind: "manual" });
+    expect(CMDS2.some((c) => c.code === "*PK-MANUAL" && c.howto && c.howtoEn)).toBe(true);
+  });
+  it("เลือกรายการแรกที่ยังไม่ครบ ตามลำดับเดิม", () => {
+    const mk = (key: string, qty: number, scanned: number, manual = 0) => ({ key, qty, codes: [], scanned, manual });
+    expect(firstUnfinishedKey([mk("a", 1, 1), mk("b", 2, 1), mk("c", 1, 0)])).toBe("b");
+    expect(firstUnfinishedKey([mk("a", 1, 0, 1), mk("b", 1, 1)])).toBeNull();
+    expect(firstUnfinishedKey([])).toBeNull();
+  });
+});

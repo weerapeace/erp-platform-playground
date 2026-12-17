@@ -38,7 +38,7 @@ import { useT, useLang } from "@/components/i18n";
 import { tr, getLang } from "@/lib/lang";
 import { followupQueueId, followupReasonLabel } from "@/lib/order-followup";   // 📦 งานส่งของตามไป   // 🌐 โหมดอังกฤษ (2026-12-06): JSX ใช้ t() · ข้อความในตัวจัดการเหตุการณ์ใช้ tr() (ไม่ต้องเพิ่ม deps)
 import {
-  applyItemScan, allChecked, boxSizeText, checkProgress, itemCount, parsePackCommand, undoItemScan, isFreshLock, PACK_PROBLEMS, manualReasonLabel, packSpecialItems, specialSummary,
+  applyItemScan, allChecked, boxSizeText, checkProgress, itemCount, parsePackCommand, undoItemScan, firstUnfinishedKey, MANUAL_REASONS, isFreshLock, PACK_PROBLEMS, manualReasonLabel, packSpecialItems, specialSummary,
   type SpecialItem, type SpecialKind, type CheckItem, type FinishMethod, type PackFinishStatus, type PackGate, type BoxSize,
 } from "@/lib/packing";
 import { useClipRecorder, type RecordedClip } from "./use-clip-recorder";
@@ -223,7 +223,12 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const [lastScanAt, setLastScanAt] = useState<number | null>(null); // แถบสถานะ: เครื่องสแกนยิงล่าสุดเมื่อไหร่
   const [manualOpen, setManualOpen] = useState(false);               // มือถือ: ช่องพิมพ์เลขซ่อนหลังปุ่ม "พิมพ์เอง" (ไม่เด้งคีย์บอร์ด)
   const manualRef = useRef<HTMLInputElement>(null);
-  const [manualFor, setManualFor] = useState<string | null>(null);   // ป๊อปเลือกเหตุผลติ๊กมือ (รอบ 6) — key บรรทัด
+  const [manualFor, setManualFor] = useState<string | null>(null);
+  // ✋ การ์ดติ๊กมือ (*PK-MANUAL · 2026-12-17 แบบ B): ยิงครั้งที่ 1 = เลือกบรรทัดนี้ (ไฮไลต์) · ยิงซ้ำ = ติ๊ก 1 ชิ้น "ไม่มีสติกเกอร์บาร์โค้ด"
+  const [pickKey, setPickKey] = useState<string | null>(null);
+  const pickRef = useRef<string | null>(null);
+  pickRef.current = pickKey;
+  const manualTickRef = useRef<(key: string, reason: string) => void>(() => {});   // ป๊อปเลือกเหตุผลติ๊กมือ (รอบ 6) — key บรรทัด
   useEffect(() => { if (manualOpen) manualRef.current?.focus(); }, [manualOpen]);
   // PC: เปิดหน้า/กลับมาแท็บสถานี = เคอร์เซอร์อยู่ช่องยิงบาร์โค้ดเลย (เจ้าของขอ 2026-12-01 "ไม่ต้องมากดแล้วค่อยยิง")
   //   ย้ายไปของกลาง useScanFocus (ใช้ร่วมกับสแกนรับคืน/นับสต๊อก/POS/หน้าสแกน) · มือถือไม่ทำ (กันคีย์บอร์ดเด้ง) · Esc = ล้างช่อง
@@ -546,6 +551,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const undoLast = useCallback(() => {
     const a = activeRef.current;
     if (!a) return;
+    // ✋ กำลังเลือกบรรทัดจากการ์ดติ๊กมือ → ย้อน = ยกเลิกการเลือก (ยังไม่ลบการยิง · ข้อเสนอ 1)
+    if (pickRef.current) { setPickKey(null); say("info", tr("ยกเลิกการเลือกติ๊กมือแล้ว", "Hand-tick selection cancelled")); return; }
     const last = a.history[a.history.length - 1];
     if (!last) { say("info", tr("ยังไม่มีการยิงให้ย้อน", "No scan to undo yet")); return; }
     if (last.key.startsWith("gift:")) {   // 🎁 ย้อนของแถม
@@ -665,6 +672,23 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         if (cmd.kind === "done" && pendingRef.current) { await openOrder(pendingRef.current, true); return; }
         say("info", tr("ยังไม่มีออเดอร์ที่กำลังแพ็ค — ยิงใบปะหน้าหรือเลือกจากคิวก่อน", "No order being packed — scan a shipping label or pick from the queue first")); return;
       }
+      if (cmd.kind === "manual") {
+        if (needsAck(a)) { say("error", ackBlockText(), "error"); return; }
+        const cur = pickRef.current ? a.lines.find((l) => l.key === pickRef.current && itemCount(l) < l.qty) : undefined;
+        if (cur) {   // ยิงซ้ำ = ติ๊ก 1 ชิ้น
+          setPickKey(null);
+          manualTickRef.current(cur.key, MANUAL_REASONS[0]);
+          const n = itemCount(cur) + 1;
+          say("ok", tr(`ติ๊กแล้ว ${cur.info.sku_code ?? cur.info.name} (ไม่มีสติกเกอร์บาร์โค้ด) ${n}/${cur.qty}`, `Ticked ${cur.info.sku_code ?? cur.info.name} (no barcode sticker) ${n}/${cur.qty}`));
+          return;
+        }
+        const k = firstUnfinishedKey(a.lines);
+        if (!k) { setPickKey(null); say("info", tr("สินค้าครบแล้ว — ไม่มีรายการให้ติ๊ก", "All items done — nothing to tick")); return; }
+        const l = a.lines.find((x) => x.key === k);
+        setPickKey(k);
+        say("info", tr(`เลือก ${l?.info.sku_code ?? l?.info.name ?? ""} — ยิงการ์ด "ติ๊กมือ" อีกครั้ง = ติ๊ก 1 ชิ้น (แตะรายการอื่นเพื่อเปลี่ยนได้)`, `Selected ${l?.info.sku_code ?? l?.info.name ?? ""} — scan "Hand Tick" again to tick 1 piece (tap another item to change)`), "ok");
+        return;
+      }
       if (cmd.kind === "done") requestDone("card");
       else if (cmd.kind === "undo") undoLast();
       else if (cmd.kind === "problem") { setProblemOpen(true); sound("warn"); }
@@ -680,6 +704,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 
     // กำลังแพ็คอยู่ → ลองนับเป็นสินค้าก่อน
     if (a) {
+      if (pickRef.current) setPickKey(null);   // ✋ ยิงสินค้าจริงระหว่างเลือกติ๊กมือ = ยกเลิกการเลือก แล้วนับตามปกติ (ข้อเสนอ 2)
       const r = applyItemScan(a.lines, code);
       // 🎁 ไม่ใช่สินค้า / สินค้าตัวนี้ครบแล้ว → ลองนับเป็นของแถม (ของแถมเป็น SKU เดียวกับที่ลูกค้าซื้อได้)
       const gs = r.result.kind !== "ok" && a.gifts.length ? applyItemScan(a.gifts, code) : null;
@@ -824,6 +849,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     setAct({ ...a, lines, history: [...a.history, { key, kind: "manual" }], checkedAt: all ? a.checkedAt ?? new Date().toISOString() : a.checkedAt });
     sound(all ? "done" : "ok");
   };
+  manualTickRef.current = manualTick;
   // 🎁 ของแถม: แตะ "ใส่แล้ว" (ทีละชิ้น) · ข้าม (ของหมด) · ยกเลิกข้าม — ย้อนได้ด้วย "ย้อนการยิงล่าสุด"
   const giftTick = (key: string, pick: string | null) => {
     const a = activeRef.current;
@@ -848,7 +874,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const resetStationView = () => {
     if (recRef.current.recording) void recRef.current.stop({ discard: true });
     autoClipRef.current = null; recRef.current.setOverlay(null);
-    setAct(null); setPending(null); setBlocked(null); setDefectDraft(null); setProblemOpen(false); setProblemNote(""); setFlash(null); setManualFor(null);
+    setAct(null); setPending(null); setBlocked(null); setDefectDraft(null); setProblemOpen(false); setProblemNote(""); setFlash(null); setManualFor(null); setPickKey(null);
     doneConfirmAt.current = 0; setPhoneTab("queue");
   };
   const enterTrial = async () => {
@@ -1109,7 +1135,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                 )}
 
                 {active && <RiskyBuyerBanner risk={activeRisk} className="text-base" />}
-                {active && <OrderPanel half={half} a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")} boxes={boxes} showPack={!!look.showPack} imgSize={String(look.imgSize ?? "m")} onTogglePack={(v) => setMyLook(setSectionField(myLook, "packing", "showPack", v))} onManual={(key) => setManualFor(key)} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} onGiftTick={giftTick} onGiftSkip={giftSkip} onGiftUnskip={giftUnskip} />}
+                {active && <OrderPanel half={half} a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")} boxes={boxes} showPack={!!look.showPack} imgSize={String(look.imgSize ?? "m")} onTogglePack={(v) => setMyLook(setSectionField(myLook, "packing", "showPack", v))} onManual={(key) => setManualFor(key)} pickKey={pickKey} onPick={(key) => { setPickKey(key); const l = active.lines.find((x) => x.key === key); say("info", tr(`เลือก ${l?.info.sku_code ?? l?.info.name ?? ""} — ยิงการ์ด "ติ๊กมือ" = ติ๊ก 1 ชิ้น`, `Selected ${l?.info.sku_code ?? l?.info.name ?? ""} — scan "Hand Tick" to tick 1 piece`)); }} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} onGiftTick={giftTick} onGiftSkip={giftSkip} onGiftUnskip={giftUnskip} />}
                 {active && tabbed && !manualOpen && (
                   <div className="grid grid-cols-2 gap-2">
                     <button type="button" onClick={undoLast} disabled={!active.history.length} className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-2.5 text-sm disabled:opacity-40"><Icon name="back" /> {t("ย้อนการยิง", "Undo scan")}</button>
@@ -1194,10 +1220,12 @@ function CheckRing({ n, qty, over }: { n: number; qty: number; over: boolean }) 
 }
 
 // ── แผงออเดอร์ที่กำลังแพ็ค ──
-function OrderPanel({ half = false, a, special, station, onAck, boxes, showPack, imgSize, onTogglePack, onManual, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
+function OrderPanel({ half = false, a, special, station, onAck, boxes, showPack, imgSize, onTogglePack, onManual, pickKey = null, onPick, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
   /** 🪟 ครึ่งจอ: ข้อมูลออเดอร์+กล่องย่อไปวางข้างกล้อง · หมายเหตุว่าง = ไม่โชว์ · เช็กของติดเหนือปุ่มแพ็คเสร็จ */
   half?: boolean;
-  a: Active; special: SpecialItem[]; station: string; onAck: () => void; boxes: BoxSize[]; showPack: boolean; imgSize: string; onTogglePack: (v: boolean) => void; onManual: (key: string) => void; onMinus: (key: string) => void; onBox: (name: string) => void; onUndoLast: () => void; onClose: () => void;
+  a: Active; special: SpecialItem[]; station: string; onAck: () => void; boxes: BoxSize[]; showPack: boolean; imgSize: string; onTogglePack: (v: boolean) => void; onManual: (key: string) => void; onMinus: (key: string) => void;
+  /** ✋ บรรทัดที่การ์ดติ๊กมือเลือกอยู่ · แตะบรรทัดอื่น (ที่ยังไม่ครบ) = ย้ายการเลือก (ข้อเสนอ 3) */
+  pickKey?: string | null; onPick?: (key: string) => void; onBox: (name: string) => void; onUndoLast: () => void; onClose: () => void;
   onGiftTick: (key: string, pick: string | null) => void; onGiftSkip: (key: string, reason: string) => void; onGiftUnskip: (key: string) => void;
 }) {
   const t = useT();
@@ -1330,10 +1358,11 @@ function OrderPanel({ half = false, a, special, station, onAck, boxes, showPack,
         )}
         <ul className={`divide-y divide-slate-100 ${half ? "max-h-[42vh] overflow-y-auto" : ""} ${special.length > 0 && !a.ackAt ? "pointer-events-none opacity-40" : ""}`}>
           {sortedLines.map((l) => {
-            const n = itemCount(l), done = n >= l.qty, over = overKey === l.key;
+            const n = itemCount(l), done = n >= l.qty, over = overKey === l.key, picked = pickKey === l.key && !done;
             const img = r2ImageUrl(l.info.image_key, 160);
             return (
-              <li key={l.key} className={`flex items-center gap-3 border-l-4 px-3 py-2 ${over ? "animate-pulse border-l-red-600 bg-red-50" : done ? "border-l-transparent bg-emerald-50" : "border-l-amber-500"}`}>
+              <li key={l.key} onClick={(e) => { if (pickKey && !done && !picked && onPick && !(e.target as HTMLElement).closest("button, a, input")) onPick(l.key); }}
+                className={`flex items-center gap-3 border-l-4 px-3 py-2 ${over ? "animate-pulse border-l-red-600 bg-red-50" : picked ? "border-l-sky-600 bg-sky-50 ring-2 ring-inset ring-sky-500" : done ? "border-l-transparent bg-emerald-50" : "border-l-amber-500"} ${pickKey && !done && !picked ? "cursor-pointer" : ""}`}>
                 <HoverImage url={img ? r2ImageUrl(l.info.image_key, 480) : null} size={imgSize === "s" ? 40 : imgSize === "l" ? 84 : 56} previewSize={imgSize === "l" ? 360 : 300} rounded="rounded-lg" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-slate-900">{l.info.name}</p>
@@ -1345,6 +1374,7 @@ function OrderPanel({ half = false, a, special, station, onAck, boxes, showPack,
                     {l.info.level === "parent" && <span className="ml-1 text-amber-700">{t("(รู้แค่รุ่น ไม่รู้สี)", "(model only, colour unknown)")}</span>}
                     {l.info.level === "none" && <span className="ml-1 text-amber-700">{t("(จับคู่สินค้าไม่ได้ — ติ๊กมือ)", "(product not matched — tick by hand)")}</span>}
                   </p>
+                  {picked && <p className="text-sm font-bold text-sky-700">{t("เลือกอยู่ — ยิงการ์ด \"ติ๊กมือ\" อีกครั้ง = ติ๊ก 1 ชิ้น", "Selected — scan \"Hand Tick\" again to tick 1 piece")}</p>}
                   {over && <p className="text-sm font-bold text-red-700">{t("ยิงเกิน! เอาออก 1 ชิ้น", "Too many! Take 1 out")}</p>}
                   {l.manual > 0 && <p className="text-xs text-slate-500">{t("ติ๊กมือ", "Ticked by hand")} {l.manual} · {l.reason ? manualReasonLabel(l.reason, lang) : ""}</p>}
                   {showPack && !!l.info.packaging?.length && (
