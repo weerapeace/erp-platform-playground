@@ -113,15 +113,17 @@ export function unitFromSpan(span: number): number {
  *   ใช้กันชั้นตามไปแย่งชิ้นแบบตอนเดาจากพื้นที่ (เจ้าของเจอ 2026-12-17: ขอบแผงหน้าแย่งชิ้นเล็ก) · ไฟล์ที่ไม่ใช่แบบ CLO (ชั้นตามน้อยกว่า 40%) = ไม่มีชั้นตาม
  */
 export function layerFollowers(meshes: Pick<Lay3dMesh, "area">[]): boolean[] {
+  // ขอบหนา = เล็กกว่า 8% ของผิว (หูหิ้ว/สายแคบ ขอบใหญ่ถึง 6% · เดิม 3% ทำให้ B-50 ไม่ผ่านเกณฑ์ไฟล์ CLO · 2026-12-17)
+  const EDGE = 0.08;
   const out = meshes.map(() => false);
   const same = (a: number, b: number) => a > 0 && b > 0 && Math.abs(a - b) / Math.max(a, b) < 0.06;
   meshes.forEach((m, i) => {
     if (i > 0 && !out[i - 1] && same(m.area, meshes[i - 1].area)) { out[i] = true; return; }
-    for (const j of [i - 1, i - 2]) if (j >= 0 && !out[j] && meshes[j].area > 0 && m.area < meshes[j].area * 0.03) { out[i] = true; return; }
+    for (const j of [i - 1, i - 2]) if (j >= 0 && !out[j] && meshes[j].area > 0 && m.area < meshes[j].area * EDGE) { out[i] = true; return; }
   });
   // ไฟล์ CLO จริง = มีชุด 3 ชั้น (ผิว · ผิวใน · ขอบเล็ก) เรียงกันเยอะ · ไฟล์ทั่วไปที่มีชิ้นซ้าย/ขวาขนาดเท่ากันติดกัน ≠ CLO
   let tri = 0;
-  for (let i = 0; i + 2 < meshes.length; i++) if (same(meshes[i].area, meshes[i + 1].area) && meshes[i + 2].area < meshes[i].area * 0.03) { tri++; i += 2; }
+  for (let i = 0; i + 2 < meshes.length; i++) if (same(meshes[i].area, meshes[i + 1].area) && meshes[i + 2].area < meshes[i].area * EDGE) { tri++; i += 2; }
   const live = meshes.filter((m) => m.area > 0).length;
   return tri * 3 >= live * 0.4 ? out : meshes.map(() => false);
 }
