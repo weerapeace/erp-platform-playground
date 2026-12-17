@@ -53,7 +53,8 @@ const urgencyOf = (r: QueueRow, now: number) => queueUrgency(isAlarmCarrier(r.ca
 const DUE_TONE: Record<string, string> = { late: "bg-red-100 text-red-700", today: "bg-amber-100 text-amber-800", tomorrow: "bg-slate-100 text-slate-600", later: "bg-slate-100 text-slate-500" };
 
 /** phone = มือถือ (2026-12-16 ข้อเสนอ 3): ตัวเลขสรุปบนหัว · ชิปกรองเลื่อนข้าง · การ์ดใหญ่ · ด่วนขึ้นก่อน · ไม่มีกล่องเลื่อนซ้อน */
-export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = false }: { refreshKey: number; activeOrderId: string | null; meId: string | null; onPick: (row: QueueRow) => void; phone?: boolean }) {
+/** searchOnly = ครึ่งจอ (เจ้าของเลือก 2026-12-17): โชว์แค่ช่องค้นหา · พิมพ์แล้วผลโผล่ไม่เกิน 5 ใบ · onShowAll = ปุ่ม "ดูคิวทั้งหมด" */
+export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = false, searchOnly = false, onShowAll }: { refreshKey: number; activeOrderId: string | null; meId: string | null; onPick: (row: QueueRow) => void; phone?: boolean; searchOnly?: boolean; onShowAll?: () => void }) {
   const t = useT();
   const { lang } = useLang();
   const [rows, setRows] = useState<QueueRow[] | null>(null);
@@ -105,6 +106,8 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
     // มือถือ: Instant → เลยกำหนด → ส่งวันนี้ ขึ้นก่อน (คงลำดับเดิมในกลุ่ม) · PC คงเดิม
     return phone ? urgentFirst(sorted, (r) => urgencyOf(r, now)) : sorted;
   }, [rows, q, filter, now, view.sort, phone]);
+  const SEARCH_MAX = 5;
+  const visible = searchOnly ? (q.trim() ? shown.slice(0, SEARCH_MAX) : []) : shown;
   const counts = useMemo(() => queueCounts((rows ?? []).map((r) => urgencyOf(r, now))), [rows, now]);
   const instantCount = (rows ?? []).filter((r) => isAlarmCarrier(r.carrier)).length;
   const specialCount = (rows ?? []).filter((r) => r.special).length;
@@ -115,6 +118,12 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
+      {searchOnly ? (
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p className="font-semibold text-slate-800">{t("หาออเดอร์ในคิว", "Find an order in the queue")}</p>
+          {onShowAll && <button type="button" onClick={onShowAll} className="text-sm text-sky-700 hover:underline">{t(`ดูคิวทั้งหมด${rows ? ` (${rows.length})` : ""} →`, `See whole queue${rows ? ` (${rows.length})` : ""} →`)}</button>}
+        </div>
+      ) : (
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="font-semibold text-slate-800">{t("รอแพ็ค", "Waiting to pack")} {rows ? `(${rows.length})` : ""}</p>
         <div className="flex items-center gap-2 text-xs">
@@ -127,7 +136,8 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
           <button type="button" onClick={() => void load()} className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800"><Icon name="refresh" /> {t("รีเฟรช", "Refresh")}</button>
         </div>
       </div>
-      {prep && (
+      )}
+      {prep && !searchOnly && (
         <div className="mb-2 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs text-orange-900">
           <button type="button" onClick={() => setPrepOpen((v) => !v)} className="flex w-full items-center gap-1.5 text-left font-semibold">
             <Icon name="gift" /> {t(`ของแถมที่ต้องเตรียม · ${prep.orders} ออเดอร์ · ${prep.items.reduce((n, i) => n + i.qty, 0)} ชิ้น`, `Gifts to prepare · ${prep.orders} order(s) · ${prep.items.reduce((n, i) => n + i.qty, 0)} pc(s)`)}
@@ -140,7 +150,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
           )}
         </div>
       )}
-      {phone && rows && (
+      {phone && rows && !searchOnly && (
         // มือถือ: ตัวเลขสรุป กดแล้วกรองทันที (ข้อเสนอ 3)
         <div className="mb-2 grid grid-cols-3 gap-2">
           {([["all", t("รอแพ็ค", "To pack"), counts.total, "bg-slate-100 text-slate-900"], ["urgent", t("ด่วน", "Urgent"), counts.urgent, "bg-red-50 text-red-700"], ["special", t("งานพิเศษ", "Special"), specialCount, "bg-pink-50 text-pink-700"]] as [Filter, string, number, string][]).map(([k, label, n, tone]) => (
@@ -150,8 +160,8 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
           ))}
         </div>
       )}
-      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นเลขออเดอร์ / เลขพัสดุ / สินค้า", "Search order / tracking no. / product")} className={`mb-2 w-full rounded-lg border border-slate-300 px-3 text-sm ${phone ? "py-2.5" : "py-1.5"}`} />
-      {phone ? (
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={searchOnly && rows ? t(`ค้นคิวรอแพ็ค ${rows.length} ใบ: เลขออเดอร์ / เลขพัสดุ / สินค้า`, `Search ${rows.length} waiting orders: order / tracking no. / product`) : t("ค้นเลขออเดอร์ / เลขพัสดุ / สินค้า", "Search order / tracking no. / product")} className={`mb-2 w-full rounded-lg border border-slate-300 px-3 text-sm ${phone ? "py-2.5" : "py-1.5"}`} />
+      {searchOnly ? null : phone ? (
         <ScrollTabRow activeKey={filter} className="mb-2" ariaLabel={t("กรองคิว", "Filter queue")}>
           {chips.map(([k, label]) => (
             <button key={k} data-tab-key={k} type="button" onClick={() => setFilter(k)} className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${filter === k ? "bg-slate-900 font-medium text-white" : "bg-slate-100 text-slate-700"}`}>{label}</button>
@@ -166,10 +176,11 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
       )}
       {error ? <ErrorState title={t("โหลดคิวไม่ได้", "Couldn't load the queue")} hint={error} onRetry={() => void load()} />
         : !rows ? <LoadingState label={t("กำลังโหลดคิว…", "Loading queue…")} />
+        : searchOnly && !q.trim() ? null
         : shown.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">{rows.length ? t("ไม่มีออเดอร์ตามตัวกรอง", "No orders match this filter") : t("ไม่มีออเดอร์รอแพ็ค", "No orders waiting to pack")}</p>
         : (
           <ul className={`flex flex-col pr-0.5 ${phone ? "gap-2" : "max-h-[55vh] gap-1.5 overflow-auto"}`}>
-            {shown.map((r) => {
+            {visible.map((r) => {
               const due = shipDue({ ship_by_at: r.ship_by_at, status: "new" }, now);
               const lockedByOther = r.lock && r.lock.packer_id !== meId;
               const isActive = r.id === activeOrderId;
@@ -213,6 +224,9 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
             })}
           </ul>
         )}
+      {searchOnly && shown.length > SEARCH_MAX && q.trim() !== "" && (
+        <button type="button" onClick={onShowAll} className="mt-2 w-full text-center text-sm text-sky-700 hover:underline">{t(`และอีก ${shown.length - SEARCH_MAX} ใบ — ดูคิวทั้งหมด`, `${shown.length - SEARCH_MAX} more — see whole queue`)}</button>
+      )}
     </div>
   );
 }

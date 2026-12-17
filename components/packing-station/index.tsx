@@ -20,7 +20,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { packFetch, usePackTrial, enterPackTrial, exitPackTrial, restartPackTrial, clearStaleTrialFlag, trialClipStore, isPackTrial } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { buildTrialSamples, trialSummary, trialPackedCount, trialLabels, isTrialId, TRIAL_LABELS_KEY, TRIAL_WRONG_CODE, TRIAL_CLIP_LIMIT, type TrialItem } from "@/lib/packing-trial";
-import { ConfirmDialog } from "@/components/modal";
+import { ConfirmDialog, Drawer } from "@/components/modal";
+import { CollapsibleSections, useSectionLayout } from "@/components/collapsible-sections";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { useScanGun } from "@/components/scan-input/use-scan-gun";
@@ -141,7 +142,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const t = useT();
   const { lang } = useLang();
   const [tab, setTab] = useState<Tab>("station");
-  const [phoneTab, setPhoneTab] = useState<PhoneTab>("queue");
+  const [phoneTab, setPhoneTab] = useState<PhoneTab>("pack");   // มือถือเปิดมาที่ "แพ็ค" (เจ้าของสั่ง 2026-12-17)
   const [settings, setSettings] = useState<StationSettingsValue>(() => loadSettings());
   const [boxes, setBoxes] = useState<BoxSize[]>([]);
   const [active, setActive] = useState<Active | null>(null);
@@ -191,6 +192,14 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const doneConfirmAt = useRef(0);                              // กดจบตอนยังเช็กไม่ครบ = กดซ้ำภายใน 4 วิ เพื่อยืนยัน
   const busyRef = useRef(false);
   const isPhone = useMediaQuery("(max-width: 1023px)");
+  // 🪟 ครึ่งจอ (640–1023px · PC แบ่งจอ / แท็บเล็ตพับ — เจ้าของเลือกแบบ A 2026-12-17): ไม่มีแท็บ · กล้อง+ช่องยิง+ออเดอร์ที่แพ็คอยู่บนสุด
+  //   คิว = ช่องค้นหา (ผลไม่เกิน 5 ใบ + ปุ่มดูคิวทั้งหมดในลิ้นชัก) · แพ็คแล้ววันนี้ = แถบพับได้ · แบบมือถือ (gun/pair/camera) ยังทำงานเหมือนเดิม
+  const half = useMediaQuery("(min-width: 640px) and (max-width: 1023px)");
+  const finePointer = useMediaQuery("(pointer: fine)");                  // มีเมาส์ = PC แบ่งจอ → ช่องยิงจับโฟกัสเองได้ (ไม่มีคีย์บอร์ดเด้ง)
+  const tabbed = isPhone && !half;                                       // แยกแท็บ แพ็ค/คิว/แพ็คแล้ว เฉพาะมือถือจอเล็ก
+  const halfPc = half && finePointer;
+  const [queueAllOpen, setQueueAllOpen] = useState(false);
+  const doneLayout = useSectionLayout("packing-done-half", ["done"], { collapsed: ["done"] });
   const soundBank = usePackSoundBank();                              // ชุดเสียงกลาง (ใช้ร่วมทุกโต๊ะ)
   // หน้าตาของฉัน → แอปนี้ (ตามคน ทุกเครื่อง · lib/my-look "packing"): สีตอนยิง · ความดังของฉัน · ขนาดรูป · พื้นมืด · โชว์กล้อง/บรรจุภัณฑ์
   const look = useMyLookSection("packing");
@@ -212,7 +221,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   useEffect(() => { if (manualOpen) manualRef.current?.focus(); }, [manualOpen]);
   // PC: เปิดหน้า/กลับมาแท็บสถานี = เคอร์เซอร์อยู่ช่องยิงบาร์โค้ดเลย (เจ้าของขอ 2026-12-01 "ไม่ต้องมากดแล้วค่อยยิง")
   //   ย้ายไปของกลาง useScanFocus (ใช้ร่วมกับสแกนรับคืน/นับสต๊อก/POS/หน้าสแกน) · มือถือไม่ทำ (กันคีย์บอร์ดเด้ง) · Esc = ล้างช่อง
-  const scanFocus = useScanFocus(manualRef, { enabled: !isPhone && tab === "station", phoneQuery: "(max-width: 1023px)", onEscape: () => setTyped("") });
+  const scanFocus = useScanFocus(manualRef, { enabled: (!isPhone || halfPc) && tab === "station", phoneQuery: halfPc ? "(max-width: 639px)" : "(max-width: 1023px)", onEscape: () => setTyped("") });
   // ⚠️ ผู้ซื้อเสี่ยง (2026-12-03 ข้อเสนอ 3): เปิดออเดอร์ของคนในรายชื่อ = แถบเตือนเด่น + เสียงเตือน 1 ครั้งต่อออเดอร์ (ของกลาง components/risky-buyer)
   const activeOrderId = active?.data.order.id ?? null;
   const orderRisks = useOrderRisks([activeOrderId]);
@@ -875,7 +884,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const trialSum = trial.state ? trialSummary(trial.state) : null;
   const trialPacked = trial.state ? trialPackedCount(trial.state) : 0;
   const trialWrong = (trialSum?.wrongScans ?? 0) + (active?.wrongScans.length ?? 0);
-  const show = (pt: PhoneTab) => !isPhone || phoneTab === pt;   // มือถือ: แยกแท็บ · PC: เห็นหมด
+  const show = (pt: PhoneTab) => !tabbed || phoneTab === pt;   // มือถือ: แยกแท็บ · PC/ครึ่งจอ: เห็นหมด
+  const queueActiveId = active ? (active.data.followup ? followupQueueId(active.data.followup.id) : active.data.order.id) : null;
 
   // ── กล้อง: มีกล้อง = ภาพสด · ไม่ใช้/เสีย = แถบเหลืองเล็ก แพ็คต่อได้ (ข้อเสนอ 5) ──
   const camera = (
@@ -999,14 +1009,14 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
           onUnsupported={() => toast.warning(t("เครื่องนี้อ่านบาร์โค้ดจากกล้องไม่ได้ (iPhone) — ใช้เครื่องยิง หรือกด \"พิมพ์เอง\"", "This device can't read barcodes with the camera (iPhone) — use a scanner or tap \"Type it\""))} />
       )}
 
-      {tab === "station" && isPhone && !remotePhone && (
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
-          {([["queue", t("คิว", "Queue")], ["pack", active ? t("กำลังแพ็ค", "Packing") : t("แพ็ค", "Pack")], ["done", trial.on ? `${t("แพ็คแล้ว", "Packed")} ${trialPacked}` : t("แพ็คแล้ว", "Packed")]] as [PhoneTab, string][]).map(([k, label]) => (
-            <button key={k} type="button" onClick={() => setPhoneTab(k)} className={`rounded-lg py-1.5 text-sm font-medium ${phoneTab === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"}`}>
-              {label}{k === "pack" && active ? " ●" : ""}
-            </button>
-          ))}
-        </div>
+      {/* มือถือจอเล็ก: แท็บ แพ็ค | คิว | แพ็คแล้ว (แพ็คขึ้นก่อน · เจ้าของสั่ง 2026-12-17) — แท็บกลาง ScrollTabs */}
+      {tab === "station" && tabbed && !remotePhone && (
+        <ScrollTabs fill activeKey={phoneTab} onChange={(k) => setPhoneTab(k as PhoneTab)}
+          items={[
+            { key: "pack", label: `${active ? t("กำลังแพ็ค", "Packing") : t("แพ็ค", "Pack")}${active ? " ●" : ""}` },
+            { key: "queue", label: t("คิว", "Queue") },
+            { key: "done", label: trial.on ? `${t("แพ็คแล้ว", "Packed")} ${trialPacked}` : t("แพ็คแล้ว", "Packed") },
+          ]} />
       )}
 
       {tab === "station" && !remotePhone && (
@@ -1014,18 +1024,18 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
           {/* ซ้าย: กล้อง + ช่องยิง + คิวรอแพ็ค */}
           <div className="flex flex-col gap-3">
             <div className={show("pack") ? "flex flex-col gap-3" : "hidden"}>{camera}</div>
-            <form onSubmit={(e) => { e.preventDefault(); const v = typed; setTyped(""); if (!v.trim() && needsAck(activeRef.current)) { ackSpecial("key"); return; } if (isPhone) { setManualOpen(false); manualRef.current?.blur(); } void handleScan(v); }} className={`gap-2 ${(show("queue") || show("pack")) && (!isPhone || manualOpen) ? "flex" : "hidden"}`}>
+            <form onSubmit={(e) => { e.preventDefault(); const v = typed; setTyped(""); if (!v.trim() && needsAck(activeRef.current)) { ackSpecial("key"); return; } if (tabbed) { setManualOpen(false); manualRef.current?.blur(); } void handleScan(v); }} className={`gap-2 ${(show("queue") || show("pack")) && (!tabbed || manualOpen) ? "flex" : "hidden"}`}>
               <input ref={manualRef} value={typed} onChange={(e) => setTyped(e.target.value)}
                 onKeyDown={(e) => { const now = performance.now(); const gap = now - inputKeyAt.current; inputKeyAt.current = now; if (e.key === " " && !typed && gap > 150 && !e.repeat && needsAck(activeRef.current)) { e.preventDefault(); ackSpecial("key"); } }} placeholder={t("ยิงบาร์โค้ด หรือพิมพ์เลขออเดอร์/เลขพัสดุ แล้วกด Enter", "Scan a barcode or type the order / tracking no., then press Enter")}
                 className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" inputMode="text" autoComplete="off" />
               <button type="submit" disabled={busy} className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-50">{busy ? t("กำลังค้น…", "Searching…") : t("ค้น", "Find")}</button>
-              {isPhone && <button type="button" onClick={() => { setManualOpen(false); setTyped(""); }} aria-label={t("ปิดช่องพิมพ์", "Close input")} className="rounded-lg border border-slate-200 px-3 text-sm text-slate-500">×</button>}
+              {tabbed && <button type="button" onClick={() => { setManualOpen(false); setTyped(""); }} aria-label={t("ปิดช่องพิมพ์", "Close input")} className="rounded-lg border border-slate-200 px-3 text-sm text-slate-500">×</button>}
             </form>
             {(show("queue") || show("pack")) && <ScanReadyBadge state={scanFocus} className="-mt-2 self-start" />}
-            {isPhone && !manualOpen && show("queue") && (
+            {tabbed && !manualOpen && show("queue") && (
               <button type="button" onClick={() => setManualOpen(true)} className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-2 text-sm text-slate-600"><Icon name="edit" /> {t("พิมพ์เลขออเดอร์ / เลขพัสดุเอง", "Type order / tracking no.")}</button>
             )}
-            {show("queue") && <PackQueue refreshKey={refreshKey} activeOrderId={active ? (active.data.followup ? followupQueueId(active.data.followup.id) : active.data.order.id) : null} meId={packerId} onPick={(r) => void pickFromQueue(r)} phone={isPhone} />}
+            {show("queue") && !half && <PackQueue refreshKey={refreshKey} activeOrderId={queueActiveId} meId={packerId} onPick={(r) => void pickFromQueue(r)} phone={isPhone} />}
           </div>
 
           {/* ขวา: ออเดอร์ + แพ็คแล้ววันนี้ */}
@@ -1067,7 +1077,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                       {trial.on && <p className="mt-1 text-sm text-violet-700">{t(`โหมดทดลอง: เลือกออเดอร์ตัวอย่าง TRIAL-… บนสุดของคิว หรือยิงใบปะหน้าจริง (อ่านอย่างเดียว) · ซ้อมยิงผิดชิ้น = ยิง ${TRIAL_WRONG_CODE}`, `Trial mode: pick a TRIAL-… sample at the top of the queue or scan a real label (read only) · practise a wrong scan = scan ${TRIAL_WRONG_CODE}`)}</p>}
                       <button type="button" onClick={() => openDefect()} className="mt-3 inline-flex items-center gap-1 rounded-lg border border-orange-300 bg-orange-50 px-3 py-1.5 text-sm text-orange-800"><Icon name="warning" /> {t("แจ้งของเสีย (เจอในคลัง/ลูกค้าคืน)", "Report a defect (warehouse / customer return)")}</button>
                       <p className="mt-1 text-sm text-slate-500">{camOk ? t(`กล้องจะเริ่มอัดทันที (ไม่เกิน ${clipMinLabel(clipSec / 60)}) · `, `The camera starts recording right away (up to ${clipMinLabel(clipSec / 60, "en")}) · `) : ""}{t("ยิงใบถัดไป = จบใบเดิมอัตโนมัติ · เครื่องยิงเสียก็เลือกจากคิวได้", "Scanning the next label finishes the current one · if the scanner breaks, pick from the queue")}</p>
-                      {isPhone && (
+                      {tabbed && (
                         <div className="mt-3 flex flex-wrap justify-center gap-2">
                           <button type="button" onClick={() => setPhoneTab("queue")} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">{t("ไปที่คิวรอแพ็ค", "Go to queue")}</button>
                           <button type="button" onClick={() => setManualOpen(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"><Icon name="edit" /> {t("พิมพ์เอง", "Type it")}</button>
@@ -1129,10 +1139,21 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
               const l = active.lines.find((x) => x.key === manualFor);
               return l ? <ManualTickModal itemLabel={`${l.info.sku_code ?? l.info.shop_code ?? ""} ${l.info.name}`.trim()} onPick={(reason) => { setManualFor(null); manualTick(l.key, reason); }} onClose={() => setManualFor(null)} /> : null;
             })()}
-            {show("done") && <TodayPacked refreshKey={refreshKey} boxes={boxes} onRepack={(s) => void repack(s)} onChanged={bump} />}
+            {/* ครึ่งจอ: คิว = ช่องค้นหาอย่างเดียว (ต่อจากส่วนแพ็ค) + ปุ่มดูคิวทั้งหมดในลิ้นชัก · แพ็คแล้ววันนี้ = แถบพับได้ (จำรายคน) */}
+            {half && <PackQueue searchOnly onShowAll={() => setQueueAllOpen(true)} refreshKey={refreshKey} activeOrderId={queueActiveId} meId={packerId} onPick={(r) => void pickFromQueue(r)} phone={isPhone} />}
+            {half ? (
+              <CollapsibleSections layout={doneLayout} toolbar={false} sections={[{ id: "done", title: t("แพ็คแล้ววันนี้", "Packed today"), icon: "i:check", bare: true,
+                children: <TodayPacked refreshKey={refreshKey} boxes={boxes} onRepack={(s) => void repack(s)} onChanged={bump} /> }]} />
+            ) : show("done") && <TodayPacked refreshKey={refreshKey} boxes={boxes} onRepack={(s) => void repack(s)} onChanged={bump} />}
             {savingCount > 0 && <p className="text-xs text-slate-400">{t(`กำลังบันทึก ${savingCount} ออเดอร์…`, `Saving ${savingCount} order(s)…`)}</p>}
           </div>
         </div>
+      )}
+      {/* ครึ่งจอ: "ดูคิวทั้งหมด" = คิวเต็มในลิ้นชักด้านข้าง (ของกลาง Drawer) · เลือกออเดอร์แล้วปิดเอง */}
+      {half && (
+        <Drawer open={queueAllOpen} onClose={() => setQueueAllOpen(false)} title={t("คิวรอแพ็คทั้งหมด", "All orders waiting to pack")}>
+          <PackQueue refreshKey={refreshKey} activeOrderId={queueActiveId} meId={packerId} onPick={(r) => { setQueueAllOpen(false); void pickFromQueue(r); }} phone={isPhone} />
+        </Drawer>
       )}
     </div>
   );
