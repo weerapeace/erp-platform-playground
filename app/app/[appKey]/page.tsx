@@ -21,6 +21,7 @@ import { NotificationBell } from "@/components/notification-bell";
 import { LangToggle, useLang } from "@/components/i18n";
 import { StaffAppHome, useStaffAppPrefs } from "@/components/staff-app-home";
 import { AppAnnouncements } from "@/components/staff-app-home/announcements";
+import { AppAnnouncementPopups } from "@/components/staff-app-home/announcement-popups";
 import { appLabelFor, appMenuLabel, appMenuLook, appMenuSection } from "@/lib/staff-apps";
 import { Icon } from "@/components/icon";
 import { AccountMenu } from "@/components/account-menu";
@@ -382,6 +383,7 @@ export default function StandaloneApp() {
     <div className="h-[100dvh] flex flex-col bg-slate-100 overflow-hidden">
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} scope={searchScope} />
       <InstallHereBanner appLabel={app?.label ?? appKey} iconSrc={appIconSrc(app?.icon_url)} autoShow={installAsk} />
+      {isStaff && <AppAnnouncementPopups appKey={appKey} />}
       <ThemeApplier appKey={appKey} decor={false} />
       {user && permsKnown && can("packing.pack") && <UrgentOrderAlarm appKey={appKey} />}
       <header className={`relative flex-shrink-0 z-20 text-white px-3 sm:px-4 ${pageFull ? "hidden" : ""}`}

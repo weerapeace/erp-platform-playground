@@ -19,9 +19,8 @@ import { useDragReorder, DragHandle, moveItem } from "@/components/sortable-list
 import { ScrollTabs, type TabItem } from "@/components/scroll-tabs";
 import { useRememberedTab } from "@/lib/use-remembered-tab";
 import { StaffAppHome, type StaffHomeItem } from "@/components/staff-app-home";
-import { MultiUserPicker } from "@/app/tasks/multi-user-picker";
-import type { UserPickerValue } from "@/components/pickers";
-import { cleanAudience, describeAudience, type MenuAudience } from "@/lib/menu-audience";
+import { AudienceFields } from "@/components/audience-fields";
+import { describeAudience, type MenuAudience } from "@/lib/menu-audience";
 import { cleanDraft, draftChanged, publishProblems, STAFF_APP_LIMITS, type StaffAppDraft, type StaffAppMenu } from "@/lib/staff-apps";
 import { MenuPermissionMatrix } from "@/components/menu-permissions";
 import { LockStep, ViewAsStep, type AppGroupLite } from "./lock-steps";
@@ -40,7 +39,6 @@ export type StaffAppRow = {
   status: "draft" | "published"; draft: unknown; published_version: number; published_at: string | null; deleted_at: string | null; last_snapshot: unknown;
 };
 export type BuilderMenu = { id: string; label: string; href: string; icon: string | null; icon_url?: string | null; section?: string | null; app_keys?: string[] | null; is_active?: boolean | null; show_in_sidebar?: boolean | null; parent_id?: string | null; permission_key?: string | null; audience?: unknown };
-type Role = { key: string; label: string; active?: boolean };
 type Version = { id: string; version_no: number; note: string | null; created_by_name: string | null; created_at: string; snapshot: unknown };
 const STEPS = ["info", "menus", "who", "lock", "perm", "viewas", "news", "usage", "history"] as const;
 type Step = (typeof STEPS)[number];
@@ -436,50 +434,12 @@ function MenusStep({ draft, setDraft, menus, menuById, appLabels }: {
   );
 }
 
-// ── ขั้น 3 ──
+// ── ขั้น 3 ── (ช่องเลือกคนเห็น = ของกลาง AudienceFields)
 function WhoStep({ audience, onChange }: { audience: MenuAudience | null; onChange: (a: MenuAudience | null) => void }) {
-  const [roles, setRoles] = useState<Role[] | null>(null);
-  const [names, setNames] = useState<Record<string, string>>({});
-  const restricted = !!(audience?.roles?.length || audience?.users?.length);
-  const [mode, setMode] = useState<"all" | "some">(restricted ? "some" : "all");
-  useEffect(() => {
-    apiFetch("/api/admin/roles").then((r) => r.json()).then((j) => setRoles(((j.roles ?? []) as Role[]).filter((r) => r.active !== false && r.key !== "admin"))).catch(() => setRoles([]));
-    apiFetch("/api/admin/users").then((r) => r.json()).then((u) => {
-      setNames(Object.fromEntries(((u.data ?? []) as { id: string; display_name?: string | null; username?: string | null; email?: string | null }[]).map((x) => [x.id, (x.display_name || x.username || x.email || "").trim()])));
-    }).catch(() => {});
-  }, []);
-  const set = (p: Partial<MenuAudience>) => onChange(cleanAudience({ ...(audience ?? {}), ...p }));
-  const toVals = (list?: string[]) => (list ?? []).map((id) => ({ id, code: null, name: names[id] ?? id } as UserPickerValue));
-  const toggleRole = (k: string) => { const rs = audience?.roles ?? []; set({ roles: rs.includes(k) ? rs.filter((x) => x !== k) : [...rs, k] }); };
-  const chip = (on: boolean) => `h-8 rounded-full border px-3 text-sm ${on ? "border-violet-300 bg-violet-100 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"}`;
   return (
-    <div className="max-w-2xl space-y-4 text-sm">
-      <p className="text-slate-600">ตอนนี้: <b>{describeAudience(audience)}</b> · แอดมินเห็นทุกแอปเสมอ</p>
-      <div className="flex flex-wrap gap-4">
-        <label className="inline-flex cursor-pointer items-center gap-1.5"><input type="radio" checked={mode === "all"} onChange={() => { setMode("all"); onChange(audience?.hide_users?.length ? { hide_users: audience.hide_users } : null); }} className="accent-violet-600" /> ทุกคน</label>
-        <label className="inline-flex cursor-pointer items-center gap-1.5"><input type="radio" checked={mode === "some"} onChange={() => setMode("some")} className="accent-violet-600" /> เฉพาะบางตำแหน่ง / บางคน</label>
-      </div>
-      {mode === "some" && (
-        <>
-          <div>
-            <div className="mb-1 text-xs text-slate-500">ตำแหน่งที่เห็น</div>
-            <div className="flex flex-wrap gap-1.5">
-              {(roles ?? []).map((r) => <button key={r.key} type="button" onClick={() => toggleRole(r.key)} className={chip(!!audience?.roles?.includes(r.key))}>{r.label}</button>)}
-              {!roles && <span className="text-xs text-slate-400">กำลังโหลด…</span>}
-            </div>
-          </div>
-          <div>
-            <div className="mb-1 text-xs text-slate-500">ให้เห็นเพิ่มรายคน</div>
-            <MultiUserPicker value={toVals(audience?.users)} onChange={(v) => set({ users: v.map((u) => u.id) })} disableCreate />
-          </div>
-          {!restricted && <p className="text-xs text-amber-700">ยังไม่ได้เลือกใคร = ทุกคนยังเห็นอยู่</p>}
-        </>
-      )}
-      <div>
-        <div className="mb-1 text-xs text-slate-500">ซ่อนจากบางคน</div>
-        <MultiUserPicker value={toVals(audience?.hide_users)} onChange={(v) => set({ hide_users: v.map((u) => u.id) })} disableCreate />
-      </div>
-      <p className="text-xs text-slate-500">เมนูแต่ละตัวยังใช้สิทธิ์เดิมของระบบ — ถ้าพนักงานไม่มีสิทธิ์ของเมนูไหน จะไม่เห็นปุ่มนั้น (ตั้งสิทธิ์ตามเมนูได้ในรอบถัดไป)</p>
+    <div className="max-w-2xl">
+      <AudienceFields value={audience} onChange={onChange} adminNote="แอดมินเห็นทุกแอปเสมอ"
+        footer={<p className="text-xs text-slate-500">เมนูแต่ละตัวยังใช้สิทธิ์เดิมของระบบ — ถ้าพนักงานไม่มีสิทธิ์ของเมนูไหน จะไม่เห็นปุ่มนั้น (ตั้งสิทธิ์ตามเมนูได้ในรอบถัดไป)</p>} />
     </div>
   );
 }

@@ -1733,11 +1733,19 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "หน้าที่ใช้ StandaloneShell หรือเปลือกของตัวเอง (เปลือกหลักกันให้อยู่แล้ว)",
   },
   {
-    key: "staff-app-home", label: "หน้าแรกแอปพนักงาน (ปุ่มเมนูใหญ่)", code: "StaffAppHome · useStaffAppPrefs · AppAnnouncements", category: "layout",
+    key: "staff-app-home", label: "หน้าแรกแอปพนักงาน (ปุ่มเมนูใหญ่)", code: "StaffAppHome · useStaffAppPrefs · AppAnnouncements · AppAnnouncementPopups · AnnouncementCard · lib/staff-app-look", category: "layout",
     source: { path: "components/staff-app-home" },
-    what: "หน้าแรกของแอปพนักงาน: ปุ่มเมนูใหญ่จัดตามหัวข้อ (มือถือ 2 คอลัมน์) · ตัวเลขงานค้างบนปุ่ม · กล่องประกาศจากหัวหน้า · ค้นหาเมนู · ปักโปรด/ใช้ล่าสุดรายคน · TH/EN",
+    what: "หน้าแรกของแอปพนักงาน: ปุ่มเมนูใหญ่แบบกล่องสี (สี/ท่าขยับ/ไอคอนตั้งรายปุ่ม · ไอคอนเด้งตอนเปิด ขยับตอนชี้/แตะ) จัดตามหัวข้อ (มือถือ 2 คอลัมน์) · ตัวเลขงานค้างบนปุ่ม (เด้งเมื่อเพิ่ม) · ประกาศ 4 แบบ (แถบ · ป๊อปอัปกดรับทราบ · ป๊อปเตือน · การ์ดมุมจอ) + ใครรับทราบแล้ว · ค้นหาเมนู · ปักโปรดรายคน · TH/EN (2026-12-17 เอา \"ใช้ล่าสุด\" ออก)",
     when: "แอปเดี่ยว /app/<key> ที่เป็นแอปพนักงาน + ตัวอย่างหน้าจอในตัวช่วยสร้างแอป",
     notWhen: "หน้ารวมทุกแอป (/apps launcher) · แถบเมนูของแอปหลัก (เชลล์แอปเดี่ยวจัดให้แล้ว)",
+    doc: "staff-apps.md",
+  },
+  {
+    key: "audience-fields", label: "ช่องเลือกใครเห็น (ทุกคน / บางตำแหน่ง / บางคน / ซ่อนจาก)", code: "AudienceFields", category: "input",
+    source: { path: "components/audience-fields", names: ["AudienceFields"] },
+    what: "ช่องตั้ง \"ใครเห็น\" ค่า MenuAudience (lib/menu-audience) — ทุกคน · เฉพาะตำแหน่งที่ติ๊ก + ให้เห็นเพิ่มรายคน · ซ่อนจากบางคน · โหลดรายชื่อตำแหน่ง/คนเอง · ตัดสินว่าใครเห็นด้วย menuVisibleTo ที่เดียว",
+    when: "ฟอร์มที่ต้องตั้งว่าใครเห็นของชิ้นนั้น (ใช้แล้ว: ขั้น \"ใครเห็นแอป\" ในตัวช่วยสร้างแอปพนักงาน · ฟอร์มลงประกาศแอปพนักงาน)",
+    notWhen: "แท็บเมนูใน ⚙️ ตั้งค่าแอป (WhoEditor มีเรื่องสิทธิ์ของเมนูพ่วง ยังแยกอยู่ — ย้ายมาได้ถ้าตัดส่วนสิทธิ์ออก)",
     doc: "staff-apps.md",
   },
   {
