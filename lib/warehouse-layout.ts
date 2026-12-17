@@ -11,6 +11,7 @@
  *        + erp_wh_rack_templates (เทมเพลตของเรา) + erp_wh_floor_versions (ประวัติผังชั้น) · API /api/inventory/layout
  * คู่มือ: docs/warehouse-layout-3d.md
  */
+import { cleanFill, type WhRackFill } from "./warehouse-fill";
 import { cleanPartPaint, type FloorPaint, type PartPaint } from "@/lib/warehouse-paint";
 import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 
@@ -36,6 +37,8 @@ export type WhRack = {
   parked?: boolean;
   /** ติดล้อ (2026-12-11) — ลาก/หมุนได้ในหน้าดูผังปกติ · null = ไม่ติดล้อ */
   wheels?: WheelCfg | null;
+  /** ของเต็มชั้น (2026-12-17 · lib/warehouse-fill) — ม้วนผ้า/ซิป/โฟม ฯลฯ ต่อระดับหรือต่อช่อง · null = ว่าง */
+  fill?: WhRackFill | null;
 };
 export type WhFloorZone = { id: string; floor_id: string; label: string; kind: WhZoneKind; pos_x: number; pos_y: number; width: number; depth: number;
   /** แบบย่อย (รอบ 2.5): ลิฟต์/บันได up | down | elevator · ทางเดิน both | fwd | back · ไม่ใส่ = ค่าเริ่ม */
@@ -457,6 +460,8 @@ export type WhLayoutTree = {
 };
 export type WhLayoutResponse = WhLayoutTree & {
   stockZones: WhStockZone[];
+  /** ของเต็มชั้น: คงเหลือของวัตถุดิบที่ม้วนผูกไว้ (sku_id → จำนวนในหน่วยของวัตถุดิบ) · อ่านอย่างเดียว */
+  fillStock?: Record<string, number>;
   /** สีที่ตั้งเองของแต่ละโซนสต็อก (warehouse_id → #RRGGBB) · ไม่มี = สีเริ่มต้นตามประเภทโซน */
   zoneColors: Record<string, string>;
   /** เทมเพลตชั้นวางของเรา (ชุดสำเร็จจากระบบ = SYSTEM_RACK_TEMPLATES) */
@@ -786,6 +791,7 @@ export function cleanRack(v: Partial<WhRack>): Omit<WhRack, "id" | "floor_id"> {
     level_heights: lh && lh.some((x) => Math.abs(x - DEFAULT_LEVEL_H) > 1e-6) ? lh : null,
     parked: v.parked === true,
     wheels: cleanWheels(v.wheels),
+    fill: cleanFill(v.fill, levels, Math.round(clamp(num(v.bins, 3), LIMITS.bins[0], LIMITS.bins[1]))),
   };
 }
 export function cleanZone(v: Partial<WhFloorZone>): Omit<WhFloorZone, "id" | "floor_id"> {

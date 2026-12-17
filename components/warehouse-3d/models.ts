@@ -7,7 +7,9 @@
  * โครงอาคาร (รอบ 2): ผนังรอบตึกวาดเองจากขนาดตึก (นอกพื้น) · ผนังภายใน/เสา/บันได · ประตู/หน้าต่าง = ช่องเปิดบนแนวผนัง (ผนังเว้นช่องให้)
  * ชั้นวาง = ชั้นเหล็กเปิดโล่ง (เสา 4 มุม + แผ่นชั้นแต่ละระดับ + ฉากแบ่งช่องบาง ๆ) · สี = สีเฉพาะตัว → สีโซนสต็อก (ค่าตั้ง)
  */
-import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh } from "./engine";
+import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh, StageRoll } from "./engine";
+import { drawFillSlot } from "./models-fill";
+import { fillAt } from "@/lib/warehouse-fill";
 import { drawShopShape, shopShape } from "./models-extra";
 import { drawCatShape } from "./models-catalog";
 import { drawBinItem } from "./models-bins";
@@ -60,6 +62,8 @@ export function parsePick(p: string | null): Pick | null {
 }
 
 type Opts = {
+  /** ของเต็มชั้น: สต๊อกวัตถุดิบ (sku_id → เมตร/จำนวนคงเหลือ) ไว้ย่อขนาดม้วน */
+  fillStock?: Record<string, number>;
   editable: boolean;
   stockZones: WhStockZone[];
   zoneColors?: Record<string, string>;
@@ -250,6 +254,8 @@ function rackLite(r: WhRack, color: string, op: number, out: StageBox[]) {
 }
 
 
+/** ม้วน (ทรงกระบอก) ของผังชั้นที่กำลังวาด — floorModel ล้างก่อนวาด แล้วส่งออกเป็น model.rolls */
+let ROLLS: StageRoll[] = [];
 /** ชั้นวางเหล็กเปิดโล่ง 1 ตัว: เสา 4 มุม · แผ่นชั้นทุกระดับ · ฉากแบ่งช่อง · พื้นที่ช่อง (มองไม่เห็นแต่กดได้) */
 function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: StageDraggable[] = [], labels: StageLabel[] = []) {
   const isSel = isPicked(o, "rack", r.id);
@@ -264,7 +270,7 @@ function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: St
   // มีกล่องในชั้นวาง = แผ่นชั้นโปร่งขึ้น มองเห็นกล่องจากด้านบน
   const goods = new Map<string, number>();
   for (const it of o.binItems ?? []) if (it.rack_id === r.id) goods.set(`${it.level}:${it.bin}`, (goods.get(`${it.level}:${it.bin}`) ?? 0) + 1);
-  const hasBoxes = goods.size > 0 || (o.boxes ?? []).some((b) => b.rack_id === r.id);
+  const hasBoxes = goods.size > 0 || !!r.fill || (o.boxes ?? []).some((b) => b.rack_id === r.id);
   const counts = isSel || o.selected?.kind === "rack" && o.selected.id === r.id ? binCounts(r.id, o.binItems ?? [], o.boxes ?? []) : null;
   // เสา 4 มุม
   for (const [px, py] of [[0, 0], [r.width - POST, 0], [0, r.depth - POST], [r.width - POST, r.depth - POST]])
@@ -307,6 +313,10 @@ function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: St
         if (o.editable && !boxJoin) drags.push({ id: `box:${b.id}`, x: rect.x, y: rect.y, w: rect.w, d: rect.d, z: rect.z });
         bz += bh;
       }
+      // ของเต็มชั้น (ม้วนผ้า/ซิป/โฟม…) วางต่อบนกล่องจริง
+      const fs = fillAt(r.fill, l + 1, bi + 1);
+      if (fs) drawFillSlot(fs, { x, y, w, d, z0: bz, top: base + lh - PLATE - 0.02, along }, out, ROLLS,
+        { pick: `r:${r.id}:${l + 1}:${bi + 1}`, dragId: drag, op, stockM: fs.sku_id ? o.fillStock?.[fs.sku_id] ?? null : null });
       // ของที่วางตรงในช่อง = ก้อนสีเขียวเตี้ย ๆ (บนกล่องถ้ามี) · กดแล้วเลือกช่องนั้น
       const nGoods = goods.get(`${l + 1}:${bi + 1}`) ?? 0;
       const room = base + lh - PLATE - 0.02 - bz;
@@ -692,6 +702,7 @@ function partHandles(p: WhFloorPart): StageHandles {
 /** ผังชั้นเดียว: ชั้นวางทุกระดับ × ช่อง + โซนพื้น + โครงอาคาร (+ เตือนทางเดินแคบ ในโหมดจัดผัง) */
 export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): StageModel {
   WALL_H = o.fullWalls ? WALL_FULL : WALL_LOW;
+  ROLLS = [];
   const f = tree0.floors.find((x) => x.id === floorId);
   const b = f ? tree0.buildings.find((x) => x.id === f.building_id) : undefined;
   const area = { w: b?.width ?? 12, d: b?.depth ?? 8, h: 0 };
@@ -799,7 +810,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     const keep = new Set([o.selected?.id, ...(o.multi ?? []), ...(o.hits ?? [])].filter(Boolean) as string[]);
     for (let i = labels.length - 1; i >= 0; i--) { const ow = labels[i].own; if (ow && !keep.has(ow)) labels.splice(i, 1); }
   }
-  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, spinStep: o.editable ? undefined : 15 };
+  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, rolls: ROLLS, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, spinStep: o.editable ? undefined : 15 };
 }
 
 /** ที่พักชั้นวาง: พื้นจาง + ขอบเส้นประ + ป้าย (ลากชั้นวาง/ตู้/กองกล่องออกมาพัก แล้วลากกลับ) */

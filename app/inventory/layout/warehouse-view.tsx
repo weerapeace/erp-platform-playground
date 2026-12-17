@@ -534,7 +534,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, hideLabels, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null, speedTint: nav.level === "floor" && !countOv.active ? slot.tint : null };
+    const o = { fillStock: data.fillStock, modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, hideLabels, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null, speedTint: nav.level === "floor" && !countOv.active ? slot.tint : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -1677,6 +1677,13 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (!n) return;
       commit((t) => ({ ...t, racks: t.racks.map((v) => (ids.has(v.id) ? { ...v, color } : v)), items: t.items.map((v) => (ids.has(v.id) ? { ...v, color } : v)) }), [{ kind: "floor", id: floor.id }], tr(`เปลี่ยนสี ${n} ชิ้น`, `Recolour ${n} pieces`));
       toast.undo(tr(`เปลี่ยนสี ${n} ชิ้นแล้ว`, `Recoloured ${n} pieces`), undo);
+    },
+    fillRacks: (next, label) => {
+      if (!floor) return;
+      const ids = Object.keys(next).filter((id) => floorRacks.some((r) => r.id === id));
+      if (!ids.length) return;
+      commit((t) => ({ ...t, racks: t.racks.map((v) => (ids.includes(v.id) ? { ...v, fill: next[v.id] } : v)) }), [{ kind: "floor", id: floor.id }], label);
+      toast.undo(label, undo);
     },
     deleteSelected: () => {
       if (nav.level === "site" && sel?.kind === "decor") { api.deleteDecor(sel.id); return; }
@@ -3049,7 +3056,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   {!dockMode && dockExtra.count?.content}
                   {!dockMode && dockExtra.light?.content}
                   {editable
-                    ? <LenUnitCtx.Provider value={lenCtx}><EditPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
+                    ? <LenUnitCtx.Provider value={lenCtx}><EditPanel fillStock={data.fillStock} tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
                         sel={sel} multi={multi} pickMany={pickMany} onPickMany={setPickMany} snap={snapStep} onSnap={changeSnap} minAisle={MIN_AISLE} api={api} onClear={clearSel}
                         binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })} fullWalls={fullWalls} onFullWalls={setFullWalls}
                         boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)}

@@ -22,6 +22,8 @@ import { whDockDefs, whDockPresets, WH_DOCK_DEFAULT, type WhDockId } from "./pan
 import { ColorInput } from "@/components/color-picker";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { readRecentColors, rememberColor } from "@/lib/recent-colors";
+import { RackFillCard } from "./rack-fill-card";
+import type { WhRackFill } from "@/lib/warehouse-fill";
 import nextDynamic from "next/dynamic";
 import { hookRackGlb } from "@/components/warehouse-3d/models-hooks";
 /** หน้าอัปโหลดคลังโมเดล 3D กลาง (ราวตะขอ → ส่งไฟล์ .glb เข้าคลัง) — โหลดเฉพาะตอนกด */
@@ -87,6 +89,8 @@ export type EditApi = {
   updateMany: (patch: Partial<WhRack>) => void;
   /** เปลี่ยนสีทุกชิ้นที่เลือก (ชั้นวาง + วัตถุ) ทีเดียว · null = กลับสีเริ่ม · ย้อนได้ */
   recolorMany: (color: string | null) => void;
+  /** ของเต็มชั้น: แก้หลายชั้นวางในขั้นเดียว (ย้อนได้ทีเดียว) · null = ล้าง */
+  fillRacks: (next: Record<string, WhRackFill | null>, label: string) => void;
   deleteSelected: () => void;
   /** สีของโซนสต็อก (ค่าตั้ง) · null = กลับไปสีเริ่มต้น */
   setZoneColor: (warehouseId: string, color: string | null) => void;
@@ -564,7 +568,8 @@ function DecorCard({ dc, api, head }: { dc: WhDecor; api: EditApi; head: (t: str
 }
 
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
-  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls, dock }: {
+  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls, dock, fillStock }: {
+  fillStock?: Record<string, number>;
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
   multi: string[]; pickMany: boolean; onPickMany: (v: boolean) => void; snap: number; onSnap: (v: number) => void; minAisle: number;
@@ -750,6 +755,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(rack.id, l, b, "rack")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
         {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxOnly} api={api} />}
+        {rack && <RackFillCard key={rack.id} rack={rack} racks={tree.racks.filter((r) => r.floor_id === rack.floor_id && !r.parked)} boxes={boxes} items={binItems} stock={fillStock} api={api} selLevel={sel?.level} selBin={sel?.bin} />}
         {zone && zone.kind === "paint" && (() => {
           const group = samePaintZone(zone, tree.zones, stockZones, zoneColors);
           const area = Math.round(group.reduce((s, z) => s + z.width * z.depth, 0) * 10) / 10;

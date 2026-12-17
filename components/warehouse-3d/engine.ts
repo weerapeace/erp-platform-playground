@@ -36,6 +36,9 @@ export type StagePlate = { x: number; y: number; z: number; w: number; d: number
 /** แท่งสามเหลี่ยม (หลังคาจั่ว/ฟันเลื่อย · 2026-12-09) — กรอบ x,y,z,w,d,h · สันหลังคาวิ่งตามแกน axis
  *  peak = ตำแหน่งยอดตามด้านขวาง (0-1): 0.5 = จั่วกลาง · 0 หรือ 1 = ด้านหนึ่งตั้งตรง (ฟันเลื่อย) */
 export type StagePrism = { x: number; y: number; z: number; w: number; d: number; h: number; axis: "x" | "y"; peak: number; color: string; opacity?: number; pick?: string; dragId?: string };
+/** ทรงกระบอก (ม้วนผ้า/ม้วนซิป · ของเต็มชั้น 2026-12-17) — x,y,z = จุดกลาง · axis = แกนยาว · len = ยาว · r = รัศมี
+ *  วาดแบบ instancing: ม้วนที่ pick + dragId เดียวกันรวมเป็นก้อนเดียว (ของเยอะไม่หน่วง) · warn = ขอบส้ม (ใกล้หมด) */
+export type StageRoll = { x: number; y: number; z: number; r: number; len: number; axis: "x" | "y" | "z"; color: string; opacity?: number; warn?: boolean; pick?: string; dragId?: string };
 export type StageLabel = { /** id ชิ้นเจ้าของป้าย (ใช้ซ่อนชื่อ) — ตัววาดไม่ใช้ */ own?: string; text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string };
 export type StageDraggable = { id: string; x: number; y: number; w: number; d: number; z: number;
   /** ชิ้นอื่นที่ต้องลากตามไปด้วย (เช่น กล่องที่ซ้อนอยู่ข้างบน · ชั้นหนังสือ 3D) — ไม่ใส่ = ลากชิ้นเดียว */
@@ -63,6 +66,8 @@ export type StageModel = {
   boxes: StageBox[]; plates: StagePlate[]; labels: StageLabel[];
   /** แท่งสามเหลี่ยม (หลังคา) */
   prisms?: StagePrism[];
+  /** ทรงกระบอก (ของเต็มชั้น) */
+  rolls?: StageRoll[];
   draggables: StageDraggable[];
   editable: boolean;
   /** ระยะปัดตอนลาก/ยืด (เมตร · ค่าเริ่ม 0.5) */
@@ -408,6 +413,37 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const g = groupFor(p.dragId); g.add(mesh);
     g.add(edges(geo, "#ffffff", 0.35 * op));
   }
+  const rollGeo = new THREE.CylinderGeometry(1, 1, 1, 18);
+  function addRolls(list: StageRoll[]) {
+    const bucket = new Map<string, StageRoll[]>();
+    for (const r of list) { const k = `${r.dragId ?? ""}|${r.pick ?? ""}|${r.opacity ?? 1}`; const a = bucket.get(k); if (a) a.push(r); else bucket.set(k, [r]); }
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), col = new THREE.Color();
+    const AX: Record<StageRoll["axis"], Three> = { z: new THREE.Euler(0, 0, 0), x: new THREE.Euler(0, 0, Math.PI / 2), y: new THREE.Euler(Math.PI / 2, 0, 0) };
+    for (const rs of bucket.values()) {
+      const op = rs[0].opacity ?? 1;
+      const mk = (items: StageRoll[], grow: number, warnMat: boolean) => {
+        const mat = warnMat
+          ? new THREE.MeshBasicMaterial({ color: "#F08A24", side: THREE.BackSide })
+          : new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.85, metalness: 0, transparent: op < 1, opacity: op, depthWrite: op >= 0.6 });
+        const mesh = new THREE.InstancedMesh(rollGeo, mat, items.length);
+        items.forEach((r, i) => {
+          q.setFromEuler(AX[r.axis]);
+          sc.set(r.r * grow, r.len * (warnMat ? 1.02 : 1), r.r * grow);
+          m4.compose(W(r.x, r.y, r.z), q, sc);
+          mesh.setMatrixAt(i, m4);
+          if (!warnMat) mesh.setColorAt(i, col.set(r.color));
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.castShadow = !warnMat && op > 0.5; mesh.receiveShadow = !warnMat && op > 0.5;
+        if (rs[0].pick && !warnMat) { mesh.userData.pick = rs[0].pick; mesh.userData.dragId = rs[0].dragId; pickables.push(mesh); }
+        groupFor(rs[0].dragId).add(mesh);
+      };
+      mk(rs, 1, false);
+      const warn = rs.filter((r) => r.warn);
+      if (warn.length) mk(warn, 1.12, true);
+    }
+  }
   function addPlate(p: StagePlate) {
     const geo = new THREE.PlaneGeometry(Math.max(p.w, 0.01), Math.max(p.d, 0.01));
     const op = p.opacity ?? 1;
@@ -694,7 +730,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   function setModel(m: StageModel) {
     model = m; ox = m.area.w / 2; oy = m.area.d / 2; modelSeq++;
     clear();
-    m.plates.forEach(addPlate); m.boxes.forEach(addBox); (m.prisms ?? []).forEach(addPrism); m.labels.forEach(addLabel);
+    m.plates.forEach(addPlate); m.boxes.forEach(addBox); (m.prisms ?? []).forEach(addPrism); addRolls(m.rolls ?? []); m.labels.forEach(addLabel);
     for (const ms of m.meshes ?? []) addMesh(ms, modelSeq);
     for (const dg of m.draggables) {
       if (!dg.ang) continue;

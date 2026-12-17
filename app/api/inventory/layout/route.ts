@@ -4,6 +4,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
 import { fetchAllPages, type PageResult } from "@/lib/fetch-all";
+import { loadSkuStock } from "@/lib/sku-stock";
 import { cleanFloorPaint } from "@/lib/warehouse-paint";
 import {
   binLocations, placedByZone, type WhBinLoc,
@@ -219,6 +220,13 @@ export async function GET(request: NextRequest) {
     const { deleted_at: _d, ...rest } = row; binItems.push(binNum(rest));
   }
   trash.sort((a, c) => c.deleted_at.localeCompare(a.deleted_at));
+  // ของเต็มชั้น: ม้วนที่ผูกวัตถุดิบ → อ่านคงเหลือมาย่อขนาดม้วน (ไม่มีม้วนผูก = ไม่ query)
+  const fillSkus = [...new Set((out.rack as WhRack[]).flatMap((x) => Object.values(x.fill ?? {}).map((v) => v.sku_id).filter((v): v is string => !!v)))];
+  let fillStock: Record<string, number> | undefined;
+  if (fillSkus.length) {
+    try { const m = await loadSkuStock(admin, fillSkus); fillStock = Object.fromEntries(fillSkus.map((id) => [id, m.get(id)?.onHand ?? 0])); }
+    catch { fillStock = undefined; }   // อ่านสต๊อกไม่ได้ = วาดม้วนเต็ม (ไม่ทำให้ผังโหลดพัง)
+  }
   const body: WhLayoutResponse = {
     sites: out.site as WhSite[], buildings: out.building as WhBuilding[], floors: out.floor as WhFloor[],
     racks: out.rack as WhRack[], zones: out.zone as WhFloorZone[], parts: out.part as WhFloorPart[], items: out.item as WhFloorItem[],
@@ -226,7 +234,7 @@ export async function GET(request: NextRequest) {
     boxes, binItems, boxSizes: ((bs.data ?? []) as Row[]).map((x) => ({ id: String(x.id), name: String(x.name), w_cm: Number(x.w_cm), d_cm: Number(x.d_cm), h_cm: Number(x.h_cm) })) as WhBoxSize[],
     stockZones: (wh.data ?? []).map((w) => ({ id: String(w.id), code: String(w.code), name: String(w.name), kind: String(w.kind ?? "general") })),
     zoneColors: Object.fromEntries((zc.data ?? []).map((x) => [String(x.warehouse_id), String(x.color)])),
-    trash: trash.slice(0, 100), canEdit, error: null,
+    trash: trash.slice(0, 100), canEdit, error: null, ...(fillStock ? { fillStock } : {}),
   };
   return NextResponse.json(body);
 }
