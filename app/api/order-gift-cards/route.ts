@@ -391,6 +391,9 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
       print: { state: needs === 0 ? "none" : ok >= needs ? "done" : "todo", engrave_total: engNeed.length, engrave_printed: engDone.length, engrave_last: lastEng, card_total: cardList.length, card_printed: cardDone.length, engrave_printed_ids: engDone.map((x) => String(x.id)) },
     };
   };
+  /** มีงานการ์ดจริงแล้ว (เขียนการ์ด / คำสั่งที่มีกล่องการ์ด) — นับเป็นงานการ์ดเสมอ แม้ลูกค้าไม่เขียนหมายเหตุ (บั๊ก 2026-12-17: เพิ่มการ์ดแล้วป้าย/ตัวนับ "การ์ด / ห่อ" ไม่ขึ้น) */
+  const hasCardWork = (insL: Row[], cardL: Row[]) => cardL.length > 0 || insL.some((x) => ((x.commands as string[] | null) ?? []).some((c) => boxOf(c) === "card" || /ห่อ/.test(c)));
+  const hasEngraveWork = (insL: Row[]) => insL.some((x) => x.engrave === true);
   // ออเดอร์รอจ่าย (ลูกค้ายังไม่จ่าย/ยังไม่ยืนยันซื้อ) ไม่ใช่งาน — ซ่อน · คำสั่งที่ผูกไว้ไม่โผล่เป็นแถวลอย (orphans ยังเทียบ allOrders เดิม)
   let rows = allOrders.filter((o) => !orderAwaitingPayment(str(o.platform_status))).map((o) => {
     const info = orderInfo(o, lk);
@@ -406,7 +409,7 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     const wraps = specialWrapCodes(its.map((i) => i.sku_code), wrapCodes);
     const gift = String(o.ls_gift) === "true";   // ลูกค้าติ๊ก "เป็นของขวัญ" ในร้าน (LINE)
     return {
-      ...info, special_wrap: wraps, gift, kind: { ...kind, card: kind.card || wraps.length > 0 || (gift && !k), chat: insList.some((x) => x.via_chat === true) }, kind_auto: kindAuto, overridden: !!k, cards: cardList, instructions: insList,
+      ...info, special_wrap: wraps, gift, kind: { ...kind, card: kind.card || wraps.length > 0 || (gift && !k) || hasCardWork(insList, cardList), engrave: kind.engrave || hasEngraveWork(insList), chat: insList.some((x) => x.via_chat === true) }, kind_auto: kindAuto, overridden: !!k, cards: cardList, instructions: insList,
       engrave: { sources: eg.sources, items: eg.items.filter((i) => i.engrave), needs_name: kind.engrave && eg.needsName && !insList.some((x) => x.engrave === true && str(x.engrave_text)) && !closedOf(info.status, info.packed_at) },
       parents,
       chat_ready: !!(info.platform_code && (CHAT_CHANNELS as readonly string[]).includes(info.platform_code) && chatAdapter(info.platform_code as ChatChannel)),
@@ -419,7 +422,7 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
   rows = [...rows, ...orphans.map((x) => ({
     id: `ins:${x.id}`, order_no: str(x.order_no), customer_name: str(x.customer_name), status: null, ordered_at: str(x.created_at), ship_by_at: null, packed_at: null,
     platform: str(x.platform), platform_code: null, brand_id: null, brand_name: null, note: null, special_wrap: [] as string[], gift: false,
-    kind: { card: false, engrave: x.engrave === true, chat: x.via_chat === true }, kind_auto: { card: false, engrave: x.engrave === true }, overridden: false,
+    kind: { card: hasCardWork([x], []), engrave: x.engrave === true, chat: x.via_chat === true }, kind_auto: { card: false, engrave: x.engrave === true }, overridden: false,
     cards: [] as Row[], instructions: [x],
     engrave: { sources: [] as string[], items: [] as Row[], needs_name: false }, parents: [] as Row[], chat_ready: false,
     ...workOf([x], [], null), not_special: false,

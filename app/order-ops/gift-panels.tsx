@@ -289,6 +289,19 @@ const SELLER_CHAT: Record<string, { label: string; label_en: string; href: strin
   lazada: { label: "เปิด Lazada Seller Center", label_en: "Open Lazada Seller Center", href: "https://sellercenter.lazada.co.th/" },
 };
 
+/** การ์ด หรือ ห่อ — แยกป้าย (เจ้าของสั่ง 2026-12-17 "มีการ์ดก็ขึ้นการ์ดอย่างเดียว มีห่อก็ขึ้นห่ออย่างเดียว")
+ *  card/wrap = มีงานนั้นแน่ · cmdCard/cmdWrap = มีป้ายคำสั่งนั้นแล้ว (ไม่ต้องซ้ำ) · ทั้งคู่ไม่ชัด (เช่นเขียนแค่ "ของขวัญ") = ป้ายรวม "การ์ด / ห่อ" */
+const NOTE_CARD_RE = /การ์ด|card|อวยพร|ข้อความ(?:แนบ|ถึง)|วันเกิด|birthday|hbd|ครบรอบ|anniversary|valentine|วาเลนไทน์|ขอบคุณ(?:แม่|พ่อ)|congrat|ยินดี(?:ด้วย|กับ)|รับปริญญา|graduat/i;
+const NOTE_WRAP_RE = /ห่อ|ริบบิ้น|ribbon|wrap/i;
+function cardWrapOf(r: NoteRow): { card: boolean; wrap: boolean; cmdCard: boolean; cmdWrap: boolean } {
+  const cmds = r.instructions.flatMap((i) => i.commands);
+  const cmdWrap = cmds.some((c) => /ห่อ/.test(c));
+  const cmdCard = cmds.some((c) => /การ์ด/.test(c) && !/ห่อ/.test(c));
+  const card = cmdCard || r.cards.length > 0 || NOTE_CARD_RE.test(r.note ?? "");
+  const wrap = cmdWrap || !!r.special_wrap?.length || NOTE_WRAP_RE.test(r.note ?? "");
+  return { card, wrap, cmdCard, cmdWrap };
+}
+
 /** งานของแถว: สินค้าสลัก (ยังไม่มีคำสั่ง) + คำสั่งที่สร้างแล้ว + ป้ายแชท */
 function WorkCell({ r, compact = false }: { r: NoteRow; compact?: boolean }) {
   const its = r.engrave.items;
@@ -299,7 +312,15 @@ function WorkCell({ r, compact = false }: { r: NoteRow; compact?: boolean }) {
       <div className="flex flex-wrap gap-1">
         {r.kind.chat && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">{t("แจ้งทางแชท", "Via chat")}</span>}
         {!!r.special_wrap?.length && <span className="rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800" title={r.special_wrap.join(", ")}>{t("ห่อพิเศษ", "Special wrap")} {r.special_wrap[0]}</span>}
-        {r.kind.card && !(r.special_wrap?.length && !r.note) && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">{t("การ์ด / ห่อ", "Card / wrap")}</span>}
+        {r.kind.card && (() => {
+          const cw = cardWrapOf(r);
+          const pill = (k: string, th: string, en: string, cls: string) => <span key={k} className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${cls}`}>{t(th, en)}</span>;
+          if (!cw.card && !cw.wrap) return pill("cw", "การ์ด / ห่อ", "Card / wrap", "bg-rose-50 text-rose-700");
+          return <>
+            {cw.card && !cw.cmdCard && pill("c", "การ์ด", "Card", "bg-rose-50 text-rose-700")}
+            {cw.wrap && !cw.cmdWrap && !r.special_wrap?.length && pill("w", "ห่อ", "Wrap", "bg-pink-50 text-pink-700")}
+          </>;
+        })()}
         {/* ชี้ชื่อสลัก = เด้งรูปจริง (รุ่นที่ตั้งตำแหน่งแล้ว · ข้อเสนอ 6 · 2026-12-12) */}
         {engIns.map((i) => (
           <EngraveLookHover key={i.id} sku={i.sku} text={i.engrave_text ?? ""} type={i.engrave_type} position={i.engrave_position} font={i.engrave_font}>
