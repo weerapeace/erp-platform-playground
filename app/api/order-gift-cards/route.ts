@@ -22,7 +22,7 @@ import { aiChat, featureAccess } from "@/lib/paid-services-server";
 import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
 import { whoAmI } from "@/lib/order-ops-server";
 import { shopCodeGuesses } from "@/lib/packing";
-import { countStages, filterNoteRows, instructionMissing, noteRowChecks, orderClosedForOps, stageOf, type InsStage, type StageIns } from "@/lib/order-ops-stage";
+import { countStages, filterNoteRows, instructionMissing, noteRowChecks, orderAwaitingPayment, orderClosedForOps, stageOf, type InsStage, type StageIns } from "@/lib/order-ops-stage";
 import { opsCutAtPacked } from "@/lib/order-ops-legacy-server";
 import { commandBoxOf, engraveOfOrder, engraveSkuMaps, ENGRAVE_MODE_LABEL, isEngraveMode, specialWrapCodes, type EngraveMode } from "@/lib/order-ops";
 import { chatAdapter } from "@/lib/chat/registry";
@@ -391,7 +391,8 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
       print: { state: needs === 0 ? "none" : ok >= needs ? "done" : "todo", engrave_total: engNeed.length, engrave_printed: engDone.length, engrave_last: lastEng, card_total: cardList.length, card_printed: cardDone.length, engrave_printed_ids: engDone.map((x) => String(x.id)) },
     };
   };
-  let rows = allOrders.map((o) => {
+  // ออเดอร์รอจ่าย (ลูกค้ายังไม่จ่าย/ยังไม่ยืนยันซื้อ) ไม่ใช่งาน — ซ่อน · คำสั่งที่ผูกไว้ไม่โผล่เป็นแถวลอย (orphans ยังเทียบ allOrders เดิม)
+  let rows = allOrders.filter((o) => !orderAwaitingPayment(str(o.platform_status))).map((o) => {
     const info = orderInfo(o, lk);
     const auto = classifyNote(info.note);
     const its = (items.get(info.id) ?? []).map((r) => { const pid = parentOf(r); return { sku_code: str(r.sku_code), name: str(r.name), qty: Number(r.qty) || 1, parent_id: pid, parent_code: pid ? parentInfo.get(pid)?.code ?? null : null }; });

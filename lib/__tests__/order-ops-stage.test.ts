@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countStages, filterNoteRows, noteRowGroup, instructionMissing, orderClosedForOps, stageOf, stageText, INS_STAGES } from "../order-ops-stage";
+import { countStages, filterNoteRows, noteRowGroup, instructionMissing, orderAwaitingPayment, orderClosedForOps, stageOf, stageText, INS_STAGES } from "../order-ops-stage";
 
 const box = (c: string) => (c.includes("การ์ด") ? "card" : c.includes("เปลี่ยน") ? "swap" : "none");
 
@@ -86,5 +86,17 @@ describe("noteRowGroup — ป้ายกลุ่มตอนค้นทุ�
     // เคส 26121748SW25H1: ร้านขึ้น packed (นัดขนส่ง) แต่ยังไม่แพ็กจริง → ไม่ปิด = อยู่ในค้าง (2026-12-17)
     expect(orderClosedForOps("packed", null, true)).toBe(false);
     expect(noteRowGroup({ ...base, closed: true, status: "cancelled", stage: null })).toBe("closed");
+  });
+});
+
+describe("orderAwaitingPayment — ออเดอร์รอจ่ายไม่ขึ้นหน้าคำสั่งพิเศษ", () => {
+  it("ยังไม่จ่าย = ซ่อน · จ่ายแล้ว/ไม่รู้ = แสดง", () => {
+    // เคส Lazada 1143257790336199: platform_status unpaid (2026-12-17)
+    expect(orderAwaitingPayment("unpaid")).toBe(true);
+    expect(orderAwaitingPayment("UNPAID")).toBe(true);
+    expect(orderAwaitingPayment("LINE_UNPAID")).toBe(true);
+    expect(orderAwaitingPayment("ON_HOLD")).toBe(false);
+    expect(orderAwaitingPayment("READY_TO_SHIP")).toBe(false);
+    expect(orderAwaitingPayment(null)).toBe(false);
   });
 });

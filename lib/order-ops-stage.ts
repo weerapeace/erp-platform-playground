@@ -53,6 +53,13 @@ export function orderClosedForOps(status: string | null | undefined, packedAt: s
   return cutAtPacked && !!packedAt;
 }
 
+/** สถานะร้านที่แปลว่า "ลูกค้ายังไม่จ่ายเงิน" (ออเดอร์รอจ่าย · ลูกค้ายังไม่ยืนยันซื้อ) — ไม่ใช่งานพิเศษ ห้ามขึ้นหน้าคำสั่งพิเศษ (เจ้าของแจ้ง 2026-12-17)
+ *  Shopee/TikTok UNPAID · Lazada unpaid · LINE ยังไม่จ่าย/หมดเวลาจ่าย · เว็บยังไม่จ่าย/รอตรวจสลิป
+ *  (TikTok ON_HOLD = จ่ายแล้ว แค่รอพ้นช่วงยกเลิก → ยังนับ) · จ่ายเมื่อไหร่ ซิงก์รอบถัดไปจะกลับมาในรายการเอง */
+export const ORDER_AWAITING_PAYMENT_STATUSES = ["UNPAID", "unpaid", "LINE_UNPAID", "LINE_EXPIRED", "WEB_UNPAID", "WEB_VERIFYING"];
+export const orderAwaitingPayment = (platformStatus: string | null | undefined): boolean =>
+  !!platformStatus && ORDER_AWAITING_PAYMENT_STATUSES.includes(platformStatus);
+
 /** ขั้นของ 1 แถว (ออเดอร์) — null = ไม่อยู่ในขั้นไหน (ร้านแพ็ก/ส่งแล้ว หรือยกเลิก และงานยังไม่เสร็จ → ไม่นับค้าง · ดูได้ที่ "แพ็ก/ส่งแล้ว ยังไม่ปิดงาน") */
 export function stageOf(r: { work: "none" | "todo" | "done"; closed?: boolean; print: { state: string }; missing: string[] }): InsStage | null {
   if (r.work === "done") return "done";
