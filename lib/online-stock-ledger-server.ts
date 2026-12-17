@@ -55,7 +55,7 @@ export async function previewLedger(admin: Admin, opts: { from?: string } = {}):
   const wh = await onlineWarehouseId(admin);
   const since = new Date(Math.min(Date.parse(from), Date.now()) - 45 * 86400_000).toISOString();
   const [orders, counted, cases] = await Promise.all([
-    fetchAllPages<ShipOrder>((a, b) => admin.from("platform_orders").select("id, order_no, status, source, stock_deducted, ordered_at, packed_at")
+    fetchAllPages<ShipOrder>((a, b) => admin.from("platform_orders").select("id, order_no, status, source, stock_deducted, ordered_at, packed_at, wh_flag:raw->shopee->>fulfillment_flag")
       .gte("ordered_at", since).in("status", ["new", "confirmed", "packed", "shipped"]).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: ShipOrder[] | null; error: unknown }>),
     wh ? fetchAllPages<{ product_id: string }>((a, b) => admin.from("erp_playground_stock_balances").select("product_id").eq("warehouse_id", wh).order("product_id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: { product_id: string }[] | null; error: unknown }>) : Promise.resolve([]),
     fetchAllPages<{ id: string; order_no: string | null; received_at: string | null; deleted_at: string | null; return_items: unknown }>((a, b) => admin.from("after_sales_cases")

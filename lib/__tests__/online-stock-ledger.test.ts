@@ -82,3 +82,11 @@ describe("ค่าตั้ง + ออเดอร์ค้าง", () => {
     expect(leftShelfAfter({ id: "z", ordered_at: null, packed_at: null }, Date.parse(FROM), new Set())).toBe(false);
   });
 });
+
+describe("ส่งจากคลัง Shopee — ไม่ตัดคลังออนไลน์ซ้ำ (2026-12-17)", () => {
+  it("ใบคลัง Shopee ข้าม · ใบร้านส่งเองตัดตามปกติ", () => {
+    const counted = new Set(["s1"]);
+    const p = planShipDeductions([o("a", { wh_flag: "fulfilled_by_shopee" }), o("b", { wh_flag: "fulfilled_by_local_seller" })], [line("a", "s1", 2), line("b", "s1", 1)], new Set(), counted, FROM);
+    expect(p.lines.map((l) => l.order_id)).toEqual(["b"]);
+  });
+});

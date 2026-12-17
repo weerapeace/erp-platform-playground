@@ -9,7 +9,10 @@
  * ไม่ตัด: ออเดอร์จากเมล (ร้านส่งไปแล้ว · ห้ามตัดสต๊อก) · ออเดอร์ที่ทางเดิม (ปุ่มยืนยันในศูนย์ออเดอร์) ตัดไปแล้ว (stock_deducted)
  * ไม่ตัดซ้ำ: ทุกการตัด/คืนจดใน ledger กลางด้วย reference ของออเดอร์/เรื่องรับคืน → ก่อนตัดดูว่ามีแล้วหรือยัง
  *   ไม่แตะช่อง platform_orders.stock_deducted (ตัวดึงออเดอร์ Shopee/Lazada/LINE ใช้ช่องนี้ "แช่สถานะ" ใบที่ตัดแล้ว)
+ * ไม่ตัด: ออเดอร์ส่งจากคลัง Shopee (wh_flag) — ตัดที่คลัง Shopee แล้ว (lib/platform-warehouse-server) · 2026-12-17
  */
+import { shipsFromPlatformWh } from "@/lib/platform-warehouse";
+
 export const LEDGER_SETTINGS_KEY = "online_stock_ledger";
 export const REF_SHIP = "online_ship";        // ตัดตอนส่ง (reference_id = platform_orders.id)
 export const REF_RETURN = "online_return";    // คืนตอนรับคืน (reference_id = after_sales_cases.id)
@@ -23,7 +26,9 @@ export function normalizeLedgerSettings(raw: unknown): LedgerSettings {
   return { enabled: o.enabled === true && !!from, from, returns: o.returns !== false, inflight, updated_at: typeof o.updated_at === "string" ? o.updated_at : null, updated_by: typeof o.updated_by === "string" ? o.updated_by : null };
 }
 
-export type ShipOrder = { id: string; order_no: string | null; status: string; source: string | null; stock_deducted: boolean | null; ordered_at: string | null; packed_at: string | null };
+export type ShipOrder = { id: string; order_no: string | null; status: string; source: string | null; stock_deducted: boolean | null; ordered_at: string | null; packed_at: string | null;
+  /** ใครส่ง (Shopee fulfillment_flag) — ส่งจากคลัง Shopee = ของออกจากคลัง Shopee (ตัดที่คลัง Shopee แล้ว · lib/platform-warehouse) ไม่ตัดคลังออนไลน์ซ้ำ */
+  wh_flag?: string | null };
 
 /** ของของออเดอร์นี้ยังอยู่บนชั้นตอนเปิดตัดอัตโนมัติไหม (= ต้องตัดตอนส่ง) */
 export function leftShelfAfter(o: Pick<ShipOrder, "id" | "ordered_at" | "packed_at">, fromMs: number, inflight: Set<string>): boolean {
@@ -60,6 +65,7 @@ export function planShipDeductions(orders: ShipOrder[], items: ShipItem[], done:
   for (const o of orders) {
     if (o.status !== "shipped") continue;
     if ((o.source ?? "") === "email") continue;
+    if (shipsFromPlatformWh(o.wh_flag)) continue;   // ส่งจากคลัง Shopee = ไม่ตัดคลังออนไลน์ (กันตัดซ้ำ · เจ้าของสั่ง 2026-12-17)
     if (o.stock_deducted) continue;
     if (done.has(o.id)) continue;
     if (!leftShelfAfter(o, fromMs, inflight)) continue;
