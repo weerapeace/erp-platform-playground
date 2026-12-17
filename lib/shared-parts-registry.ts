@@ -1609,6 +1609,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "phase-1-1-permissions.md",
   },
   {
+    key: "permission-request", label: "ปุ่มขอสิทธิ์ + คำขอสิทธิ์", code: "RequestPermissionButton · PermissionRequestListener · PermissionRequestsPanel", category: "system",
+    source: { path: "components/permission-request" },
+    what: "พนักงานกด \"ขอสิทธิ์\" ตรงข้อความไม่มีสิทธิ์ → แอดมินได้กระดิ่ง กดอนุญาต/ไม่อนุญาต (ให้สิทธิ์รายคน ย้อนกลับได้)",
+    when: "หน้า/ป๊อปที่บอกว่าไม่มีสิทธิ์ — AccessDenied กลางกับข้อความ 401/403 ผ่าน apiFetch ใส่ให้เองแล้ว ไม่ต้องวางเพิ่ม",
+    notWhen: "\"ใครใช้ได้\" ของศูนย์ AI ที่เสียเงิน (อีกระบบ) · หน้าสาธารณะที่ยังไม่ล็อกอิน",
+    doc: "permission-request.md",
+  },
+  {
     key: "api-auth", label: "ด่านสิทธิ์ฝั่งเซิร์ฟเวอร์", code: "guardApi · apiCan", category: "system",
     source: { path: "lib/api-auth" },
     what: "เช็กสิทธิ์ก่อนให้ API ทำงาน (ไม่มีสิทธิ์ = ตอบ 401)",

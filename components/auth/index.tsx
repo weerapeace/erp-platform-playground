@@ -5,6 +5,11 @@ import { supabaseBrowser } from "@/lib/supabase-browser";
 import { clearProfileCache, readProfileCache, shouldReloadProfile, writeProfileCache, writeProfilePerms, type CachedProfile } from "@/lib/auth-profile-cache";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
+import dynamic from "next/dynamic";
+import { extractPermissionKey } from "@/lib/permission-request";
+
+// ปุ่มขอสิทธิ์ (ของกลาง components/permission-request) — โหลดตอนใช้ · กันวนกัน import (ตัวนั้นใช้ useAuthOptional จากไฟล์นี้)
+const RequestPermissionButton = dynamic(() => import("@/components/permission-request").then((m) => m.RequestPermissionButton), { ssr: false });
 
 // ============================================================
 // Auth — Supabase Auth จริง (email/password)
@@ -464,8 +469,10 @@ export function PermissionGate({
 }
 
 // ---- AccessDenied ----
-export function AccessDenied({ message }: { message?: string }) {
+/** permission = ชื่อสิทธิ์ที่หน้านี้ต้องใช้ (ไม่ส่ง = ดึงจากข้อความ ถ้าไม่มีอีก เซิร์ฟเวอร์หาจากเมนูของหน้า) · hideRequest = ซ่อนปุ่มขอสิทธิ์ */
+export function AccessDenied({ message, permission, hideRequest = false }: { message?: string; permission?: string; hideRequest?: boolean }) {
   const t = useT();   // หน้าไม่มีสิทธิ์ (ของกลางทุกหน้า) — 2 ภาษา
+  const key = permission ?? extractPermissionKey(message);
   return (
     <div className="flex flex-col items-center justify-center py-24 text-center">
       <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center text-red-400 mb-4">
@@ -475,6 +482,7 @@ export function AccessDenied({ message }: { message?: string }) {
       </div>
       <h2 className="text-lg font-semibold text-slate-800">{t("คุณไม่มีสิทธิ์เข้าถึงหน้านี้", "You don't have access to this page")}</h2>
       <p className="text-sm text-slate-500 mt-1">{message ?? t("กรุณาติดต่อผู้ดูแลระบบ", "Please contact your administrator")}</p>
+      {!hideRequest && <RequestPermissionButton permissionKey={key} className="mt-4 w-full max-w-md justify-center" />}
     </div>
   );
 }

@@ -17,6 +17,10 @@ import type { UserOverride } from "@/app/api/admin/user-permissions/route";
 import { ALL_WIDGETS, WIDGET_META, layoutForRole, type DashboardLayout, type DashboardView } from "@/lib/dashboard-widgets";
 import type { DashboardPanel } from "@/lib/dashboard-systems";
 import { Icon } from "@/components/icon";
+import dynamic from "next/dynamic";
+
+// 🔑 แท็บคำขอสิทธิ์ (ของกลาง components/permission-request · เจ้าของสั่ง 2026-12-17) — ลิงก์จากกระดิ่ง ?mode=requests&req=<id>
+const PermissionRequestsPanel = dynamic(() => import("@/components/permission-request/requests-panel").then((m) => m.PermissionRequestsPanel), { ssr: false, loading: () => <LoadingState rows={4} /> });
 
 type AppLite = { key: string; label: string; icon: string | null; icon_url?: string | null; permission_key: string | null; is_active?: boolean };
 
@@ -69,7 +73,13 @@ export default function RoleBoardPage() {
   const [granted, setGranted] = useState<Record<string, Set<string>>>({});
   const [openCats, setOpenCats] = useState<Set<string>>(new Set());
   // เฟส 2 (เทียบ/รายคน) + เฟส 3 (จัด widget แดชบอร์ด)
-  const [mode, setMode] = useState<"role" | "compare" | "person">("role");
+  const [mode, setMode] = useState<"role" | "compare" | "person" | "requests">("role");
+  const [openReq, setOpenReq] = useState<string | null>(null);   // คำขอที่เปิดจากกระดิ่ง
+  const [reqPending, setReqPending] = useState(0);
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("mode") === "requests") { setMode("requests"); setOpenReq(sp.get("req")); }
+  }, []);
   const [cmpKey, setCmpKey] = useState<string>("");            // ตำแหน่ง B (โหมดเทียบ)
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [personId, setPersonId] = useState<string>("");
@@ -235,15 +245,15 @@ export default function RoleBoardPage() {
 
         {/* โหมด */}
         <div className="inline-flex bg-slate-100 rounded-lg p-0.5 mb-4">
-          {([["role", "🏷️ ตามตำแหน่ง"], ["compare", "↔️ เทียบตำแหน่ง"], ["person", "👤 รายคน"]] as const).map(([m, l]) => (
+          {([["role", "🏷️ ตามตำแหน่ง"], ["compare", "↔️ เทียบตำแหน่ง"], ["person", "👤 รายคน"], ["requests", "🔑 คำขอสิทธิ์"]] as const).map(([m, l]) => (
             <button key={m} onClick={() => setMode(m)}
-              className={`text-xs sm:text-sm px-3 py-1.5 rounded-md font-medium transition-colors ${mode === m ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>{l}</button>
+              className={`text-xs sm:text-sm px-3 py-1.5 rounded-md font-medium transition-colors ${mode === m ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>{l}{m === "requests" && reqPending > 0 && <span className="ml-1 rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{reqPending}</span>}</button>
           ))}
         </div>
 
         {err &&<div className="mb-4 px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-center justify-between gap-2">⚠ {err}<button onClick={() => setErr(null)} className="text-red-400 hover:text-red-700">✕</button></div>}
 
-        {loading ? <LoadingState /> : !data ? null : (
+        {mode === "requests" ? <PermissionRequestsPanel openId={openReq} onPendingCount={setReqPending} /> : loading ? <LoadingState /> : !data ? null : (
           <>
             {/* เลือกตำแหน่ง (โหมดตามตำแหน่ง/เทียบ) */}
             {mode !== "person" && (

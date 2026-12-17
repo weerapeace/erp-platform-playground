@@ -4,6 +4,7 @@ import { supabaseBrowser } from "./supabase-browser";
 import { markDirty } from "./refresh-bus";
 import { editContextHeaders } from "./edit-context";
 import { applyTemplatePreview } from "./report-template-preview";
+import { PERMISSION_NEEDED_EVENT, extractPermissionKey, isPermissionKey, looksLikePermissionDenied, type PermissionNeededDetail } from "./permission-request";
 
 /**
  * fetch wrapper ที่แนบ access_token ของ user ปัจจุบันอัตโนมัติ
@@ -17,6 +18,17 @@ import { applyTemplatePreview } from "./report-template-preview";
  * แทน "#" ด้วยช่องว่าง (ตัวค้นหา tokenize/normalize มองเป็นตัวคั่นอยู่แล้ว ผลลัพธ์เหมือนเดิม)
  */
 export const safeSearch = (s: string): string => s.replace(/#/g, " ").replace(/\s+/g, " ").trim();
+
+/** อ่านข้อความ "ไม่มีสิทธิ์" เบื้องหลัง (ไม่ขวางคำตอบ) → ยิงเหตุการณ์ให้ PermissionRequestListener */
+function notePermissionDenied(res: Response, status: number): void {
+  if (typeof window === "undefined") return;
+  void res.json().then((j: unknown) => {
+    const o = (j && typeof j === "object" ? j : {}) as { error?: unknown; message?: unknown; need_permission?: unknown };
+    const text = typeof o.error === "string" ? o.error : typeof o.message === "string" ? o.message : "";
+    const key = isPermissionKey(o.need_permission) ? o.need_permission : looksLikePermissionDenied(status, text) ? extractPermissionKey(text) : null;
+    if (key) window.dispatchEvent(new CustomEvent<PermissionNeededDetail>(PERMISSION_NEEDED_EVENT, { detail: { key, message: text } }));
+  }, () => undefined);
+}
 
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const { data } = await supabaseBrowser.auth.getSession();
@@ -33,6 +45,8 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   // ของกลาง refresh-bus: บันทึก/ลบสำเร็จ → จำไว้ว่า "มีการแก้" แล้วค่อยรีเฟรชหน้าเบื้องหลังตอนปิด Popup/Drawer
   const method = (init.method ?? "GET").toUpperCase();
   if (res.ok && method !== "GET" && method !== "HEAD") markDirty();
+  // 🔑 ของกลาง ขอสิทธิ์: ล็อกอินอยู่แต่ได้ "ไม่มีสิทธิ์ (x.y)" → แจ้งมุมจอพร้อมปุ่มขอสิทธิ์ (components/permission-request · lib/permission-request)
+  if (token && (res.status === 401 || res.status === 403) && !input.includes("/api/permission-requests")) notePermissionDenied(res.clone(), res.status);
   // 👁️ หน้าพิมพ์ที่ถูกเปิดใน iframe ของหน้าออกแบบแม่แบบ → ใช้แม่แบบที่กำลังแก้ (lib/report-template-preview) · ปกติไม่มีผล
   if (method === "GET" && input.includes("/api/admin/report-templates")) return applyTemplatePreview(input, method, res);
   return res;

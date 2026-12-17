@@ -16,6 +16,7 @@ import { BRAND } from "@/components/brand";
 import { SplitScreenHost } from "@/components/split-screen";
 import { ThemePreviewBridge } from "@/components/erp-theme/preview-bridge";
 import { ScreenOpenListener } from "@/components/screen-open-listener";
+import { PermissionRequestListener } from "@/components/permission-request";
 import { LEGACY_POLYFILLS } from "@/lib/legacy-polyfills";
 
 export const metadata: Metadata = {
@@ -65,7 +66,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <NavProgress />
         <NavTrailRecorder />
         <PageViewRecorder />
-        <AuthProvider><LanguageProvider><ToastProvider><SplitScreenHost><AppLockGate>{children}</AppLockGate></SplitScreenHost><SilentBoundary name="work-popup"><WorkPopupHostLazy /></SilentBoundary><SilentBoundary name="screen-open"><ScreenOpenListener /></SilentBoundary></ToastProvider></LanguageProvider></AuthProvider>
+        <AuthProvider><LanguageProvider><ToastProvider><SplitScreenHost><AppLockGate>{children}</AppLockGate></SplitScreenHost><SilentBoundary name="work-popup"><WorkPopupHostLazy /></SilentBoundary><SilentBoundary name="screen-open"><ScreenOpenListener /></SilentBoundary><SilentBoundary name="permission-request"><PermissionRequestListener /></SilentBoundary></ToastProvider></LanguageProvider></AuthProvider>
         <BackgroundTasksHost />
         <DatePickerOnClick />
         <ThemePreviewBridge />
