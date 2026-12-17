@@ -73,6 +73,8 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
   const { can } = useAuth();
   const canManage = can("platform_orders.manage");
   const [order, setOrder] = useState<Order | null>(null);
+  // ใบปะหน้าของระบบเรา (2026-12-17 ข้อ 2.1 · ค่าเริ่ม = ปิด) — ปิดอยู่ = ไม่มีปุ่ม/รายการ "ใบปะหน้า" ของเรา (ใช้ของแพลตฟอร์ม)
+  const [ownLabel, setOwnLabel] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -84,7 +86,7 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
     try {
       const j = await apiFetch(`/api/platform-orders?id=${encodeURIComponent(id)}`).then((r) => r.json());
       if (j.error) throw new Error(j.error);
-      setOrder(j.order as Order); setItems((j.items ?? []) as Item[]); setErr(null);
+      setOrder(j.order as Order); setItems((j.items ?? []) as Item[]); setErr(null); setOwnLabel(j.own_label === true);
     } catch (e) { setErr((e as Error).message || "โหลดออเดอร์ไม่สำเร็จ"); }
   }, [id]);
   useEffect(() => { void load(); }, [load, reloadKey]);
@@ -141,7 +143,7 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
     order.docs?.pick ? { at: order.docs.pick, text: "พิมพ์ใบหยิบ" } : null,
     order.docs?.pack ? { at: order.docs.pack, text: "พิมพ์ใบแพ็ก" } : null,
     order.packed_at ? { at: String(order.packed_at), text: `แพ็กเสร็จ${order.packed_by_name ? ` · ${order.packed_by_name}` : ""} (สถานีแพ็ค)` } : null,
-    order.docs?.label ? { at: order.docs.label, text: "พิมพ์ใบปะหน้า" } : null,
+    ownLabel && order.docs?.label ? { at: order.docs.label, text: "พิมพ์ใบปะหน้า" } : null,
     ...(order.history ?? []).map((h) => ({ at: h.at, text: `${h.status ? `เปลี่ยนสถานะเป็น ${h.status}` : h.action === "import" ? "ดึงออเดอร์" : h.action === "create" ? "สร้างออเดอร์" : `แก้ไข (${h.action})`}${h.by ? ` · ${h.by}` : ""}` })),
   ].filter((x): x is { at: string; text: string } => !!x).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
@@ -164,7 +166,7 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {(["pick", "pack", "label"] as const).map((k) => (
+          {(ownLabel ? (["pick", "pack", "label"] as const) : (["pick", "pack"] as const)).map((k) => (
             <a key={k} href={printUrl(k)} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">
               <Icon value={k === "pick" ? "i:list-check" : k === "pack" ? "i:package" : "i:printer"} />{k === "pick" ? "ใบหยิบ" : k === "pack" ? "ใบแพ็ก" : "ใบปะหน้า"}
             </a>

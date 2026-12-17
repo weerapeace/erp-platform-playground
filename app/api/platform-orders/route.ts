@@ -8,6 +8,9 @@
  *        booked=1 = จองขนส่งแล้ว รอขนส่งรับ (ยังไม่ส่ง · การจองไม่ถูกยกเลิก) · q ค้นเลขออเดอร์/ลูกค้า + ชื่อสินค้า/รหัส SKU (2026-11-19)
  *        แต่ละออเดอร์มี products (3 รายการแรก + รูป) + item_count — คอลัมน์ "สินค้า" (lib/platform-order-items-server)
  *        → { orders (หน้าเดียว), total (ทั้งหมดตามตัวกรอง), summary (นับต่อสถานะ + การ์ด) }
+ *        แท็บแบบ Zort (เจ้าของเลือกแบบ B 2026-12-17): unpaid=1 รอโอน · cod=1 รอชำระ (เก็บปลายทาง ยังไม่ส่ง) · rush=1 จัดส่งด่วน (Instant + เลยกำหนด + ต้องส่งวันนี้)
+ *        from=&to= (YYYY-MM-DD เวลาไทย) = ช่วงวันสั่ง — ใช้กับรายการ + ตัวเลขทุกแท็บ · own_label ในคำตอบ = สวิตช์ใบปะหน้าของเรา (lib/platform-order-settings)
+ * PATCH { t:"settings", own_label: boolean } = เปิด/ปิดใบปะหน้าของระบบเรา (platform_orders.manage · audit setting_change)
  *        ?sum=1 = รวมมูลค่า (total) ทุกใบตามตัวกรอง → sum_total (null = เกิน 30,000 ใบ/ดึงไม่ครบ) — มุมมองกะทัดรัด 2026-12-17
  *        ?demo=1 = ออเดอร์ตัวอย่าง (lib/platform-order-demo) ไม่แตะฐานข้อมูล
  * PATCH { id | ids[], status?, tracking_no?, carrier? }  (platform_orders.manage)
@@ -39,6 +42,7 @@ import { explodeOrderItemsForPrint } from "@/lib/sku-set-server";
 import { riskyOrderIds } from "@/lib/risky-buyers-server";
 import { loadSkuStock } from "@/lib/sku-stock";
 import { fetchAllPages } from "@/lib/fetch-all";
+import { OWN_LABEL_KEY, bangkokDayBounds, parseOwnLabel } from "@/lib/platform-order-settings";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -64,6 +68,10 @@ type ListParams = {
   off?: OffPair[];
   /** แท็บแบบ Zort (2026-11-23): รอชำระ = ผู้ซื้อยังไม่จ่าย · ส่งด่วน = ยังไม่ส่ง + ขนส่งด่วน (Instant/Same day) */
   unpaid?: boolean; urgent?: boolean;
+  /** แบบ B (2026-12-17): รอชำระ = เก็บปลายทาง ยังไม่ส่ง · จัดส่งด่วน = ยังไม่ส่ง + (Instant หรือ กำหนดส่งภายในวันนี้/เลยแล้ว) */
+  cod?: boolean; rush?: boolean;
+  /** ช่วงวันสั่ง (เวลาไทย YYYY-MM-DD) */
+  from?: string; to?: string;
   /** ยอดขายจากเมล: ซ่อนคู่ แบรนด์×แพลตฟอร์ม ที่ดึงจาก API แล้ว (เจ้าของเลือก E2 — LM ไม่ใช้เมลแล้ว · IG Shopee ยังใช้) */
   apiPairs?: { brand_id: string; platform_id: string }[];
   /** ใบปะหน้า (2026-11-26): none = ยังไม่พิมพ์ · done = พิมพ์แล้ว — นับจาก print_logs po_label ของออเดอร์ที่ยังไม่ส่ง (labelIds คำนวณก่อน query) */
@@ -109,6 +117,11 @@ function applyFilters(q: any, p: ListParams) {
   if (p.riskyIds) q = q.in("id", p.riskyIds.length ? p.riskyIds : ["00000000-0000-0000-0000-000000000000"]);
   // ส่งด่วน = Instant เท่านั้น (เจ้าของสั่ง 2026-12-06 · ตรงกับ isUrgentCarrier + เตือนในสถานีแพ็ค)
   if (p.urgent) q = q.in("status", OPEN_STATUSES).ilike("carrier", "%instant%");
+  if (p.cod) q = q.in("status", OPEN_STATUSES).gt("cod_amount", 0);
+  if (p.rush) q = q.in("status", OPEN_STATUSES).or(`carrier.ilike.*instant*,ship_by_at.lt."${bangkokDayRange().end}"`);
+  const day = bangkokDayBounds(p.from ?? "", p.to ?? "");
+  if (day.gte) q = q.gte("ordered_at", day.gte);
+  if (day.lt) q = q.lt("ordered_at", day.lt);
   // ต้องลงมือ = ยังไม่ส่ง/ไม่ยกเลิก และผู้ซื้อจ่ายแล้ว (ตรงกับ needsAction · TikTok ON_HOLD = ผู้ซื้อยังยกเลิกได้ ยังไม่นับ)
   if (p.active) q = q.in("status", OPEN_STATUSES).or(`platform_status.is.null,platform_status.not.in.(${NOT_ACTIVE_PS})`);
   const s = cleanQ(p.q);
@@ -180,6 +193,8 @@ function demoList(p: ListParams, page: number, size: number) {
     if (p.booked && !(o.shipping_status && o.shipping_status !== "cancel" && o.status !== "shipped" && o.status !== "cancelled")) return false;
     if (p.arrange === "need" && !awaitingArrange(o)) return false;
     if (p.arrange === "done" && !arrangedNotShipped(o)) return false;
+    if (p.cod && !(Number(o.cod_amount) > 0 && ["new", "confirmed", "packed"].includes(o.status))) return false;
+    if (p.rush && !(["new", "confirmed", "packed"].includes(o.status) && (/instant/i.test(o.carrier ?? "") || ["late", "today"].includes(shipDue(o, now))))) return false;
     return true;
   });
   const rows = p.status ? base.filter((o) => o.status === p.status) : base;
@@ -195,11 +210,13 @@ function demoList(p: ListParams, page: number, size: number) {
     view_total: { todo: all.length, history: 0 },
     arrange_need: all.filter((o) => awaitingArrange(o)).length,
     to_print: all.filter((o) => arrangedNotShipped(o)).length,
+    cod: all.filter((o) => Number(o.cod_amount) > 0 && ["new", "confirmed", "packed"].includes(o.status)).length,
+    rush: all.filter((o) => ["new", "confirmed", "packed"].includes(o.status) && (/instant/i.test(o.carrier ?? "") || ["late", "today"].includes(shipDue(o, now)))).length,
   };
   const orders = rows.slice((page - 1) * size, page * size).map(({ items, recipient: _r, note: _n, tax_invoice_request: _t, ...row }) => ({
     ...row, ...productSummary(items.map((i) => ({ sku_code: i.sku_code, name: i.name, qty: Number(i.qty) || 0, image_key: null }))),
   }));
-  return { orders, total: rows.length, summary };
+  return { orders, total: rows.length, summary, own_label: false };
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -249,7 +266,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         note: (l.metadata?.source as string | undefined) ?? null,
       })),
     };
-    return NextResponse.json({ order: { ...o, platform_code, ...extra }, items: withMedia, error: null });
+    return NextResponse.json({ order: { ...o, platform_code, ...extra }, items: withMedia, own_label: await ownLabelOn(admin), error: null });
   }
 
   // ?ids=a,b,c → ออเดอร์ + รายการ หลายใบ (หน้าพิมพ์ใบหยิบ/ใบแพ็ก/ใบปะหน้า)
@@ -278,6 +295,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     platformId: (sp.get("platform_id") ?? "").trim(), brandId: (sp.get("brand_id") ?? "").trim(),
     view: (sp.get("view") ?? "todo").trim(), status: (sp.get("status") ?? "").trim(), q: (sp.get("q") ?? "").trim(),
     due: (sp.get("due") ?? "").trim(), invoice: (sp.get("invoice") ?? "").trim(), active: sp.get("active") === "1", booked: sp.get("booked") === "1", unpaid: sp.get("unpaid") === "1", urgent: sp.get("urgent") === "1",
+    cod: sp.get("cod") === "1", rush: sp.get("rush") === "1", from: (sp.get("from") ?? "").trim(), to: (sp.get("to") ?? "").trim(),
     off: parseOff(sp.get("off") ?? ""), label: ["none", "done"].includes(sp.get("label") ?? "") ? String(sp.get("label")) : "",
     arrange: ["need", "done"].includes(sp.get("arrange") ?? "") ? String(sp.get("arrange")) : "",
   };
@@ -287,7 +305,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const admin = supabaseAdmin();
   if (cleanQ(p.q)) p.qIds = await orderIdsByProduct(admin, cleanQ(p.q));   // ค้นชื่อสินค้า/รหัส SKU ด้วย
-  p.apiPairs = await apiConnectedPairs(admin);
+  const [apiPairs, ownLabel] = await Promise.all([apiConnectedPairs(admin), ownLabelOn(admin)]);
+  p.apiPairs = apiPairs;
+  if (!ownLabel) p.label = "";   // ปิดใบปะหน้าของเรา = ไม่กรอง/ไม่นับ "รอพิมพ์ใบปะหน้า" (ไม่ยิงประวัติพิมพ์เปล่า ๆ)
   if (p.label) p.labelIds = await labelFilterIds(admin, p);
   const allRisky = await riskyOrderIds(admin).then((x) => x.slice(0, 800)).catch(() => [] as string[]);
   if (sp.get("risky") === "1") p.riskyIds = allRisky;
@@ -295,7 +315,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     applyFilters(admin.from("platform_orders").select("id", { count: "exact", head: true }), { ...p, ...extra })
       .then((r: { count: number | null }) => r.count ?? 0);
   // การ์ด = ทั้งร้าน/ทั้งมุมมอง ไม่ขึ้นกับตัวกรองย่อย (สถานะ/คำค้น/กำหนดส่ง/ใบกำกับ)
-  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, urgent: false, label: "", labelIds: undefined, arrange: "", riskyIds: undefined };
+  //   ช่วงวันสั่ง (from/to) ไม่ล้าง — ตัวเลขทุกแท็บนับในช่วงวันที่เลือก (แบบ Zort)
+  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, urgent: false, cod: false, rush: false, label: "", labelIds: undefined, arrange: "", riskyIds: undefined };
 
   // เรียง: ออเดอร์ล่าสุดก่อน (เจ้าของขอ 2026-11-22) · การ์ด "เลยกำหนดส่ง/ต้องส่งวันนี้" หรือ ?sort=due = ใกล้กำหนดส่งก่อน
   const byDue = sp.get("sort") === "due" || p.due === "late" || p.due === "today";
@@ -305,7 +326,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     : listQ.order("ordered_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
   listQ = listQ.range((page - 1) * size, page * size - 1);
   const sumP = sp.get("sum") === "1" ? sumTotals(admin, p) : Promise.resolve(null);   // วิ่งพร้อมรายการ ไม่รอกัน
-  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, urgentN, arrangeNeed, toPrint, riskyN] = await Promise.all([
+  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, urgentN, arrangeNeed, toPrint, riskyN, codN, rushN] = await Promise.all([
     listQ,
     Promise.all(PLATFORM_ORDER_STATUSES.map((st) => count({ ...scope, status: st }))),
     count({ ...scope, view: "todo", active: true }),
@@ -319,8 +340,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     count({ ...scope, view: "todo", unpaid: true }),
     count({ ...scope, view: "todo", urgent: true }),
     count({ ...scope, view: "todo", arrange: "need" }),
-    labelFilterIds(admin, { ...p, ...scope, view: "todo", arrange: "done", label: "none" }).then((x) => x.length).catch(() => 0),
+    ownLabel ? labelFilterIds(admin, { ...p, ...scope, view: "todo", arrange: "done", label: "none" }).then((x) => x.length).catch(() => 0) : Promise.resolve(0),
     allRisky.length ? count({ ...scope, view: "todo", active: true, riskyIds: allRisky }) : Promise.resolve(0),
+    count({ ...scope, view: "todo", cod: true }),
+    count({ ...scope, view: "todo", rush: true }),
   ]);
   if (list.error) return NextResponse.json({ error: "โหลดออเดอร์ไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
   const by: Record<string, number> = {};
@@ -329,7 +352,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const ids = listRows.map((r) => r.id);
   const [media, pk, pc, lb] = await Promise.all([
     orderItemsWithMedia(admin, ids).catch(() => new Map()),   // คอลัมน์สินค้า — พลาด = แสดงรายการโดยไม่มีสินค้า
-    printSummaryOf(admin, "po_pick", ids), printSummaryOf(admin, "po_pack", ids), printSummaryOf(admin, "po_label", ids),   // ป้ายเอกสารใต้เลขออเดอร์
+    printSummaryOf(admin, "po_pick", ids), printSummaryOf(admin, "po_pack", ids), ownLabel ? printSummaryOf(admin, "po_label", ids) : Promise.resolve(new Map()),   // ป้ายเอกสารใต้เลขออเดอร์
   ]);
   // คอลัมน์สต๊อก (2026-12-06 ภาคผนวกข้อ 1.5): ยอดพร้อมใช้จากคลังกลาง (lib/sku-stock) ของทุกรายการในออเดอร์ — แทน "ตัดสต๊อกแล้ว" ที่ไม่มีใบไหนใช้
   const sumRes = await sumP;
@@ -350,8 +373,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   return NextResponse.json({
     orders: listRows.map((r) => ({ ...r, ...productSummary(media.get(r.id) ?? []), stock: stockOf(media.get(r.id) ?? []), docs: { pick: pk.has(r.id), pack: pc.has(r.id) || !!r.packed_at, label: lb.has(r.id) } })),
     total: list.count ?? 0, page, page_size: size, sum_total: sumRes && sumRes.n === (list.count ?? -1) ? sumRes.sum : null,
-    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint, risky: riskyN },
-    error: null,
+    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint, risky: riskyN, cod: codN, rush: rushN },
+    own_label: ownLabel, error: null,
   });
 }
 
@@ -402,7 +425,13 @@ async function loadBrandCards(admin: Admin, p: ListParams): Promise<BrandCard[]>
   }).sort((a, b) => b.todo - a.todo || a.name.localeCompare(b.name));
 }
 
-type PatchBody = { id?: string; ids?: string[]; status?: string; tracking_no?: string; carrier?: string; ship_to?: unknown; cod_amount?: unknown };
+type PatchBody = { id?: string; ids?: string[]; status?: string; tracking_no?: string; carrier?: string; ship_to?: unknown; cod_amount?: unknown; t?: string; own_label?: unknown };
+
+/** สวิตช์ "ใช้ใบปะหน้าของระบบเรา" (ui_config · ไม่มีค่า = ปิด) */
+async function ownLabelOn(admin: Admin): Promise<boolean> {
+  const { data } = await admin.from("ui_config").select("value").eq("key", OWN_LABEL_KEY).maybeSingle();
+  return parseOwnLabel((data as { value?: unknown } | null)?.value);
+}
 
 async function platformCodeOf(admin: Admin, platformId: unknown): Promise<string | null> {
   if (!platformId) return null;
@@ -483,6 +512,17 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   let body: PatchBody;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
+  // เปิด/ปิดใบปะหน้าของระบบเรา (เจ้าของเลือก 2026-12-17 ข้อ 2.1) — ค่ากลางทั้งทีม · ลงประวัติ
+  if (body.t === "settings") {
+    if (typeof body.own_label !== "boolean") return NextResponse.json({ error: "ค่าไม่ถูกต้อง" }, { status: 400 });
+    const admin = supabaseAdmin();
+    const before = await ownLabelOn(admin);
+    const { error } = await admin.from("ui_config").upsert({ key: OWN_LABEL_KEY, value: { on: body.own_label }, updated_at: new Date().toISOString() }, { onConflict: "key" });
+    if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+    await writeAudit(admin, { action: "setting_change", entityType: "ui_config", entityId: OWN_LABEL_KEY, actorId: user?.id ?? null, actorName: user?.email ?? null,
+      metadata: { key: OWN_LABEL_KEY, name: "ใช้ใบปะหน้าของระบบเรา (ศูนย์ออเดอร์)", changes: [{ field: "own_label", old: before, new: body.own_label }] } });
+    return NextResponse.json({ ok: true, own_label: body.own_label });
+  }
   const ids = [...new Set([...(Array.isArray(body.ids) ? body.ids : []), ...(body.id ? [body.id] : [])].map((x) => String(x).trim()).filter(Boolean))];
   if (!ids.length) return NextResponse.json({ error: "ต้องระบุออเดอร์" }, { status: 400 });
   if (ids.length > PAGE_MAX) return NextResponse.json({ error: `ทำได้ครั้งละไม่เกิน ${PAGE_MAX} ออเดอร์` }, { status: 400 });

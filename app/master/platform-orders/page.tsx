@@ -49,24 +49,42 @@ import { RiskyBuyerChip, useOrderRisks, type OrderRisk } from "@/components/risk
 import { useColumnPrefs, ColumnChooser } from "@/components/mini-table";
 import { useUserPref } from "@/lib/use-user-pref";
 import { useT } from "@/components/i18n";
+import { StatFilterDropdown } from "@/components/stat-filter-cards/dropdown";
+import type { StatFilterCard } from "@/components/stat-filter-cards";
+import { DateRangeInput } from "@/components/date-input/range";
+import { bangkokDayKey } from "@/lib/platform-order-settings";
 
 // มุมมอง (2026-12-17 เจ้าของเลือก widget ข้อ 1,2,3,4,6): "normal" = มุมมองเดิม (หน้าตาเหมือนเดิมทุกอย่าง) · "compact" = มุมมองกะทัดรัด
 //   ตารางแน่น ไม่มีรูป เห็น 12+ แถว · ป้ายจิ๋วพิมพ์แล้ว หยิบ/แพ็ก/ปะหน้า · บรรทัดสรุปจำนวน+มูลค่ารวม · การ์ดแบรนด์เป็นชิป · เลือกคอลัมน์เองได้
 //   จำต่อคน ตามไปทุกเครื่อง (useUserPref) · ตารางยังเป็น MiniTable ตัวเดิม
 type ViewMode = "normal" | "compact";
 const parseViewMode = (v: unknown): ViewMode | null => (v === "normal" || v === "compact" ? v : null);
+const parseBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
+/** หัวกองวันที่: วันนี้ / เมื่อวาน / ศ. 12 ธ.ค. 69 (key = YYYY-MM-DD เวลาไทย) */
+function dayHeadLabel(key: string, t: (th: string, en: string) => string): string {
+  const today = bangkokDayKey(new Date().toISOString());
+  const y = bangkokDayKey(new Date(Date.now() - 86400_000).toISOString());
+  const d = new Date(`${key}T00:00:00Z`);
+  const th = d.toLocaleDateString("th-TH", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "2-digit" });
+  const en = d.toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  if (key === today) return `${t("วันนี้", "Today")} · ${t(th, en)}`;
+  if (key === y) return `${t("เมื่อวาน", "Yesterday")} · ${t(th, en)}`;
+  return t(th, en);
+}
 
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
 type Brand = { id: string; name: string };
-type Summary = { risky?: number; unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
+type Summary = { cod?: number; rush?: number; risky?: number; unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
 // วงกลมแพลตฟอร์มที่ปิดไว้ — จำต่อเครื่อง/ผู้ใช้ (เจ้าของเลือก 2026-11-22 ข้อ 2) · เปิดในโหมดส่วนตัว/ล้างข้อมูลเว็บ = เริ่มใหม่ (เปิดทุกวง)
 const OFF_KEY = "platform-orders.off.v1";
 const readOff = (): string[] => { try { const v = JSON.parse(localStorage.getItem(OFF_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 40) : []; } catch { return []; } };
 const saveOff = (v: string[]) => { try { localStorage.setItem(OFF_KEY, JSON.stringify(v)); } catch { /* เก็บไม่ได้ก็ยังใช้ได้ (แค่ไม่จำ) */ } };
-type CardKey = "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
+type CardKey = "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "cod" | "rush" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
 const PAGE_SIZE = 50;
 /** การ์ดที่เปิดตรงจากลิงก์ ?card= ได้ (แท็บของมุม "ต้องจัดส่ง") */
-const URL_CARDS = new Set<CardKey>(["all", "todo", "arrange", "toprint", "unpaid", "urgent", "late", "today", "booked", "invoice", "risky", "shipped", "cancelled"]);
+const URL_CARDS = new Set<CardKey>(["all", "todo", "arrange", "toprint", "unpaid", "cod", "rush", "urgent", "late", "today", "booked", "invoice", "risky", "shipped", "cancelled"]);
+/** แท็บหลัก 5 แท็บแบบ Zort (เจ้าของเลือกแบบ B 2026-12-17) — ที่เหลืออยู่ในปุ่ม "ตัวกรองเพิ่ม" */
+const MAIN_CARDS: CardKey[] = ["all", "unpaid", "cod", "shipped", "rush"];
 
 /** การ์ด → ตัวกรองที่ส่งให้ API */
 function cardParams(k: CardKey): Record<string, string> {
@@ -77,6 +95,8 @@ function cardParams(k: CardKey): Record<string, string> {
     case "late": return { due: "late" };
     case "today": return { due: "today" };
     case "unpaid": return { unpaid: "1" };
+    case "cod": return { cod: "1" };                               // รอชำระ = เก็บปลายทาง ยังไม่ส่ง (2026-12-17)
+    case "rush": return { rush: "1" };                             // จัดส่งด่วน = Instant + เลยกำหนด + ต้องส่งวันนี้
     case "urgent": return { urgent: "1" };
     case "invoice": return { invoice: "requested" };
     case "booked": return { booked: "1" };
@@ -150,11 +170,12 @@ function PayPill({ o }: { o: PlatformOrderRow }) {
   return m.label === "—" ? <span className="text-slate-300">—</span> : <span className={`rounded-full px-2 py-0.5 text-[11px] ${PAY_TONE[m.tone]}`}>{m.label}</span>;
 }
 
-/** มุมมองกะทัดรัด: ป้ายจิ๋วใต้เลขออเดอร์ หยิบ · แพ็ก · ปะหน้า — สีเขียว = พิมพ์แล้ว (API ส่ง o.docs จากประวัติพิมพ์กลาง print_logs) */
-function DocTags({ o }: { o: PlatformOrderRow }) {
+/** มุมมองกะทัดรัด: ป้ายจิ๋วใต้เลขออเดอร์ หยิบ · แพ็ก · ปะหน้า — สีเขียว = พิมพ์แล้ว (API ส่ง o.docs จากประวัติพิมพ์กลาง print_logs)
+ *  ปะหน้า โชว์เฉพาะตอนเปิด "ใช้ใบปะหน้าของระบบเรา" (2026-12-17 ข้อ 2.1 — ตอนนี้ใช้ใบปะหน้าจากแพลตฟอร์ม) */
+function DocTags({ o, label = false }: { o: PlatformOrderRow; label?: boolean }) {
   const t = useT();
   if (!o.docs) return null;
-  const items: [keyof NonNullable<PlatformOrderRow["docs"]>, string, string][] = [["pick", "หยิบ", "Pick"], ["pack", "แพ็ก", "Pack"], ["label", "ปะหน้า", "Label"]];
+  const items: [keyof NonNullable<PlatformOrderRow["docs"]>, string, string][] = [["pick", "หยิบ", "Pick"], ["pack", "แพ็ก", "Pack"], ...(label ? [["label", "ปะหน้า", "Label"] as [keyof NonNullable<PlatformOrderRow["docs"]>, string, string]] : [])];
   return (
     <span className="mt-0.5 flex gap-0.5">
       {items.map(([k, th, en]) => {
@@ -169,7 +190,7 @@ function DocTags({ o }: { o: PlatformOrderRow }) {
 const productsTip = (o: PlatformOrderRow) => (o.products ?? []).map((p) => `${p.name ?? p.sku_code ?? ""} ×${p.qty}`).join("\n") || undefined;
 
 /** มือถือ มุมมองกะทัดรัด: แถวละ 2 บรรทัด · ปุ่มพร้อมส่งอยู่ในรายละเอียด (กดแถว) */
-function CompactCard({ o, platform, risk }: { o: PlatformOrderRow; platform: Platform | null; risk?: OrderRisk | null }) {
+function CompactCard({ o, platform, risk, ownLabel }: { o: PlatformOrderRow; platform: Platform | null; risk?: OrderRisk | null; ownLabel: boolean }) {
   return (
     <div className="min-w-0 text-xs">
       <div className="flex items-center justify-between gap-2">
@@ -183,7 +204,7 @@ function CompactCard({ o, platform, risk }: { o: PlatformOrderRow; platform: Pla
         </span>
         <StatusChip s={o.status} small />
       </div>
-      <DocTags o={o} />
+      <DocTags o={o} label={ownLabel} />
       <RiskyBuyerChip risk={risk} />
     </div>
   );
@@ -232,7 +253,15 @@ function PlatformOrdersInner() {
   const [view, setView] = useState<"todo" | "history">("todo");
   // ?card=urgent = เปิดการ์ด "ส่งด่วน" เลย (ปุ่ม "ดูออเดอร์" ในป๊อปเตือนงานด่วนของแอปแพ็คกิ้ง) · ?card=today|late = การ์ด "ต้องส่งวันนี้" ในหน้าแรกแอปช่องทางขาย
   // + ?card=shipped|cancelled|unpaid|arrange|toprint|all = กดชิ้นโดนัท "สถานะออเดอร์" ในแดชบอร์ดช่องทางขาย (2026-12-05)
-  const [card, setCard] = useState<CardKey>(() => { const c = sp.get("card") as CardKey | null; return c && URL_CARDS.has(c) ? c : "todo"; });
+  // ค่าเริ่ม = ทั้งหมด (แท็บแบบ Zort 2026-12-17) · ลิงก์เก่า ?card=todo ยังเปิดได้ (อยู่ในตัวกรองเพิ่ม)
+  const [card, setCard] = useState<CardKey>(() => { const c = sp.get("card") as CardKey | null; return c && URL_CARDS.has(c) ? c : "all"; });
+  // ช่วงวันสั่ง (2026-12-17 ข้อ 3.3) — ตัวเลขทุกแท็บนับในช่วงนี้ · ว่าง = ทุกวัน
+  const [range, setRange] = useState<{ from: string; to: string }>({ from: "", to: "" });
+  // ใบปะหน้าของระบบเรา (ข้อ 2.1) — ค่ากลางทั้งทีม · API ส่งมาพร้อมรายการ · ค่าเริ่ม = ปิด
+  const [ownLabel, setOwnLabel] = useState(false);
+  // กองวันที่ (ข้อ 3.4-3.5) — เปิด/ปิดจำต่อคน · ค่าเริ่ม = เปิด
+  const [dateGroups, setDateGroups] = useUserPref<boolean>("platform_orders_date_groups", true, parseBool);
+  const [tblSort, setTblSort] = useState<{ key: string; dir: "asc" | "desc" }>({ key: "", dir: "asc" });
   // ตัวกรองใบปะหน้า (2026-11-26): "" ทุกใบ · none ยังไม่พิมพ์ · done พิมพ์แล้ว (นับเฉพาะออเดอร์ที่ยังไม่ส่ง)
   const [labelF, setLabelF] = useState<"" | "none" | "done">("");
   const [qInput, setQInput] = useState("");
@@ -289,19 +318,22 @@ function PlatformOrdersInner() {
       if (brandId) params.set("brand_id", brandId);
       if (off.length) params.set("off", off.join(","));
       if (q) params.set("q", q);
-      if (labelF && view === "todo" && card !== "toprint") params.set("label", labelF);
+      if (labelF && ownLabel && view === "todo" && card !== "toprint") params.set("label", labelF);
+      if (range.from) params.set("from", range.from);
+      if (range.to) params.set("to", range.to);
       if (compact && !demo) params.set("sum", "1");   // บรรทัดสรุปมูลค่ารวม — ขอเฉพาะมุมมองกะทัดรัด (มุมมองเดิมไม่ช้าลง)
       const j = await apiFetch(`/api/platform-orders?${params}`).then((r) => r.json());
       if (seq !== reqSeq.current) return;
       if (j.error) { setError(j.error); return; }
       setRows((j.orders ?? []) as PlatformOrderRow[]); setTotal(Number(j.total) || 0); setSummary(j.summary ?? null);
       setSumTotal(typeof j.sum_total === "number" ? j.sum_total : null);
+      setOwnLabel(j.own_label === true);
     } catch { if (seq === reqSeq.current) setError("โหลดออเดอร์ไม่สำเร็จ กรุณาลองใหม่"); }
     finally { if (seq === reqSeq.current) setLoading(false); }
-  }, [view, page, card, demo, brandId, off, q, labelF, compact]);
+  }, [view, page, card, demo, brandId, off, q, labelF, compact, range, ownLabel]);
   useEffect(() => { if (prefReady) void load(); }, [load, prefReady]);
   // เปลี่ยนตัวกรอง = กลับหน้าแรก + ล้างที่ติ๊กไว้
-  useEffect(() => { setPage(1); setSel(new Set()); }, [view, card, demo, brandId, off, labelF]);
+  useEffect(() => { setPage(1); setSel(new Set()); }, [view, card, demo, brandId, off, labelF, range]);
   const pull = usePullAll({ canManage: canManage && !demo, onDone: () => void load() });
 
   const toggleDemo = () => {
@@ -310,27 +342,52 @@ function PlatformOrdersInner() {
       try { const u = new URL(window.location.href); if (next) u.searchParams.set("demo", "1"); else u.searchParams.delete("demo"); window.history.replaceState(null, "", u.toString()); } catch { /* ignore */ }
       return next;
     });
-    setView("todo"); setCard("todo");
+    setView("todo"); setCard("all");
+  };
+  // เปิด/ปิดใบปะหน้าของระบบเรา (ข้อ 2.1) — ลงประวัติที่ API · ย้อนกลับได้จากแจ้งผลมุมจอ
+  const saveOwnLabel = async (on: boolean, undo = true) => {
+    try {
+      const j = await apiFetch("/api/platform-orders", { method: "PATCH", body: JSON.stringify({ t: "settings", own_label: on }) }).then((r) => r.json());
+      if (j.error) { toast.error(j.error); return; }
+      setOwnLabel(on); if (!on) setLabelF("");
+      if (!on && card === "toprint") setCard("all");
+      const msg = on ? t("เปิดใช้ใบปะหน้าของระบบเราแล้ว", "Own shipping labels turned on") : t("ปิดใบปะหน้าของระบบเราแล้ว (ใช้ของแพลตฟอร์ม)", "Own shipping labels turned off (using platform labels)");
+      if (undo) toast.undo(msg, () => saveOwnLabel(!on, false)); else toast.success(msg);
+    } catch { toast.error(t("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Couldn’t save. Try again.")); }
   };
 
-  // แท็บแบบ Zort (เจ้าของเลือก 2026-11-23) — แทนการ์ดตัวเลข · ตัวเลขในวงเล็บ = จำนวนในแท็บ
-  const tabs: { key: CardKey; label: string; n?: number; tone?: string }[] = useMemo(() => view === "history"
+  // แท็บแบบ Zort — เจ้าของเลือกแบบ B 2026-12-17: เหลือ 5 แท็บ ทั้งหมด · รอโอน · รอชำระ · สำเร็จ · จัดส่งด่วน
+  //   ตัวกรองที่เหลือย้ายเข้าปุ่ม "ตัวกรองเพิ่ม" (ข้อ 3.1 — ไม่มีอะไรหาย · ลิงก์เก่า ?card= ยังเปิดได้) · ตัวเลขในวงเล็บ = จำนวนในแท็บ
+  const rushN = summary?.rush ?? 0;
+  const tabs: { key: CardKey; label: string; n?: number; tone?: string; tip?: string; info?: boolean }[] = useMemo(() => view === "history"
     ? [{ key: "all", label: t("ยอดขายจากเมล", "Email sales"), n: summary?.view_total.history }, { key: "cancelled", label: t("ยกเลิก", "Cancelled"), n: summary?.by_status.cancelled }]
     : [
       { key: "all", label: t("ทั้งหมด", "All"), n: summary?.view_total.todo },
-      { key: "todo", label: t("ต้องจัดส่ง", "To ship"), n: summary?.todo },
-      { key: "arrange", label: t("รอนัดส่ง", "Awaiting arrange"), n: summary?.arrange_need, tone: "text-sky-700" },
-      { key: "toprint", label: t("รอพิมพ์ใบปะหน้า", "Label to print"), n: summary?.to_print },
-      { key: "unpaid", label: t("รอชำระ", "Unpaid"), n: summary?.unpaid },
-      { key: "urgent", label: t("Instant 2 ชม.", "Instant 2 hr"), n: summary?.urgent, tone: "text-rose-600" },   // ส่งด่วน = Instant เท่านั้น (2026-12-06)
-      { key: "late", label: t("เลยกำหนดส่ง", "Overdue"), n: summary?.late, tone: "text-rose-600" },
-      { key: "today", label: t("ต้องส่งวันนี้", "Ship today"), n: summary?.today, tone: "text-amber-700" },
-      { key: "booked", label: t("จองขนส่งแล้ว", "Courier booked"), n: summary?.booked },
-      { key: "invoice", label: t("ขอใบกำกับ", "Tax invoice requested"), n: summary?.invoice_requested },
-      ...(summary?.risky ? [{ key: "risky" as CardKey, label: t("ผู้ซื้อเสี่ยง", "Risky buyers"), n: summary.risky, tone: "text-rose-600" }] : []),
+      { key: "unpaid", label: t("รอโอน", "Awaiting payment"), n: summary?.unpaid, tip: t("ลูกค้ายังไม่จ่ายเงิน", "Customer hasn’t paid yet") },
+      { key: "cod", label: t("รอชำระ", "COD pending"), n: summary?.cod, tip: t("เก็บเงินปลายทาง ยังไม่ส่ง (ยังไม่ได้เงิน)", "Cash on delivery, not shipped yet (not collected)") },
       { key: "shipped", label: t("สำเร็จ", "Completed"), n: summary?.by_status.shipped },
-      { key: "cancelled", label: t("ยกเลิก", "Cancelled"), n: summary?.by_status.cancelled },
-    ], [summary, view, t]);
+      // ข้อ 3.2: ตัวแดงเมื่อมีงาน + ⓘ บอกว่ารวมอะไร
+      { key: "rush", label: t("จัดส่งด่วน", "Urgent shipping"), n: summary?.rush, tone: rushN > 0 ? "text-rose-600" : undefined, info: true,
+        tip: t("รวม Instant 2 ชม. + เลยกำหนดส่ง + ต้องส่งวันนี้ (เฉพาะที่ยังไม่ส่ง)", "Instant 2 hr + overdue + ship today (not shipped yet)") },
+    ], [summary, view, t, rushN]);
+  const moreCards: StatFilterCard[] = useMemo(() => [
+    { key: "", label: t("ไม่เลือก", "None"), value: summary?.view_total.todo ?? null },
+    { key: "todo", label: t("ต้องจัดส่ง", "To ship"), value: summary?.todo ?? null, keep: true },
+    { key: "arrange", label: t("รอนัดส่ง", "Awaiting arrange"), value: summary?.arrange_need ?? null, tone: "info" },
+    ...(ownLabel || card === "toprint" ? [{ key: "toprint", label: t("รอพิมพ์ใบปะหน้า", "Label to print"), value: summary?.to_print ?? null }] : []),
+    { key: "urgent", label: t("Instant 2 ชม.", "Instant 2 hr"), value: summary?.urgent ?? null, tone: "danger", alert: true },
+    { key: "late", label: t("เลยกำหนดส่ง", "Overdue"), value: summary?.late ?? null, tone: "danger" },
+    { key: "today", label: t("ต้องส่งวันนี้", "Ship today"), value: summary?.today ?? null, tone: "warning" },
+    { key: "booked", label: t("จองขนส่งแล้ว", "Courier booked"), value: summary?.booked ?? null },
+    { key: "invoice", label: t("ขอใบกำกับ", "Tax invoice requested"), value: summary?.invoice_requested ?? null },
+    ...(summary?.risky ? [{ key: "risky", label: t("ผู้ซื้อเสี่ยง", "Risky buyers"), value: summary.risky, tone: "danger" as const }] : []),
+    { key: "cancelled", label: t("ยกเลิก", "Cancelled"), value: summary?.by_status.cancelled ?? null, keep: true },
+  ], [summary, t, ownLabel, card]);
+  // กองวันที่ (ข้อ 3.4): แบ่งตามวันที่ที่เรียงอยู่ — การ์ดเลยกำหนด/ต้องส่งวันนี้ หรือเรียงตาม "ส่งภายใน" = วันกำหนดส่ง · อื่น ๆ = วันสั่ง
+  const groupByShip = tblSort.key === "due" || card === "late" || card === "today";
+  const groupAsc = tblSort.key === (groupByShip ? "due" : "date") ? tblSort.dir === "asc" : groupByShip;
+  const groupKeyOf = useCallback((o: PlatformOrderRow) => bangkokDayKey(groupByShip ? o.ship_by_at : (o.ordered_at ?? o.created_at)), [groupByShip]);
+  const groupOrder = useCallback((name: string) => { const n = Date.parse(`${name}T00:00:00Z`); return Number.isNaN(n) ? Number.MAX_SAFE_INTEGER : groupAsc ? n : -n; }, [groupAsc]);
 
   const pf = useMemo(() => new Map(platforms.map((p) => [p.id, p])), [platforms]);
   // ⚠️ ผู้ซื้อเสี่ยง: ป้ายในแถว (ของกลาง components/risky-buyer · ข้อเสนอ 4)
@@ -403,7 +460,7 @@ function PlatformOrdersInner() {
           ...(canManage && canArrangeNow(o) ? [{ key: "arrange", label: "พร้อมส่ง (นัดส่ง)", icon: "truck-delivery", onSelect: () => setArrangeIds([o.id]) }] : []),
           { key: "pick", label: "พิมพ์ใบหยิบ", icon: "list-check", onSelect: () => window.open(`/print/platform-orders?kind=pick&ids=${encodeURIComponent(o.id)}`, "_blank", "noopener") },
           { key: "pack", label: "พิมพ์ใบแพ็ก", icon: "package", onSelect: () => window.open(`/print/platform-orders?kind=pack&ids=${encodeURIComponent(o.id)}`, "_blank", "noopener") },
-          { key: "label", label: "พิมพ์ใบปะหน้า", icon: "printer", onSelect: () => window.open(`/print/platform-orders?kind=label&ids=${encodeURIComponent(o.id)}`, "_blank", "noopener") },
+          ...(ownLabel ? [{ key: "label", label: t("พิมพ์ใบปะหน้า", "Print shipping label"), icon: "printer", onSelect: () => window.open(`/print/platform-orders?kind=label&ids=${encodeURIComponent(o.id)}`, "_blank", "noopener") }] : []),
           ...(o.status !== "cancelled" ? [{ key: "inv", label: o.invoice_so_id ? "ดูใบกำกับภาษี" : "ออกใบกำกับภาษี", icon: "file-invoice", onSelect: () => setInvoiceId(o.id) }] : []),
         ] }]} />
       </span>
@@ -422,7 +479,7 @@ function PlatformOrdersInner() {
           <span className="truncate font-mono text-[11px] text-sky-700 hover:underline">{o.order_no || o.external_order_id || "—"}</span>
           {justBooked.has(o.id) && <span className="shrink-0 rounded bg-emerald-50 px-1 text-[10px] font-medium text-emerald-700">{t("เพิ่งจอง", "Just booked")}</span>}
         </div>
-        <DocTags o={o} />
+        <DocTags o={o} label={ownLabel} />
       </div>
     ) },
     { key: "prod", header: t("สินค้า", "Products"), label: t("สินค้า", "Products"), width: "1.4fr", defaultHidden: true, cell: (o) => {
@@ -555,11 +612,12 @@ function PlatformOrdersInner() {
       { type: "divider" as const, key: "d1" },
     ] : []),
     { key: "ship", label: "ตั้งค่าการส่ง", icon: "settings", onSelect: () => setShowProfile(true) },
+    ...(canManage && !demo ? [{ type: "toggle" as const, key: "own-label", label: t("ใช้ใบปะหน้าของระบบเรา", "Use our own shipping labels"), icon: "printer", on: ownLabel, onSelect: () => void saveOwnLabel(!ownLabel) }] : []),
     { type: "toggle", key: "demo", label: "โหมดทดลอง", icon: "flask", on: demo, onSelect: toggleDemo },
   ];
 
   const viewTab = (k: "todo" | "history", label: string, n: number | undefined, tip?: string) => (
-    <button type="button" title={tip} onClick={() => { setView(k); setCard(k === "todo" ? "todo" : "all"); }}
+    <button type="button" title={tip} onClick={() => { setView(k); setCard("all"); }}
       className={`h-9 rounded-lg border px-3 text-sm ${view === k ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
       {label}{n != null ? <span className="ml-1.5 opacity-70">{n.toLocaleString("th-TH")}</span> : null}
     </button>
@@ -575,7 +633,9 @@ function PlatformOrdersInner() {
                 {t(`จำนวน ${total.toLocaleString("th-TH")} ออเดอร์`, `${total.toLocaleString("en-US")} orders`)}
                 {sumTotal != null && <span>{t(` · มูลค่ารวม ${sumTotal.toLocaleString("th-TH", { maximumFractionDigits: 2 })} บาท`, ` · total ${sumTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })} THB`)}</span>}
               </>}</p>
-            : <p className="mt-0.5 text-sm text-slate-500">{t("ออเดอร์จากทุกร้านในที่เดียว · เลือกหลายใบแล้วพิมพ์ใบหยิบ/ใบแพ็ก/ใบปะหน้า · ออกใบกำกับภาษีได้จากออเดอร์", "Orders from every shop in one place · select several to print pick lists / packing slips / shipping labels · issue tax invoices from orders")}</p>}
+            : <p className="mt-0.5 text-sm text-slate-500">{ownLabel
+                ? t("ออเดอร์จากทุกร้านในที่เดียว · เลือกหลายใบแล้วพิมพ์ใบหยิบ/ใบแพ็ก/ใบปะหน้า · ออกใบกำกับภาษีได้จากออเดอร์", "Orders from every shop in one place · select several to print pick lists / packing slips / shipping labels · issue tax invoices from orders")
+                : t("ออเดอร์จากทุกร้านในที่เดียว · เลือกหลายใบแล้วพิมพ์ใบหยิบ/ใบแพ็ก · ออกใบกำกับภาษีได้จากออเดอร์", "Orders from every shop in one place · select several to print pick lists / packing slips · issue tax invoices from orders")}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* 2026-11-22 เจ้าของเลือก widget: ปุ่มหลัก 3 ปุ่ม (ดึงทุกร้าน · สถานะดึง+ไฟสถานะ · สร้างออเดอร์) + ปุ่มรองรวมในเมนู ⋯ */}
@@ -606,6 +666,9 @@ function PlatformOrdersInner() {
         {!demo && viewTab("todo", t("ออเดอร์จากร้าน", "Shop orders"), summary?.view_total.todo, t("ทุกออเดอร์ที่ดึงจากร้าน (ทุกสถานะ) · งานที่ต้องแพ็ก/ส่ง ดูแท็บ ต้องจัดส่ง", "Every order pulled from shops (any status) · work to pack/ship is in the To ship tab"))}
         {/* E2 (เจ้าของเลือก 2026-11-22): แท็บนี้โชว์เฉพาะร้านที่ยังไม่ได้ดึงจาก API (ตอนนี้ IG International · Shopee) — ร้านที่เชื่อม API แล้วซ่อนยอดจากเมล */}
         {!demo && viewTab("history", t("ยอดขายจากเมล", "Email sales"), summary?.view_total.history)}
+        {/* ช่วงวันสั่ง (ข้อ 3.3 · ของกลาง DateRangeInput) */}
+        <DateRangeInput value={range} placeholder={t("ทุกวันที่", "All dates")} className="w-[13.5rem] max-w-full"
+          onChange={(r) => setRange(r.from || r.to ? { from: r.from || r.to, to: r.to || r.from } : { from: "", to: "" })} />
         <div className="min-w-[180px] flex-1"><ERPInput value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder={t("ค้นเลขออเดอร์ ชื่อลูกค้า หรือชื่อสินค้า/รหัส SKU", "Search order no., customer, product name or SKU")} leftIcon={<Icon value="i:search" />} /></div>
         {/* สลับมุมมอง (2026-12-17) — จำต่อคน ตามไปทุกเครื่อง */}
         <span className="inline-flex shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white text-sm" role="group" aria-label={t("มุมมอง", "View")}>
@@ -618,16 +681,21 @@ function PlatformOrdersInner() {
         {compact && !isPhone && <ColumnChooser state={compactPrefs} />}
       </div>
 
-      <ScrollTabs activeKey={card} className="mb-3 border-b border-slate-200">
-        {tabs.map((t) => (
-          <button key={t.key} type="button" data-tab-key={t.key} onClick={() => setCard(t.key)}
-            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm ${card === t.key ? "border-sky-600 font-medium text-sky-700" : `border-transparent hover:text-slate-800 ${t.tone ?? "text-slate-500"}`}`}>
-            {t.label}{t.n != null ? <span className="ml-1 tabular-nums opacity-80">({t.n.toLocaleString("th-TH")})</span> : null}
-          </button>
-        ))}
-      </ScrollTabs>
+      <div className="mb-3 flex items-end gap-2 border-b border-slate-200">
+        <ScrollTabs activeKey={card} className="min-w-0 flex-1">
+          {tabs.map((tb) => (
+            <button key={tb.key} type="button" data-tab-key={tb.key} onClick={() => setCard(tb.key)} title={tb.tip}
+              className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm ${card === tb.key ? `border-sky-600 font-medium ${tb.tone ?? "text-sky-700"}` : `border-transparent hover:text-slate-800 ${tb.tone ?? "text-slate-500"}`}`}>
+              {tb.label}{tb.n != null ? <span className="ml-1 tabular-nums opacity-80">({tb.n.toLocaleString("th-TH")})</span> : null}
+              {tb.info && <Icon value="i:info-circle" className="ml-1 opacity-60" />}
+            </button>
+          ))}
+        </ScrollTabs>
+        {/* ตัวกรองที่รวบออกจากแท็บ (ข้อ 3.1 · ของกลาง StatFilterDropdown) */}
+        {view === "todo" && <span className="mb-1.5 shrink-0"><StatFilterDropdown label={t("ตัวกรองเพิ่ม", "More filters")} cards={moreCards} value={MAIN_CARDS.includes(card) ? "" : card} onChange={(k) => setCard((k || "all") as CardKey)} /></span>}
+      </div>
 
-      {view === "todo" && !demo && (
+      {view === "todo" && !demo && ownLabel && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-slate-500"><Icon value="i:printer" className="mr-1" />ใบปะหน้า</span>
           <span className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white">
@@ -644,9 +712,13 @@ function PlatformOrdersInner() {
 
       {error ? <ErrorState title={error} onRetry={() => void load()} /> : (
         <MiniTable rows={rows} columns={compact ? compactPrefs.visible : cols} rowKey={(o) => o.id} hideSearch dense countUnit={t("ออเดอร์", "orders")} stickyHeader="page"
-          layout={isPhone ? "cards" : "table"} renderCard={(o) => compact ? <CompactCard o={o} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} risk={risks.get(o.id)} /> : <OrderCard o={o} fresh={justBooked.has(o.id)} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} onArrange={canManage && view === "todo" ? (id) => setArrangeIds([id]) : undefined} risk={risks.get(o.id)} />}
+          layout={isPhone ? "cards" : "table"} renderCard={(o) => compact ? <CompactCard o={o} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} risk={risks.get(o.id)} ownLabel={ownLabel} /> : <OrderCard o={o} fresh={justBooked.has(o.id)} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} onArrange={canManage && view === "todo" ? (id) => setArrangeIds([id]) : undefined} risk={risks.get(o.id)} />}
           selectable={view === "todo"} selected={sel} onSelectedChange={setSel} onRowClick={(o) => openOrder(o.id)}
-          emptyText={loading ? t("กำลังโหลด…", "Loading…") : card === "todo" && view === "todo" && !demo ? t("ไม่มีออเดอร์ที่ต้องจัดส่ง — ออเดอร์จะเข้ามาเองเมื่อเชื่อม Shopee แล้ว (ลองกด โหมดทดลอง เพื่อดูตัวอย่าง)", "No orders to ship — orders arrive automatically once shops are connected (try Demo mode for a sample)") : t("ไม่มีออเดอร์ในกลุ่มนี้", "No orders in this group")} />
+          sortKey={tblSort.key} sortDir={tblSort.dir} onSortChange={(key, dir) => setTblSort({ key, dir })}
+          groupBy={groupKeyOf} groupLabel={t("กองวันที่", "Date groups")} grouped={dateGroups} onGroupedChange={setDateGroups} groupOrder={groupOrder} groupCollapsible
+          groupHead={(key) => <span className="text-xs font-semibold text-slate-700"><Icon value="i:calendar" className="mr-1 text-slate-400" />{key && key !== t("ไม่ระบุ", "Unspecified") ? dayHeadLabel(key, t) : t("ไม่มีวันที่", "No date")}</span>}
+          groupExtra={(rs) => { const s = rs.reduce((a, r) => a + (r.total ?? 0), 0); return s > 0 ? `฿${s.toLocaleString("th-TH", { maximumFractionDigits: 2 })}` : null; }}
+          emptyText={loading ? t("กำลังโหลด…", "Loading…") : (card === "todo" || card === "all") && view === "todo" && !demo && !range.from ? t("ไม่มีออเดอร์ที่ต้องจัดส่ง — ออเดอร์จะเข้ามาเองเมื่อเชื่อม Shopee แล้ว (ลองกด โหมดทดลอง เพื่อดูตัวอย่าง)", "No orders to ship — orders arrive automatically once shops are connected (try Demo mode for a sample)") : t("ไม่มีออเดอร์ในกลุ่มนี้", "No orders in this group")} />
       )}
       {/* Pager นับหน้าเริ่ม 0 · state ในหน้านี้ (และ API) เริ่ม 1 */}
       <div className="mt-3"><Pager page={page - 1} pageSize={PAGE_SIZE} total={total} onPage={(p) => setPage(p + 1)} unitLabel="ออเดอร์" loading={loading} hideWhenSingle /></div>
@@ -656,7 +728,7 @@ function PlatformOrdersInner() {
           {canManage && <button type="button" onClick={() => setArrangeIds(selIds)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title="นัดส่งกับร้าน (Shopee · TikTok · Lazada) แล้วพิมพ์ใบปะหน้าจริงต่อเลย · ยืนยันก่อนทุกครั้ง"><Icon value="i:truck-delivery" />พร้อมส่ง + ใบปะหน้า</button>}
           <button type="button" onClick={() => openPrint("pick")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:list-check" />ใบหยิบรวม</button>
           <button type="button" onClick={() => openPrint("pack")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:package" />ใบแพ็ก</button>
-          <button type="button" onClick={() => openPrint("label")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:printer" />ใบปะหน้า</button>
+          {ownLabel && <button type="button" onClick={() => openPrint("label")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:printer" />{t("ใบปะหน้า", "Label")}</button>}
           {canManage && <button type="button" onClick={() => setAskPacked(true)} disabled={busy} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-sm text-white hover:bg-slate-800 disabled:opacity-50"><Icon value="i:box" />แพ็กแล้ว</button>}
           {canManage && <button type="button" onClick={() => setShipIds(selIds)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50" title="เทียบราคาขนส่ง → เรียกเข้ารับ (ออเดอร์ช่องทางของเรา · ออเดอร์แพลตฟอร์มใช้ขนส่งของแพลตฟอร์ม)"><Icon value="i:truck" />จัดส่ง</button>}
         </BulkActionBar>
