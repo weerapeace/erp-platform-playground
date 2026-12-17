@@ -503,6 +503,22 @@ export function canPlace(r: Rect & { id?: string; h?: number }, others: (Rect & 
   // clear = ที่ว่างข้างใต้ (ใต้ชานพัก/ใต้บันไดโปร่ง) · ของที่รู้ความสูง (h) และเตี้ยพอ = วางลอดได้ · ไม่รู้ความสูง = ถือว่าชน
   return !others.some((o) => !(r.id && o.id === r.id) && rectsOverlap(r, o) && !(h != null && o.clear != null && h <= o.clear + EPS));
 }
+/** แม่เหล็กขอบ: ลากชิ้น (มุม x, y ยังไม่ปัด) เข้าใกล้ขอบชิ้นอื่น/ผนังพื้นภายใน dist เมตร = ดูดให้ชิดสนิท
+ *  (ชิดกัน หรือขอบตรงแนวกัน) · ไม่ใกล้อะไร = ปัดตามตาราง step ตามเดิม
+ *  ทำไม: ชิ้นกว้างไม่ลงตัวกับตาราง (เช่น 1.4 ม. บนตาราง 0.5) เดิมวางชิดกันไม่ได้ เหลือช่องหรือทับเสมอ */
+export function magnetSnap(r: { x: number; y: number; w: number; d: number }, others: Rect[], areaW: number, areaD: number, step: number, dist: number): { x: number; y: number } {
+  const pick = (v: number, cands: number[], fallback: number) => {
+    let best = fallback, gap = dist + EPS;
+    for (const c of cands) { const g = Math.abs(c - v); if (g < gap) { gap = g; best = c; } }
+    return Math.round(best * 1000) / 1000;
+  };
+  const xs = [0, areaW - r.w], ys = [0, areaD - r.d];
+  for (const o of others) {
+    if (o.pos_y < r.y + r.d + dist && o.pos_y + o.depth > r.y - dist) xs.push(o.pos_x + o.width, o.pos_x - r.w, o.pos_x, o.pos_x + o.width - r.w);
+    if (o.pos_x < r.x + r.w + dist && o.pos_x + o.width > r.x - dist) ys.push(o.pos_y + o.depth, o.pos_y - r.d, o.pos_y, o.pos_y + o.depth - r.d);
+  }
+  return { x: pick(r.x, xs, snap(r.x, step)), y: pick(r.y, ys, snap(r.y, step)) };
+}
 /** ความสูงของชิ้นที่กำลังวาง (ม.) — h ที่ส่งมา · ชั้นวาง = ความสูงรวม · ไม่รู้ = undefined (ถือว่าสูงชนทุกอย่าง) */
 function placeHeight(r: Rect & { h?: number }): number | undefined {
   const o = r as Rect & { h?: number; levels?: number; level_heights?: number[] | null };

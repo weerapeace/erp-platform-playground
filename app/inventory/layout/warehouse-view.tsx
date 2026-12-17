@@ -31,7 +31,7 @@ import {
   nextBuildingCode, nextFloorName, nextRackCode, copyFloorLayout, ZONE_KIND_LABEL, SNAP_STEPS,
   structureBlockers, partFits, snapOpening, wallSegments, openingsOnWall, openingSeg, isOpening, openingLen, PART_DEFAULT, PART_KIND_LABEL,
   SYSTEM_RACK_TEMPLATES, templateFromRack, floorSnapshot, diffSnapshot,
-  ITEM_DEF, itemBlockers, itemFits, itemElevation, nextItemCode, rotatePieces, groupBBox, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
+  ITEM_DEF, itemBlockers, itemFits, magnetSnap, itemElevation, nextItemCode, rotatePieces, groupBBox, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   snapWallItem, stairRailings, nogoHits, itemBaseSize, SYSTEM_BOX_SIZES, BOX_CM, boxesOfStack, stackHeight, sameProduct, holderOf, holderIdOf, locatedQty, stockKey, type WhBox, type WhBoxSize, type WhBinItem, type WhFloorContentRow, type WhStockRow,
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
@@ -1209,6 +1209,16 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       return { x: snapTo(x, 0.05), y: snapTo(y, 0.05) };
     }
     const st = nav.level === "site" ? Math.max(0.5, snapStep) : snapStep;
+    // ชั้นวาง/ของ/โซน ลากเดี่ยว: แม่เหล็กดูดชิดขอบชิ้นข้าง ๆ + ผนัง (วางติดกันได้แบบของจริง)
+    if (nav.level === "floor" && dragIds(id).length === 1) {
+      const me = floorRacks.find((v) => v.id === id) ?? floorItems.find((v) => v.id === id) ?? floorZones.find((v) => v.id === id);
+      if (me && !(me as { parked?: boolean }).parked) {
+        const isZone = floorZones.some((v) => v.id === id);
+        const live = <R extends { id: string; parked?: boolean }>(list: R[]) => list.filter((v) => v.id !== id && !v.parked);
+        const others = isZone ? live(floorZones) : [...live(floorRacks), ...live(floorItems), ...structureBlockers(fitParts, area.w, area.d)];
+        return magnetSnap({ x, y, w: me.width, d: me.depth }, others, area.w, area.d, st, Math.max(0.1, Math.min(0.3, st * 0.6)));
+      }
+    }
     return { x: snapTo(x, st), y: snapTo(y, st) };
   };
   /** กองที่กล่อง (กว้าง w × ลึก d ที่มุม x, y) จะไปซ้อน: ทับฐานกอง (เผื่อขอบ 0.2 ม.) — ทับมากสุดก่อน เท่ากัน = ใกล้กลางกองสุด · ไม่มี = null */
