@@ -28,6 +28,10 @@ import { LockStep, ViewAsStep, type AppGroupLite } from "./lock-steps";
 import { UsageStep } from "./usage-step";
 import { AppAnnouncements } from "@/components/staff-app-home/announcements";
 import { BADGE_COUNTERS } from "@/lib/staff-app-counters";
+import { useT } from "@/components/i18n";
+import { IconField } from "@/components/icon/icon-field";
+import { ColorInput } from "@/components/color-picker";
+import { HOVER_ANIMS, HOVER_ANIM_LABEL, ITEM_COLORS, itemColor, type HoverAnim } from "@/lib/staff-app-look";
 // รูปบนหน้าจอโฮม: ป๊อปกลาง (หนัก) โหลดแยกเฉพาะตอนเปิดส่วนนี้
 const StaffHomeIcon = dynamic(() => import("@/components/app-settings-panel/app-icon-card").then((m) => m.HomeIconRow), { ssr: false });
 
@@ -112,7 +116,8 @@ export function StaffAppBuilder({ app, menus, appLabels, appGroups, onChanged }:
       id: m.menu_id,
       label: (lang === "en" ? m.label_en : undefined) || m.label || src?.label || "(เมนูถูกลบ)",
       section: sec ? ((lang === "en" && sec.label_en) || sec.label) : "",
-      icon: src?.icon ?? null, icon_url: src?.icon_url ?? null,
+      icon: m.icon ?? src?.icon ?? null, icon_url: m.icon ? null : src?.icon_url ?? null,
+      color: m.color ?? null, hover: m.hover ?? null,
     };
   });
 
@@ -266,6 +271,8 @@ function MenusStep({ draft, setDraft, menus, menuById, appLabels }: {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const t = useT();
+  const toast = useToast();
   const chosen = new Set(draft.menus.map((m) => m.menu_id));
   const setMenus = (fn: (m: StaffAppMenu[]) => StaffAppMenu[]) => setDraft((d) => ({ ...d, menus: fn(d.menus) }));
   const setMenu = (id: string, p: Partial<StaffAppMenu>) => setMenus((ms) => ms.map((m) => (m.menu_id === id ? { ...m, ...p } : m)));
@@ -290,6 +297,13 @@ function MenusStep({ draft, setDraft, menus, menuById, appLabels }: {
   const setSection = (key: string, p: { label?: string; label_en?: string }) => setDraft((d) => ({ ...d, sections: d.sections.map((s) => (s.key === key ? { ...s, ...p } : s)) }));
   const delSection = (key: string) => setDraft((d) => ({ ...d, sections: d.sections.filter((s) => s.key !== key), menus: d.menus.map((m) => (m.section === key ? { ...m, section: undefined } : m)) }));
   const input = "h-8 w-full min-w-0 rounded-md border border-slate-200 px-2 text-sm outline-none focus:border-violet-400";
+  // หน้าตาปุ่ม: ใช้สีนี้ทุกปุ่ม / คืนค่าเริ่มต้นทุกปุ่ม — ย้อนกลับได้จากแจ้งผลมุมจอ (ยังเป็นร่าง ต้องกดบันทึก/เผยแพร่)
+  const bulkLook = (fn: (m: StaffAppMenu) => StaffAppMenu, msg: string) => {
+    const before = draft.menus;
+    setMenus((ms) => ms.map(fn));
+    toast.undo(msg, () => setMenus(() => before), { label: t("ย้อนกลับ", "Undo") });
+  };
+  const swatches = ITEM_COLORS.map((c) => ({ color: c, label: c }));
 
   return (
     <div className="space-y-5">
@@ -315,7 +329,13 @@ function MenusStep({ draft, setDraft, menus, menuById, appLabels }: {
       <section>
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-700">เมนูในแอปนี้ ({draft.menus.length}/{STAFF_APP_LIMITS.menus}) <span className="font-normal text-slate-400">· ลาก ⠿ เพื่อเรียง</span></h3>
-          <button type="button" onClick={() => setAddOpen((v) => !v)} className="h-8 rounded-lg bg-violet-600 px-3 text-xs font-medium text-white hover:bg-violet-700"><Icon name="plus" /> เพิ่มเมนู</button>
+          <div className="flex gap-1.5">
+            {draft.menus.some((m) => m.color || m.hover || m.icon) && (
+              <button type="button" onClick={() => bulkLook((x) => ({ ...x, color: undefined, hover: undefined, icon: undefined }), t("คืนหน้าตาปุ่มเป็นค่าเริ่มต้นแล้ว", "Button looks reset"))}
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-600 hover:bg-slate-50"><Icon value="i:arrow-back-up" /> {t("คืนหน้าตาเริ่มต้น", "Reset looks")}</button>
+            )}
+            <button type="button" onClick={() => setAddOpen((v) => !v)} className="h-8 rounded-lg bg-violet-600 px-3 text-xs font-medium text-white hover:bg-violet-700"><Icon name="plus" /> เพิ่มเมนู</button>
+          </div>
         </div>
         {draft.menus.length === 0 && !addOpen && <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">ยังไม่มีเมนู — กด “เพิ่มเมนู” แล้วติ๊กจากทั้งระบบ</p>}
         <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
@@ -326,14 +346,14 @@ function MenusStep({ draft, setDraft, menus, menuById, appLabels }: {
               <div key={m.menu_id} {...rowProps(i)} className={rowCls(i)}>
                 <div className="flex items-center gap-2 px-2 py-2">
                   <DragHandle {...handleProps(i)} />
-                  <span className="w-6 text-center"><Icon value={src?.icon ?? "📄"} /></span>
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm text-white" style={{ background: itemColor({ id: m.menu_id, color: m.color }) }}><Icon value={(m.icon ?? src?.icon ?? "i:file").replace(/#[0-9a-fA-F]{6}$/, "")} /></span>
                   <button type="button" onClick={() => setOpen(isOpen ? null : m.menu_id)} className="min-w-0 flex-1 text-left">
                     <div className="truncate text-sm text-slate-800">{m.label || src?.label || <span className="text-rose-600">(เมนูถูกลบจากระบบ)</span>}</div>
                     <div className="truncate text-[11px] text-slate-400">
                       {m.label && src ? `ชื่อกลาง: ${src.label} · ` : ""}{draft.sections.find((s) => s.key === m.section)?.label ?? "ไม่มีหัวข้อ"}{m.label_en ? ` · EN: ${m.label_en}` : ""}{m.counter ? " · มีตัวเลขงานค้าง" : ""}
                     </div>
                   </button>
-                  <button type="button" onClick={() => setOpen(isOpen ? null : m.menu_id)} className="h-8 rounded-md px-2 text-xs text-violet-700 hover:bg-violet-50"><Icon name="edit" /> <span className="hidden sm:inline">ตั้งชื่อ/หัวข้อ</span></button>
+                  <button type="button" onClick={() => setOpen(isOpen ? null : m.menu_id)} className="h-8 rounded-md px-2 text-xs text-violet-700 hover:bg-violet-50"><Icon name="edit" /> <span className="hidden sm:inline">{t("ตั้งชื่อ/หน้าตา", "Name/look")}</span></button>
                   <button type="button" onClick={() => toggle(m.menu_id)} aria-label="เอาออกจากแอป" className="h-8 w-8 rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="x" /></button>
                 </div>
                 {isOpen && (
@@ -356,6 +376,27 @@ function MenusStep({ draft, setDraft, menus, menuById, appLabels }: {
                         {BADGE_COUNTERS.map((c) => <option key={c.key} value={c.key}>{c.label}{c.finance ? " (ผังการเงิน)" : ""}</option>)}
                       </select>
                     </label>
+                    <fieldset className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5 sm:col-span-3">
+                      <legend className="px-1 text-[11px] font-semibold text-slate-500">{t("หน้าตาปุ่มบนหน้าแรก", "Button look on home")}</legend>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <span className="w-20">{t("สีกล่อง", "Box color")}</span>
+                        <ColorInput value={itemColor({ id: m.menu_id, color: m.color })} onChange={(v) => setMenu(m.menu_id, { color: v })} swatches={swatches} allowText={false} />
+                        {m.color && <button type="button" onClick={() => setMenu(m.menu_id, { color: undefined })} className="h-7 rounded-md px-2 text-slate-500 hover:bg-slate-100">{t("สีประจำปุ่ม", "Default color")}</button>}
+                        <button type="button" onClick={() => { const c = itemColor({ id: m.menu_id, color: m.color }); bulkLook((x) => ({ ...x, color: c }), t("ใช้สีนี้ทุกปุ่มแล้ว", "Applied this color to all buttons")); }} className="h-7 rounded-md border border-slate-200 px-2 hover:bg-slate-50">{t("ใช้สีนี้ทุกปุ่ม", "Use on all buttons")}</button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                        <span className="w-20">{t("ท่าตอนชี้", "Hover motion")}</span>
+                        {HOVER_ANIMS.map((h) => (
+                          <button key={h} type="button" onClick={() => setMenu(m.menu_id, { hover: h === "bounce" ? undefined : (h as HoverAnim) })}
+                            className={`h-7 rounded-md border px-2 ${(m.hover ?? "bounce") === h ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 bg-white hover:bg-slate-50"}`}>{t(HOVER_ANIM_LABEL[h][0], HOVER_ANIM_LABEL[h][1])}</button>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <span className="w-20">{t("ไอคอน", "Icon")}</span>
+                        <div className="min-w-0 flex-1"><IconField value={m.icon ?? ""} onChange={(v) => setMenu(m.menu_id, { icon: v || undefined })} suggestFrom={m.label || src?.label} allowColor={false} /></div>
+                      </div>
+                      <p className="text-[11px] text-slate-400">{t("ไอคอนว่าง = ใช้ไอคอนเมนูกลาง · เลือกไอคอนขยับได้ที่แท็บ “ขยับ” · ไอคอนจะเป็นสีขาวบนกล่องสี", "Blank = central menu icon · animated icons in the “Animated” tab · icons show white on the color box")}</p>
+                    </fieldset>
                     <p className="text-[11px] text-slate-500 sm:col-span-3">ชื่อที่ตั้งตรงนี้ใช้เฉพาะแอปนี้ — เมนูกลางและแอปอื่นไม่เปลี่ยน · ลิงก์: <span className="font-mono">{src?.href}</span></p>
                   </div>
                 )}

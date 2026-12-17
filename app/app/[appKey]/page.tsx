@@ -21,7 +21,7 @@ import { NotificationBell } from "@/components/notification-bell";
 import { LangToggle, useLang } from "@/components/i18n";
 import { StaffAppHome, useStaffAppPrefs } from "@/components/staff-app-home";
 import { AppAnnouncements } from "@/components/staff-app-home/announcements";
-import { appLabelFor, appMenuLabel, appMenuSection } from "@/lib/staff-apps";
+import { appLabelFor, appMenuLabel, appMenuLook, appMenuSection } from "@/lib/staff-apps";
 import { Icon } from "@/components/icon";
 import { AccountMenu } from "@/components/account-menu";
 import { appHeaderStyle } from "@/lib/app-header-theme";
@@ -368,7 +368,7 @@ export default function StandaloneApp() {
   const onBar = barItems.some((it) => it.id === activeId || kidsOf(it.id).some((k) => k.id === activeId));
 
   // กดเมนู → ไปหน้าหลักของเมนูนั้น (ล้างหน้าลึกที่จำไว้)
-  const goto = (i: number) => { if (i !== active || home || settingsOn) pushUrlRef.current = true; setSettingsOn(false); setHome(false); if (isStaff && items[i]) staffPrefs.pushRecent(items[i].id); setActive(i); setDeepSrc(null); lastSavedRef.current = ""; try { sessionStorage.removeItem(`appdeep:${appKey}`); } catch { /* noop */ } setMoreOpen(false); };
+  const goto = (i: number) => { if (i !== active || home || settingsOn) pushUrlRef.current = true; setSettingsOn(false); setHome(false); setActive(i); setDeepSrc(null); lastSavedRef.current = ""; try { sessionStorage.removeItem(`appdeep:${appKey}`); } catch { /* noop */ } setMoreOpen(false); };
   // หน้า custom โหลดผ่าน iframe → ส่ง embed=1 ให้ shell ในหน้านั้นซ่อน sidebar/แถบ App ของตัวเอง (กันเมนูซ้อน)
   // ถ้ามีหน้าลึกที่จำไว้และเป็นของเมนูนี้ → เปิดหน้าลึกนั้น (กัน refresh เด้งหน้าแรก)
   const baseHref = cur ? cur.href.split("?")[0] : "";
@@ -527,10 +527,10 @@ export default function StandaloneApp() {
           const content = (<>
         {showHome ? (
           <StaffAppHome
-            items={items.map((it) => ({ id: it.id, label: it.label, section: it.section ?? "", icon: it.icon, icon_url: it.icon_url, badge: badges[it.id] ?? null }))}
+            items={items.map((it) => { const look = appMenuLook(it, appKey); return { id: it.id, label: it.label, section: it.section ?? "", icon: look.icon ?? it.icon, icon_url: look.icon ? null : it.icon_url, badge: badges[it.id] ?? null, color: look.color ?? null, hover: look.hover ?? null }; })}
             notice={<AppAnnouncements appKey={appKey} />}
             onOpen={(id) => { const i = items.findIndex((m) => m.id === id); if (i >= 0) goto(i); }}
-            favs={staffPrefs.favs} recent={staffPrefs.recent} onToggleFav={staffPrefs.toggleFav} />
+            favs={staffPrefs.favs} onToggleFav={staffPrefs.toggleFav} appKey={appKey} />
         ) : moduleKey ? (
           <div className="flex-1 overflow-y-auto">
             <ShellPresentContext.Provider value={true}>

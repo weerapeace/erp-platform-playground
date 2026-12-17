@@ -15,6 +15,7 @@
 import { cleanAudience, menuVisibleTo, type MenuAudience } from "@/lib/menu-audience";
 import { appOverride, type AppMenuOverride, type AppOverrides } from "@/lib/app-menu-layout";
 import { cleanLock, type AppLock } from "@/lib/app-lock";
+import { cleanColor, cleanHover, type HoverAnim } from "@/lib/staff-app-look";
 
 export type StaffAppSection = { key: string; label: string; label_en?: string };
 export type StaffAppMenu = {
@@ -26,6 +27,10 @@ export type StaffAppMenu = {
   label_en?: string;
   /** ตัวนับงานค้าง (รอบ 3 — lib/app-counters) */
   counter?: string;
+  /** หน้าตาปุ่ม (lib/staff-app-look): สีกล่อง #rrggbb · ท่าขยับตอนชี้ · ไอคอนเฉพาะแอปนี้ (ว่าง = ไอคอนเมนูกลาง) */
+  color?: string;
+  hover?: HoverAnim;
+  icon?: string;
 };
 export type StaffAppDraft = {
   label: string;
@@ -74,12 +79,18 @@ export function cleanDraft(raw: unknown): StaffAppDraft {
     const label = str(o.label, STAFF_APP_LIMITS.menuLabel);
     const en = str(o.label_en, STAFF_APP_LIMITS.menuLabel);
     const counter = str(o.counter, 60);
+    const color = cleanColor(o.color);
+    const hover = cleanHover(o.hover);
+    const mIcon = str(o.icon, 64);
     menus.push({
       menu_id: id,
       ...(section && sections.some((s) => s.key === section) ? { section } : {}),
       ...(label ? { label } : {}),
       ...(en ? { label_en: en } : {}),
       ...(counter ? { counter } : {}),
+      ...(color ? { color } : {}),
+      ...(hover ? { hover } : {}),
+      ...(mIcon ? { icon: mIcon } : {}),
     });
     if (menus.length >= STAFF_APP_LIMITS.menus) break;
   }
@@ -143,6 +154,9 @@ export function planPublish(draft: StaffAppDraft, rows: MenuRowLike[], appKey: s
       if (w.m.label_en) next.label_en = w.m.label_en;
       if (sec) { next.section = sec.label; if (sec.label_en) next.section_en = sec.label_en; }
       if (w.m.counter) next.counter = w.m.counter;
+      if (w.m.color) next.color = w.m.color;
+      if (w.m.hover) next.hover = w.m.hover;
+      if (w.m.icon) next.icon = w.m.icon;
       if (JSON.stringify(appOverride(row, appKey) ?? null) !== JSON.stringify(next)) { all[appKey] = next; patch.app_overrides = all; }
     } else if (keys.includes(appKey) || appKey in all) {
       if (keys.includes(appKey)) patch.app_keys = keys.filter((k) => k !== appKey);
@@ -181,6 +195,9 @@ export function draftFromMenus(label: string, rows: ModuleMenuRow[], appKey: str
       ...(ov?.label ? { label: ov.label } : {}),
       ...(ov?.label_en ? { label_en: ov.label_en } : {}),
       ...(ov?.counter ? { counter: ov.counter } : {}),
+      ...(cleanColor(ov?.color) ? { color: cleanColor(ov?.color) } : {}),
+      ...(cleanHover(ov?.hover) ? { hover: cleanHover(ov?.hover) } : {}),
+      ...(ov?.icon ? { icon: ov.icon } : {}),
     };
   });
   return cleanDraft({ ...extra, label, sections, menus });
@@ -233,6 +250,15 @@ export function appMenuLabel(item: { label: string; label_en?: string | null; ap
   // ชื่ออังกฤษกลางของเมนู (erp_menu_items.label_en · ตั้งที่หน้าจัดการเมนู) — ใช้เมื่อแอปนี้ไม่ได้ตั้งชื่อ EN เฉพาะ
   if (lang === "en" && !ov?.label && item.label_en) return item.label_en;
   return ov?.label ?? item.label;
+}
+
+/** หน้าตาปุ่มในแอปนี้ (สี · ท่าขยับ · ไอคอนเฉพาะแอป) — ว่าง = ค่าเริ่มต้นของหน้าแรก */
+export function appMenuLook(item: { app_overrides?: unknown }, appKey: string): { color?: string; hover?: HoverAnim; icon?: string } {
+  const ov = appOverride(item, appKey);
+  const color = cleanColor(ov?.color);
+  const hover = cleanHover(ov?.hover);
+  const icon = typeof ov?.icon === "string" && ov.icon.trim() ? ov.icon.trim() : undefined;
+  return { ...(color ? { color } : {}), ...(hover ? { hover } : {}), ...(icon ? { icon } : {}) };
 }
 
 /** ชื่อหัวข้อในแอปนี้ตามภาษา */

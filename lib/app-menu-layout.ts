@@ -16,7 +16,9 @@
 
 export type AppMenuPlace = "bar" | "more" | "hidden";
 /** label_en / section_en / counter = ชื่อ EN ในแอปนี้ + ตัวนับงานค้าง (ตั้งจากแอปพนักงาน — lib/staff-apps) */
-export type AppMenuOverride = { section?: string; label?: string; sort?: number; place?: "more" | "hidden"; label_en?: string; section_en?: string; counter?: string; bottom?: number };
+export type AppMenuOverride = { section?: string; label?: string; sort?: number; place?: "more" | "hidden"; label_en?: string; section_en?: string; counter?: string; bottom?: number;
+  /** หน้าตาปุ่มบนหน้าแรกแอปพนักงาน (lib/staff-app-look) — สีกล่อง · ท่าขยับ · ไอคอนเฉพาะแอปนี้ */
+  color?: string; hover?: string; icon?: string };
 export type AppOverrides = Record<string, AppMenuOverride>;
 /** ค่าที่หน้าตั้งค่าส่งมาเปลี่ยน — place "bar" = ล้างออก (กลับไปอยู่บนแถบ) */
 export type AppMenuOverrideSet = { sort?: number | null; place?: AppMenuPlace; section?: string | null };
