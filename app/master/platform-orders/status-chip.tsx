@@ -13,7 +13,8 @@ const TONE: Record<StatusTone, string> = {
   muted: toneClass("neutral"),
 };
 
-export function StatusChip({ s }: { s: string }) {
+/** small = ป้ายเล็ก (มุมมองกะทัดรัด 2026-12-17) */
+export function StatusChip({ s, small }: { s: string; small?: boolean }) {
   const m = isPlatformOrderStatus(s) ? PLATFORM_ORDER_STATUS_META[s] : { short: s, tone: "muted" as StatusTone };
-  return <span className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium ${TONE[m.tone]}`}>{m.short}</span>;
+  return <span className={`inline-flex items-center whitespace-nowrap rounded-full border font-medium ${small ? "px-1.5 text-[11px] leading-[18px]" : "px-2 py-0.5 text-xs"} ${TONE[m.tone]}`}>{m.short}</span>;
 }

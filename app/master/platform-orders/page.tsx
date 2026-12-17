@@ -22,7 +22,7 @@ import { Pager } from "@/components/pager";
 import { BulkActionBar } from "@/components/bulk-action-bar";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { OrderDetailDrawer } from "./order-detail-drawer";
-import { PlatformBadge } from "@/components/platform-icon";
+import { PlatformBadge, PlatformIcon } from "@/components/platform-icon";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { ErrorState } from "@/components/state-views";
@@ -46,6 +46,15 @@ import { PAYMENT_STATE_META, paymentState, shortOrderDate, type PlatformBrandCar
 import { ArrangeModal } from "@/components/ship-arrange/arrange-modal";
 import { canArrangeNow } from "@/lib/ship-arrange";
 import { RiskyBuyerChip, useOrderRisks, type OrderRisk } from "@/components/risky-buyer";
+import { useColumnPrefs, ColumnChooser } from "@/components/mini-table";
+import { useUserPref } from "@/lib/use-user-pref";
+import { useT } from "@/components/i18n";
+
+// มุมมอง (2026-12-17 เจ้าของเลือก widget ข้อ 1,2,3,4,6): "normal" = มุมมองเดิม (หน้าตาเหมือนเดิมทุกอย่าง) · "compact" = มุมมองกะทัดรัด
+//   ตารางแน่น ไม่มีรูป เห็น 12+ แถว · ป้ายจิ๋วพิมพ์แล้ว หยิบ/แพ็ก/ปะหน้า · บรรทัดสรุปจำนวน+มูลค่ารวม · การ์ดแบรนด์เป็นชิป · เลือกคอลัมน์เองได้
+//   จำต่อคน ตามไปทุกเครื่อง (useUserPref) · ตารางยังเป็น MiniTable ตัวเดิม
+type ViewMode = "normal" | "compact";
+const parseViewMode = (v: unknown): ViewMode | null => (v === "normal" || v === "compact" ? v : null);
 
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
 type Brand = { id: string; name: string };
@@ -141,6 +150,45 @@ function PayPill({ o }: { o: PlatformOrderRow }) {
   return m.label === "—" ? <span className="text-slate-300">—</span> : <span className={`rounded-full px-2 py-0.5 text-[11px] ${PAY_TONE[m.tone]}`}>{m.label}</span>;
 }
 
+/** มุมมองกะทัดรัด: ป้ายจิ๋วใต้เลขออเดอร์ หยิบ · แพ็ก · ปะหน้า — สีเขียว = พิมพ์แล้ว (API ส่ง o.docs จากประวัติพิมพ์กลาง print_logs) */
+function DocTags({ o }: { o: PlatformOrderRow }) {
+  const t = useT();
+  if (!o.docs) return null;
+  const items: [keyof NonNullable<PlatformOrderRow["docs"]>, string, string][] = [["pick", "หยิบ", "Pick"], ["pack", "แพ็ก", "Pack"], ["label", "ปะหน้า", "Label"]];
+  return (
+    <span className="mt-0.5 flex gap-0.5">
+      {items.map(([k, th, en]) => {
+        const on = o.docs![k];
+        return <span key={k} title={on ? t(`${th} — พิมพ์แล้ว`, `${en} — printed`) : t(`${th} — ยังไม่พิมพ์`, `${en} — not printed`)}
+          className={`rounded-[3px] border px-1 text-[10px] leading-[14px] ${on ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 text-slate-400"}`}>{t(th, en)}</span>;
+      })}
+    </span>
+  );
+}
+/** ชี้ที่เลขออเดอร์ (มุมมองกะทัดรัดไม่มีคอลัมน์สินค้า) = เห็นรายการสินค้า */
+const productsTip = (o: PlatformOrderRow) => (o.products ?? []).map((p) => `${p.name ?? p.sku_code ?? ""} ×${p.qty}`).join("\n") || undefined;
+
+/** มือถือ มุมมองกะทัดรัด: แถวละ 2 บรรทัด · ปุ่มพร้อมส่งอยู่ในรายละเอียด (กดแถว) */
+function CompactCard({ o, platform, risk }: { o: PlatformOrderRow; platform: Platform | null; risk?: OrderRisk | null }) {
+  return (
+    <div className="min-w-0 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate font-mono text-[11px] text-sky-700" title={productsTip(o)}>{o.order_no || o.external_order_id || "—"}</span>
+        <span className="shrink-0 font-medium tabular-nums text-slate-800">{o.total != null ? o.total.toLocaleString("th-TH") : "—"}</span>
+      </div>
+      <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+        <span className="flex min-w-0 items-center gap-1">
+          {platform ? <PlatformIcon code={platform.code} iconKey={platform.icon_key} size={14} /> : null}
+          <span className="truncate">{o.customer_name || "—"} · {shortOrderDate(o.ordered_at ?? o.created_at)}</span>
+        </span>
+        <StatusChip s={o.status} small />
+      </div>
+      <DocTags o={o} />
+      <RiskyBuyerChip risk={risk} />
+    </div>
+  );
+}
+
 /** มือถือ: 1 ออเดอร์ = 1 การ์ด */
 function OrderCard({ o, fresh, platform, onArrange, risk }: { o: PlatformOrderRow; fresh: boolean; platform: Platform | null; onArrange?: (id: string) => void; risk?: OrderRisk | null }) {
   const arrangeOn = !!onArrange && canArrangeNow(o);
@@ -213,6 +261,13 @@ function PlatformOrdersInner() {
   const reqSeq = useRef(0);   // กันคำตอบเก่ามาทับ (สลับร้าน/การ์ดเร็ว ๆ)
   const [justBooked, setJustBooked] = useState<Set<string>>(new Set());   // ออเดอร์ที่เพิ่งจองในรอบนี้ → ติดป้าย "เพิ่งจอง"
   const isPhone = useMediaQuery("(max-width: 640px)");
+  const t = useT();
+  const [viewMode, setViewMode] = useUserPref<ViewMode>("platform_orders_view_mode", "normal", parseViewMode);
+  const compact = viewMode === "compact";
+  // รอให้ค่ามุมมองที่จำไว้ (อ่านจากเครื่องใน effect ของ useUserPref) เข้ามาก่อนค่อยโหลด — ไม่งั้นคนที่ใช้กะทัดรัดโหลด 2 รอบทุกครั้งที่เปิดหน้า
+  const [prefReady, setPrefReady] = useState(false);
+  useEffect(() => { setPrefReady(true); }, []);
+  const [sumTotal, setSumTotal] = useState<number | null>(null);   // มูลค่ารวมตามตัวกรอง (มุมมองกะทัดรัด) · null = ไม่โชว์
 
   useEffect(() => { (async () => {
     try {
@@ -235,14 +290,16 @@ function PlatformOrdersInner() {
       if (off.length) params.set("off", off.join(","));
       if (q) params.set("q", q);
       if (labelF && view === "todo" && card !== "toprint") params.set("label", labelF);
+      if (compact && !demo) params.set("sum", "1");   // บรรทัดสรุปมูลค่ารวม — ขอเฉพาะมุมมองกะทัดรัด (มุมมองเดิมไม่ช้าลง)
       const j = await apiFetch(`/api/platform-orders?${params}`).then((r) => r.json());
       if (seq !== reqSeq.current) return;
       if (j.error) { setError(j.error); return; }
       setRows((j.orders ?? []) as PlatformOrderRow[]); setTotal(Number(j.total) || 0); setSummary(j.summary ?? null);
+      setSumTotal(typeof j.sum_total === "number" ? j.sum_total : null);
     } catch { if (seq === reqSeq.current) setError("โหลดออเดอร์ไม่สำเร็จ กรุณาลองใหม่"); }
     finally { if (seq === reqSeq.current) setLoading(false); }
-  }, [view, page, card, demo, brandId, off, q, labelF]);
-  useEffect(() => { void load(); }, [load]);
+  }, [view, page, card, demo, brandId, off, q, labelF, compact]);
+  useEffect(() => { if (prefReady) void load(); }, [load, prefReady]);
   // เปลี่ยนตัวกรอง = กลับหน้าแรก + ล้างที่ติ๊กไว้
   useEffect(() => { setPage(1); setSel(new Set()); }, [view, card, demo, brandId, off, labelF]);
   const pull = usePullAll({ canManage: canManage && !demo, onDone: () => void load() });
@@ -258,22 +315,22 @@ function PlatformOrdersInner() {
 
   // แท็บแบบ Zort (เจ้าของเลือก 2026-11-23) — แทนการ์ดตัวเลข · ตัวเลขในวงเล็บ = จำนวนในแท็บ
   const tabs: { key: CardKey; label: string; n?: number; tone?: string }[] = useMemo(() => view === "history"
-    ? [{ key: "all", label: "ยอดขายจากเมล", n: summary?.view_total.history }, { key: "cancelled", label: "ยกเลิก", n: summary?.by_status.cancelled }]
+    ? [{ key: "all", label: t("ยอดขายจากเมล", "Email sales"), n: summary?.view_total.history }, { key: "cancelled", label: t("ยกเลิก", "Cancelled"), n: summary?.by_status.cancelled }]
     : [
-      { key: "all", label: "ทั้งหมด", n: summary?.view_total.todo },
-      { key: "todo", label: "ต้องจัดส่ง", n: summary?.todo },
-      { key: "arrange", label: "รอนัดส่ง", n: summary?.arrange_need, tone: "text-sky-700" },
-      { key: "toprint", label: "รอพิมพ์ใบปะหน้า", n: summary?.to_print },
-      { key: "unpaid", label: "รอชำระ", n: summary?.unpaid },
-      { key: "urgent", label: "Instant 2 ชม.", n: summary?.urgent, tone: "text-rose-600" },   // ส่งด่วน = Instant เท่านั้น (2026-12-06)
-      { key: "late", label: "เลยกำหนดส่ง", n: summary?.late, tone: "text-rose-600" },
-      { key: "today", label: "ต้องส่งวันนี้", n: summary?.today, tone: "text-amber-700" },
-      { key: "booked", label: "จองขนส่งแล้ว", n: summary?.booked },
-      { key: "invoice", label: "ขอใบกำกับ", n: summary?.invoice_requested },
-      ...(summary?.risky ? [{ key: "risky" as CardKey, label: "ผู้ซื้อเสี่ยง", n: summary.risky, tone: "text-rose-600" }] : []),
-      { key: "shipped", label: "สำเร็จ", n: summary?.by_status.shipped },
-      { key: "cancelled", label: "ยกเลิก", n: summary?.by_status.cancelled },
-    ], [summary, view]);
+      { key: "all", label: t("ทั้งหมด", "All"), n: summary?.view_total.todo },
+      { key: "todo", label: t("ต้องจัดส่ง", "To ship"), n: summary?.todo },
+      { key: "arrange", label: t("รอนัดส่ง", "Awaiting arrange"), n: summary?.arrange_need, tone: "text-sky-700" },
+      { key: "toprint", label: t("รอพิมพ์ใบปะหน้า", "Label to print"), n: summary?.to_print },
+      { key: "unpaid", label: t("รอชำระ", "Unpaid"), n: summary?.unpaid },
+      { key: "urgent", label: t("Instant 2 ชม.", "Instant 2 hr"), n: summary?.urgent, tone: "text-rose-600" },   // ส่งด่วน = Instant เท่านั้น (2026-12-06)
+      { key: "late", label: t("เลยกำหนดส่ง", "Overdue"), n: summary?.late, tone: "text-rose-600" },
+      { key: "today", label: t("ต้องส่งวันนี้", "Ship today"), n: summary?.today, tone: "text-amber-700" },
+      { key: "booked", label: t("จองขนส่งแล้ว", "Courier booked"), n: summary?.booked },
+      { key: "invoice", label: t("ขอใบกำกับ", "Tax invoice requested"), n: summary?.invoice_requested },
+      ...(summary?.risky ? [{ key: "risky" as CardKey, label: t("ผู้ซื้อเสี่ยง", "Risky buyers"), n: summary.risky, tone: "text-rose-600" }] : []),
+      { key: "shipped", label: t("สำเร็จ", "Completed"), n: summary?.by_status.shipped },
+      { key: "cancelled", label: t("ยกเลิก", "Cancelled"), n: summary?.by_status.cancelled },
+    ], [summary, view, t]);
 
   const pf = useMemo(() => new Map(platforms.map((p) => [p.id, p])), [platforms]);
   // ⚠️ ผู้ซื้อเสี่ยง: ป้ายในแถว (ของกลาง components/risky-buyer · ข้อเสนอ 4)
@@ -283,8 +340,8 @@ function PlatformOrdersInner() {
   // คอลัมน์แบบ Zort (2026-11-23): # · วันที่ · รายการ (+ป้ายเอกสาร/ส่งด่วน) · สินค้า · ลูกค้า · ช่องทาง · ขนส่ง · มูลค่า · สถานะ · ชำระเงิน · ⋮
   const cols: MiniColumn<PlatformOrderRow>[] = [
     { key: "n", header: "#", width: "2.5rem", align: "center", cell: (o) => <span className="text-[11px] text-slate-400">{rowNo.get(o.id)}</span> },
-    { key: "date", header: "วันที่", width: "6.5rem", sortValue: (o) => o.ordered_at ?? o.created_at, cell: (o) => <span className="text-xs text-slate-600" title={formatDateTime(o.ordered_at ?? o.created_at)}>{shortOrderDate(o.ordered_at ?? o.created_at)}</span> },
-    { key: "no", header: "รายการ", width: "1.5fr", locked: true, sortValue: (o) => o.order_no ?? "", cell: (o) => (
+    { key: "date", header: t("วันที่", "Date"), width: "6.5rem", sortValue: (o) => o.ordered_at ?? o.created_at, cell: (o) => <span className="text-xs text-slate-600" title={formatDateTime(o.ordered_at ?? o.created_at)}>{shortOrderDate(o.ordered_at ?? o.created_at)}</span> },
+    { key: "no", header: t("รายการ", "Order"), width: "1.5fr", locked: true, sortValue: (o) => o.order_no ?? "", cell: (o) => (
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           <span className="truncate font-mono text-xs text-sky-700 hover:underline">{o.order_no || o.external_order_id || "—"}</span>
@@ -294,9 +351,9 @@ function PlatformOrdersInner() {
         <OrderTags o={o} />
       </div>
     ) },
-    { key: "prod", header: "สินค้า", width: "1.6fr", cell: (o) => <ProductCell o={o} /> },
-    { key: "cust", header: "ลูกค้า", width: "0.9fr", cell: (o) => <span className="flex min-w-0 flex-col items-start gap-0.5"><span className="max-w-full truncate text-sky-700">{o.customer_name || "—"}</span><RiskyBuyerChip risk={risks.get(o.id)} /></span> },
-    { key: "ch", header: "ช่องทาง", width: "1fr", cell: (o) => {
+    { key: "prod", header: t("สินค้า", "Products"), width: "1.6fr", cell: (o) => <ProductCell o={o} /> },
+    { key: "cust", header: t("ลูกค้า", "Customer"), width: "0.9fr", cell: (o) => <span className="flex min-w-0 flex-col items-start gap-0.5"><span className="max-w-full truncate text-sky-700">{o.customer_name || "—"}</span><RiskyBuyerChip risk={risks.get(o.id)} /></span> },
+    { key: "ch", header: t("ช่องทาง", "Channel"), width: "1fr", cell: (o) => {
       const p = o.platform_id ? pf.get(o.platform_id) : null;
       return (
         <div className="min-w-0 text-xs">
@@ -307,7 +364,7 @@ function PlatformOrdersInner() {
         </div>
       );
     } },
-    { key: "ship", header: "ขนส่ง", width: "1fr", cell: (o) => {
+    { key: "ship", header: t("ขนส่ง", "Carrier"), width: "1fr", cell: (o) => {
       const d = shipDue(o);
       const booked = o.shipping_status && o.shipping_status !== "cancel";
       return (
@@ -322,8 +379,8 @@ function PlatformOrdersInner() {
         </div>
       );
     } },
-    { key: "total", header: "มูลค่า", width: "0.7fr", align: "right", sortValue: (o) => o.total ?? -1, cell: (o) => o.total != null ? <span className="tabular-nums">{o.total.toLocaleString("th-TH")}</span> : "—" },
-    { key: "st", header: "สถานะ", width: "1.1fr", sortValue: (o) => o.status, cell: (o) => {
+    { key: "total", header: t("มูลค่า", "Amount"), width: "0.7fr", align: "right", sortValue: (o) => o.total ?? -1, cell: (o) => o.total != null ? <span className="tabular-nums">{o.total.toLocaleString("th-TH")}</span> : "—" },
+    { key: "st", header: t("สถานะ", "Status"), width: "1.1fr", sortValue: (o) => o.status, cell: (o) => {
       const w = platformStatusWarning(o.platform_status);
       const extra = platformStatusExtra(o.status, o.platform_status);   // ข้อ 1.6: ความหมายเดียวกับสถานะในระบบ = ไม่ขึ้นซ้ำ
       return (
@@ -333,9 +390,9 @@ function PlatformOrdersInner() {
         </div>
       );
     } },
-    { key: "pay", header: "ชำระเงิน", width: "6rem", cell: (o) => <PayPill o={o} /> },
-    { key: "due", header: "ส่งภายใน", width: "1fr", defaultHidden: true, sortValue: (o) => o.ship_by_at ?? "", cell: (o) => o.ship_by_at ? <span className="text-xs text-slate-700">{formatDateTime(o.ship_by_at)}</span> : <span className="text-slate-300">—</span> },
-    { key: "stock", header: "สต๊อก", width: "6rem", align: "center", defaultHidden: true, cell: (o) => <StockCell o={o} /> },
+    { key: "pay", header: t("ชำระเงิน", "Payment"), width: "6rem", cell: (o) => <PayPill o={o} /> },
+    { key: "due", header: t("ส่งภายใน", "Ship by"), width: "1fr", defaultHidden: true, sortValue: (o) => o.ship_by_at ?? "", cell: (o) => o.ship_by_at ? <span className="text-xs text-slate-700">{formatDateTime(o.ship_by_at)}</span> : <span className="text-slate-300">—</span> },
+    { key: "stock", header: t("สต๊อก", "Stock"), width: "6rem", align: "center", defaultHidden: true, cell: (o) => <StockCell o={o} /> },
     { key: "menu", header: "", width: "2.5rem", align: "center", cell: (o) => (
       <span onClick={(e) => e.stopPropagation()}>
         <MenuBar floating menus={[{ key: "row", label: "ตัวเลือก", icon: "dots-vertical", iconOnly: true, align: "end", width: 220, items: [
@@ -352,6 +409,59 @@ function PlatformOrdersInner() {
       </span>
     ) },
   ];
+
+  // มุมมองกะทัดรัด (2026-12-17): ตารางแน่น ไม่มีรูป · เลขออเดอร์ + ป้ายพิมพ์แล้ว · ช่องทาง = ไอคอนเล็ก + ชื่อ · ป้ายเล็ก
+  //   คอลัมน์ "สินค้า" / "สต๊อก" ซ่อนไว้ก่อน เปิดเองได้จากปุ่มเลือกคอลัมน์ (จำต่อคน — ColumnChooser) · เมนู ⋮ ใช้ตัวเดียวกับมุมมองเดิม
+  const colOf = (k: string) => cols.find((c) => c.key === k)!;
+  const compactCols: MiniColumn<PlatformOrderRow>[] = [
+    { ...colOf("n"), locked: true, label: "#" },
+    { key: "date", header: t("วันที่", "Date"), label: t("วันที่", "Date"), width: "6.5rem", sortValue: (o) => o.ordered_at ?? o.created_at, cell: (o) => <span className="text-[11px] text-slate-600" title={formatDateTime(o.ordered_at ?? o.created_at)}>{shortOrderDate(o.ordered_at ?? o.created_at)}</span> },
+    { key: "no", header: t("เลขรายการ", "Order no."), label: t("เลขรายการ", "Order no."), width: "1.3fr", locked: true, sortValue: (o) => o.order_no ?? "", cell: (o) => (
+      <div className="min-w-0" title={productsTip(o)}>
+        <div className="flex items-center gap-1.5">
+          <span className="truncate font-mono text-[11px] text-sky-700 hover:underline">{o.order_no || o.external_order_id || "—"}</span>
+          {justBooked.has(o.id) && <span className="shrink-0 rounded bg-emerald-50 px-1 text-[10px] font-medium text-emerald-700">{t("เพิ่งจอง", "Just booked")}</span>}
+        </div>
+        <DocTags o={o} />
+      </div>
+    ) },
+    { key: "prod", header: t("สินค้า", "Products"), label: t("สินค้า", "Products"), width: "1.4fr", defaultHidden: true, cell: (o) => {
+      const f = o.products?.[0];
+      if (!f) return <span className="text-slate-300">—</span>;
+      const more = Math.max(0, (o.item_count ?? o.products!.length) - 1);
+      return <span className="block truncate text-[11px] text-slate-700" title={productsTip(o)}>{f.name || f.sku_code} ×{f.qty}{more > 0 ? <span className="text-slate-400"> · +{more}</span> : null}</span>;
+    } },
+    { key: "cust", header: t("ลูกค้า", "Customer"), label: t("ลูกค้า", "Customer"), width: "1fr", cell: (o) => <span className="flex min-w-0 items-center gap-1"><span className="truncate text-xs text-sky-700">{o.customer_name || "—"}</span><RiskyBuyerChip risk={risks.get(o.id)} /></span> },
+    { key: "ch", header: t("ช่องทาง", "Channel"), label: t("ช่องทาง", "Channel"), width: "1fr", cell: (o) => {
+      const p = o.platform_id ? pf.get(o.platform_id) : null;
+      const name = p ? p.name_th : o.source === "demo" && !o.channel ? "Shopee" : manualChannelLabel(o.channel) || (o.source === "manual" ? t("สร้างเอง", "Manual") : "");
+      return (
+        <span className="flex min-w-0 items-center gap-1 text-xs text-slate-700" title={o.brand_id ? brandName.get(o.brand_id) : undefined}>
+          {p ? <PlatformIcon code={p.code} iconKey={p.icon_key} size={14} /> : o.source === "demo" && !o.channel ? <PlatformIcon code="shopee" size={14} /> : null}
+          <span className="truncate">{name || "—"}</span>
+        </span>
+      );
+    } },
+    { key: "ship", header: t("ขนส่ง", "Carrier"), label: t("ขนส่ง", "Carrier"), width: "1fr", cell: (o) => {
+      const booked = o.shipping_status && o.shipping_status !== "cancel";
+      return <span className="block truncate text-[11px] text-slate-600">{booked ? (o.shipping_courier ? courierLabel(o.shipping_courier) : "SHIPPOP") : <CarrierText carrier={o.carrier} />}{(o.cod_amount ?? 0) > 0 && <span className="ml-1 rounded-full bg-sky-50 px-1 text-[10px] text-sky-700">COD</span>}</span>;
+    } },
+    { key: "due", header: t("ส่งภายใน", "Ship by"), label: t("ส่งภายใน", "Ship by"), width: "6.5rem", sortValue: (o) => o.ship_by_at ?? "", cell: (o) => {
+      if (!o.ship_by_at) return <span className="text-slate-300">—</span>;
+      const d = shipDue(o);
+      return <span className={`text-[11px] ${d === "late" ? "font-medium text-rose-600" : d === "today" ? "text-amber-700" : "text-slate-600"}`} title={formatDateTime(o.ship_by_at)}>{shortOrderDate(o.ship_by_at)}</span>;
+    } },
+    { key: "total", header: t("มูลค่า", "Amount"), label: t("มูลค่า", "Amount"), width: "5rem", align: "right", sortValue: (o) => o.total ?? -1, cell: (o) => o.total != null ? <span className="text-xs tabular-nums">{o.total.toLocaleString("th-TH")}</span> : "—" },
+    { key: "st", header: t("สถานะ", "Status"), label: t("สถานะ", "Status"), width: "6.5rem", align: "center", sortValue: (o) => o.status, cell: (o) => {
+      const w = platformStatusWarning(o.platform_status);
+      const extra = platformStatusExtra(o.status, o.platform_status);
+      return <span className="flex flex-col items-center" title={extra ? t(`บนร้าน: ${extra}`, `On shop: ${extra}`) + (w ? `\n${w}` : "") : undefined}><StatusChip s={o.status} small />{extra && <span className={`max-w-full truncate text-[10px] ${w ? "text-amber-700" : "text-slate-400"}`}>{extra}</span>}</span>;
+    } },
+    { key: "pay", header: t("ชำระเงิน", "Payment"), label: t("ชำระเงิน", "Payment"), width: "5.5rem", align: "center", cell: (o) => <PayPill o={o} /> },
+    { ...colOf("stock"), header: t("สต๊อก", "Stock"), label: t("สต๊อก", "Stock") },
+    { ...colOf("menu"), locked: true, label: t("เมนู", "Menu") },
+  ];
+  const compactPrefs = useColumnPrefs("platform_orders_cols_compact", compactCols);
 
   const selIds = [...sel];
   const openPrint = (kind: "pick" | "pack" | "label") => {
@@ -459,8 +569,13 @@ function PlatformOrdersInner() {
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900"><Icon value="i:truck-delivery" className="mr-1.5" />ศูนย์ออเดอร์ออนไลน์</h1>
-          <p className="mt-0.5 text-sm text-slate-500">ออเดอร์จากทุกร้านในที่เดียว · เลือกหลายใบแล้วพิมพ์ใบหยิบ/ใบแพ็ก/ใบปะหน้า · ออกใบกำกับภาษีได้จากออเดอร์</p>
+          <h1 className="text-xl font-semibold text-slate-900"><Icon value="i:truck-delivery" className="mr-1.5" />{t("ศูนย์ออเดอร์ออนไลน์", "Online order hub")}</h1>
+          {compact
+            ? <p className="mt-0.5 text-sm text-slate-500">{loading && !rows.length ? t("กำลังนับ…", "Counting…") : <>
+                {t(`จำนวน ${total.toLocaleString("th-TH")} ออเดอร์`, `${total.toLocaleString("en-US")} orders`)}
+                {sumTotal != null && <span>{t(` · มูลค่ารวม ${sumTotal.toLocaleString("th-TH", { maximumFractionDigits: 2 })} บาท`, ` · total ${sumTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })} THB`)}</span>}
+              </>}</p>
+            : <p className="mt-0.5 text-sm text-slate-500">{t("ออเดอร์จากทุกร้านในที่เดียว · เลือกหลายใบแล้วพิมพ์ใบหยิบ/ใบแพ็ก/ใบปะหน้า · ออกใบกำกับภาษีได้จากออเดอร์", "Orders from every shop in one place · select several to print pick lists / packing slips / shipping labels · issue tax invoices from orders")}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* 2026-11-22 เจ้าของเลือก widget: ปุ่มหลัก 3 ปุ่ม (ดึงทุกร้าน · สถานะดึง+ไฟสถานะ · สร้างออเดอร์) + ปุ่มรองรวมในเมนู ⋯ */}
@@ -484,14 +599,23 @@ function PlatformOrdersInner() {
       {pull.progress}
       {(importing || ttsSyncing || shpSyncing) && <div className="mb-3 text-xs text-slate-500"><Icon value="i:refresh" className="mr-1" />{importing ? "กำลังนำเข้าไฟล์ออเดอร์…" : ttsSyncing ? "กำลังดึงออเดอร์ TikTok 30 วัน…" : "กำลังดึงออเดอร์ Shopee 30 วัน…"}</div>}
 
-      {!demo && <BrandCards cards={summary?.brand_cards ?? []} platforms={pf} brandId={brandId} onBrand={setBrandId} off={off} onOff={setOff} />}
+      {!demo && <BrandCards cards={summary?.brand_cards ?? []} platforms={pf} brandId={brandId} onBrand={setBrandId} off={off} onOff={setOff} compact={compact} />}
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {/* 2026-12-06 ข้อ 1.4: เดิมชื่อ "ต้องจัดการ" แต่ตัวเลขคือทุกใบที่ดึงจากร้าน (ไม่ใช่งานค้าง — งานค้างอยู่แท็บ ต้องจัดส่ง) */}
-        {!demo && viewTab("todo", "ออเดอร์จากร้าน", summary?.view_total.todo, "ทุกออเดอร์ที่ดึงจากร้าน (ทุกสถานะ) · งานที่ต้องแพ็ก/ส่ง ดูแท็บ ต้องจัดส่ง")}
+        {!demo && viewTab("todo", t("ออเดอร์จากร้าน", "Shop orders"), summary?.view_total.todo, t("ทุกออเดอร์ที่ดึงจากร้าน (ทุกสถานะ) · งานที่ต้องแพ็ก/ส่ง ดูแท็บ ต้องจัดส่ง", "Every order pulled from shops (any status) · work to pack/ship is in the To ship tab"))}
         {/* E2 (เจ้าของเลือก 2026-11-22): แท็บนี้โชว์เฉพาะร้านที่ยังไม่ได้ดึงจาก API (ตอนนี้ IG International · Shopee) — ร้านที่เชื่อม API แล้วซ่อนยอดจากเมล */}
-        {!demo && viewTab("history", "ยอดขายจากเมล", summary?.view_total.history)}
-        <div className="min-w-[180px] flex-1"><ERPInput value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="ค้นเลขออเดอร์ ชื่อลูกค้า หรือชื่อสินค้า/รหัส SKU" leftIcon={<Icon value="i:search" />} /></div>
+        {!demo && viewTab("history", t("ยอดขายจากเมล", "Email sales"), summary?.view_total.history)}
+        <div className="min-w-[180px] flex-1"><ERPInput value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder={t("ค้นเลขออเดอร์ ชื่อลูกค้า หรือชื่อสินค้า/รหัส SKU", "Search order no., customer, product name or SKU")} leftIcon={<Icon value="i:search" />} /></div>
+        {/* สลับมุมมอง (2026-12-17) — จำต่อคน ตามไปทุกเครื่อง */}
+        <span className="inline-flex shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white text-sm" role="group" aria-label={t("มุมมอง", "View")}>
+          {([["normal", t("มุมมองเดิม", "Standard"), "i:layout-list"], ["compact", t("กะทัดรัด", "Compact"), "i:list"]] as const).map(([k, label, icon]) => (
+            <button key={k} type="button" onClick={() => setViewMode(k)} aria-pressed={viewMode === k}
+              title={k === "compact" ? t("ตารางแน่น ไม่มีรูป เห็นหลายแถวต่อจอ", "Dense table without photos — more rows per screen") : t("แถวสูง มีรูปสินค้า", "Tall rows with product photos")}
+              className={`inline-flex h-9 items-center gap-1 px-3 ${viewMode === k ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Icon value={icon} />{label}</button>
+          ))}
+        </span>
+        {compact && !isPhone && <ColumnChooser state={compactPrefs} />}
       </div>
 
       <ScrollTabs activeKey={card} className="mb-3 border-b border-slate-200">
@@ -519,10 +643,10 @@ function PlatformOrdersInner() {
       {view === "history" && <p className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600"><Icon value="i:mail" className="mr-1" />ยอดขายที่อ่านจากอีเมลแจ้งของ Shopee/Lazada — ร้านส่งของไปแล้วผ่าน Seller Centre จึงดูได้อย่างเดียว (ไม่นับเป็นงานที่ต้องจัดส่ง ไม่ตัดสต๊อกจากหน้านี้)</p>}
 
       {error ? <ErrorState title={error} onRetry={() => void load()} /> : (
-        <MiniTable rows={rows} columns={cols} rowKey={(o) => o.id} hideSearch dense countUnit="ออเดอร์" stickyHeader="page"
-          layout={isPhone ? "cards" : "table"} renderCard={(o) => <OrderCard o={o} fresh={justBooked.has(o.id)} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} onArrange={canManage && view === "todo" ? (id) => setArrangeIds([id]) : undefined} risk={risks.get(o.id)} />}
+        <MiniTable rows={rows} columns={compact ? compactPrefs.visible : cols} rowKey={(o) => o.id} hideSearch dense countUnit={t("ออเดอร์", "orders")} stickyHeader="page"
+          layout={isPhone ? "cards" : "table"} renderCard={(o) => compact ? <CompactCard o={o} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} risk={risks.get(o.id)} /> : <OrderCard o={o} fresh={justBooked.has(o.id)} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} onArrange={canManage && view === "todo" ? (id) => setArrangeIds([id]) : undefined} risk={risks.get(o.id)} />}
           selectable={view === "todo"} selected={sel} onSelectedChange={setSel} onRowClick={(o) => openOrder(o.id)}
-          emptyText={loading ? "กำลังโหลด…" : card === "todo" && view === "todo" && !demo ? "ไม่มีออเดอร์ที่ต้องจัดส่ง — ออเดอร์จะเข้ามาเองเมื่อเชื่อม Shopee แล้ว (ลองกด โหมดทดลอง เพื่อดูตัวอย่าง)" : "ไม่มีออเดอร์ในกลุ่มนี้"} />
+          emptyText={loading ? t("กำลังโหลด…", "Loading…") : card === "todo" && view === "todo" && !demo ? t("ไม่มีออเดอร์ที่ต้องจัดส่ง — ออเดอร์จะเข้ามาเองเมื่อเชื่อม Shopee แล้ว (ลองกด โหมดทดลอง เพื่อดูตัวอย่าง)", "No orders to ship — orders arrive automatically once shops are connected (try Demo mode for a sample)") : t("ไม่มีออเดอร์ในกลุ่มนี้", "No orders in this group")} />
       )}
       {/* Pager นับหน้าเริ่ม 0 · state ในหน้านี้ (และ API) เริ่ม 1 */}
       <div className="mt-3"><Pager page={page - 1} pageSize={PAGE_SIZE} total={total} onPage={(p) => setPage(p + 1)} unitLabel="ออเดอร์" loading={loading} hideWhenSingle /></div>

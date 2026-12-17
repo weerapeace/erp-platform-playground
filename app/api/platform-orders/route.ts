@@ -8,6 +8,7 @@
  *        booked=1 = จองขนส่งแล้ว รอขนส่งรับ (ยังไม่ส่ง · การจองไม่ถูกยกเลิก) · q ค้นเลขออเดอร์/ลูกค้า + ชื่อสินค้า/รหัส SKU (2026-11-19)
  *        แต่ละออเดอร์มี products (3 รายการแรก + รูป) + item_count — คอลัมน์ "สินค้า" (lib/platform-order-items-server)
  *        → { orders (หน้าเดียว), total (ทั้งหมดตามตัวกรอง), summary (นับต่อสถานะ + การ์ด) }
+ *        ?sum=1 = รวมมูลค่า (total) ทุกใบตามตัวกรอง → sum_total (null = เกิน 30,000 ใบ/ดึงไม่ครบ) — มุมมองกะทัดรัด 2026-12-17
  *        ?demo=1 = ออเดอร์ตัวอย่าง (lib/platform-order-demo) ไม่แตะฐานข้อมูล
  * PATCH { id | ids[], status?, tracking_no?, carrier? }  (platform_orders.manage)
  *   - ตรวจด้วยกติกากลาง lib/platform-order-status: ออเดอร์จากเมลเปลี่ยนไม่ได้ · เส้นทางสถานะต้องถูก
@@ -37,6 +38,7 @@ import { markConvReturning } from "@/lib/chat/store";
 import { explodeOrderItemsForPrint } from "@/lib/sku-set-server";
 import { riskyOrderIds } from "@/lib/risky-buyers-server";
 import { loadSkuStock } from "@/lib/sku-stock";
+import { fetchAllPages } from "@/lib/fetch-all";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -133,6 +135,17 @@ async function labelFilterIds(admin: Admin, p: ListParams): Promise<string[]> {
   const ids = ((data ?? []) as { id: string }[]).map((r) => r.id);
   const printed = await printSummaryOf(admin, "po_label", ids);
   return ids.filter((id) => (p.label === "done") === printed.has(id));
+}
+
+/** มูลค่ารวมทุกใบตามตัวกรอง (มุมมองกะทัดรัด ข้อ 4) — ไม่มีตัวรวมยอดในฐานข้อมูล จึงดึงเฉพาะคอลัมน์ total ทีละ 1,000
+ *  คืน { sum, n } · ดึงไม่ครบ = null (หน้าจอไม่โชว์ยอด ดีกว่าโชว์ยอดผิด) · ผู้เรียกเทียบ n กับจำนวนใบอีกชั้น */
+const SUM_MAX = 30_000;
+async function sumTotals(admin: Admin, p: ListParams): Promise<{ sum: number; n: number } | null> {
+  try {
+    const rows = await fetchAllPages<{ total: number | null }>((from, to) =>
+      applyFilters(admin.from("platform_orders").select("total"), p).order("id").range(from, to), { maxRows: SUM_MAX, strict: true });
+    return { sum: Math.round(rows.reduce((a, r) => a + (Number(r.total) || 0), 0) * 100) / 100, n: rows.length };
+  } catch { return null; }
 }
 
 function toRow(r: Record<string, unknown>): PlatformOrderRow {
@@ -291,6 +304,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     ? listQ.order("ship_by_at", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false })
     : listQ.order("ordered_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
   listQ = listQ.range((page - 1) * size, page * size - 1);
+  const sumP = sp.get("sum") === "1" ? sumTotals(admin, p) : Promise.resolve(null);   // วิ่งพร้อมรายการ ไม่รอกัน
   const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, urgentN, arrangeNeed, toPrint, riskyN] = await Promise.all([
     listQ,
     Promise.all(PLATFORM_ORDER_STATUSES.map((st) => count({ ...scope, status: st }))),
@@ -318,6 +332,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     printSummaryOf(admin, "po_pick", ids), printSummaryOf(admin, "po_pack", ids), printSummaryOf(admin, "po_label", ids),   // ป้ายเอกสารใต้เลขออเดอร์
   ]);
   // คอลัมน์สต๊อก (2026-12-06 ภาคผนวกข้อ 1.5): ยอดพร้อมใช้จากคลังกลาง (lib/sku-stock) ของทุกรายการในออเดอร์ — แทน "ตัดสต๊อกแล้ว" ที่ไม่มีใบไหนใช้
+  const sumRes = await sumP;
   const stockMap = await loadSkuStock(admin, [...media.values()].flat().map((m) => m.stock_sku_id ?? "").filter(Boolean)).catch(() => new Map());
   const stockOf = (items: { qty: number; stock_sku_id?: string | null }[]): PlatformOrderRow["stock"] => {
     if (!items.length) return null;
@@ -334,7 +349,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   };
   return NextResponse.json({
     orders: listRows.map((r) => ({ ...r, ...productSummary(media.get(r.id) ?? []), stock: stockOf(media.get(r.id) ?? []), docs: { pick: pk.has(r.id), pack: pc.has(r.id) || !!r.packed_at, label: lb.has(r.id) } })),
-    total: list.count ?? 0, page, page_size: size,
+    total: list.count ?? 0, page, page_size: size, sum_total: sumRes && sumRes.n === (list.count ?? -1) ? sumRes.sum : null,
     summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint, risky: riskyN },
     error: null,
   });
