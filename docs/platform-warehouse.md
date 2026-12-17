@@ -41,10 +41,21 @@
 - ไม่แตะ `platform_orders.stock_deducted` (= ตัดคลังออนไลน์จากปุ่มยืนยัน · ใบ Shopee กดยืนยันไม่ได้อยู่แล้ว → ไม่ตัดซ้ำ)
 - ส่วน "ร้านส่งเอง → ตัด WH-ONLINE" ยังไม่ทำ (BigSeller/Zort ยังเป็นคนคุมยอดร้าน)
 
+## เทียบยอดกับ Shopee + แนะนำส่งเติม (รอบ 3 · 2026-12-17 · แหล่งยอด C + ข้อเสนอ 1-4)
+- **ดึงตรงจาก Shopee (หลัก):** ปุ่ม "ดึงยอดจาก Shopee" — get_item_base_info ทุกสินค้า (ครั้งละ 50) → get_model_list เฉพาะสินค้าที่เกี่ยว → `stock_info_v2.shopee_stock` (lib/shopee `shopeeWarehouseStock`) · อ่านอย่างเดียว · ≤45 วิ
+  - "เกี่ยว" = มียอดคลัง/ระหว่างทาง · เคยตัดขายแบบ Shopee ส่ง · อยู่ในใบส่งของ · มีออเดอร์ป้าย Shopee ส่ง · หรือ Shopee บอกว่ามีของในคลังมัน
+- **อัปโหลดไฟล์ Seller Center (สำรอง):** หน้าจออ่านไฟล์ (parseImportFile) + เดาคอลัมน์ SKU/จำนวน (`guessFileColumns`) ให้เลือกแก้ได้ → ส่ง [{code, qty}] → จับคู่รหัส SKU ตรงตัว หรือการจับคู่รหัสร้าน
+- ภาพถ่ายล่าสุดเก็บที่ `ui_config` key `platform_wh_snapshot:shopee` (จดซ้ำได้ ไม่ใช่เอกสาร) · ลงประวัติ entity `platform_wh_snapshot`
+- **ใช้ยอด Shopee เป็นยอดตั้งต้น / ปรับให้ตรง:** ผ่านปรับสต๊อกกลาง (`/api/online-stock/adjust` mode set คลัง WH-SHOPEE · เหตุผล opening/count · source `platform-wh:shopee`) → ย้อนได้จากแจ้งผล หรือแท็บ ปรับ/นำเข้า
+- **แนะนำส่งเติม:** `refillSuggest` = ปัดขึ้น(ขาย/วัน × วันที่อยากให้พอ − (คลัง + ระหว่างทาง)) · ส่งได้ไม่เกินคลังออนไลน์ · วันที่อยากให้พอจำไว้ในเครื่อง (ค่าเริ่ม 30) · ติ๊ก → สร้างใบส่งของร่าง (แก้จำนวนได้)
+- **เทียบอัตโนมัติ:** พ่วง `/api/cron/stock-daily` (06:00/18:00 · maxDuration 180) → `runPlatformWhDaily` เก็บภาพถ่าย · ไม่ตรง + เปิดตัดอัตโนมัติอยู่ = กระดิ่ง `erp_notify` event `stock.platform_wh_mismatch` วันละครั้ง (ผู้รับตั้งได้ที่กฎแจ้งเตือน · ไม่ตั้ง = แอดมิน)
+- ยอดในระบบกับยอด Shopee ถ่ายคนละเวลาเล็กน้อย — ออเดอร์ที่เข้าระหว่างนั้นทำให้ต่างชั่วคราวได้ · ของคืน (TO_RETURN) ที่กลับเข้าคลัง Shopee จะโผล่เป็น "Shopee มากกว่า" → กดปรับให้ตรง
+
 ## ไฟล์
 - กติกา pure `lib/platform-warehouse.ts` (เทสต์ `lib/__tests__/platform-warehouse.test.ts`) — รายชื่อร้าน `PLATFORM_WAREHOUSES` (Lazada/TikTok ปิดไว้)
 - server `lib/platform-warehouse-server.ts` · API `/api/online-stock/platform-wh` (ดู `stock.view` · ทำรายการ `stock.adjust`)
-- หน้าตา `components/online-stock/platform-wh-view.tsx` + `platform-wh-shipment-modal.tsx` + `platform-wh-auto-panel.tsx`
+- หน้าตา `components/online-stock/platform-wh-view.tsx` + `platform-wh-shipment-modal.tsx` + `platform-wh-auto-panel.tsx` + `platform-wh-reconcile.tsx`
+- เทียบยอด server `lib/platform-warehouse-reconcile-server.ts`
 - ฐานข้อมูลรอบ 2 `supabase/migrations/202702171600_platform_wh_auto_deduct.sql`
 - ใบแพ็ค `lib/platform-warehouse-print.ts` + `app/print/platform-wh-shipment` (ของกลาง ListPrintPanel)
 - ฐานข้อมูล `supabase/migrations/202702171500_platform_warehouse_shipments.sql`: คอลัมน์ `erp_playground_warehouses.platform_code/platform_role` · คลัง `WH-SHOPEE` + `WH-SHOPEE-TRANSIT` · ตาราง `platform_wh_shipments` + `platform_wh_shipment_lines` (RLS ปิดเบราว์เซอร์ · ผ่าน API เท่านั้น) · เลขเอกสาร `platform_wh_shipment` = `WHS-{YYYY}{MM}-{0000}`
@@ -56,4 +67,5 @@
 
 ## ข้อจำกัดที่รู้
 - คลัง Shopee มีคลังเดียวรวมทุกแบรนด์ (SKU แยกแบรนด์อยู่แล้ว) — ถ้าภายหลังต้องแยกต่อร้าน×แบรนด์ ต้องเพิ่มคลังต่อร้าน
-- ยังไม่มี: คืนของ (TO_RETURN) เข้าคลัง Shopee · เทียบยอดกับไฟล์ Shopee + แนะนำจำนวนเติม (รอบ 3)
+- คืนของ (TO_RETURN) ไม่คืนเข้าคลังอัตโนมัติ — เก็บด้วย "ปรับให้ตรง" ตอนเทียบยอด
+- ดึงตรงได้เฉพาะ Shopee · Lazada/TikTok ใช้อัปโหลดไฟล์

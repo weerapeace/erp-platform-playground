@@ -12,6 +12,11 @@
  *   GET ?platform=shopee&auto=1              → { from, moves, unmatched }
  *   POST { action: "auto_set", platform, from: ISO | null }   (null = ปิด · เปิด = กวาดออเดอร์ตั้งแต่วันนั้นทันที)
  *   POST { action: "auto_sweep", platform }                    (ตรวจย้อนอีกรอบ)
+ *   รอบ 3 — เทียบยอดกับแพลตฟอร์ม:
+ *   GET ?platform=shopee&reconcile=1         → { snapshot, skus }
+ *   POST { action: "reconcile_fetch", platform }                (ดึงยอดคลังตรงจาก Shopee · อ่านอย่างเดียว ≤45 วิ)
+ *   POST { action: "reconcile_file", platform, file_name, rows:[{code,qty}] }   (ไฟล์ Seller Center ที่หน้าจออ่านแล้ว)
+ *   ปรับให้ตรง/ยอดตั้งต้น = หน้าจอเรียก /api/online-stock/adjust (ปรับสต๊อกกลาง ย้อนได้)
  *   กติกา lib/platform-warehouse · server lib/platform-warehouse-server · ลง ledger กลาง
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -23,6 +28,7 @@ import {
   shipShipment, receiveShipment, unreceiveShipment, cancelShipment, trashShipment,
   loadPlatformWhAuto, setPlatformWhAuto, syncPlatformWhSales,
 } from "@/lib/platform-warehouse-server";
+import { loadReconcile, refreshFromApi, saveFromFile } from "@/lib/platform-warehouse-reconcile-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -46,6 +52,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ shipment: await getShipment(admin, id) });
     }
     const platform = sp.get("platform") ?? "shopee";
+    if (sp.get("reconcile") === "1") return NextResponse.json(await loadReconcile(admin, platform));
     if (sp.get("auto") === "1") return NextResponse.json(await loadPlatformWhAuto(admin, platform));
     if (sp.get("trash") === "1") return NextResponse.json({ shipments: await listShipments(admin, platform, { trash: true }) });
     const [overview, shipments] = await Promise.all([loadPlatformWhOverview(admin, platform), listShipments(admin, platform)]);
@@ -66,7 +73,7 @@ export async function POST(request: NextRequest) {
   const admin = supabaseAdmin();
   const action = String(body.action ?? "");
   const id = String(body.id ?? "");
-  const noId = action === "create" || action === "auto_set" || action === "auto_sweep";
+  const noId = ["create", "auto_set", "auto_sweep", "reconcile_fetch", "reconcile_file"].includes(action);
   if (!noId && !UUID_RE.test(id)) return NextResponse.json({ error: "ไม่พบใบส่งของ" }, { status: 404 });
   try {
     switch (action) {
@@ -84,6 +91,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(await setPlatformWhAuto(admin, String(body.platform ?? "shopee"), from, actor));
       }
       case "auto_sweep": return NextResponse.json({ result: await syncPlatformWhSales(admin, String(body.platform ?? "shopee"), { sweep: true, actor }) });
+      case "reconcile_fetch": return NextResponse.json({ snapshot: await refreshFromApi(admin, String(body.platform ?? "shopee"), actor) });
+      case "reconcile_file": return NextResponse.json({ snapshot: await saveFromFile(admin, String(body.platform ?? "shopee"), { file_name: body.file_name, rows: body.rows }, actor) });
       default: return NextResponse.json({ error: "ไม่รู้จักคำสั่งนี้" }, { status: 400 });
     }
   } catch (e) { return fail(e, action); }

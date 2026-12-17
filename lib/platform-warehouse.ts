@@ -162,3 +162,55 @@ export function saleMoves(intent: "deduct" | "zero" | "keep", want: Map<string, 
   for (const id of ids) { const d = (target.get(id) ?? 0) - (posted.get(id) ?? 0); if (d) out.push({ sku_id: id, delta: d }); }
   return out;
 }
+
+// ───────── รอบ 3: เทียบยอดกับแพลตฟอร์ม + แนะนำส่งเติม (เจ้าของเลือก 2026-12-17: แหล่งยอด C + ข้อเสนอ 1-4) ─────────
+/** ยอดที่แพลตฟอร์มบอก (ภาพถ่ายล่าสุด) — source api = ดึงตรง · file = อัปโหลดไฟล์ Seller Center */
+export type PlatformSnapshot = {
+  at: string; source: "api" | "file"; file_name?: string | null; actor?: string | null;
+  rows: { sku_id: string; code: string; qty: number }[];
+  /** SKU ที่อยากรู้แต่หาในร้านไม่เจอ / รหัสในไฟล์ที่ไม่รู้จัก */ missing: string[];
+  errors: string[];
+  /** วันที่ (เวลาไทย) ที่ส่งแจ้งเตือนยอดไม่ตรงไปแล้ว — กันเตือนซ้ำวันละ 2 รอบ */ notified_date?: string | null;
+};
+export type ReconcileRow = { sku_id: string; code: string; ours: number; platform: number | null; diff: number | null };
+/** เทียบยอดในระบบ (คลังแพลตฟอร์ม) กับภาพถ่ายของแพลตฟอร์ม · diff = แพลตฟอร์ม − ระบบ · SKU ที่ไม่อยู่ในภาพถ่าย = platform null (ไม่รู้ ไม่นับว่าต่าง) */
+export function reconcileRows(ours: { sku_id: string; code: string; stock: number }[], snap: PlatformSnapshot | null): ReconcileRow[] {
+  const plat = new Map((snap?.rows ?? []).map((r) => [r.sku_id, r]));
+  const out = new Map<string, ReconcileRow>();
+  for (const o of ours) { const p = plat.get(o.sku_id); out.set(o.sku_id, { sku_id: o.sku_id, code: o.code, ours: o.stock, platform: p ? p.qty : null, diff: p ? p.qty - o.stock : null }); }
+  for (const p of plat.values()) if (!out.has(p.sku_id)) out.set(p.sku_id, { sku_id: p.sku_id, code: p.code, ours: 0, platform: p.qty, diff: p.qty });
+  return [...out.values()].sort((a, b) => Math.abs(b.diff ?? 0) - Math.abs(a.diff ?? 0) || a.code.localeCompare(b.code));
+}
+export const mismatchCount = (rows: ReconcileRow[]) => rows.filter((r) => r.diff !== null && r.diff !== 0).length;
+
+export const REFILL_DEFAULT_DAYS = 30;
+/**
+ * แนะนำส่งเติม: ขาย/วัน × วันที่อยากให้พอ − (คลังแพลตฟอร์ม + ระหว่างทาง) ปัดขึ้น · ไม่ติดลบ
+ *   can = ส่งได้จริงเท่าที่คลังเรา (ออนไลน์) มี · short = ขาดอีกเท่าไร
+ */
+export function refillSuggest(r: { sold: number; stock: number; transit: number; online: number }, targetDays: number, windowDays: number): { rate: number; need: number; can: number; short: number } {
+  const rate = windowDays > 0 ? r.sold / windowDays : 0;
+  const need = Math.max(0, Math.ceil(rate * Math.max(0, targetDays) - (Math.max(0, r.stock) + Math.max(0, r.transit)) - 1e-9));
+  const can = Math.min(need, Math.max(0, Math.floor(r.online)));
+  return { rate, need, can, short: need - can };
+}
+
+/** เดาคอลัมน์ในไฟล์ Seller Center: รหัส SKU (ตัวเลือก ก่อน ตัวหลัก) + จำนวนที่อยู่คลัง Shopee */
+export function guessFileColumns(headers: string[]): { sku: string | null; qty: string | null } {
+  const h = headers.map((x) => ({ x, l: x.toLowerCase() }));
+  const sku = h.find((c) => /sku/.test(c.l) && /(ตัวเลือก|model|variation|seller sku|รหัสสินค้าย่อย)/.test(c.l))
+    ?? h.find((c) => /sku/.test(c.l) && !/(parent|หลัก|main)/.test(c.l)) ?? h.find((c) => /(รหัสสินค้า|product code)/.test(c.l));
+  const qty = h.find((c) => /(พร้อมขาย|sellable|available)/.test(c.l))
+    ?? h.find((c) => /(คงเหลือ|คงคลัง|on.?hand|stock|สต็อก|สต๊อก)/.test(c.l)) ?? h.find((c) => /(จำนวน|qty|quantity)/.test(c.l));
+  return { sku: sku?.x ?? null, qty: qty?.x ?? null };
+}
+/** แถวในไฟล์ → [{code, qty}] (รหัสซ้ำ = รวม · จำนวนไม่ใช่ตัวเลข = ข้าม) */
+export function fileStockRows(rows: Record<string, string>[], skuCol: string, qtyCol: string): { code: string; qty: number }[] {
+  const m = new Map<string, number>();
+  for (const r of rows) {
+    const code = String(r[skuCol] ?? "").trim(); const q = Number(String(r[qtyCol] ?? "").replace(/,/g, "").trim());
+    if (!code || !Number.isFinite(q)) continue;
+    m.set(code, (m.get(code) ?? 0) + Math.max(0, Math.round(q)));
+  }
+  return [...m].map(([code, qty]) => ({ code, qty }));
+}

@@ -103,3 +103,30 @@ describe("รอบ 2: ตัดคลังตามออเดอร์ที
     expect(saleMoves("keep", want, new Map())).toEqual([]);
   });
 });
+
+import { reconcileRows, mismatchCount, refillSuggest, guessFileColumns, fileStockRows } from "@/lib/platform-warehouse";
+describe("รอบ 3: เทียบยอด + แนะนำเติม + ไฟล์", () => {
+  it("เทียบยอด: ต่าง / ตรง / ไม่รู้ / มีแต่ที่แพลตฟอร์ม", () => {
+    const rows = reconcileRows([{ sku_id: "a", code: "A", stock: 40 }, { sku_id: "b", code: "B", stock: 12 }, { sku_id: "c", code: "C", stock: 3 }],
+      { at: "", source: "api", rows: [{ sku_id: "a", code: "A", qty: 38 }, { sku_id: "b", code: "B", qty: 12 }, { sku_id: "d", code: "D", qty: 5 }], missing: [], errors: [] });
+    expect(rows.find((r) => r.sku_id === "a")?.diff).toBe(-2);
+    expect(rows.find((r) => r.sku_id === "b")?.diff).toBe(0);
+    expect(rows.find((r) => r.sku_id === "c")).toMatchObject({ platform: null, diff: null });
+    expect(rows.find((r) => r.sku_id === "d")).toMatchObject({ ours: 0, diff: 5 });
+    expect(mismatchCount(rows)).toBe(2);
+    expect(reconcileRows([{ sku_id: "a", code: "A", stock: 1 }], null)[0].diff).toBeNull();
+  });
+  it("แนะนำเติม: ปัดขึ้น · ไม่ติดลบ · ไม่เกินคลังเรา", () => {
+    expect(refillSuggest({ sold: 60, stock: 38, transit: 0, online: 60 }, 30, 30)).toEqual({ rate: 2, need: 22, can: 22, short: 0 });
+    expect(refillSuggest({ sold: 21, stock: 12, transit: 0, online: 4 }, 30, 30)).toMatchObject({ need: 9, can: 4, short: 5 });
+    expect(refillSuggest({ sold: 10, stock: 50, transit: 5, online: 9 }, 30, 30).need).toBe(0);
+    expect(refillSuggest({ sold: 0, stock: 0, transit: 0, online: 9 }, 30, 30).need).toBe(0);
+    expect(refillSuggest({ sold: 30, stock: -3, transit: 0, online: 99 }, 10, 30).need).toBe(10);
+  });
+  it("เดาคอลัมน์ไฟล์ + อ่านแถว", () => {
+    expect(guessFileColumns(["ชื่อสินค้า", "Parent SKU", "SKU ตัวเลือก", "จำนวนพร้อมขาย", "จำนวนจอง"])).toEqual({ sku: "SKU ตัวเลือก", qty: "จำนวนพร้อมขาย" });
+    expect(guessFileColumns(["Product", "Seller SKU", "Sellable Stock"])).toEqual({ sku: "Seller SKU", qty: "Sellable Stock" });
+    expect(guessFileColumns(["a", "b"])).toEqual({ sku: null, qty: null });
+    expect(fileStockRows([{ s: "A", q: "1,200" }, { s: "A", q: "3" }, { s: "", q: "1" }, { s: "B", q: "x" }], "s", "q")).toEqual([{ code: "A", qty: 1203 }]);
+  });
+});

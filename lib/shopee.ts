@@ -285,6 +285,16 @@ function stockOf(o: Obj): number | null {
   return old.some((n) => n != null) ? old.reduce<number>((s, n) => s + (n ?? 0), 0) : null;
 }
 
+/**
+ * ยอดที่อยู่ "คลังของ Shopee" (ฝากขาย · Shopee แพ็คส่ง) ของสินค้า/ตัวเลือก 1 ตัว — stock_info_v2.shopee_stock[].stock รวมทุกคลัง
+ *   ไม่มี stock_info_v2 เลย = null (ไม่รู้) · มีแต่ไม่มี shopee_stock = 0 · คลังแพลตฟอร์มรอบ 3 (lib/platform-warehouse-reconcile-server)
+ */
+export function shopeeWarehouseStock(o: unknown): number | null {
+  const v2 = obj(obj(o)?.stock_info_v2);
+  if (!v2) return null;
+  return arr(v2.shopee_stock).map(obj).reduce<number>((a, x) => a + (num(x?.stock) ?? 0), 0);
+}
+
 /** ตัวเลือกจาก get_model_list → ชื่อ "สี: ดำ · ขนาด: M" + รูปของตัวเลือกชั้นแรก */
 export function shopeeModelsToSlim(raw: ShopeeModelsRaw | null): { tiers: ShopeeSlimTier[]; models: ShopeeSlimModel[] } {
   if (!raw) return { tiers: [], models: [] };

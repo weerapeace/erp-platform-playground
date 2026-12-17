@@ -6,6 +6,7 @@
  *   เก็บย้อนหลัง 120 วัน (ลบที่เก่ากว่านั้นทุกรอบ — เป็นข้อมูลจดซ้ำได้ ไม่ใช่เอกสาร)
  * เรียกได้ 2 ทาง: Vercel Cron (lib/cron-auth) = จด · คนมีสิทธิ์ products.platforms.view = ดูว่าจดไว้กี่วัน (ไม่จด)
  * ⚠️ อ่านจากระบบอย่างเดียว (ข้อมูลร้านที่ดึงมาแล้ว) ไม่ถามร้าน · ไม่แก้สต๊อกที่ไหน
+ * พ่วง (2026-12-17 คลังแพลตฟอร์มรอบ 3): ดึงยอดคลัง Shopee ตรงจาก Shopee (อ่านอย่างเดียว) เทียบกับคลังในระบบ → ไม่ตรง = กระดิ่ง (lib/platform-warehouse-reconcile-server) · ทำหลังงานหลัก พังไม่กระทบ
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -16,10 +17,11 @@ import { loadOnlineStock } from "@/lib/online-stock-server";
 import { shopStockQty } from "@/lib/dead-stock";
 import { STOCK_DAILY_TABLE } from "@/lib/reorder-server";
 import { notifyStaleCounts } from "@/lib/stock-count-round-server";
+import { runPlatformWhDaily } from "@/lib/platform-warehouse-reconcile-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-export const maxDuration = 60;
+export const maxDuration = 180;   // งานหลัก ~เร็ว + เทียบยอดคลัง Shopee (ถาม Shopee ≤40 วิ)
 
 const KEEP_DAYS = 120;
 const bkkDate = (ms: number) => new Date(ms + 7 * 3600_000).toISOString().slice(0, 10);
@@ -68,9 +70,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     await admin.from(STOCK_DAILY_TABLE).delete().lt("snap_date", cutoff);
 
     const out = [...fresh.values()].filter((q) => q <= 0).length;
-    const summary = `จดสต๊อก ${fresh.size.toLocaleString("th-TH")} SKU (หมด ${out.toLocaleString("th-TH")}) · อัปเดต ${rows.length.toLocaleString("th-TH")} แถว`;
+    const pw = await runPlatformWhDaily(admin).catch((e) => { console.error("[cron/stock-daily] platform wh", e); return []; });
+    const pwText = pw.map((p) => ` · คลัง ${p.platform}: ${p.error ? `ดึงไม่สำเร็จ (${p.error})` : `${p.skus} SKU ไม่ตรง ${p.mismatch}${p.notified ? " (แจ้งเตือนแล้ว)" : ""}`}`).join("");
+    const summary = `จดสต๊อก ${fresh.size.toLocaleString("th-TH")} SKU (หมด ${out.toLocaleString("th-TH")}) · อัปเดต ${rows.length.toLocaleString("th-TH")} แถว${pwText}`;
     await recordWorkerRun(admin, "stock-daily", { ok: true, summary });
-    return NextResponse.json({ ok: true, today, skus: fresh.size, out, written: rows.length, error: null });
+    return NextResponse.json({ ok: true, today, skus: fresh.size, out, written: rows.length, platform_wh: pw, error: null });
   } catch (e) {
     console.error("[cron/stock-daily]", e);
     await recordWorkerRun(admin, "stock-daily", { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "จดสต๊อกรายวันไม่สำเร็จ" });

@@ -5,6 +5,7 @@
  *   ติ๊กแล้ว "ส่งไปคลัง" = เปิดใบส่งของพร้อมสินค้า · รายการใบส่งของ (ตารางกลาง) กด = เปิดใบ · ถังขยะ = ใบที่ลบ กู้คืนได้
  *   โครงรองรับหลายร้าน (lib/platform-warehouse PLATFORM_WAREHOUSES) — ตอนนี้เปิด Shopee ร้านเดียว
  *   รอบ 2: ส่วนตัดคลังอัตโนมัติ (platform-wh-auto-panel) · ติ๊กแล้ว "ตั้งยอดคลัง" = ป๊อปปรับสต๊อกกลาง (StockAdjustModal) ตั้งคลังแพลตฟอร์มไว้
+ *   รอบ 3: เทียบยอดกับแพลตฟอร์ม + แนะนำส่งเติม (platform-wh-reconcile) — อยู่ใต้ตารางสินค้า
  *   ข้อมูล /api/online-stock/platform-wh · สิทธิ์ดู stock.view · ทำรายการ stock.adjust · 2 ภาษา
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -23,6 +24,7 @@ import {
 import type { Shipment } from "@/lib/platform-warehouse-server";
 import { PlatformWhShipmentModal, StatusPill, type ShipmentSeed } from "./platform-wh-shipment-modal";
 import { PlatformWhAutoPanel } from "./platform-wh-auto-panel";
+import { PlatformWhReconcile } from "./platform-wh-reconcile";
 import { StockAdjustModal, type AdjustRow } from "./adjust-modal";
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
@@ -142,6 +144,8 @@ export function OnlineStockPlatformWhView({ onChanged }: { onChanged?: () => voi
         tableId={`platform-wh-${platform}`} exportFilename={`platform-warehouse-${platform}`} pageSize={50}
         enableCards cardConfig={{ primary: "code", subtitle: "name_text", metrics: ["online", "stock", "transit", "cover"] }}
       />
+
+      {def && <PlatformWhReconcile def={def} pname={pname} canEdit={canEdit} rows={data?.overview.rows ?? []} windowDays={wd} onChanged={changed} onCreateShipment={(seed) => setOpen({ id: null, seed })} />}
 
       <div className="pt-2">
         <div className="mb-2 text-sm font-semibold text-slate-800">{showTrash ? t("ใบส่งของในถังขยะ", "Shipments in trash") : t(`ใบส่งของไปคลัง ${pname}`, `Shipments to ${pname}`)}</div>
