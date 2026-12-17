@@ -1168,8 +1168,9 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
         {rail(true)}
       </div>
       {basket}
-      <div className="p-3">{panel}</div>
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--ui-border-soft)] bg-[var(--ui-panel)] p-3">
+      <div className="p-3 pb-24">{panel}</div>
+      {/* จอเล็กมีเมนูล่างของเชลล์ (สูง 3rem · z-30) → ยกแถบส่งออกขึ้นเหนือเมนู ไม่งั้นปุ่มโดนบังกดไม่ได้ (เหมือน BulkActionBar) */}
+      <div className="fixed inset-x-0 bottom-[calc(3rem+env(safe-area-inset-bottom))] xl:bottom-0 z-20 border-t border-[var(--ui-border-soft)] bg-[var(--ui-panel)] p-3">
         <button className={btnMain + " h-11 w-full"} onClick={() => setExportOpen(true)} disabled={!p.items.length}><Icon name="download" /> {t("ส่งออกวิดีโอ", "Export video")}</button>
       </div>
       {picker}{swapPicker}{exporter}
