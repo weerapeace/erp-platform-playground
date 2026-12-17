@@ -56,7 +56,7 @@ function MItemIcon({ it, cls }: { it: MenuItem; cls: string }) {
   }
   return <span className={`text-xl flex-shrink-0`}>{it.icon ? <Icon value={it.icon} /> : "•"}</span>;
 }
-type AppGroup = { id?: string; kind?: string | null; label_en?: string | null; menu_more_label?: string | null; key: string; label: string; icon: string | null; icon_url?: string | null; permission_key: string | null; default_href: string | null; theme_color?: string | null; theme_color2?: string | null; header_image?: string | null; header_style?: string | null };
+type AppGroup = { id?: string; kind?: string | null; label_en?: string | null; menu_more_label?: string | null; key: string; label: string; icon: string | null; icon_url?: string | null; permission_key: string | null; default_href: string | null; theme_color?: string | null; theme_color2?: string | null; header_image?: string | null; header_style?: string | null; company_code?: string | null };
 // ไอคอนแอป: รูปอัปโหลด (icon_url) > emoji
 function AppIcon({ app, size = 22 }: { app: AppGroup | null; size?: number }) {
   if (app?.icon_url) {
@@ -139,7 +139,13 @@ export default function StandaloneApp() {
   const [installAsk] = useState(() => { try { return new URLSearchParams(window.location.search).get("install") === "1"; } catch { return false; } });
   const lastSavedRef = useRef<string>("");
   const pushUrlRef = useRef(false);   // การเปลี่ยนหน้าครั้งถัดไปให้ "เพิ่มประวัติ" (กดเมนู) แทน "แทนที่"
-  const stripEmbed = (p: string) => p.replace(/([?&])embed=1(&?)/, (_m, p1, p2) => (p2 ? p1 : "")).replace(/[?&]$/, "");
+  // ตัดพารามิเตอร์ที่กรอบใส่เอง (embed=1 · app_company=…) ออกก่อนจำ/แชร์ลิงก์ — ไม่งั้นต่อซ้ำทุกรอบ
+  const stripEmbed = (p: string) => {
+    const i = p.indexOf("?");
+    if (i < 0) return p;
+    const q = p.slice(i + 1).split("&").filter((kv) => kv && kv !== "embed=1" && !kv.startsWith("app_company="));
+    return p.slice(0, i) + (q.length ? `?${q.join("&")}` : "");
+  };
   // มุมมองอุปกรณ์ (เมนูผู้ใช้ → 📟): เลือกแท็บเล็ต/มือถือบนจอคอม = ครอบเนื้อหาด้วยกรอบจำลอง (ของกลาง device-view, ผูก ?device=)
   // หน้าในอยู่ใน iframe กว้าง 834/400px → media query ของหน้านั้นทำงานเหมือนเครื่องจริง
   const viewport = useViewportLayout();
@@ -374,7 +380,9 @@ export default function StandaloneApp() {
   // ถ้ามีหน้าลึกที่จำไว้และเป็นของเมนูนี้ → เปิดหน้าลึกนั้น (กัน refresh เด้งหน้าแรก)
   const baseHref = cur ? cur.href.split("?")[0] : "";
   const startHref = (deepSrc && cur && deepSrc.split("?")[0].startsWith(baseHref)) ? deepSrc : (cur?.href ?? "");
-  const embedSrc = cur ? `${startHref}${startHref.includes("?") ? "&" : "?"}embed=1` : "";
+  // บริษัทตั้งต้นของแอป (erp_app_groups.company_code) → ส่งให้หน้าในกรอบรู้ เช่น ใบขายตั้งบริษัท/กรองให้
+  const appCompany = app?.company_code ? `&app_company=${encodeURIComponent(app.company_code)}` : "";
+  const embedSrc = cur ? `${startHref}${startHref.includes("?") ? "&" : "?"}embed=1${appCompany}` : "";
 
   const closeDrawer = () => setMoreOpen(false);
 

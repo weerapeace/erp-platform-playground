@@ -24,6 +24,7 @@ import { ShipResultPanel, type ShipResult } from "@/app/sales/orders/bill-modal"
 import { Icon } from "@/components/icon";
 import type { BillSourceLine } from "@/app/api/so-orders/bill/route";
 import { PartnerWizard } from "@/components/supplier-wizard";
+import { useT } from "@/components/i18n";
 
 const randId = () => String(Math.random()).slice(2);
 
@@ -125,6 +126,7 @@ export default function SalesOrdersPage() {
   const canComplete= usePermission("so.complete");
   const canCancel  = usePermission("so.cancel");
   const { user, can } = useAuth();
+  const t = useT();
 
   const [rows,    setRows]    = useState<SOListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -154,10 +156,20 @@ export default function SalesOrdersPage() {
 
   // ทะเบียนบริษัท (หัวบิลบนเอกสาร) — ใช้ตอนเลือก "ออกในนามบริษัท"
   const [companies, setCompanies] = useState<CompanyOpt[]>([]);
+  const [companiesLoaded, setCompaniesLoaded] = useState(false);
+  // เปิดจากในแอปพนักงานที่ตั้ง "บริษัทตั้งต้น" ไว้ (กรอบแอปส่ง ?app_company=LOUIS มา) → ตั้งบริษัท + กรองรายการให้
+  const [appCompany, setAppCompany] = useState("");
+  useEffect(() => {
+    const c = new URLSearchParams(window.location.search).get("app_company")?.trim().toUpperCase() ?? "";
+    if (c) { setAppCompany(c); setCoFilter(c); }
+  }, []);
+  const appCompanyRow = useMemo(() => (appCompany ? companies.find((c) => c.company_code === appCompany) ?? null : null), [companies, appCompany]);
   const defaultCompanyId = useMemo(
-    () => companies.find((c) => c.is_default)?.id ?? companies[0]?.id ?? "",
-    [companies],
+    () => appCompanyRow?.id ?? companies.find((c) => c.is_default)?.id ?? companies[0]?.id ?? "",
+    [companies, appCompanyRow],
   );
+  // กรองรายการตามบริษัท ("" = ทุกบริษัท)
+  const [coFilter, setCoFilter] = useState("");
 
   /** ผู้ออกบิลที่เลือกอยู่ ไม่ได้จด VAT หรือไม่ (เช่น ออกในนามบุคคล) */
   const companyNoVat = useMemo(
@@ -223,7 +235,8 @@ export default function SalesOrdersPage() {
     if (!canView) return;
     apiFetch("/api/admin/companies").then((r) => r.json())
       .then((j) => setCompanies(((j.data ?? []) as CompanyOpt[]).filter((c) => c.status !== "inactive")))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setCompaniesLoaded(true));
   }, [canView]);
 
   // ---- Open detail ----
@@ -293,8 +306,14 @@ export default function SalesOrdersPage() {
   const openCreate = () => {
     const nextForm = { ...EMPTY, sale_person_name: user?.name ?? "", warehouse: defaultWarehouse, company_id: defaultCompanyId, lines: [emptyLine()] };
     setEditingId(null); setForm(nextForm); setFormBaseline(formSnapshot(nextForm)); setPulledQuotes([]); setPulledSo([]); setFormErr(null); setModalOpen(true);
+    // เปิดจากลิงก์ ?new=1 แล้ว → เอาออกจากที่อยู่ (กันรีเฟรช/กลับมาหน้าเดิมแล้วเด้งฟอร์มใหม่ซ้ำ)
+    try {
+      const u = new URL(window.location.href);
+      if (u.searchParams.has("new")) { u.searchParams.delete("new"); window.history.replaceState(window.history.state, "", u.toString()); }
+    } catch { /* noop */ }
   };
-  useNewParam(canCreate, openCreate);   // ลิงก์ `?new=1` (คำสั่งลัดจาก Global Search) → เปิดฟอร์มสร้างใหม่ให้เลย
+  // ลิงก์ `?new=1` (Global Search / ปุ่ม "สร้างใบขาย" ในแอป) → เปิดฟอร์มสร้างใหม่ · รอทะเบียนบริษัทโหลดก่อน ไม่งั้นบริษัทตั้งต้นว่าง
+  useNewParam(canCreate && companiesLoaded, openCreate);   // ลิงก์ `?new=1` (คำสั่งลัดจาก Global Search) → เปิดฟอร์มสร้างใหม่ให้เลย
 
   // ---- ดึงจากเอกสารต้นทาง ----
   const handlePicked = async (rows: SourceDocRow[]) => {
@@ -659,6 +678,9 @@ export default function SalesOrdersPage() {
     ];
   }, [user?.name]);
 
+  // รายการหลังกรองบริษัท (ใบที่ไม่รู้บริษัท = แสดงเฉพาะ "ทุกบริษัท")
+  const coRows = useMemo(() => (coFilter ? rows.filter((r) => r.company_code === coFilter) : rows), [rows, coFilter]);
+
   // F14 fix: early return หลัง hooks ทั้งหมด (กัน React #310)
   if (!canView) return <PlaygroundShell><AccessDenied /></PlaygroundShell>;
 
@@ -688,9 +710,21 @@ export default function SalesOrdersPage() {
 
         {error && <div className="mb-3 px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">⚠ {error}</div>}
 
+        {companies.length > 1 && (
+          <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={t("กรองตามบริษัท", "Filter by company")}>
+            <span className="mr-1 text-xs text-slate-500">{t("บริษัท", "Company")}</span>
+            {[...companies.map((c) => ({ code: c.company_code, label: c.name })), { code: "", label: t("ทุกบริษัท", "All companies") }].map((c) => (
+              <button key={c.code || "all"} type="button" onClick={() => setCoFilter(c.code)} aria-pressed={coFilter === c.code}
+                className={`h-7 rounded-full border px-3 text-xs ${coFilter === c.code ? "border-blue-300 bg-blue-50 font-medium text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+                {c.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <DataTable
           tableId="sales-orders"
-          data={rows}
+          data={coRows}
           columns={columns}
           views={views}
           loading={loading}
@@ -995,6 +1029,11 @@ export default function SalesOrdersPage() {
                     </option>
                   ))}
                 </select>
+                {appCompanyRow && form.company_id && form.company_id !== appCompanyRow.id && (
+                  <p className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                    {t(`ใบนี้ออกในนามบริษัทอื่น — แอปนี้ปกติใช้ ${appCompanyRow.name}`, `This bill is under another company — this app normally uses ${appCompanyRow.name}`)}
+                  </p>
+                )}
               </div>
               <div>
                 <FieldLabel hint="ไม่บังคับ">เลขที่ใบสั่งซื้อลูกค้า (PO No)</FieldLabel>

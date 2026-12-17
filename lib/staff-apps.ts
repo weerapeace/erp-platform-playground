@@ -46,6 +46,8 @@ export type StaffAppDraft = {
   exceptions?: string[];
   /** สิทธิ์ที่แอดมินเพิ่มให้คนถูกล็อกเอง (เผื่อหน้าในแอปเรียกใช้สิทธิ์อื่น) */
   extra_perms?: string[];
+  /** บริษัทตั้งต้นของแอป (companies.company_code เช่น LOUIS) — หน้าใบขายในแอปตั้งบริษัท + กรองให้ · ไม่ตั้ง = บริษัทตั้งต้นของระบบ */
+  company?: string;
 };
 
 export const STAFF_APP_LIMITS = { label: 40, menus: 60, sections: 12, sectionLabel: 30, menuLabel: 40 } as const;
@@ -102,6 +104,7 @@ export function cleanDraft(raw: unknown): StaffAppDraft {
   const ids = (v: unknown, max: number) => (Array.isArray(v) ? [...new Set(v.map((x) => str(x, 80)).filter(Boolean))].slice(0, max) : []);
   const exceptions = ids(r.exceptions, 40).filter((id) => !seen.has(id));
   const extra = ids(r.extra_perms, 80);
+  const company = cleanCompanyCode(r.company);
   return {
     label: str(r.label, STAFF_APP_LIMITS.label),
     ...(en ? { label_en: en } : {}),
@@ -113,7 +116,14 @@ export function cleanDraft(raw: unknown): StaffAppDraft {
     ...(lock ? { lock } : {}),
     ...(exceptions.length ? { exceptions } : {}),
     ...(extra.length ? { extra_perms: extra } : {}),
+    ...(company ? { company } : {}),
   };
+}
+
+/** รหัสบริษัท (companies.company_code) — ตัวพิมพ์ใหญ่/ตัวเลข/_ ยาวไม่เกิน 20 · ผิดรูป = ว่าง */
+export function cleanCompanyCode(v: unknown): string {
+  const c = String(v ?? "").trim().toUpperCase();
+  return /^[A-Z0-9_]{1,20}$/.test(c) ? c : "";
 }
 
 /** ตรวจก่อนเผยแพร่ — คืนรายการปัญหา (ภาษาคน) · ว่าง = เผยแพร่ได้ */

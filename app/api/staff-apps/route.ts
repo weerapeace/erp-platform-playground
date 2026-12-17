@@ -33,7 +33,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 const PERM = "admin.users";
-const APP_COLS = "id, key, label, label_en, icon, icon_url, theme_color, sort_order, kind, status, draft, audience, published_version, published_at, deleted_at, is_active, permission_key, default_href, updated_at, lock, allowed_perms, allowed_hrefs";
+const APP_COLS = "id, key, label, label_en, icon, icon_url, theme_color, sort_order, kind, status, draft, audience, published_version, published_at, deleted_at, is_active, permission_key, default_href, updated_at, lock, company_code, allowed_perms, allowed_hrefs";
 const MENU_COLS = "id, label, href, icon, section, parent_id, sort_order, app_keys, app_overrides, is_active, show_in_sidebar, permission_key";
 
 type AppRow = {
@@ -201,6 +201,7 @@ export async function POST(request: NextRequest) {
       label: draft.label, label_en: draft.label_en ?? null, icon: draft.icon ?? app.icon ?? "📱", theme_color: draft.theme_color ?? null,
       audience: draft.audience ?? null, status: "published", published_version: version, published_at: now, updated_at: now,
       lock: draft.lock ?? null,
+      company_code: draft.company ?? null,
       allowed_perms: computeAllowedPerms(lockIn, menus, (cat ?? []) as { key: string }[], (groups ?? []) as { key: string; permission_key: string | null; kind: string }[]),
       allowed_hrefs: computeAllowedHrefs(lockIn, menus),
     };

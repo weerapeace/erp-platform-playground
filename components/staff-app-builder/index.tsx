@@ -123,7 +123,7 @@ export function StaffAppBuilder({ app, menus, appLabels, appGroups, onChanged }:
   const cur = cleanDraft(draft);
   const same = (keys: (keyof StaffAppDraft)[]) => keys.every((k) => JSON.stringify(cur[k] ?? null) === JSON.stringify(saved[k] ?? null));
   const tabItems: TabItem[] = [
-    { key: "info", step: 1, icon: "id", label: "ชื่อ + ไอคอน", dirty: !same(["label", "label_en", "icon", "theme_color"]) },
+    { key: "info", step: 1, icon: "id", label: "ชื่อ + ไอคอน", dirty: !same(["label", "label_en", "icon", "theme_color", "company"]) },
     { key: "menus", step: 2, icon: "list", label: "เมนู", count: draft.menus.length, dirty: !same(["menus", "sections"]) },
     { key: "who", step: 3, icon: "users", label: "ใครเห็นแอป", dirty: !same(["audience"]) },
     { key: "lock", step: 4, icon: "lock", label: draft.lock ? "ล็อก (เปิดอยู่)" : "ล็อก + ข้อยกเว้น", dirty: !same(["lock", "exceptions", "extra_perms"]) },
@@ -256,8 +256,31 @@ function InfoStep({ appKey, draft, patch }: { appKey: string; draft: StaffAppDra
           <input type="color" value={draft.theme_color ?? "#2563eb"} onChange={(e) => patch({ theme_color: e.target.value })} className="h-8 w-10 cursor-pointer rounded border border-slate-200" aria-label="เลือกสีเอง" />
         </div>
       </div>
+      <AppCompanyField value={draft.company ?? ""} onChange={(v) => patch({ company: v || undefined })} />
       <p className="text-xs text-slate-500">อัปโหลดรูปไอคอนแอป (แทนอีโมจิ) ได้ที่ /admin/menu → ตั้งค่าแอป/PWA หลังเผยแพร่ครั้งแรก</p>
     </div>
+  );
+}
+
+/** บริษัทตั้งต้นของแอป — หน้าใบขายในแอปนี้ตั้งบริษัท + กรองรายการให้ + เตือนถ้าออกในนามบริษัทอื่น (ทะเบียน /admin/companies) */
+function AppCompanyField({ value, onChange }: { value: string; onChange: (code: string) => void }) {
+  const t = useT();
+  const [cos, setCos] = useState<{ company_code: string; name_th: string | null; name_en?: string | null; status?: string | null }[]>([]);
+  useEffect(() => {
+    apiFetch("/api/admin/companies").then((r) => r.json())
+      .then((j) => setCos(((j.data ?? []) as typeof cos).filter((c) => c.status !== "inactive" && c.company_code)))
+      .catch(() => {});
+  }, []);
+  return (
+    <label className="block text-sm">
+      <span className="mb-1 block text-slate-600">{t("บริษัทตั้งต้น (ใบขาย)", "Default company (sales)")}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-violet-400">
+        <option value="">{t("ตามระบบ (บริษัทตั้งต้นของระบบ)", "System default")}</option>
+        {cos.map((c) => <option key={c.company_code} value={c.company_code}>{t(c.name_th ?? c.company_code, c.name_en || c.name_th || c.company_code)}</option>)}
+        {value && !cos.some((c) => c.company_code === value) && <option value={value}>{value}</option>}
+      </select>
+      <span className="mt-1 block text-xs text-slate-500">{t("ใบขายที่สร้างในแอปนี้จะออกในนามบริษัทนี้ให้ก่อน · รายการขายกรองบริษัทนี้ให้ · มีผลหลังกดเผยแพร่", "Sales bills made in this app default to this company and the list filters to it · takes effect after publishing")}</span>
+    </label>
   );
 }
 

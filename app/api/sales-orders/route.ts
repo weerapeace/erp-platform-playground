@@ -43,6 +43,9 @@ export type SOListItem = {
   created_at:          string;
   updated_at:          string;
   total_count:         number;
+  /** บริษัทที่ออกบิล (เติมจากตารางหลัง RPC — ใช้กรองรายการตามบริษัท เช่นในแอปแพ็คกิ้ง) · ว่าง = บริษัทตั้งต้น */
+  company_id?:         string | null;
+  company_code?:       string | null;
 };
 
 export type SODetail = SOListItem & {
@@ -86,7 +89,32 @@ export async function GET(request: NextRequest) {
   });
   if (error) return rpcAccessDenied(error, { data: [], total: 0 }) ?? NextResponse.json({ data: [], total: 0, error: error.message } satisfies SOListResponse, { status: 500 });
   const rows = (data as SOListItem[]) ?? [];
+  await attachCompany(rows);
   return NextResponse.json({ data: rows, total: Number(rows[0]?.total_count ?? 0), error: null } satisfies SOListResponse);
+}
+
+/** เติม company_id/company_code ให้แต่ละใบ (RPC รายการไม่ได้ส่งมา) · ใบที่ยังไม่ผูกบริษัท = บริษัทตั้งต้น · พลาด = ข้ามเงียบ (รายการยังขึ้นครบ) */
+async function attachCompany(rows: SOListItem[]): Promise<void> {
+  if (!rows.length) return;
+  try {
+    // ตารางใบขายเปิด RLS ไม่มี policy → อ่านผ่าน service-role · ปลอดภัยเพราะ id มาจาก RPC ที่ตรวจสิทธิ์ผู้ใช้แล้ว และคืนแค่ company_id
+    const sb = supabaseAdmin();
+    const ids = rows.map((r) => r.id);
+    const byId = new Map<string, string | null>();
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data } = await sb.from("erp_playground_sales_orders").select("id, company_id").in("id", ids.slice(i, i + 150));
+      for (const d of (data ?? []) as { id: string; company_id: string | null }[]) byId.set(d.id, d.company_id);
+    }
+    const { data: cos } = await sb.from("companies").select("id, company_code, is_default");
+    const list = (cos ?? []) as { id: string; company_code: string | null; is_default: boolean | null }[];
+    const def = list.find((c) => c.is_default) ?? null;
+    const codeOf = new Map(list.map((c) => [c.id, c.company_code]));
+    for (const r of rows) {
+      const cid = byId.get(r.id) ?? def?.id ?? null;
+      r.company_id = cid;
+      r.company_code = (cid && codeOf.get(cid)) || null;
+    }
+  } catch { /* ไม่มีข้อมูลบริษัท = กรองตามบริษัทไม่ได้ แต่รายการยังใช้ได้ */ }
 }
 
 // ---- POST — create ----
