@@ -82,7 +82,9 @@ function Body() {
   const legacyTab = sp.get("tab");
   const inboxTab: GiftInboxTab = GIFT_INBOX_TABS.includes(legacyTab as GiftInboxTab) ? (legacyTab as GiftInboxTab)
     : legacyTab === "engrave_missing" ? "engrave_missing" : legacyOrders ? (sp.get("open") ? "all" : "open") : legacyTab ? "all" : "open";
-  const inboxKind: GiftInboxKind = KINDS.includes((sp.get("kind") ?? "") as GiftInboxKind) ? ((sp.get("kind") ?? "") as GiftInboxKind)
+  // ?kind= ชนิดตามคำสั่งที่ตั้งเอง (2026-12-17): c:<คำสั่ง> · c:* · cmd · cmd:<คำสั่ง> — ชื่อที่ไม่มีแล้วก็แค่ได้ตารางว่าง
+  const kindParam = (sp.get("kind") ?? "").slice(0, 120);
+  const inboxKind: GiftInboxKind = KINDS.includes(kindParam) || kindParam === "cmd" || /^(c|cmd):./.test(kindParam) ? kindParam
     : ["card", "engrave", "other"].includes(legacyTab ?? "") ? (legacyTab as GiftInboxKind) : "";
   const go = (s: Section, extra: Record<string, string> = {}) => {
     const p = new URLSearchParams({ ...(s === "inbox" ? {} : { s }), ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v)) });
@@ -168,7 +170,7 @@ function Body() {
       {section === "inbox" && pull.progress}
       {section === "inbox" && <TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={refresh} />}
       {section === "inbox" ? (
-        <GiftInbox key={bump} pullSignal={pullSignal} tab={inboxTab} kind={inboxKind} openIns={legacyOrders ? sp.get("open") : null}
+        <GiftInbox key={bump} commandOptions={hubOptions} pullSignal={pullSignal} tab={inboxTab} kind={inboxKind} openIns={legacyOrders ? sp.get("open") : null}
           onTab={(t) => go("inbox", { tab: t === "open" ? "" : t, kind: inboxKind })}
           onKind={(k) => go("inbox", { tab: inboxTab === "open" ? "" : inboxTab, kind: k })}
           onCounts={(c) => setGift((x) => ({ ...x, ...c }))} />

@@ -99,7 +99,7 @@ export type NoteFilterRow = {
   kind: { card: boolean; engrave: boolean; chat?: boolean };
   print: { state: string };
   engrave: { needs_name: boolean };
-  instructions: { status?: string | null; done_at?: string | null }[];
+  instructions: { status?: string | null; done_at?: string | null; commands?: string[] | null }[];
   stage?: InsStage | null;
   not_special?: boolean;
 };
@@ -143,9 +143,61 @@ export const NOTE_ROW_GROUP_LABEL: Record<NoteRowGroup, { th: string; en: string
   closed: { th: "ปิดแล้ว", en: "Closed", cls: "bg-slate-100 text-slate-500" },
 };
 
+// ───────────── ชนิดงานตาม "คำสั่ง" ที่ตั้งเอง (เจ้าของเลือกแบบ B 2026-12-17 + ข้อ 1-5) ─────────────
+//   เดิมการ์ดชนิดงานมีแค่ 4 แบบตายตัว → คำสั่งที่เพิ่มเองใน "จัดการคำสั่ง" (แก้ไซส์เข็มขัด · ตัดชื่อออก …) ไม่มีที่อยู่ — 90 วันมี 30 ออเดอร์อยู่แค่ "ทุกชนิด"
+//   ตอนนี้: คำสั่งแบบการ์ด/ห่อ = การ์ดละ 1 คำสั่ง (แยก ห่อ · การ์ดธรรมดา · การ์ดพิเศษ) · คำสั่งอื่น = การ์ด "คำสั่งอื่น" + ชิปเลือกทีละคำสั่ง
+//   เพิ่ม/ซ่อนคำสั่งใน "จัดการคำสั่ง" = การ์ด/ชิปเปลี่ยนตามเอง · ชื่อคำสั่งที่ไม่อยู่ในรายการแล้ว (ของเก่า/ซ่อนไว้) = นับรวม "อื่นๆ" (แบบการ์ด = "การ์ด/ห่ออื่น ๆ")
+//   ค่า kind: "c:<คำสั่ง>" · "c:*" (งานการ์ดที่ไม่ตรงคำสั่งการ์ดที่มี — จากหมายเหตุ/ของเก่า) · "cmd" (มีคำสั่งอื่นใดก็ได้) · "cmd:<คำสั่ง>" · ค่าเดิม card/engrave/chat/other ยังใช้ได้
+export type KindCommandOption = { kind?: string; label: string; label_en?: string | null; value?: string | null; is_active?: boolean; sort_order?: number; extra?: { icon?: string } | null };
+export type KindSpec = { card: KindCommandOption[]; other: KindCommandOption[]; /** ชื่อคำสั่งที่รับของเก่า ("อื่นๆ" ถ้ามี · ไม่มี = OTHER_BUCKET) */ otherBucket: string };
+export const CARD_OTHER = "*";
+export const OTHER_BUCKET = "__other";
+/** คำสั่งนี้เป็นงานการ์ด/ห่อไหม — กติกาเดียวกับ API (/api/order-gift-cards hasCardWork) */
+export const isCardCommand = (label: string, value?: string | null): boolean => commandBoxOf(label, value ?? null) === "card" || /ห่อ/.test(label);
+/** ตัวเลือก instruction_command → ชุดการ์ด/ชิป (เฉพาะที่เปิดใช้ · เรียงตาม sort_order) */
+export function buildKindSpec(options: KindCommandOption[]): KindSpec {
+  const act = options.filter((o) => (o.kind == null || o.kind === "instruction_command") && o.is_active !== false && o.label.trim())
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  const card = act.filter((o) => isCardCommand(o.label, o.value));
+  const other = act.filter((o) => !isCardCommand(o.label, o.value));
+  return { card, other, otherBucket: other.find((o) => /^อื่น/.test(o.label.trim()))?.label ?? OTHER_BUCKET };
+}
+/** คำสั่งของแถว แยกเป็นชุดการ์ด / ชุดอื่น (ชื่อที่ไม่อยู่ในรายการ → otherBucket · แบบการ์ด → ไม่นับในชุดการ์ด = ไปอยู่ c:*) */
+export function rowKindCommands(r: Pick<NoteFilterRow, "instructions">, spec: KindSpec): { card: Set<string>; other: Set<string> } {
+  const cardL = new Set(spec.card.map((o) => o.label));
+  const otherL = new Set(spec.other.map((o) => o.label));
+  const card = new Set<string>(), other = new Set<string>();
+  for (const ins of r.instructions) for (const c of ins.commands ?? []) {
+    if (cardL.has(c)) card.add(c);
+    else if (otherL.has(c)) other.add(c);
+    else if (!isCardCommand(c)) other.add(spec.otherBucket);
+  }
+  return { card, other };
+}
+const EMPTY_SPEC: KindSpec = { card: [], other: [], otherBucket: OTHER_BUCKET };
+function matchKindCommand(r: NoteFilterRow, kind: string, spec: KindSpec): boolean {
+  const k = rowKindCommands(r, spec);
+  if (kind === "cmd") return k.other.size > 0;
+  if (kind.startsWith("cmd:")) return k.other.has(kind.slice(4));
+  const label = kind.slice(2);
+  return label === CARD_OTHER ? r.kind.card && k.card.size === 0 : k.card.has(label);
+}
+/** ไอคอนเดาจากชื่อคำสั่ง (ไม่ได้เลือกไอคอนไว้ใน "จัดการคำสั่ง") — ชื่อไอคอนต้องมีใน lib/erp-icons (เทสต์เช็ก) */
+export function guessCommandIcon(label: string): string {
+  const s = label.trim();
+  if (/ห่อ/.test(s)) return "gift";
+  if (/การ์ดพิเศษ|พิเศษ/.test(s)) return "sparkles";
+  if (/การ์ด/.test(s)) return "mail";
+  if (/ไซส์|ไซซ์|ตัดสาย|ความยาว/.test(s)) return "ruler";
+  if (/ตัดชื่อ|ซ่อน/.test(s)) return "eye-off";
+  if (/เปลี่ยน/.test(s)) return "arrows-exchange";
+  if (/^อื่น/.test(s) || s === OTHER_BUCKET) return "dots-vertical";
+  return "tag";
+}
+
 /** คัดแถวตามสถานะงาน (state) + ชนิด (kind) · state=hidden = เฉพาะที่กด "ไม่ใช่งานพิเศษ" · อื่น ๆ ไม่รวมแถวพวกนั้น
- *  ลำดับแถวคงตามที่ส่งเข้ามา */
-export function filterNoteRows<T extends NoteFilterRow>(rows: T[], state: string, kind: string, now = Date.now()): T[] {
+ *  ลำดับแถวคงตามที่ส่งเข้ามา · spec = ชุดคำสั่งจาก "จัดการคำสั่ง" (ใช้กับ kind c:/cmd) */
+export function filterNoteRows<T extends NoteFilterRow>(rows: T[], state: string, kind: string, now = Date.now(), spec: KindSpec = EMPTY_SPEC): T[] {
   const c = noteRowChecks(now);
   let out = state === "hidden" ? rows.filter((r) => r.not_special) : rows.filter((r) => !r.not_special);
   if (state === "no_ins") out = out.filter((r) => r.work === "none" && c.open(r));
@@ -161,6 +213,7 @@ export function filterNoteRows<T extends NoteFilterRow>(rows: T[], state: string
   else if (kind === "engrave") out = out.filter((r) => r.kind.engrave);
   else if (kind === "chat") out = out.filter((r) => r.kind.chat);
   else if (kind === "other") out = out.filter((r) => r.note && !r.kind.card && !r.kind.engrave);
+  else if (kind === "cmd" || kind.startsWith("cmd:") || kind.startsWith("c:")) out = out.filter((r) => matchKindCommand(r, kind, spec));
   return out;
 }
 
@@ -190,11 +243,24 @@ export function noteDaysForRange(range: { from?: string | null } | null, field: 
   return Math.min(365, Math.max(7, back));
 }
 /** ตัวเลขบนการ์ดทั้งหมด คิดจากแถวที่เห็นอยู่ (หลังกรองวันที่) — การ์ดชนิดงานนับเฉพาะขั้นที่เลือกอยู่ (state) */
-export function countNoteRowsLocal<T extends NoteFilterRow>(rows: T[], state: string, now = Date.now()) {
+export function countNoteRowsLocal<T extends NoteFilterRow>(rows: T[], state: string, now = Date.now(), spec: KindSpec = EMPTY_SPEC) {
   const c = noteRowChecks(now);
   const live = rows.filter((r) => !r.not_special);
   const inState = filterNoteRows(rows, state, "", now);
+  // ชนิดงานตามคำสั่ง (kind_c:<คำสั่ง> · kind_c:* · kind_cmd · kind_cmd:<คำสั่ง>)
+  const cmdCounts: Record<string, number> = { "kind_c:*": 0, kind_cmd: 0 };
+  for (const o of spec.card) cmdCounts[`kind_c:${o.label}`] = 0;
+  for (const o of spec.other) cmdCounts[`kind_cmd:${o.label}`] = 0;
+  cmdCounts[`kind_cmd:${spec.otherBucket}`] = cmdCounts[`kind_cmd:${spec.otherBucket}`] ?? 0;
+  for (const r of inState) {
+    const k = rowKindCommands(r, spec);
+    for (const l of k.card) cmdCounts[`kind_c:${l}`] = (cmdCounts[`kind_c:${l}`] ?? 0) + 1;
+    if (r.kind.card && k.card.size === 0) cmdCounts["kind_c:*"] += 1;
+    if (k.other.size) cmdCounts.kind_cmd += 1;
+    for (const l of k.other) cmdCounts[`kind_cmd:${l}`] = (cmdCounts[`kind_cmd:${l}`] ?? 0) + 1;
+  }
   return {
+    ...cmdCounts,
     ...Object.fromEntries(Object.entries(countStages(live as { stage: InsStage | null }[])).map(([k, v]) => [`stage_${k}`, v])),
     open: live.filter((r) => r.stage && r.stage !== "done").length,
     no_ins: live.filter((r) => r.work === "none" && c.open(r)).length,

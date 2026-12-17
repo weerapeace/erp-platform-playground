@@ -16,7 +16,9 @@ import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import Link from "next/link";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
-import { Icon } from "@/components/icon";
+import { Icon, useIconSettings } from "@/components/icon";
+import nextDynamic from "next/dynamic";
+import { guessCommandIcon } from "@/lib/order-ops-stage";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
@@ -218,7 +220,7 @@ export function EngraveNameInput({ value, onChange, specials, label, onManage, f
   );
 }
 
-export type OptionRow = { id: string; kind: "instruction_command" | "repair_topic" | "engrave_special" | "engrave_font" | "engrave_sku_type" | "engrave_sku_pos" | "command_choice" | "command_phrase" | "special_wrap" | "card_phrase" | "repair_resolution" | "return_type" | "return_reason" | "wait_phrase"; label: string; /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) */ label_en?: string | null; value?: string | null; sort_order: number; is_active: boolean; extra?: { sku_id?: string; sku_code?: string | null; template_group?: string } | null };
+export type OptionRow = { id: string; kind: "instruction_command" | "repair_topic" | "engrave_special" | "engrave_font" | "engrave_sku_type" | "engrave_sku_pos" | "command_choice" | "command_phrase" | "special_wrap" | "card_phrase" | "repair_resolution" | "return_type" | "return_reason" | "wait_phrase"; label: string; /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) */ label_en?: string | null; value?: string | null; sort_order: number; is_active: boolean; extra?: { sku_id?: string; sku_code?: string | null; template_group?: string; /** ไอคอนการ์ดชนิดงาน (คำสั่ง) — ว่าง = เดาจากชื่อ */ icon?: string } | null };
 
 /** ชื่อตัวเลือกตามภาษา (ชื่ออังกฤษว่าง = ใช้ไทย) — เรียกในคอมโพเนนต์ที่มี useT() จะสลับภาษาตาม */
 export const optText = (o: Pick<OptionRow, "label" | "label_en"> | null | undefined, fallback = ""): string => (o ? tr(o.label, o.label_en || o.label) : fallback);
@@ -415,6 +417,7 @@ export function OptionsManager({ open, onClose, kind, options, onChanged }: {
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {rows.map((o, i) => (
             <li key={o.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+              {kind === "instruction_command" && <CommandIconButton o={o} patch={patch} />}
               <OptionName o={o} />
               {kind === "instruction_command" && (
                 <>
@@ -447,6 +450,34 @@ export function OptionsManager({ open, onClose, kind, options, onChanged }: {
       {cardPhrases && <CardPhraseManager options={options} onChanged={onChanged} onClose={() => setCardPhrases(false)} />}
       <datalist id="cmd-tpl-groups">{tplGroups.map((g) => <option key={g} value={g} />)}</datalist>
     </ERPModal>
+  );
+}
+
+// ตัวเลือกไอคอนกลาง (โหลดตอนกดเท่านั้น — หน้าอื่นที่ใช้ไฟล์นี้ไม่หนักขึ้น)
+const IconPickerModal = nextDynamic(() => import("@/components/icon/icon-picker-modal").then((m) => m.IconPickerModal), { ssr: false });
+/** ปุ่มไอคอนของคำสั่ง (โชว์บนการ์ดชนิดงานหน้าคำสั่งพิเศษ · เจ้าของเลือก 2026-12-17 ข้อ 5) — ไม่เลือก = เดาจากชื่อ · เปลี่ยนแล้วกดย้อนกลับได้ */
+function CommandIconButton({ o, patch }: { o: OptionRow; patch: (o: OptionRow, p: Partial<OptionRow>) => Promise<void> }) {
+  const t = useT();
+  const toast = useToast();
+  const settings = useIconSettings();
+  const [open, setOpen] = useState(false);
+  const guess = `i:${guessCommandIcon(o.label)}`;
+  const cur = o.extra?.icon || null;
+  const save = async (v: string | null) => {
+    const { icon: _old, ...rest } = o.extra ?? {};
+    void _old;
+    await patch(o, { extra: v ? { ...rest, icon: v } : rest });
+    toast.undo(t("เปลี่ยนไอคอนแล้ว", "Icon changed"), () => patch({ ...o, extra: v ? { ...rest, icon: v } : rest }, { extra: cur ? { ...rest, icon: cur } : rest }));
+  };
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} title={t("ไอคอนบนการ์ดชนิดงาน (ไม่เลือก = เดาจากชื่อ)", "Icon on the job-type card (none = guess from name)")} aria-label={t("เลือกไอคอน", "Choose icon")}
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-slate-600 hover:bg-slate-50 ${cur ? "border-sky-300 bg-sky-50" : "border-dashed border-slate-300"}`}>
+        <Icon value={cur || guess} />
+      </button>
+      {open && <IconPickerModal open onClose={() => setOpen(false)} title={t(`ไอคอนของ "${o.label}"`, `Icon for "${o.label_en || o.label}"`)} value={cur} defaultValue={guess} settings={settings}
+        onPick={(v) => { setOpen(false); const next = v && v !== guess ? v : null; if (next !== cur) void save(next); }} />}
+    </>
   );
 }
 

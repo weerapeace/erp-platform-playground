@@ -527,12 +527,13 @@ export async function DELETE(request: Request) {
   return NextResponse.json({ ok: true, count: data?.length ?? 0 });
 }
 
-/** extra ของตัวเลือก: sku_id/sku_code (วัสดุห่อ) · template_group (การ์ด) — อย่างอื่นตัดทิ้ง */
+/** extra ของตัวเลือก: sku_id/sku_code (วัสดุห่อ) · template_group (การ์ด) · icon (ไอคอนการ์ดชนิดงาน i:/a:/c:/img:) — อย่างอื่นตัดทิ้ง */
 function cleanOptionExtra(v: unknown): Row {
   const r = (v && typeof v === "object" ? v : {}) as Row;
   const out: Row = {};
   if (typeof r.sku_id === "string" && uuidRe.test(r.sku_id)) { out.sku_id = r.sku_id; out.sku_code = str(r.sku_code)?.slice(0, 60) ?? null; }
   if (typeof r.template_group === "string" && r.template_group.trim()) out.template_group = r.template_group.trim().slice(0, 60);
+  if (typeof r.icon === "string" && /^(i|a|c|img):[\w\-./:]{1,200}$/.test(r.icon.trim())) out.icon = r.icon.trim();
   return out;
 }
 

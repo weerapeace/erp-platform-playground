@@ -33,7 +33,7 @@ import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
-import { INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, noteDaysForRange, noteRowGroup, stageText, type InsStage, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
+import { INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
 import { DateRangeInput } from "@/components/date-input/range";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
@@ -85,18 +85,23 @@ function StatusPill({ c }: { c: { printed_at?: string | null; hand_written_at?: 
  */
 export type GiftInboxTab = "open" | InsStage | "no_ins" | "ins_todo" | "engrave_missing" | "print_todo" | "due_soon" | "packed_undone" | "done_today" | "all" | "hidden";
 export const GIFT_INBOX_TABS: GiftInboxTab[] = ["open", ...INS_STAGES, "no_ins", "ins_todo", "engrave_missing", "print_todo", "due_soon", "packed_undone", "done_today", "all", "hidden"];
-export type GiftInboxKind = "" | "card" | "engrave" | "chat" | "other";
+/** "" | card | engrave | chat | other + ชนิดตามคำสั่งที่ตั้งเอง c:<คำสั่ง> · c:* · cmd · cmd:<คำสั่ง> (lib/order-ops-stage · 2026-12-17) */
+export type GiftInboxKind = string;
+/** จำนวนคอลัมน์บนจอใหญ่ตามจำนวนการ์ดชนิดงาน (เขียนเต็มชื่อคลาส ให้ Tailwind เห็น) — ให้อยู่แถวเดียว */
+const KIND_LG_COLS: Record<number, string> = { 7: "lg:grid-cols-7", 8: "lg:grid-cols-8", 9: "lg:grid-cols-9", 10: "lg:grid-cols-10" };
 export type GiftCounts = Partial<Counts>;
 
 /** การ์ดตัวเลขหลัก = ค้างทั้งหมด + สถานะ 5 ขั้น (สเปก 6 ธ.ค. 1.2) — ที่เหลืออยู่ใต้ "ดูทั้งหมด" */
 const MAIN_STATS: GiftInboxTab[] = ["open", ...INS_STAGES];
 
-export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSignal }: {
+export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSignal, commandOptions = [] }: {
   tab: GiftInboxTab; onTab: (t: GiftInboxTab) => void; kind: GiftInboxKind; onKind: (k: GiftInboxKind) => void;
   /** เปิดคำสั่งใบนี้ทันที (ลิงก์เก่า ?s=orders&open=) */
   openIns?: string | null; onCounts?: (c: GiftCounts) => void;
   /** เพิ่มทีละ 1 หลังกด "ดึงออเดอร์ตอนนี้" → โหลดรายการใหม่ (ไม่ล้างตัวกรอง) + บอกงานพิเศษที่เข้ามาใหม่ */
   pullSignal?: number;
+  /** คำสั่งจาก "จัดการคำสั่ง" (ชุดเดียวกับที่หน้าส่งให้ป๊อปจัดการ — แก้แล้วการ์ดชนิดงานเปลี่ยนตามทันที) */
+  commandOptions?: KindCommandOption[];
 }) {
   const [counts, setCounts] = useState<GiftCounts>({});
   const [statsOpen, setStatsOpen] = useState(false);
@@ -114,13 +119,33 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
   // ไอคอนขยับ (เจ้าของเลือกแบบ A 2026-12-14): เปิดหน้าเล่น 1 รอบ + ชี้/แตะการ์ด = เล่นซ้ำ · เครื่องที่ตั้งลดการเคลื่อนไหว = นิ่ง
   // ตัวเลขชนิดงานนับเฉพาะขั้นที่เลือกข้างบน (เจ้าของเลือก 2026-12-17 ข้อ 1)
   const kindNum = (k: string) => (local ? local[`kind_${k}`] ?? null : null);
+  // ชนิดงานตามคำสั่งที่ตั้งเอง (เจ้าของเลือกแบบ B 2026-12-17 + ข้อ 1-5): การ์ด/ห่อ แยกรายคำสั่ง · คำสั่งอื่นรวมการ์ด "คำสั่งอื่น" + ชิป
+  //   เพิ่ม/ซ่อนคำสั่งใน "จัดการคำสั่ง" แล้วการ์ด/ชิปเปลี่ยนตามเอง · ไอคอน = ที่เลือกไว้ (extra.icon) หรือเดาจากชื่อ
+  const spec = useMemo(() => buildKindSpec(commandOptions), [commandOptions]);
+  const cmdName = (o: KindCommandOption) => (o.label === OTHER_BUCKET ? t("อื่น ๆ", "Other") : t(o.label, o.label_en || o.label));
+  const cmdIcon = (o: KindCommandOption) => <Icon value={o.extra?.icon || `a:${guessCommandIcon(o.label)}`} intro />;
+  const umbrellaCard: StatFilterCard = { key: "card", label: t("การ์ด / ห่อ", "Card / wrap"), value: kindNum("card"), tone: "danger", icon: <Icon value="a:gift" intro />, keep: true };
   const kindCards: StatFilterCard[] = [
     { key: "", label: t("ทุกชนิด", "All types"), value: kindNum("all"), tone: "neutral", icon: <Icon value="a:stack-2" intro />, keep: true },
-    { key: "card", label: t("การ์ด / ห่อ", "Card / wrap"), value: kindNum("card"), tone: "danger", icon: <Icon value="a:gift" intro />, keep: true },
+    // ยังโหลดคำสั่งไม่เสร็จ / ไม่มีคำสั่งการ์ด / ลิงก์เก่า ?kind=card = การ์ดรวมแบบเดิม
+    ...(spec.card.length === 0 || kind === "card" ? [umbrellaCard] : []),
+    ...spec.card.map((o): StatFilterCard => ({ key: `c:${o.label}`, label: cmdName(o), value: kindNum(`c:${o.label}`), tone: "danger", icon: cmdIcon(o), keep: true })),
+    // งานการ์ดที่ไม่ตรงคำสั่งการ์ดที่มี (การ์ดจากหมายเหตุที่ยังไม่สร้างคำสั่ง · ชื่อคำสั่งเก่า) — โชว์เฉพาะตอนมีงาน (ข้อ 2)
+    ...(spec.card.length && (kind === "c:*" || (kindNum("c:*") ?? 0) > 0)
+      ? [{ key: "c:*", label: t("การ์ด / ห่ออื่น ๆ", "Other card / wrap"), value: kindNum("c:*"), tone: "danger" as const, icon: <Icon value="a:gift" intro />, keep: true }] : []),
     { key: "engrave", label: t("สลักชื่อ", "Engraving"), value: kindNum("engrave"), tone: "info", icon: <Icon value="a:signature" intro />, keep: true },
     { key: "chat", label: t("แจ้งทางแชท", "Via chat"), value: kindNum("chat"), tone: "warning", icon: <Icon value="a:message-circle" intro />, keep: true },
     { key: "other", label: t("หมายเหตุอื่น", "Other notes"), value: kindNum("other"), tone: "neutral", icon: <Icon value="a:notes" intro />, keep: true },
+    { key: "cmd", label: t("คำสั่งอื่น", "Other commands"), value: kindNum("cmd"), tone: "neutral", icon: <Icon value="a:list-check" intro />, keep: true },
   ];
+  // ชิปใต้การ์ด "คำสั่งอื่น" — ซ่อนคำสั่งที่ไม่มีงานในขั้นที่เลือก (ข้อ 2) ยกเว้นตัวที่เลือกอยู่ · กองของเก่า (ไม่มีคำสั่ง "อื่นๆ") โชว์เมื่อมีงาน
+  const cmdOpen = kind === "cmd" || kind.startsWith("cmd:");
+  const cmdChips: StatFilterCard[] = cmdOpen ? [
+    { key: "cmd", label: t("ทั้งหมด", "All"), value: kindNum("cmd"), tone: "neutral", keep: true },
+    ...[...spec.other, ...(spec.otherBucket === OTHER_BUCKET ? [{ label: OTHER_BUCKET } as KindCommandOption] : [])]
+      .filter((o) => kind === `cmd:${o.label}` || (kindNum(`cmd:${o.label}`) ?? 0) > 0)
+      .map((o): StatFilterCard => ({ key: `cmd:${o.label}`, label: cmdName(o), value: kindNum(`cmd:${o.label}`), tone: "neutral", icon: <Icon value={o.extra?.icon || `i:${guessCommandIcon(o.label)}`} />, keep: true })),
+  ] : [];
   const stateLabel = (k: string): string => {
     if ((INS_STAGES as string[]).includes(k)) { const s = INS_STAGE_INFO[k as InsStage]; return `${s.no} ${t(s.label, s.label_en)}`; }
     const m: Record<string, [string, string]> = { open: ["ค้างทั้งหมด", "All open"], engrave_missing: ["สลัก แต่ไม่มีชื่อ", "Engrave, no name"], due_soon: ["ใกล้/เลยกำหนดส่ง", "Due soon / overdue"], packed_undone: ["แพ็ก/ส่งแล้ว", "Packed/shipped"], done_today: ["เสร็จวันนี้", "Done today"], all: ["ทั้งหมด", "All"], hidden: ["ไม่ใช่งานพิเศษ", "Not special"], no_ins: ["ยังไม่มีคำสั่ง", "No instruction"], ins_todo: ["มีคำสั่งค้าง", "Open instructions"], print_todo: ["รอพิมพ์", "To print"] };
@@ -183,7 +208,16 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
         <span>· {rangeLabel}{range ? ` (${dateField === "ship" ? t("กำหนดส่ง", "ship by") : t("วันสั่ง", "order date")})` : ""}</span>
         {range && <button type="button" onClick={() => setRange(null)} className="text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline">{t("ล้างวันที่", "Clear dates")}</button>}
       </div>
-      <StatFilterCards iconTiles showZero className="mb-2" value={kind} onChange={(k) => onKind(k as GiftInboxKind)} cards={kindCards} />
+      {/* ชนิดงาน: การ์ด/ห่อแยกรายคำสั่ง + "คำสั่งอื่น" (กดแล้วมีชิปเลือกทีละคำสั่ง) — แถวเดียวบนจอใหญ่ · มือถือ 3 ต่อแถว */}
+      <StatFilterCards iconTiles showZero className={`${cmdOpen ? "mb-1.5" : "mb-2"} ${KIND_LG_COLS[kindCards.length] ?? ""}`} value={cmdOpen ? "cmd" : kind} onChange={(k) => onKind(k as GiftInboxKind)} cards={kindCards} />
+      {cmdOpen && (
+        <div className="mb-2 flex items-start gap-1.5">
+          <Icon value="i:corner-down-right" className="mt-1.5 shrink-0 text-slate-300" />
+          {cmdChips.length > 1
+            ? <StatFilterCards compact className="min-w-0 flex-1" value={kind} onChange={(k) => onKind(k as GiftInboxKind)} cards={cmdChips} />
+            : <span className="py-1 text-[12px] text-slate-400">{t("ไม่มีงานจากคำสั่งที่ตั้งเองในขั้นนี้ · เพิ่มคำสั่งได้ที่ “จัดการคำสั่ง”", "No work from custom commands in this step · add commands in “Manage commands”")}</span>}
+        </div>
+      )}
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
         {/* ที่กด "ไม่ใช่งานพิเศษ" ไว้ — ลิงก์เบา ๆ ไว้เช็กกดผิด (เจ้าของสั่ง 2026-11-29 ไม่ต้องเด่น) */}
         <span className="flex-1" />
@@ -191,7 +225,7 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
           ? <button type="button" onClick={() => onTab("open")} className="inline-flex items-center gap-1 text-[12px] text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"><Icon value="i:arrow-back-up" /> {t("กลับรายการงานพิเศษ", "Back to special jobs")}</button>
           : <button type="button" onClick={() => onTab("hidden")} title={t("ออเดอร์ที่กด “ไม่ใช่งานพิเศษ” ไว้ — เช็กว่ากดผิดไหม กดกลับเป็นงานพิเศษได้", "Orders marked “not special” — check for mistakes; you can mark them special again")} className="inline-flex items-center gap-1 text-[12px] text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline"><Icon value="i:eye-off" /> {t("ที่กดไม่ใช่งานพิเศษ", "Marked not special")}{num("hidden") != null ? ` (${num("hidden")})` : ""}</button>}
       </div>
-      <NotesList pullSignal={pullSignal} tab={tab} kind={kind} days={days} range={range} dateField={dateField} searchAddon={dateAddon} onLocalCounts={setLocal} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
+      <NotesList spec={spec} pullSignal={pullSignal} tab={tab} kind={kind} days={days} range={range} dateField={dateField} searchAddon={dateAddon} onLocalCounts={setLocal} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
     </>
   );
 }
@@ -501,8 +535,10 @@ function GroupPill({ group }: { group: NoteRowGroup }) {
   return <span className={`mt-0.5 inline-block whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium ${g.cls}`} title={t("อยู่ในกลุ่มนี้", "In this group")}>{t(g.th, g.en)}</span>;
 }
 
-function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCounts, openIns, onCounts, pullSignal = 0 }: {
+function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCounts, openIns, onCounts, pullSignal = 0, spec }: {
   pullSignal?: number;
+  /** ชุดคำสั่งที่ตั้งเอง (การ์ดชนิดงานตามคำสั่ง) */
+  spec: KindSpec;
   tab: GiftInboxTab; kind: GiftInboxKind; days: number; openIns?: string | null; onCounts: (c: Partial<Counts>) => void;
   /** ช่วงวันที่ + กรองตามวันไหน (เจ้าของเลือก 2026-12-17) · null = ไม่กรองในเครื่อง */
   range: { from: string; to: string } | null; dateField: NoteDateField;
@@ -523,9 +559,9 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
   const [allSuggest, setAllSuggest] = useState<{ id: string; code: string | null; name: string | null }[]>([]);
   /** แถวในช่วงวันที่เลือก — ทั้งตารางและตัวเลขการ์ดใช้ชุดนี้ จะได้ตรงกันเสมอ (ข้อ 5) */
   const dated = useMemo(() => (allRows ? filterNoteRowsByDate(allRows, range, dateField) : null), [allRows, range, dateField]);
-  const rows = useMemo(() => (dated ? filterNoteRows(dated, tab, kind) : null), [dated, tab, kind]);
+  const rows = useMemo(() => (dated ? filterNoteRows(dated, tab, kind, Date.now(), spec) : null), [dated, tab, kind, spec]);
   const onLocalRef = useRef(onLocalCounts); onLocalRef.current = onLocalCounts;
-  useEffect(() => { onLocalRef.current(dated ? countNoteRowsLocal(dated, tab) : null); }, [dated, tab]);
+  useEffect(() => { onLocalRef.current(dated ? countNoteRowsLocal(dated, tab, Date.now(), spec) : null); }, [dated, tab, spec]);
   // ค้นทุกกลุ่ม (เจ้าของเลือกแบบ B 2026-12-17 — เคยงง ค้นเลขออเดอร์ที่ร้านแพ็กแล้วใน "ค้างทั้งหมด" ไม่เจอ)
   //   พิมพ์ค้น = ค้นจากทุกแถวในช่วงวัน ไม่สนการ์ด/แท็บที่เลือก + ป้ายบอกกลุ่มในแถว · กด "ดูเฉพาะกลุ่มที่เลือก" = ค้นในกลุ่มเดิม
   const [search, setSearch] = useState("");
