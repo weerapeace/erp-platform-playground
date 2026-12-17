@@ -314,6 +314,8 @@ export interface DataTableProps<T extends Record<string, unknown>> {
   error?: string;
   emptyMessage?: string;
   searchPlaceholder?: string;
+  /** ของที่วางติดขวาช่องค้นหาในแถบเครื่องมือ (เช่น ช่องช่วงวันที่) — ไม่ส่ง = เหมือนเดิม (เพิ่ม 2026-12-17 หน้าคำสั่งพิเศษ) */
+  searchAddon?: React.ReactNode;
   searchableKeys?: (keyof T)[];
   /**
    * คำค้นจากช่องค้นของหน้า (ไม่ใส่ = ตารางใช้ช่องค้นของตัวเองเหมือนเดิม)
@@ -537,6 +539,7 @@ export function DataTable<T extends Record<string, unknown>>({
   error,
   emptyMessage = "ไม่พบข้อมูล",
   searchPlaceholder = "ค้นหา...",
+  searchAddon,
   searchableKeys = [],
   search: searchProp,
   onSearchChange,
@@ -1866,6 +1869,7 @@ export function DataTable<T extends Record<string, unknown>>({
             <button onClick={() => setGlobalSearch("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"><IconX /></button>
           )}
         </div>}
+        {searchAddon}
         <div className="flex-1" />
 
         {/* Filter — F30: โผล่แม้ยังไม่มี field กรอง ถ้ามีปุ่มเลือก field (onSetFilterable) */}

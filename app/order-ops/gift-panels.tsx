@@ -8,7 +8,7 @@
 // API /api/order-gift-cards · กติกา lib/gift-card-design · ตัวออกแบบ components/card-designer · คู่มือ docs/order-gift-cards.md
 // ============================================================
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toneClass } from "@/lib/tone";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -28,12 +28,13 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { formatDateTime } from "@/lib/date";
+import { formatDate, formatDateTime } from "@/lib/date";
 import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
-import { INS_STAGE_INFO, INS_STAGES, filterNoteRows, stageText, type InsStage } from "@/lib/order-ops-stage";
+import { INS_STAGE_INFO, INS_STAGES, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, noteDaysForRange, stageText, type InsStage, type NoteDateField } from "@/lib/order-ops-stage";
+import { DateRangeInput } from "@/components/date-input/range";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
 import { EngraveLookHover } from "@/components/engrave-look";
@@ -97,34 +98,61 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
 }) {
   const [counts, setCounts] = useState<GiftCounts>({});
   const [statsOpen, setStatsOpen] = useState(false);
-  const [days, setDays] = useState(90);
+  // ช่วงวันที่ข้างช่องค้นหา (เจ้าของเลือก 2026-12-17 ข้อ 2-4) — แทนตัวเลือก "90 วันล่าสุด" เดิม
+  //   ไม่เลือกช่วง = 90 วันล่าสุดเหมือนเดิม (รวมงานค้างเก่า) · เลือกช่วง = โหลดย้อนให้ครอบ แล้วคัดในเครื่อง
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  const [dateField, setDateField] = useState<NoteDateField>("ordered");
+  const days = noteDaysForRange(range, dateField);
+  /** ตัวเลขที่คิดจากแถวที่เห็นอยู่ (หลังกรองวันที่) — ข้อ 1, 5 */
+  const [local, setLocal] = useState<Record<string, number> | null>(null);
   const t = useT();
   const onCountsRef = useRef(onCounts); onCountsRef.current = onCounts;
+  const num = (k: string): number | null => local?.[k] ?? (counts as Record<string, number | undefined>)[k] ?? null;
   // ชนิดงาน = การ์ดไอคอนใหญ่ (เจ้าของเลือก 2026-12-08 แทนปุ่มเม็ดยาเล็ก) · ของกลาง StatFilterCards iconTiles
   // ไอคอนขยับ (เจ้าของเลือกแบบ A 2026-12-14): เปิดหน้าเล่น 1 รอบ + ชี้/แตะการ์ด = เล่นซ้ำ · เครื่องที่ตั้งลดการเคลื่อนไหว = นิ่ง
+  // ตัวเลขชนิดงานนับเฉพาะขั้นที่เลือกข้างบน (เจ้าของเลือก 2026-12-17 ข้อ 1)
+  const kindNum = (k: string) => (local ? local[`kind_${k}`] ?? null : null);
   const kindCards: StatFilterCard[] = [
-    { key: "", label: t("ทุกชนิด", "All types"), value: counts.all ?? null, tone: "neutral", icon: <Icon value="a:stack-2" intro />, keep: true },
-    { key: "card", label: t("การ์ด / ห่อ", "Card / wrap"), value: counts.card ?? null, tone: "danger", icon: <Icon value="a:gift" intro />, keep: true },
-    { key: "engrave", label: t("สลักชื่อ", "Engraving"), value: counts.engrave ?? null, tone: "info", icon: <Icon value="a:signature" intro />, keep: true },
-    { key: "chat", label: t("แจ้งทางแชท", "Via chat"), value: counts.chat ?? null, tone: "warning", icon: <Icon value="a:message-circle" intro />, keep: true },
-    { key: "other", label: t("หมายเหตุอื่น", "Other notes"), value: counts.other ?? null, tone: "neutral", icon: <Icon value="a:notes" intro />, keep: true },
+    { key: "", label: t("ทุกชนิด", "All types"), value: kindNum("all"), tone: "neutral", icon: <Icon value="a:stack-2" intro />, keep: true },
+    { key: "card", label: t("การ์ด / ห่อ", "Card / wrap"), value: kindNum("card"), tone: "danger", icon: <Icon value="a:gift" intro />, keep: true },
+    { key: "engrave", label: t("สลักชื่อ", "Engraving"), value: kindNum("engrave"), tone: "info", icon: <Icon value="a:signature" intro />, keep: true },
+    { key: "chat", label: t("แจ้งทางแชท", "Via chat"), value: kindNum("chat"), tone: "warning", icon: <Icon value="a:message-circle" intro />, keep: true },
+    { key: "other", label: t("หมายเหตุอื่น", "Other notes"), value: kindNum("other"), tone: "neutral", icon: <Icon value="a:notes" intro />, keep: true },
   ];
+  const stateLabel = (k: string): string => {
+    if ((INS_STAGES as string[]).includes(k)) { const s = INS_STAGE_INFO[k as InsStage]; return `${s.no} ${t(s.label, s.label_en)}`; }
+    const m: Record<string, [string, string]> = { open: ["ค้างทั้งหมด", "All open"], engrave_missing: ["สลัก แต่ไม่มีชื่อ", "Engrave, no name"], due_soon: ["ใกล้/เลยกำหนดส่ง", "Due soon / overdue"], packed_undone: ["แพ็ก/ส่งแล้ว", "Packed/shipped"], done_today: ["เสร็จวันนี้", "Done today"], all: ["ทั้งหมด", "All"], hidden: ["ไม่ใช่งานพิเศษ", "Not special"], no_ins: ["ยังไม่มีคำสั่ง", "No instruction"], ins_todo: ["มีคำสั่งค้าง", "Open instructions"], print_todo: ["รอพิมพ์", "To print"] };
+    return m[k] ? t(m[k][0], m[k][1]) : k;
+  };
+  const rangeLabel = range ? (range.from === range.to ? formatDate(range.from) : `${formatDate(range.from)} – ${formatDate(range.to)}`) : t("90 วันล่าสุด", "Last 90 days");
+  // ช่องวันที่ — วางข้างช่องค้นหาของตารางกลาง (searchAddon) · ของกลาง DateRangeInput (ปุ่มลัด วันนี้/7 วัน/30 วัน/เดือนนี้/เดือนก่อน)
+  const dateAddon = (
+    <div className="flex items-center gap-1">
+      <select value={dateField} onChange={(e) => setDateField(e.target.value as NoteDateField)} aria-label={t("กรองตามวัน", "Filter by date")}
+        className="h-8 rounded-md border border-slate-200 bg-white px-1.5 text-[12px] text-slate-600">
+        <option value="ordered">{t("วันสั่ง", "Order date")}</option>
+        <option value="ship">{t("กำหนดส่ง", "Ship by")}</option>
+      </select>
+      <DateRangeInput value={{ from: range?.from ?? "", to: range?.to ?? "" }} placeholder={t("90 วันล่าสุด", "Last 90 days")} className="w-[13.5rem] max-w-[60vw]"
+        onChange={(r) => setRange(r.from || r.to ? { from: r.from || r.to, to: r.to || r.from } : null)} />
+    </div>
+  );
   return (
     <>
       {/* ตัวเลขแบบ B (เจ้าของเลือก 2026-11-27): 3 การ์ดงานที่ต้องทำ + "ดูทั้งหมด" ขยายตัวที่เหลือเป็นแถวเตี้ย · ตัวที่เป็น 0 ไม่โชว์ (ยกเว้นตัวที่เลือกอยู่) */}
       {(() => {
         const all: StatFilterCard[] = [
-          { key: "open", label: t("ค้างทั้งหมด", "All open"), value: counts.open ?? null, tone: "neutral", icon: <Icon value="i:inbox" />, hint: t("ขั้น 1-4 · เลยกำหนดขึ้นก่อน", "Steps 1-4 · overdue first"), keep: true },
-          ...INS_STAGES.map((st): StatFilterCard => ({ key: st, label: `${INS_STAGE_INFO[st].no} ${t(INS_STAGE_INFO[st].label, INS_STAGE_INFO[st].label_en)}`, value: (counts as Record<string, number | undefined>)[`stage_${st}`] ?? null, tone: INS_STAGE_INFO[st].tone, icon: <Icon value={INS_STAGE_INFO[st].icon} />, keep: true })),
-          { key: "engrave_missing", label: t("สลัก แต่ไม่มีชื่อ", "Engrave, no name"), value: counts.engrave_missing ?? null, tone: "danger", icon: <Icon value="i:alert-triangle" />, hint: t("ต้องทักลูกค้า", "Message the customer"), keep: true },
-          { key: "due_soon", label: t("ใกล้/เลยกำหนดส่ง", "Due soon / overdue"), value: counts.due_soon ?? null, tone: "danger", icon: <Icon value="i:clock" />, hint: t("งานยังไม่เสร็จ ส่งภายในพรุ่งนี้", "Not done, ships by tomorrow"), keep: true },
+          { key: "open", label: t("ค้างทั้งหมด", "All open"), value: num("open"), tone: "neutral", icon: <Icon value="i:inbox" />, hint: t("ขั้น 1-4 · เลยกำหนดขึ้นก่อน", "Steps 1-4 · overdue first"), keep: true },
+          ...INS_STAGES.map((st): StatFilterCard => ({ key: st, label: `${INS_STAGE_INFO[st].no} ${t(INS_STAGE_INFO[st].label, INS_STAGE_INFO[st].label_en)}`, value: num(`stage_${st}`), tone: INS_STAGE_INFO[st].tone, icon: <Icon value={INS_STAGE_INFO[st].icon} />, keep: true })),
+          { key: "engrave_missing", label: t("สลัก แต่ไม่มีชื่อ", "Engrave, no name"), value: num("engrave_missing"), tone: "danger", icon: <Icon value="i:alert-triangle" />, hint: t("ต้องทักลูกค้า", "Message the customer"), keep: true },
+          { key: "due_soon", label: t("ใกล้/เลยกำหนดส่ง", "Due soon / overdue"), value: num("due_soon"), tone: "danger", icon: <Icon value="i:clock" />, hint: t("งานยังไม่เสร็จ ส่งภายในพรุ่งนี้", "Not done, ships by tomorrow"), keep: true },
           // สวิตช์ตัดที่แพ็กเปิด (ค่าเริ่ม · 2026-12-16) = กลุ่มไล่ดูย้อนหลัง ไม่ใช่คำเตือน
           counts.cut_packed === 0
-            ? { key: "packed_undone", label: t("แพ็ก/ส่งแล้ว งานยังไม่เสร็จ", "Packed/shipped, work not done"), value: counts.packed_undone ?? null, tone: "danger", icon: <Icon value="i:package" />, hint: t("กันลืมสลัก/การ์ด", "So engraving/cards aren't missed"), keep: true }
-            : { key: "packed_undone", label: t("แพ็ก/ส่งแล้ว ยังไม่ปิดงาน", "Packed/shipped, not closed"), value: counts.packed_undone ?? null, tone: "neutral", icon: <Icon value="i:package" />, hint: t("ไม่นับในงานค้าง · ไล่ดูย้อนหลัง", "Not counted as open · for review"), keep: true },
-          { key: "done_today", label: t("เสร็จวันนี้", "Done today"), value: counts.done_today ?? null, tone: "success", icon: <Icon value="i:check" />, keep: true },
-          { key: "all", label: t("ทั้งหมด", "All"), value: counts.all ?? null, tone: "neutral", keep: true },
-          { key: "hidden", label: t("ไม่ใช่งานพิเศษ", "Not special"), value: counts.hidden ?? null, tone: "neutral", icon: <Icon value="i:eye-off" />, hint: t("ซ่อนไว้ · กดดูคืนได้", "Hidden · tap to view"), keep: true },
+            ? { key: "packed_undone", label: t("แพ็ก/ส่งแล้ว งานยังไม่เสร็จ", "Packed/shipped, work not done"), value: num("packed_undone"), tone: "danger", icon: <Icon value="i:package" />, hint: t("กันลืมสลัก/การ์ด", "So engraving/cards aren't missed"), keep: true }
+            : { key: "packed_undone", label: t("แพ็ก/ส่งแล้ว ยังไม่ปิดงาน", "Packed/shipped, not closed"), value: num("packed_undone"), tone: "neutral", icon: <Icon value="i:package" />, hint: t("ไม่นับในงานค้าง · ไล่ดูย้อนหลัง", "Not counted as open · for review"), keep: true },
+          { key: "done_today", label: t("เสร็จวันนี้", "Done today"), value: num("done_today"), tone: "success", icon: <Icon value="i:check" />, keep: true },
+          { key: "all", label: t("ทั้งหมด", "All"), value: num("all"), tone: "neutral", keep: true },
+          { key: "hidden", label: t("ไม่ใช่งานพิเศษ", "Not special"), value: num("hidden"), tone: "neutral", icon: <Icon value="i:eye-off" />, hint: t("ซ่อนไว้ · กดดูคืนได้", "Hidden · tap to view"), keep: true },
         ];
         const main = all.filter((c) => MAIN_STATS.includes(c.key as GiftInboxTab));
         const rest = all.filter((c) => !MAIN_STATS.includes(c.key as GiftInboxTab)).map((c) => ({ ...c, keep: c.key === tab }));
@@ -134,8 +162,8 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
           // การ์ดสรุปค้างติดบนตอนเลื่อนตาราง (สเปก 1.3) · ใกล้/เลยกำหนด = ป้ายแดงแยก ไม่ใช่ขั้น (1.2)
           <div className="sticky top-0 z-20 -mx-1 mb-2 bg-white/95 px-1 pb-1.5 pt-1 backdrop-blur">
             <StatFilterCards value={tab} onChange={(k) => onTab(k as GiftInboxTab)} showZero cards={main} />
-            {(counts.due_soon ?? 0) > 0 && tab !== "due_soon" && (
-              <button type="button" onClick={() => onTab("due_soon")} className="mt-1.5 mr-1 inline-flex h-7 items-center gap-1 rounded-full bg-rose-600 px-2.5 text-[12px] font-medium text-white hover:bg-rose-700"><Icon value="i:clock" /> {t("ใกล้/เลยกำหนดส่ง", "Due soon / overdue")} {counts.due_soon}</button>
+            {(num("due_soon") ?? 0) > 0 && tab !== "due_soon" && (
+              <button type="button" onClick={() => onTab("due_soon")} className="mt-1.5 mr-1 inline-flex h-7 items-center gap-1 rounded-full bg-rose-600 px-2.5 text-[12px] font-medium text-white hover:bg-rose-700"><Icon value="i:clock" /> {t("ใกล้/เลยกำหนดส่ง", "Due soon / overdue")} {num("due_soon")}</button>
             )}
             {open && restShown.length > 0 && <StatFilterCards className="mt-2" compact value={tab} onChange={(k) => onTab(k as GiftInboxTab)} cards={restShown} />}
             {restShown.length > 0 && !rest.some((c) => c.key === tab) && (
@@ -146,18 +174,22 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
           </div>
         );
       })()}
+      {/* ป้ายบอกว่าตัวเลขชนิดงานนับจากอะไร (ข้อ 1) */}
+      <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-slate-500">
+        <Icon value="i:filter" /> {t("นับจาก:", "Counting:")}
+        <span className="rounded-full bg-sky-50 px-2 py-0.5 font-medium text-sky-700">{stateLabel(tab)}</span>
+        <span>· {rangeLabel}{range ? ` (${dateField === "ship" ? t("กำหนดส่ง", "ship by") : t("วันสั่ง", "order date")})` : ""}</span>
+        {range && <button type="button" onClick={() => setRange(null)} className="text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline">{t("ล้างวันที่", "Clear dates")}</button>}
+      </div>
       <StatFilterCards iconTiles showZero className="mb-2" value={kind} onChange={(k) => onKind(k as GiftInboxKind)} cards={kindCards} />
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
-        <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-[12px]" aria-label={t("ช่วงเวลา", "Period")}>
-          {[30, 90, 180, 365].map((d) => <option key={d} value={d}>{t(`${d} วันล่าสุด`, `Last ${d} days`)}</option>)}
-        </select>
         {/* ที่กด "ไม่ใช่งานพิเศษ" ไว้ — ลิงก์เบา ๆ ไว้เช็กกดผิด (เจ้าของสั่ง 2026-11-29 ไม่ต้องเด่น) */}
         <span className="flex-1" />
         {tab === "hidden"
           ? <button type="button" onClick={() => onTab("open")} className="inline-flex items-center gap-1 text-[12px] text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"><Icon value="i:arrow-back-up" /> {t("กลับรายการงานพิเศษ", "Back to special jobs")}</button>
-          : <button type="button" onClick={() => onTab("hidden")} title={t("ออเดอร์ที่กด “ไม่ใช่งานพิเศษ” ไว้ — เช็กว่ากดผิดไหม กดกลับเป็นงานพิเศษได้", "Orders marked “not special” — check for mistakes; you can mark them special again")} className="inline-flex items-center gap-1 text-[12px] text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline"><Icon value="i:eye-off" /> {t("ที่กดไม่ใช่งานพิเศษ", "Marked not special")}{counts.hidden != null ? ` (${counts.hidden})` : ""}</button>}
+          : <button type="button" onClick={() => onTab("hidden")} title={t("ออเดอร์ที่กด “ไม่ใช่งานพิเศษ” ไว้ — เช็กว่ากดผิดไหม กดกลับเป็นงานพิเศษได้", "Orders marked “not special” — check for mistakes; you can mark them special again")} className="inline-flex items-center gap-1 text-[12px] text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline"><Icon value="i:eye-off" /> {t("ที่กดไม่ใช่งานพิเศษ", "Marked not special")}{num("hidden") != null ? ` (${num("hidden")})` : ""}</button>}
       </div>
-      <NotesList tab={tab} kind={kind} days={days} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
+      <NotesList tab={tab} kind={kind} days={days} range={range} dateField={dateField} searchAddon={dateAddon} onLocalCounts={setLocal} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
     </>
   );
 }
@@ -377,7 +409,15 @@ function OrderCell({ r }: { r: NoteRow }) {
   );
 }
 
-function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; kind: GiftInboxKind; days: number; openIns?: string | null; onCounts: (c: Partial<Counts>) => void }) {
+function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCounts, openIns, onCounts }: {
+  tab: GiftInboxTab; kind: GiftInboxKind; days: number; openIns?: string | null; onCounts: (c: Partial<Counts>) => void;
+  /** ช่วงวันที่ + กรองตามวันไหน (เจ้าของเลือก 2026-12-17) · null = ไม่กรองในเครื่อง */
+  range: { from: string; to: string } | null; dateField: NoteDateField;
+  /** ช่องวันที่ที่วางข้างช่องค้นหาของตาราง */
+  searchAddon?: ReactNode;
+  /** ตัวเลขการ์ดทั้งหมด คิดจากแถวหลังกรองวันที่ (ชนิดงาน = นับในขั้นที่เลือก) */
+  onLocalCounts: (c: Record<string, number> | null) => void;
+}) {
   const toast = useToast();
   const router = useRouter();
   const canEdit = usePermission("order_ops.edit");
@@ -388,7 +428,11 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
   //   โหลดใหม่เฉพาะเปลี่ยนช่วงวัน หรือหลังบันทึก · ระหว่างโหลดใหม่ตารางเดิมยังโชว์อยู่ (ไม่ล้างจอ)
   const [allRows, setAllRows] = useState<NoteRow[] | null>(null);
   const [allSuggest, setAllSuggest] = useState<{ id: string; code: string | null; name: string | null }[]>([]);
-  const rows = useMemo(() => (allRows ? filterNoteRows(allRows, tab, kind) : null), [allRows, tab, kind]);
+  /** แถวในช่วงวันที่เลือก — ทั้งตารางและตัวเลขการ์ดใช้ชุดนี้ จะได้ตรงกันเสมอ (ข้อ 5) */
+  const dated = useMemo(() => (allRows ? filterNoteRowsByDate(allRows, range, dateField) : null), [allRows, range, dateField]);
+  const rows = useMemo(() => (dated ? filterNoteRows(dated, tab, kind) : null), [dated, tab, kind]);
+  const onLocalRef = useRef(onLocalCounts); onLocalRef.current = onLocalCounts;
+  useEffect(() => { onLocalRef.current(dated ? countNoteRowsLocal(dated, tab) : null); }, [dated, tab]);
   const suggest = kind === "engrave" || tab === "engrave_missing" ? allSuggest : [];
   const [err, setErr] = useState<string | null>(null);
   /** เปลี่ยนค่า = ล้างแถวที่ติ๊กในตารางกลาง (selectionResetKey) */
@@ -418,7 +462,7 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
   }, [days]);
   // เปลี่ยนช่วงวัน = ข้อมูลคนละชุด → ล้างแล้วโหลดใหม่ · เปลี่ยนการ์ด/แท็บ = คัดในเครื่อง ไม่ต้องโหลด
   useEffect(() => { setAllRows(null); void load(); }, [load]);
-  useEffect(() => { setResetKey((k) => k + 1); }, [tab, kind, days]);
+  useEffect(() => { setResetKey((k) => k + 1); }, [tab, kind, days, range, dateField]);
 
   /** เปิดคำสั่งที่มีอยู่ (โหลดใบเต็ม) */
   const openExisting = useCallback(async (id: string) => {
@@ -639,6 +683,7 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
         columns={columns}
         searchableKeys={GRID_SEARCH_KEYS}
         searchPlaceholder={t("ค้นเลขออเดอร์ / ชื่อลูกค้า / ชื่อสลัก / รหัสสินค้า", "Search order no. / customer / engraved name / product code")}
+        searchAddon={searchAddon}
         bulkActions={bulkActions}
         bulkBarPosition="bottom"
         bulkUnit={t("ออเดอร์", "orders")}

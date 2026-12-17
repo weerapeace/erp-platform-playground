@@ -138,3 +138,53 @@ export function filterNoteRows<T extends NoteFilterRow>(rows: T[], state: string
   else if (kind === "other") out = out.filter((r) => r.note && !r.kind.card && !r.kind.engrave);
   return out;
 }
+
+// ───────────── กรองช่วงวันที่ + นับตัวเลขในเครื่อง (เจ้าของเลือก 2026-12-17 ข้อ 1,3,5) ─────────────
+/** กรองตาม "วันสั่ง" หรือ "กำหนดส่ง" */
+export type NoteDateField = "ordered" | "ship";
+/** ISO → "YYYY-MM-DD" ตามเวลาไทย */
+export function ymdTH(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  return Number.isFinite(t) ? new Date(t + 7 * 3600e3).toISOString().slice(0, 10) : null;
+}
+/** คัดแถวตามช่วงวันที่ (รวมวันต้น-วันท้าย · เวลาไทย) · ไม่มีช่วง = ทุกแถว · ช่องวันว่าง (เช่น ไม่มีกำหนดส่ง) = ไม่ผ่าน */
+export function filterNoteRowsByDate<T extends { ordered_at?: string | null; ship_by_at?: string | null }>(rows: T[], range: { from?: string | null; to?: string | null } | null, field: NoteDateField): T[] {
+  if (!range || (!range.from && !range.to)) return rows;
+  return rows.filter((r) => {
+    const d = ymdTH(field === "ship" ? r.ship_by_at : r.ordered_at);
+    if (!d) return false;
+    return (!range.from || d >= range.from) && (!range.to || d <= range.to);
+  });
+}
+/** ต้องโหลดย้อนกี่วันให้ครอบช่วงที่เลือก (API รับ 7-365) · กำหนดส่ง = เผื่อวันสั่งก่อนหน้า 45 วัน */
+export function noteDaysForRange(range: { from?: string | null } | null, field: NoteDateField, now = Date.now()): number {
+  if (!range?.from) return 90;
+  const from = new Date(`${range.from}T00:00:00+07:00`).getTime();
+  const back = Math.ceil((startOfTodayTH(now) - from) / 86_400_000) + 1 + (field === "ship" ? 45 : 0);
+  return Math.min(365, Math.max(7, back));
+}
+/** ตัวเลขบนการ์ดทั้งหมด คิดจากแถวที่เห็นอยู่ (หลังกรองวันที่) — การ์ดชนิดงานนับเฉพาะขั้นที่เลือกอยู่ (state) */
+export function countNoteRowsLocal<T extends NoteFilterRow>(rows: T[], state: string, now = Date.now()) {
+  const c = noteRowChecks(now);
+  const live = rows.filter((r) => !r.not_special);
+  const inState = filterNoteRows(rows, state, "", now);
+  return {
+    ...Object.fromEntries(Object.entries(countStages(live as { stage: InsStage | null }[])).map(([k, v]) => [`stage_${k}`, v])),
+    open: live.filter((r) => r.stage && r.stage !== "done").length,
+    no_ins: live.filter((r) => r.work === "none" && c.open(r)).length,
+    ins_todo: live.filter((r) => r.work === "todo").length,
+    print_todo: live.filter((r) => r.print.state === "todo" && c.open(r)).length,
+    engrave_missing: live.filter((r) => r.engrave.needs_name).length,
+    due_soon: live.filter(c.dueSoon).length,
+    packed_undone: live.filter(c.packedUndone).length,
+    done_today: live.filter(c.doneToday).length,
+    all: live.length,
+    hidden: rows.length - live.length,
+    kind_all: inState.length,
+    kind_card: inState.filter((r) => r.kind.card).length,
+    kind_engrave: inState.filter((r) => r.kind.engrave).length,
+    kind_chat: inState.filter((r) => r.kind.chat).length,
+    kind_other: inState.filter((r) => r.note && !r.kind.card && !r.kind.engrave).length,
+  } as Record<string, number>;
+}
