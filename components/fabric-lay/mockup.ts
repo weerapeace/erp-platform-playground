@@ -12,6 +12,23 @@ type Pt = [number, number];
 const mul = (A: M6, B: M6): M6 => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
 
 /** ผ้าของชิ้นที่วาง (เฉพาะส่วนที่เห็นบนกระเป๋า = กรอบเส้นเย็บ) · ด้านยาวสุดไม่เกิน maxPx */
+/**
+ * ผ้าลายของชิ้นในโมเดล 3D ที่ไม่มีชิ้นแบบตัด (เจ้าของเลือก 2026-12-17): ตัดผ้าขนาดจริง wCm×hCm จากกลางผืน (W×H ซม.) · ผืนเล็กกว่า = ปูต่อเนื่อง
+ *   ไม่นับเป็นชิ้นที่วาง (ไม่คิดผ้า) — ใช้แค่ให้ภาพ 3D ดูเหมือนจริง
+ */
+export function fabricSwatch(fab: HTMLImageElement, W: number, H: number, wCm: number, hCm: number, maxPx = 900): HTMLCanvasElement {
+  const k = Math.min(maxPx / Math.max(wCm, hCm, 1), 40);
+  const cv = document.createElement("canvas");
+  cv.width = Math.max(2, Math.round(wCm * k)); cv.height = Math.max(2, Math.round(hCm * k));
+  const ctx = cv.getContext("2d")!;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  const pw = fab.naturalWidth / Math.max(W, 1), ph = fab.naturalHeight / Math.max(H, 1);   // พิกเซลต่อ ซม.
+  const tw = W * k, th = H * k, ox = ((wCm - W) / 2) * k, oy = ((hCm - H) / 2) * k;
+  const sx = Math.floor(ox / tw) , sy = Math.floor(oy / th);
+  for (let y = oy - (sy + 1) * th; y < cv.height; y += th) for (let x = ox - (sx + 1) * tw; x < cv.width; x += tw) ctx.drawImage(fab, 0, 0, W * pw, H * ph, x, y, tw, th);
+  return cv;
+}
+
 export function pieceTexture(fab: HTMLImageElement, W: number, H: number, p: Placed, maxPx = 900): HTMLCanvasElement {
   const F: M6 = p.item.flip ? [-1, 0, 0, 1, p.local.w, 0] : [1, 0, 0, 1, 0, 0];
   const M = mul(p.m, F);

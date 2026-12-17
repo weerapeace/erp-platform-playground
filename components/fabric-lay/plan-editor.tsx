@@ -41,7 +41,7 @@ import { Bag3dModal, type Bag3dBuild } from "./bag3d-modal";
 import { ModelPanel, PlainPanel } from "./customer-panels";
 import { FillCapsules } from "./fill-editor";
 import { bagParts, type PieceLook } from "./bag3d-build";
-import { joinedTexture, pieceTexture, renderMockup, type MockFill } from "./mockup";
+import { fabricSwatch, joinedTexture, pieceTexture, renderMockup, type MockFill } from "./mockup";
 import { loadMockExtra } from "./mockup-layers";
 import { avgImageColor, useColorNames } from "./fill-editor";
 import { loadImageEl } from "@/components/image-crop-picker";
@@ -400,7 +400,17 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       if (!tx) { missing.add(p.name); return {}; }
       return { tex: tx };
     };
-    const r = await bagParts(pat?.defaults?.model3d ?? null, pieces, look, hardwareOf(b, pat?.defaults)?.color ?? null, hot, { lining: showLining });
+    // ชิ้นในโมเดลที่เป็นผ้าแต่ไม่มีชิ้นแบบตัด: สีพื้น/กลุ่ม (ตามสีกลุ่มของใบนี้) · ผ้าลาย = ปูลายต่อเนื่องตามขนาดชิ้น (ไม่ได้มาจากชิ้นที่วาง)
+    const meshLook = (f: LayFill, info: { key: string; area: number; aspect: number }): PieceLook => {
+      const r = fillOf(b, { id: `mesh:${info.key}`, fill: f }, gOf(b));
+      if (r.kind === "plain") return { color: r.color };
+      if (!fab || !(info.area > 0)) return {};
+      const a = Math.max(info.aspect, 1e-3), wCm = Math.sqrt(info.area * a), hCm = Math.sqrt(info.area / a);
+      const k = `s:${info.key}`;
+      let tx = tex.get(k); if (!tx) { tx = fabricSwatch(fab, W, H, wCm, hCm, 1024); tex.set(k, tx); }
+      return { tex: tx };
+    };
+    const r = await bagParts(pat?.defaults?.model3d ?? null, pieces, look, hardwareOf(b, pat?.defaults)?.color ?? null, hot, { lining: showLining, meshLook });
     return { ...r, missing: [...missing] };
   };
   const save3d = async (b: LayBag, blob: Blob, auto: boolean) => {

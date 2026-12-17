@@ -6,9 +6,9 @@
  */
 import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { isLining, pieceLocal, type LayPiece } from "@/lib/fabric-lay";
+import { isLining, pieceLocal, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
 import {
-  MAX_3D_MESHES, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshPiece, meshSides, meshTwins, outwardShare, normUv, shrinkToTarget, triArea, unpackModel,
+  MAX_3D_MESHES, MESH_FABRIC, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, shrinkToTarget, triArea, unpackModel,
   type Lay3d, type PackedModel, type ShapeMesh,
 } from "@/lib/fabric-lay-3d";
 import type { Bag3dPart } from "./bag-3d";
@@ -28,13 +28,21 @@ export function loadShapes(key: string): Promise<ShapeMesh[]> {
 
 export type PieceLook = { tex?: HTMLCanvasElement | null; color?: string | null };
 const GREY = "#e2e8f0";
+/** ผ้าไม่มีชิ้นแบบตัด เมื่อหน้าไม่ได้ส่งตัวทาเอง: สีพื้น = สีนั้น · กลุ่ม = สีกลุ่ม · ผ้าลาย = เทา */
+export function defaultMeshLook(f: LayFill, groups?: LayGroup[] | null): PieceLook {
+  if (f.kind === "plain") return { color: f.color };
+  if (f.kind === "group") return { color: groups?.find((g) => g.key === f.group)?.color ?? GREY };
+  return { color: GREY };
+}
 
 /** ชิ้น 3D ของกระเป๋าใบนี้ · look(ชิ้น, ชิ้นที่กี่) · hardware = สีของชิ้นที่ "ไม่ใช่ผ้า" */
 /** opts.lining = โชว์ชั้นซับ (ค่าเริ่ม โชว์) · ปิด = โมเดล CLO ซ่อนชิ้นซับ · กล่องอัตโนมัติไม่ทำผิวใน */
 /** ชื่อชั้นที่ไม่ใช่ชิ้นผ้า: ด้ายเย็บของ CLO (Topstitch / BakedInstancedTrim) · ก้อนรองทรง (Avatar) */
 export const NOT_CLOTH = /topstitch|bakedinstancedtrim|avatar/i;
 
-export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null, opts: { lining?: boolean } = {}): Promise<{ parts: Bag3dPart[]; real: boolean }> {
+/** opts.meshLook = หน้าตาของชิ้นที่เป็น "ผ้าไม่มีชิ้นแบบตัด" (piece = "fabric") · aspect = กว้าง/สูงของชิ้น · area ซม.² · ไม่ส่ง = สีพื้น/กลุ่ม (opts.groups) · ผ้าลาย = เทา */
+export type MeshLook = (f: LayFill, info: { key: string; area: number; aspect: number }) => PieceLook | Promise<PieceLook>;
+export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null, opts: { lining?: boolean; meshLook?: MeshLook; groups?: LayGroup[] | null } = {}): Promise<{ parts: Bag3dPart[]; real: boolean }> {
   const showLining = opts.lining !== false;
   if (model?.file) {
     const shapes = await loadShapes(model.file);
@@ -62,6 +70,15 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       const tw = !m?.piece ? twins[i] : null;
       const src = tw != null ? model.meshes[tw] : m;
       const ci = tw != null ? tw : i;
+      // ผ้าที่ไม่มีชิ้นแบบตัด (ตัวเอง หรือชั้นหลักที่ตาม)
+      if (src?.piece === MESH_FABRIC) {
+        const ss = shapes[ci] ?? s, f = meshFill(src);
+        const info = { key: `m${ci}`, area: src.area || 0, aspect: ss.uvBox[1] > 0 ? ss.uvBox[0] / ss.uvBox[1] : 1 };
+        const l = opts.meshLook ? await opts.meshLook(f, info) : defaultMeshLook(f, opts.groups);
+        const own = tw != null ? { rot: src.rot ?? 0, flip: !!src.flip, under: true, hot: base.hot || hot === `m${tw}` } : {};
+        parts.push({ ...base, ...own, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY) });
+        continue;
+      }
       const p = src ? meshPiece(src, pieces) : null;
       if (!p) { parts.push({ ...base, color: GREY }); continue; }
       if (!showLining && isLining(p)) continue;

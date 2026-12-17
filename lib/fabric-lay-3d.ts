@@ -8,12 +8,14 @@
  *   - หน่วยในไฟล์ (ม./ซม./มม./นิ้ว) เดาจากพื้นที่รวมเทียบแบบตัด → บอก % ที่ต่างให้คนเห็น
  *   - ไม่มีโมเดล = ทรงกล่องอัตโนมัติจากขนาดชิ้น (boxLayout)
  */
-import { isLining, letterOf, polyArea, pieceLocal, type LayPiece } from "@/lib/fabric-lay";
+import { cleanFill, isLining, letterOf, polyArea, pieceLocal, type LayFill, type LayPiece } from "@/lib/fabric-lay";
 
-/** ชิ้น 1 ชิ้นในโมเดล · piece = รหัสชิ้นแบบตัด ("none" = ไม่ใช่ผ้า → สีอะไหล่) · ไม่มี = ยังไม่จับคู่ (สีเทา) */
+/** ชิ้น 1 ชิ้นในโมเดล · piece = รหัสชิ้นแบบตัด ("none" = ไม่ใช่ผ้า → สีอะไหล่ · "fabric" = ผ้าที่ไม่มีชิ้นแบบตัด → ใช้ fill) · ไม่มี = ยังไม่จับคู่ (สีเทา) */
 export type Lay3dMesh = {
   name: string;
   piece?: string;
+  /** piece = "fabric": ชิ้นนี้ทำจากอะไร (ผ้าลาย = ปูลายต่อเนื่อง ไม่นับเป็นชิ้นที่วาง · สีพื้น · กลุ่มวัสดุ) · เจ้าของเลือก 2026-12-17 */
+  fill?: LayFill;
   /** ชื่อชิ้นแบบตัด (ใช้หาชิ้นไซส์อื่นที่ชื่อเดียวกัน) */
   pname?: string;
   /** หมุนผ้าบนชิ้น ×90° */
@@ -42,6 +44,12 @@ export type Lay3d = {
   at?: string;
 };
 export const MAX_3D_MESHES = 120;
+/** piece ของชิ้นที่เป็นผ้าแต่ไม่มีชิ้นแบบตัดให้จับคู่ (ผ้าซับ · หนังขอบ ฯลฯ) */
+export const MESH_FABRIC = "fabric";
+/** ชิ้นที่ตั้งเองโดยไม่ผูกชิ้นแบบตัด (ไม่ใช่ผ้า / ผ้าไม่มีชิ้น) */
+export const isOwnMesh = (m: Pick<Lay3dMesh, "piece"> | null | undefined) => m?.piece === "none" || m?.piece === MESH_FABRIC;
+/** ผ้าของชิ้นที่ไม่มีชิ้นแบบตัด (ไม่ได้ตั้ง = ผ้าลาย) */
+export const meshFill = (m: Pick<Lay3dMesh, "fill">): LayFill => m.fill ?? { kind: "fabric" };
 export const MODEL3D_TARGET_BYTES = 2_500_000;
 export const MODEL3D_ACCEPT = ".glb,.gltf,model/gltf-binary";
 const KEY = /^[A-Za-z0-9._/:%?=&-]{1,600}$/;
@@ -60,6 +68,7 @@ export function clean3d(raw: unknown): Lay3d | null {
     const m: Lay3dMesh = { name: String(q.name ?? "").slice(0, 80), area: num(q.area, 0, 1e7) ?? 0 };
     const pc = String(q.piece ?? "");
     if (pc === "none" || ID.test(pc)) m.piece = pc;
+    if (pc === MESH_FABRIC) { const fl = cleanFill(q.fill); if (fl && fl.kind !== "fabric") m.fill = fl; }
     if (typeof q.pname === "string" && q.pname.trim()) m.pname = q.pname.trim().slice(0, 80);
     const rot = Number(q.rot); if (rot === 1 || rot === 2 || rot === 3) m.rot = rot;
     if (q.flip === true) m.flip = true;
@@ -262,7 +271,7 @@ export function meshUnder(meshes: Pick<Lay3dMesh, "piece" | "area">[]): boolean[
  *   ห่างเกินไป (คะแนน > 0.45) = ไม่เดา · คืนค่า meshes ใหม่ + จำนวนที่เดาได้
  */
 export function rematchByShape(meshes: Lay3dMesh[], aspects: (number | null)[], pieces: LayPiece[]): { meshes: Lay3dMesh[]; guessed: number } {
-  const keep = (m: Lay3dMesh) => m.piece === "none" || (m.piece && (m.by === "user" || m.by === "name"));
+  const keep = (m: Lay3dMesh) => isOwnMesh(m) || (m.piece && (m.by === "user" || m.by === "name"));
   const out: Lay3dMesh[] = meshes.map((m) => {
     if (keep(m)) return m;
     const n: Lay3dMesh = { ...m }; delete n.piece; delete n.pname; delete n.by; delete n.rot; return n;
@@ -307,14 +316,14 @@ export function tinyMeshes(meshes: Pick<Lay3dMesh, "area" | "piece">[], pct = 1)
 
 /** ชิ้นของกระเป๋าใบนี้ (ไซส์นี้): รหัสตรง → ชื่อตรง */
 export function meshPiece(m: Pick<Lay3dMesh, "piece" | "pname">, pieces: LayPiece[]): LayPiece | null {
-  if (!m.piece || m.piece === "none") return null;
+  if (!m.piece || isOwnMesh(m)) return null;
   return pieces.find((p) => p.id === m.piece) ?? (m.pname ? pieces.find((p) => p.name === m.pname) ?? null : null);
 }
 
 /** ชิ้นที่ 2 ของชิ้นเดียวกัน (เช่น ข้าง ×2) = ผ้าจากชิ้นที่วางเป็น copy 1 */
 export function meshCopies(meshes: Pick<Lay3dMesh, "piece" | "pname">[]): number[] {
   const seen = new Map<string, number>();
-  return meshes.map((m) => { const k = m.piece && m.piece !== "none" ? m.piece : ""; if (!k) return 0; const n = seen.get(k) ?? 0; seen.set(k, n + 1); return n; });
+  return meshes.map((m) => { const k = m.piece && !isOwnMesh(m) ? m.piece : ""; if (!k) return 0; const n = seen.get(k) ?? 0; seen.set(k, n + 1); return n; });
 }
 
 /** ด้านยาว/สั้นของ UV ไม่ตรงกับชิ้น (ตั้ง ↔ นอน) → หมุน 90° ให้เอง */

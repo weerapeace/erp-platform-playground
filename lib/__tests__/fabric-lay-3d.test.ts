@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LayPiece } from "@/lib/fabric-lay";
-import { boxGeometry, boxLayout, clean3d, decimate, guessRot, matchMeshes, meshBaseName, meshCopies, meshPiece, normUv, packModel, turnUv, unitScale, unpackModel } from "@/lib/fabric-lay-3d";
+import { boxGeometry, boxLayout, clean3d, decimate, guessRot, matchMeshes, meshBaseName, meshCopies, meshPiece, normUv, packModel, turnUv, unitScale, unpackModel, MESH_FABRIC, isOwnMesh, meshFill, meshTwins, rematchByShape } from "@/lib/fabric-lay-3d";
 
 const rect = (id: string, name: string, w: number, h: number, part: LayPiece["part"], count = 1): LayPiece =>
   ({ id, name, part, count, mirror: false, allow: 0, src: "rect", shape: { k: "rect", x: 0, y: 0, w, h } });
@@ -217,5 +217,31 @@ describe("แก้ 2026-12-17 รอบ 3: ขอบหูหิ้ว/สา�
     const f = layerFollowers(A.map((area) => ({ area })));
     for (const i of [1, 4, 7, 10, 13, 16, 34, 37, 40, 43]) expect(f[i]).toBe(true);
     for (const i of [0, 3, 6, 9, 12, 15]) expect(f[i]).toBe(false);
+  });
+});
+
+describe("กระเป๋า 3D — ผ้าที่ไม่มีชิ้นแบบตัด (2026-12-17)", () => {
+  const pieces = [rect("pf", "Front", 30, 25, "front", 2)];
+  it("เก็บค่า fabric + ผ้าที่เลือก · ผ้าลาย = ไม่ต้องเก็บ", () => {
+    const c = clean3d({ file: "fabric-lay/a.json", scale: 1, meshes: [
+      { name: "a", area: 10, piece: MESH_FABRIC, fill: { kind: "group", group: "g1" } },
+      { name: "b", area: 10, piece: MESH_FABRIC, fill: { kind: "fabric" } },
+      { name: "c", area: 10, piece: "pf", fill: { kind: "plain", color: "#ff0000" } },
+    ] })!;
+    expect(c.meshes[0]).toMatchObject({ piece: "fabric", fill: { kind: "group", group: "g1" } });
+    expect(c.meshes[1].fill).toBeUndefined();
+    expect(meshFill(c.meshes[1])).toEqual({ kind: "fabric" });
+    expect(c.meshes[2].fill).toBeUndefined();
+  });
+  it("ไม่ผูกชิ้นแบบตัด · ไม่นับเป็นสำเนาชิ้น · จับคู่อัตโนมัติไม่ทับ", () => {
+    const ms = [{ name: "a", area: 750, piece: MESH_FABRIC, by: "user" as const }, { name: "b", area: 750 }];
+    expect(meshPiece(ms[0], pieces)).toBeNull();
+    expect(isOwnMesh(ms[0])).toBe(true);
+    expect(meshCopies([{ piece: MESH_FABRIC }, { piece: "pf" }, { piece: "pf" }])).toEqual([0, 0, 1]);
+    const r = rematchByShape(ms, [1.2, 1.2], pieces);
+    expect(r.meshes[0].piece).toBe(MESH_FABRIC);
+  });
+  it("ผิวในที่ติดกับชิ้นผ้าไม่มีชิ้น = ตามชิ้นหลัก", () => {
+    expect(meshTwins([{ piece: MESH_FABRIC, area: 100 }, { area: 99 }])).toEqual([null, 0]);
   });
 });

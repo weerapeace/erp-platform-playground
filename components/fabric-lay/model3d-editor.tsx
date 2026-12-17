@@ -9,6 +9,9 @@
  *     · แนบไฟล์ vector ในป๊อป (PatternImportModal ของหน้าแบบตัด) · จับคู่อัตโนมัติจากพื้นที่+สัดส่วน (rematchByShape) · ชิ้นเล็ก → ไม่ใช่ผ้า
  *     · "ชิ้นนี้ทำจาก" (FillCapsules ของกลาง) เปลี่ยนในป๊อปได้
  *   รอบ 4 (2026-12-17 · ข้อ 1–5): สวิตช์ วาง/ไม่วาง บนการ์ดชิ้น (ค่าเดียวกับตาราง = piece.skip) · การ์ดไม่วางจาง · กรอง ทั้งหมด/วาง/ไม่วาง
+ *   รอบ 5 (2026-12-17 · แบบ A + ข้อ 1–4): ชิ้นในโมเดลที่เป็นผ้าแต่ไม่มีชิ้นแบบตัด → ปุ่ม 3 ทาง "ชิ้นแบบตัด / ผ้า (ไม่มีชิ้น) / ไม่ใช่ผ้า"
+ *     · ผ้า = เลือก ผ้าลาย/สีพื้น/กลุ่ม (FillCapsules) · กลุ่มเปลี่ยนสีตามใบในแผน · ผ้าลาย = ปูลายต่อเนื่อง (ไม่นับเป็นชิ้นที่วาง)
+ *     · ติ๊กหลายชิ้นในโมเดล (useSelectMode) → ตั้งทีเดียว
  *     · ลายทดสอบ: ชิ้นไม่วาง = เทา · ติ๊กหลายการ์ด → ตั้งวาง/ไม่วางทีเดียว · ชิ้นสีพื้น/กลุ่มวัสดุ = ไม่วางเสมอ (เหมือนตาราง)
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,9 +21,10 @@ import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { letterOf, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
-import { MODEL3D_ACCEPT, meshPiece, meshTwins, pieceSewArea, rematchByShape, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
+import { MESH_FABRIC, MODEL3D_ACCEPT, meshFill, meshPiece, meshTwins, pieceSewArea, rematchByShape, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
 import { Bag3DView, type Bag3dPart } from "./bag-3d";
-import { bagParts, importClo, loadShapes } from "./bag3d-build";
+import { bagParts, defaultMeshLook, importClo, loadShapes, type MeshLook } from "./bag3d-build";
+import { SelectModeBar, useSelectMode } from "@/components/select-mode";
 import { FillCapsules } from "./fill-editor";
 import { IMPORT_EXTS } from "./import-modal";
 import { PieceThumb } from "./piece-thumb";
@@ -66,7 +70,7 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
             {model.diff != null && model.diff > 25 && <div className="text-amber-700">{t("ขนาดต่างกันมาก — เช็กว่าเป็นแบบเดียวกัน / หน่วยตอนส่งออก", "Big size difference — check it's the same pattern / export units")}</div>}
           </div>
         : <div className="mt-1.5 text-xs text-slate-500">{t("ยังไม่มี — ลูกค้าเห็นทรงกล่องอัตโนมัติ · ใน CLO3D: File → Export → GLB (แยกวัตถุตามชิ้นแบบตัด · ไม่ต้องใส่ตัวคน)", "None yet — customers see an auto box shape · In CLO3D: File → Export → GLB (one object per pattern piece · no avatar)")}</div>}
-      {model?.file && <ModelPreview model={model} pieces={pieces} onOpen={() => setOpen(true)} />}
+      {model?.file && <ModelPreview model={model} pieces={pieces} groups={groups} onOpen={() => setOpen(true)} />}
       {!ro && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60"><Icon value="i:upload" /> {busy ? t("กำลังอ่านไฟล์…", "Reading…") : model ? t("เปลี่ยนไฟล์", "Replace file") : t("อัป GLB จาก CLO3D", "Upload GLB from CLO3D")}</button>
@@ -80,10 +84,10 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
 }
 
 /** พรีวิว 3D เล็กในกล่อง (สีพื้น = สีนั้น · ผ้าลาย = ลายทดสอบ) · กดลากหมุนได้ · กดที่ชิ้น = เปิดป๊อปจับคู่ */
-function ModelPreview({ model, pieces, onOpen }: { model: Lay3d; pieces: LayPiece[]; onOpen: () => void }) {
+function ModelPreview({ model, pieces, groups, onOpen }: { model: Lay3d; pieces: LayPiece[]; groups: LayGroup[]; onOpen: () => void }) {
   const t = useT();
   const [parts, setParts] = useState<Bag3dPart[] | null | "err">(null);
-  const sig = JSON.stringify([model.file, model.meshes, pieces.map((p) => [p.id, p.fill])]);
+  const sig = JSON.stringify([model.file, model.meshes, pieces.map((p) => [p.id, p.fill]), groups]);
   useEffect(() => {
     let ok = true;
     const cache = new Map<string, HTMLCanvasElement>();
@@ -93,7 +97,8 @@ function ModelPreview({ model, pieces, onOpen }: { model: Lay3d; pieces: LayPiec
       let c = cache.get(k); if (!c) { c = testTexture(k); cache.set(k, c); }
       return { tex: c };
     };
-    void bagParts(model, pieces, look, "#a1a1aa").then((r) => ok && setParts(r.parts), () => ok && setParts("err"));
+    const meshLook: MeshLook = (f) => { if (f.kind !== "fabric") return defaultMeshLook(f, groups); let c = cache.get("~"); if (!c) { c = testTexture(""); cache.set("~", c); } return { tex: c }; };
+    void bagParts(model, pieces, look, "#a1a1aa", null, { meshLook }).then((r) => ok && setParts(r.parts), () => ok && setParts("err"));
     return () => { ok = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig]);
@@ -103,6 +108,8 @@ function ModelPreview({ model, pieces, onOpen }: { model: Lay3d; pieces: LayPiec
 }
 
 /** สีคู่: ชิ้นแบบตัดลำดับที่ i ↔ ชิ้นใน 3D ที่จับคู่กัน (สีเดียวกันทั้งสองฝั่ง) · ยังไม่จับคู่ = เทา */
+/** สีของชิ้น "ผ้าไม่มีชิ้นแบบตัด" ในโหมดสีคู่ */
+const OWN_FAB = "#7c3aed";
 const PAIR = ["#3b82f6", "#f97316", "#10b981", "#a855f7", "#ef4444", "#eab308", "#06b6d4", "#ec4899", "#84cc16", "#6366f1", "#14b8a6", "#f59e0b"];
 
 /** รูปเส้นรอบชิ้นใน 3D (จาก UV) — แทนชื่อ Cloth_mesh_xx */
@@ -131,6 +138,7 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
   const [showTiny, setShowTiny] = useState(false);
   const [layF, setLayF] = useState<"all" | "lay" | "off">("all");   // กรองการ์ดชิ้นแบบตัด
   const [picked, setPicked] = useState<Set<string>>(new Set());    // ติ๊กหลายการ์ด
+  const [mPicked, setMPicked] = useState<Set<string>>(new Set());  // ติ๊กหลายชิ้นในโมเดล (key = เลขชิ้น)
   const [parts, setParts] = useState<Bag3dPart[] | null | "err">(null);
   const [shapes, setShapes] = useState<ShapeMesh[] | null>(null);
   const vecRef = useRef<HTMLInputElement>(null);
@@ -140,8 +148,8 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
   const meshes = model?.meshes ?? [];
   const pieceOf = (m?: Lay3dMesh | null) => (m ? meshPiece(m, pieces) : null);
   const hot = sel != null ? `m${sel}` : selP;
-  const sig = JSON.stringify([model?.file, model?.meshes, view, hot, pieces.map((p) => [p.id, p.fill, p.skip])]);
-  useEffect(() => { if (!open) { setSel(null); setSelP(null); setPicked(new Set()); } }, [open]);
+  const sig = JSON.stringify([model?.file, model?.meshes, view, hot, pieces.map((p) => [p.id, p.fill, p.skip]), groups]);
+  useEffect(() => { if (!open) { setSel(null); setSelP(null); setPicked(new Set()); setMPicked(new Set()); } }, [open]);
   useEffect(() => {
     if (!open || !model?.file) { setShapes(null); return; }
     let ok = true;
@@ -159,7 +167,13 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
       let c = texCache.current.get(k); if (!c) { c = testTexture(k); texCache.current.set(k, c); }
       return { tex: c };
     };
-    void bagParts(model, pieces, look, "#a1a1aa", hot).then((r) => ok && setParts(r.parts), () => ok && setParts("err"));
+    const meshLook: MeshLook = (f) => {
+      if (view === "pair") return { color: OWN_FAB };
+      if (f.kind !== "fabric") return defaultMeshLook(f, groups);
+      let c = texCache.current.get("~"); if (!c) { c = testTexture(""); texCache.current.set("~", c); }
+      return { tex: c };
+    };
+    void bagParts(model, pieces, look, "#a1a1aa", hot, { meshLook }).then((r) => ok && setParts(r.parts), () => ok && setParts("err"));
     return () => { ok = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, sig]);
@@ -179,12 +193,26 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
     for (const k of Object.keys(patch) as (keyof Lay3dMesh)[]) if (patch[k] === undefined) delete n[k];
     return n;
   }), msg);
+  /** ค่าที่เปลี่ยนของชิ้นในโมเดล: "" = ล้าง · none = ไม่ใช่ผ้า · fabric = ผ้าไม่มีชิ้น (เก็บผ้าที่เลือกไว้) · อื่น = ชิ้นแบบตัด */
+  const patchOf = (v: string): Partial<Lay3dMesh> => {
+    const p = pieces.find((x) => x.id === v);
+    return v === "" ? { piece: undefined, pname: undefined, by: undefined, fill: undefined }
+      : v === "none" ? { piece: "none", pname: undefined, by: "user", fill: undefined }
+      : v === MESH_FABRIC ? { piece: MESH_FABRIC, pname: undefined, by: "user" }
+      : { piece: v, pname: p?.name, by: "user", fill: undefined };
+  };
+  const fillPatch = (f: LayFill): Partial<Lay3dMesh> => ({ piece: MESH_FABRIC, pname: undefined, by: "user", fill: f.kind === "fabric" ? undefined : f });
+  const fillName = (f: LayFill) => (f.kind === "plain" ? t("สีพื้น", "Plain") : f.kind === "group" ? (groups.find((g) => g.key === f.group)?.name ?? t("กลุ่ม", "Group")) : t("ผ้าลาย", "Patterned"));
+  /** ตั้งหลายชิ้นในโมเดลทีเดียว (ย้อนได้ครั้งเดียวด้วยปุ่มย้อนของหน้า) */
+  const setMany = (ids: number[], patch: Partial<Lay3dMesh>, msg: string) => {
+    const on = new Set(ids);
+    setMeshes(meshes.map((m, j) => { if (!on.has(j)) return m; const n: Lay3dMesh = { ...m, ...patch }; for (const k of Object.keys(patch) as (keyof Lay3dMesh)[]) if (patch[k] === undefined) delete n[k]; return n; }), msg);
+  };
   /** จับคู่แล้วไปชิ้นถัดไปที่ยังไม่จับ */
   const assign = (i: number, v: string) => {
     const p = pieces.find((x) => x.id === v);
-    setMesh(i, v === "" ? { piece: undefined, pname: undefined, by: undefined } : v === "none" ? { piece: "none", pname: undefined, by: "user" } : { piece: v, pname: p?.name, by: "user" },
-      v === "" ? t("เอาการจับคู่ออกแล้ว", "Match cleared") : v === "none" ? t(`${meshes[i]?.name} = ไม่ใช่ผ้า`, `${meshes[i]?.name} = not fabric`) : t(`${meshes[i]?.name} ↔ ${letters.get(v)} ${p?.name ?? ""}`, `${meshes[i]?.name} ↔ ${letters.get(v)} ${p?.name ?? ""}`));
-    if (v === "") return;
+    setMesh(i, patchOf(v), v === "" ? t("เอาการจับคู่ออกแล้ว", "Match cleared") : v === "none" ? t(`${meshes[i]?.name} = ไม่ใช่ผ้า`, `${meshes[i]?.name} = not fabric`) : v === MESH_FABRIC ? t(`${meshes[i]?.name} = ผ้า (ไม่มีชิ้นแบบตัด)`, `${meshes[i]?.name} = fabric (no pattern piece)`) : t(`${meshes[i]?.name} ↔ ${letters.get(v)} ${p?.name ?? ""}`, `${meshes[i]?.name} ↔ ${letters.get(v)} ${p?.name ?? ""}`));
+    if (v === "" || v === MESH_FABRIC) return;
     const order = meshes.map((_, j) => j).filter((j) => (showTiny || !tiny.has(j)));
     const nx = [...order.filter((j) => j > i), ...order.filter((j) => j < i)].find((j) => !meshes[j].piece);
     setSel(nx ?? null);
@@ -214,11 +242,45 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
   const fillLabel = (p: LayPiece) => (p.fill?.kind === "plain" ? t("สีพื้น", "Plain") : p.fill?.kind === "group" ? (groups.find((g) => g.key === (p.fill as { group: string }).group)?.name ?? t("กลุ่ม", "Group")) : t("ผ้าลาย", "Patterned"));
   const chip = (m: Lay3dMesh, i?: number) => (i != null && !m.piece && twins[i] != null) ? { c: "bg-slate-100 text-slate-600", l: t(`ผิวใน/ขอบของ ${meshes[twins[i]!]?.name}`, `Inner/edge of ${meshes[twins[i]!]?.name}`) }
     : m.piece === "none" ? { c: "bg-slate-100 text-slate-600", l: t("ไม่ใช่ผ้า", "Not fabric") }
+    : m.piece === MESH_FABRIC ? { c: "bg-violet-50 text-violet-700", l: t(`ผ้า · ${fillName(meshFill(m))}`, `Fabric · ${fillName(meshFill(m))}`) }
     : !m.piece ? { c: "bg-amber-100 text-amber-800", l: t("ยังไม่จับคู่", "Not matched") }
     : m.by === "area" ? { c: "bg-amber-50 text-amber-700", l: t("เดา · ตรวจด้วย", "Guess · check") }
     : m.by === "user" ? { c: "bg-indigo-50 text-indigo-700", l: t("เลือกเอง", "Set by you") }
     : { c: "bg-emerald-50 text-emerald-700", l: t("ตรงชื่อ", "Name match") };
   const btn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+  /** ปุ่ม 3 ทาง: ชิ้นแบบตัด / ผ้า (ไม่มีชิ้น) / ไม่ใช่ผ้า · m = ชิ้นที่ดู (หลายชิ้น = ตัวแรก) */
+  const modeRow = (m: Lay3dMesh | null, onPick: (v: string) => void, onFillPick: (f: LayFill) => void) => {
+    const mode = m?.piece === MESH_FABRIC ? "fab" : m?.piece === "none" ? "none" : "piece";
+    return (
+      <div className="flex w-full min-w-0 flex-col gap-1.5">
+        <div className="flex w-full rounded-lg bg-slate-100 p-0.5" role="group" aria-label={t("ชิ้นนี้คืออะไร", "What is this piece")}>
+          {([["piece", t("ชิ้นแบบตัด", "Pattern piece")], ["fab", t("ผ้า (ไม่มีชิ้น)", "Fabric (no piece)")], ["none", t("ไม่ใช่ผ้า", "Not fabric")]] as const).map(([k, l]) => (
+            <button key={k} type="button" disabled={ro} aria-pressed={mode === k} className={`${seg(mode === k)} flex-1`}
+              onClick={() => { if (k === "fab") onPick(MESH_FABRIC); else if (k === "none") onPick("none"); else if (mode !== "piece") onPick(""); }}>{l}</button>
+          ))}
+        </div>
+        {mode === "piece" && (
+          <select disabled={ro} value={m?.piece ?? ""} onChange={(e) => onPick(e.target.value)} aria-label={t("ชิ้นแบบตัด", "Pattern piece")} className="h-8 w-full min-w-0 rounded-md border border-slate-200 bg-white px-1 text-xs">
+            <option value="">{t("— ยังไม่จับคู่ —", "— not matched —")}</option>
+            {pieces.map((p) => <option key={p.id} value={p.id}>{letters.get(p.id)} · {p.name}</option>)}
+          </select>
+        )}
+        {mode === "fab" && m && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-slate-500">{t("ทำจาก", "Made of")}</span>
+            <div className="overflow-x-auto"><FillCapsules value={meshFill(m)} groups={groups} ro={ro} onChange={onFillPick} /></div>
+          </div>
+        )}
+        {mode === "none" && <div className="text-slate-500">{t("ทาสีอะไหล่ (ทอง · เงิน · ดำ) ตามที่ตั้งในแบบตัด", "Painted in the hardware colour set on the pattern")}</div>}
+      </div>
+    );
+  };
+  const mOrder = meshes.map((_, i) => String(i)).filter((k) => { const i = Number(k); return showTiny || !(tiny.has(i) || twins[i] != null) || sel === i; });
+  const msm = useSelectMode({ order: mOrder, selected: mPicked, onChange: setMPicked, enabled: !ro && !!model });
+  const mIds = [...mPicked].map(Number).filter((i) => i >= 0 && i < meshes.length);
+  const mFirst = mIds.length ? meshes[mIds[0]] : null;
+  const bulkPick = (v: string) => setMany(mIds, patchOf(v), v === "" ? t(`ล้างการจับคู่ ${mIds.length} ชิ้นแล้ว`, `Cleared ${mIds.length} pieces`) : v === "none" ? t(`ตั้ง ${mIds.length} ชิ้นเป็นไม่ใช่ผ้าแล้ว`, `${mIds.length} pieces set to not fabric`) : v === MESH_FABRIC ? t(`ตั้ง ${mIds.length} ชิ้นเป็นผ้า (ไม่มีชิ้นแบบตัด) แล้ว`, `${mIds.length} pieces set to fabric (no pattern piece)`) : t(`จับคู่ ${mIds.length} ชิ้นกับ ${letters.get(v) ?? ""}`, `${mIds.length} pieces matched to ${letters.get(v) ?? ""}`));
+  const bulkFill = (f: LayFill) => setMany(mIds, fillPatch(f), t(`ตั้ง ${mIds.length} ชิ้นเป็นผ้า · ${fillName(f)} แล้ว`, `${mIds.length} pieces set to fabric · ${fillName(f)}`));
   const seg = (on: boolean) => `h-7 rounded-md px-2.5 text-xs ${on ? "bg-white font-medium text-indigo-700 shadow-sm" : "text-slate-600 hover:text-slate-900"}`;
 
   return (
@@ -247,7 +309,12 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
           {!model && <p className="text-xs text-slate-500">{t("นี่คือทรงกล่องอัตโนมัติจากขนาดชิ้น — อัป GLB จาก CLO3D เพื่อให้ได้ทรงจริง", "This is the auto box shape from piece sizes — upload a GLB from CLO3D for the real shape")}</p>}
 
           {/* ชิ้นที่เลือก: จับคู่ · หมุน/พลิกผ้า · ชิ้นนี้ทำจาก */}
-          {model && (cur && sel != null ? (
+          {model && mIds.length > 0 && !ro ? (
+            <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-2.5 text-xs">
+              <SelectModeBar count={mIds.length} total={mOrder.length} onAll={msm.selectAll} onClear={msm.exit} unit={t("ชิ้น", "pieces")} />
+              {modeRow(mFirst, bulkPick, bulkFill)}
+            </div>
+          ) : model && (cur && sel != null ? (
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-2.5 text-xs">
               <div className="flex items-center gap-2">
                 {thumbs[sel] ? <img src={thumbs[sel]} alt="" className="h-10 w-10 shrink-0 rounded bg-white" /> : null}
@@ -259,17 +326,13 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
                 <button type="button" onClick={() => setSel(null)} aria-label={t("ปิด", "Close")} className="h-7 w-7 shrink-0 rounded-md text-slate-500 hover:bg-white"><Icon value="i:x" /></button>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                <select disabled={ro} value={cur.piece ?? ""} onChange={(e) => assign(sel, e.target.value)} aria-label={t("ชิ้นแบบตัด", "Pattern piece")} className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-1 text-xs">
-                  <option value="">{t("— ยังไม่จับคู่ —", "— not matched —")}</option>
-                  {pieces.map((p) => <option key={p.id} value={p.id}>{letters.get(p.id)} · {p.name}</option>)}
-                  <option value="none">{t("ไม่ใช่ผ้า (อะไหล่ · สีอะไหล่)", "Not fabric (hardware colour)")}</option>
-                </select>
-                {!ro && cur.piece !== "none" && <button type="button" onClick={() => assign(sel, "none")} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-slate-600 hover:bg-slate-50">{t("ไม่ใช่ผ้า", "Not fabric")}</button>}
+                {modeRow(cur, (v) => assign(sel, v), (f) => setMesh(sel, fillPatch(f), t(`${cur.name} = ผ้า · ${fillName(f)}`, `${cur.name} = fabric · ${fillName(f)}`)))}
                 {!ro && cur.piece && cur.piece !== "none" && <>
                   <button type="button" onClick={() => setMesh(sel, { rot: (((cur.rot ?? 0) + 1) % 4) as 0 | 1 | 2 | 3 || undefined }, t("หมุนผ้าบนชิ้น 90°", "Fabric turned 90°"))} title={t("หมุนผ้า 90°", "Turn fabric 90°")} aria-label={t("หมุนผ้า 90°", "Turn fabric 90°")} className="h-8 w-8 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><Icon value="i:refresh" /></button>
                   <button type="button" onClick={() => setMesh(sel, { flip: cur.flip ? undefined : true }, t("พลิกผ้าบนชิ้น", "Fabric flipped"))} title={t("พลิกผ้า (กระจก)", "Mirror fabric")} aria-label={t("พลิกผ้า", "Mirror fabric")} className={`h-8 w-8 rounded-md border ${cur.flip ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="i:arrows-exchange" /></button>
                 </>}
               </div>
+              {cur.piece === MESH_FABRIC && <div className="mt-1.5 text-slate-500">{t("ไม่นับเป็นชิ้นที่ต้องวางบนผ้า และไม่คิดเป็นผ้าที่ใช้ · ผ้าลาย = ปูลายต่อเนื่องในภาพ 3D", "Not laid on the fabric and not counted in usage · patterned = continuous print in 3D")}</div>}
               {!cur.piece && twins[sel] == null && <div className="mt-1.5 text-indigo-800">{t("กดรูปชิ้นแบบตัดทางขวา เพื่อจับคู่กับชิ้นนี้", "Tap a pattern piece on the right to match it")}</div>}
             </div>
           ) : <div className="rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-500">{t("กดชิ้นบนโมเดล หรือรูปชิ้นข้างล่าง → แล้วกดรูปชิ้นแบบตัดทางขวา = จับคู่", "Tap a piece on the model or below → then tap a pattern piece on the right to match")}</div>)}
@@ -293,13 +356,20 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
                 {meshes.map((m, i) => {
                   if (!showTiny && (tiny.has(i) || twins[i] != null) && sel !== i) return null;
                   const pa = pieceAt(i), linked = !!m.piece || twins[i] != null;
-                  const c = m.piece === "none" ? "#94a3b8" : colorOf(pa?.id);
+                  const own = m.piece === MESH_FABRIC || (twins[i] != null && meshes[twins[i]!]?.piece === MESH_FABRIC);
+                  const c = m.piece === "none" ? "#94a3b8" : own ? OWN_FAB : colorOf(pa?.id);
+                  const ticked = mPicked.has(String(i));
                   return (
-                    <button key={i} type="button" onClick={() => { setSel(i); setSelP(null); }} title={`${m.name} · ${chip(m, i).l}`} aria-pressed={sel === i}
+                    <div key={i} className="relative">
+                    <button type="button" onClick={(e) => { if (msm.mode) { msm.pick(String(i), e); return; } setSel(i); setSelP(null); }} {...msm.pressProps(String(i))} title={`${m.name} · ${chip(m, i).l}`} aria-pressed={sel === i}
                       className={`relative h-11 w-11 shrink-0 rounded-lg border-2 bg-white p-0.5 ${sel === i ? "ring-2 ring-indigo-500 ring-offset-1" : ""} ${!linked ? "border-dashed border-amber-400" : ""}`} style={linked ? { borderColor: c ?? undefined } : undefined}>
                       {thumbs[i] ? <img src={thumbs[i]} alt={m.name} className="h-full w-full object-contain" /> : <span className="text-[10px] text-slate-500">{i + 1}</span>}
                       {pa && <span className="absolute -right-1 -top-1 rounded-full px-1 text-[10px] font-semibold text-white" style={{ background: c ?? "#64748b" }}>{letters.get(pa.id) ?? ""}</span>}
+                      {own && <span className="absolute -right-1 -top-1 rounded-full px-1 text-[10px] font-semibold text-white" style={{ background: OWN_FAB }}>{t("ผ้า", "Fab")}</span>}
                     </button>
+                    {!ro && <input type="checkbox" checked={ticked} onClick={(e) => e.stopPropagation()} onChange={(e) => msm.pick(String(i), e.nativeEvent as MouseEvent)} aria-label={t("เลือกชิ้นนี้", "Select this piece")}
+                      className={`absolute -bottom-1 -left-1 h-4 w-4 accent-indigo-600 ${ticked || msm.mode ? "" : "opacity-40 hover:opacity-100"}`} />}
+                    </div>
                   );
                 })}
               </div>
