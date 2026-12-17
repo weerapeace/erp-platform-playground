@@ -48,11 +48,11 @@ export type ParsedFile = {
 };
 
 // ---- CSV parser (simple — handles quoted commas/newlines) ----
-function parseCsv(text: string): ParsedFile {
+function parseCsvGrid(text: string): string[][] {
   // strip BOM
   const stripped = text.replace(/^﻿/, "");
   const lines = stripped.split(/\r\n|\n|\r/);
-  if (lines.length === 0) return { headers: [], rows: [] };
+  if (lines.length === 0) return [];
 
   const parseLine = (line: string): string[] => {
     const cells: string[] = [];
@@ -73,20 +73,12 @@ function parseCsv(text: string): ParsedFile {
     return cells;
   };
 
-  const headers = parseLine(lines[0]).map(h => h.trim());
-  const rows: Record<string, string>[] = [];
-  for (let i = 1; i < lines.length; i++) {
-    if (!lines[i].trim()) continue;
-    const cells = parseLine(lines[i]);
-    const row: Record<string, string> = {};
-    headers.forEach((h, j) => { row[h] = (cells[j] ?? "").trim(); });
-    rows.push(row);
-  }
-  return { headers, rows };
+  // แถวว่างข้าม (ยกเว้นแถวแรก = หัวตารางแบบเดิม)
+  return lines.filter((l, i) => i === 0 || l.trim()).map((l) => parseLine(l).map((c) => c.trim()));
 }
 
 // ---- Excel parser ----
-async function parseExcel(file: File): Promise<ParsedFile> {
+async function parseExcelGrid(file: File): Promise<string[][]> {
   /* eslint-disable @typescript-eslint/no-explicit-any */
   const XLSX: any = await import("xlsx");
   const buf = await file.arrayBuffer();
@@ -94,27 +86,61 @@ async function parseExcel(file: File): Promise<ParsedFile> {
   const sheetName = wb.SheetNames[0];
   const ws = wb.Sheets[sheetName];
   const data = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }) as unknown[][];
-  if (data.length === 0) return { headers: [], rows: [] };
-  const headers = (data[0] as unknown[]).map((h) => String(h).trim());
-  const rows: Record<string, string>[] = [];
-  for (let i = 1; i < data.length; i++) {
-    const cells = data[i] as unknown[];
-    if (!cells || cells.every(c => c === "" || c == null)) continue;
-    const row: Record<string, string> = {};
-    headers.forEach((h, j) => { row[h] = String(cells[j] ?? "").trim(); });
-    rows.push(row);
-  }
-  return { headers, rows };
+  // แถวว่างทั้งแถวข้าม (ยกเว้นแถวแรก = หัวตารางแบบเดิม)
+  return data
+    .filter((cells, i) => i === 0 || (cells && !cells.every((c) => c === "" || c == null)))
+    .map((cells) => (cells ?? []).map((c) => String(c ?? "").trim()));
   /* eslint-enable */
 }
 
-export async function parseImportFile(file: File): Promise<ParsedFile> {
+export type ParseImportOptions = {
+  /** หาแถวหัวตารางเอง — ไฟล์ Export บางโปรแกรม (เช่น Zort) มีแถวหัวกลุ่ม/ชื่อรายงานอยู่บนสุด หัวคอลัมน์จริงอยู่แถว 2-3
+   *  = แถวแรกใน 15 แถวแรกที่เต็ม ≥ 60% ของแถวที่เต็มสุด · หัวว่างตั้งชื่อ "คอลัมน์ N" · หัวซ้ำต่อท้าย (2)
+   *  ไม่ใส่ = แถวแรกเป็นหัวตารางเหมือนเดิม */
+  detectHeader?: boolean;
+};
+
+/** หาแถวหัวตาราง: แถวแรกใน 15 แถวแรกที่มีช่องไม่ว่าง ≥ 60% ของแถวที่เต็มสุด
+ *  (แถวหัวกลุ่ม/ชื่อรายงานมีช่องน้อย → ข้าม · หัวจริงที่ว่างบางช่องยังชนะแถวข้อมูลด้านล่าง) */
+export function findHeaderRow(grid: string[][], scan = 15): number {
+  const counts = grid.slice(0, scan).map((r) => r.filter((c) => c !== "").length);
+  const max = Math.max(0, ...counts);
+  const i = counts.findIndex((c) => c > 0 && c >= max * 0.6);
+  return i < 0 ? 0 : i;
+}
+
+/** ตาราง 2 มิติ → { headers, rows } */
+export function gridToParsed(grid: string[][], opts: ParseImportOptions = {}): ParsedFile {
+  if (grid.length === 0) return { headers: [], rows: [] };
+  const h = opts.detectHeader ? findHeaderRow(grid) : 0;
+  let headers = grid[h];
+  if (opts.detectHeader) {
+    const width = Math.max(headers.length, ...grid.slice(h + 1, h + 50).map((r) => r.length));
+    const raw = headers;
+    const seen = new Map<string, number>();
+    headers = Array.from({ length: width }, (_, j) => {
+      const base = raw[j] || `คอลัมน์ ${j + 1}`;
+      const n = (seen.get(base) ?? 0) + 1; seen.set(base, n);
+      return n === 1 ? base : `${base} (${n})`;
+    });
+  }
+  const rows: Record<string, string>[] = [];
+  for (let i = h + 1; i < grid.length; i++) {
+    const cells = grid[i];
+    if (opts.detectHeader && cells.every((c) => c === "")) continue;
+    const row: Record<string, string> = {};
+    headers.forEach((name, j) => { row[name] = cells[j] ?? ""; });
+    rows.push(row);
+  }
+  return { headers, rows };
+}
+
+export async function parseImportFile(file: File, opts: ParseImportOptions = {}): Promise<ParsedFile> {
   const name = file.name.toLowerCase();
   if (name.endsWith(".xlsx") || name.endsWith(".xls")) {
-    return parseExcel(file);
+    return gridToParsed(await parseExcelGrid(file), opts);
   }
-  const text = await file.text();
-  return parseCsv(text);
+  return gridToParsed(parseCsvGrid(await file.text()), opts);
 }
 
 // ---- Auto-map headers → schema fields ----

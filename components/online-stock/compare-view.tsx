@@ -48,7 +48,7 @@ export function OnlineStockCompareView({ onChanged }: { onChanged: () => void })
   const onFile = async (f: File) => {
     setBusy(true); setRows(null); setSummary(null);
     try {
-      const p = await parseImportFile(f);
+      const p = await parseImportFile(f, { detectHeader: true });
       if (!p.rows.length) throw new Error(t("ไฟล์ไม่มีรายการ", "The file has no rows"));
       setParsed({ ...p, name: f.name });
       setCodeCol(guess(p.headers, /^(sku|seller ?sku|รหัส|รหัสสินค้า|รหัส sku|product ?code|code|merchant ?sku)$/i) || guess(p.headers, /sku|รหัส/i));

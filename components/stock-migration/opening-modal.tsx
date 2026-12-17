@@ -70,7 +70,7 @@ export function OpeningModal({ brandId, brandName, source, shops, toolLabel, can
   const onFile = async (f: File) => {
     setFileBusy(true);
     try {
-      const p = await parseImportFile(f);
+      const p = await parseImportFile(f, { detectHeader: true });
       const codeCol = guess(p.headers, /^(sku|seller ?sku|รหัส|รหัสสินค้า|รหัส sku|product ?code|code|merchant ?sku)$/i) || guess(p.headers, /sku|รหัส/i);
       const qtyCol = guess(p.headers, /^(พร้อมขาย|available|available ?stock|คงเหลือ|stock|qty|quantity|จำนวน|ยอด)$/i) || guess(p.headers, /พร้อมขาย|available|คงเหลือ|stock/i);
       if (!codeCol || !qtyCol) throw new Error(t("หาคอลัมน์รหัสสินค้า / ยอดพร้อมขายในไฟล์ไม่เจอ — ใช้ไฟล์ Export สต๊อกจากโปรแกรมเดิม", "Couldn't find the product code / available stock columns — use the stock export file from the old app"));
