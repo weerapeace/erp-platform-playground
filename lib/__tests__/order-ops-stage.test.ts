@@ -31,7 +31,7 @@ describe("order-ops-stage (สถานะคำสั่งพิเศษ 5 �
     expect(orderClosedForOps("shipped", null, false)).toBe(true);
     expect(orderClosedForOps("cancelled", null, false)).toBe(true);
     expect(orderClosedForOps("packed", null, false)).toBe(false);
-    expect(orderClosedForOps("packed", null, true)).toBe(true);
+    expect(orderClosedForOps("packed", null, true)).toBe(false); // ร้านนัดขนส่งแล้ว แต่ยังไม่แพ็กจริง = ยังค้าง
     expect(orderClosedForOps("new", "2026-12-16T10:00:00Z", true)).toBe(true);
     expect(orderClosedForOps("new", "2026-12-16T10:00:00Z", false)).toBe(false);
     expect(orderClosedForOps("new", null, true)).toBe(false);
@@ -80,8 +80,11 @@ describe("noteRowGroup — ป้ายกลุ่มตอนค้นทุ�
     expect(noteRowGroup({ ...base, work: "done", stage: "done" })).toBe("done");
     expect(noteRowGroup({ ...base, not_special: true })).toBe("hidden");
   });
-  it("ร้านแพ็กแล้ว คำสั่งยังไม่ทำ (เคส 26121748SW25H1) = แพ็ก/ส่งแล้ว ยังไม่ปิดงาน · ยกเลิก = ปิดแล้ว", () => {
-    expect(noteRowGroup({ ...base, work: "todo", closed: true, status: "packed", stage: null, instructions: [{ status: "todo" }] })).toBe("packed_undone");
+  it("แพ็กจริงที่หน้าแพ็ก/ส่งแล้ว คำสั่งยังไม่ทำ = แพ็ก/ส่งแล้ว ยังไม่ปิดงาน · ยกเลิก = ปิดแล้ว", () => {
+    expect(noteRowGroup({ ...base, work: "todo", closed: true, status: "packed", packed_at: "2026-12-17T03:00:00Z", stage: null, instructions: [{ status: "todo" }] })).toBe("packed_undone");
+    expect(noteRowGroup({ ...base, work: "todo", closed: true, status: "shipped", stage: null, instructions: [{ status: "todo" }] })).toBe("packed_undone");
+    // เคส 26121748SW25H1: ร้านขึ้น packed (นัดขนส่ง) แต่ยังไม่แพ็กจริง → ไม่ปิด = อยู่ในค้าง (2026-12-17)
+    expect(orderClosedForOps("packed", null, true)).toBe(false);
     expect(noteRowGroup({ ...base, closed: true, status: "cancelled", stage: null })).toBe("closed");
   });
 });

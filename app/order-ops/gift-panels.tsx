@@ -748,7 +748,16 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         columns={columns}
         searchableKeys={GRID_SEARCH_KEYS}
         searchPlaceholder={t("ค้นเลขออเดอร์ / ชื่อลูกค้า / ชื่อสลัก / รหัสสินค้า", "Search order no. / customer / engraved name / product code")}
-        searchAddon={searchAddon}
+        // ตารางกลางซ่อนช่องค้นหาในตัวเมื่อหน้าคุมค่าค้นเอง (search=) → วางช่องค้นหาเองไว้หน้าช่องวันที่ (แก้ช่องค้นหาหาย 2026-12-17)
+        searchAddon={<>
+          <div className="relative min-w-[200px] max-w-xs flex-1">
+            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"><Icon value="i:search" /></span>
+            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label={t("ค้นหา", "Search")}
+              placeholder={t("ค้นเลขออเดอร์ / ชื่อลูกค้า / ชื่อสลัก / รหัสสินค้า", "Search order no. / customer / engraved name / product code")}
+              className="h-8 w-full rounded-md border border-slate-200 bg-white pl-8 pr-3 text-sm focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          {searchAddon}
+        </>}
         search={search}
         onSearchChange={setSearch}
         bulkActions={bulkActions}

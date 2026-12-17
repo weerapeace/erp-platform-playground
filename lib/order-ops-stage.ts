@@ -45,11 +45,12 @@ export function instructionMissing(ins: StageIns, boxOf?: (command: string) => s
 }
 
 /** ร้านปิดงานออเดอร์นี้แล้ว = ไม่นับเป็นงานค้าง (เจ้าของเลือก 2026-12-16)
- *  ส่งแล้ว/ยกเลิก = ปิดเสมอ · แพ็กแล้ว (ร้านนัดขนส่งแล้ว status packed หรือแพ็กที่หน้าแพ็กของ packed_at) = ปิดเมื่อเปิดสวิตช์
+ *  ส่งแล้ว/ยกเลิก = ปิดเสมอ · แพ็กจริงที่หน้าแพ็กของเรา (packed_at) = ปิดเมื่อเปิดสวิตช์ · ร้านขึ้น packed (นัดขนส่งแล้ว) ยังไม่ปิด (2026-12-17)
  *  "ตัดงานค้างตั้งแต่แพ็กแล้ว" (ui_config order_ops_cut_at_packed · ยังไม่ตั้ง = เปิด) — กล่องปิดแล้ว งานพิเศษไม่ทันแล้ว ไม่ต้องเตือนต่อ */
 export function orderClosedForOps(status: string | null | undefined, packedAt: string | null | undefined, cutAtPacked: boolean): boolean {
   if (status === "shipped" || status === "cancelled") return true;
-  return cutAtPacked && (status === "packed" || !!packedAt);
+  // ร้านขึ้น "packed" = นัดขนส่ง/พิมพ์ใบปะหน้าแล้ว ยังไม่ได้แพ็กจริง → ยังนับค้าง (เจ้าของแจ้ง 2026-12-17 ออเดอร์ยังไม่แพ็กหายจากค้าง)
+  return cutAtPacked && !!packedAt;
 }
 
 /** ขั้นของ 1 แถว (ออเดอร์) — null = ไม่อยู่ในขั้นไหน (ร้านแพ็ก/ส่งแล้ว หรือยกเลิก และงานยังไม่เสร็จ → ไม่นับค้าง · ดูได้ที่ "แพ็ก/ส่งแล้ว ยังไม่ปิดงาน") */
@@ -113,7 +114,7 @@ export function noteRowChecks(now = Date.now()) {
     /** ต้องส่งภายในพรุ่งนี้ (เวลาไทย) หรือเลยกำหนด */
     dueSoon: (r: NoteFilterRow) => !r.closed && r.work !== "done" && special(r) && !!r.ship_by_at && new Date(r.ship_by_at).getTime() < endTomorrow && r.status !== "shipped",
     /** แพ็ก/ส่งแล้วแต่งานพิเศษยังไม่เสร็จ — ไว้ไล่ดูย้อนหลัง (ตอนเปิดสวิตช์ตัดที่แพ็ก แถวพวกนี้ไม่นับในงานค้าง) */
-    packedUndone: (r: NoteFilterRow) => (!!r.packed_at || r.status === "packed" || r.status === "shipped") && r.work !== "done" && special(r) && r.status !== "cancelled",
+    packedUndone: (r: NoteFilterRow) => (!!r.packed_at || r.status === "shipped") && r.work !== "done" && special(r) && r.status !== "cancelled",
     doneToday: (r: NoteFilterRow) => r.instructions.some((x) => x.status === "done" && new Date(String(x.done_at ?? 0)).getTime() >= startToday),
   };
 }
