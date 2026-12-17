@@ -346,7 +346,12 @@ export function PatternEditor({ id }: { id: string }) {
           <BagViewsEditor views={doc.bag_views} pieces={shownNamed} ro={ro} cur={viewKey} setCur={setViewKey} ask={ask} upload={uploadBag} onToast={(m) => toast.info(m)}
             onChange={(v, msg) => { apply((d) => ({ ...d, bag_views: v })); if (msg) toast.action(msg, "ย้อนกลับ", () => keyRef.current.undo()); }} />
           <Model3dBox model={doc.model3d} pieces={shownNamed} groups={doc.groups} ro={ro} upload={(b, n) => uploadImage(b, n)} onError={(m) => toast.error(m)}
-            onFill={(pid, f) => setPiece(pid, { fill: f.kind === "fabric" ? undefined : f })} onNewGroup={(pid) => void newGroupFor(pid)} onVector={(f) => void openFile(f)}
+            onFill={(pid, f) => setPiece(pid, { fill: f.kind === "fabric" ? undefined : f })}
+            onLay={(ids, lay) => {
+              if (!ids.length) return;
+              apply((d) => ({ ...d, pieces: d.pieces.map((p) => (ids.includes(p.id) && p.fill?.kind !== "plain" && p.fill?.kind !== "group" ? { ...p, skip: lay ? undefined : true } : p)) }));
+              toast.action(lay ? tr(`ตั้ง ${ids.length} ชิ้นเป็น "วาง" แล้ว`, `${ids.length} piece(s) set to lay`) : tr(`ตั้ง ${ids.length} ชิ้นเป็น "ไม่วาง" แล้ว`, `${ids.length} piece(s) set to not laid`), tr("ย้อนกลับ", "Undo"), () => keyRef.current.undo());
+            }} onNewGroup={(pid) => void newGroupFor(pid)} onVector={(f) => void openFile(f)}
             onChange={(m, msg) => { apply((d) => ({ ...d, model3d: m })); toast.action(msg, "ย้อนกลับ", () => keyRef.current.undo()); }} />
         </div>
 

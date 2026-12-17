@@ -8,12 +8,15 @@
  *   รอบ 3 (2026-12-15 · ข้อ 1–6): จับคู่บนรูปชิ้น (กดชิ้นใน 3D → กดรูปชิ้นแบบตัด) · สีคู่ 3D↔รูปชิ้น · รูปเส้นรอบชิ้นแทนชื่อ Cloth_mesh
  *     · แนบไฟล์ vector ในป๊อป (PatternImportModal ของหน้าแบบตัด) · จับคู่อัตโนมัติจากพื้นที่+สัดส่วน (rematchByShape) · ชิ้นเล็ก → ไม่ใช่ผ้า
  *     · "ชิ้นนี้ทำจาก" (FillCapsules ของกลาง) เปลี่ยนในป๊อปได้
+ *   รอบ 4 (2026-12-17 · ข้อ 1–5): สวิตช์ วาง/ไม่วาง บนการ์ดชิ้น (ค่าเดียวกับตาราง = piece.skip) · การ์ดไม่วางจาง · กรอง ทั้งหมด/วาง/ไม่วาง
+ *     · ลายทดสอบ: ชิ้นไม่วาง = เทา · ติ๊กหลายการ์ด → ตั้งวาง/ไม่วางทีเดียว · ชิ้นสีพื้น/กลุ่มวัสดุ = ไม่วางเสมอ (เหมือนตาราง)
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
+import { ToggleSwitch } from "@/components/toggle-switch";
 import { letterOf, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
 import { MODEL3D_ACCEPT, meshPiece, meshTwins, pieceSewArea, rematchByShape, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
 import { Bag3DView, type Bag3dPart } from "./bag-3d";
@@ -25,9 +28,10 @@ import { testTexture } from "./mockup";
 
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
 
-export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, onError, onFill, onNewGroup, onVector }: {
+export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, onError, onFill, onLay, onNewGroup, onVector }: {
   model: Lay3d | null; pieces: LayPiece[]; groups?: LayGroup[]; ro: boolean;
   /** เปลี่ยน "ชิ้นนี้ทำจาก" ในป๊อป */ onFill?: (pid: string, f: LayFill) => void; onNewGroup?: (pid: string) => void;
+  /** สวิตช์ วาง/ไม่วาง (หลายชิ้นได้) */ onLay?: (pids: string[], lay: boolean) => void;
   /** แนบไฟล์ vector ในป๊อป → ตัวนำเข้าของหน้าแบบตัด */ onVector?: (f: File) => void;
   upload: (blob: Blob, name: string) => Promise<string>;
   onChange: (m: Lay3d | null, msg: string) => void; onError: (msg: string) => void;
@@ -70,7 +74,7 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
           <input ref={fileRef} type="file" accept={MODEL3D_ACCEPT} className="hidden" onChange={(e) => void pick(e.target.files?.[0])} />
         </div>
       )}
-      <Model3dModal open={open} model={model} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpen(false)} onChange={onChange} onFill={onFill} onNewGroup={onNewGroup} onVector={onVector} />
+      <Model3dModal open={open} model={model} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpen(false)} onChange={onChange} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
     </div>
   );
 }
@@ -116,15 +120,17 @@ function meshThumb(s: ShapeMesh, px = 64): string {
   return cv.toDataURL("image/png");
 }
 
-function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFill, onNewGroup, onVector }: {
+function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFill, onLay, onNewGroup, onVector }: {
   open: boolean; model: Lay3d | null; pieces: LayPiece[]; groups: LayGroup[]; ro: boolean; onClose: () => void; onChange: (m: Lay3d | null, msg: string) => void;
-  onFill?: (pid: string, f: LayFill) => void; onNewGroup?: (pid: string) => void; onVector?: (f: File) => void;
+  onFill?: (pid: string, f: LayFill) => void; onNewGroup?: (pid: string) => void; onVector?: (f: File) => void; onLay?: (pids: string[], lay: boolean) => void;
 }) {
   const t = useT();
   const [view, setView] = useState<"pair" | "test">("pair");
   const [sel, setSel] = useState<number | null>(null);          // ชิ้นใน 3D ที่เลือกอยู่
   const [selP, setSelP] = useState<string | null>(null);        // ชิ้นแบบตัดที่เลือก (ยังไม่ได้เลือกชิ้นใน 3D)
   const [showTiny, setShowTiny] = useState(false);
+  const [layF, setLayF] = useState<"all" | "lay" | "off">("all");   // กรองการ์ดชิ้นแบบตัด
+  const [picked, setPicked] = useState<Set<string>>(new Set());    // ติ๊กหลายการ์ด
   const [parts, setParts] = useState<Bag3dPart[] | null | "err">(null);
   const [shapes, setShapes] = useState<ShapeMesh[] | null>(null);
   const vecRef = useRef<HTMLInputElement>(null);
@@ -134,8 +140,8 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
   const meshes = model?.meshes ?? [];
   const pieceOf = (m?: Lay3dMesh | null) => (m ? meshPiece(m, pieces) : null);
   const hot = sel != null ? `m${sel}` : selP;
-  const sig = JSON.stringify([model?.file, model?.meshes, view, hot, pieces.map((p) => [p.id, p.fill])]);
-  useEffect(() => { if (!open) { setSel(null); setSelP(null); } }, [open]);
+  const sig = JSON.stringify([model?.file, model?.meshes, view, hot, pieces.map((p) => [p.id, p.fill, p.skip])]);
+  useEffect(() => { if (!open) { setSel(null); setSelP(null); setPicked(new Set()); } }, [open]);
   useEffect(() => {
     if (!open || !model?.file) { setShapes(null); return; }
     let ok = true;
@@ -148,6 +154,7 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
     const look = (p: LayPiece) => {
       if (view === "pair") return { color: colorOf(p.id) ?? "#c7d2fe" };
       if (p.fill?.kind === "plain") return { color: p.fill.color };
+      if (p.skip) return { color: "#cbd5e1" };   // ไม่วางบนผ้าลาย = เทา
       const k = letters.get(p.id) ?? "";
       let c = texCache.current.get(k); if (!c) { c = testTexture(k); texCache.current.set(k, c); }
       return { tex: c };
@@ -199,6 +206,11 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
 
   const cur = sel != null ? meshes[sel] : null;
   const curP = cur && sel != null ? pieceAt(sel) : selP ? pieces.find((p) => p.id === selP) ?? null : null;
+  const isForced = (p: LayPiece) => p.fill?.kind === "plain" || p.fill?.kind === "group";
+  const nLay = pieces.filter((p) => !isForced(p) && !p.skip).length;
+  const shownP = pieces.filter((p) => { const lay = !isForced(p) && !p.skip; return layF === "all" || (layF === "lay") === lay; });
+  const togglePick = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const layMany = (lay: boolean) => { if (!onLay) return; onLay([...picked].filter((id) => { const p = pieces.find((x) => x.id === id); return p && !isForced(p); }), lay); setPicked(new Set()); };
   const fillLabel = (p: LayPiece) => (p.fill?.kind === "plain" ? t("สีพื้น", "Plain") : p.fill?.kind === "group" ? (groups.find((g) => g.key === (p.fill as { group: string }).group)?.name ?? t("กลุ่ม", "Group")) : t("ผ้าลาย", "Patterned"));
   const chip = (m: Lay3dMesh, i?: number) => (i != null && !m.piece && twins[i] != null) ? { c: "bg-slate-100 text-slate-600", l: t(`ผิวใน/ขอบของ ${meshes[twins[i]!]?.name}`, `Inner/edge of ${meshes[twins[i]!]?.name}`) }
     : m.piece === "none" ? { c: "bg-slate-100 text-slate-600", l: t("ไม่ใช่ผ้า", "Not fabric") }
@@ -299,21 +311,47 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
         <div className="min-w-0">
           <div className="mb-1.5 text-xs text-slate-500">{sel != null && model ? t("กดชิ้นแบบตัด = จับคู่กับชิ้นที่เลือก", "Tap a pattern piece to match") : t("ชิ้นแบบตัด · กดเพื่อดูว่าอยู่ตรงไหนในโมเดล", "Pattern pieces · tap to see where it is")}</div>
           {pieces.length === 0 ? <div className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">{t("ยังไม่มีชิ้นแบบตัด — กด “แนบไฟล์ vector”", "No pattern pieces yet — use “Attach vector file”")}</div> : (
+            <>
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              {([["all", t("ทั้งหมด", "All"), pieces.length], ["lay", t("วาง", "Lay"), nLay], ["off", t("ไม่วาง", "Not laid"), pieces.length - nLay]] as const).map(([k, l, n]) => (
+                <button key={k} type="button" onClick={() => setLayF(k)} aria-pressed={layF === k}
+                  className={`h-7 rounded-full border px-2.5 text-xs ${layF === k ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l} {n}</button>
+              ))}
+            </div>
+            {!ro && onLay && picked.size > 0 && (
+              <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-indigo-50 px-2 py-1.5 text-xs text-indigo-800">
+                <span className="mr-auto">{t(`เลือก ${picked.size} ชิ้น`, `${picked.size} selected`)}</span>
+                <button type="button" onClick={() => layMany(true)} className="h-7 rounded-md border border-indigo-200 bg-white px-2 hover:bg-indigo-100">{t("ตั้งเป็นวาง", "Set to lay")}</button>
+                <button type="button" onClick={() => layMany(false)} className="h-7 rounded-md border border-indigo-200 bg-white px-2 hover:bg-indigo-100">{t("ตั้งเป็นไม่วาง", "Set to not laid")}</button>
+                <button type="button" onClick={() => setPicked(new Set())} className="h-7 rounded-md px-2 hover:bg-indigo-100">{t("ล้าง", "Clear")}</button>
+              </div>
+            )}
             <div className="grid max-h-[560px] grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3 md:grid-cols-2">
-              {pieces.map((p) => {
+              {shownP.length === 0 && <div className="col-span-full rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">{t("ไม่มีชิ้นในตัวกรองนี้", "No pieces in this filter")}</div>}
+              {shownP.map((p) => {
                 const c = colorOf(p.id) ?? "#64748b";
                 const n = meshes.filter((m) => meshPiece(m, pieces)?.id === p.id).length;
                 const on = curP?.id === p.id;
+                const forced = isForced(p), lay = !forced && !p.skip;
                 return (
-                  <button key={p.id} type="button" onClick={() => clickPiece(p.id)} aria-pressed={on}
-                    className={`flex flex-col items-center gap-1 rounded-xl border bg-white p-2 text-center text-xs hover:bg-slate-50 ${on ? "ring-2 ring-indigo-500" : "border-slate-200"}`}>
-                    <PieceThumb piece={p} size={64} color={c} />
-                    <span className="flex w-full items-center justify-center gap-1 truncate"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c }} /><b>{letters.get(p.id)}</b> <span className="truncate">{p.name}</span></span>
-                    <span className="text-[11px] text-slate-500">{fillLabel(p)}{model ? ` · ${t(`ใน 3D ${n}/${Math.max(1, p.count)}`, `in 3D ${n}/${Math.max(1, p.count)}`)}` : ""}</span>
-                  </button>
+                  <div key={p.id} className={`relative flex flex-col items-center gap-1 rounded-xl border bg-white p-2 text-center text-xs ${on ? "ring-2 ring-indigo-500" : "border-slate-200"} ${lay ? "" : "opacity-60"}`}>
+                    {!ro && onLay && <input type="checkbox" checked={picked.has(p.id)} onChange={() => togglePick(p.id)} aria-label={t("เลือกชิ้นนี้", "Select this piece")} className="absolute left-2 top-2 h-4 w-4 accent-indigo-600" />}
+                    {!lay && <span className="absolute right-2 top-2 rounded bg-slate-100 px-1.5 text-[10px] text-slate-600">{t("ไม่วาง", "Not laid")}</span>}
+                    <button type="button" onClick={() => clickPiece(p.id)} aria-pressed={on} className="flex w-full flex-col items-center gap-1 rounded-lg hover:bg-slate-50">
+                      <PieceThumb piece={p} size={64} color={c} />
+                      <span className="flex w-full items-center justify-center gap-1 truncate"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c }} /><b>{letters.get(p.id)}</b> <span className="truncate">{p.name}</span></span>
+                      <span className="text-[11px] text-slate-500">{fillLabel(p)}{model ? ` · ${t(`ใน 3D ${n}/${Math.max(1, p.count)}`, `in 3D ${n}/${Math.max(1, p.count)}`)}` : ""}</span>
+                    </button>
+                    {onLay && (
+                      <ToggleSwitch size="sm" tone="blue" on={lay} disabled={ro || forced} onChange={(v) => onLay([p.id], v)}
+                        title={forced ? t("ชิ้นสีพื้น (กลุ่มวัสดุ) ไม่ต้องวางบนผ้า", "Plain / material-group pieces are never laid") : t("วาง = ต้องวางบนผ้าลาย · ไม่วาง = ไม่ขึ้นในรายการวาง", "Lay = must be laid on the patterned fabric · Not laid = left out of the lay list")}
+                        label={<span className={`text-[11px] ${lay ? "text-indigo-700" : "text-slate-500"}`}>{lay ? t("วาง", "Lay") : t("ไม่วาง", "Not laid")}</span>} />
+                    )}
+                  </div>
                 );
               })}
             </div>
+            </>
           )}
         </div>
       </div>
