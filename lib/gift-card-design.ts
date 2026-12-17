@@ -1059,3 +1059,32 @@ export function cardStatus(c: { printed_at?: string | null; hand_written_at?: st
   if (c.printed_at) return { key: "printed", label: "พิมพ์แล้ว", label_en: "Printed", tone: "success" };
   return { key: "draft", label: "ร่างไว้", label_en: "Draft", tone: "accent" };
 }
+
+// ─── ฟอนต์ข้อความลูกค้า (เลือกตอนเลือกการ์ด · เจ้าของเลือก 2026-12-17) ───
+// เปลี่ยนเฉพาะชิ้นที่มี role (ข้อความ · ถึง · จาก) ทั้งใบพร้อมกัน · หัวการ์ด/ข้อความตกแต่งของแม่แบบไม่แตะ · แม่แบบเดิมไม่ถูกแก้
+export type RoleLook = { font: string; size: number };
+/** ฟอนต์ + ขนาดของข้อความลูกค้าตอนนี้ (ดูชิ้น message ก่อน ไม่มีก็ชิ้น role แรก) · ไม่มีชิ้น role = null */
+export function roleLook(doc: CardDoc): RoleLook | null {
+  const els = allEls(doc).filter((e) => e.kind === "text" && e.role && e.style);
+  const e = els.find((x) => x.role === "message") ?? els[0];
+  return e?.style ? { font: e.style.font, size: e.style.size } : null;
+}
+/** ใส่ฟอนต์ และ/หรือ คูณขนาด (scale เช่น 1.1 = ใหญ่ขึ้น 10%) ให้ทุกชิ้นที่มี role · ขนาดอยู่ในช่วง FONT_SIZE_MIN–MAX */
+export function withRoleLook(doc: CardDoc, look: { font?: string | null; scale?: number | null }): CardDoc {
+  const font = look.font || null;
+  const scale = look.scale && Number.isFinite(look.scale) && look.scale > 0 ? look.scale : 1;
+  if (!font && scale === 1) return doc;
+  const map = (list: CardEl[]) => list.map((e) => {
+    if (e.kind !== "text" || !e.role || !e.style) return e;
+    const size = Math.round(Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, e.style.size * scale)) * 10) / 10;
+    return { ...e, style: { ...e.style, ...(font ? { font } : {}), size } };
+  });
+  return { ...doc, els: map(doc.els), ...(isFolded(doc) && doc.inside ? { inside: { ...doc.inside, els: map(doc.inside.els) } } : {}) };
+}
+/** มีอักษรไทยไหม (ไว้กรองฟอนต์ที่อ่านไทยไม่ได้ออก) */
+export const hasThaiText = (s: string) => /[\u0E00-\u0E7F]/.test(s);
+/** ขั้นปุ่มขนาดตัวอักษร (เล็กลง/ใหญ่ขึ้นทีละ 10%) · ขอบเขตรวม 50%–200% ของแม่แบบ */
+export const ROLE_SCALE_STEP = 0.1;
+export const ROLE_SCALE_MIN = 0.5;
+export const ROLE_SCALE_MAX = 2;
+export const stepRoleScale = (cur: number, dir: 1 | -1) => Math.round(Math.min(ROLE_SCALE_MAX, Math.max(ROLE_SCALE_MIN, (cur || 1) + dir * ROLE_SCALE_STEP)) * 100) / 100;

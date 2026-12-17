@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { ResizableModal } from "@/components/resizable-modal";
 import { embedUrl } from "@/lib/embed-url";
+import { tr } from "@/lib/lang";
 
 /** เติม embed=1 ให้ลิงก์ภายใน — ตัวจริงอยู่ lib/embed-url (ของกลางเบา ๆ อย่าง split-screen ใช้ได้โดยไม่ลากป๊อปมาด้วย) */
 export { embedUrl };
@@ -39,10 +40,15 @@ export function EmbedModal({ url, title, onClose, storageKey = "erp_embed_popup_
   /** เปิดทับลิ้นชัก (z-[200]) → zClass "z-[260]" + portal (ส่งต่อให้ ResizableModal) */
   zClass?: string; portal?: boolean;
 }) {
+  // แอปที่ติดตั้ง (PWA) — ลิงก์แท็บใหม่จะเด้งออกไปเบราว์เซอร์ Chrome (เจ้าของแจ้ง 2026-12-17) → ซ่อนปุ่ม "เปิดเต็มจอ" ในแอป · เบราว์เซอร์ปกติเหมือนเดิม
+  const [installed, setInstalled] = useState(false);
+  useEffect(() => {
+    setInstalled(window.matchMedia?.("(display-mode: standalone)").matches || (window.navigator as unknown as { standalone?: boolean }).standalone === true);
+  }, []);
   return (
     <ResizableModal onClose={onClose} storageKey={storageKey} zClass={zClass} portal={portal}
       title={<span className="text-base font-semibold text-slate-800 truncate">{title}</span>}
-      headerActions={<a href={url} target="_blank" rel="noopener" className="text-xs text-blue-600 hover:underline mr-1 shrink-0">เปิดเต็มจอ ↗</a>}>
+      headerActions={installed ? undefined : <a href={url} target="_blank" rel="noopener" className="text-xs text-blue-600 hover:underline mr-1 shrink-0">{tr("เปิดเต็มจอ ↗", "Open full page ↗")}</a>}>
       <iframe src={embedUrl(url)} title={title} className="w-full h-full border-0 bg-slate-50" />
     </ResizableModal>
   );

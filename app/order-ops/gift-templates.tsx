@@ -13,9 +13,10 @@
 // 2 ภาษา: useT() ในคอมโพเนนต์ · tr() ในตัวช่วยนอกคอมโพเนนต์ · ชื่อกลุ่ม "ไม่มีกลุ่ม" เป็นค่าข้อมูล (ส่ง API) แปลแค่ตอนแสดง
 // ============================================================
 
-import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { EmbedModal } from "@/components/embed-modal";
 import dynamic from "next/dynamic";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { Popover } from "@/components/popover";
@@ -45,7 +46,8 @@ const post = <T = Record<string, unknown>,>(body: Record<string, unknown>) => gc
 const del = (body: Record<string, unknown>) => gcJson<{ ids?: string[] }>("/api/order-gift-cards", { method: "DELETE", body: JSON.stringify(body) });
 
 /** แม่แบบการ์ด — part = หัวข้อไหนในหน้าตั้งค่า · reloadKey เปลี่ยน = โหลดใหม่ · onChanged = แจ้งหัวข้ออื่น (ถังขยะ ↔ รายการ)
- *  newTab = ปุ่มแก้/สร้าง/ทำสำเนา เปิดตัวออกแบบในแท็บใหม่ (ใช้ในป๊อปตั้งค่าการ์ดของหน้าทำตัวอย่าง — งานที่ทำค้างไม่หาย) */
+ *  newTab = ปุ่มแก้/สร้าง/ทำสำเนา เปิดตัวออกแบบเป็นป๊อปในหน้านี้ (EmbedModal · ใช้ในป๊อปตั้งค่าการ์ดของหน้าทำตัวอย่าง — งานที่ทำค้างไม่หาย)
+ *    เดิมเปิดแท็บใหม่ → แอปที่ติดตั้ง (/app/<key> · PWA) เด้งออกไป Chrome (เจ้าของแจ้ง 2026-12-17) จึงเปลี่ยนเป็นป๊อป · ชื่อ prop คงเดิมกันหน้าอื่นพัง */
 export function GiftTemplates({ part = "templates", reloadKey = 0, onChanged, newTab = false }: { part?: "templates" | "fonts" | "trash"; reloadKey?: number; onChanged?: () => void; newTab?: boolean }) {
   if (part === "fonts") return <BrandFonts />;
   if (part === "trash") return <TemplateTrash reloadKey={reloadKey} onChanged={onChanged} />;
@@ -64,6 +66,8 @@ function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onC
   const [aiOpen, setAiOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const onChangedRef = useRef(onChanged); onChangedRef.current = onChanged;
+  /** ตัวออกแบบที่เปิดเป็นป๊อปอยู่ (โหมด newTab) — null = ปิด */
+  const [embed, setEmbed] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setErr(null);
@@ -119,14 +123,11 @@ function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onC
     if (to) void moveTo(id, to);
   };
   const copy = async (tp: Tpl) => {
-    // แท็บใหม่ต้องเปิดตอนกด (ก่อนรอ API) ไม่งั้นเบราว์เซอร์บล็อกป๊อปอัป
-    const win = newTab ? window.open("about:blank", "_blank") : null;
     try {
       const j = await post<{ id: string }>({ action: "template_copy", from: tp.id });
       const url = `/order-ops/gift-cards/template?id=${j.id}`;
-      if (win) win.location.href = url; else router.push(url);
-      if (newTab) changed();
-    } catch (e) { win?.close(); toast.error((e as Error).message); }
+      if (newTab) { changed(); setEmbed(url); } else router.push(url);
+    } catch (e) { toast.error((e as Error).message); }
   };
   const remove = async (tp: Tpl) => {
     let cards = 0;
@@ -175,9 +176,14 @@ function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onC
   const iconBtn = "inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30";
   const textBtn = "inline-flex h-7 items-center rounded-md border border-slate-200 px-2 text-[12px] hover:bg-slate-50";
   const changeTypeHint = t("เปลี่ยนชนิดในหน้าแก้", "Change the type on the edit page");
-  const tab = newTab ? { target: "_blank", rel: "noopener" } : {};
+  // โหมด newTab: กดลิงก์ = เปิดตัวออกแบบเป็นป๊อปในหน้านี้ (ไม่เปิดแท็บใหม่ — แอปที่ติดตั้งจะเด้งไป Chrome)
+  const tab = newTab ? { onClick: (e: MouseEvent<HTMLAnchorElement>) => { e.preventDefault(); setEmbed(e.currentTarget.getAttribute("href")); } } : {};
   return (
     <div>
+      {embed && (
+        <EmbedModal url={embed} title={t("ออกแบบแม่แบบการ์ด", "Card template designer")} storageKey="gift-template-embed" zClass="z-[260]" portal
+          onClose={() => { setEmbed(null); void load(); changed(); }} />
+      )}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <p className="text-[12px] text-slate-500">{t("ออกแบบครั้งเดียว ใบต่อไปพนักงานแก้แค่ข้อความ · ลากด้ามจับ ⋮⋮ หรือกด ▲▼ เพื่อเลื่อนลำดับ (บันทึกเอง ย้อนได้) · เลข 1, 2, 3 = ลำดับที่พนักงานเห็นตอนเลือกการ์ด", "Design once — after that staff only edit the message · Drag the ⋮⋮ handle or press ▲▼ to reorder (saves automatically, can be undone) · Numbers 1, 2, 3 = the order staff see when picking a card")}</p>
         <div className="flex flex-wrap items-center gap-2">
@@ -250,7 +256,7 @@ function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onC
                     </div>
                     {/* ปุ่มแถวเดียว (เจ้าของสั่ง 2026-12-14): แก้ + เมนู ⋯ (ทำสำเนา · ย้ายกลุ่ม · คืนค่าเดิม · ลบ) */}
                     <div className="mt-2 flex items-center gap-1">
-                      <Link {...tab} href={`/order-ops/gift-cards/template?id=${encodeURIComponent(tp.id)}`} className={`${textBtn} gap-1`}><Icon value="i:pencil" className="h-3.5 w-3.5" />{t("แก้", "Edit")}{newTab && <Icon value="i:external-link" className="h-3 w-3" />}</Link>
+                      <Link {...tab} href={`/order-ops/gift-cards/template?id=${encodeURIComponent(tp.id)}`} className={`${textBtn} gap-1`}><Icon value="i:pencil" className="h-3.5 w-3.5" />{t("แก้", "Edit")}</Link>
                       <span className="flex-1" />
                       <Popover align="right" panelClassName="w-56 p-1 text-[13px]"
                         trigger={(toggle) => <button type="button" onClick={toggle} aria-label={t(`คำสั่งอื่นของ ${tp.name}`, `More actions for ${tp.name}`)} title={t("ทำสำเนา · ย้ายกลุ่ม · ลบ", "Duplicate · Move · Delete")} className={iconBtn}><Icon value="i:dots-vertical" /></button>}>
@@ -294,7 +300,7 @@ function TplMoreMenu({ close, newTab, otherGroups, editedBuiltin, onCopy, onMove
   return (
     <div>
       {/* ทำสำเนา: แท็บใหม่ต้องเปิดตอนกด — onCopy เปิดแท็บก่อนรอ API (ปิดเมนูหลังเรียก) */}
-      <button type="button" onClick={() => { onCopy(); close(); }} className={item}><Icon value="i:copy" className="h-3.5 w-3.5 text-slate-500" />{t("ทำสำเนา", "Duplicate")}{newTab && <Icon value="i:external-link" className="ml-auto h-3 w-3 text-slate-400" />}</button>
+      <button type="button" onClick={() => { onCopy(); close(); }} className={item}><Icon value="i:copy" className="h-3.5 w-3.5 text-slate-500" />{t("ทำสำเนา", "Duplicate")}</button>
       <button type="button" onClick={() => setMoving(true)} className={item}><Icon value="i:folder" className="h-3.5 w-3.5 text-slate-500" />{t("ย้ายกลุ่ม…", "Move to group…")}<Icon value="i:chevron-right" className="ml-auto h-3.5 w-3.5 text-slate-400" /></button>
       {editedBuiltin && <button type="button" onClick={run(onReset)} className={`${item} text-amber-700 hover:bg-amber-50`}><Icon value="i:arrow-back-up" className="h-3.5 w-3.5" />{t("คืนค่าเดิม", "Restore original")}</button>}
       <div className="my-1 border-t border-slate-100" />

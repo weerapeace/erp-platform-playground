@@ -48,6 +48,7 @@ export const RECENT_KEYS = {
   msgIcons:    "erp-recent-msg-icons",        // ไอคอนในข้อความแจ้งเตือน (components/discord-card-editor › ปุ่มแทรกไอคอน) — id = key ไอคอน
   customerPreviews: "erp-recent-customer-previews", // ทำตัวอย่างให้ลูกค้า (/order-ops/customer-preview) — ตัวอย่างล่าสุด 10 อัน (ทั้งก้อน lib/customer-preview PreviewDraft)
   giftCardTemplates: "erp-recent-gift-card-templates", // ป๊อปเลือกแม่แบบการ์ด (components/card-designer/template-picker) — กลุ่ม "ล่าสุด" (id = แม่แบบ)
+  giftCardFonts: "erp-recent-gift-card-fonts", // แถบฟอนต์ข้อความลูกค้า (components/card-designer/font-bar) — ฟอนต์ที่ใช้ล่าสุดขึ้นก่อน (id = family / upload:<id>)
 } as const;
 
 type WithId = { id: string };

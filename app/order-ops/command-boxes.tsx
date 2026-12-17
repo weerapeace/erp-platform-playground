@@ -23,7 +23,8 @@ import { ERPModal } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { PHRASE_UNITS, choiceGroups, fillPhrase, phraseNeeds, phrasesOf, type CommandDetail } from "@/lib/order-ops";
-import { acceptsMessage, fillTexts, foldLine, groupTemplates, hasRole, isFolded, isSpecialTemplate, roleTexts, suggestMessages, type CardDoc } from "@/lib/gift-card-design";
+import { acceptsMessage, fillTexts, foldLine, groupTemplates, hasRole, isFolded, isSpecialTemplate, roleLook, roleTexts, stepRoleScale, suggestMessages, withRoleLook, type CardDoc } from "@/lib/gift-card-design";
+import { CardFontBar } from "@/components/card-designer/font-bar";
 import { inputCls, labelText, optText, opsJson, type OptionRow } from "./shared";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -196,6 +197,8 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   /** หน้าตาที่แก้ในป๊อป (ย้ายข้อความ/เพิ่มข้อความ/ออกแบบเต็ม) — null = ใช้หน้าตาแม่แบบ/การ์ดเดิม */
   const [edited, setEdited] = useState<CardDoc | null>(null);
   const [full, setFull] = useState(false);
+  /** ขนาดข้อความลูกค้าเทียบแม่แบบ (ปุ่ม A-/A+ · 1 = เท่าแม่แบบ) — ตัวขนาดจริงอยู่ใน edited แล้ว ตัวนี้ไว้โชว์ % */
+  const [scale, setScale] = useState(1);
   /** ป๊อปเลือกแม่แบบที่เปิดอยู่: false = ใส่ข้อความ · true = การ์ดสำเร็จรูป · null = ปิด */
   const [pickFor, setPickFor] = useState<boolean | null>(null);
   const toast = useToast();
@@ -261,10 +264,26 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   // เปลี่ยนแล้วย้อนกลับได้จากแจ้งผลมุมจอ (คืนแบบเดิม + หน้าตาที่ลากแก้ไว้)
   const choose = (x: Tpl, r: boolean) => {
     if (r === ready && x.id === shownTpl?.id) return;
-    const prev = { ready, template_id: detail.template_id ?? "", edited };
-    setEdited(null);
+    const prev = { ready, template_id: detail.template_id ?? "", edited, scale };
+    setEdited(null); setScale(1);
     onChange(r === ready ? { template_id: x.id } : { ready: r, template_id: x.id });
-    toast.undo(tt(`เปลี่ยนเป็นแบบ "${x.name}" แล้ว`, `Switched to "${x.name}"`), () => { setEdited(prev.edited); onChange({ ready: prev.ready, template_id: prev.template_id }); }, { label: tt("ย้อนกลับ", "Undo") });
+    toast.undo(tt(`เปลี่ยนเป็นแบบ "${x.name}" แล้ว`, `Switched to "${x.name}"`), () => { setEdited(prev.edited); setScale(prev.scale); onChange({ ready: prev.ready, template_id: prev.template_id }); }, { label: tt("ย้อนกลับ", "Undo") });
+  };
+  // ฟอนต์ข้อความลูกค้า (เจ้าของเลือก 2026-12-17): เปลี่ยน = ใส่ลง edited (หน้าตาการ์ดของคำสั่งนี้) · แม่แบบไม่ถูกแก้ · ย้อนกลับได้
+  const look = working ? roleLook(working) : null;
+  const tplFont = (baseDoc ? roleLook(baseDoc) : null)?.font ?? null;
+  const setFont = (f: string) => {
+    if (!base || f === look?.font) return;
+    const prev = edited;
+    setEdited(withRoleLook(base, { font: f }));
+    toast.undo(tt("เปลี่ยนฟอนต์ข้อความแล้ว", "Message font changed"), () => setEdited(prev), { label: tt("ย้อนกลับ", "Undo") });
+  };
+  const setSize = (dir: 1 | -1) => {
+    if (!base) return;
+    const next = stepRoleScale(scale, dir);
+    if (next === scale) return;
+    setEdited(withRoleLook(base, { scale: next / scale }));
+    setScale(next);
   };
   const fromNote = useMemo(() => suggestMessages(note), [note]);
   const askAi = async () => {
@@ -336,9 +355,12 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
         </div>
       )) : working ? (
         <CardQuickEdit doc={working} onChange={setEdited} message={message} onMessage={(v) => onChange({ message: v })} maxHeight={200}
-          onFull={() => setFull(true)} onReset={edited ? () => setEdited(null) : undefined} />
+          onFull={() => setFull(true)} onReset={edited ? () => { setEdited(null); setScale(1); } : undefined} />
       ) : (
         <textarea value={message} onChange={(e) => onChange({ message: e.target.value })} rows={3} placeholder={tt("ข้อความบนการ์ด", "Card message")} className={inputCls} />
+      )}
+      {!ready && working && look && (
+        <CardFontBar font={look.font} templateFont={tplFont} text={message} onFont={setFont} scale={scale} onSize={setSize} />
       )}
       {!ready && (
         <div className="space-y-1.5 rounded-md bg-slate-50 p-2">

@@ -22,7 +22,8 @@ export type PreviewStyle = EngraveType | "all";
 
 export type PreviewModel = { id: string; code: string; name: string; image_key?: string | null };
 export type PreviewEngrave = { model: PreviewModel | null; colorIds: string[]; text: string; font: string; style: PreviewStyle; position: EngravePosition };
-export type PreviewCard = { templateId: string | null; message: string; to: string; from: string };
+/** font = ฟอนต์ข้อความลูกค้าที่เลือกเอง ("" = ตามแม่แบบ) · scale = ขนาดเทียบแม่แบบ (1 = เท่าแม่แบบ) */
+export type PreviewCard = { templateId: string | null; message: string; to: string; from: string; font?: string; scale?: number };
 export type PreviewTab = "engrave" | "card";
 
 /** ตัวอย่าง 1 อัน (เก็บในเครื่อง) */
@@ -92,7 +93,7 @@ export function normalizeDraft(raw: unknown): PreviewDraft | null {
     brandId: str(r.brandId, 80) || null,
     tab: r.tab === "card" ? "card" : "engrave",
     engrave: { model, colorIds, text: str(e.text, 40), font: str(e.font, 120), style, position },
-    card: { templateId: str(c.templateId, 120) || null, message: str(c.message, 2000), to: str(c.to, 200), from: str(c.from, 200) },
+    card: { templateId: str(c.templateId, 120) || null, message: str(c.message, 2000), to: str(c.to, 200), from: str(c.from, 200), font: str(c.font, 120), scale: typeof c.scale === "number" && c.scale >= 0.5 && c.scale <= 2 ? Math.round(c.scale * 100) / 100 : 1 },
   };
 }
 

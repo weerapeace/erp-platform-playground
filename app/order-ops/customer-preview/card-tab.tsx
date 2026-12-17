@@ -6,7 +6,8 @@
 // - บันทึก/คัดลอกรูป PNG = หน้าตาเดียวกับตอนพิมพ์ (lib/gift-card-png) · ไม่บันทึกการ์ดลงฐานข้อมูล
 // - 2026-12-14 (เจ้าของเลือกข้อเสนอ 1-4): ป้าย กรอกได้/สำเร็จรูป ทุกแม่แบบ + ตัวกรอง · เตือนเมื่อเลือกสำเร็จรูปแต่มีข้อความค้าง
 //   ป๊อปตั้งค่าการ์ด (card-settings.tsx · สิทธิ์ order_ops.manage) เปิดจากปุ่มมุมบน / ฟันเฟืองข้อความสำเร็จรูป / ฟันเฟืองแม่แบบ
-//   แก้แม่แบบในแท็บใหม่ → กลับมาหน้านี้ (focus) โหลดรายการใหม่ให้เอง
+//   แก้แม่แบบ = ป๊อปในหน้านี้ (EmbedModal · ไม่เด้งออกไป Chrome ตอนใช้แอปที่ติดตั้ง) → ปิดป๊อปแล้วโหลดรายการใหม่ให้เอง
+// - 2026-12-17: แถบฟอนต์ข้อความ (ของกลาง CardFontBar) + ขนาดตัวอักษร — เก็บใน PreviewCard.font / scale ไม่แก้แม่แบบ
 // ============================================================
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -15,7 +16,8 @@ import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { CardPreview, useCardFonts, type UploadedFont } from "@/components/card-designer/preview";
-import { acceptsMessage, faceDoc, fillTexts, foldLine, groupTemplates, hasRole, isFolded, TEMPLATE_FILL_LABEL, type CardDoc } from "@/lib/gift-card-design";
+import { CardFontBar } from "@/components/card-designer/font-bar";
+import { acceptsMessage, faceDoc, fillTexts, foldLine, groupTemplates, hasRole, isFolded, roleLook, stepRoleScale, TEMPLATE_FILL_LABEL, withRoleLook, type CardDoc } from "@/lib/gift-card-design";
 import { copyBlobToClipboard, downloadBlob } from "@/lib/image-clipboard";
 import { imageFileName } from "@/lib/html-to-png";
 import type { PreviewCard } from "@/lib/customer-preview";
@@ -86,7 +88,16 @@ export function CardTab({ value, onChange, brandId, options, customerName, fileN
   // ยังไม่ได้เลือกแม่แบบ / แม่แบบที่จำไว้ถูกลบ → จำตัวที่ใช้อยู่
   useEffect(() => { if (tpl && tpl.id !== value.templateId) onChange({ templateId: tpl.id }); }, [tpl?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const doc = useMemo(() => (tpl ? fillTexts(tpl.doc, { message: value.message, to: value.to, from: value.from }) : null), [tpl, value.message, value.to, value.from]);
+  const doc = useMemo(() => (tpl ? withRoleLook(fillTexts(tpl.doc, { message: value.message, to: value.to, from: value.from }), { font: value.font, scale: value.scale }) : null), [tpl, value.message, value.to, value.from, value.font, value.scale]);
+  const tplFont = useMemo(() => (tpl ? roleLook(fillTexts(tpl.doc, { message: value.message || " " }))?.font ?? null : null), [tpl, value.message]);
+  const curFont = value.font || tplFont;
+  const setFont = (f: string) => {
+    const prev = value.font ?? "";
+    const next = f === tplFont ? "" : f;
+    if (next === prev) return;
+    onChange({ font: next });
+    toast.undo(t("เปลี่ยนฟอนต์ข้อความแล้ว", "Message font changed"), () => onChange({ font: prev }), { label: t("ย้อนกลับ", "Undo") });
+  };
 
   const run = async (kind: "save" | "copy") => {
     if (!doc) return;
@@ -146,6 +157,10 @@ export function CardTab({ value, onChange, brandId, options, customerName, fileN
               </span>
             </div>
           ) : <p className="flex items-center gap-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500"><Icon value="i:lock" className="h-3.5 w-3.5" />{t("การ์ดสำเร็จรูป — ข้อความพิมพ์มาในตัว (ไม่มีช่องกรอก)", "Pre-printed card — the text is printed in (no message box)")}</p>}
+          {fillable && (
+            <CardFontBar font={curFont} templateFont={tplFont} text={value.message} uploaded={fonts} onFont={setFont}
+              scale={value.scale ?? 1} onSize={(dir) => onChange({ scale: stepRoleScale(value.scale ?? 1, dir) })} />
+          )}
           {(hasRole(tpl.doc, "to") || hasRole(tpl.doc, "from")) && (
             <div className="grid gap-2 sm:grid-cols-2">
               {hasRole(tpl.doc, "to") && <label className="text-xs text-slate-500">{t("ถึง", "To")}<input value={value.to} onChange={(e) => onChange({ to: e.target.value })} className={`${inputCls} mt-1`} /></label>}
