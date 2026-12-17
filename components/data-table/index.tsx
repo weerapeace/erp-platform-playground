@@ -24,6 +24,7 @@ import {
   type TableHeight, normalizeTableHeight, resolveTableMaxHeight, tableHeightLabel, clampPx,
   readStoredTableHeight, writeStoredTableHeight, TABLE_HEIGHT_ROW_CHOICES,
 } from "@/lib/table-height";
+import { Popover } from "@/components/popover";
 import { useVoiceHandler } from "@/components/voice-assistant/page-handlers";
 import { usePageStickyTable, topChromeBottom } from "./page-sticky";
 import { type ToolbarPinKey, TOOLBAR_PIN_KEYS, toolbarPinLabel, readToolbarPins, writeToolbarPins, onToolbarPinsChange } from "@/lib/table-toolbar-pins";
@@ -81,6 +82,8 @@ declare module "@tanstack/react-table" {
     type?: "image";
     /** คำอธิบายหัวคอลัมน์ภาษาคน — โชว์ไอคอน ? ข้างชื่อคอลัมน์ ชี้/แตะดูได้ (สเปก 6 ธ.ค. สต๊อกออนไลน์ ข้อ 2) */
     help?: string;
+    /** คำอธิบายแบบกล่อง (มีป้ายสี/ตัวอย่าง) — กด ? แล้วเปิดกล่อง แทน tooltip ข้อความล้วน · ใช้คู่ help (help = ข้อความสำรอง/aria) */
+    helpPanel?: React.ReactNode;
     /** ไม่ส่งออกคอลัมน์นี้ตอน Export (เช่น ช่องปุ่มท้ายแถวที่หน้าวาดเอง) */
     noExport?: boolean;
   }
@@ -2472,7 +2475,15 @@ export function DataTable<T extends Record<string, unknown>>({
                             onClick={header.column.getToggleSortingHandler()}
                           >
                             {flexRender(header.column.columnDef.header, header.getContext())}
-                            {header.column.columnDef.meta?.help && (
+                            {header.column.columnDef.meta?.helpPanel ? (
+                              <span onClick={e => e.stopPropagation()} className="inline-flex normal-case">
+                                <Popover align="left" panelClassName="w-80 max-w-[90vw] p-3 text-left text-[12px] font-normal text-slate-700"
+                                  trigger={(toggle) => <button type="button" onClick={toggle} aria-label={header.column.columnDef.meta?.help ?? "?"}
+                                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-300 bg-white text-[10px] font-medium text-slate-500 hover:border-sky-400 hover:text-sky-700">?</button>}>
+                                  {() => header.column.columnDef.meta?.helpPanel}
+                                </Popover>
+                              </span>
+                            ) : header.column.columnDef.meta?.help && (
                               <span role="img" aria-label={header.column.columnDef.meta.help} title={header.column.columnDef.meta.help} onClick={e => e.stopPropagation()}
                                 className="inline-flex h-3.5 w-3.5 shrink-0 cursor-help items-center justify-center rounded-full border border-slate-300 text-[9px] font-medium normal-case text-slate-400">?</span>
                             )}

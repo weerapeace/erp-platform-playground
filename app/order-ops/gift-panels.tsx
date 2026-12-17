@@ -208,36 +208,79 @@ const overdue = (r: NoteRow) => !!r.ship_by_at && !r.closed && r.work !== "done"
 const pillCls = "inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium";
 /** แพ็ก / ส่ง รวมเป็นป้ายเดียว (ข้อเสนอ 2 · เจ้าของเลือก 2026-12-14) — ใช้ทั้งป้ายในตาราง/การ์ด และข้อความตอนส่งออก Excel
  *  ยกเลิก · ส่งแล้ว · แพ็กแล้ว งานยังไม่เสร็จ (แดง กันลืมสลัก/การ์ด) · แพ็กแล้ว HH:MM · เลยกำหนด (แดง) · ส่งภายในวันนี้/พรุ่งนี้ (เหลือง) · ส่งภายใน วันที่ */
-function packShip(r: NoteRow): { th: string; en: string; cls: string; title?: string } {
-  if (r.status === "cancelled") return { th: "ยกเลิก", en: "Cancelled", cls: "bg-slate-100 text-slate-500" };
-  if (r.status === "shipped") return { th: "ส่งแล้ว", en: "Shipped", cls: "bg-emerald-50 text-emerald-700" };
-  if (r.packed_at || r.status === "packed") {
-    const hm = r.packed_at ? ` ${new Date(r.packed_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "";
-    const title = r.packed_at ? fmt(r.packed_at) : undefined;
-    // ตัดที่แพ็ก (สวิตช์เปิด · r.closed) = ไม่นับค้างแล้ว → ป้ายเทา ไม่เตือนแดง
-    if (packedUndone(r)) return r.closed
-      // มีคำสั่งแล้วแต่ยังไม่กดเสร็จ = อาจแพ็กไปโดยยังไม่ทำงานพิเศษ → ส้มเตือนให้เช็ก (เจ้าของเลือก 2026-12-17 ข้อ 1) · ยังไม่มีคำสั่ง = เทาเหมือนเดิม
-      ? r.work === "todo"
-        ? { th: "แพ็กแล้ว · คำสั่งยังไม่ทำ", en: "Packed · instruction not done", cls: "bg-amber-100 text-amber-800", title: tr("ร้านแพ็กแล้ว แต่คำสั่งพิเศษยังไม่กดเสร็จ — เช็กว่าทำงานพิเศษแล้วหรือยัง ถ้าทำแล้วกดเสร็จได้เลย", "Packed by the shop but the instruction isn't marked done — check the special work was done, then mark it done") }
-        : { th: "แพ็กแล้ว ยังไม่ปิดงาน", en: "Packed, not closed", cls: "bg-slate-100 text-slate-600", title: tr("ร้านแพ็กแล้ว ไม่นับในงานค้าง", "Packed by the shop, not counted as open") }
-      : { th: "แพ็กแล้ว งานยังไม่เสร็จ", en: "Packed, work not done", cls: "bg-rose-100 text-rose-700", title };
-    return { th: `แพ็กแล้ว${hm}`, en: `Packed${hm}`, cls: "bg-emerald-50 text-emerald-700", title };
+type ShipPill = { th: string; en: string; cls: string; title?: string; icon?: string };
+/** ร้าน / ขนส่ง (แบบ A · เจ้าของเลือก 2026-12-17 ข้อเสนอ 1, 3, 4) — คืนป้าย 1-2 ใบ: สถานะร้าน + กำหนดส่ง
+ *  ข้อ 1: ร้านขึ้น "packed" (นัดขนส่ง/พิมพ์ใบปะหน้า) ≠ แพ็คจริง → "พิมพ์ใบปะหน้าแล้ว" · "แพ็คแล้ว" = แพ็คจริงที่สถานีแพ็ค (packed_at) เท่านั้น
+ *  ข้อ 3: แดง = อันตรายจริง (แพ็คจริง/ส่งแล้ว แต่งานพิเศษยังไม่เสร็จ · เลยกำหนด) · ใกล้กำหนด = เหลือง
+ *  ข้อ 4: ยังไม่แพ็คจริง = โชว์กำหนดส่งคู่เสมอ */
+function packShip(r: NoteRow): ShipPill[] {
+  if (r.status === "cancelled") return [{ th: "ยกเลิก", en: "Cancelled", cls: "bg-slate-100 text-slate-500" }];
+  const undone = packedUndone(r);
+  if (r.status === "shipped") return [undone
+    ? { th: "ส่งแล้ว แต่งานยังไม่เสร็จ", en: "Shipped, work not done", cls: "bg-rose-100 text-rose-700", icon: "i:alert-triangle", title: tr("ของออกไปแล้ว แต่สลัก/การ์ดยังไม่กดเสร็จ — เช็กว่าทำไปแล้วหรือยัง", "Already shipped but the engraving/card isn't marked done — check whether it was done") }
+    : { th: "ส่งแล้ว", en: "Shipped", cls: "bg-emerald-50 text-emerald-700", icon: "i:truck" }];
+  if (r.packed_at) {
+    const hm = new Date(r.packed_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    if (undone) return [r.closed && r.work !== "todo"
+      ? { th: `แพ็คแล้ว ${hm} · ยังไม่ปิดงาน`, en: `Packed ${hm} · not closed`, cls: "bg-slate-100 text-slate-600", title: tr("แพ็คจริงแล้ว ไม่นับในงานค้าง", "Really packed, not counted as open") }
+      : { th: "แพ็คแล้ว แต่งานยังไม่เสร็จ", en: "Packed, work not done", cls: "bg-rose-100 text-rose-700", icon: "i:alert-triangle", title: tr(`แพ็คจริงที่สถานีแพ็คเมื่อ ${fmt(r.packed_at)} แต่สลัก/การ์ดยังไม่กดเสร็จ — เช็กของก่อนส่ง`, `Packed at the pack station ${fmt(r.packed_at)} but the engraving/card isn't marked done — check before shipping`) }];
+    return [{ th: `แพ็คแล้ว ${hm}`, en: `Packed ${hm}`, cls: "bg-emerald-50 text-emerald-700", icon: "i:package", title: fmt(r.packed_at) }];
   }
-  // ไม่มีกำหนดส่ง (ออเดอร์ยังไม่แพ็กส่วนใหญ่ยังไม่มีวันนี้จากร้าน) → "รอแพ็ก" ไม่ใช่ "ไม่มีกำหนดส่ง" ทุกแถว (เช็กข้อมูลจริง 2026-12-14: 180/180 ใบ)
-  if (!r.ship_by_at) return orderRow(r) ? { th: "รอแพ็ก", en: "To pack", cls: "bg-slate-100 text-slate-600", title: tr("ยังไม่มีกำหนดส่งจากร้าน", "No ship-by date from the shop yet") } : { th: "—", en: "—", cls: "text-slate-300" };
+  const out: ShipPill[] = [];
+  if (r.status === "packed") out.push({ th: "พิมพ์ใบปะหน้าแล้ว", en: "Label printed", cls: "bg-sky-50 text-sky-700", icon: "i:file-text", title: tr("ร้านนัดขนส่ง/พิมพ์ใบปะหน้าแล้ว แต่ยังไม่ได้แพ็คที่สถานีแพ็ค", "The shop arranged shipping / printed the label, but it isn't packed at the pack station yet") });
+  if (!r.ship_by_at) { if (!out.length && orderRow(r)) out.push({ th: "รอแพ็ค", en: "To pack", cls: "bg-slate-100 text-slate-600", title: tr("ยังไม่มีกำหนดส่งจากร้าน", "No ship-by date from the shop yet") }); return out; }
   const due = new Date(r.ship_by_at).getTime();
   const t0 = startTodayTH();
   const title = fmt(r.ship_by_at);
-  if (due < Date.now()) { const d = Math.max(1, Math.ceil((Date.now() - due) / DAY)); return { th: `เลยกำหนด ${d} วัน`, en: `${d}d overdue`, cls: "bg-rose-100 text-rose-700", title }; }
-  if (due < t0 + DAY) return { th: "ส่งภายในวันนี้", en: "Ship today", cls: "bg-amber-100 text-amber-800", title };
-  if (due < t0 + 2 * DAY) return { th: "ส่งภายในพรุ่งนี้", en: "Ship by tomorrow", cls: "bg-amber-50 text-amber-700", title };
-  const dm = (loc: string) => new Date(r.ship_by_at as string).toLocaleDateString(loc, { day: "numeric", month: "short" });
-  return { th: `ส่งภายใน ${dm("th-TH")}`, en: `Ship by ${dm("en-GB")}`, cls: "bg-slate-100 text-slate-600", title };
+  if (due < Date.now()) { const d = Math.max(1, Math.ceil((Date.now() - due) / DAY)); out.push({ th: `เลยกำหนด ${d} วัน`, en: `${d}d overdue`, cls: "bg-rose-100 text-rose-700", icon: "i:clock", title }); }
+  else if (due < t0 + DAY) out.push({ th: "ส่งภายในวันนี้", en: "Ship today", cls: "bg-amber-100 text-amber-800", icon: "i:clock", title });
+  else if (due < t0 + 2 * DAY) out.push({ th: "ส่งภายในพรุ่งนี้", en: "Ship by tomorrow", cls: "bg-amber-50 text-amber-700", title });
+  else { const dm = (loc: string) => new Date(r.ship_by_at as string).toLocaleDateString(loc, { day: "numeric", month: "short" }); out.push({ th: `ส่งภายใน ${dm("th-TH")}`, en: `Ship by ${dm("en-GB")}`, cls: "bg-slate-100 text-slate-600", title }); }
+  return out;
 }
 function PackShipPill({ r }: { r: NoteRow }) {
   const t = useT();
-  const p = packShip(r);
-  return <span className={`${pillCls} ${p.cls}`} title={p.title}>{t(p.th, p.en)}</span>;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {packShip(r).map((p) => <span key={p.th} className={`${pillCls} items-center gap-1 ${p.cls}`} title={p.title}>{p.icon && <Icon value={p.icon} size={12} />}{t(p.th, p.en)}</span>)}
+    </div>
+  );
+}
+/** คำอธิบายป้าย (ข้อเสนอ 5) — กด ? ที่หัวคอลัมน์ */
+function ShipLegend() {
+  const t = useT();
+  const row = (cls: string, th: string, en: string, dth: string, den: string) => <li className="flex items-start gap-2"><span className={`${pillCls} shrink-0 ${cls}`}>{t(th, en)}</span><span className="text-slate-600">{t(dth, den)}</span></li>;
+  return (
+    <div className="space-y-2">
+      <div className="font-medium text-slate-800">{t("ร้าน / ขนส่ง อ่านยังไง", "How to read Shop / shipping")}</div>
+      <ul className="space-y-1.5">
+        {row("bg-sky-50 text-sky-700", "พิมพ์ใบปะหน้าแล้ว", "Label printed", "ร้านนัดขนส่งแล้ว ของยังไม่ได้แพ็ค", "Shipping arranged, not packed yet")}
+        {row("bg-emerald-50 text-emerald-700", "แพ็คแล้ว 09:12", "Packed 09:12", "แพ็คจริงที่สถานีแพ็ค", "Really packed at the pack station")}
+        {row("bg-emerald-50 text-emerald-700", "ส่งแล้ว", "Shipped", "ขนส่งรับของแล้ว", "Picked up by the carrier")}
+        {row("bg-rose-100 text-rose-700", "แพ็คแล้ว แต่งานยังไม่เสร็จ", "Packed, work not done", "อันตราย: ของแพ็ค/ส่งไปแล้ว แต่สลัก/การ์ดยังไม่กดเสร็จ", "Danger: packed/shipped but the engraving/card isn't done")}
+        {row("bg-rose-100 text-rose-700", "เลยกำหนด 1 วัน", "1d overdue", "เลยกำหนดส่งของร้านแล้ว", "Past the shop's ship-by date")}
+        {row("bg-amber-100 text-amber-800", "ส่งภายในวันนี้", "Ship today", "ใกล้กำหนดส่ง (วันนี้/พรุ่งนี้ = เหลือง)", "Due soon (today/tomorrow = yellow)")}
+      </ul>
+    </div>
+  );
+}
+function ProgressLegend() {
+  const t = useT();
+  const steps: [string, string, string, string][] = [
+    ["1 รอสร้างคำสั่ง", "1 Waiting", "ต่อไป: สร้างคำสั่ง", "Next: create the instruction"],
+    ["2 กรอกไม่ครบ", "2 Incomplete", "ต่อไป: กรอกช่องที่ขาด (กดคำว่า ขาด… เพื่อไปที่ช่องนั้น)", "Next: fill the missing field (click Missing… to jump there)"],
+    ["3 รอพิมพ์", "3 To print", "ต่อไป: พิมพ์ใบสลัก / การ์ด", "Next: print the engrave sheet / card"],
+    ["4 พิมพ์แล้ว", "4 Printed", "ต่อไป: ทำงานเสร็จแล้วกด เสร็จ", "Next: when the work is done, press Done"],
+    ["5 เสร็จ", "5 Done", "งานพิเศษเสร็จแล้ว รอแพ็ค/ส่ง", "Special work done, waiting to pack/ship"],
+  ];
+  return (
+    <div className="space-y-2">
+      <div className="font-medium text-slate-800">{t("งานของเรา อ่านยังไง", "How to read Our work")}</div>
+      <p className="text-slate-600">{t("แถบ 5 ช่อง = งานสลัก/การ์ดของเราไปถึงไหน · บรรทัด \"ต่อไป\" บอกสิ่งที่ต้องทำ พร้อมปุ่มกดทำได้เลย", "The 5-step bar shows how far our engraving/card work is · the \"Next\" line says what to do, with a button to do it")}</p>
+      <ul className="space-y-1">{steps.map(([a, b, c, d]) => <li key={a} className="flex gap-2"><span className="w-24 shrink-0 font-medium text-slate-700">{t(a, b)}</span><span className="text-slate-600">{t(c, d)}</span></li>)}</ul>
+      <p className="text-slate-500">{t("ป้ายเล็ก ใบสลัก/การ์ด: เขียว = พิมพ์แล้ว · แดง = ยังไม่พิมพ์", "Small sheet/card chips: green = printed · red = not printed")}</p>
+    </div>
+  );
 }
 
 const SELLER_CHAT: Record<string, { label: string; label_en: string; href: string }> = {
@@ -313,9 +356,22 @@ function EngraveCountPill({ r, onOpen }: { r: NoteRow; onOpen?: () => void }) {
     ? <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} title={title} className={`${cls} underline decoration-amber-400 underline-offset-2 hover:bg-amber-200`}>{label}</button>
     : <span title={title} className={cls}>{label}</span>;
 }
-function ProgressCell({ r, onMissing, onEngrave }: { r: NoteRow; onMissing?: (field: string) => void; onEngrave?: () => void }) {
+type NextAct = { create?: () => void; print?: (kind: "engrave" | "card") => void; done?: () => void };
+function ProgressCell({ r, onMissing, onEngrave, act }: { r: NoteRow; onMissing?: (field: string) => void; onEngrave?: () => void; act?: NextAct }) {
   const st = r.stage;
   const t = useT();
+  const p = r.print;
+  const printKind: "engrave" | "card" = p.engrave_total > p.engrave_printed ? "engrave" : "card";
+  const btn = (label: string, on: (() => void) | undefined, icon: string) => on
+    ? <button type="button" onClick={(e) => { e.stopPropagation(); on(); }} className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-50"><Icon value={icon} size={12} />{label}</button>
+    : null;
+  /** บรรทัด "ต่อไป" ของแต่ละขั้น */
+  const next = !st ? null
+    : st === "waiting" ? { txt: t("สร้างคำสั่ง", "create the instruction"), b: btn(t("สร้างคำสั่ง", "Create"), act?.create, "i:plus") }
+    : st === "incomplete" ? { txt: t("กรอกช่องที่ขาด", "fill the missing field"), b: null }
+    : st === "print" ? { txt: printKind === "engrave" ? t("พิมพ์ใบสลัก", "print the engrave sheet") : t("พิมพ์การ์ด", "print the card"), b: btn(printKind === "engrave" ? t("พิมพ์ใบสลัก", "Print sheet") : t("พิมพ์การ์ด", "Print card"), act?.print ? () => act.print?.(printKind) : undefined, "i:printer") }
+    : st === "wait" ? { txt: t("ทำงานเสร็จแล้วกด เสร็จ", "press Done when finished"), b: btn(t("เสร็จ", "Done"), act?.done, "i:check") }
+    : null;
   if (!st) return <div className="flex flex-col items-start gap-1"><WorkPill r={r} /><EngraveCountPill r={r} onOpen={onEngrave} /><PrintIcons r={r} /></div>;
   const info = INS_STAGE_INFO[st];
   const miss = r.missing ?? [];
@@ -325,13 +381,16 @@ function ProgressCell({ r, onMissing, onEngrave }: { r: NoteRow; onMissing?: (fi
       <div className="flex w-full max-w-[9rem] gap-0.5" title={hint} role="img" aria-label={`${info.no}/5 ${t(info.label, info.label_en)}`}>
         {INS_STAGES.map((s, i) => <span key={s} className={`h-1.5 flex-1 rounded-full ${i < info.no ? STAGE_BAR[st] : "bg-slate-200"}`} />)}
       </div>
-      <span className={`inline-flex items-center gap-1 text-[11px] font-medium leading-tight ${STAGE_TEXT[st]}`} title={hint}><Icon value={info.icon} />{info.no}/5 {t(info.label, info.label_en)}</span>
+      {next
+        ? <span className="text-[12px] leading-tight text-slate-700" title={`${info.no}/5 ${t(info.label, info.label_en)} — ${hint}`}>{t("ต่อไป:", "Next:")} <b className={`font-medium ${STAGE_TEXT[st]}`}>{next.txt}</b></span>
+        : <span className={`inline-flex items-center gap-1 text-[12px] font-medium leading-tight ${STAGE_TEXT[st]}`} title={hint}><Icon value="i:check" />{t("งานพิเศษเสร็จแล้ว", "Special work done")}</span>}
+      {next?.b}
       {st === "incomplete" && miss.map((m) => onMissing
         ? <button key={m} type="button" onClick={(e) => { e.stopPropagation(); onMissing(m); }} title={t("เปิดคำสั่งตรงช่องนี้", "Open the instruction at this field")} className="text-left text-[11px] font-medium text-amber-800 underline decoration-amber-300 underline-offset-2 hover:text-amber-900">{t("ขาด", "Missing: ")}{m}</button>
         : <span key={m} className="text-[11px] text-amber-800">{t("ขาด", "Missing: ")}{m}</span>)}
       <EngraveCountPill r={r} onOpen={onEngrave} />
-      {(r.instructions.length > 1 || r.closed) && <span className="text-[10px] text-slate-400">{[r.instructions.length > 1 ? `${r.instructions.length} ${t("คำสั่ง", "instructions")}` : "", r.closed ? (r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : r.status === "shipped" ? t("ส่งแล้ว", "Shipped") : t("ร้านแพ็กแล้ว", "Packed by shop")) : ""].filter(Boolean).join(" · ")}</span>}
-      <PrintIcons r={r} />
+      {(r.instructions.length > 1 || r.closed) && <span className="text-[10px] text-slate-400">{[r.instructions.length > 1 ? `${r.instructions.length} ${t("คำสั่ง", "instructions")}` : "", r.closed ? (r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : r.status === "shipped" ? t("ส่งแล้ว", "Shipped") : t("แพ็คแล้ว", "Packed")) : ""].filter(Boolean).join(" · ")}</span>}
+      {st !== "print" && <PrintIcons r={r} />}
     </div>
   );
 }
@@ -360,7 +419,7 @@ function PrintIcons({ r }: { r: NoteRow }) {
 function WorkPill({ r }: { r: NoteRow }) {
   const w = WORK_PILL[r.work];
   const t = useT();
-  return <div className="flex flex-col items-start gap-0.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${w.cls}`}>{t(w.label, w.label_en)}</span>{r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} {t("คำสั่ง", "instructions")}</span>}{r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : r.status === "shipped" ? t("ส่งแล้ว", "Shipped") : t("ร้านแพ็กแล้ว", "Packed by shop")}</span>}</div>;
+  return <div className="flex flex-col items-start gap-0.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${w.cls}`}>{t(w.label, w.label_en)}</span>{r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} {t("คำสั่ง", "instructions")}</span>}{r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : r.status === "shipped" ? t("ส่งแล้ว", "Shipped") : t("แพ็คแล้ว", "Packed")}</span>}</div>;
 }
 /** ตารางกลางโหลดทีหลัง (ตัวตาราง+ตัวเรียง/กรอง ~49KB) — เริ่มโหลดพร้อมดึงข้อมูลตอนเปิดหน้า ระหว่างนั้นเห็น "กำลังโหลด" อยู่แล้ว
  *  ไม่ให้หน้าเกินเพดานขนาดโค้ด 700KB (perf-check 2026-12-14 วัดได้ 741KB) */
@@ -397,7 +456,7 @@ function toGridRow(r: NoteRow, t: TFn): GridRow {
     note_txt: r.engrave.needs_name ? t("ลูกค้าไม่บอกชื่อที่จะสลัก", "Customer didn't give a name to engrave") : r.note || (chat ? `${t("แชท", "Chat")}: ${chat}` : ""),
     stage_txt: r.stage ? `${INS_STAGE_INFO[r.stage].no}/5 ${t(INS_STAGE_INFO[r.stage].label, INS_STAGE_INFO[r.stage].label_en)}` : t(WORK_PILL[r.work].label, WORK_PILL[r.work].label_en),
     print_txt: printTxt,
-    ship_txt: t(ps.th, ps.en),
+    ship_txt: ps.map((x) => t(x.th, x.en)).join(" · "),
   };
 }
 /** ช่องร้าน / ออเดอร์ (เหมือนเดิม — เจ้าของบอกใช้ง่ายดี) */
@@ -647,8 +706,14 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
 
   // ── ตาราง = ตารางกลาง DataTable (เจ้าของสั่ง 2026-12-14 แทนตารางเล็ก MiniTable) ──
   //   ช่องในตารางอ่านฟังก์ชันล่าสุดจาก ref → คอลัมน์จำไว้ได้ ไม่สร้างใหม่ทุกรอบ
-  const live = useRef({ actions, openRow, openEngraveGap, canEdit });
-  live.current = { actions, openRow, openEngraveGap, canEdit };
+  /** ปุ่ม "ทำเลย" ในคอลัมน์งานของเรา (ข้อเสนอ 2) — ใช้ทางเดิมของหน้า: สร้าง = เปิดลิ้นชัก · พิมพ์ = หน้าต่างตรวจก่อนพิมพ์/การ์ด · เสร็จ = กดเสร็จ (ย้อนได้) */
+  const nextAct = (r: NoteRow): NextAct => ({
+    create: canEdit && !r.not_special ? () => openRow(r) : undefined,
+    print: (k) => (k === "engrave" ? printEngrave([r]) : printCards([r])),
+    done: canEdit && r.instructions.length ? () => void bulkStatus([r], "done") : undefined,
+  });
+  const live = useRef({ actions, openRow, openEngraveGap, canEdit, nextAct });
+  live.current = { actions, openRow, openEngraveGap, canEdit, nextAct };
   const gridRows = useMemo<GridRow[] | null>(() => {
     const base = searchAll ? dated : rows;
     return base ? base.map((r) => ({ ...toGridRow(r, t), _group: searchAll ? noteRowGroup(r) : null })) : null;
@@ -682,17 +747,18 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
     return { text: t(`ออเดอร์ ${no} อยู่ในศูนย์ออเดอร์ แต่ไม่ใช่งานพิเศษ — ไม่มีข้อความลูกค้า ไม่ใช่สินค้าสลัก/ห่อพิเศษ และยังไม่มีคำสั่ง`, `Order ${no} is in the order center but isn't a special job — no customer message, no engraving/special-wrap item, and no instruction yet`), href };
   })();
   const columns = useMemo<ColumnDef<GridRow>[]>(() => [
-    // ร้าน/ออเดอร์ เหมือนเดิม · ความคืบหน้า = แบบ B · แพ็ก/ส่ง = ป้ายเดียว (ข้อ 2)
+    // ร้าน/ออเดอร์ เหมือนเดิม · งานของเรา = ต่อไป + ปุ่มทำเลย · ร้าน/ขนส่ง = สถานะร้าน + กำหนดส่ง (แบบ A · 2026-12-17)
     { id: "order_txt", accessorKey: "order_txt", header: t("ร้าน / ออเดอร์", "Shop / order"), size: 150,
       sortingFn: (a, b) => cmpStr(a.original.ordered_at ?? "", b.original.ordered_at ?? ""), cell: ({ row }) => <OrderCell r={row.original} group={row.original._group} /> },
     { id: "work_txt", accessorKey: "work_txt", header: t("งาน (สินค้า / คำสั่ง)", "Job (product / instruction)"), size: 250, enableSorting: false, cell: ({ row }) => <WorkCell r={row.original} /> },
     { id: "note_txt", accessorKey: "note_txt", header: t("ข้อความลูกค้า", "Customer message"), size: 230,
       sortingFn: (a, b) => cmpStr(a.original.engrave.needs_name ? "0" : "1", b.original.engrave.needs_name ? "0" : "1"), cell: ({ row }) => <NoteCell r={row.original} /> },
-    { id: "stage_txt", accessorKey: "stage_txt", header: t("ความคืบหน้า", "Progress"), size: 165,
-      meta: { filterable: true, filterType: "select", filterLabel: t("ขั้นงาน", "Step"), help: t("แถบ 5 ขั้น: 1 รอสร้างคำสั่ง · 2 กรอกไม่ครบ · 3 รอพิมพ์ · 4 พิมพ์แล้ว รอของ/รอส่ง · 5 เสร็จ — ไอคอนเขียว = พิมพ์แล้ว แดง = ยังไม่พิมพ์", "5 steps: 1 waiting · 2 incomplete · 3 to print · 4 printed, awaiting goods/shipping · 5 done — green icon = printed, red = not yet") },
+    { id: "stage_txt", accessorKey: "stage_txt", header: t("งานของเรา", "Our work"), size: 175,
+      meta: { filterable: true, filterType: "select", filterLabel: t("ขั้นงาน", "Step"), helpPanel: <ProgressLegend />, help: t("แถบ 5 ขั้น: 1 รอสร้างคำสั่ง · 2 กรอกไม่ครบ · 3 รอพิมพ์ · 4 พิมพ์แล้ว รอของ/รอส่ง · 5 เสร็จ — ไอคอนเขียว = พิมพ์แล้ว แดง = ยังไม่พิมพ์", "5 steps: 1 waiting · 2 incomplete · 3 to print · 4 printed, awaiting goods/shipping · 5 done — green icon = printed, red = not yet") },
       sortingFn: (a, b) => (a.original.stage ? INS_STAGE_INFO[a.original.stage].no : 9) - (b.original.stage ? INS_STAGE_INFO[b.original.stage].no : 9),
-      cell: ({ row }) => { const r = row.original; const l = live.current; return <ProgressCell r={r} onMissing={l.canEdit ? (m) => l.openRow(r, undefined, m) : undefined} onEngrave={l.canEdit ? () => l.openEngraveGap(r) : undefined} />; } },
-    { id: "ship_txt", accessorKey: "ship_txt", header: t("แพ็ก / ส่ง", "Pack / ship"), size: 130,
+      cell: ({ row }) => { const r = row.original; const l = live.current; return <ProgressCell r={r} act={l.nextAct(r)} onMissing={l.canEdit ? (m) => l.openRow(r, undefined, m) : undefined} onEngrave={l.canEdit ? () => l.openEngraveGap(r) : undefined} />; } },
+    { id: "ship_txt", accessorKey: "ship_txt", header: t("ร้าน / ขนส่ง", "Shop / shipping"), size: 150,
+      meta: { helpPanel: <ShipLegend />, help: t("สถานะจากร้าน + กำหนดส่ง", "Shop status + ship-by date") },
       sortingFn: (a, b) => cmpStr(a.original.ship_by_at && !a.original.closed ? a.original.ship_by_at : "9999", b.original.ship_by_at && !b.original.closed ? b.original.ship_by_at : "9999"), cell: ({ row }) => <PackShipPill r={row.original} /> },
     { id: "act", header: "", size: 175, enableSorting: false, enableHiding: false, meta: { noExport: true }, cell: ({ row }) => live.current.actions(row.original) },
   ], [t]);
@@ -778,7 +844,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
             <div className="flex items-center gap-2"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" /><span className="min-w-0 truncate font-mono text-[12px] text-slate-700">{r.order_no}</span>{r._group && <GroupPill group={r._group} />}<span className="flex-1" /><PackShipPill r={r} /></div>
             <WorkCell r={r} compact />
             <NoteCell r={r} />
-            <ProgressCell r={r} onMissing={canEdit ? (m) => openRow(r, undefined, m) : undefined} onEngrave={canEdit ? () => openEngraveGap(r) : undefined} />
+            <ProgressCell r={r} act={nextAct(r)} onMissing={canEdit ? (m) => openRow(r, undefined, m) : undefined} onEngrave={canEdit ? () => openEngraveGap(r) : undefined} />
             <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-slate-400">{fmt(r.ordered_at)}</span>{actions(r)}</div>
           </div>
         )}
