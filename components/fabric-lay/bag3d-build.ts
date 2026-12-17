@@ -31,6 +31,9 @@ const GREY = "#e2e8f0";
 
 /** ชิ้น 3D ของกระเป๋าใบนี้ · look(ชิ้น, ชิ้นที่กี่) · hardware = สีของชิ้นที่ "ไม่ใช่ผ้า" */
 /** opts.lining = โชว์ชั้นซับ (ค่าเริ่ม โชว์) · ปิด = โมเดล CLO ซ่อนชิ้นซับ · กล่องอัตโนมัติไม่ทำผิวใน */
+/** ชื่อชั้นที่ไม่ใช่ชิ้นผ้า: ด้ายเย็บของ CLO (Topstitch / BakedInstancedTrim) · ก้อนรองทรง (Avatar) */
+export const NOT_CLOTH = /topstitch|bakedinstancedtrim|avatar/i;
+
 export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null, opts: { lining?: boolean } = {}): Promise<{ parts: Bag3dPart[]; real: boolean }> {
   const showLining = opts.lining !== false;
   if (model?.file) {
@@ -101,6 +104,7 @@ export async function importClo(file: File, pieces: LayPiece[], upload: (blob: B
   gltf.scene.traverse((o0) => {
     const o = o0 as { isMesh?: boolean; isSkinnedMesh?: boolean; name?: string; parent?: { name?: string }; geometry: { clone: () => { applyMatrix4: (m: unknown) => void; attributes: Record<string, { count: number; getX: (i: number) => number; getY: (i: number) => number; getZ: (i: number) => number } | undefined>; index: { count: number; getX: (i: number) => number } | null } }; matrixWorld: unknown };
     if (!o.isMesh || o.isSkinnedMesh) return;
+    if (NOT_CLOTH.test(`${o.name ?? ""} ${o.parent?.name ?? ""}`)) return;   // ด้ายเย็บ CLO (หลายร้อยเส้น) · ก้อนรองทรง avatar = ไม่ใช่ชิ้นผ้า
     const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
     const pa = g.attributes.position; if (!pa || pa.count < 3) return;
     const pos = new Float32Array(pa.count * 3);
@@ -113,7 +117,9 @@ export async function importClo(file: File, pieces: LayPiece[], upload: (blob: B
     raw.push({ name: (o.name || o.parent?.name || `mesh ${raw.length + 1}`).slice(0, 80), pos, uv, idx, area: triArea(pos, idx) });
   });
   if (!raw.length) throw new Error(th("ไม่พบชิ้นในไฟล์ — ตอนส่งออกจาก CLO เลือก GLB และเอาตัวคน (avatar) ออก", "No pieces found — export GLB from CLO without the avatar"));
-  const list = raw.length > MAX_3D_MESHES ? [...raw].sort((a, b) => b.area - a.area).slice(0, MAX_3D_MESHES) : raw;
+  // เกินจำนวน = เก็บชิ้นใหญ่สุด แต่คงลำดับเดิมในไฟล์ (ผิวนอก · ผิวใน · ขอบ ของ CLO ต้องติดกัน — เรียงตามขนาด = ผิวในไปจับคนละชิ้น ลายด่าง · เจ้าของเจอ 2026-12-17)
+  const keep = raw.length > MAX_3D_MESHES ? new Set([...raw].sort((a, b) => b.area - a.area).slice(0, MAX_3D_MESHES)) : null;
+  const list = keep ? raw.filter((x) => keep.has(x)) : raw;
   let span = 0;
   { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (const x of list) for (let i = 0; i < x.pos.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], x.pos[i]); hi[k] = Math.max(hi[k], x.pos[i]); } span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]); }
   const m = matchMeshes(list.map((x) => ({ name: x.name, area: x.area })), pieces, span);

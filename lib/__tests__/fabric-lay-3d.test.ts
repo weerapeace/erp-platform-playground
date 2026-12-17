@@ -200,3 +200,12 @@ describe("แก้ 2026-12-17: หน่วยตอนยังไม่มี
     expect(cleanShape({ k: "path", nodes: [{ x: 9.811, y: 8.088 }, { x: 0, y: 0 }] })).toBeNull();
   });
 });
+
+describe("แก้ 2026-12-17 รอบ 2: ไฟล์ CLO ที่มีด้ายเย็บเยอะ", () => {
+  it("ชื่อด้ายเย็บ / ก้อนรองทรง = ไม่ใช่ชิ้นผ้า · ชิ้นผ้าปกติผ่าน", async () => {
+    const { NOT_CLOTH } = await import("@/components/fabric-lay/bag3d-build");
+    expect(NOT_CLOTH.test("Topstitch_1938623 BakedInstancedTrim_5770495")).toBe(true);
+    expect(NOT_CLOTH.test("Obj_Avatar_Shape 3D_Shape_01")).toBe(true);
+    expect(NOT_CLOTH.test("Cloth_mesh_3 Cloth")).toBe(false);
+  });
+});
