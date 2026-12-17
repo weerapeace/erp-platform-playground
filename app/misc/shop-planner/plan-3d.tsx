@@ -8,6 +8,7 @@
  *   ผนังโปร่งใส ผนังด้านที่หันหากล้องซ่อนเอง · ผนังที่เอาออก (openWalls) ไม่วาด
  *   ของบนชั้น (goods) = กล่องขนาดจริง + รูปปกสินค้าด้านหน้า · โมเดล .glb ที่อัปเอง ย่อ/ขยายให้พอดีกล่อง ก×ล×ส ของชิ้น
  */
+import { homeModel } from "./home-model";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
@@ -750,6 +751,8 @@ function loadTex(T: Three, key: string, onLoad: () => void): Three | null {
 /** สร้างชิ้น 3D ตามทรงในคลัง — จุดอ้างอิง = กึ่งกลางพื้นของชิ้น · ด้านหน้า = +z */
 export function buildItem(T: Three, it: Pick<PlanItem, "cat" | "w" | "d" | "h" | "color"> & { levels?: (number | LevelDef)[] }, mat: (c: string | number, extra?: Record<string, unknown>) => Three): Three {
   const g = new T.Group();
+  const home=homeModel(T,it,mat);
+  if(home)return home;
   const shape = CATALOG_BY_KEY[it.cat]?.shape ?? "box";
   if (shape === "shelf" && it.levels?.length) {
     // ระดับชั้นที่ตั้งเอง → วาดแผ่นชั้นตามนั้น
@@ -836,7 +839,7 @@ function shade(hex: string, amt: number): string {
 // วาดจากทรง 3D ตัวเดียวกับในผัง ครั้งเดียวต่อการเปิดหน้า แล้วเก็บเป็นรูปเล็ก
 let thumbsPromise: Promise<Record<string, string>> | null = null;
 export function loadCatalogThumbs(): Promise<Record<string, string>> {
-  thumbsPromise ??= loadThree().then((T) => {
+  thumbsPromise ??= loadThree().then(async (T) => {
     const S = 96;
     const canvas = document.createElement("canvas");
     const renderer = new T.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, alpha: true });
@@ -847,14 +850,16 @@ export function loadCatalogThumbs(): Promise<Record<string, string>> {
     const camera = new T.PerspectiveCamera(30, 1, 1, 5000);
     const mat = (color: string | number, extra: Record<string, unknown> = {}) => new T.MeshLambertMaterial({ color, ...extra });
     const out: Record<string, string> = {};
+    let batch=0;
     for (const c of SHOP_CATALOG) {
+      if(++batch%6===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
       const g = buildItem(T, { cat: c.key, w: c.w, d: c.d, h: Math.max(c.h, 2), color: c.color }, mat);
       scene.add(g);
       const box = new T.Box3().setFromObject(g);
       const size = new T.Vector3(); box.getSize(size);
       const ctr = new T.Vector3(); box.getCenter(ctr);
       const r = Math.max(size.x, size.y, size.z) * 0.5 + 1;
-      const dist = r / Math.sin((30 * Math.PI) / 360) * 1.05;
+      const dist = r / Math.sin((30 * Math.PI) / 360) * 1.39;
       camera.position.set(ctr.x + dist * 0.55, ctr.y + dist * 0.45, ctr.z + dist * 0.7);
       camera.lookAt(ctr);
       renderer.render(scene, camera);

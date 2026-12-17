@@ -17,6 +17,8 @@ import { fmtBaht } from "./use-shop-planner";
 import { loadCatalogThumbs } from "./plan-3d";
 
 /** รูปเฟอร์นิเจอร์ในคลัง (วาดจากทรง 3D) — ยังโหลดไม่เสร็จ/เครื่องไม่รองรับ 3D = {} (โชว์ช่องสีแทน) */
+import { useT } from "@/components/i18n";
+import { homeByKey, homeGroups } from "@/lib/shop-home";
 export function useCatalogThumbs(): Record<string, string> {
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -94,11 +96,12 @@ export function PanelTitle({ children, right }: { children: ReactNode; right?: R
 
 export function CatalogPanel({ onAdd, disabled, extra }: { onAdd: (key: string) => void; disabled?: boolean; extra?: ReactNode }) {
   const [q, setQ] = useState("");
+  const t=useT();
   const thumbs = useCatalogThumbs();
-  const [open, setOpen] = useState<string | null>("display");
+  const [open, setOpen] = useState<string | null>("living");
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return s ? SHOP_CATALOG.filter((c) => c.key !== "custom-model" && c.name.toLowerCase().includes(s)) : null;
+    return s ? SHOP_CATALOG.filter((c) => c.key !== "custom-model" && (c.name+" "+(homeByKey.get(c.key)?.en??"")).toLowerCase().includes(s)) : null;
   }, [q]);
   const row = (c: (typeof SHOP_CATALOG)[number]) => (
     <button key={c.key} type="button" disabled={disabled} onClick={() => onAdd(c.key)} title={c.hint ?? `เพิ่ม ${c.name}`}
@@ -107,7 +110,7 @@ export function CatalogPanel({ onAdd, disabled, extra }: { onAdd: (key: string) 
         ? <img src={thumbs[c.key]} alt="" width={40} height={40} className="h-10 w-10 flex-none rounded-md border border-slate-100 bg-slate-50 object-contain" />
         : <span className="flex h-10 w-10 flex-none items-center justify-center rounded-md border border-slate-100 bg-slate-50"><span className="h-4 w-4 rounded border border-black/10" style={{ background: c.color }} /></span>}
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{c.name}</span>
+        <span className="block truncate">{t(c.name,homeByKey.get(c.key)?.en??c.name)}</span>
         <span className="block text-[11px] text-slate-400">{c.w}×{c.d}×{c.h} ซม.{c.price ? ` · ~${c.price.toLocaleString("th-TH")}฿` : ""}</span>
       </span>
       <Icon value="i:plus" className="flex-none text-slate-300 group-hover:text-indigo-500" />
@@ -115,7 +118,7 @@ export function CatalogPanel({ onAdd, disabled, extra }: { onAdd: (key: string) 
   );
   return (
     <div>
-      <PanelTitle>คลังเฟอร์นิเจอร์ร้าน ({SHOP_CATALOG.length - 1})</PanelTitle>
+      <PanelTitle>{t("คลังเฟอร์นิเจอร์","Furniture")} ({SHOP_CATALOG.length - 1})</PanelTitle>
       <input className={`${inputCls} mb-2`} placeholder="ค้นหา เช่น ชั้นวาง กระจก" value={q} onChange={(e) => setQ(e.target.value)} />
       {extra}
       {list ? (list.length ? list.map(row) : <div className="px-2 py-4 text-center text-xs text-slate-400">ไม่พบ — ลองคำอื่น หรือใช้ "กล่องทำเอง" ในหมวดโครงสร้างห้อง</div>)
@@ -126,7 +129,7 @@ export function CatalogPanel({ onAdd, disabled, extra }: { onAdd: (key: string) 
             <div key={g.key} className="border-b border-slate-100 last:border-0">
               <button type="button" onClick={() => setOpen(isOpen ? null : g.key)} className="flex w-full items-center gap-2 px-1 py-2 text-left text-sm font-medium text-slate-700">
                 <Icon value={`i:${g.icon}`} className="text-slate-400" />
-                <span className="flex-1">{g.label}</span>
+                <span className="flex-1">{t(g.label,homeGroups.find(a=>a[0]===g.key)?.[2]??g.label)}</span>
                 <span className="text-[11px] text-slate-400">{items.length}</span>
                 <Icon value={isOpen ? "i:chevron-up" : "i:chevron-down"} className="text-slate-400" />
               </button>

@@ -1,3 +1,4 @@
+import { homeCatalog, homeGroups, type HomeGroup } from "./shop-home";
 /**
  * 🛋️ แอปจัดร้าน (ทดลองจัดเฟอร์นิเจอร์แต่งร้าน) — กติกาทั้งหมดอยู่ที่นี่ที่เดียว (pure ใช้ได้ทั้งหน้าจอและ API)
  *   เจ้าของสั่ง 2026-12-02: ผัง 2D + 3D ข้อมูลเดียวกัน · ใส่ขนาดจริง (ซม.) · คลังเฟอร์นิเจอร์ร้านกระเป๋า/แฟชั่น
@@ -33,8 +34,9 @@ export type CatalogItem = {
   hint?: string;
 };
 
-export type CatalogGroup = "display" | "hang" | "table" | "cashier" | "fitting" | "decor" | "light" | "storage" | "service" | "structure";
+export type CatalogGroup = HomeGroup | "display" | "hang" | "table" | "cashier" | "fitting" | "decor" | "light" | "storage" | "service" | "structure";
 export const CATALOG_GROUPS: { key: CatalogGroup; label: string; icon: string }[] = [
+  ...homeGroups.map(([key,label,,icon])=>({key,label,icon})),
   { key: "display", label: "ชั้นวาง / ผนังโชว์", icon: "layout-board" },
   { key: "hang", label: "ราว / แขวนกระเป๋า", icon: "hanger" },
   { key: "table", label: "โต๊ะโชว์ / แท่นวาง", icon: "table" },
@@ -49,6 +51,7 @@ export const CATALOG_GROUPS: { key: CatalogGroup; label: string; icon: string }[
 
 /** คลังเฟอร์นิเจอร์ร้านมาตรฐาน — ขนาดปกติของร้านกระเป๋า/แฟชั่นในห้าง · ราคา = ประมาณการคร่าว ๆ (งานสั่งทำ/สำเร็จรูปทั่วไป) */
 export const SHOP_CATALOG: CatalogItem[] = [
+  ...homeCatalog,
   // ชั้นวาง / ผนังโชว์
   { key: "wall-shelf-120", name: "ชั้นวางผนัง 120", group: "display", w: 120, d: 40, h: 200, color: "#c8b8a2", price: 6500, shape: "shelf", hint: "ชั้นละ ~4 ใบ (กระเป๋ากลาง)" },
   { key: "wall-shelf-90", name: "ชั้นวางผนัง 90", group: "display", w: 90, d: 40, h: 200, color: "#c8b8a2", price: 5200, shape: "shelf" },
