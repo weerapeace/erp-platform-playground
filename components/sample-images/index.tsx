@@ -168,6 +168,7 @@ export function SampleImagesPage() {
   const [organize, setOrganize] = useState(false);   // ⇆ จัดเรียง 2 ฝั่ง
   const [savingOrig, setSavingOrig] = useState(false);   // ปุ่ม "ไฟล์ต้นฉบับ" ในป๊อปดูรูป
   const [editing, setEditing] = useState<SamplePhoto | null>(null);   // แต่งรูป (2026-12-10)
+  const [editMany, setEditMany] = useState<SamplePhoto[] | null>(null);   // แต่งหลายรูป (ข้อ 3 · 2026-12-17)
   const [verRev, setVerRev] = useState(0);                          // โหลดประวัติไฟล์ใหม่หลังแต่ง/กู้คืน
   const [viewAt, setViewAt] = useState(-1);   // ดูรูปใหญ่ (ImageLightbox) — ลำดับในรายการรูปที่เห็น
   const [paneL, setPaneL] = useState<string | null>(null);
@@ -490,6 +491,18 @@ export function SampleImagesPage() {
       try { await restoreSamplePhotoVersion(p.id, versionId, actor); await reload(); setVerRev((v) => v + 1); toast.success(t("กลับเป็นรูปก่อนแต่งแล้ว", "Restored the original")); }
       catch (e) { toast.error((e as Error).message); }
     });
+  };
+  // แต่งหลายรูป: แต่ละรูปแทนที่ไฟล์เดิม (ต้นฉบับเก็บในประวัติไฟล์ = ย้อนได้ทีละรูป) · โหลดรายการใหม่ครั้งเดียวหลังบันทึกชุด
+  const manyReload = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveEditedMany = async (p: SamplePhoto, r: ImageEditResult) => {
+    await replaceSamplePhoto(p.id, r, actor);
+    if (manyReload.current) clearTimeout(manyReload.current);
+    manyReload.current = setTimeout(() => { void reload(); setVerRev((v) => v + 1); }, 800);
+  };
+  const MANY_MAX = 60;
+  const openEditMany = () => {
+    if (selected.length > MANY_MAX) { toast.info(t(`แต่งพร้อมกันได้ครั้งละ ${MANY_MAX} รูป`, `Up to ${MANY_MAX} photos at a time`)); return; }
+    setEditMany(selected);
   };
   const allOn = list.length > 0 && list.every((p) => sel.has(p.id));
   // ลากกรอบจากที่ว่าง = เลือกหลายรูป + การ์ดอัลบั้มย่อย (เจ้าของขอ 2026-11-17 · ของกลาง lib/use-marquee-select) · id = "p:<รูป>" / "a:<อัลบั้ม>"
@@ -1408,6 +1421,7 @@ export function SampleImagesPage() {
           <>
             {album && canUpload && <button type="button" onClick={() => void createSub(selected.map((p) => p.id))} disabled={busy} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"><Icon value="i:folders" />{!isDayAlbum(album) ? t("สร้าง Version จากที่เลือก", "New version from selection") : t("สร้างอัลบั้มจากที่เลือก", "New album from selection")}</button>}
             {album && canUpload && !isDayAlbum(album) && <button type="button" onClick={() => void createOutside(selected.map((p) => p.id))} disabled={busy} title={t("สร้างอัลบั้มใหม่ระดับเดียวกับอัลบั้มนี้ แล้วย้ายรูปที่เลือกไปไว้", "New album next to this one with the selected photos")} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"><Icon value="i:arrow-back-up" />{t("สร้างอัลบั้มไว้ข้างนอก", "New album outside")}</button>}
+            {canEdit && selected.length > 1 && <button type="button" onClick={openEditMany} disabled={busy} title={t("แต่งหลายรูปพร้อมกัน · ใช้ค่ากับรูปอื่นได้ · บันทึกทั้งหมดทีเดียว", "Edit several photos · copy settings across · save all at once")} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-200 bg-white px-3 text-sm text-violet-700 hover:bg-violet-50 disabled:opacity-60"><Icon value="i:pencil" />{t(`แต่งรูป (${selected.length})`, `Edit (${selected.length})`)}</button>}
             {canEdit && selected.length > 0 && <button type="button" onClick={() => setKwOpen(true)} disabled={busy} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-3 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-60"><Icon value="i:tag" />{t("คำค้น", "Keywords")}</button>}
             {/* ทางลัด: ใบงานที่มีสินค้าเดียวกับอัลบั้มนี้ (สเปก §11) — ส่งตรงไม่ต้องหาใบงาน */}
             {canMove && album?.sheets?.slice(0, 2).map((s) => (
@@ -1476,6 +1490,12 @@ export function SampleImagesPage() {
       {editing && (
         <ImageEditor open src={sampleImgUrl(editing.r2_key, undefined, editing.rev)} fileName={editing.file_name} zIndex={10000}
           onClose={() => setEditing(null)} onSave={(r) => saveEdited(editing, r)} />
+      )}
+      {editMany && editMany.length > 1 && (
+        <ImageEditor open src={sampleImgUrl(editMany[0].r2_key, undefined, editMany[0].rev)} zIndex={10000}
+          items={editMany.map((p) => ({ id: p.id, src: sampleImgUrl(p.r2_key, undefined, p.rev), fileName: p.file_name, thumb: sampleImgUrl(p.r2_key, 160, p.rev) }))}
+          onClose={() => setEditMany(null)}
+          onSaveItem={(it, r) => { const p = editMany.find((x) => x.id === it.id); if (!p) throw new Error("photo"); return saveEditedMany(p, r); }} />
       )}
 
       {/* ส่งรูป ปุ่มเดียว → ตัวเลือกเดิมของปลายทาง */}

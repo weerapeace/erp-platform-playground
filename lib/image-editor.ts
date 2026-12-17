@@ -9,7 +9,7 @@
  * คู่มือ docs/image-editor.md
  */
 import { frameLayout, inpaint, type AspectKey } from "@/lib/image-edit";
-import { hasFx, renderPieces, resolveLook, type FxPiece, type PhotoLook } from "@/lib/photo-fx";
+import { hasFx, renderPieces, resolveLook, type FxFields, type FxPiece, type PhotoLook } from "@/lib/photo-fx";
 
 // ─── แปลงรูป ───
 export interface Geo {
@@ -191,6 +191,36 @@ export function bakeFilterSvg(look: PhotoLook | undefined, uid: string, widthPx:
 
 /** มาสก์ชิ้นปรับในตัวแต่งรูป = รูป PNG ในตัว (data URL) ไม่อัปโหลด · ลิงก์อื่น (r2:) = ของแผ่นงานการ์ด ใช้ที่นี่ไม่ได้ */
 export const isDataMask = (s: string | undefined) => !!s && s.startsWith("data:image/");
+
+// ─── แต่งหลายรูป: ใช้ค่ากับรูปอื่น (ข้อ 3 · เจ้าของเลือก 2026-12-17) ───
+/** ส่วนที่คัดลอกไปรูปอื่น · ยางลบ/โคลน/ลบพื้น ไม่คัดลอก (เป็นพิกเซลของรูปนั้น) */
+export type CopyParts = { crop: boolean; light: boolean; color: boolean };
+export const COPY_ALL: CopyParts = { crop: true, light: true, color: true };
+export const isCopyParts = (v: unknown): CopyParts | null => {
+  const o = v as Partial<CopyParts> | null;
+  return o && typeof o === "object" && typeof o.crop === "boolean" && typeof o.light === "boolean" && typeof o.color === "boolean" ? { crop: o.crop, light: o.light, color: o.color } : null;
+};
+/** ช่องแสง (ที่เหลือในค่าแต่ง = สี) */
+export const LIGHT_KEYS = ["light", "bright", "contrast", "curve", "levels"] as const;
+/** เอาค่าแต่งของรูปต้นทางทับรูปปลายทาง เฉพาะส่วนที่เลือก (แสง / สี+ชุดสำเร็จ+ชิ้นปรับ) · ชิ้นปรับไม่เอามาสก์ (มาสก์ตรงกรอบของรูปต้นทาง) */
+export function mergeLook(dst: PhotoLook | undefined, src: PhotoLook | undefined, p: { light: boolean; color: boolean }): PhotoLook | undefined {
+  if (!p.light && !p.color) return dst;
+  const d: PhotoLook = { ...(dst ?? {}) }, s = src ?? {};
+  const adj: Record<string, unknown> = { ...(d.adj ?? {}) }, sAdj = (s.adj ?? {}) as Record<string, unknown>;
+  const light = (k: string) => (LIGHT_KEYS as readonly string[]).includes(k);
+  for (const k of new Set([...Object.keys(adj), ...Object.keys(sAdj)])) {
+    if (light(k) ? !p.light : !p.color) continue;
+    if (sAdj[k] === undefined) delete adj[k]; else adj[k] = sAdj[k];
+  }
+  if (Object.keys(adj).length) d.adj = adj as FxFields; else delete d.adj;
+  if (p.color) {
+    if (s.preset) d.preset = s.preset; else delete d.preset;
+    if (s.amt != null) d.amt = s.amt; else delete d.amt;
+    const pcs = (s.pieces ?? []).map(({ mask: _m, ...pc }) => { void _m; return pc; });
+    if (pcs.length) d.pieces = pcs; else delete d.pieces;
+  }
+  return Object.keys(d).length ? d : undefined;
+}
 
 // ─── ตั้งขนาด/คุณภาพไฟล์ตอนบันทึก (เจ้าของเลือกข้อ 2 · 2026-12-16) ───
 export type ExportType = "image/jpeg" | "image/png" | "image/webp";

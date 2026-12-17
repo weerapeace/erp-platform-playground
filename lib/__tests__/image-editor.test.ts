@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FULL_RECT, GEO0, apply, bakeFilterSvg, clampAngle, contentSize, editorLayout, fillMethods, geoMatrix, inv, lineToAngle, mul, registerFillMethod, subscribeFillMethods,
-  cloneStamp, isDataMask, paintMask, refineMask,
+  cloneStamp, isDataMask, mergeLook, paintMask, refineMask,
 } from "@/lib/image-editor";
 
 const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
@@ -235,5 +235,23 @@ describe("bakeFilterSvg + มาสก์ชิ้นปรับ (ข้อ 9)"
     const r2 = { pieces: [{ ...look.pieces[0], mask: { src: "r2:x.png" } }] };
     expect(bakeFilterSvg(r2, "u", 800, { w: 800, h: 600 })?.defs).not.toContain("feImage");
     expect(isDataMask("r2:x.png")).toBe(false);
+  });
+});
+
+describe("mergeLook — ใช้ค่ากับรูปอื่น (ข้อ 3)", () => {
+  const src = { preset: "warm" as never, amt: 70, adj: { bright: 20, sat: 30 }, pieces: [{ id: "p", kind: "bc" as const, fx: { bright: 10 }, mask: { src: "data:image/png;base64,AA" } }] };
+  const dst = { adj: { contrast: 5, hue: 40 } };
+  it("แสงอย่างเดียว: เอา bright/ลบ contrast ที่ต้นทางไม่มี · สีของปลายทางคงเดิม", () => {
+    expect(mergeLook(dst, src, { light: true, color: false })).toEqual({ adj: { hue: 40, bright: 20 } });
+  });
+  it("สีอย่างเดียว: ชุดสำเร็จ + sat + ชิ้นปรับ (ไม่เอามาสก์) · ลบ hue ที่ต้นทางไม่มี", () => {
+    const r = mergeLook(dst, src, { light: false, color: true })!;
+    expect(r.adj).toEqual({ contrast: 5, sat: 30 });
+    expect(r.preset).toBe("warm"); expect(r.amt).toBe(70);
+    expect(r.pieces?.[0].mask).toBeUndefined();
+  });
+  it("ทั้งคู่ + ต้นทางว่าง = ล้างค่าแต่ง", () => {
+    expect(mergeLook(dst, undefined, { light: true, color: true })).toBeUndefined();
+    expect(mergeLook(dst, src, { light: false, color: false })).toBe(dst);
   });
 });

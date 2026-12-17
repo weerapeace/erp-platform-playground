@@ -28,6 +28,7 @@ import { Popover } from "@/components/popover";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { fetchR2Blob } from "@/lib/r2-image";
 import { useUserPref } from "@/lib/use-user-pref";
+import { runBgJob } from "@/lib/bg-jobs";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { ASPECTS, contentBox, edgeColor, fromHex, maskBounds, snapCenter, toHex } from "@/lib/image-edit";
 import { fxDefsSvg, fxKey, type FxPiece, type PhotoLook } from "@/lib/photo-fx";
@@ -37,6 +38,7 @@ import {
   ANGLE_MAX, FULL_RECT, GEO0, STRETCH_MAX, STRETCH_MIN, apply, bakeFilterSvg, clampAngle, editorLayout, fillMethods, inv, isGeo0, lineToAngle, mul,
   EXPORT0, EXPORT_PRESETS, encodeUnder, exportSize, isExportCfg, type ExportCfg,
   cloneStamp, isCloneMode, isDataMask, paintMask, refineMask, type CloneMode,
+  COPY_ALL, isCopyParts, mergeLook, type CopyParts,
   fillBox, subscribeFillMethods, type EditAspect, type FillProgress, type EditorLayout, type Geo, type Mat, type Rect,
 } from "@/lib/image-editor";
 import { bakeSvgFilter, canvasToBlob } from "./bake";
@@ -53,6 +55,8 @@ export type ImageEditorResult = {
   /** กรอบที่ตัด (% ของรูปหลังหมุน) — ครอปแบบสัดส่วน/ไม่ได้ตัด = ทั้งรูป */
   rect: Rect;
 };
+/** แต่งหลายรูป (ข้อ 3): รูปหนึ่งในชุด · thumb = ลิงก์รูปย่อ (ไม่ส่ง = ใช้ src) */
+export type ImageEditorItem = { id: string; src: string; fileName?: string; thumb?: string };
 export type ImageEditorProps = {
   open: boolean;
   /** URL รูป r2 (/api/r2-image?key=…) หรือ blob: */
@@ -60,7 +64,12 @@ export type ImageEditorProps = {
   fileName?: string;
   onClose: () => void;
   /** บันทึกผลลัพธ์ — throw = แจ้งพลาดและไม่ปิดป๊อป */
-  onSave: (r: ImageEditorResult) => Promise<void> | void;
+  onSave?: (r: ImageEditorResult) => Promise<void> | void;
+  /** แต่งหลายรูป (ข้อ 3 · 2026-12-17): ส่ง ≥2 รูป + onSaveItem = แถบรูปย่อ · ← → สลับรูป (แต่ละรูปจำค่า/ประวัติย้อนของตัวเอง) · ใช้ค่ากับรูปที่เลือก · ลบพื้นทุกรูป · บันทึกทั้งหมด (งานเบื้องหลัง) */
+  items?: ImageEditorItem[];
+  startIndex?: number;
+  /** บันทึกรูปหนึ่งในชุด — throw = นับเป็นรูปที่บันทึกไม่สำเร็จ */
+  onSaveItem?: (item: ImageEditorItem, r: ImageEditorResult) => Promise<void> | void;
   zIndex?: number;
   /** ด้านยาวสุดของไฟล์ผลลัพธ์ */
   maxSide?: number;
@@ -83,6 +92,9 @@ type CutBase = { px: Uint8ClampedArray };
 type CutState = { raw: Uint8ClampedArray; shrink: number; feather: number };
 type Op = { kind: "st"; st: St; key?: string; at: number } | { kind: "px"; x: number; y: number; data: ImageData }
   | { kind: "cut"; base: CutBase; prev: CutState | null; key?: string; at: number };
+type CutRef = ({ base: CutBase } & CutState) | null;
+/** ค่าที่จำของแต่ละรูปตอนแต่งหลายรูป · ไม่มี work = ยังไม่เคยเปิด (มีแต่ค่าที่วางมาให้) · offN = ตำแหน่งเลื่อนเป็นสัดส่วนกรอบ (รอรู้ขนาดรูป) */
+type Sess = { st: St; hist: Op[]; work?: HTMLCanvasElement; orig?: HTMLCanvasElement; thumb?: string; auto?: string; cut: CutRef; offN?: { x: number; y: number }; up: UpscaleFactor };
 /** พื้นที่เลือก (พิกัดกรอบรูป × k) */
 type SelState = { w: number; h: number; k: number; lk: string; data: Sel };
 
@@ -104,6 +116,25 @@ const extOf = (type: ImageEditorOutType) => (type === "image/png" ? "png" : type
 const outName = (name: string, type: ImageEditorOutType) => `${(name || "photo").replace(/\.[a-z0-9]{2,5}$/i, "")}.${extOf(type)}`;
 const sameSt = (a: St, b: St) => JSON.stringify(a) === JSON.stringify(b);
 const layKey = (l: EditorLayout) => `${l.frameW}|${l.frameH}|${l.m.map((v) => v.toFixed(4)).join(",")}`;
+
+/** โหลดรูปมาแก้ (ย่อไม่เกิน MAX_WORK) + รูปย่อ + สีขอบ */
+async function loadWork(src: string) {
+  let url = src, blobUrl: string | null = null;
+  try {
+    if (!/^(blob|data):/.test(src)) { blobUrl = URL.createObjectURL(await fetchR2Blob(src)); url = blobUrl; }
+    const img = await loadImageEl(url);
+    const k = Math.min(1, MAX_WORK / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = mk(img.naturalWidth * k, img.naturalHeight * k);
+    const g = c.getContext("2d", { willReadFrequently: true });
+    if (!g) throw new Error("canvas");
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const o = mk(c.width, c.height); o.getContext("2d")?.drawImage(c, 0, 0);
+    const tk = Math.min(1, 480 / Math.max(c.width, c.height));
+    const tc = mk(c.width * tk, c.height * tk); tc.getContext("2d")?.drawImage(c, 0, 0, tc.width, tc.height);
+    const thumbBlob = await canvasToBlob(tc, "image/jpeg", 0.85);
+    return { work: c, orig: o, thumbBlob, auto: toHex(edgeColor(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height)) };
+  } finally { if (blobUrl) URL.revokeObjectURL(blobUrl); }
+}
 
 function useIsPhone() {
   const [phone, setPhone] = useState(false);
@@ -133,11 +164,17 @@ function MiniImage({ work, m, w, h, rev }: { work: HTMLCanvasElement | null; m: 
   return <canvas ref={ref} className="h-full w-full" />;
 }
 
-export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave, zIndex, maxSide = 2400, title, mode = "full", lockAspect, outType, outWidth, saveLabel }: ImageEditorProps) {
+export function ImageEditor({ open, src: srcProp, fileName: fileNameProp = "photo.jpg", onClose, onSave, zIndex, maxSide = 2400, title, mode = "full", lockAspect, outType, outWidth, saveLabel, items, startIndex = 0, onSaveItem }: ImageEditorProps) {
   const t = useT();
   const toast = useToast();
   const phone = useIsPhone();
   const simple = mode === "crop-rotate";
+  // ── แต่งหลายรูป (ข้อ 3) ──
+  const multi = !!items && items.length > 1 && !!onSaveItem;
+  const [idx, setIdx] = useState(startIndex);
+  const curItem = multi ? items![Math.max(0, Math.min(idx, items!.length - 1))] : null;
+  const src = curItem?.src ?? srcProp;
+  const fileName = curItem?.fileName ?? fileNameProp;
   const usePref = !simple && !lockAspect;
   const [aspectPref, setAspectPref] = useUserPref<EditAspect>("image_edit_aspect", "orig", isAspect);
   const [fillPref, setFillPref] = useUserPref<string>("image_edit_fill", "auto", isFill);
@@ -197,40 +234,55 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   // วิธีเติม: ที่เลือกไว้ล่าสุด (ต่อคน) · ยังไม่เคยเลือก = AI LaMa ถ้าเครื่องไหว ไม่งั้นเกลี่ย
   const okMethod = (k: string) => { const m = methods.find((x) => x.key === k); return !!m && (m.available ? m.available() : true); };
   const fillKey = fillKeyPref && okMethod(fillKeyPref) ? fillKeyPref : lamaAvailable() && okMethod("lama") ? "lama" : "smooth";
-  const fill = fillPref === "none" && canClear ? null : fillPref === "auto" || fillPref === "none" || fillPref === "ai" ? autoColor : fillPref;
+  const fill = fillPref === "none" ? (canClear ? null : "#ffffff") : fillPref === "auto" || fillPref === "ai" ? autoColor : fillPref;   // ใส แต่ไฟล์ JPG (ใสไม่ได้) = ขาว
   // ข้อ 5: "AI ต่อพื้น" — ส่วนที่เกินรูปเติมด้วย LaMa (ทำครั้งเดียวต่อรูป/การแปลง แล้วจำไว้)
   const aiOn = fillPref === "ai" && lamaAvailable();
   const aiFill = useRef<{ key: string; c: HTMLCanvasElement } | null>(null);
   const [aiRev, setAiRev] = useState(0);
 
+  // แต่งหลายรูป (ข้อ 3): ค่าที่จำต่อรูป · รูปที่ติ๊ก · ส่วนที่คัดลอก (จำต่อคน) · ค่าที่คัดลอกไว้ (Ctrl+Shift+C)
+  const sessions = useRef(new Map<string, Sess>());
+  const kept = useRef(new Set<string>());
+  const [, setSessRev] = useState(0);
+  const [loadRev, setLoadRev] = useState(0);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [parts, setParts] = useUserPref<CopyParts>("image_edit_copy_parts", COPY_ALL, isCopyParts);
+  const clip = useRef<{ st: St; fw: number; fh: number } | null>(null);
+  useEffect(() => { if (!open) { sessions.current.clear(); setPicked(new Set()); } }, [open]);
+  useEffect(() => () => { kept.current.forEach((u) => URL.revokeObjectURL(u)); }, []);
+  /** ค่าที่วางมาให้รูปที่ยังไม่เคยเปิด: ตำแหน่งเลื่อนเป็นสัดส่วน → พิกเซลกรอบของรูปนี้ */
+  const resolveOff = (x: Sess, w: number, h: number): St => {
+    if (!x.offN) return x.st;
+    const l = editorLayout({ imgW: w, imgH: h, geo: x.st.geo, hide: x.st.hide, aspect: x.st.aspect, lockAspect, zoom: x.st.zoom, ox: 0, oy: 0, rect: x.st.rect, maxSide });
+    return { ...x.st, ox: x.offN.x * l.frameW, oy: x.offN.y * l.frameH };
+  };
+
   // ── เปิดรูป ──
   useEffect(() => {
     if (!open || !src) return;
-    let alive = true, blobUrl: string | null = null, thumbUrl: string | null = null;
-    setReady(false); setLoadErr(null); setHist([]); setToolState("crop"); setSel(null); setSt(st0());
+    let alive = true, thumbUrl: string | null = null;
+    const ss = multi && curItem ? sessions.current.get(curItem.id) : undefined;
+    setReady(false); setLoadErr(null); setHist([]); setSel(null); setSt(st0()); cut.current = null; setCloneSrc(null); cloneOff.current = null;
+    if (!multi) setToolState("crop");
+    const finish = (c: HTMLCanvasElement) => { setBrush(Math.max(8, Math.round(Math.max(c.width, c.height) / 40))); setReady(true); setRev((r) => r + 1); };
+    if (ss?.work) {   // รูปที่เคยแก้ในชุด → คืนค่าเดิมทั้งหมด (รวมประวัติย้อน)
+      work.current = ss.work; orig.current = ss.orig ?? ss.work;
+      setThumb(ss.thumb ?? null); setAutoColor(ss.auto ?? "#ffffff");
+      setSt(ss.st); setHist(ss.hist); cut.current = ss.cut; setUp(ss.up);
+      finish(ss.work);
+      return () => { alive = false; };
+    }
     (async () => {
-      let url = src;
-      if (!/^(blob|data):/.test(src)) { blobUrl = URL.createObjectURL(await fetchR2Blob(src)); url = blobUrl; }
-      const img = await loadImageEl(url);
-      const k = Math.min(1, MAX_WORK / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = mk(img.naturalWidth * k, img.naturalHeight * k);
-      const g = c.getContext("2d", { willReadFrequently: true });
-      if (!g) throw new Error("canvas");
-      g.drawImage(img, 0, 0, c.width, c.height);
-      const o = mk(c.width, c.height); o.getContext("2d")?.drawImage(c, 0, 0);
-      const tk = Math.min(1, 480 / Math.max(c.width, c.height));
-      const tc = mk(c.width * tk, c.height * tk); tc.getContext("2d")?.drawImage(c, 0, 0, tc.width, tc.height);
-      const tb = await canvasToBlob(tc, "image/jpeg", 0.85);
+      const r = await loadWork(src);
       if (!alive) return;
-      thumbUrl = URL.createObjectURL(tb);
-      work.current = c; orig.current = o;
-      setThumb(thumbUrl);
-      setBrush(Math.max(8, Math.round(Math.max(c.width, c.height) / 40)));
-      setAutoColor(toHex(edgeColor(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height)));
-      setReady(true); setRev((r) => r + 1);
+      thumbUrl = URL.createObjectURL(r.thumbBlob);
+      work.current = r.work; orig.current = r.orig;
+      setThumb(thumbUrl); setAutoColor(r.auto);
+      if (ss) { setSt(resolveOff(ss, r.work.width, r.work.height)); setHist(ss.hist); setUp(ss.up); } else setUp(1);
+      finish(r.work);
     })().catch(() => { if (alive) setLoadErr(t("โหลดรูปไม่ได้ ลองปิดแล้วเปิดใหม่", "Couldn't load the image. Close and try again.")); });
-    return () => { alive = false; if (blobUrl) URL.revokeObjectURL(blobUrl); if (thumbUrl) URL.revokeObjectURL(thumbUrl); };
-  }, [open, src]);   // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { alive = false; if (thumbUrl && !kept.current.has(thumbUrl)) URL.revokeObjectURL(thumbUrl); };
+  }, [open, src, loadRev]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ค่าสัดส่วนที่จำไว้โหลดมาทีหลัง → ใช้ถ้ายังไม่ได้แก้อะไร
   useEffect(() => { if (open && usePref && !hist.length) setSt((s) => (s.aspect === aspectPref ? s : { ...s, aspect: aspectPref, ox: 0, oy: 0 })); }, [aspectPref]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -259,8 +311,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   }, [ws]);
   useEffect(() => { if (open) ws.setHand(!simple); }, [open, src]);
   // ขยายด้วย AI (ข้อ 8) — ไม่จำข้ามรูป (กันลืมเปิดไว้แล้วบันทึกช้าทุกครั้ง)
-  const [up, setUp] = useState<UpscaleFactor>(1);
-  useEffect(() => { if (open) setUp(1); }, [open, src]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [up, setUp] = useState<UpscaleFactor>(1);   // ตั้งตอนเปิดรูป (หลายรูป = จำต่อรูป)   // eslint-disable-line react-hooks/exhaustive-deps
 
   // พื้นที่เลือกผูกกับรูปที่แปลงแล้ว → แปลง/ครอปใหม่ = ล้างที่เลือก
   useEffect(() => { setSel((s) => (s && s.lk !== lk ? null : s)); }, [lk]);
@@ -391,7 +442,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const resetAll = () => {
     hist.slice().reverse().forEach((op) => {
       if (op.kind === "px") work.current?.getContext("2d")?.putImageData(op.data, op.x, op.y);
-      else if (op.kind === "cut" && !op.prev) work.current?.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(op.base.px), imgW, imgH), 0, 0);
+      else if (op.kind === "cut" && !op.prev && work.current) work.current.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(op.base.px), work.current.width, work.current.height), 0, 0);
     });
     cut.current = null; setCutRev((v) => v + 1);
     setHist([]); setSt(st0()); setSel(null); setRev((v) => v + 1);
@@ -400,11 +451,12 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   // ── ลบพื้นหลัง (ข้อ 1) ──
   /** วางรูปก่อนตัด × หน้ากากที่แก้ขอบแล้ว ลงรูปที่กำลังแต่ง */
   const drawCut = (base: CutBase, c: CutState) => {
-    const g = work.current?.getContext("2d");
-    if (!g) return;
-    const m = refineMask(c.raw, imgW, imgH, c.shrink, c.feather), px = new Uint8ClampedArray(base.px);
+    const w0 = work.current, g = w0?.getContext("2d");
+    if (!g || !w0) return;
+    const W = w0.width, H = w0.height;   // ขนาดจากรูปจริง (undo จำฟังก์ชันรอบแรกไว้ ค่า imgW ตอนนั้นยังไม่ใช่)
+    const m = refineMask(c.raw, W, H, c.shrink, c.feather), px = new Uint8ClampedArray(base.px);
     for (let i = 0; i < m.length; i++) px[i * 4 + 3] = (px[i * 4 + 3] * m[i]) / 255;
-    g.putImageData(new ImageData(px, imgW, imgH), 0, 0);
+    g.putImageData(new ImageData(px, W, H), 0, 0);
     setRev((v) => v + 1);
   };
   /** ตั้งงานตัดใหม่ (ย้อนได้) · key เดียวกันติด ๆ กัน (ลากแถบ) = ขั้นย้อนเดียว */
@@ -420,7 +472,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   };
   const undoCut = (op: Extract<Op, { kind: "cut" }>) => {
     if (op.prev) { cut.current = { base: op.base, ...op.prev }; drawCut(op.base, op.prev); }
-    else { cut.current = null; work.current?.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(op.base.px), imgW, imgH), 0, 0); setRev((v) => v + 1); }
+    else { const w0 = work.current; cut.current = null; if (w0) w0.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(op.base.px), w0.width, w0.height), 0, 0); setRev((v) => v + 1); }
     setCutRev((v) => v + 1);
   };
   /** งานตัดที่ใช้อยู่ หรือเริ่มใหม่จากรูปตอนนี้ (หน้ากาก = ความทึบเดิมของรูป) */
@@ -799,6 +851,9 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       if (tg && (/^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) || tg.isContentEditable)) return;
       const k = shortcutKey(e), ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && k === "z" && !e.shiftKey) { e.preventDefault(); if (!busy) undo(); return; }
+      if (multi && ctrl && e.shiftKey && k === "c") { e.preventDefault(); copyNow(); return; }
+      if (multi && ctrl && e.shiftKey && k === "v") { e.preventDefault(); pasteClip(); return; }
+      if (multi && !ctrl && !e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); go(idx + (e.key === "ArrowLeft" ? -1 : 1)); return; }
       if (simple) return;
       if (ctrl && k === "d") { e.preventDefault(); setSel(null); return; }
       if (ctrl && k === "a" && SEL_TOOLS.includes(tool)) { e.preventDefault(); const { w, h } = selDims(); putSel(new Uint8Array(w * h).fill(255), "set"); return; }
@@ -812,19 +867,23 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   });
 
   /** ข้อ 5: รูปในกรอบ (ขนาดไฟล์ที่ได้) + ส่วนที่เกินรูปเติมด้วย AI LaMa · จำไว้จนรูป/การแปลงเปลี่ยน */
+  const aiFillOf = async (w: HTMLCanvasElement, Lx: EditorLayout, msg: (m: FillProgress | null) => void): Promise<HTMLCanvasElement | null> => {
+    const c = mk(Lx.outW, Lx.outH), g = c.getContext("2d", { willReadFrequently: true });
+    if (!g) return null;
+    g.imageSmoothingQuality = "high";
+    setM(g, mul(S(Lx.outW / Lx.frameW), Lx.m)); g.drawImage(w, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0);
+    const id = g.getImageData(0, 0, c.width, c.height), n = c.width * c.height, mask = new Uint8Array(n);
+    let any = 0;
+    for (let i = 0; i < n; i++) if (id.data[i * 4 + 3] < 250) { mask[i] = 1; any++; }
+    if (any) { await lamaFill(id.data, c.width, c.height, mask, msg); g.putImageData(id, 0, 0); }
+    return c;
+  };
   const makeAiFill = async (): Promise<HTMLCanvasElement | null> => {
     const key = `${lk}#${rev}`, w = work.current;
     if (aiFill.current?.key === key) return aiFill.current.c;
     if (!w) return null;
-    const c = mk(L.outW, L.outH), g = c.getContext("2d", { willReadFrequently: true });
-    if (!g) return null;
-    g.imageSmoothingQuality = "high";
-    setM(g, mul(S(L.outW / L.frameW), L.m)); g.drawImage(w, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0);
-    const id = g.getImageData(0, 0, c.width, c.height), n = c.width * c.height, mask = new Uint8Array(n);
-    let any = 0;
-    for (let i = 0; i < n; i++) if (id.data[i * 4 + 3] < 250) { mask[i] = 1; any++; }
-    if (any) { await lamaFill(id.data, c.width, c.height, mask, setFillMsg); g.putImageData(id, 0, 0); }
-    aiFill.current = { key, c }; setAiRev((v) => v + 1);
+    const c = await aiFillOf(w, L, setFillMsg);
+    if (c) { aiFill.current = { key, c }; setAiRev((v) => v + 1); }
     return c;
   };
   const previewAiFill = async () => {
@@ -835,60 +894,211 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   };
 
   // ── บันทึก (อบทุกอย่างลงไฟล์) ──
+  const typeOf = (name: string): ImageEditorOutType => outType ?? (exp.type !== "auto" ? exp.type : /\.png$/i.test(name) ? "image/png" : "image/jpeg");
+  const fillOf = (auto: string, ty: ImageEditorOutType) => (fillPref === "none" ? (ty !== "image/jpeg" ? null : "#ffffff") : fillPref === "auto" || fillPref === "ai" ? auto : fillPref);
+  /** อบรูปหนึ่งเป็นไฟล์ — ใช้ทั้ง "บันทึก" และ "บันทึกทั้งหมด" (ai: canvas ที่ต่อพื้นแล้ว · "make" = ทำใหม่ · null = ไม่ใช้) */
+  const renderFile = async (w: HTMLCanvasElement, s: St, auto: string, upWant: UpscaleFactor, ai: HTMLCanvasElement | null | "make", msg: (m: FillProgress | null) => void, warn: boolean, name: string): Promise<ImageEditorResult> => {
+    const Lx = editorLayout({ imgW: w.width, imgH: w.height, geo: s.geo, hide: s.hide, aspect: s.aspect, lockAspect, zoom: s.zoom, ox: s.ox, oy: s.oy, rect: s.rect, maxSide });
+    const ty = typeOf(name), fillX = fillOf(auto, ty);
+    const k = Lx.outW / Lx.frameW;
+    let img = mk(Lx.outW, Lx.outH);
+    const g = img.getContext("2d");
+    if (!g) throw new Error("canvas");
+    g.imageSmoothingQuality = "high";
+    const aiC = ai === "make" ? await aiFillOf(w, Lx, msg) : ai;
+    if (aiC) g.drawImage(aiC, 0, 0, img.width, img.height);
+    else { setM(g, mul(S(k), Lx.m)); g.drawImage(w, 0, 0); }
+    const f = bakeFilterSvg(s.look, "ied_bake", Lx.outW, { w: Lx.outW, h: Lx.outH });
+    if (f) {
+      try { img = await bakeSvgFilter(img, f.defs, f.filter); }
+      catch { throw new Error(t("เบราว์เซอร์นี้อบสีลงไฟล์ไม่ได้ ลองใช้ Chrome", "This browser can't bake colors into the file. Try Chrome.")); }
+    }
+    // ขยายด้วย AI (ข้อ 8): เติมสีพื้นก่อน (ขอบไม่มืด) แล้วขยายทีละชิ้น
+    const upNow = Math.min(upWant, maxUpscale(img.width, img.height)) as UpscaleFactor;
+    if (upNow > 1) {
+      let s0 = img;
+      if (fillX) { s0 = mk(img.width, img.height); const fg = s0.getContext("2d"); if (fg) { fg.fillStyle = fillX; fg.fillRect(0, 0, s0.width, s0.height); fg.drawImage(img, 0, 0); } }
+      const { aiUpscale } = await import("@/lib/ai-upscale");
+      img = await aiUpscale(s0, upNow as 2 | 4, (p) => msg(p.downloading != null
+        ? { th: "กำลังโหลด AI ขยายรูป (2.5MB)", en: "Downloading the upscaler (2.5MB)", pct: p.downloading }
+        : { th: `AI กำลังขยาย ${upNow}× · ชิ้น ${p.done}/${p.total}${p.etaSec != null && p.done < p.total ? ` · เหลือราว ${p.etaSec} วิ` : ""}`, en: `AI upscaling ${upNow}× · tile ${p.done}/${p.total}${p.etaSec != null && p.done < p.total ? ` · ~${p.etaSec}s left` : ""}`, pct: Math.round((p.done / p.total) * 100) }));
+      msg(null);
+    }
+    const base = outSize(img.width, img.height);
+    const srcC = img;
+    let ow = base.w, oh = base.h;
+    const encode = async (q: number, scale: number) => {
+      ow = Math.max(1, Math.round(base.w * scale)); oh = Math.max(1, Math.round(base.h * scale));
+      const out = mk(ow, oh), og = out.getContext("2d");
+      if (!og) throw new Error("canvas");
+      if (fillX) { og.fillStyle = fillX; og.fillRect(0, 0, ow, oh); }
+      og.imageSmoothingQuality = "high";
+      og.drawImage(srcC, 0, 0, ow, oh);
+      return canvasToBlob(out, ty, q);
+    };
+    const q0 = outType || outWidth ? (ty === "image/webp" ? 0.9 : 0.92) : exp.quality;
+    const r = await encodeUnder(encode, { quality: q0, maxBytes: !outWidth && exp.maxMB > 0 ? exp.maxMB * 1048576 : 0, lossy: ty !== "image/png" });
+    if (!r.fit && warn) toast.warning(t(`ย่อไฟล์ให้ไม่เกิน ${exp.maxMB} MB ไม่ได้ · เล็กสุด ${(r.blob.size / 1048576).toFixed(1)} MB`, `Could not get under ${exp.maxMB} MB · smallest ${(r.blob.size / 1048576).toFixed(1)} MB`));
+    return { blob: r.blob, w: ow, h: oh, fileName: outName(name, ty), type: ty, rotation: s.geo.turns, rect: s.aspect === "free" && !lockAspect ? s.rect : FULL_RECT };
+  };
+  const saveErr = (err: unknown) => toast.error(t("บันทึกรูปไม่สำเร็จ", "Couldn't save the image") + (err instanceof Error && err.message && err.message !== "toBlob" && err.message !== "canvas" ? `: ${err.message}` : ""));
   const save = async () => {
     const w = work.current;
     if (!w) return;
     setBusy(true);
     try {
-      const k = L.outW / L.frameW;
-      let img = mk(L.outW, L.outH);
-      const g = img.getContext("2d");
-      if (!g) throw new Error("canvas");
-      g.imageSmoothingQuality = "high";
-      const ai = aiOn ? await makeAiFill() : null;
-      if (ai) g.drawImage(ai, 0, 0, img.width, img.height);
-      else { setM(g, mul(S(k), L.m)); g.drawImage(w, 0, 0); }
-      const f = bakeFilterSvg(st.look, "ied_bake", L.outW, { w: L.outW, h: L.outH });
-      if (f) {
-        try { img = await bakeSvgFilter(img, f.defs, f.filter); }
-        catch { throw new Error(t("เบราว์เซอร์นี้อบสีลงไฟล์ไม่ได้ ลองใช้ Chrome", "This browser can't bake colors into the file. Try Chrome.")); }
+      const r = await renderFile(w, st, autoColor, up, aiOn ? await makeAiFill() : null, setFillMsg, true, fileName);
+      if (multi && curItem) {   // หลายรูป: บันทึกรูปนี้แล้วแต่งรูปอื่นต่อ
+        await onSaveItem!(curItem, r);
+        sessions.current.delete(curItem.id);
+        setHist([]); setSessRev((v) => v + 1);
+        toast.success(t("บันทึกรูปนี้แล้ว", "Saved this photo"));
+      } else {
+        await onSave?.(r);
+        setHist([]);
+        onClose();
       }
-      // ขยายด้วย AI (ข้อ 8): เติมสีพื้นก่อน (ขอบไม่มืด) แล้วขยายทีละชิ้น
-      const upNow = Math.min(up, maxUpscale(img.width, img.height)) as UpscaleFactor;
-      if (upNow > 1) {
-        let s0 = img;
-        if (fill) { s0 = mk(img.width, img.height); const fg = s0.getContext("2d"); if (fg) { fg.fillStyle = fill; fg.fillRect(0, 0, s0.width, s0.height); fg.drawImage(img, 0, 0); } }
-        const { aiUpscale } = await import("@/lib/ai-upscale");
-        img = await aiUpscale(s0, upNow as 2 | 4, (p) => setFillMsg(p.downloading != null
-          ? { th: "กำลังโหลด AI ขยายรูป (2.5MB)", en: "Downloading the upscaler (2.5MB)", pct: p.downloading }
-          : { th: `AI กำลังขยาย ${upNow}× · ชิ้น ${p.done}/${p.total}${p.etaSec != null && p.done < p.total ? ` · เหลือราว ${p.etaSec} วิ` : ""}`, en: `AI upscaling ${upNow}× · tile ${p.done}/${p.total}${p.etaSec != null && p.done < p.total ? ` · ~${p.etaSec}s left` : ""}`, pct: Math.round((p.done / p.total) * 100) }));
-        setFillMsg(null);
-      }
-      const base = outSize(img.width, img.height);
-      const src = img;
-      let ow = base.w, oh = base.h;
-      const encode = async (q: number, scale: number) => {
-        ow = Math.max(1, Math.round(base.w * scale)); oh = Math.max(1, Math.round(base.h * scale));
-        const out = mk(ow, oh), og = out.getContext("2d");
-        if (!og) throw new Error("canvas");
-        if (fill) { og.fillStyle = fill; og.fillRect(0, 0, ow, oh); }
-        og.imageSmoothingQuality = "high";
-        og.drawImage(src, 0, 0, ow, oh);
-        return canvasToBlob(out, type, q);
-      };
-      const q0 = outType || outWidth ? (type === "image/webp" ? 0.9 : 0.92) : exp.quality;
-      const r = await encodeUnder(encode, { quality: q0, maxBytes: !outWidth && exp.maxMB > 0 ? exp.maxMB * 1048576 : 0, lossy: type !== "image/png" });
-      const blob = r.blob;
-      if (!r.fit) toast.warning(t(`ย่อไฟล์ให้ไม่เกิน ${exp.maxMB} MB ไม่ได้ · เล็กสุด ${(blob.size / 1048576).toFixed(1)} MB`, `Could not get under ${exp.maxMB} MB · smallest ${(blob.size / 1048576).toFixed(1)} MB`));
-      await onSave({ blob, w: ow, h: oh, fileName: outName(fileName, type), type, rotation: st.geo.turns, rect: st.aspect === "free" && !lockAspect ? st.rect : FULL_RECT });
-      setHist([]);
-      onClose();
-    } catch (err) {
-      toast.error(t("บันทึกรูปไม่สำเร็จ", "Couldn't save the image") + (err instanceof Error && err.message && err.message !== "toBlob" && err.message !== "canvas" ? `: ${err.message}` : ""));
-    } finally { setBusy(false); }
+    } catch (err) { saveErr(err); }
+    finally { setBusy(false); }
   };
 
-  const dirty = hist.length > 0 && !(sameSt(st, st0()) && !hist.some((h) => h.kind === "px"));
+  // ── แต่งหลายรูป (ข้อ 3) ──
+  /** เก็บค่าของรูปที่เปิดอยู่ก่อนสลับ (รูปที่ไม่ได้แก้ = ไม่เก็บพิกเซล ประหยัดหน่วยความจำ) */
+  const snapshot = () => {
+    if (!multi || !curItem || !ready || !work.current) return;
+    const ed = hist.length > 0 && !(sameSt(st, st0()) && !hist.some((h) => h.kind !== "st"));
+    if (ed || up > 1) {
+      sessions.current.set(curItem.id, { st, hist, work: work.current, orig: orig.current ?? undefined, thumb: thumb ?? undefined, auto: autoColor, cut: cut.current, up });
+      if (thumb) kept.current.add(thumb);
+    } else sessions.current.delete(curItem.id);
+  };
+  const go = (i: number) => {
+    if (!multi || busy || i < 0 || i >= items!.length || i === idx) return;
+    snapshot(); setIdx(i);
+  };
+  const togglePick = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  /** เอาค่าของต้นทางใส่รูปปลายทางตามที่ติ๊ก · ตำแหน่งเลื่อนแปลงเป็นสัดส่วนกรอบ (รูปขนาดต่างกันก็อยู่ที่เดิม) */
+  const applyParts = (dst: St, from: { st: St; fw: number; fh: number }, dims: { w: number; h: number } | null): { st: St; offN?: { x: number; y: number } } => {
+    let next: St = { ...dst };
+    let offN: { x: number; y: number } | undefined;
+    if (parts.crop) {
+      const f = from.st;
+      next = { ...next, aspect: f.aspect, zoom: f.zoom, rect: f.rect, geo: f.geo, hide: f.hide, ox: 0, oy: 0 };
+      const n = { x: f.ox / from.fw, y: f.oy / from.fh };
+      if (dims) {
+        const l = editorLayout({ imgW: dims.w, imgH: dims.h, geo: next.geo, hide: next.hide, aspect: next.aspect, lockAspect, zoom: next.zoom, ox: 0, oy: 0, rect: next.rect, maxSide });
+        next.ox = n.x * l.frameW; next.oy = n.y * l.frameH;
+      } else offN = n;
+    }
+    if (parts.light || parts.color) next.look = mergeLook(dst.look, from.st.look, parts);
+    return { st: next, offN };
+  };
+  const pasteTo = (ids: string[], from: { st: St; fw: number; fh: number }) => {
+    if (!multi || !ids.length || busy) return;
+    if (!parts.crop && !parts.light && !parts.color) { toast.info(t("ติ๊กอย่างน้อย 1 อย่างที่จะใช้", "Tick at least one part to apply")); return; }
+    snapshot();
+    const before = new Map<string, Sess | undefined>();
+    let curSt: St | null = null;
+    for (const id of ids) {
+      if (id === curItem?.id) { curSt = applyParts(st, from, { w: imgW, h: imgH }).st; continue; }
+      const prev = sessions.current.get(id);
+      before.set(id, prev);
+      const base: Sess = prev ?? { st: st0(), hist: [], cut: null, up: 1 };
+      const r = applyParts(base.st, from, base.work ? { w: base.work.width, h: base.work.height } : null);
+      sessions.current.set(id, { ...base, st: r.st, offN: parts.crop ? r.offN : base.offN, hist: [...base.hist.slice(1 - HIST_MAX), { kind: "st", st: base.st, at: Date.now() }] });
+    }
+    if (curSt) change(curSt);
+    setSessRev((v) => v + 1);
+    const n = ids.length;
+    toast.undo(t(`ใช้ค่ากับ ${n} รูปแล้ว · แต่ละรูปกด Ctrl+Z ย้อนได้`, `Applied to ${n} photos · Ctrl+Z on each photo undoes it`), () => {
+      before.forEach((x, id) => { if (x) sessions.current.set(id, x); else sessions.current.delete(id); });
+      if (curSt) undo();
+      setSessRev((v) => v + 1);
+    }, { label: t("ย้อนกลับ", "Undo") });
+  };
+  const copyNow = () => {
+    clip.current = { st, fw: L.frameW, fh: L.frameH };
+    toast.success(t("คัดลอกค่าแต่งแล้ว · Ctrl+Shift+V วางให้รูปที่เลือก", "Settings copied · Ctrl+Shift+V pastes to selected photos"));
+  };
+  const pasteClip = () => {
+    if (!clip.current) { toast.info(t("ยังไม่ได้คัดลอกค่า (Ctrl+Shift+C ที่รูปต้นแบบก่อน)", "Nothing copied yet (press Ctrl+Shift+C on the source photo first)")); return; }
+    pasteTo(picked.size ? [...picked] : curItem ? [curItem.id] : [], clip.current);
+  };
+  /** ข้อเสนอ 5: ลบพื้นทุกรูปที่ติ๊กด้วย AI (ทีละรูป · ย้อนได้ทีละรูป) */
+  const cutAll = async () => {
+    if (!multi || busy) return;
+    const list = items!.filter((it) => picked.has(it.id));
+    if (!list.length) return;
+    snapshot(); setBusy(true);
+    let ok = 0;
+    try {
+      const { productMask } = await import("@/lib/remove-bg");
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        let x: Sess = sessions.current.get(it.id) ?? { st: st0(), hist: [], cut: null, up: 1 };
+        if (!x.work) {
+          const r = await loadWork(it.src);
+          const tu = URL.createObjectURL(r.thumbBlob);
+          kept.current.add(tu);
+          x = { ...x, work: r.work, orig: r.orig, thumb: tu, auto: r.auto, st: resolveOff(x, r.work.width, r.work.height), offN: undefined };
+        }
+        const w = x.work!, W = w.width, H = w.height, g = w.getContext("2d", { willReadFrequently: true });
+        if (!g) continue;
+        const base: CutBase = x.cut?.base ?? { px: new Uint8ClampedArray(g.getImageData(0, 0, W, H).data) };
+        const sc0 = mk(W, H);
+        sc0.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(base.px), W, H), 0, 0);
+        const raw = await productMask(sc0, W, H, (p) => setFillMsg({
+          th: `AI ลบพื้น รูป ${i + 1}/${list.length}${p.stage === "download" ? " · กำลังโหลด AI (ครั้งแรก 179MB)" : ""}`,
+          en: `Removing background ${i + 1}/${list.length}${p.stage === "download" ? " · downloading AI (first time, 179MB)" : ""}`,
+          pct: p.stage === "download" ? p.pct : Math.round((i / list.length) * 100),
+        }));
+        const next: CutState = { raw, shrink: x.cut?.shrink ?? 2, feather: x.cut?.feather ?? 1 };
+        const m = refineMask(raw, W, H, next.shrink, next.feather), px = new Uint8ClampedArray(base.px);
+        for (let j = 0; j < m.length; j++) px[j * 4 + 3] = (px[j * 4 + 3] * m[j]) / 255;
+        g.putImageData(new ImageData(px, W, H), 0, 0);
+        const prev = x.cut && x.cut.base === base ? { raw: x.cut.raw, shrink: x.cut.shrink, feather: x.cut.feather } : null;
+        sessions.current.set(it.id, { ...x, cut: { base, ...next }, hist: [...x.hist.slice(1 - HIST_MAX), { kind: "cut", base, prev, at: Date.now() }] });
+        ok++;
+      }
+      if (fillPref === "auto" || fillPref === "ai") setFillPref(canClear ? "none" : "#ffffff");
+      toast.success(t(`ลบพื้นแล้ว ${ok} รูป · แต่ละรูปกด Ctrl+Z ย้อนได้`, `Background removed on ${ok} photos · Ctrl+Z on each photo undoes it`));
+    } catch {
+      toast.error(t(`AI ลบพื้นไม่สำเร็จ (ทำได้ ${ok} รูป) ลองใหม่`, `Background removal failed (${ok} done). Try again.`));
+    } finally { setBusy(false); setFillMsg(null); setSessRev((v) => v + 1); setLoadRev((v) => v + 1); }
+  };
+  /** ข้อเสนอ 2: บันทึกทุกรูปที่แก้ เป็นงานเบื้องหลัง (ปิดหน้าต่างได้) · ผู้เรียกเก็บต้นฉบับเป็นเวอร์ชัน = ย้อนได้ทีละรูป */
+  const saveAll = () => {
+    if (!multi || busy) return;
+    snapshot();
+    const list = items!.flatMap((it) => { const x = sessions.current.get(it.id); return x && sessDirty(x) ? [{ it, x }] : []; });
+    if (!list.length) return;
+    const n = list.length, useAi = aiOn;
+    void runBgJob(t(`บันทึกรูปที่แต่ง ${n} รูป`, `Saving ${n} edited photos`), async () => {
+      const fails: string[] = [];
+      for (const { it, x } of list) {
+        try {
+          let w = x.work, stX = x.st, auto = x.auto ?? "#ffffff";
+          if (!w) { const r = await loadWork(it.src); w = r.work; auto = r.auto; stX = resolveOff(x, w.width, w.height); }
+          const r = await renderFile(w, stX, auto, x.up, useAi ? "make" : null, () => undefined, false, it.fileName ?? "photo.jpg");
+          await onSaveItem!(it, r);
+        } catch { fails.push(it.fileName ?? it.id); }
+      }
+      if (fails.length) throw new Error(fails.join(", "));
+      return n;
+    }, {
+      hint: t("ปิดหน้าต่างได้ ระบบบันทึกต่อเอง", "You can close this — saving continues"),
+      onDone: () => ({ detail: t(`บันทึกครบ ${n} รูป`, `Saved ${n} photos`) }),
+      onError: (e) => toast.error(t(`บางรูปบันทึกไม่สำเร็จ: ${e.message}`, `Some photos didn't save: ${e.message}`)),
+    });
+    sessions.current.clear(); setHist([]);
+    onClose();
+  };
+
+  const dirty = hist.length > 0 && !(sameSt(st, st0()) && !hist.some((h) => h.kind !== "st"));   // ลบพื้น/ยางลบ/โคลน = แก้แล้วเสมอ
+  const sessDirty = (x: Sess) => x.hist.length > 0 && !(sameSt(x.st, st0()) && !x.hist.some((h) => h.kind !== "st"));
+  const isDirtyId = (id: string) => (id === curItem?.id ? dirty : !!sessions.current.get(id) && sessDirty(sessions.current.get(id)!));
+  const pendingN = multi ? items!.filter((it) => isDirtyId(it.id)).length : 0;
+  const nOther = [...picked].filter((id) => id !== curItem?.id).length;
   const upF = Math.min(up, maxUpscale(L.outW, L.outH)) as UpscaleFactor;
   const canSave = dirty || exportOn || upF > 1;
   const zoomPct = Math.round(st.zoom * 100);
@@ -934,6 +1144,7 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
       { keys: t("Shift / Alt + ลาก", "Shift / Alt + drag"), label: t("เพิ่ม / ลบออกจากที่เลือก", "Add to / subtract from selection") },
       { keys: "Delete", label: t("ลบที่เลือก + เติม", "Erase selection + fill") },
       { keys: "Ctrl+D · Ctrl+Shift+I", label: t("ยกเลิกเลือก · กลับด้านที่เลือก", "Deselect · invert selection") },
+      ...(multi ? [{ keys: "← →", label: t("สลับรูปในชุด", "Switch photos in the set") }, { keys: "Ctrl+Shift+C · V", label: t("คัดลอกค่า · วางให้รูปที่เลือก", "Copy settings · paste to selected") }] : []),
     ]),
   ];
 
@@ -1187,6 +1398,30 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
     : tool === "pick" ? <>{fillPicker}</>
     : viewPanel;
 
+  // ── แผง "ใช้ค่ากับที่เลือก" (แต่งหลายรูป) ──
+  const copyPanel = multi ? (
+    <div className="w-72 space-y-2 p-1 text-[12.5px]">
+      <div className="font-medium text-slate-700">{t(`ใช้ค่ารูปนี้กับรูปที่เลือก (${nOther})`, `Apply this photo's settings to selected (${nOther})`)}</div>
+      {(["crop", "light", "color"] as const).map((k) => (
+        <label key={k} className="flex items-center gap-2">
+          <input type="checkbox" checked={parts[k]} onChange={(e) => setParts({ ...parts, [k]: e.target.checked })} />
+          {k === "crop" ? t("ครอป / สัดส่วน / หมุน", "Crop / aspect / rotate") : k === "light" ? t("แสง (สว่าง · คอนทราสต์ · เส้นโค้ง)", "Light (brightness · contrast · curves)") : t("สี / ฟิลเตอร์ / ชิ้นปรับ", "Colour / filters / adjustment layers")}
+        </label>
+      ))}
+      <p className={hint}>{t("ยางลบ · โคลน · ลบพื้น ไม่คัดลอก (เป็นของแต่ละรูป)", "Eraser, clone and background removal aren't copied (they belong to each photo)")}</p>
+      <button type="button" disabled={!nOther || busy} onClick={() => pasteTo([...picked].filter((id) => id !== curItem?.id), { st, fw: L.frameW, fh: L.frameH })}
+        className="h-8 w-full rounded-lg bg-violet-600 text-[12.5px] font-medium text-white hover:bg-violet-700 disabled:opacity-40">{t(`วางค่าให้ ${nOther} รูป`, `Apply to ${nOther} photos`)}</button>
+      <div className="flex gap-1.5">
+        <button type="button" onClick={() => setPicked(new Set(items!.map((it) => it.id)))} className={btn}>{t("เลือกทั้งหมด", "Select all")}</button>
+        <button type="button" onClick={() => setPicked(new Set())} disabled={!picked.size} className={btn}>{t("ล้างที่เลือก", "Clear")}</button>
+      </div>
+      {onnxAvailable() && <>
+        <button type="button" disabled={!picked.size || busy} onClick={() => void cutAll()} className={`${btn} w-full`}><Icon value="i:scissors" /> {t(`ลบพื้นทุกรูปที่เลือก (${picked.size}) ด้วย AI`, `Remove background on ${picked.size} selected (AI)`)}</button>
+        <p className={hint}>{t("ฟรี ทำในเครื่อง ราว 5-10 วิ/รูป · ย้อนได้ทีละรูป", "Free, runs on this device, ~5-10 s per photo · undo per photo")}</p>
+      </>}
+      <p className={hint}>{t("คีย์ลัด: Ctrl+Shift+C คัดลอกค่ารูปนี้ · Ctrl+Shift+V วางให้รูปที่เลือก (ไม่ได้เลือก = รูปนี้)", "Shortcuts: Ctrl+Shift+C copies this photo's settings · Ctrl+Shift+V pastes to selected (none selected = this photo)")}</p>
+    </div>
+  ) : null;
   const cursorCls = tool === "brush" || tool === "clone" || tool === "bg" ? "cursor-none" : tool === "rotate" && !simple ? "cursor-crosshair" : SEL_TOOLS.includes(tool) || tool === "pick" ? "cursor-crosshair" : tool === "zoom" ? "cursor-zoom-in" : canPan ? "cursor-grab" : "";
   // ── ไฟล์ที่ได้ (ข้อ 2): ชุดสำเร็จรูป · ด้านยาว · ชนิดไฟล์ · คุณภาพ · ไม่เกิน MB ──
   const outPx = outSize(L.outW * upF, L.outH * upF);
@@ -1252,7 +1487,8 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
   const toolbox = <BoardToolbox prefKey={simple ? "image_editor_simple_toolbox" : "image_editor_toolbox"} groups={groups} layout={phone ? "bar" : "rail"} extraShortcuts={shortcuts} />;
 
   return (
-    <ERPModal open={open} onClose={onClose} title={title ?? t(`แต่งรูป · ${fileName}`, `Edit image · ${fileName}`)} size="xl" zIndex={zIndex} hasUnsavedChanges={dirty}
+    <ERPModal open={open} onClose={onClose} size="xl" zIndex={zIndex} hasUnsavedChanges={dirty || pendingN > 0}
+      title={multi ? t(`แต่งรูป ${idx + 1}/${items!.length} · ${fileName}`, `Edit image ${idx + 1}/${items!.length} · ${fileName}`) : title ?? t(`แต่งรูป · ${fileName}`, `Edit image · ${fileName}`)}
       headerActions={<>
         <button type="button" onClick={undo} disabled={!hist.length || busy} title={t("ย้อน (Ctrl+Z)", "Undo (Ctrl+Z)")} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12.5px] text-slate-600 hover:bg-slate-100 disabled:opacity-40"><Icon value="i:arrow-back-up" /><span className="hidden sm:inline">{t("ย้อน", "Undo")}</span></button>
         <button type="button" onClick={resetAll} disabled={!dirty || busy} className="h-8 rounded-lg px-2 text-[12.5px] text-slate-600 hover:bg-slate-100 disabled:opacity-40">{t("เริ่มใหม่", "Start over")}</button>
@@ -1269,7 +1505,12 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
           )}>{() => exportPanel}</Popover>
           <div className="ml-auto flex gap-2">
             <button type="button" onClick={onClose} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100">{t("ยกเลิก", "Cancel")}</button>
-            <button type="button" onClick={() => void save()} disabled={busy || !ready || !canSave} className="h-9 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">{busy ? t("กำลังบันทึก…", "Saving…") : (saveLabel ?? t("บันทึก", "Save"))}</button>
+            {multi ? <>
+              <button type="button" onClick={() => void save()} disabled={busy || !ready || !canSave} className="h-9 whitespace-nowrap rounded-lg border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40">{phone ? t("รูปนี้", "This") : t("บันทึกรูปนี้", "Save this photo")}</button>
+              <button type="button" onClick={saveAll} disabled={busy || !pendingN} className="h-9 whitespace-nowrap rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40 sm:px-4">{phone ? t(`ทั้งหมด (${pendingN})`, `All (${pendingN})`) : t(`บันทึกทั้งหมด (${pendingN})`, `Save all (${pendingN})`)}</button>
+            </> : (
+              <button type="button" onClick={() => void save()} disabled={busy || !ready || !canSave} className="h-9 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">{busy ? t("กำลังบันทึก…", "Saving…") : (saveLabel ?? t("บันทึก", "Save"))}</button>
+            )}
           </div>
         </div>
       }>
@@ -1292,6 +1533,37 @@ export function ImageEditor({ open, src, fileName = "photo.jpg", onClose, onSave
                 {fillMsg && <div role="status" className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-full bg-slate-900/85 px-3 py-1 text-[12px] text-white shadow">{t(fillMsg.th, fillMsg.en)}</div>}
               </WorkStage>
             )}
+          {multi && (
+            <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-1" role="listbox" aria-label={t("รูปในชุด", "Photos in this set")}>
+                {items!.map((it, i) => {
+                  const on = picked.has(it.id);
+                  return (
+                    <div key={it.id} className="relative shrink-0">
+                      <button type="button" onClick={() => go(i)} onContextMenu={(e) => { e.preventDefault(); togglePick(it.id); }} disabled={busy}
+                        title={`${it.fileName ?? ""} · ${t("คลิกขวา/กดค้าง = เลือก", "Right-click / long-press = select")}`} aria-current={i === idx}
+                        className={`block h-14 w-14 overflow-hidden rounded-md border bg-slate-100 ${i === idx ? "border-violet-500 ring-2 ring-violet-400" : "border-slate-200 hover:border-slate-400"}`}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={it.thumb ?? it.src} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
+                      </button>
+                      <button type="button" onClick={() => togglePick(it.id)} aria-pressed={on} aria-label={t("เลือกรูปนี้", "Select this photo")}
+                        className={`absolute left-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded bg-white/90 text-[14px] ${on ? "text-violet-600" : "text-slate-400 hover:text-slate-600"}`}>
+                        <Icon value={on ? "i:square-check" : "i:square"} />
+                      </button>
+                      {isDirtyId(it.id) && <span className="pointer-events-none absolute bottom-1 right-1 h-2 w-2 rounded-full bg-amber-500 ring-1 ring-white" title={t("แก้แล้ว ยังไม่บันทึก", "Edited, not saved")} />}
+                    </div>
+                  );
+                })}
+              </div>
+              <Popover zIndex={(zIndex ?? 70) + 10} trigger={(toggle, on) => (
+                <button type="button" onClick={toggle} aria-expanded={on} title={t("ใช้ค่ารูปนี้กับรูปที่เลือก", "Apply this photo's settings to selected photos")}
+                  className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[12.5px] ${on || picked.size ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                  <Icon value="i:copy" /><span className="hidden sm:inline">{t("ใช้ค่ากับที่เลือก", "Apply to selected")}</span> ({picked.size})
+                </button>
+              )}>{() => copyPanel}</Popover>
+            </div>
+          )}
+          {multi && <p className={hint}>{phone ? t("แตะรูปย่อ = เปิด · ติ๊กมุม/กดค้าง = เลือก · จุดส้ม = ยังไม่บันทึก", "Tap = open · tick / long-press = select · orange dot = not saved") : t("คลิกรูปย่อ = เปิดรูปนั้น · ติ๊กมุม = เลือก · จุดส้ม = แก้แล้วยังไม่บันทึก · ← → สลับรูป", "Click a thumbnail to open it · tick the corner to select · orange dot = edited, not saved · ← → switch photos")}</p>}
           {phone && toolbox}
         </div>
 
