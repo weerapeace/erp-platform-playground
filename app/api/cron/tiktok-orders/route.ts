@@ -28,7 +28,7 @@ import { syncTiktokOrders, TTS_ORDER_SOURCE } from "../../tiktok-shop/orders-syn
 import { syncTiktokProductsChanged } from "../../tiktok-shop/products-sync";
 import { shopeeConfigured } from "@/lib/shopee";
 import { shopeeTokenOrReason } from "../../shopee/shared";
-import { syncShopeeOrders, shopeeConnectedBrandIds, fillShopeeTracking, SHOPEE_ORDER_SOURCE } from "../../shopee/orders-sync";
+import { syncShopeeOrders, shopeeConnectedBrandIds, fillShopeeTracking, fillShopeeFulfillment, SHOPEE_ORDER_SOURCE } from "../../shopee/orders-sync";
 import { lazadaConnectedBrandIds } from "../../lazada/orders-sync";
 import { lineConnectedBrandIds } from "../../line-shopping/orders-sync";
 import { pullShop, type PullOutcome } from "../../platform-orders/pull-runner";
@@ -95,7 +95,7 @@ async function handle(request: NextRequest): Promise<NextResponse> {
     }
   }
   // ── Shopee: ออเดอร์ที่เปลี่ยนสถานะใน 3 ชม.ล่าสุด (เวลาที่เหลือของรอบ · ≤ 30 วิ/แบรนด์) ──
-  const shopee: { brand_id: string; ok: boolean; created?: number; updated?: number; tracking_filled?: number; tracking_error?: string; error?: string }[] = [];
+  const shopee: { brand_id: string; ok: boolean; created?: number; updated?: number; tracking_filled?: number; fulfillment_filled?: number; tracking_error?: string; error?: string }[] = [];
   if (spId) {
     const nowSec = Math.floor(Date.now() / 1000);
     // เวลาที่เหลือของรอบ (maxDuration 120 วิ · เผื่อ 10 วิให้ recordWorkerRun ทำงานเสมอ) — TikTok ใช้ได้ถึง ~85 วิ/แบรนด์ (session TikTok เตือน 2026-11-14)
@@ -110,7 +110,9 @@ async function handle(request: NextRequest): Promise<NextResponse> {
       // เลขพัสดุ (สถานีแพ็คยิงใบปะหน้า) — เวลาที่เหลือ ≤ 20 วิ · พลาดไม่ทำให้รอบนี้ล้ม (รอบหน้าทำต่อ)
       const tb = Math.min(20_000, leftMs() - 10_000);
       const tr = tb > 3_000 ? await fillShopeeTracking(admin, { platformId: spId, brandId, accessToken: tok.accessToken, shopId: tok.shopId, timeBudgetMs: tb }) : null;
-      shopee.push({ brand_id: brandId, ok: !r.stop_reason, created: r.created, updated: r.updated, tracking_filled: tr?.filled ?? 0, ...(tr?.error ? { tracking_error: tr.error } : {}), ...(r.stop_reason ? { error: `Shopee: ${r.stop_reason}` } : {}) });
+      // ใครส่ง (คลัง Shopee?) ของใบเปิดที่ยังไม่รู้ — 1 คำขอ/รอบ · พลาดไม่ทำให้รอบล้ม (2026-12-17)
+      const ff = leftMs() > 8_000 ? await fillShopeeFulfillment(admin, { platformId: spId, brandId, accessToken: tok.accessToken, shopId: tok.shopId }).catch(() => null) : null;
+      shopee.push({ brand_id: brandId, ok: !r.stop_reason, created: r.created, updated: r.updated, tracking_filled: tr?.filled ?? 0, fulfillment_filled: ff?.filled ?? 0, ...(tr?.error ? { tracking_error: tr.error } : {}), ...(r.stop_reason ? { error: `Shopee: ${r.stop_reason}` } : {}) });
       await recordShopPull(admin, "shopee", brandId, { ok: !r.stop_reason, created: r.created, updated: r.updated, error: r.stop_reason });
       if (r.created > 0 || r.stop_reason) {
         const { sample: _s, ...counts } = r;

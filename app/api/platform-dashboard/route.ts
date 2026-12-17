@@ -229,11 +229,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   // ต้องส่งวันนี้ / เลยกำหนด (ออเดอร์ที่ยังต้องจัดการ ทุกวันที่สั่ง — กติกาเดียวกับศูนย์ออเดอร์)
-  let openQ = admin.from("platform_orders").select("id, status, source, platform_status, ship_by_at").in("status", ["new", "confirmed", "packed"]).not("ship_by_at", "is", null).limit(1000);
+  let openQ = admin.from("platform_orders").select("id, status, source, platform_status, ship_by_at, wh_flag:raw->shopee->>fulfillment_flag").in("status", ["new", "confirmed", "packed"]).not("ship_by_at", "is", null).limit(1000);
   if (platformId) openQ = openQ.eq("platform_id", platformId);
   if (brandId) openQ = openQ.eq("brand_id", brandId);
   const { data: openRows } = await openQ;
-  const open = ((openRows ?? []) as { status: string; source: string | null; platform_status: string | null; ship_by_at: string | null }[]).filter(needsAction);
+  const open = ((openRows ?? []) as { status: string; source: string | null; platform_status: string | null; ship_by_at: string | null; wh_flag: string | null }[]).filter(needsAction);
   const dues = open.map((o) => shipDue(o, nowMs));
   const shipDueCounts = { late: dues.filter((d) => d === "late").length, today: dues.filter((d) => d === "today").length, tomorrow: dues.filter((d) => d === "tomorrow").length };
 

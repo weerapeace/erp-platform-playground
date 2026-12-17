@@ -8,6 +8,7 @@
  * PUT { enabled?, repeatSec?, appKeys? }            (packing.manage) → ค่าตั้งใช้ร่วมทุกเครื่อง (ui_config) · audit packing.urgent_config
  */
 import { NextRequest, NextResponse } from "next/server";
+import { NOT_PLATFORM_WH_OR } from "@/lib/platform-warehouse";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { apiCan, guardApi } from "@/lib/api-auth";
@@ -110,7 +111,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     .in("status", URGENT_OPEN_STATUSES).is("packed_at", null).gte("ordered_at", since)
     .or("source.is.null,source.neq.email")
     .or(`platform_status.is.null,platform_status.not.in.(${URGENT_SKIP_PLATFORM_STATUS.join(",")})`)
-    .or(URGENT_OR);
+    .or(URGENT_OR)
+    .or(NOT_PLATFORM_WH_OR);   // ส่งจากคลัง Shopee = ไม่ต้องแพ็ค ไม่ต้องปลุก (2026-12-17)
   const [open, me] = await Promise.all([base().order("ordered_at", { ascending: true }).limit(200), whoAmI(request, admin)]);
   const fail = () => NextResponse.json({ orders: [], acked: [], config, error: t("โหลดงานด่วนไม่สำเร็จ", "Couldn't load urgent orders") }, { status: 500, headers: noStore });
   if (open.error) return fail();

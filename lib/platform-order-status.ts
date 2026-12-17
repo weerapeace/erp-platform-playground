@@ -18,6 +18,7 @@
  * ใช้ที่: app/api/platform-orders (ตรวจก่อนบันทึก) · app/master/platform-orders (ป้าย/ตัวกรอง) · lib/platform-order-demo
  * ทะเบียน workflow: lib/workflow-registry.ts key "platform-order"
  */
+import { shipsFromPlatformWh } from "@/lib/platform-warehouse";
 
 /** แถวออเดอร์ที่ API /api/platform-orders ส่งให้หน้าจอ (รายการ) — โหมดทดลองใช้รูปเดียวกัน */
 export type PlatformOrderRow = {
@@ -484,9 +485,11 @@ export const SHIP_DUE_LABEL: Record<ShipDue, string> = { late: "เลยกำ�
 const BKK = 7 * 3600_000;
 const bkkDay = (ms: number) => Math.floor((ms + BKK) / 86_400_000);
 
-/** เทียบกำหนดส่งกับเวลาตอนนี้ (นับวันตามเวลาไทย) · ส่งแล้ว/ยกเลิก = none */
-export function shipDue(o: { ship_by_at?: string | null; status: string }, now = Date.now()): ShipDue {
+/** เทียบกำหนดส่งกับเวลาตอนนี้ (นับวันตามเวลาไทย) · ส่งแล้ว/ยกเลิก = none
+ *  wh_flag = ใครส่ง (Shopee fulfillment_flag · select "wh_flag:raw->shopee->>fulfillment_flag") — ส่งจากคลังแพลตฟอร์ม = none (เราไม่ต้องส่ง · เจ้าของเลือก 2026-12-17) */
+export function shipDue(o: { ship_by_at?: string | null; status: string; wh_flag?: string | null }, now = Date.now()): ShipDue {
   if (!o.ship_by_at || o.status === "shipped" || o.status === "cancelled") return "none";
+  if (shipsFromPlatformWh(o.wh_flag)) return "none";
   const t = Date.parse(o.ship_by_at);
   if (!Number.isFinite(t)) return "none";
   if (t < now) return "late";

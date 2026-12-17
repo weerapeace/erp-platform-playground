@@ -113,7 +113,7 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
 
   const pStatus = (order.platform_status as string | null) ?? null;
   const warn = platformStatusWarning(pStatus);
-  const due = shipDue({ status: order.status, ship_by_at: (order.ship_by_at as string | null) ?? null });
+  const due = shipDue({ status: order.status, ship_by_at: (order.ship_by_at as string | null) ?? null, wh_flag: ((order.raw as { shopee?: { fulfillment_flag?: string | null } } | null)?.shopee?.fulfillment_flag) ?? null });
   const carrier = (order.carrier as string | null) ?? null;
   const carrierTh = carrierLabelTh(carrier);   // ชื่อขนส่งภาษาไทย (2026-12-06 ภาคผนวกข้อ 1.3)
   const pExtra = platformStatusExtra(order.status, pStatus);   // สถานะบนร้านที่บอกอะไรเพิ่ม (ไม่ขึ้นซ้ำ · ข้อ 1.6)

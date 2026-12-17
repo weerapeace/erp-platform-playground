@@ -7,6 +7,7 @@
  * 2026-12-06 (สเปก 6.1/6.3 · ข้อเสนอ 2, 3): รูปสินค้าต้นแถว (PackPics) · วันเวลาสั่งชิดขวา + "รอมา x ชม." + นับถอยหลัง Instant
  *   เรียง "สั่งก่อน" เป็นค่าเริ่ม (สลับเป็นกำหนดส่งได้) · กรอง Instant / สั่งวันนี้ / สั่งก่อนวันนี้ · ปุ่ม แสดงรูป/กะทัดรัด จำในเครื่อง
  * 🎁 ของแถมตามยอด (2026-12-13 · ข้อเสนอ 3): ป้ายส้ม "ของแถม" + กรอง "มีของแถม" + แถบ "ของแถมที่ต้องเตรียม" รวมทั้งคิว (lib/gift-rules giftPrepList)
+ * 2026-12-17 (เจ้าของเลือกแบบ A): ออร์เดอร์ "ส่งจากคลัง Shopee" ไม่อยู่ในคิว — ปุ่ม "ส่งจากคลัง N · ไม่ต้องแพ็ค" เปิดดูรายการได้ (lib/platform-warehouse)
  * สเปก 6 ธ.ค. (งานพิเศษ): แถวที่มีสลักชื่อ/ห่อ/การ์ด = ป้ายชมพู "งานพิเศษ" (แดง "ยังไม่ได้ทำ" ถ้าหน้าคำสั่งพิเศษยังไม่เสร็จ) + กรอง "เฉพาะงานพิเศษ" (ข้อเสนอ 3)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -21,6 +22,7 @@ import { useT, useLang } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ScrollTabRow } from "@/components/scroll-tabs";
 import { queueUrgency, urgentFirst, queueCounts } from "@/lib/packing-phone";
+import { platformWhShipLabel } from "@/lib/platform-warehouse";
 
 export type QueueRow = {
   id: string; order_no: string | null; platform: string | null; platform_code: string | null;
@@ -34,6 +36,8 @@ export type QueueRow = {
   gift?: { pieces: number; rules: string[] } | null;
   /** 📦 งานส่งของตามไป (lib/order-followup) — id แถว = "fu:<id งาน>" · order_no = ออเดอร์เดิม */
   followup?: { id: string; case_no: string | null; topic: string | null } | null;
+  /** ใครส่ง (Shopee fulfillment_flag) — ใบส่งจากคลังแพลตฟอร์มมาในลิสต์ warehouse แยก ไม่อยู่ในคิว */
+  wh_flag?: string | null;
 };
 type GiftPrep = { orders: number; items: { sku_id: string | null; code: string; name: string; qty: number }[] };
 
@@ -61,6 +65,8 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
   const [error, setError] = useState<string | null>(null);
   const [prep, setPrep] = useState<GiftPrep | null>(null);
   const [prepOpen, setPrepOpen] = useState(false);
+  const [wh, setWh] = useState<QueueRow[]>([]);
+  const [whOpen, setWhOpen] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [view, setView] = useState<{ compact: boolean; sort: Sort }>({ compact: false, sort: "ordered" });
@@ -72,7 +78,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
       const r = await packFetch("/api/packing?queue=1");
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || tr("โหลดคิวไม่สำเร็จ", "Couldn't load the queue")); return; }
-      setError(null); setRows(j.queue ?? []); setPrep(j.gift_prep?.items?.length ? j.gift_prep as GiftPrep : null);
+      setError(null); setRows(j.queue ?? []); setPrep(j.gift_prep?.items?.length ? j.gift_prep as GiftPrep : null); setWh(Array.isArray(j.warehouse) ? j.warehouse as QueueRow[] : []);
     } catch { setError(tr("เน็ตหลุด — โหลดคิวไม่ได้", "Connection lost — couldn't load the queue")); }
   }, []);
   useEffect(() => { void load(); }, [load, refreshKey]);
@@ -113,6 +119,9 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
   const specialCount = (rows ?? []).filter((r) => r.special).length;
   const giftCount = (rows ?? []).filter((r) => r.gift).length;
   const followupCount = (rows ?? []).filter((r) => r.followup).length;
+  const whLabel = (r: QueueRow) => { const l = platformWhShipLabel(r.wh_flag); return l ? (lang === "en" ? l.en : l.th) : t("ส่งจากคลัง", "Ships from warehouse"); };
+  // ค้นแล้วไม่เจอในคิว แต่เป็นใบส่งจากคลัง → บอกว่าไม่ต้องแพ็ค (กันพนักงานงงว่าหาย)
+  const whHit = q.trim() ? wh.find((r) => `${r.order_no ?? ""} ${r.tracking_no ?? ""} ${r.package_no ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())) : undefined;
 
   const chips: [Filter, string][] = [["all", t("ทั้งหมด", "All")], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ...(specialCount ? [["special", `${t("งานพิเศษ", "Special")} ${specialCount}`] as [Filter, string]] : []), ...(giftCount ? [["gift", `${t("มีของแถม", "With gift")} ${giftCount}`] as [Filter, string]] : []), ...(followupCount ? [["followup", `${t("ส่งของตามไป", "Follow-up")} ${followupCount}`] as [Filter, string]] : []), ["late", t("เลยกำหนด", "Overdue")], ["today", t("ส่งวันนี้", "Ship today")], ["ord-today", t("สั่งวันนี้", "Ordered today")], ["ord-before", t("สั่งก่อนวันนี้", "Ordered before today")], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
 
@@ -150,6 +159,28 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
           )}
         </div>
       )}
+      {wh.length > 0 && !searchOnly && (
+        <div className="mb-2 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs text-violet-900">
+          <button type="button" onClick={() => setWhOpen((v) => !v)} className="flex w-full items-center gap-1.5 text-left font-semibold">
+            <Icon name="warehouse" /> {t(`ส่งจากคลัง ${wh.length} · ไม่ต้องแพ็ค`, `Ships from warehouse ${wh.length} · no packing needed`)}
+            <span className="ml-auto text-violet-700">{whOpen ? t("ซ่อน", "Hide") : t("ดู", "Show")}</span>
+          </button>
+          {whOpen && (
+            <ul className="mt-1.5 flex flex-col gap-1">
+              {wh.map((r) => (
+                <li key={r.id} className="flex items-center gap-2 rounded-md bg-white/70 px-2 py-1.5">
+                  <PackPics pics={r.pics ?? []} size={32} max={1} />
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-center gap-1.5"><span className="truncate font-semibold text-slate-900">{r.order_no}</span><span className="shrink-0 rounded-full bg-violet-600 px-2 py-0.5 text-[11px] font-semibold text-white">{whLabel(r)}</span></p>
+                    <p className="truncate text-slate-500">{[r.platform, r.tracking_no, `${r.qty} ${t("ชิ้น", "pcs")}`, r.items.map((i) => i.code ?? i.name ?? "?").join(", ")].filter(Boolean).join(" · ")}</p>
+                  </div>
+                  <OrderTimeCell orderedAt={r.ordered_at ?? null} carrier={r.carrier} now={now} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {phone && rows && !searchOnly && (
         // มือถือ: ตัวเลขสรุป กดแล้วกรองทันที (ข้อเสนอ 3)
         <div className="mb-2 grid grid-cols-3 gap-2">
@@ -177,6 +208,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
       {error ? <ErrorState title={t("โหลดคิวไม่ได้", "Couldn't load the queue")} hint={error} onRetry={() => void load()} />
         : !rows ? <LoadingState label={t("กำลังโหลดคิว…", "Loading queue…")} />
         : searchOnly && !q.trim() ? null
+        : shown.length === 0 && whHit ? <p className="py-6 text-center text-sm text-violet-700"><Icon name="warehouse" /> {t(`${whHit.order_no} ${whLabel(whHit)} — ไม่ต้องแพ็ค`, `${whHit.order_no}: ${whLabel(whHit)} — no packing needed`)}</p>
         : shown.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">{rows.length ? t("ไม่มีออเดอร์ตามตัวกรอง", "No orders match this filter") : t("ไม่มีออเดอร์รอแพ็ค", "No orders waiting to pack")}</p>
         : (
           <ul className={`flex flex-col pr-0.5 ${phone ? "gap-2" : "max-h-[55vh] gap-1.5 overflow-auto"}`}>

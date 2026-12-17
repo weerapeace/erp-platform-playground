@@ -7,6 +7,7 @@
  * ไฟล์ล้วน (ไม่ยิง DB) — ฝั่ง API (/api/order-gift-cards view=notes) + ฝั่งหน้าจอ ใช้ร่วมกัน · เทสต์ lib/__tests__/order-ops-stage.test.ts
  */
 import { commandBoxOf, type CommandDetail } from "@/lib/order-ops";
+import { shipsFromPlatformWh } from "@/lib/platform-warehouse";
 
 export type InsStage = "waiting" | "incomplete" | "print" | "wait" | "done";
 export const INS_STAGES: InsStage[] = ["waiting", "incomplete", "print", "wait", "done"];
@@ -46,9 +47,11 @@ export function instructionMissing(ins: StageIns, boxOf?: (command: string) => s
 
 /** ร้านปิดงานออเดอร์นี้แล้ว = ไม่นับเป็นงานค้าง (เจ้าของเลือก 2026-12-16)
  *  ส่งแล้ว/ยกเลิก = ปิดเสมอ · แพ็กจริงที่หน้าแพ็กของเรา (packed_at) = ปิดเมื่อเปิดสวิตช์ · ร้านขึ้น packed (นัดขนส่งแล้ว) ยังไม่ปิด (2026-12-17)
- *  "ตัดงานค้างตั้งแต่แพ็กแล้ว" (ui_config order_ops_cut_at_packed · ยังไม่ตั้ง = เปิด) — กล่องปิดแล้ว งานพิเศษไม่ทันแล้ว ไม่ต้องเตือนต่อ */
-export function orderClosedForOps(status: string | null | undefined, packedAt: string | null | undefined, cutAtPacked: boolean): boolean {
+ *  "ตัดงานค้างตั้งแต่แพ็กแล้ว" (ui_config order_ops_cut_at_packed · ยังไม่ตั้ง = เปิด) — กล่องปิดแล้ว งานพิเศษไม่ทันแล้ว ไม่ต้องเตือนต่อ
+ *  whFlag = ใครส่ง (Shopee fulfillment_flag) — ส่งจากคลังแพลตฟอร์ม = ปิดเสมอ เราไม่ได้แพ็ค ทำงานพิเศษไม่ได้ (เจ้าของเลือก 2026-12-17) */
+export function orderClosedForOps(status: string | null | undefined, packedAt: string | null | undefined, cutAtPacked: boolean, whFlag?: string | null): boolean {
   if (status === "shipped" || status === "cancelled") return true;
+  if (shipsFromPlatformWh(whFlag)) return true;
   // ร้านขึ้น "packed" = นัดขนส่ง/พิมพ์ใบปะหน้าแล้ว ยังไม่ได้แพ็กจริง → ยังนับค้าง (เจ้าของแจ้ง 2026-12-17 ออเดอร์ยังไม่แพ็กหายจากค้าง)
   return cutAtPacked && !!packedAt;
 }

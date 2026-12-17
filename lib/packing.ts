@@ -137,6 +137,8 @@ export type GateOrder = {
   platform_status?: string | null;
   packed_at?: string | null;
   packed_by_name?: string | null;
+  /** ส่งจากคลังแพลตฟอร์ม (เช่น "ส่งจากคลัง Shopee") = เราไม่ต้องแพ็ค → เตือน (lib/platform-warehouse platformWhShipLabel) */
+  wh_label?: { th: string; en: string } | null;
 };
 
 // 2026-11-20: + รหัสยังไม่จ่ายของ LINE SHOPPING / เว็บไซต์ (ดึงเข้าศูนย์ออเดอร์แล้ว · lib/platform-order-status isUnpaidPlatformStatus) · Lazada "unpaid" ตัวพิมพ์เล็ก = เทียบแบบตัวใหญ่
@@ -151,6 +153,7 @@ export function packGate(o: GateOrder, lang: "th" | "en" = "th"): PackGate {
   if (o.platform_status && UNPAID_STATUSES.includes(o.platform_status.toUpperCase())) {
     return { level: "block", reasons: both("ลูกค้ายังไม่จ่ายเงิน / ยังยกเลิกได้ — ยังไม่ต้องแพ็ค", "Customer hasn't paid yet / can still cancel — don't pack yet") };
   }
+  if (o.wh_label) reasons.push(t(`${o.wh_label.th} — ไม่ต้องแพ็ค (คลังแพลตฟอร์มส่งให้แล้ว)`, `${o.wh_label.en} — no need to pack (the platform ships it)`));
   if (o.status === "shipped") reasons.push(t("ร้านค้าบอกว่าส่งไปแล้ว — แน่ใจว่าจะแพ็คซ้ำ?", "The shop says this was already shipped — pack it again?"));
   if (o.packed_at) reasons.push(lang === "en"
     ? `Already packed at ${fmtThaiTime(o.packed_at, "en")}${o.packed_by_name ? ` by ${o.packed_by_name}` : ""}`

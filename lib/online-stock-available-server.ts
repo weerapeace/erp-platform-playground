@@ -6,6 +6,7 @@
  *   อ่านเบา (เฉพาะ SKU ที่ขอ) — ไม่ต้องโหลดทั้งหน้าสต๊อก (loadOnlineStock ~6 วิ)
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { shipsFromPlatformWh } from "@/lib/platform-warehouse";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { isReportOnly } from "@/lib/platform-order-status";
 import { ONLINE_WAREHOUSE_CODE, skuIdsByCode } from "@/lib/online-stock-server";
@@ -53,21 +54,21 @@ export async function getOnlineAvailable(admin: Admin, skuIds: string[], opts: {
   // รอส่ง: รายการของออเดอร์ที่ยังไม่ส่ง (ไม่นับออเดอร์จากเมล) · ชุดที่รอส่ง = จองชิ้นด้วย
   const since = new Date(Date.now() - PENDING_MAX_DAYS * 86400_000).toISOString();
   const lookFor = [...new Set([...all, ...[...recipes.keys()]])];
-  type It = { matched_sku_id: string | null; sku_code: string | null; qty: number | string | null; po: { status: string; source: string | null; ordered_at: string | null } | { status: string; source: string | null; ordered_at: string | null }[] | null };
+  type It = { matched_sku_id: string | null; sku_code: string | null; qty: number | string | null; po: { status: string; source: string | null; ordered_at: string | null; wh_flag?: string | null } | { status: string; source: string | null; ordered_at: string | null; wh_flag?: string | null }[] | null };
   const pending = new Map<string, number>();
   const add = (id: string, q: number) => pending.set(id, (pending.get(id) ?? 0) + q);
   const take = (rows: It[], idOf: (r: It) => string | null | undefined) => {
     for (const r of rows) {
       const o = Array.isArray(r.po) ? r.po[0] : r.po;
       const sid = idOf(r);
-      if (!o || isReportOnly(o.source) || !sid) continue;
+      if (!o || isReportOnly(o.source) || shipsFromPlatformWh(o.wh_flag) || !sid) continue;   // ส่งจากคลัง Shopee = ไม่จองคลังออนไลน์เรา (2026-12-17)
       const q = Number(r.qty) || 0;
       add(sid, q);
       for (const p of recipes.get(sid)?.items ?? []) add(p.sku_id, q * Math.max(1, Math.floor(Number(p.qty) || 1)));
     }
   };
   // อ่านครบทุกหน้า · พัง = โยน (รอส่งขาด = ใส่ยอดขึ้นร้านเกิน)
-  const sel = "matched_sku_id, sku_code, qty, po:platform_orders!inner(status, source, ordered_at)";
+  const sel = "matched_sku_id, sku_code, qty, po:platform_orders!inner(status, source, ordered_at, wh_flag:raw->shopee->>fulfillment_flag)";
   for (const c of chunks(lookFor, 200)) {
     take(await fetchAllPages<It>((a, b) => admin.from("platform_order_items").select(sel)
       .in("matched_sku_id", c).in("po.status", PENDING_STATUSES).gte("po.ordered_at", since).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: It[] | null; error: unknown }>, { strict: true }), (r) => r.matched_sku_id);

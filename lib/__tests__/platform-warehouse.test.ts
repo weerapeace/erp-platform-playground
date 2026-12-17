@@ -130,3 +130,44 @@ describe("รอบ 3: เทียบยอด + แนะนำเติม + 
     expect(fileStockRows([{ s: "A", q: "1,200" }, { s: "A", q: "3" }, { s: "", q: "1" }, { s: "B", q: "x" }], "s", "q")).toEqual([{ code: "A", qty: 1203 }]);
   });
 });
+
+// ออร์เดอร์ "ส่งจากคลัง" — ซ่อนจากคิวแพ็ค / ไม่นับเลยกำหนด / ไม่นับรอส่ง (เจ้าของเลือก 2026-12-17)
+import { shipsFromPlatformWh, platformWhShipLabel, NOT_PLATFORM_WH_OR, WH_FLAG_SELECT } from "@/lib/platform-warehouse";
+import { shipDue } from "@/lib/platform-order-status";
+import { packGate } from "@/lib/packing";
+import { orderClosedForOps } from "@/lib/order-ops-stage";
+describe("ส่งจากคลังแพลตฟอร์ม", () => {
+  it("รู้ว่าใบไหนส่งจากคลัง Shopee · ร้านส่งเอง/ไม่รู้ = ไม่ใช่", () => {
+    expect(shipsFromPlatformWh("fulfilled_by_shopee")).toBe(true);
+    expect(shipsFromPlatformWh(" Fulfilled_By_Shopee ")).toBe(true);
+    expect(shipsFromPlatformWh("fulfilled_by_local_seller")).toBe(false);
+    expect(shipsFromPlatformWh(null)).toBe(false);
+    expect(shipsFromPlatformWh("")).toBe(false);
+  });
+  it("ป้ายบนการ์ด 2 ภาษา", () => {
+    expect(platformWhShipLabel("fulfilled_by_shopee")).toEqual({ th: "ส่งจากคลัง Shopee", en: "Ships from Shopee warehouse" });
+    expect(platformWhShipLabel("fulfilled_by_local_seller")).toBeNull();
+  });
+  it("ตัวกรองฐานข้อมูลเก็บใบที่ไม่รู้ค่า (null) ไว้", () => {
+    expect(NOT_PLATFORM_WH_OR).toBe("raw->shopee->>fulfillment_flag.is.null,raw->shopee->>fulfillment_flag.not.in.(fulfilled_by_shopee)");
+    expect(WH_FLAG_SELECT).toBe("wh_flag:raw->shopee->>fulfillment_flag");
+  });
+  it("ไม่นับเลยกำหนดส่ง", () => {
+    const past = new Date(Date.now() - 86_400_000).toISOString();
+    expect(shipDue({ ship_by_at: past, status: "packed" })).toBe("late");
+    expect(shipDue({ ship_by_at: past, status: "packed", wh_flag: "fulfilled_by_shopee" })).toBe("none");
+    expect(shipDue({ ship_by_at: past, status: "packed", wh_flag: "fulfilled_by_local_seller" })).toBe("late");
+  });
+  it("ยิงที่สถานีแพ็ค = เตือน (ไม่ห้าม)", () => {
+    const g = packGate({ status: "packed", wh_label: platformWhShipLabel("fulfilled_by_shopee") });
+    expect(g.level).toBe("warn");
+    expect(g.reasons[0]).toContain("ไม่ต้องแพ็ค");
+    expect(packGate({ status: "packed", wh_label: platformWhShipLabel("fulfilled_by_shopee") }, "en").reasons[0]).toContain("no need to pack");
+    expect(packGate({ status: "new" }).level).toBe("ok");
+  });
+  it("งานพิเศษ: ปิดงานเสมอ", () => {
+    expect(orderClosedForOps("packed", null, true, "fulfilled_by_shopee")).toBe(true);
+    expect(orderClosedForOps("packed", null, true, "fulfilled_by_local_seller")).toBe(false);
+    expect(orderClosedForOps("new", null, false)).toBe(false);
+  });
+});

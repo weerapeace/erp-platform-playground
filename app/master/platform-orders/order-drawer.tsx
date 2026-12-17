@@ -89,7 +89,7 @@ export function OrderDrawer({ id, canManage, onClose, onChanged, onInvoice, onSh
   const readOnly = reportOnly || shopManaged;
   const pStatus = (order?.platform_status as string | null) ?? null;
   const warn = platformStatusWarning(pStatus);
-  const due = order ? shipDue({ status, ship_by_at: (order.ship_by_at as string | null) ?? null }) : "none";
+  const due = order ? shipDue({ status, ship_by_at: (order.ship_by_at as string | null) ?? null, wh_flag: ((order.raw as { shopee?: { fulfillment_flag?: string | null } } | null)?.shopee?.fulfillment_flag) ?? null }) : "none";
   const next = readOnly ? [] : allowedNext(status).filter((s) => s !== "cancelled");
   const canCancel = !readOnly && allowedNext(status).includes("cancelled");
   const unmatched = items.filter((i) => !i.matched_sku_id).length;

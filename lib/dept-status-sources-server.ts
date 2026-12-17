@@ -5,6 +5,7 @@
  *   เพิ่มหน้าใหม่ = เพิ่ม 1 ตัวในนี้ · อ่านอย่างเดียว (ห้ามเขียนข้อมูลจากที่นี่)
  */
 import { NOT_PROPOSAL_OR } from "@/lib/content-plan-cards";
+import { NOT_PLATFORM_WH_OR } from "@/lib/platform-warehouse";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadMaterialReadiness, type ReadinessMo } from "@/lib/mo-material-readiness-server";
 import { PO_STATUS_LABEL } from "@/lib/po-status";
@@ -580,6 +581,7 @@ async function platformOrdersToShip({ admin }: { admin: Admin }): Promise<Source
     const { data, error } = await admin.from("platform_orders")
       .select("id, order_no, platform_id, brand_id, customer_name, status, platform_status, source, ship_by_at, ordered_at")
       .in("status", ["new", "confirmed", "packed"]).or(`source.is.null,${REPORT_ONLY_SOURCES.map((x) => `source.neq.${x}`).join(",")}`)
+      .or(NOT_PLATFORM_WH_OR)   // ส่งจากคลัง Shopee ไม่ใช่งานส่งของเรา (2026-12-17)
       .order("id").range(from, from + 999);
     if (error) throw new Error(error.message);
     list.push(...((data ?? []) as Po[]));

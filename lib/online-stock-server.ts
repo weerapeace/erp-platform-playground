@@ -10,6 +10,7 @@
  *   ยอดในระบบ = erp_playground_stock_balances คลัง WH-ONLINE (ledger กลางเดียวกับ lib/sku-stock)
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { shipsFromPlatformWh } from "@/lib/platform-warehouse";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { shopVariantsOf } from "@/lib/platform-variant-match";
 import { countsAsDuplicate } from "@/lib/platform-listing-health";
@@ -145,7 +146,7 @@ export async function skuIdsByCode(admin: Admin, codes: string[]): Promise<Map<s
   return new Map([...m].map(([code, s]) => [code, s.id]));
 }
 
-type OrderLite = { id: string; status: string; source: string | null; order_no: string | null; ordered_at: string | null; platform_id: string | null };
+type OrderLite = { id: string; status: string; source: string | null; order_no: string | null; ordered_at: string | null; platform_id: string | null; wh_flag?: string | null };
 type ItemLite = { order_id: string; sku_code: string | null; matched_sku_id: string | null; qty: number | string | null };
 
 /** รหัสบนร้าน 1 ตัว + SKU ที่ชี้ (ใช้คิดแผนส่งยอดขึ้นร้าน · ไม่ส่งให้หน้าเว็บในตารางสต็อก) */
@@ -179,7 +180,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     admin.from("erp_playground_warehouses").select("id").eq("code", ONLINE_WAREHOUSE_CODE).maybeSingle(),
     fetchAllPages<OrderLite>((from, to) => admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id")
       .gte("ordered_at", since).neq("status", "cancelled").order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>, { strict: true }),
-    fetchAllPages<OrderLite>((from, to) => admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id")
+    fetchAllPages<OrderLite>((from, to) => admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id, wh_flag:raw->shopee->>fulfillment_flag")
       .in("status", PENDING_STATUSES).gte("ordered_at", pendingSince).order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>, { strict: true }),
     loadShopFreshness(admin, pids),
     loadStockMappings(admin),
@@ -209,7 +210,8 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   }
 
   // ── ยอดขาย / รอส่ง ──
-  const pendingIds = new Set(pendingOrders.filter((o) => !isReportOnly(o.source)).map((o) => o.id));
+  // ส่งจากคลัง Shopee = ของออกจากคลัง Shopee (ตัดให้แล้ว · lib/platform-warehouse) ไม่จองคลังออนไลน์เรา (เจ้าของเลือก 2026-12-17)
+  const pendingIds = new Set(pendingOrders.filter((o) => !isReportOnly(o.source) && !shipsFromPlatformWh(o.wh_flag)).map((o) => o.id));
   const orderIds = [...new Set([...recentOrders.map((o) => o.id), ...pendingIds])];
   const recentIds = new Set(recentOrders.map((o) => o.id));
   // ➕ 2026-12-05: ขาย 14 วันล่าสุด (ดูว่าขายเร่งขึ้นไหม · lib/reorder demandRate)

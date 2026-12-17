@@ -130,6 +130,47 @@ export async function syncShopeeOrders(admin: SupabaseClient, args: {
   return { fetched, created, updated, from_email: fromEmail, items_created: itemsCreated, items_matched: itemsMatched, next_cursor: done ? null : cursor, done, stop_reason: stopReason, sample };
 }
 
+/**
+ * ถาม Shopee ซ้ำ "ใครส่ง" (fulfillment_flag) สำหรับออร์เดอร์ที่ยังเปิดอยู่แต่ไม่รู้ค่า (ดึงก่อนเริ่มเก็บค่า 2026-12-17 · ใบที่ไม่เปลี่ยนสถานะ = ตัวดึงปกติไม่กลับมาดู)
+ * เจ้าของเลือก 2026-12-17 ข้อเสนอ 1 — ใบที่ส่งจากคลัง Shopee จะหายจากคิวแพ็คเอง · ⚠️ อ่านอย่างเดียว ไม่แก้อะไรบนร้าน
+ */
+export async function fillShopeeFulfillment(admin: SupabaseClient, args: {
+  platformId: string; brandId: string; accessToken: string; shopId: string; limit?: number;
+}): Promise<{ checked: number; filled: number; warehouse: number; error: string | null }> {
+  const since = new Date(Date.now() - 21 * 86_400_000).toISOString();
+  const { data, error } = await admin.from("platform_orders")
+    .select("id, external_order_id, raw")
+    .eq("platform_id", args.platformId).eq("brand_id", args.brandId).eq("source", SHOPEE_ORDER_SOURCE)
+    .in("status", ["new", "confirmed", "packed"]).is("packed_at", null).gte("ordered_at", since)
+    .is("raw->shopee->>fulfillment_flag", null)
+    .order("ordered_at", { ascending: true }).limit(args.limit ?? 50);
+  if (error) return { checked: 0, filled: 0, warehouse: 0, error: `อ่านออเดอร์ที่ยังไม่รู้ผู้ส่งไม่สำเร็จ: ${error.message}` };
+  const rows = (data ?? []) as { id: string; external_order_id: string; raw: Record<string, unknown> | null }[];
+  if (!rows.length) return { checked: 0, filled: 0, warehouse: 0, error: null };
+  let details: Record<string, unknown>[];
+  try { details = await withRetry(() => shopeeGetOrderDetail(args.accessToken, args.shopId, rows.map((r) => r.external_order_id))); }
+  catch (e) { return { checked: 0, filled: 0, warehouse: 0, error: shopeeErrorText(e) }; }
+  const flagOf = new Map(details.map((d) => [String(d.order_sn ?? ""), typeof d.fulfillment_flag === "string" && d.fulfillment_flag.trim() ? d.fulfillment_flag.trim().toLowerCase() : null]));
+  const fbs = platformWhOf("shopee")?.fulfilledFlags ?? [];
+  let filled = 0;
+  const fbsIds: string[] = [];
+  for (const r of rows) {
+    const flag = flagOf.get(r.external_order_id);
+    if (!flag) continue;
+    const raw = { ...(r.raw ?? {}) } as Record<string, unknown>;
+    raw.shopee = { ...((raw.shopee as Record<string, unknown>) ?? {}), fulfillment_flag: flag };
+    const { error: upErr } = await admin.from("platform_orders").update({ raw }).eq("id", r.id);
+    if (upErr) continue;
+    filled++;
+    if (fbs.includes(flag)) fbsIds.push(r.id);
+  }
+  // ตัดคลัง Shopee ให้ใบที่เพิ่งรู้ว่าส่งจากคลัง (เหมือนตัวดึงปกติ · ผิดพลาดไม่ทำให้รอบล้ม)
+  if (fbsIds.length) {
+    try { await syncPlatformWhSales(admin, "shopee", { orderIds: fbsIds }); } catch (e) { console.error("[shopee fillFulfillment] ตัดคลัง Shopee", e); }
+  }
+  return { checked: rows.length, filled, warehouse: fbsIds.length, error: null };
+}
+
 /** แบรนด์ที่เชื่อม Shopee อยู่ (stage connected) — ตัวดึงอัตโนมัติ + ปุ่มที่ไม่เลือกแบรนด์ */
 export async function shopeeConnectedBrandIds(admin: SupabaseClient, platformId: string): Promise<string[]> {
   const { data } = await admin.from("platform_credentials").select("brand_id, meta").eq("platform_id", platformId);

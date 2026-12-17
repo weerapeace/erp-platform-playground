@@ -36,6 +36,7 @@ import { reqLang, reqT, langT } from "@/lib/lang-server";
 import { evaluateOrdersGifts, giftSkuInfo, syncGiftStock } from "@/lib/gift-rules-server";
 import { cleanPackGifts, giftPrepList, type GiftEval } from "@/lib/gift-rules";
 import type { Lang } from "@/lib/lang";
+import { platformWhShipLabel, shipsFromPlatformWh } from "@/lib/platform-warehouse";
 import { followupGiftRows, followupIdFromQueue, isFollowupNo, shouldAutoFollowup } from "@/lib/order-followup";
 import { autoFollowupFromSession, followupById, followupPackLookup, followupQueueRows, syncFollowupFromPack } from "@/lib/order-followup-server";
 
@@ -45,7 +46,7 @@ export const revalidate = 0;
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
 
-const ORDER_COLS = "id, platform_id, brand_id, external_order_id, order_no, customer_name, status, platform_status, ship_by_at, ordered_at, created_at, tracking_no, package_no, carrier, cod_amount, source, packed_at, packed_by, shipping, raw->>buyer_message, shopee_note:raw->shopee->>message_to_seller, ls_note:raw->line_shopping->>remarkBuyer, raw->>note";
+const ORDER_COLS = "id, platform_id, brand_id, external_order_id, order_no, customer_name, status, platform_status, ship_by_at, ordered_at, created_at, tracking_no, package_no, carrier, cod_amount, source, packed_at, packed_by, shipping, raw->>buyer_message, shopee_note:raw->shopee->>message_to_seller, ls_note:raw->line_shopping->>remarkBuyer, raw->>note, wh_flag:raw->shopee->>fulfillment_flag";
 const str = (v: unknown): string | null => (v == null || v === "" ? null : String(v));
 
 async function whoAmI(request: Request, admin: Admin): Promise<{ id: string | null; name: string | null }> {
@@ -231,7 +232,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
     gift_cards: ((cardRows ?? []) as Row[]).map((r) => ({ id: String(r.id), message: str(r.message), done: !!(r.printed_at || r.hand_written_at) })),
     card_wanted: classifyNote(buyerNote).card,
     gifts,
-    gate: packGate({ status: String(order.status ?? ""), platform_status: str(order.platform_status), packed_at: str(order.packed_at), packed_by_name: packedByName }, lang),
+    gate: packGate({ status: String(order.status ?? ""), platform_status: str(order.platform_status), packed_at: str(order.packed_at), packed_by_name: packedByName, wh_label: platformWhShipLabel(str(order.wh_flag)) }, lang),
     sessions: sessRows ?? [],
     scanned_code: code,
     error: null,
@@ -310,7 +311,7 @@ async function loadOrderPics(admin: Admin, orderIds: string[]): Promise<Map<stri
 // ต้องแพ็ค = ยังไม่ส่ง/ไม่ยกเลิก · ลูกค้าจ่ายแล้ว (ไม่นับ UNPAID/ON_HOLD) · ไม่ใช่ออเดอร์จากเมล · ยังไม่มีบันทึกแพ็คเสร็จ
 async function queue(admin: Admin, lang: Lang = "th") {
   const { data, error } = await admin.from("platform_orders")
-    .select("id, platform_id, order_no, external_order_id, tracking_no, package_no, ship_by_at, ordered_at, created_at, carrier, status, platform_status, cod_amount, shipping")
+    .select("id, platform_id, order_no, external_order_id, tracking_no, package_no, ship_by_at, ordered_at, created_at, carrier, status, platform_status, cod_amount, shipping, wh_flag:raw->shopee->>fulfillment_flag")
     .in("status", ["new", "confirmed", "packed"]).is("packed_at", null)
     .gte("created_at", new Date(Date.now() - 30 * 86_400_000).toISOString())   // ใบเก่ากว่า 30 วันที่ค้าง "ใหม่" (เช่น Lazada ทดสอบเดือน 7) ไม่ใช่งานแพ็ค
     .or("source.is.null,source.neq.email")
@@ -413,13 +414,17 @@ async function queue(admin: Admin, lang: Lang = "th") {
       box: suggestBox(boxes)?.name ?? null,
       special: special.get(String(o.id)) ?? null,
       gift: gEv?.applied.length ? { pieces: gEv.applied.reduce((n, a) => n + a.picks.reduce((m, p) => m + p.qty, 0), 0), rules: gEv.applied.map((a) => a.rule_name) } : null,
+      wh_flag: str(o.wh_flag),
       lock: lk ? { packer_id: str(lk.packer_id), packer_name: str(lk.packer_name), station: str(lk.station), started_at: String(lk.started_at) } : null,
     };
   });
   const prep = giftRes ? giftPrepList([...giftRes.byOrder.values()].map((e) => e.applied)) : { orders: 0, items: [] };
   // 📦 งานส่งของตามไปที่ "รอแพ็ค" ต่อท้ายคิว (ป้าย "ส่งของตามไป") — พัง = คิวปกติยังมา
   const fu = await followupQueueRows(admin).catch((e) => { console.error("[packing] followup queue", e); return []; });
-  return NextResponse.json({ queue: [...out, ...fu], gift_prep: prep, error: null });
+  // ส่งจากคลังแพลตฟอร์ม (คลัง Shopee) = ไม่ต้องแพ็ค → แยกออกจากคิว ไปไว้ใต้ปุ่ม "ส่งจากคลัง" (เจ้าของเลือก 2026-12-17 แบบ A)
+  const mine = out.filter((o) => !shipsFromPlatformWh(o.wh_flag));
+  const warehouse = out.filter((o) => shipsFromPlatformWh(o.wh_flag));
+  return NextResponse.json({ queue: [...mine, ...fu], warehouse, gift_prep: prep, error: null });
 }
 
 // ── บันทึกการแพ็ควันนี้ (เวลาไทย) — แก้ / ยกเลิก / แพ็คใหม่ ได้ตามสิทธิ์ ──

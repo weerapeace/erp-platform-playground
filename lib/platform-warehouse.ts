@@ -135,6 +135,28 @@ export function isPlatformFulfilled(platform: PlatformWhCode, flag: string | nul
   return !!flag && !!def && def.fulfilledFlags.includes(flag.trim().toLowerCase());
 }
 
+/** ออร์เดอร์ "ส่งจากคลังแพลตฟอร์ม" (เช่น คลัง Shopee) = เราไม่ต้องแพ็ค/ส่ง (เจ้าของสั่ง 2026-12-17 แบบ A)
+ *  ใช้กับ: คิวแพ็ค (ซ่อน + ปุ่ม "ส่งจากคลัง") · เตือนตอนยิง · ไม่นับเลยกำหนดส่ง · ไม่นับงานค้างงานพิเศษ · ไม่นับ "รอส่ง" คลังออนไลน์
+ *  ตอนนี้มีแค่ Shopee ที่บอกค่า → ใน select พิมพ์ "wh_flag:raw->shopee->>fulfillment_flag" ตรง ๆ (ต่อสตริงแล้ว type ของ supabase พัง) แล้วส่งค่าเข้าตัวนี้ */
+export const WH_FLAG_SELECT = "wh_flag:raw->shopee->>fulfillment_flag";
+export function shipsFromPlatformWh(flag: string | null | undefined): boolean {
+  if (!flag) return false;
+  const f = flag.trim().toLowerCase();
+  return PLATFORM_WAREHOUSES.some((p) => p.fulfilledFlags.includes(f));
+}
+/** ตัวกรอง PostgREST (.or) "ไม่ใช่ใบส่งจากคลังแพลตฟอร์ม" — ใช้กับนับเลยกำหนดส่ง/ต้องส่งวันนี้ในฐานข้อมูล */
+export const NOT_PLATFORM_WH_OR = (() => {
+  const flags = PLATFORM_WAREHOUSES.flatMap((p) => p.fulfilledFlags);
+  return `raw->shopee->>fulfillment_flag.is.null,raw->shopee->>fulfillment_flag.not.in.(${flags.join(",")})`;
+})();
+/** ป้ายบนการ์ด: "ส่งจากคลัง Shopee" */
+export function platformWhShipLabel(flag: string | null | undefined): { th: string; en: string } | null {
+  if (!flag) return null;
+  const f = flag.trim().toLowerCase();
+  const def = PLATFORM_WAREHOUSES.find((p) => p.fulfilledFlags.includes(f));
+  return def ? { th: `ส่งจากคลัง ${def.label}`, en: `Ships from ${def.label_en} warehouse` } : null;
+}
+
 // ───────── รอบ 2: ตัดคลังแพลตฟอร์มตามออเดอร์ที่แพลตฟอร์มส่งเอง (เจ้าของสั่ง 2026-12-17 "เริ่มรอบ 2") ─────────
 /** อ้างอิงในประวัติสต๊อก — reference_id = platform_orders.id · ตัด = out จากคลังแพลตฟอร์ม · คืน (ยกเลิก) = in */
 export const REF_PLATFORM_SALE = "platform_wh_sale";

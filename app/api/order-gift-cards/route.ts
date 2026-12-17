@@ -42,7 +42,7 @@ const str = (v: unknown): string | null => (v == null || v === "" ? null : Strin
 const cleanQ = (q: string) => q.replace(/[%,()*"\\]/g, " ").trim().slice(0, 80);
 const INS_COLS = "id, platform_order_id, order_no, platform, customer_name, sku, commands, command_details, engrave, engrave_text, engrave_type, engrave_position, engrave_font, note, status, done_at, via_chat, chat_note, piece_no, created_at";
 const CARD_COLS = "id, platform_order_id, order_no, platform, brand_id, customer_note, template_id, message, note, print_count, printed_at, printed_by_name, hand_written_at, hand_written_by_name, created_by_name, updated_by_name, created_at, updated_at, deleted_at";
-const ORDER_COLS = "id, order_no, external_order_id, customer_name, status, platform_status, ordered_at, ship_by_at, platform_id, brand_id, source, packed_at, shopee_note:raw->shopee->>message_to_seller, tt_note:raw->tiktok->>buyer_message, lz_note:raw->lazada->>remarks, lz_gift:raw->lazada->>gift_message, m_note:raw->>note, ls_note:raw->line_shopping->>remarkBuyer, ls_rcpt:raw->line_shopping->>remarkRecipient, ls_gift:raw->line_shopping->>isGift";
+const ORDER_COLS = "id, order_no, external_order_id, customer_name, status, platform_status, ordered_at, ship_by_at, platform_id, brand_id, source, packed_at, shopee_note:raw->shopee->>message_to_seller, tt_note:raw->tiktok->>buyer_message, lz_note:raw->lazada->>remarks, lz_gift:raw->lazada->>gift_message, m_note:raw->>note, ls_note:raw->line_shopping->>remarkBuyer, ls_rcpt:raw->line_shopping->>remarkRecipient, ls_gift:raw->line_shopping->>isGift, wh_flag:raw->shopee->>fulfillment_flag";
 
 function noteOfRow(o: Row): string | null {
   return buyerNoteOf({ shopee: { message_to_seller: o.shopee_note }, tiktok: { buyer_message: o.tt_note }, lazada: { gift_message: o.lz_gift, remarks: o.lz_note }, line_shopping: { remarkBuyer: o.ls_note, remarkRecipient: o.ls_rcpt }, note: o.m_note });
@@ -69,6 +69,7 @@ function orderInfo(o: Row, lk: Awaited<ReturnType<typeof lookups>>) {
     ordered_at: str(o.ordered_at),
     ship_by_at: str(o.ship_by_at),
     packed_at: str(o.packed_at),
+    wh_flag: str(o.wh_flag),   // ส่งจากคลัง Shopee = ปิดงาน (orderClosedForOps)
     platform: p?.name ?? (o.source === "manual" ? "สร้างเอง" : o.source === "webshop" ? "เว็บไซต์" : null),
     platform_code: p?.code ?? str(o.source),
     brand_id: str(o.brand_id),
@@ -377,9 +378,9 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
   /** สถานะงาน + สถานะพิมพ์ของ 1 แถว (ข้อ 3) */
   const cutAtPacked = await cutP;
   /** ร้านแพ็ก/ส่งแล้ว หรือยกเลิก = ไม่นับค้าง · ไม่เตือน (กติกา lib/order-ops-stage) */
-  const closedOf = (status: string | null, packedAt: string | null) => orderClosedForOps(status, packedAt, cutAtPacked);
-  const workOf = (list: Row[], cardList: Row[], orderStatus: string | null, packedAt: string | null = null) => {
-    const closed = closedOf(orderStatus, packedAt);
+  const closedOf = (status: string | null, packedAt: string | null, whFlag: string | null = null) => orderClosedForOps(status, packedAt, cutAtPacked, whFlag);
+  const workOf = (list: Row[], cardList: Row[], orderStatus: string | null, packedAt: string | null = null, whFlag: string | null = null) => {
+    const closed = closedOf(orderStatus, packedAt, whFlag);
     const work = !list.length ? "none" : list.some((x) => x.status !== "done") ? "todo" : "done";
     const engNeed = list.filter((x) => x.engrave === true && str(x.engrave_text));
     const engDone = engNeed.filter((x) => engPrints.has(String(x.id)));
@@ -410,10 +411,10 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     const gift = String(o.ls_gift) === "true";   // ลูกค้าติ๊ก "เป็นของขวัญ" ในร้าน (LINE)
     return {
       ...info, special_wrap: wraps, gift, kind: { ...kind, card: kind.card || wraps.length > 0 || (gift && !k) || hasCardWork(insList, cardList), engrave: kind.engrave || hasEngraveWork(insList), chat: insList.some((x) => x.via_chat === true) }, kind_auto: kindAuto, overridden: !!k, cards: cardList, instructions: insList,
-      engrave: { sources: eg.sources, items: eg.items.filter((i) => i.engrave), needs_name: kind.engrave && eg.needsName && !insList.some((x) => x.engrave === true && str(x.engrave_text)) && !closedOf(info.status, info.packed_at) },
+      engrave: { sources: eg.sources, items: eg.items.filter((i) => i.engrave), needs_name: kind.engrave && eg.needsName && !insList.some((x) => x.engrave === true && str(x.engrave_text)) && !closedOf(info.status, info.packed_at, info.wh_flag) },
       parents,
       chat_ready: !!(info.platform_code && (CHAT_CHANNELS as readonly string[]).includes(info.platform_code) && chatAdapter(info.platform_code as ChatChannel)),
-      ...workOf(insList, cardList, info.status, info.packed_at),
+      ...workOf(insList, cardList, info.status, info.packed_at, info.wh_flag),
       not_special: notSpecial.has(info.id),
     };
   }).filter((r) => r.note || r.gift || r.kind.engrave || r.instructions.length || r.special_wrap.length);

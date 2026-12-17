@@ -42,13 +42,14 @@ import { explodeOrderItemsForPrint } from "@/lib/sku-set-server";
 import { riskyOrderIds } from "@/lib/risky-buyers-server";
 import { loadSkuStock } from "@/lib/sku-stock";
 import { fetchAllPages } from "@/lib/fetch-all";
+import { NOT_PLATFORM_WH_OR } from "@/lib/platform-warehouse";
 import { OWN_LABEL_KEY, bangkokDayBounds, parseOwnLabel } from "@/lib/platform-order-settings";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 type Admin = ReturnType<typeof supabaseAdmin>;
-const LIST_COLS = "id, platform_id, brand_id, external_order_id, order_no, customer_name, status, platform_status, total, currency, ordered_at, ship_by_at, tracking_no, carrier, stock_deducted, source, invoice_so_id, tax_invoice_request, shipping, cod_amount, raw->>channel, created_at, packed_at, buyer_message:raw->shopee->>message_to_seller, tt_message:raw->tiktok->>buyer_message, ls_message:raw->line_shopping->>remarkBuyer, delivery_option:raw->tiktok->>delivery_option_name";
+const LIST_COLS = "id, platform_id, brand_id, external_order_id, order_no, customer_name, status, platform_status, total, currency, ordered_at, ship_by_at, tracking_no, carrier, stock_deducted, source, invoice_so_id, tax_invoice_request, shipping, cod_amount, raw->>channel, created_at, packed_at, buyer_message:raw->shopee->>message_to_seller, tt_message:raw->tiktok->>buyer_message, ls_message:raw->line_shopping->>remarkBuyer, delivery_option:raw->tiktok->>delivery_option_name, wh_flag:raw->shopee->>fulfillment_flag";
 const PAGE_MAX = 200;
 const OPEN_STATUSES = ["new", "confirmed", "packed"];
 
@@ -118,7 +119,7 @@ function applyFilters(q: any, p: ListParams) {
   // ส่งด่วน = Instant เท่านั้น (เจ้าของสั่ง 2026-12-06 · ตรงกับ isUrgentCarrier + เตือนในสถานีแพ็ค)
   if (p.urgent) q = q.in("status", OPEN_STATUSES).ilike("carrier", "%instant%");
   if (p.cod) q = q.in("status", OPEN_STATUSES).gt("cod_amount", 0);
-  if (p.rush) q = q.in("status", OPEN_STATUSES).or(`carrier.ilike.*instant*,ship_by_at.lt."${bangkokDayRange().end}"`);
+  if (p.rush) q = q.in("status", OPEN_STATUSES).or(`carrier.ilike.*instant*,ship_by_at.lt."${bangkokDayRange().end}"`).or(NOT_PLATFORM_WH_OR);   // ส่งจากคลัง Shopee ไม่ใช่งานเรา (2026-12-17)
   const day = bangkokDayBounds(p.from ?? "", p.to ?? "");
   if (day.gte) q = q.gte("ordered_at", day.gte);
   if (day.lt) q = q.lt("ordered_at", day.lt);
@@ -128,8 +129,9 @@ function applyFilters(q: any, p: ListParams) {
   if (s) q = q.or(`order_no.ilike.*${s}*,external_order_id.ilike.*${s}*,customer_name.ilike.*${s}*${p.qIds?.length ? `,id.in.(${p.qIds.join(",")})` : ""}`);
   // จองขนส่งแล้ว รอรับ = ยังไม่ส่ง + มีการจองที่ไม่ถูกยกเลิก
   if (p.booked) q = q.in("status", OPEN_STATUSES).not("shipping", "is", null).neq("shipping->>status", "cancel");
-  if (p.due === "late") q = q.lt("ship_by_at", new Date().toISOString()).in("status", OPEN_STATUSES);
-  if (p.due === "today") q = q.gte("ship_by_at", new Date().toISOString()).lt("ship_by_at", bangkokDayRange().end).in("status", OPEN_STATUSES);
+  // เลยกำหนด/ส่งวันนี้ ไม่นับใบส่งจากคลังแพลตฟอร์ม (คลัง Shopee ส่งเอง · เจ้าของเลือก 2026-12-17 · ตรงกับ shipDue)
+  if (p.due === "late") q = q.lt("ship_by_at", new Date().toISOString()).in("status", OPEN_STATUSES).or(NOT_PLATFORM_WH_OR);
+  if (p.due === "today") q = q.gte("ship_by_at", new Date().toISOString()).lt("ship_by_at", bangkokDayRange().end).in("status", OPEN_STATUSES).or(NOT_PLATFORM_WH_OR);
   if (p.invoice === "requested") q = q.not("tax_invoice_request", "is", null).is("invoice_so_id", null).neq("status", "cancelled");
   if (p.invoice === "issued") q = q.not("invoice_so_id", "is", null);
   if (p.labelIds) q = q.in("id", p.labelIds.length ? p.labelIds : ["00000000-0000-0000-0000-000000000000"]);
