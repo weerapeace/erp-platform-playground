@@ -38,6 +38,7 @@ const OnlineStockMatchView = dynamic(() => import("./match-view").then((m) => m.
 const OnlineStockSyncView = dynamic(() => import("./sync-view").then((m) => m.OnlineStockSyncView), { ssr: false, loading: tabLoading });
 const OnlineStockAdjustView = dynamic(() => import("./adjust-view").then((m) => m.OnlineStockAdjustView), { ssr: false, loading: tabLoading });
 const OnlineStockCompareView = dynamic(() => import("./compare-view").then((m) => m.OnlineStockCompareView), { ssr: false, loading: tabLoading });
+const OnlineStockRefillView = dynamic(() => import("./refill-view").then((m) => m.OnlineStockRefillView), { ssr: false, loading: tabLoading });
 const OnlineStockPlatformWhView = dynamic(() => import("./platform-wh-view").then((m) => m.OnlineStockPlatformWhView), { ssr: false, loading: tabLoading });
 const OnlineStockDrawer = dynamic(() => import("./sku-drawer").then((m) => m.OnlineStockDrawer), { ssr: false });
 const StockAdjustModal = dynamic(() => import("./adjust-modal").then((m) => m.StockAdjustModal), { ssr: false });
@@ -46,16 +47,19 @@ const PrCreateModal = dynamic(() => import("@/components/pr-create-modal").then(
 
 export const PRINT_IDS_KEY = "online-stock-print-ids";
 // สต๊อกรวม (เจ้าของเลือก 2026-12-03 ข้อ 1-6): สต๊อก · ปรับ/นำเข้า · เทียบโปรแกรมเดิม · จับคู่ · ย้ายระบบ/ส่งยอดขึ้นร้าน
-type OnlineStockTab = "stock" | "platform" | "adjust" | "compare" | "match" | "sync";
+type OnlineStockTab = "stock" | "refill" | "platform" | "adjust" | "compare" | "match" | "sync";
+/** ซื้อสินค้าสำเร็จรูปเข้าคลังออนไลน์ (เจ้าของเลือก 2026-12-17) — ใบขอซื้อ/ใบสั่งซื้อจำคลังนี้ รับของแล้วเข้าเอง */
+const ONLINE_BUY_TARGET = { warehouseCode: "WH-ONLINE", label: "คลังออนไลน์", label_en: "online warehouse" };
 const tabs = (): { key: OnlineStockTab; label: string }[] => [
   { key: "stock", label: tr("สต๊อกรวม", "Stock") },
+  { key: "refill", label: tr("สั่งซื้อเติม", "Buy to refill") },   // ซื้อสำเร็จรูปเข้าคลังออนไลน์ (เจ้าของเลือก 2026-12-17 · refill-view)
   { key: "platform", label: tr("คลัง Shopee", "Shopee warehouse") },   // คลังแพลตฟอร์ม (เจ้าของเลือก 2026-12-17 · platform-wh-view)
   { key: "adjust", label: tr("ปรับ / นำเข้า", "Adjust / import") },
   { key: "compare", label: tr("เทียบโปรแกรมเดิม", "Compare old app") },
   { key: "match", label: tr("จับคู่รหัสร้าน", "Match shop codes") },
   { key: "sync", label: tr("ย้ายระบบ / ส่งยอดขึ้นร้าน", "Migration / send to shops") },
 ];
-const TAB_KEYS: OnlineStockTab[] = ["stock", "platform", "adjust", "compare", "match", "sync"];
+const TAB_KEYS: OnlineStockTab[] = ["stock", "refill", "platform", "adjust", "compare", "match", "sync"];
 
 type ApiResult = {
   rows: OnlineStockRow[]; unmatched: Partial<Record<StockShop, number>>; variants: Partial<Record<StockShop, number>>;
@@ -102,6 +106,8 @@ export function OnlineStockView() {
   const [brands, setBrands] = useState<{ id: string; name: string }[]>([]);
   const [open, setOpen] = useState<TableRow | null>(null);
   const [prItems, setPrItems] = useState<PrCreateItem[] | null>(null);
+  /** true = ป๊อปขอซื้อแบบ "ซื้อเข้าคลังออนไลน์" (เลือกบริษัท/ร้าน · ใบจำคลังปลายทาง) */
+  const [prToOnline, setPrToOnline] = useState(false);
   const [resetKey, setResetKey] = useState(0);
   // คอลัมน์ยอดแต่ละร้าน: พับเก็บไว้ก่อน มีปุ่มขยายทั้งตาราง (เจ้าของเลือกแบบ A 6 ธ.ค.) · จำในเครื่องของแต่ละคน
   const SHOW_SHOPS_KEY = "online-stock-show-shops";
@@ -250,7 +256,7 @@ export function OnlineStockView() {
     ] : []),
     ...(can("pr.create") ? [{
       label: t("ขอซื้อ / สั่งเติม", "Request purchase / refill"),
-      onClick: (sel: TableRow[]) => setPrItems(sel.map((r) => ({ sku_id: r.sku_id, code: r.code, name: r.name_text || r.code, image: r2ImageUrl(r.image_key, 120), image_key: r.image_key }))),
+      onClick: (sel: TableRow[]) => { setPrToOnline(true); setPrItems(sel.map((r) => ({ sku_id: r.sku_id, code: r.code, name: r.name_text || r.code, image: r2ImageUrl(r.image_key, 120), image_key: r.image_key, qty: r.sold > 0 ? suggestRefillQty(r) : null }))); },
     }] : []),
     {
       label: t("พิมพ์รายการ", "Print list"),
@@ -295,7 +301,8 @@ export function OnlineStockView() {
         ))}
       </div>
 
-      {tab === "platform" ? <OnlineStockPlatformWhView onChanged={() => void load(true)} /> : tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : tab === "sync" ? <OnlineStockSyncView onGoMatch={() => setTab("match")} />
+      {tab === "refill" ? <OnlineStockRefillView loading={!data} rows={byBrand} windowDays={data?.window_days ?? 30} canBuy={can("pr.create")} onGoAdjust={() => setTab("adjust")} onBuy={(items) => { setPrToOnline(true); setPrItems(items); }} />
+        : tab === "platform" ? <OnlineStockPlatformWhView onChanged={() => void load(true)} /> : tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : tab === "sync" ? <OnlineStockSyncView onGoMatch={() => setTab("match")} />
         : tab === "adjust" ? <OnlineStockAdjustView onChanged={() => void load(true)} /> : tab === "compare" ? <OnlineStockCompareView onChanged={() => void load(true)} /> : (<>
       <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-5 sm:overflow-visible sm:px-0 lg:grid-cols-9">
         {STOCK_VIEWS.map((v) => {
@@ -362,13 +369,14 @@ export function OnlineStockView() {
 
       {open && (
         <OnlineStockDrawer row={open} windowDays={data?.window_days ?? 30} canEdit={canEdit} onClose={() => setOpen(null)} onLowAt={applyLowAt} onFloat={applyFloat}
-          onRefill={can("pr.create") ? () => setPrItems([{ sku_id: open.sku_id, code: open.code, name: open.name_text || open.code, image: r2ImageUrl(open.image_key, 120), image_key: open.image_key }]) : undefined}
+          onRefill={can("pr.create") ? () => { setPrToOnline(true); setPrItems([{ sku_id: open.sku_id, code: open.code, name: open.name_text || open.code, image: r2ImageUrl(open.image_key, 120), image_key: open.image_key, qty: open.sold > 0 ? suggestRefillQty(open) : null }]); } : undefined}
           suggestQty={suggestRefillQty(open)} />
       )}
       {adjustRows && <StockAdjustModal rows={adjustRows} onClose={() => setAdjustRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {transferRows && <StockTransferModal rows={transferRows} onClose={() => setTransferRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {prItems && (
         <PrCreateModal items={prItems} sourceNote={t("จากหน้าสต็อกขายออนไลน์ (ใกล้หมด/ควรเติม)", "From the online stock page (low / refill)")} onClose={() => setPrItems(null)}
+          stockTarget={prToOnline ? ONLINE_BUY_TARGET : null} defaultReason={prToOnline ? t("เติมคลังออนไลน์", "Refill online warehouse") : null} subtractOpen={prToOnline}
           onCreated={() => { setPrItems(null); setResetKey((k) => k + 1); }} />
       )}
     </div>

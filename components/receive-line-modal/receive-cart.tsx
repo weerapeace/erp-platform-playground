@@ -22,6 +22,7 @@ import { HoverPreview } from "@/components/hover-image";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { receiveCaseType, type ReceiveInput } from "./index";
 
 /** บรรทัดใบสั่งซื้อที่รอรับ (โครงเดียวกับ /api/purchasing/receivable) */
@@ -32,7 +33,7 @@ export type ReceiveCartItem = {
   qty: number; qty_received: number; remaining: number;
 };
 export type ReceivePostLine = { po_line_id: string; qty_received: number; qty_defective: number; case_type: string };
-export type ReceivePostResult = { gr_no?: string; po_status?: string; stock_warnings?: string[]; receipt_batch_no?: string | null; error?: string };
+export type ReceivePostResult = { gr_no?: string; po_status?: string; stock_warnings?: string[]; receipt_batch_no?: string | null; warehouse_code?: string | null; error?: string };
 /** ส่งต่อเรื่องชุดรับของ: newBatch = ใบแรกขอเลขชุด · batchNo = ใบถัดไป · batchLast = ใบสุดท้าย (แจ้งไลน์ครั้งเดียวทั้งชุด) */
 export type ReceiveBatchOpts = { newBatch?: boolean; batchNo?: string | null; batchLast?: boolean };
 /** ผลบันทึกตะกร้า — failed = ข้อความของใบที่ล้มเหลว (ใบก่อนหน้าที่บันทึกแล้วอยู่ใน grNos) · batchNo = เลขชุดรับ (หลายใบสั่งซื้อ) */
@@ -89,9 +90,11 @@ export function useReceiveCart() {
     });
     const j = (await res.json().catch(() => ({}))) as ReceivePostResult;
     if (!res.ok && !j.error) j.error = `HTTP ${res.status}`;
+    // ใบสั่งซื้อที่ระบุคลังไว้ (เช่น ซื้อเข้าคลังออนไลน์) → ระบบลงคลังนั้นแทนคลังในตะกร้า · บอกให้รู้
+    if (!j.error && j.warehouse_code && j.warehouse_code !== wh?.code) toast.info(tr(`${j.gr_no ?? ""} รับเข้าคลัง ${j.warehouse_code} ตามที่ใบสั่งซื้อระบุไว้`, `${j.gr_no ?? ""} received into ${j.warehouse_code} as set on the purchase order`));
     if (!j.error && j.stock_warnings?.length) toast.warning(`บันทึกรับแล้ว แต่ยังไม่บวกสต๊อก: ${j.stock_warnings.join(" · ")}`);
     return j;
-  }, [wh?.id, date, receiver, user?.name, receiptKey, billKey, toast]);
+  }, [wh?.id, wh?.code, date, receiver, user?.name, receiptKey, billKey, toast]);
 
   /** บันทึกทั้งตะกร้า — ยิงทีละใบสั่งซื้อ · ใบไหนล้มเหลวหยุดตรงนั้น (ใบก่อนหน้าบันทึกไปแล้ว) */
   const save = useCallback(async (items: ReceiveCartItem[], inputs: Record<string, ReceiveInput>): Promise<ReceiveSaveResult | null> => {

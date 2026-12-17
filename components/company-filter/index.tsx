@@ -31,9 +31,10 @@ export function useCompanies(): CompanyRef[] {
     let alive = true;
     companiesCache ??= apiFetch("/api/admin/companies")
       .then((r) => r.json())
-      .then((j) => ((j?.data ?? []) as { id: string; company_code: string | null; name: string | null; is_default: boolean | null; status: string | null }[])
+      .then((j) => ((j?.data ?? []) as { id: string; company_code: string | null; name: string | null; is_default: boolean | null; status: string | null; default_supplier_partner_id?: string | null; default_supplier_name?: string | null }[])
         .filter((c) => (c.status ?? "active") !== "inactive")
-        .map((c) => ({ id: String(c.id), code: String(c.company_code ?? ""), name: String(c.name ?? c.company_code ?? ""), isDefault: !!c.is_default })))
+        .map((c) => ({ id: String(c.id), code: String(c.company_code ?? ""), name: String(c.name ?? c.company_code ?? ""), isDefault: !!c.is_default,
+          defaultSupplierId: c.default_supplier_partner_id ?? null, defaultSupplierName: c.default_supplier_name ?? null })))
       .catch(() => { companiesCache = null; return []; });
     companiesCache.then((l) => { if (alive) setList(l); });
     return () => { alive = false; };

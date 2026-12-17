@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  deriveStock, inView, countViews, matchesSearch, coverLabel, suggestRefillQty, normalizeLowRules, lowAtFor, setParentLowAt, setDefaultLowAt, sortEvents,
+  deriveStock, inView, countViews, matchesSearch, coverLabel, suggestRefillQty, refillCandidates, normalizeLowRules, lowAtFor, setParentLowAt, setDefaultLowAt, sortEvents,
   centralStock, shopGaps, stockTier, displayName,
   DEFAULT_LOW_AT, MISMATCH_TOLERANCE, type OnlineStockRow,
 } from "@/lib/online-stock";
@@ -80,6 +80,26 @@ describe("ข้อความ + จำนวนแนะนำเติม", (
   it("แนะนำเติมให้พอขาย 28 วัน (อย่างน้อย 1)", () => {
     expect(suggestRefillQty(row({ sold: 30, shops: { shopee: { stock: 5, listings: 1 } } }))).toBe(23);
     expect(suggestRefillQty(row({ shops: { shopee: { stock: 5, listings: 1 } } }))).toBe(1);
+  });
+  it("ตั้งยอดคลังออนไลน์แล้ว = คิดจากสต๊อกกลาง (คลัง − จอง) ไม่ใช่ยอดร้าน", () => {
+    // ขาย 30/30วัน = 1/วัน → เป้า 28 · คลัง 10 จอง 4 → เหลือ 6 → สั่ง 22 (ยอดร้าน 50 ไม่เกี่ยว)
+    expect(suggestRefillQty(row({ sold: 30, erp: 10, pending: 4, shops: { shopee: { stock: 50, listings: 1 } } }))).toBe(22);
+  });
+});
+
+describe("refillCandidates — ตัวที่ควรสั่งซื้อเติมคลังออนไลน์", () => {
+  it("เอาเฉพาะตัวที่ขายได้และใกล้หมด · เรียงพอขายน้อยสุดก่อน · ไม่รู้ยอดเลย = ข้าม", () => {
+    const list = refillCandidates([
+      row({ sku_id: "a", code: "A", sold: 30, erp: 20 }),                                   // พอ 20 วัน → ไม่ต้องเติม
+      row({ sku_id: "b", code: "B", sold: 30, erp: 5 }),                                    // พอ 5 วัน
+      row({ sku_id: "c", code: "C", sold: 60, erp: 0 }),                                    // หมด
+      row({ sku_id: "d", code: "D", sold: 0, erp: 0 }),                                     // ไม่มียอดขาย
+      row({ sku_id: "e", code: "E", sold: 30 }),                                            // ไม่รู้ยอด
+      row({ sku_id: "f", code: "F", sold: 30, shops: { shopee: { stock: 3, listings: 1 } } }), // ยังไม่ตั้งยอดคลัง ใช้ยอดร้าน
+    ]);
+    expect(list.map((c) => c.code)).toEqual(["C", "F", "B"]);
+    expect(list.find((c) => c.code === "F")?.from_shop).toBe(true);
+    expect(list.find((c) => c.code === "C")?.suggest).toBe(56);
   });
 });
 

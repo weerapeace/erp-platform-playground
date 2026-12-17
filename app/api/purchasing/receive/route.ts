@@ -80,7 +80,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // โหลด PO + บรรทัด
   const { data: po, error: poErr } = await admin
-    .from("purchase_orders_v2").select("id, po_no, seller_name").eq("id", poId).maybeSingle();
+    .from("purchase_orders_v2").select("id, po_no, seller_name, target_warehouse_code").eq("id", poId).maybeSingle();
   if (poErr || !po) return NextResponse.json({ error: "ไม่พบใบสั่งซื้อ" }, { status: 404 });
 
   const { data: poLines, error: plErr } = await admin
@@ -163,8 +163,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // 3.5) รับเข้าสต็อก — ลงบัญชีเดินสต๊อก (ledger แยกคลัง) type "in" เข้าคลังปลายทาง
   // เฉพาะ "ของดี" (qty_received) · ของเสีย/บรรทัดไม่มี SKU จริง → ข้าม
-  // คลังปลายทาง: ใช้ที่เลือกมา หรือ default โซนวัตถุดิบ (WH-RAW)
+  // คลังปลายทาง: ① ใบสั่งซื้อระบุคลังไว้ (เช่น ซื้อสำเร็จรูปเข้าคลังออนไลน์ WH-ONLINE · เจ้าของเลือก 2026-12-17) → ใช้คลังนั้นเสมอ
+  //   (ตะกร้ารับของรวมหลายใบได้ — ใบซื้อเข้าคลังออนไลน์ต้องไม่ไหลไปวัตถุดิบตามคลังของตะกร้า)
+  //   ② ที่เลือกมาในตะกร้า ③ default โซนวัตถุดิบ (WH-RAW)
   let toWarehouseId = body.warehouse_id ?? null;
+  let usedWarehouseCode: string | null = null;
+  const poTargetWh = (po as { target_warehouse_code?: string | null }).target_warehouse_code ?? null;
+  if (poTargetWh) {
+    const { data: tw } = await admin.from("erp_playground_warehouses").select("id, code").eq("code", poTargetWh).maybeSingle();
+    if ((tw as { id?: string } | null)?.id) { toWarehouseId = (tw as { id: string }).id; usedWarehouseCode = poTargetWh; }
+  }
   if (!toWarehouseId) {
     const { data: mainWh } = await admin.from("erp_playground_warehouses").select("id").eq("code", "WH-RAW").maybeSingle();
     toWarehouseId = (mainWh as { id?: string } | null)?.id ?? null;
@@ -240,5 +248,5 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // กฎแจ้งเตือนจากแผนผังการทำงาน (เส้นทางงาน แดชบอร์ดผลิต · lib/flow-steps) — รับย้อนหลังไม่แจ้ง · ล้มเงียบ
   if (!backfill) await fireFlowRules(admin, "goods_received", { title: `รับของเข้า ${grNo}`, body: `PO ${po.po_no ?? ""} · ${po.seller_name ?? ""} · ${grLines.length} รายการ`, link: docOpenPath("gr", gr), data: { count: grLines.length, supplier: po.seller_name ?? "", doc_no: [grNo, po.po_no].filter(Boolean).join(", ") } });
 
-  return NextResponse.json({ ok: true, gr_no: grNo, po_status: poStatus, line_count: grLines.length, stocked_lines: stockedLines, stock_warnings: stockWarnings, receipt_batch_no: batchNo, error: null });
+  return NextResponse.json({ ok: true, gr_no: grNo, po_status: poStatus, line_count: grLines.length, stocked_lines: stockedLines, stock_warnings: stockWarnings, receipt_batch_no: batchNo, warehouse_code: usedWarehouseCode, error: null });
 }

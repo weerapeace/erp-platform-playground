@@ -214,8 +214,39 @@ export function coverLabel(days: number | null): string {
 /** จำนวนที่แนะนำให้เติม = พอขาย COVER_WARN_DAYS×2 วัน (ปัดขึ้น) − ของที่เหลือ · อย่างน้อย 1 */
 export function suggestRefillQty(r: OnlineStockRow, d: StockDerived = deriveStock(r)): number {
   const target = Math.ceil(d.perDay * COVER_WARN_DAYS * 2);
-  const left = Math.max(0, (d.ref ?? 0) - r.pending);
+  // ของที่เหลือ: ตั้งยอดคลังออนไลน์แล้ว = สต๊อกกลาง (ของจริง − จอง) · ยังไม่ตั้ง = ยอดร้านสูงสุด − รอส่ง (เดิม)
+  //   (ที่สั่งค้างรับ หักต่อในป๊อปสร้างใบขอซื้อ — PrCreateModal subtractOpen · เจ้าของเลือก 2026-12-17 ข้อ 3)
+  const central = centralStock(r);
+  const left = central != null ? Math.max(0, central) : Math.max(0, (d.ref ?? 0) - r.pending);
   return Math.max(1, target - left);
+}
+
+/** แถวในแท็บ "สั่งซื้อเติม" (components/online-stock/refill-view) */
+export type RefillCandidate = {
+  sku_id: string; code: string; name_text: string; row: OnlineStockRow;
+  /** เหลือขายได้ (สต๊อกกลาง หรือ ยอดร้าน − รอส่ง ถ้ายังไม่ตั้งยอดคลัง) */
+  left: number;
+  /** true = ยังไม่ตั้งยอดคลังออนไลน์ ใช้ยอดบนร้านแทน */
+  from_shop: boolean;
+  sold: number; cover_days: number | null; suggest: number;
+};
+/**
+ * ตัวที่ควรสั่งซื้อเติมคลังออนไลน์ (เจ้าของเลือก 2026-12-17) = มียอดขาย และ (เหลือ ≤ จุดเตือน หรือ พอขายไม่ถึง COVER_WARN_DAYS วัน)
+ *   ไม่รู้ยอดเลย (ไม่ตั้งยอดคลัง + ร้านไม่ส่งตัวเลข) = ไม่เดา ข้ามไป · เรียงพอขายน้อยสุดก่อน
+ */
+export function refillCandidates(rows: OnlineStockRow[], windowDays = SALES_WINDOW_DAYS): RefillCandidate[] {
+  const out: RefillCandidate[] = [];
+  for (const r of rows) {
+    const d = deriveStock(r, windowDays);
+    if (!(d.perDay > 0)) continue;
+    const central = centralStock(r);
+    if (central == null && d.ref == null) continue;
+    const left = central != null ? Math.max(0, central) : Math.max(0, (d.ref ?? 0) - r.pending);
+    const cover = left / d.perDay;
+    if (!(left <= r.low_at || cover < COVER_WARN_DAYS)) continue;
+    out.push({ sku_id: r.sku_id, code: r.code, name_text: displayName(r), row: r, left, from_shop: central == null, sold: r.sold, cover_days: Math.floor(cover), suggest: suggestRefillQty(r, d) });
+  }
+  return out.sort((a, b) => (a.cover_days ?? 0) - (b.cover_days ?? 0) || b.sold - a.sold);
 }
 
 // ───────── จุดเตือนใกล้หมด (ui_config) ─────────

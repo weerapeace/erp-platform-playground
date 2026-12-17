@@ -11,7 +11,8 @@
  */
 
 /** บริษัทในกลุ่ม (ย่อจากทะเบียน companies เฉพาะช่องที่ใช้แสดงผล) */
-export type CompanyRef = { id: string; code: string; name: string; isDefault: boolean };
+/** defaultSupplier* = ร้านประจำของบริษัท (companies.default_supplier_partner_id) — ใช้ในป๊อปสร้างใบขอซื้อ */
+export type CompanyRef = { id: string; code: string; name: string; isDefault: boolean; defaultSupplierId?: string | null; defaultSupplierName?: string | null };
 
 /** ตัวกรองบริษัท: "all" = ทั้งกลุ่ม · "none" = ยังไม่ระบุบริษัท · อื่น ๆ = id บริษัท */
 export type CompanyFilter = string;

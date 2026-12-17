@@ -41,6 +41,8 @@ type PR = {
   image_key: string | null;
   used_for_sku_id: string | null;
   used_for_label: string | null;
+  company_id: string | null;
+  target_warehouse_code: string | null;
 };
 
 const num = (v: unknown) => { const n = Number(v); return isFinite(n) ? n : 0; };
@@ -76,7 +78,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // โหลด PR ที่เลือก (เฉพาะที่ยังไม่ถูกแปลงเป็น PO)
   const { data: prs, error: prErr } = await admin
     .from("purchase_requests_v2")
-    .select("id, pr_no, item_sku_id, item_name, qty, uom, seller_name, price_est, currency, note, order_date, requester, status, po_id, image_key, used_for_sku_id, used_for_label")
+    .select("id, pr_no, item_sku_id, item_name, qty, uom, seller_name, price_est, currency, note, order_date, requester, status, po_id, image_key, used_for_sku_id, used_for_label, company_id, target_warehouse_code")
     .in("id", prIds);
   if (prErr) return NextResponse.json({ error: prErr.message }, { status: 500 });
 
@@ -85,10 +87,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const usable = (prs ?? []).filter((p) => !(p as PR).po_id && !["rejected", "cancelled"].includes(String((p as PR).status ?? ""))) as PR[];
   if (usable.length === 0) return NextResponse.json({ error: "ไม่มีรายการที่สั่งได้ (ต้องยังไม่ถูกสั่งซื้อ และไม่ถูกปฏิเสธ)" }, { status: 400 });
 
-  // จัดกลุ่มตามร้าน + สกุลเงิน
+  // จัดกลุ่มตามร้าน + สกุลเงิน + บริษัทผู้ซื้อ + คลังที่รับเข้า (ซื้อเข้าคลังออนไลน์ ไม่ปนกับวัตถุดิบในใบเดียวกัน)
   const groups = new Map<string, PR[]>();
   for (const p of usable) {
-    const key = `${p.seller_name ?? "ไม่ระบุร้าน"}|||${p.currency ?? "THB"}`;
+    const key = `${p.seller_name ?? "ไม่ระบุร้าน"}|||${p.currency ?? "THB"}|||${p.company_id ?? ""}|||${p.target_warehouse_code ?? ""}`;
     const arr = groups.get(key) ?? [];
     arr.push(p);
     groups.set(key, arr);
@@ -106,7 +108,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const created: Array<{ id: string; po_no: string; seller_name: string; currency: string; grand_total: number; line_count: number }> = [];
 
   for (const [key, items] of groups) {
-    const [seller, currency] = key.split("|||");
+    const [seller, currency, companyId, targetWh] = key.split("|||");
     const { data: poNo, error: numErr } = await admin.rpc("erp_next_number", { p_key: "po" });
     if (numErr || !poNo) return NextResponse.json({ error: "ออกเลข PO ไม่สำเร็จ: " + (numErr?.message ?? "") }, { status: 500 });
     const grandTotal = items.reduce((a, p) => a + ordQty(p) * num(p.price_est), 0);
@@ -118,7 +120,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     // header
     const { data: po, error: poErr } = await admin
       .from("purchase_orders_v2")
-      .insert({ po_no: poNo, seller_name: seller, seller_partner_id: partnerMatcher.match(seller)?.id ?? null, currency, order_date: orderDate, status: PO_NEW_STATUS, grand_total: grandTotal, requester })   // ออก PO = สั่งกับร้านแล้ว (lib/po-status)
+      .insert({ po_no: poNo, seller_name: seller, seller_partner_id: partnerMatcher.match(seller)?.id ?? null, currency, order_date: orderDate, status: PO_NEW_STATUS, grand_total: grandTotal, requester, company_id: companyId || null, target_warehouse_code: targetWh || null })   // ออก PO = สั่งกับร้านแล้ว (lib/po-status)
       .select("id")
       .single();
     if (poErr || !po) return NextResponse.json({ error: "สร้าง PO ไม่สำเร็จ: " + (poErr?.message ?? "") }, { status: 500 });
@@ -163,6 +165,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         seller_name: p.seller_name, price_est: p.price_est, currency: p.currency, note: p.note,
         order_date: p.order_date, requester: p.requester, status: "approved", is_active: true,
         image_key: p.image_key, used_for_sku_id: p.used_for_sku_id, used_for_label: p.used_for_label,
+        company_id: p.company_id, target_warehouse_code: p.target_warehouse_code,
         approved_by: actor, approved_at: now.toISOString(),
       }));
     if (remainders.length > 0) {
@@ -177,7 +180,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       entityId:   po.id,
       actorId:    user.id,
       actorName:  actor,
-      metadata:   { po_no: poNo, seller, currency, grand_total: grandTotal, line_count: items.length },
+      metadata:   { po_no: poNo, seller, currency, company_id: companyId || null, target_warehouse_code: targetWh || null, grand_total: grandTotal, line_count: items.length },
     });
 
     created.push({ id: po.id, po_no: poNo, seller_name: seller, currency, grand_total: grandTotal, line_count: items.length });

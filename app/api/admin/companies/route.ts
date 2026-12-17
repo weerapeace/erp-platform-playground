@@ -16,7 +16,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
-import { writeAudit } from "@/lib/audit";
+import { writeAudit, auditChangeMeta } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -46,6 +46,10 @@ export type Company = {
   status: string | null;
   /** จดทะเบียน VAT ไหม — false = ออกบิลแบบไม่มี VAT (เช่น ในนามบุคคล) */
   vat_registered: boolean;
+  /** ร้านประจำของบริษัท — ซื้อในนามบริษัทนี้ใช้ร้านนี้เป็นค่าตั้งต้น (เช่น หลุยส์ → ISG) เปลี่ยนได้ทุกใบ */
+  default_supplier_partner_id: string | null;
+  /** ชื่อร้านประจำ (อ่านอย่างเดียว ได้มากับ GET) */
+  default_supplier_name?: string | null;
 };
 
 /** ช่องที่แก้ได้ (ห้ามให้ client ส่งอะไรก็ได้เข้าตาราง) */
@@ -53,7 +57,7 @@ const EDITABLE = [
   "company_code", "name", "name_th", "name_en",
   "address_line", "sub_district", "district", "province", "postal_code",
   "tax_id", "tax_branch", "phone", "fax", "logo_key", "doc_pattern", "sort_order", "status",
-  "vat_registered",
+  "vat_registered", "default_supplier_partner_id",
 ] as const;
 
 const numberingKey = (code: string) => `so_tax_${code.toUpperCase()}`;
@@ -83,9 +87,13 @@ async function syncNumberingRule(
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
   const { data, error } = await supabaseAdmin().from("companies")
-    .select("*").order("sort_order", { ascending: true }).order("name", { ascending: true });
+    .select("*, default_supplier:default_supplier_partner_id(display_name, name_th)").order("sort_order", { ascending: true }).order("name", { ascending: true });
   if (error) return NextResponse.json({ data: [], error: error.message }, { status: 500 });
-  return NextResponse.json({ data: (data ?? []) as Company[], error: null });
+  const rows = ((data ?? []) as Record<string, unknown>[]).map(({ default_supplier, ...c }) => {
+    const p = default_supplier as { display_name?: string | null; name_th?: string | null } | null;
+    return { ...c, default_supplier_name: p?.name_th || p?.display_name || null } as unknown as Company;
+  });
+  return NextResponse.json({ data: rows, error: null });
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -135,6 +143,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   if (!id) return NextResponse.json({ error: "ไม่ระบุบริษัท" }, { status: 400 });
 
   const admin = supabaseAdmin();
+  const { data: beforeRow } = await admin.from("companies").select("*").eq("id", id).maybeSingle();
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   for (const k of EDITABLE) {
     if (body[k] === undefined) continue;
@@ -162,7 +171,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   await syncNumberingRule(admin, c.company_code, c.name, c.doc_pattern);
   await writeAudit(admin, {
     action: "update", entityType: "companies", entityId: id,
-    actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { changed: Object.keys(patch) },
+    actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { changed: Object.keys(patch), ...auditChangeMeta(beforeRow as Record<string, unknown> | null, patch) },
   });
   return NextResponse.json({ data: c, error: null });
 }

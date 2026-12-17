@@ -31,7 +31,11 @@ type Item = {
   is_urgent?: boolean; needed_date?: string | null;
   source_mo_no?: string | null;   // เลขใบสั่งผลิตต้นทาง (ตัวหลัก — ถ้ามาจาก MO)
   source_mo_nos?: string[] | null; // ใบสั่งผลิตต้นทางทั้งหมด (m2m — 1 ของ ใช้ได้หลายใบสั่งผลิต)
+  company_id?: string | null;          // ซื้อในนามบริษัท (ว่าง = บริษัทตั้งต้น) — ส่งต่อไปใบสั่งซื้อ
+  target_warehouse_code?: string | null; // รับเข้าคลังไหน (WH-ONLINE = ซื้อสำเร็จรูปเข้าคลังออนไลน์) — ส่งต่อไปใบสั่งซื้อ/ตอนรับของ
+  use_company_supplier?: boolean;      // true = ใช้ร้านประจำของบริษัท (companies.default_supplier_partner_id) แทนร้านหลักของ SKU
 };
+const WH_CODE_RE = /^WH-[A-Z0-9-]{1,30}$/;
 
 const num = (v: unknown) => { const n = Number(v); return isFinite(n) ? n : 0; };
 
@@ -70,6 +74,38 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   for (const it of items) {
     const c = it.sku_id ? null : bracketCode(it.item_name);
     if (c && codeIds.has(c)) it.sku_id = codeIds.get(c)!;
+  }
+
+  // ---- ร้านประจำของบริษัท (เจ้าของเลือก 2026-12-17: หลุยส์ → ISG เป็นค่าตั้งต้น เปลี่ยนเป็นร้านนอกได้) ----
+  // ใช้เมื่อผู้เรียกขอ (use_company_supplier) และไม่ได้ส่งร้านมาเอง · ราคา = ราคาของร้านนั้นใน SKU (ไม่มี = 0 ไปตั้งตอนสั่ง)
+  const companySupplied = new Set<Item>();
+  const compIds = [...new Set(items.filter((it) => it.use_company_supplier && it.company_id && !it.seller_name).map((it) => String(it.company_id)))];
+  if (compIds.length) {
+    const { data: comps } = await admin.from("companies")
+      .select("id, partner:default_supplier_partner_id(id, display_name, name_th, default_currency)").in("id", compIds);
+    const supOf = new Map<string, { id: string; name: string; currency: string | null }>();
+    for (const c of (comps ?? []) as unknown as Record<string, unknown>[]) {
+      const p = c.partner as { id?: string; display_name?: string | null; name_th?: string | null; default_currency?: string | null } | null;
+      const name = p?.display_name || p?.name_th;
+      if (p?.id && name) supOf.set(String(c.id), { id: p.id, name, currency: p.default_currency ?? null });
+    }
+    const supItems = items.filter((it) => it.use_company_supplier && it.company_id && !it.seller_name && supOf.has(String(it.company_id)));
+    const supSkuIds = [...new Set(supItems.map((it) => it.sku_id).filter(Boolean).map(String))];
+    const priceOf = new Map<string, { price: number | null; currency: string | null }>();
+    if (supSkuIds.length) {
+      const partnerIds = [...new Set([...supOf.values()].map((x) => x.id))];
+      const { data: sis } = await admin.from("supplier_items").select("item_sku_id, supplier_partner_id, price, currency")
+        .in("item_sku_id", supSkuIds).in("supplier_partner_id", partnerIds).eq("is_active", true);
+      for (const r of (sis ?? []) as Record<string, unknown>[]) priceOf.set(`${r.item_sku_id}|${r.supplier_partner_id}`, { price: r.price == null ? null : Number(r.price), currency: r.currency ? String(r.currency) : null });
+    }
+    for (const it of supItems) {
+      const sup = supOf.get(String(it.company_id))!;
+      it.seller_name = sup.name;
+      companySupplied.add(it);
+      const pr = it.sku_id ? priceOf.get(`${it.sku_id}|${sup.id}`) : undefined;
+      if (!(num(it.price_est) > 0)) it.price_est = pr?.price ?? 0;
+      if (!it.currency) it.currency = pr?.currency || sup.currency || "THB";
+    }
   }
 
   // ---- เติม "ร้าน + ราคา" จากร้านหลัก ★ ของ SKU ให้อัตโนมัติ (ของกลาง: ตารางร้านที่จำหน่าย) ----
@@ -128,7 +164,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       qty: num(it.qty), uom: it.uom ?? null,
       // ร้าน/ราคา: ใช้ที่ส่งมาก่อน · ไม่มี → ดึงจากร้านหลัก ★ ของ SKU
       seller_name: it.seller_name || (it.sku_id ? fillMap.get(String(it.sku_id))?.seller ?? null : null),
-      price_est: num(it.price_est) > 0 ? num(it.price_est) : (it.sku_id ? (fillMap.get(String(it.sku_id))?.price ?? 0) : 0),
+      // ร้านประจำบริษัท: ห้ามยืมราคาของร้านอื่นมาใส่ (ราคาไม่มี = 0 ไปตั้งตอนสั่ง)
+      price_est: num(it.price_est) > 0 ? num(it.price_est) : (it.sku_id && !companySupplied.has(it) ? (fillMap.get(String(it.sku_id))?.price ?? 0) : 0),
       currency: currencyOf(it),
       image_key: it.image_key ?? null, note: it.note ?? null,
       reason: it.reason ?? null,
@@ -136,6 +173,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       is_urgent: it.is_urgent === true, needed_date: it.needed_date || null,
       source_mo_no: moPrimary,
       source_mo_nos: moNos.length ? moNos : null,
+      company_id: it.company_id || null,
+      target_warehouse_code: typeof it.target_warehouse_code === "string" && WH_CODE_RE.test(it.target_warehouse_code) ? it.target_warehouse_code : null,
     });
   }
 

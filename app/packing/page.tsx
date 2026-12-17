@@ -12,6 +12,7 @@ import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { LoadingState } from "@/components/state-views";
 import { PackingStation } from "@/components/packing-station";
 import { LangToggle, useT } from "@/components/i18n";
+import { PackLowStockChip } from "@/components/packing-station/low-stock-chip";
 
 export default function PackingPage() {
   const { user, permsReady } = useAuth();
@@ -26,6 +27,8 @@ export default function PackingPage() {
             <p className="text-sm text-slate-500">{t("ยิงใบปะหน้า → เช็กของ → ปิดกล่อง · กล้องอัดคลิปไว้เป็นหลักฐาน · จับเวลาคนแพ็ค", "Scan label → check items → close box · the camera records a clip as proof · packing is timed")}</p>
           </div>
           {/* 🌐 สลับภาษา (ของกลาง · จำต่อเครื่อง) — เจ้าของเลือก 2026-12-06 ข้อเสนอ 1, 2 */}
+          {/* ของใกล้หมด (เฉพาะหัวหน้า · เจ้าของเลือก 2026-12-17) → ไปแท็บสั่งซื้อเติมคลังออนไลน์ */}
+          <PackLowStockChip className="shrink-0" />
           <LangToggle className="shrink-0 bg-white" />
         </div>
         {!permsReady ? <LoadingState label={t("กำลังตรวจสิทธิ์…", "Checking permissions…")} />

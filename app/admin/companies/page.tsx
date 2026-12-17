@@ -16,6 +16,8 @@ import { ImageAttachKeys } from "@/components/image-attach";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
+import { SupplierPicker, usePartnerSuppliers } from "@/components/supplier-picker";
+import { useT } from "@/components/i18n";
 import { formatThaiAddress, formatTaxId } from "@/lib/thai-address";
 import type { Company } from "@/app/api/admin/companies/route";
 
@@ -28,6 +30,8 @@ const BLANK: Partial<Company> = {
 
 export default function CompaniesPage() {
   const toast = useToast();
+  const t = useT();
+  const [suppliers] = usePartnerSuppliers();
   const [rows, setRows] = useState<Company[]>([]);
   const [loading, setLoading] = useState(true);
   const [selId, setSelId] = useState<string | null>(null);
@@ -208,6 +212,21 @@ export default function CompaniesPage() {
                   <input value={form.phone ?? ""} onChange={(e) => set("phone", e.target.value)} className={inp} /></div>
                 <div><label className={lbl}>แฟกซ์</label>
                   <input value={form.fax ?? ""} onChange={(e) => set("fax", e.target.value)} className={inp} /></div>
+              </div>
+
+              {/* ร้านประจำของบริษัท (เจ้าของเลือก 2026-12-17) — ซื้อในนามบริษัทนี้ (เช่น ปุ่มสั่งซื้อเติมคลังออนไลน์) ใช้ร้านนี้ก่อน เปลี่ยนได้ทุกใบ */}
+              <div>
+                <label className={lbl}>{t("ร้านประจำ (ซื้อในนามบริษัทนี้)", "Default supplier (buying as this company)")}</label>
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <SupplierPicker value={form.default_supplier_partner_id ?? ""} suppliers={suppliers}
+                      onChange={(id) => set("default_supplier_partner_id", id || null)} placeholder={t("— ไม่ตั้ง (ใช้ร้านหลักของสินค้า) —", "— None (use each product's main supplier) —")} />
+                  </div>
+                  {form.default_supplier_partner_id && (
+                    <button type="button" onClick={() => set("default_supplier_partner_id", null)} className="h-9 shrink-0 rounded-md border border-slate-200 px-2 text-xs text-slate-500 hover:bg-slate-50">{t("ล้าง", "Clear")}</button>
+                  )}
+                </div>
+                <div className="text-[11px] text-slate-400 mt-1">{t("เช่น หลุยส์ มอนตินี่ → หจก.ไอ.เอส.จี. · ตอนสั่งซื้อยังเปลี่ยนเป็นร้านอื่นได้ทุกครั้ง", "e.g. Louis Montini → I.S.G. Trading · you can still pick another supplier on each order")}</div>
               </div>
 
               {/* ไม่จด VAT (เช่น ออกบิลในนามบุคคล) → เอกสารจะไม่คิด VAT และไม่ใช่ใบกำกับภาษี */}

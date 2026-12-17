@@ -10,7 +10,12 @@
  *
  * เตือน "สั่งซ้ำ" ด้วยของเดิม: /api/purchasing/sku-open-orders + DupOrderBadge (ไม่บล็อก แค่เตือน)
  * ของกลางที่ใช้: ERPModal · RelationPicker (lookup pr_reason) · HoverImage · useAuth · useToast · apiFetch
- * ใช้ที่: แท็บ 🎨 Swatch (กดชิ้นบนรูป → ขอซื้อ / เลือกหลายรายการ)
+ * ใช้ที่: แท็บ 🎨 Swatch (กดชิ้นบนรูป → ขอซื้อ / เลือกหลายรายการ) · หน้าสต็อกขายออนไลน์ (สั่งซื้อเติมคลังออนไลน์)
+ *
+ * stockTarget (เจ้าของเลือก 2026-12-17 · ซื้อสินค้าสำเร็จรูปเข้าคลังออนไลน์):
+ *   ใบจำ "รับเข้าคลังไหน" + "ซื้อในนามบริษัทไหน" → ใบสั่งซื้อ/ตอนรับของลงคลังนั้นเอง (ไม่ต้องเปลี่ยนคลังตอนรับ)
+ *   ร้าน: ร้านประจำบริษัท (companies.default_supplier_partner_id เช่น หลุยส์ → ISG) · ร้านหลักของสินค้า · หรือเลือกร้านอื่น
+ *   subtractOpen = หักจำนวนที่สั่งค้างอยู่ออกจากจำนวนแนะนำ (ครั้งเดียวตอนเปิด · แก้เองได้)
  */
 
 import { useEffect, useState } from "react";
@@ -21,6 +26,14 @@ import { ERPModal } from "@/components/modal";
 import { HoverImage } from "@/components/hover-image";
 import { RelationPicker } from "@/components/relation-picker";
 import { DupOrderBadge, type OpenOrder } from "@/app/purchasing/dup-order";
+import { CompanySelect, useCompanies } from "@/components/company-filter";
+import { SupplierPicker, usePartnerSuppliers } from "@/components/supplier-picker";
+import { useT } from "@/components/i18n";
+
+/** ปลายทางการซื้อ: รับเข้าคลังไหน (เช่น WH-ONLINE) */
+export type PrStockTarget = { warehouseCode: string; label: string; label_en: string };
+type SupplierMode = "company" | "sku" | "other";
+const BUY_COMPANY_KEY = "pr-create-buy-company";
 
 export type PrCreateItem = {
   sku_id: string; code: string; name: string;
@@ -31,21 +44,44 @@ export type PrCreateItem = {
   qty?: number | null;
 };
 // ownReason = เปิดช่อง "เหตุผลเฉพาะรายการนี้" · ไม่ได้ตั้ง = ใช้เหตุผลรวมของใบ
-type Row = PrCreateItem & { qty: number; ownReason?: boolean; reasonId?: string | null; reasonText?: string };
+type Row = PrCreateItem & { qty: number; ownReason?: boolean; reasonId?: string | null; reasonText?: string; openQty?: number };
 
-export function PrCreateModal({ items, sourceNote, onClose, onCreated }: {
+export function PrCreateModal({ items, sourceNote, onClose, onCreated, stockTarget, defaultReason, subtractOpen }: {
   items: PrCreateItem[];
   /** ข้อความบอกที่มา เก็บลงหมายเหตุของทุกใบ เช่น "จาก Swatch: หนัง PU ชุด A" */
   sourceNote?: string | null;
   onClose: () => void;
   onCreated?: (count: number) => void;
+  /** ซื้อเข้าคลังนี้ (มีค่า = โชว์ช่องบริษัท/ร้าน + ใบจำคลังปลายทาง) */
+  stockTarget?: PrStockTarget | null;
+  /** เหตุผลตั้งต้น (ข้อความ) เช่น "เติมคลังออนไลน์" — เปลี่ยนได้ */
+  defaultReason?: string | null;
+  /** หักจำนวนที่สั่งค้าง (ใบขอซื้อ/ใบสั่งซื้อที่ยังไม่รับครบ) ออกจากจำนวนตั้งต้น */
+  subtractOpen?: boolean;
 }) {
   const toast = useToast();
+  const t = useT();
+  const companies = useCompanies();
+  const [companyId, setCompanyId] = useState<string | null>(null);
+  const [supMode, setSupMode] = useState<SupplierMode>("company");
+  const [otherSup, setOtherSup] = useState<{ id: string; name: string } | null>(null);
+  const [suppliers] = usePartnerSuppliers(!!stockTarget && supMode === "other");
+  // บริษัทตั้งต้น = ที่เลือกครั้งก่อน (จำต่อเครื่อง) → ไม่งั้นบริษัทตั้งต้นของระบบ
+  useEffect(() => {
+    if (!stockTarget || !companies.length || companyId) return;
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(BUY_COMPANY_KEY); } catch { /* โหมดส่วนตัว */ }
+    setCompanyId(companies.find((c) => c.id === saved)?.id ?? companies.find((c) => c.isDefault)?.id ?? companies[0].id);
+  }, [stockTarget, companies, companyId]);
+  const company = companies.find((c) => c.id === companyId) ?? null;
+  const companySup = company?.defaultSupplierId ? company.defaultSupplierName || t("ร้านประจำ", "Default supplier") : null;
+  // บริษัทไม่มีร้านประจำ → ใช้ร้านหลักของสินค้าแทน
+  const effMode: SupplierMode = supMode === "company" && !companySup ? "sku" : supMode;
   const { user, can } = useAuth();
   const canCreate = can("pr.create");
   const [rows, setRows] = useState<Row[]>(() => items.map((i) => ({ ...i, qty: i.qty != null && i.qty > 0 ? Math.round(i.qty) : 1 })));
   const [reasonId, setReasonId] = useState<string | null>(null);
-  const [reasonText, setReasonText] = useState("");
+  const [reasonText, setReasonText] = useState(defaultReason ?? "");
   const [note, setNote] = useState("");
   const [urgent, setUrgent] = useState(false);
   const [useDate, setUseDate] = useState("");
@@ -58,8 +94,17 @@ export function PrCreateModal({ items, sourceNote, onClose, onCreated }: {
     const ids = items.map((i) => i.sku_id);
     if (!ids.length) return;
     apiFetch("/api/purchasing/sku-open-orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sku_ids: ids }) })
-      .then((r) => r.json()).then((j) => setDups((j.data ?? {}) as Record<string, OpenOrder[]>)).catch(() => {});
-  }, [items]);
+      .then((r) => r.json()).then((j) => {
+        const d = (j.data ?? {}) as Record<string, OpenOrder[]>;
+        setDups(d);
+        // หักที่สั่งค้างออกจากจำนวนแนะนำ (เฉพาะแถวที่ผู้เรียกส่งจำนวนมา) — ไม่ต่ำกว่า 1
+        if (subtractOpen) setRows((p) => p.map((r) => {
+          const open = (d[r.sku_id] ?? []).reduce((s, o) => s + (Number(o.qty) || 0), 0);
+          const base = items.find((i) => i.sku_id === r.sku_id)?.qty;
+          return open > 0 && base != null && r.qty === Math.round(base) ? { ...r, qty: Math.max(1, Math.round(base - open)), openQty: open } : r;
+        }));
+      }).catch(() => {});
+  }, [items, subtractOpen]);
 
   const setQty = (id: string, q: number) => setRows((p) => p.map((r) => (r.sku_id === id ? { ...r, qty: Math.max(0, Math.round(q * 100) / 100) } : r)));
   /** ปุ่ม −/+ : คิดจากค่าล่าสุดใน state (กดรัว ๆ แล้วไม่นับตก) */
@@ -70,7 +115,8 @@ export function PrCreateModal({ items, sourceNote, onClose, onCreated }: {
   const badQty = rows.some((r) => !(r.qty > 0));
   const missingReason = rows.filter((r) => !reasonOf(r)).length;
   const allOwn = rows.length > 0 && rows.every((r) => r.ownReason && !!r.reasonText);   // ทุกรายการมีเหตุผลของตัวเอง → เหตุผลรวมไม่บังคับ
-  const valid = canCreate && rows.length > 0 && !badQty && missingReason === 0;
+  const supMissing = !!stockTarget && effMode === "other" && !otherSup;
+  const valid = canCreate && rows.length > 0 && !badQty && missingReason === 0 && !supMissing;
   const dirty = !!reasonText || !!note || urgent || rows.some((r) => r.qty !== 1 || !!r.reasonText) || rows.length !== items.length;
 
   const save = async () => {
@@ -86,13 +132,21 @@ export function PrCreateModal({ items, sourceNote, onClose, onCreated }: {
             sku_id: r.sku_id, item_name: r.name || r.code, qty: r.qty, uom: r.uom ?? null,
             image_key: r.image_key ?? null, note: fullNote, reason: reasonOf(r),
             is_urgent: urgent, needed_date: urgent && useDate ? useDate : null,
+            ...(stockTarget ? {
+              company_id: companyId, target_warehouse_code: stockTarget.warehouseCode,
+              use_company_supplier: effMode === "company",
+              seller_name: effMode === "other" ? otherSup?.name ?? null : null,
+            } : {}),
           })),
         }),
       });
       const j = await res.json();
       if (j.error) throw new Error(j.error);
       const n = Number(j.created ?? rows.length);
-      toast.success(`สร้างใบขอซื้อ ${n} ใบแล้ว — รออนุมัติ`);
+      if (stockTarget && companyId) { try { localStorage.setItem(BUY_COMPANY_KEY, companyId); } catch { /* ไม่เป็นไร */ } }
+      toast.success(stockTarget
+        ? t(`สร้างใบขอซื้อ ${n} ใบแล้ว — รออนุมัติ · รับของแล้วเข้า${stockTarget.label}`, `Created ${n} purchase request(s) — waiting approval · goods will go into the ${stockTarget.label_en}`)
+        : `สร้างใบขอซื้อ ${n} ใบแล้ว — รออนุมัติ`);
       onCreated?.(n);
       onClose();
     } catch (e) { setErr(e instanceof Error ? e.message : "สร้างใบขอซื้อไม่สำเร็จ"); }
@@ -117,6 +171,33 @@ export function PrCreateModal({ items, sourceNote, onClose, onCreated }: {
         {!canCreate && <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">คุณไม่มีสิทธิ์สร้างใบขอซื้อ — ติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์ “สร้างใบขอซื้อ”</div>}
         {err && <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">⚠ {err}</div>}
 
+        {/* ซื้อเข้าคลัง: บริษัทผู้ซื้อ + ร้าน (เจ้าของเลือก 2026-12-17) */}
+        {stockTarget && (
+          <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/50 p-2.5">
+            <div className="text-sm text-emerald-800">{t("รับของแล้วเข้า", "Goods go into")} <b>{t(stockTarget.label, stockTarget.label_en)}</b> <span className="font-mono text-[11px] text-emerald-700">({stockTarget.warehouseCode})</span> {t("อัตโนมัติ", "automatically")}</div>
+            <div className="grid gap-2 sm:grid-cols-[auto_1fr] sm:items-center">
+              <label className="text-xs font-medium text-slate-600">{t("ซื้อในนามบริษัท", "Buying as")}</label>
+              <CompanySelect companies={companies} value={companyId} onChange={setCompanyId} disabled={saving} className="w-full" />
+              <label className="text-xs font-medium text-slate-600">{t("ร้าน", "Supplier")}</label>
+              <div className="flex flex-wrap gap-1.5">
+                {companySup && (
+                  <button type="button" onClick={() => setSupMode("company")} disabled={saving}
+                    className={`h-8 rounded-lg border px-2.5 text-xs ${effMode === "company" ? "border-blue-400 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600"}`}>{t("ร้านประจำ", "Default")}: {companySup}</button>
+                )}
+                <button type="button" onClick={() => setSupMode("sku")} disabled={saving}
+                  className={`h-8 rounded-lg border px-2.5 text-xs ${effMode === "sku" ? "border-blue-400 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600"}`}>{t("ร้านหลักของสินค้า", "Product's main supplier")}</button>
+                <button type="button" onClick={() => setSupMode("other")} disabled={saving}
+                  className={`h-8 rounded-lg border px-2.5 text-xs ${effMode === "other" ? "border-blue-400 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600"}`}>{t("ร้านอื่น…", "Other…")}</button>
+              </div>
+            </div>
+            {effMode === "other" && (
+              <SupplierPicker value={otherSup?.id ?? ""} suppliers={suppliers} disabled={saving}
+                onChange={(id, name) => setOtherSup(id ? { id, name } : null)} placeholder={t("— เลือกร้าน —", "— Pick a supplier —")} />
+            )}
+            {supMissing && <p className="text-[11px] text-rose-600">{t("เลือกร้านก่อน", "Pick a supplier first")}</p>}
+          </div>
+        )}
+
         {/* รายการ + จำนวน */}
         <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg max-h-[42vh] overflow-y-auto">
           {rows.map((r) => (
@@ -127,6 +208,7 @@ export function PrCreateModal({ items, sourceNote, onClose, onCreated }: {
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="font-mono text-[11px] text-slate-500 truncate">{r.code}</span>
                   <DupOrderBadge orders={dups[r.sku_id]} />
+                  {!!r.openQty && <span className="text-[10.5px] text-slate-500">{t(`หักที่สั่งค้าง ${r.openQty} แล้ว`, `minus ${r.openQty} on order`)}</span>}
                 </div>
                 <div className="text-sm text-slate-800 truncate" title={r.name}>{r.name || "—"}</div>
               </div>
