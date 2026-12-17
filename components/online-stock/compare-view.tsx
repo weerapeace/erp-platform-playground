@@ -59,6 +59,7 @@ export function OnlineStockCompareView({ onChanged }: { onChanged: () => void })
   const [filter, setFilter] = useState<Filter>("diff");
   const [busy, setBusy] = useState(false);
   const [useAsk, setUseAsk] = useState<Row[] | null>(null);
+  const [useProg, setUseProg] = useState<{ done: number; total: number } | null>(null);
   const [resetKey, setResetKey] = useState(0);
 
   useEffect(() => { void apiFetch("/api/online-stock/adjust").then((r) => r.json()).then((j) => setLast(j.compare ?? {})).catch(() => {}); }, []);
@@ -136,18 +137,39 @@ export function OnlineStockCompareView({ onChanged }: { onChanged: () => void })
     finally { setBusy(false); }
   };
 
+  const USE_CHUNK = 250;
   const useExternal = async (rs: Row[]) => {
     const lines = rs.filter((r) => r.sku_id && r.status === "diff" && r.ext >= 0).map((r) => ({ sku_id: r.sku_id, warehouse: "WH-ONLINE", mode: "set", qty: Math.max(0, Math.floor(r.ext)) }));
     if (!lines.length) return;
-    setBusy(true);
-    try {
-      const j = await postAdjust({ action: "apply", reason: "opening", note: `ยอดจาก ${TOOLS.find((o) => o.key === tool)?.label}`, source: "compare", lines }) as { batch: string | null; applied: number; skipped: { code: string; error: string }[] };
-      if (j.batch) toast.undo(t(`ตั้งยอดตามโปรแกรมเดิมแล้ว ${n0(j.applied)} รายการ`, `Set ${n0(j.applied)} items to the old program's stock`), async () => { await postAdjust({ action: "undo", batch: j.batch }); toast.success(t("ย้อนกลับแล้ว", "Undone")); onChanged(); });
-      const done = new Set(lines.map((l) => l.sku_id));
-      setRows((p) => (p ?? []).map((r) => r.sku_id && done.has(r.sku_id) ? { ...r, erp: r.ext, diff: 0, status: "same", status_text: t("ตรง (เพิ่งตั้งยอด)", "Match (just set)") } : r));
-      onChanged();
-    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Couldn't save")); }
-    finally { setBusy(false); setUseAsk(null); }
+    // ส่งทีละก้อน (2026-12-17): server ตั้งทีละบรรทัด + จำกัด 60 วิ → หลายพันรายการทีเดียวจะหลุดกลางทางและย้อนไม่ได้
+    //   แต่ละก้อน = 1 ชุดใน ledger · ปุ่มย้อนในแจ้งผล = ย้อนทุกก้อน (จากก้อนล่าสุด) · ก้อนไหนล้ม หยุด แจ้งว่าตั้งไปแล้วเท่าไหร่
+    setBusy(true); setUseProg({ done: 0, total: lines.length });
+    const codeOf = new Map(rs.filter((r) => r.sku_id).map((r) => [r.sku_id as string, r.sku_code ?? r.code]));
+    const batches: string[] = []; const doneIds = new Set<string>(); let applied = 0; let failed: string | null = null;
+    for (let i = 0; i < lines.length; i += USE_CHUNK) {
+      const part = lines.slice(i, i + USE_CHUNK);
+      try {
+        const j = await postAdjust({ action: "apply", reason: "opening", note: `ยอดจาก ${TOOLS.find((o) => o.key === tool)?.label}`, source: "compare", lines: part }) as { batch: string | null; applied: number; skipped: { code: string; error: string }[] };
+        if (j.batch) batches.push(j.batch);
+        applied += j.applied;
+        const bad = new Set(j.skipped.map((s) => s.code));
+        for (const l of part) if (l.sku_id && !bad.has(codeOf.get(l.sku_id) ?? "")) doneIds.add(l.sku_id);
+      } catch (e) { failed = e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Couldn't save"); break; }
+      setUseProg({ done: Math.min(lines.length, i + USE_CHUNK), total: lines.length });
+    }
+    setRows((p) => (p ?? []).map((r) => r.sku_id && doneIds.has(r.sku_id) ? { ...r, erp: r.ext, diff: 0, status: "same", status_text: t("ตรง (เพิ่งตั้งยอด)", "Match (just set)") } : r));
+    if (batches.length) {
+      const undoAll = async () => {
+        try { for (const b of [...batches].reverse()) await postAdjust({ action: "undo", batch: b }); toast.success(t("ย้อนกลับแล้ว", "Undone")); onChanged(); }
+        catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนไม่สำเร็จ — ย้อนต่อได้ที่ประวัติปรับสต๊อก", "Couldn't undo — continue from the adjustment history")); }
+      };
+      const msg = failed
+        ? t(`ตั้งยอดไปแล้ว ${n0(applied)} จาก ${n0(lines.length)} รายการ แล้วหยุด: ${failed} · กดอีกครั้งเพื่อทำต่อ`, `Set ${n0(applied)} of ${n0(lines.length)} items, then stopped: ${failed} · press again to continue`)
+        : t(`ตั้งยอดตามโปรแกรมเดิมแล้ว ${n0(applied)} รายการ`, `Set ${n0(applied)} items to the old program's stock`);
+      toast.undo(msg, undoAll, { ms: 15_000 });
+    } else if (failed) toast.error(failed);
+    onChanged();
+    setBusy(false); setUseProg(null); setUseAsk(null);
   };
 
   const shown = useMemo(() => (rows ?? []).filter((r) => filter === "all" || (r.status === filter && (filter !== "no_sku" || subOf(r) === sub))), [rows, filter, sub]);
@@ -186,7 +208,7 @@ export function OnlineStockCompareView({ onChanged }: { onChanged: () => void })
     ...DECISIONS.filter((d) => d !== "use").map((d): BulkAction<Row> => ({ label: t(`ตั้งเป็น "${decisionLabel(d)}"`, `Mark as "${decisionLabel(d)}"`), onClick: (rs) => void decide(noSkuOf(rs).map((row) => ({ row, decision: d }))).catch(() => {}) })),
     { label: t("ยังใช้ · จับคู่ตาม SKU ที่เดา", "Still used · match to guessed SKU"), keepSelection: true, onClick: (rs) => { const x = noSkuOf(rs).filter((r) => r.suggestion && !r.sku_code); if (x.length) setSugAsk(x); else toast.info(t("แถวที่เลือกไม่มี SKU ที่เดาไว้", "None of the selected rows has a guessed SKU")); } },
     { label: t("ล้างคำตัดสิน", "Clear decision"), onClick: (rs) => void decide(noSkuOf(rs).filter((r) => r.decision).map((row) => ({ row, decision: null }))).catch(() => {}) },
-  ] : [{ label: t("ใช้ยอดโปรแกรมเดิมเป็นยอดตั้งต้น", "Use old program's stock as opening stock"), keepSelection: true, onClick: (rs) => { const x = rs.filter((r) => r.status === "diff" && r.sku_id); if (x.length) setUseAsk(x); } }];
+  ] : [{ label: t("ใช้ยอดนี้ทั้งหมด", "Use this stock for all"), keepSelection: true, onClick: (rs) => { const x = rs.filter((r) => r.status === "diff" && r.sku_id); if (x.length) setUseAsk(x); } }];
   const chip = (f: Filter, label: string, n: number) => (
     <button key={f} type="button" onClick={() => { setFilter(f); setResetKey((k) => k + 1); }} className={`rounded-full border px-3 py-1 text-xs ${filter === f ? "border-blue-400 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{label} {n0(n)}</button>
   );
@@ -254,7 +276,8 @@ export function OnlineStockCompareView({ onChanged }: { onChanged: () => void })
       )}
 
       <ConfirmDialog open={!!useAsk} onClose={() => setUseAsk(null)} loading={busy} title={t(`ตั้งยอด ${n0(useAsk?.length ?? 0)} รายการตามโปรแกรมเดิม?`, `Set ${n0(useAsk?.length ?? 0)} items to the old program's stock?`)} requireTyped={(useAsk?.length ?? 0) > 50 ? t("ยืนยัน", "CONFIRM") : undefined}
-        message={t("ตั้งยอดคลังออนไลน์ให้เท่ากับยอดในโปรแกรมเดิม (เหตุผล: ยอดตั้งต้น ย้ายระบบ) · ลงประวัติ · ย้อนทั้งชุดได้ · ไม่ส่งอะไรขึ้นร้าน", "Sets the online warehouse stock to match the old program (reason: opening stock, migration) · Logged in history · Undo the whole batch · Nothing is sent to the shops")}
+        message={useProg ? t(`กำลังตั้งยอด ${n0(useProg.done)} / ${n0(useProg.total)} รายการ… อย่าปิดหน้านี้`, `Setting ${n0(useProg.done)} / ${n0(useProg.total)} items… keep this page open`)
+          : t("ตั้งยอดคลังออนไลน์ให้เท่ากับยอดในโปรแกรมเดิม (เหตุผล: ยอดตั้งต้น ย้ายระบบ) · เฉพาะแถวที่ยอดต่าง · ลงประวัติ · ย้อนทั้งหมดได้ · ไม่ส่งอะไรขึ้นร้าน", "Sets the online warehouse stock to match the old program (reason: opening stock, migration) · only rows that differ · Logged in history · Undo all of it · Nothing is sent to the shops")}
         confirmText={t("ตั้งยอด", "Set stock")} onConfirm={() => void useExternal(useAsk ?? [])} />
 
       {/* ข้อ 3: ตั้งเลิกขายทีละชุด (ดูตัวอย่างก่อนยืนยัน · ย้อนได้) */}
