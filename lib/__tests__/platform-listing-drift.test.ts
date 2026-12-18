@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  compareAll, compareDescImages, compareDescription, compareImages, compareTitle, compareVariantImages, variantTable, compareOptions, comparePrice, descImages, descLines, driftBadgeText, driftIssues, rowKeepSig, mixSlots, replaceSlots, lineDiff, listSig, looksHtml, normText, plainText,
+  compareAll, compareDescImages, compareDescription, compareImages, compareTitle, compareVariantImages, variantTable, compareOptions, comparePrice, descImages, descLines, driftBadgeText, driftIssues, rowKeepSig, mixSlots, arrangeSlots, cleanSlotMap, replaceSlots, lineDiff, listSig, looksHtml, normText, plainText,
   type ShopValues, type SystemValues,
 } from "@/lib/platform-listing-drift";
 
@@ -277,6 +277,27 @@ describe("เลือกใช้ของร้านทีละแถว (20
     const h2 = shop({ variants: [{ code: "LY22-BK", label: "สี: ดำ", price: 169 }, { code: "LY22-CR", label: "สี: ครีม", price: 229 }] });
     const p = compareAll(s, h2, keepOf("LY22-BK")).find((i) => i.key === "price")!;
     expect(p.rows?.map((r) => r.label)).toEqual(["LY22-BK"]);
+  });
+});
+
+describe("สลับ/แทนรูปทีละช่อง (2026-12-18)", () => {
+  it("เอารูปร้านช่อง 2 มาไว้ช่อง 1 + สลับกัน", () => {
+    expect(arrangeSlots(["r2:a", "r2:b"], ["spi:1", "spi:2"], { 0: ["shop", 1], 1: ["shop", 0] })).toEqual(["spi:2", "spi:1"]);
+  });
+  it("เอารูประบบช่องอื่นมาแทน · ช่องที่ไม่ระบุ = รูปเดิมบนร้าน", () => {
+    expect(arrangeSlots(["r2:a", "r2:b", "r2:c"], ["spi:1", "spi:2", "spi:3"], { 2: ["sys", 0] })).toEqual(["spi:1", "spi:2", "r2:a"]);
+  });
+  it("ช่องเกินท้าย = ต่อท้าย · ที่มาไม่มีรูป = เอาออก · ตัดซ้ำ", () => {
+    expect(arrangeSlots(["r2:a", "r2:b"], ["spi:1"], { 1: ["sys", 1] })).toEqual(["spi:1", "r2:b"]);
+    expect(arrangeSlots(["r2:a"], ["spi:1", "spi:2"], { 1: ["sys", 5] })).toEqual(["spi:1"]);
+    expect(arrangeSlots(["r2:a"], ["spi:1", "spi:2"], { 0: ["shop", 1] })).toEqual(["spi:2"]);
+  });
+  it("เท่ากับ mixSlots เมื่อเลือกรูประบบช่องเดียวกัน", () => {
+    expect(arrangeSlots(["r2:a", "r2:b", "r2:c"], ["spi:1", "spi:2", "spi:3"], { 1: ["sys", 1] })).toEqual(mixSlots(["r2:a", "r2:b", "r2:c"], ["spi:1", "spi:2", "spi:3"], [1]));
+  });
+  it("cleanSlotMap ตัดค่าแปลก", () => {
+    expect(cleanSlotMap({ 0: ["shop", 1], 1: ["x", 0], "-1": ["sys", 0], 2: ["sys", 1.5], 3: ["sys", 2] })).toEqual({ 0: ["shop", 1], 3: ["sys", 2] });
+    expect(cleanSlotMap(null)).toEqual({});
   });
 });
 

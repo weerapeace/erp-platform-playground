@@ -14,10 +14,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isGoneStatus } from "@/lib/platform-listing-health";
 import {
-  attrValSig, compareAll, coreValue, descImages, driftIssues, driftValueSig, listSig, looksHtml, mixSlots, plainText, replaceSlots, rowKeepSig, shopVariantImageSig, shopVariantOf, sysVariantImageSig, vimgRowsWith,
-  type AttrValues, type DriftItem, type DriftKey, type DriftRowOnly, type DriftSlotOnly, type RowKeepKey, type SlotKey, type ShopValues, type ShopVariant, type SysSync, type SystemValues,
+  attrValSig, compareAll, coreValue, descImages, driftIssues, driftValueSig, listSig, looksHtml, arrangeSlots, plainText, replaceSlots, rowKeepSig, shopVariantImageSig, shopVariantOf, sysVariantImageSig, vimgRowsWith,
+  type AttrValues, type DriftItem, type DriftKey, type DriftRowOnly, type DriftSlotMap, type DriftSlotOnly, type RowKeepKey, type SlotSource, type SlotKey, type ShopValues, type ShopVariant, type SysSync, type SystemValues,
 } from "@/lib/platform-listing-drift";
-import { isLookAlike, type LookHash } from "@/lib/image-hash";
+import { isLookAlike, lookBitsApart, type LookHash } from "@/lib/image-hash";
 import { putLineImage } from "@/lib/line-intake";
 
 import { auditDiff, writeAudit } from "@/lib/audit";
@@ -514,10 +514,18 @@ function narrowSys(sys: SystemValues, only: DriftRowOnly | null | undefined): Sy
  * ส่งรูปทีละช่อง (เจ้าของเลือก 2026-12-15 "อัปเดตให้ตรง รอบ 2" ข้อ 2) — ช่องที่ไม่ได้เลือกใช้ ref รูปเดิมของร้าน (ไม่อัปโหลดซ้ำ)
  * ร้านที่ไม่มี ref รูปเดิม (LINE รูปในรายละเอียด) = ส่งทั้งชุดตามระบบ
  */
-function applySlots(sys: SystemValues, shop: ShopValues, slots: DriftSlotOnly | null | undefined) {
+function applySlots(sys: SystemValues, shop: ShopValues, slots: DriftSlotOnly | null | undefined, slotMap?: DriftSlotMap | null) {
   if (!slots) return;
-  if (slots.images && shop.imageRefsNative) sys.imageRefs = mixSlots(sys.imageRefs, shop.imageRefsNative, slots.images);
-  if (slots.desc_images && shop.descImageRefsNative) sys.descImageRefs = mixSlots(sys.descImageRefs ?? [], shop.descImageRefsNative, slots.desc_images);
+  // ช่องที่เลือก "ส่งของระบบ" = รูประบบช่องเดียวกัน · ช่องที่สลับ/แทนไว้ (2026-12-18) = ตามที่มาที่เลือก
+  const mapOf = (k: SlotKey): Record<number, SlotSource> | null => {
+    const pick = slots[k];
+    if (!pick) return null;
+    const over = slotMap?.[k] ?? {};
+    return Object.fromEntries(pick.map((i) => [i, over[i] ?? (["sys", i] as SlotSource)]));
+  };
+  const im = mapOf("images"), dm = mapOf("desc_images");
+  if (im && shop.imageRefsNative) sys.imageRefs = arrangeSlots(sys.imageRefs, shop.imageRefsNative, im);
+  if (dm && shop.descImageRefsNative) sys.descImageRefs = arrangeSlots(sys.descImageRefs ?? [], shop.descImageRefsNative, dm);
 }
 
 /** ราคาที่พิมพ์เอง (รอบ 3 · ร้านที่ไม่มีราคาแยกร้าน) — แทนราคาฝั่งระบบตอนประกอบคำสั่งส่ง · ส่วนลดเดิมคงไว้ */
@@ -532,7 +540,7 @@ function applyPriceOverride(sys: SystemValues, prices: Record<string, number> | 
   });
 }
 
-async function loadCtx(admin: Admin, listingId: string, userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null, priceOverride?: Record<string, number> | null): Promise<{ ok: true; ctx: Ctx; row: ListingRowLite } | DriftFail> {
+async function loadCtx(admin: Admin, listingId: string, userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null, priceOverride?: Record<string, number> | null, slotMap?: DriftSlotMap | null): Promise<{ ok: true; ctx: Ctx; row: ListingRowLite } | DriftFail> {
   const { data: l } = await admin.from("platform_catalog_listings").select("id, platform_id, external_product_id, brand_id, matched_parent_sku_id, status, raw").eq("id", listingId).maybeSingle();
   const row = l as ListingRowLite | null;
   if (!row) return { ok: false, error: "ไม่พบสินค้านี้บนร้าน (อาจถูกลบไปแล้ว)", status: 404 };
@@ -554,8 +562,8 @@ async function loadCtx(admin: Admin, listingId: string, userId: string | null, o
   applyPriceOverride(sysR.sys, priceOverride);
   const base = { code, listingId, parentId: row.matched_parent_sku_id, sys: narrowSys(sysR.sys, only), sync, descGuard, titleHistory: title.history };
   const done = (ctx: Ctx): { ok: true; ctx: Ctx; row: ListingRowLite } => {
-    applySlots(base.sys, ctx.shop, slots);
-    if (ctx.sys !== base.sys) applySlots(ctx.sys, ctx.shop, slots);
+    applySlots(base.sys, ctx.shop, slots, slotMap);
+    if (ctx.sys !== base.sys) applySlots(ctx.sys, ctx.shop, slots, slotMap);
     return { ok: true, row, ctx };
   };
 
@@ -705,8 +713,8 @@ export async function checkListingDrift(admin: Admin, listingId: string, userId:
 }
 
 /** ประกอบคำสั่งส่งของเรื่องที่เลือก (ดึงสดใหม่ทุกครั้ง) — เรื่องที่ส่งไม่ได้ถูกตัดออก + บอกเหตุผล */
-export async function buildDriftCalls(admin: Admin, listingId: string, keys: DriftKey[], userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null, priceOverride?: Record<string, number> | null): Promise<{ ok: true; calls: DriftCall[]; skipped: { key: DriftKey; reason: string }[]; items: DriftItem[] } | DriftFail> {
-  const r = await loadCtx(admin, listingId, userId, only, slots, priceOverride);
+export async function buildDriftCalls(admin: Admin, listingId: string, keys: DriftKey[], userId: string | null, only?: DriftRowOnly | null, slots?: DriftSlotOnly | null, priceOverride?: Record<string, number> | null, slotMap?: DriftSlotMap | null): Promise<{ ok: true; calls: DriftCall[]; skipped: { key: DriftKey; reason: string }[]; items: DriftItem[] } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId, only, slots, priceOverride, slotMap);
   if (!r.ok) return r;
   const items = itemsOf(r.ctx);
   const skipped: { key: DriftKey; reason: string }[] = [];
@@ -991,29 +999,13 @@ export async function undoAdoptShopPrices(admin: Admin, listingId: string, befor
  * same = หน้าตาเหมือน · diff = ต่าง · unknown = เทียบไม่ได้ (โหลดไม่ได้/รูปเรียบ/ฝั่งใดไม่มีรูป) · ไม่จด ไม่แตะอะไร
  */
 export type SlotLooks = Record<SlotKey, ("same" | "diff" | "unknown")[]>;
-export async function driftImageLooks(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown">; slots: SlotLooks; slotable: Record<SlotKey, boolean>; check?: DriftCheck | null } | DriftFail> {
-  const r = await loadCtx(admin, listingId, userId);
-  if (!r.ok) return r;
-  const c = r.ctx;
+/**
+ * ตัวหาลายนิ้วมือรูป (ของกลางในไฟล์นี้): รูประบบ = assets.phash ในคลังรูปก่อน → ไม่มีค่อยโหลดรูปย่อ · รูปบนร้าน = โหลดจากร้าน (https)
+ * ใช้ทั้งเทียบทีละช่อง (driftImageLooks) และจับคู่ข้ามช่อง (driftImageMatch)
+ */
+async function imageLookers(admin: Admin, sysRefs: string[]) {
   const { analyzeImageBuffer } = await import("@/lib/image-hash-server");   // sharp — โหลดเฉพาะตอนเทียบรูป
-  const pairs: { code: string; sys: string | null; shop: string | null }[] = c.sys.variants.map((v) => ({ code: upCode(v.code), sys: v.image ?? null, shop: shopVariantOf(c.shop.variants, v.code)?.image ?? null })).filter((x) => x.sys && x.shop).slice(0, 40);
-  // รูปหลัก / รูปในรายละเอียด ทีละช่อง (ลำดับเดียวกัน) · ช่องที่มีฝั่งเดียว = ต่าง
-  const slotSrc: Record<SlotKey, { sys: string[]; shop: string[] }> = {
-    images: { sys: c.sys.imageRefs.slice(0, 12), shop: (c.shop.imageUrls ?? []).slice(0, 12) },
-    desc_images: { sys: (c.sys.descImageRefs ?? []).slice(0, 20), shop: (c.shop.descImageUrls ?? descImages(c.shop.description)).slice(0, 20) },
-  };
-  const slots: SlotLooks = { images: [], desc_images: [] };
-  for (const k of ["images", "desc_images"] as SlotKey[]) {
-    const { sys, shop } = slotSrc[k];
-    for (let i = 0; i < Math.max(sys.length, shop.length); i++) {
-      if (sys[i] && shop[i]) { pairs.push({ code: `${k}#${i}`, sys: sys[i], shop: shop[i] }); slots[k][i] = "unknown"; }
-      else slots[k][i] = "diff";
-    }
-  }
-  const slotable = { images: !!c.shop.imageRefsNative, desc_images: !!c.shop.descImageRefsNative };
-  const looks: Record<string, "same" | "diff" | "unknown"> = {};
-  if (!pairs.length) return { ok: true, looks, slots, slotable };
-  const keys = [...new Set(pairs.map((x) => (x.sys!.startsWith("r2:") ? x.sys!.slice(3) : null)).filter((k): k is string => !!k))];
+  const keys = [...new Set(sysRefs.map((x) => (x.startsWith("r2:") ? x.slice(3) : null)).filter((k): k is string => !!k))];
   const known = new Map<string, LookHash>();
   for (let i = 0; i < keys.length; i += 100) {
     const { data } = await admin.from("assets").select("r2_key, phash, phash_color").in("r2_key", keys.slice(i, i + 100));
@@ -1032,6 +1024,66 @@ export async function driftImageLooks(admin: Admin, listingId: string, userId: s
   };
   // รูปบนร้าน: ลิงก์ที่ตัวอ่านของร้านให้มา (https เท่านั้น)
   const shopLook = async (url: string): Promise<LookHash | null> => { if (!/^https:\/\//.test(url)) return null; const b = await timed(url); return b ? (await analyzeImageBuffer(b))?.look ?? null : null; };
+  return { sysLook, shopLook };
+}
+
+/**
+ * จับคู่รูปตามหน้าตาข้ามช่อง (เจ้าของเลือก 2026-12-18 ข้อ 1 "จับคู่ตามหน้าตา") — ไม่แตะอะไร
+ * คืน match[k][i] = ลำดับรูประบบที่หน้าตาเหมือนรูปบนร้านช่อง i (null = ไม่มีตัวเหมือน) · จับทีละคู่ที่ใกล้สุดก่อน (ช่องเดียวกันได้ก่อนเมื่อใกล้เท่ากัน)
+ */
+export async function driftImageMatch(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; match: Record<SlotKey, (number | null)[]> } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId);
+  if (!r.ok) return r;
+  const c = r.ctx;
+  const src: Record<SlotKey, { sys: string[]; shop: string[] }> = {
+    images: { sys: c.sys.imageRefs.slice(0, 12), shop: (c.shop.imageUrls ?? []).slice(0, 12) },
+    desc_images: { sys: (c.sys.descImageRefs ?? []).slice(0, 20), shop: (c.shop.descImageUrls ?? descImages(c.shop.description)).slice(0, 20) },
+  };
+  const { sysLook, shopLook } = await imageLookers(admin, [...src.images.sys, ...src.desc_images.sys]);
+  const match: Record<SlotKey, (number | null)[]> = { images: [], desc_images: [] };
+  for (const k of SLOT_KEYS_SERVER) {
+    const { sys, shop } = src[k];
+    if (!sys.length || !shop.length) { match[k] = shop.map(() => null); continue; }
+    const jobs: (() => Promise<void>)[] = [];
+    const sh: (LookHash | null)[] = [], sy: (LookHash | null)[] = [];
+    shop.forEach((u, i) => jobs.push(async () => { sh[i] = await shopLook(u); }));
+    sys.forEach((u, i) => jobs.push(async () => { sy[i] = await sysLook(u); }));
+    let q = 0;
+    const worker = async () => { while (q < jobs.length) await jobs[q++](); };
+    await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+    const cand: { i: number; j: number; d: number }[] = [];
+    sh.forEach((a, i) => { if (a) sy.forEach((b, j) => { if (b && isLookAlike(a, b)) cand.push({ i, j, d: lookBitsApart(a.phash, b.phash) * 2 + (i === j ? 0 : 1) }); }); });
+    cand.sort((x, y) => x.d - y.d);
+    const out: (number | null)[] = shop.map(() => null); const used = new Set<number>();
+    for (const x of cand) if (out[x.i] == null && !used.has(x.j)) { out[x.i] = x.j; used.add(x.j); }
+    match[k] = out;
+  }
+  return { ok: true, match };
+}
+const SLOT_KEYS_SERVER: SlotKey[] = ["images", "desc_images"];
+
+export async function driftImageLooks(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown">; slots: SlotLooks; slotable: Record<SlotKey, boolean>; check?: DriftCheck | null } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId);
+  if (!r.ok) return r;
+  const c = r.ctx;
+  const pairs: { code: string; sys: string | null; shop: string | null }[] = c.sys.variants.map((v) => ({ code: upCode(v.code), sys: v.image ?? null, shop: shopVariantOf(c.shop.variants, v.code)?.image ?? null })).filter((x) => x.sys && x.shop).slice(0, 40);
+  // รูปหลัก / รูปในรายละเอียด ทีละช่อง (ลำดับเดียวกัน) · ช่องที่มีฝั่งเดียว = ต่าง
+  const slotSrc: Record<SlotKey, { sys: string[]; shop: string[] }> = {
+    images: { sys: c.sys.imageRefs.slice(0, 12), shop: (c.shop.imageUrls ?? []).slice(0, 12) },
+    desc_images: { sys: (c.sys.descImageRefs ?? []).slice(0, 20), shop: (c.shop.descImageUrls ?? descImages(c.shop.description)).slice(0, 20) },
+  };
+  const slots: SlotLooks = { images: [], desc_images: [] };
+  for (const k of ["images", "desc_images"] as SlotKey[]) {
+    const { sys, shop } = slotSrc[k];
+    for (let i = 0; i < Math.max(sys.length, shop.length); i++) {
+      if (sys[i] && shop[i]) { pairs.push({ code: `${k}#${i}`, sys: sys[i], shop: shop[i] }); slots[k][i] = "unknown"; }
+      else slots[k][i] = "diff";
+    }
+  }
+  const slotable = { images: !!c.shop.imageRefsNative, desc_images: !!c.shop.descImageRefsNative };
+  const looks: Record<string, "same" | "diff" | "unknown"> = {};
+  if (!pairs.length) return { ok: true, looks, slots, slotable };
+  const { sysLook, shopLook } = await imageLookers(admin, pairs.map((x) => x.sys!));
   let i = 0;
   const worker = async () => {
     while (i < pairs.length) {
@@ -1291,6 +1343,49 @@ export async function adoptShopImages(admin: Admin, listingId: string, key: Imag
   // ดึงรูปตัวเลือกของร้านเข้าระบบแล้ว = แถวนั้นตรงกันแล้ว → จำทีละรหัส (🐛 2026-12-15 BSAC007: ดึงแล้วยังขึ้น "เปลี่ยนหลังส่งล่าสุด")
   if (key === "variant_images") await rememberVimgRows(admin, listingId, userId, ok.map((p) => String(p.at))).catch(() => null);
   return { ok: true, before, changed: ok.length, failed, check: await checkListingDrift(admin, listingId, userId) };
+}
+/**
+ * บันทึกลำดับรูปที่จัดไว้เข้าระบบ (เจ้าของเลือก 2026-12-18 ข้อ 4) — ร่างของร้านนี้เท่านั้น (ร้านอื่น/ระบบกลางไม่เปลี่ยน)
+ * order = ที่มาของแต่ละช่องตามแถว "หลังส่ง" ที่เห็นบนจอ · รูปจากร้าน = ดึงเข้าคลังรูปก่อน · คืน before ไว้ย้อน (ใช้ตัวย้อนของดึงรูป) · ประวัติ auditDiff
+ */
+export async function saveSlotOrder(admin: Admin, listingId: string, key: SlotKey, order: SlotSource[], userId: string | null): Promise<{ ok: true; before: ImageAdoptBefore; changed: number; failed: string[]; check: DriftCheck | DriftFail } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId);
+  if (!r.ok) return r;
+  const c = r.ctx, parentId = c.parentId!;
+  const cfg = IMG_DRAFT_EXTRA[c.code];
+  if (!cfg) return { ok: false, error: "ร้านนี้ยังบันทึกลำดับรูปในระบบไม่ได้", status: 400 };
+  const sysRefs = key === "images" ? c.sys.imageRefs : c.sys.descImageRefs ?? [];
+  const shopUrls = key === "images" ? c.shop.imageUrls ?? [] : c.shop.descImageUrls ?? descImages(c.shop.description);
+  const label = key === "images" ? "รูป" : "รูปในรายละเอียด";
+  const { data: pr } = await admin.from("parent_skus_v2").select("code").eq("id", parentId).maybeSingle();
+  const pcode = String((pr as { code?: string } | null)?.code ?? "");
+  const shopLabel = ({ shopee: "Shopee", lazada: "Lazada", tiktok: "TikTok", line_shopping: "LINE" } as Record<string, string>)[c.code] ?? c.code;
+  const refs: string[] = []; const failed: string[] = [];
+  for (let i = 0; i < Math.min(order.length, 50); i++) {
+    const [s, j] = order[i];
+    let ref: string | null = null;
+    if (s === "sys") ref = sysRefs[j] ?? null;
+    else if (shopUrls[j]) {
+      const got = await storeShopImage(admin, shopUrls[j], `platform-adopt/${c.code}`, `${pcode} ${label} ${j + 1} จาก ${shopLabel}`.trim(), userId);
+      if (got) ref = `r2:${got.key}`; else failed.push(`${label} ${i + 1}`);
+    }
+    if (ref && !refs.includes(ref)) refs.push(ref);
+  }
+  if (!refs.length) return { ok: false, error: failed.length ? `ดึงรูปจากร้านไม่ได้ (${failed.join(", ")})` : "ไม่มีรูปให้บันทึก", status: 400 };
+  if (refs.length === sysRefs.length && refs.every((x, i) => x === sysRefs[i])) return { ok: true, before: { parentId, drafts: [], attachments: [], slots: [], skus: [], usages: [], addedUsages: [], addedAttachments: [] }, changed: 0, failed, check: await checkListingDrift(admin, listingId, userId) };
+  const { data: dr } = await admin.from("platform_listing_drafts").select("platform_id, extra, image_keys, description_image_keys").eq("parent_sku_id", parentId).eq("platform_id", r.row.platform_id).maybeSingle();
+  const cur = dr as { platform_id: string; extra: Record<string, unknown> | null; image_keys: unknown; description_image_keys: unknown } | null;
+  const d: DraftSnap = cur ? { platform_id: cur.platform_id, existed: true, extra: cur.extra ?? {}, image_keys: cur.image_keys ?? [], description_image_keys: cur.description_image_keys ?? [] } : { platform_id: r.row.platform_id, existed: false, extra: {}, image_keys: [], description_image_keys: [] };
+  const before: ImageAdoptBefore = { parentId, drafts: [JSON.parse(JSON.stringify(d))], attachments: [], slots: [], skus: [], usages: [], addedUsages: [], addedAttachments: [] };
+  const field = key === "images" ? cfg.images : cfg.desc_images;
+  const extra = { ...d.extra, [field]: c.code === "line_shopping" ? refs.map((x) => keyOfRef(x) ?? x) : refs };
+  const { error } = await admin.from("platform_listing_drafts").upsert({ parent_sku_id: parentId, platform_id: d.platform_id, extra, updated_by: userId, updated_at: new Date().toISOString() }, { onConflict: "parent_sku_id,platform_id" });
+  if (error) return { ok: false, error: `บันทึกลำดับรูปไม่สำเร็จ: ${error.message}`, status: 500 };
+  await writeAudit(admin, {
+    action: "update", entityType: "platform_listing_draft", entityId: null, actorId: userId, actorName: null,
+    metadata: { parent_sku_id: parentId, platform_id: r.row.platform_id, source: "drift_slot_order", listing_id: listingId, key, failed, changes: auditDiff({ [label]: sysRefs.join(" | ") }, { [label]: refs.join(" | ") }) },
+  });
+  return { ok: true, before, changed: refs.length, failed, check: await checkListingDrift(admin, listingId, userId) };
 }
 /** จำรูปตัวเลือกทีละรหัสว่า "ตรงกัน" ตามค่าตอนนี้ (ดึงสดใหม่ · ไม่แตะร้าน/ระบบ · แค่สถานะเทียบ) */
 async function rememberVimgRows(admin: Admin, listingId: string, userId: string | null, codes: string[], pre?: Ctx): Promise<boolean> {

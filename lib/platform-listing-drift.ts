@@ -110,6 +110,39 @@ export function mixSlots(sys: readonly string[], shop: readonly string[], pick: 
   }
   return out;
 }
+/**
+ * สลับ/แทนรูปทีละช่อง (เจ้าของเลือก 2026-12-18 แบบ B) — ช่องไหนเอารูปจากที่ไหนก็ได้
+ *  ["sys", j] = รูประบบช่อง j · ["shop", j] = รูปเดิมบนร้านช่อง j (ไม่อัปโหลดซ้ำ)
+ */
+export type SlotSource = ["sys" | "shop", number];
+export type DriftSlotMap = Partial<Record<SlotKey, Record<number, SlotSource>>>;
+/**
+ * ประกอบรายการรูปตามที่มาของแต่ละช่อง: ช่องที่ไม่ได้ระบุ = รูปเดิมบนร้านช่องนั้น · ที่มาไม่มีรูป = เอาช่องนั้นออก
+ * ตัดซ้ำ (รูปเดียวกันอยู่ 2 ช่อง = เก็บช่องแรก) · mixSlots = กรณีพิเศษที่ทุกช่องที่เลือกเอารูประบบช่องเดียวกัน
+ */
+export function arrangeSlots(sys: readonly string[], shop: readonly string[], map: Readonly<Record<number, SlotSource>>): string[] {
+  const keys = Object.keys(map).map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+  const n = Math.max(sys.length, shop.length, ...keys.map((k) => k + 1));
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const m = map[i];
+    const x = m ? (m[0] === "sys" ? sys[m[1]] : shop[m[1]]) : shop[i];
+    if (x && !out.includes(x)) out.push(x);
+  }
+  return out;
+}
+/** ที่มาที่ถูกต้อง (กันค่าแปลกจากหน้าจอ) · ลำดับเริ่ม 0 ไม่เกิน 50 */
+export function cleanSlotMap(v: unknown): Record<number, SlotSource> {
+  const out: Record<number, SlotSource> = {};
+  if (!v || typeof v !== "object") return out;
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    const i = Number(k);
+    if (!Number.isInteger(i) || i < 0 || i >= 50 || !Array.isArray(x)) continue;
+    const [s, j] = x as unknown[];
+    if ((s === "sys" || s === "shop") && Number.isInteger(j) && (j as number) >= 0 && (j as number) < 50) out[i] = [s, j as number];
+  }
+  return out;
+}
 /** แทนรูปทีละช่องด้วยรูปใหม่ (ช่องเกินท้าย = ต่อท้าย) — ใช้ตอน "ดึงรูปร้านเข้าระบบ" */
 export function replaceSlots(list: readonly string[], next: Readonly<Record<number, string>>): string[] {
   const out = [...list];
