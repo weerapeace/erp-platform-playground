@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth";
 import { ImageThumbnail } from "@/components/image-manager/thumbnail";   // รูปย่อแบบเบา (ไม่ดึงตัวจัดการรูปทั้งก้อน)
@@ -231,6 +231,32 @@ function TaobaoBadge({ tb }: { tb?: { url: string | null; price_rmb: number | nu
   );
 }
 
+/** แถวผลค้นสินค้า (รูป · รหัส · ชื่อ · หน่วย · ช่องขวา) — ตัวเดียวกับรายการของ SkuPicker · ช่องค้นอื่นที่ต้องหน้าตาเดียวกัน (เช่น ช่องสแกนหน้านับสต๊อก) ใช้ตัวนี้
+ *  right ไม่ส่ง = ราคาขาย (แบบ SkuPicker) · ส่ง null = ไม่มีช่องขวา */
+export function SkuPickerRow({ sku, active, onClick, onMouseEnter, badge, right }: { sku: SkuPickerValue; active?: boolean; onClick: () => void; onMouseEnter?: () => void; badge?: ReactNode; right?: ReactNode | null }) {
+  const priceCol = right === undefined;
+  return (
+    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={onClick} onMouseEnter={onMouseEnter}
+      className={`w-full px-3 py-2 grid ${priceCol || right ? "grid-cols-[34px_minmax(88px,120px)_minmax(0,1fr)_72px]" : "grid-cols-[34px_minmax(88px,120px)_minmax(0,1fr)]"} items-start gap-2 hover:bg-blue-50 transition-colors text-left ${active ? "bg-blue-50" : ""}`}>
+      <ImageThumbnail url={sku.image_url} size={30} alt={sku.name} />
+      <span className="font-mono text-xs bg-slate-100 px-1.5 py-1 rounded text-slate-600 truncate" title={sku.code}>{sku.code || "-"}</span>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0"><span className={PICKER_NAME_CLASS + " min-w-0"} title={sku.name}>{sku.name}</span>{badge}</div>
+        <div className="text-xs text-slate-400 mt-0.5 truncate">
+          {sku.uom_name ? <>หน่วย: {sku.uom_name}</> : <span>ยังไม่ตั้งหน่วย</span>}
+          {sku.sale_ok === false && <span className="ml-2 text-amber-600">ไม่เปิดขาย</span>}
+        </div>
+      </div>
+      {priceCol ? (
+        <div className="text-right text-xs text-slate-700 tabular-nums">
+          {sku.list_price != null ? `฿${Number(sku.list_price).toLocaleString("th-TH")}` : "-"}
+          <div className="text-[10px] text-slate-400">ราคาขาย</div>
+        </div>
+      ) : right ? <div className="text-right text-xs text-slate-700">{right}</div> : null}
+    </button>
+  );
+}
+
 export function SkuPicker({
   value,
   onChange,
@@ -354,24 +380,7 @@ export function SkuPicker({
               <div className="px-3 py-4 text-center text-sm text-slate-400">ไม่พบ SKU</div>
             ) : (
               results.filter(sku => !recentIds.has(sku.id)).map(sku => (
-                <button key={sku.id} type="button" onClick={() => select(sku)}
-                  className={`w-full px-3 py-2 grid grid-cols-[34px_minmax(88px,120px)_minmax(0,1fr)_72px] items-start gap-2 hover:bg-blue-50 transition-colors text-left ${value?.id === sku.id ? "bg-blue-50" : ""}`}>
-                  <ImageThumbnail url={sku.image_url} size={30} alt={sku.name} />
-                  <span className="font-mono text-xs bg-slate-100 px-1.5 py-1 rounded text-slate-600 truncate" title={sku.code}>
-                    {sku.code || "-"}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0"><span className={PICKER_NAME_CLASS + " min-w-0"} title={sku.name}>{sku.name}</span>{showSourcing && <TaobaoBadge tb={sku.taobao} />}</div>
-                    <div className="text-xs text-slate-400 mt-0.5 truncate">
-                      {sku.uom_name ? <>หน่วย: {sku.uom_name}</> : <span>ยังไม่ตั้งหน่วย</span>}
-                      {sku.sale_ok === false && <span className="ml-2 text-amber-600">ไม่เปิดขาย</span>}
-                    </div>
-                  </div>
-                  <div className="text-right text-xs text-slate-700 tabular-nums">
-                    {sku.list_price != null ? `฿${Number(sku.list_price).toLocaleString("th-TH")}` : "-"}
-                    <div className="text-[10px] text-slate-400">ราคาขาย</div>
-                  </div>
-                </button>
+                <SkuPickerRow key={sku.id} sku={sku} active={value?.id === sku.id} onClick={() => select(sku)} badge={showSourcing ? <TaobaoBadge tb={sku.taobao} /> : null} />
               ))
             )}
             {!loading && results.length > 0 && results.length < total && (

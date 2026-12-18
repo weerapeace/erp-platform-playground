@@ -8,7 +8,7 @@ import { loadSkuStock } from "@/lib/sku-stock";
 import { cleanFloorPaint } from "@/lib/warehouse-paint";
 import {
   binLocations, placedByZone, type WhBinLoc,
-  fixLampElev, cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, holderOf, holderBinCode, primaryLocation, isLayoutLocation, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL, nextDraftLabel,
+  fixLampElev, cleanSite, cleanBuilding, cleanFloor, cleanRack, DEFAULT_LEVEL_H, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, holderOf, holderBinCode, primaryLocation, isLayoutLocation, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL, nextDraftLabel,
   type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind, type WhBox, type WhBoxSize, type WhBinItem, type WhStockRow,
   type WhRackTemplate, type WhFloorSnapshot, type WhFloorVersion, type WhPartKind,
 } from "@/lib/warehouse-layout";
@@ -21,6 +21,7 @@ import { BOX_TYPES_KEY, cleanBoxTypes } from "@/lib/warehouse-box-types";
  *   ตัวใหม่ = สร้าง · ค่าเปลี่ยน = แก้ · ตัวที่หายไปจากชุด = ย้ายถังขยะ (deleted_at) · ส่ง id ที่อยู่ในถังกลับมา = คืนให้
  *   → หน้าเว็บกด "ย้อนกลับ" = ส่งชุดก่อนหน้าซ้ำ ได้ผลกลับเหมือนเดิม · ทุกการเปลี่ยนลงประวัติ (changes: auditDiff)
  *   action: save_sites · save_site {site_id, buildings} · save_building {building_id, floors} · save_floor {floor_id, racks, zones, parts?}
+ *   set_size {kind,id,levels,bins} = แก้จำนวนระดับ/ช่องของชั้นวาง/ตู้ (การ์ดช่องหน้านับ) · ลดได้เมื่อช่องที่หายว่าง · ตอบ prev ไว้ย้อน
  *   set_zone {holders:[{kind,id,warehouse_id}]} = ตั้งโซนสต็อกให้ชั้นวาง/ตู้ (ป๊อปเปิดรอบนับชั้น) · ตอบ prev ไว้ย้อน
  *   รอบ 2: save_template {template} · delete_template / restore_template {id} (เทมเพลตชั้นวางของเรา)
  *          save_version {floor_id, label, auto} (จดผังชั้นจากฐานข้อมูล · auto ที่เหมือนเวอร์ชันล่าสุด = ไม่จดซ้ำ)
@@ -937,6 +938,46 @@ export async function POST(request: NextRequest) {
         await writeAuditMany(admin, audits);
         await syncLocations(admin, skus);
         return NextResponse.json({ error: null, changed });
+      }
+      case "set_size": {
+        // แก้จำนวนระดับ/ช่องของชั้นวาง/ตู้ 1 ที่ จากหน้านับสต๊อก (การ์ดช่องเก็บ · 2026-12-18) — ชั้นจริงมีระดับ/ช่องไม่ตรงผัง
+        // แตะแค่ levels/bins (+ level_heights ของชั้นวางให้ยาวตาม) · ลดได้เฉพาะเมื่อช่องที่หายไม่มีของ/กล่อง · ตอบค่าเดิมไว้ย้อน
+        // { kind: "rack" | "item", id, levels, bins }   (สิทธิ์ stock.layout_edit ที่หัว POST)
+        const kind = body.kind === "rack" || body.kind === "item" ? body.kind : null;
+        if (!kind || !isUuid(body.id)) throw new Bad("ข้อมูลไม่ถูกต้อง");
+        const { data: before } = await admin.from(T[kind]).select("*").eq("id", body.id).is("deleted_at", null).maybeSingle();
+        if (!before) throw new Bad("ไม่พบชั้นวาง/ตู้นี้ (อาจถูกลบไปแล้ว)", 404);
+        const b = numify(before as Row) as Row;
+        const h = holderOf(kind === "rack" ? { racks: [b as unknown as WhRack], items: [] } : { racks: [], items: [b as unknown as WhFloorItem] }, String(body.id));
+        if (!h) throw new Bad("ที่นี้ยังไม่ได้เปิดเก็บสินค้า");
+        if (h.perLevel || h.units.length > 1) throw new Bad("ที่เก็บแบบนี้ (ราวตะขอ / ชั้นเลื่อนหลายตู้) แก้ขนาดได้ในหน้าจัดผังเท่านั้น");
+        const want = { levels: Math.round(Number(body.levels)), bins: Math.round(Number(body.bins)) };
+        const next = kind === "rack" ? cleanRack({ ...(b as Partial<WhRack>), ...want, level_heights: null }) : cleanItem({ ...(b as Partial<WhFloorItem>), ...want });
+        if (next.levels !== want.levels || next.bins !== want.bins) throw new Bad(`ขนาดนี้ตั้งไม่ได้ (ตั้งได้ ${next.levels} ระดับ × ${next.bins} ช่อง)`);
+        const prev = { levels: Number(b.levels), bins: Number(b.bins) };
+        if (prev.levels === want.levels && prev.bins === want.bins) return NextResponse.json({ error: null, changed: 0, prev });
+        // ช่องที่จะหายต้องว่าง (ของวางตรง + กล่อง)
+        const col = kind === "rack" ? "rack_id" : "item_id";
+        const [{ data: inBins }, { data: inBoxes }] = await Promise.all([
+          admin.from(BIN_ITEMS).select("level, bin").eq(col, body.id).is("deleted_at", null),
+          kind === "rack" ? admin.from(BOXES).select("level, bin").eq("rack_id", body.id).is("deleted_at", null) : Promise.resolve({ data: [] as Row[] }),
+        ]);
+        const outside = [...((inBins ?? []) as Row[]), ...((inBoxes ?? []) as Row[])].filter((x) => Number(x.level) > want.levels || Number(x.bin) > want.bins);
+        if (outside.length) {
+          const where = [...new Set(outside.map((x) => `${x.level}-${x.bin}`))].slice(0, 5).join(", ");
+          throw new Bad(`ลดไม่ได้ — ยังมีของในช่องที่จะหาย (${where}) ย้ายของออกก่อน`, 409);
+        }
+        const patch: Row = { levels: want.levels, bins: want.bins, updated_at: new Date().toISOString() };
+        if (kind === "rack" && Array.isArray(b.level_heights)) {
+          const lh = (b.level_heights as number[]).slice(0, want.levels);
+          while (lh.length < want.levels) lh.push(lh[lh.length - 1] ?? DEFAULT_LEVEL_H);
+          patch.level_heights = lh;
+        }
+        const { error } = await admin.from(T[kind]).update(patch).eq("id", body.id);
+        if (error) throw new Bad("บันทึกขนาดไม่ได้ ลองใหม่อีกครั้ง", 500);
+        await writeAuditMany(admin, [{ action: "update", entityType: ENTITY[kind], entityId: String(body.id), actorId: who.id, actorName: who.name,
+          metadata: { label: labelOf(kind, b), via: "count_bin_card", changes: auditDiff(prev, want) } }]);
+        return NextResponse.json({ error: null, changed: 1, prev, next: want });
       }
       case "set_zone": {
         // ตั้งโซนสต็อกให้ชั้นวาง/ตู้ทีละหลายตัว (ป๊อป "เปิดรอบนับชั้น" · ค่าเดียวกับช่อง "โซนสต็อก" ในโหมดจัดผัง)

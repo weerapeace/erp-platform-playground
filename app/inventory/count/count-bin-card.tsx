@@ -12,6 +12,8 @@ import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
+import { useAuth } from "@/components/auth";
+import { HolderSizeModal } from "./count-holder-size";
 import { findNextUncountedBin, layoutTreeOf, loadWarehouseLayout, useCountDiffRule, zoneSpots } from "@/components/warehouse-bin-picker/shared";
 import type { BinSpot } from "@/lib/warehouse-bin-picker";
 import type { CountLine } from "@/app/api/inventory/count/route";
@@ -36,6 +38,9 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
   const toast = useToast();
   const t = useT();
   const [holderDone, setHolderDone] = useState<string | null>(null);
+  const { can } = useAuth();
+  const [sizeOpen, setSizeOpen] = useState(false);
+  const [layoutTick, setLayoutTick] = useState(0);   // แก้ขนาดชั้นแล้ว → โหลดผังใหม่
   const [diffRule] = useCountDiffRule();
   const [spots, setSpots] = useState<BinSpot[] | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
@@ -44,13 +49,13 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
 
   useEffect(() => {
     let alive = true;
-    loadWarehouseLayout().then((d) => {
+    loadWarehouseLayout(layoutTick > 0).then((d) => {
       if (!alive) return;
       const only = holdersKey ? new Set(holdersKey.split(",")) : null;
       setSpots(zoneSpots(layoutTreeOf(d), warehouseId).filter((s) => !only || only.has(s.holder.id)));
     }).catch(() => { if (alive) setSpots([]); });
     return () => { alive = false; };
-  }, [warehouseId, holdersKey]);
+  }, [warehouseId, holdersKey, layoutTick]);
 
   const at = useMemo(() => (loc && spots ? spots.findIndex((s) => s.code.toUpperCase() === loc.toUpperCase()) : -1), [loc, spots]);
   const spot = at >= 0 && spots ? spots[at] : null;
@@ -136,6 +141,16 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
         <Icon name="map-pin" /> เลือกจากคลัง 3D
       </button>
       {spots && spots.length > 0 && at >= 0 && <div className="mt-1 text-center text-[11px] text-slate-400">ช่อง {at + 1} / {spots.length}</div>}
+      {/* ชั้นจริงมีระดับ/ช่องไม่ตรงผัง → แก้ขนาดตรงนี้ (เฉพาะคนแก้ผังได้ · ราวตะขอ/ชั้นเลื่อนหลายตู้ แก้ที่หน้าจัดผัง) */}
+      {spot && !offMap && !spot.holder.perLevel && spot.holder.units.length === 1 && (
+        can("stock.layout_edit")
+          ? <button type="button" disabled={locked} onClick={() => setSizeOpen(true)}
+              className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              <Icon name="pencil" />{t(`ระดับ/ช่องไม่ตรงชั้นจริง? แก้ขนาด ${spot.holder.code}`, `Levels/slots don't match? Resize ${spot.holder.code}`)}
+            </button>
+          : <p className="mt-2 text-center text-[11px] text-slate-400">{t("ระดับ/ช่องไม่ตรงชั้นจริง → แจ้งหัวหน้าแก้ขนาดในผังคลัง", "Levels/slots wrong? Ask a supervisor to resize it in the layout")}</p>
+      )}
+      {sizeOpen && spot && <HolderSizeModal holder={spot.holder} onClose={() => setSizeOpen(false)} onSaved={() => setLayoutTick((n) => n + 1)} />}
       {backHref && spot && !locked && !offMap && (
         <button type="button" disabled={nextBusy} onClick={() => void nextInHolder()}
           className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
