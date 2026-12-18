@@ -21,6 +21,7 @@ import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import type { CountSession, CountLine, CountNewItem, CountSkuSummary } from "@/app/api/inventory/count/route";
 import { normBin } from "./count-helpers";
+import { safeLayoutBack } from "@/lib/warehouse-layout";
 import { markTrialRound } from "./trial-log";
 import { CountPartsList } from "./count-parts";
 import { activeParts, busyHolders, myPartHolders } from "@/lib/stock-count-parts";
@@ -58,6 +59,8 @@ export default function CountPage() {
   const [active, setActive] = useState<Active | null>(null);
   /** ช่องจากลิงก์ ?loc= · undefined = ไม่ได้ส่งมา · null = "ยังไม่มีบนผัง" */
   const [linkLoc, setLinkLoc] = useState<string | null | undefined>(undefined);
+  /** มาจากผังคลัง 3D (แผงของในชั้น "นับช่องนี้") → ปุ่ม "← กลับผัง 3D" */
+  const [backHref, setBackHref] = useState<string | null>(null);
   const [addingNeeded, setAddingNeeded] = useState(false);
   /** เปลี่ยน = เปิดหน้านับใหม่ที่ช่องที่เลือก (กดช่องจากขั้นตอนรอบนับ / ไปช่องถัดไป) */
   const [stationKey, setStationKey] = useState(0);
@@ -102,6 +105,7 @@ export default function CountPage() {
     const q = new URLSearchParams(window.location.search);
     const id = q.get("count") || q.get("id");
     if (q.has("loc")) setLinkLoc(normBin(q.get("loc")));
+    setBackHref(safeLayoutBack(q.get("back")));
     if (id) void openSession(id);
     else if (q.get("wh")) setLinkWh(q.get("wh"));
   }, [canView, openSession]);
@@ -196,6 +200,11 @@ export default function CountPage() {
   return (
     <PlaygroundShell>
       <div className="mx-auto max-w-6xl px-3 py-4 sm:px-6 sm:py-6">
+        {backHref && (
+          <a href={backHref} className="mb-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-medium text-blue-700 hover:bg-blue-100">
+            <Icon name="arrow-left" />{t("กลับผัง 3D", "Back to 3D layout")}
+          </a>
+        )}
         <div className="mb-4 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="text-xl font-semibold text-slate-800 sm:text-2xl">นับสต๊อก</h1>
@@ -331,7 +340,7 @@ export default function CountPage() {
                 onDiscarded={() => { setActive(null); void loadSessions(); }} />
             )}
             <CountStation key={`${active.session.id}:${stationKey}`} session={active.session} lines={active.lines} newItems={active.newItems} skus={active.skus}
-              reload={reload} initialLoc={linkLoc} myHolders={onlyMine ? myHolders : undefined} />
+              reload={reload} initialLoc={linkLoc} myHolders={onlyMine ? myHolders : undefined} backHref={backHref} />
 
             <RoundPanel session={active.session} lines={active.lines} reload={reload} onStatusChange={() => void loadSessions()}
               onGoBin={(code) => { setLinkLoc(code); setStationKey((k) => k + 1); window.scrollTo({ top: 0, behavior: "smooth" }); }}

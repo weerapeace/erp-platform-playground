@@ -11,13 +11,14 @@ import dynamic from "next/dynamic";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
 import { findNextUncountedBin, layoutTreeOf, loadWarehouseLayout, useCountDiffRule, zoneSpots } from "@/components/warehouse-bin-picker/shared";
 import type { BinSpot } from "@/lib/warehouse-bin-picker";
 import type { CountLine } from "@/app/api/inventory/count/route";
 
 const WarehouseBinPickerModal = dynamic(() => import("@/components/warehouse-bin-picker").then((m) => m.WarehouseBinPickerModal), { ssr: false });
 
-export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap, myHolders, locked, suggestEmpty, imageOf }: {
+export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap, myHolders, locked, suggestEmpty, imageOf, backHref }: {
   warehouseId: string | null | undefined;
   lines: CountLine[];
   /** ช่องที่เลือก (null = ยังไม่เลือก / ยังไม่มีบนผัง) */
@@ -29,8 +30,12 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
   locked: boolean;
   suggestEmpty?: boolean;
   imageOf?: (code: string) => string | null;
+  /** มาจากแผงของในชั้นของผังคลัง 3D → ปุ่มใหญ่ "ช่องนี้เสร็จ → ช่องถัดไป" เดินเฉพาะชั้นวาง/ตู้นั้น + ครบแล้วกลับผัง (2026-12-18) */
+  backHref?: string | null;
 }) {
   const toast = useToast();
+  const t = useT();
+  const [holderDone, setHolderDone] = useState<string | null>(null);
   const [diffRule] = useCountDiffRule();
   const [spots, setSpots] = useState<BinSpot[] | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
@@ -63,6 +68,18 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
       else if (!r.code) toast.success(myHolders?.length ? "นับครบทุกช่องในส่วนของคุณแล้ว" : "นับครบทุกช่องของคลังนี้แล้ว");
       else { onPick(r.code); toast.info(`ไปช่อง ${r.code} · เหลือยังไม่นับ ${r.left.toLocaleString("th-TH")} ช่อง`); }
     } catch (e) { toast.error(e instanceof Error ? e.message : "หาช่องถัดไปไม่ได้"); }
+    finally { setNextBusy(false); }
+  };
+
+  // มาจากผังคลัง: ช่องนี้เสร็จ → ช่องถัดไปที่ยังไม่นับ "ของชั้นวาง/ตู้นี้" · ครบแล้ว = ปุ่มกลับผัง
+  const nextInHolder = async () => {
+    if (!spot) return;
+    setNextBusy(true);
+    try {
+      const r = await findNextUncountedBin({ warehouseId, lines, current: loc, rule: diffRule, holders: [spot.holder.id] });
+      if (!r.code) { setHolderDone(spot.holder.code); toast.success(t(`นับครบทุกช่องของ ${spot.holder.code} แล้ว`, `All slots of ${spot.holder.code} counted`)); }
+      else { setHolderDone(null); onPick(r.code); toast.info(t(`ไปช่อง ${r.code} · ชั้นนี้เหลือ ${r.left} ช่อง`, `Next: ${r.code} · ${r.left} left on this shelf`)); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("หาช่องถัดไปไม่ได้", "Couldn't find the next slot")); }
     finally { setNextBusy(false); }
   };
 
@@ -119,6 +136,17 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
         <Icon name="map-pin" /> เลือกจากคลัง 3D
       </button>
       {spots && spots.length > 0 && at >= 0 && <div className="mt-1 text-center text-[11px] text-slate-400">ช่อง {at + 1} / {spots.length}</div>}
+      {backHref && spot && !locked && !offMap && (
+        <button type="button" disabled={nextBusy} onClick={() => void nextInHolder()}
+          className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+          <Icon name="arrow-right" />{t(`ช่องนี้เสร็จ → ช่องถัดไปของ ${spot.holder.code}`, `Slot done → next slot of ${spot.holder.code}`)}
+        </button>
+      )}
+      {backHref && holderDone && (
+        <a href={backHref} className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-sm font-medium text-emerald-800 hover:bg-emerald-100">
+          <Icon name="check" />{t(`นับครบ ${holderDone} แล้ว · กลับผัง 3D`, `${holderDone} fully counted · back to 3D`)}
+        </a>
+      )}
 
       {mapOpen && (
         <WarehouseBinPickerModal open onClose={() => setMapOpen(false)} onPick={(c) => { onOffMap(false); onPick(c); }} warehouseId={warehouseId}

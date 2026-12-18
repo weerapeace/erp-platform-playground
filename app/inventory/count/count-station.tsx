@@ -80,11 +80,13 @@ const num = (s: string) => numOrNull(s);
 const validQty = (s: string, allowEmpty = false) => { if (s.trim() === "") return allowEmpty; const n = num(s); return n != null && isFinite(n) && n >= 0; };
 let pSeq = 0;
 
-export function CountStation({ session, lines, newItems, skus, reload, initialLoc, myHolders }: {
+export function CountStation({ session, lines, newItems, skus, reload, initialLoc, myHolders, backHref }: {
   session: CountSession; lines: CountLine[]; newItems: CountNewItem[]; skus: CountSkuSummary[];
   reload: () => Promise<void>; initialLoc?: string | null;
   /** ส่วนนับของฉัน (ที่เก็บจากผังคลัง) → ปุ่มก่อน/ถัดไป + ช่องถัดไปที่ยังไม่นับ เดินเฉพาะส่วนนี้ · ไม่ส่ง = ทุกช่องของคลัง */
   myHolders?: string[];
+  /** มาจากผังคลัง 3D → การ์ดช่องมีปุ่ม "ช่องนี้เสร็จ → ช่องถัดไป" ของชั้นนั้น */
+  backHref?: string | null;
 }) {
   const toast = useToast();
   const t = useT();
@@ -483,7 +485,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
           )}
         </div>
         <CountBinCard warehouseId={session.warehouse_id} lines={lines} loc={loc} offMap={offMap} myHolders={myHolders} locked={locked}
-          onPick={(c) => requestBin(c)} onOffMap={(v) => requestBin(v ? null : normBin(bin) ?? "")} suggestEmpty={pending.some((p) => p.kind === "new")} imageOf={skuImageOf} />
+          onPick={(c) => requestBin(c)} onOffMap={(v) => requestBin(v ? null : normBin(bin) ?? "")} suggestEmpty={pending.some((p) => p.kind === "new")} imageOf={skuImageOf} backHref={backHref} />
       </div>
 
       {locked && <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">รอบนี้{session.status === "applied" ? "ปรับสต๊อกแล้ว" : "ถูกยกเลิก"} — ดูผลได้อย่างเดียว</div>}

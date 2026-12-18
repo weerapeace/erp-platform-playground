@@ -94,6 +94,58 @@ export function RackCountBar({ api, tintOn, onTint, tintLocked, extra }: { api: 
 }
 
 /** ป๊อปชั้นวาง (แตะชั้นวางในโหมดดูของ) */
+/** เริ่ม/นับต่อ ชั้นวางหรือตู้ 1 ที่ (ของกลางในโฟลเดอร์นี้ · ป๊อปนับชั้นวาง + แผงของในชั้น ใช้ตัวเดียวกัน 2026-12-18)
+ *   มีรอบกำลังนับที่รวมที่นี้ → ไปหน้านับที่ช่องนั้น · ไม่มี → open_scope เปิดรอบเฉพาะที่นี้ (มีรอบของโซนอยู่ = เพิ่มส่วนนับ) แล้วไปหน้านับ
+ *   มีคนเพิ่งบันทึกที่นี้ / ชนส่วนนับของคนอื่น = ถามก่อน (element = ป๊อปถาม ต้อง render)
+ *   back = ลิงก์ "← กลับผัง 3D" บนหน้านับ */
+export function useRackCountStart(holderIn: WhHolder | null, info: RackCountInfo | null, prefix: string, api: RackCountApi, opts: { beforeGo?: () => void; back?: string } = {}) {
+  const t = useT(); const toast = useToast(); const router = useRouter();
+  const [busyAsk, setBusyAsk] = useState<{ text: string; go: () => void } | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const holder = holderIn as WhHolder;
+  const i = info;
+  const go = (countId: string | null, code: string | null) => { if (!holderIn) return; opts.beforeGo?.(); router.push(countBinHref(code ?? holderBinCode(prefix, holder, 1, 1), countId, holder.warehouse_id, opts.back)); };
+
+  /** เริ่มนับ: เข้ารอบนับของโซน (open_scope = มีรอบอยู่ → เพิ่มส่วนนับ · ไม่มี → เปิดรอบใหม่) แล้วไปหน้านับที่ช่องแรกที่ยังไม่นับ */
+  const openScope = async (allowOverlap: boolean, code: string | null = null) => {
+    if (!holderIn) return;
+    setStarting(true); setErr(null);
+    try {
+      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "open_scope", holders: [holder.id], allow_overlap: allowOverlap }) });
+      const j = await res.json().catch(() => ({}));
+      if (res.status === 409 && Array.isArray(j.overlaps)) {
+        const o = j.overlaps[0] as { count_id: string; count_no: string | null; by: string | null };
+        setBusyAsk({ text: t(`ชั้นวางนี้อยู่ในส่วนนับของ ${o.by ?? "คนอื่น"} (รอบ ${o.count_no ?? ""}) — เข้าไปนับร่วมกันไหม?`, `This rack is already booked by ${o.by ?? "someone"} (round ${o.count_no ?? ""}). Count together?`), go: () => void openScope(true, code) });
+        return;
+      }
+      if (!res.ok || j.error) throw new Error(j.error || t("เริ่มนับไม่ได้", "Couldn't start counting"));
+      const r = (j.rounds ?? [])[0] as { id: string; count_no: string | null; opened: boolean } | undefined;
+      if (!r) throw new Error(t("เริ่มนับไม่ได้", "Couldn't start counting"));
+      if (Array.isArray(j.other_kind_overlaps) && j.other_kind_overlaps.length) toast.warning(t("ระวัง: ชั้นวางนี้อยู่ในรอบทดลองนับด้วย — ผลรอบทดลองไม่ปรับสต๊อก นับในรอบจริงนี้ให้ครบ", "Heads-up: this rack is also in a trial count round — trial results never change stock, count it fully in this real round"));
+      toast.success(r.opened ? t(`เปิดรอบนับ ${r.count_no ?? ""} แล้ว`, `Opened count round ${r.count_no ?? ""}`) : t(`เพิ่มชั้นวางนี้ในรอบ ${r.count_no ?? ""} แล้ว`, `Added to round ${r.count_no ?? ""}`));
+      void api.reload();
+      go(r.id, code ?? i?.next_bin ?? null);
+    } catch (e) { setErr(e instanceof Error ? e.message : t("เริ่มนับไม่ได้", "Couldn't start counting")); }
+    finally { setStarting(false); }
+  };
+  /** code = ช่องที่จะไปนับ (ไม่ใส่ = ช่องแรกที่ยังไม่นับ) */
+  const start = (code: string | null = null) => {
+    if (!holderIn) return;
+    if (!i) { void openScope(false, code); return; }
+    const countId = i.state === "counting" ? (i.part?.count_id ?? i.round?.count_id ?? null) : null;
+    const cont = () => (countId ? go(countId, code ?? i.next_bin) : void openScope(false, code));
+    // ข้อ 4: มีคนบันทึกในชั้นวางนี้ไม่กี่นาทีก่อน = เตือนก่อนเข้าไปนับซ้ำ
+    if (i.busy) { setBusyAsk({ text: t(`${i.busy.by} กำลังนับชั้นวางนี้ (บันทึกล่าสุด ${agoMin(i.busy.at)} นาทีก่อน) — ถ้าเป็นคุณเองหรือจะนับร่วม กดต่อได้เลย`, `${i.busy.by} is counting this rack (last saved ${agoMin(i.busy.at)} min ago). Continue if it's you or you're counting together.`), go: cont }); return; }
+    cont();
+  };
+
+  const element = (
+    <ConfirmDialog open={!!busyAsk} onClose={() => setBusyAsk(null)} title={t("มีคนกำลังนับอยู่", "Someone is counting")} message={busyAsk?.text ?? ""} confirmText={t("นับต่อ", "Continue")} onConfirm={() => { const g = busyAsk?.go; setBusyAsk(null); g?.(); }} />
+  );
+  return { start, starting, err, setErr, element };
+}
+
 export function RackCountModal({ open, onClose, holder, info, prefix, where, zoneName, api, onShowContents, stockZones, canEditLayout, onLayoutChanged }: {
   open: boolean; onClose: () => void; holder: WhHolder | null; info: RackCountInfo | null;
   /** prefix รหัสช่องของชั้นนี้ เช่น "A-2F-" */ prefix: string;
@@ -103,14 +155,12 @@ export function RackCountModal({ open, onClose, holder, info, prefix, where, zon
   stockZones?: ZoneFixOption[]; canEditLayout?: boolean; onLayoutChanged?: () => void;
 }) {
   const t = useT(); const { lang } = useLang(); const toast = useToast(); const router = useRouter();
-  const [busyAsk, setBusyAsk] = useState<{ text: string; go: () => void } | null>(null);
-  const [starting, setStarting] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const { start, starting, err, setErr, element: busyEl } = useRackCountStart(holder, info, prefix, api, { beforeGo: onClose });
   const [showHist, setShowHist] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
-  useEffect(() => { if (open) { setErr(null); setShowHist(false); setReopenOpen(false); setReason(""); } }, [open, holder?.id]);
+  useEffect(() => { if (open) { setErr(null); setShowHist(false); setReopenOpen(false); setReason(""); } }, [open, holder?.id, setErr]);
   if (!holder) return null;
 
   const levels = Array.from({ length: holder.levels }, (_, i) => holder.levels - i);
@@ -118,37 +168,6 @@ export function RackCountModal({ open, onClose, holder, info, prefix, where, zon
   // ราวตะขอ: ตะขอแต่ละชั้นไม่เท่ากัน → นับช่องรวมจากทุกชั้น
   const binsTxt = holder.perLevel ? t(`${holder.levels} ชั้น · ตะขอ ${holder.perLevel.reduce((a, b) => a + b, 0)} ตัว`, `${holder.levels} tiers · ${holder.perLevel.reduce((a, b) => a + b, 0)} hooks`) : t(`${holder.levels} ระดับ × ${binsPer} ช่อง`, `${holder.levels} levels × ${binsPer} bins`);
   const i = info;
-  const go = (countId: string | null, code: string | null) => { onClose(); router.push(countBinHref(code ?? holderBinCode(prefix, holder, 1, 1), countId, holder.warehouse_id)); };
-
-  /** เริ่มนับ: เข้ารอบนับของโซน (open_scope = มีรอบอยู่ → เพิ่มส่วนนับ · ไม่มี → เปิดรอบใหม่) แล้วไปหน้านับที่ช่องแรกที่ยังไม่นับ */
-  const openScope = async (allowOverlap: boolean) => {
-    setStarting(true); setErr(null);
-    try {
-      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "open_scope", holders: [holder.id], allow_overlap: allowOverlap }) });
-      const j = await res.json().catch(() => ({}));
-      if (res.status === 409 && Array.isArray(j.overlaps)) {
-        const o = j.overlaps[0] as { count_id: string; count_no: string | null; by: string | null };
-        setBusyAsk({ text: t(`ชั้นวางนี้อยู่ในส่วนนับของ ${o.by ?? "คนอื่น"} (รอบ ${o.count_no ?? ""}) — เข้าไปนับร่วมกันไหม?`, `This rack is already booked by ${o.by ?? "someone"} (round ${o.count_no ?? ""}). Count together?`), go: () => void openScope(true) });
-        return;
-      }
-      if (!res.ok || j.error) throw new Error(j.error || t("เริ่มนับไม่ได้", "Couldn't start counting"));
-      const r = (j.rounds ?? [])[0] as { id: string; count_no: string | null; opened: boolean } | undefined;
-      if (!r) throw new Error(t("เริ่มนับไม่ได้", "Couldn't start counting"));
-      if (Array.isArray(j.other_kind_overlaps) && j.other_kind_overlaps.length) toast.warning(t("ระวัง: ชั้นวางนี้อยู่ในรอบทดลองนับด้วย — ผลรอบทดลองไม่ปรับสต๊อก นับในรอบจริงนี้ให้ครบ", "Heads-up: this rack is also in a trial count round — trial results never change stock, count it fully in this real round"));
-      toast.success(r.opened ? t(`เปิดรอบนับ ${r.count_no ?? ""} แล้ว`, `Opened count round ${r.count_no ?? ""}`) : t(`เพิ่มชั้นวางนี้ในรอบ ${r.count_no ?? ""} แล้ว`, `Added to round ${r.count_no ?? ""}`));
-      void api.reload();
-      go(r.id, i?.next_bin ?? null);
-    } catch (e) { setErr(e instanceof Error ? e.message : t("เริ่มนับไม่ได้", "Couldn't start counting")); }
-    finally { setStarting(false); }
-  };
-  const start = () => {
-    if (!i) { void openScope(false); return; }
-    const countId = i.state === "counting" ? (i.part?.count_id ?? i.round?.count_id ?? null) : null;
-    const cont = () => (countId ? go(countId, i.next_bin) : void openScope(false));
-    // ข้อ 4: มีคนบันทึกในชั้นวางนี้ไม่กี่นาทีก่อน = เตือนก่อนเข้าไปนับซ้ำ
-    if (i.busy) { setBusyAsk({ text: t(`${i.busy.by} กำลังนับชั้นวางนี้ (บันทึกล่าสุด ${agoMin(i.busy.at)} นาทีก่อน) — ถ้าเป็นคุณเองหรือจะนับร่วม กดต่อได้เลย`, `${i.busy.by} is counting this rack (last saved ${agoMin(i.busy.at)} min ago). Continue if it's you or you're counting together.`), go: cont }); return; }
-    cont();
-  };
 
   const reopen = async () => {
     setSaving(true);
@@ -213,7 +232,7 @@ export function RackCountModal({ open, onClose, holder, info, prefix, where, zon
 
             {!holder.warehouse_id && <FloorZoneFix holders={[holder]} zones={stockZones ?? []} canEdit={!!canEditLayout} onChanged={() => { setErr(null); void api.reload(); onLayoutChanged?.(); }} />}
             {err && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{err}</p>}
-            <button type="button" onClick={start} disabled={starting || !holder.warehouse_id}
+            <button type="button" onClick={() => start()} disabled={starting || !holder.warehouse_id}
               className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
               <Icon name="clipboard-check" />{starting ? t("กำลังเปิด…", "Opening…") : startLabel}
             </button>
@@ -266,8 +285,7 @@ export function RackCountModal({ open, onClose, holder, info, prefix, where, zon
           </div>
         )}
       </ERPModal>
-      <ConfirmDialog open={!!busyAsk} onClose={() => setBusyAsk(null)} title={t("มีคนกำลังนับอยู่", "Someone is counting")} message={busyAsk?.text ?? ""}
-        confirmText={t("นับต่อ", "Continue")} onConfirm={() => { const g = busyAsk?.go; setBusyAsk(null); g?.(); }} />
+      {busyEl}
     </>
   );
 }

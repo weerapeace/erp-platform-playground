@@ -2132,11 +2132,18 @@ export function layoutBinHref(code: string, countId?: string | null): string {
 }
 
 /** ลิงก์ไปหน้านับที่ช่องนี้ · ไม่มีรอบที่เปิดอยู่ของโซนนี้ = ส่ง wh (โซนสต็อก) ไปให้หน้านับชวนเปิดรอบ */
-export function countBinHref(code: string, countId: string | null, warehouseId?: string | null): string {
+/** ลิงก์ "← กลับผัง 3D" ของหน้านับ: รับเฉพาะหน้าในผังคลัง (กันลิงก์พาไปเว็บอื่น) · ไม่ผ่าน = null */
+export function safeLayoutBack(back: string | null | undefined): string | null {
+  if (!back || back.length > 600 || !/^\/inventory\/layout(?:[/?#]|$)/.test(back) || back.includes("//")) return null;
+  return back;
+}
+export function countBinHref(code: string, countId: string | null, warehouseId?: string | null, back?: string | null): string {
   const q = new URLSearchParams();
   if (countId) q.set("count", countId);
   else if (warehouseId) q.set("wh", warehouseId);
   q.set("loc", code);
+  const b = safeLayoutBack(back);
+  if (b) q.set("back", b);
   return `/inventory/count?${q.toString()}`;
 }
 

@@ -17,6 +17,7 @@ import { BudgetCard } from "./budget-card";
 import { itemPrice, baht } from "@/lib/warehouse-prices";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
+import type { RackCountApi } from "./rack-count-pop";
 import { SideDock, type SideDockLayout, type SideDockPanel } from "@/components/side-dock";
 import { whDockDefs, whDockPresets, WH_DOCK_DEFAULT, type WhDockId } from "./panel-dock";
 import { ColorInput } from "@/components/color-picker";
@@ -363,8 +364,10 @@ function Legend({ zones, zoneColors }: { zones: WhStockZone[]; zoneColors: Recor
 }
 
 // ── โหมดดูของ ──────────────────────────────────────────────────────────────────
-export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, building, floor, sel, onGoBuilding, onGoFloor, onSelectBin, onClear, boxes = [], onSelectBox, binItems = [], binOps, stock }: {
+export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, building, floor, sel, onGoBuilding, onGoFloor, onSelectBin, onClear, boxes = [], onSelectBox, binItems = [], binOps, stock, rackCount }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; level: "site" | "building" | "floor"; siteId: string;
+  /** สถานะนับต่อที่เก็บ (useRackCount) → แผงของในชั้น "นับช่องนี้" */
+  rackCount?: RackCountApi;
   building: WhBuilding | null; floor: WhFloor | null; sel: Sel; boxes?: WhBox[]; onSelectBox?: (id: string) => void;
   /** ของในช่อง + ตัวใส่/แก้ (ไม่ส่ง binOps = ดูอย่างเดียว) */
   binItems?: WhBinItem[]; binOps?: BinOps; stock?: StockInfo;
@@ -443,7 +446,7 @@ export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, buildin
       return (
         <div className="space-y-3">
           <ItemView item={item} building={building} floor={floor} sel={sel} onSelectBin={(l, b) => onSelectBin(item.id, l, b, "item")} onClear={onClear} />
-          {ih && <RackContents holder={ih} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
+          {ih && <RackContents holder={ih} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock} countApi={rackCount} countInfo={rackCount?.map.get(ih.id) ?? null}
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin(item.id, l, b, "item")} onSelectBox={(id) => onSelectBox?.(id)} />}
         </div>
       );
@@ -463,7 +466,7 @@ export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, buildin
             </div>
             {sel?.level && sel?.bin && <div className="mt-2 font-mono text-xs text-slate-600">ช่องที่เลือก {binCode(building, floor, rack, sel.level, sel.bin)}</div>}
           </div>
-          <RackContents holder={holderOf(tree, rack.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
+          <RackContents holder={holderOf(tree, rack.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock} countApi={rackCount} countInfo={rackCount?.map.get(rack.id) ?? null}
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin(rack.id, l, b)} onSelectBox={(id) => onSelectBox?.(id)} />
         </div>
       );
@@ -576,8 +579,9 @@ function DecorCard({ dc, api, head }: { dc: WhDecor; api: EditApi; head: (t: str
 }
 
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
-  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls, dock, fillStock, boxTypes = [] }: {
+  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls, dock, fillStock, boxTypes = [], rackCount }: {
   fillStock?: Record<string, number>; boxTypes?: WhBoxType[];
+  rackCount?: RackCountApi;
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
   multi: string[]; pickMany: boolean; onPickMany: (v: boolean) => void; snap: number; onSnap: (v: number) => void; minAisle: number;
@@ -692,7 +696,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         {item.kind === "box_stack" && <StackCard stack={item} boxes={boxes} sizes={boxOnly} api={api} />}
         <ItemCard item={item} api={api} head={head} snap={snap} stockZones={stockZones} binSizes={binSizes} zones={lightZones(tree.items.filter((x) => x.floor_id === item.floor_id)).map((z) => z.name).filter(Boolean)} />
         {holderOf(tree, item.id) && building && (
-          <RackContents holder={holderOf(tree, item.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
+          <RackContents holder={holderOf(tree, item.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock} countApi={rackCount} countInfo={rackCount?.map.get(item.id) ?? null}
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(item.id, l, b, "item")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
       </>
@@ -759,7 +763,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
           <RackCard rack={rack} stockZones={stockZones} zoneColors={zoneColors} zone={rack.warehouse_id ? zm.get(rack.warehouse_id) : null} api={api} head={head} />
         )}
         {rack && building && floor && (
-          <RackContents holder={holderOf(tree, rack.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
+          <RackContents holder={holderOf(tree, rack.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock} countApi={rackCount} countInfo={rackCount?.map.get(rack.id) ?? null}
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(rack.id, l, b, "rack")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
         {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxOnly} api={api} />}

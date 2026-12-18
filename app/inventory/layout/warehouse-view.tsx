@@ -496,7 +496,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const slot = useSlotting({ tree: slotTree, building: building ?? null, floorId: nav.level === "floor" && floor ? floor.id : null, binItems: data?.binItems ?? EMPTY_BIN_ITEMS, boxes: data?.boxes ?? EMPTY_BOXES, open: speedOpen });
   const binIndex = useMemo(() => (data && building && floor ? floorBinIndex(pickTree(data), building, floor) : null), [data, building, floor]);
   // ── นับสต๊อกต่อชั้นวาง (2026-12-16): โหมดดูของ = แตะชั้นวางแล้วป๊อป + สีสถานะนับตลอด (ไม่ต้องเลือกรอบ) + แถบสรุปชั้น ──
-  const rackCount = useRackCount(nav.level === "floor" && floor ? floor.id : null, !editable && nav.level === "floor" && !preview);
+  const rackCount = useRackCount(nav.level === "floor" && floor ? floor.id : null, nav.level === "floor" && !preview);
   const [rackTintOn, setRackTintOnState] = useState(true);
   useEffect(() => { try { if (window.localStorage.getItem(RACK_TINT_KEY) === "0") setRackTintOnState(false); } catch { /* ไม่เป็นไร */ } }, []);
   const setRackTintOn = (v: boolean) => { setRackTintOnState(v); try { window.localStorage.setItem(RACK_TINT_KEY, v ? "1" : "0"); } catch { /* ไม่เป็นไร */ } };
@@ -3212,16 +3212,16 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   {!dockMode && dockExtra.count?.content}
                   {!dockMode && dockExtra.light?.content}
                   {editable
-                    ? <LenUnitCtx.Provider value={lenCtx}><EditPanel fillStock={data.fillStock} boxTypes={data.boxTypes} tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
+                    ? <LenUnitCtx.Provider value={lenCtx}><EditPanel rackCount={rackCount} fillStock={data.fillStock} boxTypes={data.boxTypes} tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
                         sel={sel} multi={multi} pickMany={pickMany} onPickMany={setPickMany} snap={snapStep} onSnap={changeSnap} minAisle={MIN_AISLE} api={api} onClear={clearSel}
                         binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })} fullWalls={fullWalls} onFullWalls={setFullWalls}
                         boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)}
                         dock={dockMode ? { layout: dockLayout, setLayout: setDockLayout, extra: dockExtra } : undefined} /></LenUnitCtx.Provider>
-                    : dockMode ? <SideDock frame="rail" floatKey="warehouse3d" defs={dockDefs} presets={dockPresets} layout={dockLayout} setLayout={setDockLayout} defaultLayout={WH_DOCK_DEFAULT} panels={{ ...dockExtra, info: { content: <ViewPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
+                    : dockMode ? <SideDock frame="rail" floatKey="warehouse3d" defs={dockDefs} presets={dockPresets} layout={dockLayout} setLayout={setDockLayout} defaultLayout={WH_DOCK_DEFAULT} panels={{ ...dockExtra, info: { content: <ViewPanel rackCount={rackCount} tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
                         onGoBuilding={goBuilding} onGoFloor={goFloor} boxes={data.boxes ?? []} onSelectBox={(id) => setSel({ kind: "box", id })}
                         binItems={data.binItems ?? []} binOps={data.canEdit ? binOps : undefined} stock={stockInfo}
                         onSelectBin={(rackId, level, bin, kind) => setSel({ kind: kind ?? "rack", id: rackId, level, bin })} onClear={clearSel} /> } }} />
-                    : <ViewPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
+                    : <ViewPanel rackCount={rackCount} tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
                         onGoBuilding={goBuilding} onGoFloor={goFloor} boxes={data.boxes ?? []} onSelectBox={(id) => setSel({ kind: "box", id })}
                         binItems={data.binItems ?? []} binOps={data.canEdit ? binOps : undefined} stock={stockInfo}
                         onSelectBin={(rackId, level, bin, kind) => setSel({ kind: kind ?? "rack", id: rackId, level, bin })} onClear={clearSel} />}

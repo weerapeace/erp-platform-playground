@@ -14,6 +14,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { HoverImage } from "@/components/hover-image";
+import { useT } from "@/components/i18n";
+import type { RackCountInfo } from "@/lib/rack-count-status";
+import type { RackCountApi } from "./rack-count-pop";
+import { BinCountBar, binCountLook } from "./bin-count-bar";
 import { ERPModal } from "@/components/modal";
 import { exportTable } from "@/lib/export";
 import {
@@ -68,7 +72,7 @@ function StockChip({ sku, zone, stock }: { sku: string | null | undefined; zone:
   return <span className={`shrink-0 rounded px-1 text-[10px] ${cls}`} title={`ยอดระบบโซน ${z}: ${fmt(sys ?? 0)} · ในช่องรวมทุกช่องของโซนนี้: ${fmt(loc)}`}>{txt}</span>;
 }
 
-export function RackContents({ holder, tree, items, boxes, building, floor, ops, stock, selLevel, selBin, onSelectBin, onSelectBox }: {
+export function RackContents({ holder, tree, items, boxes, building, floor, ops, stock, selLevel, selBin, onSelectBin, onSelectBox, countInfo, countApi }: {
   holder: WhHolder; tree: WhLayoutTree; items: WhBinItem[]; boxes: WhBox[]; building: WhBuilding; floor: WhFloor;
   /** ไม่ส่ง = ดูอย่างเดียว (ไม่มีสิทธิ์จัดผัง) */
   ops?: BinOps;
@@ -76,7 +80,11 @@ export function RackContents({ holder, tree, items, boxes, building, floor, ops,
   selLevel?: number; selBin?: number;
   onSelectBin: (level: number, bin: number) => void;
   onSelectBox: (id: string) => void;
+  /** สถานะนับของที่เก็บนี้ (useRackCount) → แถบ "นับช่องนี้" แทนกล่องใส่ลง + สีช่องตามสถานะนับ (2026-12-18) */
+  countInfo?: RackCountInfo | null;
+  countApi?: RackCountApi;
 }) {
+  const t = useT();
   const [view, setView] = useView();
   const lines = useMemo(() => rackLines(holder.id, items, boxes), [holder.id, items, boxes]);
   const counts = useMemo(() => binCounts(holder.id, items, boxes), [holder.id, items, boxes]);
@@ -109,10 +117,13 @@ export function RackContents({ holder, tree, items, boxes, building, floor, ops,
   const binBtn = (lv: number, bn: number, label: string) => {
     const n = counts.get(`${lv}:${bn}`) ?? 0;
     const on = selLevel === lv && selBin === bn;
+    // มีสถานะนับ = สีตามการนับ (เขียว ตรง · ส้ม ต่าง · เหลือง กำลังนับ · ขาว ยังไม่นับ) · ไม่มี = สีเดิม (เขียว = มีของ)
+    const look = countApi ? binCountLook(countInfo?.bin_state?.[holderBinCode(prefix, holder, lv, bn).toUpperCase()], t) : null;
+    const cls = look ? `${look.cls} ${n ? "font-medium" : ""}` : n ? "border-emerald-300 bg-emerald-50 font-medium text-emerald-800" : "border-slate-200 bg-white text-slate-400 hover:bg-slate-50";
     return (
-      <button key={bn} type="button" onClick={() => onSelectBin(lv, bn)} title={`ระดับ ${lv} ${holderBinLabel(holder, bn)}`}
-        className={`h-9 rounded-md border text-[11px] ${on ? "border-blue-500 ring-1 ring-blue-400" : ""} ${n ? "border-emerald-300 bg-emerald-50 font-medium text-emerald-800" : "border-slate-200 bg-white text-slate-400 hover:bg-slate-50"}`}>
-        {n ? `${n} รายการ` : label}
+      <button key={bn} type="button" onClick={() => onSelectBin(lv, bn)} title={`${t(`ระดับ ${lv}`, `Level ${lv}`)} ${holderBinLabel(holder, bn)}${look ? ` · ${look.label}` : ""}`}
+        className={`h-9 rounded-md border text-[11px] ${cls} ${on ? "ring-2 ring-blue-500" : ""}`}>
+        {n ? t(`${n} รายการ`, `${n} items`) : label}
       </button>
     );
   };
@@ -150,7 +161,11 @@ export function RackContents({ holder, tree, items, boxes, building, floor, ops,
           {orphanBoxes.map(emptyBoxRow)}
         </div>
       )}
-      {ops && <AddBar holder={holder} ops={ops} level={selLevel} bin={selBin} onSpot={onSelectBin} prefill={prefill} />}
+      {countApi
+        ? <BinCountBar holder={holder} prefix={prefix} info={countInfo ?? null} api={countApi} level={selLevel} bin={selBin} onSpot={onSelectBin} itemCount={(l, b) => counts.get(`${l}:${b}`) ?? 0} />
+        : ops && <AddBar holder={holder} ops={ops} level={selLevel} bin={selBin} onSpot={onSelectBin} prefill={prefill} />}
+      {/* จัดของ "ยังไม่มีที่อยู่" เข้าช่อง (ของมีในสต็อกแล้ว แค่บอกที่วาง) ยังใช้กล่องใส่ลงเดิม */}
+      {countApi && ops && prefill && <AddBar holder={holder} ops={ops} level={selLevel} bin={selBin} onSpot={onSelectBin} prefill={prefill} />}
 
       {view === "list" ? (
         <div className="mt-2">
@@ -167,7 +182,7 @@ export function RackContents({ holder, tree, items, boxes, building, floor, ops,
               </div>
             );
           })}
-          {!lines.length && !emptyBoxes.length && <p className="mt-1 text-xs text-slate-500">{noun}นี้ยังว่าง{ops ? " — เลือกระดับ/ช่องแล้วค้นสินค้าด้านบนเพื่อใส่ของ" : ""}</p>}
+          {!lines.length && !emptyBoxes.length && <p className="mt-1 text-xs text-slate-500">{t(`${noun}นี้ยังว่าง`, "Empty")}{countApi ? t(" — เลือกระดับ/ช่องแล้วกด \"นับช่องนี้\" เพื่อนับของเข้า", " — pick a slot and tap \"Count this slot\" to count goods in") : ops ? t(" — เลือกระดับ/ช่องแล้วค้นสินค้าด้านบนเพื่อใส่ของ", " — pick a slot and search a product above to add it") : ""}</p>}
         </div>
       ) : (
         <div className="mt-2">
@@ -193,7 +208,7 @@ export function RackContents({ holder, tree, items, boxes, building, floor, ops,
               {emptyBoxes.filter((b) => b.level === selLevel && b.bin === selBin).map(emptyBoxRow)}
               {!(counts.get(`${selLevel}:${selBin}`)) && <div className="mt-1 text-xs text-slate-500">ช่องนี้ยังว่าง</div>}
             </div>
-          ) : <p className="mt-2 text-xs text-slate-500">แตะช่องเพื่อดูของข้างใน · ช่องสีเขียว = มีของ</p>}
+          ) : <p className="mt-2 text-xs text-slate-500">{countApi ? t("แตะช่องเพื่อดูของ/นับ · สีเขียว นับแล้วตรง · ส้ม ต่างจากระบบ · เหลือง กำลังนับ · ขาว ยังไม่นับ", "Tap a slot to view/count · green matches · orange differs · yellow counting · white not counted") : t("แตะช่องเพื่อดูของข้างใน · ช่องสีเขียว = มีของ", "Tap a slot to see inside · green = has goods")}</p>}
         </div>
       )}
       <p className="mt-2 text-[11px] text-slate-400">ยอดสต็อกจริงนับจากรับของ/QC/ใบขาย · ช่องบอกว่าของอยู่ไหน{ops ? " · ลบแล้วกู้ได้จากถังขยะ / ปุ่มย้อนในแจ้งผล" : ""}</p>
