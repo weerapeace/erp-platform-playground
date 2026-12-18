@@ -147,6 +147,9 @@ export type StageCallbacks = {
   onPlaceCancel?: () => void;
   /** เมาส์ลอยเหนือชิ้น (ไม่ได้กด · เมาส์เท่านั้น · สูงสุดเฟรมละครั้ง) → pick ของชิ้นนั้น + จุดเมาส์ · null = ออกจากชิ้น/กดลง/ออกนอกภาพ */
   onHover?: (pick: string | null, clientX: number, clientY: number) => void;
+  /** เมนูคลิกขวา (2026-12-18): คลิกขวาโดยไม่ลาก (ลากขวา = หมุนกล้องเหมือนเดิม) · นิ้วกดค้าง ~0.5 วิ ที่ชิ้นที่หมุนด้วยนิ้วไม่ได้ / ที่ว่าง
+   *  pick = ชิ้นที่คลิก (null = พื้น/ที่ว่าง) · floor = จุดบนพื้น (ม.) */
+  onContext?: (pick: string | null, clientX: number, clientY: number, floor: { x: number; y: number } | null) => boolean | void;
 };
 export type Stage = {
   setModel: (m: StageModel) => void; rotate: (deg: number) => void; zoom: (f: number) => void; resetCamera: () => void;
@@ -880,6 +883,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         drag = o;
         // กดค้างครึ่งวินาทีโดยไม่ขยับ = เข้าโหมดหมุน (ชิ้นเดียว · หน้าบอกว่าหมุนได้)
         if (ids.length === 1 && cb.canSpin?.(base.id)) spinTimer = setTimeout(() => { spinTimer = 0; if (drag === o && !o.moved && pointers.size === 1) startSpin(o); }, 450);
+        else if (e.pointerType !== "mouse") longPressMenu(o);
         return;
       }
     }
@@ -897,6 +901,18 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     else if (tool === "orbit") pan = top;
     else pan = top || (!touch && !model?.boxSelect);   // เมาส์ซ้ายนอกโหมดตีกรอบ (ดูของ / ภาพรวมตึก) = เลื่อนภาพ
     drag = { kind: pan ? "pan" : "orbit", sx: e.clientX, sy: e.clientY, moved: false, theta: orbit.theta, phi: orbit.phi, target: orbit.target.clone(), pick, shift: e.shiftKey };
+    if (touch) longPressMenu(drag);
+  }
+  /** นิ้วกดค้างโดยไม่ขยับ = เมนูคลิกขวา (ใช้ตัวจับเวลาเดียวกับกดค้างหมุน → ขยับนิ้ว/นิ้วที่ 2/ยกนิ้ว = ยกเลิกเอง) */
+  function longPressMenu(o: Extract<NonNullable<Drag>, { kind: "orbit" | "pan" | "object" }>) {
+    if (!cb.onContext) return;
+    spinTimer = setTimeout(() => {
+      spinTimer = 0;
+      if (drag !== o || o.moved || pointers.size !== 1) return;
+      if (!cb.onContext?.(o.pick, o.sx, o.sy, floorAt(o.sx, o.sy))) return;   // หน้าไม่มีเมนู = กดค้างทำงานเดิม
+      if (o.kind === "object") moveGroups(o.ids, 0, 0);
+      drag = null;
+    }, 500);
   }
   function resizeRect(d: Extract<Drag, { kind: "resize" }>, dx: number, dy: number): StageRect {
     const { h } = d; const min = h.min;
@@ -1072,6 +1088,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       return;
     }
     if ((d.kind === "orbit" || d.kind === "pan") && d.cancel) { if (!d.moved) cb.onPlaceCancel?.(); return; }
+    // คลิกขวาโดยไม่ลาก = เมนูคลิกขวา (ลากขวา = หมุนกล้องตามเดิม)
+    if (e.button === 2 && !d.moved && (d.kind === "orbit" || d.kind === "pan") && cb.onContext?.(d.pick, e.clientX, e.clientY, floorAt(e.clientX, e.clientY))) return;
     if (d.kind === "spin") {
       clearSpin(d);
       if (d.turns) cb.onSpin?.(d.id, d.turns);

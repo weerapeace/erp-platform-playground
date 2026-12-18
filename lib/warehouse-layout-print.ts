@@ -6,9 +6,10 @@
  */
 import {
   binCode, rackColor, wallSegments, openingSeg, isOpening, openingLen, WALL_T, ZONE_KIND_LABEL, stockZoneColor, NO_ZONE_TONE,
-  ITEM_DEF, itemColor, itemBaseSize, isStorageItem, hookSlotsPerLevel, mobileUnits, mobileUnitCode, boxSizeText, boxColor, rackLines, holderBinLabel, type WhBox, type WhBinItem, type WhHolder,
+  ITEM_DEF, itemColor, itemBaseSize, isStorageItem, itemStorage, hookSlotsPerLevel, mobileUnits, mobileUnitCode, boxSizeText, boxColor, rackLines, holderBinLabel, type WhBox, type WhBinItem, type WhHolder,
   type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhStockZone, type WallSeg, type WhFloorItem,
 } from "@/lib/warehouse-layout";
+import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 
 export type FloorPlanPrintOpts = {
   siteName: string;
@@ -195,7 +196,7 @@ function rackTable(o: FloorPlanPrintOpts, r: WhRack): string {
 /** ตารางรหัสช่องของวัตถุมีช่อง (ตู้/ล็อกเกอร์/pegboard · ชั้นเลื่อน = ทีละตู้ย่อย) */
 function itemTables(o: FloorPlanPrintOpts, it: WhFloorItem): string[] {
   const def = ITEM_DEF[it.kind];
-  const codes = it.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(it) }, (_, i) => mobileUnitCode(it.label || "M", i)) : [it.label || def.storage?.prefix || "?"];
+  const codes = it.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(it) }, (_, i) => mobileUnitCode(it.label || "M", i)) : [it.label || itemStorage(it)?.prefix || "?"];
   const sw = o.color ? `<span class="sw" style="background:${itemColor(it)}"></span>` : "";
   return codes.map((code) => {
     const rows: string[] = [];
@@ -203,7 +204,7 @@ function itemTables(o: FloorPlanPrintOpts, it: WhFloorItem): string[] {
     const per = it.kind === "hook_rack" ? hookSlotsPerLevel(it) : null, cols = per ? Math.max(1, ...per) : it.bins;
     for (let lv = it.levels; lv >= 1; lv--) rows.push(`<tr><th>ระดับ ${lv}</th>${Array.from({ length: cols }, (_, i) => (per && i >= (per[lv - 1] ?? 0) ? "<td></td>" : `<td>${escapeHtml(binCode(o.building, o.floor, { code }, lv, i + 1))}</td>`)).join("")}</tr>`);
     const dims = per ? `${it.levels} ชั้น · ตะขอรวม ${per.reduce((a, b) => a + b, 0)} ตัว` : `${it.levels} ระดับ × ${it.bins} ช่อง`;
-    return `<div class="rack"><div class="rh">${sw}<b>${escapeHtml(code)}</b><span>${escapeHtml(def.label)} · ${dims}</span></div>
+    return `<div class="rack"><div class="rh">${sw}<b>${escapeHtml(code)}</b><span>${escapeHtml((it.ref && WH_CAT_BY_KEY[it.ref]?.th) || def.label)} · ${dims}</span></div>
 <table><thead><tr><th></th>${Array.from({ length: cols }, (_, i) => `<th>${per ? "ตะขอ" : "ช่อง"} ${i + 1}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   });
 }

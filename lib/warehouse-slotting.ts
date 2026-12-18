@@ -9,7 +9,7 @@
  * 3.4 ที่ดี = ระดับเอว-อก (0.7-1.5 ม.) + ใกล้ทางเข้า/บันได + ชั้นล่างของตึก + อยู่ในโซนขายดี
  */
 import {
-  holderBinCode, holderBinsAt, holderIdOf, holdersOfFloor, rackLevelHeights, ITEM_DEF,
+  holderBinCode, holderBinsAt, holderIdOf, holdersOfFloor, rackLevelHeights, isStorageItem,
   type WhBinItem, type WhBox, type WhBuilding, type WhFloor, type WhFloorItem, type WhFloorPart, type WhFloorZone, type WhHolder, type WhLayoutTree, type WhRack,
 } from "@/lib/warehouse-layout";
 
@@ -129,7 +129,7 @@ export function slotBins(
     const prefix = `${building.code}-${f.name}-`;
     for (const h of holdersOfFloor(tree, f.id)) {
       const src: WhRack | WhFloorItem | undefined = h.kind === "rack" ? tree.racks.find((r) => r.id === h.id) : tree.items.find((x) => x.id === h.id);
-      if (!src || src.parked || (h.kind === "item" && !ITEM_DEF[(src as WhFloorItem).kind]?.storage)) continue;
+      if (!src || src.parked || (h.kind === "item" && !isStorageItem(src as WhFloorItem))) continue;
       const at = center(src);
       for (let level = 1; level <= h.levels; level++) {
         const place = placeScore({ z: binMidZ(tree, h, level), at, entrances, diag, floorIdx: idx, zones });

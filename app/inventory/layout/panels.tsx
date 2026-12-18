@@ -9,7 +9,7 @@ import { Icon } from "@/components/icon";
 import { GlyphTile } from "./part-style-glyph";
 import { LibraryPanel, useLibMode } from "./library-panel";
 import { itemDisplayName, shopPlanIdOf, type LibMode } from "@/lib/warehouse-library";
-import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
+import { WH_CAT_BY_KEY, catStorable } from "@/lib/warehouse-catalog";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
@@ -40,7 +40,7 @@ import {
   glassLevelsOf, ITEM_PRESETS,
   PART_KIND_LABEL, PART_STYLES, hasStyles, partStyle, floorNeighbor, KELVIN_PRESETS, kelvinHex, lampKelvin, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
   paintZoneColor, samePaintZone, PAINT_SWATCHES,
-  ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
+  ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, itemStorage, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, binSlotCm, boxOverSlot, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
@@ -1359,6 +1359,7 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
   const storage = isStorageItem(item);
   const bin = isBinKind(item.kind);   // กล่องอะไหล่/แผงแขวน: ขนาด สี จำนวน อยู่ใน BinFields แทน
   const hook = item.kind === "hook_rack";   // ราวตะขอ: ขนาด สี ชั้น ตะขอ อยู่ใน HookFields แทน
+  const catSt = catStorable(item.ref) && !def.storage;   // ชั้น/ตู้จากคลัง: ติ๊ก "เก็บสินค้าได้" ได้ (2026-12-18)
   const st = Math.min(snap, 0.1);
   return (
     <div className={card}>
@@ -1382,7 +1383,19 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
         return lv ? <NumField label={tr("จำนวนชั้น / ลิ้นชัก", "Shelves / drawers")} value={Math.min(lv[1], Math.max(lv[0], item.levels || lv[2]))} min={lv[0]} max={lv[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} /> : null;
       })()}
       {def.ceil && <LenField label={tr("สูงจากพื้น (ติดเพดาน)", "Height from floor (ceiling)")} value={item.elev} stepM={0.05} min={1} max={3} onCommit={(v) => api.updateItem(item.id, { elev: v })} />}
-      {storage && !bin && !hook && (
+      {catSt && (
+        <div className={`mt-1 rounded-lg border p-2 ${storage ? "border-blue-200 bg-blue-50" : "border-slate-200"}`}>
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+            <input type="checkbox" checked={storage} onChange={(e) => api.updateItem(item.id, { bin_cfg: e.target.checked ? { store: true } : null }, e.target.checked ? tr("เปิดเก็บสินค้า", "Turn storage on") : tr("ปิดเก็บสินค้า", "Turn storage off"))} />
+            {tr("เก็บสินค้าได้ (นับสต๊อก)", "Holds stock (countable)")}
+          </label>
+          <p className="mt-0.5 text-xs text-slate-500">{storage
+            ? tr(`ชั้นของชิ้นนี้ = ระดับ · ${item.levels} ระดับ × ${item.bins} ช่อง = ${item.levels * item.bins} ช่อง`, `Each shelf = one level · ${item.levels} levels × ${item.bins} slots = ${item.levels * item.bins} slots`)
+            : tr("ติ๊กแล้วชิ้นนี้มีรหัสและช่องเก็บ ใส่ของ พิมพ์ป้าย และนับสต๊อกได้เหมือนชั้นวาง", "Tick to give it a code and slots — store goods, print labels and count stock like a rack")}</p>
+          {storage && <NumField label={tr("ช่องต่อชั้น", "Slots per shelf")} value={item.bins} min={LIMITS.bins[0]} max={LIMITS.bins[1]} onCommit={(v) => api.updateItem(item.id, { bins: v }, tr("ตั้งช่องต่อชั้น", "Set slots per shelf"))} />}
+        </div>
+      )}
+      {storage && !bin && !hook && !catSt && (
         <>
           <NumField label="ระดับ" value={item.levels} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} />
           <NumField label={item.kind === "mobile_shelf" ? "ช่องต่อระดับ (ต่อตู้)" : "ช่องต่อระดับ"} value={item.bins} min={LIMITS.bins[0]} max={LIMITS.bins[1]} onCommit={(v) => api.updateItem(item.id, { bins: v })} />
@@ -1406,7 +1419,7 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
         </div>
       )}
       {item.kind === "mobile_shelf" && <p className="text-xs text-slate-500">ตู้บนราง {mobileUnits(item)} ตัว (ตามความลึก) · โหมดดูของ: แตะตู้เพื่อเลื่อนเปิดช่อง</p>}
-      {def.storage && (
+      {storage && (
         <label className="mt-1 block text-sm text-slate-500">โซนสต็อกของของในตู้นี้
           <select className={`${input} mt-0.5`} value={item.warehouse_id ?? ""} onChange={(e) => api.updateItem(item.id, { warehouse_id: e.target.value || null }, "ตั้งโซนสต็อกของตู้")}>
             <option value="">— ยังไม่ตั้ง (ไม่เทียบ/ไม่โอนสต็อก) —</option>
@@ -1456,7 +1469,7 @@ function ItemView({ item, building, floor, sel, onSelectBin, onClear }: {
 }) {
   const def = ITEM_DEF[item.kind];
   const storage = isStorageItem(item);
-  const units = item.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(item) }, (_, i) => mobileUnitCode(item.label || "M", i)) : [item.label || def.storage?.prefix || "?"];
+  const units = item.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(item) }, (_, i) => mobileUnitCode(item.label || "M", i)) : [item.label || itemStorage(item)?.prefix || "?"];
   // ช่องของชั้นเลื่อน: ช่องที่ (ตู้ × ช่องต่อระดับ) → แยกเป็นตู้ + ช่อง
   const pickBin = sel?.bin && sel.level ? { unit: Math.floor((sel.bin - 1) / item.bins), bin: ((sel.bin - 1) % item.bins) + 1, level: sel.level } : null;
   // ราวตะขอ: แต่ละชั้นมีตะขอไม่เท่ากัน (ตะขอ 2 ฝั่ง = เลขต่อกัน) → แถวยาวไม่เท่ากัน · ช่อง = ตะขอ

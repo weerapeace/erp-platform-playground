@@ -27,7 +27,7 @@ export { siteModel, buildingModel, floorModel, parsePick, rackHeight, COUNT_TINT
 
 const TOP_KEY = "wh3d.topView";
 
-export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, tool = "select", toolbox, corner, bottomBar, children, className = "" }: {
+export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, bottomBar, children, className = "" }: {
   model: StageModel;
   onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace?: (id: string, x: number, y: number) => boolean;
@@ -53,6 +53,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   onPlaceCancel?: () => void;
   /** เมาส์ลอยเหนือชิ้น (ไม่ได้กด) → pick + จุดเมาส์ · null = ออก */
   onHover?: StageCallbacks["onHover"];
+  /** เมนูคลิกขวา: คลิกขวาไม่ลาก / นิ้วกดค้าง (ดู StageCallbacks.onContext) · cam = คำสั่งกล้องไว้ใส่ในเมนู */
+  onContext?: (pick: string | null, clientX: number, clientY: number, floor: { x: number; y: number } | null, cam: { reset: () => void }) => void;
   tool?: StageTool;
   /** กล่องเครื่องมือลอย (BoardToolbox) — วางในกรอบภาพ */
   toolbox?: ReactNode;
@@ -70,8 +72,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   const [top, setTop] = useState(false);
   const [space, setSpace] = useState(false);
   // ค่าล่าสุดของ callback — เครื่องวาดสร้างครั้งเดียว ไม่ต้องสร้างใหม่ทุกครั้งที่หน้า render
-  const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover });
-  cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover };
+  const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
+  cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
   const latest = useRef(model);
   latest.current = model;
   const effTool: StageTool = space ? "hand" : tool;
@@ -104,6 +106,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
           onPlaceMove: (x, y) => cb.current.onPlaceMove?.(x, y),
           onPlaceCancel: () => cb.current.onPlaceCancel?.(),
           onHover: (p, x, y) => cb.current.onHover?.(p, x, y),
+          onContext: (p, x, y, f) => { const fn = cb.current.onContext; if (!fn) return false; fn(p, x, y, f, { reset: () => stage.current?.resetCamera() }); return true; },
         });
         let saved = false;
         try { saved = window.localStorage.getItem(TOP_KEY) === "1"; } catch { /* เครื่องไม่ให้เก็บค่า */ }

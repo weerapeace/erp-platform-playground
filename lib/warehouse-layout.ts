@@ -16,7 +16,7 @@ import { isStackAlign, type StackAlign } from "./warehouse-stack";
 import { tr } from "./lang";
 import { activeBoxTypes, boxTypeOf, type WhBoxType } from "./warehouse-box-types";
 import { cleanPartPaint, type FloorPaint, type PartPaint } from "@/lib/warehouse-paint";
-import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
+import { WH_CAT_BY_KEY, catStorable, isObjKind } from "@/lib/warehouse-catalog";
 
 export type WhSite = { id: string; name: string; sort: number; grid_w: number; grid_d: number;
   /** ทิศเหนือของผังสาขา (องศาตามเข็มนาฬิกาจากด้านบน · รอบ ④ 2026-12-10) — แดด/เงาภาพรวมสาขา */
@@ -1262,7 +1262,18 @@ export function rotatePieces<P extends { pos_x: number; pos_y: number; width: nu
   return { pieces: list, w: W, d: D };
 }
 export const ITEM_KINDS = Object.keys(ITEM_DEF) as WhItemKind[];
-export const isStorageItem = (x: Pick<WhFloorItem, "kind">) => !!ITEM_DEF[x.kind]?.storage;
+/** รหัสนำหน้าของชั้น/ตู้จากคลังที่เปิดเก็บสินค้า (S-01, S-02 …) */
+export const CAT_STORE_PREFIX = "S";
+type StoreLike = Pick<WhFloorItem, "kind"> & Partial<Pick<WhFloorItem, "ref" | "bin_cfg">>;
+/** ช่องเก็บของวัตถุ: ชนิดที่มีช่องในตัว (ตู้ ล็อกเกอร์ …) หรือชั้น/ตู้จากคลังที่ติ๊ก "เก็บสินค้าได้" · ไม่มี = undefined
+ *  ที่ไหนถามว่า "วัตถุนี้เก็บของได้ไหม" ให้ใช้ตัวนี้/isStorageItem — ห้ามดู ITEM_DEF[kind].storage ตรง ๆ (ชั้นจากคลังจะหลุด) */
+export function itemStorage(x: StoreLike): { levels: number; bins: number; prefix: string } | undefined {
+  const def = ITEM_DEF[x.kind];
+  if (def?.storage) return def.storage;
+  if (isObjKind(x.kind) && x.bin_cfg?.store && catStorable(x.ref)) return { levels: catLevels(x.ref)?.[2] ?? 1, bins: 1, prefix: CAT_STORE_PREFIX };
+  return undefined;
+}
+export const isStorageItem = (x: StoreLike) => !!itemStorage(x);
 /** สีของวัตถุ: สีที่ตั้ง → สีเริ่มของชนิด */
 export const itemColor = (x: Pick<WhFloorItem, "kind" | "color">) => (isHexColor(x.color) ? x.color : ITEM_DEF[x.kind]?.color ?? "#B4B2A9");
 /** ขนาดก่อนหมุน (ด้านหน้ากว้าง W0 × ลึก D0) — rot คี่ = กว้าง/ลึกสลับกัน */
@@ -1275,10 +1286,10 @@ export function mobileUnits(x: Pick<WhFloorItem, "width" | "depth" | "rot">): nu
 /** รหัสตู้ย่อยของชั้นเลื่อน: M-01A, M-01B … (ใช้แทนรหัสชั้นวางในรหัสช่อง) */
 export const mobileUnitCode = (code: string, i: number) => `${code}${String.fromCharCode(65 + i)}`;
 /** รหัสถัดไปของวัตถุมีช่อง: C-01 / L-01 / P-01 / M-01 (ไม่ซ้ำกับวัตถุชนิดเดียวกันและรหัสชั้นวางในชั้น) */
-export function nextItemCode(kind: WhItemKind, used: string[]): string {
-  const def = ITEM_DEF[kind];
-  if (!def.storage) return "";
-  return nextRackCode(used, def.storage.prefix);
+export function nextItemCode(kind: WhItemKind, used: string[], it?: Omit<StoreLike, "kind">): string {
+  const st = itemStorage({ ...it, kind });
+  if (!st) return "";
+  return nextRackCode(used, st.prefix);
 }
 /** ของชิ้นเล็กวางบนโต๊ะ: กลางชิ้นอยู่บนพื้นโต๊ะไหน → ยกสูงเท่าโต๊ะ · ไม่อยู่บนโต๊ะ = 0 (โต๊ะแพ็ก (โซน) สูง PACK_TABLE_H) */
 export const PACK_TABLE_H = 0.8;
@@ -1329,6 +1340,8 @@ export function itemFits(x: WhFloorItem, items: WhFloorItem[], racks: Rect[], pa
 }
 /** ช่วงจำนวนชั้น/ลิ้นชักของเฟอร์นิเจอร์จากคลัง [ต่ำสุด, สูงสุด, ค่าเริ่ม] · ไม่มี = null */
 const catLevels = (ref: unknown): [number, number, number] | null => (typeof ref === "string" ? WH_CAT_BY_KEY[ref]?.lv ?? null : null);
+/** ชั้น/ตู้จากคลังที่ติ๊ก "เก็บสินค้าได้" (ค่าดิบก่อนล้าง) */
+const catStore = (kind: WhItemKind, v: Partial<WhFloorItem>) => isObjKind(kind) && !!cleanBinCfg(kind, v.bin_cfg, v.ref)?.store;
 export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "floor_id"> {
   const kind = ITEM_KINDS.includes(v.kind as WhItemKind) ? (v.kind as WhItemKind) : "box_stack";
   const def = ITEM_DEF[kind];
@@ -1344,8 +1357,9 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     levels: def.storage ? Math.round(clamp(num(v.levels, def.storage.levels), LIMITS.levels[0], LIMITS.levels[1]))
       : catLevels(def.ref ? v.ref : null) ? Math.round(clamp(num(v.levels, catLevels(v.ref)![2]), catLevels(v.ref)![0], catLevels(v.ref)![1])) : 1,
     glass_levels: kind === "glass_cabinet" && v.glass_levels != null ? Math.round(clamp(num(v.glass_levels, 0), 0, 12)) : null,
-    bins: def.storage ? Math.round(clamp(num(v.bins, def.storage.bins), LIMITS.bins[0], LIMITS.bins[1])) : 1,
-    warehouse_id: def.storage && isUuid(v.warehouse_id) ? v.warehouse_id : null,
+    bins: def.storage ? Math.round(clamp(num(v.bins, def.storage.bins), LIMITS.bins[0], LIMITS.bins[1]))
+      : catStore(kind, v) ? Math.round(clamp(num(v.bins, 1), LIMITS.bins[0], LIMITS.bins[1])) : 1,
+    warehouse_id: (def.storage || catStore(kind, v)) && isUuid(v.warehouse_id) ? v.warehouse_id : null,
     parked: v.parked === true && canParkItem({ kind }),
     watts: def.light ? Math.round(clamp(num(v.watts, def.light.watts), 1, 2000)) : null,
     light_zone: def.light && typeof v.light_zone === "string" && v.light_zone.trim() ? v.light_zone.trim().slice(0, 30) : null,
@@ -1354,7 +1368,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     grp: typeof v.grp === "string" && v.grp.trim() ? v.grp.trim().slice(0, 60) : null,
     grp_label: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_label === "string" ? v.grp_label.trim().slice(0, 80) || null : null,
     grp_src: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_src === "string" ? v.grp_src.trim().slice(0, 120) || null : null,
-    bin_cfg: cleanBinCfg(kind, v.bin_cfg),
+    bin_cfg: cleanBinCfg(kind, v.bin_cfg, v.ref),
     wheels: cleanWheels(v.wheels),
   };
 }
@@ -1535,15 +1549,17 @@ export function holderOf(tree: Pick<WhLayoutTree, "racks" | "items">, id: string
   }
   const it = tree.items.find((x) => x.id === id);
   const def = it ? ITEM_DEF[it.kind] : undefined;
-  if (!it || !def?.storage) return null;
-  const code = it.label || def.storage.prefix;
+  const st = it ? itemStorage(it) : undefined;
+  if (!it || !def || !st) return null;
+  const code = it.label || st.prefix;
+  const name = it.ref && WH_CAT_BY_KEY[it.ref] ? tr(WH_CAT_BY_KEY[it.ref].th, WH_CAT_BY_KEY[it.ref].en) : def.label;
   const units = it.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(it) }, (_, i) => mobileUnitCode(it.label || "M", i)) : [code];
-  return { id: it.id, kind: "item", code, floor_id: it.floor_id, levels: it.levels, bins: it.bins, units, warehouse_id: it.warehouse_id ?? null, title: `${def.label} ${code}`,
+  return { id: it.id, kind: "item", code, floor_id: it.floor_id, levels: it.levels, bins: it.bins, units, warehouse_id: it.warehouse_id ?? null, title: `${name} ${code}`,
     ...(it.kind === "hook_rack" ? { perLevel: hookSlotsPerLevel(it) } : {}) };
 }
 /** ที่เก็บทุกตัวในชั้น (ชั้นวาง + ตู้ที่มีช่อง) */
 export function holdersOfFloor(tree: Pick<WhLayoutTree, "racks" | "items">, floorId: string): WhHolder[] {
-  const ids = [...tree.racks.filter((r) => r.floor_id === floorId).map((r) => r.id), ...tree.items.filter((x) => x.floor_id === floorId && ITEM_DEF[x.kind]?.storage).map((x) => x.id)];
+  const ids = [...tree.racks.filter((r) => r.floor_id === floorId).map((r) => r.id), ...tree.items.filter((x) => x.floor_id === floorId && isStorageItem(x)).map((x) => x.id)];
   return ids.map((id) => holderOf(tree, id)!).filter(Boolean).sort((a, b) => a.code.localeCompare(b.code, "th", { numeric: true }));
 }
 export const holderBinTotal = (h: Pick<WhHolder, "bins" | "units">) => h.bins * h.units.length;
@@ -2031,8 +2047,7 @@ export function darkBins(racks: WhRack[], items: WhFloorItem[], sc: LightScene, 
   }
   const FRONT: Record<number, Vec3> = { 0: { x: 0, y: 1, z: 0 }, 1: { x: -1, y: 0, z: 0 }, 2: { x: 0, y: -1, z: 0 }, 3: { x: 1, y: 0, z: 0 } };
   for (const it of items) {
-    const def = ITEM_DEF[it.kind];
-    if (!def?.storage || it.kind === "mobile_shelf" || it.parked) continue;
+    if (!isStorageItem(it) || it.kind === "mobile_shelf" || it.parked) continue;
     const n = FRONT[it.rot] ?? FRONT[0], lh = it.height / Math.max(1, it.levels);
     const span = it.rot % 2 ? it.depth : it.width;
     const per = it.kind === "hook_rack" ? hookSlotsPerLevel(it) : null;   // ราวตะขอ: ตะขอแต่ละชั้นไม่เท่ากัน (ประมาณจุดวัดแสงตามแนวกว้าง)
@@ -2510,12 +2525,15 @@ export type BinShape = "hopper" | "crate" | "basket";
 export type BinLabel = "code" | "product" | "none";
 export type BinCfg = { shape?: BinShape; label?: BinLabel; /** ชื่อขนาดที่เลือก (C1…) — ไว้โชว์เท่านั้น */ size?: string;
   /** ราวตะขอ (เก็บช่องเดียวกัน bin_cfg): ตะขอต่อชั้น ([0] = ชั้นล่าง) · ระยะต่างชั้น (ม.) · ยาวตะขอ (ม.) · ตะขอ 2 ฝั่ง — ดู hookCfgOf */
-  hooks?: number[]; step?: number; hook?: number; two?: boolean };
+  hooks?: number[]; step?: number; hook?: number; two?: boolean;
+  /** ชั้น/ตู้จากคลัง (obj*) ที่เปิด "เก็บสินค้าได้" — ดู itemStorage */
+  store?: boolean };
 export const BIN_SHAPES: BinShape[] = ["hopper", "crate", "basket"];
 export const BIN_LABELS: BinLabel[] = ["code", "product", "none"];
 /** ล้างค่าตั้งกล่อง (API) — ค่าเริ่ม (หน้าเปิด · รหัสช่อง) ไม่เก็บ · ชนิดอื่น = null */
-export function cleanBinCfg(kind: WhItemKind, v: unknown): BinCfg | null {
+export function cleanBinCfg(kind: WhItemKind, v: unknown, ref?: unknown): BinCfg | null {
   if (kind === "hook_rack") return cleanHookCfg(v);
+  if (isObjKind(kind)) return v && typeof v === "object" && (v as BinCfg).store === true && catStorable(ref) ? { store: true } : null;
   if (!isBinKind(kind) || !v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>, out: BinCfg = {};
   if (BIN_SHAPES.includes(o.shape as BinShape) && o.shape !== "hopper") out.shape = o.shape as BinShape;

@@ -176,3 +176,8 @@ export const WH_CATALOG: WhCatItem[] = [
   I("dc-logo", "decor", "ป้ายโลโก้", "Logo sign", 1.2, 0.05, 0.5, "#111827", "sign", "wall", { elev: 2, kw: "logo" }),
 ];
 export const WH_CAT_BY_KEY: Record<string, WhCatItem> = Object.fromEntries(WH_CATALOG.map((c) => [c.key, c]));
+
+/** ชั้น/ตู้ในคลังที่ "เปิดเก็บสินค้าได้" (2026-12-18 · เจ้าของเลือก "ชั้นเหล็กนับสต๊อก แบบ A · ข้อเสนอ 1"):
+ *  ติ๊กในแผงแก้ → กลายเป็นที่เก็บ (รหัส · ช่อง · นับสต๊อก · ตัวเลือกช่องเก็บ) โดยหน้าตาเดิม · ชั้นของชิ้น (lv) = ระดับ */
+export const STORE_SHAPES: readonly WhShape[] = ["openshelf", "palletrack", "rollrack", "cornershelf", "drawerbox", "cabinet", "drawers", "slidecab"];
+export const catStorable = (ref: unknown): boolean => typeof ref === "string" && !!WH_CAT_BY_KEY[ref] && STORE_SHAPES.includes(WH_CAT_BY_KEY[ref].shape);
