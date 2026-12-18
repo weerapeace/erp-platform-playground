@@ -24,11 +24,11 @@ describe("คำสั่งพิเศษ: ช่วงวันที่ + �
     expect(noteDaysForRange({ from: "2026-12-10" }, "ship", now)).toBe(53);
     expect(noteDaysForRange({ from: "2024-01-01" }, "ordered", now)).toBe(365);
   });
-  it("การ์ดชนิดงานนับเฉพาะขั้นที่เลือก", () => {
+  it("การ์ดชนิดงานนับงานค้างทั้งหมด ไม่ขึ้นกับขั้นที่เลือก", () => {
     const rows = [row({ kind: { card: true, engrave: false }, stage: "waiting" }), row({ kind: { card: false, engrave: true }, stage: "done", work: "done" }), row({ kind: { card: false, engrave: true }, stage: "waiting" })];
     const open = countNoteRowsLocal(rows, "open");
     expect([open.kind_all, open.kind_card, open.kind_engrave]).toEqual([2, 1, 1]);
     const done = countNoteRowsLocal(rows, "done");
-    expect([done.kind_all, done.kind_engrave, done.open, done.stage_done]).toEqual([1, 1, 2, 1]);
+    expect([done.kind_all, done.kind_engrave, done.open, done.stage_done]).toEqual([2, 1, 2, 1]);
   });
 });

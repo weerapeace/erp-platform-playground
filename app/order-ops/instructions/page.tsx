@@ -172,7 +172,7 @@ function Body() {
       {section === "inbox" ? (
         <GiftInbox key={bump} commandOptions={hubOptions} pullSignal={pullSignal} tab={inboxTab} kind={inboxKind} openIns={legacyOrders ? sp.get("open") : null}
           onTab={(t) => go("inbox", { tab: t === "open" ? "" : t, kind: inboxKind })}
-          onKind={(k) => go("inbox", { tab: inboxTab === "open" ? "" : inboxTab, kind: k })}
+          onKind={(k) => go("inbox", { tab: k || inboxTab === "open" ? "" : inboxTab, kind: k })}   // กดชนิดงาน → ค้างทั้งหมด (ตัวเลขการ์ดนับงานค้างทั้งหมด · 2026-12-18)
           onCounts={(c) => setGift((x) => ({ ...x, ...c }))} />
       ) : canManage ? (
           <InstructionSettings options={hubOptions} onOptionsChanged={reloadOptions} onChanged={refresh}

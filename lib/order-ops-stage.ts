@@ -245,11 +245,14 @@ export function noteDaysForRange(range: { from?: string | null } | null, field: 
   const back = Math.ceil((startOfTodayTH(now) - from) / 86_400_000) + 1 + (field === "ship" ? 45 : 0);
   return Math.min(365, Math.max(7, back));
 }
-/** ตัวเลขบนการ์ดทั้งหมด คิดจากแถวที่เห็นอยู่ (หลังกรองวันที่) — การ์ดชนิดงานนับเฉพาะขั้นที่เลือกอยู่ (state) */
+/** ตัวเลขบนการ์ดทั้งหมด คิดจากแถวที่เห็นอยู่ (หลังกรองวันที่)
+ *  การ์ดชนิดงาน (สลักชื่อ · การ์ด · คำสั่งอื่น …) นับ "งานที่ยังค้างทั้งหมด" (ขั้น 1-4) ไม่ขึ้นกับขั้นที่เลือก (เจ้าของเลือก 2026-12-18 — เดิมนับเฉพาะขั้นที่เลือก ทำให้ดูเหมือนออเดอร์สลักไม่ถูกนับ)
+ *  state ยังรับไว้เพื่อไม่ให้ที่เรียกเดิมพัง */
 export function countNoteRowsLocal<T extends NoteFilterRow>(rows: T[], state: string, now = Date.now(), spec: KindSpec = EMPTY_SPEC) {
   const c = noteRowChecks(now);
   const live = rows.filter((r) => !r.not_special);
-  const inState = filterNoteRows(rows, state, "", now);
+  void state;
+  const inState = filterNoteRows(rows, "open", "", now);
   // ชนิดงานตามคำสั่ง (kind_c:<คำสั่ง> · kind_c:* · kind_cmd · kind_cmd:<คำสั่ง>)
   const cmdCounts: Record<string, number> = { "kind_c:*": 0, kind_cmd: 0 };
   for (const o of spec.card) cmdCounts[`kind_c:${o.label}`] = 0;
