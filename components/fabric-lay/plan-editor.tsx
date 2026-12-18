@@ -39,10 +39,10 @@ import { AiCopyModal } from "./ai-copy-modal";
 import { MockupModal, type MockPage } from "./mockup-modal";
 import { Bag3dModal, type Bag3dBuild } from "./bag3d-modal";
 import { ModelPanel, ModelPickPanel, PlainPanel, type ModelPick } from "./customer-panels";
-import { look3dMat } from "@/lib/fabric-lay-3d";
+import { buildRealBag3d, loadFabric3d, placedTexture } from "./bag3d-real";
 import { FillCapsules } from "./fill-editor";
-import { bagParts, type PieceLook } from "./bag3d-build";
-import { fabricSwatch, joinedTexture, pieceTexture, renderMockup, type MockFill } from "./mockup";
+
+import { renderMockup, type MockFill } from "./mockup";
 import { loadMockExtra } from "./mockup-layers";
 import { avgImageColor, useColorNames } from "./fill-editor";
 import { loadImageEl } from "@/components/image-crop-picker";
@@ -344,21 +344,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     toast.success(t("ได้รูปแล้ว — อยู่ในช่อง “รูปที่ GPT สร้าง” ของใบนี้", "Done — the image is in this bag's “GPT images”"));
     return res.image;
   };
-  /** ผ้าของชิ้น (ตัวที่ copy) จากที่วางจริง · ชิ้นที่ตัดต่อ = ประกอบจากทุกส่วน + ขีดรอยต่อ · ไม่มี = null */
-  const texOf = (b: LayBag, p: LayPiece, copy: number, mine: Placed[], fab: HTMLImageElement, tex: Map<string, HTMLCanvasElement>, maxPx: number): HTMLCanvasElement | null => {
-    const sp = b.splits?.[p.id];
-    if (sp) {
-      const all = mine.filter((x) => x.piece.joinOf === p.id), own = all.filter((x) => x.item.copy === copy);
-      const parts = own.length ? own : all.filter((x) => x.item.copy === (all[0]?.item.copy ?? 0));
-      const key = `j:${p.id}:${parts[0]?.item.copy ?? 0}`;
-      let tx = tex.get(key) ?? null; if (!tx) { tx = joinedTexture(fab, W, H, p, sp, parts, maxPx); if (tx) tex.set(key, tx); }
-      return tx;
-    }
-    const pl = mine.find((x) => x.piece.id === p.id && x.item.copy === copy) ?? mine.find((x) => x.piece.id === p.id);
-    if (!pl) return null;
-    let tx = tex.get(pl.item.id); if (!tx) { tx = pieceTexture(fab, W, H, pl, maxPx); tex.set(pl.item.id, tx); }
-    return tx;
-  };
+  /** ผ้าของชิ้นจากที่วางจริง (ของกลาง bag3d-real) */
+  const texOf = (b: LayBag, p: LayPiece, copy: number, mine: Placed[], fab: HTMLImageElement, tex: Map<string, HTMLCanvasElement>, maxPx: number) => placedTexture(b, p, copy, mine, fab, W, H, tex, maxPx);
   /** ภาพจำลองของใบนี้: ทุกด้านที่ตั้งพื้นที่ผ้าไว้ · ผ้าของชิ้นที่วางจริง / สีพื้น · ชิ้นที่ยังไม่วาง = ข้าม (บอกในภาพ) */
   const mockupsOf = async (b: LayBag): Promise<MockPage[]> => {
     if (!fabric || !fabricFull) return [];
@@ -387,33 +374,9 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   };
   /** กระเป๋า 3D ของใบนี้: โมเดล CLO ของแบบตัด หรือทรงกล่องอัตโนมัติ · ผ้าของชิ้นที่วางจริง (ชิ้นที่ 2 = copy 1) · สีพื้น = สี */
   const build3d = async (b: LayBag, hot: string | null = null): Promise<Bag3dBuild> => {
-    const pieces = bagPieces(b, patterns);
-    const pat = patterns[b.pattern_id];
     // 3D ใช้รูปผ้าที่ย่อแล้ว (เท่ากระดาน) — รูปต้นฉบับใหญ่มาก ย่อทีเดียวเป็น 1024 = ลายเพี้ยน
-    const fab3 = imgUrl(fabric?.image_key, 2400) ?? fabricFull;
-    const fab = fab3 ? await loadImageEl(fab3).catch(() => (fabricFull ? loadImageEl(fabricFull).catch(() => null) : null)) : null;
-    const mine = placed.filter((x) => x.bag.key === b.key);
-    const tex = new Map<string, HTMLCanvasElement>(), missing = new Set<string>();
-    const look = (p: LayPiece, copy: number): PieceLook => {
-      const f = fillOf(b, p, gOf(b));
-      if (f.kind === "plain") return { color: f.color, ...(f.look ? { mat: look3dMat(f.look) } : {}) };
-      const tx = fab ? texOf(b, p, copy, mine, fab, tex, 1024) : null;
-      if (!tx) { missing.add(p.name); return {}; }
-      return { tex: tx };
-    };
-    // ชิ้นในโมเดลที่เป็นผ้าแต่ไม่มีชิ้นแบบตัด: สีพื้น/กลุ่ม (ตามสีกลุ่มของใบนี้) · ผ้าลาย = ปูลายต่อเนื่องตามขนาดชิ้น (ไม่ได้มาจากชิ้นที่วาง)
-    const meshLook = (f: LayFill, info: { key: string; area: number; aspect: number }): PieceLook => {
-      const r = fillOf(b, { id: `mesh:${info.key}`, fill: f }, gOf(b));
-      if (r.kind === "plain") return { color: r.color, ...(r.look ? { mat: look3dMat(r.look) } : {}) };
-      if (!fab || !(info.area > 0)) return {};
-      const a = Math.max(info.aspect, 1e-3), wCm = Math.sqrt(info.area * a), hCm = Math.sqrt(info.area / a);
-      const k = `s:${info.key}`;
-      let tx = tex.get(k); if (!tx) { tx = fabricSwatch(fab, W, H, wCm, hCm, 1024); tex.set(k, tx); }
-      return { tex: tx };
-    };
-    const hw = hardwareOf(b, pat?.defaults);
-    const r = await bagParts(pat?.defaults?.model3d ?? null, pieces, look, hw?.color ?? null, hot, { lining: showLining, meshLook, hwFinish: hw?.finish ?? null, th: t });
-    return { ...r, missing: [...missing] };
+    const fab = await loadFabric3d(imgUrl(fabric?.image_key, 2400) ?? null, fabricFull || null);
+    return buildRealBag3d({ bag: b, patterns, placed, fab, W, H, hot, lining: showLining, th: t });
   };
   const save3d = async (b: LayBag, blob: Blob, auto: boolean) => {
     try {

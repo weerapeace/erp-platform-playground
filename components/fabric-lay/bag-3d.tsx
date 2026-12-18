@@ -57,7 +57,8 @@ export type Bag3dPart = {
   /** ชิ้นอะไหล่ ("ไม่ใช่ผ้า") — กดได้ */ hw?: boolean;
   /** ชื่อที่โชว์ตอนชี้เมาส์ */ label?: string;
 };
-export type Bag3dApi = { snapshot: (w?: number) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
+/** snapshot(กว้าง, { bg: สีพื้นหลังรูป เช่น "#ffffff" ตอนพิมพ์ }) · view = หมุนไปมุมลัด (ถ่ายต่อได้ทันที) */
+export type Bag3dApi = { snapshot: (w?: number, opt?: { bg?: string }) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
 const VIEWS = { front: [0, 0.08], side: [Math.PI / 2, 0.08], back: [Math.PI, 0.08], iso: [-0.6, 0.3] } as const;
 
 export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }: {
@@ -161,6 +162,11 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         }
         if (!s.dirty) return;
         s.dirty = false;
+        aim();
+        renderer.render(scene, camera);
+      };
+      /** วางกล้อง + ไฟตามมุมปัจจุบัน */
+      function aim() {
         const cp = Math.cos(s.pitch);
         camera.position.set(s.target.x + Math.sin(s.yaw) * cp * s.dist, s.target.y + Math.sin(s.pitch) * s.dist, s.target.z + Math.cos(s.yaw) * cp * s.dist);
         camera.lookAt(s.target);
@@ -169,24 +175,24 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         vTmp.set(l.dx, -l.dy, Math.max(0.3, 1 - Math.hypot(l.dx, l.dy) * 0.7)).normalize().multiplyScalar(far).applyQuaternion(camera.quaternion);
         sun.position.copy(s.target).add(vTmp); sun.target.position.copy(s.target); sun.target.updateMatrixWorld();
         fill.position.copy(s.target).sub(vTmp).setY(s.target.y + far * 0.3); fill.target.position.copy(s.target); fill.target.updateMatrixWorld();
-        renderer.render(scene, camera);
-      };
+      }
       loop();
       s.build?.();
       const nav = navigator as any;
       void nav.xr?.isSessionSupported?.("immersive-ar").then((ok: boolean) => !dead && setAr(!!ok)).catch(() => {});
       onApi?.({
-        snapshot: async (w = 1400) => {
+        snapshot: async (w = 1400, opt?: { bg?: string }) => {
+          aim();
           const old = renderer.getSize(new T.Vector2()), k = w / Math.max(1, old.x);
           renderer.setPixelRatio(1); renderer.setSize(w, Math.round(old.y * k), false);
           camera.aspect = w / Math.round(old.y * k); camera.updateProjectionMatrix();
-          const bg = scene.background; scene.background = new T.Color(BG3D[(s.light ?? DEFAULT_LIGHT).bg as Bg3d].color);
+          const bg = scene.background; scene.background = new T.Color(opt?.bg ?? BG3D[(s.light ?? DEFAULT_LIGHT).bg as Bg3d].color);
           renderer.render(scene, camera);
           const blob = await new Promise<Blob | null>((res) => cv.toBlob(res, "image/jpeg", 0.9));
           scene.background = bg; renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); size();
           return blob;
         },
-        view: (k) => { s.yaw = VIEWS[k][0]; s.pitch = VIEWS[k][1]; s.dirty = true; },
+        view: (k) => { s.yawTo = null; s.yaw = VIEWS[k][0]; s.pitch = VIEWS[k][1]; s.dirty = true; },
       });
     }).catch(() => !dead && setErr(true));
     return () => {

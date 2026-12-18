@@ -13,7 +13,11 @@ import { Icon } from "@/components/icon";
 import { docFileName } from "@/lib/print-filename";
 import { bagPieces, joinNotes, layPieces, layerNotes, withAutoNames, materialSummary, placeAll, printAiResult, resolvePins, viewsOf, type LayBag } from "@/lib/fabric-lay";
 import { renderBagSummary } from "./summary-image";
-import { API, api, bagImgUrl, imgUrl, type PlanFull } from "./shared";
+import { API, api, bagImgUrl, imgUrl, uploadImage, type PlanFull } from "./shared";
+import { useT } from "@/components/i18n";
+import { buildRealBag3d, loadFabric3d } from "./bag3d-real";
+import { Print3dModal } from "./print-3d-modal";
+import type { Print3d } from "@/lib/fabric-lay";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 
@@ -22,6 +26,10 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
   const [pages, setPages] = useState<{ label: string; url: string }[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const toast = useToast();
+  const t = useT();
+  /** ใบที่กำลังเลือกมุม 3D (ป๊อป) */
+  const [pick3d, setPick3d] = useState<string | null>(null);
+  const fabRef = useRef<Promise<HTMLImageElement | null> | null>(null);
   const ctxRef = useRef<{ p: PlanFull; pats: Record<string, PlanFull["patterns"][number]>; placed: ReturnType<typeof placeAll> } | null>(null);
 
   /** วาดใบตัดของกระเป๋า 1 ใบ (รูป AI = ตามที่เลือกไว้ / รูปดาว) */
@@ -33,6 +41,7 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
       fabricUrl: imgUrl(f.image_key) ?? "", W: Number(f.width_cm), H: Number(f.height_cm), fabricName: f.name, planName: p.name, placed,
       bag: { key: b.key, label: b.label, color: b.color, name: pt?.name ?? "", image: bagImgUrl(pt?.bag_image, 900), note: pt?.note ?? null, pieces: layPieces(b, pats), materials: [...materialSummary(b, bagPieces(b, pats), pt?.defaults?.groups), ...layerNotes(b, bagPieces(b, pats), pt?.defaults?.groups), ...joinNotes(b, bagPieces(b, pats)), ...(b.edge ? [`สีเพ้นท์ขอบ: ${b.edge.th} (${b.edge.color})`] : [])],
         aiImage: ai ? imgUrl(ai.image, 1200) : null,
+        shots3d: (b.print3d?.shots ?? []).map((k) => bagImgUrl(k, 1000) ?? "").filter(Boolean), shotSize: b.print3d?.size ?? "s", noShape: !!b.print3d?.noShape,
         views: viewsOf(pt).slice(0, 1).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 900), pins: resolvePins(v.pins, bagPieces(b, pats)) })) },
       mode: "full",
     });
@@ -72,6 +81,28 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
     catch (e) { toast.warning(`ใช้รูปนี้เฉพาะพิมพ์ครั้งนี้ — จำไว้ในแผนไม่ได้: ${e instanceof Error ? e.message : ""}`); }
   };
   const aiBags = (plan?.bags ?? []).filter((b) => b.results?.length);
+  /** กระเป๋า 3D ผ้าจริงของใบนี้ (ของกลาง bag3d-real ตัวเดียวกับกระดานวางผ้า) */
+  const build3d = useCallback(async (b: LayBag) => {
+    const c = ctxRef.current; if (!c) throw new Error("no plan");
+    const f = c.p.fabric!;
+    fabRef.current ??= loadFabric3d(imgUrl(f.image_key, 2400) ?? null, imgUrl(f.image_key) ?? null);
+    return buildRealBag3d({ bag: b, patterns: c.pats, placed: c.placed, fab: await fabRef.current, W: Number(f.width_cm), H: Number(f.height_cm), th: t });
+  }, [t]);
+  /** มุม 3D ของใบนี้ → วาดหน้าใหม่ + จำไว้ในแผน (บันทึกไม่ได้ = ใช้เฉพาะพิมพ์ครั้งนี้) */
+  const save3d = async (b: LayBag, v: Print3d | null) => {
+    const c = ctxRef.current; if (!c || !plan) return;
+    const bags = (plan.bags ?? []).map((x) => { if (x.key !== b.key) return x; const n: LayBag = { ...x }; if (v) n.print3d = v; else delete n.print3d; return n; });
+    const nb = bags.find((x) => x.key === b.key)!;
+    const np = { ...plan, bags }; c.p = np; setPlan(np);
+    setPick3d(null);
+    try {
+      const pg = await renderPage(nb);
+      setPages((cur) => (cur ?? []).map((x, i) => (bags[i]?.key === b.key ? pg : x)));
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("วาดใบตัดใหม่ไม่สำเร็จ", "Couldn't redraw the sheet")); }
+    try { await api(`${API}/plans/${plan.id}`, { method: "PATCH", json: { bags } }); toast.success(v ? t(`ใส่มุม 3D ${v.shots.length} มุมแล้ว`, `Added ${v.shots.length} 3D angles`) : t("เอามุม 3D ออกแล้ว", "Removed the 3D angles")); }
+    catch (e) { toast.warning(t(`ใช้มุมนี้เฉพาะพิมพ์ครั้งนี้ — จำไว้ในแผนไม่ได้: ${e instanceof Error ? e.message : ""}`, `Used for this print only — couldn't save to the plan: ${e instanceof Error ? e.message : ""}`)); }
+  };
+  const pickBag3d = (plan?.bags ?? []).find((b) => b.key === pick3d) ?? null;
 
   const fileName = docFileName("ใบตัดผ้าลาย", plan ? `${plan.code} ${plan.name}` : id);
   const html = useMemo(() => {
@@ -119,8 +150,20 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
             })}
           </div>
         ) : null}
+        {!!plan?.bags?.length && pages?.length ? (
+          <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-600 sm:order-last">
+            <span className="font-medium">{t("มุม 3D ในใบตัด:", "3D angles on the sheet:")}</span>
+            {plan.bags.map((b) => (
+              <button key={b.key} type="button" onClick={() => setPick3d(b.key)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 hover:bg-slate-50">
+                <Icon value="i:cube" size={14} /> {b.label}{b.print3d?.shots.length ? <span className="rounded-full bg-indigo-50 px-1.5 text-indigo-700">{b.print3d.shots.length}</span> : <span className="text-slate-400">{t("เลือกมุม", "pick")}</span>}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {html && <PrintDocLinkButton html={html} fileName={fileName} className="inline-flex h-9 items-center rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700">พิมพ์ / บันทึก PDF</PrintDocLinkButton>}
       </div>
+      <Print3dModal open={!!pickBag3d} bag={pickBag3d} build={build3d} onClose={() => setPick3d(null)}
+        upload={(blob) => uploadImage(blob, "fabric-lay-print3d.jpg")} onSave={(v) => (pickBag3d ? save3d(pickBag3d, v) : Promise.resolve())} />
       <div className="px-4 py-6">
         {err ? <div className="py-20 text-center text-red-500">{err}</div>
           : pages === null ? <div className="py-20 text-center text-slate-400">กำลังสร้างใบตัดผ้า…</div>

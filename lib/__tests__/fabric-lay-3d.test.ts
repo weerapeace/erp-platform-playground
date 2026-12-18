@@ -271,3 +271,13 @@ describe("วัสดุ 3D ของกลุ่มวัสดุ / อะไ
     expect(cleanGroupOverrides({ g1: { color: "#111111", look: { finish: "velvet" } } })?.g1.look).toEqual({ finish: "velvet" });
   });
 });
+
+describe("มุม 3D ในใบตัด (bag.print3d · 2026-12-18)", () => {
+  it("เก็บรูปได้ไม่เกิน 6 · กรองค่าแปลก · ไม่มีรูป = ไม่เก็บ", async () => {
+    const { cleanPrint3d } = await import("@/lib/fabric-lay");
+    expect(cleanPrint3d({ shots: ["a.jpg", "", "b c", "c.jpg"], size: "l", noShape: true })).toEqual({ shots: ["a.jpg", "c.jpg"], size: "l", noShape: true });
+    expect(cleanPrint3d({ shots: Array.from({ length: 9 }, (_, i) => `k${i}.jpg`) })?.shots).toHaveLength(6);
+    expect(cleanPrint3d({ shots: [], size: "l" })).toBeUndefined();
+    expect(cleanPrint3d({ shots: ["a.jpg"], size: "x", noShape: "yes" })).toEqual({ shots: ["a.jpg"] });
+  });
+});

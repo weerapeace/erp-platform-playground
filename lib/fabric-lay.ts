@@ -345,6 +345,8 @@ export type LayBag = {
   results?: LayResult[];
   /** รูป AI ที่โชว์ในใบตัดผ้า: key ของ results · "none" = ไม่ใส่ · ไม่มี = รูปดาว (เจ้าของขอ 2026-12-10) */
   print_ai?: string;
+  /** มุม 3D ในใบตัด (เจ้าของเลือก 2026-12-18): รูปที่ถ่ายจากโมเดลผ้าจริง · size s = 2 รูปต่อแถว / l = แถวละรูป · noShape = ไม่โชว์รูปทรงจากแบบตัด */
+  print3d?: Print3d;
   /** เปลี่ยนสี/วัตถุดิบทั้งกลุ่มเฉพาะใบนี้ (รหัสกลุ่ม → ค่าใหม่) */
   groups?: Record<string, Omit<LayGroup, "key" | "name">>;
   /** รูปกระเป๋า 3D ที่เก็บไว้ (R2 key) — ภาพย่อในรายการแผน + รูปตั้งต้นให้ AI (รอบ 3D 2026-12-12) */
@@ -451,6 +453,15 @@ export function cleanFill(raw: unknown): LayFill | null {
   }
   return f;
 }
+export type Print3d = { shots: string[]; size?: "s" | "l"; noShape?: boolean };
+export const MAX_PRINT3D = 6;
+export function cleanPrint3d(raw: unknown): Print3d | undefined {
+  const o = (raw ?? null) as Record<string, unknown> | null;
+  if (!o || typeof o !== "object" || !Array.isArray(o.shots)) return undefined;
+  const shots = o.shots.map((x) => String(x ?? "")).filter((x) => x && /^[A-Za-z0-9._/:%?=&-]{1,600}$/.test(x)).slice(0, MAX_PRINT3D);
+  if (!shots.length) return undefined;
+  return { shots, ...(o.size === "l" ? { size: "l" as const } : {}), ...(o.noShape === true ? { noShape: true } : {}) };
+}
 export function cleanHardware(raw: unknown): LayHardware | null {
   const o = (raw ?? null) as Record<string, unknown> | null;
   if (!o || !HEX.test(String(o.color))) return null;
@@ -534,6 +545,7 @@ export function cleanBags(raw: unknown): Clean<LayBag[]> {
     const pa = String(o.print_ai ?? "");
     if (pa === "none" || (ID.test(pa) && bag.results?.some((r) => r.key === pa))) bag.print_ai = pa;
     const s3 = String(o.snap3d ?? ""); if (s3 && IMG_KEY.test(s3)) bag.snap3d = s3;
+    const p3 = cleanPrint3d(o.print3d); if (p3) bag.print3d = p3;
     const sp = cleanSplits(o.splits); if (sp) bag.splits = sp;
     out.push(bag);
   }
