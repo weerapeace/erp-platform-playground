@@ -5,7 +5,9 @@
  *   พับ/กางได้ · ช่องต้องมี = กรอบแดง · ควรมี = กรอบเหลือง (ตั้งค่ากลาง lib/stock-count-fill-rules) · กรอกแล้วกรอบหาย
  *   กรอกตอนนับได้เลย — ค่าที่กรอกบันทึกพร้อมผลนับ เป็น "ร่างในรอบ" (erp_stock_count_item_drafts · แบบ A ของ session 3)
  *   ไม่ทับ SKU หลักทันที → ส่งขึ้น SKU หลักผ่านปุ่ม "อัปเดต SKU หลักที่ค้าง" (หน้ายืนยัน เก่า → ใหม่) เหมือนป๊อปแก้รายการ
- *   ช่อง: รูป · ชื่อ · ตัวเลือก/สี · หน่วย · ราคาขาย · ร้านค้า + ราคาซื้อ · ขนาด (ใช้ร่วมทุกสีของรุ่น) · Parent (ดูอย่างเดียว ตั้งในตารางต้องเติม)
+ *   ช่อง (ครบเหมือนฟอร์มเพิ่มสินค้าใหม่ · เจ้าของเลือกแบบ A 2026-12-18): รูป + AI อ่านขนาดจากรูป + Copy จากสินค้าอื่น · ประเภท · สถานะ · ชื่อ
+ *         · ตัวเลือก/สี · หน่วย · ราคาขาย · ร้านค้า + ราคาซื้อ · กว้าง/ยาว/สูง (ใช้ร่วมทุกสีของรุ่น) · วงใน · น้ำหนัก · แท็ก · หมายเหตุ · Parent (ดูอย่างเดียว)
+ *   ประเภท/แท็ก ไม่อยู่ในร่าง → ติดที่ SKU ตอนกดบันทึกผลนับ (bulkTag ของกลาง · ย้อนได้) เหมือนป๊อปแก้รายการ
  *   เอาออกตามสเปก C: สีอะไหล่ · รายละเอียด (ค่าเดิมในร่าง/SKU ไม่ถูกลบ)
  */
 import { useEffect, useState } from "react";
@@ -36,7 +38,17 @@ export const TONE_CLS = { red: "border-red-400 ring-1 ring-red-100", amber: "bor
 export const toneCls = (t: "red" | "amber" | null) => (t ? TONE_CLS[t] : "border-slate-200");
 
 /* ── ค่าในแถบ (SKU เดิม) ── */
-export type StripValue = { form: Record<EditFieldKey, string>; added: { key: string }[]; primary: string | null; uploading: number };
+/** ประเภท/แท็ก (product_families) — base = ค่าตอนเปิด · null = ยังไม่ได้โหลด/ไม่แตะ */
+export type StripFams = { type: string; tags: string[]; base: { type: string; tags: string[] } };
+export type StripValue = { form: Record<EditFieldKey, string>; added: { key: string }[]; primary: string | null; uploading: number; fams?: StripFams | null };
+/** ประเภท/แท็กที่ต้องเพิ่ม/เอาออกจาก SKU (null = ไม่เปลี่ยน) */
+export function stripFamChange(v: StripValue): { add: string[]; remove: string[] } | null {
+  if (!v.fams) return null;
+  const before = new Set([v.fams.base.type, ...v.fams.base.tags].filter(Boolean));
+  const after = new Set([v.fams.type, ...v.fams.tags].filter(Boolean));
+  const add = [...after].filter((x) => !before.has(x)), remove = [...before].filter((x) => !after.has(x));
+  return add.length || remove.length ? { add, remove } : null;
+}
 
 const str = (v: unknown) => (v == null ? "" : String(v));
 export function stripFrom(master: SkuMaster, draft?: CountDraft | null): StripValue {
@@ -58,7 +70,7 @@ export function stripDirty(master: SkuMaster, draft: CountDraft | null | undefin
 export function skuPresence(master: SkuMaster, v: StripValue): FillPresence {
   return {
     photo: master.image_count > 0 || !!master.cover_image_r2_key || v.added.length > 0,
-    supplier: !!v.form.buy_partner_id, buy_price: v.form.buy_price.trim() !== "", uom: !!v.form.uom_id, parent: !!master.parent_sku_id,
+    supplier: !!v.form.buy_partner_id, buy_price: v.form.buy_price.trim() !== "", uom: !!v.form.uom_id, parent: !!master.parent_sku_id, note: v.form.note.trim() !== "",
   };
 }
 

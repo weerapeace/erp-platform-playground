@@ -698,7 +698,8 @@ type PhotoMatchRow = { id: string; code: string; name_th: string | null; color: 
 type CopyData = { draft: Partial<NpDraft>; familyIds: string[]; name: string; parent: ParentSkuPickerValue | null; label: string };
 type CmpRow = { key: string; label: string; cur: string; next: string; apply: (x: FormValues) => FormValues };
 
-function CopyFromModal({ onClose, shelf, selfSkuId, parentId, current, types, tags, uoms, suppliers, canCost, lockCode, lockParent, onApply }: {
+/** ป๊อป Copy จากสินค้าอื่น — export ให้แถบข้อมูลสินค้าในหน้านับใช้ตัวเดียวกัน (count-info-fields) */
+export function CopyFromModal({ onClose, shelf, selfSkuId, parentId, current, types, tags, uoms, suppliers, canCost, lockCode, lockParent, onApply }: {
   onClose: () => void; shelf: CopySource[]; selfSkuId: string | null; parentId: string | null; current: FormValues;
   types: OptionItem[]; tags: OptionItem[]; uoms: OptionItem[]; suppliers: { id: string; name: string }[]; canCost: boolean; lockCode: boolean; lockParent: boolean;
   onApply: (next: FormValues, label: string, n: number) => void;

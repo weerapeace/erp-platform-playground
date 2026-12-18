@@ -40,7 +40,7 @@ import { CountBinCard } from "./count-bin-card";
 import { trialLog } from "./trial-log";
 import { findBinByCode, holderBinCode, holderOf, parseBinScan, type WhHolder } from "@/lib/warehouse-layout";
 import { findNextUncountedBin, layoutTreeOf, loadWarehouseLayout } from "@/components/warehouse-bin-picker/shared";
-import { StripHeader, skuPresence, stripDirty, stripDraft, stripFrom, uploadCountPhotos, useFillRules, type StripValue } from "./count-info-strip";
+import { StripHeader, skuPresence, stripDirty, stripDraft, stripFamChange, stripFrom, uploadCountPhotos, useFillRules, type StripValue } from "./count-info-strip";
 
 // ป๊อปอัปข้อมูลสินค้า (session 2 · ฟอร์มเดียวทั้งเพิ่มใหม่/แก้ไข) — โหลดตอนกดเปิดเท่านั้น
 // ช่องกรอกแถบข้อมูลสินค้า (ตัวเลือกร้าน/หน่วย/รูป) — โหลดตอนกางแถบ
@@ -78,6 +78,14 @@ type Pending = {
 const keyOf = (p: Pending) => (p.kind === "sku" ? { product_id: p.skuId } : p.item ? { new_item_id: p.item.id } : null);
 const num = (s: string) => numOrNull(s);
 const validQty = (s: string, allowEmpty = false) => { if (s.trim() === "") return allowEmpty; const n = num(s); return n != null && isFinite(n) && n >= 0; };
+/** ช่อง "นับ" = นับได้ทั้งหมด (เจ้าของเลือก 2026-12-18) · ของดี = นับ − เสีย − ตัวอย่าง (ของดีคือค่าที่เก็บเป็น counted_qty) */
+const extrasOf = (p: Pick<Pending, "damaged" | "sample">) => (num(p.damaged) ?? 0) + (num(p.sample) ?? 0);
+const goodOf = (p: Pick<Pending, "qty" | "damaged" | "sample">) => Math.round(((num(p.qty) ?? 0) - extrasOf(p)) * 1000) / 1000;
+type LineQty = { counted_qty: number | null; damaged_qty?: number | null; sample_qty?: number | null };
+const exStr = (v: number | null | undefined) => (Number(v ?? 0) > 0 ? String(Number(v)) : "");
+/** ยอดนับทั้งหมดของบรรทัดที่บันทึกแล้ว (ของดี + เสีย + ตัวอย่าง) */
+const lineTotal = (l: LineQty) => (l.counted_qty == null ? null : Number(l.counted_qty) + Number(l.damaged_qty ?? 0) + Number(l.sample_qty ?? 0));
+const lineExtra = (l: LineQty) => ({ damaged: exStr(l.damaged_qty), sample: exStr(l.sample_qty) });
 let pSeq = 0;
 
 export function CountStation({ session, lines, newItems, skus, reload, initialLoc, myHolders, backHref }: {
@@ -160,7 +168,10 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       if (opts.plusOne) upd(hit.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined }));
       focusQty(hit.key); remember(s.code, s.name); return;
     }
-    const base = opts.qtyFrom !== undefined ? opts.qtyFrom : baseQty({ product_id: s.id });
+    // ช่องนี้เคยบันทึกไว้ → ตั้งต้นจากยอดนับทั้งหมด + เสีย/ตัวอย่างเดิม (ช่อง "นับ" = นับได้ทั้งหมด)
+    const prev = opts.qtyFrom !== undefined ? undefined : lineAt(lines, { product_id: s.id }, loc);
+    const base = opts.qtyFrom !== undefined ? opts.qtyFrom : prev ? lineTotal(prev) : null;
+    if (!opts.extra && prev) opts = { ...opts, extra: lineExtra(prev) };
     const qty = opts.blankQty ? "" : opts.plusOne ? String(Number(base ?? 0) + 1) : base == null ? "" : String(base);
     const key = `p${++pSeq}-${Date.now()}`;
     const m = masters.get(s.id);
@@ -174,7 +185,9 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     }
     const d = (item?.data ?? {}) as Record<string, unknown>;
     const np: NpDraft = item ? dataToDraft(d) : opts.draft ?? { ...EMPTY_DRAFT, ...loadSticky() };
-    const base = item ? (opts.qtyFrom !== undefined ? opts.qtyFrom : baseQty({ new_item_id: item.id })) : null;
+    const prev = item && opts.qtyFrom === undefined ? lineAt(lines, { new_item_id: item.id }, loc) : undefined;
+    const base = item ? (opts.qtyFrom !== undefined ? opts.qtyFrom : prev ? lineTotal(prev) : null) : null;
+    if (!opts.extra && prev) opts = { ...opts, extra: lineExtra(prev) };
     const qty = opts.blankQty ? "" : opts.plusOne ? String(Number(base ?? 0) + 1) : base == null ? "" : String(base);
     const key = `p${++pSeq}-${Date.now()}`;
     setPending((ps) => [...ps, {
@@ -323,7 +336,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     const list = conflicts;
     if (how === "merge") {
       // รวม = ยอดที่อีกคนบันทึก + ส่วนที่เรานับเพิ่มจากยอดที่เราเห็นตอนเริ่ม
-      setPending((ps) => ps.map((p) => { const c = list.find((x) => x.key === p.key); return c ? { ...p, qty: String(mergeCountQty(c.qty, c.mine, c.seen)), savedSig: undefined } : p; }));
+      setPending((ps) => ps.map((p) => { const c = list.find((x) => x.key === p.key); return c ? { ...p, qty: String(mergeCountQty(c.qty, c.mine, c.seen) + extrasOf(p)), savedSig: undefined } : p; }));
     }
     setConflicts([]);
     // หลังโหลดใหม่ ยอดที่หน้าจอเห็น = ยอดของอีกคนแล้ว → บันทึกรอบนี้ไม่ชนซ้ำ
@@ -336,12 +349,13 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     for (const p of pending) {
       if (!validQty(p.qty)) { toast.warning(`ใส่จำนวนที่นับได้ของ ${p.code} (0 ขึ้นไป)`); focusQty(p.key); return false; }
       if (!validQty(p.damaged, true) || !validQty(p.sample, true)) { toast.warning(`ของเสีย / ตัวอย่าง ของ ${p.code} ต้องเป็นตัวเลข 0 ขึ้นไป`); upd(p.key, (x) => ({ ...x, extraOpen: true })); return false; }
+      if (goodOf(p) < 0) { toast.warning(t(`${p.code}: ของเสีย + ตัวอย่าง มากกว่าที่นับได้ทั้งหมด`, `${p.code}: damaged + samples exceed the total counted`)); upd(p.key, (x) => ({ ...x, extraOpen: true })); focusQty(p.key); return false; }
       if ((p.strip?.uploading ?? 0) > 0 || (p.npUploading ?? 0) > 0) { toast.warning("รอรูปส่งเสร็จก่อน"); return false; }
       if (p.kind === "new" && !(p.npName ?? "").trim()) { toast.warning("สินค้าใหม่ต้องมีชื่อ (เลือกประเภท/สี แล้วชื่อขึ้นเอง หรือพิมพ์เอง)"); upd(p.key, (x) => ({ ...x, open: true })); return false; }
       if (p.kind === "new" && p.np && invalidNumbers(p.np).length) { toast.warning(`ขนาด/น้ำหนัก/ราคา ของ ${p.code} ต้องเป็นตัวเลข 0 ขึ้นไป`); upd(p.key, (x) => ({ ...x, open: true })); return false; }
       if (p.kind === "sku" && p.strip) {
-        for (const k of ["list_price", "buy_price", "size_length_cm", "size_height_cm", "size_thickness_cm"] as const) {
-          if (!validQty(p.strip.form[k], true)) { toast.warning(`${p.code}: ราคา/ขนาด ต้องเป็นตัวเลข 0 ขึ้นไป`); upd(p.key, (x) => ({ ...x, open: true })); return false; }
+        for (const k of ["list_price", "buy_price", "size_length_cm", "size_height_cm", "size_thickness_cm", "inner_w", "inner_h", "weight_g"] as const) {
+          if (!validQty(p.strip.form[k], true)) { toast.warning(t(`${p.code}: ราคา/ขนาด/วงใน/น้ำหนัก ต้องเป็นตัวเลข 0 ขึ้นไป`, `${p.code}: price/size/inner/weight must be numbers 0 or more`)); upd(p.key, (x) => ({ ...x, open: true })); return false; }
         }
       }
     }
@@ -351,6 +365,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     const clash: CountConflict[] = [];
     let lastNewNp: NpDraft | null = null;
     const created: { code: string; name: string; qty: number }[] = [];
+    const famUndo: { code: string; run: () => Promise<unknown> }[] = [];
     try {
       for (const p0 of pending) {
         let p = p0;
@@ -372,14 +387,14 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
         if (p.savedSig !== sig && k) {
           const countKey = p.countKey ?? newClientKey();
           try {
-            const body: Record<string, unknown> = { action: "put_line", count_id: session.id, ...k, location_code: loc, qty: num(p.qty), mode: "set", client_key: countKey, expect_qty: baseQty(k) };
+            const body: Record<string, unknown> = { action: "put_line", count_id: session.id, ...k, location_code: loc, qty: goodOf(p), mode: "set", client_key: countKey, expect_qty: baseQty(k) };
             if (p.damaged.trim() !== "") body.damaged_qty = num(p.damaged);
             if (p.sample.trim() !== "") body.sample_qty = num(p.sample);
             await post(body);
             p = { ...p, savedSig: sig, countKey: undefined };
           } catch (e) {
             const cf = (e as { conflict?: CountConflictInfo }).conflict;
-            if (cf) clash.push({ ...cf, key: p.key, code: p.code, mine: num(p.qty) ?? 0, seen: baseQty(k) });
+            if (cf) clash.push({ ...cf, key: p.key, code: p.code, mine: goodOf(p), seen: baseQty(k) });
             errs.push(e instanceof Error ? e.message : "บันทึกผลนับไม่สำเร็จ"); p = { ...p, countKey };
           }
         }
@@ -393,6 +408,17 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
               const nd = j.draft as CountDraft | null;
               setDrafts((map) => { const n = new Map(map); if (nd) n.set(p.skuId as string, nd); else n.delete(p.skuId as string); return n; });
             } catch (e) { errs.push(`ข้อมูลสินค้า: ${e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"}`); }
+          }
+          // ประเภท/แท็ก → ติดที่ SKU (ของกลาง bulkTag · ลง audit · ย้อนได้จากแจ้งผล) — ทำครั้งเดียว: สำเร็จแล้วตั้ง base ใหม่
+          const fc = stripFamChange(p.strip);
+          if (fc && p.strip.fams) {
+            try {
+              const { bulkTag, undoOption } = await import("@/components/option-manager");
+              const j = await bulkTag({ sku_ids: [p.skuId], ...fc });
+              const fm = p.strip.fams, code = p.code;
+              p = { ...p, strip: { ...p.strip, fams: { ...fm, base: { type: fm.type, tags: fm.tags } } } };
+              if (j.audit_id) famUndo.push({ code, run: () => undoOption(String(j.audit_id)) });
+            } catch (e) { errs.push(t(`ประเภท/แท็ก: ${e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"}`, `Type/tags: ${e instanceof Error ? e.message : "save failed"}`)); }
           }
         }
         // 3) สินค้าใหม่ที่มีรหัสแล้ว → อัปเดตข้อมูล/รูป
@@ -418,6 +444,11 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       if (created.length) {
         toast.action(t(`บันทึก ${done.length} รายการ · ได้รหัสชั่วคราว ${created.map((c) => c.code).join(", ")} — พิมพ์ป้ายแปะของไว้ก่อน`, `Saved ${done.length} · temp code ${created.map((c) => c.code).join(", ")} — print a label to stick on it`),
           t("พิมพ์ป้าย", "Print label"), () => { openTempLabelPrint(created); });
+      } else if (famUndo.length) {
+        toast.undo(t(`บันทึก ${done.length} รายการ · เปลี่ยนประเภท/แท็ก ${famUndo.map((x) => x.code).join(", ")}`, `Saved ${done.length} · type/tags changed on ${famUndo.map((x) => x.code).join(", ")}`), async () => {
+          for (const u of famUndo) await u.run().catch((e) => toast.error(e instanceof Error ? e.message : t("ย้อนไม่สำเร็จ", "Undo failed")));
+          toast.success(t("ย้อนประเภท/แท็กแล้ว", "Type/tags reverted"));
+        });
       } else toast.success(`บันทึก ${done.length} รายการ · ${binLabel(loc)}`);
       return true;
     } finally { setSaving(false); }
@@ -437,16 +468,22 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   // ── จากตาราง: เปิดรายการกลับมานับ (นับซ้ำ = ปุ่มในตาราง → endpoint แผงรอบ) ──
   const openLine = (l: CountLine) => requestBin(l.location_code ?? null, () => {
     const lx = l as CountLine & { damaged_qty?: number | null; sample_qty?: number | null };
-    const ex = (v: number | null | undefined) => (Number(v ?? 0) > 0 ? String(Number(v)) : "");
-    const extra = { damaged: ex(lx.damaged_qty), sample: ex(lx.sample_qty) };
+    const extra = lineExtra(lx);
+    const total = lineTotal(lx);
     // รอช่องเปลี่ยนก่อน แล้วค่อยเพิ่ม (baseQty อ่านช่องใหม่)
     setTimeout(() => {
-      if (l.product_id) addSku({ id: l.product_id, code: l.product_sku ?? "", name: l.product_name ?? "", image: skuImageOf(l.product_sku ?? "") }, { qtyFrom: l.counted_qty, extra });
-      else { const n = newItems.find((x) => x.id === l.new_item_id) ?? null; if (n) addNew(n, { qtyFrom: l.counted_qty, extra }); }
+      if (l.product_id) addSku({ id: l.product_id, code: l.product_sku ?? "", name: l.product_name ?? "", image: skuImageOf(l.product_sku ?? "") }, { qtyFrom: total, extra });
+      else { const n = newItems.find((x) => x.id === l.new_item_id) ?? null; if (n) addNew(n, { qtyFrom: total, extra }); }
       window.scrollTo({ top: 0, behavior: "smooth" });
     }, 0);
   });
 
+  /** สินค้าอื่นในช่องที่นับ (แหล่ง Copy ของแถบข้อมูลสินค้า) */
+  const shelfAt = (selfSkuId?: string) => lines.filter((l) => (l.location_code ?? null) === loc && l.counted_qty != null && l.product_id !== selfSkuId).map((l) => {
+    if (l.product_id) { const k = skus.find((x) => x.id === l.product_id); return { kind: "sku" as const, id: l.product_id, code: k?.code ?? l.product_sku ?? "", name: k?.name_th ?? l.product_name ?? null }; }
+    const n = newItems.find((x) => x.id === l.new_item_id);
+    return { kind: "new" as const, id: String(l.new_item_id), code: n?.temp_code ?? "", name: n?.name ?? null, data: (n?.data ?? null) as Record<string, unknown> | null };
+  });
   const [lastNp, setLastNp] = useState<NpDraft | null>(null);
   const [formKey, setFormKey] = useState<string | null>(null);
   const formItem = formKey ? pending.find((p) => p.key === formKey && p.kind === "new") ?? null : null;
@@ -499,14 +536,15 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
               const k = keyOf(p);
               const sum = k ? itemSummary(lines, k, loc) : null;
               const here = k ? lineAt(lines, k, loc) : undefined;
-              const counted = (num(p.qty) ?? 0) + (num(p.damaged) ?? 0) + (num(p.sample) ?? 0);
+              const counted = num(p.qty) ?? 0;   // นับได้ทั้งหมด (รวมเสีย/ตัวอย่าง)
+              const good = goodOf(p);
               const total = sum ? sum.otherTotal + counted : counted;
               const showDiff = p.kind === "sku" && !!sum?.hasLine && validQty(p.qty);
               const diff = showDiff && sum ? total - sum.systemQty : null;
               const big = diff != null && sum ? isOverThreshold(sum.systemQty, total, th) : false;
               const gaps = fillGaps(presenceOf(p), rules);
               const m = p.skuId ? masters.get(p.skuId) : undefined;
-              const extras = (num(p.damaged) ?? 0) + (num(p.sample) ?? 0);
+              const extras = extrasOf(p);
               return (
                 <div key={p.key} className={`rounded-lg border p-2 ${p.error ? "border-red-300 bg-red-50/30" : "border-slate-200"}`}>
                   <div className="flex flex-wrap items-center gap-2">
@@ -521,7 +559,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
-                      <span className="text-xs text-slate-500">นับ</span>
+                      <span className="text-xs text-slate-500">{t("นับทั้งหมด", "Total counted")}</span>
                       <button type="button" onClick={() => upd(p.key, (x) => ({ ...x, qty: String(Math.max(0, Number(num(x.qty) ?? 0) - 1)), countKey: undefined }))} className="h-9 w-8 rounded-lg border border-slate-300 text-slate-600" aria-label="ลบ 1"><Icon name="minus" /></button>
                       <input ref={(el) => { if (el) qtyRefs.current.set(p.key, el); else qtyRefs.current.delete(p.key); }}
                         inputMode="decimal" value={p.qty} onKeyDown={onQtyKeyDown(p.key)} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, qty: v, countKey: undefined })); }}
@@ -531,31 +569,32 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
                     </div>
                     <button type="button" onClick={() => upd(p.key, (x) => ({ ...x, extraOpen: !x.extraOpen }))} aria-expanded={p.extraOpen}
                       className={`h-9 rounded-lg border px-2.5 text-xs ${extras > 0 ? "border-orange-300 bg-orange-50 text-orange-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-                      {extras > 0 ? `เสีย ${fmt(num(p.damaged) ?? 0)} · ตัวอย่าง ${fmt(num(p.sample) ?? 0)}` : <><Icon name="plus" /> เสีย / ตัวอย่าง</>}
+                      {extras > 0 ? t(`เสีย ${fmt(num(p.damaged) ?? 0)} · ตัวอย่าง ${fmt(num(p.sample) ?? 0)} · ของดี ${fmt(good)}`, `Damaged ${fmt(num(p.damaged) ?? 0)} · Samples ${fmt(num(p.sample) ?? 0)} · Good ${fmt(good)}`) : <><Icon name="plus" /> {t("เสีย / ตัวอย่าง", "Damaged / samples")}</>}
                     </button>
                     <button type="button" onClick={() => removeItem(p)} title="เอาออกจากที่กำลังนับ (ย้อนกลับได้)" aria-label="เอาออก" className="grid h-9 w-9 place-items-center rounded-lg text-red-500 hover:bg-red-50"><Icon name="x" /></button>
                   </div>
                   {p.extraOpen && (
                     <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg bg-orange-50/60 px-2 py-1.5">
-                      <label className="text-xs text-slate-600">ของเสีย
+                      <label className="text-xs text-slate-600">{t("ของเสีย", "Damaged")}
                         <input inputMode="decimal" value={p.damaged} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, damaged: v })); }}
                           className={`ml-1 h-8 w-16 rounded-md border px-1 text-center tabular-nums ${validQty(p.damaged, true) ? "border-slate-300" : "border-red-400"}`} /></label>
-                      <label className="text-xs text-slate-600">ตัวอย่าง
+                      <label className="text-xs text-slate-600">{t("ตัวอย่าง", "Samples")}
                         <input inputMode="decimal" value={p.sample} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, sample: v })); }}
                           className={`ml-1 h-8 w-16 rounded-md border px-1 text-center tabular-nums ${validQty(p.sample, true) ? "border-slate-300" : "border-red-400"}`} /></label>
-                      <span className="text-[11px] text-slate-500">ไม่รวมในช่องนับ (นับจริง {fmt(counted)} = นับ {fmt(num(p.qty) ?? 0)} + เสีย {fmt(num(p.damaged) ?? 0)} + ตัวอย่าง {fmt(num(p.sample) ?? 0)}) · ปิดรอบแล้วตัดออกจากสต๊อก</span>
+                      <span className="text-xs">= <b className={good < 0 ? "text-red-600" : "text-slate-800"}>{t("ของดี", "Good")} {fmt(good)}</b> <span className="text-[11px] text-slate-500">({t("นับ", "count")} {fmt(counted)} − {t("เสีย", "damaged")} {fmt(num(p.damaged) ?? 0)} − {t("ตัวอย่าง", "samples")} {fmt(num(p.sample) ?? 0)}) · {t("ปิดรอบแล้วเสีย/ตัวอย่างตัดออกจากสต๊อก", "damaged/samples leave stock when the round closes")}</span></span>
+                      {good < 0 && <span className="text-xs text-red-600"><Icon name="alert-triangle" /> {t("เสีย + ตัวอย่าง มากกว่าที่นับได้ทั้งหมด", "Damaged + samples exceed the total counted")}</span>}
                     </div>
                   )}
                   {sum && sum.others.length > 0 && (
                     <div className="mt-1.5 text-xs text-amber-700"><Icon name="alert-triangle" /> นับไว้แล้วที่ {sum.others.map((o) => `${binLabel(o.location_code)} (${fmt(Number(o.counted_qty))})`).join(" · ")} — ผลต่างคิดรวมทุกช่อง</div>
                   )}
-                  {here?.counted_qty != null && <div className="mt-1 text-[11px] text-slate-400">ช่องนี้เคยบันทึก {fmt(Number(here.counted_qty))} — บันทึกใหม่ = แทนค่าเดิม</div>}
+                  {here?.counted_qty != null && <div className="mt-1 text-[11px] text-slate-400">{t(`ช่องนี้เคยบันทึก นับทั้งหมด ${fmt(lineTotal(here as LineQty) ?? 0)} (ของดี ${fmt(Number(here.counted_qty))}) — บันทึกใหม่ = แทนค่าเดิม`, `This bin was saved before: total ${fmt(lineTotal(here as LineQty) ?? 0)} (good ${fmt(Number(here.counted_qty))}) — saving again replaces it`)}</div>}
                   {p.error && <div className="mt-1.5 text-xs text-red-600"><Icon name="alert-triangle" /> {p.error}</div>}
                   <div className="mt-2">
                     <StripHeader open={p.open} onToggle={() => upd(p.key, (x) => ({ ...x, open: !x.open }))} gaps={gaps} />
                     {p.open && p.kind === "sku" && (
                       m && p.strip
-                        ? <SkuStripFields master={m} value={p.strip} rules={rules} disabled={locked}
+                        ? <SkuStripFields master={m} value={p.strip} rules={rules} disabled={locked} shelf={shelfAt(p.skuId)}
                             onChange={(fn) => upd(p.key, (x) => (x.strip ? { ...x, strip: fn(x.strip) } : x))} onUploadError={(msg) => toast.error(msg)} />
                         : <div className="px-3 py-2 text-sm text-slate-500">กำลังโหลดข้อมูลสินค้า…</div>
                     )}

@@ -5,14 +5,22 @@
  * (ตัวเลือกร้าน/หน่วย + ชุดรูปถ่าย/แนบรูป หนัก → ไม่ต้องโหลดตอนเปิดหน้านับ)
  * ค่า/กติกาอยู่ count-info-strip.tsx
  */
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { Icon } from "@/components/icon";
-import { UomPicker } from "@/components/uom-picker";
+import { OptionPicker, useOptions } from "@/components/option-manager";
+import { ProductPhotoReadButton } from "@/components/product-photo-read";
+import { useT } from "@/components/i18n";
+import { useToast } from "@/components/toast";
+import { usePermission } from "@/components/auth";
+import { EMPTY_DRAFT, ITEM_CONDITIONS, type NpDraft } from "@/lib/count-new-product";
+import type { PhotoReadResult } from "@/lib/product-photo-read";
+import type { CopySource, FormValues } from "./new-product-form";
 import { SupplierPicker, usePartnerSuppliers } from "@/components/supplier-picker";
 import { PhotoCapture } from "@/components/photo-capture";
 import { CURRENCIES, type EditFieldKey, type SkuMaster } from "@/lib/count-item-edit";
 import { fillTone, type FillField, type FillRules } from "@/lib/stock-count-fill-rules";
-import { skuPresence, toneCls, uploadCountPhotos, type StripValue } from "./count-info-strip";
+import { skuPresence, toneCls, uploadCountPhotos, type StripFams, type StripValue } from "./count-info-strip";
 
 const img = (key: string, w = 120) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
 
@@ -77,21 +85,46 @@ function Field({ label, tone, children, className = "" }: { label: ReactNode; to
   );
 }
 
-/* ── ฟอร์มในแถบ (SKU เดิม) ── */
-export function SkuStripFields({ master, value, onChange, rules, disabled, onUploadError }: {
+/* ── ฟอร์มในแถบ (SKU เดิม) — ช่องครบเหมือนฟอร์มเพิ่มสินค้าใหม่ (แบบ A · 2026-12-18) ── */
+const CopyFromModal = dynamic(() => import("./new-product-form").then((m) => m.CopyFromModal), { ssr: false });
+
+const str = (v: unknown) => (v == null ? "" : String(v));
+/** ขนาดจากป๊อป Copy อาจมาเป็น มม. → แถบเก็บเป็น ซม. */
+const toCm = (v: string, unit: string) => { if (unit !== "mm" || v.trim() === "") return v; const n = Number(v); return Number.isFinite(n) ? String(Math.round(n * 10) / 100) : v; };
+
+export function SkuStripFields({ master, value, onChange, rules, disabled, onUploadError, shelf = [] }: {
   master: SkuMaster;
   value: StripValue;
   onChange: (fn: (v: StripValue) => StripValue) => void;
   rules: FillRules;
   disabled?: boolean;
   onUploadError?: (msg: string) => void;
+  /** สินค้าอื่นในช่องที่นับ (แหล่ง Copy) */
+  shelf?: CopySource[];
 }) {
+  const t = useT();
+  const toast = useToast();
   const [suppliers] = usePartnerSuppliers(true);
+  const canCost = usePermission("products.cost.view");
+  const types = useOptions("type"), tags = useOptions("tag"), uoms = useOptions("uom"), colors = useOptions("color");
+  const [copyOpen, setCopyOpen] = useState(false);
   const has = skuPresence(master, value);
   const tone = (f: FillField) => fillTone(f, has[f] !== false, rules);
   const setF = (k: EditFieldKey) => (v: string) => onChange((x) => ({ ...x, form: { ...x.form, [k]: v } }));
-  const inp = (t: "red" | "amber" | null = null) => `h-9 w-full rounded-lg border px-2.5 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50 disabled:text-slate-500 ${toneCls(t)}`;
+  const inp = (tn: "red" | "amber" | null = null) => `h-9 w-full rounded-lg border px-2.5 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50 disabled:text-slate-500 ${toneCls(tn)}`;
+  const num = `${inp()} text-right tabular-nums`;
   const cover = master.cover_image_r2_key ? [{ key: master.cover_image_r2_key, id: "cover" }] : [];
+
+  // ประเภท/แท็กเดิมของ SKU (แยกจาก family_ids ตามรายการตัวเลือก) — ตั้งครั้งแรกเมื่อรายการพร้อม
+  useEffect(() => {
+    if (value.fams || !types.loaded || !tags.loaded) return;
+    const ids = master.family_ids ?? [];
+    const typeIds = new Set(types.items.map((x) => x.id)), tagIds = new Set(tags.items.map((x) => x.id));
+    const base = { type: ids.find((f) => typeIds.has(f)) ?? "", tags: ids.filter((f) => tagIds.has(f)) };
+    onChange((x) => (x.fams ? x : { ...x, fams: { ...base, base } }));
+  }, [value.fams, types.loaded, tags.loaded, types.items, tags.items, master.family_ids]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const fams = value.fams;
+  const setFams = (p: Partial<Pick<StripFams, "type" | "tags">>) => onChange((x) => (x.fams ? { ...x, fams: { ...x.fams, ...p } } : x));
 
   const add = async (files: File[]) => {
     onChange((x) => ({ ...x, uploading: x.uploading + files.length }));
@@ -103,49 +136,152 @@ export function SkuStripFields({ master, value, onChange, rules, disabled, onUpl
     if (errors.length) onUploadError?.(errors.join(" · "));
   };
 
+  // AI อ่านขนาดจากรูป (ของกลาง ProductPhotoReadButton · ค่าเป็น ซม. ตรงกับแถบ)
+  const photoKeys = [...cover.map((c) => c.key), ...value.added.map((a) => a.key)].map((key) => ({ key, slot: "product" as const }));
+  const typeName = types.items.find((x) => x.id === fams?.type)?.name;
+  const applyAi = (f: PhotoReadResult) => {
+    const prev = value;
+    onChange((x) => {
+      const form = { ...x.form };
+      const put = (k: EditFieldKey, v: unknown) => { if (v != null && String(v) !== "") form[k] = String(v); };
+      put("name_th", f.name); put("color", f.color);
+      put("size_length_cm", f.size_l); put("size_height_cm", f.size_h); put("size_thickness_cm", f.size_t);
+      put("inner_w", f.inner_w); put("inner_h", f.inner_h); put("weight_g", f.weight_g);
+      const extra = [f.material ? `${t("วัสดุ", "Material")}: ${f.material}` : "", f.highlights ? `${t("จุดเด่น", "Highlights")}: ${f.highlights}` : ""].filter(Boolean).join(" · ");
+      if (extra) form.note = form.note.trim() ? `${form.note.trim()}\n${extra}` : extra;
+      return { ...x, form };
+    });
+    toast.undo(t("ใส่ค่าที่ AI อ่านจากรูปแล้ว (ยังไม่บันทึก)", "Filled in what AI read from the photo (not saved yet)"), () => onChange(() => prev));
+  };
+
+  // Copy จากสินค้าอื่น (ของกลาง CopyFromModal ตัวเดียวกับป๊อปเพิ่มสินค้าใหม่)
+  const supplierName = (id: string) => suppliers.find((s) => s.id === id)?.name ?? (id === master.seller_partner_id ? master.seller_name ?? "" : "");
+  const asForm = (): FormValues => {
+    const v = value.form;
+    return {
+      name: v.name_th,
+      parent: master.parent_sku_id ? { id: master.parent_sku_id, code: master.parent_code ?? "", name: master.parent_name ?? "", image_key: null } : null,
+      draft: {
+        ...EMPTY_DRAFT, sku_code: master.code, type_id: fams?.type ?? "", type_name: typeName ?? "", tag_ids: fams?.tags ?? [], name_auto: false,
+        color: v.color, uom_id: v.uom_id, price: v.list_price, size_l: v.size_length_cm, size_h: v.size_height_cm, size_t: v.size_thickness_cm, size_unit: "cm",
+        inner_w: v.inner_w, inner_h: v.inner_h, weight_g: v.weight_g, note: v.note,
+        item_condition: (ITEM_CONDITIONS.some((c) => c.key === v.item_condition) ? v.item_condition : "") as NpDraft["item_condition"],
+        supplier_id: v.buy_partner_id, supplier_name: supplierName(v.buy_partner_id), buy_price: v.buy_price, buy_currency: v.buy_currency === "CNY" ? "CNY" : "THB",
+      },
+    };
+  };
+  const applyCopy = (next: FormValues, label: string, n: number) => {
+    const prev = value, d = next.draft;
+    onChange((x) => ({
+      ...x,
+      form: {
+        ...x.form, name_th: next.name, color: d.color, uom_id: d.uom_id, list_price: d.price,
+        size_length_cm: toCm(d.size_l, d.size_unit), size_height_cm: toCm(d.size_h, d.size_unit), size_thickness_cm: toCm(d.size_t, d.size_unit),
+        inner_w: toCm(d.inner_w, d.size_unit), inner_h: toCm(d.inner_h, d.size_unit), weight_g: d.weight_g,
+        buy_partner_id: d.supplier_id, buy_price: d.buy_price, buy_currency: d.buy_price || d.supplier_id ? d.buy_currency : x.form.buy_currency,
+      },
+      fams: x.fams ? { ...x.fams, type: d.type_id, tags: d.tag_ids } : x.fams,
+    }));
+    setCopyOpen(false);
+    toast.undo(t(`Copy ${n} ช่องจาก ${label} แล้ว (ยังไม่บันทึก)`, `Copied ${n} fields from ${label} (not saved yet)`), () => onChange(() => prev));
+  };
+
+  const g3 = "grid grid-cols-2 gap-2 sm:grid-cols-3";
   return (
     <div className="space-y-2.5 pt-2">
       <PhotoRow existing={cover} existingCount={master.image_count} added={value.added} primary={value.primary ?? (cover.length ? "cover" : null)}
         onAdd={(fs) => void add(fs)} onPrimary={(id) => onChange((x) => ({ ...x, primary: id }))}
         onRemoveAdded={(key) => onChange((x) => ({ ...x, added: x.added.filter((a) => a.key !== key), primary: x.primary === `k:${key}` ? null : x.primary }))}
         uploading={value.uploading} tone={tone("photo")} disabled={disabled} />
-      <Field label="ชื่อสินค้า"><input value={value.form.name_th} onChange={(e) => setF("name_th")(e.target.value)} disabled={disabled} className={inp()} /></Field>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <Field label="ตัวเลือก / สี"><input value={value.form.color} onChange={(e) => setF("color")(e.target.value)} disabled={disabled} className={inp()} /></Field>
-        <Field label="หน่วย" tone={tone("uom")}>
-          <div className={`rounded-lg ${tone("uom") ? `border ${toneCls(tone("uom"))}` : ""}`}><UomPicker value={value.form.uom_id || null} onChange={(v) => setF("uom_id")(v ?? "")} disabled={disabled} /></div>
+      {!disabled && (
+        <div className="flex flex-wrap items-center gap-2">
+          {photoKeys.length > 0 && (
+            <ProductPhotoReadButton images={photoKeys} colors={colors.items.map((c) => c.name)} type={typeName} name={value.form.name_th}
+              current={{ name: value.form.name_th, color: value.form.color, size_l: value.form.size_length_cm, size_h: value.form.size_height_cm, size_t: value.form.size_thickness_cm, inner_w: value.form.inner_w, inner_h: value.form.inner_h, weight_g: value.form.weight_g }}
+              onApply={applyAi} />
+          )}
+          <button type="button" disabled={!fams} onClick={() => setCopyOpen(true)} title={t("Copy ข้อมูลจากสินค้าอื่น (ในช่องนี้ / SKU ใน Parent เดียวกัน / ค้นเอง)", "Copy from another product (this bin / same Parent / search)")}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            <Icon name="copy" /> {t("Copy จากสินค้าอื่น", "Copy from another product")}
+          </button>
+        </div>
+      )}
+      <div className={g3}>
+        <Field label={t("ประเภท", "Type")}>
+          <OptionPicker kind="type" value={fams?.type || null} disabled={disabled || !fams} placeholder={t("ค้นหา / เลือกประเภท", "Search / pick a type")} onChange={(id) => setFams({ type: id ?? "" })} />
         </Field>
-        <Field label="ราคาขาย (บาท)" className="col-span-2 sm:col-span-1"><input inputMode="decimal" value={value.form.list_price} onChange={(e) => setF("list_price")(e.target.value)} disabled={disabled} className={`${inp()} text-right tabular-nums`} /></Field>
-      </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto]">
-        <Field label="ร้านค้า" tone={tone("supplier")} className="col-span-2 sm:col-span-1">
-          <div className={`rounded-lg ${tone("supplier") ? `border ${toneCls(tone("supplier"))}` : ""}`}>
-            <SupplierPicker value={value.form.buy_partner_id} suppliers={suppliers} disabled={disabled} placeholder="— เลือกร้าน —" onChange={(id) => setF("buy_partner_id")(id)} />
-          </div>
-        </Field>
-        <Field label="ราคาซื้อ" tone={tone("buy_price")}>
-          <input inputMode="decimal" value={value.form.buy_price} onChange={(e) => setF("buy_price")(e.target.value)} disabled={disabled} className={`${inp(tone("buy_price"))} text-right tabular-nums`} />
-        </Field>
-        <Field label="สกุลเงิน">
-          <select value={value.form.buy_currency || "THB"} onChange={(e) => setF("buy_currency")(e.target.value)} disabled={disabled} className={inp()}>
-            {CURRENCIES.map((c) => <option key={c} value={c}>{c === "CNY" ? "หยวน" : "บาท"}</option>)}
+        <Field label={t("สถานะสินค้า", "Item status")}>
+          <select value={value.form.item_condition} onChange={(e) => setF("item_condition")(e.target.value)} disabled={disabled} className={inp()}>
+            <option value="">{t("ใช้งานปกติ", "Active")}</option>
+            {ITEM_CONDITIONS.filter((c) => c.key !== "active").map((c) => <option key={c.key} value={c.key}>{conditionLabel(c.key, t)}</option>)}
           </select>
         </Field>
+        <Field label={t("ชื่อสินค้า", "Product name")} className="col-span-2 sm:col-span-1"><input value={value.form.name_th} onChange={(e) => setF("name_th")(e.target.value)} disabled={disabled} className={inp()} /></Field>
+      </div>
+      <div className={g3}>
+        <Field label={t("ตัวเลือก / สี", "Option / color")}><input value={value.form.color} onChange={(e) => setF("color")(e.target.value)} disabled={disabled} className={inp()} /></Field>
+        <Field label={t("หน่วย", "Unit")} tone={tone("uom")}>
+          <div className={`rounded-lg ${tone("uom") ? `border ${toneCls(tone("uom"))}` : ""}`}>
+            <OptionPicker kind="uom" value={value.form.uom_id || null} disabled={disabled} placeholder={t("ชิ้น / คู่ / เมตร", "pcs / pair / m")} onChange={(id) => setF("uom_id")(id ?? "")} />
+          </div>
+        </Field>
+        <Field label={t("ราคาขาย (บาท)", "Selling price (THB)")} className="col-span-2 sm:col-span-1"><input inputMode="decimal" value={value.form.list_price} onChange={(e) => setF("list_price")(e.target.value)} disabled={disabled} className={num} /></Field>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto]">
+        <Field label={t("ร้านค้า", "Supplier")} tone={tone("supplier")} className="col-span-2 sm:col-span-1">
+          <div className={`rounded-lg ${tone("supplier") ? `border ${toneCls(tone("supplier"))}` : ""}`}>
+            <SupplierPicker value={value.form.buy_partner_id} suppliers={suppliers} disabled={disabled} placeholder={t("— เลือกร้าน —", "— pick a supplier —")} onChange={(id) => setF("buy_partner_id")(id)} />
+          </div>
+        </Field>
+        {canCost ? (
+          <>
+            <Field label={t("ราคาซื้อ", "Buy price")} tone={tone("buy_price")}>
+              <input inputMode="decimal" value={value.form.buy_price} onChange={(e) => setF("buy_price")(e.target.value)} disabled={disabled} className={`${inp(tone("buy_price"))} text-right tabular-nums`} />
+            </Field>
+            <Field label={t("สกุลเงิน", "Currency")}>
+              <select value={value.form.buy_currency || "THB"} onChange={(e) => setF("buy_currency")(e.target.value)} disabled={disabled} className={inp()}>
+                {CURRENCIES.map((c) => <option key={c} value={c}>{c === "CNY" ? t("หยวน", "CNY") : t("บาท", "THB")}</option>)}
+              </select>
+            </Field>
+          </>
+        ) : (
+          <Field label={t("ราคาซื้อ", "Buy price")} className="sm:col-span-2"><div className={`${inp()} flex items-center bg-slate-50 text-[12px] text-slate-400`}>{t("คุณไม่มีสิทธิ์ดูต้นทุน", "You can't view costs")}</div></Field>
+        )}
       </div>
       <div className="grid grid-cols-3 gap-2">
-        <Field label="ยาว (ซม.)"><input inputMode="decimal" value={value.form.size_length_cm} onChange={(e) => setF("size_length_cm")(e.target.value)} disabled={disabled} className={inp()} /></Field>
-        <Field label="สูง (ซม.)"><input inputMode="decimal" value={value.form.size_height_cm} onChange={(e) => setF("size_height_cm")(e.target.value)} disabled={disabled} className={inp()} /></Field>
-        <Field label="หนา (ซม.)"><input inputMode="decimal" value={value.form.size_thickness_cm} onChange={(e) => setF("size_thickness_cm")(e.target.value)} disabled={disabled} className={inp()} /></Field>
+        <Field label={t("กว้าง (ซม.)", "Width (cm)")}><input inputMode="decimal" value={value.form.size_length_cm} onChange={(e) => setF("size_length_cm")(e.target.value)} disabled={disabled} className={num} /></Field>
+        <Field label={t("ยาว (ซม.)", "Length (cm)")}><input inputMode="decimal" value={value.form.size_height_cm} onChange={(e) => setF("size_height_cm")(e.target.value)} disabled={disabled} className={num} /></Field>
+        <Field label={t("สูง (ซม.)", "Height (cm)")}><input inputMode="decimal" value={value.form.size_thickness_cm} onChange={(e) => setF("size_thickness_cm")(e.target.value)} disabled={disabled} className={num} /></Field>
+        <Field label={t("วงในแนวนอน (ซม.)", "Inner width (cm)")}><input inputMode="decimal" value={value.form.inner_w} onChange={(e) => setF("inner_w")(e.target.value)} disabled={disabled} className={num} /></Field>
+        <Field label={t("วงในแนวตั้ง (ซม.)", "Inner height (cm)")}><input inputMode="decimal" value={value.form.inner_h} onChange={(e) => setF("inner_h")(e.target.value)} disabled={disabled} className={num} /></Field>
+        <Field label={t("น้ำหนัก (กรัม)", "Weight (g)")}><input inputMode="decimal" value={value.form.weight_g} onChange={(e) => setF("weight_g")(e.target.value)} disabled={disabled} className={num} /></Field>
       </div>
-      <p className="text-[11px] text-slate-400">ขนาดใช้ร่วมทุกสีของรุ่นนี้</p>
+      <p className="text-[11px] text-slate-400">{t("กว้าง/ยาว/สูง ใช้ร่วมทุกสีของรุ่นนี้", "Width/length/height are shared by every color of this model")}</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Field label={t("แท็ก (พิมพ์แล้ว Enter = เป็นป้าย)", "Tags (type, then Enter)")}>
+          <OptionPicker kind="tag" multi value={fams?.tags ?? []} disabled={disabled || !fams} placeholder={t("พิมพ์ชื่อแท็ก หรือเลือกจากที่มี", "Type a tag or pick one")} onChange={(ids) => setFams({ tags: ids })} />
+        </Field>
+        <Field label={t("หมายเหตุ", "Note")} tone={tone("note")}>
+          <textarea value={value.form.note} onChange={(e) => setF("note")(e.target.value)} disabled={disabled} rows={2} placeholder={t("จดไว้กันลืม เช่น ฟันหลุดบางตัว · เก็บคู่กับรุ่น…", "A reminder, e.g. some teeth missing · stored with model…")}
+            className={`w-full rounded-lg border px-2.5 py-1.5 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50 ${toneCls(tone("note"))}`} />
+        </Field>
+      </div>
       <Field label="Parent SKU" tone={tone("parent")}>
         <div className={`flex h-9 items-center rounded-lg border bg-slate-50 px-2.5 text-sm ${toneCls(tone("parent"))}`}>
           {master.parent_code ? <span className="truncate"><span className="font-mono text-xs text-slate-500">{master.parent_code}</span> {master.parent_name ?? ""}</span>
-            : <span className="text-slate-400">ยังไม่มี — ตั้ง/สร้าง Parent ได้ในตาราง &ldquo;บันทึกในรอบนี้&rdquo; (ติ๊กหลายรายการ)</span>}
+            : <span className="text-slate-400">{t("ยังไม่มี — ตั้ง/สร้าง Parent ได้ในตาราง “บันทึกในรอบนี้” (ติ๊กหลายรายการ)", "None yet — set/create a Parent in the “Saved this round” table (tick several rows)")}</span>}
         </div>
       </Field>
-      <p className="text-[11px] text-slate-400">ที่กรอกตรงนี้เก็บไว้ในรอบนับก่อน (SKU หลักยังไม่เปลี่ยน) — ส่งขึ้น SKU หลักด้วยปุ่ม &ldquo;อัปเดต SKU หลักที่ค้าง&rdquo; ในตาราง</p>
+      <p className="text-[11px] text-slate-400">{t("ที่กรอกตรงนี้เก็บไว้ในรอบนับก่อน (SKU หลักยังไม่เปลี่ยน) — ส่งขึ้น SKU หลักด้วยปุ่ม “อัปเดต SKU หลักที่ค้าง” ในตาราง · ประเภท/แท็ก ติดที่ SKU ทันทีตอนบันทึกผลนับ (ย้อนได้)", "Saved in the count round first (the main SKU is unchanged) — push it with “Update pending main SKUs” in the table · type/tags go on the SKU when you save the count (undoable)")}</p>
+      {copyOpen && fams && (
+        <CopyFromModal onClose={() => setCopyOpen(false)} shelf={shelf} selfSkuId={master.id} parentId={master.parent_sku_id} current={asForm()}
+          types={types.items} tags={tags.items} uoms={uoms.items} suppliers={suppliers.map((s) => ({ id: s.id, name: s.name }))} canCost={canCost} lockCode lockParent
+          onApply={applyCopy} />
+      )}
     </div>
   );
 }
 
+function conditionLabel(k: string, t: (th: string, en: string) => string): string {
+  return k === "discontinued" ? t("เลิกผลิต", "Discontinued") : k === "defective" ? t("ของเสีย", "Defective") : k === "sample" ? t("ของตัวอย่าง", "Sample") : t("ใช้งาน", "Active");
+}

@@ -44,6 +44,8 @@ const hasAllTags = (lineTags: string[] | undefined, filter: string[]) => !filter
 const EMPTY: EditBundle = { masters: [], drafts: [], new_parents: {}, uom_names: {}, partner_names: {} };
 const itemKey = (l: CountLine) => (l.product_id ? `sku:${l.product_id}` : `new:${l.new_item_id}`);
 const extraOf = (l: CountLine) => { const x = l as CountLine & { damaged_qty?: number | null; sample_qty?: number | null }; return Number(x.damaged_qty ?? 0) + Number(x.sample_qty ?? 0); };
+const dmgOf = (l: CountLine) => Number((l as CountLine & { damaged_qty?: number | null }).damaged_qty ?? 0);
+const smpOf = (l: CountLine) => Number((l as CountLine & { sample_qty?: number | null }).sample_qty ?? 0);
 
 export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpenInStation }: {
   session: CountSession; lines: CountLine[]; newItems: CountNewItem[]; skus: CountSkuSummary[];
@@ -90,12 +92,12 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
 
   // ── ยอดรวมต่อสินค้า (ผลต่างคิดรวมทุกช่อง · นับ + เสีย + ตัวอย่าง − ยอดระบบ) ──
   const totals = useMemo(() => {
-    const m = new Map<string, { counted: number; extra: number; system: number; bins: string[] }>();
+    const m = new Map<string, { counted: number; extra: number; damaged: number; sample: number; system: number; bins: string[] }>();
     for (const l of lines) {
       if (!lineCounted(l as CountLine & { damaged_qty?: number | null; sample_qty?: number | null })) continue;
       const k = itemKey(l);
-      const t = m.get(k) ?? { counted: 0, extra: 0, system: Number(l.system_qty ?? 0), bins: [] };
-      t.counted += Number(l.counted_qty); t.extra += extraOf(l); t.bins.push(l.location_code ?? "");
+      const t = m.get(k) ?? { counted: 0, extra: 0, damaged: 0, sample: 0, system: Number(l.system_qty ?? 0), bins: [] };
+      t.counted += Number(l.counted_qty ?? 0); t.extra += extraOf(l); t.damaged += dmgOf(l); t.sample += smpOf(l); t.bins.push(l.location_code ?? "");
       m.set(k, t);
     }
     return m;
@@ -145,7 +147,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
       return {
         id: r.line.id, itemKey: itemKey(r.line), line: r.line, kind: r.kind, code: r.code, name: r.name, imageKey: r.imageKey,
         bins: [r.line.location_code ?? ""], type: inf.type, supplier: inf.supplier, buyPrice: inf.buyPrice, buyCur: inf.buyCur, uom: inf.uom,
-        counted: Number(r.line.counted_qty ?? 0), diff: inf.diff, big: inf.big, gaps: inf.gaps,
+        counted: Number(r.line.counted_qty ?? 0), damaged: dmgOf(r.line), sample: smpOf(r.line), diff: inf.diff, big: inf.big, gaps: inf.gaps,
         parentCode: inf.parentCode, parentWaiting: inf.parentWaiting, pendingMaster: inf.pendingMaster,
         noteTags: note.tags, noteText: note.text, labelReady: r.labelReady, productId: r.line.product_id,
       };
@@ -164,7 +166,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
       by.set(k, {
         id: k, itemKey: k, line: r.line, kind: r.kind, code: r.code, name: r.name, imageKey: r.imageKey,
         bins: t?.bins ?? [r.line.location_code ?? ""], type: inf.type, supplier: inf.supplier, buyPrice: inf.buyPrice, buyCur: inf.buyCur, uom: inf.uom,
-        counted: t?.counted ?? Number(r.line.counted_qty ?? 0), diff: inf.diff, big: inf.big, gaps: inf.gaps,
+        counted: t?.counted ?? Number(r.line.counted_qty ?? 0), damaged: t?.damaged ?? dmgOf(r.line), sample: t?.sample ?? smpOf(r.line), diff: inf.diff, big: inf.big, gaps: inf.gaps,
         parentCode: inf.parentCode, parentWaiting: inf.parentWaiting, pendingMaster: inf.pendingMaster,
         noteTags: [], noteText: "", labelReady: r.labelReady, productId: r.line.product_id,
       });

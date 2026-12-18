@@ -6,6 +6,7 @@
  *   เลือกโชว์คอลัมน์ได้ จำต่อผู้ใช้ (useColumnPrefs) · ปุ่มแถวเป็นไอคอน (พิมพ์ฉลาก · แก้ไข · นับซ้ำเมื่อต่างเกินเกณฑ์)
  */
 import { Icon } from "@/components/icon";
+import { tr } from "@/lib/lang";
 import type { MiniColumn } from "@/components/mini-table";
 import type { CountLine } from "@/app/api/inventory/count/route";
 import { FILL_FIELD_LABEL, type FillField } from "@/lib/stock-count-fill-rules";
@@ -20,7 +21,8 @@ export type CountTableRow = {
   code: string; name: string; imageKey: string | null;
   bins: string[];
   type: string; supplier: string; buyPrice: number | null; buyCur: string | null; uom: string;
-  counted: number; diff: number | null; big: boolean;
+  /** ของดี (counted_qty) · เสีย · ตัวอย่าง — นับทั้งหมด = 3 ตัวรวมกัน */
+  counted: number; damaged: number; sample: number; diff: number | null; big: boolean;
   gaps: { required: FillField[]; recommended: FillField[] };
   parentCode: string | null; parentWaiting: boolean; pendingMaster: boolean;
   noteTags: string[]; noteText: string;
@@ -65,8 +67,19 @@ export function countColumns(o: {
       sortValue: (r: CountTableRow) => r.buyPrice ?? -1, exportValue: (r: CountTableRow) => r.buyPrice,
       cell: (r: CountTableRow) => <span className="text-xs tabular-nums text-slate-600">{r.buyPrice == null ? "—" : `${r.buyCur === "CNY" ? "¥" : "฿"}${fmtQty(r.buyPrice)}`}</span> }] : []),
     { key: "uom", header: "หน่วย", width: "4.5rem", defaultHidden: true, sortValue: (r) => r.uom, exportValue: (r) => r.uom, cell: (r) => <span className="text-xs text-slate-600">{r.uom || "—"}</span> },
-    { key: "counted", header: "นับ", width: "4.5rem", align: "right", sortValue: (r) => r.counted, exportValue: (r) => r.counted,
-      cell: (r) => <span className="text-base font-semibold tabular-nums text-slate-800">{fmtQty(r.counted)}</span> },
+    { key: "counted", header: tr("นับทั้งหมด", "Total counted"), width: "6.5rem", align: "right", sortValue: (r) => r.counted + r.damaged + r.sample, exportValue: (r) => r.counted + r.damaged + r.sample,
+      cell: (r) => (
+        <span className="inline-flex flex-col items-end leading-tight">
+          <span className="text-base font-semibold tabular-nums text-slate-800">{fmtQty(r.counted + r.damaged + r.sample)}</span>
+          {r.damaged + r.sample > 0 && <span className="whitespace-nowrap text-[10px] text-slate-500">{tr("ดี", "good")} {fmtQty(r.counted)}{r.damaged > 0 ? ` · ${tr("เสีย", "dmg")} ${fmtQty(r.damaged)}` : ""}{r.sample > 0 ? ` · ${tr("ตย.", "smp")} ${fmtQty(r.sample)}` : ""}</span>}
+        </span>
+      ) },
+    { key: "good", header: tr("ของดี", "Good"), width: "4.5rem", align: "right", defaultHidden: true, sortValue: (r) => r.counted, exportValue: (r) => r.counted,
+      cell: (r) => <span className="text-xs tabular-nums text-slate-600">{fmtQty(r.counted)}</span> },
+    { key: "damaged", header: tr("ของเสีย", "Damaged"), width: "4.5rem", align: "right", defaultHidden: true, sortValue: (r) => r.damaged, exportValue: (r) => r.damaged,
+      cell: (r) => <span className="text-xs tabular-nums text-slate-600">{r.damaged ? fmtQty(r.damaged) : "—"}</span> },
+    { key: "sample", header: tr("ตัวอย่าง", "Samples"), width: "4.5rem", align: "right", defaultHidden: true, sortValue: (r) => r.sample, exportValue: (r) => r.sample,
+      cell: (r) => <span className="text-xs tabular-nums text-slate-600">{r.sample ? fmtQty(r.sample) : "—"}</span> },
     { key: "diff", header: "ผลต่าง", width: "5.5rem", align: "right", sortValue: (r) => r.diff ?? 0, exportValue: (r) => r.diff,
       cell: (r) => r.diff == null ? <span className="text-xs text-slate-300">—</span> : (
         <span className="inline-flex flex-col items-end leading-tight">
