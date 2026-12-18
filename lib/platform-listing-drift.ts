@@ -114,19 +114,20 @@ export function mixSlots(sys: readonly string[], shop: readonly string[], pick: 
  * สลับ/แทนรูปทีละช่อง (เจ้าของเลือก 2026-12-18 แบบ B) — ช่องไหนเอารูปจากที่ไหนก็ได้
  *  ["sys", j] = รูประบบช่อง j · ["shop", j] = รูปเดิมบนร้านช่อง j (ไม่อัปโหลดซ้ำ)
  */
-export type SlotSource = ["sys" | "shop", number];
+/** + "prev" = รูปบนร้านก่อนส่งครั้งล่าสุด (sys_sync.img_prev · ใส่รูปเดิมกลับ) · "none" = เอาช่องนี้ออก (2026-12-18 รอบต่อยอด) */
+export type SlotSource = ["sys" | "shop" | "prev" | "none", number];
 export type DriftSlotMap = Partial<Record<SlotKey, Record<number, SlotSource>>>;
 /**
  * ประกอบรายการรูปตามที่มาของแต่ละช่อง: ช่องที่ไม่ได้ระบุ = รูปเดิมบนร้านช่องนั้น · ที่มาไม่มีรูป = เอาช่องนั้นออก
  * ตัดซ้ำ (รูปเดียวกันอยู่ 2 ช่อง = เก็บช่องแรก) · mixSlots = กรณีพิเศษที่ทุกช่องที่เลือกเอารูประบบช่องเดียวกัน
  */
-export function arrangeSlots(sys: readonly string[], shop: readonly string[], map: Readonly<Record<number, SlotSource>>): string[] {
+export function arrangeSlots(sys: readonly string[], shop: readonly string[], map: Readonly<Record<number, SlotSource>>, prev?: readonly string[] | null): string[] {
   const keys = Object.keys(map).map(Number).filter((n) => Number.isInteger(n) && n >= 0);
   const n = Math.max(sys.length, shop.length, ...keys.map((k) => k + 1));
   const out: string[] = [];
   for (let i = 0; i < n; i++) {
     const m = map[i];
-    const x = m ? (m[0] === "sys" ? sys[m[1]] : shop[m[1]]) : shop[i];
+    const x = m ? (m[0] === "sys" ? sys[m[1]] : m[0] === "shop" ? shop[m[1]] : m[0] === "prev" ? prev?.[m[1]] : null) : shop[i];
     if (x && !out.includes(x)) out.push(x);
   }
   return out;
@@ -139,7 +140,7 @@ export function cleanSlotMap(v: unknown): Record<number, SlotSource> {
     const i = Number(k);
     if (!Number.isInteger(i) || i < 0 || i >= 50 || !Array.isArray(x)) continue;
     const [s, j] = x as unknown[];
-    if ((s === "sys" || s === "shop") && Number.isInteger(j) && (j as number) >= 0 && (j as number) < 50) out[i] = [s, j as number];
+    if ((s === "sys" || s === "shop" || s === "prev" || s === "none") && Number.isInteger(j) && (j as number) >= 0 && (j as number) < 50) out[i] = [s, j as number];
   }
   return out;
 }
@@ -158,6 +159,8 @@ export type SysSync = {
   images_sys?: string | null; images_shop?: string | null; images_at?: string | null;
   desc_images_sys?: string | null; desc_images_shop?: string | null;
   vimg_sys?: string | null; vimg_shop?: string | null;
+  /** รูปบนร้านก่อนส่งรูปครั้งล่าสุด (2026-12-18 "ใส่รูปเดิมกลับ") — refs = ref ของร้าน (ส่งกลับไม่ต้องอัปโหลด) · urls = ไว้โชว์ */
+  img_prev?: Partial<Record<SlotKey, { refs: string[]; urls: string[]; at: string }>>;
   /**
    * รูปตัวเลือกทีละรหัส (2026-12-15 BSAC007 "อัปเดตแล้วสถานะไม่เปลี่ยน") — vimg_rows[รหัส] = vimgPairSig(รูประบบ, รูปบนร้าน) ตอนที่รู้ว่าตรงกัน
    * (ส่งขึ้นร้าน · ดึงรูปร้านเข้าระบบ · เทียบหน้าตารูปแล้วเหมือน) — ลายเซ็นทั้งชุด (vimg_sys) ไม่ตรงแล้ว ยังบอกได้ว่าตรง/ต่างทีละตัว

@@ -514,7 +514,7 @@ function narrowSys(sys: SystemValues, only: DriftRowOnly | null | undefined): Sy
  * ส่งรูปทีละช่อง (เจ้าของเลือก 2026-12-15 "อัปเดตให้ตรง รอบ 2" ข้อ 2) — ช่องที่ไม่ได้เลือกใช้ ref รูปเดิมของร้าน (ไม่อัปโหลดซ้ำ)
  * ร้านที่ไม่มี ref รูปเดิม (LINE รูปในรายละเอียด) = ส่งทั้งชุดตามระบบ
  */
-function applySlots(sys: SystemValues, shop: ShopValues, slots: DriftSlotOnly | null | undefined, slotMap?: DriftSlotMap | null) {
+function applySlots(sys: SystemValues, shop: ShopValues, slots: DriftSlotOnly | null | undefined, slotMap?: DriftSlotMap | null, prev?: SysSync["img_prev"] | null) {
   if (!slots) return;
   // ช่องที่เลือก "ส่งของระบบ" = รูประบบช่องเดียวกัน · ช่องที่สลับ/แทนไว้ (2026-12-18) = ตามที่มาที่เลือก
   const mapOf = (k: SlotKey): Record<number, SlotSource> | null => {
@@ -524,8 +524,27 @@ function applySlots(sys: SystemValues, shop: ShopValues, slots: DriftSlotOnly | 
     return Object.fromEntries(pick.map((i) => [i, over[i] ?? (["sys", i] as SlotSource)]));
   };
   const im = mapOf("images"), dm = mapOf("desc_images");
-  if (im && shop.imageRefsNative) sys.imageRefs = arrangeSlots(sys.imageRefs, shop.imageRefsNative, im);
-  if (dm && shop.descImageRefsNative) sys.descImageRefs = arrangeSlots(sys.descImageRefs ?? [], shop.descImageRefsNative, dm);
+  if (im && shop.imageRefsNative) sys.imageRefs = arrangeSlots(sys.imageRefs, shop.imageRefsNative, im, prev?.images?.refs);
+  if (dm && shop.descImageRefsNative) sys.descImageRefs = arrangeSlots(sys.descImageRefs ?? [], shop.descImageRefsNative, dm, prev?.desc_images?.refs);
+}
+
+/**
+ * จดรูปบนร้านก่อนส่งรูป (2026-12-18 "ใส่รูปเดิมกลับ") — จดเฉพาะเรื่องรูปที่กำลังส่ง · ร้านที่ไม่มี ref รูปเดิม = ไม่จด (ส่งกลับไม่ได้)
+ * จดไม่ได้ = ไม่มีปุ่มใส่รูปเดิมกลับรอบนี้ (ไม่ขวางการส่ง)
+ */
+async function rememberPrevImages(admin: Admin, listingId: string, c: Ctx, keys: DriftKey[]) {
+  const patch: NonNullable<SysSync["img_prev"]> = {};
+  for (const k of SLOT_KEYS_SERVER) {
+    if (!keys.includes(k)) continue;
+    const refs = (k === "images" ? c.shop.imageRefsNative : c.shop.descImageRefsNative) ?? [];
+    const urls = k === "images" ? (c.shop.imageUrls ?? []) : (c.shop.descImageUrls ?? descImages(c.shop.description));
+    if (refs.length && refs.length === urls.length) patch[k] = { refs: refs.slice(0, 40), urls: urls.slice(0, 40), at: new Date().toISOString() };
+  }
+  if (!Object.keys(patch).length) return;
+  try {
+    const { raw, sync } = await readSync(admin, listingId);
+    await admin.from("platform_catalog_listings").update({ raw: { ...raw, sys_sync: { ...sync, img_prev: { ...(sync.img_prev ?? {}), ...patch } } } }).eq("id", listingId);
+  } catch { /* ไม่ขวางการส่ง */ }
 }
 
 /** ราคาที่พิมพ์เอง (รอบ 3 · ร้านที่ไม่มีราคาแยกร้าน) — แทนราคาฝั่งระบบตอนประกอบคำสั่งส่ง · ส่วนลดเดิมคงไว้ */
@@ -562,8 +581,8 @@ async function loadCtx(admin: Admin, listingId: string, userId: string | null, o
   applyPriceOverride(sysR.sys, priceOverride);
   const base = { code, listingId, parentId: row.matched_parent_sku_id, sys: narrowSys(sysR.sys, only), sync, descGuard, titleHistory: title.history };
   const done = (ctx: Ctx): { ok: true; ctx: Ctx; row: ListingRowLite } => {
-    applySlots(base.sys, ctx.shop, slots, slotMap);
-    if (ctx.sys !== base.sys) applySlots(ctx.sys, ctx.shop, slots, slotMap);
+    applySlots(base.sys, ctx.shop, slots, slotMap, sync?.img_prev);
+    if (ctx.sys !== base.sys) applySlots(ctx.sys, ctx.shop, slots, slotMap, sync?.img_prev);
     return { ok: true, row, ctx };
   };
 
@@ -724,7 +743,11 @@ export async function buildDriftCalls(admin: Admin, listingId: string, keys: Dri
     if (!it.sendable) { skipped.push({ key: k, reason: it.cannot ?? "ส่งไม่ได้" }); return false; }
     return true;
   });
-  try { return { ok: true, calls: ok.length ? await r.ctx.build(ok) : [], skipped, items }; }
+  try {
+    const calls = ok.length ? await r.ctx.build(ok) : [];
+    if (calls.length) await rememberPrevImages(admin, listingId, r.ctx, ok);
+    return { ok: true, calls, skipped, items };
+  }
   catch (e) { return { ok: false, error: (e as Error).message || "ประกอบคำสั่งไม่สำเร็จ", status: 400 }; }
 }
 
@@ -1062,7 +1085,18 @@ export async function driftImageMatch(admin: Admin, listingId: string, userId: s
 }
 const SLOT_KEYS_SERVER: SlotKey[] = ["images", "desc_images"];
 
-export async function driftImageLooks(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown">; slots: SlotLooks; slotable: Record<SlotKey, boolean>; check?: DriftCheck | null } | DriftFail> {
+/** รูปบนร้านก่อนส่งรูปครั้งล่าสุด ต่อเรื่อง (โชว์ปุ่ม "ใส่รูปเดิมกลับ") */
+export type SlotPrev = Partial<Record<SlotKey, { urls: string[]; at: string }>>;
+export async function driftImageLooks(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown">; slots: SlotLooks; slotable: Record<SlotKey, boolean>; prev?: SlotPrev; check?: DriftCheck | null } | DriftFail> {
+  const r0 = await driftImageLooksCore(admin, listingId, userId);
+  if (!r0.ok) return r0;
+  const { data } = await admin.from("platform_catalog_listings").select("raw").eq("id", listingId).maybeSingle();
+  const ip = ((data as { raw?: { sys_sync?: SysSync } | null } | null)?.raw?.sys_sync?.img_prev) ?? null;
+  const prev: SlotPrev = {};
+  for (const k of SLOT_KEYS_SERVER) { const p = ip?.[k]; if (p?.urls?.length) prev[k] = { urls: p.urls, at: p.at }; }
+  return { ...r0, prev };
+}
+async function driftImageLooksCore(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown">; slots: SlotLooks; slotable: Record<SlotKey, boolean>; check?: DriftCheck | null } | DriftFail> {
   const r = await loadCtx(admin, listingId, userId);
   if (!r.ok) return r;
   const c = r.ctx;

@@ -292,6 +292,12 @@ describe("สลับ/แทนรูปทีละช่อง (2026-12-18)",
     expect(arrangeSlots(["r2:a"], ["spi:1", "spi:2"], { 1: ["sys", 5] })).toEqual(["spi:1"]);
     expect(arrangeSlots(["r2:a"], ["spi:1", "spi:2"], { 0: ["shop", 1] })).toEqual(["spi:2"]);
   });
+  it("เอาช่องออก (none) + ใส่รูปเดิมกลับ (prev) · ไม่มีรูปเดิม = เอาออก", () => {
+    expect(arrangeSlots(["r2:a", "r2:b"], ["spi:1", "spi:2"], { 0: ["none", 0] })).toEqual(["spi:2"]);
+    expect(arrangeSlots(["r2:a", "r2:b"], ["spi:1", "spi:2"], { 0: ["prev", 1], 1: ["prev", 0] }, ["spi:o1", "spi:o2"])).toEqual(["spi:o2", "spi:o1"]);
+    expect(arrangeSlots(["r2:a"], ["spi:1"], { 0: ["prev", 0] })).toEqual([]);
+    expect(cleanSlotMap({ 0: ["prev", 2], 1: ["none", 0] })).toEqual({ 0: ["prev", 2], 1: ["none", 0] });
+  });
   it("เท่ากับ mixSlots เมื่อเลือกรูประบบช่องเดียวกัน", () => {
     expect(arrangeSlots(["r2:a", "r2:b", "r2:c"], ["spi:1", "spi:2", "spi:3"], { 1: ["sys", 1] })).toEqual(mixSlots(["r2:a", "r2:b", "r2:c"], ["spi:1", "spi:2", "spi:3"], [1]));
   });

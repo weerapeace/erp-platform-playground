@@ -122,6 +122,8 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
   const [previewIdx, setPreviewIdx] = useState(0);
   const [openRows, setOpenRows] = useState<Set<string>>(new Set());                 // platform id ที่กางอยู่
   const [matchQ, setMatchQ] = useState<{ items: { listingId: string; name: string }[]; i: number } | null>(null);   // "อัปเดตทั้งหมด" ทีละร้าน
+  /** "ใช้ชุดนี้กับร้านอื่นด้วย" (2026-12-18): ลิงก์รูประบบเรียงตามที่จัดในร้าน from → ร้านถัดไปเปิดมาพร้อมชุดนี้ (ยังไม่ส่งเอง) */
+  const [pairPreset, setPairPreset] = useState<{ from: string; sets: Partial<Record<"images" | "desc_images", string[]>> } | null>(null);
   const t = useT();
   // ผลตรวจใหม่จากหน้าอัปเดตให้ตรง → อัปเดตสถานะแถว
   const onDriftChanged = useCallback((c: { listing_id: string; platform_code: string; issues: DriftKey[]; items: DriftItem[]; checked_at: string }) =>
@@ -330,6 +332,11 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
   const toggleRow = (id: string) => setOpenRows((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const copyLink = async (url: string) => { if (await copyText(url)) toast.success(t("คัดลอกลิงก์แล้ว", "Link copied")); else toast.error(t("คัดลอกไม่สำเร็จ", "Couldn't copy")); };
   const matchCur = matchQ ? matchQ.items[matchQ.i] : null;
+  const applyOthers = (from: string) => (key: "images" | "desc_images", urls: string[]) => {
+    setPairPreset((p) => ({ from, sets: { ...(p?.from === from ? p.sets : {}), [key]: urls } }));
+    toast.success(t("จำชุดรูปนี้แล้ว — ร้านถัดไปจะเปิดมาพร้อมชุดนี้ให้ตรวจก่อนส่ง", "Set remembered — the next shops open with it to check before sending"));
+  };
+  const presetOthers = matchFor && pairPreset?.from === matchFor.listingId ? queueItems.filter((x) => x.listingId !== matchFor.listingId) : [];
   // ── ข2: เทียบกับร้านที่ลงแล้ว + คัดลอกชื่อ/รายละเอียดไปร้านที่ยังไม่ลง (ลงร่างเท่านั้น) ──
   const refPf = shown.find((p) => isOnSale(p) && !!(matched[p.id]?.title ?? "").trim()) ?? null;
   const refTitle = refPf ? (matched[refPf.id]?.title ?? "").trim() : "";
@@ -626,12 +633,20 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
       )}
       {matchFor && (
         <MatchSystemDialog open listingId={matchFor.listingId} shopName={matchFor.name} canPublish={canPublish}
-          onChanged={onDriftChanged} onClose={() => setMatchFor(null)} />
+          onChanged={onDriftChanged} onClose={() => { setMatchFor(null); setPairPreset(null); }}
+          onApplyOthers={applyOthers(matchFor.listingId)}
+          footerExtra={presetOthers.length > 0 ? (
+            <button type="button" onClick={() => { setMatchFor(null); setMatchQ({ items: presetOthers, i: 0 }); }} className="h-9 rounded-lg border border-violet-300 px-2.5 text-xs text-violet-700 hover:bg-violet-50">
+              {t(`ร้านอื่นด้วยชุดรูปนี้ (${presetOthers.length}) →`, `Other shops with this set (${presetOthers.length}) →`)}
+            </button>
+          ) : undefined} />
       )}
       {/* อัปเดตทั้งหมด = หน้าอัปเดตให้ตรงทีละร้านที่ไม่ตรง ต่อกันไป */}
       {matchQ && matchCur && (
         <MatchSystemDialog key={matchCur.listingId} open listingId={matchCur.listingId} shopName={matchCur.name} canPublish={canPublish}
-          onChanged={onDriftChanged} onClose={() => setMatchQ(null)}
+          onChanged={onDriftChanged} onClose={() => { setMatchQ(null); setPairPreset(null); }}
+          onApplyOthers={applyOthers(matchCur.listingId)}
+          presetSysUrls={pairPreset && pairPreset.from !== matchCur.listingId ? pairPreset.sets : null}
           footerExtra={matchQ.items.length > 1 ? (
             <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
               <span>{t(`ร้าน ${matchQ.i + 1}/${matchQ.items.length}`, `Shop ${matchQ.i + 1}/${matchQ.items.length}`)}</span>

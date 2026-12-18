@@ -64,7 +64,8 @@ const NO_SLOT: SlotPick = { images: {}, desc_images: {} };
  * สลับ/แทนรูปทีละช่อง (เจ้าของเลือก 2026-12-18 แบบ B): ช่อง → รูปที่จะใส่ (รูปร้าน/รูประบบ ช่องไหนก็ได้)
  * s="shop" และ i = ช่องเดิม = คงรูปบนร้านไว้ (eq = รูประบบช่องที่หน้าตาเหมือน จาก "จับคู่ตามหน้าตา")
  */
-type SlotSrc = { s: Side; i: number; eq?: number };
+/** + prev = รูปบนร้านก่อนส่งครั้งล่าสุด (ใส่รูปเดิมกลับ) · none = เอาช่องนี้ออก (2026-12-18 รอบต่อยอด) */
+type SlotSrc = { s: Side | "prev" | "none"; i: number; eq?: number };
 type SlotArr = Record<SlotKey, Record<number, SlotSrc>>;
 const NO_ARR: SlotArr = { images: {}, desc_images: {} };
 const NO_HIST: Record<SlotKey, { arr: Record<number, SlotSrc>; pick: Record<number, Side> }[]> = { images: [], desc_images: [] };
@@ -80,7 +81,7 @@ type Plan = { row: RowPick; slot: SlotPick; arr: SlotArr; plain: DriftKey[]; ado
 /** ร้านที่มีรูปตัวเลือกแยกร้านในร่าง (ไม่มี = ดึงรูปเข้าระบบต้องแก้ที่ระบบกลาง) */
 const VIMG_DRAFT_SHOPS = ["shopee", "lazada"];
 
-export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClose, onChanged, onSent, footerExtra }: {
+export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClose, onChanged, onSent, footerExtra, presetSysUrls, onApplyOthers }: {
   open: boolean;
   listingId: string | null;
   shopName: string;
@@ -92,6 +93,13 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
   onSent?: () => void;
   /** ปุ่มเพิ่มท้ายหน้าต่าง (เช่น "ถัดไป" ในคิวของเช็กข้ามร้าน / อัปเดตทั้งหมด) */
   footerExtra?: React.ReactNode;
+  /**
+   * เปิดมาพร้อมชุดรูประบบจากร้านอื่น ("ใช้ชุดนี้กับร้านอื่นด้วย" 2026-12-18) — ลิงก์รูประบบเรียงตามลำดับต่อเรื่อง
+   * จับคู่ด้วยลิงก์ (ไม่ใช่ลำดับ) เพราะรูปในระบบของแต่ละร้านอาจต่างกัน (ร่างแยกร้าน) · ร้านนี้ไม่มีรูปไหน = ข้ามรูปนั้น
+   */
+  presetSysUrls?: Partial<Record<SlotKey, string[]>> | null;
+  /** กด "ใช้ชุดนี้กับร้านอื่นด้วย" (ลิงก์รูประบบเรียงตามแถว "หลังส่ง") */
+  onApplyOthers?: (key: SlotKey, urls: string[]) => void;
 }) {
   const toast = useToast();
   const pushOpen = usePushOpen();
@@ -129,6 +137,9 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
   const [slotArr, setSlotArr] = useState<SlotArr>(NO_ARR);
   const [arrHist, setArrHist] = useState(NO_HIST);
   const [orderToSys, setOrderToSys] = useState(false);
+  /** รูปบนร้านก่อนส่งรูปครั้งล่าสุด (ปุ่ม "ใส่รูปเดิมกลับ") · ชุดรูปจากร้านอื่นเติมแล้วหรือยัง (ต่อการเปิด) */
+  const [slotPrev, setSlotPrev] = useState<Partial<Record<SlotKey, { urls: string[]; at: string }>>>({});
+  const presetDone = useRef<string | null>(null);
   const [matchBusy, setMatchBusy] = useState<SlotKey | null>(null);
   /** รูปที่ดึงจากร้าน ใช้กับทุกร้าน (แทนรูปเดิมในระบบกลาง) · ค่าเริ่ม = เฉพาะร่างของร้านนี้ */
   const [imgCentral, setImgCentral] = useState(false);
@@ -167,7 +178,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     } catch (e) { if (my === loadSeq.current) { setError((e as Error).message); setCheck(null); } }
     finally { if (my === loadSeq.current) setLoading(false); }
   }, [listingId, apply]);
-  useEffect(() => { if (open) void load(); else { setCheck(null); setSteps(null); setError(null); setLooks(null); setSlotLooks(null); setOpenKeys(new Set()); } }, [open, load]);
+  useEffect(() => { if (open) void load(); else { setCheck(null); setSteps(null); setError(null); setLooks(null); setSlotLooks(null); setOpenKeys(new Set()); setSlotPrev({}); } }, [open, load]);
   // เทียบหน้าตารูป (ดึงรูปทั้ง 2 ฝั่ง · ช้ากว่าตรวจปกติ → ทำแยกหลังเปิด ไม่บังหน้า)
   const hasTable = !!check?.items.some((i) => (i.key === "options" && (i.table?.length ?? 0) > 0 && i.table!.some((r) => r.shop?.image && r.sys.image))
     || ((i.key === "images" || i.key === "desc_images") && (i.media?.before.length ?? 0) > 0 && (i.media?.after.length ?? 0) > 0));
@@ -183,6 +194,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
         setLooks((j?.looks ?? {}) as Record<string, Look>);
         if (j?.slots) setSlotLooks(j.slots as Record<SlotKey, Look[]>);
         if (j?.slotable) setSlotable(j.slotable as Record<SlotKey, boolean>);
+        setSlotPrev((j?.prev ?? {}) as Partial<Record<SlotKey, { urls: string[]; at: string }>>);
         // รูปที่หน้าตาเหมือนกันจริง ระบบจำว่าตรงแล้ว → ผลตรวจใหม่ (ไม่ล้างที่เลือกไว้) + ป้ายบนแถวร้านเปลี่ยนตาม
         if (j?.check) { lookCheckAt.current = (j.check as Check).checked_at; setCheck(j.check as Check); onChangedRef.current?.(j.check as Check); }
       })
@@ -238,7 +250,8 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     const vimgAdopt = vimgShop.length > 0 && vimgToSys && canEdit && (!vimgNeedCentral || imgCentralOn);
     /** ติ๊ก "บันทึกลำดับนี้เข้าระบบด้วย" = เรื่องรูปที่จัดลำดับไว้ (ร่างของร้านนี้) */
     //   เฉพาะรูปหลัก — รูปในรายละเอียดเทียบกับรูป Description ของสินค้า (ไม่ใช่ร่างร้าน) บันทึกร่างไปก็ไม่เห็นผล
-    const orderKeys = orderToSys && canEdit ? SLOT_KEYS.filter((k) => k === "images" && slotable[k] && Object.keys(pl.arr[k]).length > 0) : [];
+    //   ใส่รูปเดิมกลับ (prev) = รูปนั้นไม่ใช่รูปของสินค้า → ไม่บันทึกลำดับเรื่องนั้น
+    const orderKeys = orderToSys && canEdit ? SLOT_KEYS.filter((k) => k === "images" && slotable[k] && Object.keys(pl.arr[k]).length > 0 && !Object.values(pl.arr[k]).some((x) => x.s === "prev")) : [];
     const shopN = shopCodes.length + priceShop.length + vimgShop.length + imgShopN + pl.adopt.length + attrShop.length + orderKeys.length;
     const keys = [...new Set<DriftKey>([
       ...pl.plain,
@@ -299,6 +312,39 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     setArrHist((h) => ({ ...h, [k]: h[k].slice(0, -1) }));
     setSlotArr((a) => ({ ...a, [k]: last.arr })); setSlotPick((p) => ({ ...p, [k]: last.pick }));
   };
+  /** ใส่รูปเดิมกลับ (2026-12-18): ทุกช่อง = รูปบนร้านก่อนส่งครั้งล่าสุด · ช่องที่เกิน = เอาออก */
+  const restorePrev = (k: SlotKey) => {
+    const p = slotPrev[k]; if (!p?.urls.length) return;
+    const n = Math.max(slotN(k), p.urls.length);
+    arrEdit(k, (arr, pick) => {
+      for (const key of Object.keys(arr)) delete arr[Number(key)];
+      for (let i = 0; i < n; i++) placeSlot(arr, pick, i, i < p.urls.length ? { s: "prev", i } : { s: "none", i: 0 });
+    });
+  };
+  /** ชุดรูปจากร้านอื่น: วางรูประบบตามลิงก์ · ช่องที่เกิน = เอาออก */
+  const applySysUrls = (k: SlotKey, urls: string[]) => {
+    const after = itemOf(k)?.media?.after ?? [];
+    const order = urls.map((u) => after.indexOf(u)).filter((j) => j >= 0);
+    if (!order.length) return false;
+    const n = Math.max(slotN(k), order.length);
+    arrEdit(k, (arr, pick) => {
+      for (const key of Object.keys(arr)) delete arr[Number(key)];
+      for (let i = 0; i < n; i++) placeSlot(arr, pick, i, i < order.length ? { s: "sys", i: order[i] } : { s: "none", i: 0 });
+    });
+    return true;
+  };
+  // ชุดรูปจากร้านอื่น: เติมครั้งเดียวต่อการเปิด เมื่อผลตรวจมาแล้ว (ยังไม่ส่ง — ต้องกดยืนยันเหมือนเดิม)
+  useEffect(() => {
+    if (!open) { presetDone.current = null; return; }
+    if (!presetSysUrls || !listingId || !check || presetDone.current === listingId) return;
+    presetDone.current = listingId;
+    const done = SLOT_KEYS.filter((k) => slotable[k] && (presetSysUrls[k]?.length ?? 0) > 0 && applySysUrls(k, presetSysUrls[k]!));
+    if (done.length) {
+      setOpenKeys((s) => new Set([...s, ...(done as DriftKey[])]));
+      toast.info(t("ใส่ชุดรูปจากร้านก่อนหน้าให้แล้ว — ตรวจแล้วกดส่ง", "Filled in the image set from the previous shop — check, then send"));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, presetSysUrls, listingId, check]);
   /** จับคู่ตามหน้าตา (ข้อ 1): ช่องบนร้านที่มีรูประบบหน้าตาเหมือน = คงของร้าน · ช่องที่เหลือ = ใส่รูประบบที่ยังไม่ได้ใช้ตามลำดับ */
   const autoMatch = async (k: SlotKey) => {
     const media = itemOf(k)?.media;
@@ -713,7 +759,9 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                             pick={slotPick[it.key as SlotKey]} onPick={(idx, v) => pickSlot(it.key as SlotKey, idx, v)} looks={slotLooks?.[it.key as SlotKey] ?? null} lookBusy={lookBusy}
                             slotable={slotable[it.key as SlotKey]} canSys={canSysOf(it) && !sending} canShop={canEdit && !sending && !it.ignored}
                             arr={slotArr[it.key as SlotKey]} onArrange={(at, src) => arrangeSlot(it.key as SlotKey, at, src)} onSwap={(a, b) => swapSlots(it.key as SlotKey, a, b)}
-                            onAuto={() => void autoMatch(it.key as SlotKey)} autoBusy={matchBusy === it.key} onUndo={() => undoArr(it.key as SlotKey)} canUndo={arrHist[it.key as SlotKey].length > 0} />
+                            onAuto={() => void autoMatch(it.key as SlotKey)} autoBusy={matchBusy === it.key} onUndo={() => undoArr(it.key as SlotKey)} canUndo={arrHist[it.key as SlotKey].length > 0}
+                            prev={slotPrev[it.key as SlotKey] ?? null} onRestore={() => restorePrev(it.key as SlotKey)}
+                            onApplyOthers={onApplyOthers ? (urls) => onApplyOthers(it.key as SlotKey, urls) : undefined} />
                           {canEdit && it.key === "images" && slotable.images && Object.keys(slotArr.images).length > 0 && <label className="flex items-start gap-1.5 text-[11px] text-slate-700">
                             <input type="checkbox" checked={orderToSys} disabled={sending} onChange={(e) => setOrderToSys(e.target.checked)} className="mt-0.5" />
                             <span>{t("บันทึกลำดับนี้เข้าระบบด้วย (ร่างของร้านนี้ · ย้อนได้)", "Also save this order to the system (this shop's draft · undoable)")}{!orderToSys ? t(" · ไม่ติ๊ก = แก้แค่บนร้าน ระบบเรียงเหมือนเดิม", " · unticked = shop only, system order unchanged") : ""}</span>
@@ -849,7 +897,9 @@ function AttrTable({ fields, pick, onPick, canShop, canSys }: { fields: AttrFiel
 // ───────── รูป: 2 แถวเรียงตามลำดับ (บนร้าน / หลังส่ง) + กดดูรูปใหญ่ ─────────
 // เจ้าของขอ 2026-11-21 "อยากให้โชว์รูปด้วย" (ข้อ 1) · ตัวดูรูปเต็มจอ = ImageLightbox (ของกลาง)
 // รอบ 2 (2026-12-15): เทียบหน้าตาทีละช่อง (ช่อง 1 กับ 1 …) → กรอบส้ม + "ต่าง" · กดรูป = เลือกฝั่งของช่องนั้น (กดซ้ำ = ยกเลิก) · แว่นขยาย = ดูรูปใหญ่
-function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy, slotable, canSys, canShop, onRun, onRunOne, arr, onArrange, onSwap, onAuto, autoBusy, onUndo, canUndo }: {
+function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy, slotable, canSys, canShop, onRun, onRunOne, arr, onArrange, onSwap, onAuto, autoBusy, onUndo, canUndo, prev, onRestore, onApplyOthers }: {
+  /** รูปบนร้านก่อนส่งครั้งล่าสุด + ใส่กลับ (2026-12-18) */ prev?: { urls: string[]; at: string } | null; onRestore?: () => void;
+  /** ใช้ชุดรูประบบนี้กับร้านอื่น (ลิงก์รูประบบตามแถว "หลังส่ง") */ onApplyOthers?: (urls: string[]) => void;
   /** ปุ่มใต้รูปที่ต่าง: ส่งรูปนี้ / ใช้รูปนี้ (เฉพาะร้านที่ส่งทีละช่องได้) */ onRunOne?: (idx: number, side: "shop" | "sys") => void;
   /** รอบ 3 ข้อ 5: ทำตามที่เลือกในแถบนี้ */ onRun?: () => void;
   before: string[]; after: string[]; shopName: string;
@@ -874,10 +924,13 @@ function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy,
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
   }, [sel]);
-  const n = Math.max(before.length, after.length);
+  // ช่องที่จัดไว้เกินท้าย (ใส่รูปเดิมกลับที่มีรูปมากกว่า) = นับรวม
+  const n = Math.max(before.length, after.length, ...Object.keys(arr ?? {}).map((k) => Number(k) + 1));
   const slots = Array.from({ length: n }, (_, i) => i);
   /** แถว "หลังส่ง" ตามที่จัดไว้ (ช่องที่ไม่ได้จัด = รูประบบช่องนั้น) */
-  const shown = slots.map((i) => { const x = arr?.[i]; return x ? ((x.s === "sys" ? after[x.i] : before[x.i]) ?? "") : after[i] ?? ""; });
+  const shown = slots.map((i) => { const x = arr?.[i]; return x ? ((x.s === "sys" ? after[x.i] : x.s === "shop" ? before[x.i] : x.s === "prev" ? prev?.urls[x.i] : "") ?? "") : after[i] ?? ""; });
+  /** โชว์แค่ช่องที่ไม่ตรง (2026-12-18) — ช่องที่หน้าตาเหมือนและยังไม่ได้แตะ พับไว้ · เฉพาะตอนเลือกได้ */
+  const [onlyDiff, setOnlyDiff] = useState(true);
   const shownKey = shown.join("|");
   const all: LightboxImage[] = useMemo(() => [
     ...before.map((url, i) => ({ url, group: "shop", label: `บน ${shopName} ตอนนี้ · รูป ${i + 1}/${before.length}${i === 0 ? " (ปก)" : ""}` })),
@@ -903,6 +956,8 @@ function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy,
     const x = arr?.[i];
     if (!x) return null;
     if (isKeep(x, i)) return x.eq != null && x.eq !== i ? t(`= ระบบ ${x.eq + 1}`, `= sys ${x.eq + 1}`) : t("คงของร้าน", "Keep shop");
+    if (x.s === "prev") return t(`รูปเดิม ${x.i + 1}`, `Old ${x.i + 1}`);
+    if (x.s === "none") return t("เอาออก", "Removed");
     return x.s === "shop" ? t(`ร้าน ${x.i + 1}`, `Shop ${x.i + 1}`) : t(`ระบบ ${x.i + 1}`, `Sys ${x.i + 1}`);
   };
   const drop = (at: number, data: string) => {
@@ -976,10 +1031,37 @@ function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy,
       </div>
     );
   };
+  const hideAt = (i: number) => picking && onlyDiff && !!looks && lookOf(i) === "same" && !arr?.[i] && !pick?.[i] && sel !== i;
+  const visible = slots.filter((i) => !hideAt(i));
+  const hiddenN = n - visible.length;
+  /**
+   * แถว "หลังส่ง" เป็นรูประบบล้วนไหม → ลิงก์รูประบบเรียงตามลำดับ (ใช้กับร้านอื่นได้) · มีรูปร้าน/รูปเดิมที่ไม่ใช่รูประบบ = null
+   * ช่องที่คงรูปร้านแต่หน้าตาเหมือนรูประบบ = นับเป็นรูประบบนั้น
+   */
+  const sysOnlyUrls = ((): string[] | null => {
+    const out: string[] = [];
+    for (const i of slots) {
+      const x = arr?.[i]; let u: string | undefined;
+      if (x) {
+        if (x.s === "none") continue;
+        if (x.s === "sys") u = after[x.i];
+        else if (isKeep(x, i) && x.eq != null) u = after[x.eq];
+        else if (isKeep(x, i) && lookOf(i) === "same") u = after[i];
+        else return null;
+      } else if (pick?.[i] === "sys") { u = after[i]; if (!u) continue; }
+      else if (!before[i]) continue;
+      else if (lookOf(i) === "same") u = after[i];
+      else return null;
+      if (u && !out.includes(u)) out.push(u);
+    }
+    return out.length ? out : null;
+  })();
   const lane = (urls: string[], side: "shop" | "sys", label: string, tone: string, count: number) => (
     <div>
       <div className={`mb-1 text-[11px] ${tone}`}>{label} ({count})</div>
-      {n ? <div className="flex gap-1.5 overflow-x-auto pb-1">{slots.map((i) => cell(urls, i, side))}</div> : <div className="text-[11px] text-slate-400">{t("ไม่มีรูป", "No images")}</div>}
+      {n ? <div className="flex gap-1.5 overflow-x-auto pb-1">{visible.map((i) => cell(urls, i, side))}
+        {hiddenN > 0 && <button type="button" onClick={() => setOnlyDiff(false)} className="flex h-16 w-16 shrink-0 items-center justify-center rounded-md border border-dashed border-emerald-300 px-1 text-[10px] text-emerald-700 hover:bg-emerald-50">{t(`ตรงแล้ว ${hiddenN} ช่อง · แสดง`, `${hiddenN} match · show`)}</button>}
+      </div> : <div className="text-[11px] text-slate-400">{t("ไม่มีรูป", "No images")}</div>}
     </div>
   );
   const btn = "h-7 rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
@@ -1001,13 +1083,25 @@ function ImagesCompare({ before, after, shopName, pick, onPick, looks, lookBusy,
               <Icon name="new" /> {autoBusy ? t("กำลังจับคู่…", "Matching…") : t("จับคู่ตามหน้าตา", "Match by look")}
             </button>
           )}
+          {onRestore && arranging && !!prev?.urls.length && (
+            <button type="button" className={btn} onClick={() => { setSel(null); onRestore(); }} title={t(`รูปบน ${shopName} ก่อนส่งรูปครั้งล่าสุด (${prev.at.slice(0, 10)}) — ยังไม่ส่งจนกว่าจะกดส่ง`, `${shopName} images before the last send (${prev.at.slice(0, 10)}) — not sent until you confirm`)}>
+              <Icon name="history" /> {t("ใส่รูปเดิมกลับ", "Restore old images")}
+            </button>
+          )}
           {onUndo && canUndo && <button type="button" className={btn} onClick={() => { setSel(null); onUndo(); }}><Icon name="back" /> {t("ย้อน", "Undo")}</button>}
+          {looks && (diffs.length < n) && <label className="flex items-center gap-1 text-slate-600"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} />{t("โชว์แค่ที่ไม่ตรง", "Only differing")}</label>}
+          {onApplyOthers && arranging && sysOnlyUrls && (nArr > 0 || nPick > 0) && (
+            <button type="button" className={`${btn} border-violet-300 text-violet-700`} onClick={() => onApplyOthers(sysOnlyUrls)} title={t("ร้านอื่นที่ไม่ตรงจะเปิดมาพร้อมชุดรูปนี้ให้ตรวจก่อนส่ง (ยังไม่ส่งเอง)", "Other shops open with this set to check before sending")}>
+              {t("ใช้ชุดนี้กับร้านอื่นด้วย", "Use for other shops too")}
+            </button>
+          )}
           {(nPick > 0 || nArr > 0) && <button type="button" className="h-7 px-1 text-slate-500 hover:underline" onClick={() => { setSel(null); onPick!(slots, null); }}>{t("ล้างที่เลือก", "Clear")}</button>}
           {onRun && nPick > 0 && <button type="button" className="h-7 rounded-md bg-violet-600 px-2 text-white hover:bg-violet-700" onClick={onRun}>{t(`ทำตามที่เลือก (${nPick})`, `Do selected (${nPick})`)}</button>}
         </div>
       )}
       {sel != null && arranging && (
-        <div className="rounded-md bg-sky-50 px-2 py-1 text-[11px] font-medium text-sky-800">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-sky-50 px-2 py-1 text-[11px] font-medium text-sky-800">
+          {arr?.[sel]?.s !== "none" && <button type="button" className={btn} onClick={() => { onArrange!(sel, { s: "none", i: 0 }); setSel(null); }} title={t("เอารูปช่องนี้ออกจากร้าน (ยังไม่ส่งจนกว่าจะกดส่ง)", "Remove this slot from the shop (not sent until you confirm)")}><Icon name="delete" /> {t("เอาช่องนี้ออก", "Remove slot")}</button>}
           {t(`ช่อง ${sel + 1}: กดรูปบนร้านที่จะเอามาแทน หรือกดอีกช่องในแถว “หลังส่ง” เพื่อสลับกัน · กดปุ่มเดิมซ้ำ / Esc = ยกเลิก`, `Slot ${sel + 1}: click a shop image to put here, or another slot in “After send” to swap · click again / Esc = cancel`)}
         </div>
       )}

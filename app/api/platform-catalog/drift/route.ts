@@ -28,6 +28,7 @@
  *  POST build … + price_override { รหัส: บาท } → ราคาที่พิมพ์เอง ส่งขึ้นร้านเลย (TikTok/LINE ไม่มีราคาแยกร้าน)
  *  POST build … + slots { images?|desc_images?: [ลำดับช่อง] } → ส่งรูปเฉพาะช่องที่เลือก (ช่องอื่นคงรูปเดิมบนร้าน)
  *  POST build … + slot_map { images?|desc_images?: { ช่อง: ["sys"|"shop", ลำดับ] } } → ช่องที่เลือกส่ง เอารูปจากช่องอื่นได้ (สลับ/แทน · 2026-12-18)
+ *  build ที่ส่งรูป → จด raw.sys_sync.img_prev (รูปบนร้านก่อนส่ง) · slot_map รับ ["prev", ลำดับ] = ใส่รูปเดิมกลับ · ["none", 0] = เอาช่องนั้นออก · image_look ตอบ prev (2026-12-18)
  *  POST { action:"image_match", listing_id } → จับคู่รูปตามหน้าตาข้ามช่อง { match: { images: [ลำดับรูประบบ|null ต่อช่องบนร้าน], desc_images } } (products.platforms.view · ไม่แตะอะไร)
  *  POST { action:"slot_order", listing_id, key: images|desc_images, order: [["sys"|"shop", ลำดับ]] } → บันทึกลำดับรูปที่จัดไว้เข้าร่างของร้านนี้ { before, changed, failed, check } · slot_order_undo { before } → ย้อน
  *  POST { action:"image_look", listing_id } → เทียบหน้าตารูปตัวเลือกทีละรหัส { looks: { CODE: same|diff|unknown } } (products.platforms.view · ไม่แตะอะไร)
@@ -183,7 +184,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
   if (action === "image_look") {
     const r = await driftImageLooks(admin, listingId, userId);
-    return r.ok ? json({ looks: r.looks, slots: r.slots, slotable: r.slotable, check: r.check ?? null, error: null }) : json({ looks: null, error: r.error }, r.status);
+    return r.ok ? json({ looks: r.looks, slots: r.slots, slotable: r.slotable, prev: r.prev ?? {}, check: r.check ?? null, error: null }) : json({ looks: null, error: r.error }, r.status);
   }
   if (action === "image_match") {
     const r = await driftImageMatch(admin, listingId, userId);
@@ -191,7 +192,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
   if (action === "slot_order") {
     const k = SLOT_KEYS.includes(String(body.key) as SlotKey) ? (String(body.key) as SlotKey) : null;
-    const order: SlotSource[] = Array.isArray(body.order) ? Object.values(cleanSlotMap(Object.fromEntries((body.order as unknown[]).map((x, i) => [i, x])))) : [];
+    // บันทึกลำดับเข้าระบบ: เอาเฉพาะรูประบบ/รูปร้าน (รูปก่อนส่ง/ช่องที่เอาออก ไม่ใช่รูปของสินค้า)
+    const order: SlotSource[] = Array.isArray(body.order) ? Object.values(cleanSlotMap(Object.fromEntries((body.order as unknown[]).map((x, i) => [i, x])))).filter((x) => x[0] === "sys" || x[0] === "shop") : [];
     if (!k || !order.length) return json({ error: "ยังไม่ได้จัดลำดับรูป" }, 400);
     const r = await saveSlotOrder(admin, listingId, k, order, userId);
     if (!r.ok) return json({ error: r.error }, r.status);
