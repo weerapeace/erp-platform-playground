@@ -30,7 +30,7 @@ import { guardApi } from "@/lib/api-auth";
 import { auditChangeMeta, writeAudit } from "@/lib/audit";
 import { ARRANGE_DONE_PS, ARRANGE_NEED_PS, arrangedNotShipped, awaitingArrange } from "@/lib/ship-arrange";
 import {
-  PLATFORM_ORDER_STATUSES, bangkokDayRange, checkTransition, isPlatformOrderStatus, needsAction, shipDue,
+  PLATFORM_ORDER_STATUSES, bangkokDayRange, checkTransition, isPlatformOrderStatus, needsAction, shipDue, inToHandOverTab, inAwaitingPickupTab,
   type PlatformOrderRow, type PlatformBrandCard,
 } from "@/lib/platform-order-status";
 import { demoOrder, demoOrders, isDemoId } from "@/lib/platform-order-demo";
@@ -42,7 +42,7 @@ import { explodeOrderItemsForPrint } from "@/lib/sku-set-server";
 import { riskyOrderIds } from "@/lib/risky-buyers-server";
 import { loadSkuStock } from "@/lib/sku-stock";
 import { fetchAllPages } from "@/lib/fetch-all";
-import { NOT_PLATFORM_WH_OR } from "@/lib/platform-warehouse";
+import { NOT_PLATFORM_WH_OR, PLATFORM_WH_FLAG_IN } from "@/lib/platform-warehouse";
 import { OWN_LABEL_KEY, bangkokDayBounds, parseOwnLabel } from "@/lib/platform-order-settings";
 
 export const dynamic = "force-dynamic";
@@ -69,6 +69,8 @@ type ListParams = {
   off?: OffPair[];
   /** แท็บแบบ Zort (2026-11-23): รอชำระ = ผู้ซื้อยังไม่จ่าย · ส่งด่วน = ยังไม่ส่ง + ขนส่งด่วน (Instant/Same day) */
   unpaid?: boolean; urgent?: boolean; toship?: boolean;
+  /** รอรถเข้ารับ (2026-12-18) = ยังไม่ส่ง + แพ็คจริงแล้ว (packed_at) · ไม่ใช่ใบคลังแพลตฟอร์ม — กติกา inAwaitingPickupTab */
+  pickup?: boolean;
   /** แบบ B (2026-12-17): รอชำระ = เก็บปลายทาง ยังไม่ส่ง · จัดส่งด่วน = ยังไม่ส่ง + (Instant หรือ กำหนดส่งภายในวันนี้/เลยแล้ว) */
   cod?: boolean; rush?: boolean;
   /** ช่วงวันสั่ง (เวลาไทย YYYY-MM-DD) */
@@ -115,8 +117,11 @@ function applyFilters(q: any, p: ListParams) {
   }
   if (p.status && isPlatformOrderStatus(p.status)) q = q.eq("status", p.status);
   if (p.unpaid) q = q.neq("status", "cancelled").in("platform_status", UNPAID_PS);
-  // รอโอน แบบ Zort (เจ้าของสั่ง 2026-12-17) = จ่ายแล้ว ยังไม่ส่ง (รวมเก็บปลายทาง · รวมจองขนส่งแล้วรอรับ) · ไม่นับใบส่งจากคลัง Shopee
-  if (p.toship) q = q.in("status", OPEN_STATUSES).or(`platform_status.is.null,platform_status.not.in.(${NOT_ACTIVE_PS})`).or(NOT_PLATFORM_WH_OR);
+  // รอโอน แบบ Zort (เจ้าของสั่ง 2026-12-17 · แก้ 2026-12-18) = จ่ายแล้ว ยังไม่ส่ง + ยังไม่ได้แพ็คจริง (รวมเก็บปลายทาง · รวมจองขนส่งแล้วรอรับ)
+  //   ใบที่คลัง Shopee ส่งเอง = อยู่รอโอนด้วย (แบบ Zort · ป้าย Shopee Warehouse) · ตรงกับ inToHandOverTab
+  if (p.toship) q = q.in("status", OPEN_STATUSES).or(`platform_status.is.null,platform_status.not.in.(${NOT_ACTIVE_PS})`).or(`packed_at.is.null,${PLATFORM_WH_FLAG_IN}`);
+  // รอรถเข้ารับ (2026-12-18) = จ่ายแล้ว ยังไม่ส่ง + แพ็คจริงแล้ว · ไม่นับใบคลัง Shopee (ไม่ได้แพ็คเอง) · ตรงกับ inAwaitingPickupTab
+  if (p.pickup) q = q.in("status", OPEN_STATUSES).or(`platform_status.is.null,platform_status.not.in.(${NOT_ACTIVE_PS})`).not("packed_at", "is", null).or(NOT_PLATFORM_WH_OR);
   if (p.riskyIds) q = q.in("id", p.riskyIds.length ? p.riskyIds : ["00000000-0000-0000-0000-000000000000"]);
   // ส่งด่วน = Instant เท่านั้น (เจ้าของสั่ง 2026-12-06 · ตรงกับ isUrgentCarrier + เตือนในสถานีแพ็ค)
   if (p.urgent) q = q.in("status", OPEN_STATUSES).ilike("carrier", "%instant%");
@@ -178,7 +183,7 @@ function toRow(r: Record<string, unknown>): PlatformOrderRow {
     shipping_status: (r.shipping as OrderShipping | null)?.status ?? null, shipping_courier: (r.shipping as OrderShipping | null)?.courierCode ?? null,
     shipping_mode: (r.shipping as OrderShipping | null)?.mode ?? null, cod_amount: Number(r.cod_amount) || 0, channel: (r.channel as string) ?? null,
     packed_at: (r.packed_at as string) ?? null, buyer_message: (r.buyer_message as string) || (r.tt_message as string) || (r.ls_message as string) || null,
-    delivery_option: (r.delivery_option as string) ?? null,
+    delivery_option: (r.delivery_option as string) ?? null, wh_flag: (r.wh_flag as string) ?? null,
   };
 }
 
@@ -197,6 +202,8 @@ function demoList(p: ListParams, page: number, size: number) {
     if (p.booked && !(o.shipping_status && o.shipping_status !== "cancel" && o.status !== "shipped" && o.status !== "cancelled")) return false;
     if (p.arrange === "need" && !awaitingArrange(o)) return false;
     if (p.arrange === "done" && !arrangedNotShipped(o)) return false;
+    if (p.toship && !inToHandOverTab(o)) return false;
+    if (p.pickup && !inAwaitingPickupTab(o)) return false;
     if (p.cod && !(Number(o.cod_amount) > 0 && ["new", "confirmed", "packed"].includes(o.status))) return false;
     if (p.rush && !(["new", "confirmed", "packed"].includes(o.status) && (/instant/i.test(o.carrier ?? "") || ["late", "today"].includes(shipDue(o, now))))) return false;
     return true;
@@ -214,6 +221,8 @@ function demoList(p: ListParams, page: number, size: number) {
     view_total: { todo: all.length, history: 0 },
     arrange_need: all.filter((o) => awaitingArrange(o)).length,
     to_print: all.filter((o) => arrangedNotShipped(o)).length,
+    toship: all.filter((o) => inToHandOverTab(o)).length,
+    pickup: all.filter((o) => inAwaitingPickupTab(o)).length,
     cod: all.filter((o) => Number(o.cod_amount) > 0 && ["new", "confirmed", "packed"].includes(o.status)).length,
     rush: all.filter((o) => ["new", "confirmed", "packed"].includes(o.status) && (/instant/i.test(o.carrier ?? "") || ["late", "today"].includes(shipDue(o, now)))).length,
   };
@@ -298,7 +307,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const p: ListParams = {
     platformId: (sp.get("platform_id") ?? "").trim(), brandId: (sp.get("brand_id") ?? "").trim(),
     view: (sp.get("view") ?? "todo").trim(), status: (sp.get("status") ?? "").trim(), q: (sp.get("q") ?? "").trim(),
-    due: (sp.get("due") ?? "").trim(), invoice: (sp.get("invoice") ?? "").trim(), active: sp.get("active") === "1", booked: sp.get("booked") === "1", unpaid: sp.get("unpaid") === "1", toship: sp.get("toship") === "1", urgent: sp.get("urgent") === "1",
+    due: (sp.get("due") ?? "").trim(), invoice: (sp.get("invoice") ?? "").trim(), active: sp.get("active") === "1", booked: sp.get("booked") === "1", unpaid: sp.get("unpaid") === "1", toship: sp.get("toship") === "1", pickup: sp.get("pickup") === "1", urgent: sp.get("urgent") === "1",
     cod: sp.get("cod") === "1", rush: sp.get("rush") === "1", from: (sp.get("from") ?? "").trim(), to: (sp.get("to") ?? "").trim(),
     off: parseOff(sp.get("off") ?? ""), label: ["none", "done"].includes(sp.get("label") ?? "") ? String(sp.get("label")) : "",
     arrange: ["need", "done"].includes(sp.get("arrange") ?? "") ? String(sp.get("arrange")) : "",
@@ -320,7 +329,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       .then((r: { count: number | null }) => r.count ?? 0);
   // การ์ด = ทั้งร้าน/ทั้งมุมมอง ไม่ขึ้นกับตัวกรองย่อย (สถานะ/คำค้น/กำหนดส่ง/ใบกำกับ)
   //   ช่วงวันสั่ง (from/to) ไม่ล้าง — ตัวเลขทุกแท็บนับในช่วงวันที่เลือก (แบบ Zort)
-  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, toship: false, urgent: false, cod: false, rush: false, label: "", labelIds: undefined, arrange: "", riskyIds: undefined };
+  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, toship: false, pickup: false, urgent: false, cod: false, rush: false, label: "", labelIds: undefined, arrange: "", riskyIds: undefined };
 
   // เรียง: ออเดอร์ล่าสุดก่อน (เจ้าของขอ 2026-11-22) · การ์ด "เลยกำหนดส่ง/ต้องส่งวันนี้" หรือ ?sort=due = ใกล้กำหนดส่งก่อน
   const byDue = sp.get("sort") === "due" || p.due === "late" || p.due === "today";
@@ -330,7 +339,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     : listQ.order("ordered_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
   listQ = listQ.range((page - 1) * size, page * size - 1);
   const sumP = sp.get("sum") === "1" ? sumTotals(admin, p) : Promise.resolve(null);   // วิ่งพร้อมรายการ ไม่รอกัน
-  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, toshipN, urgentN, arrangeNeed, toPrint, riskyN, codN, rushN] = await Promise.all([
+  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, toshipN, urgentN, arrangeNeed, toPrint, riskyN, codN, rushN, pickupN] = await Promise.all([
     listQ,
     Promise.all(PLATFORM_ORDER_STATUSES.map((st) => count({ ...scope, status: st }))),
     count({ ...scope, view: "todo", active: true }),
@@ -349,6 +358,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     allRisky.length ? count({ ...scope, view: "todo", active: true, riskyIds: allRisky }) : Promise.resolve(0),
     count({ ...scope, view: "todo", cod: true }),
     count({ ...scope, view: "todo", rush: true }),
+    count({ ...scope, view: "todo", pickup: true }),
   ]);
   if (list.error) return NextResponse.json({ error: "โหลดออเดอร์ไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
   const by: Record<string, number> = {};
@@ -378,7 +388,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   return NextResponse.json({
     orders: listRows.map((r) => ({ ...r, ...productSummary(media.get(r.id) ?? []), stock: stockOf(media.get(r.id) ?? []), docs: { pick: pk.has(r.id), pack: pc.has(r.id) || !!r.packed_at, label: lb.has(r.id) } })),
     total: list.count ?? 0, page, page_size: size, sum_total: sumRes && sumRes.n === (list.count ?? -1) ? sumRes.sum : null,
-    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, toship: toshipN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint, risky: riskyN, cod: codN, rush: rushN },
+    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, toship: toshipN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint, risky: riskyN, cod: codN, rush: rushN, pickup: pickupN },
     own_label: ownLabel, error: null,
   });
 }

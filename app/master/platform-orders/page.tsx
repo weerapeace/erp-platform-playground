@@ -53,6 +53,7 @@ import { StatFilterDropdown } from "@/components/stat-filter-cards/dropdown";
 import type { StatFilterCard } from "@/components/stat-filter-cards";
 import { DateRangeInput } from "@/components/date-input/range";
 import { bangkokDayKey } from "@/lib/platform-order-settings";
+import { platformWhChannelLabel } from "@/lib/platform-warehouse";
 
 // มุมมอง (2026-12-17 เจ้าของเลือก widget ข้อ 1,2,3,4,6): "normal" = มุมมองเดิม (หน้าตาเหมือนเดิมทุกอย่าง) · "compact" = มุมมองกะทัดรัด
 //   ตารางแน่น ไม่มีรูป เห็น 12+ แถว · ป้ายจิ๋วพิมพ์แล้ว หยิบ/แพ็ก/ปะหน้า · บรรทัดสรุปจำนวน+มูลค่ารวม · การ์ดแบรนด์เป็นชิป · เลือกคอลัมน์เองได้
@@ -74,17 +75,17 @@ function dayHeadLabel(key: string, t: (th: string, en: string) => string): strin
 
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
 type Brand = { id: string; name: string };
-type Summary = { toship?: number; cod?: number; rush?: number; risky?: number; unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
+type Summary = { toship?: number; pickup?: number; cod?: number; rush?: number; risky?: number; unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
 // วงกลมแพลตฟอร์มที่ปิดไว้ — จำต่อเครื่อง/ผู้ใช้ (เจ้าของเลือก 2026-11-22 ข้อ 2) · เปิดในโหมดส่วนตัว/ล้างข้อมูลเว็บ = เริ่มใหม่ (เปิดทุกวง)
 const OFF_KEY = "platform-orders.off.v1";
 const readOff = (): string[] => { try { const v = JSON.parse(localStorage.getItem(OFF_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 40) : []; } catch { return []; } };
 const saveOff = (v: string[]) => { try { localStorage.setItem(OFF_KEY, JSON.stringify(v)); } catch { /* เก็บไม่ได้ก็ยังใช้ได้ (แค่ไม่จำ) */ } };
-type CardKey = "toship" | "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "cod" | "rush" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
+type CardKey = "toship" | "pickup" | "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "cod" | "rush" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
 const PAGE_SIZE = 50;
 /** การ์ดที่เปิดตรงจากลิงก์ ?card= ได้ (แท็บของมุม "ต้องจัดส่ง") */
-const URL_CARDS = new Set<CardKey>(["toship", "all", "todo", "arrange", "toprint", "unpaid", "cod", "rush", "urgent", "late", "today", "booked", "invoice", "risky", "shipped", "cancelled"]);
-/** แท็บหลัก 5 แท็บแบบ Zort (เจ้าของเลือกแบบ B 2026-12-17) — ที่เหลืออยู่ในปุ่ม "ตัวกรองเพิ่ม" */
-const MAIN_CARDS: CardKey[] = ["all", "toship", "cod", "shipped", "rush"];
+const URL_CARDS = new Set<CardKey>(["toship", "pickup", "all", "todo", "arrange", "toprint", "unpaid", "cod", "rush", "urgent", "late", "today", "booked", "invoice", "risky", "shipped", "cancelled"]);
+/** แท็บหลักแบบ Zort (เจ้าของเลือกแบบ B 2026-12-17 · + รอรถเข้ารับ 2026-12-18) — ที่เหลืออยู่ในปุ่ม "ตัวกรองเพิ่ม" */
+const MAIN_CARDS: CardKey[] = ["all", "toship", "pickup", "cod", "shipped", "rush"];
 
 /** การ์ด → ตัวกรองที่ส่งให้ API */
 function cardParams(k: CardKey): Record<string, string> {
@@ -95,7 +96,8 @@ function cardParams(k: CardKey): Record<string, string> {
     case "late": return { due: "late" };
     case "today": return { due: "today" };
     case "unpaid": return { unpaid: "1" };
-    case "toship": return { toship: "1" };                       // รอโอน แบบ Zort = จ่ายแล้ว ยังไม่ส่ง (2026-12-17)
+    case "toship": return { toship: "1" };                       // รอโอน แบบ Zort = จ่ายแล้ว ยังไม่ได้แพ็ค (+ ใบคลัง Shopee) (2026-12-18)
+    case "pickup": return { pickup: "1" };                       // รอรถเข้ารับ = แพ็คแล้ว ยังไม่ส่ง (2026-12-18)
     case "cod": return { cod: "1" };                               // รอชำระ = เก็บปลายทาง ยังไม่ส่ง (2026-12-17)
     case "rush": return { rush: "1" };                             // จัดส่งด่วน = Instant + เลยกำหนด + ต้องส่งวันนี้
     case "urgent": return { urgent: "1" };
@@ -200,7 +202,8 @@ function CompactCard({ o, platform, risk, ownLabel }: { o: PlatformOrderRow; pla
       </div>
       <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-500">
         <span className="flex min-w-0 items-center gap-1">
-          {platform ? <PlatformIcon code={platform.code} iconKey={platform.icon_key} size={14} /> : null}
+          {platform ? <span title={platformWhChannelLabel(o.wh_flag) ?? platform.name_th} className="inline-flex"><PlatformIcon code={platform.code} iconKey={platform.icon_key} size={14} /></span> : null}
+          {platformWhChannelLabel(o.wh_flag) && <span className="shrink-0 rounded bg-orange-50 px-1 text-[10px] text-orange-700">{platformWhChannelLabel(o.wh_flag)}</span>}
           <span className="truncate">{o.customer_name || "—"} · {shortOrderDate(o.ordered_at ?? o.created_at)}</span>
         </span>
         <StatusChip s={o.status} small />
@@ -218,7 +221,7 @@ function OrderCard({ o, fresh, platform, onArrange, risk }: { o: PlatformOrderRo
     <div className="space-y-1.5 text-xs">
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-mono text-slate-800">{o.order_no || o.external_order_id || "—"}</span>{fresh && <span className="shrink-0 rounded bg-emerald-50 px-1.5 text-[10px] font-medium text-emerald-700">เพิ่งจอง</span>}</span>
-        {platform ? <PlatformBadge code={platform.code} name={platform.name_th} iconKey={platform.icon_key} size="xs" /> : <span className="rounded-full border border-slate-200 px-1.5 text-[11px] text-slate-600">{manualChannelLabel(o.channel) || "สร้างเอง"}</span>}
+        {platform ? <PlatformBadge code={platform.code} name={platformWhChannelLabel(o.wh_flag) ?? platform.name_th} iconKey={platform.icon_key} size="xs" /> : <span className="rounded-full border border-slate-200 px-1.5 text-[11px] text-slate-600">{manualChannelLabel(o.channel) || "สร้างเอง"}</span>}
       </div>
       <ProductCell o={o} />
       <div className="flex items-center justify-between gap-2"><span className="flex flex-wrap items-center gap-1.5"><PackedTag o={o} /><span className="text-[11px] text-slate-500">สต๊อก</span> <StockCell o={o} /></span><PayPill o={o} /></div>
@@ -365,7 +368,9 @@ function PlatformOrdersInner() {
     : [
       { key: "all", label: t("ทั้งหมด", "All"), n: summary?.view_total.todo },
       // รอโอน แบบ Zort (เจ้าของสั่ง 2026-12-17): จ่ายแล้ว ยังไม่ส่ง · "ลูกค้ายังไม่จ่าย" ย้ายไปตัวกรองเพิ่ม
-      { key: "toship", label: t("รอโอน", "To hand over"), n: summary?.toship, tip: t("จ่ายแล้ว ยังไม่ส่ง (รวมเก็บปลายทาง และจองขนส่งแล้วรอรับ) · ไม่นับใบส่งจากคลัง Shopee", "Paid, not shipped yet (incl. COD and courier booked) · excludes Shopee-warehouse orders") },
+      { key: "toship", label: t("รอโอน", "To hand over"), n: summary?.toship, tip: t("จ่ายแล้ว ยังไม่ได้แพ็ค (รวมเก็บปลายทาง) · รวมใบที่คลัง Shopee ส่งเอง (ป้าย Shopee Warehouse ไม่ต้องแพ็ค) · แพ็คเสร็จแล้วย้ายไป \"รอรถเข้ารับ\"", "Paid, not packed yet (incl. COD) · includes Shopee Warehouse orders (no packing needed) · moves to \"Awaiting pickup\" once packed") },
+      // รอรถเข้ารับ (เจ้าของเลือก 2026-12-18): แพ็คจริงแล้ว รอร้าน/ขนส่งรับ → ร้านแจ้งส่งแล้วไป "สำเร็จ"
+      { key: "pickup", label: t("รอรถเข้ารับ", "Awaiting pickup"), n: summary?.pickup, tip: t("แพ็คเสร็จแล้ว รอขนส่งมารับ · พอร้านแจ้งว่าส่งแล้วจะย้ายไป \"สำเร็จ\"", "Packed, waiting for the courier · moves to \"Completed\" once the shop marks it shipped") },
       { key: "cod", label: t("รอชำระ", "COD pending"), n: summary?.cod, tip: t("เก็บเงินปลายทาง ยังไม่ส่ง (ยังไม่ได้เงิน)", "Cash on delivery, not shipped yet (not collected)") },
       { key: "shipped", label: t("สำเร็จ", "Completed"), n: summary?.by_status.shipped },
       // ข้อ 3.2: ตัวแดงเมื่อมีงาน + ⓘ บอกว่ารวมอะไร
@@ -417,7 +422,7 @@ function PlatformOrdersInner() {
       const p = o.platform_id ? pf.get(o.platform_id) : null;
       return (
         <div className="min-w-0 text-xs">
-          {p ? <PlatformBadge code={p.code} name={p.name_th} iconKey={p.icon_key} size="xs" />
+          {p ? <PlatformBadge code={p.code} name={platformWhChannelLabel(o.wh_flag) ?? p.name_th} iconKey={p.icon_key} size="xs" />
             : (o.source === "manual" || (o.source === "demo" && o.channel)) ? <span className="rounded-full border border-slate-200 px-1.5 text-[11px] text-slate-600">{manualChannelLabel(o.channel) || "สร้างเอง"}{o.source === "demo" ? " (ตัวอย่าง)" : ""}</span>
             : o.source === "demo" ? <PlatformBadge code="shopee" name="Shopee (ตัวอย่าง)" size="xs" /> : <span className="text-slate-300">—</span>}
           {o.brand_id && brandName.get(o.brand_id) && <div className="mt-0.5 truncate text-[11px] text-slate-400">{brandName.get(o.brand_id)}</div>}
@@ -494,7 +499,7 @@ function PlatformOrdersInner() {
     { key: "cust", header: t("ลูกค้า", "Customer"), label: t("ลูกค้า", "Customer"), width: "1fr", cell: (o) => <span className="flex min-w-0 items-center gap-1"><span className="truncate text-xs text-sky-700">{o.customer_name || "—"}</span><RiskyBuyerChip risk={risks.get(o.id)} /></span> },
     { key: "ch", header: t("ช่องทาง", "Channel"), label: t("ช่องทาง", "Channel"), width: "1fr", cell: (o) => {
       const p = o.platform_id ? pf.get(o.platform_id) : null;
-      const name = p ? p.name_th : o.source === "demo" && !o.channel ? "Shopee" : manualChannelLabel(o.channel) || (o.source === "manual" ? t("สร้างเอง", "Manual") : "");
+      const name = p ? (platformWhChannelLabel(o.wh_flag) ?? p.name_th) : o.source === "demo" && !o.channel ? "Shopee" : manualChannelLabel(o.channel) || (o.source === "manual" ? t("สร้างเอง", "Manual") : "");
       return (
         <span className="flex min-w-0 items-center gap-1 text-xs text-slate-700" title={o.brand_id ? brandName.get(o.brand_id) : undefined}>
           {p ? <PlatformIcon code={p.code} iconKey={p.icon_key} size={14} /> : o.source === "demo" && !o.channel ? <PlatformIcon code="shopee" size={14} /> : null}

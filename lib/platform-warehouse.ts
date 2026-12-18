@@ -156,6 +156,15 @@ export function platformWhShipLabel(flag: string | null | undefined): { th: stri
   const def = PLATFORM_WAREHOUSES.find((p) => p.fulfilledFlags.includes(f));
   return def ? { th: `ส่งจากคลัง ${def.label}`, en: `Ships from ${def.label_en} warehouse` } : null;
 }
+/** ตัวกรอง PostgREST (ใส่ใน .or คู่กับเงื่อนไขอื่น) "เป็นใบส่งจากคลังแพลตฟอร์ม" — แท็บรอโอนในศูนย์ออเดอร์ (2026-12-18) */
+export const PLATFORM_WH_FLAG_IN = `raw->shopee->>fulfillment_flag.in.(${PLATFORM_WAREHOUSES.flatMap((p) => p.fulfilledFlags).join(",")})`;
+/** ป้ายช่องทางของใบที่คลังแพลตฟอร์มส่งเอง: "Shopee Warehouse" (ชื่อเดียวทั้งไทย/อังกฤษ · เจ้าของเลือก 2026-12-18 แบบ Zort) · ไม่ใช่ = null (ใช้ชื่อแพลตฟอร์มเดิม) */
+export function platformWhChannelLabel(flag: string | null | undefined): string | null {
+  if (!flag) return null;
+  const f = flag.trim().toLowerCase();
+  const def = PLATFORM_WAREHOUSES.find((p) => p.fulfilledFlags.includes(f));
+  return def ? `${def.label_en} Warehouse` : null;
+}
 
 // ───────── รอบ 2: ตัดคลังแพลตฟอร์มตามออเดอร์ที่แพลตฟอร์มส่งเอง (เจ้าของสั่ง 2026-12-17 "เริ่มรอบ 2") ─────────
 /** อ้างอิงในประวัติสต๊อก — reference_id = platform_orders.id · ตัด = out จากคลังแพลตฟอร์ม · คืน (ยกเลิก) = in */

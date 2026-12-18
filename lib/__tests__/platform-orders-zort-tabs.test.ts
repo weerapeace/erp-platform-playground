@@ -1,0 +1,46 @@
+import { describe, it, expect } from "vitest";
+import { inAwaitingPickupTab, inToHandOverTab } from "@/lib/platform-order-status";
+import { NOT_PLATFORM_WH_OR, PLATFORM_WH_FLAG_IN, platformWhChannelLabel } from "@/lib/platform-warehouse";
+
+// แท็บ "รอโอน" / "รอรถเข้ารับ" ในศูนย์ออเดอร์ (เจ้าของเลือก 2026-12-18) — ตรงกับตัวกรอง toship / pickup ใน app/api/platform-orders
+const WH = "fulfilled_by_shopee";
+const o = (p: Record<string, unknown>) => ({ status: "confirmed", platform_status: "READY_TO_SHIP", packed_at: null, wh_flag: null, source: "api", ...p }) as Parameters<typeof inToHandOverTab>[0];
+
+describe("แท็บรอโอน / รอรถเข้ารับ", () => {
+  it("จ่ายแล้ว ยังไม่แพ็ค = รอโอน · แพ็คแล้ว = รอรถเข้ารับ (ไม่อยู่ 2 แท็บพร้อมกัน)", () => {
+    expect(inToHandOverTab(o({}))).toBe(true);
+    expect(inAwaitingPickupTab(o({}))).toBe(false);
+    const packed = o({ packed_at: "2026-12-18T03:00:00Z", status: "packed" });
+    expect(inToHandOverTab(packed)).toBe(false);
+    expect(inAwaitingPickupTab(packed)).toBe(true);
+  });
+  it("status packed จากร้านนัดส่ง แต่ยังไม่แพ็คจริง (packed_at ว่าง) = ยังอยู่รอโอน", () => {
+    const arranged = o({ status: "packed", packed_at: null });
+    expect(inToHandOverTab(arranged)).toBe(true);
+    expect(inAwaitingPickupTab(arranged)).toBe(false);
+  });
+  it("ใบคลัง Shopee อยู่รอโอนเสมอ ไม่ไปรอรถเข้ารับ", () => {
+    expect(inToHandOverTab(o({ wh_flag: WH }))).toBe(true);
+    expect(inToHandOverTab(o({ wh_flag: WH, packed_at: "2026-12-18T03:00:00Z" }))).toBe(true);
+    expect(inAwaitingPickupTab(o({ wh_flag: WH, packed_at: "2026-12-18T03:00:00Z" }))).toBe(false);
+  });
+  it("ส่งแล้ว/ยกเลิก/ยังไม่จ่าย ไม่อยู่ทั้ง 2 แท็บ", () => {
+    for (const x of [o({ status: "shipped", packed_at: "2026-12-18T03:00:00Z" }), o({ status: "cancelled" }), o({ platform_status: "UNPAID" }), o({ platform_status: "ON_HOLD" })]) {
+      expect(inToHandOverTab(x)).toBe(false);
+      expect(inAwaitingPickupTab(x)).toBe(false);
+    }
+  });
+});
+
+describe("ป้ายช่องทาง Shopee Warehouse + ตัวกรองฐานข้อมูล", () => {
+  it("ใบคลัง Shopee = Shopee Warehouse · อื่น ๆ = null", () => {
+    expect(platformWhChannelLabel(WH)).toBe("Shopee Warehouse");
+    expect(platformWhChannelLabel(" Fulfilled_By_Shopee ")).toBe("Shopee Warehouse");
+    expect(platformWhChannelLabel("fulfilled_by_local_seller")).toBeNull();
+    expect(platformWhChannelLabel(null)).toBeNull();
+  });
+  it("ตัวกรอง PostgREST เป็นคู่ตรงข้ามกัน", () => {
+    expect(PLATFORM_WH_FLAG_IN).toBe("raw->shopee->>fulfillment_flag.in.(fulfilled_by_shopee)");
+    expect(NOT_PLATFORM_WH_OR).toContain("fulfillment_flag.not.in.(fulfilled_by_shopee)");
+  });
+});

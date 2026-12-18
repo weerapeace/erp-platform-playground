@@ -37,6 +37,8 @@ export type PlatformOrderRow = {
   packed_at?: string | null; buyer_message?: string | null;
   /** ตัวเลือกจัดส่งของร้าน (TikTok เช่น Next-day delivery) — ป้ายใต้แถว */
   delivery_option?: string | null;
+  /** ใครส่ง (Shopee fulfillment_flag) — ส่งจากคลังแพลตฟอร์ม = ป้ายช่องทาง "Shopee Warehouse" (lib/platform-warehouse) */
+  wh_flag?: string | null;
   docs?: { pick: boolean; pack: boolean; label: boolean };
   /** สต๊อกคลังกลางของสินค้าในออเดอร์ (lib/sku-stock · 2026-12-06): ok พอทุกรายการ · short มีรายการไม่พอ · partial รู้ยอดบางรายการ · nodata ยังไม่มียอด · min = คงเหลือน้อยสุด */
   stock?: { state: "ok" | "short" | "partial" | "nodata"; min: number | null } | null;
@@ -468,6 +470,16 @@ export function needsAction(o: { status: string; source?: string | null; platfor
   if (isUnpaidPlatformStatus(ps) || ps === "ON_HOLD") return false;
   return o.status === "new" || o.status === "confirmed" || o.status === "packed";
 }
+
+/**
+ * แท็บแบบ Zort ในศูนย์ออเดอร์ (เจ้าของเลือก 2026-12-18) — ตรงกับตัวกรอง toship / pickup ใน app/api/platform-orders
+ *   รอโอน = ต้องลงมือ (จ่ายแล้ว ยังไม่ส่ง) + ยังไม่ได้แพ็คจริง (packed_at ว่าง) · ใบที่คลัง Shopee ส่งเองอยู่ที่นี่เสมอ (ไม่ต้องแพ็ค · ป้าย Shopee Warehouse)
+ *   รอรถเข้ารับ = ต้องลงมือ + แพ็คจริงแล้ว (packed_at มีค่า) + ไม่ใช่ใบคลังแพลตฟอร์ม · ร้านแจ้งส่งแล้ว (shipped) → ไปแท็บสำเร็จ
+ *   ⚠️ status "packed" ไม่ได้แปลว่าแพ็คจริง (ตั้งตอนร้านนัดส่งด้วย) → ดู packed_at เท่านั้น
+ */
+type TabOrder = { status: string; source?: string | null; platform_status?: string | null; packed_at?: string | null; wh_flag?: string | null };
+export const inToHandOverTab = (o: TabOrder) => needsAction(o) && (!o.packed_at || shipsFromPlatformWh(o.wh_flag));
+export const inAwaitingPickupTab = (o: TabOrder) => needsAction(o) && !!o.packed_at && !shipsFromPlatformWh(o.wh_flag);
 
 /**
  * นับเป็นยอดขายไหม (รายงานยอดขายแพลตฟอร์ม lib/platform-sales) — ยกเลิก = ไม่นับ · ผู้ซื้อยังไม่จ่าย (UNPAID ของ Shopee/TikTok จาก API) = ยังไม่นับ

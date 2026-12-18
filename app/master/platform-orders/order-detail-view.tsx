@@ -16,6 +16,7 @@ import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { PlatformBadge } from "@/components/platform-icon";
+import { platformWhChannelLabel } from "@/lib/platform-warehouse";
 import { HoverImage } from "@/components/hover-image";
 import { MiniTable } from "@/components/mini-table";
 import { ErrorState, LoadingState } from "@/components/state-views";
@@ -120,7 +121,7 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
   const pay = PAYMENT_STATE_META[paymentState({ status: order.status, platform_status: pStatus, cod_amount: Number(order.cod_amount) || 0 })];
   const printUrl = (kind: string) => `/print/platform-orders?kind=${kind}&ids=${encodeURIComponent(order.id)}`;
   const channel = order.platform_code
-    ? <PlatformBadge code={order.platform_code} name={order.platform_name ?? order.platform_code} size="xs" />
+    ? <PlatformBadge code={order.platform_code} name={platformWhChannelLabel(((order.raw as { shopee?: { fulfillment_flag?: string | null } } | null)?.shopee?.fulfillment_flag) ?? null) ?? order.platform_name ?? order.platform_code} size="xs" />
     : <span>{manualChannelLabel(raw.channel) || "สร้างเอง"}</span>;
   // ยอดเงินแบบ Zort จากข้อมูลออเดอร์ (Lazada/TikTok ครบ · Shopee ส่วนลด/ค่าธรรมเนียมจริงมาจาก escrow) — lib/platform-order-status orderMoney
   const money = orderMoney(order.platform_code, (order.raw ?? null) as Record<string, unknown> | null, total);
