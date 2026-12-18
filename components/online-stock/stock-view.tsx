@@ -89,7 +89,8 @@ function StockCell({ v, lowAt }: { v: number | null | undefined; lowAt: number }
   return <span className={`tabular-nums ${cls}`}>{n0(v)}</span>;
 }
 
-export function OnlineStockView() {
+/** initialBrandId / initialTab = ค่าตั้งต้นจากหน้าทางเข้า (entry-view · 2026-12-18) — ไม่ส่ง = เหมือนเดิม */
+export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBrandId?: string; initialTab?: string } = {}) {
   const { can } = useAuth();
   const t = useT();
   const canEdit = can("products.platforms.edit");
@@ -102,7 +103,7 @@ export function OnlineStockView() {
     const v = new URLSearchParams(window.location.search).get("view");
     if (v && (v === "attention" || STOCK_VIEWS.some((x) => x.key === v))) setView(v as StockView);
   }, []);
-  const [brandId, setBrandId] = useState("");
+  const [brandId, setBrandId] = useState(initialBrandId);
   const [brands, setBrands] = useState<{ id: string; name: string }[]>([]);
   const [open, setOpen] = useState<TableRow | null>(null);
   const [prItems, setPrItems] = useState<PrCreateItem[] | null>(null);
@@ -119,7 +120,7 @@ export function OnlineStockView() {
   const [transferRows, setTransferRows] = useState<AdjustRow[] | null>(null);
   const toAdjust = (r: TableRow): AdjustRow => ({ sku_id: r.sku_id, code: r.code, erp: r.erp, fg: r.fg ?? null });
   // แท็บ: สต็อก / จับคู่รหัสร้าน — จำใน URL (?tab=match) ให้ลิงก์ตรงเข้าแท็บได้
-  const [tab, setTabState] = useState<OnlineStockTab>("stock");
+  const [tab, setTabState] = useState<OnlineStockTab>(TAB_KEYS.some((x) => x === initialTab) ? (initialTab as OnlineStockTab) : "stock");
   useEffect(() => { const q = new URLSearchParams(window.location.search).get("tab"); if (TAB_KEYS.some((x) => x === q)) setTabState(q as OnlineStockTab); }, []);
   const setTab = (next: OnlineStockTab) => {
     setTabState(next);
