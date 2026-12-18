@@ -159,7 +159,7 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
             <button type="button" title="คัดลอกเลขออเดอร์" onClick={() => void navigator.clipboard?.writeText(orderNo).then(() => toast.success("คัดลอกแล้ว"), () => toast.error("คัดลอกไม่ได้"))} className="text-slate-400 hover:text-slate-600"><Icon value="i:copy" /></button>
           </h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
-            <StatusChip s={order.status} />
+            <StatusChip s={order.status} packedAt={order.packed_at ? String(order.packed_at) : null} />
             {pExtra && <span className="rounded-full border border-slate-200 px-2 py-0.5 text-slate-600">บนร้าน: {pExtra}</span>}
             {isUrgentCarrier(carrier) && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-rose-700" title={carrier ?? undefined}><Icon value="i:bolt" className="mr-0.5" />{carrierTh?.label ?? carrier}</span>}
             {due !== "none" && due !== "later" && <span className={`rounded-full px-2 py-0.5 ${due === "late" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>{SHIP_DUE_LABEL[due]}</span>}

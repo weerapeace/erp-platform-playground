@@ -53,3 +53,14 @@ describe("ป้ายช่องทาง Shopee Warehouse + ตัวกร�
     expect(NOT_PLATFORM_WH_OR).toContain("fulfillment_flag.not.in.(fulfilled_by_shopee)");
   });
 });
+
+describe("ป้ายสถานะ: แพ็กแล้ว เฉพาะแพ็คจริง (2026-12-18)", () => {
+  it("packed แต่ยังไม่แพ็คจริง = นัดส่งแล้ว · แพ็คจริง = แพ็กแล้ว · ไม่รู้ค่า = ชื่อเดิม", async () => {
+    const { statusChipLabel } = await import("@/lib/platform-order-status");
+    expect(statusChipLabel("packed", null)).toMatchObject({ short: "นัดส่งแล้ว", short_en: "Arranged" });
+    expect(statusChipLabel("packed", "2026-12-18T03:00:00Z")).toMatchObject({ short: "แพ็กแล้ว", short_en: "Packed" });
+    expect(statusChipLabel("packed")).toMatchObject({ short: "แพ็กแล้ว" });
+    expect(statusChipLabel("new", null)).toMatchObject({ short: "ต้องจัดส่ง", short_en: "To ship" });
+    expect(statusChipLabel("weird", null)).toMatchObject({ short: "weird", tone: "muted" });
+  });
+});

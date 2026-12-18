@@ -136,9 +136,11 @@ function NoImageBox({ size = 34 }: { size?: number }) {
 
 /** ป้ายใต้เลขออเดอร์ — เจ้าของเลือก 2026-12-06 (แบบ X): เหลือ "แพ็กแล้ว" อย่างเดียว ขึ้นเฉพาะใบที่แพ็กเสร็จ (สถานีแพ็ค/กดแพ็กแล้ว) · ไม่ขึ้น = ยังไม่แพ็ก
  *   ใบหยิบ/ใบปะหน้าที่พิมพ์แล้ว ดูได้ในลิ้นชักออเดอร์ (ประวัติ) */
+//   2026-12-18: ขึ้นเฉพาะใบที่แพ็คจริง (packed_at) — status packed อย่างเดียว = ร้านนัดส่ง ยังไม่แพ็ค (ป้ายสถานะขึ้น "นัดส่งแล้ว" แทน)
 function PackedTag({ o }: { o: PlatformOrderRow }) {
-  if (!o.packed_at && o.status !== "packed") return null;
-  return <span className="mt-0.5 inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 text-[11px] leading-[18px] text-emerald-700" title={o.packed_at ? `แพ็กเสร็จ ${formatDateTime(o.packed_at)}` : "แพ็กแล้ว"}><Icon value="i:check" />แพ็กแล้ว</span>;
+  const t = useT();
+  if (!o.packed_at) return null;
+  return <span className="mt-0.5 inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 text-[11px] leading-[18px] text-emerald-700" title={t(`แพ็กเสร็จ ${formatDateTime(o.packed_at)}`, `Packed ${formatDateTime(o.packed_at)}`)}><Icon value="i:check" />{t("แพ็กแล้ว", "Packed")}</span>;
 }
 /** ขนส่งภาษาไทย (lib/platform-order-status carrierLabelTh) — Instant = ป้ายแดงสายฟ้า */
 function CarrierText({ carrier }: { carrier: string | null }) {
@@ -207,7 +209,7 @@ function CompactCard({ o, platform, risk, ownLabel }: { o: PlatformOrderRow; pla
           {platformWhChannelLabel(o.wh_flag) && <span className="shrink-0 rounded bg-orange-50 px-1 text-[10px] text-orange-700">{platformWhChannelLabel(o.wh_flag)}</span>}
           <span className="truncate">{o.customer_name || "—"} · {shortOrderDate(o.ordered_at ?? o.created_at)}</span>
         </span>
-        <StatusChip s={o.status} small />
+        <StatusChip s={o.status} packedAt={o.packed_at ?? null} small />
       </div>
       <DocTags o={o} label={ownLabel} />
       <RiskyBuyerChip risk={risk} />
@@ -231,7 +233,7 @@ function OrderCard({ o, fresh, platform, onArrange, risk }: { o: PlatformOrderRo
       <RiskyBuyerChip risk={risk} />
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-slate-500">
         <span className="truncate">{shortOrderDate(o.ordered_at ?? o.created_at)} · {o.customer_name || "—"}{o.total != null ? ` · ${o.total.toLocaleString("th-TH")} ฿` : ""}</span>
-        <span className="flex items-center gap-1.5"><StatusChip s={o.status} />{o.shipping_status && o.shipping_status !== "cancel" && <span>{o.shipping_courier ? courierLabel(o.shipping_courier) : "SHIPPOP"}</span>}</span>
+        <span className="flex items-center gap-1.5"><StatusChip s={o.status} packedAt={o.packed_at ?? null} />{o.shipping_status && o.shipping_status !== "cancel" && <span>{o.shipping_courier ? courierLabel(o.shipping_courier) : "SHIPPOP"}</span>}</span>
       </div>
       {arrangeOn && <button type="button" onClick={(e) => { e.stopPropagation(); onArrange!(o.id); }} className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 text-sm font-medium text-sky-800"><Icon value="i:truck-delivery" />พร้อมส่ง</button>}
     </div>
@@ -453,7 +455,7 @@ function PlatformOrdersInner() {
       const extra = platformStatusExtra(o.status, o.platform_status);   // ข้อ 1.6: ความหมายเดียวกับสถานะในระบบ = ไม่ขึ้นซ้ำ
       return (
         <div className="flex flex-col items-start gap-0.5">
-          <StatusChip s={o.status} />
+          <StatusChip s={o.status} packedAt={o.packed_at ?? null} />
           {extra && <span className={`text-[11px] ${w ? "text-amber-700" : "text-slate-400"}`} title={w ?? undefined}>{w ? <Icon name="warning" className="mr-0.5" /> : null}บนร้าน: {extra}</span>}
         </div>
       );
@@ -523,7 +525,7 @@ function PlatformOrdersInner() {
     { key: "st", header: t("สถานะ", "Status"), label: t("สถานะ", "Status"), width: "6.5rem", align: "center", sortValue: (o) => o.status, cell: (o) => {
       const w = platformStatusWarning(o.platform_status);
       const extra = platformStatusExtra(o.status, o.platform_status);
-      return <span className="flex flex-col items-center" title={extra ? t(`บนร้าน: ${extra}`, `On shop: ${extra}`) + (w ? `\n${w}` : "") : undefined}><StatusChip s={o.status} small />{extra && <span className={`max-w-full truncate text-[10px] ${w ? "text-amber-700" : "text-slate-400"}`}>{extra}</span>}</span>;
+      return <span className="flex flex-col items-center" title={extra ? t(`บนร้าน: ${extra}`, `On shop: ${extra}`) + (w ? `\n${w}` : "") : undefined}><StatusChip s={o.status} packedAt={o.packed_at ?? null} small />{extra && <span className={`max-w-full truncate text-[10px] ${w ? "text-amber-700" : "text-slate-400"}`}>{extra}</span>}</span>;
     } },
     { key: "pay", header: t("ชำระเงิน", "Payment"), label: t("ชำระเงิน", "Payment"), width: "5.5rem", align: "center", cell: (o) => <PayPill o={o} /> },
     { ...colOf("stock"), header: t("สต๊อก", "Stock"), label: t("สต๊อก", "Stock") },

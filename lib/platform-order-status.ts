@@ -209,6 +209,20 @@ export const PLATFORM_ORDER_STATUS_META: Record<PlatformOrderStatus, { label: st
   cancelled: { label: "ยกเลิก", short: "ยกเลิก", tone: "muted" },
 };
 
+/** ชื่อสั้นภาษาอังกฤษของป้ายสถานะ (StatusChip) */
+export const PLATFORM_ORDER_STATUS_SHORT_EN: Record<PlatformOrderStatus, string> = { new: "To ship", confirmed: "Confirmed", packed: "Packed", shipped: "Shipped", cancelled: "Cancelled" };
+/**
+ * ป้ายสถานะที่โชว์ในศูนย์ออเดอร์ (เจ้าของสั่ง 2026-12-18)
+ *   status "packed" ถูกตั้งตอนร้านนัดส่งด้วย (lazadaToInternal ready_to_ship · ship route) ทั้งที่ยังไม่ได้แพ็คจริง
+ *   → แพ็คจริงในสถานีแพ็ค (packed_at มีค่า) เท่านั้นที่ขึ้น "แพ็กแล้ว" · packed แต่ packed_at ว่าง = "นัดส่งแล้ว"
+ *   packedAt = undefined (ไม่รู้ค่า) = ใช้ชื่อเดิม
+ */
+export function statusChipLabel(status: string, packedAt?: string | null): { short: string; short_en: string; tone: StatusTone } {
+  if (!isPlatformOrderStatus(status)) return { short: status, short_en: status, tone: "muted" };
+  if (status === "packed" && packedAt === null) return { short: "นัดส่งแล้ว", short_en: "Arranged", tone: "info" };
+  return { short: PLATFORM_ORDER_STATUS_META[status].short, short_en: PLATFORM_ORDER_STATUS_SHORT_EN[status], tone: PLATFORM_ORDER_STATUS_META[status].tone };
+}
+
 export function isPlatformOrderStatus(s: unknown): s is PlatformOrderStatus {
   return (PLATFORM_ORDER_STATUSES as readonly string[]).includes(String(s));
 }
