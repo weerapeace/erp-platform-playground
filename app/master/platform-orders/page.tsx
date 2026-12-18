@@ -75,17 +75,17 @@ function dayHeadLabel(key: string, t: (th: string, en: string) => string): strin
 
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
 type Brand = { id: string; name: string };
-type Summary = { toship?: number; pickup?: number; cod?: number; rush?: number; risky?: number; unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
+type Summary = { toship?: number; ready?: number; pickup?: number; cod?: number; rush?: number; risky?: number; unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
 // วงกลมแพลตฟอร์มที่ปิดไว้ — จำต่อเครื่อง/ผู้ใช้ (เจ้าของเลือก 2026-11-22 ข้อ 2) · เปิดในโหมดส่วนตัว/ล้างข้อมูลเว็บ = เริ่มใหม่ (เปิดทุกวง)
 const OFF_KEY = "platform-orders.off.v1";
 const readOff = (): string[] => { try { const v = JSON.parse(localStorage.getItem(OFF_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 40) : []; } catch { return []; } };
 const saveOff = (v: string[]) => { try { localStorage.setItem(OFF_KEY, JSON.stringify(v)); } catch { /* เก็บไม่ได้ก็ยังใช้ได้ (แค่ไม่จำ) */ } };
-type CardKey = "toship" | "pickup" | "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "cod" | "rush" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
+type CardKey = "toship" | "ready" | "pickup" | "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "cod" | "rush" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
 const PAGE_SIZE = 50;
 /** การ์ดที่เปิดตรงจากลิงก์ ?card= ได้ (แท็บของมุม "ต้องจัดส่ง") */
-const URL_CARDS = new Set<CardKey>(["toship", "pickup", "all", "todo", "arrange", "toprint", "unpaid", "cod", "rush", "urgent", "late", "today", "booked", "invoice", "risky", "shipped", "cancelled"]);
-/** แท็บหลักแบบ Zort (เจ้าของเลือกแบบ B 2026-12-17 · + รอรถเข้ารับ 2026-12-18) — ที่เหลืออยู่ในปุ่ม "ตัวกรองเพิ่ม" */
-const MAIN_CARDS: CardKey[] = ["all", "toship", "pickup", "cod", "shipped", "rush"];
+const URL_CARDS = new Set<CardKey>(["toship", "ready", "pickup", "all", "todo", "arrange", "toprint", "unpaid", "cod", "rush", "urgent", "late", "today", "booked", "invoice", "risky", "shipped", "cancelled"]);
+/** แท็บหลักแบบ Zort (เจ้าของเลือกแบบ B 2026-12-17 · + รอส่ง/รอรถเข้ารับ 2026-12-18) — ที่เหลืออยู่ในปุ่ม "ตัวกรองเพิ่ม" */
+const MAIN_CARDS: CardKey[] = ["all", "toship", "ready", "pickup", "cod", "shipped", "rush"];
 
 /** การ์ด → ตัวกรองที่ส่งให้ API */
 function cardParams(k: CardKey): Record<string, string> {
@@ -96,7 +96,8 @@ function cardParams(k: CardKey): Record<string, string> {
     case "late": return { due: "late" };
     case "today": return { due: "today" };
     case "unpaid": return { unpaid: "1" };
-    case "toship": return { toship: "1" };                       // รอโอน แบบ Zort = จ่ายแล้ว ยังไม่ได้แพ็ค (+ ใบคลัง Shopee) (2026-12-18)
+    case "toship": return { toship: "1" };                       // รอโอน แบบ Zort = จ่ายแล้ว ยังไม่ได้นัดส่ง (+ ใบคลัง Shopee) (2026-12-18)
+    case "ready": return { ready: "1" };                         // รอส่ง = นัดส่งกับร้านแล้ว ยังไม่แพ็ค (2026-12-18)
     case "pickup": return { pickup: "1" };                       // รอรถเข้ารับ = แพ็คแล้ว ยังไม่ส่ง (2026-12-18)
     case "cod": return { cod: "1" };                               // รอชำระ = เก็บปลายทาง ยังไม่ส่ง (2026-12-17)
     case "rush": return { rush: "1" };                             // จัดส่งด่วน = Instant + เลยกำหนด + ต้องส่งวันนี้
@@ -368,7 +369,9 @@ function PlatformOrdersInner() {
     : [
       { key: "all", label: t("ทั้งหมด", "All"), n: summary?.view_total.todo },
       // รอโอน แบบ Zort (เจ้าของสั่ง 2026-12-17): จ่ายแล้ว ยังไม่ส่ง · "ลูกค้ายังไม่จ่าย" ย้ายไปตัวกรองเพิ่ม
-      { key: "toship", label: t("รอโอน", "To hand over"), n: summary?.toship, tip: t("จ่ายแล้ว ยังไม่ได้แพ็ค (รวมเก็บปลายทาง) · รวมใบที่คลัง Shopee ส่งเอง (ป้าย Shopee Warehouse ไม่ต้องแพ็ค) · แพ็คเสร็จแล้วย้ายไป \"รอรถเข้ารับ\"", "Paid, not packed yet (incl. COD) · includes Shopee Warehouse orders (no packing needed) · moves to \"Awaiting pickup\" once packed") },
+      { key: "toship", label: t("รอโอน", "To hand over"), n: summary?.toship, tip: t("จ่ายแล้ว ยังไม่ได้นัดส่งกับร้าน (รวมเก็บปลายทาง) · รวมใบที่คลัง Shopee ส่งเอง (ป้าย Shopee Warehouse ไม่ต้องแพ็ค) · นัดส่งแล้วย้ายไป \"รอส่ง\"", "Paid, not arranged with the shop yet (incl. COD) · includes Shopee Warehouse orders (no packing needed) · moves to \"Ready to pack\" once arranged") },
+      // รอส่ง (เจ้าของเลือก 2026-12-18): นัดส่งกับร้านแล้ว (ร้านออกใบปะหน้าให้) ยังไม่แพ็ค → แพ็คเสร็จไป "รอรถเข้ารับ"
+      { key: "ready", label: t("รอส่ง", "Ready to pack"), n: summary?.ready, tip: t("นัดส่งกับร้านแล้ว (พิมพ์ใบปะหน้าได้) แต่ยังไม่แพ็ค · แพ็คเสร็จแล้วย้ายไป \"รอรถเข้ารับ\"", "Arranged with the shop (label ready) but not packed yet · moves to \"Awaiting pickup\" once packed") },
       // รอรถเข้ารับ (เจ้าของเลือก 2026-12-18): แพ็คจริงแล้ว รอร้าน/ขนส่งรับ → ร้านแจ้งส่งแล้วไป "สำเร็จ"
       { key: "pickup", label: t("รอรถเข้ารับ", "Awaiting pickup"), n: summary?.pickup, tip: t("แพ็คเสร็จแล้ว รอขนส่งมารับ · พอร้านแจ้งว่าส่งแล้วจะย้ายไป \"สำเร็จ\"", "Packed, waiting for the courier · moves to \"Completed\" once the shop marks it shipped") },
       { key: "cod", label: t("รอชำระ", "COD pending"), n: summary?.cod, tip: t("เก็บเงินปลายทาง ยังไม่ส่ง (ยังไม่ได้เงิน)", "Cash on delivery, not shipped yet (not collected)") },

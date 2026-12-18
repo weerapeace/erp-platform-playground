@@ -19,6 +19,7 @@
  * ทะเบียน workflow: lib/workflow-registry.ts key "platform-order"
  */
 import { shipsFromPlatformWh } from "@/lib/platform-warehouse";
+import { ARRANGE_DONE_PS } from "@/lib/ship-arrange";
 
 /** แถวออเดอร์ที่ API /api/platform-orders ส่งให้หน้าจอ (รายการ) — โหมดทดลองใช้รูปเดียวกัน */
 export type PlatformOrderRow = {
@@ -473,12 +474,16 @@ export function needsAction(o: { status: string; source?: string | null; platfor
 
 /**
  * แท็บแบบ Zort ในศูนย์ออเดอร์ (เจ้าของเลือก 2026-12-18) — ตรงกับตัวกรอง toship / pickup ใน app/api/platform-orders
- *   รอโอน = ต้องลงมือ (จ่ายแล้ว ยังไม่ส่ง) + ยังไม่ได้แพ็คจริง (packed_at ว่าง) · ใบที่คลัง Shopee ส่งเองอยู่ที่นี่เสมอ (ไม่ต้องแพ็ค · ป้าย Shopee Warehouse)
+ *   รอโอน = ต้องลงมือ (จ่ายแล้ว ยังไม่ส่ง) + ยังไม่ได้นัดส่งกับร้าน + ยังไม่ได้แพ็คจริง · ใบที่คลัง Shopee ส่งเองอยู่ที่นี่เสมอ (ไม่ต้องแพ็ค · ป้าย Shopee Warehouse)
+ *   รอส่ง (2026-12-18) = ต้องลงมือ + นัดส่งกับร้านแล้ว (ร้านออกใบปะหน้าให้ · สถานะบนร้านอยู่ใน ARRANGE_DONE_PS เช่น Shopee PROCESSED) + ยังไม่แพ็คจริง · ไม่นับใบคลังแพลตฟอร์ม
+ *     ⚠️ เดิมจะใช้ "พิมพ์ใบปะหน้าแล้ว" แต่ทีมพิมพ์จากเว็บร้านโดยตรง (ประวัติพิมพ์ po_label 0/71 ใบ) → เจ้าของเลือกใช้ "นัดส่งแล้ว" แทน
  *   รอรถเข้ารับ = ต้องลงมือ + แพ็คจริงแล้ว (packed_at มีค่า) + ไม่ใช่ใบคลังแพลตฟอร์ม · ร้านแจ้งส่งแล้ว (shipped) → ไปแท็บสำเร็จ
  *   ⚠️ status "packed" ไม่ได้แปลว่าแพ็คจริง (ตั้งตอนร้านนัดส่งด้วย) → ดู packed_at เท่านั้น
  */
 type TabOrder = { status: string; source?: string | null; platform_status?: string | null; packed_at?: string | null; wh_flag?: string | null };
-export const inToHandOverTab = (o: TabOrder) => needsAction(o) && (!o.packed_at || shipsFromPlatformWh(o.wh_flag));
+const arrangedOnShop = (o: TabOrder) => ARRANGE_DONE_PS.includes(String(o.platform_status ?? ""));
+export const inToHandOverTab = (o: TabOrder) => needsAction(o) && (shipsFromPlatformWh(o.wh_flag) || (!o.packed_at && !arrangedOnShop(o)));
+export const inReadyToShipTab = (o: TabOrder) => needsAction(o) && !o.packed_at && arrangedOnShop(o) && !shipsFromPlatformWh(o.wh_flag);
 export const inAwaitingPickupTab = (o: TabOrder) => needsAction(o) && !!o.packed_at && !shipsFromPlatformWh(o.wh_flag);
 
 /**

@@ -1,23 +1,31 @@
 import { describe, it, expect } from "vitest";
-import { inAwaitingPickupTab, inToHandOverTab } from "@/lib/platform-order-status";
+import { inAwaitingPickupTab, inReadyToShipTab, inToHandOverTab } from "@/lib/platform-order-status";
 import { NOT_PLATFORM_WH_OR, PLATFORM_WH_FLAG_IN, platformWhChannelLabel } from "@/lib/platform-warehouse";
 
 // แท็บ "รอโอน" / "รอรถเข้ารับ" ในศูนย์ออเดอร์ (เจ้าของเลือก 2026-12-18) — ตรงกับตัวกรอง toship / pickup ใน app/api/platform-orders
 const WH = "fulfilled_by_shopee";
+const tabsOf = (x: Parameters<typeof inToHandOverTab>[0]) => [inToHandOverTab(x) && "toship", inReadyToShipTab(x) && "ready", inAwaitingPickupTab(x) && "pickup"].filter(Boolean);
 const o = (p: Record<string, unknown>) => ({ status: "confirmed", platform_status: "READY_TO_SHIP", packed_at: null, wh_flag: null, source: "api", ...p }) as Parameters<typeof inToHandOverTab>[0];
 
-describe("แท็บรอโอน / รอรถเข้ารับ", () => {
+describe("แท็บรอโอน / รอส่ง / รอรถเข้ารับ", () => {
+  it("ยังไม่นัดส่ง = รอโอน · นัดส่งแล้วยังไม่แพ็ค = รอส่ง · แพ็คแล้ว = รอรถเข้ารับ (อยู่แท็บเดียวเสมอ)", () => {
+    expect(tabsOf(o({ platform_status: "READY_TO_SHIP" }))).toEqual(["toship"]);
+    expect(tabsOf(o({ platform_status: null }))).toEqual(["toship"]);
+    expect(tabsOf(o({ status: "packed", platform_status: "PROCESSED" }))).toEqual(["ready"]);
+    expect(tabsOf(o({ platform_status: "AWAITING_COLLECTION" }))).toEqual(["ready"]);
+    expect(tabsOf(o({ platform_status: "ready_to_ship" }))).toEqual(["ready"]);
+    expect(tabsOf(o({ platform_status: "PROCESSED", packed_at: "2026-12-18T03:00:00Z" }))).toEqual(["pickup"]);
+    expect(tabsOf(o({ platform_status: "READY_TO_SHIP", packed_at: "2026-12-18T03:00:00Z" }))).toEqual(["pickup"]);
+  });
+  it("ใบคลัง Shopee อยู่รอโอนเท่านั้น แม้ร้านขึ้นนัดส่งแล้ว", () => {
+    expect(tabsOf(o({ wh_flag: WH, platform_status: "PROCESSED" }))).toEqual(["toship"]);
+  });
   it("จ่ายแล้ว ยังไม่แพ็ค = รอโอน · แพ็คแล้ว = รอรถเข้ารับ (ไม่อยู่ 2 แท็บพร้อมกัน)", () => {
     expect(inToHandOverTab(o({}))).toBe(true);
     expect(inAwaitingPickupTab(o({}))).toBe(false);
     const packed = o({ packed_at: "2026-12-18T03:00:00Z", status: "packed" });
     expect(inToHandOverTab(packed)).toBe(false);
     expect(inAwaitingPickupTab(packed)).toBe(true);
-  });
-  it("status packed จากร้านนัดส่ง แต่ยังไม่แพ็คจริง (packed_at ว่าง) = ยังอยู่รอโอน", () => {
-    const arranged = o({ status: "packed", packed_at: null });
-    expect(inToHandOverTab(arranged)).toBe(true);
-    expect(inAwaitingPickupTab(arranged)).toBe(false);
   });
   it("ใบคลัง Shopee อยู่รอโอนเสมอ ไม่ไปรอรถเข้ารับ", () => {
     expect(inToHandOverTab(o({ wh_flag: WH }))).toBe(true);
@@ -28,6 +36,7 @@ describe("แท็บรอโอน / รอรถเข้ารับ", () =
     for (const x of [o({ status: "shipped", packed_at: "2026-12-18T03:00:00Z" }), o({ status: "cancelled" }), o({ platform_status: "UNPAID" }), o({ platform_status: "ON_HOLD" })]) {
       expect(inToHandOverTab(x)).toBe(false);
       expect(inAwaitingPickupTab(x)).toBe(false);
+      expect(inReadyToShipTab(x)).toBe(false);
     }
   });
 });
