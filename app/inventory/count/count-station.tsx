@@ -40,7 +40,7 @@ import { CountBinCard } from "./count-bin-card";
 import { trialLog } from "./trial-log";
 import { findBinByCode, holderBinCode, holderOf, parseBinScan, type WhHolder } from "@/lib/warehouse-layout";
 import { findNextUncountedBin, layoutTreeOf, loadWarehouseLayout } from "@/components/warehouse-bin-picker/shared";
-import { StripHeader, skuPresence, stripDirty, stripDraft, stripFamChange, stripFrom, uploadCountPhotos, useFillRules, type StripValue } from "./count-info-strip";
+import { InfoHeader, skuPresence, stripDirty, stripDraft, stripFamChange, stripFrom, uploadCountPhotos, useFillRules, type StripValue } from "./count-info-strip";
 
 // ป๊อปอัปข้อมูลสินค้า (session 2 · ฟอร์มเดียวทั้งเพิ่มใหม่/แก้ไข) — โหลดตอนกดเปิดเท่านั้น
 // ช่องกรอกแถบข้อมูลสินค้า (ตัวเลือกร้าน/หน่วย/รูป) — โหลดตอนกางแถบ
@@ -156,7 +156,9 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
 
   // ── โฟกัสช่องนับของรายการ (สแกนแล้วเคอร์เซอร์ไปช่องนับทันที) ──
   const qtyRefs = useRef<Map<string, HTMLInputElement>>(new Map());
-  const focusQty = (key: string) => requestAnimationFrame(() => { const el = qtyRefs.current.get(key); if (el) { el.focus({ preventScroll: false }); el.select(); } });
+  // นับทีละรายการ (เจ้าของเลือก 2026-12-18 แบบ ก): โชว์เฉพาะตัวที่กำลังนับ · ตัวอื่นเป็นชิปรหัสให้สลับ
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const focusQty = (key: string) => { setActiveKey(key); requestAnimationFrame(() => requestAnimationFrame(() => { const el = qtyRefs.current.get(key); if (el) { el.focus({ preventScroll: false }); el.select(); } })); };
   const [recent, setRecent] = useState<{ code: string; label: string }[]>([]);
   const remember = (code: string, label: string) => setRecent((r) => [{ code, label }, ...r.filter((x) => x.code !== code)].slice(0, 5));
 
@@ -325,7 +327,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   const presenceOf = (p: Pending): FillPresence => {
     if (p.kind === "sku") { const m = p.skuId ? masters.get(p.skuId) : undefined; return m && p.strip ? skuPresence(m, p.strip) : {}; }
     const np = p.np ?? EMPTY_DRAFT;
-    return { photo: (p.npImages ?? []).length > 0, supplier: !!np.supplier_id, buy_price: np.buy_price.trim() !== "", uom: !!np.uom_id };
+    return { name: !!(p.npName ?? "").trim(), sku_code: !!np.sku_code.trim(), type: !!np.type_id, tag: np.tag_ids.length > 0, photo: (p.npImages ?? []).length > 0, supplier: !!np.supplier_id, buy_price: np.buy_price.trim() !== "", uom: !!np.uom_id };
   };
 
   // ── บันทึกทั้งหมด ──
@@ -487,6 +489,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   const [lastNp, setLastNp] = useState<NpDraft | null>(null);
   const [formKey, setFormKey] = useState<string | null>(null);
   const formItem = formKey ? pending.find((p) => p.key === formKey && p.kind === "new") ?? null : null;
+  const activeP = pending.find((x) => x.key === activeKey) ?? pending[pending.length - 1] ?? null;
   const pendingFills = pending.filter((p) => { const g = fillGaps(presenceOf(p), rules); return g.required.length > 0; }).length;
 
   return (
@@ -521,7 +524,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
             </div>
           )}
         </div>
-        <CountBinCard warehouseId={session.warehouse_id} lines={lines} loc={loc} offMap={offMap} myHolders={myHolders} locked={locked}
+        <CountBinCard countId={session.id} warehouseId={session.warehouse_id} lines={lines} loc={loc} offMap={offMap} myHolders={myHolders} locked={locked}
           onPick={(c) => requestBin(c)} onOffMap={(v) => requestBin(v ? null : normBin(bin) ?? "")} suggestEmpty={pending.some((p) => p.kind === "new")} imageOf={skuImageOf} backHref={backHref} />
       </div>
 
@@ -530,9 +533,23 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       {/* กำลังนับ */}
       {pending.length > 0 && !locked && (
         <div className="rounded-xl border border-slate-200 bg-white p-3">
-          <div className="mb-2 text-sm font-medium text-slate-700">กำลังนับ · <span className="font-mono">{binLabel(loc)}</span> <span className="font-normal text-slate-400">({pending.length} รายการ)</span></div>
+          <div className="mb-2 text-sm font-medium text-slate-700">{t("กำลังนับ", "Counting")} · <span className="font-mono">{binLabel(loc)}</span> <span className="font-normal text-slate-400">({t(`${pending.length} รายการ`, `${pending.length} items`)})</span></div>
+          {/* หลายตัวในช่องเดียว = ชิปรหัส กดสลับตัวที่กำลังนับ (ข้อ 1) · จุดแดง = ข้อมูลยังขาด / บันทึกไม่ผ่าน */}
+          {pending.length > 1 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {pending.map((x) => {
+                const on = x.key === activeP?.key, bad = !!x.error || fillGaps(presenceOf(x), rules).required.length > 0;
+                return (
+                  <button key={x.key} type="button" onClick={() => focusQty(x.key)} aria-pressed={on}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-xs ${on ? "border-blue-400 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                    {bad && <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden />}{x.code}<span className="font-sans text-slate-400">{num(x.qty) ?? 0}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="space-y-2">
-            {pending.map((p) => {
+            {pending.filter((p) => p.key === activeP?.key).map((p) => {
               const k = keyOf(p);
               const sum = k ? itemSummary(lines, k, loc) : null;
               const here = k ? lineAt(lines, k, loc) : undefined;
@@ -544,22 +561,18 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
               const big = diff != null && sum ? isOverThreshold(sum.systemQty, total, th) : false;
               const gaps = fillGaps(presenceOf(p), rules);
               const m = p.skuId ? masters.get(p.skuId) : undefined;
-              const extras = extrasOf(p);
               return (
-                <div key={p.key} className={`rounded-lg border p-2 ${p.error ? "border-red-300 bg-red-50/30" : "border-slate-200"}`}>
+                <div key={p.key} className={`grid gap-3 rounded-lg border p-2.5 md:grid-cols-2 ${p.error ? "border-red-300 bg-red-50/30" : "border-slate-200"}`}>
+                  <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="h-10 w-10 shrink-0 overflow-hidden rounded bg-slate-100">{p.image && <img src={p.image} alt="" className="h-full w-full object-cover" />}</span>
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-mono text-sm font-medium text-slate-800">{p.code}{p.kind === "new" && <span className="ml-1.5 rounded bg-amber-50 px-1.5 font-sans text-[11px] font-normal text-amber-700">สินค้าใหม่ · รอสร้าง SKU</span>}</div>
                       <div className="truncate text-xs text-slate-500">
                         {p.kind === "new" ? (p.npName || "ยังไม่มีชื่อ") : p.name}
-                        {p.kind === "sku" && <> · ระบบ {sum?.hasLine ? fmt(sum.systemQty) : "—"}</>}
-                        {diff != null && <> · ผลต่าง <b className={diff === 0 ? "text-slate-500" : diff > 0 ? "text-emerald-600" : "text-red-600"}>{diff > 0 ? `+${fmt(diff)}` : fmt(diff)}</b></>}
-                        {big && <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1 text-[10px] text-amber-800" title={`ต่างเกินเกณฑ์ของรอบ (≥${th.pct}% หรือ ≥${th.abs} ชิ้น) — นับซ้ำได้ ไม่บังคับ`}>ต่างเกินเกณฑ์</span>}
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
-                      <span className="text-xs text-slate-500">{t("นับทั้งหมด", "Total counted")}</span>
                       <button type="button" onClick={() => upd(p.key, (x) => ({ ...x, qty: String(Math.max(0, Number(num(x.qty) ?? 0) - 1)), countKey: undefined }))} className="h-9 w-8 rounded-lg border border-slate-300 text-slate-600" aria-label="ลบ 1"><Icon name="minus" /></button>
                       <input ref={(el) => { if (el) qtyRefs.current.set(p.key, el); else qtyRefs.current.delete(p.key); }}
                         inputMode="decimal" value={p.qty} onKeyDown={onQtyKeyDown(p.key)} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, qty: v, countKey: undefined })); }}
@@ -567,38 +580,47 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
                         className={`h-9 w-20 rounded-lg border px-1 text-center text-lg font-semibold tabular-nums outline-none focus:ring-2 focus:ring-blue-200 ${p.qty !== "" && !validQty(p.qty) ? "border-red-400" : "border-slate-300"}`} />
                       <button type="button" onClick={() => upd(p.key, (x) => ({ ...x, qty: String(Number(num(x.qty) ?? 0) + 1), countKey: undefined }))} className="h-9 w-8 rounded-lg border border-emerald-300 text-emerald-700" aria-label="เพิ่ม 1"><Icon name="plus" /></button>
                     </div>
-                    <button type="button" onClick={() => upd(p.key, (x) => ({ ...x, extraOpen: !x.extraOpen }))} aria-expanded={p.extraOpen}
-                      className={`h-9 rounded-lg border px-2.5 text-xs ${extras > 0 ? "border-orange-300 bg-orange-50 text-orange-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-                      {extras > 0 ? t(`เสีย ${fmt(num(p.damaged) ?? 0)} · ตัวอย่าง ${fmt(num(p.sample) ?? 0)} · ของดี ${fmt(good)}`, `Damaged ${fmt(num(p.damaged) ?? 0)} · Samples ${fmt(num(p.sample) ?? 0)} · Good ${fmt(good)}`) : <><Icon name="plus" /> {t("เสีย / ตัวอย่าง", "Damaged / samples")}</>}
-                    </button>
                     <button type="button" onClick={() => removeItem(p)} title="เอาออกจากที่กำลังนับ (ย้อนกลับได้)" aria-label="เอาออก" className="grid h-9 w-9 place-items-center rounded-lg text-red-500 hover:bg-red-50"><Icon name="x" /></button>
                   </div>
-                  {p.extraOpen && (
-                    <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg bg-orange-50/60 px-2 py-1.5">
-                      <label className="text-xs text-slate-600">{t("ของเสีย", "Damaged")}
-                        <input inputMode="decimal" value={p.damaged} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, damaged: v })); }}
-                          className={`ml-1 h-8 w-16 rounded-md border px-1 text-center tabular-nums ${validQty(p.damaged, true) ? "border-slate-300" : "border-red-400"}`} /></label>
-                      <label className="text-xs text-slate-600">{t("ตัวอย่าง", "Samples")}
-                        <input inputMode="decimal" value={p.sample} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, sample: v })); }}
-                          className={`ml-1 h-8 w-16 rounded-md border px-1 text-center tabular-nums ${validQty(p.sample, true) ? "border-slate-300" : "border-red-400"}`} /></label>
-                      <span className="text-xs">= <b className={good < 0 ? "text-red-600" : "text-slate-800"}>{t("ของดี", "Good")} {fmt(good)}</b> <span className="text-[11px] text-slate-500">({t("นับ", "count")} {fmt(counted)} − {t("เสีย", "damaged")} {fmt(num(p.damaged) ?? 0)} − {t("ตัวอย่าง", "samples")} {fmt(num(p.sample) ?? 0)}) · {t("ปิดรอบแล้วเสีย/ตัวอย่างตัดออกจากสต๊อก", "damaged/samples leave stock when the round closes")}</span></span>
-                      {good < 0 && <span className="text-xs text-red-600"><Icon name="alert-triangle" /> {t("เสีย + ตัวอย่าง มากกว่าที่นับได้ทั้งหมด", "Damaged + samples exceed the total counted")}</span>}
+                  {/* เสีย / ตัวอย่าง อยู่ข้างช่องนับเสมอ + สรุป 4 ช่อง (ระบบ · นับได้ · ของดี · ผลต่าง) แทนบรรทัดผลต่าง/เคยบันทึกเดิม (ข้อ 2-3) */}
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <label className="text-xs text-slate-600">{t("ของเสีย", "Damaged")}
+                      <input inputMode="decimal" value={p.damaged} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, damaged: v })); }}
+                        className={`mt-0.5 block h-9 w-full rounded-lg border px-1 text-center text-base tabular-nums ${validQty(p.damaged, true) ? "border-slate-300" : "border-red-400"}`} /></label>
+                    <label className="text-xs text-slate-600">{t("ตัวอย่าง", "Samples")}
+                      <input inputMode="decimal" value={p.sample} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, sample: v })); }}
+                        className={`mt-0.5 block h-9 w-full rounded-lg border px-1 text-center text-base tabular-nums ${validQty(p.sample, true) ? "border-slate-300" : "border-red-400"}`} /></label>
+                  </div>
+                  <div className="mt-2 grid grid-cols-4 gap-1.5 text-center">
+                    <div className="rounded-lg bg-slate-50 px-1 py-1.5"><div className="text-[11px] text-slate-500">{t("ระบบ", "System")}</div><div className="text-base font-semibold tabular-nums text-slate-800">{p.kind === "sku" && sum?.hasLine ? fmt(sum.systemQty) : "—"}</div></div>
+                    <div className="rounded-lg bg-slate-50 px-1 py-1.5"><div className="text-[11px] text-slate-500">{t("นับได้", "Counted")}</div><div className="text-base font-semibold tabular-nums text-slate-800">{fmt(counted)}</div></div>
+                    <div className="rounded-lg bg-slate-50 px-1 py-1.5"><div className="text-[11px] text-slate-500">{t("ของดี", "Good")}</div><div className={`text-base font-semibold tabular-nums ${good < 0 ? "text-red-600" : "text-slate-800"}`}>{fmt(good)}</div></div>
+                    <div className={`rounded-lg px-1 py-1.5 ${big ? "bg-amber-50 ring-1 ring-amber-300" : "bg-slate-50"}`} title={big ? t(`ต่างเกินเกณฑ์ของรอบ (≥${th.pct}% หรือ ≥${th.abs} ชิ้น) — นับซ้ำได้ ไม่บังคับ`, `Over the round threshold (≥${th.pct}% or ≥${th.abs} pcs) — recount optional`) : undefined}>
+                      <div className={`text-[11px] ${big ? "text-amber-800" : "text-slate-500"}`}>{t("ผลต่าง", "Diff")}</div>
+                      <div className={`text-base font-semibold tabular-nums ${diff == null || diff === 0 ? "text-slate-500" : diff > 0 ? "text-emerald-600" : "text-red-600"}`}>{diff == null ? "—" : diff > 0 ? `+${fmt(diff)}` : fmt(diff)}</div>
                     </div>
-                  )}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    {t("ของดี", "Good")} = {t("นับ", "count")} {fmt(counted)} − {t("เสีย", "damaged")} {fmt(num(p.damaged) ?? 0)} − {t("ตัวอย่าง", "samples")} {fmt(num(p.sample) ?? 0)}
+                    {big && <span className="ml-1 text-amber-700">· {t(`ต่างเกินเกณฑ์ (≥${th.pct}% หรือ ≥${th.abs} ชิ้น)`, `over threshold (≥${th.pct}% or ≥${th.abs} pcs)`)}</span>}
+                    {here?.counted_qty != null && <span className="ml-1">· {t(`ช่องนี้เคยบันทึก ${fmt(lineTotal(here as LineQty) ?? 0)} — บันทึกใหม่ = แทนค่าเดิม`, `saved here before: ${fmt(lineTotal(here as LineQty) ?? 0)} — saving replaces it`)}</span>}
+                  </div>
+                  {good < 0 && <div className="mt-1 text-xs text-red-600"><Icon name="alert-triangle" /> {t("เสีย + ตัวอย่าง มากกว่าที่นับได้ทั้งหมด", "Damaged + samples exceed the total counted")}</div>}
                   {sum && sum.others.length > 0 && (
                     <div className="mt-1.5 text-xs text-amber-700"><Icon name="alert-triangle" /> นับไว้แล้วที่ {sum.others.map((o) => `${binLabel(o.location_code)} (${fmt(Number(o.counted_qty))})`).join(" · ")} — ผลต่างคิดรวมทุกช่อง</div>
                   )}
-                  {here?.counted_qty != null && <div className="mt-1 text-[11px] text-slate-400">{t(`ช่องนี้เคยบันทึก นับทั้งหมด ${fmt(lineTotal(here as LineQty) ?? 0)} (ของดี ${fmt(Number(here.counted_qty))}) — บันทึกใหม่ = แทนค่าเดิม`, `This bin was saved before: total ${fmt(lineTotal(here as LineQty) ?? 0)} (good ${fmt(Number(here.counted_qty))}) — saving again replaces it`)}</div>}
                   {p.error && <div className="mt-1.5 text-xs text-red-600"><Icon name="alert-triangle" /> {p.error}</div>}
-                  <div className="mt-2">
-                    <StripHeader open={p.open} onToggle={() => upd(p.key, (x) => ({ ...x, open: !x.open }))} gaps={gaps} />
-                    {p.open && p.kind === "sku" && (
+                  </div>
+                  {/* ขวา: ข้อมูลสินค้า (กางเสมอ) · ป้ายแดง = ช่องที่ยังขาด (ข้อ 4) */}
+                  <div className="min-w-0 md:border-l md:border-slate-100 md:pl-3">
+                    <InfoHeader gaps={gaps} />
+                    {p.kind === "sku" && (
                       m && p.strip
                         ? <SkuStripFields master={m} value={p.strip} rules={rules} disabled={locked} shelf={shelfAt(p.skuId)}
                             onChange={(fn) => upd(p.key, (x) => (x.strip ? { ...x, strip: fn(x.strip) } : x))} onUploadError={(msg) => toast.error(msg)} />
                         : <div className="px-3 py-2 text-sm text-slate-500">กำลังโหลดข้อมูลสินค้า…</div>
                     )}
-                    {p.open && p.kind === "new" && (
+                    {p.kind === "new" && (
                       <div className="flex flex-wrap items-center gap-2 px-1 pt-2">
                         <input value={p.npName ?? ""} disabled={locked} autoFocus={!p.item && !p.npName}
                           onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, npName: v, np: { ...(x.np ?? EMPTY_DRAFT), name_auto: false } })); }}
@@ -613,7 +635,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
                         )}
                       </div>
                     )}
-                    {p.open && p.kind === "new" && (
+                    {p.kind === "new" && (
                       <div className="flex flex-wrap items-center gap-2 px-1 pt-2 text-xs text-slate-600">
                         {(p.npImages ?? []).slice(0, 4).map((im) => <img key={im.key} src={img(im.key, 80)} alt="" className="h-10 w-10 rounded object-cover" />)}
                         <span className="min-w-0 flex-1">

@@ -1,3 +1,5 @@
+import { binCodeLabel } from "@/lib/warehouse-layout";
+import { tr } from "@/lib/lang";
 /**
  * กติกาหน้านับสต๊อกหน้าเดียว (S1) — pure ใช้ได้ทั้งหน้าจอและเทสต์
  *   - ผลต่างนับ "รวมทุกช่อง" ของ SKU เทียบยอดระบบตอนเปิดรอบ (system_qty เท่ากันทุกบรรทัดของ SKU เดียวกัน)
@@ -16,7 +18,8 @@ export function normBin(raw: string | null | undefined): string | null {
   return s || null;
 }
 
-export const binLabel = (loc: string | null | undefined) => loc || "ยังไม่มีบนผัง";
+/** ชื่อช่องที่โชว์: ทั้งชั้น/ทั้งตู้ = "R-03 · ทั้งชั้น 2" (lib/warehouse-layout binCodeLabel) */
+export const binLabel = (loc: string | null | undefined) => (loc ? binCodeLabel(loc) : tr("ยังไม่มีบนผัง", "Not on map"));
 
 type Key = { product_id?: string | null; new_item_id?: string | null };
 const sameItem = (l: CountLine, k: Key) =>

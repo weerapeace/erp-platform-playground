@@ -17,7 +17,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
   const admin = supabaseAdmin();
   const { data, error } = await admin.from("product_families")
-    .select("id, name, code_prefix, default_name, default_uom_id, prefix_defaults, group_id, product_family_groups ( name )")
+    .select("id, name, code_prefix, default_name, default_uom_id, default_tag_ids, prefix_defaults, group_id, product_family_groups ( name )")
     .eq("is_active", true).order("name");
   if (error) return NextResponse.json({ data: [], error: error.message }, { status: 500 });
 
@@ -48,6 +48,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       default_uom_id: (t.default_uom_id as string | null) ?? null,
       default_uom_label: t.default_uom_id ? (uomMap.get(t.default_uom_id as string) ?? "") : "",
       prefix_defaults,
+      default_tag_ids: ((t.default_tag_ids as string[] | null) ?? []),
       group_name: (t.product_family_groups as { name?: string } | null)?.name ?? null,
       group_id: (t.group_id as string | null) ?? null,
     };

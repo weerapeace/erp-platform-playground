@@ -16,11 +16,13 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ERPModal } from "@/components/modal";
+import { tr } from "@/lib/lang";
 import { Icon } from "@/components/icon";
 import { Warehouse3D, floorModel, parsePick, COUNT_TINT, COUNT_TINT_LABEL } from "@/components/warehouse-3d";
 import {
   binBusyBy, binCountStatus, findBinByCode, holderBinLabel, holderBinTotal, holderOf, COUNT_DIFF_DEFAULT,
   type CountDiffRule, type WhBinCountStatus, type WhCountLineLite, type WhLayoutResponse,
+  binCodeLabel, binCodeParts, groupsOfBin, holderGroupCode, holderLevelLabel, isGroupCode, levelGroupCode,
 } from "@/lib/warehouse-layout";
 import { binFill, emptySpots, floorSpots, goodsAt, searchSpots, zoneFloors, type BinSpot } from "@/lib/warehouse-bin-picker";
 import { layoutTreeOf as treeOf, loadWarehouseLayout, useCountDiffRule, zoneSpots } from "./shared";
@@ -58,7 +60,8 @@ export function CountLegend({ className = "" }: { className?: string }) {
   );
 }
 
-type Sel = { holderId: string; level?: number; bin?: number };
+/** group = นับทั้งชั้น (level) / ทั้งตู้ (holder) — 2026-12-18 */
+type Sel = { holderId: string; level?: number; bin?: number; group?: "level" | "holder" };
 const fmtQty = (n: number) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 3 });
 const ago = (iso: string) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? "เมื่อสักครู่" : `${m} นาทีก่อน`; };
 
@@ -105,8 +108,11 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
   // เปิดป๊อป: ไปช่องที่ใส่อยู่ (ถ้าเจอบนผัง) ไม่งั้นชั้นแรกของโซน · โหมดช่องว่างเมื่อเพิ่มสินค้าใหม่
   useEffect(() => {
     if (!open || !tree) return;
-    const hit = currentCode ? findBinByCode(tree, currentCode) : null;
-    if (hit && floors.some((f) => f.floor.id === hit.floorId)) { setFloorId(hit.floorId); setSel({ holderId: hit.holder.id, level: hit.level, bin: hit.bin }); }
+    const gp = isGroupCode(currentCode) ? binCodeParts(currentCode) : null;
+    const gHit = gp ? floors.flatMap((f) => floorSpots(tree, f.building, f.floor)).find((s) => groupsOfBin(s.code).includes(String(currentCode).toUpperCase())) : null;
+    const hit = currentCode && !gp ? findBinByCode(tree, currentCode) : null;
+    if (gp && gHit) { setFloorId(gHit.floorId); setSel(gp.level ? { holderId: gHit.holder.id, level: gp.level, group: "level" } : { holderId: gHit.holder.id, group: "holder" }); }
+    else if (hit && floors.some((f) => f.floor.id === hit.floorId)) { setFloorId(hit.floorId); setSel({ holderId: hit.holder.id, level: hit.level, bin: hit.bin }); }
     else { setFloorId((cur) => (cur && floors.some((f) => f.floor.id === cur) ? cur : floors[0]?.floor.id ?? null)); setSel(null); }
     setEmptyMode(suggestEmpty); setQ("");
   }, [open, tree, floors, currentCode, suggestEmpty]);
@@ -124,6 +130,16 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
 
   const spot = useMemo(() => (sel?.level && sel.bin ? floorAll.find((s) => s.holder.id === sel.holderId && s.level === sel.level && s.bin === sel.bin) ?? null : null), [floorAll, sel]);
   const holder = useMemo(() => (tree && sel ? holderOf(tree, sel.holderId) : null), [tree, sel]);
+  // นับทั้งชั้น / ทั้งตู้ → ช่องเสมือน (รหัสกลุ่ม · ช่อง 0) ใช้กับรายการของ/สถานะ/ปุ่มเลือก
+  const canGroup = !!holder && holder.units.length <= 1;
+  const gSpot = useMemo<BinSpot | null>(() => {
+    if (!sel?.group || !holder || !canGroup) return null;
+    const first = floorAll.find((x) => x.holder.id === holder.id && (sel.group === "holder" || x.level === sel.level));
+    const code = first ? (sel.group === "level" ? levelGroupCode(first.code) : holderGroupCode(first.code)) : null;
+    return code && first ? { code, holder, level: sel.group === "level" ? sel.level ?? 0 : 0, bin: 0, floorId: first.floorId } : null;
+  }, [sel, holder, canGroup, floorAll]);
+  const inGroup = (s: BinSpot) => !!gSpot && s.holder.id === gSpot.holder.id && (gSpot.level === 0 || s.level === gSpot.level);
+  const pick = spot ?? gSpot;
 
   const found = useMemo(() => searchSpots(allZone, q, binItems, boxes, lines), [allZone, q, binItems, boxes, lines]);
   const empties = useMemo(() => (emptyMode ? emptySpots(floorZone, binItems, boxes, lines, spot?.code ?? currentCode) : []), [emptyMode, floorZone, binItems, boxes, lines, spot, currentCode]);
@@ -153,11 +169,12 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
   };
   const goSpot = (s: BinSpot) => { setFloorId(s.floorId); setSel({ holderId: s.holder.id, level: s.level, bin: s.bin }); };
 
-  const goods = spot ? goodsAt(spot, binItems, boxes, lines) : [];
+  const goods = pick ? goodsAt(pick, binItems, boxes, lines) : [];
   const fill = spot && tree ? binFill(spot, tree, binItems, boxes, lines) : null;
-  const st = spot ? status.get(spot.code.toUpperCase()) : undefined;
-  const busy = spot ? busyBy.get(spot.code.toUpperCase()) : undefined;
-  const choose = () => { if (!spot) return; onPick(spot.code); onClose(); };
+  const st = pick ? status.get(pick.code.toUpperCase()) : undefined;
+  const busy = pick ? busyBy.get(pick.code.toUpperCase()) : undefined;
+  const choose = () => { if (!pick) return; onPick(pick.code); onClose(); };
+  const pickLabel = pick ? binCodeLabel(pick.code, holder) : "";
 
   const statusColor = (s: BinSpot) => (counting ? COUNT_TINT[status.get(s.code.toUpperCase()) ?? "no"] : "#E4E2DA");
 
@@ -165,9 +182,9 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
     <ERPModal open={open} onClose={onClose} title={title} size="xl" storageKey="warehouse-bin-picker"
       footer={<>
         <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700 hover:bg-slate-50">ยกเลิก</button>
-        <button type="button" onClick={choose} disabled={!spot}
+        <button type="button" onClick={choose} disabled={!pick}
           className="inline-flex h-9 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:bg-slate-300">
-          <Icon name="check" />{spot ? <><span className="hidden sm:inline">เลือกช่องนี้</span><span className="sm:hidden">เลือก</span> <span className="truncate font-mono">{spot.code}</span></> : "แตะช่องในผังก่อน"}
+          <Icon name="check" />{pick ? <><span className="hidden sm:inline">{gSpot && !spot ? tr("เลือก", "Pick") : tr("เลือกช่องนี้", "Pick this bin")}</span><span className="sm:hidden">{tr("เลือก", "Pick")}</span> <span className="truncate font-mono">{pickLabel}</span></> : "แตะช่องในผังก่อน"}
         </button>
       </>}>
       {error ? (
@@ -212,7 +229,7 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
                   <span className="text-xs text-slate-600">นับแล้ว <b className="font-medium text-slate-800">{counted.toLocaleString("th-TH")} / {floorZone.length.toLocaleString("th-TH")}</b> ช่อง (ชั้นนี้) · {pct}%</span>
                 </div>
                 <DiffRuleField rule={rule} onChange={setRule} />
-                <p className="text-[11px] text-slate-400">สีในภาพ 3D ระบายเฉพาะชั้นวาง · ตู้/ชั้นเลื่อน ดูสีได้ในตารางช่องด้านข้าง</p>
+                <p className="text-[11px] text-slate-400">{tr("สีในภาพ 3D ระบายทุกช่อง ทั้งชั้นวาง ตู้ และชั้นเลื่อน", "Every slot is tinted in 3D: racks, cabinets and mobile shelves")}</p>
               </div>
             )}
           </div>
@@ -238,22 +255,32 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
 
             {holder ? (
               <div className="rounded-xl border border-slate-200 p-2.5">
-                <div className="mb-1.5 flex items-center gap-2 text-xs text-slate-500"><Icon name="map-pin" />{holder.title} · แตะช่องเพื่อเลือก</div>
+                <div className="mb-1.5 flex items-center gap-2 text-xs text-slate-500"><Icon name="map-pin" />{holder.title} · {canGroup ? tr("แตะช่อง = นับช่องเดียว · แตะป้ายชั้น = นับทั้งชั้น", "Tap a bin = one bin · tap a level = whole level") : tr("แตะช่องเพื่อเลือก", "Tap a bin to pick")}
+                  {canGroup && <button type="button" onClick={() => setSel({ holderId: holder.id, group: "holder" })} aria-pressed={sel?.group === "holder"}
+                    className={`ml-auto rounded-md border px-2 py-0.5 text-[11px] ${sel?.group === "holder" ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{tr("ทั้งตู้", "Whole unit")}</button>}
+                </div>
                 <div className="overflow-x-auto">
-                  <div className="inline-grid gap-1" style={{ gridTemplateColumns: `repeat(${holder.perLevel ? Math.max(1, ...holder.perLevel) : holderBinTotal(holder)}, minmax(30px, 1fr))` }}>
-                    {Array.from({ length: holder.levels }, (_, i) => holder.levels - i).flatMap((level) =>
-                      Array.from({ length: holder.perLevel ? Math.max(1, ...holder.perLevel) : holderBinTotal(holder) }, (_, b) => {
+                  <div className="inline-grid gap-1" style={{ gridTemplateColumns: `${canGroup ? "auto " : ""}repeat(${holder.perLevel ? Math.max(1, ...holder.perLevel) : holderBinTotal(holder)}, minmax(30px, 1fr))` }}>
+                    {Array.from({ length: holder.levels }, (_, i) => holder.levels - i).flatMap((level) => [
+                      ...(canGroup ? [
+                        <button key={`lv-${level}`} type="button" onClick={() => setSel({ holderId: holder.id, level, group: "level" })} aria-pressed={sel?.group === "level" && sel.level === level}
+                          title={tr("นับทั้งชั้นนี้ (จัดลงช่องทีหลังได้)", "Count this whole level (assign bins later)")}
+                          className={`h-8 whitespace-nowrap rounded border px-1.5 text-[11px] ${sel?.group === "level" && sel.level === level ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                          {holderLevelLabel(holder, level)}
+                        </button>,
+                      ] : []),
+                      ...Array.from({ length: holder.perLevel ? Math.max(1, ...holder.perLevel) : holderBinTotal(holder) }, (_, b) => {
                         const s = floorAll.find((x) => x.holder.id === holder.id && x.level === level && x.bin === b + 1);
                         if (!s) return <span key={`${level}-${b}`} />;
-                        const on = spot === s;
+                        const on = spot === s || inGroup(s);
                         return (
                           <button key={s.code} type="button" onClick={() => setSel({ holderId: holder.id, level, bin: b + 1 })} title={s.code}
                             className={`h-8 rounded border text-[11px] text-slate-800 ${on ? "border-blue-600 ring-2 ring-blue-300" : "border-black/10"}`}
                             style={{ background: statusColor(s) }}>
-                            {level}-{holderBinLabel(holder, b + 1).replace("ช.", "")}
+                            {holder.topLevel === level ? tr("บน", "T") : level}-{holderBinLabel(holder, b + 1).replace("ช.", "")}
                           </button>
                         );
-                      }))}
+                      })])}
                   </div>
                 </div>
               </div>
@@ -261,10 +288,11 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
               <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-sm text-slate-500">แตะช่องบนชั้นวางในภาพ หรือแตะตู้แล้วเลือกช่องที่นี่</p>
             )}
 
-            {spot && (
+            {pick && (
               <div className="rounded-xl border border-slate-200 p-2.5">
-                <div className="text-xs text-slate-500">ช่องที่เลือก</div>
-                <div className="font-mono text-base font-medium text-slate-900">{spot.code}</div>
+                <div className="text-xs text-slate-500">{spot ? tr("ช่องที่เลือก", "Selected bin") : tr("นับทั้งกลุ่ม — จัดลงช่องทีหลังได้", "Whole group — assign bins later")}</div>
+                <div className="font-mono text-base font-medium text-slate-900">{pickLabel}</div>
+                {!spot && gSpot && <div className="text-[11px] text-slate-500">{tr(`ครอบ ${floorAll.filter(inGroup).length} ช่อง`, `Covers ${floorAll.filter(inGroup).length} bins`)}</div>}
                 {counting && (
                   <div className="mt-0.5 inline-flex items-center gap-1.5 text-xs text-slate-600">
                     <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COUNT_TINT[st ?? "no"] }} />

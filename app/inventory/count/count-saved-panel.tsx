@@ -280,7 +280,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
       )}
 
       {editor && (
-        <CountItemEditor key={editor.kind === "sku" ? editor.productId : editor.newItemId} target={editor} countId={session.id} locked={locked}
+        <CountItemEditor key={editor.kind === "sku" ? editor.productId : editor.newItemId} target={editor} countId={session.id} locked={locked} warehouseId={session.warehouse_id}
           lines={lines} newItems={newItems}
           master={editor.kind === "sku" ? masters.get(editor.productId) : undefined}
           draft={editor.kind === "sku" ? drafts.get(editor.productId) : undefined}

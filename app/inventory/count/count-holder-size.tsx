@@ -14,8 +14,8 @@ import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { LIMITS, type WhHolder } from "@/lib/warehouse-layout";
 
-async function saveSize(holder: Pick<WhHolder, "id" | "kind">, levels: number, bins: number): Promise<{ prev: { levels: number; bins: number } }> {
-  const res = await apiFetch("/api/inventory/layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "set_size", kind: holder.kind, id: holder.id, levels, bins }) });
+async function saveSize(holder: Pick<WhHolder, "id" | "kind">, levels: number, bins: number, top?: boolean): Promise<{ prev: { levels: number; bins: number; top_usable?: boolean } }> {
+  const res = await apiFetch("/api/inventory/layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "set_size", kind: holder.kind, id: holder.id, levels, bins, ...(top !== undefined ? { top_usable: top } : {}) }) });
   const j = await res.json().catch(() => ({}));
   if (!res.ok || j.error) throw new Error(j.error || "บันทึกไม่ได้ ลองใหม่อีกครั้ง");
   return { prev: j.prev };
@@ -41,21 +41,25 @@ export function HolderSizeModal({ holder, onClose, onSaved }: {
   onSaved: () => void;
 }) {
   const t = useT(); const toast = useToast();
-  const [lv, setLv] = useState(holder.levels), [bn, setBn] = useState(holder.bins);
+  // ระดับของชั้นวางจริง (ไม่นับ "บนสุด" ที่เป็นด้านบนชั้นวาง) · บนสุด = ติ๊กแยก (เจ้าของ: ปกติต้องนับชั้นบนสุดด้วย 2026-12-18)
+  const isRack = !!holder.canTop;   // ชั้นวาง / ชั้นจากคลังที่เก็บของ (ฝั่ง API เช็กซ้ำ)
+  const top0 = !!holder.topLevel, base0 = holder.levels - (top0 ? 1 : 0);
+  const [lv, setLv] = useState(base0), [bn, setBn] = useState(holder.bins), [top, setTop] = useState(top0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { setLv(holder.levels); setBn(holder.bins); setErr(null); }, [holder.id, holder.levels, holder.bins]);
-  const dirty = lv !== holder.levels || bn !== holder.bins;
-  const L = Math.max(lv, holder.levels), B = Math.max(bn, holder.bins);
-  const diff = lv * bn - holder.levels * holder.bins;
+  useEffect(() => { setLv(base0); setBn(holder.bins); setTop(top0); setErr(null); }, [holder.id, base0, holder.bins, top0]);
+  const dirty = lv !== base0 || bn !== holder.bins || top !== top0;
+  const all = (l: number, tp: boolean) => l + (tp ? 1 : 0);
+  const L = Math.max(all(lv, top), holder.levels), B = Math.max(bn, holder.bins);
+  const diff = all(lv, top) * bn - holder.levels * holder.bins;
 
   const save = async () => {
     setBusy(true); setErr(null);
     try {
-      const { prev } = await saveSize(holder, lv, bn);
+      const { prev } = await saveSize(holder, lv, bn, isRack ? top : undefined);
       onSaved(); onClose();
-      toast.undo(t(`${holder.code} เป็น ${lv} ระดับ × ${bn} ช่องแล้ว`, `${holder.code} is now ${lv} levels × ${bn} slots`), async () => {
-        try { await saveSize(holder, prev.levels, prev.bins); onSaved(); toast.success(t("ย้อนขนาดเดิมแล้ว", "Size restored")); }
+      toast.undo(t(`${holder.code} เป็น ${lv} ระดับ${top ? " + บนสุด" : ""} × ${bn} ช่องแล้ว`, `${holder.code} is now ${lv} levels${top ? " + top" : ""} × ${bn} slots`), async () => {
+        try { await saveSize(holder, prev.levels, prev.bins, isRack ? !!prev.top_usable : undefined); onSaved(); toast.success(t("ย้อนขนาดเดิมแล้ว", "Size restored")); }
         catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนไม่ได้", "Couldn't undo")); }
       });
     } catch (e) { setErr(e instanceof Error ? e.message : t("บันทึกไม่ได้", "Couldn't save")); }
@@ -68,19 +72,25 @@ export function HolderSizeModal({ holder, onClose, onSaved }: {
         <div className="flex w-full gap-2">
           <button type="button" onClick={onClose} className="min-h-[44px] flex-1 rounded-lg border border-slate-300 bg-white text-sm text-slate-700">{t("ยกเลิก", "Cancel")}</button>
           <button type="button" disabled={!dirty || busy} onClick={() => void save()} className="min-h-[44px] flex-[2] rounded-lg bg-blue-600 text-sm font-semibold text-white disabled:opacity-50">
-            {busy ? t("กำลังบันทึก…", "Saving…") : t(`บันทึก → ${lv} × ${bn} = ${lv * bn} ช่อง`, `Save → ${lv} × ${bn} = ${lv * bn} slots`)}
+            {busy ? t("กำลังบันทึก…", "Saving…") : t(`บันทึก → ${all(lv, top)} × ${bn} = ${all(lv, top) * bn} ช่อง`, `Save → ${all(lv, top)} × ${bn} = ${all(lv, top) * bn} slots`)}
           </button>
         </div>
       }>
       <div className="space-y-3">
-        <p className="text-sm text-slate-500">{t(`ในผังตอนนี้ ${holder.levels} ระดับ × ${holder.bins} ช่อง — ปรับให้ตรงกับชั้นจริง`, `The layout has ${holder.levels} levels × ${holder.bins} slots — match the real shelf`)}</p>
+        <p className="text-sm text-slate-500">{t(`ในผังตอนนี้ ${base0} ระดับ${top0 ? " + บนสุด" : ""} × ${holder.bins} ช่อง — ปรับให้ตรงกับชั้นจริง`, `The layout has ${base0} levels${top0 ? " + top" : ""} × ${holder.bins} slots — match the real shelf`)}</p>
         <Stepper label={t("จำนวนระดับ", "Levels")} value={lv} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onChange={setLv} />
         <Stepper label={t("ช่องต่อระดับ", "Slots per level")} value={bn} min={LIMITS.bins[0]} max={LIMITS.bins[1]} onChange={setBn} />
+        {isRack && (
+          <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-lg border border-slate-200 px-3">
+            <span className="text-sm text-slate-700">{t("นับชั้นบนสุดด้วย (ด้านบนชั้นวาง)", "Also count the top (rack top)")}</span>
+            <input type="checkbox" className="h-5 w-5" checked={top} onChange={(e) => setTop(e.target.checked)} />
+          </label>
+        )}
         {/* รูปย่อ: เทา = ช่องเดิม · ฟ้า = ช่องใหม่ · แดงจาง = ช่องที่จะหาย */}
         <div className="rounded-lg bg-slate-50 p-2" aria-hidden>
           <div className="grid gap-[3px]" style={{ gridTemplateColumns: `repeat(${B}, minmax(0, 1fr))` }}>
             {Array.from({ length: L }, (_, i) => L - i).flatMap((l) => Array.from({ length: B }, (_, j) => {
-              const b = j + 1, was = l <= holder.levels && b <= holder.bins, will = l <= lv && b <= bn;
+              const b = j + 1, was = l <= holder.levels && b <= holder.bins, will = l <= all(lv, top) && b <= bn;
               return <span key={`${l}-${b}`} className={`h-3 rounded-sm ${will && was ? "bg-slate-300" : will ? "bg-blue-400" : "bg-red-200"}`} />;
             }))}
           </div>

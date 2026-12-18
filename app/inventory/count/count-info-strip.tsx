@@ -12,9 +12,10 @@
  */
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { compactDraft, masterValues, type CountDraft, type DraftData, type EditFieldKey, type SkuMaster } from "@/lib/count-item-edit";
-import { cleanFillRules, FILL_FIELD_LABEL, FILL_RULES_DEFAULT, fillGaps, type FillField, type FillPresence, type FillRules } from "@/lib/stock-count-fill-rules";
+import { cleanFillRules, FILL_FIELD_LABEL, FILL_FIELD_LABEL_EN, FILL_RULES_DEFAULT, fillGaps, type FillField, type FillPresence, type FillRules } from "@/lib/stock-count-fill-rules";
 
 
 /* ── ตั้งค่าต้องมี/ควรมี (โหลดครั้งเดียวต่อหน้า · ใช้ร่วมกับตาราง "ต้องเติม") ── */
@@ -35,7 +36,8 @@ export function useFillRules(): [FillRules, boolean, () => void] {
 }
 
 export const TONE_CLS = { red: "border-red-400 ring-1 ring-red-100", amber: "border-amber-400 ring-1 ring-amber-100" } as const;
-export const toneCls = (t: "red" | "amber" | null) => (t ? TONE_CLS[t] : "border-slate-200");
+/** เลิกกรอบแดง/เหลืองรอบช่องแล้ว (เจ้าของสั่ง 2026-12-18) — ต้องมี/ควรมี บอกที่ชื่อช่องแทน · คง TONE_CLS ไว้ให้ที่อื่นที่อาจใช้ */
+export const toneCls = (_t: "red" | "amber" | null) => "border-slate-200";
 
 /* ── ค่าในแถบ (SKU เดิม) ── */
 /** ประเภท/แท็ก (product_families) — base = ค่าตอนเปิด · null = ยังไม่ได้โหลด/ไม่แตะ */
@@ -69,6 +71,9 @@ export function stripDirty(master: SkuMaster, draft: CountDraft | null | undefin
 }
 export function skuPresence(master: SkuMaster, v: StripValue): FillPresence {
   return {
+    name: v.form.name_th.trim() !== "", sku_code: !!master.code,
+    // ประเภท/แท็ก: รู้เมื่อแยกจาก family_ids แล้ว (v.fams) · ยังไม่รู้ = ไม่ตัดสิน
+    ...(v.fams ? { type: !!v.fams.type, tag: v.fams.tags.length > 0 } : {}),
     photo: master.image_count > 0 || !!master.cover_image_r2_key || v.added.length > 0,
     supplier: !!v.form.buy_partner_id, buy_price: v.form.buy_price.trim() !== "", uom: !!v.form.uom_id, parent: !!master.parent_sku_id, note: v.form.note.trim() !== "",
   };
@@ -107,6 +112,19 @@ export function StripHeader({ open, onToggle, gaps }: { open: boolean; onToggle:
       </span>
       <Icon name="chevron-down" className={`shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
     </button>
+  );
+}
+
+/** หัวคอลัมน์ "ข้อมูลสินค้า" (หน้านับแบบ 2 คอลัมน์ · 2026-12-18): ป้ายแดง = ต้องมีแต่ยังขาด · ส้ม = ควรมี · เขียว = ครบ */
+export function InfoHeader({ gaps }: { gaps: { required: FillField[]; recommended: FillField[] } }) {
+  const t = useT();
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-1.5">
+      <span className="text-sm font-medium text-slate-700">{t("ข้อมูลสินค้า", "Product info")}</span>
+      {gaps.required.map((f) => <span key={f} className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] text-red-700">{t(`ขาด${FILL_FIELD_LABEL[f]}`, `Missing ${FILL_FIELD_LABEL_EN[f]}`)}</span>)}
+      {gaps.recommended.map((f) => <span key={f} className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800">{t(`ควรมี${FILL_FIELD_LABEL[f]}`, `Add ${FILL_FIELD_LABEL_EN[f]}`)}</span>)}
+      {!gaps.required.length && !gaps.recommended.length && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">{t("ครบแล้ว", "Complete")}</span>}
+    </div>
   );
 }
 

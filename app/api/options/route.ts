@@ -20,7 +20,7 @@ export const revalidate = 0;
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Grp = { id: string; name: string; parent_group_id: string | null; color: string | null };
-type Fam = { id: string; name: string; name_en: string | null; group_id: string | null; color: string | null; code_prefix: string | null; default_uom_id: string | null; is_active: boolean | null };
+type Fam = { id: string; name: string; name_en: string | null; group_id: string | null; color: string | null; default_tag_ids: string[] | null; code_prefix: string | null; default_uom_id: string | null; is_active: boolean | null };
 const SKU_J = "skus_v2_product_family_m2m";
 const PARENT_J = "parent_skus_v2_product_family_m2m";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,7 +44,7 @@ function rootOf(groups: Map<string, Grp>, gid: string | null): Grp | null {
 
 async function loadFamilies(admin: Admin, archived: boolean) {
   const [f, g] = await Promise.all([
-    admin.from("product_families").select("id, name, name_en, group_id, color, code_prefix, default_uom_id, is_active").order("name"),
+    admin.from("product_families").select("id, name, name_en, group_id, color, code_prefix, default_uom_id, default_tag_ids, is_active").order("name"),
     admin.from("product_family_groups").select("id, name, parent_group_id, color").eq("is_active", true),
   ]);
   const groups = new Map(((g.data ?? []) as Grp[]).map((x) => [x.id, x]));
@@ -86,7 +86,7 @@ async function listItems(admin: Admin, kind: OptionKind, withUsage: boolean, arc
       out.push({
         id: f.id, name: f.name, name_en: f.name_en, color: f.color ?? g?.color ?? root?.color ?? null,
         group_id: f.group_id, group: g ? (root && root.id !== g.id ? `${root.name} › ${g.name}` : g.name) : null,
-        kind: k, code_prefix: f.code_prefix, default_uom_id: f.default_uom_id,
+        kind: k, code_prefix: f.code_prefix, default_uom_id: f.default_uom_id, default_tag_ids: f.default_tag_ids ?? [],
         usage: usage ? usage.get(f.id) ?? 0 : null, active: f.is_active !== false,
       });
     }
@@ -393,6 +393,35 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (error) return bad(error.message, 500);
     const auditId = await audit("set_prefix", kind, body.id, { changes: auditDiff(before, { code_prefix }), undo: { type: "set", table: "product_families", id: body.id, values: before ?? { code_prefix: null } } });
     return NextResponse.json({ ok: true, audit_id: auditId, error: null });
+  }
+
+  // ประเภท → แท็ก/หน่วยที่เติมให้อัตโนมัติ (หน้าจัดการประเภท · 2026-12-18)
+  if (body.op === "set_type_defaults") {
+    if (kind !== "type" || !UUID.test(body.id)) return bad("ตั้งค่าเริ่มต้นได้เฉพาะประเภท");
+    const patch: Record<string, unknown> = {};
+    if (Array.isArray(body.default_tag_ids)) patch.default_tag_ids = [...new Set((body.default_tag_ids as unknown[]).map(String).filter((x) => UUID.test(x)))].slice(0, 30);
+    if (body.default_uom_id !== undefined) patch.default_uom_id = body.default_uom_id && UUID.test(String(body.default_uom_id)) ? String(body.default_uom_id) : null;
+    if (!Object.keys(patch).length) return bad("ไม่มีอะไรเปลี่ยน");
+    const { data: before } = await admin.from("product_families").select("default_tag_ids, default_uom_id").eq("id", body.id).maybeSingle();
+    const { error } = await admin.from("product_families").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", body.id);
+    if (error) return bad(error.message, 500);
+    const prev = (before ?? {}) as Record<string, unknown>;
+    const undoVals = Object.fromEntries(Object.keys(patch).map((k) => [k, prev[k] ?? (k === "default_tag_ids" ? [] : null)]));
+    const auditId = await audit("set_type_defaults", kind, body.id, { changes: auditDiff(undoVals, patch), undo: { type: "set", table: "product_families", id: body.id, values: undoVals } });
+    return NextResponse.json({ ok: true, audit_id: auditId, error: null });
+  }
+  // แท็กที่สินค้าประเภทนี้ติดบ่อย (นับจากของเดิม · ชิป "ประเภทนี้มักใช้")
+  if (body.op === "type_tag_stats") {
+    if (!UUID.test(body.id)) return bad("ไม่รู้จักประเภท");
+    const skuRows = await fetchAllPages<{ src_id: string }>((a, b) => admin.from(SKU_J).select("src_id").eq("tgt_id", body.id).order("src_id").range(a, b));
+    const ids = [...new Set(skuRows.map((r) => r.src_id))].slice(0, 3000);
+    const count = new Map<string, number>();
+    for (let i = 0; i < ids.length; i += 300) {
+      const { data } = await admin.from(SKU_J).select("tgt_id").in("src_id", ids.slice(i, i + 300));
+      for (const r of (data ?? []) as { tgt_id: string }[]) if (r.tgt_id !== body.id) count.set(r.tgt_id, (count.get(r.tgt_id) ?? 0) + 1);
+    }
+    const top = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([id, n]) => ({ id, n, pct: ids.length ? Math.round((n / ids.length) * 100) : 0 }));
+    return NextResponse.json({ total: ids.length, top, error: null });
   }
 
   return bad("ไม่รู้จักคำสั่ง");

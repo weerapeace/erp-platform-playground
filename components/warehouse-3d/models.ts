@@ -92,6 +92,10 @@ type Opts = {
   boxes?: WhBox[];
   /** ผนังเต็มความสูง (ด้านที่หันเข้ากล้องโปร่งเอง) · ไม่ใส่ = ผนังเตี้ยตัดไว้ 1.2 ม. */
   fullWalls?: boolean;
+  /** ผนังเต็มแบบของจริง — ไม่โปร่งด้านที่หันเข้ากล้อง (ใช้คู่ fullWalls · เจ้าของขอ 2026-12-18) */
+  solidWalls?: boolean;
+  /** ผนังเตี้ยสุด — เห็นแค่แนวผนัง 0.3 ม. (ใช้เมื่อไม่ได้ใส่ fullWalls) */
+  tinyWalls?: boolean;
   /** เครื่องมือยางลบ: ผนังรอบตึกกดได้ด้วย (pick "w:edge:<ด้าน>") */
   erasing?: boolean;
   /** โซนสีที่ซ่อนไว้ (กดตาในคำอธิบายสี) = key "ชื่อ|สี" */
@@ -342,7 +346,7 @@ function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: St
   if (isSel) out.push({ x: r.pos_x - k, y: r.pos_y - k, z: 0.01, w: r.width + k * 2, d: r.depth + k * 2, h: H + k, color: "#000000", opacity: 0, outline: "sel", dragId: drag });
 }
 
-const WALL_LOW = 1.2, WALL_FULL = 2.8;   // ผนังตัดเตี้ย (มองเห็นของข้างใน) / ผนังเต็ม (เจ้าของเลือก 2026-12-04)
+const WALL_LOW = 1.2, WALL_FULL = 2.8, WALL_TINY = 0.3;   // ผนังตัดเตี้ย (มองเห็นของข้างใน) / ผนังเต็ม (เจ้าของเลือก 2026-12-04)
 let WALL_H = WALL_LOW;            // ตั้งตาม opts.fullWalls ตอนวาดผังชั้น
 const COL_H = 2.6;
 const WALL_C = "#B4B2A9", WALL_TOP = "#3F3E3B", COL_C = "#5F5E5A", GLASS = "#85B7EB", DOOR_C = "#BA7517", STAIR_C = "#D3D1C7";
@@ -358,12 +362,14 @@ const openingH = (p: WhFloorPart) => (p.kind === "window" ? Math.max(WALL_H, ope
 /** ผนัง 1 แนว (เว้นช่องประตู · หน้าต่าง = ขอบล่าง + กระจก) */
 function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[], plates: StagePlate[], W: number, D: number, parts: WhFloorPart[], wallPaint?: FloorPaint | null) {
   const along = seg.horiz ? seg.x : seg.y, len = seg.horiz ? seg.w : seg.d;
-  const mine = openings.filter((op) => openingSeg(op, [seg]) === seg)
+  // เจ้าของช่องเปิดดูจากผนังทุกเส้น — ประตูบนผนังพิเศษที่วาดทับแนวผนังรอบตึก ไม่ให้ผนังรอบตึกวาดซ้ำ (2026-12-18)
+  const segsAll = wallSegments(parts, W, D);
+  const mine = openings.filter((op) => { const s = openingSeg(op, segsAll); return s ? s.id === seg.id : openingSeg(op, [seg]) === seg; })
     .map((op) => ({ op, a: seg.horiz ? op.pos_x : op.pos_y, b: (seg.horiz ? op.pos_x + op.width : op.pos_y + op.depth) }))
     .sort((p, q) => p.a - q.a);
   const wallPick = seg.side ? (o.erasing ? `w:${seg.id}` : undefined) : `p:${seg.id}`;
   const wallDrag = seg.side || !o.editable ? undefined : seg.id;
-  const fade = o.fullWalls && seg.side ? seg.side : undefined;
+  const fade = o.fullWalls && !o.solidWalls && seg.side ? seg.side : undefined;
   // ทาสีผนัง (รอบ 4b): สีแต่ละด้าน = แผ่นบางแปะผิวผนังด้านนั้น (เฉพาะช่วงผนังทึบ) · สองสี = แบ่งที่ความสูง sh
   const own0 = seg.side ? undefined : parts.find((x) => x.id === seg.id);
   const perim = seg.side ? wallPaint?.[seg.side] : undefined;
@@ -620,7 +626,7 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
   const openings = parts.filter((p) => isOpening(p.kind));
   for (const s of segs) drawWall(s, openings, o, out, plates, W, D, parts, ctx.wallPaint);
   for (const [x, y, side] of [[-WALL_T, -WALL_T, "n"], [W, -WALL_T, "n"], [-WALL_T, D, "s"], [W, D, "s"]] as [number, number, "n" | "s"][]) {
-    const fade = o.fullWalls ? side : undefined;
+    const fade = o.fullWalls && !o.solidWalls ? side : undefined;
     out.push({ x, y, z: 0, w: WALL_T, d: WALL_T, h: WALL_H, color: WALL_C, edges: false, fade });
     plates.push({ x, y, z: WALL_H + 0.002, w: WALL_T, d: WALL_T, color: WALL_TOP, fade });
   }
@@ -708,7 +714,7 @@ function partHandles(p: WhFloorPart): StageHandles {
 
 /** ผังชั้นเดียว: ชั้นวางทุกระดับ × ช่อง + โซนพื้น + โครงอาคาร (+ เตือนทางเดินแคบ ในโหมดจัดผัง) */
 export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): StageModel {
-  WALL_H = o.fullWalls ? WALL_FULL : WALL_LOW;
+  WALL_H = o.fullWalls ? WALL_FULL : o.tinyWalls ? WALL_TINY : WALL_LOW;
   ROLLS = [];
   const f = tree0.floors.find((x) => x.id === floorId);
   const b = f ? tree0.buildings.find((x) => x.id === f.building_id) : undefined;
@@ -926,6 +932,8 @@ function zoneModel(zn: WhFloorZone, o: Opts, W: number, D: number, boxes: StageB
 }
 
 /** วาดวัตถุ 1 ชิ้น — ออกแบบในกรอบของตัวเอง (หน้า = ฝั่ง +y) แล้วหมุนตาม rot */
+/** ตู้ที่ไฮไลต์ทีละช่องด้วยแผ่นหน้าช่อง (กล่องอะไหล่/ราวตะขอ มีตัววาดช่องของตัวเอง) */
+const CELL_KINDS = new Set<string>(["cabinet", "glass_cabinet", "bookcase", "locker", "pegboard", "mobile_shelf"]);
 function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[], meshes?: StageMesh[], clip?: { w: number; d: number }) {
   const sel = isPicked(o, "item", it.id), hit = o.hits?.includes(it.id);
   const pick = `i:${it.id}`, dragId = o.editable || isWheeled(it) ? it.id : undefined;
@@ -1159,6 +1167,26 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       break;
     }
   }
+  // ไฮไลต์ทีละช่องของตู้/ชั้นหนังสือ/ล็อกเกอร์/แผงแขวน/ชั้นเลื่อน (ช่องที่เลือก · ช่องที่ค้นเจอ · สีรอบนับ) — เดิมไฮไลต์ได้แค่ชั้นวาง (เจ้าของขอ 2026-12-18 ข้อ 3)
+  if (CELL_KINDS.has(it.kind) && it.levels > 0 && it.bins > 0) {
+    const mob = it.kind === "mobile_shelf", n = mob ? mobileUnits(it) : 1, gap = mob ? Math.max(0, Math.min(n, o.mobileGap?.[it.id] ?? n)) : 0;
+    const zb = mob ? 0.05 : 0.07, lh = (H - zb - 0.03) / it.levels;
+    for (let u = 0; u < n; u++) for (let l = 1; l <= it.levels; l++) for (let b = 1; b <= it.bins; b++) {
+      const bin = u * it.bins + b;
+      const cs = o.selected?.kind === "item" && o.selected.id === it.id && o.selected.level === l && o.selected.bin === bin;
+      const ch = !!o.hits?.includes(`bin:${it.id}:${l}:${bin}`);
+      const tint = cs ? null : countTintOf(o, it.id, l, bin);
+      if (!cs && !ch && !tint) continue;
+      const cpick = `i:${it.id}:${l}:${bin}`;
+      if (mob) {
+        const cw = (W0 - 0.06) / it.bins, y = u * MOBILE_UNIT_D + (u >= gap ? MOBILE_GAP : 0);
+        add(0.03 + cw * (b - 1) + 0.01, y + 0.05, zb + lh * (l - 1) + 0.025, cw - 0.02, MOBILE_UNIT_D - 0.1, lh - 0.04, cs ? "#378ADD" : tint?.color ?? "#378ADD", { opacity: cs ? 0.45 : tint?.opacity ?? 0.2, outline: cs ? "sel" : ch ? "hit" : null, pick: cpick });
+      } else {
+        const cw = (W0 - 0.04) / it.bins;
+        add(0.02 + cw * (b - 1) + 0.01, D0 - 0.03, zb + lh * (l - 1) + 0.02, cw - 0.02, 0.05, lh - 0.04, cs ? "#378ADD" : tint?.color ?? "#378ADD", { opacity: cs ? 0.55 : Math.max(0.35, tint?.opacity ?? 0.3), outline: cs ? "sel" : ch ? "hit" : null, pick: cpick });
+      }
+    }
+  }
   // ── ตัวกั้น / ของติดผนัง ──
   switch (it.kind) {
     case "railing": {
@@ -1166,6 +1194,21 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       const n = Math.max(1, Math.round(W0 / 1)), t = Math.min(0.05, D0);
       for (let i = 0; i <= n; i++) add(Math.min(W0 - t, (W0 / n) * i - (i === n ? t : 0)), D0 / 2 - t / 2, 0, t, t, H, shade(c, -0.2));
       add(0, D0 / 2 - t / 2, H - t, W0, t, t, c); add(0, D0 / 2 - 0.015, H * 0.5, W0, 0.03, 0.03, c);
+      break;
+    }
+    case "railing_glass": {
+      // ราวกระจก: แผ่นกระจกใส + ราวจับบน + เสาหัวท้าย
+      const t = Math.min(0.05, D0);
+      add(0, D0 / 2 - 0.01, 0.05, W0, 0.02, H - 0.1, "#85B7EB", { opacity: 0.35, edges: true });
+      add(0, D0 / 2 - t / 2, H - t, W0, t, t, c);
+      for (const lx of [0, W0 - t]) add(lx, D0 / 2 - t / 2, 0, t, t, H, shade(c, -0.2));
+      break;
+    }
+    case "railing_wood": {
+      // ราวไม้: เสาทุก ~1 ม. + ไม้ระแนงแนวนอน 3 แผ่น
+      const n = Math.max(1, Math.round(W0 / 1)), t = Math.min(0.07, D0);
+      for (let i = 0; i <= n; i++) add(Math.min(W0 - t, (W0 / n) * i - (i === n ? t : 0)), D0 / 2 - t / 2, 0, t, t, H, shade(c, -0.15));
+      for (const f of [0.25, 0.55, 0.92]) add(0, D0 / 2 - 0.02, H * f - 0.04, W0, 0.04, 0.08, c);
       break;
     }
     case "nogo_sign": {

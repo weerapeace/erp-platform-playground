@@ -30,7 +30,8 @@ export type SideDockDef<Id extends string = string> = {
 export type SideDockLayout<Id extends string = string> = { order: Id[]; shown: Record<Id, boolean>; open: Record<Id, boolean>; icons: boolean;
   /** frame="rail": เมนูที่เปิดอยู่ (ทีละเมนู · จำเมนูล่าสุด) */ active?: Id | null;
   /** frame="rail": true = เปิดเมนูแบบดันภาพแคบลง · ไม่ใส่ = ลอยทับภาพ */ push?: boolean;
-  /** frame="rail" + floatKey: แผงที่แยกออกมาเป็นหน้าต่างลอย (จอคอม) */ floating?: Id[] };
+  /** frame="rail" + floatKey: แผงที่แยกออกมาเป็นหน้าต่างลอย (จอคอม) */ floating?: Id[];
+  /** frame="rail": ฝั่งของแถบไอคอนบนจอคอม · ไม่ใส่ = ซ้าย (หน้าที่ใช้ต้องสลับลำดับคอลัมน์เองตามค่านี้) */ side?: "left" | "right" };
 export type SideDockPanel = { content: ReactNode; badge?: ReactNode; grow?: boolean; actions?: ReactNode };
 /** ชุดแผงสำเร็จรูป: shown = แผงที่โชว์ (ที่เหลือซ่อน) · ลำดับตาม shown · open ไม่ใส่ = กางทุกแผงที่โชว์ */
 export type SideDockPreset<Id extends string = string> = { key: string; label: string; icon?: string; shown: Id[]; open?: Id[] };
@@ -56,7 +57,8 @@ export function parseSideDock<Id extends string>(defs: SideDockDef<Id>[], raw: u
   };
   return { order: [...new Set(order)], shown: pick(r.shown, def.shown), open: pick(r.open, def.open), icons: r.icons === true,
     ...(r.active && ids.includes(r.active) ? { active: r.active } : {}), ...(r.push === true ? { push: true } : {}),
-    ...(Array.isArray(r.floating) && r.floating.some((x) => ids.includes(x as Id)) ? { floating: [...new Set(r.floating.filter((x): x is Id => ids.includes(x as Id)))] } : {}) };
+    ...(Array.isArray(r.floating) && r.floating.some((x) => ids.includes(x as Id)) ? { floating: [...new Set(r.floating.filter((x): x is Id => ids.includes(x as Id)))] } : {}),
+    ...(r.side === "right" ? { side: "right" as const } : {}) };
 }
 
 /** เปิดแผง = ติดแถบ + กางออก · ถ้ายังไม่เปิดอยู่ ย้ายไปต่อท้ายแผงที่เปิดอยู่ (ซ้อนลงล่าง) · first = ย้ายขึ้นบนสุด */
@@ -295,6 +297,13 @@ export function SideDockMenu<Id extends string>({ defs, layout, setLayout, close
             <span className="w-4 text-[#2B55C8]">{!!layout.push === v ? "●" : ""}</span>{label}
           </button>
         ))}
+        <div className="px-3 pb-0.5 pt-1 text-[11px] text-[#8A8984]">{t("แถบเมนูอยู่", "Menu bar side")}</div>
+        {([["left", t("ซ้าย", "Left")], ["right", t("ขวา", "Right")]] as const).map(([v, label]) => (
+          <button key={v} type="button" role="menuitemradio" aria-checked={(layout.side ?? "left") === v} onClick={() => { setLayout({ ...layout, side: v === "right" ? "right" : undefined }); close(); }}
+            className="flex h-8 w-full items-center gap-2 px-3 text-left text-[#4A4A46] hover:bg-[#F6F6F4]">
+            <span className="w-4 text-[#2B55C8]">{(layout.side ?? "left") === v ? "●" : ""}</span>{label}
+          </button>
+        ))}
       </>}
       <div className="my-1 border-t border-[#EEEDE9]" />
       <button type="button" onClick={() => { setLayout({ ...def, order: [...def.order] }); close(); }} className="flex h-8 w-full items-center gap-2 px-3 text-left text-[#4A4A46] hover:bg-[#F6F6F4]">
@@ -343,6 +352,7 @@ function DockRail<Id extends string>({ defs, layout, setLayout, panels, presets,
     return () => window.removeEventListener("keydown", on);
   }, [act]);
   const pn = act ? panels[act]! : null, m = act ? meta[act] : null;
+  const right = layout.side === "right";
   const menu = (
     <Popover align="left" panelClassName="w-64 py-1" trigger={(tg) => (
       <button type="button" onClick={tg} title={t("เลือกเมนูที่โชว์ · ชุดเมนู · แบบเปิด", "Choose menus · sets · open style")} aria-label={t("ตั้งค่าเมนู", "Menu settings")}
@@ -352,7 +362,7 @@ function DockRail<Id extends string>({ defs, layout, setLayout, panels, presets,
     </Popover>
   );
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 lg:flex-row" data-side-dock="rail">
+    <div className={`flex h-full min-h-0 flex-col gap-2 ${right ? "lg:flex-row-reverse" : "lg:flex-row"}`} data-side-dock="rail">
       <nav aria-label={t("เมนูแผง", "Panel menu")} className="flex shrink-0 items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 [scrollbar-width:none] lg:w-11 lg:flex-col lg:overflow-visible lg:py-1.5 [&::-webkit-scrollbar]:hidden">
         {icons.map((id) => {
           const d = meta[id], on = act === id || floats.includes(id), p = panels[id]!;
@@ -362,19 +372,21 @@ function DockRail<Id extends string>({ defs, layout, setLayout, panels, presets,
               <Icon name={d.icon} />
               <span className="text-xs lg:hidden">{d.title}</span>
               {p.badge != null && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#2B55C8]" />}
-              <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 hidden -translate-y-1/2 whitespace-nowrap rounded-md bg-slate-800 px-2 py-1 text-xs text-white opacity-0 shadow transition-opacity group-hover:opacity-100 lg:block">
+              <span role="tooltip" className={`pointer-events-none absolute ${right ? "right-full mr-2" : "left-full ml-2"} top-1/2 z-50 hidden -translate-y-1/2 whitespace-nowrap rounded-md bg-slate-800 px-2 py-1 text-xs text-white opacity-0 shadow transition-opacity group-hover:opacity-100 lg:block`}>
                 {d.title}{p.badge != null ? <span className="ml-1 text-slate-300">{p.badge}</span> : null}
               </span>
             </button>
           );
         })}
         <div className="lg:mt-1">{menu}</div>
+        <button type="button" onClick={() => setLayout({ ...layout, side: right ? undefined : "right" })} title={right ? t("ย้ายแถบเมนูไปซ้าย", "Move the menu bar left") : t("ย้ายแถบเมนูไปขวา", "Move the menu bar right")} aria-label={t("สลับแถบเมนูซ้าย/ขวา", "Swap menu bar side")}
+          className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 lg:flex"><Icon name="arrows-exchange" /></button>
       </nav>
       {pn && m && (
         <section data-dock-sheet={act} aria-label={m.title}
           className={`flex min-h-0 flex-col overflow-hidden border border-slate-200 bg-white shadow-xl
             max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[62vh] max-lg:rounded-t-2xl
-            lg:rounded-xl ${layout.push ? "lg:relative lg:shadow-none" : "lg:absolute lg:bottom-0 lg:left-[52px] lg:top-0 lg:z-30"}`}
+            lg:rounded-xl ${layout.push ? "lg:relative lg:shadow-none" : `lg:absolute lg:bottom-0 ${right ? "lg:right-[52px]" : "lg:left-[52px]"} lg:top-0 lg:z-30`}`}
           style={{ ["--dock-w" as string]: `${sheetWidth}px` }}>
           <div className="mx-auto mt-1.5 h-1 w-10 shrink-0 rounded-full bg-slate-300 lg:hidden" />
           <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-slate-100 px-2.5">

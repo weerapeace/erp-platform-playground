@@ -31,7 +31,7 @@ const CAT_PRICE: Record<string, number> = { shelf: 2500, cabinet: 4500, desk: 45
 export const KIND_PRICE: Partial<Record<WhItemKind, number>> = {
   bookcase: 3500, mobile_shelf: 4500, wall_shelf: 900, pegboard: 1500, wall_pegboard: 1200, hanger: 1800, wall_hanger: 800, hook_rack: 1900,
   cabinet: 4500, glass_cabinet: 7500, locker: 6500, wall_cabinet: 3500, pc_desk: 3500, worktable: 4500, chair: 1500, label_printer: 4500, whiteboard: 1800,
-  extinguisher: 1200, wall_extinguisher: 1200, nogo_sign: 300, cart: 2500, pallet: 450, box_stack: 0, scale: 3500, trash_bin: 600, railing: 1500, stanchion: 900,
+  extinguisher: 1200, wall_extinguisher: 1200, nogo_sign: 300, cart: 2500, pallet: 450, box_stack: 0, scale: 3500, trash_bin: 600, railing: 1500, stanchion: 900, railing_glass: 4500, railing_wood: 1800,
   lamp_tube: 450, lamp_panel: 1200, lamp_highbay: 3500, lamp_strip: 800, lamp_pendant: 1500, lamp_downlight: 450, lamp_spot: 650,
   lamp_wall: 900, lamp_under: 450, lamp_task: 650, lamp_emergency: 1500, lamp_exit: 1200, lamp_pole: 8500, lamp_flood: 2500, lamp_bollard: 2500,
   // กล่องอะไหล่ = ราคาต่อใบ (คูณจำนวนกล่อง) · แผงแขวน = ค่าแผงเปล่า (บวกกล่องอีกต่างหาก) — itemPrice

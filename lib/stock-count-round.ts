@@ -12,6 +12,8 @@
  * ใช้ที่: app/inventory/count/round-panel.tsx · app/api/inventory/count/round/route.ts · lib/stock-count-round-server.ts
  */
 
+import { GroupAwareSet } from "./warehouse-layout";
+
 export const STALE_DAYS = 7;
 /** ปรับยอดเกินจำนวนนี้ = ต้องพิมพ์ "ยืนยัน" */
 export const TYPED_CONFIRM_OVER = 50;
@@ -103,7 +105,7 @@ export function sameCounterWarning(t: SkuTotal, recountBy: string | null): boole
 
 /** ช่องที่นับแล้ว = มีบรรทัดในช่องนั้นที่กรอกจำนวนแล้ว (นับ 0 ก็นับว่านับแล้ว) */
 export function countedBins(lines: RoundLine[]): Set<string> {
-  const s = new Set<string>();
+  const s = new GroupAwareSet();
   for (const l of lines) if (l.location_code && lineCounted(l)) s.add(l.location_code.toUpperCase());
   return s;
 }

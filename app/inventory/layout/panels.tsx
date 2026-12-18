@@ -934,6 +934,10 @@ function RackCard({ rack, stockZones, zoneColors, zone, api, head }: {
       <Swatches value={rack.color ?? null} onPick={(c) => api.updateRack(rack.id, { color: c })} auto={{ label: "ตามโซน", color: stockZoneColor(zone, zoneColors) }} />
       <NumField label="ระดับ (ชั้นของชั้นวาง)" value={rack.levels} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onCommit={(v) => api.updateRack(rack.id, { levels: v, level_heights: resizeLevelHeights(rack, v) })} />
       <NumField label="ช่องต่อระดับ" value={rack.bins} min={LIMITS.bins[0]} max={LIMITS.bins[1]} onCommit={(v) => api.updateRack(rack.id, { bins: v })} />
+      <label className="flex items-start gap-2 text-sm text-slate-700" title={tr("เปิด = ตอนนับสต๊อก/เลือกช่อง มีชั้น \"บนสุด\" เพิ่ม (ด้านบนชั้นวาง)", "On = stock count / bin picker gets an extra \"Top\" level (the rack top)")}>
+        <input type="checkbox" className="mt-1" checked={!!rack.top_usable} onChange={(e) => api.updateRack(rack.id, { top_usable: e.target.checked })} />
+        <span>{tr("วางของบนหลังชั้นวางได้ (นับเป็นชั้น \"บนสุด\")", "Top of rack holds goods (counts as \"Top\" level)")}</span>
+      </label>
       <SizeHead />
       <LenField label="สูงรวม" value={rackTotalHeight(rack)} stepM={0.1} min={rackTotalLimit(rack.levels)[0]} max={rackTotalLimit(rack.levels)[1]} onCommit={(v) => api.updateRack(rack.id, { level_heights: levelHeightsForTotal(rack, v) })} />
       <div className="flex flex-wrap items-center gap-1 pb-1">
@@ -1393,6 +1397,12 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
             <input type="checkbox" checked={storage} onChange={(e) => api.updateItem(item.id, { bin_cfg: e.target.checked ? { store: true } : null }, e.target.checked ? tr("เปิดเก็บสินค้า", "Turn storage on") : tr("ปิดเก็บสินค้า", "Turn storage off"))} />
             {tr("เก็บสินค้าได้ (นับสต๊อก)", "Holds stock (countable)")}
           </label>
+          {storage && (
+            <label className="mt-1 flex items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" checked={item.bin_cfg?.top === true} onChange={(e) => api.updateItem(item.id, { bin_cfg: { store: true, ...(e.target.checked ? { top: true } : {}) } })} />
+              {tr("นับชั้นบนสุดด้วย (ด้านบน)", "Also count the top")}
+            </label>
+          )}
           <p className="mt-0.5 text-xs text-slate-500">{storage
             ? tr(`ชั้นของชิ้นนี้ = ระดับ · ${item.levels} ระดับ × ${item.bins} ช่อง = ${item.levels * item.bins} ช่อง`, `Each shelf = one level · ${item.levels} levels × ${item.bins} slots = ${item.levels * item.bins} slots`)
             : tr("ติ๊กแล้วชิ้นนี้มีรหัสและช่องเก็บ ใส่ของ พิมพ์ป้าย และนับสต๊อกได้เหมือนชั้นวาง", "Tick to give it a code and slots — store goods, print labels and count stock like a rack")}</p>

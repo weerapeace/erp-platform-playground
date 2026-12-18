@@ -8,7 +8,7 @@
 
 export type ResizeRuleMode = "resize" | "none" | "ask";
 
-export const UPLOAD_SPOT_KEYS = ["parent_gallery", "sku_gallery", "parent_description", "product_router", "image_attach", "asset_library", "image_input", "gift_card", "content_plan_photos", "content_plan_brief"] as const;
+export const UPLOAD_SPOT_KEYS = ["parent_gallery", "sku_gallery", "parent_description", "product_router", "image_attach", "asset_library", "image_input", "gift_card", "content_plan_photos", "content_plan_brief", "stock_count"] as const;
 export type UploadSpotKey = (typeof UPLOAD_SPOT_KEYS)[number];
 
 /** max_kb = ไฟล์ไม่เกินกี่ KB (null = ไม่จำกัด) · เกิน → ลดคุณภาพทีละขั้นจนถึง min_quality แล้วค่อยลดขนาด px */
@@ -51,6 +51,7 @@ export const UPLOAD_SPOTS: UploadSpotDef[] = [
   { key: "content_plan_photos", label: "รูป → แผนคอนเทนต์", label_en: "Photos → content plans", hint: "ป๊อปวางแผนแบบ Mass ขั้นเริ่มจากรูป · ลากรูปลงช่องวันในปฏิทิน", hint_en: "Mass plan \u2018start from photos\u2019 step · drop photos on a calendar day", side: "long", defaults: { mode: "resize", max_px: 1600, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
   // รูปอ้างอิงในแผน/บรีฟ (ป๊อปเพิ่ม/แก้แผนในปฏิทินคอนเทนต์) — เจ้าของสั่ง 2026-12-15: ไฟล์ไม่เกิน 600KB ตั้งครั้งเดียว เปลี่ยนทีหลังได้
   { key: "content_plan_brief", label: "รูปอ้างอิงในแผน / บรีฟ", label_en: "Plan / brief reference images", hint: "กล่องบรีฟในป๊อปเพิ่ม/แก้แผน (ปฏิทินคอนเทนต์)", hint_en: "Brief box in the add/edit plan popup (content calendar)", side: "long", defaults: { mode: "resize", max_px: 1600, quality: 85, max_kb: 600, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
+  { key: "stock_count", label: "รูปจากหน้านับสต๊อก", label_en: "Stock count photos", hint: "ฟอร์มสินค้าใหม่ / ข้อมูลสินค้าในหน้านับ", hint_en: "New product form / product info on the count page", side: "long", defaults: { mode: "resize", max_px: 1600, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
   { key: "image_input", label: "ช่องรูปเดี่ยว", label_en: "Single image field", hint: "โลโก้ ปก ไอคอน ในฟอร์ม", hint_en: "Logo, cover, icon fields in forms", side: "long", defaults: { mode: "none", max_px: 2400, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
   { key: "gift_card", label: "รูปในการ์ด", label_en: "Card images", hint: "ตัวออกแบบการ์ด · โยนรูป / รูป PNG / รูปพื้น · Creative Studio", hint_en: "Card designer · dropped images / PNG / background · Creative Studio", side: "long",
     features: { format: true, drive: true }, driveFolder: "รูปการ์ด (ต้นฉบับ)", driveFolder_en: "Card images (originals)",

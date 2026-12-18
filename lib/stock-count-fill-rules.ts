@@ -1,26 +1,31 @@
 /**
  * ตั้งค่าช่อง "ต้องมี / ควรมี / ไม่บังคับ" ของหน้านับสต๊อก (สเปก A5 · 2026-12-09) — pure ใช้ได้ทั้งหน้าจอ API และเทสต์
  *   ต้องมี = กรอบแดง · ควรมี = กรอบเหลือง · กรอกแล้วกรอบหาย
- *   ช่องที่ตั้งได้: รูป · ร้านค้า · ราคาซื้อ · หน่วย · Parent SKU · หมายเหตุ
+ *   ช่องที่ตั้งได้: ชื่อ · รหัส · ประเภท · แท็ก (2026-12-18) · รูป · ร้านค้า · ราคาซื้อ · หน่วย · Parent SKU · หมายเหตุ
  *   เก็บที่: china_app_settings skey = FILL_RULES_KEY (ที่เก็บค่าตั้งกลางเดิม · ไม่สร้างตารางใหม่) · ตั้งค่าใช้ร่วมทั้งบริษัท
  *   API: GET/PUT /api/inventory/count/fill-rules
  */
 
 export const FILL_RULES_KEY = "stock_count_fill_rules";
 
-export type FillField = "photo" | "supplier" | "buy_price" | "uom" | "parent" | "note";
+export type FillField = "name" | "sku_code" | "type" | "tag" | "photo" | "supplier" | "buy_price" | "uom" | "parent" | "note";
 export type FillLevel = "required" | "recommended" | "optional";
 export type FillRules = Record<FillField, FillLevel>;
 
-export const FILL_FIELDS: FillField[] = ["photo", "supplier", "buy_price", "uom", "parent", "note"];
+export const FILL_FIELDS: FillField[] = ["name", "sku_code", "type", "tag", "photo", "supplier", "buy_price", "uom", "parent", "note"];
 export const FILL_FIELD_LABEL: Record<FillField, string> = {
-  photo: "รูป", supplier: "ร้านค้า", buy_price: "ราคาซื้อ", uom: "หน่วย", parent: "Parent SKU", note: "หมายเหตุ",
+  name: "ชื่อสินค้า", sku_code: "รหัสสินค้า", type: "ประเภท", tag: "แท็ก", photo: "รูป", supplier: "ร้านค้า", buy_price: "ราคาซื้อ", uom: "หน่วย", parent: "Parent SKU", note: "หมายเหตุ",
+};
+export const FILL_FIELD_LABEL_EN: Record<FillField, string> = {
+  name: "name", sku_code: "SKU code", type: "type", tag: "tag", photo: "photo", supplier: "shop", buy_price: "buy price", uom: "unit", parent: "Parent SKU", note: "note",
 };
 export const FILL_LEVEL_LABEL: Record<FillLevel, string> = { required: "ต้องมี", recommended: "ควรมี", optional: "ไม่บังคับ" };
 
 /** ค่าเริ่ม = ตรงกับรายการ "ต้องเติม" เดิม (รูป/ร้าน/ราคาซื้อ) + หน่วย/Parent ควรมี */
 export const FILL_RULES_DEFAULT: FillRules = {
-  photo: "required", supplier: "required", buy_price: "required", uom: "recommended", parent: "recommended", note: "optional",
+  // 2026-12-18 เจ้าของสั่ง: ชื่อ · รหัส · ประเภท · แท็ก = ต้องมี · ร้าน/ราคาซื้อ ลดเป็นควรมี
+  name: "required", sku_code: "required", type: "required", tag: "required",
+  photo: "required", supplier: "recommended", buy_price: "recommended", uom: "recommended", parent: "recommended", note: "optional",
 };
 
 const LEVELS: FillLevel[] = ["required", "recommended", "optional"];

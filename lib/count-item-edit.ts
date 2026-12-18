@@ -264,18 +264,19 @@ export function guessParentPrefix(codes: string[]): string {
 
 // ─────────── มีข้อมูลแล้วไหม ตามช่องตั้งค่า "ต้องมี / ควรมี" (lib/stock-count-fill-rules · รอบ 9 ธ.ค.) ───────────
 // คืนรูปเดียวกับ FillPresence (photo/supplier/buy_price/uom/parent) · ช่องที่ไม่รู้ = ไม่ใส่ (ไม่นับว่าขาด)
-export type ItemPresence = Partial<Record<"photo" | "supplier" | "buy_price" | "uom" | "parent" | "note", boolean>>;
+export type ItemPresence = Partial<Record<"name" | "sku_code" | "type" | "tag" | "photo" | "supplier" | "buy_price" | "uom" | "parent" | "note", boolean>>;
 
 /** SKU เดิม: ค่าหลังร่างในรอบ (กรอกในรอบแล้วแต่ยังไม่อัปเดต SKU หลัก = นับว่ามีแล้ว) */
 export function skuPresenceOf(m: SkuMaster, draft?: DraftData | null): ItemPresence {
   const v = { ...masterValues(m), ...(draft ?? {}) } as Record<string, unknown>;
   const photos = m.image_count + (draft?.images_add?.length ?? 0) - (draft?.images_remove?.length ?? 0);
-  return { photo: photos > 0 || !!m.cover_image_r2_key, supplier: has(v.buy_partner_id), buy_price: pos(v.buy_price), uom: has(v.uom_id), parent: !!m.parent_sku_id };
+  return { name: has(v.name_th), sku_code: !!m.code, photo: photos > 0 || !!m.cover_image_r2_key, supplier: has(v.buy_partner_id), buy_price: pos(v.buy_price), uom: has(v.uom_id), parent: !!m.parent_sku_id };
 }
 
 /** สินค้าใหม่ (data ของ erp_stock_count_new_items) · parent = จำ Parent ไว้แล้ว */
 export function newItemPresenceOf(n: { data?: Record<string, unknown> | null; images?: { key: string }[] | null }, hasParent?: boolean): ItemPresence {
   const d = (n.data ?? {}) as Record<string, unknown>;
   const any = (keys: readonly string[], test: (v: unknown) => boolean) => keys.some((k) => test(d[k]));
-  return { photo: !!n.images?.length, supplier: any(NEW_ITEM_KEYS.supplier, has), buy_price: any(NEW_ITEM_KEYS.buy_price, pos), uom: has(d.uom_id), ...(hasParent !== undefined ? { parent: hasParent } : {}) };
+  const tags = Array.isArray(d.tag_ids) ? d.tag_ids : [];
+  return { name: has(d.name) || has((n as { name?: unknown }).name), sku_code: has(d.sku_code), type: has(d.type_id), tag: tags.length > 0, photo: !!n.images?.length, supplier: any(NEW_ITEM_KEYS.supplier, has), buy_price: any(NEW_ITEM_KEYS.buy_price, pos), uom: has(d.uom_id), ...(hasParent !== undefined ? { parent: hasParent } : {}) };
 }

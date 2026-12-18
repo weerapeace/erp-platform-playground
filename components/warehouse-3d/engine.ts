@@ -63,6 +63,8 @@ export type StageModel = {
   /** เปลี่ยนค่านี้ = จัดกล้องใหม่ (เช่น เปลี่ยนจากภาพรวมตึกไปผังชั้น) */
   viewKey: string;
   area: { w: number; d: number; h: number };
+  /** ภาพเล็กของชิ้นเดียว: กล้องเข้าใกล้พอดีชิ้น (ไม่บังคับระยะขั้นต่ำแบบผังทั้งชั้น) */
+  tight?: boolean;
   boxes: StageBox[]; plates: StagePlate[]; labels: StageLabel[];
   /** แท่งสามเหลี่ยม (หลังคา) */
   prisms?: StagePrism[];
@@ -241,10 +243,10 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       orbit.radius = need / (2 * Math.tan((persp.fov * Math.PI) / 360)); orbit.target.set(0, 0, 0);
       applyCamera(); return;
     }
-    const r = Math.max(Math.sqrt(w * w + d * d + h * h) / 2, 4);
+    const r = Math.max(Math.sqrt(w * w + d * d + h * h) / 2, model.tight ? 0.6 : 4);
     const fov = (persp.fov * Math.PI) / 180;
     const fit = r / Math.sin(fov / 2) / Math.min(1, Math.max(persp.aspect, 0.6));
-    orbit.radius = fit * 0.82; orbit.target.set(0, h * 0.42, 0);
+    orbit.radius = fit * (model.tight ? 0.62 : 0.82); orbit.target.set(0, h * 0.42, 0);
     orbit.phi = 0.95; orbit.theta = Math.PI / 4;
     applyCamera();
   }

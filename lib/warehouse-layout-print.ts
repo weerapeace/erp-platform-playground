@@ -87,10 +87,10 @@ function itemSvg(it: WhFloorItem, color: boolean, nBoxes = 0): string {
   const out: string[] = [`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(d)}" fill="${c}" fill-opacity="${color ? 0.35 : 1}" stroke="#2C2C2A" stroke-width="0.025"/>`];
   const line = (x1: number, y1: number, x2: number, y2: number, sw = 0.015) => out.push(`<line x1="${n2(x1)}" y1="${n2(y1)}" x2="${n2(x2)}" y2="${n2(y2)}" stroke="#2C2C2A" stroke-width="${sw}" stroke-opacity="0.6"/>`);
   const r = Math.min(w, d) * 0.38;
-  if (it.kind === "railing" || it.kind === "stanchion") {
+  if (it.kind === "railing" || it.kind === "stanchion" || it.kind === "railing_glass" || it.kind === "railing_wood") {
     // ตัวกั้น: เส้นหนาตามแนวยาว (ราว = ส้มทึบ · เสากั้น = แดงประ + จุดเสา)
     const horiz = w >= d, a = horiz ? { x1: x, y1: cy, x2: x + w, y2: cy } : { x1: cx, y1: y, x2: cx, y2: y + d };
-    const col = it.kind === "railing" ? "#BA7517" : "#E24B4A";
+    const col = it.kind === "railing" ? "#BA7517" : it.kind === "railing_glass" ? "#378ADD" : it.kind === "railing_wood" ? "#8B5E34" : "#E24B4A";
     return `<line x1="${n2(a.x1)}" y1="${n2(a.y1)}" x2="${n2(a.x2)}" y2="${n2(a.y2)}" stroke="${col}" stroke-width="0.07"${it.kind === "stanchion" ? ' stroke-dasharray="0.12 0.08"' : ""}/>`
       + (it.kind === "stanchion" ? `<circle cx="${n2(a.x1)}" cy="${n2(a.y1)}" r="0.07" fill="#2C2C2A"/><circle cx="${n2(a.x2)}" cy="${n2(a.y2)}" r="0.07" fill="#2C2C2A"/>` : "");
   }

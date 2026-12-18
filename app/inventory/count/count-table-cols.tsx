@@ -6,6 +6,7 @@
  *   เลือกโชว์คอลัมน์ได้ จำต่อผู้ใช้ (useColumnPrefs) · ปุ่มแถวเป็นไอคอน (พิมพ์ฉลาก · แก้ไข · นับซ้ำเมื่อต่างเกินเกณฑ์)
  */
 import { Icon } from "@/components/icon";
+import { isGroupCode } from "@/lib/warehouse-layout";
 import { tr } from "@/lib/lang";
 import type { MiniColumn } from "@/components/mini-table";
 import type { CountLine } from "@/app/api/inventory/count/route";
@@ -60,7 +61,10 @@ export function countColumns(o: {
         </div>
       ) },
     { key: "bin", header: "ชั้น", width: "8rem", sortValue: (r) => r.bins.join(","), exportValue: (r) => r.bins.map(binLabel).join(", "),
-      cell: (r) => <span className="truncate font-mono text-xs text-slate-600" title={r.bins.map(binLabel).join(", ")}>{r.bins.length > 1 ? `${binLabel(r.bins[0])} +${r.bins.length - 1}` : binLabel(r.bins[0])}</span> },
+      cell: (r) => <span className="flex min-w-0 items-center gap-1" title={r.bins.map(binLabel).join(", ")}>
+        <span className="truncate font-mono text-xs text-slate-600">{r.bins.length > 1 ? `${binLabel(r.bins[0])} +${r.bins.length - 1}` : binLabel(r.bins[0])}</span>
+        {r.bins.some(isGroupCode) && <span className="shrink-0 rounded bg-amber-50 px-1 text-[10px] text-amber-800">{tr("ยังไม่ระบุช่อง", "No bin yet")}</span>}
+      </span> },
     { key: "type", header: "ประเภท", width: "7rem", defaultHidden: true, sortValue: (r) => r.type, exportValue: (r) => r.type, cell: (r) => <span className="truncate text-xs text-slate-600">{r.type || "—"}</span> },
     { key: "supplier", header: "ร้านค้า", width: "8rem", defaultHidden: true, sortValue: (r) => r.supplier, exportValue: (r) => r.supplier, cell: (r) => <span className="truncate text-xs text-slate-600">{r.supplier || "—"}</span> },
     ...(o.canCost ? [{ key: "buy", header: "ราคาซื้อ", width: "6rem", align: "right" as const, defaultHidden: true, exportPermission: "products.cost.view",

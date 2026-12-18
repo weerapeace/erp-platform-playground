@@ -10,6 +10,9 @@
  *   หลังบันทึกมีปุ่มย้อนกลับในแจ้งเตือน (รวมทุกส่วนที่บันทึกในครั้งนั้น)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { tr } from "@/lib/lang";
+import { isGroupCode } from "@/lib/warehouse-layout";
+import { CountSplitDialog } from "./count-split-dialog";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
@@ -40,11 +43,11 @@ const FIELD_LABEL: Record<string, string> = { counted_qty: "จำนวน", lo
 for (const f of EDIT_FIELDS) FIELD_LABEL[f.key] = f.label;
 const ACTION_LABEL: Record<string, string> = {
   count_line_set: "บันทึกผลนับ", count_line_update: "แก้ผลนับ", count_line_edit: "แก้ผลนับ", count_line_delete: "ลบผลนับ",
-  count_draft_save: "แก้ข้อมูลในรอบ", count_master_sync: "อัปเดต SKU หลัก", count_new_item_parent: "ตั้ง Parent", update: "แก้ข้อมูลสินค้าใหม่", create: "สร้างสินค้าใหม่",
+  count_line_split: "จัดลงช่อง", count_draft_save: "แก้ข้อมูลในรอบ", count_master_sync: "อัปเดต SKU หลัก", count_new_item_parent: "ตั้ง Parent", update: "แก้ข้อมูลสินค้าใหม่", create: "สร้างสินค้าใหม่",
 };
 
-export function CountItemEditor({ target, countId, locked, lines, newItems, master, draft, newParent, names, onClose, reloadAll, onOpenInStation }: {
-  target: EditorTarget; countId: string; locked: boolean;
+export function CountItemEditor({ target, countId, locked, lines, newItems, master, draft, newParent, names, onClose, reloadAll, onOpenInStation, warehouseId }: {
+  target: EditorTarget; countId: string; locked: boolean; warehouseId?: string | null;
   lines: CountLine[]; newItems: CountNewItem[];
   master?: SkuMaster; draft?: CountDraft; newParent?: { id: string; code: string; name: string | null } | null;
   names: { uoms: Map<string, string>; partners: Map<string, string> };
@@ -64,7 +67,8 @@ export function CountItemEditor({ target, countId, locked, lines, newItems, mast
   const [lf, setLf] = useState<LineForm[]>(() => myLines.map(lineForm));
   const lfOrig = useMemo(() => myLines.map(lineForm), [myLines]);
   useEffect(() => { setLf(myLines.map(lineForm)); }, [myLines]);
-  const [linesOpen, setLinesOpen] = useState(target.focus === "qty");
+  const [linesOpen, setLinesOpen] = useState(target.focus === "qty" || myLines.some((l) => isGroupCode(l.location_code)));
+  const [splitLine, setSplitLine] = useState<CountLine | null>(null);
 
   // ── รูป (SKU เดิม · ร่างในรอบ) ──
   const [atts, setAtts] = useState<Att[]>([]);
@@ -84,7 +88,8 @@ export function CountItemEditor({ target, countId, locked, lines, newItems, mast
     return () => { alive = false; };
   }, [target]);
 
-  const [syncMaster, setSyncMaster] = useState(false);
+  const [syncWant, setSyncMaster] = useState(true);   // ติ๊กไว้เป็นค่าเริ่ม (เจ้าของสั่ง 2026-12-18) · มีผลเฉพาะคนที่มีสิทธิ์แก้สินค้า
+  const syncMaster = syncWant && canEditProduct;
   const [syncOpen, setSyncOpen] = useState<{ master: SkuMaster; draft: CountDraft } | null>(null);
   const [delLine, setDelLine] = useState<CountLine | null>(null);
 
@@ -360,6 +365,12 @@ export function CountItemEditor({ target, countId, locked, lines, newItems, mast
                           {!locked && l && <button type="button" onClick={() => setDelLine(l)} title="ลบผลนับช่องนี้ (ย้อนกลับได้)" className="h-9 rounded-lg border border-slate-200 px-2 text-slate-400 hover:text-red-600"><Icon name="trash" /></button>}
                         </div>
                       </div>
+                      {l && isGroupCode(l.location_code) && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+                          <Icon name="alert-triangle" /> {tr(`ยังไม่ระบุช่อง (${binLabel(l.location_code)})`, `No bin yet (${binLabel(l.location_code)})`)}
+                          {!locked && <button type="button" onClick={() => setSplitLine(l)} className="ml-auto h-7 rounded-md border border-amber-300 bg-white px-2 text-amber-900 hover:bg-amber-100"><Icon name="map-pin" /> {tr("จัดลงช่อง", "Assign to bins")}</button>}
+                        </div>
+                      )}
                       <div className="mt-2 flex flex-wrap items-center gap-1">
                         {NOTE_TAGS.map((t) => {
                           const on = x.tags.includes(t);
@@ -419,6 +430,7 @@ export function CountItemEditor({ target, countId, locked, lines, newItems, mast
         </ProductFormModal>
       )}
 
+      {splitLine && <CountSplitDialog line={splitLine} warehouseId={warehouseId} lines={lines} onClose={() => setSplitLine(null)} onDone={reloadAll} />}
       <ConfirmDialog open={!!delLine} onClose={() => setDelLine(null)} onConfirm={() => { if (delLine) void deleteLine(delLine); }}
         title="ลบผลนับช่องนี้?" message={`ผลนับ ${target.code} ที่ ${binLabel(delLine?.location_code)} จะถูกเอาออกจากรอบนี้ — กดย้อนกลับได้ทันทีหลังลบ`} confirmText="ลบ" variant="danger" />
 

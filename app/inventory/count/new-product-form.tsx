@@ -13,14 +13,12 @@
  * โหลดแบบ dynamic ตอนกดเปิดเท่านั้น (default export) — หน้านับไม่ต้องแบกฟอร์มนี้ตอนเปิดหน้า
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { OptionPicker, useOptions } from "@/components/option-manager";
+import { OptionGroupChips, OptionPicker, TypeTagSuggest, notInGroup, swapTypeTags, useOptions } from "@/components/option-manager";
 import { SupplierPicker, usePartnerSuppliers } from "@/components/supplier-picker";
 import { SupplierWizard } from "@/components/supplier-wizard";
 import { SkuPicker, ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
-import { PhotoCapture } from "@/components/photo-capture";
-import { useFileDrop } from "@/components/file-drop";
 import { useT } from "@/components/i18n";
 import { ProductPhotoReadButton } from "@/components/product-photo-read";
 import { PHOTO_SLOTS, PHOTO_SLOT_LABEL, type PhotoReadResult, type PhotoSlot } from "@/lib/product-photo-read";
@@ -35,7 +33,11 @@ import {
 } from "@/lib/count-new-product";
 import type { OptionItem } from "@/lib/option-kinds";
 import { FILL_RULES_DEFAULT, cleanFillRules, fillTone, type FillField, type FillRules } from "@/lib/stock-count-fill-rules";
-import { clearSticky, loadSticky } from "./np-sticky";
+import { clearSticky, loadLastDraft, loadSticky, saveLastDraft } from "./np-sticky";
+import { SIZE_GRID, SizeCell, SuggestChips, USAGE_GROUP } from "./count-form-bits";
+import { useUploadResize } from "@/components/upload-resize";
+import { ImageDropBox } from "@/components/upload-resize/drop-box";
+import { applyResize } from "@/lib/upload-resize-apply";
 
 const API = "/api/inventory/count/new-product";
 async function npPost<T = Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
@@ -219,14 +221,21 @@ export default function ProductFormModal(props: ProductFormModalProps) {
     } catch (e) { toast.error(e instanceof Error ? e.message : t("รวมเข้าสินค้าเดิมไม่สำเร็จ", "Could not merge into the existing product")); }
     finally { setLinking(false); }
   };
-  // กรอบสี ต้องมี (แดง) / ควรมี (เหลือง) — กรอกแล้วหาย
+  // ต้องมี = จุดแดงหน้าชื่อช่อง · ควรมี = ป้ายส้ม "ควรมี" · กรอกแล้วหาย (เลิกกรอบแดง/เหลือง · เจ้าของสั่ง 2026-12-18)
   const filled: Record<FillField, boolean> = {
+    name: !!(v.name || "").trim(), sku_code: !!draft.sku_code.trim(), type: !!draft.type_id,
+    tag: draft.tag_ids.some((id) => { const it = tags.find((x) => x.id === id); return !it || notInGroup(USAGE_GROUP)(it); }),
     photo: (images?.list ?? []).some((x) => x.tone !== "gone"), supplier: !!draft.supplier_id, buy_price: !!draft.buy_price.trim(),
     uom: !!draft.uom_id, parent: !!v.parent, note: !!draft.note.trim(),
   };
   const tone = (f: FillField) => (disabled ? null : fillTone(f, filled[f], fillRules));
-  const ring = (f: FillField) => (tone(f) === "red" ? " rounded-lg ring-2 ring-red-300" : tone(f) === "amber" ? " rounded-lg ring-2 ring-amber-300" : "");
-  const pill = (f: FillField) => { const t = tone(f); return t ? <span className={`ml-1 rounded px-1 text-[10px] font-medium ${t === "red" ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-700"}`}>{t === "red" ? "ต้องมี" : "ควรมี"}</span> : null; };
+  const ring = (_f: FillField) => "";
+  const pill = (f: FillField) => {
+    const tn = tone(f);
+    if (tn === "red") return <span title={t("ต้องมี", "Required")} aria-label={t("ต้องมี", "Required")} className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-red-500 align-middle" />;
+    if (tn === "amber") return <span className="ml-1 rounded bg-amber-50 px-1 text-[10px] font-medium text-amber-700">{t("ควรมี", "Recommended")}</span>;
+    return null;
+  };
 
   // ── ชื่ออัตโนมัติ (เฉพาะสินค้าใหม่ · ตามรูปแบบจนกว่าผู้ใช้แก้เอง) ──
   const autoName = mode === "sku" ? "" : composeName(draft, pattern);
@@ -261,10 +270,18 @@ export default function ProductFormModal(props: ProductFormModalProps) {
     } catch { /* */ }
     return null;
   };
+  const autoTags = useRef<string[]>([]);   // แท็กที่ระบบเติมจากประเภท (เปลี่ยนประเภท = ถอดออกได้)
   const pickType = async (id: string | null, it: OptionItem | null) => {
     const p: Partial<NpDraft> = { type_id: id ?? "", type_name: it?.name ?? "", kind: it?.kind ?? draft.kind };
-    if (it?.default_uom_id && !draft.uom_id) p.uom_id = it.default_uom_id;
+    const prev = { tag_ids: draft.tag_ids, uom_id: draft.uom_id, auto: autoTags.current };
+    const sw = swapTypeTags(it, draft.tag_ids, autoTags.current);
+    if (sw.added.length || sw.removed.length) { p.tag_ids = sw.tags; autoTags.current = sw.auto; }
+    const uomFilled = !!(it?.default_uom_id && !draft.uom_id);
+    if (uomFilled) p.uom_id = it!.default_uom_id!;
     setDraft(p);
+    if (sw.added.length || uomFilled) toast.undo(t(`เติมจากประเภท "${it?.name}": แท็ก ${sw.added.length}${uomFilled ? " + หน่วย" : ""}`, `Filled from type "${it?.name_en || it?.name}": ${sw.added.length} tag(s)${uomFilled ? " + unit" : ""}`), () => {
+      autoTags.current = prev.auto; setDraft({ tag_ids: prev.tag_ids, uom_id: prev.uom_id });
+    }, { ms: 6000 });
     if (id && !lockCode && !normCode(draft.sku_code)) { const c = await suggest(id, true); if (c) setDraft({ sku_code: c }); }
   };
   const pickSupplier = (id: string, nm: string) => {
@@ -341,7 +358,16 @@ export default function ProductFormModal(props: ProductFormModalProps) {
     if (bad.length) { toast.warning("มีช่องตัวเลขที่ไม่ถูกต้อง (กรอบแดง) — แก้ก่อนบันทึก"); return; }
     if (!v.name.trim() && mode !== "sku") { toast.warning("ใส่ชื่อสินค้าก่อน"); return; }
     const ok = await props.onSave(v);
-    if (ok !== false) base.current = v;
+    if (ok !== false) { base.current = v; if (mode !== "sku") saveLastDraft(v.draft, v.name); }
+  };
+
+  // คัดลอกจาก SKU ก่อนหน้า (ตัวที่บันทึกล่าสุดในเครื่องนี้) — เติมทุกช่อง ยกเว้นรหัส/รูป · ย้อนกลับได้
+  const lastNp = useMemo(() => (mode !== "sku" ? loadLastDraft() : null), [mode]);
+  const copyPrev = () => {
+    if (!lastNp) return;
+    const before = v;
+    setV((x) => ({ ...x, name: lastNp.draft.name_auto ? x.name : lastNp.name, draft: { ...EMPTY_DRAFT, ...lastNp.draft, sku_code: x.draft.sku_code, copied_from: lastNp.label } }));
+    toast.undo(t(`คัดลอกจาก ${lastNp.label} แล้ว (ยังไม่บันทึก)`, `Copied from ${lastNp.label} (not saved yet)`), () => setV(before));
   };
 
   const copyIcon = (
@@ -357,6 +383,12 @@ export default function ProductFormModal(props: ProductFormModalProps) {
         hasUnsavedChanges={dirty} headerActions={copyIcon}
         footer={
           <div className="flex w-full flex-wrap items-center gap-2">
+            {mode !== "sku" && !disabled && lastNp && (
+              <button type="button" onClick={copyPrev} title={t(`เติมทุกช่องจาก ${lastNp.label} (ยกเว้นรหัสและรูป)`, `Fill every field from ${lastNp.label} (except code and photos)`)}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">
+                <Icon name="copy" /> {t("คัดลอกจาก SKU ก่อนหน้า", "Copy from previous SKU")}
+              </button>
+            )}
             {props.footerLeft}
             <span className="flex-1" />
             <button type="button" onClick={props.onClose} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">ยกเลิก</button>
@@ -378,7 +410,7 @@ export default function ProductFormModal(props: ProductFormModalProps) {
             </div>
           )}
           {stickyN > 0 && mode === "new" && (
-            <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-2 py-1 text-[12px] text-slate-600">
+            <div className="flex items-center gap-2 truncate whitespace-nowrap rounded-md bg-slate-50 px-2 py-0.5 text-[11px] text-slate-500">
               <Icon name="history" /> ใช้ค่าที่จำไว้จากชิ้นก่อน ({stickyN} ช่อง: ประเภท/หน่วย/ร้าน/แท็ก…)
               <button type="button" onClick={() => { clearSticky(); setV((x) => ({ ...x, draft: { ...EMPTY_DRAFT, sku_code: x.draft.sku_code } })); }} className="ml-auto text-blue-600 hover:underline">ล้างค่าที่จำ</button>
             </div>
@@ -401,7 +433,7 @@ export default function ProductFormModal(props: ProductFormModalProps) {
           )}
 
           {/* 1) รูป */}
-          {images && <div className={ring("photo").replace("rounded-lg", "rounded-xl")}><ImagesBox api={images} disabled={disabled} /></div>}
+          {images && <div><span className={lbl}>{t("รูปสินค้า", "Photos")}{pill("photo")}</span><ImagesBox api={images} disabled={disabled} /></div>}
           {images && !disabled && photoKeys.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <ProductPhotoReadButton images={photoKeys} colors={colors.map((c) => c.name)} type={typeItem?.name} name={v.name}
@@ -447,11 +479,11 @@ export default function ProductFormModal(props: ProductFormModalProps) {
             </div>
           )}
 
-          {/* 2) ประเภท · สถานะ */}
+          {/* 2) ประเภท · แท็ก (ย้ายแท็กมาข้างประเภท · เจ้าของขอ 2026-12-18) */}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <div className="mb-1 flex items-center gap-2">
-                <span className="text-xs text-slate-500">ประเภท{mode !== "sku" && " *"}</span>
+              <div className="mb-1 flex h-7 items-center gap-2">
+                <span className="text-xs text-slate-500">{t("ประเภท", "Type")}{pill("type")}</span>
                 <div className="ml-auto flex rounded-lg border border-slate-200 p-0.5 text-[11px]">
                   {([["product", "สินค้า"], ["material", "วัตถุดิบ"]] as const).map(([k, l]) => (
                     <button key={k} type="button" disabled={disabled} onClick={() => set("kind", draft.kind === k ? "" : k)} className={`rounded-md px-2 py-0.5 ${draft.kind === k ? "bg-slate-800 text-white" : "text-slate-500"}`}>{l}</button>
@@ -460,18 +492,21 @@ export default function ProductFormModal(props: ProductFormModalProps) {
               </div>
               <OptionPicker kind="type" inlineManage value={draft.type_id || null} disabled={disabled} createKind={draft.kind || null}
                 filter={draft.kind ? (t) => !t.kind || t.kind === draft.kind : undefined}
-                placeholder="ค้นหา / เลือกประเภท" onChange={(id, it) => void pickType(id, it)} />
+                placeholder={t("ค้นหา / เลือกประเภท", "Search / pick a type")} onChange={(id, it) => void pickType(id, it)} />
+              <SuggestChips name={v.name} items={draft.kind ? types.filter((x) => !x.kind || x.kind === draft.kind) : types} currentId={draft.type_id} disabled={disabled} onPick={(it) => void pickType(it.id, it)} />
             </div>
-            <label className="block"><span className={lbl}>สถานะสินค้า</span>
-              <select value={draft.item_condition} disabled={disabled} onChange={(e) => set("item_condition", e.target.value as NpDraft["item_condition"])} className={inputCls}>
-                <option value="">ใช้งานปกติ</option>
-                {ITEM_CONDITIONS.filter((c) => c.key !== "active").map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-              </select></label>
+            <div><div className="mb-1 flex h-7 items-center text-xs text-slate-500">{t("แท็ก (พิมพ์แล้ว Enter = เป็นป้าย)", "Tags (type, then Enter)")}{pill("tag")}</div>
+              <OptionPicker kind="tag" multi filter={notInGroup(USAGE_GROUP)} value={draft.tag_ids} disabled={disabled} onChange={(ids) => { autoTags.current = autoTags.current.filter((x) => ids.includes(x)); set("tag_ids", ids); }} placeholder="พิมพ์ชื่อแท็ก หรือเลือกจากที่มี" /></div>
+              <TypeTagSuggest typeId={draft.type_id || null} value={draft.tag_ids} disabled={disabled} exclude={(x) => !notInGroup(USAGE_GROUP)(x)} onAdd={(id) => set("tag_ids", [...draft.tag_ids, id])} />
           </div>
+
+          {/* สถานะการใช้ (แท็กกลางกลุ่มเดียว · เลือกได้หลายอัน · เจ้าของเลือกแบบ B 2026-12-18) */}
+          <div><span className={lbl}>{t("สถานะการใช้ (เลือกได้หลายอัน)", "Usage (pick any)")}</span>
+            <OptionGroupChips groupName={USAGE_GROUP} value={draft.tag_ids} disabled={disabled} onChange={(ids) => set("tag_ids", ids)} /></div>
 
           {/* 3) รหัส SKU = บาร์โค้ด */}
           <div>
-            <span className={lbl}>รหัส SKU (บาร์โค้ดใช้รหัสเดียวกัน)</span>
+            <span className={lbl}>{t("รหัส SKU (บาร์โค้ดใช้รหัสเดียวกัน)", "SKU code (barcode uses the same code)")}{pill("sku_code")}</span>
             <div className="flex flex-wrap gap-2 sm:flex-nowrap">
               {lockCode ? (
                 <div className={`${inputCls} flex items-center gap-1 bg-slate-50 font-mono text-slate-600`}><Icon name="lock" /> {code || "—"}</div>
@@ -511,7 +546,7 @@ export default function ProductFormModal(props: ProductFormModalProps) {
           {/* 4) ชื่อ */}
           <div>
             <div className="mb-1 flex items-center gap-2">
-              <span className="text-xs text-slate-500">ชื่อสินค้า *</span>
+              <span className="text-xs text-slate-500">{t("ชื่อสินค้า", "Product name")}{pill("name")}</span>
               {mode !== "sku" && <span className="text-[11px] text-slate-400">{draft.name_auto ? `อัตโนมัติ: ${pattern.map((p) => NAME_PARTS.find((x) => x.key === p)?.label).join(" + ")}` : "แก้เองแล้ว"}</span>}
               <span className="flex-1" />
               {mode !== "sku" && !draft.name_auto && <button type="button" onClick={() => setV((x) => ({ ...x, name: autoName, draft: { ...x.draft, name_auto: true } }))} className="text-[12px] text-blue-600 hover:underline">กลับไปใช้ชื่ออัตโนมัติ</button>}
@@ -522,11 +557,13 @@ export default function ProductFormModal(props: ProductFormModalProps) {
             {aiTag("__name", v.name)}
           </div>
 
+          {/* ช่อง "สถานะสินค้า" เอาออกจากหน้าจอ (เจ้าของสั่ง 2026-12-18) — ค่าเดิมใน item_condition ไม่แตะ */}
           {/* 5) ตัวเลือก | หน่วย | ราคาขาย */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className={isAi("color", draft.color) ? "rounded-lg ring-2 ring-sky-300" : ""}><span className={lbl}>ตัวเลือก (สี/ขนาด){aiTag("color", draft.color)}</span>
               <OptionPicker kind="color" value={colorItem?.id ?? null} disabled={disabled} placeholder={draft.color && !colorItem ? draft.color : "เลือก"}
-                onChange={(_id, it) => set("color", it?.name ?? "")} /></div>
+                onChange={(_id, it) => set("color", it?.name ?? "")} />
+              <SuggestChips name={v.name} items={colors} currentId={colorItem?.id} disabled={disabled} onPick={(it) => set("color", it.name)} /></div>
             <div className={ring("uom")}><span className={lbl}>หน่วย{pill("uom")}</span>
               <OptionPicker kind="uom" value={draft.uom_id || null} disabled={disabled} placeholder="ชิ้น / คู่ / เมตร" onChange={(id) => set("uom_id", id ?? "")} /></div>
             <label className="col-span-2 block sm:col-span-1"><span className={lbl}>ราคาขาย (บาท)</span>
@@ -544,24 +581,17 @@ export default function ProductFormModal(props: ProductFormModalProps) {
           {/* 7) ขนาด กว้าง/ยาว/สูง · วงใน · น้ำหนัก */}
           <div>
             <div className="mb-1 flex items-center gap-2">
-              <span className="text-xs text-slate-500">ขนาด ({unitLabel(unit)})</span>
+              <span className="text-xs text-slate-500">{t("ขนาด", "Size")} ({unitLabel(unit)})</span>
               {!lockUnit && (
                 <div className="ml-auto flex rounded-lg border border-slate-200 p-0.5 text-[11px]">
                   {(["mm", "cm"] as const).map((u) => <button key={u} type="button" disabled={disabled} onClick={() => set("size_unit", u)} className={`rounded-md px-2 py-0.5 ${draft.size_unit === u ? "bg-slate-800 text-white" : "text-slate-500"}`}>{unitLabel(u)}</button>)}
                 </div>
               )}
             </div>
-            <div className="grid grid-cols-3 gap-3">
-              {(["size_l", "size_h", "size_t"] as const).map((k, i) => (
-                <label key={k} className="block"><span className="text-[11px] text-slate-400">{["กว้าง", "ยาว", "สูง"][i]}{aiTag(k, draft[k])}</span>
-                  <input inputMode="decimal" value={draft[k]} disabled={disabled} onChange={(e) => set(k, e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes(k) ? "border-red-400" : ""}${aiCls(k, draft[k])}`} /></label>
+            <div className={SIZE_GRID}>
+              {([["size_l", t("กว้าง", "W")], ["size_h", t("ยาว", "L")], ["size_t", t("สูง", "H")], ["inner_w", t("วงในนอน", "Inner W")], ["inner_h", t("วงในตั้ง", "Inner H")], ["weight_g", t("หนัก g", "Weight g")]] as const).map(([k, l]) => (
+                <SizeCell key={k} label={l} value={draft[k]} onChange={(x) => set(k, x)} disabled={disabled} bad={bad.includes(k)} className={aiCls(k, draft[k])} />
               ))}
-              <label className="block"><span className="text-[11px] text-slate-400">วงใน แนวนอน{aiTag("inner_w", draft.inner_w)}</span>
-                <input inputMode="decimal" value={draft.inner_w} disabled={disabled} onChange={(e) => set("inner_w", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("inner_w") ? "border-red-400" : ""}${aiCls("inner_w", draft.inner_w)}`} /></label>
-              <label className="block"><span className="text-[11px] text-slate-400">วงใน แนวตั้ง{aiTag("inner_h", draft.inner_h)}</span>
-                <input inputMode="decimal" value={draft.inner_h} disabled={disabled} onChange={(e) => set("inner_h", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("inner_h") ? "border-red-400" : ""}${aiCls("inner_h", draft.inner_h)}`} /></label>
-              <label className="block"><span className="text-[11px] text-slate-400">น้ำหนัก (กรัม){aiTag("weight_g", draft.weight_g)}</span>
-                <input inputMode="decimal" value={draft.weight_g} disabled={disabled} onChange={(e) => set("weight_g", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("weight_g") ? "border-red-400" : ""}${aiCls("weight_g", draft.weight_g)}`} /></label>
             </div>
           </div>
 
@@ -574,7 +604,7 @@ export default function ProductFormModal(props: ProductFormModalProps) {
                 <div className="flex gap-2">
                   <input inputMode="decimal" value={draft.buy_price} disabled={disabled} onChange={(e) => set("buy_price", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("buy_price") ? "border-red-400" : ""}`} />
                   <div className="flex shrink-0 rounded-lg border border-slate-200 p-0.5 text-sm">
-                    {([["CNY", "หยวน"], ["THB", "บาท"]] as const).map(([c, l]) => <button key={c} type="button" disabled={disabled} onClick={() => set("buy_currency", c)} className={`rounded-md px-2 ${draft.buy_currency === c ? "bg-slate-800 text-white" : "text-slate-500"}`}>{l}</button>)}
+                    {([["CNY", "¥"], ["THB", "฿"]] as const).map(([c, l]) => <button key={c} type="button" title={c === "CNY" ? t("หยวน", "Yuan (CNY)") : t("บาท", "Baht (THB)")} disabled={disabled} onClick={() => set("buy_currency", c)} className={`rounded-md px-2 ${draft.buy_currency === c ? "bg-slate-800 text-white" : "text-slate-500"}`}>{l}</button>)}
                   </div>
                   <button type="button" disabled={!draft.supplier_id} onClick={() => setHistoryOpen(true)} title="ประวัติราคาซื้อของร้านนี้" className="h-10 shrink-0 rounded-lg border border-slate-200 px-2 text-slate-500 disabled:opacity-40"><Icon name="history" /></button>
                 </div>
@@ -588,9 +618,6 @@ export default function ProductFormModal(props: ProductFormModalProps) {
             </div>
           )}
 
-          {/* 9) แท็ก */}
-          <div><span className={lbl}>แท็ก (พิมพ์แล้ว Enter = เป็นป้าย)</span>
-            <OptionPicker kind="tag" multi value={draft.tag_ids} disabled={disabled} onChange={(ids) => set("tag_ids", ids)} placeholder="พิมพ์ชื่อแท็ก หรือเลือกจากที่มี" /></div>
 
           {/* 10) หมายเหตุ */}
           <label className={`block${ring("note")}`}><span className={lbl}>หมายเหตุ{pill("note")}{aiTag("note", draft.note)}</span>
@@ -651,10 +678,18 @@ function ImagesBox({ api, disabled }: { api: FormImagesApi; disabled?: boolean }
   const toast = useToast();
   const t = useT();
   const canAdd = !!api.onAdd && !disabled;
-  const drop = useFileDrop((files) => api.onAdd?.(files), { accept: "image/", disabled: !canAdd, onReject: () => toast.error("วางได้เฉพาะรูป") });
+  // กล่องโยนรูปกลาง ImageDropBox (ลากวาง · Ctrl+V · เลือกไฟล์ · ถ่ายรูป · ปุ่มขนาดย่อ) — จุดตั้งค่า "รูปจากหน้านับสต๊อก" (เจ้าของสั่ง 2026-12-18)
+  const rz = useUploadResize("stock_count", { fallbackPx: 1600 });
+  const addFiles = async (files: File[]) => {
+    const d = await rz.resolve();
+    if (!d) return;
+    const out: File[] = [];
+    for (const f of files) { try { out.push(await applyResize(f, d, "long")); } catch { out.push(f); } }
+    api.onAdd?.(out);
+  };
   return (
-    <div {...drop.guard}>
-      <div {...drop.zone("product-images")} className={`rounded-xl border-2 border-dashed p-3 transition ${drop.over ? "border-blue-400 bg-blue-50" : "border-slate-200 bg-slate-50/50"}`}>
+    <div className="space-y-2">
+      {api.list.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {api.list.map((p) => (
             <div key={p.id} className={`relative h-20 w-20 overflow-hidden rounded-lg border-2 ${p.tone === "gone" ? "border-red-300 opacity-40" : p.tone === "fail" ? "border-dashed border-red-400" : p.primary ? "border-blue-500" : "border-transparent"}`}>
@@ -675,19 +710,12 @@ function ImagesBox({ api, disabled }: { api: FormImagesApi; disabled?: boolean }
               {p.badge && !p.slot && <div className={`absolute inset-x-0 bottom-0 py-0.5 text-center text-[10px] text-white ${p.tone === "gone" || p.tone === "fail" ? "bg-red-600/85" : p.tone === "new" ? "bg-blue-600/80" : "bg-slate-700/70"}`}>{p.badge}</div>}
             </div>
           ))}
-          {canAdd && (
-            <label className="flex h-20 min-w-[5rem] flex-1 cursor-pointer flex-col items-center justify-center rounded-lg text-center text-xs text-slate-500 hover:bg-white">
-              <Icon name="photo-plus" size="1.4em" />
-              <span className="mt-0.5 font-medium text-slate-600">{api.busy ? "กำลังส่ง…" : "รูปสินค้า (หลายรูปได้)"}</span>
-              <span className="text-[11px] text-slate-400">ลากรูปมาวาง · Ctrl+V · หรือกดเลือกรูป</span>
-              <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; if (fs.length) api.onAdd?.(fs); }} />
-            </label>
-          )}
-          {!canAdd && !api.list.length && <div className="py-4 text-xs text-slate-400">ยังไม่มีรูป</div>}
         </div>
-        {canAdd && <PhotoCapture onFiles={(fs) => api.onAdd?.(fs)} maxSide={1600} size="sm" className="mt-2" />}
-        {api.note && <div className="mt-1 text-[11px] text-slate-400">{api.note}</div>}
-      </div>
+      )}
+      {canAdd && <ImageDropBox rz={rz} onFiles={(fs) => void addFiles(fs)} busy={api.busy} onReject={() => toast.error(t("วางได้เฉพาะรูป", "Images only"))}
+        title={t("รูปสินค้า (หลายรูปได้)", "Product photos (several OK)")} />}
+      {!canAdd && !api.list.length && <div className="py-4 text-xs text-slate-400">{t("ยังไม่มีรูป", "No photos yet")}</div>}
+      {api.note && <div className="text-[11px] text-slate-400">{api.note}</div>}
     </div>
   );
 }
@@ -752,8 +780,8 @@ export function CopyFromModal({ onClose, shelf, selfSkuId, parentId, current, ty
     }
     if (sd.supplier_id) add("supplier", "ร้านค้า", cd.supplier_name || suppliers.find((s) => s.id === cd.supplier_id)?.name || "", sd.supplier_name || suppliers.find((s) => s.id === sd.supplier_id)?.name || "ร้าน", d({ supplier_id: sd.supplier_id, supplier_name: sd.supplier_name ?? "" }));
     if (canCost && sd.buy_price) {
-      const cur = cd.buy_price ? `${cd.buy_price} ${cd.buy_currency === "THB" ? "บาท" : "หยวน"}` : "";
-      add("buy", "ราคาซื้อ", cur, `${sd.buy_price} ${sd.buy_currency === "THB" ? "บาท" : "หยวน"}`, d({ buy_price: sd.buy_price, buy_currency: sd.buy_currency ?? cd.buy_currency }));
+      const cur = cd.buy_price ? `${cd.buy_currency === "THB" ? "฿" : "¥"}${cd.buy_price}` : "";
+      add("buy", "ราคาซื้อ", cur, `${sd.buy_currency === "THB" ? "฿" : "¥"}${sd.buy_price}`, d({ buy_price: sd.buy_price, buy_currency: sd.buy_currency ?? cd.buy_currency }));
     }
     if (sd.uom_id) add("uom", "หน่วย", nm(uoms, cd.uom_id), nm(uoms, sd.uom_id) || "หน่วย", d({ uom_id: sd.uom_id }));
     if (sd.color) add("color", "ตัวเลือก", cd.color, sd.color, d({ color: sd.color }));
@@ -938,7 +966,7 @@ function PriceHistoryModal({ onClose, supplierId, supplierName }: { onClose: () 
             <li key={r.id} className="flex flex-wrap items-center gap-2 py-1.5">
               <span className="font-mono text-xs text-slate-500">{r.sku?.code}</span>
               <span className="min-w-0 flex-1 truncate text-slate-700">{r.sku?.name_th}</span>
-              <span className="tabular-nums">{r.old_price != null ? `${r.old_price} → ` : ""}<b>{r.new_price}</b> {r.currency === "THB" ? "บาท" : "หยวน"}</span>
+              <span className="tabular-nums">{r.old_price != null ? `${r.old_price} → ` : ""}{r.currency === "THB" ? "฿" : "¥"}<b>{r.new_price}</b></span>
               <span className="text-[11px] text-slate-400">{new Date(r.changed_at).toLocaleDateString("th-TH")} {r.changed_by_name ?? ""}</span>
             </li>
           ))}

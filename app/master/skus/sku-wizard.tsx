@@ -18,6 +18,7 @@ import { useT } from "@/components/i18n";
 import { SkuPrefixManager } from "@/components/sku-prefix-manager";
 import { SearchableSelect, type SelectOption } from "@/components/searchable-select";
 import { TagColumns, type TagColGroup } from "@/components/tag-columns";
+import { useOptions } from "@/components/option-manager";
 import type { NewItemTagSuggestion } from "@/lib/tag-suggest-rules";
 
 // ป้ายชื่อคอลัมน์ที่ override จากทะเบียน (ให้ตรงภาษาคน) — ใช้ทั้งเดี่ยว/ชุด
@@ -53,7 +54,7 @@ type TagCtx = { fabric_widths: number[]; sellers: { id: string; name: string | n
 
 type PickerOpt = { id: string; label: string; secondary?: string };
 type PrefixDefault = { name?: string; uom_id?: string | null; uom_label?: string };
-type TagOpt = { id: string; name: string; code_prefix: string; group_name: string | null; group_id?: string | null; default_name?: string; default_uom_id?: string | null; default_uom_label?: string; prefix_defaults?: Record<string, PrefixDefault> };
+type TagOpt = { id: string; name: string; code_prefix: string; group_name: string | null; group_id?: string | null; default_name?: string; default_uom_id?: string | null; default_uom_label?: string; prefix_defaults?: Record<string, PrefixDefault>; default_tag_ids?: string[] };
 type Suggest = { prefix: string; this_latest: string | null; this_suggested: string | null; group_latest: string | null; group_name: string | null; error?: string };
 type TagCode = { prefix: string; latest_code: string; suggested: string; count: number;
   latest_name?: string; latest_seller_id?: string | null; latest_seller_name?: string;
@@ -293,6 +294,7 @@ export function SkuWizard({ open, onClose, onCreated, prefill, taobao, initialTa
 
   // ---------- โหมดเดี่ยว ----------
   const [sTag, setSTag] = useState<string | null>(null);
+  const tagOpts = useOptions("tag").items;   // ชื่อแท็กที่ประเภทผูกไว้ (โชว์ก่อนสร้าง)
   const [sug, setSug] = useState<Suggest | null>(null);
   const [tagCodes, setTagCodes] = useState<TagCode[]>([]);   // ทุกตระกูลรหัสที่ใช้กับแท็กนี้ (tooltip)
   const [single, setSingle] = useState<Row>(blankRow());
@@ -548,7 +550,7 @@ export function SkuWizard({ open, onClose, onCreated, prefill, taobao, initialTa
     try {
       const res = await apiFetch("/api/skus/wizard-create", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows: built.map((r) => ({ values: r.values, family_tag_ids: [tagId].filter(Boolean) })) }),
+        body: JSON.stringify({ rows: built.map((r) => ({ values: r.values, family_tag_ids: [...new Set([tagId, ...(tags.find((x) => x.id === tagId)?.default_tag_ids ?? [])].filter(Boolean))] })) }),   // + แท็กที่ประเภทผูกไว้ (หน้าจัดการประเภท)
       });
       const j = await res.json(); if (j.error) throw new Error(j.error);
       toast.success(t(`สร้าง ${j.created} SKU แล้ว`, `Created ${j.created} SKUs`));
@@ -652,6 +654,7 @@ export function SkuWizard({ open, onClose, onCreated, prefill, taobao, initialTa
               <button type="button" onClick={() => setPrefixMgr(true)} title={t("ตั้ง/แก้รหัสนำหน้าของแต่ละประเภท", "Set/edit the code prefix for each type")}
                 className="h-9 px-3 text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 whitespace-nowrap">⚙️ {t("จัดการรหัสนำหน้า", "Manage code prefixes")}</button>
             </div>
+            {(() => { const dt = (sTag ? tags.find((x) => x.id === sTag)?.default_tag_ids : null) ?? []; const nm = dt.map((id) => tagOpts.find((x) => x.id === id)).filter(Boolean).map((x) => t(x!.name, x!.name_en || x!.name)); return nm.length ? <div className="text-[11px] text-blue-700 mt-1">{t("จะติดแท็กให้ด้วย: ", "Will also tag: ")}{nm.join(" · ")}</div> : null; })()}
             {tagErr && !sTag && <div className="text-xs text-rose-600 mt-1">{t("ต้องเลือกประเภทก่อน ถึงจะสร้าง SKU ได้", "Pick a type before creating the SKU")}</div>}
             {tagChips.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 mt-1.5">

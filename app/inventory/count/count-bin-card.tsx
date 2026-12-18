@@ -13,14 +13,20 @@ import { Popover } from "@/components/popover";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
+import { apiFetch } from "@/lib/api";
 import { HolderSizeModal } from "./count-holder-size";
 import { findNextUncountedBin, layoutTreeOf, loadWarehouseLayout, useCountDiffRule, zoneSpots } from "@/components/warehouse-bin-picker/shared";
 import type { BinSpot } from "@/lib/warehouse-bin-picker";
+import { binCodeLabel, binCodeParts, groupsOfBin, holderLevelLabel, isGroupCode, type WhLayoutResponse } from "@/lib/warehouse-layout";
 import type { CountLine } from "@/app/api/inventory/count/route";
 
+// ภาพ 3D ชั้นของช่องที่เลือก + ไฮไลต์ช่อง (เจ้าของเลือก 2026-12-18 แบบ A) — โหลดตัววาด 3D ทีหลัง หน้าแรกไม่หนักขึ้น
+const HolderMini3D = dynamic(() => import("@/components/warehouse-bin-picker/holder-mini-3d").then((m) => m.HolderMini3D), { ssr: false, loading: () => <span className="h-20 w-24 shrink-0 animate-pulse rounded-md bg-slate-100" /> });
 const WarehouseBinPickerModal = dynamic(() => import("@/components/warehouse-bin-picker").then((m) => m.WarehouseBinPickerModal), { ssr: false });
 
-export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap, myHolders, locked, suggestEmpty, imageOf, backHref }: {
+export function CountBinCard({ countId, warehouseId, lines, loc, offMap, onPick, onOffMap, myHolders, locked, suggestEmpty, imageOf, backHref }: {
+  /** รอบนับ — ใช้กับเมนู "ข้ามช่องนี้" (ไม่ส่ง = ไม่มีเมนูนี้) */
+  countId?: string;
   warehouseId: string | null | undefined;
   lines: CountLine[];
   /** ช่องที่เลือก (null = ยังไม่เลือก / ยังไม่มีบนผัง) */
@@ -43,14 +49,37 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
   const [layoutTick, setLayoutTick] = useState(0);   // แก้ขนาดชั้นแล้ว → โหลดผังใหม่
   const [diffRule] = useCountDiffRule();
   const [spots, setSpots] = useState<BinSpot[] | null>(null);
+  const [layout, setLayout] = useState<WhLayoutResponse | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
+  // ข้ามช่องนี้ — ย้ายมาจากกล่อง "ตรวจครบทุกช่อง" ที่เอาออกแล้ว (เจ้าของสั่ง 2026-12-18) · ต้องใส่เหตุผล · ย้อนกลับได้
+  const [skipping, setSkipping] = useState(false);
+  const [skipReason, setSkipReason] = useState("");
+  const roundPost = async (body: Record<string, unknown>) => {
+    const res = await apiFetch("/api/inventory/count/round", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || j.error) throw new Error(j.error || t("ข้ามช่องไม่สำเร็จ", "Could not skip the bin"));
+  };
+  const skipBin = async (close: () => void) => {
+    if (!countId || !loc || !skipReason.trim()) return;
+    const code = loc;
+    setNextBusy(true);
+    try {
+      await roundPost({ action: "skip_bin", count_id: countId, code, reason: skipReason.trim() });
+      close(); setSkipping(false); setSkipReason("");
+      toast.undo(t(`ข้ามช่อง ${code} แล้ว`, `Skipped bin ${code}`), () => {
+        void roundPost({ action: "unskip_bin", count_id: countId, code }).catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
+      });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ข้ามช่องไม่สำเร็จ", "Could not skip the bin")); }
+    finally { setNextBusy(false); }
+  };
   const holdersKey = (myHolders ?? []).join(",");
 
   useEffect(() => {
     let alive = true;
     loadWarehouseLayout(layoutTick > 0).then((d) => {
       if (!alive) return;
+      setLayout(d);
       const only = holdersKey ? new Set(holdersKey.split(",")) : null;
       setSpots(zoneSpots(layoutTreeOf(d), warehouseId).filter((s) => !only || only.has(s.holder.id)));
     }).catch(() => { if (alive) setSpots([]); });
@@ -58,7 +87,11 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
   }, [warehouseId, holdersKey, layoutTick]);
 
   const at = useMemo(() => (loc && spots ? spots.findIndex((s) => s.code.toUpperCase() === loc.toUpperCase()) : -1), [loc, spots]);
-  const spot = at >= 0 && spots ? spots[at] : null;
+  // นับทั้งชั้น/ทั้งตู้ (รหัสกลุ่ม …-ชั้น-0) → ช่องแรกในกลุ่มใช้แทนในการโชว์ที่เก็บ/ภาพ 3D
+  const isGroup = isGroupCode(loc);
+  const gFirst = useMemo(() => (isGroup && loc && spots ? spots.find((s) => groupsOfBin(s.code).includes(loc.toUpperCase())) ?? null : null), [isGroup, loc, spots]);
+  const spot = at >= 0 && spots ? spots[at] : gFirst;
+  const gLevel = isGroup ? binCodeParts(loc)?.level ?? 0 : null;
 
   const step = (dir: 1 | -1) => {
     if (!spots?.length) { toast.warning("คลังนี้ยังไม่มีช่องบนผังคลัง 3D"); return; }
@@ -104,6 +137,22 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
             <div className="text-sm">
               <button type="button" disabled={nextBusy} onClick={() => { close(); void goNextUncounted(); }}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-slate-50 disabled:opacity-50"><Icon name="arrow-right" /> ช่องถัดไปที่ยังไม่นับ</button>
+              {countId && loc && !offMap && !isGroup && (skipping ? (
+                <div className="space-y-1.5 rounded-md bg-amber-50 p-2">
+                  <div className="text-xs text-amber-900">{t(`ข้ามช่อง ${loc} เพราะ`, `Skip ${loc} because`)}</div>
+                  <input autoFocus value={skipReason} onChange={(e) => setSkipReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void skipBin(close); }}
+                    placeholder={t("ช่องว่าง · เข้าไม่ถึง · ของยังไม่เข้า", "Empty · can't reach · stock not in yet")}
+                    className="h-8 w-full rounded-md border border-amber-200 bg-white px-2 text-xs outline-none focus:border-amber-400" />
+                  <div className="flex justify-end gap-1">
+                    <button type="button" onClick={() => setSkipping(false)} className="h-7 rounded-md px-2 text-xs text-slate-500">{t("ยกเลิก", "Cancel")}</button>
+                    <button type="button" disabled={nextBusy || !skipReason.trim()} onClick={() => void skipBin(close)} className="h-7 rounded-md bg-amber-600 px-2.5 text-xs font-medium text-white disabled:opacity-40">{t("ข้ามช่อง", "Skip")}</button>
+                  </div>
+                </div>
+              ) : (
+                <button type="button" onClick={() => setSkipping(true)} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-slate-50">
+                  <Icon name="player-track-next" /> <span>{t("ข้ามช่องนี้", "Skip this bin")} <span className="block text-[11px] text-slate-400">{t("ใส่เหตุผล เช่น ช่องว่าง / เข้าไม่ถึง", "Give a reason, e.g. empty / can't reach")}</span></span>
+                </button>
+              ))}
               <button type="button" onClick={() => { close(); onOffMap(!offMap); }}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-slate-50">
                 <Icon name={offMap ? "check" : "map-pin"} className={offMap ? "text-amber-600" : ""} />
@@ -118,17 +167,30 @@ export function CountBinCard({ warehouseId, lines, loc, offMap, onPick, onOffMap
         <button type="button" disabled={locked || offMap} onClick={() => step(-1)} className={`${roundBtn} -left-1`} title="ช่องก่อนหน้า" aria-label="ช่องก่อนหน้า">
           <Icon name="chevron-right" className="rotate-180" />
         </button>
-        <button type="button" disabled={locked} onClick={() => setMapOpen(true)} title="เลือกช่องจากคลัง 3D"
+        {spot && layout && !offMap && (
+          <div className="mb-1.5 flex justify-center sm:hidden">
+            <HolderMini3D data={layout} holderId={spot.holder.id} level={gLevel ?? spot.level} bin={isGroup ? 0 : spot.bin} countLines={lines} rule={diffRule} warehouseId={warehouseId}
+              onOpen={() => { if (!locked) setMapOpen(true); }} className="h-28 w-full max-w-[16rem]" />
+          </div>
+        )}
+        <button type="button" disabled={locked} onClick={() => setMapOpen(true)} title={t("เลือกช่องจากคลัง 3D", "Pick slot from 3D map")}
           className={`flex w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left ${offMap ? "border-amber-300 bg-amber-50" : loc ? "border-slate-200 bg-slate-50 hover:bg-slate-100" : "border-dashed border-slate-300 hover:bg-slate-50"}`}>
           {/* รูปชั้นวางเล็ก: ชั้นบนอยู่บน · ชั้นของช่องที่เลือก = สีส้ม */}
-          <span className="flex w-7 shrink-0 flex-col gap-[2px]" aria-hidden>
+          {spot && layout && !offMap && (
+            // ภาพ 3D เล็ก (จอใหญ่ · มือถืออยู่เหนือการ์ด) — แตะ = เปิดคลัง 3D เต็ม (ข้อ 2)
+            <span className="hidden sm:block" onClick={(e) => e.stopPropagation()}>
+              <HolderMini3D data={layout} holderId={spot.holder.id} level={spot.level} bin={spot.bin} countLines={lines} rule={diffRule} warehouseId={warehouseId}
+                onOpen={() => { if (!locked) setMapOpen(true); }} className="h-20 w-24" />
+            </span>
+          )}
+          <span className={`w-7 shrink-0 flex-col gap-[2px] ${spot && layout && !offMap ? "flex sm:hidden" : "flex"}`} aria-hidden>
             {Array.from({ length: levels }, (_, i) => levels - i).map((lv) => (
-              <span key={lv} className={`h-[5px] rounded-sm ${spot && spot.level === lv ? "bg-orange-500" : "bg-slate-300"}`} />
+              <span key={lv} className={`h-[5px] rounded-sm ${spot && (gLevel === 0 || (gLevel ?? spot.level) === lv) ? "bg-orange-500" : "bg-slate-300"}`} />
             ))}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[11px] text-slate-500">{offMap ? "ไม่อยู่บนผัง" : spot ? `${spot.holder.title} · ชั้น ${spot.level}` : loc ? "ช่องนอกผังคลังนี้" : "ยังไม่เลือกช่อง"}</span>
-            <span className={`block truncate font-mono text-base font-semibold ${loc || offMap ? "text-slate-800" : "text-slate-400"}`}>{offMap ? "ยังไม่มีบนผัง" : loc ?? "แตะเพื่อเลือก"}</span>
+            <span className="block truncate text-[11px] text-slate-500">{offMap ? "ไม่อยู่บนผัง" : spot ? (gLevel === 0 ? `${spot.holder.title} · ${t("ทั้งตู้", "whole unit")}` : `${spot.holder.title} · ${gLevel ? t("ทั้ง", "whole ") : ""}${holderLevelLabel(spot.holder, gLevel || spot.level)}`) : loc ? "ช่องนอกผังคลังนี้" : "ยังไม่เลือกช่อง"}</span>
+            <span className={`block truncate font-mono text-base font-semibold ${loc || offMap ? "text-slate-800" : "text-slate-400"}`}>{offMap ? "ยังไม่มีบนผัง" : loc ? binCodeLabel(loc, spot?.holder) : "แตะเพื่อเลือก"}</span>
           </span>
         </button>
         <button type="button" disabled={locked || offMap} onClick={() => step(1)} className={`${roundBtn} -right-1`} title="ช่องถัดไป" aria-label="ช่องถัดไป">

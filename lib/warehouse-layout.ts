@@ -45,6 +45,8 @@ export type WhRack = {
   /** ชั้นซ้อน: วางบนชั้นวาง id นี้ (lib/warehouse-stack · ตำแหน่งคำนวณจากชั้นล่างเสมอ) */
   stack_on?: string | null;
   stack_align?: StackAlign | null;
+  /** ด้านบนชั้นวางใช้วางของ (2026-12-18) → ตัวเลือกช่อง/รอบนับมีระดับ "บนสุด" = levels+1 · ผัง 3D ไม่เปลี่ยน */
+  top_usable?: boolean;
 };
 export type WhFloorZone = { id: string; floor_id: string; label: string; kind: WhZoneKind; pos_x: number; pos_y: number; width: number; depth: number;
   /** แบบย่อย (รอบ 2.5): ลิฟต์/บันได up | down | elevator · ทางเดิน both | fwd | back · ไม่ใส่ = ค่าเริ่ม */
@@ -802,6 +804,7 @@ export function cleanRack(v: Partial<WhRack>): Omit<WhRack, "id" | "floor_id"> {
     fill: cleanFill(v.fill, levels, Math.round(clamp(num(v.bins, 3), LIMITS.bins[0], LIMITS.bins[1]))),
     stack_on: typeof v.stack_on === "string" && /^[0-9a-f-]{36}$/i.test(v.stack_on) ? v.stack_on : null,
     stack_align: typeof v.stack_on === "string" && isStackAlign(v.stack_align) ? v.stack_align : null,
+    top_usable: v.top_usable === true,
   };
 }
 export function cleanZone(v: Partial<WhFloorZone>): Omit<WhFloorZone, "id" | "floor_id"> {
@@ -891,9 +894,12 @@ export function wallSegments(parts: Pick<WhFloorPart, "id" | "kind" | "pos_x" | 
 /** ความยาวช่องเปิด (ประตู/หน้าต่าง) = ด้านยาว */
 export const openingLen = (o: Pick<WhFloorPart, "width" | "depth">) => Math.max(o.width, o.depth);
 /** ช่องเปิดนี้อยู่บนแนวผนังไหน (ต้องอยู่ในแนวผนังทั้งชิ้น) — ไม่อยู่บนผนังไหนเลย = null */
-export function openingSeg(o: Rect & { id?: string }, segs: WallSeg[]): WallSeg | null {
+export function openingSeg(o: Rect & { id?: string; kind?: string }, segs: WallSeg[]): WallSeg | null {
   const len = openingLen(o);
-  for (const s of segs) {
+  // ผนังพิเศษ (กระจก ฯลฯ) ที่วาดทับแนวผนังรอบตึก = ประตู/หน้าต่างตรงนั้นเป็นของผนังพิเศษ (เจ้าของขอ 2026-12-18 ติดประตูบนผนังกระจกเต็ม)
+  //   ช่องโล่ง (gap) ยังเป็นของผนังรอบตึกเสมอ
+  const order = o.kind === "gap" ? segs : [...segs.filter((s) => !s.side), ...segs.filter((s) => s.side)];
+  for (const s of order) {
     if (o.id && s.id === o.id) continue;
     if (s.horiz) {
       if (Math.abs(o.depth - s.d) < 0.02 && Math.abs(o.pos_y - s.y) < 0.02 && o.width >= o.depth - EPS && o.pos_x >= s.x - EPS && o.pos_x + len <= s.x + s.w + EPS) return s;
@@ -910,11 +916,11 @@ export function snapOpening(len: number, cx: number, cy: number, segs: WallSeg[]
     if (s.horiz) {
       const x = clamp(snap(cx - len / 2, step), s.x, s.x + s.w - len);
       const dist = Math.abs(cy - (s.y + s.d / 2)) + Math.abs(cx - (x + len / 2));
-      if (dist < bestD) { bestD = dist; best = { pos_x: Math.round(x * 1000) / 1000, pos_y: s.y, width: len, depth: s.d, seg: s }; }
+      if (dist < bestD - 1e-6 || (Math.abs(dist - bestD) <= 1e-6 && !s.side && best?.seg.side)) { bestD = dist; best = { pos_x: Math.round(x * 1000) / 1000, pos_y: s.y, width: len, depth: s.d, seg: s }; }
     } else {
       const y = clamp(snap(cy - len / 2, step), s.y, s.y + s.d - len);
       const dist = Math.abs(cx - (s.x + s.w / 2)) + Math.abs(cy - (y + len / 2));
-      if (dist < bestD) { bestD = dist; best = { pos_x: s.x, pos_y: Math.round(y * 1000) / 1000, width: s.w, depth: len, seg: s }; }
+      if (dist < bestD - 1e-6 || (Math.abs(dist - bestD) <= 1e-6 && !s.side && best?.seg.side)) { bestD = dist; best = { pos_x: s.x, pos_y: Math.round(y * 1000) / 1000, width: s.w, depth: len, seg: s }; }
     }
   }
   return best;
@@ -946,9 +952,12 @@ export function partFits(p: WhFloorPart, parts: WhFloorPart[], racks: Rect[], W:
   const others = parts.filter((x) => x.id !== p.id);
   if (isOpening(p.kind)) {
     const segs = wallSegments(others, W, D);
-    if (!openingSeg(p, segs)) return false;
+    const seg = openingSeg(p, segs);
+    if (!seg) return false;
     if (p.kind === "door") { const c = doorClearance(p, segs, W, D); if (c && racks.some((r) => rectsOverlap(c, r))) return false; }
-    return !others.some((o) => isOpening(o.kind) && rectsOverlap(o, p));
+    // บนผนังพิเศษที่วาดทับแนวผนังรอบตึก: ช่องโล่งของผนังรอบตึกข้างใต้ไม่นับว่าชน (เจ้าของเจอ 2026-12-18 วางประตูบนผนังกระจกไม่ได้)
+    const under = (o: WhFloorPart) => !seg.side && o.kind === "gap" && !!openingSeg(o, segs)?.side;
+    return !others.some((o) => isOpening(o.kind) && !under(o) && rectsOverlap(o, p));
   }
   if (p.kind === "stairs") {   // ตัว L: มุมว่างมีของได้ · ของเตี้ยใต้ชานพัก/ใต้บันไดโปร่ง = ได้
     const bl = stairBlockers(p);
@@ -1103,7 +1112,7 @@ export type WhItemKind =
   | "cabinet" | "glass_cabinet" | "bookcase" | "locker" | "pegboard" | "pc_desk" | "worktable" | "mobile_shelf" | "pallet" | "box_stack"
   | "cart" | "trash_bin" | "scale" | "label_printer" | "chair" | "extinguisher" | "hanger"
   // ตัวกั้น
-  | "railing" | "nogo_sign" | "stanchion"
+  | "railing" | "nogo_sign" | "stanchion" | "railing_glass" | "railing_wood"
   // ติดผนัง (เลื่อนตามแนวผนัง · ตั้งความสูงจากพื้น)
   | "wall_pegboard" | "wall_shelf" | "wall_cabinet" | "whiteboard" | "wall_hanger" | "wall_extinguisher"
   // โคมไฟเพดาน (ระบบแสง 2026-12-05)
@@ -1200,6 +1209,9 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   railing: { label: "ราวกั้นเหล็ก", icon: "minus", w: 2, d: 0.08, h: 1, color: "#EF9F27", barrier: true },
   nogo_sign: { label: "ป้ายห้ามเข้า", icon: "ban", w: 0.5, d: 0.4, h: 1.5, color: "#E24B4A" },
   stanchion: { label: "เสากั้นสายผ้า", icon: "arrows-exchange", w: 1.5, d: 0.3, h: 0.95, color: "#E24B4A", barrier: true },
+  // ราวกั้นเพิ่ม (เจ้าของขอ 2026-12-18 · เลือกในป๊อปปุ่มวาดราวกั้น)
+  railing_glass: { label: "ราวกั้นกระจก", icon: "minus", w: 2, d: 0.08, h: 1, color: "#85B7EB", barrier: true },
+  railing_wood: { label: "ราวกั้นไม้", icon: "minus", w: 2, d: 0.08, h: 1, color: "#8B5E34", barrier: true },
   wall_pegboard: { label: "pegboard ติดผนัง", icon: "layout-grid", w: 1.2, d: 0.05, h: 1, color: "#E4E2DA", wall: { elev: 0.9 } },
   wall_shelf: { label: "ชั้นติดผนัง", icon: "layout-list", w: 1.2, d: 0.3, h: 0.25, color: "#B4B2A9", wall: { elev: 1.5 } },
   wall_cabinet: { label: "ตู้แขวนผนัง", icon: "archive", w: 1, d: 0.35, h: 0.6, color: "#C9C7BE", wall: { elev: 1.4 } },
@@ -1538,13 +1550,17 @@ export type WhHolder = { id: string; kind: "rack" | "item"; code: string; floor_
   /** ช่องต่อระดับไม่เท่ากัน (ราวตะขอ: ตะขอ × ฝั่ง ของแต่ละชั้น · [0] = ระดับ 1) — ไม่มี = ทุกระดับ bins × units */
   perLevel?: number[];
   /** ชั้นซ้อน: รหัสชั้นล่างที่วางอยู่ (lib/warehouse-stack) */
-  stackedOn?: string };
+  stackedOn?: string;
+  /** ระดับ "บนสุด" (ด้านบนชั้นวางที่ใช้วางของ · = levels ตัวสุดท้าย) */
+  topLevel?: number;
+  /** เปิด/ปิด "บนสุด" ได้ (ชั้นวาง · ชั้น/ตู้จากคลังที่เก็บของ) */
+  canTop?: boolean };
 export const holderIdOf = (it: Pick<WhBinItem, "rack_id" | "item_id">) => it.rack_id ?? it.item_id ?? "";
 export function holderOf(tree: Pick<WhLayoutTree, "racks" | "items">, id: string): WhHolder | null {
   const r = tree.racks.find((x) => x.id === id);
   if (r) {
     const base = r.stack_on ? tree.racks.find((x) => x.id === r.stack_on) : undefined;   // ชั้นซ้อน = บอกให้รู้ว่าอยู่บนชั้นไหน (เลือกช่อง/รอบนับ/ค้นของ)
-    return { id: r.id, kind: "rack", code: r.code, floor_id: r.floor_id, levels: r.levels, bins: r.bins, units: [r.code], warehouse_id: r.warehouse_id ?? null,
+    return { id: r.id, kind: "rack", code: r.code, floor_id: r.floor_id, levels: r.levels + (r.top_usable ? 1 : 0), bins: r.bins, canTop: true, ...(r.top_usable ? { topLevel: r.levels + 1 } : {}), units: [r.code], warehouse_id: r.warehouse_id ?? null,
       title: base ? tr(`ชั้นซ้อน ${r.code} (บน ${base.code})`, `Stacked rack ${r.code} (on ${base.code})`) : tr(`ชั้นวาง ${r.code}`, `Rack ${r.code}`), ...(base ? { stackedOn: base.code } : {}) };
   }
   const it = tree.items.find((x) => x.id === id);
@@ -1554,7 +1570,8 @@ export function holderOf(tree: Pick<WhLayoutTree, "racks" | "items">, id: string
   const code = it.label || st.prefix;
   const name = it.ref && WH_CAT_BY_KEY[it.ref] ? tr(WH_CAT_BY_KEY[it.ref].th, WH_CAT_BY_KEY[it.ref].en) : def.label;
   const units = it.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(it) }, (_, i) => mobileUnitCode(it.label || "M", i)) : [code];
-  return { id: it.id, kind: "item", code, floor_id: it.floor_id, levels: it.levels, bins: it.bins, units, warehouse_id: it.warehouse_id ?? null, title: `${name} ${code}`,
+  const top = isObjKind(it.kind) && it.bin_cfg?.top === true && units.length <= 1;
+  return { id: it.id, kind: "item", code, floor_id: it.floor_id, levels: it.levels + (top ? 1 : 0), bins: it.bins, units, ...(top ? { topLevel: it.levels + 1 } : {}), ...(isObjKind(it.kind) && units.length <= 1 ? { canTop: true } : {}), warehouse_id: it.warehouse_id ?? null, title: `${name} ${code}`,
     ...(it.kind === "hook_rack" ? { perLevel: hookSlotsPerLevel(it) } : {}) };
 }
 /** ที่เก็บทุกตัวในชั้น (ชั้นวาง + ตู้ที่มีช่อง) */
@@ -1571,6 +1588,48 @@ export function holderBinLabel(h: Pick<WhHolder, "bins" | "units">, bin: number)
   const u = Math.floor((bin - 1) / h.bins);
   return `${h.units[u] ?? "?"} ช.${((bin - 1) % h.bins) + 1}`;
 }
+/** ชื่อระดับ: "ชั้น 2" · ด้านบนชั้นวาง = "บนสุด" */
+export const holderLevelLabel = (h: Pick<WhHolder, "topLevel">, level: number) => (h.topLevel === level ? tr("บนสุด", "Top") : tr(`ชั้น ${level}`, `Level ${level}`));
+
+// ══ นับทั้งชั้น / ทั้งตู้ (2026-12-18) ══
+//   รหัสกลุ่ม = รหัสช่องที่ช่องเป็น 0: ทั้งชั้น = …-<ระดับ>-0 · ทั้งตู้ = …-0-0 (ช่องจริงเริ่มที่ 1 เสมอ → ไม่ชนรหัสช่อง)
+//   ผลนับที่รหัสกลุ่ม = "ยังไม่ระบุช่อง" → ช่องทุกช่องในกลุ่มนับว่านับแล้ว · จัดลงช่องจริงทีหลังได้ (split_line)
+const CODE_RE = /^(.*)-(\d+)-(\d+)$/;
+export function binCodeParts(code: string | null | undefined): { base: string; level: number; bin: number } | null {
+  const m = CODE_RE.exec((code ?? "").trim().toUpperCase());
+  return m ? { base: m[1], level: Number(m[2]), bin: Number(m[3]) } : null;
+}
+export const isGroupCode = (code: string | null | undefined) => binCodeParts(code)?.bin === 0;
+export const levelGroupCode = (binCode: string) => { const p = binCodeParts(binCode); return p ? `${p.base}-${p.level}-0` : null; };
+export const holderGroupCode = (binCode: string) => { const p = binCodeParts(binCode); return p ? `${p.base}-0-0` : null; };
+/** รหัสกลุ่มที่ครอบช่องนี้ (ทั้งชั้น · ทั้งตู้) */
+export function groupsOfBin(code: string): string[] {
+  const p = binCodeParts(code);
+  if (!p || p.bin === 0) return p && p.level > 0 ? [`${p.base}-0-0`] : [];
+  return [`${p.base}-${p.level}-0`, `${p.base}-0-0`];
+}
+/** กลุ่มนี้ครอบช่องนี้ไหม */
+export function groupCovers(group: string, code: string): boolean {
+  const g = binCodeParts(group), c = binCodeParts(code);
+  if (!g || !c || g.bin !== 0 || g.base !== c.base) return false;
+  return g.level === 0 || g.level === c.level;
+}
+/** ชื่อที่อ่านง่าย: "R-03 · ทั้งชั้น 2" / "R-03 · ทั้งตู้" · รหัสช่องปกติ = คืนรหัสเดิม */
+export function binCodeLabel(code: string | null | undefined, holder?: Pick<WhHolder, "topLevel"> | null): string {
+  const p = binCodeParts(code);
+  if (!p || p.bin !== 0) return code ?? "";
+  if (p.level === 0) return tr(`${p.base} · ทั้งตู้`, `${p.base} · whole unit`);
+  return holder?.topLevel === p.level ? tr(`${p.base} · ทั้งบนสุด`, `${p.base} · whole top`) : tr(`${p.base} · ทั้งชั้น ${p.level}`, `${p.base} · whole level ${p.level}`);
+}
+/** Map สถานะต่อช่องที่ get/has ดูรหัสกลุ่มที่ครอบด้วย (นับทั้งชั้นแล้ว = ทุกช่องในชั้นขึ้นสีนับแล้ว) */
+export class GroupAwareMap<V> extends Map<string, V> {
+  get(k: string): V | undefined { const own = super.get(k); if (own !== undefined) return own; for (const g of groupsOfBin(k)) { const v = super.get(g); if (v !== undefined) return v; } return undefined; }
+  has(k: string): boolean { return this.get(k) !== undefined; }
+}
+export class GroupAwareSet extends Set<string> {
+  has(k: string): boolean { return super.has(k) || groupsOfBin(k).some((g) => super.has(g)); }
+}
+
 /** ที่อยู่ช่องเต็ม เช่น A-2F-R-03-1-2 · ชั้นเลื่อน A-2F-M-01B-3-2 */
 export function holderBinCode(prefix: string, h: Pick<WhHolder, "bins" | "units" | "code">, level: number, bin: number): string {
   if (h.units.length <= 1) return `${prefix}${h.code}-${level}-${bin}`;
@@ -1923,14 +1982,43 @@ export function outdoorLight(sun: { el: number }): { sky: number; direct: number
   return s <= 0 ? { sky: 0, direct: 0 } : { sky: Math.round(15000 * Math.pow(s, 0.7)), direct: Math.round(65000 * s) };
 }
 /** หน้าต่างในชั้น → ข้อมูลแสง (หันเข้าห้อง = ฝั่งกลางพื้น) */
-export function windowsOf(parts: Pick<WhFloorPart, "kind" | "pos_x" | "pos_y" | "width" | "depth" | "sill_h" | "height">[], W: number, D: number): LightWindow[] {
-  return parts.filter((p) => p.kind === "window").map((p) => {
+export function windowsOf(parts: Pick<WhFloorPart, "kind" | "pos_x" | "pos_y" | "width" | "depth" | "sill_h" | "height" | "style">[], W: number, D: number): LightWindow[] {
+  const win = (p: (typeof parts)[number], z0: number, z1: number): LightWindow => {
     const cx = p.pos_x + p.width / 2, cy = p.pos_y + p.depth / 2, horiz = p.width >= p.depth;
-    const { sill: z0, top: z1 } = openingVert(p);   // ความสูงกระจกจริงของแต่ละบาน (ปรับได้ในแผงหน้าต่าง)
     return horiz
       ? { x: cx, y: cy, z0, z1, w: p.width, nx: 0, ny: cy <= D / 2 ? 1 : -1 }
       : { x: cx, y: cy, z0, z1, w: p.depth, nx: cx <= W / 2 ? 1 : -1, ny: 0 };
-  });
+  };
+  const out = parts.filter((p) => p.kind === "window").map((p) => { const v = openingVert(p); return win(p, v.sill, v.top); });   // ความสูงกระจกจริงของแต่ละบาน
+  // ผนังกระจก / ประตูกระจก ที่อยู่แนวผนังรอบตึก = แดดเข้าได้เหมือนหน้าต่าง (เจ้าของขอ 2026-12-18)
+  //   ผนังกระจกที่ซ้อนกันหลายชิ้น = รวมเป็นช่วงเดียว (ไม่นับแสงซ้ำ) · ประตูกระจกที่อยู่บนผนังกระจกแล้ว = ไม่นับซ้ำ
+  const onEdge = (p: (typeof parts)[number]) => { const cx = p.pos_x + p.width / 2, cy = p.pos_y + p.depth / 2; return p.width >= p.depth ? cy <= 0.05 || cy >= D - 0.05 : cx <= 0.05 || cx >= W - 0.05; };
+  const runs = new Map<string, { p: (typeof parts)[number]; a: number; b: number; z0: number; z1: number; horiz: boolean }[]>();
+  for (const p of parts) {
+    if (p.kind !== "wall" || !onEdge(p)) continue;
+    const g = wallGlassFrom(p); if (g == null) continue;
+    const horiz = p.width >= p.depth, key = `${horiz ? "h" : "v"}:${Math.round((horiz ? p.pos_y : p.pos_x) * 100)}:${g}`;
+    const a = horiz ? p.pos_x : p.pos_y, b = a + (horiz ? p.width : p.depth);
+    const list = runs.get(key) ?? []; list.push({ p, a, b, z0: g, z1: OPENING_MAX_TOP, horiz }); runs.set(key, list);
+  }
+  const covered: { horiz: boolean; at: number; a: number; b: number }[] = [];
+  for (const list of runs.values()) {
+    list.sort((u, v) => u.a - v.a);
+    let cur = { ...list[0] };
+    const flush = () => {
+      const p = cur.horiz ? { ...cur.p, pos_x: cur.a, width: cur.b - cur.a } : { ...cur.p, pos_y: cur.a, depth: cur.b - cur.a };
+      out.push(win(p, cur.z0, cur.z1)); covered.push({ horiz: cur.horiz, at: cur.horiz ? cur.p.pos_y : cur.p.pos_x, a: cur.a, b: cur.b });
+    };
+    for (const r of list.slice(1)) { if (r.a <= cur.b + EPS) cur.b = Math.max(cur.b, r.b); else { flush(); cur = { ...r }; } }
+    flush();
+  }
+  for (const p of parts) {
+    if (p.kind !== "door" || partStyle(p) !== "glass" || !onEdge(p)) continue;
+    const horiz = p.width >= p.depth, at = horiz ? p.pos_y : p.pos_x, a = horiz ? p.pos_x : p.pos_y, b = a + (horiz ? p.width : p.depth);
+    if (covered.some((c) => c.horiz === horiz && Math.abs(c.at - at) < 0.05 && a >= c.a - EPS && b <= c.b + EPS)) continue;
+    const v = openingVert(p); out.push(win(p, v.sill, v.top));
+  }
+  return out;
 }
 /** เส้นจาก a ไป b ทะลุกล่องไหนไหม (ไม่นับช่วงใกล้ปลายทั้งสอง) */
 function blocked(a: Vec3, b: Vec3, boxes: LightBlocker[]): boolean {
@@ -2224,7 +2312,7 @@ export function binCountStatus(lines: WhCountLineLite[], o: CountStatusOpts = {}
     const k = countKeyOf(l); const s = sum.get(k) ?? { counted: 0, system: Number(l.system_qty) || 0 };
     s.counted += Number(l.counted_qty) || 0; sum.set(k, s);
   }
-  const out = new Map<string, WhBinCountStatus>();
+  const out = new GroupAwareMap<WhBinCountStatus>();
   for (const l of lines) {
     if (l.counted_qty == null || !l.location_code) continue;
     const code = l.location_code.trim().toUpperCase();
@@ -2385,7 +2473,8 @@ export function planWallErase(parts: WhFloorPart[], W: number, D: number, line: 
     const [s0, s1] = s.horiz ? [s.x, s.x + s.w] : [s.y, s.y + s.d];
     const dist = Math.abs(line.at - cc);
     if (dist > tol || Math.min(hi, s1) - Math.max(lo, s0) < Math.min(0.1, hi - lo) - EPS) continue;
-    if (!best || dist < best.dist) best = { s, dist };
+    // ระยะเท่ากัน = เลือกผนังภายใน (ผนังพิเศษที่วาดทับแนวผนังรอบตึก) ก่อนผนังรอบตึก — ยางลบจะลบผนังกระจกได้ ไม่ไปเจาะผนังรอบตึกแทน (บั๊ก 2026-12-18)
+    if (!best || dist < best.dist - EPS || (Math.abs(dist - best.dist) <= EPS && !s.side && best.s.side)) best = { s, dist };
   }
   if (!best) return { kind: "none" };
   const s = best.s, horiz = s.horiz;
@@ -2534,13 +2623,15 @@ export type BinCfg = { shape?: BinShape; label?: BinLabel; /** ชื่อข�
   /** ราวตะขอ (เก็บช่องเดียวกัน bin_cfg): ตะขอต่อชั้น ([0] = ชั้นล่าง) · ระยะต่างชั้น (ม.) · ยาวตะขอ (ม.) · ตะขอ 2 ฝั่ง — ดู hookCfgOf */
   hooks?: number[]; step?: number; hook?: number; two?: boolean;
   /** ชั้น/ตู้จากคลัง (obj*) ที่เปิด "เก็บสินค้าได้" — ดู itemStorage */
-  store?: boolean };
+  store?: boolean;
+  /** ชั้น/ตู้จากคลังที่เก็บของ: ด้านบนวางของได้ = ระดับ "บนสุด" เพิ่ม (2026-12-18) */
+  top?: boolean };
 export const BIN_SHAPES: BinShape[] = ["hopper", "crate", "basket"];
 export const BIN_LABELS: BinLabel[] = ["code", "product", "none"];
 /** ล้างค่าตั้งกล่อง (API) — ค่าเริ่ม (หน้าเปิด · รหัสช่อง) ไม่เก็บ · ชนิดอื่น = null */
 export function cleanBinCfg(kind: WhItemKind, v: unknown, ref?: unknown): BinCfg | null {
   if (kind === "hook_rack") return cleanHookCfg(v);
-  if (isObjKind(kind)) return v && typeof v === "object" && (v as BinCfg).store === true && catStorable(ref) ? { store: true } : null;
+  if (isObjKind(kind)) return v && typeof v === "object" && (v as BinCfg).store === true && catStorable(ref) ? { store: true, ...((v as BinCfg).top === true ? { top: true } : {}) } : null;
   if (!isBinKind(kind) || !v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>, out: BinCfg = {};
   if (BIN_SHAPES.includes(o.shape as BinShape) && o.shape !== "hopper") out.shape = o.shape as BinShape;

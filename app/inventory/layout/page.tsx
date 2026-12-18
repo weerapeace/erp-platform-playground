@@ -12,6 +12,7 @@ import { PlaygroundShell } from "@/components/playground-shell";
 import { usePermission, AccessDenied } from "@/components/auth";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
@@ -32,6 +33,7 @@ function setUrl(mut: (q: URLSearchParams) => void) {
 }
 
 export default function WarehouseLayoutPage() {
+  const t = useT();
   const canView = usePermission("stock.view");
   const canCost = usePermission("products.cost.view");
   const [pref, setPref] = useUserPref<Tab>("inventory_layout_tab_v2", "3d", (v) => (isTab(v) ? v : null));
@@ -74,9 +76,12 @@ export default function WarehouseLayoutPage() {
   return (
     <PlaygroundShell>
       <div className="mx-auto max-w-[1500px] px-3 pt-3 sm:px-5 sm:pt-4">
-        <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-800 sm:text-2xl"><Icon name="building-warehouse" />คลังสินค้า (ผัง)</h1>
-        <ScrollTabs className="mt-2" activeKey={tab} onChange={(k) => isTab(k) && pick(k)}
-          items={[{ key: "3d", label: "ผังโกดัง 3D", icon: "cube" }, { key: "overview", label: "ภาพรวมคลัง", icon: "map" }]} />
+        {/* หัวข้อ + แท็บ แถวเดียวกัน (เจ้าของขอ 2026-12-18 ให้ดูไม่รก) */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-800 sm:text-2xl"><Icon name="building-warehouse" />{t("คลังสินค้า (ผัง)", "Warehouse (layout)")}</h1>
+          <ScrollTabs className="min-w-0" activeKey={tab} onChange={(k) => isTab(k) && pick(k)}
+            items={[{ key: "3d", label: t("ผังโกดัง 3D", "3D layout"), icon: "cube" }, { key: "overview", label: t("ภาพรวมคลัง", "Stock overview"), icon: "map" }]} />
+        </div>
       </div>
       {tab === "overview" && (
         <StockOverview zones={zones} loading={zLoading} error={zError} onReload={() => void loadZones()} canCost={canCost} onShowIn3D={showIn3D} onGoBin={goBin} />

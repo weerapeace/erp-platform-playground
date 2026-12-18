@@ -27,7 +27,7 @@ export { siteModel, buildingModel, floorModel, parsePick, rackHeight, COUNT_TINT
 
 const TOP_KEY = "wh3d.topView";
 
-export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, bottomBar, children, className = "" }: {
+export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, children, className = "" }: {
   model: StageModel;
   onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace?: (id: string, x: number, y: number) => boolean;
@@ -60,6 +60,10 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   toolbox?: ReactNode;
   /** ปุ่มเพิ่มมุมขวาล่าง (เช่น BoardFullscreenButton) */
   corner?: ReactNode;
+  /** ปุ่มมุมล่าง (2D/หมุน/ซูม/corner) ไปอยู่ซ้ายแทนขวา — ใช้เมื่อแถบเมนูหน้าอยู่ขวา (เจ้าของขอ 2026-12-18) */
+  cornerLeft?: boolean;
+  /** ภาพเล็กไม่มีปุ่มมุม (2D/หมุน/ซูม) — เช่น ภาพ 3D ชั้นวางบนการ์ดช่องเก็บหน้านับสต๊อก (2026-12-18) */
+  bare?: boolean;
   /** แถบปุ่มลอยกลางล่างของภาพ (กดได้) */
   bottomBar?: ReactNode;
   /** ป้ายลอยมุมขวาบนของภาพ (เช่น ระยะห่างตอนลาก) */
@@ -158,8 +162,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
       {state === "ready" && children && <div className="pointer-events-none absolute right-2 top-2 z-[5] flex max-w-[calc(100%-1rem)] flex-col items-end gap-1 md:max-w-[60%]">{children}</div>}
       {state === "ready" && toolbox}
       {state === "ready" && bottomBar && <div className="absolute bottom-16 left-1/2 z-[6] flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 md:bottom-12">{bottomBar}</div>}
-      {state === "ready" && (
-        <div className="absolute right-2 top-1/2 z-[5] flex -translate-y-1/2 flex-col gap-1 md:bottom-2 md:top-auto md:translate-y-0 md:flex-row">
+      {state === "ready" && !bare && (
+        <div className={`absolute ${cornerLeft ? "left-2" : "right-2"} top-1/2 z-[5] flex -translate-y-1/2 flex-col gap-1 md:bottom-2 md:top-auto md:translate-y-0 md:flex-row`}>
           <button type="button" className={`${btn} text-xs font-medium`} onClick={toggleTop} title={top ? "กลับเป็นภาพ 3 มิติ" : "มองจากด้านบน (แปลน 2D)"} aria-label="สลับ 2D / 3D">{top ? "3D" : "2D"}</button>
           {!top && <button type="button" className={`${btn} hidden md:flex`} onClick={() => stage.current?.rotate(-45)} title="หมุนซ้าย" aria-label="หมุนซ้าย"><Icon name="arrow-back-up" /></button>}
           {!top && <button type="button" className={`${btn} hidden md:flex`} onClick={() => stage.current?.rotate(45)} title="หมุนขวา" aria-label="หมุนขวา"><Icon name="refresh" /></button>}

@@ -135,7 +135,7 @@ export function LightingCard({ on, onToggle, prefs, onPrefs, zones, off, onZoneT
             <div className="flex items-center gap-1.5 text-xs text-slate-500">
               <Icon name="compass" size={14} />{t("ทิศเหนืออยู่", "North is at")}
               <NorthSelect value={northDeg} onChange={onNorth} editable={editable} />
-              <span>· {t(`หน้าต่าง ${stats.windows} บาน`, `${stats.windows} windows`)}</span>
+              <span>· {t(`หน้าต่าง/กระจก ${stats.windows} จุด`, `${stats.windows} windows/glass`)}</span>
             </div>
           </div>
 

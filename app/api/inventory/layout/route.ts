@@ -1,3 +1,4 @@
+import { isObjKind } from "@/lib/warehouse-catalog";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
@@ -954,20 +955,29 @@ export async function POST(request: NextRequest) {
         const want = { levels: Math.round(Number(body.levels)), bins: Math.round(Number(body.bins)) };
         const next = kind === "rack" ? cleanRack({ ...(b as Partial<WhRack>), ...want, level_heights: null }) : cleanItem({ ...(b as Partial<WhFloorItem>), ...want });
         if (next.levels !== want.levels || next.bins !== want.bins) throw new Bad(`ขนาดนี้ตั้งไม่ได้ (ตั้งได้ ${next.levels} ระดับ × ${next.bins} ช่อง)`);
-        const prev = { levels: Number(b.levels), bins: Number(b.bins) };
-        if (prev.levels === want.levels && prev.bins === want.bins) return NextResponse.json({ error: null, changed: 0, prev });
+        // ชั้นบนสุด (ด้านบนชั้นวาง · ชั้นวางเท่านั้น) — ไม่ส่ง = คงเดิม
+        //   ชั้นวาง = คอลัมน์ top_usable · ชั้น/ตู้จากคลัง = bin_cfg.top
+        const cfg = (b.bin_cfg ?? null) as { top?: boolean; store?: boolean } | null;
+        const topNow = kind === "rack" ? b.top_usable === true : cfg?.top === true;
+        const canTop = kind === "rack" || (isObjKind(String(b.kind) as WhFloorItem["kind"]) && cfg?.store === true);
+        const topWant = canTop ? (typeof body.top_usable === "boolean" ? body.top_usable : topNow) : false;
+        const prev = { levels: Number(b.levels), bins: Number(b.bins), ...(canTop ? { top_usable: topNow } : {}) };
+        const wantAll = { ...want, ...(canTop ? { top_usable: topWant } : {}) };
+        if (prev.levels === want.levels && prev.bins === want.bins && topNow === topWant) return NextResponse.json({ error: null, changed: 0, prev });
         // ช่องที่จะหายต้องว่าง (ของวางตรง + กล่อง)
         const col = kind === "rack" ? "rack_id" : "item_id";
         const [{ data: inBins }, { data: inBoxes }] = await Promise.all([
           admin.from(BIN_ITEMS).select("level, bin").eq(col, body.id).is("deleted_at", null),
           kind === "rack" ? admin.from(BOXES).select("level, bin").eq("rack_id", body.id).is("deleted_at", null) : Promise.resolve({ data: [] as Row[] }),
         ]);
-        const outside = [...((inBins ?? []) as Row[]), ...((inBoxes ?? []) as Row[])].filter((x) => Number(x.level) > want.levels || Number(x.bin) > want.bins);
+        const outside = [...((inBins ?? []) as Row[]), ...((inBoxes ?? []) as Row[])].filter((x) => Number(x.level) > want.levels + (topWant ? 1 : 0) || Number(x.bin) > want.bins);
         if (outside.length) {
           const where = [...new Set(outside.map((x) => `${x.level}-${x.bin}`))].slice(0, 5).join(", ");
           throw new Bad(`ลดไม่ได้ — ยังมีของในช่องที่จะหาย (${where}) ย้ายของออกก่อน`, 409);
         }
         const patch: Row = { levels: want.levels, bins: want.bins, updated_at: new Date().toISOString() };
+        if (canTop && kind === "rack") patch.top_usable = topWant;
+        if (canTop && kind === "item") { const c = { ...(cfg ?? {}), store: true } as Record<string, unknown>; if (topWant) c.top = true; else delete c.top; patch.bin_cfg = c; }
         if (kind === "rack" && Array.isArray(b.level_heights)) {
           const lh = (b.level_heights as number[]).slice(0, want.levels);
           while (lh.length < want.levels) lh.push(lh[lh.length - 1] ?? DEFAULT_LEVEL_H);
@@ -976,8 +986,8 @@ export async function POST(request: NextRequest) {
         const { error } = await admin.from(T[kind]).update(patch).eq("id", body.id);
         if (error) throw new Bad("บันทึกขนาดไม่ได้ ลองใหม่อีกครั้ง", 500);
         await writeAuditMany(admin, [{ action: "update", entityType: ENTITY[kind], entityId: String(body.id), actorId: who.id, actorName: who.name,
-          metadata: { label: labelOf(kind, b), via: "count_bin_card", changes: auditDiff(prev, want) } }]);
-        return NextResponse.json({ error: null, changed: 1, prev, next: want });
+          metadata: { label: labelOf(kind, b), via: "count_bin_card", changes: auditDiff(prev, wantAll) } }]);
+        return NextResponse.json({ error: null, changed: 1, prev, next: wantAll });
       }
       case "set_zone": {
         // ตั้งโซนสต็อกให้ชั้นวาง/ตู้ทีละหลายตัว (ป๊อป "เปิดรอบนับชั้น" · ค่าเดียวกับช่อง "โซนสต็อก" ในโหมดจัดผัง)

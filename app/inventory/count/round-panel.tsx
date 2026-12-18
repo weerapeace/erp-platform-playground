@@ -125,9 +125,6 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
   const [tab, setTab] = useState<Tab>("over");
   const [recountText, setRecountText] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [skipFor, setSkipFor] = useState<string | null>(null);
-  const [skipReason, setSkipReason] = useState("");
-  const [showAllBins, setShowAllBins] = useState(false);
   const [thEdit, setThEdit] = useState<{ pct: string; abs: string } | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
   const [confirmRevert, setConfirmRevert] = useState(false);
@@ -183,11 +180,6 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
   });
   const resume = () => run(async () => { await post({ action: "resume", count_id: session.id }); await load(); toast.success("นับต่อแล้ว"); });
 
-  const skip = (code: string) => run(async () => {
-    await post({ action: "skip_bin", count_id: session.id, code, reason: skipReason });
-    setSkipFor(null); setSkipReason(""); await load();
-    toast.undo(`ข้ามช่อง ${code} แล้ว`, () => run(async () => { await post({ action: "unskip_bin", count_id: session.id, code }); await load(); }));
-  });
   const unskip = (code: string) => run(async () => { await post({ action: "unskip_bin", count_id: session.id, code }); await load(); toast.success(`เอาช่อง ${code} กลับมานับแล้ว`); });
 
   const saveThresholds = () => run(async () => {
@@ -241,7 +233,6 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
   const samplesOut = preview.reduce((s, x) => s + x.sample, 0);
   const moveText = [toScrap ? `ของเสียเข้า WH-SCRAP ${fmt(toScrap)}` : "", samplesOut ? `ตัดจ่ายตัวอย่าง ${fmt(samplesOut)}` : ""].filter(Boolean).join(" · ");
   const bins = info.bins;
-  const remainingShown = showAllBins ? progress.remaining : progress.remaining.slice(0, 24);
   const pct = progress.total ? Math.round(((progress.counted + progress.skipped) / progress.total) * 100) : 0;
 
   return (
@@ -268,33 +259,10 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
         )}
       </div>
 
-      {/* ช่องที่ยังไม่นับ / ข้าม */}
-      {!locked && (
+      {/* ช่องที่ข้าม — โชว์เฉพาะเมื่อมีช่องที่ข้าม · รายการ "ยังไม่นับ" เอาออกแล้ว ดูในคลัง 3D แทน · ข้ามช่อง = เมนู ⋮ ของการ์ดช่องเก็บ (เจ้าของสั่ง 2026-12-18) */}
+      {!locked && round.skipped.length > 0 && (
         <div className="rounded-xl border border-slate-200 bg-white p-3">
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-            <span className="font-medium text-slate-700">ตรวจครบทุกช่อง</span>
-            <span className="text-xs text-slate-500">{bins.length ? (progress.remaining.length ? `เหลือ ${fmt(progress.remaining.length)} ช่อง` : "ครบทุกช่องแล้ว") : "คลังนี้ยังไม่มีช่องบนผังคลัง 3D — ตรวจความครบจากรายการ SKU ด้านล่างแทน"}</span>
-          </div>
-          {progress.remaining.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {remainingShown.map((code) => (
-                <span key={code} className="inline-flex items-center overflow-hidden rounded-md border border-slate-200 text-xs">
-                  <button onClick={() => onGoBin(code)} className="px-2 py-1 font-mono text-slate-700 hover:bg-blue-50" title="ไปนับช่องนี้">{code}</button>
-                  <button onClick={() => { setSkipFor(code); setSkipReason(""); }} className="border-l border-slate-200 px-1.5 py-1 text-slate-400 hover:bg-amber-50 hover:text-amber-700" title="ข้ามช่องนี้ (ต้องใส่เหตุผล)">ข้าม</button>
-                </span>
-              ))}
-              {progress.remaining.length > 24 && <button onClick={() => setShowAllBins((v) => !v)} className="text-xs text-blue-700 underline">{showAllBins ? "ย่อ" : `ดูทั้งหมด ${fmt(progress.remaining.length)} ช่อง`}</button>}
-            </div>
-          )}
-          {skipFor && (
-            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs">
-              <span>ข้ามช่อง <b className="font-mono">{skipFor}</b> เพราะ</span>
-              <input autoFocus value={skipReason} onChange={(e) => setSkipReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && skipReason.trim()) void skip(skipFor); }}
-                placeholder="ช่องว่าง · เข้าไม่ถึง · ของยังไม่เข้า" className="h-8 min-w-0 flex-1 rounded-md border border-amber-200 bg-white px-2" />
-              <button onClick={() => void skip(skipFor)} disabled={busy || !skipReason.trim()} className="h-8 rounded-md bg-amber-600 px-3 font-medium text-white disabled:opacity-40">ข้ามช่อง</button>
-              <button onClick={() => setSkipFor(null)} className="h-8 rounded-md px-2 text-slate-500">ยกเลิก</button>
-            </div>
-          )}
+          <div className="text-sm font-medium text-slate-700">{tx(`ช่องที่ข้าม (${round.skipped.length})`, `Skipped bins (${round.skipped.length})`)}</div>
           {round.skipped.length > 0 && (
             <div className="mt-2 space-y-1 text-xs text-slate-500">
               {round.skipped.map((s) => (

@@ -15,7 +15,7 @@
  * doc: docs/board-kit.md
  */
 import { tr } from "@/lib/lang";
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { useUserPref } from "@/lib/use-user-pref";
@@ -34,6 +34,8 @@ export type BoardTool = {
   disabled?: boolean;
   /** กลุ่มย่อย: เครื่องมือ stack เดียวกัน = ปุ่มเดียวบนแถบ (กดสามเหลี่ยม/คลิกขวา = เลือกตัวอื่น) เช่น พอดีจอ+ซูมเข้า+ซูมออก */
   stack?: string;
+  /** ป๊อปตัวเลือกของเครื่องมือนี้ (เช่น แบบผนัง) — คลิกปุ่มแล้วเด้งใต้ปุ่ม · close = ปิดป๊อป (เพิ่ม 2026-12-18 ผังโกดัง) */
+  panel?: ReactNode | ((close: () => void) => ReactNode);
   onClick: () => void;
 };
 export type BoardToolGroup = { key: string; label?: string; tools: BoardTool[] };
@@ -90,7 +92,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   const [helpOpen, setHelpOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [last, setLast] = useState<Record<string, string>>({});
-  const [fly, setFly] = useState<{ id: string; x: number; y: number; up?: boolean } | null>(null);
+  const [fly, setFly] = useState<{ id: string; x: number; y: number; up?: boolean; panel?: boolean } | null>(null);
   const [tip, setTip] = useState<{ label: string; keys?: string; x: number; y: number } | null>(null);
   const [tear, setTear] = useState<{ id: string; x: number; y: number } | null>(null);
   const [tornDrag, setTornDrag] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -151,10 +153,10 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
     const r = boxRef.current?.parentElement?.getBoundingClientRect();
     return r ? { x: cx - r.left, y: cy - r.top } : { x: cx, y: cy };
   };
-  const openFly = (id: string, el: HTMLElement, up = false) => {
+  const openFly = (id: string, el: HTMLElement, up = false, panel = false) => {
     const r = el.getBoundingClientRect(), p = row && !up ? local(r.left, r.bottom + 6) : local(up ? r.left : r.right + 6, up ? r.top - 6 : r.top);
     setTip(null);
-    setFly((f) => (f?.id === id ? null : { id, ...p, up }));
+    setFly((f) => (f?.id === id && !!f.panel === panel ? null : { id, ...p, up, panel }));
   };
   const showTip = (t: BoardTool, el: HTMLElement, stacked: boolean) => {
     const r = el.getBoundingClientRect(), p = row ? local(r.left, r.bottom + 14) : local(r.right + 8, r.top + r.height / 2);
@@ -210,8 +212,9 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   };
   const slotClick = (s: { id: string; tools: BoardTool[] }) => {
     if (suppress.current) { suppress.current = false; return; }
-    if (phone && s.tools.length > 1) return;   // มือถือ: ปุ่มกลุ่มเปิดเมนู (onClick ของปุ่มจัดการเอง)
+    if (phone && s.tools.length > 1) return false;   // มือถือ: ปุ่มกลุ่มเปิดเมนู (onClick ของปุ่มจัดการเอง)
     run(lead(s), s.id);
+    return true;
   };
   const dock = (id: string) => setCfg({ ...cfg, torn: cfg.torn.filter((t) => t.id !== id) });
 
@@ -238,7 +241,16 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
     <ToolboxEditor open={editOpen} onClose={() => setEditOpen(false)} groups={groups} cfg={cfg} setCfg={setCfg} />
   </>);
 
-  const flyMenu = fly && slotById.get(fly.id) ? (
+  const flyTool = fly?.panel ? slotById.get(fly.id)?.tools.find((t) => t.panel && t.active) ?? slotById.get(fly.id)?.tools.find((t) => t.panel) : undefined;
+  const flyPanel = fly && flyTool ? (
+    <div ref={flyRef} role="dialog" aria-label={flyTool.label} data-board-toolbox
+      className="absolute z-30 rounded-xl border border-slate-200 bg-white p-2 text-sm shadow-lg"
+      style={fly.up ? { left: Math.max(4, fly.x), bottom: (area?.h ?? 0) - fly.y } : { left: fly.x, top: fly.y }}
+      onPointerDown={(e) => e.stopPropagation()}>
+      {typeof flyTool.panel === "function" ? flyTool.panel(() => setFly(null)) : flyTool.panel}
+    </div>
+  ) : null;
+  const flyMenu = fly?.panel ? flyPanel : fly && slotById.get(fly.id) ? (
     <div ref={flyRef} role="menu" data-board-toolbox
       className="absolute z-30 min-w-[11rem] rounded-xl border border-slate-200 bg-white p-1 text-sm shadow-lg"
       style={fly.up ? { left: Math.max(4, fly.x), bottom: (area?.h ?? 0) - fly.y } : { left: fly.x, top: fly.y }}
@@ -268,7 +280,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
               <div key={s.id} className="flex flex-shrink-0 items-stretch">
                 {gi > 0 && si === 0 ? <span aria-hidden className="mx-0.5 w-px self-stretch bg-slate-200" /> : null}
                 <button type="button" disabled={!stacked && t.disabled} aria-pressed={t.active} aria-haspopup={stacked ? "menu" : undefined}
-                  onClick={(e) => (stacked ? openFly(s.id, e.currentTarget, true) : run(t, s.id))}
+                  onClick={(e) => { if (stacked) { openFly(s.id, e.currentTarget, true); return; } run(t, s.id); if (t.panel) openFly(s.id, e.currentTarget, true, true); }}
                   className={`relative flex min-w-[3.25rem] flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-[10px] leading-tight disabled:opacity-40 ${t.active ? "bg-indigo-50 text-indigo-700" : "text-slate-600"}`}>
                   <Icon value={t.icon} size={big ? 22 : 18} />
                   <span className="max-w-[4.5rem] truncate">{t.label}</span>
@@ -299,7 +311,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
     return (
       <button key={s.id} type="button" disabled={!stacked && t.disabled} aria-pressed={t.active} aria-label={t.label} aria-haspopup={stacked ? "menu" : undefined}
         onPointerDown={(e) => slotDown(e, s.id, stacked)} onPointerMove={slotMove} onPointerUp={slotUp} onPointerCancel={() => { press.current = null; setTear(null); }}
-        onClick={() => slotClick(s)}
+        onClick={(e) => { const el = e.currentTarget; if (slotClick(s) && t.panel) openFly(s.id, el, false, true); }}
         onContextMenu={(e) => { if (stacked) { e.preventDefault(); openFly(s.id, e.currentTarget); } }}
         onPointerEnter={(e) => { if (!fly) showTip(t, e.currentTarget, stacked); }} onPointerLeave={() => setTip(null)}
         className={`relative flex ${big ? "h-10 w-10" : "h-8 w-8"} flex-shrink-0 touch-none items-center justify-center rounded-lg disabled:opacity-40 ${t.active ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200" : "text-slate-600 hover:bg-slate-100"} ${tear?.id === s.id ? "opacity-40" : ""}`}>

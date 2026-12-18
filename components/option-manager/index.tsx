@@ -17,6 +17,7 @@ import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { similarOptions, normName, type ItemKind } from "@/lib/count-new-product";
 import { OPTION_CAPS, OPTION_KIND_LABEL, chipStyle, type OptionItem, type OptionKind } from "@/lib/option-kinds";
 
@@ -193,6 +194,8 @@ export function OptionPicker(props: PickerProps) {
         {!props.multi && selected[0] && !disabled && !open && (
           <button type="button" onClick={(e) => { e.stopPropagation(); clear(selected[0].id); }} className="text-slate-400 hover:text-slate-600" aria-label="ล้าง"><Icon name="x" /></button>
         )}
+        {/* ลูกศร ▾ ให้รู้ว่ากดเลือกได้ (เจ้าของขอ 2026-12-18 · ทุกหน้าที่ใช้ตัวเลือกกลางได้ตามด้วย) */}
+        {!disabled && <Icon name="chevron-down" className={`ml-auto shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />}
       </div>
       {open && rect && typeof document !== "undefined" && createPortal(
         <div ref={panelRef} style={{ position: "fixed", left: rect.left, width: rect.width, ...(rect.up ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.top + 4 }), zIndex: 400 }}
@@ -340,6 +343,11 @@ export function OptionManagerModal({ kind, open, onClose }: { kind: OptionKind; 
   const [del, setDel] = useState<OptionItem | null>(null);
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
+  // ประเภท → แท็ก/หน่วยที่เติมให้อัตโนมัติ (2026-12-18)
+  const [defs, setDefs] = useState<{ id: string; tags: string[]; uom: string | null } | null>(null);
+  const tagOpts = useOptions("tag").items, uomOpts = useOptions("uom").items;
+  const tagName = (id: string) => { const x = tagOpts.find((t) => t.id === id); return x ? tr(x.name, x.name_en || x.name) : null; };
+  const uomName = (id: string | null | undefined) => { const x = id ? uomOpts.find((u) => u.id === id) : null; return x ? tr(x.name, x.name_en || x.name) : null; };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -428,6 +436,13 @@ export function OptionManagerModal({ kind, open, onClose }: { kind: OptionKind; 
                         {it.name_en && it.name_en !== it.name && <span className="text-[11px] text-slate-400">{it.name_en}</span>}
                         {caps.prefix && it.code_prefix && <span className="rounded bg-slate-100 px-1.5 font-mono text-[11px] text-slate-600">{it.code_prefix}</span>}
                         {it.group && <span className="text-[11px] text-slate-400">{it.group}</span>}
+                        {kind === "type" && tab === "active" && ((it.default_tag_ids?.length ?? 0) > 0 || it.default_uom_id) && (
+                          <span className="inline-flex flex-wrap items-center gap-1 text-[11px] text-slate-600">
+                            <Icon name="sparkles" className="text-blue-500" />
+                            {(it.default_tag_ids ?? []).map((id) => tagName(id)).filter(Boolean).map((n) => <span key={n} className="rounded-full bg-blue-50 px-1.5 text-blue-700">{n}</span>)}
+                            {uomName(it.default_uom_id) && <span className="rounded bg-slate-100 px-1.5">{uomName(it.default_uom_id)}</span>}
+                          </span>
+                        )}
                         {tab === "active" && <span className="text-[12px] text-slate-500">{it.usage == null ? "" : `ใช้ ${it.usage.toLocaleString("th-TH")} รายการ`}</span>}
                         {dup && <span className="text-[12px] text-amber-700">คล้าย &ldquo;{dup.name}&rdquo;</span>}
                         <span className="flex-1" />
@@ -435,9 +450,28 @@ export function OptionManagerModal({ kind, open, onClose }: { kind: OptionKind; 
                           <div className="flex items-center gap-0.5">
                             {dup && <button type="button" onClick={() => { setMergeFrom(it); setMergeInto(dup.id); }} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[12px] text-amber-800"><Icon name="arrows-exchange" /> รวมเข้า {dup.name}</button>}
                             {caps.color && <ColorDot value={it.color ?? ""} onChange={(hex) => void run({ op: "set_color", id: it.id, color: hex || null }, `ตั้งสี "${it.name}" แล้ว`)} />}
+                            {kind === "type" && <button type="button" title={tr("แท็ก + หน่วยที่เติมให้เมื่อเลือกประเภทนี้", "Tags + unit filled in when this type is picked")} onClick={() => setDefs({ id: it.id, tags: it.default_tag_ids ?? [], uom: it.default_uom_id ?? null })} className="p-1.5 text-slate-400 hover:text-blue-600"><Icon name="tags" /></button>}
                             <button type="button" title="เปลี่ยนชื่อ" onClick={() => setEdit({ id: it.id, name: it.name, name_en: it.name_en ?? "", prefix: it.code_prefix ?? "" })} className="p-1.5 text-slate-400 hover:text-blue-600"><Icon name="pencil" /></button>
                             <button type="button" title="รวมเข้ากับตัวอื่น" onClick={() => { setMergeFrom(it); setMergeInto(""); }} className="p-1.5 text-slate-400 hover:text-blue-600"><Icon name="arrows-exchange" /></button>
                             <button type="button" title="ลบ (เก็บเข้าถังขยะ)" onClick={() => setDel(it)} className="p-1.5 text-slate-400 hover:text-red-600"><Icon name="trash" /></button>
+                          </div>
+                        )}
+                        {defs?.id === it.id && (
+                          <div className="mt-1 w-full space-y-2 rounded-lg border border-blue-200 bg-blue-50/50 p-2">
+                            <div className="text-[12px] text-slate-600">{tr("เลือกประเภทนี้แล้วเติมให้อัตโนมัติ", "Filled in automatically when this type is picked")}</div>
+                            <div className="grid gap-2 sm:grid-cols-[1fr_180px]">
+                              <div><div className="mb-1 text-[11px] text-slate-500">{tr("แท็ก", "Tags")}</div>
+                                <OptionPicker kind="tag" multi noManage value={defs.tags} onChange={(ids) => setDefs({ ...defs, tags: ids })} /></div>
+                              <div><div className="mb-1 text-[11px] text-slate-500">{tr("หน่วยเริ่มต้น", "Default unit")}</div>
+                                <OptionPicker kind="uom" noManage value={defs.uom} onChange={(id) => setDefs({ ...defs, uom: id })} /></div>
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button type="button" onClick={() => setDefs(null)} className="h-8 rounded border border-slate-200 bg-white px-2 text-sm">{tr("ยกเลิก", "Cancel")}</button>
+                              <button type="button" disabled={busy} onClick={async () => {
+                                const ok = await run({ op: "set_type_defaults", id: it.id, default_tag_ids: defs.tags, default_uom_id: defs.uom }, tr(`ตั้งค่า "${it.name}" แล้ว`, `Saved "${it.name_en || it.name}"`));
+                                if (ok) setDefs(null);
+                              }} className="h-8 rounded bg-blue-600 px-2 text-sm text-white disabled:opacity-50"><Icon name="check" /> {tr("บันทึก", "Save")}</button>
+                            </div>
                           </div>
                         )}
                         {canManage && tab === "trash" && <button type="button" disabled={busy} onClick={() => void run({ op: "restore", id: it.id }, `กู้ "${it.name}" คืนแล้ว`)} className="rounded border border-slate-200 px-2 py-0.5 text-[12px]"><Icon name="arrow-back-up" /> กู้คืน</button>}
@@ -487,4 +521,116 @@ export function OptionManagerModal({ kind, open, onClose }: { kind: OptionKind; 
 
 function ColorDot({ value, onChange }: { value: string; onChange: (hex: string) => void }) {
   return <span title="ตั้งสี" className="inline-flex scale-90"><ColorInput value={value} onChange={onChange} allowText={false} /></span>;
+}
+
+/**
+ * ชิปเลือกหลายอันของ "กลุ่มแท็กเดียว" (เช่น สถานะการใช้: ขายออนไลน์ · ใช้บ่อย …) — แตะชิป = ติด/ถอด · ของกลาง 2026-12-18
+ *   ข้อมูล = แท็กกลาง (product_families ในกลุ่ม groupName) · value = id แท็กทั้งหมดของสินค้า (ตัวนี้แตะเฉพาะ id ในกลุ่ม)
+ *   เพิ่มตัวเลือกใหม่ในกลุ่มได้ที่ปุ่ม "+" · แก้ชื่อ/สี/ลบ (เก็บถังกู้ได้) ที่ "จัดการ" = OptionManagerModal ตัวเดิม
+ *   ใช้คู่กับ OptionPicker kind="tag" ให้ส่ง filter={notInGroup(groupName)} กันชิปซ้ำในช่องแท็ก
+ */
+export const notInGroup = (groupName: string) => (it: OptionItem) => it.group !== groupName && !String(it.group ?? "").startsWith(`${groupName} ›`);
+
+export function OptionGroupChips({ groupName, value, onChange, disabled }: {
+  groupName: string; value: string[]; onChange: (ids: string[]) => void; disabled?: boolean;
+}) {
+  const toast = useToast();
+  const { items } = useOptions("tag");
+  const canCreate = usePermission("products.edit");
+  const canManage = usePermission("products.options.manage");
+  const inGroup = useMemo(() => items.filter((it) => it.active !== false && !notInGroup(groupName)(it)), [items, groupName]);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [manage, setManage] = useState(false);
+  const on = new Set(value);
+  const toggle = (id: string) => onChange(on.has(id) ? value.filter((x) => x !== id) : [...value, id]);
+  const add = async () => {
+    const name = (adding ?? "").trim();
+    const gid = inGroup[0]?.group_id ?? null;
+    if (!name || busy) return;
+    if (!gid) { toast.error(tr("ยังไม่มีกลุ่มนี้ — เพิ่มที่ตัวจัดการแท็ก", "This group doesn't exist yet — add it in the tag manager")); return; }
+    setBusy(true);
+    try {
+      const j = await postOp({ op: "create", kind: "tag", name, group_id: gid });
+      await reloadOptions("tag");
+      const it = j.item as OptionItem | null;
+      if (it) onChange([...value, it.id]);
+      setAdding(null);
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {inGroup.map((it) => {
+        const sel = on.has(it.id);
+        const st = chipStyle(it.color);
+        return (
+          <button key={it.id} type="button" disabled={disabled} onClick={() => toggle(it.id)} aria-pressed={sel}
+            className="inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs transition disabled:opacity-50"
+            style={sel ? { background: it.color || "#334155", borderColor: it.color || "#334155", color: "#fff" } : { background: "transparent", borderColor: st.borderColor, color: st.color }}>
+            {sel && <Icon name="check" />}{tr(it.name, it.name_en || it.name)}
+          </button>
+        );
+      })}
+      {!disabled && canCreate && (adding === null
+        ? <button type="button" onClick={() => setAdding("")} className="inline-flex h-7 items-center rounded-full border border-dashed border-slate-300 px-2 text-xs text-slate-500 hover:bg-slate-50" aria-label={tr("เพิ่มตัวเลือก", "Add option")}><Icon name="plus" /></button>
+        : <span className="inline-flex items-center gap-1">
+            <input autoFocus value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void add(); } if (e.key === "Escape") setAdding(null); }}
+              placeholder={tr("ชื่อใหม่", "New name")} className="h-7 w-32 rounded-full border border-slate-300 px-2.5 text-xs outline-none focus:border-blue-400" />
+            <button type="button" disabled={busy || !adding.trim()} onClick={() => void add()} className="h-7 rounded-full bg-slate-800 px-2.5 text-xs text-white disabled:opacity-40">{tr("เพิ่ม", "Add")}</button>
+            <button type="button" onClick={() => setAdding(null)} className="text-slate-400 hover:text-slate-600" aria-label={tr("ยกเลิก", "Cancel")}><Icon name="x" /></button>
+          </span>)}
+      {!disabled && canManage && (
+        <button type="button" onClick={() => setManage(true)} className="ml-auto inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline"><Icon name="settings" /> {tr("จัดการ", "Manage")}</button>
+      )}
+      {manage && <OptionManagerModal kind="tag" open onClose={() => { setManage(false); void reloadOptions("tag"); }} />}
+    </div>
+  );
+}
+
+/**
+ * เปลี่ยนประเภท → เติมแท็กที่ประเภทใหม่ผูกไว้ + ถอดแท็กที่ระบบเติมจากประเภทเก่า (แท็กที่ผู้ใช้เลือกเองไม่แตะ) · 2026-12-18
+ *   auto = id แท็กที่ระบบเติมให้ (เก็บไว้ในฟอร์มเพื่อรู้ว่าตัวไหนถอดได้)
+ */
+export function swapTypeTags(next: OptionItem | null, tags: string[], auto: string[]) {
+  const want = next?.default_tag_ids ?? [];
+  const removed = auto.filter((id) => !want.includes(id) && tags.includes(id));
+  const kept = tags.filter((id) => !removed.includes(id));
+  const added = want.filter((id) => !kept.includes(id));
+  const nextAuto = [...new Set([...auto.filter((id) => want.includes(id) && kept.includes(id)), ...added])];
+  return { tags: [...kept, ...added], auto: nextAuto, added, removed };
+}
+
+const typeStatsCache = new Map<string, Promise<{ id: string; pct: number }[]>>();
+/** ชิป "ประเภทนี้มักใช้" — นับจากสินค้าเดิมของประเภทนี้ (ไม่ใช้ AI) · กดชิป = เพิ่มแท็ก */
+export function TypeTagSuggest({ typeId, value, onAdd, disabled, exclude }: {
+  typeId: string | null | undefined; value: string[]; onAdd: (id: string) => void; disabled?: boolean; exclude?: (it: OptionItem) => boolean;
+}) {
+  const { items } = useOptions("tag");
+  const [top, setTop] = useState<{ id: string; pct: number }[]>([]);
+  useEffect(() => {
+    if (!typeId) { setTop([]); return; }
+    let live = true;
+    let p = typeStatsCache.get(typeId);
+    if (!p) {
+      p = postOp({ op: "type_tag_stats", kind: "type", id: typeId }).then((j) => ((j.top ?? []) as { id: string; pct: number }[])).catch(() => []);
+      typeStatsCache.set(typeId, p);
+    }
+    void p.then((r) => { if (live) setTop(r); });
+    return () => { live = false; };
+  }, [typeId]);
+  const show = top.filter((x) => x.pct >= 10 && !value.includes(x.id))
+    .map((x) => ({ ...x, it: items.find((i) => i.id === x.id && i.active !== false) }))
+    .filter((x): x is { id: string; pct: number; it: OptionItem } => !!x.it && !(exclude?.(x.it)))
+    .slice(0, 4);
+  if (!show.length || disabled) return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1">
+      <span className="text-[10px] text-slate-400">{tr("ประเภทนี้มักใช้", "Often used with this type")}</span>
+      {show.map((x) => (
+        <button key={x.id} type="button" onClick={() => onAdd(x.id)} title={`${x.pct}%`}
+          className="h-6 rounded-full border border-dashed border-blue-300 px-2 text-[11px] text-blue-700 hover:bg-blue-50">+ {tr(x.it.name, x.it.name_en || x.it.name)}</button>
+      ))}
+    </div>
+  );
 }

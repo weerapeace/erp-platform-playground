@@ -7,6 +7,7 @@
  * POST { action }
  *   save_draft        {count_id, product_id, data}           ร่างที่แก้ (ยังไม่ทับ SKU หลัก) · data ว่าง = ลบร่าง (เก็บประวัติ)
  *   update_line       {line_id, qty?, location_code?, note?} แก้จำนวน/ย้ายช่อง/โน้ต ของผลนับ
+ *   split_line        {line_id, parts:[{location_code, qty}]}  จัดผลนับ "ทั้งชั้น/ทั้งตู้" ลงช่องจริง (แบ่งจำนวนได้ · ย้อนได้)
  *   revert            {audit_id}                             ย้อนรายการประวัติ (ร่าง / ผลนับ / Parent ของสินค้าใหม่)
  *   attach_images     {product_id, keys[]}                   ตอนอัปเดต SKU หลัก: แนบรูปในร่างเข้าแกลเลอรี SKU (ไม่อัปโหลดซ้ำ)
  *   mark_synced       {count_id, product_id, changes[]}      จดว่าอัปเดต SKU หลักแล้ว (+ ประวัติ เก่า → ใหม่)
@@ -219,6 +220,61 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ line: after, audit_id: auditId, before, error: null });
   }
 
+  // ── จัดผลนับทั้งชั้น/ทั้งตู้ ลงช่องจริง (2026-12-18) ──
+  //   ช่องปลายทางมีผลนับสินค้านี้อยู่แล้ว = บวกเพิ่ม · ไม่มี = สร้างบรรทัดใหม่ · ที่เหลือค้างอยู่ที่รหัสกลุ่ม (หมด = ลบบรรทัดกลุ่ม)
+  if (action === "split_line") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    if (!isUuid(body.line_id)) return NextResponse.json({ error: "ไม่พบรายการ" }, { status: 400 });
+    const { data: line } = await admin.from("erp_stock_count_lines").select("*").eq("id", String(body.line_id)).maybeSingle();
+    if (!line) return NextResponse.json({ error: "ไม่พบรายการ (อาจถูกลบไปแล้ว)" }, { status: 404 });
+    const locked = await lockedReason(admin, line.count_id); if (locked) return NextResponse.json({ error: locked }, { status: 400 });
+    const raw = Array.isArray(body.parts) ? (body.parts as { location_code?: unknown; qty?: unknown }[]) : [];
+    const parts = new Map<string, number>();
+    for (const p of raw.slice(0, 50)) {
+      const code = typeof p.location_code === "string" ? p.location_code.trim().toUpperCase().replace(/\s+/g, "") : "";
+      const q = Number(p.qty);
+      if (!code || !isFinite(q) || q <= 0) continue;
+      if (/-0$/.test(code)) return NextResponse.json({ error: `เลือกช่องจริง ไม่ใช่ทั้งชั้น (${code})` }, { status: 400 });
+      if (code === line.location_code) continue;
+      parts.set(code, (parts.get(code) ?? 0) + q);
+    }
+    if (!parts.size) return NextResponse.json({ error: "ยังไม่ได้ใส่ช่องและจำนวน" }, { status: 400 });
+    const have = Number(line.counted_qty ?? 0);
+    const sum = [...parts.values()].reduce((a, b) => a + b, 0);
+    if (sum > have + 1e-9) return NextResponse.json({ error: `จัดเกินที่นับไว้ (${sum} จาก ${have})` }, { status: 400 });
+    const now = new Date().toISOString();
+    const created: string[] = [], bumped: { id: string; prev: number }[] = [];
+    for (const [code, q] of parts) {
+      let cq = admin.from("erp_stock_count_lines").select("id, counted_qty").eq("count_id", line.count_id).eq("location_code", code);
+      cq = line.product_id ? cq.eq("product_id", line.product_id) : cq.eq("new_item_id", line.new_item_id).is("product_id", null);
+      const { data: ex } = await cq.limit(1).maybeSingle();
+      if (ex) {
+        const prev = Number(ex.counted_qty ?? 0);
+        const { error } = await admin.from("erp_stock_count_lines").update({ counted_qty: prev + q, counted_by: actor, counted_at: now, updated_at: now }).eq("id", ex.id);
+        if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 });
+        bumped.push({ id: String(ex.id), prev });
+      } else {
+        const { data: ins, error } = await admin.from("erp_stock_count_lines").insert({
+          count_id: line.count_id, product_id: line.product_id, product_sku: line.product_sku, product_name: line.product_name, system_qty: line.system_qty,
+          new_item_id: line.new_item_id, system_snap_at: line.system_snap_at, location_code: code, counted_qty: q, counted_by: actor, counted_at: now,
+        }).select("id").single();
+        if (error || !ins) return NextResponse.json({ error: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 });
+        created.push(String(ins.id));
+      }
+    }
+    const left = Math.round((have - sum) * 1000) / 1000;
+    const drop = left <= 0 && !Number(line.damaged_qty) && !Number(line.sample_qty);
+    const { error: e2 } = drop
+      ? await admin.from("erp_stock_count_lines").delete().eq("id", line.id)
+      : await admin.from("erp_stock_count_lines").update({ counted_qty: left, updated_at: now }).eq("id", line.id);
+    if (e2) return NextResponse.json({ error: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 });
+    const auditId = await writeAuditId(admin, { action: "count_line_split", entityType: "erp_stock_count_lines", entityId: String(line.id), ...who,
+      metadata: { count_id: line.count_id, product_sku: line.product_sku, location_code: line.location_code,
+        changes: [{ field: "location_code", old: `${line.location_code} × ${have}`, new: [...parts].map(([c, q]) => `${c} × ${q}`).join(", ") + (drop ? "" : ` · เหลือ ${left}`) }],
+        revert: { kind: "split", orig: line, dropped: drop, created, bumped } } });
+    return NextResponse.json({ ok: true, left: drop ? 0 : left, audit_id: auditId, error: null });
+  }
+
   // ── ย้อนรายการในประวัติ ──
   if (action === "revert") {
     const denied = await guardApi(request, "stock.view"); if (denied) return denied;
@@ -240,6 +296,17 @@ export async function POST(request: NextRequest) {
       if (error) return NextResponse.json({ error: error.message.includes("uq_scl") ? "ช่องเดิมมีผลนับสินค้านี้แล้ว ย้อนไม่ได้" : "ย้อนไม่สำเร็จ" }, { status: 409 });
       await writeAudit(admin, { action: "count_line_edit", entityType: "erp_stock_count_lines", entityId: String(cur.id), ...who,
         metadata: { count_id: cur.count_id, product_sku: cur.product_sku, changes: auditDiff(before, patch), reverted_audit_id: log.id } });
+    } else if (rv.kind === "split") {
+      const orig = rv.orig as Record<string, unknown>;
+      const created = (rv.created as string[] | undefined) ?? [];
+      if (created.length) await admin.from("erp_stock_count_lines").delete().in("id", created);
+      for (const b of (rv.bumped as { id: string; prev: number }[] | undefined) ?? []) await admin.from("erp_stock_count_lines").update({ counted_qty: b.prev, updated_at: now }).eq("id", b.id);
+      const { error } = rv.dropped
+        ? await admin.from("erp_stock_count_lines").insert(orig)
+        : await admin.from("erp_stock_count_lines").update({ counted_qty: orig.counted_qty, updated_at: now }).eq("id", String(orig.id));
+      if (error) return NextResponse.json({ error: "ย้อนไม่สำเร็จ" }, { status: 500 });
+      await writeAudit(admin, { action: "count_line_split", entityType: "erp_stock_count_lines", entityId: String(orig.id), ...who,
+        metadata: { count_id: orig.count_id, product_sku: orig.product_sku, changes: [{ field: "location_code", old: "จัดลงช่องแล้ว", new: String(orig.location_code) }], reverted_audit_id: log.id } });
     } else if (rv.kind === "draft") {
       const { data: cur } = await admin.from("erp_stock_count_item_drafts").select("*").eq("id", String(rv.draft_id)).maybeSingle();
       if (!cur) return NextResponse.json({ error: "ไม่พบร่าง" }, { status: 404 });

@@ -22,6 +22,8 @@ export type OptionItem = {
   kind?: ItemKind | null;
   code_prefix?: string | null;
   default_uom_id?: string | null;
+  /** ประเภท: แท็กที่ติดให้อัตโนมัติเมื่อเลือกประเภทนี้ (2026-12-18) */
+  default_tag_ids?: string[];
   aliases?: string[];
   /** จำนวนสินค้าที่ใช้อยู่ (null = ยังไม่ได้นับ) */
   usage?: number | null;
@@ -48,6 +50,8 @@ export type OptionOp =
   | { op: "archive" | "restore"; kind: OptionKind; id: string }
   | { op: "set_color"; kind: OptionKind; id: string; color: string | null }
   | { op: "set_prefix"; kind: "type"; id: string; code_prefix: string | null }
+  | { op: "set_type_defaults"; kind: "type"; id: string; default_tag_ids?: string[]; default_uom_id?: string | null }
+  | { op: "type_tag_stats"; kind: "type"; id: string }
   | { op: "bulk_tag"; sku_ids?: string[]; new_item_ids?: string[]; add?: string[]; remove?: string[] }
   | { op: "undo"; audit_id: string }
   | { op: "tags_of"; sku_ids: string[] };

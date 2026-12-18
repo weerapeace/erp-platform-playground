@@ -5,10 +5,10 @@
  * (ตัวเลือกร้าน/หน่วย + ชุดรูปถ่าย/แนบรูป หนัก → ไม่ต้องโหลดตอนเปิดหน้านับ)
  * ค่า/กติกาอยู่ count-info-strip.tsx
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, useRef } from "react";
 import dynamic from "next/dynamic";
 import { Icon } from "@/components/icon";
-import { OptionPicker, useOptions } from "@/components/option-manager";
+import { OptionGroupChips, OptionPicker, TypeTagSuggest, notInGroup, swapTypeTags, useOptions } from "@/components/option-manager";
 import { ProductPhotoReadButton } from "@/components/product-photo-read";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -20,6 +20,8 @@ import { SupplierPicker, usePartnerSuppliers } from "@/components/supplier-picke
 import { PhotoCapture } from "@/components/photo-capture";
 import { CURRENCIES, type EditFieldKey, type SkuMaster } from "@/lib/count-item-edit";
 import { fillTone, type FillField, type FillRules } from "@/lib/stock-count-fill-rules";
+import { SIZE_GRID, SizeCell, SuggestChips, USAGE_GROUP } from "./count-form-bits";
+import { tr } from "@/lib/lang";
 import { skuPresence, toneCls, uploadCountPhotos, type StripFams, type StripValue } from "./count-info-strip";
 
 const img = (key: string, w = 120) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
@@ -40,7 +42,7 @@ export function PhotoRow({ existing, existingCount = 0, added, primary, onAdd, o
 }) {
   const cell = "relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2";
   return (
-    <div className={`rounded-lg border border-dashed p-2 ${tone === "red" ? "border-red-400 bg-red-50/40" : tone === "amber" ? "border-amber-400 bg-amber-50/40" : "border-slate-200"}`}>
+    <div className={`rounded-lg border border-dashed p-2 border-slate-200`}>
       <div className="flex flex-wrap items-center gap-1.5">
         {existing.map((p) => (
           <div key={p.id} className={`${cell} ${primary === p.id ? "border-blue-500" : "border-transparent"}`}>
@@ -77,8 +79,8 @@ function Field({ label, tone, children, className = "" }: { label: ReactNode; to
   return (
     <label className={`block ${className}`}>
       <span className="flex items-center gap-1 text-[11px] text-slate-500">{label}
-        {tone === "red" && <span className="rounded bg-red-50 px-1 text-[10px] text-red-600">ต้องมี</span>}
-        {tone === "amber" && <span className="rounded bg-amber-50 px-1 text-[10px] text-amber-700">ควรมี</span>}
+        {tone === "red" && <span title={tr("ต้องมี", "Required")} aria-label={tr("ต้องมี", "Required")} className="inline-block h-1.5 w-1.5 rounded-full bg-red-500" />}
+        {tone === "amber" && <span className="rounded bg-amber-50 px-1 text-[10px] text-amber-700">{tr("ควรมี", "Recommended")}</span>}
       </span>
       <div className="mt-0.5">{children}</div>
     </label>
@@ -108,7 +110,9 @@ export function SkuStripFields({ master, value, onChange, rules, disabled, onUpl
   const canCost = usePermission("products.cost.view");
   const types = useOptions("type"), tags = useOptions("tag"), uoms = useOptions("uom"), colors = useOptions("color");
   const [copyOpen, setCopyOpen] = useState(false);
-  const has = skuPresence(master, value);
+  // แท็ก "ต้องมี" นับเฉพาะแท็กปกติ — ชิปสถานะการใช้ไม่นับ
+  const realTag = notInGroup(USAGE_GROUP);
+  const has = { ...skuPresence(master, value), ...(value.fams ? { tag: value.fams.tags.some((id) => { const it = tags.items.find((x) => x.id === id); return !it || realTag(it); }) } : {}) };
   const tone = (f: FillField) => fillTone(f, has[f] !== false, rules);
   const setF = (k: EditFieldKey) => (v: string) => onChange((x) => ({ ...x, form: { ...x.form, [k]: v } }));
   const inp = (tn: "red" | "amber" | null = null) => `h-9 w-full rounded-lg border px-2.5 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50 disabled:text-slate-500 ${toneCls(tn)}`;
@@ -124,6 +128,21 @@ export function SkuStripFields({ master, value, onChange, rules, disabled, onUpl
     onChange((x) => (x.fams ? x : { ...x, fams: { ...base, base } }));
   }, [value.fams, types.loaded, tags.loaded, types.items, tags.items, master.family_ids]);   // eslint-disable-line react-hooks/exhaustive-deps
   const fams = value.fams;
+  // เลือกประเภท → เติมแท็ก/หน่วยที่ประเภทผูกไว้ (ย้อนได้) · ถอดแท็กที่ระบบเติมจากประเภทเก่า
+  const autoTags = useRef<string[]>([]);
+  const pickType = (id: string | null) => {
+    if (!fams) return;
+    const it = types.items.find((x) => x.id === id) ?? null;
+    const prev = { fams, uom: value.form.uom_id, auto: autoTags.current };
+    const sw = swapTypeTags(it, fams.tags, autoTags.current);
+    autoTags.current = sw.auto;
+    const uomFilled = !!(it?.default_uom_id && !value.form.uom_id);
+    onChange((x) => ({ ...x, ...(x.fams ? { fams: { ...x.fams, type: id ?? "", tags: sw.tags } } : {}), ...(uomFilled ? { form: { ...x.form, uom_id: it!.default_uom_id! } } : {}) }));
+    if (sw.added.length || uomFilled) toast.undo(t(`เติมจากประเภท "${it?.name}": แท็ก ${sw.added.length}${uomFilled ? " + หน่วย" : ""}`, `Filled from type "${it?.name_en || it?.name}": ${sw.added.length} tag(s)${uomFilled ? " + unit" : ""}`), () => {
+      autoTags.current = prev.auto;
+      onChange((x) => ({ ...x, fams: x.fams ? { ...x.fams, tags: prev.fams.tags } : x.fams, form: { ...x.form, uom_id: prev.uom } }));
+    }, { ms: 6000 });
+  };
   const setFams = (p: Partial<Pick<StripFams, "type" | "tags">>) => onChange((x) => (x.fams ? { ...x, fams: { ...x.fams, ...p } } : x));
 
   const add = async (files: File[]) => {
@@ -206,20 +225,24 @@ export function SkuStripFields({ master, value, onChange, rules, disabled, onUpl
           </button>
         </div>
       )}
-      <div className={g3}>
-        <Field label={t("ประเภท", "Type")}>
-          <OptionPicker kind="type" value={fams?.type || null} disabled={disabled || !fams} placeholder={t("ค้นหา / เลือกประเภท", "Search / pick a type")} onChange={(id) => setFams({ type: id ?? "" })} />
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Field label={t("ประเภท", "Type")} tone={tone("type")}>
+          <OptionPicker kind="type" value={fams?.type || null} disabled={disabled || !fams} placeholder={t("ค้นหา / เลือกประเภท", "Search / pick a type")} onChange={(id) => pickType(id)} />
+          <SuggestChips name={value.form.name_th} items={types.items} currentId={fams?.type} disabled={disabled || !fams} onPick={(it) => pickType(it.id)} />
         </Field>
-        <Field label={t("สถานะสินค้า", "Item status")}>
-          <select value={value.form.item_condition} onChange={(e) => setF("item_condition")(e.target.value)} disabled={disabled} className={inp()}>
-            <option value="">{t("ใช้งานปกติ", "Active")}</option>
-            {ITEM_CONDITIONS.filter((c) => c.key !== "active").map((c) => <option key={c.key} value={c.key}>{conditionLabel(c.key, t)}</option>)}
-          </select>
+        <Field label={t("แท็ก (พิมพ์แล้ว Enter = เป็นป้าย)", "Tags (type, then Enter)")} tone={tone("tag")}>
+          <OptionPicker kind="tag" multi filter={notInGroup(USAGE_GROUP)} value={fams?.tags ?? []} disabled={disabled || !fams} placeholder={t("พิมพ์ชื่อแท็ก หรือเลือกจากที่มี", "Type a tag or pick one")} onChange={(ids) => setFams({ tags: ids })} />
+          <TypeTagSuggest typeId={fams?.type || null} value={fams?.tags ?? []} disabled={disabled || !fams} exclude={(x) => !notInGroup(USAGE_GROUP)(x)} onAdd={(id) => setFams({ tags: [...(fams?.tags ?? []), id] })} />
         </Field>
-        <Field label={t("ชื่อสินค้า", "Product name")} className="col-span-2 sm:col-span-1"><input value={value.form.name_th} onChange={(e) => setF("name_th")(e.target.value)} disabled={disabled} className={inp()} /></Field>
+      </div>
+      <Field label={t("สถานะการใช้ (เลือกได้หลายอัน)", "Usage (pick any)")}>
+        <OptionGroupChips groupName={USAGE_GROUP} value={fams?.tags ?? []} disabled={disabled || !fams} onChange={(ids) => setFams({ tags: ids })} />
+      </Field>
+      <div>
+        <Field label={t("ชื่อสินค้า", "Product name")} tone={tone("name")}><input value={value.form.name_th} onChange={(e) => setF("name_th")(e.target.value)} disabled={disabled} className={inp()} /></Field>
       </div>
       <div className={g3}>
-        <Field label={t("ตัวเลือก / สี", "Option / color")}><input value={value.form.color} onChange={(e) => setF("color")(e.target.value)} disabled={disabled} className={inp()} /></Field>
+        <Field label={t("ตัวเลือก / สี", "Option / color")}><input value={value.form.color} onChange={(e) => setF("color")(e.target.value)} disabled={disabled} className={inp()} /><SuggestChips name={value.form.name_th} items={colors.items} currentId={colors.items.find((c) => c.name === value.form.color)?.id} disabled={disabled} onPick={(it) => setF("color")(it.name)} /></Field>
         <Field label={t("หน่วย", "Unit")} tone={tone("uom")}>
           <div className={`rounded-lg ${tone("uom") ? `border ${toneCls(tone("uom"))}` : ""}`}>
             <OptionPicker kind="uom" value={value.form.uom_id || null} disabled={disabled} placeholder={t("ชิ้น / คู่ / เมตร", "pcs / pair / m")} onChange={(id) => setF("uom_id")(id ?? "")} />
@@ -240,7 +263,7 @@ export function SkuStripFields({ master, value, onChange, rules, disabled, onUpl
             </Field>
             <Field label={t("สกุลเงิน", "Currency")}>
               <select value={value.form.buy_currency || "THB"} onChange={(e) => setF("buy_currency")(e.target.value)} disabled={disabled} className={inp()}>
-                {CURRENCIES.map((c) => <option key={c} value={c}>{c === "CNY" ? t("หยวน", "CNY") : t("บาท", "THB")}</option>)}
+                {CURRENCIES.map((c) => <option key={c} value={c}>{c === "CNY" ? "¥" : "฿"}</option>)}
               </select>
             </Field>
           </>
@@ -248,19 +271,16 @@ export function SkuStripFields({ master, value, onChange, rules, disabled, onUpl
           <Field label={t("ราคาซื้อ", "Buy price")} className="sm:col-span-2"><div className={`${inp()} flex items-center bg-slate-50 text-[12px] text-slate-400`}>{t("คุณไม่มีสิทธิ์ดูต้นทุน", "You can't view costs")}</div></Field>
         )}
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        <Field label={t("กว้าง (ซม.)", "Width (cm)")}><input inputMode="decimal" value={value.form.size_length_cm} onChange={(e) => setF("size_length_cm")(e.target.value)} disabled={disabled} className={num} /></Field>
-        <Field label={t("ยาว (ซม.)", "Length (cm)")}><input inputMode="decimal" value={value.form.size_height_cm} onChange={(e) => setF("size_height_cm")(e.target.value)} disabled={disabled} className={num} /></Field>
-        <Field label={t("สูง (ซม.)", "Height (cm)")}><input inputMode="decimal" value={value.form.size_thickness_cm} onChange={(e) => setF("size_thickness_cm")(e.target.value)} disabled={disabled} className={num} /></Field>
-        <Field label={t("วงในแนวนอน (ซม.)", "Inner width (cm)")}><input inputMode="decimal" value={value.form.inner_w} onChange={(e) => setF("inner_w")(e.target.value)} disabled={disabled} className={num} /></Field>
-        <Field label={t("วงในแนวตั้ง (ซม.)", "Inner height (cm)")}><input inputMode="decimal" value={value.form.inner_h} onChange={(e) => setF("inner_h")(e.target.value)} disabled={disabled} className={num} /></Field>
-        <Field label={t("น้ำหนัก (กรัม)", "Weight (g)")}><input inputMode="decimal" value={value.form.weight_g} onChange={(e) => setF("weight_g")(e.target.value)} disabled={disabled} className={num} /></Field>
+      <div>
+        <div className="mb-0.5 text-[11px] text-slate-500">{t("ขนาด (ซม.) · น้ำหนัก (กรัม)", "Size (cm) · weight (g)")}</div>
+        <div className={SIZE_GRID}>
+          {([["size_length_cm", t("กว้าง", "W")], ["size_height_cm", t("ยาว", "L")], ["size_thickness_cm", t("สูง", "H")], ["inner_w", t("วงในนอน", "Inner W")], ["inner_h", t("วงในตั้ง", "Inner H")], ["weight_g", t("หนัก g", "Weight g")]] as const).map(([k, l]) => (
+            <SizeCell key={k} label={l} value={value.form[k]} onChange={setF(k)} disabled={disabled} />
+          ))}
+        </div>
       </div>
       <p className="text-[11px] text-slate-400">{t("กว้าง/ยาว/สูง ใช้ร่วมทุกสีของรุ่นนี้", "Width/length/height are shared by every color of this model")}</p>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Field label={t("แท็ก (พิมพ์แล้ว Enter = เป็นป้าย)", "Tags (type, then Enter)")}>
-          <OptionPicker kind="tag" multi value={fams?.tags ?? []} disabled={disabled || !fams} placeholder={t("พิมพ์ชื่อแท็ก หรือเลือกจากที่มี", "Type a tag or pick one")} onChange={(ids) => setFams({ tags: ids })} />
-        </Field>
+      <div>
         <Field label={t("หมายเหตุ", "Note")} tone={tone("note")}>
           <textarea value={value.form.note} onChange={(e) => setF("note")(e.target.value)} disabled={disabled} rows={2} placeholder={t("จดไว้กันลืม เช่น ฟันหลุดบางตัว · เก็บคู่กับรุ่น…", "A reminder, e.g. some teeth missing · stored with model…")}
             className={`w-full rounded-lg border px-2.5 py-1.5 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50 ${toneCls(tone("note"))}`} />
