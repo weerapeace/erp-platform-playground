@@ -135,3 +135,21 @@ export function editLine(mode: EditMode, raw: string, before: number): { mode: "
   return { mode: m, qty: Math.abs(n), ...r };
 }
 
+
+/** ตัวเลขการ์ดหน้าทางเข้าที่จำไว้ในเครื่อง — โชว์ทันทีตอนเปิดหน้า ระหว่างรอข้อมูลสต๊อกทั้งก้อน (โหลดเสร็จแล้วแทนด้วยเลขจริง) */
+export const ENTRY_COUNTS_KEY = "online-stock-entry-counts";
+export type EntryCounts = { online: number; urgent: number; low: number; shopee: number | null; shopeeLow: number; fg: number; all: number };
+export type EntrySnapshot = { brands: { id: string; name: string }[]; counts: Record<string, EntryCounts> };
+
+export function readEntrySnapshot(raw: string | null): EntrySnapshot | null {
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw) as Partial<EntrySnapshot>;
+    if (!j || !Array.isArray(j.brands) || typeof j.counts !== "object" || !j.counts) return null;
+    return { brands: j.brands.filter((b) => b && typeof b.id === "string" && typeof b.name === "string"), counts: j.counts as Record<string, EntryCounts> };
+  } catch { return null; }
+}
+
+export function writeEntrySnapshot(prev: EntrySnapshot | null, brands: { id: string; name: string }[] | null, brand: string, counts: EntryCounts): EntrySnapshot {
+  return { brands: brands ?? prev?.brands ?? [], counts: { ...(prev?.counts ?? {}), [brand]: counts } };
+}

@@ -55,6 +55,8 @@ export async function GET(request: NextRequest) {
     if (sp.get("reconcile") === "1") return NextResponse.json(await loadReconcile(admin, platform));
     if (sp.get("auto") === "1") return NextResponse.json(await loadPlatformWhAuto(admin, platform));
     if (sp.get("trash") === "1") return NextResponse.json({ shipments: await listShipments(admin, platform, { trash: true }) });
+    // overview=1 = เอาแค่ยอดคลัง ไม่เอารายการใบส่งของ (หน้าทางเข้าคลังสินค้าออนไลน์ · โหลดไวขึ้น)
+    if (sp.get("overview") === "1") return NextResponse.json({ overview: await loadPlatformWhOverview(admin, platform), shipments: [] });
     const [overview, shipments] = await Promise.all([loadPlatformWhOverview(admin, platform), listShipments(admin, platform)]);
     return NextResponse.json({ overview, shipments });
   } catch (e) { return fail(e, "GET"); }

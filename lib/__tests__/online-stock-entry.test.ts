@@ -100,3 +100,18 @@ describe("editLine (ช่องแก้สต็อกในลิ้นชั
     expect(editLine("add", "1.5", 10)?.error).toBeTruthy();
   });
 });
+
+describe("entry snapshot (เลขการ์ดที่จำไว้)", () => {
+  it("อ่านค่าเสีย = null · เขียนแล้วอ่านกลับได้ · เก็บหลายแบรนด์", async () => {
+    const { readEntrySnapshot, writeEntrySnapshot } = await import("@/lib/online-stock-entry");
+    expect(readEntrySnapshot(null)).toBeNull();
+    expect(readEntrySnapshot("{bad")).toBeNull();
+    expect(readEntrySnapshot('{"brands":1}')).toBeNull();
+    const c = { online: 5, urgent: 1, low: 2, shopee: 0, shopeeLow: 0, fg: 3, all: 9 };
+    const a = writeEntrySnapshot(null, [{ id: "b1", name: "LM" }], "b1", c);
+    const b = writeEntrySnapshot(readEntrySnapshot(JSON.stringify(a)), null, "all", { ...c, online: 7 });
+    expect(b.brands).toEqual([{ id: "b1", name: "LM" }]);
+    expect(b.counts.b1.online).toBe(5);
+    expect(b.counts.all.online).toBe(7);
+  });
+});

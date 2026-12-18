@@ -22,7 +22,7 @@ import { countViews, type OnlineStockRow } from "@/lib/online-stock";
 import { inPlatformWhView, type PlatformWhRow } from "@/lib/platform-warehouse";
 import {
   readEntryState, entryQuery, defaultBrandId, buildListRows, entryWhLabel, entryWhHint, brandMatches,
-  ALL_BRANDS, ENTRY_STORAGE_KEY, type EntryMode, type EntryState, type EntryWh,
+  ALL_BRANDS, ENTRY_STORAGE_KEY, ENTRY_COUNTS_KEY, readEntrySnapshot, writeEntrySnapshot, type EntryCounts, type EntrySnapshot, type EntryMode, type EntryState, type EntryWh,
 } from "@/lib/online-stock-entry";
 
 const tabLoading = () => <LoadingState />;
@@ -45,6 +45,8 @@ export function OnlineStockEntry() {
   const [platform, setPlatform] = useState<PlatformApi | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** เลขการ์ดที่จำไว้จากครั้งก่อน — โชว์ทันที ไม่ต้องรอข้อมูลทั้งก้อน (ความเร็ว 2026-12-18) */
+  const [snap, setSnap] = useState<EntrySnapshot | null>(null);
 
   // อ่านลิงก์ + ค่าที่จำไว้ (ฝั่งเบราว์เซอร์เท่านั้น)
   useEffect(() => {
@@ -53,6 +55,7 @@ export function OnlineStockEntry() {
       try { stored = localStorage.getItem(ENTRY_STORAGE_KEY); } catch { /* เปิดแบบส่วนตัว */ }
       const s = readEntryState(window.location.search, stored);
       setStateRaw({ mode: s.mode, wh: s.wh, brand: s.brand });
+      try { setSnap(readEntrySnapshot(localStorage.getItem(ENTRY_COUNTS_KEY))); } catch { /* ไม่เป็นไร */ }
       setReady(true);
     };
     read();
@@ -65,7 +68,8 @@ export function OnlineStockEntry() {
       .catch(() => setBrands([]));
   }, []);
   // ยังไม่เคยเลือกแบรนด์ = Louis Montini
-  const brand = state.brand ?? (brands ? defaultBrandId(brands) : null);
+  const brandList = brands ?? (snap?.brands.length ? snap.brands : null);
+  const brand = state.brand ?? (brandList ? defaultBrandId(brandList) : null);
 
   /** เปลี่ยนสถานะ + จำในเครื่อง + เขียนลิงก์ (เข้าคลัง = push ให้ปุ่มย้อนกลับพากลับหน้าทางเข้า) */
   const setState = useCallback((next: EntryState, push = false) => {
@@ -85,7 +89,7 @@ export function OnlineStockEntry() {
     try {
       const [s, p] = await Promise.all([
         apiFetch(`/api/online-stock${fresh ? "?fresh=1" : ""}`).then(async (r) => { const j = (await r.json()) as StockApi; if (!r.ok || j.error) throw new Error(j.error || tr("โหลดไม่สำเร็จ", "Couldn't load")); return j; }),
-        canPlatform ? apiFetch("/api/online-stock/platform-wh?platform=shopee").then(async (r) => (r.ok ? ((await r.json()) as PlatformApi) : null)).catch(() => null) : Promise.resolve(null),
+        canPlatform ? apiFetch("/api/online-stock/platform-wh?platform=shopee&overview=1").then(async (r) => (r.ok ? ((await r.json()) as PlatformApi) : null)).catch(() => null) : Promise.resolve(null),
       ]);
       setStock(s); setPlatform(p);
     } catch (e) { setError(e instanceof Error ? e.message : tr("เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่", "Couldn't load the data — please try again")); }
@@ -98,8 +102,31 @@ export function OnlineStockEntry() {
     setStock((d) => d && { ...d, rows: d.rows.map((r) => (r.parent_id === parentId ? { ...r, ...patch } : r)) });
   }, []);
 
-  const brandName = brand === ALL_BRANDS || !brand ? t("ทุกแบรนด์", "All brands") : brands?.find((b) => b.id === brand)?.name ?? "…";
+  const brandName = brand === ALL_BRANDS || !brand ? t("ทุกแบรนด์", "All brands") : brandList?.find((b) => b.id === brand)?.name ?? "…";
   const listRows = useMemo(() => (state.wh && stock ? buildListRows(state.wh, stock.rows, platform?.rows ?? null, brand) : []), [state.wh, stock, platform, brand]);
+
+  // ── ตัวเลขการ์ดหน้าทางเข้า ──
+  const byBrand = (stock?.rows ?? []).filter((r) => brandMatches(brand, r.brand_id));
+  const online = byBrand.filter((r) => r.erp != null);
+  const onlineViews = stock ? countViews(online) : null;
+  const fgRows = byBrand.filter((r) => (r.fg ?? 0) > 0);
+  const pfRows = (platform?.rows ?? []).filter((p) => brandMatches(brand, p.brand_id));
+  const pfLow = platform ? pfRows.filter((p) => inPlatformWhView("low", p, platform.window_days)).length : 0;
+  const allCount = stock ? new Set([...byBrand.map((r) => r.sku_id), ...pfRows.map((p) => p.sku_id)]).size : null;
+  const sku = (n: number) => t(`${n0(n)} SKU`, `${n0(n)} SKUs`);
+  // ยังโหลดไม่เสร็จ → ใช้เลขที่จำไว้ของแบรนด์นี้ (ถ้ามี) · โหลดเสร็จ → เลขจริง
+  const live: EntryCounts | null = stock && onlineViews ? { online: online.length, urgent: onlineViews.urgent, low: onlineViews.low, shopee: platform ? pfRows.length : canPlatform ? null : 0, shopeeLow: pfLow, fg: fgRows.length, all: allCount ?? 0 } : null;
+  const c = live ?? (brand ? snap?.counts[brand] ?? null : null);
+  // จำเลขการ์ดไว้ในเครื่อง (ครั้งหน้าเปิดแล้วเห็นเลขทันที)
+  useEffect(() => {
+    if (!live || !brand) return;
+    setSnap((prev) => {
+      const next = writeEntrySnapshot(prev, brands, brand, live);
+      try { localStorage.setItem(ENTRY_COUNTS_KEY, JSON.stringify(next)); } catch { /* เต็ม/ส่วนตัว */ }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stock, platform, brand, brands]);
 
   if (!ready) return <LoadingState />;
 
@@ -129,24 +156,16 @@ export function OnlineStockEntry() {
 
   // ── หน้าทางเข้า ──
   const enter = (wh: EntryWh) => { setInitialTab(undefined); setState({ ...state, wh, brand: brand ?? ALL_BRANDS }, true); };
-  const byBrand = (stock?.rows ?? []).filter((r) => brandMatches(brand, r.brand_id));
-  const online = byBrand.filter((r) => r.erp != null);
-  const onlineViews = stock ? countViews(online) : null;
-  const fgRows = byBrand.filter((r) => (r.fg ?? 0) > 0);
-  const pfRows = (platform?.rows ?? []).filter((p) => brandMatches(brand, p.brand_id));
-  const pfLow = platform ? pfRows.filter((p) => inPlatformWhView("low", p, platform.window_days)).length : 0;
-  const allCount = stock ? new Set([...byBrand.map((r) => r.sku_id), ...pfRows.map((p) => p.sku_id)]).size : null;
-  const sku = (n: number) => t(`${n0(n)} SKU`, `${n0(n)} SKUs`);
   const cards: StatFilterCard[] = [
-    { key: "online", label: entryWhLabel("online"), value: stock ? online.length : null, tone: "info",
-      hint: onlineViews ? `${entryWhHint("online")} · ${t(`ด่วน ${n0(onlineViews.urgent)} · ใกล้หมด ${n0(onlineViews.low)}`, `urgent ${n0(onlineViews.urgent)} · low ${n0(onlineViews.low)}`)}` : entryWhHint("online") },
-    ...(canPlatform ? [{ key: "shopee", label: entryWhLabel("shopee"), value: platform ? pfRows.length : stock ? 0 : null, tone: "warning" as const,
-      hint: platform ? `${entryWhHint("shopee")}${pfLow ? ` · ${t(`ใกล้หมด ${n0(pfLow)}`, `low ${n0(pfLow)}`)}` : ""}` : entryWhHint("shopee") }] : []),
-    { key: "fg", label: entryWhLabel("fg"), value: stock ? fgRows.length : null, tone: "success",
-      hint: stock ? `${entryWhHint("fg")}${fgRows.length ? ` · ${t(`รอโอน ${sku(fgRows.length)}`, `${sku(fgRows.length)} to move`)}` : ""}` : entryWhHint("fg") },
-    { key: "all", label: entryWhLabel("all"), value: allCount, tone: "neutral", hint: entryWhHint("all") },
+    { key: "online", label: entryWhLabel("online"), value: c ? c.online : null, tone: "info",
+      hint: c ? `${entryWhHint("online")} · ${t(`ด่วน ${n0(c.urgent)} · ใกล้หมด ${n0(c.low)}`, `urgent ${n0(c.urgent)} · low ${n0(c.low)}`)}` : entryWhHint("online") },
+    ...(canPlatform ? [{ key: "shopee", label: entryWhLabel("shopee"), value: platform ? pfRows.length : c?.shopee ?? (stock ? 0 : null), tone: "warning" as const,
+      hint: (platform ? pfLow : c?.shopeeLow) ? `${entryWhHint("shopee")} · ${t(`ใกล้หมด ${n0(platform ? pfLow : c!.shopeeLow)}`, `low ${n0(platform ? pfLow : c!.shopeeLow)}`)}` : entryWhHint("shopee") }] : []),
+    { key: "fg", label: entryWhLabel("fg"), value: c ? c.fg : null, tone: "success",
+      hint: c?.fg ? `${entryWhHint("fg")} · ${t(`รอโอน ${sku(c.fg)}`, `${sku(c.fg)} to move`)}` : entryWhHint("fg") },
+    { key: "all", label: entryWhLabel("all"), value: c ? c.all : null, tone: "neutral", hint: entryWhHint("all") },
   ];
-  const brandOptions = [...(brands ?? []).map((b) => ({ key: b.id, label: b.name })), { key: ALL_BRANDS, label: "ทุกแบรนด์", label_en: "All brands" }];
+  const brandOptions = [...(brandList ?? []).map((b) => ({ key: b.id, label: b.name })), { key: ALL_BRANDS, label: "ทุกแบรนด์", label_en: "All brands" }];
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
@@ -161,7 +180,7 @@ export function OnlineStockEntry() {
             options={[{ value: "list", label: t("แบบรายการ (ใหม่) — ดูง่าย", "List (new) — easy to read") }, { value: "detail", label: t("แบบละเอียด (เดิม) — ครบทุกคอลัมน์", "Detailed (old) — every column") }]} />
         </div>
       </div>
-      {brands === null ? <div className="h-9 w-64 animate-pulse rounded-lg bg-slate-100" /> : (
+      {brandList === null ? <div className="h-9 w-64 animate-pulse rounded-lg bg-slate-100" /> : (
         <Choice use="one" label={t("แบรนด์", "Brand")} options={brandOptions} value={brand}
           onChange={(k) => setState({ ...state, brand: k })} />
       )}
