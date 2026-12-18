@@ -34,7 +34,7 @@ import { checkShopText, splitAtLimit, tightestOver } from "@/lib/platform-text-r
 import type { SkuUsage } from "@/lib/sku-usage";
 import { ChildImageBoard, uploadImagesToRecord } from "./image-board";
 import { useViewPref } from "@/lib/use-view-pref";
-import { CodeCheckMessages, useCodeCheck } from "@/components/code-check-hint";
+import { CodeCheckMessages, useCodeCheck, type CodeDup } from "@/components/code-check-hint";
 import { CODE_RULE_TABLES } from "@/lib/code-rules";
 import { resolveRelationLabels, readRelationLabel, type RelationConfig } from "@/lib/relation";
 // 🏷 ป๊อปใส่ Fake Price ตามสูตร (ของกลาง) — โหลดเมื่อกดปุ่ม
@@ -1314,7 +1314,85 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
   const [adding, setAdding] = useState(false);
   // 🔤 รหัส SKU ใหม่: เช็กซ้ำสด (ไม่สนตัวพิมพ์) + เตือนพิมพ์เล็ก (ของกลาง lib/code-rules)
   const codeRuleOn = titleField === "code" && (CODE_RULE_TABLES as readonly string[]).includes(entityType);
-  const newCodeCheck = useCodeCheck(codeRuleOn ? `/api/master-v2/${moduleKey}/check-code` : null, newRow[titleField] ?? "", null, codeRuleOn);
+  const newCodeCheck = useCodeCheck(
+    codeRuleOn ? `/api/master-v2/${moduleKey}/check-code${parentCode ? `?family=${encodeURIComponent(parentCode)}` : ""}` : null,
+    newRow[titleField] ?? "", null, codeRuleOn);
+
+  // ↪ รหัสที่พิมพ์ซ้ำกับ SKU ที่ผูกอยู่ใต้แม่ตัวอื่น → ปุ่ม "ย้ายมาไว้ใบนี้" (ย้ายตัวเดิม ไม่สร้างใหม่ · ราคา/สต็อก/เอกสารตามมา)
+  //   หน้ายืนยัน + ชวนย้ายรหัสตระกูลเดียวกันใต้แม่ตัวเดิม + เปิดตัวที่ปิดใช้งานกลับ + ปุ่มย้อนกลับ 10 วิ (เจ้าของเลือก 2026-12-18)
+  const [moveDlg, setMoveDlg] = useState<{ dup: CodeDup; picked: Set<string> } | null>(null);
+  const [moving, setMoving] = useState(false);
+  const canMoveHere = (d: CodeDup | null): d is CodeDup =>
+    !!d && canAdd && fk === "parent_sku_id" && matchValue != null && matchValue !== "" && !!d.parent_id && String(d.parent_id) !== String(matchValue);
+  const openMoveDlg = (d: CodeDup) => setMoveDlg({
+    dup: d, picked: new Set((d.siblings ?? []).filter((s) => s.is_active).map((s) => s.id)),   // ตัวที่ใช้งานอยู่ติ๊กไว้ก่อน · ตัวที่ปิดไว้ให้ติ๊กเอง
+  });
+  const doMoveHere = async () => {
+    if (!moveDlg || matchValue == null || !fk) return;
+    const { dup, picked } = moveDlg;
+    const oldParent = dup.parent_id ?? null;
+    const sibs = (dup.siblings ?? []).filter((s) => picked.has(s.id) && !s.taken);
+    const edits = [
+      { id: dup.id, changes: { [fk]: matchValue } as Record<string, unknown> },
+      ...sibs.map((s) => ({ id: s.id, changes: { [fk]: matchValue, ...(s.is_active ? {} : { is_active: true }) } as Record<string, unknown> })),
+    ];
+    const undoEdits = [
+      { id: dup.id, changes: { [fk]: oldParent } as Record<string, unknown> },
+      ...sibs.map((s) => ({ id: s.id, changes: { [fk]: oldParent, ...(s.is_active ? {} : { is_active: false }) } as Record<string, unknown> })),
+    ];
+    const codes = [dup.code, ...sibs.map((s) => s.code)];
+    setMoving(true);
+    try {
+      const res = await apiFetch(`/api/master-v2/${moduleKey}/bulk-update`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || j.error) { toast.error(tr("ย้ายไม่สำเร็จ: ", "Move failed: ") + (j.error ?? `HTTP ${res.status}`)); return; }
+      setMoveDlg(null); setNewRow({}); setNewImg(null); load();
+      const here = parentCode || tr("ใบนี้", "this record");
+      toast.undo(tr(`ย้าย ${codes.join(", ")} มาไว้ใต้ ${here} แล้ว`, `Moved ${codes.join(", ")} under ${here}`), async () => {
+        const r = await apiFetch(`/api/master-v2/${moduleKey}/bulk-update`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits: undoEdits }),
+        }).catch(() => null);
+        const jj = r ? await r.json().catch(() => ({})) : {};
+        if (!r?.ok || jj.error) { toast.error(tr("ย้อนกลับไม่สำเร็จ: ", "Undo failed: ") + (jj.error ?? "network")); return; }
+        toast.success(tr(`ย้ายกลับไปใต้ ${dup.parent_code ?? "แม่เดิม"} แล้ว`, `Moved back under ${dup.parent_code ?? "the old parent"}`)); load();
+      }, { label: tr("ย้อนกลับ", "Undo"), ms: 10000 });
+    } catch (e) { toast.error(tr("ย้ายไม่สำเร็จ: ", "Move failed: ") + (e instanceof Error ? e.message : "network")); }
+    finally { setMoving(false); }
+  };
+  const moveDialog = moveDlg ? (
+    <ConfirmDialog open onClose={() => { if (!moving) setMoveDlg(null); }} onConfirm={doMoveHere} loading={moving}
+      title={t(`ย้าย SKU มาไว้ใต้ ${parentCode || "ใบนี้"}?`, `Move SKU under ${parentCode || "this record"}?`)}
+      confirmText={t("ย้ายมา", "Move here")}
+      message={
+        <div className="space-y-2">
+          <p>{t("ราคา สต็อก รูป และเอกสารเดิมตามมาด้วยทั้งหมด (เป็นตัวเดิม แค่เปลี่ยนแม่)", "Price, stock, images and past documents come along (same SKU, only the parent changes)")}</p>
+          <label className="flex items-center gap-2 text-slate-800">
+            <input type="checkbox" checked disabled />
+            <span className="font-mono">{moveDlg.dup.code}</span>
+            {moveDlg.dup.parent_code && <span className="text-xs text-slate-400">{t(`จาก ${moveDlg.dup.parent_code}`, `from ${moveDlg.dup.parent_code}`)}</span>}
+          </label>
+          {(moveDlg.dup.siblings ?? []).length > 0 && (
+            <div>
+              <p className="text-xs text-slate-500">{t(`รหัสตระกูล ${parentCode} ที่อยู่ใต้ ${moveDlg.dup.parent_code ?? "แม่เดิม"} เหมือนกัน — ย้ายมาด้วยไหม?`, `Other ${parentCode} codes under ${moveDlg.dup.parent_code ?? "the old parent"} — move them too?`)}</p>
+              {(moveDlg.dup.siblings ?? []).map((s) => (
+                <label key={s.id} className={`flex items-center gap-2 py-0.5 ${s.taken ? "text-slate-400" : "text-slate-800"}`}>
+                  <input type="checkbox" disabled={s.taken || moving} checked={!s.taken && moveDlg.picked.has(s.id)}
+                    onChange={() => setMoveDlg((p) => { if (!p) return p; const n = new Set(p.picked); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return { ...p, picked: n }; })} />
+                  <span className="font-mono">{s.code}</span>
+                  {!s.is_active && (
+                    <span className="text-xs text-amber-600">
+                      {s.taken ? t("(ปิดใช้งาน · มีตัวที่ใช้รหัสนี้อยู่แล้ว ย้ายไม่ได้)", "(inactive · code already in use, can't move)") : t("(ปิดใช้งาน · ย้ายแล้วเปิดใช้งานให้)", "(inactive · will be re-activated)")}
+                    </span>
+                  )}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      } />
+  ) : null;
 
   // ไล่เลข code อัตโนมัติ = {parentCode}-{NN} (หาเลขถัดไปจากลูกที่มีอยู่ของ parent นี้)
   const genNextCode = async () => {
@@ -2144,7 +2222,9 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
               <tr className="bg-amber-50/50">
                 <td colSpan={colCount} className="px-2 pb-1.5">
                   <CodeCheckMessages compact check={newCodeCheck} onFix={(nv) => setNewRow((p) => ({ ...p, [titleField]: nv }))}
-                    onViewDup={(id) => setPeek({ id, edit: false })} />
+                    onViewDup={(id) => setPeek({ id, edit: false })}
+                    onMoveHere={canMoveHere(newCodeCheck.duplicate) ? openMoveDlg : undefined}
+                    moveHereLabel={parentCode || undefined} />
                 </td>
               </tr>
             )}
@@ -2213,7 +2293,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
           onDone={(ok, skip) => { setVariantBases(null); if (ok) { toast.success(tr(`สร้าง ${ok} รายการ${skip ? ` · ข้าม ${skip} (ซ้ำ/พลาด)` : ""}`, `Created ${ok} items${skip ? ` · skipped ${skip} (duplicate/failed)` : ""}`)); load(); } else toast.error(tr("ไม่ได้สร้าง (ซ้ำ/พลาด/ว่าง)", "Nothing created (duplicate/failed/empty)")); }} />
       )}
       {createModal}{deleteDialog}
-      {attachModal}{fakeModal}{reorderModal}{bulkAddModal}
+      {attachModal}{fakeModal}{reorderModal}{bulkAddModal}{moveDialog}
     </>
   );
 }
