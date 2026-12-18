@@ -6,6 +6,7 @@
  *   ช่องค้นหาโค้งมน (ส่งคำค้นให้ตารางกลาง) · แท็บ มีสินค้าในสต๊อก / สินค้าหมด · ตารางกลาง DataTable (ติ๊ก · ส่งออก · มือถือเป็นการ์ด)
  *   คอลัมน์: รหัส · รูป+ชื่อ · คงเหลือ · พร้อมขาย (เขียว) · โลโก้ร้านที่ลงขายไว้ · ⋮ (ปรับสต๊อก / โอนเข้าคลังออนไลน์ / ดูรายละเอียด)
  *   ปุ่มที่ยังไม่มีระบบรองรับ (Connect · Marketplace Dashboard · สินค้าเป็นชุด/บริการ · ราคาขาย) ซ่อนไว้ก่อน — รอเจ้าของตัดสิน
+ *   2026-12-18 รอบ 2: ดับเบิลคลิก "คงเหลือ" แก้ยอดได้ (ข้อ 4) · แถบคำสั่งหลายรายการติดล่างจอ "ปรับหลายตัว" (ข้อ 5) · ลิ้นชักมีช่องแก้สต็อก (stock-edit-panel)
  *   ตรรกะ lib/online-stock-entry · ดูอย่างเดียว ไม่ส่งยอดขึ้นร้าน · 2 ภาษา (useT)
  */
 import { useMemo, useState } from "react";
@@ -17,6 +18,7 @@ import { Icon } from "@/components/icon";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { PlatformIconRow } from "@/components/platform-icon";
 import { useAuth } from "@/components/auth";
+import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { STOCK_SHOP_LABEL, suggestRefillQty, type OnlineStockRow } from "@/lib/online-stock";
@@ -54,6 +56,7 @@ export function OnlineStockListView({ wh, rows, brandName, loading, error, windo
   const t = useT();
   const { can } = useAuth();
   const canAdjust = can("stock.adjust");
+  const toast = useToast();
   const [tab, setTab] = useState<ListTab>("in");
   const [q, setQ] = useState("");
   const [resetKey, setResetKey] = useState(0);
@@ -80,7 +83,7 @@ export function OnlineStockListView({ wh, rows, brandName, loading, error, windo
         </div>
       ),
     },
-    { id: "on_hand", accessorKey: "on_hand", header: t("คงเหลือ", "On hand"), size: 100, meta: { help: t(`ของที่มีใน${whName}ตอนนี้`, `What is in the ${whName} now`) }, cell: ({ row }) => <Qty v={row.original.on_hand} /> },
+    { id: "on_hand", accessorKey: "on_hand", header: t("คงเหลือ", "On hand"), size: 100, meta: { help: wh === "all" ? t("รวมทุกคลัง (แก้ยอดได้ในลิ้นชัก)", "All warehouses together (edit in the side panel)") : t(`ของที่มีใน${whName}ตอนนี้ · ดับเบิลคลิกเพื่อแก้ยอด (ย้อนกลับได้)`, `What is in the ${whName} now · double-click to edit (can be undone)`) }, cell: ({ row }) => <Qty v={row.original.on_hand} /> },
     {
       id: "ready", accessorKey: "ready", header: t("พร้อมขาย", "Available"), size: 100,
       meta: { help: wh === "online" || wh === "all" ? t("คงเหลือในคลังออนไลน์ − จองให้ออเดอร์รอส่ง", "Online warehouse on hand − reserved for orders to ship") : t("เท่ากับคงเหลือ (คลังนี้ไม่มีการจอง)", "Same as on hand (no reservations in this warehouse)") },
@@ -111,6 +114,20 @@ export function OnlineStockListView({ wh, rows, brandName, loading, error, windo
     ...(wh !== "shopee" ? [{ label: t("โอนเข้าคลังออนไลน์", "Move to online warehouse"), keepSelection: true, onClick: (sel: Row[]) => setTransferRows(sel.filter(canTransfer).map(toAdjust)) }] : []),
   ] : [];
   const done = () => { onReload(); setResetKey((k) => k + 1); };
+  /** ดับเบิลคลิกช่อง "คงเหลือ" แล้วพิมพ์ยอดใหม่ (ข้อ 4) = ตั้งยอดคลังนี้ · เหตุผล นับจริงแล้วไม่ตรง · ย้อนกลับได้ · ทุกคลัง (รวม) แก้ไม่ได้ เพราะเป็นผลรวม */
+  const canInline = canAdjust && wh !== "all";
+  const inlineEdit = async (r: Row, _field: string, value: string): Promise<string | null> => {
+    const n = Number(String(value).replace(/,/g, "").trim());
+    if (String(value).trim() === "" || !Number.isInteger(n) || n < 0) { toast.error(t("ยอดต้องเป็นจำนวนเต็ม 0 ขึ้นไป", "Quantity must be a whole number, 0 or more")); return "invalid"; }
+    if (n === (r.on_hand ?? 0)) return null;
+    try {
+      const { postAdjust, notifyAdjustResult } = await import("./adjust-modal");
+      const j = await postAdjust({ action: "apply", reason: "count", note: null, source: "inline", lines: [{ sku_id: r.sku_id, warehouse: WH_CODE[wh], mode: "set", qty: n }] });
+      notifyAdjustResult(toast, t, j, onReload);
+      onReload();
+      return null;
+    } catch (e) { const m = e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed"); toast.error(m); return m; }
+  };
 
   return (
     <div className="space-y-4">
@@ -163,6 +180,9 @@ export function OnlineStockListView({ wh, rows, brandName, loading, error, windo
         selectionResetKey={resetKey}
         bulkActions={bulkActions}
         bulkUnit="SKU"
+        bulkBarPosition="bottom"
+        inlineEditFields={canInline ? ["on_hand"] : []}
+        onInlineEdit={canInline ? inlineEdit : undefined}
         bulkRowLabel={(r) => r.code}
         tableId={`online-stock-list-${wh}`}
         exportFilename={`online-stock-${wh}`}

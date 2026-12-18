@@ -80,3 +80,23 @@ describe("แท็บ + ตัวเลขหัวหน้า", () => {
     expect(listTotals([{ on_hand: 5 }, { on_hand: -2 }, { on_hand: null }, { on_hand: 3 }])).toEqual({ count: 4, onHand: 8 });
   });
 });
+
+describe("editLine (ช่องแก้สต็อกในลิ้นชัก)", () => {
+  it("ว่าง = ไม่แก้", async () => {
+    const { editLine } = await import("@/lib/online-stock-entry");
+    expect(editLine("set", "", 10)).toBeNull();
+    expect(editLine("add", "  ", 10)).toBeNull();
+  });
+  it("ตั้งยอดเป็น", async () => {
+    const { editLine } = await import("@/lib/online-stock-entry");
+    expect(editLine("set", "7", 10)).toMatchObject({ mode: "set", qty: 7, delta: -3, after: 7, error: null });
+    expect(editLine("set", "-1", 10)?.error).toBeTruthy();
+  });
+  it("เพิ่ม / ลด (ติดลบ = ลด · ลดจนติดลบไม่ได้)", async () => {
+    const { editLine } = await import("@/lib/online-stock-entry");
+    expect(editLine("add", "5", 10)).toMatchObject({ mode: "add", qty: 5, delta: 5, after: 15 });
+    expect(editLine("add", "-4", 10)).toMatchObject({ mode: "sub", qty: 4, delta: -4, after: 6 });
+    expect(editLine("add", "-11", 10)?.error).toBeTruthy();
+    expect(editLine("add", "1.5", 10)?.error).toBeTruthy();
+  });
+});

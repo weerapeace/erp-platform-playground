@@ -24,6 +24,17 @@ export async function postAdjust(body: Record<string, unknown>) {
   return j;
 }
 
+export type AdjustApplyResult = { batch: string | null; applied: number; skipped: { code: string; error: string }[] };
+/** แจ้งผลปรับสต๊อก + ปุ่มย้อนกลับ (ใช้ร่วม: ป๊อปปรับสต๊อก · ช่องแก้สต็อกในลิ้นชัก SKU · แก้ในตารางแบบรายการ) */
+export function notifyAdjustResult(toast: ReturnType<typeof useToast>, t: (th: string, en: string) => string, j: AdjustApplyResult, onDone: () => void) {
+  if (j.batch) toast.undo(t(`ปรับสต๊อกแล้ว ${n0(j.applied)} รายการ${j.skipped.length ? ` · ข้าม ${j.skipped.length}` : ""}`, `Stock adjusted: ${n0(j.applied)} items${j.skipped.length ? ` · skipped ${j.skipped.length}` : ""}`), async () => {
+    const u = await postAdjust({ action: "undo", batch: j.batch }) as { undone: number; skipped: { code: string; error: string }[] };
+    if (u.skipped.length) toast.error(t(`ย้อนได้ ${u.undone} · ย้อนไม่ได้ ${u.skipped.length}: ${u.skipped.slice(0, 2).map((s) => `${s.code} ${s.error}`).join(" · ")}`, `Undone ${u.undone} · couldn't undo ${u.skipped.length}: ${u.skipped.slice(0, 2).map((s) => `${s.code} ${s.error}`).join(" · ")}`)); else toast.success(t("ย้อนกลับแล้ว", "Undone"));
+    onDone();
+  });
+  else toast.error(t(`บันทึกไม่ได้: ${j.skipped.slice(0, 3).map((s) => `${s.code} ${s.error}`).join(" · ")}`, `Couldn't save: ${j.skipped.slice(0, 3).map((s) => `${s.code} ${s.error}`).join(" · ")}`));
+}
+
 /**
  * ของกลาง: ใช้ได้จากหน้าอื่น (เช่น ตัวช่วยลงสินค้า › เพิ่มสต๊อก) — defaultMode/defaultReason/defaultNote ตั้งค่าเริ่ม · source = ป้ายในประวัติการปรับ
  *   ผลลง ledger กลาง · แจ้งผลมุมจอมีปุ่มย้อน · ประวัติดูที่หน้าสต๊อกรวม › ปรับ/นำเข้า
@@ -65,13 +76,8 @@ export function StockAdjustModal({ rows, onClose, onDone, defaultReason, default
     if (!ready.length) { setErr(t("ยังไม่มีรายการที่เปลี่ยนยอด", "No rows change the stock yet")); return; }
     setBusy(true); setErr(null);
     try {
-      const j = await postAdjust({ action: "apply", reason, note: note || null, source: source ?? (rows.length > 1 ? "bulk" : "manual"), lines: ready.map((l) => ({ sku_id: l.r.sku_id, warehouse: wh, mode, qty: l.q })) }) as { batch: string | null; applied: number; skipped: { code: string; error: string }[] };
-      if (j.batch) toast.undo(t(`ปรับสต๊อกแล้ว ${n0(j.applied)} รายการ${j.skipped.length ? ` · ข้าม ${j.skipped.length}` : ""}`, `Stock adjusted: ${n0(j.applied)} items${j.skipped.length ? ` · skipped ${j.skipped.length}` : ""}`), async () => {
-        const u = await postAdjust({ action: "undo", batch: j.batch }) as { undone: number; skipped: { code: string; error: string }[] };
-        if (u.skipped.length) toast.error(t(`ย้อนได้ ${u.undone} · ย้อนไม่ได้ ${u.skipped.length}: ${u.skipped.slice(0, 2).map((s) => `${s.code} ${s.error}`).join(" · ")}`, `Undone ${u.undone} · couldn't undo ${u.skipped.length}: ${u.skipped.slice(0, 2).map((s) => `${s.code} ${s.error}`).join(" · ")}`)); else toast.success(t("ย้อนกลับแล้ว", "Undone"));
-        onDone();
-      });
-      else toast.error(t(`บันทึกไม่ได้: ${j.skipped.slice(0, 3).map((s) => `${s.code} ${s.error}`).join(" · ")}`, `Couldn't save: ${j.skipped.slice(0, 3).map((s) => `${s.code} ${s.error}`).join(" · ")}`));
+      const j = await postAdjust({ action: "apply", reason, note: note || null, source: source ?? (rows.length > 1 ? "bulk" : "manual"), lines: ready.map((l) => ({ sku_id: l.r.sku_id, warehouse: wh, mode, qty: l.q })) }) as AdjustApplyResult;
+      notifyAdjustResult(toast, t, j, onDone);
       onDone(); onClose();
     } catch (e) { setErr(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); }
     finally { setBusy(false); }

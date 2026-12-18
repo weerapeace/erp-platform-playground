@@ -9,6 +9,7 @@
 import { tr } from "@/lib/lang";
 import { centralStock, displayName, ONLINE_STOCK_SHOPS, type OnlineStockRow, type StockShop } from "@/lib/online-stock";
 import type { PlatformWhRow } from "@/lib/platform-warehouse";
+import { adjustDelta } from "@/lib/stock-adjust";
 
 export type EntryMode = "list" | "detail";
 export type EntryWh = "online" | "shopee" | "fg" | "all";
@@ -120,3 +121,17 @@ export const inListTab = (tab: ListTab, r: Pick<ListRow, "on_hand">) => (tab ===
 export function listTotals(rows: Pick<ListRow, "on_hand">[]): { count: number; onHand: number } {
   return { count: rows.length, onHand: rows.reduce((a, r) => a + Math.max(0, r.on_hand ?? 0), 0) };
 }
+
+/** ช่องแก้สต็อกในลิ้นชัก: ตั้งยอดเป็น / เพิ่ม-ลด (ใส่ติดลบ = ลด) */
+export type EditMode = "set" | "add";
+/** ช่องที่กรอก → บรรทัดปรับสต๊อก (เพิ่ม-ลด: ติดลบ = ลด) · null = ไม่ได้กรอก */
+export function editLine(mode: EditMode, raw: string, before: number): { mode: "set" | "add" | "sub"; qty: number; delta: number; after: number; error: string | null } | null {
+  const s = raw.trim();
+  if (s === "") return null;
+  const n = Number(s);
+  if (mode === "set") { const r = adjustDelta("set", n, before); return { mode: "set", qty: n, ...r }; }
+  const m = n < 0 ? "sub" : "add";
+  const r = adjustDelta(m, Math.abs(n), before);
+  return { mode: m, qty: Math.abs(n), ...r };
+}
+

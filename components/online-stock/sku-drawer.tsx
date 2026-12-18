@@ -27,6 +27,8 @@ import {
 import type { OnlineStockSkuDetail } from "@/lib/online-stock-server";
 import { FlagBadges } from "./flag-badges";
 import { useProductPeek, PeekChip } from "./product-peek";
+import { StockEditPanel } from "./stock-edit-panel";
+import { useAuth } from "@/components/auth";
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
 const dt = (iso: string | null) => (iso ? new Date(iso).toLocaleString(tr("th-TH", "en-GB"), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }) : "—");
@@ -46,6 +48,7 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
 }) {
   const toast = useToast();
   const t = useT();
+  const { can } = useAuth();
   const [detail, setDetail] = useState<OnlineStockSkuDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [lowInput, setLowInput] = useState(String(row.low_at));
@@ -119,6 +122,9 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
             <div><PeekChip tone="slate" label={t(`เปิด SKU ${row.code}`, `Open SKU ${row.code}`)} title={t("ดู/แก้ SKU นี้ (ซ้อนบนหน้านี้)", "View / edit this SKU (on top of this page)")} onClick={() => peek.open("sku", row.sku_id)} /></div>
           </div>
         </div>
+
+        {/* แก้สต็อกบนสุด (เจ้าของเลือก 2026-12-18 ข้อ 1, 2, 3, 6) */}
+        {can("stock.adjust") && <StockEditPanel skuId={row.sku_id} code={row.code} pending={row.pending} onSaved={() => { loadDetail(); onProductChanged?.(); }} />}
 
         {/* สต๊อกกลาง + ที่มาของเลข (สเปก 6 ธ.ค. ข้อ 1) · คลังสินค้าสำเร็จ/ช่องหลักย้ายจากตารางมาไว้ตรงนี้ */}
         <section className="rounded-lg border border-slate-200 px-3 py-2">
