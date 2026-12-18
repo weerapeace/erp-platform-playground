@@ -61,11 +61,14 @@ import {
 import { CategoryFix, patchProductPlatforms, type FixSaved } from "./category-fix";
 import { WordHitsBanner } from "@/components/platform-catalog/banned-words-check";
 import { useT } from "@/components/i18n";
+import { publishNeedsStockFill } from "@/lib/online-stock-fill";
 import type { WordHit } from "@/lib/banned-words";
 
 const ProductPlatformManager = dynamic(() => import("@/components/product-platform-manager").then((m) => m.ProductPlatformManager), { ssr: false });
 const CreateTaskModal = dynamic(() => import("@/app/tasks/create-task-modal").then((m) => m.CreateTaskModal), { ssr: false });
 // ตารางจับคู่ช่อง (ลงร้านอื่นจากรายการนี้) — โหลดเมื่อใช้โหมดคัดลอกเท่านั้น (ไม่ถ่วงหน้าที่ใช้ตัวช่วยแบบปกติ)
+// ผลลงสินค้า: ปุ่ม "ตั้งยอดคลังออนไลน์ตามนี้ด้วยไหม" (เจ้าของเลือก 2026-12-18 ข้อเสนอ 3) — โหลดเมื่อมีผลลง
+const PublishStockFill = dynamic(() => import("@/components/online-stock/publish-stock-fill").then((m) => m.PublishStockFill), { ssr: false });
 const CopyMappingTable = dynamic(() => import("./copy-mapping-table").then((m) => m.CopyMappingTable), { ssr: false });
 // หน้าดูก่อนส่งของ Lazada — โหลดเมื่อเลือก Lazada เท่านั้น
 const LazadaCreatePreviewEditor = dynamic(() => import("./lazada-create-preview").then((m) => m.LazadaCreatePreviewEditor), { ssr: false });
@@ -83,7 +86,7 @@ export type AddWizardParent = { id: string; code: string; name: string | null };
 /** รายการบนร้านต้นทางที่ใช้เป็นต้นแบบ (ลงร้านอื่นจากรายการนี้) */
 export type CopySourceRef = { listing_id: string; platform_code: string; platform_name?: string | null };
 /** code + product_id = ลงบนร้านแล้ว → ปุ่ม "เปิดในหลังร้าน" (เจ้าของเลือก 2026-11-21 ข้อ 3 · ลิงก์จาก lib/platform-links) */
-type Outcome = { parent_id: string; platform: string; ok: boolean; text: string; steps?: CreateStep[]; code?: string; productId?: string | null; state?: PushedState };
+type Outcome = { parent_id: string; platform: string; ok: boolean; text: string; steps?: CreateStep[]; code?: string; productId?: string | null; state?: PushedState; /** ยอดบนร้านมาจากคลังออนไลน์ (ลงแบบเปิดขายด้วยยอดระบบ) */ stockFromErp?: boolean };
 
 /** ร้านที่เลือก "หลังลงเสร็จ เปิด/ปิดขาย" ได้ = มีตัวสร้างที่ลงขายจริง (LINE · Shopee · Lazada) + TikTok (ร่างใน Seller Center / เปิดขายเลย · เจ้าของเลือก 2026-12-07 ข้อ 4) */
 const hasDisplayChoice = (code: string): boolean => { const c = creatorOf(code); return !!c && (c.mode !== "draft" || code === "tiktok"); };
@@ -467,7 +470,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
             const os = j.open_stock as { used: boolean; summary: string; reason: string | null } | null | undefined;
             const osText = os ? (os.used ? ` · สต๊อกจากระบบ: ${os.summary}` : ` · ไม่ได้เปิดขาย: ${os.reason ?? "ยอดสต๊อกไม่พอ"}`) : "";
             const state: PushedState = j.draft ? "draft" : pf.code === "lazada" || pf.code === "tiktok" ? "review" : !dp ? "live" : dp.ok && dp.status === "onsale" ? "live" : "hidden";
-            const link = { code: pf.code, productId: j.product_id ? String(j.product_id) : null, state };
+            const link = { code: pf.code, productId: j.product_id ? String(j.product_id) : null, state, stockFromErp: !!os?.used };
             if (j.draft) { res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `สร้างฉบับร่างบนร้านแล้ว${j.product_id ? ` (#${j.product_id})` : ""} · ยังไม่ขึ้นขาย — ตรวจ/กรอกช่องที่เหลือ/แก้สต๊อกเป็นจำนวนจริง (ร่างใส่ไว้ 1 ชิ้น) แล้วกดเผยแพร่ในหลังร้าน${osText}${Array.isArray(j.warnings) && j.warnings.length ? ` · ${(j.warnings as string[]).slice(0, 2).join(" · ")}` : ""}` }); }
             else res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `ลงบนร้านแล้ว${j.product_id ? ` (#${j.product_id})` : ""}${dpText}${osText}${gfText}${diText}` });
           }
@@ -489,6 +492,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   const brandOf = (id: string) => stockData.find((d) => d.parent_id === id)?.brand_id ?? brandId ?? null;
   const nameOf = (id: string) => { const p = list.find((x) => x.id === id); return p ? `${p.code}${p.name ? ` · ${p.name}` : ""}` : id; };
   const fails = outcomes?.filter((o) => !o.ok) ?? [];
+  const stockFillParents = [...new Set((outcomes ?? []).filter((o) => publishNeedsStockFill({ ok: o.ok, code: o.code, stock_from_erp: o.stockFromErp }) && o.productId).map((o) => o.parent_id))];
   const lineFail = fails.some((o) => o.text.startsWith("ลงไม่สำเร็จ"));
   const title = outcomes ? "ผลการลงสินค้า" : copyMode ? `ลงร้านอื่นจาก ${sourceNames} · ${list.length.toLocaleString()} สินค้า` : `ลงสินค้า · ${list.length.toLocaleString()} สินค้า`;
 
@@ -539,6 +543,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
             {lineFail && (
               <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">ตัวที่ลงไม่สำเร็จ: ถ้าไม่แน่ใจว่าร้านสร้างไปแล้วหรือยัง ให้กด &quot;ดึงสินค้าจากร้าน&quot; ก่อนลองใหม่ — ระบบจะไม่สร้างซ้ำตัวที่จับคู่บนร้านแล้ว</p>
             )}
+            {stockFillParents.length > 0 && <PublishStockFill parentIds={stockFillParents} />}
             <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-[50vh] overflow-auto">
               {outcomes.map((o, i) => (
                 <div key={`${o.parent_id}-${o.platform}-${i}`} className="rb-row flex items-start gap-2 px-3 py-2 text-sm" style={{ animationDelay: `${Math.min(i, 12) * 50}ms` }}>

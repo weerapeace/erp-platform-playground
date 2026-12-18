@@ -66,6 +66,12 @@ export type OnlineStockRow = {
   bin?: string | null;
   /** ชื่อรุ่น (แถวที่ SKU มีแค่สี ให้โชว์ชื่อรุ่นเสมอ · สเปก 6 ธ.ค. ข้อ 3) */
   parent_name?: string | null;
+  /** ชุดสินค้า (lib/sku-set) — ไม่เติมคลังจากยอดร้าน (lib/online-stock-fill) · มีเฉพาะตัวที่เป็นชุด */
+  is_set?: boolean;
+  /** ยอดในคลัง Shopee ของเรา (WH-SHOPEE) — ใช้หักยอดที่ Shopee โชว์ · มีเฉพาะตัวที่ไม่เป็น 0 */
+  pwh?: number;
+  /** ร้านที่รายการนี้ลงจาก ERP (บันทึกการลงสินค้าใน audit log) · มีเฉพาะตัวที่มี */
+  erp_listed?: StockShop[];
 };
 
 /**

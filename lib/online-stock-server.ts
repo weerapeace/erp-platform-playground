@@ -44,6 +44,8 @@ async function inChunks<T, R>(xs: T[], size: number, fn: (part: T[]) => PromiseL
 export const ONLINE_WAREHOUSE_CODE = "WH-ONLINE";
 /** คลังสินค้าสำเร็จ — ต้นทางเติมของเข้าคลังออนไลน์ (สต๊อกรวม 2026-12-03) */
 export const FG_WAREHOUSE_CODE = "WH-FG";
+/** คลังที่ฝากไว้กับ Shopee (lib/platform-warehouse) */
+const SHOPEE_WAREHOUSE_CODE = "WH-SHOPEE";
 const PENDING_STATUSES = ["new", "confirmed", "packed"];
 
 /** ก้อนตัวเลือกใน raw ของแต่ละร้าน (เลือกเฉพาะที่ shopVariantsOf อ่าน) */
@@ -53,7 +55,7 @@ export const VARIANT_SELECT: Record<StockShop, string> = {
   line_shopping: "ln:raw->line->variants",
   shopee: "spm:raw->shopee->models, spsku:raw->shopee->item_sku, spid:raw->shopee->item_id, spst:raw->shopee->stock, spi:raw->sales_info->variations",
 };
-type ListingSlim = { id: string; brand_id: string | null; status: string | null; title?: string | null; lz?: unknown; tt?: unknown; ln?: unknown; spm?: unknown; spsku?: unknown; spid?: unknown; spst?: unknown; spi?: unknown };
+type ListingSlim = { id: string; brand_id: string | null; status: string | null; title?: string | null; external_product_id?: string | null; lz?: unknown; tt?: unknown; ln?: unknown; spm?: unknown; spsku?: unknown; spid?: unknown; spst?: unknown; spi?: unknown };
 
 /** raw ย่อ → ให้ shopVariantsOf อ่านได้เหมือน raw เต็ม */
 export function rawFromSlim(shop: StockShop, r: ListingSlim): Record<string, unknown> {
@@ -110,7 +112,25 @@ export async function loadListingVariants<T extends { id: string }>(admin: Admin
 }
 
 async function loadShopListings(admin: Admin, shop: StockShop, platformId: string, extra = ""): Promise<ListingSlim[]> {
-  return loadListingVariants<ListingSlim>(admin, shop, platformId, `id, brand_id, status${extra}`);
+  return loadListingVariants<ListingSlim>(admin, shop, platformId, `id, brand_id, status, external_product_id${extra}`);
+}
+
+/** บันทึกการลงสินค้าจาก ERP (audit_logs platform_catalog create · สำเร็จ) → ร้าน → รหัสสินค้าบนร้าน
+ *  เชื่อได้กว่า raw.created_by_erp (มีแค่ LINE) / raw.erp_stock (มีเฉพาะลงแบบเปิดขายด้วยยอดระบบ) · ตรวจ 2026-12-18 */
+const CREATE_SOURCE: Record<string, { shop: StockShop; key: "item_id" | "product_id" }> = {
+  shopee_create: { shop: "shopee", key: "item_id" }, lazada_create: { shop: "lazada", key: "item_id" },
+  tiktok_create: { shop: "tiktok", key: "product_id" }, line_create: { shop: "line_shopping", key: "product_id" },
+};
+export async function loadErpCreatedListings(admin: Admin): Promise<Map<StockShop, Set<string>>> {
+  const out = new Map<StockShop, Set<string>>();
+  const { data } = await admin.from("audit_logs").select("metadata").eq("entity_type", "platform_catalog").eq("action", "create").limit(5000);
+  for (const r of (data ?? []) as { metadata: Record<string, unknown> | null }[]) {
+    const m = r.metadata ?? {}; const src = CREATE_SOURCE[String(m.source ?? "")];
+    if (!src || m.ok === false) continue;
+    const ext = m[src.key]; if (ext == null || ext === "") continue;
+    (out.get(src.shop) ?? out.set(src.shop, new Set()).get(src.shop)!).add(String(ext));
+  }
+  return out;
 }
 
 /** คู่ "รหัสบนร้าน → SKU" ที่ยืนยันแล้ว (ตารางกลาง marketplace_sku_mappings · เฉพาะแถวของร้าน×แบรนด์ = มี channel_id) */
@@ -174,7 +194,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   const pendingSince = new Date(now - PENDING_MAX_DAYS * 86400_000).toISOString();
   const pids = await platformIds(admin);
 
-  const [listingSets, rules, wh, recentOrders, pendingOrders, freshRows, maps, floatCfg] = await Promise.all([
+  const [listingSets, rules, wh, recentOrders, pendingOrders, freshRows, maps, floatCfg, erpCreated] = await Promise.all([
     Promise.all(ONLINE_STOCK_SHOPS.map(async (s) => [s, pids.get(s) ? await loadShopListings(admin, s, pids.get(s)!) : []] as const)),
     loadLowRules(admin),
     admin.from("erp_playground_warehouses").select("id").eq("code", ONLINE_WAREHOUSE_CODE).maybeSingle(),
@@ -185,12 +205,13 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     loadShopFreshness(admin, pids),
     loadStockMappings(admin),
     admin.from("ui_config").select("value").eq("key", FLOAT_RULES_KEY).maybeSingle(),
+    loadErpCreatedListings(admin).catch(() => new Map<StockShop, Set<string>>()),
   ]);
   const floats = normalizeFloatRules((floatCfg.data as { value?: unknown } | null)?.value);
 
   // ── ยอดบนร้านต่อรหัส ──
   // คีย์ = ร้าน|รหัส (รหัสเดียวกันต่างร้านจับคู่คนละแบบได้) · รหัสเดียวลงหลายรายการ = ค่ามากสุด
-  const perCode = new Map<string, { shop: StockShop; code: string; stock: number | null; listings: number; brand: string | null; ids: string[] }>();
+  const perCode = new Map<string, { shop: StockShop; code: string; stock: number | null; listings: number; brand: string | null; ids: string[]; erp?: boolean }>();
   const variants: Partial<Record<StockShop, number>> = {};
   for (const [shop, listings] of listingSets) {
     let n = 0;
@@ -202,7 +223,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
         const code = v.sku?.trim(); if (!code) continue;
         const k = mapKey(shop, code);
         const cell = perCode.get(k) ?? perCode.set(k, { shop, code, stock: null, listings: 0, brand: l.brand_id, ids: [] }).get(k)!;
-        if (!seen.has(code)) { cell.listings++; seen.add(code); cell.ids.push(l.id); }
+        if (!seen.has(code)) { cell.listings++; seen.add(code); cell.ids.push(l.id); if (l.external_product_id && erpCreated.get(shop)?.has(String(l.external_product_id))) cell.erp = true; }
         if (v.stock != null) cell.stock = cell.stock == null ? v.stock : Math.max(cell.stock, v.stock);
       }
     }
@@ -250,13 +271,17 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   // ── คลังออนไลน์ในระบบ + คลังสินค้าสำเร็จ (สต๊อกรวม · เติมของเข้าคลังออนไลน์) + ช่องหลัก ──
   const erp = new Map<string, number>(); const fg = new Map<string, number>(); const bin = new Map<string, string>();
   const whId = (wh.data as { id?: string } | null)?.id;
-  const { data: fgWh } = await admin.from("erp_playground_warehouses").select("id").eq("code", FG_WAREHOUSE_CODE).maybeSingle();
+  const [{ data: fgWh }, { data: spWh }] = await Promise.all([FG_WAREHOUSE_CODE, SHOPEE_WAREHOUSE_CODE].map((c) => admin.from("erp_playground_warehouses").select("id").eq("code", c).maybeSingle()));
   const fgId = (fgWh as { id?: string } | null)?.id;
+  const spId = (spWh as { id?: string } | null)?.id;
   type Bal = { product_id: string; qty_on_hand: number | string | null; location_code: string | null };
-  const [balOnline, balFg] = await Promise.all([whId, fgId].map((id) => id ? fetchAllPages<Bal>((from, to) => admin.from("erp_playground_stock_balances")
+  const [balOnline, balFg, balSp] = await Promise.all([whId, fgId, spId].map((id) => id ? fetchAllPages<Bal>((from, to) => admin.from("erp_playground_stock_balances")
     .select("product_id, qty_on_hand, location_code").eq("warehouse_id", id).order("product_id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: Bal[] | null; error: unknown }>) : Promise.resolve([] as Bal[])));
   for (const b of balOnline) { erp.set(b.product_id, num(b.qty_on_hand)); if (b.location_code?.trim()) bin.set(b.product_id, b.location_code.trim()); }
   for (const b of balFg) fg.set(b.product_id, num(b.qty_on_hand));
+  // คลัง Shopee ของเรา (ของฝาก Shopee) — ยอดที่ Shopee โชว์รวมของนี้ด้วย → ตัวเติมคลังจากยอดร้านหักออก (lib/online-stock-fill)
+  const pwh = new Map<string, number>();
+  for (const b of balSp) if (num(b.qty_on_hand) !== 0) pwh.set(b.product_id, num(b.qty_on_hand));
   // 🎁 ชุดสินค้า (ชุดเสมือน · lib/sku-set): ชุดไม่มีแถวใน ledger → ยอดชุด = ชิ้นที่เหลือน้อยสุดในคลังออนไลน์ (ใช้ส่งยอดชุดขึ้นร้าน)
   //   คิดจาก "พร้อมขาย" ของชิ้น (คลังออนไลน์ − จองแล้ว รวมจองจากออเดอร์ชุด) · เก็บเป็น ยอดชุดพร้อมขาย + จองของชุดเอง → แถวชุด พร้อมขาย = ยอดชุดพร้อมขาย (ไม่หักจองซ้ำ)
   const pieceAvail = new Map<string, number>();
@@ -274,6 +299,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
       sku_id: s.id, code: s.code, name: s.name_th && s.name_th !== s.code ? s.name_th : null, color: s.color_th, parent_id: s.parent_sku_id, parent_code: null, brand_id: null,
       image_key: s.cover_image_r2_key, shops: {}, sold: 0, pending: 0, pending_orders: 0, erp: erp.has(s.id) ? erp.get(s.id)! : null, fg: fg.has(s.id) ? fg.get(s.id)! : null, bin: bin.get(s.id) ?? null, low_at: lo.lowAt, low_at_custom: lo.custom,
       float_qty: s.parent_sku_id && floats.parents[s.parent_sku_id] != null ? floats.parents[s.parent_sku_id] : null,
+      ...(recipes.has(s.id) ? { is_set: true } : {}), ...(pwh.has(s.id) ? { pwh: pwh.get(s.id)! } : {}),
     };
     rowsById.set(s.id, r); return r;
   };
@@ -284,6 +310,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     if (!s) { if (res.via !== "ignored") unmatched[c.shop] = (unmatched[c.shop] ?? 0) + 1; continue; }
     const r = ensure(s);
     if (!r.brand_id && c.brand) r.brand_id = c.brand;
+    if (c.erp && !(r.erp_listed ?? []).includes(c.shop)) r.erp_listed = [...(r.erp_listed ?? []), c.shop];
     // หลายรหัสบนร้านชี้ SKU เดียว (เช่น ไซซ์ต่างกันของสีเดียว) = รวมยอด
     const cur = r.shops[c.shop];
     r.shops[c.shop] = cur ? { stock: cur.stock == null ? c.stock : c.stock == null ? cur.stock : cur.stock + c.stock, listings: Math.max(cur.listings, c.listings) } : { stock: c.stock, listings: c.listings };

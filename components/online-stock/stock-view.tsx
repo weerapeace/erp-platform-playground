@@ -31,6 +31,8 @@ import {
 import { FlagBadges } from "./flag-badges";
 import type { AdjustRow } from "./adjust-modal";
 import { RefreshShops } from "./refresh-shops";
+import { useShopFill } from "./shop-fill";
+import { shopFillOf, type ShopFill } from "@/lib/online-stock-fill";
 
 // แท็บอื่น / ลิ้นชัก / ป๊อป โหลดเมื่อเปิดใช้ (2026-12-16: โค้ดหน้าแรกโต 511→572KB เพราะโหลดทุกแท็บพร้อมกัน)
 const tabLoading = () => <LoadingState />;
@@ -46,6 +48,9 @@ const StockTransferModal = dynamic(() => import("./adjust-modal").then((m) => m.
 const PrCreateModal = dynamic(() => import("@/components/pr-create-modal").then((m) => m.PrCreateModal), { ssr: false });
 
 export const PRINT_IDS_KEY = "online-stock-print-ids";
+/** ชิป "ร้านมียอด แต่คลังเราว่าง" (เจ้าของเลือก 2026-12-18 แบบ A) — กติกา lib/online-stock-fill · ไม่อยู่ใน STOCK_VIEWS (กติกาอยู่คนละไฟล์) */
+const SHOP_ONLY = "shop_only" as const;
+type PageView = StockView | typeof SHOP_ONLY;
 // สต๊อกรวม (เจ้าของเลือก 2026-12-03 ข้อ 1-6): สต๊อก · ปรับ/นำเข้า · เทียบโปรแกรมเดิม · จับคู่ · ย้ายระบบ/ส่งยอดขึ้นร้าน
 type OnlineStockTab = "stock" | "refill" | "platform" | "adjust" | "compare" | "match" | "sync";
 /** ซื้อสินค้าสำเร็จรูปเข้าคลังออนไลน์ (เจ้าของเลือก 2026-12-17) — ใบขอซื้อ/ใบสั่งซื้อจำคลังนี้ รับของแล้วเข้าเอง */
@@ -72,6 +77,8 @@ type TableRow = OnlineStockRow & Record<StockShop, number | null> & {
   central: number | null;
   gaps: { shop: StockShop; diff: number }[]; gaps_text: string;
   ref: number | null; cover_days: number | null; flags: StockFlag[]; flags_text: string; name_text: string;
+  /** เติมคลังจากยอดร้าน: ยอดที่จะตั้ง (คำนวณทุกแถว ใช้เฉพาะชิป shop_only) */
+  fill: ShopFill; fill_target: number | null;
 } & Record<string, unknown>;
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
@@ -97,11 +104,11 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
   const [data, setData] = useState<ApiResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<StockView>("all");
+  const [view, setView] = useState<PageView>("all");
   // ลิงก์จากหน้าแรก "งานวันนี้" (ศูนย์ร้านออนไลน์): ?view=low → เปิดมาที่มุมมองนั้นเลย
   useEffect(() => {
     const v = new URLSearchParams(window.location.search).get("view");
-    if (v && (v === "attention" || STOCK_VIEWS.some((x) => x.key === v))) setView(v as StockView);
+    if (v && (v === "attention" || v === SHOP_ONLY || STOCK_VIEWS.some((x) => x.key === v))) setView(v as PageView);
   }, []);
   const [brandId, setBrandId] = useState(initialBrandId);
   const [brands, setBrands] = useState<{ id: string; name: string }[]>([]);
@@ -145,13 +152,17 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
 
   const byBrand = useMemo(() => (data?.rows ?? []).filter((r) => !brandId || r.brand_id === brandId), [data, brandId]);
   const counts = useMemo(() => countViews(byBrand), [byBrand]);
-  const rows: TableRow[] = useMemo(() => byBrand.filter((r) => inView(view, r)).map((r) => {
+  const shopOnlyCount = useMemo(() => byBrand.filter((r) => shopFillOf(r).eligible).length, [byBrand]);
+  const shopOnly = view === SHOP_ONLY;
+  const rows: TableRow[] = useMemo(() => byBrand.filter((r) => (view === SHOP_ONLY ? shopFillOf(r).eligible : inView(view, r))).map((r) => {
+    const fill = shopFillOf(r);
     const d = deriveStock(r, data?.window_days);
     const shopVals = Object.fromEntries(ONLINE_STOCK_SHOPS.map((s) => [s, r.shops[s] ? r.shops[s]!.stock : null])) as Record<StockShop, number | null>;
     const gaps = shopGaps(r);
     return { ...r, ...shopVals, available: r.erp == null ? null : r.erp - r.pending, central: centralStock(r), gaps,
       gaps_text: gaps.map((g) => `${STOCK_SHOP_LABEL[g.shop]} ${g.diff > 0 ? "+" : ""}${g.diff}`).join(", "), ref: d.ref, cover_days: d.coverDays == null ? null : Math.floor(d.coverDays), flags: d.flags,
-      flags_text: d.flags.map((f) => t(FLAG_META[f].label, FLAG_META[f].label_en)).join(", "), name_text: displayName(r) };
+      flags_text: d.flags.map((f) => t(FLAG_META[f].label, FLAG_META[f].label_en)).join(", "), name_text: displayName(r), fill, fill_target: fill.target,
+      ...Object.fromEntries(ONLINE_STOCK_SHOPS.map((s) => [`fill_${s}`, fill.perShop[s] ?? null])), erp_listed_text: (r.erp_listed ?? []).length ? `${t("ลงจาก ERP", "Listed from ERP")}: ${(r.erp_listed ?? []).map((s) => STOCK_SHOP_LABEL[s]).join(", ")}` : "" };
   }), [byBrand, view, data, t]);
   // ?sku=<sku_id> → เปิดลิ้นชัก SKU นั้นทันทีหลังโหลด (ทางลัด "ดูสต๊อก" จากหน้าสินค้าที่ขายได้) · ครั้งเดียว
   const skuLinked = useRef(false);
@@ -246,12 +257,36 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
     { id: "name_text", accessorKey: "name_text", header: t("ชื่อ/สี", "Name / colour"), size: 180 },
   ];
 
-  const rowActions: RowAction<TableRow>[] = canAdjust ? [
+  const shopFill = useShopFill({ onChanged: () => { void load(true); setResetKey((k) => k + 1); } });
+  /** คอลัมน์เฉพาะชิป "ร้านมียอด แต่คลังเราว่าง": ยอดแต่ละร้าน (ทุกร้าน) + คลังเรา + จะตั้งเป็น */
+  const fillColumns: ColumnDef<TableRow>[] = [
+    columns[0],
+    ...ONLINE_STOCK_SHOPS.map((s): ColumnDef<TableRow> => ({ id: `fill_${s}`, accessorKey: `fill_${s}`, header: STOCK_SHOP_LABEL[s], size: 80,
+      cell: ({ row }) => { const v = row.original.fill.perShop[s]; const raw = row.original.shops[s]?.stock;
+        if (v == null) return <span className="text-slate-300">–</span>;
+        const isMin = v > 0 && v === row.original.fill.shopMin && row.original.fill.disagree;
+        return <span className={`tabular-nums ${v <= 0 ? "text-slate-400" : isMin ? "font-semibold text-blue-700" : "text-slate-800"}`} title={s === "shopee" && row.original.pwh ? t(`Shopee โชว์ ${raw} · หักคลัง Shopee ${row.original.pwh}`, `Shopee shows ${raw} · minus Shopee warehouse ${row.original.pwh}`) : isMin ? t("ค่าน้อยสุด (ใช้ค่านี้)", "Lowest (used)") : undefined}>{n0(v)}{s === "shopee" && row.original.pwh ? "*" : ""}</span>; } })),
+    { id: "erp_wh", accessorKey: "erp", header: t("คลังเรา", "Our warehouse"), size: 80, cell: ({ row }) => <span className="tabular-nums text-rose-600">{row.original.erp == null ? t("ว่าง", "Empty") : n0(row.original.erp)}</span> },
+    { id: "fill_target", accessorKey: "fill_target", header: t("จะตั้งเป็น", "Will set to"), size: 110,
+      meta: { help: t("ยอดน้อยสุดที่ร้านโชว์ (ร้านที่โชว์ 0 ไม่นับ · Shopee หักคลัง Shopee แล้ว) + ของที่จองให้ออเดอร์รอส่ง → หลังตั้ง สต๊อกกลาง = ยอดน้อยสุดบนร้าน", "Lowest number shown by the shops (shops showing 0 ignored · Shopee minus the Shopee warehouse) + pieces reserved for orders to ship → afterwards central stock = the lowest shop number") },
+      cell: ({ row }) => { const r = row.original; return (
+        <div>
+          <span className="tabular-nums font-semibold text-slate-900">{r.fill_target == null ? "–" : n0(r.fill_target)}</span>
+          {(r.pending > 0 || r.fill.disagree) && <div className="text-[11px] text-slate-400">{[r.fill.disagree ? t("ร้านไม่เท่ากัน · ใช้น้อยสุด", "Shops differ · lowest used") : null, r.pending > 0 ? t(`รวมจอง ${n0(r.pending)}`, `incl. ${n0(r.pending)} reserved`) : null].filter(Boolean).join(" · ")}</div>}
+        </div>); } },
+    { id: "erp_listed_text", accessorKey: "erp_listed_text", header: t("ที่มา", "Source"), size: 120,
+      meta: { help: t("ลงจาก ERP = รายการบนร้านนี้สร้างจากปุ่มลงสินค้าในระบบ (ดูจากประวัติการลงสินค้า)", "Listed from ERP = this shop listing was created by the system's publish button (from the publish history)") },
+      cell: ({ row }) => row.original.erp_listed?.length ? <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("info")}`} title={row.original.erp_listed.map((s) => STOCK_SHOP_LABEL[s]).join(", ")}>{t("ลงจาก ERP", "Listed from ERP")}</span> : <span className="text-slate-300">–</span> },
+  ];
+  const rowActions: RowAction<TableRow>[] = shopOnly ? (canAdjust ? [
+    { id: "shop_fill", label: t("ใช้ยอดนี้", "Use this stock"), iconKey: "check", showLabel: true, defaultPlacement: "inline", onClick: (r) => shopFill.ask([r]) },
+  ] : []) : canAdjust ? [
     { id: "adjust", label: t("ปรับสต๊อก", "Adjust stock"), iconKey: "edit", showLabel: true, defaultPlacement: "inline", onClick: (r) => setAdjustRows([toAdjust(r)]) },
     { id: "transfer", label: t("โอนเข้าคลังออนไลน์", "Move to online warehouse"), defaultPlacement: "menu", onClick: (r) => setTransferRows([toAdjust(r)]), show: (r) => (r.fg ?? 0) > 0 },
   ] : [];
   const bulkActions: BulkAction<TableRow>[] = [
-    ...(canAdjust ? [
+    ...(shopOnly && canAdjust ? [{ label: t("ใช้ยอดบนร้านทั้งหมด", "Use shop stock for all"), keepSelection: true, onClick: (sel: TableRow[]) => shopFill.ask(sel) }] : []),
+    ...(canAdjust && !shopOnly ? [
       { label: t("ปรับหลายตัว", "Adjust selected"), keepSelection: true, onClick: (sel: TableRow[]) => setAdjustRows(sel.map(toAdjust)) },
       { label: t("โอนเข้าคลังออนไลน์", "Move to online warehouse"), keepSelection: true, onClick: (sel: TableRow[]) => setTransferRows(sel.filter((r) => (r.fg ?? 0) > 0).map(toAdjust)) },
     ] : []),
@@ -264,7 +299,7 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
       keepSelection: true,
       onClick: (sel: TableRow[]) => {
         try { sessionStorage.setItem(PRINT_IDS_KEY, JSON.stringify(sel.map((r) => r.sku_id))); } catch { /* เก็บไม่ได้ = พิมพ์ทั้งกลุ่ม */ }
-        window.open(`/print/online-stock?view=${view}${brandId ? `&brand=${brandId}` : ""}&selected=1`, "_blank", "noopener");
+        window.open(`/print/online-stock?view=${shopOnly ? "all" : view}${brandId ? `&brand=${brandId}` : ""}&selected=1`, "_blank", "noopener");
       },
     },
   ];
@@ -287,7 +322,7 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-40"><ERPSelect value={brandId} onChange={(e) => setBrandId(e.target.value)} options={[{ value: "", label: t("ทุกแบรนด์", "All brands") }, ...brands.map((b) => ({ value: b.id, label: b.name }))]} /></div>
           {canEdit && <RefreshShops onDone={() => void load(true)} />}
-          <button type="button" onClick={() => window.open(`/print/online-stock?view=${view}${brandId ? `&brand=${brandId}` : ""}`, "_blank", "noopener")}
+          <button type="button" onClick={() => window.open(`/print/online-stock?view=${shopOnly ? "all" : view}${brandId ? `&brand=${brandId}` : ""}`, "_blank", "noopener")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:printer" />{t("พิมพ์", "Print")}</button>
           <Link href="/inventory/count" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:clipboard-check" />{t("นับสต็อก", "Stock count")}</Link>
         </div>
@@ -305,7 +340,7 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
       {tab === "refill" ? <OnlineStockRefillView loading={!data} rows={byBrand} windowDays={data?.window_days ?? 30} canBuy={can("pr.create")} onGoAdjust={() => setTab("adjust")} onBuy={(items) => { setPrToOnline(true); setPrItems(items); }} />
         : tab === "platform" ? <OnlineStockPlatformWhView onChanged={() => void load(true)} /> : tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : tab === "sync" ? <OnlineStockSyncView onGoMatch={() => setTab("match")} />
         : tab === "adjust" ? <OnlineStockAdjustView onChanged={() => void load(true)} /> : tab === "compare" ? <OnlineStockCompareView onChanged={() => void load(true)} /> : (<>
-      <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-5 sm:overflow-visible sm:px-0 lg:grid-cols-9">
+      <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-5 sm:overflow-visible sm:px-0 lg:grid-cols-10">
         {STOCK_VIEWS.map((v) => {
           const on = view === v.key;
           return (
@@ -316,7 +351,19 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
             </button>
           );
         })}
+        <button type="button" title={t("ร้านโชว์ยอด > 0 แต่คลังออนไลน์ (WH-ONLINE) ของเรายังว่าง/เป็น 0 — กด \"ใช้ยอดนี้\" เพื่อตั้งยอดตั้งต้นตามยอดบนร้าน (ไม่นับชุดสินค้า · ไม่นับคลัง Shopee)", "A shop shows stock > 0 but our online warehouse (WH-ONLINE) is empty / 0 — press \"Use this stock\" to set opening stock from the shops (sets and Shopee warehouse not counted)")}
+          onClick={() => { setView(shopOnly ? "all" : SHOP_ONLY); setResetKey((k) => k + 1); }}
+          className={`min-w-[132px] shrink-0 rounded-xl border px-3 py-2 text-left transition sm:min-w-0 ${shopOnly ? "border-blue-400 bg-blue-50" : shopOnlyCount ? "border-amber-300 bg-amber-50/60 hover:bg-amber-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+          <div className={`text-lg font-semibold tabular-nums ${shopOnly ? "text-blue-800" : shopOnlyCount ? "text-amber-800" : "text-slate-800"}`}>{data ? n0(shopOnlyCount) : "…"}</div>
+          <div className="text-[11px] leading-tight text-slate-500">{t("ร้านมียอด แต่คลังเราว่าง", "Shop has stock, our warehouse is empty")}</div>
+        </button>
       </div>
+      {shopOnly && data && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+          <Icon value="i:info-circle" className="mr-1" />{t("ร้านโชว์ยอด แต่คลังออนไลน์ของเรายังไม่มีของ (เช่น ลงสินค้าจาก ERP แล้วพิมพ์ยอดในหลังร้านเอง) · \"จะตั้งเป็น\" = ยอดน้อยสุดบนร้าน + ของที่จองให้ออเดอร์รอส่ง · กดใช้ยอดนี้ทีละแถว หรือติ๊กหลายแถวแล้วกด \"ใช้ยอดบนร้านทั้งหมด\" · ย้อนได้ · ไม่ส่งอะไรขึ้นร้าน · * = Shopee หักของในคลัง Shopee แล้ว",
+            "Shops show stock but our online warehouse is empty (e.g. listed from ERP, then stock typed in Seller Center) · \"Will set to\" = the lowest shop number + pieces reserved for orders to ship · Use per row, or tick rows and press \"Use shop stock for all\" · Can be undone · Nothing is sent to the shops · * = Shopee minus the Shopee warehouse")}
+        </div>
+      )}
 
       {data && stale.length > 0 && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
@@ -343,7 +390,7 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
       </div>
       <DataTable<TableRow>
         data={rows}
-        columns={columns}
+        columns={shopOnly ? fillColumns : columns}
         loading={loading && !data}
         error={error ?? undefined}
         onRetry={() => void load(true)}
@@ -357,14 +404,14 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
         bulkActions={bulkActions}
         bulkUnit="SKU"
         bulkRowLabel={(r) => r.code}
-        tableId="online-stock"
+        tableId={shopOnly ? "online-stock-shop-fill" : "online-stock"}
         exportFilename="online-stock"
         exportEntityType="online_stock"
         exportExtraColumns={[{ key: "central", header: t("สต๊อกกลาง", "Central stock") }, ...ONLINE_STOCK_SHOPS.map((s) => ({ key: s, header: STOCK_SHOP_LABEL[s] })), { key: "gaps_text", header: t("ร้านไม่ตรง", "Shops off") }, { key: "name_text", header: t("ชื่อ/สี", "Name / colour") }]}
         canCheck={(p) => can(p as Parameters<typeof can>[0])}
         pageSize={50}
         enableCards
-        cardConfig={{ primary: "code", subtitle: "name_text", metrics: ["central", "pending", ...(showShops ? ONLINE_STOCK_SHOPS : [])], lines: ["gaps_text", "flags_text"] }}
+        cardConfig={shopOnly ? { primary: "code", subtitle: "name_text", metrics: [...ONLINE_STOCK_SHOPS.map((s) => `fill_${s}`), "fill_target"], lines: ["erp_listed_text"] } : { primary: "code", subtitle: "name_text", metrics: ["central", "pending", ...(showShops ? ONLINE_STOCK_SHOPS : [])], lines: ["gaps_text", "flags_text"] }}
       />
       </>)}
 
@@ -373,6 +420,7 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
           onRefill={can("pr.create") ? () => { setPrToOnline(true); setPrItems([{ sku_id: open.sku_id, code: open.code, name: open.name_text || open.code, image: r2ImageUrl(open.image_key, 120), image_key: open.image_key, qty: open.sold > 0 ? suggestRefillQty(open) : null }]); } : undefined}
           suggestQty={suggestRefillQty(open)} onProductChanged={() => void load(true)} />
       )}
+      {shopFill.dialog}
       {adjustRows && <StockAdjustModal rows={adjustRows} onClose={() => setAdjustRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {transferRows && <StockTransferModal rows={transferRows} onClose={() => setTransferRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {prItems && (
