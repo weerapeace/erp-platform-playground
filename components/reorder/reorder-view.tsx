@@ -9,6 +9,7 @@
  *   ➕ 2026-12-05 (แดชบอร์ด v2 ข้อเสนอ 2): ปุ่ม "ผลิต/ซื้อ ตามแบรนด์" (BrandModeModal) เดาตัวที่ยังไม่รู้ · ป้าย "(เดา)" · ของกำลังมานับใบสั่งซื้อตรง (PO)
  * ⚠️ หน้านี้ไม่สร้างเอกสารเอง — สร้างผ่านป๊อปกลางที่ผู้ใช้ตรวจ/แก้จำนวนก่อนกดบันทึกทุกครั้ง · กติกา lib/reorder · ข้อมูล GET /api/reorder
  */
+import { tr } from "@/lib/lang";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toneClass } from "@/lib/tone";
 import Link from "next/link";
@@ -231,7 +232,7 @@ export function ReorderView() {
           <div className="w-36"><ERPSelect value={brandId} onChange={(e) => setBrandId(e.target.value)} options={[{ value: "", label: "ทุกแบรนด์" }, ...brands.map((b) => ({ value: b.id, label: b.name }))]} /></div>
           <div className="w-32"><ERPSelect value={modeFilter} onChange={(e) => setModeFilter(e.target.value as typeof modeFilter)} options={[{ value: "", label: "ผลิต + ซื้อ" }, { value: "make", label: "ผลิตเอง" }, { value: "buy", label: "ซื้อ" }, { value: "none", label: "ยังไม่รู้" }]} /></div>
           <button type="button" onClick={() => void load(true)} disabled={loading} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50 disabled:opacity-60"><Icon value="i:refresh" />โหลดใหม่</button>
-          <Link href="/master/online-stock" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:building-warehouse" />สต็อกขายออนไลน์</Link>
+          <Link href="/master/online-stock" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:building-warehouse" />{tr("คลังสินค้าออนไลน์", "Online warehouse")}</Link>
         </div>
       </div>
 

@@ -49,7 +49,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
       { key: "shop_cats", label: "หมวดในร้าน", hint: "จัดหมวดในหน้าร้าน", href: "/master/platform-catalog?view=cats", icon: "folder", perm: "products.platforms.view" },
       { key: "listing", label: "ลงสินค้าขึ้นร้าน", hint: "เตรียม + ส่งสินค้าขึ้นร้าน", href: "/master/platform-listing", icon: "upload", perm: "products.platforms.view" },
       { key: "sku_where", label: "สินค้าเราขายที่ไหน", hint: "รุ่นเรา × ทุกร้าน", href: "/master/platform-sku", icon: "map", perm: "products.platforms.view" },
-      { key: "online_stock", label: "สต็อกขายออนไลน์", hint: "ยอดแต่ละร้าน · ใกล้หมด · ไม่ตรงกัน", href: "/master/online-stock", icon: "warehouse", perm: "products.platforms.view" },
+      { key: "online_stock", label: "คลังสินค้าออนไลน์", hint: "ยอดแต่ละร้าน · ใกล้หมด · ไม่ตรงกัน", href: "/master/online-stock", icon: "warehouse", perm: "products.platforms.view" },
       { key: "stock_sync", label: "ซิงค์สต๊อก (เทียบยอด)", hint: "เทียบสต๊อกระบบกับร้าน", href: "/master/stock-sync", icon: "exchange", perm: "products.platforms.view" },
       { key: "reorder", label: "แนะนำสั่งซื้อ / สั่งผลิต", hint: "ของจะหมดเมื่อไหร่ · ควรสั่งเท่าไร · เปิดใบขอซื้อ/สั่งผลิต", href: "/master/reorder", icon: "shopping-cart", perm: "products.platforms.view" },
       { key: "dead_stock", label: "สินค้าจมทุน + ขายดี", hint: "ไม่ขาย 7 วัน–1 ปี · มูลค่าที่จม · ขายดีประจำเดือน", href: "/master/dead-stock", icon: "box", perm: "products.platforms.view" },

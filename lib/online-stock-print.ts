@@ -11,7 +11,7 @@ import {
 } from "@/lib/list-print";
 import { ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, FLAG_META, deriveStock, coverLabel, suggestRefillQty, type OnlineStockRow } from "@/lib/online-stock";
 
-export const osPrintTitle = () => tr("รายการสต็อกขายออนไลน์", "Online stock list");
+export const osPrintTitle = () => tr("รายการคลังสินค้าออนไลน์", "Online warehouse list");
 
 export function osPrintColumns(): ListPrintColumn[] {
   return [

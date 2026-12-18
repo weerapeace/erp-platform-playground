@@ -7,6 +7,7 @@
  *   ข้อ 4 วัตถุดิบที่หลุดอยู่บนร้าน แยกเป็นกล่อง "ควรเช็ก" (ไม่ปนในตัวเลข) · ส่วนล่าง = ขายดีประจำเดือน
  * ⚠️ ดูอย่างเดียว — ไม่ส่งอะไรขึ้นร้าน · กติกา lib/dead-stock · ข้อมูล GET /api/dead-stock
  */
+import { tr } from "@/lib/lang";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -143,7 +144,7 @@ export function DeadStockView() {
           <div className="w-40"><ERPSelect value={brandId} onChange={(e) => setBrandId(e.target.value)} options={[{ value: "", label: "ทุกแบรนด์" }, ...brands.map((b) => ({ value: b.id, label: b.name }))]} /></div>
           <button type="button" onClick={() => void load({ fresh: true, month })} disabled={loading}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50 disabled:opacity-60"><Icon value="i:refresh" />โหลดใหม่</button>
-          <Link href="/master/online-stock" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:building-warehouse" />สต็อกขายออนไลน์</Link>
+          <Link href="/master/online-stock" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:building-warehouse" />{tr("คลังสินค้าออนไลน์", "Online warehouse")}</Link>
         </div>
       </div>
 

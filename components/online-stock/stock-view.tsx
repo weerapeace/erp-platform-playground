@@ -376,7 +376,7 @@ export function OnlineStockView({ initialBrandId = "", initialTab }: { initialBr
       {adjustRows && <StockAdjustModal rows={adjustRows} onClose={() => setAdjustRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {transferRows && <StockTransferModal rows={transferRows} onClose={() => setTransferRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {prItems && (
-        <PrCreateModal items={prItems} sourceNote={t("จากหน้าสต็อกขายออนไลน์ (ใกล้หมด/ควรเติม)", "From the online stock page (low / refill)")} onClose={() => setPrItems(null)}
+        <PrCreateModal items={prItems} sourceNote={t("จากหน้าคลังสินค้าออนไลน์ (ใกล้หมด/ควรเติม)", "From the online warehouse page (low / refill)")} onClose={() => setPrItems(null)}
           stockTarget={prToOnline ? ONLINE_BUY_TARGET : null} defaultReason={prToOnline ? t("เติมคลังออนไลน์", "Refill online warehouse") : null} subtractOpen={prToOnline}
           onCreated={() => { setPrItems(null); setResetKey((k) => k + 1); }} />
       )}
