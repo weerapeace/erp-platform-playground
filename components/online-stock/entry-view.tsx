@@ -14,6 +14,7 @@ import { LoadingState } from "@/components/state-views";
 import { ERPSelect } from "@/components/form";
 import { Choice } from "@/components/choice";
 import { StatFilterCards, type StatFilterCard } from "@/components/stat-filter-cards";
+import { Icon } from "@/components/icon";
 import { useAuth } from "@/components/auth";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -156,14 +157,17 @@ export function OnlineStockEntry() {
 
   // ── หน้าทางเข้า ──
   const enter = (wh: EntryWh) => { setInitialTab(undefined); setState({ ...state, wh, brand: brand ?? ALL_BRANDS }, true); };
+  // ไอคอนขยับ (เจ้าของเลือกแบบ A + ข้อ 1, 2, 3 · 2026-12-18): ชี้การ์ดแล้วขยับ · ยังโหลดเลข = ขยับวน · คลังออนไลน์มีของด่วน = ส่ายเตือน · ตั้งลดการเคลื่อนไหว = นิ่ง (ของกลาง)
+  const cardIcon = (v: string, waiting: boolean, alert = false) => <Icon value={alert ? v.replace(/~\w+$/, "") + "~shake" : v} animate={waiting || alert ? "loop" : "hover"} size={16} />;
+  const waiting = loading || !stock;
   const cards: StatFilterCard[] = [
-    { key: "online", label: entryWhLabel("online"), value: c ? c.online : null, tone: "info",
+    { key: "online", label: entryWhLabel("online"), value: c ? c.online : null, tone: "info", icon: cardIcon("a:building-store~float", waiting, !!live && live.urgent > 0),
       hint: c ? `${entryWhHint("online")} · ${t(`ด่วน ${n0(c.urgent)} · ใกล้หมด ${n0(c.low)}`, `urgent ${n0(c.urgent)} · low ${n0(c.low)}`)}` : entryWhHint("online") },
-    ...(canPlatform ? [{ key: "shopee", label: entryWhLabel("shopee"), value: platform ? pfRows.length : c?.shopee ?? (stock ? 0 : null), tone: "warning" as const,
+    ...(canPlatform ? [{ key: "shopee", label: entryWhLabel("shopee"), value: platform ? pfRows.length : c?.shopee ?? (stock ? 0 : null), tone: "warning" as const, icon: cardIcon("a:shopping-cart", waiting),
       hint: (platform ? pfLow : c?.shopeeLow) ? `${entryWhHint("shopee")} · ${t(`ใกล้หมด ${n0(platform ? pfLow : c!.shopeeLow)}`, `low ${n0(platform ? pfLow : c!.shopeeLow)}`)}` : entryWhHint("shopee") }] : []),
-    { key: "fg", label: entryWhLabel("fg"), value: c ? c.fg : null, tone: "success",
+    { key: "fg", label: entryWhLabel("fg"), value: c ? c.fg : null, tone: "success", icon: cardIcon("a:package", waiting),
       hint: c?.fg ? `${entryWhHint("fg")} · ${t(`รอโอน ${sku(c.fg)}`, `${sku(c.fg)} to move`)}` : entryWhHint("fg") },
-    { key: "all", label: entryWhLabel("all"), value: c ? c.all : null, tone: "neutral", hint: entryWhHint("all") },
+    { key: "all", label: entryWhLabel("all"), value: c ? c.all : null, tone: "neutral", icon: cardIcon("a:building-warehouse~bounce", waiting), hint: entryWhHint("all") },
   ];
   const brandOptions = [...(brandList ?? []).map((b) => ({ key: b.id, label: b.name })), { key: ALL_BRANDS, label: "ทุกแบรนด์", label_en: "All brands" }];
 
