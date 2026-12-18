@@ -19,7 +19,7 @@ import {
   ONLINE_STOCK_SHOPS, SALES_WINDOW_DAYS, PENDING_MAX_DAYS, LOW_RULES_KEY, normalizeLowRules, lowAtFor, isStockShop, sortEvents, STOCK_SHOP_LABEL,
   type StockShop, type OnlineStockRow, type LowRules, type StockEvent,
 } from "@/lib/online-stock";
-import { resolveSku, mapKey, type StoredMapping } from "@/lib/online-stock-match";
+import { resolveSku, mapKey, engraveSkuCode, type StoredMapping } from "@/lib/online-stock-match";
 import { normalizeFloatRules, FLOAT_RULES_KEY } from "@/lib/online-stock-sync";
 import type { ParentStockData, ParentStockRow } from "@/lib/parent-stock";
 import { loadSetRecipes, setStockFrom } from "@/lib/sku-set-server";
@@ -240,7 +240,8 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   const recent14Ids = new Set(recentOrders.filter((o) => (o.ordered_at ?? "") >= since14).map((o) => o.id));
   const items = await inChunks(orderIds, 150, async (part) => must<ItemLite>(await admin.from("platform_order_items").select("order_id, sku_code, matched_sku_id, qty").in("order_id", part), "รายการออเดอร์"));
 
-  const skuCodeMap = await skusByCode(admin, [...[...perCode.values()].map((c) => c.code), ...items.filter((i) => !i.matched_sku_id && i.sku_code).map((i) => i.sku_code!.trim())]);
+  const lookCodes = [...[...perCode.values()].map((c) => c.code), ...items.filter((i) => !i.matched_sku_id && i.sku_code).map((i) => i.sku_code!.trim())];
+  const skuCodeMap = await skusByCode(admin, [...lookCodes, ...lookCodes.map((c) => engraveSkuCode(c)).filter((c): c is string => !!c)]);   // + SKU หลักของรหัสสลักชื่อ (2026-12-18)
   const byId = new Map<string, SkuInfo>([...skuCodeMap.values()].map((s) => [s.id, s]));
   const extraIds = [...items.map((i) => i.matched_sku_id), ...[...maps.values()].map((m) => m.sku_id)].filter((x): x is string => !!x && !byId.has(x));
   for (const [id, s] of await skusById(admin, extraIds)) byId.set(id, s);
@@ -252,7 +253,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   const sold14 = new Map<string, number>();
   const sold = new Map<string, number>(); const pending = new Map<string, number>(); const pendingOrd = new Map<string, Set<string>>();
   for (const it of items) {
-    const sku = it.matched_sku_id ? byId.get(it.matched_sku_id) : it.sku_code ? skuCodeMap.get(it.sku_code.trim()) : undefined;
+    const sku = it.matched_sku_id ? byId.get(it.matched_sku_id) : it.sku_code ? (skuCodeMap.get(it.sku_code.trim()) ?? skuCodeMap.get(engraveSkuCode(it.sku_code.trim()) ?? "")) : undefined;
     if (!sku) continue;
     const q = num(it.qty);
     if (recentIds.has(it.order_id)) sold.set(sku.id, (sold.get(sku.id) ?? 0) + q);

@@ -110,7 +110,7 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
   for (const [k, v] of vs) {
     const m = maps.get(k);
     if (m && m.is_active === false) { stats[v.shop].ignored++; continue; }
-    if (m?.sku_id || byCode.has(v.code)) { stats[v.shop].matched++; continue; }
+    if (m?.sku_id || byCode.has(v.code) || byCode.has(engraveBase(v.code, engrave)?.base ?? "")) { stats[v.shop].matched++; continue; }   // รหัสสลักชื่อที่มี SKU หลักตรงตัว = นับเข้า SKU หลักอัตโนมัติแล้ว (2026-12-18)
     const sug = suggestSku(v.code, v.label, byCode, v.listing.matched_parent_sku_id ? byParent.get(v.listing.matched_parent_sku_id) ?? [] : [], bySlashless, engrave);
     stats[v.shop].unmatched++;
     stats[v.shop][sug ? sug.confidence : "none"]++;

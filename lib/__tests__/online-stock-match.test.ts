@@ -57,6 +57,11 @@ describe("resolveSku", () => {
   it("ไม่ต้องจับคู่ = ignored", () => expect(resolveSku("shopee", "IG-P001", maps, byCode)).toEqual({ skuId: null, via: "ignored" }));
   it("ยกเลิกคู่แล้ว (sku_id ว่าง) = กลับไปใช้รหัสตรง", () => expect(resolveSku("shopee", "BELTA001-01", maps, byCode)).toEqual({ skuId: "s-belt", via: "code" }));
   it("คู่ของร้านหนึ่งไม่ใช้กับอีกร้าน", () => expect(resolveSku("lazada", "SEA-011-1000", maps, byCode)).toEqual({ skuId: null, via: "none" }));
+  const byCode2 = new Map([["TTM130-05", { id: "s-05" }], ["MGN236-01M", { id: "s-m" }]]);
+  it("รหัสสลักชื่อ → SKU หลัก (2026-12-18)", () => expect(resolveSku("lazada", "TTM130-05G/1", maps, byCode2)).toEqual({ skuId: "s-05", via: "code" }));
+  it("รหัสสลักชื่อคงไซซ์ท้าย", () => expect(resolveSku("tiktok", "MGN236-01N/1M", maps, byCode2)).toEqual({ skuId: "s-m", via: "code" }));
+  it("ไม่มี SKU หลักตรงตัว = ไม่เดา", () => expect(resolveSku("shopee", "TTM999-05G/1", maps, byCode2)).toEqual({ skuId: null, via: "none" }));
+  it("ไซซ์แหวน /55 ไม่ใช่สลัก", () => expect(resolveSku("shopee", "LJRG30-01/55", maps, new Map([["LJRG30-01", { id: "r" }]]))).toEqual({ skuId: null, via: "none" }));
 });
 
 describe("เดาแบบตัด /เลข", () => {

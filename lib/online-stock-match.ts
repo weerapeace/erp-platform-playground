@@ -118,7 +118,17 @@ export function resolveSku(
   if (m && m.is_active === false) return { skuId: null, via: "ignored" };
   if (m?.sku_id) return { skuId: m.sku_id, via: "mapping" };
   const s = byCode.get(code);
-  return s ? { skuId: s.id, via: "code" } : { skuId: null, via: "none" };
+  if (s) return { skuId: s.id, via: "code" };
+  // รหัสสลักชื่อ (TTM130-05G/1 → TTM130-05) = ของชิ้นเดียวกับ SKU หลัก · นับเข้า SKU หลักเลย ไม่ต้องจับคู่ทีละตัว
+  //   (เจ้าของสั่ง 2026-12-18 "หน้าคลังออนไลน์ต้องมีทุกอย่างที่อยู่ในทุก platform") · ต้องมี SKU หลักตรงตัวเท่านั้น ไม่เดา
+  const e = engraveSkuCode(code);
+  const b = e ? byCode.get(e) : undefined;
+  return b ? { skuId: b.id, via: "code" } : { skuId: null, via: "none" };
+}
+
+/** รหัส SKU หลักของรหัสสลักชื่อ (ไม่ใช่รูปแบบสลัก = null) — ใช้เติมรายการรหัสที่ต้องค้น SKU */
+export function engraveSkuCode(code: string, rules: EngraveRules = DEFAULT_ENGRAVE_RULES): string | null {
+  return engraveBase(code, rules)?.base ?? null;
 }
 
 export const CONFIDENCE_LABEL: Record<MatchConfidence, string> = { high: "มั่นใจ", medium: "น่าจะใช่", low: "เดา" };
