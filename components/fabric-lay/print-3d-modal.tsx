@@ -15,6 +15,27 @@ import type { Bag3dBuild } from "./bag3d-modal";
 import { bagImgUrl } from "./shared";
 
 type Shot = { key?: string; blob?: Blob; url: string };
+/** ตัดขอบขาวรอบกระเป๋าออก (เหลือขอบ 5%) — ใบพิมพ์จะได้เห็นกระเป๋าใหญ่เต็มช่อง */
+async function trimWhite(b: Blob): Promise<Blob> {
+  try {
+    const bm = await createImageBitmap(b);
+    const cv = document.createElement("canvas"); cv.width = bm.width; cv.height = bm.height;
+    const cx = cv.getContext("2d", { willReadFrequently: true })!; cx.drawImage(bm, 0, 0);
+    const d = cx.getImageData(0, 0, cv.width, cv.height).data;
+    let x0 = cv.width, y0 = cv.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < cv.height; y += 2) for (let x = 0; x < cv.width; x += 2) {
+      const i = (y * cv.width + x) * 4;
+      if (d[i] < 244 || d[i + 1] < 244 || d[i + 2] < 244) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) return b;
+    const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.05);
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(cv.width, x1 + pad); y1 = Math.min(cv.height, y1 + pad);
+    const out = document.createElement("canvas"); out.width = x1 - x0; out.height = y1 - y0;
+    const oc = out.getContext("2d")!; oc.fillStyle = "#ffffff"; oc.fillRect(0, 0, out.width, out.height);
+    oc.drawImage(cv, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    return await new Promise<Blob>((res) => out.toBlob((x) => res(x ?? b), "image/jpeg", 0.9));
+  } catch { return b; }
+}
 /** รอให้มุมใหม่ตั้งตัว — ไม่ใช้ requestAnimationFrame (แท็บอยู่เบื้องหลัง = ไม่ยิง ป๊อปค้าง) · snapshot วางกล้องเองอยู่แล้ว */
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 60));
 
@@ -43,7 +64,8 @@ function Inner({ bag, build, onClose, upload, onSave }: Props) {
 
   const change = (n: Shot[]) => { hist.current.push(shots); setShots(n); setDirty(true); };
   const take = async (): Promise<Shot | null> => {
-    const b = await api.current?.snapshot(1200, { bg: "#ffffff" });
+    const raw = await api.current?.snapshot(1600, { bg: "#ffffff" });
+    const b = raw ? await trimWhite(raw) : null;
     return b ? { blob: b, url: URL.createObjectURL(b) } : null;
   };
   const snapOne = async () => {
