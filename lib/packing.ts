@@ -74,7 +74,7 @@ export function parsePackCommand(raw: string): PackCommand | null {
 // ── งานพิเศษ (สลักชื่อ/ห่อ/การ์ด) — ต้องรับทราบก่อนแพ็ค (สเปก 6 ธ.ค. · เจ้าของเลือกแบบบล็อก) ──
 export type SpecialKind = "engrave" | "wrap" | "card" | "size" | "other";
 export type SpecialItem = { kind: SpecialKind; label: string; text: string | null; todo: boolean };
-export type SpecialInstruction = { commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type?: string | null; engrave_position?: string | null; note?: string | null; status: string };
+export type SpecialInstruction = { commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type?: string | null; engrave_position?: string | null; note?: string | null; status: string; /** ส่งไปที่อยู่อื่น (คำสั่ง "อื่นๆ" · 2026-12-18) */ address?: string | null };
 export type SpecialGiftCard = { message: string | null; done: boolean };
 
 /** ชนิดงานจากชื่อคำสั่ง (หน้า /order-ops/instructions เก็บเป็นข้อความ เช่น "ห่อ" "การ์ดธรรมดา" "แก้ไซส์เข็มขัด") */
@@ -111,6 +111,7 @@ export function packSpecialItems(ins: SpecialInstruction[], cards: SpecialGiftCa
       push({ kind, label: en && /[฀-๿]/.test(String(c)) ? `${SPECIAL_KIND_EN[kind]} (${c})` : String(c), text: null, todo });
     }
     if (i.note && i.note.trim()) push({ kind: "other", label: en ? "Note" : "หมายเหตุ", text: i.note.trim(), todo });
+    if (i.address && i.address.trim()) push({ kind: "other", label: en ? "Ship to another address (not the label)" : "ส่งที่อยู่อื่น (ไม่ใช่ตามใบปะหน้า)", text: i.address.trim(), todo: false });
   }
   cards.forEach((c, n) => push({ kind: "card", label: cards.length > 1 ? (en ? `Card ${n + 1}` : `การ์ดใบที่ ${n + 1}`) : (en ? "Card" : "การ์ด"), text: c.message?.trim() || null, todo: !c.done }));
   if (!cards.length && cardWanted) push({ kind: "card", label: en ? "Customer asked for a card / gift wrap" : "ลูกค้าขอการ์ด/ห่อของขวัญ", text: en ? "Card not written yet" : "ยังไม่ได้เขียนการ์ด", todo: true });

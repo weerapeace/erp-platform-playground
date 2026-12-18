@@ -85,7 +85,7 @@ type ApiSession = { id: string; status: string; packer_id: string | null; packer
 /** 💌 การ์ดของขวัญจากหน้า /order-ops/gift-cards (done = พิมพ์หรือเขียนมือแล้ว) */
 type PackGiftCard = { id: string; message: string | null; done: boolean };
 /** คำสั่งพิเศษจากหน้า /order-ops/instructions (ห่อ/การ์ด/สลักชื่อ) */
-type PackInstruction = { id: string; commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; note: string | null; status: string; is_trial: boolean };
+type PackInstruction = { id: string; commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; note: string | null; status: string; is_trial: boolean; address?: string | null };
 type Lookup = { order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[]; gifts?: PackGift[];
   /** 📦 งานส่งของตามไป (lib/order-followup) — order = ออเดอร์เดิม · items = ของที่ต้องส่งตาม · ไม่มี = ออเดอร์ปกติ */
   followup?: { id: string; case_no: string | null; topic: string | null; status: string; address: string | null } | null };

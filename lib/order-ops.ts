@@ -332,7 +332,15 @@ export function specialWrapCodes(itemCodes: (string | null | undefined)[], wrapC
   return [...out];
 }
 
-export type CommandDetail = { choice?: Record<string, string>; text?: string; sku_id?: string; sku_code?: string; message?: string; card_id?: string; template_id?: string; /** การ์ดสำเร็จรูป (ข้อความพิมพ์มาในตัว ไม่มีช่องกรอก) */ ready?: boolean };
+export type CommandDetail = { choice?: Record<string, string>; text?: string; sku_id?: string; sku_code?: string; message?: string; card_id?: string; template_id?: string; /** การ์ดสำเร็จรูป (ข้อความพิมพ์มาในตัว ไม่มีช่องกรอก) */ ready?: boolean; /** ส่งไปที่อยู่อื่น (ไม่ใช่ใบปะหน้า) — คำสั่ง "อื่นๆ" เปิดปุ่ม "ใส่ที่อยู่ส่ง" · โชว์ในใบสลัก/หน้าแพ็ค/ตาราง (เจ้าของเลือกแบบ A 2026-12-18) */ address?: string };
+
+/** คำสั่งนี้มีปุ่ม "ใส่ที่อยู่ส่ง" ไหม — เฉพาะคำสั่ง "อื่นๆ" (แบบ A) */
+export const commandTakesAddress = (command: string): boolean => /^อื่น/.test(String(command ?? "").trim());
+/** ที่อยู่ส่งที่ใส่ไว้ในคำสั่ง (ตัวแรกที่มี) · ไม่มี = null */
+export function instructionAddress(details: Record<string, CommandDetail> | null | undefined): string | null {
+  for (const d of Object.values(details ?? {})) { const a = typeof d?.address === "string" ? d.address.trim() : ""; if (a) return a; }
+  return null;
+}
 
 /** ตัวเลือกของคำสั่ง แยกกลุ่ม (ห่อ › กระดาษ / ริบบิ้น) — กลุ่มว่าง = "แบบ" */
 export function choiceGroups(options: { kind: string; label: string; value?: string | null; is_active: boolean }[], command: string, keep: Record<string, string> = {}): { group: string; items: string[] }[] {
@@ -363,6 +371,7 @@ export function cleanCommandDetails(raw: unknown, commands: string[]): Record<st
       if (Object.keys(ch).length) x.choice = ch;
     }
     for (const k of ["text", "sku_id", "sku_code", "message", "card_id", "template_id"] as const) { const s = str300(d[k]); if (s) x[k] = s; }
+    if (typeof d.address === "string" && d.address.trim()) x.address = d.address.trim().slice(0, 500);
     if (Object.keys(x).length) out[c] = x;
   }
   return out;

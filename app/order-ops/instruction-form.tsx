@@ -45,7 +45,7 @@ import { CardBox, ChoiceBox, PhraseBox, SpecialWrapPanel, SwapBox, saveCards, us
 import {
   DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, INSTRUCTION_STATUS,
   type EngravePosition, type EngraveType,
-  commandBoxOf, commandHint, commandIconOf, type CommandDetail,
+  commandBoxOf, commandHint, commandIconOf, commandTakesAddress, type CommandDetail,
   decodeEngraveSku, engraveSkuMaps, engraveSaveError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
   engraveSlotProgress, fillEmptyEngraveSlots, freePieceNumbers, guessEngraveNamesFromNote, nextPieceNumber, splitPastedNames,
 } from "@/lib/order-ops";
@@ -1165,6 +1165,25 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
             {box === "phrase" && <PhraseBox command={c} options={options} detail={d} onChange={(pp) => setDetail(c, pp)} />}
             {box === "card" && <CardBox command={c} option={opt} options={options} orderId={f.platform_order_id} index={cardCmds.indexOf(c)} detail={d} onChange={(pp) => setDetail(c, pp)} draftRef={cardDrafts} customerName={f.customer_name} />}
             {(box === "text" || box === "choice") && <input value={d.text ?? ""} onChange={(e) => setDetail(c, { text: e.target.value })} placeholder={box === "text" ? t("รายละเอียดคำสั่ง", "Job details") : t("รายละเอียดเพิ่ม (ว่างได้)", "More details (optional)")} className={`${inputCls} ${box === "choice" ? "mt-2" : ""}`} />}
+            {/* 📍 ส่งไปที่อยู่อื่น (เจ้าของเลือกแบบ A + ข้อ 1-4 · 2026-12-18) — เฉพาะคำสั่ง "อื่นๆ" · ขึ้นในใบสลัก + หน้าแพ็ค + ตาราง */}
+            {commandTakesAddress(c) && (
+              <div className="mt-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" role="switch" disabled={readOnly} checked={d.address !== undefined} onChange={(e) => setDetail(c, { address: e.target.checked ? (d.address ?? "") : undefined })} />
+                  <Icon name="map-pin" className="h-4 w-4" /> {t("ใส่ที่อยู่ส่ง", "Add a ship-to address")}
+                </label>
+                {d.address !== undefined && (
+                  <div className="mt-1.5">
+                    <textarea value={d.address} readOnly={readOnly} onChange={(e) => setDetail(c, { address: e.target.value })} rows={3} maxLength={500}
+                      placeholder={t("ชื่อผู้รับ · เบอร์ · ที่อยู่", "Recipient · phone · address")} className={`${inputCls} bg-white`} />
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                      {!readOnly && orderInfo?.ship_to && <button type="button" onClick={() => setDetail(c, { address: orderInfo.ship_to ?? "" })} className="rounded border border-slate-200 bg-white px-2 py-0.5 text-slate-600 hover:border-slate-400">{t("ดึงที่อยู่ร้านมาแก้", "Copy the shop address to edit")}</button>}
+                      <span>{t("ขึ้นในใบสลักและหน้าแพ็ค ว่าส่งที่อยู่นี้ ไม่ใช่ตามใบปะหน้า", "Shows on the engrave sheet and packing page: ship here, not to the label address")}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         );
       })}

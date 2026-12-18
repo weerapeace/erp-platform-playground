@@ -207,6 +207,9 @@ export async function GET(request: Request) {
   // "ผูกออเดอร์ไม่ได้" = ยังไม่มีออเดอร์ผูก (พนักงานเปิดแถวแล้วเลือกออเดอร์เอง · สเปก 6 ธ.ค. 2.1)
   if (sp.get("unlinked") === "1") q = q.is("platform_order_id", null);
   if (t === "instructions" && sp.get("engrave") === "1") q = q.eq("engrave", true);
+  // ?orders=<เลข,เลข> คำสั่งของออเดอร์ที่ระบุ (ใบสลักดึงที่อยู่ส่งจากคำสั่ง "อื่นๆ" · 2026-12-18)
+  const ordersParam = t === "instructions" ? (sp.get("orders") ?? "").split(",").map((x) => x.trim()).filter((x) => x && x.length <= 64).slice(0, 200) : [];
+  if (ordersParam.length) q = q.in("order_no", ordersParam);
   const trial = sp.get("trial");
   if (trial === "only") q = q.eq("is_trial", true);
   if (trial === "hide") q = q.eq("is_trial", false);

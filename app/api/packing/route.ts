@@ -36,6 +36,7 @@ import { reqLang, reqT, langT } from "@/lib/lang-server";
 import { evaluateOrdersGifts, giftSkuInfo, syncGiftStock } from "@/lib/gift-rules-server";
 import { cleanPackGifts, giftPrepList, type GiftEval } from "@/lib/gift-rules";
 import type { Lang } from "@/lib/lang";
+import { instructionAddress, type CommandDetail } from "@/lib/order-ops";
 import { platformWhShipLabel, shipsFromPlatformWh } from "@/lib/platform-warehouse";
 import { followupGiftRows, followupIdFromQueue, isFollowupNo, shouldAutoFollowup } from "@/lib/order-followup";
 import { autoFollowupFromSession, followupById, followupPackLookup, followupQueueRows, syncFollowupFromPack } from "@/lib/order-followup-server";
@@ -100,7 +101,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
     admin.from("packing_sessions").select("id, status, packer_id, packer_name, started_at, finished_at, duration_sec, box_used, problem").eq("order_id", orderId).order("started_at", { ascending: false }).limit(5),
     order.packed_by ? admin.from("user_profiles").select("display_name, username").eq("id", String(order.packed_by)).maybeSingle() : Promise.resolve({ data: null }),
     // 🎁 คำสั่งพิเศษ (ห่อ/การ์ด/สลักชื่อ) จากหน้า /order-ops/instructions — ผูกด้วย id ออเดอร์ หรือเลขออเดอร์
-    admin.from("order_instructions").select("id, commands, engrave, engrave_text, engrave_type, engrave_position, note, status, is_trial")
+    admin.from("order_instructions").select("id, commands, command_details, engrave, engrave_text, engrave_type, engrave_position, note, status, is_trial")
       .or([`platform_order_id.eq.${orderId}`, ...(insNos.length ? [`order_no.in.(${insNos.join(",")})`] : [])].join(","))
       .is("deleted_at", null).limit(10),
     // 💌 การ์ดของขวัญจากหน้า /order-ops/gift-cards — เตือนให้ใส่การ์ดก่อนปิดกล่อง (ข้อ 4)
@@ -228,6 +229,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
       id: String(r.id), commands: Array.isArray(r.commands) ? (r.commands as string[]) : [], engrave: r.engrave === true,
       engrave_text: str(r.engrave_text), engrave_type: str(r.engrave_type), engrave_position: str(r.engrave_position),
       note: str(r.note), status: String(r.status ?? "todo"), is_trial: r.is_trial === true,
+      address: instructionAddress(r.command_details as Record<string, CommandDetail> | null),
     })),
     gift_cards: ((cardRows ?? []) as Row[]).map((r) => ({ id: String(r.id), message: str(r.message), done: !!(r.printed_at || r.hand_written_at) })),
     card_wanted: classifyNote(buyerNote).card,

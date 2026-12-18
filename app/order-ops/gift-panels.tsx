@@ -32,7 +32,7 @@ import { formatDate, formatDateTime } from "@/lib/date";
 import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
-import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
+import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, instructionAddress, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
 import { INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
 import { DateRangeInput } from "@/components/date-input/range";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
@@ -364,6 +364,7 @@ function WorkCell({ r, compact = false }: { r: NoteRow; compact?: boolean }) {
           </EngraveLookHover>
         ))}
         {r.instructions.flatMap((i) => i.commands.map((c) => <span key={`${i.id}${c}`} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{commandSummary(c, i.command_details?.[c])}</span>))}
+        {(() => { const a = r.instructions.map((i) => instructionAddress(i.command_details)).find(Boolean); return a ? <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800" title={a}><Icon name="map-pin" className="h-3 w-3" />{t("ส่งที่อื่น", "Ships elsewhere")}</span> : null; })()}
       </div>
       {!engIns.length && its.slice(0, compact ? 2 : 3).map((it, i) => (
         <div key={i} className="flex flex-wrap items-center gap-1">

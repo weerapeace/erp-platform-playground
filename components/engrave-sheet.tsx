@@ -17,7 +17,8 @@ const TYPE_COLOR: Record<string, string> = { "พิมพ์จม": "#2563eb",
 const GUIDE_PX = 20;
 const LOWER_PX = 30;
 
-export function EngraveSheet({ r, first = true, specials, aside }: { r: EngraveSheetRow; first?: boolean; specials: readonly string[]; aside?: ReactNode }) {
+/** address = ส่งไปที่อยู่อื่น (คำสั่ง "อื่นๆ" ของออเดอร์นี้ · 2026-12-18) — ขึ้นเป็นกรอบเด่นใต้ชื่อ */
+export function EngraveSheet({ r, first = true, specials, aside, address }: { r: EngraveSheetRow; first?: boolean; specials: readonly string[]; aside?: ReactNode; address?: string | null }) {
   const chars = splitEngraveChars(r.engrave_text ?? "");
   const font = r.engrave_font || DEFAULT_ENGRAVE_FONT;
   const bad = invalidEngraveChars(r.engrave_text ?? "", specials);
@@ -70,6 +71,7 @@ export function EngraveSheet({ r, first = true, specials, aside }: { r: EngraveS
           </div>
         </div>
       ))}
+      {address && <div className="flex items-start gap-2 border-t-[1.5px] border-black bg-amber-50 px-3 py-1.5 text-sm font-bold [print-color-adjust:exact]"><Icon name="map-pin" className="mt-0.5 h-4 w-4 shrink-0" /><span className="min-w-0 whitespace-pre-line break-words">ส่งไปที่ (ไม่ใช่ตามใบปะหน้า): {address}</span></div>}
       </div>
       {aside && <div className="flex w-[170px] shrink-0 items-center border-l-[1.5px] border-black p-1 [print-color-adjust:exact]">{aside}</div>}
     </div>

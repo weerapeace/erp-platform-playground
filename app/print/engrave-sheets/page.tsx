@@ -22,6 +22,7 @@ import { EngraveSheet } from "@/components/engrave-sheet";
 import { EngraveLookImage, useAttachRealLook, useEngraveLooks } from "@/components/engrave-look";
 import { useT } from "@/components/i18n";
 import { engraveLookReady } from "@/lib/engrave-look";
+import { instructionAddress, type CommandDetail } from "@/lib/order-ops";
 
 type Row = { id: string; order_no: string; sku: string | null; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; engrave_font: string | null };
 
@@ -36,6 +37,8 @@ function Sheets() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [specials, setSpecials] = useState<string[]>([]);
+  /** 📍 ที่อยู่ส่งต่อเลขออเดอร์ (จากคำสั่ง "อื่นๆ" ของออเดอร์เดียวกัน · 2026-12-18) */
+  const [addrs, setAddrs] = useState<Record<string, string>>({});
   const cardIds = (sp.get("cards") ?? "").split(",").filter(Boolean);
   const [cards, setCards] = useState<{ id: string; order_no: string | null; doc: CardDoc }[]>([]);
   useEffect(() => {
@@ -69,7 +72,15 @@ function Sheets() {
       .then((j: { rows?: Row[]; error?: string }) => {
         if (j.error) throw new Error(j.error);
         const map = new Map((j.rows ?? []).map((r) => [r.id, r]));
-        setRows(ids.map((id) => map.get(id)).filter((r): r is Row => !!r && !!r.engrave_text));
+        const list = ids.map((id) => map.get(id)).filter((r): r is Row => !!r && !!r.engrave_text);
+        setRows(list);
+        const nos = [...new Set(list.map((r) => r.order_no).filter(Boolean))];
+        if (nos.length) apiFetch(`/api/order-ops?t=instructions&orders=${encodeURIComponent(nos.join(","))}&page_size=200`).then((r2) => r2.json())
+          .then((j2: { rows?: { order_no: string | null; command_details?: Record<string, CommandDetail> | null }[] }) => {
+            const m: Record<string, string> = {};
+            for (const x of j2.rows ?? []) { const a = instructionAddress(x.command_details); if (a && x.order_no && !m[x.order_no]) m[x.order_no] = a; }
+            setAddrs(m);
+          }).catch(() => {});
       })
       .catch((e: Error) => setError(e.message || "โหลดไม่สำเร็จ"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -110,7 +121,7 @@ function Sheets() {
         {cards.length > 0 && <button onClick={printAll} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"><Icon name="printer" /> พิมพ์ทั้งหมด</button>}
       </div>
       <div className="mx-auto max-w-[270mm] bg-white p-3 print:max-w-none print:p-0">
-        {rows.map((r, idx) => <EngraveSheet key={r.id} r={r} first={idx === 0} specials={specials} aside={asideOf(r)} />)}
+        {rows.map((r, idx) => <EngraveSheet key={r.id} r={r} first={idx === 0} specials={specials} aside={asideOf(r)} address={addrs[r.order_no] ?? null} />)}
         {!rows.length && <p className="p-6 text-center text-sm text-slate-500">รายการที่เลือกไม่มีชื่อสลัก</p>}
       </div>
       {cardHtml && (
