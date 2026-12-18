@@ -7,6 +7,8 @@
  *   2026-12-01: ป๊อปจับคู่ = ของกลาง SkuMatchDialog (ยืนยัน / สร้าง SKU ใหม่ / สร้างครบทุกไซซ์ / เลือกเอง / ไม่ต้องจับคู่)
  *     + ติ๊กหลายแถว "สร้าง SKU ไซซ์ตามที่เดา" (ตัวสร้าง SKU กลาง /api/skus/variant-matrix) แล้วจับคู่ให้
  * ของกลาง: DataTable · ERPModal · SkuPicker · SkuMatchDialog · useToast · ข้อมูล /api/online-stock/match · กติกา lib/online-stock-match
+ *   2026-12-18 (เจ้าของเลือก): รหัสชุด A+B / ชุด(A,B) = ของหลายชิ้นขายรวม → ตัวกรอง "เป็นชุด" · ป้ายชิ้นในชุด · ปุ่มสร้างชุด (SetCreateModal)
+ *     ไม่เดาเป็นชิ้นเดียว (ยืนยันทั้งหมดไม่รวมชุด) · ร่างชุด = /api/sku-sets/drafts?scope=match · คู่ที่เคยผูกชุดเป็นชิ้นเดียว → ตัวกรอง "ชุดที่ผูกผิด" แก้เป็นชุด
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toneClass } from "@/lib/tone";
@@ -19,6 +21,9 @@ import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { SkuMatchDialog } from "@/components/sku-matcher";
 import { SkuAutoMatchButton } from "@/components/sku-matcher/auto-match";
 import { NewColourButton } from "@/components/sku-matcher/new-colour";
+import { SetCreateModal } from "@/components/online-stock/set-create-modal";
+import { parseAnySetCode } from "@/lib/sku-set";
+import type { SetDraftOut } from "@/app/api/sku-sets/drafts/route";
 import { sizeOfCode, sizeSiblings, nameWithSize } from "@/lib/sku-matcher";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
@@ -30,8 +35,13 @@ import { CONFIDENCE_LABEL, CONFIDENCE_LABEL_EN, HIGH_SCORE, DEFAULT_ENGRAVE_RULE
 import { listingState, notSelling } from "@/lib/sku-auto-match";
 import type { MatchQueue, MatchQueueItem, MatchedItem, MatchPrev } from "@/lib/online-stock-match-server";
 
-type Row = MatchQueueItem & Record<string, unknown> & { shop_label: string; sug_code: string; sug_conf: string; sale_text: string; not_selling: boolean };
-type MRow = MatchedItem & Record<string, unknown> & { shop_label: string; status: string };
+type Row = MatchQueueItem & Record<string, unknown> & { shop_label: string; sug_code: string; sug_conf: string; sale_text: string; not_selling: boolean; is_set: boolean };
+type MRow = MatchedItem & Record<string, unknown> & { shop_label: string; status: string; wrong_set: boolean };
+/** คีย์หาร่างชุดของรหัสร้าน (ร้าน|รหัสตัวพิมพ์ใหญ่) */
+const setKey = (shop: string, code: string) => `${shop}|${code.trim().toUpperCase()}`;
+const isSetCode = (code: string) => !!parseAnySetCode(code, { plus: true });
+/** แถวที่เป็นชุด = รหัสแบบชุด และไม่มี SKU รหัสตรงตัว (มี SKU ชื่อ "A+B" อยู่แล้ว เช่น วัตถุดิบ ZH-…+P-01 = ชิ้นเดียว ตัวเดาเจอเอง) */
+const isSetRow = (x: { code: string; suggestion: unknown }) => !x.suggestion && isSetCode(x.code);
 type Save = { shop: StockShop; code: string; brand_id: string | null; sku_id: string | null; ignore?: boolean };
 type BatchMeta = { id: string; at: string; by: string | null; label: string; count: number; undone_at: string | null };
 const whenTh = (iso: string) => new Date(iso).toLocaleString(tr("th-TH", "en-GB"), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
@@ -63,6 +73,13 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const [undoAsk, setUndoAsk] = useState<BatchMeta | null>(null);
   const [engraveEdit, setEngraveEdit] = useState<{ letters: string; maxDigits: number; enabled: boolean } | null>(null);
   const engrave: EngraveRules = data?.engrave ?? DEFAULT_ENGRAVE_RULES;
+  // ชุดสินค้าจากรหัสร้าน (2026-12-18)
+  const canCreateSet = canEdit && can("products.edit");
+  const [setDrafts, setSetDrafts] = useState<SetDraftOut[] | null>(null);
+  const [setErr, setSetErr] = useState(false);
+  const [onlySets, setOnlySets] = useState(false);
+  const [onlyWrong, setOnlyWrong] = useState(false);
+  const [setAsk, setSetAsk] = useState<SetDraftOut[] | null>(null);
   const BULK_MAX = 2000;
 
   const load = useCallback(async (fresh = false) => {
@@ -77,6 +94,27 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
     finally { setLoading(false); }
   }, [shop, t]);
   useEffect(() => { void load(); }, [load]);
+  const loadSets = useCallback(async () => {
+    setSetErr(false);
+    try {
+      const r = await apiFetch("/api/sku-sets/drafts?scope=match"); const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error);
+      setSetDrafts((j.drafts ?? []) as SetDraftOut[]);
+    } catch { setSetErr(true); }
+  }, []);
+  useEffect(() => { void loadSets(); }, [loadSets]);
+  const draftOf = useMemo(() => {
+    const m = new Map<string, SetDraftOut>();
+    for (const d of setDrafts ?? []) for (const c of d.shop_codes) m.set(setKey(c.shop, c.code), d);
+    return m;
+  }, [setDrafts]);
+  /** ติ๊กหลายแถว → ร่างชุดไม่ซ้ำ (ชุดเดียวกันหลายร้าน = ร่างเดียว) */
+  const openSets = (rows: { shop: string; code: string }[]) => {
+    const seen = new Set<string>(); const out: SetDraftOut[] = [];
+    for (const r of rows) { const d = draftOf.get(setKey(r.shop, r.code)); if (d && !seen.has(d.set_code)) { seen.add(d.set_code); out.push(d); } }
+    if (!out.length) { toast.error(setDrafts ? t("แถวที่เลือกไม่ใช่รหัสชุด", "The selected rows aren't set codes") : t("กำลังอ่านชิ้นในชุด ลองอีกครั้ง", "Still reading set pieces — try again")); return; }
+    setSetAsk(out.slice(0, 100));
+  };
 
   const post = async (items: Save[], opts: { undo?: boolean; msg?: string; batchLabel?: string } = {}): Promise<boolean> => {
     if (!items.length) return false;
@@ -163,17 +201,22 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const saleOf = (x: MatchQueueItem) => { const state = listingState(x.listing_status); return { state, not: notSelling({ listing_state: state, sold_365: x.sold_365 ?? 0 }) }; };
   const notSellingCount = useMemo(() => (data?.items ?? []).filter((x) => x.shop === shop && saleOf(x).not).length, [data, shop]);
   const queue: Row[] = useMemo(() => (data?.items ?? [])
-    .filter((x) => x.shop === shop && (!conf || (conf === "none" ? !x.suggestion : x.suggestion?.confidence === conf)) && (!onlyNotSelling || saleOf(x).not))
-    .map((x) => { const s = saleOf(x); return { ...x, shop_label: STOCK_SHOP_LABEL[x.shop], sug_code: x.suggestion?.code ?? "", sug_conf: x.suggestion ? t(CONFIDENCE_LABEL[x.suggestion.confidence], CONFIDENCE_LABEL_EN[x.suggestion.confidence]) : "",
-      not_selling: s.not, sale_text: `${s.state === "closed" ? t("ปิดขาย", "Closed") : s.state === "open" ? t("เปิดขาย", "On sale") : t("ร้านไม่บอกสถานะ", "No status from shop")} · ${x.sold_365 ? t(`ขาย 1 ปี ${x.sold_365} ชิ้น`, `Sold ${x.sold_365} in 1 yr`) : t("ไม่มีขายใน 1 ปี", "No sales in 1 yr")}` }; }), [data, shop, conf, onlyNotSelling, t]);
-  const matched: MRow[] = useMemo(() => (data?.matched ?? []).filter((x) => !mShop || x.shop === mShop)
-    .map((x) => ({ ...x, shop_label: STOCK_SHOP_LABEL[x.shop], status: x.ignored ? t("ไม่ต้องจับคู่", "Don't match") : x.sku_code ?? "—" })), [data, mShop, t]);
+    .filter((x) => { const set = isSetRow(x); return x.shop === shop && (!onlySets || set) && (!conf || (conf === "none" ? !x.suggestion && !set : x.suggestion?.confidence === conf)) && (!onlyNotSelling || saleOf(x).not); })
+    .map((x) => { const s = saleOf(x); const set = isSetRow(x); const d = set ? draftOf.get(setKey(x.shop, x.code)) : undefined; return { ...x, shop_label: STOCK_SHOP_LABEL[x.shop], is_set: set,
+      sug_code: d ? d.parts.map((p) => p.sku_code ?? p.code).join(" + ") : x.suggestion?.code ?? "", sug_conf: set ? t("ชุด", "Set") : x.suggestion ? t(CONFIDENCE_LABEL[x.suggestion.confidence], CONFIDENCE_LABEL_EN[x.suggestion.confidence]) : "",
+      not_selling: s.not, sale_text: `${s.state === "closed" ? t("ปิดขาย", "Closed") : s.state === "open" ? t("เปิดขาย", "On sale") : t("ร้านไม่บอกสถานะ", "No status from shop")} · ${x.sold_365 ? t(`ขาย 1 ปี ${x.sold_365} ชิ้น`, `Sold ${x.sold_365} in 1 yr`) : t("ไม่มีขายใน 1 ปี", "No sales in 1 yr")}` }; }), [data, shop, conf, onlyNotSelling, onlySets, draftOf, t]);
+  const setCount = useMemo(() => (data?.items ?? []).filter((x) => x.shop === shop && isSetRow(x)).length, [data, shop]);
+  // คู่ที่ผูกรหัสชุดไว้กับ SKU ของชิ้นใดชิ้นหนึ่งในชุด (เช่น ยืนยัน "น่าจะใช่" ไปเป็นชิ้นแรก) = ผูกผิด (ข้อ 4)
+  const wrongSet = useCallback((x: MatchedItem) => { if (x.ignored || !x.sku_id || !isSetCode(x.code)) return false; const d = draftOf.get(setKey(x.shop, x.code)); return !!d && d.set_sku?.id !== x.sku_id && d.parts.some((p) => p.sku_id === x.sku_id); }, [draftOf]);
+  const matched: MRow[] = useMemo(() => (data?.matched ?? []).filter((x) => (!mShop || x.shop === mShop) && (!onlyWrong || wrongSet(x)))
+    .map((x) => ({ ...x, shop_label: STOCK_SHOP_LABEL[x.shop], wrong_set: wrongSet(x), status: x.ignored ? t("ไม่ต้องจับคู่", "Don't match") : x.sku_code ?? "—" })), [data, mShop, onlyWrong, wrongSet, t]);
+  const wrongCount = useMemo(() => (data?.matched ?? []).filter(wrongSet).length, [data, wrongSet]);
 
   // รหัสไซซ์ (เดาจากการตัดไซซ์) ไม่รวมเข้า SKU สี — ไซซ์ต้องมี SKU ของตัวเอง (เจ้าของสั่ง 2026-12-01) → ใช้ "สร้าง SKU ไซซ์" / "จับคู่อัตโนมัติ"
   const isSizeGuess = (r: Row) => !!r.suggestion?.why.startsWith("ตัดไซซ์");
   const accept = async (rows: Row[]) => {
     const sized = rows.filter(isSizeGuess).length;
-    const ok = rows.filter((r) => r.suggestion && !isSizeGuess(r));
+    const ok = rows.filter((r) => r.suggestion && !isSizeGuess(r) && !r.is_set);   // รหัสชุดไม่ยืนยันเป็นชิ้นเดียว (ข้อ 1)
     if (sized) toast.info(t(`ข้าม ${n0(sized)} รหัสที่เป็นไซซ์ — ไซซ์ต้องมี SKU ของตัวเอง ใช้ "สร้าง SKU ไซซ์" หรือ "จับคู่อัตโนมัติ" แทน`, `Skipped ${n0(sized)} size codes — each size needs its own SKU. Use "Create size SKUs" or "Auto match" instead`));
     if (ok.length) await post(ok.map((r) => ({ shop: r.shop, code: r.code, brand_id: r.brand_id, sku_id: r.suggestion!.sku_id })), { msg: t("จับคู่แล้ว", "Matched") });
   };
@@ -193,6 +236,16 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
     { id: "sold_30", accessorKey: "sold_30", header: t("ขาย 30 วัน", "Sold 30d"), size: 80, meta: { help: t("ขายได้กี่ชิ้นใน 30 วันล่าสุดด้วยรหัสนี้ — ตัวขายดีขึ้นก่อน ทำก่อนได้ผลกับยอดสต๊อกมากสุด", "Units sold with this code in the last 30 days — best sellers first; doing these first helps stock accuracy most") }, cell: ({ row }) => row.original.sold_30 ? <span className="tabular-nums font-medium text-slate-800">{n0(row.original.sold_30)}</span> : <span className="text-slate-300">0</span> },
     { id: "stock", accessorKey: "stock", header: t("ยอดบนร้าน", "Shop stock"), size: 80, cell: ({ row }) => <span className="tabular-nums">{row.original.stock == null ? "?" : n0(row.original.stock)}</span> },
     { id: "sug_code", accessorKey: "sug_code", header: t("ระบบเดาว่าเป็น", "System guess"), size: 230, cell: ({ row }) => {
+      if (row.original.is_set) {
+        const d = draftOf.get(setKey(row.original.shop, row.original.code));
+        if (!d) return <span className="text-xs text-slate-400">{setErr ? t("ชุด · อ่านชิ้นไม่สำเร็จ", "Set · couldn't read pieces") : t("ชุด · กำลังหาชิ้น…", "Set · finding pieces…")}</span>;
+        const miss = d.parts.filter((p) => !p.sku_id).length;
+        return <div className="min-w-0 text-[11px] leading-snug">
+          <span className={`rounded px-1.5 py-px ${d.exists_set_id ? toneClass("info") : miss ? toneClass("warning") : toneClass("success")}`}>{d.exists_set_id ? t("มีชุดนี้แล้ว — จับคู่ได้เลย", "Set exists — just match") : miss ? t(`ชุด · ขาด ${miss} ชิ้น`, `Set · ${miss} missing`) : t(`ชุด ${d.parts.reduce((a, p) => a + p.qty, 0)} ชิ้น`, `Set of ${d.parts.reduce((a, p) => a + p.qty, 0)}`)}</span>
+          {d.parts.map((p) => <div key={p.code} className="truncate"><span className={p.sku_id ? "text-emerald-600" : "text-rose-600"}><Icon value={p.sku_id ? "i:check" : "i:x"} /></span> <span className="font-mono text-slate-800">{p.sku_code ?? p.code}</span>{p.qty > 1 && <span className="text-slate-500"> ×{p.qty}</span>} <span className="text-slate-500">{p.sku_id ? p.sku_name ?? "" : t("ไม่พบในระบบ", "Not in system")}</span></div>)}
+          {d.shop_codes.length > 1 && <div className="text-slate-400">{t("ขายที่", "Sold on")} {[...new Set(d.shop_codes.map((c) => STOCK_SHOP_LABEL[c.shop as StockShop] ?? c.shop))].join(", ")}</div>}
+        </div>;
+      }
       const s = row.original.suggestion;
       if (!s) return <span className="text-xs text-slate-400">{t("เดาไม่ได้ — เลือกเอง", "No guess — pick manually")}</span>;
       return <div className="min-w-0"><span className="font-mono text-xs text-slate-800">{s.code}</span>{s.color && <span className="ml-1 text-[11px] text-slate-500">{s.color}</span>}
@@ -201,11 +254,13 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
     { id: "sug_conf", accessorKey: "sug_conf", header: t("ความมั่นใจ", "Confidence"), size: 80 },
   ];
   const qActions: RowAction<Row>[] = canEdit ? [
+    ...(canCreateSet ? [{ id: "set", label: t("สร้างชุด", "Create set"), variant: "success" as const, showLabel: true, defaultPlacement: "inline" as const, onClick: (r: Row) => openSets([r]), show: (r: Row) => r.is_set }] : []),
     { id: "accept", label: t("ยืนยันตามที่เดา", "Accept suggestion"), variant: "success", showLabel: true, defaultPlacement: "inline", onClick: (r) => isSizeGuess(r) ? setMatchFor(r) : void accept([r]), show: (r) => !!r.suggestion },
     { id: "pick", label: t("จับคู่ / สร้าง SKU ใหม่", "Match / create new SKU"), showLabel: true, onClick: (r) => setMatchFor(r) },
     { id: "ignore", label: t("ไม่ต้องจับคู่ (ไม่มีในระบบ)", "Don't match (not in system)"), onClick: (r) => void ignore([r]) },
   ] : [];
   const qBulk: BulkAction<Row>[] = canEdit ? [
+    ...(canCreateSet ? [{ label: t("สร้างชุดที่เลือก", "Create selected sets"), keepSelection: true, onClick: (rows: Row[]) => openSets(rows.filter((r) => r.is_set)) }] : []),
     { label: t("ยืนยันตามที่เดา", "Accept suggestion"), onClick: (rows) => void accept(rows) },
     { label: t("เลือก SKU เดียวกันให้ทั้งหมด", "Pick one SKU for all"), keepSelection: true, onClick: (rows) => setPick({ rows, value: null }) },
     ...(can("products.create") ? [{ label: t("สร้าง SKU ไซซ์ตามที่เดา + จับคู่", "Create guessed size SKUs + match"), keepSelection: true, onClick: (rows: Row[]) => setSizeAsk(rows) }] : []),
@@ -215,10 +270,11 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const mCols: ColumnDef<MRow>[] = [
     { id: "shop_label", accessorKey: "shop_label", header: t("ร้าน", "Shop"), size: 70 },
     { id: "code", accessorKey: "code", header: t("รหัสบนร้าน", "Shop code"), size: 200, cell: ({ row }) => <span className="font-mono text-xs">{row.original.code}</span> },
-    { id: "status", accessorKey: "status", header: t("SKU ในระบบ", "System SKU"), size: 200, cell: ({ row }) => row.original.ignored ? <span className="rounded bg-slate-100 px-1.5 py-px text-[11px] text-slate-600">{t("ไม่ต้องจับคู่", "Don't match")}</span> : <span className="font-mono text-xs">{row.original.sku_code ?? "—"}</span> },
+    { id: "status", accessorKey: "status", header: t("SKU ในระบบ", "System SKU"), size: 200, cell: ({ row }) => row.original.ignored ? <span className="rounded bg-slate-100 px-1.5 py-px text-[11px] text-slate-600">{t("ไม่ต้องจับคู่", "Don't match")}</span> : <span><span className="font-mono text-xs">{row.original.sku_code ?? "—"}</span>{row.original.wrong_set && <span className={`ml-1 rounded px-1.5 py-px text-[11px] ${toneClass("warning")}`} title={t("รหัสนี้เป็นชุดหลายชิ้น แต่ผูกไว้กับ SKU ชิ้นเดียว — ขายแล้วตัดสต๊อกไม่ครบ", "This code is a multi-piece set but is matched to a single SKU — sales won't deduct every piece")}>{t("ชุดผูกเป็นชิ้นเดียว", "Set matched as one piece")}</span>}</span> },
     { id: "updated_at", accessorKey: "updated_at", header: t("แก้ล่าสุด", "Last edited"), size: 120, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.updated_at ? whenTh(row.original.updated_at) : "—"}</span> },
   ];
   const mActions: RowAction<MRow>[] = canEdit ? [
+    ...(canCreateSet ? [{ id: "fixset", label: t("แก้เป็นชุด", "Fix as set"), variant: "success" as const, showLabel: true, defaultPlacement: "inline" as const, onClick: (r: MRow) => openSets([r]), show: (r: MRow) => r.wrong_set }] : []),
     { id: "change", label: t("เปลี่ยน SKU / สร้าง SKU ใหม่", "Change SKU / create new SKU"), onClick: (r) => setMatchFor(r) },
     { id: "unlink", label: t("ยกเลิกคู่", "Unmatch"), variant: "danger", onClick: (r) => void unlink([r]) },
   ] : [];
@@ -233,7 +289,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const all = prog();
   const highRows: Row[] = useMemo(() => (data?.items ?? [])
     .filter((x) => x.shop === shop && x.suggestion && x.suggestion.score >= HIGH_SCORE && !x.suggestion.why.startsWith("ตัดไซซ์"))
-    .map((x) => ({ ...x, shop_label: STOCK_SHOP_LABEL[x.shop], sug_code: x.suggestion?.code ?? "", sug_conf: "", sale_text: "", not_selling: false })), [data, shop]);
+    .map((x) => ({ ...x, shop_label: STOCK_SHOP_LABEL[x.shop], sug_code: x.suggestion?.code ?? "", sug_conf: "", sale_text: "", not_selling: false, is_set: false })), [data, shop]);
   const total = (k: keyof NonNullable<typeof st>[StockShop], only?: StockShop) => ONLINE_STOCK_SHOPS.reduce((a, s) => a + (!only || only === s ? st?.[s][k] ?? 0 : 0), 0);
   const chip = (on: boolean) => `rounded-full border px-3 py-1 text-xs ${on ? "border-blue-400 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
 
@@ -265,6 +321,12 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
           </span>
         </div>
       )}
+      {canCreateSet && wrongCount > 0 && !(sub === "matched" && onlyWrong) && (
+        <div className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${toneClass("warning")}`}>
+          <span><Icon value="i:alert-triangle" /> <b>{t(`รหัสชุด ${n0(wrongCount)} รหัสผูกไว้กับ SKU ชิ้นเดียว`, `${n0(wrongCount)} set codes are matched to a single SKU`)}</b> — {t("ขายชุดแล้วจะตัดสต๊อกแค่ชิ้นเดียว ควรแก้เป็นชุด", "selling the set only deducts one piece — fix them as sets")}</span>
+          <button type="button" onClick={() => { setSub("matched"); setMShop(""); setOnlyWrong(true); setResetKey((k) => k + 1); }} className="h-8 rounded-lg border border-amber-300 bg-white px-3 text-amber-800 hover:bg-amber-50">{t("ดูรายการ", "View list")}</button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={chip(sub === "queue")} onClick={() => setSub("queue")}>{t("ยังไม่จับคู่", "Unmatched")} {st ? n0(total("unmatched")) : "…"}</button>
         <button type="button" className={chip(sub === "matched")} onClick={() => setSub("matched")}>{t("จับคู่แล้ว/ไม่ต้องจับคู่", "Matched / don't match")} {data ? n0(matched.length) : "…"}</button>
@@ -273,6 +335,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
         {ONLINE_STOCK_SHOPS.map((s) => sub === "queue"
           ? <button key={s} type="button" className={chip(shop === s)} onClick={() => { setShop(s); setResetKey((k) => k + 1); }}>{STOCK_SHOP_LABEL[s]}{st ? ` ${n0(st[s].unmatched)}` : ""}</button>
           : <button key={s} type="button" className={chip(mShop === s)} onClick={() => setMShop(mShop === s ? "" : s)}>{STOCK_SHOP_LABEL[s]}</button>)}
+        {sub === "matched" && wrongCount > 0 && <button type="button" className={chip(onlyWrong)} onClick={() => { setOnlyWrong((v) => !v); setResetKey((k) => k + 1); }}>{t("ชุดที่ผูกผิด", "Wrongly matched sets")} {n0(wrongCount)}</button>}
         <span className="ml-auto flex flex-wrap gap-2"><NewColourButton canEdit={canEdit} canCreate={can("products.create")} onDone={() => { void load(true); onChanged(); }} /><SkuAutoMatchButton canEdit={canEdit} canCreate={can("products.create")} onDone={() => { void load(true); onChanged(); }} /></span>
       </div>
       {sub === "queue" && (
@@ -280,10 +343,11 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
           <span className="text-xs text-slate-500">{t("ตัวเดา:", "Guess:")}</span>
           {(["", "high", "medium", "low", "none"] as const).map((c) => (
             <button key={c || "all"} type="button" className={chip(conf === c)} onClick={() => setConf(c)}>
-              {c === "" ? t("ทั้งหมด", "All") : c === "none" ? t("เดาไม่ได้", "No guess") : t(CONFIDENCE_LABEL[c], CONFIDENCE_LABEL_EN[c])}{st && c ? ` ${n0(total(c, shop))}` : ""}
+              {c === "" ? t("ทั้งหมด", "All") : c === "none" ? t("เดาไม่ได้", "No guess") : t(CONFIDENCE_LABEL[c], CONFIDENCE_LABEL_EN[c])}{st && c ? ` ${n0(c === "none" ? Math.max(0, total(c, shop) - setCount) : total(c, shop))}` : ""}
             </button>
           ))}
           <span className="mx-1 h-5 w-px bg-slate-200" />
+          <button type="button" className={chip(onlySets)} onClick={() => { setOnlySets((v) => !v); setResetKey((k) => k + 1); }} title={t("รหัสแบบ A+B หรือ ชุด(A,B) = ของหลายชิ้นขายรวมกัน → สร้างเป็นชุดสินค้า", "Codes like A+B or SET(A,B) = several items sold together → create a product set")}>{t("เป็นชุด", "Sets")} {data ? n0(setCount) : "…"}</button>
           <button type="button" className={chip(onlyNotSelling)} onClick={() => { setOnlyNotSelling((v) => !v); setResetKey((k) => k + 1); }} title={t("รายการบนร้านปิดขาย + ไม่มีขายใน 1 ปี — มักเป็นตัวโปร/ลงซ้ำชั่วคราว ติ๊กแล้วกด ไม่ต้องจับคู่ ได้", "Listing closed on the shop + no sales in 1 year — usually a promo or temporary duplicate; tick and press Don't match")}>{t("ไม่ได้ขาย", "Not selling")} {data ? n0(notSellingCount) : "…"}</button>
           {canEdit && (conf === "high" || conf === "medium") && queue.length > 0 && (
             <button type="button" disabled={saving} onClick={() => setBulkAsk(queue.slice(0, BULK_MAX))} className="ml-auto h-8 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
@@ -314,6 +378,8 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
       <ConfirmDialog open={!!sizeAsk} onClose={() => setSizeAsk(null)} loading={saving} title={t(`สร้าง SKU ไซซ์ให้ ${n0(sizeAsk?.length ?? 0)} รหัส?`, `Create size SKUs for ${n0(sizeAsk?.length ?? 0)} codes?`)}
         message={t("ระบบจะสร้าง SKU ใหม่ตามรหัสบนร้าน (เช่น MGN188-03L) ใต้รุ่นเดียวกับสีที่เดา คัดลอกสี/ราคา ใส่ไซซ์ในชื่อ แล้วจับคู่ให้ · เฉพาะแถวที่เดาจากการตัดไซซ์ · รหัสที่มีอยู่แล้วไม่สร้างซ้ำ · SKU ใหม่ต้องนับสต็อกแยก · แก้/ปิด SKU ภายหลังได้ที่หน้า SKU", "New SKUs are created from the shop codes (e.g. MGN188-03L) under the same model as the guessed colour, copying colour/price and adding the size to the name, then matched · Only rows guessed from a size suffix · Existing codes aren't created again · New SKUs need their own stock count · Edit/close SKUs later on the SKU page")}
         confirmText={t("สร้าง + จับคู่", "Create + match")} onConfirm={() => { const rows = sizeAsk ?? []; setSizeAsk(null); void createSizes(rows); }} />
+
+      <SetCreateModal drafts={setAsk} onClose={() => setSetAsk(null)} onDone={() => { setSetAsk(null); setResetKey((k) => k + 1); void load(true); void loadSets(); onChanged(); }} />
 
       <SkuMatchDialog item={matchFor ? {
           code: matchFor.code, label: (matchFor as Row).label ?? null, source: `${STOCK_SHOP_LABEL[matchFor.shop]}`,

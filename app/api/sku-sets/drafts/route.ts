@@ -3,10 +3,12 @@
  *   รหัสอย่าง LM-GS140(MGN369-01L,TTM061-04) บอกสูตรชุดอยู่แล้ว → ร่างให้คนตรวจก่อนบันทึก (ไม่สร้างเอง)
  *   ชุดเดียวกันหลายไซซ์ → ชุดแยกต่อไซซ์ LM-GS140-L / -M / -S (กฎ "ไซซ์ต้องมี SKU ของตัวเอง")
  *
+ *   GET ?scope=match          → { drafts } ของหน้าจับคู่สินค้า: รหัสแบบ A+B ด้วย (SHB05-04+BSAC007-06 → รหัสชุด = รหัสบนร้าน) · ตัวเลือกบนร้านอย่างเดียว (2026-12-18)
  *   GET                       → { drafts } — ที่มา: ตัวเลือกบนร้าน (platform_catalog_listings) + รายการออเดอร์ 1 ปี
  *   POST { drafts:[{ set_code, name, items:[{sku_id, qty}], shop_codes:[{shop, code, brand_id}] }] }
  *                             → สร้างชุด (+ SKU ของชุดถ้ายังไม่มี) + จับคู่รหัสร้าน → SKU ของชุด (ตารางกลาง marketplace_sku_mappings ผ่าน saveMatches)
  *                               ตอบ undo = ข้อมูลไว้ย้อนทั้งชุด
+ *                             · ชุดที่มีอยู่แล้ว ส่ง existing_set_sku_id = แค่จับคู่ ไม่สร้างใหม่ (2026-12-18)
  *   POST { undo }             → ย้อน: ชุดลงถังขยะ · คู่รหัสร้านกลับค่าเดิม (เฉพาะที่ยังชี้ SKU ของชุด) · รายการออเดอร์ที่เติมให้กลับเป็นว่าง · SKU ที่สร้างให้ = ปิดใช้ (ไม่ลบ)
  * สิทธิ์ products.view (ดู) / products.edit (บันทึก) · audit ทุกขั้น
  * ⚠️ ไม่ส่งอะไรขึ้นร้าน ไม่ตัดสต๊อก — แค่บันทึกสูตรชุด + คู่รหัสในระบบเรา
@@ -17,7 +19,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
-import { parseShopSetCode, planSetDrafts, defaultSetName, type ShopSetCode } from "@/lib/sku-set";
+import { parseAnySetCode, planSetDrafts, defaultSetName, type ShopSetCode } from "@/lib/sku-set";
 import { createSet } from "@/lib/sku-set-server";
 import { loadShopVariants, saveMatches, type MatchPrev } from "@/lib/online-stock-match-server";
 import { platformIds } from "@/lib/online-stock-server";
@@ -58,30 +60,43 @@ function candidateCodes(inner: string): string[] {
   return [...out];
 }
 
-async function loadDrafts(admin: Admin): Promise<SetDraftOut[]> {
+/**
+ * opts.plus  = อ่านรหัสแบบ A+B ด้วย (หน้าจับคู่สินค้า · เจ้าของเลือก 2026-12-18) — ค่าเริ่ม = แบบวงเล็บอย่างเดียว (หน้าชุดสินค้าเดิม)
+ * opts.orders = นับยอดขาย/รหัสจากรายการออเดอร์ 1 ปีด้วย (หน้าจับคู่ไม่ต้อง — ใช้แค่ตัวเลือกบนร้าน เร็วกว่า)
+ */
+async function loadDrafts(admin: Admin, opts: { plus?: boolean; orders?: boolean } = { orders: true }): Promise<SetDraftOut[]> {
   // 1) รหัสบนร้าน (ตัวเลือกที่ยังขายอยู่) + 2) รหัสในรายการออเดอร์ 1 ปี (นับยอดขาย)
+  const parse = (c: string | null | undefined) => parseAnySetCode(c, { plus: opts.plus });
   const [variants, pids] = await Promise.all([loadShopVariants(admin), platformIds(admin)]);
   const shopOfPid = new Map([...pids].map(([shop, id]) => [id, shop]));
   const codes = new Map<string, ShopSetCode & { brand_id: string | null }>();
-  for (const v of variants.values()) if (parseShopSetCode(v.code)) codes.set(mapKey(v.shop, v.code), { code: v.code, shop: v.shop, brand_id: v.brand, sold: 0 });
+  for (const v of variants.values()) if (parse(v.code)) codes.set(mapKey(v.shop, v.code), { code: v.code, shop: v.shop, brand_id: v.brand, sold: 0 });
+  if (opts.orders) await addOrderCodes(admin, codes, shopOfPid, parse);
+  if (!codes.size) return [];
+  return resolveDrafts(admin, codes, parse, opts);
+}
+
+async function addOrderCodes(admin: Admin, codes: Map<string, ShopSetCode & { brand_id: string | null }>, shopOfPid: Map<string, StockShop>, parse: (c: string | null | undefined) => { base: string; inner: string } | null) {
   const since = new Date(Date.now() - 365 * 86400_000).toISOString();
   const items = await fetchAllPages<{ sku_code: string | null; qty: number | null; po: { platform_id: string | null; brand_id: string | null; source: string | null } | null }>((a, b) => admin.from("platform_order_items")
     .select("sku_code, qty, po:platform_orders!inner(platform_id, brand_id, source, ordered_at)").like("sku_code", "%(%").gte("po.ordered_at", since).order("id").range(a, b) as never);
   for (const it of items) {
     const code = it.sku_code?.trim(); const po = Array.isArray(it.po) ? it.po[0] : it.po;
-    if (!code || !parseShopSetCode(code) || !po || po.source === "email") continue;
+    if (!code || !parse(code) || !po || po.source === "email") continue;
     const shop = po.platform_id ? shopOfPid.get(po.platform_id) : undefined; if (!shop) continue;
     const k = mapKey(shop, code);
     const cur = codes.get(k) ?? codes.set(k, { code, shop, brand_id: po.brand_id, sold: 0 }).get(k)!;
     cur.sold = (cur.sold ?? 0) + (Number(it.qty) || 1);
     if (!cur.brand_id) cur.brand_id = po.brand_id;
   }
-  if (!codes.size) return [];
+}
+
+async function resolveDrafts(admin: Admin, codes: Map<string, ShopSetCode & { brand_id: string | null }>, parse: (c: string | null | undefined) => { base: string; inner: string } | null, opts: { plus?: boolean }): Promise<SetDraftOut[]> {
 
   // SKU ที่มีจริง (รหัสตรง + รหัสตัด "/เลข" แบบเดียวกับตัวจับคู่รหัสร้าน)
   const cands = new Set<string>();
-  for (const c of codes.values()) for (const x of candidateCodes(parseShopSetCode(c.code)!.inner)) { cands.add(x); cands.add(x.toUpperCase()); }
-  const bases = [...new Set([...codes.values()].map((c) => parseShopSetCode(c.code)!.base))];
+  for (const c of codes.values()) for (const x of candidateCodes(parse(c.code)!.inner)) { cands.add(x); cands.add(x.toUpperCase()); }
+  const bases = [...new Set([...codes.values()].map((c) => parse(c.code)!.base))];
   const known = new Map<string, { id: string; code: string; name: string | null }>();
   for (const part of chunks([...cands], 300)) {
     const { data } = await admin.from("skus_v2").select("id, code, name_th").in("code", part);
@@ -96,7 +111,7 @@ async function loadDrafts(admin: Admin): Promise<SetDraftOut[]> {
     for (const s of (data ?? []) as { id: string; code: string; name_th: string | null }[]) slash.set(slashlessKey(s.code), { id: s.id, code: s.code, name: s.name_th });
   }
   const find = (code: string) => known.get(code.toUpperCase()) ?? slash.get(slashlessKey(code)) ?? null;
-  const drafts = planSetDrafts([...codes.values()], (c) => !!find(c));
+  const drafts = planSetDrafts([...codes.values()], (c) => !!find(c), { plus: opts.plus });
 
   // SKU ของชุด / ชุดที่มีอยู่แล้ว
   const setCodes = [...new Set([...drafts.map((d) => d.set_code), ...bases])];
@@ -128,14 +143,17 @@ async function loadDrafts(admin: Admin): Promise<SetDraftOut[]> {
 export async function GET(request: NextRequest) {
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
   try {
-    const drafts = await loadDrafts(supabaseAdmin());
+    // ?scope=match = หน้าจับคู่สินค้า: อ่าน A+B ด้วย · ไม่โหลดออเดอร์ (เร็ว)
+    const match = request.nextUrl.searchParams.get("scope") === "match";
+    const drafts = await loadDrafts(supabaseAdmin(), match ? { plus: true, orders: false } : { orders: true });
     return NextResponse.json({ drafts, error: null });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "โหลดร่างชุดไม่สำเร็จ" }, { status: 500 });
   }
 }
 
-type DraftIn = { set_code?: string; name?: string; items?: { sku_id: string; qty: number }[]; shop_codes?: { shop: string; code: string; brand_id?: string | null }[] };
+/** existing_set_sku_id = ชุดนี้มีอยู่แล้ว → ไม่สร้างใหม่ แค่จับคู่รหัสร้านเข้า SKU ของชุดเดิม (หน้าจับคู่ · แก้คู่ที่ผูกผิด) */
+type DraftIn = { set_code?: string; name?: string; items?: { sku_id: string; qty: number }[]; shop_codes?: { shop: string; code: string; brand_id?: string | null }[]; existing_set_sku_id?: string | null };
 
 export async function POST(request: NextRequest) {
   const denied = await guardApi(request, "products.edit"); if (denied) return denied;
@@ -150,6 +168,13 @@ export async function POST(request: NextRequest) {
   const undo: DraftUndo = { bundle_ids: [], created_sku_ids: [], set_skus: [], mappings: [], previous: [], order_items: [] };
   const failed: string[] = [];
   for (const d of list) {
+    if (d.existing_set_sku_id) {
+      const { data: live } = await admin.from("sku_bundles").select("id").eq("kind", "set").eq("set_sku_id", d.existing_set_sku_id).not("is_active", "is", false).maybeSingle();
+      if (!live) { failed.push(`${d.set_code ?? ""}: ไม่พบชุดเดิม (อาจอยู่ในถังขยะ)`); continue; }
+      undo.set_skus.push(d.existing_set_sku_id);
+      for (const c of d.shop_codes ?? []) if (isStockShop(c.shop) && c.code) undo.mappings.push({ shop: c.shop, code: c.code, sku_id: d.existing_set_sku_id });
+      continue;
+    }
     const code = (d.set_code ?? "").trim();
     const { data: before } = await admin.from("skus_v2").select("id").eq("code", code).maybeSingle();
     const r = await createSet(admin, { name: d.name ?? code, new_code: code, items: d.items ?? [] }, actor);

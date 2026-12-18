@@ -90,6 +90,24 @@ export function parseShopSetCode(code: string | null | undefined): { base: strin
 }
 
 /**
+ * รหัสชุดแบบต่อกันด้วย "+" ไม่มีวงเล็บ เช่น SHB05-04+BSAC007-06 (เจ้าของเลือก 2026-12-18 · หน้าจับคู่สินค้า)
+ *   รหัสชุด = รหัสบนร้านตามที่เห็น (ตัวพิมพ์ใหญ่ · ร้านต่างกันแค่ตัวพิมพ์ = ชุดเดียวกัน)
+ *   ทุกชิ้นต้องหน้าตาเป็นรหัส (ขึ้นต้นตัวอักษร/ตัวเลข · มีตัวเลข · ใช้ได้แค่ - / . _ #) ไม่งั้น null — กันข้อความอย่าง "ฟรี+ของแถม"
+ */
+export function parsePlusSetCode(code: string | null | undefined): { base: string; inner: string } | null {
+  const c = (code ?? "").trim();
+  if (!c.includes("+") || /[()\s,]/.test(c)) return null;
+  const parts = c.split("+");
+  if (parts.length < 2 || parts.some((x) => !/^[A-Za-z0-9][A-Za-z0-9\-/._#]*$/.test(x) || !/\d/.test(x) || !/[A-Za-z]/.test(x))) return null;
+  return { base: c.toUpperCase(), inner: parts.join("+") };
+}
+
+/** รหัสชุดแบบไหนก็ได้ — base(ชิ้น,ชิ้น) · หรือถ้า opts.plus = ชิ้น+ชิ้น ด้วย */
+export function parseAnySetCode(code: string | null | undefined, opts: { plus?: boolean } = {}): { base: string; inner: string } | null {
+  return parseShopSetCode(code) ?? (opts.plus ? parsePlusSetCode(code) : null);
+}
+
+/**
  * แยกชิ้นในวงเล็บ — ร้านใช้ตัวคั่นปน ( , + / ) แต่ "/" ก็อยู่ในรหัสจริงด้วย (MGN236-01/1L · ไซซ์แหวน LJRG31-01/49)
  * วิธี: ตัดด้วย , และ + ก่อน → ก้อนที่ยังไม่ใช่รหัสที่มีจริง ลองตัดด้วย "/" แล้วต่อกลับให้ได้รหัสที่มีจริงยาวสุด
  * isKnown(code) = มี SKU รหัสนี้ในระบบไหม (เทียบตัวพิมพ์ใหญ่) · ชิ้นที่หาไม่เจอ = คืนรหัสตามที่เห็น (known=false) ให้คนเลือกเอง
@@ -140,11 +158,11 @@ export type SetDraft = {
  * รหัสบนร้านที่มีสูตรในวงเล็บ → ร่างชุด (ข้อเสนอ 1+2 · เจ้าของเลือก 2026-12-03)
  * รหัสเดียวกันหลายร้าน = ชุดเดียว · base เดียวกันแต่สูตรต่าง (ไซซ์) = ชุดแยกต่อไซซ์ "base-ไซซ์" (กฎ "ไซซ์ต้องมี SKU ของตัวเอง")
  */
-export function planSetDrafts(codes: readonly ShopSetCode[], isKnown: (code: string) => boolean): SetDraft[] {
+export function planSetDrafts(codes: readonly ShopSetCode[], isKnown: (code: string) => boolean, opts: { plus?: boolean } = {}): SetDraft[] {
   const byBase = new Map<string, Map<string, ShopSetCode[]>>();
   for (const c of codes) {
-    const p = parseShopSetCode(c.code); if (!p) continue;
-    const inner = p.inner.replace(/\s+/g, "");
+    const p = parseAnySetCode(c.code, opts); if (!p) continue;
+    const inner = p.inner.replace(/\s+/g, "").toUpperCase();
     const m = byBase.get(p.base) ?? byBase.set(p.base, new Map()).get(p.base)!;
     (m.get(inner) ?? m.set(inner, []).get(inner)!).push(c);
   }

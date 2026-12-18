@@ -33,6 +33,13 @@ describe("suggestSku", () => {
   it("รุ่นมี SKU เดียว = เดา", () => {
     expect(suggestSku("ZZZ", "ไม่รู้", new Map(), [sku("ONLY-01")])).toMatchObject({ confidence: "low" });
   });
+  it("รหัสชุด A+B / ชุด(A,B) = ไม่เดาเป็นชิ้นเดียว (2026-12-18)", () => {
+    const parent = [sku("SHB05-04", "เทา"), sku("SHB05-08", "เหลืองอ่อน")];
+    const byCode = new Map([["SHB05-04", parent[0]]]);
+    expect(suggestSku("SHB05-04+BSAC007-06", "Color: เทา | 04", byCode, parent)).toBeNull();
+    expect(suggestSku("LM-GS140(SHB05-04,TTM061-04)", "เทา", byCode, parent)).toBeNull();
+    expect(suggestSku("SHB05-04+BSAC007-06", null, new Map([["SHB05-04+BSAC007-06", parent[0]]]), parent)).toMatchObject({ confidence: "high" });
+  });
   it("ไม่มีอะไรเลย = null", () => {
     expect(suggestSku("IG-P001-S09", null, new Map(), [])).toBeNull();
     expect(suggestSku(null, null, new Map(), [])).toBeNull();

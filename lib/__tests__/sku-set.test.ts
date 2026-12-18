@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { setAvailable, explodeLines, setUnitCost, parseShopSetCode, splitSetParts, variantSuffixes, planSetDrafts, defaultSetName, type SetRecipe } from "@/lib/sku-set";
+import { setAvailable, explodeLines, setUnitCost, parseShopSetCode, parsePlusSetCode, parseAnySetCode, splitSetParts, variantSuffixes, planSetDrafts, defaultSetName, type SetRecipe } from "@/lib/sku-set";
 
 const items = [{ sku_id: "w", code: "MGN369-01L", qty: 1 }, { sku_id: "b", code: "TTM061-04", qty: 1 }, { sku_id: "box", code: "BOX-01", qty: 1 }];
 
@@ -73,5 +73,32 @@ describe("อ่านสูตรจากรหัสบนร้าน", () =
     expect(d[0].shop_codes).toHaveLength(2); expect(d[0].sold).toBe(7);
     expect(d[1].parts).toEqual([{ code: "TTM061-04", known: true, qty: 2 }]);
     expect(defaultSetName(d[1])).toBe("Gift set TTM061-04×2");
+  });
+  it("parsePlusSetCode: รหัส A+B ไม่มีวงเล็บ (2026-12-18)", () => {
+    expect(parsePlusSetCode("SHB05-04+BSAC007-06")).toEqual({ base: "SHB05-04+BSAC007-06", inner: "SHB05-04+BSAC007-06" });
+    expect(parsePlusSetCode("shb05-04+bsac007-06")?.base).toBe("SHB05-04+BSAC007-06");
+    expect(parsePlusSetCode("A1-01+B2-02+C3-03")?.inner).toBe("A1-01+B2-02+C3-03");
+    expect(parsePlusSetCode("MGN369-01")).toBeNull();
+    expect(parsePlusSetCode("MGN369-01+")).toBeNull();
+    expect(parsePlusSetCode("ฟรี+ของแถม")).toBeNull();
+    expect(parsePlusSetCode("SIZE+1")).toBeNull();
+    expect(parsePlusSetCode("LM-GS140(MGN369-01L+TTM061-04)")).toBeNull();
+    expect(parseAnySetCode("SHB05-04+BSAC007-06")).toBeNull();
+    expect(parseAnySetCode("SHB05-04+BSAC007-06", { plus: true })?.base).toBe("SHB05-04+BSAC007-06");
+    expect(parseAnySetCode("LM-GS140(MGN369-01L,TTM061-04)", { plus: true })?.base).toBe("LM-GS140");
+  });
+  it("planSetDrafts plus: รหัสชุด = รหัสร้าน · หลายร้าน (ตัวพิมพ์ต่าง) = ชุดเดียว · A+A = ×2 · ปิด plus = ไม่อ่าน", () => {
+    const codes = [
+      { code: "MGN369-01L+TTM061-04", shop: "shopee", sold: 3 },
+      { code: "mgn369-01l+ttm061-04", shop: "lazada", sold: 1 },
+      { code: "TTM061-04+TTM061-04", shop: "shopee" },
+      { code: "MGN369-01L+ZZ9-99", shop: "tiktok" },
+    ];
+    const d = planSetDrafts(codes, isKnown, { plus: true });
+    expect(d.map((x) => x.set_code)).toEqual(["MGN369-01L+TTM061-04", "MGN369-01L+ZZ9-99", "TTM061-04+TTM061-04"]);
+    expect(d[0].shop_codes).toHaveLength(2); expect(d[0].sold).toBe(4);
+    expect(d[1].parts.find((p) => p.code === "ZZ9-99")?.known).toBe(false);
+    expect(d[2].parts).toEqual([{ code: "TTM061-04", known: true, qty: 2 }]);
+    expect(planSetDrafts(codes, isKnown)).toEqual([]);
   });
 });

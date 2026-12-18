@@ -8,8 +8,10 @@
  * ลำดับการหา SKU ของตัวเลือก (resolveSku): คู่ที่ยืนยันแล้ว → รหัสตรงตัว → ไม่เจอ (ต้องจับคู่)
  * ตัวเดาคู่ (suggestSku) ให้คนกดยืนยันเสมอ — ไม่บันทึกเอง
  * รหัสในระบบบางรุ่นมี "/เลข" ต่อท้ายสี (MGN236-02/1L) แต่ร้านไม่มี (MGN236-02L) → bySlashless = SKU คีย์ด้วยรหัสที่ตัด "/เลข" ออก (2026-12-03)
+ * รหัสชุด (SHB05-04+BSAC007-06 · LM-GS140(A,B)) ไม่เดาเป็นชิ้นเดียว → ไม่มีตัวเดา แล้วหน้าจับคู่ให้สร้างชุดแทน (2026-12-18)
  */
 import { baseOfCode } from "@/lib/product-listing-context";
+import { parseAnySetCode } from "@/lib/sku-set";
 
 export type MatchSku = { id: string; code: string; color: string | null; parent_id: string | null };
 export type MatchConfidence = "high" | "medium" | "low";
@@ -80,6 +82,8 @@ export function suggestSku(
     const lower = code.toLowerCase();
     const ci = parentSkus.find((s) => s.code.toLowerCase() === lower);
     if (ci) return { sku: ci, confidence: "high", score: 98, why: "รหัสตรง (ไม่สนตัวพิมพ์)", why_en: "Same code (ignoring case)" };
+    // รหัสชุด (A+B หรือ ชุด(A,B)) = หลายชิ้น ห้ามเดาเป็น SKU ชิ้นเดียว → หน้าจับคู่ให้ "สร้างชุด" แทน (เจ้าของเลือก 2026-12-18 ข้อ 1)
+    if (parseAnySetCode(code, { plus: true })) return null;
     const sl = bySlashless?.get(slashlessKey(code));
     if (sl && !/\/\d+/.test(code)) return { sku: sl, confidence: "high", score: 97, why: `รหัสตรง (ในระบบมี /เลข ต่อท้ายสี: ${sl.code})`, why_en: `Same code (system adds /number after the colour: ${sl.code})` };
     const eb = engrave ? engraveBase(code, engrave) : null;
