@@ -8,7 +8,24 @@
  *   - หน่วยในไฟล์ (ม./ซม./มม./นิ้ว) เดาจากพื้นที่รวมเทียบแบบตัด → บอก % ที่ต่างให้คนเห็น
  *   - ไม่มีโมเดล = ทรงกล่องอัตโนมัติจากขนาดชิ้น (boxLayout)
  */
-import { cleanFill, isLining, letterOf, polyArea, pieceLocal, type LayFill, type LayPiece } from "@/lib/fabric-lay";
+import { FINISHES_3D, cleanFill, isLining, letterOf, polyArea, pieceLocal, type HwFinish, type LayFill, type LayPiece, type Look3d } from "@/lib/fabric-lay";
+
+/** วัสดุของผิวในภาพ 3D: rough 0..1 · metal 0..1 · bright = คูณสี (1 = เดิม) */
+export type Mat3d = { rough: number; metal: number; bright: number };
+export const DEFAULT_MAT: Mat3d = { rough: 0.82, metal: 0, bright: 1 };
+/** กลุ่มวัสดุ → วัสดุ 3D · ความเงา (ตั้งเอง หรือตามผิว) 0 = ด้านสุด 100 = เงาสุด · ความสว่าง -50..50 = คูณสี 0.5..1.5 */
+export function look3dMat(l: Look3d | null | undefined): Mat3d {
+  if (!l) return DEFAULT_MAT;
+  const fin = FINISHES_3D.find((f) => f.key === l.finish);
+  const gloss = l.gloss ?? fin?.gloss ?? 18;
+  return { rough: Math.round((1 - 0.85 * (gloss / 100)) * 100) / 100, metal: 0, bright: 1 + (l.bright ?? 0) / 100 };
+}
+/** ผิวอะไหล่ → วัสดุ 3D (โลหะ) · รมดำ = สีเข้มลง */
+export function hwMat(f: HwFinish | null | undefined): Mat3d {
+  if (f === "matte") return { rough: 0.55, metal: 1, bright: 1 };
+  if (f === "antique") return { rough: 0.5, metal: 0.85, bright: 0.6 };
+  return { rough: 0.22, metal: 1, bright: 1 };
+}
 
 /** ชิ้น 1 ชิ้นในโมเดล · piece = รหัสชิ้นแบบตัด ("none" = ไม่ใช่ผ้า → สีอะไหล่ · "fabric" = ผ้าที่ไม่มีชิ้นแบบตัด → ใช้ fill) · ไม่มี = ยังไม่จับคู่ (สีเทา) */
 export type Lay3dMesh = {

@@ -6,10 +6,10 @@
  */
 import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { isLining, pieceLocal, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
+import { isLining, pieceLocal, type HwFinish, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
 import {
-  MAX_3D_MESHES, MESH_FABRIC, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, shrinkToTarget, triArea, unpackModel,
-  type Lay3d, type PackedModel, type ShapeMesh,
+  MAX_3D_MESHES, MESH_FABRIC, hwMat, look3dMat, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, shrinkToTarget, triArea, unpackModel,
+  type Lay3d, type Mat3d, type PackedModel, type ShapeMesh,
 } from "@/lib/fabric-lay-3d";
 import type { Bag3dPart } from "./bag-3d";
 
@@ -26,12 +26,12 @@ export function loadShapes(key: string): Promise<ShapeMesh[]> {
   return p;
 }
 
-export type PieceLook = { tex?: HTMLCanvasElement | null; color?: string | null };
+export type PieceLook = { tex?: HTMLCanvasElement | null; color?: string | null; mat?: Mat3d };
 const GREY = "#e2e8f0";
 /** ผ้าไม่มีชิ้นแบบตัด เมื่อหน้าไม่ได้ส่งตัวทาเอง: สีพื้น = สีนั้น · กลุ่ม = สีกลุ่ม · ผ้าลาย = เทา */
 export function defaultMeshLook(f: LayFill, groups?: LayGroup[] | null): PieceLook {
-  if (f.kind === "plain") return { color: f.color };
-  if (f.kind === "group") return { color: groups?.find((g) => g.key === f.group)?.color ?? GREY };
+  if (f.kind === "plain") return { color: f.color, ...(f.look ? { mat: look3dMat(f.look) } : {}) };
+  if (f.kind === "group") { const g = groups?.find((x) => x.key === f.group); return { color: g?.color ?? GREY, ...(g?.look ? { mat: look3dMat(g.look) } : {}) }; }
   return { color: GREY };
 }
 
@@ -42,7 +42,10 @@ export const NOT_CLOTH = /topstitch|bakedinstancedtrim|avatar/i;
 
 /** opts.meshLook = หน้าตาของชิ้นที่เป็น "ผ้าไม่มีชิ้นแบบตัด" (piece = "fabric") · aspect = กว้าง/สูงของชิ้น · area ซม.² · ไม่ส่ง = สีพื้น/กลุ่ม (opts.groups) · ผ้าลาย = เทา */
 export type MeshLook = (f: LayFill, info: { key: string; area: number; aspect: number }) => PieceLook | Promise<PieceLook>;
-export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null, opts: { lining?: boolean; meshLook?: MeshLook; groups?: LayGroup[] | null } = {}): Promise<{ parts: Bag3dPart[]; real: boolean }> {
+/** opts.hwFinish = ผิวอะไหล่ (เงา/ด้าน/รมดำ) · opts.th = ป้ายภาษา (ชื่อชิ้นตอนชี้เมาส์) */
+export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null, opts: { lining?: boolean; meshLook?: MeshLook; groups?: LayGroup[] | null; hwFinish?: HwFinish | null; th?: (a: string, b: string) => string } = {}): Promise<{ parts: Bag3dPart[]; real: boolean }> {
+  const tt = opts.th ?? ((a: string) => a);
+  const hwm = hwMat(opts.hwFinish);
   const showLining = opts.lining !== false;
   if (model?.file) {
     const shapes = await loadShapes(model.file);
@@ -65,7 +68,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       if (!s.idx.length || sides[i] === "hide" || drop.has(i)) continue;   // ผิวอีกด้านของผ้าผืนที่จับแล้ว = ผิวที่จับโชว์ 2 ด้านแทน
       const key = `m${i}`;
       const base = { key, pos: s.pos, uv: s.uv, idx: s.idx, rot: m?.rot ?? 0, flip: !!m?.flip, hot: hot === key };
-      if (m?.piece === "none") { parts.push({ ...base, color: hardware ?? "#a1a1aa" }); continue; }
+      if (m?.piece === "none") { parts.push({ ...base, color: hardware ?? "#a1a1aa", mat: hwm, hw: true, label: tt("อะไหล่", "Hardware") }); continue; }
       // ชั้นคู่ (ผิวใน/ขอบ) ที่ยังไม่จับ = ใช้ชิ้นของชั้นหลัก
       const tw = !m?.piece ? twins[i] : null;
       const src = tw != null ? model.meshes[tw] : m;
@@ -76,7 +79,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
         const info = { key: `m${ci}`, area: src.area || 0, aspect: ss.uvBox[1] > 0 ? ss.uvBox[0] / ss.uvBox[1] : 1 };
         const l = opts.meshLook ? await opts.meshLook(f, info) : defaultMeshLook(f, opts.groups);
         const own = tw != null ? { rot: src.rot ?? 0, flip: !!src.flip, under: true, hot: base.hot || hot === `m${tw}` } : {};
-        parts.push({ ...base, ...own, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY) });
+        parts.push({ ...base, ...own, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY), ...(l.mat ? { mat: l.mat } : {}), label: tt("ผ้า (ไม่มีชิ้นแบบตัด)", "Fabric (no pattern piece)") });
         continue;
       }
       const p = src ? meshPiece(src, pieces) : null;
@@ -84,7 +87,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       if (!showLining && isLining(p)) continue;
       const l = await look(p, copies[ci] ?? 0);
       const own = tw != null ? { rot: src?.rot ?? 0, flip: !!src?.flip, under: true, hot: base.hot || hot === `m${tw}` } : {};
-      parts.push({ ...base, ...own, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY), hot: (own.hot ?? base.hot) || (!!hot && hot === p.id), piece: p.id, copy: copies[ci] ?? 0 });
+      parts.push({ ...base, ...own, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY), ...(l.mat ? { mat: l.mat } : {}), hot: (own.hot ?? base.hot) || (!!hot && hot === p.id), piece: p.id, copy: copies[ci] ?? 0, label: `${p.name}${p.count > 1 ? ` ${(copies[ci] ?? 0) + 1}` : ""}` });
     }
     return { parts, real: true };
   }
@@ -104,7 +107,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
     const lp = showLining && g.piece ? pieces.find((q) => isLining(q) && q.attach?.to === g.piece!.id && q.attach.how === "backs") ?? pieces.find((q) => isLining(q) && q.part === g.piece!.part) ?? null : null;
     const li = lp ? await look(lp, Math.min(g.copy, lp.count - 1)) : null;
     const inner = li && (li.tex || li.color) ? { tex: li.tex ?? null, color: li.color ?? null } : undefined;
-    parts.push({ key: g.key, pos: g.pos, uv: g.uv, idx: g.idx, rot, inner, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : g.key.startsWith("handle") ? hardware ?? "#6b4a2e" : GREY), hot: hot === g.key || (!!hot && g.piece?.id === hot), ...(g.piece ? { piece: g.piece.id, copy: g.copy } : {}) });
+    parts.push({ key: g.key, pos: g.pos, uv: g.uv, idx: g.idx, rot, inner, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : g.key.startsWith("handle") ? hardware ?? "#6b4a2e" : GREY), ...(l.mat ? { mat: l.mat } : {}), hot: hot === g.key || (!!hot && g.piece?.id === hot), ...(g.piece ? { piece: g.piece.id, copy: g.copy, label: g.piece.name } : {}) });
   }
   return { parts, real: false };
 }

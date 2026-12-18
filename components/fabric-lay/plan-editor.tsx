@@ -38,7 +38,8 @@ import { HardwareEditor } from "./fill-editor";
 import { AiCopyModal } from "./ai-copy-modal";
 import { MockupModal, type MockPage } from "./mockup-modal";
 import { Bag3dModal, type Bag3dBuild } from "./bag3d-modal";
-import { ModelPanel, PlainPanel } from "./customer-panels";
+import { ModelPanel, ModelPickPanel, PlainPanel, type ModelPick } from "./customer-panels";
+import { look3dMat } from "@/lib/fabric-lay-3d";
 import { FillCapsules } from "./fill-editor";
 import { bagParts, type PieceLook } from "./bag3d-build";
 import { fabricSwatch, joinedTexture, pieceTexture, renderMockup, type MockFill } from "./mockup";
@@ -395,7 +396,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     const tex = new Map<string, HTMLCanvasElement>(), missing = new Set<string>();
     const look = (p: LayPiece, copy: number): PieceLook => {
       const f = fillOf(b, p, gOf(b));
-      if (f.kind === "plain") return { color: f.color };
+      if (f.kind === "plain") return { color: f.color, ...(f.look ? { mat: look3dMat(f.look) } : {}) };
       const tx = fab ? texOf(b, p, copy, mine, fab, tex, 1024) : null;
       if (!tx) { missing.add(p.name); return {}; }
       return { tex: tx };
@@ -403,14 +404,15 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     // ชิ้นในโมเดลที่เป็นผ้าแต่ไม่มีชิ้นแบบตัด: สีพื้น/กลุ่ม (ตามสีกลุ่มของใบนี้) · ผ้าลาย = ปูลายต่อเนื่องตามขนาดชิ้น (ไม่ได้มาจากชิ้นที่วาง)
     const meshLook = (f: LayFill, info: { key: string; area: number; aspect: number }): PieceLook => {
       const r = fillOf(b, { id: `mesh:${info.key}`, fill: f }, gOf(b));
-      if (r.kind === "plain") return { color: r.color };
+      if (r.kind === "plain") return { color: r.color, ...(r.look ? { mat: look3dMat(r.look) } : {}) };
       if (!fab || !(info.area > 0)) return {};
       const a = Math.max(info.aspect, 1e-3), wCm = Math.sqrt(info.area * a), hCm = Math.sqrt(info.area / a);
       const k = `s:${info.key}`;
       let tx = tex.get(k); if (!tx) { tx = fabricSwatch(fab, W, H, wCm, hCm, 1024); tex.set(k, tx); }
       return { tex: tx };
     };
-    const r = await bagParts(pat?.defaults?.model3d ?? null, pieces, look, hardwareOf(b, pat?.defaults)?.color ?? null, hot, { lining: showLining, meshLook });
+    const hw = hardwareOf(b, pat?.defaults);
+    const r = await bagParts(pat?.defaults?.model3d ?? null, pieces, look, hw?.color ?? null, hot, { lining: showLining, meshLook, hwFinish: hw?.finish ?? null, th: t });
     return { ...r, missing: [...missing] };
   };
   const save3d = async (b: LayBag, blob: Blob, auto: boolean) => {
@@ -654,6 +656,9 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   };
   const selBag0 = selPlaced?.bag.key ?? null;
   const [plainFocus, setPlainFocus] = useState<{ id: string; n: number } | null>(null);
+  /** กดชิ้นบนโมเดล 3D ที่ยังไม่วาง / ไม่ใช่ผ้าลาย / อะไหล่ → แผงจัดการ (2026-12-18) */
+  const [modelPick, setModelPick] = useState<ModelPick | null>(null);
+  useEffect(() => { if (sel) setModelPick(null); }, [sel]);
   useEffect(() => { if (selBag0) setCurBag(selBag0); }, [selBag0]);
 
   /** เต็มจอบนจอกว้าง = แบบ A (แถบข้าง) */
@@ -688,13 +693,30 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     if (!curB) return;
     const pc = bagPieces(curB, patterns).find((x) => x.id === pieceId); if (!pc) return;
     const isPlain = fillOf(curB, pc, gOf(curB)).kind === "plain";
-    if (ctab === "plain" || isPlain) { setPlainFocus((f) => ({ id: pieceId, n: (f?.n ?? 0) + 1 })); if (ctab !== "plain") setCtab("plain"); return; }
-    const mine = placed.filter((x) => x.bag.key === curB.key && (x.piece.id === pieceId || x.piece.joinOf === pieceId));
+    if (ctab === "plain") { setPlainFocus((f) => ({ id: pieceId, n: (f?.n ?? 0) + 1 })); return; }
+    const mine = isPlain ? [] : placed.filter((x) => x.bag.key === curB.key && (x.piece.id === pieceId || x.piece.joinOf === pieceId));
     const hit = mine.find((x) => x.item.copy === copy) ?? mine[0];
-    if (!hit) { toast.info(t(`“${pc.name}” ยังไม่ได้วางบนผ้า — กดชื่อชิ้นในแถบ “ยังไม่วาง” เพื่อวาง`, `“${pc.name}” isn't on the fabric yet — tap it under “Not placed”`)); return; }
+    // ยังไม่วาง / สีพื้น-กลุ่มวัสดุ = แผงจัดการชิ้น (วางเลย · ทำจาก · ตั้งกลุ่ม) + กรอบแดงที่รายการ "ยังไม่วาง"
+    if (!hit) { setSel(null); setModelPick({ bag: curB.key, kind: "piece", id: pieceId, copy }); return; }
     setSel(hit.item.id);
     if (ctab === "model") toast.info(t(`เลือก “${pc.name}” แล้ว — ดูที่แท็บวางผ้า`, `Selected “${pc.name}” — see the Fabric tab`));
   };
+  const pickHardware = () => { if (!curB || ctab === "plain") return; setSel(null); setModelPick({ bag: curB.key, kind: "hw" }); };
+  const pickBag = modelPick ? doc.bags.find((x) => x.key === modelPick.bag) ?? null : null;
+  const isPickMiss = (bagKey: string, id: string, copy: number) => !!modelPick && modelPick.kind === "piece" && modelPick.bag === bagKey && modelPick.id === id && modelPick.copy === copy;
+  const pickPanel = modelPick && pickBag ? (() => {
+    const pcs = bagPieces(pickBag, patterns);
+    const mp = modelPick;
+    const isPlaced = mp.kind === "piece" && placed.some((x) => x.bag.key === pickBag.key && (x.piece.id === mp.id || x.piece.joinOf === mp.id) && x.item.copy === mp.copy);
+    return (
+      <ModelPickPanel key={`${mp.bag}:${mp.kind === "piece" ? `${mp.id}#${mp.copy}` : "hw"}`} pick={mp} bag={pickBag} pieces={pcs} groups={gOf(pickBag)} defaults={patterns[pickBag.pattern_id]?.defaults} editable={editable} placed={isPlaced}
+        onClose={() => setModelPick(null)}
+        onPlace={() => { if (mp.kind !== "piece") return; const st = status.find((s) => s.bag.key === pickBag.key); const m = st?.missing.find((x) => x.piece.id === mp.id && x.copy === mp.copy) ?? st?.missing.find((x) => x.piece.id === mp.id); if (m) placeMissing(pickBag, m); }}
+        onFill={(f) => { if (mp.kind !== "piece") return; const pc = pcs.find((x) => x.id === mp.id); updateBag(pickBag.key, { fills: { ...(pickBag.fills ?? {}), [mp.id]: f } }, f.kind === "fabric" ? t(`${pc?.name ?? ""} = ผ้าลาย`, `${pc?.name ?? ""} = patterned fabric`) : t(`เปลี่ยนวัสดุของ ${pc?.name ?? ""} แล้ว`, `Changed ${pc?.name ?? ""}'s material`)); }}
+        onGroup={(key, v) => updateBag(pickBag.key, { groups: { ...(pickBag.groups ?? {}), [key]: v } }, t("ปรับกลุ่มวัสดุของใบนี้แล้ว", "Updated this bag's material group"))}
+        onHardware={(h) => updateBag(pickBag.key, { hardware: h }, t(`อะไหล่${h.th}`, `Hardware ${h.en}`))} />
+    );
+  })() : null;
   const ctabBtn = (k: "model" | "board" | "plain", th: string, en: string, icon: string, extra = "") => (
     <button key={k} type="button" onClick={() => setCtab(k)} aria-pressed={ctab === k || (k === "board" && ctab === "model" && extra === "md")}
       className={`inline-flex items-center justify-center gap-1.5 border-b-2 px-3 py-1.5 text-xs ${ctab === k || (k === "board" && ctab === "model" && extra === "md") ? "border-indigo-500 font-semibold text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}><Icon value={icon} size={14} /> {t(th, en)}</button>
@@ -763,7 +785,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
               {curSt && curSt.missing.length > 0 && editable && <>
                 <span className="ml-1 text-orange-700">{t("ยังไม่วาง:", "Not placed:")}</span>
                 {curSt.missing.filter((m) => inLayer(m.piece)).slice(0, 10).map((m) => (
-                  <button key={`${m.piece.id}#${m.copy}`} type="button" onClick={() => placeMissing(curB, m)} title={t("วางชิ้นนี้ลงที่ว่าง", "Place this piece in a free spot")} className="rounded-md border border-slate-300 bg-white px-1.5 py-0.5 hover:bg-slate-50">{m.piece.name}{m.piece.count > 1 ? ` ${m.copy + 1}` : ""}</button>
+                  <button key={`${m.piece.id}#${m.copy}`} type="button" onClick={() => placeMissing(curB, m)} title={t("วางชิ้นนี้ลงที่ว่าง", "Place this piece in a free spot")} className={`rounded-md border px-1.5 py-0.5 ${isPickMiss(curB.key, m.piece.id, m.copy) ? "border-2 border-rose-500 bg-rose-50" : "border-slate-300 bg-white hover:bg-slate-50"}`}>{m.piece.name}{m.piece.count > 1 ? ` ${m.copy + 1}` : ""}</button>
                 ))}
                 <button type="button" onClick={() => placeMissing(curB)} className="rounded-md px-2 py-0.5 font-semibold" style={{ background: `${curB.color}1f`, color: curB.color }}>{t("วางที่ขาดทั้งหมด", "Place all missing")}</button>
               </>}
@@ -831,7 +853,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
         </aside>
         {two && <>
           <div className={`${ctab === "model" ? "flex" : "hidden"} order-1 h-[70vh] shrink-0 flex-col bg-white p-2 md:flex md:h-auto md:w-[var(--mw)]`} style={{ "--mw": `${split}%` } as React.CSSProperties}>
-            <ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} />
+            <div className="min-h-0 flex-1"><ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware} /></div>
+            {pickPanel && !fsDock && <div className="mt-2 max-h-[45%] shrink-0 overflow-y-auto rounded-lg border border-slate-200">{pickPanel}</div>}
           </div>
           <div role="separator" aria-orientation="vertical" aria-label={t("ลากปรับความกว้าง 2 จอ", "Drag to resize")} title={t("ลากปรับความกว้าง", "Drag to resize")} onPointerDown={dragSplit}
             className="order-1 hidden w-1.5 shrink-0 cursor-col-resize bg-slate-200 hover:bg-indigo-400 md:block" />
@@ -878,7 +901,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
               <div className="flex min-h-0 flex-1">
               {fsDock && fs3d && curB && (
                 <div className="mb-4 ml-3 mt-2 flex w-[30%] max-w-[420px] shrink-0 flex-col overflow-hidden rounded-lg bg-white">
-                  <ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} />
+                  <ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware} />
                 </div>
               )}
               {/* พื้นที่ผ้า (ขอบเว้นรอบ) */}
@@ -976,7 +999,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                             <div className="mt-1.5 flex flex-col gap-1">
                               {trayItems.slice(0, 40).map(({ bag, m, label }) => (
                                 <button key={`${bag.key}:${m.piece.id}#${m.copy}`} type="button" onPointerDown={startTrayDrag(bag, m, label)} title={t("ลากลงผ้า หรือกดให้วางที่ว่าง", "Drag onto the fabric, or tap to place in a free spot")}
-                                  className="flex cursor-grab touch-none items-center gap-1.5 rounded-md border border-dashed border-slate-300 bg-white px-2 py-1 text-left text-xs hover:bg-slate-50 active:cursor-grabbing">
+                                  ref={isPickMiss(bag.key, m.piece.id, m.copy) ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                                  className={`flex cursor-grab touch-none items-center gap-1.5 rounded-md border px-2 py-1 text-left text-xs active:cursor-grabbing ${isPickMiss(bag.key, m.piece.id, m.copy) ? "border-2 border-rose-500 bg-rose-50" : "border-dashed border-slate-300 bg-white hover:bg-slate-50"}`}>
                                   <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: bag.color }} />
                                   <span className="min-w-0 flex-1 truncate">{label}</span>
                                   {doc.bags.length > 1 && <span className="shrink-0 text-[10px] text-slate-400">{bag.label}</span>}
@@ -993,7 +1017,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                         onPos={(x, y) => setItem(selPlaced.item.id, { x, y })} onNote={(n) => setItem(selPlaced.item.id, { note: n || undefined })}
                         canUndo={past.current.length > 0} onUndo={undo} onRemove={() => removeItem(selPlaced.item.id)}
                         {...panelExtra(selPlaced)} />
-                    : <div className="rounded-lg bg-white/10 p-2 text-[11px] text-slate-300">{t("กดชิ้นบนผ้าเพื่อตั้งค่า", "Tap a piece on the fabric to edit it")}</div>}
+                    : pickPanel ?? <div className="rounded-lg bg-white/10 p-2 text-[11px] text-slate-300">{t("กดชิ้นบนผ้าหรือบนโมเดล 3D เพื่อตั้งค่า", "Tap a piece on the fabric or the 3D model to edit it")}</div>}
                 </div>
               )}
               </div>

@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { loadThree, type Three } from "@/lib/three-loader";
-import { BG3D, DEFAULT_LIGHT, LIGHT_PRESETS, cleanLight, kelvinRgb, turnUv, type Bg3d, type Light3d } from "@/lib/fabric-lay-3d";
+import { BG3D, DEFAULT_LIGHT, DEFAULT_MAT, LIGHT_PRESETS, cleanLight, kelvinRgb, turnUv, type Bg3d, type Light3d, type Mat3d } from "@/lib/fabric-lay-3d";
 
 // ค่าแสงร่วมทุกจอ 3D ในหน้า · จำในเครื่อง
 const LKEY = "fl_3d_light";
@@ -53,6 +53,9 @@ export type Bag3dPart = {
   /** ผิวในของชิ้น (ชั้นคู่จาก CLO) — ดันลึกนิดเดียว กันผิวซ้อนกะพริบ */ under?: boolean;
   /** โชว์เฉพาะด้านที่ผิวหัน (ผิวคู่ของ CLO: ผิวนอก/ผิวใน ตำแหน่งเดียวกัน) */ oneSide?: boolean;
   /** ด้านในของผิวนี้ = ผ้าซับ (กล่องอัตโนมัติ) · ไม่มี = เหมือนด้านนอก */ inner?: { tex?: HTMLCanvasElement | null; color?: string | null };
+  /** วัสดุ (ผิวเงา/ด้าน · โลหะ · ความสว่าง) · ไม่มี = ผ้าทั่วไป */ mat?: Mat3d;
+  /** ชิ้นอะไหล่ ("ไม่ใช่ผ้า") — กดได้ */ hw?: boolean;
+  /** ชื่อที่โชว์ตอนชี้เมาส์ */ label?: string;
 };
 export type Bag3dApi = { snapshot: (w?: number) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
 const VIEWS = { front: [0, 0.08], side: [Math.PI / 2, 0.08], back: [Math.PI, 0.08], iso: [-0.6, 0.3] } as const;
@@ -68,6 +71,9 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
   const [ar, setAr] = useState(false);
   const spinRef = useRef(false); spinRef.current = spin;
   const pickRef = useRef(onPick); pickRef.current = onPick;
+  const partsRef = useRef(parts); partsRef.current = parts;
+  // ข้อ 6 (2026-12-18): ชี้เมาส์บนโมเดล = โชว์ชื่อชิ้น (มือถือไม่มี)
+  const [tip, setTip] = useState<{ x: number; y: number; label: string } | null>(null);
   const [light, setLight] = useLight3d();
   const [lp, setLp] = useState(false);   // แผงแสงเปิดอยู่
   useEffect(() => { if (st.current) applyLight(st.current, light); }, [light]);
@@ -102,9 +108,27 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
       // ลาก/ซูม
       let drag: { x: number; y: number; moved: boolean } | null = null;
       const cv = renderer.domElement as HTMLCanvasElement;
-      cv.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); setSpin(false); };
+      cv.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); setSpin(false); setTip(null); };
+      const ray = new T.Raycaster(), ndc = new T.Vector2();
+      const hitAt = (e: PointerEvent) => {
+        const r = cv.getBoundingClientRect();
+        ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+        ray.setFromCamera(ndc, camera);
+        return ray.intersectObjects(group.children, false)[0] ?? null;
+      };
+      let lastHover = 0;
+      cv.onpointerleave = () => { setTip(null); cv.style.cursor = ""; };
       cv.onpointermove = (e) => {
-        if (!drag) return;
+        if (!drag) {
+          if (e.pointerType !== "mouse" || !pickRef.current) return;
+          const now = performance.now(); if (now - lastHover < 70) return; lastHover = now;
+          const key = hitAt(e)?.object?.userData?.key as string | undefined;
+          const p = key ? partsRef.current.find((x) => x.key === key) : null;
+          const r = cv.getBoundingClientRect();
+          cv.style.cursor = p && (p.piece || p.hw) ? "pointer" : "";
+          setTip(p?.label ? { x: e.clientX - r.left, y: e.clientY - r.top, label: p.label } : null);
+          return;
+        }
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
         s.yaw -= dx * 0.01; s.pitch = Math.max(-1.2, Math.min(1.3, s.pitch + dy * 0.01));
@@ -112,10 +136,8 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
       };
       cv.onpointerup = (e) => {
         if (drag && !drag.moved && pickRef.current) {
-          const r = cv.getBoundingClientRect(), ray = new T.Raycaster();
-          ray.setFromCamera(new T.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
-          const hit = ray.intersectObjects(group.children, false)[0];
-          if (hit?.object?.userData?.key) pickRef.current(hit.object.userData.key);
+          const hit = hitAt(e);
+          if (hit?.object?.userData?.key) { s.pickedAt = performance.now(); pickRef.current(hit.object.userData.key); }
         }
         drag = null;
       };
@@ -124,6 +146,12 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         raf = requestAnimationFrame(loop);
         if (renderer.xr?.isPresenting) return;
         if (spinRef.current) { s.yaw -= 0.012; s.dirty = true; }
+        // ข้อ 5: เลือกชิ้นบนกระดาน → หมุนโมเดลให้หันชิ้นนั้นมาหา (ค่อย ๆ หมุน)
+        if (s.yawTo != null) {
+          const d = s.yawTo - s.yaw;
+          if (Math.abs(d) < 0.01) { s.yaw = s.yawTo; s.yawTo = null; } else s.yaw += d * 0.15;
+          s.dirty = true;
+        }
         // ชิ้นที่เพิ่งเลือก: กะพริบสว่าง ~1.2 วิ แล้วกลับสีจริง
         if (s.pulse) {
           const e = (performance.now() - s.pulse) / 1000, k = e > 1.2 ? 0 : 0.35 * Math.abs(Math.sin(e * Math.PI * 2.5)) * (1 - e / 1.2);
@@ -188,7 +216,10 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         geo.computeVertexNormals();
         let map = null;
         if (p.tex) { map = new T.CanvasTexture(p.tex); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = 4; }
-        const mat = new T.MeshStandardMaterial({ map, color: map ? 0xffffff : new T.Color(p.color || "#d4d4d8"), roughness: 0.82, metalness: 0, side: p.oneSide ? T.FrontSide : T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
+        const mt: Mat3d = p.mat ?? DEFAULT_MAT;
+        const col = map ? new T.Color(0xffffff) : new T.Color(p.color || "#d4d4d8");
+        if (mt.bright !== 1) col.multiplyScalar(mt.bright);
+        const mat = new T.MeshStandardMaterial({ map, color: col, roughness: mt.rough, metalness: mt.metal, side: p.oneSide ? T.FrontSide : T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
         const m = new T.Mesh(geo, mat); m.userData.key = p.key; m.castShadow = true;
         if (p.hot) hot.push(mat);
         if (p.inner && p.idx.length >= 3) {
@@ -209,7 +240,23 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
       }
       const hotKey = parts.filter((p) => p.hot).map((p) => p.key).join(",");
       s.hotMats = hot;
-      if (hotKey && hotKey !== s.lastHot) s.pulse = performance.now();
+      if (hotKey && hotKey !== s.lastHot) {
+        s.pulse = performance.now();
+        // หันชิ้นที่เลือกมาหากล้อง — เว้นตอนกดบนโมเดลเอง (เห็นอยู่แล้ว)
+        if (s.fitted && s.center && performance.now() - (s.pickedAt ?? 0) > 1500) {
+          let hx = 0, hz = 0, hn = 0;
+          for (const p of parts) if (p.hot) for (let i = 0; i < p.pos.length; i += 3) { hx += p.pos[i]; hz += p.pos[i + 2]; hn++; }
+          if (hn) {
+            const dx = hx / hn - s.center.x, dz = hz / hn - s.center.z;
+            if (Math.hypot(dx, dz) > (s.r ?? 30) * 0.05) {
+              let want = Math.atan2(dx, dz);
+              while (want - s.yaw > Math.PI) want -= Math.PI * 2;
+              while (want - s.yaw < -Math.PI) want += Math.PI * 2;
+              s.yawTo = want; setSpin(false);
+            }
+          }
+        }
+      }
       s.lastHot = hotKey;
       // จัดกล้องให้พอดีครั้งแรก
       if (!s.fitted && parts.length) {
@@ -233,7 +280,10 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
   if (err) return <div className={`flex items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500 ${className}`} style={{ height }}>{t("เปิดภาพ 3D ไม่ได้ในเครื่องนี้", "3D can't open on this device")}</div>;
   return (
     <div className={className}>
-      <div ref={host} className="relative w-full overflow-hidden rounded-xl" style={{ height, background: BG3D[light.bg].css }} />
+      <div className="relative">
+        <div ref={host} className="relative w-full overflow-hidden rounded-xl" style={{ height, background: BG3D[light.bg].css }} />
+        {tip && <span className="pointer-events-none absolute z-10 whitespace-nowrap rounded-md bg-slate-900/85 px-2 py-0.5 text-xs text-white shadow" style={{ left: tip.x + 12, top: tip.y + 12 }}>{tip.label}</span>}
+      </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => setSpin((x) => !x)} className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs ${spin ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:refresh" /> {spin ? t("หยุดหมุน", "Stop") : t("หมุนเอง", "Auto-spin")}</button>
         <button type="button" onClick={() => view("front")} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">{t("หน้า", "Front")}</button>

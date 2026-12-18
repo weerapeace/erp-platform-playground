@@ -284,13 +284,35 @@ export type LayPiece = {
 };
 /** ชิ้นนี้ทำจากอะไร: ผ้าลาย (ตัดจากผ้าบนกระดาน) · สีพื้น (สี + วัตถุดิบ ไม่ต้องวางบนผ้า) */
 export type LayMaterial = { id: string; code: string; name: string; image?: string | null };
-export type LayFill = { kind: "fabric" } | { kind: "plain"; color: string; th?: string; en?: string; material?: LayMaterial; group?: string } | { kind: "group"; group: string };
+export type LayFill = { kind: "fabric" } | { kind: "plain"; color: string; th?: string; en?: string; material?: LayMaterial; group?: string; look?: Look3d } | { kind: "group"; group: string };
+/** หน้าตาวัสดุในภาพ 3D (เจ้าของเลือก 2026-12-18): ผิว · ความสว่าง (-50..50) · ความเงา (0..100 · ไม่ตั้ง = ตามผิว) — ตั้งที่กลุ่มวัสดุ */
+export type Finish3d = "matte" | "glossy" | "canvas" | "velvet";
+export type Look3d = { finish?: Finish3d; bright?: number; gloss?: number };
+export const FINISHES_3D: { key: Finish3d; th: string; en: string; gloss: number }[] = [
+  { key: "glossy", th: "หนังเงา", en: "Glossy leather", gloss: 70 },
+  { key: "matte", th: "หนังด้าน", en: "Matte leather", gloss: 25 },
+  { key: "canvas", th: "ผ้าแคนวาส", en: "Canvas", gloss: 5 },
+  { key: "velvet", th: "กำมะหยี่", en: "Velvet", gloss: 0 },
+];
+export function cleanLook3d(raw: unknown): Look3d | undefined {
+  const o = (raw ?? null) as Record<string, unknown> | null;
+  if (!o || typeof o !== "object") return undefined;
+  const out: Look3d = {};
+  if (FINISHES_3D.some((f) => f.key === o.finish)) out.finish = o.finish as Finish3d;
+  const b = Number(o.bright), g = Number(o.gloss);
+  if (o.bright != null && Number.isFinite(b)) out.bright = Math.round(Math.max(-50, Math.min(50, b)));
+  if (o.gloss != null && Number.isFinite(g)) out.gloss = Math.round(Math.max(0, Math.min(100, g)));
+  return Object.keys(out).length ? out : undefined;
+}
 /** กลุ่มวัสดุของแบบตัด (เจ้าของเลือก A+B 2026-11-30): ตั้งสี+วัตถุดิบครั้งเดียว ชิ้นเลือกกลุ่ม · แก้กลุ่ม = ทุกชิ้นตาม · ใบในแผนเปลี่ยนทั้งกลุ่มได้ */
-export type LayGroup = { key: string; name: string; color: string; th?: string; en?: string; material?: LayMaterial };
+export type LayGroup = { key: string; name: string; color: string; th?: string; en?: string; material?: LayMaterial; look?: Look3d };
 export type PlainFill = Extract<LayFill, { kind: "plain" }>;
 export const MAX_GROUPS = 12;
 /** สีอะไหล่ (หัวซิป · ห่วง · ตัวล็อก) */
-export type LayHardware = { color: string; th: string; en: string };
+export type LayHardware = { color: string; th: string; en: string; finish?: HwFinish };
+/** ผิวอะไหล่ในภาพ 3D */
+export type HwFinish = "shiny" | "matte" | "antique";
+export const HW_FINISHES: { key: HwFinish; th: string; en: string }[] = [{ key: "shiny", th: "เงา", en: "Shiny" }, { key: "matte", th: "ด้าน", en: "Matte" }, { key: "antique", th: "รมดำ", en: "Antique" }];
 export const HARDWARE_PRESETS: LayHardware[] = [
   { color: "#d4a72c", th: "ทอง", en: "gold" },
   { color: "#c0c4c8", th: "เงิน", en: "silver" },
@@ -432,7 +454,8 @@ export function cleanFill(raw: unknown): LayFill | null {
 export function cleanHardware(raw: unknown): LayHardware | null {
   const o = (raw ?? null) as Record<string, unknown> | null;
   if (!o || !HEX.test(String(o.color))) return null;
-  return { color: String(o.color).toLowerCase(), th: str(o.th, 40) || "อะไหล่", en: str(o.en, 40) || "metal" };
+  const finish = HW_FINISHES.find((f) => f.key === o.finish)?.key;
+  return { color: String(o.color).toLowerCase(), th: str(o.th, 40) || "อะไหล่", en: str(o.en, 40) || "metal", ...(finish ? { finish } : {}) };
 }
 export function cleanGroups(raw: unknown): LayGroup[] {
   if (!Array.isArray(raw)) return [];
@@ -441,7 +464,8 @@ export function cleanGroups(raw: unknown): LayGroup[] {
     const o = (r ?? {}) as Record<string, unknown>;
     const key = String(o.key ?? ""), f = cleanFill({ ...o, kind: "plain" });
     if (!ID.test(key) || out.some((g) => g.key === key) || !f || f.kind !== "plain") continue;
-    out.push({ key, name: str(o.name, 40) || "กลุ่ม", color: f.color, ...(f.th ? { th: f.th } : {}), ...(f.en ? { en: f.en } : {}), ...(f.material ? { material: f.material } : {}) });
+    const look = cleanLook3d(o.look);
+    out.push({ key, name: str(o.name, 40) || "กลุ่ม", color: f.color, ...(f.th ? { th: f.th } : {}), ...(f.en ? { en: f.en } : {}), ...(f.material ? { material: f.material } : {}), ...(look ? { look } : {}) });
   }
   return out;
 }
@@ -451,7 +475,8 @@ export function cleanGroupOverrides(raw: unknown): Record<string, Omit<LayGroup,
   const out: Record<string, Omit<LayGroup, "key" | "name">> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_GROUPS)) {
     const f = cleanFill({ ...(v as object), kind: "plain" });
-    if (ID.test(k) && f?.kind === "plain") out[k] = { color: f.color, ...(f.th ? { th: f.th } : {}), ...(f.en ? { en: f.en } : {}), ...(f.material ? { material: f.material } : {}) };
+    const look = cleanLook3d((v as Record<string, unknown> | null)?.look);
+    if (ID.test(k) && f?.kind === "plain") out[k] = { color: f.color, ...(f.th ? { th: f.th } : {}), ...(f.en ? { en: f.en } : {}), ...(f.material ? { material: f.material } : {}), ...(look ? { look } : {}) };
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -463,7 +488,7 @@ export function fillOf(bag: Pick<LayBag, "fills" | "groups"> | null | undefined,
   if (!g) return { kind: "fabric" };
   const ov = bag?.groups?.[g.key];
   const v = ov ?? g;
-  return { kind: "plain", color: v.color, ...(v.th ? { th: v.th } : {}), ...(v.en ? { en: v.en } : {}), ...(v.material ? { material: v.material } : {}), group: g.key };
+  return { kind: "plain", color: v.color, ...(v.th ? { th: v.th } : {}), ...(v.en ? { en: v.en } : {}), ...(v.material ? { material: v.material } : {}), ...(v.look ? { look: v.look } : {}), group: g.key };
 }
 export const isPlain = (bag: Pick<LayBag, "fills" | "groups"> | null | undefined, piece: Pick<LayPiece, "id" | "fill" | "joinOf">, groups?: LayGroup[] | null) => {
   const f = bag?.fills?.[piece.joinOf ?? piece.id] ?? piece.fill;

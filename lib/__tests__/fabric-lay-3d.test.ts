@@ -245,3 +245,29 @@ describe("กระเป๋า 3D — ผ้าที่ไม่มีชิ�
     expect(meshTwins([{ piece: MESH_FABRIC, area: 100 }, { area: 99 }])).toEqual([null, 0]);
   });
 });
+
+describe("วัสดุ 3D ของกลุ่มวัสดุ / อะไหล่ (2026-12-18)", () => {
+  it("ไม่ตั้ง = ค่าเดิม", async () => {
+    const { look3dMat, DEFAULT_MAT } = await import("@/lib/fabric-lay-3d");
+    expect(look3dMat(undefined)).toEqual(DEFAULT_MAT);
+  });
+  it("ผิวหนังเงา เงากว่าแคนวาส · ตั้งความเงาเองชนะผิว · ความสว่าง = คูณสี", async () => {
+    const { look3dMat } = await import("@/lib/fabric-lay-3d");
+    expect(look3dMat({ finish: "glossy" }).rough).toBeLessThan(look3dMat({ finish: "canvas" }).rough);
+    expect(look3dMat({ finish: "canvas", gloss: 100 }).rough).toBeCloseTo(0.15);
+    expect(look3dMat({ bright: 30 }).bright).toBeCloseTo(1.3);
+  });
+  it("อะไหล่: เงา = โลหะลื่น · รมดำ = เข้มลง", async () => {
+    const { hwMat } = await import("@/lib/fabric-lay-3d");
+    expect(hwMat(undefined).metal).toBe(1);
+    expect(hwMat("antique").bright).toBeLessThan(1);
+  });
+  it("ค่าที่บันทึกถูกกรอง (เกินช่วง / ผิวแปลก)", async () => {
+    const { cleanLook3d, cleanHardware, cleanGroupOverrides } = await import("@/lib/fabric-lay");
+    expect(cleanLook3d({ finish: "x", bright: 99, gloss: -5 })).toEqual({ bright: 50, gloss: 0 });
+    expect(cleanLook3d({})).toBeUndefined();
+    expect(cleanHardware({ color: "#C0C4C8", th: "เงิน", en: "silver", finish: "antique" })?.finish).toBe("antique");
+    expect(cleanHardware({ color: "#c0c4c8", finish: "gold" })?.finish).toBeUndefined();
+    expect(cleanGroupOverrides({ g1: { color: "#111111", look: { finish: "velvet" } } })?.g1.look).toEqual({ finish: "velvet" });
+  });
+});
