@@ -15,7 +15,8 @@ import type { Bag3dBuild } from "./bag3d-modal";
 import { bagImgUrl } from "./shared";
 
 type Shot = { key?: string; blob?: Blob; url: string };
-const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+/** รอให้มุมใหม่ตั้งตัว — ไม่ใช้ requestAnimationFrame (แท็บอยู่เบื้องหลัง = ไม่ยิง ป๊อปค้าง) · snapshot วางกล้องเองอยู่แล้ว */
+const nextFrame = () => new Promise<void>((r) => setTimeout(r, 60));
 
 type Props = {
   bag: LayBag; build: (b: LayBag) => Promise<Bag3dBuild>; onClose: () => void;
