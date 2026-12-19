@@ -22,6 +22,7 @@ import type { QcShelf, QcItem, QcQueueCard } from "@/app/api/qc-warehouse/route"
 
 const DeptZone3D = dynamic(() => import("@/components/dept-zone-3d").then((m) => m.DeptZone3D), { ssr: false });
 const BoardCalendar = dynamic(() => import("@/app/master/work-board/board-calendar").then((m) => m.BoardCalendar), { ssr: false });
+const QcTvCard = dynamic(() => import("./tv-card").then((m) => m.QcTvCard), { ssr: false });
 const MoStatusModal = dynamic(() => import("@/components/mo-status-modal").then((m) => m.MoStatusModal), { ssr: false });
 
 export type QcKpi = "all" | "queue" | "good" | "defect" | "repairing" | "stale";
@@ -121,6 +122,7 @@ export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, k
       <QcFlowCard now={{ queue: queue.reduce((s, q) => s + (Number(q.remaining) || 0), 0), good: items.filter((i) => i.status === "good").reduce((s, i) => s + (Number(i.qty) || 0), 0), defect: items.filter((i) => i.status === "defect").reduce((s, i) => s + (Number(i.qty) || 0), 0), repairing: items.filter((i) => i.status === "repairing").reduce((s, i) => s + (Number(i.qty) || 0), 0) }} onGo={onGo} />
 
       <StatFilterCards cards={cards} value={kpi} onChange={(k) => onKpi(k as QcKpi)} tinted />
+      <QcTvCard />
       {moOpen && <MoStatusModal moId={moOpen} onClose={() => setMoOpen(null)} onChanged={() => void loadBoard()} />}
     </div>
   );

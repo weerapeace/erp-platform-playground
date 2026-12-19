@@ -141,7 +141,7 @@ export function ScheduleBoard<T extends { id: string }>({
       const base = day ?? (mon ? `${mon}-01` : null);
       if (base) { const [y, m, d] = base.split("-").map(Number); const dt = new Date(y, m - 1, d); setWeekStart(addDays(base, -((dt.getDay() + 6) % 7))); }
     }
-    setView(next);
+    setView(next === "day" ? "week" : next);
   };
   const zoomer = useCalendarZoom({ level: zoom ? (view === "list" ? "month" : view) : null, onZoom: goZoom });
 

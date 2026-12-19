@@ -24,14 +24,15 @@ import { usePathname } from "next/navigation";
 import { useCtrlWheel } from "@/components/gallery-columns/ctrl-wheel";
 import { useLang, useT } from "@/components/i18n";
 
-export type CalZoomLevel = "week" | "month" | "quarter" | "year";
+/** "day" = วันเดียว (ปฏิทินที่วาดเองได้ เช่น BoardCalendar · ส่งใน levels เอง — ไม่อยู่ในค่าเริ่ม) */
+export type CalZoomLevel = "day" | "week" | "month" | "quarter" | "year";
 export const CAL_ZOOM_LEVELS: readonly CalZoomLevel[] = ["week", "month", "quarter", "year"];
 /** สิ่งที่เมาส์/นิ้วชี้อยู่ตอนซูม — day = YYYY-MM-DD · month = YYYY-MM */
 export type CalZoomTarget = { day?: string; month?: string };
 
-export const isCalZoomLevel = (v: unknown): v is CalZoomLevel => typeof v === "string" && (CAL_ZOOM_LEVELS as readonly string[]).includes(v);
+export const isCalZoomLevel = (v: unknown): v is CalZoomLevel => typeof v === "string" && (["day", ...CAL_ZOOM_LEVELS] as string[]).includes(v);
 export function calZoomLabel(l: CalZoomLevel, t: (th: string, en: string) => string) {
-  return l === "week" ? t("สัปดาห์", "Week") : l === "month" ? t("เดือน", "Month") : l === "quarter" ? t("3 เดือน", "3 months") : t("ปี", "Year");
+  return l === "day" ? t("วัน", "Day") : l === "week" ? t("สัปดาห์", "Week") : l === "month" ? t("เดือน", "Month") : l === "quarter" ? t("3 เดือน", "3 months") : t("ปี", "Year");
 }
 
 const readLS = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
