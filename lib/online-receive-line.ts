@@ -27,7 +27,10 @@ const alt = (ws: string[]) => (ws.length ? `(?:${[...ws].sort((x, y) => y.length
 /** โหมดทดลอง: ขึ้นต้นคำทดลอง (ค่าเริ่ม "ทดลอง" / "test") = ไม่แตะสต็อก · คืนข้อความที่เหลือ */
 export function splitTrial(raw: string, s: Pick<OrlSettings, "trial_words"> = ORL_DEFAULTS): { trial: boolean; text: string } {
   const m = new RegExp(`^\\s*(?:🧪\\s*)?${alt(s.trial_words)}\\s*[:：\\-·]?\\s*`, "i").exec(raw ?? "");
-  return m ? { trial: true, text: (raw ?? "").slice(m[0].length) } : { trial: false, text: raw ?? "" };
+  if (m) return { trial: true, text: (raw ?? "").slice(m[0].length) };
+  // คำทดลองไว้ท้ายก็ได้: "WK44 30 ทดลอง" (เจ้าของลองพิมพ์จริง 2026-12-19)
+  const e = new RegExp(`\\s+(?:🧪\\s*)?${alt(s.trial_words)}\\s*$`, "i").exec(raw ?? "");
+  return e ? { trial: true, text: (raw ?? "").slice(0, e.index) } : { trial: false, text: raw ?? "" };
 }
 /** คำเรียก (ถ้าเปิดบังคับ): ต้องขึ้นต้นคำเรียก + เว้นวรรค/เครื่องหมาย · คืนข้อความที่เหลือ · ไม่บังคับ = ผ่านเสมอ */
 export function splitTrigger(raw: string, s: Pick<OrlSettings, "require_trigger" | "triggers">): { ok: boolean; text: string } {

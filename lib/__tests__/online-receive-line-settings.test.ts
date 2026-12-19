@@ -77,3 +77,12 @@ describe("เลขโดด ๆ = จำนวน + ตอบแค่จำน
     expect(JSON.stringify(ORL_DEFAULTS.msgs)).not.toContain("ครับ");
   });
 });
+
+describe("คำทดลองไว้ท้าย", () => {
+  it("“Wk44 30 ทดลอง” = ทดลอง + 30", () => {
+    const r = splitPrefixes("Wk44 30 ทดลอง", ORL_DEFAULTS);
+    expect(r).toMatchObject({ trial: true, text: "Wk44 30" });
+    expect(parseReceiveText(r.text)?.good).toBe(30);
+    expect(splitPrefixes("ผ้าทดลอง", ORL_DEFAULTS).trial).toBe(false);
+  });
+});
