@@ -22,9 +22,12 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { tr } from "@/lib/lang";
 import { QcDashboard, type QcKpi } from "./dashboard";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { useUserPref } from "@/lib/use-user-pref";
 import dynamic from "next/dynamic";
 
 // ป๊อปเลือกชั้นวางจากผัง 3D (ของกลาง) — โหลดตอนกดเท่านั้น
+const QcMonthlySummary = dynamic(() => import("./summary"), { ssr: false });
 const WarehouseBinPickerModal = dynamic(() => import("@/components/warehouse-bin-picker").then((m) => m.WarehouseBinPickerModal), { ssr: false });
 import { SearchableSelect } from "@/components/searchable-select";
 import type { QcShelf, QcItem, QcReason, QcSource, QcQueueCard, QcDeskCard } from "@/app/api/qc-warehouse/route";
@@ -97,6 +100,7 @@ export default function QcWarehousePage() {
   const [pendRate, setPendRate] = useState("");
   const [pendBusy, setPendBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [mainTab, setMainTab] = useUserPref<"dash" | "summary">("qc_main_tab", "dash", (v) => (v === "dash" || v === "summary" ? v : null));
   const [shelves, setShelves] = useState<ShelfWithItems[]>([]);
   const [queue, setQueue] = useState<QcQueueCard[]>([]);
   const [reasons, setReasons] = useState<QcReason[]>([]);
@@ -610,6 +614,11 @@ export default function QcWarehousePage() {
           <button onClick={toggleMax} title={isMax ? t("ย่อกลับ (โชว์เมนู)", "Exit full screen (show menus)") : t("เต็มจอ (ซ่อนเมนูซ้าย/บน)", "Full screen (hide side/top menus)")} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">{isMax ? <Icon value="🗗" /> : <Icon value="⛶" />}</button>
         </div>
       </div>
+      {/* แท็บบนสุด: แดชบอร์ด / สรุปรายเดือน (เจ้าของเลือก 2026-12-19) · จำต่อคน */}
+      <ScrollTabs className="mb-3" activeKey={mainTab} onChange={(k) => setMainTab(k === "summary" ? "summary" : "dash")}
+        items={[{ key: "dash", label: t("แดชบอร์ด", "Dashboard"), icon: "layout-dashboard" }, { key: "summary", label: t("สรุปรายเดือน", "Monthly summary"), icon: "report-analytics" }]} />
+      {mainTab === "summary" && <QcMonthlySummary />}
+      <div hidden={mainTab === "summary"}>
       <PresaleCheckBanner />
       {!loading && (
         <QcDashboard shelves={shelves} items={allItems} queue={queue} kpi={kpi}
@@ -915,6 +924,7 @@ export default function QcWarehousePage() {
           {sortedQueue.length === 0 && <div className="text-center text-sm text-slate-400 py-16">{t("ไม่มีงานรอ QC", "Nothing awaiting QC")} <Icon value="🎉" /></div>}
         </div>
       )}
+      </div>
 
       {/* รับเข้า */}
       <ERPModal open={recv !== null} onClose={() => { setRecv(null); void load(); }} size="md" title={`${t("รับเข้า", "Receive into")} ${recv?.shelf.name ?? ""}`}

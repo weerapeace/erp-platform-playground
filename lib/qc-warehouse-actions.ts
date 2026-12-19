@@ -134,7 +134,7 @@ export async function qcReceive(admin: Admin, actor: Actor, body: Record<string,
       await markStocked(admin, actor, insRows.filter((r) => r.status === "defect").map((r) => String(r.id)), "SCRAP");
     for (const b of bad) { await logDefect(admin, { sku: wo.product_sku, worker: wo.assignee_name, qty: b.qty, reason: b.reason, kind: "defect", mo_no: wo.mo_no }); await logParentIssue(admin, actor, { sku: wo.product_sku, reason: b.reason }); }
     const quiet = body.quiet === true;   // อัปเดตงานย้อนหลัง (โหมด 🔄 อัปเดตงาน) → ไม่แจ้งเรื่องของเสียเก่า (ประวัติของเสียยังลงครบ)
-    await writeAudit(admin, { action: "qc.receive", entityType: "qc_warehouse_items", entityId: wo_id, ...actor, metadata: { sku: wo.product_sku, good, bad: badTotal, ...(quiet ? { catch_up: true } : {}) } });
+    await writeAudit(admin, { action: "qc.receive", entityType: "qc_warehouse_items", entityId: wo_id, ...actor, metadata: { sku: wo.product_sku, sku_name: wo.product_name ?? null, worker: wo.assignee_name ?? null, mo_no: wo.mo_no ?? null, good, bad: badTotal, ...(quiet ? { catch_up: true } : {}) } });
     // แจ้งเตือน "พบของเสีย" ตอนรับเข้า (best-effort): กระดิ่ง + LINE กลุ่ม QC + DM ช่าง
     if (badTotal > 0 && !quiet) {
       const reasons = bad.map((b) => `${b.reason} ${b.qty}`).join(", ");

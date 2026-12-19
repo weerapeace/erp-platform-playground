@@ -151,7 +151,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       // 🔗 สต็อก: ซ่อมได้ SCRAP → FG · ซ่อมไม่ได้ ตัดทิ้งจาก SCRAP (เฉพาะของเสียที่ลงคลังไว้)
       if (wasStocked && await stockRpc(admin, "erp_qc_repair_receive", { p_sku_code: item.sku, p_good_qty: good, p_scrap_qty: scrap, p_actor: actor.actorName }) && gRow?.id)
         await markStocked(admin, actor, [String(gRow.id)], "FG");
-      await writeAudit(admin, { action: "qc.repair", entityType: "qc_warehouse_items", entityId: item_id, ...actor, metadata: { sub: "receive", good, scrap } });
+      await writeAudit(admin, { action: "qc.repair", entityType: "qc_warehouse_items", entityId: item_id, ...actor, metadata: { sub: "receive", good, scrap, sku: item.sku ?? null, repair_by: item.repair_by ?? null } });   // ช่าง+SKU ลงประวัติ (สรุปรายเดือน QC)
       return NextResponse.json({ error: null });
     }
 
