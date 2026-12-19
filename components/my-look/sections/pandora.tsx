@@ -4,6 +4,7 @@
  *   เปิด/ปิด · ความมืดของพื้นหลัง · แสงเรืองตามเมาส์ · คืนค่าเริ่มต้น — ทุกการเปลี่ยนมีปุ่มย้อนกลับในแจ้งผล
  *   ตัวทา = components/erp-theme/pandora-layer (ปุ่มลอยมุมขวาล่างของหน้าที่รองรับ)
  */
+import { useState } from "react";
 import { useT, useLang } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { RangeInput } from "@/components/range-input";
@@ -20,6 +21,15 @@ export function PandoraLookSection() {
   const v = effectiveSection(ID, me, team);
   const set = (key: string, val: unknown, msg: string) => save(setSectionField(me, ID, key, val), msg);
   const lk = (key: string) => isLocked(team, `section.${ID}.${key}`);
+  // ลากแถบความมืด = ดูสดผ่านตัวแปร CSS (--pd-veil-live) · ปล่อยแล้วค่อยบันทึก 1 ครั้ง → แจ้งผล/ย้อนกลับ 1 ครั้ง กลับไปค่าก่อนลาก
+  const [dimLive, setDimLive] = useState<number | null>(null);
+  const previewDim = (x: number) => { setDimLive(x); document.documentElement.style.setProperty("--pd-veil-live", String(x / 100)); };
+  const commitDim = (x: number) => {
+    setDimLive(null);
+    document.documentElement.style.removeProperty("--pd-veil-live");
+    if (x !== Number(v.dim)) set("dim", x, t(`ความมืด ${x}%`, `Darkness ${x}%`));
+  };
+  const dim = dimLive ?? Number(v.dim);
   const pages = DARK_PAGES.map((p) => (lang === "en" ? p.label_en : p.label)).join(" · ");
 
   const toggle = (k: string, label: string, hint?: string) => (
@@ -42,11 +52,11 @@ export function PandoraLookSection() {
         </div>
       </LookRow>
 
-      <LookRow label={`${t("ความมืดของพื้นหลัง", "Background darkness")} · ${Number(v.dim)}%`} locked={lk("dim")}
+      <LookRow label={`${t("ความมืดของพื้นหลัง", "Background darkness")} · ${dim}%`} locked={lk("dim")}
         hint={t("มืดมาก = ตัวหนังสืออ่านง่ายขึ้น · มืดน้อย = เห็นทะเลชัดขึ้น", "Darker = easier to read · lighter = more ocean")}>
-        <RangeInput value={Number(v.dim)} min={DIM_MIN} max={DIM_MAX} step={DIM_STEP} unit="%" defaultValue={DIM_DEFAULT}
-          onChange={(x) => set("dim", x, t(`ความมืด ${x}%`, `Darkness ${x}%`))} ariaLabel={t("ความมืดของพื้นหลัง", "Background darkness")} />
-        {Number(v.dim) < 20 && <p className="mt-1 text-xs text-amber-700"><Icon name="warning" /> {t("พื้นหลังสว่าง ตัวหนังสือบางจุดอาจอ่านยาก", "Bright background: some text may be hard to read")}</p>}
+        <RangeInput value={dim} min={DIM_MIN} max={DIM_MAX} step={DIM_STEP} unit="%" defaultValue={DIM_DEFAULT}
+          onChange={previewDim} onCommit={commitDim} ariaLabel={t("ความมืดของพื้นหลัง", "Background darkness")} />
+        {dim < 20 && <p className="mt-1 text-xs text-amber-700"><Icon name="warning" /> {t("พื้นหลังสว่าง ตัวหนังสือบางจุดอาจอ่านยาก", "Bright background: some text may be hard to read")}</p>}
       </LookRow>
 
       <p className="text-xs text-slate-500">{t("มือถือ · ปิดแอนิเมชัน · โหมดประหยัดเน็ต → ใช้ภาพนิ่งแทนวิดีโอให้เอง", "Phones, animations off or data saver → a still picture instead of the video")}</p>

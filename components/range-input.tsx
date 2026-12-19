@@ -14,6 +14,9 @@
  * - track = พื้นแถบเป็นสี (CSS background เช่น linear-gradient สีรุ้ง) — ใช้กับแถบที่ควรเห็นสีจริง (เฉดสี/ความสด/อุ่น-เย็น)
  * - label = แบบซ้อน: ป้ายชื่อซ้าย + ช่องตัวเลขขวาอยู่บรรทัดบน · แถบเต็มความกว้างอยู่ล่าง
  *   (ใช้ในที่แคบ เช่น แถบคู่ 2 คอลัมน์ในตัวแก้ผืนผ้าใบ — แบบแถวเดียวแถบจะสั้นจนลากยาก)
+ * - onCommit = "ปล่อยแถบแล้วค่อยบันทึก" (เจ้าของขอ 2026-12-19: ลากทีเดียวต้องได้แจ้งผล/ย้อนกลับ 1 ครั้ง ไม่ใช่ทุกขั้น)
+ *   ใส่แล้ว: onChange = ดูตัวอย่างสดระหว่างลาก (ห้ามบันทึกใน onChange) · onCommit = ตอนปล่อยเมาส์/นิ้ว/ปุ่มลูกศร
+ *   พิมพ์ตัวเลข · หมุนลูกกลิ้ง · ดับเบิลคลิกกลับค่า = เรียกทั้ง onChange และ onCommit · ไม่ใส่ = เหมือนเดิมทุกอย่าง
  */
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { tr } from "@/lib/lang";
@@ -63,6 +66,7 @@ export function RangeInput({
   label,
   defaultValue,
   track,
+  onCommit,
 }: {
   value: number;
   onChange: (value: number, meta?: RangeChangeMeta) => void;
@@ -83,26 +87,31 @@ export function RangeInput({
   defaultValue?: number;
   /** พื้นแถบเป็นสี (CSS background) */
   track?: string;
+  /** ปล่อยแถบแล้ว (เมาส์/นิ้ว/ปุ่มลูกศร) = ค่าสุดท้าย → บันทึกตรงนี้ · ใส่แล้ว onChange ใช้แค่ดูตัวอย่างสด */
+  onCommit?: (value: number, meta?: RangeChangeMeta) => void;
 }) {
   const lo = hardMin ?? min;
   const hi = hardMax ?? max;
   const [draft, setDraft] = useState<string | null>(null);
   const clamp = (n: number) => Math.min(hi, Math.max(lo, n));
   const boxRef = useRef<HTMLInputElement>(null);
+  /** ค่าที่ "จบแล้ว" (พิมพ์ · ลูกกลิ้ง · กลับค่า) — ดูตัวอย่าง + บันทึกทันที */
+  const done = (n: number, meta?: RangeChangeMeta) => { onChange(n, meta); onCommit?.(n, meta); };
+  const commitSlider = onCommit ? (e: { currentTarget: HTMLInputElement }) => onCommit(Number(e.currentTarget.value)) : undefined;
   // หมุนลูกกลิ้งในช่องตัวเลข (ต้องคลิกช่องก่อน)
-  useWheelNumber(boxRef, { value, step, disabled, onChange: (v) => { setDraft(null); onChange(clamp(v), { wheel: true }); } });
+  useWheelNumber(boxRef, { value, step, disabled, onChange: (v) => { setDraft(null); done(clamp(v), { wheel: true }); } });
   const lastTap = useRef(0);
   const reset = () => {
     if (defaultValue == null || disabled) return;
     setDraft(null);
-    onChange(clamp(defaultValue), { reset: true });
+    done(clamp(defaultValue), { reset: true });
   };
   const commit = () => {
     if (draft == null) return;
     const n = Number(draft.trim().replace(",", "."));
     setDraft(null);
     if (draft.trim() === "" || !Number.isFinite(n)) return;
-    onChange(clamp(n));
+    done(clamp(n));
   };
   const slider = (
     <input
@@ -114,6 +123,8 @@ export function RangeInput({
       disabled={disabled}
       aria-label={ariaLabel}
       onChange={(e) => onChange(Number(e.target.value))}
+      onPointerUp={commitSlider}
+      onKeyUp={commitSlider ? (e) => { if (/^(Arrow|Page|Home|End)/.test(e.key)) commitSlider(e); } : undefined}
       onDoubleClick={defaultValue != null ? reset : undefined}
       onTouchEnd={defaultValue != null ? () => { const n = Date.now(); if (n - lastTap.current < 320) reset(); lastTap.current = n; } : undefined}
       title={defaultValue != null ? tr(`ดับเบิลคลิก = กลับค่าเริ่มต้น (${defaultValue})`, `Double-click to reset (${defaultValue})`) : undefined}
@@ -145,7 +156,7 @@ export function RangeInput({
           e.preventDefault();
           const d = (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1);
           setDraft(null);
-          onChange(clamp(Number((value + d).toFixed(4))));
+          done(clamp(Number((value + d).toFixed(4))));
         }
       }}
       className="w-14 shrink-0 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-right tabular-nums text-slate-700 focus:outline-none focus:border-blue-400 disabled:opacity-50"

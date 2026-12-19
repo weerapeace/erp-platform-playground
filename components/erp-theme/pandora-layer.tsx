@@ -93,7 +93,7 @@ function PandoraBackdrop({ media, veil }: { media: "video" | "poster"; veil: num
       {media === "video"
         ? <video ref={videoRef} src={video} poster={poster} autoPlay muted loop playsInline preload="auto" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         : <img src={poster} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
-      <div style={{ position: "absolute", inset: 0, background: `rgba(3, 11, 20, ${veil})` }} />
+      <div style={{ position: "absolute", inset: 0, background: `rgba(3, 11, 20, var(--pd-veil-live, ${veil}))` }} />
     </div>
   );
 }
