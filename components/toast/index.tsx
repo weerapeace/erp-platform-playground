@@ -154,6 +154,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         return;
       }
     }
+    // มีปุ่ม (เช่น ย้อนกลับ) + ข้อความ/ปุ่มเดิมซ้ำ = แทนที่อันเดิม ไม่ซ้อน (กันลากสไลเดอร์/ตัวเลือกสีแล้วเด้งทุกขยับ — เจ้าของสั่ง 2026-12-19 "ระวังสไลเดอร์ทั้งระบบ")
+    //   ปุ่มใหม่ใช้ตัวล่าสุด · ตัวที่เรียก undo ควรจำค่า "ก่อนเริ่มลาก" เอง (ดูกติกา ลากเสร็จค่อยบันทึก)
+    if (action) {
+      const same = itemsRef.current.find((t) => t.msg === msg && t.variant === variant && t.action?.label === action.label);
+      if (same) {
+        setItems((p) => p.map((t) => (t.id === same.id ? { ...t, action, more, details, count: (t.count ?? 1) + 1, until: Date.now() + life } : t)));
+        arm(same.id, life);
+        return;
+      }
+    }
     const id = ++idRef.current;
     setItems((p) => [...p, { id, msg, variant, action, more, details, until: action ? Date.now() + life : undefined }]);
     arm(id, life);
