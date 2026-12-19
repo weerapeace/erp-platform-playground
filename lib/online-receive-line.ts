@@ -216,6 +216,34 @@ function productBubble(c: LineCandidate, img: string | null, lines: string[], fo
   };
 }
 
+/** แบบลิงก์หน้าเล็ก: การ์ดเล็กใบเดียว + ปุ่ม "จัดการ ›" (เปิดหน้าเล็กในไลน์ · เลือกตัว/แก้จำนวน/บันทึกที่นั่น) */
+export function linkCardMessage(url: string, list: LineCandidate[], p: { good: number; bad: QcBad[] }, img: string | null, trial: boolean, s: OrlSettings = ORL_DEFAULTS): Msg {
+  const c = list.length === 1 ? list[0] : null;
+  const head = c ? c.code : `เลือกในหน้าจัดการ (${list.length} ตัว)`;
+  const sub = c ? `${c.mo_no} · รอ QC ${c.waiting}` : list.slice(0, 3).map((x) => x.code).join(" / ");
+  const qty = p.good || p.bad.length ? qtyLine(p.good, p.bad) : "ยังไม่ใส่จำนวน";
+  const thumb: Msg = img
+    ? { type: "box", layout: "vertical", width: "44px", height: "44px", flex: 0, cornerRadius: "6px", contents: [{ type: "image", url: img, size: "full", aspectRatio: "1:1", aspectMode: "cover" }] }
+    : { type: "box", layout: "vertical", width: "44px", height: "44px", flex: 0, cornerRadius: "6px", backgroundColor: "#f1f5f9", contents: [] };
+  return {
+    type: "flex", altText: `${trial ? "(ทดลอง) " : ""}${head} · ${qty} — กดจัดการ`.slice(0, 400),
+    contents: {
+      type: "bubble", size: "kilo",
+      body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "10px", contents: [
+        { type: "box", layout: "horizontal", spacing: "md", contents: [
+          thumb,
+          { type: "box", layout: "vertical", flex: 1, contents: [
+            txt(`${trial ? "🧪 " : ""}${head}`, { weight: "bold", size: "sm" }),
+            txt(qty, { size: "xs", color: "#0f172a" }),
+            txt(sub, { size: "xxs", color: "#64748b" }),
+          ] },
+        ] },
+        { type: "button", style: "secondary", height: "sm", action: { type: "uri", label: "จัดการ ›", uri: url } },
+      ] },
+    },
+  };
+}
+
 /** ครั้งที่ 1: ใช่ตัวนี้ไหม */
 export function confirmItemMessage(sid: string, c: LineCandidate, p: { good: number; bad: QcBad[] }, img: string | null, s: OrlSettings = ORL_DEFAULTS): Msg {
   return {

@@ -1,6 +1,6 @@
 "use client";
 
-// Endpoint ของ LIFF (/a) — ?me=tasks = งานของฉัน (Task · อนุมัติ/เปลี่ยนสถานะ) · ?me= = หน้าเล็กพนักงาน (payslip/warning/piecework) หรือลูกค้า (orders/schedule) หรือตัวแทนสั่งซื้อ (dealer) หรือพอร์ทัลลูกค้า (portal · app/a/portal-view) · ?cq= = สแกน QR ไลน์บริษัท · ?join= = สมัครรับสลิปด้วยบัตร QR · นอกนั้น = หน้าอนุมัติเล็ก (อ่าน token จาก ?token= หรือ liff.state)
+// Endpoint ของ LIFF (/a) — ?me=tasks = งานของฉัน (Task · อนุมัติ/เปลี่ยนสถานะ) · ?me= = หน้าเล็กพนักงาน (payslip/warning/piecework) หรือลูกค้า (orders/schedule) หรือตัวแทนสั่งซื้อ (dealer) หรือพอร์ทัลลูกค้า (portal · app/a/portal-view) · ?orl= = รับของเข้า (บอทรับของ · app/a/orl-view) · ?cq= = สแกน QR ไลน์บริษัท · ?join= = สมัครรับสลิปด้วยบัตร QR · นอกนั้น = หน้าอนุมัติเล็ก (อ่าน token จาก ?token= หรือ liff.state)
 import { useEffect, useState } from "react";
 import { liffParam } from "@/lib/liff-client";
 import { isLineSelfPage } from "@/lib/line-self-view";
@@ -19,12 +19,14 @@ const DealerView = dynamic(() => import("./dealer-view").then((m) => m.DealerVie
 const PortalView = dynamic(() => import("./portal-view").then((m) => m.PortalView), { ssr: false, loading: wait });
 const JoinView = dynamic(() => import("./join-view").then((m) => m.JoinView), { ssr: false, loading: wait });
 const SelfView = dynamic(() => import("./self-view").then((m) => m.SelfView), { ssr: false, loading: wait });
+const OrlMiniPage = dynamic(() => import("./orl-view").then((m) => m.OrlMiniPage), { ssr: false, loading: wait });
 const TasksView = dynamic(() => import("./tasks-view").then((m) => m.TasksView), { ssr: false, loading: wait });
 
 export default function ApprovePage() {
-  const [p, setP] = useState<{ join: string; cq: string; me: string } | null>(null);
-  useEffect(() => { setP({ join: liffParam("join"), cq: liffParam("cq"), me: liffParam("me") }); }, []);
+  const [p, setP] = useState<{ join: string; cq: string; me: string; orl: string } | null>(null);
+  useEffect(() => { setP({ join: liffParam("join"), cq: liffParam("cq"), me: liffParam("me"), orl: liffParam("orl") }); }, []);
   if (p === null) return null;
+  if (p.orl) return <OrlMiniPage />;
   if (isLineSelfPage(p.me)) return <SelfView initial={p.me} />;
   if (isLineCustomerPage(p.me)) return <CustomerView initial={p.me} />;
   if (p.me === "dealer") return <DealerView />;

@@ -13,6 +13,8 @@ export type LiffSdk = {
   getProfile: () => Promise<LiffProfile>;
   getFriendship?: () => Promise<{ friendFlag: boolean }>;
   closeWindow?: () => void;
+  /** ส่งข้อความเข้าห้องแชตที่เปิดหน้านี้ ในชื่อผู้ใช้เอง (ไม่กินโควตาบอท) · ต้องเปิด scope chat_message.write ที่ LIFF */
+  sendMessages?: (m: { type: "text"; text: string }[]) => Promise<void>;
 };
 
 const LIFF_SCRIPT = "https://static.line-scdn.net/liff/edge/2/sdk.js";

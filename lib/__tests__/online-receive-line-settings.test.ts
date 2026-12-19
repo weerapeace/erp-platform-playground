@@ -97,3 +97,25 @@ describe("แท็กบอท = คำเรียก", () => {
     expect(validateOrlSettings({ ...on, triggers: [], mention_trigger: false }).length).toBe(1);
   });
 });
+
+describe("ลิงก์หน้าเล็ก (flow)", () => {
+  it("ค่าเริ่ม = link · chat ได้ · ค่าแปลกกลับเป็น link", async () => {
+    const { ORL_DEFAULTS, cleanOrlSettings } = await import("@/lib/online-receive-line-settings");
+    expect(ORL_DEFAULTS.flow).toBe("link");
+    expect(cleanOrlSettings({ flow: "chat" }).flow).toBe("chat");
+    expect(cleanOrlSettings({ flow: "x" }).flow).toBe("link");
+  });
+  it("การ์ดจัดการ: ปุ่มเดียวเปิดลิงก์ + บอกจำนวน", async () => {
+    const { linkCardMessage } = await import("@/lib/online-receive-line");
+    const c = { mo_id: "m1", mo_no: "MO-1", code: "WK44", name: "กระเป๋า", waiting: 40, image_key: null };
+    const m = linkCardMessage("https://liff.line.me/x?orl=s1", [c], { good: 30, bad: [] }, null, false) as { altText: string };
+    const j = JSON.stringify(m);
+    expect(j).toContain("https://liff.line.me/x?orl=s1");
+    expect(j).toContain("จัดการ ›");
+    expect(j).toContain("รับเข้า 30");
+    expect(m.altText).toContain("WK44");
+    const two = JSON.stringify(linkCardMessage("u", [c, { ...c, mo_id: "m2", code: "WK45" }], { good: 0, bad: [] }, null, true));
+    expect(two).toContain("เลือกในหน้าจัดการ (2 ตัว)");
+    expect(two).toContain("ยังไม่ใส่จำนวน");
+  });
+});

@@ -41,6 +41,7 @@ const OUTCOME: Record<string, [string, string, "success" | "warning" | "neutral"
   confirm: ["ถามใช่ตัวนี้ไหม", "Asked to confirm", "info"],
   over: ["กรอกเกิน", "Over quantity", "warning"],
   ask_sale: ["ถามเปิดขาย", "Asked to sell", "info"],
+  link: ["ส่งลิงก์จัดการ", "Sent manage link", "info"],
   saved: ["บันทึกแล้ว", "Saved", "success"],
   undo: ["ย้อนแล้ว", "Undone", "neutral"],
   error: ["ผิดพลาด", "Error", "danger"],
@@ -195,6 +196,14 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
   } else if (tab === "steps") {
     body = (
       <div className="rounded-lg border border-slate-200 bg-white px-3 py-1">
+        <div className="py-2 text-sm">
+          <div className="mb-1">{t("วิธีตอบในไลน์", "How the bot replies")}</div>
+          <select value={form.flow} onChange={(e) => set("flow", e.target.value === "chat" ? "chat" : "link")} className="h-8 border border-slate-200 rounded-md px-2 text-sm">
+            <option value="link">{t("ลิงก์หน้าเล็ก — บอทตอบการ์ดเดียว “จัดการ ›” (กลุ่มไม่รก)", "Mini page link — one “Manage ›” card (tidy group)")}</option>
+            <option value="chat">{t("ถามตอบในแชต — ใช่ตัวนี้ไหม / เปิดขายเลยไหม (แบบเดิม)", "Chat Q&A — confirm item / put on sale (classic)")}</option>
+          </select>
+          <span className="block text-xs text-slate-500 mt-1">{form.flow === "link" ? t("พนักงานกดจัดการ → เลือกตัว แก้จำนวน บันทึกในหน้าเล็ก → สรุปส่งเข้ากลุ่มในชื่อพนักงานเอง (ไม่กินโควตาบอท) · ข้อด้านล่างใช้กับแบบถามตอบในแชต", "Staff tap Manage → pick, edit, save → summary posted as the staff member (no bot quota) · options below apply to chat mode") : ""}</span>
+        </div>
         {toggle("confirm_item", "ถาม “ใช่ตัวนี้ไหม” ก่อน", "Ask “is this the item?” first", ["ปิด = เจอสินค้าชัดแล้วไปขั้นถัดไปเลย (ไม่แน่ใจยังให้เลือกเหมือนเดิม)", "Off = skip when the match is clear (still asks to pick when unsure)"])}
         {toggle("ask_sale", "ถาม “เปิดขายเลยไหม” ก่อนบันทึก", "Ask “put on sale?” before saving", ["ปิด = บันทึกตามปุ่มหลักทันที", "Off = save with the main button right away"])}
         <div className="flex items-center gap-2 py-2 border-t border-slate-100 text-sm flex-wrap">

@@ -22,19 +22,22 @@ import { ONLINE_RECEIVE_BRANDS, type QcBad } from "@/lib/online-receive";
 import { qcReceiveToOnline, undoQcReceive, trialReceive, trialClear, QC_RECEIPT_ACTION, TRIAL_RECEIPT, type QcReceiptMeta } from "@/lib/online-receive-server";
 import {
   ONLINE_RECEIVE_LINE_FOLDER, ONLINE_RECEIVE_LINE_SLOT, askSaleMessage, confirmItemMessage, isUndoText,
-  overQtyMessage, parseOrlData, parseQtyOnly, parseReceiveText, pickItemMessage, qtyLine, rankCandidates, receiveWithoutQty, sampleMoNo, splitPrefixes, suggestCandidates, undoQuick, type LineCandidate,
+  linkCardMessage, overQtyMessage, parseOrlData, parseQtyOnly, parseReceiveText, pickItemMessage, qtyLine, rankCandidates, receiveWithoutQty, sampleMoNo, splitPrefixes, suggestCandidates, undoQuick, type LineCandidate,
 } from "@/lib/online-receive-line";
 import { ORL_SETTINGS_SKEY, cleanOrlSettings, diffOrlSettings, fillMsg, validateOrlSettings, type OrlSettings } from "@/lib/online-receive-line-settings";
 import { writeAudit } from "@/lib/audit";
+import { APPROVE_LIFF_ID } from "@/lib/approval-token";
 import { mentionsBot, stripBotMention, type RefTextMessage } from "@/lib/line-ref-bot";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Rec = Record<string, unknown>;
-const TABLE = "online_receive_line_sessions";
+export const TABLE = "online_receive_line_sessions";
 const str = (v: unknown) => String(v ?? "").trim();
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const chunks = <T,>(a: T[], n: number) => { const out: T[][] = []; for (let i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; };
 const pageLink = () => `${appBaseUrl()}/master/online-receive`;
+/** ลิงก์หน้าเล็กในไลน์ (LIFF เดียวกับหน้าอนุมัติ · endpoint /a?orl=) */
+export const orlMiniUrl = (sid: string) => `https://liff.line.me/${APPROVE_LIFF_ID}?orl=${encodeURIComponent(sid)}`;
 
 export type OrlEvent = {
   type?: string; replyToken?: string;
@@ -43,7 +46,7 @@ export type OrlEvent = {
   message?: { id?: string; type?: string; text?: string; mention?: RefTextMessage["mention"] };
   postback?: { data?: string };
 };
-type Session = {
+export type Session = {
   id: string; line_group_id: string; line_user_id: string; erp_user_id: string | null; sender_name: string | null;
   step: "pick" | "confirm_qc" | "confirm_online" | "done" | "cancelled" | "undone" | "need_qty";
   good: number; bad: QcBad[]; candidates: LineCandidate[]; mo_id: string | null; attachments: string[]; receipt_id: string | null; updated_at: string; is_trial: boolean;
@@ -63,7 +66,7 @@ export function pickOnlineReceiveEvents(cfg: LineConfig, events: unknown[]): Orl
 
 // ---------------------------------------------------------------- คน + ใบสั่งงาน
 
-async function canUser(admin: Admin, userId: string, perm: string): Promise<boolean> {
+export async function canUser(admin: Admin, userId: string, perm: string): Promise<boolean> {
   const r = await admin.rpc("erp_can_user", { p_user: userId, p_permission: perm });
   return !r.error && r.data === true;
 }
@@ -132,9 +135,9 @@ export async function loadSampleCandidates(admin: Admin, count = 5): Promise<Lin
 }
 
 /** รูปให้ไลน์ (ไลน์ไม่รับ webp → ตัวเสิร์ฟรูปโหมด sq=1 = JPEG จัตุรัส) */
-const lineImg = (c: LineCandidate) => (c.image_key && !c.image_key.startsWith("drive:") ? `${appBaseUrl()}/api/r2-image?key=${encodeURIComponent(c.image_key)}&w=600&sq=1` : null);
+export const lineImg = (c: LineCandidate) => (c.image_key && !c.image_key.startsWith("drive:") ? `${appBaseUrl()}/api/r2-image?key=${encodeURIComponent(c.image_key)}&w=600&sq=1` : null);
 
-async function onlineQty(admin: Admin, code: string): Promise<number> {
+export async function onlineQty(admin: Admin, code: string): Promise<number> {
   const [{ data: wh }, { data: sku }] = await Promise.all([
     admin.from("erp_playground_warehouses").select("id").eq("code", "WH-ONLINE").maybeSingle(),
     admin.from("skus_v2").select("id").eq("code", code).maybeSingle(),
@@ -152,7 +155,7 @@ const asSession = (r: Rec): Session => ({
   candidates: Array.isArray(r.candidates) ? (r.candidates as LineCandidate[]) : [], mo_id: str(r.mo_id) || null,
   attachments: Array.isArray(r.attachments) ? (r.attachments as string[]) : [], receipt_id: str(r.receipt_id) || null, updated_at: str(r.updated_at), is_trial: r.is_trial === true,
 });
-async function loadSession(admin: Admin, id: string): Promise<Session | null> {
+export async function loadSession(admin: Admin, id: string): Promise<Session | null> {
   const { data, error } = await admin.from(TABLE).select("*").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
   return data ? asSession(data as Rec) : null;
@@ -167,7 +170,7 @@ async function latestSession(admin: Admin, gid: string, uid: string, steps: Sess
   return r ? asSession(r) : null;
 }
 /** เปลี่ยนขั้นแบบกันกดซ้ำ: อัปเดตเฉพาะเมื่อยังอยู่ขั้นเดิม · คืน false = มีคนกดไปก่อนแล้ว */
-async function moveStep(admin: Admin, id: string, from: Session["step"], patch: Rec): Promise<boolean> {
+export async function moveStep(admin: Admin, id: string, from: Session["step"], patch: Rec): Promise<boolean> {
   const { data, error } = await admin.from(TABLE).update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id).eq("step", from).select("id");
   if (error) throw new Error(error.message);
   return (data ?? []).length > 0;
@@ -206,7 +209,7 @@ export async function saveOrlSettings(admin: Admin, next: unknown, actor: { id: 
 }
 
 /** ประวัติข้อความที่บอทได้รับ (ข้อเสนอ 6) — พลาดไม่ล้มงานหลัก */
-async function logEvent(admin: Admin, ev: OrlEvent, row: { text?: string; trial?: boolean; outcome: string; detail?: string | null; name?: string | null }) {
+export async function logEvent(admin: Admin, ev: OrlEvent, row: { text?: string; trial?: boolean; outcome: string; detail?: string | null; name?: string | null }) {
   try {
     await admin.from("online_receive_line_log").insert({
       line_group_id: str(ev.source?.groupId) || null, line_user_id: str(ev.source?.userId) || null, sender_name: row.name ?? null,
@@ -228,6 +231,7 @@ export const ORL_OUTCOME_LABEL: Record<string, { th: string; en: string }> = {
   confirm: { th: "ถามใช่ตัวนี้ไหม", en: "Asked to confirm" },
   over: { th: "กรอกเกิน", en: "Over quantity" },
   ask_sale: { th: "ถามเปิดขาย", en: "Asked to sell" },
+  link: { th: "ส่งลิงก์จัดการ", en: "Sent manage link" },
   saved: { th: "บันทึกแล้ว", en: "Saved" },
   undo: { th: "ย้อนแล้ว", en: "Undone" },
   error: { th: "ผิดพลาด", en: "Error" },
@@ -326,8 +330,15 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
     const ins0 = await admin.from(TABLE).insert({
       line_group_id: gid, line_user_id: uid, erp_user_id: who0.userId, sender_name: who0.name, raw_text: raw.slice(0, 300),
       step: "need_qty", is_trial: trial, good: 0, bad: [], candidates: l0.map(({ score: _s, matched: _m, ...c }) => c), mo_id: c0 ? l0[0].mo_id : null,
-    });
+    }).select("id").single();
     if (ins0.error) throw new Error(ins0.error.message);
+    if (cfg.flow === "link") {
+      const sid0 = str((ins0.data as { id: string } | null)?.id);
+      const shown = c0 ? [l0[0]] : l0;
+      await reply([linkCardMessage(orlMiniUrl(sid0), shown, { good: 0, bad: [] }, shown.length === 1 ? lineImg(shown[0]) : null, trial, cfg)]);
+      await logEvent(admin, ev, { trial, outcome: "link", name: who0.name, detail: noQty.query });
+      return;
+    }
     const hint = c0 && l0[0] ? `\n${fillMsg(cfg.msgs.found_hint, { รหัส: l0[0].code, ใบสั่งงาน: l0[0].mo_no, รอ: l0[0].waiting })}` : "";
     await reply(badge([{ type: "text", text: fillMsg(cfg.msgs.no_qty, { คำค้น: noQty.query || "TTM131 ดำ", ทดลอง: trial ? `${cfg.trial_words[0]} ` : "" }) + hint, quickReply: { items: [{ type: "action", action: { type: "message", label: "ยกเลิก", text: cfg.undo_words[0] ?? "ยกเลิก" } }] } }]));
     await logEvent(admin, ev, { trial, outcome: "no_qty", name: who0.name, detail: noQty.query });
@@ -357,6 +368,12 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
   }).select("id").single();
   if (ins.error) throw new Error(ins.error.message);
   const sid = str((ins.data as { id: string }).id);
+  if (cfg.flow === "link") {
+    const shown = pick ? [pick] : list;
+    await reply([linkCardMessage(orlMiniUrl(sid), shown, parsed, shown.length === 1 ? lineImg(shown[0]) : null, trial, cfg)]);
+    await logEvent(admin, ev, { trial, outcome: "link", name: who.name, detail: shown.map((c) => c.code).join(", ") });
+    return;
+  }
   if (pick && !cfg.confirm_item) {   // ปิด "ใช่ตัวนี้ไหม" → ไปขั้นถัดไปเลย
     const s = await loadSession(admin, sid);
     if (s) { await afterConfirm(admin, s, pick, reply, cfg, badge); await logEvent(admin, ev, { trial, outcome: "ask_sale", name: who.name, detail: pick.code }); return; }

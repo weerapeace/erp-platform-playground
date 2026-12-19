@@ -20,6 +20,7 @@ export type OrlSettings = {
   units: string[];
   undo_words: string[];
   filler_words: string[];
+  flow: "link" | "chat";     // link = บอทตอบการ์ดเล็ก "จัดการ ›" เปิดหน้าเล็กในไลน์ (ค่าเริ่ม · เจ้าของเลือก 2026-12-19) · chat = ถามตอบในแชตแบบเดิม
   confirm_item: boolean;     // ถาม "ใช่ตัวนี้ไหม" (ปิด = เจอชัดแล้วไปขั้นถัดไปเลย)
   ask_sale: boolean;         // ถาม "เปิดขายเลยไหม" (ปิด = บันทึกตามปุ่มหลักเลย)
   default_sale: "presale" | "checked";
@@ -84,6 +85,7 @@ export const ORL_DEFAULTS: OrlSettings = {
   units: ["ใบ", "ชิ้น", "ตัว", "อัน", "คู่", "pcs", "pc"],
   undo_words: ["ยกเลิก", "ย้อน", "undo", "cancel"],
   filler_words: ["ของ", "งาน", "จำนวน", "ทั้งหมด", "ค่ะ", "คะ", "ครับ", "นะ", "จ้า"],
+  flow: "link",
   confirm_item: true,
   ask_sale: true,
   default_sale: "presale",
@@ -109,6 +111,7 @@ export const ORL_FIELD_LABEL: Record<Exclude<keyof OrlSettings, "msgs">, { th: s
   units: { th: "หน่วย", en: "Units" },
   undo_words: { th: "คำยกเลิก", en: "Undo words" },
   filler_words: { th: "คำที่ตัดทิ้งก่อนค้น", en: "Ignored words" },
+  flow: { th: "วิธีตอบ (ลิงก์หน้าเล็ก / ถามตอบในแชต)", en: "Reply style (mini page / chat)" },
   confirm_item: { th: "ถามใช่ตัวนี้ไหม", en: "Confirm item" },
   ask_sale: { th: "ถามเปิดขายเลยไหม", en: "Ask to sell" },
   default_sale: { th: "ปุ่มหลักครั้งที่ 2", en: "Main 2nd button" },
@@ -151,6 +154,7 @@ export function cleanOrlSettings(raw: unknown): OrlSettings {
     units: words(r.units, d.units),
     undo_words: words(r.undo_words, d.undo_words),
     filler_words: words(r.filler_words, d.filler_words),
+    flow: r.flow === "chat" ? "chat" : "link",
     confirm_item: bool(r.confirm_item, d.confirm_item),
     ask_sale: bool(r.ask_sale, d.ask_sale),
     default_sale: r.default_sale === "checked" ? "checked" : "presale",
