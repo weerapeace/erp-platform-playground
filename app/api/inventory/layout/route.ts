@@ -165,7 +165,7 @@ export async function GET(request: NextRequest) {
     if (one) out.bins = locs.filter((x) => x.warehouse_id === one);
     return NextResponse.json(out);
   }
-  const [s, b, f, r, z, p, it, tp, bx, bs, wh, zc, canEdit, bi, btc] = await Promise.all([
+  const [s, b, f, r, z, p, it, tp, bx, bs, wh, zc, canEdit, bi, btc, dp] = await Promise.all([
     admin.from(T.site).select("*").order("sort").order("created_at"),
     admin.from(T.building).select("*").order("sort").order("code"),
     admin.from(T.floor).select("*").order("sort").order("name"),
@@ -181,6 +181,7 @@ export async function GET(request: NextRequest) {
     apiCan(request, "stock.layout_edit"),
     allRows((a, z) => admin.from(BIN_ITEMS).select(BIN_COLS + ", deleted_at").order("created_at").order("id").range(a, z)),
     admin.from("ui_config").select("value").eq("key", BOX_TYPES_KEY).maybeSingle(),   // สีกล่องตามประเภท (อ่านไม่ได้ = ใช้สีอัตโนมัติ)
+    admin.from("departments").select("id, code, name, name_en").eq("status", "active").order("display_order", { ascending: true, nullsFirst: false }).order("name"),   // ป้ายโซนแผนก (อ่านไม่ได้ = ไม่มีตัวเลือก)
   ]);
   const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? p.error ?? it.error ?? tp.error ?? bx.error ?? bs.error ?? wh.error ?? zc.error ?? bi.error;
   if (err) return NextResponse.json({ error: "โหลดผังคลังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
@@ -239,6 +240,7 @@ export async function GET(request: NextRequest) {
     stockZones: (wh.data ?? []).map((w) => ({ id: String(w.id), code: String(w.code), name: String(w.name), kind: String(w.kind ?? "general") })),
     zoneColors: Object.fromEntries((zc.data ?? []).map((x) => [String(x.warehouse_id), String(x.color)])),
     trash: trash.slice(0, 100), canEdit, error: null, ...(fillStock ? { fillStock } : {}),
+    departments: ((dp.error ? [] : dp.data) ?? []).map((d) => ({ id: String(d.id), code: d.code == null ? null : String(d.code), name: String(d.name), name_en: d.name_en == null ? null : String(d.name_en) })),
     boxTypes: cleanBoxTypes(btc.error ? null : (btc.data as { value?: unknown } | null)?.value),
   };
   return NextResponse.json(body);

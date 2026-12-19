@@ -11,7 +11,9 @@ import { friendlyDbError } from "../master-v2/[entity]/route";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export type QcShelf = { id: string; name: string; kind: "store" | "defect"; sort_order: number };
+export type QcShelf = { id: string; name: string; kind: "store" | "defect"; sort_order: number;
+  /** ผูกชั้นวาง/ตู้ในผัง 3D (erp_wh_racks | erp_wh_floor_items) · null = ยังไม่ผูก */ wh_holder_id?: string | null;
+  /** ความจุ (จำนวนรายการ) → สีความแน่นในภาพ 3D · null = ไม่ระบาย */ capacity?: number | null };
 export type QcItem = {
   id: string; shelf_id: string; wo_id: string | null; mo_no: string | null;
   sku: string | null; sku_name: string | null; worker: string | null;
@@ -97,7 +99,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const onlyQueue = (new URL(request.url).searchParams.get("only") ?? "") === "queue";
   const noRows = { data: [] as Record<string, unknown>[], error: null };
   const [sh, it, rs, wo, sc, ad] = await Promise.all([
-    admin.from("qc_shelves").select("id,name,kind,sort_order").eq("is_active", true).order("sort_order"),
+    admin.from("qc_shelves").select("id,name,kind,sort_order,wh_holder_id,capacity").eq("is_active", true).order("sort_order"),
     onlyQueue ? Promise.resolve(noRows) : admin.from("qc_warehouse_items").select("id,shelf_id,wo_id,mo_no,sku,sku_name,worker,qty,status,reason,repair_by,source,created_at").order("created_at").limit(10000),   // กันโตแบบไร้เพดาน (เดิมไม่มี limit)
     admin.from("qc_defect_reasons").select("id,name,code").eq("is_active", true).order("sort_order"),
     admin.from("mo_work_orders").select("id,mo_no,product_sku,product_name,assignee_name,assignee_id,assignee_type,received_qty,qc_pulled_qty,due_date").eq("is_active", true).gt("received_qty", 0),

@@ -1402,6 +1402,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "warehouse-bin-picker.md",
   },
   {
+    key: "dept-zone-3d", label: "การ์ดผัง 3D เฉพาะโซนแผนก", code: "DeptZone3D · cropModel · deptZonePieces · zoneBounds · fillTone", category: "feature",
+    source: { path: "components/dept-zone-3d" },
+    what: "การ์ดบนหน้าแผนก: ภาพผังคลัง 3D (ตัววาดเดิม warehouse-3d) ตัดให้เหลือแค่โซนของแผนกนั้น · โซนแผนก = โซนสีปูพื้นเดิมที่ติดป้าย \"เป็นโซนของแผนก\" (department_id) ในหน้าผังคลัง ไม่ใช่ระบบโซนใหม่ · ส่ง holders = ชั้นวางที่ผูกกับชั้นของแผนก → ระบายสีความแน่น (เขียว/ส้ม/แดง ตามความจุ) + ป้าย n/ความจุ · แตะชั้นวาง = onPickHolder (หน้าแม่เอาไปกรอง) · หลายชั้น = ปุ่มเลือกชั้น · ปุ่ม \"คลังเต็ม\" · ย่อ/ขยายจำต่อคน (มือถือเริ่มย่อ) · ยังไม่ตั้งโซน = ชวนไปตั้ง · ดูอย่างเดียว · สิทธิ์ stock.view · กติกา pure ./crop (มีเทสต์)",
+    when: "หน้าแดชบอร์ดของแผนก (โกดัง QC เป็นหน้าแรก) ที่อยากเห็นพื้นที่ของแผนกในคลัง 3D — import แบบ dynamic(ssr:false)",
+    notWhen: "จัดผัง/วางของ ใช้หน้า /inventory/layout · เลือกช่องเพื่อบันทึก ใช้ WarehouseBinPickerModal · ห้ามทำระบบโซนแผนกตัวที่ 2 (ติดป้ายที่โซนสีเดิม)",
+    doc: "dept-zone-3d.md",
+  },
+  {
     key: "warehouse-where", label: "ของอยู่ไหน (ค้นที่เก็บทุกตึก/ชั้น)", code: "WarehouseWherePanel · WarehouseWhereModal · SkuWhereList", category: "feature",
     source: { path: "components/warehouse-where" },
     what: "พิมพ์รหัส/ชื่อ · ยิงบาร์โค้ด (ScanInput) · ถ่าย/เลือกรูป (ค้นจากรูป เสียเงินต่อครั้ง โชว์ราคา AiPriceTag) → การ์ดต่อสินค้า รูป รหัส ชื่อ + \"อยู่ใน N ที่ · รวม X · ในระบบ Y\" + ป้ายขาด/เกิน → แถวละช่อง/กล่อง (ตึก·ชั้น · ชั้นวาง·ระดับ·ช่อง · กล่อง · จำนวน) กด = เปิดผัง 3D ที่นั้น (กรอบส้ม) · อ่านทั้งของวางตรงในช่องและของในกล่อง (แบ่งหน้าครบ) · ยังไม่มีของผูกช่อง = ชวนเปิดรอบนับ · ไม่มีเงิน/ต้นทุน · สิทธิ์ stock.view · กติกา pure lib/warehouse-where (มีเทสต์) · API /api/inventory/where",

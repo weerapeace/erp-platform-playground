@@ -56,8 +56,10 @@ export type WhFloorZone = { id: string; floor_id: string; label: string; kind: W
   /** โซนสี: ผูกกับคลัง/โซนสต๊อก (FG · RAW …) = สีเดียวกับแถบโซน */
   warehouse_id?: string | null;
   /** โซนสี: บทบาทตามความเร็วขาย (2026-12-16 ข้อ 3.2) fast = โซนขายดี · slow = โซนของช้า · ไม่ใส่ = ไม่กำหนด — ใช้ในคำแนะนำการเก็บ (lib/warehouse-slotting) */
-  speed_role?: "fast" | "slow" | null };
-/** paint = โซนสีปูพื้น (ทับพื้นได้ทุกที่ ไม่กันการวางของ · หลายชิ้นชื่อ+สีเดียวกัน = โซนเดียวกัน) */
+  speed_role?: "fast" | "slow" | null;
+  /** โซนสี: เป็นโซนของแผนกไหน (departments.id · 2026-12-19) — หน้าแผนก (เช่น โกดัง QC) เปิดการ์ด 3D แล้วโชว์แค่กรอบนี้ · ดู components/dept-zone-3d */
+  department_id?: string | null };
+/** paint =โซนสีปูพื้น (ทับพื้นได้ทุกที่ ไม่กันการวางของ · หลายชิ้นชื่อ+สีเดียวกัน = โซนเดียวกัน) */
 export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other" | "paint";
 /** โครงอาคารในชั้น — ประตู/หน้าต่าง = กรอบบนแนวผนัง (ผนังรอบตึก: ตำแหน่งติดลบ/เกินพื้นได้ เพราะผนังอยู่นอกพื้น) */
 export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs" | "gap";
@@ -466,8 +468,12 @@ export type WhLayoutTree = {
   /** วัตถุในชั้น (รอบ 2.5: ตู้ ล็อกเกอร์ โต๊ะ ชั้นเลื่อน พาเลท ฯลฯ) */
   items: WhFloorItem[];
 };
+/** แผนกที่ติดป้ายโซนสีได้ (โซนแผนก) */
+export type WhDepartment = { id: string; code: string | null; name: string; name_en: string | null };
 export type WhLayoutResponse = WhLayoutTree & {
   stockZones: WhStockZone[];
+  /** แผนกที่ใช้งานอยู่ (ตัวเลือกในแผงโซนสี "เป็นโซนของแผนก") */
+  departments?: WhDepartment[];
   /** ของเต็มชั้น: คงเหลือของวัตถุดิบที่ม้วนผูกไว้ (sku_id → จำนวนในหน่วยของวัตถุดิบ) · อ่านอย่างเดียว */
   fillStock?: Record<string, number>;
   /** สีกล่องตามประเภทของ (ui_config · lib/warehouse-box-types) */
@@ -820,6 +826,7 @@ export function cleanZone(v: Partial<WhFloorZone>): Omit<WhFloorZone, "id" | "fl
     color: kind === "paint" && isHexColor(v.color) ? v.color.toUpperCase() : null,
     warehouse_id: kind === "paint" && typeof v.warehouse_id === "string" && UUID_RE.test(v.warehouse_id) ? v.warehouse_id : null,
     speed_role: kind === "paint" && (v.speed_role === "fast" || v.speed_role === "slow") ? v.speed_role : null,
+    department_id: kind === "paint" && typeof v.department_id === "string" && UUID_RE.test(v.department_id) ? v.department_id : null,
   };
 }
 

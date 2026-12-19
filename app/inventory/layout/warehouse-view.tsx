@@ -3376,7 +3376,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       onNorth={(deg) => api.updateSite({ north_deg: deg })} daylight={!!outdoorSun(lightP.hour, lightP.month, lightP.day, site.north_deg ?? 0).dir} />
                   ) : null;
                   const main = (editable
-                    ? <LenUnitCtx.Provider value={lenCtx}><EditPanel rackCount={rackCount} fillStock={data.fillStock} boxTypes={data.boxTypes} tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
+                    ? <LenUnitCtx.Provider value={lenCtx}><EditPanel rackCount={rackCount} departments={data.departments ?? []} fillStock={data.fillStock} boxTypes={data.boxTypes} tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
                         sel={sel} multi={multi} pickMany={pickMany} onPickMany={setPickMany} snap={snapStep} onSnap={changeSnap} minAisle={MIN_AISLE} api={api} onClear={clearSel}
                         binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })} fullWalls={fullWalls} onFullWalls={setFullWalls}
                         boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)}

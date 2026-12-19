@@ -18,6 +18,14 @@ import { apiFetch } from "@/lib/api";
 import { useViewPref } from "@/lib/use-view-pref";
 import { BoardLineSettings } from "@/components/board-line-settings";
 import { PresaleCheckBanner } from "@/components/online-receive/presale-banner";
+import { useT } from "@/components/i18n";
+import { QcDashboard, type QcKpi } from "./dashboard";
+import { findBinByCode } from "@/lib/warehouse-layout";
+import { loadWarehouseLayout } from "@/components/warehouse-bin-picker/shared";
+import dynamic from "next/dynamic";
+
+// ป๊อปเลือกชั้นวางจากผัง 3D (ของกลาง) — โหลดตอนกดเท่านั้น
+const WarehouseBinPickerModal = dynamic(() => import("@/components/warehouse-bin-picker").then((m) => m.WarehouseBinPickerModal), { ssr: false });
 import { SearchableSelect } from "@/components/searchable-select";
 import type { QcShelf, QcItem, QcReason, QcSource, QcQueueCard, QcDeskCard } from "@/app/api/qc-warehouse/route";
 import type { DefectLog } from "@/app/api/qc-warehouse/defect-history/route";
@@ -77,6 +85,7 @@ function Thumb({ k, color, size = 44 }: { k?: string | null; color: string; size
 export default function QcWarehousePage() {
   const canView = usePermission("qc.view");
   const toast = useToast();
+  const t = useT();
   // ปุ่มลบถาวรในป๊อปรายละเอียด — เฉพาะแอดมิน (API ก็ล็อก admin.users อีกชั้น)
   const { user } = useAuth();
   const canAdminUsers = usePermission("admin.users");
@@ -281,6 +290,13 @@ export default function QcWarehousePage() {
   const [shelfModal, setShelfModal] = useState<{ mode: "add" } | { mode: "edit"; shelf: ShelfWithItems } | null>(null);
   const [shelfName, setShelfName] = useState("");
   const [shelfKind, setShelfKind] = useState<"store" | "defect">("store");
+  // ผูกชั้นวางในผัง 3D + ความจุ (แดชบอร์ด 2026-12-19)
+  const [shelfHolder, setShelfHolder] = useState<string | null>(null);
+  const [shelfHolderLabel, setShelfHolderLabel] = useState<string>("");
+  const [shelfCap, setShelfCap] = useState("");
+  const [holderPick, setHolderPick] = useState(false);
+  // การ์ดตัวเลขบนแดชบอร์ด (กดแล้วสลับมุมมอง/ตัวกรองด้านล่าง)
+  const [kpi, setKpi] = useState<QcKpi>("all");
   const [delShelf, setDelShelf] = useState<ShelfWithItems | null>(null);
   // ใส่ของเข้าชั้นเอง (ยอดยกมา/ไม่ได้มาจากผลิต)
   const [addOpen, setAddOpen] = useState(false);
@@ -390,12 +406,28 @@ export default function QcWarehousePage() {
 
 
 
-  const openAddShelf = () => { setShelfName(""); setShelfKind("store"); setShelfModal({ mode: "add" }); };
-  const openEditShelf = (shelf: ShelfWithItems) => { setShelfName(shelf.name); setShelfKind(shelf.kind); setShelfModal({ mode: "edit", shelf }); };
+  // ชื่อชั้นวางในผัง 3D ของชั้น QC (โหลดผังเมื่อเปิดป๊อปแก้ชั้นที่ผูกไว้ · จำไว้ 1 นาทีร่วมกับการ์ด 3D)
+  const showHolderName = (hid: string | null) => {
+    setShelfHolderLabel(hid ? "…" : "");
+    if (!hid) return;
+    loadWarehouseLayout().then((d) => { const r = d.racks.find((x) => x.id === hid); const it = d.items.find((x) => x.id === hid); setShelfHolderLabel(r?.code ?? it?.label ?? t("(ไม่พบในผัง — อาจถูกลบ)", "(not in plan — maybe deleted)")); }).catch(() => setShelfHolderLabel(t("(โหลดผังไม่ได้)", "(couldn't load plan)")));
+  };
+  const openAddShelf = () => { setShelfName(""); setShelfKind("store"); setShelfHolder(null); setShelfHolderLabel(""); setShelfCap(""); setShelfModal({ mode: "add" }); };
+  const openEditShelf = (shelf: ShelfWithItems) => { setShelfName(shelf.name); setShelfKind(shelf.kind); setShelfHolder(shelf.wh_holder_id ?? null); showHolderName(shelf.wh_holder_id ?? null); setShelfCap(shelf.capacity ? String(shelf.capacity) : ""); setShelfModal({ mode: "edit", shelf }); };
+  const pickHolderCode = async (code: string) => {
+    setHolderPick(false);
+    try {
+      const d = await loadWarehouseLayout();
+      const ref = findBinByCode(d, code);
+      if (!ref) { toast.error(t("ไม่พบช่องนี้ในผัง", "That slot isn't in the plan")); return; }
+      setShelfHolder(ref.holder.id); setShelfHolderLabel(ref.holder.code || ref.holder.title);
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+  };
   const submitShelf = async () => {
     if (!shelfModal) return; const name = shelfName.trim(); if (!name) { toast.error("ใส่ชื่อชั้นก่อน"); return; }
-    const ok = shelfModal.mode === "add" ? await reqJson("/api/qc-warehouse/shelves", "POST", { name, kind: shelfKind }) : await reqJson("/api/qc-warehouse/shelves", "PATCH", { id: shelfModal.shelf.id, name, kind: shelfKind });
-    if (ok) { toast.success("บันทึกชั้นแล้ว"); setShelfModal(null); }
+    const extra = { wh_holder_id: shelfHolder, capacity: shelfCap.trim() ? Number(shelfCap) : null };
+    const ok = shelfModal.mode === "add" ? await reqJson("/api/qc-warehouse/shelves", "POST", { name, kind: shelfKind, ...extra }) : await reqJson("/api/qc-warehouse/shelves", "PATCH", { id: shelfModal.shelf.id, name, kind: shelfKind, ...extra });
+    if (ok) { toast.success(t("บันทึกชั้นแล้ว", "Shelf saved")); setShelfModal(null); }
   };
   const confirmDelShelf = async () => { if (!delShelf) return; if (await reqJson(`/api/qc-warehouse/shelves?id=${delShelf.id}`, "DELETE")) { toast.success("ลบชั้นแล้ว"); setDelShelf(null); } };
 
@@ -565,14 +597,14 @@ export default function QcWarehousePage() {
     <div className={isMax ? "fixed inset-0 z-40 bg-white overflow-auto px-5 py-4" : "max-w-[1700px] mx-auto px-5 py-5"}>
       <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-800">🏭 โกดัง QC</h1>
-          <p className="text-sm text-slate-500 mt-0.5">งานรอ QC ส่งคืนจากบอร์ดจ่ายงาน → ลากเข้าชั้น แยกดี/เสีย · คลิกการ์ดดูรายละเอียด</p>
+          <h1 className="text-2xl font-semibold text-slate-800">🏭 {t("โกดัง QC", "QC warehouse")}</h1>
+          <p className="text-sm text-slate-500 mt-0.5">{t("แดชบอร์ดแผนก QC · งานรอ QC ส่งคืนจากบอร์ดจ่ายงาน → ลากเข้าชั้น แยกดี/เสีย · คลิกการ์ดดูรายละเอียด", "QC department dashboard · work returned from the dispatch board → drag onto a shelf, split good/defect · click a card for details")}</p>
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
             {(["board", "table", "shop", "queue"] as const).map((v) => (
               <button key={v} onClick={() => setView(v)} className={`h-8 px-3 text-sm rounded-md ${view === v ? "bg-white shadow-sm font-medium text-slate-800" : "text-slate-500 hover:text-slate-700"}`}>
-                {v === "board" ? "🗄️ บอร์ด" : v === "table" ? "📋 ตาราง" : v === "shop" ? "🛒 ช้อป" : "⏱️ คิวงาน"}</button>
+                {v === "board" ? `🗄️ ${t("บอร์ด", "Board")}` : v === "table" ? `📋 ${t("ตาราง", "Table")}` : v === "shop" ? `🛒 ${t("ช้อป", "Shop")}` : `⏱️ ${t("คิวงาน", "Queue")}`}</button>
             ))}
           </div>
           <button onClick={() => { void saveDefView(view); toast.success("ตั้งเป็นมุมมองเริ่มต้นของคุณแล้ว"); }}
@@ -585,6 +617,16 @@ export default function QcWarehousePage() {
         </div>
       </div>
       <PresaleCheckBanner />
+      {!loading && (
+        <QcDashboard shelves={shelves} items={allItems} queue={queue} kpi={kpi}
+          activeShelf={view === "shop" && shopTab === "shelf" && shopShelf !== "__all__" ? shopShelf : null}
+          onPickShelf={(id) => { if (id) { setView("shop"); setShopTab("shelf"); setShopStatus("all"); setShopShelf(id); setKpi("all"); } else setShopShelf("__all__"); }}
+          onKpi={(k) => {
+            setKpi(k);
+            if (k === "queue" || k === "stale") { setView("queue"); if (k === "stale") setQueueSort("recv"); return; }
+            setView("shop"); setShopTab("shelf"); setShopShelf("__all__"); setShopStatus(k === "all" ? "all" : k);
+          }} />
+      )}
 
       {loading ? <LoadingState /> : view === "board" ? (
       <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4">
@@ -1371,19 +1413,29 @@ export default function QcWarehousePage() {
       </ERPModal>
 
       {/* เพิ่ม/แก้ชั้น */}
-      <ERPModal open={shelfModal !== null} onClose={() => setShelfModal(null)} size="sm" title={shelfModal?.mode === "edit" ? "✏️ แก้ชั้น" : "➕ เพิ่มชั้นใหม่"}
-        footer={<><button onClick={() => setShelfModal(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ยกเลิก</button>
-          <button onClick={submitShelf} className="h-9 px-4 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">บันทึก</button></>}>
+      <ERPModal open={shelfModal !== null} onClose={() => setShelfModal(null)} size="sm" title={shelfModal?.mode === "edit" ? `✏️ ${t("แก้ชั้น", "Edit shelf")}` : `➕ ${t("เพิ่มชั้นใหม่", "New shelf")}`}
+        footer={<><button onClick={() => setShelfModal(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={submitShelf} className="h-9 px-4 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{t("บันทึก", "Save")}</button></>}>
         <div className="space-y-3">
-          <label className="block"><span className="text-[11px] text-slate-500">ชื่อชั้น</span>
+          <label className="block"><span className="text-[11px] text-slate-500">{t("ชื่อชั้น", "Shelf name")}</span>
             <input value={shelfName} onChange={(e) => setShelfName(e.target.value)} autoFocus className="w-full h-10 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" /></label>
-          <div><span className="text-[11px] text-slate-500">ประเภทชั้น</span>
+          <div><span className="text-[11px] text-slate-500">{t("ประเภทชั้น", "Shelf type")}</span>
             <div className="grid grid-cols-2 gap-2 mt-1">
-              <button onClick={() => setShelfKind("store")} className={`p-2.5 rounded-lg border text-sm ${shelfKind === "store" ? "border-indigo-400 bg-indigo-50/60 text-indigo-700" : "border-slate-200 text-slate-600"}`}>🗄️ ชั้นเก็บปกติ</button>
-              <button onClick={() => setShelfKind("defect")} className={`p-2.5 rounded-lg border text-sm ${shelfKind === "defect" ? "border-rose-400 bg-rose-50/60 text-rose-700" : "border-slate-200 text-slate-600"}`}>🛠️ ชั้นของเสีย</button>
+              <button onClick={() => setShelfKind("store")} className={`p-2.5 rounded-lg border text-sm ${shelfKind === "store" ? "border-indigo-400 bg-indigo-50/60 text-indigo-700" : "border-slate-200 text-slate-600"}`}>🗄️ {t("ชั้นเก็บปกติ", "Normal shelf")}</button>
+              <button onClick={() => setShelfKind("defect")} className={`p-2.5 rounded-lg border text-sm ${shelfKind === "defect" ? "border-rose-400 bg-rose-50/60 text-rose-700" : "border-slate-200 text-slate-600"}`}>🛠️ {t("ชั้นของเสีย", "Defect shelf")}</button>
             </div></div>
+          <div><span className="text-[11px] text-slate-500">{t("ชั้นวางในผัง 3D (แตะในภาพแดชบอร์ด = กรองชั้นนี้)", "Shelf in the 3D plan (tap it on the dashboard to filter)")}</span>
+            <div className="mt-1 flex items-center gap-2">
+              <button type="button" onClick={() => setHolderPick(true)} className="h-9 flex-1 truncate rounded-lg border border-slate-200 px-3 text-left text-sm text-slate-700 hover:bg-slate-50">
+                {shelfHolder ? `🗺️ ${shelfHolderLabel || "…"}` : t("🗺️ เลือกจากผัง 3D…", "🗺️ Pick from the 3D plan…")}</button>
+              {shelfHolder && <button type="button" onClick={() => { setShelfHolder(null); setShelfHolderLabel(""); }} className="h-9 rounded-lg border border-slate-200 px-2.5 text-sm text-slate-500 hover:bg-slate-50" title={t("ยกเลิกการผูก", "Unlink")}>✕</button>}
+            </div>
+            <span className="mt-0.5 block text-[11px] text-slate-400">{t("กดช่องไหนของชั้นวางก็ได้ ระบบผูกทั้งชั้นวาง", "Tap any slot of the shelf — the whole shelf is linked")}</span></div>
+          <label className="block"><span className="text-[11px] text-slate-500">{t("ความจุ (จำนวนรายการ · ไม่ใส่ = ไม่ระบายสีความแน่น)", "Capacity (items · empty = no fill colour)")}</span>
+            <input type="number" min={1} inputMode="numeric" value={shelfCap} onChange={(e) => setShelfCap(e.target.value)} placeholder="20" className="w-full h-10 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" /></label>
         </div>
       </ERPModal>
+      {holderPick && <WarehouseBinPickerModal open onClose={() => setHolderPick(false)} onPick={(code) => void pickHolderCode(code)} title={t("เลือกชั้นวางของชั้นนี้จากผัง 3D", "Pick this shelf's rack from the 3D plan")} />}
 
       {/* ลบชั้น */}
       <ERPModal open={delShelf !== null} onClose={() => setDelShelf(null)} size="sm" title="🗑️ ลบชั้น"

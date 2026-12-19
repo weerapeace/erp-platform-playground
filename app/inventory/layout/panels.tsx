@@ -44,7 +44,7 @@ import {
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, itemStorage, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, binSlotCm, boxOverSlot, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
-  type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
+  type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhDepartment, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
@@ -85,7 +85,7 @@ export type EditApi = {
   addRack: (at?: PlaceSpot) => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string, n?: number) => void; deleteRack: (id: string) => void;
   addZone: (kind: WhZoneKind, at?: { pos_x: number; pos_y: number; width: number; depth: number; label?: string }) => void; updateZone: (id: string, patch: Partial<WhFloorZone>) => void; rotateZone: (id: string, n?: number) => void; deleteZone: (id: string) => void;
   /** โซนสี: แก้ชื่อ/สี/โซนสต๊อก ทุกชิ้นของโซนเดียวกัน (ชื่อ+สีเดียวกัน) · ลบทั้งโซน */
-  updatePaintZone: (id: string, patch: Pick<Partial<WhFloorZone>, "label" | "color" | "warehouse_id" | "speed_role">) => void; deletePaintZone: (id: string) => void;
+  updatePaintZone: (id: string, patch: Pick<Partial<WhFloorZone>, "label" | "color" | "warehouse_id" | "speed_role" | "department_id">) => void; deletePaintZone: (id: string) => void;
   /** ทำสำเนาตัวที่เลือก (Ctrl+D) · เพิ่มเป็นแถว · จัดแนวหลายตัว · ขยับ · แก้/ลบหลายตัว */
   duplicate: () => void;
   addRow: (o: { perRow: number; rows: number; aisle: number }) => void;
@@ -579,8 +579,10 @@ function DecorCard({ dc, api, head }: { dc: WhDecor; api: EditApi; head: (t: str
 }
 
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
-  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls, dock, fillStock, boxTypes = [], rackCount }: {
+  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls, dock, fillStock, boxTypes = [], rackCount, departments = [] }: {
   fillStock?: Record<string, number>; boxTypes?: WhBoxType[];
+  /** แผนก (ป้าย "เป็นโซนของแผนก" ในแผงโซนสี) */
+  departments?: WhDepartment[];
   rackCount?: RackCountApi;
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
@@ -791,6 +793,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
                 </label>
               )}
               <PaintZoneSpeedRole zone={zone} onChange={(v) => api.updatePaintZone(zone.id, { speed_role: v })} />
+              <PaintZoneDepartment zone={zone} departments={departments} onChange={(v) => api.updatePaintZone(zone.id, { department_id: v })} />
               <SizeHead />
               <LenField label="กว้าง (ชิ้นนี้)" value={zone.width} stepM={0.1} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { width: v })} />
               <LenField label="ลึก (ชิ้นนี้)" value={zone.depth} stepM={0.1} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { depth: v })} />
@@ -1195,6 +1198,23 @@ function PaintZoneSpeedRole({ zone, onChange }: { zone: WhFloorZone; onChange: (
       </div>
       <p className="mt-0.5 text-[11px] text-slate-400">{t("ใช้ในแผง \"ความเร็วขาย\" — ของขายดีควรอยู่โซนขายดี ของไม่ขยับควรอยู่โซนของช้า", "Used by the \"Sales speed\" panel — fast items belong in fast zones, idle items in slow zones")}</p>
     </div>
+  );
+}
+
+/** โซนสี = โซนของแผนก (2026-12-19) — หน้าแผนก (เช่น โกดัง QC) เปิดการ์ด 3D แล้วโชว์แค่กรอบโซนนี้ (components/dept-zone-3d) */
+function PaintZoneDepartment({ zone, departments, onChange }: { zone: WhFloorZone; departments: WhDepartment[]; onChange: (v: string | null) => void }) {
+  const t = useT();
+  if (!departments.length) return null;
+  const cur = zone.department_id ?? "";
+  return (
+    <label className="block py-1 text-sm">
+      <span className="text-slate-500">{t("เป็นโซนของแผนก", "Department zone")}</span>
+      <select className={`${input} mt-0.5`} value={cur} onChange={(e) => onChange(e.target.value || null)}>
+        <option value="">{t("ไม่ใช่โซนแผนก", "Not a department zone")}</option>
+        {departments.map((d) => <option key={d.id} value={d.id}>{t(d.name, d.name_en || d.name)}</option>)}
+      </select>
+      <span className="mt-0.5 block text-[11px] text-slate-400">{t("หน้าแผนกนั้นจะโชว์ผัง 3D เฉพาะในกรอบโซนนี้ (ถ้าโซนมีหลายชิ้น = รวมทุกชิ้น)", "That department's page shows the 3D plan cropped to this zone (all pieces of the zone)")}</span>
+    </label>
   );
 }
 
