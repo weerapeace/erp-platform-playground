@@ -26,6 +26,7 @@ import {
 } from "@/lib/warehouse-layout";
 import { binFill, emptySpots, floorSpots, goodsAt, searchSpots, zoneFloors, type BinSpot } from "@/lib/warehouse-bin-picker";
 import { layoutTreeOf as treeOf, loadWarehouseLayout, useCountDiffRule, zoneSpots } from "./shared";
+import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
 
 export { loadWarehouseLayout, findNextUncountedBin, useCountDiffRule } from "./shared";
 /** โหมดเลือกขอบเขต (เปิดรอบนับจากผัง) — หน้าที่ใช้แค่โหมดนี้ import จาก "./scope" ตรง ๆ จะเบากว่า */
@@ -148,6 +149,7 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
   const counted = floorZone.filter((s) => status.has(s.code.toUpperCase())).length;
   const pct = floorZone.length ? Math.round((counted / floorZone.length) * 100) : 0;
 
+  const view = useWh3dView();   // แถบมุมมอง 3D ของกลาง (ผนัง · ซ่อนชื่อ) จำต่อคน
   const model = useMemo(() => {
     if (!tree || !data || !fl) return null;
     const bins: Record<string, WhBinCountStatus> = {};
@@ -156,10 +158,10 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
     const hits = listed.filter((s) => s.floorId === fl.floor.id).flatMap((s) => (s.holder.kind === "rack" ? [`bin:${s.holder.id}:${s.level}:${s.bin}`] : [s.holder.id, `bin:${s.holder.id}:${s.level}:${s.bin}`]));
     const selected = sel ? (holder?.kind === "rack" ? { kind: "rack", id: sel.holderId, level: sel.level, bin: sel.bin } : { kind: "item", id: sel.holderId, level: sel.level, bin: sel.bin }) : null;
     return floorModel(tree, fl.floor.id, {
-      editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: zoneMatch ? warehouseId ?? null : null,
+      ...view.modelFlags, editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: zoneMatch ? warehouseId ?? null : null,
       selected, boxes, binItems, hits, countTint: counting ? { bins } : null,
     });
-  }, [tree, data, fl, floorAll, status, counting, listed, sel, holder, zoneMatch, warehouseId, boxes, binItems]);
+  }, [tree, data, fl, floorAll, status, counting, listed, sel, holder, zoneMatch, warehouseId, boxes, binItems, view.modelFlags.fullWalls, view.modelFlags.solidWalls, view.modelFlags.tinyWalls, view.modelFlags.hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onStagePick = (p: string | null) => {
     const pk = parsePick(p);
@@ -220,7 +222,7 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
               </button>
             </div>
             {model && (
-              <Warehouse3D model={model} onPick={onStagePick} className="h-[42vh] min-h-[280px] lg:h-[calc(94vh-260px)] lg:min-h-[380px]" />
+              <Warehouse3D model={model} onPick={onStagePick} corner={<Wh3dViewBar view={view} />} className="h-[42vh] min-h-[280px] lg:h-[calc(94vh-260px)] lg:min-h-[380px]" />
             )}
             {counting && (
               <div className="space-y-1.5">

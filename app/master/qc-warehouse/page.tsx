@@ -19,6 +19,8 @@ import { useViewPref } from "@/lib/use-view-pref";
 import { BoardLineSettings } from "@/components/board-line-settings";
 import { PresaleCheckBanner } from "@/components/online-receive/presale-banner";
 import { useT } from "@/components/i18n";
+import { Icon } from "@/components/icon";
+import { tr } from "@/lib/lang";
 import { QcDashboard, type QcKpi } from "./dashboard";
 import { findBinByCode } from "@/lib/warehouse-layout";
 import { loadWarehouseLayout } from "@/components/warehouse-bin-picker/shared";
@@ -32,7 +34,7 @@ import type { DefectLog } from "@/app/api/qc-warehouse/defect-history/route";
 import { QC_WAREHOUSES as WAREHOUSES } from "@/lib/qc-ship";   // ปลายทางส่งออก (ของกลาง — ป๊อปอัปเดตงานใช้ร่วม)
 
 // "ผลิต" สำหรับของจากการผลิต · โค้ดเดิม (stock/purchase…) แปลไทย · ที่เหลือ = ชื่อที่ตั้งเอง
-const sourceLabel = (s?: string | null) => !s || s === "production" ? "ผลิต" : s === "stock" ? "สต็อกเดิม" : s === "purchase" ? "ซื้อมา" : s === "return" ? "รับคืน" : s === "other" ? "อื่นๆ" : s;
+const sourceLabel = (s?: string | null) => !s || s === "production" ? tr("ผลิต", "Production") : s === "stock" ? tr("สต็อกเดิม", "Old stock") : s === "purchase" ? tr("ซื้อมา", "Purchased") : s === "return" ? tr("รับคืน", "Returned") : s === "other" ? tr("อื่นๆ", "Other") : s;
 
 const PALETTE = ["#60a5fa", "#34d399", "#f472b6", "#fb923c", "#a78bfa", "#22d3ee", "#facc15"];
 const SHELF_CAP = 20;   // โชว์ไม่เกิน 20 ใบต่อชั้น ที่เหลือกด "+เพิ่มเติม"
@@ -53,22 +55,22 @@ const daysSince = (d?: string | null) => {
 const waitBadge = (d?: string | null) => {
   const n = daysSince(d);
   if (n === null) return null;
-  return { n, t: n === 0 ? "วันนี้" : `ค้าง ${n} วัน`,
+  return { n, t: n === 0 ? tr("วันนี้", "Today") : tr(`ค้าง ${n} วัน`, `${n}d waiting`),
     c: n >= 14 ? "bg-rose-100 text-rose-700" : n >= 7 ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-500" };
 };
 const imgUrl = (k?: string | null) => k ? `/api/r2-image?key=${encodeURIComponent(k)}` : null;
 const daysLeft = (d: string | null): number | null => { if (!d) return null; const t = new Date(); t.setHours(0, 0, 0, 0); return Math.floor((new Date(d + "T00:00:00").getTime() - t.getTime()) / 86400000); };
-function dueBadge(d: string | null): { t: string; c: string } | null {
+function dueBadge(d: string | null): { t: string; c: string; i?: string } | null {
   const n = daysLeft(d); if (n == null) return null;
-  if (n < 0) return { t: `⏰ เลย ${-n} วัน`, c: "bg-rose-100 text-rose-700" };
-  if (n <= 3) return { t: `🔴 ด่วน · ${n} วัน`, c: "bg-rose-100 text-rose-700" };
-  if (n <= 7) return { t: `🟧 ${n} วัน`, c: "bg-amber-100 text-amber-700" };
-  return { t: `${n} วัน`, c: "bg-slate-100 text-slate-500" };
+  if (n < 0) return { t: tr(`เลย ${-n} วัน`, `${-n}d overdue`), c: "bg-rose-100 text-rose-700", i: "alarm" };
+  if (n <= 3) return { t: tr(`ด่วน · ${n} วัน`, `Urgent · ${n}d`), c: "bg-rose-100 text-rose-700", i: "status-red" };
+  if (n <= 7) return { t: tr(`${n} วัน`, `${n}d`), c: "bg-amber-100 text-amber-700", i: "status-orange" };
+  return { t: tr(`${n} วัน`, `${n}d`), c: "bg-slate-100 text-slate-500" };
 }
 function statusBadge(s: string): { t: string; c: string } {
-  if (s === "defect") return { t: "ของเสีย", c: "bg-rose-100 text-rose-700" };
-  if (s === "repairing") return { t: "กำลังซ่อม", c: "bg-amber-100 text-amber-700" };
-  return { t: "ของดี", c: "bg-emerald-100 text-emerald-700" };
+  if (s === "defect") return { t: tr("ของเสีย", "Defect"), c: "bg-rose-100 text-rose-700" };
+  if (s === "repairing") return { t: tr("กำลังซ่อม", "Repairing"), c: "bg-amber-100 text-amber-700" };
+  return { t: tr("ของดี", "Good"), c: "bg-emerald-100 text-emerald-700" };
 }
 
 type ShelfWithItems = QcShelf & { items: QcItem[] };
@@ -79,7 +81,7 @@ function Thumb({ k, color, size = 44 }: { k?: string | null; color: string; size
   const u = imgUrl(k);
   return u
     ? <img src={u} alt="" className="rounded-md object-cover border border-slate-200 shrink-0" style={{ width: size, height: size }} />
-    : <div className="rounded-md shrink-0 border border-slate-200 flex items-center justify-center text-white text-[9px] font-medium" style={{ width: size, height: size, background: color }}>รูป</div>;
+    : <div className="rounded-md shrink-0 border border-slate-200 flex items-center justify-center text-white text-[9px] font-medium" style={{ width: size, height: size, background: color }}>{tr("รูป", "Img")}</div>;
 }
 
 export default function QcWarehousePage() {
@@ -103,8 +105,9 @@ export default function QcWarehousePage() {
   const [sources, setSources] = useState<QcSource[]>([]);
   const [sourceMgr, setSourceMgr] = useState(false);
   const [newSource, setNewSource] = useState("");
-  // มุมมอง + จำค่าเริ่มต้นต่อผู้ใช้ (⭐)
-  const { view, setView, defaultView: defView, saveDefault: saveDefView } = useViewPref("qc_warehouse_view", ["board", "table", "queue", "shop"] as const, "board");
+  // มุมมอง + จำค่าเริ่มต้นต่อผู้ใช้ ()
+  const { view, setView } = useViewPref("qc_warehouse_view", ["board", "table", "queue", "shop"] as const, "board");
+  useEffect(() => { setView("table"); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- เปิดหน้า = ตารางเสมอ (เจ้าของขอ 2026-12-19)
   const [tableSearch, setTableSearch] = useState("");
   // ตัวกรองมุมมอง "ช้อป"
   const [shopSearch, setShopSearch] = useState("");
@@ -135,7 +138,7 @@ export default function QcWarehousePage() {
       setReasons((j.reasons ?? []) as QcReason[]);
       setSources((j.sources ?? []) as QcSource[]);
       setAtDesks((j.atDesks ?? []) as QcDeskCard[]);
-    } catch (e) { toast.error(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : tr("โหลดไม่สำเร็จ", "Failed to load")); }
     finally { setLoading(false); }
   }, [toast]);
   useEffect(() => { void load(); }, [load]);
@@ -157,20 +160,20 @@ export default function QcWarehousePage() {
     ? String(a.received_at ?? "9999").localeCompare(String(b.received_at ?? "9999"))
     : (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"))), [queue, queueSort]);
   const sortSelect = (
-    <select value={queueSort} onChange={(e) => setQueueSort(e.target.value as "due" | "recv")} title="เรียงคิวงาน"
+    <select value={queueSort} onChange={(e) => setQueueSort(e.target.value as "due" | "recv")} title={t("เรียงคิวงาน", "Sort queue")}
       className="h-7 px-1.5 text-[11px] border border-slate-200 rounded-lg bg-white text-slate-600">
-      <option value="due">เรียงตามกำหนดส่ง</option>
-      <option value="recv">เรียงตามวันรับเข้า (ค้างนานก่อน)</option>
+      <option value="due">{t("เรียงตามกำหนดส่ง", "Sort by due date")}</option>
+      <option value="recv">{t("เรียงตามวันรับเข้า (ค้างนานก่อน)", "Sort by received date (oldest first)")}</option>
     </select>
   );
 
   const act = useCallback(async (path: string, body: Record<string, unknown>): Promise<boolean> => {
     try { const res = await apiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const j = await res.json(); if (j.error) throw new Error(j.error); await load(); return true; }
-    catch (e) { toast.error(e instanceof Error ? e.message : "ทำรายการไม่สำเร็จ"); return false; }
+    catch (e) { toast.error(e instanceof Error ? e.message : tr("ทำรายการไม่สำเร็จ", "Action failed")); return false; }
   }, [load, toast]);
   const reqJson = useCallback(async (path: string, method: string, body?: Record<string, unknown>): Promise<boolean> => {
     try { const res = await apiFetch(path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }); const j = await res.json(); if (j.error) throw new Error(j.error); await load(); return true; }
-    catch (e) { toast.error(e instanceof Error ? e.message : "ไม่สำเร็จ"); return false; }
+    catch (e) { toast.error(e instanceof Error ? e.message : tr("ไม่สำเร็จ", "Failed")); return false; }
   }, [load, toast]);
 
   // ── ตะกร้าส่งออก (มุมมองช้อป → แท็บของในชั้น) — เลือกของดีหลายชิ้น → ส่งออกทีเดียว ──
@@ -191,21 +194,21 @@ export default function QcWarehousePage() {
       } catch { fails.push(id); }
     }
     setShipCartSaving(false); setShipCart(new Set());
-    if (ok > 0) toast.success(`ส่งออกแล้ว ${ok} ชิ้น${fails.length ? ` · พลาด ${fails.length}` : ""}`); else toast.error("ส่งออกไม่สำเร็จ");
+    if (ok > 0) toast.success(t(`ส่งออกแล้ว ${ok} ชิ้น${fails.length ? ` · พลาด ${fails.length}` : ""}`, `Shipped ${ok} pcs${fails.length ? ` · ${fails.length} failed` : ""}`)); else toast.error(t("ส่งออกไม่สำเร็จ", "Ship failed"));
     await load();
   };
 
   // ── ส่งงาน (จ่ายไปที่โต๊ะ → งานรอ QC) — ป๊อปใส่จำนวน+ค่าแรง · ส่งเดี่ยว/ใส่ตะกร้า ──
   const [sendModal, setSendModal] = useState<QcDeskCard | null>(null);
   const [sendQty, setSendQty] = useState("");
-  // ⚠️ ค่าแรงในป๊อปนี้ = "ต่อใบ (ต่อชิ้น)" — ระบบคูณจำนวนที่ส่งให้เอง แล้วค่อยบันทึกเป็นยอดรวม
+  // ค่าแรงในป๊อปนี้ = "ต่อใบ (ต่อชิ้น)" — ระบบคูณจำนวนที่ส่งให้เอง แล้วค่อยบันทึกเป็นยอดรวม
   //    (เดิมให้กรอกยอดรวมเอง ซึ่งคนหน้างานคิดเป็นต่อใบมากกว่า)
   const [sendRate, setSendRate] = useState("");
   const [sendSaveBom, setSendSaveBom] = useState(false);   // บันทึกค่าแรง/ชิ้น กลับเข้า BOM (ราคากลาง)
-  // ⏳ ส่งงานไว้ก่อน ยังไม่ลงวันที่/ค่าแรง → ไปโผล่ในรายงาน "ยังไม่ครบ" ให้ตามมาเติมทีหลัง
+  // ส่งงานไว้ก่อน ยังไม่ลงวันที่/ค่าแรง → ไปโผล่ในรายงาน "ยังไม่ครบ" ให้ตามมาเติมทีหลัง
   const [sendPending, setSendPending] = useState(false);
   // วันที่ส่งงาน — ค่าเริ่มต้น "วันนี้" ตามเวลาเครื่อง (เวลาไทย)
-  // ⚠️ เดิมปล่อยให้ฐานข้อมูลใส่ CURRENT_DATE ซึ่งเป็นเวลา UTC → ส่งงานหลังเที่ยงคืน–ตี 7 จะถูกบันทึกเป็น "เมื่อวาน"
+  // เดิมปล่อยให้ฐานข้อมูลใส่ CURRENT_DATE ซึ่งเป็นเวลา UTC → ส่งงานหลังเที่ยงคืน–ตี 7 จะถูกบันทึกเป็น "เมื่อวาน"
   const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   const [sendDate, setSendDate] = useState(todayStr);
   const [sendCart, setSendCart] = useState<Record<string, { qty: number; rate: number; saveBom: boolean; date: string; pending?: boolean }>>({});
@@ -218,24 +221,24 @@ export default function QcWarehousePage() {
   };
   const postSubmission = async (woId: string, qty: number, wage: number | null, date?: string, pending?: boolean): Promise<string | null> => {
     try { const res = await apiFetch("/api/mo/submissions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ wo_id: woId, qty, wage, submitted_at: pending ? undefined : (date || undefined), info_pending: pending === true }) }); const j = await res.json(); return (j.error as string) ?? null; }
-    catch (e) { return e instanceof Error ? e.message : "ส่งงานไม่สำเร็จ"; }
+    catch (e) { return e instanceof Error ? e.message : t("ส่งงานไม่สำเร็จ", "Submit failed"); }
   };
   const submitSendNow = async () => {
     if (!sendModal) return; const qty = num(sendQty); const rate = Number(sendRate) || 0;
     const wage = Math.round(rate * qty * 100) / 100;   // ยอดรวม = ค่าแรงต่อใบ × จำนวนที่ส่ง
-    if (qty <= 0) { toast.error("จำนวนต้องมากกว่า 0"); return; }
+    if (qty <= 0) { toast.error(t("จำนวนต้องมากกว่า 0", "Quantity must be more than 0")); return; }
     setSendSaving(true);
     const err = await postSubmission(sendModal.id, qty, sendPending ? null : wage, sendDate, sendPending);
     if (!err && !sendPending && sendSaveBom && rate > 0) await saveBomRate(sendModal.sku, rate);
     setSendSaving(false);
     if (err) { toast.error(err); return; }
     toast.success(sendPending
-      ? `ส่งงานแล้ว ${fmt(qty)} ใบ (ยังไม่ลงวันที่/ค่าแรง — ดูที่ตารางส่งงาน แท็บ “ยังไม่ครบ”)`
-      : `ส่งงานแล้ว ${fmt(qty)} ใบ · ค่าแรงรวม ฿${fmt(wage)} → เข้างานรอ QC${sendSaveBom && rate > 0 ? " · บันทึกค่าแรงเข้า BOM" : ""}`); setSendModal(null); await load();
+      ? t(`ส่งงานแล้ว ${fmt(qty)} ใบ (ยังไม่ลงวันที่/ค่าแรง — ดูที่ตารางส่งงาน แท็บ “ยังไม่ครบ”)`, `Submitted ${fmt(qty)} pcs (no date/wage yet — see Submissions table, “Incomplete” tab)`)
+      : t(`ส่งงานแล้ว ${fmt(qty)} ใบ · ค่าแรงรวม ฿${fmt(wage)} → เข้างานรอ QC${sendSaveBom && rate > 0 ? " · บันทึกค่าแรงเข้า BOM" : ""}`, `Submitted ${fmt(qty)} pcs · total wage ฿${fmt(wage)} → awaiting QC${sendSaveBom && rate > 0 ? " · wage saved to BOM" : ""}`)); setSendModal(null); await load();
   };
   const addSendCart = () => {
     if (!sendModal) return; const qty = num(sendQty); const rate = Number(sendRate) || 0;
-    if (qty <= 0) { toast.error("จำนวนต้องมากกว่า 0"); return; }
+    if (qty <= 0) { toast.error(t("จำนวนต้องมากกว่า 0", "Quantity must be more than 0")); return; }
     setSendCart((c) => ({ ...c, [sendModal.id]: { qty, rate, saveBom: sendSaveBom, date: sendDate, pending: sendPending } })); setSendModal(null);
   };
   const removeSendCart = (woId: string) => setSendCart((c) => { const n = { ...c }; delete n[woId]; return n; });
@@ -249,7 +252,7 @@ export default function QcWarehousePage() {
       else fails.push(id);
     }
     setSendSaving(false); setSendCart({});
-    if (ok > 0) toast.success(`ส่งงานแล้ว ${ok} รายการ${fails.length ? ` · พลาด ${fails.length}` : ""}`); else toast.error("ส่งงานไม่สำเร็จ");
+    if (ok > 0) toast.success(t(`ส่งงานแล้ว ${ok} รายการ${fails.length ? ` · พลาด ${fails.length}` : ""}`, `Submitted ${ok} items${fails.length ? ` · ${fails.length} failed` : ""}`)); else toast.error(t("ส่งงานไม่สำเร็จ", "Submit failed"));
     await load();
   };
 
@@ -322,31 +325,31 @@ export default function QcWarehousePage() {
   const submitReceive = async () => {
     if (!recv) return;
     const badRows = recvBad.filter((r) => num(r.qty) > 0);
-    if (badRows.some((r) => !r.reasonId)) { toast.error("เลือกสาเหตุของเสียให้ครบ"); return; }
-    if (await act("/api/qc-warehouse/items", { action: "receive", wo_id: recv.card.wo_id, shelf_id: recv.shelf.id, good: num(recvGood), bad: badRows.map((r) => ({ reason: reasonName(r.reasonId), qty: num(r.qty) })) })) { toast.success("รับเข้าแล้ว"); setRecv(null); }
+    if (badRows.some((r) => !r.reasonId)) { toast.error(t("เลือกสาเหตุของเสียให้ครบ", "Pick a reason for every defect")); return; }
+    if (await act("/api/qc-warehouse/items", { action: "receive", wo_id: recv.card.wo_id, shelf_id: recv.shelf.id, good: num(recvGood), bad: badRows.map((r) => ({ reason: reasonName(r.reasonId), qty: num(r.qty) })) })) { toast.success(t("รับเข้าแล้ว", "Received")); setRecv(null); }
   };
   const onDropShelf = async (shelf: ShelfWithItems) => {
     setOverShelf(null);
-    if (dragItem) { const di = dragItem; setDragItem(null); if (shelf.kind === "defect") { toast.error("ย้ายเข้าชั้นของเสียโดยตรงไม่ได้"); return; } if (di.shelfId !== shelf.id) await act("/api/qc-warehouse/items", { action: "move", item_id: di.itemId, shelf_id: shelf.id }); return; }
+    if (dragItem) { const di = dragItem; setDragItem(null); if (shelf.kind === "defect") { toast.error(t("ย้ายเข้าชั้นของเสียโดยตรงไม่ได้", "Can not move straight onto the defect shelf")); return; } if (di.shelfId !== shelf.id) await act("/api/qc-warehouse/items", { action: "move", item_id: di.itemId, shelf_id: shelf.id }); return; }
     const card = queue.find((c) => c.wo_id === dragWo); setDragWo(null);
     if (!card) return;
-    if (shelf.kind === "defect") { toast.error("ลากเข้าชั้นเก็บปกติก่อน"); return; }
+    if (shelf.kind === "defect") { toast.error(t("ลากเข้าชั้นเก็บปกติก่อน", "Drop onto a normal shelf first")); return; }
     openReceive(card, shelf);
   };
-  const moveItem = async (item: QcItem, shelfId: string) => { if (await act("/api/qc-warehouse/items", { action: "move", item_id: item.id, shelf_id: shelfId })) toast.success("ย้ายชั้นแล้ว"); };
-  const submitShip = async () => { if (!ship) return; if (await act("/api/qc-warehouse/items", { action: "ship", item_id: ship.id, mode: shipMode, wh: shipMode === "sales_wh" ? shipWh : null })) { toast.success("ส่งออกแล้ว"); setShip(null); } };
-  const openToDefect = (item: QcItem) => { if (!defectShelf) { toast.error("ยังไม่มีชั้นของเสีย"); return; } setToDefect(item); setTdQty(item.qty); setTdReason(reasons[0]?.id ?? ""); };
-  const submitToDefect = async () => { if (!toDefect) return; if (await act("/api/qc-warehouse/items", { action: "to_defect", item_id: toDefect.id, qty: num(tdQty), reason: reasonName(tdReason) })) { toast.success("ย้ายไปของเสียแล้ว"); setToDefect(null); } };
+  const moveItem = async (item: QcItem, shelfId: string) => { if (await act("/api/qc-warehouse/items", { action: "move", item_id: item.id, shelf_id: shelfId })) toast.success(t("ย้ายชั้นแล้ว", "Moved")); };
+  const submitShip = async () => { if (!ship) return; if (await act("/api/qc-warehouse/items", { action: "ship", item_id: ship.id, mode: shipMode, wh: shipMode === "sales_wh" ? shipWh : null })) { toast.success(t("ส่งออกแล้ว", "Shipped")); setShip(null); } };
+  const openToDefect = (item: QcItem) => { if (!defectShelf) { toast.error(t("ยังไม่มีชั้นของเสีย", "No defect shelf yet")); return; } setToDefect(item); setTdQty(item.qty); setTdReason(reasons[0]?.id ?? ""); };
+  const submitToDefect = async () => { if (!toDefect) return; if (await act("/api/qc-warehouse/items", { action: "to_defect", item_id: toDefect.id, qty: num(tdQty), reason: reasonName(tdReason) })) { toast.success(t("ย้ายไปของเสียแล้ว", "Moved to defects")); setToDefect(null); } };
   const openRepair = (item: QcItem) => { setRepair(item); setRepairBy(item.repair_by || item.worker || ""); };
-  const submitRepair = async () => { if (!repair) return; if (await act("/api/qc-warehouse/items", { action: "repair_send", item_id: repair.id, repair_by: repairBy })) { toast.success("ส่งซ่อมแล้ว"); setRepair(null); } };
+  const submitRepair = async () => { if (!repair) return; if (await act("/api/qc-warehouse/items", { action: "repair_send", item_id: repair.id, repair_by: repairBy })) { toast.success(t("ส่งซ่อมแล้ว", "Sent to repair")); setRepair(null); } };
   const cancelRepair = (item: QcItem) => act("/api/qc-warehouse/items", { action: "repair_cancel", item_id: item.id });
   const openFromRepair = (item: QcItem) => { setFromRepair(item); setFrGood(item.qty); setFrScrap(0); setFrShelf(storeShelves[0]?.id ?? ""); };
-  const submitFromRepair = async () => { if (!fromRepair) return; if (await act("/api/qc-warehouse/items", { action: "repair_receive", item_id: fromRepair.id, good: num(frGood), scrap: num(frScrap), shelf_id: frShelf })) { toast.success("รับจากซ่อมแล้ว"); setFromRepair(null); } };
-  const returnQueue = async (item: QcItem) => { if (await act("/api/qc-warehouse/items", { action: "return_queue", item_id: item.id })) { toast.success("ย้ายกลับงานรอ QC แล้ว"); setDetail(null); } };
+  const submitFromRepair = async () => { if (!fromRepair) return; if (await act("/api/qc-warehouse/items", { action: "repair_receive", item_id: fromRepair.id, good: num(frGood), scrap: num(frScrap), shelf_id: frShelf })) { toast.success(t("รับจากซ่อมแล้ว", "Received from repair")); setFromRepair(null); } };
+  const returnQueue = async (item: QcItem) => { if (await act("/api/qc-warehouse/items", { action: "return_queue", item_id: item.id })) { toast.success(t("ย้ายกลับงานรอ QC แล้ว", "Moved back to Awaiting QC")); setDetail(null); } };
   // คืนงานรอ QC กลับไปให้ช่างแก้/ทำใหม่ — ลดยอดรับคืน + เปิดใบกลับบนบอร์ด + ดึงค่าแรงรอบนั้นกลับ + แจ้งช่าง
-  const submitReturnWorker = async () => { if (!returnWo) return; if (await act("/api/qc-warehouse/items", { action: "return_worker", wo_id: returnWo.wo_id })) { toast.success("คืนงานกลับให้ช่างแล้ว"); setReturnWo(null); setDetail(null); } };
+  const submitReturnWorker = async () => { if (!returnWo) return; if (await act("/api/qc-warehouse/items", { action: "return_worker", wo_id: returnWo.wo_id })) { toast.success(t("คืนงานกลับให้ช่างแล้ว", "Returned to worker")); setReturnWo(null); setDetail(null); } };
 
-  /** ✏️ แก้ของที่ใส่เข้าชั้นเอง (ลงจำนวน/รหัสผิด) — ของจากใบจ่ายงานแก้ไม่ได้ ต้องย้ายกลับงานรอ QC */
+  /** แก้ของที่ใส่เข้าชั้นเอง (ลงจำนวน/รหัสผิด) — ของจากใบจ่ายงานแก้ไม่ได้ ต้องย้ายกลับงานรอ QC */
   const [editItem, setEditItem] = useState<{ id: string; qty: string; sku: string; source: string } | null>(null);
   const [editItemBusy, setEditItemBusy] = useState(false);
   const saveEditItem = async () => {
@@ -354,18 +357,18 @@ export default function QcWarehousePage() {
     setEditItemBusy(true);
     try {
       if (await act("/api/qc-warehouse/items", { action: "update_item", item_id: editItem.id, qty: num(editItem.qty), sku: editItem.sku.trim(), source: editItem.source })) {
-        toast.success("แก้รายการแล้ว"); setEditItem(null); setDetail(null);
+        toast.success(t("แก้รายการแล้ว", "Item updated")); setEditItem(null); setDetail(null);
       }
     } finally { setEditItemBusy(false); }
   };
 
-  /** 🗑 ลบรายการใน QC ทิ้งถาวร (แอดมินเท่านั้น) — ใช้กับของทดสอบ/ลงผิด */
+  /** ลบรายการใน QC ทิ้งถาวร (แอดมินเท่านั้น) — ใช้กับของทดสอบ/ลงผิด */
   const deleteQcItem = async (item: QcItem) => {
     if (!isAdmin) return;
-    if (!window.confirm(`ลบ "${item.sku_name ?? item.sku ?? "รายการนี้"}" (${fmt(Number(item.qty))} ชิ้น) ออกจากโกดัง QC ถาวร?\n\nลบแล้วเอาคืนไม่ได้ · ยอด "ดึงเข้า QC" ของใบจ่ายงานจะถูกคืนให้`)) return;
+    if (!window.confirm(t(`ลบ "${item.sku_name ?? item.sku ?? "รายการนี้"}" (${fmt(Number(item.qty))} ชิ้น) ออกจากโกดัง QC ถาวร?\n\nลบแล้วเอาคืนไม่ได้ · ยอด "ดึงเข้า QC" ของใบจ่ายงานจะถูกคืนให้`, `Permanently delete "${item.sku_name ?? item.sku ?? "this item"}" (${fmt(Number(item.qty))} pcs) from the QC warehouse?\n\nThis can not be undone · the "pulled into QC" count on the work order will be given back`))) return;
     setDelItemBusy(true);
     try {
-      if (await act("/api/qc-warehouse/items", { action: "delete_item", item_id: item.id })) { toast.success("ลบรายการแล้ว"); setDetail(null); }
+      if (await act("/api/qc-warehouse/items", { action: "delete_item", item_id: item.id })) { toast.success(t("ลบรายการแล้ว", "Item deleted")); setDetail(null); }
     } finally { setDelItemBusy(false); }
   };
 
@@ -390,16 +393,16 @@ export default function QcWarehousePage() {
   const savePendSub = async () => {
     if (!pendSub) return;
     const rate = Number(pendRate) || 0;
-    if (!(rate > 0)) { toast.error("ใส่ค่าแรงต่อใบก่อน"); return; }
+    if (!(rate > 0)) { toast.error(t("ใส่ค่าแรงต่อใบก่อน", "Enter the wage per piece first")); return; }
     setPendBusy(true);
     try {
       const wage = Math.round(rate * pendSub.qty * 100) / 100;
       const r = await apiFetch("/api/mo/submissions", { method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: pendSub.id, submitted_at: pendDate || undefined, wage, info_pending: false }) });
       const j = await r.json(); if (j.error) throw new Error(j.error);
-      toast.success(`ลงข้อมูลแล้ว · ค่าแรงรวม ฿${fmt(wage)}`);
+      toast.success(t(`ลงข้อมูลแล้ว · ค่าแรงรวม ฿${fmt(wage)}`, `Saved · total wage ฿${fmt(wage)}`));
       setPendSub(null); await load();
-    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); }
     finally { setPendBusy(false); }
   };
 
@@ -424,12 +427,12 @@ export default function QcWarehousePage() {
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
   };
   const submitShelf = async () => {
-    if (!shelfModal) return; const name = shelfName.trim(); if (!name) { toast.error("ใส่ชื่อชั้นก่อน"); return; }
+    if (!shelfModal) return; const name = shelfName.trim(); if (!name) { toast.error(t("ใส่ชื่อชั้นก่อน", "Enter a shelf name first")); return; }
     const extra = { wh_holder_id: shelfHolder, capacity: shelfCap.trim() ? Number(shelfCap) : null };
     const ok = shelfModal.mode === "add" ? await reqJson("/api/qc-warehouse/shelves", "POST", { name, kind: shelfKind, ...extra }) : await reqJson("/api/qc-warehouse/shelves", "PATCH", { id: shelfModal.shelf.id, name, kind: shelfKind, ...extra });
     if (ok) { toast.success(t("บันทึกชั้นแล้ว", "Shelf saved")); setShelfModal(null); }
   };
-  const confirmDelShelf = async () => { if (!delShelf) return; if (await reqJson(`/api/qc-warehouse/shelves?id=${delShelf.id}`, "DELETE")) { toast.success("ลบชั้นแล้ว"); setDelShelf(null); } };
+  const confirmDelShelf = async () => { if (!delShelf) return; if (await reqJson(`/api/qc-warehouse/shelves?id=${delShelf.id}`, "DELETE")) { toast.success(t("ลบชั้นแล้ว", "Shelf deleted")); setDelShelf(null); } };
 
   // ── ใส่ของเข้าชั้นเอง ──
   const openAddManual = (shelfId: string) => { setAddPickShelf(shelfId === ""); setAddShelfId(shelfId || storeShelves[0]?.id || ""); setAddMode("single"); setAddSku(null); setAddQty(1); setAddSource(sources[0]?.name ?? ""); setAddBulk(""); setAddOpen(true); };
@@ -440,14 +443,14 @@ export default function QcWarehousePage() {
   const removeSource = (id: string) => reqJson(`/api/qc-warehouse/sources?id=${id}`, "DELETE");
   const submitAddManual = async () => {
     const shelf_id = addShelfId || storeShelves[0]?.id || "";
-    if (!shelf_id) { toast.error("เลือกชั้นก่อน"); return; }
+    if (!shelf_id) { toast.error(t("เลือกชั้นก่อน", "Pick a shelf first")); return; }
     if (addMode === "single") {
-      if (!addSku) { toast.error("เลือกสินค้าก่อน"); return; }
-      if (await act("/api/qc-warehouse/items", { action: "add_manual", shelf_id, sku: addSku.code, sku_name: addSku.name, qty: num(addQty), source: addSource })) { toast.success("เพิ่มของแล้ว"); setAddOpen(false); }
+      if (!addSku) { toast.error(t("เลือกสินค้าก่อน", "Pick a product first")); return; }
+      if (await act("/api/qc-warehouse/items", { action: "add_manual", shelf_id, sku: addSku.code, sku_name: addSku.name, qty: num(addQty), source: addSource })) { toast.success(t("เพิ่มของแล้ว", "Added")); setAddOpen(false); }
     } else {
       const rows = addBulk.split("\n").map((line) => { const p = line.split(/[,\t]/); return { sku: (p[0] ?? "").trim(), qty: num(p[1] ?? 0) }; }).filter((r) => r.sku && r.qty > 0);
-      if (rows.length === 0) { toast.error("ใส่รายการ (SKU, จำนวน) อย่างน้อย 1 บรรทัด"); return; }
-      if (await act("/api/qc-warehouse/items", { action: "add_bulk", shelf_id, source: addSource, rows })) { toast.success(`นำเข้า ${rows.length} รายการแล้ว`); setAddOpen(false); }
+      if (rows.length === 0) { toast.error(t("ใส่รายการ (SKU, จำนวน) อย่างน้อย 1 บรรทัด", "Enter at least 1 line (SKU, qty)")); return; }
+      if (await act("/api/qc-warehouse/items", { action: "add_bulk", shelf_id, source: addSource, rows })) { toast.success(t(`นำเข้า ${rows.length} รายการแล้ว`, `Imported ${rows.length} items`)); setAddOpen(false); }
     }
   };
   const addReason = async () => { const name = newReason.trim(); if (!name) return; if (await reqJson("/api/qc-warehouse/reasons", "POST", { name })) setNewReason(""); };
@@ -471,9 +474,9 @@ export default function QcWarehousePage() {
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-semibold text-slate-800 leading-snug truncate">{i.sku_name}</div>
             <div className="text-[11px] text-slate-500 font-mono">{i.sku} · {i.mo_no}</div>
-            <div className="text-[11px] text-slate-500">👷 {i.worker ?? "—"}</div>
-            {i.is_customer_job && <span className="inline-block text-[10px] rounded px-1.5 py-0.5 bg-violet-100 text-violet-700 mt-0.5">👤 งานลูกค้า</span>}
-            {isDefect && i.reason && <div className="text-[11px] text-rose-600 mt-0.5">⚠️ {i.reason}</div>}
+            <div className="text-[11px] text-slate-500"><Icon value="👷" /> {i.worker ?? "—"}</div>
+            {i.is_customer_job && <span className="inline-block text-[10px] rounded px-1.5 py-0.5 bg-violet-100 text-violet-700 mt-0.5"><Icon value="👤" /> {t("งานลูกค้า", "Customer job")}</span>}
+            {isDefect && i.reason && <div className="text-[11px] text-rose-600 mt-0.5"><Icon value="⚠️" /> {i.reason}</div>}
           </div>
           <div className="flex flex-col items-end gap-1 shrink-0">
             <Thumb k={i.image_key} color={cardColor(i.brand_color, i.sku)} />
@@ -483,18 +486,18 @@ export default function QcWarehousePage() {
         {isDefect ? (
           <div className="mt-1.5 flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
             {i.status === "repairing" ? (<>
-              <span className="text-[10px] text-amber-700 bg-amber-100 rounded px-1.5 py-0.5">🔧 ซ่อม: {i.repair_by}</span>
-              <button onClick={() => openFromRepair(i)} className="text-[11px] px-2 py-1 rounded-md border border-emerald-200 text-emerald-700 hover:bg-emerald-50">📥 รับจากซ่อม</button>
-              <button onClick={() => void cancelRepair(i)} className="text-[11px] px-2 py-1 rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50">ยกเลิกซ่อม</button>
+              <span className="text-[10px] text-amber-700 bg-amber-100 rounded px-1.5 py-0.5"><Icon value="🔧" /> {t("ซ่อม", "Repair")}: {i.repair_by}</span>
+              <button onClick={() => openFromRepair(i)} className="text-[11px] px-2 py-1 rounded-md border border-emerald-200 text-emerald-700 hover:bg-emerald-50"><Icon value="📥" /> {t("รับจากซ่อม", "Receive from repair")}</button>
+              <button onClick={() => void cancelRepair(i)} className="text-[11px] px-2 py-1 rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50">{t("ยกเลิกซ่อม", "Cancel repair")}</button>
             </>) : (
-              <button onClick={() => openRepair(i)} className="text-[11px] px-2 py-1 rounded-md border border-amber-200 text-amber-700 hover:bg-amber-50">🔧 ส่งซ่อม</button>
+              <button onClick={() => openRepair(i)} className="text-[11px] px-2 py-1 rounded-md border border-amber-200 text-amber-700 hover:bg-amber-50"><Icon value="🔧" /> {t("ส่งซ่อม", "Send to repair")}</button>
             )}
           </div>
         ) : (
           <div className="mt-1.5 flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => { setShip(i); setShipMode("sales_wh"); setShipWh(WAREHOUSES[0]); }} className="text-[11px] px-2 py-1 rounded-md border border-indigo-200 text-indigo-700 hover:bg-indigo-50">📤 ส่งออก</button>
-            <button onClick={() => setMovePick(i)} className="text-[11px] px-2 py-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50">↔️ ย้ายชั้น</button>
-            <button onClick={() => openToDefect(i)} className="text-[11px] px-2 py-1 rounded-md border border-rose-200 text-rose-700 hover:bg-rose-50">⚠️ เสีย</button>
+            <button onClick={() => { setShip(i); setShipMode("sales_wh"); setShipWh(WAREHOUSES[0]); }} className="text-[11px] px-2 py-1 rounded-md border border-indigo-200 text-indigo-700 hover:bg-indigo-50"><Icon value="📤" /> {t("ส่งออก", "Ship")}</button>
+            <button onClick={() => setMovePick(i)} className="text-[11px] px-2 py-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50"><Icon value="↔️" /> {t("ย้ายชั้น", "Move")}</button>
+            <button onClick={() => openToDefect(i)} className="text-[11px] px-2 py-1 rounded-md border border-rose-200 text-rose-700 hover:bg-rose-50"><Icon value="⚠️" /> {t("เสีย", "Defect")}</button>
           </div>
         )}
       </div>
@@ -517,26 +520,26 @@ export default function QcWarehousePage() {
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-semibold text-slate-800 leading-snug truncate">{i.sku_name}</div>
             <div className="text-[11px] text-slate-500 font-mono truncate">{i.sku} · {i.mo_no}</div>
-            <div className="text-[11px] text-slate-500 truncate">🗄️ {i.shelfName} · 👷 {i.worker ?? "—"}</div>
+            <div className="text-[11px] text-slate-500 truncate"><Icon value="🗄️" /> {i.shelfName} · <Icon value="👷" /> {i.worker ?? "—"}</div>
             <div className="flex items-center gap-1 mt-0.5 flex-wrap">
               <span className={`text-[10px] rounded px-1.5 py-0.5 ${sb.c}`}>{sb.t}</span>
-              {i.reason && <span className="text-[10px] text-rose-600">⚠️ {i.reason}</span>}
-              {i.is_customer_job && <span className="text-[10px] rounded px-1.5 py-0.5 bg-violet-100 text-violet-700">👤 ลูกค้า</span>}
+              {i.reason && <span className="text-[10px] text-rose-600"><Icon value="⚠️" /> {i.reason}</span>}
+              {i.is_customer_job && <span className="text-[10px] rounded px-1.5 py-0.5 bg-violet-100 text-violet-700"><Icon value="👤" /> {t("ลูกค้า", "Customer")}</span>}
             </div>
           </div>
           <span className="text-sm font-bold text-slate-700 shrink-0">{fmt(Number(i.qty))}</span>
         </div>
         <div className="mt-1.5 flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
           {i.status === "repairing" ? (<>
-            <span className="text-[10px] text-amber-700 bg-amber-100 rounded px-1.5 py-0.5">🔧 ซ่อม: {i.repair_by}</span>
-            <button onClick={() => openFromRepair(i)} className={`${shopBtn} border-emerald-200 text-emerald-700 hover:bg-emerald-50`}>📥 รับจากซ่อม</button>
-            <button onClick={() => void cancelRepair(i)} className={`${shopBtn} border-slate-200 text-slate-500 hover:bg-slate-50`}>ยกเลิกซ่อม</button>
+            <span className="text-[10px] text-amber-700 bg-amber-100 rounded px-1.5 py-0.5"><Icon value="🔧" /> {t("ซ่อม", "Repair")}: {i.repair_by}</span>
+            <button onClick={() => openFromRepair(i)} className={`${shopBtn} border-emerald-200 text-emerald-700 hover:bg-emerald-50`}><Icon value="📥" /> {t("รับจากซ่อม", "Receive from repair")}</button>
+            <button onClick={() => void cancelRepair(i)} className={`${shopBtn} border-slate-200 text-slate-500 hover:bg-slate-50`}>{t("ยกเลิกซ่อม", "Cancel repair")}</button>
           </>) : i.status === "defect" ? (
-            <button onClick={() => openRepair(i)} className={`${shopBtn} border-amber-200 text-amber-700 hover:bg-amber-50`}>🔧 ส่งซ่อม</button>
+            <button onClick={() => openRepair(i)} className={`${shopBtn} border-amber-200 text-amber-700 hover:bg-amber-50`}><Icon value="🔧" /> {t("ส่งซ่อม", "Send to repair")}</button>
           ) : (<>
-            <button onClick={() => { setShip(i); setShipMode("sales_wh"); setShipWh(WAREHOUSES[0]); }} className={`${shopBtn} border-indigo-200 text-indigo-700 hover:bg-indigo-50`}>📤 ส่งออก</button>
-            <button onClick={() => setMovePick(i)} className={`${shopBtn} border-slate-200 text-slate-600 hover:bg-slate-50`}>↔️ ย้ายชั้น</button>
-            <button onClick={() => openToDefect(i)} className={`${shopBtn} border-rose-200 text-rose-700 hover:bg-rose-50`}>⚠️ เสีย</button>
+            <button onClick={() => { setShip(i); setShipMode("sales_wh"); setShipWh(WAREHOUSES[0]); }} className={`${shopBtn} border-indigo-200 text-indigo-700 hover:bg-indigo-50`}><Icon value="📤" /> {t("ส่งออก", "Ship")}</button>
+            <button onClick={() => setMovePick(i)} className={`${shopBtn} border-slate-200 text-slate-600 hover:bg-slate-50`}><Icon value="↔️" /> {t("ย้ายชั้น", "Move")}</button>
+            <button onClick={() => openToDefect(i)} className={`${shopBtn} border-rose-200 text-rose-700 hover:bg-rose-50`}><Icon value="⚠️" /> {t("เสีย", "Defect")}</button>
           </>)}
         </div>
       </div>
@@ -550,20 +553,20 @@ export default function QcWarehousePage() {
     return (
       <div key={w.id} onClick={() => openSend(w)}
         className={`rounded-xl bg-white border p-2.5 cursor-pointer transition ${inCart ? "border-indigo-400 ring-2 ring-indigo-200" : "border-slate-200 hover:border-indigo-300"}`}
-        style={{ borderLeft: `4px solid ${cardColor(w.brand_color, w.sku)}` }} title="คลิกเพื่อส่งงาน / ใส่ตะกร้าส่งงาน">
+        style={{ borderLeft: `4px solid ${cardColor(w.brand_color, w.sku)}` }} title={t("คลิกเพื่อส่งงาน / ใส่ตะกร้าส่งงาน", "Click to submit / add to submit cart")}>
         <div className="flex items-start gap-2">
           <Thumb k={w.image_key} color={cardColor(w.brand_color, w.sku)} />
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-semibold text-slate-700 leading-snug truncate">{w.name || w.sku}</div>
             <div className="text-[11px] text-slate-500 font-mono truncate">{w.sku}{w.mo_no ? ` · ${w.mo_no}` : ""}</div>
-            <div className="text-[11px] text-slate-500 truncate">🪑 {w.department_name ?? "—"}{w.worker && w.worker !== w.department_name ? ` · 👷 ${w.worker}` : ""}</div>
-            <div className="text-[10px] text-slate-400">จ่าย {fmt(w.qty)} · ส่งกลับแล้ว {fmt(w.received_qty)}{w.due_date ? ` · กำหนด ${dueText(w.due_date)}` : ""}</div>
+            <div className="text-[11px] text-slate-500 truncate"><Icon value="🪑" /> {w.department_name ?? "—"}{w.worker && w.worker !== w.department_name ? <> · <Icon value="👷" /> {w.worker}</> : ""}</div>
+            <div className="text-[10px] text-slate-400">{t("จ่าย", "Issued")} {fmt(w.qty)} · {t("ส่งกลับแล้ว", "Returned")} {fmt(w.received_qty)}{w.due_date ? ` · ${t("กำหนด", "Due")} ${dueText(w.due_date)}` : ""}</div>
           </div>
           <div className="flex flex-col items-end gap-1 shrink-0">
-            <span className="text-sm font-bold text-indigo-600">เหลือ {fmt(remain)}</span>
+            <span className="text-sm font-bold text-indigo-600">{t("เหลือ", "Left")} {fmt(remain)}</span>
             {inCart
-              ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600">✓ ในตะกร้า</span>
-              : <span className="text-[10px] px-1.5 py-0.5 rounded border border-emerald-200 text-emerald-700">📤 ส่งงาน</span>}
+              ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600">✓ {t("ในตะกร้า", "In cart")}</span>
+              : <span className="text-[10px] px-1.5 py-0.5 rounded border border-emerald-200 text-emerald-700"><Icon value="📤" /> {t("ส่งงาน", "Submit")}</span>}
           </div>
         </div>
       </div>
@@ -574,21 +577,21 @@ export default function QcWarehousePage() {
   const renderQueueCard = (c: QcQueueCard) => (
     <div key={c.wo_id} onClick={() => setDetail({ kind: "queue", card: c })}
       className="rounded-xl border border-slate-200 bg-white p-2.5 cursor-pointer transition hover:border-indigo-300"
-      style={{ borderLeft: `4px solid ${cardColor(c.brand_color, c.sku)}` }} title="กดเพื่อรับเข้าชั้น">
+      style={{ borderLeft: `4px solid ${cardColor(c.brand_color, c.sku)}` }} title={t("กดเพื่อรับเข้าชั้น", "Tap to receive onto a shelf")}>
       <div className="flex items-start gap-2">
         <Thumb k={c.image_key} color={cardColor(c.brand_color, c.sku)} />
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-semibold text-slate-800 leading-snug truncate">{c.name || c.sku}</div>
           <div className="text-[11px] text-slate-500 font-mono truncate">{c.sku} · {c.mo_no}</div>
-          <div className="text-[11px] text-slate-500 truncate">👷 {c.worker ?? "—"}</div>
+          <div className="text-[11px] text-slate-500 truncate"><Icon value="👷" /> {c.worker ?? "—"}</div>
           {c.received_at && (() => { const w = waitBadge(c.received_at); return (
             <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1 flex-wrap">
-              <span>📥 {recvText(c.received_at)}</span>
+              <span><Icon value="📥" /> {recvText(c.received_at)}</span>
               {w && <span className={`text-[10px] rounded px-1.5 py-0.5 ${w.c}`}>{w.t}</span>}
             </div>
           ); })()}
         </div>
-        <span className="text-xs font-bold text-indigo-600 shrink-0">รอรับ {fmt(c.remaining)}</span>
+        <span className="text-xs font-bold text-indigo-600 shrink-0">{t("รอรับ", "To receive")} {fmt(c.remaining)}</span>
       </div>
     </div>
   );
@@ -597,23 +600,14 @@ export default function QcWarehousePage() {
     <div className={isMax ? "fixed inset-0 z-40 bg-white overflow-auto px-5 py-4" : "max-w-[1700px] mx-auto px-5 py-5"}>
       <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-800">🏭 {t("โกดัง QC", "QC warehouse")}</h1>
+          <h1 className="text-2xl font-semibold text-slate-800"><Icon value="🏭" /> {t("โกดัง QC", "QC warehouse")}</h1>
           <p className="text-sm text-slate-500 mt-0.5">{t("แดชบอร์ดแผนก QC · งานรอ QC ส่งคืนจากบอร์ดจ่ายงาน → ลากเข้าชั้น แยกดี/เสีย · คลิกการ์ดดูรายละเอียด", "QC department dashboard · work returned from the dispatch board → drag onto a shelf, split good/defect · click a card for details")}</p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
-            {(["board", "table", "shop", "queue"] as const).map((v) => (
-              <button key={v} onClick={() => setView(v)} className={`h-8 px-3 text-sm rounded-md ${view === v ? "bg-white shadow-sm font-medium text-slate-800" : "text-slate-500 hover:text-slate-700"}`}>
-                {v === "board" ? `🗄️ ${t("บอร์ด", "Board")}` : v === "table" ? `📋 ${t("ตาราง", "Table")}` : v === "shop" ? `🛒 ${t("ช้อป", "Shop")}` : `⏱️ ${t("คิวงาน", "Queue")}`}</button>
-            ))}
-          </div>
-          <button onClick={() => { void saveDefView(view); toast.success("ตั้งเป็นมุมมองเริ่มต้นของคุณแล้ว"); }}
-            title={defView === view ? "มุมมองนี้เป็นค่าเริ่มต้นของคุณเมื่อเปิดหน้า" : "ตั้งมุมมองนี้เป็นค่าเริ่มต้นเมื่อเปิดหน้า (เฉพาะคุณ)"}
-            className={`h-9 px-2.5 text-sm rounded-lg border ${defView === view ? "border-amber-300 bg-amber-50 text-amber-600" : "border-slate-200 text-slate-400 hover:bg-slate-50"}`}>{defView === view ? "⭐" : "☆"}</button>
-          <button onClick={() => setLineSettingsOpen(true)} title="ตั้งค่ากลุ่ม LINE + ข้อความแจ้งเตือน" className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">🔔 แจ้งเตือน</button>
-          <button onClick={() => { setHistSearch(""); setHistOpen(true); void loadHist(""); }} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">📋 ประวัติของเสีย</button>
-          <button onClick={() => void load()} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">⟳</button>
-          <button onClick={toggleMax} title={isMax ? "ย่อกลับ (โชว์เมนู)" : "เต็มจอ (ซ่อนเมนูซ้าย/บน)"} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">{isMax ? "🗗" : "⛶"}</button>
+          <button onClick={() => setLineSettingsOpen(true)} title={t("ตั้งค่ากลุ่ม LINE + ข้อความแจ้งเตือน", "LINE group + alert message settings")} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"><Icon value="🔔" /> {t("แจ้งเตือน", "Alerts")}</button>
+          <button onClick={() => { setHistSearch(""); setHistOpen(true); void loadHist(""); }} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"><Icon value="📋" /> {t("ประวัติของเสีย", "Defect history")}</button>
+          <button onClick={() => void load()} title={t("โหลดใหม่", "Reload")} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"><Icon value="⟳" /></button>
+          <button onClick={toggleMax} title={isMax ? t("ย่อกลับ (โชว์เมนู)", "Exit full screen (show menus)") : t("เต็มจอ (ซ่อนเมนูซ้าย/บน)", "Full screen (hide side/top menus)")} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">{isMax ? <Icon value="🗗" /> : <Icon value="⛶" />}</button>
         </div>
       </div>
       <PresaleCheckBanner />
@@ -634,13 +628,22 @@ export default function QcWarehousePage() {
             const st = to === "repairing" ? "repairing" : to === "defect" ? "defect" : "all"; setShopStatus(st); setKpi(st);
           }} />
       )}
+      {/* สลับมุมมอง (ย้ายลงมาใต้แดชบอร์ด ติดกับรายการที่มันสลับ · 2026-12-19) */}
+      {/* เจ้าของขอ 2026-12-19: เหลือแค่ "ตาราง" — บอร์ด/ช้อป/คิวงานซ่อนปุ่มสลับไว้ก่อน (ยังเปิดได้จากการ์ดตัวเลข/ผังเข้า–ออก เพราะรับเข้า/ส่งออกทำที่นั่น) */}
+      {view !== "table" && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm text-indigo-800">
+          <Icon value={view === "queue" ? "i:clock" : view === "shop" ? "i:shopping-cart" : "i:layout-board"} />
+          <span>{view === "queue" ? t("กำลังดู: คิวรอ QC", "Viewing: QC queue") : view === "shop" ? t("กำลังดู: ของบนชั้น", "Viewing: shelf items") : t("กำลังดู: บอร์ด", "Viewing: board")}</span>
+          <button type="button" onClick={() => setView("table")} className="ml-auto inline-flex h-7 items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2 text-xs hover:bg-indigo-100"><Icon value="i:table" />{t("กลับไปตาราง", "Back to table")}</button>
+        </div>
+      )}
 
       {loading ? <LoadingState /> : view === "board" ? (
       <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4">
         {/* คิวรอ QC */}
         <div className="rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/60 p-3 h-fit">
           <div className="flex items-center justify-between mb-2 px-1">
-            <span className="text-base font-bold text-slate-700">📥 งานรอ QC</span>
+            <span className="text-base font-bold text-slate-700"><Icon value="📥" /> {t("งานรอ QC", "Awaiting QC")}</span>
             <span className="text-xs font-medium text-slate-500 bg-white rounded-full px-2 py-0.5 border border-slate-200">{queue.length}</span>
           </div>
           <div className="px-1 mb-2">{sortSelect}</div>
@@ -655,10 +658,10 @@ export default function QcWarehousePage() {
                     <div className="text-[11px] text-slate-400 font-mono">{c.mo_no}</div>
                     <div className="text-sm font-semibold text-slate-800 leading-snug">{c.name}</div>
                     <div className="text-[11px] text-slate-500 font-mono">{c.sku}</div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">👷 {c.worker ?? "—"}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5"><Icon value="👷" /> {c.worker ?? "—"}</div>
                     {c.received_at && (() => { const w = waitBadge(c.received_at); return (
                       <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1 flex-wrap">
-                        <span>📥 {recvText(c.received_at)}</span>
+                        <span><Icon value="📥" /> {recvText(c.received_at)}</span>
                         {w && <span className={`text-[10px] rounded px-1.5 py-0.5 ${w.c}`}>{w.t}</span>}
                       </div>
                     ); })()}
@@ -667,25 +670,25 @@ export default function QcWarehousePage() {
                 </div>
                 <div className="mt-1.5 flex items-center justify-between gap-1 flex-wrap">
                   <div className="flex items-center gap-1 flex-wrap">
-                    {c.is_customer_job && <span className="text-[10px] rounded px-1.5 py-0.5 bg-violet-100 text-violet-700">👤 งานลูกค้า</span>}
-                    {c.is_subcontract && <span className="text-[10px] rounded px-1.5 py-0.5 bg-orange-100 text-orange-700">🧵 งานเหมา</span>}
-                    {db && <span className={`text-[10px] rounded px-1.5 py-0.5 ${db.c}`}>{db.t}</span>}
+                    {c.is_customer_job && <span className="text-[10px] rounded px-1.5 py-0.5 bg-violet-100 text-violet-700"><Icon value="👤" /> {t("งานลูกค้า", "Customer job")}</span>}
+                    {c.is_subcontract && <span className="text-[10px] rounded px-1.5 py-0.5 bg-orange-100 text-orange-700"><Icon value="🧵" /> {t("งานเหมา", "Subcontract")}</span>}
+                    {db && <span className={`inline-flex items-center gap-1 text-[10px] rounded px-1.5 py-0.5 ${db.c}`}>{db.i && <Icon name={db.i} />}{db.t}</span>}
                   </div>
-                  <span className="text-xs font-bold text-indigo-600">เหลือรับ {fmt(c.remaining)}</span>
+                  <span className="text-xs font-bold text-indigo-600">{t("เหลือรับ", "Left")} {fmt(c.remaining)}</span>
                 </div>
               </div>
             ); })}
-            {queue.length === 0 && <div className="text-center text-xs text-slate-400 py-10">ไม่มีงานรอ QC<br /><span className="text-[11px]">(งานเข้ามาเมื่อช่างส่งคืนจากบอร์ดจ่ายงาน)</span></div>}
+            {queue.length === 0 && <div className="text-center text-xs text-slate-400 py-10">{t("ไม่มีงานรอ QC", "Nothing awaiting QC")}<br /><span className="text-[11px]">{t("(งานเข้ามาเมื่อช่างส่งคืนจากบอร์ดจ่ายงาน)", "(work arrives when a worker returns it from the dispatch board)")}</span></div>}
           </div>
         </div>
 
         {/* ชั้นวาง */}
         <div className="rounded-2xl border border-slate-200 bg-white p-3">
           <div className="flex items-center justify-between mb-3 px-1 gap-2 flex-wrap">
-            <span className="text-base font-bold text-slate-700">ชั้นวางในโกดัง</span>
+            <span className="text-base font-bold text-slate-700">{t("ชั้นวางในโกดัง", "Warehouse shelves")}</span>
             <div className="flex items-center gap-2">
-              <button onClick={() => openAddManual("")} className="h-9 px-3 text-sm font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">➕ ใส่ของเข้าชั้น</button>
-              <button onClick={openAddShelf} className="h-9 px-3 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">➕ เพิ่มชั้น</button>
+              <button onClick={() => openAddManual("")} className="h-9 px-3 text-sm font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50"><Icon value="➕" /> {t("ใส่ของเข้าชั้น", "Add to shelf")}</button>
+              <button onClick={openAddShelf} className="h-9 px-3 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"><Icon value="➕" /> {t("เพิ่มชั้น", "Add shelf")}</button>
             </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -702,18 +705,18 @@ export default function QcWarehousePage() {
                   onDrop={(e) => { e.preventDefault(); void onDropShelf(shelf); }}
                   className={`rounded-2xl border-2 p-2.5 min-h-[180px] transition-colors ${isDefect ? "border-rose-200 bg-rose-50/40" : isOver ? "border-indigo-400 bg-indigo-50/60" : "border-slate-200 bg-slate-50/40"}`}>
                   <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-1.5 min-w-0"><span>{isDefect ? "🛠️" : "🗄️"}</span><span className="text-sm font-bold text-slate-700 truncate">{shelf.name}</span></div>
+                    <div className="flex items-center gap-1.5 min-w-0"><span>{isDefect ? <Icon value="🛠️" /> : <Icon value="🗄️" />}</span><span className="text-sm font-bold text-slate-700 truncate">{shelf.name}</span></div>
                     <div className="flex items-center gap-1 shrink-0">
                       <span className="text-[11px] text-slate-500 bg-white rounded-full px-1.5 py-0.5 border border-slate-200">{fmt(total)}</span>
-                      {!isDefect && <button onClick={() => openAddManual(shelf.id)} title="ใส่ของเข้าชั้นนี้" className="text-slate-400 hover:text-indigo-600 px-1">➕</button>}
-                      <button onClick={() => openEditShelf(shelf)} title="แก้" className="text-slate-400 hover:text-slate-700 px-1">✏️</button>
-                      <button onClick={() => setDelShelf(shelf)} title="ลบ" className="text-slate-400 hover:text-rose-600 px-1">🗑️</button>
+                      {!isDefect && <button onClick={() => openAddManual(shelf.id)} title={t("ใส่ของเข้าชั้นนี้", "Add to this shelf")} className="text-slate-400 hover:text-indigo-600 px-1"><Icon value="➕" /></button>}
+                      <button onClick={() => openEditShelf(shelf)} title={t("แก้", "Edit")} className="text-slate-400 hover:text-slate-700 px-1"><Icon value="✏️" /></button>
+                      <button onClick={() => setDelShelf(shelf)} title={t("ลบ", "Delete")} className="text-slate-400 hover:text-rose-600 px-1"><Icon value="🗑️" /></button>
                     </div>
                   </div>
                   <div className="space-y-2">
                     {visible.map((i) => renderItemCard(shelf, i, true))}
-                    {extra > 0 && <button onClick={() => setOverflowShelf(shelf)} className="w-full text-[12px] py-1.5 rounded-lg border border-dashed border-slate-300 text-slate-500 hover:bg-white">+ อีก {extra} รายการ</button>}
-                    {shelf.items.length === 0 && <div className="text-center text-[11px] text-slate-300 py-8">{isDefect ? "ไม่มีของเสีย" : "ลากการ์ดมาวางที่นี่"}</div>}
+                    {extra > 0 && <button onClick={() => setOverflowShelf(shelf)} className="w-full text-[12px] py-1.5 rounded-lg border border-dashed border-slate-300 text-slate-500 hover:bg-white">+ {t(`อีก ${extra} รายการ`, `${extra} more`)}</button>}
+                    {shelf.items.length === 0 && <div className="text-center text-[11px] text-slate-300 py-8">{isDefect ? t("ไม่มีของเสีย", "No defects") : t("ลากการ์ดมาวางที่นี่", "Drag cards here")}</div>}
                   </div>
                 </div>
               );
@@ -724,12 +727,12 @@ export default function QcWarehousePage() {
       ) : view === "table" ? (
         /* ── ตาราง ── */
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-          <div className="p-3 border-b border-slate-100"><input value={tableSearch} onChange={(e) => setTableSearch(e.target.value)} placeholder="ค้นหา SKU / ชื่อ / ชั้น / ช่าง…" className="w-full max-w-sm h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" /></div>
+          <div className="p-3 border-b border-slate-100"><input value={tableSearch} onChange={(e) => setTableSearch(e.target.value)} placeholder={t("ค้นหา SKU / ชื่อ / ชั้น / ช่าง…", "Search SKU / name / shelf / worker…")} className="w-full max-w-sm h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" /></div>
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-[12px] text-slate-500"><tr className="text-left">
-              <th className="px-3 py-2 font-medium">รูป</th><th className="px-3 py-2 font-medium">SKU</th><th className="px-3 py-2 font-medium">สินค้า</th>
-              <th className="px-3 py-2 font-medium">ชั้น</th><th className="px-3 py-2 font-medium text-right">จำนวน</th>
-              <th className="px-3 py-2 font-medium">สถานะ</th><th className="px-3 py-2 font-medium">ช่าง</th><th className="px-3 py-2 font-medium">ใบผลิต</th>
+              <th className="px-3 py-2 font-medium">{t("รูป", "Image")}</th><th className="px-3 py-2 font-medium">SKU</th><th className="px-3 py-2 font-medium">{t("สินค้า", "Product")}</th>
+              <th className="px-3 py-2 font-medium">{t("ชั้น", "Shelf")}</th><th className="px-3 py-2 font-medium text-right">{t("จำนวน", "Qty")}</th>
+              <th className="px-3 py-2 font-medium">{t("สถานะ", "Status")}</th><th className="px-3 py-2 font-medium">{t("ช่าง", "Worker")}</th><th className="px-3 py-2 font-medium">{t("ใบผลิต", "MO")}</th>
             </tr></thead>
             <tbody>
               {allItems.filter((i) => { const q = tableSearch.trim().toLowerCase(); return !q || `${i.sku} ${i.sku_name} ${i.shelfName} ${i.worker}`.toLowerCase().includes(q); }).map((i) => {
@@ -748,7 +751,7 @@ export default function QcWarehousePage() {
                   </tr>
                 );
               })}
-              {allItems.length === 0 && <tr><td colSpan={8} className="text-center py-12 text-slate-400">ยังไม่มีของในโกดัง</td></tr>}
+              {allItems.length === 0 && <tr><td colSpan={8} className="text-center py-12 text-slate-400">{t("ยังไม่มีของในโกดัง", "Warehouse is empty")}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -776,42 +779,42 @@ export default function QcWarehousePage() {
               {/* แท็บย่อย: รับ-ส่งงาน / ของในชั้น + ช่องค้นหา */}
               <div className="flex items-center gap-2 mb-3 flex-wrap">
                 <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-sm">
-                  <button onClick={() => setShopTab("flow")} className={`h-9 px-3 font-medium ${shopTab === "flow" ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>🔄 รับ-ส่งงาน</button>
-                  <button onClick={() => setShopTab("shelf")} className={`h-9 px-3 font-medium border-l border-slate-200 ${shopTab === "shelf" ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>📦 ของในชั้น ({items.length})</button>
+                  <button onClick={() => setShopTab("flow")} className={`h-9 px-3 font-medium ${shopTab === "flow" ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="🔄" /> {t("รับ-ส่งงาน", "In / out")}</button>
+                  <button onClick={() => setShopTab("shelf")} className={`h-9 px-3 font-medium border-l border-slate-200 ${shopTab === "shelf" ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="📦" /> {t("ของในชั้น", "On shelves")} ({items.length})</button>
                 </div>
-                <input value={shopSearch} onChange={(e) => setShopSearch(e.target.value)} placeholder="ค้นหา SKU / ชื่อ / ใบผลิต / ช่าง / ชั้น"
+                <input value={shopSearch} onChange={(e) => setShopSearch(e.target.value)} placeholder={t("ค้นหา SKU / ชื่อ / ใบผลิต / ช่าง / ชั้น", "Search SKU / name / MO / worker / shelf")}
                   className="h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 min-w-[200px] flex-1" />
               </div>
 
               {shopTab === "flow" ? (
                 <>
-                  {/* 📥 งานรอ QC — ติ๊กเลือกใส่ตะกร้า → รับเข้าชั้นทีเดียว */}
+                  {/* งานรอ QC — ติ๊กเลือกใส่ตะกร้า → รับเข้าชั้นทีเดียว */}
                   <div className="mb-5">
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <div className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-1.5">📥 งานรอ QC (กดการ์ด → เลือกชั้นรับเข้า) <span className="text-indigo-400 font-normal">({queueFiltered.length})</span></div>
+                      <div className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-1.5"><Icon value="📥" /> {t("งานรอ QC (กดการ์ด → เลือกชั้นรับเข้า)", "Awaiting QC (tap a card → pick a shelf)")} <span className="text-indigo-400 font-normal">({queueFiltered.length})</span></div>
                       {sortSelect}
                     </div>
                     {queueFiltered.length === 0
-                      ? <div className="text-center py-6 text-[12px] text-slate-300">ไม่มีงานรอรับเข้า (งานที่ช่างส่งกลับจากบอร์ดจ่ายงานจะมาโชว์ที่นี่)</div>
+                      ? <div className="text-center py-6 text-[12px] text-slate-300">{t("ไม่มีงานรอรับเข้า (งานที่ช่างส่งกลับจากบอร์ดจ่ายงานจะมาโชว์ที่นี่)", "Nothing to receive (work returned from the dispatch board shows up here)")}</div>
                       : <div className={gridCls}>{queueFiltered.map(renderQueueCard)}</div>}
                   </div>
-                  {/* 🪑 จ่ายไปที่โต๊ะ — กดส่งงาน */}
+                  {/* จ่ายไปที่โต๊ะ — กดส่งงาน */}
                   <div>
                     <div className="flex items-center gap-2 text-xs font-bold text-slate-500 bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 mb-2">
-                      <span>🪑 จ่ายไปที่โต๊ะ (กดการ์ดเพื่อส่งงาน) <span className="text-slate-400 font-normal">({deskFiltered.length})</span></span>
-                      <button onClick={toggleDeskGroup} title="สลับ จัดกลุ่มตามโต๊ะ / ไม่จัดกลุ่ม"
+                      <span><Icon value="🪑" /> {t("จ่ายไปที่โต๊ะ (กดการ์ดเพื่อส่งงาน)", "At desks (tap a card to submit)")} <span className="text-slate-400 font-normal">({deskFiltered.length})</span></span>
+                      <button onClick={toggleDeskGroup} title={t("สลับ จัดกลุ่มตามโต๊ะ / ไม่จัดกลุ่ม", "Toggle group by desk / no grouping")}
                         className={`ml-auto h-6 px-2 text-[11px] font-medium rounded border ${deskGroup ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"}`}>
-                        {deskGroup ? "🪑 จัดกลุ่มตามโต๊ะ" : "▤ ไม่จัดกลุ่ม"}
+                        {deskGroup ? <><Icon value="🪑" /> {t("จัดกลุ่มตามโต๊ะ", "Group by desk")}</> : <><Icon value="▤" /> {t("ไม่จัดกลุ่ม", "No grouping")}</>}
                       </button>
                     </div>
                     {deskFiltered.length === 0 ? (
-                      <div className="text-center py-6 text-[12px] text-slate-300">ยังไม่มีงานที่จ่ายไปที่โต๊ะ — งานที่จ่ายให้ช่างที่โต๊ะ (บนบอร์ดจ่ายงาน) จะมาโชว์ที่นี่ แล้วไหลเข้า QC เมื่อช่างส่งงาน</div>
+                      <div className="text-center py-6 text-[12px] text-slate-300">{t("ยังไม่มีงานที่จ่ายไปที่โต๊ะ — งานที่จ่ายให้ช่างที่โต๊ะ (บนบอร์ดจ่ายงาน) จะมาโชว์ที่นี่ แล้วไหลเข้า QC เมื่อช่างส่งงาน", "No work at desks yet — work issued to desks (on the dispatch board) shows here, then flows into QC when submitted")}</div>
                     ) : !deskGroup ? (
                       <div className={gridCls}>{deskFiltered.map(renderDeskCard)}</div>
                     ) : (() => {
                       // จัดกลุ่มตามโต๊ะ — เรียงโต๊ะที่มีงานเยอะก่อน · ในกลุ่มบอกจำนวนใบ/ชิ้นที่ยังไม่ส่ง
                       const byDesk = new Map<string, QcDeskCard[]>();
-                      for (const w of deskFiltered) { const k = w.department_name || "— ไม่ระบุโต๊ะ —"; (byDesk.get(k) ?? byDesk.set(k, []).get(k)!).push(w); }
+                      for (const w of deskFiltered) { const k = w.department_name || t("— ไม่ระบุโต๊ะ —", "— No desk —"); (byDesk.get(k) ?? byDesk.set(k, []).get(k)!).push(w); }
                       return [...byDesk.entries()]
                         .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], "th"))
                         .map(([name, list]) => {
@@ -819,9 +822,9 @@ export default function QcWarehousePage() {
                           return (
                             <div key={name} className="mb-4">
                               <div className="flex items-center gap-2 text-[12px] font-bold text-indigo-700 bg-indigo-50/70 border border-indigo-100 rounded-lg px-2.5 py-1 mb-1.5">
-                                <span className="truncate">🪑 {name}</span>
-                                <span className="text-indigo-400 font-normal">({list.length} ใบ)</span>
-                                <span className="ml-auto text-slate-500 font-normal">ยังไม่ส่ง {fmt(remain)} ชิ้น</span>
+                                <span className="truncate"><Icon value="🪑" /> {name}</span>
+                                <span className="text-indigo-400 font-normal">({list.length} {t("ใบ", "jobs")})</span>
+                                <span className="ml-auto text-slate-500 font-normal">{t("ยังไม่ส่ง", "Not sent")} {fmt(remain)} {t("ชิ้น", "pcs")}</span>
                               </div>
                               <div className={gridCls}>{list.map(renderDeskCard)}</div>
                             </div>
@@ -835,30 +838,30 @@ export default function QcWarehousePage() {
                   <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
                     <button onClick={() => setShipCartMode((m) => { if (m) setShipCart(new Set()); return !m; })}
                       className={`h-9 px-3 text-sm font-medium rounded-lg border ${shipCartMode ? "bg-indigo-600 text-white border-indigo-600" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-                      {shipCartMode ? "✓ โหมดใส่ตะกร้า (กดของดี = ใส่ตะกร้า)" : "🛒 โหมดใส่ตะกร้า — ส่งออกหลายชิ้น"}
+                      {shipCartMode ? `✓ ${t("โหมดใส่ตะกร้า (กดของดี = ใส่ตะกร้า)", "Cart mode (tap a good item = add to cart)")}` : <><Icon value="🛒" /> {t("โหมดใส่ตะกร้า — ส่งออกหลายชิ้น", "Cart mode — ship many at once")}</>}
                     </button>
                     <div className="flex items-center gap-2">
-                      <button onClick={() => openAddManual("")} className="h-9 px-3 text-sm font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">➕ ใส่ของเข้าชั้น</button>
-                      <button onClick={openAddShelf} className="h-9 px-3 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">➕ เพิ่มชั้น</button>
+                      <button onClick={() => openAddManual("")} className="h-9 px-3 text-sm font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50"><Icon value="➕" /> {t("ใส่ของเข้าชั้น", "Add to shelf")}</button>
+                      <button onClick={openAddShelf} className="h-9 px-3 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"><Icon value="➕" /> {t("เพิ่มชั้น", "Add shelf")}</button>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 mb-3">
-                    <select value={shopStatus} onChange={(e) => setShopStatus(e.target.value as typeof shopStatus)} title="กรองสถานะ" className={selCls}>
-                      <option value="all">ทุกสถานะ</option><option value="good">ของดี</option><option value="defect">ของเสีย</option><option value="repairing">กำลังซ่อม</option>
+                    <select value={shopStatus} onChange={(e) => setShopStatus(e.target.value as typeof shopStatus)} title={t("กรองสถานะ", "Filter status")} className={selCls}>
+                      <option value="all">{t("ทุกสถานะ", "All statuses")}</option><option value="good">{t("ของดี", "Good")}</option><option value="defect">{t("ของเสีย", "Defect")}</option><option value="repairing">{t("กำลังซ่อม", "Repairing")}</option>
                     </select>
-                    <select value={shopShelf} onChange={(e) => setShopShelf(e.target.value)} title="กรองชั้น" className={selCls}>
-                      <option value="__all__">🗄️ ทุกชั้น</option>
+                    <select value={shopShelf} onChange={(e) => setShopShelf(e.target.value)} title={t("กรองชั้น", "Filter shelf")} className={selCls}>
+                      <option value="__all__">{t("ทุกชั้น", "All shelves")}</option>
                       {shelves.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
-                    <select value={shopSort} onChange={(e) => setShopSort(e.target.value as typeof shopSort)} title="เรียงลำดับ" className={selCls}>
-                      <option value="qty">↕ จำนวนมาก→น้อย</option><option value="sku">↕ รหัสสินค้า</option><option value="shelf">↕ ชั้น</option>
+                    <select value={shopSort} onChange={(e) => setShopSort(e.target.value as typeof shopSort)} title={t("เรียงลำดับ", "Sort")} className={selCls}>
+                      <option value="qty">{t("จำนวนมาก→น้อย", "Qty high→low")}</option><option value="sku">{t("รหัสสินค้า", "SKU")}</option><option value="shelf">{t("ชั้น", "Shelf")}</option>
                     </select>
-                    <select value={shopGroup} onChange={(e) => setShopGroup(e.target.value as typeof shopGroup)} title="จัดกลุ่ม" className={selCls}>
-                      <option value="shelf">จัดกลุ่ม: ชั้น</option><option value="status">จัดกลุ่ม: สถานะ</option><option value="none">ไม่จัดกลุ่ม</option>
+                    <select value={shopGroup} onChange={(e) => setShopGroup(e.target.value as typeof shopGroup)} title={t("จัดกลุ่ม", "Group")} className={selCls}>
+                      <option value="shelf">{t("จัดกลุ่ม: ชั้น", "Group: shelf")}</option><option value="status">{t("จัดกลุ่ม: สถานะ", "Group: status")}</option><option value="none">{t("ไม่จัดกลุ่ม", "No grouping")}</option>
                     </select>
                   </div>
                   {items.length === 0 ? (
-                    <div className="text-center py-16 text-slate-300 text-sm">{allItems.length === 0 ? "ยังไม่มีของในโกดัง" : "ไม่พบรายการที่ตรงกับตัวกรอง"}</div>
+                    <div className="text-center py-16 text-slate-300 text-sm">{allItems.length === 0 ? t("ยังไม่มีของในโกดัง", "Warehouse is empty") : t("ไม่พบรายการที่ตรงกับตัวกรอง", "No items match the filters")}</div>
                   ) : shopGroup === "none" ? (
                     <div className={gridCls}>{items.map(renderShopCard)}</div>
                   ) : (
@@ -866,7 +869,7 @@ export default function QcWarehousePage() {
                       {buckets.map((b) => (
                         <div key={b.name}>
                           <div className="text-xs font-bold text-slate-600 bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 mb-2">
-                            {shopGroup === "shelf" ? "🗄️ " : "🏷 "}{b.name} <span className="text-slate-400 font-normal">({b.items.length})</span>
+                            {shopGroup === "shelf" ? <Icon value="🗄️" /> : <Icon value="🏷" />} {b.name} <span className="text-slate-400 font-normal">({b.items.length})</span>
                           </div>
                           <div className={gridCls}>{b.items.map(renderShopCard)}</div>
                         </div>
@@ -882,7 +885,7 @@ export default function QcWarehousePage() {
         /* ── คิวงาน (สำหรับพนักงาน) เรียงตามกำหนดส่ง ── */
         <div className="max-w-[820px] mx-auto space-y-2">
           <div className="flex items-center justify-between gap-2 px-1">
-            <p className="text-[12px] text-slate-500">{queueSort === "recv" ? "เรียงตามวันรับเข้า — ค้างนานสุดอยู่บนสุด" : "เรียงตามกำหนดส่ง — งานด่วนอยู่บนสุด"} · กดเพื่อรับเข้าชั้น</p>
+            <p className="text-[12px] text-slate-500">{queueSort === "recv" ? t("เรียงตามวันรับเข้า — ค้างนานสุดอยู่บนสุด", "By received date — oldest on top") : t("เรียงตามกำหนดส่ง — งานด่วนอยู่บนสุด", "By due date — most urgent on top")} · {t("กดเพื่อรับเข้าชั้น", "tap to receive onto a shelf")}</p>
             {sortSelect}
           </div>
           {sortedQueue.map((c) => { const db = dueBadge(c.due_date); return (
@@ -892,39 +895,39 @@ export default function QcWarehousePage() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="text-sm font-semibold text-slate-800 truncate">{c.name}</span>
-                  {c.is_customer_job && <span className="text-[10px] rounded px-1.5 py-0.5 bg-violet-100 text-violet-700">👤 งานลูกค้า</span>}
-                  {c.is_subcontract && <span className="text-[10px] rounded px-1.5 py-0.5 bg-orange-100 text-orange-700">🧵 งานเหมา</span>}
+                  {c.is_customer_job && <span className="text-[10px] rounded px-1.5 py-0.5 bg-violet-100 text-violet-700"><Icon value="👤" /> {t("งานลูกค้า", "Customer job")}</span>}
+                  {c.is_subcontract && <span className="text-[10px] rounded px-1.5 py-0.5 bg-orange-100 text-orange-700"><Icon value="🧵" /> {t("งานเหมา", "Subcontract")}</span>}
                 </div>
-                <div className="text-[11px] text-slate-500 font-mono">{c.sku} · {c.mo_no} · 👷 {c.worker ?? "—"}</div>
+                <div className="text-[11px] text-slate-500 font-mono">{c.sku} · {c.mo_no} · <Icon value="👷" /> {c.worker ?? "—"}</div>
                 {c.received_at && (() => { const w = waitBadge(c.received_at); return (
                   <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1 flex-wrap">
-                    <span>📥 รับเข้า {recvText(c.received_at)}</span>
+                    <span><Icon value="📥" /> {t("รับเข้า", "Received")} {recvText(c.received_at)}</span>
                     {w && <span className={`text-[10px] rounded px-1.5 py-0.5 ${w.c}`}>{w.t}</span>}
                   </div>
                 ); })()}
               </div>
               <div className="text-right shrink-0">
-                {db && <div className={`text-[10px] rounded px-1.5 py-0.5 inline-block ${db.c}`}>{db.t}</div>}
-                <div className="text-xs font-bold text-indigo-600 mt-0.5">เหลือรับ {fmt(c.remaining)}</div>
+                {db && <div className={`text-[10px] rounded px-1.5 py-0.5 inline-flex items-center gap-1 ${db.c}`}>{db.i && <Icon name={db.i} />}{db.t}</div>}
+                <div className="text-xs font-bold text-indigo-600 mt-0.5">{t("เหลือรับ", "Left")} {fmt(c.remaining)}</div>
               </div>
             </div>
           ); })}
-          {sortedQueue.length === 0 && <div className="text-center text-sm text-slate-400 py-16">ไม่มีงานรอ QC 🎉</div>}
+          {sortedQueue.length === 0 && <div className="text-center text-sm text-slate-400 py-16">{t("ไม่มีงานรอ QC", "Nothing awaiting QC")} <Icon value="🎉" /></div>}
         </div>
       )}
 
       {/* รับเข้า */}
-      <ERPModal open={recv !== null} onClose={() => { setRecv(null); void load(); }} size="md" title={`📦 รับเข้า ${recv?.shelf.name ?? ""}`}
-        footer={<><button onClick={() => setRecv(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ยกเลิก</button>
-          <button onClick={submitReceive} className="h-9 px-4 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">ยืนยันรับเข้า</button></>}>
+      <ERPModal open={recv !== null} onClose={() => { setRecv(null); void load(); }} size="md" title={`${t("รับเข้า", "Receive into")} ${recv?.shelf.name ?? ""}`}
+        footer={<><button onClick={() => setRecv(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={submitReceive} className="h-9 px-4 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{t("ยืนยันรับเข้า", "Confirm receive")}</button></>}>
         {recv && (
           <div className="space-y-3">
-            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{recv.card.name}</b> · {recv.card.sku} · {recv.card.mo_no}<br />👷 {recv.card.worker ?? "—"} · เหลือรับ <b className="text-indigo-600">{fmt(recv.card.remaining)}</b></div>
-            <label className="block"><span className="text-[11px] text-emerald-600 font-medium">✅ ของดี → {recv.shelf.name}</span>
+            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{recv.card.name}</b> · {recv.card.sku} · {recv.card.mo_no}<br /><Icon value="👷" /> {recv.card.worker ?? "—"} · {t("เหลือรับ", "Left")} <b className="text-indigo-600">{fmt(recv.card.remaining)}</b></div>
+            <label className="block"><span className="text-[11px] text-emerald-600 font-medium"><Icon value="✅" /> {t("ของดี", "Good")} → {recv.shelf.name}</span>
               <input type="number" min={0} max={recv.card.remaining} value={recvGood} onChange={(e) => setRecvGood(Number(e.target.value))} className="w-full h-10 mt-0.5 px-2 text-right text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500" /></label>
             <div className="rounded-lg border border-rose-100 bg-rose-50/40 p-2.5">
-              <div className="flex items-center justify-between mb-1.5"><span className="text-[11px] text-rose-600 font-medium">⚠️ ของเสีย → {defectShelf?.name ?? "(ยังไม่มีชั้นของเสีย)"}</span>
-                <button onClick={() => setReasonMgr(true)} className="text-[10px] text-slate-500 hover:text-slate-700 border border-slate-200 bg-white rounded px-1.5 py-0.5">⚙️ จัดการสาเหตุ</button></div>
+              <div className="flex items-center justify-between mb-1.5"><span className="text-[11px] text-rose-600 font-medium"><Icon value="⚠️" /> {t("ของเสีย", "Defect")} → {defectShelf?.name ?? t("(ยังไม่มีชั้นของเสีย)", "(no defect shelf yet)")}</span>
+                <button onClick={() => setReasonMgr(true)} className="text-[10px] text-slate-500 hover:text-slate-700 border border-slate-200 bg-white rounded px-1.5 py-0.5"><Icon value="⚙️" /> {t("จัดการสาเหตุ", "Manage reasons")}</button></div>
               <div className="space-y-1.5">
                 {recvBad.map((r) => (
                   <div key={r.id} className="flex items-center gap-1.5">
@@ -934,45 +937,45 @@ export default function QcWarehousePage() {
                     <button onClick={() => setRecvBad((rs) => rs.filter((x) => x.id !== r.id))} className="text-slate-400 hover:text-rose-600 px-1">✕</button>
                   </div>
                 ))}
-                <button onClick={() => setRecvBad((rs) => [...rs, { id: rid(), reasonId: reasons[0]?.id ?? "", qty: 1 }])} disabled={!defectShelf} className="text-[11px] text-rose-600 hover:text-rose-700 disabled:text-slate-300">+ เพิ่มสาเหตุของเสีย</button>
+                <button onClick={() => setRecvBad((rs) => [...rs, { id: rid(), reasonId: reasons[0]?.id ?? "", qty: 1 }])} disabled={!defectShelf} className="text-[11px] text-rose-600 hover:text-rose-700 disabled:text-slate-300">+ {t("เพิ่มสาเหตุของเสีย", "Add defect reason")}</button>
               </div>
             </div>
-            <div className="text-[11px] text-slate-400">รวม {fmt(num(recvGood) + recvBadTotal)} / {fmt(recv.card.remaining)} ชิ้น</div>
+            <div className="text-[11px] text-slate-400">{t("รวม", "Total")} {fmt(num(recvGood) + recvBadTotal)} / {fmt(recv.card.remaining)} {t("ชิ้น", "pcs")}</div>
           </div>
         )}
       </ERPModal>
 
       {/* ปุ่มย้ายชั้น (จากการ์ด) */}
-      <ERPModal open={movePick !== null} onClose={() => { setMovePick(null); void load(); }} size="sm" title="↔️ ย้ายชั้น"
-        footer={<button onClick={() => setMovePick(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ปิด</button>}>
+      <ERPModal open={movePick !== null} onClose={() => { setMovePick(null); void load(); }} size="sm" title={t("ย้ายชั้น", "Move shelf")}
+        footer={<button onClick={() => setMovePick(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ปิด", "Close")}</button>}>
         {movePick && (
           <div className="space-y-2">
-            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{movePick.sku_name}</b> · {fmt(Number(movePick.qty))} ชิ้น</div>
+            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{movePick.sku_name}</b> · {fmt(Number(movePick.qty))} {t("ชิ้น", "pcs")}</div>
             <div className="flex flex-wrap gap-1.5">
               {storeShelves.filter((s) => s.id !== movePick.shelf_id).map((s) => (
-                <button key={s.id} onClick={() => { void moveItem(movePick, s.id); setMovePick(null); }} className="text-[12px] px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50">🗄️ {s.name}</button>))}
-              {storeShelves.filter((s) => s.id !== movePick.shelf_id).length === 0 && <span className="text-[11px] text-slate-400">ไม่มีชั้นอื่นให้ย้าย</span>}
+                <button key={s.id} onClick={() => { void moveItem(movePick, s.id); setMovePick(null); }} className="text-[12px] px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50"><Icon value="🗄️" /> {s.name}</button>))}
+              {storeShelves.filter((s) => s.id !== movePick.shelf_id).length === 0 && <span className="text-[11px] text-slate-400">{t("ไม่มีชั้นอื่นให้ย้าย", "No other shelf to move to")}</span>}
             </div>
           </div>
         )}
       </ERPModal>
 
       {/* คืนงานกลับให้ช่าง (รับผิด / ต้องแก้ใหม่) */}
-      <ERPModal open={returnWo !== null} onClose={() => setReturnWo(null)} size="sm" title="↩️ คืนงานกลับให้ช่าง"
-        footer={<><button onClick={() => setReturnWo(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ยกเลิก</button>
-          <button onClick={() => void submitReturnWorker()} className="h-9 px-4 text-sm bg-amber-500 text-white rounded-lg hover:bg-amber-600">ยืนยันคืนงาน</button></>}>
+      <ERPModal open={returnWo !== null} onClose={() => setReturnWo(null)} size="sm" title={t("คืนงานกลับให้ช่าง", "Return work to worker")}
+        footer={<><button onClick={() => setReturnWo(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={() => void submitReturnWorker()} className="h-9 px-4 text-sm bg-amber-500 text-white rounded-lg hover:bg-amber-600">{t("ยืนยันคืนงาน", "Confirm return")}</button></>}>
         {returnWo && (
           <div className="space-y-2 text-sm text-slate-600">
             <div className="text-[12px] text-slate-500"><b className="text-slate-700">{returnWo.name || returnWo.sku}</b> · {returnWo.sku} · {returnWo.mo_no}</div>
-            <p>คืนงาน <b className="text-amber-700">{fmt(returnWo.remaining)} ชิ้น</b> กลับไปให้ช่าง <b>{returnWo.worker ?? "—"}</b> แก้ไข/ทำใหม่ ใช่ไหม?</p>
-            <p className="text-[11px] text-slate-400">งานจะกลับไปอยู่ที่บอร์ด/โต๊ะช่าง ให้ส่งใหม่ · ระบบจะแจ้งช่างให้ทราบ · ค่าแรงรอบที่คืนจะถูกดึงกลับ</p>
+            <p>{t("คืนงาน", "Return")} <b className="text-amber-700">{fmt(returnWo.remaining)} {t("ชิ้น", "pcs")}</b> {t("กลับไปให้ช่าง", "to worker")} <b>{returnWo.worker ?? "—"}</b> {t("แก้ไข/ทำใหม่ ใช่ไหม?", "to fix / redo?")}</p>
+            <p className="text-[11px] text-slate-400">{t("งานจะกลับไปอยู่ที่บอร์ด/โต๊ะช่าง ให้ส่งใหม่ · ระบบจะแจ้งช่างให้ทราบ · ค่าแรงรอบที่คืนจะถูกดึงกลับ", "The work goes back to the board / worker desk to resubmit · the worker is notified · the wage for this round is taken back")}</p>
           </div>
         )}
       </ERPModal>
 
       {/* ดูของเกิน 20 (overflow) */}
-      <ERPModal open={overflowShelf !== null} onClose={() => setOverflowShelf(null)} size="md" title={`${overflowShelf?.name ?? ""} — ทั้งหมด ${overflowShelf?.items.length ?? 0} รายการ`}
-        footer={<button onClick={() => setOverflowShelf(null)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">ปิด</button>}>
+      <ERPModal open={overflowShelf !== null} onClose={() => setOverflowShelf(null)} size="md" title={`${overflowShelf?.name ?? ""} — ${t("ทั้งหมด", "all")} ${overflowShelf?.items.length ?? 0} ${t("รายการ", "items")}`}
+        footer={<button onClick={() => setOverflowShelf(null)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">{t("ปิด", "Close")}</button>}>
         <div className="max-h-[60vh] overflow-auto space-y-1.5">
           {(overflowShelf?.items ?? []).map((i) => { const sb = statusBadge(i.status); return (
             <div key={i.id} onClick={() => { const sh = overflowShelf; setOverflowShelf(null); if (sh) setDetail({ kind: "item", shelf: sh, item: i }); }}
@@ -986,63 +989,63 @@ export default function QcWarehousePage() {
         </div>
       </ERPModal>
 
-      {/* ตะกร้าลอยริมขวา (มุมมองช้อป) — 📤 ส่งงาน + 📥 รับเข้า */}
+      {/* ตะกร้าลอยริมขวา (มุมมองช้อป) — ส่งงาน + รับเข้า */}
       {view === "shop" && (shipCart.size > 0 || Object.keys(sendCart).length > 0) && (
         <div className="fixed right-3 top-24 z-40 w-72 max-w-[92vw] max-h-[calc(100vh-120px)] overflow-y-auto bg-white border border-slate-200 shadow-2xl rounded-xl p-3 space-y-3">
           {Object.keys(sendCart).length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-sm font-bold text-emerald-700">📤 ตะกร้าส่งงาน ({Object.keys(sendCart).length})</span>
-                <button onClick={() => setSendCart({})} className="text-[11px] text-slate-400 hover:text-rose-500">ล้าง</button>
+                <span className="text-sm font-bold text-emerald-700"><Icon value="📤" /> {t("ตะกร้าส่งงาน", "Submit cart")} ({Object.keys(sendCart).length})</span>
+                <button onClick={() => setSendCart({})} className="text-[11px] text-slate-400 hover:text-rose-500">{t("ล้าง", "Clear")}</button>
               </div>
               <div className="space-y-1.5 max-h-64 overflow-y-auto">
                 {Object.entries(sendCart).map(([id, d]) => { const w = atDesks.find((x) => x.id === id); return (
                   <div key={id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-slate-100">
                     <Thumb k={w?.image_key} color={cardColor(w?.brand_color, w?.sku)} size={28} />
-                    <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-slate-800 truncate">{w?.sku ?? id}</div><div className="text-[10px] text-slate-400">ส่ง {fmt(d.qty)} ใบ × ฿{fmt(d.rate)} = ฿{fmt(Math.round(d.rate * d.qty * 100) / 100)}</div></div>
+                    <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-slate-800 truncate">{w?.sku ?? id}</div><div className="text-[10px] text-slate-400">{t("ส่ง", "Send")} {fmt(d.qty)} {t("ใบ", "pcs")} × ฿{fmt(d.rate)} = ฿{fmt(Math.round(d.rate * d.qty * 100) / 100)}</div></div>
                     <button onClick={() => removeSendCart(id)} className="text-slate-300 hover:text-rose-500 text-xs shrink-0">✕</button>
                   </div>
                 ); })}
               </div>
-              <button onClick={() => void submitSendCart()} disabled={sendSaving} className="mt-2 w-full h-9 text-sm font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50">{sendSaving ? "กำลังส่ง…" : `ส่งงานทั้งหมด (${Object.keys(sendCart).length})`}</button>
+              <button onClick={() => void submitSendCart()} disabled={sendSaving} className="mt-2 w-full h-9 text-sm font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50">{sendSaving ? t("กำลังส่ง…", "Sending…") : `${t("ส่งงานทั้งหมด", "Submit all")} (${Object.keys(sendCart).length})`}</button>
             </div>
           )}
           {shipCart.size > 0 && (
             <div className={Object.keys(sendCart).length > 0 ? "pt-3 border-t border-slate-100" : ""}>
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-sm font-bold text-indigo-700">📤 ตะกร้าส่งออก ({shipCart.size})</span>
-                <button onClick={() => setShipCart(new Set())} className="text-[11px] text-slate-400 hover:text-rose-500">ล้าง</button>
+                <span className="text-sm font-bold text-indigo-700"><Icon value="📤" /> {t("ตะกร้าส่งออก", "Ship cart")} ({shipCart.size})</span>
+                <button onClick={() => setShipCart(new Set())} className="text-[11px] text-slate-400 hover:text-rose-500">{t("ล้าง", "Clear")}</button>
               </div>
               <div className="space-y-1.5 max-h-52 overflow-y-auto">
                 {allItems.filter((i) => shipCart.has(i.id)).map((i) => (
                   <div key={i.id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-slate-100">
                     <Thumb k={i.image_key} color={cardColor(i.brand_color, i.sku)} size={28} />
-                    <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-slate-800 truncate">{i.sku}</div><div className="text-[10px] text-slate-400">{fmt(Number(i.qty))} ชิ้น · {i.shelfName}</div></div>
+                    <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-slate-800 truncate">{i.sku}</div><div className="text-[10px] text-slate-400">{fmt(Number(i.qty))} {t("ชิ้น", "pcs")} · {i.shelfName}</div></div>
                     <button onClick={() => toggleShipCart(i.id)} className="text-slate-300 hover:text-rose-500 text-xs shrink-0">✕</button>
                   </div>
                 ))}
               </div>
               <select value={shipCartDest} onChange={(e) => setShipCartDest(e.target.value as "sell" | "sales_wh")} className="mt-2 w-full h-9 px-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                <option value="sales_wh">เข้าคลังขาย</option>
-                <option value="sell">ขายออก</option>
+                <option value="sales_wh">{t("เข้าคลังขาย", "To sales warehouse")}</option>
+                <option value="sell">{t("ขายออก", "Sell out")}</option>
               </select>
               {shipCartDest === "sales_wh" && (
                 <select value={shipCartWh} onChange={(e) => setShipCartWh(e.target.value)} className="mt-1.5 w-full h-9 px-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
                   {WAREHOUSES.map((w) => <option key={w} value={w}>{w}</option>)}
                 </select>
               )}
-              <button onClick={() => void submitShipCart()} disabled={shipCartSaving} className="mt-1.5 w-full h-9 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">{shipCartSaving ? "กำลังส่งออก…" : `ส่งออกทั้งหมด (${shipCart.size})`}</button>
+              <button onClick={() => void submitShipCart()} disabled={shipCartSaving} className="mt-1.5 w-full h-9 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">{shipCartSaving ? t("กำลังส่งออก…", "Shipping…") : `${t("ส่งออกทั้งหมด", "Ship all")} (${shipCart.size})`}</button>
             </div>
           )}
         </div>
       )}
 
       {/* ป๊อปส่งงาน (จ่ายไปที่โต๊ะ) — จำนวน + ค่าแรง · ส่งเลย/ใส่ตะกร้า */}
-      <ERPModal open={sendModal !== null} onClose={() => { if (sendSaving) return; setSendModal(null); void load(); }} size="sm" title="📤 ส่งงานจากโต๊ะ"
+      <ERPModal open={sendModal !== null} onClose={() => { if (sendSaving) return; setSendModal(null); void load(); }} size="sm" title={t("ส่งงานจากโต๊ะ", "Submit from desk")}
         footer={sendModal ? <>
-          <button onClick={() => setSendModal(null)} disabled={sendSaving} className="h-9 px-4 text-sm border border-slate-200 rounded-lg disabled:opacity-50">ยกเลิก</button>
-          <button onClick={addSendCart} disabled={sendSaving} className="h-9 px-3 text-sm border border-emerald-300 text-emerald-700 rounded-lg hover:bg-emerald-50 disabled:opacity-50">🛒 ใส่ตะกร้า</button>
-          <button onClick={() => void submitSendNow()} disabled={sendSaving} className="h-9 px-4 text-sm font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50">{sendSaving ? "กำลังส่ง…" : "ส่งงานเลย"}</button>
+          <button onClick={() => setSendModal(null)} disabled={sendSaving} className="h-9 px-4 text-sm border border-slate-200 rounded-lg disabled:opacity-50">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={addSendCart} disabled={sendSaving} className="h-9 px-3 text-sm border border-emerald-300 text-emerald-700 rounded-lg hover:bg-emerald-50 disabled:opacity-50"><Icon value="🛒" /> {t("ใส่ตะกร้า", "Add to cart")}</button>
+          <button onClick={() => void submitSendNow()} disabled={sendSaving} className="h-9 px-4 text-sm font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50">{sendSaving ? t("กำลังส่ง…", "Sending…") : t("ส่งงานเลย", "Submit now")}</button>
         </> : undefined}>
         {sendModal && (() => {
           const remain = Math.max(0, sendModal.qty - sendModal.received_qty);
@@ -1050,51 +1053,51 @@ export default function QcWarehousePage() {
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <Thumb k={sendModal.image_key} color={cardColor(sendModal.brand_color, sendModal.sku)} size={40} />
-                <div className="min-w-0"><div className="text-sm font-semibold text-slate-800 truncate">{sendModal.name || sendModal.sku}</div><div className="text-[11px] text-slate-400 font-mono truncate">{sendModal.sku} · {sendModal.mo_no} · 🪑 {sendModal.department_name ?? "—"}</div></div>
+                <div className="min-w-0"><div className="text-sm font-semibold text-slate-800 truncate">{sendModal.name || sendModal.sku}</div><div className="text-[11px] text-slate-400 font-mono truncate">{sendModal.sku} · {sendModal.mo_no} · <Icon value="🪑" /> {sendModal.department_name ?? "—"}</div></div>
               </div>
-              <div className="text-[11px] text-slate-500">จ่ายไป {fmt(sendModal.qty)} · ส่งกลับแล้ว {fmt(sendModal.received_qty)} · <b className="text-indigo-600">เหลือส่ง {fmt(remain)}</b></div>
+              <div className="text-[11px] text-slate-500">{t("จ่ายไป", "Issued")} {fmt(sendModal.qty)} · {t("ส่งกลับแล้ว", "Returned")} {fmt(sendModal.received_qty)} · <b className="text-indigo-600">{t("เหลือส่ง", "Left to send")} {fmt(remain)}</b></div>
               <div className="grid grid-cols-2 gap-2">
-                <label className="block"><span className="text-[11px] text-slate-500">จำนวนที่ส่ง (ใบ)</span>
+                <label className="block"><span className="text-[11px] text-slate-500">{t("จำนวนที่ส่ง (ใบ)", "Qty to send (pcs)")}</span>
                   <input type="number" min={0} max={remain} value={sendQty} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setSendQty(e.target.value)}
                     className="w-full h-10 mt-0.5 px-2 text-sm text-right border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500" /></label>
                 {/* ค่าแรง = ต่อใบ (ต่อชิ้น) — ระบบคูณจำนวนให้เอง */}
-                <label className="block"><span className="text-[11px] text-slate-500">ค่าแรง / ใบ (บาท)</span>
-                  <input type="number" min={0} step="any" value={sendPending ? "" : sendRate} disabled={sendPending} onChange={(e) => setSendRate(e.target.value)} placeholder={sendPending ? "ลงทีหลัง" : (sendModal.rate > 0 ? String(sendModal.rate) : "0")}
+                <label className="block"><span className="text-[11px] text-slate-500">{t("ค่าแรง / ใบ (บาท)", "Wage / pc (THB)")}</span>
+                  <input type="number" min={0} step="any" value={sendPending ? "" : sendRate} disabled={sendPending} onChange={(e) => setSendRate(e.target.value)} placeholder={sendPending ? t("ลงทีหลัง", "Later") : (sendModal.rate > 0 ? String(sendModal.rate) : "0")}
                     className="w-full h-10 mt-0.5 px-2 text-sm text-right border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-400" /></label>
               </div>
               {/* ยอดรวมที่จะบันทึก — คิดให้อัตโนมัติ */}
               {!sendPending && (
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2">
-                  <span className="text-[12px] text-emerald-800">ค่าแรงรวมที่จะบันทึก</span>
+                  <span className="text-[12px] text-emerald-800">{t("ค่าแรงรวมที่จะบันทึก", "Total wage to record")}</span>
                   <span className="text-sm font-bold text-emerald-700 tabular-nums">
-                    {fmt(num(sendQty))} ใบ × ฿{fmt(Number(sendRate) || 0)} = ฿{fmt(Math.round((Number(sendRate) || 0) * num(sendQty) * 100) / 100)}
+                    {fmt(num(sendQty))} {t("ใบ", "pcs")} × ฿{fmt(Number(sendRate) || 0)} = ฿{fmt(Math.round((Number(sendRate) || 0) * num(sendQty) * 100) / 100)}
                   </span>
                 </div>
               )}
-              {/* ⏳ ส่งไว้ก่อน — ยังไม่ลงวันที่/ค่าแรง */}
+              {/* ส่งไว้ก่อน — ยังไม่ลงวันที่/ค่าแรง */}
               <label className={`flex items-start gap-2 text-xs cursor-pointer rounded-lg px-2.5 py-2 border ${sendPending ? "bg-amber-50 border-amber-300 text-amber-800" : "border-slate-200 text-slate-600"}`}>
                 <input type="checkbox" checked={sendPending} onChange={(e) => setSendPending(e.target.checked)} className="w-4 h-4 accent-amber-600 mt-0.5" />
                 <span>
-                  ⏳ <b>ยังไม่ลงวันที่/ค่าแรง</b> — ส่งงานไว้ก่อน ค่อยมาเติมทีหลัง
-                  <br /><span className="text-[11px] opacity-80">รายการจะไปรออยู่ที่ <b>ตารางส่งงาน → แท็บ “⏳ ยังไม่ครบ”</b> · จำนวนที่ส่งยังถูกบันทึกตามปกติ</span>
+                  <Icon value="⏳" /> <b>{t("ยังไม่ลงวันที่/ค่าแรง", "No date / wage yet")}</b> — {t("ส่งงานไว้ก่อน ค่อยมาเติมทีหลัง", "submit now, fill in later")}
+                  <br /><span className="text-[11px] opacity-80">{t("รายการจะไปรออยู่ที่", "It will wait in")} <b>{t("ตารางส่งงาน → แท็บ", "Submissions table → tab")} “<Icon value="⏳" /> {t("ยังไม่ครบ", "Incomplete")}”</b> · {t("จำนวนที่ส่งยังถูกบันทึกตามปกติ", "the quantity is still recorded as usual")}</span>
                 </span>
               </label>
               {/* วันที่ส่งงาน — ขึ้นวันนี้ให้ก่อน (ย้อนวันได้ ถ้าลงบันทึกทีหลัง) */}
               <label className="block">
-                <span className="text-[11px] text-slate-500">วันที่ส่งงาน</span>
+                <span className="text-[11px] text-slate-500">{t("วันที่ส่งงาน", "Submit date")}</span>
                 <div className="flex items-center gap-2 mt-0.5">
                   <input type="date" value={sendPending ? "" : sendDate} disabled={sendPending} onChange={(e) => setSendDate(e.target.value || todayStr())}
                     className="h-10 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100 disabled:text-slate-400" />
                   {sendDate !== todayStr()
-                    ? <button type="button" onClick={() => setSendDate(todayStr())} className="h-7 px-2 text-[11px] text-slate-500 border border-slate-200 rounded-lg hover:bg-slate-50">↺ วันนี้</button>
-                    : <span className="text-[11px] text-slate-400">= วันนี้</span>}
+                    ? <button type="button" onClick={() => setSendDate(todayStr())} className="h-7 px-2 text-[11px] text-slate-500 border border-slate-200 rounded-lg hover:bg-slate-50">↺ {t("วันนี้", "Today")}</button>
+                    : <span className="text-[11px] text-slate-400">= {t("วันนี้", "today")}</span>}
                 </div>
               </label>
               <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer w-fit">
                 <input type="checkbox" checked={sendSaveBom} onChange={(e) => setSendSaveBom(e.target.checked)} className="w-4 h-4 accent-indigo-600" />
-                💾 บันทึกค่าแรงนี้กลับเข้า BOM (ราคากลาง/ชิ้น)
+                <Icon value="💾" /> {t("บันทึกค่าแรงนี้กลับเข้า BOM (ราคากลาง/ชิ้น)", "Save this wage back to the BOM (standard rate / pc)")}
               </label>
-              <p className="text-[10px] text-slate-400">ค่าแรงต่อใบเติมให้จากราคากลาง ({fmt(sendModal.rate)}/ใบ) แก้ได้ · ส่งงานแล้วจะเข้า “งานรอ QC” ให้รับเข้าชั้นต่อ</p>
+              <p className="text-[10px] text-slate-400">{t("ค่าแรงต่อใบเติมให้จากราคากลาง", "Wage per piece is prefilled from the standard rate")} ({fmt(sendModal.rate)}/{t("ใบ", "pc")}) {t("แก้ได้ · ส่งงานแล้วจะเข้า “งานรอ QC” ให้รับเข้าชั้นต่อ", "editable · once submitted it goes to “Awaiting QC” to be shelved")}</p>
               {/* รายการปัญหาของสินค้า (ผูก Parent SKU — แชร์ทุกสี) */}
               <ParentIssuesPanel sku={sendModal.sku} editable />
             </div>
@@ -1105,18 +1108,18 @@ export default function QcWarehousePage() {
       <BoardLineSettings open={lineSettingsOpen} onClose={() => setLineSettingsOpen(false)} />
 
       {/* ประวัติของเสีย (ตาม SKU) */}
-      <ERPModal open={histOpen} onClose={() => setHistOpen(false)} size="lg" title="📋 ประวัติของเสีย (ตาม SKU)"
-        footer={<button onClick={() => setHistOpen(false)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">ปิด</button>}>
+      <ERPModal open={histOpen} onClose={() => setHistOpen(false)} size="lg" title={t("ประวัติของเสีย (ตาม SKU)", "Defect history (by SKU)")}
+        footer={<button onClick={() => setHistOpen(false)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">{t("ปิด", "Close")}</button>}>
         <div className="space-y-2">
-          <input value={histSearch} onChange={(e) => setHistSearch(e.target.value)} onKeyDown={(e) => e.key === "Enter" && loadHist(histSearch)} placeholder="ค้นหา SKU / ช่าง / สาเหตุ… (Enter)" className="w-full h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <input value={histSearch} onChange={(e) => setHistSearch(e.target.value)} onKeyDown={(e) => e.key === "Enter" && loadHist(histSearch)} placeholder={t("ค้นหา SKU / ช่าง / สาเหตุ… (Enter)", "Search SKU / worker / reason… (Enter)")} className="w-full h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
           <div className="max-h-[55vh] overflow-auto rounded-lg border border-slate-200">
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-slate-50 text-[11px] text-slate-500"><tr className="text-left">
-                <th className="px-3 py-2 font-medium">เลขใบ</th><th className="px-3 py-2 font-medium">เวลา</th><th className="px-3 py-2 font-medium">SKU</th>
-                <th className="px-3 py-2 font-medium text-right">จำนวน</th><th className="px-3 py-2 font-medium">สาเหตุ</th><th className="px-3 py-2 font-medium">ช่าง</th><th className="px-3 py-2 font-medium">ประเภท</th>
+                <th className="px-3 py-2 font-medium">{t("เลขใบ", "Doc no.")}</th><th className="px-3 py-2 font-medium">{t("เวลา", "Time")}</th><th className="px-3 py-2 font-medium">SKU</th>
+                <th className="px-3 py-2 font-medium text-right">{t("จำนวน", "Qty")}</th><th className="px-3 py-2 font-medium">{t("สาเหตุ", "Reason")}</th><th className="px-3 py-2 font-medium">{t("ช่าง", "Worker")}</th><th className="px-3 py-2 font-medium">{t("ประเภท", "Type")}</th>
               </tr></thead>
               <tbody>
-                {histRows.length === 0 ? <tr><td colSpan={7} className="text-center py-10 text-slate-400">ยังไม่มีประวัติของเสีย</td></tr>
+                {histRows.length === 0 ? <tr><td colSpan={7} className="text-center py-10 text-slate-400">{t("ยังไม่มีประวัติของเสีย", "No defect history yet")}</td></tr>
                 : histRows.map((h) => (
                   <tr key={h.id} className="border-t border-slate-100">
                     <td className="px-3 py-1.5 font-mono text-[11px] text-slate-500">{h.defect_no ?? "—"}</td>
@@ -1125,65 +1128,65 @@ export default function QcWarehousePage() {
                     <td className="px-3 py-1.5 text-right font-medium">{fmt(Number(h.qty ?? 0))}</td>
                     <td className="px-3 py-1.5 text-rose-600">{h.defect_type ?? "—"}</td>
                     <td className="px-3 py-1.5 text-slate-500">{h.worker ?? "—"}</td>
-                    <td className="px-3 py-1.5">{h.kind === "scrap" ? <span className="text-[10px] bg-slate-200 text-slate-600 rounded px-1.5 py-0.5">ทิ้ง</span> : <span className="text-[10px] bg-rose-100 text-rose-700 rounded px-1.5 py-0.5">เสีย</span>}</td>
+                    <td className="px-3 py-1.5">{h.kind === "scrap" ? <span className="text-[10px] bg-slate-200 text-slate-600 rounded px-1.5 py-0.5">{t("ทิ้ง", "Scrap")}</span> : <span className="text-[10px] bg-rose-100 text-rose-700 rounded px-1.5 py-0.5">{t("เสีย", "Defect")}</span>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <div className="text-[11px] text-slate-400">รวม {fmt(histRows.reduce((s, h) => s + Number(h.qty ?? 0), 0))} ชิ้น · {histRows.length} รายการ</div>
+          <div className="text-[11px] text-slate-400">{t("รวม", "Total")} {fmt(histRows.reduce((s, h) => s + Number(h.qty ?? 0), 0))} {t("ชิ้น", "pcs")} · {histRows.length} {t("รายการ", "items")}</div>
         </div>
       </ERPModal>
 
       {/* จัดการสาเหตุ */}
-      <ERPModal open={reasonMgr} onClose={() => setReasonMgr(false)} size="sm" title="⚙️ จัดการสาเหตุของเสีย"
-        footer={<button onClick={() => setReasonMgr(false)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">เสร็จ</button>}>
+      <ERPModal open={reasonMgr} onClose={() => setReasonMgr(false)} size="sm" title={t("จัดการสาเหตุของเสีย", "Manage defect reasons")}
+        footer={<button onClick={() => setReasonMgr(false)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">{t("เสร็จ", "Done")}</button>}>
         <div className="space-y-2">
           {reasons.map((r) => (
             <div key={r.id} className="flex items-center gap-2">
               {/* รหัส D… ใช้ร่วมหน้าแพ็ค (การ์ดยิง *PK-Dxx) — เปลี่ยนชื่อได้ รหัสคงเดิม */}
-              <span title="รหัสของเสีย ใช้ร่วมกับหน้าแพ็ค" className="w-10 shrink-0 rounded bg-slate-100 py-1 text-center font-mono text-xs text-slate-600">{r.code ?? "—"}</span>
+              <span title={t("รหัสของเสีย ใช้ร่วมกับหน้าแพ็ค", "Defect code, shared with the packing page")} className="w-10 shrink-0 rounded bg-slate-100 py-1 text-center font-mono text-xs text-slate-600">{r.code ?? "—"}</span>
               <input value={r.name} onChange={(e) => editReason(r.id, e.target.value)} onBlur={(e) => saveReason(r.id, e.target.value)} className="flex-1 h-9 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-              <button onClick={() => removeReason(r.id)} className="text-slate-400 hover:text-rose-600 px-1">🗑️</button>
+              <button onClick={() => removeReason(r.id)} className="text-slate-400 hover:text-rose-600 px-1"><Icon value="🗑️" /></button>
             </div>
           ))}
           <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
-            <input value={newReason} onChange={(e) => setNewReason(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addReason()} placeholder="เพิ่มสาเหตุใหม่…" className="flex-1 h-9 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            <button onClick={addReason} className="h-9 px-3 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">เพิ่ม</button>
+            <input value={newReason} onChange={(e) => setNewReason(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addReason()} placeholder={t("เพิ่มสาเหตุใหม่…", "New reason…")} className="flex-1 h-9 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <button onClick={addReason} className="h-9 px-3 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{t("เพิ่ม", "Add")}</button>
           </div>
         </div>
       </ERPModal>
 
       {/* ส่งออก */}
-      <ERPModal open={ship !== null} onClose={() => { setShip(null); void load(); }} size="sm" title="📤 ส่งออกจากโกดัง QC"
-        footer={<><button onClick={() => setShip(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ยกเลิก</button>
-          <button onClick={submitShip} className="h-9 px-4 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">ยืนยันส่งออก</button></>}>
+      <ERPModal open={ship !== null} onClose={() => { setShip(null); void load(); }} size="sm" title={t("ส่งออกจากโกดัง QC", "Ship from QC warehouse")}
+        footer={<><button onClick={() => setShip(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={submitShip} className="h-9 px-4 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{t("ยืนยันส่งออก", "Confirm ship")}</button></>}>
         {ship && (
           <div className="space-y-3">
-            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{ship.sku_name}</b> · {ship.sku} · {fmt(Number(ship.qty))} ชิ้น</div>
+            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{ship.sku_name}</b> · {ship.sku} · {fmt(Number(ship.qty))} {t("ชิ้น", "pcs")}</div>
             <label className={`flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer ${shipMode === "sales_wh" ? "border-indigo-400 bg-indigo-50/60" : "border-slate-200"}`}>
-              <input type="radio" name="sm" checked={shipMode === "sales_wh"} onChange={() => setShipMode("sales_wh")} /><span className="text-sm text-slate-700">🏬 เข้าโกดังสำหรับขาย</span></label>
+              <input type="radio" name="sm" checked={shipMode === "sales_wh"} onChange={() => setShipMode("sales_wh")} /><span className="text-sm text-slate-700"><Icon value="🏬" /> {t("เข้าโกดังสำหรับขาย", "To a sales warehouse")}</span></label>
             {shipMode === "sales_wh" && (
-              <div className="pl-7"><span className="text-[11px] text-slate-500">เลือกโกดังปลายทาง</span>
+              <div className="pl-7"><span className="text-[11px] text-slate-500">{t("เลือกโกดังปลายทาง", "Destination warehouse")}</span>
                 <select value={shipWh} onChange={(e) => setShipWh(e.target.value)} className="w-full h-10 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
                   {WAREHOUSES.map((w) => <option key={w} value={w}>{w}</option>)}</select></div>)}
             <label className={`flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer ${shipMode === "sell" ? "border-indigo-400 bg-indigo-50/60" : "border-slate-200"}`}>
-              <input type="radio" name="sm" checked={shipMode === "sell"} onChange={() => setShipMode("sell")} /><span className="text-sm text-slate-700">💰 ส่งออกเพื่อขายเลย</span></label>
+              <input type="radio" name="sm" checked={shipMode === "sell"} onChange={() => setShipMode("sell")} /><span className="text-sm text-slate-700"><Icon value="💰" /> {t("ส่งออกเพื่อขายเลย", "Ship to sell now")}</span></label>
           </div>
         )}
       </ERPModal>
 
       {/* ย้ายไปของเสีย */}
-      <ERPModal open={toDefect !== null} onClose={() => { setToDefect(null); void load(); }} size="sm" title="⚠️ ย้ายไปชั้นของเสีย"
-        footer={<><button onClick={() => setToDefect(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ยกเลิก</button>
-          <button onClick={submitToDefect} className="h-9 px-4 text-sm bg-rose-600 text-white rounded-lg hover:bg-rose-700">ยืนยัน</button></>}>
+      <ERPModal open={toDefect !== null} onClose={() => { setToDefect(null); void load(); }} size="sm" title={t("ย้ายไปชั้นของเสีย", "Move to defect shelf")}
+        footer={<><button onClick={() => setToDefect(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={submitToDefect} className="h-9 px-4 text-sm bg-rose-600 text-white rounded-lg hover:bg-rose-700">{t("ยืนยัน", "Confirm")}</button></>}>
         {toDefect && (
           <div className="space-y-3">
-            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{toDefect.sku_name}</b> · มีในชั้น {fmt(Number(toDefect.qty))} ชิ้น</div>
+            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{toDefect.sku_name}</b> · {t("มีในชั้น", "On shelf")} {fmt(Number(toDefect.qty))} {t("ชิ้น", "pcs")}</div>
             <div className="grid grid-cols-2 gap-3">
-              <label className="block"><span className="text-[11px] text-rose-600 font-medium">จำนวนที่เสีย</span>
+              <label className="block"><span className="text-[11px] text-rose-600 font-medium">{t("จำนวนที่เสีย", "Defect qty")}</span>
                 <input type="number" min={0} max={Number(toDefect.qty)} value={tdQty} onChange={(e) => setTdQty(Number(e.target.value))} className="w-full h-10 mt-0.5 px-2 text-right text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500" /></label>
-              <label className="block"><span className="text-[11px] text-slate-500">สาเหตุ</span>
+              <label className="block"><span className="text-[11px] text-slate-500">{t("สาเหตุ", "Reason")}</span>
                 <select value={tdReason} onChange={(e) => setTdReason(e.target.value)} className="w-full h-10 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-rose-400">
                   {reasons.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
             </div>
@@ -1192,40 +1195,40 @@ export default function QcWarehousePage() {
       </ERPModal>
 
       {/* ส่งซ่อม */}
-      <ERPModal open={repair !== null} onClose={() => { setRepair(null); void load(); }} size="sm" title="🔧 ส่งซ่อม"
-        footer={<><button onClick={() => setRepair(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ยกเลิก</button>
-          <button onClick={submitRepair} className="h-9 px-4 text-sm bg-amber-500 text-white rounded-lg hover:bg-amber-600">ส่งซ่อม</button></>}>
+      <ERPModal open={repair !== null} onClose={() => { setRepair(null); void load(); }} size="sm" title={t("ส่งซ่อม", "Send to repair")}
+        footer={<><button onClick={() => setRepair(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={submitRepair} className="h-9 px-4 text-sm bg-amber-500 text-white rounded-lg hover:bg-amber-600">{t("ส่งซ่อม", "Send to repair")}</button></>}>
         {repair && (
           <div className="space-y-3">
-            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{repair.sku_name}</b> · {fmt(Number(repair.qty))} ชิ้น{repair.reason ? ` · ⚠️ ${repair.reason}` : ""}</div>
-            <label className="block"><span className="text-[11px] text-slate-500">ช่างที่ซ่อม (แผนก / ช่างรายคน)</span>
+            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{repair.sku_name}</b> · {fmt(Number(repair.qty))} {t("ชิ้น", "pcs")}{repair.reason ? <> · <Icon value="⚠️" /> {repair.reason}</> : ""}</div>
+            <label className="block"><span className="text-[11px] text-slate-500">{t("ช่างที่ซ่อม (แผนก / ช่างรายคน)", "Repaired by (department / worker)")}</span>
               <div className="mt-0.5">
-                <SearchableSelect value={repairBy} onChange={setRepairBy} placeholder="— เลือกช่าง/แผนก —"
+                <SearchableSelect value={repairBy} onChange={setRepairBy} placeholder={t("— เลือกช่าง/แผนก —", "— Pick worker / department —")}
                   options={[
                     ...(repairBy && ![...repairDepts.map((d) => d.name), ...craftsmen.map((c) => c.name)].includes(repairBy) ? [{ value: repairBy, label: repairBy, searchText: repairBy }] : []),
-                    ...repairDepts.map((d) => ({ value: d.name, label: `🪑 ${d.name}`, searchText: d.name })),
-                    ...craftsmen.map((c) => ({ value: c.name, label: `👷 ${c.code ? `[${c.code}] ` : ""}${c.name}`, searchText: `${c.code ?? ""} ${c.name}` })),
+                    ...repairDepts.map((d) => ({ value: d.name, label: d.name, searchText: d.name })),
+                    ...craftsmen.map((c) => ({ value: c.name, label: `${c.code ? `[${c.code}] ` : ""}${c.name}`, searchText: `${c.code ?? ""} ${c.name}` })),
                   ]} />
               </div>
-              <span className="text-[10px] text-slate-400">ค่าเริ่มต้น = คนที่ส่งมา ({repair.worker ?? "—"})</span></label>
+              <span className="text-[10px] text-slate-400">{t("ค่าเริ่มต้น = คนที่ส่งมา", "Default = who sent it")} ({repair.worker ?? "—"})</span></label>
           </div>
         )}
       </ERPModal>
 
       {/* รับจากซ่อม */}
-      <ERPModal open={fromRepair !== null} onClose={() => { setFromRepair(null); void load(); }} size="sm" title="📥 รับจากซ่อม"
-        footer={<><button onClick={() => setFromRepair(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ยกเลิก</button>
-          <button onClick={submitFromRepair} className="h-9 px-4 text-sm bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">ยืนยัน</button></>}>
+      <ERPModal open={fromRepair !== null} onClose={() => { setFromRepair(null); void load(); }} size="sm" title={t("รับจากซ่อม", "Receive from repair")}
+        footer={<><button onClick={() => setFromRepair(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={submitFromRepair} className="h-9 px-4 text-sm bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">{t("ยืนยัน", "Confirm")}</button></>}>
         {fromRepair && (
           <div className="space-y-3">
-            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{fromRepair.sku_name}</b> · กำลังซ่อม {fmt(Number(fromRepair.qty))} ชิ้น</div>
+            <div className="text-[12px] text-slate-500"><b className="text-slate-700">{fromRepair.sku_name}</b> · {t("กำลังซ่อม", "Repairing")} {fmt(Number(fromRepair.qty))} {t("ชิ้น", "pcs")}</div>
             <div className="grid grid-cols-2 gap-3">
-              <label className="block"><span className="text-[11px] text-emerald-600 font-medium">✅ ซ่อมได้</span>
+              <label className="block"><span className="text-[11px] text-emerald-600 font-medium"><Icon value="✅" /> {t("ซ่อมได้", "Repaired")}</span>
                 <input type="number" min={0} max={Number(fromRepair.qty)} value={frGood} onChange={(e) => setFrGood(Number(e.target.value))} className="w-full h-10 mt-0.5 px-2 text-right text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500" /></label>
-              <label className="block"><span className="text-[11px] text-rose-600 font-medium">🗑️ ซ่อมไม่ได้ (ทิ้ง)</span>
+              <label className="block"><span className="text-[11px] text-rose-600 font-medium"><Icon value="🗑️" /> {t("ซ่อมไม่ได้ (ทิ้ง)", "Can not repair (scrap)")}</span>
                 <input type="number" min={0} max={Number(fromRepair.qty)} value={frScrap} onChange={(e) => setFrScrap(Number(e.target.value))} className="w-full h-10 mt-0.5 px-2 text-right text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500" /></label>
             </div>
-            <label className="block"><span className="text-[11px] text-slate-500">ของที่ซ่อมได้ → เก็บที่ชั้น</span>
+            <label className="block"><span className="text-[11px] text-slate-500">{t("ของที่ซ่อมได้ → เก็บที่ชั้น", "Repaired items → store on shelf")}</span>
               <select value={frShelf} onChange={(e) => setFrShelf(e.target.value)} className="w-full h-10 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500">
                 {storeShelves.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           </div>
@@ -1233,29 +1236,29 @@ export default function QcWarehousePage() {
       </ERPModal>
 
       {/* รายละเอียด */}
-      <ERPModal open={detail !== null} onClose={() => setDetail(null)} size="sm" title="📋 รายละเอียด"
-        footer={<button onClick={() => setDetail(null)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">ปิด</button>}>
+      <ERPModal open={detail !== null} onClose={() => setDetail(null)} size="sm" title={t("รายละเอียด", "Details")}
+        footer={<button onClick={() => setDetail(null)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">{t("ปิด", "Close")}</button>}>
         {detail && (() => {
           const d = detail.kind === "queue" ? detail.card : detail.item;
           const name = detail.kind === "queue" ? detail.card.name : detail.item.sku_name;
-          const rows: [string, string][] = [["สินค้า", name ?? "—"], ["SKU", d.sku ?? "—"], ["เลขใบผลิต", d.mo_no ?? "—"], ["ช่างผลิต", d.worker ?? "—"]];
-          if (detail.kind === "queue") rows.push(["เหลือรับเข้า", `${fmt(detail.card.remaining)} ชิ้น`],
-            ["วันรับเข้า (ช่างส่งล่าสุด)", detail.card.received_at ? (dueText(String(detail.card.received_at).slice(0, 10)) ?? "—") : "—"],
-            ["กำหนดส่ง", dueText(detail.card.due_date) ?? "—"]);
-          else { rows.push(["จำนวน", `${fmt(Number(detail.item.qty))} ชิ้น`], ["วันรับเข้า", detail.item.created_at ? tsText(String(detail.item.created_at)) : "—"], ["อยู่ที่ชั้น", detail.shelf.name], ["ที่มา", sourceLabel(detail.item.source)]);
-            if (detail.shelf.kind === "defect") rows.push(["สาเหตุ", detail.item.reason ?? "—"], ["สถานะซ่อม", detail.item.status === "repairing" ? `กำลังซ่อม (${detail.item.repair_by})` : "รอดำเนินการ"]); }
+          const rows: [string, string][] = [[t("สินค้า", "Product"), name ?? "—"], ["SKU", d.sku ?? "—"], [t("เลขใบผลิต", "MO no."), d.mo_no ?? "—"], [t("ช่างผลิต", "Worker"), d.worker ?? "—"]];
+          if (detail.kind === "queue") rows.push([t("เหลือรับเข้า", "Left to receive"), `${fmt(detail.card.remaining)} ${t("ชิ้น", "pcs")}`],
+            [t("วันรับเข้า (ช่างส่งล่าสุด)", "Received (last submit)"), detail.card.received_at ? (dueText(String(detail.card.received_at).slice(0, 10)) ?? "—") : "—"],
+            [t("กำหนดส่ง", "Due date"), dueText(detail.card.due_date) ?? "—"]);
+          else { rows.push([t("จำนวน", "Qty"), `${fmt(Number(detail.item.qty))} ${t("ชิ้น", "pcs")}`], [t("วันรับเข้า", "Received"), detail.item.created_at ? tsText(String(detail.item.created_at)) : "—"], [t("อยู่ที่ชั้น", "Shelf"), detail.shelf.name], [t("ที่มา", "Source"), sourceLabel(detail.item.source)]);
+            if (detail.shelf.kind === "defect") rows.push([t("สาเหตุ", "Reason"), detail.item.reason ?? "—"], [t("สถานะซ่อม", "Repair status"), detail.item.status === "repairing" ? `${t("กำลังซ่อม", "Repairing")} (${detail.item.repair_by})` : t("รอดำเนินการ", "Pending")]); }
           return (
             <div className="space-y-3">
               <div className="flex items-center gap-3"><Thumb k={d.image_key} color={prodColor(d.sku)} size={56} /><div className="text-sm font-semibold text-slate-800">{name}</div></div>
               <div className="space-y-1.5">{rows.map(([k, v]) => (<div key={k} className="flex justify-between gap-3 text-sm border-b border-slate-50 py-1 last:border-0"><span className="text-slate-400">{k}</span><span className="text-slate-700 font-medium text-right">{v}</span></div>))}</div>
               {skuHist.length > 0 && (
                 <div className="pt-1 border-t border-slate-100">
-                  <div className="text-[11px] text-slate-500 mb-1.5">📋 ประวัติของเสีย — SKU นี้ ({skuHist.length})</div>
+                  <div className="text-[11px] text-slate-500 mb-1.5"><Icon value="📋" /> {t("ประวัติของเสีย — SKU นี้", "Defect history — this SKU")} ({skuHist.length})</div>
                   <div className="space-y-1 max-h-40 overflow-auto">
                     {skuHist.map((h) => (
                       <div key={h.id} className="text-[12px] flex items-center justify-between gap-2 rounded-md bg-rose-50/50 border border-rose-100 px-2 py-1">
-                        <span className="text-rose-700 truncate">⚠️ {h.defect_type ?? "—"}{h.kind === "scrap" ? " (ทิ้ง)" : ""}</span>
-                        <span className="text-slate-500 whitespace-nowrap">👷 {h.worker ?? "—"} · {fmt(Number(h.qty ?? 0))} · {tsText(h.created_at)}</span>
+                        <span className="text-rose-700 truncate"><Icon value="⚠️" /> {h.defect_type ?? "—"}{h.kind === "scrap" ? ` (${t("ทิ้ง", "scrap")})` : ""}</span>
+                        <span className="text-slate-500 whitespace-nowrap"><Icon value="👷" /> {h.worker ?? "—"} · {fmt(Number(h.qty ?? 0))} · {tsText(h.created_at)}</span>
                       </div>
                     ))}
                   </div>
@@ -1265,55 +1268,55 @@ export default function QcWarehousePage() {
               <ParentIssuesPanel sku={d.sku} editable />
               {detail.kind === "item" && detail.shelf.kind === "store" && (
                 <div className="pt-1 border-t border-slate-100 space-y-2">
-                  <div><div className="text-[11px] text-slate-500 mb-1.5">📦 ย้ายเข้าชั้น</div>
+                  <div><div className="text-[11px] text-slate-500 mb-1.5"><Icon value="📦" /> {t("ย้ายเข้าชั้น", "Move to shelf")}</div>
                     <div className="flex flex-wrap gap-1.5">
-                      {storeShelves.filter((s) => s.id !== detail.shelf.id).map((s) => (<button key={s.id} onClick={() => { void moveItem(detail.item, s.id); setDetail(null); }} className="text-[12px] px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50">🗄️ {s.name}</button>))}
-                      {storeShelves.filter((s) => s.id !== detail.shelf.id).length === 0 && <span className="text-[11px] text-slate-400">ไม่มีชั้นอื่น</span>}
+                      {storeShelves.filter((s) => s.id !== detail.shelf.id).map((s) => (<button key={s.id} onClick={() => { void moveItem(detail.item, s.id); setDetail(null); }} className="text-[12px] px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50"><Icon value="🗄️" /> {s.name}</button>))}
+                      {storeShelves.filter((s) => s.id !== detail.shelf.id).length === 0 && <span className="text-[11px] text-slate-400">{t("ไม่มีชั้นอื่น", "No other shelf")}</span>}
                     </div></div>
-                  <button onClick={() => returnQueue(detail.item)} className="w-full text-[12px] px-2.5 py-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50">↩️ ย้ายกลับไปงานรอ QC (กรณีรับผิด)</button>
+                  <button onClick={() => returnQueue(detail.item)} className="w-full text-[12px] px-2.5 py-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50"><Icon value="↩️" /> {t("ย้ายกลับไปงานรอ QC (กรณีรับผิด)", "Move back to Awaiting QC (received by mistake)")}</button>
                 </div>
               )}
-              {/* ⚠️ การส่งงานนี้ยังไม่ได้ลงวันที่/ค่าแรง — เติมได้ตรงนี้เลย */}
+              {/* การส่งงานนี้ยังไม่ได้ลงวันที่/ค่าแรง — เติมได้ตรงนี้เลย */}
               {detail.kind === "queue" && pendSub && (
                 <div className="pt-1 border-t border-slate-100">
                   <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 space-y-2">
-                    <div className="text-[12px] text-amber-800 font-medium">⚠️ ยังไม่ได้ลงวันที่ส่ง/ค่าแรงของงานนี้ ({fmt(pendSub.qty)} ใบ)</div>
+                    <div className="text-[12px] text-amber-800 font-medium"><Icon value="⚠️" /> {t("ยังไม่ได้ลงวันที่ส่ง/ค่าแรงของงานนี้", "Submit date / wage not entered for this job")} ({fmt(pendSub.qty)} {t("ใบ", "pcs")})</div>
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <input type="date" value={pendDate} onChange={(e) => setPendDate(e.target.value)} className="h-8 px-2 text-sm border border-amber-300 rounded-lg" />
-                      <input type="number" min={0} step="any" value={pendRate} onChange={(e) => setPendRate(e.target.value)} placeholder="฿/ใบ"
+                      <input type="number" min={0} step="any" value={pendRate} onChange={(e) => setPendRate(e.target.value)} placeholder={t("฿/ใบ", "฿/pc")}
                         className="w-20 h-8 px-2 text-sm text-right border border-amber-300 rounded-lg" />
                       <span className="text-[11px] text-amber-700">= ฿{fmt(Math.round((Number(pendRate) || 0) * pendSub.qty * 100) / 100)}</span>
                       <button disabled={pendBusy || !(Number(pendRate) > 0)} onClick={() => void savePendSub()}
-                        className="ml-auto h-8 px-3 text-xs font-medium bg-amber-500 text-white rounded-lg hover:bg-amber-600 disabled:opacity-40">{pendBusy ? "บันทึก…" : "💾 ลงข้อมูล"}</button>
+                        className="ml-auto h-8 px-3 text-xs font-medium bg-amber-500 text-white rounded-lg hover:bg-amber-600 disabled:opacity-40">{pendBusy ? t("บันทึก…", "Saving…") : <><Icon value="💾" /> {t("ลงข้อมูล", "Save")}</>}</button>
                     </div>
-                    <p className="text-[10px] text-amber-700/80">ไม่ลงตอนนี้ก็ได้ — รายการจะค้างอยู่ที่ ตารางส่งงาน → แท็บ “⏳ ยังไม่ครบ”</p>
+                    <p className="text-[10px] text-amber-700/80">{t("ไม่ลงตอนนี้ก็ได้ — รายการจะค้างอยู่ที่ ตารางส่งงาน → แท็บ", "You can skip this now — it stays in Submissions table → tab")} “<Icon value="⏳" /> {t("ยังไม่ครบ", "Incomplete")}”</p>
                   </div>
                 </div>
               )}
               {detail.kind === "queue" && (
                 <div className="pt-1 border-t border-slate-100 space-y-2">
-                  <div><div className="text-[11px] text-slate-500 mb-1.5">📦 รับเข้าชั้น</div>
+                  <div><div className="text-[11px] text-slate-500 mb-1.5"><Icon value="📦" /> {t("รับเข้าชั้น", "Receive onto shelf")}</div>
                     <div className="flex flex-wrap gap-1.5">
-                      {storeShelves.map((s) => (<button key={s.id} onClick={() => { const card = detail.card; setDetail(null); openReceive(card, s); }} className="text-[12px] px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50">🗄️ {s.name}</button>))}
-                      {storeShelves.length === 0 && <span className="text-[11px] text-rose-500">ยังไม่มีชั้นเก็บ</span>}
+                      {storeShelves.map((s) => (<button key={s.id} onClick={() => { const card = detail.card; setDetail(null); openReceive(card, s); }} className="text-[12px] px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50"><Icon value="🗄️" /> {s.name}</button>))}
+                      {storeShelves.length === 0 && <span className="text-[11px] text-rose-500">{t("ยังไม่มีชั้นเก็บ", "No storage shelf yet")}</span>}
                     </div></div>
-                  <button onClick={() => { const c = detail.card; setDetail(null); setReturnWo(c); }} className="w-full text-[12px] px-2.5 py-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50">↩️ คืนงานกลับให้ช่าง (รับผิด / ต้องแก้ใหม่)</button>
+                  <button onClick={() => { const c = detail.card; setDetail(null); setReturnWo(c); }} className="w-full text-[12px] px-2.5 py-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50"><Icon value="↩️" /> {t("คืนงานกลับให้ช่าง (รับผิด / ต้องแก้ใหม่)", "Return to worker (wrong receive / needs redo)")}</button>
                 </div>
               )}
-              {/* ✏️ แก้ของที่ใส่เข้าชั้นเอง (ไม่ได้มาจากใบจ่ายงาน) */}
+              {/* แก้ของที่ใส่เข้าชั้นเอง (ไม่ได้มาจากใบจ่ายงาน) */}
               {detail.kind === "item" && detail.shelf.kind === "store" && !detail.item.wo_id && detail.item.status === "good" && (
                 <div className="pt-1 border-t border-slate-100">
                   {editItem?.id === detail.item.id ? (
                     <div className="rounded-lg border border-blue-200 bg-blue-50/50 px-2.5 py-2 space-y-2">
-                      <div className="text-[12px] font-medium text-blue-800">✏️ แก้รายการ (ของที่ใส่เข้าชั้นเอง)</div>
+                      <div className="text-[12px] font-medium text-blue-800"><Icon value="✏️" /> {t("แก้รายการ (ของที่ใส่เข้าชั้นเอง)", "Edit item (manually added)")}</div>
                       <div className="grid grid-cols-2 gap-1.5">
-                        <label className="text-[11px] text-slate-500">จำนวน (ชิ้น)
+                        <label className="text-[11px] text-slate-500">{t("จำนวน (ชิ้น)", "Qty (pcs)")}
                           <input type="number" min={1} value={editItem.qty} onChange={(e) => setEditItem({ ...editItem, qty: e.target.value })}
                             className="mt-0.5 w-full h-8 px-2 text-sm text-right border border-slate-300 rounded-lg bg-white" /></label>
-                        <label className="text-[11px] text-slate-500">รหัสสินค้า (SKU)
+                        <label className="text-[11px] text-slate-500">{t("รหัสสินค้า (SKU)", "Product code (SKU)")}
                           <input value={editItem.sku} onChange={(e) => setEditItem({ ...editItem, sku: e.target.value })}
                             className="mt-0.5 w-full h-8 px-2 text-sm font-mono border border-slate-300 rounded-lg bg-white" /></label>
-                        <label className="text-[11px] text-slate-500 col-span-2">แหล่งที่มา
+                        <label className="text-[11px] text-slate-500 col-span-2">{t("แหล่งที่มา", "Source")}
                           <select value={editItem.source} onChange={(e) => setEditItem({ ...editItem, source: e.target.value })}
                             className="mt-0.5 w-full h-8 px-2 text-sm border border-slate-300 rounded-lg bg-white">
                             {!sources.some((o) => o.name === editItem.source) && <option value={editItem.source}>{editItem.source || "—"}</option>}
@@ -1321,39 +1324,39 @@ export default function QcWarehousePage() {
                           </select></label>
                       </div>
                       <div className="flex justify-end gap-1.5">
-                        <button disabled={editItemBusy} onClick={() => setEditItem(null)} className="h-8 px-3 text-xs border border-slate-200 bg-white rounded-lg text-slate-600">ยกเลิก</button>
+                        <button disabled={editItemBusy} onClick={() => setEditItem(null)} className="h-8 px-3 text-xs border border-slate-200 bg-white rounded-lg text-slate-600">{t("ยกเลิก", "Cancel")}</button>
                         <button disabled={editItemBusy || !(num(editItem.qty) > 0) || !editItem.sku.trim()} onClick={() => void saveEditItem()}
-                          className="h-8 px-3 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40">{editItemBusy ? "กำลังบันทึก…" : "✓ บันทึกการแก้ไข"}</button>
+                          className="h-8 px-3 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40">{editItemBusy ? t("กำลังบันทึก…", "Saving…") : `✓ ${t("บันทึกการแก้ไข", "Save changes")}`}</button>
                       </div>
                     </div>
                   ) : (
                     <button onClick={() => setEditItem({ id: detail.item.id, qty: String(detail.item.qty), sku: detail.item.sku ?? "", source: detail.item.source ?? "" })}
-                      className="w-full text-[12px] px-2.5 py-1.5 rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50">✏️ แก้จำนวน / รหัสสินค้า (ลงผิด)</button>
+                      className="w-full text-[12px] px-2.5 py-1.5 rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50"><Icon value="✏️" /> {t("แก้จำนวน / รหัสสินค้า (ลงผิด)", "Fix qty / product code (entered wrong)")}</button>
                   )}
                 </div>
               )}
               {detail.kind === "item" && detail.shelf.kind === "store" && !!detail.item.wo_id && (
-                <p className="text-[10px] text-slate-400">ของชิ้นนี้รับมาจากใบจ่ายงาน — ถ้ารับผิดจำนวน กด “ย้ายกลับไปงานรอ QC” แล้วรับเข้าใหม่</p>
+                <p className="text-[10px] text-slate-400">{t("ของชิ้นนี้รับมาจากใบจ่ายงาน — ถ้ารับผิดจำนวน กด “ย้ายกลับไปงานรอ QC” แล้วรับเข้าใหม่", "This came from a work order — if the qty is wrong, press “Move back to Awaiting QC” and receive again")}</p>
               )}
-              {/* 🗑 ลบทิ้งถาวร — เฉพาะแอดมิน (ของทดสอบ/ลงผิด) */}
+              {/* ลบทิ้งถาวร — เฉพาะแอดมิน (ของทดสอบ/ลงผิด) */}
               {detail.kind === "item" && isAdmin && (
                 <div className="pt-1 border-t border-slate-100">
                   <button disabled={delItemBusy} onClick={() => void deleteQcItem(detail.item)}
                     className="w-full text-[12px] px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-50">
-                    {delItemBusy ? "กำลังลบ…" : "🗑 ลบรายการนี้ถาวร (แอดมิน)"}
+                    {delItemBusy ? t("กำลังลบ…", "Deleting…") : <><Icon value="🗑" /> {t("ลบรายการนี้ถาวร (แอดมิน)", "Delete permanently (admin)")}</>}
                   </button>
-                  <p className="text-[10px] text-slate-400 mt-1">ใช้กับของทดสอบ/ลงผิดเท่านั้น · ลบแล้วยอด “ดึงเข้า QC” ของใบจ่ายงานจะคืนให้ · มีบันทึกประวัติว่าใครลบ</p>
+                  <p className="text-[10px] text-slate-400 mt-1">{t("ใช้กับของทดสอบ/ลงผิดเท่านั้น · ลบแล้วยอด “ดึงเข้า QC” ของใบจ่ายงานจะคืนให้ · มีบันทึกประวัติว่าใครลบ", "Only for test / wrong entries · the work order gets its “pulled into QC” count back · who deleted it is logged")}</p>
                 </div>
               )}
               {detail.kind === "item" && detail.shelf.kind === "defect" && (
                 <div className="pt-1 border-t border-slate-100">
                   {detail.item.status === "repairing" ? (
                     <div className="flex gap-1.5">
-                      <button onClick={() => { const it = detail.item; setDetail(null); openFromRepair(it); }} className="flex-1 text-[12px] px-2.5 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50">📥 รับจากซ่อม</button>
-                      <button onClick={() => { const it = detail.item; setDetail(null); void cancelRepair(it); }} className="text-[12px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">ยกเลิกซ่อม</button>
+                      <button onClick={() => { const it = detail.item; setDetail(null); openFromRepair(it); }} className="flex-1 text-[12px] px-2.5 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50"><Icon value="📥" /> {t("รับจากซ่อม", "Receive from repair")}</button>
+                      <button onClick={() => { const it = detail.item; setDetail(null); void cancelRepair(it); }} className="text-[12px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">{t("ยกเลิกซ่อม", "Cancel repair")}</button>
                     </div>
                   ) : (
-                    <button onClick={() => { const it = detail.item; setDetail(null); openRepair(it); }} className="w-full text-[12px] px-2.5 py-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50">🔧 ส่งซ่อม</button>
+                    <button onClick={() => { const it = detail.item; setDetail(null); openRepair(it); }} className="w-full text-[12px] px-2.5 py-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50"><Icon value="🔧" /> {t("ส่งซ่อม", "Send to repair")}</button>
                   )}
                 </div>
               )}
@@ -1363,25 +1366,25 @@ export default function QcWarehousePage() {
       </ERPModal>
 
       {/* ใส่ของเข้าชั้นเอง (ยอดยกมา/ไม่ได้มาจากผลิต) */}
-      <ERPModal open={addOpen} onClose={() => setAddOpen(false)} size="md" title="➕ ใส่ของเข้าชั้น"
-        footer={<><button onClick={() => setAddOpen(false)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ยกเลิก</button>
-          <button onClick={submitAddManual} className="h-9 px-4 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{addMode === "bulk" ? "นำเข้า" : "เพิ่มของ"}</button></>}>
+      <ERPModal open={addOpen} onClose={() => setAddOpen(false)} size="md" title={t("ใส่ของเข้าชั้น", "Add to shelf")}
+        footer={<><button onClick={() => setAddOpen(false)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={submitAddManual} className="h-9 px-4 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{addMode === "bulk" ? t("นำเข้า", "Import") : t("เพิ่มของ", "Add item")}</button></>}>
         <div className="space-y-3">
           <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-0.5 w-fit">
-            <button onClick={() => setAddMode("single")} className={`h-8 px-3 text-sm rounded-md ${addMode === "single" ? "bg-white shadow-sm font-medium text-slate-800" : "text-slate-500"}`}>ทีละรายการ</button>
-            <button onClick={() => setAddMode("bulk")} className={`h-8 px-3 text-sm rounded-md ${addMode === "bulk" ? "bg-white shadow-sm font-medium text-slate-800" : "text-slate-500"}`}>นำเข้าหลายรายการ</button>
+            <button onClick={() => setAddMode("single")} className={`h-8 px-3 text-sm rounded-md ${addMode === "single" ? "bg-white shadow-sm font-medium text-slate-800" : "text-slate-500"}`}>{t("ทีละรายการ", "One at a time")}</button>
+            <button onClick={() => setAddMode("bulk")} className={`h-8 px-3 text-sm rounded-md ${addMode === "bulk" ? "bg-white shadow-sm font-medium text-slate-800" : "text-slate-500"}`}>{t("นำเข้าหลายรายการ", "Import many")}</button>
           </div>
           {addPickShelf ? (
-            <label className="block"><span className="text-[11px] text-slate-500">ชั้นปลายทาง</span>
+            <label className="block"><span className="text-[11px] text-slate-500">{t("ชั้นปลายทาง", "Destination shelf")}</span>
               <select value={addShelfId} onChange={(e) => setAddShelfId(e.target.value)} className="w-full h-10 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 {storeShelves.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           ) : (
-            <div className="text-[12px] text-slate-500">ชั้นปลายทาง: <b className="text-slate-700">{shelves.find((s) => s.id === addShelfId)?.name ?? "—"}</b></div>
+            <div className="text-[12px] text-slate-500">{t("ชั้นปลายทาง", "Destination shelf")}: <b className="text-slate-700">{shelves.find((s) => s.id === addShelfId)?.name ?? "—"}</b></div>
           )}
           <div>
             <div className="flex items-center justify-between mb-0.5">
-              <span className="text-[11px] text-slate-500">ที่มา</span>
-              <button onClick={() => setSourceMgr(true)} className="text-[10px] text-slate-500 hover:text-slate-700 border border-slate-200 bg-white rounded px-1.5 py-0.5">⚙️ จัดการที่มา</button>
+              <span className="text-[11px] text-slate-500">{t("ที่มา", "Source")}</span>
+              <button onClick={() => setSourceMgr(true)} className="text-[10px] text-slate-500 hover:text-slate-700 border border-slate-200 bg-white rounded px-1.5 py-0.5"><Icon value="⚙️" /> {t("จัดการที่มา", "Manage sources")}</button>
             </div>
             <select value={addSource} onChange={(e) => setAddSource(e.target.value)} className="w-full h-10 px-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
               {sources.map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}
@@ -1389,38 +1392,38 @@ export default function QcWarehousePage() {
           </div>
           {addMode === "single" ? (
             <>
-              <div><span className="text-[11px] text-slate-500">สินค้า</span><div className="mt-0.5"><SkuPicker value={addSku} onChange={setAddSku} /></div></div>
-              <label className="block"><span className="text-[11px] text-slate-500">จำนวน</span>
+              <div><span className="text-[11px] text-slate-500">{t("สินค้า", "Product")}</span><div className="mt-0.5"><SkuPicker value={addSku} onChange={setAddSku} /></div></div>
+              <label className="block"><span className="text-[11px] text-slate-500">{t("จำนวน", "Qty")}</span>
                 <input type="number" min={1} value={addQty} onChange={(e) => setAddQty(Number(e.target.value))} className="w-full h-10 mt-0.5 px-2 text-right text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" /></label>
             </>
           ) : (
-            <label className="block"><span className="text-[11px] text-slate-500">วาง SKU ทีละบรรทัด (รูปแบบ: <b>SKU, จำนวน</b>)</span>
+            <label className="block"><span className="text-[11px] text-slate-500">{t("วาง SKU ทีละบรรทัด (รูปแบบ:", "Paste one SKU per line (format:")} <b>{t("SKU, จำนวน", "SKU, qty")}</b>)</span>
               <textarea value={addBulk} onChange={(e) => setAddBulk(e.target.value)} rows={6} placeholder={"LEA-SAF-001, 10\nFAB-N372-08, 25"} className="w-full mt-0.5 px-2 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-              <span className="text-[11px] text-slate-400">คั่นด้วยจุลภาคหรือ Tab · ระบบดึงชื่อสินค้าจาก SKU ให้อัตโนมัติ</span></label>
+              <span className="text-[11px] text-slate-400">{t("คั่นด้วยจุลภาคหรือ Tab · ระบบดึงชื่อสินค้าจาก SKU ให้อัตโนมัติ", "Separate with a comma or Tab · product names are filled from the SKU")}</span></label>
           )}
         </div>
       </ERPModal>
 
       {/* จัดการที่มา */}
-      <ERPModal open={sourceMgr} onClose={() => setSourceMgr(false)} size="sm" title="⚙️ จัดการที่มา"
-        footer={<button onClick={() => setSourceMgr(false)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">เสร็จ</button>}>
+      <ERPModal open={sourceMgr} onClose={() => setSourceMgr(false)} size="sm" title={t("จัดการที่มา", "Manage sources")}
+        footer={<button onClick={() => setSourceMgr(false)} className="h-9 px-4 text-sm bg-slate-800 text-white rounded-lg hover:bg-slate-700">{t("เสร็จ", "Done")}</button>}>
         <div className="space-y-2">
           {sources.map((s) => (
             <div key={s.id} className="flex items-center gap-2">
               <input value={s.name} onChange={(e) => editSource(s.id, e.target.value)} onBlur={(e) => saveSource(s.id, e.target.value)} className="flex-1 h-9 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-              <button onClick={() => removeSource(s.id)} className="text-slate-400 hover:text-rose-600 px-1">🗑️</button>
+              <button onClick={() => removeSource(s.id)} className="text-slate-400 hover:text-rose-600 px-1"><Icon value="🗑️" /></button>
             </div>
           ))}
-          {sources.length === 0 && <div className="text-center text-xs text-slate-300 py-3">ยังไม่มีที่มา</div>}
+          {sources.length === 0 && <div className="text-center text-xs text-slate-300 py-3">{t("ยังไม่มีที่มา", "No sources yet")}</div>}
           <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
-            <input value={newSource} onChange={(e) => setNewSource(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addSourceItem()} placeholder="เพิ่มที่มาใหม่…" className="flex-1 h-9 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            <button onClick={addSourceItem} className="h-9 px-3 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">เพิ่ม</button>
+            <input value={newSource} onChange={(e) => setNewSource(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addSourceItem()} placeholder={t("เพิ่มที่มาใหม่…", "New source…")} className="flex-1 h-9 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <button onClick={addSourceItem} className="h-9 px-3 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{t("เพิ่ม", "Add")}</button>
           </div>
         </div>
       </ERPModal>
 
       {/* เพิ่ม/แก้ชั้น */}
-      <ERPModal open={shelfModal !== null} onClose={() => setShelfModal(null)} size="sm" title={shelfModal?.mode === "edit" ? `✏️ ${t("แก้ชั้น", "Edit shelf")}` : `➕ ${t("เพิ่มชั้นใหม่", "New shelf")}`}
+      <ERPModal open={shelfModal !== null} onClose={() => setShelfModal(null)} size="sm" title={shelfModal?.mode === "edit" ? t("แก้ชั้น", "Edit shelf") : t("เพิ่มชั้นใหม่", "New shelf")}
         footer={<><button onClick={() => setShelfModal(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
           <button onClick={submitShelf} className="h-9 px-4 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{t("บันทึก", "Save")}</button></>}>
         <div className="space-y-3">
@@ -1428,13 +1431,13 @@ export default function QcWarehousePage() {
             <input value={shelfName} onChange={(e) => setShelfName(e.target.value)} autoFocus className="w-full h-10 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" /></label>
           <div><span className="text-[11px] text-slate-500">{t("ประเภทชั้น", "Shelf type")}</span>
             <div className="grid grid-cols-2 gap-2 mt-1">
-              <button onClick={() => setShelfKind("store")} className={`p-2.5 rounded-lg border text-sm ${shelfKind === "store" ? "border-indigo-400 bg-indigo-50/60 text-indigo-700" : "border-slate-200 text-slate-600"}`}>🗄️ {t("ชั้นเก็บปกติ", "Normal shelf")}</button>
-              <button onClick={() => setShelfKind("defect")} className={`p-2.5 rounded-lg border text-sm ${shelfKind === "defect" ? "border-rose-400 bg-rose-50/60 text-rose-700" : "border-slate-200 text-slate-600"}`}>🛠️ {t("ชั้นของเสีย", "Defect shelf")}</button>
+              <button onClick={() => setShelfKind("store")} className={`p-2.5 rounded-lg border text-sm ${shelfKind === "store" ? "border-indigo-400 bg-indigo-50/60 text-indigo-700" : "border-slate-200 text-slate-600"}`}><Icon value="🗄️" /> {t("ชั้นเก็บปกติ", "Normal shelf")}</button>
+              <button onClick={() => setShelfKind("defect")} className={`p-2.5 rounded-lg border text-sm ${shelfKind === "defect" ? "border-rose-400 bg-rose-50/60 text-rose-700" : "border-slate-200 text-slate-600"}`}><Icon value="🛠️" /> {t("ชั้นของเสีย", "Defect shelf")}</button>
             </div></div>
           <div><span className="text-[11px] text-slate-500">{t("ชั้นวางในผัง 3D (แตะในภาพแดชบอร์ด = กรองชั้นนี้)", "Shelf in the 3D plan (tap it on the dashboard to filter)")}</span>
             <div className="mt-1 flex items-center gap-2">
               <button type="button" onClick={() => setHolderPick(true)} className="h-9 flex-1 truncate rounded-lg border border-slate-200 px-3 text-left text-sm text-slate-700 hover:bg-slate-50">
-                {shelfHolder ? `🗺️ ${shelfHolderLabel || "…"}` : t("🗺️ เลือกจากผัง 3D…", "🗺️ Pick from the 3D plan…")}</button>
+                <Icon value="🗺️" /> {shelfHolder ? (shelfHolderLabel || "…") : t("เลือกจากผัง 3D…", "Pick from the 3D plan…")}</button>
               {shelfHolder && <button type="button" onClick={() => { setShelfHolder(null); setShelfHolderLabel(""); }} className="h-9 rounded-lg border border-slate-200 px-2.5 text-sm text-slate-500 hover:bg-slate-50" title={t("ยกเลิกการผูก", "Unlink")}>✕</button>}
             </div>
             <span className="mt-0.5 block text-[11px] text-slate-400">{t("กดช่องไหนของชั้นวางก็ได้ ระบบผูกทั้งชั้นวาง", "Tap any slot of the shelf — the whole shelf is linked")}</span></div>
@@ -1445,10 +1448,10 @@ export default function QcWarehousePage() {
       {holderPick && <WarehouseBinPickerModal open onClose={() => setHolderPick(false)} onPick={(code) => void pickHolderCode(code)} title={t("เลือกชั้นวางของชั้นนี้จากผัง 3D", "Pick this shelf's rack from the 3D plan")} />}
 
       {/* ลบชั้น */}
-      <ERPModal open={delShelf !== null} onClose={() => setDelShelf(null)} size="sm" title="🗑️ ลบชั้น"
-        footer={<><button onClick={() => setDelShelf(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ยกเลิก</button>
-          <button onClick={confirmDelShelf} className="h-9 px-4 text-sm bg-rose-600 text-white rounded-lg hover:bg-rose-700">ลบ</button></>}>
-        <p className="text-sm text-slate-600">ต้องการลบ <b>{delShelf?.name}</b> ใช่ไหม (ต้องไม่มีของในชั้น)</p>
+      <ERPModal open={delShelf !== null} onClose={() => setDelShelf(null)} size="sm" title={t("ลบชั้น", "Delete shelf")}
+        footer={<><button onClick={() => setDelShelf(null)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">{t("ยกเลิก", "Cancel")}</button>
+          <button onClick={confirmDelShelf} className="h-9 px-4 text-sm bg-rose-600 text-white rounded-lg hover:bg-rose-700">{t("ลบ", "Delete")}</button></>}>
+        <p className="text-sm text-slate-600">{t("ต้องการลบ", "Delete")} <b>{delShelf?.name}</b> {t("ใช่ไหม (ต้องไม่มีของในชั้น)", "? (the shelf must be empty)")}</p>
       </ERPModal>
     </div>
   );

@@ -21,6 +21,7 @@ import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { Warehouse3D, siteModel, buildingModel, floorModel, parsePick, type StageRect, type StageTool, type StageFloorToolEvent } from "@/components/warehouse-3d";
+import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
 import { PaintBrushBar, PaintLegend, type PaintBrush } from "./paint-tools";
 import { WallPaintBar, DEFAULT_WALL_BRUSH, type WallBrush } from "./wall-paint-bar";
 import { applyPaint, faceSpec, isPerim, roomFaces, usedPaintColors, type PaintSpec, type WallFace } from "@/lib/warehouse-paint";
@@ -144,13 +145,11 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const [multi, setMulti] = useState<string[]>([]);
   /** ผนังเต็มความสูง (ด้านที่หันเข้ากล้องโปร่งเอง · เจ้าของเลือก 2026-12-04 แบบ A) */
   // ผนัง 4 แบบ (เจ้าของขอ 2026-12-18): เตี้ยสุด · เตี้ย · เต็ม(ด้านหน้าโปร่ง) · เต็มของจริง(ทึบทุกด้าน)
-  const [wallMode, setWallMode] = useState<"tiny" | "low" | "full" | "solid">("low");
+  const view3d = useWh3dView();   // ผนัง 4 ระดับ + ซ่อนชื่อ — ของกลาง จำต่อคน (components/warehouse-3d/view-bar)
+  const { wallMode, hideLabels, toggleLabels } = view3d;
+  const setWallMode = view3d.setWallMode;
   const fullWalls = wallMode === "full" || wallMode === "solid";
-  const setFullWalls = (v: boolean | ((x: boolean) => boolean)) => setWallMode((m) => ((typeof v === "function" ? v(m === "full" || m === "solid") : v) ? (m === "solid" ? "solid" : "full") : (m === "tiny" ? "tiny" : "low")));
-  // ซ่อนชื่อชั้น/ป้าย (ปุ่ม "ชื่อชั้น" · ปุ่มลัด L) — จำต่อเครื่อง · ชิ้นที่เลือก/ค้นเจอยังโชว์ชื่อ
-  const [hideLabels, setHideLabels] = useState(false);
-  useEffect(() => { try { setHideLabels(window.localStorage.getItem("wh3d.hideLabels") === "1"); } catch { /* ไม่เป็นไร */ } }, []);
-  const toggleLabels = () => setHideLabels((v) => { try { window.localStorage.setItem("wh3d.hideLabels", v ? "0" : "1"); } catch { /* ไม่เป็นไร */ } return !v; });
+  const setFullWalls = (v: boolean | ((x: boolean) => boolean)) => { const m = wallMode; const on = typeof v === "function" ? v(m === "full" || m === "solid") : v; setWallMode(on ? (m === "solid" ? "solid" : "full") : (m === "tiny" ? "tiny" : "low")); };
   // ถังสี: สี/ชื่อ/โซนสต๊อกที่กำลังปู · โซนสีที่ซ่อน/ไฮไลต์ในคำอธิบายสี (key = "ชื่อ|สี")
   const [brush, setBrush] = useState<PaintBrush>({ label: "โซน A", color: PAINT_SWATCHES[0], warehouse_id: null });
   const [hidePaint, setHidePaint] = useState<string[]>([]);
@@ -3318,22 +3317,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                         <Icon name={siteNight ? "moon" : "sun"} /><span className="hidden md:inline">{siteNight ? "กลางคืน" : "กลางวัน"}</span>
                       </button>
                     )}
-                    {nav.level === "floor" && (
-                      <button type="button" onClick={toggleLabels} aria-pressed={hideLabels} aria-label={hideLabels ? tr("โชว์ชื่อชั้น", "Show names") : tr("ซ่อนชื่อชั้น", "Hide names")}
-                        title={hideLabels ? tr("โชว์ชื่อชั้นวาง/ป้ายทั้งหมด (L)", "Show rack and item names (L)") : tr("ซ่อนชื่อชั้นวาง/ป้าย — ชิ้นที่เลือกหรือค้นเจอยังโชว์ (L)", "Hide rack and item names — selected or found ones stay (L)")}
-                        className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${hideLabels ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
-                        <Icon value={hideLabels ? "i:eye-off" : "i:tag"} /><span className="hidden md:inline">{hideLabels ? tr("ซ่อนชื่อแล้ว", "Names hidden") : tr("ชื่อชั้น", "Names")}</span>
-                      </button>
-                    )}
-                    {nav.level === "floor" && (
-                      <div role="group" aria-label={tr("ความสูงผนัง", "Wall height")} className="flex h-8 items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 text-xs shadow-sm">
-                        <span className="mx-1 text-slate-500"><Icon value="i:wall" /></span>
-                        {([["tiny", tr("เตี้ยสุด", "Lowest"), tr("ผนังเตี้ยสุด — เห็นแค่แนวผนัง", "Lowest walls — outline only")], ["low", tr("เตี้ย", "Low"), tr("ผนังเตี้ย 1.2 ม. — เห็นข้างในชัด", "Low walls 1.2 m — clear view inside")], ["full", tr("เต็ม·โปร่ง", "Full·fade"), tr("ผนังเต็ม — ด้านที่หันเข้ากล้องโปร่งจาง", "Full walls — the side facing the camera fades")], ["solid", tr("เต็มจริง", "Full·solid"), tr("ผนังเต็มแบบของจริง — ทึบทุกด้าน หมุนไปทางไหนก็เต็ม", "Real full walls — solid from every angle")]] as const).map(([k, label, tip]) => (
-                          <button key={k} type="button" onClick={() => setWallMode(k)} aria-pressed={wallMode === k} title={tip}
-                            className={`h-full rounded-md px-1.5 ${wallMode === k ? "bg-violet-100 font-medium text-violet-700" : "text-slate-600 hover:bg-slate-100"}`}>{label}</button>
-                        ))}
-                      </div>
-                    )}
+                    {nav.level === "floor" && <Wh3dViewBar view={view3d} />}
                     {nav.level === "floor" && floor && data?.items.some((x) => x.floor_id === floor.id && x.ref?.startsWith("cam-") && x.ref !== "cam-nvr" && x.ref !== "cam-monitor") && (
                       <button type="button" onClick={() => setCamCones(!camCones)} aria-pressed={camCones} title={tr("โชว์มุมที่กล้องวงจรปิดมองเห็นบนพื้น — ช่วงที่ไม่มีสีส้ม = จุดบอด", "Show what each CCTV camera covers — areas without orange are blind spots")}
                         className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${camCones ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>

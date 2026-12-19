@@ -1,11 +1,21 @@
 import { describe, it, expect } from "vitest";
-import { QC_FLOW_PATHS, classifyQcAudit, emptyStats, addEvent, rangeStart } from "@/lib/qc-flow";
+import { QC_FLOW_PATHS, classifyQcAudit, emptyStats, addEvent, rangeStart, qcPathLabel } from "@/lib/qc-flow";
+import { FLOW_EDGES } from "@/lib/flow-map";
 
 describe("qc-flow", () => {
   it("has 6 in + 6 out paths with unique keys", () => {
     expect(QC_FLOW_PATHS.filter((p) => p.dir === "in")).toHaveLength(6);
     expect(QC_FLOW_PATHS.filter((p) => p.dir === "out")).toHaveLength(6);
     expect(new Set(QC_FLOW_PATHS.map((p) => p.key)).size).toBe(12);
+  });
+
+  it("every path links to a central flow-map edge with TH+EN labels", () => {
+    for (const p of QC_FLOW_PATHS) {
+      expect(FLOW_EDGES[p.edge], p.key).toBeTruthy();
+      const L = qcPathLabel(p);
+      expect(FLOW_EDGES[p.edge].label, p.edge).toBeTruthy();
+      expect(L.th && L.en && L.sub && L.sub_en, p.key).toBeTruthy();
+    }
   });
 
   it("classifies audit rows into paths with quantities", () => {

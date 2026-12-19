@@ -27,3 +27,14 @@ const DeptZone3D = dynamic(() => import("@/components/dept-zone-3d").then((m) =>
 ## ข้อจำกัด
 - ภาพดูอย่างเดียว · ตัดภาพตาม "จุดกลาง" ของชิ้น (ชิ้นที่คร่อมขอบโซนอาจหาย/โผล่)
 - โหลดผังทั้งคลัง (จำไว้ 1 นาที ร่วมกับป๊อปเลือกช่อง) — โหลดเฉพาะตอนการ์ดเปิด
+
+
+## แถบมุมมอง 3D (ของกลาง · 2026-12-19)
+
+`components/warehouse-3d/view-bar.tsx` — `Wh3dViewBar` + `useWh3dView()`
+
+- ความสูงผนัง 4 ระดับ · ซ่อน/โชว์ชื่อชั้น · ปุ่มเต็มจอ (ส่ง `fs` จาก `useFullscreenStage`)
+- จำค่าต่อคน (`wh3d_wall_mode` · `wh3d_hide_labels`) ใช้ค่าเดียวกันทุกหน้า 3D
+- ใส่ `view.modelFlags` เข้า `floorModel(...)` แล้ววาง `<Wh3dViewBar view={view} />` ใน prop `corner` ของ `Warehouse3D`
+- ปุ่มจัดมุมกล้องใหม่/ซูม/หมุน/2D-3D มีอยู่ใน Warehouse3D แล้ว ไม่ต้องทำเพิ่ม
+- ใช้ที่: คลัง 3D · DeptZone3D (โกดัง QC) · ป๊อปเลือกช่อง · ป๊อปเลือกขอบเขตรอบนับ

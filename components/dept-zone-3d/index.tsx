@@ -19,6 +19,8 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { LoadingState, ErrorState, EmptyState } from "@/components/state-views";
 import { loadWarehouseLayout } from "@/components/warehouse-bin-picker/shared";
+import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
+import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useUserPref } from "@/lib/use-user-pref";
 import type { WhLayoutResponse } from "@/lib/warehouse-layout";
 import { floorModel, parsePick, type StagePlate } from "@/components/warehouse-3d";
@@ -61,6 +63,9 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
   const [wide, setWide] = useState(true);
   useEffect(() => { setWide(window.matchMedia("(min-width: 768px)").matches); }, []);
   const open = openPref ?? wide;
+  // แถบมุมมอง 3D ของกลาง (ผนัง 4 ระดับ · ซ่อนชื่อ · เต็มจอ) — จำต่อคน ค่าเดียวกับคลัง 3D
+  const view = useWh3dView();
+  const fs = useFullscreenStage(`dept_zone3d_fs:${dept}`, { phoneAlways: false });
 
   const load = async (force = false) => {
     setLoading(true); setErr(null);
@@ -84,7 +89,7 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
     const r = zoneBounds(pieces, fid);
     if (!r) return null;
     const hits = activeHolder ? [activeHolder] : [];
-    const m = floorModel(data, fid, { editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: null, boxes: data.boxes ?? [], binItems: data.binItems ?? [], boxTypes: data.boxTypes, fillStock: data.fillStock, hits });
+    const m = floorModel(data, fid, { ...view.modelFlags, editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: null, boxes: data.boxes ?? [], binItems: data.binItems ?? [], boxTypes: data.boxTypes, fillStock: data.fillStock, hits });
     // แผ่นสีความแน่นใต้ชั้นวางที่ผูกไว้ + ป้าย "ชื่อ · n/ความจุ"
     const extra: StagePlate[] = [];
     const labels = [...m.labels];
@@ -96,7 +101,7 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
       labels.push({ text: `${h.label} · ${h.count}${h.capacity ? `/${h.capacity}` : ""}`, x: g.pos_x + g.width / 2, y: g.pos_y + g.depth / 2, z: 2.3, size: 0.9, bg: tone?.color ?? "#185FA5", color: "#FFFFFF" });
     }
     return cropModel({ ...m, labels }, r, `${dept}:${fid}`, extra);
-  }, [data, fid, pieces, holders, activeHolder, dept]);
+  }, [data, fid, pieces, holders, activeHolder, dept, view.modelFlags.fullWalls, view.modelFlags.solidWalls, view.modelFlags.tinyWalls, view.modelFlags.hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (p: string | null) => {
     if (!onPickHolder) return;
@@ -139,7 +144,10 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
                 action={{ label: t("ไปตั้งโซน", "Set up the zone"), onClick: () => router.push("/inventory/layout") }} />
             ) : (
               <>
-                <Warehouse3D model={model} onPick={(p) => pick(p)} className="h-[300px] md:h-[380px]" />
+                <FullscreenStage fs={fs} className="">
+                  <Warehouse3D model={model} onPick={(p) => pick(p)} corner={<Wh3dViewBar view={view} fs={fs} />}
+                    className={fs.on ? "h-full min-h-[320px] flex-1" : "h-[300px] md:h-[380px]"} />
+                </FullscreenStage>
                 {holders.length > 0 && onPickHolder && <p className="mt-1.5 text-xs text-slate-500">{t("แตะชั้นวางในภาพ = กรองรายการเฉพาะชั้นนั้น · แตะซ้ำ = ยกเลิก", "Tap a shelf in the picture to filter its items · tap again to clear")}</p>}
               </>
             )}

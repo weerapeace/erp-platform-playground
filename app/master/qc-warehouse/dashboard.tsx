@@ -111,7 +111,7 @@ export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, k
             {calErr ? <ErrorState title={calErr} onRetry={() => void loadBoard()} />
               : !board ? <LoadingState label={t("กำลังโหลดปฏิทิน…", "Loading calendar…")} boxClassName="py-10 text-center text-slate-400" />
               : <BoardCalendar pending={board.pending} extraMos={board.dispatched} plans={board.plans} workOrders={board.workOrders} departments={board.departments}
-                  canEdit={false} moGroups={[]} groupOf={() => null} hideSearch lateBanner highlightMoNos={atQc} highlightLabel={t("อยู่ QC", "At QC")}
+                  canEdit={false} moGroups={[]} groupOf={() => null} hideSearch lateBanner dimPast greyShipped highlightMoNos={atQc} highlightLabel={t("อยู่ QC", "At QC")}
                   onOpenMO={(id) => setMoOpen(id)} onOpenWO={(woId) => { const w = board.workOrders.find((x) => x.id === woId); const id = w ? moIdOfNo(w.mo_no) : null; if (id) setMoOpen(id); }}
                   onReload={() => loadBoard()} />}
           </div>

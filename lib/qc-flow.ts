@@ -6,9 +6,11 @@
  *   ช่างส่งงาน   = ตาราง wo_submissions (ยอดส่งงานเข้าคิวรอ QC)
  *   ทางอื่น ๆ    = audit_logs (qc.* · online_receive.qc) ที่ปุ่มในหน้า QC / หน้ารับสินค้าออนไลน์จดไว้
  * ⚠️ รับเข้าออนไลน์เรียกตัวรับเข้า QC ตัวเดียวกัน → ถูกนับใน "QC กดรับเข้าชั้น" ด้วย (ทางออนไลน์ = ส่วนหนึ่งของทางรับเข้า)
- * เพิ่มปุ่มเข้า/ออก QC ใหม่ → เพิ่มทางที่นี่ + เส้นในทะเบียนแผนผังกลาง lib/flow-map.ts
+ * ชื่อ/คำอธิบายทาง = label ของเส้นในทะเบียนแผนผังกลาง lib/flow-map.ts (แก้ที่นั่นที่เดียว การ์ด QC + หน้าแผนผังเปลี่ยนตาม)
+ * เพิ่มปุ่มเข้า/ออก QC ใหม่ → เพิ่มเส้นในผังกลาง (ใส่ label) แล้วเพิ่มทางที่นี่ชี้ไปที่เส้นนั้น
  * ใช้ที่: app/api/qc-warehouse/flow/route.ts · app/master/qc-warehouse/flow-card.tsx
  */
+import { FLOW_EDGES } from "@/lib/flow-map";
 
 export type QcFlowDir = "in" | "out";
 export type QcFlowKey =
@@ -17,27 +19,34 @@ export type QcFlowKey =
 
 export type QcFlowPath = {
   key: QcFlowKey; dir: QcFlowDir;
-  th: string; en: string;
-  /** บรรทัดเล็ก: ทำที่ไหน / มีผลอะไร */
-  subTh: string; subEn: string;
+  /** เส้นในทะเบียนแผนผังกลาง (lib/flow-map.ts FLOW_EDGES) — ชื่อ/คำอธิบาย 2 ภาษาอ่านจาก label ของเส้นนั้น */
+  edge: string;
   /** ปุ่มลัด (ข้อเสนอ 6) */
   go: { th: string; en: string; to: "queue" | "shop" | "repairing" | "defect" | "add" | "online" | "board" | "history" };
 };
 
+/** ทาง 12 ทาง (ลำดับในการ์ด) → เส้นในผังกลาง + ปุ่มลัด · ชื่อทางแก้ที่ lib/flow-map.ts ที่เดียว */
 export const QC_FLOW_PATHS: QcFlowPath[] = [
-  { key: "submit", dir: "in", th: "ช่างส่งงาน → คิวรอ QC", en: "Craftsman submits → QC queue", subTh: "บอร์ดจ่ายงาน · ระบบทำเอง", subEn: "Work board · automatic", go: { th: "ดูคิวรอ QC", en: "Open queue", to: "queue" } },
-  { key: "receive", dir: "in", th: "QC กดรับเข้าชั้น (ดี/เสีย)", en: "QC receives onto shelf", subTh: "หน้า QC · ของดีเข้าคลังสำเร็จเอง", subEn: "QC page · good goes to FG stock", go: { th: "รับเข้า", en: "Receive", to: "queue" } },
-  { key: "online", dir: "in", th: "รับเข้าออนไลน์ผ่าน QC", en: "Online receive via QC", subTh: "หน้ารับสินค้าออนไลน์ · LINE", subEn: "Online receive page · LINE", go: { th: "เปิดหน้ารับออนไลน์", en: "Open online receive", to: "online" } },
-  { key: "manual", dir: "in", th: "ใส่ของเข้าชั้นเอง / ยอดยกมา", en: "Add to shelf manually", subTh: "หน้า QC · นำเข้าหลายรายการ", subEn: "QC page · bulk import", go: { th: "ใส่ของเข้าชั้น", en: "Add to shelf", to: "add" } },
-  { key: "repair_back", dir: "in", th: "ซ่อมเสร็จกลับมา", en: "Back from repair", subTh: "ของเสีย → ของดี", subEn: "Defect → good", go: { th: "ดูที่กำลังซ่อม", en: "View in repair", to: "repairing" } },
-  { key: "unship", dir: "in", th: "ย้อนการส่งออก", en: "Undo shipping", subTh: "กลับขึ้นชั้น", subEn: "Back on the shelf", go: { th: "ดูประวัติ", en: "History", to: "history" } },
-  { key: "ship", dir: "out", th: "ส่งออก (คลังขาย / ขายเลย)", en: "Ship out (sales stock / sold)", subTh: "สต็อกตัดตอนใบขายกดจัดส่งแล้ว", subEn: "Stock cut when invoice is shipped", go: { th: "ไปหน้าช้อป", en: "Open shop view", to: "shop" } },
-  { key: "repair", dir: "out", th: "ส่งซ่อม", en: "Send to repair", subTh: "ยังอยู่ในระบบ สถานะกำลังซ่อม", subEn: "Still listed as in repair", go: { th: "ดูที่กำลังซ่อม", en: "View in repair", to: "repairing" } },
-  { key: "return_worker", dir: "out", th: "คืนงานให้ช่าง", en: "Return to craftsman", subTh: "ลดยอดรับคืน + ดึงค่าแรงกลับ", subEn: "Lowers received qty + takes labour back", go: { th: "ดูคิวรอ QC", en: "Open queue", to: "queue" } },
-  { key: "return_queue", dir: "out", th: "ย้ายกลับไปคิวรอ QC", en: "Back to QC queue", subTh: "ถอยการรับเข้า", subEn: "Undo a receive", go: { th: "ดูคิวรอ QC", en: "Open queue", to: "queue" } },
-  { key: "delete", dir: "out", th: "แอดมินลบรายการ", en: "Deleted by admin", subTh: "มีประวัติ", subEn: "Kept in history", go: { th: "ดูประวัติ", en: "History", to: "history" } },
-  { key: "move", dir: "out", th: "ย้ายชั้น / เปลี่ยนเป็นของเสีย", en: "Move shelf / mark defect", subTh: "อยู่ใน QC แต่เปลี่ยนที่/สถานะ", subEn: "Stays in QC, new shelf/status", go: { th: "ดูของเสีย", en: "View defects", to: "defect" } },
+  { key: "submit", dir: "in", edge: "X7", go: { th: "ดูคิวรอ QC", en: "Open queue", to: "queue" } },
+  { key: "receive", dir: "in", edge: "X8", go: { th: "รับเข้า", en: "Receive", to: "queue" } },
+  { key: "online", dir: "in", edge: "XQ1", go: { th: "เปิดหน้ารับออนไลน์", en: "Open online receive", to: "online" } },
+  { key: "manual", dir: "in", edge: "XQ2", go: { th: "ใส่ของเข้าชั้น", en: "Add to shelf", to: "add" } },
+  { key: "repair_back", dir: "in", edge: "XQ7", go: { th: "ดูที่กำลังซ่อม", en: "View in repair", to: "repairing" } },
+  { key: "unship", dir: "in", edge: "XQ3", go: { th: "ดูประวัติ", en: "History", to: "history" } },
+  { key: "ship", dir: "out", edge: "X9", go: { th: "ไปหน้าช้อป", en: "Open shop view", to: "shop" } },
+  { key: "repair", dir: "out", edge: "XQ4", go: { th: "ดูที่กำลังซ่อม", en: "View in repair", to: "repairing" } },
+  { key: "return_worker", dir: "out", edge: "X14", go: { th: "ดูคิวรอ QC", en: "Open queue", to: "queue" } },
+  { key: "return_queue", dir: "out", edge: "XQ5", go: { th: "ดูคิวรอ QC", en: "Open queue", to: "queue" } },
+  { key: "delete", dir: "out", edge: "XQ6", go: { th: "ดูประวัติ", en: "History", to: "history" } },
+  { key: "move", dir: "out", edge: "XQ8", go: { th: "ดูของเสีย", en: "View defects", to: "defect" } },
 ];
+
+/** ชื่อ/คำอธิบายของทาง จากผังกลาง (ไม่มี label = ใช้ชื่อเส้น) */
+export function qcPathLabel(p: QcFlowPath): { th: string; en: string; sub: string; sub_en: string } {
+  const e = FLOW_EDGES[p.edge];
+  if (!e) return { th: p.key, en: p.key, sub: "", sub_en: "" };
+  return e.label ?? { th: e.title, en: e.title, sub: "", sub_en: "" };
+}
 
 /** action ใน audit_logs ที่ต้องดึงมาคิด (wo_submissions แยกต่างหาก) */
 export const QC_FLOW_ACTIONS = ["qc.receive", "online_receive.qc", "qc.add_manual", "qc.add_bulk", "qc.repair", "qc.unship", "qc.ship", "qc.return_worker", "qc.move", "qc.delete", "qc.defect"] as const;

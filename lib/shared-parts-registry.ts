@@ -1410,6 +1410,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "dept-zone-3d.md",
   },
   {
+    key: "wh3d-view-bar", label: "แถบมุมมอง 3D (ผนัง · ซ่อนชื่อ · เต็มจอ)", code: "Wh3dViewBar · useWh3dView · wallFlags", category: "feature",
+    source: { path: "components/warehouse-3d/view-bar" },
+    what: "ปุ่มชุดเดียวกันทุกจอ 3D: ความสูงผนัง 4 ระดับ (เตี้ยสุด/เตี้ย/เต็มโปร่ง/เต็มจริง) · ซ่อน/โชว์ชื่อชั้น · ปุ่มเต็มจอ (ถ้าส่ง fs) · useWh3dView จำค่าต่อคน ใช้ค่าเดียวกันทุกหน้า 3D · view.modelFlags ส่งเข้า floorModel · วางใน prop corner ของ Warehouse3D (ข้างปุ่มซูม/จัดมุมกล้องที่มีอยู่แล้ว)",
+    when: "ทุกจอ 3D ที่ดูผังชั้น: คลัง 3D · การ์ดโซนแผนก (DeptZone3D) · ป๊อปเลือกช่องเก็บของ / เลือกขอบเขตรอบนับ",
+    notWhen: "ห้ามทำปุ่มผนัง/ซ่อนชื่อเองในหน้า 3D ใหม่ · รูปจิ๋ว 3D (bare) ไม่ต้องใส่",
+    doc: "dept-zone-3d.md",
+  },
+  {
     key: "warehouse-where", label: "ของอยู่ไหน (ค้นที่เก็บทุกตึก/ชั้น)", code: "WarehouseWherePanel · WarehouseWhereModal · SkuWhereList", category: "feature",
     source: { path: "components/warehouse-where" },
     what: "พิมพ์รหัส/ชื่อ · ยิงบาร์โค้ด (ScanInput) · ถ่าย/เลือกรูป (ค้นจากรูป เสียเงินต่อครั้ง โชว์ราคา AiPriceTag) → การ์ดต่อสินค้า รูป รหัส ชื่อ + \"อยู่ใน N ที่ · รวม X · ในระบบ Y\" + ป้ายขาด/เกิน → แถวละช่อง/กล่อง (ตึก·ชั้น · ชั้นวาง·ระดับ·ช่อง · กล่อง · จำนวน) กด = เปิดผัง 3D ที่นั้น (กรอบส้ม) · อ่านทั้งของวางตรงในช่องและของในกล่อง (แบ่งหน้าครบ) · ยังไม่มีของผูกช่อง = ชวนเปิดรอบนับ · ไม่มีเงิน/ต้นทุน · สิทธิ์ stock.view · กติกา pure lib/warehouse-where (มีเทสต์) · API /api/inventory/where",

@@ -19,7 +19,7 @@ import { Choice } from "@/components/choice";
 import { LoadingState, ErrorState, EmptyState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
-import { QC_FLOW_PATHS, QC_FLOW_RANGES, QC_STALE_DAYS, type QcFlowKey, type QcFlowPath, type QcFlowRange, type QcFlowStat } from "@/lib/qc-flow";
+import { QC_FLOW_PATHS, QC_FLOW_RANGES, QC_STALE_DAYS, qcPathLabel, type QcFlowKey, type QcFlowPath, type QcFlowRange, type QcFlowStat } from "@/lib/qc-flow";
 import type { QcFlowRow } from "@/app/api/qc-warehouse/flow/route";
 
 export type QcFlowGo = QcFlowPath["go"]["to"];
@@ -62,13 +62,14 @@ export function QcFlowCard({ now, onGo }: {
   const rangeLabel: Record<QcFlowRange, string> = { today: t("วันนี้", "Today"), "7d": t("7 วัน", "7 days"), "30d": t("30 วัน", "30 days"), month: t("เดือนนี้", "This month") };
   const pathBox = (p: QcFlowPath) => {
     const s = stats?.[p.key as QcFlowKey];
+    const L = qcPathLabel(p);
     const idle = !s || s.events === 0;
     return (
       <button key={p.key} type="button" onClick={() => void openPath(p)}
         className={`mb-1.5 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left hover:border-slate-400 ${idle ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-white"}`}>
         <span className="min-w-0">
-          <span className={`block truncate text-[12px] font-medium ${idle ? "text-slate-400" : "text-slate-800"}`}>{t(p.th, p.en)}</span>
-          <span className="block truncate text-[11px] text-slate-400">{t(p.subTh, p.subEn)}</span>
+          <span className={`block truncate text-[12px] font-medium ${idle ? "text-slate-400" : "text-slate-800"}`}>{t(L.th, L.en)}</span>
+          <span className="block truncate text-[11px] text-slate-400">{t(L.sub, L.sub_en)}</span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-0.5">
           <span className={`text-[12px] font-semibold tabular-nums ${idle ? "text-slate-300" : "text-slate-700"}`}>{s ? fmt(s.qty || s.events) : "…"}</span>
@@ -119,14 +120,14 @@ export function QcFlowCard({ now, onGo }: {
         </div>
       )}
 
-      <ERPModal open={path !== null} onClose={() => setPath(null)} size="md" title={path ? t(path.th, path.en) : ""}
+      <ERPModal open={path !== null} onClose={() => setPath(null)} size="md" title={path ? t(qcPathLabel(path).th, qcPathLabel(path).en) : ""}
         footer={path ? <>
           <button type="button" onClick={() => setPath(null)} className="h-9 rounded-lg border border-slate-200 px-4 text-sm">{t("ปิด", "Close")}</button>
           {path.go.to === "online"
             ? <Link href="/master/online-receive" className="inline-flex h-9 items-center rounded-lg bg-indigo-600 px-4 text-sm text-white hover:bg-indigo-700">{t(path.go.th, path.go.en)}</Link>
             : path.go.to !== "history" && <button type="button" onClick={() => { onGo(path.go.to); setPath(null); }} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm text-white hover:bg-indigo-700">{t(path.go.th, path.go.en)}</button>}
         </> : undefined}>
-        {path && <p className="mb-2 text-xs text-slate-500">{t(path.subTh, path.subEn)} · {rangeLabel[range]}</p>}
+        {path && <p className="mb-2 text-xs text-slate-500">{t(qcPathLabel(path).sub, qcPathLabel(path).sub_en)} · {rangeLabel[range]}</p>}
         {rowsErr ? <ErrorState title={rowsErr} onRetry={() => path && void openPath(path)} />
           : !rows ? <LoadingState label={t("กำลังโหลด…", "Loading…")} />
           : rows.length === 0 ? <EmptyState title={t("ไม่มีรายการในช่วงนี้", "Nothing in this period")} hint={t("ลองเลือกช่วงเวลาที่ยาวขึ้น", "Try a longer period")} />

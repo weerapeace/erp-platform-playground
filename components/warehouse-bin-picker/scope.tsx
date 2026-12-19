@@ -21,6 +21,7 @@ import { Warehouse3D, floorModel, parsePick, COUNT_TINT } from "@/components/war
 import type { WhLayoutResponse } from "@/lib/warehouse-layout";
 import { allHolders, codeRange, scopeLabel, scopePreset, splitByZone, type CountPart, type ScopePreset } from "@/lib/stock-count-parts";
 import { layoutTreeOf, loadWarehouseLayout } from "./shared";
+import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
 
 export type ScopeBusy = Map<string, { count_id: string; count_no: string | null; part: CountPart }>;
 
@@ -77,6 +78,7 @@ export function WarehouseScopePickerModal({ open, onClose, onConfirm, busy, roun
   const codeOf = (id: string) => holders.find((h) => h.id === id)?.code ?? "?";
   const overlaps = ids.filter((id) => busy?.has(id));
 
+  const view = useWh3dView();   // แถบมุมมอง 3D ของกลาง (ผนัง · ซ่อนชื่อ) จำต่อคน
   const model = useMemo(() => {
     if (!tree || !data || !fl) return null;
     const onFloor = (id: string) => holders.some((h) => h.id === id && h.floor_id === fl.floor.id);
@@ -88,11 +90,11 @@ export function WarehouseScopePickerModal({ open, onClose, onConfirm, busy, roun
       if (st) for (let l = 1; l <= h.levels; l++) for (let b = 1; b <= (h.perLevel ? h.perLevel[l - 1] ?? 0 : h.bins * h.units.length); b++) bins[`${h.id}:${l}:${b}`] = st;
     }
     return floorModel(tree, fl.floor.id, {
-      editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: null,
+      ...view.modelFlags, editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: null,
       multi: ids.filter(onFloor), hits: [...(busy?.keys() ?? [])].filter(onFloor), boxes: data.boxes ?? [], binItems: data.binItems ?? [],
       countTint: { bins },
     });
-  }, [tree, data, fl, holders, ids.join(","), busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tree, data, fl, holders, ids.join(","), busy, view.modelFlags.fullWalls, view.modelFlags.solidWalls, view.modelFlags.tinyWalls, view.modelFlags.hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onStagePick = (p: string | null) => {
     const pk = parsePick(p);
@@ -141,7 +143,7 @@ export function WarehouseScopePickerModal({ open, onClose, onConfirm, busy, roun
                 {floors.map((f) => <option key={f.floor.id} value={f.floor.id}>{f.building.name || `ตึก ${f.building.code}`} · ชั้น {f.floor.name}</option>)}
               </select>
             )}
-            {model && <Warehouse3D model={model} onPick={onStagePick} className="h-[40vh] min-h-[260px] lg:h-[calc(94vh-280px)] lg:min-h-[360px]" />}
+            {model && <Warehouse3D model={model} onPick={onStagePick} corner={<Wh3dViewBar view={view} />} className="h-[40vh] min-h-[260px] lg:h-[calc(94vh-280px)] lg:min-h-[360px]" />}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
               {([["busy", "เลือกแล้ว"], ["diff", "มีคนนับอยู่"], ["no", "ไม่ได้เลือก"]] as const).map(([k, t]) => (
                 <span key={k} className="inline-flex items-center gap-1.5"><span className="inline-block h-3 w-3 rounded-sm border border-black/10" style={{ background: COUNT_TINT[k] }} />{t}</span>

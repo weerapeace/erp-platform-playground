@@ -56,6 +56,8 @@ export type FlowEdge = {
   /** key ใน lib/workflow-registry.ts (ถ้ามี) */
   workflow?: string;
   metrics?: FlowMetricKey[];
+  /** ป้ายสั้น 2 ภาษา (หน้าที่ฝังผังย่อยใช้ เช่น การ์ดของเข้า–ออก บนแดชบอร์ด QC) — แก้ที่นี่ที่เดียว หน้าแดชบอร์ดเปลี่ยนตาม */
+  label?: { th: string; en: string; sub: string; sub_en: string };
   /** แก้ครั้งล่าสุด (YYYY-MM-DD + เปลี่ยนอะไร) → หน้าแผนผังขึ้นป้าย "เพิ่งแก้" ภายใน FLOW_RECENT_DAYS วัน · แก้เส้นเมื่อไรให้อัปเดตช่องนี้ */
   changed?: { date: string; note: string };
 };
@@ -346,12 +348,12 @@ export const FLOW_EDGES: Record<string, FlowEdge> = {
   X6: { from: "sub", to: "mo", type: "live", title: "ส่งงานครบ → MO พร้อมปิด", workflow: "mo-production",
     detail: "ปิด MO ต้องกดเอง (หน้าค้างผลิต / บอร์ด) · กติกา: ส่งคืนครบ + ไม่มีใบจ่ายค้าง", warn: "ไม่บังคับผ่าน QC/ส่งของก่อนปิด",
     files: ["lib/mo-workflow.ts", "app/api/mo/bulk-status/route.ts"] },
-  X7: { from: "sub", to: "qc", type: "live", title: "คิวรอ QC", workflow: "qc-warehouse",
+  X7: { label: { th: "ช่างส่งงาน → คิวรอ QC", en: "Craftsman submits → QC queue", sub: "บอร์ดจ่ายงาน · ระบบทำเอง", sub_en: "Work board · automatic" }, from: "sub", to: "qc", type: "live", title: "คิวรอ QC", workflow: "qc-warehouse",
     detail: "คิว = ยอดรับคืน − ที่ดึงเข้า QC แล้ว (คิดสด) · QC กดรับ → ขึ้นชั้น ดี/เสีย + แจ้งช่างถ้าเสีย", files: ["app/api/qc-warehouse/route.ts"] },
-  X8: { changed: { date: "2026-11-02", note: "ต่อ QC → คลังสินค้าสำเร็จกลับมาแล้ว (หลุดไปตั้งแต่ 11 ก.ค.)" }, from: "qc", to: "fg", type: "auto", title: "รับเข้า QC → เข้าคลังสินค้าสำเร็จ", workflow: "qc-warehouse",
+  X8: { label: { th: "QC กดรับเข้าชั้น (ดี/เสีย)", en: "QC receives onto shelf", sub: "หน้า QC · ของดีเข้าคลังสำเร็จเอง", sub_en: "QC page · good goes to FG stock" }, changed: { date: "2026-11-02", note: "ต่อ QC → คลังสินค้าสำเร็จกลับมาแล้ว (หลุดไปตั้งแต่ 11 ก.ค.)" }, from: "qc", to: "fg", type: "auto", title: "รับเข้า QC → เข้าคลังสินค้าสำเร็จ", workflow: "qc-warehouse",
     detail: "ของดี +คลังสินค้าสำเร็จ (ตัดวัตถุดิบออกจาก WIP ตามสัดส่วน) · ของเสีย +คลังของเสีย · ซ่อมได้กลับเข้าคลัง · ดึงกลับ/ลบ = ย้อนให้",
     warn: "ต่อกลับเมื่อ 2 พ.ย. (หลุดไปตั้งแต่ 11 ก.ค.) — ของที่อยู่บนชั้นก่อนหน้าไม่นับย้อนหลัง", files: ["app/api/qc-warehouse/items/route.ts"], metrics: ["stock_fg"] },
-  X9: { changed: { date: "2026-11-02", note: "ส่งออกไม่ตัดสต็อกแล้ว — ตัดที่ใบขาย “จัดส่งแล้ว” ที่เดียว" }, from: "qc", to: "ship", type: "manual", title: "ส่งออก (คลังขาย / ขายเลย)", workflow: "qc-warehouse",
+  X9: { label: { th: "ส่งออก (คลังขาย / ขายเลย)", en: "Ship out (sales stock / sold)", sub: "สต็อกตัดตอนใบขายกดจัดส่งแล้ว", sub_en: "Stock cut when invoice is shipped" }, changed: { date: "2026-11-02", note: "ส่งออกไม่ตัดสต็อกแล้ว — ตัดที่ใบขาย “จัดส่งแล้ว” ที่เดียว" }, from: "qc", to: "ship", type: "manual", title: "ส่งออก (คลังขาย / ขายเลย)", workflow: "qc-warehouse",
     detail: "ลบ/ลดของบนชั้น + จดประวัติ · ย้อนกลับได้ · ไม่แตะสต็อก (ของยังนับในคลังจนใบขายกด “จัดส่งแล้ว”)", files: ["app/api/qc-warehouse/items/route.ts", "lib/qc-ship.ts"] },
   X10: { from: "ship", to: "bill", type: "manual", title: "ผูกใบสั่งผลิต ↔ ใบขาย",
     detail: "หน้าต่าง “อัปเดตงานจากใบขาย” จับคู่ SKU (ใบเก่าก่อน) แล้วกดผูก + ไปถึงขั้นส่งออก", warn: "ผูกแล้วไม่ไปกดใบขายเป็น “จัดส่งแล้ว” ให้ — ต้องกดที่หน้าใบขาย",
@@ -366,19 +368,23 @@ export const FLOW_EDGES: Record<string, FlowEdge> = {
   X15: { changed: { date: "2026-11-05", note: "ใหม่: ใบจดผลงานตามใบงาน + ถ่ายรูปให้ AI อ่าน" }, from: "mo", to: "wlog", type: "manual", title: "พิมพ์ใบจดตามใบงาน → หัวหน้าจด → ถ่ายรูปส่ง", workflow: "work-log",
     detail: "AI อ่านลายมือ (QR บอกใบงาน/หน้า/ขั้นตอน) → หัวหน้าตรวจ/แก้ → ยืนยัน = บันทึกผลงานรายบรรทัด (ถ่ายใบเดิมซ้ำ = อัปเดตบรรทัดเดิม)",
     warn: "ต้องตรวจทุกใบก่อนยืนยัน — ความแม่นของ AI กับลายมือจริงยังต้องวัด", files: ["app/api/work-logs/route.ts", "app/api/work-logs/[id]/route.ts", "lib/work-log-read.ts"] },
-  X14: { changed: { date: "2026-11-02", note: "กู้ปุ่ม “คืนงานกลับให้ช่าง” กลับมาในหน้า QC" }, from: "qc", to: "wo", type: "manual", title: "คืนงานกลับให้ช่าง (รับผิด / ต้องแก้ใหม่)", workflow: "qc-warehouse",
+  X14: { label: { th: "คืนงานให้ช่าง", en: "Return to craftsman", sub: "ลดยอดรับคืน + ดึงค่าแรงกลับ", sub_en: "Lowers received qty + takes labour back" }, changed: { date: "2026-11-02", note: "กู้ปุ่ม “คืนงานกลับให้ช่าง” กลับมาในหน้า QC" }, from: "qc", to: "wo", type: "manual", title: "คืนงานกลับให้ช่าง (รับผิด / ต้องแก้ใหม่)", workflow: "qc-warehouse",
     detail: "ลดยอดรับคืนส่วนที่ยังไม่ดึงเข้า QC · เปิดใบจ่ายงานกลับ · ดึงค่าแรงรอบนั้นกลับ · แจ้งช่าง", files: ["app/api/qc-warehouse/items/route.ts"] },
-  XQ1: { changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "sub", to: "qc", type: "manual", title: "รับเข้าออนไลน์ผ่าน QC (หน้ารับสินค้าออนไลน์ · LINE)", workflow: "qc-warehouse",
+  XQ1: { label: { th: "รับเข้าออนไลน์ผ่าน QC", en: "Online receive via QC", sub: "หน้ารับสินค้าออนไลน์ · LINE", sub_en: "Online receive page · LINE" }, changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "sub", to: "qc", type: "manual", title: "รับเข้าออนไลน์ผ่าน QC (หน้ารับสินค้าออนไลน์ · LINE)", workflow: "qc-warehouse",
     detail: "ดึงยอดจากคิวรอ QC ผ่านตัวรับเข้า QC ตัวเดียวกัน → ของดีเข้าคลังสินค้าสำเร็จ แล้วโอนเข้าคลังออนไลน์ · ย้อนได้ทีละขั้น", files: ["lib/online-receive-server.ts", "app/api/online-stock/receive/route.ts"] },
-  XQ2: { changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "fg", type: "auto", title: "ใส่ของเข้าชั้นเอง / ยอดยกมา → +คลังสินค้าสำเร็จ", workflow: "qc-warehouse",
+  XQ2: { label: { th: "ใส่ของเข้าชั้นเอง / ยอดยกมา", en: "Add to shelf manually", sub: "หน้า QC · นำเข้าหลายรายการ", sub_en: "QC page · bulk import" }, changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "fg", type: "auto", title: "ใส่ของเข้าชั้นเอง / ยอดยกมา → +คลังสินค้าสำเร็จ", workflow: "qc-warehouse",
     detail: "ไม่ได้มาจากใบจ่ายงาน (นับเอง / นำเข้าหลายรายการ) · ขึ้นชั้นเป็นของดี + ลงคลังสินค้าสำเร็จทันที", files: ["app/api/qc-warehouse/items/route.ts"] },
-  XQ3: { changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "ship", to: "qc", type: "manual", title: "ย้อนการส่งออก (กลับขึ้นชั้น)", workflow: "qc-warehouse",
+  XQ3: { label: { th: "ย้อนการส่งออก", en: "Undo shipping", sub: "กลับขึ้นชั้น", sub_en: "Back on the shelf" }, changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "ship", to: "qc", type: "manual", title: "ย้อนการส่งออก (กลับขึ้นชั้น)", workflow: "qc-warehouse",
     detail: "ดึงของที่ส่งออกกลับขึ้นชั้นเดิม (ทั้งหมดหรือบางส่วน) · ไม่แตะสต็อก (ส่งออกไม่ได้ตัดสต็อก)", files: ["lib/qc-warehouse-actions.ts"] },
-  XQ4: { changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "qc", type: "manual", title: "ส่งซ่อม ↔ ซ่อมเสร็จกลับมา / เปลี่ยนเป็นของเสีย / ย้ายชั้น", workflow: "qc-warehouse",
-    detail: "ของยังอยู่ใน QC แต่เปลี่ยนสถานะ (ดี / เสีย / กำลังซ่อม) หรือชั้น · ซ่อมเสร็จ = ส่วนที่ดีกลับเป็นของดี ส่วนที่ทิ้งตัดออก", files: ["app/api/qc-warehouse/items/route.ts"] },
-  XQ5: { changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "sub", type: "manual", title: "ย้ายกลับไปคิวรอ QC (ถอยการรับเข้า)", workflow: "qc-warehouse",
+  XQ4: { label: { th: "ส่งซ่อม", en: "Send to repair", sub: "ยังอยู่ในระบบ สถานะกำลังซ่อม", sub_en: "Still listed as in repair" }, changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "qc", type: "manual", title: "ส่งซ่อม (ของเสีย → กำลังซ่อม)", workflow: "qc-warehouse",
+    detail: "ของยังอยู่ใน QC แต่สถานะเป็นกำลังซ่อม + ชื่อคนซ่อม · ยกเลิกส่งซ่อมได้", files: ["app/api/qc-warehouse/items/route.ts"] },
+  XQ7: { label: { th: "ซ่อมเสร็จกลับมา", en: "Back from repair", sub: "ของเสีย → ของดี", sub_en: "Defect → good" }, changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "qc", type: "manual", title: "ซ่อมเสร็จกลับมา (กำลังซ่อม → ของดี)", workflow: "qc-warehouse",
+    detail: "ส่วนที่ซ่อมได้กลับเป็นของดีบนชั้น · ส่วนที่ทิ้งตัดออก", files: ["app/api/qc-warehouse/items/route.ts"] },
+  XQ8: { label: { th: "ย้ายชั้น / เปลี่ยนเป็นของเสีย", en: "Move shelf / mark defect", sub: "อยู่ใน QC แต่เปลี่ยนที่/สถานะ", sub_en: "Stays in QC, new shelf/status" }, changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "qc", type: "manual", title: "ย้ายชั้น / เปลี่ยนของดีเป็นของเสีย", workflow: "qc-warehouse",
+    detail: "ของยังอยู่ใน QC · ย้ายไปชั้นอื่น หรือแยกบางส่วนเป็นของเสียพร้อมสาเหตุ", files: ["app/api/qc-warehouse/items/route.ts"] },
+  XQ5: { label: { th: "ย้ายกลับไปคิวรอ QC", en: "Back to QC queue", sub: "ถอยการรับเข้า", sub_en: "Undo a receive" }, changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "sub", type: "manual", title: "ย้ายกลับไปคิวรอ QC (ถอยการรับเข้า)", workflow: "qc-warehouse",
     detail: "เอาของออกจากชั้น · ลดยอดที่ดึงเข้า QC ของใบจ่ายงาน → กลับไปรอในคิว · ย้อนสต็อกที่ลงไว้", files: ["lib/qc-warehouse-actions.ts"] },
-  XQ6: { changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "fg", type: "manual", title: "แอดมินลบรายการบนชั้น", workflow: "qc-warehouse",
+  XQ6: { label: { th: "แอดมินลบรายการ", en: "Deleted by admin", sub: "มีประวัติ", sub_en: "Kept in history" }, changed: { date: "2026-12-19", note: "เพิ่มทางเข้า–ออก QC ที่ขาด (การ์ดผังบนแดชบอร์ดโกดัง QC)" }, from: "qc", to: "fg", type: "manual", title: "แอดมินลบรายการบนชั้น", workflow: "qc-warehouse",
     detail: "ลบแถวบนชั้น + ลดยอดที่ดึงเข้า QC + ย้อนสต็อกที่ลงไว้ (เหมือนดึงกลับ) · จดประวัติพร้อมเหตุผล", warn: "ใช้แก้ข้อมูลผิดเท่านั้น — ของที่ส่งออกจริงให้กด “ส่งออก”", files: ["app/api/qc-warehouse/items/route.ts"] },
   // ── ขาย ──
   S1: { from: "qt", to: "bill", type: "auto", title: "กด “แปลงเป็น SO”", workflow: "sales-order",
@@ -548,7 +554,7 @@ export const FLOW_JOURNEY: FlowJourneyStep[] = [
   { node: "prep", title: "เตรียม / ตัด → จ่ายงาน", edges: ["X1", "X2"] },
   { node: "wo", title: "ใบจ่ายงาน", edges: ["X3", "X4", "X5"] },
   { node: "sub", title: "ช่างส่งงาน", edges: ["X7", "M8", "X13"] },
-  { node: "qc", title: "QC / ชั้นวาง", edges: ["X8", "XQ1", "XQ2", "XQ4", "XQ5", "X14", "X9", "XQ3", "XQ6", "X10"] },
+  { node: "qc", title: "QC / ชั้นวาง", edges: ["X8", "XQ1", "XQ2", "XQ4", "XQ7", "XQ8", "XQ5", "X14", "X9", "XQ3", "XQ6", "X10"] },
   { node: "so", title: "กด “ส่งแล้ว” ในใบสั่งขาย", edges: ["S3"] },
   { node: "bill", title: "ใบขาย / ใบกำกับ", edges: ["S4", "S5", "S7"] },
   { node: "dn", title: "ใบส่งของ", edges: ["S6"] },
