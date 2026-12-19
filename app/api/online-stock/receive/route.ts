@@ -16,7 +16,9 @@ import { ONLINE_RECEIVE_BRANDS, onlineReceiveMoReady, type QcBad } from "@/lib/o
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { qcReceiveToOnline, undoQcReceive, presaleCheck, undoPresaleCheck, presalePending, trialReceive, trialCheck, trialUndoCheck, trialClear, trialList, moBrief, QC_RECEIPT_ACTION, QC_RECEIPT_UNDO, type QcReceiptMeta } from "@/lib/online-receive-server";
 import { loadLineGroupSetup } from "@/lib/line-intake";
-import { ONLINE_RECEIVE_LINE_SLOT } from "@/lib/online-receive-line";
+import { ONLINE_RECEIVE_LINE_SLOT, analyzeText } from "@/lib/online-receive-line";
+import { ORL_DEFAULTS, cleanOrlSettings, validateOrlSettings } from "@/lib/online-receive-line-settings";
+import { loadOrlSettings, saveOrlSettings, loadOrlLog, loadLineCandidates, loadSampleCandidates } from "@/lib/online-receive-line-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -51,6 +53,13 @@ export async function GET(request: NextRequest) {
   if (new URL(request.url).searchParams.has("setup")) {   // (แอดมิน) กลุ่มไลน์ของบอทรับของ — บันทึกผ่าน /api/admin/line-console
     const deniedAdmin = await guardApi(request, "admin.users"); if (deniedAdmin) return deniedAdmin;
     return NextResponse.json({ ...(await loadLineGroupSetup(admin, ONLINE_RECEIVE_LINE_SLOT, "any")), error: null });
+  }
+  if (new URL(request.url).searchParams.has("bot")) {   // (แอดมิน) ค่าตั้งบอทไลน์รับของ + ประวัติรุ่น + ข้อความที่บอทได้รับล่าสุด
+    const deniedAdmin = await guardApi(request, "admin.users"); if (deniedAdmin) return deniedAdmin;
+    try {
+      const [cfg, log] = await Promise.all([loadOrlSettings(admin), loadOrlLog(admin)]);
+      return NextResponse.json({ ...cfg, defaults: ORL_DEFAULTS, log, error: null });
+    } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 500 }); }
   }
   if (new URL(request.url).searchParams.has("presale")) {   // แถบ "เปิดขายแล้ว รอ QC ตรวจ" หน้าโกดัง QC (เบา · ไม่โหลดทั้งหน้า)
     const deniedQc = await guardApi(request, "qc.receive"); if (deniedQc) return deniedQc;
@@ -208,6 +217,7 @@ export async function GET(request: NextRequest) {
  *   { action:"qc_undo", receipt_id } → ย้อนทั้ง 2 ขั้น
  *   { action:"presale", mo_id, qty } → เปิดขายก่อน ตรวจ QC ทีหลัง (ขายเต็มจำนวน)
  *   { action:"presale_check", receipt_id, good, bad } → ตรวจ QC ใบที่เปิดขายไปแล้ว · { action:"presale_check_undo", receipt_id }
+ *   ⚙️ บอทไลน์ (แอดมิน): GET ?bot=1 · bot_save {settings} (ค่าเดิมเข้าประวัติ 10 รุ่น + audit) · bot_test {text, settings} (ลองพิมพ์)
  *   🧪 โหมดทดลอง (ไม่แตะสต็อก · สิทธิ์ดูหน้านี้พอ): trial_receive {mo_id, good, bad, to_online, presale} · trial_check {receipt_id, good, bad} · trial_check_undo · trial_clear {ids|"all", restore}
  *   สิทธิ์: รับเข้า QC (qc.receive) + ย้ายเข้าออนไลน์/ย้อน ต้องปรับสต็อก (stock.adjust)
  */
@@ -215,6 +225,21 @@ export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const action = String(body.action ?? "");
+  if (action === "bot_save" || action === "bot_test") {   // (แอดมิน) ค่าตั้งบอทไลน์รับของ · ลองพิมพ์ (ไม่ส่งไลน์ ไม่บันทึก)
+    const deniedB = await guardApi(request, "admin.users"); if (deniedB) return deniedB;
+    const adminB = supabaseAdmin();
+    try {
+      if (action === "bot_test") {
+        const cfg = cleanOrlSettings(body.settings);
+        const errs = validateOrlSettings(cfg);
+        const cands = [...await loadSampleCandidates(adminB, cfg.sample_count), ...await loadLineCandidates(adminB)];
+        return NextResponse.json({ ...analyzeText(String(body.text ?? "").slice(0, 300), cfg, cands), errors: errs, error: null });
+      }
+      const { data: { user: u } } = await supabaseFromRequest(request).auth.getUser();
+      const current = await saveOrlSettings(adminB, body.settings, { id: u?.id ?? null, name: u?.email ?? null });
+      return NextResponse.json({ ...(await loadOrlSettings(adminB)), current, error: null });
+    } catch (e) { return NextResponse.json({ error: (e as Error).message ?? String(e) }, { status: 400 }); }
+  }
   if (!["qc_receive", "qc_undo", "presale", "presale_check", "presale_check_undo"].includes(action)) {
     if (!["trial_receive", "trial_check", "trial_check_undo", "trial_clear"].includes(action)) return NextResponse.json({ error: "ไม่รู้จัก action" }, { status: 400 });
     const deniedT = await guardApi(request, "stock.view"); if (deniedT) return deniedT;

@@ -18,6 +18,7 @@ import { shopStockQty } from "@/lib/dead-stock";
 import { STOCK_DAILY_TABLE } from "@/lib/reorder-server";
 import { notifyStaleCounts } from "@/lib/stock-count-round-server";
 import { notifyPresaleOverdue } from "@/lib/online-receive-server";
+import { pruneOrlLog } from "@/lib/online-receive-line-server";
 import { runPlatformWhDaily } from "@/lib/platform-warehouse-reconcile-server";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   await notifyStaleCounts(admin).catch((e) => console.error("[cron/stock-daily] stale counts", e));
   // เปิดขายก่อนตรวจ QC ค้างเกิน 3 วัน → กระดิ่ง QC (lib/online-receive-server · เจ้าของเลือก 2026-12-19 ข้อเสนอ 3)
   await notifyPresaleOverdue(admin).catch((e) => console.error("[cron/stock-daily] presale overdue", e));
+  await pruneOrlLog(admin).catch((e) => console.error("[cron/stock-daily] line log prune", e));   // ประวัติข้อความบอทรับของ เก็บ 30 วัน
 
   try {
     const stock = await loadOnlineStock(admin);

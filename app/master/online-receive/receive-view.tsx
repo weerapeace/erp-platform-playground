@@ -18,7 +18,7 @@ import { formatDate } from "@/lib/date";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { ScanInput } from "@/components/scan-input";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
-import { LineGroupSetup } from "@/components/line-group-setup";
+import { OrlBotSettings } from "@/components/online-receive/bot-settings";
 import { Icon } from "@/components/icon";
 import { ToneChip } from "@/components/tone-chip";
 import { LoadingState, ErrorState, EmptyState } from "@/components/state-views";
@@ -786,18 +786,7 @@ export function OnlineReceiveView() {
         message={t(`ล้าง ${trialRows.length} รายการทดลอง (ไม่กระทบสต็อกจริง) · กดย้อนกลับได้ 10 วินาทีหลังล้าง`, `Clear ${trialRows.length} trial records (real stock unaffected) · undo for 10 s afterwards`)}
         confirmText={t("ล้างทั้งหมด", "Clear all")} />
 
-      {lineOpen && (
-        <ERPModal open onClose={() => setLineOpen(false)} size="md" storageKey="online-receive-line" title={t("บอทไลน์รับของ", "LINE receiving bot")}
-          description={t("พนักงานพิมพ์ในกลุ่ม เช่น “TTM131 ดำ เข้า 50” → บอทถาม “ใช่ตัวนี้ไหม” → “เปิดขายเลยไหม” · พิมพ์ “ยกเลิก” ภายใน 10 นาทีเพื่อย้อน", "Staff type e.g. “TTM131 black in 50” → the bot asks “this one?” → “put on sale now?” · type “ยกเลิก” within 10 min to undo")}>
-          <LineGroupSetup slot="online_receive" setupUrl="/api/online-stock/receive?setup=1" reloadKey={0} onOpenConsole={() => window.open("/admin/line", "_blank")}
-            text={{
-              purpose: t("รับของเข้าออนไลน์", "online receiving"),
-              readyNote: t("พิมพ์รายการรับของในกลุ่มนี้ได้เลย บอทตอบด้วยปุ่ม (ไม่เสียโควตา) · คนพิมพ์ต้องผูกไลน์กับบัญชี ERP และมีสิทธิ์รับเข้า QC (เปิดขายต้องมีสิทธิ์ปรับสต๊อก)", "Type receipts in this group; the bot replies with buttons (no quota) · senders must link LINE to their ERP account and have QC receive permission (stock adjust to put on sale)"),
-              pickHint: t("แนะนำกลุ่มที่ใช้รับของอย่างเดียว — ข้อความที่มีจำนวน (เช่น เข้า 50) จะถูกบอทอ่าน", "Use a group only for receiving — messages with quantities (e.g. “เข้า 50”) are read by the bot"),
-              busyWarn: t("กลุ่มนี้ใช้กับระบบอื่นอยู่ — ข้อความรับของจะปนกับเรื่องอื่น", "This group is used by another system — receipts will mix with other chat"),
-            }} />
-        </ERPModal>
-      )}
+      {lineOpen && <OrlBotSettings onClose={() => setLineOpen(false)} />}
     </div>
   );
 }
