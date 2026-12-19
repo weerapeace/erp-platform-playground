@@ -42,7 +42,7 @@ export const DEFAULT_CHROME: ThemeChrome = {
   badgeShape: "pill",
   checks: false,
   menu: { selected: "default", radius: null },
-  toast: { position: "top-right", style: "solid" },
+  toast: { position: "top-center", style: "solid" },   // ค่าเริ่มกลางบน (เจ้าของเลือก 2026-12-19)
   scrollbar: "default",
   icon: { stroke: "normal", tint: false },
   tabs: DEFAULT_THEME_TABS,
@@ -126,7 +126,7 @@ export function chromeEffects(ch: ThemeChrome, p: ColorScale, accent: ColorScale
   if (ch.checks) attrs["tm-checks"] = "1";
   if (ch.menu.selected !== "default") attrs["tm-menu-sel"] = ch.menu.selected;
   if (ch.menu.radius !== null) { attrs["tm-menu-radius"] = "1"; vars["--tm-menu-radius"] = `${ch.menu.radius}px`; }
-  if (ch.toast.position !== "top-right") attrs["tm-toast-pos"] = ch.toast.position;
+  if (ch.toast.position !== "top-center") attrs["tm-toast-pos"] = ch.toast.position;   // ค่าเริ่ม = กลางบน (ตัว toast วางเอง)
   if (ch.toast.style !== "solid") attrs["tm-toast-style"] = ch.toast.style;
   if (ch.scrollbar !== "default") attrs["tm-scrollbar"] = ch.scrollbar;
   if (ch.icon.stroke !== "normal") { attrs["tm-icon-sw"] = ch.icon.stroke; vars["--tm-icon-sw"] = String(ICON_STROKE[ch.icon.stroke]); }
