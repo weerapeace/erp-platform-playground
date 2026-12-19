@@ -192,7 +192,7 @@ const qr = (items: { label: string; data: string; text: string }[]) => ({
 const txt = (text: string, extra: Msg = {}): Msg => ({ type: "text", text: text.slice(0, 2000), wrap: true, ...extra });
 const badTotal = (b: QcBad[]) => b.reduce((s, x) => s + x.qty, 0);
 export const qtyLine = (good: number, bad: QcBad[]) =>
-  `ดี ${good}${bad.length ? ` · เสีย ${badTotal(bad)} (${bad.map((b) => `${b.reason} ${b.qty}`).join(", ")})` : ""}`;
+  `รับเข้า ${good}${bad.length ? ` · เสีย ${badTotal(bad)} (${bad.map((b) => `${b.reason} ${b.qty}`).join(", ")})` : ""}`;
 
 /** การ์ดสินค้า: รูปเล็ก 72px ซ้าย + ข้อความขวา (เจ้าของขอ 2026-12-19 — รูปเต็มการ์ดใหญ่เกิน) */
 function productBubble(c: LineCandidate, img: string | null, lines: string[], footer?: Msg): Msg {
