@@ -22,6 +22,7 @@ import { ThemeParticles } from "./particles";
 import { getUserMotionOff, setUserMotionOff, useIsMobileScreen, useMotionPref } from "./motion-pref";
 import { useMyLook } from "@/components/my-look/store";
 import { MyLookHost } from "@/components/my-look/host";
+import { PandoraLayer } from "./pandora-layer";
 import { configForPick, setGlobal, themePickFor } from "@/lib/my-look";
 
 let appliedVars: string[] = [];
@@ -149,7 +150,7 @@ export function ThemeApplier({ appKey, decor = true }: { appKey: string | null |
   }, [rippleOn, decor]);
 
   // ตัวเปิดแผงหน้าตาของฉัน (ทุกหน้าที่มีตัวทาธีม · ไม่มีธีมก็เปิดได้)
-  const host = <MyLookHost appKey={appKey ?? null} />;
+  const host = <><MyLookHost appKey={appKey ?? null} /><PandoraLayer /></>;
   if (!decor || !cfg) return host;
   return (
     <>

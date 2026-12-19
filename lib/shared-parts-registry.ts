@@ -1118,6 +1118,13 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ค่าตั้งของเครื่อง (กล้อง/ชื่อโต๊ะ) → localStorage ของหน้านั้น · ธีมของทั้งบริษัท/แอป → /admin/themes · ห้ามทำตัวแต่งหน้าตารายคนแยกอีกตัว",
   },
   {
+    key: "dark-pages", label: "โหมดมืดเปิดทีละหน้า + ธีมแพนดอร่า (ทะเลมืด วิดีโอแพลงก์ตอน)", code: "DARK_PAGES · PandoraLayer · useDarkModeAttr · lib/dark-pages", category: "system",
+    source: { path: "components/erp-theme/pandora-layer", names: ["PandoraLayer"] },
+    what: "หน้าที่อยู่ใน DARK_PAGES ได้ปุ่มลอย \"โหมดแพนดอร่า\" มุมขวาล่าง (รายคน · หน้าตาของฉัน ส่วน pandora) → เปิดแล้ว <html data-erp-dark=\"pandora\"> + CSS กลางใน globals.css เปลี่ยนสีทั้งหน้า/ป๊อปอัปเป็นทะเลมืด · พื้นหลังวิดีโอ R2 ผ่าน erp-img (มือถือ/ปิดแอนิเมชัน/ประหยัดเน็ต = ภาพนิ่ง) + ม่านความมืด + แสงเรืองตามเมาส์ · ฉาก 3D (Warehouse3D) เป็นโทนทะเลเอง · ย้อนกลับ/คืนค่าได้",
+    when: "อยากให้หน้าไหนมีโหมดมืด → เพิ่มแถวใน DARK_PAGES แล้วเปิดดูว่าสีครบ (คลาสที่ขาด เพิ่มใน globals.css ส่วน \"โหมดมืดแพนดอร่า\") · ชิ้นที่วาดสีเอง (canvas/3D) อ่าน useDarkModeAttr()",
+    notWhen: "ธีมสีของทั้งบริษัท/แอป → /admin/themes · พื้นมืดหน้าแพ็ค (ของเดิม data-pk-dark ใน my-look packing) · เว็บร้าน",
+  },
+  {
     key: "theme-particles", label: "อนุภาคตกแต่ง (หิมะ/ดาว/ฟอง/ซากุระ)", code: "ThemeParticles", category: "feature",
     source: { path: "components/erp-theme/particles", names: ["ThemeParticles"] },
     what: "อนุภาคลอยด้วย CSS ล้วน ตำแหน่งคงที่ กดทะลุได้ เคารพลดการเคลื่อนไหว ไม่พิมพ์ · fixed = เต็มจอหลังเนื้อหา · ไม่ fixed = เต็มกล่องแม่",

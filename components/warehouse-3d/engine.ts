@@ -89,6 +89,8 @@ export type StageModel = {
   quality?: StageQuality;
   /** แดดจริงภาพนอกตึก (รอบ ④): dir = ทิศไปหาดวงอาทิตย์ (พิกัดผัง) · null = กลางคืน · ไม่ใส่ = แสงเริ่มต้น */
   outdoorSun?: { dir: { x: number; y: number; z: number } | null };
+  /** โทนฉาก (ไม่มีแสงจริง): "ocean" = ทะเลมืดแสงฟ้าสลัว (โหมดแพนดอร่า · lib/dark-pages) · ไม่ใส่ = ปกติ */
+  sceneTint?: "ocean" | null;
   /** โมเดล .glb ที่อัปโหลด (ระหว่างโหลด/โหลดไม่ได้ = เห็นกล่องตัวแทนที่ models.ts วาดไว้) */
   meshes?: StageMesh[];
   /** กดค้างลากวน = หมุนทีละกี่องศา (ค่าเริ่ม 90 · ติดล้อ = 15 · กด Shift ระหว่างหมุน = อิสระทีละ 1°) */
@@ -693,6 +695,12 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
           scene.background = new THREE.Color(0x1d2230);
         }
       } else sun.color.set(0xffffff);
+      if (m.sceneTint === "ocean") {
+        // โหมดแพนดอร่า: ฟ้าน้ำทะเลมืด · แสงฟ้าสลัวจากด้านบน · พื้นมืด (ป้าย/แผ่นสีความแน่นยังเห็นชัด)
+        hemi.intensity = 0.55; hemi.color.set(0x7fe6ff); hemi.groundColor.set(0x021320);
+        sun.intensity = 0.25; sun.color.set(0x9fefff);
+        scene.background = new THREE.Color(0x04182a);
+      }
       return;
     }
     const q = Q[quality];

@@ -21,6 +21,7 @@ import {
 } from "@/lib/my-look";
 import { useMyLook, type MyLookTab } from "./store";
 import { PackingLookSection } from "./sections/packing";
+import { PandoraLookSection } from "./sections/pandora";
 import { LookChips, LookRow, useLookSave } from "./parts";
 
 export function MyLookPanel({ open, onClose, tab, onTab, appKey }: { open: boolean; onClose: () => void; tab: MyLookTab; onTab: (t: MyLookTab) => void; appKey: string | null }) {
@@ -45,6 +46,7 @@ export function MyLookPanel({ open, onClose, tab, onTab, appKey }: { open: boole
       )}
       {cur === "all" && <AllAppsTab appKey={appKey} />}
       {cur === "app" && section?.id === "packing" && <PackingLookSection />}
+      {cur === "app" && section?.id === "pandora" && <PandoraLookSection />}
       {cur === "more" && <MoreTab onClose={onClose} />}
       <p className="text-xs text-slate-400">{t("เปลี่ยนแล้วมีผลทันที · บันทึกในบัญชี ตามไปทุกเครื่อง", "Changes apply right away · saved to your account on every device")}</p>
     </div>

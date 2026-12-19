@@ -17,7 +17,8 @@
  * - สร้างแบบจำลองด้วย ./models (siteModel / buildingModel / floorModel) · เครื่องวาด ./engine
  * คู่มือ: docs/warehouse-layout-3d.md
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDarkModeAttr } from "@/components/erp-theme/dark-mode-attr";
 import { loadThree } from "@/lib/three-loader";
 import { Icon } from "@/components/icon";
 import { createStage, type Stage, type StageCallbacks, type StageModel, type StageRect, type StageTool, type StageFloorToolEvent } from "./engine";
@@ -78,8 +79,11 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   // ค่าล่าสุดของ callback — เครื่องวาดสร้างครั้งเดียว ไม่ต้องสร้างใหม่ทุกครั้งที่หน้า render
   const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
   cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
-  const latest = useRef(model);
-  latest.current = model;
+  // หน้าที่เปิดโหมดแพนดอร่าอยู่ (lib/dark-pages) → ฉากโทนทะเลมืด (เฉพาะฉากที่ไม่ได้ตั้งแสงจริง · หน้าอื่นไม่กระทบ)
+  const ocean = useDarkModeAttr() === "pandora";
+  const shown = useMemo(() => (ocean && !model.sceneTint ? { ...model, sceneTint: "ocean" as const } : model), [model, ocean]);
+  const latest = useRef(shown);
+  latest.current = shown;
   const effTool: StageTool = space ? "hand" : tool;
   const toolRef = useRef(effTool);
   toolRef.current = effTool;
@@ -123,7 +127,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
     return () => { dead = true; stage.current?.dispose(); stage.current = null; };
   }, []);
 
-  useEffect(() => { stage.current?.setModel(model); }, [model]);
+  useEffect(() => { stage.current?.setModel(shown); }, [shown]);
   useEffect(() => { stage.current?.setTool(effTool); }, [effTool]);
 
   // Space ค้าง = มือชั่วคราว (ไม่ทำงานตอนพิมพ์ในช่อง/มีป๊อปเปิด)

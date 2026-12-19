@@ -11,6 +11,7 @@
 //   "ส่วนของแอป" (แท็บ แอปนี้) = ลงทะเบียนใน MY_LOOK_SECTIONS (รายการช่อง + ค่าเริ่ม) — ตัวหน้าจอของส่วนอยู่ components/my-look/sections
 // ============================================================
 import { THEME_PRESETS, mergeThemeConfig, normalizeThemeConfig, type ErpThemeConfig } from "./erp-theme-config";
+import { DARK_PAGES, DIM_DEFAULT, DIM_MAX, DIM_MIN, DIM_STEP, PANDORA_SECTION_ID } from "./dark-pages";
 
 export const MY_LOOK_KEY = "my_look";
 /** ขึ้นต้น admin_ = แอดมินเท่านั้นที่แก้ได้ · อ่านได้ทุกคนที่ล็อกอิน (LOGIN_READ_KEYS ใน /api/ui-config) */
@@ -73,6 +74,16 @@ export const MY_LOOK_SECTIONS: readonly SectionDef[] = [
       { key: "dark", kind: "bool", default: false },
       { key: "showCam", kind: "bool", default: true },
       { key: "showPack", kind: "bool", default: true },
+    ],
+  },
+  {
+    // โหมดมืดแพนดอร่า (lib/dark-pages) — โผล่ในแท็บ "แอปนี้" ทุกหน้าที่เปิดโหมดมืดได้
+    id: PANDORA_SECTION_ID, label: "โหมดแพนดอร่า", label_en: "Pandora mode",
+    paths: DARK_PAGES.map((p) => p.path),
+    fields: [
+      { key: "on", kind: "bool", default: false },
+      { key: "dim", kind: "range", min: DIM_MIN, max: DIM_MAX, step: DIM_STEP, default: DIM_DEFAULT },
+      { key: "glow", kind: "bool", default: true },
     ],
   },
 ];
