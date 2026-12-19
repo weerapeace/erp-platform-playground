@@ -24,11 +24,12 @@ const OPEN: Session["step"][] = ["pick", "confirm_qc", "confirm_online", "need_q
 const linkMinutes = (cfg: OrlSettings) => Math.max(60, cfg.undo_minutes);
 
 export async function orlMiniAuth(admin: Admin, idToken: unknown): Promise<{ ok: true; ctx: OrlMiniCtx } | { ok: false; gate: OrlMiniGate }> {
+  const cfgP = loadOrlSettings(admin).then((x) => x.current);
+  cfgP.catch(() => undefined);
   const prof = await verifyLineIdToken(idToken, undefined, APPROVE_CHANNEL_ID);
   const lineUserId = String(prof.sub ?? "");
-  const r = await resolveLineErpUser(admin, lineUserId);
+  const [r, cfg] = await Promise.all([resolveLineErpUser(admin, lineUserId), cfgP]);
   if (!r.ok) return { ok: false, gate: r.gate === "wait_hr" ? "wait_hr" : r.gate === "blocked" ? "blocked" : "not_linked" };
-  const cfg = (await loadOrlSettings(admin)).current;
   return { ok: true, ctx: { admin, userId: r.user.userId, name: r.user.name, lineUserId, cfg } };
 }
 
@@ -49,23 +50,32 @@ export type OrlMiniView = {
   can: { receive: boolean; sell: boolean }; expired: boolean; undo_until: string | null; online: number | null;
 };
 
+function buildView(s: Session, cfg: OrlSettings, me: string, can: { receive: boolean; sell: boolean }, online: number | null): OrlMiniView {
+  const chosen = chosenOf(s);
+  return {
+    sid: s.id, step: s.step, is_trial: s.is_trial, sender: s.sender_name, me,
+    candidates: s.candidates.map((x) => ({ mo_id: x.mo_id, mo_no: x.mo_no, code: x.code, name: x.name, waiting: x.waiting, image: lineImg(x), sample: !!x.sample })),
+    mo_id: chosen?.mo_id ?? null, good: s.good, bad: s.bad, attachments: s.attachments.length, can,
+    expired: OPEN.includes(s.step) && Date.now() - Date.parse(s.updated_at) > linkMinutes(cfg) * 60_000,
+    undo_until: s.step === "done" && s.receipt_id ? new Date(Date.parse(s.updated_at) + cfg.undo_minutes * 60_000).toISOString() : null,
+    online,
+  };
+}
+const chosenOf = (s: Session) => s.candidates.find((x) => x.mo_id === s.mo_id) ?? (s.candidates.length === 1 ? s.candidates[0] : null);
+
+/** ดูก่อนยืนยันไลน์ (ให้หน้าขึ้นไว) — รหัสรายการเป็น uuid สุ่ม เดาไม่ได้ · คืนแค่สินค้า/จำนวน ไม่มีสิทธิ์ ไม่มีสต็อก · บันทึกยังต้องยืนยันไลน์เสมอ */
+export async function orlMiniPeek(admin: Admin, sid: string): Promise<{ ok: true; view: OrlMiniView } | Fail> {
+  const [s, cfg] = await Promise.all([loadSession(admin, sid), loadOrlSettings(admin).then((x) => x.current)]);
+  if (!s) return fail(404, "ไม่พบรายการนี้ — พิมพ์ในกลุ่มใหม่ได้เลย");
+  return { ok: true, view: buildView(s, cfg, "", { receive: false, sell: false }, null) };
+}
+
 export async function orlMiniLoad(c: OrlMiniCtx, sid: string): Promise<{ ok: true; view: OrlMiniView } | Fail> {
   const s = await loadSession(c.admin, sid);
   if (!s) return fail(404, "ไม่พบรายการนี้ — พิมพ์ในกลุ่มใหม่ได้เลย");
-  const p = await perms(c, s);
-  const age = Date.now() - Date.parse(s.updated_at);
-  const chosen = s.candidates.find((x) => x.mo_id === s.mo_id) ?? (s.candidates.length === 1 ? s.candidates[0] : null);
-  return {
-    ok: true,
-    view: {
-      sid: s.id, step: s.step, is_trial: s.is_trial, sender: s.sender_name, me: c.name,
-      candidates: s.candidates.map((x) => ({ mo_id: x.mo_id, mo_no: x.mo_no, code: x.code, name: x.name, waiting: x.waiting, image: lineImg(x), sample: !!x.sample })),
-      mo_id: chosen?.mo_id ?? null, good: s.good, bad: s.bad, attachments: s.attachments.length, can: p,
-      expired: OPEN.includes(s.step) && age > linkMinutes(c.cfg) * 60_000,
-      undo_until: s.step === "done" && s.receipt_id ? new Date(Date.parse(s.updated_at) + c.cfg.undo_minutes * 60_000).toISOString() : null,
-      online: chosen && !chosen.sample ? await onlineQty(c.admin, chosen.code) : null,
-    },
-  };
+  const chosen = chosenOf(s);
+  const [p, online] = await Promise.all([perms(c, s), chosen && !chosen.sample ? onlineQty(c.admin, chosen.code) : Promise.resolve(null)]);
+  return { ok: true, view: buildView(s, c.cfg, c.name, p, online) };
 }
 
 const cleanBad = (v: unknown): QcBad[] => (Array.isArray(v) ? v : []).slice(0, 10).map((b) => {
@@ -75,7 +85,7 @@ const cleanBad = (v: unknown): QcBad[] => (Array.isArray(v) ? v : []).slice(0, 1
 
 /** บันทึก (mode: o = เปิดขายเลย / มีของเสีย = QC+เปิดขาย · c = ตรวจแล้ว ดีหมด · k = รับเข้า QC อย่างเดียว) → คืนข้อความสรุปให้พนักงานส่งเข้ากลุ่ม */
 export async function orlMiniSave(c: OrlMiniCtx, sid: string, body: Record<string, unknown>): Promise<{ ok: true; summary: string; undo_until: string } | Fail> {
-  const s = await loadSession(c.admin, sid);
+  const [s, p] = await Promise.all([loadSession(c.admin, sid), perms(c, { is_trial: false } as Session)]);
   if (!s) return fail(404, "ไม่พบรายการนี้");
   if (!OPEN.includes(s.step)) return fail(409, s.step === "done" ? "รายการนี้บันทึกไปแล้ว" : "รายการนี้ปิดไปแล้ว — พิมพ์ในกลุ่มใหม่ได้เลย");
   if (Date.now() - Date.parse(s.updated_at) > linkMinutes(c.cfg) * 60_000) return fail(410, "ลิงก์หมดเวลาแล้ว — พิมพ์ในกลุ่มใหม่ได้เลย");
@@ -85,7 +95,7 @@ export async function orlMiniSave(c: OrlMiniCtx, sid: string, body: Record<strin
   const good = Math.max(0, Math.floor(Number(body.good) || 0));
   const bad = op === "c" ? [] : cleanBad(body.bad);
   if (good + bad.reduce((x, b) => x + b.qty, 0) < 1) return fail(400, "ใส่จำนวนอย่างน้อย 1 ชิ้น");
-  const p = await perms(c, s);
+  if (s.is_trial) Object.assign(p, await perms(c, s));
   if (!p.receive) return fail(403, `${c.name} ยังไม่มีสิทธิ์รับของเข้า QC — ขอสิทธิ์จากหัวหน้าก่อน`);
   if (op !== "k" && !p.sell) return fail(403, `${c.name} ยังไม่มีสิทธิ์ปรับสต็อก (เปิดขาย) — กด "QC อย่างเดียว" หรือให้หัวหน้าทำ`);
   const presale = op === "o" && !bad.length;

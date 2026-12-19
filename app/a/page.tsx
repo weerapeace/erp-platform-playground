@@ -2,7 +2,7 @@
 
 // Endpoint ของ LIFF (/a) — ?me=tasks = งานของฉัน (Task · อนุมัติ/เปลี่ยนสถานะ) · ?me= = หน้าเล็กพนักงาน (payslip/warning/piecework) หรือลูกค้า (orders/schedule) หรือตัวแทนสั่งซื้อ (dealer) หรือพอร์ทัลลูกค้า (portal · app/a/portal-view) · ?orl= = รับของเข้า (บอทรับของ · app/a/orl-view) · ?cq= = สแกน QR ไลน์บริษัท · ?join= = สมัครรับสลิปด้วยบัตร QR · นอกนั้น = หน้าอนุมัติเล็ก (อ่าน token จาก ?token= หรือ liff.state)
 import { useEffect, useState } from "react";
-import { liffParam } from "@/lib/liff-client";
+import { liffParam, loadLiff } from "@/lib/liff-client";
 import { isLineSelfPage } from "@/lib/line-self-view";
 import { isLineCustomerPage } from "@/lib/line-customer-view";
 import { LINE_TASK_PAGE } from "@/lib/line-task-view";
@@ -24,7 +24,11 @@ const TasksView = dynamic(() => import("./tasks-view").then((m) => m.TasksView),
 
 export default function ApprovePage() {
   const [p, setP] = useState<{ join: string; cq: string; me: string; orl: string } | null>(null);
-  useEffect(() => { setP({ join: liffParam("join"), cq: liffParam("cq"), me: liffParam("me"), orl: liffParam("orl") }); }, []);
+  useEffect(() => {
+    const orl = liffParam("orl");
+    if (orl) loadLiff().catch(() => undefined);   // หน้ารับของ: โหลด LINE SDK พร้อมกับโค้ดหน้า (ไม่ต้องรอกัน)
+    setP({ join: liffParam("join"), cq: liffParam("cq"), me: liffParam("me"), orl });
+  }, []);
   if (p === null) return null;
   if (p.orl) return <OrlMiniPage />;
   if (isLineSelfPage(p.me)) return <SelfView initial={p.me} />;

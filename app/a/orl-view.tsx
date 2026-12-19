@@ -30,6 +30,7 @@ export function OrlMiniPage() {
   const [busy, setBusy] = useState("");
   const [uploading, setUploading] = useState(false);
   const [photos, setPhotos] = useState(0);
+  const [authed, setAuthed] = useState(false);
   const [done, setDone] = useState<{ summary: string; sent: "yes" | "no" | "skip"; note?: string; undo_until: string | null; undone?: boolean } | null>(null);
 
   const call = useCallback(async <T,>(payload: Record<string, unknown>, token = idToken): Promise<T> => {
@@ -39,20 +40,26 @@ export function OrlMiniPage() {
     return j.data as T;
   }, [idToken, sid]);
 
-  const apply = (v: OrlMiniView) => {
-    setView(v); setMoId(v.mo_id); setGood(v.good); setBad(v.bad.map((b) => ({ ...b }))); setPhotos(v.attachments);
+  const apply = (v: OrlMiniView, keepEdits = false) => {
+    setView(v); setPhotos(v.attachments);
+    if (!keepEdits) { setMoId(v.mo_id); setGood(v.good); setBad(v.bad.map((b) => ({ ...b }))); }
     if (v.step === "done" && v.undo_until) setDone({ summary: t("รายการนี้บันทึกแล้ว", "Already saved"), sent: "skip", undo_until: v.undo_until });
   };
 
   useEffect(() => {
     if (!sid) { setErr(t("ลิงก์ไม่ครบ — กดการ์ดในกลุ่มใหม่อีกครั้ง", "Incomplete link — tap the card again")); return; }
+    // ยิงพร้อมกัน: ดูรายการ (ไม่ต้องรอไลน์) + เปิด LIFF ยืนยันตัวตน → หน้าขึ้นทันที ปุ่มบันทึกรอยืนยันเสร็จ
+    let peeked = false;
+    fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sid, op: "peek" }) })
+      .then((r) => r.json()).then((j) => { if (j?.data?.view) { peeked = true; setView((cur) => cur ?? j.data.view); setMoId((m) => m ?? j.data.view.mo_id); setGood((g) => g || j.data.view.good); setBad((b) => (b.length ? b : j.data.view.bad)); } })
+      .catch(() => undefined);
     (async () => {
       try {
         const r = await initLiffIdToken();
         if (!r) return;   // กำลังพาไปล็อกอิน LINE
         setLiff(r.liff); setIdToken(r.idToken);
         const d = await call<{ gate: string; view?: OrlMiniView }>({ op: "load" }, r.idToken);
-        if (d.gate !== "ok") setGate(d.gate as Gate); else if (d.view) apply(d.view);
+        if (d.gate !== "ok") setGate(d.gate as Gate); else if (d.view) { apply(d.view, peeked); setAuthed(true); }
       } catch (e) { setErr((e as Error).message); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,6 +139,7 @@ export function OrlMiniPage() {
     }[gate];
     return shell(<Box tone="warning" title={g[0]} body={g[1]} action={gate === "blocked" ? undefined : { label: t("ผูกไลน์กับบัญชีของฉัน", "Link my LINE"), onClick: () => { window.location.href = "/account/line"; } }} />);
   }
+  const ready = authed && !!idToken;
   if (!view) return shell(err ? <Box tone="danger" title={t("เปิดรายการไม่ได้", "Couldn't open")} body={err} /> : <Skeleton />);
 
   if (done) {
@@ -150,6 +158,7 @@ export function OrlMiniPage() {
     );
   }
 
+  if (view.step === "done" && !ready) return shell(<Skeleton />);
   if (view.expired || !["pick", "confirm_qc", "confirm_online", "need_qty"].includes(view.step)) {
     return shell(<Box tone="muted" title={view.expired ? t("ลิงก์หมดเวลาแล้ว", "This link expired") : t("รายการนี้ปิดไปแล้ว", "This item is closed")} body={t("พิมพ์รายการในกลุ่มใหม่ได้เลย", "Type it in the group again")} />);
   }
@@ -192,23 +201,24 @@ export function OrlMiniPage() {
         ))}
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" onClick={() => setBad((x) => [...x, { reason: "", qty: 1 }])} className="text-sm text-rose-700">+ {t("ของเสีย", "Defect")}</button>
-          <PhotoCapture onFiles={(f) => void upload(f)} maxSide={1600} size="sm" disabled={uploading} />
+          <PhotoCapture onFiles={(f) => void upload(f)} maxSide={1600} size="sm" disabled={uploading || !ready} />
           <span className="text-xs text-slate-500">{uploading ? t("กำลังแนบรูป…", "Uploading…") : photos ? t(`แนบแล้ว ${photos} รูป`, `${photos} photo(s)`) : ""}</span>
         </div>
       </div>
 
       {view.online != null && cand && !cand.sample && <p className="text-xs text-slate-500">{t("คลังออนไลน์", "Online stock")} {view.online} → {view.online + good}</p>}
       {err && <p className="text-sm text-rose-600">{err}</p>}
-      {!view.can.receive && <Box tone="warning" title={t("ยังไม่มีสิทธิ์รับของเข้า QC", "No QC receive permission")} body={t("ขอสิทธิ์จากหัวหน้าก่อน", "Ask your lead for access")} />}
+      {!ready && !err && <p className="text-center text-xs text-slate-500">{t("กำลังยืนยันบัญชีไลน์…", "Checking your LINE account…")}</p>}
+      {ready && !view.can.receive && <Box tone="warning" title={t("ยังไม่มีสิทธิ์รับของเข้า QC", "No QC receive permission")} body={t("ขอสิทธิ์จากหัวหน้าก่อน", "Ask your lead for access")} />}
 
-      {view.can.receive && (
+      {(!ready || view.can.receive) && (
         <div className="space-y-2">
-          {view.can.sell && <button type="button" onClick={() => void save("o")} disabled={busy !== "" || !cand} className="h-12 w-full rounded-xl bg-emerald-600 text-sm font-semibold text-white disabled:opacity-50">{busy === "o" ? "…" : sellBtn}</button>}
+          {(!ready || view.can.sell) && <button type="button" onClick={() => void save("o")} disabled={!ready || busy !== "" || !cand} className="h-12 w-full rounded-xl bg-emerald-600 text-sm font-semibold text-white disabled:opacity-50">{busy === "o" ? "…" : sellBtn}</button>}
           <div className="flex gap-2">
-            {view.can.sell && !hasBad && <button type="button" onClick={() => void save("c")} disabled={busy !== "" || !cand} className="h-11 flex-1 rounded-xl border border-slate-300 bg-white text-sm text-slate-700 disabled:opacity-50">{busy === "c" ? "…" : t("ตรวจแล้ว ดีหมด", "Checked, all good")}</button>}
-            <button type="button" onClick={() => void save("k")} disabled={busy !== "" || !cand} className="h-11 flex-1 rounded-xl border border-slate-300 bg-white text-sm text-slate-700 disabled:opacity-50">{busy === "k" ? "…" : t("QC อย่างเดียว", "QC only")}</button>
+            {(!ready || view.can.sell) && !hasBad && <button type="button" onClick={() => void save("c")} disabled={!ready || busy !== "" || !cand} className="h-11 flex-1 rounded-xl border border-slate-300 bg-white text-sm text-slate-700 disabled:opacity-50">{busy === "c" ? "…" : t("ตรวจแล้ว ดีหมด", "Checked, all good")}</button>}
+            <button type="button" onClick={() => void save("k")} disabled={!ready || busy !== "" || !cand} className="h-11 flex-1 rounded-xl border border-slate-300 bg-white text-sm text-slate-700 disabled:opacity-50">{busy === "k" ? "…" : t("QC อย่างเดียว", "QC only")}</button>
           </div>
-          {!view.can.sell && <p className="text-xs text-slate-500">{t("ยังไม่มีสิทธิ์ปรับสต็อก — เปิดขายให้หัวหน้าทำในเว็บ", "No stock-adjust permission — your lead can put it on sale on the web")}</p>}
+          {ready && !view.can.sell && <p className="text-xs text-slate-500">{t("ยังไม่มีสิทธิ์ปรับสต็อก — เปิดขายให้หัวหน้าทำในเว็บ", "No stock-adjust permission — your lead can put it on sale on the web")}</p>}
         </div>
       )}
     </>,

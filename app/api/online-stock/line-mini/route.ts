@@ -1,12 +1,12 @@
 /**
  * POST /api/online-stock/line-mini — หน้าเล็ก "รับของเข้า" ในไลน์ (LIFF /a?orl=<sid>) · ไม่ใช้การล็อกอินเว็บ (ไม่มี guardApi)
  *   ทุกคำขอต้องมี id_token ของ LINE → ตรวจกับ LINE ทุกครั้ง → บัญชี ERP ที่ผูกไลน์ → สิทธิ์เท่าบัญชีนั้น (lib/online-receive-line-mini)
- *   JSON { id_token, sid, op }: op=load → { gate } | { view } · op=save {mo_id, good, bad, mode:o|c|k} → { summary, undo_until } · op=undo → { summary }
+ *   JSON { sid, op:"peek" } (ไม่ต้องมี id_token · ให้หน้าขึ้นไว ดูอย่างเดียว) · { id_token, sid, op }: op=load → { gate } | { view } · op=save {mo_id, good, bad, mode:o|c|k} → { summary, undo_until } · op=undo → { summary }
  *   multipart (id_token, sid, file) = แนบรูป → { count }
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { orlMiniAuth, orlMiniLoad, orlMiniPhoto, orlMiniSave, orlMiniUndo } from "@/lib/online-receive-line-mini";
+import { orlMiniAuth, orlMiniLoad, orlMiniPeek, orlMiniPhoto, orlMiniSave, orlMiniUndo } from "@/lib/online-receive-line-mini";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -25,6 +25,12 @@ export async function POST(request: NextRequest) {
     if (multipart) { form = await request.formData(); body = { id_token: form.get("id_token"), sid: form.get("sid") }; }
     else body = (await request.json()) as Record<string, unknown>;
   } catch { return fail("อ่านข้อมูลไม่ได้", 400); }
+  if (!form && body.op === "peek") {
+    const sid0 = str(body.sid);
+    if (!/^[0-9a-f-]{36}$/i.test(sid0)) return fail("ลิงก์ไม่ถูกต้อง", 400);
+    try { const r = await orlMiniPeek(admin, sid0); return r.ok ? ok({ view: r.view }) : fail(r.error, r.status); }
+    catch { return fail("เปิดรายการไม่สำเร็จ ลองใหม่อีกครั้ง", 500); }
+  }
   let auth;
   try { auth = await orlMiniAuth(admin, body.id_token); }
   catch (e) { return fail(e instanceof Error ? e.message : "ยืนยันบัญชี LINE ไม่สำเร็จ", 401); }
