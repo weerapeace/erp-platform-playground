@@ -69,9 +69,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const shelf_id = String(body.shelf_id ?? "");
       const { data: shelf } = await admin.from("qc_shelves").select("kind").eq("id", shelf_id).single();
       if (shelf?.kind === "defect") return NextResponse.json({ error: "ย้ายเข้าชั้นของเสียโดยตรงไม่ได้" }, { status: 400 });
+      const { data: mv } = await admin.from("qc_warehouse_items").select("sku, qty, mo_no").eq("id", item_id).maybeSingle();   // จำนวนชิ้นลงประวัติ (การ์ดเข้า–ออก QC)
       const up = await admin.from("qc_warehouse_items").update({ shelf_id, updated_at: new Date().toISOString() }).eq("id", item_id);
       if (up.error) return NextResponse.json({ error: friendlyDbError(up.error.message) }, { status: 400 });
-      await writeAudit(admin, { action: "qc.move", entityType: "qc_warehouse_items", entityId: item_id, ...actor, metadata: { shelf_id } });
+      await writeAudit(admin, { action: "qc.move", entityType: "qc_warehouse_items", entityId: item_id, ...actor, metadata: { shelf_id, sku: mv?.sku ?? null, qty: Number(mv?.qty) || 0, mo_no: mv?.mo_no ?? null } });
       return NextResponse.json({ error: null });
     }
 
@@ -118,9 +119,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (action === "repair_send") {
       const item_id = String(body.item_id ?? "");
       const repair_by = String(body.repair_by ?? "");
+      const { data: rp } = await admin.from("qc_warehouse_items").select("sku, qty, mo_no").eq("id", item_id).maybeSingle();   // จำนวนชิ้นลงประวัติ
       const up = await admin.from("qc_warehouse_items").update({ status: "repairing", repair_by, updated_at: new Date().toISOString() }).eq("id", item_id);
       if (up.error) return NextResponse.json({ error: friendlyDbError(up.error.message) }, { status: 400 });
-      await writeAudit(admin, { action: "qc.repair", entityType: "qc_warehouse_items", entityId: item_id, ...actor, metadata: { sub: "send", repair_by } });
+      await writeAudit(admin, { action: "qc.repair", entityType: "qc_warehouse_items", entityId: item_id, ...actor, metadata: { sub: "send", repair_by, sku: rp?.sku ?? null, qty: Number(rp?.qty) || 0, mo_no: rp?.mo_no ?? null } });
       return NextResponse.json({ error: null });
     }
     if (action === "repair_cancel") {

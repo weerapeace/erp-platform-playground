@@ -22,8 +22,6 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { tr } from "@/lib/lang";
 import { QcDashboard, type QcKpi } from "./dashboard";
-import { findBinByCode } from "@/lib/warehouse-layout";
-import { loadWarehouseLayout } from "@/components/warehouse-bin-picker/shared";
 import dynamic from "next/dynamic";
 
 // ป๊อปเลือกชั้นวางจากผัง 3D (ของกลาง) — โหลดตอนกดเท่านั้น
@@ -413,13 +411,15 @@ export default function QcWarehousePage() {
   const showHolderName = (hid: string | null) => {
     setShelfHolderLabel(hid ? "…" : "");
     if (!hid) return;
-    loadWarehouseLayout().then((d) => { const r = d.racks.find((x) => x.id === hid); const it = d.items.find((x) => x.id === hid); setShelfHolderLabel(r?.code ?? it?.label ?? t("(ไม่พบในผัง — อาจถูกลบ)", "(not in plan — maybe deleted)")); }).catch(() => setShelfHolderLabel(t("(โหลดผังไม่ได้)", "(couldn't load plan)")));
+    // คลังผัง 3D โหลดตอนใช้จริง (ไม่ลากเข้าหน้าตั้งแต่เปิด · ตรวจความเร็ว 2026-12-19)
+    import("@/components/warehouse-bin-picker/shared").then((m) => m.loadWarehouseLayout()).then((d) => { const r = d.racks.find((x) => x.id === hid); const it = d.items.find((x) => x.id === hid); setShelfHolderLabel(r?.code ?? it?.label ?? t("(ไม่พบในผัง — อาจถูกลบ)", "(not in plan — maybe deleted)")); }).catch(() => setShelfHolderLabel(t("(โหลดผังไม่ได้)", "(couldn't load plan)")));
   };
   const openAddShelf = () => { setShelfName(""); setShelfKind("store"); setShelfHolder(null); setShelfHolderLabel(""); setShelfCap(""); setShelfModal({ mode: "add" }); };
   const openEditShelf = (shelf: ShelfWithItems) => { setShelfName(shelf.name); setShelfKind(shelf.kind); setShelfHolder(shelf.wh_holder_id ?? null); showHolderName(shelf.wh_holder_id ?? null); setShelfCap(shelf.capacity ? String(shelf.capacity) : ""); setShelfModal({ mode: "edit", shelf }); };
   const pickHolderCode = async (code: string) => {
     setHolderPick(false);
     try {
+      const [{ loadWarehouseLayout }, { findBinByCode }] = await Promise.all([import("@/components/warehouse-bin-picker/shared"), import("@/lib/warehouse-layout")]);
       const d = await loadWarehouseLayout();
       const ref = findBinByCode(d, code);
       if (!ref) { toast.error(t("ไม่พบช่องนี้ในผัง", "That slot isn't in the plan")); return; }
