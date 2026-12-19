@@ -4,7 +4,7 @@
  *   POST { action: "preview", lines } → ยอดเดิม/ใหม่/ส่วนต่าง/ข้อผิดพลาด (ยังไม่บันทึก) · stock.view
  *   POST { action: "apply", lines, reason, note?, source } → บันทึกทั้งชุด · stock.adjust
  *   POST { action: "undo", batch } → ย้อนทั้งชุด · stock.adjust
- *   POST { action: "transfer", lines:[{sku_id,qty}], from, to, undo_of? } → โอนคลัง · stock.adjust
+ *   POST { action: "transfer", lines:[{sku_id,qty,note?}], from, to, undo_of? } → โอนคลัง · stock.adjust (note = เลขใบสั่งงาน)
  *   POST { action: "compare", tool: zort|bigseller, rows:[{code,qty,name?}], file? } → เทียบยอด (อ่านอย่างเดียว) · stock.view
  *   POST { action: "decide", tool, items:[{code, decision: use|stop|non|later|null, sku_id?, name?}], undo? } → คำตัดสินรหัสที่ไม่พบ SKU (ย้อนได้ด้วยค่า previous) · stock.adjust · audit
  *   ลง ledger กลาง (erp_stock_post_internal) · ไม่ส่งอะไรขึ้นร้าน
@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(await undoAdjust(admin, String(body.batch ?? ""), actor));
       }
       case "transfer": {
-        const lines = Array.isArray(body.lines) ? (body.lines as { sku_id?: unknown; qty?: unknown }[]).map((l) => ({ sku_id: String(l.sku_id ?? ""), qty: Number(l.qty) })).filter((l) => l.sku_id).slice(0, 2000) : [];
+        const lines = Array.isArray(body.lines) ? (body.lines as { sku_id?: unknown; qty?: unknown; note?: unknown }[]).map((l) => ({ sku_id: String(l.sku_id ?? ""), qty: Number(l.qty), note: l.note ? String(l.note) : null })).filter((l) => l.sku_id).slice(0, 2000) : [];
         if (!lines.length) return NextResponse.json({ error: "ยังไม่มีรายการ" }, { status: 400 });
         return NextResponse.json(await transferStock(admin, { lines, from: String(body.from ?? ""), to: String(body.to ?? ""), actor, undoOf: body.undo_of ? String(body.undo_of) : null }));
       }

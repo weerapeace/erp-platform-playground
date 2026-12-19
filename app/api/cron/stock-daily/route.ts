@@ -17,6 +17,7 @@ import { loadOnlineStock } from "@/lib/online-stock-server";
 import { shopStockQty } from "@/lib/dead-stock";
 import { STOCK_DAILY_TABLE } from "@/lib/reorder-server";
 import { notifyStaleCounts } from "@/lib/stock-count-round-server";
+import { notifyPresaleOverdue } from "@/lib/online-receive-server";
 import { runPlatformWhDaily } from "@/lib/platform-warehouse-reconcile-server";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +44,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   // พ่วง: เตือนรอบนับสต๊อกที่เปิดค้างเกิน 7 วัน (กระดิ่งกลาง · วันละครั้งต่อรอบ · lib/stock-count-round-server) — พังก็ไม่กระทบการจดสต๊อก
   await notifyStaleCounts(admin).catch((e) => console.error("[cron/stock-daily] stale counts", e));
+  // เปิดขายก่อนตรวจ QC ค้างเกิน 3 วัน → กระดิ่ง QC (lib/online-receive-server · เจ้าของเลือก 2026-12-19 ข้อเสนอ 3)
+  await notifyPresaleOverdue(admin).catch((e) => console.error("[cron/stock-daily] presale overdue", e));
 
   try {
     const stock = await loadOnlineStock(admin);

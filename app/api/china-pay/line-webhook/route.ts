@@ -13,6 +13,7 @@
  * งานที่ 6 "ไลน์บริษัท": แชท 1:1 ของบอทที่ตั้งเป็นไลน์บริษัท (line_config.company_bot) → lib/line-company-server
  *  (แยกคน พนักงาน/ลูกค้า/ไม่รู้จัก · ตอบปุ่มเมนูล่างจอ · ส่งแชทลูกค้าต่อเข้าห้องแชทรวม) — docs/line-company-oa.md
  * งานที่ 9 "บอท Ref": หัวหน้าแท็กบอท + ส่งรูปในกลุ่มที่ตั้งไว้ → ถามด้วยปุ่มตอบด่วน → เปิดงาน/แนบงาน/แผนคอนเทนต์ (lib/line-ref-bot-server)
+ * งานที่ 10 "รับของเข้าออนไลน์": ข้อความในกลุ่ม slot online_receive → บอทถาม "ใช่ตัวนี้ไหม" → "เปิดขายเลยไหม" (lib/online-receive-line-server)
  * งานที่ 3 "งานออกแบบจากไลน์": ข้อความ+รูปในกลุ่ม slot design_intake → ของกลาง lib/design-line-inbox
  *  (ของคนเดิมใน 5 นาที = ร่างเดียว → AI เดาชื่อ/แบรนด์/วันส่ง → กล่อง "จากไลน์" บน Design Dashboard → ตอบกลับในกลุ่ม)
  *
@@ -41,6 +42,8 @@ import { companyBot, companyBotKeyOf, handleCompanyEvents, pickCompanyEvents } f
 import { handleTaskGroupAsks, pickTaskGroupAsks } from "@/lib/line-task-group-server";
 import { handleCustomerFileEvents, lineBusyGroups, pickCustomerFileEvents } from "@/lib/customer-files-line";
 import { handleRefBotEvents, loadRefBotSettings, pickRefBotEvents, refBotKeyOf } from "@/lib/line-ref-bot-server";
+import { handleOnlineReceiveEvents, pickOnlineReceiveEvents } from "@/lib/online-receive-line-server";
+import { ONLINE_RECEIVE_LINE_SLOT } from "@/lib/online-receive-line";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -130,6 +133,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const problemEvents = lineBotKeyFor(cur, PROBLEM_INTAKE_SLOT) === bot.key ? pickProblemEvents(botCfg, events) : [];
     if (problemEvents.length > 0) {
       after(() => handleProblemEvents(admin, botCfg, problemEvents).catch((e) => console.error("[line-webhook] problem inbox", e)));
+    }
+
+    // งานที่ 10 "รับของเข้าออนไลน์": กลุ่ม slot online_receive · เฉพาะบอทที่ดูแลกลุ่มนี้ · ตอบด้วย reply เท่านั้น (ฟรี)
+    //   คนพิมพ์ต้องผูกไลน์กับบัญชี ERP + มีสิทธิ์ qc.receive · ปุ่มอ้าง uuid + กลุ่มตรง + คนกดต้องเป็นคนพิมพ์ (lib/online-receive-line-server)
+    const receiveEvents = bot.token && lineBotKeyFor(cur, ONLINE_RECEIVE_LINE_SLOT) === bot.key ? pickOnlineReceiveEvents(botCfg, events) : [];
+    if (receiveEvents.length > 0) {
+      after(() => handleOnlineReceiveEvents(admin, String(bot.token), receiveEvents).catch((e) => console.error("[line-webhook] online receive", e)));
     }
 
     // ถามงานในกลุ่ม: "เหลืองานอะไรบ้าง" ในกลุ่มงาน Creative → การ์ดยอดรวม + ลิงก์หน้าเล็กทั้งทีม (lib/line-task-group-server)

@@ -3,7 +3,7 @@
 /**
  * 🎯 useScanFocus + ScanReadyBadge — ของกลาง: "เปิดหน้าที่มีช่องสแกน = เคอร์เซอร์อยู่ในช่องยิงเลย" (เจ้าของสั่ง 2026-12-01)
  *   เจ้าของเลือก: ใช้กับ สแกนรับคืน · สถานีแพ็ค · นับสต๊อก · POS · /scan + ข้อเสนอ 1-4
- *   1) กดปุ่มอื่นเสร็จ / สลับหน้าต่างกลับมา → เคอร์เซอร์กลับช่องยิงเอง
+ *   1) กดปุ่มอื่นเสร็จ / สลับหน้าต่างกลับมา / ปิดป๊อป → เคอร์เซอร์กลับช่องยิงเอง
  *      ไม่แย่งตอนพิมพ์ช่องอื่น (input/textarea/select/contenteditable) · ไม่แย่งตอนมีป๊อปที่ช่องนี้ไม่ได้อยู่ข้างใน
  *   2) ป้าย "พร้อมยิง" (เขียว) / "เคอร์เซอร์หลุด — คลิกเพื่อกลับ" (เหลือง) = <ScanReadyBadge>
  *   3) ยิงได้แม้เคอร์เซอร์หลุด = ใช้คู่ useScanGun (ของกลางเดิม)
@@ -56,12 +56,16 @@ export function useScanFocus(ref: RefObject<HTMLInputElement | null>, opts: { en
       esc.current?.();
     };
     refocus(); track();
+    // ป๊อปปิด (ERPModal อยู่ใต้ body ตรง ๆ) → เคอร์เซอร์กลับช่องยิงเอง (เจ้าของสั่ง 2026-12-19: "ให้เคอร์เซอร์เด้งตรงนี้ตลอด")
+    const mo = new MutationObserver((recs) => { if (recs.some((m) => [...m.removedNodes].some((n) => n instanceof HTMLElement && (n.hasAttribute("data-erp-modal") || !!n.querySelector("[data-erp-modal]"))))) later(); });
+    mo.observe(document.body, { childList: true });
     window.addEventListener("focus", later);
     document.addEventListener("click", later);
     document.addEventListener("focusin", track);
     document.addEventListener("focusout", track);
     window.addEventListener("keydown", onKey, true);
     return () => {
+      mo.disconnect();
       window.removeEventListener("focus", later);
       document.removeEventListener("click", later);
       document.removeEventListener("focusin", track);

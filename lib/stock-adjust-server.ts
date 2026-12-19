@@ -150,8 +150,9 @@ export async function undoAdjust(admin: Admin, batchId: string, actor: Actor): P
   return { undone, skipped };
 }
 
-/** โอนคลัง (เช่น คลังสินค้าสำเร็จ → คลังออนไลน์) — ทีละหลายรายการ · ย้อน = โอนกลับ (ชุดเดียวกัน) */
-export async function transferStock(admin: Admin, opts: { lines: { sku_id: string; qty: number }[]; from: string; to: string; actor: Actor; undoOf?: string | null }): Promise<{ batch: string; moved: number; skipped: { sku_id: string; error: string }[] }> {
+/** โอนคลัง (เช่น คลังสินค้าสำเร็จ → คลังออนไลน์) — ทีละหลายรายการ · ย้อน = โอนกลับ (ชุดเดียวกัน)
+ *  note ต่อบรรทัด (ไม่บังคับ) = เลขใบสั่งงาน — หน้ารับสินค้าเข้า (ออนไลน์) ใช้นับว่าใบสั่งงานไหนเข้าออนไลน์ไปแล้วเท่าไร */
+export async function transferStock(admin: Admin, opts: { lines: { sku_id: string; qty: number; note?: string | null }[]; from: string; to: string; actor: Actor; undoOf?: string | null }): Promise<{ batch: string; moved: number; skipped: { sku_id: string; error: string }[] }> {
   const whs = await warehouses(admin);
   const f = whs.get(opts.from.toUpperCase()); const t = whs.get(opts.to.toUpperCase());
   if (!f || !t || f.id === t.id) throw new Error("เลือกคลังต้นทาง/ปลายทางให้ถูก");
@@ -169,7 +170,7 @@ export async function transferStock(admin: Admin, opts: { lines: { sku_id: strin
     if (!(q > 0)) { skipped.push({ sku_id: l.sku_id, error: "จำนวนต้องมากกว่า 0" }); continue; }
     if (sets.has(l.sku_id)) { skipped.push({ sku_id: l.sku_id, error: "เป็นชุดสินค้า — โอนที่ชิ้นในชุดแทน" }); continue; }
     if ((have.get(l.sku_id) ?? 0) < q) { skipped.push({ sku_id: l.sku_id, error: `${f.code} มีไม่พอ (${have.get(l.sku_id) ?? 0})` }); continue; }
-    const err = await post(admin, { type: "transfer", sku_id: l.sku_id, from: f.id, to: t.id, qty: q, ref: REF_TRANSFER, refId: opts.undoOf ?? batch, label: opts.undoOf ? `ย้อนโอน ${t.code} → ${f.code}` : `โอน ${f.code} → ${t.code}`, note: null, actor: opts.actor.name });
+    const err = await post(admin, { type: "transfer", sku_id: l.sku_id, from: f.id, to: t.id, qty: q, ref: REF_TRANSFER, refId: opts.undoOf ?? batch, label: opts.undoOf ? `ย้อนโอน ${t.code} → ${f.code}` : `โอน ${f.code} → ${t.code}`, note: l.note ? String(l.note).slice(0, 80) : null, actor: opts.actor.name });
     if (err) skipped.push({ sku_id: l.sku_id, error: err }); else { moved++; have.set(l.sku_id, (have.get(l.sku_id) ?? 0) - q); }
   }
   await writeAudit(admin, { action: "update", entityType: "erp_playground_stock_movements", entityId: null, actorId: opts.actor.id, actorName: opts.actor.name, metadata: { what: opts.undoOf ? "stock_transfer_undo" : "stock_transfer", batch, from: f.code, to: t.code, moved, skipped: skipped.slice(0, 20), changes: opts.lines.slice(0, 50).map((l) => ({ field: `${l.sku_id}`, old: f.code, new: `${t.code} ×${l.qty}` })) } });

@@ -50,6 +50,8 @@ export const PORTAL_GROUPS: PortalGroup[] = [
       { key: "listing", label: "ลงสินค้าขึ้นร้าน", hint: "เตรียม + ส่งสินค้าขึ้นร้าน", href: "/master/platform-listing", icon: "upload", perm: "products.platforms.view" },
       { key: "sku_where", label: "สินค้าเราขายที่ไหน", hint: "รุ่นเรา × ทุกร้าน", href: "/master/platform-sku", icon: "map", perm: "products.platforms.view" },
       { key: "online_stock", label: "คลังสินค้าออนไลน์", hint: "ยอดแต่ละร้าน · ใกล้หมด · ไม่ตรงกัน", href: "/master/online-stock", icon: "warehouse", perm: "products.platforms.view" },
+      { key: "online_receive", label: "รับสินค้าเข้า (ออนไลน์)", hint: "รับของ Louis Montini · Pixie Dustie เข้าคลังออนไลน์ ตามใบสั่งผลิต / ใบสั่งซื้อ", href: "/master/online-receive", icon: "box", perm: "stock.view" },
+      { key: "online_receive_line", label: "บอทไลน์รับของ", hint: "เลือกกลุ่มไลน์ที่พนักงานพิมพ์รับของ (ยืนยัน 2 ครั้ง · เปิดขายก่อนตรวจ QC)", href: "/master/online-receive?line=1", icon: "message-circle", perm: "admin.users" },
       { key: "stock_sync", label: "ซิงค์สต๊อก (เทียบยอด)", hint: "เทียบสต๊อกระบบกับร้าน", href: "/master/stock-sync", icon: "exchange", perm: "products.platforms.view" },
       { key: "reorder", label: "แนะนำสั่งซื้อ / สั่งผลิต", hint: "ของจะหมดเมื่อไหร่ · ควรสั่งเท่าไร · เปิดใบขอซื้อ/สั่งผลิต", href: "/master/reorder", icon: "shopping-cart", perm: "products.platforms.view" },
       { key: "dead_stock", label: "สินค้าจมทุน + ขายดี", hint: "ไม่ขาย 7 วัน–1 ปี · มูลค่าที่จม · ขายดีประจำเดือน", href: "/master/dead-stock", icon: "box", perm: "products.platforms.view" },

@@ -17,6 +17,7 @@ import type { SkuPickerValue } from "@/components/pickers";
 import { apiFetch } from "@/lib/api";
 import { useViewPref } from "@/lib/use-view-pref";
 import { BoardLineSettings } from "@/components/board-line-settings";
+import { PresaleCheckBanner } from "@/components/online-receive/presale-banner";
 import { SearchableSelect } from "@/components/searchable-select";
 import type { QcShelf, QcItem, QcReason, QcSource, QcQueueCard, QcDeskCard } from "@/app/api/qc-warehouse/route";
 import type { DefectLog } from "@/app/api/qc-warehouse/defect-history/route";
@@ -583,6 +584,7 @@ export default function QcWarehousePage() {
           <button onClick={toggleMax} title={isMax ? "ย่อกลับ (โชว์เมนู)" : "เต็มจอ (ซ่อนเมนูซ้าย/บน)"} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">{isMax ? "🗗" : "⛶"}</button>
         </div>
       </div>
+      <PresaleCheckBanner />
 
       {loading ? <LoadingState /> : view === "board" ? (
       <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4">

@@ -15,7 +15,7 @@
 export type LineSlotKey =
   | "production" | "qc"
   | "purchase_request" | "purchase_order" | "goods_receipt" | "purchase_capture"
-  | "creative" | "design_intake" | "design_idea" | "bills" | "transfers" | "webshop" | "cats" | "problem_intake";
+  | "creative" | "design_intake" | "design_idea" | "bills" | "transfers" | "webshop" | "cats" | "problem_intake" | "online_receive";
 
 export type LineSlotDef = { key: LineSlotKey; label: string; icon: string };
 
@@ -44,6 +44,7 @@ export const LINE_SLOTS: Record<LineSlotKey, LineSlotDef> = {
   transfers:        { key: "transfers",        label: "กลุ่มโอนเงิน/เรต",         icon: "💱" },
   webshop:          { key: "webshop",          label: "กลุ่มเว็บร้าน (ออเดอร์ออนไลน์)", icon: "🛍" },
   cats:             { key: "cats",             label: "กลุ่มแมว (ทะเบียนแมว)",        icon: "🐾" },
+  online_receive:   { key: "online_receive",   label: "กลุ่มรับของเข้าออนไลน์ (บอทถาม-ยืนยัน 2 ครั้ง · หน้ารับสินค้าเข้า ออนไลน์)", icon: "📦" },
   problem_intake:   { key: "problem_intake",   label: "กลุ่มแจ้งปัญหาออเดอร์ (เข้ากล่อง \"จากไลน์\" แท็บปัญหา หน้ารับคืน)", icon: "⚠️" },
 };
 
@@ -59,7 +60,7 @@ export const LINE_SYSTEMS: LineSystemDef[] = [
     ],
   },
   {
-    key: "qc", label: "QC", icon: "🔍", slots: ["qc"],
+    key: "qc", label: "QC", icon: "🔍", slots: ["qc", "online_receive"],
     events: [
       { key: "qc_pending", label: "มีงานรอ QC", slot: "qc", icon: "📥" },
       { key: "qc_defect",  label: "พบของเสีย",   slot: "qc", icon: "⚠️" },
