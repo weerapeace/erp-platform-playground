@@ -146,7 +146,7 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
     { key: "history", label: t("ประวัติ", "History"), icon: "i:history" },
   ];
 
-  const toggle = (k: "require_trigger" | "confirm_item" | "ask_sale" | "suggest_near" | "over_button" | "ask_qty" | "trial_no_perm", th: string, en: string, sub?: [string, string]) => (
+  const toggle = (k: "require_trigger" | "confirm_item" | "ask_sale" | "suggest_near" | "over_button" | "ask_qty" | "bare_number" | "trial_no_perm", th: string, en: string, sub?: [string, string]) => (
     <label className="flex items-start gap-2 py-2 border-t border-slate-100 first:border-t-0 text-sm">
       <input type="checkbox" checked={form[k]} onChange={(e) => set(k, e.target.checked)} className="mt-0.5" />
       <span>{t(th, en)}{sub && <span className="block text-xs text-slate-500">{t(sub[0], sub[1])}</span>}</span>
@@ -202,7 +202,8 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
         {toggle("suggest_near", "รหัสผิด → เสนอตัวใกล้เคียง", "Typo → suggest close matches")}
         <div className="flex items-center gap-2 py-2 border-t border-slate-100 text-sm">{t("จำนวนตัวเลือกที่ให้เลือก", "Options shown")} {numSel("suggest_max", [1, 2, 3, 4, 5, 6, 8, 10])}</div>
         {toggle("over_button", "กรอกเกินที่รอ QC → ปุ่ม “รับเท่าที่รอ”", "Over quantity → “receive what's waiting” button", ["ปิด = ให้พิมพ์ใหม่", "Off = ask to retype"])}
-        {toggle("ask_qty", "ลืมใส่จำนวน → บอกให้ใส่", "Missing quantity → ask for it", ["ปิด = เงียบ", "Off = stay silent"])}
+        {toggle("ask_qty", "ลืมใส่จำนวน → ถามจำนวน", "Missing quantity → ask for it", ["พนักงานตอบแค่ตัวเลข เช่น 30 แล้วบอทถามยืนยันต่อ · ปิด = เงียบ", "Staff reply with just a number, then the bot confirms · off = silent"])}
+        {toggle("bare_number", "เลขโดด ๆ หลังรหัส = จำนวน", "Bare number after code = quantity", ["เช่น “WK44 30” = รับ 30 (ไม่ต้องมีคำว่าเข้า)", "e.g. “WK44 30” = receive 30 (no keyword needed)"])}
         {toggle("trial_no_perm", "โหมดทดลอง ไม่ต้องมีสิทธิ์", "Trial needs no permission", ["ใครผูกไลน์ก็ลองได้ (ฝึกพนักงาน)", "Anyone with LINE linked can practise"])}
         <div className="flex items-center gap-2 py-2 border-t border-slate-100 text-sm">{t("ใบตัวอย่าง MO-ทดลอง", "Sample trial orders")} {numSel("sample_count", [0, 1, 2, 3, 4, 5, 6, 8, 10])}</div>
         <div className="flex items-center gap-2 py-2 border-t border-slate-100 text-sm">{t("ยกเลิกในไลน์ได้ภายใน", "Undo in LINE within")} {numSel("undo_minutes", [1, 3, 5, 10, 15, 30, 60, 120])} {t("นาที", "min")}</div>
@@ -234,7 +235,7 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
           <button type="button" onClick={() => void runTest()} disabled={testing || !testText.trim()} className="h-9 px-4 rounded-md bg-slate-800 text-white text-sm disabled:opacity-50">{testing ? t("กำลังลอง…", "Testing…") : t("ลอง", "Try")}</button>
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {["TTM131 ดำ เข้า 50", "ทดลอง รับงาน TTM131 สีดำ 100 ใบ", "TTM133 เข้า 5", "TTM131 ดำ", "ยกเลิก"].map((x) => <button key={x} type="button" onClick={() => setTestText(x)} className="text-[11px] px-2 py-0.5 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">{x}</button>)}
+          {["WK44 30", "TTM131 ดำ เข้า 50", "ทดลอง รับงาน TTM131 สีดำ 100 ใบ", "TTM133 เข้า 5", "TTM131 ดำ", "ยกเลิก"].map((x) => <button key={x} type="button" onClick={() => setTestText(x)} className="text-[11px] px-2 py-0.5 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">{x}</button>)}
         </div>
         {testOut && (
           <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5">

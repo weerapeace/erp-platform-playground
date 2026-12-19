@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ORL_DEFAULTS, cleanOrlSettings, validateOrlSettings, diffOrlSettings, fillMsg } from "@/lib/online-receive-line-settings";
-import { parseReceiveText, splitPrefixes, isUndoText, analyzeText, type LineCandidate } from "@/lib/online-receive-line";
+import { parseReceiveText, parseQtyOnly, splitPrefixes, isUndoText, analyzeText, type LineCandidate } from "@/lib/online-receive-line";
 
 const cand = (code: string, waiting: number, extra: Partial<LineCandidate> = {}): LineCandidate =>
   ({ mo_id: code, mo_no: `MO-2026-${code}`, code, name: `${code} สีดำ`, waiting, image: null, ...extra } as LineCandidate);
@@ -28,7 +28,7 @@ describe("ค่าตั้งบอทไลน์รับของ", () => {
     const s = { ...ORL_DEFAULTS, good_words: [...ORL_DEFAULTS.good_words, "ส่ง"], units: [...ORL_DEFAULTS.units, "โหล"] };
     expect(parseReceiveText("TTM131 ส่ง 7", s)?.good).toBe(7);
     expect(parseReceiveText("TTM131 3 โหล", s)?.good).toBe(3);
-    expect(parseReceiveText("TTM131 ส่ง 7")).toBeNull();
+    expect(parseReceiveText("TTM131 ส่ง 7", { ...ORL_DEFAULTS, bare_number: false })).toBeNull();
   });
   it("คำเรียก: บังคับแล้วไม่ขึ้นต้น = ไม่ผ่าน · ทดลองสลับลำดับได้", () => {
     const s = { ...ORL_DEFAULTS, require_trigger: true };
@@ -50,5 +50,30 @@ describe("ค่าตั้งบอทไลน์รับของ", () => {
     const r = analyzeText("TTM131 เข้า 5", { ...ORL_DEFAULTS, require_trigger: true }, cands);
     expect(r.reply).toBeNull();
     expect(r.lines[0].tone).toBe("stop");
+  });
+});
+
+describe("เลขโดด ๆ = จำนวน + ตอบแค่จำนวน (เจ้าของขอ 2026-12-19)", () => {
+  it("“WK44 30” / “ทดลอง รับงาน wk44 30” = 30", () => {
+    expect(parseReceiveText("WK44 30")).toMatchObject({ good: 30, tokens: ["wk44"] });
+    expect(parseReceiveText("รับงาน wk44 30")?.good).toBe(30);
+    expect(parseReceiveText("TTM 131 ดำ 12")).toMatchObject({ good: 12, tokens: ["ttm131", "ดำ"] });
+    expect(parseReceiveText("TTM131-04 30")?.good).toBe(30);
+  });
+  it("ไม่มีรหัส / ปิดค่าตั้ง = ไม่เดา", () => {
+    expect(parseReceiveText("กินข้าว 30")).toBeNull();
+    expect(parseReceiveText("WK44 30", { ...ORL_DEFAULTS, bare_number: false })).toBeNull();
+    expect(parseReceiveText("WK44")).toBeNull();
+  });
+  it("ตอบแค่จำนวน", () => {
+    expect(parseQtyOnly("30")).toEqual({ good: 30, bad: [] });
+    expect(parseQtyOnly("30 ใบ ค่ะ")).toEqual({ good: 30, bad: [] });
+    expect(parseQtyOnly("เข้า 29 เสีย 1 ด้ายหลุด")).toMatchObject({ good: 29, bad: [{ qty: 1 }] });
+    expect(parseQtyOnly("WK44 30")).toBeNull();
+    expect(parseQtyOnly("0")).toBeNull();
+  });
+  it("ข้อความบอทเป็นผู้หญิง", () => {
+    expect(ORL_DEFAULTS.msgs.pick_guess).toContain("คะ?");
+    expect(JSON.stringify(ORL_DEFAULTS.msgs)).not.toContain("ครับ");
   });
 });

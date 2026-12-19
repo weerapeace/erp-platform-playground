@@ -51,6 +51,16 @@ export const isUndoText = (t: string, s: Pick<OrlSettings, "undo_words"> = ORL_D
   new RegExp(`^${alt(s.undo_words)}$`, "i").test(normalize(t));
 
 const fillerRe = (s: OrlSettings) => new RegExp(`(?:^|\\s)${alt([...s.filler_words, ...s.good_words])}(?=\\s|$)`, "gi");
+const CODE_RE = /[A-Za-z]{1,6}\s*-?\s*\d{1,6}[A-Za-z]{0,3}(?:-\d{1,3})?/g;
+/** ตอบแค่จำนวน (หลังบอทถาม "ลืมใส่จำนวน"): "30" / "เข้า 30" / "30 ใบ" / "เข้า29 เสีย1 ด้ายหลุด" · มีชื่อสินค้าปน = null */
+export function parseQtyOnly(raw: string, s: OrlSettings = ORL_DEFAULTS): { good: number; bad: QcBad[] } | null {
+  const text = normalize(raw);
+  if (!text || text.length > 120) return null;
+  const bare = new RegExp(`^(\\d{1,5})\\s*(?:${alt(s.units)})?$`, "i").exec(text.replace(fillerRe(s), " ").trim());
+  if (bare) return Number(bare[1]) > 0 ? { good: Number(bare[1]), bad: [] } : null;
+  const p = parseReceiveText(text, s);
+  return p && !p.query && !p.mo_no ? { good: p.good, bad: p.bad } : null;
+}
 const moOf = (text: string) => {
   const moM = /MO-?\d{4}-?\d{3,6}/i.exec(text);
   return { moM, mo_no: moM ? moM[0].toUpperCase().replace(/^MO-?(\d{4})-?(\d+)$/, "MO-$1-$2") : null };
@@ -78,6 +88,18 @@ export function parseReceiveText(raw: string, s: OrlSettings = ORL_DEFAULTS): Pa
   const unit = kw || !s.units.length ? null : new RegExp(`(?:^|\\s)(\\d{1,5})\\s*${UNIT_REQ}(?=\\s|$)`, "i").exec(rest);
   const hit = kw ?? unit;
   if (hit) { good = Number(hit[1]); rest = rest.replace(hit[0], " "); }
+  else if (s.bare_number && !bad.length) {
+    // "WK44 30" → 30 = จำนวน (เลขโดด ๆ ที่ไม่ใช่ส่วนของรหัส/เลขใบ · ต้องมีรหัสในข้อความ กันแชตทั่วไป)
+    const masked = rest.replace(/MO-?\d{4}-?\d{3,6}/gi, (m) => " ".repeat(m.length)).replace(CODE_RE, (m) => " ".repeat(m.length));
+    if (masked !== rest) {
+      const nums = [...masked.matchAll(/(?:^|\s)(\d{1,5})(?=\s|$)/g)];
+      const m = nums[nums.length - 1];
+      if (m && m.index != null) {
+        const at = m.index + m[0].length - m[1].length;
+        good = Number(m[1]); rest = rest.slice(0, at) + " " + rest.slice(at + m[1].length);
+      }
+    }
+  }
   if (!good && !bad.length) return null;
   const { moM, mo_no } = moOf(text);
   const query = (moM ? rest.replace(moM[0], " ") : rest).replace(fillerRe(s), " ").replace(/[/,:]+/g, " ").replace(/\s+/g, " ").trim();
@@ -207,7 +229,7 @@ export function confirmItemMessage(sid: string, c: LineCandidate, p: { good: num
 /** ไม่แน่ใจ: ให้เลือก (สูงสุด 3 ตัว พร้อมรูป) */
 export function pickItemMessage(sid: string, list: LineCandidate[], img: (c: LineCandidate) => string | null, p: { good: number; bad: QcBad[] }): Msg {
   return {
-    type: "flex", altText: `ตัวไหนครับ? ${list.map((c) => c.code).join(" / ")}`.slice(0, 400),
+    type: "flex", altText: `ตัวไหนคะ? ${list.map((c) => c.code).join(" / ")}`.slice(0, 400),
     contents: { type: "carousel", contents: list.map((c, i) => productBubble(c, img(c), [qtyLine(p.good, p.bad)], {
       type: "box", layout: "vertical", contents: [{ type: "button", style: "primary", height: "sm", color: "#ea580c", action: { type: "postback", label: "ตัวนี้", data: orlData("p", sid, String(i)), displayText: `ตัวนี้ ${c.code}` } }],
     })) },
@@ -275,7 +297,7 @@ export function analyzeText(raw: string, s: OrlSettings, cands: LineCandidate[])
     if (nq && s.ask_qty) {
       const { list, confident } = rankCandidates(nq, pool, s.suggest_max);
       const hint = confident && list[0] ? `\n${fillMsg(s.msgs.found_hint, { รหัส: list[0].code, ใบสั่งงาน: list[0].mo_no, รอ: list[0].waiting })}` : "";
-      lines.push({ tone: "warn", th: "ลืมใส่จำนวน → บอกให้ใส่", en: "Missing quantity → asks for it" });
+      lines.push({ tone: "warn", th: "ลืมใส่จำนวน → ถามจำนวน (ตอบแค่ตัวเลขได้ แล้วบอทถามยืนยันต่อ)", en: "Missing quantity → asks; reply with just a number, then the bot confirms" });
       return { lines, reply: fillMsg(s.msgs.no_qty, { คำค้น: nq.query || "TTM131 ดำ", ทดลอง: trial ? `${s.trial_words[0]} ` : "" }) + hint };
     }
     if (trial) { lines.push({ tone: "warn", th: "อ่านไม่ออก → บอกรูปแบบ", en: "Can't read → shows the format" }); return { lines, reply: s.msgs.trial_help }; }

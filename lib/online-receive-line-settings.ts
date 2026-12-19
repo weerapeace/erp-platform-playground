@@ -26,6 +26,7 @@ export type OrlSettings = {
   suggest_max: number;
   over_button: boolean;
   ask_qty: boolean;
+  bare_number: boolean;      // ตัวเลขโดด ๆ หลังรหัส = จำนวนของดี ("WK44 30")
   trial_no_perm: boolean;
   sample_count: number;
   undo_minutes: number;
@@ -36,7 +37,7 @@ export const ORL_MSG_LABEL: Record<OrlMsgKey, { th: string; en: string; vars: st
   trial_badge: { th: "ป้ายโหมดทดลอง", en: "Trial badge", vars: "" },
   confirm_q: { th: "ถามใช่ตัวนี้ไหม (ในการ์ด)", en: "Confirm item (in card)", vars: "" },
   pick_guess: { th: "รหัสผิด → เสนอตัวใกล้เคียง", en: "Typo → close matches", vars: "{คำค้น}" },
-  no_qty: { th: "ลืมใส่จำนวน", en: "Missing quantity", vars: "{คำค้น} {ทดลอง}" },
+  no_qty: { th: "ลืมใส่จำนวน (ถาม แล้วตอบแค่ตัวเลขได้)", en: "Missing quantity (reply with just a number)", vars: "{คำค้น} {ทดลอง}" },
   found_hint: { th: "บอกว่าเจอตัวไหน (ต่อท้ายลืมจำนวน)", en: "Found item hint", vars: "{รหัส} {ใบสั่งงาน} {รอ}" },
   trial_help: { th: "โหมดทดลองอ่านไม่ออก", en: "Trial: can't read", vars: "" },
   not_found: { th: "ไม่เจอสินค้า", en: "Not found", vars: "{คำค้น} {จำนวนใบ}" },
@@ -55,11 +56,11 @@ export const ORL_MSG_LABEL: Record<OrlMsgKey, { th: string; en: string; vars: st
 export const ORL_DEFAULT_MSGS: Record<OrlMsgKey, string> = {
   trial_badge: "🧪 ทดลอง — ไม่แตะสต็อกจริง",
   confirm_q: "ใช่ตัวนี้ไหม?",
-  pick_guess: "ไม่เจอ \"{คำค้น}\" ตรง ๆ — หมายถึงตัวไหนครับ? (ใกล้เคียงที่รอ QC)",
-  no_qty: "ลืมใส่จำนวนครับ — พิมพ์ใหม่พร้อมจำนวน เช่น \"{ทดลอง}{คำค้น} เข้า 50\"",
+  pick_guess: "ไม่เจอ \"{คำค้น}\" ตรง ๆ — หมายถึงตัวไหนคะ? (ใกล้เคียงที่รอ QC)",
+  no_qty: "ลืมใส่จำนวนค่ะ — ตอบแค่ตัวเลขมาได้เลย เช่น 30",
   found_hint: "เจอ {รหัส} ({ใบสั่งงาน}) ช่างส่งคืนรอ QC {รอ} ชิ้น",
-  trial_help: "ยังอ่านไม่ออกครับ — พิมพ์แบบนี้: \"ทดลอง TTM131 ดำ เข้า 50\" หรือ \"ทดลอง TTM131 เข้า49 เสีย1 ด้ายหลุด\"",
-  not_found: "ไม่เจอ \"{คำค้น}\" ในใบสั่งงานที่ช่างส่งคืนรอ QC ({จำนวนใบ} ใบ)\nเช็กรหัสสินค้าอีกครั้ง หรือพิมพ์เลขใบสั่งงาน (MO-…) · ถ้าช่างยังไม่ส่งคืน ต้องให้ส่งคืนก่อนครับ",
+  trial_help: "ยังอ่านไม่ออกค่ะ — พิมพ์แบบนี้: \"ทดลอง TTM131 ดำ เข้า 50\" หรือ \"ทดลอง TTM131 เข้า49 เสีย1 ด้ายหลุด\"",
+  not_found: "ไม่เจอ \"{คำค้น}\" ในใบสั่งงานที่ช่างส่งคืนรอ QC ({จำนวนใบ} ใบ)\nเช็กรหัสสินค้าอีกครั้ง หรือพิมพ์เลขใบสั่งงาน (MO-…) · ถ้าช่างยังไม่ส่งคืน ต้องให้ส่งคืนก่อนค่ะ",
   over: "{รหัส}: พิมพ์ {จำนวน} แต่ช่างส่งคืนรอ QC แค่ {รอ} ชิ้น\nรับเท่าที่รอ (ดี {รับได้}) ไหม? หรือพิมพ์ใหม่",
   ask_sale: "{รหัส}: เปิดขาย {ดี} ชิ้นเลยไหม?\n(ของยังอยู่ที่ QC — ตรวจทีหลังในเว็บ)\nคลังออนไลน์ {ออนไลน์ก่อน} → {ออนไลน์หลัง}",
   ask_sale_bad: "{รหัส}: บันทึก QC {จำนวน}\nแล้วเปิดขายของดี {ดี} ชิ้นเลยไหม?\nคลังออนไลน์ {ออนไลน์ก่อน} → {ออนไลน์หลัง}",
@@ -68,8 +69,8 @@ export const ORL_DEFAULT_MSGS: Record<OrlMsgKey, string> = {
   done_qc_sale: "✅ บันทึก QC + เปิดขายแล้ว {รหัส} · {จำนวน} · ออนไลน์ +{ดี}",
   undo_hint: "พิมพ์ \"ยกเลิก\" ภายใน {นาที} นาทีเพื่อย้อน · {ลิงก์}",
   undone: "↩️ ย้อนแล้ว {รหัส} — ของกลับไปรอ QC รับ",
-  not_linked: "ยังไม่ได้ผูกไลน์กับบัญชี ERP — ผูกที่ {ลิงก์ผูก} แล้วพิมพ์ใหม่ครับ",
-  no_perm: "{ชื่อ} ยังไม่มีสิทธิ์รับของเข้า QC — ขอสิทธิ์จากหัวหน้าก่อนครับ",
+  not_linked: "ยังไม่ได้ผูกไลน์กับบัญชี ERP — ผูกที่ {ลิงก์ผูก} แล้วพิมพ์ใหม่ค่ะ",
+  no_perm: "{ชื่อ} ยังไม่มีสิทธิ์รับของเข้า QC — ขอสิทธิ์จากหัวหน้าก่อนค่ะ",
 };
 
 export const ORL_DEFAULTS: OrlSettings = {
@@ -88,6 +89,7 @@ export const ORL_DEFAULTS: OrlSettings = {
   suggest_max: 3,
   over_button: true,
   ask_qty: true,
+  bare_number: true,
   trial_no_perm: true,
   sample_count: 5,
   undo_minutes: 10,
@@ -110,7 +112,8 @@ export const ORL_FIELD_LABEL: Record<Exclude<keyof OrlSettings, "msgs">, { th: s
   suggest_near: { th: "เสนอตัวใกล้เคียง", en: "Suggest close matches" },
   suggest_max: { th: "จำนวนตัวเลือก", en: "Max options" },
   over_button: { th: "ปุ่มรับเท่าที่รอ", en: "Receive-what's-waiting button" },
-  ask_qty: { th: "ลืมจำนวน → บอกให้ใส่", en: "Ask for missing quantity" },
+  ask_qty: { th: "ลืมจำนวน → ถามจำนวน", en: "Ask for missing quantity" },
+  bare_number: { th: "เลขโดด ๆ หลังรหัส = จำนวน", en: "Bare number after code = quantity" },
   trial_no_perm: { th: "ทดลองไม่ต้องมีสิทธิ์", en: "Trial needs no permission" },
   sample_count: { th: "ใบตัวอย่างโหมดทดลอง", en: "Sample orders" },
   undo_minutes: { th: "ยกเลิกในไลน์ได้ภายใน (นาที)", en: "Undo window (min)" },
@@ -151,6 +154,7 @@ export function cleanOrlSettings(raw: unknown): OrlSettings {
     suggest_max: int(r.suggest_max, d.suggest_max, 1, 10),
     over_button: bool(r.over_button, d.over_button),
     ask_qty: bool(r.ask_qty, d.ask_qty),
+    bare_number: bool(r.bare_number, d.bare_number),
     trial_no_perm: bool(r.trial_no_perm, d.trial_no_perm),
     sample_count: int(r.sample_count, d.sample_count, 0, 10),
     undo_minutes: int(r.undo_minutes, d.undo_minutes, 1, 120),

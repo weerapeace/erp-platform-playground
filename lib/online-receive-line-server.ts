@@ -22,7 +22,7 @@ import { ONLINE_RECEIVE_BRANDS, type QcBad } from "@/lib/online-receive";
 import { qcReceiveToOnline, undoQcReceive, trialReceive, trialClear, QC_RECEIPT_ACTION, TRIAL_RECEIPT, type QcReceiptMeta } from "@/lib/online-receive-server";
 import {
   ONLINE_RECEIVE_LINE_FOLDER, ONLINE_RECEIVE_LINE_SLOT, askSaleMessage, confirmItemMessage, isUndoText,
-  overQtyMessage, parseOrlData, parseReceiveText, pickItemMessage, qtyLine, rankCandidates, receiveWithoutQty, sampleMoNo, splitPrefixes, suggestCandidates, undoQuick, type LineCandidate,
+  overQtyMessage, parseOrlData, parseQtyOnly, parseReceiveText, pickItemMessage, qtyLine, rankCandidates, receiveWithoutQty, sampleMoNo, splitPrefixes, suggestCandidates, undoQuick, type LineCandidate,
 } from "@/lib/online-receive-line";
 import { ORL_SETTINGS_SKEY, cleanOrlSettings, diffOrlSettings, fillMsg, validateOrlSettings, type OrlSettings } from "@/lib/online-receive-line-settings";
 import { writeAudit } from "@/lib/audit";
@@ -44,7 +44,7 @@ export type OrlEvent = {
 };
 type Session = {
   id: string; line_group_id: string; line_user_id: string; erp_user_id: string | null; sender_name: string | null;
-  step: "pick" | "confirm_qc" | "confirm_online" | "done" | "cancelled" | "undone";
+  step: "pick" | "confirm_qc" | "confirm_online" | "done" | "cancelled" | "undone" | "need_qty";
   good: number; bad: QcBad[]; candidates: LineCandidate[]; mo_id: string | null; attachments: string[]; receipt_id: string | null; updated_at: string; is_trial: boolean;
 };
 
@@ -281,13 +281,18 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
   if (isUndoText(text, cfg)) {
     const s = await latestSession(admin, gid, uid, ["done"], win);
     if (!s?.receipt_id) {
-      const open = await latestSession(admin, gid, uid, ["pick", "confirm_qc", "confirm_online"], win);
-      if (open && await moveStep(admin, open.id, open.step, { step: "cancelled" })) { await reply([{ type: "text", text: "ยกเลิกรายการที่ค้างแล้วครับ" }]); return; }
+      const open = await latestSession(admin, gid, uid, ["pick", "confirm_qc", "confirm_online", "need_qty"], win);
+      if (open && await moveStep(admin, open.id, open.step, { step: "cancelled" })) { await reply([{ type: "text", text: "ยกเลิกรายการที่ค้างแล้วค่ะ" }]); return; }
       await reply([{ type: "text", text: `ไม่มีใบที่ย้อนได้ (ย้อนในไลน์ได้ภายใน ${cfg.undo_minutes} นาที — เกินกว่านั้นย้อนที่แท็บ "รับแล้ว" ${pageLink()})` }]);
       return;
     }
     await undoSession(admin, s, reply, cfg);
     return;
+  }
+  const qOnly = parseQtyOnly(text, cfg);
+  if (qOnly) {
+    const ns = await latestSession(admin, gid, uid, ["need_qty"], win);
+    if (ns) { await continueWithQty(admin, ev, ns, qOnly, reply, cfg); return; }
   }
   const parsed = parseReceiveText(text, cfg);
   const badge = (msgs: Rec[]) => (trial ? [{ type: "text", text: cfg.msgs.trial_badge }, ...msgs] : msgs);
@@ -303,9 +308,23 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
     if (!cfg.ask_qty) { await logEvent(admin, ev, { trial, outcome: "no_qty_silent" }); return; }
     const who0 = await checkCaller(admin, uid, trial, cfg);
     if (!who0.ok) { await reply([{ type: "text", text: who0.text }]); await logEvent(admin, ev, { trial, outcome: who0.outcome, name: who0.name }); return; }
-    const { list: l0, confident: c0 } = rankCandidates(noQty, [...await samples(), ...await loadLineCandidates(admin)], cfg.suggest_max);
+    const pool0 = [...await samples(), ...await loadLineCandidates(admin)];
+    let { list: l0, confident: c0 } = rankCandidates(noQty, pool0, cfg.suggest_max);
+    if (!l0.length && cfg.suggest_near) { l0 = suggestCandidates(noQty, pool0, cfg.suggest_max).map((c) => ({ ...c, score: 0, matched: 0 })); c0 = false; }
+    if (!l0.length) {
+      await reply(badge([{ type: "text", text: fillMsg(cfg.msgs.not_found, { คำค้น: noQty.query || text, จำนวนใบ: pool0.length }) }]));
+      await logEvent(admin, ev, { trial, outcome: "not_found", name: who0.name, detail: noQty.query });
+      return;
+    }
+    // ค้างไว้รอจำนวน: ตอบแค่ตัวเลข → บอทถามยืนยันต่อ
+    await admin.from(TABLE).update({ step: "cancelled", updated_at: new Date().toISOString() }).eq("line_group_id", gid).eq("line_user_id", uid).in("step", ["pick", "confirm_qc", "confirm_online", "need_qty"]);
+    const ins0 = await admin.from(TABLE).insert({
+      line_group_id: gid, line_user_id: uid, erp_user_id: who0.userId, sender_name: who0.name, raw_text: raw.slice(0, 300),
+      step: "need_qty", is_trial: trial, good: 0, bad: [], candidates: l0.map(({ score: _s, matched: _m, ...c }) => c), mo_id: c0 ? l0[0].mo_id : null,
+    });
+    if (ins0.error) throw new Error(ins0.error.message);
     const hint = c0 && l0[0] ? `\n${fillMsg(cfg.msgs.found_hint, { รหัส: l0[0].code, ใบสั่งงาน: l0[0].mo_no, รอ: l0[0].waiting })}` : "";
-    await reply(badge([{ type: "text", text: fillMsg(cfg.msgs.no_qty, { คำค้น: noQty.query || "TTM131 ดำ", ทดลอง: trial ? `${cfg.trial_words[0]} ` : "" }) + hint }]));
+    await reply(badge([{ type: "text", text: fillMsg(cfg.msgs.no_qty, { คำค้น: noQty.query || "TTM131 ดำ", ทดลอง: trial ? `${cfg.trial_words[0]} ` : "" }) + hint, quickReply: { items: [{ type: "action", action: { type: "message", label: "ยกเลิก", text: cfg.undo_words[0] ?? "ยกเลิก" } }] } }]));
     await logEvent(admin, ev, { trial, outcome: "no_qty", name: who0.name, detail: noQty.query });
     return;
   }
@@ -325,7 +344,7 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
     list = near.map((c) => ({ ...c, score: 0, matched: 0 })); confident = false; guessed = true;
   }
   // รายการเก่าที่ค้างของคนนี้ = ยกเลิก (เริ่มใหม่)
-  await admin.from(TABLE).update({ step: "cancelled", updated_at: new Date().toISOString() }).eq("line_group_id", gid).eq("line_user_id", uid).in("step", ["pick", "confirm_qc", "confirm_online"]);
+  await admin.from(TABLE).update({ step: "cancelled", updated_at: new Date().toISOString() }).eq("line_group_id", gid).eq("line_user_id", uid).in("step", ["pick", "confirm_qc", "confirm_online", "need_qty"]);
   const pick = confident ? list[0] : null;
   const ins = await admin.from(TABLE).insert({
     line_group_id: gid, line_user_id: uid, erp_user_id: who.userId, sender_name: who.name, raw_text: raw.slice(0, 300),
@@ -341,6 +360,22 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
   const head = guessed ? [{ type: "text", text: fillMsg(cfg.msgs.pick_guess, { คำค้น: parsed.query || text }) }] : [];
   await reply(badge([...head, card]));
   await logEvent(admin, ev, { trial, outcome: guessed ? "guess" : pick ? "confirm" : "pick", name: who.name, detail: list.map((c) => c.code).join(", ") });
+}
+
+/** ตอบจำนวนแล้ว: ใส่จำนวน → ถามยืนยันตัวสินค้า (หรือให้เลือกถ้ายังไม่แน่ใจ) */
+async function continueWithQty(admin: Admin, ev: OrlEvent, s: Session, q: { good: number; bad: QcBad[] }, reply: Reply, cfg: OrlSettings): Promise<void> {
+  const badge = (msgs: Rec[]) => (s.is_trial ? [{ type: "text", text: cfg.msgs.trial_badge }, ...msgs] : msgs);
+  const c = s.candidates.find((x) => x.mo_id === s.mo_id);
+  if (c) {
+    if (!(await moveStep(admin, s.id, "need_qty", { step: "confirm_qc", good: q.good, bad: q.bad }))) return;
+    const next = { ...s, step: "confirm_qc" as const, good: q.good, bad: q.bad };
+    if (!cfg.confirm_item) await afterConfirm(admin, next, c, reply, cfg, badge);
+    else await reply(badge([confirmItemMessage(s.id, c, q, lineImg(c), cfg)]));
+  } else {
+    if (!(await moveStep(admin, s.id, "need_qty", { step: "pick", good: q.good, bad: q.bad }))) return;
+    await reply(badge([pickItemMessage(s.id, s.candidates, lineImg, q)]));
+  }
+  await logEvent(admin, ev, { trial: s.is_trial, outcome: c ? "confirm" : "pick", name: s.sender_name, detail: `ตอบจำนวน ${qtyLine(q.good, q.bad)}` });
 }
 
 async function handleImage(admin: Admin, token: string, ev: OrlEvent, reply: Reply, cfg: OrlSettings): Promise<void> {
@@ -382,17 +417,17 @@ async function handlePostback(admin: Admin, ev: OrlEvent, reply: Reply, cfg: Orl
   if (!pb) return;
   const s = await loadSession(admin, pb.sid);
   if (!s || s.line_group_id !== str(ev.source?.groupId)) return;
-  if (s.line_user_id !== str(ev.source?.userId)) { await reply([{ type: "text", text: `ปุ่มนี้ของ ${s.sender_name ?? "คนที่พิมพ์"} ครับ — พิมพ์รายการของตัวเองได้เลย` }]); return; }
+  if (s.line_user_id !== str(ev.source?.userId)) { await reply([{ type: "text", text: `ปุ่มนี้ของ ${s.sender_name ?? "คนที่พิมพ์"} ค่ะ — พิมพ์รายการของตัวเองได้เลย` }]); return; }
   const win = cfg.undo_minutes * 60_000;
   const fresh = Date.now() - Date.parse(s.updated_at) < win;
 
   if (pb.op === "u") { if (s.step === "done" && s.receipt_id) await undoSession(admin, s, reply, cfg); return; }
-  if (s.step === "done" || s.step === "cancelled" || s.step === "undone") { await reply([{ type: "text", text: s.step === "done" ? "รายการนี้บันทึกไปแล้วครับ" : "รายการนี้ปิดไปแล้วครับ" }]); return; }
-  if (!fresh) { await moveStep(admin, s.id, s.step, { step: "cancelled" }); await reply([{ type: "text", text: `หมดเวลา ${cfg.undo_minutes} นาที — พิมพ์ใหม่ได้เลยครับ` }]); return; }
+  if (s.step === "done" || s.step === "cancelled" || s.step === "undone") { await reply([{ type: "text", text: s.step === "done" ? "รายการนี้บันทึกไปแล้วค่ะ" : "รายการนี้ปิดไปแล้วค่ะ" }]); return; }
+  if (!fresh) { await moveStep(admin, s.id, s.step, { step: "cancelled" }); await reply([{ type: "text", text: `หมดเวลา ${cfg.undo_minutes} นาที — พิมพ์ใหม่ได้เลยค่ะ` }]); return; }
 
   if (pb.op === "x" || pb.op === "n") {
     if (await moveStep(admin, s.id, s.step, { step: "cancelled" })) {
-      await reply([{ type: "text", text: pb.op === "x" ? "ยกเลิกแล้วครับ" : "โอเค พิมพ์ใหม่ใส่รหัสสินค้า/สีให้ชัดขึ้น หรือเลขใบสั่งงาน (MO-…) ครับ" }]);
+      await reply([{ type: "text", text: pb.op === "x" ? "ยกเลิกแล้วค่ะ" : "โอเค พิมพ์ใหม่ใส่รหัสสินค้า/สีให้ชัดขึ้น หรือเลขใบสั่งงาน (MO-…) ค่ะ" }]);
     }
     return;
   }
