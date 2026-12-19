@@ -625,6 +625,13 @@ export default function QcWarehousePage() {
             setKpi(k);
             if (k === "queue" || k === "stale") { setView("queue"); if (k === "stale") setQueueSort("recv"); return; }
             setView("shop"); setShopTab("shelf"); setShopShelf("__all__"); setShopStatus(k === "all" ? "all" : k);
+          }}
+          onGo={(to) => {
+            if (to === "queue") { setView("queue"); setKpi("queue"); return; }
+            if (to === "add") { openAddManual(""); return; }
+            if (to === "board") { setView("board"); return; }
+            setView("shop"); setShopTab("shelf"); setShopShelf("__all__");
+            const st = to === "repairing" ? "repairing" : to === "defect" ? "defect" : "all"; setShopStatus(st); setKpi(st);
           }} />
       )}
 

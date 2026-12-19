@@ -5,6 +5,7 @@
  *   1) ผัง 3D เฉพาะโซน QC    = ของกลาง DeptZone3D (ชั้นวางที่ผูกกับชั้น QC → สีความแน่น + แตะ = กรองชั้นนั้น)
  *   2) ปฏิทินนัดส่ง           = ของกลาง BoardCalendar (ปฏิทินบอร์ดจ่ายงาน) · ดูอย่างเดียว · ทุกงานโรงงาน + ไฮไลต์งานที่อยู่ QC + แถบเลยนัด
  *   3) การ์ดตัวเลขกดกรอง     = ของกลาง StatFilterCards → สลับมุมมอง/ตัวกรองของหน้าเดิม
+ *   4) การ์ดของเข้า–ออก QC = ./flow-card (12 ทาง · ตัวเลขจากประวัติจริง)
  * ข้อมูลปฏิทิน: GET /api/mo/work-board (ตัวเดียวกับบอร์ดจ่ายงาน) · แตะงาน = MoStatusModal (ป๊อปสถานะงานผลิตกลาง)
  */
 import dynamic from "next/dynamic";
@@ -16,6 +17,7 @@ import { StatFilterCards, type StatFilterCard } from "@/components/stat-filter-c
 import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
 import type { DeptZoneHolder } from "@/components/dept-zone-3d";
+import { QcFlowCard, type QcFlowGo } from "./flow-card";
 import type { QcShelf, QcItem, QcQueueCard } from "@/app/api/qc-warehouse/route";
 
 const DeptZone3D = dynamic(() => import("@/components/dept-zone-3d").then((m) => m.DeptZone3D), { ssr: false });
@@ -36,7 +38,7 @@ type Board = { pending: Parameters<typeof import("@/app/master/work-board/board-
   workOrders: Parameters<typeof import("@/app/master/work-board/board-calendar").BoardCalendar>[0]["workOrders"];
   departments: { id: string; name: string }[] };
 
-export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, kpi, onKpi }: {
+export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, kpi, onKpi, onGo }: {
   shelves: QcShelf[];
   items: QcItem[];
   queue: QcQueueCard[];
@@ -45,6 +47,8 @@ export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, k
   onPickShelf: (shelfId: string | null) => void;
   kpi: QcKpi;
   onKpi: (k: QcKpi) => void;
+  /** ปุ่มลัดจากการ์ดของเข้า–ออก QC */
+  onGo: (to: QcFlowGo) => void;
 }) {
   const t = useT();
 
@@ -113,6 +117,8 @@ export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, k
           </div>
         )}
       </section>
+
+      <QcFlowCard now={{ queue: queue.reduce((s, q) => s + (Number(q.remaining) || 0), 0), good: items.filter((i) => i.status === "good").reduce((s, i) => s + (Number(i.qty) || 0), 0), defect: items.filter((i) => i.status === "defect").reduce((s, i) => s + (Number(i.qty) || 0), 0), repairing: items.filter((i) => i.status === "repairing").reduce((s, i) => s + (Number(i.qty) || 0), 0) }} onGo={onGo} />
 
       <StatFilterCards cards={cards} value={kpi} onChange={(k) => onKpi(k as QcKpi)} tinted />
       {moOpen && <MoStatusModal moId={moOpen} onClose={() => setMoOpen(null)} onChanged={() => void loadBoard()} />}
