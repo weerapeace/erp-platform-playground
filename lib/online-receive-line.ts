@@ -169,16 +169,23 @@ const badTotal = (b: QcBad[]) => b.reduce((s, x) => s + x.qty, 0);
 export const qtyLine = (good: number, bad: QcBad[]) =>
   `ดี ${good}${bad.length ? ` · เสีย ${badTotal(bad)} (${bad.map((b) => `${b.reason} ${b.qty}`).join(", ")})` : ""}`;
 
+/** การ์ดสินค้า: รูปเล็ก 72px ซ้าย + ข้อความขวา (เจ้าของขอ 2026-12-19 — รูปเต็มการ์ดใหญ่เกิน) */
 function productBubble(c: LineCandidate, img: string | null, lines: string[], footer?: Msg): Msg {
+  const thumb: Msg = img
+    ? { type: "box", layout: "vertical", width: "72px", height: "72px", flex: 0, cornerRadius: "8px", contents: [{ type: "image", url: img, size: "full", aspectRatio: "1:1", aspectMode: "cover" }] }
+    : { type: "box", layout: "vertical", width: "72px", height: "72px", flex: 0, cornerRadius: "8px", backgroundColor: "#f1f5f9", justifyContent: "center", contents: [txt("ไม่มีรูป", { size: "xxs", color: "#94a3b8", align: "center" })] };
   return {
     type: "bubble", size: "kilo",
-    hero: img ? { type: "image", url: img, size: "full", aspectRatio: "1:1", aspectMode: "cover" }
-      : { type: "box", layout: "vertical", height: "120px", backgroundColor: "#f1f5f9", justifyContent: "center", contents: [txt("ไม่มีรูป", { size: "xs", color: "#94a3b8", align: "center" })] },
-    body: { type: "box", layout: "vertical", spacing: "xs", contents: [
-      txt(c.code, { weight: "bold", size: "md" }),
-      txt(c.name.slice(0, 80), { size: "sm", color: "#334155" }),
-      txt(`${c.mo_no} · ช่างส่งคืนรอ QC ${c.waiting}`, { size: "xs", color: "#64748b" }),
-      ...lines.map((l) => txt(l, { size: "sm", color: "#0f172a", margin: "sm" })),
+    body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "12px", contents: [
+      { type: "box", layout: "horizontal", spacing: "md", contents: [
+        thumb,
+        { type: "box", layout: "vertical", spacing: "xs", flex: 1, contents: [
+          txt(c.code, { weight: "bold", size: "md" }),
+          txt(c.name.slice(0, 80), { size: "xs", color: "#334155" }),
+          txt(`${c.mo_no} · รอ QC ${c.waiting}`, { size: "xxs", color: "#64748b" }),
+        ] },
+      ] },
+      ...lines.map((l) => txt(l, { size: "sm", color: "#0f172a" })),
     ] },
     ...(footer ? { footer } : {}),
   };
