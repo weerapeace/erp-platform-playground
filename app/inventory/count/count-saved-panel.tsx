@@ -17,7 +17,9 @@ import { usePermission } from "@/components/auth";
 import { MiniTable } from "@/components/mini-table";
 import { ColumnChooser, useColumnPrefs } from "@/components/mini-table/column-chooser";
 import { Popover } from "@/components/popover";
-import { openBarcodePrint } from "@/components/barcode-print/open";
+import { openLabelPrint } from "@/components/barcode-print/open";
+import { LabelQtyModePicker, useLabelQtyMode } from "@/components/barcode-print/qty-mode";
+import { useT } from "@/components/i18n";
 import { ERPModal } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
 import { isOverThreshold, lineCounted } from "@/lib/stock-count-round";
@@ -52,6 +54,8 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   reload: () => Promise<void>; onOpenInStation: (line: CountLine) => void;
 }) {
   const toast = useToast();
+  const t = useT();
+  const qm = useLabelQtyMode();
   const canEditProduct = usePermission("products.edit");
   const canCost = usePermission("products.cost.view");
   const locked = session.status !== "counting";
@@ -137,10 +141,9 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   // ── แท็บบันทึกในรอบนี้ (ต่อบรรทัดนับ) ──
   const rows = useMemo(() => savedRows(lines, skus, newItems), [lines, skus, newItems]);
   const allNoteTags = useMemo(() => [...new Set(rows.flatMap((r) => parseNote(r.line.note).tags))].sort(), [rows]);
-  const savedTable: CountTableRow[] = useMemo(() => rows
+  const savedAll: CountTableRow[] = useMemo(() => rows
     .filter((r) => !tagFilter || parseNote(r.line.note).tags.includes(tagFilter))
     .filter((r) => hasAllTags(lineTags[r.line.id], tagIds))
-    .slice(0, 500)
     .map((r) => {
       const inf = itemInfo(r.line);
       const note = parseNote(r.line.note);
@@ -152,6 +155,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
         noteTags: note.tags, noteText: note.text, labelReady: r.labelReady, productId: r.line.product_id,
       };
     }), [rows, tagFilter, lineTags, tagIds, itemInfo]);
+  const savedTable = useMemo(() => savedAll.slice(0, 500), [savedAll]);
 
   // ── แท็บต้องเติม (ต่อสินค้า · รวมทุกช่อง) ──
   const fillTable: CountTableRow[] = useMemo(() => {
@@ -184,12 +188,16 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
     } else setEditor({ kind: "new", newItemId: k.slice(4), code: r.code, focus });
   };
   const FOCUS: Record<string, string> = { photo: "photo", buy_price: "buy_price", supplier: "buy_partner_id", uom: "uom_id" };
+  // พิมพ์ฉลาก: SKU จริง = ฉลากจริง · สินค้าใหม่ = ป้ายรหัสชั่วคราว NEW-xxxx · จำนวนดวงตามตัวเลือก (ตามนับ / 1 / ใส่เอง)
   const printRows = (rs: CountTableRow[]) => {
-    const items = rs.filter((r) => r.labelReady && r.productId).map((r) => ({ skuId: r.productId, qty: Math.max(1, Math.round(r.counted) || 1) }));
-    if (!items.length) { toast.info("รายการที่เลือกยังไม่มีรหัส SKU จริง — พิมพ์ฉลากไม่ได้"); return; }
-    openBarcodePrint(items);
-    if (items.length < rs.length) toast.info(`ข้าม ${rs.length - items.length} รายการที่ยังไม่มีรหัส SKU`);
+    const r0 = openLabelPrint(rs.map((r) => ({
+      skuId: r.productId, code: r.productId ? null : r.code, name: r.name, qty: qm.qtyFor(r.counted),
+      loc: r.bins.filter(Boolean).join(", ") || null, date: r.line?.counted_at ?? null,
+    })));
+    if (!r0.opened) { toast.info(t("ไม่มีรายการที่พิมพ์ฉลากได้", "Nothing printable")); return; }
+    if (r0.skipped) toast.info(t(`ข้าม ${r0.skipped} รายการที่ยังไม่มีรหัส`, `Skipped ${r0.skipped} item(s) without a code`));
   };
+  const allRows = tab === "saved" ? savedAll : fillTable;
 
   // ── เลือกหลายรายการ (ติ๊กในตาราง) ──
   useEffect(() => { setSelected(new Set()); }, [tab]);
@@ -231,9 +239,16 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
             <Icon name="upload" /> อัปเดต SKU หลักที่ค้าง ({pending.length})
           </button>
         )}
+        {allRows.length > 0 && <LabelQtyModePicker state={qm} className="my-1" />}
         {selRows.length > 0 && (
           <button type="button" onClick={() => printRows(selRows)} className="my-1 h-8 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-100">
-            <Icon name="printer" /> พิมพ์ฉลากที่เลือก ({selRows.length})
+            <Icon name="printer" /> {t(`พิมพ์ที่เลือก (${selRows.length})`, `Print selected (${selRows.length})`)}
+          </button>
+        )}
+        {allRows.length > 0 && (
+          <button type="button" onClick={() => printRows(allRows)} title={t("พิมพ์ฉลากทุกรายการในแท็บนี้ (ตามตัวกรองที่ใช้อยู่)", "Print labels for every row in this tab (current filters)")}
+            className="my-1 h-8 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700">
+            <Icon name="printer" /> {t(`พิมพ์ทั้งหมด (${allRows.length})`, `Print all (${allRows.length})`)}
           </button>
         )}
         <ColumnChooser state={cols} className="my-1" />

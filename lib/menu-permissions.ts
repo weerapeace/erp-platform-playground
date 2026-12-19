@@ -94,6 +94,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/master/dead-stock", keys: ["products.platforms.view", "products.cost.view", "products.edit"] },   // สินค้าจมทุน + ขายดี — ดู / เห็นต้นทุน / กรอกต้นทุนเร็ว
   { href: "/master/reorder", keys: ["products.platforms.view", "products.platforms.edit", "pr.create", "products.edit"] },   // แนะนำสั่งซื้อ/สั่งผลิต — ดู / ตั้งค่ารายรุ่น / ขอซื้อ / สั่งผลิต
   { href: "/inventory/layout", keys: ["stock.view", "stock.layout_edit"] },
+  { href: "/inventory/barcode", keys: ["stock.view"] },   // พิมพ์บาร์โค้ด — เลือก SKU ใส่ตะกร้าแล้วพิมพ์ฉลาก (หน้าพิมพ์กลาง)
   { href: "/inventory/where", keys: ["stock.view"] },   // ของอยู่ไหน — ค้นที่เก็บทุกตึก/ชั้น (ดูอย่างเดียว · ค้นจากรูปเสียเงินต่อครั้ง)   // คลัง 3D — ดูผัง / จัดผัง (เพิ่ม/แก้/ลบ ตึก ชั้น ชั้นวาง)
   // สตูดิโอแพทเทิร์น (แอปหลัก) — ดู / สร้าง-แก้ / ลบแพทเทิร์น
   { href: "/pattern-studio", prefixes: ["pattern_studio."] },

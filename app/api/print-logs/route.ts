@@ -19,6 +19,15 @@ const okType = (t: unknown): t is PrintDocType => typeof t === "string" && (PRIN
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const sp = new URL(request.url).searchParams;
   const docType = sp.get("doc_type"), docId = (sp.get("doc_id") ?? "").trim();
+  // ?doc_type=&recent=1 → การพิมพ์ล่าสุดของชนิดนั้น (ทุกใบ · 400 แถว) — ประวัติ + พิมพ์ซ้ำชุดเดิม (ฉลากบาร์โค้ด)
+  if (okType(docType) && sp.get("recent") === "1") {
+    const denied = await guardApi(request, printDocPerm(docType)); if (denied) return denied;
+    const { data, error } = await supabaseAdmin().from("print_logs")
+      .select("id, doc_type, doc_id, doc_no, variant, batch_size, qty_at_print, printed_by, printed_by_name, printed_at, meta")
+      .eq("doc_type", docType).order("printed_at", { ascending: false }).limit(400);
+    if (error) return bad("โหลดประวัติการพิมพ์ไม่สำเร็จ", 500);
+    return NextResponse.json({ data: data ?? [] });
+  }
   if (!okType(docType) || !docId) return bad("ระบุ doc_type และ doc_id");
   const denied = await guardApi(request, printDocPerm(docType)); if (denied) return denied;
   const { data, error } = await supabaseAdmin().from("print_logs")
@@ -51,6 +60,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const rows = items.map((x) => ({
     doc_type: body.doc_type as string, doc_id: x.doc_id.trim(), doc_no: x.doc_no ?? null, variant, batch_size: items.length,
     qty_at_print: typeof x.qty === "number" && Number.isFinite(x.qty) ? x.qty : null, printed_by: by, printed_by_name: byName,
+    // ข้อมูลเสริมเล็ก ๆ ต่อใบ (เช่น ชื่อสินค้า/ชนิดฉลาก ไว้พิมพ์ซ้ำ) — เกิน 2KB ไม่เก็บ
+    ...(x.meta && typeof x.meta === "object" && JSON.stringify(x.meta).length <= 2048 ? { meta: x.meta } : {}),
   }));
   const { error } = await admin.from("print_logs").insert(rows);
   if (error) return bad("บันทึกประวัติการพิมพ์ไม่สำเร็จ", 500);

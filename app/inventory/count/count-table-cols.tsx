@@ -111,7 +111,7 @@ export function countColumns(o: {
         {o.mode === "saved" && r.big && o.onRecount && !o.locked && (
           <button type="button" onClick={() => o.onRecount?.(r)} title="นับซ้ำ (ไม่บังคับ) — เปิดช่องนี้ให้นับใหม่" aria-label="นับซ้ำ" className={iconBtn}><Icon name="repeat" /></button>
         )}
-        <button type="button" disabled={!r.labelReady} onClick={() => o.onPrint(r)} title={r.labelReady ? "พิมพ์ฉลาก (จำนวนดวง = จำนวนที่นับ · แก้ได้)" : "รอรหัส SKU จริงก่อนพิมพ์ฉลาก"} aria-label="พิมพ์ฉลาก" className={iconBtn}><Icon name="printer" /></button>
+        <button type="button" onClick={() => o.onPrint(r)} title={r.labelReady ? tr("พิมพ์ฉลาก (จำนวนดวงตามตัวเลือกด้านบน · แก้ได้บนหน้าพิมพ์)", "Print label (count per the option above · editable on the print page)") : tr("พิมพ์ป้ายรหัสชั่วคราว (ยังไม่มี SKU จริง)", "Print temp-code label (no real SKU yet)")} aria-label={tr("พิมพ์ฉลาก", "Print label")} className={iconBtn}><Icon name="printer" /></button>
         {o.mode === "saved" && <button type="button" onClick={() => o.onEdit(r)} title={o.locked ? "ดู" : "แก้ไข"} aria-label={o.locked ? "ดู" : "แก้ไข"} className={iconBtn}><Icon name={o.locked ? "eye" : "pencil"} /></button>}
       </div>
     ) });

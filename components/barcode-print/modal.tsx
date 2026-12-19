@@ -4,16 +4,18 @@
  * ป๊อปอัปตั้งค่าพิมพ์บาร์โค้ด/QR แบบ batch (เฟส 1)
  * รับ ids ที่เลือก → ดึงข้อมูล (/api/skus/for-print) → ตั้งค่า → ส่ง payload ไปหน้าพิมพ์ /print/barcode-labels
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
+import { BarcodeFormatSelect } from "./settings-panel";
 import { apiFetch } from "@/lib/api";
 import {
   LABEL_PRESETS, ROLL_PRESETS, getPreset, PRINT_PAYLOAD_KEY, QR_LOGO_KEY, MAX_LABELS,
-  DEFAULT_CUSTOM, LAYOUT_TEMPLATES_KEY, DEFAULT_TEMPLATE_KEY, rollDriverSize,
-  type PrintOpts, type CustomLayout, type SavedTemplate,
+  DEFAULT_CUSTOM, rollDriverSize,
+  type PrintOpts, type CustomLayout,
 } from "./labels";
 import { TemplateMenu } from "./template-menu";
+import { useLabelTemplates } from "./use-templates";
 
 type Row = { id: string; code: string; barcode: string; name: string; price: number | null; brandLogo: string | null; qty: number };
 
@@ -29,26 +31,19 @@ export function BarcodePrintModal({ open, onClose, ids, entity }: {
     showCode: true, showName: false, showPrice: false, preset: "a4-3x8", custom: null,
     logoMode: "none", logo: null, codeColor: "#000000", showBorder: true,
   });
-  const [templates, setTemplates] = useState<SavedTemplate[]>([]);
-  const [defaultTpl, setDefaultTpl] = useState<string | null>(null);
-
-  // โหลดแม่แบบ + ถ้ามีค่าเริ่มต้น (⭐) ใช้เลยตอนเปิด
+  // แม่แบบ — เก็บในระบบ ใช้ร่วมทุกเครื่อง (use-templates) · เปิดป๊อปแล้วใช้แม่แบบ ⭐ ให้เลย (ครั้งเดียวต่อการเปิด)
+  const tp = useLabelTemplates();
+  const { templates, defaultTpl } = tp;
+  const appliedDef = useRef<string | null>(null);
+  useEffect(() => { if (!open) appliedDef.current = null; }, [open]);
   useEffect(() => {
-    if (!open) return;
-    let tpls: SavedTemplate[] = [];
-    try { const raw = localStorage.getItem(LAYOUT_TEMPLATES_KEY); if (raw) tpls = JSON.parse(raw) as SavedTemplate[]; } catch { /* ignore */ }
-    setTemplates(tpls);
-    let def: string | null = null;
-    try { def = localStorage.getItem(DEFAULT_TEMPLATE_KEY); } catch { /* ignore */ }
-    setDefaultTpl(def);
-    if (def) { const t = tpls.find((x) => x.name === def); if (t?.opts) setOpts({ ...t.opts }); else if (t?.layout) setOpts((o) => ({ ...o, custom: { ...t.layout! } })); }
-  }, [open]);
-  const saveTemplates = (list: SavedTemplate[]) => { setTemplates(list); try { localStorage.setItem(LAYOUT_TEMPLATES_KEY, JSON.stringify(list)); } catch { /* ignore */ } };
-  const setDefault = (name: string) => {
-    const next = defaultTpl === name ? null : name;
-    setDefaultTpl(next);
-    try { if (next) localStorage.setItem(DEFAULT_TEMPLATE_KEY, next); else localStorage.removeItem(DEFAULT_TEMPLATE_KEY); } catch { /* ignore */ }
-  };
+    if (!open || !defaultTpl || appliedDef.current === defaultTpl) return;
+    const t = templates.find((x) => x.name === defaultTpl); if (!t) return;
+    appliedDef.current = defaultTpl;
+    if (t.opts) setOpts({ ...t.opts }); else if (t.layout) setOpts((o) => ({ ...o, custom: { ...t.layout! } }));
+  }, [open, defaultTpl, templates]);
+  const failT = (e: unknown) => toast.error(e instanceof Error ? e.message : "บันทึกแม่แบบไม่สำเร็จ");
+  const setDefault = (name: string) => { void tp.setDefault(defaultTpl === name ? null : name).catch(failT); };
 
   const usePreset = () => setOpts((o) => ({ ...o, custom: null }));
   const useCustom = () => setOpts((o) => ({ ...o, custom: o.custom ?? { ...DEFAULT_CUSTOM } }));
@@ -58,22 +53,18 @@ export function BarcodePrintModal({ open, onClose, ids, entity }: {
     const dflt = opts.custom ? `ป้าย ${opts.custom.labelW}×${opts.custom.labelH}mm` : "แม่แบบของฉัน";
     const name = window.prompt("ตั้งชื่อแม่แบบ (เก็บทุกค่า):", dflt);
     if (!name?.trim()) return;
-    const list = [...templates.filter((t) => t.name !== name.trim()), { name: name.trim(), opts: { ...opts } }];
-    saveTemplates(list); toast.success(`บันทึกแม่แบบ "${name.trim()}" แล้ว`);
+    void tp.save(name.trim(), { ...opts }).then(() => toast.success(`บันทึกแม่แบบ "${name.trim()}" แล้ว`)).catch(failT);
   };
   const applyTemplate = (name: string) => {
     const t = templates.find((x) => x.name === name); if (!t) return;
     if (t.opts) setOpts({ ...t.opts });                                  // แม่แบบใหม่ = เก็บทุกค่า
     else if (t.layout) setOpts((o) => ({ ...o, custom: { ...t.layout! } }));   // แม่แบบเก่า = เฉพาะ layout
   };
-  const deleteTemplate = (name: string) => saveTemplates(templates.filter((t) => t.name !== name));
-  const askDelete = (name: string) => { if (!window.confirm(`ลบแม่แบบ "${name}" ?\n(ลบแล้วเรียกคืนไม่ได้)`)) return; deleteTemplate(name); if (defaultTpl === name) setDefault(name); };
+  const askDelete = (name: string) => { void tp.remove(name).then((undo) => toast.undo(`ลบแม่แบบ "${name}" แล้ว`, () => { void undo().catch(failT); })).catch(failT); };
   const askRename = (name: string) => {
     const nn = window.prompt("เปลี่ยนชื่อแม่แบบเป็น:", name);
     if (!nn?.trim() || nn.trim() === name) return;
-    const t = templates.find((x) => x.name === name); if (!t) return;
-    saveTemplates([...templates.filter((x) => x.name !== name && x.name !== nn.trim()), { ...t, name: nn.trim() }]);
-    if (defaultTpl === name) { setDefaultTpl(nn.trim()); try { localStorage.setItem(DEFAULT_TEMPLATE_KEY, nn.trim()); } catch { /* ignore */ } }
+    void tp.rename(name, nn.trim()).catch(failT);
   };
 
   const idsKey = ids.join(",");
@@ -187,15 +178,9 @@ export function BarcodePrintModal({ open, onClose, ids, entity }: {
             {chk("บาร์โค้ดเส้น", opts.showBarcode, (v) => setOpts((o) => ({ ...o, showBarcode: v })), "สแกนรหัส/บาร์โค้ดได้")}
             {/* ชนิดบาร์โค้ด — Code-39 สำหรับเครื่องสแกนรุ่นเก่า/ระบบที่รับเฉพาะ 39 */}
             {opts.showBarcode && (
-              <div className="pl-6 flex items-center gap-1.5">
-                {(["CODE128", "CODE39"] as const).map((f) => (
-                  <button key={f} type="button" onClick={() => setOpts((o) => ({ ...o, barcodeFormat: f }))}
-                    title={f === "CODE128" ? "รับตัวอักษร+ตัวเลขทุกแบบ (ค่าเริ่มต้น)" : "รับ A-Z 0-9 และ - . $ / + % · เครื่องสแกนรุ่นเก่ารองรับกว้างกว่า"}
-                    className={`h-7 px-2.5 text-xs rounded-md border ${(opts.barcodeFormat ?? "CODE128") === f
-                      ? "bg-indigo-50 border-indigo-300 text-indigo-700 font-medium" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
-                    {f === "CODE128" ? "Code 128" : "Code 39"}
-                  </button>
-                ))}
+              <div className="pl-6">
+                <BarcodeFormatSelect format={opts.barcodeFormat ?? "CODE128"} fallback={opts.barcodeFallback !== false}
+                  codes={rows.map((r) => r.barcode || r.code)} onChange={(p) => setOpts((o) => ({ ...o, ...p }))} />
               </div>
             )}
             {/* รูปแบบการวางบนดวง */}

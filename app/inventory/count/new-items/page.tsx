@@ -20,7 +20,8 @@ import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useFileDrop } from "@/components/file-drop";
-import { openTempLabelPrint } from "@/components/barcode-print/open";
+import { openLabelPrint } from "@/components/barcode-print/open";
+import { LabelQtyModePicker, useLabelQtyMode } from "@/components/barcode-print/qty-mode";
 import { ERPModal } from "@/components/modal";
 import { Choice } from "@/components/choice";
 import { useSelectMode, SelectModeBar } from "@/components/select-mode";
@@ -97,6 +98,12 @@ export default function NewItemsPage() {
   // ลิงก์จากงานย่อยใน /tasks (?id=) → เปิดแท็บทั้งหมดแล้วโชว์ชิ้นนั้น
   useEffect(() => { if (focusId) setFilter("all"); }, [focusId]);
   const sm = useSelectMode({ order: shown.map((r) => r.id), selected: picked, onChange: setPicked });
+  // พิมพ์ป้ายรหัสชั่วคราว (ทีละชิ้น / ที่เลือก / ทั้งหมดที่แสดง) — หน้าพิมพ์กลางเดิม · จำนวนดวงตามตัวเลือก
+  const qm = useLabelQtyMode();
+  const printLabels = (rs: Row[]) => {
+    const r0 = openLabelPrint(rs.map((r) => ({ code: r.temp_code, name: r.name, qty: qm.qtyFor(r.counted.qty), loc: r.counted.bins.join(", ") || null, date: r.updated_at })));
+    if (!r0.opened) toast.info(t("ไม่มีรายการให้พิมพ์", "Nothing to print"));
+  };
 
   const patchRow = (id: string, fn: (r: Row) => Row) => setRows((rs) => (rs ?? []).map((r) => (r.id === id ? fn(r) : r)));
   const saveImages = async (r: Row, images: Img[], undoMsg?: string) => {
@@ -155,6 +162,14 @@ export default function NewItemsPage() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นรหัส NEW- / ชื่อ / รอบนับ", "Search NEW- code / name / round")}
             className="h-9 min-w-[12rem] flex-1 rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-400 sm:max-w-xs" />
         </div>
+        {shown.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <LabelQtyModePicker state={qm} />
+            <button type="button" onClick={() => printLabels(shown)} className="h-8 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700">
+              <Icon name="printer" /> {t(`พิมพ์ป้ายทั้งหมด (${shown.length})`, `Print all labels (${shown.length})`)}
+            </button>
+          </div>
+        )}
 
         {err && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"><Icon name="alert-triangle" /> {err} <button type="button" onClick={() => void load()} className="ml-2 underline">{t("ลองใหม่", "Retry")}</button></div>}
         {!rows && !err && <LoadingState />}
@@ -167,12 +182,13 @@ export default function NewItemsPage() {
         {sm.mode && (
           <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 p-2">
             <SelectModeBar count={picked.size} total={shown.length} onAll={sm.selectAll} onClear={sm.exit} unit={t("ชิ้น", "items")} />
+            <button type="button" onClick={() => printLabels(shown.filter((r) => picked.has(r.id)))} className="h-9 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-sm font-medium text-emerald-700 hover:bg-emerald-100"><Icon name="printer" /> {t(`พิมพ์ป้ายที่เลือก (${picked.size})`, `Print selected (${picked.size})`)}</button>
             <button type="button" onClick={() => setSendIds([...picked])} className="h-9 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"><Icon name="camera" /> {t(`ส่งถ่ายรูป / ไม่ส่ง (${picked.size})`, `Send to photo / not (${picked.size})`)}</button>
           </div>
         )}
         <div className="grid gap-3 lg:grid-cols-2">
           {shown.map((r) => (
-            <ItemCard key={r.id} row={r} busy={(busy[r.id] ?? 0) > 0}
+            <ItemCard key={r.id} row={r} busy={(busy[r.id] ?? 0) > 0} onPrint={() => printLabels([r])}
               checked={picked.has(r.id)} onCheck={(e) => sm.pick(r.id, e)} onSend={() => setSendIds([r.id])}
               onAdd={(files, slot) => void addPhotos(r, files, slot)}
               onSlot={(key, slot) => void saveImages(r, r.images.map((x) => (x.key === key ? { ...x, slot } : x)))}
@@ -214,8 +230,8 @@ export default function NewItemsPage() {
   );
 }
 
-function ItemCard({ row: r, busy, checked, onCheck, onSend, onAdd, onSlot, onRemoveImg, onOpen, onDelete }: {
-  row: Row; busy: boolean; checked: boolean; onCheck: (e: React.MouseEvent) => void; onSend: () => void;
+function ItemCard({ row: r, busy, checked, onCheck, onSend, onAdd, onSlot, onRemoveImg, onOpen, onDelete, onPrint }: {
+  row: Row; busy: boolean; onPrint: () => void; checked: boolean; onCheck: (e: React.MouseEvent) => void; onSend: () => void;
   onAdd: (files: File[], slot?: PhotoSlot) => void;
   onSlot: (key: string, slot: PhotoSlot) => void;
   onRemoveImg: (key: string) => void;
@@ -247,7 +263,7 @@ function ItemCard({ row: r, busy, checked, onCheck, onSend, onAdd, onSlot, onRem
           <div className="text-[12px] text-slate-500">{t("นับได้", "Counted")} <b>{r.counted.qty}</b>{r.counted.bins.length ? ` · ${t("ช่อง", "Bin")} ${r.counted.bins.join(", ")}` : ""}</div>
         </div>
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" onClick={() => openTempLabelPrint([{ code: r.temp_code, name: r.name, qty: Math.max(1, Math.floor(r.counted.qty || 1)) }])} title={t("พิมพ์ป้ายรหัสชั่วคราว", "Print temp-code label")}
+          <button type="button" onClick={onPrint} title={t("พิมพ์ป้ายรหัสชั่วคราว", "Print temp-code label")}
             className="h-8 rounded-lg border border-slate-200 px-2 text-xs text-slate-600 hover:bg-slate-50"><Icon name="printer" /> <span className="hidden sm:inline">{t("ป้าย", "Label")}</span></button>
           <button type="button" onClick={onOpen} className="h-8 rounded-lg border border-blue-200 px-2.5 text-xs text-blue-700 hover:bg-blue-50"><Icon name="sparkles" /> {t("กรอกข้อมูล / AI อ่านรูป", "Fill info / AI read")}</button>
           <button type="button" onClick={onDelete} title={t("ลบ (ย้อนกลับได้)", "Delete (undoable)")} aria-label={t("ลบ", "Delete")} className="grid h-8 w-8 place-items-center rounded-lg text-red-500 hover:bg-red-50"><Icon name="trash" /></button>

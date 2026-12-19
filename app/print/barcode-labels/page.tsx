@@ -8,16 +8,25 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
-import JsBarcode from "jsbarcode";
 import {
-  getPreset, autoCodeMetrics, resolveSizes, rollDriverSize, DEFAULT_CUSTOM, LABEL_PRESETS, ROLL_PRESETS, countLabelOpts,
-  PRINT_PAYLOAD_KEY, LAYOUT_TEMPLATES_KEY, DEFAULT_TEMPLATE_KEY, MAX_LABELS,
-  type PrintPayload, type PrintItem, type PrintOpts, type CustomLayout, type SavedTemplate, type ElemSizes,
+  getPreset, labelCellSize, defaultPrintOpts, autoCodeMetrics, labelKindOf, labelKindPatch, DEFAULT_CUSTOM, ALIGN_KEYS, paperKeyOf, readSavedAlign, saveAlign,
+  PRINT_PAYLOAD_KEY, MAX_LABELS,
+  type PrintPayload, type PrintItem, type PrintOpts, type CustomLayout, type ElemSizes, type LabelKind,
 } from "@/components/barcode-print/labels";
-import { TemplateMenu } from "@/components/barcode-print/template-menu";
+import { Label } from "@/components/barcode-print/label-view";
+import { useLabelTemplates } from "@/components/barcode-print/use-templates";
+import { useToast } from "@/components/toast";
+import { usePrintLog } from "@/components/report/use-print-log";
+import { BarcodePrintHistoryButton } from "@/components/barcode-print/print-history";
+import { FreeLayoutEditor } from "@/components/barcode-print/free-layout-editor";
+import { LabelKindSwitch, LabelSettingsPanel, TemplateQuickPicker } from "@/components/barcode-print/settings-panel";
+import { Drawer } from "@/components/modal";
+import { BottomSheet } from "@/components/modal/bottom-sheet";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { useUserPref } from "@/lib/use-user-pref";
 import { scanUrl } from "@/lib/scan-code";
 import { apiFetch } from "@/lib/api";
-import { Icon } from "@/components/icon";
+import { tr } from "@/lib/lang";
 
 const loadImg = (src: string): Promise<HTMLImageElement> =>
   new Promise((res, rej) => { const im = new Image(); im.crossOrigin = "anonymous"; /* โลโก้จาก /api/r2-image ถูกส่งต่อไป erp-img (คนละโดเมน) — ไม่ใส่ = โลโก้กลาง QR หาย */ im.onload = () => res(im); im.onerror = rej; im.src = src; });
@@ -59,93 +68,6 @@ async function makeQR(text: string, logo: string | null, color = "#000000", size
   } catch { return url; }
 }
 
-function Barcode({ value, heightMm, color = "#000000", format = "CODE128" }: { value: string; heightMm: number; color?: string; format?: "CODE128" | "CODE39" }) {
-  const ref = useRef<SVGSVGElement>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    // CODE39 รับได้เฉพาะ A-Z 0-9 และ - . $ / + % (ตัวพิมพ์เล็กต้องแปลงเป็นใหญ่ ไม่งั้นวาดไม่ออก)
-    const raw = value || " ";
-    const val = format === "CODE39" ? raw.toUpperCase().replace(/[^A-Z0-9\-. $/+%]/g, "-") : raw;
-    try { JsBarcode(ref.current, val, { format, displayValue: false, height: heightMm * 3.78, width: format === "CODE39" ? 1 : 1.3, margin: 0, lineColor: color }); }
-    catch { /* ค่าที่ชนิดนั้นไม่รองรับ (หายากมาก) */ }
-  }, [value, heightMm, color, format]);
-  return <svg ref={ref} style={{ height: `${heightMm}mm`, maxWidth: "100%" }} />;
-}
-
-function Label({ it, opts, codeH, font, qr }: { it: PrintItem; opts: PrintOpts; codeH: number; font: number; qr?: string }) {
-  const hasText = opts.showCode || opts.showName || opts.showPrice;
-  const sz = resolveSizes(opts.sizes, codeH, font);
-  const fmt = opts.barcodeFormat ?? "CODE128";
-
-  // แบบป้ายสติกเกอร์ร้าน: ชื่อสินค้าบนสุด → บาร์โค้ด → เลขใต้บาร์โค้ด → ราคา · ชิดซ้ายทั้งดวง
-  if ((opts.labelStyle ?? "center") === "sticker") {
-    return (
-      <div style={{ border: opts.showBorder ? "0.4px dashed #dcdcdc" : "none", display: "flex", flexDirection: "column",
-        alignItems: "flex-start", justifyContent: "center", gap: "0.4mm", overflow: "hidden", padding: "1mm", boxSizing: "border-box" }}>
-        {opts.showName && it.name && (
-          <div style={{ fontSize: `${sz.fontName}pt`, fontWeight: 700, lineHeight: 1.1, maxWidth: "100%",
-            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{it.name}</div>
-        )}
-        <div style={{ display: "flex", alignItems: "flex-end", gap: "1.5mm", maxWidth: "100%" }}>
-          {opts.showBarcode && <Barcode value={it.barcode || it.code} heightMm={sz.barcodeH} color={opts.codeColor} format={fmt} />}
-          {opts.showQR && qr && <img src={qr} alt="" style={{ height: `${sz.qr}mm`, width: `${sz.qr}mm` }} />}
-        </div>
-        {opts.showCode && (
-          <div style={{ fontFamily: "monospace", fontWeight: 700, fontSize: `${sz.fontCode}pt`, letterSpacing: "0.3px",
-            maxWidth: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{it.barcode || it.code}</div>
-        )}
-        {opts.showPrice && it.price != null && it.price > 0 && (
-          <div style={{ fontSize: `${sz.fontPrice}pt`, fontWeight: 700 }}>{Number(it.price).toLocaleString("th-TH")} บาท</div>
-        )}
-      </div>
-    );
-  }
-
-  // ดวงที่มีรูป/ไอคอน (บัตรพนักงาน · บาร์โค้ดงานเหมา) — รูปซ้าย ชื่อใหญ่ + บาร์โค้ดขวา
-  if (it.image || it.icon) {
-    return (
-      <div style={{ border: opts.showBorder ? "0.4px dashed #dcdcdc" : "none", display: "flex", alignItems: "center", gap: "2.5mm", overflow: "hidden", padding: "2mm", boxSizing: "border-box" }}>
-        <div style={{ flex: "0 0 auto", width: "24mm", height: "24mm", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "3mm", overflow: "hidden", background: "#f1f5f9" }}>
-          {it.image ? <img src={it.image} alt="" crossOrigin="anonymous" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Icon value={it.icon ?? "i:list-check"} size={72} />}
-        </div>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "0.8mm" }}>
-          {opts.showName && <div style={{ fontSize: `${Math.max(12, sz.fontName * 2)}pt`, fontWeight: 800, lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{it.name}</div>}
-          {it.sub && <div style={{ fontSize: `${Math.max(7, sz.fontName)}pt`, color: "#475569", lineHeight: 1.15, overflow: "hidden", maxHeight: "2.4em" }}>{it.sub}</div>}
-          <div style={{ display: "flex", alignItems: "center", gap: "1.5mm" }}>
-            {opts.showBarcode && <Barcode value={it.barcode || it.code} heightMm={sz.barcodeH} color={opts.codeColor} format={fmt} />}
-            {opts.showQR && qr && <img src={qr} alt="" style={{ height: `${sz.qr}mm`, width: `${sz.qr}mm` }} />}
-          </div>
-          {opts.showCode && <div style={{ fontFamily: "monospace", fontWeight: 700, fontSize: `${sz.fontCode}pt` }}>{it.barcode || it.code}</div>}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ border: opts.showBorder ? "0.4px dashed #dcdcdc" : "none", display: "flex", flexDirection: "column", alignItems: "center",
-      justifyContent: "center", gap: "0.5mm", overflow: "hidden", padding: "1mm", boxSizing: "border-box" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "1.5mm", maxWidth: "100%" }}>
-        {opts.showQR && qr && <img src={qr} alt="" style={{ height: `${sz.qr}mm`, width: `${sz.qr}mm` }} />}
-        {opts.showBarcode && <Barcode value={it.barcode || it.code} heightMm={sz.barcodeH} color={opts.codeColor} format={fmt} />}
-      </div>
-      {hasText && (
-        <div style={{ textAlign: "center", lineHeight: 1.12, maxWidth: "100%", overflow: "hidden" }}>
-          {opts.showCode && (
-            <div style={{ fontFamily: "monospace", fontWeight: 700, fontSize: `${sz.fontCode}pt`,
-              whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{it.code}</div>
-          )}
-          {opts.showName && it.name && (
-            <div style={{ fontSize: `${sz.fontName}pt`, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{it.name}</div>
-          )}
-          {opts.showPrice && it.price != null && it.price > 0 && (
-            <div style={{ fontSize: `${sz.fontPrice}pt`, fontWeight: 600 }}>฿{Number(it.price).toLocaleString("th-TH")}</div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function BarcodeLabelsPrintPage() {
   const [payload, setPayload] = useState<PrintPayload | null>(null);
   const [missing, setMissing] = useState(false);
@@ -158,6 +80,23 @@ export default function BarcodeLabelsPrintPage() {
     // เปิดจากลิงก์ ?skus=<id>:<qty>,… (openBarcodePrint — เช่น หน้านับสต๊อก) → ดึงข้อมูล SKU เอง
     const sp = new URLSearchParams(window.location.search);
     const skusParam = sp.get("skus");
+    // งานรวม (openLabelPrint) = SKU จริงใน skuRefs + รหัสชั่วคราวใน items → ดึงข้อมูล SKU แล้วต่อท้าย (ทำครั้งเดียว ลบ skuRefs ทิ้ง)
+    if (!skusParam && stored?.skuRefs?.length) {
+      const refs = stored.skuRefs; const base = stored;
+      apiFetch("/api/skus/for-print", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: refs.map((r) => r.id), entity: "skus" }) })
+        .then((r) => r.json())
+        .then((j: { data?: { id: string; code: string; barcode: string; name: string; price: number | null; brandLogo: string | null }[]; error?: string | null }) => {
+          if (j.error) throw new Error(j.error);
+          const byId = new Map(refs.map((r) => [r.id, r]));
+          const got: PrintItem[] = (j.data ?? []).map((d) => { const r = byId.get(d.id); return { code: d.code, barcode: d.barcode, name: d.name, price: d.price, qty: r?.qty ?? 1, brandLogo: d.brandLogo, loc: r?.loc ?? null, date: r?.date ?? null, skuId: d.id }; });
+          const items = [...got, ...base.items];
+          if (items.length === 0) { setLoadError("ไม่พบสินค้าที่เลือก (อาจถูกลบหรือเปลี่ยนรหัสแล้ว)"); return; }
+          setPayload({ items, opts: base.opts, src: base.src });
+        })
+        .catch(() => setLoadError("โหลดข้อมูลสินค้าไม่สำเร็จ — ลองกดรีเฟรชหน้านี้อีกครั้ง"));
+      return;
+    }
     if (!skusParam) { if (stored) setPayload(stored); else setMissing(true); return; }
     const src = window.location.search;
     if (stored?.src === src) { setPayload(stored); return; }   // refresh หน้าเดิม → จำจำนวนที่แก้ไว้
@@ -169,20 +108,13 @@ export default function BarcodeLabelsPrintPage() {
     }
     if (qtyById.size === 0) { setMissing(true); return; }
     // ค่าตั้งต้น = แม่แบบ ⭐ ของผู้ใช้ (ถ้ามี) ไม่งั้น = แบบม้วนสำหรับหน้านับ (countLabelOpts)
-    let opts = countLabelOpts(sp.get("roll") ?? undefined);
-    try {
-      const def = localStorage.getItem(DEFAULT_TEMPLATE_KEY);
-      const tpls = JSON.parse(localStorage.getItem(LAYOUT_TEMPLATES_KEY) ?? "[]") as SavedTemplate[];
-      const t = def ? tpls.find((x) => x.name === def) : undefined;
-      if (t?.opts) opts = { ...t.opts };
-      else if (t?.layout) opts = { ...opts, custom: { ...t.layout } };
-    } catch { /* ignore */ }
+    const opts = defaultPrintOpts(sp.get("roll") ?? undefined);   // แม่แบบ ⭐ ของผู้ใช้ ไม่งั้นแบบม้วนสำหรับหน้านับ
     apiFetch("/api/skus/for-print", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: [...qtyById.keys()], entity: "skus" }) })
       .then((r) => r.json())
       .then((j: { data?: { id: string; code: string; barcode: string; name: string; price: number | null; brandLogo: string | null }[]; error?: string | null }) => {
         if (j.error) throw new Error(j.error);
-        const items: PrintItem[] = (j.data ?? []).map((d) => ({ code: d.code, barcode: d.barcode, name: d.name, price: d.price, qty: qtyById.get(d.id) ?? 1, brandLogo: d.brandLogo }));
+        const items: PrintItem[] = (j.data ?? []).map((d) => ({ code: d.code, barcode: d.barcode, name: d.name, price: d.price, qty: qtyById.get(d.id) ?? 1, brandLogo: d.brandLogo, skuId: d.id }));
         if (items.length === 0) { setLoadError("ไม่พบสินค้าที่เลือก (อาจถูกลบหรือเปลี่ยนรหัสแล้ว)"); return; }
         setPayload({ items, opts, src });
       })
@@ -223,39 +155,30 @@ export default function BarcodeLabelsPrintPage() {
   const updateCustom = (patch: Partial<CustomLayout>) =>
     setPayload((p) => (p ? { ...p, opts: { ...p.opts, custom: { ...(p.opts.custom ?? DEFAULT_CUSTOM), ...patch } } } : p));
 
-  // แม่แบบ (เก็บทุกค่า) — ใช้ localStorage ร่วมกับ modal
-  const [templates, setTemplates] = useState<SavedTemplate[]>([]);
-  const [defaultTpl, setDefaultTpl] = useState<string | null>(null);
-  useEffect(() => {
-    try { const raw = localStorage.getItem(LAYOUT_TEMPLATES_KEY); if (raw) setTemplates(JSON.parse(raw) as SavedTemplate[]); } catch { /* ignore */ }
-    try { setDefaultTpl(localStorage.getItem(DEFAULT_TEMPLATE_KEY)); } catch { /* ignore */ }
-  }, []);
-  const persistTemplates = (list: SavedTemplate[]) => { setTemplates(list); try { localStorage.setItem(LAYOUT_TEMPLATES_KEY, JSON.stringify(list)); } catch { /* ignore */ } };
-  const setDefault = (name: string) => {
-    const next = defaultTpl === name ? null : name;
-    setDefaultTpl(next);
-    try { if (next) localStorage.setItem(DEFAULT_TEMPLATE_KEY, next); else localStorage.removeItem(DEFAULT_TEMPLATE_KEY); } catch { /* ignore */ }
-  };
+  // แม่แบบ (เก็บทุกค่า) — เก็บในระบบ ใช้ร่วมทุกเครื่อง (use-templates) · ลบแล้วย้อนกลับได้
+  const toast = useToast();
+  const tp = useLabelTemplates();
+  const { templates, defaultTpl } = tp;
+  const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : tr("บันทึกแม่แบบไม่สำเร็จ", "Could not save template"));
+  const setDefault = (name: string) => { void tp.setDefault(defaultTpl === name ? null : name).catch(fail); };
   const askDelete = (name: string) => {
-    if (!window.confirm(`ลบแม่แบบ "${name}" ?\n(ลบแล้วเรียกคืนไม่ได้)`)) return;
-    persistTemplates(templates.filter((x) => x.name !== name));
-    if (defaultTpl === name) setDefault(name);   // เคลียร์ค่าเริ่มต้นถ้าลบตัวที่เป็น default
+    void tp.remove(name).then((undo) => toast.undo(tr(`ลบแม่แบบ "${name}" แล้ว`, `Template "${name}" deleted`), () => { void undo().catch(fail); })).catch(fail);
   };
   const askRename = (name: string) => {
-    const nn = window.prompt("เปลี่ยนชื่อแม่แบบเป็น:", name);
+    const nn = window.prompt(tr("เปลี่ยนชื่อแม่แบบเป็น:", "Rename template to:"), name);
     if (!nn?.trim() || nn.trim() === name) return;
-    const t = templates.find((x) => x.name === name); if (!t) return;
-    persistTemplates([...templates.filter((x) => x.name !== name && x.name !== nn.trim()), { ...t, name: nn.trim() }]);
-    if (defaultTpl === name) { setDefaultTpl(nn.trim()); try { localStorage.setItem(DEFAULT_TEMPLATE_KEY, nn.trim()); } catch { /* ignore */ } }
+    void tp.rename(name, nn.trim()).catch(fail);
   };
   const updateSizes = (patch: Partial<ElemSizes>) =>
     setPayload((p) => (p ? { ...p, opts: { ...p.opts, sizes: { ...(p.opts.sizes ?? {}), ...patch } } } : p));
   const saveTemplate = () => {
     if (!payload) return;
-    const name = window.prompt("ตั้งชื่อแม่แบบ (เก็บทุกค่า):", "แม่แบบของฉัน");
+    const name = window.prompt(tr("ตั้งชื่อแม่แบบ (เก็บทุกค่า · ทั้งทีมใช้ร่วมกัน · ชื่อเดิม = ทับ):", "Template name (all settings · shared with the team · same name = overwrite):"), "แม่แบบของฉัน");
     if (!name?.trim()) return;
-    persistTemplates([...templates.filter((t) => t.name !== name.trim()), { name: name.trim(), opts: { ...payload.opts } }]);
+    void tp.save(name.trim(), { ...payload.opts }).then(() => toast.success(tr(`บันทึกแม่แบบ "${name.trim()}" แล้ว`, `Template "${name.trim()}" saved`))).catch(fail);
   };
+  // แม่แบบที่ค่าตอนนี้ตรงกันทุกช่อง (โชว์ชื่อบนปุ่ม "แม่แบบ") — แก้ค่าแล้วไม่ตรง = กลับเป็นคำว่า "แม่แบบ"
+  const curTpl = payload ? (templates.find((x) => x.opts && Object.entries(x.opts).every(([k, v]) => JSON.stringify(v ?? null) === JSON.stringify((payload.opts as Record<string, unknown>)[k] ?? null)))?.name ?? null) : null;
   const applyTemplate = (name: string) => {
     const t = templates.find((x) => x.name === name); if (!t) return;
     if (t.opts) updateOpts({ ...t.opts });
@@ -272,6 +195,45 @@ export default function BarcodeLabelsPrintPage() {
     return () => { window.clearTimeout(t); window.removeEventListener("afterprint", done); };
   }, [testRow]);
   const [showItems, setShowItems] = useState(true);
+  const [freeEdit, setFreeEdit] = useState(false);
+  const isMobile = useMediaQuery("(max-width: 639px)");
+  // ปุ่มลัด QR / บาร์โค้ด / ทั้งคู่ — จำค่าล่าสุดต่อคน (ตามไปทุกเครื่อง) · เปิดหน้าพิมพ์ครั้งหน้าใช้ชนิดนี้ (ทับแม่แบบ)
+  const [kindPref, setKindPref] = useUserPref<LabelKind | null>("barcode_label_kind", null, (v) => (v === "qr" || v === "barcode" || v === "both" ? v : null));
+  const kindApplied = useRef("");
+  useEffect(() => {
+    if (!payload || !kindPref) return;
+    const sig = `${payload.src ?? ""}|${kindPref}`;
+    if (kindApplied.current === sig) return;
+    kindApplied.current = sig;
+    if (labelKindOf(payload.opts) !== kindPref) updateOpts(labelKindPatch(kindPref));
+  }, [payload, kindPref]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ค่าจัดหน้า (ขอบ + เลื่อน) จำในเครื่องนี้ แยกตามขนาดกระดาษ — เปลี่ยนกระดาษ = โหลดค่าที่เคยจูนไว้ · ปรับ = จำทันที
+  const curCustom = payload?.opts.custom ?? null;
+  const paperKey = curCustom ? paperKeyOf(curCustom) : null;
+  const alignSig = curCustom ? ALIGN_KEYS.map((k) => curCustom[k] ?? 0).join(",") : "";
+  const alignFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!paperKey || !curCustom) return;
+    if (alignFor.current !== paperKey) {
+      alignFor.current = paperKey;
+      const saved = readSavedAlign(paperKey);
+      if (saved) updateCustom(saved);
+      return;
+    }
+    saveAlign(paperKey, { mTop: curCustom.mTop, mBottom: curCustom.mBottom, mLeft: curCustom.mLeft, mRight: curCustom.mRight, offsetX: curCustom.offsetX ?? 0, offsetY: curCustom.offsetY ?? 0 });
+  }, [paperKey, alignSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickKind = (k: LabelKind) => { kindApplied.current = `${payload?.src ?? ""}|${k}`; updateOpts(labelKindPatch(k)); setKindPref(k); };
+  // ใช้แบบจัดเอง: เปิด/ปิด QR + บาร์โค้ดตามชิ้นที่ติ๊กในตัวจัด (QR ต้องเปิดก่อนถึงจะสร้างรูป)
+  const applyFree = (free: PrintOpts["free"]) => {
+    if (!free) { updateOpts({ free: null }); return; }
+    const vis = (k: string) => free.elems.some((e) => e.key === k && !e.hidden);
+    updateOpts({ free, showQR: vis("qr"), showBarcode: vis("barcode") });
+  };
+  // ประวัติการพิมพ์ (ของกลาง print_logs) — กดพิมพ์/Ctrl+P = บันทึก 1 ครั้ง · พิมพ์ทดสอบแถวแรกไม่นับ · ป้ายบัตร/งานเหมา (มีรูป/ไอคอน) ไม่นับ
+  const logItems = useMemo(() => (testRow || !payload ? [] : payload.items.filter((it) => it.qty > 0 && !it.image && !it.icon).map((it) => ({
+    doc_id: it.skuId || it.code, doc_no: it.code, qty: it.qty, meta: { kind: it.skuId ? "sku" : "temp", name: it.name, loc: it.loc ?? null, job: payload.src ?? null },
+  }))), [payload, testRow]);
+  usePrintLog("barcode_label", logItems);
   const setItemQty = (idx: number, q: number) =>
     setPayload((p) => (p ? { ...p, items: p.items.map((it, i) => (i === idx ? { ...it, qty: Math.max(0, Math.min(999, Math.floor(q || 0))) } : it)) } : p));
 
@@ -297,8 +259,9 @@ export default function BarcodeLabelsPrintPage() {
   const qrOf = (it: PrintItem) => qrMap[`${qrTextOf(it, opts)}|${logoForItem(it, opts) ?? ""}`];
   // ขนาด default ตามเลย์เอาต์ (ไว้โชว์ในช่องปรับขนาด)
   const autoCM = custom ? autoCodeMetrics(custom.labelH) : { codeH: getPreset(opts.preset).codeH, font: getPreset(opts.preset).font };
-  const rs = resolveSizes(opts.sizes, autoCM.codeH, autoCM.font);
 
+  // ขนาดดวงจริง (มม.) — แบบจัดเองต้องรู้ · ตัวจัดป้ายลากวางก็ใช้ค่านี้
+  const cell = labelCellSize(opts);
   // ── เลย์เอาต์กำหนดเอง ──
   let body: ReactNode;
   let pageCss: string;
@@ -320,9 +283,9 @@ export default function BarcodeLabelsPrintPage() {
       body = <>{rowsArr.map((row, ri) => (
         <div key={ri} className="rollpage" style={{ width: `${custom.rollWidth}mm`, height: `${pitchY}mm`, overflow: "hidden",
           paddingLeft: `${custom.mLeft + offX}mm`, paddingTop: `${custom.mTop + offY}mm`, boxSizing: "border-box" }}>
-          <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${custom.labelW}mm)`, height: `${custom.labelH}mm`,
+          <div className="print-area" style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${custom.labelW}mm)`, height: `${custom.labelH}mm`,
             columnGap: `${custom.gapX}mm`, justifyContent: "start" }}>
-            {row.map((it, li) => <Label key={li} it={it} opts={opts} codeH={codeH} font={font} qr={qrOf(it)} />)}
+            {row.map((it, li) => <Label key={li} it={it} opts={opts} codeH={codeH} font={font} qr={qrOf(it)} cellW={cell.w} cellH={cell.h} />)}
           </div>
         </div>
       ))}</>;
@@ -336,9 +299,9 @@ export default function BarcodeLabelsPrintPage() {
         <div className="rollsheet" style={{ width: `${custom.rollWidth}mm`, height: `${totalH}mm`, overflow: "hidden",
           paddingLeft: `${custom.mLeft + offX}mm`, paddingRight: `${custom.mRight}mm`, paddingTop: `${custom.mTop + offY}mm`, paddingBottom: `${custom.mBottom}mm`,
           boxSizing: "border-box" }}>
-          <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${custom.labelW}mm)`,
+          <div className="print-area" style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${custom.labelW}mm)`,
             gridAutoRows: `${custom.labelH}mm`, columnGap: `${custom.gapX}mm`, rowGap: `${custom.gapY}mm`, justifyContent: "start" }}>
-            {labels.map((it, li) => <Label key={li} it={it} opts={opts} codeH={codeH} font={font} qr={qrOf(it)} />)}
+            {labels.map((it, li) => <Label key={li} it={it} opts={opts} codeH={codeH} font={font} qr={qrOf(it)} cellW={cell.w} cellH={cell.h} />)}
           </div>
         </div>
       );
@@ -356,9 +319,9 @@ export default function BarcodeLabelsPrintPage() {
         <div key={pi} className="sheet" style={{ width: "210mm", height: "297mm",
           paddingTop: `${custom.mTop + offY}mm`, paddingBottom: `${custom.mBottom}mm`, paddingLeft: `${custom.mLeft + offX}mm`, paddingRight: `${custom.mRight}mm`,
           boxSizing: "border-box" }}>
-          <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${custom.labelW}mm)`,
+          <div className="print-area" style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${custom.labelW}mm)`,
             gridAutoRows: `${custom.labelH}mm`, columnGap: `${custom.gapX}mm`, rowGap: `${custom.gapY}mm`, justifyContent: "start" }}>
-            {pg.map((it, li) => <Label key={li} it={it} opts={opts} codeH={codeH} font={font} qr={qrOf(it)} />)}
+            {pg.map((it, li) => <Label key={li} it={it} opts={opts} codeH={codeH} font={font} qr={qrOf(it)} cellW={cell.w} cellH={cell.h} />)}
           </div>
         </div>
       ))}</>;
@@ -373,32 +336,18 @@ export default function BarcodeLabelsPrintPage() {
     pageCss = `@page { size: A4; margin: 0; }`;
     body = <>{pages.map((pg, pi) => (
       <div key={pi} className="sheet" style={{ width: "210mm", height: "297mm", padding: `${preset.margin}mm`, boxSizing: "border-box" }}>
-        <div style={{ display: "grid", gridTemplateColumns: `repeat(${preset.cols}, 1fr)`, gridTemplateRows: `repeat(${preset.rows}, 1fr)`,
+        <div className="print-area" style={{ display: "grid", gridTemplateColumns: `repeat(${preset.cols}, 1fr)`, gridTemplateRows: `repeat(${preset.rows}, 1fr)`,
           gap: `${preset.gap}mm`, width: "100%", height: "100%" }}>
-          {pg.map((it, li) => <Label key={li} it={it} opts={opts} codeH={preset.codeH} font={preset.font} qr={qrOf(it)} />)}
+          {pg.map((it, li) => <Label key={li} it={it} opts={opts} codeH={preset.codeH} font={preset.font} qr={qrOf(it)} cellW={cell.w} cellH={cell.h} />)}
         </div>
       </div>
     ))}</>;
   }
 
-  // ── ตัวช่วย UI ของ panel ตั้งค่า (inline style ให้เข้ากับหน้าพิมพ์) ──
   const inputStyle = { height: 30, padding: "0 8px", border: "1px solid #e2e8f0", borderRadius: 6, fontSize: 13, width: 88 } as const;
-  const numF = (label: string, value: number, on: (v: number) => void, hi?: boolean) => (
-    <label style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 12 }}>
-      <span style={{ color: hi ? "#4f46e5" : "#64748b", fontWeight: hi ? 600 : 400 }}>{label}</span>
-      <input type="number" step={0.5} value={value} onChange={(e) => on(Number(e.target.value))} style={inputStyle} />
-    </label>
-  );
-  const chkF = (label: string, val: boolean, on: (v: boolean) => void) => (
-    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#334155", cursor: "pointer" }}>
-      <input type="checkbox" checked={val} onChange={(e) => on(e.target.checked)} /> {label}
-    </label>
-  );
-  const segStyle = (active: boolean) => ({ height: 28, padding: "0 10px", fontSize: 12, borderRadius: 6,
-    border: "1px solid #e2e8f0", background: active ? "#eef2ff" : "#fff", color: active ? "#4338ca" : "#64748b", cursor: "pointer" } as const);
 
   return (
-    <div>
+    <div className={showSettings ? "show-guides" : undefined}>
       <style>{`
         ${pageCss}
         @media print {
@@ -408,6 +357,10 @@ export default function BarcodeLabelsPrintPage() {
           .rollsheet { page-break-after: avoid; }        /* Roll ต่อเนื่อง = หน้าเดียว */
         }
         html, body { background: #f1f5f9; }
+        @media screen {
+          .show-guides .sheet, .show-guides .rollsheet, .show-guides .rollpage { outline: 1px dashed #94a3b8; outline-offset: 0; }
+          .show-guides .print-area { outline: 1px solid #93c5fd; }
+        }
         .sheet, .rollsheet, .rollpage { background: #fff; margin: 0 auto 8mm; box-shadow: 0 1px 6px rgba(0,0,0,.12); }
         @media print {
           html, body { background: #fff; }
@@ -416,7 +369,7 @@ export default function BarcodeLabelsPrintPage() {
       `}</style>
 
       <div className="no-print" style={{ position: "sticky", top: 0, zIndex: 10, background: "#fff", borderBottom: "1px solid #e2e8f0",
-        padding: "10px 16px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        padding: "10px 16px", paddingRight: showSettings && !isMobile ? 376 : 16, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <strong style={{ fontSize: 15 }}>🏷️ พิมพ์บาร์โค้ด</strong>
         <span style={{ color: "#64748b", fontSize: 13 }}>
           {labels.length.toLocaleString("th-TH")} ดวง · {custom?.mode === "roll"
@@ -425,9 +378,13 @@ export default function BarcodeLabelsPrintPage() {
         </span>
         {capped && <span style={{ color: "#b45309", fontSize: 12 }}>⚠️ เกิน {MAX_LABELS} ดวง — พิมพ์แค่ {MAX_LABELS} ดวงแรก</span>}
         <div style={{ flex: 1 }} />
+        <LabelKindSwitch value={labelKindOf(opts)} onChange={pickKind} />
+        <TemplateQuickPicker templates={templates} defaultTpl={defaultTpl} current={curTpl} onPick={applyTemplate} onSave={saveTemplate} onManage={() => setShowSettings(true)} />
         <button onClick={() => setShowItems((s) => !s)} style={{ height: 34, padding: "0 14px",
           background: showItems ? "#eef2ff" : "#fff", color: showItems ? "#4338ca" : "#475569",
           border: "1px solid #e2e8f0", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>📋 รายการ ({payload.items.length})</button>
+        {freeEdit && payload.items[0] && <FreeLayoutEditor open opts={opts} sample={payload.items[0]} qr={qrOf(payload.items[0])} onApply={applyFree} onClose={() => setFreeEdit(false)} />}
+        <BarcodePrintHistoryButton style={{ height: 34, padding: "0 14px", background: "#fff", color: "#475569", border: "1px solid #e2e8f0", borderRadius: 8, fontSize: 14, cursor: "pointer" }} />
         <button onClick={() => setTestRow(true)} disabled={labels.length === 0} title={`พิมพ์แค่แถวแรก (${rowCols} ดวง) เพื่อเช็กว่าตรงรอยตัดกับม้วนจริงก่อนพิมพ์ทั้งหมด`}
           style={{ height: 34, padding: "0 14px", background: "#fff", color: "#475569",
           border: "1px solid #e2e8f0", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>🧪 พิมพ์ทดสอบ 1 แถว</button>
@@ -452,93 +409,17 @@ export default function BarcodeLabelsPrintPage() {
         </div>
       )}
 
-      {showSettings && (
-        <div className="no-print" style={{ background: "#fff", borderBottom: "1px solid #e2e8f0", padding: "12px 16px",
-          display: "flex", flexDirection: "column", gap: 12 }}>
-          {/* แม่แบบ (เก็บทุกค่า) */}
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <strong style={{ fontSize: 12, color: "#94a3b8" }}>แม่แบบ</strong>
-            <select value="" onChange={(e) => { if (e.target.value) applyTemplate(e.target.value); e.currentTarget.value = ""; }} style={{ ...inputStyle, width: "auto" }}>
-              <option value="">📁 โหลด…</option>
-              {templates.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
-            </select>
-            <button onClick={saveTemplate} style={{ height: 30, padding: "0 10px", fontSize: 12, borderRadius: 6, border: "1px solid #c7d2fe", background: "#eef2ff", color: "#4338ca", cursor: "pointer" }}>💾 บันทึกเป็นแม่แบบ</button>
-            <TemplateMenu templates={templates} defaultTpl={defaultTpl} onLoad={applyTemplate} onSetDefault={setDefault} onRename={askRename} onDelete={askDelete} />
-          </div>
-          {defaultTpl && <div style={{ fontSize: 11, color: "#b45309", marginTop: -4 }}>⭐ ค่าเริ่มต้น: {defaultTpl} — เปิดหน้าพิมพ์ครั้งหน้าจะใช้แม่แบบนี้อัตโนมัติ</div>}
-          {/* แสดงอะไร + สี */}
-          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
-            <strong style={{ fontSize: 12, color: "#94a3b8" }}>แสดง</strong>
-            {chkF("QR", opts.showQR, (v) => updateOpts({ showQR: v }))}
-            {opts.showQR && chkF("QR เปิดหน้าสินค้าได้", opts.qrLink ?? false, (v) => updateOpts({ qrLink: v }))}
-            {chkF("บาร์โค้ด", opts.showBarcode, (v) => updateOpts({ showBarcode: v }))}
-            {chkF("รหัส", opts.showCode, (v) => updateOpts({ showCode: v }))}
-            {chkF("ชื่อ", opts.showName, (v) => updateOpts({ showName: v }))}
-            {chkF("ราคา", opts.showPrice, (v) => updateOpts({ showPrice: v }))}
-            {chkF("เส้นตัด", opts.showBorder, (v) => updateOpts({ showBorder: v }))}
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#334155" }}>สีโค้ด
-              <input type="color" value={opts.codeColor} onChange={(e) => updateOpts({ codeColor: e.target.value })} style={{ width: 34, height: 26, cursor: "pointer" }} />
-            </label>
-          </div>
-          {/* ปรับขนาดแต่ละองค์ประกอบ (พรีวิวเปลี่ยนสด) */}
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-            <strong style={{ fontSize: 12, color: "#94a3b8", alignSelf: "center" }}>ขนาด</strong>
-            {opts.showQR && numF("QR (mm)", rs.qr, (v) => updateSizes({ qr: v }))}
-            {opts.showBarcode && numF("บาร์โค้ดสูง (mm)", rs.barcodeH, (v) => updateSizes({ barcodeH: v }))}
-            {opts.showCode && numF("อักษร รหัส (pt)", rs.fontCode, (v) => updateSizes({ fontCode: v }))}
-            {opts.showName && numF("อักษร ชื่อ (pt)", rs.fontName, (v) => updateSizes({ fontName: v }))}
-            {opts.showPrice && numF("อักษร ราคา (pt)", rs.fontPrice, (v) => updateSizes({ fontPrice: v }))}
-            <button onClick={() => updateOpts({ sizes: undefined })} style={{ height: 30, padding: "0 10px", fontSize: 12, borderRadius: 6, border: "1px solid #e2e8f0", background: "#fff", color: "#64748b", cursor: "pointer" }}>↺ ขนาดอัตโนมัติ</button>
-          </div>
-          <label style={{ fontSize: 13, color: "#334155", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>แบบม้วนสำเร็จรูป
-            <select value="" onChange={(e) => { const r = ROLL_PRESETS.find((x) => x.key === e.target.value); if (r) updateOpts({ custom: { ...r.layout } }); e.currentTarget.value = ""; }}
-              style={{ ...inputStyle, width: "auto" }}>
-              <option value="">เลือกเพื่อใช้ค่า…</option>
-              {ROLL_PRESETS.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
-            </select>
-          </label>
-          {custom ? (
-            <>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-                {numF("กว้าง (mm)", custom.labelW, (v) => updateCustom({ labelW: v }))}
-                {numF("สูง (mm)", custom.labelH, (v) => updateCustom({ labelH: v }))}
-                {numF("ต่อแถว", custom.cols, (v) => updateCustom({ cols: Math.max(1, Math.floor(v)) }))}
-                {numF("ช่องไฟ นอน", custom.gapX, (v) => updateCustom({ gapX: v }))}
-                {numF("ช่องไฟ ตั้ง", custom.gapY, (v) => updateCustom({ gapY: v }))}
-                {numF("ขอบซ้าย", custom.mLeft, (v) => updateCustom({ mLeft: v }))}
-                {numF("ขอบบน", custom.mTop, (v) => updateCustom({ mTop: v }))}
-                {custom.mode === "roll" && numF("กว้าง Roll", custom.rollWidth, (v) => updateCustom({ rollWidth: v }))}
-              </div>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-                {numF("🎯 เลื่อน X (+ขวา −ซ้าย)", custom.offsetX ?? 0, (v) => updateCustom({ offsetX: v }), true)}
-                {numF("🎯 เลื่อน Y (+ลง −ขึ้น)", custom.offsetY ?? 0, (v) => updateCustom({ offsetY: v }), true)}
-                {custom.mode === "roll" && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <span style={{ fontSize: 12, color: "#64748b" }}>พิมพ์แบบ</span>
-                    <button onClick={() => updateCustom({ rollSplit: "row" })} style={segStyle((custom.rollSplit ?? "row") === "row")}>แยกทีละแถว</button>
-                    <button onClick={() => updateCustom({ rollSplit: "continuous" })} style={segStyle(custom.rollSplit === "continuous")}>ต่อเนื่อง</button>
-                  </div>
-                )}
-              </div>
-              {custom.mode === "roll" && (custom.rollSplit ?? "row") === "row" && (() => { const ds = rollDriverSize(custom); return (
-                <div style={{ fontSize: 12, background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", borderRadius: 6, padding: "6px 10px" }}>
-                  🖨️ <b>ตั้งขนาดกระดาษในไดรเวอร์เครื่องพิมพ์ (USER):</b> กว้าง <b>{ds.w}</b> × สูง <b>{ds.h}</b> mm
-                  <span style={{ color: "#b45309" }}> · ประเภท: ฉลากแบบตัดตามรอย (ไว้จำตอนตั้งเครื่องอื่น)</span>
-                </div>
-              ); })()}
-              <div style={{ fontSize: 11, color: "#94a3b8" }}>💡 แก้แล้วพรีวิวเปลี่ยนทันที · ปรับ 🎯 จูนตำแหน่ง ทีละ 0.5–1mm ให้ตรงรอยตัด แล้วกดพิมพ์</div>
-            </>
-          ) : (
-            <label style={{ fontSize: 13, color: "#334155", display: "flex", alignItems: "center", gap: 8 }}>เลย์เอาต์
-              <select value={opts.preset} onChange={(e) => updateOpts({ preset: e.target.value })} style={{ ...inputStyle, width: "auto" }}>
-                {LABEL_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
+      {showSettings && (() => {
+        const panel = <LabelSettingsPanel opts={opts} autoCodeH={autoCM.codeH} autoFont={autoCM.font} updateOpts={updateOpts} updateCustom={updateCustom} updateSizes={updateSizes}
+          templates={templates} defaultTpl={defaultTpl} codes={payload.items.map((it) => it.barcode || it.code)} onLoadTemplate={applyTemplate} onSaveTemplate={saveTemplate} onSetDefault={setDefault} onRename={askRename} onDelete={askDelete}
+          onFreeEdit={() => setFreeEdit(true)} />;
+        return isMobile
+          ? <BottomSheet open onClose={() => setShowSettings(false)} title={tr("ตั้งค่าฉลาก", "Label settings")} maxHeight="62dvh" backKey="barcode-settings">{panel}</BottomSheet>
+          : <Drawer open onClose={() => setShowSettings(false)} title={tr("ตั้งค่าฉลาก", "Label settings")} description={tr("แก้แล้วตัวอย่างทางซ้ายเปลี่ยนทันที", "The preview updates as you change settings")}
+              size="sm" defaultWidth={360} backdrop="none" expandable={false} storageKey="barcode-label-settings">{panel}</Drawer>;
+      })()}
 
-      <div style={{ padding: "12px 0" }}>{body}</div>
+      <div style={{ padding: "12px 0", paddingRight: showSettings && !isMobile ? 372 : 0 }}>{body}</div>
     </div>
   );
 }

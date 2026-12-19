@@ -11,7 +11,7 @@
  * คู่มือ: docs/barcode-print.md
  */
 
-import { PRINT_PAYLOAD_KEY, countLabelOpts } from "./labels";
+import { PRINT_PAYLOAD_KEY, countLabelOpts, defaultPrintOpts, clampQty, type PrintItem, type PrintPayload, type SkuRef } from "./labels";
 
 export type BarcodePrintRequest = { skuId: string | null | undefined; qty: number };
 export type BarcodePrintResult = { opened: number; skipped: number };
@@ -60,4 +60,39 @@ export function openTempLabelPrint(items: TempLabelRequest[], roll = "roll3-40x2
   sessionStorage.setItem(PRINT_PAYLOAD_KEY, JSON.stringify({ items: list, opts: countLabelOpts(roll) }));
   window.open("/print/barcode-labels", "_blank");
   return list.length;
+}
+
+/**
+ * พิมพ์รวมงานเดียว: SKU จริง + รหัสชั่วคราว (NEW-xxxx) + ช่องเก็บ/วันที่นับ — ปุ่ม "พิมพ์ทั้งหมด / ที่เลือก / ทีละแถว"
+ *   openLabelPrint([{ skuId, qty: 4, loc: "S-01" }, { code: "NEW-0412", name: "สายหนัง", qty: 6 }])
+ * - skuId มีค่า = SKU จริง (หน้าพิมพ์ดึงชื่อ/บาร์โค้ด/ราคาเอง) · ไม่มี skuId แต่มี code = ป้ายรหัสชั่วคราว · ไม่มีทั้งคู่ = ข้าม
+ * - SKU/รหัสเดียวกันหลายช่อง = รวมจำนวน + รวมชื่อช่อง
+ * - ค่าเริ่มต้น = แม่แบบ ⭐ ของผู้ใช้ ไม่งั้นม้วน 3 ดวง 40×25
+ */
+export type LabelPrintRequest = { skuId?: string | null; code?: string | null; name?: string | null; qty: number; loc?: string | null; date?: string | null };
+export function openLabelPrint(items: LabelPrintRequest[], roll?: string): BarcodePrintResult {
+  const skus = new Map<string, SkuRef>();
+  const temps = new Map<string, PrintItem>();
+  const addLoc = (a: string | null | undefined, b: string | null | undefined) => [...new Set([a, b].flatMap((x) => (x ?? "").split(", ")).filter(Boolean))].join(", ") || null;
+  const later = (a: string | null | undefined, b: string | null | undefined) => (!a ? b ?? null : !b ? a : a > b ? a : b);
+  let skipped = 0;
+  for (const it of items) {
+    const q = clampQty(it.qty);
+    const id = it.skuId?.trim();
+    const code = it.code?.trim();
+    if (id) {
+      const cur = skus.get(id);
+      skus.set(id, cur ? { ...cur, qty: clampQty(cur.qty + q), loc: addLoc(cur.loc, it.loc), date: later(cur.date, it.date) } : { id, qty: q, loc: it.loc ?? null, date: it.date ?? null });
+    } else if (code) {
+      const cur = temps.get(code);
+      temps.set(code, cur ? { ...cur, qty: clampQty(cur.qty + q), loc: addLoc(cur.loc, it.loc), date: later(cur.date, it.date) }
+        : { code, barcode: code, name: (it.name ?? "").trim() || code, price: null, qty: q, loc: it.loc ?? null, date: it.date ?? null });
+    } else skipped++;
+  }
+  if (!skus.size && !temps.size) return { opened: 0, skipped };
+  const job = `job:${Date.now()}`;
+  const payload: PrintPayload = { items: [...temps.values()], skuRefs: [...skus.values()], opts: defaultPrintOpts(roll), src: job };
+  sessionStorage.setItem(PRINT_PAYLOAD_KEY, JSON.stringify(payload));
+  window.open(`/print/barcode-labels?job=${encodeURIComponent(job)}`, "_blank");
+  return { opened: skus.size + temps.size, skipped };
 }

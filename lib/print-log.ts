@@ -20,7 +20,8 @@
 // fabric_lay = ใบตัดผ้าลาย (doc_id = fabric_lay_plans.id) จาก /print/fabric-lay/<id>
 // quotation = ใบเสนอราคา (doc_id = erp_playground_quotations.id) จาก /print/quotation/<id> · so_doc = ใบสั่งขายฉบับลูกค้า (doc_id = so_orders.id) จาก /print/so-order/<id> — so_round = ใบส่งของต่อรอบ (doc_id = so_delivery_rounds.id) จาก /print/so-round/<id> — 3 ชนิดนี้ "พิมพ์แล้วล็อก" (lib/doc-print-lock)
 // gift_card = การ์ดของขวัญจากหมายเหตุออเดอร์ (doc_id = order_gift_cards.id) จาก /print/order-gift-cards?ids=
-export const PRINT_DOC_TYPES = ["mo", "piecework", "sale_line", "work_log", "so_order", "ds_notice", "ds_pattern", "pattern_project", "fabric_plan", "swatch_label", "po_pick", "po_pack", "po_label", "gift_card", "engrave_sheet", "emb_sheet", "fabric_lay", "return_receipt", "quotation", "so_doc", "so_round"] as const;
+// barcode_label = ฉลากบาร์โค้ด/QR จากหน้าพิมพ์กลาง /print/barcode-labels (doc_id = skus_v2.id หรือรหัสชั่วคราว NEW-xxxx · meta { kind, name, job }) — ประวัติ + พิมพ์ซ้ำชุดเดิม
+export const PRINT_DOC_TYPES = ["barcode_label", "mo", "piecework", "sale_line", "work_log", "so_order", "ds_notice", "ds_pattern", "pattern_project", "fabric_plan", "swatch_label", "po_pick", "po_pack", "po_label", "gift_card", "engrave_sheet", "emb_sheet", "fabric_lay", "return_receipt", "quotation", "so_doc", "so_round"] as const;
 export type PrintDocType = (typeof PRINT_DOC_TYPES)[number];
 /** สิทธิ์ดู/บันทึกประวัติพิมพ์ต่อชนิด (ไม่ระบุ = ดูสินค้าได้ products.view) — ฝ่ายขายเปิดใบสั่งขายได้แต่อาจไม่มีสิทธิ์ดูสินค้า */
 export const PRINT_DOC_PERM: Partial<Record<PrintDocType, string>> = { so_order: "so.view", pattern_project: "pattern_studio.view", po_pick: "platform_orders.view", po_pack: "platform_orders.view", po_label: "platform_orders.view", gift_card: "order_ops.view", engrave_sheet: "order_ops.view", emb_sheet: "embroidery.view", fabric_lay: "fabric_lay.view", return_receipt: "order_ops.view", quotation: "qt.view", so_doc: "so.view", so_round: "so.view" };
@@ -31,11 +32,12 @@ export type PrintHow = "print" | "pdf" | "link";
 export const PRINT_HOW_LABEL: Record<PrintHow, string> = { print: "พิมพ์ / บันทึก PDF", pdf: "ไฟล์ PDF", link: "เปิดไฟล์พิมพ์ / ส่งลิงก์" };
 
 /** ใบที่จะบันทึกว่าพิมพ์ (หน้าพิมพ์รวมหลายใบ = หลายรายการ) */
-export type PrintLogItem = { doc_id: string; doc_no?: string | null; qty?: number | null };
+export type PrintLogItem = { doc_id: string; doc_no?: string | null; qty?: number | null; meta?: Record<string, unknown> | null };
 
 export type PrintLogRow = {
   id: string; doc_type: string; doc_id: string; doc_no: string | null; variant: PrintHow; batch_size: number;
   qty_at_print: number | null; printed_by: string | null; printed_by_name: string | null; printed_at: string;
+  meta?: Record<string, unknown> | null;
 };
 
 /** สรุปต่อใบ (ป้ายบนบอร์ด): พิมพ์กี่ครั้ง · ครั้งล่าสุดเมื่อไหร่ · จำนวนสั่งตอนพิมพ์ครั้งล่าสุด */

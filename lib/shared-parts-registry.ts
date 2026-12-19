@@ -1281,10 +1281,10 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "list-print.md",
   },
   {
-    key: "barcode-print", label: "พิมพ์ฉลากบาร์โค้ด / QR (A4 + ม้วน)", code: "BarcodePrintModal · openBarcodePrint · ROLL_PRESETS", category: "print",
+    key: "barcode-print", label: "พิมพ์ฉลากบาร์โค้ด / QR (A4 + ม้วน)", code: "BarcodePrintModal · openBarcodePrint · openLabelPrint · LabelKindSwitch · LabelSettingsPanel · LabelQtyModePicker · useLabelTemplates · BarcodePrintHistoryButton · FreeLayoutEditor · ROLL_PRESETS", category: "print",
     source: { path: "components/barcode-print" },
-    what: "ตั้งค่าและพิมพ์ฉลาก Code128/Code39/QR ของ SKU · A4 สำเร็จรูป หรือกำหนดเอง/ม้วนสติกเกอร์ (เครื่องพิมพ์ความร้อน แยกทีละแถว) · แม่แบบ ⭐ · หน้าพิมพ์แก้จำนวน + พิมพ์ทดสอบ 1 แถว · openBarcodePrint เปิดหน้าพิมพ์จากหน้าอื่นด้วยรายการ {skuId, qty} (ไม่มี SKU = รอรหัส ข้าม)",
-    when: "ทุกปุ่มพิมพ์ฉลาก/สติกเกอร์บาร์โค้ดสินค้า (หน้า SKU · หน้านับสต๊อก)",
+    what: "ตั้งค่าและพิมพ์ฉลาก Code128/Code39/QR ของ SKU · A4 สำเร็จรูป หรือกำหนดเอง/ม้วนสติกเกอร์ (เครื่องพิมพ์ความร้อน แยกทีละแถว) · แม่แบบ ⭐ · หน้าพิมพ์แก้จำนวน + พิมพ์ทดสอบ 1 แถว · openBarcodePrint เปิดหน้าพิมพ์จากหน้าอื่นด้วยรายการ {skuId, qty} (ไม่มี SKU = รอรหัส ข้าม) · openLabelPrint = SKU จริง + รหัสชั่วคราว NEW-xxxx ปนกันได้ (+ช่องเก็บ/วันที่นับ) · LabelQtyModePicker จำนวนดวง 3 แบบ · แม่แบบเก็บในระบบใช้ร่วมทั้งทีม (useLabelTemplates · /api/barcode-templates) · ประวัติพิมพ์ + พิมพ์ซ้ำ (print_logs barcode_label) · จัดหน้าเองแบบลากวาง (FreeLayoutEditor → opts.free) · ปุ่มลัด QR/บาร์โค้ด/ทั้งคู่ บนหัว (LabelKindSwitch · จำต่อคน) · แผงตั้งค่า 4 กลุ่ม + ขั้นสูง (LabelSettingsPanel ใน Drawer backdrop=none / BottomSheet มือถือ) · ค่าเริ่มต้น QR",
+    when: "ทุกปุ่มพิมพ์ฉลาก/สติกเกอร์บาร์โค้ดสินค้า (หน้า SKU · หน้านับสต๊อก · ของใหม่ · หน้าพิมพ์บาร์โค้ด /inventory/barcode)",
     notWhen: "ใบปะหน้าขนส่ง → shipping label · เอกสาร/ตาราง → แผงพิมพ์ (print-panels)",
     doc: "barcode-print.md",
   },

@@ -278,6 +278,8 @@ export interface DrawerProps {
   onTabChange?: (key: string) => void;
   /** [กว้างปกติ, กว้างตอนกดขยาย] px เช่น [540, 860] · ไม่ส่ง = ขยาย 80% ของจอ (แบบเดิม) */
   expandWidths?: [number, number];
+  /** พื้นหลัง: "dim" มืด (ค่าเริ่ม) · "none" ไม่มีพื้นหลัง — หน้าด้านหลังยังเห็นชัด เลื่อน/กดได้ (แผงตั้งค่าที่ต้องเห็นผลสด เช่น หน้าพิมพ์บาร์โค้ด) · ปิดด้วยปุ่ม × / Esc */
+  backdrop?: "dim" | "none";
 }
 
 // ---- Size map ----
@@ -1011,6 +1013,7 @@ export function Drawer({
   activeTab,
   onTabChange,
   expandWidths,
+  backdrop = "dim",
 }: DrawerProps) {
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -1095,17 +1098,17 @@ export function Drawer({
   if (!mounted || !open) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex">
+    <div className={`fixed inset-0 z-50 flex${backdrop === "none" ? " pointer-events-none" : ""}`}>
       {/* Backdrop */}
-      <div
+      {backdrop !== "none" && <div
         data-tm-backdrop=""
         className="absolute inset-0 bg-black/50"
         {...backdropDismiss}
-      />
+      />}
 
       {/* Drawer panel (from right) — F22: resizable width */}
-      <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} data-tm-pop="drawer"
-        className="relative ml-auto flex flex-col bg-white shadow-2xl h-full outline-none"
+      <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal={backdrop !== "none"} aria-label={title} data-tm-pop="drawer"
+        className="pointer-events-auto relative ml-auto flex flex-col bg-white shadow-2xl h-full outline-none border-l border-slate-200"
         style={{ width: expanded ? (expandWidths ? expandWidths[1] : "80vw") : width, maxWidth: "100vw" }}>
         {/* F22: resize handle (ขอบซ้าย) */}
         <div
