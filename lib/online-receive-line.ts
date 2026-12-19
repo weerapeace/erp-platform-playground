@@ -33,25 +33,65 @@ export const sampleMoNo = (i: number) => `MO-ทดลอง-${String(i + 1).pad
 
 export const isUndoText = (t: string) => /^(ยกเลิก|ย้อน|undo|cancel)$/i.test(normalize(t));
 
-/** แยกข้อความพนักงาน → คำค้นสินค้า + จำนวนดี/เสีย · ไม่มีตัวเลขจำนวน = ไม่ใช่ข้อความรับของ (คืน null) */
+const UNIT_REQ = "(?:ใบ|ชิ้น|ตัว|อัน|คู่|pcs?)";
+/** คำพูดนำที่ไม่ใช่ชื่อสินค้า (ตัดออกจากคำค้น) */
+const FILLER = /(?:^|\s)(?:รับงาน|รับของ|รับเข้า|รับ|เข้า|ของ|งาน|จำนวน|ทั้งหมด|ค่ะ|คะ|ครับ|นะ|จ้า)(?=\s|$)/g;
+
+/**
+ * แยกข้อความพนักงาน → คำค้นสินค้า + จำนวนดี/เสีย · ไม่มีตัวเลขจำนวน = คืน null
+ *   จำนวนดี: "เข้า 50" / "ดี 50" / "รับ 50" / "รับงาน 50" หรือ "50 ใบ" (เลข + หน่วย ที่ไม่ใช่ของเสีย) · แก้ 2026-12-19: "ทดลอง รับงาน TTM131 สีดำ 100 ใบ" เคยเงียบ
+ */
 export function parseReceiveText(raw: string): ParsedReceive | null {
   const text = normalize(raw);
   if (!text || text.length > 300) return null;
-  const goodM = new RegExp(`(?:เข้า|ดี|รับ)\\s*(\\d{1,5})\\s*${UNIT}`, "i").exec(text);
   const bad: QcBad[] = [];
-  const badRe = new RegExp(`เสีย\\s*(\\d{1,5})\\s*${UNIT}\\s*([^\\d/,]*?)(?=$|\\s*(?:เสีย|/|,|เข้า|ดี\\s*\\d))`, "gi");
+  const badRe = new RegExp(`เสีย\\s*(\\d{1,5})\\s*${UNIT}\\s*([^\\d/,]*?)(?=$|\\s*(?:เสีย|/|,|เข้า|ดี\\s*\\d|\\d{1,5}\\s*${UNIT_REQ}))`, "gi");
+  let rest = text;
   for (let m = badRe.exec(text); m; m = badRe.exec(text)) {
     const qty = Number(m[1]);
     const reason = m[2].replace(/^(เพราะ|สาเหตุ|:)\s*/, "").trim().slice(0, 80);
     if (qty > 0) bad.push({ reason: reason || "ไม่ระบุ", qty });
+    rest = rest.replace(m[0], " ");
   }
-  const good = goodM ? Number(goodM[1]) : 0;
+  let good = 0;
+  const kw = new RegExp(`(?:เข้า|ดี|รับ(?:งาน|ของ|เข้า)?)\\s*(\\d{1,5})\\s*${UNIT}`, "i").exec(rest);
+  const unit = kw ? null : new RegExp(`(?:^|\\s)(\\d{1,5})\\s*${UNIT_REQ}(?=\\s|$)`, "i").exec(rest);
+  const hit = kw ?? unit;
+  if (hit) { good = Number(hit[1]); rest = rest.replace(hit[0], " "); }
   if (!good && !bad.length) return null;
-  const firstKw = /(?:เข้า|ดี|รับ|เสีย)\s*\d/.exec(text);
-  const query = (firstKw ? text.slice(0, firstKw.index) : text).replace(/[/,:]+\s*$/, "").trim();
   const moM = /MO-?\d{4}-?\d{3,6}/i.exec(text);
   const mo_no = moM ? moM[0].toUpperCase().replace(/^MO-?(\d{4})-?(\d+)$/, "MO-$1-$2") : null;
-  return { query, mo_no, good, bad, tokens: queryTokens(moM ? query.replace(moM[0], " ") : query) };
+  const query = (moM ? rest.replace(moM[0], " ") : rest).replace(FILLER, " ").replace(/[/,:]+/g, " ").replace(/\s+/g, " ").trim();
+  return { query, mo_no, good, bad, tokens: queryTokens(query) };
+}
+
+/** ข้อความที่ "น่าจะรับของ แต่ลืมใส่จำนวน" (มีรหัสสินค้า/เลขใบสั่งงาน + คำว่ารับ/เข้า) → คืนคำค้น ไม่ใช่ = null */
+export function receiveWithoutQty(raw: string, trial = false): ParsedReceive | null {
+  const text = normalize(raw);
+  if (!text || text.length > 300 || parseReceiveText(text)) return null;
+  const hasCode = /[A-Za-z]{1,6}\s*-?\s*\d{1,6}/.test(text);
+  if (!hasCode || !(trial || /รับ|เข้า|ส่งคืน|QC/i.test(text))) return null;
+  const moM = /MO-?\d{4}-?\d{3,6}/i.exec(text);
+  const mo_no = moM ? moM[0].toUpperCase().replace(/^MO-?(\d{4})-?(\d+)$/, "MO-$1-$2") : null;
+  const query = (moM ? text.replace(moM[0], " ") : text).replace(FILLER, " ").replace(/\s+/g, " ").trim();
+  return { query, mo_no, good: 0, bad: [], tokens: queryTokens(query) };
+}
+
+/** รหัสผิด/ไม่มีในใบสั่งงาน: เดาตัวใกล้เคียง (ตัวอักษรรหัสเดียวกัน แล้วเลขใกล้กันก่อน) สูงสุด 3 */
+export function suggestCandidates(p: ParsedReceive, cands: LineCandidate[]): LineCandidate[] {
+  const codeTok = p.tokens.find((t) => /[a-z]/.test(t) && /\d/.test(t));
+  if (!codeTok) return [];
+  const letters = codeTok.replace(/[^a-z]/g, ""), digits = Number(codeTok.replace(/\D/g, "").slice(0, 6)) || 0;
+  return cands.map((c) => {
+    const m = /^([a-z]+)\s*-?\s*(\d+)/.exec(c.code.toLowerCase());
+    if (!m) return null;
+    const sameLetters = m[1] === letters ? 0 : m[1].startsWith(letters.slice(0, 2)) ? 1 : 9;
+    if (sameLetters === 9) return null;
+    return { c, d: sameLetters * 100000 + Math.abs(Number(m[2]) - digits) };
+  }).filter((x): x is { c: LineCandidate; d: number } => !!x)
+    .sort((a, b) => a.d - b.d || b.c.waiting - a.c.waiting)
+    .filter((x, i, arr) => arr.findIndex((y) => y.c.mo_id === x.c.mo_id) === i)
+    .slice(0, 3).map((x) => x.c);
 }
 
 /** คำค้น: รหัส (ตัวอักษร+เลขที่เว้นวรรคก็รวมกัน เช่น "TTM 131" → ttm131) · คำไทย (ตัด "สี" นำหน้า) */
@@ -88,9 +128,9 @@ export function rankCandidates(p: ParsedReceive, cands: LineCandidate[]): { list
 
 // ---------------------------------------------------------------- ปุ่ม (postback)
 
-/** p=เลือกตัวที่ v · y=ใช่ตัวนี้ · n=ไม่ใช่ · x=ยกเลิก · o=เปิดขาย(ยังไม่ตรวจ/หรือ QC+ขาย) · c=ตรวจแล้วดีหมด+ขาย · k=รับเข้า QC อย่างเดียว · u=ย้อนใบ */
-export type OrlOp = "p" | "y" | "n" | "x" | "o" | "c" | "k" | "u";
-const OPS = new Set<OrlOp>(["p", "y", "n", "x", "o", "c", "k", "u"]);
+/** a=รับเท่าที่รอ (กรอกเกิน) · p=เลือกตัวที่ v · y=ใช่ตัวนี้ · n=ไม่ใช่ · x=ยกเลิก · o=เปิดขาย(ยังไม่ตรวจ/หรือ QC+ขาย) · c=ตรวจแล้วดีหมด+ขาย · k=รับเข้า QC อย่างเดียว · u=ย้อนใบ */
+export type OrlOp = "a" | "p" | "y" | "n" | "x" | "o" | "c" | "k" | "u";
+const OPS = new Set<OrlOp>(["a", "p", "y", "n", "x", "o", "c", "k", "u"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const orlData = (op: OrlOp, sid: string, v = "") => `orl:${op}:${sid}${v ? `:${v}` : ""}`;
 export function parseOrlData(d: unknown): { op: OrlOp; sid: string; v: string } | null {
@@ -167,6 +207,17 @@ export function askSaleMessage(sid: string, c: LineCandidate, p: { good: number;
     quickReply: qr([
       { label: "✅ เปิดขายเลย", data: orlData("o", sid), text: "เปิดขายเลย" },
       { label: "ตรวจแล้ว ดีหมด", data: orlData("c", sid), text: "ตรวจ QC แล้ว ดีหมด เปิดขาย" },
+      { label: "ยกเลิก", data: orlData("x", sid), text: "ยกเลิก" },
+    ]),
+  });
+}
+
+/** กรอกเกินที่ช่างส่งคืนรอ QC → ให้เลือก "รับเท่าที่รอ" แทนการพิมพ์ใหม่ */
+export function overQtyMessage(sid: string, c: LineCandidate, p: { good: number; bad: QcBad[] }): Msg {
+  const maxGood = Math.max(0, c.waiting - badTotal(p.bad));
+  return txt(`${c.code}: พิมพ์ ${qtyLine(p.good, p.bad)} แต่ช่างส่งคืนรอ QC แค่ ${c.waiting} ชิ้น\nรับเท่าที่รอ (ดี ${maxGood}${p.bad.length ? ` เสีย ${badTotal(p.bad)}` : ""}) ไหม? หรือพิมพ์ใหม่`, {
+    quickReply: qr([
+      ...(maxGood > 0 ? [{ label: `✅ รับ ${maxGood}`, data: orlData("a", sid), text: `รับเท่าที่รอ ${maxGood}` }] : []),
       { label: "ยกเลิก", data: orlData("x", sid), text: "ยกเลิก" },
     ]),
   });

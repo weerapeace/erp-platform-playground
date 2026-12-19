@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isUndoText, parseOrlData, orlData, parseReceiveText, queryTokens, rankCandidates, type LineCandidate, splitTrial, sampleMoNo } from "@/lib/online-receive-line";
+import { isUndoText, parseOrlData, orlData, parseReceiveText, queryTokens, rankCandidates, type LineCandidate, splitTrial, sampleMoNo, receiveWithoutQty, suggestCandidates } from "@/lib/online-receive-line";
 
 const C = (code: string, name: string, mo = "MO-2026-00001", waiting = 50): LineCandidate => ({ mo_id: mo, mo_no: mo, code, name, waiting, image_key: null });
 
@@ -60,4 +60,29 @@ describe("โหมดทดลอง", () => {
     expect(splitTrial("TTM131 เข้า 50")).toEqual({ trial: false, text: "TTM131 เข้า 50" });
   });
   it("เลขใบตัวอย่าง", () => { expect(sampleMoNo(0)).toBe("MO-ทดลอง-001"); });
+});
+
+describe("แก้ 2026-12-19: ข้อความแบบพิมพ์จริง", () => {
+  it("รับงาน … 100 ใบ = ของดี 100 · คำค้นไม่มีคำว่า รับงาน", () => {
+    const p = parseReceiveText("รับงาน TTM131 สีดำ 100 ใบ")!;
+    expect(p.good).toBe(100);
+    expect(p.tokens).toContain("ttm131");
+    expect(p.tokens).not.toContain("รับงาน");
+  });
+  it("เลข+หน่วย กับของเสีย แยกกันถูก", () => {
+    const p = parseReceiveText("TTM131 ดำ 49 ใบ เสีย 1 ใบ ด้ายหลุด")!;
+    expect(p.good).toBe(49);
+    expect(p.bad).toEqual([{ reason: "ด้ายหลุด", qty: 1 }]);
+  });
+  it("ลืมใส่จำนวน = จับได้ (ไม่เงียบ) · ข้อความคุยเล่น = ไม่ยุ่ง", () => {
+    expect(receiveWithoutQty("รับงาน TTM131 สีดำ")?.tokens).toContain("ttm131");
+    expect(receiveWithoutQty("วันนี้กินข้าวยัง")).toBeNull();
+    expect(receiveWithoutQty("TTM131 สวยมาก")).toBeNull();
+    expect(receiveWithoutQty("TTM131 สวยมาก", true)).not.toBeNull();
+  });
+  it("รหัสผิด → เดาตัวใกล้เคียง", () => {
+    const c = (code: string, mo: string) => ({ mo_id: mo, mo_no: mo, code, name: code, waiting: 10, image_key: null });
+    const near = suggestCandidates(parseReceiveText("TTM133 เข้า 5")!, [c("WK45-01", "a"), c("TTM131-01", "b"), c("TTM130-05", "c")]);
+    expect(near.map((x) => x.code)).toEqual(["TTM131-01", "TTM130-05"]);
+  });
 });

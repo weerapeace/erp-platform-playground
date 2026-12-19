@@ -21,7 +21,7 @@ import { ONLINE_RECEIVE_BRANDS, type QcBad } from "@/lib/online-receive";
 import { qcReceiveToOnline, undoQcReceive, trialReceive, trialClear, QC_RECEIPT_ACTION, TRIAL_RECEIPT, type QcReceiptMeta } from "@/lib/online-receive-server";
 import {
   ONLINE_RECEIVE_LINE_FOLDER, ONLINE_RECEIVE_LINE_MINUTES, ONLINE_RECEIVE_LINE_SLOT, askSaleMessage, confirmItemMessage, isUndoText,
-  parseOrlData, parseReceiveText, pickItemMessage, qtyLine, rankCandidates, sampleMoNo, splitTrial, TRIAL_BADGE, undoQuick, type LineCandidate,
+  overQtyMessage, parseOrlData, parseReceiveText, pickItemMessage, qtyLine, rankCandidates, receiveWithoutQty, sampleMoNo, splitTrial, suggestCandidates, TRIAL_BADGE, undoQuick, type LineCandidate,
 } from "@/lib/online-receive-line";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -213,14 +213,32 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply): Promise<voi
     return;
   }
   const parsed = parseReceiveText(text);
-  if (!parsed) return;   // คุยเรื่องอื่น — ไม่ตอบ
+  const badge = (msgs: Rec[]) => (trial ? [{ type: "text", text: TRIAL_BADGE }, ...msgs] : msgs);
+  if (!parsed) {
+    // ลืมใส่จำนวน → บอกให้ใส่ (ไม่เงียบ) · ข้อความอื่น ๆ ในกลุ่ม = ไม่ตอบ
+    const noQty = receiveWithoutQty(text, trial);
+    if (!noQty) { if (trial) await reply(badge([{ type: "text", text: `ยังอ่านไม่ออกครับ — พิมพ์แบบนี้: "ทดลอง TTM131 ดำ เข้า 50" หรือ "ทดลอง TTM131 เข้า49 เสีย1 ด้ายหลุด"` }])); return; }
+    const who0 = await checkCaller(admin, uid, trial);
+    if (!who0.ok) { await reply([{ type: "text", text: who0.text }]); return; }
+    const pool0 = await loadLineCandidates(admin);
+    const { list: l0, confident: c0 } = rankCandidates(noQty, trial ? [...await loadSampleCandidates(admin), ...pool0] : pool0);
+    const hint = c0 && l0[0] ? `\nเจอ ${l0[0].code} (${l0[0].mo_no}) ช่างส่งคืนรอ QC ${l0[0].waiting} ชิ้น` : "";
+    await reply(badge([{ type: "text", text: `ลืมใส่จำนวนครับ — พิมพ์ใหม่พร้อมจำนวน เช่น "${trial ? "ทดลอง " : ""}${noQty.query || "TTM131 ดำ"} เข้า 50"${hint}` }]));
+    return;
+  }
   const who = await checkCaller(admin, uid, trial);
   if (!who.ok) { await reply([{ type: "text", text: who.text }]); return; }
-  const pool = await loadLineCandidates(admin);
-  const { list, confident } = rankCandidates(parsed, trial ? [...await loadSampleCandidates(admin), ...pool] : pool);
+  const pool = trial ? [...await loadSampleCandidates(admin), ...await loadLineCandidates(admin)] : await loadLineCandidates(admin);
+  let { list, confident } = rankCandidates(parsed, pool);
+  let guessed = false;
   if (!list.length) {
-    await reply([{ type: "text", text: `ไม่เจอใบสั่งงานที่ช่างส่งคืนรอ QC ตรงกับ "${parsed.query || text}"\nลองพิมพ์รหัสสินค้า/สี ให้ชัดขึ้น หรือเลขใบสั่งงาน (MO-…)` }]);
-    return;
+    // รหัสผิด / ไม่มีในใบสั่งงานที่รอ QC → เดาตัวใกล้เคียงให้เลือก
+    const near = suggestCandidates(parsed, pool);
+    if (!near.length) {
+      await reply(badge([{ type: "text", text: `ไม่เจอ "${parsed.query || text}" ในใบสั่งงานที่ช่างส่งคืนรอ QC (${pool.length} ใบ)\nเช็กรหัสสินค้าอีกครั้ง หรือพิมพ์เลขใบสั่งงาน (MO-…) · ถ้าช่างยังไม่ส่งคืน ต้องให้ส่งคืนก่อนครับ` }]));
+      return;
+    }
+    list = near.map((c) => ({ ...c, score: 0, matched: 0 })); confident = false; guessed = true;
   }
   // รายการเก่าที่ค้างของคนนี้ = ยกเลิก (เริ่มใหม่)
   await admin.from(TABLE).update({ step: "cancelled", updated_at: new Date().toISOString() }).eq("line_group_id", gid).eq("line_user_id", uid).in("step", ["pick", "confirm_qc", "confirm_online"]);
@@ -232,7 +250,8 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply): Promise<voi
   if (ins.error) throw new Error(ins.error.message);
   const sid = str((ins.data as { id: string }).id);
   const card = pick ? confirmItemMessage(sid, pick, parsed, lineImg(pick)) : pickItemMessage(sid, list, lineImg, parsed);
-  await reply(trial ? [{ type: "text", text: TRIAL_BADGE }, card] : [card]);
+  const head = guessed ? [{ type: "text", text: `ไม่เจอ "${parsed.query || text}" ตรง ๆ — หมายถึงตัวไหนครับ? (ใกล้เคียงที่รอ QC)` }] : [];
+  await reply(badge([...head, card]));
 }
 
 async function handleImage(admin: Admin, token: string, ev: OrlEvent, reply: Reply): Promise<void> {
@@ -280,13 +299,19 @@ async function handlePostback(admin: Admin, ev: OrlEvent, reply: Reply): Promise
   const c = s.candidates.find((x) => x.mo_id === s.mo_id);
   if (!c) return;
   if (pb.op === "y" && s.step === "confirm_qc") {
-    if (s.good + s.bad.reduce((x, b) => x + b.qty, 0) > c.waiting) {
-      await moveStep(admin, s.id, "confirm_qc", { step: "cancelled" });
-      await reply([{ type: "text", text: `${c.code}: ${qtyLine(s.good, s.bad)} เกินที่ช่างส่งคืนรอ QC (${c.waiting} ชิ้น) — พิมพ์ใหม่ครับ` }]);
+    if (s.good + s.bad.reduce((x, b) => x + b.qty, 0) > c.waiting) {   // กรอกเกิน → เสนอ "รับเท่าที่รอ" (ปุ่ม a)
+      await reply([overQtyMessage(s.id, c, s)]);
       return;
     }
     const online = c.sample ? 0 : await onlineQty(admin, c.code);
     if (await moveStep(admin, s.id, "confirm_qc", { step: "confirm_online" })) await reply([askSaleMessage(s.id, c, s, online)]);
+    return;
+  }
+  if (pb.op === "a" && s.step === "confirm_qc") {   // รับเท่าที่ช่างส่งคืนรอ QC
+    const good = Math.max(0, c.waiting - s.bad.reduce((x, b) => x + b.qty, 0));
+    if (good < 1) return;
+    const online = c.sample ? 0 : await onlineQty(admin, c.code);
+    if (await moveStep(admin, s.id, "confirm_qc", { step: "confirm_online", good })) await reply([askSaleMessage(s.id, c, { good, bad: s.bad }, online)]);
     return;
   }
   if ((pb.op === "o" || pb.op === "c" || pb.op === "k") && s.step === "confirm_online") {
