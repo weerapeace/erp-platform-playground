@@ -16,7 +16,7 @@ describe("ค่าตั้งบอทไลน์รับของ", () => {
   });
   it("เตือนเมื่อบังคับคำเรียกแต่ไม่มีคำ", () => {
     expect(validateOrlSettings(ORL_DEFAULTS)).toEqual([]);
-    expect(validateOrlSettings({ ...ORL_DEFAULTS, require_trigger: true, triggers: [] }).length).toBe(1);
+    expect(validateOrlSettings({ ...ORL_DEFAULTS, require_trigger: true, triggers: [], mention_trigger: false }).length).toBe(1);
   });
   it("diff บอกช่องที่เปลี่ยน + ข้อความ", () => {
     const d = diffOrlSettings(ORL_DEFAULTS, { ...ORL_DEFAULTS, ask_sale: false, msgs: { ...ORL_DEFAULTS.msgs, undone: "x" } });
@@ -84,5 +84,16 @@ describe("คำทดลองไว้ท้าย", () => {
     expect(r).toMatchObject({ trial: true, text: "Wk44 30" });
     expect(parseReceiveText(r.text)?.good).toBe(30);
     expect(splitPrefixes("ผ้าทดลอง", ORL_DEFAULTS).trial).toBe(false);
+  });
+});
+
+describe("แท็กบอท = คำเรียก", () => {
+  const cands = [cand("WK44", 40)];
+  it("บังคับคำเรียก + แท็กบอท → อ่านได้ · ปิดแท็ก → เงียบ", () => {
+    const on = { ...ORL_DEFAULTS, require_trigger: true };
+    expect(analyzeText("@ลูก้า WK44 30", on, cands).lines.some((l) => l.th.startsWith("เจอ WK44"))).toBe(true);
+    expect(analyzeText("@ลูก้า WK44 30", { ...on, mention_trigger: false }, cands).reply).toBeNull();
+    expect(validateOrlSettings({ ...on, triggers: [] })).toEqual([]);
+    expect(validateOrlSettings({ ...on, triggers: [], mention_trigger: false }).length).toBe(1);
   });
 });

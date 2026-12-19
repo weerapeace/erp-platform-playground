@@ -282,12 +282,18 @@ export type OrlTestLine = { tone: "ok" | "warn" | "info" | "stop"; th: string; e
 /** จำลองว่าบอทจะคิดยังไงกับข้อความนี้ ตามค่าตั้ง s (ยังไม่บันทึกก็ลองได้) · cands = ใบสั่งงานที่รอ QC (+ใบตัวอย่างถ้าทดลอง) */
 export function analyzeText(raw: string, s: OrlSettings, cands: LineCandidate[]): { lines: OrlTestLine[]; reply: string | null } {
   const lines: OrlTestLine[] = [];
-  const { trial, triggered, text } = splitPrefixes(raw, s);
+  // ลองพิมพ์: ขึ้นต้น "@ชื่อ" = จำลองว่าแท็กบอท
+  const at = /^\s*@\S+\s*/.exec(raw);
+  const sp = splitPrefixes(at ? raw.slice(at[0].length) : raw, s);
+  const { trial, text } = sp;
+  const byMention = !sp.triggered && !!at && s.mention_trigger;
+  const triggered = sp.triggered || byMention;
+  if (at) lines.push(s.mention_trigger ? { tone: "ok", th: "แท็กบอท — ตัดชื่อออกก่อนอ่าน", en: "Bot tagged — name removed before reading" } : { tone: "info", th: "แท็กบอท (ไม่นับเป็นคำเรียก — ปิดไว้)", en: "Bot tagged (not counted as trigger — off)" });
   if (s.require_trigger && !triggered) {
-    lines.push({ tone: "stop", th: `ไม่ขึ้นต้นคำเรียก (${s.triggers.join(" / ")}) → บอทไม่ตอบ`, en: "No trigger word → bot stays silent" });
+    lines.push({ tone: "stop", th: `ไม่ขึ้นต้นคำเรียก (${s.triggers.join(" / ")})${s.mention_trigger ? " และไม่ได้แท็กบอท" : ""} → บอทไม่ตอบ`, en: "No trigger word or tag → bot stays silent" });
     return { lines, reply: null };
   }
-  if (s.require_trigger) lines.push({ tone: "ok", th: "มีคำเรียก", en: "Trigger word found" });
+  if (s.require_trigger && !byMention) lines.push({ tone: "ok", th: "มีคำเรียก", en: "Trigger word found" });
   if (trial) lines.push({ tone: "info", th: "โหมดทดลอง — ไม่แตะสต็อก", en: "Trial mode — no stock change" });
   if (isUndoText(text, s)) {
     lines.push({ tone: "info", th: `คำยกเลิก → ย้อนใบล่าสุดของคนพิมพ์ (ภายใน ${s.undo_minutes} นาที)`, en: `Undo word → undo the sender's last receipt (within ${s.undo_minutes} min)` });

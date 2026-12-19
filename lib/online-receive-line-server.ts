@@ -26,6 +26,7 @@ import {
 } from "@/lib/online-receive-line";
 import { ORL_SETTINGS_SKEY, cleanOrlSettings, diffOrlSettings, fillMsg, validateOrlSettings, type OrlSettings } from "@/lib/online-receive-line-settings";
 import { writeAudit } from "@/lib/audit";
+import { mentionsBot, stripBotMention, type RefTextMessage } from "@/lib/line-ref-bot";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Rec = Record<string, unknown>;
@@ -39,7 +40,7 @@ export type OrlEvent = {
   type?: string; replyToken?: string;
   deliveryContext?: { isRedelivery?: boolean };
   source?: { type?: string; groupId?: string; userId?: string };
-  message?: { id?: string; type?: string; text?: string };
+  message?: { id?: string; type?: string; text?: string; mention?: RefTextMessage["mention"] };
   postback?: { data?: string };
 };
 type Session = {
@@ -273,8 +274,12 @@ async function checkCaller(admin: Admin, lineUserId: string, trial: boolean, cfg
 
 async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSettings): Promise<void> {
   const gid = str(ev.source?.groupId), uid = str(ev.source?.userId);
-  const raw = str(ev.message?.text);
-  const { trial, triggered, text: body } = splitPrefixes(raw, cfg);
+  // แท็กบอท (@ชื่อบอท): ตัดชื่อออกก่อนอ่าน · นับเป็นคำเรียกถ้าเปิดไว้
+  const mentioned = mentionsBot(ev.message);
+  const raw = mentioned ? stripBotMention(ev.message) : str(ev.message?.text);
+  const sp = splitPrefixes(raw, cfg);
+  const { trial, text: body } = sp;
+  const triggered = sp.triggered || (cfg.mention_trigger && mentioned);
   const text = str(body);
   const win = cfg.undo_minutes * 60_000;
   if (!triggered) { await logEvent(admin, ev, { outcome: "no_trigger" }); return; }

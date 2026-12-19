@@ -13,6 +13,7 @@ export type OrlMsgKey =
 export type OrlSettings = {
   require_trigger: boolean;
   triggers: string[];
+  mention_trigger: boolean;  // แท็กบอท (@ชื่อบอท) = นับเป็นคำเรียก (เจ้าของขอ 2026-12-19)
   trial_words: string[];
   good_words: string[];
   bad_words: string[];
@@ -76,6 +77,7 @@ export const ORL_DEFAULT_MSGS: Record<OrlMsgKey, string> = {
 export const ORL_DEFAULTS: OrlSettings = {
   require_trigger: false,
   triggers: ["รับ", "#รับ"],
+  mention_trigger: true,
   trial_words: ["ทดลอง", "test"],
   good_words: ["เข้า", "ดี", "รับ", "รับงาน", "รับของ", "รับเข้า"],
   bad_words: ["เสีย", "ตำหนิ"],
@@ -100,6 +102,7 @@ export const ORL_DEFAULTS: OrlSettings = {
 export const ORL_FIELD_LABEL: Record<Exclude<keyof OrlSettings, "msgs">, { th: string; en: string }> = {
   require_trigger: { th: "บังคับขึ้นต้นคำเรียก", en: "Require trigger word" },
   triggers: { th: "คำเรียก", en: "Trigger words" },
+  mention_trigger: { th: "แท็กบอท = คำเรียก", en: "Tagging the bot = trigger" },
   trial_words: { th: "คำโหมดทดลอง", en: "Trial words" },
   good_words: { th: "คำบอกจำนวนของดี", en: "Good-quantity words" },
   bad_words: { th: "คำบอกของเสีย", en: "Defect words" },
@@ -141,6 +144,7 @@ export function cleanOrlSettings(raw: unknown): OrlSettings {
   return {
     require_trigger: bool(r.require_trigger, d.require_trigger),
     triggers: words(r.triggers, d.triggers),
+    mention_trigger: bool(r.mention_trigger, d.mention_trigger),
     trial_words: words(r.trial_words, d.trial_words),
     good_words: words(r.good_words, d.good_words),
     bad_words: words(r.bad_words, d.bad_words),
@@ -165,7 +169,7 @@ export function cleanOrlSettings(raw: unknown): OrlSettings {
 /** ข้อผิดพลาดก่อนบันทึก (ภาษาคน) · ว่าง = บันทึกได้ */
 export function validateOrlSettings(s: OrlSettings): { th: string; en: string }[] {
   const e: { th: string; en: string }[] = [];
-  if (s.require_trigger && !s.triggers.length) e.push({ th: "เปิดบังคับคำเรียกแล้ว แต่ยังไม่มีคำเรียก", en: "Trigger required but no trigger words" });
+  if (s.require_trigger && !s.triggers.length && !s.mention_trigger) e.push({ th: "เปิดบังคับคำเรียกแล้ว แต่ยังไม่มีคำเรียก และปิดแท็กบอทไว้", en: "Trigger required but no trigger words and tagging is off" });
   if (!s.good_words.length && !s.units.length) e.push({ th: "ต้องมีคำบอกจำนวนของดี หรือหน่วย อย่างน้อย 1 คำ", en: "Need at least one good-quantity word or unit" });
   if (!s.undo_words.length) e.push({ th: "ต้องมีคำยกเลิกอย่างน้อย 1 คำ", en: "Need at least one undo word" });
   if (!s.trial_words.length) e.push({ th: "ต้องมีคำโหมดทดลองอย่างน้อย 1 คำ", en: "Need at least one trial word" });

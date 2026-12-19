@@ -177,7 +177,12 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
         <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-sm">
           <input type="checkbox" checked={form.require_trigger} onChange={(e) => set("require_trigger", e.target.checked)} className="mt-0.5" />
           <span>{t("บังคับขึ้นต้นคำเรียก", "Require a trigger word")}
-            <span className="block text-xs text-slate-500">{form.require_trigger ? t("ข้อความที่ไม่ขึ้นต้นคำเรียก บอทไม่ตอบ", "Messages without a trigger word are ignored") : t("ปิดอยู่ — บอทอ่านทุกข้อความที่มีรหัสสินค้า + จำนวน", "Off — the bot reads every message with a product code + quantity")}</span></span>
+            <span className="block text-xs text-slate-500">{form.require_trigger ? t("ข้อความที่ไม่ขึ้นต้นคำเรียก (หรือไม่แท็กบอท) บอทไม่ตอบ", "Messages without a trigger word (or tag) are ignored") : t("ปิดอยู่ — บอทอ่านทุกข้อความที่มีรหัสสินค้า + จำนวน", "Off — the bot reads every message with a product code + quantity")}</span></span>
+        </label>
+        <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-sm">
+          <input type="checkbox" checked={form.mention_trigger} onChange={(e) => set("mention_trigger", e.target.checked)} className="mt-0.5" />
+          <span>{t("แท็กบอทในไลน์ (@ชื่อบอท) = นับเป็นคำเรียก", "Tagging the bot in LINE (@bot) counts as a trigger")}
+            <span className="block text-xs text-slate-500">{t("เช่น “@ลูก้า WK44 30” · ชื่อที่แท็กถูกตัดออกก่อนอ่านเสมอ", "e.g. “@Luca WK44 30” · the tagged name is always removed before reading")}</span></span>
         </label>
         {WORDS.map((w) => (
           <div key={w.k} className={w.k === "triggers" && !form.require_trigger ? "opacity-60" : ""}>
@@ -235,7 +240,7 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
           <button type="button" onClick={() => void runTest()} disabled={testing || !testText.trim()} className="h-9 px-4 rounded-md bg-slate-800 text-white text-sm disabled:opacity-50">{testing ? t("กำลังลอง…", "Testing…") : t("ลอง", "Try")}</button>
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {["WK44 30", "TTM131 ดำ เข้า 50", "ทดลอง รับงาน TTM131 สีดำ 100 ใบ", "TTM133 เข้า 5", "TTM131 ดำ", "ยกเลิก"].map((x) => <button key={x} type="button" onClick={() => setTestText(x)} className="text-[11px] px-2 py-0.5 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">{x}</button>)}
+          {["WK44 30", "@ลูก้า WK44 30", "TTM131 ดำ เข้า 50", "ทดลอง รับงาน TTM131 สีดำ 100 ใบ", "TTM133 เข้า 5", "TTM131 ดำ", "ยกเลิก"].map((x) => <button key={x} type="button" onClick={() => setTestText(x)} className="text-[11px] px-2 py-0.5 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">{x}</button>)}
         </div>
         {testOut && (
           <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5">
