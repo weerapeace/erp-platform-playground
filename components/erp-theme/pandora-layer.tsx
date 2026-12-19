@@ -5,7 +5,7 @@
  *
  *   - ปุ่มลอยมุมขวาล่าง (เฉพาะหน้าที่รองรับ): เปิด/ปิด + ปุ่มตั้งค่า (เปิดหน้าตาของฉัน แท็บ "แอปนี้")
  *   - เปิดอยู่: ตั้ง data-erp-dark="pandora" ที่ <html> → CSS กลาง (app/globals.css "โหมดมืดแพนดอร่า") เปลี่ยนสีทั้งหน้า + ป๊อปอัป
- *   - พื้นหลัง fixed หลังเนื้อหา: วิดีโอ (R2 ผ่าน erp-img) หรือภาพนิ่ง + ม่านความมืดตามที่ตั้ง + แสงเรืองตามเมาส์
+ *   - พื้นหลัง fixed หลังเนื้อหา: วิดีโอ (R2 ผ่าน erp-img) หรือภาพนิ่ง + ม่านความมืดตามที่ตั้ง · แสงเรืองตามเมาส์อยู่บนสุดทับทุกอย่าง (กดทะลุได้)
  *   - มือถือ / ปิดแอนิเมชัน / ประหยัดเน็ต → ภาพนิ่ง ไม่เล่นวิดีโอ · สลับไปแท็บอื่น = หยุดวิดีโอ
  *   ค่าของคน = หน้าตาของฉัน ส่วน "pandora" (ย้อนกลับได้จากแจ้งผลมุมจอ · คืนค่าได้ในแผง)
  * วางที่: ThemeApplier (ทุกเชลล์) — หน้าไม่ต้องแก้อะไร
@@ -51,7 +51,8 @@ export function PandoraLayer() {
 
   return (
     <>
-      {st.on && <PandoraBackdrop media={st.media} veil={st.veil} glow={st.glow} />}
+      {st.on && <PandoraBackdrop media={st.media} veil={st.veil} />}
+      {st.glow && <GlowTrail />}
       <div data-pandora-toggle="" className="fixed right-3 z-[35] bottom-[calc(72px+env(safe-area-inset-bottom))] xl:bottom-4 inline-flex items-center rounded-full border border-slate-200 bg-white shadow-md text-xs print:hidden">
         <button type="button" onClick={toggle} aria-pressed={st.on}
           title={t("ธีมทะเลมืดแพลงก์ตอนเรืองแสง (ของฉันคนเดียว)", "Dark ocean theme with glowing plankton (just for you)")}
@@ -69,7 +70,7 @@ export function PandoraLayer() {
   );
 }
 
-function PandoraBackdrop({ media, veil, glow }: { media: "video" | "poster"; veil: number; glow: boolean }) {
+function PandoraBackdrop({ media, veil }: { media: "video" | "poster"; veil: number }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const poster = r2ImageUrl(PANDORA_MEDIA.poster) ?? "";
   // <video> ไม่ถูกส่งต่อไป erp-img อัตโนมัติ (ดู docs/image-worker.md) → ชี้ตรงเอง ไม่ให้วิ่งผ่าน Vercel
@@ -93,12 +94,12 @@ function PandoraBackdrop({ media, veil, glow }: { media: "video" | "poster"; vei
         ? <video ref={videoRef} src={video} poster={poster} autoPlay muted loop playsInline preload="auto" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         : <img src={poster} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
       <div style={{ position: "absolute", inset: 0, background: `rgba(3, 11, 20, ${veil})` }} />
-      {glow && <GlowTrail />}
     </div>
   );
 }
 
-/** แสงเรืองตามเมาส์ (เหมือนแตะน้ำแล้วแพลงก์ตอนเรือง) — วาดเฉพาะตอนมีจุดเรือง ไม่มี = หยุดวาด */
+/** แสงเรืองตามเมาส์ (เหมือนแตะน้ำแล้วแพลงก์ตอนเรือง) — วาดเฉพาะตอนมีจุดเรือง ไม่มี = หยุดวาด
+ *  อยู่บนสุดทับทุกอย่าง (เจ้าของขอ 2026-12-19) · กดทะลุได้ · ผสมแสงแบบ screen = ตัวหนังสือยังอ่านออก */
 function GlowTrail() {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -154,5 +155,5 @@ function GlowTrail() {
       if (raf) cancelAnimationFrame(raf);
     };
   }, []);
-  return <canvas ref={ref} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />;
+  return <canvas ref={ref} aria-hidden className="pandora-glow" style={{ position: "fixed", inset: 0, width: "100%", height: "100%", zIndex: 2147483000, pointerEvents: "none", mixBlendMode: "screen" }} />;
 }

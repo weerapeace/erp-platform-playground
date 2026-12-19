@@ -577,4 +577,4 @@ html[data-erp-dark] :is(.border-brand-100,.border-brand-200,.border-brand-300){b
 html[data-erp-dark] :is(.bg-violet-50,.bg-violet-100){background-color:rgb(var(--tm-accent-400) / .14)}
 html[data-erp-dark] :is(.text-violet-600,.text-violet-700,.text-violet-800,.text-violet-900){color:rgb(var(--tm-accent-300))}
 html[data-erp-dark] :is(.border-violet-100,.border-violet-200,.border-violet-300){border-color:rgb(var(--tm-accent-400) / .35)}
-@media print { .pandora-backdrop, [data-pandora-toggle] { display: none !important; } }
+@media print { .pandora-backdrop, .pandora-glow, [data-pandora-toggle] { display: none !important; } }
