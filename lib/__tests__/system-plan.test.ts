@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FlowScene } from "@/lib/flowchart";
-import { PAGE_MATCH_MIN, applySystemOps, countStates, nodeState, pageMatchScore, plannedNodes, starterScene, summarizeSystemBoard, systemPlanDept, type PageInfo } from "@/lib/system-plan";
+import { LINE_COLORS, PAGE_MATCH_MIN, applySystemOps, countStates, nodeState, pageMatchScore, plannedNodes, starterScene, summarizeSystemBoard, systemPlanDept, type PageInfo } from "@/lib/system-plan";
 
 const scene: FlowScene = {
   kind: "flowchart", v: 1,
@@ -120,5 +120,30 @@ describe("pageMatchScore (ค้นหน้าในเมนู)", () => {
   it("คำที่ไม่เกี่ยวไม่เจอ", () => {
     expect(pageMatchScore("เงินเดือน", "รับสินค้าเข้า (ออนไลน์)")).toBeLessThan(PAGE_MATCH_MIN);
     expect(pageMatchScore("รับสินค้าออนไลน์", "รับสินค้าเข้า")).toBeLessThan(PAGE_MATCH_MIN);
+  });
+});
+
+describe("สีเส้น", () => {
+  const { refs } = summarizeSystemBoard(scene);
+  const ref = (id: string) => Object.entries(refs).find(([, v]) => v === id)![0];
+  it("เส้นใหม่ในคำสั่งเดียวกัน = สีเดียวกัน · คำสั่งถัดไป = สีใหม่", () => {
+    const r1 = applySystemOps(scene, [{ op: "connect", from: ref("n-hub"), to: ref("n-dash") }, { op: "connect", from: ref("n-hub"), to: ref("n-idea") }], { by: "x", pageOf });
+    const c1 = r1.scene.edges.map((e) => e.color);
+    expect(new Set(c1).size).toBe(1);
+    const s2 = summarizeSystemBoard(r1.scene);
+    const ref2 = (id: string) => Object.entries(s2.refs).find(([, v]) => v === id)![0];
+    const r2 = applySystemOps(r1.scene, [{ op: "connect", from: ref2("n-dash"), to: ref2("n-idea") }], { by: "x", pageOf });
+    const fresh = r2.scene.edges.find((e) => r2.newEdges.includes(e.id))!;
+    expect(fresh.color).toBeTruthy();
+    expect(fresh.color).not.toBe(c1[0]);
+  });
+  it("สั่งสีเอง + color_line เปลี่ยนสีเส้นเดิม", () => {
+    const r1 = applySystemOps(scene, [{ op: "connect", from: ref("n-hub"), to: ref("n-dash"), color: "rose" }], { by: "x", pageOf });
+    expect(r1.scene.edges[0].color).toBe(LINE_COLORS.rose);
+    const s2 = summarizeSystemBoard(r1.scene);
+    const ref2 = (id: string) => Object.entries(s2.refs).find(([, v]) => v === id)![0];
+    const r2 = applySystemOps(r1.scene, [{ op: "color_line", from: ref2("n-dash"), to: ref2("n-hub"), color: "cyan" }], { by: "x", pageOf });
+    expect(r2.scene.edges[0].color).toBe(LINE_COLORS.cyan);
+    expect(r2.lineRecolored).toBe(1);
   });
 });

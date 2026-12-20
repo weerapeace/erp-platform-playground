@@ -110,7 +110,7 @@ export async function editSystemBoard(admin: Admin, dept: string, ops: unknown, 
     const cur = await loadSystemBoard(admin, dept);
     const base = cur.exists ? cur.scene : starterScene(d, deptPages(idx, d.appKeys));
     const result = applySystemOps(base, ops, { by: actor.name, pageOf });
-    const touched = result.added.length + result.changed.length + result.removed.length + result.moved.length + result.newEdges.length;
+    const touched = result.added.length + result.changed.length + result.removed.length + result.moved.length + result.newEdges.length + (result.lineRecolored ?? 0);
     if (!touched) return { ok: true, rev: cur.rev, result, snapId: "", scene: base };
     const w = await writeBoard(admin, dept, result.scene, cur.rev, actor.id);
     if (!w.ok) continue;

@@ -16,7 +16,7 @@ import { resolveDept } from "@/lib/dept-status";
 import { findUserByName } from "@/lib/record-tasks-server";
 import { sendScreenOpen } from "@/lib/screen-open-server";
 import {
-  STATE_META, SYSTEM_PLAN_DEPTS, SYSTEM_PLAN_ENTITY, countStates, nodeState, plannedNodes, summarizeSystemBoard, systemPlanDept, systemPlanPath,
+  STATE_META, SYSTEM_PLAN_DEPTS, SYSTEM_PLAN_ENTITY, countStates, lineColorName, nodeState, plannedNodes, summarizeSystemBoard, systemPlanDept, systemPlanPath,
 } from "@/lib/system-plan";
 import {
   broadcastBoardChanged, buildStarter, editSystemBoard, loadMenuIndex, loadSystemBoard, makeTaskFromNode, searchMenuPages, tasksFromBoard, undoSystemBoard,
@@ -34,7 +34,8 @@ const OPS_DESC = [
   "Ops (refs: existing boxes b1, b2…; existing checklist items b3.2; new boxes new1, new2…):",
   "{op:'add_node', ref:'new1', kind:'step'|'todo'|'bullet'|'note'|'question'|'zone'|'text', label, state?:'planned'|'have', items?:[{text, lv?:1|2}], near?:'b2', side?:'r'|'l'|'t'|'b'}",
   "{op:'add_page', ref:'new2', page:'/master/qc-warehouse', label?, near?, side?} = a green 'already in the ERP' box linked to a real page (check with find_erp_pages first; an unknown page becomes a yellow box)",
-  "{op:'set_state', node:'b4', state:'have'|'planned'|'doing'|'done', page?:'/path'} · {op:'add_items', node, items} · {op:'connect', from, to, label?}",
+  "{op:'set_state', node:'b4', state:'have'|'planned'|'doing'|'done', page?:'/path'} · {op:'add_items', node, items} · {op:'connect', from, to, label?, color?}",
+  "{op:'color_line', from, to, color} = recolour the existing line(s) between two boxes. Line colours: 'blue'|'emerald'|'violet'|'rose'|'amber'|'cyan'|'pink'|'slate'. One flow = one colour: new lines of one edit call share a colour the map uses least (so draw each flow in its own call, or pass color).",
   "{op:'rename', node, label} · {op:'recolor', node, color:'slate'|'violet'|'emerald'|'blue'|'amber'|'rose'|'cyan'} · {op:'check', item:'b3.2', done} · {op:'remove_item', item} · {op:'delete', node} · {op:'move', node, near, side} · {op:'arrange', dir:'row'|'column', nodes?}",
   "Meaning on the board: green (page box or emerald) = already in the ERP · yellow (amber) = not built yet / idea · doing/done = work status.",
 ].join("\n");
@@ -176,7 +177,7 @@ export async function runSystemPlanTool(ctx: AiConnectCtx, name: SystemPlanToolN
       counts: countStates(scene.nodes),
       legend: Object.fromEntries(Object.entries(STATE_META).map(([k, v]) => [k, v.en])),
       boxes: s.summary.nodes.map((n) => ({ ...n, state: s.states[n.ref]?.state, page: s.states[n.ref]?.href })),
-      lines: s.summary.edges,
+      lines: scene.edges.flatMap((e) => { const from = refOfId.get(e.source), to = refOfId.get(e.target); if (!from || !to) return []; const color = e.color ? lineColorName(e.color) : undefined; return [{ from, to, ...(e.label ? { label: e.label } : {}), ...(color ? { color } : {}) }]; }),
       tasks_from_map: tasks.map((t) => ({ title: t.title, status: t.status, box: t.node ? refOfId.get(t.node) ?? null : null })),
       hint: draft
         ? "This map was never opened — what you see is a draft from the department's real menu pages; your first system_map_edit saves it."
@@ -215,7 +216,7 @@ export async function runSystemPlanTool(ctx: AiConnectCtx, name: SystemPlanToolN
       result: r.snapId ? "saved" : "nothing_changed",
       added: res.added.map((id) => refOfId.get(id)).filter(Boolean),
       new_refs: Object.fromEntries(Object.entries(res.newRefs ?? {}).map(([k, id]) => [k, refOfId.get(id) ?? null])),
-      changed: res.changed.length, removed: res.removed.length, moved: res.moved.length, new_lines: res.newEdges.length,
+      changed: res.changed.length, removed: res.removed.length, moved: res.moved.length, new_lines: res.newEdges.length, lines_recolored: res.lineRecolored ?? 0,
       skipped: res.skipped || undefined, notes: res.notes.length ? res.notes : undefined,
       pages_not_found: res.badPages.length ? res.badPages : undefined,
       counts: countStates(r.scene.nodes), erp_link: link, screen_sent: screen,

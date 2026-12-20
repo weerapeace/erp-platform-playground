@@ -84,10 +84,23 @@ export function setNodeState(n: FlowSceneNode, state: Exclude<NodeState, "other"
 // ── คำสั่งแก้ผัง (คำสั่งเสียงเดิม + 2 คำสั่งของผังระบบ) ──
 export type SystemOpExtra =
   | { op: "add_page"; ref: string; page: string; label?: string; near?: string; side?: FlowSide }
-  | { op: "set_state"; node: string; state: Exclude<NodeState, "other">; page?: string };
+  | { op: "set_state"; node: string; state: Exclude<NodeState, "other">; page?: string }
+  | { op: "color_line"; from: string; to: string; color: LineColor };
 export const SYSTEM_OP_LIMIT = 40;
 
-export type SystemApplyResult = BoardApplyResult & { notes: string[]; badPages: string[]; stateChanged: string[] };
+// ── สีเส้น (เจ้าของสั่ง 2026-12-20 "เส้นพันกันเละ อยากให้คนละสี") — เส้นที่วาดในคำสั่งเดียวกัน = สายเดียวกัน = สีเดียวกัน ──
+export const LINE_COLORS = { blue: "#2563eb", emerald: "#059669", violet: "#7c3aed", rose: "#e11d48", amber: "#d97706", cyan: "#0891b2", pink: "#db2777", slate: "#475569" } as const;
+export type LineColor = keyof typeof LINE_COLORS;
+export const isLineColor = (v: unknown): v is LineColor => typeof v === "string" && Object.prototype.hasOwnProperty.call(LINE_COLORS, v);
+/** สีถัดไปที่ผังยังใช้น้อยสุด (เรียงตามลำดับ) — สายใหม่ไม่ซ้ำสีสายเดิม */
+export function nextLineColor(edges: FlowSceneEdge[]): string {
+  const used = new Map<string, number>();
+  for (const e of edges) if (e.color) used.set(e.color.toLowerCase(), (used.get(e.color.toLowerCase()) ?? 0) + 1);
+  const list = Object.values(LINE_COLORS) as string[];
+  return list.reduce((best, c) => ((used.get(c) ?? 0) < (used.get(best) ?? 0) ? c : best), list[0]);
+}
+
+export type SystemApplyResult = BoardApplyResult & { notes: string[]; badPages: string[]; stateChanged: string[]; lineRecolored?: number };
 
 const str = (v: unknown, n = 200) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
 
@@ -105,8 +118,15 @@ export function applySystemOps(
   const stateRefs = new Map<string, Exclude<NodeState, "other">>();   // ref ใหม่ที่ขอสถานะตอนสร้าง
   const later: Extract<SystemOpExtra, { op: "set_state" }>[] = [];
   const boardOps: unknown[] = [];
+  const lineColors: { from: string; to: string; color: string }[] = [];   // connect มีสี / color_line
   for (const v of list) {
     const o = (v ?? {}) as Record<string, unknown>;
+    if (o.op === "color_line") {
+      const from = str(o.from, 10), to = str(o.to, 10);
+      if (from && to && isLineColor(o.color)) lineColors.push({ from, to, color: LINE_COLORS[o.color] });
+      continue;
+    }
+    if (o.op === "connect" && isLineColor(o.color)) lineColors.push({ from: str(o.from, 10), to: str(o.to, 10), color: LINE_COLORS[o.color] });
     if (o.op === "add_page") {
       const ref = str(o.ref, 10), page = str(o.page, 300);
       if (!ref || !page) continue;
@@ -155,7 +175,21 @@ export function applySystemOps(
   }
   if (norm.dropped) notes.push(`${norm.dropped} command(s) were not understood and skipped`);
   placeNewBlock(nodes, r.scene.edges, r.added);
-  return { ...r, scene: { ...r.scene, nodes }, notes, badPages, stateChanged, skipped: r.skipped + norm.dropped };
+  // สีเส้น: ที่สั่งสีมา → ใส่ตามนั้น · เส้นใหม่ที่ไม่ได้สั่งสี → สีเดียวกันทั้งชุด (สีที่ผังใช้น้อยสุด)
+  const edges = r.scene.edges;
+  const idOf = (ref: string) => refs.nodes[ref] ?? r.newRefs?.[ref] ?? null;
+  const colored = new Set<string>();
+  for (const lc of lineColors) {
+    const a = idOf(lc.from), b = idOf(lc.to);
+    if (!a || !b) { notes.push(`skip line colour ${lc.from}→${lc.to} (no such box)`); continue; }
+    const hit = edges.filter((e) => (e.source === a && e.target === b) || (e.source === b && e.target === a));
+    if (!hit.length) { notes.push(`no line between ${lc.from} and ${lc.to}`); continue; }
+    for (const e of hit) { e.color = lc.color; colored.add(e.id); }
+  }
+  const plain = edges.filter((e) => r.newEdges.includes(e.id) && !colored.has(e.id));
+  if (plain.length) { const c = nextLineColor(edges.filter((e) => !plain.includes(e))); for (const e of plain) e.color = c; }
+  const lineRecolored = [...colored].filter((id) => !r.newEdges.includes(id)).length;
+  return { ...r, scene: { ...r.scene, nodes, edges }, notes, badPages, stateChanged, lineRecolored, skipped: r.skipped + norm.dropped };
 }
 
 const BLOCK_GAP_Y = 160;
@@ -237,8 +271,8 @@ export function starterScene(dept: DeptDef, pages: StarterPage[], t: (th: string
     const inNodes = ins.map((p, i) => box(lbl(p.edge), -560, -200 + i * 100, HAVE_COLOR));
     const outNodes = outs.map((p, i) => box(lbl(p.edge), 560, -200 + i * 100, HAVE_COLOR));
     nodes.push(zoneAround(t("ของเข้า QC", "Into QC"), "blue", inNodes, t), ...inNodes, zoneAround(t("ของออก QC", "Out of QC"), "blue", outNodes, t), ...outNodes);
-    for (const n of inNodes) edges.push({ id: `e-in-${n.id}`, source: n.id, target: hub.id, sourceHandle: "r", targetHandle: "l", label: "" });
-    for (const n of outNodes) edges.push({ id: `e-out-${n.id}`, source: hub.id, target: n.id, sourceHandle: "r", targetHandle: "l", label: "" });
+    for (const n of inNodes) edges.push({ id: `e-in-${n.id}`, source: n.id, target: hub.id, sourceHandle: "r", targetHandle: "l", label: "", color: LINE_COLORS.blue });
+    for (const n of outNodes) edges.push({ id: `e-out-${n.id}`, source: hub.id, target: n.id, sourceHandle: "r", targetHandle: "l", label: "", color: LINE_COLORS.emerald });
   }
   // กล่องตัวอย่าง "ยังไม่มี" — ให้เห็นความหมายสีเหลือง (ลบได้)
   const idea = makeFlowNode("step", { x: 0, y: 0 }, t, { label: t("ไอเดียใหม่ (ยังไม่มี) — คุยกับผู้ช่วยให้เพิ่มได้", "New idea (not built) — ask the assistant to add more"), color: PLANNED_COLOR });
@@ -266,3 +300,6 @@ export function pageMatchScore(query: string, text: string): number {
   return hit / qb.size;
 }
 export const PAGE_MATCH_MIN = 0.6;
+
+/** ชื่อสีเส้นจาก #hex (สีที่ตั้งเองนอกชุด = คืน hex เดิม) */
+export const lineColorName = (hex: string): string => (Object.entries(LINE_COLORS).find(([, v]) => v === hex.toLowerCase())?.[0]) ?? hex;
