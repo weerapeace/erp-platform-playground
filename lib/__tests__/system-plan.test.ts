@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { FlowScene } from "@/lib/flowchart";
-import { LINE_COLORS, PAGE_MATCH_MIN, applySystemOps, countStates, nodeState, pageMatchScore, plannedNodes, starterScene, summarizeSystemBoard, systemPlanDept, type PageInfo } from "@/lib/system-plan";
+import { parseFlowScene, type FlowScene } from "@/lib/flowchart";
+import { LINE_COLORS, PAGE_MATCH_MIN, applySystemOps, countStates, flowInfoForLabel, nodeState, pageMatchScore, plannedNodes, starterScene, summarizeSystemBoard, systemPlanDept, type PageInfo } from "@/lib/system-plan";
 
 const scene: FlowScene = {
   kind: "flowchart", v: 1,
@@ -70,7 +70,10 @@ describe("starterScene", () => {
     const qc = systemPlanDept("qc")!;
     const s = starterScene(qc, [{ href: "/master/qc-warehouse", label: "แดชบอร์ด QC" }, { href: "/master/qc-inspections", label: "บันทึกตรวจ" }]);
     const c = countStates(s.nodes);
-    expect(s.nodes.filter((n) => n.type === "page")).toHaveLength(2);
+    expect(s.nodes.filter((n) => n.type === "page" && n.data.href?.startsWith("/master/qc-inspections"))).toHaveLength(1);
+    const green = s.nodes.filter((n) => nodeState(n) === "have");
+    expect(green.every((n) => n.type === "page" && !!n.data.href)).toBe(true);   // เขียว = เปิดหน้าได้ทุกกล่อง
+    expect(s.nodes.some((n) => /^1. /.test(n.data.label))).toBe(true);
     expect(c.planned).toBe(1);
     expect(c.have).toBeGreaterThan(2);
     expect(s.edges.length).toBeGreaterThan(0);
@@ -145,5 +148,41 @@ describe("สีเส้น", () => {
     const r2 = applySystemOps(r1.scene, [{ op: "color_line", from: ref2("n-dash"), to: ref2("n-hub"), color: "cyan" }], { by: "x", pageOf });
     expect(r2.scene.edges[0].color).toBe(LINE_COLORS.cyan);
     expect(r2.lineRecolored).toBe(1);
+  });
+});
+
+describe("รายละเอียดเส้น/กล่อง (การ์ด ทำงานยังไง)", () => {
+  it("connect มี detail/state · เส้นใหม่ไม่บอก state = ตามปลายเส้น · set_detail แก้ทีหลังได้", () => {
+    const base = starterScene(systemPlanDept("qc")!, []);
+    const pageOf = () => null;
+    const r1 = applySystemOps(base, [
+      { op: "add_node", ref: "new1", kind: "step", label: "หน้า X", state: "planned", detail: "ยังไม่มี ต้องทำหน้าใหม่" },
+      { op: "add_node", ref: "new2", kind: "step", label: "หน้า Y", state: "have" },
+      { op: "connect", from: "new1", to: "new2", label: "ไป", detail: "สแกนแล้วไป Y" },
+    ], { by: "t", pageOf });
+    const n1 = r1.scene.nodes.find((n) => n.id === r1.newRefs!.new1)!;
+    expect(n1.data.detail).toBe("ยังไม่มี ต้องทำหน้าใหม่");
+    const e = r1.scene.edges.find((x) => r1.newEdges.includes(x.id))!;
+    expect(e.detail).toBe("สแกนแล้วไป Y");
+    expect(e.state).toBe("planned");   // ปลายข้างหนึ่งยังไม่มี
+    const s2 = summarizeSystemBoard(r1.scene);
+    const ref = (id: string) => Object.entries(s2.refs).find(([, v]) => v === id)![0];
+    const r2 = applySystemOps(r1.scene, [
+      { op: "set_detail", from: ref(e.source), to: ref(e.target), state: "have" },
+      { op: "set_detail", node: ref(n1.id), detail: "" },
+    ], { by: "t", pageOf });
+    expect(r2.scene.edges.find((x) => x.id === e.id)!.state).toBe("have");
+    expect(r2.scene.nodes.find((n) => n.id === n1.id)!.data.detail).toBeUndefined();
+    expect(r2.detailChanged).toBe(2);
+    // เก็บผ่าน parse ได้ (บันทึกแล้วไม่หาย)
+    const again = parseFlowScene({ ...r2.scene, kind: "flowchart" })!;
+    expect(again.edges.find((x) => x.id === e.id)!.state).toBe("have");
+    expect(again.edges.find((x) => x.id === e.id)!.detail).toBe("สแกนแล้วไป Y");
+  });
+  it("กล่องจากผังงานกลาง → หาคำอธิบายได้จากชื่อ (ตัดเลขนำหน้า/วงเล็บท้าย)", () => {
+    expect(flowInfoForLabel("3. รับเข้าออนไลน์ผ่าน QC (พนักงานกรอกทาง LINE)")?.key).toBe("XQ1");
+    expect(flowInfoForLabel("กล่องที่ไม่มีในผังงาน")).toBeNull();
+    const s = starterScene(systemPlanDept("qc")!, []);
+    expect(s.nodes.some((n) => !!n.data.detail)).toBe(true);
   });
 });

@@ -4,6 +4,7 @@
  *   (เจ้าของเลือก 2026-12-20 แบบ A + ข้อ 1-6) 1 ผังต่อแผนก ไว้วางแผนว่าแผนกนี้ "ระบบต้องมีอะไร · ของเข้า/ออกทางไหน · อะไรมีแล้ว อะไรยังไม่มี"
  *   คุยกับผู้ช่วย (Claude / ChatGPT · ประตู MCP lib/mcp/erp-system-plan-tools-server) → ผู้ช่วยวาดลงผังนี้ จอเปลี่ยนสด (lib/board-live)
  *   สี: เขียว = มีแล้วในระบบ (กล่องหน้า = ลิงก์ไปหน้าจริง) · เหลือง = ยังไม่มี/ไอเดีย · กำลังทำ/เสร็จ = สถานะงาน
+ *   กดเส้น/กล่อง → การ์ดรายละเอียด "มีจริงหรือยัง · ทำงานยังไง" (./detail-card · 2026-12-20) · เส้นประ = ยังไม่มีจริง
  *   ใช้ของกลาง: FlowchartBoard (กระดาน · ย้อน Ctrl+Z + ประวัติเวอร์ชัน) · ScrollTabs · ERPModal · UserPicker · DateInput · StandaloneShell
  *   ซ้าย/บน = ผัง · ขวา/ล่าง = กล่องที่ยังไม่มี (ปุ่ม "ทำเป็นงาน" → แผนงานทีม) + งานที่ทำจากผังนี้
  *   ข้อมูล: กระดาน /api/canvas-sketch (entity system_plan/<แผนก>) · ผังตั้งต้น /api/system-plan/starter · งาน /api/system-plan/task
@@ -26,6 +27,8 @@ import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth";
 import { parseFlowScene, type FlowScene } from "@/lib/flowchart";
 import { BOARD_CHANGED_DOM, type BoardChangedPayload } from "@/lib/board-live";
+import type { FlowBoardDetailApi, FlowBoardItem } from "@/components/flowchart-board";
+import { SystemMapDetailCard } from "./detail-card";
 import { STATE_META, STARTER_DEPTS, SYSTEM_PLAN_DEPTS, SYSTEM_PLAN_ENTITY, countStates, isSystemPlanDept, plannedNodes, systemPlanPath } from "@/lib/system-plan";
 
 const FlowchartBoard = dynamic(() => import("@/components/flowchart-board").then((m) => m.FlowchartBoard), {
@@ -56,12 +59,14 @@ function SystemMap() {
   const [tasks, setTasks] = useState<BoardTask[]>([]);
   const [taskFor, setTaskFor] = useState<{ id: string; label: string } | null>(null);
   const [showSide, setShowSide] = useState(true);
+  const [item, setItem] = useState<FlowBoardItem | null>(null);     // กดเส้น/กล่อง → การ์ดรายละเอียด
+  const [detailApi, setDetailApi] = useState<FlowBoardDetailApi | null>(null);
 
   const loadTasks = useCallback(async () => {
     const r = await apiFetch(`/api/system-plan/task?dept=${dept}`).then((x) => x.json()).catch(() => null);
     setTasks(Array.isArray(r?.data) ? r.data : []);
   }, [dept]);
-  useEffect(() => { setScene(null); void loadTasks(); }, [loadTasks]);
+  useEffect(() => { setScene(null); setItem(null); void loadTasks(); }, [loadTasks]);
   // ผู้ช่วยทำเป็นงานจากแชต → รายการงานข้างผังอัปเดตด้วย
   useEffect(() => {
     const on = (ev: Event) => { const p = (ev as CustomEvent<Partial<BoardChangedPayload>>).detail; if (p?.entity_type === SYSTEM_PLAN_ENTITY && p.entity_id === dept) void loadTasks(); };
@@ -141,6 +146,8 @@ function SystemMap() {
                 {(Object.keys(STATE_META) as (keyof typeof STATE_META)[]).map((k) => (
                   <span key={k} className="inline-flex items-center gap-1"><span className={`w-2.5 h-2.5 rounded-full ${STATE_DOT[k]}`} />{t(STATE_META[k].th, STATE_META[k].en)} <b className="text-slate-800">{counts[k]}</b></span>
                 ))}
+                <span className="inline-flex items-center gap-1 text-slate-500" title={t("กดเส้นหรือกล่องเพื่อดูว่าทำงานยังไง", "Tap a line or box to see how it works")}>
+                  <svg width="22" height="6" aria-hidden><line x1="1" y1="3" x2="21" y2="3" stroke="currentColor" strokeWidth="2" strokeDasharray="4 3" /></svg>{t("เส้นประ = ยังไม่มีจริง", "Dashed = not built yet")}</span>
               </div>
             )}
             {canEdit && (
@@ -158,9 +165,11 @@ function SystemMap() {
       </div>
 
       <div className={`p-2 sm:p-3 grid gap-3 ${showSide ? "lg:grid-cols-[1fr_300px]" : ""}`}>
-        <div className="min-w-0">
+        <div className="min-w-0 relative">
           <FlowchartBoard key={dept} entityType={SYSTEM_PLAN_ENTITY} entityId={dept} editable={editing} height="calc(100vh - 210px)"
-            seed={seed} fileName={t(`ผังระบบ ${deptDef.label}`, `System map ${deptDef.en}`)} onCanEdit={setCanEdit} onSceneChange={setScene} focusNodeId={focusNode} />
+            seed={seed} fileName={t(`ผังระบบ ${deptDef.label}`, `System map ${deptDef.en}`)} onCanEdit={setCanEdit} onSceneChange={setScene} focusNodeId={focusNode}
+            onItemClick={setItem} onDetailApi={(a) => setDetailApi(() => a)} />
+          {item && scene && <SystemMapDetailCard item={item} scene={scene} api={detailApi} editable={canEdit && editing} onClose={() => setItem(null)} />}
         </div>
         {showSide && <aside className="lg:max-h-[calc(100vh-200px)] lg:overflow-y-auto rounded-xl border border-slate-200 bg-white p-3">{side}</aside>}
       </div>

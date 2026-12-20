@@ -13,7 +13,7 @@
  * doc: docs/system-plan.md
  */
 import { DEPARTMENTS, type DeptDef } from "@/lib/dept-status";
-import { FLOW_KIND_META, makeFlowNode, nodeColor, snap, type FlowColor, type FlowScene, type FlowSceneEdge, type FlowSceneNode, type FlowSide } from "@/lib/flowchart";
+import { FLOW_KIND_META, makeFlowNode, nodeColor, snap, cleanDetail, isEdgeState, type FlowColor, type FlowEdgeState, type FlowScene, type FlowSceneEdge, type FlowSceneNode, type FlowSide } from "@/lib/flowchart";
 import { applyBoardOps, arrangePositions, normalizeBoardOps, summarizeBoard, type BoardApplyResult, type BoardSummary } from "@/lib/flowchart-voice";
 import { FLOW_EDGES } from "@/lib/flow-map";
 import { QC_FLOW_PATHS } from "@/lib/qc-flow";
@@ -85,7 +85,8 @@ export function setNodeState(n: FlowSceneNode, state: Exclude<NodeState, "other"
 export type SystemOpExtra =
   | { op: "add_page"; ref: string; page: string; label?: string; near?: string; side?: FlowSide }
   | { op: "set_state"; node: string; state: Exclude<NodeState, "other">; page?: string }
-  | { op: "color_line"; from: string; to: string; color: LineColor };
+  | { op: "color_line"; from: string; to: string; color: LineColor }
+  | { op: "set_detail"; node?: string; from?: string; to?: string; detail?: string; state?: FlowEdgeState };
 export const SYSTEM_OP_LIMIT = 40;
 
 // ── สีเส้น (เจ้าของสั่ง 2026-12-20 "เส้นพันกันเละ อยากให้คนละสี") — เส้นที่วาดในคำสั่งเดียวกัน = สายเดียวกัน = สีเดียวกัน ──
@@ -100,7 +101,26 @@ export function nextLineColor(edges: FlowSceneEdge[]): string {
   return list.reduce((best, c) => ((used.get(c) ?? 0) < (used.get(best) ?? 0) ? c : best), list[0]);
 }
 
-export type SystemApplyResult = BoardApplyResult & { notes: string[]; badPages: string[]; stateChanged: string[]; lineRecolored?: number };
+export type SystemApplyResult = BoardApplyResult & { notes: string[]; badPages: string[]; stateChanged: string[]; lineRecolored?: number; detailChanged?: number };
+
+/** เส้นนี้มีจริงหรือยัง: ตั้งไว้ = ตามนั้น · ไม่ได้ตั้ง = ปลายข้างใดยังไม่มี (เหลือง) → ยังไม่มี · ทั้งคู่มีแล้ว → มีแล้ว */
+export function lineState(e: FlowSceneEdge, nodes: FlowSceneNode[]): FlowEdgeState {
+  if (e.state) return e.state;
+  const st = (id: string) => { const n = nodes.find((x) => x.id === id); return n ? nodeState(n) : "other"; };
+  return st(e.source) === "planned" || st(e.target) === "planned" ? "planned" : "have";
+}
+
+/** กล่องที่มาจากผังงานกลาง (lib/flow-map) — หาจากชื่อกล่อง (ตัดเลขนำหน้า "1. " และวงเล็บท้าย) → คำอธิบายของทางนั้น */
+export function flowInfoForLabel(label: string): { key: string; title: string; detail: string; warn?: string } | null {
+  const clean = (v: string) => v.replace(/^\s*\d+\.\s*/, "").replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const want = clean(label);
+  if (!want) return null;
+  for (const [key, e] of Object.entries(FLOW_EDGES)) {
+    const names = [e.title, e.label?.th, e.label?.en].filter(Boolean).map((x) => clean(String(x)));
+    if (names.includes(want)) return { key, title: e.title, detail: e.detail ?? "", ...(e.warn ? { warn: e.warn } : {}) };
+  }
+  return null;
+}
 
 const str = (v: unknown, n = 200) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
 
@@ -118,7 +138,8 @@ export function applySystemOps(
   const stateRefs = new Map<string, Exclude<NodeState, "other">>();   // ref ใหม่ที่ขอสถานะตอนสร้าง
   const later: Extract<SystemOpExtra, { op: "set_state" }>[] = [];
   const boardOps: unknown[] = [];
-  const lineColors: { from: string; to: string; color: string }[] = [];   // connect มีสี / color_line
+  const lineColors: { from: string; to: string; color?: string; detail?: string; state?: FlowEdgeState }[] = [];   // connect มีสี/รายละเอียด · color_line · set_detail เส้น
+  const boxDetails: { ref: string; detail: string }[] = [];   // add_node detail · set_detail กล่อง
   for (const v of list) {
     const o = (v ?? {}) as Record<string, unknown>;
     if (o.op === "color_line") {
@@ -126,7 +147,16 @@ export function applySystemOps(
       if (from && to && isLineColor(o.color)) lineColors.push({ from, to, color: LINE_COLORS[o.color] });
       continue;
     }
-    if (o.op === "connect" && isLineColor(o.color)) lineColors.push({ from: str(o.from, 10), to: str(o.to, 10), color: LINE_COLORS[o.color] });
+    if (o.op === "set_detail") {
+      const detail = typeof o.detail === "string" ? cleanDetail(o.detail) : undefined;
+      if (o.node) { if (detail !== undefined) boxDetails.push({ ref: str(o.node, 10), detail }); continue; }
+      const from = str(o.from, 10), to = str(o.to, 10);
+      if (from && to && (detail !== undefined || isEdgeState(o.state))) lineColors.push({ from, to, ...(detail !== undefined ? { detail } : {}), ...(isEdgeState(o.state) ? { state: o.state } : {}) });
+      continue;
+    }
+    if (o.op === "connect" && (isLineColor(o.color) || cleanDetail(o.detail) || isEdgeState(o.state)))
+      lineColors.push({ from: str(o.from, 10), to: str(o.to, 10), ...(isLineColor(o.color) ? { color: LINE_COLORS[o.color] } : {}), ...(cleanDetail(o.detail) ? { detail: cleanDetail(o.detail) } : {}), ...(isEdgeState(o.state) ? { state: o.state } : {}) });
+    if (o.op === "add_node" && cleanDetail(o.detail)) boxDetails.push({ ref: str(o.ref, 10), detail: cleanDetail(o.detail) });
     if (o.op === "add_page") {
       const ref = str(o.ref, 10), page = str(o.page, 300);
       if (!ref || !page) continue;
@@ -179,17 +209,31 @@ export function applySystemOps(
   const edges = r.scene.edges;
   const idOf = (ref: string) => refs.nodes[ref] ?? r.newRefs?.[ref] ?? null;
   const colored = new Set<string>();
+  let detailChanged = 0;
   for (const lc of lineColors) {
     const a = idOf(lc.from), b = idOf(lc.to);
-    if (!a || !b) { notes.push(`skip line colour ${lc.from}→${lc.to} (no such box)`); continue; }
+    if (!a || !b) { notes.push(`skip line ${lc.from}→${lc.to} (no such box)`); continue; }
     const hit = edges.filter((e) => (e.source === a && e.target === b) || (e.source === b && e.target === a));
     if (!hit.length) { notes.push(`no line between ${lc.from} and ${lc.to}`); continue; }
-    for (const e of hit) { e.color = lc.color; colored.add(e.id); }
+    for (const e of hit) {
+      if (lc.color) { e.color = lc.color; colored.add(e.id); }
+      if (lc.detail !== undefined) { if (lc.detail) e.detail = lc.detail; else delete e.detail; }
+      if (lc.state) e.state = lc.state;
+      if ((lc.detail !== undefined || lc.state) && !r.newEdges.includes(e.id)) detailChanged++;
+    }
   }
+  for (const bd of boxDetails) {
+    const n = byRef(bd.ref);
+    if (!n) { notes.push(`skip detail ${bd.ref} (no such box)`); continue; }
+    if (bd.detail) n.data.detail = bd.detail; else delete n.data.detail;
+    if (!r.added.includes(n.id)) { detailChanged++; if (!r.changed.includes(n.id)) r.changed.push(n.id); }
+  }
+  // เส้นใหม่ที่ไม่ได้บอกว่ามีจริงไหม → ตามปลายเส้น (ปลายเหลือง = ยังไม่มี = เส้นประ)
+  for (const e of edges) if (r.newEdges.includes(e.id) && !e.state) e.state = lineState(e, nodes);
   const plain = edges.filter((e) => r.newEdges.includes(e.id) && !colored.has(e.id));
   if (plain.length) { const c = nextLineColor(edges.filter((e) => !plain.includes(e))); for (const e of plain) e.color = c; }
   const lineRecolored = [...colored].filter((id) => !r.newEdges.includes(id)).length;
-  return { ...r, scene: { ...r.scene, nodes, edges }, notes, badPages, stateChanged, lineRecolored, skipped: r.skipped + norm.dropped };
+  return { ...r, scene: { ...r.scene, nodes, edges }, notes, badPages, stateChanged, lineRecolored, detailChanged, skipped: r.skipped + norm.dropped };
 }
 
 const BLOCK_GAP_Y = 160;
@@ -268,11 +312,14 @@ export function starterScene(dept: DeptDef, pages: StarterPage[], t: (th: string
     };
     const ins = QC_FLOW_PATHS.filter((p) => p.dir === "in"), outs = QC_FLOW_PATHS.filter((p) => p.dir === "out");
     const lbl = (edge: string) => { const l = FLOW_EDGES[edge]?.label; return l ? t(l.th, l.en) : edge; };
-    const inNodes = ins.map((p, i) => box(lbl(p.edge), -560, -200 + i * 100, HAVE_COLOR));
-    const outNodes = outs.map((p, i) => box(lbl(p.edge), 560, -200 + i * 100, HAVE_COLOR));
-    nodes.push(zoneAround(t("ของเข้า QC", "Into QC"), "blue", inNodes, t), ...inNodes, zoneAround(t("ของออก QC", "Out of QC"), "blue", outNodes, t), ...outNodes);
-    for (const n of inNodes) edges.push({ id: `e-in-${n.id}`, source: n.id, target: hub.id, sourceHandle: "r", targetHandle: "l", label: "", color: LINE_COLORS.blue });
-    for (const n of outNodes) edges.push({ id: `e-out-${n.id}`, source: hub.id, target: n.id, sourceHandle: "r", targetHandle: "l", label: "", color: LINE_COLORS.emerald });
+    // กล่องเขียวต้องกดเปิดหน้าจริงได้เสมอ (เจ้าของสั่ง 2026-12-20) · เลขนำหน้า = นับได้ว่ามีกี่ทาง
+    const pathPage = (p: (typeof QC_FLOW_PATHS)[number]): PageInfo => (p.go.to === "online" ? { href: "/master/online-receive", label: t("รับสินค้าเข้า (ออนไลน์)", "Online receive") } : { href: "/master/qc-warehouse", label: t("แผนก QC", "QC department") });
+    const asPage = (n: FlowSceneNode, p: (typeof QC_FLOW_PATHS)[number]) => { setNodeState(n, "have", pathPage(p)); const d = cleanDetail(FLOW_EDGES[p.edge]?.detail); if (d) n.data.detail = d; return n; };
+    const inNodes = ins.map((p, i) => asPage(box(`${i + 1}. ${lbl(p.edge)}`, -560, -200 + i * 100, HAVE_COLOR), p));
+    const outNodes = outs.map((p, i) => asPage(box(`${i + 1}. ${lbl(p.edge)}`, 560, -200 + i * 100, HAVE_COLOR), p));
+    nodes.push(zoneAround(t(`ของเข้า QC · ${ins.length} ทาง`, `Into QC · ${ins.length} ways`), "blue", inNodes, t), ...inNodes, zoneAround(t(`ของออก QC · ${outs.length} ทาง`, `Out of QC · ${outs.length} ways`), "blue", outNodes, t), ...outNodes);
+    for (const n of inNodes) edges.push({ id: `e-in-${n.id}`, source: n.id, target: hub.id, sourceHandle: "r", targetHandle: "l", label: "", color: LINE_COLORS.blue, state: "have" });
+    for (const n of outNodes) edges.push({ id: `e-out-${n.id}`, source: hub.id, target: n.id, sourceHandle: "r", targetHandle: "l", label: "", color: LINE_COLORS.emerald, state: "have" });
   }
   // กล่องตัวอย่าง "ยังไม่มี" — ให้เห็นความหมายสีเหลือง (ลบได้)
   const idea = makeFlowNode("step", { x: 0, y: 0 }, t, { label: t("ไอเดียใหม่ (ยังไม่มี) — คุยกับผู้ช่วยให้เพิ่มได้", "New idea (not built) — ask the assistant to add more"), color: PLANNED_COLOR });

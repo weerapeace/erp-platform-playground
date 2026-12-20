@@ -145,6 +145,8 @@ export type FlowRFNode = Node<FlowNodeData, FlowKind>;
 /** ของที่กล่อง/เส้นต้องเรียกกลับไปที่กระดาน */
 export type FlowBoardActions = {
   readOnly: boolean;
+  /** กดป้ายบนเส้น → แจ้งหน้าแม่ (การ์ดรายละเอียด) — ป้ายอยู่นอกเส้น เลยไม่ผ่าน onEdgeClick ของกระดาน */
+  openLine?: (id: string) => void;
   t: (th: string, en: string) => string;
   updateData: (id: string, patch: Partial<FlowNodeData>) => void;
   /** ขยายกล่องให้อย่างน้อยเท่านี้ (ไม่หดกล่องที่ใหญ่อยู่แล้ว) — ใช้หลังพิมพ์ข้อความยาวกว่ากล่อง */
@@ -1092,7 +1094,7 @@ export function FlowEdgeView({ id, source, target, sourceHandleId, targetHandleI
   });
   const [doneFlag, fromSt, toSt] = ends.split("|");
   const itemDone = doneFlag === "1";
-  const { readOnly, t, setEdgeLabel, editEdgeLabel, removeEdge, setEdgeShape, setEdgeColor, setEdgeAnim, setEdgeBend, boardStyle } = useBoard();
+  const { readOnly, t, openLine, setEdgeLabel, editEdgeLabel, removeEdge, setEdgeShape, setEdgeColor, setEdgeAnim, setEdgeBend, boardStyle } = useBoard();
   const rf = useReactFlow();
   const ed = data as { anim?: FlowEdgeAnim; bend?: FlowEdgeBend } | undefined;
   const runs = !itemDone && edgeRuns(ed?.anim, isWorkStatus(fromSt) ? fromSt : undefined, isWorkStatus(toSt) ? toSt : undefined);
@@ -1118,7 +1120,7 @@ export function FlowEdgeView({ id, source, target, sourceHandleId, targetHandleI
     <>
       <BaseEdge id={id} path={path} markerEnd={markerEnd} interactionWidth={18} className={runs ? "fc-flow-run" : undefined}
         style={{ stroke: selected && !own ? "#7c3aed" : itemDone ? "#86efac" : own ?? (runs ? "#d97706" : es.color), strokeWidth: selected ? Math.max(2.5, es.width + 0.5) : runs ? Math.max(2, es.width) : es.width,
-          ...(itemDone && !selected ? { strokeDasharray: "5 4" } : runs ? { strokeDasharray: "7 5" } : es.dash && !selected ? { strokeDasharray: es.dash } : {}) }} />
+          ...(itemDone && !selected ? { strokeDasharray: "5 4" } : runs ? { strokeDasharray: "7 5" } : (data as { state?: string } | undefined)?.state === "planned" ? { strokeDasharray: "7 5" } : es.dash && !selected ? { strokeDasharray: es.dash } : {}) }} />
       {tools && (
         <EdgeLabelRenderer>
           <div className="nodrag nopan absolute h-3.5 w-3.5 cursor-grab rounded-full border-2 border-violet-600 bg-white shadow active:cursor-grabbing"
@@ -1131,7 +1133,7 @@ export function FlowEdgeView({ id, source, target, sourceHandleId, targetHandleI
         <EdgeLabelRenderer>
           {/* เลือกเส้นอยู่ = ป้าย+ปุ่มลัดห้อยใต้จุดดัด (จุดดัดอยู่กลางเส้นพอดี) · ไม่เลือก = ป้ายกลางเส้น */}
           <div className="nodrag nopan absolute flex flex-col items-center gap-1" style={{ transform: tools ? `translate(-50%, 12px) translate(${lx}px, ${ly}px)` : `translate(-50%, -50%) translate(${lx}px, ${ly}px)`, pointerEvents: "all", ...(selected ? { zIndex: 1100 } : {}) /* เลือกเส้นอยู่ = ปุ่มลัดลอยเหนือกล่อง (เส้นสั้นกล่องเคยบังปุ่ม) */ }}>
-            {text && <span className={`rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${selected ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600"}`}>{text}</span>}
+            {text && <span onClick={openLine ? (ev) => { ev.stopPropagation(); openLine(id); } : undefined} className={`${openLine ? "cursor-pointer " : ""}rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${selected ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600"}`}>{text}</span>}
             {selected && !readOnly && (
               <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 text-slate-600 shadow-md">
                 {FLOW_EDGE_SHAPES.map((s) => (

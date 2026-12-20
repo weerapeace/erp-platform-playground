@@ -46,7 +46,7 @@ import { downloadBlob } from "@/lib/image-clipboard";
 import {
   EMPTY_FLOW_SCENE, FLOW_CLIP_MIME, FLOW_KINDS, FLOW_KIND_META, GRID, autoEdgeLabel, cloneFlowSceneAt, copyFlowSelection, flowClipText, splitFlowLabel,
   flowSceneSig, makeFlowNode, mergeFlowScenes, newFlowId, parseFlowClip, parseFlowScene, placeFlowClip, serializeFlowClip, textToFlowNode,
-  flowIconScale, iconBoxBaseSize, nextIconScale, nodesInsideZone, refitIconBox, resizeIconBox, toFlowScene, type FlowClip, type FlowKind, type FlowNodeData, type FlowScene,
+  flowIconScale, iconBoxBaseSize, nextIconScale, nodesInsideZone, refitIconBox, resizeIconBox, toFlowScene, type FlowClip, type FlowEdgeState, type FlowKind, type FlowNodeData, type FlowScene,
   FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_PALETTE, edgeShapeOf, isEdgeShape, nodeColor, type FlowEdgeShape,
   isSysId, sysId, unSysId, type FlowPins,
   OPPOSITE_SIDE, isFlowSide, nextNodePos, type FlowSide, type FlowSceneNode,
@@ -143,7 +143,7 @@ const toRFNodes = (s: FlowScene, selected?: Set<string>): FlowRFNode[] =>
 const toRFEdges = (s: FlowScene): Edge[] =>
   s.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle, label: e.label, type: "flow",
     markerEnd: e.color ? { ...MARKER, color: e.color } : MARKER,
-    ...(e.shape || e.color || e.anim || e.bend ? { data: { ...(e.shape ? { shape: e.shape } : {}), ...(e.color ? { color: e.color } : {}), ...(e.anim ? { anim: e.anim } : {}), ...(e.bend ? { bend: e.bend } : {}) } } : {}) }));
+    ...(e.shape || e.color || e.anim || e.bend || e.detail || e.state ? { data: { ...(e.shape ? { shape: e.shape } : {}), ...(e.color ? { color: e.color } : {}), ...(e.anim ? { anim: e.anim } : {}), ...(e.bend ? { bend: e.bend } : {}), ...(e.detail ? { detail: e.detail } : {}), ...(e.state ? { state: e.state } : {}) } } : {}) }));
 /** แก้ค่าในเส้น (anim / bend) · null = เอาออก */
 const withEdgeData = (e: Edge, patch: Record<string, unknown>): Edge => {
   const data = { ...(e.data ?? {}) } as Record<string, unknown>;
@@ -192,6 +192,15 @@ export type FlowchartBoardProps = {
   onSceneChange?: (scene: FlowScene) => void;
   /** โฟกัสกล่องนี้ตอนเปิด (ลิงก์ ?node= จากงานในแผนงาน) */
   focusNodeId?: string | null;
+  /** กดเส้น/กล่อง → แจ้งหน้าแม่ (เช่น การ์ดรายละเอียด "ทำงานยังไง" · 2026-12-20) · กดที่ว่าง = null */
+  onItemClick?: (item: FlowBoardItem | null) => void;
+  /** หน้าแม่ได้ตัวแก้รายละเอียดเส้น/กล่อง — แก้ผ่านกระดาน = บันทึกอัตโนมัติ + ย้อน Ctrl+Z ได้ */
+  onDetailApi?: (api: FlowBoardDetailApi) => void;
+};
+export type FlowBoardItem = { kind: "line" | "box"; id: string };
+export type FlowBoardDetailApi = {
+  setLine: (id: string, patch: { detail?: string | null; state?: FlowEdgeState | null }) => void;
+  setBoxDetail: (id: string, detail: string | null) => void;
 };
 
 export function FlowchartBoard(props: FlowchartBoardProps) {
@@ -200,7 +209,7 @@ export function FlowchartBoard(props: FlowchartBoardProps) {
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
-function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId }: FlowchartBoardProps) {
+function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId, onItemClick, onDetailApi }: FlowchartBoardProps) {
   const t = useT();
   const pushToast = usePushToast();
   const rf = useReactFlow();
@@ -284,6 +293,14 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   const sig = useMemo(() => flowSceneSig(scene), [scene]);
   const sceneRef = useRef(scene); sceneRef.current = scene;
   const onSceneChangeRef = useRef(onSceneChange); onSceneChangeRef.current = onSceneChange;
+  // ตัวแก้รายละเอียดให้หน้าแม่ (การ์ด "ทำงานยังไง") — ส่งครั้งเดียว (setNodes/setEdges คงที่)
+  useEffect(() => {
+    onDetailApi?.({
+      setLine: (id, patch) => setEdges((es) => es.map((e) => (e.id === id ? withEdgeData(e, { ...("detail" in patch ? { detail: patch.detail || null } : {}), ...("state" in patch ? { state: patch.state ?? null } : {}) }) : e))),
+      setBoxDetail: (id, detail) => setNodes((ns) => ns.map((n) => { if (n.id !== id) return n; const data = { ...n.data } as FlowNodeData; if (detail) data.detail = detail; else delete data.detail; return { ...n, data }; })),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => { onSceneChangeRef.current?.(sceneRef.current); }, [sig]);
   // ลิงก์ ?node= → เลือก + ซูมไปกล่องนั้นครั้งเดียวหลังโหลด
   const focusedRef = useRef<string | null>(null);
@@ -836,6 +853,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     setEdgeLabel: (id, label) => setEdges((es) => es.map((e) => (e.id === id ? { ...e, label } : e))),
     setEdgeShape: (ids, shape) => { const set = new Set(ids); setEdges((es) => es.map((e) => (set.has(e.id) ? withShape(e, shape) : e))); },
     setEdgeColor: (ids, color) => { const set = new Set(ids); setEdges((es) => es.map((e) => (set.has(e.id) ? withColor(e, color) : e))); },
+    openLine: onItemClick ? (id) => onItemClick({ kind: "line", id }) : undefined,
     setEdgeAnim: (ids, anim) => { const set = new Set(ids); setEdges((es) => es.map((e) => (set.has(e.id) ? withEdgeData(e, { anim }) : e))); },
     setEdgeBend: (id, bend) => setEdges((es) => es.map((e) => (e.id === id ? withEdgeData(e, { bend }) : e))),
     setStatus: (ids, status) => { const set = new Set(ids); setNodes((ns) => ns.map((n) => (set.has(n.id) && n.type !== "zone" ? { ...n, data: { ...n.data, status: status ?? undefined } } : n)) as typeof ns); },
@@ -845,7 +863,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
         .then((v) => { if (v !== null) setEdges((es) => es.map((e) => (e.id === id ? { ...e, label: v.trim() } : e))); });
     },
     removeEdge: (id) => setEdges((es) => es.filter((e) => e.id !== id)),
-  }), [readOnly, t, openFolder, selectedIds, edges, menu.status, menu.menus, menu.apps, storageRules.rules, autoEditId, meName, recentShapes, rememberShape, boardStyle, boardTheme, capturingId, todoTags, linkFrom]);
+  }), [readOnly, t, openFolder, selectedIds, edges, menu.status, menu.menus, menu.apps, storageRules.rules, autoEditId, meName, recentShapes, rememberShape, boardStyle, boardTheme, capturingId, todoTags, linkFrom, onItemClick]);
   const actionsRef = useRef<FlowBoardActions | null>(null); actionsRef.current = actions;
 
   // ── ชั้นล็อก → กล่อง/เส้นของ React Flow (ไม่อยู่ใน nodes/edges — ไม่ถูกบันทึก ยกเว้นตำแหน่งที่ย้าย) ──
@@ -1276,13 +1294,14 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
                 return;
               }
               if (isSysId(n.id)) locked?.onBoxClick?.(unSysId(n.id));
+              else if (n.type !== "zone") onItemClick?.({ kind: "box", id: n.id });
             }}
             onNodeDoubleClick={(_, n) => { if (isSysId(n.id)) toggleUnlock(n.id); }}
-            onEdgeClick={(_, e) => { if (isSysId(e.id)) locked?.onLineClick?.(unSysId(e.id)); }}
+            onEdgeClick={(_, e) => { if (isSysId(e.id)) locked?.onLineClick?.(unSysId(e.id)); else onItemClick?.({ kind: "line", id: e.id }); }}
             onEdgeDoubleClick={(_, e) => { if (!readOnly && !isSysId(e.id)) actions.editEdgeLabel(e.id); }}
             connectionMode={ConnectionMode.Loose}
             connectOnClick={false}
-            onPaneClick={() => { setNextMenu(null); setLinkFrom(null); }}
+            onPaneClick={() => { setNextMenu(null); setLinkFrom(null); onItemClick?.(null); }}
             onMoveStart={() => setNextMenu(null)}
             defaultEdgeOptions={{ type: "flow", markerEnd: MARKER }}
             connectionLineStyle={{ stroke: "#7c3aed", strokeWidth: 2 }}

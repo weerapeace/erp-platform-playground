@@ -106,7 +106,7 @@ export const isBoardIconImg = (v: unknown): v is string => typeof v === "string"
 /** ค่าไอคอนชุดกลาง ("i:key" หรือ "i:key#rrggbb") / ไอคอนขยับ ("a:key~ท่า#rrggbb" — lib/icon-anim) / ไอคอนที่อัปโหลด ("c:...") */
 export const isIconValue = (v: unknown): v is string => typeof v === "string" && v.length <= 120 && /^[ica]:[\w\-.:/#%~]+$/.test(v);
 /** play = กล่องไอคอนที่เป็นไอคอนขยับ (a:) — "loop" ขยับตลอด · ไม่มี = ชี้แล้วขยับ */
-export type FlowNodeData = { play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string };
+export type FlowNodeData = { play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string; detail?: string };
 export type FlowSceneNode = { id: string; type: FlowKind; position: { x: number; y: number }; width: number; height: number; data: FlowNodeData };
 /** shape = แบบลูกศร: ไม่มี = หักมุม (แบบเดิม) · "straight" = ตรง · "curve" = โค้ง — เก็บเฉพาะตอนไม่ใช่หักมุม (กระดานเดิมไม่เปลี่ยน) */
 /** color = สีเส้นที่ตั้งเอง #rrggbb (ไม่มี = ตามสไตล์กระดาน · เจ้าของสั่ง 2026-11-22) */
@@ -114,7 +114,12 @@ export type FlowSceneNode = { id: string; type: FlowKind; position: { x: number;
  *  bend = จุดดัดเส้น เก็บเป็นระยะห่างจากกึ่งกลางระหว่างปลายเส้น 2 ข้าง (ย้ายกล่องแล้วทางดัดตามไปด้วย) · ไม่มี = ทางเดิม (2026-11-24) */
 export type FlowEdgeAnim = "on" | "off";
 export type FlowEdgeBend = { x: number; y: number };
-export type FlowSceneEdge = { id: string; source: string; target: string; sourceHandle: string | null; targetHandle: string | null; label: string; shape?: Exclude<FlowEdgeShape, "step">; color?: string; anim?: FlowEdgeAnim; bend?: FlowEdgeBend };
+/** detail = "ทำงานยังไง" (การ์ดรายละเอียดเมื่อกดเส้น · 2026-12-20) · state = เส้นนี้มีจริงหรือยัง (planned = วาดเส้นประ) */
+export type FlowEdgeState = "have" | "planned";
+export const isEdgeState = (v: unknown): v is FlowEdgeState => v === "have" || v === "planned";
+export const FLOW_DETAIL_MAX = 1500;
+export const cleanDetail = (v: unknown): string => (typeof v === "string" ? v.replace(/\r\n?/g, "\n").trim().slice(0, FLOW_DETAIL_MAX) : "");
+export type FlowSceneEdge = { id: string; source: string; target: string; sourceHandle: string | null; targetHandle: string | null; label: string; shape?: Exclude<FlowEdgeShape, "step">; color?: string; anim?: FlowEdgeAnim; bend?: FlowEdgeBend; detail?: string; state?: FlowEdgeState };
 
 /** แบบลูกศร (หักมุม = แบบเดิม) · svg = ไอคอนเล็ก 16×16 บนปุ่ม */
 export const FLOW_EDGE_SHAPES = ["step", "straight", "curve"] as const;
@@ -249,6 +254,7 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
     if (isFlowAlign(d.align)) data.align = d.align;
     if (isHexColor(d.fill)) data.fill = d.fill;
     if (isHexColor(d.stroke)) data.stroke = d.stroke;
+    if (cleanDetail(d.detail)) data.detail = cleanDetail(d.detail);
     const node: FlowSceneNode = { id, type: o.type, position: { x: num(pos.x, 0), y: num(pos.y, 0) }, width: Math.max(40, num(o.width, meta.w)), height: Math.max(30, num(o.height, meta.h)), data };
     nodes.push(o.type === "icon" || o.type === "appicon" ? hugIconNode(node) : node);
     ids.add(id);
@@ -260,7 +266,7 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
     const id = str(o.id); const source = str(o.source); const target = str(o.target);
     if (!id || eids.has(id) || !(ids.has(source) || isSysId(source)) || !(ids.has(target) || isSysId(target))) continue;   // ปลายเส้น = กล่องในกระดาน หรือกล่องของระบบ (sys:)
     const shape = edgeShapeOf(o);
-    edges.push({ id, source, target, sourceHandle: handleOrNull(o.sourceHandle), targetHandle: handleOrNull(o.targetHandle), label: str(o.label), ...(shape !== "step" ? { shape } : {}), ...(isHexColor(o.color) ? { color: o.color } : {}), ...(o.anim === "on" || o.anim === "off" ? { anim: o.anim } : {}), ...(cleanBend(o.bend) ? { bend: cleanBend(o.bend)! } : {}) });
+    edges.push({ id, source, target, sourceHandle: handleOrNull(o.sourceHandle), targetHandle: handleOrNull(o.targetHandle), label: str(o.label), ...(shape !== "step" ? { shape } : {}), ...(isHexColor(o.color) ? { color: o.color } : {}), ...(o.anim === "on" || o.anim === "off" ? { anim: o.anim } : {}), ...(cleanBend(o.bend) ? { bend: cleanBend(o.bend)! } : {}), ...(cleanDetail(o.detail) ? { detail: cleanDetail(o.detail) } : {}), ...(isEdgeState(o.state) ? { state: o.state } : {}) });
     eids.add(id);
   }
   const out = withPins({ kind: "flowchart", v: 1, nodes, edges }, cleanPins(r.pins));
@@ -397,7 +403,7 @@ export function toFlowScene(nodes: NodeLike[], edges: EdgeLike[], pins?: FlowPin
       height: Math.round(n.height ?? n.measured?.height ?? 0) || undefined,
       data: n.data,
     })),
-    edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? null, targetHandle: e.targetHandle ?? null, label: typeof e.label === "string" ? e.label : "", shape: (e.data as { shape?: unknown } | undefined)?.shape, color: (e.data as { color?: unknown } | undefined)?.color, anim: (e.data as { anim?: unknown } | undefined)?.anim, bend: (e.data as { bend?: unknown } | undefined)?.bend })),
+    edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? null, targetHandle: e.targetHandle ?? null, label: typeof e.label === "string" ? e.label : "", shape: (e.data as { shape?: unknown } | undefined)?.shape, color: (e.data as { color?: unknown } | undefined)?.color, anim: (e.data as { anim?: unknown } | undefined)?.anim, bend: (e.data as { bend?: unknown } | undefined)?.bend, detail: (e.data as { detail?: unknown } | undefined)?.detail, state: (e.data as { state?: unknown } | undefined)?.state })),
   }) ?? EMPTY_FLOW_SCENE;
 }
 

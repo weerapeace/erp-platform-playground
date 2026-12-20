@@ -41,3 +41,10 @@
 
 ## ยังไม่ทำ
 - เมนูในแอปงาน (แถว `erp_menu_items`) — ต้องให้เจ้าของอนุญาตก่อน (แก้ข้อมูลจริง)
+
+## การ์ดรายละเอียด "ทำงานยังไง" (2026-12-20 · เจ้าของเลือกข้อ 1-4)
+- กดเส้น / ป้ายบนเส้น / กล่อง → การ์ด: มีจริงหรือยัง · ทำงานยังไง · ปุ่มเปิดหน้าจริง · แก้ได้ (คอม = การ์ดขวาบนของผัง · มือถือ = BottomSheet) — `app/tasks/system-map/detail-card.tsx`
+- เก็บในกระดาน: เส้น `detail` + `state` (have/planned · planned = เส้นประ) · กล่อง `data.detail` (`lib/flowchart.ts`) · แก้ผ่าน `onDetailApi` ของ FlowchartBoard = บันทึกอัตโนมัติ + ย้อน Ctrl+Z
+- เส้นไม่ได้ตั้ง state = ตามกล่อง 2 ข้าง (`lineState`) · กล่องจากผังงานกลางที่ยังไม่มีคำอธิบาย → ดึง `FLOW_EDGES[].detail` (`flowInfoForLabel`)
+- ผู้ช่วย: `connect`/`add_node` มี `detail` · `connect` มี `state` · `set_detail` แก้ทีหลัง · `system_map_view` คืน detail + `real` ของเส้น
+- ⚠️ เครื่อง dev (StrictMode) BottomSheet จะปิดเองหลังเปิด (useBackClose รัน 2 รอบ) — เว็บจริงไม่เป็น

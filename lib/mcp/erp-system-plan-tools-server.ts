@@ -16,7 +16,7 @@ import { resolveDept } from "@/lib/dept-status";
 import { findUserByName } from "@/lib/record-tasks-server";
 import { sendScreenOpen } from "@/lib/screen-open-server";
 import {
-  STATE_META, SYSTEM_PLAN_DEPTS, SYSTEM_PLAN_ENTITY, countStates, lineColorName, nodeState, plannedNodes, summarizeSystemBoard, systemPlanDept, systemPlanPath,
+  STATE_META, SYSTEM_PLAN_DEPTS, SYSTEM_PLAN_ENTITY, countStates, lineColorName, lineState, nodeState, plannedNodes, summarizeSystemBoard, systemPlanDept, systemPlanPath,
 } from "@/lib/system-plan";
 import {
   broadcastBoardChanged, buildStarter, editSystemBoard, loadMenuIndex, loadSystemBoard, makeTaskFromNode, searchMenuPages, tasksFromBoard, undoSystemBoard,
@@ -32,12 +32,13 @@ const json = (v: unknown): Result => ({ content: [{ type: "text", text: JSON.str
 const DEPT_DESC = SYSTEM_PLAN_DEPTS.map((d) => `${d.key} (${d.label})`).join(", ");
 const OPS_DESC = [
   "Ops (refs: existing boxes b1, b2…; existing checklist items b3.2; new boxes new1, new2…):",
-  "{op:'add_node', ref:'new1', kind:'step'|'todo'|'bullet'|'note'|'question'|'zone'|'text', label, state?:'planned'|'have', items?:[{text, lv?:1|2}], near?:'b2', side?:'r'|'l'|'t'|'b'}",
+  "{op:'add_node', ref:'new1', kind:'step'|'todo'|'bullet'|'note'|'question'|'zone'|'text', label, state?:'planned'|'have', detail?, items?:[{text, lv?:1|2}], near?:'b2', side?:'r'|'l'|'t'|'b'}",
   "{op:'add_page', ref:'new2', page:'/master/qc-warehouse', label?, near?, side?} = a green 'already in the ERP' box linked to a real page (check with find_erp_pages first; an unknown page becomes a yellow box)",
-  "{op:'set_state', node:'b4', state:'have'|'planned'|'doing'|'done', page?:'/path'} · {op:'add_items', node, items} · {op:'connect', from, to, label?, color?}",
+  "{op:'set_state', node:'b4', state:'have'|'planned'|'doing'|'done', page?:'/path'} · {op:'add_items', node, items} · {op:'connect', from, to, label?, color?, detail?, state?:'have'|'planned'}",
+  "detail = 'how it works' in the user's language, 1-3 short plain sentences (who does what, on which page, what happens next; say what is missing if not built). The user taps a line or box on the map to read it. Write detail on every new line and box you draw. state on a line = is this flow real in the system yet ('planned' draws it dashed; left out = follows its two boxes). {op:'set_detail', node, detail} or {op:'set_detail', from, to, detail?, state?} = add/fix it later (detail '' clears it).",
   "{op:'color_line', from, to, color} = recolour the existing line(s) between two boxes. Line colours: 'blue'|'emerald'|'violet'|'rose'|'amber'|'cyan'|'pink'|'slate'. One flow = one colour: new lines of one edit call share a colour the map uses least (so draw each flow in its own call, or pass color).",
   "{op:'rename', node, label} · {op:'recolor', node, color:'slate'|'violet'|'emerald'|'blue'|'amber'|'rose'|'cyan'} · {op:'check', item:'b3.2', done} · {op:'remove_item', item} · {op:'delete', node} · {op:'move', node, near, side} · {op:'arrange', dir:'row'|'column', nodes?}",
-  "Meaning on the board: green (page box or emerald) = already in the ERP · yellow (amber) = not built yet / idea · doing/done = work status.",
+  "Meaning on the board: green = already in the ERP · yellow (amber) = not built yet / idea · doing/done = work status. Every green box must open a real page: draw it with add_page, or set_state state:'have' with page (find the page with find_erp_pages first).",
 ].join("\n");
 
 export const SYSTEM_PLAN_TOOLS = [
@@ -176,8 +177,8 @@ export async function runSystemPlanTool(ctx: AiConnectCtx, name: SystemPlanToolN
       draft_not_saved_yet: draft || undefined,
       counts: countStates(scene.nodes),
       legend: Object.fromEntries(Object.entries(STATE_META).map(([k, v]) => [k, v.en])),
-      boxes: s.summary.nodes.map((n) => ({ ...n, state: s.states[n.ref]?.state, page: s.states[n.ref]?.href })),
-      lines: scene.edges.flatMap((e) => { const from = refOfId.get(e.source), to = refOfId.get(e.target); if (!from || !to) return []; const color = e.color ? lineColorName(e.color) : undefined; return [{ from, to, ...(e.label ? { label: e.label } : {}), ...(color ? { color } : {}) }]; }),
+      boxes: s.summary.nodes.map((n) => { const det = scene.nodes.find((x) => x.id === s.refs[n.ref])?.data.detail; return { ...n, state: s.states[n.ref]?.state, page: s.states[n.ref]?.href, ...(det ? { detail: det } : {}) }; }),
+      lines: scene.edges.flatMap((e) => { const from = refOfId.get(e.source), to = refOfId.get(e.target); if (!from || !to) return []; const color = e.color ? lineColorName(e.color) : undefined; return [{ from, to, ...(e.label ? { label: e.label } : {}), ...(color ? { color } : {}), real: lineState(e, scene.nodes), ...(e.detail ? { detail: e.detail } : {}) }]; }),
       tasks_from_map: tasks.map((t) => ({ title: t.title, status: t.status, box: t.node ? refOfId.get(t.node) ?? null : null })),
       hint: draft
         ? "This map was never opened — what you see is a draft from the department's real menu pages; your first system_map_edit saves it."
@@ -216,7 +217,7 @@ export async function runSystemPlanTool(ctx: AiConnectCtx, name: SystemPlanToolN
       result: r.snapId ? "saved" : "nothing_changed",
       added: res.added.map((id) => refOfId.get(id)).filter(Boolean),
       new_refs: Object.fromEntries(Object.entries(res.newRefs ?? {}).map(([k, id]) => [k, refOfId.get(id) ?? null])),
-      changed: res.changed.length, removed: res.removed.length, moved: res.moved.length, new_lines: res.newEdges.length, lines_recolored: res.lineRecolored ?? 0,
+      changed: res.changed.length, removed: res.removed.length, moved: res.moved.length, new_lines: res.newEdges.length, lines_recolored: res.lineRecolored ?? 0, details_changed: res.detailChanged ?? 0,
       skipped: res.skipped || undefined, notes: res.notes.length ? res.notes : undefined,
       pages_not_found: res.badPages.length ? res.badPages : undefined,
       counts: countStates(r.scene.nodes), erp_link: link, screen_sent: screen,
