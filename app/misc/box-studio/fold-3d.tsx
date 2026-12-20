@@ -18,6 +18,7 @@ import {
   type BoxDoc, type Generated, type Mat4, type Part, type PartCode, type Pt,
 } from "@/lib/box-studio";
 import type { Selection } from "./flat-view";
+import { useArtwork3D } from "./artwork-3d";
 
 /** ภาพ 3D ปัจจุบัน (PNG) สำหรับส่งออก/ใส่หน้าแรก PDF — null = ยังไม่เปิด 3D */
 export const fold3dSnapshot: { current: null | (() => string | null) } = { current: null };
@@ -165,6 +166,7 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
     renderRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geoKey, ready]);
+  useArtwork3D({ rig, meshes, doc, g, ready, geoKey, render: () => renderRef.current() });   // ลายบนผิวกล่อง (รอบ 3)
 
   // ตำแหน่งพับ / แยกชิ้น / ดูภายใน / เลือก — ทุกครั้งคำนวณจากค่า slider ตรง ๆ
   useEffect(() => {

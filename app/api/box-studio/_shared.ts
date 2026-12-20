@@ -1,5 +1,6 @@
 /** 📦 Box Studio — ของใช้ร่วมของ API /api/box-studio/* */
 import { NextResponse } from "next/server";
+import { artworkDiffText } from "@/lib/box-artwork";
 import { cleanDoc, cleanTrials, generateParts, type BoxDoc, type ProjectStatus } from "@/lib/box-studio";
 
 export const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
@@ -70,5 +71,6 @@ export function docDiffText(a: BoxDoc | null, b: BoxDoc): string[] {
   if (a.quantity !== b.quantity) out.push(`จำนวนผลิต ${a.quantity} → ${b.quantity}`);
   if (a.displayUnit !== b.displayUnit) out.push(`หน่วยแสดง ${b.displayUnit}`);
   if (a.material !== b.material) out.push(`วัสดุ ${b.material}`);
+  out.push(...artworkDiffText(a.artwork, b.artwork));
   return out.length ? out : ["ไม่มีการเปลี่ยนขนาด"];
 }

@@ -14,6 +14,8 @@
  *   คู่มือ: docs/box-studio.md · สเปกต้นทาง: Box-Studio.md (รุ่น 1.0)
  */
 
+import { cleanArtwork, type BoxArtwork } from "@/lib/box-artwork";
+
 export const GENERATOR_VERSION = "box-studio/1.0.0";
 export const BOX_STUDIO_VIEW = "box_studio.view";
 export const BOX_STUDIO_EDIT = "box_studio.edit";
@@ -82,6 +84,8 @@ export type BoxDoc = {
   material: string;
   parameters: BoxParams;
   options: BoxOptions;
+  /** ลายบนกล่อง (รอบ 3 · lib/box-artwork) — ไม่มี = กล่องเปล่า */
+  artwork?: BoxArtwork;
 };
 
 export const DEFAULT_PARAMS: BoxParams = {
@@ -237,6 +241,8 @@ export function cleanDoc(raw: unknown): { ok: true; doc: BoxDoc } | { ok: false;
   if (r.displayUnit === "cm" || r.displayUnit === "mm") d.displayUnit = r.displayUnit;
   if (Number.isFinite(Number(r.quantity))) d.quantity = Math.max(1, Math.min(100000, Math.round(Number(r.quantity))));
   if (typeof r.material === "string" && r.material.trim()) d.material = r.material.trim().slice(0, 80);
+  const art = cleanArtwork(r.artwork);
+  if (art) d.artwork = art;
   return { ok: true, doc: d };
 }
 

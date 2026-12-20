@@ -28,6 +28,11 @@ import { NestingPanel } from "./nesting-panel";
 import { STATUS_CLS } from "./box-app";
 import { bsCall, type ProjectFull, type ProjectVersion } from "./use-box-studio";
 import { STATUS_LABEL, TEMPLATE_META } from "@/lib/box-studio";
+import { useArtworkEditor } from "./artwork-state";
+import { ArtworkCanvas } from "./artwork-canvas";
+import { ArtworkTools } from "./artwork-tools";
+import { ArtworkExportButtons } from "./artwork-export";
+import { hasArtwork } from "@/lib/box-artwork";
 
 type MobileTab = "size" | "flat" | "3d" | "export";
 type BottomTab = "summary" | "issues" | "export" | "nest" | "trials" | "versions";
@@ -71,6 +76,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
   const [pct, setPct] = useState(100);
   const [explode, setExplode] = useState(false);
   const [inside, setInside] = useState(false);
+  const [artMode, setArtMode] = useState(false);   // แบบคลี่: แก้แบบ | ใส่ลาย (รอบ 3)
   const [mtab, setMtab] = useState<MobileTab>("size");
   const [btab, setBtab] = useState<BottomTab>("summary");
   const [saving, setSaving] = useState(false);
@@ -143,6 +149,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
   }, [shown]);
   const errors = issues.filter((i) => i.level === "error"), warnings = issues.filter((i) => i.level === "warning");
   const lost = useMemo(() => lostDividers(shown), [shown]);
+  const art = useArtworkEditor({ doc: shown, g, change, readOnly, extPanel: artMode ? sel.panel : null });
   const u = shown.displayUnit;
   const L = (n: number) => toDisplay(n, u);
   const unitLabel = u === "mm" ? t("มม.", "mm") : t("ซม.", "cm");
@@ -208,8 +215,8 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     change(() => d);
     toast.success(t(`นำ v${viewing.v.version} มาแก้ต่อแล้ว — กดบันทึกเพื่อเป็นเวอร์ชันใหม่`, `Loaded v${viewing.v.version} — save to make it the newest version`));
   };
-  const reset = () => change((d) => ({ ...(isKit(d.templateId) ? templateDoc(d.templateId) : defaultDoc()), displayUnit: d.displayUnit, quantity: d.quantity }));
-  const template = (k: "sample" | "tray") => change((d) => ({ ...(k === "tray" ? straightTrayDoc() : defaultDoc()), displayUnit: d.displayUnit }));
+  const reset = () => change((d) => ({ ...(isKit(d.templateId) ? templateDoc(d.templateId) : defaultDoc()), displayUnit: d.displayUnit, quantity: d.quantity, artwork: d.artwork }));
+  const template = (k: "sample" | "tray") => change((d) => ({ ...(k === "tray" ? straightTrayDoc() : defaultDoc()), displayUnit: d.displayUnit, artwork: d.artwork }));
   const moveLost = (index: number, to: number) => change((d) => { const pos = [...d.options.dividerPositionsFromFront]; pos[index] = to; return { ...d, options: { ...d.options, dividerPositionsFromFront: pos } }; });
 
   const back = () => { if (dirty && !readOnly) setLeaveAsk(true); else onBack(); };
@@ -246,11 +253,21 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
   );
 
   const paramsPanel = <ParamsPanel doc={shown} onChange={change} issues={issues} focusField={focusField} readOnly={readOnly} onReset={reset} onTemplate={template} />;
-  const flatPanel = <FlatView doc={shown} g={g} stale={stale} sel={sel} onSelect={select} readOnly={readOnly}
+  const modeBar = (
+    <div className="flex items-center gap-1 border-b border-slate-100 px-2 py-1">
+      {([[false, "i:scissors", t("แก้แบบ", "Pattern")], [true, "i:palette", t("ใส่ลาย", "Artwork")]] as const).map(([v, ic, l]) => (
+        <button key={String(v)} type="button" onClick={() => setArtMode(v)} aria-pressed={artMode === v} className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs ${artMode === v ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}><Icon value={ic} />{l}</button>
+      ))}
+      {art.issues.length > 0 && <span className="ml-auto rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">{t(`ลาย: เตือน ${art.issues.length}`, `Artwork: ${art.issues.length} warnings`)}</span>}
+    </div>
+  );
+  const artTools = <ArtworkTools a={art} compact={phone} onUndo={undo} name={proj.name} version={proj.version} />;
+  const patternPanel = <FlatView doc={shown} g={g} stale={stale} sel={sel} onSelect={select} readOnly={readOnly}
     onParam={(k, v) => change((d) => ({ ...d, parameters: { ...d.parameters, [k]: v } }))}
     onPositions={(pos) => change((d) => ({ ...d, options: { ...d.options, dividerPositionsFromFront: pos } }))}
     onGrid={(patch) => change((d) => ({ ...d, options: { ...d.options, ...patch } }))}
     lostIdx={lost.map((x) => x.index)} />;
+  const flatPanel = <div className="flex h-full min-h-0 flex-col">{modeBar}<div className="min-h-0 flex-1">{artMode ? <ArtworkCanvas a={art} /> : patternPanel}</div></div>;
   const foldPanel = (
     <div className="flex h-full min-h-0 flex-col gap-1.5 p-1.5">
       <div className="min-h-0 flex-1"><Fold3D doc={shown} g={g} pct={pct} explode={explode} inside={inside} sel={sel} onSelect={select} height="100%" /></div>
@@ -319,6 +336,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
   const exportBox = (
     <div className="space-y-3">
       <ExportPanel doc={shown} g={g} canExport={!stale && !lost.length} name={proj.name} version={proj.version} status={proj.status} />
+      {hasArtwork(shown.artwork) && <div className="rounded-lg border border-slate-200 p-2"><div className="mb-1 text-xs font-semibold text-slate-700">{t("ลายบนกล่อง", "Box artwork")}</div><ArtworkExportButtons a={art} name={proj.name} version={proj.version} /></div>}
       {canEdit && !viewing && <ImportJsonButton onDoc={(d) => { change(() => d); toast.success(t("นำเข้าแล้ว — ตรวจแล้วกดบันทึก", "Imported — review and save")); }} />}
     </div>
   );
@@ -358,7 +376,8 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
         </div>
         {/* ทุกแท็บยังอยู่ (ซ่อนด้วย CSS) — สลับแท็บแล้วไม่เสียสถานะ */}
         <div className={mtab === "size" ? "rounded-xl border border-slate-200 bg-white p-2" : "hidden"}>{paramsPanel}</div>
-        <div className={mtab === "flat" ? "h-[70vh] overflow-hidden rounded-xl border border-slate-200 bg-white" : "hidden"}>{flatPanel}</div>
+        <div className={mtab === "flat" ? `${artMode ? "h-[56vh]" : "h-[70vh]"} overflow-hidden rounded-xl border border-slate-200 bg-white` : "hidden"}>{flatPanel}</div>
+        {mtab === "flat" && artMode && <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">{artTools}</div>}
         <div className={mtab === "3d" ? "h-[72vh] overflow-hidden rounded-xl border border-slate-200 bg-white" : "hidden"}>{foldPanel}</div>
         <div className={mtab === "export" ? "space-y-3" : "hidden"}>
           <Card title={t("ข้อผิดพลาด", "Problems")}>{issuesList}</Card>
@@ -384,7 +403,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     <div className="space-y-2">
       {topBar}
       <div className="grid gap-2" style={{ gridTemplateColumns: "300px minmax(0,1fr) minmax(0,1fr)", height: "max(540px, calc(100vh - 330px))" }}>
-        <div className="min-h-0 overflow-y-auto rounded-xl border border-slate-200 bg-white px-3 py-1">{paramsPanel}</div>
+        <div className="min-h-0 overflow-y-auto rounded-xl border border-slate-200 bg-white px-3 py-1">{artMode ? artTools : paramsPanel}</div>
         <div className="min-h-0 overflow-hidden rounded-xl border border-slate-200 bg-white">{flatPanel}</div>
         <div className="min-h-0 overflow-hidden rounded-xl border border-slate-200 bg-white">{foldPanel}</div>
       </div>
