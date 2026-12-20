@@ -61,28 +61,30 @@ export function wfRuleItems(scene: Scene, step: string, keys: string[], edges: {
   return out;
 }
 
-/** รายการแถวกฎแบบย่อ — ลาก (PC) / หมุด (มือถือ) ลงแคนวาส */
-export function FlowRuleRows({ items, kind, canEdit, pinned, name, onOpen, onNew, onToggle, onPin, saving }: {
+/** รายการแถวกฎแบบย่อ — ลาก (PC) / หมุด (มือถือ) ลงแคนวาส
+ *  ไม่ส่ง onPin = ไม่มีหมุด/ลาก (เช่น การ์ดเส้นในผังวางแผนระบบ) · subOf = บรรทัดรองเอง (ไม่ส่ง = กล่องที่กฎพูดถึง) · intro/empty = ข้อความหัว/ตอนว่างเอง */
+export function FlowRuleRows({ items, kind, canEdit, pinned, name, onOpen, onNew, onToggle, onPin, saving, subOf, intro, empty }: {
   items: WfRuleItem[]; kind: "alert" | "auto"; canEdit: boolean; pinned: Set<string>; name: (k: string) => string;
-  onOpen: (pid: string) => void; onNew?: () => void; onToggle: (pid: string, on: boolean) => void; onPin: (pid: string) => void; saving?: boolean;
+  onOpen: (pid: string) => void; onNew?: () => void; onToggle: (pid: string, on: boolean) => void; onPin?: (pid: string) => void; saving?: boolean;
+  subOf?: (x: WfRuleItem) => string; intro?: string; empty?: string;
 }) {
   const t = useT();
   const list = items.filter((x) => x.kind === kind);
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
-        <span className="text-[12px] text-slate-500">{kind === "alert" ? t("ส่งข้อความหาคนเมื่อเกิดเรื่อง", "Messages people when something happens") : t("ระบบทำต่อให้เอง", "The system follows up by itself")}</span>
+        <span className="text-[12px] text-slate-500">{intro ?? (kind === "alert" ? t("ส่งข้อความหาคนเมื่อเกิดเรื่อง", "Messages people when something happens") : t("ระบบทำต่อให้เอง", "The system follows up by itself"))}</span>
         {canEdit && onNew && <button type="button" onClick={onNew} className="ml-auto inline-flex h-7 items-center gap-1 rounded-full border border-slate-200 px-2.5 text-[12px] text-slate-700 hover:bg-slate-50"><Icon value="i:plus" size={12} />{kind === "alert" ? t("เพิ่มแจ้งเตือน", "Add alert") : t("เพิ่มกฎ", "Add rule")}</button>}
       </div>
-      {!list.length ? <div className="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-[12px] text-slate-400">{kind === "alert" ? t("ยังไม่มีแจ้งเตือนในเส้นทางนี้", "No alerts in this flow yet") : t("ยังไม่มีกฎอัตโนมัติในเส้นทางนี้", "No automation rules in this flow yet")}</div> : (
+      {!list.length ? <div className="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-[12px] text-slate-400">{empty ?? (kind === "alert" ? t("ยังไม่มีแจ้งเตือนในเส้นทางนี้", "No alerts in this flow yet") : t("ยังไม่มีกฎอัตโนมัติในเส้นทางนี้", "No automation rules in this flow yet"))}</div> : (
         <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
           {list.map((x) => {
             const on = pinned.has(x.pid);
-            const where = x.boxes.length ? x.boxes.map(name).join(" → ") : t("ทุกสถานะ", "Any status");
+            const where = subOf ? subOf(x) : x.boxes.length ? x.boxes.map(name).join(" → ") : t("ทุกสถานะ", "Any status");
             return (
-              <div key={x.pid} draggable={canEdit} onDragStart={(e) => { e.dataTransfer.setData("text/wf-rule", x.pid); e.dataTransfer.effectAllowed = "copyMove"; }}
+              <div key={x.pid} draggable={canEdit && !!onPin} onDragStart={(e) => { e.dataTransfer.setData("text/wf-rule", x.pid); e.dataTransfer.effectAllowed = "copyMove"; }}
                 className={`group flex items-center gap-1.5 px-2 py-1.5 ${x.on ? "" : "bg-slate-50/70"}`}>
-                {canEdit && <Icon value="i:grip-vertical" size={13} className="hidden shrink-0 cursor-grab text-slate-300 lg:block" />}
+                {canEdit && onPin && <Icon value="i:grip-vertical" size={13} className="hidden shrink-0 cursor-grab text-slate-300 lg:block" />}
                 <Icon value={kind === "alert" ? "i:bell" : "i:bolt"} size={14} className={`shrink-0 ${x.on ? (kind === "alert" ? "text-amber-600" : "text-violet-600") : "text-slate-300"}`} />
                 <button type="button" onClick={() => onOpen(x.pid)} className="min-w-0 flex-1 text-left" title={[x.title, x.sub].filter(Boolean).join(" · ")}>
                   <span className={`block truncate text-[12.5px] ${x.on ? "text-slate-800" : "text-slate-400"}`}>{x.title}</span>
@@ -94,7 +96,7 @@ export function FlowRuleRows({ items, kind, canEdit, pinned, name, onOpen, onNew
                 <span className="flex shrink-0 items-center gap-0.5 text-slate-400">
                   {x.chans.slice(0, 4).map((c) => <span key={c.icon} title={c.label} aria-label={c.label}><Icon value={c.icon} size={13} /></span>)}
                 </span>
-                {canEdit && (
+                {canEdit && onPin && (
                   <button type="button" onClick={() => onPin(x.pid)} title={on ? t("ไปที่การ์ดบนแคนวาส", "Go to the card on the canvas") : t("ติดบนแคนวาส", "Pin to the canvas")} aria-label={t("ติดบนแคนวาส", "Pin to the canvas")}
                     className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded ${on ? "text-sky-600" : "text-slate-400 hover:text-slate-700"} lg:opacity-0 lg:group-hover:opacity-100 ${on ? "lg:opacity-100" : ""}`}><Icon value="i:pin" size={13} /></button>
                 )}
@@ -105,7 +107,7 @@ export function FlowRuleRows({ items, kind, canEdit, pinned, name, onOpen, onNew
           })}
         </div>
       )}
-      {canEdit && list.length > 0 && <div className="hidden text-[11px] text-slate-400 lg:block">{t("ลากแถวลงแคนวาส = ติดการ์ด · กดแถว = แก้กฎ", "Drag a row onto the canvas to pin it · click a row to edit")}</div>}
+      {canEdit && onPin && list.length > 0 && <div className="hidden text-[11px] text-slate-400 lg:block">{t("ลากแถวลงแคนวาส = ติดการ์ด · กดแถว = แก้กฎ", "Drag a row onto the canvas to pin it · click a row to edit")}</div>}
     </div>
   );
 }

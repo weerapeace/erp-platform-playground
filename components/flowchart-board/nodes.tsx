@@ -149,6 +149,8 @@ export type FlowBoardActions = {
   readOnly: boolean;
   /** กดป้ายบนเส้น → แจ้งหน้าแม่ (การ์ดรายละเอียด) — ป้ายอยู่นอกเส้น เลยไม่ผ่าน onEdgeClick ของกระดาน */
   openLine?: (id: string) => void;
+  /** ป้ายเสริมบนเส้นจากหน้าแม่ (FlowchartBoardProps.edgeBadge) */
+  edgeBadge?: (edgeId: string) => ReactNode;
   t: (th: string, en: string) => string;
   updateData: (id: string, patch: Partial<FlowNodeData>) => void;
   /** ขยายกล่องให้อย่างน้อยเท่านี้ (ไม่หดกล่องที่ใหญ่อยู่แล้ว) — ใช้หลังพิมพ์ข้อความยาวกว่ากล่อง */
@@ -1097,7 +1099,7 @@ export function FlowEdgeView({ id, source, target, sourceHandleId, targetHandleI
   });
   const [doneFlag, fromSt, toSt] = ends.split("|");
   const itemDone = doneFlag === "1";
-  const { readOnly, t, openLine, setEdgeLabel, editEdgeLabel, removeEdge, setEdgeShape, setEdgeColor, setEdgeAnim, setEdgeBend, boardStyle } = useBoard();
+  const { readOnly, t, openLine, edgeBadge, setEdgeLabel, editEdgeLabel, removeEdge, setEdgeShape, setEdgeColor, setEdgeAnim, setEdgeBend, boardStyle } = useBoard();
   const rf = useReactFlow();
   const ed = data as { anim?: FlowEdgeAnim; bend?: FlowEdgeBend } | undefined;
   const runs = !itemDone && edgeRuns(ed?.anim, isWorkStatus(fromSt) ? fromSt : undefined, isWorkStatus(toSt) ? toSt : undefined);
@@ -1121,6 +1123,7 @@ export function FlowEdgeView({ id, source, target, sourceHandleId, targetHandleI
   const role = isPersonRole(rawRole) ? rawRole : null;
   const text = role ? t(PERSON_ROLE_META[role].short, PERSON_ROLE_META[role].en) : typeof label === "string" ? label : "";
   const tools = selected && !readOnly;
+  const badge = edgeBadge?.(id) ?? null;
   const chip = "h-6 rounded-md px-1.5 text-[11px] hover:bg-slate-100";
   return (
     <>
@@ -1193,6 +1196,12 @@ export function FlowEdgeView({ id, source, target, sourceHandleId, targetHandleI
               </div>
             )}
           </div>
+        </EdgeLabelRenderer>
+      )}
+      {badge && !tools && (
+        <EdgeLabelRenderer>
+          {/* ป้ายเสริมของหน้าแม่ — มีป้ายข้อความ = ห้อยใต้ป้าย · ไม่มี = กลางเส้น */}
+          <div className="nodrag nopan absolute" style={{ transform: text ? `translate(-50%, 14px) translate(${lx}px, ${ly}px)` : `translate(-50%, -50%) translate(${lx}px, ${ly}px)`, pointerEvents: "all" }}>{badge}</div>
         </EdgeLabelRenderer>
       )}
     </>

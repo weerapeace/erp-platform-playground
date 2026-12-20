@@ -59,3 +59,15 @@
 - ป้าย "ยังไม่มีคนดูแล" บนกล่องหน้า/กล่อง/รายการงาน (ไม่ขึ้นบนโซน/ข้อความ/โน้ต) — ขึ้นเมื่อผังมีคนอย่างน้อย 1 คน · แผงขวามีรายการกล่องที่ยังไม่มีคนดูแล
 - คนใหม่เด้งขึ้น (`fc-person-pop` · ลดการเคลื่อนไหว = ไม่เด้ง) · ทุกอย่างแก้ผ่านกระดาน = ย้อน Ctrl+Z ได้
 - ผู้ช่วย: `add_person {ref, name, near?}` (เซิร์ฟเวอร์หาพนักงานจริง `findPlanPerson` · ชื่อตรงหลายคน = ไม่แก้อะไร บอกตัวเลือก) · `assign {person, node, role?}` · `unassign` · `remove_person` · `system_map_view` คืน `people` + `unowned_boxes` · กติกา `lib/system-plan-people.ts`
+
+## 🔔 แจ้งเตือนบนเส้น (เจ้าของเลือก 2026-12-20 แบบ A + ข้อ 1-5)
+
+- **กฎชุดเดียว** กับหน้า "Canvas วางแผน Workflow" (`/tasks/workflow`) — เก็บที่ `/api/flow-map/steps` (FlowStepsScene.rules) · กฎจำเส้นของตัวเองที่ `FlowRule.map = { dept, edge }` (ไม่มีตารางใหม่ · ไม่มีระบบกฎที่ 2)
+- ป้ายกระดิ่งบนเส้น (`FlowchartBoard` prop `edgeBadge`) = ชื่อกฎ + ไอคอนช่องทาง + สถานะ: **ส่งจริง** (เปิด + จับเหตุการณ์เอกสารจริง · ตัวตั้งเวลา `/api/cron/automation` ส่งทุก 5 นาทีผ่าน `lib/doc-events-server`) · **แผน · ยังไม่ส่ง** · **ปิดอยู่**
+- กดป้าย = ตัวแก้เดิม `AlertRulePopup` (เมื่อไร · ช่องทาง Discord/LINE/อีเมล/ในระบบ/ทีวี · ใครรับ · ข้อความ · เปิด/ปิด · ลบลงถังขยะ) · หลายกฎบนเส้นเดียว = การ์ดเส้น
+- ปุ่ม "แจ้งเตือน" บนหัวผัง = โหมดแจ้งเตือน: เส้นที่ยังไม่มีกฎขึ้นป้ายเทา "ยังไม่มีแจ้งเตือน +" → กฎใหม่เดาเอกสาร/เหตุการณ์จากกล่อง 2 ข้าง (`guessLineEvent` · หน้าในกล่องตรงกับหน้าเอกสาร · ป้ายกล่องตรงกับชื่อสถานะ)
+- การ์ดเส้น (กดเส้น) มีแถวกฎ `FlowRuleRows` + สวิตช์เปิด/ปิด (`useRuleToggles`) · ทุกการบันทึกมีปุ่มย้อนกลับ
+- ทุกแผนก: เอกสารที่มีขั้นในเส้นทางงาน → ขั้นนั้น · ไม่มี (เช่น ใบลา lv · ใบสั่งซื้อ po) → ขั้น `map` ("จากผังระบบ")
+- สิทธิ์แก้กฎ = `admin.users` (เท่าหน้า Workflow) · คนอื่นเห็นป้ายและการ์ดแบบดูอย่างเดียว
+- ผู้ช่วย: `system_map_alert {department, op: add|edit|toggle|remove, from, to | alert_id, doc, event, to_status, channels, people, related, line_group, emails, discord_channel, message, on}` · `undo=true` / `undo_last` ย้อน (audit `ai_connect.system_map_alert` เก็บกฎก่อนแก้) · `system_map_view` คืน `alerts` ต่อเส้น
+- โค้ด: `lib/system-map-alerts.ts` (pure · เทสต์ `lib/__tests__/system-map-alerts.test.ts`) · `lib/system-map-alerts-server.ts` · `components/system-map/alerts.tsx`

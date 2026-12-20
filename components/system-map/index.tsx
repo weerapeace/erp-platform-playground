@@ -35,6 +35,7 @@ import { BOARD_CHANGED_DOM, type BoardChangedPayload } from "@/lib/board-live";
 import type { FlowBoardDetailApi, FlowBoardItem } from "@/components/flowchart-board";
 import { SystemMapDetailCard } from "@/app/tasks/system-map/detail-card";
 import { AddPersonModal, BoxOwners, PersonCard, usePlanPeople } from "@/app/tasks/system-map/people";
+import { useMapAlerts } from "./alerts";
 import { OWNED_KINDS } from "@/lib/flowchart";
 import { unownedNodes } from "@/lib/system-plan-people";
 import { STATE_META, STARTER_DEPTS, SYSTEM_MAP_DEPT_PREF, SYSTEM_PLAN_DEPTS, SYSTEM_PLAN_ENTITY, countStates, isSystemPlanDept, plannedNodes, resolveSystemMapDept } from "@/lib/system-plan";
@@ -83,6 +84,9 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
   const [detailApi, setDetailApi] = useState<FlowBoardDetailApi | null>(null);
   const [addPerson, setAddPerson] = useState<{ change: string | null } | null>(null);   // ป๊อปเพิ่มคน / เปลี่ยนคน (id กล่องคน)
   const people = usePlanPeople(scene);
+  // 🔔 โหมดแจ้งเตือน (./alerts) — เปิด = เส้นที่ยังไม่มีกฎขึ้นป้าย "ยังไม่มีแจ้งเตือน +" · เส้นที่มีกฎขึ้นป้ายเสมอ
+  const [alertMode, setAlertMode] = useState(false);
+  const alerts = useMapAlerts({ dept, scene, showEmpty: alertMode, onOpenLine: useCallback((id: string) => setItem({ kind: "line", id }), []) });
 
   /** เปลี่ยนแผนก = จำต่อคน + เขียน ?dept= ลงลิงก์ (คงพารามิเตอร์อื่นของหน้าไว้ เช่น ?view= ของแผนงาน) */
   const pickDept = (k: string) => {
@@ -203,6 +207,13 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
                   <svg width="22" height="6" aria-hidden><line x1="1" y1="3" x2="21" y2="3" stroke="currentColor" strokeWidth="2" strokeDasharray="4 3" /></svg>{t("เส้นประ = ยังไม่มีจริง", "Dashed = not built yet")}</span>
               </div>
             )}
+            {alerts.loaded && (
+              <button type="button" onClick={() => setAlertMode((v) => !v)} aria-pressed={alertMode}
+                title={t("โหมดแจ้งเตือน — ดูว่าเส้นไหนมีแจ้งเตือนแล้ว และเพิ่มให้เส้นที่ยังไม่มี", "Alert mode — see which lines have alerts and add them to lines that don't")}
+                className={`inline-flex items-center gap-1 h-8 px-2.5 text-[12px] rounded-lg border ${alertMode ? "border-amber-300 bg-amber-50 text-amber-800 font-medium" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                <Icon value="i:bell" />{t("แจ้งเตือน", "Alerts")}{alerts.total > 0 && <b className="text-slate-800">{alerts.total}</b>}
+              </button>
+            )}
             {canEdit && editing && (
               <button type="button" onClick={() => setAddPerson({ change: null })} className="inline-flex items-center gap-1 h-8 px-2.5 text-[12px] rounded-lg border border-orange-200 bg-orange-50 text-orange-800 hover:bg-orange-100">
                 <Icon value="i:user-plus" />{t("เพิ่มคน", "Add person")}
@@ -227,14 +238,15 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
           {ready ? (
             <FlowchartBoard key={dept} entityType={SYSTEM_PLAN_ENTITY} entityId={dept} editable={editing} height={boardH}
               seed={seed} fileName={t(`ผังระบบ ${deptDef.label}`, `System map ${deptDef.en}`)} onCanEdit={setCanEdit} onSceneChange={setScene} focusNodeId={focusNode}
-              onItemClick={setItem} onDetailApi={(a) => setDetailApi(() => a)} people={people.board} />
+              onItemClick={setItem} onDetailApi={(a) => setDetailApi(() => a)} people={people.board} edgeBadge={alerts.edgeBadge} />
           ) : <LoadingState className="h-[60vh] rounded-xl border border-slate-200 text-sm" />}
           {item && scene && itemNode?.type === "person" && (
             <PersonCard personId={itemNode.id} scene={scene} info={people.raw[itemNode.data.eid ? `e:${itemNode.data.eid}` : `u:${itemNode.data.uid}`] ?? null}
               api={detailApi} editable={canEdit && editing} onClose={() => setItem(null)} onChangePerson={() => setAddPerson({ change: itemNode.id })} />
           )}
           {item && scene && itemNode?.type !== "person" && <SystemMapDetailCard item={item} scene={scene} api={detailApi} editable={canEdit && editing} onClose={() => setItem(null)}
-            extra={itemNode && OWNED_KINDS.includes(itemNode.type) ? <BoxOwners nodeId={itemNode.id} scene={scene} api={detailApi} editable={canEdit && editing} infoOf={people.infoOf} onOpenPerson={(id) => { detailApi?.focusBox(id); setItem({ kind: "box", id }); }} /> : undefined} />}
+            extra={itemNode && OWNED_KINDS.includes(itemNode.type) ? <BoxOwners nodeId={itemNode.id} scene={scene} api={detailApi} editable={canEdit && editing} infoOf={people.infoOf} onOpenPerson={(id) => { detailApi?.focusBox(id); setItem({ kind: "box", id }); }} /> : item.kind === "line" ? alerts.lineRows(item.id) : undefined} />}
+          {alerts.popup}
         </div>
         {showSide && <aside className={`${sideMaxH} lg:overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>{side}</aside>}
       </div>

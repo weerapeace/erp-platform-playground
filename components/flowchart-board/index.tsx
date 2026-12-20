@@ -202,6 +202,8 @@ export type FlowchartBoardProps = {
   onDetailApi?: (api: FlowBoardDetailApi) => void;
   /** ตัวละครพนักงานบนกระดาน (กล่อง "คน" + เส้นรับผิดชอบหลัก/สำรอง · ./person-node) — ไม่ส่ง = ไม่มีคน */
   people?: FlowBoardPeople;
+  /** ป้ายเสริมบนเส้น (เช่น กระดิ่งแจ้งเตือนของผังวางแผนระบบ · 2026-12-20) — คืน null = ไม่มีป้าย · เปลี่ยนฟังก์ชัน = วาดป้ายใหม่ */
+  edgeBadge?: (edgeId: string) => ReactNode;
 };
 export type { FlowBoardPeople, FlowPersonInfo } from "./person-node";
 export type FlowBoardItem = { kind: "line" | "box"; id: string };
@@ -234,7 +236,7 @@ function FitWhenMeasured({ readyRef, onReady }: { readyRef: { current: boolean }
   return null;
 }
 
-function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId, onItemClick, onDetailApi, people }: FlowchartBoardProps) {
+function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId, onItemClick, onDetailApi, people, edgeBadge }: FlowchartBoardProps) {
   const t = useT();
   const pushToast = usePushToast();
   const rf = useReactFlow();
@@ -944,6 +946,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     setEdgeShape: (ids, shape) => { const set = new Set(ids); setEdges((es) => es.map((e) => (set.has(e.id) ? withShape(e, shape) : e))); },
     setEdgeColor: (ids, color) => { const set = new Set(ids); setEdges((es) => es.map((e) => (set.has(e.id) ? withColor(e, color) : e))); },
     openLine: onItemClick ? (id) => onItemClick({ kind: "line", id }) : undefined,
+    edgeBadge,
     setEdgeAnim: (ids, anim) => { const set = new Set(ids); setEdges((es) => es.map((e) => (set.has(e.id) ? withEdgeData(e, { anim }) : e))); },
     setEdgeBend: (id, bend) => setEdges((es) => es.map((e) => (e.id === id ? withEdgeData(e, { bend }) : e))),
     setStatus: (ids, status) => { const set = new Set(ids); setNodes((ns) => ns.map((n) => (set.has(n.id) && n.type !== "zone" ? { ...n, data: { ...n.data, status: status ?? undefined } } : n)) as typeof ns); },
@@ -953,7 +956,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
         .then((v) => { if (v !== null) setEdges((es) => es.map((e) => (e.id === id ? { ...e, label: v.trim() } : e))); });
     },
     removeEdge: (id) => setEdges((es) => es.filter((e) => e.id !== id)),
-  }), [readOnly, t, openFolder, selectedIds, edges, menu.status, menu.menus, menu.apps, storageRules.rules, autoEditId, meName, recentShapes, rememberShape, boardStyle, boardTheme, capturingId, todoTags, linkFrom, onItemClick]);
+  }), [readOnly, t, openFolder, selectedIds, edges, menu.status, menu.menus, menu.apps, storageRules.rules, autoEditId, meName, recentShapes, rememberShape, boardStyle, boardTheme, capturingId, todoTags, linkFrom, onItemClick, edgeBadge]);
   const actionsRef = useRef<FlowBoardActions | null>(null); actionsRef.current = actions;
   // 🧑 คนบนกระดาน (./person-node) — กล่องไหนมีคนดูแล · เปลี่ยนบทบาทเส้น · เปิดการ์ดคน
   const personIds = useMemo(() => nodes.filter((n) => n.type === "person").map((n) => n.id).join(","), [nodes]);

@@ -33,6 +33,7 @@ export const FLOW_STEP_SHORT: Record<string, { th: string; en: string }> = {
   ds: { th: "ใบงานออกแบบ", en: "Design sheet" }, qt: { th: "ใบเสนอราคา", en: "Quotation" }, so: { th: "ใบสั่งขาย", en: "Sales order" },
   mo: { th: "ใบสั่งผลิต", en: "Production order" }, pr: { th: "ซื้อของ", en: "Purchasing" }, gr: { th: "รับของ", en: "Receiving" },
   prep: { th: "เตรียม / ตัด", en: "Prep / cut" }, wo: { th: "จ่ายงาน", en: "Work orders" }, sub: { th: "ช่างส่งงาน", en: "Work returns" },
+  map: { th: "จากผังระบบ", en: "From system map" },
   qc: { th: "QC", en: "QC" }, bill: { th: "ใบขาย", en: "Invoice" }, dn: { th: "ส่งของ", en: "Delivery" }, bn: { th: "วางบิล", en: "Billing" },
 };
 
@@ -290,10 +291,18 @@ export type FlowRule = {
   app?: EvAppSpec;            // หน้าตาในระบบ: แอนิเมชัน · สี · ไอคอน · เด้งมุมจอ · เสียง · ปุ่ม (รอบ 4 · ไม่ตั้ง = แบบเดิม)
   img?: EvImgSpec;            // รูปจากเอกสาร ทุกช่องทาง (รอบ 3 · ไม่ตั้ง = แบบเดิม: รูปเล็กใน Discord ตาม card.image)
   digest?: number;            // รวมแจ้งเป็นรอบ (นาที · 0 = ทันที)
+  map?: FlowRuleMapRef;       // ผูกกับเส้นในผังวางแผนระบบ (/tasks/system-map · 2026-12-20) — ป้ายกระดิ่งบนเส้นนั้น
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
   updated_at?: string;
 };
 /** about = ข้อความ "ขั้นนี้คืออะไร" ที่แอดมินแก้ ต่อขั้น (lib/flow-step-about) */
+/** กฎ ↔ เส้นในผังวางแผนระบบ: dept = แผนกของผัง (lib/system-plan) · edge = id เส้นในผังนั้น */
+export type FlowRuleMapRef = { dept: string; edge: string };
+export const cleanMapRef = (v: unknown): FlowRuleMapRef | undefined => {
+  const o = (v ?? null) as Record<string, unknown> | null;
+  if (!o || typeof o.dept !== "string" || typeof o.edge !== "string") return undefined;
+  return /^[a-z0-9_-]{1,40}$/.test(o.dept) && /^[A-Za-z0-9_:.-]{1,80}$/.test(o.edge) ? { dept: o.dept, edge: o.edge } : undefined;
+};
 export type FlowStepsScene = { kind: "flow_steps"; v: 1; rules: FlowRule[]; chains: ChainRule[]; about?: Record<string, StepAboutEdit> };
 export const emptyFlowSteps = (): FlowStepsScene => ({ kind: "flow_steps", v: 1, rules: [], chains: [] });
 
@@ -310,7 +319,9 @@ const person = (v: unknown): FlowPerson | null => {
 };
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** ขั้นที่ไม่อยู่บนผังผลิต แต่เก็บกฎแจ้งเตือนในก้อนเดียวกัน (task = ป๊อปตั้งค่า Workflow งาน หน้า /tasks · 2026-12-14) */
-export const EXTRA_STEP_REFS = ["task", "post", "pt"];
+/** "map" = กฎที่สร้างจากผังวางแผนระบบ ของเอกสารที่ไม่มีขั้นในเส้นทางงาน (เช่น ใบลา · ใบสั่งซื้อ) — ยังส่งจริงตามเหตุการณ์เอกสารเหมือนเดิม */
+export const MAP_STEP = "map";
+export const EXTRA_STEP_REFS = ["task", "post", "pt", MAP_STEP];
 export const isStepRef = (id: string) => FLOW_STEP_IDS.includes(id) || EXTRA_STEP_REFS.includes(id);
 
 /** ข้อมูลดิบ → ก้อนที่ปลอดภัย (ทิ้ง id/ค่าที่ไม่ถูก · ตัดความยาว · ถังขยะเกิน 30 วันทิ้ง) */
@@ -358,6 +369,7 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
       auto: cleanAuto(r.auto), to: { users, emails, ...(line ? { line } : {}) },
       ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}), ...(doc ? { doc } : {}), ...(time ? { time } : {}), ...(move ? { move } : {}), ...(assign ? { assign } : {}),
       ...(ev ? { ev } : {}), ...(xconds.length ? { xconds, xjoin: r.xjoin === "or" ? "or" as const : "and" as const } : {}), ...(who ? { who } : {}), ...(tv ? { tv } : {}), ...(discord ? { discord } : {}), ...(msg ? { msg } : {}), ...(card ? { card } : {}), ...(img ? { img } : {}), ...(app ? { app } : {}), ...(r.lineCard === true ? { lineCard: true } : {}), ...(cleanGifSpec(r.gif) ? { gif: cleanGifSpec(r.gif) } : {}), ...(digest ? { digest } : {}),
+      ...(cleanMapRef(r.map) ? { map: cleanMapRef(r.map) } : {}),
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);

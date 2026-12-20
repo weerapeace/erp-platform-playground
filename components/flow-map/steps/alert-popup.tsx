@@ -32,7 +32,8 @@ import { useToast } from "@/components/toast";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
 import { apiFetch } from "@/lib/api";
 import { LINE_SLOTS } from "@/lib/line-registry";
-import { DOC_EVENT_TRIGGER, ruleProblems, type FlowRule } from "@/lib/flow-steps";
+import { DOC_EVENT_TRIGGER, ruleProblems, type FlowRule, type FlowRuleMapRef } from "@/lib/flow-steps";
+import { docStep } from "@/lib/system-map-alerts";
 import {
   EV_DEPTS, EV_DOCS, EV_KINDS, EV_OPS, EV_RELS, EV_TONES, EV_CHANNELS, EV_DIGESTS, docsOfDept, kindsOf, opsFor, relsOf, varsOf, evStatusLabel, evSummary,
   defaultTitle, defaultBody, defaultTv, templateMsg, EV_MSG_TEMPLATES, type EvMsgTemplate, type EvImgSpec, type EvDept, type EvDoc, type EvKind, type EvChannel, type EvCond, type EvSpec, type EvWho, type EvTvSpec, type EvMsg, type EvOp,
@@ -46,7 +47,8 @@ const CH_ORDER: EvChannel[] = ["app", "line", "email", "discord", "tv"];
 const TV_ICONS = ["i:bell", "i:alert-triangle", "i:circle-check", "i:cash", "i:package", "i:building-factory-2", "i:file-text", "i:clock"];
 
 /** doc = เอกสารที่เลือกไว้ก่อนตอนตั้งกฎใหม่ (ป๊อปขั้นงานส่งเอกสารของขั้นมา) */
-export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset }: { open: boolean; onClose: () => void; step: string; api: FlowStepsApi; rule: FlowRule | null; doc?: EvDoc; ev?: EvSpec }) {
+/** mapRef = กฎใหม่จากเส้นในผังวางแผนระบบ (ขั้นของกฎตามเอกสารที่เลือก · กฎเดิมที่ผูกเส้นอยู่แล้วคงการผูกไว้) · titlePreset = ชื่อตั้งต้นของกฎใหม่ */
+export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset, mapRef, titlePreset }: { open: boolean; onClose: () => void; step: string; api: FlowStepsApi; rule: FlowRule | null; doc?: EvDoc; ev?: EvSpec; mapRef?: FlowRuleMapRef; titlePreset?: string }) {
   const t = useT();
   const toast = useToast();
   const init: EvSpec = rule?.ev ? rule.ev : preset ?? { doc: (doc ?? "qt") as EvDoc, kind: "create" as EvKind };
@@ -65,7 +67,7 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
   const [msgTab, setMsgTab] = useState<EvChannel>("app");
   const [digest, setDigest] = useState(rule?.digest ?? 0);
   // ชื่อกฎ: null = ยังไม่แก้ (เปลี่ยนตามเอกสาร/เหตุการณ์) · กฎเดิมที่ชื่อตรงกับชื่ออัตโนมัติ = นับว่ายังไม่แก้
-  const [title, setTitle] = useState<string | null>(() => !rule?.title || !rule.ev || [evSummary(rule.ev), `${EV_DOCS[rule.ev.doc].th} · ${EV_KINDS[rule.ev.kind].th}`].includes(rule.title) ? null : rule.title);
+  const [title, setTitle] = useState<string | null>(() => !rule && titlePreset ? titlePreset : !rule?.title || !rule.ev || [evSummary(rule.ev), `${EV_DOCS[rule.ev.doc].th} · ${EV_KINDS[rule.ev.kind].th}`].includes(rule.title) ? null : rule.title);
   const [card, setCard] = useState<DiscordCardSpec>(rule?.card ?? DEFAULT_CARD);
   const [img, setImg] = useState<EvImgSpec | null>(rule?.img ?? null);
   const [appLook, setAppLook] = useState<EvAppSpec | null>(rule?.app ?? null);
@@ -89,10 +91,12 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
   }, [open]);
 
   const autoTitle = evSummary(ev, t);
+  const linked = rule?.map ?? mapRef;
   const build = (): FlowRule => {
     const acts = CH_ORDER.filter((c) => chs.has(c)).map((c) => ({ key: EV_CHANNELS[c].act }));
     return {
-      id: rule?.id ?? newId(), step, title: title?.trim() || autoTitle, ...(rule?.title_en ? { title_en: rule.title_en } : {}),
+      id: rule?.id ?? newId(), step: linked ? docStep(ev.doc) : step, title: title?.trim() || autoTitle, ...(rule?.title_en ? { title_en: rule.title_en } : {}),
+      ...(linked ? { map: linked } : {}),
       auto: { when: { key: DOC_EVENT_TRIGGER }, acts, status: live ? "live" : "plan" },
       to: { users, emails: emails.split(/[,\s]+/).map((e) => e.trim()).filter(Boolean), ...(line && chs.has("line") ? { line } : {}) },
       ev, ...(conds.length ? { xconds: conds, xjoin: join } : {}),
