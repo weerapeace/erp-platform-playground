@@ -52,3 +52,10 @@
 - คลาสสีแบบรหัส เช่น `text-[#111827]` `bg-[#F6F7F9]` แปลงเป็นสีมืดอัตโนมัติด้วย `node scripts/gen-pandora-hex.mjs` (สแกน app/ + components/ แล้วเขียนช่วง PANDORA-HEX ใน app/globals.css) — เพิ่มสี hex ใหม่ในโค้ดแล้วรันซ้ำ
 - ป๊อป/แผงข้าง (`[data-tm-pop]`) และจอเต็ม (`[data-erp-modal].bg-white`) = พื้นทึบ วิดีโอไม่ทะลุ
 - ยังไม่ครอบคลุม: สีที่เขียนใน style={{...}} ตรง ๆ
+
+## รอบ 3 (2026-12-20) — สีม่วง+เหลือง · ภาพป่า · กรอบเรือง · หิ่งห้อย
+- สีรอง (`--tm-accent-*` / คลาส violet-*) = ม่วงชมพู · เหลืองหิ่งห้อย `--pd-firefly`
+- ฉาก (`scene`): auto = PC วิดีโอทะเล / มือถือภาพป่า (`themes/pandora/jungle-v1.webp`) · ocean · jungle — เลือกในหน้าตาของฉัน
+- กรอบเรืองตอนชี้ (`hover`): CSS กลางจับทุก button / a / role=button / role=tab / .cursor-pointer · html `data-pd-hover` = 1 (เต้น) / still (นิ่ง ตอนปิดแอนิเมชัน) · มือถือเรืองตอนแตะ · แถวตารางแค่พื้นสว่าง
+- หิ่งห้อย (`fireflies`): ThemeParticles kind="fireflies" (ของกลาง) · ปิดเองบนมือถือ/ปิดแอนิเมชัน
+- แสงตามเมาส์ 3 สี: ฟ้า 62% · ม่วง 31% · เหลือง 7%

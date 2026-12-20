@@ -26,7 +26,13 @@ export const PANDORA_SECTION_ID = "pandora";
 export const PANDORA_MEDIA = {
   video: "themes/pandora/plankton-loop-v1.mp4",
   poster: "themes/pandora/plankton-poster-v1.jpg",
+  /** ภาพป่าเรืองแสง (ภาพอ้างอิงที่เจ้าของส่งมา 2026-12-19 · แนวตั้ง 816×1456 ~165KB) */
+  jungle: "themes/pandora/jungle-v1.webp",
 } as const;
+
+/** ฉากพื้นหลัง · auto = PC วิดีโอทะเล / มือถือภาพป่า (เจ้าของเลือก รอบ 3) */
+export const PANDORA_SCENES = ["auto", "ocean", "jungle"] as const;
+export type PandoraScene = (typeof PANDORA_SCENES)[number];
 
 export const DIM_MIN = 0;
 export const DIM_MAX = 80;
@@ -41,12 +47,16 @@ export function darkPageFor(path: string | null | undefined): DarkPageDef | null
 export type PandoraEnv = { mobile: boolean; motionOff: boolean; saveData: boolean };
 export type PandoraState = {
   on: boolean;
-  /** video = เล่นวิดีโอ · poster = ภาพนิ่ง (มือถือ / ปิดแอนิเมชัน / ประหยัดเน็ต / หน้าที่ไม่เปิดวิดีโอ) */
-  media: "video" | "poster";
+  /** video = วิดีโอทะเล · poster = ภาพนิ่งทะเล · jungle = ภาพป่าเรืองแสง */
+  media: "video" | "poster" | "jungle";
   /** ความเข้มม่านทับพื้นหลัง 0–0.8 */
   veil: number;
   /** แสงเรืองตามเมาส์ */
   glow: boolean;
+  /** หิ่งห้อยสีเหลืองลอยช้า ๆ (ปิดเองบนมือถือ / ปิดแอนิเมชัน) */
+  fireflies: boolean;
+  /** กรอบเรืองตอนชี้ของที่กดได้ */
+  hover: boolean;
 };
 
 /** ค่าที่ใช้จริงบนหน้านี้ (ค่าของคน + เครื่อง) */
@@ -55,11 +65,16 @@ export function pandoraState(page: DarkPageDef | null, v: Record<string, unknown
   const dimRaw = Number(v.dim);
   const dim = Number.isFinite(dimRaw) ? Math.min(DIM_MAX, Math.max(DIM_MIN, dimRaw)) : DIM_DEFAULT;
   const lite = env.mobile || env.motionOff || env.saveData;
+  const scene: PandoraScene = PANDORA_SCENES.includes(v.scene as PandoraScene) ? (v.scene as PandoraScene) : "auto";
+  const ocean = page?.video && !lite ? "video" : "poster";
+  const media = scene === "jungle" || (scene === "auto" && env.mobile) ? "jungle" : ocean;
   return {
     on,
-    media: on && page?.video && !lite ? "video" : "poster",
+    media: on ? media : "poster",
     veil: Math.round(dim) / 100,
     glow: on && v.glow !== false && !env.mobile && !env.motionOff,
+    fireflies: on && v.fireflies !== false && !env.mobile && !env.motionOff,
+    hover: on && v.hover !== false,
   };
 }
 

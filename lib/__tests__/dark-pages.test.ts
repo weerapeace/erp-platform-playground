@@ -27,7 +27,7 @@ describe("dark-pages", () => {
   });
 
   it("มือถือ / ปิดแอนิเมชัน / ประหยัดเน็ต → ภาพนิ่ง", () => {
-    expect(pandoraState(qc, { on: true }, { ...desk, mobile: true })).toMatchObject({ media: "poster", glow: false });
+    expect(pandoraState(qc, { on: true }, { ...desk, mobile: true })).toMatchObject({ media: "jungle", glow: false });
     expect(pandoraState(qc, { on: true }, { ...desk, motionOff: true })).toMatchObject({ media: "poster", glow: false });
     expect(pandoraState(qc, { on: true }, { ...desk, saveData: true })).toMatchObject({ media: "poster", glow: true });
   });
@@ -50,5 +50,28 @@ describe("dark-pages", () => {
     const me = setSectionField(setSectionField(EMPTY_LOOK, "pandora", "on", true), "pandora", "dim", 50);
     const v = effectiveSection("pandora", me, EMPTY_TEAM);
     expect(v).toMatchObject({ on: true, dim: 50, glow: true });
+  });
+it("ฉากพื้นหลัง: อัตโนมัติ = PC วิดีโอ มือถือภาพป่า · เลือกเองได้", () => {
+    const phone = { ...desk, mobile: true };
+    expect(pandoraState(qc, { on: true }, desk).media).toBe("video");
+    expect(pandoraState(qc, { on: true }, phone).media).toBe("jungle");
+    expect(pandoraState(qc, { on: true, scene: "jungle" }, desk).media).toBe("jungle");
+    expect(pandoraState(qc, { on: true, scene: "ocean" }, phone).media).toBe("poster");
+    expect(pandoraState(qc, { on: true, scene: "ocean" }, { ...desk, motionOff: true }).media).toBe("poster");
+    expect(pandoraState(qc, { on: true, scene: "แปลก" }, desk).media).toBe("video");
+  });
+
+  it("หิ่งห้อย/กรอบเรือง: ค่าเริ่มเปิด · หิ่งห้อยปิดเองบนมือถือ/ปิดแอนิเมชัน · ปิดโหมด = ปิดหมด", () => {
+    expect(pandoraState(qc, { on: true }, desk)).toMatchObject({ fireflies: true, hover: true });
+    expect(pandoraState(qc, { on: true }, { ...desk, mobile: true })).toMatchObject({ fireflies: false, hover: true });
+    expect(pandoraState(qc, { on: true }, { ...desk, motionOff: true }).fireflies).toBe(false);
+    expect(pandoraState(qc, { on: true, hover: false, fireflies: false }, desk)).toMatchObject({ fireflies: false, hover: false });
+    expect(pandoraState(qc, { on: false }, desk)).toMatchObject({ fireflies: false, hover: false, glow: false });
+  });
+
+  it("ฉากที่เลือกถูกเก็บในหน้าตาของฉัน (ค่าแปลกไม่ถูกเก็บ)", () => {
+    const me = setSectionField(EMPTY_LOOK, "pandora", "scene", "jungle");
+    expect(effectiveSection("pandora", me, EMPTY_TEAM).scene).toBe("jungle");
+    expect(effectiveSection("pandora", EMPTY_LOOK, EMPTY_TEAM)).toMatchObject({ scene: "auto", fireflies: true, hover: true });
   });
 });

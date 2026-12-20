@@ -8,8 +8,9 @@ import { useState } from "react";
 import { useT, useLang } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { RangeInput } from "@/components/range-input";
+import { Choice } from "@/components/choice";
 import { effectiveSection, isLocked, resetSection, setSectionField } from "@/lib/my-look";
-import { DARK_PAGES, DIM_DEFAULT, DIM_MAX, DIM_MIN, DIM_STEP, PANDORA_SECTION_ID as ID } from "@/lib/dark-pages";
+import { DARK_PAGES, type PandoraScene, DIM_DEFAULT, DIM_MAX, DIM_MIN, DIM_STEP, PANDORA_SECTION_ID as ID } from "@/lib/dark-pages";
 import { useMyLook } from "../store";
 import { LookRow, useLookSave } from "../parts";
 
@@ -48,8 +49,21 @@ export function PandoraLookSection() {
         hint={t(`ใช้ได้ที่: ${pages} · เห็นคนเดียว ไม่กระทบคนอื่น`, `Works on: ${pages} · only you see it`)}>
         <div className="grid gap-1">
           {toggle("on", t("เปิดโหมดแพนดอร่า", "Turn on Pandora mode"))}
-          {toggle("glow", t("แสงเรืองตามเมาส์", "Glow under the mouse"), t("กดหรือเลื่อนเมาส์แล้วแพลงก์ตอนเรือง · มือถือไม่แสดง", "Plankton glows where you move or click · not on phones"))}
+          {toggle("glow", t("แสงเรืองตามเมาส์", "Glow under the mouse"), t("กดหรือเลื่อนเมาส์แล้วแสงฟ้า-ม่วง-เหลืองเรือง · มือถือไม่แสดง", "Cyan, violet and yellow sparks where you move or click · not on phones"))}
+          {toggle("hover", t("กรอบเรืองตอนชี้", "Glowing border on hover"), t("เอาเมาส์วางบนปุ่ม/การ์ดที่กดได้ กรอบจะเรืองสลับฟ้า-ม่วง · มือถือเรืองตอนแตะ", "Buttons and cards you can click glow cyan-violet under the mouse · tap on phones"))}
+          {toggle("fireflies", t("หิ่งห้อยสีเหลือง", "Yellow fireflies"), t("ลอยช้า ๆ ไม่กี่ตัว · มือถือ/ปิดแอนิเมชันไม่แสดง", "A few drifting slowly · hidden on phones or with animations off"))}
         </div>
+      </LookRow>
+
+      <LookRow label={t("ฉากพื้นหลัง", "Background scene")} locked={lk("scene")}
+        hint={t("อัตโนมัติ = PC วิดีโอทะเล · มือถือภาพป่าเรืองแสง", "Auto = ocean video on PC · glowing jungle picture on phones")}>
+        <Choice use="one" fill value={(v.scene as PandoraScene) ?? "auto"} disabled={lk("scene")}
+          onChange={(k) => set("scene", k, t("เปลี่ยนฉากพื้นหลังแล้ว", "Background scene changed"))}
+          options={[
+            { key: "auto", label: "อัตโนมัติ", label_en: "Auto" },
+            { key: "ocean", label: "ทะเลเรืองแสง", label_en: "Glowing ocean" },
+            { key: "jungle", label: "ป่าเรืองแสง", label_en: "Glowing jungle" },
+          ]} />
       </LookRow>
 
       <LookRow label={`${t("ความมืดของพื้นหลัง", "Background darkness")} · ${dim}%`} locked={lk("dim")}
