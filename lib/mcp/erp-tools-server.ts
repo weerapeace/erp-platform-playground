@@ -39,6 +39,7 @@ import { CONTENT_CREATE_TOOLS, isContentCreateTool, runContentCreateTool } from 
 import { DOC_TOOLS, isDocTool, runDocTool } from "@/lib/mcp/erp-doc-tools-server";
 import { STATUS_TOOLS, isStatusTool, runStatusTool } from "@/lib/mcp/erp-status-tools-server";
 import { SYSTEM_PLAN_TOOLS, isSystemPlanTool, runSystemPlanTool } from "@/lib/mcp/erp-system-plan-tools-server";
+import { STUFF_TOOLS, isStuffTool, runStuffTool } from "@/lib/mcp/erp-stuff-tools-server";
 import { loadJobs } from "@/lib/ai-connect-jobs-server";
 import { jobBrief } from "@/lib/ai-connect-jobs";
 import { coreMemories, markMemoriesSent, memoryAttachment, memoryPiggyback } from "@/lib/assistant-memory-server";
@@ -142,7 +143,7 @@ export const ERP_TOOLS = [
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
-export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS, ...PARTNER_TOOLS, ...CONTENT_EDIT_TOOLS, ...DOC_TOOLS, ...STOCK_TOOLS, ...BOM_TOOLS, ...STATUS_TOOLS, ...TREND_PLAN_TOOLS, ...SOCIAL_POST_TOOLS, ...CONTENT_CREATE_TOOLS, ...PLAN_ITEM_TOOLS, ...SYSTEM_PLAN_TOOLS];
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS, ...PARTNER_TOOLS, ...CONTENT_EDIT_TOOLS, ...DOC_TOOLS, ...STOCK_TOOLS, ...BOM_TOOLS, ...STATUS_TOOLS, ...TREND_PLAN_TOOLS, ...SOCIAL_POST_TOOLS, ...CONTENT_CREATE_TOOLS, ...PLAN_ITEM_TOOLS, ...SYSTEM_PLAN_TOOLS, ...STUFF_TOOLS];
 
 const TOOL_BY_NAME = new Map<string, (typeof ALL_TOOLS)[number]>(ALL_TOOLS.map((t) => [t.name, t]));
 
@@ -525,7 +526,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name) && !isPartnerTool(name) && !isContentEditTool(name) && !isDocTool(name) && !isStockTool(name) && !isBomTool(name) && !isStatusTool(name) && !isTrendPlanTool(name) && !isSocialPostTool(name) && !isContentCreateTool(name) && !isPlanItemTool(name) && !isSystemPlanTool(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name) && !isPartnerTool(name) && !isContentEditTool(name) && !isDocTool(name) && !isStockTool(name) && !isBomTool(name) && !isStatusTool(name) && !isTrendPlanTool(name) && !isSocialPostTool(name) && !isContentCreateTool(name) && !isPlanItemTool(name) && !isSystemPlanTool(name) && !isStuffTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   // ระดับของแอป AI (เต็ม / อ่าน + ร่าง / อ่าน) — ตัดก่อนเรียกเครื่องมือจริง (lib/mcp/tool-access)
   const access = toolAccess(TOOL_BY_NAME.get(name), args);
@@ -538,6 +539,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
   else try {
     res = isStatusTool(name) ? await runStatusTool(ctx, name, args)
       : isSystemPlanTool(name) ? await runSystemPlanTool(ctx, name, args)
+      : isStuffTool(name) ? await runStuffTool(ctx, name, args)
       : isPartnerTool(name) ? await runPartnerTool(ctx, name, args)
       : isContentEditTool(name) ? await runContentEditTool(ctx, name, args)
       : isStockTool(name) ? await runStockTool(ctx, name, args)

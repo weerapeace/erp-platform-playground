@@ -31,6 +31,9 @@ export const DRAFT_TOOLS: Record<string, string> = {
   forget: "ความจำของผู้ช่วย — ยืนยันก่อน + ย้อนได้",
   send_to_me: "ส่งลิงก์/ข้อความเข้าไลน์หรือกระดิ่งของตัวเอง",
   system_map_edit: "วาดผังวางแผนระบบ — กระดานวางแผน ไม่แตะข้อมูลธุรกิจ · ย้อนได้ทุกครั้ง (ทำเป็นงานจริง = system_map_make_task ยังเป็นเขียนจริง)",
+  stuff_item: "ของของฉัน — ของส่วนตัวของผู้ใช้เอง ไม่แตะข้อมูลธุรกิจ · ย้อนได้ทุกครั้ง",
+  stuff_box: "ของของฉัน — กล่อง/ชั้นของผู้ใช้เอง ไม่แตะข้อมูลธุรกิจ · ย้อนได้ทุกครั้ง",
+  stuff_status: "ของของฉัน — สถานะที่ผู้ใช้ตั้งเอง ไม่แตะข้อมูลธุรกิจ · ย้อนได้ทุกครั้ง",
   undo_last: "ย้อนเมื่อกี้ — แอปที่ถูกจำกัดย้อนได้แค่งานร่าง/ความจำของตัวเอง (UNDO_ACTIONS_LIMITED)",
 };
 
@@ -44,7 +47,7 @@ export const READ_OPS: Record<string, readonly string[]> = {
 /** undo_last ของแอปที่ไม่ใช่ "เต็ม" ย้อนได้เฉพาะงานพวกนี้ (ร่าง · ความจำ) — ห้ามไปย้อนงานจริงที่แอปอื่นทำ (เช่นปิดขายสินค้าที่ Claude ส่ง) */
 export const UNDO_ACTIONS_LIMITED: readonly string[] = [
   "ai_draft.create", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.doc_create", "ai_connect.doc_edit",
-  "ai_connect.system_map",
+  "ai_connect.system_map", "ai_connect.stuff",
 ];
 
 /** เครื่องมือนี้ (กับ args นี้) เป็นการอ่าน / ร่าง / เขียนจริง */

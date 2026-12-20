@@ -978,6 +978,96 @@
    ],
    "enums": {}
   },
+  "stuff_box": {
+   "params": [
+    "box",
+    "move_to",
+    "name",
+    "name_en",
+    "op"
+   ],
+   "required": [
+    "op"
+   ],
+   "enums": {
+    "op": [
+     "add",
+     "delete",
+     "list",
+     "rename",
+     "restore"
+    ]
+   }
+  },
+  "stuff_find": {
+   "params": [
+    "box",
+    "include_trash",
+    "limit",
+    "query",
+    "status"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "stuff_item": {
+   "params": [
+    "box",
+    "create_missing",
+    "item",
+    "name",
+    "name_en",
+    "note",
+    "op",
+    "qty",
+    "status"
+   ],
+   "required": [
+    "op"
+   ],
+   "enums": {
+    "op": [
+     "add",
+     "delete",
+     "move",
+     "restore",
+     "set_status",
+     "update"
+    ]
+   }
+  },
+  "stuff_status": {
+   "params": [
+    "color",
+    "move_to",
+    "name",
+    "name_en",
+    "op",
+    "status"
+   ],
+   "required": [
+    "op"
+   ],
+   "enums": {
+    "op": [
+     "add",
+     "delete",
+     "list",
+     "rename",
+     "restore"
+    ],
+    "color": [
+     "amber",
+     "blue",
+     "cyan",
+     "emerald",
+     "pink",
+     "rose",
+     "slate",
+     "violet"
+    ]
+   }
+  },
   "system_map_edit": {
    "params": [
     "department",
