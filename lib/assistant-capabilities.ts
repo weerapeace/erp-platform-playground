@@ -72,6 +72,7 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   find_erp_pages: { topic: "find", label: "เช็กว่าระบบมีหน้านี้แล้วหรือยัง (ค้นจากเมนูจริง)", example: "ระบบมีหน้าดูของเสียแล้วหรือยัง", perm: "tasks.view" },
   system_map_edit: { topic: "design", label: "วาด/แก้ผังวางแผนระบบ — จอเปลี่ยนสดตอนคุย (ย้อนได้)", example: "เพิ่มกล่อง อัตราของเสียแยกตามช่าง ใต้แดชบอร์ด QC", perm: "tasks.edit" },
   system_map_make_task: { topic: "design", label: "กล่องที่ยังไม่มีในผัง → งานในแผนงานทีม (ยืนยันก่อน)", example: "กล่องของเสียตามช่าง ทำเป็นงานให้แพท ภายในศุกร์", perm: "tasks.create" },
+  system_map_alert: { topic: "design", label: "แจ้งเตือนบนเส้นในผังวางแผนระบบ — เพิ่ม · แก้ · เปิด/ปิด · ลบ (กฎชุดเดียวกับหน้า Workflow · ย้อนได้)", example: "โพสต์ลงร้านแล้วแจ้ง Discord ทีมคอนเทนต์" },
   stuff_find: { topic: "find", label: "หาของส่วนตัว (ของของฉัน) — อยู่กล่องไหน · กล่องนี้มีอะไร", example: "สายไฟ PC อยู่กล่องไหน", perm: "stuff.use" },
   stuff_item: { topic: "find", label: "จดของส่วนตัว: เพิ่ม · แก้ · ย้ายกล่อง · เปลี่ยนสถานะ · ลบ/กู้คืน (ย้อนได้)", example: "เจอสายไฟ PC เก็บกล่อง A", perm: "stuff.use" },
   stuff_box: { topic: "find", label: "กล่อง/ชั้นเก็บของส่วนตัว: สร้าง · เปลี่ยนชื่อ · ลบ/กู้คืน (ย้อนได้)", example: "สร้างกล่อง C", perm: "stuff.use" },
