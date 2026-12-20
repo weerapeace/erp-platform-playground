@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseFlowScene, type FlowScene } from "@/lib/flowchart";
-import { LINE_COLORS, PAGE_MATCH_MIN, applySystemOps, countStates, flowInfoForLabel, nodeState, pageMatchScore, plannedNodes, starterScene, summarizeSystemBoard, systemPlanDept, type PageInfo } from "@/lib/system-plan";
+import { LINE_COLORS, PAGE_MATCH_MIN, applySystemOps, countStates, flowInfoForLabel, nodeState, pageMatchScore, plannedNodes, resolveSystemPlanDept, starterScene, summarizeSystemBoard, systemPlanDept, type PageInfo } from "@/lib/system-plan";
 
 const scene: FlowScene = {
   kind: "flowchart", v: 1,
@@ -83,6 +83,42 @@ describe("starterScene", () => {
     const s = starterScene(systemPlanDept("sales")!, []);
     expect(s.edges).toHaveLength(0);
     expect(s.nodes.some((n) => /QC/.test(n.data.label))).toBe(false);
+  });
+  it("จัดการงาน / คอนเทนต์: key เดิม · หน้า Task Manager ขึ้นก่อน", () => {
+    const d = systemPlanDept("content")!;
+    expect(d.label).toBe("จัดการงาน / คอนเทนต์");
+    expect(d.en).toBe("Tasks / Content");
+    const s = starterScene(d, [{ href: "/tasks/plan", label: "แผนงาน" }, { href: "/tasks", label: "งานทั้งหมด (Task Manager)" }]);
+    const pages = s.nodes.filter((n) => n.type === "page");
+    expect(pages[0].data.href).toBe("/tasks");
+  });
+  it("เครื่องมือกลาง & แอปพนักงาน: 2 กรอบ · ทุกกล่องเขียวเปิดหน้าจริงได้ + มีคำอธิบาย · 2 ภาษา · ไม่ทับกัน", () => {
+    const d = systemPlanDept("tools")!;
+    expect(d).toBeTruthy();
+    const s = starterScene(d, []);
+    const zones = s.nodes.filter((n) => n.type === "zone");
+    expect(zones.map((z) => z.data.label)).toEqual(["เครื่องมือสั่งงาน / แจ้งเตือน", "แอปที่พนักงานใช้หน้างาน (ใครใช้ ที่ไหน)"]);
+    const pages = s.nodes.filter((n) => n.type === "page");
+    expect(pages.map((n) => n.data.href)).toEqual(expect.arrayContaining(["/admin/line", "/admin/discord", "/admin/mcp", "/master/ai-office", "/admin/paid-services", "/admin/email-reports", "/admin/platform-email", "/packing", "/scan", "/parts-scan"]));
+    expect(pages.every((n) => nodeState(n) === "have" && !!n.data.detail)).toBe(true);
+    const boxes = s.nodes.filter((n) => n.type !== "zone");
+    const hit = (p: typeof boxes[number], q: typeof boxes[number]) => p.position.x < q.position.x + q.width && q.position.x < p.position.x + p.width && p.position.y < q.position.y + q.height && q.position.y < p.position.y + p.height;
+    expect(boxes.some((p, i) => boxes.some((q, j) => i < j && hit(p, q)))).toBe(false);
+    // กรอบที่ 2 อยู่ใต้กรอบแรกทั้งกรอบ
+    expect(zones[1].position.y).toBeGreaterThanOrEqual(zones[0].position.y + zones[0].height);
+    const en = starterScene(d, [], (_th, e) => e);
+    expect(en.nodes.some((n) => n.type === "zone" && n.data.label === "Command & notification tools")).toBe(true);
+    expect(en.nodes.find((n) => n.data.href === "/packing")?.data.label).toBe("Packing (packing app)");
+  });
+});
+
+describe("resolveSystemPlanDept (คำพูด → แผนกของผัง)", () => {
+  it("จัดการงาน / tasks / WIP → content · เครื่องมือกลาง / tools / แอปพนักงาน → tools", () => {
+    for (const w of ["จัดการงาน", "tasks", "WIP", "งาน wip", "content", "คอนเทนต์"]) expect(resolveSystemPlanDept(w)?.key, w).toBe("content");
+    for (const w of ["เครื่องมือกลาง", "tools", "แอปพนักงาน", "ผังแอปพนักงานหน่อย"]) expect(resolveSystemPlanDept(w)?.key, w).toBe("tools");
+    expect(resolveSystemPlanDept("พนักงาน")?.key).toBe("hr");
+    expect(resolveSystemPlanDept("qc")?.key).toBe("qc");
+    expect(resolveSystemPlanDept("อะไรก็ไม่รู้")).toBeUndefined();
   });
 });
 

@@ -24,12 +24,67 @@ export const SYSTEM_PLAN_UNDO_ENTITY = "system_plan_undo";
 export const SYSTEM_PLAN_UNDO_MAX = 15;
 export const SYSTEM_PLAN_PATH = "/tasks/system-map";
 
-/** แผนกที่มีผัง (ไม่รวมกระดานงาน WIP ซึ่งเป็นรายการงาน ไม่ใช่ระบบ) */
-export const SYSTEM_PLAN_DEPTS: DeptDef[] = DEPARTMENTS.filter((d) => d.key !== "production-wip");
+/** กรอบในผังเริ่มต้นที่กำหนดหน้าไว้ตายตัว (แผนกที่ไม่มีแอปของตัวเอง เช่น เครื่องมือกลาง) — ทุกหน้า = ลิงก์ในเมนูจริง */
+export type StarterZone = { th: string; en: string; color: FlowColor; pages: { href: string; th: string; en: string; detailTh?: string; detailEn?: string }[] };
+/** แผนกของผังระบบ = แผนกกลาง (lib/dept-status) + ชื่อ/คำค้นเฉพาะผัง + แผนกที่มีเฉพาะในผัง (key ไม่จำกัดแค่ DeptKey) */
+export type SystemPlanDeptDef = Omit<DeptDef, "key"> & { key: string; zones?: StarterZone[] };
+
+/** ชื่อ/คำค้นของผังที่ต่างจากหน้าสถานะแผนก — key เดิม ผังที่บันทึกไว้ยังใช้ได้ (เจ้าของสั่ง 2026-12-20) */
+const PLAN_OVERRIDES: Partial<Record<DeptDef["key"], Partial<SystemPlanDeptDef>>> = {
+  content: {
+    label: "จัดการงาน / คอนเทนต์", en: "Tasks / Content", icon: "i:checklist", page: "/tasks",
+    words: ["จัดการงาน", "งานทั้งหมด", "task manager", "tasks", "task", "wip", "คอนเทนต์", "content", "โพสต์", "ปฏิทินคอนเทนต์", "อัลบั้ม"],
+  },
+};
+
+/** แผนก "เครื่องมือกลาง & แอปพนักงาน" — ที่เดียวดูว่ามีเครื่องมืออะไรแล้ว (เจ้าของสั่ง 2026-12-20) · ลิงก์ทุกตัวเช็กกับ erp_menu_items (เปิดใช้อยู่) แล้ว */
+export const TOOLS_DEPT: SystemPlanDeptDef = {
+  key: "tools", label: "เครื่องมือกลาง & แอปพนักงาน", en: "Shared tools & staff apps", icon: "i:tool", appKeys: [],
+  words: ["เครื่องมือกลาง", "เครื่องมือ", "แอปพนักงาน", "แอพพนักงาน", "tools", "staff apps", "staff app"],
+  zones: [
+    { th: "เครื่องมือสั่งงาน / แจ้งเตือน", en: "Command & notification tools", color: "violet", pages: [
+      { href: "/admin/line", th: "LINE", en: "LINE", detailTh: "ตั้งค่า LINE OA / บอท / กลุ่มที่ระบบส่งข้อความเข้า", detailEn: "LINE OA, bots and groups the ERP sends messages to." },
+      { href: "/admin/discord", th: "Discord", en: "Discord", detailTh: "ตั้งค่าห้อง Discord ที่ระบบแจ้งเตือนเข้า", detailEn: "Discord channels the ERP posts alerts to." },
+      { href: "/admin/mcp", th: "เชื่อมต่อ AI (MCP)", en: "AI connection (MCP)", detailTh: "ต่อผู้ช่วย AI เข้ากับ ERP — สั่งงานจากแชต/เสียงได้", detailEn: "Connect AI assistants to the ERP so work can be done from chat or voice." },
+      { href: "/master/ai-office", th: "ออฟฟิศทีม AI", en: "AI team office", detailTh: "ดูทีมผู้ช่วย AI และงานที่แต่ละตัวทำ", detailEn: "See the AI helper team and what each one does." },
+      { href: "/admin/paid-services", th: "AI / API ที่เสียเงิน", en: "Paid AI / APIs", detailTh: "บริการที่คิดเงิน — ดูค่าใช้จ่ายและเปิด/ปิด", detailEn: "Paid services: see the cost and switch them on or off." },
+      { href: "/admin/email-reports", th: "แจ้งเตือนอัตโนมัติ (อีเมลรายงาน)", en: "Automatic reports (email)", detailTh: "ส่งรายงานทางอีเมลตามเวลาที่ตั้ง", detailEn: "Reports sent by email on a schedule." },
+      { href: "/admin/platform-email", th: "ดึงออเดอร์จากเมล", en: "Orders from email", detailTh: "อ่านอีเมลจากแพลตฟอร์มขาย แล้วดึงออเดอร์เข้าระบบ", detailEn: "Reads marketplace emails and pulls the orders into the ERP." },
+    ] },
+    { th: "แอปที่พนักงานใช้หน้างาน (ใครใช้ ที่ไหน)", en: "Apps staff use on the floor (who, where)", color: "blue", pages: [
+      { href: "/packing", th: "แพ็กสินค้า (แอปแพ็กกิ้ง)", en: "Packing (packing app)", detailTh: "ทีมแพ็ก · โต๊ะแพ็ก — สแกนแล้วแพ็กออเดอร์ส่งลูกค้า", detailEn: "Packing team at the packing table: scan and pack customer orders." },
+      { href: "/scan", th: "สถานีสแกน", en: "Scan station", detailTh: "ทีมคลัง / ผลิต / จัดซื้อ · จุดรับ-จ่ายของ — สแกนของเข้า-ออก", detailEn: "Stock, production and purchasing staff at the goods point: scan goods in and out." },
+      { href: "/parts-scan", th: "สแกนอะไหล่ด้วยรูป", en: "Parts scan by photo", detailTh: "ทีมผลิต / คลัง · หน้างาน — ถ่ายรูปอะไหล่เพื่อหาว่าเป็นชิ้นไหน", detailEn: "Production and stock staff on the floor: photograph a part to find which one it is." },
+      { href: "/master/online-receive?line=1", th: "บอทไลน์รับของ", en: "LINE receiving bot", detailTh: "ทีมรับของออนไลน์ · ผ่าน LINE — แจ้งรับของเข้าจากมือถือ", detailEn: "Online receiving staff, through LINE: report goods received from the phone." },
+      { href: "/payroll/line-members", th: "LINE พนักงาน", en: "Staff LINE", detailTh: "พนักงานที่ผูก LINE กับระบบ — รับแจ้งเตือนและส่งคำขอทาง LINE", detailEn: "Staff linked to LINE: get alerts and send requests through LINE." },
+      { href: "/payroll/requests", th: "คำขอพนักงาน", en: "Staff requests", detailTh: "คำขอที่พนักงานส่งเข้ามา — หัวหน้า / ฝ่ายบุคคลอนุมัติ", detailEn: "Requests staff send in, for a lead or HR to approve." },
+      { href: "/admin/tv", th: "ทีวีโรงงาน", en: "Factory TV", detailTh: "จอทีวีในโรงงาน — ทุกคนเห็นงานค้างของแผนก", detailEn: "TV screens in the factory: everyone sees the department's open work." },
+      { href: "/admin/app-manager", th: "จัดการแอปพนักงาน", en: "Staff app manager", detailTh: "สร้าง / ตั้งค่าแอปให้พนักงานแต่ละกลุ่ม (ใครเห็น · ล็อกให้อยู่ในแอป)", detailEn: "Make and set up apps for each staff group (who sees it, lock staff in the app)." },
+    ] },
+  ],
+};
+
+/** แผนกที่มีผัง (ไม่รวมกระดานงาน WIP ซึ่งเป็นรายการงาน ไม่ใช่ระบบ — งาน WIP อยู่ในแท็บ "จัดการงาน / คอนเทนต์") */
+export const SYSTEM_PLAN_DEPTS: SystemPlanDeptDef[] = [
+  ...DEPARTMENTS.filter((d) => d.key !== "production-wip").map((d): SystemPlanDeptDef => ({ ...d, ...PLAN_OVERRIDES[d.key] })),
+  TOOLS_DEPT,
+];
 /** ผังเริ่มต้นที่ Claude ร่างให้ก่อน (ข้อเสนอ 5) */
 export const STARTER_DEPTS = ["qc", "production", "sales", "purchasing", "stock"] as const;
 export const isSystemPlanDept = (v: unknown): v is string => typeof v === "string" && SYSTEM_PLAN_DEPTS.some((d) => d.key === v);
-export const systemPlanDept = (k: string): DeptDef | undefined => SYSTEM_PLAN_DEPTS.find((d) => d.key === k);
+export const systemPlanDept = (k: string): SystemPlanDeptDef | undefined => SYSTEM_PLAN_DEPTS.find((d) => d.key === k);
+/** คำพูด/คำพิมพ์ → แผนกของผัง (คำยาวสุดที่เจอชนะ แบบเดียวกับ resolveDept ของหน้าสถานะ) — ไม่เจอ = undefined */
+export function resolveSystemPlanDept(input: string): SystemPlanDeptDef | undefined {
+  const s = String(input ?? "").trim().toLowerCase();
+  if (!s) return undefined;
+  const exact = systemPlanDept(s);
+  if (exact) return exact;
+  let best: { d: SystemPlanDeptDef; len: number } | undefined;
+  for (const d of SYSTEM_PLAN_DEPTS) for (const w of [d.label.toLowerCase(), d.en.toLowerCase(), ...d.words.map((x) => x.toLowerCase())]) {
+    if (w && s.includes(w) && (!best || w.length > best.len)) best = { d, len: w.length };
+  }
+  return best?.d;
+}
 export const systemPlanPath = (dept: string) => `${SYSTEM_PLAN_PATH}?dept=${encodeURIComponent(dept)}`;
 
 // ── สถานะของกล่อง ──
@@ -288,14 +343,15 @@ function zoneAround(label: string, color: FlowColor, inner: FlowSceneNode[], t: 
  * ผังเริ่มต้นของแผนก: กล่องชื่อแผนกตรงกลาง · กรอบ "มีแล้วในระบบ" = หน้าในเมนูของแผนก (กล่องหน้าใน ERP ลิงก์จริง)
  * QC เพิ่มกรอบ "ของเข้า QC" / "ของออก QC" (ชื่อทางจากทะเบียน lib/flow-map ตัวเดียวกับการ์ดบนแดชบอร์ด QC) + กล่องข้อเสนอว่าง 1 กล่อง
  */
-export function starterScene(dept: DeptDef, pages: StarterPage[], t: (th: string, en: string) => string = (th) => th): FlowScene {
+export function starterScene(dept: SystemPlanDeptDef, pages: StarterPage[], t: (th: string, en: string) => string = (th) => th): FlowScene {
   const nodes: FlowSceneNode[] = [];
   const edges: FlowSceneEdge[] = [];
   const hub = makeFlowNode("start", { x: 0, y: 0 }, t, { label: t(`แผนก ${dept.label}`, `${dept.en} department`), color: "violet" });
   hub.position = { x: 0, y: 0 };
   nodes.push(hub);
-  // หน้าในเมนู (สูงสุด 24 หน้า) — ใต้กล่องแผนก
-  const list = pages.slice(0, 24);
+  // หน้าในเมนู (สูงสุด 24 หน้า) — ใต้กล่องแผนก · หน้าหลักของแผนก (dept.page) ขึ้นก่อน
+  const main = dept.page ? pages.filter((p) => p.href === dept.page) : [];
+  const list = [...main, ...pages.filter((p) => !main.includes(p))].slice(0, 24);
   const pageNodes = list.map((p, i) => {
     const n = makeFlowNode("page", { x: 0, y: 0 }, t, { label: p.label, href: p.href, ...(p.app ? { app: p.app } : {}), ...(p.appName ? { appName: p.appName } : {}), ...(p.icon ? { icon: p.icon } : {}) });
     const totalW = Math.min(list.length, COLS) * PAGE_W + (Math.min(list.length, COLS) - 1) * GAP;
@@ -320,6 +376,22 @@ export function starterScene(dept: DeptDef, pages: StarterPage[], t: (th: string
     nodes.push(zoneAround(t(`ของเข้า QC · ${ins.length} ทาง`, `Into QC · ${ins.length} ways`), "blue", inNodes, t), ...inNodes, zoneAround(t(`ของออก QC · ${outs.length} ทาง`, `Out of QC · ${outs.length} ways`), "blue", outNodes, t), ...outNodes);
     for (const n of inNodes) edges.push({ id: `e-in-${n.id}`, source: n.id, target: hub.id, sourceHandle: "r", targetHandle: "l", label: "", color: LINE_COLORS.blue, state: "have" });
     for (const n of outNodes) edges.push({ id: `e-out-${n.id}`, source: hub.id, target: n.id, sourceHandle: "r", targetHandle: "l", label: "", color: LINE_COLORS.emerald, state: "have" });
+  }
+  // กรอบที่กำหนดหน้าไว้ (เช่น เครื่องมือกลาง) — เรียงลงใต้หน้าในเมนู · ทุกกล่อง = กล่องหน้าใน ERP สีเขียว ลิงก์หน้าจริง + "ทำงานยังไง"
+  let zy = pageNodes.length ? snap(Math.max(...pageNodes.map((n) => n.position.y + n.height)) + 160) : 240;
+  for (const z of dept.zones ?? []) {
+    if (!z.pages.length) continue;
+    const cols = Math.min(z.pages.length, COLS);
+    const totalW = cols * PAGE_W + (cols - 1) * GAP;
+    const inner = z.pages.map((p, i) => {
+      const n = makeFlowNode("page", { x: 0, y: 0 }, t, { label: t(p.th, p.en), href: p.href });
+      const d = cleanDetail(t(p.detailTh ?? "", p.detailEn ?? p.detailTh ?? ""));
+      if (d) n.data.detail = d;
+      n.position = { x: snap(hub.position.x + hub.width / 2 - totalW / 2 + (i % COLS) * (PAGE_W + GAP)), y: snap(zy + Math.floor(i / COLS) * (PAGE_H + GAP)) };
+      return n;
+    });
+    nodes.push(zoneAround(t(z.th, z.en), z.color, inner, t), ...inner);
+    zy = snap(Math.max(...inner.map((n) => n.position.y + n.height)) + 160);
   }
   // กล่องตัวอย่าง "ยังไม่มี" — ให้เห็นความหมายสีเหลือง (ลบได้)
   const idea = makeFlowNode("step", { x: 0, y: 0 }, t, { label: t("ไอเดียใหม่ (ยังไม่มี) — คุยกับผู้ช่วยให้เพิ่มได้", "New idea (not built) — ask the assistant to add more"), color: PLANNED_COLOR });

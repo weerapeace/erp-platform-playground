@@ -12,11 +12,10 @@ import { appBaseUrl } from "@/lib/app-url";
 import type { AiConnectCtx } from "@/lib/ai-connect-server";
 import { viaLabel } from "@/lib/ai-connect-server";
 import { writeAudit } from "@/lib/audit";
-import { resolveDept } from "@/lib/dept-status";
 import { findUserByName } from "@/lib/record-tasks-server";
 import { sendScreenOpen } from "@/lib/screen-open-server";
 import {
-  STATE_META, SYSTEM_PLAN_DEPTS, SYSTEM_PLAN_ENTITY, countStates, lineColorName, lineState, nodeState, plannedNodes, summarizeSystemBoard, systemPlanDept, systemPlanPath,
+  STATE_META, SYSTEM_PLAN_DEPTS, SYSTEM_PLAN_ENTITY, countStates, lineColorName, lineState, nodeState, plannedNodes, resolveSystemPlanDept, summarizeSystemBoard, systemPlanDept, systemPlanPath,
 } from "@/lib/system-plan";
 import {
   broadcastBoardChanged, buildStarter, editSystemBoard, loadMenuIndex, loadSystemBoard, makeTaskFromNode, searchMenuPages, tasksFromBoard, undoSystemBoard,
@@ -115,10 +114,7 @@ export const isSystemPlanTool = (v: string): v is SystemPlanToolName => SYSTEM_P
 function deptOf(raw: unknown) {
   const s = String(raw ?? "").trim();
   if (!s) return null;
-  const direct = systemPlanDept(s.toLowerCase());
-  if (direct) return direct;
-  const d = resolveDept(s);
-  return d ? systemPlanDept(d.key) ?? null : null;
+  return resolveSystemPlanDept(s) ?? null;
 }
 
 async function showOnScreen(ctx: AiConnectCtx, dept: string, label: string): Promise<boolean> {
