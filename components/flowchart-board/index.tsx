@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import dynamic from "next/dynamic";
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, MarkerType, ConnectionMode, NodeToolbar, Position, SelectionMode,
-  addEdge, applyEdgeChanges, applyNodeChanges, reconnectEdge, useReactFlow, useStoreApi,
+  addEdge, applyEdgeChanges, applyNodeChanges, reconnectEdge, useNodesInitialized, useReactFlow, useStoreApi,
   type Connection, type Edge, type EdgeChange, type NodeChange, type Node,
 } from "@xyflow/react";
 import { useT } from "@/components/i18n";
@@ -209,6 +209,14 @@ export function FlowchartBoard(props: FlowchartBoardProps) {
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
+/** บอกกระดานเมื่อทุกกล่องวัดขนาดเสร็จ (ไว้ซูมดูทั้งผังตอนเปิด) — ตัวเล็กแยก เรนเดอร์ใหม่เองไม่ลากกระดานทั้งแผ่น */
+function FitWhenMeasured({ readyRef, onReady }: { readyRef: { current: boolean }; onReady: () => void }) {
+  const ready = useNodesInitialized();
+  readyRef.current = ready;
+  useEffect(() => { if (ready) onReady(); }, [ready, onReady]);
+  return null;
+}
+
 function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId, onItemClick, onDetailApi }: FlowchartBoardProps) {
   const t = useT();
   const pushToast = usePushToast();
@@ -304,11 +312,24 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   useEffect(() => { onSceneChangeRef.current?.(sceneRef.current); }, [sig]);
   // ลิงก์ ?node= → เลือก + ซูมไปกล่องนั้นครั้งเดียวหลังโหลด
   const focusedRef = useRef<string | null>(null);
+  // ซูมตอนเปิด: รอให้ทุกกล่องวัดขนาดเสร็จก่อน (ผังกล่องเยอะ ถ้าซูมเร็วไป React Flow เห็นแค่บางกล่อง → ซูมเข้ามุมเดียว · แก้ 2026-12-20)
+  //   ตัวเช็ก "วัดเสร็จ" อยู่ใน <FitWhenMeasured> ข้างล่าง — ห้ามย้ายมาไว้ในกระดานนี้ (กระดานเรนเดอร์ใหม่ → กล่องใหม่ → วัดใหม่ วนไม่จบ)
+  const nodesReadyRef = useRef(false);
+  const fitOnReadyRef = useRef(false);
+  const fitTargetRef = useRef<string | null>(null);   // ลิงก์ ?node= → ซูมไปกล่องนั้นแทนทั้งผัง (ครั้งเดียว)
+  const fitOnReady = useCallback(() => {
+    if (!fitOnReadyRef.current) return;
+    fitOnReadyRef.current = false;
+    const fid = fitTargetRef.current; fitTargetRef.current = null;
+    if (fid) void rf.fitView({ nodes: [{ id: fid }], padding: 1.2, maxZoom: 1.1, duration: 400 });
+    else void rf.fitView({ padding: 0.2, maxZoom: 1 });
+  }, [rf]);
   useEffect(() => {
     if (!focusNodeId || focusedRef.current === focusNodeId || !nodes.some((n) => n.id === focusNodeId)) return;
     focusedRef.current = focusNodeId;
     setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === focusNodeId })));
-    setTimeout(() => { void rf.fitView({ nodes: [{ id: focusNodeId }], padding: 1.2, maxZoom: 1.1, duration: 400 }); }, 120);
+    fitTargetRef.current = focusNodeId; fitOnReadyRef.current = true;   // ซูมไปกล่องนี้เมื่อวัดขนาดเสร็จ · วัดเสร็จอยู่แล้ว = ซูมเลย
+    if (nodesReadyRef.current) setTimeout(fitOnReady, 120);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusNodeId, nodes.length]);
   const nodesRef = useRef(nodes); nodesRef.current = nodes;
@@ -355,7 +376,10 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
         pastRef.current = []; futureRef.current = [];
         applyScene(first);
         setStatus("ready");
-        setTimeout(() => { void rf.fitView({ padding: 0.2, maxZoom: 1 }); }, 60);
+        if (first.nodes.length) {   // ซูมดูทั้งผังเมื่อทุกกล่องวัดขนาดเสร็จ (ดู FitWhenMeasured) · กันพลาด: 2.5 วิแล้วยังไม่ได้ซูม (บางกล่องไม่รายงานขนาด) → ซูมเลย
+          fitOnReadyRef.current = true;
+          setTimeout(() => { if (alive) fitOnReady(); }, 2500);
+        }
       } catch (e) {
         if (!alive) return;
         setLoadError((e as Error).message); setStatus("error");
@@ -1316,6 +1340,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             zoomOnDoubleClick={false}
           >
             <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.2} color="#cbd5e1" />
+            <FitWhenMeasured readyRef={nodesReadyRef} onReady={fitOnReady} />
             <Controls showInteractive={false} position="bottom-left" />
             {/* เลือกหลายกล่อง → แถบเครื่องมือกลุ่มอันเดียวเหนือกลุ่ม */}
             {!readOnly && selectedIds.length > 1 && (
