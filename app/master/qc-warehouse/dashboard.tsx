@@ -62,6 +62,11 @@ export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, k
 
   // ── 2) ปฏิทิน ──
   const [calOpen, setCalOpen] = useUserPref<boolean>("qc_dash_cal_open", true, (v) => (typeof v === "boolean" ? v : null));
+  const calToggle = (
+    <button type="button" onClick={() => setCalOpen(!calOpen)} aria-expanded={calOpen} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-600 hover:bg-slate-50">
+      <Icon name={calOpen ? "chevron-up" : "chevron-down"} />{calOpen ? t("ย่อ", "Collapse") : t("ดูปฏิทิน", "Show calendar")}
+    </button>
+  );
   const [board, setBoard] = useState<Board | null>(null);
   const [calErr, setCalErr] = useState<string | null>(null);
   const [moOpen, setMoOpen] = useState<string | null>(null);
@@ -96,33 +101,34 @@ export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, k
   ];
 
   return (
-    <div className="mb-4 space-y-3">
-      <div id="qc-sec-zone" className="scroll-mt-28"><DeptZone3D dept="QC" holders={holders} activeHolder={activeHolder} onPickHolder={pickHolder} /></div>
+    <div className="contents">{/* ลูก ๆ เข้าไปเรียงในกล่อง flex ของหน้า (order) — ดู page.tsx */}
+      <div id="qc-sec-zone" className="order-4 scroll-mt-28"><DeptZone3D dept="QC" holders={holders} activeHolder={activeHolder} onPickHolder={pickHolder} /></div>
 
-      <section id="qc-sec-cal" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2"><Icon name="calendar" className="text-slate-500" /><span className="text-sm font-semibold text-slate-800">{t("ปฏิทินนัดส่ง", "Delivery calendar")}</span>
-            <span className="hidden text-xs text-slate-500 sm:inline">{t("นัดส่งลูกค้า / ช่างนัดส่ง · สีเขียวน้ำทะเล = อยู่ QC แล้ว", "Customer delivery / craftsman due · teal = already at QC")}</span></div>
-          <button type="button" onClick={() => setCalOpen(!calOpen)} aria-expanded={calOpen} className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-600 hover:bg-slate-50">
-            <Icon name={calOpen ? "chevron-up" : "chevron-down"} />{calOpen ? t("ย่อ", "Collapse") : t("ดูปฏิทิน", "Show calendar")}
-          </button>
-        </div>
+      <section id="qc-sec-cal" className="order-1 scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-3">
+        {/* หัวบาง (แบบ B · เจ้าของเลือก 2026-12-20): ตอนเปิด หัวข้อ + ปุ่มย่อ ไปอยู่แถวเดียวกับเครื่องมือปฏิทิน */}
+        {(!calOpen || !board || calErr) && <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2"><Icon name="calendar" className="text-slate-500" /><span className="text-sm font-semibold text-slate-800">{t("ปฏิทินนัดส่ง", "Delivery calendar")}</span></div>
+          {calToggle}
+        </div>}
         {calOpen && (
-          <div className="mt-2">
+          <div className={board && !calErr ? "" : "mt-2"}>
             {calErr ? <ErrorState title={calErr} onRetry={() => void loadBoard()} />
               : !board ? <LoadingState label={t("กำลังโหลดปฏิทิน…", "Loading calendar…")} boxClassName="py-10 text-center text-slate-400" />
               : <BoardCalendar pending={board.pending} extraMos={board.dispatched} plans={board.plans} workOrders={board.workOrders} departments={board.departments}
-                  canEdit={false} moGroups={[]} groupOf={() => null} hideSearch lateBanner dimPast greyShipped highlightMoNos={atQc} highlightLabel={t("อยู่ QC", "At QC")}
+                  canEdit={false} moGroups={[]} groupOf={() => null} hideSearch slimHead dimPast greyShipped
+                  slimTitle={<span className="mr-1 inline-flex items-center gap-1.5" title={t("สีเขียวน้ำทะเล = อยู่ QC แล้ว", "Teal = already at QC")}><Icon name="calendar" className="text-slate-500" /><span className="text-sm font-semibold text-slate-800">{t("นัดส่ง", "Delivery")}</span></span>}
+                  slimRight={calToggle} highlightMoNos={atQc} highlightLabel={t("อยู่ QC", "At QC")}
                   onOpenMO={(id) => setMoOpen(id)} onOpenWO={(woId) => { const w = board.workOrders.find((x) => x.id === woId); const id = w ? moIdOfNo(w.mo_no) : null; if (id) setMoOpen(id); }}
                   onReload={() => loadBoard()} />}
           </div>
         )}
       </section>
 
-      <div id="qc-sec-flow" className="scroll-mt-28"><QcFlowCard now={{ queue: queue.reduce((s, q) => s + (Number(q.remaining) || 0), 0), good: items.filter((i) => i.status === "good").reduce((s, i) => s + (Number(i.qty) || 0), 0), defect: items.filter((i) => i.status === "defect").reduce((s, i) => s + (Number(i.qty) || 0), 0), repairing: items.filter((i) => i.status === "repairing").reduce((s, i) => s + (Number(i.qty) || 0), 0) }} onGo={onGo} /></div>
+      <div id="qc-sec-flow" className="order-5 scroll-mt-28"><QcFlowCard now={{ queue: queue.reduce((s, q) => s + (Number(q.remaining) || 0), 0), good: items.filter((i) => i.status === "good").reduce((s, i) => s + (Number(i.qty) || 0), 0), defect: items.filter((i) => i.status === "defect").reduce((s, i) => s + (Number(i.qty) || 0), 0), repairing: items.filter((i) => i.status === "repairing").reduce((s, i) => s + (Number(i.qty) || 0), 0) }} onGo={onGo} /></div>
 
-      <div id="qc-sec-kpi" className="scroll-mt-28"><StatFilterCards cards={cards} value={kpi} onChange={(k) => onKpi(k as QcKpi)} tinted /></div>
-      <div id="qc-sec-tv" className="scroll-mt-28"><QcTvCard /></div>
+      {/* จอทีวีมาก่อนตัวเลข (เจ้าของขอ 2026-12-20) · ตัวเลข = ตัวกรองของตารางข้างล่าง จึงอยู่ติดตาราง */}
+      <div id="qc-sec-tv" className="order-6 scroll-mt-28"><QcTvCard /></div>
+      <div id="qc-sec-kpi" className="order-2 scroll-mt-28"><StatFilterCards cards={cards} value={kpi} onChange={(k) => onKpi(k as QcKpi)} tinted /></div>
       {moOpen && <MoStatusModal moId={moOpen} onClose={() => setMoOpen(null)} onChanged={() => void loadBoard()} />}
     </div>
   );

@@ -14,6 +14,7 @@
  *   price       ราคาต่อตัวเลือก
  * ห้าม import "@/..." ที่นี่
  */
+import { tr } from "@/lib/lang";
 
 export type DriftKey = "title" | "images" | "description" | "desc_images" | "options" | "variant_images" | "price" | "attrs";
 export const DRIFT_KEYS: readonly DriftKey[] = ["title", "images", "description", "desc_images", "options", "variant_images", "price", "attrs"];
@@ -21,6 +22,12 @@ export const DRIFT_LABEL: Record<DriftKey, string> = {
   title: "ชื่อสินค้า", images: "รูป", description: "รายละเอียด", desc_images: "รูปในรายละเอียด",
   options: "ชื่อตัวเลือก (สี/ไซซ์)", variant_images: "รูปตัวเลือก", price: "ราคา", attrs: "ข้อมูลจำเพาะ",
 };
+const DRIFT_LABEL_EN: Record<DriftKey, string> = {
+  title: "Product name", images: "Images", description: "Description", desc_images: "Description images",
+  options: "Option names (colour/size)", variant_images: "Option images", price: "Price", attrs: "Specifications",
+};
+/** ชื่อจุดที่ไม่ตรง ตามภาษาหน้าเว็บ */
+export function driftLabel(k: DriftKey): string { return tr(DRIFT_LABEL[k], DRIFT_LABEL_EN[k]); }
 
 /** same = ตรง · diff = ไม่ตรง · unknown = บอกไม่ได้ (ไม่นับเป็นปัญหา) */
 export type DriftState = "same" | "diff" | "unknown";
@@ -523,7 +530,7 @@ function applyDriftIgnore<T extends Omit<DriftItem, "sendable" | "cannot">>(it: 
 export const driftIssues = (items: readonly Pick<DriftItem, "key" | "state">[]): DriftKey[] => items.filter((i) => i.state === "diff").map((i) => i.key);
 /** ข้อความป้าย "ไม่ตรงระบบ: รูป · ราคา" */
 export function driftBadgeText(issues: readonly DriftKey[]): string {
-  return issues.length ? `ไม่ตรงระบบ: ${issues.map((k) => DRIFT_LABEL[k].replace(/\s*\(.*\)$/, "")).join(" · ")}` : "ตรงกับระบบ";
+  return issues.length ? `${tr("ไม่ตรงระบบ", "Differs from ERP")}: ${issues.map((k) => driftLabel(k).replace(/\s*\(.*\)$/, "")).join(" · ")}` : tr("ตรงกับระบบ", "Matches ERP");
 }
 // ───────── เทียบรายละเอียดทีละบรรทัด (หน้าเทียบก่อนส่ง) ─────────
 export type DiffLine = { text: string; changed: boolean };

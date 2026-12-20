@@ -86,6 +86,10 @@ export type StatusRow = {
   image?: string | null;
   /** ประเภทงาน (เฉพาะงาน WIP: erp_creative_tasks.task_type → ป้ายจาก erp_creative_options kind=task_type) — ทีวีใช้โชว์ชิป/จุดสี */
   jobType?: { key: string; label: string } | null;
+  /** สีกรอบบนปฏิทินทีวี (เจ้าของเลือก 2026-12-20 · เหมือนปฏิทินหน้า QC): qc = อยู่ QC แล้ว (เขียวน้ำทะเล) · worker = ยังอยู่ที่ช่าง (ส้ม) · late = เลยนัด (แดง) */
+  calMark?: "qc" | "worker" | "late" | null;
+  /** วันที่ของแถวนี้เป็นวันแบบไหน — กล่องปฏิทินเลือกได้ (TvWidget.calDate) · ไม่มี = ใช้ทุกแถว */
+  calKind?: "customer" | "worker" | null;
 };
 
 export type StatusCount = { key: string; label: string; n: number; tone: StatusTone };

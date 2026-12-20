@@ -13,6 +13,7 @@ import { useMemo, useState } from "react";
 import type { MasterCRUDConfig } from "@/components/master-crud";
 import { useToast } from "@/components/toast";
 import { useT, LangToggle } from "@/components/i18n";
+import { ScrollTabs } from "@/components/scroll-tabs";
 import { apiFetch } from "@/lib/api";
 import { SkuWizard } from "./sku-wizard";
 import { SkuSupplierList } from "@/components/sku-supplier-list";
@@ -114,9 +115,9 @@ function fmtPrice(v: unknown) {
 }
 
 const TABS = [
-  { key: "table",  th: "📋 ตาราง SKU",      en: "📋 SKU table" },
-  { key: "browse", th: "🗂️ เลือกดูตามแท็ก", en: "🗂️ Browse by tag" },
-  { key: "tags",   th: "🏷️ Tags Manager",   en: "🏷️ Tags Manager" },
+  { key: "table",  th: "ตาราง SKU",      en: "SKU table",     icon: "a:lt-table",  color: "#0891b2" },
+  { key: "browse", th: "เลือกดูตามแท็ก", en: "Browse by tag", icon: "a:lt-folder", color: "#4f46e5" },
+  { key: "tags",   th: "Tags Manager",   en: "Tags Manager",  icon: "a:lt-tag",    color: "#f97316" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
@@ -177,13 +178,9 @@ export default function SkusV2Page() {
 
   return (
     <div>
-      <div className="flex items-center gap-1 border-b border-slate-200 px-3 pt-2">
-        {TABS.map((tb) => (
-          <button key={tb.key} onClick={() => setTab(tb.key)}
-            className={`px-3.5 py-2 text-sm border-b-2 -mb-px transition ${tab === tb.key
-              ? "border-indigo-500 text-indigo-700 font-medium"
-              : "border-transparent text-slate-500 hover:text-slate-700"}`}>{tr(tb.th, tb.en)}</button>
-        ))}
+      {/* แท็บบนสุด = ไอคอนใหญ่ (ของกลาง ScrollTabs tiles · Lottie ชี้แล้วขยับ · เจ้าของเลือก 2026-12-20) */}
+      <div className="flex items-center gap-1 border-b border-slate-200 px-3 pb-1.5">
+        <div className="min-w-0 flex-1"><ScrollTabs variant="tiles" items={TABS.map((tb) => ({ key: tb.key, label: tr(tb.th, tb.en), icon: tb.icon, color: tb.color }))} activeKey={tab} onChange={(k) => setTab(k as TabKey)} ariaLabel={tr("หน้า SKU", "SKU page")} /></div>
         <div className="ml-auto pb-1"><LangToggle /></div>
       </div>
 

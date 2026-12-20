@@ -16,7 +16,7 @@ import { requestActor } from "@/lib/request-actor";
 import { writeAudit } from "@/lib/audit";
 import { deptByKey } from "@/lib/dept-status";
 import { cleanLayout, layoutProblems, type TvLayout } from "@/lib/tv-dashboard";
-import { loadLayoutRows } from "@/lib/tv-dashboard-server";
+import { loadLayoutRows, tvSourcePages } from "@/lib/tv-dashboard-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -39,14 +39,16 @@ export async function GET(request: NextRequest, { params }: Ctx): Promise<NextRe
   const { dept } = await params;
   if (!deptByKey(dept)) return bad("ไม่รู้จักแผนกนี้", 404);
   const admin = supabaseAdmin();
-  const [row, vers] = await Promise.all([
+  const [row, vers, sourcePages] = await Promise.all([
     current(dept),
     admin.from("erp_tv_layout_versions").select("id, version, layout, published_by, published_at, note").eq("dept_key", dept).order("version", { ascending: false }).limit(20),
+    tvSourcePages().catch(() => []),   // หน้าจากทุกแผนก → ช่อง "ใช้ข้อมูลจากหน้า" (แบบ A 2026-12-20)
   ]);
   return NextResponse.json({
     draft: row?.draft ?? null, published: row?.published ?? null, version: row?.version ?? 0,
     published_at: row?.published_at ?? null, published_by: row?.published_by ?? null, updated_at: row?.updated_at ?? null, updated_by: row?.updated_by ?? null,
     versions: (vers.data ?? []).map((v) => ({ ...v, layout: cleanLayout(v.layout) })),
+    sourcePages,
   }, { headers: { "Cache-Control": "no-store" } });
 }
 

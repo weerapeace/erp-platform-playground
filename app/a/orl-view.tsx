@@ -4,6 +4,7 @@
  *   รู้ว่าไลน์ใครกดจาก LIFF (ไม่ต้องล็อกอินเว็บ) · เลือกตัว / แก้จำนวน / ของเสีย / แนบรูป → บันทึก
  *   บันทึกแล้วส่งสรุปเข้ากลุ่ม "ในชื่อพนักงานเอง" (liff.sendMessages · ไม่กินโควตาบอท · ต้องเปิดสิทธิ์ chat_message.write ที่ LIFF) · ส่งไม่ได้ = โชว์ผลในหน้านี้
  *   ย้อนได้ภายในเวลาที่ตั้ง · API = /api/online-stock/line-mini · ของกลาง: liff-client · PhotoCapture · liff-parts
+ *   👀 preview = ตัวเดียวกันโชว์ในหน้าตั้งค่าบอท (แท็บลองพิมพ์) · ไม่โหลด LIFF ไม่เรียก API · กดปุ่มแล้วบอกว่าเป็นพรีวิว
  *   แก้หลังบันทึก (เจ้าของเลือก 2026-12-20): เพิ่มจำนวน · ลดจำนวน (กันติดลบ) · เปลี่ยนรหัส · ย้อนทั้งใบ → สรุปส่งเข้ากลุ่มเหมือนตอนบันทึก
  *   ?fix=add|reduce|move&to=<คำค้น> = เปิดแผงแก้ไว้ให้เลย (จากคำพิมพ์ "ย้าย …" ในกลุ่ม)
  */
@@ -15,13 +16,17 @@ import { initLiffIdToken, liffParam, type LiffSdk } from "@/lib/liff-client";
 import type { OrlMiniView, OrlMiniCand } from "@/lib/online-receive-line-mini";
 
 type Gate = "not_linked" | "wait_hr" | "blocked";
+type Done = { summary: string; sent: "yes" | "no" | "skip"; note?: string; undo_until: string | null; undone?: boolean };
+/** โหมดพรีวิว (หน้าตั้งค่าบอท) — เปลี่ยนสถานะ = ให้ key ใหม่ */
+export type OrlMiniPreview = { view: OrlMiniView | null; gate?: Gate | null; done?: Done | null };
 type Fix = "add" | "reduce" | "move" | "undo";
 type Bad = { reason: string; qty: number };
 const API = "/api/online-stock/line-mini";
 
-export function OrlMiniPage() {
+export function OrlMiniPage({ preview }: { preview?: OrlMiniPreview } = {}) {
   const t = useT();
-  const [sid] = useState(() => liffParam("orl"));
+  const pv = preview ?? null;
+  const [sid] = useState(() => (pv ? "preview" : liffParam("orl")));
   const [liff, setLiff] = useState<LiffSdk | null>(null);
   const [idToken, setIdToken] = useState("");
   const [gate, setGate] = useState<Gate | null>(null);
@@ -34,19 +39,20 @@ export function OrlMiniPage() {
   const [uploading, setUploading] = useState(false);
   const [photos, setPhotos] = useState(0);
   const [authed, setAuthed] = useState(false);
-  const [done, setDone] = useState<{ summary: string; sent: "yes" | "no" | "skip"; note?: string; undo_until: string | null; undone?: boolean } | null>(null);
-  const [fix, setFix] = useState<Fix | null>(() => { const f = liffParam("fix"); return f === "add" || f === "reduce" || f === "move" ? f : null; });
+  const [done, setDone] = useState<Done | null>(null);
+  const [fix, setFix] = useState<Fix | null>(() => { if (pv) return null; const f = liffParam("fix"); return f === "add" || f === "reduce" || f === "move" ? f : null; });
   const [fixQty, setFixQty] = useState(1);
-  const [moveQ, setMoveQ] = useState(() => liffParam("to"));
+  const [moveQ, setMoveQ] = useState(() => (pv ? "" : liffParam("to")));
   const [moveList, setMoveList] = useState<OrlMiniCand[] | null>(null);
   const [moveTo, setMoveTo] = useState<OrlMiniCand | null>(null);
 
   const call = useCallback(async <T,>(payload: Record<string, unknown>, token = idToken): Promise<T> => {
+    if (pv) throw new Error(t("พรีวิว — ปุ่มนี้ไม่บันทึกจริง", "Preview — this button doesn't save"));
     const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id_token: token, sid, ...payload }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.error) throw new Error(j.error ?? `HTTP ${r.status}`);
     return j.data as T;
-  }, [idToken, sid]);
+  }, [idToken, sid, pv, t]);
 
   const apply = (v: OrlMiniView, keepEdits = false) => {
     setView(v); setPhotos(v.attachments);
@@ -55,6 +61,7 @@ export function OrlMiniPage() {
   };
 
   useEffect(() => {
+    if (pv) { if (pv.view) apply(pv.view); setGate(pv.gate ?? null); if (pv.done) setDone(pv.done); setAuthed(true); return; }
     if (!sid) { setErr(t("ลิงก์ไม่ครบ — กดการ์ดในกลุ่มใหม่อีกครั้ง", "Incomplete link — tap the card again")); return; }
     // ยิงพร้อมกัน: ดูรายการ (ไม่ต้องรอไลน์) + เปิด LIFF ยืนยันตัวตน → หน้าขึ้นทันที ปุ่มบันทึกรอยืนยันเสร็จ
     let peeked = false;
@@ -133,7 +140,19 @@ export function OrlMiniPage() {
     finally { setBusy(""); }
   };
 
+  /** ลิงก์หมดเวลา → ขอลิงก์ใหม่ (นับเวลาใหม่ ไม่ต้องพิมพ์ในกลุ่มใหม่) */
+  const renew = async () => {
+    setBusy("r"); setErr("");
+    try {
+      await call({ op: "renew" });
+      const d = await call<{ gate: string; view?: OrlMiniView }>({ op: "load" });
+      if (d.view) apply(d.view);
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(""); }
+  };
+
   const upload = async (files: File[]) => {
+    if (pv) { setErr(t("พรีวิว — ไม่แนบรูปจริง", "Preview — photos aren't attached")); return; }
     setUploading(true); setErr("");
     try {
       for (const f of files) {
@@ -148,8 +167,8 @@ export function OrlMiniPage() {
   };
 
   const shell = (body: React.ReactNode) => (
-    <div className="min-h-dvh bg-slate-50">
-      <div className="mx-auto max-w-md p-4 space-y-3">
+    <div className={pv ? "bg-slate-50" : "min-h-dvh bg-slate-50"}>
+      <div className={pv ? "p-3 space-y-3" : "mx-auto max-w-md p-4 space-y-3"}>
         <div className="flex items-center gap-2">
           <h1 className="text-base font-semibold text-slate-900">{t("รับของเข้า", "Receive goods")}</h1>
           {view?.is_trial && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">{t("ทดลอง — ไม่แตะสต็อก", "Trial — no stock change")}</span>}
@@ -167,9 +186,9 @@ export function OrlMiniPage() {
       wait_hr: [t("รอฝ่ายบุคคลยืนยันตัวตน", "Waiting for HR"), t("ติดต่อ HR หรือผูกเองที่หน้าผูกไลน์", "Contact HR or link it yourself")],
       blocked: [t("บัญชีถูกระงับ", "Account blocked"), t("ติดต่อผู้ดูแลระบบ", "Contact an admin")],
     }[gate];
-    return shell(<Box tone="warning" title={g[0]} body={g[1]} action={gate === "blocked" ? undefined : { label: t("ผูกไลน์กับบัญชีของฉัน", "Link my LINE"), onClick: () => { window.location.href = "/account/line"; } }} />);
+    return shell(<Box tone="warning" title={g[0]} body={g[1]} action={gate === "blocked" ? undefined : { label: t("ผูกไลน์กับบัญชีของฉัน", "Link my LINE"), onClick: () => { if (!pv) window.location.href = "/account/line"; } }} />);
   }
-  const ready = authed && !!idToken;
+  const ready = !!pv || (authed && !!idToken);
   if (!view) return shell(err ? <Box tone="danger" title={t("เปิดรายการไม่ได้", "Couldn't open")} body={err} /> : <Skeleton />);
 
   if (done) {
@@ -267,14 +286,20 @@ export function OrlMiniPage() {
         {!done.undone && !ed && ready === false && <p className="text-center text-xs text-slate-500">{t("กำลังยืนยันบัญชีไลน์…", "Checking your LINE account…")}</p>}
         {!done.undone && !ed && ready && canUndo && <button type="button" onClick={() => void undo()} disabled={busy !== ""} className="h-11 w-full rounded-xl border border-slate-300 text-sm text-slate-700 disabled:opacity-50">{busy === "u" ? "…" : t("ย้อน", "Undo")}</button>}
         {err && <p className="text-center text-sm text-rose-600">{err}</p>}
-        <button type="button" onClick={() => liff?.closeWindow?.()} className="h-11 w-full rounded-xl bg-slate-900 text-sm text-white">{t("ปิด", "Close")}</button>
+        <button type="button" onClick={() => { if (!pv) liff?.closeWindow?.(); }} className="h-11 w-full rounded-xl bg-slate-900 text-sm text-white">{t("ปิด", "Close")}</button>
       </div>,
     );
   }
 
   if (view.step === "done" && !ready) return shell(<Skeleton />);
   if (view.expired || !["pick", "confirm_qc", "confirm_online", "need_qty"].includes(view.step)) {
-    return shell(<Box tone="muted" title={view.expired ? t("ลิงก์หมดเวลาแล้ว", "This link expired") : t("รายการนี้ปิดไปแล้ว", "This item is closed")} body={t("พิมพ์รายการในกลุ่มใหม่ได้เลย", "Type it in the group again")} />);
+    return shell(<>
+      <Box tone="muted" title={view.expired ? t("ลิงก์หมดเวลาแล้ว", "This link expired") : t("รายการนี้ปิดไปแล้ว", "This item is closed")}
+        body={view.expired ? t("กดขอลิงก์ใหม่ หรือพิมพ์รายการในกลุ่มใหม่", "Get a new link, or type it in the group again") : t("พิมพ์รายการในกลุ่มใหม่ได้เลย", "Type it in the group again")}
+        action={view.expired && busy !== "r" ? { label: t("ขอลิงก์ใหม่", "Get a new link"), onClick: () => void renew() } : undefined} />
+      {busy === "r" && <p className="mt-2 text-center text-xs text-slate-500">{t("กำลังขอลิงก์ใหม่…", "Renewing…")}</p>}
+      {err && <p className="mt-2 text-center text-xs text-rose-600 whitespace-pre-wrap">{err}</p>}
+    </>);
   }
 
   const sellBtn = hasBad ? t(`บันทึก QC + เปิดขาย (${good})`, `QC + put on sale (${good})`) : t(`เปิดขายเลย (${good})`, `Put on sale (${good})`);

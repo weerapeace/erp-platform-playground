@@ -56,7 +56,9 @@ import { seedOf, themeLabel, type TvCustomTheme, type TvThemeKey } from "@/lib/t
 import { TV_HO_MAX_COLORS, TV_HO_MAX_REFS, TV_HO_QUICK_COLORS, TV_HO_REF_PX, TV_HO_REFRESH, cleanHandoff, handoffHeader, handoffSpec, type TvHandoff } from "@/lib/tv-handoff";
 
 type Version = { id: string; version: number; layout: TvLayout; published_by: string | null; published_at: string; note: string | null };
-type LayoutInfo = { draft: TvLayout | null; published: TvLayout | null; version: number; published_at: string | null; published_by: string | null; versions: Version[] };
+type LayoutInfo = { draft: TvLayout | null; published: TvLayout | null; version: number; published_at: string | null; published_by: string | null; versions: Version[];
+  /** หน้าจากทุกแผนกที่กล่องดึงข้อมูลได้ (แบบ A 2026-12-20) */
+  sourcePages?: { href: string; label: string }[] };
 type Drag = { id: string; mode: "move" | "resize"; sx: number; sy: number; orig: TvWidget; cur: TvWidget };
 
 /** เทียบ layout (กล่อง + หน้า + เปิด/ปิดวนหน้า) */
@@ -219,6 +221,23 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
     } catch (e) { setLoadErr((e as Error).message); }
   }, []);
   useEffect(() => { void load(dept); }, [dept, load]);
+  // กล่องที่เพิ่งเลือกหน้าจากแผนกอื่น (ยังไม่มีในข้อมูลตัวอย่าง) → ดึงตัวอย่างใหม่พร้อมการ์ดนั้น
+  const foreignKey = useMemo(() => {
+    if (!summary) return "";
+    const have = new Set(summary.cards.flatMap((c) => [c.key, c.href]));
+    return [...new Set(layout.widgets.map((w) => w.card ?? "").filter((c) => c && !have.has(c)))].sort().join(",");
+  }, [layout, summary]);
+  useEffect(() => {
+    if (!foreignKey) return;
+    let off = false;
+    void (async () => {
+      const r = await apiFetch(`/api/tv/preview?draft=1&dept=${dept}&extra=${encodeURIComponent(foreignKey)}`, { cache: "no-store" }).catch(() => null);
+      const j = r?.ok ? await r.json().catch(() => null) : null;
+      const sum = (j?.data as TvFeed | undefined)?.screens.find((s) => s.dept === dept)?.summary ?? null;
+      if (!off && sum) setSummary(sum);
+    })();
+    return () => { off = true; };
+  }, [foreignKey, dept]);
 
   // เตือนก่อนปิดหน้า ถ้ายังไม่บันทึก
   useEffect(() => {
@@ -806,7 +825,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                 onDup={pageDup} onDel={() => void pageDel()} onMove={pageMove}
                 onPickBox={(id) => { setSel(id); setSide("page"); }} onClose={() => setSide(null)} />
             ) : (
-              <TvGoalEditorProvider value={goalFeed}><WidgetPanel onBack={() => { setSel(null); setSide("page"); }} key={selected.id} kit={rowKit} w={selected} dept={dept} deptLabel={def.label} cards={cards} summary={summary} layout={layout}
+              <TvGoalEditorProvider value={goalFeed}><WidgetPanel onBack={() => { setSel(null); setSide("page"); }} key={selected.id} kit={rowKit} w={selected} dept={dept} deptLabel={def.label} cards={cards} sourcePages={info.sourcePages ?? []} summary={summary} layout={layout}
                 onPatch={(p) => patchWidget(selected.id, p)} onNudge={(dx, dy, dw, dh) => nudge(selected.id, dx, dy, dw, dh)}
                 onRemove={() => removeWidget(selected.id)} onDuplicate={() => duplicate(selected.id)}
                 pages={pages} onMovePage={(to) => widgetToPage(selected.id, to)}
@@ -929,7 +948,7 @@ function Field({ label, children, hint }: { label: string; children: React.React
 
 /** แผงตั้งค่ากล่องที่เลือก (เจ้าของเลือก 2026-12-08 ข้อ 1-5,7)
  *  ข้อมูล · แสดงอะไร (ช่องในแถว + เรียง + กรองหลายสถานะ/แบรนด์) · เป้า · หน้าตา (ขนาดตัวอักษร/สี) · ตำแหน่ง/ขนาด (ปุ่ม + พิมพ์เลข) · คัดลอกไปจออื่น */
-function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, onBack, pages, onMovePage, clock }: {
+function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, sourcePages, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, onBack, pages, onMovePage, clock }: {
   /** "← กลับไปตั้งค่าหน้า" */
   onBack: () => void;
   /** กล่องนาฬิกา: เวลางานกลาง + ค่าเริ่มต้นกล่องใหม่ (clock-settings.tsx) */
@@ -941,11 +960,16 @@ function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch,
   /** แท็บส่งต่อ: ชื่อแผนก + ทั้งจอ (ปุ่ม คัดลอกทั้งจอ) */
   deptLabel: string; layout: TvLayout;
   w: TvWidget; dept: DeptKey; cards: { key: string; label: string; counts: { key: string; label: string }[] }[]; summary: DeptSummary | null;
+  /** หน้าจากทุกแผนก (เลือกข้ามแผนกได้) */
+  sourcePages: { href: string; label: string }[];
   onPatch: (p: Partial<TvWidget>) => void; onNudge: (dx: number, dy: number, dw: number, dh: number) => void; onRemove: () => void; onDuplicate: () => void;
   onCopyTo: (d: DeptKey) => void; onClose: () => void;
 }) {
   const d = WIDGET_DEFS[w.type];
   const t = useT();
+  // การ์ดที่โหลดมาจากแผนกอื่น (section แผนกอื่น) → โชว์ในกลุ่ม "แผนกอื่น" ของตัวเลือก ไม่ซ้ำกับหน้าในแผนก
+  const foreignHref = (key: string) => summary?.cards.some((c) => c.key === key && c.section === "แผนกอื่น") ?? false;
+  const calHasKinds = w.type === "calendar" && !!summary?.cards.find((c) => c.key === w.card || c.href === w.card)?.rows.some((r) => r.calKind);
   const [title, setTitle] = useState(w.title ?? "");
   const [text, setText] = useState(w.text ?? "");
   const [imgs, setImgs] = useState((w.images ?? []).join("\n"));
@@ -988,7 +1012,9 @@ function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch,
         {d.data && (
           <Field label="ใช้ข้อมูลจากหน้า" hint={!cards.length ? "แผนกนี้ยังไม่มีหน้าที่ส่งตัวเลขได้" : undefined}>
             <SearchableSelect value={w.card ?? ""} onChange={(v) => onPatch({ card: v || null, status: null, brand: null, statuses: undefined, brands: undefined })}
-              options={[...(w.type === "kpi" ? [{ value: "", label: "ทั้งแผนก (รวมทุกหน้า)" }] : []), ...cards.map((c) => ({ value: c.key, label: c.label }))]} />
+              options={[...(w.type === "kpi" ? [{ value: "", label: "ทั้งแผนก (รวมทุกหน้า)" }] : []),
+                ...cards.filter((c) => !foreignHref(c.key)).map((c) => ({ value: c.key, label: c.label })),
+                ...sourcePages.filter((p) => !cards.some((c) => c.key === p.href && !foreignHref(c.key))).map((p) => ({ value: p.href, label: `แผนกอื่น · ${p.label}` }))]} />
           </Field>
         )}
 
@@ -1046,6 +1072,11 @@ function WidgetPanel({ kit, w, dept, deptLabel, layout, cards, summary, onPatch,
         <Section title="ปฏิทิน" icon="i:calendar">
           <div className="space-y-1">
             <span className="text-xs font-medium text-slate-600">แสดงแบบ (เริ่มวันจันทร์)</span>
+            {calHasKinds && (<>
+              <span className="text-xs font-medium text-slate-600">ใช้วันไหน</span>
+              <Seg options={[["customer", "นัดส่งลูกค้า"], ["worker", "ช่างนัดส่ง"]]} value={w.calDate ?? "customer"} onChange={(k) => onPatch({ calDate: k as "customer" | "worker" })} />
+              <span className="block pb-1 text-[11px] text-slate-400">กรอบสี: เขียวน้ำทะเล = อยู่ QC แล้ว · ส้ม = ยังอยู่ที่ช่าง · แดง = เลยนัด</span>
+            </>)}
             <Seg options={[["month", "ทั้งเดือน"], ["week", "สัปดาห์เดียว"]]} value={w.calMode ?? "month"} onChange={(k) => onPatch({ calMode: k as "month" | "week" })} />
             <span className="block text-[11px] text-slate-400">{(w.calMode ?? "month") === "month" ? "ตาราง 1 – สิ้นเดือน · ข้ามเดือนเปลี่ยนเอง · ควรสูงอย่างน้อย 5 ช่อง" : "7 ช่องเรียงแถวเดียว จันทร์ – อาทิตย์ ของสัปดาห์นี้ · รูปใหญ่กว่า"}</span>
           </div>

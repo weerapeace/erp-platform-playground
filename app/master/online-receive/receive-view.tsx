@@ -39,7 +39,7 @@ type PresaleRow = { receipt_id: string; at: string; mo_id: string; mo_no: string
 /** 🧪 ใบทดลอง (ไลน์ขึ้นต้น "ทดลอง" / หน้าเว็บโหมดทดลอง) — ไม่แตะสต็อก */
 type TrialRow = { receipt_id: string; at: string; actor: string | null; mo_id: string; mo_no: string; code: string; name: string; good: number; bad: { reason: string; qty: number }[];
   to_online: boolean; presale: boolean; check: { good: number; bad: { reason: string; qty: number }[] } | null; source: string; sample: boolean; attachments: string[] };
-type Data = { brands: Brand[]; warehouses: { online: Wh; fg: Wh }; mo: MoRow[]; fg: FgRow[]; poLineIds: string[]; recent: Batch[]; presale?: PresaleRow[] };
+type Data = { brands: Brand[]; warehouses: { online: Wh; fg: Wh }; mo: MoRow[]; fg: FgRow[]; poLineIds: string[]; recent: Batch[]; recent_days?: number; presale?: PresaleRow[] };
 type MoFilter = OnlineReceiveMoState | "all" | "presale";
 type PendItem = ReceiveCartItem & { item_sku_id: string | null; expected_date: string | null; days_remaining: number | null; line_status: string };
 type Tab = "mo" | "po" | "fg" | "done" | "trial";
@@ -150,6 +150,7 @@ export function OnlineReceiveView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     , [po, brand, ql, skuBrand]);
   const recent = data?.recent ?? [];
+  const recentDays = data?.recent_days ?? 14;
 
   // ── ตะกร้าโอน ──
   const cartLines = Object.values(cart);
@@ -611,10 +612,10 @@ export function OnlineReceiveView() {
     body = (
       <div className="space-y-2">
         <div className="text-xs text-slate-500 flex items-center gap-2 flex-wrap">
-          {t("ชุดที่โอนเข้าคลังออนไลน์ 14 วันล่าสุด — กด “ย้อนกลับ” ถ้ารับผิด (ของกลับไปคลังสินค้าสำเร็จ)", "Moves into the online warehouse in the last 14 days — use “Undo” if wrong (goes back to finished goods)")}
+          {t(`ชุดที่โอนเข้าคลังออนไลน์ ${recentDays} วันล่าสุด — กด “ย้อนกลับ” ถ้ารับผิด (ของกลับไปคลังสินค้าสำเร็จ)`, `Moves into the online warehouse in the last ${recentDays} days — use “Undo” if wrong (goes back to finished goods)`)}
           <a href="/purchasing/receive-history" className="text-blue-600 hover:underline inline-flex items-center gap-1">{t("ประวัติรับตามใบสั่งซื้อ (แก้/ลบใบรับ)", "Purchase order receipts (edit/delete)")}<Icon value="i:external-link" /></a>
         </div>
-        {recent.length === 0 ? <EmptyState icon={<Icon value="i:history" size={28} />} title={t("ยังไม่มีการรับเข้าใน 14 วัน", "Nothing received in the last 14 days")} /> : recent.map((b) => (
+        {recent.length === 0 ? <EmptyState icon={<Icon value="i:history" size={28} />} title={t(`ยังไม่มีการรับเข้าใน ${recentDays} วัน`, `Nothing received in the last ${recentDays} days`)} /> : recent.map((b) => (
           <div key={b.batch} className={`bg-white border rounded-xl p-3 ${b.undone ? "border-slate-200 opacity-60" : "border-slate-200"}`}>
             <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500">
               <span className="font-medium text-slate-700">{formatDate(b.at)} {new Date(b.at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}</span>

@@ -9,6 +9,7 @@
  * บางสูตรตั้งค่าได้ (configurable) — ค่าตั้งอยู่ใน relation_config ของฟิลด์นั้น ส่งเข้ามาเป็น cfg
  */
 import { buildNameFromParts, describeNameParts } from "@/lib/name-parts";
+import { tr } from "@/lib/lang";
 import { buildDescription, describeDescBlocks } from "@/lib/desc-blocks";
 
 export type TextComputeDef = {
@@ -33,7 +34,7 @@ export const TEXT_COMPUTES: Record<string, TextComputeDef> = {
   // Parent SKU — สรุปขนาด (แปลงจากสูตร Odoo x_studio_parent_sku_size)
   size_summary: {
     label: "สรุปขนาด",
-    describe: "รวมขนาดอัตโนมัติจาก กว้าง/สูง/หนา — ถ้ามีความหนา: \"กว้าง x สูง x หนา cm.\" / ถ้าไม่มีความหนา: \"กว้าง x สูง cm.\" (ตัดเลข 0 ท้ายออก)",
+    get describe() { return tr("รวมขนาดอัตโนมัติจาก กว้าง/สูง/หนา — ถ้ามีความหนา: \"กว้าง x สูง x หนา cm.\" / ถ้าไม่มีความหนา: \"กว้าง x สูง cm.\" (ตัดเลข 0 ท้ายออก)", "Size combined automatically from width/height/depth — with depth: \"W x H x D cm.\" / without: \"W x H cm.\" (trailing zeros removed)"); },
     fn: (r) => {
       const k = g(r.size_length_cm);
       const y = g(r.size_height_cm);
@@ -52,7 +53,7 @@ const trim = (v: unknown): string => String(v ?? "").trim();
 TEXT_COMPUTES.platform_description = {
   label: "รายละเอียดแพลตฟอร์ม",
   configurable: "desc_blocks",
-  describeCfg: (cfg) => (cfg?.desc_blocks ? `ประกอบจากบล็อก (ตั้งที่ ⚙): ${describeDescBlocks(cfg.desc_blocks)}` : TEXT_COMPUTES.platform_description.describe),
+  describeCfg: (cfg) => (cfg?.desc_blocks ? `${tr("ประกอบจากบล็อก (ตั้งที่ ⚙)", "Built from blocks (set at ⚙)")}: ${describeDescBlocks(cfg.desc_blocks)}` : TEXT_COMPUTES.platform_description.describe),
   describe: "ประกอบข้อความขายอัตโนมัติ: บทนำ + รายละเอียดสินค้า + คำอธิบายขนาด/วิธีวัด + ขนาด/น้ำหนัก + คำอธิบายพิเศษ + Notes (รับประกัน) + เงื่อนไขการสั่งซื้อ (ใส่ชื่อแบรนด์ให้) — ดึงจากช่องบนใบ + ตารางเชื่อม (คำอธิบายขนาด/พิเศษ/แบรนด์)",
   fn: (r, cfg) => {
     if (cfg?.desc_blocks) return buildDescription(r, cfg.desc_blocks, "th");
@@ -114,18 +115,18 @@ TEXT_COMPUTES.platform_description = {
 //   ตั้งชิ้น/ลำดับ/ตัวคั่นได้ที่ ⚙ ข้างหัวข้อ (แอดมิน) → relation_config.name_parts · กฎอยู่ที่ lib/name-parts
 TEXT_COMPUTES.name_platform_code = {
   label: "ชื่อแพลตฟอร์ม + รหัส",
-  describe: "ชื่อสินค้า + รหัส (Code) ต่อท้าย — ใช้ Name Platform ถ้ามี ไม่งั้นใช้ Name Th",
+  get describe() { return tr("ชื่อสินค้า + รหัส (Code) ต่อท้าย — ใช้ Name Platform ถ้ามี ไม่งั้นใช้ Name Th", "Product name + code at the end — uses Name Platform if set, otherwise Name Th"); },
   configurable: "name_parts",
-  describeCfg: (cfg) => `ประกอบจาก: ${describeNameParts(cfg?.name_parts)}`,
+  describeCfg: (cfg) => `${tr("ประกอบจาก", "Built from")}: ${describeNameParts(cfg?.name_parts)}`,
   fn: (r, cfg) => buildNameFromParts(r, cfg?.name_parts, "th"),
 };
 
 // Parent SKU — Name Platform (EN) = ชิ้นชุดเดียวกับฝั่งไทย แต่ชื่อใช้ Name En (ไม่ใช้ AI แปล)
 TEXT_COMPUTES.name_platform_code_en = {
   label: "ชื่อแพลตฟอร์ม + รหัส (EN)",
-  describe: "Name En + รหัส (Code) ต่อท้าย — เวอร์ชันอังกฤษของ Name Platform (ไม่ต้องแปลด้วย AI)",
+  get describe() { return tr("Name En + รหัส (Code) ต่อท้าย — เวอร์ชันอังกฤษของ Name Platform (ไม่ต้องแปลด้วย AI)", "Name En + code at the end — English version of Name Platform (no AI translation needed)"); },
   configurable: "name_parts",
-  describeCfg: (cfg) => `ประกอบจาก (อังกฤษ): ${describeNameParts(cfg?.name_parts)}`,
+  describeCfg: (cfg) => `${tr("ประกอบจาก (อังกฤษ)", "Built from (English)")}: ${describeNameParts(cfg?.name_parts)}`,
   fn: (r, cfg) => buildNameFromParts(r, cfg?.name_parts, "en"),
 };
 
@@ -133,7 +134,7 @@ TEXT_COMPUTES.name_platform_code_en = {
 TEXT_COMPUTES.platform_description_en = {
   label: "รายละเอียดแพลตฟอร์ม (EN)",
   configurable: "desc_blocks",
-  describeCfg: (cfg) => (cfg?.desc_blocks ? `ประกอบจากบล็อก (อังกฤษ · ตั้งที่ ⚙): ${describeDescBlocks(cfg.desc_blocks)}` : TEXT_COMPUTES.platform_description_en.describe),
+  describeCfg: (cfg) => (cfg?.desc_blocks ? `${tr("ประกอบจากบล็อก (อังกฤษ · ตั้งที่ ⚙)", "Built from blocks (English · set at ⚙)")}: ${describeDescBlocks(cfg.desc_blocks)}` : TEXT_COMPUTES.platform_description_en.describe),
   describe: "เวอร์ชันอังกฤษของ Platform Description — ใช้ Introduction En / English Description + เงื่อนไขการสั่งซื้อฉบับอังกฤษ (ไม่ต้องแปลด้วย AI)",
   fn: (r, cfg) => {
     if (cfg?.desc_blocks) return buildDescription(r, cfg.desc_blocks, "en");
@@ -193,7 +194,7 @@ TEXT_COMPUTES.name_platform_code_ja = {
   label: "ชื่อแพลตฟอร์ม + รหัส (ญี่ปุ่น)",
   describe: "ชื่อสินค้าภาษาญี่ปุ่น + รหัส (Code) ต่อท้าย — ชิ้นชุดเดียวกับ Name Platform · ยังไม่มีชื่อญี่ปุ่น = ว่าง",
   configurable: "name_parts",
-  describeCfg: (cfg) => `ประกอบจาก (ญี่ปุ่น): ${describeNameParts(cfg?.name_parts)}`,
+  describeCfg: (cfg) => `${tr("ประกอบจาก (ญี่ปุ่น)", "Built from (Japanese)")}: ${describeNameParts(cfg?.name_parts)}`,
   fn: (r, cfg) => (jaNameEmpty(r) ? "" : buildNameFromParts(r, cfg?.name_parts, "ja")),
 };
 

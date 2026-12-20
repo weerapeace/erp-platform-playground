@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ORL_DEFAULTS, cleanOrlSettings, validateOrlSettings, diffOrlSettings, fillMsg } from "@/lib/online-receive-line-settings";
+import { ORL_DEFAULTS, cleanOrlSettings, validateOrlSettings, diffOrlSettings, fillMsg, orlOpenAt, orlHoursLabel, orlOffHoursText, orlLinkMinutes } from "@/lib/online-receive-line-settings";
 import { parseReceiveText, parseQtyOnly, splitPrefixes, isUndoText, analyzeText, type LineCandidate } from "@/lib/online-receive-line";
 
 const cand = (code: string, waiting: number, extra: Partial<LineCandidate> = {}): LineCandidate =>
@@ -117,5 +117,49 @@ describe("ลิงก์หน้าเล็ก (flow)", () => {
     const two = JSON.stringify(linkCardMessage("u", [c, { ...c, mo_id: "m2", code: "WK45" }], { good: 0, bad: [] }, null, true));
     expect(two).toContain("เลือกในหน้าจัดการ (2 ตัว)");
     expect(two).toContain("ยังไม่ใส่จำนวน");
+  });
+});
+
+describe("⏰ หมวดเวลา", () => {
+  // เวลาไทย → ms (UTC+7)
+  const bkk = (iso: string) => Date.parse(`${iso}+07:00`);
+  const H = { ...ORL_DEFAULTS, hours_on: true, hours_from: "08:00", hours_to: "18:00", hours_days: [1, 2, 3, 4, 5, 6], holidays: [] as string[] };
+  it("ค่าเริ่ม: ไม่จำกัดเวลา = เปิดตลอด · ค่าเสีย = ค่าเริ่ม", () => {
+    expect(orlOpenAt(ORL_DEFAULTS, bkk("2026-12-20T03:00:00"))).toBe(true);
+    const s = cleanOrlSettings({ hours_from: "25:00", hours_days: [9, 1, 1, "3"], holidays: ["2026-04-13", "x"], recent_days: 500, link_minutes: 1, off_mode: "hold" });
+    expect(s.hours_from).toBe("08:00");
+    expect(s.hours_days).toEqual([1, 3]);
+    expect(s.holidays).toEqual(["2026-04-13"]);
+    expect(s.recent_days).toBe(90);
+    expect(s.link_minutes).toBe(10);
+    expect(s.off_mode).toBe("reply");
+  });
+  it("ในเวลา / นอกเวลา / วันอาทิตย์ / วันหยุดพิเศษ", () => {
+    expect(orlOpenAt(H, bkk("2026-12-21T09:00:00"))).toBe(true);    // จันทร์
+    expect(orlOpenAt(H, bkk("2026-12-21T18:00:00"))).toBe(false);   // ถึงเวลาเลิกพอดี = ปิด
+    expect(orlOpenAt(H, bkk("2026-12-21T07:59:00"))).toBe(false);
+    expect(orlOpenAt(H, bkk("2026-12-20T10:00:00"))).toBe(false);   // อาทิตย์
+    expect(orlOpenAt({ ...H, holidays: ["2026-12-21"] }, bkk("2026-12-21T10:00:00"))).toBe(false);
+  });
+  it("ข้ามเที่ยงคืน นับวันตามวันที่เริ่มกะ", () => {
+    const N = { ...H, hours_from: "20:00", hours_to: "02:00", hours_days: [6] };   // คืนวันเสาร์
+    expect(orlOpenAt(N, bkk("2026-12-19T21:00:00"))).toBe(true);    // เสาร์ 21:00
+    expect(orlOpenAt(N, bkk("2026-12-20T01:00:00"))).toBe(true);    // ตี 1 ของอาทิตย์ = กะเสาร์
+    expect(orlOpenAt(N, bkk("2026-12-20T21:00:00"))).toBe(false);   // อาทิตย์ 21:00
+  });
+  it("ป้ายเวลา + ข้อความนอกเวลา (อังกฤษต่อท้ายเมื่อใส่)", () => {
+    expect(orlHoursLabel(H)).toBe("จ–ส 08:00–18:00");
+    expect(orlHoursLabel({ ...H, hours_days: [0, 1, 2, 3, 4, 5, 6] }, "en")).toBe("Every day 08:00–18:00");
+    expect(orlHoursLabel({ ...H, hours_days: [1, 3] })).toBe("จ พ 08:00–18:00");
+    expect(orlOffHoursText(H)).toContain("จ–ส 08:00–18:00");
+    expect(orlOffHoursText(H).includes("\n")).toBe(false);
+    const en = { ...H, msgs: { ...H.msgs, off_hours_en: "Closed now ({เวลา})" } };
+    expect(orlOffHoursText(en).split("\n")[1]).toBe("Closed now (Mon–Sat 08:00–18:00)");
+    expect(cleanOrlSettings({ msgs: { off_hours_en: "" } }).msgs.off_hours_en).toBe("");
+  });
+  it("ลิงก์ไม่สั้นกว่าเวลายกเลิก · เตือนเลือกวันไม่ครบ", () => {
+    expect(orlLinkMinutes({ link_minutes: 30, undo_minutes: 60 })).toBe(60);
+    expect(validateOrlSettings({ ...H, hours_days: [] }).length).toBe(1);
+    expect(validateOrlSettings({ ...H, hours_to: "08:00" }).length).toBe(1);
   });
 });

@@ -6,6 +6,7 @@
  * เอกสาร: docs/gallery-upload.md
  */
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { downscaleImageWidth } from "@/lib/image-resize";
 import { resizeAndCap, fitOriginal, ORIGINAL_PROXY_MAX_BYTES } from "@/lib/upload-resize-apply";
 import type { ResizeDecision } from "@/lib/image-upload-rules";
@@ -39,7 +40,7 @@ export async function uploadGalleryFile(orig: File, o: GalleryUploadOpts): Promi
   if (imageOnly && original) {
     const fit = await fitOriginal(orig, maxBytes);
     file = fit.file;
-    if (fit.shrunk) o.onNote?.(`${orig.name}: ไฟล์ใหญ่เกิน ${Math.round(maxBytes / 1024 / 1024)} MB — ลดขนาดให้พอดีแล้ว`);
+    if (fit.shrunk) { const mb = Math.round(maxBytes / 1024 / 1024); o.onNote?.(tr(`${orig.name}: ไฟล์ใหญ่เกิน ${mb} MB — ระบบย่อให้พอดีแล้ว (ส่งไฟล์ใหญ่กว่านี้ไม่ได้)`, `${orig.name}: file is over ${mb} MB — shrunk to fit (larger files can't be sent)`)); }
   } else if (imageOnly) {
     if (o.resize) {
       const r = await resizeAndCap(orig, o.resize, "width");   // ย่อ + คุมขนาดไฟล์ไม่เกินที่ตั้ง

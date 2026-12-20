@@ -181,7 +181,8 @@ export function ImageManager({
 
   // ขนาดรูปตอนอัป (ตั้งที่ /master/storage-rules?tab=image) — เฉพาะแกลเลอรี Parent / SKU · ที่อื่นย่อ 1500px แบบเดิม
   const resizeSpot = imageOnly ? (entityType === "parent_skus_v2" ? "parent_gallery" : entityType === "skus_v2" ? "sku_gallery" : null) : null;
-  const rz = useUploadResize(resizeSpot ?? "parent_gallery", { fallbackPx: 1500 });
+  // Parent / SKU เริ่มที่ "ไม่ย่อขนาด (ต้นฉบับ)" — ย่อแล้วเบลอ + ร้านบีบซ้ำอีกรอบ (เจ้าของสั่ง 2026-12-20) · ยังกดเลือกขนาดได้ · กฎกลางในฐานข้อมูลไม่แตะ
+  const rz = useUploadResize(resizeSpot ?? "parent_gallery", { fallbackPx: 1500, initial: resizeSpot ? "original" : undefined });
 
   const upload = useCallback(async (files: FileList | File[]) => {
     const incoming = Array.from(files);

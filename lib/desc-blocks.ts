@@ -15,6 +15,7 @@
  */
 
 import { readRelationLabel } from "@/lib/relation";
+import { tr } from "@/lib/lang";
 
 export type DescLang = "th" | "en";
 export type DescBlockKey = "intro" | "details" | "size_desc" | "how_to_size" | "size_line" | "special" | "notes" | "warranty" | "exchange" | "ordering" | "follow" | "text";
@@ -33,6 +34,9 @@ export type DescBlock = {
 export type DescBlocksConfig = { blocks: DescBlock[] };
 
 type Def = { label: string; hint: string; kind: "field" | "text" | "auto"; th?: string; en?: string };
+/** ชื่อบล็อกแบบอังกฤษ (ใช้ตอนอธิบายสูตร) */
+const DESC_BLOCK_EN: Partial<Record<string, string>> = { intro: "Introduction", details: "Product details", size_desc: "Size description", how_to_size: "How to size", size_line: "Size / weight", special: "Special notes", notes: "Notes heading", warranty: "Warranty", exchange: "Exchange policy", ordering: "Ordering terms", follow: "Follow / contact", text: "Custom text" };
+
 export const DESC_BLOCK_DEFS: Record<DescBlockKey, Def> = {
   intro: { label: "บทนำ", hint: "ช่อง Introduction (อังกฤษ = Introduction En)", kind: "field" },
   details: { label: "รายละเอียดสินค้า", hint: "หัวข้อ + ช่อง Description (อังกฤษ = English Description) · แก้หัวข้อได้", kind: "field", th: "รายละเอียดสินค้า", en: "Product details" },
@@ -303,7 +307,7 @@ export function buildDescription(row: Record<string, unknown>, cfg: unknown, lan
 /** สรุปสั้น ๆ เช่น "บทนำ → รายละเอียดสินค้า → … (9 บล็อก)" */
 export function describeDescBlocks(cfg: unknown): string {
   const on = cleanDescBlocks(cfg).blocks.filter((x) => x.on);
-  const names = on.map((x) => DESC_BLOCK_DEFS[x.key].label);
+  const names = on.map((x) => tr(DESC_BLOCK_DEFS[x.key].label, DESC_BLOCK_EN[x.key] ?? DESC_BLOCK_DEFS[x.key].label));
   const conds = on.filter((x) => x.when).length;
-  return `${names.slice(0, 4).join(" → ")}${names.length > 4 ? " → …" : ""} (${on.length} บล็อก${conds ? ` · มีเงื่อนไข ${conds}` : ""})`;
+  return `${names.slice(0, 4).join(" → ")}${names.length > 4 ? " → …" : ""} (${on.length} ${tr("บล็อก", "blocks")}${conds ? ` · ${tr("มีเงื่อนไข", "conditional")} ${conds}` : ""})`;
 }

@@ -16,8 +16,9 @@ import { LoadingState } from "@/components/state-views";
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import type { MasterCRUDConfig } from "@/components/master-crud";
-import { parentSkuExtraTabs, parentSkuPngSlots, parentSkuToolbarExtra } from "@/components/master-crud/parent-sku-extra-tabs";
+import { PARENT_SKU_FIELD_LANG_DEFAULT, parentSkuExtraTabs, parentSkuPngSlots, parentSkuToolbarExtra } from "@/components/master-crud/parent-sku-extra-tabs";
 import { useAuth } from "@/components/auth";
+import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { AddToPlanModal, type PlanSource } from "@/components/team-plan/add-to-plan";
 import { apiFetch } from "@/lib/api";
@@ -182,6 +183,7 @@ export default function ParentSKUsV2Page() {
   // เพิ่ม row action "ลงขายหลายแพลตฟอร์ม" + ช่อง "รูป Description" ในฟอร์ม — config สร้างใน component เพื่อ setState/actor
   const canRoute = can("products.edit") && can("files.upload");
   const router = useRouter();
+  const tt = useT();
   // 📤 ส่งออกรายละเอียด (หลายรุ่น → Excel) — ส่งรุ่นที่ติ๊กไปหน้าส่งออก
   const openSpecExport = (ids: string[]) => {
     try { sessionStorage.setItem(SPEC_EXPORT_IDS_KEY, JSON.stringify(ids)); } catch { /* เปิดหน้าเปล่าแล้วเลือกเอง */ }
@@ -189,34 +191,37 @@ export default function ParentSKUsV2Page() {
   };
   const config = useMemo<MasterCRUDConfig>(() => ({
     ...CONFIG,
+    // ชื่อ/คำอธิบายกล่องรูป + ไฟล์แนบ 2 ภาษา (CONFIG อยู่นอก component สลับภาษาไม่ได้ → ทับที่นี่)
+    mediaGallery: CONFIG.mediaGallery ? { ...CONFIG.mediaGallery, title: tt("รูปสินค้า", "Product images"), description: tt("รูปหลักโชว์ใหญ่ด้านบน · กด ⭐ ตั้งเป็นรูปหลัก · เพิ่มได้สูงสุด 10 รูป · รูปตารางไซส์ต่อท้าย", "The main image shows large on top · press ⭐ to set the main image · up to 10 images · size-chart image goes last") } : undefined,
+    fileAttachments: CONFIG.fileAttachments ? { ...CONFIG.fileAttachments, title: tt("ไฟล์แนบ", "Attachments"), description: tt(String(CONFIG.fileAttachments.description ?? ""), "Attach work files (PDF/AI/PSD etc.) stored in Google Drive, up to 5 GB · you can pick files from the shared folder") } : undefined,
     headerActions: () => (
       <>
         <button type="button" onClick={() => router.push(SPEC_EXPORT_PATH)}
-          title="รวมรายละเอียดหลายรุ่น (ไทย/อังกฤษ) เป็นไฟล์ Excel ส่งลูกค้า/ตัวแทน — ติ๊กหลายแถวแล้วกด &quot;ส่งออกรายละเอียด&quot; ได้ด้วย"
-          className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50">ส่งออกรายละเอียด</button>
+          title={tt("รวมรายละเอียดหลายรุ่น (ไทย/อังกฤษ) เป็นไฟล์ Excel ส่งลูกค้า/ตัวแทน — ติ๊กหลายแถวแล้วกด \"ส่งออกรายละเอียด\" ได้ด้วย", "Combine many models' details (TH/EN) into an Excel file for customers/dealers — you can also tick rows and press \"Export details\"")}
+          className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50">{tt("ส่งออกรายละเอียด", "Export details")}</button>
         <button type="button" onClick={() => setNoBrandOpen(true)}
-          title="สินค้าที่ยังไม่มีแบรนด์ลงร้านไม่ได้ — ดูรายการทั้งหมด แล้วติ๊กหลายตัวตั้งแบรนด์ทีเดียว (แอดมิน)"
-          className="h-9 rounded-lg border border-amber-200 bg-white px-3 text-sm font-medium text-amber-700 hover:bg-amber-50"><span className="inline-flex items-center gap-1.5"><Icon name="tag" />สินค้าไม่มีแบรนด์</span></button>
+          title={tt("สินค้าที่ยังไม่มีแบรนด์ลงร้านไม่ได้ — ดูรายการทั้งหมด แล้วติ๊กหลายตัวตั้งแบรนด์ทีเดียว (แอดมิน)", "Products without a brand can't be listed — see them all, tick several and set the brand at once (admin)")}
+          className="h-9 rounded-lg border border-amber-200 bg-white px-3 text-sm font-medium text-amber-700 hover:bg-amber-50"><span className="inline-flex items-center gap-1.5"><Icon name="tag" />{tt("สินค้าไม่มีแบรนด์", "No brand")}</span></button>
         {canRoute && (
           <button type="button" onClick={() => setRouterOpen(true)}
-            title="ลากหลายโฟลเดอร์ (ชื่อโฟลเดอร์ = รหัส SKU ลูก / รหัสรุ่น) หลายรุ่นทีเดียว แล้วเลือกว่ารูปไหนลงช่องไหน"
-            className="h-9 rounded-lg border border-blue-200 bg-white px-3 text-sm font-medium text-blue-700 hover:bg-blue-50">📂 จัดรูปหลายโฟลเดอร์</button>
+            title={tt("ลากหลายโฟลเดอร์ (ชื่อโฟลเดอร์ = รหัส SKU ลูก / รหัสรุ่น) หลายรุ่นทีเดียว แล้วเลือกว่ารูปไหนลงช่องไหน", "Drop many folders (folder name = child SKU / model code) for many models at once, then choose which image goes in which slot")}
+            className="h-9 rounded-lg border border-blue-200 bg-white px-3 text-sm font-medium text-blue-700 hover:bg-blue-50">📂 {tt("จัดรูปหลายโฟลเดอร์", "Sort images from folders")}</button>
         )}
       </>
     ),
     // ติ๊กหลายรุ่น → ตัวช่วยลงสินค้า (ตรวจความครบ → แก้/ส่งงาน → ลงจริงหรือบันทึกร่าง)
     extraBulkActions: [
       ...(CONFIG.extraBulkActions ?? []),
-      { label: "ส่งออกรายละเอียด", onClick: (rows: Record<string, unknown>[]) => openSpecExport(rows.map((r) => String(r.id))) },
-      ...(canAddPf ? [{ label: "ลงบนแพลตฟอร์ม", onClick: (rows: Record<string, unknown>[]) => {
+      { label: tt("ส่งออกรายละเอียด", "Export details"), onClick: (rows: Record<string, unknown>[]) => openSpecExport(rows.map((r) => String(r.id))) },
+      ...(canAddPf ? [{ label: tt("ลงบนแพลตฟอร์ม", "List on platforms"), onClick: (rows: Record<string, unknown>[]) => {
         const brands = [...new Set(rows.map((r) => (r.brand_id as string) ?? "").filter(Boolean))];
         setAddRows({ parents: rows.map((r) => ({ id: String(r.id), code: String(r.code ?? ""), name: (r.name as string) || (r.name_th as string) || null })), brandId: brands.length === 1 ? brands[0] : null });
       } }] : []),
     ],
     extraRowActions: [
       ...(CONFIG.extraRowActions ?? []),
-      { label: "ลงขายหลายแพลตฟอร์ม", icon: "🏬", onClick: (row) => setMgrId(String(row.id)) },
-      ...(canPlan ? [{ label: "ใส่แผนงาน", icon: "📝", onClick: (row: Record<string, unknown>) => {
+      { label: tt("ลงขายหลายแพลตฟอร์ม", "Sell on many platforms"), icon: "🏬", onClick: (row) => setMgrId(String(row.id)) },
+      ...(canPlan ? [{ label: tt("ใส่แผนงาน", "Add to plan"), icon: "📝", onClick: (row: Record<string, unknown>) => {
         const code = String(row.code ?? "").trim();
         const name = String(row.name ?? "").trim();
         setPlanFor({ title: [code, name].filter(Boolean).join(" "), source: { label: code || name || "Parent SKU", href: `/master/parent-skus?open=${encodeURIComponent(String(row.id))}` } });
@@ -228,9 +233,9 @@ export default function ParentSKUsV2Page() {
       // มี id แล้ว → ใต้ช่องมีกล่อง 🌐 หมวดบนเว็บ (แก้หมวดเว็บแต่ละร้านได้ตรงนี้ · ต้องตั้งคู่กับ master-crud)
       platform_category_id: ({ value, onChange, disabled, recordId }) => (
         <>
-          <CentralCategoryPicker value={(value as string) || null} onChange={(id) => onChange(id)} disabled={disabled} placeholder="— เลือกหมวดกลาง —" webParentId={recordId} />
+          <CentralCategoryPicker value={(value as string) || null} onChange={(id) => onChange(id)} disabled={disabled} placeholder={tt("— เลือกหมวดกลาง —", "— select central category —")} webParentId={recordId} />
           {/* บังคับตอนสร้างใหม่ (lib/create-required · API กลางตรวจซ้ำ) — Parent เดิมที่ยังว่างแก้/บันทึกได้ตามเดิม */}
-          {!recordId && !value && <p className="text-[11px] text-red-500 mt-0.5">* ต้องเลือกก่อนสร้าง (ใช้เลือกเช็กลิสต์รูปถ่าย + หมวดตอนลงร้าน)</p>}
+          {!recordId && !value && <p className="text-[11px] text-red-500 mt-0.5">{tt("* ต้องเลือกก่อนสร้าง (ใช้เลือกเช็กลิสต์รูปถ่าย + หมวดตอนลงร้าน)", "* Required to create (used for the photo checklist and shop categories)")}</p>}
         </>
       ),
       // "ใส่อะไรได้บ้าง" — ชิปจากรายการกลาง (ต้องตั้งคู่กับ MasterRecordDrawer ใน master-crud ด้วย)
@@ -258,10 +263,11 @@ export default function ParentSKUsV2Page() {
     // แท็บ "📊 ภาพรวม" + "🛍 เว็บไซต์"
     // แท็บพิเศษชุดกลาง (ภาพรวม/เว็บไซต์/แพลตฟอร์ม/ปัญหา) — ชุดเดียวกับ drawer ที่เปิดจากที่อื่น · เรียง/ซ่อนได้ในตัวออกแบบหน้า
     extraTabs: parentSkuExtraTabs(),
+    fieldLangDefault: PARENT_SKU_FIELD_LANG_DEFAULT,
     // 🖼 ช่องใหญ่ "รูปตัดพื้น (PNG)" ใต้รูปสินค้า (การ์ดบนฉากของเว็บร้านใช้) — ชุดเดียวกับ drawer
     sidePngSlots: parentSkuPngSlots(),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- openSpecExport ใช้ router (คงที่)
-  }), [actor, canRoute, canPlan, canAddPf, router]);
+  }), [actor, canRoute, canPlan, canAddPf, router, tt]);
   return (
     <>
       <MasterCRUDPage config={config} />

@@ -37,7 +37,7 @@ type ImgTarget = {
   camera: () => void; library: () => void;
 } | null;
 import { useViewportLayout } from "@/components/device-view";
-import { ScrollTabs } from "@/components/scroll-tabs";
+import { ScrollTabs, type TabItem } from "@/components/scroll-tabs";
 import { BottomSheet } from "@/components/modal";
 import { HoverImage } from "@/components/hover-image";
 import { ImageLightbox, type LightboxImage } from "@/components/image-lightbox";
@@ -382,7 +382,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
   const capTarget = useRef<string | null>(null);
   const galleryEntity = entity === "parent-skus" ? "parent_skus_v2" : "skus_v2";
   // ลากรูปลงการ์ด = ขนาดตามกฎของจุดนั้น (ตั้งที่ /master/storage-rules?tab=image) · โหมดถามทุกครั้ง = เด้งถาม
-  const rz = useUploadResize(entity === "parent-skus" ? "parent_gallery" : "sku_gallery", { fallbackPx: 1500 });
+  const rz = useUploadResize(entity === "parent-skus" ? "parent_gallery" : "sku_gallery", { fallbackPx: 1500, initial: "original" });   // เริ่มที่ไม่ย่อขนาด (เจ้าของสั่ง 2026-12-20)
   const uploadImgs = async (id: string, files: File[]) => {
     if (!canEditImg) return;
     if (imgBusyRef.current.has(id)) { toast.error(t("รายการนี้กำลังอัปรูปอยู่ รอสักครู่", "Still uploading to this item")); return; }
@@ -583,6 +583,20 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
     } catch (e) { toast.error(e instanceof Error ? e.message : tr("รีเซ็ตไม่สำเร็จ", "Reset failed")); }
   };
 
+  // แท็บมุมมอง SKU / Parent / Taobao / Bundle / Swatch — ใช้ร่วม PC + มือถือ (ของกลาง ScrollTabs variant="tiles" · ไอคอน Lottie a:lt-*)
+  const viewKey = taobao ? "taobao" : bundle ? "bundle" : swatch ? "swatch" : entity;
+  const viewTabs: TabItem[] = [
+    { key: "skus", label: "SKU", icon: "a:lt-tag", color: IC.sku },
+    { key: "parent-skus", label: "Parent SKU", icon: "a:lt-box", color: IC.parent },
+    { key: "taobao", label: t("จาก Taobao", "From Taobao"), icon: "a:lt-shopping-cart", color: IC.taobao, title: t("สินค้าที่เครื่องมือ taobao-catalog ส่งเข้ามา — รอจับคู่กับ SKU", "Items pulled by the taobao-catalog tool — waiting to match a SKU") },
+    { key: "bundle", label: "Bundle", icon: "a:lt-package", color: IC.bundle, title: t("จับกลุ่ม SKU หลายตัวเป็นชุดเดียว — ตั้งชื่อได้ · ลิงก์ Taobao แยกรายตัว", "Group several SKUs into one set — optional name · per-item Taobao link") },
+    { key: "swatch", label: "Swatch", icon: "a:lt-droplet", color: IC.swatch, title: t("รูปแผ่นตัวอย่างจริง — กดที่ชิ้นบนรูปเพื่อเปิด SKU", "Real sample sheets — click a piece on the photo to open its SKU") },
+  ];
+  const goView = (k: string) => {
+    if (k === "skus" || k === "parent-skus") { setTaobao(false); setBundle(false); setSwatch(false); setEntity(k); patchNav({ en: k, page: 0 }); return; }
+    setTaobao(k === "taobao"); setBundle(k === "bundle"); setSwatch(k === "swatch"); setSelected(new Set());
+  };
+
   return (
     <div {...(canEditImg ? imgDrop.guard : {})}>
       {canEditImg && imgCap.ui}
@@ -590,23 +604,12 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
       {/* 📱 มือถือ (เจ้าของเลือก 2026-11-22 แบบ A): แท็บเลื่อนซ้ายขวา · ปุ่ม ＋ ลอยมุมขวาล่าง · ปุ่มรองรวมในเมนู ⋯ (แผ่นเลื่อนขึ้นจากล่าง) */}
       {!pick && isPhone && (() => {
         const plain = !taobao && !bundle && !swatch;
-        const tabs: { key: string; label: ReactNode; on: boolean; go: () => void }[] = [
-          { key: "skus", label: <><CI k="tag" c={IC.sku} className="mr-1" />SKU</>, on: plain && entity === "skus", go: () => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("skus"); patchNav({ en: "skus", page: 0 }); } },
-          { key: "parent-skus", label: <><CI k="box" c={IC.parent} className="mr-1" />Parent SKU</>, on: plain && entity === "parent-skus", go: () => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("parent-skus"); patchNav({ en: "parent-skus", page: 0 }); } },
-          { key: "taobao", label: <><CI k="shopping-cart" c={IC.taobao} className="mr-1" />{t("จาก Taobao", "From Taobao")}</>, on: taobao, go: () => { setTaobao(true); setBundle(false); setSwatch(false); setSelected(new Set()); } },
-          { key: "bundle", label: <><CI k="packages" c={IC.bundle} className="mr-1" />Bundle</>, on: bundle, go: () => { setBundle(true); setTaobao(false); setSwatch(false); setSelected(new Set()); } },
-          { key: "swatch", label: <><CI k="palette" c={IC.swatch} className="mr-1" />Swatch</>, on: swatch, go: () => { setSwatch(true); setBundle(false); setTaobao(false); setSelected(new Set()); } },
-        ];
+        const tabs = viewTabs;
         const act = (fn: () => void) => () => { setMoreOpen(false); fn(); };
         const item = "group w-full flex items-center gap-3 px-4 py-3 text-[14px] text-slate-700 text-left border-b border-slate-100 active:bg-slate-50";
         return (
           <>
-            <ScrollTabs activeKey={tabs.find((x) => x.on)?.key ?? null} className="mb-2 pb-0.5">
-              {tabs.map((x) => (
-                <button key={x.key} data-tab-key={x.key} type="button" onClick={x.go}
-                  className={`group shrink-0 h-8 px-3 rounded-full border text-[13px] whitespace-nowrap ${x.on ? "border-indigo-300 bg-indigo-50 text-indigo-700 font-medium" : "border-slate-200 bg-white text-slate-600"}`}>{x.label}</button>
-              ))}
-            </ScrollTabs>
+            <div className="mb-2"><ScrollTabs variant="tiles" items={tabs} activeKey={viewKey} onChange={goView} ariaLabel={t("มุมมอง", "View")} /></div>
             {plain && (
               <button type="button" onClick={() => setAddOpen(true)}
                 className="fixed bottom-[76px] right-4 z-40 inline-flex h-12 items-center gap-1.5 rounded-full bg-indigo-600 px-4 text-sm font-medium text-white shadow-lg active:scale-95">
@@ -627,20 +630,11 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
         );
       })()}
       {!pick && !isPhone && (
-      <div className="flex items-center gap-1 mb-3">
-        <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
-          <button onClick={() => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("skus"); patchNav({ en: "skus", page: 0 }); }} className={`group h-9 px-4 text-sm ${!taobao && !bundle && !swatch && entity === "skus" ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="tag" c={IC.sku} className="mr-1.5" />SKU</button>
-          <button onClick={() => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("parent-skus"); patchNav({ en: "parent-skus", page: 0 }); }} className={`group h-9 px-4 text-sm border-l border-slate-200 ${!taobao && !bundle && !swatch && entity === "parent-skus" ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="box" c={IC.parent} className="mr-1.5" />Parent SKU</button>
-          {/* กล่องพักของที่ดูดมาจาก Taobao — ยังไม่เข้า SKU จนกว่าจะกดจับคู่/สร้าง */}
-          <button onClick={() => { setTaobao(true); setBundle(false); setSwatch(false); setSelected(new Set()); }} title={t("สินค้าที่เครื่องมือ taobao-catalog ส่งเข้ามา — รอจับคู่กับ SKU", "Items pulled by the taobao-catalog tool — waiting to match a SKU")}
-            className={`group h-9 px-4 text-sm border-l border-slate-200 ${taobao ? "bg-orange-50 text-orange-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="shopping-cart" c={IC.taobao} className="mr-1.5" />{t("จาก Taobao", "From Taobao")}</button>
-          {/* 📦 Bundle — กลุ่ม SKU ที่จับรวมกัน แต่ละตัวมีลิงก์ Taobao ของตัวเอง */}
-          <button onClick={() => { setBundle(true); setTaobao(false); setSwatch(false); setSelected(new Set()); }} title={t("จับกลุ่ม SKU หลายตัวเป็นชุดเดียว — ตั้งชื่อได้ · ลิงก์ Taobao แยกรายตัว", "Group several SKUs into one set — optional name · per-item Taobao link")}
-            className={`group h-9 px-4 text-sm border-l border-slate-200 ${bundle ? "bg-emerald-50 text-emerald-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="packages" c={IC.bundle} className="mr-1.5" />Bundle</button>
-          {/* 🎨 Swatch — รูปแผ่นตัวอย่างจริง (การ์ดสีผ้า/ด้าย/อะไหล่) กดบนรูปแล้วเปิด SKU ของชิ้นนั้น */}
-          <button onClick={() => { setSwatch(true); setBundle(false); setTaobao(false); setSelected(new Set()); }} title={t("รูปแผ่นตัวอย่างจริง — กดที่ชิ้นบนรูปเพื่อเปิด SKU", "Real sample sheets — click a piece on the photo to open its SKU")}
-            className={`group h-9 px-4 text-sm border-l border-slate-200 ${swatch ? "bg-pink-50 text-pink-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="palette" c={IC.swatch} className="mr-1.5" />Swatch</button>
-        </div>
+      <div className="flex items-center gap-1.5 mb-3">
+        {/* แท็บ = สลับมุมมอง (ซ้าย · ไอคอนใหญ่ของกลาง ScrollTabs tiles) · เส้นคั่น · ปุ่มสั่งงาน (ขวา) — เจ้าของเลือก 2026-12-20 */}
+        <div className="min-w-0 shrink"><ScrollTabs variant="tiles" items={viewTabs} activeKey={viewKey} onChange={goView} ariaLabel={t("มุมมอง", "View")} /></div>
+        <span aria-hidden className="w-px self-stretch my-2 mx-1 bg-slate-200" />
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-1.5">
         {/* ปุ่มเพิ่ม — ตามแท็บที่เปิด */}
         {!taobao && !bundle && !swatch && <button onClick={() => setAddOpen(true)}
           className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 whitespace-nowrap">
@@ -669,6 +663,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
           className={`group h-9 px-3 text-sm rounded-lg whitespace-nowrap border ${special === "trash" ? "border-rose-300 bg-rose-50 text-rose-600 font-medium" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
           <CI k="trash" c={IC.trash} className="mr-1.5" />{t("ถังขยะ", "Trash")}
         </button>}
+        </div>
       </div>
       )}
       {/* ฟอร์มเพิ่ม: SKU = Wizard เต็ม · Parent = modal เล็ก */}

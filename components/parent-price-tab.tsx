@@ -18,6 +18,7 @@ import { Icon } from "@/components/icon";
 import { PermissionAudienceButton } from "@/components/permission-audience";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { useUserPref } from "@/lib/use-user-pref";
@@ -44,12 +45,15 @@ type WebCol = { listing_id: string; shop_id: string | null; shop_name: string; w
 type CostIn = { bom_code: string | null; material_cost_pp: number; missing_price: number; materials: MoCostMaterial[]; central_rate: number; system_piece: { job_name: string; rate: number; qty_per: number }[] };
 type Data = { parent_code: string; cost_access: boolean; skus: Sku[]; web: WebCol[]; shops: ShopCol[]; costs: Record<string, CostIn> | null; saved: SavedCostingLite[] };
 
-const baht = (n: number | null | undefined, d = 0) => (n == null ? "—" : `฿${Number(n).toLocaleString("th-TH", { minimumFractionDigits: d, maximumFractionDigits: 2 })}`);
+const baht = (n: number | null | undefined, d = 0) => (n == null ? "—" : `฿${Number(n).toLocaleString(tr("th-TH", "en-GB"), { minimumFractionDigits: d, maximumFractionDigits: 2 })}`);
 const PREF_FALLBACK = { hiddenCost: [] as CostColumnKey[], warn: true };
+// ชื่อคอลัมน์ต้นทุนภาษาอังกฤษ (ป้ายไทยอยู่ใน lib/parent-prices COST_COLUMNS)
+const COST_LABEL_EN: Record<CostColumnKey, string> = { buy: "Purchase price", material: "Materials", labor: "Labor", extras: "Other costs", cost: "Total cost", profit: "Profit/pc", margin: "% margin" };
 
 export function ParentPriceTab({ parentId }: { parentId: string | null }) {
   const { can } = useAuth();
   const toast = useToast();
+  const t = useT();
   const canEdit = can("products.edit");
   const canPushShop = can("products.platforms.edit");
   const [data, setData] = useState<Data | null>(null);
@@ -72,20 +76,20 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
     try {
       const r = await apiFetch(`/api/parent-skus/${encodeURIComponent(parentId)}/prices`);
       const j = await r.json();
-      if (!r.ok || j.error) throw new Error(j.error || `โหลดไม่สำเร็จ (${r.status})`);
+      if (!r.ok || j.error) throw new Error(j.error || `${t("โหลดไม่สำเร็จ", "Load failed")} (${r.status})`);
       setData(j as Data);
       // ค่าธรรมเนียมร้าน (อ่านพลาด = ถือว่ายังไม่ตั้ง ไม่ทำให้แท็บพัง)
       apiFetch(`/api/ui-config?key=${FEE_RATES_KEY}`).then((x) => x.json()).then((x) => setFees(parseFeeRates(x.value))).catch(() => {});
-    } catch (e) { setErr(e instanceof Error ? e.message : "โหลดราคาไม่สำเร็จ"); }
-  }, [parentId]);
+    } catch (e) { setErr(e instanceof Error ? e.message : t("โหลดราคาไม่สำเร็จ", "Couldn't load prices")); }
+  }, [parentId, t]);
 
   // ร้านที่ต้องตั้งค่าธรรมเนียม = แพลตฟอร์มที่รุ่นนี้ลงอยู่ + เว็บร้าน
   const feePlatforms = useMemo(() => {
     const m = new Map<string, string>();
     for (const sh of data?.shops ?? []) if (sh.platform_code) m.set(sh.platform_code, sh.platform_name);
-    if ((data?.web ?? []).length) m.set("website", "เว็บร้าน");
+    if ((data?.web ?? []).length) m.set("website", t("เว็บร้าน", "Web store"));
     return [...m.entries()].map(([code, name]) => ({ code, name }));
-  }, [data]);
+  }, [data, t]);
   const saveFees = async () => {
     if (!feeDraft) return;
     setFeeSaving(true);
@@ -95,11 +99,11 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
       for (const [code, v] of Object.entries(feeDraft)) rates[code] = { pct: Number(v.pct) || 0, fixed: Number(v.fixed) || 0 };
       const r = await apiFetch("/api/ui-config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: FEE_RATES_KEY, value: { rates } }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) throw new Error(j.error || `บันทึกไม่สำเร็จ (${r.status})`);
+      if (!r.ok || j.error) throw new Error(j.error || `${t("บันทึกไม่สำเร็จ", "Save failed")} (${r.status})`);
       setFees(parseFeeRates({ rates }));
       setFeeDraft(null);
-      toast.success("บันทึกค่าธรรมเนียมร้านแล้ว — ใช้กับทุกสินค้า");
-    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); } finally { setFeeSaving(false); }
+      toast.success(t("บันทึกค่าธรรมเนียมร้านแล้ว — ใช้กับทุกสินค้า", "Shop fees saved — applies to all products"));
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); } finally { setFeeSaving(false); }
   };
   useEffect(() => { void load(); }, [load]);
 
@@ -110,14 +114,14 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
     const next = raw.trim() === "" ? null : Number(raw);
     setDraft((d) => { const n = { ...d }; delete n[k]; return n; });
     if ((next ?? null) === (sku[field] ?? null)) return;
-    if (next != null && (!Number.isFinite(next) || next < 0)) { toast.error("ราคาต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป"); return; }
+    if (next != null && (!Number.isFinite(next) || next < 0)) { toast.error(t("ราคาต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป", "Price must be a number of 0 or more")); return; }
     try {
       const r = await apiFetch("/api/product-platforms/sku-price", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sku_id: sku.id, price: next, field }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) throw new Error(j.error || `บันทึกไม่สำเร็จ (${r.status})`);
+      if (!r.ok || j.error) throw new Error(j.error || `${t("บันทึกไม่สำเร็จ", "Save failed")} (${r.status})`);
       setData((d) => d ? { ...d, skus: d.skus.map((s) => (s.id === sku.id ? { ...s, [field]: next } : s)) } : d);
-      toast.success(`บันทึก${field === "list_price" ? "ราคากลาง" : "ราคาเต็ม"} ${sku.code} แล้ว`);
-    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+      toast.success(t(`บันทึก${field === "list_price" ? "ราคากลาง" : "ราคาเต็ม"} ${sku.code} แล้ว`, `${field === "list_price" ? "Central price" : "Full price"} for ${sku.code} saved`));
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); }
   };
 
   const runConfirm = async () => {
@@ -128,20 +132,20 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
         const price = Number(bulk);
         const r = await apiFetch("/api/product-platforms/mass-price", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_sku_id: parentId, price, only_empty: bulkOnlyEmpty }) });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok || j.error) throw new Error(j.error || `ปรับไม่สำเร็จ (${r.status})`);
-        toast.success(`ปรับราคากลางเป็น ${baht(price)} แล้ว${typeof j.updated === "number" ? ` (${j.updated} SKU)` : ""}`);
+        if (!r.ok || j.error) throw new Error(j.error || `${t("ปรับไม่สำเร็จ", "Update failed")} (${r.status})`);
+        toast.success(t(`ปรับราคากลางเป็น ${baht(price)} แล้ว`, `Central price set to ${baht(price)}`) + (typeof j.updated === "number" ? ` (${j.updated} SKU)` : ""));
         setBulk("");
       } else {
         const r = await apiFetch("/api/line-shopping/push-prices", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_sku_id: parentId }) });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok || j.error) throw new Error(j.error || `ส่งไม่สำเร็จ (${r.status})`);
+        if (!r.ok || j.error) throw new Error(j.error || `${t("ส่งไม่สำเร็จ", "Send failed")} (${r.status})`);
         const res = (j.results ?? []) as { ok: boolean; variants: number; error?: string }[];
-        if (res.some((x) => x.ok)) toast.success(`ส่งราคากลางขึ้น LINE แล้ว (${res.filter((x) => x.ok).reduce((a, x) => a + (x.variants ?? 0), 0)} ตัวเลือก) — ราคาในตารางจะอัปเดตหลังดึงข้อมูลร้านรอบถัดไป`);
-        else toast.error(res.find((x) => !x.ok)?.error || j.note || "ยังไม่มีสินค้าที่จับคู่ให้ส่ง");
+        if (res.some((x) => x.ok)) { const nv = res.filter((x) => x.ok).reduce((a, x) => a + (x.variants ?? 0), 0); toast.success(t(`ส่งราคากลางขึ้น LINE แล้ว (${nv} ตัวเลือก) — ราคาในตารางจะอัปเดตหลังดึงข้อมูลร้านรอบถัดไป`, `Central prices sent to LINE (${nv} variants) — the table updates after the next shop sync`)); }
+        else toast.error(res.find((x) => !x.ok)?.error || j.note || t("ยังไม่มีสินค้าที่จับคู่ให้ส่ง", "No matched products to send yet"));
       }
       setConfirm(null);
       await load();
-    } catch (e) { toast.error(e instanceof Error ? e.message : "ทำไม่สำเร็จ"); } finally { setBusy(false); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ทำไม่สำเร็จ", "Action failed")); } finally { setBusy(false); }
   };
 
   const warn = prefs.warn;
@@ -176,10 +180,10 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
     });
   }, [data]);
 
-  if (!parentId) return <div className="text-sm text-slate-400 py-8 text-center">บันทึกสินค้าก่อน แล้วค่อยตั้งราคา</div>;
-  if (err) return <ErrorState title="โหลดราคาไม่สำเร็จ" hint={err} onRetry={() => void load()} />;
-  if (!data) return <LoadingState label="กำลังโหลดราคา…" />;
-  if (skus.length === 0) return <EmptyState title="รุ่นนี้ยังไม่มี SKU ลูก" hint="สร้าง SKU (สี/ไซซ์) ก่อน แล้วค่อยตั้งราคา" />;
+  if (!parentId) return <div className="text-sm text-slate-400 py-8 text-center">{t("บันทึกสินค้าก่อน แล้วค่อยตั้งราคา", "Save the product first, then set prices")}</div>;
+  if (err) return <ErrorState title={t("โหลดราคาไม่สำเร็จ", "Couldn't load prices")} hint={err} onRetry={() => void load()} />;
+  if (!data) return <LoadingState label={t("กำลังโหลดราคา…", "Loading prices…")} />;
+  if (skus.length === 0) return <EmptyState title={t("รุ่นนี้ยังไม่มี SKU ลูก", "This model has no child SKUs yet")} hint={t("สร้าง SKU (สี/ไซซ์) ก่อน แล้วค่อยตั้งราคา", "Create SKUs (colour/size) first, then set prices")} />;
 
   const skuCell = (s: Sku) => (
     <span className="flex items-center gap-2 min-w-0">
@@ -200,19 +204,19 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
     if (pay == null) return <span className="text-slate-300">—</span>;
     const bad = warn && priceMismatch(pay, central);
     return (
-      <span className={`tabular-nums px-1.5 py-0.5 rounded ${bad ? "bg-amber-50 text-amber-700" : "text-slate-700"}`} title={bad ? `ไม่เท่าราคากลาง (${baht(central)})` : undefined}>
+      <span className={`tabular-nums px-1.5 py-0.5 rounded ${bad ? "bg-amber-50 text-amber-700" : "text-slate-700"}`} title={bad ? `${t("ไม่เท่าราคากลาง", "Differs from central price")} (${baht(central)})` : undefined}>
         {bad && "⚠ "}{baht(pay)}{extra && <span className="ml-1 text-[10.5px] text-slate-400 line-through">{extra}</span>}
       </span>
     );
   };
 
   const saleCols: MiniColumn<Sku>[] = [
-    { key: "sku", header: "สี / SKU", width: "minmax(9rem,1.4fr)", sortValue: (s) => s.code, cell: skuCell },
+    { key: "sku", header: t("สี / SKU", "Colour / SKU"), width: "minmax(9rem,1.4fr)", sortValue: (s) => s.code, cell: skuCell },
     { key: "central", header: <span className="inline-flex items-center" title={tr("ราคาขายที่ทุกช่องทางควรใช้", "Selling price every channel should use")}>{tr("ราคากลาง", "Central price")}<FieldHistoryButton entityType="skus_v2" parentId={parentId} fieldKeys={["list_price"]} title={tr("ราคากลาง", "Central price")} canRestore={canEdit} onRestored={() => void load()} /></span>, width: "8rem", align: "right", sortValue: (s) => s.list_price ?? 0, cell: (s) => editCell(s, "list_price") },
     { key: "fake", header: <span className="inline-flex items-center" title={tr("ราคาขีดฆ่า (ราคาเต็ม)", "Strikethrough (full) price")}>{tr("ราคาเต็ม", "Full price")}<FieldHistoryButton entityType="skus_v2" parentId={parentId} fieldKeys={["fake_price"]} title={tr("ราคาเต็ม", "Full price")} canRestore={canEdit} onRestored={() => void load()} /></span>, width: "8rem", align: "right", cell: (s) => editCell(s, "fake_price") },
     ...data.web.map((w): MiniColumn<Sku> => ({
-      key: `web:${w.listing_id}`, header: <span title={`เว็บร้าน ${w.shop_name}${w.web_price == null ? " — ว่าง = ใช้ราคากลาง" : ""}`}>🛍 {w.shop_name}</span>, width: "6.5rem", align: "right",
-      cell: (s) => (w.web_price == null ? <span className="tabular-nums text-slate-400" title="ตามราคากลาง">{baht(s.list_price)}</span> : vsCentral(w.web_price, s.list_price)),
+      key: `web:${w.listing_id}`, header: <span title={`${t("เว็บร้าน", "Web store")} ${w.shop_name}${w.web_price == null ? t(" — ว่าง = ใช้ราคากลาง", " — empty = uses central price") : ""}`}>🛍 {w.shop_name}</span>, width: "6.5rem", align: "right",
+      cell: (s) => (w.web_price == null ? <span className="tabular-nums text-slate-400" title={t("ตามราคากลาง", "Follows central price")}>{baht(s.list_price)}</span> : vsCentral(w.web_price, s.list_price)),
     })),
     ...data.shops.map((sh): MiniColumn<Sku> => ({
       key: `shop:${sh.listing_id}`, width: "7rem", align: "right",
@@ -222,7 +226,7 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
         </span>
       ),
       cell: (s) => {
-        if (!sh.supported || !sh.fetched) return <span className="text-[11px] text-slate-400" title="ร้านนี้ไม่มีข้อมูลราคาต่อตัวเลือก">{sh.listing_price != null ? baht(sh.listing_price) : "—"}</span>;
+        if (!sh.supported || !sh.fetched) return <span className="text-[11px] text-slate-400" title={t("ร้านนี้ไม่มีข้อมูลราคาต่อตัวเลือก", "This shop has no per-variant price data")}>{sh.listing_price != null ? baht(sh.listing_price) : "—"}</span>;
         const p = sh.prices[s.code];
         return vsCentral(p?.pay, s.list_price, p && p.sale_price != null && p.price != null ? baht(p.price) : undefined);
       },
@@ -235,13 +239,13 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
   const costCols = COST_COLUMNS.filter((c) => !hidden.has(c.key));
   type CostRow = typeof costRows[number];
   const costTableCols: MiniColumn<CostRow>[] = [
-    { key: "sku", header: "สี / SKU", width: "minmax(9rem,1.4fr)", cell: (r) => skuCell(r.sku) },
+    { key: "sku", header: t("สี / SKU", "Colour / SKU"), width: "minmax(9rem,1.4fr)", cell: (r) => skuCell(r.sku) },
     ...costCols.map((c): MiniColumn<CostRow> => ({
-      key: c.key, header: c.label, width: c.key === "buy" ? "7rem" : "6rem", align: "right",
+      key: c.key, header: t(c.label, COST_LABEL_EN[c.key]), width: c.key === "buy" ? "7rem" : "6rem", align: "right",
       cell: (r) => {
         if (c.key === "buy") return (
-          <button type="button" onClick={() => setPriceSku(r.sku)} className="tabular-nums text-slate-700 hover:text-violet-700 hover:underline" title="ดู/แก้ราคาซื้อ + ร้านที่ขาย">
-            {r.buy != null && r.buy > 0 ? baht(r.buy, 2) : "ตั้งราคา"}{r.sku.rmb_cost ? <span className="block text-[10.5px] text-slate-400">¥{r.sku.rmb_cost}</span> : null}
+          <button type="button" onClick={() => setPriceSku(r.sku)} className="tabular-nums text-slate-700 hover:text-violet-700 hover:underline" title={t("ดู/แก้ราคาซื้อ + ร้านที่ขาย", "View/edit purchase price + suppliers")}>
+            {r.buy != null && r.buy > 0 ? baht(r.buy, 2) : t("ตั้งราคา", "Set price")}{r.sku.rmb_cost ? <span className="block text-[10.5px] text-slate-400">¥{r.sku.rmb_cost}</span> : null}
           </button>
         );
         if (!r.d) return <span className="text-slate-300">—</span>;
@@ -249,41 +253,41 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
         if (c.key === "margin") return <span className={`tabular-nums ${v < 0 ? "text-rose-600" : "text-emerald-700"}`}>{Number.isFinite(v) ? `${v.toFixed(1)}%` : "—"}</span>;
         return (
           <span className={`tabular-nums ${c.key === "profit" ? (v < 0 ? "text-rose-600 font-medium" : "text-emerald-700 font-medium") : c.key === "cost" ? "font-medium text-slate-800" : "text-slate-700"}`}>
-            {baht(v, 2)}{c.key === "material" && r.missing > 0 && <span className="block text-[10.5px] text-amber-600" title="วัตถุดิบในสูตรที่ยังไม่มีราคา — ต้นทุนจะต่ำกว่าจริง">ขาดราคา {r.missing}</span>}
+            {baht(v, 2)}{c.key === "material" && r.missing > 0 && <span className="block text-[10.5px] text-amber-600" title={t("วัตถุดิบในสูตรที่ยังไม่มีราคา — ต้นทุนจะต่ำกว่าจริง", "Recipe materials without a price — cost will be understated")}>{t("ขาดราคา", "No price")} {r.missing}</span>}
           </span>
         );
       },
     })),
-    { key: "from", header: "ที่มา", width: "6.5rem",
-      cell: (r) => <span className="text-[11px] text-slate-400">{r.from === "sku" ? "ต้นทุนเฉพาะสี" : r.from === "parent" ? "ต้นทุนทั้งรุ่น" : r.hasBom ? "คิดจากสูตร" : r.buy ? "ราคาซื้อ" : "—"}</span> },
+    { key: "from", header: t("ที่มา", "Source"), width: "6.5rem",
+      cell: (r) => <span className="text-[11px] text-slate-400">{r.from === "sku" ? t("ต้นทุนเฉพาะสี", "Colour cost") : r.from === "parent" ? t("ต้นทุนทั้งรุ่น", "Model cost") : r.hasBom ? t("คิดจากสูตร", "From recipe") : r.buy ? t("ราคาซื้อ", "Purchase price") : "—"}</span> },
   ];
 
   // 💵 กำไรจริงต่อร้าน = ราคาที่ลูกค้าจ่ายบนร้านนั้น − ค่าธรรมเนียมร้าน − ต้นทุน/ชิ้น (lib/parent-prices netProfit)
   type NetCol = { key: string; name: string; code: string; icon: string | null; payOf: (s: Sku) => number | null };
   const netCols: NetCol[] = [
-    ...data.web.map((w): NetCol => ({ key: `web:${w.listing_id}`, name: `เว็บ ${w.shop_name}`, code: "website", icon: null, payOf: (s) => w.web_price ?? s.list_price })),
+    ...data.web.map((w): NetCol => ({ key: `web:${w.listing_id}`, name: `${t("เว็บ", "Web")} ${w.shop_name}`, code: "website", icon: null, payOf: (s) => w.web_price ?? s.list_price })),
     ...data.shops.map((sh): NetCol => ({ key: `shop:${sh.listing_id}`, name: sh.platform_name, code: sh.platform_code, icon: sh.icon_key,
       payOf: (s) => (sh.supported && sh.fetched ? (sh.prices[s.code]?.pay ?? null) : sh.listing_price) })),
   ];
   const netRows = costRows.filter((r) => r.d);
   const netTableCols: MiniColumn<CostRow>[] = [
-    { key: "sku", header: "สี / SKU", width: "minmax(9rem,1.4fr)", cell: (r) => skuCell(r.sku) },
-    { key: "cost", header: "ต้นทุน/ชิ้น", width: "6rem", align: "right", cell: (r) => <span className="tabular-nums text-slate-600">{baht(r.d!.costPP, 2)}</span> },
+    { key: "sku", header: t("สี / SKU", "Colour / SKU"), width: "minmax(9rem,1.4fr)", cell: (r) => skuCell(r.sku) },
+    { key: "cost", header: t("ต้นทุน/ชิ้น", "Cost/pc"), width: "6rem", align: "right", cell: (r) => <span className="tabular-nums text-slate-600">{baht(r.d!.costPP, 2)}</span> },
     ...netCols.map((c): MiniColumn<CostRow> => {
       const fee = fees[c.code] ?? null;
       return {
         key: c.key, width: "7.5rem", align: "right",
         header: (
-          <span className="inline-flex flex-col items-end leading-tight" title={fee ? `ค่าธรรมเนียม ${fee.pct}% + ฿${fee.fixed}/ชิ้น` : "ยังไม่ตั้งค่าธรรมเนียมร้านนี้ (คิดเป็น 0)"}>
+          <span className="inline-flex flex-col items-end leading-tight" title={fee ? t(`ค่าธรรมเนียม ${fee.pct}% + ฿${fee.fixed}/ชิ้น`, `Fee ${fee.pct}% + ฿${fee.fixed}/pc`) : t("ยังไม่ตั้งค่าธรรมเนียมร้านนี้ (คิดเป็น 0)", "No fee set for this shop (counted as 0)")}>
             <span className="inline-flex items-center gap-1">{c.code !== "website" && <PlatformIcon code={c.code} iconKey={c.icon} size={13} />}{c.name}</span>
-            <span className={`text-[10px] font-normal ${fee ? "text-slate-400" : "text-amber-600"}`}>{fee ? `หัก ${fee.pct}%${fee.fixed ? ` + ฿${fee.fixed}` : ""}` : "ยังไม่ตั้งค่าธรรมเนียม"}</span>
+            <span className={`text-[10px] font-normal ${fee ? "text-slate-400" : "text-amber-600"}`}>{fee ? `${t("หัก", "Less")} ${fee.pct}%${fee.fixed ? ` + ฿${fee.fixed}` : ""}` : t("ยังไม่ตั้งค่าธรรมเนียม", "No fee set")}</span>
           </span>
         ),
         cell: (r) => {
           const res = netProfit(c.payOf(r.sku), r.d!.costPP, fee);
           if (!res) return <span className="text-slate-300">—</span>;
           return (
-            <span className="inline-flex flex-col items-end leading-tight" title={`จ่าย ${baht(c.payOf(r.sku), 2)} − ค่าธรรมเนียม ${baht(res.fee, 2)} − ต้นทุน ${baht(r.d!.costPP, 2)}`}>
+            <span className="inline-flex flex-col items-end leading-tight" title={t(`จ่าย ${baht(c.payOf(r.sku), 2)} − ค่าธรรมเนียม ${baht(res.fee, 2)} − ต้นทุน ${baht(r.d!.costPP, 2)}`, `Paid ${baht(c.payOf(r.sku), 2)} − fee ${baht(res.fee, 2)} − cost ${baht(r.d!.costPP, 2)}`)}>
               <span className={`tabular-nums font-medium ${res.net < 0 ? "text-rose-600" : "text-emerald-700"}`}>{baht(res.net, 2)}</span>
               <span className="text-[10.5px] text-slate-400 tabular-nums">{res.marginPct}%</span>
             </span>
@@ -299,87 +303,87 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
       <div className="flex items-center gap-2 flex-wrap rounded-xl border border-slate-200 bg-white px-3 py-2">
         {canEdit && (
           <span className="inline-flex items-center gap-1.5 flex-wrap">
-            <span className="text-xs text-slate-600">ปรับราคากลางทั้งรุ่น ฿</span>
+            <span className="text-xs text-slate-600">{t("ปรับราคากลางทั้งรุ่น ฿", "Set central price for all ฿")}</span>
             <MoneyInput value={bulk} onChange={setBulk} placeholder={skus[0]?.list_price != null ? String(skus[0].list_price) : "0"} className="h-8 w-24 text-right text-sm rounded-md border border-slate-200 px-2" />
-            <label className="inline-flex items-center gap-1 text-[11.5px] text-slate-500"><input type="checkbox" checked={bulkOnlyEmpty} onChange={(e) => setBulkOnlyEmpty(e.target.checked)} /> เฉพาะที่ยังไม่มีราคา</label>
+            <label className="inline-flex items-center gap-1 text-[11.5px] text-slate-500"><input type="checkbox" checked={bulkOnlyEmpty} onChange={(e) => setBulkOnlyEmpty(e.target.checked)} /> {t("เฉพาะที่ยังไม่มีราคา", "Only those without a price")}</label>
             <button type="button" disabled={!(Number(bulk) > 0)} onClick={() => setConfirm({ kind: "bulk" })}
-              className="h-8 px-3 text-xs rounded-md bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-40">ใช้กับ {bulkOnlyEmpty ? "SKU ที่ว่าง" : `ทุก SKU (${skus.length})`}</button>
+              className="h-8 px-3 text-xs rounded-md bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-40">{bulkOnlyEmpty ? t("ใช้กับ SKU ที่ว่าง", "Apply to empty SKUs") : t(`ใช้กับ ทุก SKU (${skus.length})`, `Apply to all SKUs (${skus.length})`)}</button>
           </span>
         )}
-        <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer" title="จำค่าไว้เฉพาะตัวคุณ">
-          <input type="checkbox" checked={warn} onChange={(e) => setPrefs({ ...prefs, warn: e.target.checked })} /> เตือนเมื่อราคาไม่เท่าราคากลาง
+        <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer" title={t("จำค่าไว้เฉพาะตัวคุณ", "Saved just for you")}>
+          <input type="checkbox" checked={warn} onChange={(e) => setPrefs({ ...prefs, warn: e.target.checked })} /> {t("เตือนเมื่อราคาไม่เท่าราคากลาง", "Warn when price differs from central price")}
         </label>
         <button type="button" onClick={() => void load()} className="h-8 px-2 text-xs text-slate-500 border border-slate-200 rounded-md hover:bg-slate-50">🔄</button>
       </div>
 
       {warn && mismatchCount > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          ⚠ ราคาบนร้าน/เว็บไม่เท่าราคากลาง {mismatchCount} จุด (ช่องสีเหลือง) — ราคาบนร้านไม่เปลี่ยนตามเอง: LINE กด “ส่งราคากลาง” ใต้ตาราง · ร้านอื่นกด “แก้บนร้าน”
+          ⚠ {t(`ราคาบนร้าน/เว็บไม่เท่าราคากลาง ${mismatchCount} จุด (ช่องสีเหลือง) — ราคาบนร้านไม่เปลี่ยนตามเอง: LINE กด “ส่งราคากลาง” ใต้ตาราง · ร้านอื่นกด “แก้บนร้าน”`, `${mismatchCount} shop/web prices differ from the central price (yellow cells) — shop prices don't update on their own: for LINE press “Send central price” below the table · for other shops press “Edit on shop”`)}
         </div>
       )}
 
       {/* ราคาขาย */}
       <div className="rounded-xl border border-slate-200 bg-white p-3">
         <MiniTable rows={skus} columns={saleCols} rowKey={(s) => s.id} hideSearch dense countUnit="SKU"
-          title={<span className="text-sm font-medium text-slate-800"><Icon value="🏷️" size={16} className="inline-block align-[-3px] mr-1" />ราคาขาย</span>}
-          groupBy={(s) => s.color || "ไม่ระบุสี"} groupLabel="สี" defaultGrouped={groupByColor} />
+          title={<span className="text-sm font-medium text-slate-800"><Icon value="🏷️" size={16} className="inline-block align-[-3px] mr-1" />{t("ราคาขาย", "Selling prices")}</span>}
+          groupBy={(s) => s.color || t("ไม่ระบุสี", "No colour")} groupLabel={t("สี", "Colour")} defaultGrouped={groupByColor} />
         {(data.shops.length > 0 || data.web.length > 0) && (
           <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
             {data.shops.map((sh) => (
               <span key={sh.listing_id} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 pl-2 pr-1 py-0.5">
                 <PlatformIcon code={sh.platform_code} iconKey={sh.icon_key} size={13} /> {sh.platform_name}
                 {sh.platform_code === "line_shopping" && canPushShop && (
-                  <button type="button" onClick={() => setConfirm({ kind: "line", listing: sh })} className="ml-1 h-6 px-2 rounded-md text-violet-700 hover:bg-violet-50">ส่งราคากลาง ↑</button>
+                  <button type="button" onClick={() => setConfirm({ kind: "line", listing: sh })} className="ml-1 h-6 px-2 rounded-md text-violet-700 hover:bg-violet-50">{t("ส่งราคากลาง ↑", "Send central price ↑")}</button>
                 )}
-                <button type="button" onClick={() => setOpenListing(sh.listing_id)} className="h-6 px-2 rounded-md text-slate-600 hover:bg-slate-50">แก้บนร้าน ›</button>
+                <button type="button" onClick={() => setOpenListing(sh.listing_id)} className="h-6 px-2 rounded-md text-slate-600 hover:bg-slate-50">{t("แก้บนร้าน ›", "Edit on shop ›")}</button>
               </span>
             ))}
-            {data.web.length > 0 && <span className="text-[11px] text-slate-400 self-center">ราคาเว็บ: แก้ในแท็บ “เว็บไซต์” (ว่าง = ตามราคากลาง)</span>}
+            {data.web.length > 0 && <span className="text-[11px] text-slate-400 self-center">{t("ราคาเว็บ: แก้ในแท็บ “เว็บไซต์” (ว่าง = ตามราคากลาง)", "Web prices: edit in the “Website” tab (empty = central price)")}</span>}
           </div>
         )}
-        {data.shops.length === 0 && <p className="mt-2 text-[11px] text-slate-400">ยังไม่มีสินค้าบนร้านที่จับคู่กับรุ่นนี้ — จับคู่/ลงร้านได้ที่แท็บ “แพลตฟอร์ม”</p>}
+        {data.shops.length === 0 && <p className="mt-2 text-[11px] text-slate-400">{t("ยังไม่มีสินค้าบนร้านที่จับคู่กับรุ่นนี้ — จับคู่/ลงร้านได้ที่แท็บ “แพลตฟอร์ม”", "No shop listings matched to this model yet — match/list them in the “Platforms” tab")}</p>}
       </div>
 
       {/* ต้นทุน / กำไร */}
       <div className="rounded-xl border border-slate-200 bg-white p-3">
         {!data.cost_access ? (
-          <div className="text-xs text-slate-500">🔒 คุณไม่มีสิทธิ์ดูต้นทุน — ให้หัวหน้า/แอดมินเปิดสิทธิ์ “ดูต้นทุน” ในหน้าสิทธิ์</div>
+          <div className="text-xs text-slate-500">🔒 {t("คุณไม่มีสิทธิ์ดูต้นทุน — ให้หัวหน้า/แอดมินเปิดสิทธิ์ “ดูต้นทุน” ในหน้าสิทธิ์", "You can't view costs — ask a manager/admin to grant “View cost” on the permissions page")}</div>
         ) : (
           <>
             <div className="flex items-center gap-2 flex-wrap mb-2">
-              <span className="text-sm font-medium text-slate-800"><Icon value="📦" size={16} className="inline-block align-[-3px] mr-1" />ต้นทุน / กำไร</span>
-              <span className="text-[11px] text-slate-400">ต่อชิ้น · สูตรเดียวกับเครื่องคิดต้นทุน</span>
+              <span className="text-sm font-medium text-slate-800"><Icon value="📦" size={16} className="inline-block align-[-3px] mr-1" />{t("ต้นทุน / กำไร", "Cost / profit")}</span>
+              <span className="text-[11px] text-slate-400">{t("ต่อชิ้น · สูตรเดียวกับเครื่องคิดต้นทุน", "Per piece · same formula as the cost calculator")}</span>
               {/* 👁 ใครเห็นต้นทุน/กำไร (สิทธิ์ products.cost.view — ตำแหน่ง + รายคน) · เฉพาะคนจัดการตำแหน่งได้ */}
-              <PermissionAudienceButton permissionKey="products.cost.view" label="ดูต้นทุน / กำไร"
-                note="ติ๊กแล้วบันทึกทันที · เป็นสิทธิ์ “ดูต้นทุน” ตัวเดียวกับ เครื่องคิดต้นทุน · แท็บต้นทุนใบสั่งผลิต · ตีราคาใบออกแบบ · ราคาซื้อจากร้าน · ใบสำคัญจ่าย · ประวัติซื้อขาย — เปลี่ยนที่นี่ = เปลี่ยนทุกที่" />
+              <PermissionAudienceButton permissionKey="products.cost.view" label={t("ดูต้นทุน / กำไร", "View cost / profit")}
+                note={t("ติ๊กแล้วบันทึกทันที · เป็นสิทธิ์ “ดูต้นทุน” ตัวเดียวกับ เครื่องคิดต้นทุน · แท็บต้นทุนใบสั่งผลิต · ตีราคาใบออกแบบ · ราคาซื้อจากร้าน · ใบสำคัญจ่าย · ประวัติซื้อขาย — เปลี่ยนที่นี่ = เปลี่ยนทุกที่", "Saves as soon as you tick · this is the same “View cost” permission used by the cost calculator · MO cost tab · design sheet pricing · supplier purchase prices · payment vouchers · trade history — change it here = change it everywhere")} />
               <span className="ml-auto flex flex-wrap gap-1">
                 {COST_COLUMNS.map((c) => {
                   const on = !hidden.has(c.key);
                   return (
-                    <button key={c.key} type="button" title={on ? "ซ่อนคอลัมน์" : "แสดงคอลัมน์"}
+                    <button key={c.key} type="button" title={on ? t("ซ่อนคอลัมน์", "Hide column") : t("แสดงคอลัมน์", "Show column")}
                       onClick={() => setPrefs({ ...prefs, hiddenCost: on ? [...prefs.hiddenCost, c.key] : prefs.hiddenCost.filter((k) => k !== c.key) })}
-                      className={`h-6 px-2 rounded-full text-[11px] border ${on ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 text-slate-400 line-through"}`}>{c.label}</button>
+                      className={`h-6 px-2 rounded-full text-[11px] border ${on ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 text-slate-400 line-through"}`}>{t(c.label, COST_LABEL_EN[c.key])}</button>
                   );
                 })}
               </span>
             </div>
             <MiniTable rows={costRows} columns={costTableCols} rowKey={(r) => r.sku.id} hideSearch dense countUnit="SKU"
-              groupBy={(r) => r.sku.color || "ไม่ระบุสี"} groupLabel="สี" defaultGrouped={groupByColor} emptyText="ยังไม่มีข้อมูลต้นทุน" />
+              groupBy={(r) => r.sku.color || t("ไม่ระบุสี", "No colour")} groupLabel={t("สี", "Colour")} defaultGrouped={groupByColor} emptyText={t("ยังไม่มีข้อมูลต้นทุน", "No cost data yet")} />
             <p className="mt-2 text-[11px] text-slate-400">
-              ต้นทุน = วัตถุดิบตามสูตรผลิต + ค่าแรง + ค่าอื่น ๆ ที่ตั้งไว้ · ตั้งค่าแรง/ค่าอื่น ๆ แล้วบันทึกเป็นต้นทุนมาตรฐานได้ที่{" "}
-              <a href="/master/cost-calculator" target="_blank" rel="noopener noreferrer" className="text-violet-700 hover:underline">เครื่องคิดต้นทุน ↗</a>
+              {t("ต้นทุน = วัตถุดิบตามสูตรผลิต + ค่าแรง + ค่าอื่น ๆ ที่ตั้งไว้ · ตั้งค่าแรง/ค่าอื่น ๆ แล้วบันทึกเป็นต้นทุนมาตรฐานได้ที่", "Cost = recipe materials + labor + other costs set · set labor/other costs and save as standard cost in the")}{" "}
+              <a href="/master/cost-calculator" target="_blank" rel="noopener noreferrer" className="text-violet-700 hover:underline">{t("เครื่องคิดต้นทุน ↗", "Cost calculator ↗")}</a>
             </p>
             {netCols.length > 0 && netRows.length > 0 && (
               <div className="mt-4 pt-3 border-t border-slate-100">
                 <MiniTable rows={netRows} columns={netTableCols} rowKey={(r) => r.sku.id} hideSearch dense countUnit="SKU"
-                  title={<span className="text-sm font-medium text-slate-800"><Icon value="💵" size={16} className="inline-block align-[-3px] mr-1" />กำไรจริงต่อร้าน <span className="text-[11px] font-normal text-slate-400">หลังหักค่าธรรมเนียม · ต่อชิ้น</span></span>}
+                  title={<span className="text-sm font-medium text-slate-800"><Icon value="💵" size={16} className="inline-block align-[-3px] mr-1" />{t("กำไรจริงต่อร้าน", "Net profit by shop")} <span className="text-[11px] font-normal text-slate-400">{t("หลังหักค่าธรรมเนียม · ต่อชิ้น", "After fees · per piece")}</span></span>}
                   actions={canEdit ? (
                     <button type="button" onClick={() => setFeeDraft(Object.fromEntries(feePlatforms.map((p) => [p.code, { pct: String(fees[p.code]?.pct ?? ""), fixed: String(fees[p.code]?.fixed ?? "") }])))}
-                      className="h-7 px-2.5 text-xs rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50">⚙ ค่าธรรมเนียมร้าน</button>
+                      className="h-7 px-2.5 text-xs rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50">⚙ {t("ค่าธรรมเนียมร้าน", "Shop fees")}</button>
                   ) : undefined}
-                  groupBy={(r) => r.sku.color || "ไม่ระบุสี"} groupLabel="สี" defaultGrouped={groupByColor} />
+                  groupBy={(r) => r.sku.color || t("ไม่ระบุสี", "No colour")} groupLabel={t("สี", "Colour")} defaultGrouped={groupByColor} />
                 {feePlatforms.some((p) => !fees[p.code]) && (
-                  <p className="mt-1.5 text-[11px] text-amber-600">ร้านที่ยังไม่ตั้งค่าธรรมเนียม คิดเป็น 0 — กำไรจริงจะสูงกว่าความจริง · ตั้งครั้งเดียวใช้กับทุกสินค้า</p>
+                  <p className="mt-1.5 text-[11px] text-amber-600">{t("ร้านที่ยังไม่ตั้งค่าธรรมเนียม คิดเป็น 0 — กำไรจริงจะสูงกว่าความจริง · ตั้งครั้งเดียวใช้กับทุกสินค้า", "Shops without a fee count as 0 — net profit will look higher than it is · set once, applies to all products")}</p>
                 )}
               </div>
             )}
@@ -388,11 +392,11 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
       </div>
 
       {feeDraft && (
-        <ERPModal open onClose={() => (feeSaving ? undefined : setFeeDraft(null))} size="md" title="⚙ ค่าธรรมเนียมร้าน"
-          description="ใส่ % ที่ร้านหักจากราคาที่ลูกค้าจ่าย (รวมค่าคอม ค่าธุรกรรม โปรแกรมส่งฟรี ฯลฯ) + บาทต่อชิ้นถ้ามี — ตั้งครั้งเดียว ใช้กับทุกสินค้า"
+        <ERPModal open onClose={() => (feeSaving ? undefined : setFeeDraft(null))} size="md" title={`⚙ ${t("ค่าธรรมเนียมร้าน", "Shop fees")}`}
+          description={t("ใส่ % ที่ร้านหักจากราคาที่ลูกค้าจ่าย (รวมค่าคอม ค่าธุรกรรม โปรแกรมส่งฟรี ฯลฯ) + บาทต่อชิ้นถ้ามี — ตั้งครั้งเดียว ใช้กับทุกสินค้า", "Enter the % the shop deducts from what the customer pays (commission, transaction fees, free-shipping programme, etc.) + baht per piece if any — set once, applies to all products")}
           footer={<div className="flex justify-end gap-2 w-full">
-            <button onClick={() => setFeeDraft(null)} disabled={feeSaving} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">ยกเลิก</button>
-            <button onClick={() => void saveFees()} disabled={feeSaving} className="h-9 px-4 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:opacity-50">{feeSaving ? "กำลังบันทึก…" : "บันทึก"}</button>
+            <button onClick={() => setFeeDraft(null)} disabled={feeSaving} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+            <button onClick={() => void saveFees()} disabled={feeSaving} className="h-9 px-4 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:opacity-50">{feeSaving ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}</button>
           </div>}>
           <div className="space-y-2">
             {feePlatforms.map((p) => (
@@ -402,20 +406,21 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
                   placeholder="0" className="h-8 w-20 text-right rounded-md border border-slate-200 px-2" /> <span className="text-xs text-slate-500">%</span>
                 <span className="text-xs text-slate-400">+ ฿</span>
                 <MoneyInput value={feeDraft[p.code]?.fixed ?? ""} onChange={(raw) => setFeeDraft((d) => d ? { ...d, [p.code]: { pct: d[p.code]?.pct ?? "", fixed: raw } } : d)}
-                  placeholder="0" className="h-8 w-20 text-right rounded-md border border-slate-200 px-2" /> <span className="text-xs text-slate-500">/ชิ้น</span>
+                  placeholder="0" className="h-8 w-20 text-right rounded-md border border-slate-200 px-2" /> <span className="text-xs text-slate-500">{t("/ชิ้น", "/pc")}</span>
               </div>
             ))}
-            <p className="text-[11px] text-slate-400">ดูอัตราจริงได้จากหลังร้านแต่ละแพลตฟอร์ม (ค่าธรรมเนียมการขาย/ค่าธุรกรรม) · มีประวัติว่าใครแก้</p>
+            <p className="text-[11px] text-slate-400">{t("ดูอัตราจริงได้จากหลังร้านแต่ละแพลตฟอร์ม (ค่าธรรมเนียมการขาย/ค่าธุรกรรม) · มีประวัติว่าใครแก้", "Check the actual rates in each platform's seller centre (selling/transaction fees) · changes are logged")}</p>
           </div>
         </ERPModal>
       )}
       {confirm && (
         <ConfirmDialog open onClose={() => (busy ? undefined : setConfirm(null))} onConfirm={() => void runConfirm()} loading={busy}
-          title={confirm.kind === "bulk" ? "ปรับราคากลางทั้งรุ่น" : "ส่งราคากลางขึ้น LINE"}
+          title={confirm.kind === "bulk" ? t("ปรับราคากลางทั้งรุ่น", "Set central price for all") : t("ส่งราคากลางขึ้น LINE", "Send central price to LINE")}
           message={confirm.kind === "bulk"
-            ? `ตั้งราคากลางเป็น ${baht(Number(bulk))} ให้${bulkOnlyEmpty ? " SKU ที่ยังไม่มีราคา" : `ทุก SKU ในรุ่นนี้ (${skus.length} ตัว)`} — ราคาบนร้านจะยังไม่เปลี่ยนจนกว่าจะส่งขึ้นร้าน`
-            : `ส่งราคากลาง (และราคาเต็ม) ของรุ่นนี้ขึ้นร้าน LINE จริง — ลูกค้าจะเห็นราคาใหม่ทันที`}
-          confirmText={confirm.kind === "bulk" ? "ปรับราคา" : "ส่งขึ้น LINE"} variant={confirm.kind === "line" ? "danger" : "default"} />
+            ? t(`ตั้งราคากลางเป็น ${baht(Number(bulk))} ให้${bulkOnlyEmpty ? " SKU ที่ยังไม่มีราคา" : `ทุก SKU ในรุ่นนี้ (${skus.length} ตัว)`} — ราคาบนร้านจะยังไม่เปลี่ยนจนกว่าจะส่งขึ้นร้าน`,
+                `Set the central price to ${baht(Number(bulk))} for ${bulkOnlyEmpty ? "SKUs without a price" : `all SKUs in this model (${skus.length})`} — shop prices won't change until you send them to the shop`)
+            : t(`ส่งราคากลาง (และราคาเต็ม) ของรุ่นนี้ขึ้นร้าน LINE จริง — ลูกค้าจะเห็นราคาใหม่ทันที`, `Send this model's central (and full) prices to the live LINE shop — customers will see the new prices immediately`)}
+          confirmText={confirm.kind === "bulk" ? t("ปรับราคา", "Update price") : t("ส่งขึ้น LINE", "Send to LINE")} variant={confirm.kind === "line" ? "danger" : "default"} />
       )}
       {openListing && <ListingDrawer listingId={openListing} canPublish={can("products.platforms.publish")} onClose={() => { setOpenListing(null); void load(); }} />}
       {priceSku && <SkuPriceModal open skuCode={priceSku.code} skuName={priceSku.name} onClose={() => setPriceSku(null)} onSaved={() => void load()} />}

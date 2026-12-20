@@ -9,7 +9,7 @@
  */
 export type HealthLevel = "required" | "suggest";
 /** href = เปิดหน้าอื่นในแท็บใหม่ (เช่น หน้าตรวจสุขภาพ BOM ของรุ่นนี้) */
-export type HealthItem = { key: string; level: HealthLevel; label: string; field?: string; tab?: string; href?: string };
+export type HealthItem = { key: string; level: HealthLevel; label: string; /** ป้ายอังกฤษ (ว่าง = ใช้ไทย) */ label_en?: string; field?: string; tab?: string; href?: string };
 
 export type ParentHealthFacts = {
   hasCover: boolean;
@@ -31,20 +31,20 @@ export type ParentHealthFacts = {
 
 export function parentHealthChecks(f: ParentHealthFacts): HealthItem[] {
   const out: HealthItem[] = [];
-  if (!f.hasCover) out.push({ key: "no_cover", level: "required", label: "ยังไม่มีรูปปก (ใส่ที่ช่องรูปด้านซ้าย)" });
+  if (!f.hasCover) out.push({ key: "no_cover", level: "required", label: "ยังไม่มีรูปปก (ใส่ที่ช่องรูปด้านซ้าย)", label_en: "No cover image yet (add it in the image box on the left)" });
   // หมวด: ช่องหมวดเก่า (category_id) ถูกซ่อนจากฟอร์มแล้ว → มีหมวดอย่างใดอย่างหนึ่งก็ผ่าน · ว่างทั้งคู่ = พาไปช่องหมวดกลาง (เจ้าของเลือก 2026-11-25)
   const noCategory = !f.hasCategory && !f.hasPlatformCategory;
-  if (noCategory) out.push({ key: "no_category", level: "required", label: "ยังไม่เลือกหมวดหมู่สินค้า (หมวดกลางสำหรับลงขาย)", field: "platform_category_id" });
-  if (f.skuCount === 0) out.push({ key: "no_sku", level: "required", label: "ยังไม่มี SKU ลูก (สี/ไซซ์)" });
-  if (f.skuNoPrice > 0) out.push({ key: "sku_no_price", level: "required", label: `SKU ยังไม่มีราคากลาง ${f.skuNoPrice} ตัว`, tab: "prices" });
-  if (!f.hasDescription) out.push({ key: "no_description", level: "suggest", label: "ยังไม่มีรายละเอียดสินค้า (Description)", field: "description" });
-  if (!f.hasWeight) out.push({ key: "no_weight", level: "suggest", label: "ยังไม่ใส่น้ำหนัก (ใช้คิดค่าส่ง)", field: "weight_g" });
-  if (!f.hasPlatformCategory && !noCategory) out.push({ key: "no_platform_category", level: "suggest", label: "ยังไม่เลือกหมวดกลางสำหรับลงขาย", tab: "platforms" });
-  if (f.skuCount > 0 && !f.hasBom && !f.hasBuyPrice) out.push({ key: "no_cost", level: "suggest", label: "ยังไม่มีต้นทุน (ไม่มีสูตรผลิตและราคาซื้อ)", tab: "prices" });
+  if (noCategory) out.push({ key: "no_category", level: "required", label: "ยังไม่เลือกหมวดหมู่สินค้า (หมวดกลางสำหรับลงขาย)", label_en: "No product category yet (central listing category)", field: "platform_category_id" });
+  if (f.skuCount === 0) out.push({ key: "no_sku", level: "required", label: "ยังไม่มี SKU ลูก (สี/ไซซ์)", label_en: "No child SKUs yet (colour/size)" });
+  if (f.skuNoPrice > 0) out.push({ key: "sku_no_price", level: "required", label: `SKU ยังไม่มีราคากลาง ${f.skuNoPrice} ตัว`, label_en: `${f.skuNoPrice} SKU(s) without a central price`, tab: "prices" });
+  if (!f.hasDescription) out.push({ key: "no_description", level: "suggest", label: "ยังไม่มีรายละเอียดสินค้า (Description)", label_en: "No product description yet", field: "description" });
+  if (!f.hasWeight) out.push({ key: "no_weight", level: "suggest", label: "ยังไม่ใส่น้ำหนัก (ใช้คิดค่าส่ง)", label_en: "No weight yet (used for shipping fees)", field: "weight_g" });
+  if (!f.hasPlatformCategory && !noCategory) out.push({ key: "no_platform_category", level: "suggest", label: "ยังไม่เลือกหมวดกลางสำหรับลงขาย", label_en: "No central listing category yet", tab: "platforms" });
+  if (f.skuCount > 0 && !f.hasBom && !f.hasBuyPrice) out.push({ key: "no_cost", level: "suggest", label: "ยังไม่มีต้นทุน (ไม่มีสูตรผลิตและราคาซื้อ)", label_en: "No cost yet (no BOM and no buying price)", tab: "prices" });
   // สูตรผลิต (เจ้าของเลือก 2026-12-07): ต้องแก้ = แดง · ควรดู = เหลือง → กดแล้วเปิดหน้าตรวจสุขภาพ BOM เฉพาะรุ่น
-  if ((f.bomErrors ?? 0) > 0) out.push({ key: "bom_errors", level: "required", label: `สูตรผลิตมีจุดต้องแก้ ${f.bomErrors} รายการ`, href: f.bomHealthHref });
-  else if ((f.bomWarnings ?? 0) > 0) out.push({ key: "bom_warnings", level: "suggest", label: `สูตรผลิตมีจุดควรดู ${f.bomWarnings} รายการ`, href: f.bomHealthHref });
-  if (f.notListedOn.length > 0) out.push({ key: "not_listed", level: "suggest", label: `ยังไม่ลงขายที่ ${f.notListedOn.join(", ")}`, tab: "platforms" });
+  if ((f.bomErrors ?? 0) > 0) out.push({ key: "bom_errors", level: "required", label: `สูตรผลิตมีจุดต้องแก้ ${f.bomErrors} รายการ`, label_en: `BOM has ${f.bomErrors} issue(s) to fix`, href: f.bomHealthHref });
+  else if ((f.bomWarnings ?? 0) > 0) out.push({ key: "bom_warnings", level: "suggest", label: `สูตรผลิตมีจุดควรดู ${f.bomWarnings} รายการ`, label_en: `BOM has ${f.bomWarnings} point(s) to review`, href: f.bomHealthHref });
+  if (f.notListedOn.length > 0) out.push({ key: "not_listed", level: "suggest", label: `ยังไม่ลงขายที่ ${f.notListedOn.join(", ")}`, label_en: `Not listed yet on ${f.notListedOn.join(", ")}`, tab: "platforms" });
   return out;
 }
 

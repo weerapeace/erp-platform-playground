@@ -11,7 +11,8 @@
  * ไม่ยิง API · หาตัวเลื่อน (scroll container) เองจากกล่องหัวข้อแรก
  * เพิ่ม 2026-12-04 (หน้าแก้สูตร BOM แบบ C): ป้ายจำนวนสีเทา (count) · จุดเหลือง (dot) · จำหัวข้อล่าสุดในเครื่อง (useSectionSpy opts.rememberKey)
  *   แถบชิปติดบนตอนเลื่อน → ห่อ <div className="sticky top-0 z-20 bg-white"> เอง + หัวข้อใส่ scroll-mt ให้พ้นแถบ
- * เพิ่ม 2026-12-20 (หน้าโกดัง QC · เจ้าของเลือก): variant "tiles" = ปุ่มไอคอนใหญ่ + ชื่อใต้ไอคอน · ไอคอนดุ๊กดิ๊กตอนชี้/หัวข้อที่ดูอยู่
+ * เพิ่ม 2026-12-20 (หน้าโกดัง QC · เจ้าของเลือก): variant "tiles" = ปุ่มไอคอนใหญ่ + ชื่อใต้ไอคอน · จัดกลางแถบ · ตัวเลขลอยมุมบนขวา
+ *   ไอคอน Lottie ("a:lt-…" ชุดลิขสิทธิ์เปิด) = เล่นวนตอนเป็นหัวข้อที่ดูอยู่ · เล่นตอนชี้ · ไอคอนเส้นธรรมดา = ดุ๊กดิ๊กแทน
  *   (ปิดเองเมื่อเครื่องตั้ง "ลดการเคลื่อนไหว") · ใช้ JumpSection.icon (ค่าแบบ i:key) · ห่อ sticky เองเหมือน chips
  * เพิ่ม 2026-12-06 (หน้าตั้งค่าคำสั่งพิเศษ สเปก 1.10): useSectionSpy opts.hash = ผูกหัวข้อกับลิงก์ (#templates)
  *   กดเมนู/เลื่อนแล้วลิงก์เปลี่ยนตาม (ไม่เพิ่มประวัติย้อนกลับ) · เปิดลิงก์ที่มี #หัวข้อ / รีเฟรช → เลื่อนไปหัวข้อนั้น (ชนะ rememberKey)
@@ -159,13 +160,14 @@ export function SectionJumpNav({ sections, activeId, onJump, variant = "side", c
 }) {
   if (variant === "tiles") {
     return (
-      <ScrollTabRow activeKey={activeId} className={`gap-2 ${className}`}>
+      <ScrollTabRow activeKey={activeId} className={`gap-2 pt-2 pb-0.5 ${className}`}>
+        <span aria-hidden className="min-w-0 flex-1" />
         {sections.map((s) => {
-          const on = s.id === activeId; const t = TONE[s.tone];
+          const on = s.id === activeId; const t = TONE[s.tone]; const lottie = !!s.icon?.startsWith("a:");
           return (
-            <button key={s.id} type="button" data-tab-key={s.id} data-sjn-tile={on ? "on" : ""} onClick={() => onJump(s.id)} title={s.title ?? s.label} aria-current={on ? "true" : undefined}
+            <button key={s.id} type="button" data-tab-key={s.id} data-sjn-tile={lottie ? "" : on ? "on" : "off"} onClick={() => onJump(s.id)} title={s.title ?? s.label} aria-current={on ? "true" : undefined}
               className={`group relative shrink-0 flex w-16 sm:w-[78px] flex-col items-center gap-1 rounded-xl border px-1 py-1.5 sm:py-2 text-[11px] leading-tight ${on ? `${t.active} ${t.border} font-medium` : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-              <span className="sjn-ico text-[22px] sm:text-[28px] leading-none">{s.icon ? <Icon value={s.icon} /> : <span className={`inline-block w-2 h-2 rounded-full ${t.dot}`} />}</span>
+              <span className="sjn-ico text-[22px] sm:text-[28px] leading-none">{s.icon ? <Icon value={s.icon} size="1em" animate={lottie ? (on ? "loop" : "hover") : undefined} /> : <span className={`inline-block w-2 h-2 rounded-full ${t.dot}`} />}</span>
               <span className="w-full truncate text-center">{s.label}</span>
               {(s.badge || s.count) ? (
                 <span className={`absolute -top-1.5 -right-1 min-w-[1.1rem] rounded-full px-1 text-[10px] font-semibold tabular-nums shadow-sm ${s.badge ? BADGE[s.badge.tone] : "bg-slate-700 text-white"}`}>{s.badge ? s.badge.text : s.count}</span>
@@ -173,7 +175,8 @@ export function SectionJumpNav({ sections, activeId, onJump, variant = "side", c
             </button>
           );
         })}
-        <style>{"@keyframes sjnWiggle{0%,100%{transform:translateY(0) rotate(0)}30%{transform:translateY(-3px) rotate(-7deg)}60%{transform:translateY(0) rotate(5deg)}}[data-sjn-tile]:hover .sjn-ico,[data-sjn-tile=on] .sjn-ico{display:inline-block;animation:sjnWiggle 1.1s ease-in-out infinite}@media (prefers-reduced-motion:reduce){[data-sjn-tile] .sjn-ico{animation:none!important}}"}</style>
+        <span aria-hidden className="min-w-0 flex-1" />
+        <style>{"@keyframes sjnWiggle{0%,100%{transform:translateY(0) rotate(0)}30%{transform:translateY(-3px) rotate(-7deg)}60%{transform:translateY(0) rotate(5deg)}}[data-sjn-tile=off]:hover .sjn-ico,[data-sjn-tile=on] .sjn-ico{display:inline-block;animation:sjnWiggle 1.1s ease-in-out infinite}@media (prefers-reduced-motion:reduce){[data-sjn-tile] .sjn-ico{animation:none!important}}"}</style>
       </ScrollTabRow>
     );
   }

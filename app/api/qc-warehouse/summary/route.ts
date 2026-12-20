@@ -48,20 +48,31 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const trendStart = monthRange(shiftMonth(month, -5)).start;
 
     // ── ตรวจรับ 6 เดือน (เดือนนี้ + เดือนก่อน + แนวโน้ม) ──
-    const recvAudits = await allAudits(admin, ["qc.receive"], trendStart, cur.end);
+    // ยิงพร้อมกัน (เดิมทีละรอบ ~8 รอบ = ช้า · เจ้าของบอก 2026-12-20 "โหลดนาน")
+    const staleBefore = new Date(Date.now() - 7 * 86400_000).toISOString();
+    const [recvAudits, defRes, otherAudits, staleRes] = await Promise.all([
+      allAudits(admin, ["qc.receive"], trendStart, cur.end),
+      admin.from("defect_logs").select("created_at, worker, sku, qty, defect_type, cause, is_active").gte("created_at", cur.start).lt("created_at", cur.end).limit(5000),
+      allAudits(admin, ["qc.repair", "qc.ship"], cur.start, cur.end),
+      admin.from("qc_warehouse_items").select("id", { count: "exact", head: true }).lt("created_at", staleBefore),
+    ]);
+    const staleNow = staleRes.count;
     const woIds = [...new Set(recvAudits.map((a) => a.entity_id).filter((x): x is string => !!x))];
     const woWorker = new Map<string, string | null>();
     const woName = new Map<string, string | null>();
-    for (const ids of chunks(woIds)) {
-      const { data } = await admin.from("mo_work_orders").select("id, assignee_name, product_name").in("id", ids);
-      for (const w of (data ?? []) as { id: string; assignee_name: string | null; product_name: string | null }[]) { woWorker.set(w.id, w.assignee_name); woName.set(w.id, w.product_name); }
-    }
     const userIds = [...new Set(recvAudits.map((a) => a.actor_user_id).filter((x): x is string => !!x))];
     const nameOf = new Map<string, string>();
-    if (userIds.length) {
-      const { data } = await admin.from("user_profiles").select("id, display_name, username").in("id", userIds);
-      for (const p of (data ?? []) as { id: string; display_name: string | null; username: string | null }[]) nameOf.set(p.id, p.display_name || p.username || "—");
-    }
+    await Promise.all([
+      ...chunks(woIds).map(async (ids) => {
+        const { data } = await admin.from("mo_work_orders").select("id, assignee_name, product_name").in("id", ids);
+        for (const w of (data ?? []) as { id: string; assignee_name: string | null; product_name: string | null }[]) { woWorker.set(w.id, w.assignee_name); woName.set(w.id, w.product_name); }
+      }),
+      (async () => {
+        if (!userIds.length) return;
+        const { data } = await admin.from("user_profiles").select("id, display_name, username").in("id", userIds);
+        for (const p of (data ?? []) as { id: string; display_name: string | null; username: string | null }[]) nameOf.set(p.id, p.display_name || p.username || "—");
+      })(),
+    ]);
     const toRecv = (a: Audit): QcRecv => {
       const m = a.metadata ?? {};
       const badArr = Array.isArray(m.bad) ? (m.bad as { qty?: unknown }[]).reduce((t, b) => t + n(b?.qty), 0) : n(m.bad);
@@ -79,10 +90,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const trend = allRecv.map((r) => ({ month: bkkDay(r.at).slice(0, 7), worker: r.worker || "ไม่ระบุ", inspected: r.good + r.bad, bad: r.bad }));
 
     // ── ของเสีย · ซ่อม · ส่งออก (เดือนนี้) ──
-    const [defRes, otherAudits] = await Promise.all([
-      admin.from("defect_logs").select("created_at, worker, sku, qty, defect_type, cause, is_active").gte("created_at", cur.start).lt("created_at", cur.end).limit(5000),
-      allAudits(admin, ["qc.repair", "qc.ship"], cur.start, cur.end),
-    ]);
     if (defRes.error) throw new Error(defRes.error.message);
     const defects: QcDefect[] = ((defRes.data ?? []) as { created_at: string; worker: string | null; sku: string | null; qty: number | null; defect_type: string | null; cause: string | null; is_active: boolean | null }[])
       .filter((d) => d.is_active !== false)
@@ -94,10 +101,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const shipA = otherAudits.filter((a) => a.action === "qc.ship");
     const moNos = [...new Set(shipA.map((a) => s(a.metadata?.mo_no)).filter((x): x is string => !!x))];
     const dueOf = new Map<string, string | null>();
-    for (const ids of chunks(moNos)) {
+    await Promise.all(chunks(moNos).map(async (ids) => {
       const { data } = await admin.from("manufacturing_orders").select("mo_no, due_date").in("mo_no", ids);
       for (const mo of (data ?? []) as { mo_no: string; due_date: string | null }[]) dueOf.set(mo.mo_no, mo.due_date ? String(mo.due_date).slice(0, 10) : null);
-    }
+    }));
     const ships: QcShip[] = shipA.map((a) => {
       const m = a.metadata ?? {}; const mo = s(m.mo_no);
       return { at: a.created_at, wo_id: s(m.wo_id), qty: n(m.qty), mode: s(m.mode) ?? "sales_wh", worker: s(m.worker), sku: s(m.sku), mo_no: mo, due: mo ? dueOf.get(mo) ?? null : null };
@@ -107,14 +114,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const firstRecvAt: Record<string, string> = {};
     for (const r of allRecv) if (r.wo_id && !firstRecvAt[r.wo_id]) firstRecvAt[r.wo_id] = r.at;
     const missing = [...new Set(ships.map((x) => x.wo_id).filter((x): x is string => !!x && !firstRecvAt[x]))];
-    for (const ids of chunks(missing)) {
+    const early = await Promise.all(chunks(missing).map(async (ids) => {
       const { data } = await admin.from("audit_logs").select("entity_id, created_at").eq("action", "qc.receive").in("entity_id", ids).order("created_at").limit(5000);
-      for (const r of (data ?? []) as { entity_id: string; created_at: string }[]) if (!firstRecvAt[r.entity_id]) firstRecvAt[r.entity_id] = r.created_at;
-    }
-
-    // ค้างใน QC ตอนนี้เกิน 7 วัน
-    const staleBefore = new Date(Date.now() - 7 * 86400_000).toISOString();
-    const { count: staleNow } = await admin.from("qc_warehouse_items").select("id", { count: "exact", head: true }).lt("created_at", staleBefore);
+      return (data ?? []) as { entity_id: string; created_at: string }[];
+    }));
+    for (const rows of early) for (const r of rows) if (!firstRecvAt[r.entity_id] || r.created_at < firstRecvAt[r.entity_id]) firstRecvAt[r.entity_id] = r.created_at;
 
     const input = { month, receives, defects, repairs, ships, firstRecvAt, trend, staleNow: staleNow ?? 0 };
     const prevOf = (w: string | null) => { const pr = w ? allRecv.filter((r) => inMonth(r.at, prevMonth) && (r.worker || "ไม่ระบุ") === w) : allRecv.filter((r) => inMonth(r.at, prevMonth)); return { inspected: pr.reduce((t, r) => t + r.good + r.bad, 0), bad: pr.reduce((t, r) => t + r.bad, 0) }; };

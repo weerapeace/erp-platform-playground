@@ -20,7 +20,7 @@ import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { BulkActionBar } from "@/components/bulk-action-bar";
 import { SkuMultiPickerModal } from "@/components/sku-multi-picker";
 import { ScrollTabs } from "@/components/scroll-tabs";
-import { PACK_FLAG_PRESETS, PACK_NOTE_MAX, SET_QTY_MAX } from "@/lib/packaging";
+import { PACK_FLAG_PRESETS, PACK_NOTE_MAX, SET_QTY_MAX, packFlagLabel } from "@/lib/packaging";
 
 const API = "/api/packing/packaging";
 const post = async (body: Record<string, unknown>): Promise<{ ok: boolean; j: Record<string, unknown> }> => {
@@ -513,11 +513,11 @@ export function ParentPackingTab({ parentId }: { parentId: string }) {
         <div className="mt-2 flex flex-wrap gap-1.5">
           {form.pack_flags.map((f) => (
             <span key={f} className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">
-              {f}{edit && <button type="button" onClick={() => setForm((cur) => cur && { ...cur, pack_flags: cur.pack_flags.filter((x) => x !== f) })} aria-label={t(`เอาป้าย ${f} ออก`, `Remove label ${f}`)} className="text-amber-700">×</button>}
+              {packFlagLabel(f, t("th", "en") as "th" | "en")}{edit && <button type="button" onClick={() => setForm((cur) => cur && { ...cur, pack_flags: cur.pack_flags.filter((x) => x !== f) })} aria-label={t(`เอาป้าย ${f} ออก`, `Remove label ${f}`)} className="text-amber-700">×</button>}
             </span>
           ))}
           {edit && PACK_FLAG_PRESETS.filter((f) => !form.pack_flags.includes(f)).map((f) => (
-            <button key={f} type="button" onClick={() => addFlag(f)} className="rounded-full border border-dashed border-amber-300 px-2.5 py-1 text-xs text-amber-800">+ {f}</button>
+            <button key={f} type="button" onClick={() => addFlag(f)} className="rounded-full border border-dashed border-amber-300 px-2.5 py-1 text-xs text-amber-800">+ {packFlagLabel(f, t("th", "en") as "th" | "en")}</button>
           ))}
         </div>
         {edit && (

@@ -59,7 +59,7 @@ import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { tr, getLang } from "@/lib/lang";
 import { hasFieldHistory } from "@/lib/history-fields";
-import { parentSkuExtraTabs, parentSkuPngSlots, parentSkuToolbarExtra } from "./parent-sku-extra-tabs";
+import { PARENT_SKU_FIELD_LANG_DEFAULT, parentSkuExtraTabs, parentSkuPngSlots, parentSkuToolbarExtra } from "./parent-sku-extra-tabs";
 import { resolveDefault, evaluateCondition } from "@/lib/field-helpers";
 import { computeField, formatComputed, type ComputeFormat } from "@/lib/formula";
 import { formatAmount, currencyLabel } from "@/lib/money";
@@ -522,6 +522,9 @@ export type DetailViewCtx = {
 };
 
 export type MasterCRUDConfig = {
+  /** ภาษาเริ่มต้นรายช่อง (ช่องไทยที่มีคู่ ui_style.lang_en) — "app" = ตามภาษาหน้าเว็บ · "th" = ไทยก่อนเสมอ
+   *  ใช้จนกว่าผู้ใช้กดเลือกภาษาเอง (ปุ่มบนฟอร์ม หรือปุ่ม TH/EN ของช่อง) */
+  fieldLangDefault?: Record<string, "app" | "th">;
   /** entity path (เช่น 'customers' → /api/master/customers) */
   apiPath:        string;
   /** ID สำหรับ DataTable saved views + table layout */
@@ -1135,7 +1138,8 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
   // ยังไม่เคยเลือกเอง + หน้าเว็บเป็นอังกฤษ = โชว์ช่องอังกฤษก่อน (ช่องอังกฤษว่าง = ใช้ไทยแทน) · เจ้าของสั่ง 2026-12-14
   const [langAuto, setLangAuto] = useState<boolean>(() => { try { return !localStorage.getItem(langStoreKey); } catch { return true; } });
   const [langMode,    setLangModeRaw] = useState<string>(() => { let v: string | null = null; try { v = localStorage.getItem(langStoreKey); } catch { /* ไม่มีที่เก็บ */ } return v || (getLang() === "en" ? "en" : "th"); });
-  const setLangMode = useCallback((m: string) => { setLangModeRaw(m); setLangAuto(false); try { localStorage.setItem(langStoreKey, m); } catch { /* ไม่จำก็ใช้ได้ */ } }, [langStoreKey]);
+  const [langPicked, setLangPicked] = useState(false);   // กดเลือกภาษาทั้งฟอร์มเองแล้ว (รอบนี้) → ไม่ใช้ fieldLangDefault
+  const setLangMode = useCallback((m: string) => { setLangModeRaw(m); setLangAuto(false); setLangPicked(true); try { localStorage.setItem(langStoreKey, m); } catch { /* ไม่จำก็ใช้ได้ */ } }, [langStoreKey]);
   // ⚙ ภาษาที่แสดง (เจ้าของขอ 2026-11-22 "จะได้ดูไม่รก") — ของฉัน (บัญชี) > ค่าแอดมิน > ทุกภาษา · lib/form-lang-prefs
   const langScope = config.moduleKey ?? config.apiPath;
   const availLangs = useMemo(() => LANG_ORDER.filter((l) => effectiveFields.some((f) => langPairsOf(f).includes(l))), [effectiveFields]);
@@ -1154,7 +1158,10 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
   const effLangMode = effectiveLangMode(langMode, shownLangs);
   const [langField,   setLangField]   = useState<Record<string, string>>({});   // สลับรายช่อง (key = ช่องไทย) ทับค่าตั้งต้น — ปุ่ม TH/EN ที่หัวข้อช่อง (โหมดภาษาเดียว)
   /** ภาษาที่ช่องนี้กำลังแสดง (โหมดภาษาเดียว) — ภาษาที่ถูกปิดไว้ = ไทย */
-  const fieldLang = (k: string): string => { const v = langField[k] ?? effLangMode; return v === "th" || shownLangs.includes(v) ? v : "th"; };
+  const fieldLang = (k: string): string => {
+    const def = langPicked ? undefined : config.fieldLangDefault?.[k];
+    const byDef = def === "th" ? "th" : def === "app" ? (getLang() === "en" ? "en" : "th") : undefined;
+    const v = langField[k] ?? byDef ?? effLangMode; return v === "th" || shownLangs.includes(v) ? v : "th"; };
   /** แอดมินตั้งค่าเริ่มต้นของทุกคน (ui_config admin_form_langs) — อ่านค่าล่าสุดก่อนเขียน ไม่ทับฟอร์มอื่น · audit ที่ API */
   const saveTeamLangs = async (langs: string[] | null) => {
     setTeamLangSaving(true);
@@ -3819,7 +3826,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                 const m0 = fieldLang(f.key);
                 const cur0 = m0 === "th" ? undefined : pairs.find((p) => p.l === m0);
                 // โหมดอังกฤษอัตโนมัติ: ช่องอังกฤษยังว่าง (และยังไม่ได้กดเลือกภาษาช่องนี้เอง) → โชว์ไทยแทน
-                const fallback = !!cur0 && langAuto && !langField[f.key] && !filled(cur0);
+                const fallback = !!cur0 && (langAuto || (!langPicked && config.fieldLangDefault?.[f.key] === "app")) && !langField[f.key] && !filled(cur0);
                 const m = fallback ? "th" : m0;
                 const cur = fallback ? undefined : cur0;
                 const gear = namePartsBtn(f, en);
@@ -4544,6 +4551,7 @@ export function MasterRecordDrawer({
         ? ({ recordId }) => <ProductSampleImages kind="sku" recordId={recordId} />
         : undefined,
       // Parent SKU → แท็บ "🛍 เว็บไซต์" · SKU → แท็บ "🏪 ร้านที่จำหน่าย" (ของกลาง: โผล่ทุก drawer SKU ไม่ว่าเปิดจากตาราง/แท็ก/การ์ด)
+      ...(moduleKey === "parent-skus-v2" ? { fieldLangDefault: PARENT_SKU_FIELD_LANG_DEFAULT } : {}),
       extraTabs: moduleKey === "parent-skus-v2"
         ? parentSkuExtraTabs()   // ชุดกลาง — ตรงกับหน้า /master/parent-skus (components/master-crud/parent-sku-extra-tabs)
         : moduleKey === "skus-v2"

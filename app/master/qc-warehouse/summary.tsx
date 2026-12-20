@@ -7,7 +7,8 @@
  *   ข้อมูล = GET /api/qc-warehouse/summary (ตัวคำนวณ lib/qc-monthly-summary) · พิมพ์ = /print/qc-monthly
  *   ใช้ของกลาง: MiniTable · StackedBarChart · LineCompareChart · SearchableSelect · state-views · Icon · useUserPref
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MonthNav } from "@/components/month-nav";
 import { MiniTable } from "@/components/mini-table";
 import { LineCompareChart, StackedBarChart } from "@/components/charts";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -59,15 +60,25 @@ export default function QcMonthlySummary() {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
+  // จำเดือนที่เปิดแล้ว (สลับกลับไปเดือนเดิม = ขึ้นทันที แล้วค่อยเช็กของใหม่เงียบ ๆ) · กันผลเก่ามาทับเมื่อกดเปลี่ยนเดือนรัว ๆ
+  const cache = useRef(new Map<string, { summary: QcMonthSummary; workers: string[] }>());
+  const seq = useRef(0);
+  const load = useCallback(async (force = false) => {
+    const key = `${month}|${worker}`;
+    const hit = cache.current.get(key);
+    if (hit) setData(hit);
+    if (hit && !force) { setErr(null); setLoading(false); }
+    const my = ++seq.current;
     setLoading(true); setErr(null);
     try {
       const r = await apiFetch(`/api/qc-warehouse/summary?month=${month}${worker ? `&worker=${encodeURIComponent(worker)}` : ""}`);
       const j = await r.json();
       if (!r.ok || !j.summary) throw new Error(j.error || t("โหลดสรุปไม่สำเร็จ", "Could not load summary"));
-      setData({ summary: j.summary, workers: j.workers ?? [] });
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
-    finally { setLoading(false); }
+      const v = { summary: j.summary as QcMonthSummary, workers: (j.workers ?? []) as string[] };
+      cache.current.set(key, v);
+      if (my === seq.current) setData(v);
+    } catch (e) { if (my === seq.current && !hit) setErr(e instanceof Error ? e.message : String(e)); }
+    finally { if (my === seq.current) setLoading(false); }
   }, [month, worker, t]);
   useEffect(() => { void load(); }, [load]);
 
@@ -91,12 +102,9 @@ export default function QcMonthlySummary() {
     <div className="space-y-3">
       {/* แถบเลือกเดือน / ช่าง / พิมพ์ */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1">
-          <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} title={t("เดือนก่อน", "Previous month")} className="h-9 w-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><Icon value="i:chevron-left" /></button>
-          <span className="min-w-[9.5rem] text-center text-sm font-semibold text-slate-700">{monthLabel(month, lang)}</span>
-          <button type="button" onClick={() => setMonth(shiftMonth(month, 1))} disabled={isNow} title={t("เดือนถัดไป", "Next month")} className="h-9 w-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Icon value="i:chevron-right" /></button>
-          {!isNow && <button type="button" onClick={() => setMonth(thisMonth())} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50">{t("เดือนนี้", "This month")}</button>}
-        </div>
+        {/* ตัวเลือกเดือนกลาง (เดิมทำปุ่มเอง ไอคอนเบี้ยว · เจ้าของบอก 2026-12-20) · ไม่ให้เลือกเดือนอนาคต */}
+        <MonthNav value={month} onChange={(m) => setMonth(m > thisMonth() ? thisMonth() : m)} />
+        {loading && s && <span className="inline-flex items-center gap-1 text-xs text-slate-400"><Icon value="i:loader-2" className="animate-spin" />{t("กำลังอัปเดต…", "Updating…")}</span>}
         <div className="w-48">
           <SearchableSelect value={worker} onChange={setWorker} placeholder={t("ทุกช่าง", "All workers")}
             options={[{ value: "", label: t("ทุกช่าง", "All workers") }, ...(data?.workers ?? []).map((w) => ({ value: w, label: w }))]} />

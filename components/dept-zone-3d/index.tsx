@@ -8,6 +8,8 @@
  *   (ใช้ระบบโซนสีเดิม ไม่มีระบบโซนที่ 2 · ช่อง department_id ใน erp_wh_floor_zones)
  * ทำอะไรได้: ดูอย่างเดียว (หมุน/ซูม/2D) · หลายชั้น = ชิปสลับชั้น · ปุ่ม "คลังเต็ม" ไปผังทั้งตึก · ย่อ/กางจำต่อคน
  *   holders = ชั้นวาง/ตู้ที่หน้าแผนกผูกไว้ → แผ่นสีความแน่นใต้ชั้นวาง + ป้ายจำนวน · แตะชั้นวาง = onPickHolder(id)
+ *   กล่อง (2026-12-20 โหมดจัดการสถานะ QC): boxColors = ทาสีกล่องตาม id (เช่น สีสถานะ) · activeBox = กรอบเน้น · แตะกล่อง = onPickBox(id)
+ *   reloadKey เปลี่ยน = โหลดผังใหม่ (หน้าแผนกเพิ่ง loadWarehouseLayout(true) หลังเพิ่ม/ลบกล่อง)
  * ห้ามใช้เมื่อ: ต้องการจัดผัง/แก้ของในช่อง — ใช้หน้า /inventory/layout (WarehouseView) แทน
  * ข้อมูล: loadWarehouseLayout (GET /api/inventory/layout · สิทธิ์ stock.view · จำไว้ 1 นาทีร่วมกับป๊อปเลือกช่อง) · ไม่บันทึกอะไรเอง
  */
@@ -40,7 +42,7 @@ export type DeptZoneHolder = {
   capacity?: number | null;
 };
 
-export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onPickHolder, prefKey, className = "" }: {
+export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onPickHolder, boxColors, activeBox = null, onPickBox, reloadKey, prefKey, className = "" }: {
   /** รหัสแผนก (departments.code เช่น "QC") หรือ id */
   dept: string;
   title?: string;
@@ -48,6 +50,14 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
   /** ชั้นวางที่กำลังกรองอยู่ (กรอบเน้น) */
   activeHolder?: string | null;
   onPickHolder?: (id: string | null) => void;
+  /** ทาสีกล่องตาม id (ทับสีตามสินค้า) · ไม่ใส่ = สีเดิม */
+  boxColors?: Record<string, string>;
+  /** กล่องที่เลือกอยู่ (กรอบเน้น) */
+  activeBox?: string | null;
+  /** แตะกล่องในภาพ */
+  onPickBox?: (id: string) => void;
+  /** เปลี่ยนค่า = โหลดผังใหม่ */
+  reloadKey?: number;
   /** คีย์จำย่อ/กางต่อคน (ค่าเริ่ม dept_zone3d_open:<dept>) */
   prefKey?: string;
   className?: string;
@@ -75,6 +85,7 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
     finally { setLoading(false); }
   };
   useEffect(() => { if (open && !data && !loading) void load(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (reloadKey && open) void load(); }, [reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dep = useMemo(() => (data ? findDepartment(data.departments ?? [], dept) : null), [data, dept]);
   const pieces = useMemo(() => (data && dep ? deptZonePieces(data.zones, dep.id, data.stockZones, data.zoneColors ?? {}) : []), [data, dep]);
@@ -88,8 +99,9 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
     if (!data || !fid) return null;
     const r = zoneBounds(pieces, fid);
     if (!r) return null;
-    const hits = activeHolder ? [activeHolder] : [];
-    const m = floorModel(data, fid, { ...view.modelFlags, editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: null, boxes: data.boxes ?? [], binItems: data.binItems ?? [], boxTypes: data.boxTypes, fillStock: data.fillStock, hits });
+    const hits = [activeHolder, activeBox].filter((x): x is string => !!x);
+    const boxes = boxColors ? (data.boxes ?? []).map((b) => (boxColors[b.id] ? { ...b, color: boxColors[b.id] } : b)) : data.boxes ?? [];
+    const m = floorModel(data, fid, { ...view.modelFlags, editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: null, boxes, binItems: data.binItems ?? [], boxTypes: data.boxTypes, fillStock: data.fillStock, hits });
     // แผ่นสีความแน่นใต้ชั้นวางที่ผูกไว้ + ป้าย "ชื่อ · n/ความจุ"
     const extra: StagePlate[] = [];
     const labels = [...m.labels];
@@ -101,11 +113,12 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
       labels.push({ text: `${h.label} · ${h.count}${h.capacity ? `/${h.capacity}` : ""}`, x: g.pos_x + g.width / 2, y: g.pos_y + g.depth / 2, z: 2.3, size: 0.9, bg: tone?.color ?? "#185FA5", color: "#FFFFFF" });
     }
     return cropModel({ ...m, labels }, r, `${dept}:${fid}`, extra);
-  }, [data, fid, pieces, holders, activeHolder, dept, view.modelFlags.fullWalls, view.modelFlags.solidWalls, view.modelFlags.tinyWalls, view.modelFlags.hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, fid, pieces, holders, activeHolder, activeBox, boxColors, dept, view.modelFlags.fullWalls, view.modelFlags.solidWalls, view.modelFlags.tinyWalls, view.modelFlags.hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (p: string | null) => {
-    if (!onPickHolder) return;
     const pk = p ? parsePick(p) : null;
+    if (pk?.kind === "box" && onPickBox) { onPickBox(pk.id); return; }
+    if (!onPickHolder) return;
     const id = pk && (pk.kind === "rack" || pk.kind === "item") ? pk.id : null;
     onPickHolder(id && holders.some((h) => h.id === id) ? (id === activeHolder ? null : id) : null);
   };

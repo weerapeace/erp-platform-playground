@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Attachment } from "@/app/api/attachments/route";
 import { ERPModal } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
+import { useT } from "@/components/i18n";
 
 type Tool = "select" | "pen" | "arrow" | "text" | "box";
 type Point = { x: number; y: number };
@@ -159,13 +160,14 @@ function fitCanvas(naturalWidth: number, naturalHeight: number) {
 }
 
 export function ImageMarkupButton({ sourceUrl, fileName = "image", entityType, entityId, actor, onSaved, triggerClassName, compact = true }: ImageMarkupButtonProps) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" title="แก้รูป / วาดกำกับ"
+      <button type="button" title={t("แก้รูป / วาดกำกับ", "Edit image / annotate")}
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(true); }}
         className={triggerClassName ?? "inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-50"}>
-        <IconEdit />{!compact && <span>แก้รูป</span>}
+        <IconEdit />{!compact && <span>{t("แก้รูป", "Edit image")}</span>}
       </button>
       {open && (
         <ImageMarkupEditorModal sourceUrl={sourceUrl} fileName={fileName} entityType={entityType} entityId={entityId}
@@ -181,6 +183,7 @@ export function ImageMarkupEditorModal({ sourceUrl, fileName, entityType = "", e
   onClose: () => void; onSaved?: (attachment?: Attachment) => void | Promise<void>;
   onExport?: (file: File) => Promise<void>;
 }) {
+  const t = useT();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const drawingRef = useRef(false);
@@ -262,7 +265,7 @@ export function ImageMarkupEditorModal({ sourceUrl, fileName, entityType = "", e
     setLoading(true); setError(null);
     const image = new Image(); image.crossOrigin = "anonymous";
     image.onload = () => { if (cancelled) return; imageRef.current = image; setCanvasSize(fitCanvas(image.naturalWidth || image.width, image.naturalHeight || image.height)); setLoading(false); };
-    image.onerror = () => { if (cancelled) return; setError("โหลดรูปไม่สำเร็จ ลองเปิดรูปใหม่หรืออัปโหลดรูปอีกครั้ง"); setLoading(false); };
+    image.onerror = () => { if (cancelled) return; setError(t("โหลดรูปไม่สำเร็จ ลองเปิดรูปใหม่หรืออัปโหลดรูปอีกครั้ง", "Couldn't load the image. Try reopening it or uploading it again")); setLoading(false); };
     image.src = sourceUrl;
     return () => { cancelled = true; };
   }, [sourceUrl]);
@@ -341,25 +344,25 @@ export function ImageMarkupEditorModal({ sourceUrl, fileName, entityType = "", e
 
   const commitText = () => {
     if (!textEdit) return;
-    const t = textEdit.value.trim();
-    if (t) commit([...objectsRef.current, { id: newId(), type: "text", at: textEdit.at, text: t, color, fontSize }]);
+    const txt = textEdit.value.trim();
+    if (txt) commit([...objectsRef.current, { id: newId(), type: "text", at: textEdit.at, text: txt, color, fontSize }]);
     setTextEdit(null);
   };
 
   const saveEditedImage = async () => {
     const image = imageRef.current;
-    if (!image || objects.length === 0) { setError("ยังไม่มีจุดที่แก้ไขบนรูป"); return; }
+    if (!image || objects.length === 0) { setError(t("ยังไม่มีจุดที่แก้ไขบนรูป", "Nothing has been drawn on the image yet")); return; }
     setSaving(true); setError(null);
     try {
       const naturalWidth = image.naturalWidth || image.width, naturalHeight = image.naturalHeight || image.height;
       const output = document.createElement("canvas");
       output.width = naturalWidth; output.height = naturalHeight;
-      const ctx = output.getContext("2d"); if (!ctx) throw new Error("เปิด canvas ไม่สำเร็จ");
+      const ctx = output.getContext("2d"); if (!ctx) throw new Error(t("เปิด canvas ไม่สำเร็จ", "Couldn't open the canvas"));
       ctx.drawImage(image, 0, 0, naturalWidth, naturalHeight);
       const scaleX = naturalWidth / canvasSize.width, scaleY = naturalHeight / canvasSize.height;
       for (const obj of objects) drawMarkupObject(ctx, obj, scaleX, scaleY);
       const blob = await new Promise<Blob>((resolve, reject) => {
-        try { output.toBlob((b) => b ? resolve(b) : reject(new Error("สร้างไฟล์รูปไม่สำเร็จ")), "image/png", 0.95); } catch (err) { reject(err); }
+        try { output.toBlob((b) => b ? resolve(b) : reject(new Error(t("สร้างไฟล์รูปไม่สำเร็จ", "Couldn't create the image file"))), "image/png", 0.95); } catch (err) { reject(err); }
       });
       const baseName = fileName.replace(/\.[^.]+$/, "") || "image";
       if (onExport) { await onExport(new File([blob], `${baseName}-marked.png`, { type: "image/png" })); onClose(); return; }
@@ -369,75 +372,75 @@ export function ImageMarkupEditorModal({ sourceUrl, fileName, entityType = "", e
       if (actor) fd.append("actor", actor);
       const res = await apiFetch("/api/attachments", { method: "POST", body: fd });
       const json = (await res.json()) as UploadResponse;
-      if (!res.ok || json.error) throw new Error(json.error || "บันทึกรูปที่แก้แล้วไม่สำเร็จ");
+      if (!res.ok || json.error) throw new Error(json.error || t("บันทึกรูปที่แก้แล้วไม่สำเร็จ", "Couldn't save the edited image"));
       const saved = Array.isArray(json.data) ? json.data[0] : json.data;
       await onSaved?.(saved); onClose();
-    } catch (err) { setError(err instanceof Error ? err.message : "บันทึกรูปที่แก้แล้วไม่สำเร็จ"); }
+    } catch (err) { setError(err instanceof Error ? err.message : t("บันทึกรูปที่แก้แล้วไม่สำเร็จ", "Couldn't save the edited image")); }
     finally { setSaving(false); }
   };
 
   const hasChanges = objects.length > 0 || draft !== null;
   const canUndo = undoRef.current.length > 0, canRedo = redoRef.current.length > 0;
 
-  const ToolBtn = ({ t, label }: { t: Tool; label: string }) => (
-    <button type="button" onClick={() => { setTool(t); setTextEdit(null); if (t !== "select") setSelectedId(null); }}
-      className={`h-9 rounded-lg px-3 text-sm font-medium transition-colors ${tool === t ? "bg-slate-900 text-white" : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"}`}>
+  const ToolBtn = ({ tl, label }: { tl: Tool; label: string }) => (
+    <button type="button" onClick={() => { setTool(tl); setTextEdit(null); if (tl !== "select") setSelectedId(null); }}
+      className={`h-9 rounded-lg px-3 text-sm font-medium transition-colors ${tool === tl ? "bg-slate-900 text-white" : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"}`}>
       {label}
     </button>
   );
 
   return (
-    <ERPModal open onClose={onClose} title="แก้รูป / วาดกำกับ"
-      description="เลือกเครื่องมือ → คลิก/ลากบนรูป · กด ‘เลือก’ เพื่อลากย้าย/ลบทีละชิ้น · Ctrl+Z ย้อนกลับ · บันทึกเป็นไฟล์แนบใหม่ (รูปต้นฉบับยังอยู่)"
+    <ERPModal open onClose={onClose} title={t("แก้รูป / วาดกำกับ", "Edit image / annotate")}
+      description={t("เลือกเครื่องมือ → คลิก/ลากบนรูป · กด ‘เลือก’ เพื่อลากย้าย/ลบทีละชิ้น · Ctrl+Z ย้อนกลับ · บันทึกเป็นไฟล์แนบใหม่ (รูปต้นฉบับยังอยู่)", "Pick a tool → click/drag on the image · use ‘Select’ to move/delete one piece · Ctrl+Z to undo · saves as a new attachment (the original stays)")}
       size="xl" storageKey="image-markup-editor" hasUnsavedChanges={hasChanges && !saving}
       footer={(
         <>
           <button type="button" onClick={() => commit([])} disabled={!hasChanges || saving}
-            className="h-9 px-4 text-sm font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50">ล้าง</button>
+            className="h-9 px-4 text-sm font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50">{t("ล้าง", "Clear")}</button>
           <button type="button" onClick={saveEditedImage} disabled={objects.length === 0 || saving || loading}
             className="h-9 px-4 text-sm font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50">
-            {saving ? "กำลังบันทึก..." : "บันทึกเป็นรูปใหม่"}</button>
+            {saving ? t("กำลังบันทึก...", "Saving...") : t("บันทึกเป็นรูปใหม่", "Save as new image")}</button>
         </>
       )}>
       <div className="space-y-4">
         {/* แถวเครื่องมือ */}
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-          <ToolBtn t="select" label="🖐 เลือก" />
-          <ToolBtn t="pen" label="✏️ วาด" />
-          <ToolBtn t="arrow" label="↗ ลูกศร" />
-          <ToolBtn t="text" label="ก ข้อความ" />
-          <ToolBtn t="box" label="▢ กล่อง" />
+          <ToolBtn tl="select" label={`🖐 ${t("เลือก", "Select")}`} />
+          <ToolBtn tl="pen" label={`✏️ ${t("วาด", "Draw")}`} />
+          <ToolBtn tl="arrow" label={`↗ ${t("ลูกศร", "Arrow")}`} />
+          <ToolBtn tl="text" label={t("ก ข้อความ", "T Text")} />
+          <ToolBtn tl="box" label={`▢ ${t("กล่อง", "Box")}`} />
           <span className="mx-1 h-6 w-px bg-slate-200" />
           {/* undo / redo */}
-          <button type="button" onClick={undo} disabled={!canUndo} title="ย้อนกลับ (Ctrl+Z)" className="h-9 px-3 text-sm rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40">↶</button>
-          <button type="button" onClick={redo} disabled={!canRedo} title="ทำซ้ำ (Ctrl+Y)" className="h-9 px-3 text-sm rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40">↷</button>
-          {selectedId && <button type="button" onClick={deleteSelected} title="ลบชิ้นที่เลือก (Delete)" className="h-9 px-3 text-sm rounded-lg border border-rose-300 bg-white text-rose-600 hover:bg-rose-50">🗑 ลบที่เลือก</button>}
+          <button type="button" onClick={undo} disabled={!canUndo} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} className="h-9 px-3 text-sm rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40">↶</button>
+          <button type="button" onClick={redo} disabled={!canRedo} title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")} className="h-9 px-3 text-sm rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40">↷</button>
+          {selectedId && <button type="button" onClick={deleteSelected} title={t("ลบชิ้นที่เลือก (Delete)", "Delete selected piece (Delete)")} className="h-9 px-3 text-sm rounded-lg border border-rose-300 bg-white text-rose-600 hover:bg-rose-50">🗑 ลบที่เลือก</button>}
         </div>
 
         {/* แถวสี + ขนาด */}
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-          <span className="text-xs font-medium text-slate-600">สี</span>
+          <span className="text-xs font-medium text-slate-600">{t("สี", "Color")}</span>
           <div className="flex items-center gap-1.5">
             {SWATCHES.map((c) => (
               <button key={c} type="button" onClick={() => setColor(c)} title={c}
                 className={`h-7 w-7 rounded-full border ${color.toLowerCase() === c ? "ring-2 ring-offset-1 ring-slate-700 border-white" : "border-slate-300"}`}
                 style={{ backgroundColor: c }} />
             ))}
-            <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title="สีเอง" className="h-7 w-8 rounded border border-slate-200 bg-white p-0.5" />
+            <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title={t("สีเอง", "Custom color")} className="h-7 w-8 rounded border border-slate-200 bg-white p-0.5" />
           </div>
           <span className="mx-1 h-6 w-px bg-slate-200" />
-          <span className="text-xs font-medium text-slate-600">ขนาด</span>
+          <span className="text-xs font-medium text-slate-600">{t("ขนาด", "Size")}</span>
           <div className="inline-flex overflow-hidden rounded-lg border border-slate-200">
             {(["s", "m", "l"] as SizeLevel[]).map((lv) => (
               <button key={lv} type="button" onClick={() => setSizeLevel(lv)}
                 className={`h-9 px-3 text-sm font-medium border-l first:border-l-0 border-slate-200 ${sizeLevel === lv ? "bg-slate-900 text-white" : "bg-white text-slate-700 hover:bg-slate-100"}`}>
-                {lv === "s" ? "เล็ก" : lv === "m" ? "กลาง" : "ใหญ่"}
+                {lv === "s" ? t("เล็ก", "S") : lv === "m" ? t("กลาง", "M") : t("ใหญ่", "L")}
               </button>
             ))}
           </div>
           {tool === "box" && (
             <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
-              <input type="checkbox" checked={fillBox} onChange={(e) => setFillBox(e.target.checked)} /> เติมสีอ่อนในกล่อง
+              <input type="checkbox" checked={fillBox} onChange={(e) => setFillBox(e.target.checked)} /> {t("เติมสีอ่อนในกล่อง", "Light fill inside box")}
             </label>
           )}
         </div>
@@ -447,7 +450,7 @@ export function ImageMarkupEditorModal({ sourceUrl, fileName, entityType = "", e
         <div className="overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3">
           <div className="flex min-h-[360px] items-center justify-center">
             {loading ? (
-              <div className="text-sm text-slate-500">กำลังโหลดรูป...</div>
+              <div className="text-sm text-slate-500">{t("กำลังโหลดรูป...", "Loading image...")}</div>
             ) : (
               <div className="relative inline-block">
                 <canvas ref={canvasRef} width={canvasSize.width} height={canvasSize.height}
@@ -459,7 +462,7 @@ export function ImageMarkupEditorModal({ sourceUrl, fileName, entityType = "", e
                     onChange={(e) => setTextEdit((s) => s ? { ...s, value: e.target.value } : s)}
                     onKeyDown={(e) => { if (e.key === "Enter") commitText(); if (e.key === "Escape") setTextEdit(null); }}
                     onBlur={commitText}
-                    placeholder="พิมพ์แล้ว Enter"
+                    placeholder={t("พิมพ์แล้ว Enter", "Type, then Enter")}
                     style={{ position: "absolute", left: textEdit.at.x, top: textEdit.at.y, color, fontSize: `${fontSize}px`, fontWeight: 700, lineHeight: 1.1, minWidth: 60 }}
                     className="bg-white/70 outline-none border border-dashed border-blue-400 rounded px-0.5" />
                 )}
@@ -469,7 +472,7 @@ export function ImageMarkupEditorModal({ sourceUrl, fileName, entityType = "", e
         </div>
 
         <p className="text-xs text-slate-500">
-          💡 ข้อความ: เลือก “ข้อความ” แล้วคลิกตรงที่อยากใส่ → พิมพ์ได้เลย · ย้าย/ลบ: เลือก “🖐 เลือก” แล้วคลิกชิ้นนั้น → ลากย้าย หรือกด Delete
+          💡 {t("ข้อความ: เลือก “ข้อความ” แล้วคลิกตรงที่อยากใส่ → พิมพ์ได้เลย · ย้าย/ลบ: เลือก “🖐 เลือก” แล้วคลิกชิ้นนั้น → ลากย้าย หรือกด Delete", "Text: choose “Text” and click where you want it → just type · Move/delete: choose “🖐 Select”, click the piece → drag it or press Delete")}
         </p>
       </div>
     </ERPModal>

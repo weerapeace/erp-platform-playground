@@ -8,7 +8,11 @@ export const ORL_SETTINGS_SKEY = "online_receive_line_bot";
 
 export type OrlMsgKey =
   | "trial_badge" | "confirm_q" | "pick_guess" | "no_qty" | "found_hint" | "trial_help" | "not_found" | "over"
-  | "ask_sale" | "ask_sale_bad" | "done_presale" | "done_qc_only" | "done_qc_sale" | "undo_hint" | "undone" | "not_linked" | "no_perm" | "edited" | "moved";
+  | "ask_sale" | "ask_sale_bad" | "done_presale" | "done_qc_only" | "done_qc_sale" | "undo_hint" | "undone" | "not_linked" | "no_perm"
+  | "off_hours" | "off_hours_en" | "undo_pick" | "edited" | "moved";
+
+/** โหมดนอกเวลา: reply = ตอบข้อความนอกเวลา · silent = เงียบ */
+export type OrlOffMode = "reply" | "silent";
 
 export type OrlSettings = {
   require_trigger: boolean;
@@ -32,6 +36,16 @@ export type OrlSettings = {
   trial_no_perm: boolean;
   sample_count: number;
   undo_minutes: number;
+  // ⏰ หมวดเวลา (เจ้าของเลือก 2026-12-20 · แบบในตัวอย่าง + ข้อเสนอ 1-5)
+  link_minutes: number;      // ลิงก์หน้าเล็กใช้ได้นาน (นาที · อย่างน้อยเท่าเวลายกเลิก)
+  recent_days: number;       // แท็บ "รับแล้ว" ดู/ย้อนได้ย้อนหลังกี่วัน
+  hours_on: boolean;         // จำกัดช่วงเวลาที่บอทตอบ
+  hours_from: string;        // "HH:MM" เวลาไทย
+  hours_to: string;          // "HH:MM" (ข้ามเที่ยงคืนได้)
+  hours_days: number[];      // วันที่เปิด 0=อา … 6=ส
+  holidays: string[];        // วันหยุดพิเศษ "YYYY-MM-DD" (ปิดทั้งวัน)
+  off_mode: OrlOffMode;
+  boss_anytime: boolean;     // หัวหน้า (สิทธิ์ปรับสต็อก) + แอดมิน ใช้นอกเวลาได้
   edit_scope: "day" | "minutes";  // แก้/ย้อนรายการได้ถึงเมื่อไหร่: day = ถึงเที่ยงคืนวันที่รับ (ค่าเริ่ม · เจ้าของเลือก 2026-12-20) · minutes = ตาม undo_minutes
   edit_words: string[];      // "แก้ WK44 25" = แก้จำนวนรวมของใบล่าสุดของคนพิมพ์
   move_words: string[];      // "ย้าย WK44 WK45" = ใส่รหัสผิด ย้ายไปรหัสที่ถูก
@@ -56,6 +70,9 @@ export const ORL_MSG_LABEL: Record<OrlMsgKey, { th: string; en: string; vars: st
   undone: { th: "ย้อนแล้ว", en: "Undone", vars: "{รหัส}" },
   not_linked: { th: "ยังไม่ผูกไลน์", en: "LINE not linked", vars: "{ลิงก์ผูก}" },
   no_perm: { th: "ไม่มีสิทธิ์รับ QC", en: "No QC permission", vars: "{ชื่อ}" },
+  off_hours: { th: "นอกเวลาทำการ", en: "Outside working hours", vars: "{เวลา}" },
+  off_hours_en: { th: "นอกเวลาทำการ (อังกฤษ · ใส่แล้วต่อท้ายข้อความไทย)", en: "Outside working hours (English · appended if set)", vars: "{เวลา}" },
+  undo_pick: { th: "ยกเลิก: มีหลายใบ ให้เลือกใบที่จะย้อน", en: "Undo: several receipts, pick one", vars: "{ภายใน} {นาที}" },
   edited: { th: "แก้จำนวนแล้ว", en: "Quantity edited", vars: "{รหัส} {เดิม} {ใหม่}" },
   moved: { th: "ย้ายรหัสแล้ว", en: "Moved to another code", vars: "{รหัสเดิม} {รหัส} {จำนวน}" },
 };
@@ -78,6 +95,9 @@ export const ORL_DEFAULT_MSGS: Record<OrlMsgKey, string> = {
   undone: "↩️ ย้อนแล้ว {รหัส} — ของกลับไปรอ QC รับ",
   not_linked: "ยังไม่ได้ผูกไลน์กับบัญชี ERP — ผูกที่ {ลิงก์ผูก} แล้วพิมพ์ใหม่ค่ะ",
   no_perm: "{ชื่อ} ยังไม่มีสิทธิ์รับของเข้า QC — ขอสิทธิ์จากหัวหน้าก่อนค่ะ",
+  off_hours: "ตอนนี้นอกเวลาทำการค่ะ ({เวลา}) — พิมพ์ใหม่ในเวลาทำการนะคะ",
+  off_hours_en: "",
+  undo_pick: "มีหลายใบที่ย้อนได้{ภายใน} — กดเลือกใบที่จะย้อนค่ะ",
   edited: "✏️ แก้จำนวนแล้ว {รหัส}: {เดิม} → {ใหม่} ชิ้น",
   moved: "🔁 ย้ายรหัสแล้ว {รหัสเดิม} → {รหัส} · {จำนวน} ชิ้น",
 };
@@ -85,6 +105,8 @@ export const ORL_DEFAULT_MSGS: Record<OrlMsgKey, string> = {
 const OLD_DEFAULT_MSGS: Partial<Record<OrlMsgKey, string[]>> = {
   undo_hint: ["พิมพ์ \"ยกเลิก\" ภายใน {นาที} นาทีเพื่อย้อน · {ลิงก์}"],
 };
+/** ข้อความที่เว้นว่างได้ (ว่าง = ไม่ส่ง) */
+const ORL_MSG_OPTIONAL: OrlMsgKey[] = ["off_hours_en"];
 
 export const ORL_DEFAULTS: OrlSettings = {
   require_trigger: false,
@@ -108,6 +130,15 @@ export const ORL_DEFAULTS: OrlSettings = {
   trial_no_perm: true,
   sample_count: 5,
   undo_minutes: 10,
+  link_minutes: 60,
+  recent_days: 14,
+  hours_on: false,
+  hours_from: "08:00",
+  hours_to: "18:00",
+  hours_days: [1, 2, 3, 4, 5, 6],
+  holidays: [],
+  off_mode: "reply",
+  boss_anytime: true,
   edit_scope: "day",
   edit_words: ["แก้", "แก้ไข"],
   move_words: ["ย้าย", "เปลี่ยนรหัส"],
@@ -137,10 +168,25 @@ export const ORL_FIELD_LABEL: Record<Exclude<keyof OrlSettings, "msgs">, { th: s
   trial_no_perm: { th: "ทดลองไม่ต้องมีสิทธิ์", en: "Trial needs no permission" },
   sample_count: { th: "ใบตัวอย่างโหมดทดลอง", en: "Sample orders" },
   undo_minutes: { th: "ยกเลิกในไลน์ได้ภายใน (นาที)", en: "Undo window (min)" },
+  link_minutes: { th: "ลิงก์หน้าเล็กใช้ได้นาน (นาที)", en: "Mini page link lasts (min)" },
+  recent_days: { th: "แท็บรับแล้ว ดูย้อนหลัง (วัน)", en: "Received tab look-back (days)" },
+  hours_on: { th: "จำกัดช่วงเวลาที่บอทตอบ", en: "Limit bot hours" },
+  hours_from: { th: "เวลาเริ่ม", en: "Start time" },
+  hours_to: { th: "เวลาเลิก", en: "End time" },
+  hours_days: { th: "วันที่บอทตอบ", en: "Bot days" },
+  holidays: { th: "วันหยุดพิเศษ", en: "Special holidays" },
+  off_mode: { th: "นอกเวลาให้บอททำอะไร", en: "Outside hours" },
+  boss_anytime: { th: "หัวหน้า/แอดมินใช้นอกเวลาได้", en: "Leads/admins anytime" },
   edit_scope: { th: "แก้/ย้อนได้ถึง (ทั้งวัน / ตามนาที)", en: "Edit/undo until (end of day / minutes)" },
   edit_words: { th: "คำแก้จำนวน", en: "Edit words" },
   move_words: { th: "คำย้ายรหัส", en: "Move words" },
 };
+
+export const ORL_DAY_LABEL: { th: string; en: string }[] = [
+  { th: "อา", en: "Sun" }, { th: "จ", en: "Mon" }, { th: "อ", en: "Tue" }, { th: "พ", en: "Wed" }, { th: "พฤ", en: "Thu" }, { th: "ศ", en: "Fri" }, { th: "ส", en: "Sat" },
+];
+export const ORL_LINK_MINUTE_OPTS = [30, 60, 120, 240, 480, 1440];
+export const ORL_RECENT_DAY_OPTS = [7, 14, 30, 60, 90];
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const words = (v: unknown, def: string[]): string[] => {
@@ -149,6 +195,9 @@ const words = (v: unknown, def: string[]): string[] => {
   return out;
 };
 const bool = (v: unknown, def: boolean) => (typeof v === "boolean" ? v : def);
+const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const hm = (v: unknown, def: string) => (typeof v === "string" && HM.test(v) ? v : def);
 const int = (v: unknown, def: number, lo: number, hi: number) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
 
 /** ทำค่าตั้งให้ใช้ได้เสมอ (ช่องหาย/ผิดชนิด = ค่าเริ่มต้น) */
@@ -159,7 +208,8 @@ export function cleanOrlSettings(raw: unknown): OrlSettings {
   const msgs = { ...ORL_DEFAULT_MSGS };
   for (const k of Object.keys(ORL_DEFAULT_MSGS) as OrlMsgKey[]) {
     const v = typeof m[k] === "string" ? String(m[k]).slice(0, 1000) : "";
-    if (v.trim() && !(OLD_DEFAULT_MSGS[k] ?? []).includes(v)) msgs[k] = v;
+    if (v.trim()) { if (!(OLD_DEFAULT_MSGS[k] ?? []).includes(v)) msgs[k] = v; }
+    else if (ORL_MSG_OPTIONAL.includes(k) && typeof m[k] === "string") msgs[k] = "";
   }
   return {
     require_trigger: bool(r.require_trigger, d.require_trigger),
@@ -183,6 +233,15 @@ export function cleanOrlSettings(raw: unknown): OrlSettings {
     trial_no_perm: bool(r.trial_no_perm, d.trial_no_perm),
     sample_count: int(r.sample_count, d.sample_count, 0, 10),
     undo_minutes: int(r.undo_minutes, d.undo_minutes, 1, 120),
+    link_minutes: int(r.link_minutes, d.link_minutes, 10, 1440),
+    recent_days: int(r.recent_days, d.recent_days, 1, 90),
+    hours_on: bool(r.hours_on, d.hours_on),
+    hours_from: hm(r.hours_from, d.hours_from),
+    hours_to: hm(r.hours_to, d.hours_to),
+    hours_days: Array.isArray(r.hours_days) ? [...new Set(r.hours_days.map((x) => Math.floor(Number(x))).filter((x) => x >= 0 && x <= 6))].sort((a, b) => a - b) : [...d.hours_days],
+    holidays: Array.isArray(r.holidays) ? [...new Set(r.holidays.map((x) => String(x ?? "").trim()).filter((x) => YMD.test(x)))].sort().slice(-100) : [],
+    off_mode: r.off_mode === "silent" ? "silent" : "reply",
+    boss_anytime: bool(r.boss_anytime, d.boss_anytime),
     edit_scope: r.edit_scope === "minutes" ? "minutes" : "day",
     edit_words: words(r.edit_words, d.edit_words),
     move_words: words(r.move_words, d.move_words),
@@ -198,6 +257,8 @@ export function validateOrlSettings(s: OrlSettings): { th: string; en: string }[
   if (!s.undo_words.length) e.push({ th: "ต้องมีคำยกเลิกอย่างน้อย 1 คำ", en: "Need at least one undo word" });
   if (!s.trial_words.length) e.push({ th: "ต้องมีคำโหมดทดลองอย่างน้อย 1 คำ", en: "Need at least one trial word" });
   const overlap = s.trial_words.filter((w) => s.triggers.includes(w));
+  if (s.hours_on && !s.hours_days.length) e.push({ th: "เปิดจำกัดเวลาแล้ว แต่ไม่ได้เลือกวันที่บอทตอบเลย", en: "Hours limit is on but no days are picked" });
+  if (s.hours_on && s.hours_from === s.hours_to) e.push({ th: "เวลาเริ่มกับเวลาเลิกต้องไม่เท่ากัน", en: "Start and end time must differ" });
   if (overlap.length) e.push({ th: `"${overlap[0]}" อยู่ทั้งคำเรียกและคำทดลอง`, en: `"${overlap[0]}" is both a trigger and a trial word` });
   return e;
 }
@@ -214,6 +275,41 @@ export function diffOrlSettings(a: OrlSettings, b: OrlSettings): { field: string
   return out;
 }
 
+// ---------------------------------------------------------------- ⏰ ช่วงเวลาที่บอทตอบ (เวลาไทย)
+
+/** วันที่+เวลาไทยของตอนนี้ */
+export function bangkokNow(now = Date.now()): { ymd: string; hm: string; dow: number } {
+  const d = new Date(now + 7 * 3600_000);
+  return { ymd: d.toISOString().slice(0, 10), hm: d.toISOString().slice(11, 16), dow: d.getUTCDay() };
+}
+/** บอทเปิดรับตอนนี้ไหม · ช่วงข้ามเที่ยงคืน (เช่น 20:00–02:00) นับวันตามวันที่เริ่มช่วง */
+export function orlOpenAt(s: Pick<OrlSettings, "hours_on" | "hours_from" | "hours_to" | "hours_days" | "holidays">, now = Date.now()): boolean {
+  if (!s.hours_on) return true;
+  const { ymd, hm: t, dow } = bangkokNow(now);
+  const overnight = s.hours_from > s.hours_to;
+  if (overnight && t < s.hours_to) {   // หลังเที่ยงคืนของกะข้ามคืน = เป็นของ "เมื่อวาน"
+    const y = bangkokNow(now - 86400_000);
+    return s.hours_days.includes(y.dow) && !s.holidays.includes(y.ymd);
+  }
+  if (!s.hours_days.includes(dow) || s.holidays.includes(ymd)) return false;
+  return overnight ? t >= s.hours_from : t >= s.hours_from && t < s.hours_to;
+}
+/** ป้ายช่วงเวลา เช่น "จ–ส 08:00–18:00" (ตัวแปร {เวลา} ในข้อความ) */
+export function orlHoursLabel(s: Pick<OrlSettings, "hours_from" | "hours_to" | "hours_days">, lang: "th" | "en" = "th"): string {
+  const seq = [...s.hours_days].map((x) => (x + 6) % 7).sort((a, b) => a - b);   // 0 = จันทร์
+  const name = (i: number) => ORL_DAY_LABEL[(i + 1) % 7][lang];
+  const contiguous = seq.every((x, i) => i === 0 || x === seq[i - 1] + 1);
+  const days = seq.length === 7 ? (lang === "th" ? "ทุกวัน" : "Every day") : contiguous && seq.length > 2 ? `${name(seq[0])}–${name(seq[seq.length - 1])}` : seq.map(name).join(" ");
+  return `${days} ${s.hours_from}–${s.hours_to}`;
+}
+/** ข้อความนอกเวลา (ไทย + อังกฤษต่อท้ายถ้าใส่) */
+export function orlOffHoursText(s: OrlSettings): string {
+  const th = fillMsg(s.msgs.off_hours, { เวลา: orlHoursLabel(s, "th") });
+  const en = s.msgs.off_hours_en.trim() ? fillMsg(s.msgs.off_hours_en, { เวลา: orlHoursLabel(s, "en") }) : "";
+  return en ? `${th}\n${en}` : th;
+}
+/** ลิงก์หน้าเล็กใช้ได้กี่นาที (ไม่น้อยกว่าเวลายกเลิก) */
+export const orlLinkMinutes = (s: Pick<OrlSettings, "link_minutes" | "undo_minutes">) => Math.max(s.link_minutes, s.undo_minutes);
 /** แก้/ย้อนรายการได้ถึงเมื่อไหร่ (ms) — day = 23:59:59 ของวันที่รับ (เวลาไทย) · minutes = รับ + undo_minutes */
 export function orlEditUntil(atIso: string, s: Pick<OrlSettings, "edit_scope" | "undo_minutes">): number {
   const at = Date.parse(atIso);

@@ -110,7 +110,7 @@ export function ResizeToggle({ decision, rule, override, onChange, fallbackPx, c
       {RESIZE_SIZE_CHOICES.map((px) => (
         <button key={px} type="button" aria-pressed={override === px} className={seg(override === px)} onClick={() => pick(px)}>{px.toLocaleString()}</button>
       ))}
-      <button type="button" aria-pressed={override === "original"} className={seg(override === "original")} onClick={() => pick("original")}>{t("ต้นฉบับ", "Original")}</button>
+      <button type="button" aria-pressed={override === "original"} className={seg(override === "original")} onClick={() => pick("original")}>{t("ไม่ย่อขนาด (ต้นฉบับ)", "Don't resize (original)")}</button>
       {decision.kind === "ask" && <span className="border-l border-slate-200 px-1.5 text-slate-400">{decisionLabel(decision, lang)}</span>}
     </span>
   );

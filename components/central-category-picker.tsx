@@ -15,7 +15,7 @@ import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { usePermission } from "@/components/auth";
 import { useToast } from "@/components/toast";
-import { useT } from "@/components/i18n";
+import { useT, useLang } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 
 // หน้าจับคู่หมวด (ของกลาง) — โหลดเฉพาะตอนเปิด popup กัน bundle หนัก
@@ -54,9 +54,9 @@ export function InlineCentralCategoryPicker({
 }
 
 export function CentralCategoryPicker({
-  value, onChange, disabled, placeholder: placeholderProp, className = "", showMap = true, webParentId = null, lang = "th",
+  value, onChange, disabled, placeholder: placeholderProp, className = "", showMap = true, webParentId = null, lang: langProp,
 }: {
-  /** ภาษาที่โชว์ (ป๊อปเพิ่ม Parent SKU ส่งตามปุ่มสลับภาษา) — ค่าเริ่ม ไทย */
+  /** ภาษาที่โชว์ (ป๊อปเพิ่ม Parent SKU ส่งตามปุ่มสลับภาษา) — ไม่ส่ง = ตามภาษาแอป (อังกฤษ = ชื่อ EN ตัวใหญ่ ไทยตัวเล็ก) */
   lang?: CatLang;
   value: string | null;
   onChange: (id: string | null) => void;
@@ -68,6 +68,8 @@ export function CentralCategoryPicker({
   webParentId?: string | null;
 }) {
   const t = useT();
+  const { lang: appLang } = useLang();
+  const lang: CatLang = langProp ?? (appLang === "en" ? "en" : "th");
   const placeholder = placeholderProp ?? t("— เลือกหมวดกลาง —", "— Choose central category —");
   const [cats, setCats] = useState<Cat[]>([]);
   const [open, setOpen] = useState(false);

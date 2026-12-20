@@ -18,6 +18,8 @@
  *     - คีย์ ← → สลับแท็บ (ตอนโฟกัสอยู่ที่แท็บ)
  *     - variant="color" + color ต่อแท็บ = แท็บสีประจำตัว (เช่น หน้าคลัง: ภาพรวมเขียว ประวัติน้ำเงิน ยอดคงเหลือส้ม จุดสั่งซื้อแดง)
  *       ไม่ตามธีม · มือถือเลื่อนข้าง (ไม่ยุบเป็นเมนู) · ป้ายตัวเลข count ต่อท้ายชื่อในวงเล็บ
+ *     - variant="tiles" (2026-12-20) = ไอคอนใหญ่ ชื่อใต้ไอคอน · icon "a:lt-<key>" (lib/lottie-oss) ชี้แล้วเล่นท่าของมัน แท็บที่เปิดเล่นวน
+ *       color ต่อแท็บ = สีไอคอน + พื้นจางตอนเปิด · ไม่ตามธีม · มือถือเล็กลงนิด + เลื่อนข้าง (เริ่มที่หน้า SKU / Parent SKU)
  *  3) ScrollTabRow (2026-12-11) — แถวชิป/ปุ่มที่หน้าวาดเอง ไม่ใช่แถบแท็บ (เช่น ชิปหมวด · SectionJumpNav แบบชิป) ได้ปุ่ม ‹ › + ลูกกลิ้ง
  *     แต่ไม่โดนธีมแท็บเปลี่ยนหน้าตา — ปุ่มที่ต้องการให้เลื่อนมาอยู่ในจอเมื่อเลือก ใส่ data-tab-key
  *  ลูกกลิ้งเมาส์ (ทุกแบบ · 2026-12-11): หมุนขึ้น/ลงบนแถบที่ล้น = เลื่อนซ้าย/ขวา · แถบไม่ล้น/ชิดขอบแล้ว = ปล่อยให้หน้าเลื่อนตามปกติ
@@ -26,6 +28,7 @@
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { resolveTabKit, tabButtonStyle, tabCountStyle, tabListStyle, tabStepStyle, tint, type TabKit } from "@/lib/tab-kit";
 import { useThemeTabKit } from "@/lib/tab-kit-store";
 
@@ -60,7 +63,8 @@ type ItemsProps = BaseProps & {
   forceMobile?: boolean;
   ariaLabel?: string;
   /** "color" = แท็บสีประจำตัว (ใส่ color ทุกแท็บ · ไม่ตามธีม · มือถือเลื่อนข้างแทนการยุบเป็นเมนู) — เริ่มที่หน้าคลังสินค้า 2026-12-08 */
-  variant?: "theme" | "color";
+  /** "tiles" = ไอคอนใหญ่ ชื่อใต้ไอคอน · Lottie "a:lt-*" เล่นตอนชี้ / แท็บที่เปิดเล่นวน · color = สีไอคอน+พื้นตอนเปิด (หน้า SKU 2026-12-20) */
+  variant?: "theme" | "color" | "tiles";
   /** แท็บแบ่งความกว้างเท่ากันเต็มแถว · ไอคอนอยู่บนชื่อ · ไม่เลื่อน ไม่ยุบเป็นเมนูบนมือถือ — ใช้เมื่อแท็บน้อย (≤ 5) เช่น ลิ้นชักแบรนด์ (2026-12-10) */
   fill?: boolean;   // ตัวเลข count = ป้ายเล็กมุมบนขวา (ไม่ดันแท็บสูง) · 0 = ไม่โชว์
   children?: undefined;
@@ -80,6 +84,7 @@ export function ScrollTabRow({ activeKey, className, role, ariaLabel, children }
 function ScrollRow({ activeKey, className = "", style, tm, role, ariaLabel, children }: {
   activeKey?: string | null; className?: string; style?: CSSProperties; tm?: boolean; role?: string; ariaLabel?: string; children: ReactNode;
 }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [edge, setEdge] = useState({ left: false, right: false });
   const first = useRef(true);
@@ -147,11 +152,11 @@ function ScrollRow({ activeKey, className = "", style, tm, role, ariaLabel, chil
         {children}
       </div>
       {edge.left && (
-        <button type="button" onClick={() => nudge(-1)} aria-label="เลื่อนแท็บไปทางซ้าย" title="มีแท็บอีกทางซ้าย"
+        <button type="button" onClick={() => nudge(-1)} aria-label={t("เลื่อนแท็บไปทางซ้าย", "Scroll tabs left")} title={t("มีแท็บอีกทางซ้าย", "More tabs to the left")}
           className={`${arrow} left-0 justify-start bg-gradient-to-r from-white via-white/90 to-transparent pl-1`}>‹</button>
       )}
       {edge.right && (
-        <button type="button" onClick={() => nudge(1)} aria-label="เลื่อนแท็บไปทางขวา" title="มีแท็บอีกทางขวา"
+        <button type="button" onClick={() => nudge(1)} aria-label={t("เลื่อนแท็บไปทางขวา", "Scroll tabs right")} title={t("มีแท็บอีกทางขวา", "More tabs to the right")}
           className={`${arrow} right-0 justify-end bg-gradient-to-l from-white via-white/90 to-transparent pr-1`}>›</button>
       )}
     </div>
@@ -222,8 +227,54 @@ function ColorTabStrip({ items, activeKey, onChange, ariaLabel, className = "" }
   );
 }
 
+/**
+ * แบบไอคอนใหญ่ (variant="tiles" · หน้า SKU เจ้าของเลือก 2026-12-20) — ไอคอนบน ชื่อใต้ไอคอน · ไอคอน Lottie "a:lt-*" ชี้แล้วเล่นท่าของมัน · แท็บที่เปิด = เล่นวน
+ *   color ต่อแท็บ = สีไอคอน + พื้นจาง ๆ ตอนเปิด · count = ป้ายมุมบนขวา · มือถือเล็กลงนิด + เลื่อนข้าง · ไม่ตามธีม (หน้าตาเดียวกับ SectionJumpNav tiles)
+ */
+function TileTabStrip({ items, activeKey, onChange, ariaLabel, className = "" }: ItemsProps) {
+  const shown = items.filter((t) => !t.hidden);
+  const active = shown.find((t) => t.key === activeKey) ?? shown[0];
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, key: string) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const list = shown.filter((t) => !t.disabled);
+    const cur = list.findIndex((t) => t.key === key);
+    const next = list[(cur + (e.key === "ArrowRight" ? 1 : -1) + list.length) % list.length];
+    if (!next) return;
+    e.preventDefault();
+    if (next.key !== activeKey) onChange(next.key);
+    const row = e.currentTarget.closest("[role=tablist]");
+    requestAnimationFrame(() => (row?.querySelector(`[data-tab-key="${CSS.escape(next.key)}"]`) as HTMLElement | null)?.focus());
+  };
+  return (
+    <ScrollRow activeKey={active?.key} className={`gap-0.5 pt-1.5 ${className}`} role="tablist" ariaLabel={ariaLabel}>
+      {shown.map((t) => {
+        const on = t.key === active?.key;
+        const c = t.color ?? "#4f46e5";
+        const lottie = !!t.icon?.startsWith("a:");
+        return (
+          <button key={t.key} type="button" role="tab" aria-selected={on} data-tab-key={t.key} tabIndex={on ? 0 : -1} disabled={t.disabled}
+            title={t.title ?? (typeof t.label === "string" ? t.label : undefined)}
+            onClick={() => { if (t.key !== activeKey) onChange(t.key); }} onKeyDown={(e) => onKey(e, t.key)}
+            className={`relative flex min-w-14 sm:min-w-[60px] max-w-[108px] shrink-0 flex-col items-center gap-0.5 rounded-[10px] px-2 py-1.5 text-[11px] sm:text-[11.5px] leading-tight transition-colors disabled:opacity-40 ${on ? "font-semibold" : "text-slate-600 hover:bg-slate-100"}`}
+            style={on ? { background: tint(c, 0.12), color: c } : undefined}>
+            {t.icon && (
+              <span className="text-[22px] sm:text-[24px] leading-none" style={{ color: c }}>
+                <Icon {...(t.icon.includes(":") ? { value: t.icon } : { name: t.icon })} size="1em" animate={lottie ? (on ? "loop" : "hover") : undefined} />
+              </span>
+            )}
+            <span className="w-full truncate text-center">{t.label}</span>
+            {t.count != null && t.count !== "" && Number(t.count) !== 0 && <span style={CORNER_COUNT}>{t.count}</span>}
+            {t.dirty && <span title="ยังไม่ได้บันทึก" aria-label="ยังไม่ได้บันทึก" style={{ ...DOT, position: "absolute", top: 3, right: 3 }} />}
+          </button>
+        );
+      })}
+    </ScrollRow>
+  );
+}
+
 function TabStrip(props: ItemsProps) {
   if (props.variant === "color") return <ColorTabStrip {...props} />;
+  if (props.variant === "tiles") return <TileTabStrip {...props} />;
   return <ThemeTabStrip {...props} />;
 }
 

@@ -3,21 +3,27 @@
  * ป๊อป "บอทไลน์รับของ" — ตั้งค่าได้ทุกอย่าง (เจ้าของเลือก 2026-12-19 · คำเรียกแบบ A ไม่บังคับ · ข้อเสนอ 1-6)
  *   แท็บ: กลุ่มไลน์ · คำที่บอทอ่าน · ขั้นตอน · ข้อความตอบ · ลองพิมพ์ · ประวัติ
  *   ค่าตั้ง/ตรวจ/ตัวแปร = lib/online-receive-line-settings · บันทึก/ลองพิมพ์ = /api/online-stock/receive (แอดมิน)
- *   ใช้ของกลาง: ERPModal · ScrollTabs · LineGroupSetup · ToneChip · toast · ทำเอง: ช่องชิปคำ (ไม่มีของกลางแบบพิมพ์คำอิสระ)
+ *   ใช้ของกลาง: ERPModal · ScrollTabs · LineGroupSetup · ToneChip · toast · DateInput (วันหยุดพิเศษ) · ทำเอง: ช่องชิปคำ (ไม่มีของกลางแบบพิมพ์คำอิสระ)
+ *   👀 แท็บลองพิมพ์ มีพรีวิวหน้าเล็ก “จัดการ ›” (ตัวจริง app/a/orl-view โหมด preview · สลับสถานะ · สินค้าจริงที่รอ QC อ่านอย่างเดียว) + ส่งลิงก์ทดลองเข้ากลุ่มจริง (เจ้าของเลือก 2026-12-20 แบบ A + ข้อเสนอ 1-3)
+ *   ⏰ หมวดเวลา ในแท็บขั้นตอน (เจ้าของเลือก 2026-12-20 + ข้อเสนอ 1-5): ยกเลิกในไลน์ · ลิงก์หน้าเล็กใช้ได้นาน · แท็บรับแล้วย้อนหลัง · ช่วงเวลาที่บอทตอบ (วัน · วันหยุดพิเศษ · นอกเวลา · หัวหน้าใช้นอกเวลาได้)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
-import { ERPModal } from "@/components/modal";
+import { ERPModal, ConfirmDialog } from "@/components/modal";
+import { OrlMiniPage, type OrlMiniPreview } from "@/app/a/orl-view";
+import type { OrlMiniView } from "@/lib/online-receive-line-mini";
+import type { OrlPreview } from "@/lib/online-receive-line-server";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { LineGroupSetup } from "@/components/line-group-setup";
 import { ToneChip } from "@/components/tone-chip";
 import { Icon } from "@/components/icon";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { formatDate } from "@/lib/date";
+import { DateInput } from "@/components/date-input";
 import {
-  ORL_DEFAULTS, ORL_DEFAULT_MSGS, ORL_MSG_LABEL, cleanOrlSettings, validateOrlSettings,
+  ORL_DEFAULTS, ORL_DEFAULT_MSGS, ORL_MSG_LABEL, ORL_DAY_LABEL, ORL_LINK_MINUTE_OPTS, ORL_RECENT_DAY_OPTS, cleanOrlSettings, fillMsg, orlHoursLabel, orlOpenAt, orlOffHoursText, validateOrlSettings,
   type OrlMsgKey, type OrlSettings,
 } from "@/lib/online-receive-line-settings";
 
@@ -25,7 +31,8 @@ type Tab = "group" | "words" | "steps" | "msgs" | "test" | "history";
 type WordKey = "triggers" | "trial_words" | "good_words" | "bad_words" | "units" | "undo_words" | "filler_words" | "edit_words" | "move_words";
 type LogRow = { created_at: string; sender_name: string | null; text: string | null; is_trial: boolean; outcome: string; detail: string | null };
 type Hist = { at: string; by: string | null; settings: OrlSettings };
-type TestOut = { lines: { tone: "ok" | "warn" | "info" | "stop"; th: string; en: string }[]; reply: string | null; errors: { th: string; en: string }[] };
+type TestOut = { lines: { tone: "ok" | "warn" | "info" | "stop"; th: string; en: string }[]; reply: string | null; errors: { th: string; en: string }[]; preview?: OrlPreview | null };
+type PvState = "ok" | "trial" | "exp" | "link" | "done";
 
 const OUTCOME: Record<string, [string, string, "success" | "warning" | "neutral" | "danger" | "info"]> = {
   no_trigger: ["ไม่มีคำเรียก — ไม่ตอบ", "No trigger — silent", "neutral"],
@@ -44,6 +51,10 @@ const OUTCOME: Record<string, [string, string, "success" | "warning" | "neutral"
   link: ["ส่งลิงก์จัดการ", "Sent manage link", "info"],
   saved: ["บันทึกแล้ว", "Saved", "success"],
   undo: ["ย้อนแล้ว", "Undone", "neutral"],
+  undo_pick: ["ให้เลือกใบที่จะย้อน", "Asked which to undo", "info"],
+  renew: ["ขอลิงก์ใหม่", "Renewed link", "info"],
+  off_hours: ["นอกเวลา — ตอบข้อความนอกเวลา", "Outside hours — replied", "warning"],
+  off_hours_silent: ["นอกเวลา — ไม่ตอบ", "Outside hours — silent", "neutral"],
   error: ["ผิดพลาด", "Error", "danger"],
 };
 
@@ -71,10 +82,12 @@ function WordChips({ value, onChange, placeholder }: { value: string[]; onChange
   );
 }
 
+/** initialTab = แท็บที่เปิดก่อน (หน้า QC เปิดที่ "ลองพิมพ์") · คนไม่มีสิทธิ์แก้ (ไม่ใช่แอดมิน) = ดูอย่างเดียว — ซ่อนกลุ่มไลน์/ลองพิมพ์/บันทึก */
 export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () => void; initialTab?: Tab }) {
   const t = useT();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [canEdit, setCanEdit] = useState(true);
   const [saved, setSaved] = useState<OrlSettings | null>(null);
   const [form, setForm] = useState<OrlSettings>(ORL_DEFAULTS);
   const [history, setHistory] = useState<Hist[]>([]);
@@ -84,6 +97,9 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
   const [testText, setTestText] = useState("ทดลอง TTM131 ดำ 100 ใบ");
   const [testOut, setTestOut] = useState<TestOut | null>(null);
   const [testing, setTesting] = useState(false);
+  const [pvState, setPvState] = useState<PvState>("ok");
+  const [askSend, setAskSend] = useState(false);
+  const [sending, setSending] = useState(false);
 
   const load = useCallback(async () => {
     setErr(null);
@@ -93,6 +109,7 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
       if (!r.ok || j.error) throw new Error(j.error ?? `HTTP ${r.status}`);
       const cur = cleanOrlSettings(j.current);
       setSaved(cur); setForm(cur); setHistory(j.history ?? []); setLog(j.log ?? []);
+      if (j.canEdit === false) { setCanEdit(false); setTab((k) => (k === "group" || k === "test" ? "words" : k)); }
     } catch (e) { setErr((e as Error).message); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -128,6 +145,37 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
     finally { setTesting(false); }
   };
 
+  // 👀 พรีวิวหน้าเล็ก: เปิดแท็บลองพิมพ์ครั้งแรก = ลองข้อความตัวอย่างให้เลย (เห็นหน้าเล็กทันที)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tab === "test" && canEdit && saved && !testOut && !testing && testText.trim()) void runTest(); }, [tab, canEdit, saved]);
+  const sendTrialLink = async () => {
+    setSending(true);
+    try { await post({ action: "bot_preview_send", text: testText, settings: form }); toast.success(t("ส่งลิงก์ทดลองเข้ากลุ่มแล้ว — กด “จัดการ ›” ในไลน์ได้เลย", "Trial link sent — tap “Manage ›” in LINE")); setAskSend(false); }
+    catch (e) { toast.error(t("ส่งไม่สำเร็จ", "Couldn't send"), { details: e }); }
+    finally { setSending(false); }
+  };
+  const pvData = useMemo((): OrlMiniPreview | null => {
+    const p = testOut?.preview;
+    if (!p) return null;
+    if (pvState === "link") return { view: null, gate: "not_linked" };
+    const first = p.candidates[0];
+    const view: OrlMiniView = {
+      sid: "preview", step: p.good || p.bad.length ? (p.confident ? "confirm_qc" : "pick") : "need_qty", is_trial: p.trial || pvState === "trial",
+      sender: null, me: t("คุณ (ตัวอย่าง)", "You (sample)"),
+      candidates: p.candidates.map((c) => ({ mo_id: c.mo_id, mo_no: c.mo_no, code: c.code, name: c.name, waiting: c.waiting, image: c.image, sample: !!c.sample })),
+      mo_id: p.confident && first ? first.mo_id : null, good: p.good, bad: p.bad, attachments: 0, can: { receive: true, sell: true },
+      expired: pvState === "exp", undo_until: null, online: p.online,
+    };
+    const done = pvState === "done" && first
+      ? { summary: fillMsg(form.msgs.done_presale, { รหัส: first.code, ดี: p.good || 1 }), sent: "yes" as const, undo_until: new Date(Date.now() + form.undo_minutes * 60_000).toISOString() }
+      : null;
+    return { view, done };
+  }, [testOut, pvState, form.msgs.done_presale, form.undo_minutes, t]);
+  const PV_STATES: { k: PvState; th: string; en: string }[] = [
+    { k: "ok", th: "ปกติ", en: "Normal" }, { k: "trial", th: "โหมดทดลอง", en: "Trial" }, { k: "exp", th: "ลิงก์หมดเวลา", en: "Link expired" },
+    { k: "link", th: "ยังไม่ผูกไลน์", en: "LINE not linked" }, { k: "done", th: "บันทึกแล้ว", en: "Saved" },
+  ];
+
   const WORDS: { k: WordKey; th: string; en: string; hint: [string, string] }[] = [
     { k: "triggers", th: "คำเรียก", en: "Trigger words", hint: ["ใช้เมื่อเปิด “บังคับขึ้นต้นคำเรียก” เช่น “รับ TTM131 เข้า 50”", "Used when “require trigger” is on, e.g. “รับ TTM131 in 50”"] },
     { k: "trial_words", th: "คำโหมดทดลอง", en: "Trial words", hint: ["ขึ้นต้นคำนี้ = ทุกขั้นเหมือนจริง แต่ไม่แตะสต็อก", "Starting with this = full flow, no stock change"] },
@@ -141,11 +189,11 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
   ];
 
   const tabs = [
-    { key: "group", label: t("กลุ่มไลน์", "LINE group"), icon: "i:users" },
+    ...(canEdit ? [{ key: "group", label: t("กลุ่มไลน์", "LINE group"), icon: "i:users" }] : []),
     { key: "words", label: t("คำที่บอทอ่าน", "Words"), icon: "i:abc" },
     { key: "steps", label: t("ขั้นตอน", "Steps"), icon: "i:list-check" },
     { key: "msgs", label: t("ข้อความตอบ", "Replies"), icon: "i:message-circle" },
-    { key: "test", label: t("ลองพิมพ์", "Try it"), icon: "i:flask" },
+    ...(canEdit ? [{ key: "test", label: t("ลองพิมพ์", "Try it"), icon: "i:flask" }] : []),
     { key: "history", label: t("ประวัติ", "History"), icon: "i:history" },
   ];
 
@@ -159,6 +207,86 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
     <select value={form[k]} onChange={(e) => set(k, Number(e.target.value))} className="h-8 border border-slate-200 rounded-md px-2 text-sm">
       {opts.map((n) => <option key={n} value={n}>{n}</option>)}
     </select>
+  );
+
+  const minLabel = (n: number) => (n >= 1440 ? t("ทั้งวัน (24 ชม.)", "All day (24 h)") : n >= 60 ? t(`${n / 60} ชั่วโมง`, `${n / 60} h`) : t(`${n} นาที`, `${n} min`));
+  const linkOpts = [...new Set([...ORL_LINK_MINUTE_OPTS, form.link_minutes])].sort((a, b) => a - b);
+  const dayOpts = [...new Set([...ORL_RECENT_DAY_OPTS, form.recent_days])].sort((a, b) => a - b);
+  const openNow = orlOpenAt(form);
+  const row = "flex items-center gap-2 py-2 border-t border-slate-100 first:border-t-0 text-sm flex-wrap";
+  // ⏰ หมวดเวลา (ใต้ขั้นตอน)
+  const timeSection = (
+    <div className="rounded-lg border border-slate-200 bg-white px-3 py-1">
+      <div className="py-2 text-sm font-medium text-slate-800">{t("เวลาและช่วงเวลา", "Time and hours")}</div>
+      <div className={row}>{t("พนักงานแก้/ย้อนในไลน์ได้", "Staff can edit/undo in LINE")}
+        <select value={form.edit_scope} onChange={(e) => set("edit_scope", e.target.value === "minutes" ? "minutes" : "day")} className="h-8 border border-slate-200 rounded-md px-2 text-sm">
+          <option value="day">{t("ถึงเที่ยงคืนวันที่รับ", "Until midnight of that day")}</option>
+          <option value="minutes">{t("ตามนาทีที่ตั้ง", "For set minutes")}</option>
+        </select>
+        {form.edit_scope === "minutes" && <>{numSel("undo_minutes", [1, 3, 5, 10, 15, 30, 60, 120])} {t("นาที", "min")}</>}
+        <span className="basis-full text-xs text-slate-500">{t("เพิ่ม / ลด / เปลี่ยนรหัส / ย้อนทั้งใบ — เฉพาะคนที่ลงรายการ · เลยเวลา = หัวหน้าแก้ที่แท็บ “รับแล้ว” · พิมพ์คำยกเลิกแล้วมีหลายใบ → บอทให้กดเลือกใบที่จะย้อน", "Add / reduce / change code / undo — only the person who entered it · after that, a lead edits in the Received tab · undo with several receipts → the bot asks which one")}</span></div>
+      <div className={row}>{t("ลิงก์หน้าเล็กใช้ได้นาน", "Mini page link lasts")}
+        <select value={form.link_minutes} onChange={(e) => set("link_minutes", Number(e.target.value))} className="h-8 border border-slate-200 rounded-md px-2 text-sm">
+          {linkOpts.map((n) => <option key={n} value={n}>{minLabel(n)}</option>)}
+        </select>
+        <span className="basis-full text-xs text-slate-500">{form.link_minutes < form.undo_minutes ? t(`สั้นกว่าเวลายกเลิก — ระบบใช้ ${form.undo_minutes} นาทีแทน`, `Shorter than the undo window — ${form.undo_minutes} min is used`) : t("หมดเวลาแล้ว ในหน้าเล็กมีปุ่ม “ขอลิงก์ใหม่”", "When it expires, the mini page shows “Get a new link”")}</span></div>
+      <div className={row}>{t("แท็บ “รับแล้ว” ดูและย้อนได้ย้อนหลัง", "“Received” tab looks back")}
+        <select value={form.recent_days} onChange={(e) => set("recent_days", Number(e.target.value))} className="h-8 border border-slate-200 rounded-md px-2 text-sm">
+          {dayOpts.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select> {t("วัน", "days")}</div>
+      <label className={row + " cursor-pointer"}>
+        <input type="checkbox" checked={form.hours_on} onChange={(e) => set("hours_on", e.target.checked)} />
+        <span className="flex-1">{t("จำกัดช่วงเวลาที่บอทตอบ", "Limit the hours the bot answers")}</span>
+        {form.hours_on && <ToneChip tone={openNow ? "success" : "neutral"}>{openNow ? t("ตอนนี้: เปิดรับ", "Now: open") : t("ตอนนี้: นอกเวลา", "Now: closed")}</ToneChip>}
+      </label>
+      {form.hours_on && (
+        <div className="pb-3 pl-6 space-y-2.5 text-sm">
+          <div className="flex items-center gap-2 flex-wrap">{t("ตั้งแต่", "From")}
+            <input type="time" value={form.hours_from} onChange={(e) => e.target.value && set("hours_from", e.target.value)} className="h-8 border border-slate-200 rounded-md px-2 text-sm" />
+            {t("ถึง", "to")}
+            <input type="time" value={form.hours_to} onChange={(e) => e.target.value && set("hours_to", e.target.value)} className="h-8 border border-slate-200 rounded-md px-2 text-sm" />
+            {form.hours_from > form.hours_to && <span className="text-xs text-slate-500">{t("(ข้ามเที่ยงคืน)", "(past midnight)")}</span>}
+          </div>
+          <div className="flex gap-1.5 flex-wrap">
+            {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+              const on = form.hours_days.includes(d);
+              return <button key={d} type="button" aria-pressed={on} onClick={() => set("hours_days", on ? form.hours_days.filter((x) => x !== d) : [...form.hours_days, d].sort((a, b) => a - b))}
+                className={`h-8 min-w-[2.5rem] px-2 rounded-md border text-xs ${on ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>{t(ORL_DAY_LABEL[d].th, ORL_DAY_LABEL[d].en)}</button>;
+            })}
+          </div>
+          <div>
+            <div className="text-xs text-slate-600 mb-1">{t("วันหยุดพิเศษ (บอทไม่ตอบทั้งวัน)", "Special holidays (closed all day)")}</div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {form.holidays.map((d) => (
+                <span key={d} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 pl-2 pr-1 h-7 text-xs text-slate-700">
+                  {formatDate(d)}
+                  <button type="button" onClick={() => set("holidays", form.holidays.filter((x) => x !== d))} aria-label={t("ลบวันนี้", "Remove this day")} className="rounded-full p-0.5 hover:bg-slate-200"><Icon value="i:x" size={12} /></button>
+                </span>
+              ))}
+              <div className="w-40"><DateInput key={form.holidays.join(",")} value="" onChange={(iso) => { if (iso && !form.holidays.includes(iso)) set("holidays", [...form.holidays, iso].sort()); }} placeholder={t("+ เพิ่มวันหยุด", "+ Add a holiday")} /></div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">{t("นอกเวลา:", "Outside hours:")}
+            <select value={form.off_mode} onChange={(e) => set("off_mode", e.target.value === "silent" ? "silent" : "reply")} className="h-8 border border-slate-200 rounded-md px-2 text-sm">
+              <option value="reply">{t("ตอบข้อความนอกเวลาทำการ", "Reply with the closed message")}</option>
+              <option value="silent">{t("เงียบ ไม่ตอบ", "Stay silent")}</option>
+            </select>
+          </div>
+          {form.off_mode === "reply" && (
+            <div className="rounded-md bg-slate-50 border border-slate-200 px-2.5 py-2 text-xs text-slate-700 whitespace-pre-wrap">
+              <span className="font-medium">{t("บอทจะตอบ:", "Bot replies:")}</span> {orlOffHoursText(form)}
+              <button type="button" onClick={() => setTab("msgs")} className="ml-2 text-blue-600 hover:underline">{t("แก้ข้อความ (ไทย/อังกฤษ)", "Edit text (TH/EN)")}</button>
+            </div>
+          )}
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input type="checkbox" checked={form.boss_anytime} onChange={(e) => set("boss_anytime", e.target.checked)} className="mt-0.5" />
+            <span>{t("หัวหน้าและแอดมินใช้บอทนอกเวลาได้", "Leads and admins can use the bot anytime")}
+              <span className="block text-xs text-slate-500">{t(`หัวหน้า = คนที่มีสิทธิ์ปรับสต็อก · พนักงานทั่วไปใช้ได้เฉพาะ ${orlHoursLabel(form, "th")}`, `Lead = has stock-adjust permission · others only ${orlHoursLabel(form, "en")}`)}</span></span>
+          </label>
+          <p className="text-xs text-slate-500">{t("พิมพ์คำยกเลิกได้ทุกเวลา · แชตทั่วไปในกลุ่มบอทยังเงียบเหมือนเดิม", "Undo works anytime · ordinary chat in the group stays ignored")}</p>
+        </div>
+      )}
+    </div>
   );
 
   let body: React.ReactNode;
@@ -222,16 +350,9 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
         {toggle("bare_number", "เลขโดด ๆ หลังรหัส = จำนวน", "Bare number after code = quantity", ["เช่น “WK44 30” = รับ 30 (ไม่ต้องมีคำว่าเข้า)", "e.g. “WK44 30” = receive 30 (no keyword needed)"])}
         {toggle("trial_no_perm", "โหมดทดลอง ไม่ต้องมีสิทธิ์", "Trial needs no permission", ["ใครผูกไลน์ก็ลองได้ (ฝึกพนักงาน)", "Anyone with LINE linked can practise"])}
         <div className="flex items-center gap-2 py-2 border-t border-slate-100 text-sm">{t("ใบตัวอย่าง MO-ทดลอง", "Sample trial orders")} {numSel("sample_count", [0, 1, 2, 3, 4, 5, 6, 8, 10])}</div>
-        <div className="flex flex-wrap items-center gap-2 py-2 border-t border-slate-100 text-sm">{t("พนักงานแก้/ย้อนในไลน์ได้", "Staff can edit/undo in LINE")}
-          <select value={form.edit_scope} onChange={(e) => set("edit_scope", e.target.value === "minutes" ? "minutes" : "day")} className="h-8 border border-slate-200 rounded-md px-2 text-sm">
-            <option value="day">{t("ถึงเที่ยงคืนวันที่รับ", "Until midnight of that day")}</option>
-            <option value="minutes">{t("ตามนาทีที่ตั้ง", "For set minutes")}</option>
-          </select>
-          {form.edit_scope === "minutes" && <>{numSel("undo_minutes", [1, 3, 5, 10, 15, 30, 60, 120])} {t("นาที", "min")}</>}
-          <span className="block w-full text-xs text-slate-500">{t("เพิ่ม / ลด / เปลี่ยนรหัส / ย้อนทั้งใบ — เฉพาะคนที่ลงรายการ · เลยเวลา = หัวหน้าแก้ที่แท็บ “รับแล้ว”", "Add / reduce / change code / undo — only the person who entered it · after that, a lead edits in the Received tab")}</span>
-        </div>
       </div>
     );
+    body = <div className="space-y-3">{body}{timeSection}</div>;
   } else if (tab === "msgs") {
     body = (
       <div className="space-y-3">
@@ -272,6 +393,35 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
             {testOut.reply && <div className="mt-2 rounded-md bg-emerald-50 border border-emerald-100 px-2.5 py-2 text-xs text-emerald-900 whitespace-pre-wrap"><span className="font-medium">{t("บอทจะตอบ:", "Bot replies:")}</span> {testOut.reply}</div>}
           </div>
         )}
+        {pvData && (
+          <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-medium text-slate-800">{t("หน้าที่เด้งขึ้นเมื่อกด “จัดการ ›” ในไลน์", "Page that opens from “Manage ›” in LINE")}</span>
+              {form.flow === "chat" && <ToneChip tone="warning">{t("ตอนนี้ตั้งเป็นถามตอบในแชต — หน้านี้ยังไม่ถูกใช้", "Chat mode is on — this page isn't used")}</ToneChip>}
+            </div>
+            <div className="flex gap-1.5 flex-wrap">
+              {PV_STATES.map((s) => (
+                <button key={s.k} type="button" aria-pressed={pvState === s.k} onClick={() => setPvState(s.k)}
+                  className={`h-7 px-2.5 rounded-full border text-xs ${pvState === s.k ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{t(s.th, s.en)}</button>
+              ))}
+            </div>
+            <div className="mx-auto w-full max-w-[360px] rounded-[22px] border-4 border-slate-800 overflow-hidden">
+              <div className="max-h-[560px] overflow-y-auto">
+                <OrlMiniPage key={`${pvState}|${testOut?.preview?.candidates.map((c) => c.mo_id).join(",")}|${testOut?.preview?.good}`} preview={pvData} />
+              </div>
+            </div>
+            <p className="text-xs text-slate-500 text-center">{t("พรีวิวอย่างเดียว · ใช้สินค้าจริงที่รอ QC (อ่านอย่างเดียว) · ไม่ส่งไลน์ ไม่แตะสต็อก", "Preview only · real items waiting for QC (read-only) · nothing sent or saved")}</p>
+            <div className="flex justify-center">
+              <button type="button" onClick={() => setAskSend(true)} className="h-9 px-3 rounded-md border border-slate-300 text-sm text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5">
+                <Icon value="i:send" size={14} />{t("ส่งลิงก์ทดลองเข้ากลุ่มจริง", "Send a trial link to the group")}
+              </button>
+            </div>
+          </div>
+        )}
+        <ConfirmDialog open={askSend} onClose={() => !sending && setAskSend(false)} onConfirm={() => void sendTrialLink()} loading={sending}
+          title={t("ส่งลิงก์ทดลองเข้ากลุ่มไลน์?", "Send a trial link to the LINE group?")}
+          message={t(`บอทจะส่งการ์ด “จัดการ ›” แบบทดลอง 1 ข้อความเข้ากลุ่มรับของ (ใช้โควตาข้อความไลน์) · คนในกลุ่มกดทำรายการได้แต่ไม่แตะสต็อก (ล้างได้ที่แท็บทดลอง) · ส่งแล้วดึงข้อความกลับไม่ได้`, `The bot posts one trial “Manage ›” card to the receiving group (uses LINE message quota) · members can try it without touching stock (clear it in the Trial tab) · a sent message can't be recalled`)}
+          confirmText={t("ส่งเลย", "Send")} />
       </div>
     );
   } else {
@@ -321,18 +471,19 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
   const editable = tab === "words" || tab === "steps" || tab === "msgs";
   return (
     <ERPModal open onClose={() => !saving && onClose()} size="lg" storageKey="online-receive-bot" hasUnsavedChanges={dirty}
-      title={t("บอทไลน์รับของ", "LINE receiving bot")}
+      title={canEdit ? t("บอทไลน์รับของ", "LINE receiving bot") : t("บอทไลน์รับของ (ดูอย่างเดียว)", "LINE receiving bot (view only)")}
       description={t("ตั้งได้ทุกอย่าง: คำที่บอทอ่าน · ขั้นตอน · ข้อความตอบ · ลองพิมพ์ก่อนใช้จริง", "Configure everything: words, steps, replies · try before using")}
       footer={<>
-        <button type="button" onClick={() => { if (window.confirm(t("ใส่ค่าเริ่มต้นทั้งหมดลงฟอร์ม? (ยังไม่บันทึกจนกดบันทึก)", "Load all defaults into the form? (not saved until you press Save)"))) setForm({ ...ORL_DEFAULTS, msgs: { ...ORL_DEFAULT_MSGS } }); }} disabled={!saved} className="mr-auto px-3 h-9 text-xs border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">{t("กลับค่าเริ่มต้น", "Reset to defaults")}</button>
+        {canEdit && <button type="button" onClick={() => { if (window.confirm(t("ใส่ค่าเริ่มต้นทั้งหมดลงฟอร์ม? (ยังไม่บันทึกจนกดบันทึก)", "Load all defaults into the form? (not saved until you press Save)"))) setForm({ ...ORL_DEFAULTS, msgs: { ...ORL_DEFAULT_MSGS } }); }} disabled={!saved} className="mr-auto px-3 h-9 text-xs border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">{t("กลับค่าเริ่มต้น", "Reset to defaults")}</button>}
         {dirty && <span className="text-xs text-slate-500 self-center">{t("มีการแก้ที่ยังไม่บันทึก", "Unsaved changes")}</span>}
         <button type="button" onClick={onClose} disabled={saving} className="px-4 h-9 text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">{t("ปิด", "Close")}</button>
-        <button type="button" onClick={() => void save()} disabled={saving || !dirty || errors.length > 0} className="px-5 h-9 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">{saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}</button>
+        {canEdit && <button type="button" onClick={() => void save()} disabled={saving || !dirty || errors.length > 0} className="px-5 h-9 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">{saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}</button>}
       </>}>
       <div className="space-y-3">
         <ScrollTabs items={tabs} activeKey={tab} onChange={(k) => setTab(k as Tab)} />
+        {!canEdit && <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">{t("ดูกฎได้อย่างเดียว — แก้ได้เฉพาะแอดมิน", "View only — only admins can change the rules")}</div>}
         {editable && errors.length > 0 && <div className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{errors.map((e) => t(e.th, e.en)).join(" · ")}</div>}
-        {body}
+        <fieldset disabled={!canEdit} className="min-w-0">{body}</fieldset>
       </div>
     </ERPModal>
   );

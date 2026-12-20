@@ -7,7 +7,7 @@
  *   พิมพ์ "ยกเลิก" ภายใน 10 นาที = ย้อนใบล่าสุดของตัวเอง
  */
 import type { QcBad } from "@/lib/online-receive";
-import { ORL_DEFAULTS, ORL_DEFAULT_MSGS, fillMsg, type OrlSettings } from "@/lib/online-receive-line-settings";
+import { ORL_DEFAULTS, ORL_DEFAULT_MSGS, fillMsg, orlEditWithin, type OrlSettings } from "@/lib/online-receive-line-settings";
 
 export const ONLINE_RECEIVE_LINE_SLOT = "online_receive";
 export const ONLINE_RECEIVE_LINE_MINUTES = 10;
@@ -337,6 +337,13 @@ export function overQtyMessage(sid: string, c: LineCandidate, p: { good: number;
       ...(s.over_button && maxGood > 0 ? [{ label: `✅ รับ ${maxGood}`, data: orlData("a", sid), text: `รับเท่าที่รอ ${maxGood}` }] : []),
       { label: "ยกเลิก", data: orlData("x", sid), text: "ยกเลิก" },
     ]),
+  });
+}
+
+/** "ยกเลิก" แล้วมีหลายใบในเวลายกเลิก → ให้เลือกใบที่จะย้อน (ข้อเสนอ 4 · 2026-12-20) · items = ใบล่าสุดก่อน ไม่เกิน 13 */
+export function undoPickMessage(items: { sid: string; label: string }[], s: OrlSettings = ORL_DEFAULTS): Msg {
+  return txt(fillMsg(s.msgs.undo_pick, { นาที: s.undo_minutes, ภายใน: orlEditWithin(s) }), {
+    quickReply: qr(items.slice(0, 13).map((i) => ({ label: `↩️ ${i.label}`, data: orlData("u", i.sid), text: `ย้อน ${i.label}` }))),
   });
 }
 

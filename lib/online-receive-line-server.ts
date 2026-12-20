@@ -6,7 +6,8 @@
  *   ข้อความรับของ → เช็กคน (ผูกไลน์ + สิทธิ์ qc.receive) → หาใบสั่งงานที่ช่างส่งคืนรอ QC (2 แบรนด์ออนไลน์)
  *     → ชัดเจน = "ใช่ตัวนี้ไหม" · ไม่แน่ใจ = ให้เลือก 3 ตัวพร้อมรูป
  *   ปุ่ม "ใช่" → ถามครั้งที่ 2 (เปิดขายเลยไหม) → บันทึกผ่านขั้นกลาง lib/online-receive-server (ตัวเดียวกับหน้าเว็บ)
- *   รูป = แนบกับรายการที่ค้างอยู่ของคนนั้น · "ยกเลิก" ภายใน 10 นาที = ย้อนใบล่าสุดของตัวเอง
+ *   รูป = แนบกับรายการที่ค้างอยู่ของคนนั้น · "ยกเลิก" ภายในเวลาที่ตั้ง = ย้อนใบล่าสุดของตัวเอง (มีหลายใบ = ให้เลือก)
+ *   ⏰ หมวดเวลา (2026-12-20): นอกช่วงเวลาที่ตั้ง = ตอบข้อความนอกเวลา/เงียบ · หัวหน้า/แอดมินผ่านได้ · ยกเลิกได้ทุกเวลา
  *   🧪 โหมดทดลอง (แบบ A): ขึ้นต้น "ทดลอง" = ทุกขั้นเหมือนจริงแต่บันทึกเป็นใบทดลอง (trialReceive) ไม่แตะสต็อก · ใครผูกไลน์ก็ลองได้ · มีใบตัวอย่าง MO-ทดลอง-…
  *   ค่าตั้งทั้งหมด (คำที่อ่าน · ขั้นตอน · ข้อความตอบ) = lib/online-receive-line-settings · ประวัติข้อความที่ได้รับ = online_receive_line_log
  *   ตอบด้วย reply เท่านั้น (ฟรี ไม่กินโควตา) · ขั้นที่ค้างจำในตาราง online_receive_line_sessions
@@ -14,7 +15,7 @@
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { fetchLineImage, isLineMessageId, lineReplyMessages, putLineImage } from "@/lib/line-intake";
-import type { LineConfig } from "@/lib/line-send";
+import { linePush, loadLineConfig, type LineConfig } from "@/lib/line-send";
 import { resolveLineErpUser } from "@/lib/line-erp-user-server";
 import { resolveSkuCover } from "@/lib/sku-cover";
 import { appBaseUrl } from "@/lib/app-url";
@@ -22,9 +23,9 @@ import { ONLINE_RECEIVE_BRANDS, type QcBad } from "@/lib/online-receive";
 import { qcReceiveToOnline, undoQcReceive, trialReceive, trialClear, QC_RECEIPT_ACTION, TRIAL_RECEIPT, type QcReceiptMeta } from "@/lib/online-receive-server";
 import {
   ONLINE_RECEIVE_LINE_FOLDER, ONLINE_RECEIVE_LINE_SLOT, askSaleMessage, confirmItemMessage, isUndoText,
-  linkCardMessage, overQtyMessage, parseOrlData, parseQtyOnly, parseReceiveText, parseEditText, pickItemMessage, qtyLine, rankCandidates, receiveWithoutQty, sampleMoNo, splitPrefixes, suggestCandidates, undoQuick, type LineCandidate,
+  linkCardMessage, overQtyMessage, undoPickMessage, parseOrlData, parseQtyOnly, parseReceiveText, parseEditText, pickItemMessage, qtyLine, rankCandidates, receiveWithoutQty, sampleMoNo, splitPrefixes, suggestCandidates, undoQuick, type LineCandidate,
 } from "@/lib/online-receive-line";
-import { ORL_SETTINGS_SKEY, cleanOrlSettings, diffOrlSettings, fillMsg, validateOrlSettings, orlEditUntil, orlEditWithin, type OrlSettings } from "@/lib/online-receive-line-settings";
+import { ORL_SETTINGS_SKEY, cleanOrlSettings, diffOrlSettings, fillMsg, orlOffHoursText, orlOpenAt, validateOrlSettings, orlEditUntil, orlEditWithin, type OrlSettings } from "@/lib/online-receive-line-settings";
 import { writeAudit } from "@/lib/audit";
 import { APPROVE_LIFF_ID } from "@/lib/approval-token";
 import { mentionsBot, stripBotMention, type RefTextMessage } from "@/lib/line-ref-bot";
@@ -162,6 +163,25 @@ export async function loadSession(admin: Admin, id: string): Promise<Session | n
 }
 /** ช่วงย้อนหลังที่ใช้ค้นใบที่ยังแก้ได้ (ทั้งวัน = 36 ชม. แล้วกรองด้วย orlEditUntil) */
 export const editWindowMs = (cfg: OrlSettings) => (cfg.edit_scope === "minutes" ? cfg.undo_minutes * 60_000 : 36 * 3600_000);
+/** ใบที่บันทึกแล้วของคนนี้ภายในเวลายกเลิก (ล่าสุดก่อน) — ให้เลือกย้อนได้หลายใบ */
+async function doneSessions(admin: Admin, gid: string, uid: string, windowMs: number): Promise<Session[]> {
+  const since = new Date(Date.now() - windowMs).toISOString();
+  const { data, error } = await admin.from(TABLE).select("*").eq("line_group_id", gid).eq("line_user_id", uid).eq("step", "done")
+    .not("receipt_id", "is", null).gte("updated_at", since).order("updated_at", { ascending: false }).limit(13);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as Rec[]).map(asSession);
+}
+/** ป้ายสั้นของใบ เช่น "WK44 +30" (ปุ่มเลือกย้อน) */
+const sessionLabel = (s: Session) => {
+  const c = s.candidates.find((x) => x.mo_id === s.mo_id);
+  return `${s.is_trial ? "ทดลอง " : ""}${c?.code ?? "?"} +${s.good}`;
+};
+/** ⏰ ตอนนี้ใช้บอทได้ไหม · นอกเวลา: หัวหน้า (สิทธิ์ปรับสต็อก) / แอดมิน ผ่านได้ถ้าเปิดไว้ */
+export async function orlAllowedNow(admin: Admin, cfg: OrlSettings, erpUserId: string | null): Promise<boolean> {
+  if (orlOpenAt(cfg)) return true;
+  if (!cfg.boss_anytime || !erpUserId) return false;
+  return (await canUser(admin, erpUserId, "admin.users")) || (await canUser(admin, erpUserId, "stock.adjust"));
+}
 /** รายการล่าสุดของคนนี้ในกลุ่มนี้ ภายในเวลายกเลิก (ตามขั้นที่ขอ · ตั้งได้) */
 async function latestSession(admin: Admin, gid: string, uid: string, steps: Session["step"][], windowMs: number): Promise<Session | null> {
   const since = new Date(Date.now() - windowMs).toISOString();
@@ -238,6 +258,10 @@ export const ORL_OUTCOME_LABEL: Record<string, { th: string; en: string }> = {
   link: { th: "ส่งลิงก์จัดการ", en: "Sent manage link" },
   saved: { th: "บันทึกแล้ว", en: "Saved" },
   undo: { th: "ย้อนแล้ว", en: "Undone" },
+  undo_pick: { th: "ให้เลือกใบที่จะย้อน", en: "Asked which receipt to undo" },
+  renew: { th: "ขอลิงก์ใหม่", en: "Renewed link" },
+  off_hours: { th: "นอกเวลา — ตอบข้อความนอกเวลา", en: "Outside hours — replied" },
+  off_hours_silent: { th: "นอกเวลา — ไม่ตอบ", en: "Outside hours — silent" },
   error: { th: "ผิดพลาด", en: "Error" },
 };
 export async function loadOrlLog(admin: Admin, limit = 60) {
@@ -248,6 +272,59 @@ export async function loadOrlLog(admin: Admin, limit = 60) {
 /** ลบประวัติเก่ากว่า 30 วัน (cron stock-daily) */
 export async function pruneOrlLog(admin: Admin) {
   await admin.from("online_receive_line_log").delete().lt("created_at", new Date(Date.now() - 30 * 86400_000).toISOString());
+}
+
+// ---------------------------------------------------------------- 👀 พรีวิวหน้าเล็กในหน้าตั้งค่า (เจ้าของเลือก 2026-12-20 · แบบ A + ข้อเสนอ 1-3)
+
+export type OrlPreview = {
+  trial: boolean; good: number; bad: QcBad[]; confident: boolean;
+  candidates: (LineCandidate & { image: string | null })[]; online: number | null; query: string;
+};
+/** ข้อความที่ลองพิมพ์ → บอทจะเปิดหน้าเล็กแบบไหน (อ่านอย่างเดียว · ใช้สินค้าจริงที่รอ QC) · ไม่มีคำค้น = ตัวที่รอ QC มากสุด */
+export async function buildOrlPreview(admin: Admin, raw: string, cfg: OrlSettings, forceTrial = false): Promise<OrlPreview> {
+  const noAt = str(raw).replace(/^@\S+\s*/, "");
+  const sp = splitPrefixes(noAt, cfg);
+  const trial = forceTrial || sp.trial;
+  const parsed = parseReceiveText(str(sp.text), cfg);
+  const q = parsed ?? receiveWithoutQty(str(sp.text), trial, cfg, true);
+  const pool = [...(trial ? await loadSampleCandidates(admin, cfg.sample_count) : []), ...await loadLineCandidates(admin)];
+  let list: LineCandidate[] = [];
+  let confident = false;
+  if (q) {
+    const r = rankCandidates(q, pool, cfg.suggest_max);
+    list = r.list.map(({ score: _s, matched: _m, ...c }) => c); confident = r.confident;
+    if (!list.length && cfg.suggest_near) list = suggestCandidates(q, pool, cfg.suggest_max);
+  }
+  if (!list.length) { list = [...pool].sort((a, b) => b.waiting - a.waiting).slice(0, 1); confident = list.length === 1; }
+  const shown = confident ? list.slice(0, 1) : list;
+  const first = shown.length === 1 ? shown[0] : null;
+  return {
+    trial, good: parsed?.good ?? 0, bad: parsed?.bad ?? [], confident: shown.length === 1, query: q?.query ?? "",
+    candidates: shown.map((c) => ({ ...c, image: lineImg(c) })),
+    online: first && !first.sample ? await onlineQty(admin, first.code) : null,
+  };
+}
+/** ส่งลิงก์หน้าเล็กแบบทดลองเข้ากลุ่มจริง (ไม่แตะสต็อก · ใช้โควตาข้อความไลน์ 1 ข้อความ) — แอดมินกดจากแท็บลองพิมพ์ */
+export async function sendOrlTrialLink(admin: Admin, raw: string, cfg: OrlSettings, actor: { id: string | null; name: string | null }): Promise<{ sid: string }> {
+  const line = await loadLineConfig(admin);
+  const gid = str(line.groups?.[ONLINE_RECEIVE_LINE_SLOT]);
+  if (!gid) throw new Error("ยังไม่ได้ผูกกลุ่มไลน์รับของ — ตั้งที่แท็บกลุ่มไลน์ก่อน");
+  const p = await buildOrlPreview(admin, raw, cfg, true);
+  if (!p.candidates.length) throw new Error("ยังไม่มีสินค้าให้ลอง");
+  const { data: prof } = actor.id ? await admin.from("user_profiles").select("line_user_id, display_name").eq("id", actor.id).maybeSingle() : { data: null };
+  const ins = await admin.from(TABLE).insert({
+    line_group_id: gid, line_user_id: str((prof as Rec | null)?.line_user_id) || "settings-preview", erp_user_id: actor.id,
+    sender_name: str((prof as Rec | null)?.display_name) || actor.name, raw_text: `(ส่งจากหน้าตั้งค่า) ${raw}`.slice(0, 300),
+    step: p.good || p.bad.length ? (p.confident ? "confirm_qc" : "pick") : "need_qty", is_trial: true, good: p.good, bad: p.bad,
+    candidates: p.candidates.map(({ image: _i, ...c }) => c), mo_id: p.confident ? p.candidates[0].mo_id : null,
+  }).select("id").single();
+  if (ins.error) throw new Error(ins.error.message);
+  const sid = str((ins.data as { id: string }).id);
+  const msg = linkCardMessage(orlMiniUrl(sid), p.candidates, p, p.candidates.length === 1 ? p.candidates[0].image : null, true, cfg);
+  const r = await linePush(line, { to: gid, slot: ONLINE_RECEIVE_LINE_SLOT, messages: [msg as never] });
+  if (!r.ok) { await admin.from(TABLE).update({ step: "cancelled" }).eq("id", sid); throw new Error(`ส่งเข้ากลุ่มไม่สำเร็จ: ${r.error ?? r.status}`); }
+  await logEvent(admin, { source: { groupId: gid, userId: str((prof as Rec | null)?.line_user_id) } }, { text: raw || p.candidates[0].code, trial: true, outcome: "link", name: actor.name, detail: "ส่งจากหน้าตั้งค่า" });
+  return { sid };
 }
 
 // ---------------------------------------------------------------- รับ event
@@ -297,9 +374,14 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
     if (await orlHandleEditText(admin, { groupId: gid, userId: uid }, editCmd, cfg, reply)) return;
   }
   if (!triggered) { await logEvent(admin, ev, { outcome: "no_trigger" }); return; }
-  if (isUndoText(text, cfg)) {
-    const s0 = await latestSession(admin, gid, uid, ["done"], editWindowMs(cfg));
-    const s = s0 && orlEditUntil(s0.updated_at, cfg) > Date.now() ? s0 : null;
+  if (isUndoText(text, cfg)) {   // ยกเลิก/ย้อน ทำได้ทุกเวลา (แก้ของที่ทำไปแล้ว)
+    const done = (await doneSessions(admin, gid, uid, editWindowMs(cfg))).filter((d) => orlEditUntil(d.updated_at, cfg) > Date.now());
+    if (done.length > 1) {   // หลายใบ → ให้เลือกใบที่จะย้อน (ข้อเสนอ 4)
+      await reply([undoPickMessage(done.map((d) => ({ sid: d.id, label: sessionLabel(d) })), cfg)]);
+      await logEvent(admin, ev, { outcome: "undo_pick", detail: done.map(sessionLabel).join(", ") });
+      return;
+    }
+    const s = done[0] ?? null;
     if (!s?.receipt_id) {
       const open = await latestSession(admin, gid, uid, ["pick", "confirm_qc", "confirm_online", "need_qty"], win);
       if (open && await moveStep(admin, open.id, open.step, { step: "cancelled" })) { await reply([{ type: "text", text: "ยกเลิกรายการที่ค้างแล้วค่ะ" }]); return; }
@@ -309,6 +391,15 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
     await undoSession(admin, s, reply, cfg);
     return;
   }
+  // ⏰ นอกช่วงเวลาที่ตั้ง → ตอบข้อความนอกเวลา / เงียบ (หัวหน้า/แอดมินผ่านได้ถ้าเปิดไว้) · เช็กเฉพาะข้อความรับของ — แชตทั่วไปยังเงียบเหมือนเดิม
+  const offHoursStop = async (): Promise<boolean> => {
+    if (orlOpenAt(cfg)) return false;
+    const who = await resolveLineErpUser(admin, uid);
+    if (await orlAllowedNow(admin, cfg, who.ok ? who.user.userId : null)) return false;
+    if (cfg.off_mode === "reply") await reply([{ type: "text", text: orlOffHoursText(cfg) }]);
+    await logEvent(admin, ev, { trial, outcome: cfg.off_mode === "reply" ? "off_hours" : "off_hours_silent", name: who.ok ? who.user.name : null });
+    return true;
+  };
   const qOnly = parseQtyOnly(text, cfg);
   if (qOnly) {
     const ns = await latestSession(admin, gid, uid, ["need_qty"], win);
@@ -326,6 +417,7 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
       return;
     }
     if (!cfg.ask_qty) { await logEvent(admin, ev, { trial, outcome: "no_qty_silent" }); return; }
+    if (await offHoursStop()) return;
     const who0 = await checkCaller(admin, uid, trial, cfg);
     if (!who0.ok) { await reply([{ type: "text", text: who0.text }]); await logEvent(admin, ev, { trial, outcome: who0.outcome, name: who0.name }); return; }
     const pool0 = [...await samples(), ...await loadLineCandidates(admin)];
@@ -355,6 +447,7 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
     await logEvent(admin, ev, { trial, outcome: "no_qty", name: who0.name, detail: noQty.query });
     return;
   }
+  if (await offHoursStop()) return;
   const who = await checkCaller(admin, uid, trial, cfg);
   if (!who.ok) { await reply([{ type: "text", text: who.text }]); await logEvent(admin, ev, { trial, outcome: who.outcome, name: who.name }); return; }
   const pool = [...await samples(), ...await loadLineCandidates(admin)];

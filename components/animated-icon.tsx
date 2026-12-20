@@ -16,6 +16,9 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { LottieRefCurrentProps } from "lottie-react";
+// กฎ .lt-tint (เส้นดำในไฟล์ Lottie → สีตัวอักษร) อยู่ในไฟล์นี้ — ต้องโหลดเองทุกครั้ง ไม่งั้นหน้าที่ไม่มีไอคอนเส้นขยับ
+// จะไม่มีกฎนี้ เส้นค้างสีดำ (เจ้าของเจอ 2026-12-20: ไอคอนแถบกระโดดหน้า QC หายในโหมดแพนดอร่า)
+import "./icon/icon-anim.css";
 
 const Lottie = dynamic(() => import("lottie-react"), { ssr: false });
 

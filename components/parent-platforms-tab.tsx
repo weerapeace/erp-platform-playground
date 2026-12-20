@@ -53,7 +53,7 @@ import { useT } from "@/components/i18n";
 import { listingLinks } from "@/lib/platform-links";
 import { useAutoShortLinks, useShortLinkMap } from "@/lib/short-links-client";
 import { tr } from "@/lib/lang";
-import { DRIFT_LABEL, DRIFT_STALE_HOURS, type DriftItem, type DriftKey } from "@/lib/platform-listing-drift";
+import { driftLabel, DRIFT_STALE_HOURS, type DriftItem, type DriftKey } from "@/lib/platform-listing-drift";
 import type { ListingImage, ListingVariant, MatchedListing } from "@/lib/product-listing-context";
 import type { ListingShopVariant } from "@/lib/platform-listing-health";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -228,14 +228,14 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
     const send = (body: Record<string, unknown>) => apiFetch("/api/product-platforms", { method: "PATCH", body: JSON.stringify({ parent_sku_id: parentId, platform_id: p.id, ...body }) }).then((r) => r.json());
     try {
       const j = await send({ clear_brand_changed: true });
-      if (j.error) { toast.error(`บันทึกไม่สำเร็จ: ${j.error}`); return; }
+      if (j.error) { toast.error(tr(`บันทึกไม่สำเร็จ: ${j.error}`, `Save failed: ${j.error}`)); return; }
       setDrafts((m) => ({ ...m, [p.id]: { ...(m[p.id] ?? {}), brand_changed: null } }));
-      toast.undo(`รับทราบแล้ว — ${p.name_th}`, async () => {
+      toast.undo(tr(`รับทราบแล้ว — ${p.name_th}`, `Acknowledged — ${p.name_th}`), async () => {
         const k = await send({ restore_brand_changed: prev });
-        if (k.error) { toast.error(`ย้อนกลับไม่สำเร็จ: ${k.error}`); return; }
+        if (k.error) { toast.error(tr(`ย้อนกลับไม่สำเร็จ: ${k.error}`, `Undo failed: ${k.error}`)); return; }
         setDrafts((m) => ({ ...m, [p.id]: { ...(m[p.id] ?? {}), brand_changed: prev } }));
       });
-    } catch (e) { toast.error(`บันทึกไม่สำเร็จ: ${(e as Error).message}`); }
+    } catch (e) { toast.error(tr(`บันทึกไม่สำเร็จ: ${(e as Error).message}`, `Save failed: ${(e as Error).message}`)); }
   }, [parentId, toast]);
 
   // ซ่อน/เลิกซ่อนร้านนี้ทั้งแบรนด์
@@ -245,12 +245,15 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
     setHidingCode(p.code);
     try {
       const j = await apiFetch("/api/product-platforms", { method: "PATCH", body: JSON.stringify({ set_platform_hidden: true, brand_id: brandId, platform_code: p.code, hidden }) }).then((r) => r.json());
-      if (j.error) { toast.error(`บันทึกไม่สำเร็จ: ${j.error}`); return; }
+      if (j.error) { toast.error(tr(`บันทึกไม่สำเร็จ: ${j.error}`, `Save failed: ${j.error}`)); return; }
       setHiddenCodes((j.hidden_codes ?? []) as string[]);
       const brand = parent?.brand_name ? `แบรนด์ ${parent.brand_name}` : "แบรนด์นี้";
-      toast.success(hidden ? `ซ่อน ${p.name_th} สำหรับทุกสินค้าของ${brand}แล้ว — กด "แสดง" ด้านล่างเพื่อดู/เลิกซ่อน` : `แสดง ${p.name_th} สำหรับทุกสินค้าของ${brand}แล้ว`);
+      const brandEn = parent?.brand_name ? `brand ${parent.brand_name}` : "this brand";
+      toast.success(hidden
+        ? tr(`ซ่อน ${p.name_th} สำหรับทุกสินค้าของ${brand}แล้ว — กด "แสดง" ด้านล่างเพื่อดู/เลิกซ่อน`, `${p.name_th} hidden for every product of ${brandEn} — use "show" below to view/unhide`)
+        : tr(`แสดง ${p.name_th} สำหรับทุกสินค้าของ${brand}แล้ว`, `${p.name_th} shown for every product of ${brandEn}`));
       if (!hidden) void load();
-    } catch (e) { toast.error(`บันทึกไม่สำเร็จ: ${(e as Error).message}`); }
+    } catch (e) { toast.error(tr(`บันทึกไม่สำเร็จ: ${(e as Error).message}`, `Save failed: ${(e as Error).message}`)); }
     finally { setHidingCode(null); }
   }, [parent, toast, load]);
 
@@ -261,15 +264,15 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
     try {
       const j = await apiFetch("/api/product-platforms/shop-check", { method: "POST", body: JSON.stringify({ parent_sku_id: parentId, platform_code: p.code }) }).then((r) => r.json()) as
         { error: string | null; on_shop: { external_id: string | null } | null; fresh_at: string | null; refreshed: { ok: boolean; done: boolean; error: string | null } | null };
-      if (j.error) { toast.error(`เช็กกับ ${p.name_th} ไม่สำเร็จ: ${j.error}`); return; }
+      if (j.error) { toast.error(tr(`เช็กกับ ${p.name_th} ไม่สำเร็จ: ${j.error}`, `Check with ${p.name_th} failed: ${j.error}`)); return; }
       if (j.fresh_at) setFreshness((f) => ({ ...f, [p.code]: j.fresh_at }));
-      if (j.on_shop) { toast.success(`เจอสินค้านี้บน ${p.name_th} แล้ว${j.on_shop.external_id ? ` (#${j.on_shop.external_id})` : ""} — จับคู่ให้แล้ว ไม่ต้องลงซ้ำ`); void load(); return; }
-      if (j.refreshed && !j.refreshed.ok) { toast.error(`เช็กกับ ${p.name_th} ไม่สำเร็จ: ${j.refreshed.error ?? "ไม่ทราบสาเหตุ"} — ยังไม่แน่ใจว่ามีบนร้านหรือยัง`); return; }
+      if (j.on_shop) { toast.success(tr(`เจอสินค้านี้บน ${p.name_th} แล้ว${j.on_shop.external_id ? ` (#${j.on_shop.external_id})` : ""} — จับคู่ให้แล้ว ไม่ต้องลงซ้ำ`, `Found this product on ${p.name_th}${j.on_shop.external_id ? ` (#${j.on_shop.external_id})` : ""} — matched, no need to list again`)); void load(); return; }
+      if (j.refreshed && !j.refreshed.ok) { toast.error(tr(`เช็กกับ ${p.name_th} ไม่สำเร็จ: ${j.refreshed.error ?? "ไม่ทราบสาเหตุ"} — ยังไม่แน่ใจว่ามีบนร้านหรือยัง`, `Check with ${p.name_th} failed: ${j.refreshed.error ?? "unknown reason"} — not sure yet whether it's on the shop`)); return; }
       // ยังดึงตามรายการร้านไม่ครบ (ของเก่าค้าง) = ยังบอกไม่ได้ว่าไม่มี — ไม่เปิดตัวช่วยลงสินค้า (กันลงซ้ำ · บั๊ก BSAC008 2026-11-22)
-      if (j.refreshed && !j.refreshed.done && isCatalogStale(j.fresh_at, Date.now())) { toast.warning(`ระบบกำลังดึงรายการสินค้าจาก ${p.name_th} ให้ครบ (ยังไม่ครบ) — ยังบอกไม่ได้ว่ามีสินค้านี้แล้วหรือยัง กดเช็กอีกครั้งในอีกสักครู่`); void load(); return; }
-      toast.success(`ยังไม่มีบน ${p.name_th} (เช็กกับร้านเมื่อสักครู่)`);
+      if (j.refreshed && !j.refreshed.done && isCatalogStale(j.fresh_at, Date.now())) { toast.warning(tr(`ระบบกำลังดึงรายการสินค้าจาก ${p.name_th} ให้ครบ (ยังไม่ครบ) — ยังบอกไม่ได้ว่ามีสินค้านี้แล้วหรือยัง กดเช็กอีกครั้งในอีกสักครู่`, `Still fetching the full product list from ${p.name_th} — can't tell yet whether this product is there. Check again in a moment`)); void load(); return; }
+      toast.success(tr(`ยังไม่มีบน ${p.name_th} (เช็กกับร้านเมื่อสักครู่)`, `Not on ${p.name_th} yet (just checked with the shop)`));
       if (thenAdd) setAddOn(p.code);
-    } catch (e) { toast.error(`เช็กกับ ${p.name_th} ไม่สำเร็จ: ${(e as Error).message}`); }
+    } catch (e) { toast.error(tr(`เช็กกับ ${p.name_th} ไม่สำเร็จ: ${(e as Error).message}`, `Check with ${p.name_th} failed: ${(e as Error).message}`)); }
     finally { setCheckingShop(null); }
   }, [parentId, toast, load]);
 
@@ -509,7 +512,7 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
                 {/* เรื่องที่ไม่ตรง (บุลเลต) / สิ่งที่ยังขาด */}
                 {onSale && drDiff.length > 0 && (
                   <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
-                    {drDiff.map((i) => <li key={i.key}><span className="font-medium">{DRIFT_LABEL[i.key]}</span> <span className="text-slate-500">— {i.summary}</span></li>)}
+                    {drDiff.map((i) => <li key={i.key}><span className="font-medium">{driftLabel(i.key)}</span> <span className="text-slate-500">— {i.summary}</span></li>)}
                   </ul>
                 )}
                 {diffKeys.length > 0 && refPf && (
@@ -709,11 +712,11 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
   );
 }
 
-const fmtBaht = (n: number | null | undefined) => (n == null ? "—" : `฿${n.toLocaleString("th-TH", { maximumFractionDigits: 2 })}`);
+const fmtBaht = (n: number | null | undefined) => (n == null ? "—" : `฿${n.toLocaleString(tr("th-TH", "en-GB"), { maximumFractionDigits: 2 })}`);
 
 /** ราคาแบบหน้าร้าน: มีราคาลด = ขีดฆ่าราคาเต็ม + ราคาลดตัวแดง */
 function PriceLine({ price, sale }: { price: number | null; sale: number | null }) {
-  if (price == null && sale == null) return <p className="text-[11px] text-slate-400">ยังไม่รู้ราคา</p>;
+  if (price == null && sale == null) return <p className="text-[11px] text-slate-400">{tr("ยังไม่รู้ราคา", "Price unknown")}</p>;
   return (
     <p className="text-sm font-medium text-slate-800">
       {sale != null ? <><span className="text-rose-600">{fmtBaht(sale)}</span> <span className="text-[11px] font-normal text-slate-400 line-through">{fmtBaht(price)}</span></> : fmtBaht(price)}

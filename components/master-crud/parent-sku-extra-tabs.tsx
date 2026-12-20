@@ -61,6 +61,12 @@ export function parentSkuToolbarExtra(): NonNullable<MasterCRUDConfig["toolbarEx
   );
 }
 
+/** ภาษาเริ่มต้นรายช่องของ Parent SKU (เจ้าของขอ 2026-12-20): หน้าเว็บอังกฤษ → ชื่อ/Introduction/Description เปิดแท็บอังกฤษก่อน ·
+ *  Platform Description คงไทย (ให้พนักงานไทยตรวจ) · ช่องอื่นตามโหมดฟอร์มเดิม */
+export const PARENT_SKU_FIELD_LANG_DEFAULT: NonNullable<MasterCRUDConfig["fieldLangDefault"]> = {
+  name_th: "app", introduction: "app", description: "app", platform_description: "th",
+};
+
 export function parentSkuExtraTabs(): NonNullable<MasterCRUDConfig["extraTabs"]> {
   return [
     { key: "overview", label: tr("ภาพรวม", "Overview"), icon: "📊", render: ({ recordId }) => <Parent360Overview parentId={recordId} /> },

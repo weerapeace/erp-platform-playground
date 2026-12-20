@@ -21,7 +21,7 @@ import {
   type TvCalDay, type TvColor, type TvGoalState, type TvLookFlags, type TvRowField, type TvTodayCounts, type TvWidget,
 } from "@/lib/tv-dashboard";
 import type { TvPageTransition } from "@/lib/tv-dashboard";
-import { NEW_LIST_FIELDS } from "@/lib/tv-dashboard";
+import { NEW_LIST_FIELDS, rowsForCalDate, TV_CAL_MARK } from "@/lib/tv-dashboard";
 import {
   TV_CAL_SWAP_SEC, TV_FLIP_SEC_DEFAULT, TV_SIZE_K, calCycleDays, calListLines, charClusters, dueDateText, flipSets, initialsOf, isLateRow, jobColorOf,
   type TvCalLine, type TvFlipStyle, type TvRowFmt, type TvSize,
@@ -407,7 +407,7 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
       }
       return shell(<ReadyCol label={`ยังไม่ครบ ${not.length} · ครบ ${ok.length}`} n={null} rows={[...not, ...ok]} fit={fit} tone="warning" alert={alert} />);
     }
-    case "calendar": return shell(<CalendarBody w={w} rows={rowsFor(card, w)} now={now} alert={alert} />);
+    case "calendar": return shell(<CalendarBody w={w} rows={rowsForCalDate(rowsFor(card, w), w)} now={now} alert={alert} />);
     case "chart": {
       const counts = chartCounts(card, w);
       if (!counts.length) return shell(<Muted ok>ไม่มีงานค้าง</Muted>);
@@ -870,6 +870,15 @@ function CalGrid({ w, rows, now, alert, paused }: { w: TvWidget; rows: StatusRow
     <>
       <div className="flex shrink-0 items-center" style={{ height: TOP }}>
         <span className="shrink-0 font-semibold" style={{ fontSize: 28, color: alert ? "#fff" : P.text }}>{head}</span>
+        {rows.some((r) => r.calMark) && (
+          <span className="flex shrink-0 items-center" style={{ marginLeft: 16, fontSize: 20, color: alert ? "#fee2e2" : P.sub }}>
+            {(["qc", "worker", "late"] as const).map((k) => (
+              <span key={k} className="flex items-center" style={{ marginRight: 14 }}>
+                <span style={{ width: 16, height: 16, borderRadius: 5, marginRight: 6, boxShadow: `inset 0 0 0 4px ${TV_CAL_MARK[k].hex}` }} />{TV_CAL_MARK[k].th}
+              </span>
+            ))}
+          </span>
+        )}
         {lateBefore.length > 0 && (
           <span className="min-w-0 truncate rounded-xl font-semibold" style={{ marginLeft: 16, padding: "2px 12px", fontSize: 24, background: alert ? "#fff" : P.lateStrip[0], color: alert ? "#b91c1c" : P.lateStrip[1] }}>
             เลยกำหนดก่อนหน้านี้ {lateBefore.length} · {lateBefore.slice(0, 4).map((r) => r.code || r.title).join(", ")}{lateBefore.length > 4 ? " …" : ""}
@@ -990,7 +999,7 @@ function CalItem({ r, size, itemW, w, fs, badge, alert, qtyPct = 0.7 }: { r: Sta
   const name = r.title.replace(/\s×\s[\d,.]+$/, "");
   return (
     <div style={{ width: itemW, margin: 3 }}>
-      <div className="relative overflow-hidden" style={{ width: size, height: size, borderRadius: 10, background: P.thumbBg, color: P.text }}>
+      <div className="relative overflow-hidden" style={{ width: size, height: size, borderRadius: 10, background: P.thumbBg, color: P.text, ...(r.calMark ? { outline: `${Math.max(3, Math.round(size * 0.05))}px solid ${TV_CAL_MARK[r.calMark].hex}`, outlineOffset: -Math.max(3, Math.round(size * 0.05)) } : {}) }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {src ? <img src={src} alt="" loading="lazy" onError={() => setBad(true)}
           // โหลดพังก่อน React พร้อม (onError หลุด) → เช็กตอนติดจอ

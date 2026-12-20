@@ -18,6 +18,11 @@ export type NamePart = { key: NamePartKey; text?: string; text_en?: string; wrap
 export type NamePartsConfig = { parts: NamePart[]; sep: string; dedupe: boolean };
 export type NameLang = "th" | "en" | "ja";
 
+import { tr } from "@/lib/lang";
+
+/** ชื่อชิ้นแบบอังกฤษ (ใช้ตอนอธิบายสูตรชื่อ) */
+const NAME_PART_EN: Record<string, string> = { brand: "Brand", collection: "Collection", name: "Product name", code: "Code", category: "Category", text: "Custom text" };
+
 export const NAME_PART_DEFS: { key: NamePartKey; label: string; hint: string }[] = [
   { key: "brand", label: "แบรนด์", hint: "เช่น Louis Montini" },
   { key: "collection", label: "คอลเลกชัน", hint: "ตามที่ตั้งในช่อง Collection · ไม่มี Collection = ใช้ชื่อรุ่นสินค้าแทน" },
@@ -166,6 +171,6 @@ export function buildNameFromParts(row: Record<string, unknown>, cfg: unknown, l
 /** สรุปเป็นภาษาคน เช่น "ชื่อสินค้า + รหัส (Code)" */
 export function describeNameParts(cfg: unknown): string {
   const c = cleanNameParts(cfg);
-  const label = (p: NamePart) => wrapText(p.key === "text" ? `“${p.text || p.text_en}”` : NAME_PART_DEFS.find((d) => d.key === p.key)?.label ?? p.key, p.wrap);
-  return `${c.parts.map(label).join(" + ")}${c.dedupe ? " · ไม่ใส่ซ้ำ (ชื่อมีแบรนด์/รหัสอยู่แล้วจะดึงมาวางตามลำดับ)" : ""}`;
+  const label = (p: NamePart) => wrapText(p.key === "text" ? `“${p.text || p.text_en}”` : tr(NAME_PART_DEFS.find((d) => d.key === p.key)?.label ?? p.key, NAME_PART_EN[p.key] ?? p.key), p.wrap);
+  return `${c.parts.map(label).join(" + ")}${c.dedupe ? ` · ${tr("ไม่ใส่ซ้ำ (ชื่อมีแบรนด์/รหัสอยู่แล้วจะดึงมาวางตามลำดับ)", "no repeats (if the name already has the brand/code, it is moved into order)")}` : ""}`;
 }

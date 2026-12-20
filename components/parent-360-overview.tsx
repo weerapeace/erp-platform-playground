@@ -13,6 +13,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { ERPModal } from "@/components/modal";
 import type { CreativeTaskItem, CreativeContentItem } from "@/app/api/parent-skus/[id]/creative-items/route";
 import { ParentLinkedRecords } from "@/components/parent-linked-records";
+import { useT } from "@/components/i18n";
 
 type Overview = {
   skus: { total: number; active: number };
@@ -44,6 +45,7 @@ function Stat({ label, value, sub, tone = "slate", href, onClick }: { label: str
 
 // ป๊อปอัป "งาน + คอนเทนต์" ของสินค้านี้ (แทนการเปิดหน้า Tasks)
 function CreativeItemsModal({ parentId, onClose }: { parentId: string; onClose: () => void }) {
+  const t = useT();
   const [data, setData] = useState<{ tasks: CreativeTaskItem[]; content: CreativeContentItem[] } | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -56,7 +58,7 @@ function CreativeItemsModal({ parentId, onClose }: { parentId: string; onClose: 
       <div className="divide-y divide-slate-100 border border-slate-100 rounded-lg">
         {items.map((x) => (
           <div key={x.id} className="flex items-center gap-2 px-3 py-2 text-sm">
-            <span className="flex-1 truncate text-slate-700">{x.title || "(ไม่มีชื่อ)"}</span>
+            <span className="flex-1 truncate text-slate-700">{x.title || t("(ไม่มีชื่อ)", "(Untitled)")}</span>
             {meta(x) && <span className="text-[11px] text-slate-400 shrink-0">{meta(x)}</span>}
             {badge(x.status)}
             {extra?.(x)}
@@ -66,22 +68,22 @@ function CreativeItemsModal({ parentId, onClose }: { parentId: string; onClose: 
     )
   );
   return (
-    <ERPModal open onClose={onClose} size="lg" title="🎬 งาน + คอนเทนต์ ของสินค้านี้"
-      footer={<div className="flex justify-end w-full"><button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">ปิด</button></div>}>
-      {loading ? <div className="py-8 text-center text-slate-400 text-sm">กำลังโหลด…</div>
-        : !data ? <div className="py-8 text-center text-slate-400 text-sm">โหลดไม่สำเร็จ</div>
+    <ERPModal open onClose={onClose} size="lg" title={t("🎬 งาน + คอนเทนต์ ของสินค้านี้", "🎬 Tasks + content for this product")}
+      footer={<div className="flex justify-end w-full"><button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("ปิด", "Close")}</button></div>}>
+      {loading ? <div className="py-8 text-center text-slate-400 text-sm">{t("กำลังโหลด…", "Loading…")}</div>
+        : !data ? <div className="py-8 text-center text-slate-400 text-sm">{t("โหลดไม่สำเร็จ", "Couldn't load")}</div>
         : (
           <div className="space-y-4">
             <section>
-              <div className="text-xs font-medium text-slate-500 mb-1.5">🗂 งาน/ถ่าย/โพสต์ ({data.tasks.length})</div>
-              {List(data.tasks, (t) => t.task_type, "— ยังไม่มีงาน —", (tk) => (<>
-                <a href={`/tasks?task=${encodeURIComponent(tk.id)}`} target="_blank" rel="noopener noreferrer" className="text-[11px] text-violet-600 hover:underline shrink-0">เปิดงาน</a>
-                <a href={taskBriefUrl(tk.id)} target="_blank" rel="noopener noreferrer" title="กระดานบรีฟของงานนี้" className="text-[11px] text-violet-600 hover:underline shrink-0">🎨 กระดานบรีฟ</a>
+              <div className="text-xs font-medium text-slate-500 mb-1.5">🗂 {t("งาน/ถ่าย/โพสต์", "Tasks/shoots/posts")} ({data.tasks.length})</div>
+              {List(data.tasks, (tk) => tk.task_type, t("— ยังไม่มีงาน —", "— No tasks yet —"), (tk) => (<>
+                <a href={`/tasks?task=${encodeURIComponent(tk.id)}`} target="_blank" rel="noopener noreferrer" className="text-[11px] text-violet-600 hover:underline shrink-0">{t("เปิดงาน", "Open task")}</a>
+                <a href={taskBriefUrl(tk.id)} target="_blank" rel="noopener noreferrer" title={t("กระดานบรีฟของงานนี้", "Brief board for this task")} className="text-[11px] text-violet-600 hover:underline shrink-0">🎨 {t("กระดานบรีฟ", "Brief board")}</a>
               </>))}
             </section>
             <section>
-              <div className="text-xs font-medium text-slate-500 mb-1.5">📝 คอนเทนต์ ({data.content.length})</div>
-              {List(data.content, (ct) => postTypeLabel(ct.post_type) || null, "— ยังไม่มีคอนเทนต์ —")}
+              <div className="text-xs font-medium text-slate-500 mb-1.5">📝 {t("คอนเทนต์", "Content")} ({data.content.length})</div>
+              {List(data.content, (ct) => postTypeLabel(ct.post_type) || null, t("— ยังไม่มีคอนเทนต์ —", "— No content yet —"))}
             </section>
           </div>
         )}
@@ -91,6 +93,7 @@ function CreativeItemsModal({ parentId, onClose }: { parentId: string; onClose: 
 
 // กราฟแท่งยอดขายรายวัน (SVG เล็ก ๆ ไม่ใช้ lib)
 function SalesBars({ days }: { days: { date: string; sales: number; units: number }[] }) {
+  const t = useT();
   const max = Math.max(1, ...days.map((d) => d.sales));
   const W = 320, H = 64, bw = days.length ? W / days.length : W;
   return (
@@ -98,7 +101,7 @@ function SalesBars({ days }: { days: { date: string; sales: number; units: numbe
       {days.map((d, i) => {
         const h = Math.max(2, (d.sales / max) * (H - 6));
         return <rect key={d.date} x={i * bw + 1} y={H - h} width={Math.max(1, bw - 2)} height={h} rx={1} className="fill-emerald-400">
-          <title>{d.date}: {d.sales.toLocaleString()}฿ · {d.units} ชิ้น</title>
+          <title>{d.date}: {d.sales.toLocaleString()}฿ · {d.units} {t("ชิ้น", "pcs")}</title>
         </rect>;
       })}
     </svg>
@@ -109,6 +112,7 @@ export function Parent360Overview({ parentId }: { parentId: string | null }) {
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
   const [creativeOpen, setCreativeOpen] = useState(false);   // ป๊อปอัปงาน/คอนเทนต์
+  const t = useT();
 
   const load = useCallback(() => {
     if (!parentId) return;
@@ -119,9 +123,9 @@ export function Parent360Overview({ parentId }: { parentId: string | null }) {
   }, [parentId]);
   useEffect(() => { load(); }, [load]);
 
-  if (!parentId) return <div className="text-sm text-slate-400 py-8 text-center">บันทึกสินค้าก่อน แล้วค่อยดูภาพรวม</div>;
-  if (loading) return <div className="text-sm text-slate-400 py-8 text-center">กำลังโหลด…</div>;
-  if (!data) return <div className="text-sm text-slate-400 py-8 text-center">โหลดภาพรวมไม่สำเร็จ <button onClick={load} className="text-indigo-600 underline">ลองใหม่</button></div>;
+  if (!parentId) return <div className="text-sm text-slate-400 py-8 text-center">{t("บันทึกสินค้าก่อน แล้วค่อยดูภาพรวม", "Save the product first to see the overview")}</div>;
+  if (loading) return <div className="text-sm text-slate-400 py-8 text-center">{t("กำลังโหลด…", "Loading…")}</div>;
+  if (!data) return <div className="text-sm text-slate-400 py-8 text-center">{t("โหลดภาพรวมไม่สำเร็จ", "Couldn't load the overview")} <button onClick={load} className="text-indigo-600 underline">{t("ลองใหม่", "Retry")}</button></div>;
 
   const c = data.creative;
   const creativeTotal = c.tasks + c.content + c.projects + c.boards;
@@ -129,17 +133,17 @@ export function Parent360Overview({ parentId }: { parentId: string | null }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-xs text-slate-500">ภาพรวมทุกด้านของสินค้านี้ในหน้าเดียว</p>
-        <button onClick={load} className="text-xs text-slate-500 hover:text-violet-700 border border-slate-200 rounded-lg px-2 py-1 hover:bg-violet-50">🔄 รีเฟรช</button>
+        <p className="text-xs text-slate-500">{t("ภาพรวมทุกด้านของสินค้านี้ในหน้าเดียว", "Every side of this product on one page")}</p>
+        <button onClick={load} className="text-xs text-slate-500 hover:text-violet-700 border border-slate-200 rounded-lg px-2 py-1 hover:bg-violet-50">🔄 {t("รีเฟรช", "Refresh")}</button>
       </div>
 
       {/* แถวสถิติหลัก (กดเจาะไปหน้าที่เกี่ยวได้) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <Stat label="SKU ลูก (ตัวขาย)" value={data.skus.total} sub={`เปิดขาย ${data.skus.active}`} tone="indigo" />
-        <Stat label="สต๊อกรวม (ทุกสี)" value={data.stockOnHand === null ? "—" : data.stockOnHand.toLocaleString()} sub={data.stockOnHand === null ? "ยังไม่มีข้อมูลสต๊อก" : "ชิ้น"} tone="emerald" />
-        <Stat label="ลงขายแพลตฟอร์ม" value={data.platforms.drafts} sub={`ลงจริง ${data.platforms.published} · จับคู่ร้าน ${data.platforms.matched}`} tone="violet"
+        <Stat label={t("SKU ลูก (ตัวขาย)", "Child SKUs (sellable)")} value={data.skus.total} sub={`${t("เปิดขาย", "Active")} ${data.skus.active}`} tone="indigo" />
+        <Stat label={t("สต๊อกรวม (ทุกสี)", "Total stock (all colours)")} value={data.stockOnHand === null ? "—" : data.stockOnHand.toLocaleString()} sub={data.stockOnHand === null ? t("ยังไม่มีข้อมูลสต๊อก", "No stock data yet") : t("ชิ้น", "pcs")} tone="emerald" />
+        <Stat label={t("ลงขายแพลตฟอร์ม", "Platform listings")} value={data.platforms.drafts} sub={`${t("ลงจริง", "Live")} ${data.platforms.published} · ${t("จับคู่ร้าน", "Shop matched")} ${data.platforms.matched}`} tone="violet"
           href={data.parentCode ? `/master/platform-sku?q=${encodeURIComponent(data.parentCode)}` : undefined} />
-        <Stat label="คอนเทนต์/งาน" value={creativeTotal} sub={`งาน ${c.tasks} · คอนเทนต์ ${c.content}`} tone="amber"
+        <Stat label={t("คอนเทนต์/งาน", "Content/tasks")} value={creativeTotal} sub={`${t("งาน", "Tasks")} ${c.tasks} · ${t("คอนเทนต์", "Content")} ${c.content}`} tone="amber"
           onClick={creativeTotal > 0 ? () => setCreativeOpen(true) : undefined} />
       </div>
       {creativeOpen && parentId && <CreativeItemsModal parentId={parentId} onClose={() => setCreativeOpen(false)} />}
@@ -147,25 +151,25 @@ export function Parent360Overview({ parentId }: { parentId: string | null }) {
       {/* กราฟยอดขาย */}
       <div className="rounded-xl border border-slate-200 p-3">
         <div className="flex items-center justify-between mb-2">
-          <div className="text-xs font-medium text-slate-600">📈 ยอดขาย (30 วันล่าสุด)</div>
-          {data.sales.hasData && <div className="text-xs text-slate-500">รวม <b className="text-emerald-700">{data.sales.total.toLocaleString()}฿</b> · {data.sales.units.toLocaleString()} ชิ้น</div>}
+          <div className="text-xs font-medium text-slate-600">📈 {t("ยอดขาย (30 วันล่าสุด)", "Sales (last 30 days)")}</div>
+          {data.sales.hasData && <div className="text-xs text-slate-500">{t("รวม", "Total")} <b className="text-emerald-700">{data.sales.total.toLocaleString()}฿</b> · {data.sales.units.toLocaleString()} {t("ชิ้น", "pcs")}</div>}
         </div>
         {data.sales.hasData ? <SalesBars days={data.sales.days} /> : (
-          <div className="text-xs text-slate-400 py-4 text-center">ยังไม่มีข้อมูลยอดขายของสินค้านี้ — อัปไฟล์ออเดอร์ที่ <a href="/master/platform-orders" target="_blank" rel="noopener noreferrer" className="text-indigo-600 underline">ออเดอร์แพลตฟอร์ม</a> (จับคู่ SKU แล้วยอดจะขึ้นเอง) หรือนำเข้ายอดที่ <a href="/marketing/dashboard" target="_blank" rel="noopener noreferrer" className="text-indigo-600 underline">Marketing Dashboard</a></div>
+          <div className="text-xs text-slate-400 py-4 text-center">{t("ยังไม่มีข้อมูลยอดขายของสินค้านี้ — อัปไฟล์ออเดอร์ที่", "No sales data for this product yet — upload order files in")} <a href="/master/platform-orders" target="_blank" rel="noopener noreferrer" className="text-indigo-600 underline">{t("ออเดอร์แพลตฟอร์ม", "Platform orders")}</a> {t("(จับคู่ SKU แล้วยอดจะขึ้นเอง) หรือนำเข้ายอดที่", "(sales appear once SKUs are matched) or import sales in")} <a href="/marketing/dashboard" target="_blank" rel="noopener noreferrer" className="text-indigo-600 underline">Marketing Dashboard</a></div>
         )}
       </div>
 
       {/* ลงขายแพลตฟอร์ม */}
       <div className="rounded-xl border border-slate-200 p-3">
-        <div className="text-xs font-medium text-slate-600 mb-2">🏬 ขายอยู่บนแพลตฟอร์ม</div>
+        <div className="text-xs font-medium text-slate-600 mb-2">🏬 {t("ขายอยู่บนแพลตฟอร์ม", "Selling on platforms")}</div>
         {data.platforms.chips.length === 0 ? (
-          <div className="text-xs text-slate-400">ยังไม่ได้ตั้งค่าลงขายที่ร้านไหน — ไปที่แท็บ “แพลตฟอร์ม”</div>
+          <div className="text-xs text-slate-400">{t("ยังไม่ได้ตั้งค่าลงขายที่ร้านไหน — ไปที่แท็บ “แพลตฟอร์ม”", "Not set up on any shop yet — go to the “Platforms” tab")}</div>
         ) : (
           <div className="flex flex-wrap gap-1.5">
             {data.platforms.chips.map((p) => (
               <span key={p.id} className={`inline-flex items-center gap-1.5 text-xs px-2 py-1 rounded-full border ${p.live ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-slate-50 border-slate-200 text-slate-600"}`}>
                 <PlatformIcon code={p.code} iconKey={p.icon_key} size={14} /> {p.name_th}
-                {p.live && <span className="text-[10px]">● ลงแล้ว</span>}
+                {p.live && <span className="text-[10px]">● {t("ลงแล้ว", "Live")}</span>}
               </span>
             ))}
           </div>

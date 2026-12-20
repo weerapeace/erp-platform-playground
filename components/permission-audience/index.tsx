@@ -17,6 +17,7 @@ import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { UserPermOverrideButton } from "@/components/user-perm-override";
 
@@ -32,6 +33,7 @@ export function PermissionAudienceButton({ permissionKey, label, note, className
 }) {
   const { can } = useAuth();
   const toast = useToast();
+  const t = useT();
   const canRoles = can("admin.roles");
   const canPeople = can("admin.users");
   const [open, setOpen] = useState(false);
@@ -56,8 +58,8 @@ export function PermissionAudienceButton({ permissionKey, label, note, className
           setCounts(c);
         }).catch(() => {});
       }
-    } catch (e) { setErr(e instanceof Error ? e.message : "โหลดสิทธิ์ไม่สำเร็จ"); }
-  }, [permissionKey, canPeople]);
+    } catch (e) { setErr(e instanceof Error ? e.message : t("โหลดสิทธิ์ไม่สำเร็จ", "Couldn't load permissions")); }
+  }, [permissionKey, canPeople, t]);
   useEffect(() => { if (open) void load(); }, [open, load]);
 
   const toggle = async (role: Role) => {
@@ -68,31 +70,31 @@ export function PermissionAudienceButton({ permissionKey, label, note, className
     try {
       const res = await apiFetch("/api/admin/roles", { method: "PATCH", body: JSON.stringify({ kind: "toggle", role_key: role.key, permission_key: permissionKey, granted: next }) });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || j.error) throw new Error(j.error || `บันทึกไม่สำเร็จ (${res.status})`);
-      toast.success(next ? `${role.label} เห็น “${label}” แล้ว` : `${role.label} ไม่เห็น “${label}” แล้ว`);
+      if (!res.ok || j.error) throw new Error(j.error || `${t("บันทึกไม่สำเร็จ", "Save failed")} (${res.status})`);
+      toast.success(next ? t(`${role.label} เห็น “${label}” แล้ว`, `${role.label} can now see “${label}”`) : t(`${role.label} ไม่เห็น “${label}” แล้ว`, `${role.label} can no longer see “${label}”`));
     } catch (e) {
       flip(!next);
-      toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ");
+      toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed"));
     } finally { setBusy(null); }
   };
 
   if (!canRoles) return null;
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} title={`ตั้งว่าใครเห็น “${label}”`}
+      <button type="button" onClick={() => setOpen(true)} title={t(`ตั้งว่าใครเห็น “${label}”`, `Set who can see “${label}”`)}
         className={`h-7 px-2.5 text-xs rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1 ${className}`}>
-        <Icon name="view" size={14} /> ใครเห็น
+        <Icon name="view" size={14} /> {t("ใครเห็น", "Who sees")}
       </button>
       {open && (
-        <ERPModal open onClose={() => setOpen(false)} size="md" title={`ใครเห็น “${label}”`}
-          description={note ?? "ติ๊กแล้วบันทึกทันที · มีผลทุกที่ที่ใช้สิทธิ์นี้"}
-          footer={<div className="flex justify-end w-full"><button onClick={() => setOpen(false)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">ปิด</button></div>}>
-          {err ? <ErrorState title="โหลดสิทธิ์ไม่สำเร็จ" hint={err} onRetry={() => void load()} />
+        <ERPModal open onClose={() => setOpen(false)} size="md" title={t(`ใครเห็น “${label}”`, `Who can see “${label}”`)}
+          description={note ?? t("ติ๊กแล้วบันทึกทันที · มีผลทุกที่ที่ใช้สิทธิ์นี้", "Ticks save right away · applies everywhere this permission is used")}
+          footer={<div className="flex justify-end w-full"><button onClick={() => setOpen(false)} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("ปิด", "Close")}</button></div>}>
+          {err ? <ErrorState title={t("โหลดสิทธิ์ไม่สำเร็จ", "Couldn't load permissions")} hint={err} onRetry={() => void load()} />
             : !roles ? <LoadingState />
             : (
               <div className="space-y-3 text-sm">
                 <div>
-                  <div className="text-[11.5px] font-semibold text-slate-500 mb-1">ตามตำแหน่ง</div>
+                  <div className="text-[11.5px] font-semibold text-slate-500 mb-1">{t("ตามตำแหน่ง", "By role")}</div>
                   <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
                     {roles.map((r) => {
                       const fixed = r.key === "admin";
@@ -100,8 +102,8 @@ export function PermissionAudienceButton({ permissionKey, label, note, className
                       return (
                         <label key={r.key} className={`flex items-center gap-2 px-3 py-2 ${fixed ? "" : "cursor-pointer hover:bg-slate-50"}`}>
                           <input type="checkbox" checked={on} disabled={fixed || busy === r.key} onChange={() => void toggle(r)} />
-                          <span className="flex-1">{r.label}{counts[r.key] != null && <span className="ml-1 text-xs text-slate-400">({counts[r.key]} คน)</span>}</span>
-                          {fixed && <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">เห็นเสมอ</span>}
+                          <span className="flex-1">{r.label}{counts[r.key] != null && <span className="ml-1 text-xs text-slate-400">({counts[r.key]} {t("คน", "people")})</span>}</span>
+                          {fixed && <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">{t("เห็นเสมอ", "Always sees")}</span>}
                         </label>
                       );
                     })}
@@ -109,9 +111,9 @@ export function PermissionAudienceButton({ permissionKey, label, note, className
                 </div>
                 {canPeople && (
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11.5px] font-semibold text-slate-500">ยกเว้นรายคน</span>
+                    <span className="text-[11.5px] font-semibold text-slate-500">{t("ยกเว้นรายคน", "Per-person exceptions")}</span>
                     <UserPermOverrideButton permissionKey={permissionKey} label={label} />
-                    <span className="text-[11px] text-slate-400">เปิด/ปิดให้เฉพาะคน — ชนะค่าตามตำแหน่ง</span>
+                    <span className="text-[11px] text-slate-400">{t("เปิด/ปิดให้เฉพาะคน — ชนะค่าตามตำแหน่ง", "Turn on/off for one person — overrides the role setting")}</span>
                   </div>
                 )}
               </div>

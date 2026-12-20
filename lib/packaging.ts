@@ -9,6 +9,9 @@ export type SetItem = { sku_id: string; qty: number };
 export type PackagingSet = { id: string; name: string; items: SetItem[]; category_ids: string[]; sort: number; is_active: boolean };
 
 /** ป้ายเตือนตอนแพ็คที่ใช้บ่อย (พิมพ์เพิ่มเองได้) */
+/** ชื่อป้ายเตือนแบบอังกฤษ (ค่าที่เก็บยังเป็นไทยเหมือนเดิม · ป้ายที่พิมพ์เองโชว์ตามที่พิมพ์) */
+const PACK_FLAG_EN: Record<string, string> = { "แตกง่าย": "Fragile", "ห่อ 2 ชั้น": "Double wrap", "ห้ามพับ": "Do not fold", "ห้ามทับ": "Do not stack", "ใส่ถุงกันชื้น": "Moisture-proof bag", "เช็กสีก่อนแพ็ค": "Check colour before packing" };
+export function packFlagLabel(flag: string, lang: "th" | "en"): string { return lang === "en" ? PACK_FLAG_EN[flag] ?? flag : flag; }
 export const PACK_FLAG_PRESETS = ["แตกง่าย", "ห่อ 2 ชั้น", "ห้ามพับ", "ห้ามทับ", "ใส่ถุงกันชื้น", "เช็กสีก่อนแพ็ค"] as const;
 export const PACK_NOTE_MAX = 300;
 export const PACK_FLAG_MAX = 8;

@@ -9,6 +9,8 @@
  *   <MonthNav value={month} onChange={setMonth} />
  */
 import { shiftMonth, thisMonth } from "@/lib/month";
+import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 
 export function MonthNav({ value, onChange, showToday = true, className = "" }: {
   value: string;
@@ -17,19 +19,20 @@ export function MonthNav({ value, onChange, showToday = true, className = "" }: 
   showToday?: boolean;
   className?: string;
 }) {
+  const t = useT();
   return (
     <div className={`flex items-center gap-2 ${className}`}>
       <div className="flex items-center border border-slate-200 rounded-lg bg-white overflow-hidden">
         <button type="button" onClick={() => onChange(shiftMonth(value, -1))}
-          className="h-9 px-2.5 text-slate-500 hover:bg-slate-50" title="เดือนก่อน" aria-label="เดือนก่อน">◀</button>
+          className="inline-flex h-9 w-9 items-center justify-center text-slate-500 hover:bg-slate-50" title={t("เดือนก่อน", "Previous month")} aria-label={t("เดือนก่อน", "Previous month")}><Icon value="i:chevron-left" /></button>
         <input type="month" value={value} onChange={e => e.target.value && onChange(e.target.value)}
-          className="h-9 px-2 text-sm border-x border-slate-200 outline-none" aria-label="เลือกเดือน" />
+          className="h-9 px-2 text-sm border-x border-slate-200 outline-none" aria-label={t("เลือกเดือน", "Pick a month")} />
         <button type="button" onClick={() => onChange(shiftMonth(value, 1))}
-          className="h-9 px-2.5 text-slate-500 hover:bg-slate-50" title="เดือนถัดไป" aria-label="เดือนถัดไป">▶</button>
+          className="inline-flex h-9 w-9 items-center justify-center text-slate-500 hover:bg-slate-50" title={t("เดือนถัดไป", "Next month")} aria-label={t("เดือนถัดไป", "Next month")}><Icon value="i:chevron-right" /></button>
       </div>
       {showToday && value !== thisMonth() && (
         <button type="button" onClick={() => onChange(thisMonth())}
-          className="h-9 px-3 text-sm border border-slate-200 rounded-lg bg-white hover:bg-slate-50">เดือนนี้</button>
+          className="h-9 px-3 text-sm border border-slate-200 rounded-lg bg-white hover:bg-slate-50">{t("เดือนนี้", "This month")}</button>
       )}
     </div>
   );

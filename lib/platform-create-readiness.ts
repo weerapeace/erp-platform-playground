@@ -7,6 +7,7 @@
  *    ไฟล์นี้แค่ "นับ/สรุปเป็นข้อความ" ให้ตรงกับที่ตัวช่วยนับ (ข้อที่ขาด + ด่านอื่น ยกเว้น "มีบน … แล้ว")
  * ห้าม import "@/..." (ใช้ได้ทั้งหน้าเว็บ/หลังบ้าน/เทสต์)
  */
+import { tr } from "@/lib/lang";
 
 export type CreateReadiness = {
   code: string;
@@ -34,9 +35,9 @@ export function createMissingOf(missing: readonly string[] | null | undefined, b
 
 /** ข้อความป้ายในแถว: "พร้อมลง" / "ขาด N: a · b · c …" */
 export function readinessText(r: Pick<CreateReadiness, "missing" | "error" | "on_shop">, max = 3): { tone: "ok" | "warn" | "error" | "shop"; text: string } {
-  if (r.error) return { tone: "error", text: `ตรวจไม่สำเร็จ: ${r.error}` };
-  if (r.on_shop) return { tone: "shop", text: "มีบนร้านแล้ว" };
-  if (!r.missing.length) return { tone: "ok", text: "พร้อมลง" };
+  if (r.error) return { tone: "error", text: `${tr("ตรวจไม่สำเร็จ", "Check failed")}: ${r.error}` };
+  if (r.on_shop) return { tone: "shop", text: tr("มีบนร้านแล้ว", "Already on shop") };
+  if (!r.missing.length) return { tone: "ok", text: tr("พร้อมลง", "Ready to list") };
   const head = r.missing.slice(0, max).join(" · ");
-  return { tone: "warn", text: `ขาด ${r.missing.length}: ${head}${r.missing.length > max ? " …" : ""}` };
+  return { tone: "warn", text: `${tr("ขาด", "Missing")} ${r.missing.length}: ${head}${r.missing.length > max ? " …" : ""}` };
 }

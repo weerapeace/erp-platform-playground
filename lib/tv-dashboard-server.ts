@@ -6,7 +6,8 @@
  */
 import { createHash, randomBytes } from "crypto";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
-import { buildDeptSummary } from "@/lib/dept-status-server";
+import { buildDeptSummary, loadStatusPage, statusPagesFor } from "@/lib/dept-status-server";
+import { QC_DELIVERY_CAL_KEY, STATUS_SOURCES, sourceKeyOf } from "@/lib/dept-status-sources-server";
 import { deptByKey, type DeptKey, type DeptSummary } from "@/lib/dept-status";
 import { isQuietAt } from "@/lib/discord-events";
 import { enqueueDiscordEvent, loadDiscordEventSettings } from "@/lib/discord-events-server";
@@ -103,10 +104,26 @@ const feedCache = new Map<string, { at: number; feed: TvFeed }>();
 export const clearTvFeedCache = () => { feedCache.clear(); };
 const FEED_TTL = 25_000;   // ทีวีหลายเครื่อง/รีโหลดถี่ = ใช้ก้อนเดียวกัน (ทีวีดึงทุก ~60 วิ)
 
+/** หน้าที่กล่องทีวีดึงข้อมูลได้ จากทุกแผนก (เจ้าของเลือก 2026-12-20 แบบ A) — หน้าในเมนูที่มีตัวเลข + ปฏิทินนัดส่ง QC (ไม่อยู่ในเมนู) */
+export async function tvSourcePages(): Promise<{ href: string; label: string }[]> {
+  const pages = await statusPagesFor(tvCan).catch(() => []);
+  return [{ href: QC_DELIVERY_CAL_KEY, label: "ปฏิทินนัดส่ง · เหมือนหน้าแผนก QC" }, ...pages.map((p) => ({ href: p.href, label: p.label }))];
+}
+
+/** การ์ดจากหน้าของแผนกอื่น ที่กล่องในจอนี้เลือกไว้ (ไม่อยู่ในการ์ดของแผนก) → โหลดเพิ่มต่อท้าย · ไม่นับรวมยอดแผนก */
+async function foreignCards(summary: DeptSummary | null, hrefs: string[]): Promise<DeptSummary["cards"]> {
+  const have = new Set((summary?.cards ?? []).flatMap((c) => [c.key, c.href]));
+  const want = [...new Set(hrefs.map(sourceKeyOf))].filter((h) => !have.has(h) && STATUS_SOURCES[h]).slice(0, 6);
+  if (!want.length) return [];
+  const labels = new Map((await tvSourcePages()).map((p) => [sourceKeyOf(p.href), p.label]));
+  const got = await Promise.all(want.map((h) => loadStatusPage(h, tvCan).catch((e) => { console.error("[tv] foreign card", h, e); return null; })));
+  return got.filter((c): c is NonNullable<typeof c> => !!c).map((c) => ({ ...c, label: labels.get(c.key) ?? c.label, section: "แผนกอื่น", inTotals: false }));
+}
+
 /** ประกอบข้อมูลทุกจอใน playlist — draft = ใช้ร่าง (หน้าดูตัวอย่างใน ERP) · onlyDept = ดูจอเดียว
  *  device = เครื่องที่ขอ → ค่ากลาง + หัวข้อที่เครื่องนั้นตั้งเอง · ประกาศเฉพาะเครื่องอื่นไม่ส่งมา (ไม่มี device = ดูตัวอย่างรวม) */
-export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDept?: DeptKey | null; noCache?: boolean; device?: Pick<TvDevice, "id" | "settings_override"> | null } = {}): Promise<TvFeed> {
-  const cacheKey = `${opts.draft ? 1 : 0}|${opts.onlyDept ?? ""}|${opts.device ? `${opts.device.id}|${JSON.stringify(opts.device.settings_override ?? {})}` : ""}`;
+export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDept?: DeptKey | null; noCache?: boolean; device?: Pick<TvDevice, "id" | "settings_override"> | null; /** หน้าแผนกอื่นที่ตัวแก้ทีวีเพิ่งเลือก (ยังไม่บันทึก) */ extra?: string[] } = {}): Promise<TvFeed> {
+  const cacheKey = `${opts.draft ? 1 : 0}|${opts.onlyDept ?? ""}|${(opts.extra ?? []).join(",")}|${opts.device ? `${opts.device.id}|${JSON.stringify(opts.device.settings_override ?? {})}` : ""}`;
   const hit = opts.noCache ? null : feedCache.get(cacheKey);
   if (hit && Date.now() - hit.at < FEED_TTL) return hit.feed;
   const [central, layouts, discord, sounds, live] = await Promise.all([loadTvSettings(admin), loadLayoutRows(admin), loadDiscordEventSettings(admin).catch(() => null), listSoundSlots(admin, TV_SOUND_TABLE).catch(() => null), loadTvLive(admin).catch(() => cleanTvLive(null))]);
@@ -125,9 +142,14 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     const layout = (opts.draft ? row?.draft : row?.published) ?? row?.published ?? null;
     const workIds = summary ? summary.cards.filter((c) => c.hasData).flatMap((c) => c.rows.map((r) => `${c.key}|${r.id}`)) : [];
     const finalLayout = layout && layout.widgets.length ? layout : templateFor(dept.key, summary);
+    // กล่องที่เลือกหน้าจากแผนกอื่น → โหลดการ์ดนั้นเพิ่ม
+    const extraCards = await foreignCards(summary, [...finalLayout.widgets.map((w) => w.card ?? "").filter(Boolean), ...(opts.extra ?? [])]).catch(() => []);
+    if (summary && extraCards.length) summary = { ...summary, cards: [...summary.cards, ...extraCards] };
     // สำเนาแถว (ไม่แก้ก้อนที่แคชของหน้าสถานะ) — ช่อง image เติมทีหลัง
     // การ์ดที่มีกล่องปฏิทิน: เก็บงานที่ครบในเดือน/สัปดาห์ที่โชว์เพิ่ม (40 แถวแรกเป็นงานเลยกำหนดเกือบหมด → ปฏิทินโล่ง)
-    const calRanges = calendarCardRanges(summary, finalLayout, new Date());
+    // หน้าที่ตัวแก้เพิ่งเลือก (ยังไม่อยู่ในร่าง) = คิดเป็นปฏิทินทั้งเดือนไว้ก่อน → ภาพตัวอย่างได้งานครบเดือน ไม่ใช่แค่ 40 แถวแรก
+    const rangeLayout = opts.extra?.length ? { ...finalLayout, widgets: [...finalLayout.widgets, ...opts.extra.map((h, i) => ({ id: `extra-${i}`, type: "calendar" as const, x: 0, y: 0, w: 8, h: 4, card: h, calMode: "month" as const }))] } : finalLayout;
+    const calRanges = calendarCardRanges(summary, rangeLayout, new Date());
     if (summary) summary = { ...summary, cards: summary.cards.map((c) => ({ ...c, rows: rowsForTv(c.rows, ROWS_PER_CARD, calRanges.get(c.key)).map((r) => ({ ...r })) })) };
     return {
       dept: dept.key, label: dept.label, icon: dept.icon,

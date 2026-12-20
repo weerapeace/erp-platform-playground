@@ -27,7 +27,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const device: Dev | null = devId && /^[0-9a-f-]{36}$/i.test(devId)
       ? ((await admin.from("erp_tv_devices").select("id, name, settings_override").eq("id", devId).maybeSingle()).data as Dev | null)
       : null;
-    const feed = await buildTvFeed(admin, { draft: sp.get("draft") === "1", onlyDept: only, noCache: sp.get("draft") === "1", device });
+    // extra = หน้าแผนกอื่นที่ตัวแก้ทีวีเพิ่งเลือก (ยังไม่บันทึก) → โหลดการ์ดมาให้ดูตัวอย่างได้ทันที
+    const extra = (sp.get("extra") ?? "").split(",").map((x) => x.trim()).filter((x) => x.startsWith("/")).slice(0, 6);
+    const feed = await buildTvFeed(admin, { draft: sp.get("draft") === "1", onlyDept: only, noCache: sp.get("draft") === "1", device, extra });
     return NextResponse.json({ data: { ...feed, device: device ? { id: device.id, name: `ดูตัวอย่าง: ${device.name}` } : { name: "ดูตัวอย่างใน ERP" } } }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     console.error("[tv/preview]", e);

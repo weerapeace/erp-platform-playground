@@ -14,6 +14,7 @@ import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { useUserPref } from "@/lib/use-user-pref";
 import { FieldChipsPicker } from "@/components/field-chips-picker";
+import { useT } from "@/components/i18n";
 
 type ShopCats = {
   shopId: string;
@@ -28,15 +29,16 @@ type ShopCats = {
   shopCategories: { key: string; label: string; icon: string }[];
 };
 
-const SOURCE: Record<ShopCats["auto"]["source"], string> = {
-  tag: "จากกฎแท็ก",
-  central: "จากหมวดกลาง",
-  erp: "จากหมวด ERP",
-  default: "หมวดตั้งต้นของร้าน",
-};
+const sourceLabel = (t: (th: string, en: string) => string): Record<ShopCats["auto"]["source"], string> => ({
+  tag: t("จากกฎแท็ก", "from tag rules"),
+  central: t("จากหมวดกลาง", "from central category"),
+  erp: t("จากหมวด ERP", "from ERP category"),
+  default: t("หมวดตั้งต้นของร้าน", "shop default category"),
+});
 
 export function ParentWebCategories({ parentId, centralId }: { parentId: string; centralId?: string | null }) {
   const toast = useToast();
+  const t = useT();
   const [open, setOpen] = useUserPref<boolean>("parent_web_categories_open", false, (v) => (typeof v === "boolean" ? v : null));
   const [shops, setShops] = useState<ShopCats[] | null>(null);
   const [err, setErr] = useState(false);
@@ -75,10 +77,10 @@ export function ParentWebCategories({ parentId, centralId }: { parentId: string;
         const j = await r.json().catch(() => ({}));
         if (!r.ok || !j.ok) throw new Error(typeof j.error === "string" ? j.error : "");
         setStatus((m) => ({ ...m, [s.shopId]: "saved" }));
-        if (next === null) toast.success(`${s.name}: กลับไปใช้หมวดอัตโนมัติแล้ว`);
+        if (next === null) toast.success(`${s.name}: ${t("กลับไปใช้หมวดอัตโนมัติแล้ว", "switched back to automatic categories")}`);
       } catch (e) {
         setStatus((m) => ({ ...m, [s.shopId]: "error" }));
-        toast.error(e instanceof Error && e.message ? e.message : "บันทึกหมวดบนเว็บไม่สำเร็จ ลองใหม่อีกครั้ง");
+        toast.error(e instanceof Error && e.message ? e.message : t("บันทึกหมวดบนเว็บไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't save web categories. Please try again"));
         await load();
       } finally {
         pending.current--;
@@ -97,19 +99,19 @@ export function ParentWebCategories({ parentId, centralId }: { parentId: string;
         onClick={() => setOpen(!open)}
         className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
       >
-        🌐 หมวดบนเว็บ {open ? "▴" : "▾"}
+        🌐 {t("หมวดบนเว็บ", "Web categories")} {open ? "▴" : "▾"}
       </button>
       {open && (
         <div className="mt-1.5 space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-2">
           {err ? (
             <p className="text-xs text-red-600">
-              โหลดหมวดบนเว็บไม่สำเร็จ{" "}
-              <button type="button" onClick={() => void load()} className="underline">ลองใหม่</button>
+              {t("โหลดหมวดบนเว็บไม่สำเร็จ", "Couldn't load web categories")}{" "}
+              <button type="button" onClick={() => void load()} className="underline">{t("ลองใหม่", "Retry")}</button>
             </p>
           ) : shops === null ? (
-            <p className="text-xs text-slate-400">กำลังโหลด…</p>
+            <p className="text-xs text-slate-400">{t("กำลังโหลด…", "Loading…")}</p>
           ) : shops.length === 0 ? (
-            <p className="text-xs text-slate-400">ยังไม่มีร้านเว็บที่ตั้งหมวดไว้ — ตั้งได้ที่ เว็บไซต์ → 📂 หมวดหมู่</p>
+            <p className="text-xs text-slate-400">{t("ยังไม่มีร้านเว็บที่ตั้งหมวดไว้ — ตั้งได้ที่ เว็บไซต์ → 📂 หมวดหมู่", "No web shop has categories set up yet — set them in Website → 📂 Categories")}</p>
           ) : (
             shops.map((s) => (
               <div key={s.shopId} className="min-w-0 space-y-1">
@@ -124,13 +126,13 @@ export function ParentWebCategories({ parentId, centralId }: { parentId: string;
                           : "border-amber-200 bg-amber-50 text-amber-700"
                     }`}
                   >
-                    {!s.listed ? "ยังไม่ได้ลงร้านนี้" : s.published ? "ขึ้นเว็บอยู่" : "ปิดขายอยู่"}
+                    {!s.listed ? t("ยังไม่ได้ลงร้านนี้", "Not listed in this shop") : s.published ? t("ขึ้นเว็บอยู่", "Live on web") : t("ปิดขายอยู่", "Not on sale")}
                   </span>
-                  {status[s.shopId] === "saving" && <span className="text-[10px] text-slate-400">กำลังบันทึก…</span>}
-                  {status[s.shopId] === "saved" && <span className="text-[10px] text-emerald-600">บันทึกแล้ว ✓</span>}
+                  {status[s.shopId] === "saving" && <span className="text-[10px] text-slate-400">{t("กำลังบันทึก…", "Saving…")}</span>}
+                  {status[s.shopId] === "saved" && <span className="text-[10px] text-emerald-600">{t("บันทึกแล้ว", "Saved")} ✓</span>}
                 </div>
                 {!s.listed ? (
-                  <p className="text-[11px] text-slate-400">ลงร้านนี้ได้ที่แท็บ 🛍 เว็บไซต์ แล้วค่อยเลือกหมวด</p>
+                  <p className="text-[11px] text-slate-400">{t("ลงร้านนี้ได้ที่แท็บ 🛍 เว็บไซต์ แล้วค่อยเลือกหมวด", "List in this shop from the 🛍 Website tab, then pick categories")}</p>
                 ) : (
                   <>
                     <FieldChipsPicker
@@ -138,28 +140,28 @@ export function ParentWebCategories({ parentId, centralId }: { parentId: string;
                       value={(s.manual ?? []).filter((k) => s.shopCategories.some((c) => c.key === k))}
                       onChange={(next) => save(s, next)}
                       fields={s.shopCategories.map((c) => ({ key: c.key, label: c.label, icon: c.icon || undefined }))}
-                      title={`หมวดบนเว็บ · ${s.name}`}
-                      description="ติ๊กได้หลายหมวด · ★ = หมวดหลัก (กด ★ เปลี่ยนได้) — สินค้าโผล่ในทุกหมวดที่ติ๊ก"
-                      addLabel="＋ เพิ่ม/ลดหมวด"
-                      searchPlaceholder="ค้นหาหมวด…"
-                      unit="หมวด"
+                      title={`${t("หมวดบนเว็บ", "Web categories")} · ${s.name}`}
+                      description={t("ติ๊กได้หลายหมวด · ★ = หมวดหลัก (กด ★ เปลี่ยนได้) — สินค้าโผล่ในทุกหมวดที่ติ๊ก", "Tick as many as you like · ★ = main category (click ★ to change) — the product shows in every ticked category")}
+                      addLabel={`＋ ${t("เพิ่ม/ลดหมวด", "Add/remove categories")}`}
+                      searchPlaceholder={t("ค้นหาหมวด…", "Search categories…")}
+                      unit={t("หมวด", "categories")}
                       showKeys={false}
-                      markFirst="หมวดหลัก"
-                      emptyText={s.manual === null ? "ยังไม่ได้จัดเอง" : "ไม่อยู่หมวดไหน"}
+                      markFirst={t("หมวดหลัก", "Main category")}
+                      emptyText={s.manual === null ? t("ยังไม่ได้จัดเอง", "Not set manually") : t("ไม่อยู่หมวดไหน", "In no category")}
                     />
                     {s.manual === null ? (
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                         <span>
-                          ตอนนี้เว็บใส่ให้: {s.auto.keys.length ? s.auto.keys.map((k) => labelOf(s, k)).join(", ") : "—"} ({SOURCE[s.auto.source]})
+                          {t("ตอนนี้เว็บใส่ให้", "Web currently uses")}: {s.auto.keys.length ? s.auto.keys.map((k) => labelOf(s, k)).join(", ") : "—"} ({sourceLabel(t)[s.auto.source]})
                         </span>
                         {s.suggest && (
                           <button
                             type="button"
                             onClick={() => save(s, s.suggest)}
-                            title="ตั้งเป็นหมวดที่จับคู่ไว้กับหมวดกลางของสินค้านี้"
+                            title={t("ตั้งเป็นหมวดที่จับคู่ไว้กับหมวดกลางของสินค้านี้", "Set to the categories mapped to this product's central category")}
                             className="rounded-full border border-indigo-300 bg-white px-2 py-px text-indigo-700 hover:border-indigo-500"
                           >
-                            ใช้ {s.suggest.map((k) => labelOf(s, k)).join(" + ")}
+                            {t("ใช้", "Use")} {s.suggest.map((k) => labelOf(s, k)).join(" + ")}
                           </button>
                         )}
                       </div>
@@ -167,10 +169,10 @@ export function ParentWebCategories({ parentId, centralId }: { parentId: string;
                       <button
                         type="button"
                         onClick={() => save(s, null)}
-                        title="เลิกจัดเอง — ให้เว็บใส่หมวดให้ตามกฎ (แท็ก → หมวดกลาง → หมวด ERP)"
+                        title={t("เลิกจัดเอง — ให้เว็บใส่หมวดให้ตามกฎ (แท็ก → หมวดกลาง → หมวด ERP)", "Stop setting manually — let the web assign categories by rule (tag → central category → ERP category)")}
                         className="text-[11px] text-slate-400 hover:text-slate-700 hover:underline"
                       >
-                        ↺ กลับไปใช้หมวดอัตโนมัติ
+                        ↺ {t("กลับไปใช้หมวดอัตโนมัติ", "Back to automatic categories")}
                       </button>
                     )}
                   </>
@@ -179,7 +181,7 @@ export function ParentWebCategories({ parentId, centralId }: { parentId: string;
             ))
           )}
           {shops && shops.length > 0 && (
-            <p className="border-t border-slate-200 pt-1.5 text-[10px] text-slate-400">บันทึกทันที · เอาหมวดออกหมด = ไม่อยู่หมวดไหนบนเว็บ</p>
+            <p className="border-t border-slate-200 pt-1.5 text-[10px] text-slate-400">{t("บันทึกทันที · เอาหมวดออกหมด = ไม่อยู่หมวดไหนบนเว็บ", "Saves instantly · remove all categories = in no category on the web")}</p>
           )}
         </div>
       )}

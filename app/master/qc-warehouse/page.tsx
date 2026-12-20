@@ -7,7 +7,7 @@
  * (สีแบรนด์จริง + งานลูกค้า + badge งานเหมา + ประวัติของเสียจริง = เฟส 3-4)
  */
 import { LoadingState } from "@/components/state-views";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ERPModal } from "@/components/modal";
 import { ParentIssuesPanel } from "@/components/parent-issues-panel";
 import { useToast } from "@/components/toast";
@@ -17,6 +17,7 @@ import type { SkuPickerValue } from "@/components/pickers";
 import { apiFetch } from "@/lib/api";
 import { useViewPref } from "@/lib/use-view-pref";
 import { BoardLineSettings } from "@/components/board-line-settings";
+import { FloatingDropdown } from "@/components/floating-dropdown";
 import { PresaleCheckBanner } from "@/components/online-receive/presale-banner";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
@@ -26,9 +27,11 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { useUserPref } from "@/lib/use-user-pref";
 import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 
 // ป๊อปเลือกชั้นวางจากผัง 3D (ของกลาง) — โหลดตอนกดเท่านั้น
 const QcMonthlySummary = dynamic(() => import("./summary"), { ssr: false });
+const OrlBotSettings = dynamic(() => import("@/components/online-receive/bot-settings").then((m) => m.OrlBotSettings), { ssr: false });
 const WarehouseBinPickerModal = dynamic(() => import("@/components/warehouse-bin-picker").then((m) => m.WarehouseBinPickerModal), { ssr: false });
 import { SearchableSelect } from "@/components/searchable-select";
 import type { QcShelf, QcItem, QcReason, QcSource, QcQueueCard, QcDeskCard } from "@/app/api/qc-warehouse/route";
@@ -120,6 +123,15 @@ export default function QcWarehousePage() {
   const [shopGroup, setShopGroup] = useState<"none" | "shelf" | "status" | "brand">("shelf");
   const [shopTab, setShopTab] = useState<"flow" | "shelf">("flow");   // แท็บย่อยในช้อป: รับ-ส่งงาน / ของในชั้น
   const [lineSettingsOpen, setLineSettingsOpen] = useState(false);   // ป๊อปตั้งค่าแจ้งเตือน LINE
+  const [lineMenuOpen, setLineMenuOpen] = useState(false);           // เมนู "LINE ▾" บนหัว (แจ้งเตือน + กฎบอทรับของ · เจ้าของเลือก 2026-12-20)
+  const [botRulesOpen, setBotRulesOpen] = useState(false);
+  const lineMenuRef = useRef<HTMLSpanElement>(null);
+  // จุดแดงบนปุ่ม "เครื่องมือ" เมื่อบอทรับของผ่านไลน์ยังไม่ผูกกลุ่ม (null = ยังไม่รู้ → ไม่โชว์จุด)
+  const [botLinked, setBotLinked] = useState<boolean | null>(null);
+  const loadBotLinked = useCallback(async () => {
+    try { const r = await apiFetch("/api/online-stock/receive?bot_status=1"); const j = await r.json(); if (r.ok && !j.error) setBotLinked(!!j.connected); } catch { /* ไม่รู้สถานะ = ไม่โชว์จุด */ }
+  }, []);
+  useEffect(() => { void loadBotLinked(); }, [loadBotLinked]);
   const [isMax, setIsMax] = useState(false);   // เต็มจอ — คลุมทับเมนูซ้าย/บน
   const [atDesks, setAtDesks] = useState<QcDeskCard[]>([]);   // งานที่จ่ายไปที่โต๊ะ (ยังทำอยู่) — โชว์ในมุมมองช้อป
   // จัดกลุ่มการ์ด "จ่ายไปที่โต๊ะ" ตามโต๊ะ (ค่าเริ่มต้น = จัดกลุ่ม · จำค่าไว้ที่เครื่อง)
@@ -154,7 +166,7 @@ export default function QcWarehousePage() {
   const reasonName = useCallback((id: string) => reasons.find((r) => r.id === id)?.name ?? "ไม่ระบุ", [reasons]);
   const allItems = useMemo(() => shelves.flatMap((s) => s.items.map((i) => ({ ...i, shelfName: s.name, shelfKind: s.kind }))), [shelves]);
   // แถบปุ่มลัดติดบน (เจ้าของเลือก 2026-12-20: ไอคอนใหญ่ดุ๊กดิ๊ก + จำส่วนล่าสุด + ตัวเลขบนปุ่ม + ลิงก์ #ส่วน)
-  const jumpIds = ["qc-sec-zone", "qc-sec-cal", "qc-sec-flow", "qc-sec-kpi", "qc-sec-tv", "qc-sec-table"];
+  const jumpIds = ["qc-sec-cal", "qc-sec-kpi", "qc-sec-zone", "qc-sec-flow", "qc-sec-tv"];   // ตัวเลข + ตาราง = ปุ่มเดียว (เจ้าของขอ 2026-12-20)
   const jumpSpy = useSectionSpy(jumpIds, 150, { rememberKey: "qc-dashboard", ready: !loading && mainTab === "dash", hash: true });
   const defectCount = allItems.filter((i) => i.status === "defect").length;
   const loadHist = useCallback(async (search: string) => {
@@ -609,12 +621,40 @@ export default function QcWarehousePage() {
     <div className={isMax ? "fixed inset-0 z-40 bg-white overflow-auto px-5 py-4" : "max-w-[1700px] mx-auto px-5 py-5"}>
       <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-800"><Icon value="🏭" /> {t("โกดัง QC", "QC warehouse")}</h1>
-          <p className="text-sm text-slate-500 mt-0.5">{t("แดชบอร์ดแผนก QC · งานรอ QC ส่งคืนจากบอร์ดจ่ายงาน → ลากเข้าชั้น แยกดี/เสีย · คลิกการ์ดดูรายละเอียด", "QC department dashboard · work returned from the dispatch board → drag onto a shelf, split good/defect · click a card for details")}</p>
+          <h1 className="text-2xl font-semibold text-slate-800"><Icon value="🏭" /> {t("แผนก QC", "QC department")}</h1>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => setLineSettingsOpen(true)} title={t("ตั้งค่ากลุ่ม LINE + ข้อความแจ้งเตือน", "LINE group + alert message settings")} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"><Icon value="🔔" /> {t("แจ้งเตือน", "Alerts")}</button>
-          <button onClick={() => { setHistSearch(""); setHistOpen(true); void loadHist(""); }} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"><Icon value="📋" /> {t("ประวัติของเสีย", "Defect history")}</button>
+          {/* ปุ่มรวม "เครื่องมือ ▾" (เจ้าของเลือกแบบ B + หัวกลุ่ม + จุดแดงบอท + ลิงก์หน้ารับสินค้า · 2026-12-20) */}
+          <span ref={lineMenuRef} className="inline-flex">
+            <button type="button" onClick={() => setLineMenuOpen((v) => !v)} aria-expanded={lineMenuOpen} title={botLinked === false ? t("เครื่องมือ · บอทรับของผ่านไลน์ยังไม่ผูกกลุ่ม", "Tools · LINE receive bot has no group linked") : t("เครื่องมือ: นับกล่อง + LINE + ข้อมูล", "Tools: box count + LINE + data")} className="relative inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-600 hover:bg-slate-50">
+              <Icon value="i:tool" size={16} /> {t("เครื่องมือ", "Tools")} <Icon value="i:chevron-down" size={14} />
+              {botLinked === false && <span aria-hidden className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />}
+            </button>
+          </span>
+          <FloatingDropdown anchorRef={lineMenuRef} open={lineMenuOpen} onClose={() => setLineMenuOpen(false)} minWidth={260} maxWidth={320}>
+            {(() => {
+              const row = (ic: string, label: string, sub: string, dot = false) => (<>
+                <Icon value={ic} size={16} className="mt-0.5 shrink-0 text-slate-500" />
+                <span className="min-w-0 flex-1"><span className="flex items-center gap-1.5 text-sm text-slate-800">{label}{dot && <span className="h-2 w-2 rounded-full bg-rose-500" />}</span><span className="block text-[11px] text-slate-500">{sub}</span></span>
+              </>);
+              const itemCls = "flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-slate-50";
+              const head = (label: string) => <div className="px-3 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</div>;
+              return (
+                <div className="rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+                  {head(t("นับ + เคลียร์งานค้าง", "Count + clear backlog"))}
+                  <Link href="/master/qc-warehouse/box-count" onClick={() => setLineMenuOpen(false)} className={itemCls}>{row("i:packages", t("จัดการสถานะปัจจุบัน", "Manage current status"), t("กล่องในโซน QC · นับของ + ตั้งสถานะทีละกล่อง", "Boxes in the QC zone · count + set status box by box"))}</Link>
+                  <div className="my-1 border-t border-slate-100" />
+                  {head("LINE")}
+                  <button type="button" onClick={() => { setLineMenuOpen(false); setLineSettingsOpen(true); }} className={itemCls}>{row("i:bell", t("แจ้งเตือน LINE", "LINE alerts"), t("กลุ่ม + ข้อความแจ้งเตือนของแผนก", "Group + department alert messages"))}</button>
+                  <button type="button" onClick={() => { setLineMenuOpen(false); setBotRulesOpen(true); }} className={itemCls}>{row("i:robot", t("กฎบอทรับของผ่านไลน์", "LINE receive bot rules"), botLinked === false ? t("ยังไม่ผูกกลุ่ม LINE · กดเพื่อตั้งค่า", "No LINE group linked yet · tap to set up") : t("คำที่บอทอ่าน · ขั้นตอน · ข้อความตอบ", "Words · steps · replies"), botLinked === false)}</button>
+                  <div className="my-1 border-t border-slate-100" />
+                  {head(t("ข้อมูล", "Data"))}
+                  <button type="button" onClick={() => { setLineMenuOpen(false); setHistSearch(""); setHistOpen(true); void loadHist(""); }} className={itemCls}>{row("i:history", t("ประวัติของเสีย", "Defect history"), t("ค้นของเสียย้อนหลังตาม SKU", "Search past defects by SKU"))}</button>
+                  <Link href="/master/online-receive" onClick={() => setLineMenuOpen(false)} className={itemCls}>{row("i:package-import", t("หน้ารับสินค้าออนไลน์", "Online receiving page"), t("รับของเข้าคลังออนไลน์ (WH-ONLINE)", "Receive into the online warehouse (WH-ONLINE)"))}</Link>
+                </div>
+              );
+            })()}
+          </FloatingDropdown>
           <button onClick={() => void load()} title={t("โหลดใหม่", "Reload")} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"><Icon value="⟳" /></button>
           <button onClick={toggleMax} title={isMax ? t("ย่อกลับ (โชว์เมนู)", "Exit full screen (show menus)") : t("เต็มจอ (ซ่อนเมนูซ้าย/บน)", "Full screen (hide side/top menus)")} className="h-9 px-3 text-sm font-medium border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">{isMax ? <Icon value="🗗" /> : <Icon value="⛶" />}</button>
         </div>
@@ -627,17 +667,20 @@ export default function QcWarehousePage() {
       {!loading && (
         <div className="sticky top-0 z-20 -mx-1 mb-3 bg-white/95 px-1 py-1.5 backdrop-blur border-b border-slate-100">
           <SectionJumpNav variant="tiles" activeId={jumpSpy.activeId} onJump={jumpSpy.jump} sections={([
-            { id: "qc-sec-zone", label: t("โซน 3D", "3D zone"), icon: "i:cube", tone: "indigo" },
-            { id: "qc-sec-cal", label: t("ปฏิทิน", "Calendar"), icon: "i:calendar", tone: "teal" },
-            { id: "qc-sec-flow", label: t("ผังเข้า–ออก", "In / out flow"), icon: "i:arrows-exchange", tone: "violet" },
-            { id: "qc-sec-kpi", label: t("ตัวเลข", "Numbers"), icon: "i:chart-bar", tone: "blue", count: queue.length || null, title: t(`รอ QC ${queue.length} งาน`, `${queue.length} waiting QC`) },
-            { id: "qc-sec-tv", label: t("จอทีวี", "TV screen"), icon: "i:device-tv", tone: "slate" },
-            { id: "qc-sec-table", label: t("ตารางของ", "Item table"), icon: "i:table", tone: "emerald", count: allItems.length || null,
-              badge: defectCount ? { text: String(defectCount), tone: "danger" } : null, title: t(`ของในโกดัง ${allItems.length} รายการ · ของเสีย ${defectCount}`, `${allItems.length} items · ${defectCount} defects`) },
+            { id: "qc-sec-cal", label: t("ปฏิทิน", "Calendar"), icon: "a:lt-calendar", tone: "teal" },
+            { id: "qc-sec-kpi", label: t("ตัวเลข + ตาราง", "Numbers + table"), icon: "a:lt-bar-chart-2", tone: "emerald", count: (queue.length + allItems.length) || null,
+              badge: defectCount ? { text: String(defectCount), tone: "danger" } : null,
+              title: t(`รอ QC ${queue.length} · ของบนชั้น ${allItems.length} · ของเสีย ${defectCount}`, `${queue.length} waiting QC · ${allItems.length} on shelves · ${defectCount} defects`) },
+            { id: "qc-sec-zone", label: t("โซน 3D", "3D zone"), icon: "a:lt-box", tone: "indigo" },
+            { id: "qc-sec-flow", label: t("ผังเข้า–ออก", "In / out flow"), icon: "a:lt-repeat", tone: "violet" },
+            { id: "qc-sec-tv", label: t("จอทีวี", "TV screen"), icon: "a:lt-tv", tone: "slate" },
           ] satisfies JumpSection[])} />
         </div>
       )}
       <PresaleCheckBanner />
+      {/* เรียงบนลงล่าง (เจ้าของเลือก 2026-12-20): ปฏิทิน → ตัวเลข + ตาราง → โซน 3D · ผังเข้า-ออก · จอทีวี
+          ส่วนของแดชบอร์ดเป็น display:contents แล้วใช้ order จัดลำดับ (ตารางอยู่ไฟล์นี้ ตัวเลขอยู่ dashboard.tsx) */}
+      <div className="flex flex-col gap-3">
       {!loading && (
         <QcDashboard shelves={shelves} items={allItems} queue={queue} kpi={kpi}
           activeShelf={view === "shop" && shopTab === "shelf" && shopShelf !== "__all__" ? shopShelf : null}
@@ -658,14 +701,14 @@ export default function QcWarehousePage() {
       {/* สลับมุมมอง (ย้ายลงมาใต้แดชบอร์ด ติดกับรายการที่มันสลับ · 2026-12-19) */}
       {/* เจ้าของขอ 2026-12-19: เหลือแค่ "ตาราง" — บอร์ด/ช้อป/คิวงานซ่อนปุ่มสลับไว้ก่อน (ยังเปิดได้จากการ์ดตัวเลข/ผังเข้า–ออก เพราะรับเข้า/ส่งออกทำที่นั่น) */}
       {view !== "table" && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm text-indigo-800">
+        <div className="order-3 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm text-indigo-800">
           <Icon value={view === "queue" ? "i:clock" : view === "shop" ? "i:shopping-cart" : "i:layout-board"} />
           <span>{view === "queue" ? t("กำลังดู: คิวรอ QC", "Viewing: QC queue") : view === "shop" ? t("กำลังดู: ของบนชั้น", "Viewing: shelf items") : t("กำลังดู: บอร์ด", "Viewing: board")}</span>
           <button type="button" onClick={() => setView("table")} className="ml-auto inline-flex h-7 items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2 text-xs hover:bg-indigo-100"><Icon value="i:table" />{t("กลับไปตาราง", "Back to table")}</button>
         </div>
       )}
 
-      <div id="qc-sec-table" className="scroll-mt-28">
+      <div id="qc-sec-table" className="order-3 scroll-mt-28">
       {loading ? <LoadingState /> : view === "board" ? (
       <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4">
         {/* คิวรอ QC */}
@@ -945,6 +988,7 @@ export default function QcWarehousePage() {
       )}
       </div>
       </div>
+      </div>
 
       {/* รับเข้า */}
       <ERPModal open={recv !== null} onClose={() => { setRecv(null); void load(); }} size="md" title={`${t("รับเข้า", "Receive into")} ${recv?.shelf.name ?? ""}`}
@@ -1136,6 +1180,7 @@ export default function QcWarehousePage() {
       </ERPModal>
 
       <BoardLineSettings open={lineSettingsOpen} onClose={() => setLineSettingsOpen(false)} />
+      {botRulesOpen && <OrlBotSettings initialTab="test" onClose={() => { setBotRulesOpen(false); void loadBotLinked(); }} />}
 
       {/* ประวัติของเสีย (ตาม SKU) */}
       <ERPModal open={histOpen} onClose={() => setHistOpen(false)} size="lg" title={t("ประวัติของเสีย (ตาม SKU)", "Defect history (by SKU)")}

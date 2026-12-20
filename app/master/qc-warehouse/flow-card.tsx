@@ -11,6 +11,7 @@
  * ข้อมูล: GET /api/qc-warehouse/flow · ทางทั้งหมด = lib/qc-flow.ts (ผังกลางคู่กัน: lib/flow-map.ts)
  */
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
@@ -21,6 +22,10 @@ import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
 import { QC_FLOW_PATHS, QC_FLOW_RANGES, QC_STALE_DAYS, qcPathLabel, type QcFlowKey, type QcFlowPath, type QcFlowRange, type QcFlowStat } from "@/lib/qc-flow";
 import type { QcFlowRow } from "@/app/api/qc-warehouse/flow/route";
+
+// ป๊อปตั้งกฎบอทไลน์รับของ (ของกลางเดิมของหน้ารับสินค้าออนไลน์) — โหลดเฉพาะตอนกด
+const OrlBotSettings = dynamic(() => import("@/components/online-receive/bot-settings").then((m) => m.OrlBotSettings), { ssr: false });
+type BotStatus = { connected: boolean; today: number; canEdit: boolean };
 
 export type QcFlowGo = QcFlowPath["go"]["to"];
 const fmt = (n: number) => Math.round(n).toLocaleString("th-TH");
@@ -35,6 +40,8 @@ export function QcFlowCard({ now, onGo }: {
   const [open, setOpen] = useUserPref<boolean>("qc_flow_open", true, (v) => (typeof v === "boolean" ? v : null));
   const [range, setRange] = useUserPref<QcFlowRange>("qc_flow_range", "30d", (v) => ((QC_FLOW_RANGES as unknown[]).includes(v) ? (v as QcFlowRange) : null));
   const [stats, setStats] = useState<Record<string, QcFlowStat> | null>(null);
+  const [bot, setBot] = useState<BotStatus | null>(null);
+  const [botOpen, setBotOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [path, setPath] = useState<QcFlowPath | null>(null);
   const [rows, setRows] = useState<QcFlowRow[] | null>(null);
@@ -49,6 +56,11 @@ export function QcFlowCard({ now, onGo }: {
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, [range, t]);
   useEffect(() => { if (open) void load(); }, [open, load]);
+  // ป้ายบอทไลน์บนการ์ด — โหลดตอนเปิดผัง + หลังปิดป๊อปตั้งกฎ (เงียบถ้าพลาด ไม่บังผัง)
+  const loadBot = useCallback(async () => {
+    try { const r = await apiFetch("/api/online-stock/receive?bot_status=1"); const j = await r.json(); if (r.ok && !j.error) setBot({ connected: !!j.connected, today: Number(j.today) || 0, canEdit: !!j.canEdit }); } catch { /* ป้ายไม่ขึ้นก็ไม่เป็นไร */ }
+  }, []);
+  useEffect(() => { if (open) void loadBot(); }, [open, loadBot]);
 
   const openPath = async (p: QcFlowPath) => {
     setPath(p); setRows(null); setRowsErr(null);
@@ -64,9 +76,9 @@ export function QcFlowCard({ now, onGo }: {
     const s = stats?.[p.key as QcFlowKey];
     const L = qcPathLabel(p);
     const idle = !s || s.events === 0;
-    return (
+    const main = (
       <button key={p.key} type="button" onClick={() => void openPath(p)}
-        className={`mb-1.5 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left hover:border-slate-400 ${idle ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-white"}`}>
+        className={`mb-1.5 flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left hover:border-slate-400 ${idle ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-white"}`}>
         <span className="min-w-0">
           <span className={`block truncate text-[12px] font-medium ${idle ? "text-slate-400" : "text-slate-800"}`}>{t(L.th, L.en)}</span>
           <span className="block truncate text-[11px] text-slate-400">{t(L.sub, L.sub_en)}</span>
@@ -76,6 +88,21 @@ export function QcFlowCard({ now, onGo }: {
           {s && s.stale > 0 && <span className="rounded-full bg-rose-100 px-1.5 text-[10px] text-rose-700">{t(`ค้าง >${QC_STALE_DAYS} วัน ${s.stale}`, `${s.stale} > ${QC_STALE_DAYS}d`)}</span>}
         </span>
       </button>
+    );
+    if (p.go.to !== "online") return main;
+    // ทางรับเข้าผ่านไลน์: ปุ่ม ⚙ ตั้งกฎ บนการ์ดเลย (แบบ ก · เจ้าของเลือก 2026-12-20) + ป้ายสถานะบอท
+    return (
+      <div key={p.key} className="flex items-start gap-1.5">
+        <div className="min-w-0 flex-1">{main}</div>
+        <button type="button" onClick={() => setBotOpen(true)}
+          title={bot?.canEdit === false ? t("ดูกฎบอทไลน์รับของ (ดูอย่างเดียว)", "View LINE bot rules (view only)") : t("ตั้งกฎบอทไลน์รับของ", "Set LINE receiving bot rules")}
+          className="mb-1.5 flex shrink-0 flex-col items-center justify-center gap-0.5 self-stretch rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100">
+          <span className="inline-flex items-center gap-1"><Icon value="i:settings" size={13} />{bot?.canEdit === false ? t("ดูกฎ", "Rules") : t("ตั้งกฎ", "Rules")}</span>
+          {bot && <span className="inline-flex items-center gap-1 text-[10px] font-normal text-slate-500" title={bot.connected ? t("ผูกกลุ่มไลน์แล้ว", "LINE group linked") : t("ยังไม่ผูกกลุ่มไลน์", "No LINE group linked")}>
+            <span className={`h-1.5 w-1.5 rounded-full ${bot.connected ? "bg-emerald-500" : "bg-slate-300"}`} />{t(`วันนี้ ${bot.today}`, `${bot.today} today`)}
+          </span>}
+        </button>
+      </div>
     );
   };
 
@@ -143,6 +170,7 @@ export function QcFlowCard({ now, onGo }: {
               ))}
             </div>}
       </ERPModal>
+      {botOpen && <OrlBotSettings initialTab={bot?.canEdit === false ? "words" : "test"} onClose={() => { setBotOpen(false); void loadBot(); }} />}
     </section>
   );
 }

@@ -14,6 +14,7 @@ import {
   type WhRackTemplate, type WhFloorSnapshot, type WhFloorVersion, type WhPartKind,
 } from "@/lib/warehouse-layout";
 import { BOX_TYPES_KEY, cleanBoxTypes } from "@/lib/warehouse-box-types";
+import { BoxBad, checkPlace, topLayer, compact, placeOf } from "@/lib/warehouse-boxes-server";
 
 /**
  * ผังคลัง 3D — อ่าน/บันทึกผัง (สาขา › ตึก › ชั้นอาคาร › ชั้นวาง + โซนพื้น) · คู่มือ docs/warehouse-layout-3d.md
@@ -258,7 +259,7 @@ const SPECS: Record<TK, Spec> = {
   item: { kind: "item", clean: (v) => cleanItem(v as Partial<WhFloorItem>) },
 };
 
-class Bad extends Error { constructor(msg: string, public status = 400) { super(msg); } }
+const Bad = BoxBad;
 
 async function saveChildren(admin: Admin, kind: TK, parentId: string | null, incoming: unknown, audits: AuditEntry[], who: { id: string | null; name: string | null }) {
   if (!Array.isArray(incoming)) throw new Bad("ข้อมูลไม่ครบ");
@@ -386,41 +387,7 @@ async function mustLive(admin: Admin, kind: TK, id: unknown): Promise<Row> {
 }
 
 // ── กล่อง: ที่วาง (กอง/ช่อง) ต้องยังอยู่ + อยู่ชั้นเดียวกัน · ชั้นที่ใหม่ = บนสุด · ยุบกองหลังย้าย/ลบ ─────────────
-type BoxPlace = { floor_id: string; stack_id: string | null; rack_id: string | null; level: number | null; bin: number | null };
-async function checkPlace(admin: Admin, v: Row): Promise<BoxPlace> {
-  if (isUuid(v.stack_id)) {
-    const { data } = await admin.from(T.item).select("id, floor_id, kind, deleted_at").eq("id", v.stack_id).maybeSingle();
-    if (!data || data.deleted_at) throw new Bad("ไม่พบกองนี้ (อาจถูกลบไปแล้ว) — รีเฟรชหน้าแล้วลองใหม่", 404);
-    if (data.kind !== "box_stack") throw new Bad("วางกล่องได้เฉพาะบนกองกล่อง");
-    return { floor_id: String(data.floor_id), stack_id: String(data.id), rack_id: null, level: null, bin: null };
-  }
-  if (isUuid(v.rack_id)) {
-    const { data } = await admin.from(T.rack).select("id, floor_id, levels, bins, deleted_at").eq("id", v.rack_id).maybeSingle();
-    if (!data || data.deleted_at) throw new Bad("ไม่พบชั้นวางนี้ (อาจถูกลบไปแล้ว)", 404);
-    const level = Math.round(Number(v.level)), bin = Math.round(Number(v.bin));
-    if (!(level >= 1 && level <= Number(data.levels) && bin >= 1 && bin <= Number(data.bins))) throw new Bad("ไม่มีช่องนี้ในชั้นวาง");
-    return { floor_id: String(data.floor_id), stack_id: null, rack_id: String(data.id), level, bin };
-  }
-  throw new Bad("ยังไม่ได้เลือกที่วางกล่อง");
-}
-function placeQuery(admin: Admin, pl: BoxPlace) {
-  let q = admin.from(BOXES).select("id, layer").is("deleted_at", null);
-  q = pl.stack_id ? q.eq("stack_id", pl.stack_id) : q.eq("rack_id", pl.rack_id as string).eq("level", pl.level as number).eq("bin", pl.bin as number);
-  return q;
-}
-async function topLayer(admin: Admin, pl: BoxPlace, exceptId?: string): Promise<number> {
-  const { data } = await placeQuery(admin, pl);
-  const list = ((data ?? []) as Row[]).filter((x) => x.id !== exceptId);
-  if (list.length >= 50) throw new Bad("ที่นี้ซ้อนกล่องเต็มแล้ว (สูงสุด 50 ใบ)");
-  return list.reduce((m, x) => Math.max(m, Number(x.layer)), 0) + 1;
-}
-/** ยุบกอง: เรียงชั้นใหม่ 1..n (หยิบกล่องกลางกองออก = กล่องบนเลื่อนลงมาเอง) */
-async function compact(admin: Admin, pl: BoxPlace) {
-  const { data } = await placeQuery(admin, pl).order("layer");
-  const list = (data ?? []) as Row[];
-  for (let i = 0; i < list.length; i++) if (Number(list[i].layer) !== i + 1) await admin.from(BOXES).update({ layer: i + 1 }).eq("id", list[i].id);
-}
-const placeOf = (b: Row): BoxPlace => ({ floor_id: String(b.floor_id), stack_id: (b.stack_id as string) ?? null, rack_id: (b.rack_id as string) ?? null, level: (b.level as number) ?? null, bin: (b.bin as number) ?? null });
+// ย้ายไป lib/warehouse-boxes-server.ts (ใช้ร่วมกับโหมดกล่อง QC)
 
 // ── ของในช่อง (ชั้นวาง / ตู้ที่มีช่อง) ─────────────────────────────────────────────────
 type Spot = { floor_id: string; rack_id: string | null; item_id: string | null; level: number; bin: number; warehouse_id: string | null; code: string };

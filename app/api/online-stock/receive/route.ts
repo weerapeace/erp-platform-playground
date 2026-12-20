@@ -4,13 +4,14 @@
  *   mo     = ใบสั่งงานของ 2 แบรนด์ · ผ่าน QC แล้ว (ลง WH-FG · qc_receive ป้าย = เลขใบ) · เข้าออนไลน์แล้ว (โอนที่จดเลขใบไว้ใน note)
  *   fg     = ของ 2 แบรนด์ที่ค้างในคลังสินค้าสำเร็จ (WH-FG) ไม่ผูกใบ → โอนเข้าออนไลน์
  *   poLineIds = บรรทัดใบสั่งซื้อที่ยังค้างรับ ของใบที่ระบุคลังออนไลน์ หรือสินค้าเป็น 2 แบรนด์นี้ (หน้าเอาไปกรองรายการจาก /api/purchasing/receivable)
- *   recent = ชุดโอนเข้าออนไลน์ 14 วันล่าสุด (ย้อนกลับได้)
+ *   recent = ชุดโอนเข้าออนไลน์ N วันล่าสุด (ย้อนกลับได้ · N = recent_days ตั้งในบอทไลน์รับของ ค่าเริ่ม 14)
  *   ⚠️ ไม่เขียนอะไร — บันทึกใช้ API เดิม: โอน = POST /api/online-stock/adjust {action:"transfer"} · รับตามใบสั่งซื้อ = /api/purchasing/receive
  *   เจ้าของเลือก 2026-12-19: ใบสั่งงานผ่าน QC เหมือนเดิม (ไม่รับตรงข้าม QC) · ไม่มีระบบสต๊อกตัวที่ 2
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { guardApi } from "@/lib/api-auth";
+import { apiCan, guardApi } from "@/lib/api-auth";
+import { loadLineConfig } from "@/lib/line-send";
 import { resolveSkuCover, coverUrl } from "@/lib/sku-cover";
 import { ONLINE_RECEIVE_BRANDS, onlineReceiveMoReady, type QcBad } from "@/lib/online-receive";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
@@ -18,7 +19,7 @@ import { qcReceiveToOnline, undoQcReceive, presaleCheck, undoPresaleCheck, presa
 import { loadLineGroupSetup } from "@/lib/line-intake";
 import { ONLINE_RECEIVE_LINE_SLOT, analyzeText } from "@/lib/online-receive-line";
 import { ORL_DEFAULTS, cleanOrlSettings, validateOrlSettings } from "@/lib/online-receive-line-settings";
-import { loadOrlSettings, saveOrlSettings, loadOrlLog, loadLineCandidates, loadSampleCandidates } from "@/lib/online-receive-line-server";
+import { loadOrlSettings, saveOrlSettings, loadOrlLog, loadLineCandidates, loadSampleCandidates, buildOrlPreview, sendOrlTrialLink } from "@/lib/online-receive-line-server";
 import { loadReceiptInfo, reduceLimit, editAdd, editReduce, editMove } from "@/lib/online-receive-edit";
 
 export const dynamic = "force-dynamic";
@@ -55,11 +56,23 @@ export async function GET(request: NextRequest) {
     const deniedAdmin = await guardApi(request, "admin.users"); if (deniedAdmin) return deniedAdmin;
     return NextResponse.json({ ...(await loadLineGroupSetup(admin, ONLINE_RECEIVE_LINE_SLOT, "any")), error: null });
   }
-  if (new URL(request.url).searchParams.has("bot")) {   // (แอดมิน) ค่าตั้งบอทไลน์รับของ + ประวัติรุ่น + ข้อความที่บอทได้รับล่าสุด
-    const deniedAdmin = await guardApi(request, "admin.users"); if (deniedAdmin) return deniedAdmin;
+  if (new URL(request.url).searchParams.has("bot_status")) {   // ป้ายบนการ์ด "รับเข้าออนไลน์ผ่าน LINE" หน้า QC: ผูกกลุ่มแล้วไหม + ข้อความวันนี้ (เบา)
+    const deniedS = await guardApi(request, "qc.view"); if (deniedS) return deniedS;
     try {
-      const [cfg, log] = await Promise.all([loadOrlSettings(admin), loadOrlLog(admin)]);
-      return NextResponse.json({ ...cfg, defaults: ORL_DEFAULTS, log, error: null });
+      const bkkMidnight = new Date(Math.floor((Date.now() + 7 * 3_600_000) / 86_400_000) * 86_400_000 - 7 * 3_600_000).toISOString();
+      const [cfg, cnt, canEdit] = await Promise.all([
+        loadLineConfig(admin).catch(() => null),
+        admin.from("online_receive_line_log").select("created_at", { count: "exact", head: true }).gte("created_at", bkkMidnight).eq("is_trial", false),
+        apiCan(request, "admin.users"),
+      ]);
+      return NextResponse.json({ connected: !!cfg?.groups?.[ONLINE_RECEIVE_LINE_SLOT], today: cnt.count ?? 0, canEdit, error: null });
+    } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 500 }); }
+  }
+  if (new URL(request.url).searchParams.has("bot")) {   // ค่าตั้งบอทไลน์รับของ + ประวัติรุ่น + ข้อความที่บอทได้รับล่าสุด · แอดมินแก้ได้ · พนักงาน QC ดูอย่างเดียว (canEdit=false · เจ้าของเลือก 2026-12-20)
+    const deniedView = await guardApi(request, "qc.view"); if (deniedView) return deniedView;
+    try {
+      const [cfg, log, canEdit] = await Promise.all([loadOrlSettings(admin), loadOrlLog(admin), apiCan(request, "admin.users")]);
+      return NextResponse.json({ ...cfg, defaults: ORL_DEFAULTS, log, canEdit, error: null });
     } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 500 }); }
   }
   if (new URL(request.url).searchParams.has("presale")) {   // แถบ "เปิดขายแล้ว รอ QC ตรวจ" หน้าโกดัง QC (เบา · ไม่โหลดทั้งหน้า)
@@ -170,7 +183,8 @@ export async function GET(request: NextRequest) {
     const poLineIds = openLines.filter((l) => onlinePo.has(l.po_id) || (l.item_sku_id && lineSkus.has(l.item_sku_id))).map((l) => l.id);
 
     // ── ชุดโอนเข้าออนไลน์ล่าสุด (ย้อนได้) — เฉพาะ WH-FG → WH-ONLINE ──
-    const since = new Date(Date.now() - 14 * 86400_000).toISOString();
+    const recentDays = (await loadOrlSettings(admin).catch(() => null))?.current.recent_days ?? 14;   // ตั้งได้ในบอทไลน์รับของ หมวดเวลา
+    const since = new Date(Date.now() - recentDays * 86400_000).toISOString();
     const recentRes = await admin.from("erp_playground_stock_movements")
       .select("reference_id, product_id, product_sku, product_name, qty, note, performed_by, created_at, from_warehouse_id, to_warehouse_id")
       .eq("reference_type", "stock_transfer").gte("created_at", since).order("created_at", { ascending: false }).limit(2000);
@@ -197,7 +211,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       brands, warehouses: { online, fg },
-      mo: moOut, fg: fgOut, poLineIds, presale,
+      mo: moOut, fg: fgOut, poLineIds, presale, recent_days: recentDays,
       recent: [
         ...recs.map((x) => ({ batch: x.id, receipt_id: x.id, kind: "qc" as const, at: x.created_at, actor: x.metadata?.actor ?? null, undone: recUndone.has(x.id),
           source: x.metadata?.source ?? "web", to_online: !!x.metadata?.online_moved, presale: !!x.metadata?.presale, checked: !!x.metadata?.check,
@@ -219,7 +233,7 @@ export async function GET(request: NextRequest) {
  *   { action:"qc_undo", receipt_id } → ย้อนทั้ง 2 ขั้น
  *   { action:"presale", mo_id, qty } → เปิดขายก่อน ตรวจ QC ทีหลัง (ขายเต็มจำนวน)
  *   { action:"presale_check", receipt_id, good, bad } → ตรวจ QC ใบที่เปิดขายไปแล้ว · { action:"presale_check_undo", receipt_id }
- *   ⚙️ บอทไลน์ (แอดมิน): GET ?bot=1 · bot_save {settings} (ค่าเดิมเข้าประวัติ 10 รุ่น + audit) · bot_test {text, settings} (ลองพิมพ์)
+ *   ⚙️ บอทไลน์ (แอดมิน): GET ?bot=1 · bot_save {settings} (ค่าเดิมเข้าประวัติ 10 รุ่น + audit) · bot_test {text, settings} (ลองพิมพ์ + preview หน้าเล็ก) · bot_preview_send {text, settings} (ส่งลิงก์ทดลองเข้ากลุ่ม)
  *   🧪 โหมดทดลอง (ไม่แตะสต็อก · สิทธิ์ดูหน้านี้พอ): trial_receive {mo_id, good, bad, to_online, presale} · trial_check {receipt_id, good, bad} · trial_check_undo · trial_clear {ids|"all", restore}
  *   ✏️ แก้ใบรับหลังบันทึก (หัวหน้า · lib/online-receive-edit): qc_edit_info {receipt_id} → {qty, max_reduce, why_reduce, …} · qc_edit {receipt_id, kind:add|reduce|move, qty, to_mo_id}
  *   สิทธิ์: รับเข้า QC (qc.receive) + ย้ายเข้าออนไลน์/ย้อน/แก้ ต้องปรับสต็อก (stock.adjust)
@@ -228,7 +242,7 @@ export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const action = String(body.action ?? "");
-  if (action === "bot_save" || action === "bot_test") {   // (แอดมิน) ค่าตั้งบอทไลน์รับของ · ลองพิมพ์ (ไม่ส่งไลน์ ไม่บันทึก)
+  if (action === "bot_save" || action === "bot_test" || action === "bot_preview_send") {   // (แอดมิน) ค่าตั้งบอทไลน์รับของ · ลองพิมพ์ + พรีวิวหน้าเล็ก (ไม่ส่งไลน์ ไม่บันทึก) · ส่งลิงก์ทดลองเข้ากลุ่ม (ใช้โควตา 1 ข้อความ)
     const deniedB = await guardApi(request, "admin.users"); if (deniedB) return deniedB;
     const adminB = supabaseAdmin();
     try {
@@ -236,7 +250,14 @@ export async function POST(request: NextRequest) {
         const cfg = cleanOrlSettings(body.settings);
         const errs = validateOrlSettings(cfg);
         const cands = [...await loadSampleCandidates(adminB, cfg.sample_count), ...await loadLineCandidates(adminB)];
-        return NextResponse.json({ ...analyzeText(String(body.text ?? "").slice(0, 300), cfg, cands), errors: errs, error: null });
+        const text = String(body.text ?? "").slice(0, 300);
+        const preview = await buildOrlPreview(adminB, text, cfg).catch(() => null);
+        return NextResponse.json({ ...analyzeText(text, cfg, cands), errors: errs, preview, error: null });
+      }
+      if (action === "bot_preview_send") {
+        const { data: { user: u0 } } = await supabaseFromRequest(request).auth.getUser();
+        const r = await sendOrlTrialLink(adminB, String(body.text ?? "").slice(0, 300), cleanOrlSettings(body.settings), { id: u0?.id ?? null, name: u0?.email ?? null });
+        return NextResponse.json({ ...r, error: null });
       }
       const { data: { user: u } } = await supabaseFromRequest(request).auth.getUser();
       const current = await saveOrlSettings(adminB, body.settings, { id: u?.id ?? null, name: u?.email ?? null });

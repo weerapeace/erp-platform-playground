@@ -16,6 +16,8 @@
  * - ซูมรอบจุดที่เมาส์ชี้: อ่าน data-cal-day="YYYY-MM-DD" / data-cal-month="YYYY-MM" ใต้เมาส์ → ส่งเป็น target
  * - กัน Ctrl+ลูกกลิ้งเฉพาะบนปฏิทิน (นอกปฏิทินซูมหน้าเว็บได้ปกติ) · ทัชแพดบีบนิ้ว/หมุนรัว = ขยับทีละ 1 ระดับ
  * - มือถือ: สองนิ้วถ่าง = ซูมเข้า · หุบ = ซูมออก (1 ครั้งต่อการบีบ) · กล่องตั้ง touch-action: pan-x pan-y (หน้าไม่ซูมตาม)
+ * - คงความสูงกล่องปฏิทินไว้ตอนซูม (เจ้าของขอ 2026-12-20): ซูมเข้าแล้วกล่องไม่หดลง → เมาส์ยังอยู่บนปฏิทิน ซูมต่อได้ไม่หลุด
+ *   (สูงได้มากขึ้นถ้าระดับใหม่ยาวกว่า · ไม่หดกลับจนกว่าจะปิด/เปิดหน้าใหม่)
  * - ป้ายบอกระดับลอยกลางชั่วครู่ + คำใบ้ครั้งแรกครั้งเดียวต่อเครื่อง
  * ห้ามใช้: กระดาน/รูปที่ซูมเป็นเปอร์เซ็นต์ (ใช้ board-kit / ZoomBox) · ไทม์ไลน์ช่วงเวลา (PeriodTimeline ยืด/หดช่องวันเอง)
  */
@@ -76,6 +78,7 @@ export function useCalendarZoom({ level, onZoom, enabled = true, levels = CAL_ZO
   }, []);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
+  const boxRef = useRef<HTMLElement | null>(null);   // กล่องปฏิทิน — ล็อกความสูงตอนซูม
   const stateRef = useRef({ level, onZoom, levels, t });
   stateRef.current = { level, onZoom, levels, t };
   // dir 1 = ซูมออก (เห็นกว้างขึ้น) · -1 = ซูมเข้า
@@ -86,6 +89,9 @@ export function useCalendarZoom({ level, onZoom, enabled = true, levels = CAL_ZO
     const next = lv[i + dir];
     if (i < 0 || !next) { show(dir > 0 ? tt("ไกลสุดแล้ว", "Fully zoomed out") : tt("ใกล้สุดแล้ว", "Fully zoomed in")); return; }
     show(calZoomLabel(next, tt));
+    // คงความสูงเดิม: จดความสูงก่อนเปลี่ยนระดับ แล้วตั้งเป็นความสูงขั้นต่ำ (ไม่หดตามระดับที่สั้นกว่า)
+    const box = boxRef.current;
+    if (box) { const h = box.offsetHeight; const prev = parseFloat(box.style.minHeight) || 0; if (h > prev) box.style.minHeight = `${h}px`; }
     go(next, targetOf(el));
   }, [show]);
 
@@ -96,6 +102,7 @@ export function useCalendarZoom({ level, onZoom, enabled = true, levels = CAL_ZO
   useEffect(() => () => detach.current?.(), []);
   const ref = useCallback((el: HTMLElement | null) => {
     wheelRef(el);
+    boxRef.current = el;
     detach.current?.(); detach.current = null;
     if (!el || !on) return;
     const prevTouch = el.style.touchAction;
@@ -142,10 +149,22 @@ export function useCalendarZoom({ level, onZoom, enabled = true, levels = CAL_ZO
 }
 
 /** ปุ่มสลับระดับ (สำหรับคนไม่ใช้เมาส์) — ชี้แล้วบอกว่า Ctrl + ลูกกลิ้งก็ได้ */
-export function ZoomLevelSwitch({ level, onChange, levels = CAL_ZOOM_LEVELS, size = "md", className = "" }: {
+export function ZoomLevelSwitch({ level, onChange, levels = CAL_ZOOM_LEVELS, size = "md", className = "", variant = "buttons" }: {
   level: CalZoomLevel; onChange: (l: CalZoomLevel) => void; levels?: readonly CalZoomLevel[]; size?: "sm" | "md"; className?: string;
+  /** "menu" = ปุ่มเล็กอันเดียว (เลือกจากรายการ) — หัวปฏิทินที่ที่แคบ/ไม่อยากรก (หน้าแผนก QC ขอ 2026-12-20) */
+  variant?: "buttons" | "menu";
 }) {
   const t = useT();
+  if (variant === "menu") return (
+    <span className={`relative inline-flex shrink-0 items-center ${className}`} data-no-split title={t("ระดับการดูปฏิทิน · Ctrl + หมุนลูกกลิ้งบนปฏิทินก็ได้", "Calendar zoom · Ctrl + wheel on the calendar also works")}>
+      <select value={level} onChange={(e) => onChange(e.target.value as CalZoomLevel)} aria-label={t("ระดับการดูปฏิทิน", "Calendar zoom level")}
+        className={`${size === "sm" ? "h-7 text-[11px]" : "h-8 text-xs"} cursor-pointer appearance-none rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-300`}>
+        {levels.map((l) => <option key={l} value={l}>{calZoomLabel(l, t)}</option>)}
+      </select>
+      {/* ลูกศรวาดเอง — ไม่ดึง Icon (ไฟล์นี้ต้องเบา · เทสต์ไม่มีฐานข้อมูล) */}
+      <svg aria-hidden viewBox="0 0 24 24" width={13} height={13} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="pointer-events-none absolute right-2 text-slate-400"><path d="M6 9l6 6l6 -6" /></svg>
+    </span>
+  );
   return (
     <div role="group" aria-label={t("ระดับการดูปฏิทิน", "Calendar zoom level")} title={t("Ctrl + หมุนลูกกลิ้งบนปฏิทิน (มือถือ: สองนิ้วถ่าง/หุบ) เพื่อซูมได้", "Ctrl + scroll on the calendar (phone: pinch) to zoom")}
       className={`inline-flex shrink-0 rounded-lg bg-slate-100 p-0.5 ${className}`} data-no-split>

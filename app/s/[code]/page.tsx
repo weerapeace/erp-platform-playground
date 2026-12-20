@@ -21,7 +21,7 @@ type State =
   | { s: "error"; message: string };
 
 const KIND_LABEL: Record<string, string> = {
-  po: "ใบสั่งซื้อ", mo: "ใบสั่งผลิต", pr: "ใบขอซื้อ", sku: "สินค้า", unknown: "ไม่ทราบชนิด",
+  po: "ใบสั่งซื้อ", mo: "ใบสั่งผลิต", pr: "ใบขอซื้อ", sku: "สินค้า", whbox: "กล่อง", unknown: "ไม่ทราบชนิด",
 };
 
 export default function ScanRedirectPage() {

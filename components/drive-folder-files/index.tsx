@@ -18,6 +18,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import { FileTypeIcon } from "@/components/file-type-icon";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { OpenWithButtons } from "@/components/open-with";
 import type { OpenWithOrigin } from "@/lib/open-with";
 
@@ -56,6 +57,7 @@ const iconOf = (f: DriveFile): string => {
 
 /** ภาพตัวอย่าง 1 ไฟล์: ภาพจาก Drive → ไม่มีภาพ/โหลดไม่ได้ = ไอคอนชนิดไฟล์ */
 export function DriveThumb({ file, size = 44, fill = false, onClick }: { file: DriveFile; size?: number; fill?: boolean; onClick?: () => void }) {
+  const t = useT();
   const [failed, setFailed] = useState(file.hasThumbnail === false && !file.shortcutTargetId);
   const box = fill ? { width: "100%", aspectRatio: "1 / 1" } : { width: size, height: size };
   if (failed) {
@@ -68,14 +70,14 @@ export function DriveThumb({ file, size = 44, fill = false, onClick }: { file: D
   return (
     <span role={onClick ? "button" : undefined} onClick={onClick ? (e) => { e.stopPropagation(); onClick(); } : undefined} style={box}
       className={`shrink-0 block overflow-hidden rounded-md border border-slate-200 bg-slate-50 ${onClick ? "cursor-zoom-in hover:border-indigo-300" : ""}`}
-      title={onClick ? "ดูรูปใหญ่" : undefined}>
+      title={onClick ? t("ดูรูปใหญ่", "View large") : undefined}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={driveThumbUrl(file.shortcutTargetId || file.id, fill ? 320 : size * 3)} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setFailed(true)} />
     </span>
   );
 }
 
-export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟลเดอร์", reloadKey, files: given, loading: givenLoading, thumbs = false, shortcuts = false, columns = 2, badge, onPreview, onRemove, emptyText, openWith = true, openOrigin }: {
+export function DriveFolderFiles({ folder, title: titleProp, reloadKey, files: given, loading: givenLoading, thumbs = false, shortcuts = false, columns = 2, badge, onPreview, onRemove, emptyText, openWith = true, openOrigin }: {
   /** ลิงก์โฟลเดอร์ Drive หรือ folder id — ว่าง = ไม่โชว์อะไร (ยกเว้นส่ง files มาเอง) */
   folder?: string | null;
   title?: string;
@@ -96,6 +98,8 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
   openWith?: boolean;
   openOrigin?: OpenWithOrigin;
 }) {
+  const t = useT();
+  const title = titleProp ?? t("ไฟล์ในโฟลเดอร์", "Files in folder");
   const external = given !== undefined;
   const [loaded, setLoaded] = useState<DriveFile[]>([]);
   const [loadingSelf, setLoading] = useState(false);
@@ -110,9 +114,9 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
       const j = await apiFetch(`/api/drive/folder-files?folder=${encodeURIComponent(f)}${shortcuts ? "&shortcuts=1" : ""}`).then((r) => r.json());
       if (j.error) setErr(String(j.error));
       setLoaded((j.files ?? []) as DriveFile[]);
-    } catch { setErr("อ่านรายการไฟล์ไม่สำเร็จ"); }
+    } catch { setErr(t("อ่านรายการไฟล์ไม่สำเร็จ", "Couldn't read the file list")); }
     finally { setLoading(false); }
-  }, [folder, external, shortcuts]);
+  }, [folder, external, shortcuts, t]);
 
   useEffect(() => { void load(); }, [load, reloadKey]);
 
@@ -128,16 +132,16 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
         </p>
         {!external && (
           <button type="button" onClick={() => void load()} disabled={loading}
-            className="text-[10px] text-slate-400 hover:text-indigo-600 disabled:opacity-50" title="โหลดรายการใหม่">🔄 รีเฟรช</button>
+            className="text-[10px] text-slate-400 hover:text-indigo-600 disabled:opacity-50" title={t("โหลดรายการใหม่", "Reload the list")}>🔄 {t("รีเฟรช", "Refresh")}</button>
         )}
       </div>
 
       {loading ? (
-        <p className="text-[11px] text-slate-400 py-1.5">กำลังอ่านรายการไฟล์…</p>
+        <p className="text-[11px] text-slate-400 py-1.5">{t("กำลังอ่านรายการไฟล์…", "Reading file list…")}</p>
       ) : err ? (
-        <p className="text-[11px] text-amber-600 py-1.5">อ่านไม่ได้: {err}</p>
+        <p className="text-[11px] text-amber-600 py-1.5">{t("อ่านไม่ได้", "Can't read")}: {err}</p>
       ) : files.length === 0 ? (
-        <p className="text-[11px] text-slate-400 py-1.5">{emptyText ?? "โฟลเดอร์นี้ยังไม่มีไฟล์"}</p>
+        <p className="text-[11px] text-slate-400 py-1.5">{emptyText ?? t("โฟลเดอร์นี้ยังไม่มีไฟล์", "No files in this folder yet")}</p>
       ) : thumbs ? (
         <div className={`grid grid-cols-1 gap-1.5 ${columns === 2 ? "sm:grid-cols-2" : ""}`}>
           {files.map((f) => (
@@ -153,10 +157,10 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
               {openWith && <OpenWithButtons variant="icon" file={{ name: f.name, size: f.size }} source={{ type: "drive", driveFileId: f.shortcutTargetId || f.id }} origin={openOrigin} />}
               {f.webViewLink && (
                 <a href={f.webViewLink} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
-                  className="shrink-0 text-[11px] text-emerald-600 hover:underline" title="เปิดไฟล์นี้ใน Google Drive">เปิด ↗</a>
+                  className="shrink-0 text-[11px] text-emerald-600 hover:underline" title={t("เปิดไฟล์นี้ใน Google Drive", "Open this file in Google Drive")}>{t("เปิด", "Open")} ↗</a>
               )}
               {onRemove && (
-                <button type="button" onClick={() => onRemove(f)} className="shrink-0 p-1 text-slate-400 hover:text-red-500" title="เอาออก" aria-label="เอาออก">
+                <button type="button" onClick={() => onRemove(f)} className="shrink-0 p-1 text-slate-400 hover:text-red-500" title={t("เอาออก", "Remove")} aria-label={t("เอาออก", "Remove")}>
                   <Icon name="delete" />
                 </button>
               )}
@@ -173,7 +177,7 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
               {openWith && <OpenWithButtons variant="icon" file={{ name: f.name, size: f.size }} source={{ type: "drive", driveFileId: f.shortcutTargetId || f.id }} origin={openOrigin} />}
               {f.webViewLink && (
                 <a href={f.webViewLink} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
-                  className="text-[10px] text-emerald-600 hover:underline shrink-0" title="เปิดไฟล์นี้ใน Google Drive">↗ เปิด</a>
+                  className="text-[10px] text-emerald-600 hover:underline shrink-0" title={t("เปิดไฟล์นี้ใน Google Drive", "Open this file in Google Drive")}>↗ {t("เปิด", "Open")}</a>
               )}
             </div>
           ))}

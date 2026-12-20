@@ -11,6 +11,7 @@
  *   run = รอบที่ยังดึงไม่ครบ (หมดเวลากลางทาง) → รอบถัดไปทำต่อจาก cursor เดิม ด้วยช่วงเวลาเดิม
  * ห้าม import "@/..." (ใช้ได้ทั้งหน้าเว็บ/หลังบ้าน/เทสต์)
  */
+import { tr } from "@/lib/lang";
 
 export const CATALOG_REFRESH_PREFIX = "catalog_refresh:";
 export const catalogRefreshKey = (platform: string, brandId: string): string => `${CATALOG_REFRESH_PREFIX}${platform}:${brandId}`;
@@ -99,11 +100,11 @@ export const isCatalogStale = (atIso: string | null | undefined, nowMs: number, 
 /** "20 นาทีก่อน" / "3 ชม.ก่อน" / "8 วันก่อน" / "ยังไม่เคยดึง" */
 export function catalogAgeText(atIso: string | null | undefined, nowMs: number): string {
   const t = ms(atIso);
-  if (t == null) return "ยังไม่เคยดึง";
+  if (t == null) return tr("ยังไม่เคยดึง", "Never fetched");
   const min = Math.max(0, Math.round((nowMs - t) / 60_000));
-  if (min < 2) return "เมื่อสักครู่";
-  if (min < 60) return `${min} นาทีก่อน`;
+  if (min < 2) return tr("เมื่อสักครู่", "Just now");
+  if (min < 60) return tr(`${min} นาทีก่อน`, `${min} min ago`);
   const h = Math.round(min / 60);
-  if (h < 48) return `${h} ชม.ก่อน`;
-  return `${Math.round(h / 24)} วันก่อน`;
+  if (h < 48) return tr(`${h} ชม.ก่อน`, `${h} h ago`);
+  return tr(`${Math.round(h / 24)} วันก่อน`, `${Math.round(h / 24)} days ago`);
 }

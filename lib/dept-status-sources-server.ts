@@ -170,6 +170,79 @@ async function workOrders({ admin }: { admin: Admin }): Promise<SourceResult> {
   return { counts, rows, ownerKind: "assignee", bulkDue: { api: "/api/mo/work-orders/{id}", field: "due_date", perm: "work_board.dispatch" } };
 }
 
+/** ปฏิทินนัดส่ง (เหมือนหน้าแผนก QC) — ไม่ใช่หน้าในเมนู ใช้กับกล่องปฏิทินทีวีเท่านั้น (เจ้าของเลือก 2026-12-20)
+ *  ข้อมูลชุดเดียวกับ BoardCalendar ในหน้า QC: customer = นัดส่งลูกค้า (ใบสั่งผลิต due_date · แบ่งงวด = ทีละงวดที่ยังไม่ส่ง)
+ *  worker = ช่างนัดส่ง (ใบจ่ายงานที่อยู่กับช่าง due_date + ใบสั่งผลิตที่ยังไม่จ่าย internal_due_date)
+ *  สี: อยู่ QC แล้ว (คิวรอตรวจ/ของบนชั้น QC) = qc · เลยนัด = late · อื่น ๆ = worker */
+export const QC_DELIVERY_CAL_KEY = "/master/qc-warehouse/calendar";
+async function qcDeliveryCalendar({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const [mo, wo, it] = await Promise.all([
+    admin.from("manufacturing_orders").select("id, mo_no, product_sku, product_name, qty, due_date, internal_due_date").eq("is_active", true).not("status", "in", "(cancelled,done)").limit(1000),
+    admin.from("mo_work_orders").select("id, wo_no, mo_no, product_sku, product_name, assignee_name, department_name, qty, received_qty, qc_pulled_qty, due_date, status").eq("is_active", true).neq("status", "cancelled").limit(5000),
+    admin.from("qc_warehouse_items").select("mo_no").limit(5000),
+  ]);
+  if (mo.error) throw new Error(mo.error.message);
+  if (wo.error) throw new Error(wo.error.message);
+  type Mo = { id: string; mo_no: string; product_sku: string | null; product_name: string | null; qty: number | null; due_date: string | null; internal_due_date: string | null };
+  type Wo = { id: string; wo_no: string | null; mo_no: string | null; product_sku: string | null; product_name: string | null; assignee_name: string | null; department_name: string | null; qty: number | null; received_qty: number | null; qc_pulled_qty: number | null; due_date: string | null; status: string | null };
+  const mos = (mo.data ?? []) as Mo[];
+  const wos = (wo.data ?? []) as Wo[];
+  const atQc = new Set<string>([
+    ...wos.filter((w) => (w.received_qty ?? 0) - (w.qc_pulled_qty ?? 0) > 0).map((w) => w.mo_no ?? ""),
+    ...((it.data ?? []) as { mo_no: string | null }[]).map((i) => i.mo_no ?? ""),
+  ].filter(Boolean));
+  const moIds = mos.map((m) => m.id);
+  const plans: { id: string; mo_id: string; due_date: string | null; qty: number | null }[] = [];
+  for (let i = 0; i < moIds.length; i += 300) {
+    const { data } = await admin.from("mo_delivery_plan").select("id, mo_id, due_date, qty").in("mo_id", moIds.slice(i, i + 300)).eq("shipped", false);
+    plans.push(...((data ?? []) as typeof plans));
+  }
+  const plansByMo = new Map<string, typeof plans>();
+  for (const p of plans) plansByMo.set(p.mo_id, [...(plansByMo.get(p.mo_id) ?? []), p]);
+  const today = bkkToday();
+  const mark = (moNo: string | null, late: boolean): StatusRow["calMark"] => (moNo && atQc.has(moNo) ? "qc" : late ? "late" : "worker");
+  const rows: StatusRow[] = [];
+  const base = (id: string, code: string | null, sku: string | null, name: string | null) => ({
+    id, code, title: name || sku || "(ไม่มีชื่อ)", progress: null, href: "/master/qc-warehouse#qc-sec-cal", brand: null, sku,
+  });
+  // นัดส่งลูกค้า
+  for (const m of mos) {
+    const lots = plansByMo.get(m.id);
+    const list = lots?.length ? lots.map((p) => ({ id: `qcc-p-${p.id}`, due: p.due_date, qty: p.qty })) : [{ id: `qcc-m-${m.id}`, due: m.due_date, qty: m.qty }];
+    for (const x of list) {
+      const od = daysOverdue(x.due, today);
+      const cm = mark(m.mo_no, (od ?? -1) > 0);
+      rows.push({ ...base(x.id, m.mo_no, m.product_sku, m.product_name), owner: null, due: x.due, daysOverdue: od, qty: x.qty ?? null,
+        status: cm === "qc" ? "อยู่ QC แล้ว" : cm === "late" ? "เลยนัดส่ง" : "ยังไม่ถึง QC", statusKey: cm ?? "worker", tone: cm === "qc" ? "success" : cm === "late" ? "danger" : "warning",
+        calMark: cm, calKind: "customer" });
+    }
+  }
+  // ช่างนัดส่ง
+  const dispatchedMo = new Set(wos.map((w) => w.mo_no ?? "").filter(Boolean));
+  for (const w of wos) {
+    if (w.status !== "dispatched") continue;
+    const od = daysOverdue(w.due_date, today);
+    const cm = mark(w.mo_no, (od ?? -1) > 0);
+    rows.push({ ...base(`qcw-${w.id}`, w.wo_no || w.mo_no, w.product_sku, w.product_name), owner: w.assignee_name || w.department_name || null, due: w.due_date, daysOverdue: od, qty: w.qty ?? null,
+      status: cm === "qc" ? "อยู่ QC แล้ว" : cm === "late" ? "เลยนัดช่าง" : "อยู่กับช่าง", statusKey: cm ?? "worker", tone: cm === "qc" ? "success" : cm === "late" ? "danger" : "warning",
+      calMark: cm, calKind: "worker" });
+  }
+  for (const m of mos) {
+    if (dispatchedMo.has(m.mo_no) || !m.internal_due_date) continue;
+    const od = daysOverdue(m.internal_due_date, today);
+    const cm = mark(m.mo_no, (od ?? -1) > 0);
+    rows.push({ ...base(`qcw-m-${m.id}`, m.mo_no, m.product_sku, m.product_name), owner: null, due: m.internal_due_date, daysOverdue: od, qty: m.qty ?? null,
+      status: cm === "late" ? "เลยนัดช่าง" : "ยังไม่จ่ายงาน", statusKey: cm ?? "worker", tone: cm === "late" ? "danger" : "warning", calMark: cm, calKind: "worker" });
+  }
+  const n = (k: string) => rows.filter((r) => r.calKind === "customer" && r.statusKey === k).length;
+  const counts: StatusCount[] = [
+    { key: "qc", label: "อยู่ QC แล้ว", n: n("qc"), tone: "success" as const },
+    { key: "worker", label: "ยังไม่ถึง QC", n: n("worker"), tone: "warning" as const },
+    { key: "late", label: "เลยนัดส่ง", n: n("late"), tone: "danger" as const },
+  ].filter((c) => c.n > 0);
+  return { counts, rows, inTotals: false, note: "นับตามนัดส่งลูกค้า · กล่องปฏิทินเลือกได้ว่าจะใช้วันนัดส่งลูกค้าหรือช่างนัดส่ง" };
+}
+
 const PT_STATUS: { key: string; label: string; tone: StatusCount["tone"] }[] = [
   { key: "new", label: "รอรับงาน", tone: "neutral" },
   { key: "doing", label: "กำลังทำ", tone: "info" },
@@ -773,6 +846,8 @@ export const STATUS_SOURCES: Record<string, StatusSource> = {
   "/master/work-board": { aliases: ["work board", "work order", "wo", "บอร์ดจ่ายงาน", "จ่ายงาน", "ช่าง"], load: workOrders },
   "/design/pattern-tickets": { perm: "pattern.view", aliases: ["pattern", "แพทเทิร์น", "ตั๋วงาน"], load: patternTickets },
   "/master/qc-warehouse": { aliases: ["qc", "คิวซี", "ของเสีย", "ซ่อม"], load: qcWarehouse },
+  // ไม่มีในเมนู (statusPagesFor ไม่เห็น) — ใช้กับกล่องปฏิทินทีวี: เลือกได้จากตัวแก้ทีวี (lib/tv-dashboard-server tvSourcePages)
+  [QC_DELIVERY_CAL_KEY]: { aliases: ["ปฏิทินนัดส่ง qc", "qc delivery calendar"], load: qcDeliveryCalendar },
   "/purchasing/orders": { aliases: ["pr", "purchase request", "ใบขอซื้อ", "ขอซื้อ", "รออนุมัติ"], load: purchaseRequests },
   "/purchasing/po-list": { aliases: ["po", "purchase order", "ใบสั่งซื้อ"], load: purchaseOrders },
   "/purchasing/receive": { aliases: ["receive", "รับของ", "รับสินค้า", "ของเข้า"], load: poReceiving },

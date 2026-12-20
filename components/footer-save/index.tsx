@@ -13,6 +13,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
+import { useT } from "@/components/i18n";
 
 export interface FooterSaveSlot {
   /** ชื่อส่วนที่บันทึก (โชว์ใน tooltip) เช่น "เว็บไซต์" */
@@ -82,6 +83,7 @@ export type FooterSaveHost = ReturnType<typeof useFooterSaveHost>;
 export function FooterSaveButton({ host, className }: { host: FooterSaveHost; className?: string }) {
   // Ctrl+S (⌘S) = บันทึกทุกแท็บที่ค้าง (เหมือนกดปุ่มนี้)
   useSaveShortcut(host.has ? host.saveDirty : null, { enabled: host.anyDirty && !host.saving });
+  const t = useT();
   if (!host.has) return null;
   const labels = host.slots.filter((x) => x.dirty && x.label).map((x) => x.label);
   return (
@@ -89,10 +91,10 @@ export function FooterSaveButton({ host, className }: { host: FooterSaveHost; cl
       type="button"
       onClick={() => void host.saveDirty()}
       disabled={!host.anyDirty || host.saving}
-      title={host.anyDirty ? `บันทึก${labels.length ? ` (${labels.join(", ")})` : ""}` : "ยังไม่มีอะไรเปลี่ยน"}
+      title={host.anyDirty ? `${t("บันทึก", "Save")}${labels.length ? ` (${labels.join(", ")})` : ""}` : t("ยังไม่มีอะไรเปลี่ยน", "Nothing changed yet")}
       className={className ?? "h-9 px-4 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40 inline-flex items-center gap-1.5"}
     >
-      {host.saving ? "กำลังบันทึก…" : host.anyDirty ? "💾 บันทึก" : "บันทึก"}
+      {host.saving ? t("กำลังบันทึก…", "Saving…") : host.anyDirty ? `💾 ${t("บันทึก", "Save")}` : t("บันทึก", "Save")}
     </button>
   );
 }

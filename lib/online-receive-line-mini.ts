@@ -14,8 +14,8 @@ import { putLineImage } from "@/lib/line-intake";
 import type { QcBad } from "@/lib/online-receive";
 import { qcReceiveToOnline, undoQcReceive, trialReceive, trialClear } from "@/lib/online-receive-server";
 import { ONLINE_RECEIVE_LINE_FOLDER, qtyLine, findCandidates, type LineCandidate, type OrlEditCommand } from "@/lib/online-receive-line";
-import { fillMsg, orlEditUntil, type OrlSettings } from "@/lib/online-receive-line-settings";
-import { TABLE, asSession, canUser, editWindowMs, lineImg, loadOrlSettings, loadSession, logEvent, moveStep, onlineQty, loadLineCandidates, loadSampleCandidates, orlMiniUrl, type Session } from "@/lib/online-receive-line-server";
+import { fillMsg, orlEditUntil, orlLinkMinutes, orlOffHoursText, type OrlSettings } from "@/lib/online-receive-line-settings";
+import { TABLE, asSession, canUser, editWindowMs, lineImg, orlAllowedNow, loadOrlSettings, loadSession, logEvent, moveStep, onlineQty, loadLineCandidates, loadSampleCandidates, orlMiniUrl, type Session } from "@/lib/online-receive-line-server";
 import { appBaseUrl } from "@/lib/app-url";
 import { loadReceiptInfo, reduceLimit, editAdd, editReduce, editMove, type EditResult } from "@/lib/online-receive-edit";
 
@@ -23,8 +23,8 @@ type Admin = ReturnType<typeof supabaseAdmin>;
 export type OrlMiniGate = "not_linked" | "wait_hr" | "blocked";
 export type OrlMiniCtx = { admin: Admin; userId: string; name: string; lineUserId: string; cfg: OrlSettings };
 const OPEN: Session["step"][] = ["pick", "confirm_qc", "confirm_online", "need_qty"];
-/** ลิงก์ใช้ได้นานแค่ไหนหลังพิมพ์ (นาที) — ไม่น้อยกว่า 60 */
-const linkMinutes = (cfg: OrlSettings) => Math.max(60, cfg.undo_minutes);
+/** ลิงก์ใช้ได้นานแค่ไหนหลังพิมพ์ (นาที) — ตั้งได้ในหมวดเวลา (ไม่น้อยกว่าเวลายกเลิก) */
+const linkMinutes = (cfg: OrlSettings) => orlLinkMinutes(cfg);
 
 export async function orlMiniAuth(admin: Admin, idToken: unknown): Promise<{ ok: true; ctx: OrlMiniCtx } | { ok: false; gate: OrlMiniGate }> {
   const cfgP = loadOrlSettings(admin).then((x) => x.current);
@@ -225,6 +225,18 @@ export async function orlMiniUndo(c: OrlMiniCtx, sid: string): Promise<{ ok: tru
   }
   await logEvent(c.admin, { source: { groupId: s.line_group_id, userId: c.lineUserId } }, { text: code, trial: s.is_trial, outcome: "undo", name: c.name, detail: "หน้าเล็ก" });
   return { ok: true, summary: `${s.is_trial ? "(ทดลอง) " : ""}${fillMsg(c.cfg.msgs.undone, { รหัส: code })}` };
+}
+
+/** ลิงก์หมดเวลา → "ขอลิงก์ใหม่" (ข้อเสนอ 3 · 2026-12-20): นับเวลาใหม่ให้รายการที่ยังค้าง · ต้องรับ QC ได้ + อยู่ในเวลาที่บอทตอบ (หัวหน้า/แอดมินผ่านได้ตามตั้ง) */
+export async function orlMiniRenew(c: OrlMiniCtx, sid: string): Promise<{ ok: true } | Fail> {
+  const s = await loadSession(c.admin, sid);
+  if (!s) return fail(404, "ไม่พบรายการนี้ — พิมพ์ในกลุ่มใหม่ได้เลย");
+  if (!OPEN.includes(s.step)) return fail(409, s.step === "done" ? "รายการนี้บันทึกไปแล้ว" : "รายการนี้ปิดไปแล้ว — พิมพ์ในกลุ่มใหม่ได้เลย");
+  if (!(await perms(c, s)).receive) return fail(403, "ยังไม่มีสิทธิ์รับของเข้า QC");
+  if (!(await orlAllowedNow(c.admin, c.cfg, c.userId))) return fail(403, orlOffHoursText(c.cfg));
+  if (!(await moveStep(c.admin, s.id, s.step, {}))) return fail(409, "รายการเปลี่ยนไปแล้ว — เปิดใหม่อีกครั้ง");
+  await logEvent(c.admin, { source: { groupId: s.line_group_id, userId: c.lineUserId } }, { text: s.candidates.map((x) => x.code).join(", ").slice(0, 100), trial: s.is_trial, outcome: "renew", name: c.name, detail: "หน้าเล็ก" });
+  return { ok: true };
 }
 
 /** แนบรูปเข้ารายการ (ก่อนหรือหลังบันทึก) */

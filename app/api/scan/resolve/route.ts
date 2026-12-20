@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { parseScanned, type ScanKind } from "@/lib/scan-code";
+import { boxInQcZone } from "@/lib/qc-box-count-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -161,6 +162,21 @@ async function findSwatch(code: string, byId: boolean): Promise<ScanHit | null> 
   };
 }
 
+/** กล่องในคลัง 3D (BX-0001): อยู่ในโซน QC = เปิดโหมดจัดการสถานะ QC ที่กล่องนั้น · อยู่ที่อื่น = เปิดคลัง 3D ชั้นนั้น */
+async function findWhBox(code: string, byId: boolean): Promise<ScanHit | null> {
+  const admin = supabaseAdmin();
+  const q = admin.from("erp_wh_boxes").select("id, code, floor_id, stack_id, rack_id").is("deleted_at", null);
+  const { data } = await (byId ? q.eq("id", code) : q.ilike("code", likeSafe(code))).limit(1);
+  const r = ((data ?? []) as Row[])[0];
+  if (!r) return null;
+  const inQc = await boxInQcZone(admin, r);
+  return {
+    kind: "whbox", id: str(r.id), code: str(r.code), status: null,
+    title: `กล่อง ${str(r.code)}`, subtitle: inQc ? "กล่องในโซน QC" : "กล่องในคลัง 3D",
+    href: inQc ? `/master/qc-warehouse/box-count?box=${encodeURIComponent(str(r.code))}` : `/inventory/layout?f=${encodeURIComponent(str(r.floor_id))}`,
+  };
+}
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
 
@@ -183,14 +199,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
    * ปลอดภัยเพราะตรวจ DB แล้วว่า "ไม่มีรหัสซ้ำข้ามตาราง" (PO/MO/PR/SKU ไม่ชนกันเลย)
    */
   const guess = parsed.kind === "unknown" ? [] : [parsed.kind];
-  const order = [...guess, ...(["sku", "po", "mo", "pr", "swatch"] as ScanKind[])];
+  const order = [...guess, ...(["sku", "po", "mo", "pr", "swatch", "whbox"] as ScanKind[])];
 
   let hit: ScanHit | null = null;
   const tried = new Set<ScanKind>();
   for (const k of order) {
     if (tried.has(k)) continue;
     tried.add(k);
-    hit = k === "sku" ? await findSku(parsed.code, parsed.byId) : k === "swatch" ? await findSwatch(parsed.code, parsed.byId) : await findDoc(k, parsed.code, parsed.byId);
+    hit = k === "sku" ? await findSku(parsed.code, parsed.byId) : k === "swatch" ? await findSwatch(parsed.code, parsed.byId) : k === "whbox" ? await findWhBox(parsed.code, parsed.byId) : await findDoc(k, parsed.code, parsed.byId);
     if (hit) break;
   }
 

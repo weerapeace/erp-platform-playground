@@ -600,6 +600,27 @@ html[data-erp-dark] :is(.border-violet-100,.border-violet-200,.border-violet-300
 }
 html[data-erp-dark][data-pd-hover] tr:is(.cursor-pointer, [role=button]):hover > td { background-color: rgb(var(--pd-cyan) / .08); }
 
+/* สีพาสเทลแบบโปร่ง (bg-amber-50/60 ฯลฯ) + เมนูลอย/ป๊อปเล็ก (bg-white + เงา) = ทึบ — เจ้าของเจอ 2026-12-20 */
+html[data-erp-dark] :is([class*="bg-amber-50/"],[class*="bg-amber-100/"]){background-color:rgb(251 191 36 / .14)}
+html[data-erp-dark] :is([class*="bg-orange-50/"],[class*="bg-orange-100/"]){background-color:rgb(251 146 60 / .14)}
+html[data-erp-dark] :is([class*="bg-yellow-50/"],[class*="bg-yellow-100/"]){background-color:rgb(250 204 21 / .14)}
+html[data-erp-dark] :is([class*="bg-lime-50/"],[class*="bg-lime-100/"]){background-color:rgb(163 230 53 / .14)}
+html[data-erp-dark] :is([class*="bg-green-50/"],[class*="bg-green-100/"]){background-color:rgb(74 222 128 / .14)}
+html[data-erp-dark] :is([class*="bg-emerald-50/"],[class*="bg-emerald-100/"]){background-color:rgb(52 211 153 / .14)}
+html[data-erp-dark] :is([class*="bg-teal-50/"],[class*="bg-teal-100/"]){background-color:rgb(45 212 191 / .14)}
+html[data-erp-dark] :is([class*="bg-cyan-50/"],[class*="bg-cyan-100/"]){background-color:rgb(34 211 238 / .14)}
+html[data-erp-dark] :is([class*="bg-sky-50/"],[class*="bg-sky-100/"]){background-color:rgb(56 189 248 / .14)}
+html[data-erp-dark] :is([class*="bg-indigo-50/"],[class*="bg-indigo-100/"]){background-color:rgb(129 140 248 / .14)}
+html[data-erp-dark] :is([class*="bg-purple-50/"],[class*="bg-purple-100/"]){background-color:rgb(192 132 252 / .14)}
+html[data-erp-dark] :is([class*="bg-fuchsia-50/"],[class*="bg-fuchsia-100/"]){background-color:rgb(232 121 249 / .14)}
+html[data-erp-dark] :is([class*="bg-pink-50/"],[class*="bg-pink-100/"]){background-color:rgb(244 114 182 / .14)}
+html[data-erp-dark] :is([class*="bg-rose-50/"],[class*="bg-rose-100/"]){background-color:rgb(251 113 133 / .14)}
+html[data-erp-dark] :is([class*="bg-red-50/"],[class*="bg-red-100/"]){background-color:rgb(248 113 113 / .14)}
+html[data-erp-dark] :is([class*="bg-blue-50/"],[class*="bg-blue-100/"]){background-color:rgb(var(--tm-primary-400) / .14)}
+html[data-erp-dark] :is([class*="bg-brand-50/"],[class*="bg-brand-100/"]){background-color:rgb(var(--tm-primary-400) / .14)}
+html[data-erp-dark] :is([class*="bg-violet-50/"],[class*="bg-violet-100/"]){background-color:rgb(var(--tm-accent-400) / .14)}
+html[data-erp-dark] :is([class*="bg-slate-50/"],[class*="bg-gray-50/"],[class*="bg-slate-100/"],[class*="bg-gray-100/"]){background-color:var(--pd-soft)}
+html[data-erp-dark] :is(.bg-white.shadow-lg, .bg-white.shadow-xl, .bg-white.shadow-2xl, [role=menu].bg-white, [role=listbox].bg-white){background-color:#071a2b}
 /* PANDORA-HEX:START — สร้างโดย scripts/gen-pandora-hex.mjs ห้ามแก้มือ */
 html[data-erp-dark] :is(.bg-\[\#AFA9EC\]) { background-color: hsl(245 64% 55% / 0.24); }
 html[data-erp-dark] :is(.bg-\[\#BFDCC3\]) { background-color: hsl(128 29% 55% / 0.24); }

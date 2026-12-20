@@ -1,13 +1,13 @@
 /**
  * POST /api/online-stock/line-mini — หน้าเล็ก "รับของเข้า" ในไลน์ (LIFF /a?orl=<sid>) · ไม่ใช้การล็อกอินเว็บ (ไม่มี guardApi)
  *   ทุกคำขอต้องมี id_token ของ LINE → ตรวจกับ LINE ทุกครั้ง → บัญชี ERP ที่ผูกไลน์ → สิทธิ์เท่าบัญชีนั้น (lib/online-receive-line-mini)
- *   JSON { sid, op:"peek" } (ไม่ต้องมี id_token · ให้หน้าขึ้นไว ดูอย่างเดียว) · { id_token, sid, op }: op=load → { gate } | { view } · op=save {mo_id, good, bad, mode:o|c|k} → { summary, undo_until } · op=undo → { summary }
+ *   JSON { sid, op:"peek" } (ไม่ต้องมี id_token · ให้หน้าขึ้นไว ดูอย่างเดียว) · { id_token, sid, op }: op=load → { gate } | { view } · op=save {mo_id, good, bad, mode:o|c|k} → { summary, undo_until } · op=undo → { summary } · op=renew = ขอลิงก์ใหม่ (นับเวลาใหม่)
  *   แก้หลังบันทึก: op=edit {kind:add|reduce|move, qty, to_mo_id} → { summary, view } · op=search {q} → { list } (หาเป้าหมายเปลี่ยนรหัส)
  *   multipart (id_token, sid, file) = แนบรูป → { count }
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { orlMiniAuth, orlMiniLoad, orlMiniPeek, orlMiniPhoto, orlMiniSave, orlMiniUndo, orlMiniEdit, orlMiniSearch } from "@/lib/online-receive-line-mini";
+import { orlMiniAuth, orlMiniLoad, orlMiniPeek, orlMiniPhoto, orlMiniRenew, orlMiniSave, orlMiniUndo, orlMiniEdit, orlMiniSearch } from "@/lib/online-receive-line-mini";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -52,6 +52,7 @@ export async function POST(request: NextRequest) {
       case "edit": { const r = await orlMiniEdit(c, sid, body); return r.ok ? ok(r) : fail(r.error, r.status); }
       case "search": { const r = await orlMiniSearch(c, sid, str(body.q)); return r.ok ? ok(r) : fail(r.error, r.status); }
       case "undo": { const r = await orlMiniUndo(c, sid); return r.ok ? ok(r) : fail(r.error, r.status); }
+      case "renew": { const r = await orlMiniRenew(c, sid); return r.ok ? ok(r) : fail(r.error, r.status); }
       default: return fail("คำสั่งไม่ถูกต้อง", 400);
     }
   } catch (e) {

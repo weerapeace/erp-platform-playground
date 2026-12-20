@@ -81,6 +81,8 @@ export type TvWidget = {
   days?: number;
   /** ปฏิทิน: "month" = ทั้งเดือน (ค่าเริ่มต้น) · "week" = สัปดาห์นี้แถวเดียว · เริ่มวันจันทร์ทั้งคู่ */
   calMode?: TvCalMode;
+  /** ปฏิทิน: ใช้วันไหน (เฉพาะข้อมูลที่มี 2 แบบ เช่น ปฏิทินนัดส่ง QC) · "customer" = นัดส่งลูกค้า (ค่าเริ่มต้น) · "worker" = ช่างนัดส่ง */
+  calDate?: "customer" | "worker";
   /** ปฏิทิน: โชว์รหัส / ชื่อสินค้าใต้รูป (ค่าเริ่มต้น = ปิด · รูป + จำนวนอย่างเดียว) */
   showCode?: boolean;
   showName?: boolean;
@@ -253,6 +255,7 @@ export function cleanLayout(v: unknown): TvLayout {
       images: Array.isArray(o.images) ? o.images.filter((x): x is string => typeof x === "string" && /^(https:\/\/|\/)/.test(x)).slice(0, 12).map((x) => x.slice(0, 600)) : undefined,
       days: o.days == null ? undefined : clampN(o.days, 3, 21, 14),
       calMode: o.calMode === "week" ? "week" : o.calMode === "month" ? "month" : undefined,
+      calDate: o.calDate === "worker" ? "worker" : o.calDate === "customer" ? "customer" : undefined,
       showCode: o.showCode === true || undefined,
       showName: o.showName === true || undefined,
       calAnim: TV_CAL_ANIMS.some(([k]) => k === o.calAnim) ? (o.calAnim as TvCalAnim) : undefined,
@@ -536,6 +539,19 @@ export function dueTimeline(rows: StatusRow[], perBucket = 3): { key: string; la
 }
 
 /** จัดงานลงวัน (ตาม due) · งานที่ครบก่อนช่องแรก = before (โชว์แถบเลยกำหนด) */
+/** แถวที่มีวันได้ 2 แบบ (calKind) → เหลือแบบที่กล่องเลือก · ข้อมูลที่ไม่มี calKind = ใช้ทุกแถว */
+export function rowsForCalDate(rows: StatusRow[], w: Pick<TvWidget, "calDate">): StatusRow[] {
+  if (!rows.some((r) => r.calKind)) return rows;
+  const want = w.calDate ?? "customer";
+  return rows.filter((r) => !r.calKind || r.calKind === want);
+}
+/** ป้ายสีกรอบปฏิทิน (calMark) — สีเดียวกับปฏิทินหน้า QC */
+export const TV_CAL_MARK: Record<"qc" | "worker" | "late", { hex: string; th: string }> = {
+  qc: { hex: "#14b8a6", th: "อยู่ QC แล้ว" },
+  worker: { hex: "#f59e0b", th: "ยังอยู่ที่ช่าง" },
+  late: { hex: "#ef4444", th: "เลยนัด" },
+};
+
 export function bucketByDue(rows: StatusRow[], days: TvCalDay[]): { byDay: Map<string, StatusRow[]>; before: StatusRow[] } {
   const byDay = new Map<string, StatusRow[]>();
   for (const d of days) byDay.set(d.ymd, []);

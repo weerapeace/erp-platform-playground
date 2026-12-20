@@ -15,6 +15,7 @@ import { apiFetch } from "@/lib/api";
 import { useSWRLite } from "@/lib/swr-lite";
 import { useToast } from "@/components/toast";
 import { ERPModal } from "@/components/modal";
+import { useLang, useT } from "@/components/i18n";
 import { parseFits, fitSizeOptions, fitLabels, type FitItem, type FitPick } from "@/lib/product-fits";
 import { resolvePhrase, variantsOf } from "@/lib/phrase-variants";
 
@@ -49,6 +50,7 @@ export function useTickCatalog(catalog: string) {
 
 export function TickListPicker({ cfg, value, onChange, disabled }: { cfg: TickListConfig; value: unknown; onChange: (v: unknown) => void; disabled?: boolean }) {
   const toast = useToast();
+  const t = useT();
   const { data: items, loading, revalidate } = useTickCatalog(cfg.catalog);
   const picks = parseFits(value);
   const [adding, setAdding] = useState(false);
@@ -66,8 +68,8 @@ export function TickListPicker({ cfg, value, onChange, disabled }: { cfg: TickLi
 
   const addItem = async () => {
     const name = newName.trim();
-    if (!name) { toast.warning(`พิมพ์ข้อความก่อน ${cfg.addPlaceholder}`); return; }
-    if ((items ?? []).some((x) => x.name.trim().toLowerCase() === name.toLowerCase())) { toast.warning(`มี "${name}" อยู่แล้ว — ติ๊กในรายการได้เลย`); return; }
+    if (!name) { toast.warning(t(`พิมพ์ข้อความก่อน ${cfg.addPlaceholder}`, `Type the text first, ${cfg.addPlaceholder}`)); return; }
+    if ((items ?? []).some((x) => x.name.trim().toLowerCase() === name.toLowerCase())) { toast.warning(t(`มี "${name}" อยู่แล้ว — ติ๊กในรายการได้เลย`, `"${name}" already exists — just tick it in the list`)); return; }
     setBusy(true);
     try {
       const r = await apiFetch(`/api/master-v2/${cfg.catalog}`, {
@@ -75,14 +77,14 @@ export function TickListPicker({ cfg, value, onChange, disabled }: { cfg: TickLi
         body: JSON.stringify({ name, ...(cfg.withSizes ? { sizes: newSizes.trim() || null } : {}), sort_order: 500, is_active: true }),
       });
       const j = await r.json();
-      if (!r.ok || j.error || !j.data?.id) throw new Error(j.error || "เพิ่มไม่สำเร็จ");
+      if (!r.ok || j.error || !j.data?.id) throw new Error(j.error || t("เพิ่มไม่สำเร็จ", "Couldn't add"));
       // โหลดรายการใหม่ทันที (invalidateSWR แค่ล้างแคช ไม่โหลดใหม่ → รายการว่างจนกว่าจะสลับแท็บ)
       await revalidate(true);
       emit([...picks, { id: String(j.data.id) }]);
       setNewName(""); setNewSizes(""); setAdding(false);
-      toast.success(`เพิ่ม "${name}" เข้ารายการกลางแล้ว (ใช้ได้ทุกรุ่น)`);
+      toast.success(t(`เพิ่ม "${name}" เข้ารายการกลางแล้ว (ใช้ได้ทุกรุ่น)`, `Added "${name}" to the shared list (usable for every model)`));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "เพิ่มไม่สำเร็จ");
+      toast.error(e instanceof Error ? e.message : t("เพิ่มไม่สำเร็จ", "Couldn't add"));
     } finally { setBusy(false); }
   };
 
@@ -92,9 +94,9 @@ export function TickListPicker({ cfg, value, onChange, disabled }: { cfg: TickLi
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between text-xs text-slate-500">
-        <span>{picks.length ? `เลือกแล้ว ${picks.length} รายการ` : cfg.emptyHint}</span>
+        <span>{picks.length ? t(`เลือกแล้ว ${picks.length} รายการ`, `${picks.length} selected`) : cfg.emptyHint}</span>
         {picks.length > 0 && !disabled && (
-          <button type="button" onClick={() => emit([])} className="text-slate-400 hover:text-rose-500">ล้างทั้งหมด</button>
+          <button type="button" onClick={() => emit([])} className="text-slate-400 hover:text-rose-500">{t("ล้างทั้งหมด", "Clear all")}</button>
         )}
       </div>
 
@@ -111,10 +113,10 @@ export function TickListPicker({ cfg, value, onChange, disabled }: { cfg: TickLi
               className={`flex min-h-10 items-center gap-2 rounded-lg border px-2.5 py-1.5 transition-colors ${on ? "border-orange-300 bg-orange-50" : "border-slate-200 hover:bg-slate-50"}`}>
               <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                 <input type="checkbox" checked={!!on} disabled={disabled} onChange={() => toggle(it)} className="h-4 w-4 shrink-0 accent-orange-500" />
-                <span className={`text-sm ${cfg.columns === 1 ? "" : "truncate"} ${on ? "font-medium text-slate-800" : "text-slate-600"}`}>{shown.name}</span>
+                <span className={`text-sm ${cfg.columns === 1 ? "" : "truncate"} ${on ? "font-medium text-slate-800" : "text-slate-600"}`}>{t(shown.name, shown.name_en || shown.name)}</span>
               </label>
               {v && on && (v.mode === "select" ? (
-                <select value={on.size || v.variants[0].label} disabled={disabled} onChange={(e) => setSize(it.id, e.target.value === v.variants[0].label ? "" : e.target.value)} aria-label={`เลือกแบบ ${it.name}`}
+                <select value={on.size || v.variants[0].label} disabled={disabled} onChange={(e) => setSize(it.id, e.target.value === v.variants[0].label ? "" : e.target.value)} aria-label={t(`เลือกแบบ ${it.name}`, `Choose style for ${it.name_en || it.name}`)}
                   className="h-7 max-w-[8.5rem] shrink-0 rounded-md border border-orange-200 bg-white px-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-orange-400">
                   {v.variants.map((x) => <option key={x.label} value={x.label}>{x.label}</option>)}
                 </select>
@@ -124,16 +126,16 @@ export function TickListPicker({ cfg, value, onChange, disabled }: { cfg: TickLi
                   {v.variants[1].label}
                 </label>
               ))}
-              {v && !on && <span className="shrink-0 text-[11px] text-slate-400">{v.mode === "select" ? `${v.variants.length} แบบ` : "ติ๊กสลับ"}</span>}
+              {v && !on && <span className="shrink-0 text-[11px] text-slate-400">{v.mode === "select" ? t(`${v.variants.length} แบบ`, `${v.variants.length} styles`) : t("ติ๊กสลับ", "Tick to switch")}</span>}
               {sizes.length > 0 && (on ? (
                 <select value={on.size ?? ""} disabled={disabled} onChange={(e) => setSize(it.id, e.target.value)}
                   className="h-7 max-w-[8.5rem] shrink-0 rounded-md border border-orange-200 bg-white px-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-orange-400">
-                  <option value="">ไม่ระบุขนาด</option>
+                  <option value="">{t("ไม่ระบุขนาด", "No size")}</option>
                   {sizes.map((s) => <option key={s} value={s}>{s}</option>)}
                   {on.size && !sizes.includes(on.size) && <option value={on.size}>{on.size}</option>}
                 </select>
               ) : (
-                <span className="shrink-0 text-[11px] text-slate-400">มีขนาด</span>
+                <span className="shrink-0 text-[11px] text-slate-400">{t("มีขนาด", "Has sizes")}</span>
               ))}
             </div>
           );
@@ -142,7 +144,7 @@ export function TickListPicker({ cfg, value, onChange, disabled }: { cfg: TickLi
 
       {gone.length > 0 && (
         <button type="button" onClick={() => !disabled && emit(picks.filter((p) => list.some((x) => x.id === p.id)))} disabled={disabled}
-          className="text-xs text-slate-400 hover:text-rose-500">มี {gone.length} รายการที่ถูกลบจากรายการกลางแล้ว — กดเพื่อเอาออก</button>
+          className="text-xs text-slate-400 hover:text-rose-500">{t(`มี ${gone.length} รายการที่ถูกลบจากรายการกลางแล้ว — กดเพื่อเอาออก`, `${gone.length} item(s) were removed from the shared list — click to remove`)}</button>
       )}
 
       <div className="border-t border-slate-100 pt-2.5">
@@ -152,19 +154,19 @@ export function TickListPicker({ cfg, value, onChange, disabled }: { cfg: TickLi
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addItem(); } }}
               className={`h-8 rounded-md border border-slate-200 px-2 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400 ${cfg.withSizes ? "w-36" : "min-w-[12rem] flex-1"}`} />
             {cfg.withSizes && (
-              <input value={newSizes} onChange={(e) => setNewSizes(e.target.value)} placeholder="ขนาด (ถ้ามี) เช่น 500 ml, 750 ml" maxLength={200}
+              <input value={newSizes} onChange={(e) => setNewSizes(e.target.value)} placeholder={t("ขนาด (ถ้ามี) เช่น 500 ml, 750 ml", "Sizes (if any), e.g. 500 ml, 750 ml")} maxLength={200}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addItem(); } }}
                 className="h-8 min-w-[10rem] flex-1 rounded-md border border-slate-200 px-2 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400" />
             )}
-            <button type="button" onClick={() => void addItem()} disabled={busy} className="h-8 rounded-md bg-slate-800 px-3 text-xs text-white disabled:opacity-50">{busy ? "กำลังเพิ่ม…" : "เพิ่ม"}</button>
-            <button type="button" onClick={() => { setAdding(false); setNewName(""); setNewSizes(""); }} className="h-8 px-1.5 text-xs text-slate-500">ยกเลิก</button>
+            <button type="button" onClick={() => void addItem()} disabled={busy} className="h-8 rounded-md bg-slate-800 px-3 text-xs text-white disabled:opacity-50">{busy ? t("กำลังเพิ่ม…", "Adding…") : t("เพิ่ม", "Add")}</button>
+            <button type="button" onClick={() => { setAdding(false); setNewName(""); setNewSizes(""); }} className="h-8 px-1.5 text-xs text-slate-500">{t("ยกเลิก", "Cancel")}</button>
           </div>
         ) : (
           <div className="flex items-center justify-between text-xs">
             {!disabled ? (
-              <button type="button" onClick={() => setAdding(true)} className="text-orange-600 hover:underline">＋ เพิ่มรายการใหม่</button>
+              <button type="button" onClick={() => setAdding(true)} className="text-orange-600 hover:underline">{t("＋ เพิ่มรายการใหม่", "＋ Add new item")}</button>
             ) : <span />}
-            <a href={`/m/${cfg.catalog}`} target="_blank" rel="noreferrer" className="text-slate-400 hover:text-blue-600 hover:underline">แก้/ลบรายการกลาง ↗</a>
+            <a href={`/m/${cfg.catalog}`} target="_blank" rel="noreferrer" className="text-slate-400 hover:text-blue-600 hover:underline">{t("แก้/ลบรายการกลาง ↗", "Edit/delete shared list ↗")}</a>
           </div>
         )}
       </div>
@@ -190,6 +192,8 @@ export function TickListField({ cfg, value, mode, onChange, onSaved, recordId, c
   apiPath?: string;
 }) {
   const toast = useToast();
+  const t = useT();
+  const { lang } = useLang();
   const { data: items } = useTickCatalog(cfg.catalog);
   const [cur, setCur] = useState<unknown>(value);   // หน้า "ดู" เก็บค่าที่เพิ่งบันทึกไว้โชว์ทันที
   useEffect(() => { setCur(value); }, [value]);
@@ -197,7 +201,7 @@ export function TickListField({ cfg, value, mode, onChange, onSaved, recordId, c
   const [draft, setDraft] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
 
-  const labels = fitLabels(cur, items ?? []);
+  const labels = fitLabels(cur, items ?? [], lang === "en" ? "en" : "th");
   const dirty = open && !samePicks(draft, cur);
   const openPopup = () => { setDraft(cur); setOpen(true); };
 
@@ -212,18 +216,18 @@ export function TickListField({ cfg, value, mode, onChange, onSaved, recordId, c
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [cfg.field]: v }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
+      if (!r.ok || j.error) throw new Error(j.error || t("บันทึกไม่สำเร็จ", "Couldn't save"));
       setCur(v); onSaved?.(v); setOpen(false);
-      toast.success(`บันทึก "${cfg.title}" แล้ว`);
+      toast.success(t(`บันทึก "${cfg.title}" แล้ว`, `Saved "${cfg.title}"`));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ");
+      toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Couldn't save"));
     } finally { setSaving(false); }
   };
 
   const button = canEdit && (
     <button type="button" onClick={openPopup}
       className="rounded-full border border-orange-300 px-2.5 py-0.5 text-xs text-orange-600 hover:bg-orange-50">
-      {labels.length ? "✏️ เลือก" : "＋ เลือก"}
+      {labels.length ? t("✏️ เลือก", "✏️ Choose") : t("＋ เลือก", "＋ Choose")}
     </button>
   );
 
@@ -247,15 +251,15 @@ export function TickListField({ cfg, value, mode, onChange, onSaved, recordId, c
         title={cfg.title} description={cfg.description}
         footer={
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setOpen(false)} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700 hover:bg-slate-50">ยกเลิก</button>
+            <button type="button" onClick={() => setOpen(false)} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
             <button type="button" onClick={() => void confirm()} disabled={saving}
               className="h-9 rounded-lg bg-orange-500 px-4 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-60">
-              {saving ? "กำลังบันทึก…" : mode === "view" ? "บันทึก" : "ตกลง"}
+              {saving ? t("กำลังบันทึก…", "Saving…") : mode === "view" ? t("บันทึก", "Save") : t("ตกลง", "OK")}
             </button>
           </div>
         }>
         {open && <TickListPicker cfg={cfg} value={draft} onChange={setDraft} />}
-        {mode === "edit" && <p className="mt-2 text-[11px] text-slate-400">กด &quot;ตกลง&quot; แล้วอย่าลืมกด &quot;บันทึก&quot; ของฟอร์มสินค้า</p>}
+        {mode === "edit" && <p className="mt-2 text-[11px] text-slate-400">{t("กด \"ตกลง\" แล้วอย่าลืมกด \"บันทึก\" ของฟอร์มสินค้า", "After \"OK\", remember to press \"Save\" on the product form")}</p>}
       </ERPModal>
     </div>
   );

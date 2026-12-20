@@ -8,6 +8,7 @@
  *      <CopyButton value={url} label="คัดลอกลิงก์" />  → ปุ่มมีข้อความ (กดแล้วเป็น "คัดลอกแล้ว")
  */
 import { useState, type MouseEvent } from "react";
+import { useT } from "@/components/i18n";
 
 /** คัดลอกข้อความลง clipboard (ของกลาง) — ลอง navigator.clipboard ก่อน · ไม่มี/ถูกปฏิเสธ (http, in-app browser, ไม่มีสิทธิ์) → วิธีสำรอง execCommand · คืน true = สำเร็จ */
 export async function copyText(value: string): Promise<boolean> {
@@ -25,8 +26,10 @@ export async function copyText(value: string): Promise<boolean> {
 }
 
 export function CopyButton({ value, title, className = "", label, doneLabel }: { value: string; title?: string; className?: string; /** มี = ปุ่มมีข้อความ (แทนไอคอนเล็ก) */ label?: string; /** ข้อความหลังกด (ค่าเริ่มต้น "คัดลอกแล้ว") — ส่ง t("คัดลอกแล้ว","Copied") ให้สลับภาษา */ doneLabel?: string }) {
+  const t = useT();
   const [done, setDone] = useState(false);
   if (!value) return null;
+  const defaultTitle = `${t("คัดลอก", "Copy")}: ${value}`;
 
   const copy = async (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation(); e.preventDefault();
@@ -41,16 +44,16 @@ export function CopyButton({ value, title, className = "", label, doneLabel }: {
 
   if (label) {
     return (
-      <button type="button" onClick={copy} title={title ?? `คัดลอก: ${value}`}
+      <button type="button" onClick={copy} title={title ?? defaultTitle}
         className={`inline-flex items-center gap-1.5 shrink-0 rounded-lg border px-2.5 py-1 text-xs transition-colors ${done ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"} ${className}`}>
         {icon}
-        {done ? (doneLabel ?? "คัดลอกแล้ว") : label}
+        {done ? (doneLabel ?? t("คัดลอกแล้ว", "Copied")) : label}
       </button>
     );
   }
 
   return (
-    <button type="button" onClick={copy} title={title ?? `คัดลอก: ${value}`}
+    <button type="button" onClick={copy} title={title ?? defaultTitle}
       className={`inline-flex items-center justify-center w-4 h-4 shrink-0 rounded align-middle transition-colors ${done ? "text-emerald-600" : "text-slate-300 hover:text-slate-600"} ${className}`}>
       {icon}
     </button>
