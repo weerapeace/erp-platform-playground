@@ -14,7 +14,7 @@ import { useToast } from "@/components/toast";
 import { BottomSheet } from "@/components/modal";
 import { Choice } from "@/components/choice";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { cleanDetail, type FlowEdgeState, type FlowScene } from "@/lib/flowchart";
+import { cleanDetail, shownFlowLabel, type FlowEdgeState, type FlowScene } from "@/lib/flowchart";
 import type { FlowBoardDetailApi, FlowBoardItem } from "@/components/flowchart-board";
 import { STATE_META, flowInfoForLabel, lineState, nodeState } from "@/lib/system-plan";
 
@@ -46,7 +46,7 @@ export function SystemMapDetailCard({ item, scene, api, editable, onClose, extra
   const to = edge ? byId(edge.target) : undefined;
   const name = (l?: string) => (l?.trim() ? l.trim() : t("(ไม่มีชื่อ)", "(untitled)"));
 
-  const title = edge ? (edge.label || `${name(from?.data.label)} → ${name(to?.data.label)}`) : name(node!.data.label);
+  const title = edge ? (edge.label || `${name(from && shownFlowLabel(from.data, t))} → ${name(to && shownFlowLabel(to.data, t))}`) : name(shownFlowLabel(node!.data, t));
   const own = edge ? edge.detail : node!.data.detail;
   const flow = node && !own ? flowInfoForLabel(node.data.label) : null;
   const detail = own || flow?.detail || "";
@@ -54,7 +54,7 @@ export function SystemMapDetailCard({ item, scene, api, editable, onClose, extra
   const chip = edge
     ? (state === "have" ? t("มีจริงในระบบแล้ว", "Works in the system") : t("ยังไม่มีจริง", "Not built yet"))
     : state === "other" ? null : t(STATE_META[state as keyof typeof STATE_META].th, STATE_META[state as keyof typeof STATE_META].en);
-  const pages = (edge ? [from, to] : [node]).filter((n) => n?.data.href).map((n) => ({ href: n!.data.href!, label: name(n!.data.label) }));
+  const pages = (edge ? [from, to] : [node]).filter((n) => n?.data.href).map((n) => ({ href: n!.data.href!, label: name(shownFlowLabel(n!.data, t)) }));
 
   const startEdit = () => { setDraft(own || ""); setLineSt(edge?.state ?? "auto"); setEditing(true); };
   const save = () => {
@@ -70,7 +70,7 @@ export function SystemMapDetailCard({ item, scene, api, editable, onClose, extra
     <div className="space-y-3 text-[13px]">
       {edge && (
         <p className="text-[12px] text-slate-500 flex items-center gap-1 flex-wrap">
-          <span className="text-slate-700">{name(from?.data.label)}</span><span aria-hidden className="text-slate-400">→</span><span className="text-slate-700">{name(to?.data.label)}</span>
+          <span className="text-slate-700">{name(from && shownFlowLabel(from.data, t))}</span><span aria-hidden className="text-slate-400">→</span><span className="text-slate-700">{name(to && shownFlowLabel(to.data, t))}</span>
         </p>
       )}
       {chip && <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] ${CHIP[state] ?? CHIP.done}`}>

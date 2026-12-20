@@ -8,7 +8,7 @@ import { BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, NodeToolbar, Position
 import { flowEdgePath } from "./edge-path";
 import { Icon } from "@/components/icon";
 import { FileTypeIcon } from "@/components/file-type-icon";
-import { FLOW_COLORS, FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_KIND_META, FLOW_PALETTE, ICON_SCALE_MAX, ICON_SCALE_MIN, edgeShapeOf, flowIconSizes, iconBoxBaseSize, iconRoomOf, nodeColor, splitFlowLabel, todoProgress, toggleTodo, newFlowId, TODO_MAX, TODO_MAX_LV, bulletMarks, visibleTodos, todoHasKids, indentTodo, iconMotionOf, setIconMotion, type FlowTodo, type FlowColor, type FlowEdgeShape, type FlowKind, type FlowNodeData } from "@/lib/flowchart";
+import { FLOW_COLORS, FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_KIND_META, FLOW_PALETTE, ICON_SCALE_MAX, ICON_SCALE_MIN, edgeShapeOf, flowIconSizes, iconBoxBaseSize, iconRoomOf, nodeColor, splitFlowLabel, todoProgress, toggleTodo, newFlowId, TODO_MAX, TODO_MAX_LV, bulletMarks, visibleTodos, todoHasKids, indentTodo, iconMotionOf, setIconMotion, type FlowTodo, type FlowColor, type FlowEdgeShape, type FlowKind, type FlowNodeData, shownFlowLabel } from "@/lib/flowchart";
 import { storagePlaceOf, storagePlaceSvg } from "@/lib/storage-places";
 import { plainToRich, richToPlain, sanitizeRich } from "@/lib/flowchart-rich";
 import { BoxFormatBar, RichEditor, RichText, type BoxFormatOp } from "./rich-text";
@@ -885,7 +885,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
             title={readOnly ? undefined : t("ลากตรงนี้ = ย้ายทั้งกรอบพร้อมกล่องข้างใน · ดับเบิลคลิก = แก้ชื่อ", "Drag here to move the zone with its boxes · double-click to rename")}
             onDoubleClick={(e) => { if (readOnly) return; e.stopPropagation(); setEditing(true); }}>
             <span style={{ color: pal.stroke }}><Icon value="i:circle-dashed" /></span>
-            <span className="truncate text-[14px] font-bold">{splitFlowLabel(data.label).title || t("โซน", "Zone")}</span>
+            <span className="truncate text-[14px] font-bold">{splitFlowLabel(shownFlowLabel(data, t)).title || t("โซน", "Zone")}</span>
           </div>
           {editing && <InlineEditor initial={data} zone onDone={(patch) => { setEditing(false); if (patch) updateData(id, patch); }} />}
         </div>
@@ -912,7 +912,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
     content = (
       <div className="pointer-events-none flex w-full flex-col items-center gap-1">
         <PlaceIcon place={place.key} size={icons.place} />
-        <LabelText label={data.label} color={data.color ? color : "slate"} />
+        <LabelText label={shownFlowLabel(data, t)} color={data.color ? color : "slate"} />
         <ExtRow exts={data.exts} size={icons.ext} />
       </div>
     );
@@ -961,7 +961,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
         </div>
         <div className="flex min-w-0 items-start gap-1.5">
           {data.icon && <span className="shrink-0 text-[15px] leading-[1.25]"><Icon value={data.icon} /></span>}
-          <div className="min-w-0 flex-1"><LabelText label={data.label} color={color} align="left" /></div>
+          <div className="min-w-0 flex-1"><LabelText label={shownFlowLabel(data, t)} color={color} align="left" /></div>
         </div>
         {!data.href
           ? <div className="text-[10.5px] text-amber-700"><Icon value="i:alert-triangle" /> {t("ยังไม่ได้เลือกหน้า — กด \"เปลี่ยนหน้า\"", "No page chosen — click \"Change page\"")}</div>
@@ -1003,7 +1003,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
     );
   } else {
     const align = data.align ?? (kind === "note" ? "left" : "center");
-    content = data.rich ? <RichText html={data.rich} align={align} color={pal.text} /> : <LabelText label={data.label} color={color} align={align} />;
+    content = data.rich ? <RichText html={data.rich} align={align} color={pal.text} /> : <LabelText label={shownFlowLabel(data, t)} color={color} align={align} />;
   }
 
   return (

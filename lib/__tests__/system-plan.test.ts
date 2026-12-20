@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseFlowScene, type FlowScene } from "@/lib/flowchart";
+import { EMPTY_FLOW_SCENE, mergeFlowScenes, parseFlowScene, shownFlowLabel, type FlowScene } from "@/lib/flowchart";
 import { LINE_COLORS, PAGE_MATCH_MIN, applySystemOps, countStates, flowInfoForLabel, nodeState, pageMatchScore, plannedNodes, resolveSystemPlanDept, starterScene, summarizeSystemBoard, systemPlanDept, type PageInfo } from "@/lib/system-plan";
 
 const scene: FlowScene = {
@@ -106,9 +106,46 @@ describe("starterScene", () => {
     expect(boxes.some((p, i) => boxes.some((q, j) => i < j && hit(p, q)))).toBe(false);
     // กรอบที่ 2 อยู่ใต้กรอบแรกทั้งกรอบ
     expect(zones[1].position.y).toBeGreaterThanOrEqual(zones[0].position.y + zones[0].height);
-    const en = starterScene(d, [], (_th, e) => e);
-    expect(en.nodes.some((n) => n.type === "zone" && n.data.label === "Command & notification tools")).toBe(true);
-    expect(en.nodes.find((n) => n.data.href === "/packing")?.data.label).toBe("Packing (packing app)");
+    const en = (th: string, e: string) => e;
+    expect(s.nodes.some((n) => n.type === "zone" && shownFlowLabel(n.data, en) === "Command & notification tools")).toBe(true);
+    expect(shownFlowLabel(s.nodes.find((n) => n.data.href === "/packing")!.data, en)).toBe("Packing (packing app)");
+  });
+});
+
+describe("ผังเริ่มต้นไม่ซ้อน 2 ชุด (บั๊ก 2026-12-20: แผนกคอนเทนต์ได้ 46 กล่อง ไทย+อังกฤษ)", () => {
+  const pages = [{ href: "/tasks", label: "งานทั้งหมด (Task Manager)" }, { href: "/tasks/plan", label: "แผนงาน" }];
+  it("สร้าง 2 ครั้ง = id ชุดเดียวกัน (ตายตัวต่อแผนก) · เส้นชี้ id ใหม่ถูก", () => {
+    for (const key of ["qc", "content", "tools"]) {
+      const d = systemPlanDept(key)!;
+      const a = starterScene(d, pages), b = starterScene(d, pages);
+      expect(a.nodes.map((n) => n.id)).toEqual(b.nodes.map((n) => n.id));
+      expect(a.nodes.every((n) => n.id.startsWith(`s-${key}-`))).toBe(true);
+      expect(new Set(a.nodes.map((n) => n.id)).size).toBe(a.nodes.length);
+      const ids = new Set(a.nodes.map((n) => n.id));
+      expect(a.edges.every((e) => ids.has(e.source) && ids.has(e.target))).toBe(true);
+    }
+  });
+  it("2 หน้าต่างบันทึกผังเริ่มต้นชนกัน → รวมงานแล้วยังมีชุดเดียว", () => {
+    const d = systemPlanDept("content")!;
+    const mine = starterScene(d, pages), theirs = starterScene(d, pages);
+    theirs.nodes[0].data.label = "แผนก จัดการงาน (แก้แล้ว)";   // อีกฝั่งแก้ชื่อไปแล้ว 1 กล่อง
+    const merged = mergeFlowScenes(EMPTY_FLOW_SCENE, mine, theirs);
+    expect(merged.nodes).toHaveLength(mine.nodes.length);
+    expect(merged.edges).toHaveLength(mine.edges.length);
+  });
+  it("เก็บชื่อไทยเสมอ + คำแปลอังกฤษ · แสดงตามภาษาคนดู · แก้ชื่อแล้วเห็นที่พิมพ์ · บันทึก/โหลดแล้วคำแปลยังอยู่", () => {
+    const s = starterScene(systemPlanDept("content")!, pages);
+    const hub = s.nodes[0];
+    expect(hub.data.label).toMatch(/^แผนก /);
+    expect(hub.data.tr?.en).toMatch(/department$/);
+    const th = (a: string) => a, en = (_a: string, b: string) => b;
+    expect(shownFlowLabel(hub.data, th)).toBe(hub.data.label);
+    expect(shownFlowLabel(hub.data, en)).toBe(hub.data.tr!.en);
+    expect(shownFlowLabel({ ...hub.data, label: "ชื่อใหม่" }, en)).toBe("ชื่อใหม่");
+    expect(s.nodes.filter((n) => /[a-z]{4,} (department|idea)/i.test(n.data.label))).toHaveLength(0);   // ไม่มีชื่ออังกฤษเก็บเป็นชื่อหลัก
+    const back = parseFlowScene(JSON.parse(JSON.stringify(s)))!;
+    expect(back.nodes[0].data.tr).toEqual(hub.data.tr);
+    expect(back.nodes.map((n) => n.id)).toEqual(s.nodes.map((n) => n.id));
   });
 });
 

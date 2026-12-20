@@ -358,7 +358,25 @@ function zoneAround(label: string, color: FlowColor, inner: FlowSceneNode[], t: 
  * ผังเริ่มต้นของแผนก: กล่องชื่อแผนกตรงกลาง · กรอบ "มีแล้วในระบบ" = หน้าในเมนูของแผนก (กล่องหน้าใน ERP ลิงก์จริง)
  * QC เพิ่มกรอบ "ของเข้า QC" / "ของออก QC" (ชื่อทางจากทะเบียน lib/flow-map ตัวเดียวกับการ์ดบนแดชบอร์ด QC) + กล่องข้อเสนอว่าง 1 กล่อง
  */
-export function starterScene(dept: SystemPlanDeptDef, pages: StarterPage[], t: (th: string, en: string) => string = (th) => th): FlowScene {
+export function starterScene(dept: SystemPlanDeptDef, pages: StarterPage[]): FlowScene {
+  // กันผังเริ่มต้นซ้อน 2 ชุด (เจอ 2026-12-20: เปิด 2 หน้าต่าง ไทย+อังกฤษ → รวมงานแล้วได้ 46 กล่อง)
+  //   · id ตายตัวต่อแผนก (s-<แผนก>-<ลำดับ>) — สองหน้าต่างสร้างพร้อมกัน = กล่องชุดเดียวกัน รวมงานแล้วไม่ซ้ำ
+  //   · เก็บชื่อไทยเสมอ ไม่ขึ้นกับภาษาคนเปิด · ชื่ออังกฤษเก็บเป็นคำแปล (data.tr) แสดงตามภาษาคนดู
+  const th = starterSceneIn(dept, pages, (a) => a);
+  const en = starterSceneIn(dept, pages, (_a, b) => b);
+  const ids = new Map<string, string>();
+  th.nodes.forEach((n, i) => ids.set(n.id, `s-${dept.key}-${i + 1}`));
+  th.nodes.forEach((n, i) => {
+    const e = en.nodes[i];
+    if (e && e.data.label && e.data.label !== n.data.label) n.data.tr = { th: n.data.label, en: e.data.label };
+    n.id = ids.get(n.id)!;
+  });
+  th.edges.forEach((e, i) => { e.id = `s-${dept.key}-e${i + 1}`; e.source = ids.get(e.source) ?? e.source; e.target = ids.get(e.target) ?? e.target; });
+  return th;
+}
+
+/** ผังเริ่มต้นในภาษาเดียว (ใช้ภายใน — starterScene ประกอบไทย+คำแปลให้) */
+function starterSceneIn(dept: SystemPlanDeptDef, pages: StarterPage[], t: (th: string, en: string) => string): FlowScene {
   const nodes: FlowSceneNode[] = [];
   const edges: FlowSceneEdge[] = [];
   const hub = makeFlowNode("start", { x: 0, y: 0 }, t, { label: t(`แผนก ${dept.label}`, `${dept.en} department`), color: "violet" });

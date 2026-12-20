@@ -145,11 +145,11 @@ export function deptPages(idx: MenuIndex, appKeys: string[]): MenuPage[] {
 }
 
 /** ผังเริ่มต้นของแผนก (ใช้ตอนเปิดกระดานครั้งแรก) */
-export async function buildStarter(admin: Admin, dept: string, t?: (th: string, en: string) => string): Promise<FlowScene | null> {
+export async function buildStarter(admin: Admin, dept: string): Promise<FlowScene | null> {
   const d = systemPlanDept(dept);
   if (!d) return null;
   const idx = await loadMenuIndex(admin);
-  return starterScene(d, deptPages(idx, d.appKeys), t);
+  return starterScene(d, deptPages(idx, d.appKeys));
 }
 
 /**

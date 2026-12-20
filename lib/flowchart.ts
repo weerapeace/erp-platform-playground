@@ -108,7 +108,11 @@ export const isBoardIconImg = (v: unknown): v is string => typeof v === "string"
 export const isIconValue = (v: unknown): v is string => typeof v === "string" && v.length <= 120 && /^[ica]:[\w\-.:/#%~]+$/.test(v);
 /** play = กล่องไอคอนที่เป็นไอคอนขยับ (a:) — "loop" ขยับตลอด · ไม่มี = ชี้แล้วขยับ */
 /** uid/eid = กล่อง "คน": user_profiles.id / employees.id (อย่างน้อย 1 ตัว · label = ชื่อที่โชว์) — ไม่เก็บข้อมูลพนักงานอื่นในกระดาน */
-export type FlowNodeData = { uid?: string; eid?: string; play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string; detail?: string };
+export type FlowNodeData = { uid?: string; eid?: string; play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string; detail?: string; tr?: FlowLabelTr };
+/** tr = คำแปลชื่อกล่องที่ระบบตั้งให้ (เช่น ผังเริ่มต้น) — เก็บชื่อไทยใน label เสมอ · คนเปิดภาษาอังกฤษเห็น en ตราบที่ label ยังเป็นคำเดิม (th) · แก้ชื่อแล้ว = เห็นที่พิมพ์ (2026-12-20) */
+export type FlowLabelTr = { th: string; en: string };
+/** ชื่อกล่องที่จะแสดง (ภาษาตามคนดู) — t = useT() / tr() */
+export const shownFlowLabel = (d: Pick<FlowNodeData, "label" | "tr">, t: (th: string, en: string) => string): string => (d.tr && d.tr.th === d.label && d.tr.en ? t(d.label, d.tr.en) : d.label);
 export type FlowSceneNode = { id: string; type: FlowKind; position: { x: number; y: number }; width: number; height: number; data: FlowNodeData };
 /** shape = แบบลูกศร: ไม่มี = หักมุม (แบบเดิม) · "straight" = ตรง · "curve" = โค้ง — เก็บเฉพาะตอนไม่ใช่หักมุม (กระดานเดิมไม่เปลี่ยน) */
 /** color = สีเส้นที่ตั้งเอง #rrggbb (ไม่มี = ตามสไตล์กระดาน · เจ้าของสั่ง 2026-11-22) */
@@ -273,6 +277,8 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
     if (isHexColor(d.fill)) data.fill = d.fill;
     if (isHexColor(d.stroke)) data.stroke = d.stroke;
     if (cleanDetail(d.detail)) data.detail = cleanDetail(d.detail);
+    const trv = (d.tr ?? null) as Record<string, unknown> | null;
+    if (trv && typeof trv.th === "string" && typeof trv.en === "string" && trv.th && trv.en) data.tr = { th: trv.th.slice(0, 300), en: trv.en.slice(0, 300) };
     const node: FlowSceneNode = { id, type: o.type, position: { x: num(pos.x, 0), y: num(pos.y, 0) }, width: Math.max(40, num(o.width, meta.w)), height: Math.max(30, num(o.height, meta.h)), data };
     nodes.push(o.type === "icon" || o.type === "appicon" ? hugIconNode(node) : node);
     ids.add(id);

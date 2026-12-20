@@ -20,7 +20,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
-import { useT, useLang } from "@/components/i18n";
+import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { ERPModal } from "@/components/modal";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
@@ -30,7 +30,7 @@ import { LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth";
 import { useUserPref } from "@/lib/use-user-pref";
-import { parseFlowScene, type FlowScene } from "@/lib/flowchart";
+import { parseFlowScene, shownFlowLabel, type FlowScene } from "@/lib/flowchart";
 import { BOARD_CHANGED_DOM, type BoardChangedPayload } from "@/lib/board-live";
 import type { FlowBoardDetailApi, FlowBoardItem } from "@/components/flowchart-board";
 import { SystemMapDetailCard } from "@/app/tasks/system-map/detail-card";
@@ -58,7 +58,6 @@ export type SystemMapViewProps = {
 
 export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapViewProps) {
   const t = useT();
-  const { lang } = useLang();
   const router = useRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
@@ -107,9 +106,9 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
   }, [dept, loadTasks]);
 
   const seed = useCallback(async () => {
-    const r = await apiFetch(`/api/system-plan/starter?dept=${dept}&lang=${lang}`).then((x) => x.json()).catch(() => null);
+    const r = await apiFetch(`/api/system-plan/starter?dept=${dept}`).then((x) => x.json()).catch(() => null);
     return parseFlowScene(r?.data);
-  }, [dept, lang]);
+  }, [dept]);
 
   const counts = useMemo(() => (scene ? countStates(scene.nodes) : null), [scene]);
   const planned = useMemo(() => (scene ? plannedNodes(scene) : []), [scene]);
@@ -137,7 +136,7 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
               const has = taskByNode.get(n.id);
               return (
                 <li key={n.id} className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/60 px-2 py-1.5">
-                  <span className="flex-1 min-w-0 truncate text-slate-800" title={n.data.label}>{n.data.label || t("(ไม่มีชื่อ)", "(untitled)")}</span>
+                  <span className="flex-1 min-w-0 truncate text-slate-800" title={shownFlowLabel(n.data, t)}>{shownFlowLabel(n.data, t) || t("(ไม่มีชื่อ)", "(untitled)")}</span>
                   {has ? <span className="text-[11px] text-blue-700 whitespace-nowrap">{t("มีงานแล้ว", "Has task")}</span>
                     : canTask && <button type="button" onClick={() => setTaskFor({ id: n.id, label: n.data.label })} className="h-7 px-2 rounded-md bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 whitespace-nowrap text-[12px]"><Icon name="plus" /> {t("ทำเป็นงาน", "Make task")}</button>}
                 </li>
