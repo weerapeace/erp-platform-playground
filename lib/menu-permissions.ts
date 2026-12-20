@@ -126,6 +126,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/misc/learn", prefixes: ["learn."] },
   // งานอื่นๆ → 🛋️ จัดร้าน ผัง 2D/3D — ดู / สร้าง-แก้-ลบผัง (docs/shop-planner.md · 2026-12-02)
   { href: "/misc/shop-planner", prefixes: ["shop_planner."] },
+  // งานอื่นๆ → 📦 ออกแบบกล่อง (บล็อกตัด) — ดู / สร้าง-แก้-ลบงาน (docs/box-studio.md · 2026-12-20)
+  { href: "/misc/box-studio", prefixes: ["box_studio."] },
   // งานอื่นๆ → 🌐 ผังอินเทอร์เน็ต — ดู / แก้ผัง (docs/network-map.md · 2026-12-12)
   { href: "/misc/network-map", prefixes: ["network_map."] },
 ];

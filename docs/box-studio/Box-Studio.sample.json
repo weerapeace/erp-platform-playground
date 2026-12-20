@@ -1,0 +1,202 @@
+{
+  "schemaVersion": 1,
+  "templateId": "sloped-bin",
+  "unit": "mm",
+  "dimensionBasis": "crease-center",
+  "quantity": 1,
+  "parameters": {
+    "W": 130,
+    "D": 240,
+    "F": 60,
+    "H": 120,
+    "L": 100,
+    "t": 2,
+    "G": 25,
+    "r": 3,
+    "M": 30,
+    "pitch": 20,
+    "railH": 50,
+    "bridge": 5,
+    "dividerT": 2,
+    "slotExtra": 0.5,
+    "dividerH": 55,
+    "clearance": 1
+  },
+  "options": {
+    "rails": true,
+    "railLayersPerSide": 2,
+    "dividerPositionsFromFront": [
+      120,
+      180,
+      200
+    ],
+    "spareDividers": 1,
+    "reinforcements": [
+      "A",
+      "B",
+      "C"
+    ],
+    "measuredSlotSpan": null
+  },
+  "expected": {
+    "bodyOutline": [
+      [
+        120,
+        0
+      ],
+      [
+        250,
+        0
+      ],
+      [
+        250,
+        3
+      ],
+      [
+        275,
+        6
+      ],
+      [
+        275,
+        117
+      ],
+      [
+        250,
+        120
+      ],
+      [
+        370,
+        120
+      ],
+      [
+        370,
+        220
+      ],
+      [
+        310,
+        360
+      ],
+      [
+        250,
+        360
+      ],
+      [
+        275,
+        363
+      ],
+      [
+        275,
+        414
+      ],
+      [
+        250,
+        417
+      ],
+      [
+        250,
+        420
+      ],
+      [
+        120,
+        420
+      ],
+      [
+        120,
+        417
+      ],
+      [
+        95,
+        414
+      ],
+      [
+        95,
+        363
+      ],
+      [
+        120,
+        360
+      ],
+      [
+        60,
+        360
+      ],
+      [
+        0,
+        220
+      ],
+      [
+        0,
+        120
+      ],
+      [
+        120,
+        120
+      ],
+      [
+        95,
+        117
+      ],
+      [
+        95,
+        6
+      ],
+      [
+        120,
+        3
+      ]
+    ],
+    "bodyBounds": [
+      370,
+      420
+    ],
+    "slotCentersFromFront": [
+      40,
+      60,
+      80,
+      100,
+      120,
+      140,
+      160,
+      180,
+      200
+    ],
+    "parts": {
+      "body": [
+        370,
+        420,
+        1
+      ],
+      "rail": [
+        180,
+        50,
+        4
+      ],
+      "divider": [
+        127,
+        55,
+        4
+      ],
+      "A": [
+        128,
+        238,
+        1
+      ],
+      "B": [
+        124,
+        116,
+        1
+      ],
+      "C": [
+        236,
+        116,
+        2
+      ]
+    },
+    "partArrayOrder": [
+      "widthOrLength",
+      "otherExtent",
+      "quantity"
+    ],
+    "totalPieces": 13
+  }
+}

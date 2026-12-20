@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "templateId": "sloped-bin",
+  "unit": "mm",
+  "displayUnit": "mm",
+  "dimensionBasis": "crease-center",
+  "generatorVersion": "box-studio/1.0.0",
+  "quantity": 1,
+  "material": "กระดาษลูกฟูก 2 มม.",
+  "parameters": {
+    "W": 130,
+    "D": 240,
+    "F": 60,
+    "H": 120,
+    "L": 100,
+    "t": 2,
+    "G": 25,
+    "r": 3,
+    "M": 30,
+    "pitch": 20,
+    "railH": 50,
+    "bridge": 5,
+    "dividerT": 2,
+    "slotExtra": 0.5,
+    "dividerH": 55,
+    "clearance": 1,
+    "minWeb": 3,
+    "notch": 6,
+    "allowA": 2,
+    "allowB": 6,
+    "allowBLeg": 4,
+    "allowC": 4,
+    "allowCFlat": 2
+  },
+  "options": {
+    "rails": true,
+    "railLayersPerSide": 2,
+    "dividers": true,
+    "dividerPositionsFromFront": [
+      120,
+      180,
+      200
+    ],
+    "spareDividers": 1,
+    "reinforcements": [
+      "A",
+      "B",
+      "C"
+    ],
+    "measuredSlotSpan": null
+  }
+}

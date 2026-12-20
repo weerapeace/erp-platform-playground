@@ -1,0 +1,231 @@
+"use client";
+
+/**
+ * 📦 Box Studio — ทดลองพับ 3D (three r128 จาก public/vendor ผ่าน lib/three-loader · โหลดเฉพาะตอนเปิด)
+ *   mesh สร้างจากรูปแผงจริง (ขอบลาด ร่องเว้า มุมบาก) หนาตามวัสดุ · แผงหมุนรอบขอบร่วม (bodyMatrices ใน lib/box-studio)
+ *   มุมคำนวณจากค่า slider ตรง ๆ ทุกเฟรม (ย้อนได้ ไม่สะสม) · ฐานไม่เคลื่อน · ปีกกาวเป็นลูกของผนังหน้า/หลัง (สีเขียว)
+ *   หมุน (ลาก) · ซูม (ลูกกลิ้ง/ปุ่ม) · มุมหน้า ข้าง บน ไอโซเมตริก · แยกชิ้น · ดูภายใน · คลิกผนัง = เลือกแผงเดียวกันใน 2D
+ *   เส้นพับที่เลือกใน 2D = แกนพับสีม่วงใน 3D · เปิด WebGL ไม่ได้ = แจ้งในช่องนี้ แบบ 2D/ส่งออกยังใช้ได้
+ *   การพับเป็นการจำลองตำแหน่ง ไม่ใช่ผลทดสอบแรง · ตรวจชนแบบประมาณจากกฎขนาด
+ */
+import { useEffect, useRef, useState } from "react";
+import { useT } from "@/components/i18n";
+import { Icon } from "@/components/icon";
+import { loadThree, type Three } from "@/lib/three-loader";
+import {
+  bMatrices, bodyMatrices, currentPhase, foldAngles, foldPhases, flat3, mul4, placeMatrices, tr4, apply4,
+  type BoxDoc, type Generated, type Mat4, type Part, type PartCode, type Pt,
+} from "@/lib/box-studio";
+import type { Selection } from "./flat-view";
+
+/** ภาพ 3D ปัจจุบัน (PNG) สำหรับส่งออก/ใส่หน้าแรก PDF — null = ยังไม่เปิด 3D */
+export const fold3dSnapshot: { current: null | (() => string | null) } = { current: null };
+
+const COLORS: Record<string, number> = { body: 0xd9b98a, flap: 0x7cc36a, rail: 0xb8935e, divider: 0xf1e3c8, A: 0x93c5fd, B: 0xc4b5fd, C: 0xa5b4fc, sel: 0x6366f1 };
+const EXPLODE_DIR: Record<string, [number, number, number]> = {
+  back: [0, 0, -1], front: [0, 0, 1], left: [-1, 0, 0], right: [1, 0, 0],
+  flapBL: [0.5, 0, -1], flapBR: [-0.5, 0, -1], flapFL: [0.5, 0, 1], flapFR: [-0.5, 0, 1],
+};
+
+type Rig = { T: Three; renderer: Three; scene: Three; camera: Three; root: Three; th: number; ph: number; dist: number; raycaster: Three };
+
+/** รูปแผง 2D → geometry หนา t (แผ่นราบอยู่ระนาบ XZ · ความหนา +Y) */
+function slabGeometry(T: Three, pts: Pt[], t: number, ox = 0, oy = 0) {
+  const shape = new T.Shape();
+  pts.forEach(([x, y], i) => (i ? shape.lineTo(x - ox, y - oy) : shape.moveTo(x - ox, y - oy)));
+  shape.closePath();
+  const geo = new T.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
+  geo.applyMatrix4(new T.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1));   // (sx,sy,sz) → (sx,sz,sy)
+  return geo;
+}
+
+export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: {
+  doc: BoxDoc; g: Generated; pct: number; explode: boolean; inside: boolean;
+  sel: Selection; onSelect: (s: Selection) => void; height: number | string;
+}) {
+  const t = useT();
+  const host = useRef<HTMLDivElement>(null);
+  const rig = useRef<Rig | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const cbSel = useRef(onSelect); cbSel.current = onSelect;
+
+  const render = () => {
+    const r = rig.current; if (!r) return;
+    const c = r.camera;
+    c.position.set(r.dist * Math.sin(r.ph) * Math.sin(r.th), r.dist * Math.cos(r.ph) + 40, r.dist * Math.sin(r.ph) * Math.cos(r.th));
+    c.lookAt(0, 40, 0);
+    r.renderer.render(r.scene, c);
+  };
+  const renderRef = useRef(render); renderRef.current = render;
+
+  // ฉาก (สร้างครั้งเดียว)
+  useEffect(() => {
+    let disposed = false;
+    let cleanup = () => {};
+    loadThree().then((T) => {
+      if (disposed || !host.current) return;
+      let renderer: Three;
+      try { renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: false }); }
+      catch { setErr(t("เครื่องนี้เปิดภาพ 3D (WebGL) ไม่ได้ — แบบ 2D และการส่งออกยังใช้ได้ งานของคุณยังอยู่", "This device can't open 3D (WebGL) — 2D and exports still work, your work is kept")); return; }
+      const el = host.current;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(el.clientWidth || 400, el.clientHeight || 300);
+      renderer.setClearColor(0xf8fafc);
+      el.appendChild(renderer.domElement);
+      const scene = new T.Scene();
+      const camera = new T.PerspectiveCamera(35, (el.clientWidth || 400) / (el.clientHeight || 300), 1, 20000);
+      scene.add(new T.HemisphereLight(0xffffff, 0x9a8f80, 0.85));
+      const sun = new T.DirectionalLight(0xffffff, 0.55); sun.position.set(300, 600, 400); scene.add(sun);
+      const grid = new T.GridHelper(1200, 24, 0xe2e8f0, 0xeef2f7); grid.position.y = -6; scene.add(grid);
+      const root = new T.Group(); scene.add(root);
+      rig.current = { T, renderer, scene, camera, root, th: 0.75, ph: 1.05, dist: 900, raycaster: new T.Raycaster() };
+      fold3dSnapshot.current = () => { renderRef.current(); try { return renderer.domElement.toDataURL("image/png"); } catch { return null; } };
+
+      // หมุน/ซูม/คลิกเลือก
+      let drag: { x: number; y: number; moved: boolean } | null = null;
+      const cv = renderer.domElement as HTMLCanvasElement;
+      cv.style.touchAction = "none";
+      const down = (e: PointerEvent) => { drag = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); };
+      const move = (e: PointerEvent) => {
+        const r = rig.current; if (!drag || !r) return;
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+        r.th -= dx * 0.008; r.ph = Math.min(Math.PI - 0.05, Math.max(0.05, r.ph - dy * 0.008));
+        drag.x = e.clientX; drag.y = e.clientY; renderRef.current();
+      };
+      const up = (e: PointerEvent) => {
+        const r = rig.current; const wasDrag = drag?.moved; drag = null;
+        if (!r || wasDrag) return;
+        const rect = cv.getBoundingClientRect();
+        const m = new T.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+        r.raycaster.setFromCamera(m, r.camera);
+        const hit = r.raycaster.intersectObjects(r.root.children, true).find((h: Three) => h.object.visible && h.object.userData.pick);
+        cbSel.current(hit ? { panel: hit.object.userData.pick as string, crease: null } : { panel: null, crease: null });
+      };
+      const wheel = (e: WheelEvent) => { e.preventDefault(); const r = rig.current; if (!r) return; r.dist = Math.min(6000, Math.max(150, r.dist * (e.deltaY > 0 ? 1.1 : 0.9))); renderRef.current(); };
+      cv.addEventListener("pointerdown", down); cv.addEventListener("pointermove", move); cv.addEventListener("pointerup", up);
+      cv.addEventListener("wheel", wheel, { passive: false });
+      const ro = new ResizeObserver(() => {
+        const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return;
+        renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); renderRef.current();
+      });
+      ro.observe(el);
+      cleanup = () => {
+        ro.disconnect(); cv.removeEventListener("wheel", wheel);
+        renderer.dispose(); el.removeChild(renderer.domElement);
+        if (fold3dSnapshot.current) fold3dSnapshot.current = null;
+      };
+      setReady(true);
+    }).catch(() => setErr(t("โหลดตัวแสดงภาพ 3D ไม่สำเร็จ — แบบ 2D และการส่งออกยังใช้ได้", "Couldn't load the 3D viewer — 2D and exports still work")));
+    return () => { disposed = true; cleanup(); rig.current = null; };
+  }, [t]);
+
+  // สร้าง mesh ใหม่เมื่อรูปชิ้นเปลี่ยน (ขนาด/ตัวเลือก) — ตำแหน่งพับอัปเดตแยก
+  const meshes = useRef<{ obj: Three; kind: "body" | "place" | "B"; id: string; code?: PartCode; index?: number }[]>([]);
+  const geoKey = JSON.stringify([doc.parameters, doc.options.rails, doc.options.dividers, doc.options.railLayersPerSide, doc.options.reinforcements, doc.options.dividerPositionsFromFront.length, doc.options.spareDividers, g.divider?.width]);
+  useEffect(() => {
+    const r = rig.current; if (!r || !ready) return;
+    const T = r.T, p = doc.parameters;
+    for (const m of meshes.current) { r.root.remove(m.obj); m.obj.geometry?.dispose(); m.obj.material?.dispose(); }
+    meshes.current = [];
+    const mat = (c: number) => new T.MeshLambertMaterial({ color: c, side: T.DoubleSide, transparent: true, opacity: 1 });
+    const edges = (geo: Three, obj: Three) => { const e = new T.LineSegments(new T.EdgesGeometry(geo, 30), new T.LineBasicMaterial({ color: 0x6b5a45 })); e.userData.edge = true; obj.add(e); };
+    const add = (geo: Three, color: number, pick: string, meta: Omit<(typeof meshes.current)[number], "obj">) => {
+      const m = new T.Mesh(geo, mat(color)); m.matrixAutoUpdate = false; m.userData.pick = pick; m.userData.base = color; edges(geo, m);
+      r.root.add(m); meshes.current.push({ obj: m, ...meta });
+    };
+    // ตัวกล่อง: geometry ในพิกัดโลกตอนราบ (x−cx, y−cy)
+    for (const pn of g.body.panels) add(slabGeometry(T, pn.poly, p.t, g.geo.cx, g.geo.cy), pn.id.startsWith("flap") ? COLORS.flap : COLORS.body, pn.id, { kind: "body", id: pn.id });
+    // ชิ้นอื่น (local u,v)
+    const partBy = new Map<PartCode, Part>(g.parts.map((x) => [x.code, x]));
+    for (const pl of placeMatrices(doc, g, 100)) {
+      const part = partBy.get(pl.code); if (!part) continue;
+      add(slabGeometry(T, part.outline, p.t), COLORS[pl.code] ?? COLORS.body, pl.code, { kind: "place", id: `${pl.code}-${pl.index}`, code: pl.code, index: pl.index });
+    }
+    const B = partBy.get("B");
+    if (B) for (const pn of B.panels) add(slabGeometry(T, pn.poly, p.t), COLORS.B, "B", { kind: "B", id: pn.id });
+    renderRef.current();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geoKey, ready]);
+
+  // ตำแหน่งพับ / แยกชิ้น / ดูภายใน / เลือก — ทุกครั้งคำนวณจากค่า slider ตรง ๆ
+  useEffect(() => {
+    const r = rig.current; if (!r || !ready) return;
+    const p = doc.parameters;
+    const A = foldAngles(doc.options, pct);
+    const ex = explode ? 40 : 0;
+    const bm = bodyMatrices(p, A);
+    const pm = new Map(placeMatrices(doc, g, pct, ex).map((x) => [`${x.code}-${x.index}`, x]));
+    const bb = doc.options.reinforcements.includes("B") ? bMatrices(doc, pct, ex) : null;
+    for (const m of meshes.current) {
+      let mtx: Mat4 | null = null, vis = true;
+      if (m.kind === "body") {
+        const d = EXPLODE_DIR[m.id];
+        mtx = d && ex ? mul4(tr4(d[0] * ex, 0, d[2] * ex), bm[m.id]) : bm[m.id];
+      } else if (m.kind === "place") {
+        const x = pm.get(m.id); vis = !!x && x.opacity > 0; mtx = x?.m ?? null;
+      } else if (bb) {
+        vis = bb.opacity > 0;
+        mtx = m.id === "B-out" ? bb.out : m.id === "B-in" ? bb.inner : bb.ridge;
+      }
+      if (mtx) m.obj.matrix.fromArray(mtx);
+      m.obj.visible = vis;
+      const isSel = !!sel.panel && (m.obj.userData.pick === sel.panel);
+      m.obj.material.color.setHex(isSel ? COLORS.sel : m.obj.userData.base);
+      const wall = m.kind === "body" && m.id !== "base";
+      m.obj.material.opacity = inside && (wall || m.code === "C" || m.code === "B" || m.kind === "B") ? 0.28 : 1;
+      m.obj.material.depthWrite = !(inside && wall);
+    }
+    // แกนพับที่เลือก
+    const old = r.root.getObjectByName("hinge"); if (old) { r.root.remove(old); old.geometry.dispose(); }
+    const c = sel.crease ? g.body.creases.find((x) => x.id === sel.crease) : null;
+    if (c) {
+      const m = bm[c.panels[0]];
+      const a = apply4(m, flat3(g.geo, c.a)), b = apply4(m, flat3(g.geo, c.b));
+      const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+      const geo = new r.T.BufferGeometry().setFromPoints([new r.T.Vector3(a[0] - dx * 0.2, a[1] - dy * 0.2 + p.t, a[2] - dz * 0.2), new r.T.Vector3(b[0] + dx * 0.2, b[1] + dy * 0.2 + p.t, b[2] + dz * 0.2)]);
+      const line = new r.T.Line(geo, new r.T.LineBasicMaterial({ color: 0x7c3aed, depthTest: false }));
+      line.name = "hinge"; line.renderOrder = 10; r.root.add(line);
+    }
+    renderRef.current();
+  }, [doc, g, pct, explode, inside, sel, ready, geoKey]);
+
+  const preset = (k: "front" | "side" | "top" | "iso") => {
+    const r = rig.current; if (!r) return;
+    if (k === "front") { r.th = 0; r.ph = Math.PI / 2 - 0.02; }
+    if (k === "side") { r.th = Math.PI / 2; r.ph = Math.PI / 2 - 0.02; }
+    if (k === "top") { r.th = 0; r.ph = 0.06; }
+    if (k === "iso") { r.th = 0.75; r.ph = 1.05; }
+    renderRef.current();
+  };
+  const zoom = (f: number) => { const r = rig.current; if (!r) return; r.dist = Math.min(6000, Math.max(150, r.dist * f)); renderRef.current(); };
+  const ph = currentPhase(foldPhases(doc.options), pct);
+
+  return (
+    <div className="relative w-full overflow-hidden rounded-lg bg-slate-50" style={{ height }}>
+      <div ref={host} className="absolute inset-0" />
+      {err && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-slate-500"><div><Icon value="i:cube-off" /><div className="mt-1">{err}</div></div></div>}
+      {!err && !ready && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-400">{t("กำลังโหลดภาพ 3D…", "Loading 3D…")}</div>}
+      {!err && <>
+        <div className="absolute left-2 top-2 flex flex-wrap gap-1">
+          {([["iso", t("ไอโซ", "Iso")], ["front", t("หน้า", "Front")], ["side", t("ข้าง", "Side")], ["top", t("บน", "Top")]] as const).map(([k, l]) => (
+            <button key={k} type="button" onClick={() => preset(k)} className="rounded border border-slate-200 bg-white/90 px-1.5 py-0.5 text-[11px] hover:bg-white">{l}</button>
+          ))}
+        </div>
+        <div className="absolute right-2 top-2 flex gap-1">
+          <button type="button" onClick={() => zoom(0.85)} className="rounded border border-slate-200 bg-white/90 px-1.5 py-0.5 hover:bg-white" aria-label={t("ซูมเข้า", "Zoom in")}><Icon value="i:zoom-in" /></button>
+          <button type="button" onClick={() => zoom(1.18)} className="rounded border border-slate-200 bg-white/90 px-1.5 py-0.5 hover:bg-white" aria-label={t("ซูมออก", "Zoom out")}><Icon value="i:zoom-out" /></button>
+        </div>
+        <div className="pointer-events-none absolute bottom-2 left-2 right-2 flex flex-wrap items-end justify-between gap-2 text-[11px]">
+          <span className="rounded bg-white/90 px-1.5 py-0.5 text-slate-700">{Math.round(pct)}% · {t(ph.th, ph.en)}</span>
+          <span className="rounded bg-white/90 px-1.5 py-0.5 text-slate-500">
+            <span className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#7cc36a]" />{t("ปีกกาว (ด้านใน)", "Glue flaps (inside)")}
+            <span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#b8935e]" />{t("ราง (ด้านใน)", "Rails (inside)")}
+            <span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#93c5fd]" />{t("A/C (ด้านนอก)", "A/C (outside)")}
+          </span>
+        </div>
+      </>}
+    </div>
+  );
+}
