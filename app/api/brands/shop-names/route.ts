@@ -6,6 +6,7 @@
  * เก็บ ui_config key "shop_brand_names" (ก้อนเดียวทุกแบรนด์) · แบรนด์ใน ERP (ตาราง brands) ไม่แตะ
  * + "ขายผ่านร้านของแบรนด์" (เจ้าของสั่ง 2026-12-14 · lib/shop-host-brand · ui_config "shop_host_brands"):
  *   GET คืน rows[].host (แบรนด์เจ้าของร้านที่ตั้งไว้ · null = ร้านของตัวเอง) + rows[].connected (แบรนด์นี้เชื่อมร้านเองไหม) + host_options (แบรนด์ที่เชื่อมร้านนั้นอยู่)
+ *   GET คืน guests = แบรนด์อื่นที่ฝากขายในร้านของแบรนด์นี้ (+จำนวน Parent) — ลิ้นชักแบรนด์เจ้าของร้านโชว์ (2026-12-20)
  *   PUT { hosts: { shopee?, lazada?, tiktok? } } (ว่าง = ร้านของตัวเอง) · คืน before_hosts ให้ย้อนกลับ · จด audit แยก source "shop_host_brands"
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -27,7 +28,9 @@ export type ShopBrandNameRow = {
   /** ขายผ่านร้านของแบรนด์ไหน (null = ร้านของตัวเอง) · connected = แบรนด์นี้เชื่อมร้านนี้เองแล้ว */
   host: string | null; connected: boolean;
 };
-export type ShopHostOption = { id: string; name: string; shops: Partial<Record<HostShop, string | null>> };
+export type ShopHostOption = { id: string; name: string; name_en?: string | null; shops: Partial<Record<HostShop, string | null>> };
+/** แบรนด์อื่นที่ฝากขายในร้านของแบรนด์นี้ (ฝั่งเจ้าของร้าน) */
+export type ShopHostGuest = { id: string; name: string; name_en: string | null; shops: HostShop[]; parents: number };
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.platforms.view"); if (denied) return denied;
@@ -42,12 +45,19 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     admin.from("platform_credentials").select("brand_id, platform_id, meta").in("platform_id", [...pfId.values()]),
     admin.from("ui_config").select("value").eq("key", SHOP_HOST_BRANDS_KEY).maybeSingle(),
   ]);
-  const hosts = shopHostBrandsOf((hostCfg as { value?: unknown } | null)?.value)[brandId] ?? {};
+  const hostMap = shopHostBrandsOf((hostCfg as { value?: unknown } | null)?.value);
+  const hosts = hostMap[brandId] ?? {};
+  // ฝั่งเจ้าของร้าน: แบรนด์ไหนตั้งให้ขายผ่านร้านของแบรนด์นี้บ้าง
+  const guestShops = Object.entries(hostMap).map(([gid, row]) => [gid, HOST_SHOPS.filter((sh) => row[sh] === brandId)] as const).filter(([, sh]) => sh.length);
+  const guestsP = guestShops.length ? Promise.all([
+    admin.from("brands").select("id, name, name_en").in("id", guestShops.map(([g]) => g)),
+    ...guestShops.map(([g]) => admin.from("parent_skus_v2").select("id", { count: "exact", head: true }).eq("brand_id", g)),
+  ]) : Promise.resolve(null);
   const conn = ((creds ?? []) as { brand_id: string; platform_id: string; meta: Record<string, unknown> | null }[]).filter((c) => c.meta?.stage === "connected" || (c.meta && !("stage" in c.meta)));
   const optIds = [...new Set(conn.map((c) => c.brand_id))];
-  const { data: bs } = optIds.length ? await admin.from("brands").select("id, name").in("id", optIds) : { data: [] };
-  const host_options: ShopHostOption[] = ((bs ?? []) as { id: string; name: string | null }[]).map((b) => ({
-    id: b.id, name: b.name ?? "—",
+  const { data: bs } = optIds.length ? await admin.from("brands").select("id, name, name_en").in("id", optIds) : { data: [] };
+  const host_options: ShopHostOption[] = ((bs ?? []) as { id: string; name: string | null; name_en?: string | null }[]).map((b) => ({
+    id: b.id, name: b.name ?? "—", name_en: b.name_en ?? null,
     shops: Object.fromEntries(conn.filter((c) => c.brand_id === b.id).map((c) => [codeOfPf.get(c.platform_id) ?? "", String(c.meta?.shop_name ?? c.meta?.seller_name ?? "") || null]).filter(([k]) => k)),
   })).sort((a, b) => a.name.localeCompare(b.name));
   const rows: ShopBrandNameRow[] = await Promise.all(BRAND_SHOPS.map(async (shop) => {
@@ -58,7 +68,17 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const connected = conn.some((c) => c.brand_id === brandId && codeOfPf.get(c.platform_id) === SHOP_CODE[shop]);
     return { shop, setting: info.setting, auto: { name: auto.name, noBrand: auto.noBrand, src: auto.src }, host, connected };
   }));
-  return NextResponse.json({ brand_id: brandId, rows, host_options, error: null });
+  let guests: ShopHostGuest[] = [];
+  const gr = await guestsP.catch(() => null);
+  if (gr) {
+    const [bRes, ...counts] = gr as [{ data: unknown }, ...{ count: number | null }[]];
+    const gb = new Map(((bRes.data ?? []) as { id: string; name: string | null; name_en: string | null }[]).map((b) => [b.id, b]));
+    guests = guestShops.flatMap(([g, sh], i) => {
+      const b = gb.get(g); if (!b) return [];   // แบรนด์ถูกลบไปแล้ว = ไม่โชว์
+      return [{ id: g, name: b.name ?? "—", name_en: b.name_en ?? null, shops: [...sh], parents: counts[i]?.count ?? 0 }];
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return NextResponse.json({ brand_id: brandId, rows, host_options, guests, error: null });
 }
 
 export async function PUT(request: NextRequest): Promise<NextResponse> {

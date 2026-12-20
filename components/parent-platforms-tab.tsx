@@ -78,7 +78,8 @@ type Platform = { id: string; code: string; name_th: string; icon_key: string | 
 /** ป้าย "แบรนด์เปลี่ยน" ของร่าง (DB trigger parent_brand_changed · supabase/migrations/202701260500) */
 type BrandChanged = { from?: string | null; from_id?: string | null; to?: string | null; to_id?: string | null; at?: string | null; on_shop?: boolean } | null;
 type Draft = { title?: string | null; description?: string | null; category_path?: string | null; image_keys?: string[]; status?: string | null; platform_product_id?: string | null; last_sync_status?: string | null; brand_changed?: BrandChanged };
-type Account = { label: string | null; is_active: boolean; external_shop_id?: string | null };
+/** host_brand_* = ร้านนี้เป็นของแบรนด์อื่น (ตั้งที่หน้าแบรนด์ · lib/shop-host-brand) */
+type Account = { label: string | null; is_active: boolean; external_shop_id?: string | null; host_brand_id?: string | null; host_brand_name?: string | null };
 type Parent = { code?: string; name_platform?: string; name_th?: string; platform_category_id?: string | null; platform_category_name?: string | null; brand_id?: string | null; brand_name?: string | null };
 type Matched = Record<string, MatchedListing>;
 /** พรีวิวหน้าร้านของ 1 การ์ด — รูป (ลิงก์พร้อมใช้) + ราคา + ตัวเลือก · fromSystem = ยังไม่มีรูปจากร้าน ใช้รูปในระบบแทน */
@@ -296,6 +297,8 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
   // ร้านที่แบรนด์ยังไม่เชื่อม / แบรนด์สั่งซ่อน → พับซ่อน (กฎ lib/platform-visibility · ของที่ขายอยู่ยังโชว์)
   const { shown, hidden, brandHidden } = splitPlatformsByConnection(platforms, (p) => !!accounts[p.id]?.is_active, isOnSale, (p) => hiddenCodes.includes(p.code));
   const rows = [...shown, ...(showBrandHidden ? brandHidden : []), ...(showHidden ? hidden : [])];
+  // ร้านที่เป็นของแบรนด์อื่น (ขายผ่านร้านของแบรนด์ · lib/shop-host-brand) → แถบบอกด้านบน
+  const hostNames = [...new Set(shown.map((p) => accounts[p.id]).filter((a) => a?.host_brand_id).map((a) => a?.host_brand_name || tr("แบรนด์อื่น", "another brand")))];
   // ลงทุกร้านในครั้งเดียว: ร้านที่โชว์ (เชื่อมแล้ว · ไม่ถูกซ่อน) + มีตัวสร้างสินค้า (lib/platform-create-registry) + สินค้านี้ยังไม่อยู่บนร้านนั้น
   const allCodes = shown.filter((p) => hasCreatePreview(p.code) && !isOnSale(p)).map((p) => p.code);
   const draftPf = draftFor ? platforms.find((p) => p.id === draftFor) ?? null : null;
@@ -421,6 +424,20 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
         </div>
       )}
 
+      {/* ลงในร้านของแบรนด์อื่น (เจ้าของเลือก 2026-12-20 · เช่น Pixie Dustie → ร้าน Louis Montini) — ตั้ง/แยกร้านที่ลิ้นชักแบรนด์ แท็บร้าน */}
+      {hostNames.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-800">
+          <Icon name="store" />
+          <span className="min-w-0 flex-1">{parent?.brand_name
+            ? t(`สินค้าแบรนด์ ${parent.brand_name} ลงในร้านของ ${hostNames.join(", ")}`, `${parent.brand_name} products sell in ${hostNames.join(", ")}'s shop`)
+            : t(`ลงในร้านของ ${hostNames.join(", ")}`, `Sells in ${hostNames.join(", ")}'s shop`)}</span>
+          {parent?.brand_id && (
+            <a href={`/master/brands?brand=${encodeURIComponent(parent.brand_id)}&tab=shops`} target="_blank" rel="noreferrer"
+              className="shrink-0 text-xs text-indigo-700 underline-offset-2 hover:underline">{t("ตั้งที่หน้าแบรนด์ ›", "Set on the brand page ›")}</a>
+          )}
+        </div>
+      )}
+
       {/* รายการแถวละร้าน (เจ้าของอนุมัติแบบมินิมอล 2026-12-15) — กดแถว = กาง/พับ · กางได้หลายร้าน */}
       <div className="border-b border-slate-100">
       {rows.map((p) => {
@@ -497,7 +514,14 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
               <PlatformIcon code={p.code} iconKey={p.icon_key} size={16} />
               {thumb}
               <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-4">
-                <span className="truncate font-medium text-slate-800 sm:w-40 sm:shrink-0">{p.name_th}</span>
+                <span className="flex min-w-0 flex-col sm:w-40 sm:shrink-0">
+                  <span className="truncate font-medium text-slate-800">{p.name_th}</span>
+                  {acct?.host_brand_id && (
+                    <span className="truncate text-[11px] text-slate-500">{acct.label
+                      ? t(`ร้าน: ${acct.label}`, `Shop: ${acct.label}`)
+                      : t(`ร้านของ ${acct.host_brand_name ?? "แบรนด์อื่น"}`, `${acct.host_brand_name ?? "another brand"}'s shop`)}</span>
+                  )}
+                </span>
                 <span className="hidden w-28 shrink-0 text-slate-700 sm:block">{onSale ? fmtBaht(pv.sale ?? pv.price) : "—"}</span>
                 <span className={`truncate text-[13px] sm:flex-1 sm:text-sm ${statusCls}`}>
                   {status.text}{shopState ? ` · ${shopState}` : ""}{diffKeys.length && refPf ? t(` · ต่างจาก ${refPf.name_th}`, ` · differs from ${refPf.name_th}`) : ""}{d.brand_changed ? t(" · แบรนด์เปลี่ยน", " · brand changed") : ""}{stale ? t(" · ข้อมูลร้านเก่า", " · shop data stale") : ""}

@@ -33,7 +33,9 @@ export type MatchedListing = {
   status: string | null; summary: ListingShopSummary; images: string[]; shop_variants: ListingShopVariant[]; imported_at: string | null;
 };
 export type ListingPlatform = { id: string; code: string; name_th: string; icon_key: string | null; theme_color: string | null; capabilities: Record<string, unknown> };
-export type ListingAccount = { label: string | null; is_active: boolean; external_shop_id: string | null };
+export type ListingAccount = { label: string | null; is_active: boolean; external_shop_id: string | null;
+  /** ขายผ่านร้านของแบรนด์อื่น (lib/shop-host-brand) — แบรนด์เจ้าของบัญชีร้าน · ไม่มี = ร้านของแบรนด์สินค้าเอง */
+  host_brand_id?: string | null; host_brand_name?: string | null };
 export type ListingParent = {
   id: string; code: unknown; name_th: unknown; name_platform: unknown; description: unknown;
   category_id: string | null; category_name: string | null;
@@ -206,10 +208,15 @@ export async function loadListingContext(admin: Admin, parentId: string): Promis
       return host && pf ? [{ host, pfId: pf.id }] : [];
     });
     if (pairs.length) {
-      const { data: hAccts } = await admin.from("platform_accounts").select("brand_id, platform_id, label, is_active, external_shop_id").in("brand_id", [...new Set(pairs.map((x) => x.host))]).in("platform_id", pairs.map((x) => x.pfId));
+      const hostIds = [...new Set(pairs.map((x) => x.host))];
+      const [{ data: hAccts }, { data: hBrands }] = await Promise.all([
+        admin.from("platform_accounts").select("brand_id, platform_id, label, is_active, external_shop_id").in("brand_id", hostIds).in("platform_id", pairs.map((x) => x.pfId)),
+        admin.from("brands").select("id, name").in("id", hostIds),
+      ]);
+      const hostName = new Map(((hBrands ?? []) as Row[]).map((r) => [String(r.id), (r.name as string) ?? null]));
       for (const { host, pfId } of pairs) {
         const a = ((hAccts ?? []) as Row[]).find((r) => r.brand_id === host && String(r.platform_id) === pfId);
-        if (a) accounts[pfId] = { label: (a.label as string) ?? null, is_active: a.is_active !== false, external_shop_id: (a.external_shop_id as string) ?? null };
+        if (a) accounts[pfId] = { label: (a.label as string) ?? null, is_active: a.is_active !== false, external_shop_id: (a.external_shop_id as string) ?? null, host_brand_id: host, host_brand_name: hostName.get(host) ?? null };
       }
     }
   }

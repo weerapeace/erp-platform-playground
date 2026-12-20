@@ -47,6 +47,13 @@ export default function BrandsPage() {
   const [drawerUsed, setDrawerUsed] = useState(false);
   const [trashUsed, setTrashUsed] = useState(false);
   useEffect(() => { if (openId) setDrawerUsed(true); }, [openId]);
+  // ลิงก์ตรง ?brand=<id>&tab=shops (เช่น จากแท็บแพลตฟอร์มของสินค้า "ตั้งที่หน้าแบรนด์") → เปิดลิ้นชักแบรนด์นั้นที่แท็บนั้น · อ่านครั้งเดียว
+  const [deepTab, setDeepTab] = useState<string | null>(null);
+  useEffect(() => {
+    const qs = new URLSearchParams(window.location.search);
+    const b = qs.get("brand");
+    if (b) { setOpenId(b); setDeepTab(qs.get("tab")); }
+  }, []);
   useEffect(() => { if (trashOpen) setTrashUsed(true); }, [trashOpen]);
 
   const loadBrands = useCallback(async () => {
@@ -185,7 +192,7 @@ export default function BrandsPage() {
       </CardGrid>
 
       {/* ยังไม่เคยเปิด = ไม่โหลดโค้ดลิ้นชัก · เปิดแล้วค้างไว้ (ปิดมีภาพเลื่อนออกตามปกติ) */}
-      {(openBrand || drawerUsed) && <BrandDrawer brand={openBrand} navIds={shown.map((b) => b.id)} onClose={() => setOpenId(null)} onNavigate={setOpenId}
+      {(openBrand || drawerUsed) && <BrandDrawer brand={openBrand} navIds={shown.map((b) => b.id)} onClose={() => setOpenId(null)} onNavigate={setOpenId} initialTab={deepTab}
         onPatched={patchLocal} onDeleted={removeLocal} onRestored={() => void loadBrands()} />}
       {(trashOpen || trashUsed) && <BrandTrashModal open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={() => void loadBrands()} />}
     </div>

@@ -6,7 +6,8 @@
  *   ค่านี้บอกว่า "แบรนด์ X บนร้าน Y ใช้บัญชีร้านของแบรนด์ Z" · อนาคตแยกร้าน = เปลี่ยนที่หน้าแบรนด์ที่เดียว
  * เก็บ: ui_config "shop_host_brands" = { brands: { <brand_id>: { shopee?: <brand_id ร้าน>, lazada?, tiktok? } } } (ไม่ตั้ง = ใช้ร้านของแบรนด์ตัวเอง)
  * ใช้ที่: ตัวโหลดลงสินค้าใหม่ app/api/{shopee,lazada,tiktok-shop}/create-product/load.ts + ตารางยืนยันหมวด Shopee (./categories)
- *   ตั้งค่า: หน้า /master/brands → ⋯ "ร้านและชื่อบนร้าน" (app/master/brands/shop-names-modal.tsx · API /api/brands/shop-names)
+ *   ตั้งค่า: หน้า /master/brands → ลิ้นชักแบรนด์ แท็บร้าน → การ์ด "ลงขายในร้านของแบรนด์" (app/master/brands/shop-host-card.tsx · API /api/brands/shop-names · ลิงก์ตรง ?brand=<id>&tab=shops)
+ *   โชว์: แท็บแพลตฟอร์มของสินค้า (แถบ "ลงในร้านของ X" + ชื่อร้านใต้แถว · accounts[].host_brand_*) · ลิ้นชักแบรนด์ (ใช้ร้าน X / แบรนด์ที่ฝากขาย)
  * ไม่ใช้กับ: ดึงออเดอร์/สต๊อก/สินค้าบนร้าน (วนตามบัญชีร้านที่เชื่อมอยู่แล้ว — ไม่ผูกแบรนด์สินค้า)
  * ชื่อแบรนด์ที่ส่งขึ้นร้าน = เรื่องแยก (lib/shop-brand-names · ตั้งต่อแบรนด์ของสินค้า)
  */

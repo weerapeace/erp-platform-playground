@@ -33,6 +33,7 @@ import { HUB_CONN_LABEL, type HubDetail } from "@/lib/brand-hub";
 import { channelHref } from "@/components/brand-hub/sections";
 import type { Brand } from "@/app/api/brands/route";
 import { ShopBrandNamesModal } from "./shop-names-modal";
+import { ShopHostCard, ShopGuestsList, useShopHosts, hostNamesOf } from "./shop-host-card";
 import { isCustomerBrand } from "./brand-utils";
 
 // ป๊อปของระบบอื่น — โหลดตอนกดเท่านั้น (หน้านี้ไม่หนักขึ้น)
@@ -48,8 +49,10 @@ type Popup = null | "shop_names" | "profile" | "hashtags" | "captions" | "theme"
 type Embed = { url: string; title: string } | null;
 const brandFilterQs = (brandId: string) => encodeURIComponent(JSON.stringify({ brand_id: { type: "text", value: brandId } }));
 
-export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onDeleted, onRestored }: {
+export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onDeleted, onRestored, initialTab }: {
   brand: Brand | null;
+  /** เปิดมาที่แท็บนี้ (ลิงก์ตรง ?tab=) */
+  initialTab?: string | null;
   navIds: string[];
   onClose: () => void;
   onNavigate: (id: string) => void;
@@ -63,6 +66,7 @@ export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onD
   const canSeeShops = usePermission("products.platforms.view");
   const canEditShops = usePermission("products.platforms.edit");
   const [tab, setTab] = useState<TabKey>("overview");
+  useEffect(() => { if (initialTab && ["overview", "customers", "shops", "content", "history"].includes(initialTab)) setTab(initialTab as TabKey); }, [initialTab]);
   const [popup, setPopup] = useState<Popup>(null);
   const [hub, setHub] = useState<Record<string, HubDetail | "error">>({});
   const [embed, setEmbed] = useState<Embed>(null);
@@ -175,7 +179,7 @@ export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onD
           </DrawerSection>
         )}
         {brand && activeTab === "shops" && (
-          <ShopsTab brand={brand} hub={hubData} canSeeShops={canSeeShops} onShopNames={() => setPopup("shop_names")} />
+          <ShopsTab brand={brand} hub={hubData} canSeeShops={canSeeShops} canEditShops={canEditShops} onShopNames={() => setPopup("shop_names")} onOpenBrand={onNavigate} />
         )}
         {brand && activeTab === "content" && <ContentTab brandId={brand.id} onOpen={setPopup} />}
         {brand && activeTab === "history" && (
@@ -321,8 +325,11 @@ function Stat({ label, value, href, tone, onClick, sub, big, title }: {
 }
 
 /* ───────── แท็บร้าน/ช่องทางขาย ───────── */
-function ShopsTab({ brand, hub, canSeeShops, onShopNames }: { brand: Brand; hub: HubDetail | "error" | undefined; canSeeShops: boolean; onShopNames: () => void }) {
+function ShopsTab({ brand, hub, canSeeShops, canEditShops, onShopNames, onOpenBrand }: { brand: Brand; hub: HubDetail | "error" | undefined; canSeeShops: boolean; canEditShops: boolean; onShopNames: () => void; onOpenBrand: (id: string) => void }) {
   const t = useT();
+  // ลงขายในร้านของแบรนด์อื่น (./shop-host-card · 2026-12-20) — ช่องทางที่ตั้งไว้ขึ้น "ใช้ร้าน X" แทน "ยังไม่เชื่อม"
+  const hostQ = useShopHosts(brand.id, canSeeShops);
+  const hostName = hostNamesOf(hostQ.data, t) as Partial<Record<string, string>>;
   if (!canSeeShops) return <p className="py-6 text-center text-sm text-slate-500">{t("คุณไม่มีสิทธิ์ดูร้าน/ช่องทางขาย", "You don't have permission to view shops")}</p>;
   const b = encodeURIComponent(brand.id);
   return (
@@ -331,19 +338,22 @@ function ShopsTab({ brand, hub, canSeeShops, onShopNames }: { brand: Brand; hub:
         {hub === undefined && <LoadingState />}
         {hub === "error" && <p className="text-sm text-slate-500">{t("โหลดสถานะช่องทางไม่สำเร็จ", "Couldn't load channel status")}</p>}
         {hub && hub !== "error" && hub.channels.map((c) => {
-          const ok = c.state === "connected" || c.state === "file";
+          const via = c.state === "connected" ? undefined : hostName[c.code];
+          const ok = c.state === "connected" || c.state === "file" || !!via;
           return (
             <Link key={c.code} href={channelHref(brand.id, c.code, ok, c.selling)} className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 hover:bg-slate-50">
               <span className="text-sm text-slate-700">{c.label}{c.listings > 0 && <span className="ml-1 text-xs text-slate-400">· {t(`${c.listings.toLocaleString()} รายการ`, `${c.listings.toLocaleString()} listings`)}</span>}</span>
               <span className={`rounded px-1.5 py-0.5 text-[11px] ${ok ? "bg-emerald-50 text-emerald-700" : c.state === "expired" ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-500"}`}>
-                {c.state === "none" ? t("ยังไม่เชื่อม", "Not connected") : HUB_CONN_LABEL[c.state]}
+                {via ? t(`ใช้ร้าน ${via}`, `Uses ${via}'s shop`) : c.state === "none" ? t("ยังไม่เชื่อม", "Not connected") : HUB_CONN_LABEL[c.state]}
               </span>
             </Link>
           );
         })}
       </DrawerSection>
+      <ShopHostCard brand={brand} data={hostQ.data} err={hostQ.err} canEdit={canEditShops} onReload={() => void hostQ.reload()} />
+      {hostQ.data && hostQ.data !== "error" && <ShopGuestsList guests={hostQ.data.guests} onOpenBrand={onOpenBrand} />}
       <DrawerSection title={t("ตั้งค่าร้าน", "Shop settings")}>
-        <LinkRow icon="tag" label={t("ร้านที่ขาย + ชื่อแบรนด์บนร้าน (Lazada / Shopee / TikTok)", "Shop account + brand name on each shop (Lazada / Shopee / TikTok)")} onClick={onShopNames} />
+        <LinkRow icon="tag" label={t("ชื่อแบรนด์บนร้าน (Lazada / Shopee / TikTok)", "Brand name on each shop (Lazada / Shopee / TikTok)")} onClick={onShopNames} />
         <LinkRow icon="building-store" label={t("ร้าน/บัญชีแพลตฟอร์ม", "Platform shops and accounts")} href={`/admin/platform-accounts?brand=${b}`} />
         <LinkRow icon="list" label={t("ออเดอร์ของแบรนด์นี้", "This brand's orders")} href={`/master/platform-orders?brand=${b}`} />
         <LinkRow icon="layout-grid" label={t("สินค้าบนร้าน", "Products on shops")} href={`/master/platform-catalog?brand=${b}`} />
