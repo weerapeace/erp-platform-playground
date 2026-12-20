@@ -4,6 +4,7 @@
  *   ข้อมูลชุดเดียว (BoxDoc) → แบบคลี่ 2D · โมเดลพับ 3D · รายการชิ้นตัด · ไฟล์ผลิต (SVG/PDF/CSV) — ทุกอย่างอ่านจาก generateParts ตัวนี้
  *   ห้ามใช้ภาพคงที่ / สเกลรูปทั้งรูป: ทุกครั้งที่แก้ขนาด คำนวณพิกัดใหม่ทั้งหมด
  *   ทรงแรก: "sloped-bin" กล่องหยิบอะไหล่ หน้าเตี้ย ข้างลาด หลังสูง (ตั้ง F = H = ถาดผนังตรง)
+ *   แบบชุดใหม่ (2026-12-20): "lid-box" ฝาครอบ+หน้าต่าง · "drawer-box" ลิ้นชัก · "grid-tray" ถาดช่องตาราง — ดูหมวด "แบบชุดใหม่" ท้ายไฟล์
  *   หน่วยภายใน = มม. เสมอ (แสดงผล ซม. แปลงตอนโชว์) · ค่าฐานวัดระหว่างแนวกึ่งกลางรอยพับ (crease-center)
  *
  *   พิกัดบนกระดาษ: X ไปขวา · Y ลงล่าง · ด้านหลังอยู่บน ด้านหน้าอยู่ล่าง · จุดกำเนิด = มุมซ้ายบนของกรอบชิ้นตัด
@@ -20,7 +21,13 @@ export const BOX_STUDIO_EDIT = "box_studio.edit";
 export type Pt = [number, number];
 export type DisplayUnit = "mm" | "cm";
 export type ReinfCode = "A" | "B" | "C";
-export type PartCode = "body" | "rail" | "divider" | ReinfCode;
+/** ชิ้นของแบบชุดใหม่ (ฝาครอบ · ลิ้นชัก · ช่องตาราง) — ชื่อไม่ชนชิ้นเสริม A/B/C */
+export type KitPartCode = "lid" | "drawer" | "film" | "divLong" | "divCross";
+export type PartCode = "body" | "rail" | "divider" | ReinfCode | KitPartCode;
+/** แบบกล่อง: ทรงลาดเดิม + 3 แบบใหม่ (เจ้าของเลือก 2026-12-20) */
+export type TemplateId = "sloped-bin" | "lid-box" | "drawer-box" | "grid-tray";
+export const TEMPLATE_IDS: TemplateId[] = ["sloped-bin", "lid-box", "drawer-box", "grid-tray"];
+export const isKit = (id: TemplateId) => id !== "sloped-bin";
 export type ProjectStatus = "draft" | "trial_cut" | "trial_passed";
 
 export type BoxParams = {
@@ -34,6 +41,14 @@ export type BoxParams = {
   notch: number;
   /** ค่าเผื่อชิ้นเสริม (โปรไฟล์วัสดุของต้นแบบนี้ — แก้ได้) */
   allowA: number; allowB: number; allowBLeg: number; allowC: number; allowCFlat: number;
+  /** ── แบบชุดใหม่ (ทรงลาดไม่ใช้) ── ฝา: ลึก · หลวมรอบตัวกล่อง */
+  lidH: number; lidClear: number;
+  /** หน้าต่าง: ระยะขอบซ้าย/ขวา · บน · ล่าง ของช่องเจาะในผนังหน้า · แผ่นใสเผื่อขอบทาบกาว */
+  winSide: number; winTop: number; winBottom: number; filmOverlap: number;
+  /** ลิ้นชัก: ระยะเผื่อสไลด์ต่อด้าน · รูร้อยสายผ้า ยาว × สูง · ระยะศูนย์รูบน-ล่าง */
+  slideClear: number; strapW: number; strapH: number; strapGap: number;
+  /** ถาดช่องตาราง: สูงแผ่นกั้นไขว้ */
+  gridDivH: number;
 };
 
 export type BoxOptions = {
@@ -46,11 +61,19 @@ export type BoxOptions = {
   reinforcements: ReinfCode[];
   /** ระยะก้นร่องซ้าย-ขวาที่วัดจริง (null = ยังไม่วัด → ใช้ W − t และขึ้นว่า "ประมาณ") */
   measuredSlotSpan: number | null;
+  /** ── แบบชุดใหม่ ── เจาะหน้าต่าง · มีแผ่นใสในรายการ · มีฝาครอบ (ถาดช่องตาราง) · เจาะรูหูดึง (ลิ้นชัก) */
+  window: boolean;
+  film: boolean;
+  lid: boolean;
+  pullHoles: boolean;
+  /** ศูนย์แผ่นกั้นแนวยาว วัดจากผนังในซ้าย (มม.) · ศูนย์แผ่นกั้นแนวขวาง วัดจากผนังในหน้า (มม.) */
+  gridX: number[];
+  gridZ: number[];
 };
 
 export type BoxDoc = {
   schemaVersion: 1;
-  templateId: "sloped-bin";
+  templateId: TemplateId;
   unit: "mm";
   displayUnit: DisplayUnit;
   dimensionBasis: "crease-center";
@@ -65,19 +88,59 @@ export const DEFAULT_PARAMS: BoxParams = {
   W: 130, D: 240, F: 60, H: 120, L: 100, t: 2, G: 25, r: 3,
   M: 30, pitch: 20, railH: 50, bridge: 5, dividerT: 2, slotExtra: 0.5, dividerH: 55, clearance: 1,
   minWeb: 3, notch: 6, allowA: 2, allowB: 6, allowBLeg: 4, allowC: 4, allowCFlat: 2,
+  lidH: 40, lidClear: 1.5, winSide: 15, winTop: 45, winBottom: 20, filmOverlap: 10,
+  slideClear: 2, strapW: 24, strapH: 4, strapGap: 12, gridDivH: 70,
 };
 export const DEFAULT_OPTIONS: BoxOptions = {
   rails: true, railLayersPerSide: 2, dividers: true, dividerPositionsFromFront: [120, 180, 200],
   spareDividers: 1, reinforcements: ["A", "B", "C"], measuredSlotSpan: null,
+  window: true, film: true, lid: true, pullHoles: true, gridX: [], gridZ: [],
 };
 
 export function defaultDoc(): BoxDoc {
   return {
     schemaVersion: 1, templateId: "sloped-bin", unit: "mm", displayUnit: "mm", dimensionBasis: "crease-center",
     generatorVersion: GENERATOR_VERSION, quantity: 1, material: "กระดาษลูกฟูก 2 มม.",
-    parameters: { ...DEFAULT_PARAMS }, options: { ...DEFAULT_OPTIONS, dividerPositionsFromFront: [...DEFAULT_OPTIONS.dividerPositionsFromFront], reinforcements: [...DEFAULT_OPTIONS.reinforcements] },
+    parameters: { ...DEFAULT_PARAMS }, options: { ...DEFAULT_OPTIONS, dividerPositionsFromFront: [...DEFAULT_OPTIONS.dividerPositionsFromFront], reinforcements: [...DEFAULT_OPTIONS.reinforcements], gridX: [], gridZ: [] },
   };
 }
+
+/** ศูนย์แผ่นกั้นแบ่งเท่า n ช่อง ในช่องว่างภายใน inner (หักความหนาแผ่น dt) */
+export function equalGrid(inner: number, n: number, dt: number): number[] {
+  const k = Math.max(1, Math.min(20, Math.round(n)));
+  const cell = (inner - (k - 1) * dt) / k;
+  return Array.from({ length: k - 1 }, (_, i) => round((i + 1) * cell + i * dt + dt / 2, 2));
+}
+
+/** งานใหม่ตามแบบที่เลือก — ขนาดตั้งต้นใกล้รูปตัวอย่างของเจ้าของ (แก้ได้ทุกช่อง) */
+export function templateDoc(id: TemplateId): BoxDoc {
+  const d = defaultDoc();
+  if (id === "sloped-bin") return d;
+  d.templateId = id;
+  Object.assign(d.options, { rails: false, dividers: false, dividerPositionsFromFront: [], spareDividers: 0, reinforcements: [], measuredSlotSpan: null });
+  const p = d.parameters;
+  if (id === "lid-box") {
+    Object.assign(p, { W: 300, D: 220, H: 180, G: 30, lidH: 40, winSide: 20, winTop: 50, winBottom: 25 });
+    Object.assign(d.options, { window: true, film: true, lid: true, pullHoles: false });
+  } else if (id === "drawer-box") {
+    Object.assign(p, { W: 260, D: 320, H: 140, G: 30, winSide: 25, winTop: 20, winBottom: 30, slideClear: 2 });
+    Object.assign(d.options, { window: true, film: true, lid: false, pullHoles: true });
+  } else {
+    Object.assign(p, { W: 400, D: 300, H: 120, G: 30, lidH: 40, gridDivH: 100 });
+    Object.assign(d.options, { window: false, film: false, lid: true, pullHoles: false });
+    d.options.gridX = equalGrid(p.W - p.t, 3, p.dividerT);
+    d.options.gridZ = equalGrid(p.D - p.t, 2, p.dividerT);
+  }
+  return d;
+}
+
+/** ป้าย/คำอธิบายแบบกล่อง (การ์ดสร้างงาน · แผงซ้าย) · fefco = รหัสที่ใกล้เคียง (อ้างอิงคุยกับโรงงาน ไม่ใช่แบบตามมาตรฐานเป๊ะ) */
+export const TEMPLATE_META: Record<TemplateId, { th: string; en: string; hintTh: string; hintEn: string; fefco: string | null; icon: string }> = {
+  "sloped-bin": { th: "กล่องทรงลาด", en: "Sloped bin", hintTh: "หน้าเตี้ย ข้างลาด หลังสูง + ราง แผ่นกั้น A/B/C", hintEn: "Low front, sloped sides, rails, dividers, A/B/C", fefco: null, icon: "i:box" },
+  "lid-box": { th: "กล่องฝาครอบ + หน้าต่าง", en: "Lid box with window", hintTh: "ฝาสวมจากบน · เจาะหน้าต่างติดแผ่นใส", hintEn: "Separate lid · front window with clear film", fefco: "≈ FEFCO 0320", icon: "i:packages" },
+  "drawer-box": { th: "กล่องลิ้นชัก", en: "Drawer box", hintTh: "ปลอกเปิดหน้า + ลิ้นชักสไลด์ หน้าต่าง หูดึงสายผ้า", hintEn: "Open-front sleeve + sliding drawer, window, strap pull", fefco: "≈ FEFCO 05xx", icon: "i:archive" },
+  "grid-tray": { th: "ถาดช่องตาราง", en: "Grid tray", hintTh: "ถาดเปิดบน + แผ่นกั้นไขว้ ช่องกว้างไม่เท่ากันได้ + ฝา", hintEn: "Open tray + interlocking dividers, uneven cells, lid", fefco: "≈ FEFCO 09xx", icon: "i:layout-grid" },
+};
 /** ทรงถาดผนังตรง = ตั้งความสูงหน้าเท่าหลัง */
 export function straightTrayDoc(): BoxDoc {
   const d = defaultDoc();
@@ -88,7 +151,8 @@ export function straightTrayDoc(): BoxDoc {
 }
 
 // ─── ช่องกรอก (ป้าย 2 ภาษา · กลุ่ม · ช่วงค่า) — หน้าจอ/ข้อความผิดใช้ชุดเดียวกัน ───
-export type FieldDef = { key: keyof BoxParams; th: string; en: string; group: "size" | "material" | "rail" | "reinf"; hint?: string };
+export type FieldGroup = "size" | "material" | "rail" | "reinf" | "lid" | "window" | "drawer" | "pull" | "grid";
+export type FieldDef = { key: keyof BoxParams; th: string; en: string; group: FieldGroup; hint?: string };
 export const PARAM_FIELDS: FieldDef[] = [
   { key: "W", th: "กว้างหน้า", en: "Front width", group: "size" },
   { key: "D", th: "ลึก หน้า→หลัง", en: "Depth", group: "size" },
@@ -113,7 +177,25 @@ export const PARAM_FIELDS: FieldDef[] = [
   { key: "allowBLeg", th: "B ขาหักจาก F", en: "B leg allowance", group: "reinf" },
   { key: "allowC", th: "C หักจาก D/H/F", en: "C allowance", group: "reinf" },
   { key: "allowCFlat", th: "C ช่วงราบหักจาก L", en: "C flat allowance", group: "reinf" },
+  { key: "lidH", th: "ฝาลึก", en: "Lid depth", group: "lid" },
+  { key: "lidClear", th: "ฝาหลวมรอบกล่อง", en: "Lid clearance", group: "lid" },
+  { key: "winSide", th: "ขอบหน้าต่างซ้าย/ขวา", en: "Window side margin", group: "window" },
+  { key: "winTop", th: "ขอบหน้าต่างบน", en: "Window top margin", group: "window" },
+  { key: "winBottom", th: "ขอบหน้าต่างล่าง", en: "Window bottom margin", group: "window" },
+  { key: "filmOverlap", th: "แผ่นใสเผื่อขอบทาบกาว", en: "Film glue overlap", group: "window" },
+  { key: "slideClear", th: "เผื่อสไลด์ต่อด้าน", en: "Slide clearance per side", group: "drawer" },
+  { key: "strapW", th: "รูสายผ้า ยาว", en: "Strap slot length", group: "pull" },
+  { key: "strapH", th: "รูสายผ้า สูง", en: "Strap slot height", group: "pull" },
+  { key: "strapGap", th: "ระยะศูนย์รูบน-ล่าง", en: "Slot spacing", group: "pull" },
+  { key: "gridDivH", th: "สูงแผ่นกั้นไขว้", en: "Grid divider height", group: "grid" },
 ];
+/** ช่องที่แต่ละแบบใช้ (แผงซ้ายแสดงเฉพาะชุดนี้) */
+export const TEMPLATE_FIELDS: Record<TemplateId, Partial<Record<FieldGroup, (keyof BoxParams)[]>>> = {
+  "sloped-bin": {},
+  "lid-box": { size: ["W", "D", "H"], material: ["t", "G", "r", "minWeb"], lid: ["lidH", "lidClear"], window: ["winSide", "winTop", "winBottom", "filmOverlap"] },
+  "drawer-box": { size: ["W", "D", "H"], material: ["t", "G", "r", "minWeb"], drawer: ["slideClear"], window: ["winSide", "winTop", "winBottom", "filmOverlap"], pull: ["strapW", "strapH", "strapGap"] },
+  "grid-tray": { size: ["W", "D", "H"], material: ["t", "G", "r", "minWeb"], lid: ["lidH", "lidClear"], grid: ["gridDivH", "dividerT", "slotExtra", "clearance"] },
+};
 export const FIELD_BY_KEY = Object.fromEntries(PARAM_FIELDS.map((f) => [f.key, f])) as Record<keyof BoxParams, FieldDef>;
 
 export const STATUS_LABEL: Record<ProjectStatus, { th: string; en: string; tone: string }> = {
@@ -132,9 +214,9 @@ export function round(v: number, d = 3) { const k = 10 ** d; return Math.round(v
 export function cleanDoc(raw: unknown): { ok: true; doc: BoxDoc } | { ok: false; error: string } {
   if (!raw || typeof raw !== "object") return { ok: false, error: "ไฟล์งานไม่ถูกต้อง" };
   const r = raw as Record<string, unknown>;
-  if (r.templateId !== undefined && r.templateId !== "sloped-bin") return { ok: false, error: `ยังไม่รองรับทรง ${String(r.templateId)}` };
+  if (r.templateId !== undefined && !TEMPLATE_IDS.includes(r.templateId as TemplateId)) return { ok: false, error: `ยังไม่รองรับทรง ${String(r.templateId)}` };
   if (r.unit !== undefined && r.unit !== "mm") return { ok: false, error: "ไฟล์งานต้องเก็บหน่วยเป็น มม." };
-  const d = defaultDoc();
+  const d = templateDoc((r.templateId as TemplateId | undefined) ?? "sloped-bin");
   const p = (r.parameters ?? {}) as Record<string, unknown>;
   for (const k of Object.keys(d.parameters) as (keyof BoxParams)[]) {
     if (p[k] === undefined) continue;
@@ -149,6 +231,9 @@ export function cleanDoc(raw: unknown): { ok: true; doc: BoxDoc } | { ok: false;
   if (Array.isArray(o.dividerPositionsFromFront)) d.options.dividerPositionsFromFront = o.dividerPositionsFromFront.map(Number).filter(Number.isFinite).slice(0, 50);
   if (Array.isArray(o.reinforcements)) d.options.reinforcements = (["A", "B", "C"] as const).filter((c) => (o.reinforcements as unknown[]).includes(c));
   d.options.measuredSlotSpan = o.measuredSlotSpan == null || o.measuredSlotSpan === "" ? null : Number(o.measuredSlotSpan);
+  for (const k of ["window", "film", "lid", "pullHoles"] as const) if (typeof o[k] === "boolean") d.options[k] = o[k] as boolean;
+  for (const k of ["gridX", "gridZ"] as const) if (Array.isArray(o[k])) d.options[k] = (o[k] as unknown[]).map(Number).filter(Number.isFinite).slice(0, 19);
+  if (isKit(d.templateId)) Object.assign(d.options, { rails: false, dividers: false, reinforcements: [], dividerPositionsFromFront: [] });
   if (r.displayUnit === "cm" || r.displayUnit === "mm") d.displayUnit = r.displayUnit;
   if (Number.isFinite(Number(r.quantity))) d.quantity = Math.max(1, Math.min(100000, Math.round(Number(r.quantity))));
   if (typeof r.material === "string" && r.material.trim()) d.material = r.material.trim().slice(0, 80);
@@ -156,7 +241,7 @@ export function cleanDoc(raw: unknown): { ok: true; doc: BoxDoc } | { ok: false;
 }
 
 // ─── ตรวจแบบ ───
-export type Issue = { level: "error" | "warning"; field?: keyof BoxParams | "positions" | "quantity" | "measuredSlotSpan"; part?: PartCode; th: string; en: string };
+export type Issue = { level: "error" | "warning"; field?: keyof BoxParams | "positions" | "quantity" | "measuredSlotSpan" | "gridX" | "gridZ"; part?: PartCode; th: string; en: string };
 
 /** ความสูงผนังข้าง ที่ระยะ s จากหน้า (หน้า F → ลาดขึ้น → ช่วงราบ H ยาว L จากหลัง) */
 export function wallHeightAt(p: BoxParams, s: number): number {
@@ -202,6 +287,7 @@ export function validateParameters(doc: BoxDoc): Issue[] {
   }
   if (!Number.isInteger(doc.quantity) || doc.quantity < 1) err("quantity", "จำนวนผลิตต้องเป็นจำนวนเต็มตั้งแต่ 1", "Quantity must be a whole number ≥ 1");
   if (out.length) return out;   // ค่าพื้นฐานผิด → ไม่ตรวจความสัมพันธ์ต่อ (กันข้อความซ้อน)
+  if (isKit(doc.templateId)) return validateKit(doc);
 
   if (p.F > p.H) err("F", `สูงหน้า F (${p.F}) ต้องไม่เกินสูงหลัง H (${p.H})`, `Front height F (${p.F}) must not exceed back height H (${p.H})`);
   if (p.L >= p.D) err("L", `ช่วงราบ L (${p.L}) ต้องน้อยกว่าความลึก D (${p.D})`, `Flat top L (${p.L}) must be less than depth D (${p.D})`);
@@ -260,10 +346,13 @@ export const hasErrors = (issues: Issue[]) => issues.some((i) => i.level === "er
 
 // ─── ชิ้นส่วน ───
 export type Crease = { id: string; a: Pt; b: Pt; panels: [string, string] };
-export type Panel = { id: string; th: string; en: string; poly: Pt[]; parent?: string };
+export type Panel = { id: string; th: string; en: string; poly: Pt[]; parent?: string; holes?: Pt[][] };
 export type Part = {
   code: PartCode; th: string; en: string;
   outline: Pt[];                 // เส้นตัดรอบนอก (ปิด)
+  holes?: Pt[][];                // เส้นตัดด้านใน (ช่องหน้าต่าง · รูสายผ้า) — อยู่ในกลุ่ม CUT เหมือนเส้นนอก
+  /** วัสดุคนละชนิดกับกระดาษ (แผ่นใส) → ไม่ใส่ในไฟล์มีดรวม · CSV ใช้ชื่อวัสดุ/ความหนานี้ */
+  material?: { th: string; en: string; thickness: number };
   creases: Crease[];             // รอยพับ (แยกแกนตามแผง)
   glue: Pt[][];                  // พื้นที่ปีกกาว (แสดงในแบบอ่าน/A4 เท่านั้น)
   panels: Panel[];               // แผง (เลือก/ไฮไลต์ 2D↔3D)
@@ -402,6 +491,7 @@ export type Generated = {
 };
 
 export function generateParts(doc: BoxDoc): Generated {
+  if (isKit(doc.templateId)) return generateKit(doc);
   const p = doc.parameters, o = doc.options;
   const body = bodyPart(p);
   const parts: Part[] = [body];
@@ -425,11 +515,11 @@ export function generateParts(doc: BoxDoc): Generated {
   return { parts, body, geo: bodyGeo(p), slots, divider, envelope, inner: [round(p.W - p.t, 2), round(p.D - p.t, 2)], piecesPerSet: parts.reduce((s, x) => s + x.perSet, 0) };
 }
 
-export type PartRow = { code: PartCode; th: string; en: string; w: number; h: number; perSet: number; total: number; used?: number; flute: string; note: string };
+export type PartRow = { code: PartCode; th: string; en: string; w: number; h: number; perSet: number; total: number; used?: number; flute: string; note: string; material?: Part["material"] };
 export function partRows(g: Generated, quantity: number, mode: "prototype" | "production" = "production"): PartRow[] {
   return g.parts.map((x) => ({
     code: x.code, th: x.th, en: x.en, w: round(x.w, 2), h: round(x.h, 2), perSet: x.perSet,
-    total: mode === "prototype" ? 1 : x.perSet * quantity, used: x.used, flute: x.flute.th, note: x.note ?? "",
+    total: mode === "prototype" ? 1 : x.perSet * quantity, used: x.used, flute: x.flute.th, note: x.note ?? "", material: x.material,
   }));
 }
 
@@ -445,7 +535,7 @@ export function nearestFreeSlot(target: number, slots: number[], taken: number[]
 }
 /** หลังเปลี่ยนขนาด: แผ่นไหนไม่มีร่องแล้ว + ร่องว่างที่ใกล้สุดที่เสนอ (รอผู้ใช้ยืนยัน — ไม่ย้ายเอง) */
 export function lostDividers(doc: BoxDoc): { index: number; from: number; suggest: number | null }[] {
-  if (!doc.options.rails || !doc.options.dividers) return [];
+  if (isKit(doc.templateId) || !doc.options.rails || !doc.options.dividers) return [];
   const s = computeSlots(doc.parameters).centersFromFront;
   const valid = new Set(s.map((v) => round(v, 2)));
   const pos = doc.options.dividerPositionsFromFront;
@@ -496,6 +586,12 @@ export function checkGeometry(parts: Part[]): GeomIssue[] {
       if (segs.some(([a, b]) => onSeg(c.a, a, b) && onSeg(c.b, a, b) && onSeg(mid, a, b)))
         out.push({ part: part.code, th: `${part.th}: เส้นมีดทับรอยพับ (${c.id})`, en: `${part.en}: cut overlaps crease (${c.id})` });
     }
+    const ob = polyBounds(pts);
+    for (const hole of part.holes ?? []) {
+      const hb = polyBounds(hole);
+      if (hole.length < 3 || hb.w <= 0 || hb.h <= 0) out.push({ part: part.code, th: `${part.th}: ช่องเจาะไม่ครบ`, en: `${part.en}: incomplete hole` });
+      else if (hb.minX <= ob.minX || hb.minY <= ob.minY || hb.maxX >= ob.maxX || hb.maxY >= ob.maxY) out.push({ part: part.code, th: `${part.th}: ช่องเจาะทะลุขอบชิ้น`, en: `${part.en}: hole runs past the edge` });
+    }
   }
   return out;
 }
@@ -507,7 +603,7 @@ export function polyBounds(pts: Pt[]): { minX: number; minY: number; maxX: numbe
 }
 
 // ─── การพับ (fold graph) ───
-export type PhaseKey = "walls" | "flaps" | "sides" | "extras" | "dividers";
+export type PhaseKey = "walls" | "flaps" | "sides" | "extras" | "dividers" | "top" | "assemble";
 export const PHASES: { key: PhaseKey; from: number; to: number; th: string; en: string }[] = [
   { key: "walls", from: 0, to: 30, th: "ยกหน้าและหลัง", en: "Raise front and back" },
   { key: "flaps", from: 30, to: 50, th: "พับปีกเข้า", en: "Fold flaps in" },
@@ -517,7 +613,7 @@ export const PHASES: { key: PhaseKey; from: number; to: number; th: string; en: 
 ];
 /** ช่วงพับจริงของงานนี้ — ขั้นที่ไม่มีชิ้น (ปิดชิ้นเสริม/ราง/แผ่นกั้น) ถูกข้าม แล้วยืดขั้นที่เหลือเต็ม 0–100% */
 export function foldPhases(o: BoxOptions) {
-  const has: Record<PhaseKey, boolean> = {
+  const has: Partial<Record<PhaseKey, boolean>> = {
     walls: true, flaps: true, sides: true,
     extras: o.rails || o.reinforcements.length > 0,
     dividers: o.rails && o.dividers && o.dividerPositionsFromFront.length > 0,
@@ -581,7 +677,11 @@ export function foldAngles(o: BoxOptions, pct: number): FoldAngles & { extras: n
 
 /** เมทริกซ์ของแต่ละแผงตัวกล่องที่ระดับพับ — แผงหมุนรอบขอบร่วมกับแผงแม่ · ปีกหลบความหนา t เข้าด้านใน */
 export function bodyMatrices(p: BoxParams, a: FoldAngles): Record<string, Mat4> {
-  const g = bodyGeo(p);
+  return trayMatrices(bodyGeo(p), p.t, a);
+}
+/** เมทริกซ์แผงถาด (ฐาน + ผนัง 4 + ปีก 4) จากกรอบฐาน g — ใช้ร่วมทรงลาด ถาด ฝา ลิ้นชัก */
+export function trayMatrices(g: BodyGeo, t: number, a: FoldAngles): Record<string, Mat4> {
+  const p = { t };
   const X0 = g.x0 - g.cx, X1 = g.x1 - g.cx, Z0 = g.y0 - g.cy, Z1 = g.y1 - g.cy;
   const base = I4();
   const back = about([0, 0, Z0], rotX4(a.walls));
@@ -660,6 +760,436 @@ export function bMatrices(doc: BoxDoc, pct: number, explode = 0): { out: Mat4; r
     out: mul4(about([0, yTop, zFront], rotX4(a)), base),
     inner: mul4(about([0, yTop, zFront - rs.ridge], rotX4(-a)), base),
     opacity: e > 0 ? 1 : 0,
+  };
+}
+
+/* ───────────── แบบชุดใหม่ (เจ้าของเลือก 2026-12-20): ฝาครอบ + หน้าต่าง · ลิ้นชัก · ถาดช่องตาราง ─────────────
+ *   ใช้สูตรถาดตัวเดียว (trayPart) ประกอบเป็นตัวกล่อง ฝา ลิ้นชัก · ปลอกลิ้นชักมีสูตรของตัวเอง (sleevePart)
+ *   ขนาดฐาน W/D/H = กึ่งกลางรอยพับของตัวกล่อง/ปลอก · ฝาและลิ้นชักคำนวณจากความหนา t + ค่าเผื่อ (ไม่ต้องกรอกเอง)
+ *   ฝา: กว้างใน = กว้างนอกตัวกล่อง + หลวม → W + 2t + หลวม · ลิ้นชัก: เล็กกว่าช่องในปลอกด้านละ "เผื่อสไลด์"
+ *   ถาดช่องตาราง: แผ่นกั้นแนวยาวบากร่องจากบน · แนวขวางบากร่องจากล่าง · ลึกครึ่งความสูงทั้งคู่ → สอดกันพอดีความสูงเดียว
+ */
+export const FILM_MATERIAL = { th: "แผ่นใส PET 0.3 มม.", en: "Clear PET 0.3 mm", thickness: 0.3 };
+export const MIN_CELL = 10;
+
+export type Rect = { x0: number; y0: number; x1: number; y1: number };
+export const rectPts = (r: Rect): Pt[] => [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]];
+
+/** กรอบฐานของถาด (พิกัดกระดาษ): ผนังซ้ายกว้าง h · ผนังหลังสูง h อยู่บน */
+export function trayGeo(W: number, D: number, h: number): BodyGeo {
+  return { x0: h, x1: h + W, y0: h, y1: h + D, cx: h + W / 2, cy: h + D / 2 };
+}
+/** กรอบฐานของปลอกลิ้นชัก: หลังคา (สูง D) อยู่บนสุด → ผนังหลัง (สูง H) → ฐาน */
+export function sleeveGeo(p: BoxParams): BodyGeo {
+  return { x0: p.H, x1: p.H + p.W, y0: p.D + p.H, y1: 2 * p.D + p.H, cx: p.H + p.W / 2, cy: p.D + p.H + p.D / 2 };
+}
+/** ฝา: ใหญ่กว่าตัวกล่องเท่าความหนา 2 ชั้น + หลวม · ลึก lidH */
+export function lidSize(p: BoxParams) {
+  const W = round(p.W + 2 * p.t + p.lidClear, 3), D = round(p.D + 2 * p.t + p.lidClear, 3);
+  return { W, D, h: p.lidH, innerW: round(W - p.t, 3), innerD: round(D - p.t, 3) };
+}
+/** ลิ้นชัก: ช่องในปลอก (กว้างหักผนัง + ปีกหลังคา · สูงหักฐาน/หลังคา · ลึกหักผนังหลัง) แล้วหักเผื่อสไลด์ */
+export function drawerSize(p: BoxParams) {
+  const c = p.slideClear;
+  const clearW = round(p.W - 3 * p.t, 3), clearH = round(p.H - p.t, 3), clearD = round(p.D - p.t / 2, 3);
+  const W = round(p.W - 4 * p.t - 2 * c, 3), H = round(p.H - 1.5 * p.t - c, 3), D = round(p.D - 1.5 * p.t - c, 3);
+  return { W, H, D, outerW: round(W + p.t, 3), outerH: round(H + p.t / 2, 3), outerD: round(D + p.t, 3), clearW, clearH, clearD };
+}
+/** ช่องหน้าต่างในผนังหน้าของถาด (กระดาษ) — y1 ของถาด = รอยพับฐาน = ขอบล่างเมื่อตั้ง */
+export function windowRect(W: number, D: number, h: number, p: BoxParams): Rect {
+  const g = trayGeo(W, D, h);
+  return { x0: round(g.x0 + p.winSide, 4), x1: round(g.x1 - p.winSide, 4), y0: round(g.y1 + p.winBottom, 4), y1: round(g.y1 + h - p.winTop, 4) };
+}
+/** แผ่นใส = ช่องหน้าต่าง + ขอบทาบกาวรอบด้าน (พิกัดเดียวกับผนังหน้า) */
+export function filmRect(win: Rect, ov: number): Rect {
+  return { x0: win.x0 - ov, y0: win.y0 - ov, x1: win.x1 + ov, y1: win.y1 + ov };
+}
+/** รูร้อยสายผ้า 2 รู (บน-ล่าง) กลางผนังหน้า ในช่วงขอบล่างของหน้าต่าง */
+export function strapSlots(W: number, D: number, h: number, p: BoxParams): Rect[] {
+  const g = trayGeo(W, D, h);
+  const cx = (g.x0 + g.x1) / 2, cy = g.y1 + p.winBottom / 2;
+  return [-1, 1].map((s) => {
+    const y = cy + (s * p.strapGap) / 2;
+    return { x0: round(cx - p.strapW / 2, 4), x1: round(cx + p.strapW / 2, 4), y0: round(y - p.strapH / 2, 4), y1: round(y + p.strapH / 2, 4) };
+  });
+}
+
+/** ถาด (ฐาน + ผนัง 4 + ปีกกาว 4 บนผนังหน้า/หลัง) ผนังตรงสูง h · frontHoles = ช่องเจาะในผนังหน้า */
+function trayPart(code: PartCode, th: string, en: string, W: number, D: number, h: number, p: BoxParams, frontHoles: Pt[][] = [], note?: string): Part {
+  const { G, r } = p;
+  const { x0, x1, y0, y1 } = trayGeo(W, D, h);
+  const flapBL: Pt[] = [[x0, r], [x0 - G, 2 * r], [x0 - G, y0 - r], [x0, y0]];
+  const flapBR: Pt[] = [[x1, r], [x1 + G, 2 * r], [x1 + G, y0 - r], [x1, y0]];
+  const flapFL: Pt[] = [[x0, y1], [x0 - G, y1 + r], [x0 - G, y1 + h - 2 * r], [x0, y1 + h - r]];
+  const flapFR: Pt[] = [[x1, y1], [x1 + G, y1 + r], [x1 + G, y1 + h - 2 * r], [x1, y1 + h - r]];
+  const outline: Pt[] = [
+    [x0, 0], [x1, 0], [x1, r], [x1 + G, 2 * r], [x1 + G, y0 - r], [x1, y0],
+    [x1 + h, y0], [x1 + h, y1], [x1, y1],
+    [x1 + G, y1 + r], [x1 + G, y1 + h - 2 * r], [x1, y1 + h - r], [x1, y1 + h],
+    [x0, y1 + h], [x0, y1 + h - r], [x0 - G, y1 + h - 2 * r], [x0 - G, y1 + r], [x0, y1],
+    [0, y1], [0, y0], [x0, y0],
+    [x0 - G, y0 - r], [x0 - G, 2 * r], [x0, r],
+  ];
+  const panels: Panel[] = [
+    { id: "base", th: "ฐาน", en: "Base", poly: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] },
+    { id: "back", th: "ผนังหลัง", en: "Back wall", poly: [[x0, 0], [x1, 0], [x1, y0], [x0, y0]], parent: "base" },
+    { id: "front", th: "ผนังหน้า", en: "Front wall", poly: [[x0, y1], [x1, y1], [x1, y1 + h], [x0, y1 + h]], parent: "base", holes: frontHoles.length ? frontHoles : undefined },
+    { id: "left", th: "ผนังซ้าย", en: "Left wall", poly: [[x0, y0], [0, y0], [0, y1], [x0, y1]], parent: "base" },
+    { id: "right", th: "ผนังขวา", en: "Right wall", poly: [[x1, y0], [x1 + h, y0], [x1 + h, y1], [x1, y1]], parent: "base" },
+    { id: "flapBL", th: "ปีกหลังซ้าย", en: "Back-left flap", poly: flapBL, parent: "back" },
+    { id: "flapBR", th: "ปีกหลังขวา", en: "Back-right flap", poly: flapBR, parent: "back" },
+    { id: "flapFL", th: "ปีกหน้าซ้าย", en: "Front-left flap", poly: flapFL, parent: "front" },
+    { id: "flapFR", th: "ปีกหน้าขวา", en: "Front-right flap", poly: flapFR, parent: "front" },
+  ];
+  const creases: Crease[] = [
+    { id: "c-back", a: [x0, y0], b: [x1, y0], panels: ["base", "back"] },
+    { id: "c-front", a: [x0, y1], b: [x1, y1], panels: ["base", "front"] },
+    { id: "c-left", a: [x0, y0], b: [x0, y1], panels: ["base", "left"] },
+    { id: "c-right", a: [x1, y0], b: [x1, y1], panels: ["base", "right"] },
+    { id: "c-flapBL", a: [x0, r], b: [x0, y0], panels: ["back", "flapBL"] },
+    { id: "c-flapBR", a: [x1, r], b: [x1, y0], panels: ["back", "flapBR"] },
+    { id: "c-flapFL", a: [x0, y1], b: [x0, y1 + h - r], panels: ["front", "flapFL"] },
+    { id: "c-flapFR", a: [x1, y1], b: [x1, y1 + h - r], panels: ["front", "flapFR"] },
+  ];
+  return {
+    code, th, en, outline, holes: frontHoles.length ? frontHoles : undefined, creases, glue: [flapBL, flapBR, flapFL, flapFR], panels,
+    w: round(W + 2 * h, 3), h: round(D + 2 * h, 3), perSet: 1, flute: { th: "ตามความลึก", en: "Along depth" }, note,
+  };
+}
+
+/** ปลอกลิ้นชัก (เปิดหน้า): หลังคา + ผนังหลัง + ฐาน + ผนังข้าง 2 · ปีกกาวที่ผนังหลังและหลังคา (ปีกหลังคาเว้นช่วงปีกหลัง กันชนกัน) */
+function sleevePart(p: BoxParams): Part {
+  const { W, D, H, G, r } = p;
+  const { x0, x1, y0, y1 } = sleeveGeo(p);
+  const yt = D, a = r, b = yt - G - 2 * r;
+  const flapTL: Pt[] = [[x0, a], [x0 - G, a + r], [x0 - G, b - r], [x0, b]];
+  const flapTR: Pt[] = [[x1, a], [x1 + G, a + r], [x1 + G, b - r], [x1, b]];
+  const flapBL: Pt[] = [[x0, yt + r], [x0 - G, yt + 2 * r], [x0 - G, y0 - r], [x0, y0]];
+  const flapBR: Pt[] = [[x1, yt + r], [x1 + G, yt + 2 * r], [x1 + G, y0 - r], [x1, y0]];
+  const outline: Pt[] = [
+    [x0, 0], [x1, 0], [x1, a], [x1 + G, a + r], [x1 + G, b - r], [x1, b],
+    [x1, yt + r], [x1 + G, yt + 2 * r], [x1 + G, y0 - r], [x1, y0],
+    [x1 + H, y0], [x1 + H, y1], [x1, y1], [x0, y1], [0, y1], [0, y0], [x0, y0],
+    [x0 - G, y0 - r], [x0 - G, yt + 2 * r], [x0, yt + r],
+    [x0, b], [x0 - G, b - r], [x0 - G, a + r], [x0, a],
+  ];
+  const panels: Panel[] = [
+    { id: "base", th: "ฐานปลอก", en: "Sleeve base", poly: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] },
+    { id: "back", th: "ผนังหลัง", en: "Back wall", poly: [[x0, yt], [x1, yt], [x1, y0], [x0, y0]], parent: "base" },
+    { id: "top", th: "หลังคา", en: "Top", poly: [[x0, 0], [x1, 0], [x1, yt], [x0, yt]], parent: "back" },
+    { id: "left", th: "ผนังซ้าย", en: "Left wall", poly: [[x0, y0], [0, y0], [0, y1], [x0, y1]], parent: "base" },
+    { id: "right", th: "ผนังขวา", en: "Right wall", poly: [[x1, y0], [x1 + H, y0], [x1 + H, y1], [x1, y1]], parent: "base" },
+    { id: "flapBL", th: "ปีกหลังซ้าย", en: "Back-left flap", poly: flapBL, parent: "back" },
+    { id: "flapBR", th: "ปีกหลังขวา", en: "Back-right flap", poly: flapBR, parent: "back" },
+    { id: "flapTL", th: "ปีกหลังคาซ้าย", en: "Top-left flap", poly: flapTL, parent: "top" },
+    { id: "flapTR", th: "ปีกหลังคาขวา", en: "Top-right flap", poly: flapTR, parent: "top" },
+  ];
+  const creases: Crease[] = [
+    { id: "c-back", a: [x0, y0], b: [x1, y0], panels: ["base", "back"] },
+    { id: "c-top", a: [x0, yt], b: [x1, yt], panels: ["back", "top"] },
+    { id: "c-left", a: [x0, y0], b: [x0, y1], panels: ["base", "left"] },
+    { id: "c-right", a: [x1, y0], b: [x1, y1], panels: ["base", "right"] },
+    { id: "c-flapBL", a: [x0, yt + r], b: [x0, y0], panels: ["back", "flapBL"] },
+    { id: "c-flapBR", a: [x1, yt + r], b: [x1, y0], panels: ["back", "flapBR"] },
+    { id: "c-flapTL", a: [x0, a], b: [x0, b], panels: ["top", "flapTL"] },
+    { id: "c-flapTR", a: [x1, a], b: [x1, b], panels: ["top", "flapTR"] },
+  ];
+  return {
+    code: "body", th: "ปลอกนอก", en: "Outer sleeve", outline, creases, glue: [flapBL, flapBR, flapTL, flapTR], panels,
+    w: round(W + 2 * H, 3), h: round(2 * D + H, 3), perSet: 1, flute: { th: "ตามความลึก", en: "Along depth" }, note: "ด้านหน้าเปิด ไว้สอดลิ้นชัก",
+  };
+}
+
+function filmPart(fr: Rect, ov: number): Part {
+  const w = round(fr.x1 - fr.x0, 3), h = round(fr.y1 - fr.y0, 3);
+  const poly: Pt[] = [[0, 0], [w, 0], [w, h], [0, h]];
+  return {
+    code: "film", th: "แผ่นใส (หน้าต่าง)", en: "Clear film (window)", outline: poly, creases: [], glue: [],
+    panels: [{ id: "film", th: "แผ่นใส", en: "Film", poly }], w, h, perSet: 1, material: FILM_MATERIAL,
+    flute: { th: "-", en: "-" }, note: `ทาบกาวด้านในผนังหน้า ขอบละ ${round(ov, 2)} มม. · ตัดจากแผ่นใส ไม่อยู่ในไฟล์มีดรวม`,
+  };
+}
+
+/** ช่องว่างภายในถาดช่องตาราง (กว้าง · ลึก) */
+export const gridInner = (p: BoxParams) => ({ W: round(p.W - p.t, 3), D: round(p.D - p.t, 3) });
+/** ความกว้างแต่ละช่องจากศูนย์แผ่นกั้น (ช่องสุดท้ายรับส่วนที่เหลือ) */
+export function cellSizes(inner: number, centers: number[], dt: number): number[] {
+  const out: number[] = [];
+  let prev = 0;
+  centers.forEach((c, i) => { out.push(round(c - dt / 2 - prev, 2)); prev = c + dt / 2; void i; });
+  out.push(round(inner - prev, 2));
+  return out;
+}
+/** ตั้งความกว้างช่อง i → ขยับศูนย์แผ่นกั้นถัดไปทั้งชุด (ช่องอื่นคงขนาด ช่องสุดท้ายรับส่วนต่าง) */
+export function setCellSize(centers: number[], i: number, width: number, dt: number): number[] {
+  const cells = cellSizes(Infinity, centers, dt);
+  if (i >= centers.length) return centers;
+  const delta = width - cells[i];
+  return centers.map((c, j) => (j >= i ? round(c + delta, 2) : c));
+}
+
+/** แผ่นกั้นไขว้: slotsFrom = ด้านที่บาก · centers = ศูนย์ร่องตามแนวยาวของแผ่น */
+function gridDividerPart(code: "divLong" | "divCross", th: string, en: string, L: number, h: number, centers: number[], sw: number, slotsFrom: "top" | "bottom", count: number, note: string): Part {
+  const hh = round(h / 2, 4);
+  const cs = [...centers].sort((a, b) => a - b);
+  const pts: Pt[] = [[0, 0]];
+  if (slotsFrom === "top") for (const c of cs) { const a = round(c - sw / 2, 4), b = round(c + sw / 2, 4); pts.push([a, 0], [a, hh], [b, hh], [b, 0]); }
+  pts.push([L, 0], [L, h]);
+  if (slotsFrom === "bottom") for (const c of [...cs].reverse()) { const a = round(c - sw / 2, 4), b = round(c + sw / 2, 4); pts.push([b, h], [b, hh], [a, hh], [a, h]); }
+  pts.push([0, h]);
+  return {
+    code, th, en, outline: pts, creases: [], glue: [], panels: [{ id: code, th, en, poly: [[0, 0], [L, 0], [L, h], [0, h]] }],
+    w: round(L, 3), h: round(h, 3), perSet: count, flute: { th: "แนวตั้ง", en: "Vertical" }, note,
+  };
+}
+
+/** ข้อมูลร่องไขว้ของถาดช่องตาราง (ใช้ทั้งสร้างชิ้น · ผัง · เทสต์) */
+export function gridSlots(p: BoxParams, o: BoxOptions) {
+  const inner = gridInner(p);
+  const sw = round(p.dividerT + p.slotExtra, 4);
+  const h = p.gridDivH;
+  const longLen = round(inner.D - p.clearance, 3), crossLen = round(inner.W - p.clearance, 3);
+  return {
+    inner, sw, h, longLen, crossLen,
+    /** ศูนย์ร่องบนแผ่นแนวยาว (วัดจากปลายหน้า) = ตำแหน่งแผ่นแนวขวาง */
+    longSlots: o.gridZ.map((z) => round(z - p.clearance / 2, 4)),
+    /** ศูนย์ร่องบนแผ่นแนวขวาง (วัดจากปลายซ้าย) = ตำแหน่งแผ่นแนวยาว */
+    crossSlots: o.gridX.map((x) => round(x - p.clearance / 2, 4)),
+  };
+}
+
+function generateKit(doc: BoxDoc): Generated {
+  const p = doc.parameters, o = doc.options, id = doc.templateId;
+  const parts: Part[] = [];
+  let body: Part, geo: BodyGeo, envelope: [number, number, number], inner: [number, number];
+  if (id === "drawer-box") {
+    body = sleevePart(p); geo = sleeveGeo(p);
+    const ds = drawerSize(p);
+    const win = windowRect(ds.W, ds.D, ds.H, p);
+    const holes: Pt[][] = [];
+    if (o.window) holes.push(rectPts(win));
+    if (o.pullHoles) holes.push(...strapSlots(ds.W, ds.D, ds.H, p).map(rectPts));
+    parts.push(body, trayPart("drawer", "ลิ้นชัก", "Drawer", ds.W, ds.D, ds.H, p, holes, `เล็กกว่าช่องในปลอก ${round(p.slideClear, 2)} มม./ด้าน${o.pullHoles ? " · 2 รูร้อยสายผ้า" : ""}`));
+    if (o.window && o.film) parts.push(filmPart(filmRect(win, p.filmOverlap), p.filmOverlap));
+    envelope = [p.W + p.t, p.D + p.t / 2, p.H + p.t];
+    inner = [ds.W - p.t, ds.D - p.t];
+  } else {
+    const win = windowRect(p.W, p.D, p.H, p);
+    const winOn = id === "lid-box" && o.window;
+    body = trayPart("body", "ตัวกล่อง", "Box body", p.W, p.D, p.H, p, winOn ? [rectPts(win)] : []);
+    geo = trayGeo(p.W, p.D, p.H);
+    parts.push(body);
+    const hasLid = id === "lid-box" || o.lid;
+    const ls = lidSize(p);
+    if (hasLid) parts.push(trayPart("lid", "ฝาครอบ", "Lid", ls.W, ls.D, p.lidH, p, [], `สวมจากบน หลวมรอบกล่อง ${round(p.lidClear, 2)} มม.`));
+    if (winOn && o.film) parts.push(filmPart(filmRect(win, p.filmOverlap), p.filmOverlap));
+    if (id === "grid-tray") {
+      const s = gridSlots(p, o);
+      if (o.gridX.length) parts.push(gridDividerPart("divLong", "แผ่นกั้นแนวยาว (หน้า→หลัง)", "Long divider (front→back)", s.longLen, s.h, s.longSlots, s.sw, "top", o.gridX.length, `ร่องจากบน ${s.longSlots.length} ร่อง ลึก ${round(s.h / 2, 2)} กว้าง ${s.sw}`));
+      if (o.gridZ.length) parts.push(gridDividerPart("divCross", "แผ่นกั้นแนวขวาง (ซ้าย→ขวา)", "Cross divider (left→right)", s.crossLen, s.h, s.crossSlots, s.sw, "bottom", o.gridZ.length, `ร่องจากล่าง ${s.crossSlots.length} ร่อง ลึก ${round(s.h / 2, 2)} กว้าง ${s.sw}`));
+    }
+    envelope = hasLid ? [ls.W + p.t, ls.D + p.t, p.H + 1.5 * p.t] : [p.W + p.t, p.D + p.t, p.H + p.t / 2];
+    inner = [p.W - p.t, p.D - p.t];
+  }
+  return {
+    parts, body, geo, slots: null, divider: null,
+    envelope: envelope.map((v) => round(v, 2)) as [number, number, number],
+    inner: inner.map((v) => round(v, 2)) as [number, number],
+    piecesPerSet: parts.reduce((s, x) => s + x.perSet, 0),
+  };
+}
+
+function validateKit(doc: BoxDoc): Issue[] {
+  const p = doc.parameters, o = doc.options, id = doc.templateId;
+  const out: Issue[] = [];
+  const err = (field: Issue["field"], th: string, en: string, part?: PartCode) => out.push({ level: "error", field, th, en, part });
+  const warn = (field: Issue["field"], th: string, en: string, part?: PartCode) => out.push({ level: "warning", field, th, en, part });
+  if (p.t * 4 >= p.W) err("t", "กระดาษหนาเกินไปเมื่อเทียบกับความกว้าง", "Board is too thick for this width");
+  if (2 * p.G >= p.D) err("G", `ปีกกาวสองฝั่งชนกัน: 2G (${2 * p.G}) ต้องน้อยกว่า D (${p.D})`, `Glue flaps collide: 2G (${2 * p.G}) must be less than D (${p.D})`);
+  if (3 * p.r >= p.H) err("r", `ระยะหลบปลายปีก r ต้องน้อยกว่า H/3 (${round(p.H / 3, 2)})`, `Flap relief r must be less than H/3 (${round(p.H / 3, 2)})`);
+  const hasLid = id === "lid-box" || (id === "grid-tray" && o.lid);
+  if (hasLid) {
+    if (p.lidH > p.H) err("lidH", `ฝาลึก ${p.lidH} เกินความสูงกล่อง ${p.H}`, `Lid depth ${p.lidH} is more than the box height ${p.H}`, "lid");
+    if (3 * p.r >= p.lidH) err("lidH", `ฝาตื้นเกินไปสำหรับปีกกาว (ต้องมากกว่า ${round(3 * p.r, 2)} มม.)`, `Lid is too shallow for its glue flaps (> ${round(3 * p.r, 2)} mm)`, "lid");
+    if (p.lidClear < 0.5) warn("lidClear", `ฝาหลวมแค่ ${p.lidClear} มม. — อาจสวมไม่ลง`, `Lid clearance ${p.lidClear} mm — may not fit`, "lid");
+    else if (p.lidClear > 4) warn("lidClear", `ฝาหลวม ${p.lidClear} มม. — อาจโยก`, `Lid clearance ${p.lidClear} mm — may wobble`, "lid");
+  }
+  const ds = drawerSize(p);
+  const winOn = (id === "lid-box" || id === "drawer-box") && o.window;
+  if (winOn) {
+    const fw = id === "drawer-box" ? ds.W : p.W, fh = id === "drawer-box" ? ds.H : p.H;
+    const ww = fw - 2 * p.winSide, wh = fh - p.winTop - p.winBottom;
+    if (ww < 10) err("winSide", `หน้าต่างแคบเกินไป (${round(ww, 1)} มม.) — ลดขอบซ้าย/ขวา`, `Window is too narrow (${round(ww, 1)} mm) — reduce the side margin`);
+    if (wh < 10) err("winTop", `หน้าต่างเตี้ยเกินไป (${round(wh, 1)} มม.) — ลดขอบบน/ล่าง`, `Window is too short (${round(wh, 1)} mm) — reduce top/bottom margins`);
+    if (o.film && p.filmOverlap >= Math.min(p.winSide, p.winTop, p.winBottom)) err("filmOverlap", `แผ่นใสเผื่อขอบ ${p.filmOverlap} มม. ล้นผนังหน้า — ต้องน้อยกว่าขอบหน้าต่างที่แคบสุด (${Math.min(p.winSide, p.winTop, p.winBottom)} มม.)`, `Film overlap ${p.filmOverlap} mm runs past the front wall`, "film");
+    if (id === "lid-box" && p.winTop < p.lidH) warn("winTop", `ฝาลึก ${p.lidH} มม. บังหน้าต่างส่วนบน — ตั้งขอบหน้าต่างบนอย่างน้อย ${p.lidH} มม.`, `The ${p.lidH} mm lid covers the top of the window — set the top margin to at least ${p.lidH} mm`);
+  }
+  if (id === "drawer-box") {
+    if (ds.W < 20 || ds.D < 20 || ds.H <= 3 * p.r) err("slideClear", `ลิ้นชักเล็กเกินไป (${round(ds.W, 1)} × ${round(ds.D, 1)} × ${round(ds.H, 1)}) — เพิ่มขนาดปลอก`, `Drawer is too small — enlarge the sleeve`, "drawer");
+    if (2 * p.G >= ds.D) err("G", "ปีกกาวของลิ้นชักชนกัน — ลด G", "Drawer glue flaps collide — reduce G", "drawer");
+    if (p.D <= p.G + 6 * p.r) err("G", `ปลอก: ปีกหลังคาไม่มีที่ — D ต้องมากกว่า G + 6r (${p.G + 6 * p.r})`, `Sleeve: no room for the top flaps — D must exceed G + 6r`);
+    if (p.slideClear < 1) warn("slideClear", `เผื่อสไลด์ ${p.slideClear} มม. น้อยไป — ลิ้นชักอาจฝืด (แนะนำ 1.5–3 มม.)`, `Slide clearance ${p.slideClear} mm is tight — the drawer may stick (1.5–3 mm suggested)`, "drawer");
+    else if (p.slideClear > 5) warn("slideClear", `เผื่อสไลด์ ${p.slideClear} มม. มากไป — ลิ้นชักจะหลวมโยก (แนะนำ 1.5–3 มม.)`, `Slide clearance ${p.slideClear} mm is loose — the drawer will wobble (1.5–3 mm suggested)`, "drawer");
+    if (o.pullHoles) {
+      if (p.strapGap + p.strapH + 2 * p.minWeb > p.winBottom) err("strapGap", `รูสายผ้า 2 รูไม่พอที่ใต้หน้าต่าง — ต้องการ ${round(p.strapGap + p.strapH + 2 * p.minWeb, 1)} มม. แต่ขอบล่างมี ${p.winBottom} มม.`, `Strap slots don't fit below the window`, "drawer");
+      if (p.strapW + 2 * p.minWeb >= ds.W) err("strapW", "รูสายผ้ายาวเกินหน้าลิ้นชัก", "Strap slot is longer than the drawer front", "drawer");
+      if (p.strapGap <= p.strapH + p.minWeb) err("strapGap", "รูสายผ้าบน-ล่างชิดกันเกินไป", "Strap slots are too close together", "drawer");
+    }
+  }
+  if (id === "grid-tray") {
+    const s = gridSlots(p, o);
+    if (p.gridDivH > p.H) (o.lid ? err : warn)("gridDivH", `แผ่นกั้นสูง ${p.gridDivH} เกินผนัง ${p.H}${o.lid ? " — ฝาปิดไม่ลง" : ""}`, `Dividers (${p.gridDivH}) are taller than the walls (${p.H})${o.lid ? " — the lid won't close" : ""}`, "divLong");
+    if (p.gridDivH < 10) err("gridDivH", "แผ่นกั้นเตี้ยเกินไป", "Dividers are too low", "divLong");
+    if (p.slotExtra < 0) err("slotExtra", `ร่องแคบกว่าแผ่นกั้น: ร่อง ${s.sw} < แผ่น ${p.dividerT} มม.`, `Slot (${s.sw}) is narrower than the divider (${p.dividerT} mm)`, "divLong");
+    if (o.gridX.length + o.gridZ.length === 0) warn("gridX", "ยังไม่มีแผ่นกั้น — เพิ่มจำนวนช่องที่ผังช่อง", "No dividers yet — add cells in the grid plan");
+    for (const [key, list, innerLen, th, en] of [["gridX", o.gridX, s.inner.W, "แนวกว้าง", "across"], ["gridZ", o.gridZ, s.inner.D, "แนวลึก", "deep"]] as const) {
+      const sorted = list.every((v, i) => i === 0 || v > list[i - 1]);
+      if (!sorted) { err(key, `ตำแหน่งแผ่นกั้น${th}สลับกัน — เรียงจากน้อยไปมาก`, `Divider positions (${en}) are out of order`); continue; }
+      cellSizes(innerLen, list, p.dividerT).forEach((w, i) => {
+        if (w < MIN_CELL) err(key, `ช่องที่ ${i + 1} ${th} กว้างเหลือ ${round(w, 1)} มม. — แคบเกินไป (อย่างน้อย ${MIN_CELL})`, `Cell ${i + 1} (${en}) is only ${round(w, 1)} mm wide (min ${MIN_CELL})`);
+      });
+    }
+  }
+  return out;
+}
+
+// ─── พับ 3D ของแบบชุดใหม่ ───
+export function kitPhases(doc: BoxDoc) {
+  const id = doc.templateId;
+  const mk = (key: PhaseKey, from: number, to: number, th: string, en: string) => ({ key, from, to, th, en });
+  if (id === "drawer-box") return [
+    mk("walls", 0, 22, "ยกผนังหลัง", "Raise the back"), mk("flaps", 22, 36, "พับปีกเข้า", "Fold flaps in"),
+    mk("sides", 36, 56, "ยกผนังข้าง", "Raise sides"), mk("top", 56, 78, "พับหลังคาปลอก", "Fold the sleeve top"),
+    mk("assemble", 78, 100, "สอดลิ้นชัก", "Slide the drawer in"),
+  ];
+  const last = id === "lid-box" ? ["ติดแผ่นใส สวมฝา", "Fit film and lid"] : doc.options.lid ? ["เสียบแผ่นกั้นไขว้ สวมฝา", "Insert dividers, fit lid"] : ["เสียบแผ่นกั้นไขว้", "Insert dividers"];
+  return [
+    mk("walls", 0, 30, "ยกผนังหน้าและหลัง", "Raise front and back"), mk("flaps", 30, 50, "พับปีกเข้า", "Fold flaps in"),
+    mk("sides", 50, 75, "ยกผนังข้างประกบปีก", "Raise sides over flaps"), mk("assemble", 75, 100, last[0], last[1]),
+  ];
+}
+/** ขั้นการพับของงานนี้ (ทรงลาดใช้ชุดเดิม) */
+export function phasesFor(doc: BoxDoc) {
+  return isKit(doc.templateId) ? kitPhases(doc) : foldPhases(doc.options);
+}
+
+/** เมทริกซ์ปลอกลิ้นชัก: ถาดเดิม (ฐาน หลัง ข้าง ปีกหลัง) + หลังคาหมุนต่อจากขอบบนผนังหลัง + ปีกหลังคาพับลง (ครึ่งแรกของขั้น "top") */
+export function sleeveMatrices(p: BoxParams, a: FoldAngles, topT: number): Record<string, Mat4> {
+  const g = sleeveGeo(p);
+  const m = trayMatrices(g, p.t, a);
+  const q = Math.PI / 2;
+  const fa = Math.min(1, topT * 2) * q, ta = Math.max(0, topT * 2 - 1) * q;
+  const Zt = p.D - g.cy;
+  const X0 = g.x0 - g.cx, X1 = g.x1 - g.cx;
+  const top = mul4(m.back, about([0, 0, Zt], rotX4(ta)));
+  const sh = p.t * Math.sin(fa);
+  const fl = mul4(tr4(sh, 0, 0), about([X0, 0, 0], rotZ4(-fa)));
+  const fr = mul4(tr4(-sh, 0, 0), about([X1, 0, 0], rotZ4(fa)));
+  return { ...m, top, flapTL: mul4(top, fl), flapTR: mul4(top, fr) };
+}
+
+export type SceneTone = "body" | "flap" | "lid" | "drawer" | "film" | "divider";
+/** ชิ้น 3D หนึ่งแผ่น: poly/holes เป็นพิกัดกระดาษของชิ้น · m แปลง (x, หนา, y) → โลก */
+export type ScenePiece = { key: string; pick: string; code: PartCode; panel: string; poly: Pt[]; holes: Pt[][]; thick: number; m: Mat4; opacity: number; tone: SceneTone };
+const KIT_EXPLODE: Record<string, [number, number, number]> = {
+  back: [0, 0, -1], front: [0, 0, 1], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0],
+  flapBL: [0.5, 0, -1], flapBR: [-0.5, 0, -1], flapFL: [0.5, 0, 1], flapFR: [-0.5, 0, 1], flapTL: [0.5, 1, 0], flapTR: [-0.5, 1, 0],
+};
+const lerp = (a: number, b: number, e: number) => a + (b - a) * e;
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+/** ฉาก 3D ของแบบชุดใหม่ที่ระดับพับ pct (0–100) — ทุกครั้งคำนวณจากค่า slider ตรง ๆ (ย้อนได้ ไม่สะสม) */
+export function kitScene(doc: BoxDoc, g: Generated, pct: number, explode = 0): ScenePiece[] {
+  const p = doc.parameters, o = doc.options, id = doc.templateId;
+  const ph = kitPhases(doc);
+  const q = Math.PI / 2;
+  const a: FoldAngles = { walls: phaseT(ph, "walls", pct) * q, flaps: phaseT(ph, "flaps", pct) * q, sides: phaseT(ph, "sides", pct) * q };
+  const asm = phaseT(ph, "assemble", pct);
+  const ex = explode;
+  const out: ScenePiece[] = [];
+  const partBy = new Map(g.parts.map((x) => [x.code, x]));
+  const addTray = (part: Part, geo: BodyGeo, mats: Record<string, Mat4>, place: Mat4, tone: SceneTone, explodeBody: boolean) => {
+    for (const pn of part.panels) {
+      const d = explodeBody ? KIT_EXPLODE[pn.id] : undefined;
+      const base = mul4(place, mul4(mats[pn.id] ?? I4(), tr4(-geo.cx, 0, -geo.cy)));
+      out.push({
+        key: `${part.code}:${pn.id}`, pick: part.code === "body" ? pn.id : part.code, code: part.code, panel: pn.id,
+        poly: pn.poly, holes: pn.holes ?? [], thick: p.t, opacity: 1, tone: pn.id.startsWith("flap") ? "flap" : tone,
+        m: d && ex ? mul4(tr4(d[0] * ex, d[1] * ex, d[2] * ex), base) : base,
+      });
+    }
+  };
+  // ตัวกล่อง / ปลอก (ฐานอยู่กับที่)
+  const bodyMats = id === "drawer-box" ? sleeveMatrices(p, a, phaseT(ph, "top", pct)) : trayMatrices(g.geo, p.t, a);
+  addTray(g.body, g.geo, bodyMats, I4(), "body", true);
+  const rightEdge = g.body.w - g.geo.cx;   // ขอบขวาของแผ่นคลี่ตัวกล่อง (วางชิ้นอื่นข้าง ๆ ตอนราบ)
+  const filmFor = (hostKey: string, win: Rect) => {
+    const film = partBy.get("film"); const host = out.find((x) => x.key === hostKey);
+    if (!film || !host) return;
+    const fr = filmRect(win, p.filmOverlap);
+    out.push({
+      key: "film:0", pick: "film", code: "film", panel: "film", poly: rectPts(fr), holes: [], thick: FILM_MATERIAL.thickness, tone: "film",
+      opacity: asm > 0 ? 0.45 : 0, m: mul4(host.m, tr4(0, p.t + 0.2 + (1 - asm) * 60 + ex, 0)),
+    });
+  };
+  if (id === "drawer-box") {
+    const dr = partBy.get("drawer");
+    const ds = drawerSize(p);
+    if (dr) {
+      const geo = trayGeo(ds.W, ds.D, ds.H);
+      const start: [number, number, number] = [rightEdge + 40 + geo.cx, 0, 0];
+      const front: [number, number, number] = [0, p.t, p.D / 2 + ds.D / 2 + 30];
+      const fin: [number, number, number] = [0, p.t, p.D / 2 - ds.D / 2];
+      const e1 = clamp01(asm * 2), e2 = clamp01(asm * 2 - 1);
+      const pos = asm < 0.5 ? start.map((v, i) => lerp(v, front[i], e1)) : front.map((v, i) => lerp(v, fin[i], e2));
+      addTray(dr, geo, trayMatrices(geo, p.t, a), tr4(pos[0], pos[1], pos[2] + (asm > 0 ? ex * 2 : 0)), "drawer", false);
+      if (o.window) filmFor("drawer:front", windowRect(ds.W, ds.D, ds.H, p));
+    }
+  } else {
+    const lid = partBy.get("lid");
+    if (lid) {
+      const ls = lidSize(p);
+      const geo = trayGeo(ls.W, ls.D, ls.h);
+      const sx = rightEdge + 40 + geo.cx;
+      const y = lerp(0, p.H + p.t + 0.5, asm) + Math.sin(asm * Math.PI) * p.H * 0.6 + (asm > 0 ? ex * 2 : 0);
+      addTray(lid, geo, trayMatrices(geo, p.t, a), mul4(tr4(lerp(sx, 0, asm), y, 0), rotX4(asm * Math.PI)), "lid", false);
+    }
+    if (id === "lid-box" && o.window) filmFor("body:front", windowRect(p.W, p.D, p.H, p));
+    if (id === "grid-tray") {
+      const s = gridSlots(p, o);
+      const Xli = -p.W / 2 + p.t / 2, Zfi = p.D / 2 - p.t / 2;
+      const drop = (1 - asm) * p.H * 1.2 + (asm > 0 ? ex * 1.2 : 0);
+      const top = p.t + s.h + drop;
+      const col = (u: number[], y: number[], v: number[], tt: number[]): Mat4 => [...u, 0, ...y, 0, ...v, 0, ...tt, 1];
+      const L = partBy.get("divLong"), C = partBy.get("divCross");
+      if (L) o.gridX.forEach((x, i) => out.push({ key: `divLong:${i}`, pick: "divLong", code: "divLong", panel: "divLong", poly: L.outline, holes: [], thick: p.dividerT, tone: "divider",
+        opacity: asm > 0 ? 1 : 0, m: col([0, 0, -1], [1, 0, 0], [0, -1, 0], [Xli + x - p.dividerT / 2, top, Zfi - p.clearance / 2]) }));
+      if (C) o.gridZ.forEach((z, j) => out.push({ key: `divCross:${j}`, pick: "divCross", code: "divCross", panel: "divCross", poly: C.outline, holes: [], thick: p.dividerT, tone: "divider",
+        opacity: asm > 0 ? 1 : 0, m: col([1, 0, 0], [0, 0, 1], [0, -1, 0], [Xli + p.clearance / 2, top, Zfi - z - p.dividerT / 2]) }));
+    }
+  }
+  return out;
+}
+
+/** ข้อความคู่มือพิมพ์ (หน้าแรก PDF A4) ตามแบบ — ภาษาไทย (ใบพิมพ์ส่งร้าน) */
+export function guideTextTh(doc: BoxDoc): { summary: string; steps: string } {
+  const p = doc.parameters, o = doc.options, id = doc.templateId;
+  const base = `กระดาษ ${doc.material} หนา ${p.t} มม. · ขนาดวัดระหว่างแนวกึ่งกลางรอยพับ`;
+  if (id === "lid-box") return {
+    summary: `กล่องฝาครอบ + หน้าต่าง W ${p.W} × D ${p.D} × สูง ${p.H} มม. · ฝาลึก ${p.lidH} · ${base}`,
+    steps: `ตัวกล่องและฝาพับแบบเดียวกัน: ยกผนังหน้า/หลัง → พับปีกกาวเข้าด้านใน → ยกผนังข้างประกบปีก${o.window && o.film ? " → ทากาวขอบแผ่นใสติดด้านในผนังหน้า" : ""} → สวมฝาจากด้านบน`,
+  };
+  if (id === "drawer-box") return {
+    summary: `กล่องลิ้นชัก ปลอก W ${p.W} × D ${p.D} × สูง ${p.H} มม. · เผื่อสไลด์ ${p.slideClear} มม./ด้าน · ${base}`,
+    steps: `ปลอก: ยกผนังหลัง → พับปีกหลังเข้า → ยกผนังข้างประกบปีก → พับปีกหลังคาลง แล้วปิดหลังคาทากาวกับผนังข้าง · ลิ้นชัก: พับแบบถาด${o.window && o.film ? " → ติดแผ่นใสด้านในผนังหน้า" : ""}${o.pullHoles ? " → ร้อยสายผ้าเข้ารูบน ออกรูล่าง ผูกปมด้านใน" : ""} → สอดเข้าปลอก`,
+  };
+  if (id === "grid-tray") return {
+    summary: `ถาดช่องตาราง W ${p.W} × D ${p.D} × สูง ${p.H} มม. · ${o.gridX.length + 1} × ${o.gridZ.length + 1} ช่อง · แผ่นกั้นสูง ${p.gridDivH} · ${base}`,
+    steps: `พับถาด: ยกผนังหน้า/หลัง → พับปีกกาวเข้า → ยกผนังข้าง → วางแผ่นแนวขวาง (ร่องอยู่ล่าง) ลงบนแผ่นแนวยาว (ร่องอยู่บน) ให้ร่องสอดกัน แล้ววางทั้งชุดลงถาด${o.lid ? " → สวมฝา" : ""}`,
+  };
+  return {
+    summary: `กล่องทรงลาด W ${p.W} × D ${p.D} มม. · สูงหน้า ${p.F} · สูงหลัง ${p.H} · ช่วงราบ ${p.L} · ${base}`,
+    steps: "ยกผนังหน้าและหลังขึ้น 90° → พับปีกกาวเข้าด้านใน → ยกผนังข้างประกบปีก (ปีกอยู่ด้านใน) → ติดชิ้นเสริม A ใต้ก้น / C ข้างนอก / B ครอบขอบหน้า และติดรางด้านใน → เสียบแผ่นกั้นจากด้านบน",
   };
 }
 

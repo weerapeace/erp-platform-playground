@@ -17,7 +17,7 @@ import { SaveButton } from "@/components/save-button";
 import { isTypingTarget } from "@/lib/board-kit";
 import { shortcutKey } from "@/lib/shortcut-key";
 import {
-  checkGeometry, defaultDoc, foldPhases, generateParts, hasErrors, lostDividers, partRows, round, straightTrayDoc, toDisplay, validateParameters,
+  checkGeometry, defaultDoc, isKit, phasesFor, templateDoc, generateParts, hasErrors, lostDividers, partRows, round, straightTrayDoc, toDisplay, validateParameters,
   type BoxDoc, type BoxParams, type Generated, type Issue, type ProjectStatus, type TrialRecord,
 } from "@/lib/box-studio";
 import { ParamsPanel } from "./params-panel";
@@ -35,6 +35,11 @@ type BottomTab = "summary" | "issues" | "export" | "trials" | "versions";
 const PANEL_FIELD: Record<string, keyof BoxParams> = {
   base: "W", back: "H", front: "F", left: "L", right: "L", flapBL: "G", flapBR: "G", flapFL: "G", flapFR: "G",
   rail: "railH", divider: "dividerH", A: "allowA", B: "allowB", C: "allowC",
+};
+/** แบบชุดใหม่: ผนังทุกด้านใช้ H · ชิ้นอื่นไปช่องหลักของชิ้นนั้น */
+const KIT_PANEL_FIELD: Record<string, keyof BoxParams> = {
+  base: "W", back: "H", front: "H", left: "H", right: "H", top: "D", flapBL: "G", flapBR: "G", flapFL: "G", flapFR: "G", flapTL: "G", flapTR: "G",
+  lid: "lidH", drawer: "slideClear", film: "filmOverlap", divLong: "gridDivH", divCross: "gridDivH",
 };
 
 function useIsPhone() {
@@ -143,7 +148,8 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
 
   const select = (s: Selection) => {
     setSel(s);
-    if (s.panel && PANEL_FIELD[s.panel]) setFocusField(PANEL_FIELD[s.panel]);
+    const map = isKit(shown.templateId) ? KIT_PANEL_FIELD : PANEL_FIELD;
+    if (s.panel && map[s.panel]) setFocusField(map[s.panel]);
   };
   const jump = (field?: string) => {
     if (!field) return;
@@ -201,12 +207,12 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     change(() => d);
     toast.success(t(`นำ v${viewing.v.version} มาแก้ต่อแล้ว — กดบันทึกเพื่อเป็นเวอร์ชันใหม่`, `Loaded v${viewing.v.version} — save to make it the newest version`));
   };
-  const reset = () => change((d) => ({ ...defaultDoc(), displayUnit: d.displayUnit, quantity: d.quantity }));
+  const reset = () => change((d) => ({ ...(isKit(d.templateId) ? templateDoc(d.templateId) : defaultDoc()), displayUnit: d.displayUnit, quantity: d.quantity }));
   const template = (k: "sample" | "tray") => change((d) => ({ ...(k === "tray" ? straightTrayDoc() : defaultDoc()), displayUnit: d.displayUnit }));
   const moveLost = (index: number, to: number) => change((d) => { const pos = [...d.options.dividerPositionsFromFront]; pos[index] = to; return { ...d, options: { ...d.options, dividerPositionsFromFront: pos } }; });
 
   const back = () => { if (dirty && !readOnly) setLeaveAsk(true); else onBack(); };
-  const phases = foldPhases(shown.options);
+  const phases = phasesFor(shown);
   const rows = partRows(g, Math.max(1, Number.isFinite(shown.quantity) ? shown.quantity : 1));
   const totalPieces = rows.reduce((s, r) => s + r.total, 0);
 
@@ -242,6 +248,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
   const flatPanel = <FlatView doc={shown} g={g} stale={stale} sel={sel} onSelect={select} readOnly={readOnly}
     onParam={(k, v) => change((d) => ({ ...d, parameters: { ...d.parameters, [k]: v } }))}
     onPositions={(pos) => change((d) => ({ ...d, options: { ...d.options, dividerPositionsFromFront: pos } }))}
+    onGrid={(patch) => change((d) => ({ ...d, options: { ...d.options, ...patch } }))}
     lostIdx={lost.map((x) => x.index)} />;
   const foldPanel = (
     <div className="flex h-full min-h-0 flex-col gap-1.5 p-1.5">

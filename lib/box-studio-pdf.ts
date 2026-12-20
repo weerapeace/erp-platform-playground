@@ -8,7 +8,7 @@
  *   ทั้งสองใช้ชิ้นจาก generateParts ตัวเดียวกับหน้าจอ · คำสั่งพิมพ์: ขนาดจริง 100% (ไม่ย่อให้พอดีหน้า)
  */
 import { loadJsPdf } from "@/lib/block-print-pdf";
-import { polyBounds, round, STATUS_LABEL, type BoxDoc, type Generated, type Part, type ProjectStatus } from "@/lib/box-studio";
+import { guideTextTh, polyBounds, round, STATUS_LABEL, type BoxDoc, type Generated, type Part, type ProjectStatus } from "@/lib/box-studio";
 import { a4Tiles, A4, A4_CONTENT, DEFAULT_LAYERS, type LayerProfile } from "@/lib/box-studio-export";
 
 type JsPdf = any;
@@ -30,6 +30,7 @@ function drawPart(doc: JsPdf, part: Part, ox: number, oy: number, L: LayerProfil
   doc.setDrawColor(...hex(L.cutColor));
   doc.setLineDashPattern([], 0);
   tracePoly(doc, part.outline, x, y); doc.stroke();
+  for (const h of part.holes ?? []) { tracePoly(doc, h, x, y); doc.stroke(); }
   doc.setDrawColor(...hex(L.creaseColor));
   if (readable) doc.setLineDashPattern([2, 1.2], 0);
   for (const c of part.creases) { doc.moveTo(c.a[0] + x, c.a[1] + y); doc.lineTo(c.b[0] + x, c.b[1] + y); doc.stroke(); }
@@ -99,25 +100,25 @@ function thaiGuideImage(lines: { text: string; size?: number; bold?: boolean; co
 
 export async function buildPdfA4(box: BoxDoc, g: Generated, meta: { name: string; version: number; status: ProjectStatus; snapshot?: string | null; layers?: LayerProfile }): Promise<Blob> {
   const L = meta.layers ?? DEFAULT_LAYERS;
-  const p = box.parameters;
   const tiles = a4Tiles(g.parts);
   const doc = await newDoc({ format: "a4", orientation: "portrait" });
   doc.setProperties({ title: `${meta.name} v${meta.version} (A4)`, creator: "ERP Box Studio" });
 
   // หน้า 1: คู่มือภาษาไทย
   const st = STATUS_LABEL[meta.status];
+  const gt = guideTextTh(box);
   const partLines = g.parts.map((x) => ({ text: `• ${x.th}  ${round(x.w, 1)} × ${round(x.h, 1)} มม.  × ${x.perSet} ชิ้น/ชุด${x.note ? `  (${x.note})` : ""}` }));
   const pagesByPart = g.parts.map((x) => { const t0 = tiles.find((t) => t.code === x.code)!; return `${x.th} ${t0.rows}×${t0.cols} หน้า`; }).join(" · ");
   const guide = await thaiGuideImage([
     { text: `${meta.name}  (เวอร์ชัน ${meta.version} · ${st.th})`, size: 6, bold: true, gap: 2 },
-    { text: `กล่องทรงลาด W ${p.W} × D ${p.D} มม. · สูงหน้า ${p.F} · สูงหลัง ${p.H} · ช่วงราบ ${p.L} · กระดาษ ${box.material} หนา ${p.t} มม. · ขนาดวัดระหว่างแนวกึ่งกลางรอยพับ`, size: 3.4, color: "#475569", gap: 3 },
+    { text: gt.summary, size: 3.4, color: "#475569", gap: 3 },
     { text: "ก่อนพิมพ์", size: 4.2, bold: true },
     { text: "1. สั่งพิมพ์ \"ขนาดจริง / 100%\" ห้ามเลือกย่อให้พอดีหน้า", gap: 0.4 },
     { text: "2. วัดเส้นตรวจ 50 มม. ที่มุมล่างของทุกหน้า ต้องยาว 50 มม. พอดี ถ้าไม่ตรงอย่าตัด", gap: 0.4 },
     { text: `3. ต่อหน้าตามเลขแถว (R) และคอลัมน์ (C) ที่หัวกระดาษ ตัดตามกรอบเทาแล้วชนขอบกัน — ${pagesByPart}`, gap: 0.4 },
-    { text: "4. เส้นแดงทึบ = ตัด · เส้นน้ำเงินประ = พับ · พื้นเขียว = ปีกทากาว", gap: 3 },
+    { text: `4. เส้นแดงทึบ = ตัด · เส้นน้ำเงินประ = พับ · พื้นเขียว = ปีกทากาว${g.parts.some((x) => x.material) ? " · ชิ้นแผ่นใสใช้ตัดแผ่นใส ไม่ใช่กระดาษ" : ""}`, gap: 3 },
     { text: "ลำดับพับ", size: 4.2, bold: true },
-    { text: "ยกผนังหน้าและหลังขึ้น 90° → พับปีกกาวเข้าด้านใน → ยกผนังข้างประกบปีก (ปีกอยู่ด้านใน) → ติดชิ้นเสริม A ใต้ก้น / C ข้างนอก / B ครอบขอบหน้า และติดรางด้านใน → เสียบแผ่นกั้นจากด้านบน", gap: 3 },
+    { text: gt.steps, gap: 3 },
     { text: "รายการชิ้นต่อชุด", size: 4.2, bold: true },
     ...partLines,
     { text: `รวม ${g.piecesPerSet} ชิ้นต่อชุด · ผลิต ${box.quantity} ชุด = ${g.piecesPerSet * box.quantity} ชิ้น`, bold: true, gap: 2 },
@@ -150,7 +151,7 @@ export async function buildPdfA4(box: BoxDoc, g: Generated, meta: { name: string
   return doc.output("blob");
 }
 
-const codeLabel = (c: string) => ({ body: "BODY", rail: "RAIL", divider: "DIVIDER" } as Record<string, string>)[c] ?? `PART ${c}`;
+const codeLabel = (c: string) => ({ body: "BODY", rail: "RAIL", divider: "DIVIDER", lid: "LID", drawer: "DRAWER", film: "FILM (clear sheet)", divLong: "DIVIDER LONG", divCross: "DIVIDER CROSS" } as Record<string, string>)[c] ?? `PART ${c}`;
 
 /** เส้นตรวจสเกล 50 มม. + เลขหน้า (ขอบล่าง) */
 function checkBar(doc: JsPdf, page: number, total: number) {

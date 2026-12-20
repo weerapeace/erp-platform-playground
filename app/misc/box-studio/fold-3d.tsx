@@ -6,6 +6,7 @@
  *   มุมคำนวณจากค่า slider ตรง ๆ ทุกเฟรม (ย้อนได้ ไม่สะสม) · ฐานไม่เคลื่อน · ปีกกาวเป็นลูกของผนังหน้า/หลัง (สีเขียว)
  *   หมุน (ลาก) · ซูม (ลูกกลิ้ง/ปุ่ม) · มุมหน้า ข้าง บน ไอโซเมตริก · แยกชิ้น · ดูภายใน · คลิกผนัง = เลือกแผงเดียวกันใน 2D
  *   เส้นพับที่เลือกใน 2D = แกนพับสีม่วงใน 3D · เปิด WebGL ไม่ได้ = แจ้งในช่องนี้ แบบ 2D/ส่งออกยังใช้ได้
+ *   แบบชุดใหม่ (ฝาครอบ · ลิ้นชัก · ถาดช่องตาราง) ใช้ฉากจาก kitScene (ตำแหน่งทุกชิ้นคำนวณในสูตรกลาง) · ช่องเจาะเป็นรูจริงใน mesh · แผ่นใสโปร่ง
  *   การพับเป็นการจำลองตำแหน่ง ไม่ใช่ผลทดสอบแรง · ตรวจชนแบบประมาณจากกฎขนาด
  */
 import { useEffect, useRef, useState } from "react";
@@ -13,7 +14,7 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { loadThree, type Three } from "@/lib/three-loader";
 import {
-  bMatrices, bodyMatrices, currentPhase, foldAngles, foldPhases, flat3, mul4, placeMatrices, tr4, apply4,
+  bMatrices, bodyMatrices, currentPhase, foldAngles, flat3, isKit, kitScene, mul4, phasesFor, placeMatrices, tr4, apply4,
   type BoxDoc, type Generated, type Mat4, type Part, type PartCode, type Pt,
 } from "@/lib/box-studio";
 import type { Selection } from "./flat-view";
@@ -21,7 +22,7 @@ import type { Selection } from "./flat-view";
 /** ภาพ 3D ปัจจุบัน (PNG) สำหรับส่งออก/ใส่หน้าแรก PDF — null = ยังไม่เปิด 3D */
 export const fold3dSnapshot: { current: null | (() => string | null) } = { current: null };
 
-const COLORS: Record<string, number> = { body: 0xd9b98a, flap: 0x7cc36a, rail: 0xb8935e, divider: 0xf1e3c8, A: 0x93c5fd, B: 0xc4b5fd, C: 0xa5b4fc, sel: 0x6366f1 };
+const COLORS: Record<string, number> = { body: 0xd9b98a, flap: 0x7cc36a, rail: 0xb8935e, divider: 0xf1e3c8, A: 0x93c5fd, B: 0xc4b5fd, C: 0xa5b4fc, sel: 0x6366f1, lid: 0xc9a46e, drawer: 0xe6c99a, film: 0xbae6fd };
 const EXPLODE_DIR: Record<string, [number, number, number]> = {
   back: [0, 0, -1], front: [0, 0, 1], left: [-1, 0, 0], right: [1, 0, 0],
   flapBL: [0.5, 0, -1], flapBR: [-0.5, 0, -1], flapFL: [0.5, 0, 1], flapFR: [-0.5, 0, 1],
@@ -30,10 +31,16 @@ const EXPLODE_DIR: Record<string, [number, number, number]> = {
 type Rig = { T: Three; renderer: Three; scene: Three; camera: Three; root: Three; th: number; ph: number; dist: number; raycaster: Three };
 
 /** รูปแผง 2D → geometry หนา t (แผ่นราบอยู่ระนาบ XZ · ความหนา +Y) */
-function slabGeometry(T: Three, pts: Pt[], t: number, ox = 0, oy = 0) {
+function slabGeometry(T: Three, pts: Pt[], t: number, ox = 0, oy = 0, holes: Pt[][] = []) {
   const shape = new T.Shape();
   pts.forEach(([x, y], i) => (i ? shape.lineTo(x - ox, y - oy) : shape.moveTo(x - ox, y - oy)));
   shape.closePath();
+  for (const h of holes) {
+    const path = new T.Path();
+    h.forEach(([x, y], i) => (i ? path.lineTo(x - ox, y - oy) : path.moveTo(x - ox, y - oy)));
+    path.closePath();
+    shape.holes.push(path);
+  }
   const geo = new T.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
   geo.applyMatrix4(new T.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1));   // (sx,sy,sz) → (sx,sz,sy)
   return geo;
@@ -122,8 +129,9 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
   }, [t]);
 
   // สร้าง mesh ใหม่เมื่อรูปชิ้นเปลี่ยน (ขนาด/ตัวเลือก) — ตำแหน่งพับอัปเดตแยก
-  const meshes = useRef<{ obj: Three; kind: "body" | "place" | "B"; id: string; code?: PartCode; index?: number }[]>([]);
-  const geoKey = JSON.stringify([doc.parameters, doc.options.rails, doc.options.dividers, doc.options.railLayersPerSide, doc.options.reinforcements, doc.options.dividerPositionsFromFront.length, doc.options.spareDividers, g.divider?.width]);
+  const meshes = useRef<{ obj: Three; kind: "body" | "place" | "B" | "kit"; id: string; code?: PartCode; index?: number }[]>([]);
+  const kit = isKit(doc.templateId);
+  const geoKey = JSON.stringify([doc.templateId, doc.options.window, doc.options.film, doc.options.lid, doc.options.pullHoles, doc.options.gridX, doc.options.gridZ, doc.parameters, doc.options.rails, doc.options.dividers, doc.options.railLayersPerSide, doc.options.reinforcements, doc.options.dividerPositionsFromFront.length, doc.options.spareDividers, g.divider?.width]);
   useEffect(() => {
     const r = rig.current; if (!r || !ready) return;
     const T = r.T, p = doc.parameters;
@@ -135,6 +143,15 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
       const m = new T.Mesh(geo, mat(color)); m.matrixAutoUpdate = false; m.userData.pick = pick; m.userData.base = color; edges(geo, m);
       r.root.add(m); meshes.current.push({ obj: m, ...meta });
     };
+    if (kit) {
+      // แบบชุดใหม่: geometry ตามรูปแผงบนกระดาษ (ตำแหน่ง/มุมมาจาก kitScene ทุกเฟรม)
+      for (const pc of kitScene(doc, g, 100)) {
+        const color = pc.tone === "flap" ? COLORS.flap : COLORS[pc.tone] ?? COLORS.body;
+        add(slabGeometry(T, pc.poly, pc.thick, 0, 0, pc.holes), color, pc.pick, { kind: "kit", id: pc.key, code: pc.code });
+      }
+      renderRef.current();
+      return;
+    }
     // ตัวกล่อง: geometry ในพิกัดโลกตอนราบ (x−cx, y−cy)
     for (const pn of g.body.panels) add(slabGeometry(T, pn.poly, p.t, g.geo.cx, g.geo.cy), pn.id.startsWith("flap") ? COLORS.flap : COLORS.body, pn.id, { kind: "body", id: pn.id });
     // ชิ้นอื่น (local u,v)
@@ -153,6 +170,32 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
   useEffect(() => {
     const r = rig.current; if (!r || !ready) return;
     const p = doc.parameters;
+    const oldHinge = r.root.getObjectByName("hinge"); if (oldHinge) { r.root.remove(oldHinge); oldHinge.geometry.dispose(); }
+    if (kit) {
+      const sc = new Map(kitScene(doc, g, pct, explode ? 40 : 0).map((x) => [x.key, x]));
+      for (const m of meshes.current) {
+        const pc = sc.get(m.id);
+        m.obj.visible = !!pc && pc.opacity > 0;
+        if (!pc) continue;
+        m.obj.matrix.fromArray(pc.m);
+        const isSel = !!sel.panel && m.obj.userData.pick === sel.panel;
+        m.obj.material.color.setHex(isSel ? COLORS.sel : m.obj.userData.base);
+        const see = inside && (pc.code === "lid" || (pc.code === "body" && pc.panel !== "base"));
+        m.obj.material.opacity = pc.tone === "film" ? 0.35 * pc.opacity : see ? 0.28 : pc.opacity;
+        m.obj.material.depthWrite = !(see || pc.tone === "film");
+      }
+      const c = sel.crease ? g.body.creases.find((x) => x.id === sel.crease) : null;
+      const pc = c ? sc.get(`body:${c.panels[0]}`) : null;
+      if (c && pc) {
+        const a = apply4(pc.m, [c.a[0], 0, c.a[1]]), b = apply4(pc.m, [c.b[0], 0, c.b[1]]);
+        const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+        const geo = new r.T.BufferGeometry().setFromPoints([new r.T.Vector3(a[0] - dx * 0.2, a[1] - dy * 0.2 + p.t, a[2] - dz * 0.2), new r.T.Vector3(b[0] + dx * 0.2, b[1] + dy * 0.2 + p.t, b[2] + dz * 0.2)]);
+        const line = new r.T.Line(geo, new r.T.LineBasicMaterial({ color: 0x7c3aed, depthTest: false }));
+        line.name = "hinge"; line.renderOrder = 10; r.root.add(line);
+      }
+      renderRef.current();
+      return;
+    }
     const A = foldAngles(doc.options, pct);
     const ex = explode ? 40 : 0;
     const bm = bodyMatrices(p, A);
@@ -178,7 +221,6 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
       m.obj.material.depthWrite = !(inside && wall);
     }
     // แกนพับที่เลือก
-    const old = r.root.getObjectByName("hinge"); if (old) { r.root.remove(old); old.geometry.dispose(); }
     const c = sel.crease ? g.body.creases.find((x) => x.id === sel.crease) : null;
     if (c) {
       const m = bm[c.panels[0]];
@@ -200,7 +242,7 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
     renderRef.current();
   };
   const zoom = (f: number) => { const r = rig.current; if (!r) return; r.dist = Math.min(6000, Math.max(150, r.dist * f)); renderRef.current(); };
-  const ph = currentPhase(foldPhases(doc.options), pct);
+  const ph = currentPhase(phasesFor(doc), pct);
 
   return (
     <div className="relative w-full overflow-hidden rounded-lg bg-slate-50" style={{ height }}>
@@ -221,8 +263,15 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
           <span className="rounded bg-white/90 px-1.5 py-0.5 text-slate-700">{Math.round(pct)}% · {t(ph.th, ph.en)}</span>
           <span className="rounded bg-white/90 px-1.5 py-0.5 text-slate-500">
             <span className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#7cc36a]" />{t("ปีกกาว (ด้านใน)", "Glue flaps (inside)")}
+            {kit ? <>
+              {doc.templateId !== "drawer-box" && (doc.templateId === "lid-box" || doc.options.lid) && <><span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#c9a46e]" />{t("ฝา", "Lid")}</>}
+              {doc.templateId === "drawer-box" && <><span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#e6c99a]" />{t("ลิ้นชัก", "Drawer")}</>}
+              {doc.templateId !== "grid-tray" && doc.options.window && doc.options.film && <><span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#bae6fd]" />{t("แผ่นใส", "Film")}</>}
+              {doc.templateId === "grid-tray" && <><span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#f1e3c8]" />{t("แผ่นกั้น", "Dividers")}</>}
+            </> : <>
             <span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#b8935e]" />{t("ราง (ด้านใน)", "Rails (inside)")}
             <span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#93c5fd]" />{t("A/C (ด้านนอก)", "A/C (outside)")}
+            </>}
           </span>
         </div>
       </>}

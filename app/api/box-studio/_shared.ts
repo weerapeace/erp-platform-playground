@@ -16,7 +16,8 @@ export function projectListRow(row: Record<string, unknown>) {
   if (c.ok) { try { const g = generateParts(c.doc); pieces = g.piecesPerSet; sheet = [g.body.w, g.body.h]; } catch { /* ค่าผิด */ } }
   return {
     ...rest,
-    size: p ? { W: p.W, D: p.D, F: p.F, H: p.H } : null,
+    size: p ? { W: p.W, D: p.D, F: c.ok && c.doc.templateId !== "sloped-bin" ? p.H : p.F, H: p.H } : null,
+    template_id: c.ok ? c.doc.templateId : rest.template_id,
     pieces, sheet, quantity: c.ok ? c.doc.quantity : 1,
     trial_count: Array.isArray(trials) ? trials.length : 0,
   };
@@ -58,6 +59,14 @@ export function docDiffText(a: BoxDoc | null, b: BoxDoc): string[] {
   if (ao.dividerPositionsFromFront.join() !== bo.dividerPositionsFromFront.join()) out.push(`ตำแหน่งแผ่นกั้น ${ao.dividerPositionsFromFront.join(",")} → ${bo.dividerPositionsFromFront.join(",")}`);
   if (ao.reinforcements.join() !== bo.reinforcements.join()) out.push(`ชิ้นเสริม ${ao.reinforcements.join("") || "-"} → ${bo.reinforcements.join("") || "-"}`);
   if (ao.measuredSlotSpan !== bo.measuredSlotSpan) out.push(`ระยะก้นร่องที่วัด ${ao.measuredSlotSpan ?? "-"} → ${bo.measuredSlotSpan ?? "-"}`);
+  if (a.templateId !== b.templateId) out.push(`แบบกล่อง ${a.templateId} → ${b.templateId}`);
+  const onOff = (v: boolean) => (v ? "เปิด" : "ปิด");
+  if (ao.window !== bo.window) out.push(`หน้าต่าง ${onOff(bo.window)}`);
+  if (ao.film !== bo.film) out.push(`แผ่นใส ${onOff(bo.film)}`);
+  if (ao.lid !== bo.lid) out.push(`ฝาครอบ ${onOff(bo.lid)}`);
+  if (ao.pullHoles !== bo.pullHoles) out.push(`รูสายผ้า ${onOff(bo.pullHoles)}`);
+  if (ao.gridX.join() !== bo.gridX.join()) out.push(`แผ่นกั้นแนวยาว ${ao.gridX.join(",") || "-"} → ${bo.gridX.join(",") || "-"}`);
+  if (ao.gridZ.join() !== bo.gridZ.join()) out.push(`แผ่นกั้นแนวขวาง ${ao.gridZ.join(",") || "-"} → ${bo.gridZ.join(",") || "-"}`);
   if (a.quantity !== b.quantity) out.push(`จำนวนผลิต ${a.quantity} → ${b.quantity}`);
   if (a.displayUnit !== b.displayUnit) out.push(`หน่วยแสดง ${b.displayUnit}`);
   if (a.material !== b.material) out.push(`วัสดุ ${b.material}`);

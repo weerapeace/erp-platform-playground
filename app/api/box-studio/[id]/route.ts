@@ -84,6 +84,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     diff = docDiffText(prev.ok ? prev.doc : null, newDoc);
     newVersion = cur + 1;
     out.doc = newDoc;
+    out.template_id = newDoc.templateId;
     out.version = newVersion;
   }
   const label = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 120) : null;

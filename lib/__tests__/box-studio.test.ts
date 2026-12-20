@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   checkGeometry, cleanDoc, computeSlots, defaultDoc, foldPhases, foldPoint, fromDisplay, generateParts, hasErrors, lostDividers,
   nearestFreeSlot, partRows, phaseT, placeMatrices, straightTrayDoc, toDisplay, validateParameters, wallHeightAt, apply4, bMatrices, type BoxDoc,
+  templateDoc, drawerSize, gridSlots, cellSizes, setCellSize, kitScene, phasesFor, type Pt,
 } from "@/lib/box-studio";
 import { a4Tiles, cutListCsv, maxDeviation, partSvg, readSvgPaths, sheetSvg } from "@/lib/box-studio-export";
 
@@ -210,5 +211,154 @@ describe("ตรวจไฟล์", () => {
     fs.writeFileSync(path.join(dir, "ShelfBin-prototype-set.svg"), sheetSvg(g, "prototype", 1));
     fs.writeFileSync(path.join(dir, "ShelfBin-cut-list.csv"), cutListCsv(d, partRows(g, 1)));
     fs.writeFileSync(path.join(dir, "ShelfBin.box.json"), JSON.stringify(defaultDoc(), null, 2));
+  });
+});
+
+// ─── แบบชุดใหม่ (2026-12-20): ฝาครอบ + หน้าต่าง · ลิ้นชัก · ถาดช่องตาราง ───
+describe("แบบชุดใหม่", () => {
+  const kits = ["lid-box", "drawer-box", "grid-tray"] as const;
+  it("ค่าเริ่มต้นทุกแบบ: ไม่มีข้อผิดพลาด เส้นผ่านการตรวจ บันทึก/เปิดใหม่ไม่เพี้ยน", () => {
+    for (const id of kits) {
+      const d = templateDoc(id);
+      expect(validateParameters(d).filter((i) => i.level === "error"), id).toEqual([]);
+      const g = generateParts(d);
+      expect(checkGeometry(g.parts), id).toEqual([]);
+      const c = cleanDoc(JSON.parse(JSON.stringify(d)));
+      expect(c.ok && c.doc).toEqual(d);
+    }
+  });
+  it("ทรงลาดเดิมยังเปิดได้ · แบบที่ไม่รู้จักถูกปฏิเสธ", () => {
+    expect(cleanDoc({ ...sample, templateId: undefined }).ok).toBe(true);
+    expect(cleanDoc({ templateId: "hexagon" }).ok).toBe(false);
+  });
+
+  it("ฝาครอบ: ใหญ่กว่าตัวกล่อง 2t + หลวม · ลึกตามที่ตั้ง · หน้าต่าง + แผ่นใสเผื่อขอบ", () => {
+    const d = templateDoc("lid-box");
+    const p = d.parameters;
+    const g = generateParts(d);
+    const lid = g.parts.find((x) => x.code === "lid")!;
+    expect(lid.w).toBeCloseTo(p.W + 2 * p.t + p.lidClear + 2 * p.lidH, 6);
+    expect(lid.h).toBeCloseTo(p.D + 2 * p.t + p.lidClear + 2 * p.lidH, 6);
+    expect(g.body.holes).toHaveLength(1);
+    const film = g.parts.find((x) => x.code === "film")!;
+    expect(film.w).toBeCloseTo(p.W - 2 * p.winSide + 2 * p.filmOverlap, 6);
+    expect(film.h).toBeCloseTo(p.H - p.winTop - p.winBottom + 2 * p.filmOverlap, 6);
+    expect(film.material).toBeTruthy();
+    // แผ่นใสไม่อยู่ในไฟล์มีดรวม แต่อยู่ใน CSV
+    expect(sheetSvg(g, "prototype", 1)).not.toContain("Clear film");
+    const rows = partRows(g, 1);
+    expect(cutListCsv(d, rows)).toContain("แผ่นใส PET");
+    // ช่องเจาะอยู่ในกลุ่ม CUT
+    const svg = readSvgPaths(sheetSvg(g, "prototype", 1));
+    expect(svg.groups.CUT.length).toBe(1 + 1 + 1);   // ตัวกล่อง + ช่องหน้าต่าง + ฝา
+  });
+  it("ฝาบังหน้าต่าง → เตือน · ปิดหน้าต่าง → ไม่มีช่องเจาะ ไม่มีแผ่นใส", () => {
+    const d = templateDoc("lid-box");
+    d.parameters.winTop = 20;
+    expect(validateParameters(d).some((i) => i.field === "winTop" && i.level === "warning")).toBe(true);
+    d.options.window = false;
+    const g = generateParts(d);
+    expect(g.body.holes).toBeUndefined();
+    expect(g.parts.some((x) => x.code === "film")).toBe(false);
+  });
+
+  it("ลิ้นชักเล็กกว่าช่องในปลอกตามค่าเผื่อสไลด์ · เตือนเมื่อแน่น/หลวมเกิน", () => {
+    const d = templateDoc("drawer-box");
+    const p = d.parameters;
+    const ds = drawerSize(p);
+    expect(ds.outerW).toBeCloseTo(ds.clearW - 2 * p.slideClear, 6);
+    expect(ds.outerH).toBeCloseTo(ds.clearH - p.slideClear, 6);
+    expect(ds.outerD).toBeCloseTo(ds.clearD - p.slideClear, 6);
+    const dr = generateParts(d).parts.find((x) => x.code === "drawer")!;
+    expect(dr.w).toBeCloseTo(ds.W + 2 * ds.H, 6);
+    expect(dr.holes).toHaveLength(3);   // หน้าต่าง + รูสายผ้า 2
+    const more = { ...d, parameters: { ...p, slideClear: 3 } };
+    expect(drawerSize(more.parameters).W).toBeCloseTo(ds.W - 2, 6);
+    expect(validateParameters({ ...d, parameters: { ...p, slideClear: 0.5 } }).some((i) => i.field === "slideClear" && i.level === "warning")).toBe(true);
+    expect(validateParameters({ ...d, parameters: { ...p, slideClear: 6 } }).some((i) => i.field === "slideClear" && i.level === "warning")).toBe(true);
+  });
+  it("ปลอก: ปีกหลังคาไม่ทับช่วงปีกหลัง · ด้านหน้าเปิด", () => {
+    const d = templateDoc("drawer-box");
+    const p = d.parameters;
+    const g = generateParts(d);
+    const tl = g.body.panels.find((x) => x.id === "flapTL")!;
+    const maxY = Math.max(...tl.poly.map((q) => q[1]));
+    expect(p.D - maxY).toBeGreaterThanOrEqual(p.G);
+    expect(g.body.panels.some((x) => x.id === "front")).toBe(false);
+  });
+
+  it("ถาดช่องตาราง: ร่องไขว้ตรงกัน ลึกรวมเท่าความสูงแผ่น · ช่องไม่เท่ากันได้", () => {
+    const d = templateDoc("grid-tray");
+    d.options.gridX = [80, 200];          // ช่องกว้างไม่เท่ากัน
+    d.options.gridZ = [100];
+    const p = d.parameters;
+    expect(hasErrors(validateParameters(d))).toBe(false);
+    const g = generateParts(d);
+    const L = g.parts.find((x) => x.code === "divLong")!, C = g.parts.find((x) => x.code === "divCross")!;
+    expect(L.perSet).toBe(2); expect(C.perSet).toBe(1);
+    const s = gridSlots(p, d.options);
+    // ศูนย์ร่องบนแผ่นยาว + ปลายเว้น = ตำแหน่งแผ่นขวาง (และกลับกัน)
+    expect(s.longSlots.map((u) => u + p.clearance / 2)).toEqual(d.options.gridZ);
+    expect(s.crossSlots.map((u) => u + p.clearance / 2)).toEqual(d.options.gridX);
+    // ร่องบนแผ่นยาวลึกครึ่งจากบน · แผ่นขวางลึกครึ่งจากล่าง
+    const hh = p.gridDivH / 2;
+    expect(L.outline.filter((q) => q[1] === hh)).toHaveLength(2);
+    expect(C.outline.filter((q) => q[1] === hh)).toHaveLength(4);
+    expect(Math.min(...L.outline.map((q) => q[1]))).toBe(0);
+    const cells = cellSizes(s.inner.W, d.options.gridX, p.dividerT);
+    expect(cells).toHaveLength(3);
+    expect(cells.reduce((a, b) => a + b, 0) + 2 * p.dividerT).toBeCloseTo(s.inner.W, 6);
+    // ตั้งช่องแรกให้กว้าง 60 → แผ่นถัดไปขยับตาม ช่องที่ 2 คงเดิม
+    const next = setCellSize(d.options.gridX, 0, 60, p.dividerT);
+    const c2 = cellSizes(s.inner.W, next, p.dividerT);
+    expect(c2[0]).toBeCloseTo(60, 6); expect(c2[1]).toBeCloseTo(cells[1], 6);
+  });
+  it("ถาดช่องตาราง: ช่องแคบเกิน / แผ่นสูงเกินเมื่อมีฝา = ต้องแก้", () => {
+    const d = templateDoc("grid-tray");
+    d.options.gridX = [5];
+    expect(validateParameters(d).some((i) => i.field === "gridX" && i.level === "error")).toBe(true);
+    const e = templateDoc("grid-tray");
+    e.parameters.gridDivH = e.parameters.H + 5;
+    expect(validateParameters(e).some((i) => i.field === "gridDivH" && i.level === "error")).toBe(true);
+    e.options.lid = false;
+    expect(validateParameters(e).some((i) => i.field === "gridDivH" && i.level === "warning")).toBe(true);
+    expect(generateParts(e).parts.some((x) => x.code === "lid")).toBe(false);
+  });
+
+  it("พับ 0 / 50 / 100%: ราบ → ผนังตั้ง → ฝาบนกล่อง ลิ้นชักอยู่ในปลอก แผ่นกั้นลงถาด", () => {
+    for (const id of kits) {
+      const d = templateDoc(id);
+      const g = generateParts(d);
+      const p = d.parameters;
+      const at = (pct: number, key: string, pt: Pt) => { const pc = kitScene(d, g, pct).find((x) => x.key === key)!; return apply4(pc.m, [pt[0], 0, pt[1]]); };
+      const fw = g.body.panels.find((x) => x.id === (id === "drawer-box" ? "back" : "front"))!;
+      const tip = fw.poly.reduce((m, q) => (id === "drawer-box" ? (q[1] < m[1] ? q : m) : (q[1] > m[1] ? q : m)));
+      const key = `body:${fw.id}`;
+      expect(at(0, key, tip)[1], id).toBeCloseTo(0, 6);
+      expect(at(100, key, tip)[1], id).toBeCloseTo(p.H, 4);
+      const mid = at(50, key, tip)[1];
+      expect(mid).toBeGreaterThan(0); expect(mid).toBeLessThanOrEqual(p.H + 1e-6);
+      // ย้อนกลับได้ (ไม่สะสม)
+      expect(at(0, key, tip)).toEqual(at(0, key, tip));
+    }
+    // ฝาครอบเสร็จ: ฐานฝาอยู่เหนือผนังกล่อง
+    const dl = templateDoc("lid-box"), gl = generateParts(dl);
+    const lb = kitScene(dl, gl, 100).find((x) => x.key === "lid:base")!;
+    expect(apply4(lb.m, [lb.poly[0][0], 0, lb.poly[0][1]])[1]).toBeGreaterThan(dl.parameters.H);
+    // ลิ้นชักเสร็จ: หน้าลิ้นชักชิดหน้าปลอก
+    const dd = templateDoc("drawer-box"), gd = generateParts(dd);
+    const df = kitScene(dd, gd, 100).find((x) => x.key === "drawer:base")!;
+    const zs = df.poly.map((q) => apply4(df.m, [q[0], 0, q[1]])[2]);
+    expect(Math.max(...zs)).toBeCloseTo(dd.parameters.D / 2, 4);
+    // หลังคาปลอกพับเสร็จอยู่สูง H
+    const tp = kitScene(dd, gd, 100).find((x) => x.key === "body:top")!;
+    for (const q of tp.poly) expect(apply4(tp.m, [q[0], 0, q[1]])[1]).toBeCloseTo(dd.parameters.H, 4);
+    // แผ่นกั้น: 0% ซ่อน · 100% วางบนพื้นถาด
+    const dg = templateDoc("grid-tray"), gg = generateParts(dg);
+    expect(kitScene(dg, gg, 0).filter((x) => x.code === "divLong").every((x) => x.opacity === 0)).toBe(true);
+    const dv = kitScene(dg, gg, 100).find((x) => x.key === "divLong:0")!;
+    const ys = dv.poly.map((q) => apply4(dv.m, [q[0], 0, q[1]])[1]);
+    expect(Math.min(...ys)).toBeCloseTo(dg.parameters.t, 6);
+    expect(phasesFor(dg).at(-1)!.to).toBe(100);
   });
 });

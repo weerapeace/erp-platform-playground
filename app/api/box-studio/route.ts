@@ -53,7 +53,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const actor = await requestActor(supabaseFromRequest(request));
   const { data, error } = await admin.from("box_projects").insert({
     name: meta.patch.name, owner_name: meta.patch.owner_name ?? actor.name, note: meta.patch.note ?? null,
-    doc, version: 1, status: "draft", created_by: actor.name, updated_by: actor.name,
+    doc, template_id: doc.templateId, version: 1, status: "draft", created_by: actor.name, updated_by: actor.name,
   }).select(PROJECT_COLS).single();
   if (error) return bad(friendlyDbError(error.message));
   await admin.from("box_project_versions").insert({

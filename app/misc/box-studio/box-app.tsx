@@ -2,7 +2,7 @@
 
 /**
  * 📦 Box Studio — หน้ารวมงาน + เปิดตัวแก้แบบ (?project=<id>)
- *   งานทั้งหมด (การ์ด) · สร้างแบบ (ตัวอย่างทรงลาด 130×240 / ถาดผนังตรง) · แก้ชื่อ · ทำสำเนา · ลบ (ถังขยะ + ย้อนกลับ) · ถังขยะ (กู้คืน / ลบถาวรพิมพ์ชื่อ)
+ *   งานทั้งหมด (การ์ด) · สร้างแบบ (ทรงลาด / ถาดผนังตรง / ฝาครอบ+หน้าต่าง / ลิ้นชัก / ถาดช่องตาราง) · แก้ชื่อ · ทำสำเนา · ลบ (ถังขยะ + ย้อนกลับ) · ถังขยะ (กู้คืน / ลบถาวรพิมพ์ชื่อ)
  *   สิทธิ์ box_studio.view / box_studio.edit · ข้อมูลผ่าน /api/box-studio · คู่มือ docs/box-studio.md
  */
 import { useCallback, useEffect, useState } from "react";
@@ -14,11 +14,15 @@ import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
-import { BOX_STUDIO_EDIT, BOX_STUDIO_VIEW, defaultDoc, STATUS_LABEL, straightTrayDoc } from "@/lib/box-studio";
+import { BOX_STUDIO_EDIT, BOX_STUDIO_VIEW, defaultDoc, STATUS_LABEL, straightTrayDoc, TEMPLATE_META, templateDoc, type TemplateId } from "@/lib/box-studio";
 import { BoxEditor } from "./editor";
 import { bsCall, fmtWhen, useProjectList, type ProjectFull, type ProjectListRow } from "./use-box-studio";
 
-type Form = { id?: string; name: string; owner: string; note: string; template: "sample" | "tray" };
+type Form = { id?: string; name: string; owner: string; note: string; template: StartKind };
+/** ตัวเลือก "เริ่มจาก" ตอนสร้างงาน: ทรงลาดตัวอย่าง · ถาดผนังตรง (ทรงลาด F = H) · แบบชุดใหม่ */
+type StartKind = "sample" | "tray" | Exclude<TemplateId, "sloped-bin">;
+const metaOf = (id: string) => TEMPLATE_META[(id in TEMPLATE_META ? id : "sloped-bin") as TemplateId];
+const startDoc = (k: StartKind) => (k === "tray" ? straightTrayDoc() : k === "sample" ? defaultDoc() : templateDoc(k));
 
 function readParam(): string | null {
   if (typeof window === "undefined") return null;
@@ -87,7 +91,7 @@ export function BoxStudioApp() {
       if (proj && proj.id === form.id) setProj({ ...proj, name: form.name.trim(), owner_name: form.owner.trim() || null, note: form.note.trim() || null });
       return;
     }
-    const doc = form.template === "tray" ? straightTrayDoc() : defaultDoc();
+    const doc = startDoc(form.template);
     const r = await bsCall<ProjectListRow>("/api/box-studio", "POST", { name: form.name, owner_name: form.owner, note: form.note, doc });
     setSaving(false);
     if (r.error || !r.data) { toast.error(r.error ?? t("สร้างงานไม่ได้", "Couldn't create")); return; }
@@ -143,11 +147,19 @@ export function BoxStudioApp() {
           {!form.id && (
             <div>
               <div className="mb-1 text-xs text-slate-500">{t("เริ่มจาก", "Start from")}</div>
-              <div className="grid grid-cols-2 gap-2">
-                {([["sample", t("กล่องทรงลาด (ตัวอย่าง 130 × 240)", "Sloped bin (sample 130 × 240)"), t("หน้าเตี้ย ข้างลาด หลังสูง + ราง แผ่นกั้น A/B/C", "Low front, sloped sides, rails, dividers, A/B/C")],
-                  ["tray", t("ถาดผนังตรง", "Straight-wall tray"), t("ความสูงหน้าเท่าหลัง", "Front height equals back")]] as const).map(([k, title, hint]) => (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {([
+                  ["sample", "i:box", t("กล่องทรงลาด (ตัวอย่าง 130 × 240)", "Sloped bin (sample 130 × 240)"), t(TEMPLATE_META["sloped-bin"].hintTh, TEMPLATE_META["sloped-bin"].hintEn), null, false],
+                  ["tray", "i:square", t("ถาดผนังตรง", "Straight-wall tray"), t("ความสูงหน้าเท่าหลัง", "Front height equals back"), null, false],
+                  ...(["lid-box", "drawer-box", "grid-tray"] as const).map((k) => [k, TEMPLATE_META[k].icon, t(TEMPLATE_META[k].th, TEMPLATE_META[k].en), t(TEMPLATE_META[k].hintTh, TEMPLATE_META[k].hintEn), TEMPLATE_META[k].fefco, true] as const),
+                ] as const).map(([k, icon, title, hint, fefco, isNew]) => (
                   <button key={k} type="button" onClick={() => set({ template: k })} className={`rounded-lg border p-2 text-left text-sm ${form.template === k ? "border-indigo-400 bg-indigo-50" : "border-slate-200 hover:bg-slate-50"}`}>
-                    <div className="font-medium text-slate-800">{title}</div><div className="text-[11px] text-slate-500">{hint}</div>
+                    <div className="flex items-center gap-1.5 font-medium text-slate-800"><Icon value={icon} /><span className="min-w-0 flex-1">{title}</span></div>
+                    <div className="text-[11px] text-slate-500">{hint}</div>
+                    {(fefco || isNew) && <div className="mt-1 flex flex-wrap gap-1">
+                      {isNew && <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] text-indigo-700">{t("ใหม่", "New")}</span>}
+                      {fefco && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600" title={t("รหัสแบบกล่องมาตรฐานที่ใกล้เคียง (ไว้คุยกับโรงงาน)", "Closest standard box style code (for talking to the factory)")}>{fefco}</span>}
+                    </div>}
                   </button>
                 ))}
               </div>
@@ -194,7 +206,7 @@ export function BoxStudioApp() {
       {rows.loading ? <LoadingState variant="cards" />
         : rows.error ? <ErrorState title={rows.error} onRetry={() => void rows.reload()} />
         : !rows.rows.length ? (tab === "all"
-          ? <EmptyState icon="i:package" title={t("เริ่มแบบกล่องแรก", "Start your first box")} hint={t("เลือกกล่องทรงลาดตัวอย่าง แล้วแก้ขนาดได้ทันที", "Pick the sloped-bin sample and resize it right away")} onCreate={canEdit ? () => setForm(newForm()) : undefined} createLabel={t("สร้างแบบ", "New design")} />
+          ? <EmptyState icon="i:package" title={t("เริ่มแบบกล่องแรก", "Start your first box")} hint={t("เลือกแบบกล่อง (ทรงลาด ฝาครอบ ลิ้นชัก ถาดช่องตาราง) แล้วแก้ขนาดได้ทันที", "Pick a box style (sloped, lid, drawer, grid tray) and resize it right away")} onCreate={canEdit ? () => setForm(newForm()) : undefined} createLabel={t("สร้างแบบ", "New design")} />
           : <EmptyState icon="i:trash" title={t("ถังขยะว่าง", "Trash is empty")} hint={t("งานที่ลบจะมาอยู่ที่นี่ กู้คืนได้", "Deleted projects land here and can be restored")} />)
         : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -206,7 +218,7 @@ export function BoxStudioApp() {
                     <span className="min-w-0 flex-1 truncate font-medium text-slate-800">{r.name}</span>
                     <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${STATUS_CLS[r.status]}`}>{t(STATUS_LABEL[r.status].th, STATUS_LABEL[r.status].en)}</span>
                   </div>
-                  <div className="truncate text-xs text-slate-500">{r.owner_name || "-"}</div>
+                  <div className="truncate text-xs text-slate-500">{t(metaOf(r.template_id).th, metaOf(r.template_id).en)} · {r.owner_name || "-"}</div>
                 </button>
                 <div className="mb-2 grid grid-cols-3 gap-1 text-center text-[11px] text-slate-500">
                   <span className="rounded bg-slate-50 py-1">{r.size ? `${r.size.W}×${r.size.D}` : "-"}<br />{t("มม.", "mm")}</span>

@@ -2,7 +2,8 @@
 
 /**
  * 📦 Box Studio — แผงกลาง: แบบคลี่ SVG (ข้อมูลจาก generateParts ชุดเดียวกับ 3D/ไฟล์ผลิต)
- *   แท็บ: ตัวกล่อง · ชิ้นอื่น (ราง แผ่นกั้น A/B/C) · ผังช่อง (มุมบน ลากแผ่นกั้นลงร่อง)
+ *   แท็บ: ตัวกล่อง · ชิ้นอื่น (ราง แผ่นกั้น A/B/C · ฝา ลิ้นชัก แผ่นใส แผ่นกั้นไขว้) · ผังช่อง (ทรงลาด = ลากแผ่นกั้นลงร่อง · ถาดช่องตาราง = ลากเส้นแบ่งช่อง)
+ *   ช่องเจาะ (หน้าต่าง · รูสายผ้า) = เส้นตัดด้านใน วาดสีพื้นทับ
  *   ซูม (ลูกกลิ้ง/ปุ่ม) · เลื่อน (ลากพื้นที่ว่าง) · จัดพอดีจอ · เปิดปิดชั้นเส้น · มิติ · ชื่อแผง · แนวลอน
  *   คลิกแผง = เลือกแผงเดียวกันใน 3D · คลิกเส้นพับ = เห็นแกนพับใน 3D · ลากจุดจับ (ผูกกับ W / D / F / H) ปัดทีละ 1 มม.
  *   ชื่อ/สัญลักษณ์อ่านได้แม้พิมพ์ขาวดำ: ตัด = เส้นทึบหนา · พับ = เส้นประ · กาว = ลายขีด
@@ -10,9 +11,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
-import { polyBounds, round, toDisplay, type BoxDoc, type BoxParams, type Generated, type Part, type Pt } from "@/lib/box-studio";
+import { isKit, polyBounds, round, toDisplay, type BoxDoc, type BoxParams, type BodyGeo, type Generated, type Part, type Pt } from "@/lib/box-studio";
 import { layoutParts } from "@/lib/box-studio-export";
 import { TopView } from "./top-view";
+import { GridTopView } from "./grid-top-view";
 
 export type Layers = { cut: boolean; crease: boolean; glue: boolean; dims: boolean; labels: boolean; flute: boolean };
 export const DEFAULT_LAYERS_VIEW: Layers = { cut: true, crease: true, glue: true, dims: true, labels: true, flute: false };
@@ -22,10 +24,11 @@ type View = { k: number; x: number; y: number };
 const ptsAttr = (pts: Pt[], ox = 0, oy = 0) => pts.map(([x, y]) => `${round(x + ox, 3)},${round(y + oy, 3)}`).join(" ");
 const centroid = (pts: Pt[]): Pt => { const b = polyBounds(pts); return [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2]; };
 
-export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, readOnly, lostIdx }: {
+export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, onGrid, readOnly, lostIdx }: {
   doc: BoxDoc; g: Generated; stale: boolean; sel: Selection; onSelect: (s: Selection) => void;
   onParam: (k: keyof BoxParams, v: number) => void;
   onPositions: (pos: number[]) => void;
+  onGrid: (patch: { gridX?: number[]; gridZ?: number[] }) => void;
   readOnly: boolean;
   lostIdx: number[];
 }) {
@@ -35,11 +38,14 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, r
   const u = doc.displayUnit;
   const L = (n: number) => `${toDisplay(n, u)}`;
 
+  const kit = isKit(doc.templateId);
+  const hasTop = !kit || doc.templateId === "grid-tray";
   const tabs = [
-    { k: "body" as const, th: "ตัวกล่อง", en: "Body" },
+    { k: "body" as const, th: doc.templateId === "drawer-box" ? "ปลอกนอก" : "ตัวกล่อง", en: doc.templateId === "drawer-box" ? "Sleeve" : "Body" },
     { k: "parts" as const, th: "ชิ้นอื่น", en: "Other parts" },
-    { k: "top" as const, th: "ผังช่อง (มุมบน)", en: "Slot plan (top)" },
+    ...(hasTop ? [{ k: "top" as const, th: "ผังช่อง (มุมบน)", en: kit ? "Grid plan (top)" : "Slot plan (top)" }] : []),
   ];
+  useEffect(() => { if (tab === "top" && !hasTop) setTab("body"); }, [tab, hasTop]);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 px-2 py-1.5">
@@ -56,10 +62,12 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, r
       {stale && <div className="flex items-center gap-1.5 bg-amber-50 px-3 py-1 text-[11px] text-amber-800"><Icon value="i:alert-triangle" /> {t("ภาพก่อนแก้ — ค่าที่กรอกยังผิด แก้ตามรายการข้อผิดพลาดด้านล่าง", "Showing the last valid design — fix the errors listed below")}</div>}
       <div className="relative min-h-0 flex-1">
         {tab === "body" && <PanZoom key="body" w={g.body.w} h={g.body.h} pad={30}>
-          {(k) => <BodySvg part={g.body} doc={doc} layers={layers} sel={sel} onSelect={onSelect} onParam={readOnly || stale ? undefined : onParam} k={k} L={L} />}
+          {(k) => <BodySvg part={g.body} geo={g.geo} doc={doc} layers={layers} sel={sel} onSelect={onSelect} onParam={readOnly || stale ? undefined : onParam} k={k} L={L} />}
         </PanZoom>}
         {tab === "parts" && <OtherParts g={g} layers={layers} sel={sel} onSelect={onSelect} L={L} />}
-        {tab === "top" && <TopView doc={doc} g={g} readOnly={readOnly || stale} onPositions={onPositions} lostIdx={lostIdx} />}
+        {tab === "top" && hasTop && (kit
+          ? <GridTopView doc={doc} readOnly={readOnly || stale} onGrid={onGrid} />
+          : <TopView doc={doc} g={g} readOnly={readOnly || stale} onPositions={onPositions} lostIdx={lostIdx} />)}
       </div>
       <div className="flex flex-wrap gap-3 border-t border-slate-100 px-3 py-1 text-[11px] text-slate-500">
         <span className="flex items-center gap-1"><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="#cf392c" strokeWidth="2" /></svg>{t("ตัด", "Cut")}</span>
@@ -134,13 +142,14 @@ function Dim({ a, b, off, label, k, vertical }: { a: Pt; b: Pt; off: number; lab
   );
 }
 
-function BodySvg({ part, doc, layers, sel, onSelect, onParam, k, L }: {
-  part: Part; doc: BoxDoc; layers: Layers; sel: Selection; onSelect: (s: Selection) => void;
+function BodySvg({ part, geo, doc, layers, sel, onSelect, onParam, k, L }: {
+  part: Part; geo: BodyGeo; doc: BoxDoc; layers: Layers; sel: Selection; onSelect: (s: Selection) => void;
   onParam?: (key: keyof BoxParams, v: number) => void; k: number; L: (n: number) => string;
 }) {
   const t = useT();
   const p = doc.parameters;
-  const x0 = p.H, x1 = p.H + p.W, y0 = p.H, y1 = p.H + p.D;
+  const { x0, x1, y0, y1 } = geo;
+  const kit = isKit(doc.templateId);
   const fs = Math.max(4, 12 / k);
   const svgRef = useRef<SVGGElement>(null);
   const handleDrag = (key: keyof BoxParams, axis: "x" | "y", dir: 1 | -1) => (e: React.PointerEvent) => {
@@ -176,6 +185,7 @@ function BodySvg({ part, doc, layers, sel, onSelect, onParam, k, L }: {
         </polygon>;
       })}
       {layers.cut && <polygon points={ptsAttr(part.outline)} fill="none" stroke="#cf392c" strokeWidth={1.6 / k} strokeLinejoin="round" pointerEvents="none" />}
+      {(part.holes ?? []).map((h, i) => <polygon key={`hole-${i}`} points={ptsAttr(h)} fill="#fbfaf7" stroke={layers.cut ? "#cf392c" : "#d6d3d1"} strokeWidth={1.6 / k} pointerEvents="none" />)}
       {layers.crease && part.creases.map((c) => {
         const on = sel.crease === c.id;
         return (
@@ -193,7 +203,20 @@ function BodySvg({ part, doc, layers, sel, onSelect, onParam, k, L }: {
       })}
       {layers.flute && <g pointerEvents="none"><line x1={(x0 + x1) / 2} y1={y0 + 20} x2={(x0 + x1) / 2} y2={y1 - 20} stroke="#94a3b8" strokeWidth={1.2 / k} markerStart="url(#bs-arr)" markerEnd="url(#bs-arr)" />
         <text x={(x0 + x1) / 2 + 6 / k} y={y0 + 34} fontSize={fs * 0.8} fill="#64748b">{t("ลอน", "flute")}</text></g>}
-      {layers.dims && <>
+      {layers.dims && kit && <>
+        <Dim a={[0, part.h]} b={[part.w, part.h]} off={22 / k + 6} label={`${L(part.w)}`} k={k} />
+        <Dim a={[part.w, 0]} b={[part.w, part.h]} off={22 / k + 6} label={`${L(part.h)}`} k={k} vertical />
+        <Dim a={[x0, y0]} b={[x1, y0]} off={14} label={`W ${L(p.W)}`} k={k} />
+        <Dim a={[x1, y0]} b={[x1, y1]} off={-14} label={`D ${L(p.D)}`} k={k} vertical />
+        <Dim a={[x0, y0 - p.H]} b={[x0, y0]} off={-p.G - 10} label={`H ${L(p.H)}`} k={k} vertical />
+        <Dim a={[x1, y0 - p.H * 0.5]} b={[x1 + p.G, y0 - p.H * 0.5]} off={0} label={`G ${L(p.G)}`} k={k} />
+      </>}
+      {onParam && kit && <>
+        {handle(x1, (y0 + y1) / 2, "W", "x", 1)}
+        {handle((x0 + x1) / 2, y1, "D", "y", 1)}
+        {handle(0, (y0 + y1) / 2, "H", "x", -1)}
+      </>}
+      {layers.dims && !kit && <>
         <Dim a={[0, y1 + p.F]} b={[part.w, y1 + p.F]} off={22 / k + 6} label={`${L(part.w)}`} k={k} />
         <Dim a={[part.w, 0]} b={[part.w, part.h]} off={22 / k + 6} label={`${L(part.h)}`} k={k} vertical />
         <Dim a={[x0, y0]} b={[x1, y0]} off={14} label={`W ${L(p.W)}`} k={k} />
@@ -203,7 +226,7 @@ function BodySvg({ part, doc, layers, sel, onSelect, onParam, k, L }: {
         <Dim a={[0, y0]} b={[0, y0 + p.L]} off={-10} label={`L ${L(p.L)}`} k={k} vertical />
         <Dim a={[x1, y1 + p.F * 0.5]} b={[x1 + p.G, y1 + p.F * 0.5]} off={0} label={`G ${L(p.G)}`} k={k} />
       </>}
-      {onParam && <>
+      {onParam && !kit && <>
         {handle(x1, (y0 + y1) / 2, "W", "x", 1)}
         {handle((x0 + x1) / 2, y1, "D", "y", 1)}
         {handle((x0 + x1) / 2 + 20, y1 + p.F, "F", "y", 1)}
@@ -217,7 +240,7 @@ function OtherParts({ g, layers, sel, onSelect, L }: { g: Generated; layers: Lay
   const t = useT();
   const others = g.parts.filter((p) => p.code !== "body");
   const lay = useMemo(() => layoutParts(others, () => 1, 40, 520), [others]);
-  if (!others.length) return <div className="flex h-full items-center justify-center p-6 text-sm text-slate-400">{t("ปิดราง แผ่นกั้น และชิ้นเสริมทั้งหมดอยู่", "Rails, dividers and reinforcements are all off")}</div>;
+  if (!others.length) return <div className="flex h-full items-center justify-center p-6 text-sm text-slate-400">{t("ไม่มีชิ้นอื่น (ปิดชิ้นเสริม/ฝา/แผ่นกั้นอยู่)", "No other parts (extras, lid and dividers are off)")}</div>;
   return (
     <PanZoom w={lay.w} h={lay.h + 30} pad={30}>
       {(k) => (
@@ -230,9 +253,10 @@ function OtherParts({ g, layers, sel, onSelect, L }: { g: Generated; layers: Lay
             return (
               <g key={pt.code} transform={`translate(${pl.x} ${pl.y + 24})`}>
                 <polygon data-hit points={ptsAttr(pt.outline)} fill={on ? "#c7d2fe" : "#f6ecdc"} onClick={() => onSelect({ panel: on ? null : pt.code, crease: null })} style={{ cursor: "pointer" }} />
-                {layers.cut && <polygon points={ptsAttr(pt.outline)} fill="none" stroke="#cf392c" strokeWidth={1.4 / k} pointerEvents="none" />}
+                {layers.cut && <polygon points={ptsAttr(pt.outline)} fill="none" stroke={pt.material ? "#0e7490" : "#cf392c"} strokeWidth={1.4 / k} strokeDasharray={pt.material ? `${5 / k} ${2 / k}` : undefined} pointerEvents="none" />}
+                {(pt.holes ?? []).map((h, i) => <polygon key={i} points={ptsAttr(h)} fill="#fbfaf7" stroke="#cf392c" strokeWidth={1.4 / k} pointerEvents="none" />)}
                 {layers.crease && pt.creases.map((c) => <line key={c.id} x1={c.a[0]} y1={c.a[1]} x2={c.b[0]} y2={c.b[1]} stroke="#1164bb" strokeWidth={1.2 / k} strokeDasharray={`${6 / k} ${3 / k}`} pointerEvents="none" />)}
-                {layers.labels && <text x={0} y={-8} fontSize={fs} fill="#334155" pointerEvents="none">{t(pt.th, pt.en)} · ×{pt.perSet}{pt.used !== undefined ? ` (${t("ใช้", "use")} ${pt.used})` : ""}</text>}
+                {layers.labels && <text x={0} y={-8} fontSize={fs} fill="#334155" pointerEvents="none">{t(pt.th, pt.en)}{pt.material ? ` (${t(pt.material.th, pt.material.en)})` : ""} · ×{pt.perSet}{pt.used !== undefined ? ` (${t("ใช้", "use")} ${pt.used})` : ""}</text>}
                 {layers.dims && <text x={pt.w} y={-8} fontSize={fs * 0.9} textAnchor="end" fill="#64748b" pointerEvents="none">{L(pt.w)} × {L(pt.h)}{pt.code === "divider" && g.divider?.approx ? ` (${t("ประมาณ", "approx.")})` : ""}</text>}
                 {layers.flute && <text x={pt.w / 2} y={pt.h / 2} fontSize={fs * 0.8} textAnchor="middle" fill="#64748b" pointerEvents="none">{t("ลอน", "flute")}: {t(pt.flute.th, pt.flute.en)}</text>}
               </g>

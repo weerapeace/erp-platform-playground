@@ -42,7 +42,10 @@ export function buildSvg(placed: Placed[], w: number, h: number, opts: { margin?
   const m = opts.margin ?? 5;
   const L = opts.layers ?? DEFAULT_LAYERS;
   const W = round(w + 2 * m, 3), H = round(h + 2 * m, 3);
-  const cut = placed.map((pl) => pathD(pl.part.outline, pl.x - polyBounds(pl.part.outline).minX, pl.y - polyBounds(pl.part.outline).minY)).join(" ");
+  const cut = placed.map((pl) => {
+    const b = polyBounds(pl.part.outline), ox = pl.x - b.minX, oy = pl.y - b.minY;
+    return [pathD(pl.part.outline, ox, oy), ...(pl.part.holes ?? []).map((h) => pathD(h, ox, oy))].join(" ");
+  }).join(" ");
   const creases = placed.flatMap((pl) => {
     const b = polyBounds(pl.part.outline);
     return pl.part.creases.map((c) => pathD([c.a, c.b], pl.x - b.minX, pl.y - b.minY, false));
@@ -59,9 +62,12 @@ export function partSvg(part: Part, layers?: LayerProfile): string {
   return buildSvg([{ part, copy: 0, x: 0, y: 0 }], part.w, part.h, { layers, title: part.en });
 }
 
-/** ทุกชิ้นในไฟล์เดียว: prototype = อย่างละ 1 · production = ครบตามยอดผลิต */
+/** ชิ้นที่ตัดจากกระดาษ (แผ่นใสตัดแยก ไม่อยู่ในไฟล์มีดรวม) */
+export const boardParts = (parts: Part[]) => parts.filter((p) => !p.material);
+
+/** ทุกชิ้นกระดาษในไฟล์เดียว: prototype = อย่างละ 1 · production = ครบตามยอดผลิต */
 export function sheetSvg(g: Generated, mode: "prototype" | "production", quantity: number, layers?: LayerProfile): string {
-  const lay = layoutParts(g.parts, (p) => (mode === "prototype" ? 1 : p.perSet * quantity));
+  const lay = layoutParts(boardParts(g.parts), (p) => (mode === "prototype" ? 1 : p.perSet * quantity));
   return buildSvg(lay.placed, lay.w, lay.h, { layers, title: mode === "prototype" ? "Prototype set" : `Production x${quantity}` });
 }
 
@@ -101,10 +107,12 @@ export const CSV_COLUMNS = [
   { key: "flute", header: "แนวลอน" }, { key: "perSet", header: "จำนวนต่อชุด" }, { key: "total", header: "จำนวนรวม" }, { key: "note", header: "หมายเหตุ" },
 ] as const;
 
+/** รหัสชิ้นในไฟล์ (CSV / หัวหน้า PDF) */
+export const PART_FILE_CODE: Record<string, string> = { body: "BODY", rail: "RAIL", divider: "DIV", lid: "LID", drawer: "DRAWER", film: "FILM", divLong: "DIV-L", divCross: "DIV-X" };
 export function cutListRows(doc: BoxDoc, rows: PartRow[]): Record<string, string | number>[] {
   return rows.map((r) => ({
-    code: r.code === "body" ? "BODY" : r.code === "rail" ? "RAIL" : r.code === "divider" ? "DIV" : r.code,
-    name: r.th, material: doc.material, thickness: doc.parameters.t, w: r.w, h: r.h, flute: r.flute,
+    code: PART_FILE_CODE[r.code] ?? r.code,
+    name: r.th, material: r.material?.th ?? doc.material, thickness: r.material?.thickness ?? doc.parameters.t, w: r.w, h: r.h, flute: r.flute,
     perSet: r.perSet, total: r.total, note: r.note,
   }));
 }
