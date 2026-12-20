@@ -8,7 +8,7 @@ export const ORL_SETTINGS_SKEY = "online_receive_line_bot";
 
 export type OrlMsgKey =
   | "trial_badge" | "confirm_q" | "pick_guess" | "no_qty" | "found_hint" | "trial_help" | "not_found" | "over"
-  | "ask_sale" | "ask_sale_bad" | "done_presale" | "done_qc_only" | "done_qc_sale" | "undo_hint" | "undone" | "not_linked" | "no_perm";
+  | "ask_sale" | "ask_sale_bad" | "done_presale" | "done_qc_only" | "done_qc_sale" | "undo_hint" | "undone" | "not_linked" | "no_perm" | "edited" | "moved";
 
 export type OrlSettings = {
   require_trigger: boolean;
@@ -32,6 +32,9 @@ export type OrlSettings = {
   trial_no_perm: boolean;
   sample_count: number;
   undo_minutes: number;
+  edit_scope: "day" | "minutes";  // แก้/ย้อนรายการได้ถึงเมื่อไหร่: day = ถึงเที่ยงคืนวันที่รับ (ค่าเริ่ม · เจ้าของเลือก 2026-12-20) · minutes = ตาม undo_minutes
+  edit_words: string[];      // "แก้ WK44 25" = แก้จำนวนรวมของใบล่าสุดของคนพิมพ์
+  move_words: string[];      // "ย้าย WK44 WK45" = ใส่รหัสผิด ย้ายไปรหัสที่ถูก
   msgs: Record<OrlMsgKey, string>;
 };
 
@@ -53,6 +56,8 @@ export const ORL_MSG_LABEL: Record<OrlMsgKey, { th: string; en: string; vars: st
   undone: { th: "ย้อนแล้ว", en: "Undone", vars: "{รหัส}" },
   not_linked: { th: "ยังไม่ผูกไลน์", en: "LINE not linked", vars: "{ลิงก์ผูก}" },
   no_perm: { th: "ไม่มีสิทธิ์รับ QC", en: "No QC permission", vars: "{ชื่อ}" },
+  edited: { th: "แก้จำนวนแล้ว", en: "Quantity edited", vars: "{รหัส} {เดิม} {ใหม่}" },
+  moved: { th: "ย้ายรหัสแล้ว", en: "Moved to another code", vars: "{รหัสเดิม} {รหัส} {จำนวน}" },
 };
 
 export const ORL_DEFAULT_MSGS: Record<OrlMsgKey, string> = {
@@ -69,10 +74,16 @@ export const ORL_DEFAULT_MSGS: Record<OrlMsgKey, string> = {
   done_presale: "✅ เปิดขายแล้ว {รหัส} +{ดี} (ของยังอยู่ที่ QC — รอตรวจในเว็บ)",
   done_qc_only: "✅ รับเข้า QC แล้ว {รหัส} · {จำนวน}\nของดีอยู่คลังสินค้าสำเร็จ — ย้ายเข้าออนไลน์ได้ที่หน้าเว็บ",
   done_qc_sale: "✅ บันทึก QC + เปิดขายแล้ว {รหัส} · {จำนวน} · ออนไลน์ +{ดี}",
-  undo_hint: "พิมพ์ \"ยกเลิก\" ภายใน {นาที} นาทีเพื่อย้อน · {ลิงก์}",
+  undo_hint: "ลงผิด? กด \"จัดการ\" ในการ์ดเดิม หรือพิมพ์ \"แก้ รหัส จำนวน\" / \"ยกเลิก\" ได้{ภายใน} · {ลิงก์}",
   undone: "↩️ ย้อนแล้ว {รหัส} — ของกลับไปรอ QC รับ",
   not_linked: "ยังไม่ได้ผูกไลน์กับบัญชี ERP — ผูกที่ {ลิงก์ผูก} แล้วพิมพ์ใหม่ค่ะ",
   no_perm: "{ชื่อ} ยังไม่มีสิทธิ์รับของเข้า QC — ขอสิทธิ์จากหัวหน้าก่อนค่ะ",
+  edited: "✏️ แก้จำนวนแล้ว {รหัส}: {เดิม} → {ใหม่} ชิ้น",
+  moved: "🔁 ย้ายรหัสแล้ว {รหัสเดิม} → {รหัส} · {จำนวน} ชิ้น",
+};
+/** ข้อความเริ่มต้นรุ่นก่อน — ถ้าค่าที่บันทึกไว้ยังเป็นตัวเดิมเป๊ะ ให้ใช้ตัวใหม่แทน (ไม่ทับข้อความที่เจ้าของแก้เอง) */
+const OLD_DEFAULT_MSGS: Partial<Record<OrlMsgKey, string[]>> = {
+  undo_hint: ["พิมพ์ \"ยกเลิก\" ภายใน {นาที} นาทีเพื่อย้อน · {ลิงก์}"],
 };
 
 export const ORL_DEFAULTS: OrlSettings = {
@@ -97,6 +108,9 @@ export const ORL_DEFAULTS: OrlSettings = {
   trial_no_perm: true,
   sample_count: 5,
   undo_minutes: 10,
+  edit_scope: "day",
+  edit_words: ["แก้", "แก้ไข"],
+  move_words: ["ย้าย", "เปลี่ยนรหัส"],
   msgs: { ...ORL_DEFAULT_MSGS },
 };
 
@@ -123,6 +137,9 @@ export const ORL_FIELD_LABEL: Record<Exclude<keyof OrlSettings, "msgs">, { th: s
   trial_no_perm: { th: "ทดลองไม่ต้องมีสิทธิ์", en: "Trial needs no permission" },
   sample_count: { th: "ใบตัวอย่างโหมดทดลอง", en: "Sample orders" },
   undo_minutes: { th: "ยกเลิกในไลน์ได้ภายใน (นาที)", en: "Undo window (min)" },
+  edit_scope: { th: "แก้/ย้อนได้ถึง (ทั้งวัน / ตามนาที)", en: "Edit/undo until (end of day / minutes)" },
+  edit_words: { th: "คำแก้จำนวน", en: "Edit words" },
+  move_words: { th: "คำย้ายรหัส", en: "Move words" },
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -142,7 +159,7 @@ export function cleanOrlSettings(raw: unknown): OrlSettings {
   const msgs = { ...ORL_DEFAULT_MSGS };
   for (const k of Object.keys(ORL_DEFAULT_MSGS) as OrlMsgKey[]) {
     const v = typeof m[k] === "string" ? String(m[k]).slice(0, 1000) : "";
-    if (v.trim()) msgs[k] = v;
+    if (v.trim() && !(OLD_DEFAULT_MSGS[k] ?? []).includes(v)) msgs[k] = v;
   }
   return {
     require_trigger: bool(r.require_trigger, d.require_trigger),
@@ -166,6 +183,9 @@ export function cleanOrlSettings(raw: unknown): OrlSettings {
     trial_no_perm: bool(r.trial_no_perm, d.trial_no_perm),
     sample_count: int(r.sample_count, d.sample_count, 0, 10),
     undo_minutes: int(r.undo_minutes, d.undo_minutes, 1, 120),
+    edit_scope: r.edit_scope === "minutes" ? "minutes" : "day",
+    edit_words: words(r.edit_words, d.edit_words),
+    move_words: words(r.move_words, d.move_words),
     msgs,
   };
 }
@@ -193,6 +213,18 @@ export function diffOrlSettings(a: OrlSettings, b: OrlSettings): { field: string
   }
   return out;
 }
+
+/** แก้/ย้อนรายการได้ถึงเมื่อไหร่ (ms) — day = 23:59:59 ของวันที่รับ (เวลาไทย) · minutes = รับ + undo_minutes */
+export function orlEditUntil(atIso: string, s: Pick<OrlSettings, "edit_scope" | "undo_minutes">): number {
+  const at = Date.parse(atIso);
+  if (!Number.isFinite(at)) return 0;
+  if (s.edit_scope === "minutes") return at + s.undo_minutes * 60_000;
+  const TH = 7 * 3600_000;
+  const d = new Date(at + TH);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999) - TH;
+}
+/** คำบอกช่วงเวลาแก้ (ใส่ในข้อความ {ภายใน}) */
+export const orlEditWithin = (s: Pick<OrlSettings, "edit_scope" | "undo_minutes">) => (s.edit_scope === "minutes" ? ` ภายใน ${s.undo_minutes} นาที` : " ถึงเที่ยงคืนวันนี้");
 
 /** เติมตัวแปรในข้อความ {รหัส} → ค่า (ตัวแปรที่ไม่รู้จัก = เว้นว่าง) */
 export function fillMsg(tpl: string, vars: Record<string, string | number>): string {

@@ -170,6 +170,44 @@ export function rankCandidates(p: ParsedReceive, cands: LineCandidate[], max = 3
   return { list: scored.slice(0, Math.max(1, max)), confident };
 }
 
+/** ค้นตัวจากคำพิมพ์อิสระ (หน้าเล็ก "เปลี่ยนรหัส" / คำพิมพ์ "ย้าย") — ไม่เจอตรง ๆ = เดาตัวใกล้เคียง */
+export function findCandidates(q: string, cands: LineCandidate[], max = 6): { list: LineCandidate[]; confident: boolean } {
+  const text = String(q ?? "").trim().slice(0, 80);
+  const moM = /\bMO[-\w/]*\d[-\w/]*/i.exec(text);
+  const query = (moM ? text.replace(moM[0], " ") : text).replace(/\s+/g, " ").trim();
+  const p: ParsedReceive = { query, mo_no: moM ? moM[0].toUpperCase() : null, good: 0, bad: [], tokens: queryTokens(query) };
+  if (!p.tokens.length && !p.mo_no) return { list: [], confident: false };
+  const r = rankCandidates(p, cands, max);
+  if (r.list.length) return { list: r.list.map(({ score: _s, matched: _m, ...c }) => c), confident: r.confident };
+  return { list: suggestCandidates(p, cands, max), confident: false };
+}
+
+/** คำพิมพ์แก้ในกลุ่ม (เจ้าของเลือก 2026-12-20 ข้อ 6)
+ *   "แก้ WK44 25" / "แก้ 25" (ใบล่าสุด) → ตั้งจำนวนรวมใหม่ · "ย้าย WK44 WK45" / "ย้าย WK45" (ใบล่าสุด) → ใส่รหัสผิด ย้ายไปตัวที่ถูก
+ *   ต้องขึ้นต้นด้วยคำแก้/คำย้าย + มีรูปแบบครบ เท่านั้น (คุยทั่วไปที่มีคำว่า "แก้" ไม่นับ) */
+export type OrlEditCommand = { kind: "set"; code: string | null; qty: number } | { kind: "move"; code: string | null; to: string };
+export function parseEditText(raw: string, s: OrlSettings = ORL_DEFAULTS): OrlEditCommand | null {
+  const text = String(raw ?? "").replace(/\s+/g, " ").trim();
+  const startWith = (words: string[]) => [...words].sort((x, y) => y.length - x.length).find((w) => text.toLowerCase().startsWith(w.toLowerCase() + " "));
+  const ew = startWith(s.edit_words);
+  if (ew) {
+    const rest = text.slice(ew.length).trim().replace(new RegExp(`\\s*${alt(s.units)}$`, "i"), "").replace(/^เป็น\s*/, "");
+    const m = /^(?:(.+?)\s+(?:เป็น\s*)?)?(\d{1,5})$/.exec(rest);
+    if (!m) return null;
+    const qty = Number(m[2]);
+    if (!(qty >= 1)) return null;
+    return { kind: "set", code: m[1]?.trim() || null, qty };
+  }
+  const mw = startWith(s.move_words);
+  if (mw) {
+    const parts = text.slice(mw.length).trim().replace(/\s*(?:→|->|ไป(?:เป็น)?)\s*/g, " ").split(" ").filter(Boolean);
+    if (!parts.length || parts.length > 4) return null;
+    if (parts.length === 1) return { kind: "move", code: null, to: parts[0] };
+    return { kind: "move", code: parts[0], to: parts.slice(1).join(" ") };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- ปุ่ม (postback)
 
 /** a=รับเท่าที่รอ (กรอกเกิน) · p=เลือกตัวที่ v · y=ใช่ตัวนี้ · n=ไม่ใช่ · x=ยกเลิก · o=เปิดขาย(ยังไม่ตรวจ/หรือ QC+ขาย) · c=ตรวจแล้วดีหมด+ขาย · k=รับเข้า QC อย่างเดียว · u=ย้อนใบ */

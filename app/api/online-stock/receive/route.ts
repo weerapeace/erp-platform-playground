@@ -19,6 +19,7 @@ import { loadLineGroupSetup } from "@/lib/line-intake";
 import { ONLINE_RECEIVE_LINE_SLOT, analyzeText } from "@/lib/online-receive-line";
 import { ORL_DEFAULTS, cleanOrlSettings, validateOrlSettings } from "@/lib/online-receive-line-settings";
 import { loadOrlSettings, saveOrlSettings, loadOrlLog, loadLineCandidates, loadSampleCandidates } from "@/lib/online-receive-line-server";
+import { loadReceiptInfo, reduceLimit, editAdd, editReduce, editMove } from "@/lib/online-receive-edit";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -200,6 +201,7 @@ export async function GET(request: NextRequest) {
       recent: [
         ...recs.map((x) => ({ batch: x.id, receipt_id: x.id, kind: "qc" as const, at: x.created_at, actor: x.metadata?.actor ?? null, undone: recUndone.has(x.id),
           source: x.metadata?.source ?? "web", to_online: !!x.metadata?.online_moved, presale: !!x.metadata?.presale, checked: !!x.metadata?.check,
+          edited: (x.metadata?.edits ?? []).length, moved_to: x.metadata?.moved_to ?? null, moved_from: x.metadata?.moved_from ?? null,
           bad: (x.metadata?.bad ?? []).reduce((s2, b) => s2 + num(b.qty), 0),
           lines: [{ sku_id: x.metadata?.sku_id, code: x.metadata?.sku ?? "", name: x.metadata?.name ?? "", qty: num(x.metadata?.good), mo_no: x.metadata?.mo_no ?? null }] })),
         ...[...batches.values()].map((b) => ({ ...b, kind: "transfer" as const })),
@@ -219,7 +221,8 @@ export async function GET(request: NextRequest) {
  *   { action:"presale_check", receipt_id, good, bad } → ตรวจ QC ใบที่เปิดขายไปแล้ว · { action:"presale_check_undo", receipt_id }
  *   ⚙️ บอทไลน์ (แอดมิน): GET ?bot=1 · bot_save {settings} (ค่าเดิมเข้าประวัติ 10 รุ่น + audit) · bot_test {text, settings} (ลองพิมพ์)
  *   🧪 โหมดทดลอง (ไม่แตะสต็อก · สิทธิ์ดูหน้านี้พอ): trial_receive {mo_id, good, bad, to_online, presale} · trial_check {receipt_id, good, bad} · trial_check_undo · trial_clear {ids|"all", restore}
- *   สิทธิ์: รับเข้า QC (qc.receive) + ย้ายเข้าออนไลน์/ย้อน ต้องปรับสต็อก (stock.adjust)
+ *   ✏️ แก้ใบรับหลังบันทึก (หัวหน้า · lib/online-receive-edit): qc_edit_info {receipt_id} → {qty, max_reduce, why_reduce, …} · qc_edit {receipt_id, kind:add|reduce|move, qty, to_mo_id}
+ *   สิทธิ์: รับเข้า QC (qc.receive) + ย้ายเข้าออนไลน์/ย้อน/แก้ ต้องปรับสต็อก (stock.adjust)
  */
 export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
@@ -240,7 +243,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ...(await loadOrlSettings(adminB)), current, error: null });
     } catch (e) { return NextResponse.json({ error: (e as Error).message ?? String(e) }, { status: 400 }); }
   }
-  if (!["qc_receive", "qc_undo", "presale", "presale_check", "presale_check_undo"].includes(action)) {
+  if (!["qc_receive", "qc_undo", "presale", "presale_check", "presale_check_undo", "qc_edit_info", "qc_edit"].includes(action)) {
     if (!["trial_receive", "trial_check", "trial_check_undo", "trial_clear"].includes(action)) return NextResponse.json({ error: "ไม่รู้จัก action" }, { status: 400 });
     const deniedT = await guardApi(request, "stock.view"); if (deniedT) return deniedT;
     const { data: { user: u } } = await supabaseFromRequest(request).auth.getUser();
@@ -265,6 +268,22 @@ export async function POST(request: NextRequest) {
   const admin = supabaseAdmin();
   try {
     if (action === "qc_undo") return NextResponse.json({ ...(await undoQcReceive(admin, actor, String(body.receipt_id ?? ""))), error: null });
+    if (action === "qc_edit_info") {
+      const info = await loadReceiptInfo(admin, String(body.receipt_id ?? ""));
+      const lim = await reduceLimit(admin, info);
+      const m = info.meta;
+      return NextResponse.json({ receipt_id: info.id, trial: info.trial, undone: info.undone, mo_id: m.mo_id, mo_no: m.mo_no, code: m.sku, name: m.name, qty: m.online_moved || m.good,
+        bad: m.bad.reduce((x, b) => x + num(b.qty), 0), checked: !!m.check, presale: !!m.presale, to_online: !!m.online_moved, max_reduce: lim.max, why_reduce: lim.why, edits: m.edits ?? [], error: null });
+    }
+    if (action === "qc_edit") {
+      const rid0 = String(body.receipt_id ?? ""); const kind = String(body.kind ?? "");
+      const r = kind === "add" ? await editAdd(admin, actor, rid0, num(body.qty))
+        : kind === "reduce" ? await editReduce(admin, actor, rid0, num(body.qty))
+        : kind === "move" ? await editMove(admin, actor, rid0, String(body.to_mo_id ?? ""), body.qty == null ? undefined : num(body.qty))
+        : null;
+      if (!r) return NextResponse.json({ error: "ไม่รู้จักการแก้นี้" }, { status: 400 });
+      return NextResponse.json({ receipt_id: r.receipt_id, from: r.from, to: r.to, code: r.code, from_code: r.from_code ?? null, problems: r.problems, error: null });
+    }
     const bad: QcBad[] = (Array.isArray(body.bad) ? body.bad : []).map((b) => ({ reason: String((b as Record<string, unknown>).reason ?? "ไม่ระบุ").slice(0, 80), qty: num((b as Record<string, unknown>).qty) })).filter((b) => b.qty > 0);
     const rid = String(body.receipt_id ?? "");
     if (action === "presale") return NextResponse.json({ ...(await qcReceiveToOnline(admin, actor, { mo_id: String(body.mo_id ?? ""), good: num(body.qty), bad: [], to_online: true, source: "web", presale: true })), error: null });

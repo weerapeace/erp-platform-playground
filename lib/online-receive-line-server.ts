@@ -22,9 +22,9 @@ import { ONLINE_RECEIVE_BRANDS, type QcBad } from "@/lib/online-receive";
 import { qcReceiveToOnline, undoQcReceive, trialReceive, trialClear, QC_RECEIPT_ACTION, TRIAL_RECEIPT, type QcReceiptMeta } from "@/lib/online-receive-server";
 import {
   ONLINE_RECEIVE_LINE_FOLDER, ONLINE_RECEIVE_LINE_SLOT, askSaleMessage, confirmItemMessage, isUndoText,
-  linkCardMessage, overQtyMessage, parseOrlData, parseQtyOnly, parseReceiveText, pickItemMessage, qtyLine, rankCandidates, receiveWithoutQty, sampleMoNo, splitPrefixes, suggestCandidates, undoQuick, type LineCandidate,
+  linkCardMessage, overQtyMessage, parseOrlData, parseQtyOnly, parseReceiveText, parseEditText, pickItemMessage, qtyLine, rankCandidates, receiveWithoutQty, sampleMoNo, splitPrefixes, suggestCandidates, undoQuick, type LineCandidate,
 } from "@/lib/online-receive-line";
-import { ORL_SETTINGS_SKEY, cleanOrlSettings, diffOrlSettings, fillMsg, validateOrlSettings, type OrlSettings } from "@/lib/online-receive-line-settings";
+import { ORL_SETTINGS_SKEY, cleanOrlSettings, diffOrlSettings, fillMsg, validateOrlSettings, orlEditUntil, orlEditWithin, type OrlSettings } from "@/lib/online-receive-line-settings";
 import { writeAudit } from "@/lib/audit";
 import { APPROVE_LIFF_ID } from "@/lib/approval-token";
 import { mentionsBot, stripBotMention, type RefTextMessage } from "@/lib/line-ref-bot";
@@ -149,7 +149,7 @@ export async function onlineQty(admin: Admin, code: string): Promise<number> {
 
 // ---------------------------------------------------------------- รายการที่ค้าง (ตาราง)
 
-const asSession = (r: Rec): Session => ({
+export const asSession = (r: Rec): Session => ({
   id: str(r.id), line_group_id: str(r.line_group_id), line_user_id: str(r.line_user_id), erp_user_id: str(r.erp_user_id) || null, sender_name: str(r.sender_name) || null,
   step: str(r.step) as Session["step"], good: num(r.good), bad: Array.isArray(r.bad) ? (r.bad as QcBad[]) : [],
   candidates: Array.isArray(r.candidates) ? (r.candidates as LineCandidate[]) : [], mo_id: str(r.mo_id) || null,
@@ -160,6 +160,8 @@ export async function loadSession(admin: Admin, id: string): Promise<Session | n
   if (error) throw new Error(error.message);
   return data ? asSession(data as Rec) : null;
 }
+/** ช่วงย้อนหลังที่ใช้ค้นใบที่ยังแก้ได้ (ทั้งวัน = 36 ชม. แล้วกรองด้วย orlEditUntil) */
+export const editWindowMs = (cfg: OrlSettings) => (cfg.edit_scope === "minutes" ? cfg.undo_minutes * 60_000 : 36 * 3600_000);
 /** รายการล่าสุดของคนนี้ในกลุ่มนี้ ภายในเวลายกเลิก (ตามขั้นที่ขอ · ตั้งได้) */
 async function latestSession(admin: Admin, gid: string, uid: string, steps: Session["step"][], windowMs: number): Promise<Session | null> {
   const since = new Date(Date.now() - windowMs).toISOString();
@@ -222,6 +224,8 @@ export const ORL_OUTCOME_LABEL: Record<string, { th: string; en: string }> = {
   chat: { th: "ไม่ใช่ข้อความรับของ — ไม่ตอบ", en: "Not a receiving message — silent" },
   no_qty_silent: { th: "ลืมจำนวน (ปิดการเตือน) — ไม่ตอบ", en: "Missing qty (reminder off) — silent" },
   no_qty: { th: "ลืมจำนวน — บอกให้ใส่", en: "Missing qty — asked" },
+  edit: { th: "แก้รายการหลังบันทึก", en: "Edited after saving" },
+  edit_no_match: { th: "คำแก้ — ไม่เจอใบที่ตรง", en: "Edit word — no matching receipt" },
   trial_help: { th: "ทดลองอ่านไม่ออก — บอกรูปแบบ", en: "Trial unreadable — showed format" },
   not_linked: { th: "ยังไม่ผูกไลน์", en: "LINE not linked" },
   no_perm: { th: "ไม่มีสิทธิ์", en: "No permission" },
@@ -286,13 +290,20 @@ async function handleText(admin: Admin, ev: OrlEvent, reply: Reply, cfg: OrlSett
   const triggered = sp.triggered || (cfg.mention_trigger && mentioned);
   const text = str(body);
   const win = cfg.undo_minutes * 60_000;
+  // คำแก้ในกลุ่ม "แก้ WK44 25" / "ย้าย WK44 WK45" (ไม่ต้องมีคำเรียก · ต้องเจอใบของคนพิมพ์เท่านั้นถึงตอบ)
+  const editCmd = parseEditText(text, cfg);
+  if (editCmd) {
+    const { orlHandleEditText } = await import("@/lib/online-receive-line-mini");
+    if (await orlHandleEditText(admin, { groupId: gid, userId: uid }, editCmd, cfg, reply)) return;
+  }
   if (!triggered) { await logEvent(admin, ev, { outcome: "no_trigger" }); return; }
   if (isUndoText(text, cfg)) {
-    const s = await latestSession(admin, gid, uid, ["done"], win);
+    const s0 = await latestSession(admin, gid, uid, ["done"], editWindowMs(cfg));
+    const s = s0 && orlEditUntil(s0.updated_at, cfg) > Date.now() ? s0 : null;
     if (!s?.receipt_id) {
       const open = await latestSession(admin, gid, uid, ["pick", "confirm_qc", "confirm_online", "need_qty"], win);
       if (open && await moveStep(admin, open.id, open.step, { step: "cancelled" })) { await reply([{ type: "text", text: "ยกเลิกรายการที่ค้างแล้วค่ะ" }]); return; }
-      await reply([{ type: "text", text: `ไม่มีใบที่ย้อนได้ (ย้อนในไลน์ได้ภายใน ${cfg.undo_minutes} นาที — เกินกว่านั้นย้อนที่แท็บ "รับแล้ว" ${pageLink()})` }]);
+      await reply([{ type: "text", text: `ไม่มีใบที่ย้อนได้ (ย้อนในไลน์ได้${orlEditWithin(cfg)} — เกินกว่านั้นให้หัวหน้าย้อนที่แท็บ "รับแล้ว" ${pageLink()})` }]);
       return;
     }
     await undoSession(admin, s, reply, cfg);
@@ -499,13 +510,13 @@ async function commit(admin: Admin, s: Session, c: LineCandidate, op: "o" | "c" 
   const vars = { รหัส: c.code, ดี: presale ? m.online_moved : m.good, จำนวน: qtyLine(m.good, m.bad) };
   const head = fillMsg(presale ? cfg.msgs.done_presale : op === "k" ? cfg.msgs.done_qc_only : cfg.msgs.done_qc_sale, vars);
   const warn = m.problems.length ? `\n⚠️ ${m.problems.slice(0, 2).join(" · ")}` : "";
-  await reply(wrap([{ type: "text", text: `${head}${warn}\n${fillMsg(cfg.msgs.undo_hint, { นาที: cfg.undo_minutes, ลิงก์: pageLink() })}`, quickReply: undoQuick(s.id) }]));
+  await reply(wrap([{ type: "text", text: `${head}${warn}\n${fillMsg(cfg.msgs.undo_hint, { นาที: cfg.undo_minutes, ภายใน: orlEditWithin(cfg), ลิงก์: pageLink() })}`, quickReply: undoQuick(s.id) }]));
   await logEvent(admin, { source: { groupId: s.line_group_id, userId: s.line_user_id } }, { text: `${c.code} ${qtyLine(m.good, m.bad)}`, outcome: "saved", name: s.sender_name, detail: op === "k" ? "QC" : presale ? "presale" : "qc+sale" });
 }
 
 async function undoSession(admin: Admin, s: Session, reply: Reply, cfg: OrlSettings): Promise<void> {
   if (!s.receipt_id) return;
-  if (Date.now() - Date.parse(s.updated_at) > cfg.undo_minutes * 60_000) { await reply([{ type: "text", text: `เกิน ${cfg.undo_minutes} นาทีแล้ว — ย้อนที่แท็บ "รับแล้ว" ${pageLink()}` }]); return; }
+  if (orlEditUntil(s.updated_at, cfg) < Date.now()) { await reply([{ type: "text", text: `เลยเวลาย้อนในไลน์แล้ว — ให้หัวหน้าย้อนที่แท็บ "รับแล้ว" ${pageLink()}` }]); return; }
   if (s.is_trial) {
     if (!(await moveStep(admin, s.id, "done", { step: "undone" }))) return;
     await trialClear(admin, [s.receipt_id]);
@@ -541,6 +552,6 @@ async function finishTrial(admin: Admin, s: Session, c: LineCandidate, op: strin
   const m = r.meta;
   const vars = { รหัส: c.code, ดี: m.online_moved || m.good, จำนวน: qtyLine(m.good, m.bad) };
   const head = `(ทดลอง) ${fillMsg(presale ? cfg.msgs.done_presale : op === "k" ? cfg.msgs.done_qc_only : cfg.msgs.done_qc_sale, vars)}`;
-  await reply(wrap([{ type: "text", text: `${head}\n🧪 ไม่ได้แตะสต็อกจริง · ดูได้ที่แท็บ "ทดลอง" ${pageLink()}?tab=trial\n${fillMsg(cfg.msgs.undo_hint, { นาที: cfg.undo_minutes, ลิงก์: "" }).trim()}`, quickReply: undoQuick(s.id) }]));
+  await reply(wrap([{ type: "text", text: `${head}\n🧪 ไม่ได้แตะสต็อกจริง · ดูได้ที่แท็บ "ทดลอง" ${pageLink()}?tab=trial\n${fillMsg(cfg.msgs.undo_hint, { นาที: cfg.undo_minutes, ภายใน: orlEditWithin(cfg), ลิงก์: "" }).trim()}`, quickReply: undoQuick(s.id) }]));
   await logEvent(admin, { source: { groupId: s.line_group_id, userId: s.line_user_id } }, { text: `${c.code} ${qtyLine(m.good, m.bad)}`, trial: true, outcome: "saved", name: s.sender_name, detail: c.sample ? "sample" : null });
 }

@@ -22,7 +22,7 @@ import {
 } from "@/lib/online-receive-line-settings";
 
 type Tab = "group" | "words" | "steps" | "msgs" | "test" | "history";
-type WordKey = "triggers" | "trial_words" | "good_words" | "bad_words" | "units" | "undo_words" | "filler_words";
+type WordKey = "triggers" | "trial_words" | "good_words" | "bad_words" | "units" | "undo_words" | "filler_words" | "edit_words" | "move_words";
 type LogRow = { created_at: string; sender_name: string | null; text: string | null; is_trial: boolean; outcome: string; detail: string | null };
 type Hist = { at: string; by: string | null; settings: OrlSettings };
 type TestOut = { lines: { tone: "ok" | "warn" | "info" | "stop"; th: string; en: string }[]; reply: string | null; errors: { th: string; en: string }[] };
@@ -135,6 +135,8 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
     { k: "bad_words", th: "คำบอกของเสีย", en: "Defect words", hint: ["คำ + ตัวเลข + สาเหตุ เช่น “เสีย 1 ด้ายหลุด”", "Word + number + reason, e.g. “เสีย 1 loose thread”"] },
     { k: "units", th: "หน่วย", en: "Units", hint: ["ตัวเลข + หน่วย = จำนวนของดี เช่น “100 ใบ”", "Number + unit = good quantity, e.g. “100 ใบ”"] },
     { k: "undo_words", th: "คำยกเลิก", en: "Undo words", hint: ["พิมพ์คำนี้คำเดียว = ย้อนใบล่าสุดของตัวเอง", "Typing just this word undoes your last receipt"] },
+    { k: "edit_words", th: "คำแก้จำนวน", en: "Edit words", hint: ["คำ + รหัส + จำนวนรวมใหม่ เช่น “แก้ WK44 25” (ใบของตัวเองที่ยังแก้ได้)", "Word + code + new total, e.g. “แก้ WK44 25”"] },
+    { k: "move_words", th: "คำย้ายรหัส", en: "Move words", hint: ["ใส่รหัสผิด: คำ + รหัสเดิม + รหัสที่ถูก เช่น “ย้าย WK44 WK45”", "Wrong code: word + old + correct, e.g. “ย้าย WK44 WK45”"] },
     { k: "filler_words", th: "คำที่ตัดทิ้งก่อนค้นสินค้า", en: "Ignored words", hint: ["คำพูดทั่วไปที่ไม่ใช่ชื่อสินค้า เช่น ค่ะ ครับ", "Filler words that aren't product names"] },
   ];
 
@@ -220,7 +222,14 @@ export function OrlBotSettings({ onClose, initialTab = "words" }: { onClose: () 
         {toggle("bare_number", "เลขโดด ๆ หลังรหัส = จำนวน", "Bare number after code = quantity", ["เช่น “WK44 30” = รับ 30 (ไม่ต้องมีคำว่าเข้า)", "e.g. “WK44 30” = receive 30 (no keyword needed)"])}
         {toggle("trial_no_perm", "โหมดทดลอง ไม่ต้องมีสิทธิ์", "Trial needs no permission", ["ใครผูกไลน์ก็ลองได้ (ฝึกพนักงาน)", "Anyone with LINE linked can practise"])}
         <div className="flex items-center gap-2 py-2 border-t border-slate-100 text-sm">{t("ใบตัวอย่าง MO-ทดลอง", "Sample trial orders")} {numSel("sample_count", [0, 1, 2, 3, 4, 5, 6, 8, 10])}</div>
-        <div className="flex items-center gap-2 py-2 border-t border-slate-100 text-sm">{t("ยกเลิกในไลน์ได้ภายใน", "Undo in LINE within")} {numSel("undo_minutes", [1, 3, 5, 10, 15, 30, 60, 120])} {t("นาที", "min")}</div>
+        <div className="flex flex-wrap items-center gap-2 py-2 border-t border-slate-100 text-sm">{t("พนักงานแก้/ย้อนในไลน์ได้", "Staff can edit/undo in LINE")}
+          <select value={form.edit_scope} onChange={(e) => set("edit_scope", e.target.value === "minutes" ? "minutes" : "day")} className="h-8 border border-slate-200 rounded-md px-2 text-sm">
+            <option value="day">{t("ถึงเที่ยงคืนวันที่รับ", "Until midnight of that day")}</option>
+            <option value="minutes">{t("ตามนาทีที่ตั้ง", "For set minutes")}</option>
+          </select>
+          {form.edit_scope === "minutes" && <>{numSel("undo_minutes", [1, 3, 5, 10, 15, 30, 60, 120])} {t("นาที", "min")}</>}
+          <span className="block w-full text-xs text-slate-500">{t("เพิ่ม / ลด / เปลี่ยนรหัส / ย้อนทั้งใบ — เฉพาะคนที่ลงรายการ · เลยเวลา = หัวหน้าแก้ที่แท็บ “รับแล้ว”", "Add / reduce / change code / undo — only the person who entered it · after that, a lead edits in the Received tab")}</span>
+        </div>
       </div>
     );
   } else if (tab === "msgs") {

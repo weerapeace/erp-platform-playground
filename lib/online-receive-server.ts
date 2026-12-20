@@ -43,7 +43,12 @@ export type QcReceiptMeta = {
   presale?: boolean;
   check?: PresaleCheck | null;
   overdue_notified_at?: string | null;
+  /** แก้หลังบันทึก (เพิ่ม/ลด/ย้ายรหัส · lib/online-receive-edit) */
+  edits?: ReceiptEdit[];
+  moved_to?: string | null;
+  moved_from?: string | null;
 };
+export type ReceiptEdit = { kind: "add" | "reduce" | "move"; qty: number; from: number; to: number; at: string; by: string | null; to_code?: string; to_receipt?: string | null; problems?: string[] };
 
 const json = async (res: Response) => (await res.json().catch(() => ({}))) as { error?: string | null; items?: { id: string; status: string; qty: number }[]; audit_id?: string; item_id?: string };
 
@@ -67,9 +72,19 @@ async function defaultShelf(admin: Admin): Promise<string | null> {
  * รับ + ผ่าน QC ใบสั่งงานเดียว · to_online = ย้ายของดีเข้าคลังออนไลน์ต่อเลย
  * คืน receipt_id (ใช้ย้อน) · problems = ขั้นที่ไม่สำเร็จ (ขั้น QC ทำแล้วจะไม่ถูกย้อนเอง — คนกดย้อนได้จากแท็บ "รับแล้ว")
  */
-export async function qcReceiveToOnline(admin: Admin, actor: ReceiveActor, opts: {
-  mo_id: string; good: number; bad: QcBad[]; to_online: boolean; source: "web" | "line"; attachments?: string[]; presale?: boolean;
-}): Promise<{ receipt_id: string | null; meta: QcReceiptMeta }> {
+export async function qcReceiveToOnline(admin: Admin, actor: ReceiveActor, opts: QcReceiveOpts): Promise<{ receipt_id: string | null; meta: QcReceiptMeta }> {
+  const meta = await runQcReceive(admin, actor, opts);
+  const receipt_id = await writeAuditId(admin, {
+    action: QC_RECEIPT_ACTION, entityType: "manufacturing_orders", entityId: meta.mo_id, actorId: actor.id, actorName: actor.name,
+    metadata: { ...meta, changes: [{ field: meta.mo_no, old: null, new: `${meta.presale ? "เปิดขายก่อนตรวจ " : ""}QC ดี ${meta.good} เสีย ${meta.bad.reduce((s, b) => s + b.qty, 0)}${meta.online_moved ? ` · ออนไลน์ +${meta.online_moved}` : ""}` }] },
+  });
+  return { receipt_id, meta };
+}
+
+export type QcReceiveOpts = { mo_id: string; good: number; bad: QcBad[]; to_online: boolean; source: "web" | "line"; attachments?: string[]; presale?: boolean; extra?: Partial<QcReceiptMeta> };
+
+/** ขั้นรับจริง (QC → ออกจากชั้น → เข้าออนไลน์) ไม่จดใบรับ — ใช้ร่วมกับ "เพิ่มจำนวน" ที่รวมเข้าใบเดิม */
+export async function runQcReceive(admin: Admin, actor: ReceiveActor, opts: QcReceiveOpts): Promise<QcReceiptMeta> {
   const { data: mo, error: moErr } = await admin.from("manufacturing_orders").select("id, mo_no, product_sku").eq("id", opts.mo_id).maybeSingle();
   if (moErr) throw new Error(moErr.message);
   if (!mo?.mo_no || !mo.product_sku) throw new Error("ไม่พบใบสั่งงาน");
@@ -92,6 +107,7 @@ export async function qcReceiveToOnline(admin: Admin, actor: ReceiveActor, opts:
     slips: [], good_items: [], defect_items: [], ship_audits: [], transfer_batch: null, online_moved: 0, problems: [],
     ...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
     ...(opts.presale ? { presale: true, check: null } : {}),
+    ...(opts.extra ?? {}),
   };
 
   // 1) รับเข้าโกดัง QC ต่อใบจ่ายงาน
@@ -117,12 +133,7 @@ export async function qcReceiveToOnline(admin: Admin, actor: ReceiveActor, opts:
       }
     } else meta.problems.push(`เข้าออนไลน์: ${tr.skipped[0]?.error ?? "ไม่สำเร็จ"} — ของดียังอยู่บนชั้นโกดัง QC`);
   }
-
-  const receipt_id = await writeAuditId(admin, {
-    action: QC_RECEIPT_ACTION, entityType: "manufacturing_orders", entityId: mo.id, actorId: actor.id, actorName: actor.name,
-    metadata: { ...meta, changes: [{ field: mo.mo_no, old: null, new: `${meta.presale ? "เปิดขายก่อนตรวจ " : ""}QC ดี ${meta.good} เสีย ${meta.bad.reduce((s, b) => s + b.qty, 0)}${meta.online_moved ? ` · ออนไลน์ +${meta.online_moved}` : ""}` }] },
-  });
-  return { receipt_id, meta };
+  return meta;
 }
 
 /** ย้อนใบรับ: โอนออนไลน์ → FG · ของกลับขึ้นชั้น QC · ดึงกลับไปรอ QC (คืนยอดสต็อก/ยอดรับเข้า QC ตามเดิม) */
@@ -158,7 +169,7 @@ export async function undoQcReceive(admin: Admin, actor: ReceiveActor, receiptId
 
 // ───────────────────────── เปิดขายก่อน ตรวจ QC ทีหลัง ─────────────────────────
 
-async function loadReceipt(admin: Admin, receiptId: string): Promise<QcReceiptMeta> {
+export async function loadReceipt(admin: Admin, receiptId: string): Promise<QcReceiptMeta> {
   const { data: a, error } = await admin.from("audit_logs").select("id, action, metadata").eq("id", receiptId).maybeSingle();
   if (error) throw new Error(error.message);
   if (!a || a.action !== QC_RECEIPT_ACTION) throw new Error("ไม่พบใบรับนี้");
@@ -166,11 +177,11 @@ async function loadReceipt(admin: Admin, receiptId: string): Promise<QcReceiptMe
   if ((prev ?? []).length) throw new Error("ใบรับนี้ย้อนไปแล้ว");
   return a.metadata as QcReceiptMeta;
 }
-const saveReceiptMeta = async (admin: Admin, receiptId: string, meta: QcReceiptMeta) => {
+export const saveReceiptMeta = async (admin: Admin, receiptId: string, meta: QcReceiptMeta) => {
   const { error } = await admin.from("audit_logs").update({ metadata: meta }).eq("id", receiptId);
   if (error) throw new Error(error.message);
 };
-async function onlineQtyOf(admin: Admin, skuId: string): Promise<number> {
+export async function onlineQtyOf(admin: Admin, skuId: string): Promise<number> {
   const { data: wh } = await admin.from("erp_playground_warehouses").select("id").eq("code", "WH-ONLINE").maybeSingle();
   if (!wh?.id) return 0;
   const { data } = await admin.from("erp_playground_stock_balances").select("qty_on_hand").eq("warehouse_id", wh.id).eq("product_id", skuId).maybeSingle();
@@ -306,13 +317,13 @@ export async function trialReceive(admin: Admin, actor: ReceiveActor, opts: {
   return { receipt_id, meta };
 }
 
-async function loadTrial(admin: Admin, id: string): Promise<TrialMeta> {
+export async function loadTrial(admin: Admin, id: string): Promise<TrialMeta> {
   const { data, error } = await admin.from("audit_logs").select("action, metadata").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data || data.action !== TRIAL_RECEIPT) throw new Error("ไม่พบใบทดลองนี้");
   return data.metadata as TrialMeta;
 }
-const saveTrial = async (admin: Admin, id: string, meta: TrialMeta) => {
+export const saveTrial = async (admin: Admin, id: string, meta: TrialMeta) => {
   const { error } = await admin.from("audit_logs").update({ metadata: meta }).eq("id", id);
   if (error) throw new Error(error.message);
 };

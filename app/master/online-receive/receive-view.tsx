@@ -19,6 +19,7 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { ScanInput } from "@/components/scan-input";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { OrlBotSettings } from "@/components/online-receive/bot-settings";
+import { ReceiptEditModal } from "@/components/online-receive/receipt-edit-modal";
 import { Icon } from "@/components/icon";
 import { ToneChip } from "@/components/tone-chip";
 import { LoadingState, ErrorState, EmptyState } from "@/components/state-views";
@@ -32,7 +33,7 @@ type Wh = { id: string; code: string; name: string };
 type MoRow = { mo_id: string; mo_no: string; status: string | null; created_at: string; sku_id: string; code: string; name: string; image_url: string | null; brand_id: string | null;
   ordered: number; qc_good: number; online_in: number; fg_available: number; online_now: number; ready: number; qc_pending: number };
 type FgRow = { sku_id: string; code: string; name: string; image_url: string | null; brand_id: string | null; fg_available: number; online_now: number };
-type Batch = { batch: string; at: string; actor: string | null; undone: boolean; kind?: "qc" | "transfer"; receipt_id?: string; bad?: number; source?: string; to_online?: boolean; presale?: boolean; checked?: boolean; lines: { sku_id: string; code: string; name: string; qty: number; mo_no: string | null }[] };
+type Batch = { batch: string; at: string; actor: string | null; undone: boolean; kind?: "qc" | "transfer"; receipt_id?: string; bad?: number; source?: string; to_online?: boolean; presale?: boolean; checked?: boolean; edited?: number; moved_to?: string | null; moved_from?: string | null; lines: { sku_id: string; code: string; name: string; qty: number; mo_no: string | null }[] };
 /** เปิดขายแล้ว รอ QC ตรวจ (ใบรับ presale ที่ยังไม่ตรวจ) */
 type PresaleRow = { receipt_id: string; at: string; mo_id: string; mo_no: string; sku_id: string; code: string; name: string; qty: number; source: string; actor: string | null; image_url: string | null; brand_id: string | null; online_now: number; trial?: boolean };
 /** 🧪 ใบทดลอง (ไลน์ขึ้นต้น "ทดลอง" / หน้าเว็บโหมดทดลอง) — ไม่แตะสต็อก */
@@ -69,6 +70,7 @@ export function OnlineReceiveView() {
   const [saving, setSaving] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);       // มือถือ: ป๊อปตะกร้า
   const [undoTarget, setUndoTarget] = useState<Batch | null>(null);
+  const [editTarget, setEditTarget] = useState<string | null>(null);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
   const [qcTarget, setQcTarget] = useState<MoRow | null>(null);    // ป๊อป รับ + ผ่าน QC (ไล่ขั้น)
   const [qcForm, setQcForm] = useState<QcForm>({ good: "0", bad: [], toOnline: true });
@@ -623,8 +625,11 @@ export function OnlineReceiveView() {
                 : <ToneChip tone="warning">{t("ผ่าน QC ที่หน้านี้", "Passed QC here")}{b.bad ? ` · ${t("เสีย", "defect")} ${b.bad}` : ""}</ToneChip>)}
               {b.kind === "qc" && !b.to_online && <ToneChip tone="neutral">{t("ยังไม่เข้าออนไลน์", "Not moved online")}</ToneChip>}
               {b.source === "line" && <ToneChip tone="success">{t("จากไลน์", "From LINE")}</ToneChip>}
+              {!!b.edited && <ToneChip tone="info">{t(`แก้แล้ว ${b.edited} ครั้ง`, `Edited ${b.edited}×`)}</ToneChip>}
+              {b.moved_from && <ToneChip tone="info">{t("ย้ายมาจากรหัสผิด", "Moved from a wrong code")}</ToneChip>}
               <span className="flex-1" />
-              {b.undone ? <ToneChip tone="neutral">{t("ย้อนแล้ว", "Undone")}</ToneChip>
+              {!b.undone && b.kind === "qc" && b.receipt_id && <button type="button" onClick={() => setEditTarget(b.receipt_id ?? null)} disabled={!canTransfer || !canQc} title={t("เพิ่ม / ลด / เปลี่ยนรหัส", "Add / reduce / change code")} className="h-8 px-3 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1 disabled:opacity-50"><Icon value="i:edit" />{t("แก้ไข", "Edit")}</button>}
+              {b.undone ? <ToneChip tone="neutral">{b.moved_to ? t("ย้ายรหัสแล้ว", "Moved") : t("ย้อนแล้ว", "Undone")}</ToneChip>
                 : <button type="button" onClick={() => setUndoTarget(b)} disabled={!canTransfer || (b.kind === "qc" && !canQc)} className="h-8 px-3 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1 disabled:opacity-50"><Icon value="i:arrow-back-up" />{t("ย้อนกลับ", "Undo")}</button>}
             </div>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -706,6 +711,11 @@ export function OnlineReceiveView() {
           title={t("ตะกร้ารับเข้า", "Receive cart")} description={t("ตรวจจำนวน แล้วกดบันทึก", "Check quantities, then save")}>
           {cartPanel}
         </ERPModal>
+      )}
+
+      {editTarget && (
+        <ReceiptEditModal receiptId={editTarget} mos={(data?.mo ?? []).map((m) => ({ mo_id: m.mo_id, mo_no: m.mo_no, code: m.code, name: m.name, qc_pending: m.qc_pending }))}
+          onClose={() => setEditTarget(null)} onDone={() => load()} />
       )}
 
       {undoTarget && (
