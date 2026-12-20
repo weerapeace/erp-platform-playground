@@ -85,6 +85,7 @@ export type Permission =
   | "learn.view" | "learn.manage"   // 🎓 ศูนย์เรียนรู้ (/misc/learn · แอปงานอื่นๆ)
   | "shop_planner.view" | "shop_planner.edit"   // 🛋️ จัดร้าน ผัง 2D/3D (/misc/shop-planner · แอปงานอื่นๆ)
   | "box_studio.view" | "box_studio.edit"   // 📦 ออกแบบบล็อกตัดกล่อง (/misc/box-studio · แอปงานอื่นๆ)
+  | "box_studio.cost_view" | "box_studio.cost_edit"   // 💰 ต้นทุน/ตารางราคากล่อง (Box Studio รอบ 4 · ข้อมูลอ่อนไหว)
   | "network_map.view" | "network_map.edit"     // 🌐 ผังอินเทอร์เน็ต (/misc/network-map · แอปงานอื่นๆ)
   | "models3d.view" | "models3d.upload" | "models3d.manage"   // คลังโมเดล 3D กลาง (คลังไฟล์กลาง → โมเดล 3D · 2026-12-11)
   | "short_links.create" | "short_links.manage"   // ลิงก์สั้น louismontini.co.th/go/ (lib/short-links)

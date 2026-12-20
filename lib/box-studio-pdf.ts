@@ -59,7 +59,7 @@ export async function buildPdf11(g: Generated, opts: { title: string; layers?: L
 }
 
 /** ข้อความไทยเป็นภาพ (canvas) — คืน dataURL + ขนาด มม. */
-function thaiGuideImage(lines: { text: string; size?: number; bold?: boolean; color?: string; gap?: number }[], widthMm: number, snapshot?: string | null): Promise<{ url: string; hMm: number }> {
+export function thaiGuideImage(lines: { text: string; size?: number; bold?: boolean; color?: string; gap?: number }[], widthMm: number, snapshot?: string | null): Promise<{ url: string; hMm: number }> {
   const pxPerMm = 8;
   const W = Math.round(widthMm * pxPerMm);
   const font = (s: number, b?: boolean) => `${b ? "600 " : ""}${s * pxPerMm}px Sarabun, "Noto Sans Thai", Tahoma, sans-serif`;

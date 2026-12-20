@@ -23,7 +23,7 @@ import { STATUS_CLS } from "./box-app";
 import { downloadText, fmtWhen, type ProjectVersion } from "./use-box-studio";
 
 const LAYER_KEY = "box-studio.layers";
-function useLayerProfile(): [LayerProfile, (l: LayerProfile) => void] {
+export function useLayerProfile(): [LayerProfile, (l: LayerProfile) => void] {
   const [l, setL] = useState<LayerProfile>(DEFAULT_LAYERS);
   useEffect(() => { try { const s = localStorage.getItem(LAYER_KEY); if (s) setL({ ...DEFAULT_LAYERS, ...JSON.parse(s) }); } catch { /* ไม่มี */ } }, []);
   return [l, (v) => { setL(v); try { localStorage.setItem(LAYER_KEY, JSON.stringify(v)); } catch { /* เต็ม */ } }];

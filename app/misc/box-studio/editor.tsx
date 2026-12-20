@@ -24,12 +24,13 @@ import { ParamsPanel } from "./params-panel";
 import { FlatView, type Selection } from "./flat-view";
 import { Fold3D } from "./fold-3d";
 import { ExportPanel, ImportJsonButton, TrialsPanel, VersionsPanel } from "./export-panel";
+import { NestingPanel } from "./nesting-panel";
 import { STATUS_CLS } from "./box-app";
 import { bsCall, type ProjectFull, type ProjectVersion } from "./use-box-studio";
-import { STATUS_LABEL } from "@/lib/box-studio";
+import { STATUS_LABEL, TEMPLATE_META } from "@/lib/box-studio";
 
 type MobileTab = "size" | "flat" | "3d" | "export";
-type BottomTab = "summary" | "issues" | "export" | "trials" | "versions";
+type BottomTab = "summary" | "issues" | "export" | "nest" | "trials" | "versions";
 
 /** คลิกแผงใน 3D/2D → ช่องที่เกี่ยวข้อง */
 const PANEL_FIELD: Record<string, keyof BoxParams> = {
@@ -321,6 +322,9 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
       {canEdit && !viewing && <ImportJsonButton onDoc={(d) => { change(() => d); toast.success(t("นำเข้าแล้ว — ตรวจแล้วกดบันทึก", "Imported — review and save")); }} />}
     </div>
   );
+  // รอบ 4: จัดลงแผ่น + ต้นทุน + ใบสรุปส่งร้าน (อ่านแค่ g.parts → ใช้ได้กับทุกแบบ)
+  const nestBox = <NestingPanel doc={shown} g={g} name={proj.name} version={proj.version} projectId={proj.id} canExport={!stale && !lost.length} phone={phone}
+    styleLabel={TEMPLATE_META[shown.templateId] ? t(TEMPLATE_META[shown.templateId].th, TEMPLATE_META[shown.templateId].en) : shown.templateId} />;
   const trialsBox = <TrialsPanel trials={proj.trials} status={proj.status} version={proj.version} readOnly={!canEdit}
     onSave={saveTrials} onStatus={(s) => void setStatus(s)} onUseSlotSpan={(v) => { change((d) => ({ ...d, options: { ...d.options, measuredSlotSpan: v } })); toast.success(t(`ใช้ก้นร่อง ${v} มม. — แผ่นกั้นกว้าง ${round(v - doc.parameters.clearance, 2)} มม. (ยังไม่บันทึก)`, `Using slot span ${v} mm (not saved yet)`)); }} />;
   const versionsBox = <VersionsPanel versions={proj.versions} current={proj.version} viewing={viewing?.v.version ?? null} onOpen={(v) => void openVersion(v)} />;
@@ -329,6 +333,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     { k: "summary", th: "สรุปและรายการชิ้น", en: "Summary and parts" },
     { k: "issues", th: "ข้อผิดพลาด", en: "Problems", badge: errors.length + warnings.length + lost.length, tone: errors.length || lost.length ? "bg-rose-500" : "bg-amber-500" },
     { k: "export", th: "ส่งออก", en: "Export" },
+    { k: "nest", th: "จัดแผ่น · ต้นทุน", en: "Sheet · Cost" },
     { k: "trials", th: "ผลทดลอง", en: "Trials", badge: proj.trials.length, tone: "bg-slate-400" },
     { k: "versions", th: "เวอร์ชัน", en: "Versions", badge: proj.versions.length, tone: "bg-slate-400" },
   ];
@@ -358,6 +363,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
         <div className={mtab === "export" ? "space-y-3" : "hidden"}>
           <Card title={t("ข้อผิดพลาด", "Problems")}>{issuesList}</Card>
           <Card title={t("ส่งออก", "Export")}>{exportBox}</Card>
+          <Card title={t("จัดแผ่น · ต้นทุน", "Sheet · Cost")}>{nestBox}</Card>
           <Card title={t("สรุปและรายการชิ้น", "Summary and parts")}>{summary}</Card>
           <Card title={t("ผลทดลอง", "Trials")}>{trialsBox}</Card>
           <Card title={t("เวอร์ชัน", "Versions")}>{versionsBox}</Card>
@@ -398,6 +404,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
           {btab === "summary" && summary}
           {btab === "issues" && issuesList}
           {btab === "export" && exportBox}
+          {btab === "nest" && nestBox}
           {btab === "trials" && trialsBox}
           {btab === "versions" && versionsBox}
         </div>
