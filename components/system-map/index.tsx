@@ -194,8 +194,7 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
       <div className={`bg-white border-b border-slate-200 pt-3 ${embed ? "px-3" : "px-3 sm:px-5"}`}>
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="min-w-0">
-            <h1 className={`${embed ? "text-base" : "text-lg"} font-bold text-slate-900 flex items-center gap-2`}><Icon value={deptDef.icon} />{t(`ผังระบบ · แผนก ${deptDef.label}`, `System map · ${deptDef.en}`)}</h1>
-            <p className="text-[12px] text-slate-500">{t("วางแผนว่าแผนกนี้ระบบต้องมีอะไร ของเข้า/ออกทางไหน · บันทึกอัตโนมัติ · ไม่กระทบระบบจริง", "Plan what this department's system needs and how work flows in and out · saves automatically · doesn't change the live system")}</p>
+            <h1 className={`${embed ? "text-base" : "text-lg"} font-bold text-slate-900 flex items-center gap-2`} title={t("วางแผนว่าแผนกนี้ระบบต้องมีอะไร ของเข้า/ออกทางไหน · บันทึกอัตโนมัติ · ไม่กระทบระบบจริง", "Plan what this department's system needs and how work flows in and out · saves automatically · doesn't change the live system")}><Icon value={deptDef.icon} />{t(`ผังระบบ · แผนก ${deptDef.label}`, `System map · ${deptDef.en}`)}</h1>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             {counts && (

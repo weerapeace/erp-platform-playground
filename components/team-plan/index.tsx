@@ -66,7 +66,7 @@ const QUADRANTS: Quadrant[] = ["do", "schedule", "delegate", "later"];
 const chip = "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] whitespace-nowrap";
 
 /** initialView = เปิดมุมมองนี้ก่อน (เช่น ฝังในปฏิทินรวม ?view=calendar) โดยไม่ทับค่าที่ผู้ใช้จำไว้ */
-export function TeamPlanBoard({ initialItemId, initialView }: { initialItemId?: string | null; initialView?: PlanView | null }) {
+export function TeamPlanBoard({ initialItemId, initialView, title }: { initialItemId?: string | null; initialView?: PlanView | null; title?: ReactNode }) {
   const { user, can } = useAuth();
   const toast = useToast();
   const me = user?.id ?? "";
@@ -190,13 +190,15 @@ export function TeamPlanBoard({ initialItemId, initialView }: { initialItemId?: 
     <div className="space-y-3">
       {/* แถบเครื่องมือ */}
       <div className="flex flex-wrap items-center gap-2">
+        {/* หัวหน้า (title) อยู่แถวเดียวกับแท็บ — เจ้าของสั่ง 2026-12-20 */}
+        {title && <h1 className="mr-1 text-xl font-bold text-slate-900">{title}</h1>}
         {/* role=tab + data-split-href → Ctrl+คลิก / Ctrl+ลาก แท็บ = แบ่งจอ เช่น ปฏิทินซ้าย กระดานขวา (components/split-screen) */}
         <div ref={tabsRef} role="tablist" className="relative inline-flex max-w-full overflow-x-auto rounded-lg border border-slate-200 [&>button]:shrink-0 [&>button]:whitespace-nowrap">
-          <button type="button" role="tab" aria-selected={view === "priority"} data-split-href="/tasks/plan?view=priority" title="Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "priority")} onClick={() => pickView("priority")}>ตามความด่วน</button>
-          <button type="button" role="tab" aria-selected={view === "matrix"} data-split-href="/tasks/plan?view=matrix" title="Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "matrix")} onClick={() => pickView("matrix")}>ตาราง 4 ช่อง</button>
+          <button type="button" role="tab" aria-selected={view === "priority"} data-split-href="/tasks/plan?view=priority" title="Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "priority")} onClick={() => pickView("priority")}>{tr("ตามความด่วน", "By urgency")}</button>
+          <button type="button" role="tab" aria-selected={view === "matrix"} data-split-href="/tasks/plan?view=matrix" title="Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "matrix")} onClick={() => pickView("matrix")}>{tr("ตาราง 4 ช่อง", "4-box matrix")}</button>
           {/* ปฏิทิน → ไปปฏิทินรวม (เจ้าของสั่ง 2026-11-20) · ถูกฝังอยู่ในหน้า /calendar เอง (iframe) = เปิดปฏิทินแผนงานในที่เดิม กันวนซ้อน */}
-          <button type="button" role="tab" aria-selected={view === "calendar"} data-split-href="/calendar?cal=all" title="ไปปฏิทินรวม (งานทีม · Task · คอนเทนต์ · ผลิต · ใบงาน · บิล) · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "calendar")} onClick={() => { if (typeof window !== "undefined" && window.self === window.top) window.location.assign("/calendar?cal=all"); else pickView("calendar"); }}><Icon name="calendar" /> ปฏิทิน</button>
-          <button type="button" role="tab" aria-selected={view === "board"} data-split-href="/tasks/plan?view=board" className={seg(view === "board")} onClick={() => pickView("board")} title="กระดานวางงานคู่กับใบงาน / SKU / งาน / คอนเทนต์ · ลากเส้นผูกงาน · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)"><Icon name="magnet" /> กระดาน</button>
+          <button type="button" role="tab" aria-selected={view === "calendar"} data-split-href="/calendar?cal=all" title="ไปปฏิทินรวม (งานทีม · Task · คอนเทนต์ · ผลิต · ใบงาน · บิล) · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "calendar")} onClick={() => { if (typeof window !== "undefined" && window.self === window.top) window.location.assign("/calendar?cal=all"); else pickView("calendar"); }}><Icon name="calendar" /> {tr("ปฏิทิน", "Calendar")}</button>
+          <button type="button" role="tab" aria-selected={view === "board"} data-split-href="/tasks/plan?view=board" className={seg(view === "board")} onClick={() => pickView("board")} title="กระดานวางงานคู่กับใบงาน / SKU / งาน / คอนเทนต์ · ลากเส้นผูกงาน · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)"><Icon name="magnet" /> {tr("กระดาน", "Board")}</button>
           <button type="button" role="tab" aria-selected={view === "system"} data-split-href="/tasks/plan?view=system" className={seg(view === "system")} onClick={() => pickView("system")}
             title={tr("ผังวางแผนระบบ แผนกละผัง — มีอะไรแล้ว อะไรยังไม่มี · ทำเป็นงานได้ · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)", "System planning map per department — what exists, what's missing · turn boxes into tasks · Ctrl+click = open on the right (split screen)")}>
             <Icon value="i:sitemap" /> {tr("ผังวางแผนระบบ", "System map")}</button>
