@@ -114,6 +114,7 @@ export function ItemForm({ item, defaultBoxId, data, write, onClose, onManage }:
           <label className="block"><span className={label}>{t("จำนวน", "Quantity")}</span><input className={input} inputMode="numeric" value={f.qty} onChange={(e) => set("qty", e.target.value.replace(/[^\d]/g, ""))} /></label>
         </div>
         <label className="block"><span className={label}>{t("หมายเหตุ", "Note")}</span><textarea className={`${input} h-20 py-2`} value={f.note} onChange={(e) => set("note", e.target.value)} placeholder={t("เช่น ยาว 1.8 ม. · ให้น้องยืมอยู่", "e.g. 1.8 m long · lent to my brother")} /></label>
+        {item && item.qty > 1 && !dirty && <SplitMoveRow item={item} data={data} write={write} onDone={onClose} />}
         {err && <p className="text-sm text-rose-600">{err}</p>}
       </div>
       <ConfirmDialog open={confirmDel} onClose={() => setConfirmDel(false)} variant="danger" confirmText={t("ย้ายไปถังขยะ", "Move to trash")}
@@ -125,6 +126,41 @@ export function ItemForm({ item, defaultBoxId, data, write, onClose, onManage }:
 }
 
 // ── ลิ้นชักจัดการ: กล่อง/ชั้น · สถานะ · ถังขยะ ──
+/** ย้ายบางส่วน (เจ้าของเลือกรอบ 2): "ย้าย 2 จาก 5 ไปกล่อง E-02" → แยกเป็นรายการใหม่ · ย้อนได้จากแถบแจ้งผล */
+function SplitMoveRow({ item, data, write, onDone }: { item: StuffItem; data: StuffData; write: Write; onDone: () => void }) {
+  const t = useT();
+  const { lang } = useLang();
+  const others = data.boxes.filter((b) => b.id !== item.box_id);
+  const [qty, setQty] = useState("1");
+  const [to, setTo] = useState(others[0]?.id ?? "");
+  const [busy, setBusy] = useState(false);
+  const n = Number(qty);
+  const okQty = Number.isInteger(n) && n >= 1 && n <= item.qty;
+  const toName = to ? stuffName(data.boxes.find((b) => b.id === to) ?? { name: "" }, lang) : t("ไม่ระบุกล่อง", "no box");
+  const go = async () => {
+    if (!okQty || busy) return;
+    setBusy(true);
+    const ok = await write.moveSome(item.id, n, to || null, t(`ย้าย ${n} ชิ้นไป${toName}แล้ว`, `Moved ${n} to ${toName}`));
+    setBusy(false);
+    if (ok) onDone();
+  };
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <p className="mb-2 text-sm font-medium text-slate-700"><Icon name="arrows-split-2" /> {t("ย้ายบางส่วน", "Move some")}</p>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <input className="h-9 w-16 rounded-md border border-slate-300 bg-white px-2 text-center" inputMode="numeric" aria-label={t("จำนวนที่ย้าย", "How many")} value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d]/g, ""))} />
+        <span className="text-slate-500">{t(`จาก ${item.qty} ไปที่`, `of ${item.qty} to`)}</span>
+        <select className="h-9 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2" aria-label={t("กล่องปลายทาง", "Destination box")} value={to} onChange={(e) => setTo(e.target.value)}>
+          {others.map((b) => <option key={b.id} value={b.id}>{stuffName(b, lang)}</option>)}
+          {item.box_id && <option value="">{t("— ไม่ระบุกล่อง —", "— no box —")}</option>}
+        </select>
+        <button type="button" disabled={!okQty || busy || (!to && !item.box_id)} onClick={go} className="h-9 rounded-md bg-slate-800 px-3 font-medium text-white disabled:opacity-40">{busy ? t("กำลังย้าย…", "Moving…") : t("ย้าย", "Move")}</button>
+      </div>
+      <p className="mt-1.5 text-xs text-slate-500">{t("ย้ายไม่หมด = แยกเป็นอีกรายการในกล่องใหม่ · กดย้อนกลับได้", "Moving part makes a separate entry in the new box · undoable")}</p>
+    </div>
+  );
+}
+
 export function ManageDrawer({ tab, onTab, active, trash, write, onClose, onQr }: {
   tab: "boxes" | "statuses" | "trash"; onTab: (t: "boxes" | "statuses" | "trash") => void; active: StuffData; trash: StuffData; write: Write; onClose: () => void; onQr: (b: StuffBox) => void;
 }) {

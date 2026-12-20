@@ -219,3 +219,39 @@ export async function undoStuffAudit(admin: Admin, actorId: string, auditId: str
   if (!r.ok) return fail(r.error ?? "ย้อนไม่สำเร็จ");
   return { ok: true, entityType: row.entity_type, entityId: row.entity_id, name: String(row.metadata?.name ?? "") };
 }
+
+/**
+ * ย้ายบางส่วน (เจ้าของเลือก 2026-12-20 ข้อ 3): "ย้ายสาย USB-C 2 เส้นไปกล่อง E-02"
+ *   qty < จำนวนที่มี → แยกเป็นรายการใหม่ในกล่องปลายทาง (ชื่อ/สถานะ/รูป/หมายเหตุเดิม) + ลดจำนวนรายการเดิม
+ *   qty ≥ จำนวนที่มี → ย้ายทั้งรายการ (เหมือนแก้กล่องปกติ)
+ *   ย้อน = รายการใหม่เข้าถังขยะ + จำนวนเดิมกลับมา (ขั้นย้อนกลับครบในผลลัพธ์)
+ */
+export async function runStuffSplitMove(admin: Admin, ownerId: string, id: string, qty: number, boxId: string | null): Promise<(StuffOpOk & { created: Row | null }) | StuffOpErr> {
+  const before = await getRow(admin, ownerId, "items", id);
+  if (!before || before.is_active === false) return fail("ไม่พบของชิ้นนี้", "not_found");
+  if (!Number.isInteger(qty) || qty < 1) return fail("จำนวนที่ย้ายต้องเป็นจำนวนเต็มตั้งแต่ 1");
+  if ((before.box_id ?? null) === boxId) return fail("ของอยู่ที่นี่อยู่แล้ว");
+  const have = Number(before.qty ?? 1);
+  if (qty >= have) {
+    const r = await runStuffOp(admin, ownerId, { op: "update", kind: "items", id, body: { box_id: boxId } });
+    return r.ok ? { ...r, created: null } : r;
+  }
+  const refErr = await checkRefs(admin, ownerId, { box_id: boxId });
+  if (refErr) return fail(refErr);
+  const now = nowIso();
+  const copy: Row = { owner_id: ownerId, is_active: true, qty, box_id: boxId };
+  for (const k of ["name", "name_en", "status_id", "note", "photo_keys", "ai_guess"]) copy[k] = before[k];
+  const { data: created, error: e1 } = await admin.from(STUFF_TABLE.items).insert(copy).select("*").single();
+  if (e1) return fail(e1.message);
+  const { data, error: e2 } = await admin.from(STUFF_TABLE.items).update({ qty: have - qty, updated_at: now }).eq("owner_id", ownerId).eq("id", id).select("*").single();
+  if (e2) {
+    await admin.from(STUFF_TABLE.items).update({ is_active: false, deleted_at: now }).eq("owner_id", ownerId).eq("id", String((created as Row).id));
+    return fail(e2.message);
+  }
+  const newId = String((created as Row).id);
+  return {
+    ok: true, row: data as Row, created: created as Row, action: "update", moved: qty,
+    undo: [{ kind: "items", id: newId, before: null }, { kind: "items", id, before }],
+    meta: { name: nameOf(before), split: { qty, from_qty: have, to_box: boxId, new_id: newId }, ...auditChangeMeta(before, { qty: have - qty }) },
+  };
+}

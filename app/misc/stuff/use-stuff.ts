@@ -102,7 +102,16 @@ export function useStuffWrite(after: () => void | Promise<void>) {
     return true;
   }, [toast, after, t]);
 
-  return { create, update, remove, restore, purge };
+  /** ย้ายบางส่วน: qty < จำนวนที่มี = แยกเป็นรายการใหม่ในกล่องปลายทาง (ย้อนได้) */
+  const moveSome = useCallback(async (id: string, qty: number, boxId: string | null, msg: string) => {
+    const r = await call("/api/stuff/move", "POST", { id, qty, box_id: boxId });
+    if (r.error) { toast.error(r.error); return false; }
+    await after();
+    offerUndo(msg, r.audit_id);
+    return true;
+  }, [toast, after, offerUndo]);
+
+  return { create, update, remove, restore, purge, moveSome };
 }
 
 /** AI ดูรูปบอกชื่อของ (ปุ่มมีป้ายราคา · ไม่บันทึกเอง) */

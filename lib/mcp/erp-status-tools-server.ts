@@ -143,6 +143,9 @@ export async function runStatusTool(ctx: AiConnectCtx, name: StatusToolName, a: 
   });
 }
 
+/** หน้า "ของของฉัน" ไม่ใช่หน้าสถานะงาน — ชี้ไปเครื่องมือ stuff_* แทน */
+const STUFF_PAGE_RE = /misc\/stuff|ของ\s*(ของ\s*)?ฉัน|my\s*stuff|กล่องเก็บของ/i;
+
 const lim = (v: unknown, def: number, max: number) => Math.max(1, Math.min(max, Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : def));
 
 async function listPageItems(ctx: AiConnectCtx, a: Record<string, unknown>): Promise<Result> {
@@ -152,7 +155,7 @@ async function listPageItems(ctx: AiConnectCtx, a: Record<string, unknown>): Pro
   const list = pages.map((p) => ({ page: p.label, path: p.href, also_called: p.aliases }));
   if (!q) return json({ readable_pages: list, note: "Pass one of these as page." });
   const hit = matchStatusPage(pages, q);
-  if (!hit) return json({ error: `No readable page matches "${q}".`, readable_pages: list });
+  if (!hit) return json({ error: `No readable page matches "${q}".`, readable_pages: list, ...(STUFF_PAGE_RE.test(q) ? { use_instead: "The personal items page (ของของฉัน /misc/stuff) is read and changed with stuff_find / stuff_item / stuff_box / stuff_status / stuff_history." } : {}) });
   const card = await loadStatusPage(hit.href, ctx.can);
   if (!card) return err("You do not have access to this page.");
   const owner = String(a.owner ?? "").trim().toLowerCase();

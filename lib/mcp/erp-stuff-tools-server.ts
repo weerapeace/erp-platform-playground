@@ -3,6 +3,9 @@
  *   stuff_find    อ่าน: หาของ / ดูของในกล่อง / รายชื่อกล่อง+สถานะ (ลิงก์เปิดแอปตรงมุมมอง)
  *   stuff_item    เขียน: เพิ่ม · แก้ · ย้ายกล่อง · เปลี่ยนสถานะ · ลบ (ถังขยะ) · กู้คืน ของ
  *   stuff_box     เขียน: ดู · สร้าง · เปลี่ยนชื่อ · ลบ · กู้คืน กล่อง/ชั้น (ลบที่ยังมีของ = ต้องบอก move_to)
+ *   stuff_history อ่าน: ประวัติของ 1 ชิ้น (ใครเพิ่ม/ย้าย/แก้ เมื่อไร จากแอปไหน) — เจ้าของเลือกรอบ 2
+ *   stuff_find open_on_screen=true → เปิดแอปบนจอ ERP ที่เปิดค้างไว้ (lib/screen-open-server) — รอบ 2
+ *   stuff_item move + qty < จำนวนที่มี = ย้ายบางส่วน (แยกรายการ · lib/stuff-server runStuffSplitMove) — รอบ 2
  *   stuff_status  เขียน: ดู · สร้าง · เปลี่ยนชื่อ/สี · ลบ · กู้คืน สถานะ (ลบที่ยังมีของใช้ = ต้องบอก move_to)
  *   ของส่วนตัว: เห็น/แก้ได้แค่ของคนที่เชื่อมต่อ · สิทธิ์ stuff.use · ไม่มีขั้นยืนยัน (ของส่วนตัว ย้อนได้ทุกครั้ง)
  *   ยกเว้นชื่อกล่อง/สถานะที่ยังไม่มี → ถามผู้ใช้ก่อน แล้วเรียกซ้ำด้วย create_missing=true
@@ -17,7 +20,8 @@ import {
   STUFF_COLORS, STUFF_PERM, STUFF_TABLE, countBy, matchByName, searchStuff, stuffLink, stuffName,
   type StuffBox, type StuffData, type StuffItem, type StuffKind, type StuffStatus,
 } from "@/lib/stuff";
-import { loadStuff, runStuffOp, undoStuffSteps, parseUndoSteps, type StuffOp, type StuffOpOk } from "@/lib/stuff-server";
+import { loadStuff, runStuffOp, runStuffSplitMove, undoStuffSteps, parseUndoSteps, type StuffOp, type StuffOpOk } from "@/lib/stuff-server";
+import { sendScreenOpen } from "@/lib/screen-open-server";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; structuredContent?: Record<string, unknown>; isError?: boolean };
@@ -33,7 +37,7 @@ export const STUFF_TOOLS = [
   {
     name: "stuff_find",
     title: "Find the user's personal items (My stuff)",
-    description: "The user's own personal inventory in the ERP app 'My stuff' (ของของฉัน): gadgets, cables, chargers, tools — each with a name, photos, the box/shelf it is kept in, a status the user made up (e.g. ใช้อยู่ / เก็บไว้ / เสีย / ให้คนอื่นแล้ว) and a quantity. Private: only the connected user's own items. Use for 'สายไฟ PC อยู่ไหน', 'กล่อง A มีอะไรบ้าง', 'ของที่เสียมีอะไรบ้าง'. query = words to look for (any order; matches name, English name, note, box, status). box / status = only that box / status (name or id). Empty = every box and status with counts plus the newest items. Every item has erp_link; box_link opens the app at that box. Read only.",
+    description: "The user's own personal inventory in the ERP app 'My stuff' (ของของฉัน): gadgets, cables, chargers, tools — each with a name, photos, the box/shelf it is kept in, a status the user made up (e.g. ใช้อยู่ / เก็บไว้ / เสีย / ให้คนอื่นแล้ว) and a quantity. Private: only the connected user's own items. Use for 'สายไฟ PC อยู่ไหน', 'กล่อง A มีอะไรบ้าง', 'ของที่เสียมีอะไรบ้าง'. query = words to look for (any order; matches name, English name, note, box, status). box / status = only that box / status (name or id). Empty = every box and status with counts plus the newest items. Every item has erp_link; box_link opens the app at that box. open_on_screen=true also opens the app (at the box / the single item found) in the user's open ERP tab — use for 'เปิดหน้าของของฉัน', 'เปิดกล่อง A'. Read only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -41,6 +45,7 @@ export const STUFF_TOOLS = [
         box: { type: "string", description: "Box/shelf name or id" },
         status: { type: "string", description: "Status name or id" },
         include_trash: { type: "boolean", description: "Also list items in the trash (to restore)" },
+        open_on_screen: { type: "boolean", description: "true = also open the app (box / item / list) on the user's open ERP screen" },
         limit: { type: "integer", minimum: 1, maximum: 100, description: "Default 30" },
       },
       additionalProperties: false,
@@ -50,7 +55,7 @@ export const STUFF_TOOLS = [
   {
     name: "stuff_item",
     title: "Add, change, move, set status, delete or restore a personal item",
-    description: "Change the user's personal items in 'My stuff'. op: add (name required; box, status, qty, note, name_en optional) · update (item + any of name, name_en, qty, note) · move (item + box; box='none' = no box) · set_status (item + status; status='none' = no status) · delete (item → trash, restorable) · restore (item from the trash). item = item name (or id from stuff_find); several matches → did_you_mean, ask the user. box / status = name or id. A box or status name that does not exist yet → the result asks to create it: ask the user, then call again with create_missing=true. Saved at once, no confirmation step (personal data; say what you did; the user can say ย้อนเมื่อกี้ = undo_last). Photos cannot pass through chat: after add, give the user erp_link (opens the item to snap/attach a photo on the phone) — offer send_to_me to send it to LINE. If the user sent a photo, describe what you see and use it to name the item (name + name_en), and put your guess in note.",
+    description: "Change the user's personal items in 'My stuff'. op: add (name required; box, status, qty, note, name_en optional) · update (item + any of name, name_en, qty, note) · move (item + box; box='none' = no box; qty = move only that many — the rest stays, the moved part becomes its own entry in the new box) · set_status (item + status; status='none' = no status) · delete (item → trash, restorable) · restore (item from the trash). item = item name (or id from stuff_find); several matches → did_you_mean, ask the user. box / status = name or id. A box or status name that does not exist yet → the result asks to create it: ask the user, then call again with create_missing=true. Saved at once, no confirmation step (personal data; say what you did; the user can say ย้อนเมื่อกี้ = undo_last). Photos cannot pass through chat: after add, give the user erp_link (opens the item to snap/attach a photo on the phone) — offer send_to_me to send it to LINE. If the user sent a photo, describe what you see and use it to name the item (name + name_en), and put your guess in note.",
     inputSchema: {
       type: "object",
       properties: {
@@ -60,13 +65,28 @@ export const STUFF_TOOLS = [
         name_en: { type: "string", description: "English name (optional)" },
         box: { type: "string", description: "Box/shelf name or id · 'none' = no box" },
         status: { type: "string", description: "Status name or id · 'none' = no status" },
-        qty: { type: "integer", minimum: 0, maximum: 100000 },
+        qty: { type: "integer", minimum: 0, maximum: 100000, description: "add/update: how many · move: how many to move (less than all = split)" },
         note: { type: "string" },
         create_missing: { type: "boolean", description: "true = create the box/status named that does not exist yet (only after the user agreed)" },
       },
       required: ["op"],
       additionalProperties: false,
     },
+  },
+  {
+    name: "stuff_history",
+    title: "History of one personal item",
+    description: "Who added, moved, edited, split, deleted or restored one item in 'My stuff', when, and from which app (web or a chat assistant) — newest first. Use for 'สายไฟ PC เคยอยู่ไหนบ้าง', 'ใครย้ายที่ชาร์จ'. item = item name or id (trash included). Read only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        item: { type: "string", description: "Item name or id" },
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "Default 20" },
+      },
+      required: ["item"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
   },
   {
     name: "stuff_box",
@@ -182,12 +202,45 @@ export async function runStuffTool(ctx: AiConnectCtx, name: StuffToolName, args:
     }
     const filtered = !!(str(args.query) || str(args.box) || str(args.status));
     if (!filtered) list = [...active.items].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    let screen: Record<string, unknown> | undefined;
+    if (args.open_on_screen === true) {
+      const boxId = boxNote ? String(boxNote.id) : null;
+      const one = filtered && !boxId && list.length === 1 ? list[0] : null;
+      const path = boxId ? stuffLink({ view: "box", box: boxId }) : one ? stuffLink({ item: one.id }) : stuffLink();
+      const label = boxId ? `ของของฉัน · ${String(boxNote?.name ?? "")}` : one ? `ของของฉัน · ${one.name}` : "ของของฉัน";
+      const sent = await sendScreenOpen(ctx.user.id, path, label, viaLabel(ctx.token.client));
+      screen = sent.ok ? { opened_on_screen: true, say_screen: T(ctx, "เปิดบนจอ ERP ให้แล้วครับ", "Opened on your ERP screen.") }
+        : { opened_on_screen: false, open_link: link(path), say_screen: T(ctx, "เปิดบนจอไม่ได้ (ไม่มีหน้า ERP เปิดค้างไว้?) — แตะลิงก์แทนได้ครับ", "Couldn't open it on screen (no ERP tab open?) — use the link.") };
+    }
     return json({
+      ...(screen ?? {}),
       total: list.length, items: list.slice(0, limit).map((i) => itemOut(ctx, i, m)),
       ...(boxNote ? { box: boxNote } : {}),
       ...(!filtered ? { boxes: active.boxes.map((b) => boxOut(b, perBox.get(b.id) ?? 0)), statuses: active.statuses.map((s) => statusOut(s, perStatus.get(s.id) ?? 0)), items_without_box: active.items.filter((i) => !i.box_id).length } : {}),
       app_link: link(stuffLink()),
     });
+  }
+
+  if (name === "stuff_history") {
+    const p = pickOne(ctx, data.items, str(args.item), "item");
+    if ("res" in p) return p.res;
+    const it = p.row;
+    const limit = Math.min(50, Math.max(1, Number(args.limit) || 20));
+    const { data: logs, error: le } = await ctx.admin.from("audit_logs").select("action, metadata, created_at")
+      .eq("entity_type", STUFF_TABLE.items).eq("entity_id", it.id).order("created_at", { ascending: false }).limit(limit);
+    if (le) return err("Couldn't read the history right now — try again.");
+    const boxName = (id: unknown) => (typeof id === "string" && m.box.get(id) ? stuffName(m.box.get(id)!, lang) : null);
+    const events = (logs ?? []).map((l) => {
+      const md = (l.metadata ?? {}) as Record<string, unknown>;
+      const changes = Array.isArray(md.changes) ? (md.changes as { field: string; old: unknown; new: unknown }[]) : [];
+      return {
+        when: l.created_at, who: md.actor ?? null, via: md.via ?? null,
+        what: String(md.summary ?? md.op ?? l.action),
+        changes: changes.length ? changes.map((c) => c.field === "box_id" ? { field: "box", old: boxName(c.old), new: boxName(c.new) } : c) : undefined,
+        split: md.split ?? (md.split_from ? { split_from: md.split_from, qty: md.qty } : undefined),
+      };
+    });
+    return json({ item: itemOut(ctx, it, m), events, note: events.length ? undefined : T(ctx, "ยังไม่มีประวัติครับ", "No history yet.") });
   }
 
   if (name === "stuff_item") {
@@ -241,6 +294,14 @@ export async function runStuffTool(ctx: AiConnectCtx, name: StuffToolName, args:
       if (!str(args.box)) return err("Give the box (or 'none').");
       const r = await resolveRef("boxes", str(args.box)); if ("res" in r) return r.res;
       const to = r.id ? stuffName(active.boxes.find((b) => b.id === r.id) ?? { name: str(args.box) }, lang) : T(ctx, "ไม่ระบุกล่อง", "no box");
+      const want = args.qty == null ? null : Number(args.qty);
+      if (want !== null && want < it.qty) {
+        const sp = await runStuffSplitMove(ctx.admin, ctx.user.id, it.id, want, r.id);
+        if (!sp.ok) return err(sp.error);
+        const text = T(ctx, `ย้าย "${nm}" ${want} ชิ้นไป${to}แล้วครับ (เหลือที่เดิม ${it.qty - want})`, `Moved ${want} of "${nm}" to ${to} (${it.qty - want} left where it was).`);
+        await auditOp(ctx, "items", "split_move", sp, text);
+        return json({ result: "saved", say: text, new_item_id: sp.created?.id, erp_link: link(stuffLink({ item: String(sp.created?.id ?? it.id) })), undo: "undo_last (ย้อนเมื่อกี้) reverses it." });
+      }
       return apply(ctx, "items", op, { op: "update", kind: "items", id: it.id, body: { box_id: r.id } }, () => T(ctx, `ย้าย "${nm}" ไป${to}แล้วครับ`, `Moved "${nm}" to ${to}.`), { erp_link: link(stuffLink({ item: it.id })) });
     }
     if (op === "set_status") {
@@ -320,4 +381,14 @@ export async function undoStuffAction(ctx: AiConnectCtx, m: Record<string, unkno
   if (!steps.length) return { ok: false, note: "nothing recorded to undo" };
   const r = await undoStuffSteps(ctx.admin, ctx.user.id, steps);
   return r.ok ? { ok: true, note: "my-stuff change reversed" } : { ok: false, note: "couldn't reverse it — fix it in the My stuff app" };
+}
+
+/** search_erp: แนบของส่วนตัวที่ตรงคำค้น + ชี้เครื่องมือ stuff_* (ไม่มีสิทธิ์/ไม่เกี่ยว = {}) */
+export async function stuffSearchHint(ctx: AiConnectCtx, q: string, pageHit: boolean): Promise<Record<string, unknown>> {
+  if (!ctx.can(STUFF_PERM)) return {};
+  const aboutPage = pageHit || /misc\/stuff|ของ\s*(ของ\s*)?ฉัน|my\s*stuff|กล่องเก็บของ/i.test(q);
+  const { data } = await loadStuff(ctx.admin, ctx.user.id, { activeOnly: true });
+  const hits = data ? searchStuff(data, aboutPage ? "" : q, ctx.lang === "th" ? "th" : "en").slice(0, 5) : [];
+  if (!aboutPage && !hits.length) return {};
+  return { my_stuff: { matches: aboutPage ? undefined : hits.map((i) => ({ name: i.name, erp_link: link(stuffLink({ item: i.id })) })), use: "Personal items (ของของฉัน /misc/stuff): read with stuff_find (open_on_screen=true opens it), change with stuff_item / stuff_box / stuff_status, history with stuff_history." } };
 }

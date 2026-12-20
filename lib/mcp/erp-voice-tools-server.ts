@@ -16,7 +16,7 @@ import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { UNDO_ACTIONS_LIMITED } from "@/lib/mcp/tool-access";
-import { undoStuffAction } from "@/lib/mcp/erp-stuff-tools-server";
+import { stuffSearchHint, undoStuffAction } from "@/lib/mcp/erp-stuff-tools-server";
 import { getFieldAccessForRole } from "@/lib/field-permissions";
 import { globalSearch } from "@/lib/global-search-server";
 import { searchAssetIndex } from "@/lib/asset-search-server";
@@ -198,7 +198,10 @@ export async function runVoiceTool(ctx: AiConnectCtx, name: VoiceToolName, args:
     const q = str(args.query, 120);
     if (!q) return err("Give something to search for.");
     const hits = (await globalSearch(q, ctx.can, null)).filter((h) => h.entity_type !== "command").slice(0, 10);
+    // ของของฉัน: ของส่วนตัวที่ตรงคำค้นมาด้วย + ชี้ไปเครื่องมือ stuff_* (หน้า /misc/stuff อ่าน/แก้ผ่านเครื่องมือนั้น ไม่ใช่ลิงก์อย่างเดียว)
+    const myStuff = await stuffSearchHint(ctx, q, hits.some((h) => String(h.link_url ?? "").startsWith("/misc/stuff")));
     return json({
+      ...myStuff,
       say: hits.length ? T(ctx, `เจอ ${hits.length} รายการ อันแรกคือ ${hits[0].label}`, `Found ${hits.length}. First: ${hits[0].label}`) : T(ctx, "ไม่เจอเลยครับ ลองพูดคำอื่น", "Nothing found — try other words."),
       results: hits.map((h, i) => ({ n: i + 1, type: h.entity_type, label: h.label, detail: h.sublabel ?? undefined, link: link(h.link_url) })),
     });

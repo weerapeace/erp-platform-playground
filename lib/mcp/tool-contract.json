@@ -1004,10 +1004,21 @@
     "box",
     "include_trash",
     "limit",
+    "open_on_screen",
     "query",
     "status"
    ],
    "required": [],
+   "enums": {}
+  },
+  "stuff_history": {
+   "params": [
+    "item",
+    "limit"
+   ],
+   "required": [
+    "item"
+   ],
    "enums": {}
   },
   "stuff_item": {
