@@ -77,6 +77,10 @@ import { flowSceneToHtml } from "./export-html";
 import { StorageRuleModal, useStorageRules } from "./rule-modal";
 import { AppIconModal, type AppIconPick } from "./app-icon-modal";
 import { useToast } from "@/components/toast";
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
+import { useEscLayer } from "@/components/modal/esc-layer";
+import { FloatingPanel } from "@/components/floating-panel";
+import { useUserPref } from "@/lib/use-user-pref";
 import { useVoiceStatus } from "@/components/voice-assistant/fab";
 import { sceneToMarkdown } from "@/lib/flowchart-markdown";
 import { applyBoardOps, boardResultLine, summarizeBoard, type BoardApplyResult, type BoardRefMap, type BoardVoiceOp } from "@/lib/flowchart-voice";
@@ -204,14 +208,27 @@ export type FlowchartBoardProps = {
   people?: FlowBoardPeople;
   /** ป้ายเสริมบนเส้น (เช่น กระดิ่งแจ้งเตือนของผังวางแผนระบบ · 2026-12-20) — คืน null = ไม่มีป้าย · เปลี่ยนฟังก์ชัน = วาดป้ายใหม่ */
   edgeBadge?: (edgeId: string) => ReactNode;
+  /** คำสั่งเพิ่มในเมนูคลิกขวา (ต่อท้ายคำสั่งของกระดาน · ของกลาง useContextMenu · 2026-12-20) — คืน [] = ไม่เพิ่ม */
+  contextItems?: (target: FlowContextTarget) => ContextMenuItem[];
+  /** ปุ่มเพิ่มบนแถบเครื่องมือ (เช่น "เพิ่มคน") — โชว์ทั้งโหมดง่าย/ครบ ตอนแก้ได้ */
+  toolbarExtra?: ReactNode;
+  /** ของที่ลอยบนกระดาน (เช่น การ์ดรายละเอียด · ตำแหน่ง absolute เทียบกรอบกระดาน) — อยู่ในกระดาน เลยยังเห็นตอนเต็มจอ */
+  overlay?: ReactNode;
+  /** แผงข้อมูลข้างผัง — ตอนเต็มจอเป็นแผงลอยพับได้ (ของกลาง FloatingPanel) */
+  fullscreenPanel?: { title: string; content: ReactNode };
+  /** เครื่องมือตั้งต้น ก่อนผู้ใช้สลับเอง (สลับแล้วจำรายคน) · ไม่ใส่ = ครบ */
+  defaultTools?: "easy" | "full";
 };
+/** สิ่งที่คลิกขวา — at = จุดบนกระดาน (พิกัดผัง) ไว้วางของตรงนั้น */
+export type FlowContextTarget = { kind: "box" | "person" | "line" | "pane"; id?: string; at: { x: number; y: number } };
+export type { ContextMenuItem } from "@/components/context-menu";
 export type { FlowBoardPeople, FlowPersonInfo } from "./person-node";
 export type FlowBoardItem = { kind: "line" | "box"; id: string };
 export type FlowBoardDetailApi = {
   setLine: (id: string, patch: { detail?: string | null; state?: FlowEdgeState | null }) => void;
   setBoxDetail: (id: string, detail: string | null) => void;
-  /** เพิ่มคน (กลางจอ หรือข้างกล่อง near) → id กล่องคนใหม่ · เลือกไว้ให้ */
-  addPerson: (who: { uid?: string | null; eid?: string | null; name: string }, near?: string | null) => string;
+  /** เพิ่มคน (กลางจอ · ข้างกล่อง near · หรือตรงจุด at บนผัง เช่น คลิกขวา "เพิ่มคนตรงนี้") → id กล่องคนใหม่ · เลือกไว้ให้ */
+  addPerson: (who: { uid?: string | null; eid?: string | null; name: string }, near?: string | null, at?: { x: number; y: number } | null) => string;
   /** ผูกคน → กล่อง (มีเส้นอยู่แล้ว = เปลี่ยนบทบาท) · null = เลิกผูก */
   setPersonLink: (personId: string, boxId: string, role: FlowPersonRole | null) => void;
   /** เปลี่ยนคนในกล่องคน (เส้นรับผิดชอบอยู่ครบ) */
@@ -236,7 +253,7 @@ function FitWhenMeasured({ readyRef, onReady }: { readyRef: { current: boolean }
   return null;
 }
 
-function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId, onItemClick, onDetailApi, people, edgeBadge }: FlowchartBoardProps) {
+function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId, onItemClick, onDetailApi, people, edgeBadge, contextItems, toolbarExtra, overlay, fullscreenPanel, defaultTools }: FlowchartBoardProps) {
   const t = useT();
   const pushToast = usePushToast();
   const rf = useReactFlow();
@@ -315,6 +332,55 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   const [recentKind, setRecentKind] = useState<FlowKind | null>(null);
   useEffect(() => { try { const k = localStorage.getItem("flowchart-next-kind"); if (k && (FLOW_KINDS as readonly string[]).includes(k)) setRecentKind(k as FlowKind); } catch { /* ไม่มีที่จำ */ } }, []);
   useEffect(() => { setEdgeShapeDefault(loadDefaultShape()); }, []);
+  // 🧰 โหมดง่าย / เครื่องมือครบ (เจ้าของเลือก 2026-12-20) — จำรายคน แยกตามชนิดกระดาน
+  const [toolPref, setToolPref] = useUserPref<"easy" | "full" | null>(`flowchart_tools:${entityType}`, null, (v) => (v === "easy" || v === "full" ? v : null));
+  const easy = (toolPref ?? defaultTools ?? "full") === "easy";
+  // ⛶ เต็มจอ (เจ้าของเลือก 2026-12-20): กระดานเต็มหน้าต่าง + ขอเต็มจอจริงของเบราว์เซอร์ (ทั้งหน้า → ป๊อป/เมนู/แจ้งผลยังขึ้นปกติ) · Esc / F = ออก
+  const [fs, setFs] = useState(false);
+  const fsRef = useRef(fs); fsRef.current = fs;
+  const [fsPanel, setFsPanel] = useState(false);
+  const toggleFs = useCallback(() => setFs((v) => { if (!v) setFsPanel(window.innerWidth >= 1024); return !v; }), []);
+  useEffect(() => {
+    if (!fs) return;
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => { /* เบราว์เซอร์ไม่ให้ (เช่น iPhone) — ยังเต็มหน้าต่างอยู่ */ });
+    const onChange = () => { if (!document.fullscreenElement) setFs(false); };
+    document.addEventListener("fullscreenchange", onChange);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    // จอขยายเสร็จไม่พร้อมกันทุกเครื่อง → จัดให้พอดี 2 รอบ
+    const refit = () => { void rf.fitView({ padding: 0.2, maxZoom: 1, duration: 300 }); };
+    const fit = setTimeout(refit, 150), fit2 = setTimeout(refit, 600);
+    return () => {
+      clearTimeout(fit); clearTimeout(fit2);
+      setTimeout(refit, 200);   // ออกจากเต็มจอ = จัดผังให้พอดีกรอบเดิม
+      document.removeEventListener("fullscreenchange", onChange);
+      document.body.style.overflow = prevOverflow;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => { /* ออกเองแล้ว */ });
+    };
+  }, [fs, rf]);
+  useEscLayer(fs, () => setFs(false));
+  // 🖱️ เมนูคลิกขวา (ของกลาง useContextMenu) · มือถือ = กดค้าง → แผ่นล่าง
+  const ctxMenu = useContextMenu();
+  const contextItemsRef = useRef(contextItems); contextItemsRef.current = contextItems;
+  const rightDownRef = useRef<{ x: number; y: number } | null>(null);   // กดเมาส์ขวาตรงไหน (ลากขวา = เลื่อนผัง ไม่เปิดเมนู)
+  const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  const longPressAtRef = useRef(0);
+  const touchCountRef = useRef(0);
+  // ลบแล้วขึ้น "ย้อนกลับ" ที่แจ้งผลมุมจอ — รวมกล่อง+เส้นที่ลบในจังหวะเดียวเป็นแจ้งผลเดียว
+  const removedRef = useRef<{ n: number; e: number; timer: ReturnType<typeof setTimeout> | null }>({ n: 0, e: 0, timer: null });
+  const noteRemovedRef = useRef<(n: number, e: number) => void>(() => {});
+  noteRemovedRef.current = (n, e) => {
+    const r = removedRef.current;
+    r.n += n; r.e += e;
+    if (r.timer) return;
+    r.timer = setTimeout(() => {
+      const nn = r.n, ee = r.e;
+      r.n = 0; r.e = 0; r.timer = null;
+      if (!nn && !ee) return;
+      toast.action(nn ? t(`ลบ ${nn} กล่องแล้ว`, `Deleted ${nn} box(es)`) : t(`ลบ ${ee} เส้นแล้ว`, `Deleted ${ee} line(s)`), t("ย้อนกลับ", "Undo"), () => opsRef.current.undo(), { variant: "success", ms: 10000 });
+    }, 0);
+  };
 
   // ── ข้อมูลล่าสุด (ref ไว้ใช้ใน callback/timer ไม่ให้ค้างค่าเก่า) ──
   const scene = useMemo(() => toFlowScene(nodes, edges, pins, boardStyle === "normal" ? undefined : boardStyle, boardTheme === "std" ? undefined : boardTheme, todoTags), [nodes, edges, pins, boardStyle, boardTheme, todoTags]);
@@ -327,13 +393,14 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
       setLine: (id, patch) => setEdges((es) => es.map((e) => (e.id === id ? withEdgeData(e, { ...("detail" in patch ? { detail: patch.detail || null } : {}), ...("state" in patch ? { state: patch.state ?? null } : {}) }) : e))),
       setBoxDetail: (id, detail) => setNodes((ns) => ns.map((n) => { if (n.id !== id) return n; const data = { ...n.data } as FlowNodeData; if (detail) data.detail = detail; else delete data.detail; return { ...n, data }; })),
       // ── คนบนกระดาน (./person-node) ──
-      addPerson: (who, near) => {
+      addPerson: (who, near, point) => {
         const meta = FLOW_KIND_META.person;
         const all = nodesRef.current;
         const rects = all.filter((n) => n.type !== "zone").map((n) => { const b = boxOf(n as FlowRFNode); return { x: b.position.x, y: b.position.y, w: b.width, h: b.height }; });
         const src = near ? all.find((n) => n.id === near) : undefined;
         let at: { x: number; y: number };
-        if (src) { const b = boxOf(src as FlowRFNode); at = nextNodePos({ x: b.position.x, y: b.position.y, w: b.width, h: b.height }, "l", { w: meta.w, h: meta.h }, rects, 60); }
+        if (point && !src) at = { x: point.x - meta.w / 2, y: point.y - meta.h / 2 };
+        else if (src) { const b = boxOf(src as FlowRFNode); at = nextNodePos({ x: b.position.x, y: b.position.y, w: b.width, h: b.height }, "l", { w: meta.w, h: meta.h }, rects, 60); }
         else {
           const r = wrapRef.current?.getBoundingClientRect();
           const c = r ? rf.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 }) : { x: 0, y: 0 };
@@ -593,11 +660,19 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     lastPasteRef.current = { x: at.x, y: at.y, count };
     insertScene(placeFlowClip(clip, at, count * GRID * 2));
   };
-  const removeNodes = (ids: string[]) => {
-    const set = new Set(ids);
+  /** ลบกล่อง (+เส้นที่ต่ออยู่) · quiet = ไม่ขึ้นแจ้งผล "ย้อนกลับ" (เช่น ตัด Ctrl+X ที่ขึ้นแจ้งผลของตัวเองแล้ว) */
+  const removeNodes = (ids: string[], quiet = false) => {
+    const set = new Set(ids.filter((id) => nodesRef.current.some((n) => n.id === id)));
     if (!set.size) return;
     setNodes((ns) => ns.filter((n) => !set.has(n.id)));
     setEdges((es) => es.filter((e) => !set.has(e.source) && !set.has(e.target)));
+    if (!quiet) noteRemovedRef.current(set.size, 0);
+  };
+  const removeEdges = (ids: string[]) => {
+    const set = new Set(ids);
+    if (!set.size) return;
+    setEdges((es) => es.filter((e) => !set.has(e.id)));
+    noteRemovedRef.current(0, set.size);
   };
   const copyToast = (n: number, cut = false) => pushToast("success", cut
     ? t(`ตัด ${n} กล่องแล้ว — ชี้ที่ที่จะวางแล้วกด Ctrl+V`, `Cut ${n} box(es) — point where to paste and press Ctrl+V`)
@@ -623,14 +698,17 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     else { setClipReady(false); pushToast("info", t("ยังไม่ได้คัดลอกกล่องไว้", "Nothing copied yet")); }
   };
   // ตัวทำงานล่าสุด (อ่านผ่าน ref — ปุ่ม/คีย์ลัดไม่ต้องสร้างใหม่ทุกครั้งที่กระดานเปลี่ยน)
-  const opsRef = useRef({ undo, redo, selectedNow, insertScene, pastePoint, pasteClip, removeNodes, copyToast, copyNodes, duplicateNodes });
-  opsRef.current = { undo, redo, selectedNow, insertScene, pastePoint, pasteClip, removeNodes, copyToast, copyNodes, duplicateNodes };
+  const opsRef = useRef({ undo, redo, selectedNow, insertScene, pastePoint, pasteClip, removeNodes, removeEdges, copyToast, copyNodes, duplicateNodes, toggleFs });
+  opsRef.current = { undo, redo, selectedNow, insertScene, pastePoint, pasteClip, removeNodes, removeEdges, copyToast, copyNodes, duplicateNodes, toggleFs };
 
   // คีย์ลัด (ทำงานเมื่อเมาส์อยู่บนกระดานหรือกำลังโฟกัสกระดาน · พิมพ์ในช่องข้อความอยู่ = ไม่ยุ่ง)
   useEffect(() => {
     const boardActive = () => { const w = boardRef.current; return !!w && (w.matches(":hover") || w.contains(document.activeElement)); };
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target) || !boardActive() || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (isTyping(e.target) || !boardActive() || e.altKey) return;
+      // F (ไม่กดปุ่มอื่นร่วม) = เต็มจอ / ออก — ดูปุ่มจริงบนแป้น ใช้ได้ทั้งแป้นไทย
+      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat && shortcutKey(e) === "f") { e.preventDefault(); opsRef.current.toggleFs(); return; }
+      if (!(e.ctrlKey || e.metaKey)) return;
       const op = opsRef.current;
       const k = shortcutKey(e);   // ดูปุ่มจริงบนแป้น — แป้นพิมพ์ไทย Ctrl+Z ได้ "ผ" ถ้าดู e.key
       if (k === "a") {   // เลือกทุกกล่อง (ไม่ใช่ทุกตัวหนังสือในหน้า)
@@ -663,7 +741,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
       e.clipboardData.setData(FLOW_CLIP_MIME, json);
       rememberClip(text, json);
       setClipReady(true);
-      if (cut) op.removeNodes(ids);
+      if (cut) op.removeNodes(ids, true);
       op.copyToast(clip.nodes.length, cut);
     };
     const onPaste = (e: ClipboardEvent) => {
@@ -728,10 +806,14 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     }
     if (moved) { const m = moved; setPins((p) => ({ ...p, ...m })); }
     if (own.length) setNodes((ns) => applyNodeChanges(own, ns));
+    const gone = own.filter((c) => c.type === "remove").length;   // กด Del → แจ้งผลพร้อม "ย้อนกลับ"
+    if (gone) noteRemovedRef.current(gone, 0);
   }, []);
   const onEdgesChange = useCallback((ch: EdgeChange[]) => {
     const own = ch.filter((c) => !("id" in c) || !isSysId(c.id));
     if (own.length) setEdges((es) => applyEdgeChanges(own, es));
+    const gone = own.filter((c) => c.type === "remove").length;
+    if (gone) noteRemovedRef.current(0, gone);
   }, []);
   // ลากหัวกรอบโซน → กล่องที่อยู่ในกรอบทั้งกล่องย้ายตาม (กล่องที่ React Flow ลากไปด้วยอยู่แล้ว = ข้าม ไม่ย้ายซ้ำ)
   const zoneDragRef = useRef<{ id: string; x: number; y: number; items: Map<string, { x: number; y: number }> } | null>(null);
@@ -955,7 +1037,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
       void askText({ title: t("ป้ายบนเส้น", "Line label"), initial: cur, placeholder: t("เช่น ใช่ / ไม่ใช่ / ถ้าเป็นรูปสินค้า", "e.g. Yes / No / If product image"), confirmText: t("ใช้ป้ายนี้", "Use label") })
         .then((v) => { if (v !== null) setEdges((es) => es.map((e) => (e.id === id ? { ...e, label: v.trim() } : e))); });
     },
-    removeEdge: (id) => setEdges((es) => es.filter((e) => e.id !== id)),
+    removeEdge: (id) => opsRef.current.removeEdges([id]),
   }), [readOnly, t, openFolder, selectedIds, edges, menu.status, menu.menus, menu.apps, storageRules.rules, autoEditId, meName, recentShapes, rememberShape, boardStyle, boardTheme, capturingId, todoTags, linkFrom, onItemClick, edgeBadge]);
   const actionsRef = useRef<FlowBoardActions | null>(null); actionsRef.current = actions;
   // 🧑 คนบนกระดาน (./person-node) — กล่องไหนมีคนดูแล · เปลี่ยนบทบาทเส้น · เปิดการ์ดคน
@@ -1141,6 +1223,96 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     } finally { setExporting(false); }
   };
 
+  // ── 🖱️ เมนูคลิกขวา (ของกลาง useContextMenu · เจ้าของเลือก 2026-12-20) ──
+  // กล่อง / คน / เส้น / ที่ว่าง ได้คำสั่งต่างกัน · หน้าแม่เติมคำสั่งของตัวเองผ่าน contextItems · คำสั่งลบไปท้ายเมนูเอง (ของกลาง)
+  const addNodeAt = (kind: FlowKind, at: { x: number; y: number }) => {
+    const node = makeFlowNode(kind, at, t);
+    setNodes((ns) => [...ns.map((x) => (x.selected ? { ...x, selected: false } : x)), ...toRFNodes({ ...EMPTY_FLOW_SCENE, nodes: [node] }, new Set([node.id]))]);
+    setTimeout(() => setAutoEditId(node.id), 30);
+  };
+  const openCtx = (target: FlowContextTarget, client: { clientX: number; clientY: number } | null, sheet = false) => {
+    const ro = readOnlyRef.current;
+    const op = opsRef.current;
+    const items: ContextMenuItem[] = [];
+    let title: string | undefined;
+    const extra = contextItemsRef.current?.(target) ?? [];
+    const wr = wrapRef.current?.getBoundingClientRect();
+    const flat = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (target.kind === "box" || target.kind === "person") {
+      const n = nodesRef.current.find((x) => x.id === target.id);
+      if (!n) return;
+      const many = op.selectedNow();
+      const sel = n.selected && many.length > 1 ? many : [n.id];
+      const meta = FLOW_KIND_META[n.type as FlowKind];
+      title = sel.length > 1 ? t(`เลือกอยู่ ${sel.length} กล่อง`, `${sel.length} boxes selected`) : flat(n.data.label || (meta ? t(meta.th, meta.en) : ""));
+      if (!ro && target.kind === "box" && sel.length === 1) {
+        items.push({ key: "edit", label: t("แก้ชื่อ", "Rename"), icon: "edit", onSelect: () => { setNodes((ns) => ns.map((x) => ({ ...x, selected: x.id === n.id }))); setTimeout(() => setAutoEditId(n.id), 30); } });
+        if (n.type !== "zone" && wr && client) items.push({ key: "next", label: t("เพิ่มกล่องถัดไป →", "Add next box →"), icon: "plus", onSelect: () => setNextMenu({ id: n.id, side: "r", x: client.clientX - wr.left, y: client.clientY - wr.top }) });
+      }
+      if (target.kind === "box") {
+        if (!ro) items.push({ key: "dup", label: t("ทำซ้ำ", "Duplicate"), icon: "copy", hint: "Ctrl+D", onSelect: () => op.duplicateNodes(sel) });
+        items.push({ key: "copy", label: t("คัดลอก", "Copy"), icon: "clipboard", hint: "Ctrl+C", onSelect: () => op.copyNodes(sel) });
+      }
+      if (extra.length) items.push({ type: "divider", key: "d-extra" }, ...extra);
+      if (!ro) items.push({
+        key: "del", icon: "trash", danger: true, hint: "Del", onSelect: () => op.removeNodes(sel),
+        label: target.kind === "person" ? t("เอาออกจากผัง", "Remove from map") : sel.length > 1 ? t(`ลบ ${sel.length} กล่อง`, `Delete ${sel.length} boxes`) : t("ลบกล่อง", "Delete box"),
+      });
+    } else if (target.kind === "line") {
+      const e = sceneRef.current.edges.find((x) => x.id === target.id);
+      if (!e) return;
+      title = flat(String(e.label ?? "")) || t("เส้น", "Line");
+      if (!ro) items.push({ key: "label", label: t("แก้ป้ายบนเส้น", "Edit line label"), icon: "edit", onSelect: () => actionsRef.current?.editEdgeLabel(e.id) });
+      if (onItemClick) items.push({ key: "info", label: t("ดูรายละเอียดเส้น", "Line details"), icon: "info-circle", onSelect: () => onItemClick({ kind: "line", id: e.id }) });
+      if (extra.length) items.push({ type: "divider", key: "d-extra" }, ...extra);
+      if (!ro) items.push({ key: "del", label: t("ลบเส้น", "Delete line"), icon: "trash", danger: true, hint: "Del", onSelect: () => op.removeEdges([e.id]) });
+    } else {
+      if (!ro) {
+        for (const k of ["step", "question", "note"] as const) {
+          const m = FLOW_KIND_META[k];
+          items.push({ key: `add-${k}`, label: t(`เพิ่ม${m.th}ตรงนี้`, `Add ${m.en.toLowerCase()} here`), icon: m.icon, onSelect: () => addNodeAt(k, target.at) });
+        }
+        if (clipReady) items.push({ key: "paste", label: t("วางตรงนี้", "Paste here"), icon: "clipboard", hint: "Ctrl+V", onSelect: () => { if (client) pointerRef.current = { x: client.clientX, y: client.clientY }; pasteRemembered(); } });
+      }
+      if (extra.length) items.push({ type: "divider", key: "d-extra" }, ...extra);
+      items.push({ key: "all", label: t("เลือกทุกกล่อง", "Select all boxes"), icon: "direct-select", hint: "Ctrl+A", onSelect: () => setNodes((ns) => ns.map((x) => (x.selected ? x : { ...x, selected: true }))) });
+    }
+    items.push(
+      { type: "divider", key: "d-view" },
+      { key: "fit", label: t("ดูทั้งผัง", "Fit to screen"), icon: "scan", onSelect: () => void rf.fitView({ padding: 0.2, maxZoom: 1, duration: 300 }) },
+      { key: "fs", label: fsRef.current ? t("ออกจากเต็มจอ", "Exit full screen") : t("เต็มจอ", "Full screen"), icon: fsRef.current ? "minimize" : "maximize", hint: "F", shortcut: "f", onSelect: () => op.toggleFs() },
+    );
+    ctxMenu.open(client, items, { title, ...(sheet ? { sheet: true } : {}) });
+  };
+  /** คลิกขวาด้วยเมาส์ · Shift+คลิกขวา = เมนูเบราว์เซอร์ · ลากขวา (เลื่อนผัง) = ไม่เปิด · เพิ่งกดค้างเปิดไป = ไม่เปิดซ้ำ */
+  const onCtx = (e: { clientX: number; clientY: number; shiftKey: boolean; preventDefault: () => void }, kind: FlowContextTarget["kind"], id?: string) => {
+    if (e.shiftKey) return;
+    e.preventDefault();
+    const down = rightDownRef.current; rightDownRef.current = null;
+    if (Date.now() - longPressAtRef.current < 1000) return;
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+    openCtx({ kind, id, at: rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }) }, { clientX: e.clientX, clientY: e.clientY });
+  };
+  /** จอสัมผัส: กดค้าง ~0.45 วิ (ไม่ขยับ · นิ้วเดียว) = แผ่นเมนูจากล่าง — หาว่ากดโดนกล่อง/เส้น/ที่ว่าง จากจุดที่กด */
+  const cancelLongPress = () => { if (longPressRef.current) { clearTimeout(longPressRef.current.timer); longPressRef.current = null; } };
+  const startLongPress = (x: number, y: number) => {
+    cancelLongPress();
+    longPressRef.current = { x, y, timer: setTimeout(() => {
+      longPressRef.current = null;
+      const el = document.elementFromPoint(x, y) as HTMLElement | null;
+      const nid = el?.closest(".react-flow__node")?.getAttribute("data-id");
+      const eid = el?.closest(".react-flow__edge")?.getAttribute("data-id");
+      const own = (id: string | null | undefined) => !!id && !id.startsWith(VG) && !isSysId(id);
+      const node = own(nid) ? nodesRef.current.find((n) => n.id === nid) : undefined;
+      const tg: Omit<FlowContextTarget, "at"> = node ? { kind: node.type === "person" ? "person" : "box", id: node.id } : own(eid) ? { kind: "line", id: eid! } : { kind: "pane" };
+      longPressAtRef.current = Date.now();
+      try { navigator.vibrate?.(15); } catch { /* บางเครื่องไม่มี */ }
+      openCtx({ ...tg, at: rf.screenToFlowPosition({ x, y }) }, { clientX: x, clientY: y }, true);
+    }, 450) };
+  };
+  const justLongPressed = () => Date.now() - longPressAtRef.current < 800;
+  const EASY_KINDS: FlowKind[] = ["step", "text", "question", "note"];
+
   if (status === "loading") return <div className="rounded-xl border border-slate-200 bg-white" style={{ height }}><LoadingState className="text-sm" /></div>;
   if (status === "error") return <div className="rounded-xl border border-slate-200 bg-white" style={{ height }}><ErrorState title={t("โหลดกระดานไม่สำเร็จ", "Could not load the board")} hint={loadError ?? undefined} onRetry={() => setReloadKey((k) => k + 1)} /></div>;
 
@@ -1161,24 +1333,31 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
 
   return (
     <FlowBoardCtx.Provider value={actions}><FlowPeopleCtx.Provider value={peopleCtx}>
-      <div ref={boardRef} className={`fc-board flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white ${readOnly ? "fc-readonly" : ""} ${animOff ? "fc-noanim" : ""}`} style={{ height }}>
+      <div ref={boardRef} className={`fc-board flex flex-col overflow-hidden bg-white ${fs ? "fixed inset-0 z-[45]" : "relative rounded-xl border border-slate-200"} ${readOnly ? "fc-readonly" : ""} ${animOff ? "fc-noanim" : ""}`} style={{ height: fs ? "100dvh" : height }}>
         {/* แถบเครื่องมือ — โชว์ค้างเสมอ แม้อยู่ในเต็มจอแบบซ่อนแถบ (เจ้าของสั่ง 2026-11-19 ข้อ 5) */}
         <div className="flex flex-wrap items-center gap-0.5 border-b border-slate-200 px-2 py-1">
-          {!readOnly && voice?.enabled && (
+          {!readOnly && (
+            <button type="button" onClick={() => setToolPref(easy ? "full" : "easy")} aria-pressed={easy}
+              className={`${tb} mr-1 border ${easy ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200"}`}
+              title={easy ? t("โหมดง่าย: โชว์เฉพาะปุ่มที่ใช้บ่อย — กดเพื่อดูเครื่องมือครบ (จำไว้ให้คุณ)", "Simple mode: common buttons only — click for all tools (remembered for you)") : t("เครื่องมือครบ — กดเพื่อกลับโหมดง่าย (จำไว้ให้คุณ)", "All tools — click for simple mode (remembered for you)")}>
+              <Icon value={easy ? "i:wand" : "i:adjustments-horizontal"} />{easy ? t("โหมดง่าย", "Simple") : t("เครื่องมือครบ", "All tools")}
+            </button>
+          )}
+          {!readOnly && !easy && voice?.enabled && (
             <button type="button" onClick={() => { setVoiceOpen((o) => !o); setMdOpen(false); setVoicePrev(null); }} aria-expanded={voiceOpen}
               className={`${tb} mr-1 border ${voiceOpen ? "border-blue-400 bg-blue-50 text-blue-700" : "border-blue-200 text-blue-700 hover:bg-blue-50"}`}
               title={t("สั่งกระดานด้วยเสียง — เพิ่มกล่อง · เพิ่มข้อ · เชื่อมเส้น · เปลี่ยนชื่อ/สี · จัดเรียง (ดูภาพร่างก่อนใส่)", "Voice commands — add boxes, items, lines, rename, arrange (preview first)")}>
               <Icon value="i:microphone" />{t("สั่งด้วยเสียง", "Voice")}
             </button>
           )}
-          {!readOnly && (
+          {!readOnly && !easy && (
             <button type="button" onClick={() => { setMdOpen((o) => !o); setVoiceOpen(false); setVoicePrev(null); }} aria-expanded={mdOpen}
               className={`${tb} mr-1 border ${mdOpen ? "border-emerald-400 bg-emerald-50 text-emerald-700" : "border-emerald-200 text-emerald-700 hover:bg-emerald-50"}`}
               title={t("นำเข้า md — วางข้อความที่คุยกับ Claude / ChatGPT หรือไฟล์ .md เป็นกล่อง/ข้อ/เส้น (ดูภาพร่างก่อนใส่) · ส่งออกกระดานเป็น .md ก็ได้", "Import Markdown from Claude / ChatGPT as boxes, items and lines (preview first) · export as .md")}>
               <Icon value="i:file-import" />{t("นำเข้า md", "Import md")}
             </button>
           )}
-          {!readOnly && PALETTE_KINDS.filter((k) => k !== "shape").map((k) => {
+          {!readOnly && PALETTE_KINDS.filter((k) => k !== "shape" && (!easy || EASY_KINDS.includes(k))).map((k) => {
             const m = FLOW_KIND_META[k];
             return (
               <button key={k} type="button" className={tb} title={t(m.hintTh, m.hintEn)}
@@ -1187,7 +1366,8 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
               </button>
             );
           })}
-          {!readOnly && (
+          {!readOnly && toolbarExtra}
+          {!readOnly && !easy && (
             <span className="relative">
               <button type="button" className={`${tb} ${shapeOpen ? "bg-violet-100 text-violet-700" : ""}`} onClick={() => setShapeOpen((v) => !v)} aria-expanded={shapeOpen}
                 title={t("รูปทรง flowchart มาตรฐาน — กดวาง หรือลากไปวางบนกระดาน", "Standard flowchart shapes — click or drag onto the board")}>
@@ -1200,7 +1380,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
               )}
             </span>
           )}
-          {!readOnly && (
+          {!readOnly && !easy && (
             <span className="relative">
               <button type="button" className={`${tb} ${styleOpen ? "bg-violet-100 text-violet-700" : ""}`} onClick={() => setStyleOpen((v) => !v)} aria-expanded={styleOpen}
                 title={t("สไตล์ทั้งกระดาน — กล่องที่ยังไม่ได้ตั้งสไตล์เองจะเปลี่ยนตาม (เส้นเชื่อมด้วย)", "Board style — boxes without their own style follow it (lines too)")}>
@@ -1214,7 +1394,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
               )}
             </span>
           )}
-          {!readOnly && starter && <button type="button" className={tb} onClick={insertStarter} title={t("วางแม่แบบอีกชุดทางขวาของของเดิม", "Insert the starter template to the right")}><Icon value="i:sitemap" />{t("วางแม่แบบ", "Starter")}</button>}
+          {!readOnly && !easy && starter && <button type="button" className={tb} onClick={insertStarter} title={t("วางแม่แบบอีกชุดทางขวาของของเดิม", "Insert the starter template to the right")}><Icon value="i:sitemap" />{t("วางแม่แบบ", "Starter")}</button>}
           {!readOnly && clipReady && <button type="button" className={tb} onClick={pasteRemembered} title={t("วางกล่องที่คัดลอกไว้ (หรือชี้ที่กระดานแล้วกด Ctrl+V)", "Paste copied boxes (or point at the board and press Ctrl+V)")}><Icon value="i:clipboard" />{t("วาง", "Paste")}</button>}
           {!readOnly && (
             <span className="ml-1 inline-flex items-center gap-0.5 rounded-lg border border-slate-200 p-0.5">
@@ -1309,7 +1489,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             </span>
           )}
           <span className="flex-1" />
-          {hasAnim && (
+          {hasAnim && !easy && (
             <button type="button" className={tb} onClick={toggleAnim} aria-pressed={animOff}
               title={animOff ? t("เปิดอนิเมชัน (กรอบประวิ่ง · เส้นวิ่ง) — จำในเครื่องนี้", "Turn animation on (running frames · moving lines) — saved on this device") : t("ปิดอนิเมชันทั้งกระดาน — สำหรับเครื่องช้า · จำในเครื่องนี้", "Turn off animation on this board — for slow devices · saved on this device")}>
               <Icon value={animOff ? "i:player-play" : "i:player-pause"} />
@@ -1321,8 +1501,19 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
               <button type="button" className={tb} onClick={redo} disabled={!canRedo} title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")}><Icon value="i:arrow-forward-up" /></button>
             </>
           )}
-          <button type="button" className={tb} onClick={() => void rf.fitView({ padding: 0.2, maxZoom: 1, duration: 300 })} title={t("ดูทั้งแผนผัง", "Fit to screen")}><Icon value="i:maximize" /></button>
-          {!locked && (
+          <button type="button" className={tb} onClick={() => void rf.fitView({ padding: 0.2, maxZoom: 1, duration: 300 })} title={t("ดูทั้งแผนผัง", "Fit to screen")}><Icon value="i:scan" /></button>
+          {fs && fullscreenPanel && (
+            <button type="button" className={`${tb} ${fsPanel ? "bg-violet-100 text-violet-700" : ""}`} onClick={() => setFsPanel((v) => !v)} aria-pressed={fsPanel}
+              title={t("แผงข้อมูลข้างผัง (ลอย · ลากย้ายได้)", "Side panel (floating · drag to move)")}>
+              <Icon value="i:layout-sidebar-right" /><span className="hidden sm:inline">{fullscreenPanel.title}</span>
+            </button>
+          )}
+          <button type="button" onClick={toggleFs} aria-pressed={fs}
+            className={`${tb} border ${fs ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200"}`}
+            title={fs ? t("ออกจากเต็มจอ (Esc หรือ F)", "Exit full screen (Esc or F)") : t("เต็มจอ (F)", "Full screen (F)")}>
+            <Icon value={fs ? "i:minimize" : "i:maximize"} /><span className="hidden sm:inline">{fs ? t("ออกจากเต็มจอ", "Exit full screen") : t("เต็มจอ", "Full screen")}</span>
+          </button>
+          {!locked && !easy && (
             <>
               <a className={tb} href={`/print/flowchart?type=${encodeURIComponent(entityType)}&id=${encodeURIComponent(entityId)}&name=${encodeURIComponent(fileName)}`} target="_blank" rel="noopener"
                 title={t("พิมพ์ หรือบันทึกเป็น PDF (A4 แนวนอน)", "Print or save as PDF (A4 landscape)")}><Icon value="i:printer" />{t("พิมพ์ / PDF", "Print / PDF")}</a>
@@ -1348,12 +1539,25 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
 
         {/* กระดาน */}
         <div ref={wrapRef} className="relative min-h-0 flex-1" style={FLOW_THEMES[boardTheme].dark ? { background: "#0f172a" } : undefined}
-          onPointerMove={(e) => { pointerRef.current = { x: e.clientX, y: e.clientY }; }}
+          onPointerMove={(e) => {
+            pointerRef.current = { x: e.clientX, y: e.clientY };
+            const lp = longPressRef.current;
+            if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) cancelLongPress();
+          }}
           onPointerDownCapture={(e) => {
+            if (e.button === 2) rightDownRef.current = { x: e.clientX, y: e.clientY };
+            if (e.pointerType === "touch") {
+              touchCountRef.current += 1;
+              if (touchCountRef.current === 1 && !(e.target as HTMLElement).closest(".fc-h, input, textarea, [contenteditable=true]")) startLongPress(e.clientX, e.clientY);
+              else cancelLongPress();   // 2 นิ้ว = ซูม ไม่ใช่กดค้าง
+            }
             const h = readOnly ? null : (e.target as HTMLElement).closest(".fc-h") as HTMLElement | null;
             pressRef.current = h ? { el: h, x: e.clientX, y: e.clientY, at: Date.now() } : null;
           }}
+          onPointerCancelCapture={(e) => { if (e.pointerType === "touch") touchCountRef.current = Math.max(0, touchCountRef.current - 1); cancelLongPress(); }}
           onPointerUpCapture={(e) => {
+            if (e.pointerType === "touch") touchCountRef.current = Math.max(0, touchCountRef.current - 1);
+            cancelLongPress();
             // กดจุดข้างกล่องแล้วปล่อยตรงเดิม (ไม่ได้ลากเส้น) = เปิดเมนูขั้นตอนต่อไป · ลาก = ต่อเส้นเหมือนเดิม
             const p = pressRef.current; pressRef.current = null;
             if (!p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5 || Date.now() - p.at > 700) return;
@@ -1395,6 +1599,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             onNodeDragStart={onNodeDragStart} onNodeDrag={onNodeDrag} onNodeDragStop={onNodeDragStop}
             elevateNodesOnSelect={false}
             onNodeClick={(_, n) => {
+              if (justLongPressed()) return;   // เพิ่งกดค้างเปิดเมนู — ยกนิ้วแล้วไม่ต้องเปิดการ์ด
               if (linkFrom && n.id !== linkFrom.nodeId) {   // โหมดต่อเส้นจากข้อ: แตะกล่องปลายทาง
                 const from = linkFrom; setLinkFrom(null);
                 onConnect({ source: from.nodeId, sourceHandle: from.handle, target: n.id, targetHandle: "l" });
@@ -1404,7 +1609,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
               else if (n.type !== "zone") onItemClick?.({ kind: "box", id: n.id });
             }}
             onNodeDoubleClick={(_, n) => { if (isSysId(n.id)) toggleUnlock(n.id); }}
-            onEdgeClick={(_, e) => { if (isSysId(e.id)) locked?.onLineClick?.(unSysId(e.id)); else onItemClick?.({ kind: "line", id: e.id }); }}
+            onEdgeClick={(_, e) => { if (justLongPressed()) return; if (isSysId(e.id)) locked?.onLineClick?.(unSysId(e.id)); else onItemClick?.({ kind: "line", id: e.id }); }}
             onEdgeDoubleClick={(_, e) => { if (!readOnly && !isSysId(e.id)) actions.editEdgeLabel(e.id); }}
             connectionMode={ConnectionMode.Loose}
             connectOnClick={false}
@@ -1418,7 +1623,10 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             multiSelectionKeyCode={["Shift", "Control", "Meta"]}
             deleteKeyCode={readOnly ? null : ["Delete", "Backspace"]}
             selectionOnDrag={!coarse} panOnDrag={coarse ? true : [1, 2]} selectionMode={SelectionMode.Partial} panActivationKeyCode="Space"
-            onPaneContextMenu={(e) => { if (!coarse) e.preventDefault(); }}
+            onPaneContextMenu={(e) => onCtx(e, "pane")}
+            onNodeContextMenu={(e, n) => (n.id.startsWith(VG) || n.id === SYS_BG || isSysId(n.id) ? onCtx(e, "pane") : onCtx(e, n.type === "person" ? "person" : "box", n.id))}
+            onEdgeContextMenu={(e, ed) => (ed.id.startsWith(VG) || isSysId(ed.id) ? onCtx(e, "pane") : onCtx(e, "line", ed.id))}
+            onSelectionContextMenu={(e, ns) => { const first = ns.find((n) => !isSysId(n.id)); if (first) onCtx(e, first.type === "person" ? "person" : "box", first.id); else onCtx(e, "pane"); }}
             minZoom={0.2} maxZoom={2.5}
             zoomOnDoubleClick={false}
           >
@@ -1476,7 +1684,17 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             </div>
           )}
         </div>
+        {/* ของที่หน้าแม่ให้ลอยบนกระดาน (การ์ดรายละเอียด) — อยู่ในกรอบกระดาน เลยยังเห็นตอนเต็มจอ */}
+        {overlay}
       </div>
+      {ctxMenu.element}
+      {fullscreenPanel && (
+        <FloatingPanel open={fs && fsPanel} onClose={() => setFsPanel(false)} title={fullscreenPanel.title}
+          width={320} height={520} userPrefKey={`flowchart-fs-panel:${entityType}`} closeOnEscape={false}
+          initialPos={typeof window !== "undefined" ? { x: Math.max(8, window.innerWidth - 340), y: 96 } : undefined}>
+          <div className="p-3">{fullscreenPanel.content}</div>
+        </FloatingPanel>
+      )}
 
       {linkFrom && (
         <div className="fixed bottom-4 left-1/2 z-[1150] flex -translate-x-1/2 items-center gap-2 rounded-full bg-violet-700 px-4 py-2 text-[12.5px] text-white shadow-lg">
