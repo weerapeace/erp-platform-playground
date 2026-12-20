@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FlowScene } from "@/lib/flowchart";
-import { applySystemOps, countStates, nodeState, plannedNodes, starterScene, summarizeSystemBoard, systemPlanDept, type PageInfo } from "@/lib/system-plan";
+import { PAGE_MATCH_MIN, applySystemOps, countStates, nodeState, pageMatchScore, plannedNodes, starterScene, summarizeSystemBoard, systemPlanDept, type PageInfo } from "@/lib/system-plan";
 
 const scene: FlowScene = {
   kind: "flowchart", v: 1,
@@ -80,5 +80,45 @@ describe("starterScene", () => {
     const s = starterScene(systemPlanDept("sales")!, []);
     expect(s.edges).toHaveLength(0);
     expect(s.nodes.some((n) => /QC/.test(n.data.label))).toBe(false);
+  });
+});
+
+describe("กล่องชุดใหม่ไม่ทับของเดิม", () => {
+  const overlap = (a: { position: { x: number; y: number }; width: number; height: number }, b: typeof a) =>
+    a.position.x < b.position.x + b.width && b.position.x < a.position.x + a.width && a.position.y < b.position.y + b.height && b.position.y < a.position.y + a.height;
+  it("เพิ่ม 4 กล่องต่อเส้นกัน → วางเป็นก้อนใต้ของเดิม ไม่ทับกันเลย", () => {
+    const { refs } = summarizeSystemBoard(scene);
+    const hubRef = Object.entries(refs).find(([, id]) => id === "n-hub")![0];
+    const r = applySystemOps(scene, [
+      { op: "add_node", ref: "new1", kind: "step", label: "A", near: hubRef, side: "r" },
+      { op: "add_node", ref: "new2", kind: "todo", label: "B", items: [{ text: "x" }, { text: "y" }], near: "new1", side: "b" },
+      { op: "add_node", ref: "new3", kind: "step", label: "C", near: "new2", side: "b" },
+      { op: "add_page", ref: "new4", page: "/master/qc-warehouse", near: "new3", side: "b" },
+      { op: "connect", from: "new1", to: "new2" }, { op: "connect", from: "new2", to: "new3" }, { op: "connect", from: "new3", to: "new4" },
+    ], { by: "x", pageOf });
+    const ns = r.scene.nodes;
+    expect(ns).toHaveLength(7);
+    for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) expect(overlap(ns[i], ns[j]), `${ns[i].data.label} × ${ns[j].data.label}`).toBe(false);
+    const oldBottom = Math.max(...scene.nodes.map((n) => n.position.y + n.height));
+    for (const id of r.added) expect(ns.find((n) => n.id === id)!.position.y).toBeGreaterThan(oldBottom);
+  });
+  it("เพิ่มกล่องเดียว = วางข้างกล่องที่บอกตามเดิม", () => {
+    const { refs } = summarizeSystemBoard(scene);
+    const hubRef = Object.entries(refs).find(([, id]) => id === "n-hub")![0];
+    const r = applySystemOps(scene, [{ op: "add_node", ref: "new1", kind: "step", label: "A", near: hubRef, side: "l" }], { by: "x", pageOf });
+    const n = r.scene.nodes.find((x) => x.id === r.added[0])!;
+    expect(n.position.x).toBeLessThan(0);
+  });
+});
+
+describe("pageMatchScore (ค้นหน้าในเมนู)", () => {
+  it("ภาษาไทยไม่ต้องติดกันทุกตัว", () => {
+    expect(pageMatchScore("รับสินค้าออนไลน์", "รับสินค้าเข้า (ออนไลน์)")).toBeGreaterThanOrEqual(PAGE_MATCH_MIN);
+    expect(pageMatchScore("qc", "แผนก QC")).toBe(1);
+    expect(pageMatchScore("สแกน", "สถานีสแกน")).toBe(1);
+  });
+  it("คำที่ไม่เกี่ยวไม่เจอ", () => {
+    expect(pageMatchScore("เงินเดือน", "รับสินค้าเข้า (ออนไลน์)")).toBeLessThan(PAGE_MATCH_MIN);
+    expect(pageMatchScore("รับสินค้าออนไลน์", "รับสินค้าเข้า")).toBeLessThan(PAGE_MATCH_MIN);
   });
 });

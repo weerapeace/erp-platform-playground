@@ -14,7 +14,7 @@
  */
 import { DEPARTMENTS, type DeptDef } from "@/lib/dept-status";
 import { FLOW_KIND_META, makeFlowNode, nodeColor, snap, type FlowColor, type FlowScene, type FlowSceneEdge, type FlowSceneNode, type FlowSide } from "@/lib/flowchart";
-import { applyBoardOps, normalizeBoardOps, summarizeBoard, type BoardApplyResult, type BoardSummary } from "@/lib/flowchart-voice";
+import { applyBoardOps, arrangePositions, normalizeBoardOps, summarizeBoard, type BoardApplyResult, type BoardSummary } from "@/lib/flowchart-voice";
 import { FLOW_EDGES } from "@/lib/flow-map";
 import { QC_FLOW_PATHS } from "@/lib/qc-flow";
 
@@ -154,7 +154,30 @@ export function applySystemOps(
     if (!r.added.includes(n.id) && !r.changed.includes(n.id)) r.changed.push(n.id);
   }
   if (norm.dropped) notes.push(`${norm.dropped} command(s) were not understood and skipped`);
+  placeNewBlock(nodes, r.scene.edges, r.added);
   return { ...r, scene: { ...r.scene, nodes }, notes, badPages, stateChanged, skipped: r.skipped + norm.dropped };
+}
+
+const BLOCK_GAP_Y = 160;
+/**
+ * กล่องใหม่ตั้งแต่ 2 กล่องในคำสั่งเดียว → จัดเป็นก้อน (เรียงตามเส้น ซ้าย→ขวา) แล้ววางใต้ของเดิมทั้งหมด
+ * กันกล่องไปแทรกช่องว่างระหว่างเส้น/กรอบโซนแล้วทับกัน (เจ้าของสั่ง 2026-12-20) · กล่องเดียว = ให้กระดานหาที่ข้างกล่องเดิมตามปกติ
+ * มีกรอบโซนในก้อน = คงตำแหน่งในก้อนตามที่กระดานวาง แค่ย้ายทั้งก้อน (กล่องยังอยู่ในกรอบ)
+ */
+export function placeNewBlock(nodes: FlowSceneNode[], edges: FlowSceneEdge[], added: string[]): void {
+  const addedSet = new Set(added);
+  const block = nodes.filter((n) => addedSet.has(n.id));
+  const old = nodes.filter((n) => !addedSet.has(n.id));
+  if (block.length < 2 || !old.length) return;
+  if (!block.some((n) => n.type === "zone")) {
+    const order = new Map(added.map((id, i) => [id, i]));
+    const pos = arrangePositions(block.map((n) => ({ id: n.id, w: n.width, h: n.height, x: order.get(n.id) ?? 0, y: order.get(n.id) ?? 0 })), edges, "row");
+    for (const n of block) { const p = pos.get(n.id); if (p) n.position = p; }
+  }
+  const bx = Math.min(...block.map((n) => n.position.x)), by = Math.min(...block.map((n) => n.position.y));
+  const ox = snap(Math.min(...old.map((n) => n.position.x)));
+  const oy = snap(Math.max(...old.map((n) => n.position.y + n.height)) + BLOCK_GAP_Y);
+  for (const n of block) n.position = { x: snap(n.position.x - bx + ox), y: snap(n.position.y - by + oy) };
 }
 
 /** สรุปผังให้ AI อ่าน: ชื่อเล่น b1… + สถานะ + ลิงก์หน้าจริง (เส้น = ชื่อเล่น) */
@@ -226,3 +249,20 @@ export function starterScene(dept: DeptDef, pages: StarterPage[], t: (th: string
 
 // ── จอเปลี่ยนสด: ผู้ช่วยแก้ผัง → ส่งสัญญาณไปแท็บ ERP ของผู้ใช้ (ห้อง screen:<user> ตัวเดียวกับ "เปิดหน้าบนจอ") — ค่าอยู่ lib/board-live (ไฟล์เล็ก) ──
 export { BOARD_CHANGED_DOM, BOARD_CHANGED_EVENT, type BoardChangedPayload } from "@/lib/board-live";
+
+// ── ค้นหน้าในเมนูแบบไม่ต้องตรงทุกตัว (ภาษาไทยไม่มีเว้นวรรค: "รับสินค้าออนไลน์" ต้องเจอ "รับสินค้าเข้า (ออนไลน์)") ──
+const squash = (s: string) => s.toLowerCase().replace(/[\s()·\-_/[\]]+/g, "");
+const bigrams = (s: string): Set<string> => { const out = new Set<string>(); for (let i = 0; i < s.length - 1; i++) out.add(s.slice(i, i + 2)); return out; };
+/** คะแนน 0..1 · ตรงทั้งคำ = 1 · ไม่งั้นวัดจากคู่ตัวอักษรของคำค้นที่อยู่ในข้อความ (≥ 0.6 ถือว่าเจอ) */
+export function pageMatchScore(query: string, text: string): number {
+  const q = squash(query), h = squash(text);
+  if (!q) return 1;
+  if (h.includes(q)) return 1;
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length > 1 && words.every((w) => h.includes(squash(w)))) return 0.95;
+  const qb = bigrams(q); if (!qb.size) return 0;
+  const hb = bigrams(h);
+  let hit = 0; for (const b of qb) if (hb.has(b)) hit++;
+  return hit / qb.size;
+}
+export const PAGE_MATCH_MIN = 0.6;

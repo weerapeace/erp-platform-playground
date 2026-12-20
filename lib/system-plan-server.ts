@@ -11,7 +11,7 @@ import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
 import { SCREEN_TOPIC } from "@/lib/screen-open";
 import {
   BOARD_CHANGED_EVENT, SYSTEM_PLAN_ENTITY, SYSTEM_PLAN_UNDO_ENTITY, SYSTEM_PLAN_UNDO_MAX, applySystemOps, nodeState, setNodeState, starterScene,
-  systemPlanDept, systemPlanPath, type BoardChangedPayload, type PageInfo, type SystemApplyResult,
+  PAGE_MATCH_MIN, pageMatchScore, systemPlanDept, systemPlanPath, type BoardChangedPayload, type PageInfo, type SystemApplyResult,
 } from "@/lib/system-plan";
 import { createTeamPlanItem } from "@/lib/team-plan-server";
 
@@ -40,18 +40,16 @@ export function pageOfFactory(idx: MenuIndex): (href: string) => PageInfo | null
 }
 /** ค้นหน้าจริง (ชื่อเมนู / ลิงก์ / ชื่อแอป) — ให้ผู้ช่วยเช็กก่อนว่าระบบมีหน้านี้แล้วหรือยัง */
 export function searchMenuPages(idx: MenuIndex, query: string, appKeys: string[] = [], limit = 30): MenuPage[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const seen = new Set<string>();
-  const out: MenuPage[] = [];
-  for (const p of idx.pages) {
-    if (appKeys.length && !appKeys.includes(p.app)) continue;
-    const hay = `${p.label} ${p.href} ${p.appName}`.toLowerCase();
-    if (words.length && !words.some((w) => hay.includes(w))) continue;
-    if (seen.has(p.href)) continue;
-    seen.add(p.href); out.push(p);
-    if (out.length >= limit) break;
-  }
-  return out;
+  const scored: { p: MenuPage; score: number; i: number }[] = [];
+  idx.pages.forEach((p, i) => {
+    if (appKeys.length && !appKeys.includes(p.app)) return;
+    if (seen.has(p.href)) return;
+    const score = query.trim() ? Math.max(pageMatchScore(query, p.label), pageMatchScore(query, p.href), pageMatchScore(query, `${p.appName} ${p.label}`)) : 1;
+    if (score < PAGE_MATCH_MIN) return;
+    seen.add(p.href); scored.push({ p, score, i });
+  });
+  return scored.sort((a, b) => b.score - a.score || a.i - b.i).slice(0, limit).map((x) => x.p);
 }
 
 // ── กระดาน ──
