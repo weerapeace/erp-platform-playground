@@ -24,7 +24,8 @@ import { tr } from "@/lib/lang";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { PlatformOrderPicker } from "@/components/platform-order-picker";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { COMMAND_BOX_LABEL, commandBoxOf, engraveCharCount, engraveTextError, guessCommandBox, isCommandBox, type CommandBox } from "@/lib/order-ops";
+import { COMMAND_BOX_LABEL, commandBoxOf, engraveAskInfo, engraveAskMessage, engraveCharCount, engraveTextError, guessCommandBox, isCommandBox, type CommandBox } from "@/lib/order-ops";
+import { CopyButton } from "@/components/copy-button";
 
 export type Tone = "neutral" | "accent" | "warning" | "success" | "danger";
 
@@ -185,10 +186,64 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 
 export const inputCls = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none";
 
-/** ช่องชื่อสลัก + ปุ่มตัวพิเศษ + ข้อความเตือน (ฟอร์มคำสั่งพิเศษ + หน้าทำตัวอย่างให้ลูกค้า) */
-export function EngraveNameInput({ value, onChange, specials, label, onManage, fixHint, maxLength, showCount, countLimit }: { value: string; onChange: (v: string) => void; specials: string[]; label: string; onManage?: () => void; /** ต่อท้ายข้อความเตือน (ค่าเริ่ม "แก้ก่อนบันทึก") */ fixHint?: string; maxLength?: number; /** โชว์จำนวนตัวอักษร (นับช่องว่าง) */ showCount?: boolean; /** จำนวนที่รุ่นนี้รับ (ค่าเว็บร้าน) — เกิน = เตือนสีส้ม ไม่บล็อก */ countLimit?: number | null }) {
+/** ชื่อที่ลูกค้าพิมพ์ — ไฮไลต์ตัวที่เครื่องสลักทำไม่ได้ */
+function EngraveBadHighlight({ text, bad }: { text: string; bad: string[] }) {
+  const seg = (() => { try { return Array.from(new Intl.Segmenter("en", { granularity: "grapheme" }).segment(text), (x) => x.segment); } catch { return Array.from(text); } })();
+  return <>{seg.map((c, i) => (bad.includes(c) ? <span key={i} className="rounded bg-rose-100 px-0.5 font-semibold text-rose-700">{c}</span> : <span key={i}>{c}</span>))}</>;
+}
+
+/** ชื่อสลักมีตัวที่เครื่องทำไม่ได้ → ระบบไม่ตัดเอง ต้องถามลูกค้าก่อน (แบบ B + ข้อเสนอ 1/4/6 · เจ้าของเลือก 2026-12-20)
+ *  บันทึกได้ (ติดป้าย "รอลูกค้าตอบ") · ยังพิมพ์ใบสลักไม่ได้ · ปุ่ม "ลูกค้าตอบแล้ว" เปลี่ยนชื่อในช่อง (ย้อนกลับได้) แล้วกดบันทึก = ลงประวัติว่าใครแก้ */
+function EngraveAskPanel({ value, specials, onChange, onEdit }: { value: string; specials: string[]; onChange: (v: string) => void; onEdit: () => void }) {
   const t = useT();
-  const err = value.trim() ? engraveTextError(value, specials) : null;
+  const toast = useToast();
+  const [showMsg, setShowMsg] = useState(false);
+  const [lang, setLang] = useState<"th" | "en">("th");
+  const { bad, removed, suggest } = engraveAskInfo(value, specials);
+  if (!bad.length) return null;
+  const msg = engraveAskMessage(value, specials, lang);
+  const apply = (next: string, what: string) => {
+    const before = value;
+    onChange(next);
+    toast.undo(t(`${what} — อย่าลืมกดบันทึก`, `${what} — remember to save`), () => onChange(before));
+  };
+  const btn = "rounded-md border px-2 py-1 text-xs font-medium";
+  return (
+    <div className="mt-1.5 rounded-lg border border-rose-200 bg-rose-50/60 px-3 py-2 text-xs text-rose-800">
+      <p><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />
+        {t("เครื่องสลักทำไม่ได้:", "The machine can't engrave:")} {bad.map((c) => `“${c}”`).join(" ")} — {t("ระบบไม่ตัดให้ ต้องถามลูกค้าก่อน", "the system won't remove it — ask the customer first")}</p>
+      <p className="mt-0.5 text-slate-700">{t("ชื่อตามที่ลูกค้าพิมพ์:", "Name as the customer typed:")} <b className="font-medium"><EngraveBadHighlight text={value.trim()} bad={bad} /></b></p>
+      <p className="mt-0.5 text-[11px] text-rose-700/80">{t("บันทึกได้ · งานจะติดป้าย \"ชื่อสลักรอลูกค้าตอบ\" และยังพิมพ์ใบสลักไม่ได้", "You can save · the job is tagged \"Engraving name: ask customer\" and the sheet can't be printed yet")}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={() => setShowMsg((v) => !v)} className={`${btn} border-rose-300 bg-white text-rose-700 hover:bg-rose-50`}>
+          <Icon value="i:message-circle" className="mr-1 inline h-3.5 w-3.5" />{t("ข้อความทักลูกค้า", "Message for the customer")}
+        </button>
+        <span className="ml-1 text-[11px] text-slate-500">{t("ลูกค้าตอบแล้ว →", "Customer replied →")}</span>
+        {suggest && <button type="button" onClick={() => apply(suggest, t(`เปลี่ยนเป็น “${suggest}”`, `Changed to “${suggest}”`))} className={`${btn} border-emerald-300 bg-white text-emerald-700 hover:bg-emerald-50`}>{t(`ใช้ “${suggest}”`, `Use “${suggest}”`)}</button>}
+        {removed && <button type="button" onClick={() => apply(removed, t(`ตัดออก ใช้ “${removed}”`, `Removed, using “${removed}”`))} className={`${btn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>{t(`ตัดออก ใช้ “${removed}”`, `Remove it, use “${removed}”`)}</button>}
+        <button type="button" onClick={onEdit} className={`${btn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}><Icon value="i:pencil" className="mr-1 inline h-3 w-3" />{t("เปลี่ยนเป็น… (พิมพ์ชื่อใหม่)", "Change to… (type a new name)")}</button>
+      </div>
+      {showMsg && (
+        <div className="mt-2 rounded-md border border-slate-200 bg-white p-2 text-slate-700">
+          <div className="mb-1 flex items-center gap-1">
+            {(["th", "en"] as const).map((l) => <button key={l} type="button" onClick={() => setLang(l)} className={`rounded px-1.5 py-0.5 text-[11px] ${lang === l ? "bg-sky-100 font-medium text-sky-700" : "text-slate-500 hover:bg-slate-100"}`}>{l === "th" ? "ไทย" : "English"}</button>)}
+            <span className="flex-1" />
+            <CopyButton value={msg} label={t("คัดลอก", "Copy")} doneLabel={t("คัดลอกแล้ว", "Copied")} />
+          </div>
+          <p className="whitespace-pre-line text-[12px] leading-relaxed">{msg}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** ช่องชื่อสลัก + ปุ่มตัวพิเศษ + ข้อความเตือน (ฟอร์มคำสั่งพิเศษ + หน้าทำตัวอย่างให้ลูกค้า)
+ *  askCustomer = ตัวที่สลักไม่ได้ไม่บล็อก แต่โชว์แผง "ทักลูกค้า" (ฟอร์มคำสั่งพิเศษ · แบบ B 2026-12-20) */
+export function EngraveNameInput({ value, onChange, specials, label, onManage, fixHint, maxLength, showCount, countLimit, askCustomer }: { value: string; onChange: (v: string) => void; specials: string[]; label: string; onManage?: () => void; /** ต่อท้ายข้อความเตือน (ค่าเริ่ม "แก้ก่อนบันทึก") */ fixHint?: string; maxLength?: number; /** โชว์จำนวนตัวอักษร (นับช่องว่าง) */ showCount?: boolean; /** จำนวนที่รุ่นนี้รับ (ค่าเว็บร้าน) — เกิน = เตือนสีส้ม ไม่บล็อก */ countLimit?: number | null; askCustomer?: boolean }) {
+  const t = useT();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const askBad = askCustomer && value.trim() ? engraveAskInfo(value, specials).bad.length > 0 : false;
+  const err = value.trim() && !askBad ? engraveTextError(value, specials) : null;
   const n = engraveCharCount(value);
   const over = !!countLimit && n > countLimit;
   const countEl = showCount && n > 0 ? (
@@ -201,9 +256,14 @@ export function EngraveNameInput({ value, onChange, specials, label, onManage, f
   return (
     <div>
       <Field label={label}>
-        <input value={value} onChange={(e) => onChange(e.target.value)} maxLength={maxLength} placeholder={t("เช่น Pitchayapa", "e.g. Pitchayapa")} className={`${inputCls} ${err ? "border-rose-400 focus:border-rose-500" : ""}`} />
+        <input ref={inputRef} value={value} onChange={(e) => onChange(e.target.value)} maxLength={maxLength} placeholder={t("เช่น Pitchayapa", "e.g. Pitchayapa")} className={`${inputCls} ${err || askBad ? "border-rose-400 focus:border-rose-500" : ""}`} />
       </Field>
-      {value.trim() ? (
+      {askBad ? (
+        <>
+          <EngraveAskPanel value={value} specials={specials} onChange={onChange} onEdit={() => { inputRef.current?.focus(); inputRef.current?.select(); }} />
+          {countEl && <div className="mt-1 flex justify-end">{countEl}</div>}
+        </>
+      ) : value.trim() ? (
         <div className="mt-1 flex flex-wrap items-start justify-between gap-x-2 gap-y-0.5">
           {err ? <p className="text-xs text-rose-600"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />{err} — {fixHint ?? t("แก้ก่อนบันทึก", "fix before saving")}</p>
             : <p className="text-xs text-emerald-700"><Icon name="check" className="mr-1 inline h-3.5 w-3.5" />{t("สลักได้ทุกตัว", "All characters can be engraved")}</p>}

@@ -46,11 +46,11 @@ import {
   DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, INSTRUCTION_STATUS,
   type EngravePosition, type EngraveType,
   commandBoxOf, commandHint, commandIconOf, commandTakesAddress, type CommandDetail,
-  decodeEngraveSku, engraveSkuMaps, engraveSaveError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
+  decodeEngraveSku, engraveNeedsAsk, engraveSkuMaps, engraveSaveError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
   engraveSlotProgress, fillEmptyEngraveSlots, freePieceNumbers, guessEngraveNamesFromNote, nextPieceNumber, splitPastedNames,
 } from "@/lib/order-ops";
 import { formatDateTime } from "@/lib/date";
-import { instructionMissing } from "@/lib/order-ops-stage";
+import { ENGRAVE_ASK_MISSING, instructionMissing } from "@/lib/order-ops-stage";
 import { ChoiceTile } from "@/components/choice-tile";
 import { useT } from "@/components/i18n";
 import { usePermission } from "@/components/auth";
@@ -256,7 +256,7 @@ function PrintSplitButton({ mode, canPrint, onPrint, disabled, dirty, engraveDon
 const ENGRAVE_KEY = "สลักชื่อ";
 /** ป้าย "ขาด…" → การ์ดคำสั่งที่ต้องไปกรอก */
 function missingKey(m: string, cmds: string[]): string | null {
-  if (m === "ชื่อที่จะสลัก") return ENGRAVE_KEY;
+  if (m === "ชื่อที่จะสลัก" || m === ENGRAVE_ASK_MISSING) return ENGRAVE_KEY;
   return cmds.find((c) => m === `ข้อความบน${c}` || m === `สินค้าที่จะ${c}`) ?? null;
 }
 
@@ -651,6 +651,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     if (saveGate) { toast.error(saveGate); return; }
     if (!f.order_no.trim()) { toast.error(t("กรุณาใส่เลขออเดอร์", "Please enter the order number")); return; }
     if (print && !f.engrave && !cardCmds.length) { toast.error(t("ยังไม่มีอะไรให้พิมพ์ — เลือกสลักชื่อหรือการ์ดก่อน", "Nothing to print yet — add engraving or a card first")); return; }
+    if (print && print !== "card" && needsAsk) { toast.error(t("ชื่อสลักยังรอลูกค้าตอบ (มีตัวที่เครื่องสลักทำไม่ได้) — ทักลูกค้าแล้วแก้ชื่อก่อน จึงพิมพ์ใบสลักได้ · กดบันทึกไว้ก่อนได้", "The engraving name is waiting for the customer (it has characters the machine can't do) — ask the customer and fix the name before printing the sheet · you can save now")); return; }
     if (print && !canPrint(print)) { toast.error(print === "card" ? t("คำสั่งนี้ไม่มีการ์ด", "This job has no card") : print === "engrave" ? t("คำสั่งนี้ไม่มีสลักชื่อ", "This job has no engraving") : t("คำสั่งนี้มีแค่อย่างเดียว — เลือกพิมพ์ใบสลักหรือการ์ด", "This job has only one kind — print the sheet or the card")); return; }
     if (multi && !activeLines.length) { toast.error(lines.length ? t("ทุกชิ้นติ๊ก \"ไม่สลัก\" ไว้ — ยังไม่มีชิ้นให้บันทึก", "Every piece is marked \"don't engrave\" — nothing to save") : t("ออเดอร์นี้มีหลายชิ้น — ติ๊กสินค้าที่ต้องทำคำสั่งก่อน", "This order has several items — tick the items that need a job first")); return; }
     const texts = multi ? activeLines.map((l) => l.text) : [f.engrave_text];
@@ -755,15 +756,18 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
 
   const activeCmds = commands.filter((c) => c.is_active || f.commands.includes(c.label)).map((c) => c.label);
   const hasBad = f.engrave && (multi ? activeLines.some((l) => !!engraveSaveError(l.text, specials)) : !!engraveSaveError(f.engrave_text, specials));
+  /** ชื่อสลักมีตัวที่เครื่องทำไม่ได้ = รอลูกค้าตอบ · บันทึกได้ แต่พิมพ์ใบสลักไม่ได้ (แบบ B · 2026-12-20) */
+  const needsAsk = f.engrave && (multi ? activeLines.some((l) => engraveNeedsAsk(l.text, specials)) : engraveNeedsAsk(f.engrave_text, specials));
   const noName = f.engrave && (multi ? (!activeLines.length || activeLines.some((l) => !l.text.trim())) : !f.engrave_text.trim());
   // ── สถานะ "กรอกครบไหม" (สเปก 1.3) — กติกาเดียวกับป้ายในตาราง (lib/order-ops-stage) ──
   const boxOfCmd = (c: string) => commandBoxOf(c, commands.find((o) => o.label === c)?.value);
-  const missing = instructionMissing({ engrave: f.engrave, engrave_text: noName ? "" : "ok", commands: f.commands, command_details: f.command_details, status: f.status }, boxOfCmd);
+  const missing = [...instructionMissing({ engrave: f.engrave, engrave_text: noName ? "" : "ok", commands: f.commands, command_details: f.command_details, status: f.status }, boxOfCmd), ...(needsAsk && !noName && f.status !== "done" ? [ENGRAVE_ASK_MISSING] : [])];
   const reqTotal = (f.engrave ? 1 : 0) + f.commands.filter((c) => { const b = boxOfCmd(c); return b === "card" || b === "swap"; }).length;
   const missingKeys = new Set(missing.map((m) => missingKey(m, f.commands)).filter(Boolean) as string[]);
   /** ป้าย "ขาด…" ที่โชว์ (ค่ากติกาเป็นไทย — แปลตอนโชว์เท่านั้น) */
   const missText = (m: string) => {
     if (m === "ชื่อที่จะสลัก") return t(m, "name to engrave");
+    if (m === ENGRAVE_ASK_MISSING) return t("ชื่อสลักที่ลูกค้ายังไม่ยืนยัน", "engraving name the customer hasn't confirmed");
     const c = f.commands.find((x) => m === `ข้อความบน${x}`);
     if (c) return t(`ข้อความบน${cmdName(c)}`, `message on ${cmdName(c)}`);
     const s = f.commands.find((x) => m === `สินค้าที่จะ${x}`);
@@ -840,7 +844,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       </div>
       {!line.skip && (
         <>
-          <EngraveNameInput value={line.text} onChange={(v) => patchLine(line.key, { text: v })} specials={specials} label={t(`ชื่อที่ต้องสลัก (สูงสุด ${ENGRAVE_MAX_CHARS} ตัว)`, `Name to engrave (max ${ENGRAVE_MAX_CHARS})`)} />
+          <EngraveNameInput askCustomer value={line.text} onChange={(v) => patchLine(line.key, { text: v })} specials={specials} label={t(`ชื่อที่ต้องสลัก (สูงสุด ${ENGRAVE_MAX_CHARS} ตัว)`, `Name to engrave (max ${ENGRAVE_MAX_CHARS})`)} />
           <div className="mt-2 flex flex-wrap gap-1">
             {ENGRAVE_TYPES.map((x) => <button key={x} type="button" disabled={readOnly} onClick={() => patchLine(line.key, { type: x })} className={`rounded-md border px-2 py-0.5 text-xs ${line.type === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{typeLabel(x)}</button>)}
             <span className="mx-1 w-px bg-slate-200" />
@@ -970,7 +974,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
         {!readOnly && <button type="button" onClick={() => removeKind(ENGRAVE_KEY)} aria-label={t("เอาสลักชื่อออก", "Remove engraving")} title={t("เอาออก", "Remove")} className={`${row || canSetup ? "" : "ml-auto"} rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600`}><Icon name="x" className="h-4 w-4" /></button>}
       </div>
       <div className="space-y-2">
-        {!multi && <EngraveNameInput value={f.engrave_text} onChange={(v) => set("engrave_text", v)} specials={specials} onManage={onManageEngrave} label={t(`ชื่อที่ต้องสลัก (อังกฤษ A-Z a-z ตัวเลข 0-9 และตัวพิเศษที่ตั้งไว้ · สูงสุด ${ENGRAVE_MAX_CHARS} ตัว)`, `Name to engrave (A-Z a-z 0-9 and the special characters set up · max ${ENGRAVE_MAX_CHARS})`)} />}
+        {!multi && <EngraveNameInput askCustomer value={f.engrave_text} onChange={(v) => set("engrave_text", v)} specials={specials} onManage={onManageEngrave} label={t(`ชื่อที่ต้องสลัก (อังกฤษ A-Z a-z ตัวเลข 0-9 และตัวพิเศษที่ตั้งไว้ · สูงสุด ${ENGRAVE_MAX_CHARS} ตัว)`, `Name to engrave (A-Z a-z 0-9 and the special characters set up · max ${ENGRAVE_MAX_CHARS})`)} />}
         {multiEngrave}
         <div className="flex flex-wrap gap-4">
           <Field label={t("ฟอนต์", "Font")}>
@@ -1005,7 +1009,8 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     <div className="flex w-full items-center gap-2">
       {row && canDelete && <button onClick={del} className="rounded-lg border border-rose-200 px-3 py-2 text-sm text-rose-600 hover:bg-rose-50">{t("ลบ", "Delete")}</button>}
       <span className="flex-1" />
-      {hasBad ? <span className="hidden text-xs text-rose-600 sm:inline">{t("มีตัวที่สลักไม่ได้", "Has characters that can't be engraved")}</span>
+      {hasBad ? <span className="hidden text-xs text-rose-600 sm:inline">{t(`ชื่อสลักยาวเกิน ${ENGRAVE_MAX_CHARS} ตัว`, `Engraving name over ${ENGRAVE_MAX_CHARS} characters`)}</span>
+        : needsAsk ? <span className="hidden text-xs font-medium text-rose-600 sm:inline" title={t("บันทึกได้ — ยังพิมพ์ใบสลักไม่ได้จนกว่าลูกค้าตอบ", "You can save — the sheet can't print until the customer replies")}>{t("ชื่อสลักรอลูกค้าตอบ · บันทึกได้ ยังพิมพ์ใบสลักไม่ได้", "Engraving name: ask customer · can save, can't print the sheet")}</span>
         : missing.length > 0 && <span className="hidden max-w-[16rem] truncate text-xs text-amber-700 sm:inline" title={t(`ยังขาด: ${missingList} — บันทึกไว้ก่อนได้ แล้วค่อยกรอก (งานจะอยู่ในขั้น "กรอกไม่ครบ")`, `Still missing: ${missingList} — you can save now and fill it in later (the job stays in "Incomplete")`)}>{t(`ยังขาด ${missingList} · บันทึกได้ ใส่ทีหลัง`, `Missing ${missingList} · can save, fill in later`)}</span>}
       {(hasEngrave || hasCard) && (
         <PrintSplitButton mode={printMode} canPrint={canPrint} disabled={saving || hasBad} dirty={dirty}
@@ -1017,7 +1022,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       )}
       <button onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{t("ยกเลิก", "Cancel")}</button>
       {drawer && onSaveNext && <button onClick={() => save(null, true)} disabled={saving || hasBad} title={t("บันทึกใบนี้แล้วเปิดใบถัดไปในตาราง", "Save this one and open the next in the table")} className="hidden items-center gap-1 rounded-lg border border-sky-300 px-3 py-2 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-50 sm:inline-flex">{t("บันทึกแล้วไปใบถัดไป", "Save & next")} <Icon value="i:arrow-right" /></button>}
-      <button onClick={() => save()} disabled={saving || hasBad} title={hasBad ? t("แก้ชื่อสลักก่อน — มีตัวที่เครื่องสลักทำไม่ได้", "Fix the engraving name first — it has characters the machine can't do") : missing.length ? t(`ยังขาด: ${missingList} — บันทึกไว้ก่อนได้`, `Still missing: ${missingList} — you can save now`) : ""} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">{saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}</button>
+      <button onClick={() => save()} disabled={saving || hasBad} title={hasBad ? t(`แก้ชื่อสลักก่อน — ยาวเกิน ${ENGRAVE_MAX_CHARS} ตัว`, `Fix the engraving name first — over ${ENGRAVE_MAX_CHARS} characters`) : missing.length ? t(`ยังขาด: ${missingList} — บันทึกไว้ก่อนได้`, `Still missing: ${missingList} — you can save now`) : ""} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">{saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}</button>
     </div>
   );
 

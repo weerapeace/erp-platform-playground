@@ -79,7 +79,7 @@ describe("order-ops", () => {
     expect(guessEngraveFromNote(null).text).toBeNull();
     // หมายเหตุจริงจาก Shopee (2026-11-24)
     expect(guessEngraveFromNote("ปักชื่อ “ pattarawee ”").text).toBe("pattarawee");
-    expect(guessEngraveFromNote("สีดำ—> Nick❤️ สีน้ำเงิน—> Nice❤️").text).toBe("Nick");
+    expect(guessEngraveFromNote("สีดำ—> Nick❤️ สีน้ำเงิน—> Nice❤️").text).toBe("Nick❤️");
   });
 
   it("ตัวช่วยเลขออเดอร์และเงิน", () => {
@@ -200,12 +200,13 @@ describe("commandIconOf", () => {
 });
 
 describe("engraveSaveError — ชื่อว่างบันทึกได้ (บั๊ก 2026-11-29)", () => {
-  it("ว่าง = ผ่าน · ตัวที่สลักไม่ได้ = ไม่ผ่าน", async () => {
+  it("ว่าง = ผ่าน · ตัวที่สลักไม่ได้ = บันทึกได้ (แบบ B 2026-12-20) · ยาวเกิน = ไม่ผ่าน", async () => {
     const { engraveSaveError } = await import("@/lib/order-ops");
     expect(engraveSaveError("", [])).toBeNull();
     expect(engraveSaveError("   ", [])).toBeNull();
     expect(engraveSaveError("Nann", [])).toBeNull();
-    expect(engraveSaveError("ชื่อไทย", [])).toMatch(/สลักทำไม่ได้/);
+    expect(engraveSaveError("ชื่อไทย", [])).toBeNull();
+    expect(engraveSaveError("a".repeat(21), [])).toMatch(/ยาวเกิน/);
   });
 });
 

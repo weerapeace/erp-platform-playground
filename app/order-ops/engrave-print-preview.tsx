@@ -123,7 +123,8 @@ export function EngravePrintPreview({ open, rows, canEdit, onClose, onSaved }: {
     const txt = l.text.trim();
     if (!txt) return { ok: false, msg: t("ยังไม่มีชื่อ · ไม่พิมพ์", "No name yet · won't print") };
     const bad = invalidEngraveChars(txt, specials);
-    if (bad.length) return { ok: false, msg: t(`เครื่องสลักทำไม่ได้: ${bad.join(" ")}`, `Machine can't engrave: ${bad.join(" ")}`) };
+    // ธงแดง (ข้อเสนอ 2 · 2026-12-20): ระบบไม่ตัดเอง — ต้องทักลูกค้าก่อน ไม่พิมพ์บรรทัดนี้
+    if (bad.length) return { ok: false, msg: t(`รอลูกค้าตอบ · เครื่องสลักทำไม่ได้: ${bad.join(" ")} · ไม่พิมพ์`, `Ask customer · machine can't engrave: ${bad.join(" ")} · won't print`) };
     if (splitEngraveChars(txt).join("").length < txt.length) return { ok: false, msg: t(`ยาวเกิน ${ENGRAVE_MAX_CHARS} ตัว`, `Over ${ENGRAVE_MAX_CHARS} characters`) };
     return { ok: true, msg: "" };
   };

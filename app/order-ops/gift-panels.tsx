@@ -33,7 +33,7 @@ import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, instructionAddress, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
-import { INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
+import { ENGRAVE_ASK_MISSING, INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
 import { DateRangeInput } from "@/components/date-input/range";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
@@ -61,7 +61,7 @@ type NoteRow = {
   stage?: InsStage | null; missing?: string[];
   print: { state: "none" | "todo" | "done"; engrave_total: number; engrave_printed: number; engrave_last: string | null; card_total: number; card_printed: number; engrave_printed_ids?: string[] };
 };
-type Counts = { due_soon: number; packed_undone: number; hidden: number; no_ins: number; ins_todo: number; print_todo: number; done_today: number; chat: number; card: number; card_todo: number; engrave: number; engrave_missing: number; engrave_todo: number; other: number; all: number; cards: number; open: number; stage_waiting: number; stage_incomplete: number; stage_print: number; stage_wait: number; stage_done: number; cut_packed: number };
+type Counts = { due_soon: number; packed_undone: number; hidden: number; no_ins: number; ins_todo: number; print_todo: number; done_today: number; chat: number; card: number; card_todo: number; engrave: number; engrave_missing: number; engrave_ask: number; engrave_todo: number; other: number; all: number; cards: number; open: number; stage_waiting: number; stage_incomplete: number; stage_print: number; stage_wait: number; stage_done: number; cut_packed: number };
 type CardRow = { id: string; platform_order_id: string | null; order_no: string | null; platform: string | null; brand_name: string | null; customer_note: string | null; message: string | null; note: string | null; print_count: number; printed_at: string | null; printed_by_name: string | null; hand_written_at: string | null; updated_at: string; updated_by_name: string | null; deleted_at: string | null };
 
 async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
@@ -83,8 +83,8 @@ function StatusPill({ c }: { c: { printed_at?: string | null; hand_written_at?: 
  *   1 แถว = 1 ออเดอร์ (มีหมายเหตุ/สินค้าสลัก/มีคำสั่ง) · คำสั่งที่ไม่ผูกออเดอร์ = แถวของตัวเอง
  *   กดแถว = ป๊อปคำสั่งพิเศษ (มีแล้วเปิดแก้ · ยังไม่มีเปิดใหม่กรอกให้แล้ว) · ดูออเดอร์ = ปุ่มในป๊อป
  */
-export type GiftInboxTab = "open" | InsStage | "no_ins" | "ins_todo" | "engrave_missing" | "print_todo" | "due_soon" | "packed_undone" | "done_today" | "all" | "hidden";
-export const GIFT_INBOX_TABS: GiftInboxTab[] = ["open", ...INS_STAGES, "no_ins", "ins_todo", "engrave_missing", "print_todo", "due_soon", "packed_undone", "done_today", "all", "hidden"];
+export type GiftInboxTab = "open" | InsStage | "no_ins" | "ins_todo" | "engrave_missing" | "engrave_ask" | "print_todo" | "due_soon" | "packed_undone" | "done_today" | "all" | "hidden";
+export const GIFT_INBOX_TABS: GiftInboxTab[] = ["open", ...INS_STAGES, "no_ins", "ins_todo", "engrave_missing", "engrave_ask", "print_todo", "due_soon", "packed_undone", "done_today", "all", "hidden"];
 /** "" | card | engrave | chat | other + ชนิดตามคำสั่งที่ตั้งเอง c:<คำสั่ง> · c:* · cmd · cmd:<คำสั่ง> (lib/order-ops-stage · 2026-12-17) */
 export type GiftInboxKind = string;
 /** จำนวนคอลัมน์บนจอใหญ่ตามจำนวนการ์ดชนิดงาน (เขียนเต็มชื่อคลาส ให้ Tailwind เห็น) — ให้อยู่แถวเดียว */
@@ -148,7 +148,7 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
   ] : [];
   const stateLabel = (k: string): string => {
     if ((INS_STAGES as string[]).includes(k)) { const s = INS_STAGE_INFO[k as InsStage]; return `${s.no} ${t(s.label, s.label_en)}`; }
-    const m: Record<string, [string, string]> = { open: ["ค้างทั้งหมด", "All open"], engrave_missing: ["สลัก แต่ไม่มีชื่อ", "Engrave, no name"], due_soon: ["ใกล้/เลยกำหนดส่ง", "Due soon / overdue"], packed_undone: ["แพ็ก/ส่งแล้ว", "Packed/shipped"], done_today: ["เสร็จวันนี้", "Done today"], all: ["ทั้งหมด", "All"], hidden: ["ไม่ใช่งานพิเศษ", "Not special"], no_ins: ["ยังไม่มีคำสั่ง", "No instruction"], ins_todo: ["มีคำสั่งค้าง", "Open instructions"], print_todo: ["รอพิมพ์", "To print"] };
+    const m: Record<string, [string, string]> = { open: ["ค้างทั้งหมด", "All open"], engrave_missing: ["สลัก แต่ไม่มีชื่อ", "Engrave, no name"], engrave_ask: ["ชื่อสลักรอลูกค้าตอบ", "Engraving name: ask customer"], due_soon: ["ใกล้/เลยกำหนดส่ง", "Due soon / overdue"], packed_undone: ["แพ็ก/ส่งแล้ว", "Packed/shipped"], done_today: ["เสร็จวันนี้", "Done today"], all: ["ทั้งหมด", "All"], hidden: ["ไม่ใช่งานพิเศษ", "Not special"], no_ins: ["ยังไม่มีคำสั่ง", "No instruction"], ins_todo: ["มีคำสั่งค้าง", "Open instructions"], print_todo: ["รอพิมพ์", "To print"] };
     return m[k] ? t(m[k][0], m[k][1]) : k;
   };
   const rangeLabel = range ? (range.from === range.to ? formatDate(range.from) : `${formatDate(range.from)} – ${formatDate(range.to)}`) : t("90 วันล่าสุด", "Last 90 days");
@@ -172,6 +172,8 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
           { key: "open", label: t("ค้างทั้งหมด", "All open"), value: num("open"), tone: "neutral", icon: <Icon value="i:inbox" />, hint: t("ขั้น 1-4 · เลยกำหนดขึ้นก่อน", "Steps 1-4 · overdue first"), keep: true },
           ...INS_STAGES.map((st): StatFilterCard => ({ key: st, label: `${INS_STAGE_INFO[st].no} ${t(INS_STAGE_INFO[st].label, INS_STAGE_INFO[st].label_en)}`, value: num(`stage_${st}`), tone: INS_STAGE_INFO[st].tone, icon: <Icon value={INS_STAGE_INFO[st].icon} />, keep: true })),
           { key: "engrave_missing", label: t("สลัก แต่ไม่มีชื่อ", "Engrave, no name"), value: num("engrave_missing"), tone: "danger", icon: <Icon value="i:alert-triangle" />, hint: t("ต้องทักลูกค้า", "Message the customer"), keep: true },
+          // ชื่อมีตัวที่เครื่องสลักทำไม่ได้ — ระบบไม่ตัดเอง ต้องถามลูกค้าก่อน (แบบ B ข้อเสนอ 5 · 2026-12-20)
+          { key: "engrave_ask", label: t("ชื่อสลักรอลูกค้าตอบ", "Engraving name: ask customer"), value: num("engrave_ask"), tone: "danger", icon: <Icon value="i:message-circle" />, hint: t("มีตัวที่เครื่องสลักทำไม่ได้", "Has characters the machine can't engrave"), keep: true },
           { key: "due_soon", label: t("ใกล้/เลยกำหนดส่ง", "Due soon / overdue"), value: num("due_soon"), tone: "danger", icon: <Icon value="i:clock" />, hint: t("งานยังไม่เสร็จ ส่งภายในพรุ่งนี้", "Not done, ships by tomorrow"), keep: true },
           // สวิตช์ตัดที่แพ็กเปิด (ค่าเริ่ม · 2026-12-16) = กลุ่มไล่ดูย้อนหลัง ไม่ใช่คำเตือน
           counts.cut_packed === 0
@@ -443,9 +445,15 @@ function ProgressCell({ r, onMissing, onEngrave, act }: { r: NoteRow; onMissing?
         ? <span className="text-[12px] leading-tight text-slate-700" title={`${info.no}/5 ${t(info.label, info.label_en)} — ${hint}`}>{t("ต่อไป:", "Next:")} <b className={`font-medium ${STAGE_TEXT[st]}`}>{next.txt}</b></span>
         : <span className={`inline-flex items-center gap-1 text-[12px] font-medium leading-tight ${STAGE_TEXT[st]}`} title={hint}><Icon value="i:check" />{t("งานพิเศษเสร็จแล้ว", "Special work done")}</span>}
       {next?.b}
-      {st === "incomplete" && miss.map((m) => onMissing
-        ? <button key={m} type="button" onClick={(e) => { e.stopPropagation(); onMissing(m); }} title={t("เปิดคำสั่งตรงช่องนี้", "Open the instruction at this field")} className="text-left text-[11px] font-medium text-amber-800 underline decoration-amber-300 underline-offset-2 hover:text-amber-900">{t("ขาด", "Missing: ")}{m}</button>
-        : <span key={m} className="text-[11px] text-amber-800">{t("ขาด", "Missing: ")}{m}</span>)}
+      {st === "incomplete" && miss.map((m) => {
+        // ชื่อสลักรอลูกค้าตอบ = ป้ายแดง ไม่ใช่ "ขาด…" (มีชื่อแล้ว แต่ต้องถามลูกค้าก่อน)
+        const ask = m === ENGRAVE_ASK_MISSING;
+        const txt = ask ? t(m, "Engraving name: ask customer") : `${t("ขาด", "Missing: ")}${m === "ชื่อที่จะสลัก" ? t(m, "name to engrave") : m}`;
+        const tone = ask ? "text-rose-700 decoration-rose-300 hover:text-rose-800" : "text-amber-800 decoration-amber-300 hover:text-amber-900";
+        return onMissing
+          ? <button key={m} type="button" onClick={(e) => { e.stopPropagation(); onMissing(m); }} title={t("เปิดคำสั่งตรงช่องนี้", "Open the instruction at this field")} className={`text-left text-[11px] font-medium underline underline-offset-2 ${tone}`}>{ask && <Icon value="i:message-circle" className="mr-0.5 inline h-3 w-3" />}{txt}</button>
+          : <span key={m} className={`text-[11px] ${ask ? "text-rose-700" : "text-amber-800"}`}>{txt}</span>;
+      })}
       <EngraveCountPill r={r} onOpen={onEngrave} />
       {(r.instructions.length > 1 || r.closed) && <span className="text-[10px] text-slate-400">{[r.instructions.length > 1 ? `${r.instructions.length} ${t("คำสั่ง", "instructions")}` : "", r.closed ? (r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : r.status === "shipped" ? t("ส่งแล้ว", "Shipped") : t("แพ็คแล้ว", "Packed")) : ""].filter(Boolean).join(" · ")}</span>}
       {st !== "print" && <PrintIcons r={r} />}
@@ -930,7 +938,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
             <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-slate-400">{fmt(r.ordered_at)}</span>{actions(r)}</div>
           </div>
         )}
-        emptyMessage={q ? (searchAll ? t(`ไม่เจอ "${search.trim()}" ในทุกกลุ่ม (ช่วงวันที่ที่เลือก)`, `"${search.trim()}" not found in any group (selected dates)`) : t(`ไม่เจอ "${search.trim()}" ในกลุ่มที่เลือก`, `"${search.trim()}" not found in the selected group`)) : tab === "open" ?t("ไม่มีงานค้าง", "No open jobs") : (INS_STAGES as string[]).includes(tab) ? t(`ไม่มีงานในขั้น "${INS_STAGE_INFO[tab as InsStage].label}"`, `No jobs in step "${INS_STAGE_INFO[tab as InsStage].label_en}"`) : tab === "no_ins" ? t("ไม่มีออเดอร์ที่ยังไม่สร้างคำสั่ง", "No orders without an instruction") : tab === "ins_todo" ? t("ไม่มีคำสั่งที่ยังไม่ทำ", "No instructions left to do") : tab === "engrave_missing" ? t("ไม่มีออเดอร์สลักชื่อที่ลูกค้ายังไม่บอกชื่อ", "No engraving orders missing a name") : tab === "print_todo" ? t("พิมพ์ครบทุกออเดอร์แล้ว", "Everything is printed") : tab === "done_today" ? t("วันนี้ยังไม่มีคำสั่งที่เสร็จ", "No instructions done today yet") : tab === "due_soon" ? t("ไม่มีงานที่ใกล้กำหนดส่ง", "Nothing due soon") : tab === "packed_undone" ? t("ไม่มีออเดอร์ที่แพ็ก/ส่งแล้วแต่งานยังไม่เสร็จ", "No packed/shipped orders with unfinished work") : tab === "hidden" ? t("ยังไม่มีออเดอร์ที่ตั้งว่าไม่ใช่งานพิเศษ", "No orders marked not special yet") : t("ไม่มีรายการในช่วงนี้", "Nothing in this period")}
+        emptyMessage={q ? (searchAll ? t(`ไม่เจอ "${search.trim()}" ในทุกกลุ่ม (ช่วงวันที่ที่เลือก)`, `"${search.trim()}" not found in any group (selected dates)`) : t(`ไม่เจอ "${search.trim()}" ในกลุ่มที่เลือก`, `"${search.trim()}" not found in the selected group`)) : tab === "open" ?t("ไม่มีงานค้าง", "No open jobs") : (INS_STAGES as string[]).includes(tab) ? t(`ไม่มีงานในขั้น "${INS_STAGE_INFO[tab as InsStage].label}"`, `No jobs in step "${INS_STAGE_INFO[tab as InsStage].label_en}"`) : tab === "no_ins" ? t("ไม่มีออเดอร์ที่ยังไม่สร้างคำสั่ง", "No orders without an instruction") : tab === "ins_todo" ? t("ไม่มีคำสั่งที่ยังไม่ทำ", "No instructions left to do") : tab === "engrave_missing" ? t("ไม่มีออเดอร์สลักชื่อที่ลูกค้ายังไม่บอกชื่อ", "No engraving orders missing a name") : tab === "engrave_ask" ? t("ไม่มีชื่อสลักที่รอลูกค้าตอบ", "No engraving names waiting for the customer") : tab === "print_todo" ? t("พิมพ์ครบทุกออเดอร์แล้ว", "Everything is printed") : tab === "done_today" ? t("วันนี้ยังไม่มีคำสั่งที่เสร็จ", "No instructions done today yet") : tab === "due_soon" ? t("ไม่มีงานที่ใกล้กำหนดส่ง", "Nothing due soon") : tab === "packed_undone" ? t("ไม่มีออเดอร์ที่แพ็ก/ส่งแล้วแต่งานยังไม่เสร็จ", "No packed/shipped orders with unfinished work") : tab === "hidden" ? t("ยังไม่มีออเดอร์ที่ตั้งว่าไม่ใช่งานพิเศษ", "No orders marked not special yet") : t("ไม่มีรายการในช่วงนี้", "Nothing in this period")}
       />
 
       {(insFor || insRow) && (

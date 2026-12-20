@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { engraveAskInfo, engraveAskMessage, engraveNeedsAsk, guessEngraveFromNote, guessEngraveNamesFromNote } from "../order-ops";
+
+/** เจ้าของสั่ง 2026-12-20: ลูกค้าใส่สัญลักษณ์แปลก ๆ ระบบห้ามตัดเอง ต้องแจ้งลูกค้าก่อน */
+describe("เดาชื่อสลัก — ไม่ตัดสัญลักษณ์ของลูกค้า", () => {
+  it("เก็บสัญลักษณ์/อีโมจิที่ติดกับชื่อ", () => {
+    expect(guessEngraveFromNote("สลักชื่อ Mint♥ ฟอยทอง ห่อของขวัญด้วยค่ะ").text).toBe("Mint♥");
+    expect(guessEngraveFromNote("ชื่อ J&K ★ 2026 ตรงกลาง").text).toBe("J&K ★ 2026");
+    expect(guessEngraveFromNote("สลักชื่อ MN🤍").text).toBe("MN🤍");
+    expect(guessEngraveFromNote("สลัก ♡Ploy♡ สีเงิน").text).toBe("♡Ploy♡");
+    expect(guessEngraveFromNote("สลักชื่อ “Tom & Amy!”").text).toBe("Tom & Amy!");
+  });
+  it("ของเดิมยังเหมือนเดิม", () => {
+    expect(guessEngraveFromNote("สลักชื่อ Thaninnut ฟอยทอง ห่อของขวัญด้วยค่ะ").text).toBe("Thaninnut");
+    expect(guessEngraveFromNote("name Mint vertical").text).toBe("Mint");
+    expect(guessEngraveFromNote("Name: Mint").text).toBe("Mint");
+    expect(guessEngraveFromNote("ขอการ์ดวันเกิด").text).toBeNull();
+    expect(guessEngraveNamesFromNote("สลักชื่อ 1.Tom 2.Amy 3.MAX ฟอยทอง")).toEqual(["Tom", "Amy", "MAX"]);
+  });
+  it("ชื่อไทยหลังคำว่า ชื่อ/สลัก = ใส่ให้เห็น (ข้อเสนอ 3)", () => {
+    expect(guessEngraveFromNote("สลักชื่อ ปอย สีเงิน").text).toBe("ปอย");
+    expect(guessEngraveFromNote("สลักชื่อฟรีค่ะ").text).toBeNull();
+    expect(guessEngraveFromNote("สลักด้วยค่ะ").text).toBeNull();
+  });
+});
+
+describe("ทักลูกค้า", () => {
+  const sp = ["♡", "&"];
+  it("รอลูกค้าตอบเมื่อมีตัวที่สลักไม่ได้", () => {
+    expect(engraveNeedsAsk("Mint♥", sp)).toBe(true);
+    expect(engraveNeedsAsk("Mint♡", sp)).toBe(false);
+    expect(engraveNeedsAsk("", sp)).toBe(false);
+  });
+  it("ตัดออก / ตัวแทนที่ใกล้กัน (ข้อเสนอ 6)", () => {
+    expect(engraveAskInfo("Mint♥", sp)).toEqual({ bad: ["♥"], removed: "Mint", suggest: "Mint♡" });
+    expect(engraveAskInfo("J&K ★ 2026", sp)).toEqual({ bad: ["★"], removed: "J&K 2026", suggest: null });
+    expect(engraveAskInfo("Ｍｉｎｔ", sp).suggest).toBe("Mint");
+    expect(engraveAskInfo("ปอย", sp).removed).toBe("");
+  });
+  it("ข้อความทัก 2 ภาษา", () => {
+    expect(engraveAskMessage("Mint♥", sp, "th")).toContain("“♥”");
+    expect(engraveAskMessage("Mint♥", sp, "th")).toContain("“Mint♡”");
+    expect(engraveAskMessage("ปอย", sp, "th")).toContain("ภาษาไทยไม่ได้");
+    expect(engraveAskMessage("Mint♥", sp, "en")).toContain("can't do “♥”");
+    expect(engraveAskMessage("Mint", sp, "th")).toBe("");
+  });
+});

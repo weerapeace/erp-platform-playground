@@ -77,10 +77,64 @@ export function engraveTextError(text: string, specials: readonly string[]): str
   return null;
 }
 
-/** ตรวจตอนบันทึก — ชื่อว่าง = บันทึกได้ (ลูกค้ายังไม่บอกชื่อ ใส่ทีหลัง) · บล็อกเฉพาะตัวที่เครื่องสลักทำไม่ได้/ยาวเกิน
- *  (บั๊ก 2026-11-29: ชื่อว่างถูกนับเป็น "มีตัวที่สลักไม่ได้" → กดบันทึกคำสั่ง/การ์ดไม่ได้) */
-export function engraveSaveError(text: string, specials: readonly string[]): string | null {
-  return (text || "").trim() ? engraveTextError(text, specials) : null;
+/** ตรวจตอนบันทึก — ชื่อว่าง = บันทึกได้ (ลูกค้ายังไม่บอกชื่อ ใส่ทีหลัง) · บล็อกเฉพาะชื่อยาวเกิน
+ *  (บั๊ก 2026-11-29: ชื่อว่างถูกนับเป็น "มีตัวที่สลักไม่ได้" → กดบันทึกคำสั่ง/การ์ดไม่ได้)
+ *  ตัวที่เครื่องสลักทำไม่ได้ = บันทึกได้ (แบบ B · เจ้าของเลือก 2026-12-20) → ติดป้าย "รอลูกค้าตอบ" ห้ามพิมพ์ใบสลัก · ห้ามตัดเอง ต้องถามลูกค้า (engraveAskInfo) */
+export function engraveSaveError(text: string, _specials?: readonly string[]): string | null {
+  const s = (text || "").trim();
+  if (!s) return null;
+  if (splitEngraveChars(s).join("").length < s.length) return tr(`ชื่อยาวเกิน ${ENGRAVE_MAX_CHARS} ตัว`, `Name is longer than ${ENGRAVE_MAX_CHARS} characters`);
+  return null;
+}
+
+/** ชื่อสลักนี้รอลูกค้าตอบไหม (มีตัวที่เครื่องทำไม่ได้) — ใช้ทั้งป้าย ตัวกรอง ใบสลัก */
+export function engraveNeedsAsk(text: string | null | undefined, specials: readonly string[]): boolean {
+  return invalidEngraveChars(String(text ?? "").trim(), specials).length > 0;
+}
+
+/** ตัวแทนที่หน้าตาใกล้กัน (ข้อเสนอ 6) — แนะนำให้กดเองเท่านั้น ไม่แทนอัตโนมัติ · ใช้ได้เมื่อตัวแทนเป็นตัวที่เครื่องทำได้ */
+const ENGRAVE_LOOKALIKE: Record<string, string[]> = {
+  "♥": ["♡", "❤"], "❤": ["♡", "♥"], "❤️": ["♡", "♥"], "🤍": ["♡", "♥"], "💕": ["♡", "♥"], "♡": ["♥"],
+  "★": ["☆", "*"], "☆": ["★", "*"], "⭐": ["★", "☆"], "✨": ["★", "☆"],
+  "’": ["'"], "‘": ["'"], "“": ['"'], "”": ['"'], "＆": ["&"], "。": ["."], "，": [","], "–": ["-"], "—": ["-"], "・": ["."], "·": ["."],
+};
+
+/** ข้อมูลสำหรับ "ทักลูกค้า" เมื่อชื่อมีตัวที่สลักไม่ได้
+ *  bad = ตัวที่ทำไม่ได้ · removed = ชื่อถ้าตัดตัวนั้นออก (ว่าง = ไม่เหลืออะไร) · suggest = ชื่อถ้าแทนด้วยตัวที่ใกล้กัน (null = ไม่มีตัวแทน)
+ *  ตัวอังกฤษ/ตัวเลขแบบเต็มความกว้าง (Ａ１) แนะนำเป็นตัวปกติให้ด้วย */
+export function engraveAskInfo(text: string, specials: readonly string[]): { bad: string[]; removed: string; suggest: string | null } {
+  const s = (text || "").trim();
+  const bad = invalidEngraveChars(s, specials);
+  if (!bad.length) return { bad, removed: s, suggest: null };
+  const ok = (c: string) => ENGRAVE_BASE_RE.test(c) || specials.includes(c);
+  const chars = splitEngraveChars(s);
+  const removed = chars.filter((c) => !bad.includes(c)).join("").replace(/\s+/g, " ").trim();
+  let changed = false, complete = true;
+  const sug = chars.map((c) => {
+    if (!bad.includes(c)) return c;
+    const wide = c.normalize("NFKC");
+    const alt = [...(ENGRAVE_LOOKALIKE[c] ?? []), ...(wide !== c ? [wide] : [])].find((a) => [...a].every(ok));
+    if (alt) { changed = true; return alt; }
+    complete = false;
+    return c;
+  }).join("");
+  return { bad, removed, suggest: changed && complete ? sug : null };
+}
+
+/** ข้อความทักลูกค้า (ข้อเสนอ 1) — ภาษาตามที่ส่ง ไม่ขึ้นกับภาษาหน้าจอ (ข้อความออกนอกระบบ) */
+export function engraveAskMessage(text: string, specials: readonly string[], lang: "th" | "en"): string {
+  const { bad, removed, suggest } = engraveAskInfo(text, specials);
+  if (!bad.length) return "";
+  const list = bad.map((c) => `“${c}”`).join(" ");
+  const thai = bad.some((c) => /[\u0E00-\u0E7F]/.test(c));
+  if (lang === "en") {
+    return thai
+      ? `Hi! About the name to engrave “${text.trim()}”: our engraving machine can only do English letters A-Z, numbers 0-9 and a few symbols, so Thai can't be engraved. Could you send the name in English instead?`
+      : `Hi! About the name to engrave “${text.trim()}”: our engraving machine can't do ${list}.${suggest ? ` We could engrave “${suggest}” instead,` : ""}${removed ? ` or just “${removed}” without it.` : ""} Which would you like?`;
+  }
+  return thai
+    ? `สวัสดีค่ะ ขอสอบถามเรื่องชื่อที่สลัก “${text.trim()}” นะคะ เครื่องสลักของร้านทำได้เฉพาะตัวอังกฤษ A-Z ตัวเลข 0-9 และสัญลักษณ์บางตัว สลักภาษาไทยไม่ได้ค่ะ รบกวนแจ้งชื่อเป็นภาษาอังกฤษแทนได้ไหมคะ`
+    : `สวัสดีค่ะ ขอสอบถามเรื่องชื่อที่สลัก “${text.trim()}” นะคะ เครื่องสลักของร้านทำ ${list} ไม่ได้ค่ะ${suggest ? ` สลักเป็น “${suggest}” แทนได้ค่ะ` : ""}${removed ? `${suggest ? " หรือ" : " รบกวนเลือกว่า"}จะสลักเป็น “${removed}” อย่างเดียว` : ""} ลูกค้าสะดวกแบบไหนคะ`;
 }
 
 /**
@@ -98,17 +152,28 @@ export function guessEngraveFromNote(note: string | null | undefined): { text: s
     : /แนวนอน|แนว\s*นอน|horizontal/i.test(s) ? "แนวนอน"
     : /ตรงกลาง|กลาง|center/i.test(s) ? "ตรงกลาง" : /มุมขวา|ขวา|right/i.test(s) ? "มุมขวา" : null;
   const skip = /^(gold|silver|deboss|center|right|left|vertical|horizontal|ok|thank|thanks|please|name)$/i;
-  // ชุดคำอังกฤษ/ตัวเลขติดกัน (มีเว้นวรรค/&/./- คั่นได้) — เลือกชุดที่ตามหลังคำว่า "ชื่อ/สลัก" ก่อน ไม่งั้นเอาชุดยาวสุด
-  // คำบอกแบบ/ตำแหน่ง/คำทั่วไปภาษาอังกฤษ = ตัวคั่น ("name Mint vertical" → Mint) · แทนด้วยความยาวเท่าเดิม ตำแหน่งตัวอักษรไม่เลื่อน
-  const masked = s.replace(/\b(gold|silver|deboss|center|right|left|vertical|horizontal|name|please)\b/gi, (w) => "|".repeat(w.length));
-  const runs = [...masked.matchAll(/[A-Za-z0-9][A-Za-z0-9&.\- ]*[A-Za-z0-9]|[A-Za-z]/g)]
-    .map((m) => ({ text: m[0].trim(), at: m.index ?? 0 }))
-    .filter((r) => !skip.test(r.text) && /[A-Za-z]/.test(r.text) && r.text.length <= ENGRAVE_MAX_CHARS);
-  if (!runs.length) return { text: null, type, position };
   const kw = s.search(/ชื่อ|สลัก|name/i);
-  const after = kw >= 0 ? runs.find((r) => r.at > kw) : undefined;
-  const best = after ?? runs.reduce((a, b) => (b.text.length > a.text.length ? b : a));
-  return { text: best.text, type, position };
+  // ลูกค้าใส่เครื่องหมายคำพูด = เอาตามนั้นทุกตัว
+  const quoted = /["“”]([^"“”\n]{1,40})["“”]/.exec(s)?.[1]?.trim();
+  if (quoted && splitEngraveChars(quoted).join("").length >= quoted.length) return { text: quoted, type, position };
+  // ชุดคำที่มีตัวอังกฤษ — เก็บสัญลักษณ์/อีโมจิที่ติดมาด้วยทุกตัว ห้ามตัดเอง ("Mint♥" → "Mint♥" · เจ้าของสั่ง 2026-12-20: ต้องแจ้งลูกค้าก่อน)
+  // ตัวคั่น = ภาษาไทย · ขึ้นบรรทัด · , ; : ( ) เครื่องหมายคำพูด · เว้นวรรคติดกัน 2 ช่อง
+  // คำบอกแบบ/ตำแหน่ง/คำทั่วไปภาษาอังกฤษ = ตัวคั่น ("name Mint vertical" → Mint) · แทนด้วยช่องว่างยาวเท่าเดิม ตำแหน่งตัวอักษรไม่เลื่อน
+  const masked = s.replace(/\b(gold|silver|deboss|center|right|left|vertical|horizontal|name|please)\b/gi, (w) => " ".repeat(Math.max(2, w.length)));
+  const NAME_CH = "[^\\s\\u0E00-\\u0E7F,，;；:：()（）\"“”\\[\\]]";
+  const runs = [...masked.matchAll(new RegExp(`${NAME_CH}+(?: ${NAME_CH}+)*`, "gu"))]
+    .map((m) => ({ text: m[0].trim().replace(/^[-–—=>→:~.]+\s*/, "").replace(/\s*[-–—=<←:~]+$/, ""), at: m.index ?? 0 }))  // ลูกศร/ขีดนำหน้า ("สีดำ—> Nick❤️") ไม่ใช่ชื่อ
+    .filter((r) => !skip.test(r.text) && /[A-Za-z]/.test(r.text) && splitEngraveChars(r.text).join("").length >= r.text.length);
+  if (runs.length) {
+    const after = kw >= 0 ? runs.find((r) => r.at > kw) : undefined;
+    const best = after ?? runs.reduce((a, b) => (b.text.length > a.text.length ? b : a));
+    return { text: best.text, type, position };
+  }
+  // ไม่มีตัวอังกฤษ แต่บอก "ชื่อ/สลัก" แล้วตามด้วยคำไทย = ชื่อไทย (ข้อเสนอ 3) — ใส่ให้เห็น แล้วช่องจะเตือนว่าต้องถามลูกค้า
+  const thai = /(?:สลัก|ชื่อ)\s*(?:ชื่อ)?\s*(?:คำว่า|ว่า)?\s*[:：]?\s*([\u0E00-\u0E7F]{2,20})/.exec(s)?.[1] ?? null;
+  const NOT_NAME = /^(?:ชื่อ|สลัก|ด้วย|ให้|หน่อย|ค่ะ|คะ|ครับ|นะ|ฟรี|สี|ฟอย|ทอง|เงิน|พิมพ์|จม|ตรง|กลาง|มุม|ขวา|แนว|ตั้ง|นอน|บน|ล่าง|หน้า|หลัง|ที่|ตาม|แบบ|เป็น|ลูกค้า|ไว้|มา|ไป|ได้|ไหม|ภาษา|อังกฤษ|ไทย)/;
+  if (thai && !NOT_NAME.test(thai)) return { text: thai, type, position };
+  return { text: null, type, position };
 }
 
 /* ───────────── สลักหลายชิ้น (เจ้าของเลือก 2026-12-17 แบบ A + ข้อเสนอ 1-7) ─────────────

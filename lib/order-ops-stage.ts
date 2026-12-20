@@ -6,7 +6,10 @@
  *
  * ไฟล์ล้วน (ไม่ยิง DB) — ฝั่ง API (/api/order-gift-cards view=notes) + ฝั่งหน้าจอ ใช้ร่วมกัน · เทสต์ lib/__tests__/order-ops-stage.test.ts
  */
-import { commandBoxOf, type CommandDetail } from "@/lib/order-ops";
+import { commandBoxOf, engraveNeedsAsk, type CommandDetail } from "@/lib/order-ops";
+
+/** ป้ายช่องที่ขาด: ชื่อสลักมีตัวที่เครื่องทำไม่ได้ → ต้องทักลูกค้าก่อน (แบบ B · 2026-12-20) */
+export const ENGRAVE_ASK_MISSING = "ชื่อสลักรอลูกค้าตอบ";
 import { shipsFromPlatformWh } from "@/lib/platform-warehouse";
 
 export type InsStage = "waiting" | "incomplete" | "print" | "wait" | "done";
@@ -31,11 +34,13 @@ export type StageIns = {
 };
 
 /** ช่องที่ยังขาดของคำสั่ง 1 ใบ (ภาษาคน) — ตรวจแบบระวัง: เฉพาะช่องที่ขาดแล้วทำงานต่อไม่ได้จริง
- *  boxOf = ชนิดกล่องของคำสั่ง (ตั้งได้ที่ ตั้งค่า › จัดการคำสั่ง) · ไม่ส่ง = เดาจากชื่อ */
-export function instructionMissing(ins: StageIns, boxOf?: (command: string) => string): string[] {
+ *  boxOf = ชนิดกล่องของคำสั่ง (ตั้งได้ที่ ตั้งค่า › จัดการคำสั่ง) · ไม่ส่ง = เดาจากชื่อ
+ *  specials = ตัวพิเศษที่เครื่องสลักทำได้ · ส่งมา = ตรวจ "ชื่อสลักรอลูกค้าตอบ" ด้วย (ไม่ส่ง = ไม่ตรวจ) */
+export function instructionMissing(ins: StageIns, boxOf?: (command: string) => string, specials?: readonly string[]): string[] {
   if (ins.status === "done") return [];
   const out: string[] = [];
   if (ins.engrave && !String(ins.engrave_text ?? "").trim()) out.push("ชื่อที่จะสลัก");
+  else if (ins.engrave && specials && engraveNeedsAsk(ins.engrave_text, specials)) out.push(ENGRAVE_ASK_MISSING);
   for (const c of ins.commands ?? []) {
     const box = boxOf ? boxOf(c) : commandBoxOf(c);
     const d = ins.command_details?.[c] ?? {};
@@ -101,7 +106,8 @@ export type NoteFilterRow = {
   special_wrap?: string[] | null;
   kind: { card: boolean; engrave: boolean; chat?: boolean };
   print: { state: string };
-  engrave: { needs_name: boolean };
+  /** ask = มีคำสั่งสลักที่ชื่อมีตัวที่เครื่องทำไม่ได้ (รอลูกค้าตอบ) */
+  engrave: { needs_name: boolean; ask?: boolean };
   instructions: { status?: string | null; done_at?: string | null; commands?: string[] | null }[];
   stage?: InsStage | null;
   not_special?: boolean;
@@ -206,6 +212,7 @@ export function filterNoteRows<T extends NoteFilterRow>(rows: T[], state: string
   if (state === "no_ins") out = out.filter((r) => r.work === "none" && c.open(r));
   else if (state === "ins_todo") out = out.filter((r) => r.work === "todo");
   else if (state === "engrave_missing") out = out.filter((r) => r.engrave.needs_name);
+  else if (state === "engrave_ask") out = out.filter((r) => !!r.engrave.ask);
   else if (state === "print_todo") out = out.filter((r) => r.print.state === "todo" && c.open(r));
   else if (state === "done_today") out = out.filter(c.doneToday);
   else if (state === "due_soon") out = out.filter(c.dueSoon);
@@ -273,6 +280,7 @@ export function countNoteRowsLocal<T extends NoteFilterRow>(rows: T[], state: st
     ins_todo: live.filter((r) => r.work === "todo").length,
     print_todo: live.filter((r) => r.print.state === "todo" && c.open(r)).length,
     engrave_missing: live.filter((r) => r.engrave.needs_name).length,
+    engrave_ask: live.filter((r) => !!r.engrave.ask).length,
     due_soon: live.filter(c.dueSoon).length,
     packed_undone: live.filter(c.packedUndone).length,
     done_today: live.filter(c.doneToday).length,
