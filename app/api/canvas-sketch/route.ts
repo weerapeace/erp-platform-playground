@@ -34,6 +34,10 @@ const PERM: Record<string, { view: string; edit: string }> = {
   team_plan_board:  { view: "tasks.view",    edit: "tasks.edit" },
   // โหมด "ผังระบบ" ของกระดานแผนงาน (entity_id = key แท็บผัง) — ที่วาดเสริม/ตำแหน่งกล่องที่ย้าย แยกจากหน้าแผนผังการทำงาน
   team_plan_flow:   { view: "tasks.view",    edit: "tasks.edit" },
+  // ผังวางแผนระบบ (หน้า /tasks/system-map · entity_id = แผนก lib/system-plan) — ผู้ช่วยแก้ผ่าน lib/system-plan-server (เช็ก rev ตัวเดียวกัน)
+  system_plan:      { view: "tasks.view",    edit: "tasks.edit" },
+  // ที่เก็บ "ก่อนแก้" ของการแก้จากแชต (ย้อนกลับ) — เขียนเฉพาะเซิร์ฟเวอร์ · ห้ามแก้จากหน้าเว็บ
+  system_plan_undo: { view: "tasks.view",    edit: "admin.users" },
   // กระดานแคนวาสของบอร์ดจ่ายงาน (1 กระดาน = 1 แผนจ่ายงาน) — ใครดู/แก้สินค้าได้ ก็วาดบนกระดานได้
   // (การย้ายงานเข้าโต๊ะจริง ๆ ยังต้องผ่าน API แผนจ่ายงานที่ขอสิทธิ์ work_board.dispatch อีกชั้น)
   work_board:       { view: "products.view", edit: "products.edit" },

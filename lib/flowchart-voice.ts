@@ -261,6 +261,8 @@ export type BoardApplyResult = {
   moved: string[];     // กล่องเดิมที่ย้ายที่
   newEdges: string[];  // เส้นใหม่
   skipped: number;     // คำสั่งที่ทำไม่ได้ (เช่น กล่องถูกลบไประหว่างรอ)
+  /** ชื่อเล่นกล่องใหม่ → id จริง (new1 → n-…) — ให้ผู้เรียกแต่งกล่องใหม่ต่อได้ (ผังวางแผนระบบ lib/system-plan) */
+  newRefs?: Record<string, string>;
 };
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -383,7 +385,9 @@ export function applyBoardOps(
       }
     }
   }
-  return { scene: { ...scene, nodes, edges }, added, changed: [...changed].filter((id) => !removed.has(id)), removed: [...removed], moved: [...moved].filter((id) => !removed.has(id)), newEdges, skipped };
+  const newRefs: Record<string, string> = {};
+  for (const op of ops) if (op.op === "add_node") { const id = nodeId.get(op.ref); if (id && nodes.some((n) => n.id === id)) newRefs[op.ref] = id; }
+  return { scene: { ...scene, nodes, edges }, added, changed: [...changed].filter((id) => !removed.has(id)), removed: [...removed], moved: [...moved].filter((id) => !removed.has(id)), newEdges, skipped, newRefs };
 }
 
 /** ความสูงโน้ตตามข้อความ (สูตรเดียวกับ textToFlowNode · ~30 ตัวอักษรต่อบรรทัด) */

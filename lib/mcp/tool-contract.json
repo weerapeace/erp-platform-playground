@@ -282,6 +282,15 @@
    ],
    "enums": {}
   },
+  "find_erp_pages": {
+   "params": [
+    "department",
+    "limit",
+    "query"
+   ],
+   "required": [],
+   "enums": {}
+  },
   "find_partners": {
    "params": [
     "include_archived",
@@ -967,6 +976,50 @@
    "required": [
     "job"
    ],
+   "enums": {}
+  },
+  "system_map_edit": {
+   "params": [
+    "department",
+    "ops",
+    "show_on_screen",
+    "summary",
+    "undo"
+   ],
+   "required": [
+    "department"
+   ],
+   "enums": {}
+  },
+  "system_map_make_task": {
+   "params": [
+    "assignee",
+    "box",
+    "confirm",
+    "department",
+    "due",
+    "note",
+    "priority"
+   ],
+   "required": [
+    "box",
+    "department"
+   ],
+   "enums": {
+    "priority": [
+     "high",
+     "low",
+     "normal",
+     "urgent"
+    ]
+   }
+  },
+  "system_map_view": {
+   "params": [
+    "department",
+    "show_on_screen"
+   ],
+   "required": [],
    "enums": {}
   },
   "undo_create_task": {

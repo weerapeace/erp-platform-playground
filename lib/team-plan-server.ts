@@ -12,10 +12,10 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { bellAllowed } from "@/lib/bell-switch";
 import { todayBangkok } from "@/lib/date";
-import { linksOf } from "@/lib/record-tasks";
+import { linksOf, normalizeTaskLinks } from "@/lib/record-tasks";
 import { isUuid } from "@/lib/record-tasks-server";
 import {
-  asPriority, isSummaryWindow, nextDue, normalizePlanMeta, normalizePlanSent, planMorningSummary, planReminders, TEAM_PLAN_CHECK, TEAM_PLAN_FILES, TEAM_PLAN_MODULE,
+  asPriority, dueLabel, PLAN_NOTE_MAX, isSummaryWindow, nextDue, normalizePlanMeta, normalizePlanSent, planMorningSummary, planReminders, TEAM_PLAN_CHECK, TEAM_PLAN_FILES, TEAM_PLAN_MODULE,
   type PlanItem, type ReminderNote,
 } from "@/lib/team-plan";
 
@@ -47,6 +47,46 @@ export function snoozeMetadata(metadata: Record<string, unknown> | null, until: 
 }
 
 export const planLink = (id: string) => `/tasks/plan?item=${encodeURIComponent(id)}`;
+
+/** ข้อมูลสร้างงาน 1 ใบ (ชุดเดียวกับ body ของ POST /api/team-plan) */
+export type TeamPlanCreateInput = {
+  title: string; note?: string | null; priority?: unknown; due_at?: string | null; assigned_to?: string | null;
+  important?: unknown; remind?: unknown; repeat?: unknown; source?: unknown; waiting_note?: string | null;
+  tags?: unknown; watchers?: unknown; estimate_min?: unknown; links?: unknown;
+};
+
+/**
+ * สร้างงานในแผนงานทีม 1 ใบ (ของกลาง · ย้ายจาก POST /api/team-plan 2026-12-20 ให้ผังวางแผนระบบ/ผู้ช่วยใช้ตัวเดียวกัน)
+ *   ตรวจค่า → บันทึก → audit (create · record_task) → กระดิ่งบอกคนที่ถูกมอบ · ผู้เรียกเช็กสิทธิ์ tasks.create เอง
+ */
+export async function createTeamPlanItem(admin: Admin, input: TeamPlanCreateInput, actor: { id: string; name: string }): Promise<{ ok: true; id: string; row: PlanRow } | { ok: false; error: string; status: number }> {
+  const title = String(input.title ?? "").trim().slice(0, 300);
+  if (!title) return { ok: false, error: "พิมพ์ชื่องานก่อน", status: 400 };
+  const assigned = input.assigned_to == null || input.assigned_to === "" ? null : input.assigned_to;
+  if (assigned !== null && !isUuid(assigned)) return { ok: false, error: "ผู้รับผิดชอบไม่ถูกต้อง", status: 400 };
+  const due = input.due_at == null || input.due_at === "" ? null : String(input.due_at);
+  if (due !== null && Number.isNaN(Date.parse(due))) return { ok: false, error: "กำหนดไม่ถูกต้อง", status: 400 };
+  const plan = normalizePlanMeta({
+    important: input.important, remind: input.remind, repeat: input.repeat, source: input.source,
+    waiting: typeof input.waiting_note === "string" && input.waiting_note.trim() ? { note: input.waiting_note } : null,
+    created_by_id: actor.id,
+    tags: input.tags, watchers: input.watchers, estimate_min: input.estimate_min,
+  });
+  const links = normalizeTaskLinks(input.links);
+  const note = typeof input.note === "string" ? input.note.trim().slice(0, PLAN_NOTE_MAX) || null : null;
+  const { data, error } = await admin.from("erp_record_tasks").insert({
+    module_key: TEAM_PLAN_MODULE, record_id: "", record_type: "",
+    title, description: note, status: "open", priority: asPriority(input.priority),
+    assigned_to: assigned, due_at: due ? new Date(due).toISOString() : null, created_by: actor.name,
+    metadata: { plan, ...(links.length ? { links } : {}) },
+  }).select(PLAN_COLS).single();
+  if (error) return { ok: false, error: error.message, status: 500 };
+  const row = data as PlanRow;
+  await writeAudit(admin, { action: "create", entityType: "record_task", entityId: row.id, actorId: actor.id, actorName: actor.name,
+    metadata: { module_key: TEAM_PLAN_MODULE, title, priority: row.priority, due_at: row.due_at, assigned_to: row.assigned_to, plan } });
+  await notifyPlanAssignee(admin, { id: row.id, title, assigned_to: row.assigned_to, due_label: dueLabel(row.due_at) }, { id: actor.id, name: actor.name });
+  return { ok: true, id: row.id, row };
+}
 
 export async function notifyPlanAssignee(admin: Admin, item: { id: string; title: string; assigned_to: string | null; due_label?: string }, actor: { id: string | null; name: string | null }) {
   if (!isUuid(item.assigned_to) || item.assigned_to === actor.id) return;

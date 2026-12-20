@@ -12,6 +12,7 @@ import { supabaseBrowser } from "@/lib/supabase-browser";
 import { useAuthOptional } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { SCREEN_EVENT, SCREEN_TOPIC, safeInternalPath, type ScreenOpenPayload } from "@/lib/screen-open";
+import { BOARD_CHANGED_DOM, BOARD_CHANGED_EVENT, type BoardChangedPayload } from "@/lib/board-live";
 
 const ACTIVE_KEY = "erp_screen_active_tab";
 const SEEN_KEY = "erp_screen_last_cmd";
@@ -75,7 +76,14 @@ export function ScreenOpenListener() {
           r.push(path);
           t.info(`${by} เปิดหน้า "${label}" ให้แล้ว`);
         }
-      }).subscribe();
+      });
+      // 🧭 ผู้ช่วยแก้กระดาน (ผังวางแผนระบบ) → บอกกระดานที่เปิดอยู่ในแท็บนี้ให้โหลดใหม่ (ทุกแท็บของผู้ใช้ ไม่ใช่แค่แท็บล่าสุด)
+      ch.on("broadcast", { event: BOARD_CHANGED_EVENT }, (msg: { payload?: Partial<BoardChangedPayload> }) => {
+        const p = msg?.payload;
+        if (!p?.entity_type || !p.entity_id || Date.now() - Number(p.at ?? 0) > 120_000) return;
+        window.dispatchEvent(new CustomEvent(BOARD_CHANGED_DOM, { detail: p }));
+      });
+      ch.subscribe();
     })();
     return () => { cancelled = true; if (ch) void supabaseBrowser.removeChannel(ch); };
   }, [userId]);

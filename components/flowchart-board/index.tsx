@@ -35,6 +35,7 @@ import { askText } from "@/components/modal/ask-dialog";
 import { FolderCardModal, openCanvasFolder } from "@/components/canvas-sketch/folder-card";
 import { FileTypePickerModal } from "@/components/file-type-icon";
 import { MenuPagePickerModal, useMenuPages } from "@/components/menu-page-picker";
+import { BOARD_CHANGED_DOM, type BoardChangedPayload } from "@/lib/board-live";
 import { findMenuPage } from "@/lib/menu-pages";
 import { guessPlace, storagePlaceOf } from "@/lib/storage-places";
 import { shortcutKey } from "@/lib/shortcut-key";
@@ -187,6 +188,10 @@ export type FlowchartBoardProps = {
   onCanEdit?: (can: boolean) => void;
   /** ชั้นล็อก (ระบบสร้าง) — มี = ที่วาดในกระดานนี้คือ "ที่วาดเสริม" ทับชั้นนี้ · ดับเบิลคลิกกล่องระบบ = ปลดล็อกทีละกล่อง */
   locked?: FlowLockedLayer;
+  /** แจ้งหน้าแม่ทุกครั้งที่ผังเปลี่ยน (เช่น รายการกล่อง "ยังไม่มี" ข้างผังวางแผนระบบ) — เรียกตอนลายเซ็นเปลี่ยนเท่านั้น */
+  onSceneChange?: (scene: FlowScene) => void;
+  /** โฟกัสกล่องนี้ตอนเปิด (ลิงก์ ?node= จากงานในแผนงาน) */
+  focusNodeId?: string | null;
 };
 
 export function FlowchartBoard(props: FlowchartBoardProps) {
@@ -195,7 +200,7 @@ export function FlowchartBoard(props: FlowchartBoardProps) {
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
-function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked }: FlowchartBoardProps) {
+function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId }: FlowchartBoardProps) {
   const t = useT();
   const pushToast = usePushToast();
   const rf = useReactFlow();
@@ -278,6 +283,17 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   const scene = useMemo(() => toFlowScene(nodes, edges, pins, boardStyle === "normal" ? undefined : boardStyle, boardTheme === "std" ? undefined : boardTheme, todoTags), [nodes, edges, pins, boardStyle, boardTheme, todoTags]);
   const sig = useMemo(() => flowSceneSig(scene), [scene]);
   const sceneRef = useRef(scene); sceneRef.current = scene;
+  const onSceneChangeRef = useRef(onSceneChange); onSceneChangeRef.current = onSceneChange;
+  useEffect(() => { onSceneChangeRef.current?.(sceneRef.current); }, [sig]);
+  // ลิงก์ ?node= → เลือก + ซูมไปกล่องนั้นครั้งเดียวหลังโหลด
+  const focusedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusNodeId || focusedRef.current === focusNodeId || !nodes.some((n) => n.id === focusNodeId)) return;
+    focusedRef.current = focusNodeId;
+    setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === focusNodeId })));
+    setTimeout(() => { void rf.fitView({ nodes: [{ id: focusNodeId }], padding: 1.2, maxZoom: 1.1, duration: 400 }); }, 120);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNodeId, nodes.length]);
   const nodesRef = useRef(nodes); nodesRef.current = nodes;
   const revRef = useRef(0);                                   // เวอร์ชันในฐานข้อมูลที่เราอิง (กันทับกัน)
   const baseRef = useRef<FlowScene>(EMPTY_FLOW_SCENE);        // ของที่ฐานข้อมูลมี ณ rev นั้น (ใช้รวมงาน 3 ทาง)
@@ -331,6 +347,36 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entityType, entityId, reloadKey]);
+
+  // ── 📡 ผู้ช่วยแก้กระดานนี้จากแชต → โหลดของล่าสุดมารวมทันที (ไม่ทิ้งของที่เรากำลังวาด) + ไฮไลต์กล่องที่เปลี่ยน — lib/board-live ──
+  useEffect(() => {
+    const onChanged = async (ev: Event) => {
+      const p = (ev as CustomEvent<Partial<BoardChangedPayload>>).detail;
+      if (!p || p.entity_type !== entityType || p.entity_id !== entityId) return;
+      if (Number(p.rev ?? 0) && Number(p.rev) <= revRef.current) return;   // เราบันทึกเองหรือได้แล้ว
+      try {
+        const res = await apiFetch(`/api/canvas-sketch?entity_type=${encodeURIComponent(entityType)}&entity_id=${encodeURIComponent(entityId)}`);
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || j.error) return;
+        const theirs = parseFlowScene(j.data?.scene) ?? EMPTY_FLOW_SCENE;
+        const dirty = flowSceneSig(sceneRef.current) !== savedSigRef.current;
+        const next = dirty ? mergeFlowScenes(baseRef.current, sceneRef.current, theirs) : theirs;
+        revRef.current = Number(j.data?.rev ?? 0) || 0;
+        baseRef.current = theirs;
+        savedSigRef.current = flowSceneSig(theirs);
+        applyScene(next);
+        const changed = new Set((p.changed ?? []).filter((x): x is string => typeof x === "string"));
+        if (changed.size) {
+          setNodes((ns) => ns.map((n) => ({ ...n, selected: changed.has(n.id) })));
+          if (changed.size <= 12) setTimeout(() => { void rf.fitView({ nodes: [...changed].map((id) => ({ id })), padding: 0.6, maxZoom: 1, duration: 400 }); }, 80);
+        }
+        pushToast("info", t(`${p.by || "ผู้ช่วย"} แก้ผังนี้แล้ว`, `${p.by || "The assistant"} updated this board`));
+      } catch { /* เน็ตหลุด = เปิดใหม่ทีหลังก็เห็น */ }
+    };
+    window.addEventListener(BOARD_CHANGED_DOM, onChanged);
+    return () => window.removeEventListener(BOARD_CHANGED_DOM, onChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entityType, entityId, applyScene]);
 
   // ── บันทึก (เช็กเวอร์ชัน · ชนกัน = รวมงาน 3 ทางแล้วบันทึกซ้ำ) ──
   const save = useCallback(async () => {

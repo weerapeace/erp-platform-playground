@@ -1,0 +1,228 @@
+/**
+ * 🧭 ผังวางแผนระบบ (กติกากลาง · pure ไม่มี React/เซิร์ฟเวอร์) — เจ้าของเลือก 2026-12-20 แบบ A + ข้อเสนอ 1-6
+ *   "คุยในแชต (Claude / ChatGPT / เสียง) แล้วผังแผนกขึ้นบนหน้าเว็บสด ๆ · บอกด้วยว่าอันไหนมีแล้วในระบบ อันไหนยังไม่มี"
+ *
+ * กระดาน = ของกลาง FlowchartBoard (ฉาก kind "flowchart") เก็บที่ erp_canvas_sketches entity "system_plan" / <แผนก>
+ *   แผนก = lib/dept-status DEPARTMENTS (ชุดเดียวกับหน้าสถานะแผนก + เครื่องมือ open_dashboard)
+ * ความหมายสีของกล่อง (ป้ายบนหน้าเว็บอ่านจากที่นี่ที่เดียว):
+ *   มีแล้ว   = กล่อง "หน้าใน ERP" (ลิงก์หน้าจริง) หรือกล่องสีเขียว (emerald)
+ *   ยังไม่มี = กล่องสีเหลือง (amber) — ข้อเสนอ / สิ่งที่อยากทำ
+ *   กำลังทำ / เสร็จ = สถานะงานของกล่อง (data.status) — "ทำเป็นงาน" แล้วขึ้นกำลังทำ
+ * คำสั่งแก้ผัง = ภาษาคำสั่งเดียวกับ "สั่งกระดานด้วยเสียง" (lib/flowchart-voice) + 2 คำสั่งเพิ่ม: add_page · set_state
+ * ใช้ที่: lib/system-plan-server · lib/mcp/erp-system-plan-tools-server · app/tasks/system-map · เทสต์ lib/__tests__/system-plan.test.ts
+ * doc: docs/system-plan.md
+ */
+import { DEPARTMENTS, type DeptDef } from "@/lib/dept-status";
+import { FLOW_KIND_META, makeFlowNode, nodeColor, snap, type FlowColor, type FlowScene, type FlowSceneEdge, type FlowSceneNode, type FlowSide } from "@/lib/flowchart";
+import { applyBoardOps, normalizeBoardOps, summarizeBoard, type BoardApplyResult, type BoardSummary } from "@/lib/flowchart-voice";
+import { FLOW_EDGES } from "@/lib/flow-map";
+import { QC_FLOW_PATHS } from "@/lib/qc-flow";
+
+export const SYSTEM_PLAN_ENTITY = "system_plan";
+/** ที่เก็บ "ก่อนแก้" ของการแก้จากแชต (ย้อนกลับ) — แถวเดียวต่อแผนก ใน erp_canvas_sketches */
+export const SYSTEM_PLAN_UNDO_ENTITY = "system_plan_undo";
+export const SYSTEM_PLAN_UNDO_MAX = 15;
+export const SYSTEM_PLAN_PATH = "/tasks/system-map";
+
+/** แผนกที่มีผัง (ไม่รวมกระดานงาน WIP ซึ่งเป็นรายการงาน ไม่ใช่ระบบ) */
+export const SYSTEM_PLAN_DEPTS: DeptDef[] = DEPARTMENTS.filter((d) => d.key !== "production-wip");
+/** ผังเริ่มต้นที่ Claude ร่างให้ก่อน (ข้อเสนอ 5) */
+export const STARTER_DEPTS = ["qc", "production", "sales", "purchasing", "stock"] as const;
+export const isSystemPlanDept = (v: unknown): v is string => typeof v === "string" && SYSTEM_PLAN_DEPTS.some((d) => d.key === v);
+export const systemPlanDept = (k: string): DeptDef | undefined => SYSTEM_PLAN_DEPTS.find((d) => d.key === k);
+export const systemPlanPath = (dept: string) => `${SYSTEM_PLAN_PATH}?dept=${encodeURIComponent(dept)}`;
+
+// ── สถานะของกล่อง ──
+export type NodeState = "have" | "planned" | "doing" | "done" | "other";
+export const HAVE_COLOR: FlowColor = "emerald";
+export const PLANNED_COLOR: FlowColor = "amber";
+export const STATE_META: Record<Exclude<NodeState, "other">, { th: string; en: string }> = {
+  have: { th: "มีแล้วในระบบ", en: "Already in the ERP" },
+  planned: { th: "ยังไม่มี / ข้อเสนอ", en: "Not built yet / idea" },
+  doing: { th: "กำลังทำ", en: "In progress" },
+  done: { th: "ทำเสร็จแล้ว", en: "Done" },
+};
+const NO_STATE_KINDS = new Set(["zone", "text", "note", "start"]);
+
+export function nodeState(n: Pick<FlowSceneNode, "type" | "data">): NodeState {
+  if (NO_STATE_KINDS.has(n.type)) return "other";
+  if (n.data.status === "done") return "done";
+  if (n.data.status === "doing") return "doing";
+  if (n.type === "page" && n.data.href) return "have";
+  const c = nodeColor(n.type, n.data);
+  if (c === HAVE_COLOR && n.type !== "page") return "have";
+  if (c === PLANNED_COLOR) return "planned";
+  return "other";
+}
+
+export function countStates(nodes: Pick<FlowSceneNode, "type" | "data">[]): Record<Exclude<NodeState, "other">, number> {
+  const out = { have: 0, planned: 0, doing: 0, done: 0 };
+  for (const n of nodes) { const s = nodeState(n); if (s !== "other") out[s]++; }
+  return out;
+}
+
+/** หน้าใน ERP ที่ตรวจแล้วว่ามีจริง (จากเมนูกลาง) */
+export type PageInfo = { href: string; label: string; app?: string; appName?: string; icon?: string | null };
+
+/** เปลี่ยนกล่องให้เป็นสถานะที่ต้องการ (แก้ในตัว) — have + page = เปลี่ยนเป็นกล่อง "หน้าใน ERP" ลิงก์หน้าจริง */
+export function setNodeState(n: FlowSceneNode, state: Exclude<NodeState, "other">, page?: PageInfo | null): void {
+  if (state === "have" && page) {
+    const keepLabel = n.data.label?.trim();
+    n.type = "page";
+    n.width = Math.max(n.width, FLOW_KIND_META.page.w); n.height = Math.max(n.height, FLOW_KIND_META.page.h);
+    n.data = { label: keepLabel || page.label, href: page.href, ...(page.app ? { app: page.app } : {}), ...(page.appName ? { appName: page.appName } : {}), ...(page.icon ? { icon: page.icon } : {}) };
+    return;
+  }
+  if (state === "have" || state === "planned") {
+    delete n.data.status; delete n.data.fill; delete n.data.stroke;
+    if (n.type !== "page") n.data.color = state === "have" ? HAVE_COLOR : PLANNED_COLOR;
+    return;
+  }
+  n.data.status = state;
+}
+
+// ── คำสั่งแก้ผัง (คำสั่งเสียงเดิม + 2 คำสั่งของผังระบบ) ──
+export type SystemOpExtra =
+  | { op: "add_page"; ref: string; page: string; label?: string; near?: string; side?: FlowSide }
+  | { op: "set_state"; node: string; state: Exclude<NodeState, "other">; page?: string };
+export const SYSTEM_OP_LIMIT = 40;
+
+export type SystemApplyResult = BoardApplyResult & { notes: string[]; badPages: string[]; stateChanged: string[] };
+
+const str = (v: unknown, n = 200) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
+
+/**
+ * ใช้คำสั่งกับผัง: แปลง add_page → add_node ก่อน (ให้กระดานหาที่วางเอง) → normalizeBoardOps ตรวจทุกค่า
+ * → applyBoardOps → แต่งกล่องหน้าใน ERP + set_state ทีหลัง · add_node มี state ได้ (have / planned)
+ * pageOf = ตรวจลิงก์หน้าจริง (ฝั่งเซิร์ฟเวอร์ส่งตัวค้นเมนูเข้ามา) · หน้าที่หาไม่เจอ = กล่องเหลือง "ยังไม่มี" + จดใน badPages
+ */
+export function applySystemOps(
+  scene: FlowScene, rawOps: unknown, opts: { by: string; pageOf: (href: string) => PageInfo | null; t?: (th: string, en: string) => string },
+): SystemApplyResult {
+  const { summary, refs } = summarizeBoard(scene);
+  const list = (Array.isArray(rawOps) ? rawOps : []).slice(0, SYSTEM_OP_LIMIT);
+  const pageRefs = new Map<string, string>();         // new3 → /master/qc-warehouse
+  const stateRefs = new Map<string, Exclude<NodeState, "other">>();   // ref ใหม่ที่ขอสถานะตอนสร้าง
+  const later: Extract<SystemOpExtra, { op: "set_state" }>[] = [];
+  const boardOps: unknown[] = [];
+  for (const v of list) {
+    const o = (v ?? {}) as Record<string, unknown>;
+    if (o.op === "add_page") {
+      const ref = str(o.ref, 10), page = str(o.page, 300);
+      if (!ref || !page) continue;
+      pageRefs.set(ref, page);
+      boardOps.push({ op: "add_node", ref, kind: "step", label: str(o.label) || page, near: o.near, side: o.side });
+      continue;
+    }
+    if (o.op === "set_state") {
+      const state = o.state;
+      if (state !== "have" && state !== "planned" && state !== "doing" && state !== "done") continue;
+      later.push({ op: "set_state", node: str(o.node, 10), state, ...(str(o.page, 300) ? { page: str(o.page, 300) } : {}) });
+      continue;
+    }
+    if (o.op === "add_node" && (o.state === "have" || o.state === "planned")) stateRefs.set(str(o.ref, 10), o.state);
+    boardOps.push(o);
+  }
+  const norm = normalizeBoardOps({ ops: boardOps }, summary);
+  // ตำแหน่งกลาง (กระดานว่าง) — ใต้ของเดิม
+  const center = scene.nodes.length
+    ? { x: snap(Math.max(...scene.nodes.map((n) => n.position.x + n.width)) + 200), y: snap(Math.min(...scene.nodes.map((n) => n.position.y)) + 200) }
+    : { x: 0, y: 0 };
+  const r = applyBoardOps(scene, norm.ops, refs, { by: opts.by, center, t: opts.t });
+  const notes: string[] = [], badPages: string[] = [], stateChanged: string[] = [];
+  const nodes = r.scene.nodes;
+  const byRef = (ref: string): FlowSceneNode | undefined => {
+    const id = refs.nodes[ref] ?? r.newRefs?.[ref];
+    return id ? nodes.find((n) => n.id === id) : undefined;
+  };
+  for (const [ref, href] of pageRefs) {
+    const n = byRef(ref); if (!n) continue;
+    const info = opts.pageOf(href);
+    if (info) setNodeState(n, "have", info);
+    else { setNodeState(n, "planned"); badPages.push(href); }
+  }
+  for (const [ref, st] of stateRefs) { const n = byRef(ref); if (n && !pageRefs.has(ref)) setNodeState(n, st); }
+  for (const s of later) {
+    const n = byRef(s.node);
+    if (!n) { notes.push(`skip set_state ${s.node} (no such box)`); continue; }
+    if (s.state === "have" && s.page) {
+      const info = opts.pageOf(s.page);
+      if (!info) { badPages.push(s.page); notes.push(`${s.node}: page ${s.page} not found in the ERP menu — left as is`); continue; }
+      setNodeState(n, "have", info);
+    } else setNodeState(n, s.state);
+    stateChanged.push(n.id);
+    if (!r.added.includes(n.id) && !r.changed.includes(n.id)) r.changed.push(n.id);
+  }
+  if (norm.dropped) notes.push(`${norm.dropped} command(s) were not understood and skipped`);
+  return { ...r, scene: { ...r.scene, nodes }, notes, badPages, stateChanged, skipped: r.skipped + norm.dropped };
+}
+
+/** สรุปผังให้ AI อ่าน: ชื่อเล่น b1… + สถานะ + ลิงก์หน้าจริง (เส้น = ชื่อเล่น) */
+export function summarizeSystemBoard(scene: FlowScene): { summary: BoardSummary; states: Record<string, { state: NodeState; href?: string }>; refs: Record<string, string> } {
+  const { summary, refs } = summarizeBoard(scene);
+  const states: Record<string, { state: NodeState; href?: string }> = {};
+  for (const s of summary.nodes) {
+    const n = scene.nodes.find((x) => x.id === refs.nodes[s.ref]);
+    if (n) states[s.ref] = { state: nodeState(n), ...(n.type === "page" && n.data.href ? { href: n.data.href } : {}) };
+  }
+  return { summary, states, refs: refs.nodes };
+}
+
+/** กล่องที่ยังไม่มี (เหลือง) — รายการ "ทำเป็นงาน" ข้างผัง */
+export const plannedNodes = (scene: FlowScene): FlowSceneNode[] => scene.nodes.filter((n) => nodeState(n) === "planned");
+
+// ── ผังเริ่มต้น (ข้อเสนอ 5) — จากเมนูจริงของแผนก + ทางเข้า–ออก QC จากทะเบียนผังกลาง ──
+type StarterPage = { href: string; label: string; app?: string; appName?: string; icon?: string | null };
+const PAGE_W = FLOW_KIND_META.page.w, PAGE_H = FLOW_KIND_META.page.h, GAP = 40, COLS = 3;
+
+function zoneAround(label: string, color: FlowColor, inner: FlowSceneNode[], t: (th: string, en: string) => string): FlowSceneNode {
+  const x0 = Math.min(...inner.map((n) => n.position.x)) - 40, y0 = Math.min(...inner.map((n) => n.position.y)) - 64;
+  const x1 = Math.max(...inner.map((n) => n.position.x + n.width)) + 40, y1 = Math.max(...inner.map((n) => n.position.y + n.height)) + 40;
+  const z = makeFlowNode("zone", { x: 0, y: 0 }, t, { label, color });
+  z.position = { x: snap(x0), y: snap(y0) }; z.width = snap(x1 - x0); z.height = snap(y1 - y0);
+  return z;
+}
+
+/**
+ * ผังเริ่มต้นของแผนก: กล่องชื่อแผนกตรงกลาง · กรอบ "มีแล้วในระบบ" = หน้าในเมนูของแผนก (กล่องหน้าใน ERP ลิงก์จริง)
+ * QC เพิ่มกรอบ "ของเข้า QC" / "ของออก QC" (ชื่อทางจากทะเบียน lib/flow-map ตัวเดียวกับการ์ดบนแดชบอร์ด QC) + กล่องข้อเสนอว่าง 1 กล่อง
+ */
+export function starterScene(dept: DeptDef, pages: StarterPage[], t: (th: string, en: string) => string = (th) => th): FlowScene {
+  const nodes: FlowSceneNode[] = [];
+  const edges: FlowSceneEdge[] = [];
+  const hub = makeFlowNode("start", { x: 0, y: 0 }, t, { label: t(`แผนก ${dept.label}`, `${dept.en} department`), color: "violet" });
+  hub.position = { x: 0, y: 0 };
+  nodes.push(hub);
+  // หน้าในเมนู (สูงสุด 24 หน้า) — ใต้กล่องแผนก
+  const list = pages.slice(0, 24);
+  const pageNodes = list.map((p, i) => {
+    const n = makeFlowNode("page", { x: 0, y: 0 }, t, { label: p.label, href: p.href, ...(p.app ? { app: p.app } : {}), ...(p.appName ? { appName: p.appName } : {}), ...(p.icon ? { icon: p.icon } : {}) });
+    const totalW = Math.min(list.length, COLS) * PAGE_W + (Math.min(list.length, COLS) - 1) * GAP;
+    n.position = { x: snap(hub.position.x + hub.width / 2 - totalW / 2 + (i % COLS) * (PAGE_W + GAP)), y: snap(240 + Math.floor(i / COLS) * (PAGE_H + GAP)) };
+    return n;
+  });
+  if (pageNodes.length) {
+    nodes.push(zoneAround(t("มีแล้วในระบบ (หน้าในเมนู)", "Already in the ERP (menu pages)"), HAVE_COLOR, pageNodes, t), ...pageNodes);
+  }
+  if (dept.key === "qc") {
+    const box = (label: string, x: number, y: number, color: FlowColor) => {
+      const n = makeFlowNode("step", { x: 0, y: 0 }, t, { label, color });
+      n.position = { x: snap(x), y: snap(y) }; return n;
+    };
+    const ins = QC_FLOW_PATHS.filter((p) => p.dir === "in"), outs = QC_FLOW_PATHS.filter((p) => p.dir === "out");
+    const lbl = (edge: string) => { const l = FLOW_EDGES[edge]?.label; return l ? t(l.th, l.en) : edge; };
+    const inNodes = ins.map((p, i) => box(lbl(p.edge), -560, -200 + i * 100, HAVE_COLOR));
+    const outNodes = outs.map((p, i) => box(lbl(p.edge), 560, -200 + i * 100, HAVE_COLOR));
+    nodes.push(zoneAround(t("ของเข้า QC", "Into QC"), "blue", inNodes, t), ...inNodes, zoneAround(t("ของออก QC", "Out of QC"), "blue", outNodes, t), ...outNodes);
+    for (const n of inNodes) edges.push({ id: `e-in-${n.id}`, source: n.id, target: hub.id, sourceHandle: "r", targetHandle: "l", label: "" });
+    for (const n of outNodes) edges.push({ id: `e-out-${n.id}`, source: hub.id, target: n.id, sourceHandle: "r", targetHandle: "l", label: "" });
+  }
+  // กล่องตัวอย่าง "ยังไม่มี" — ให้เห็นความหมายสีเหลือง (ลบได้)
+  const idea = makeFlowNode("step", { x: 0, y: 0 }, t, { label: t("ไอเดียใหม่ (ยังไม่มี) — คุยกับผู้ช่วยให้เพิ่มได้", "New idea (not built) — ask the assistant to add more"), color: PLANNED_COLOR });
+  idea.position = { x: snap(hub.position.x), y: snap(hub.position.y - 200) };
+  nodes.push(idea);
+  return { kind: "flowchart", v: 1, nodes, edges };
+}
+
+// ── จอเปลี่ยนสด: ผู้ช่วยแก้ผัง → ส่งสัญญาณไปแท็บ ERP ของผู้ใช้ (ห้อง screen:<user> ตัวเดียวกับ "เปิดหน้าบนจอ") — ค่าอยู่ lib/board-live (ไฟล์เล็ก) ──
+export { BOARD_CHANGED_DOM, BOARD_CHANGED_EVENT, type BoardChangedPayload } from "@/lib/board-live";

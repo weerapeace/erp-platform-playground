@@ -15,11 +15,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
-import { writeAudit } from "@/lib/audit";
-import { isUuid, loadChecklistSummaries, userNames } from "@/lib/record-tasks-server";
-import { normalizeTaskLinks } from "@/lib/record-tasks";
-import { asPriority, dueLabel, linkedHref, normalizePlanMeta, PLAN_LINK_KINDS, PLAN_NOTE_MAX, TEAM_PLAN_CHECK, TEAM_PLAN_MODULE } from "@/lib/team-plan";
-import { notifyPlanAssignee, PLAN_COLS, toPlanItem, type PlanRow } from "@/lib/team-plan-server";
+import { loadChecklistSummaries, userNames } from "@/lib/record-tasks-server";
+import { linkedHref, normalizePlanMeta, PLAN_LINK_KINDS, TEAM_PLAN_CHECK, TEAM_PLAN_MODULE } from "@/lib/team-plan";
+import { createTeamPlanItem, PLAN_COLS, toPlanItem, type PlanRow, type TeamPlanCreateInput } from "@/lib/team-plan-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -74,36 +72,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
-  const title = String(body.title ?? "").trim().slice(0, 300);
-  if (!title) return NextResponse.json({ error: "พิมพ์ชื่องานก่อน" }, { status: 400 });
-  const assigned = body.assigned_to == null || body.assigned_to === "" ? null : body.assigned_to;
-  if (assigned !== null && !isUuid(assigned)) return NextResponse.json({ error: "ผู้รับผิดชอบไม่ถูกต้อง" }, { status: 400 });
-  const due = body.due_at == null || body.due_at === "" ? null : String(body.due_at);
-  if (due !== null && Number.isNaN(Date.parse(due))) return NextResponse.json({ error: "กำหนดไม่ถูกต้อง" }, { status: 400 });
 
   const admin = supabaseAdmin();
   const actorName = (await userNames(admin, [user.id])).get(user.id) ?? user.email ?? "ผู้ใช้";
-  const plan = normalizePlanMeta({
-    important: body.important, remind: body.remind, repeat: body.repeat, source: body.source,
-    waiting: typeof body.waiting_note === "string" && body.waiting_note.trim() ? { note: body.waiting_note } : null,
-    created_by_id: user.id,
-    tags: body.tags, watchers: body.watchers, estimate_min: body.estimate_min,
-  });
-  const links = normalizeTaskLinks(body.links);
-  const note = typeof body.note === "string" ? body.note.trim().slice(0, PLAN_NOTE_MAX) || null : null;
-
-  const { data, error } = await admin.from("erp_record_tasks").insert({
-    module_key: TEAM_PLAN_MODULE, record_id: "", record_type: "",
-    title, description: note, status: "open", priority: asPriority(body.priority),
-    assigned_to: assigned, due_at: due ? new Date(due).toISOString() : null, created_by: actorName,
-    metadata: { plan, ...(links.length ? { links } : {}) },
-  }).select(PLAN_COLS).single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  const row = data as PlanRow;
-  await writeAudit(admin, { action: "create", entityType: "record_task", entityId: row.id, actorId: user.id, actorName,
-    metadata: { module_key: TEAM_PLAN_MODULE, title, priority: row.priority, due_at: row.due_at, assigned_to: row.assigned_to, plan } });
-  await notifyPlanAssignee(admin, { id: row.id, title, assigned_to: row.assigned_to, due_label: dueLabel(row.due_at) }, { id: user.id, name: actorName });
+  // ตรวจค่า + บันทึก + audit + กระดิ่ง = ของกลาง createTeamPlanItem (ผังวางแผนระบบ/ผู้ช่วยใช้ตัวเดียวกัน)
+  const r = await createTeamPlanItem(admin, body as TeamPlanCreateInput, { id: user.id, name: actorName });
+  if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+  const row = r.row;
   const names = await userNames(admin, [row.assigned_to]);
   return NextResponse.json({ data: toPlanItem(row, names), error: null });
 }
