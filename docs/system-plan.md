@@ -17,7 +17,9 @@
 - `lib/system-plan-server.ts` — อ่าน/เขียนผัง (เช็ก rev ตัวเดียวกับ `/api/canvas-sketch`) · ที่เก็บย้อนกลับ (entity `system_plan_undo/<แผนก>` เก็บ 15 ครั้ง) · ส่งสัญญาณจอเปลี่ยน · ทำเป็นงาน (`createTeamPlanItem` ของกลางใน `lib/team-plan-server`)
 - `lib/board-live.ts` — ชื่อสัญญาณ "กระดานเปลี่ยน" (ไฟล์เล็ก — ตัวฟังอยู่ทุกหน้า)
 - `lib/mcp/erp-system-plan-tools-server.ts` — เครื่องมือผู้ช่วย 4 ตัว
-- `app/tasks/system-map/page.tsx` — หน้า (FlowchartBoard + แท็บแผนก + แผงขวา "ยังไม่มี" / "งานจากผัง")
+- `components/system-map/index.tsx` — ของกลาง `SystemMapView` (FlowchartBoard + แท็บแผนก + แผงขวา "ยังไม่มี" / "งานจากผัง" + ป๊อป "ทำเป็นงาน") · ใช้ 2 ที่: หน้า `/tasks/system-map` และแท็บ "ผังวางแผนระบบ" ในแผนงาน `/tasks/plan?view=system` (โหลดเฉพาะตอนเปิดแท็บ · 2026-12-20 แบบ B)
+  - แผนกที่เปิด: `?dept=` ในลิงก์ชนะ → แผนกล่าสุดที่คนนี้เปิด (`useUserPref("system_map_dept")` จำร่วมกันทั้งหน้าและแท็บ · ตามไปทุกเครื่อง) → แผนกแรก
+- `app/tasks/system-map/page.tsx` — หน้า (ครอบ `SystemMapView` ด้วย StandaloneShell)
 - `app/api/system-plan/starter` (ผังตั้งต้น · tasks.view) · `app/api/system-plan/task` (GET งานจากผัง · POST ทำเป็นงาน tasks.create)
 
 ## เครื่องมือผู้ช่วย (MCP)

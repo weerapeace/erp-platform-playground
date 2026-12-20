@@ -2639,6 +2639,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "flowchart-board.md", sameJob: "drawing-board",
   },
   {
+    key: "system-map", label: "ผังวางแผนระบบ (แผนกละผัง)", code: "SystemMapView · SYSTEM_MAP_DEPT_PREF · resolveSystemMapDept (lib/system-plan)", category: "feature",
+    source: { path: "components/system-map" },
+    what: "ผังวางแผนระบบต่อแผนก: แท็บแผนก + ผัง FlowchartBoard (เขียว = มีแล้ว · เหลือง = ยังไม่มี · เส้นประ = ยังไม่มีจริง) + การ์ดรายละเอียดเมื่อกดเส้น/กล่อง + แผง \"ยังไม่มีในระบบ\" (ปุ่ม ทำเป็นงาน → แผนงานทีม) + \"งานที่ทำจากผังนี้\" · ผู้ช่วย (MCP) วาดแล้วจอเปลี่ยนสด · จำแผนกล่าสุดต่อคน (useUserPref system_map_dept · ?dept= ในลิงก์ชนะ)",
+    when: "หน้า /tasks/system-map (variant page) และแท็บ ผังวางแผนระบบ ในแผนงาน /tasks/plan (variant embed · โหลดเฉพาะตอนเปิดแท็บ)",
+    notWhen: "ผังกล่องต่อเส้นทั่วไป → FlowchartBoard · ผังขั้นงาน/สถานะที่มีคนและงานไหล → WorkflowCanvas",
+    doc: "system-plan.md",
+  },
+  {
     key: "team-plan", label: "แผนงานทีม", code: "TeamPlan", category: "feature",
     source: { path: "components/team-plan" },
     what: "กระดานงานจัดตามความด่วน/ความสำคัญ เพิ่มงานจากหน้าไหนก็ได้ · มุมมองกระดาน (canvas) วางงานคู่การ์ดจากระบบอื่น ลากเส้น = ผูกงาน",

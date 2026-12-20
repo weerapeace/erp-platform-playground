@@ -8,6 +8,7 @@
  *   - ทั้งทีม / ของฉัน + ตัวกรอง (⭐ วันนี้ / รอคนอื่น / เกินกำหนด) · จำมุมมองต่อคน
  *   - 📅 ปฏิทิน (ของกลาง ScheduleBoard): ลากงานลงวัน = ตั้งกำหนดวันนั้น (คงเวลาเดิม) · ลากกลับกล่อง = ไม่กำหนดวัน
  *   - 🧲 กระดาน (2026-11-15): 2 โหมด — งานทั้งหมด (./board-view · กรอบหมวดงาน 3 ชนิด + ลากเส้น = ผูกงาน) · ผังระบบ (./flow-view · ผังระบบล้วน)
+ *   - 🧭 ผังวางแผนระบบ (2026-12-20 เจ้าของเลือกแบบ B): ของกลาง components/system-map ตัวเดียวกับหน้า /tasks/system-map · โหลดเฉพาะตอนเปิดแท็บ
  * ข้อมูล: /api/team-plan (lib/team-plan-client) · กฎ: lib/team-plan · doc: docs/team-plan.md
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -50,7 +51,12 @@ const PlanFlowBoard = dynamic(() => import("./flow-view").then((m) => m.PlanFlow
   ssr: false, loading: () => <LoadingState />,
 });
 
-const VIEWS = ["priority", "matrix", "calendar", "board"] as const;
+// ผังวางแผนระบบ (แผนกละผัง · ผู้ช่วยวาดสด) — ของกลางตัวเดียวกับหน้า /tasks/system-map · โหลดเฉพาะตอนเปิดแท็บนี้
+const SystemMapView = dynamic(() => import("@/components/system-map").then((m) => m.SystemMapView), {
+  ssr: false, loading: () => <LoadingState />,
+});
+
+const VIEWS = ["priority", "matrix", "calendar", "board", "system"] as const;
 /** แท็บ "กระดาน" มี 2 โหมด: ผังระบบ (ผังของระบบล้วน ไม่มีรายการงาน) · งานทั้งหมด (กระดานวาด + กรอบหมวดงาน · ค่าเริ่ม — เจ้าของเลือก 2026-11-19) */
 const BOARD_MODES = ["flow", "draw"] as const;
 export type PlanView = (typeof VIEWS)[number];
@@ -77,6 +83,8 @@ export function TeamPlanBoard({ initialItemId, initialView }: { initialItemId?: 
   const [isTop, setIsTop] = useState(false);
   useEffect(() => { setIsTop(window.self === window.top); }, []);
   const view: PlanView = forcedView ?? (isTop && viewPref.view === "calendar" ? "priority" : viewPref.view), scope = scopePref.view;
+  /** แท็บที่เป็นกระดาน/ผังเต็มพื้นที่ (ซ่อนงานหลักวันนี้ · ช่องเพิ่มงาน · รายการเสร็จแล้ว) */
+  const wide = view === "board" || view === "system";
   // ⛶ เต็มจอแบบ Miro (ของกลาง FullscreenStage · จำต่อคน · มือถือเต็มจอเสมอ) — เฉพาะแท็บกระดาน
   const boardFs = useFullscreenStage("team_plan_board_fullscreen", { active: view === "board" && !!items && !err, defaultOn: true, autoHide: true });
   const pickView = (v: PlanView) => { setForcedView(null); viewPref.setView(v); void viewPref.saveDefault(v); };
@@ -85,7 +93,13 @@ export function TeamPlanBoard({ initialItemId, initialView }: { initialItemId?: 
   const [editing, setEditing] = useState<PlanItem | null>(null);
   const [showDone, setShowDone] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
-  const boardRef = useRef<PlanBoardHandle | null>(null);   // ลบงานในป๊อป → เอาการ์ดออกจากกระดานด้วย
+  const boardRef = useRef<PlanBoardHandle | null>(null);
+  // มือถือ: แถบแท็บเลื่อนข้างได้ → เลื่อนแท็บที่เลือกให้อยู่ในจอ (เช่น ผังวางแผนระบบ อยู่ขวาสุด)
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const bar = tabsRef.current, on = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (bar && on && bar.scrollWidth > bar.clientWidth) bar.scrollTo({ left: on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2, behavior: "smooth" });
+  }, [view]);   // ลบงานในป๊อป → เอาการ์ดออกจากกระดานด้วย
 
   const load = useCallback(async () => {
     setErr(null);
@@ -177,12 +191,15 @@ export function TeamPlanBoard({ initialItemId, initialView }: { initialItemId?: 
       {/* แถบเครื่องมือ */}
       <div className="flex flex-wrap items-center gap-2">
         {/* role=tab + data-split-href → Ctrl+คลิก / Ctrl+ลาก แท็บ = แบ่งจอ เช่น ปฏิทินซ้าย กระดานขวา (components/split-screen) */}
-        <div role="tablist" className="inline-flex overflow-hidden rounded-lg border border-slate-200">
+        <div ref={tabsRef} role="tablist" className="relative inline-flex max-w-full overflow-x-auto rounded-lg border border-slate-200 [&>button]:shrink-0 [&>button]:whitespace-nowrap">
           <button type="button" role="tab" aria-selected={view === "priority"} data-split-href="/tasks/plan?view=priority" title="Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "priority")} onClick={() => pickView("priority")}>ตามความด่วน</button>
           <button type="button" role="tab" aria-selected={view === "matrix"} data-split-href="/tasks/plan?view=matrix" title="Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "matrix")} onClick={() => pickView("matrix")}>ตาราง 4 ช่อง</button>
           {/* ปฏิทิน → ไปปฏิทินรวม (เจ้าของสั่ง 2026-11-20) · ถูกฝังอยู่ในหน้า /calendar เอง (iframe) = เปิดปฏิทินแผนงานในที่เดิม กันวนซ้อน */}
           <button type="button" role="tab" aria-selected={view === "calendar"} data-split-href="/calendar?cal=all" title="ไปปฏิทินรวม (งานทีม · Task · คอนเทนต์ · ผลิต · ใบงาน · บิล) · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "calendar")} onClick={() => { if (typeof window !== "undefined" && window.self === window.top) window.location.assign("/calendar?cal=all"); else pickView("calendar"); }}><Icon name="calendar" /> ปฏิทิน</button>
           <button type="button" role="tab" aria-selected={view === "board"} data-split-href="/tasks/plan?view=board" className={seg(view === "board")} onClick={() => pickView("board")} title="กระดานวางงานคู่กับใบงาน / SKU / งาน / คอนเทนต์ · ลากเส้นผูกงาน · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)"><Icon name="magnet" /> กระดาน</button>
+          <button type="button" role="tab" aria-selected={view === "system"} data-split-href="/tasks/plan?view=system" className={seg(view === "system")} onClick={() => pickView("system")}
+            title={tr("ผังวางแผนระบบ แผนกละผัง — มีอะไรแล้ว อะไรยังไม่มี · ทำเป็นงานได้ · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)", "System planning map per department — what exists, what's missing · turn boxes into tasks · Ctrl+click = open on the right (split screen)")}>
+            <Icon value="i:sitemap" /> {tr("ผังวางแผนระบบ", "System map")}</button>
         </div>
         {/* 🗺 แคนวาสวางแผน Workflow — แผนงานชุดเดียวกัน (เจ้าของเลือก 2026-12-14 รอบ 3 ข้อ 6) */}
         <a href="/tasks/workflow" className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 text-xs text-violet-800 hover:bg-violet-100"
@@ -216,7 +233,7 @@ export function TeamPlanBoard({ initialItemId, initialView }: { initialItemId?: 
       )}
 
       {/* ⭐ งานหลักวันนี้ของฉัน (มุมมองกระดานซ่อน — ให้กระดานได้พื้นที่เต็ม) */}
-      {items && view !== "board" && (
+      {items && !wide && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-medium text-amber-800"><Icon name="star" /> งานหลักวันนี้ของฉัน</span>
@@ -240,9 +257,10 @@ export function TeamPlanBoard({ initialItemId, initialView }: { initialItemId?: 
         </div>
       )}
 
-      {canAdd && view !== "board" && <QuickAdd me={me} meName={user?.name ?? ""} onAdded={(t) => upsert([t])} />}
+      {canAdd && !wide && <QuickAdd me={me} meName={user?.name ?? ""} onAdded={(t) => upsert([t])} />}
 
-      {err ? <ErrorState title="โหลดแผนงานไม่สำเร็จ" hint={err} onRetry={() => void load()} />
+      {view === "system" ? <SystemMapView variant="embed" onTaskCreated={() => void load()} />
+        : err ? <ErrorState title="โหลดแผนงานไม่สำเร็จ" hint={err} onRetry={() => void load()} />
         : !items ? <LoadingState />
         : view === "board" ? (
           <FullscreenStage fs={boardFs}>
@@ -308,7 +326,7 @@ export function TeamPlanBoard({ initialItemId, initialView }: { initialItemId?: 
         )}
 
       {/* เสร็จแล้ว (7 วันล่าสุด) */}
-      {done.length > 0 && view !== "board" && (
+      {done.length > 0 && !wide && (
         <div className="rounded-xl border border-slate-200 bg-white">
           <button type="button" onClick={() => setShowDone((s) => !s)} className="w-full px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-50">
             {showDone ? "▾" : "▸"} เสร็จแล้ว {done.length} งาน (7 วันล่าสุด)

@@ -1,13 +1,13 @@
 "use client";
 
 // หน้า /tasks/plan — 📋 แผนงานทีม (Todo ตามความด่วน + ตาราง 4 ช่อง + ปฏิทิน) · เนื้อหาจริงที่ components/team-plan
-// ?item=<id> เปิดป๊อปงานนั้น · ?view=calendar เปิดมุมมองปฏิทินก่อน (ปฏิทินรวมฝังแบบนี้ + embed=1 = ไม่มีหัวหน้า)
+// ?item=<id> เปิดป๊อปงานนั้น · ?view=system[&dept=qc] เปิดแท็บผังวางแผนระบบ · ?view=calendar เปิดมุมมองปฏิทินก่อน (ปฏิทินรวมฝังแบบนี้ + embed=1 = ไม่มีหัวหน้า)
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { StandaloneShell } from "@/components/standalone-shell";
 import { TeamPlanBoard, type PlanView } from "@/components/team-plan";
 
-const VIEW_PARAM: PlanView[] = ["priority", "matrix", "calendar", "board"];
+const VIEW_PARAM: PlanView[] = ["priority", "matrix", "calendar", "board", "system"];
 
 function PlanPageInner() {
   const sp = useSearchParams();

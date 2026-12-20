@@ -422,3 +422,12 @@ export const PAGE_MATCH_MIN = 0.6;
 
 /** ชื่อสีเส้นจาก #hex (สีที่ตั้งเองนอกชุด = คืน hex เดิม) */
 export const lineColorName = (hex: string): string => (Object.entries(LINE_COLORS).find(([, v]) => v === hex.toLowerCase())?.[0]) ?? hex;
+
+/** คีย์จำ "แผนกล่าสุด" ต่อคน (useUserPref · ใช้ร่วมกันทั้งหน้า /tasks/system-map และแท็บในแผนงาน · components/system-map) */
+export const SYSTEM_MAP_DEPT_PREF = "system_map_dept";
+/** เลือกแผนกที่จะเปิด: ?dept= ในลิงก์ชนะ → แผนกล่าสุดที่จำไว้ → แผนกแรก */
+export function resolveSystemMapDept(urlDept: unknown, prefDept: unknown): string {
+  if (isSystemPlanDept(urlDept)) return urlDept;
+  if (isSystemPlanDept(prefDept)) return prefDept;
+  return STARTER_DEPTS[0];
+}
