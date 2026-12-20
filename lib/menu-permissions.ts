@@ -118,6 +118,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/misc/pdf-merge", keys: [] },
   // งานอื่นๆ → 🐾 ทะเบียนแมว — ดู / เพิ่ม-แก้-ลบ (ใช้ร่วมกันในบ้าน · docs/cat-registry.md · 2026-11-24)
   { href: "/misc/cats", prefixes: ["cats."] },
+  // งานอื่นๆ → 📦 ของของฉัน — ของส่วนตัว กล่อง สถานะ (เห็นแค่ของตัวเอง · lib/stuff.ts · 2026-12-20)
+  { href: "/misc/stuff", keys: ["stuff.use"] },
   // จัดการงาน → 🎨 Creative Studio — ดู / สร้าง-แก้ / อนุมัติ / ตั้งค่า (lib/creative-studio · 2026-12-04)
   { href: "/tasks/studio", prefixes: ["studio."] },
   // งานอื่นๆ → 🎓 ศูนย์เรียนรู้ — อ่าน / สร้าง-แก้-เผยแพร่-ลบ (docs/learning-center.md · 2026-11-27)
