@@ -2631,10 +2631,10 @@ export const SHARED_PARTS: SharedPart[] = [
     note: "ลำดับวาดแบบ Photoshop (ชั้นปรับ kind adjust · ตัดตามชั้นล่าง clip) = lib/card-stack + card-layers.tsx (CardLayers จอ · usePrintClipMasks หน้าพิมพ์) — สูตรเดียวกับ cardHtml · docs/photo-fx.md",
   },
   {
-    key: "flowchart-board", label: "กระดาน flowchart", code: "FlowchartBoard", category: "feature",
+    key: "flowchart-board", label: "กระดาน flowchart", code: "FlowchartBoard · PersonNodeView · FlowBoardPeople", category: "feature",
     source: { path: "components/flowchart-board" },
     what: "ผังกล่องต่อเส้นแบบ flowchart: กล่อง ข้อความ (ไม่มีกรอบ · จัดรูปแบบคำได้ หนา/เอียง/สี RGB/ขนาด/จัดชิด/รายการ + สีพื้น/เส้นขอบ RGB) เริ่ม/จบ คำถาม ใช่/ไม่ใช่ ที่เก็บ (ไอคอน Google Drive/R2/NAS ... จาก lib/storage-places) ไฟล์ โฟลเดอร์ หน้าใน ERP (เลือกจากเมนูจริง กดเปิดหน้าได้) โน้ต กรอบโซน (ลากหัวกรอบ = ย้ายทั้งกลุ่ม) · เส้นติดกล่องเสมอ ลูกศร 3 แบบ (หักมุม · ตรง · โค้ง) · คัดลอก/วาง (วางข้ามหน้าได้ · วางข้อความจากที่อื่น = กล่องใหม่) · บันทึกอัตโนมัติ · บันทึกเป็นรูป · พิมพ์/PDF · ค้นหากล่อง · กล่องที่เก็บผูกกฎที่เก็บจริง (เตือนเมื่อไม่ตรง) · ชั้นล็อก (prop locked: ผังที่ระบบสร้าง + วาดเสริมทับ ปลดล็อกทีละกล่อง)",
-    when: "ผังขั้นตอนงาน ผังตัดสินใจ ผังว่าอะไรไปเก็บที่ไหน (แผนผังการเก็บไฟล์) · ผังที่ระบบสร้างแล้วอยากให้คนวาดเสริมทับ (ส่ง locked — แผนผังการทำงาน)",
+    when: "ผังขั้นตอนงาน ผังตัดสินใจ ผังว่าอะไรไปเก็บที่ไหน (แผนผังการเก็บไฟล์) · ผังที่ระบบสร้างแล้วอยากให้คนวาดเสริมทับ (ส่ง locked — แผนผังการทำงาน) · 🧑 คนบนผัง (2026-12-20 · ผังวางแผนระบบ): ส่ง prop people = กล่อง \"คน\" ตัวละครเต็มตัว (PersonFigure ของกลาง seat-map) วางที่ไหนก็ได้ + เส้นรับผิดชอบหลัก/สำรอง (FlowSceneEdge.role · ลากจากคน = หลัก) + ป้าย \"ยังไม่มีคนดูแล\" บนกล่องหน้า/กล่อง/รายการงาน + คนใหม่เด้งขึ้น (ลดการเคลื่อนไหว = ไม่เด้ง) · หน้าแม่เพิ่ม/ผูก/เปลี่ยนคนผ่าน onDetailApi (addPerson · setPersonLink · setPersonWho · removeBox · focusBox · undo) · กติกา lib/system-plan-people",
     notWhen: "วาดมือ แปะรูป วางการ์ดสินค้า → ใช้กระดานวาด (CanvasSketch)",
     doc: "flowchart-board.md", sameJob: "drawing-board",
   },

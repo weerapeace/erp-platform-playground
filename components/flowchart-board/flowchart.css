@@ -75,3 +75,8 @@
 .react-flow__edge.fc-voice-ghost-edge path { stroke: #2563eb !important; stroke-dasharray: 6 4; }
 @keyframes fc-voice-pulse { 0%, 100% { outline-color: #2563eb; } 50% { outline-color: #93c5fd; } }
 .fc-noanim .react-flow__node.fc-voice-ghost > * { animation: none; }
+
+/* กล่อง "คน" (person-node.tsx) — คนที่เพิ่งเพิ่มเด้งขึ้นมา · ลดการเคลื่อนไหว = ไม่เด้ง */
+@keyframes fc-person-pop { 0% { transform: scale(0.2) translateY(30px); opacity: 0; } 55% { transform: scale(1.15) translateY(-6px); opacity: 1; } 75% { transform: scale(0.94); } 100% { transform: scale(1); } }
+.fc-board .fc-person-pop { animation: fc-person-pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both; transform-origin: 50% 100%; }
+@media (prefers-reduced-motion: reduce) { .fc-board .fc-person-pop { animation: none; } }

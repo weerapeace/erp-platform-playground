@@ -22,6 +22,8 @@ import {
 } from "@/lib/system-plan-server";
 import { parseFlowScene } from "@/lib/flowchart";
 import { asPriority } from "@/lib/team-plan";
+import { planPeople, unownedNodes, roleOf } from "@/lib/system-plan-people";
+import { findPlanPerson } from "@/lib/system-plan-people-server";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; structuredContent?: Record<string, unknown>; isError?: boolean };
@@ -37,6 +39,7 @@ const OPS_DESC = [
   "detail = 'how it works' in the user's language, 1-3 short plain sentences (who does what, on which page, what happens next; say what is missing if not built). The user taps a line or box on the map to read it. Write detail on every new line and box you draw. state on a line = is this flow real in the system yet ('planned' draws it dashed; left out = follows its two boxes). {op:'set_detail', node, detail} or {op:'set_detail', from, to, detail?, state?} = add/fix it later (detail '' clears it).",
   "{op:'color_line', from, to, color} = recolour the existing line(s) between two boxes. Line colours: 'blue'|'emerald'|'violet'|'rose'|'amber'|'cyan'|'pink'|'slate'. One flow = one colour: new lines of one edit call share a colour the map uses least (so draw each flow in its own call, or pass color).",
   "{op:'rename', node, label} · {op:'recolor', node, color:'slate'|'violet'|'emerald'|'blue'|'amber'|'rose'|'cyan'} · {op:'check', item:'b3.2', done} · {op:'remove_item', item} · {op:'delete', node} · {op:'move', node, near, side} · {op:'arrange', dir:'row'|'column', nodes?}",
+  "People (employee characters, kind 'person'): {op:'add_person', ref:'new3', name:'<employee name or nickname>', near?:'b2'} puts that real employee's character on the map (looked up in the employee list; a name matching several people is refused with the candidates — ask the user which one). {op:'assign', person:'b9'|'<name on the map>', node:'b4', role?:'main'|'backup'} = this person handles that box (main by default; assigning again changes the role) · {op:'unassign', person, node} · {op:'remove_person', person}. A person added in the same call can be assigned with its new ref. Boxes without an owner are listed as unowned_boxes in system_map_view.",
   "Meaning on the board: green = already in the ERP · yellow (amber) = not built yet / idea · doing/done = work status. Every green box must open a real page: draw it with add_page, or set_state state:'have' with page (find the page with find_erp_pages first).",
 ].join("\n");
 
@@ -44,7 +47,7 @@ export const SYSTEM_PLAN_TOOLS = [
   {
     name: "system_map_view",
     title: "Read a department's system planning map",
-    description: `The ERP's system planning maps (ผังวางแผนระบบ) — one flowchart board per department where the user plans what the system should have: what already exists (green, linked to real pages), what is not built yet (yellow ideas), how things flow in and out. Use when the user wants to plan or discuss a department's system ("แผนก QC ต้องมีอะไรบ้าง", "ของเข้า QC มาทางไหน"). Without department: every map with counts. With department: every box (ref b1…, kind, label, state have/planned/doing/done, page link, checklist items), the lines, counts, and tasks already made from the map. show_on_screen (default true) opens that map in the ERP tab the user has open, so they watch it change while you talk. A map that was never opened starts from a draft built from the department's real menu pages. Departments: ${DEPT_DESC}.`,
+    description: `The ERP's system planning maps (ผังวางแผนระบบ) — one flowchart board per department where the user plans what the system should have: what already exists (green, linked to real pages), what is not built yet (yellow ideas), how things flow in and out. Use when the user wants to plan or discuss a department's system ("แผนก QC ต้องมีอะไรบ้าง", "ของเข้า QC มาทางไหน"). Without department: every map with counts. With department: every box (ref b1…, kind, label, state have/planned/doing/done, page link, checklist items), the lines, counts, the people on the map and the boxes each one handles (main / backup), boxes nobody handles yet, and tasks already made from the map. show_on_screen (default true) opens that map in the ERP tab the user has open, so they watch it change while you talk. A map that was never opened starts from a draft built from the department's real menu pages. Departments: ${DEPT_DESC}.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -168,13 +171,16 @@ export async function runSystemPlanTool(ctx: AiConnectCtx, name: SystemPlanToolN
     const tasks = await tasksFromBoard(ctx.admin, d.key);
     const refOfId = new Map(Object.entries(s.refs).map(([ref, id]) => [id, ref]));
     const screen = a.show_on_screen === false ? false : await showOnScreen(ctx, d.key, d.label);
+    const ppl = planPeople(scene);
     return json({
       department: d.key, label: d.label, erp_link: link, screen_sent: screen,
+      people: ppl.map((p) => ({ ref: refOfId.get(p.id) ?? null, name: p.name, handles: p.boxes.map((b) => ({ box: refOfId.get(b.id) ?? null, label: b.label, role: b.role })) })),
+      unowned_boxes: ppl.length ? unownedNodes(scene).map((n) => ({ box: refOfId.get(n.id) ?? null, label: n.data.label })) : undefined,
       draft_not_saved_yet: draft || undefined,
       counts: countStates(scene.nodes),
       legend: Object.fromEntries(Object.entries(STATE_META).map(([k, v]) => [k, v.en])),
       boxes: s.summary.nodes.map((n) => { const det = scene.nodes.find((x) => x.id === s.refs[n.ref])?.data.detail; return { ...n, state: s.states[n.ref]?.state, page: s.states[n.ref]?.href, ...(det ? { detail: det } : {}) }; }),
-      lines: scene.edges.flatMap((e) => { const from = refOfId.get(e.source), to = refOfId.get(e.target); if (!from || !to) return []; const color = e.color ? lineColorName(e.color) : undefined; return [{ from, to, ...(e.label ? { label: e.label } : {}), ...(color ? { color } : {}), real: lineState(e, scene.nodes), ...(e.detail ? { detail: e.detail } : {}) }]; }),
+      lines: scene.edges.flatMap((e): Record<string, unknown>[] => { const from = refOfId.get(e.source), to = refOfId.get(e.target); if (!from || !to) return []; const color = e.color ? lineColorName(e.color) : undefined; if (scene.nodes.find((n) => n.id === e.source)?.type === "person") return [{ person: from, box: to, role: roleOf(e) }]; return [{ from, to, ...(e.label ? { label: e.label } : {}), ...(color ? { color } : {}), real: lineState(e, scene.nodes), ...(e.detail ? { detail: e.detail } : {}) }]; }),
       tasks_from_map: tasks.map((t) => ({ title: t.title, status: t.status, box: t.node ? refOfId.get(t.node) ?? null : null })),
       hint: draft
         ? "This map was never opened — what you see is a draft from the department's real menu pages; your first system_map_edit saves it."
@@ -194,6 +200,14 @@ export async function runSystemPlanTool(ctx: AiConnectCtx, name: SystemPlanToolN
       return json({ result: "undone", undone: r.what, edited_after_by_someone: r.editedAfter || undefined, erp_link: link });
     }
     if (!Array.isArray(a.ops) || !a.ops.length) return err("Send ops (see the tool description), or undo=true.");
+    // คน: ชื่อ → พนักงานจริงก่อนแก้ (ชื่อตรงหลายคน / ไม่เจอ = ไม่แก้อะไรเลย บอกตัวเลือก)
+    for (const raw of a.ops as Record<string, unknown>[]) {
+      if (!raw || raw.op !== "add_person" || raw.who) continue;
+      const nm = String(raw.name ?? "").trim();
+      const p = await findPlanPerson(ctx.admin, nm);
+      if ("error" in p) return err(`${p.error}${p.candidates?.length ? ` Candidates: ${p.candidates.join(", ")}` : ""} Nothing was changed.`);
+      raw.who = { ...(p.uid ? { uid: p.uid } : {}), ...(p.eid ? { eid: p.eid } : {}), name: p.name };
+    }
     const summary = String(a.summary ?? "").slice(0, 200) || `${a.ops.length} change(s)`;
     const r = await editSystemBoard(ctx.admin, d.key, a.ops, actor, summary);
     if (!r.ok) return err(r.error);

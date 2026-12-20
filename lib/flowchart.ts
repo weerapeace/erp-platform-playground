@@ -15,7 +15,7 @@ import { DEFAULT_SHAPE, flowShapeOf, isShapeKey } from "./flowchart-shapes";
 import { isFlowStyle, type FlowStyleKey } from "./flowchart-styles";
 
 /** ลำดับ = ลำดับปุ่มบนแถบเครื่องมือ (กล่อง · ข้อความ ขึ้นก่อน — เจ้าของสั่ง 2026-11-19) */
-export const FLOW_KINDS = ["step", "text", "start", "question", "storage", "file", "folder", "page", "note", "todo", "bullet", "icon", "appicon", "auto", "shape", "zone"] as const;
+export const FLOW_KINDS = ["step", "text", "start", "question", "storage", "file", "folder", "page", "note", "todo", "bullet", "icon", "appicon", "auto", "shape", "zone", "person"] as const;
 export type FlowKind = (typeof FLOW_KINDS)[number];
 
 export const FLOW_COLORS = ["slate", "violet", "emerald", "blue", "amber", "rose", "cyan"] as const;
@@ -49,6 +49,7 @@ export const FLOW_KIND_META: Record<FlowKind, { w: number; h: number; color: Flo
   auto:     { w: 290, h: 160, color: "violet",  th: "อัตโนมัติ",     en: "Automation",  hintTh: "กฎ เมื่อ… ถ้า… ให้… (จดแผน + สถานะ — ระบบยังไม่ทำงานเอง)", hintEn: "When… if… then… rule (a plan with status — the system doesn't run it yet)", icon: "i:bolt" },
   shape:    { w: 180, h: 72,  color: "slate",   th: "รูปทรง",       en: "Shape",       hintTh: "รูปทรง flowchart มาตรฐาน (เอกสาร · ข้อมูลเข้า/ออก · รอ · ...)", hintEn: "Standard flowchart shapes (document · input/output · delay · ...)", icon: "i:category" },
   note:     { w: 220, h: 110, color: "amber",   th: "โน้ต",         en: "Note",        hintTh: "จดอธิบายเพิ่ม", hintEn: "Extra notes", icon: "i:notes" },
+  person:   { w: 80,  h: 112, color: "slate",   th: "คน",           en: "Person",      hintTh: "ตัวละครพนักงาน — ลากเส้นไปกล่องที่เขาดูแล (หลัก / สำรอง) · หน้าแม่ต้องเปิดใช้ (prop people)", hintEn: "An employee character — draw lines to the boxes they handle (main / backup) · the host page must enable it (people prop)", icon: "i:user" },
   zone:     { w: 480, h: 320, color: "blue",    th: "กรอบโซน",      en: "Zone",        hintTh: "กรอบใหญ่ครอบหลายกล่อง เช่น ในออฟฟิศ / บนคลาวด์ — ลากหัวกรอบ = ย้ายทั้งกลุ่ม", hintEn: "Big frame around boxes, e.g. Office / Cloud — drag its title to move everything inside", icon: "i:circle-dashed" },
 };
 
@@ -106,7 +107,8 @@ export const isBoardIconImg = (v: unknown): v is string => typeof v === "string"
 /** ค่าไอคอนชุดกลาง ("i:key" หรือ "i:key#rrggbb") / ไอคอนขยับ ("a:key~ท่า#rrggbb" — lib/icon-anim) / ไอคอนที่อัปโหลด ("c:...") */
 export const isIconValue = (v: unknown): v is string => typeof v === "string" && v.length <= 120 && /^[ica]:[\w\-.:/#%~]+$/.test(v);
 /** play = กล่องไอคอนที่เป็นไอคอนขยับ (a:) — "loop" ขยับตลอด · ไม่มี = ชี้แล้วขยับ */
-export type FlowNodeData = { play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string; detail?: string };
+/** uid/eid = กล่อง "คน": user_profiles.id / employees.id (อย่างน้อย 1 ตัว · label = ชื่อที่โชว์) — ไม่เก็บข้อมูลพนักงานอื่นในกระดาน */
+export type FlowNodeData = { uid?: string; eid?: string; play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string; detail?: string };
 export type FlowSceneNode = { id: string; type: FlowKind; position: { x: number; y: number }; width: number; height: number; data: FlowNodeData };
 /** shape = แบบลูกศร: ไม่มี = หักมุม (แบบเดิม) · "straight" = ตรง · "curve" = โค้ง — เก็บเฉพาะตอนไม่ใช่หักมุม (กระดานเดิมไม่เปลี่ยน) */
 /** color = สีเส้นที่ตั้งเอง #rrggbb (ไม่มี = ตามสไตล์กระดาน · เจ้าของสั่ง 2026-11-22) */
@@ -119,7 +121,18 @@ export type FlowEdgeState = "have" | "planned";
 export const isEdgeState = (v: unknown): v is FlowEdgeState => v === "have" || v === "planned";
 export const FLOW_DETAIL_MAX = 1500;
 export const cleanDetail = (v: unknown): string => (typeof v === "string" ? v.replace(/\r\n?/g, "\n").trim().slice(0, FLOW_DETAIL_MAX) : "");
-export type FlowSceneEdge = { id: string; source: string; target: string; sourceHandle: string | null; targetHandle: string | null; label: string; shape?: Exclude<FlowEdgeShape, "step">; color?: string; anim?: FlowEdgeAnim; bend?: FlowEdgeBend; detail?: string; state?: FlowEdgeState };
+export type FlowSceneEdge = { id: string; source: string; target: string; sourceHandle: string | null; targetHandle: string | null; label: string; shape?: Exclude<FlowEdgeShape, "step">; color?: string; anim?: FlowEdgeAnim; bend?: FlowEdgeBend; detail?: string; state?: FlowEdgeState; role?: FlowPersonRole };
+/** เส้นจากกล่อง "คน" ไปกล่องงาน = คนนี้ดูแล (หลัก / สำรอง) — แบบเดียวกับแคนวาส Workflow lay.links */
+export type FlowPersonRole = "main" | "backup";
+export const isPersonRole = (v: unknown): v is FlowPersonRole => v === "main" || v === "backup";
+export const PERSON_ROLE_META: Record<FlowPersonRole, { th: string; en: string; short: string; color: string }> = {
+  main: { th: "รับผิดชอบหลัก", en: "Main", short: "หลัก", color: "#f97316" },
+  backup: { th: "สำรอง", en: "Backup", short: "สำรอง", color: "#fb923c" },
+};
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isPersonId = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
+/** กล่องที่ควรมีคนดูแล (ป้าย "ยังไม่มีคนดูแล") — ไม่นับกรอบโซน/ข้อความ/โน้ต */
+export const OWNED_KINDS: readonly string[] = ["page", "step", "todo"];
 
 /** แบบลูกศร (หักมุม = แบบเดิม) · svg = ไอคอนเล็ก 16×16 บนปุ่ม */
 export const FLOW_EDGE_SHAPES = ["step", "straight", "curve"] as const;
@@ -241,6 +254,11 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
       if (o.type === "appicon" && isBoardIconImg(d.img)) data.img = d.img;
     }
     if (o.type === "auto") data.auto = cleanAuto(d.auto);
+    if (o.type === "person") {
+      if (isPersonId(d.uid)) data.uid = d.uid.toLowerCase();
+      if (isPersonId(d.eid)) data.eid = d.eid.toLowerCase();
+      if (!data.uid && !data.eid) continue;   // คนที่ไม่รู้ว่าใคร = ทิ้ง
+    }
     if (o.type === "shape") data.shape = isShapeKey(d.shape) ? d.shape : DEFAULT_SHAPE;
     if (isFontName(d.font)) data.font = d.font;
     if (o.type === "zone") {
@@ -266,7 +284,7 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
     const id = str(o.id); const source = str(o.source); const target = str(o.target);
     if (!id || eids.has(id) || !(ids.has(source) || isSysId(source)) || !(ids.has(target) || isSysId(target))) continue;   // ปลายเส้น = กล่องในกระดาน หรือกล่องของระบบ (sys:)
     const shape = edgeShapeOf(o);
-    edges.push({ id, source, target, sourceHandle: handleOrNull(o.sourceHandle), targetHandle: handleOrNull(o.targetHandle), label: str(o.label), ...(shape !== "step" ? { shape } : {}), ...(isHexColor(o.color) ? { color: o.color } : {}), ...(o.anim === "on" || o.anim === "off" ? { anim: o.anim } : {}), ...(cleanBend(o.bend) ? { bend: cleanBend(o.bend)! } : {}), ...(cleanDetail(o.detail) ? { detail: cleanDetail(o.detail) } : {}), ...(isEdgeState(o.state) ? { state: o.state } : {}) });
+    edges.push({ id, source, target, sourceHandle: handleOrNull(o.sourceHandle), targetHandle: handleOrNull(o.targetHandle), label: str(o.label), ...(shape !== "step" ? { shape } : {}), ...(isHexColor(o.color) ? { color: o.color } : {}), ...(o.anim === "on" || o.anim === "off" ? { anim: o.anim } : {}), ...(cleanBend(o.bend) ? { bend: cleanBend(o.bend)! } : {}), ...(cleanDetail(o.detail) ? { detail: cleanDetail(o.detail) } : {}), ...(isEdgeState(o.state) ? { state: o.state } : {}), ...(isPersonRole(o.role) ? { role: o.role } : {}) });
     eids.add(id);
   }
   const out = withPins({ kind: "flowchart", v: 1, nodes, edges }, cleanPins(r.pins));
@@ -403,7 +421,7 @@ export function toFlowScene(nodes: NodeLike[], edges: EdgeLike[], pins?: FlowPin
       height: Math.round(n.height ?? n.measured?.height ?? 0) || undefined,
       data: n.data,
     })),
-    edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? null, targetHandle: e.targetHandle ?? null, label: typeof e.label === "string" ? e.label : "", shape: (e.data as { shape?: unknown } | undefined)?.shape, color: (e.data as { color?: unknown } | undefined)?.color, anim: (e.data as { anim?: unknown } | undefined)?.anim, bend: (e.data as { bend?: unknown } | undefined)?.bend, detail: (e.data as { detail?: unknown } | undefined)?.detail, state: (e.data as { state?: unknown } | undefined)?.state })),
+    edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? null, targetHandle: e.targetHandle ?? null, label: typeof e.label === "string" ? e.label : "", shape: (e.data as { shape?: unknown } | undefined)?.shape, color: (e.data as { color?: unknown } | undefined)?.color, anim: (e.data as { anim?: unknown } | undefined)?.anim, bend: (e.data as { bend?: unknown } | undefined)?.bend, detail: (e.data as { detail?: unknown } | undefined)?.detail, state: (e.data as { state?: unknown } | undefined)?.state, role: (e.data as { role?: unknown } | undefined)?.role })),
   }) ?? EMPTY_FLOW_SCENE;
 }
 

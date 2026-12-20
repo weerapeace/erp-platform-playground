@@ -25,6 +25,8 @@ import { splitIconColor } from "@/lib/icon-registry";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { DEFAULT_TODO_TAGS, sortTodosByTag, itemHandleId, itemOfHandle, type FlowTodoTag } from "@/lib/flowchart";
 import { bentEdgePath, cleanBend, edgeRuns, isWorkStatus, type FlowEdgeAnim, type FlowEdgeBend, type FlowWorkStatus } from "@/lib/flowchart";
+import { PERSON_ROLE_META, isPersonRole } from "@/lib/flowchart";
+import { OwnerBadge, RoleSwitch } from "./person-node";
 
 /** ป้ายความด่วน 1 อัน (สีตามชุดสีของกระดาน) */
 function TodoTagChip({ tag, onClick, empty, t }: { tag?: FlowTodoTag; onClick?: (e: React.MouseEvent) => void; empty?: boolean; t: (th: string, en: string) => string }) {
@@ -1049,6 +1051,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
         )}
       </div>
       {data.status && width && height ? <WorkFrame status={data.status} w={width} h={height} round={kind === "start" ? height / 2 : kind === "note" ? 4 : 10} t={t} /> : null}
+      {!data.status && <OwnerBadge id={id} kind={kind} />}
       {HANDLE_POS.map(([hid, pos]) => (
         <Handle key={hid} id={hid} type="source" position={pos} className="fc-h" isConnectable={!readOnly} />
       ))}
@@ -1113,14 +1116,22 @@ export function FlowEdgeView({ id, source, target, sourceHandleId, targetHandleI
   const es = FLOW_STYLE_EDGE[boardStyle];
   const shape = edgeShapeOf(data as { shape?: unknown } | undefined);
   const [path, lx, ly] = ed?.bend ? bentEdgePath(sourceX, sourceY, targetX, targetY, ed.bend, shape === "straight") : flowEdgePath(shape, { sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-  const text = typeof label === "string" ? label : "";
+  // เส้นจากคน = "รับผิดชอบ" (หลัก = ส้มทึบ · สำรอง = ส้มประ) · ป้ายบอกบทบาท · ไม่ใช้สี/ป้ายของเส้นทั่วไป
+  const rawRole = (data as { role?: unknown } | undefined)?.role;
+  const role = isPersonRole(rawRole) ? rawRole : null;
+  const text = role ? t(PERSON_ROLE_META[role].short, PERSON_ROLE_META[role].en) : typeof label === "string" ? label : "";
   const tools = selected && !readOnly;
   const chip = "h-6 rounded-md px-1.5 text-[11px] hover:bg-slate-100";
   return (
     <>
+      {role ? (
+        <BaseEdge id={id} path={path} interactionWidth={18}
+          style={{ stroke: PERSON_ROLE_META[role].color, strokeWidth: selected ? 3 : 2, ...(role === "backup" ? { strokeDasharray: "6 4" } : {}), opacity: selected ? 1 : 0.85 }} />
+      ) : (
       <BaseEdge id={id} path={path} markerEnd={markerEnd} interactionWidth={18} className={runs ? "fc-flow-run" : undefined}
         style={{ stroke: selected && !own ? "#7c3aed" : itemDone ? "#86efac" : own ?? (runs ? "#d97706" : es.color), strokeWidth: selected ? Math.max(2.5, es.width + 0.5) : runs ? Math.max(2, es.width) : es.width,
           ...(itemDone && !selected ? { strokeDasharray: "5 4" } : runs ? { strokeDasharray: "7 5" } : (data as { state?: string } | undefined)?.state === "planned" ? { strokeDasharray: "7 5" } : es.dash && !selected ? { strokeDasharray: es.dash } : {}) }} />
+      )}
       {tools && (
         <EdgeLabelRenderer>
           <div className="nodrag nopan absolute h-3.5 w-3.5 cursor-grab rounded-full border-2 border-violet-600 bg-white shadow active:cursor-grabbing"
@@ -1133,8 +1144,14 @@ export function FlowEdgeView({ id, source, target, sourceHandleId, targetHandleI
         <EdgeLabelRenderer>
           {/* เลือกเส้นอยู่ = ป้าย+ปุ่มลัดห้อยใต้จุดดัด (จุดดัดอยู่กลางเส้นพอดี) · ไม่เลือก = ป้ายกลางเส้น */}
           <div className="nodrag nopan absolute flex flex-col items-center gap-1" style={{ transform: tools ? `translate(-50%, 12px) translate(${lx}px, ${ly}px)` : `translate(-50%, -50%) translate(${lx}px, ${ly}px)`, pointerEvents: "all", ...(selected ? { zIndex: 1100 } : {}) /* เลือกเส้นอยู่ = ปุ่มลัดลอยเหนือกล่อง (เส้นสั้นกล่องเคยบังปุ่ม) */ }}>
-            {text && <span onClick={openLine ? (ev) => { ev.stopPropagation(); openLine(id); } : undefined} className={`${openLine ? "cursor-pointer " : ""}rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${selected ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600"}`}>{text}</span>}
-            {selected && !readOnly && (
+            {text && <span onClick={openLine ? (ev) => { ev.stopPropagation(); openLine(id); } : undefined} className={`${openLine ? "cursor-pointer " : ""}rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${role ? "border-orange-200 bg-orange-50 text-orange-800" : selected ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600"}`}>{text}</span>}
+            {selected && !readOnly && role && (
+              <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 text-slate-600 shadow-md">
+                <RoleSwitch edgeId={id} role={role} />
+                <button type="button" className={`${chip} hover:bg-rose-50 hover:text-rose-600`} onClick={() => removeEdge(id)} title={t("เลิกผูกคนกับกล่องนี้", "Unassign")}><Icon value="i:trash" /></button>
+              </div>
+            )}
+            {selected && !readOnly && !role && (
               <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 text-slate-600 shadow-md">
                 {FLOW_EDGE_SHAPES.map((s) => (
                   <button key={s} type="button" onClick={() => setEdgeShape([id], s)} aria-pressed={shape === s}

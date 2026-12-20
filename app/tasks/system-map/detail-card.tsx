@@ -7,7 +7,7 @@
  *   แก้ = เขียนลงกระดานผ่าน FlowchartBoard (บันทึกอัตโนมัติ · ย้อน Ctrl+Z / ประวัติเวอร์ชันได้)
  */
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -25,8 +25,10 @@ const CHIP: Record<string, string> = {
   done: "bg-slate-100 text-slate-700 border-slate-200",
 };
 
-export function SystemMapDetailCard({ item, scene, api, editable, onClose }: {
+export function SystemMapDetailCard({ item, scene, api, editable, onClose, extra }: {
   item: FlowBoardItem; scene: FlowScene; api: FlowBoardDetailApi | null; editable: boolean; onClose: () => void;
+  /** ส่วนเสริมใต้คำอธิบาย (เช่น คนดูแลกล่อง ./people BoxOwners) */
+  extra?: ReactNode;
 }) {
   const t = useT();
   const toast = useToast();
@@ -97,6 +99,7 @@ export function SystemMapDetailCard({ item, scene, api, editable, onClose }: {
         </div>
       )}
 
+      {!editing && extra}
       {!editing && (pages.length > 0 || (editable && api)) && (
         <div className="flex flex-wrap gap-1.5 pt-1">
           {pages.map((p) => (

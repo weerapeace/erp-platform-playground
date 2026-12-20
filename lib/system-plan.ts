@@ -17,6 +17,7 @@ import { FLOW_KIND_META, makeFlowNode, nodeColor, snap, cleanDetail, isEdgeState
 import { applyBoardOps, arrangePositions, normalizeBoardOps, summarizeBoard, type BoardApplyResult, type BoardSummary } from "@/lib/flowchart-voice";
 import { FLOW_EDGES } from "@/lib/flow-map";
 import { QC_FLOW_PATHS } from "@/lib/qc-flow";
+import { PEOPLE_OPS, applyPeopleOps } from "@/lib/system-plan-people";
 
 export const SYSTEM_PLAN_ENTITY = "system_plan";
 /** ที่เก็บ "ก่อนแก้" ของการแก้จากแชต (ย้อนกลับ) — แถวเดียวต่อแผนก ใน erp_canvas_sketches */
@@ -141,7 +142,12 @@ export type SystemOpExtra =
   | { op: "add_page"; ref: string; page: string; label?: string; near?: string; side?: FlowSide }
   | { op: "set_state"; node: string; state: Exclude<NodeState, "other">; page?: string }
   | { op: "color_line"; from: string; to: string; color: LineColor }
-  | { op: "set_detail"; node?: string; from?: string; to?: string; detail?: string; state?: FlowEdgeState };
+  | { op: "set_detail"; node?: string; from?: string; to?: string; detail?: string; state?: FlowEdgeState }
+  // คนบนผัง (lib/system-plan-people) — add_person ต้องมี who ที่หาคนจริงแล้ว (ฝั่งเซิร์ฟเวอร์ findPlanPerson)
+  | { op: "add_person"; ref?: string; who: { uid?: string; eid?: string; name: string }; near?: string }
+  | { op: "assign"; person: string; node: string; role?: "main" | "backup" }
+  | { op: "unassign"; person: string; node: string }
+  | { op: "remove_person"; person: string };
 export const SYSTEM_OP_LIMIT = 40;
 
 // ── สีเส้น (เจ้าของสั่ง 2026-12-20 "เส้นพันกันเละ อยากให้คนละสี") — เส้นที่วาดในคำสั่งเดียวกัน = สายเดียวกัน = สีเดียวกัน ──
@@ -195,8 +201,10 @@ export function applySystemOps(
   const boardOps: unknown[] = [];
   const lineColors: { from: string; to: string; color?: string; detail?: string; state?: FlowEdgeState }[] = [];   // connect มีสี/รายละเอียด · color_line · set_detail เส้น
   const boxDetails: { ref: string; detail: string }[] = [];   // add_node detail · set_detail กล่อง
+  const peopleOps: Record<string, unknown>[] = [];   // คน (ทำหลังกล่อง/เส้น — อ้างกล่องใหม่ในคำสั่งเดียวกันได้)
   for (const v of list) {
     const o = (v ?? {}) as Record<string, unknown>;
+    if (typeof o.op === "string" && PEOPLE_OPS.has(o.op)) { peopleOps.push(o); continue; }
     if (o.op === "color_line") {
       const from = str(o.from, 10), to = str(o.to, 10);
       if (from && to && isLineColor(o.color)) lineColors.push({ from, to, color: LINE_COLORS[o.color] });
@@ -288,6 +296,13 @@ export function applySystemOps(
   const plain = edges.filter((e) => r.newEdges.includes(e.id) && !colored.has(e.id));
   if (plain.length) { const c = nextLineColor(edges.filter((e) => !plain.includes(e))); for (const e of plain) e.color = c; }
   const lineRecolored = [...colored].filter((id) => !r.newEdges.includes(id)).length;
+  if (peopleOps.length) {
+    const pr = applyPeopleOps({ ...r.scene, nodes, edges }, peopleOps, idOf, opts.t);
+    r.added.push(...pr.added); r.removed.push(...pr.removed); r.newEdges.push(...pr.newEdges);
+    for (const id of pr.changed) if (!r.changed.includes(id)) r.changed.push(id);
+    r.newRefs = { ...(r.newRefs ?? {}), ...pr.newRefs };
+    notes.push(...pr.notes);
+  }
   return { ...r, scene: { ...r.scene, nodes, edges }, notes, badPages, stateChanged, lineRecolored, detailChanged, skipped: r.skipped + norm.dropped };
 }
 

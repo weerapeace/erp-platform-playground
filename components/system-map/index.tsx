@@ -10,6 +10,7 @@
  *   สี: เขียว = มีแล้วในระบบ (กล่องหน้า = ลิงก์ไปหน้าจริง) · เหลือง = ยังไม่มี/ไอเดีย · กำลังทำ/เสร็จ = สถานะงาน
  *   กดเส้น/กล่อง → การ์ดรายละเอียด "มีจริงหรือยัง · ทำงานยังไง" (app/tasks/system-map/detail-card) · เส้นประ = ยังไม่มีจริง
  *   แผนก: ?dept= ในลิงก์ชนะ → ไม่งั้นใช้แผนกล่าสุดที่คนนี้เปิด (useUserPref "system_map_dept" · ใช้ร่วมกันทั้งหน้าและแท็บ) → ไม่งั้นแผนกแรก
+ *   คนบนผัง: ตัวละครพนักงาน + เส้นรับผิดชอบหลัก/สำรอง (app/tasks/system-map/people · ชนิดกล่อง person ใน FlowchartBoard)
  *   ใช้ของกลาง: FlowchartBoard (กระดาน · ย้อน Ctrl+Z + ประวัติเวอร์ชัน) · ScrollTabs · ERPModal · UserPicker · DateInput · Choice · useUserPref
  *   ข้อมูล: กระดาน /api/canvas-sketch (entity system_plan/<แผนก>) · ผังตั้งต้น /api/system-plan/starter · งาน /api/system-plan/task
  */
@@ -33,6 +34,9 @@ import { parseFlowScene, type FlowScene } from "@/lib/flowchart";
 import { BOARD_CHANGED_DOM, type BoardChangedPayload } from "@/lib/board-live";
 import type { FlowBoardDetailApi, FlowBoardItem } from "@/components/flowchart-board";
 import { SystemMapDetailCard } from "@/app/tasks/system-map/detail-card";
+import { AddPersonModal, BoxOwners, PersonCard, usePlanPeople } from "@/app/tasks/system-map/people";
+import { OWNED_KINDS } from "@/lib/flowchart";
+import { unownedNodes } from "@/lib/system-plan-people";
 import { STATE_META, STARTER_DEPTS, SYSTEM_MAP_DEPT_PREF, SYSTEM_PLAN_DEPTS, SYSTEM_PLAN_ENTITY, countStates, isSystemPlanDept, plannedNodes, resolveSystemMapDept } from "@/lib/system-plan";
 
 const FlowchartBoard = dynamic(() => import("@/components/flowchart-board").then((m) => m.FlowchartBoard), {
@@ -78,6 +82,8 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
   const [showSide, setShowSide] = useState(true);
   const [item, setItem] = useState<FlowBoardItem | null>(null);     // กดเส้น/กล่อง → การ์ดรายละเอียด
   const [detailApi, setDetailApi] = useState<FlowBoardDetailApi | null>(null);
+  const [addPerson, setAddPerson] = useState<{ change: string | null } | null>(null);   // ป๊อปเพิ่มคน / เปลี่ยนคน (id กล่องคน)
+  const people = usePlanPeople(scene);
 
   /** เปลี่ยนแผนก = จำต่อคน + เขียน ?dept= ลงลิงก์ (คงพารามิเตอร์อื่นของหน้าไว้ เช่น ?view= ของแผนงาน) */
   const pickDept = (k: string) => {
@@ -107,6 +113,9 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
 
   const counts = useMemo(() => (scene ? countStates(scene.nodes) : null), [scene]);
   const planned = useMemo(() => (scene ? plannedNodes(scene) : []), [scene]);
+  const nPeople = useMemo(() => (scene ? scene.nodes.filter((n) => n.type === "person").length : 0), [scene]);
+  const unowned = useMemo(() => (scene && nPeople ? unownedNodes(scene) : []), [scene, nPeople]);
+  const itemNode = item?.kind === "box" && scene ? scene.nodes.find((n) => n.id === item.id) : undefined;
   const taskByNode = useMemo(() => new Map(tasks.filter((x) => x.node && x.status !== "done" && x.status !== "cancelled").map((x) => [x.node!, x])), [tasks]);
 
   const tabs = SYSTEM_PLAN_DEPTS.map((d) => ({ key: d.key, label: t(d.label, d.en), icon: d.icon }));
@@ -153,6 +162,22 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
           </ul>
         )}
       </section>
+      <section>
+        <h3 className="font-semibold text-slate-800 flex items-center gap-1.5"><Icon value="i:users" />{t("คนดูแล", "Owners")} <span className="text-slate-400 font-normal">{nPeople}</span></h3>
+        {nPeople === 0 ? <p className="text-slate-400 mt-1">{t("ยังไม่มีคนบนผัง — กด \"เพิ่มคน\" แล้วลากเส้นไปกล่องที่เขาดูแล", "No people yet — use \"Add person\", then draw lines to the boxes they handle")}</p>
+          : unowned.length === 0 ? <p className="text-emerald-700 mt-1">{t("ทุกกล่องมีคนดูแลแล้ว", "Every box has an owner")}</p>
+          : (
+            <ul className="mt-1.5 space-y-1">
+              {unowned.slice(0, 30).map((n) => (
+                <li key={n.id}>
+                  <button type="button" onClick={() => { detailApi?.focusBox(n.id); setItem({ kind: "box", id: n.id }); }} className="w-full flex items-center gap-2 rounded-lg border border-orange-200 bg-orange-50/60 px-2 py-1.5 text-left hover:bg-orange-50">
+                    <Icon value="i:user-question" className="text-orange-600" /><span className="flex-1 min-w-0 truncate text-slate-800">{n.data.label || t("(ไม่มีชื่อ)", "(untitled)")}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+      </section>
       <section className="rounded-lg bg-violet-50 border border-violet-100 p-2.5 text-[12px] text-violet-900">
         <div className="font-semibold flex items-center gap-1"><Icon value="i:message-chatbot" />{t("คุยกับผู้ช่วยเพื่อวาดผังนี้", "Talk to the assistant to draw this map")}</div>
         <p className="mt-1 text-violet-800/90">{t(`เปิดแชตที่ต่อ ERP แล้ว แล้วพูดเช่น "แผนก ${deptDef.label} ต้องมีอะไรบ้าง วาดลงผังให้หน่อย" — ผังนี้จะเปลี่ยนให้เห็นทันที · พลาดสั่ง "ย้อนเมื่อกี้" ได้`,
@@ -179,6 +204,11 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
                   <svg width="22" height="6" aria-hidden><line x1="1" y1="3" x2="21" y2="3" stroke="currentColor" strokeWidth="2" strokeDasharray="4 3" /></svg>{t("เส้นประ = ยังไม่มีจริง", "Dashed = not built yet")}</span>
               </div>
             )}
+            {canEdit && editing && (
+              <button type="button" onClick={() => setAddPerson({ change: null })} className="inline-flex items-center gap-1 h-8 px-2.5 text-[12px] rounded-lg border border-orange-200 bg-orange-50 text-orange-800 hover:bg-orange-100">
+                <Icon value="i:user-plus" />{t("เพิ่มคน", "Add person")}
+              </button>
+            )}
             {canEdit && (
               <div className="inline-flex h-8 overflow-hidden rounded-lg border border-slate-200 text-[12px]">
                 <button type="button" onClick={() => setEditing(false)} className={`px-2.5 ${!editing ? "bg-violet-50 text-violet-700 font-medium" : "text-slate-600 hover:bg-slate-50"}`}><Icon name="lock" /> {t("ดูอย่างเดียว", "View only")}</button>
@@ -198,13 +228,33 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
           {ready ? (
             <FlowchartBoard key={dept} entityType={SYSTEM_PLAN_ENTITY} entityId={dept} editable={editing} height={boardH}
               seed={seed} fileName={t(`ผังระบบ ${deptDef.label}`, `System map ${deptDef.en}`)} onCanEdit={setCanEdit} onSceneChange={setScene} focusNodeId={focusNode}
-              onItemClick={setItem} onDetailApi={(a) => setDetailApi(() => a)} />
+              onItemClick={setItem} onDetailApi={(a) => setDetailApi(() => a)} people={people.board} />
           ) : <LoadingState className="h-[60vh] rounded-xl border border-slate-200 text-sm" />}
-          {item && scene && <SystemMapDetailCard item={item} scene={scene} api={detailApi} editable={canEdit && editing} onClose={() => setItem(null)} />}
+          {item && scene && itemNode?.type === "person" && (
+            <PersonCard personId={itemNode.id} scene={scene} info={people.raw[itemNode.data.eid ? `e:${itemNode.data.eid}` : `u:${itemNode.data.uid}`] ?? null}
+              api={detailApi} editable={canEdit && editing} onClose={() => setItem(null)} onChangePerson={() => setAddPerson({ change: itemNode.id })} />
+          )}
+          {item && scene && itemNode?.type !== "person" && <SystemMapDetailCard item={item} scene={scene} api={detailApi} editable={canEdit && editing} onClose={() => setItem(null)}
+            extra={itemNode && OWNED_KINDS.includes(itemNode.type) ? <BoxOwners nodeId={itemNode.id} scene={scene} api={detailApi} editable={canEdit && editing} infoOf={people.infoOf} onOpenPerson={(id) => { detailApi?.focusBox(id); setItem({ kind: "box", id }); }} /> : undefined} />}
         </div>
         {showSide && <aside className={`${sideMaxH} lg:overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>{side}</aside>}
       </div>
 
+      {addPerson && (
+        <AddPersonModal change={addPerson.change ? scene?.nodes.find((n) => n.id === addPerson.change)?.data.label ?? null : null} onClose={() => setAddPerson(null)}
+          onPick={(p) => {
+            const change = addPerson.change;
+            setAddPerson(null);
+            if (!detailApi) return;
+            if (change) { detailApi.setPersonWho(change, p); toast.undo(t(`เปลี่ยนเป็น ${p.name} แล้ว`, `Changed to ${p.name}`), () => detailApi.undo()); return; }
+            const dup = scene?.nodes.find((n) => n.type === "person" && ((p.eid && n.data.eid === p.eid) || (p.uid && n.data.uid === p.uid)));
+            if (dup) { detailApi.focusBox(dup.id); toast.info(t(`${p.name} อยู่บนผังแล้ว`, `${p.name} is already on the map`)); return; }
+            const near = itemNode && itemNode.type !== "person" ? itemNode.id : null;
+            const id = detailApi.addPerson(p, near);
+            if (near) detailApi.setPersonLink(id, near, "main");
+            toast.undo(t(near ? `เพิ่ม ${p.name} เป็นคนดูแลกล่องนี้แล้ว` : `เพิ่ม ${p.name} บนผังแล้ว — ลากจุดข้างตัวไปกล่องที่ดูแล`, near ? `Added ${p.name} as this box's owner` : `Added ${p.name} — drag a dot to the boxes they handle`), () => detailApi.undo());
+          }} />
+      )}
       {taskFor && (
         <MakeTaskModal dept={dept} node={taskFor} onClose={() => setTaskFor(null)}
           onDone={(rev, title) => {

@@ -50,3 +50,12 @@
 - เส้นไม่ได้ตั้ง state = ตามกล่อง 2 ข้าง (`lineState`) · กล่องจากผังงานกลางที่ยังไม่มีคำอธิบาย → ดึง `FLOW_EDGES[].detail` (`flowInfoForLabel`)
 - ผู้ช่วย: `connect`/`add_node` มี `detail` · `connect` มี `state` · `set_detail` แก้ทีหลัง · `system_map_view` คืน detail + `real` ของเส้น
 - ⚠️ เครื่อง dev (StrictMode) BottomSheet จะปิดเองหลังเปิด (useBackClose รัน 2 รอบ) — เว็บจริงไม่เป็น
+
+## 🧑 คนบนผัง (เจ้าของเลือก 2026-12-20 แบบ ข + ข้อ 1-6)
+- กล่อง `person` (`lib/flowchart.ts` · `data.eid` = employees.id และ/หรือ `data.uid` = user_profiles.id · `label` = ชื่อที่โชว์) — ผังเก็บแค่ id + ชื่อ ไม่แตะประวัติพนักงาน / `avatar_config`
+- เส้นจากคน → กล่อง = คนดูแล `role` main (ส้มทึบ "หลัก") / backup (ส้มประ "สำรอง") · ลากจุดข้างตัวละคร = หลัก · กดเส้นสลับบทบาท
+- หน้าจอ: ปุ่ม "เพิ่มคน" (พนักงานจริง = RealEmployeePicker เป็นค่าเริ่ม เพราะพนักงานส่วนใหญ่ไม่มีบัญชีล็อกอิน · หรือ UserPicker) · กดตัวละคร = การ์ดโปรไฟล์ + กล่องที่ดูแล (`app/tasks/system-map/people.tsx` PersonCard) · การ์ดกล่องมี "คนดูแล" + ผูกคน (ทางเลือกของการลากเส้น · มือถือ)
+- ตัวละคร = `PersonFigure` (components/seat-map) · ข้อมูลจาก `/api/system-plan/people` → `resolvePersonChibi` (ยังไม่แต่ง = ชุดแผนก · ช่วงเทศกาล = ชุดเทศกาล)
+- ป้าย "ยังไม่มีคนดูแล" บนกล่องหน้า/กล่อง/รายการงาน (ไม่ขึ้นบนโซน/ข้อความ/โน้ต) — ขึ้นเมื่อผังมีคนอย่างน้อย 1 คน · แผงขวามีรายการกล่องที่ยังไม่มีคนดูแล
+- คนใหม่เด้งขึ้น (`fc-person-pop` · ลดการเคลื่อนไหว = ไม่เด้ง) · ทุกอย่างแก้ผ่านกระดาน = ย้อน Ctrl+Z ได้
+- ผู้ช่วย: `add_person {ref, name, near?}` (เซิร์ฟเวอร์หาพนักงานจริง `findPlanPerson` · ชื่อตรงหลายคน = ไม่แก้อะไร บอกตัวเลือก) · `assign {person, node, role?}` · `unassign` · `remove_person` · `system_map_view` คืน `people` + `unowned_boxes` · กติกา `lib/system-plan-people.ts`

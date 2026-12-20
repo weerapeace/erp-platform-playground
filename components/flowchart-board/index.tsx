@@ -71,6 +71,8 @@ import {
   type FlowBoardActions, type FlowLockedActions, type FlowRFNode, type SysBgRFNode, type SysEdgeData, type SysRFNode,
 } from "./nodes";
 import { CONNECTION_LINE } from "./edge-path";
+import { FlowPeopleCtx, PersonNodeView, type FlowBoardPeople, type FlowPeopleCtxValue } from "./person-node";
+import { isPersonRole, type FlowPersonRole } from "@/lib/flowchart";
 import { flowSceneToHtml } from "./export-html";
 import { StorageRuleModal, useStorageRules } from "./rule-modal";
 import { AppIconModal, type AppIconPick } from "./app-icon-modal";
@@ -106,7 +108,9 @@ const SYS_BG = "sys-bg";
 /** กล่องบนกระดาน → ชนิด/ข้อมูล/ตำแหน่ง/ขนาด (ไว้คิดขนาดไอคอน) */
 const boxOf = (n: FlowRFNode) => ({ type: n.type as FlowKind, data: n.data, position: n.position, width: n.width ?? n.measured?.width ?? 0, height: n.height ?? n.measured?.height ?? 0 });
 
-const NODE_TYPES = { ...Object.fromEntries(FLOW_KINDS.map((k) => [k, FlowNodeView])), sys: SysNodeView, sysBg: SysBgView };
+const NODE_TYPES = { ...Object.fromEntries(FLOW_KINDS.map((k) => [k, FlowNodeView])), person: PersonNodeView, sys: SysNodeView, sysBg: SysBgView };
+/** กล่องที่มีปุ่มเพิ่มในแถบเครื่องมือ (คน = หน้าแม่เพิ่มเองผ่าน prop people + addPerson) */
+const PALETTE_KINDS = FLOW_KINDS.filter((k) => k !== "person");
 const EDGE_TYPES = { flow: FlowEdgeView, sys: SysEdgeView };
 const MARKER = { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "#64748b" } as const;
 const SAVE_MS = 1000;
@@ -143,7 +147,7 @@ const toRFNodes = (s: FlowScene, selected?: Set<string>): FlowRFNode[] =>
 const toRFEdges = (s: FlowScene): Edge[] =>
   s.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle, label: e.label, type: "flow",
     markerEnd: e.color ? { ...MARKER, color: e.color } : MARKER,
-    ...(e.shape || e.color || e.anim || e.bend || e.detail || e.state ? { data: { ...(e.shape ? { shape: e.shape } : {}), ...(e.color ? { color: e.color } : {}), ...(e.anim ? { anim: e.anim } : {}), ...(e.bend ? { bend: e.bend } : {}), ...(e.detail ? { detail: e.detail } : {}), ...(e.state ? { state: e.state } : {}) } } : {}) }));
+    ...(e.shape || e.color || e.anim || e.bend || e.detail || e.state || e.role ? { data: { ...(e.shape ? { shape: e.shape } : {}), ...(e.color ? { color: e.color } : {}), ...(e.anim ? { anim: e.anim } : {}), ...(e.bend ? { bend: e.bend } : {}), ...(e.detail ? { detail: e.detail } : {}), ...(e.state ? { state: e.state } : {}), ...(e.role ? { role: e.role } : {}) } } : {}) }));
 /** แก้ค่าในเส้น (anim / bend) · null = เอาออก */
 const withEdgeData = (e: Edge, patch: Record<string, unknown>): Edge => {
   const data = { ...(e.data ?? {}) } as Record<string, unknown>;
@@ -196,11 +200,24 @@ export type FlowchartBoardProps = {
   onItemClick?: (item: FlowBoardItem | null) => void;
   /** หน้าแม่ได้ตัวแก้รายละเอียดเส้น/กล่อง — แก้ผ่านกระดาน = บันทึกอัตโนมัติ + ย้อน Ctrl+Z ได้ */
   onDetailApi?: (api: FlowBoardDetailApi) => void;
+  /** ตัวละครพนักงานบนกระดาน (กล่อง "คน" + เส้นรับผิดชอบหลัก/สำรอง · ./person-node) — ไม่ส่ง = ไม่มีคน */
+  people?: FlowBoardPeople;
 };
+export type { FlowBoardPeople, FlowPersonInfo } from "./person-node";
 export type FlowBoardItem = { kind: "line" | "box"; id: string };
 export type FlowBoardDetailApi = {
   setLine: (id: string, patch: { detail?: string | null; state?: FlowEdgeState | null }) => void;
   setBoxDetail: (id: string, detail: string | null) => void;
+  /** เพิ่มคน (กลางจอ หรือข้างกล่อง near) → id กล่องคนใหม่ · เลือกไว้ให้ */
+  addPerson: (who: { uid?: string | null; eid?: string | null; name: string }, near?: string | null) => string;
+  /** ผูกคน → กล่อง (มีเส้นอยู่แล้ว = เปลี่ยนบทบาท) · null = เลิกผูก */
+  setPersonLink: (personId: string, boxId: string, role: FlowPersonRole | null) => void;
+  /** เปลี่ยนคนในกล่องคน (เส้นรับผิดชอบอยู่ครบ) */
+  setPersonWho: (personId: string, who: { uid?: string | null; eid?: string | null; name: string }) => void;
+  removeBox: (id: string) => void;
+  focusBox: (id: string) => void;
+  /** ย้อนกลับ 1 ขั้น (เหมือน Ctrl+Z) — ปุ่ม "ย้อนกลับ" ในแจ้งผล */
+  undo: () => void;
 };
 
 export function FlowchartBoard(props: FlowchartBoardProps) {
@@ -217,7 +234,7 @@ function FitWhenMeasured({ readyRef, onReady }: { readyRef: { current: boolean }
   return null;
 }
 
-function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId, onItemClick, onDetailApi }: FlowchartBoardProps) {
+function Board({ entityType, entityId, editable = true, height = "70vh", starter, seed, fileName = "flowchart", onCanEdit, locked, onSceneChange, focusNodeId, onItemClick, onDetailApi, people }: FlowchartBoardProps) {
   const t = useT();
   const pushToast = usePushToast();
   const rf = useReactFlow();
@@ -247,6 +264,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   const [nodes, setNodes] = useState<FlowRFNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [readySince, setReadySince] = useState(0);   // คนที่โผล่หลังเวลานี้ = เพิ่งเพิ่ม → เด้ง (./person-node)
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [canEdit, setCanEdit] = useState(false);
@@ -306,6 +324,43 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     onDetailApi?.({
       setLine: (id, patch) => setEdges((es) => es.map((e) => (e.id === id ? withEdgeData(e, { ...("detail" in patch ? { detail: patch.detail || null } : {}), ...("state" in patch ? { state: patch.state ?? null } : {}) }) : e))),
       setBoxDetail: (id, detail) => setNodes((ns) => ns.map((n) => { if (n.id !== id) return n; const data = { ...n.data } as FlowNodeData; if (detail) data.detail = detail; else delete data.detail; return { ...n, data }; })),
+      // ── คนบนกระดาน (./person-node) ──
+      addPerson: (who, near) => {
+        const meta = FLOW_KIND_META.person;
+        const all = nodesRef.current;
+        const rects = all.filter((n) => n.type !== "zone").map((n) => { const b = boxOf(n as FlowRFNode); return { x: b.position.x, y: b.position.y, w: b.width, h: b.height }; });
+        const src = near ? all.find((n) => n.id === near) : undefined;
+        let at: { x: number; y: number };
+        if (src) { const b = boxOf(src as FlowRFNode); at = nextNodePos({ x: b.position.x, y: b.position.y, w: b.width, h: b.height }, "l", { w: meta.w, h: meta.h }, rects, 60); }
+        else {
+          const r = wrapRef.current?.getBoundingClientRect();
+          const c = r ? rf.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 }) : { x: 0, y: 0 };
+          at = nextNodePos({ x: c.x - meta.w / 2, y: c.y - meta.h / 2, w: 0, h: 0 }, "r", { w: meta.w, h: meta.h }, rects, 0);
+        }
+        const node = makeFlowNode("person", { x: at.x + meta.w / 2, y: at.y + meta.h / 2 }, t, { label: who.name.trim().slice(0, 80) || t("คน", "Person") });
+        node.data = { ...node.data, ...(who.uid ? { uid: who.uid } : {}), ...(who.eid ? { eid: who.eid } : {}) };
+        setNodes((ns) => [...ns.map((n) => (n.selected ? { ...n, selected: false } : n)), { ...toRFNodes({ ...EMPTY_FLOW_SCENE, nodes: [node] })[0], selected: true }]);
+        return node.id;
+      },
+      setPersonLink: (personId, boxId, role) => setEdges((es) => {
+        const hit = es.find((e) => e.source === personId && e.target === boxId);
+        if (!role) return es.filter((e) => !(e.source === personId && e.target === boxId));
+        if (hit) return es.map((e) => (e === hit ? withEdgeData(e, { role }) : e));
+        return [...es, { id: newFlowId("e"), source: personId, target: boxId, sourceHandle: "r", targetHandle: "l", label: "", type: "flow", markerEnd: MARKER, data: { role } }];
+      }),
+      setPersonWho: (personId, who) => setNodes((ns) => ns.map((n) => {
+        if (n.id !== personId) return n;
+        const data = { ...n.data, label: who.name.trim().slice(0, 80) || n.data.label } as FlowNodeData;
+        delete data.uid; delete data.eid;
+        if (who.uid) data.uid = who.uid; if (who.eid) data.eid = who.eid;
+        return { ...n, data };
+      })),
+      removeBox: (id) => { setNodes((ns) => ns.filter((n) => n.id !== id)); setEdges((es) => es.filter((e) => e.source !== id && e.target !== id)); },
+      focusBox: (id) => {
+        setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === id })));
+        setTimeout(() => { void rf.fitView({ nodes: [{ id }], padding: 1.2, maxZoom: 1.1, duration: 400 }); }, 60);
+      },
+      undo: () => opsRef.current.undo(),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -376,6 +431,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
         pastRef.current = []; futureRef.current = [];
         applyScene(first);
         setStatus("ready");
+        setReadySince(Date.now());
         if (first.nodes.length) {   // ซูมดูทั้งผังเมื่อทุกกล่องวัดขนาดเสร็จ (ดู FitWhenMeasured) · กันพลาด: 2.5 วิแล้วยังไม่ได้ซูม (บางกล่องไม่รายงานขนาด) → ซูมเลย
           fitOnReadyRef.current = true;
           setTimeout(() => { if (alive) fitOnReady(); }, 2500);
@@ -698,6 +754,16 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
 
   const onConnect = useCallback((c: Connection) => {
     if (!c.source || !c.target || c.source === c.target) return;
+    // เส้นจากคน = "รับผิดชอบหลัก" (คน → กล่องเสมอ · คน ↔ คน ไม่ต่อ · มีอยู่แล้วไม่ซ้ำ)
+    const kindOf = (id: string) => nodesRef.current.find((n) => n.id === id)?.type;
+    const sp = kindOf(c.source) === "person", tp = kindOf(c.target) === "person";
+    if (sp || tp) {
+      if (sp && tp) return;
+      const person = sp ? c.source : c.target, box = sp ? c.target : c.source;
+      setEdges((es) => (es.some((e) => e.source === person && e.target === box) ? es
+        : [...es, { id: newFlowId("e"), source: person, target: box, sourceHandle: sp ? c.sourceHandle : c.targetHandle, targetHandle: sp ? c.targetHandle : c.sourceHandle, label: "", type: "flow", markerEnd: MARKER, data: { role: "main" } }]));
+      return;
+    }
     setEdges((es) => {
       const srcKind = nodesRef.current.find((n) => n.id === c.source)?.type as FlowKind | undefined;
       const label = autoEdgeLabel(srcKind, es.filter((e) => e.source === c.source).map((e) => String(e.label ?? "")), t);
@@ -889,6 +955,20 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     removeEdge: (id) => setEdges((es) => es.filter((e) => e.id !== id)),
   }), [readOnly, t, openFolder, selectedIds, edges, menu.status, menu.menus, menu.apps, storageRules.rules, autoEditId, meName, recentShapes, rememberShape, boardStyle, boardTheme, capturingId, todoTags, linkFrom, onItemClick]);
   const actionsRef = useRef<FlowBoardActions | null>(null); actionsRef.current = actions;
+  // 🧑 คนบนกระดาน (./person-node) — กล่องไหนมีคนดูแล · เปลี่ยนบทบาทเส้น · เปิดการ์ดคน
+  const personIds = useMemo(() => nodes.filter((n) => n.type === "person").map((n) => n.id).join(","), [nodes]);
+  const ownedKey = useMemo(() => {
+    const ps = new Set(personIds ? personIds.split(",") : []);
+    return [...new Set(edges.filter((e) => ps.has(e.source)).map((e) => e.target))].sort().join(",");
+  }, [edges, personIds]);
+  const peopleCtx = useMemo<FlowPeopleCtxValue | null>(() => (people ? {
+    ...people, t, readOnly, readySince,
+    owned: new Set(ownedKey ? ownedKey.split(",") : []),
+    hasPeople: !!personIds,
+    setRole: (edgeId, role) => setEdges((es) => es.map((e) => (e.id === edgeId && isPersonRole(role) ? withEdgeData(e, { role }) : e))),
+    removeNodes: (ids) => opsRef.current.removeNodes(ids),
+    openPerson: onItemClick ? (id) => onItemClick({ kind: "box", id }) : undefined,
+  } : null), [people, t, readOnly, readySince, ownedKey, personIds, onItemClick]);
 
   // ── ชั้นล็อก → กล่อง/เส้นของ React Flow (ไม่อยู่ใน nodes/edges — ไม่ถูกบันทึก ยกเว้นตำแหน่งที่ย้าย) ──
   const lockedById = useMemo(() => new Map((locked?.boxes ?? []).map((b) => [b.id, b])), [locked?.boxes]);
@@ -1077,7 +1157,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   };
 
   return (
-    <FlowBoardCtx.Provider value={actions}>
+    <FlowBoardCtx.Provider value={actions}><FlowPeopleCtx.Provider value={peopleCtx}>
       <div ref={boardRef} className={`fc-board flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white ${readOnly ? "fc-readonly" : ""} ${animOff ? "fc-noanim" : ""}`} style={{ height }}>
         {/* แถบเครื่องมือ — โชว์ค้างเสมอ แม้อยู่ในเต็มจอแบบซ่อนแถบ (เจ้าของสั่ง 2026-11-19 ข้อ 5) */}
         <div className="flex flex-wrap items-center gap-0.5 border-b border-slate-200 px-2 py-1">
@@ -1095,7 +1175,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
               <Icon value="i:file-import" />{t("นำเข้า md", "Import md")}
             </button>
           )}
-          {!readOnly && FLOW_KINDS.filter((k) => k !== "shape").map((k) => {
+          {!readOnly && PALETTE_KINDS.filter((k) => k !== "shape").map((k) => {
             const m = FLOW_KIND_META[k];
             return (
               <button key={k} type="button" className={tb} title={t(m.hintTh, m.hintEn)}
@@ -1365,7 +1445,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             const W = 272, H = 200;
             const left = Math.max(4, Math.min(nextMenu.x + 14, (r?.width ?? 800) - W - 4));
             const top = Math.max(4, Math.min(nextMenu.y - 24, (r?.height ?? 600) - H - 4));
-            const kinds: FlowKind[] = FLOW_KINDS.filter((k) => k !== "zone" && k !== "shape");
+            const kinds: FlowKind[] = PALETTE_KINDS.filter((k) => k !== "zone" && k !== "shape");
             const ordered = recentKind && kinds.includes(recentKind) ? [recentKind, ...kinds.filter((k) => k !== recentKind)] : kinds;
             const isQ = nodesRef.current.find((n) => n.id === nextMenu.id)?.type === "question";
             return (
@@ -1521,6 +1601,6 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             return { ...n, data };
           }));
         }} />
-    </FlowBoardCtx.Provider>
+    </FlowPeopleCtx.Provider></FlowBoardCtx.Provider>
   );
 }
