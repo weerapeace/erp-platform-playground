@@ -24,6 +24,7 @@ import { tr } from "@/lib/lang";
 import { QcDashboard, type QcKpi } from "./dashboard";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { useUserPref } from "@/lib/use-user-pref";
+import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
 import dynamic from "next/dynamic";
 
 // ป๊อปเลือกชั้นวางจากผัง 3D (ของกลาง) — โหลดตอนกดเท่านั้น
@@ -152,6 +153,10 @@ export default function QcWarehousePage() {
   const storeShelves = useMemo(() => shelves.filter((s) => s.kind === "store"), [shelves]);
   const reasonName = useCallback((id: string) => reasons.find((r) => r.id === id)?.name ?? "ไม่ระบุ", [reasons]);
   const allItems = useMemo(() => shelves.flatMap((s) => s.items.map((i) => ({ ...i, shelfName: s.name, shelfKind: s.kind }))), [shelves]);
+  // แถบปุ่มลัดติดบน (เจ้าของเลือก 2026-12-20: ไอคอนใหญ่ดุ๊กดิ๊ก + จำส่วนล่าสุด + ตัวเลขบนปุ่ม + ลิงก์ #ส่วน)
+  const jumpIds = ["qc-sec-zone", "qc-sec-cal", "qc-sec-flow", "qc-sec-kpi", "qc-sec-tv", "qc-sec-table"];
+  const jumpSpy = useSectionSpy(jumpIds, 150, { rememberKey: "qc-dashboard", ready: !loading && mainTab === "dash", hash: true });
+  const defectCount = allItems.filter((i) => i.status === "defect").length;
   const loadHist = useCallback(async (search: string) => {
     try { const r = await apiFetch(`/api/qc-warehouse/defect-history?search=${encodeURIComponent(search)}`); const j = await r.json(); setHistRows(j.data ?? []); } catch { /* ignore */ }
   }, []);
@@ -619,6 +624,19 @@ export default function QcWarehousePage() {
         items={[{ key: "dash", label: t("แดชบอร์ด", "Dashboard"), icon: "layout-dashboard" }, { key: "summary", label: t("สรุปรายเดือน", "Monthly summary"), icon: "report-analytics" }]} />
       {mainTab === "summary" && <QcMonthlySummary />}
       <div hidden={mainTab === "summary"}>
+      {!loading && (
+        <div className="sticky top-0 z-20 -mx-1 mb-3 bg-white/95 px-1 py-1.5 backdrop-blur border-b border-slate-100">
+          <SectionJumpNav variant="tiles" activeId={jumpSpy.activeId} onJump={jumpSpy.jump} sections={([
+            { id: "qc-sec-zone", label: t("โซน 3D", "3D zone"), icon: "i:cube", tone: "indigo" },
+            { id: "qc-sec-cal", label: t("ปฏิทิน", "Calendar"), icon: "i:calendar", tone: "teal" },
+            { id: "qc-sec-flow", label: t("ผังเข้า–ออก", "In / out flow"), icon: "i:arrows-exchange", tone: "violet" },
+            { id: "qc-sec-kpi", label: t("ตัวเลข", "Numbers"), icon: "i:chart-bar", tone: "blue", count: queue.length || null, title: t(`รอ QC ${queue.length} งาน`, `${queue.length} waiting QC`) },
+            { id: "qc-sec-tv", label: t("จอทีวี", "TV screen"), icon: "i:device-tv", tone: "slate" },
+            { id: "qc-sec-table", label: t("ตารางของ", "Item table"), icon: "i:table", tone: "emerald", count: allItems.length || null,
+              badge: defectCount ? { text: String(defectCount), tone: "danger" } : null, title: t(`ของในโกดัง ${allItems.length} รายการ · ของเสีย ${defectCount}`, `${allItems.length} items · ${defectCount} defects`) },
+          ] satisfies JumpSection[])} />
+        </div>
+      )}
       <PresaleCheckBanner />
       {!loading && (
         <QcDashboard shelves={shelves} items={allItems} queue={queue} kpi={kpi}
@@ -647,6 +665,7 @@ export default function QcWarehousePage() {
         </div>
       )}
 
+      <div id="qc-sec-table" className="scroll-mt-28">
       {loading ? <LoadingState /> : view === "board" ? (
       <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4">
         {/* คิวรอ QC */}
@@ -924,6 +943,7 @@ export default function QcWarehousePage() {
           {sortedQueue.length === 0 && <div className="text-center text-sm text-slate-400 py-16">{t("ไม่มีงานรอ QC", "Nothing awaiting QC")} <Icon value="🎉" /></div>}
         </div>
       )}
+      </div>
       </div>
 
       {/* รับเข้า */}

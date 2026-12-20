@@ -97,9 +97,9 @@ export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, k
 
   return (
     <div className="mb-4 space-y-3">
-      <DeptZone3D dept="QC" holders={holders} activeHolder={activeHolder} onPickHolder={pickHolder} />
+      <div id="qc-sec-zone" className="scroll-mt-28"><DeptZone3D dept="QC" holders={holders} activeHolder={activeHolder} onPickHolder={pickHolder} /></div>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-3">
+      <section id="qc-sec-cal" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2"><Icon name="calendar" className="text-slate-500" /><span className="text-sm font-semibold text-slate-800">{t("ปฏิทินนัดส่ง", "Delivery calendar")}</span>
             <span className="hidden text-xs text-slate-500 sm:inline">{t("นัดส่งลูกค้า / ช่างนัดส่ง · สีเขียวน้ำทะเล = อยู่ QC แล้ว", "Customer delivery / craftsman due · teal = already at QC")}</span></div>
@@ -119,10 +119,10 @@ export function QcDashboard({ shelves, items, queue, activeShelf, onPickShelf, k
         )}
       </section>
 
-      <QcFlowCard now={{ queue: queue.reduce((s, q) => s + (Number(q.remaining) || 0), 0), good: items.filter((i) => i.status === "good").reduce((s, i) => s + (Number(i.qty) || 0), 0), defect: items.filter((i) => i.status === "defect").reduce((s, i) => s + (Number(i.qty) || 0), 0), repairing: items.filter((i) => i.status === "repairing").reduce((s, i) => s + (Number(i.qty) || 0), 0) }} onGo={onGo} />
+      <div id="qc-sec-flow" className="scroll-mt-28"><QcFlowCard now={{ queue: queue.reduce((s, q) => s + (Number(q.remaining) || 0), 0), good: items.filter((i) => i.status === "good").reduce((s, i) => s + (Number(i.qty) || 0), 0), defect: items.filter((i) => i.status === "defect").reduce((s, i) => s + (Number(i.qty) || 0), 0), repairing: items.filter((i) => i.status === "repairing").reduce((s, i) => s + (Number(i.qty) || 0), 0) }} onGo={onGo} /></div>
 
-      <StatFilterCards cards={cards} value={kpi} onChange={(k) => onKpi(k as QcKpi)} tinted />
-      <QcTvCard />
+      <div id="qc-sec-kpi" className="scroll-mt-28"><StatFilterCards cards={cards} value={kpi} onChange={(k) => onKpi(k as QcKpi)} tinted /></div>
+      <div id="qc-sec-tv" className="scroll-mt-28"><QcTvCard /></div>
       {moOpen && <MoStatusModal moId={moOpen} onClose={() => setMoOpen(null)} onChanged={() => void loadBoard()} />}
     </div>
   );
