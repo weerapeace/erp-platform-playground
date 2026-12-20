@@ -17,7 +17,7 @@
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -68,6 +68,16 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
   // รอ 1 จังหวะให้ค่าที่จำไว้ในเครื่องโหลดก่อน — กันกระดานเปิดแผนกแรกแล้วเด้งไปแผนกที่จำไว้ (โหลด 2 รอบ)
   const [ready, setReady] = useState(false);
   useEffect(() => { setReady(true); }, []);
+  // วัดว่าผังเริ่มตรงไหนของจอจริง → ผังสูงเต็มจอที่เหลือพอดี (หัวหน้าเปลี่ยนสูงก็ไม่ต้องแก้ตัวเลข)
+  const boardBoxRef = useRef<HTMLDivElement>(null);
+  const [boardTop, setBoardTop] = useState<number | null>(null);
+  useEffect(() => {
+    const el = boardBoxRef.current; if (!el) return;
+    const measure = () => setBoardTop(Math.round(el.getBoundingClientRect().top + window.scrollY));
+    measure(); const late = setTimeout(measure, 400);
+    window.addEventListener("resize", measure);
+    return () => { clearTimeout(late); window.removeEventListener("resize", measure); };
+  }, [ready]);
   const urlDept = sp.get("dept");
   const dept = resolveSystemMapDept(urlDept, prefDept);
   // เปิดจากลิงก์ ?dept= → จำเป็นแผนกล่าสุดด้วย (ลิงก์ชนะค่าที่จำไว้)
@@ -124,9 +134,8 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
   const tabs = SYSTEM_PLAN_DEPTS.map((d) => ({ key: d.key, label: t(d.label, d.en), icon: d.icon }));
   const deptDef = SYSTEM_PLAN_DEPTS.find((d) => d.key === dept)!;
   const canTask = can("tasks.create");
-  // ความสูงผัง: หน้าเต็ม = เต็มจอลบหัวหน้า · ฝังในแผนงาน = ลบหัวหน้า + แถบเครื่องมือแผนงาน (อย่างน้อย 440px ให้มือถือยังวาดได้)
-  const boardH = embed ? "max(440px, calc(100vh - 330px))" : "calc(100vh - 210px)";
-  const sideMaxH = embed ? "lg:max-h-[max(440px,calc(100vh-330px))]" : "lg:max-h-[calc(100vh-200px)]";
+  // ความสูงผัง = เต็มจอจากจุดที่ผังเริ่มจริงลงไป (อย่างน้อย 440px ให้มือถือยังวาดได้) · ก่อนวัดได้ใช้ค่าประมาณเดิม
+  const boardH = boardTop != null ? `max(440px, calc(100dvh - ${boardTop + 24}px))` : embed ? "max(440px, calc(100vh - 330px))" : "calc(100vh - 210px)";
 
   const side = (
     <div className="space-y-4 text-[13px]">
@@ -233,7 +242,7 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
       </div>
 
       <div className={`p-2 sm:p-3 grid gap-3 ${showSide ? "lg:grid-cols-[1fr_300px]" : ""}`}>
-        <div className="min-w-0 relative">
+        <div ref={boardBoxRef} className="min-w-0 relative">
           {ready ? (
             <FlowchartBoard key={dept} entityType={SYSTEM_PLAN_ENTITY} entityId={dept} editable={editing} height={boardH}
               seed={seed} fileName={t(`ผังระบบ ${deptDef.label}`, `System map ${deptDef.en}`)} onCanEdit={setCanEdit} onSceneChange={setScene} focusNodeId={focusNode}
@@ -247,7 +256,7 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
             extra={itemNode && OWNED_KINDS.includes(itemNode.type) ? <BoxOwners nodeId={itemNode.id} scene={scene} api={detailApi} editable={canEdit && editing} infoOf={people.infoOf} onOpenPerson={(id) => { detailApi?.focusBox(id); setItem({ kind: "box", id }); }} /> : item.kind === "line" ? alerts.lineRows(item.id) : undefined} />}
           {alerts.popup}
         </div>
-        {showSide && <aside className={`${sideMaxH} lg:overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>{side}</aside>}
+        {showSide && <aside style={{ "--sm-h": boardH } as CSSProperties} className={`lg:max-h-[var(--sm-h)] lg:overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>{side}</aside>}
       </div>
 
       {addPerson && (
