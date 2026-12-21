@@ -291,17 +291,20 @@ export type FlowRule = {
   app?: EvAppSpec;            // หน้าตาในระบบ: แอนิเมชัน · สี · ไอคอน · เด้งมุมจอ · เสียง · ปุ่ม (รอบ 4 · ไม่ตั้ง = แบบเดิม)
   img?: EvImgSpec;            // รูปจากเอกสาร ทุกช่องทาง (รอบ 3 · ไม่ตั้ง = แบบเดิม: รูปเล็กใน Discord ตาม card.image)
   digest?: number;            // รวมแจ้งเป็นรอบ (นาที · 0 = ทันที)
-  map?: FlowRuleMapRef;       // ผูกกับเส้นในผังวางแผนระบบ (/tasks/system-map · 2026-12-20) — ป้ายกระดิ่งบนเส้นนั้น
+  map?: FlowRuleMapRef;       // ผูกกับเส้น/กล่องในผังวางแผนระบบ (/tasks/system-map · 2026-12-20) — ป้ายกระดิ่งบนเส้น/กล่องนั้น
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
   updated_at?: string;
 };
 /** about = ข้อความ "ขั้นนี้คืออะไร" ที่แอดมินแก้ ต่อขั้น (lib/flow-step-about) */
-/** กฎ ↔ เส้นในผังวางแผนระบบ: dept = แผนกของผัง (lib/system-plan) · edge = id เส้นในผังนั้น */
-export type FlowRuleMapRef = { dept: string; edge: string };
+/** กฎ ↔ ผังวางแผนระบบ: dept = แผนกของผัง (lib/system-plan) · edge = id เส้น หรือ node = id กล่อง (ผูกที่กล่อง · 2026-12-21) — มีอย่างใดอย่างหนึ่ง */
+export type FlowRuleMapRef = { dept: string; edge: string; node?: undefined } | { dept: string; node: string; edge?: undefined };
+const MAP_ID = /^[A-Za-z0-9_:.-]{1,80}$/;
 export const cleanMapRef = (v: unknown): FlowRuleMapRef | undefined => {
   const o = (v ?? null) as Record<string, unknown> | null;
-  if (!o || typeof o.dept !== "string" || typeof o.edge !== "string") return undefined;
-  return /^[a-z0-9_-]{1,40}$/.test(o.dept) && /^[A-Za-z0-9_:.-]{1,80}$/.test(o.edge) ? { dept: o.dept, edge: o.edge } : undefined;
+  if (!o || typeof o.dept !== "string" || !/^[a-z0-9_-]{1,40}$/.test(o.dept)) return undefined;
+  if (typeof o.edge === "string" && MAP_ID.test(o.edge)) return { dept: o.dept, edge: o.edge };
+  if (typeof o.node === "string" && MAP_ID.test(o.node)) return { dept: o.dept, node: o.node };
+  return undefined;
 };
 export type FlowStepsScene = { kind: "flow_steps"; v: 1; rules: FlowRule[]; chains: ChainRule[]; about?: Record<string, StepAboutEdit> };
 export const emptyFlowSteps = (): FlowStepsScene => ({ kind: "flow_steps", v: 1, rules: [], chains: [] });

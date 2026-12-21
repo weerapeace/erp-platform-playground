@@ -96,7 +96,7 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
   const people = usePlanPeople(scene);
   // 🔔 โหมดแจ้งเตือน (./alerts) — เปิด = เส้นที่ยังไม่มีกฎขึ้นป้าย "ยังไม่มีแจ้งเตือน +" · เส้นที่มีกฎขึ้นป้ายเสมอ
   const [alertMode, setAlertMode] = useState(false);
-  const alerts = useMapAlerts({ dept, scene, showEmpty: alertMode, onOpenLine: useCallback((id: string) => setItem({ kind: "line", id }), []) });
+  const alerts = useMapAlerts({ dept, scene, showEmpty: alertMode, onOpenLine: useCallback((id: string) => setItem({ kind: "line", id }), []), onOpenBox: useCallback((id: string) => setItem({ kind: "box", id }), []) });
 
   /** เปลี่ยนแผนก = จำต่อคน + เขียน ?dept= ลงลิงก์ (คงพารามิเตอร์อื่นของหน้าไว้ เช่น ?view= ของแผนงาน) */
   const pickDept = (k: string) => {
@@ -143,6 +143,7 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
       const out: ContextMenuItem[] = [{ key: "sm-info", label: t("ดูรายละเอียด · ทำงานยังไง", "Details · how it works"), icon: "info-circle", onSelect: () => setItem({ kind: "box", id: n.id }) }];
       if (ed && OWNED_KINDS.includes(n.type)) out.push({ key: "sm-owner", label: t("กำหนดคนดูแล", "Assign owner"), icon: "user-plus", onSelect: () => { setItem({ kind: "box", id: n.id }); setAddPerson({ change: null }); } });
       if (canTask && planned.some((p) => p.id === n.id) && !taskByNode.has(n.id)) out.push({ key: "sm-task", label: t("ทำเป็นงาน", "Make a task"), icon: "checklist", onSelect: () => setTaskFor({ id: n.id, label: n.data.label }) });
+      out.push(...alerts.boxMenu(n.id));   // 🔔 แจ้งเตือนที่กล่อง + เพิ่มแจ้งเตือน ▸ (2026-12-21)
       return out;
     }
     if (tg.kind === "person" && n) {
@@ -150,7 +151,7 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
       if (ed) out.push({ key: "sm-change", label: t("เปลี่ยนคน", "Change person"), icon: "arrows-exchange", onSelect: () => setAddPerson({ change: n.id }) });
       return out;
     }
-    if (tg.kind === "line" && tg.id && alerts.loaded) return [{ key: "sm-alert", label: t("แจ้งเตือนของเส้นนี้", "Alerts on this line"), icon: "bell", onSelect: () => setItem({ kind: "line", id: tg.id! }) }];
+    if (tg.kind === "line" && tg.id) return alerts.lineMenu(tg.id);   // 🔔 เพิ่ม/แก้/เปิดปิด/ลบ แจ้งเตือนของเส้น (2026-12-21)
     if (tg.kind === "pane" && ed) return [{ key: "sm-person", label: t("เพิ่มคนตรงนี้", "Add person here"), icon: "user-plus", onSelect: () => { setItem(null); setAddPerson({ change: null, at: tg.at }); } }];
     return [];
   };
@@ -260,7 +261,7 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
           {ready ? (
             <FlowchartBoard key={dept} entityType={SYSTEM_PLAN_ENTITY} entityId={dept} editable={editing} height={boardH}
               seed={seed} fileName={t(`ผังระบบ ${deptDef.label}`, `System map ${deptDef.en}`)} onCanEdit={setCanEdit} onSceneChange={setScene} focusNodeId={focusNode}
-              onItemClick={setItem} onDetailApi={(a) => setDetailApi(() => a)} people={people.board} edgeBadge={alerts.edgeBadge}
+              onItemClick={setItem} onDetailApi={(a) => setDetailApi(() => a)} people={people.board} edgeBadge={alerts.edgeBadge} nodeBadge={alerts.nodeBadge}
               defaultTools="easy" contextItems={contextItems} fullscreenPanel={{ title: t("ข้อมูลผัง", "Map info"), content: side }}
               toolbarExtra={
                 <button type="button" onClick={() => setAddPerson({ change: null })} className="inline-flex h-8 items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2 text-[12px] text-orange-800 hover:bg-orange-100"
@@ -274,7 +275,10 @@ export function SystemMapView({ variant = "page", onTaskCreated }: SystemMapView
                     api={detailApi} editable={canEdit && editing} onClose={() => setItem(null)} onChangePerson={() => setAddPerson({ change: itemNode.id })} />
                 )}
                 {item && scene && itemNode?.type !== "person" && <SystemMapDetailCard item={item} scene={scene} api={detailApi} editable={canEdit && editing} onClose={() => setItem(null)}
-                  extra={itemNode && OWNED_KINDS.includes(itemNode.type) ? <BoxOwners nodeId={itemNode.id} scene={scene} api={detailApi} editable={canEdit && editing} infoOf={people.infoOf} onOpenPerson={(id) => { detailApi?.focusBox(id); setItem({ kind: "box", id }); }} /> : item.kind === "line" ? alerts.lineRows(item.id) : undefined} />}
+                  extra={item.kind === "line" ? alerts.lineRows(item.id) : itemNode ? <>
+                    {OWNED_KINDS.includes(itemNode.type) && <BoxOwners nodeId={itemNode.id} scene={scene} api={detailApi} editable={canEdit && editing} infoOf={people.infoOf} onOpenPerson={(id) => { detailApi?.focusBox(id); setItem({ kind: "box", id }); }} />}
+                    {alerts.loaded && alerts.boxRows(itemNode.id)}
+                  </> : undefined} />}
               </>} />
           ) : <LoadingState className="h-[60vh] rounded-xl border border-slate-200 text-sm" />}
           {alerts.popup}

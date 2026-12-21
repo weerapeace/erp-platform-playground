@@ -2639,7 +2639,7 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "flowchart-board.md", sameJob: "drawing-board",
   },
   {
-    key: "system-map", label: "ผังวางแผนระบบ (แผนกละผัง)", code: "SystemMapView · SYSTEM_MAP_DEPT_PREF · resolveSystemMapDept (lib/system-plan) · useMapAlerts (./alerts) · mapAlertsByEdge · mapAlertState · guessLineEvent · docStep (lib/system-map-alerts)", category: "feature",
+    key: "system-map", label: "ผังวางแผนระบบ (แผนกละผัง)", code: "SystemMapView · SYSTEM_MAP_DEPT_PREF · resolveSystemMapDept (lib/system-plan) · useMapAlerts (./alerts — ป้ายเส้น/กล่อง + เมนูคลิกขวา lineMenu/boxMenu) · mapAlertsByEdge · mapAlertsByNode · boxLines · mapAlertState · guessLineEvent · guessBoxEvent · docStep (lib/system-map-alerts)", category: "feature",
     source: { path: "components/system-map" },
     what: "ผังวางแผนระบบต่อแผนก: แท็บแผนก + ผัง FlowchartBoard (เขียว = มีแล้ว · เหลือง = ยังไม่มี · เส้นประ = ยังไม่มีจริง) + การ์ดรายละเอียดเมื่อกดเส้น/กล่อง + แผง \"ยังไม่มีในระบบ\" (ปุ่ม ทำเป็นงาน → แผนงานทีม) + \"งานที่ทำจากผังนี้\" · ผู้ช่วย (MCP) วาดแล้วจอเปลี่ยนสด · จำแผนกล่าสุดต่อคน (useUserPref system_map_dept · ?dept= ในลิงก์ชนะ) · 🔔 โหมดแจ้งเตือน (2026-12-20): ป้ายกระดิ่งบนเส้น (FlowchartBoard edgeBadge) = กฎแจ้งเตือนชุดเดียวกับ /tasks/workflow (FlowRule.map = {dept, edge} · ตัวแก้ AlertRulePopup · แถว FlowRuleRows + สวิตช์ useRuleToggles ในการ์ดเส้น) · เส้นที่ยังไม่มี = ป้ายเทา \"ยังไม่มีแจ้งเตือน +\" · ส่งจริง/แผน/ปิด · ทุกแผนก (เอกสารที่ไม่มีขั้นในเส้นทางงาน = ขั้น map) · ผู้ช่วย system_map_alert (ย้อนได้)",
     when: "หน้า /tasks/system-map (variant page) และแท็บ ผังวางแผนระบบ ในแผนงาน /tasks/plan (variant embed · โหลดเฉพาะตอนเปิดแท็บ)",

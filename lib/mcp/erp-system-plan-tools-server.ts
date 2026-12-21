@@ -26,7 +26,7 @@ import { planPeople, unownedNodes, roleOf } from "@/lib/system-plan-people";
 import { findPlanPerson } from "@/lib/system-plan-people-server";
 import { loadFlowSteps } from "@/lib/flow-steps-server";
 import type { FlowRule } from "@/lib/flow-steps";
-import { MAP_ALERT_STATE, mapAlertBrief, mapAlertState, mapAlertsByEdge } from "@/lib/system-map-alerts";
+import { MAP_ALERT_STATE, mapAlertBrief, mapAlertState, mapAlertsByEdge, mapAlertsByNode } from "@/lib/system-map-alerts";
 import { buildMapRule, writeRules } from "@/lib/system-map-alerts-server";
 
 type Content = { type: "text"; text: string };
@@ -209,7 +209,8 @@ export async function runSystemPlanTool(ctx: AiConnectCtx, name: SystemPlanToolN
     const refOfId = new Map(Object.entries(s.refs).map(([ref, id]) => [id, ref]));
     const screen = a.show_on_screen === false ? false : await showOnScreen(ctx, d.key, d.label);
     const ppl = planPeople(scene);
-    const alertsBy = mapAlertsByEdge(await loadFlowSteps(ctx.admin).then((x) => x.scene.rules).catch(() => [] as FlowRule[]), d.key);
+    const allRules = await loadFlowSteps(ctx.admin).then((x) => x.scene.rules).catch(() => [] as FlowRule[]);
+    const alertsBy = mapAlertsByEdge(allRules, d.key), boxAlertsBy = mapAlertsByNode(allRules, d.key);
     return json({
       department: d.key, label: d.label, erp_link: link, screen_sent: screen,
       people: ppl.map((p) => ({ ref: refOfId.get(p.id) ?? null, name: p.name, handles: p.boxes.map((b) => ({ box: refOfId.get(b.id) ?? null, label: b.label, role: b.role })) })),
@@ -217,7 +218,7 @@ export async function runSystemPlanTool(ctx: AiConnectCtx, name: SystemPlanToolN
       draft_not_saved_yet: draft || undefined,
       counts: countStates(scene.nodes),
       legend: Object.fromEntries(Object.entries(STATE_META).map(([k, v]) => [k, v.en])),
-      boxes: s.summary.nodes.map((n) => { const det = scene.nodes.find((x) => x.id === s.refs[n.ref])?.data.detail; return { ...n, state: s.states[n.ref]?.state, page: s.states[n.ref]?.href, ...(det ? { detail: det } : {}) }; }),
+      boxes: s.summary.nodes.map((n) => { const det = scene.nodes.find((x) => x.id === s.refs[n.ref])?.data.detail; const bal = boxAlertsBy.get(s.refs[n.ref]); return { ...n, state: s.states[n.ref]?.state, page: s.states[n.ref]?.href, ...(det ? { detail: det } : {}), ...(bal?.length ? { alerts: bal.map(mapAlertBrief) } : {}) }; }),
       lines: scene.edges.flatMap((e): Record<string, unknown>[] => { const from = refOfId.get(e.source), to = refOfId.get(e.target); if (!from || !to) return []; const color = e.color ? lineColorName(e.color) : undefined; if (scene.nodes.find((n) => n.id === e.source)?.type === "person") return [{ person: from, box: to, role: roleOf(e) }]; const al = alertsBy.get(e.id); return [{ from, to, ...(e.label ? { label: e.label } : {}), ...(color ? { color } : {}), real: lineState(e, scene.nodes), ...(e.detail ? { detail: e.detail } : {}), ...(al?.length ? { alerts: al.map(mapAlertBrief) } : {}) }]; }),
       alerts_legend: "alerts on a line: state live = really sends (on + watches a real document event) · plan = a plan, nothing sent · off = switched off. Change with system_map_alert.",
       tasks_from_map: tasks.map((t) => ({ title: t.title, status: t.status, box: t.node ? refOfId.get(t.node) ?? null : null })),
@@ -309,7 +310,7 @@ export async function runSystemPlanTool(ctx: AiConnectCtx, name: SystemPlanToolN
     } else {
       base = cur.scene.rules.find((r) => r.id === String(a.alert_id ?? "") && r.map?.dept === d.key && !r.deleted_at) ?? null;
       if (!base) return err(`No alert "${String(a.alert_id ?? "")}" on the ${d.label} map. Read the map with system_map_view to see the alert ids per line.`);
-      edgeId = base.map!.edge;
+      edgeId = base.map?.edge ?? "";   // กฎที่ผูกกล่อง (map.node) ไม่มีเส้น — buildMapRule คง map เดิมไว้
     }
     let next: FlowRule | null = null;
     let notes: string[] = [];

@@ -26,12 +26,50 @@ export const mapAlertState = (r: Pick<FlowRule, "auto" | "ev">): MapAlertState =
 export function mapAlertsByEdge(rules: FlowRule[], dept: string): Map<string, FlowRule[]> {
   const m = new Map<string, FlowRule[]>();
   for (const r of rules) {
-    if (r.deleted_at || r.map?.dept !== dept) continue;
+    if (r.deleted_at || r.map?.dept !== dept || !r.map.edge) continue;
     const list = m.get(r.map.edge) ?? [];
     list.push(r);
     m.set(r.map.edge, list);
   }
   return m;
+}
+
+/** กฎแจ้งเตือนที่ผูกกับกล่อง (ไม่ใช่เส้น · เจ้าของเลือก 2026-12-21 ข้อ 4) แยกตามกล่อง */
+export function mapAlertsByNode(rules: FlowRule[], dept: string): Map<string, FlowRule[]> {
+  const m = new Map<string, FlowRule[]>();
+  for (const r of rules) {
+    if (r.deleted_at || r.map?.dept !== dept || !r.map.node) continue;
+    const list = m.get(r.map.node) ?? [];
+    list.push(r);
+    m.set(r.map.node, list);
+  }
+  return m;
+}
+
+/** เส้นงานที่เข้า/ออกจากกล่อง (ไม่นับเส้นจากกล่องคน) — เมนูคลิกขวา "เพิ่มแจ้งเตือน ▸ เลือกเส้น" */
+export function boxLines(scene: Pick<FlowScene, "nodes" | "edges">, nodeId: string): { edge: string; dir: "in" | "out"; other: string }[] {
+  const byId = new Map(scene.nodes.map((n) => [n.id, n]));
+  const out: { edge: string; dir: "in" | "out"; other: string }[] = [];
+  for (const e of scene.edges) {
+    if (e.source !== nodeId && e.target !== nodeId) continue;
+    const dir = e.source === nodeId ? "out" : "in";
+    const o = byId.get(dir === "out" ? e.target : e.source);
+    if (!o || o.type === "person" || byId.get(e.source)?.type === "person") continue;
+    out.push({ edge: e.id, dir, other: String(o.data.label ?? "").trim() });
+  }
+  return out;
+}
+
+/** กล่องนี้ในผัง → เหตุการณ์ตั้งต้นของกฎที่ผูกกล่อง (หน้าในกล่อง → เอกสาร · ชื่อกล่อง → สถานะ) */
+export function guessBoxEvent(scene: Pick<FlowScene, "nodes">, nodeId: string, dept: string): { ev: EvSpec; title: string } {
+  const n = scene.nodes.find((x) => x.id === nodeId);
+  const label = String(n?.data.label ?? "").trim();
+  const d = docOfHref(n?.data.href);
+  const evDept = MAP_DEPT_EV[dept];
+  const doc: EvDoc = d ?? (evDept ? docsOfDept(evDept)[0] : undefined) ?? "task";
+  const to = statusOfLabel(doc, label);
+  if (to) return { ev: { doc, kind: "status", to }, title: label.slice(0, 120) };
+  return { ev: { doc, kind: d ? "create" : "status" }, title: label.slice(0, 120) };
 }
 
 /** ช่องทางของกฎ (Discord · LINE · อีเมล · ในระบบ · ทีวี) ตามลำดับเดียวกับตัวแก้ */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cleanFlowSteps, MAP_STEP, type FlowRule } from "@/lib/flow-steps";
 import { EV_DOCS } from "@/lib/doc-events";
-import { docOfHref, docStep, guessLineEvent, mapAlertState, mapAlertsByEdge, ruleChannels, actsOf } from "@/lib/system-map-alerts";
+import { boxLines, docOfHref, docStep, guessBoxEvent, guessLineEvent, mapAlertState, mapAlertsByEdge, mapAlertsByNode, ruleChannels, actsOf } from "@/lib/system-map-alerts";
 import type { FlowScene } from "@/lib/flowchart";
 
 const rule = (p: Partial<FlowRule>): FlowRule => ({
@@ -51,6 +51,37 @@ describe("system map alerts", () => {
     expect(g.title).toBe("ขาย → ใบเสนอราคา ส่งแล้ว");
     const none = guessLineEvent({ nodes: scene.nodes.map((n) => ({ ...n, data: { label: "x" } })), edges: scene.edges } as unknown as FlowScene, "e", "production");
     expect(EV_DOCS[none.ev.doc].dept).toBe("production");
+  });
+
+  it("box alerts: map ref keeps edge or node, grouped apart from line alerts", () => {
+    const sc = cleanFlowSteps({ kind: "flow_steps", v: 1, chains: [], rules: [
+      rule({ id: "bbbb1", map: { dept: "qc", node: "n1" } }), rule({ id: "bbbb2", map: { dept: "qc", edge: "e1" } }),
+      rule({ id: "bbbb3", map: { dept: "qc", edge: "bad id!" } as never }),
+    ] });
+    expect(sc.rules.find((r) => r.id === "bbbb1")?.map).toEqual({ dept: "qc", node: "n1" });
+    expect(sc.rules.find((r) => r.id === "bbbb3")?.map).toBeUndefined();
+    expect(mapAlertsByNode(sc.rules, "qc").get("n1")?.map((r) => r.id)).toEqual(["bbbb1"]);
+    expect(mapAlertsByEdge(sc.rules, "qc").has("n1")).toBe(false);
+    expect(mapAlertsByEdge(sc.rules, "qc").get("e1")?.map((r) => r.id)).toEqual(["bbbb2"]);
+  });
+
+  it("box: lists lines in/out (not person lines) and guesses the event from the box page + label", () => {
+    const scene = {
+      nodes: [
+        { id: "a", type: "step", position: { x: 0, y: 0 }, data: { label: "ขาย" } },
+        { id: "b", type: "page", position: { x: 0, y: 0 }, data: { label: "ใบเสนอราคา ส่งแล้ว", href: EV_DOCS.qt.href } },
+        { id: "c", type: "step", position: { x: 0, y: 0 }, data: { label: "ลูกค้าตอบ" } },
+        { id: "p", type: "person", position: { x: 0, y: 0 }, data: { label: "สมชาย" } },
+      ],
+      edges: [
+        { id: "e1", source: "a", target: "b", sourceHandle: null, targetHandle: null, label: "" },
+        { id: "e2", source: "b", target: "c", sourceHandle: null, targetHandle: null, label: "" },
+        { id: "e3", source: "p", target: "b", sourceHandle: null, targetHandle: null, label: "" },
+      ],
+    } as unknown as FlowScene;
+    expect(boxLines(scene, "b")).toEqual([{ edge: "e1", dir: "in", other: "ขาย" }, { edge: "e2", dir: "out", other: "ลูกค้าตอบ" }]);
+    expect(guessBoxEvent(scene, "b", "sales")).toEqual({ ev: { doc: "qt", kind: "status", to: "sent" }, title: "ใบเสนอราคา ส่งแล้ว" });
+    expect(EV_DOCS[guessBoxEvent(scene, "a", "production").ev.doc].dept).toBe("production");
   });
 
   it("channels round-trip", () => {

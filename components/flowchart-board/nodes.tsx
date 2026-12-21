@@ -151,6 +151,8 @@ export type FlowBoardActions = {
   openLine?: (id: string) => void;
   /** ป้ายเสริมบนเส้นจากหน้าแม่ (FlowchartBoardProps.edgeBadge) */
   edgeBadge?: (edgeId: string) => ReactNode;
+  /** ป้ายเสริมใต้กล่องจากหน้าแม่ (FlowchartBoardProps.nodeBadge) */
+  nodeBadge?: (nodeId: string) => ReactNode;
   t: (th: string, en: string) => string;
   updateData: (id: string, patch: Partial<FlowNodeData>) => void;
   /** ขยายกล่องให้อย่างน้อยเท่านี้ (ไม่หดกล่องที่ใหญ่อยู่แล้ว) — ใช้หลังพิมพ์ข้อความยาวกว่ากล่อง */
@@ -851,8 +853,9 @@ function ShapeBg({ kind, color, fill, stroke, shape, look }: { kind: FlowKind; c
 /** กล่องทุกชนิด (ชนิดดูจาก type ของโหนด) */
 export function FlowNodeView({ id, type, data, selected, width, height }: NodeProps<FlowRFNode>) {
   const PAL = usePal();
-  const { readOnly, t, updateData, growNode, autoEditId, clearAutoEdit, openFolder, selectedIds, editFileTypes, editPage, openPage, pageInfo, ruleCheck, editRule, boardStyle, peekPage, openPagePreview, capturePage, capturingId } = useBoard();
+  const { readOnly, t, updateData, growNode, autoEditId, clearAutoEdit, openFolder, selectedIds, editFileTypes, editPage, openPage, pageInfo, ruleCheck, editRule, boardStyle, peekPage, openPagePreview, capturePage, capturingId, nodeBadge } = useBoard();
   const kind = type as FlowKind;
+  const extraBadge = kind === "zone" ? null : nodeBadge?.(id) ?? null;
   const onlyMe = selected && selectedIds.length === 1;   // เลือกหลายกล่อง → ใช้แถบกลุ่มแทน
   const color = nodeColor(kind, data);
   // สไตล์กล่อง (ของกล่อง → ของกระดาน → ปกติ) · กรอบโซนไม่ใช้สไตล์
@@ -1054,6 +1057,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
       </div>
       {data.status && width && height ? <WorkFrame status={data.status} w={width} h={height} round={kind === "start" ? height / 2 : kind === "note" ? 4 : 10} t={t} /> : null}
       {!data.status && <OwnerBadge id={id} kind={kind} />}
+      {extraBadge && <div className="nodrag nopan absolute -bottom-[15px] left-1/2 z-[3] -translate-x-1/2">{extraBadge}</div>}
       {HANDLE_POS.map(([hid, pos]) => (
         <Handle key={hid} id={hid} type="source" position={pos} className="fc-h" isConnectable={!readOnly} />
       ))}
