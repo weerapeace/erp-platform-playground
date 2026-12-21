@@ -11,6 +11,7 @@
 import { apply4, baseKitDoc, mul4, paramOf, round, type BoxDoc, type FieldDef, type Generated, type Issue, type Mat4, type Pt } from "@/lib/box-studio";
 import { buildPart, foldMatrices, makePhases, phaseAt, Q, rect, rotAxis, sceneOf, type LineKind, type PanelSpec, type Vec3 } from "./fold-kit";
 import type { BoxTemplate, FlatDim, FlatHandle, TemplateToggle } from "./types";
+import { DIVIDER_FIELDS, dividerChecks, dividerParts, dividerSceneByCode, type DividerSpec } from "./divider";
 
 export type EndKind = "flaps" | "tuck" | "lock123" | "auto" | "gable" | "none";
 export type EndCfg = {
@@ -35,7 +36,7 @@ export type TubeCfg = {
   /** ช่องเฉพาะแบบเพิ่ม + ค่าเริ่ม */
   extra?: { field: FieldDef; value: number }[];
   /** ตัวเสริม: เจาะหน้าต่างผนังหน้า / หูแขวน (ต้องมีฝาบนเป็นฝาเสียบ) / เส้นปรุฉีกหน้า */
-  addons?: { window?: boolean; hang?: boolean; tear?: boolean };
+  addons?: { window?: boolean; hang?: boolean; tear?: boolean; /** แผ่นกั้นไขว้คำนวณจากกล่อง (ค่าเริ่ม: เปิดให้เลือกได้เมื่อผนัง 4 ด้านและมีฝาบน) */ divider?: boolean };
   /** ค่าเริ่มของสวิตช์ */
   flags?: Record<string, boolean>;
   presets?: BoxTemplate["presets"];
@@ -63,6 +64,13 @@ function lidWallOf(cfg: TubeCfg, d: BoxDoc, top: boolean): number {
 const hangOn = (cfg: TubeCfg, d: BoxDoc) => !!cfg.addons?.hang && cfg.top.kind === "tuck" && cfg.n === 4 && flag(d, "hang");
 const winOn = (cfg: TubeCfg, d: BoxDoc) => !!cfg.addons?.window && flag(d, "win");
 const tearOn = (cfg: TubeCfg, d: BoxDoc) => !!cfg.addons?.tear;
+const divAllowed = (cfg: TubeCfg) => cfg.n === 4 && cfg.top.kind !== "none" && cfg.addons?.divider !== false;
+const divOn = (cfg: TubeCfg, d: BoxDoc) => divAllowed(cfg) && flag(d, "div");
+/** แผ่นกั้นไขว้พอดีช่องด้านในกล่อง (ข้อเสนอ 5) */
+const divSpec = (d: BoxDoc): DividerSpec => {
+  const p = d.parameters;
+  return { L: round(p.W - p.t, 2), Wd: round(p.D - p.t, 2), Hd: round(p.H - 2 * p.t - 1, 2), t: p.t, cols: pv(d, "cols"), rows: pv(d, "rows"), clear: pv(d, "clear") };
+};
 
 /** ตำแหน่งผนังบนกระดาษ */
 export function tubeLayout(cfg: TubeCfg, d: BoxDoc) {
@@ -236,6 +244,7 @@ function generateTube(cfg: TubeCfg, d: BoxDoc): Generated {
     const fw = xs[1] - xs[0] - 2 * pv(d, "winSide") + 2 * ov, fh = p.H - pv(d, "winTop") - pv(d, "winBottom") + 2 * ov;
     parts.push(buildPart({ code: "film", th: "แผ่นใสติดหน้าต่าง", en: "Window film", root: "film", panels: [{ id: "film", th: "แผ่นใส", en: "Film", poly: rect(0, 0, round(fw, 2), round(fh, 2)) }], material: { th: "แผ่นใส PET 0.3 มม.", en: "Clear PET 0.3 mm", thickness: 0.3 } }));
   }
+  if (divOn(cfg, d)) parts.push(...dividerParts(divSpec(d)));
   const env = envelopeOf(cfg, d);
   return {
     parts, body,
@@ -286,6 +295,7 @@ function validateTube(cfg: TubeCfg, d: BoxDoc): Issue[] {
     if (wt + wb >= p.H - 10) err("winTop", "ขอบบน+ล่างหน้าต่างรวมกันเกินความสูง (ช่องหน้าต่างเตี้ยกว่า 10 มม.)", "Window top + bottom margins leave under 10 mm");
     if (Math.min(ws, wt, wb) < 5) warn("winSide", "ขอบหน้าต่างแคบกว่า 5 มม. กระดาษรอบช่องอาจขาด", "Window margins under 5 mm may tear");
   }
+  if (divOn(cfg, d)) dividerChecks(divSpec(d), out);
   if (hangOn(cfg, d) && pv(d, "hangH") < 20) err("hangH", "หูแขวนสูงอย่างน้อย 20 มม. (ต้องมีที่เจาะรู)", "Hang tab must be at least 20 mm (room for the hole)");
   if (tearOn(cfg, d)) {
     const f = pv(d, "tearF"), b = pv(d, "tearB");
@@ -306,7 +316,9 @@ function phasesTube(cfg: TubeCfg, d: BoxDoc) {
   return makePhases([
     ...t.pre, ...b.pre,
     ["walls", 3, "พับผนังเป็นปลอก ทากาวปีกกาว", "Fold the walls into a tube, glue the flap"],
-    ...b.phases, ...t.phases,
+    ...b.phases,
+    ...(divOn(cfg, d) ? [["div", 2, "ใส่แผ่นกั้นไขว้ลงในกล่อง", "Put the cross divider in"]] as [string, number, string, string][] : []),
+    ...t.phases,
   ]);
 }
 
@@ -337,14 +349,15 @@ function sceneTube(cfg: TubeCfg, d: BoxDoc, g: Generated, pct: number, explode: 
   const lift = (id: string) => (id === "glue" ? -p.t : folds[id]?.lift ?? 0);
   const mats = foldMatrices(part, ang, { place, lift });
   if (cfg.top.kind === "gable") solveGableOrphans(part, mats);
-  return sceneOf(part, mats, {
+  const divs = divOn(cfg, d) ? (() => { const k = phaseAt(ph, "div", pct); return dividerSceneByCode(divSpec(d), g.parts.filter((x) => x.code.startsWith("divider")), "divider", k, k, p.t); })() : [];
+  return [...divs, ...sceneOf(part, mats, {
     thick: p.t,
     tone: (id) => (id === "glue" || id.includes("-") ? "flap" : "body"),
     explode: explode && n === 4 ? (id) => {
       const base = EXPLODE[id] ?? (id.startsWith("t-") ? [0, 1, 0] as Vec3 : id.startsWith("b-") ? [0, -1, 0] as Vec3 : null);
       return base ? [base[0] * explode, base[1] * explode, base[2] * explode] : null;
     } : undefined,
-  });
+  })];
 }
 const EXPLODE: Record<string, Vec3> = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], glue: [-1, 0, 0.3] };
 
@@ -430,6 +443,11 @@ export function makeTube(cfg: TubeCfg): BoxTemplate {
   }
   if (cfg.addons?.hang) { fields.hang = ["hangH"]; extra.push(F.hangH); groups.hang = { th: "หูแขวน", en: "Hang tab", icon: "i:link" }; toggles.push({ key: "flag:hang", group: "hang", th: "มีหูแขวน (ย้ายฝาบนไปติดผนังหน้า)", en: "Hang tab (top lid moves to the front)", hidesGroup: true }); }
   if (cfg.addons?.tear) { fields.tear = ["tearF", "tearB"]; extra.push(F.tearF, F.tearB); groups.tear = { th: "เส้นปรุฉีก", en: "Tear-off line", icon: "i:scissors" }; }
+  if (divAllowed(cfg)) {
+    fields.cells = ["cols", "rows", "clear"]; extra.push(DIVIDER_FIELDS.cols, DIVIDER_FIELDS.rows, DIVIDER_FIELDS.clear);
+    groups.cells = { th: "แผ่นกั้นไขว้", en: "Cross divider", icon: "i:layout-grid" };
+    toggles.push({ key: "flag:div", group: "cells", th: "ใส่แผ่นกั้นไขว้ (คำนวณจากกล่องนี้)", en: "Add a cross divider (sized from this box)", hidesGroup: true });
+  }
   for (const x of cfg.extra ?? []) { extra.push(x.field); (fields[x.field.group] ??= []).push(x.field.key); }
   const panelField: Record<string, string> = { front: "W", back: "W", right: "D", left: "D", glue: "G" };
   return {
@@ -440,14 +458,14 @@ export function makeTube(cfg: TubeCfg): BoxTemplate {
       const z = cfg.size;
       const d = baseKitDoc(cfg.id, {
         slot: z.slot, tongue: Math.max(12, round(z.D * 0.35, 0)), roofR: round(z.D * 0.75, 0), handleH: 40, handleW: Math.min(90, round(z.W * 0.6, 0)),
-        hangH: 35, tearF: round(z.H * 0.35, 0), tearB: round(z.H * 0.6, 0),
+        hangH: 35, cols: 3, rows: 2, clear: 1, tearF: round(z.H * 0.35, 0), tearB: round(z.H * 0.6, 0),
         ...Object.fromEntries((cfg.extra ?? []).map((x) => [x.field.key, x.value])),
       });
       Object.assign(d.parameters, { W: z.W, D: z.D, H: z.H, t: z.t, G: z.G });
       if (cfg.addons?.window) Object.assign(d.parameters, { winSide: Math.max(8, round(z.W * 0.15, 0)), winTop: round(z.H * 0.2, 0), winBottom: round(z.H * 0.25, 0), filmOverlap: 8 });
       d.parameters.F = d.parameters.H;
       d.material = z.material;
-      d.options.flags = { win: false, film: true, hang: false, ...(cfg.flags ?? {}) };
+      d.options.flags = { win: false, film: true, hang: false, div: false, ...(cfg.flags ?? {}) };
       return d;
     },
     validate: (doc) => validateTube(cfg, doc),

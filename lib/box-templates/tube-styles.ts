@@ -48,3 +48,47 @@ export const sleeve = makeTube({
   size: { W: 200, D: 60, H: 120, t: 0.45, G: 15, slot: 2, material: "กระดาษแข็ง 0.45 มม." },
   steps: ["3. สวมปลอกทับกล่อง/ถาด (กรอกขนาดด้านในให้ใหญ่กว่าของที่สวม 1-2 มม.)"],
 });
+
+// ─── ชุด 2: กล่องกระดาษแข็ง ECMA (0.45 มม.) · หน้าต่าง/หูแขวนเป็นสวิตช์ (ข้อเสนอ 3) ───
+const CARTON = { t: 0.45, G: 15, slot: 2, material: "กระดาษแข็ง 0.45 มม." };
+const TUCK_ADDONS = { window: true, hang: true } as const;
+
+export const rteTuck = makeTube({
+  id: "rte-tuck", th: "ฝาเสียบสลับ (RTE)", en: "Reverse tuck end",
+  hintTh: "ฝาบนติดหลัง ฝาล่างติดหน้า — กล่องครีม/ยา/ของชิ้นเล็ก", hintEn: "Top lid hinged at the back, bottom at the front — cosmetics, small goods",
+  code: "ECMA A20.20", category: "tuck", icon: "i:gift-card", popular: 2, n: 4,
+  top: { kind: "tuck" }, bottom: { kind: "tuck" },
+  size: { W: 60, D: 40, H: 150, ...CARTON },
+  addons: TUCK_ADDONS,
+  steps: ["3. พับลิ้นกันฝุ่นล่างเข้า แล้วพับฝาล่างเสียบลิ้น", "4. ใส่ของ พับลิ้นกันฝุ่นบน ปิดฝาบนเสียบลิ้น"],
+});
+
+export const lock123 = makeTube({
+  id: "lock-123", th: "ก้นล็อก 1-2-3", en: "1-2-3 snap lock bottom",
+  hintTh: "ก้นพับเกี่ยวกัน 3 จังหวะ ไม่ใช้กาว รับน้ำหนักดีกว่าฝาเสียบ", hintEn: "Bottom hooks together in three folds, no glue — stronger than a tuck",
+  code: "ECMA B10.20", category: "tuck", icon: "i:lock-open", n: 4,
+  top: { kind: "tuck" }, bottom: { kind: "lock123" },
+  size: { W: 80, D: 60, H: 120, ...CARTON },
+  addons: TUCK_ADDONS,
+  steps: ["3. ก้น: พับปีกข้างเข้า (1) · พับปีกหน้า (2) · พับปีกหลังสอดลิ้นเกี่ยว (3)", "4. ใส่ของ ปิดฝาบนเสียบลิ้น"],
+});
+
+export const autoLock = makeTube({
+  id: "auto-lock", th: "ก้นล็อกอัตโนมัติ", en: "Auto-lock bottom",
+  hintTh: "ก้นกาวสำเร็จจากโรงงาน กางกล่องปุ๊บก้นล็อกเอง แพ็กเร็ว", hintEn: "Pre-glued bottom pops into place when the box is opened — fast packing",
+  code: "ECMA C20.20", category: "tuck", icon: "i:lock", popular: 3, n: 4,
+  top: { kind: "tuck" }, bottom: { kind: "auto" },
+  size: { W: 100, D: 70, H: 150, ...CARTON },
+  addons: TUCK_ADDONS,
+  steps: ["3. โรงงานทากาวส่วนทากาว (สีส้ม) ของก้น พับทับขณะแผ่นยังแบน", "4. ดันกล่องกาง ก้นล็อกเอง · ใส่ของ ปิดฝาบนเสียบลิ้น"],
+});
+
+export const sealEnd = makeTube({
+  id: "seal-end", th: "ฝากาวปิดผนึก", en: "Seal end carton",
+  hintTh: "ฝาบน-ล่างทากาวปิดสนิท แกะแล้วเห็นร่องรอย — อาหาร/ซีเรียล", hintEn: "Both ends glued shut, tamper-evident — food, cereal",
+  code: "ECMA A60.20", category: "tuck", icon: "i:mail", n: 4,
+  top: { kind: "flaps", major: (d) => d.parameters.D, minor: (d) => Math.min(d.parameters.W * 0.45, d.parameters.D * 0.9), minorDust: true, glueMajor: true },
+  bottom: { kind: "flaps", major: (d) => d.parameters.D, minor: (d) => Math.min(d.parameters.W * 0.45, d.parameters.D * 0.9), minorDust: true, glueMajor: true },
+  size: { W: 150, D: 40, H: 200, ...CARTON },
+  steps: ["3. พับลิ้นกันฝุ่นเข้า พับฝาแผ่นทากาว (สีส้ม) ลง แล้วทากาวพับฝาอีกแผ่นทับ", "4. ใส่ของแล้วปิดอีกด้านแบบเดียวกัน"],
+});

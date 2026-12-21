@@ -11,8 +11,9 @@ import { rsc0200, rsc0201 } from "./rsc";
 import { telescopeFull, telescopeHalf } from "./telescope";
 import { mailer0427 } from "./mailer";
 import { steTuck } from "./tuck";
-import { crashLockCorr, fefco0203, fefco0204, sleeve } from "./tube-styles";
-import { fefco0422, fefco0426, trayLid } from "./tray";
+import { autoLock, crashLockCorr, fefco0203, fefco0204, lock123, rteTuck, sealEnd, sleeve } from "./tube-styles";
+import { cakeTray, fefco0422, fefco0426, trayLid } from "./tray";
+import { crossDivider } from "./divider";
 
 export type { BoxTemplate, LibraryEntry, TemplateCategory } from "./types";
 
@@ -33,6 +34,8 @@ function list(): BoxTemplate[] {
   return [rsc0201, rsc0200, telescopeFull, telescopeHalf, mailer0427, steTuck, slopedBin, lidBox, drawerBox, gridTray,
     // รอบ 2 ชุด 1
     fefco0204, fefco0203, crashLockCorr, sleeve, fefco0426, fefco0422, trayLid,
+    // รอบ 2 ชุด 2
+    cakeTray, crossDivider, rteTuck, lock123, autoLock, sealEnd,
   ];
 }
 

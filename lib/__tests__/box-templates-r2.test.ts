@@ -1,6 +1,6 @@
 /** Box Studio รอบ 2 — ขนาดชิ้นต่อแบบ · เส้นตัดปิด · พับ 0/50/100% (เทสต์รวมทุกแบบอยู่ใน box-templates.test.ts) */
 import { describe, expect, it } from "vitest";
-import { apply4, checkGeometry, generateParts, kitScene, templateDoc } from "@/lib/box-studio";
+import { apply4, checkGeometry, generateParts, kitScene, templateDoc, validateParameters } from "@/lib/box-studio";
 
 const body = (id: string) => { const d = templateDoc(id); return { d, g: generateParts(d) }; };
 const close = (a: number, b: number, tol = 0.6) => expect(Math.abs(a - b)).toBeLessThanOrEqual(tol);
@@ -42,7 +42,48 @@ describe("ขนาดแผ่นคลี่ (สูตร)", () => {
   });
 });
 
-const R2 = ["fefco-0204", "fefco-0203", "crash-lock-corr", "sleeve", "fefco-0426", "fefco-0422", "tray-lid"];
+describe("ชุด 2", () => {
+  it("แผ่นกั้นไขว้ 3×3: แผ่นยาว 2 + สั้น 2 · ร่องครึ่งแผ่น · ยาวพอดีช่องในกล่องลบระยะเว้น", () => {
+    const { d, g } = body("cross-divider"), p = d.parameters, c = 1;
+    expect(g.parts.map((x) => [x.perSet, x.w])).toEqual([[2, p.W - 2 * c], [2, p.D - 2 * c]]);
+    expect(g.parts.every((x) => x.h === p.H)).toBe(true);
+    expect(g.parts[0].outline.length).toBe(4 + 4 * 2);
+  });
+  it("แผ่นกั้นไขว้ 4×1: มีแต่แผ่นสั้น 3 แผ่น · ช่องเล็กเกิน = error", () => {
+    const d = templateDoc("cross-divider");
+    (d.parameters as Record<string, number>).cols = 4; (d.parameters as Record<string, number>).rows = 1;
+    const g = generateParts(d);
+    expect(g.parts.length).toBe(1); expect(g.parts[0].perSet).toBe(3);
+    (d.parameters as Record<string, number>).cols = 12; (d.parameters as Record<string, number>).rows = 12; d.parameters.W = 100;
+    expect(validateParameters(d).some((x) => x.level === "error" && x.field === "cols")).toBe(true);
+  });
+  it("ตัวเสริมแผ่นกั้นในกล่องทรงปลอก: คำนวณจากด้านในกล่อง", () => {
+    const d = templateDoc("fefco-0204"); d.options.flags.div = true;
+    const g = generateParts(d), p = d.parameters, dv = g.parts.filter((x) => x.code.startsWith("divider"));
+    expect(dv.map((x) => x.perSet)).toEqual([1, 2]);   // ค่าเริ่ม 3 × 2 ช่อง
+    close(dv[0].w, p.W - p.t - 2); close(dv[0].h, p.H - 2 * p.t - 1);
+    expect(kitScene(d, g, 100, 0).filter((x) => x.code.startsWith("divider")).length).toBe(3 + 2 * 2);
+  });
+  it("RTE: ฝาบนติดผนังหลัง ฝาล่างติดผนังหน้า (สลับกัน)", () => {
+    const { g } = body("rte-tuck");
+    expect(g.body.creases.some((c) => c.panels.join() === "back,t-back")).toBe(true);
+    expect(g.body.creases.some((c) => c.panels.join() === "front,b-front")).toBe(true);
+  });
+  it("หน้าต่าง + หูแขวน: เจาะช่องผนังหน้า · แผ่นใสเป็นชิ้นแยกมีวัสดุ · กล่องสูงขึ้นตามหู", () => {
+    const d = templateDoc("rte-tuck"); d.options.flags.win = true; d.options.flags.hang = true;
+    const g = generateParts(d);
+    expect(g.body.panels.find((x) => x.id === "front")?.holes?.length).toBe(1);
+    expect(g.parts.find((x) => x.code === "film")?.material).toBeTruthy();
+    close(g.envelope[2], d.parameters.H + 2 * d.parameters.t + (d.parameters as Record<string, number>).hangH, 0.01);
+  });
+  it("ก้นล็อก 1-2-3 / อัตโนมัติ / ฝากาว: ก้นต่างกันตามแบบ", () => {
+    expect(body("lock-123").g.body.panels.some((x) => x.id.startsWith("b-"))).toBe(true);
+    expect(body("auto-lock").g.body.glue.length).toBeGreaterThanOrEqual(5);
+    expect(body("seal-end").g.body.glue.length).toBe(3);
+  });
+});
+
+const R2 = ["fefco-0204", "fefco-0203", "crash-lock-corr", "sleeve", "fefco-0426", "fefco-0422", "tray-lid", "cake-tray", "cross-divider", "rte-tuck", "lock-123", "auto-lock", "seal-end"];
 describe.each(R2)("%s", (id) => {
   it("เส้นตัดปิด ไม่ตัดทับรอยพับ", () => {
     const { g } = body(id);
@@ -55,7 +96,7 @@ describe.each(R2)("%s", (id) => {
       expect(sc.length).toBeGreaterThan(0);
       const pts = sc.flatMap((s) => s.poly.map((q) => apply4(s.m, [q[0], 0, q[1]])));
       expect(pts.flat().every(Number.isFinite)).toBe(true);
-      if (pct === 0 && id !== "tray-lid") {
+      if (pct === 0 && !["tray-lid", "cross-divider"].includes(id)) {
         // 0% = แบนราบ: ทุกจุดอยู่บนระนาบเดียว (± ความหนาที่ยกแผงซ้อน)
         const [a, b, c] = sc[0].poly.slice(0, 3).map((q) => apply4(sc[0].m, [q[0], 0, q[1]]));
         const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
