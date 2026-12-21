@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import type { BoxDoc, ProjectStatus, TrialRecord } from "@/lib/box-studio";
+import type { BoxMaterial, CompanyTemplate } from "@/lib/box-library";
 
 export type ProjectListRow = {
   id: string; name: string; owner_name: string | null; template_id: string; status: ProjectStatus; note: string | null; version: number;
@@ -51,4 +52,34 @@ export function downloadText(text: string | Blob, filename: string, type = "imag
   a.href = url; a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// ─── ตารางวัสดุ + แบบของบริษัท (รอบ 1 คลังแบบ) ───
+
+let materialsCache: Promise<BoxMaterial[]> | null = null;
+/** วัสดุกล่องที่ใช้งานอยู่ (โหลดครั้งเดียวต่อหน้า · reload หลังแก้ตาราง) */
+export function useBoxMaterials() {
+  const [rows, setRows] = useState<BoxMaterial[]>([]);
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(async (force = false) => {
+    if (force || !materialsCache) materialsCache = bsCall<BoxMaterial[]>("/api/box-studio/materials?limit=500").then((r) => r.data ?? []);
+    const list = await materialsCache;
+    setRows(list.filter((m) => m.is_active)); setLoading(false);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  return { rows, loading, reload: () => load(true) };
+}
+
+/** แบบของบริษัท ทั้งที่ใช้อยู่และในถังขยะ */
+export function useCompanyTemplates(stamp = 0) {
+  const [rows, setRows] = useState<CompanyTemplate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(async () => {
+    const r = await bsCall<CompanyTemplate[]>("/api/box-studio/company-templates?limit=500&include_inactive=true");
+    if (r.error) setError(r.error); else { setRows(r.data ?? []); setError(null); }
+    setLoading(false);
+  }, []);
+  useEffect(() => { void reload(); }, [reload, stamp]);
+  return { active: rows.filter((r) => r.is_active), trash: rows.filter((r) => !r.is_active), loading, error, reload };
 }

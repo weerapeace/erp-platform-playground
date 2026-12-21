@@ -75,6 +75,12 @@
 - ไอคอนต้องมีใน `lib/erp-icons.ts` จริง (เทสต์ตรวจ)
 - `envelope` = ขนาดภายนอกหลังพับ [กว้าง X, ลึก Z, สูง Y] — 3D ต้องตรง ไม่งั้นเทสต์ไม่ผ่าน
 
+### แท็บคลังแบบ · ตารางวัสดุ · แบบของบริษัท
+- หน้า `/misc/box-studio` แท็บ **คลังแบบ** (`app/misc/box-studio/library-tab.tsx`): การ์ดทุกแบบ (ภาพย่อวาดจากสูตรจริง `PatternThumb`) · ค้นหา · แถบหมวด/ยอดฮิต · "สร้างจากแบบนี้" = ERPModal เลือกวัสดุ + กรอกขนาดด้านใน/นอก/แนวรอยพับ · ปุ่ม "สร้างแบบ" พามาแท็บนี้
+- **ตารางวัสดุ** `box_materials` → API `/api/box-studio/materials` (crud-resource-api) · หน้า `/misc/box-studio/materials` (MasterCRUD) · ดู = box_studio.view · แก้ = **box_studio.settings** (แอดมิน) · เลือกแล้ว `applyMaterial` ใส่ชื่อ + t + `options.foldAllow` (lib/box-library.ts)
+- **แบบของบริษัท** `box_company_templates` → API `/api/box-studio/company-templates` · ดู = box_studio.view · เพิ่ม/แก้/ลบ = box_studio.edit · บันทึกจากตัวแก้แบบ ปุ่ม "บันทึกเป็นแบบบริษัท" (ไม่เก็บลาย) · ลบ = ถังขยะ + ย้อนกลับ · ลบถาวรพิมพ์ชื่อ · doc ตรวจด้วย cleanDoc
+- migration `202702211000_box_materials_company_templates.sql` (มีวัสดุตั้งต้น 8 แถว)
+
 ### ขนาดด้านใน / ด้านนอก
 ค่าที่เก็บเป็นแนวกึ่งกลางรอยพับเสมอ · แผงซ้ายกรอกได้ 3 แบบ (`options.sizeMode`) แปลงด้วย `sizeFromCrease` / `creaseFromSize` · ค่าเผื่อพับ = `options.foldAllow` (จากตารางวัสดุ) หรือความหนา t · แต่ละแบบบอกจำนวนเท่าต่อแกนใน `sizeAllow`
 

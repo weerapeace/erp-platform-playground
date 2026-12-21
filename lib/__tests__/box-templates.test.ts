@@ -122,3 +122,36 @@ describe("fold-kit", () => {
     }
   });
 });
+
+describe("ตารางวัสดุ + แบบของบริษัท (lib/box-library)", async () => {
+  const { applyMaterial, materialOf, validateCompanyTemplate, validateMaterial } = await import("@/lib/box-library");
+  it("ตรวจวัสดุ: ต้องมีชื่อ · หนา 0–20 · แก้บางช่องได้", () => {
+    expect(validateMaterial({ kind: "corrugated", name: "ลอน B", thickness: 3 }).ok).toBe(true);
+    expect(validateMaterial({ kind: "corrugated", name: "", thickness: 3 }).ok).toBe(false);
+    expect(validateMaterial({ kind: "corrugated", name: "x", thickness: 0 }).ok).toBe(false);
+    expect(validateMaterial({ fold_allow: 2 }, { partial: true }).ok).toBe(true);
+    expect(validateMaterial({ fold_allow: 30 }, { partial: true }).ok).toBe(false);
+  });
+  it("เลือกวัสดุแล้วใส่ชื่อ ความหนา ค่าเผื่อพับ · ขนาดแนวรอยพับไม่เปลี่ยน · หาแถวจากชื่อได้", () => {
+    const d = templateDoc("fefco-0201");
+    const n = applyMaterial(d, { name: "ลูกฟูก 5 ชั้น ลอน BC", thickness: 6.5, fold_allow: 7 });
+    expect([n.material, n.parameters.t, n.options.foldAllow, n.parameters.W]).toEqual(["ลูกฟูก 5 ชั้น ลอน BC", 6.5, 7, d.parameters.W]);
+    expect(sizeFromCrease(n, "W", "inner")).toBeCloseTo(d.parameters.W - 7, 6);
+    const list = [{ id: "1", name: "ลูกฟูก 5 ชั้น ลอน BC", name_en: "BC" }] as Parameters<typeof materialOf>[0];
+    expect(materialOf(list, "ลูกฟูก5ชั้น ลอนBC")?.id).toBe("1");
+  });
+  it("แบบของบริษัท: ต้องมีชื่อ · doc ต้องเปิดได้ · แบบตรงกับ doc", () => {
+    const d = templateDoc("fefco-0427");
+    expect(validateCompanyTemplate({ name: "ไซซ์ M", template_id: "fefco-0427", doc: d }).ok).toBe(true);
+    expect(validateCompanyTemplate({ name: "", template_id: "fefco-0427", doc: d }).ok).toBe(false);
+    expect(validateCompanyTemplate({ name: "x", template_id: "fefco-0201", doc: d }).ok).toBe(false);
+    expect(validateCompanyTemplate({ name: "x", template_id: "no", doc: { ...d, templateId: "no" } }).ok).toBe(false);
+    expect(validateCompanyTemplate({ name: "ใหม่" }, { partial: true }).ok).toBe(true);
+  });
+  it("งานเก่าที่ไม่มี sizeMode/foldAllow เปิดได้ (ค่าเริ่ม แนวรอยพับ · ใช้ความหนา)", () => {
+    const d = JSON.parse(JSON.stringify(templateDoc("lid-box")));
+    delete d.options.sizeMode; delete d.options.foldAllow; delete d.options.flags;
+    const r = cleanDoc(d);
+    expect(r.ok && [r.doc.options.sizeMode, r.doc.options.foldAllow]).toEqual(["crease", null]);
+  });
+});

@@ -26,6 +26,7 @@ import { Fold3D } from "./fold-3d";
 import { ExportPanel, ImportJsonButton, TrialsPanel, VersionsPanel } from "./export-panel";
 import { NestingPanel } from "./nesting-panel";
 import { STATUS_CLS } from "./box-app";
+import { CompanyTemplateModal } from "./library-tab";
 import { bsCall, type ProjectFull, type ProjectVersion } from "./use-box-studio";
 import { STATUS_LABEL, templateMeta } from "@/lib/box-studio";
 import { useArtworkEditor } from "./artwork-state";
@@ -192,6 +193,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     if (ok) toast.undo(msg, async () => { await patchMeta({ trials: prev }); });
     return !!ok;
   };
+  const [coTpl, setCoTpl] = useState(false);
   const saveCopy = async () => {
     const r = await bsCall<{ id: string }>("/api/box-studio", "POST", { name: `${proj.name} (${t("สำเนา", "copy")})`, owner_name: proj.owner_name, note: proj.note, doc });
     if (r.error || !r.data) { toast.error(r.error ?? t("ทำสำเนาไม่ได้", "Couldn't duplicate")); return; }
@@ -239,6 +241,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
           {canEdit && <>
             <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("โน้ตเวอร์ชัน", "Version note")} className="hidden h-8 w-36 rounded-md border border-slate-200 px-2 text-xs md:block" />
             <button type="button" onClick={() => void saveCopy()} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs hover:bg-slate-50">{t("บันทึกสำเนา", "Save copy")}</button>
+            <button type="button" onClick={() => setCoTpl(true)} className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs hover:bg-slate-50" title={t("เก็บขนาด+วัสดุนี้ไว้ในคลังแบบ ให้ทุกคนเริ่มจากแบบนี้ได้", "Keep this size and material in the library so everyone can start from it")}><Icon value="i:building" />{t("บันทึกเป็นแบบบริษัท", "Save as company template")}</button>
             <SaveButton onSave={save} saving={saving} disabled={!dirty} label={t("บันทึกเวอร์ชัน", "Save version")} size="sm" />
           </>}
           <button type="button" onClick={() => { if (phone) setMtab("export"); else setBtab("export"); }} className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs hover:bg-slate-50"><Icon value="i:download" />{t("ส่งออก", "Export")}</button>
@@ -390,6 +393,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
           ))}
         </nav>
         {leave}
+        {coTpl && <CompanyTemplateModal mode="new" doc={doc} onClose={() => setCoTpl(false)} onSaved={() => setCoTpl(false)} />}
       </div>
     );
   }
@@ -424,6 +428,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
         </div>
       </div>
       {leave}
+      {coTpl && <CompanyTemplateModal mode="new" doc={doc} onClose={() => setCoTpl(false)} onSaved={() => setCoTpl(false)} />}
     </div>
   );
 }

@@ -121,6 +121,8 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   fabric_buy_calc:               E("production", "คิดผ้าก่อนซื้อ (บันทึกผล)", (id) => `/fabric-calc?calc=${id}`),
   box_projects:                  E("production", "ออกแบบกล่อง (Box Studio)", (id) => `/misc/box-studio?project=${id}`),
   box_cost_rates:                E("production", "ตารางราคากล่อง (Box Studio)", () => "/misc/box-studio/rates"),
+  box_materials:                 E("production", "วัสดุกล่อง (Box Studio)", () => "/misc/box-studio/materials"),
+  box_company_templates:         E("production", "แบบกล่องของบริษัท (Box Studio)", () => "/misc/box-studio"),
   fabric_cut_check:              E("production", "ผลวัดจริงแบบตัดผ้า"),
   brand:                         E("products", "แบรนด์"),
   supplier_items:                E("purchasing", "ราคาซัพพลายเออร์", (id) => `/master/supplier-items?open=${id}`),

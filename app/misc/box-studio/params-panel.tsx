@@ -6,6 +6,8 @@
  *   แบบชุดใหม่ (ฝาครอบ · ลิ้นชัก · ถาดช่องตาราง) แสดงเฉพาะช่องของแบบนั้น (fields ของแบบในคลัง lib/box-templates) + ตัวตั้งช่องตาราง (จำนวน · กว้างทีละช่อง)
  *   focusField = ช่องที่ต้องแก้ (จากปุ่ม "ไปแก้" / คลิกผนังใน 3D) → เลื่อนไปและไฮไลต์
  */
+import { MaterialSelect } from "./library-tab";
+import { useBoxMaterials } from "./use-box-studio";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
@@ -256,14 +258,19 @@ function KitParams({ doc, onChange, issues, focusField, readOnly, onReset }: {
   );
 }
 
-/** ชื่อวัสดุ (ตารางวัสดุมาในรอบถัดไป — ตอนนี้พิมพ์ชื่อเอง) */
+/** วัสดุ: เลือกจากตารางวัสดุ (ใส่ความหนา + ค่าเผื่อพับให้) หรือพิมพ์ชื่อเอง · ลิงก์ไปหน้าตารางวัสดุ */
 function MaterialPick({ doc, onChange, readOnly }: { doc: BoxDoc; onChange: (fn: (d: BoxDoc) => BoxDoc) => void; readOnly: boolean }) {
   const t = useT();
+  const mats = useBoxMaterials();
   return (
-    <label className="grid grid-cols-[1fr_140px] items-center gap-2 px-1 text-xs">
-      <span className="text-slate-600">{t("ชื่อวัสดุ", "Material name")}</span>
-      <input disabled={readOnly} value={doc.material} onChange={(e) => onChange((d) => ({ ...d, material: e.target.value }))} className="h-8 rounded-md border border-slate-200 px-2 text-sm focus:border-indigo-400 focus:outline-none" />
-    </label>
+    <div className="space-y-1 px-1 text-xs">
+      <div className="flex items-center justify-between"><span className="text-slate-600">{t("วัสดุ", "Material")}</span>
+        <a href="/misc/box-studio/materials" className="text-[11px] text-indigo-600 hover:underline">{t("ตารางวัสดุ", "Materials table")}</a></div>
+      <MaterialSelect doc={doc} materials={mats.rows} disabled={readOnly} onChange={(nd) => onChange(() => nd)} />
+      <input disabled={readOnly} value={doc.material} onChange={(e) => onChange((d) => ({ ...d, material: e.target.value }))} placeholder={t("หรือพิมพ์ชื่อวัสดุเอง", "or type a material name")}
+        className="h-8 w-full rounded-md border border-slate-200 px-2 text-xs focus:border-indigo-400 focus:outline-none" />
+      {doc.options.foldAllow != null && <div className="text-[11px] text-slate-500">{t(`ค่าเผื่อพับ ${doc.options.foldAllow} มม. (จากตารางวัสดุ)`, `Fold allowance ${doc.options.foldAllow} mm (from the materials table)`)}</div>}
+    </div>
   );
 }
 

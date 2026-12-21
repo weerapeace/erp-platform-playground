@@ -2,7 +2,7 @@
 
 /**
  * 📦 Box Studio — หน้ารวมงาน + เปิดตัวแก้แบบ (?project=<id>)
- *   งานทั้งหมด (การ์ด) · สร้างแบบ (ทรงลาด / ถาดผนังตรง / ฝาครอบ+หน้าต่าง / ลิ้นชัก / ถาดช่องตาราง) · แก้ชื่อ · ทำสำเนา · ลบ (ถังขยะ + ย้อนกลับ) · ถังขยะ (กู้คืน / ลบถาวรพิมพ์ชื่อ)
+ *   งานทั้งหมด (การ์ด) · คลังแบบ (library-tab: สร้างจากแบบในคลัง/แบบของบริษัท) · แก้ชื่อ · ทำสำเนา · ลบ (ถังขยะ + ย้อนกลับ) · ถังขยะ (กู้คืน / ลบถาวรพิมพ์ชื่อ)
  *   สิทธิ์ box_studio.view / box_studio.edit · ข้อมูลผ่าน /api/box-studio · คู่มือ docs/box-studio.md
  */
 import { useCallback, useEffect, useState } from "react";
@@ -14,16 +14,14 @@ import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
-import { BOX_STUDIO_EDIT, BOX_STUDIO_VIEW, STATUS_LABEL, templateDoc, templateMeta } from "@/lib/box-studio";
-import { libraryEntries } from "@/lib/box-templates";
+import { BOX_STUDIO_EDIT, BOX_STUDIO_VIEW, STATUS_LABEL, templateMeta } from "@/lib/box-studio";
 import { BoxEditor } from "./editor";
+import { LibraryTab } from "./library-tab";
 import { bsCall, fmtWhen, useProjectList, type ProjectFull, type ProjectListRow } from "./use-box-studio";
 
-type Form = { id?: string; name: string; owner: string; note: string; template: StartKind };
-/** ตัวเลือก "เริ่มจาก" ตอนสร้างงาน = key การ์ดในคลัง (แบบ หรือ "แบบ/ขนาดตั้งต้น") */
-type StartKind = string;
+/** ป๊อปแก้ชื่องาน (สร้างงานใหม่ย้ายไปแท็บคลังแบบ) */
+type Form = { id: string; name: string; owner: string; note: string };
 const metaOf = (id: string) => templateMeta(id);
-const startDoc = (k: StartKind) => libraryEntries().find((e) => e.key === k)?.doc() ?? templateDoc("sloped-bin");
 
 function readParam(): string | null {
   if (typeof window === "undefined") return null;
@@ -40,7 +38,7 @@ export function BoxStudioApp() {
   const toast = useToast();
   const canView = can(BOX_STUDIO_VIEW);
   const canEdit = can(BOX_STUDIO_EDIT);
-  const [tab, setTab] = useState<"all" | "trash">("all");
+  const [tab, setTab] = useState<"all" | "library" | "trash">("all");
   const [stamp, setStamp] = useState(0);
   const list = useProjectList(false, stamp);
   const trash = useProjectList(true, stamp);
@@ -77,27 +75,16 @@ export function BoxStudioApp() {
     return () => { alive = false; };
   }, [openId, t]);
 
-  const newForm = (): Form => ({ name: "", owner: "", note: "", template: "sloped-bin" });
-
   const saveForm = async () => {
     if (!form) return;
     if (!form.name.trim()) { toast.error(t("ตั้งชื่องานก่อน", "Name the project first")); return; }
     setSaving(true);
-    if (form.id) {
-      const r = await bsCall(`/api/box-studio/${form.id}`, "PATCH", { name: form.name, owner_name: form.owner, note: form.note });
-      setSaving(false);
-      if (r.error) { toast.error(r.error); return; }
-      toast.success(t("แก้ชื่องานแล้ว", "Project renamed"));
-      setForm(null); refresh();
-      if (proj && proj.id === form.id) setProj({ ...proj, name: form.name.trim(), owner_name: form.owner.trim() || null, note: form.note.trim() || null });
-      return;
-    }
-    const doc = startDoc(form.template);
-    const r = await bsCall<ProjectListRow>("/api/box-studio", "POST", { name: form.name, owner_name: form.owner, note: form.note, doc });
+    const r = await bsCall(`/api/box-studio/${form.id}`, "PATCH", { name: form.name, owner_name: form.owner, note: form.note });
     setSaving(false);
-    if (r.error || !r.data) { toast.error(r.error ?? t("สร้างงานไม่ได้", "Couldn't create")); return; }
-    setForm(null);
-    go(r.data.id);
+    if (r.error) { toast.error(r.error); return; }
+    toast.success(t("แก้ชื่องานแล้ว", "Project renamed"));
+    setForm(null); refresh();
+    if (proj && proj.id === form.id) setProj({ ...proj, name: form.name.trim(), owner_name: form.owner.trim() || null, note: form.note.trim() || null });
   };
 
   const duplicate = async (row: ProjectListRow) => {
@@ -142,26 +129,9 @@ export function BoxStudioApp() {
     const set = (p: Partial<Form>) => setForm((f) => (f ? { ...f, ...p } : f));
     const inp = "h-9 w-full rounded-md border border-slate-200 px-2 text-sm focus:border-indigo-400 focus:outline-none";
     return (
-      <ERPModal open onClose={() => setForm(null)} title={form.id ? t("แก้ชื่องาน", "Rename project") : t("สร้างแบบกล่อง", "New box design")} size="sm" storageKey="box-studio-form"
-        hasUnsavedChanges={!!form.name.trim()} footer={<div className="flex justify-end gap-2"><button type="button" onClick={() => setForm(null)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm">{t("ยกเลิก", "Cancel")}</button><SaveButton onSave={saveForm} saving={saving} label={form.id ? t("บันทึก", "Save") : t("สร้างแบบ", "Create")} /></div>}>
+      <ERPModal open onClose={() => setForm(null)} title={t("แก้ชื่องาน", "Rename project")} size="sm" storageKey="box-studio-form"
+        hasUnsavedChanges={!!form.name.trim()} footer={<div className="flex justify-end gap-2"><button type="button" onClick={() => setForm(null)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm">{t("ยกเลิก", "Cancel")}</button><SaveButton onSave={saveForm} saving={saving} label={t("บันทึก", "Save")} /></div>}>
         <div className="space-y-3">
-          {!form.id && (
-            <div>
-              <div className="mb-1 text-xs text-slate-500">{t("เริ่มจาก", "Start from")}</div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {libraryEntries().map((e) => [e.key, e.icon, t(e.th, e.en), t(e.hintTh, e.hintEn), e.code, e.templateId !== "sloped-bin"] as const).map(([k, icon, title, hint, fefco, isNew]) => (
-                  <button key={k} type="button" onClick={() => set({ template: k })} className={`rounded-lg border p-2 text-left text-sm ${form.template === k ? "border-indigo-400 bg-indigo-50" : "border-slate-200 hover:bg-slate-50"}`}>
-                    <div className="flex items-center gap-1.5 font-medium text-slate-800"><Icon value={icon} /><span className="min-w-0 flex-1">{title}</span></div>
-                    <div className="text-[11px] text-slate-500">{hint}</div>
-                    {(fefco || isNew) && <div className="mt-1 flex flex-wrap gap-1">
-                      {isNew && <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] text-indigo-700">{t("ใหม่", "New")}</span>}
-                      {fefco && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600" title={t("รหัสแบบกล่องมาตรฐานที่ใกล้เคียง (ไว้คุยกับโรงงาน)", "Closest standard box style code (for talking to the factory)")}>{fefco}</span>}
-                    </div>}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           <label className="block text-sm"><span className="text-xs text-slate-500">{t("ชื่องาน *", "Project name *")}</span><input autoFocus className={inp} value={form.name} placeholder={t("เช่น กล่องอะไหล่ชั้น B", "e.g. Spare-parts bin, shelf B")} onChange={(e) => set({ name: e.target.value })} /></label>
           <label className="block text-sm"><span className="text-xs text-slate-500">{t("เจ้าของงาน", "Owner")}</span><input className={inp} value={form.owner} onChange={(e) => set({ owner: e.target.value })} /></label>
           <label className="block text-sm"><span className="text-xs text-slate-500">{t("โน้ต", "Note")}</span><textarea className={`${inp} h-16 py-1`} value={form.note} onChange={(e) => set({ note: e.target.value })} /></label>
@@ -176,7 +146,7 @@ export function BoxStudioApp() {
         {projErr ? <ErrorState title={projErr} onRetry={() => { const id = openId; setOpenId(null); setTimeout(() => setOpenId(id), 0); }} />
           : !proj ? <LoadingState label={t("กำลังเปิดงาน…", "Opening…")} />
           : <BoxEditor key={proj.id} project={proj} canEdit={canEdit} onBack={() => go(null)}
-              onRename={() => setForm({ id: proj.id, name: proj.name, owner: proj.owner_name ?? "", note: proj.note ?? "", template: "sloped-bin" })}
+              onRename={() => setForm({ id: proj.id, name: proj.name, owner: proj.owner_name ?? "", note: proj.note ?? "" })}
               onDuplicated={(id) => go(id)} />}
         {renderForm()}
       </div>
@@ -192,18 +162,20 @@ export function BoxStudioApp() {
           <h1 className="text-lg font-semibold text-slate-800">{t("ออกแบบกล่อง (บล็อกตัด)", "Box Studio (die-cut)")}</h1>
           <p className="text-sm text-slate-500">{t("กรอกขนาด ดูแบบคลี่ ทดลองพับ 3D แล้วพิมพ์ต้นแบบหรือส่งไฟล์ให้ร้านทำบล็อกมีด", "Enter sizes, check the flat pattern, test-fold in 3D, then print a prototype or send die-cut files")}</p>
         </div>
-        {canEdit && <button type="button" onClick={() => setForm(newForm())} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"><Icon value="i:plus" /> {t("สร้างแบบ", "New design")}</button>}
+        {canEdit && <button type="button" onClick={() => setTab("library")} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"><Icon value="i:plus" /> {t("สร้างแบบ", "New design")}</button>}
       </div>
 
-      <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as "all" | "trash")} items={[
+      <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as "all" | "library" | "trash")} items={[
         { key: "all", label: t("งานทั้งหมด", "All projects"), icon: "layout-grid", count: list.rows.length },
+        { key: "library", label: t("คลังแบบ", "Library"), icon: "books" },
         { key: "trash", label: t("ถังขยะ", "Trash"), icon: "trash", count: trash.rows.length || null, hidden: !canEdit },
       ]} />
 
-      {rows.loading ? <LoadingState variant="cards" />
+      {tab === "library" ? <LibraryTab canEdit={canEdit} stamp={stamp} onCreated={(id) => go(id)} />
+        : rows.loading ? <LoadingState variant="cards" />
         : rows.error ? <ErrorState title={rows.error} onRetry={() => void rows.reload()} />
         : !rows.rows.length ? (tab === "all"
-          ? <EmptyState icon="i:package" title={t("เริ่มแบบกล่องแรก", "Start your first box")} hint={t("เลือกแบบกล่อง (ทรงลาด ฝาครอบ ลิ้นชัก ถาดช่องตาราง) แล้วแก้ขนาดได้ทันที", "Pick a box style (sloped, lid, drawer, grid tray) and resize it right away")} onCreate={canEdit ? () => setForm(newForm()) : undefined} createLabel={t("สร้างแบบ", "New design")} />
+          ? <EmptyState icon="i:package" title={t("เริ่มแบบกล่องแรก", "Start your first box")} hint={t("เลือกแบบจากคลัง (กล่องฝาพับ กล่องไปรษณีย์ ฝาครอบ ลิ้นชัก ฯลฯ) แล้วแก้ขนาดได้ทันที", "Pick a style from the library (slotted, mailer, telescope, drawer…) and resize it right away")} onCreate={canEdit ? () => setTab("library") : undefined} createLabel={t("สร้างแบบ", "New design")} />
           : <EmptyState icon="i:trash" title={t("ถังขยะว่าง", "Trash is empty")} hint={t("งานที่ลบจะมาอยู่ที่นี่ กู้คืนได้", "Deleted projects land here and can be restored")} />)
         : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -228,7 +200,7 @@ export function BoxStudioApp() {
                     <>
                       <button type="button" onClick={() => go(r.id)} className="flex-1 rounded-md bg-indigo-600 px-2 py-1.5 text-xs font-medium text-white hover:bg-indigo-700">{t("เปิดแบบ", "Open")}</button>
                       {canEdit && <>
-                        <button type="button" onClick={() => setForm({ id: r.id, name: r.name, owner: r.owner_name ?? "", note: r.note ?? "", template: "sloped-bin" })} className="rounded-md border border-slate-200 px-2 py-1.5 text-xs hover:bg-slate-50" title={t("แก้ชื่อ", "Rename")} aria-label={t("แก้ชื่อ", "Rename")}><Icon value="i:pencil" /></button>
+                        <button type="button" onClick={() => setForm({ id: r.id, name: r.name, owner: r.owner_name ?? "", note: r.note ?? "" })} className="rounded-md border border-slate-200 px-2 py-1.5 text-xs hover:bg-slate-50" title={t("แก้ชื่อ", "Rename")} aria-label={t("แก้ชื่อ", "Rename")}><Icon value="i:pencil" /></button>
                         <button type="button" onClick={() => void duplicate(r)} className="rounded-md border border-slate-200 px-2 py-1.5 text-xs hover:bg-slate-50" title={t("ทำสำเนา", "Duplicate")} aria-label={t("ทำสำเนา", "Duplicate")}><Icon value="i:copy" /></button>
                         <button type="button" onClick={() => void archive(r)} className="rounded-md border border-rose-200 px-2 py-1.5 text-xs text-rose-600 hover:bg-rose-50" title={t("ลบ (กู้คืนได้)", "Delete (restorable)")} aria-label={t("ลบ", "Delete")}><Icon value="i:trash" /></button>
                       </>}
