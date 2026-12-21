@@ -19,18 +19,34 @@ import { GridTopView } from "./grid-top-view";
 export type Layers = { cut: boolean; crease: boolean; glue: boolean; dims: boolean; labels: boolean; flute: boolean };
 export const DEFAULT_LAYERS_VIEW: Layers = { cut: true, crease: true, glue: true, dims: true, labels: true, flute: false };
 export type Selection = { panel?: string | null; crease?: string | null };
+/** จุดที่ต้องชี้บนแบบ (จากรายการตรวจก่อนส่งร้าน) */
+export type FlatMarker = { part: string; at: Pt | null; n: number } | null;
+
+/** เส้นปรุ (ม่วงประ) · ตัดครึ่ง (ส้มจุด) · เส้นตัดเพิ่ม (แดง) ของชิ้น */
+function PartLines({ part, k }: { part: Part; k: number }) {
+  if (!part.lines?.length) return null;
+  return <>{part.lines.map((l, i) => <line key={i} x1={l.a[0]} y1={l.a[1]} x2={l.b[0]} y2={l.b[1]} pointerEvents="none"
+    stroke={l.kind === "perf" ? "#c026d3" : l.kind === "half" ? "#ea580c" : "#cf392c"} strokeWidth={1.4 / k}
+    strokeDasharray={l.kind === "perf" ? `${4 / k} ${2 / k}` : l.kind === "half" ? `${1.2 / k} ${2 / k}` : undefined} />)}</>;
+}
+function MarkerDot({ at, k }: { at: Pt; k: number }) {
+  return <g pointerEvents="none"><circle cx={at[0]} cy={at[1]} r={14 / k} fill="none" stroke="#e11d48" strokeWidth={2.5 / k}>
+    <animate attributeName="r" values={`${10 / k};${22 / k};${10 / k}`} dur="1.2s" repeatCount="indefinite" /></circle>
+    <circle cx={at[0]} cy={at[1]} r={3 / k} fill="#e11d48" /></g>;
+}
 type View = { k: number; x: number; y: number };
 
 const ptsAttr = (pts: Pt[], ox = 0, oy = 0) => pts.map(([x, y]) => `${round(x + ox, 3)},${round(y + oy, 3)}`).join(" ");
 const centroid = (pts: Pt[]): Pt => { const b = polyBounds(pts); return [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2]; };
 
-export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, onGrid, readOnly, lostIdx }: {
+export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, onGrid, readOnly, lostIdx, marker = null }: {
   doc: BoxDoc; g: Generated; stale: boolean; sel: Selection; onSelect: (s: Selection) => void;
   onParam: (k: string, v: number) => void;
   onPositions: (pos: number[]) => void;
   onGrid: (patch: { gridX?: number[]; gridZ?: number[] }) => void;
   readOnly: boolean;
   lostIdx: number[];
+  marker?: FlatMarker;
 }) {
   const t = useT();
   const [tab, setTab] = useState<"body" | "parts" | "top">("body");
@@ -46,6 +62,8 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, o
     ...(hasTop ? [{ k: "top" as const, th: "ผังช่อง (มุมบน)", en: kit ? "Grid plan (top)" : "Slot plan (top)" }] : []),
   ];
   useEffect(() => { if (tab === "top" && !hasTop) setTab("body"); }, [tab, hasTop]);
+  // ชี้จุดจากรายการตรวจ: สลับไปแท็บที่มีชิ้นนั้น
+  useEffect(() => { if (marker) setTab(marker.part === g.body.code ? "body" : "parts"); }, [marker, g.body.code]);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 px-2 py-1.5">
@@ -62,9 +80,9 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, o
       {stale && <div className="flex items-center gap-1.5 bg-amber-50 px-3 py-1 text-[11px] text-amber-800"><Icon value="i:alert-triangle" /> {t("ภาพก่อนแก้ — ค่าที่กรอกยังผิด แก้ตามรายการข้อผิดพลาดด้านล่าง", "Showing the last valid design — fix the errors listed below")}</div>}
       <div className="relative min-h-0 flex-1">
         {tab === "body" && <PanZoom key="body" w={g.body.w} h={g.body.h} pad={30}>
-          {(k) => <BodySvg part={g.body} geo={g.geo} g={g} doc={doc} layers={layers} sel={sel} onSelect={onSelect} onParam={readOnly || stale ? undefined : onParam} k={k} L={L} />}
+          {(k) => <BodySvg part={g.body} geo={g.geo} g={g} doc={doc} layers={layers} sel={sel} onSelect={onSelect} onParam={readOnly || stale ? undefined : onParam} k={k} L={L} marker={marker} />}
         </PanZoom>}
-        {tab === "parts" && <OtherParts g={g} layers={layers} sel={sel} onSelect={onSelect} L={L} />}
+        {tab === "parts" && <OtherParts g={g} layers={layers} sel={sel} onSelect={onSelect} L={L} marker={marker} />}
         {tab === "top" && hasTop && (kit
           ? <GridTopView doc={doc} readOnly={readOnly || stale} onGrid={onGrid} />
           : <TopView doc={doc} g={g} readOnly={readOnly || stale} onPositions={onPositions} lostIdx={lostIdx} />)}
@@ -72,6 +90,8 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, o
       <div className="flex flex-wrap gap-3 border-t border-slate-100 px-3 py-1 text-[11px] text-slate-500">
         <span className="flex items-center gap-1"><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="#cf392c" strokeWidth="2" /></svg>{t("ตัด", "Cut")}</span>
         <span className="flex items-center gap-1"><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="#1164bb" strokeWidth="1.5" strokeDasharray="4 2" /></svg>{t("พับ", "Crease")}</span>
+        {g.parts.some((p) => p.lines?.some((l) => l.kind === "perf")) && <span className="flex items-center gap-1"><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="#c026d3" strokeWidth="1.5" strokeDasharray="4 2" /></svg>{t("ปรุ", "Perf")}</span>}
+        {g.parts.some((p) => p.lines?.some((l) => l.kind === "half")) && <span className="flex items-center gap-1"><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="#ea580c" strokeWidth="1.5" strokeDasharray="1 2" /></svg>{t("ตัดครึ่ง", "Half-cut")}</span>}
         <span className="flex items-center gap-1"><svg width="14" height="10"><rect width="14" height="10" fill="url(#bs-glue-legend)" stroke="#3b8a2a" strokeWidth="1" /><defs><pattern id="bs-glue-legend" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#d8efc9" /><line x1="0" y1="0" x2="0" y2="4" stroke="#3b8a2a" strokeWidth="1" /></pattern></defs></svg>{t("ปีกกาว", "Glue flap")}</span>
         <span className="ml-auto">{t("หน่วย", "Unit")}: {u === "mm" ? t("มม.", "mm") : t("ซม.", "cm")} · {t("ลากพื้นว่าง = เลื่อน · ลูกกลิ้ง = ซูม", "Drag = pan · wheel = zoom")}</span>
       </div>
@@ -142,9 +162,9 @@ function Dim({ a, b, off, label, k, vertical }: { a: Pt; b: Pt; off: number; lab
   );
 }
 
-function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, k, L }: {
+function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, k, L, marker }: {
   part: Part; geo: BodyGeo; g: Generated; doc: BoxDoc; layers: Layers; sel: Selection; onSelect: (s: Selection) => void;
-  onParam?: (key: string, v: number) => void; k: number; L: (n: number) => string;
+  onParam?: (key: string, v: number) => void; k: number; L: (n: number) => string; marker: FlatMarker;
 }) {
   const t = useT();
   const p = doc.parameters;
@@ -187,6 +207,8 @@ function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, k, L }: {
       })}
       {layers.cut && <polygon points={ptsAttr(part.outline)} fill="none" stroke="#cf392c" strokeWidth={1.6 / k} strokeLinejoin="round" pointerEvents="none" />}
       {(part.holes ?? []).map((h, i) => <polygon key={`hole-${i}`} points={ptsAttr(h)} fill="#fbfaf7" stroke={layers.cut ? "#cf392c" : "#d6d3d1"} strokeWidth={1.6 / k} pointerEvents="none" />)}
+      <PartLines part={part} k={k} />
+      {marker && marker.part === part.code && marker.at && <MarkerDot at={marker.at} k={k} />}
       {layers.crease && part.creases.map((c) => {
         const on = sel.crease === c.id;
         return (
@@ -228,7 +250,7 @@ function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, k, L }: {
   );
 }
 
-function OtherParts({ g, layers, sel, onSelect, L }: { g: Generated; layers: Layers; sel: Selection; onSelect: (s: Selection) => void; L: (n: number) => string }) {
+function OtherParts({ g, layers, sel, onSelect, L, marker }: { g: Generated; layers: Layers; sel: Selection; onSelect: (s: Selection) => void; L: (n: number) => string; marker: FlatMarker }) {
   const t = useT();
   const others = g.parts.filter((p) => p.code !== "body");
   const lay = useMemo(() => layoutParts(others, () => 1, 40, 520), [others]);
@@ -248,6 +270,8 @@ function OtherParts({ g, layers, sel, onSelect, L }: { g: Generated; layers: Lay
                 {layers.cut && <polygon points={ptsAttr(pt.outline)} fill="none" stroke={pt.material ? "#0e7490" : "#cf392c"} strokeWidth={1.4 / k} strokeDasharray={pt.material ? `${5 / k} ${2 / k}` : undefined} pointerEvents="none" />}
                 {(pt.holes ?? []).map((h, i) => <polygon key={i} points={ptsAttr(h)} fill="#fbfaf7" stroke="#cf392c" strokeWidth={1.4 / k} pointerEvents="none" />)}
                 {layers.crease && pt.creases.map((c) => <line key={c.id} x1={c.a[0]} y1={c.a[1]} x2={c.b[0]} y2={c.b[1]} stroke="#1164bb" strokeWidth={1.2 / k} strokeDasharray={`${6 / k} ${3 / k}`} pointerEvents="none" />)}
+                <PartLines part={pt} k={k} />
+                {marker && marker.part === pt.code && marker.at && <MarkerDot at={marker.at} k={k} />}
                 {layers.labels && <text x={0} y={-8} fontSize={fs} fill="#334155" pointerEvents="none">{t(pt.th, pt.en)}{pt.material ? ` (${t(pt.material.th, pt.material.en)})` : ""} · ×{pt.perSet}{pt.used !== undefined ? ` (${t("ใช้", "use")} ${pt.used})` : ""}</text>}
                 {layers.dims && <text x={pt.w} y={-8} fontSize={fs * 0.9} textAnchor="end" fill="#64748b" pointerEvents="none">{L(pt.w)} × {L(pt.h)}{pt.code === "divider" && g.divider?.approx ? ` (${t("ประมาณ", "approx.")})` : ""}</text>}
                 {layers.flute && <text x={pt.w / 2} y={pt.h / 2} fontSize={fs * 0.8} textAnchor="middle" fill="#64748b" pointerEvents="none">{t("ลอน", "flute")}: {t(pt.flute.th, pt.flute.en)}</text>}

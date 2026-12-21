@@ -155,3 +155,41 @@ describe("ตารางวัสดุ + แบบของบริษัท 
     expect(r.ok && [r.doc.options.sizeMode, r.doc.options.foldAllow]).toEqual(["crease", null]);
   });
 });
+
+describe("ไฟล์ผลิต DXF แยกชั้น + ตรวจก่อนส่งร้าน (lib/box-production)", async () => {
+  const { preflight, productionDxf, readDxfCounts, setDxf } = await import("@/lib/box-production");
+  const { partSvg, readSvgPaths } = await import("@/lib/box-studio-export");
+  it("ทุกแบบในคลัง ค่าเริ่มต้นตรวจผ่าน ไม่มี 'ต้องแก้'", () => {
+    for (const id of templateIds()) expect(preflight(generateParts(templateDoc(id))).filter((x) => x.level === "error"), id).toEqual([]);
+  });
+  it("DXF มีชั้น CUT/CREASE/BLEED/SAFE · ชื่อชั้นตามโปรไฟล์ร้าน · ปิดชั้นได้", () => {
+    const g = generateParts(templateDoc("fefco-0201"));
+    const c = readDxfCounts(setDxf(g, "prototype", 1));
+    expect(c.CUT).toBe(g.body.outline.length);
+    expect(c.CREASE).toBe(g.body.creases.length);
+    expect(c.BLEED).toBeGreaterThan(0); expect(c.SAFE).toBeGreaterThan(0);
+    const c2 = readDxfCounts(setDxf(g, "production", 3, { layers: { cutName: "KNIFE", cutColor: "#f00", creaseName: "FOLD", creaseColor: "#00f", strokeWidth: 0.25 }, include: { BLEED: false, SAFE: false, GLUE: false } }));
+    expect([c2.KNIFE, c2.FOLD, c2.BLEED, c2.SAFE]).toEqual([3 * g.body.outline.length * g.body.perSet, 3 * g.body.creases.length * g.body.perSet, undefined, undefined]);
+  });
+  it("เส้นปรุ/ตัดครึ่งลงชั้นของตัวเองทั้ง DXF และ SVG", () => {
+    const g = generateParts(templateDoc("fefco-0201"));
+    const b = g.body, [x0, y0] = [b.w * 0.3, b.h * 0.5];
+    const part = { ...b, lines: [{ kind: "perf" as const, a: [x0, y0] as [number, number], b: [x0 + 20, y0] as [number, number] }, { kind: "half" as const, a: [x0, y0 + 5] as [number, number], b: [x0 + 20, y0 + 5] as [number, number] }] };
+    const c = readDxfCounts(productionDxf([part], () => 1));
+    expect([c.PERF, c.HALF]).toEqual([1, 1]);
+    const svg = readSvgPaths(partSvg(part));
+    expect([svg.groups.PERF?.length, svg.groups.HALF?.length]).toEqual([1, 1]);
+    expect(preflight({ parts: [part] }).filter((x) => x.level === "error")).toEqual([]);
+  });
+  it("จับปัญหาได้ พร้อมจุดให้ชี้: เส้นเปิด · รอยพับซ้ำ · เส้นตัดซ้ำ · ปรุหลุดนอกชิ้น · พับปลายลอย", () => {
+    const b = generateParts(templateDoc("fefco-0201")).body;
+    const lvl = (p: typeof b) => preflight({ parts: [p] }).map((x) => [x.level, x.en.split(": ")[1], !!x.at]);
+    expect(lvl({ ...b, outline: b.outline.slice(0, 2) })[0]).toEqual(["error", "cut line is not closed (open path)", true]);
+    expect(lvl({ ...b, creases: [...b.creases, { ...b.creases[0], id: "dup" }] })).toContainEqual(["error", "duplicate crease", true]);
+    expect(lvl({ ...b, outline: [...b.outline, b.outline[0], b.outline[1]] }).some((x) => x[1] === "duplicate cut line")).toBe(true);
+    expect(lvl({ ...b, lines: [{ kind: "perf", a: [-50, -50], b: [-10, -10] }] })).toContainEqual(["error", "line runs outside the part", true]);
+    const c = b.creases[0];
+    const half: [number, number] = [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2];
+    expect(lvl({ ...b, creases: [...b.creases, { ...c, id: "x", a: half, b: [half[0] + (c.a[1] === c.b[1] ? 0 : 5), half[1] + (c.a[1] === c.b[1] ? 5 : 0)] }] }).some((x) => x[0] === "warning")).toBe(true);
+  });
+});

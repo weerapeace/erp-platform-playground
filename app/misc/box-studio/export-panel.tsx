@@ -2,11 +2,11 @@
 
 /**
  * 📦 Box Studio — ส่งออก · เวอร์ชัน · ผลทดลอง
- *   ไฟล์ผลิต (SVG/PDF 1:1 · CSV) ปิดไว้จนกว่าค่าจะถูก · JSON/PNG ส่งออกได้เสมอ (ไว้สื่อสาร/เปิดแก้ต่อ)
+ *   ไฟล์ผลิต (SVG/PDF 1:1 · DXF แยกชั้น lib/box-production · CSV) ปิดไว้จนกว่าค่าจะถูก (DXF ต้องผ่านตรวจก่อนส่งร้านด้วย) · JSON/PNG ส่งออกได้เสมอ (ไว้สื่อสาร/เปิดแก้ต่อ)
  *   "ต้นแบบอย่างละหนึ่ง" กับ "ครบตามยอดผลิต" แยกกัน · โปรไฟล์ชื่อชั้น/สีเส้นของร้านทำบล็อก จำในเครื่องนี้
  *   ผลทดลอง: วัดจริง · ปัญหา · รูป (ImageAttachKeys ของกลาง) · ใช้ระยะก้นร่องที่วัดได้กับแผ่นกั้น · สถานะผู้ใช้ยืนยันเอง
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/auth";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
@@ -18,6 +18,8 @@ import { exportTable } from "@/lib/export";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { cleanDoc, generateParts, partRows, STATUS_LABEL, type BoxDoc, type Generated, type ProjectStatus, type TrialRecord } from "@/lib/box-studio";
 import { CSV_COLUMNS, cutListRows, DEFAULT_LAYERS, fileSlug, partSvg, sheetSvg, type LayerProfile } from "@/lib/box-studio-export";
+import { PROD_LAYERS, preflight, productionDxf, setDxf, type ProdLayer } from "@/lib/box-production";
+import { DEFAULT_BLEED, DEFAULT_SAFE } from "@/lib/box-artwork";
 import { fold3dSnapshot } from "./fold-3d";
 import { STATUS_CLS } from "./box-app";
 import { downloadText, fmtWhen, type ProjectVersion } from "./use-box-studio";
@@ -29,8 +31,10 @@ export function useLayerProfile(): [LayerProfile, (l: LayerProfile) => void] {
   return [l, (v) => { setL(v); try { localStorage.setItem(LAYER_KEY, JSON.stringify(v)); } catch { /* เต็ม */ } }];
 }
 
-export function ExportPanel({ doc, g, canExport, name, version, status }: {
+export function ExportPanel({ doc, g, canExport, name, version, status, onPreflight }: {
   doc: BoxDoc; g: Generated; canExport: boolean; name: string; version: number; status: ProjectStatus;
+  /** กด "ดูรายการ" ตรวจก่อนส่งร้าน → ไปแท็บข้อผิดพลาด */
+  onPreflight?: () => void;
 }) {
   const t = useT();
   const toast = useToast();
@@ -40,6 +44,12 @@ export function ExportPanel({ doc, g, canExport, name, version, status }: {
   const [layers, setLayers] = useLayerProfile();
   const [profileOpen, setProfileOpen] = useState(false);
   const base = `${fileSlug(name)}-v${version}`;
+  const pf = useMemo(() => preflight(g), [g]);
+  const pfErr = pf.filter((x) => x.level === "error").length, pfWarn = pf.length - pfErr;
+  const [dxfOn, setDxfOn] = useState<Record<ProdLayer, boolean>>({ CUT: true, CREASE: true, PERF: true, HALF: true, BLEED: true, SAFE: true, GLUE: true });
+  const prodOpts = { bleed: doc.artwork?.bleed ?? DEFAULT_BLEED, safe: doc.artwork?.safe ?? DEFAULT_SAFE, layers, include: dxfOn };
+  const dxfOk = canExport && !pfErr;
+  const dxfAll = () => run("dxf", () => downloadText(setDxf(g, mode, doc.quantity, prodOpts), `${base}-${mode === "prototype" ? "prototype" : `x${doc.quantity}`}.dxf`, "application/dxf"));
   const run = async (key: string, fn: () => Promise<void> | void) => {
     setBusy(key);
     try { await fn(); } catch (e) { toast.error(e instanceof Error ? e.message : t("ส่งออกไม่สำเร็จ", "Export failed")); }
@@ -76,6 +86,24 @@ export function ExportPanel({ doc, g, canExport, name, version, status }: {
         <button type="button" disabled={!canExport || !!busy} onClick={csv} className={btn}><Icon value="i:table" />{busy === "csv" ? "…" : t("CSV รายการตัด", "CSV cut list")}</button>
         <button type="button" disabled={!!busy} onClick={json} className={btn}><Icon value="i:braces" />JSON</button>
         <button type="button" disabled={!!busy} onClick={png} className={btn}><Icon value="i:photo" />{t("PNG ภาพพับ", "PNG preview")}</button>
+      </div>
+      <div className="space-y-1.5 rounded-lg border border-slate-200 p-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-slate-700">{t("ไฟล์ผลิต DXF (แยกชั้น)", "Production DXF (layered)")}</span>
+          {pfErr ? <button type="button" onClick={onPreflight} className="rounded bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-700 hover:underline">{t(`ตรวจก่อนส่งร้าน: ต้องแก้ ${pfErr}${pfWarn ? ` · เตือน ${pfWarn}` : ""}`, `Pre-flight: ${pfErr} to fix${pfWarn ? ` · ${pfWarn} warnings` : ""}`)}</button>
+            : pfWarn ? <button type="button" onClick={onPreflight} className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-800 hover:underline">{t(`ตรวจก่อนส่งร้าน: เตือน ${pfWarn}`, `Pre-flight: ${pfWarn} warnings`)}</button>
+            : <span className="flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700"><Icon value="i:circle-check" />{t("ตรวจก่อนส่งร้านผ่าน", "Pre-flight passed")}</span>}
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {PROD_LAYERS.map((x) => <button key={x.key} type="button" aria-pressed={dxfOn[x.key]} onClick={() => setDxfOn((v) => ({ ...v, [x.key]: !v[x.key] }))}
+            className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${dxfOn[x.key] ? "border-slate-300 bg-white" : "border-slate-200 text-slate-400 line-through"}`}>
+            <span className="inline-block h-2 w-2 rounded-full" style={{ background: x.color }} />{x.key === "CUT" ? layers.cutName : x.key === "CREASE" ? layers.creaseName : x.key} · {t(x.th, x.en)}</button>)}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" disabled={!dxfOk || !!busy} onClick={dxfAll} className={btn}><Icon value="i:file-vector" />{busy === "dxf" ? "…" : t("DXF ทั้งชุด", "DXF full set")}</button>
+          {g.parts.filter((p) => !p.material).map((p) => <button key={p.code} type="button" disabled={!dxfOk} onClick={() => downloadText(productionDxf([p], () => 1, prodOpts), `${base}-${p.code}.dxf`, "application/dxf")} className={btn}>{t(p.th, p.en)}</button>)}
+        </div>
+        <div className="text-[11px] text-slate-500">{t(`หน่วย มม. · ตกขอบ ${prodOpts.bleed} มม. · ระยะปลอดภัย ${prodOpts.safe} มม. (ตั้งได้ในโหมดใส่ลาย) · ปิดชั้นที่ร้านไม่ต้องการได้`, `Millimetres · bleed ${prodOpts.bleed} mm · safe ${prodOpts.safe} mm (set in Artwork mode) · switch off layers the shop does not need`)}</div>
       </div>
       <details className="rounded-md border border-slate-100 px-2 py-1 text-xs">
         <summary className="cursor-pointer text-slate-600">{t("SVG รายชิ้น", "SVG per part")}</summary>

@@ -44,8 +44,13 @@ export function buildSvg(placed: Placed[], w: number, h: number, opts: { margin?
   const W = round(w + 2 * m, 3), H = round(h + 2 * m, 3);
   const cut = placed.map((pl) => {
     const b = polyBounds(pl.part.outline), ox = pl.x - b.minX, oy = pl.y - b.minY;
-    return [pathD(pl.part.outline, ox, oy), ...(pl.part.holes ?? []).map((h) => pathD(h, ox, oy))].join(" ");
+    return [pathD(pl.part.outline, ox, oy), ...(pl.part.holes ?? []).map((h) => pathD(h, ox, oy)), ...(pl.part.lines ?? []).filter((l) => l.kind === "cut").map((l) => pathD([l.a, l.b], ox, oy, false))].join(" ");
   }).join(" ");
+  const extra = (kind: "perf" | "half") => placed.flatMap((pl) => {
+    const b = polyBounds(pl.part.outline);
+    return (pl.part.lines ?? []).filter((l) => l.kind === kind).map((l) => pathD([l.a, l.b], pl.x - b.minX, pl.y - b.minY, false));
+  }).join(" ");
+  const perf = extra("perf"), half = extra("half");
   const creases = placed.flatMap((pl) => {
     const b = polyBounds(pl.part.outline);
     return pl.part.creases.map((c) => pathD([c.a, c.b], pl.x - b.minX, pl.y - b.minY, false));
@@ -55,6 +60,8 @@ export function buildSvg(placed: Placed[], w: number, h: number, opts: { margin?
     + (opts.title ? `<title>${esc(opts.title)}</title>` : "")
     + `<g id="${safeId(L.cutName)}" fill="none" stroke="${L.cutColor}" stroke-width="${L.strokeWidth}"><path d="${cut}"/></g>`
     + (creases ? `<g id="${safeId(L.creaseName)}" fill="none" stroke="${L.creaseColor}" stroke-width="${L.strokeWidth}"><path d="${creases}"/></g>` : "")
+    + (perf ? `<g id="PERF" fill="none" stroke="#c026d3" stroke-width="${L.strokeWidth}"><path d="${perf}"/></g>` : "")
+    + (half ? `<g id="HALF" fill="none" stroke="#ea580c" stroke-width="${L.strokeWidth}"><path d="${half}"/></g>` : "")
     + `</svg>\n`;
 }
 

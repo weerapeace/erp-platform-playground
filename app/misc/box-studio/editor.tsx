@@ -21,7 +21,8 @@ import {
   type BoxDoc, type BoxParams, type Generated, type Issue, type ProjectStatus, type TrialRecord,
 } from "@/lib/box-studio";
 import { ParamsPanel } from "./params-panel";
-import { FlatView, type Selection } from "./flat-view";
+import { FlatView, type FlatMarker, type Selection } from "./flat-view";
+import { preflight } from "@/lib/box-production";
 import { Fold3D } from "./fold-3d";
 import { ExportPanel, ImportJsonButton, TrialsPanel, VersionsPanel } from "./export-panel";
 import { NestingPanel } from "./nesting-panel";
@@ -144,6 +145,10 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     return { g: ok && gen ? gen : lastGood.current, issues: iss, stale: !ok };
   }, [shown]);
   const errors = issues.filter((i) => i.level === "error"), warnings = issues.filter((i) => i.level === "warning");
+  // ตรวจก่อนส่งร้าน (เส้นเปิด · เส้นซ้ำ · ฯลฯ) — แสดงในแท็บข้อผิดพลาด กดชี้จุดบนแบบได้
+  const pf = useMemo(() => (stale ? [] : preflight(g)), [g, stale]);
+  const [marker, setMarker] = useState<FlatMarker>(null);
+  const pointAt = (part: string, at: [number, number] | null) => { setArtMode(false); setMarker((m) => ({ part, at, n: (m?.n ?? 0) + 1 })); if (phone) setMtab("flat"); };
   const lost = useMemo(() => lostDividers(shown), [shown]);
   const art = useArtworkEditor({ doc: shown, g, change, readOnly, extPanel: artMode ? sel.panel : null });
   const u = shown.displayUnit;
@@ -260,7 +265,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     </div>
   );
   const artTools = <ArtworkTools a={art} compact={phone} onUndo={undo} name={proj.name} version={proj.version} />;
-  const patternPanel = <FlatView doc={shown} g={g} stale={stale} sel={sel} onSelect={select} readOnly={readOnly}
+  const patternPanel = <FlatView doc={shown} g={g} stale={stale} sel={sel} onSelect={select} readOnly={readOnly} marker={marker}
     onParam={(k, v) => change((d) => ({ ...d, parameters: { ...d.parameters, [k]: v } }))}
     onPositions={(pos) => change((d) => ({ ...d, options: { ...d.options, dividerPositionsFromFront: pos } }))}
     onGrid={(patch) => change((d) => ({ ...d, options: { ...d.options, ...patch } }))}
@@ -314,7 +319,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
 
   const issuesList = (
     <div className="space-y-1 text-xs">
-      {!issues.length && !lost.length && <div className="flex items-center gap-1.5 text-emerald-700"><Icon value="i:circle-check" />{t("ไม่พบข้อผิดพลาด ส่งออกไฟล์ผลิตได้", "No problems — production files are ready")}</div>}
+      {!issues.length && !lost.length && !pf.length && <div className="flex items-center gap-1.5 text-emerald-700"><Icon value="i:circle-check" />{t("ไม่พบข้อผิดพลาด ส่งออกไฟล์ผลิตได้", "No problems — production files are ready")}</div>}
       {lost.map((x) => (
         <div key={x.index} className="flex flex-wrap items-center gap-2 rounded-md bg-rose-50 px-2 py-1 text-rose-700">
           <Icon value="i:alert-triangle" /> {t(`แผ่นกั้น #${x.index + 1} ที่ ${x.from} มม. ไม่มีร่องแล้ว`, `Divider #${x.index + 1} at ${x.from} mm lost its slot`)}
@@ -328,12 +333,20 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
           {i.field && i.field !== "positions" && <button type="button" onClick={() => jump(i.field)} className="shrink-0 rounded border border-current px-1.5 py-0.5 text-[11px]">{t("ไปแก้", "Go fix")}</button>}
         </div>
       ))}
+      {pf.length > 0 && <div className="pt-1 text-[11px] font-medium text-slate-600">{t("ตรวจก่อนส่งร้าน", "Pre-flight check")}</div>}
+      {pf.map((i, k) => (
+        <div key={`pf${k}`} className={`flex items-start gap-2 rounded-md px-2 py-1 ${i.level === "error" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>
+          <Icon value={i.level === "error" ? "i:circle-x" : "i:alert-triangle"} />
+          <span className="flex-1">{i.level === "error" ? t("ต้องแก้: ", "Fix: ") : t("เตือน: ", "Warning: ")}{t(i.th, i.en)}</span>
+          {i.at && <button type="button" onClick={() => pointAt(i.part, i.at)} className="flex shrink-0 items-center gap-0.5 rounded border border-current px-1.5 py-0.5 text-[11px]"><Icon value="i:target" />{t("ชี้จุด", "Show")}</button>}
+        </div>
+      ))}
     </div>
   );
 
   const exportBox = (
     <div className="space-y-3">
-      <ExportPanel doc={shown} g={g} canExport={!stale && !lost.length} name={proj.name} version={proj.version} status={proj.status} />
+      <ExportPanel doc={shown} g={g} canExport={!stale && !lost.length} name={proj.name} version={proj.version} status={proj.status} onPreflight={() => { if (phone) setMtab("export"); else setBtab("issues"); }} />
       {hasArtwork(shown.artwork) && <div className="rounded-lg border border-slate-200 p-2"><div className="mb-1 text-xs font-semibold text-slate-700">{t("ลายบนกล่อง", "Box artwork")}</div><ArtworkExportButtons a={art} name={proj.name} version={proj.version} /></div>}
       {canEdit && !viewing && <ImportJsonButton onDoc={(d) => { change(() => d); toast.success(t("นำเข้าแล้ว — ตรวจแล้วกดบันทึก", "Imported — review and save")); }} />}
     </div>
@@ -347,7 +360,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
 
   const bottomTabs: { k: BottomTab; th: string; en: string; badge?: number; tone?: string }[] = [
     { k: "summary", th: "สรุปและรายการชิ้น", en: "Summary and parts" },
-    { k: "issues", th: "ข้อผิดพลาด", en: "Problems", badge: errors.length + warnings.length + lost.length, tone: errors.length || lost.length ? "bg-rose-500" : "bg-amber-500" },
+    { k: "issues", th: "ข้อผิดพลาด", en: "Problems", badge: errors.length + warnings.length + lost.length + pf.length, tone: errors.length || lost.length || pf.some((x) => x.level === "error") ? "bg-rose-500" : "bg-amber-500" },
     { k: "export", th: "ส่งออก", en: "Export" },
     { k: "nest", th: "จัดแผ่น · ต้นทุน", en: "Sheet · Cost" },
     { k: "trials", th: "ผลทดลอง", en: "Trials", badge: proj.trials.length, tone: "bg-slate-400" },
