@@ -16,6 +16,7 @@ import { layoutParts } from "@/lib/box-studio-export";
 import { materialLook, type MaterialLook } from "@/lib/box-texture";
 import { TopView } from "./top-view";
 import { GridTopView } from "./grid-top-view";
+import { crossDividerLines } from "@/lib/box-templates/divider";
 
 export type Layers = { cut: boolean; crease: boolean; glue: boolean; dims: boolean; labels: boolean; flute: boolean };
 export const DEFAULT_LAYERS_VIEW: Layers = { cut: true, crease: true, glue: true, dims: true, labels: true, flute: false };
@@ -58,7 +59,9 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, o
   const L = (n: number) => `${toDisplay(n, u)}`;
 
   const kit = isKit(doc.templateId);
-  const hasTop = !kit || doc.templateId === "grid-tray";
+  const isCross = doc.templateId === "cross-divider";
+  const hasTop = !kit || doc.templateId === "grid-tray" || isCross;
+  const crossLines = useMemo(() => (isCross ? crossDividerLines(doc) : null), [isCross, doc]);
   const tabs = [
     { k: "body" as const, th: doc.templateId === "drawer-box" ? "ปลอกนอก" : "ตัวกล่อง", en: doc.templateId === "drawer-box" ? "Sleeve" : "Body" },
     { k: "parts" as const, th: "ชิ้นอื่น", en: "Other parts" },
@@ -87,7 +90,7 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, o
         </PanZoom>}
         {tab === "parts" && <OtherParts g={g} doc={doc} layers={layers} sel={sel} onSelect={onSelect} L={L} marker={marker} />}
         {tab === "top" && hasTop && (kit
-          ? <GridTopView doc={doc} readOnly={readOnly || stale} onGrid={onGrid} />
+          ? <GridTopView doc={doc} readOnly={readOnly || stale} onGrid={onGrid} {...(crossLines ?? {})} />
           : <TopView doc={doc} g={g} readOnly={readOnly || stale} onPositions={onPositions} lostIdx={lostIdx} />)}
       </div>
       <div className="flex flex-wrap gap-3 border-t border-slate-100 px-3 py-1 text-[11px] text-slate-500">

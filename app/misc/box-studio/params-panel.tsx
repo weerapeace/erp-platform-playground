@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useWheelNumber } from "@/components/range-input";
 import { isScalable, scaleDoc, scaleDocTo } from "@/lib/box-scale";
+import { suggestCells } from "@/lib/box-templates/divider";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import {
@@ -254,7 +255,8 @@ function KitParams({ doc, onChange, issues, focusField, readOnly, onReset, scale
         return <label key={x.key} className="flex items-center gap-2 px-1 text-xs"><input type="checkbox" className={chk} disabled={readOnly || blocked} checked={isOn(x.key) && !blocked} onChange={(e) => setOn(x.key, e.target.checked)} /> {t(x.th, x.en)}</label>;
       })}
       {g === "size" && <ScaleBar lock={scaleLock} onLock={(v) => onScaleLock?.(v)} onScale={(r) => onChange((d) => scaleDoc(d, r))} readOnly={readOnly} />}
-      {g === "size" && <div className="flex items-center gap-1 px-1 pb-1 text-[11px]">
+      {g === "size" && id === "cross-divider" && <div className="px-1 pb-1 text-[11px] text-slate-500">{t(`กรอกขนาดด้านในของกล่องที่มีอยู่ · ระบบเว้นจากผนังให้ ${L(paramOf(p, "clear"))} ${ul}/ด้าน (ตั้งได้ที่ “ช่องแบ่ง”)`, `Enter the inside size of your existing box · the dividers stop ${L(paramOf(p, "clear"))} ${ul} short of each wall (set in “Cells”)`)}</div>}
+      {g === "size" && id !== "cross-divider" && <div className="flex items-center gap-1 px-1 pb-1 text-[11px]">
         <span className="text-slate-500">{t("กรอกเป็น", "Enter as")}</span>
         {([["inner", "ด้านใน", "Inside"], ["outer", "ด้านนอก", "Outside"], ["crease", "แนวรอยพับ", "Crease"]] as const).map(([m, th, en]) => (
           <button key={m} type="button" disabled={readOnly} onClick={() => setO({ sizeMode: m })}
@@ -267,6 +269,8 @@ function KitParams({ doc, onChange, issues, focusField, readOnly, onReset, scale
       {!hidden && keys.filter((k) => !(k === "filmOverlap" && !o.film)).map(field)}
       {g === "drawer" && id === "drawer-box" && <div className="px-1 text-[11px] text-slate-500">{t(`ลิ้นชัก ${L(ds.W)} × ${L(ds.D)} × ${L(ds.H)} ${ul} (คำนวณจากปลอก · เผื่อด้านละ ${L(p.slideClear)})`, `Drawer ${L(ds.W)} × ${L(ds.D)} × ${L(ds.H)} ${ul} (from the sleeve, ${L(p.slideClear)} per side)`)}</div>}
       {g === "pull" && !hidden && <div className="px-1 text-[11px] text-slate-500">{t("รูอยู่กลางผนังหน้า ในช่วงขอบล่างหน้าต่าง", "Slots sit centered in the bottom margin of the window")}</div>}
+      {g === "cells" && id === "cross-divider" && <ItemCellHelper doc={doc} readOnly={readOnly} onChange={onChange} />}
+      {g === "cells" && id === "cross-divider" && <div className="px-1 text-[11px] text-slate-500">{t("ลากเส้นแบ่งให้ช่องไม่เท่ากันได้ในแท็บ “ผังช่อง (มุมบน)”", "Drag the lines for uneven cells in the “Grid plan (top)” tab")}</div>}
       {g === "grid" && <>
         <CellEditor title={t("แนวกว้าง (ซ้าย→ขวา)", "Across (left→right)")} inner={inner.W} centers={o.gridX} dt={p.dividerT} unit={u} readOnly={readOnly}
           error={msg("gridX", "error") ?? msg("gridX", "warning")} onChange={(v) => setO({ gridX: v })} idp="gx" />
@@ -349,6 +353,36 @@ function CellEditor({ title, inner, centers, dt, unit, readOnly, error, onChange
             <span className={`pr-2 text-right tabular-nums ${w < 10 ? "text-rose-600" : "text-slate-700"}`}>{toDisplay(round(w, 2), unit)} <span className="text-[10px] text-slate-400">{unit}</span></span>
           </div>)}
       {error && <div className="px-1 text-[11px] text-rose-600">{error}</div>}
+    </div>
+  );
+}
+
+/** คำนวณช่องจากของที่จะใส่ (แผ่นกั้นไขว้): ขนาดของ ก×ย + จำนวน → เสนอ คอลัมน์×แถว ที่พอดีกล่อง (สูตร suggestCells ใน lib/box-templates/divider) */
+function ItemCellHelper({ doc, readOnly, onChange }: { doc: BoxDoc; readOnly: boolean; onChange: (fn: (d: BoxDoc) => BoxDoc) => void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [a, setA] = useState(""), [b, setB] = useState(""), [n, setN] = useState("");
+  const p = doc.parameters;
+  const sug = suggestCells(p.W, p.D, p.t, { a: Number(a), b: Number(b), n: Number(n) });
+  const inp = "h-7 w-16 rounded border border-slate-200 px-1.5 text-right text-xs tabular-nums focus:border-indigo-400 focus:outline-none";
+  return (
+    <div className="mx-1 rounded-md border border-slate-200 p-1.5 text-xs">
+      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center gap-1 text-left text-slate-700"><Icon value="i:calculator" />{t("คำนวณช่องจากของที่จะใส่", "Work out cells from what goes in")}<Icon value={open ? "i:chevron-up" : "i:chevron-down"} /></button>
+      {open && <div className="space-y-1.5 pt-1.5">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-slate-500">{t("ของชิ้นละ", "Each item")}</span>
+          <input className={inp} inputMode="decimal" value={a} onChange={(e) => setA(e.target.value)} aria-label={t("ยาว", "Length")} placeholder="60" />×
+          <input className={inp} inputMode="decimal" value={b} onChange={(e) => setB(e.target.value)} aria-label={t("กว้าง", "Width")} placeholder="40" /><span className="text-slate-400">{t("มม.", "mm")}</span>
+        </div>
+        <div className="flex items-center gap-1"><span className="text-slate-500">{t("จำนวน (ชิ้นละช่อง)", "How many (one per cell)")}</span><input className={inp} inputMode="numeric" value={n} onChange={(e) => setN(e.target.value)} placeholder="6" /></div>
+        {sug ? <div className={`rounded px-1.5 py-1 ${sug.fits ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+          {sug.fits
+            ? t(`แนะนำ ${sug.cols} × ${sug.rows} ช่อง · ช่องละ ~${sug.cellL} × ${sug.cellW} มม.`, `Suggest ${sug.cols} × ${sug.rows} cells · ~${sug.cellL} × ${sug.cellW} mm each`)
+            : t(`กล่องนี้ใส่ได้สูงสุด ${sug.cols * sug.rows} ช่อง (${sug.cols} × ${sug.rows}) — ไม่พอ ${Math.round(Number(n))} ชิ้น`, `This box fits at most ${sug.cols * sug.rows} cells (${sug.cols} × ${sug.rows}) — not enough for ${Math.round(Number(n))}`)}
+          <button type="button" disabled={readOnly} onClick={() => onChange((d) => ({ ...d, parameters: { ...d.parameters, cols: sug.cols, rows: sug.rows } as BoxDoc["parameters"], options: { ...d.options, gridX: [], gridZ: [] } }))}
+            className="ml-2 rounded border border-current px-1.5 py-0.5 text-[11px] disabled:opacity-40">{t("ใช้", "Use")}</button>
+        </div> : <div className="text-[11px] text-slate-400">{t("กรอกขนาดของและจำนวน แล้วระบบเสนอจำนวนช่อง (เผื่อหลวม 2 มม.)", "Enter the item size and count to get a cell layout (2 mm clearance)")}</div>}
+      </div>}
     </div>
   );
 }

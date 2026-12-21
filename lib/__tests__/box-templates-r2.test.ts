@@ -1,6 +1,7 @@
 /** Box Studio รอบ 2 — ขนาดชิ้นต่อแบบ · เส้นตัดปิด · พับ 0/50/100% (เทสต์รวมทุกแบบอยู่ใน box-templates.test.ts) */
 import { describe, expect, it } from "vitest";
-import { apply4, checkGeometry, generateParts, kitScene, templateDoc, validateParameters } from "@/lib/box-studio";
+import { apply4, checkGeometry, generateParts, kitScene, round, templateDoc, validateParameters } from "@/lib/box-studio";
+import { cellWidths, dividerCenters, equalCenters, suggestCells } from "@/lib/box-templates/divider";
 import { getTemplate } from "@/lib/box-templates";
 
 const body = (id: string) => { const d = templateDoc(id); return { d, g: generateParts(d) }; };
@@ -57,6 +58,26 @@ describe("ชุด 2", () => {
     expect(g.parts.length).toBe(1); expect(g.parts[0].perSet).toBe(3);
     (d.parameters as Record<string, number>).cols = 12; (d.parameters as Record<string, number>).rows = 12; d.parameters.W = 100;
     expect(validateParameters(d).some((x) => x.level === "error" && x.field === "cols")).toBe(true);
+  });
+  it("แผ่นกั้นไขว้ ช่องไม่เท่า: ร่องตามเส้นที่ลาก · จำนวนไม่ตรง = แบ่งเท่า", () => {
+    const d = templateDoc("cross-divider"); const p = d.parameters;
+    d.options.gridX = [60, 200]; d.options.gridZ = [70, 140];
+    const g = generateParts(d);
+    const long = g.parts[0], slotXs = long.outline.filter((q) => q[1] === 0).map((q) => q[0]);
+    expect(slotXs).toContain(60 - 1 - Math.max(p.t + 0.5, 1) / 2);
+    expect(dividerCenters({ L: 300, Wd: 200, Hd: 150, t: 3, cols: 3, rows: 3, clear: 1, xs: [60] }).xs).toEqual(equalCenters(300, 3, 3));
+    expect(cellWidths(300, [60, 200], 3)).toEqual([58.5, 137, 98.5]);
+  });
+  it("แผ่นกั้นไขว้: รอยเว้านิ้ว + ถาดชั้นบน (แผ่นกั้นเตี้ยลง) · แนะนำช่องจากของ", () => {
+    const d = templateDoc("cross-divider"); const P = d.parameters as Record<string, number>;
+    P.finger = 10; P.trayH = 40;
+    const g = generateParts(d);
+    expect(validateParameters(d).filter((x) => x.level === "error")).toEqual([]);
+    expect(g.parts.some((x) => x.code === "tray")).toBe(true);
+    expect(g.parts[0].h).toBe(round(P.H - 40 - P.t - 1, 2));
+    expect(g.parts[0].outline.length).toBeGreaterThan(4 + 4 * 2 + 3 * 10);
+    expect(suggestCells(300, 200, 3, { a: 60, b: 40, n: 6 })).toMatchObject({ cols: 3, rows: 2, fits: true });
+    expect(suggestCells(100, 100, 3, { a: 60, b: 60, n: 6 })?.fits).toBe(false);
   });
   it("ตัวเสริมแผ่นกั้นในกล่องทรงปลอก: คำนวณจากด้านในกล่อง", () => {
     const d = templateDoc("fefco-0204"); d.options.flags.div = true;

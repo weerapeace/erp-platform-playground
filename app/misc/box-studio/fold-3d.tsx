@@ -15,41 +15,22 @@ import { Icon } from "@/components/icon";
 import { loadThree, type Three } from "@/lib/three-loader";
 import {
   bMatrices, bodyMatrices, currentPhase, foldAngles, flat3, isKit, kitScene, mul4, phasesFor, placeMatrices, tr4, apply4,
-  type BoxDoc, type Generated, type Mat4, type Part, type PartCode, type Pt,
+  type BoxDoc, type Generated, type Mat4, type Part, type PartCode,
 } from "@/lib/box-studio";
 import type { Selection } from "./flat-view";
 import { useArtwork3D } from "./artwork-3d";
 import { lookCanvas, materialLook } from "@/lib/box-texture";
+import { COLORS, slabGeometry, TEX_MM, TEXTURED } from "./box-thumb-3d";
 
 /** ภาพ 3D ปัจจุบัน (PNG) สำหรับส่งออก/ใส่หน้าแรก PDF — null = ยังไม่เปิด 3D */
 export const fold3dSnapshot: { current: null | (() => string | null) } = { current: null };
 
-/** ชิ้นที่ใช้ลายผิววัสดุ (ชิ้นเสริม A/B/C · ปีกกาว · แผ่นใส คงสีเดิมไว้แยกให้เห็น) */
-const TEXTURED = new Set(["body", "lid", "drawer", "rail", "divider"]);
-const TEX_MM = 60;
-const COLORS: Record<string, number> = { body: 0xd9b98a, flap: 0x7cc36a, rail: 0xb8935e, divider: 0xf1e3c8, A: 0x93c5fd, B: 0xc4b5fd, C: 0xa5b4fc, sel: 0x6366f1, lid: 0xc9a46e, drawer: 0xe6c99a, film: 0xbae6fd };
 const EXPLODE_DIR: Record<string, [number, number, number]> = {
   back: [0, 0, -1], front: [0, 0, 1], left: [-1, 0, 0], right: [1, 0, 0],
   flapBL: [0.5, 0, -1], flapBR: [-0.5, 0, -1], flapFL: [0.5, 0, 1], flapFR: [-0.5, 0, 1],
 };
 
-type Rig = { T: Three; renderer: Three; scene: Three; camera: Three; root: Three; th: number; ph: number; dist: number; raycaster: Three };
-
-/** รูปแผง 2D → geometry หนา t (แผ่นราบอยู่ระนาบ XZ · ความหนา +Y) */
-function slabGeometry(T: Three, pts: Pt[], t: number, ox = 0, oy = 0, holes: Pt[][] = []) {
-  const shape = new T.Shape();
-  pts.forEach(([x, y], i) => (i ? shape.lineTo(x - ox, y - oy) : shape.moveTo(x - ox, y - oy)));
-  shape.closePath();
-  for (const h of holes) {
-    const path = new T.Path();
-    h.forEach(([x, y], i) => (i ? path.lineTo(x - ox, y - oy) : path.moveTo(x - ox, y - oy)));
-    path.closePath();
-    shape.holes.push(path);
-  }
-  const geo = new T.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
-  geo.applyMatrix4(new T.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1));   // (sx,sy,sz) → (sx,sz,sy)
-  return geo;
-}
+type Rig = { T: Three; renderer: Three; scene: Three; camera: Three; root: Three; hemi: Three; sun: Three; amb: Three; th: number; ph: number; dist: number; raycaster: Three };
 
 export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: {
   doc: BoxDoc; g: Generated; pct: number; explode: boolean; inside: boolean;
@@ -60,6 +41,9 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
   const rig = useRef<Rig | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  // ตัวเลือกการแสดง (จำในเครื่องนี้): แสงเท่ากันทุกด้าน · สีแยกชิ้น เปิด/ปิด
+  const [even, setEven] = useLocalFlag("box-studio:3d-even", false);
+  const [colors, setColors] = useLocalFlag("box-studio:3d-colors", true);
   const cbSel = useRef(onSelect); cbSel.current = onSelect;
 
   const render = () => {
@@ -87,11 +71,12 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
       el.appendChild(renderer.domElement);
       const scene = new T.Scene();
       const camera = new T.PerspectiveCamera(35, (el.clientWidth || 400) / (el.clientHeight || 300), 1, 20000);
-      scene.add(new T.HemisphereLight(0xffffff, 0x9a8f80, 0.85));
+      const hemi = new T.HemisphereLight(0xffffff, 0x9a8f80, 0.85); scene.add(hemi);
+      const amb = new T.AmbientLight(0xffffff, 0); scene.add(amb);   // ใช้ตอน "แสงเท่ากันทุกด้าน"
       const sun = new T.DirectionalLight(0xffffff, 0.55); sun.position.set(300, 600, 400); scene.add(sun);
       const grid = new T.GridHelper(1200, 24, 0xe2e8f0, 0xeef2f7); grid.position.y = -6; scene.add(grid);
       const root = new T.Group(); scene.add(root);
-      rig.current = { T, renderer, scene, camera, root, th: 0.75, ph: 1.05, dist: 900, raycaster: new T.Raycaster() };
+      rig.current = { T, renderer, scene, camera, root, hemi, sun, amb, th: 0.75, ph: 1.05, dist: 900, raycaster: new T.Raycaster() };
       fold3dSnapshot.current = () => { renderRef.current(); try { return renderer.domElement.toDataURL("image/png"); } catch { return null; } };
 
       // หมุน/ซูม/คลิกเลือก
@@ -138,7 +123,7 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
   useEffect(() => () => { texRef.current?.dispose(); }, []);
   const meshes = useRef<{ obj: Three; kind: "body" | "place" | "B" | "kit"; id: string; code?: PartCode; index?: number }[]>([]);
   const kit = isKit(doc.templateId);
-  const geoKey = JSON.stringify([doc.material, doc.templateId, doc.options.window, doc.options.film, doc.options.lid, doc.options.pullHoles, doc.options.gridX, doc.options.gridZ, doc.parameters, doc.options.rails, doc.options.dividers, doc.options.railLayersPerSide, doc.options.reinforcements, doc.options.dividerPositionsFromFront.length, doc.options.spareDividers, g.divider?.width]);
+  const geoKey = JSON.stringify([colors, doc.material, doc.templateId, doc.options.window, doc.options.film, doc.options.lid, doc.options.pullHoles, doc.options.gridX, doc.options.gridZ, doc.parameters, doc.options.rails, doc.options.dividers, doc.options.railLayersPerSide, doc.options.reinforcements, doc.options.dividerPositionsFromFront.length, doc.options.spareDividers, g.divider?.width]);
   useEffect(() => {
     const r = rig.current; if (!r || !ready) return;
     const T = r.T, p = doc.parameters;
@@ -153,7 +138,8 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
     const mat = (c: number) => c === 0xffffff
       ? new T.MeshLambertMaterial({ color: c, map: tex, side: T.DoubleSide, transparent: true, opacity: 1 })
       : new T.MeshLambertMaterial({ color: c, side: T.DoubleSide, transparent: true, opacity: 1 });
-    const tone = (key: string) => (TEXTURED.has(key) ? 0xffffff : COLORS[key] ?? 0xffffff);
+    // ปิดสี = ทุกชิ้นเป็นเนื้อกระดาษ (แผ่นใสยังโปร่งให้เห็น)
+    const tone = (key: string) => (!colors && key !== "film" ? 0xffffff : TEXTURED.has(key) ? 0xffffff : COLORS[key] ?? 0xffffff);
     const edges = (geo: Three, obj: Three) => { const e = new T.LineSegments(new T.EdgesGeometry(geo, 30), new T.LineBasicMaterial({ color: 0x6b5a45 })); e.userData.edge = true; obj.add(e); };
     const add = (geo: Three, color: number, pick: string, meta: Omit<(typeof meshes.current)[number], "obj">) => {
       const m = new T.Mesh(geo, mat(color)); m.matrixAutoUpdate = false; m.userData.pick = pick; m.userData.base = color; edges(geo, m);
@@ -162,14 +148,14 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
     if (kit) {
       // แบบชุดใหม่: geometry ตามรูปแผงบนกระดาษ (ตำแหน่ง/มุมมาจาก kitScene ทุกเฟรม)
       for (const pc of kitScene(doc, g, 100)) {
-        const color = pc.tone === "flap" ? COLORS.flap : tone(pc.tone);
+        const color = pc.tone === "flap" ? (colors ? COLORS.flap : 0xffffff) : tone(pc.tone);
         add(slabGeometry(T, pc.poly, pc.thick, 0, 0, pc.holes), color, pc.pick, { kind: "kit", id: pc.key, code: pc.code });
       }
       renderRef.current();
       return;
     }
     // ตัวกล่อง: geometry ในพิกัดโลกตอนราบ (x−cx, y−cy)
-    for (const pn of g.body.panels) add(slabGeometry(T, pn.poly, p.t, g.geo.cx, g.geo.cy), pn.id.startsWith("flap") ? COLORS.flap : tone("body"), pn.id, { kind: "body", id: pn.id });
+    for (const pn of g.body.panels) add(slabGeometry(T, pn.poly, p.t, g.geo.cx, g.geo.cy), pn.id.startsWith("flap") && colors ? COLORS.flap : tone("body"), pn.id, { kind: "body", id: pn.id });
     // ชิ้นอื่น (local u,v)
     const partBy = new Map<PartCode, Part>(g.parts.map((x) => [x.code, x]));
     for (const pl of placeMatrices(doc, g, 100)) {
@@ -177,7 +163,7 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
       add(slabGeometry(T, part.outline, p.t), tone(pl.code), pl.code, { kind: "place", id: `${pl.code}-${pl.index}`, code: pl.code, index: pl.index });
     }
     const B = partBy.get("B");
-    if (B) for (const pn of B.panels) add(slabGeometry(T, pn.poly, p.t), COLORS.B, "B", { kind: "B", id: pn.id });
+    if (B) for (const pn of B.panels) add(slabGeometry(T, pn.poly, p.t), colors ? COLORS.B : 0xffffff, "B", { kind: "B", id: pn.id });
     renderRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geoKey, ready]);
@@ -250,6 +236,13 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
     renderRef.current();
   }, [doc, g, pct, explode, inside, sel, ready, geoKey]);
 
+  // แสงเท่ากันทุกด้าน = แสงรอบตัวอย่างเดียว (ทุกด้านสว่างเท่ากัน ดูสี/ลายชัด) · ปกติ = แสงฟ้า+แดดเฉียง เห็นมิติ
+  useEffect(() => {
+    const r = rig.current; if (!r || !ready) return;
+    r.hemi.intensity = even ? 0 : 0.85; r.sun.intensity = even ? 0 : 0.55; r.amb.intensity = even ? 1 : 0;
+    renderRef.current();
+  }, [even, ready]);
+
   const preset = (k: "front" | "side" | "top" | "iso") => {
     const r = rig.current; if (!r) return;
     if (k === "front") { r.th = 0; r.ph = Math.PI / 2 - 0.02; }
@@ -273,12 +266,14 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
           ))}
         </div>
         <div className="absolute right-2 top-2 flex gap-1">
+          <button type="button" aria-pressed={even} onClick={() => setEven(!even)} title={t("แสงเท่ากันทุกด้าน (ไม่มีเงา ดูสี/ลายชัด)", "Even light on every side (no shading)")} className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] hover:bg-white ${even ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white/90"}`}><Icon value="i:sun" /><span className="hidden sm:inline">{t("แสงเท่ากัน", "Even light")}</span></button>
+          <button type="button" aria-pressed={colors} onClick={() => setColors(!colors)} title={t("สีแยกชิ้น (ปีกกาว ราง ชิ้นเสริม) — ปิด = เป็นสีกระดาษทั้งหมด", "Part colours (flaps, rails, reinforcements) — off = all board colour")} className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] hover:bg-white ${colors ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white/90"}`}><Icon value="i:palette" /><span className="hidden sm:inline">{colors ? t("สีชิ้น: เปิด", "Colours: on") : t("สีชิ้น: ปิด", "Colours: off")}</span></button>
           <button type="button" onClick={() => zoom(0.85)} className="rounded border border-slate-200 bg-white/90 px-1.5 py-0.5 hover:bg-white" aria-label={t("ซูมเข้า", "Zoom in")}><Icon value="i:zoom-in" /></button>
           <button type="button" onClick={() => zoom(1.18)} className="rounded border border-slate-200 bg-white/90 px-1.5 py-0.5 hover:bg-white" aria-label={t("ซูมออก", "Zoom out")}><Icon value="i:zoom-out" /></button>
         </div>
         <div className="pointer-events-none absolute bottom-2 left-2 right-2 flex flex-wrap items-end justify-between gap-2 text-[11px]">
           <span className="rounded bg-white/90 px-1.5 py-0.5 text-slate-700">{Math.round(pct)}% · {t(ph.th, ph.en)}</span>
-          <span className="rounded bg-white/90 px-1.5 py-0.5 text-slate-500">
+          {colors && <span className="rounded bg-white/90 px-1.5 py-0.5 text-slate-500">
             <span className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#7cc36a]" />{t("ปีกกาว (ด้านใน)", "Glue flaps (inside)")}
             {kit ? <>
               {doc.templateId !== "drawer-box" && (doc.templateId === "lid-box" || doc.options.lid) && <><span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#c9a46e]" />{t("ฝา", "Lid")}</>}
@@ -289,9 +284,16 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
             <span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#b8935e]" />{t("ราง (ด้านใน)", "Rails (inside)")}
             <span className="mx-1 ml-2 inline-block h-2 w-2 rounded-sm bg-[#93c5fd]" />{t("A/C (ด้านนอก)", "A/C (outside)")}
             </>}
-          </span>
+          </span>}
         </div>
       </>}
     </div>
   );
+}
+
+/** สวิตช์เปิด/ปิดที่จำในเครื่องนี้ (localStorage) */
+function useLocalFlag(key: string, init: boolean): [boolean, (v: boolean) => void] {
+  const [v, setV] = useState(init);
+  useEffect(() => { try { const s = localStorage.getItem(key); if (s === "1" || s === "0") setV(s === "1"); } catch { /* ไม่มี */ } }, [key]);
+  return [v, (x) => { setV(x); try { localStorage.setItem(key, x ? "1" : "0"); } catch { /* เต็ม */ } }];
 }

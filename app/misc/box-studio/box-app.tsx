@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { BOX_STUDIO_EDIT, BOX_STUDIO_VIEW, STATUS_LABEL, templateMeta } from "@/lib/box-studio";
 import dynamic from "next/dynamic";
 import { bsCall, fmtWhen, useProjectList, type ProjectFull, type ProjectListRow } from "./use-box-studio";
+import { Box3DThumb } from "./box-thumb-3d";
 
 // โหลดเมื่อใช้จริง (หน้ารายการเบาลง): แท็บคลังแบบ · ตัวแก้แบบ
 const LibraryTab = dynamic(() => import("./library-tab").then((m) => m.LibraryTab), { ssr: false, loading: () => <LoadingState variant="cards" /> });
@@ -185,7 +186,7 @@ export function BoxStudioApp() {
             {rows.rows.map((r) => (
               <div key={r.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-3">
                 <button type="button" disabled={tab === "trash"} onClick={() => go(r.id)} className="mb-2 block text-left">
-                  <MiniBox size={r.size} />
+                  <Box3DThumb doc={r.thumb} h={150} fallback={<MiniBox size={r.size} />} />
                   <div className="mt-2 flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-medium text-slate-800">{r.name}</span>
                     <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${STATUS_CLS[r.status]}`}>{t(STATUS_LABEL[r.status].th, STATUS_LABEL[r.status].en)}</span>
@@ -231,11 +232,11 @@ export function BoxStudioApp() {
 
 /** ภาพข้างกล่องย่อบนการ์ด (สัดส่วนจริง หน้าเตี้ย หลังสูง) */
 function MiniBox({ size }: { size: ProjectListRow["size"] }) {
-  if (!size) return <div className="h-24 rounded-lg bg-slate-50" />;
+  if (!size) return <div className="h-full rounded-lg bg-slate-50" />;
   const k = Math.min(200 / (size.D || 1), 80 / (size.H || 1));
   const d = size.D * k, h = size.H * k, f = size.F * k;
   return (
-    <div className="flex h-24 items-center justify-center rounded-lg bg-slate-50">
+    <div className="flex h-full items-center justify-center rounded-lg bg-slate-50">
       <svg width={d + 8} height={h + 8} viewBox={`-4 -4 ${d + 8} ${h + 8}`} aria-hidden>
         <polygon points={`0,0 ${d * 0.42},0 ${d},${h - f} ${d},${h} 0,${h}`} fill="#e9d8bd" stroke="#8a6a3d" strokeWidth={1.5} />
       </svg>

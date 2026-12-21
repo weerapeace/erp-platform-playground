@@ -36,6 +36,7 @@ import { ArtworkCanvas } from "./artwork-canvas";
 import { ArtworkTools } from "./artwork-tools";
 import { ArtworkExportButtons } from "./artwork-export";
 import { hasArtwork } from "@/lib/box-artwork";
+import { crossDividerGridPatch } from "@/lib/box-templates/divider";
 
 type MobileTab = "size" | "flat" | "3d" | "export";
 type BottomTab = "summary" | "issues" | "export" | "nest" | "trials" | "versions";
@@ -275,7 +276,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     scaleLock={scaleLock}
     onParam={(k, v, from) => change((d) => (from ? scaleDocTo(from, k, v) : { ...d, parameters: { ...d.parameters, [k]: v } }))}
     onPositions={(pos) => change((d) => ({ ...d, options: { ...d.options, dividerPositionsFromFront: pos } }))}
-    onGrid={(patch) => change((d) => ({ ...d, options: { ...d.options, ...patch } }))}
+    onGrid={(patch) => change((d) => (d.templateId === "cross-divider" ? crossDividerGridPatch(d, patch) : { ...d, options: { ...d.options, ...patch } }))}
     lostIdx={lost.map((x) => x.index)} />;
   const flatPanel = <div className="flex h-full min-h-0 flex-col">{modeBar}<div className="min-h-0 flex-1">{artMode ? <ArtworkCanvas a={art} /> : patternPanel}</div></div>;
   const foldPanel = (

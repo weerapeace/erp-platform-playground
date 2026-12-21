@@ -883,7 +883,7 @@ export function strapSlots(W: number, D: number, h: number, p: BoxParams): Rect[
 }
 
 /** ถาด (ฐาน + ผนัง 4 + ปีกกาว 4 บนผนังหน้า/หลัง) ผนังตรงสูง h · frontHoles = ช่องเจาะในผนังหน้า */
-function trayPart(code: PartCode, th: string, en: string, W: number, D: number, h: number, p: BoxParams, frontHoles: Pt[][] = [], note?: string): Part {
+export function trayPart(code: PartCode, th: string, en: string, W: number, D: number, h: number, p: BoxParams, frontHoles: Pt[][] = [], note?: string): Part {
   const { G, r } = p;
   const { x0, x1, y0, y1 } = trayGeo(W, D, h);
   const flapBL: Pt[] = [[x0, r], [x0 - G, 2 * r], [x0 - G, y0 - r], [x0, y0]];

@@ -21,6 +21,8 @@ export function projectListRow(row: Record<string, unknown>) {
     template_id: c.ok ? c.doc.templateId : rest.template_id,
     pieces, sheet, quantity: c.ok ? c.doc.quantity : 1,
     trial_count: Array.isArray(trials) ? trials.length : 0,
+    // ภาพย่อ 3D บนการ์ด: แบบไม่รวมลาย (ลายอาจใหญ่ · การ์ดไม่วาดลาย)
+    thumb: c.ok ? { ...c.doc, artwork: undefined } : null,
   };
 }
 

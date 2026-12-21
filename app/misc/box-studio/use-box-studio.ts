@@ -13,6 +13,8 @@ export type ProjectListRow = {
   id: string; name: string; owner_name: string | null; template_id: string; status: ProjectStatus; note: string | null; version: number;
   created_by: string | null; updated_by: string | null; is_active: boolean; created_at: string; updated_at: string; deleted_at: string | null;
   size: { W: number; D: number; F: number; H: number } | null; pieces: number; sheet: [number, number]; quantity: number; trial_count: number;
+  /** แบบไม่รวมลาย ไว้วาดภาพย่อ 3D บนการ์ด */
+  thumb?: BoxDoc | null;
 };
 export type ProjectVersion = { id: string; version: number; label: string | null; generator_version: string | null; created_by: string | null; created_at: string };
 export type ProjectFull = Omit<ProjectListRow, "size" | "pieces" | "sheet" | "quantity" | "trial_count"> & { doc: BoxDoc | null; trials: TrialRecord[]; versions: ProjectVersion[] };

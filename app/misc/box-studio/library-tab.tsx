@@ -8,6 +8,7 @@
  *   แบบของบริษัท (box_company_templates): แก้ชื่อ · ลบเข้าถังขยะ + ย้อนกลับ · กู้คืน · ลบถาวร (พิมพ์ชื่อ) · บันทึกจากตัวแก้แบบ (SaveCompanyTemplateModal)
  */
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
@@ -20,6 +21,7 @@ import { categories, libraryEntries, type LibraryEntry } from "@/lib/box-templat
 import { applyMaterial, materialOf, type BoxMaterial, type CompanyTemplate } from "@/lib/box-library";
 import { bsCall, useBoxMaterials, useCompanyTemplates } from "./use-box-studio";
 import { CompanyTemplateModal, inp, MaterialSelect, PatternThumb } from "./library-parts";
+import { Box3DThumb } from "./box-thumb-3d";
 
 type Card = { key: string; th: string; en: string; hintTh: string; hintEn: string; code: string | null; category: string; popular?: number; icon: string; doc: () => BoxDoc; company?: CompanyTemplate };
 
@@ -83,7 +85,7 @@ export function LibraryTab({ canEdit, onCreated, stamp }: { canEdit: boolean; on
           <span className="pointer-events-none absolute left-2 top-2 text-slate-400"><Icon value="i:search" /></span>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาแบบกล่อง เช่น ไปรษณีย์ · 0201 · ฝาครอบ", "Search box styles, e.g. mailer · 0201 · lid")} className={`${inp} pl-8`} />
         </div>
-        <a href="/misc/box-studio/materials" className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-600 hover:bg-slate-50"><Icon value="i:stack-2" />{t("ตารางวัสดุ", "Materials")}</a>
+        <Link href="/misc/box-studio/materials" className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-600 hover:bg-slate-50"><Icon value="i:stack-2" />{t("ตารางวัสดุ", "Materials")}</Link>
       </div>
       {!q.trim() && <ScrollTabs activeKey={cat} onChange={setCat} items={[
         { key: "popular", label: t("ยอดฮิต", "Popular"), icon: "star" },
@@ -133,7 +135,7 @@ function LibraryCard({ c, canEdit, onCreate, onEdit, onDelete }: { c: Card; canE
   const doc = useMemo(() => c.doc(), [c]);
   return (
     <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-3">
-      <PatternThumb doc={doc} />
+      <Box3DThumb doc={doc} h={120} fallback={<PatternThumb doc={doc} h={120} />} />
       <div className="mt-2 flex items-center gap-1.5 font-medium text-slate-800"><Icon value={c.icon} /><span className="min-w-0 flex-1 truncate">{t(c.th, c.en)}</span></div>
       <div className="line-clamp-2 min-h-[2.2em] text-[11px] text-slate-500">{t(c.hintTh, c.hintEn)}</div>
       <div className="mt-1 flex flex-wrap gap-1">

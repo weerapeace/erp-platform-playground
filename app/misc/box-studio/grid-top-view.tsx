@@ -14,17 +14,19 @@ import { PanZoom } from "./flat-view";
 
 type Axis = "x" | "z";
 
-export function GridTopView({ doc, readOnly, onGrid }: {
+export function GridTopView({ doc, readOnly, onGrid, inner: innerIn, dt: dtIn, lines }: {
   doc: BoxDoc; readOnly: boolean; onGrid: (patch: { gridX?: number[]; gridZ?: number[] }) => void;
+  /** แผ่นกั้นไขว้ (ใส่กล่องที่มีอยู่): ช่องใน = ขนาดด้านในกล่อง · ความหนาแผ่น = t · เส้นที่ใช้จริง (แบ่งเท่าเมื่อยังไม่ได้ลาก) */
+  inner?: { W: number; D: number }; dt?: number; lines?: { x: number[]; z: number[] };
 }) {
   const t = useT();
   const p = doc.parameters, o = doc.options;
-  const inner = gridInner(p);
-  const W = inner.W, D = inner.D, dt = p.dividerT;
+  const inner = innerIn ?? gridInner(p);
+  const W = inner.W, D = inner.D, dt = dtIn ?? p.dividerT;
   const [drag, setDrag] = useState<{ axis: Axis; i: number; v: number } | null>(null);
   const kRef = useRef(1);
   const L = (v: number) => `${toDisplay(round(v, 1), doc.displayUnit)}`;
-  const list = (axis: Axis) => (axis === "x" ? o.gridX : o.gridZ);
+  const list = (axis: Axis) => (lines ? (axis === "x" ? lines.x : lines.z) : axis === "x" ? o.gridX : o.gridZ);
   const len = (axis: Axis) => (axis === "x" ? W : D);
   const shown = (axis: Axis) => list(axis).map((v, i) => (drag && drag.axis === axis && drag.i === i ? drag.v : v));
   const set = (axis: Axis, next: number[]) => onGrid(axis === "x" ? { gridX: next } : { gridZ: next });
