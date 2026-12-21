@@ -27,7 +27,7 @@ import { Fold3D } from "./fold-3d";
 import { ExportPanel, ImportJsonButton, TrialsPanel, VersionsPanel } from "./export-panel";
 import { NestingPanel } from "./nesting-panel";
 import { STATUS_CLS } from "./box-app";
-import { CompanyTemplateModal } from "./library-tab";
+import { CompanyTemplateModal } from "./library-parts";
 import { bsCall, type ProjectFull, type ProjectVersion } from "./use-box-studio";
 import { STATUS_LABEL, templateMeta } from "@/lib/box-studio";
 import { useArtworkEditor } from "./artwork-state";

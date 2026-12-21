@@ -15,9 +15,12 @@ import { SaveButton } from "@/components/save-button";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { BOX_STUDIO_EDIT, BOX_STUDIO_VIEW, STATUS_LABEL, templateMeta } from "@/lib/box-studio";
-import { BoxEditor } from "./editor";
-import { LibraryTab } from "./library-tab";
+import dynamic from "next/dynamic";
 import { bsCall, fmtWhen, useProjectList, type ProjectFull, type ProjectListRow } from "./use-box-studio";
+
+// โหลดเมื่อใช้จริง (หน้ารายการเบาลง): แท็บคลังแบบ · ตัวแก้แบบ
+const LibraryTab = dynamic(() => import("./library-tab").then((m) => m.LibraryTab), { ssr: false, loading: () => <LoadingState variant="cards" /> });
+const BoxEditor = dynamic(() => import("./editor").then((m) => m.BoxEditor), { ssr: false, loading: () => <LoadingState /> });
 
 /** ป๊อปแก้ชื่องาน (สร้างงานใหม่ย้ายไปแท็บคลังแบบ) */
 type Form = { id: string; name: string; owner: string; note: string };

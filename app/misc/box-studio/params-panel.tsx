@@ -6,7 +6,7 @@
  *   แบบชุดใหม่ (ฝาครอบ · ลิ้นชัก · ถาดช่องตาราง) แสดงเฉพาะช่องของแบบนั้น (fields ของแบบในคลัง lib/box-templates) + ตัวตั้งช่องตาราง (จำนวน · กว้างทีละช่อง)
  *   focusField = ช่องที่ต้องแก้ (จากปุ่ม "ไปแก้" / คลิกผนังใน 3D) → เลื่อนไปและไฮไลต์
  */
-import { MaterialSelect } from "./library-tab";
+import { MaterialSelect } from "./library-parts";
 import { useBoxMaterials } from "./use-box-studio";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
