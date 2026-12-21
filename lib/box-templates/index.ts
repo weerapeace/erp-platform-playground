@@ -7,7 +7,10 @@
 import type { BoxTemplate, LibraryEntry, TemplateCategory } from "./types";
 import { slopedBin } from "./sloped-bin";
 import { drawerBox, gridTray, lidBox } from "./abd";
-import { rsc0201 } from "./rsc";
+import { rsc0200, rsc0201 } from "./rsc";
+import { telescopeFull, telescopeHalf } from "./telescope";
+import { mailer0427 } from "./mailer";
+import { steTuck } from "./tuck";
 
 export type { BoxTemplate, LibraryEntry, TemplateCategory } from "./types";
 
@@ -25,7 +28,7 @@ export function categories(): TemplateCategory[] {
 
 /** รายการแบบทั้งหมด (ลำดับ = ลำดับในคลัง) */
 function list(): BoxTemplate[] {
-  return [rsc0201, slopedBin, lidBox, drawerBox, gridTray];
+  return [rsc0201, rsc0200, telescopeFull, telescopeHalf, mailer0427, steTuck, slopedBin, lidBox, drawerBox, gridTray];
 }
 
 let cache: Map<string, BoxTemplate> | null = null;

@@ -54,6 +54,7 @@
 | `lib/box-templates/index.ts` | รายการแบบ (`list()`) · หมวด (`categories()`) · `getTemplate` · `libraryEntries()` (การ์ดคลัง รวมขนาดตั้งต้น) |
 | `lib/box-templates/fold-kit.ts` | เครื่องมือสร้างแบบ: `buildPart` (วางแผงชนกัน → เส้นตัด/รอยพับ/ปีกกาวให้เอง) · `foldMatrices` (พับรอบรอยพับ) · `sceneOf` · `makePhases`/`phaseAt` |
 | `lib/box-templates/rsc.ts` | **ตัวอย่างแม่แบบ** FEFCO 0201 เขียนด้วย fold-kit ล้วน — ก๊อปไฟล์นี้ไปเริ่มแบบใหม่ |
+| `rsc.ts` (0201 · 0200) · `telescope.ts` (0320 เต็ม/ครึ่ง) · `mailer.ts` (0427) · `tuck.ts` (ฝาเสียบตรง STE) | แบบรอบ 1 · ท่อ 4 ผนัง (`slottedTube` · `standPlace` · `flipAt`) ยืมใช้ได้ |
 | `lib/box-templates/sloped-bin.ts` · `abd.ts` | ทรงลาด (+ ถาดผนังตรงเป็นขนาดตั้งต้น) · แบบชุด A/B/D (สูตรเดิมยังอยู่ใน box-studio.ts) |
 
 ### เพิ่มแบบกล่องใหม่ (ขั้นตอน)
