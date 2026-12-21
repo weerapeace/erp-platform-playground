@@ -16,7 +16,7 @@ import { ImageAttachKeys } from "@/components/image-attach";
 import { SaveButton } from "@/components/save-button";
 import { exportTable } from "@/lib/export";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { cleanDoc, generateParts, partRows, STATUS_LABEL, type BoxDoc, type Generated, type ProjectStatus, type TrialRecord } from "@/lib/box-studio";
+import { cleanDoc, generateParts, partRows, STATUS_LABEL, type BoxDoc, type partPickSkipped, type Generated, type ProjectStatus, type TrialRecord } from "@/lib/box-studio";
 import { CSV_COLUMNS, cutListRows, DEFAULT_LAYERS, fileSlug, partSvg, sheetSvg, type LayerProfile } from "@/lib/box-studio-export";
 import { PROD_LAYERS, preflight, productionDxf, setDxf, type ProdLayer } from "@/lib/box-production";
 import { DEFAULT_BLEED, DEFAULT_SAFE } from "@/lib/box-artwork";
@@ -25,6 +25,7 @@ import { LaserPanel } from "./laser-panel";
 import { STATUS_CLS } from "./box-app";
 import { downloadText, fmtWhen, type ProjectVersion } from "./use-box-studio";
 
+type SkippedPart = ReturnType<typeof partPickSkipped>[number];
 const LAYER_KEY = "box-studio.layers";
 export function useLayerProfile(): [LayerProfile, (l: LayerProfile) => void] {
   const [l, setL] = useState<LayerProfile>(DEFAULT_LAYERS);
@@ -32,8 +33,10 @@ export function useLayerProfile(): [LayerProfile, (l: LayerProfile) => void] {
   return [l, (v) => { setL(v); try { localStorage.setItem(LAYER_KEY, JSON.stringify(v)); } catch { /* เต็ม */ } }];
 }
 
-export function ExportPanel({ doc, g, canExport, name, version, status, onPreflight }: {
+export function ExportPanel({ doc, g, canExport, name, version, status, onPreflight, skipped = [] }: {
   doc: BoxDoc; g: Generated; canExport: boolean; name: string; version: number; status: ProjectStatus;
+  /** ชิ้นที่ผู้ใช้เลือกไม่ผลิตครบ (g ส่งมาเป็นชุดหลังเลือกแล้ว) — บอกในใบปะหน้าเลเซอร์ */
+  skipped?: SkippedPart[];
   /** กด "ดูรายการ" ตรวจก่อนส่งร้าน → ไปแท็บข้อผิดพลาด */
   onPreflight?: () => void;
 }) {
@@ -106,7 +109,7 @@ export function ExportPanel({ doc, g, canExport, name, version, status, onPrefli
         </div>
         <div className="text-[11px] text-slate-500">{t(`หน่วย มม. · ตกขอบ ${prodOpts.bleed} มม. · ระยะปลอดภัย ${prodOpts.safe} มม. (ตั้งได้ในโหมดใส่ลาย) · ปิดชั้นที่ร้านไม่ต้องการได้`, `Millimetres · bleed ${prodOpts.bleed} mm · safe ${prodOpts.safe} mm (set in Artwork mode) · switch off layers the shop does not need`)}</div>
       </div>
-      <LaserPanel doc={doc} g={g} canExport={dxfOk} name={name} version={version} />
+      <LaserPanel doc={doc} g={g} canExport={dxfOk} name={name} version={version} skipped={skipped} />
       <details className="rounded-md border border-slate-100 px-2 py-1 text-xs">
         <summary className="cursor-pointer text-slate-600">{t("SVG รายชิ้น", "SVG per part")}</summary>
         <div className="flex flex-wrap gap-1.5 py-1.5">

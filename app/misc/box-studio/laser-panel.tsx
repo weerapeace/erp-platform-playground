@@ -56,7 +56,7 @@ async function renderPartArt(doc: BoxDoc, g: Generated): Promise<{ byCode: Map<s
   return { byCode, mirrored };
 }
 
-export function LaserPanel({ doc, g, canExport, name, version }: { doc: BoxDoc; g: Generated; canExport: boolean; name: string; version: number }) {
+export function LaserPanel({ doc, g, canExport, name, version, skipped = [] }: { doc: BoxDoc; g: Generated; canExport: boolean; name: string; version: number; skipped?: { th: string; take: number; of: number }[] }) {
   const t = useT();
   const toast = useToast();
   const { can } = useAuth();
@@ -121,7 +121,7 @@ export function LaserPanel({ doc, g, canExport, name, version }: { doc: BoxDoc; 
   const bedFile = (i: number, count: number) => `${base}-bed${String(i + 1).padStart(2, "0")}${count > 1 ? `-x${count}` : ""}`;
 
   const coverPdf = async (outs: LaserBedOut[], mirroredArt: boolean, test = false) =>
-    buildLaserCoverPdf({ title: name || "box", version, material: doc.material, sets: test ? 1 : sets, files: outs.map((o) => o.file), engrave: art && engrave && cur.format !== "dxf", mirroredArt, test }, cur, outs);
+    buildLaserCoverPdf({ title: name || "box", version, material: doc.material, sets: test ? 1 : sets, files: outs.map((o) => o.file), engrave: art && engrave && cur.format !== "dxf", mirroredArt, test, skipped: test ? [] : skipped.map((s) => (s.take ? `${s.th} (ตัด ${s.take} จาก ${s.of} ต่อชุด)` : `${s.th} (ไม่ตัด)`)) }, cur, outs);
 
   const downloadAll = async () => {
     if (!beds.length) return;

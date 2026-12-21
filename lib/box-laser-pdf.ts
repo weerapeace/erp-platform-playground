@@ -18,7 +18,7 @@ export type LaserBedOut = { index: number; count: number; paths: LaserPath[]; st
 const CREASE_TH: Record<LaserProfile["crease_mode"], string> = { score: "ยิงเบาไม่ให้ทะลุ (ชั้นน้ำเงิน)", perf: "ปรุเป็นเส้นประ (อยู่ชั้นตัด)", off: "ไม่มีในไฟล์ — พับมือเอง" };
 const m = (mm: number) => `${round(mm / 1000, 2)} ม.`;
 
-export async function buildLaserCoverPdf(meta: { title: string; version: number; material: string; sets: number; files: string[]; engrave: boolean; mirroredArt: boolean; test?: boolean }, p: LaserProfile, beds: LaserBedOut[]): Promise<Blob> {
+export async function buildLaserCoverPdf(meta: { title: string; version: number; material: string; sets: number; files: string[]; engrave: boolean; mirroredArt: boolean; test?: boolean; skipped?: string[] }, p: LaserProfile, beds: LaserBedOut[]): Promise<Blob> {
   await loadJsPdf();
   const { jsPDF } = (window as Win).jspdf!;
   const doc: JsPdf = new jsPDF({ unit: "mm", format: "a4", compress: true });
@@ -35,7 +35,8 @@ export async function buildLaserCoverPdf(meta: { title: string; version: number;
     { text: `ใบงานตัดเลเซอร์ — ${meta.title} (v${meta.version})${meta.test ? " · ชิ้นทดสอบ" : ""}`, size: 5.2, bold: true, gap: 2 },
     { text: `เครื่อง: ${p.name} · แท่น ${p.bed_w} × ${p.bed_h} มม. · ไฟล์ ${p.format === "both" ? "SVG + DXF" : p.format.toUpperCase()}`, size: 3.6 },
     { text: `วัสดุ: ${meta.material || "-"} · จำนวน ${meta.sets} ชุด · ต้องยิง ${totalBeds} แผ่น (${beds.length} แบบแผ่น)`, size: 3.6 },
-    { text: `ความยาวรวม: ตัด ${m(cut)} · ยิงเบา ${m(score)}`, size: 3.6, gap: 2 },
+    { text: `ความยาวรวม: ตัด ${m(cut)} · ยิงเบา ${m(score)}`, size: 3.6, gap: meta.skipped?.length ? 1 : 2 },
+    ...(meta.skipped?.length ? [{ text: `ชิ้นที่ไม่ได้ตัดครบครั้งนี้ (ตั้งใจ): ${meta.skipped.join(" · ")}`, size: 3.6, bold: true, color: "#b45309", gap: 2 }] : []),
     { text: "ไฟล์ในชุด", size: 4, bold: true },
     ...beds.map((b) => ({ text: `• ${b.file} — ยิง ${b.count} แผ่น`, size: 3.4 })),
     { text: "", gap: 1 },

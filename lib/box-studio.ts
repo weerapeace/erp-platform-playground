@@ -591,6 +591,31 @@ export function partRows(g: Generated, quantity: number, mode: "prototype" | "pr
   }));
 }
 
+// ─── เลือกชิ้น (ส่งเลเซอร์ · ไฟล์มีด · ต้นทุน ใช้ชุดเดียวกัน · เจ้าของเลือก 2026-12-21) ───
+/** รหัสชิ้น → จำนวนต่อชุดที่เอา (0 = ไม่เอา · ไม่ระบุ = ตามแบบ) — ไม่แตะแบบกล่อง เปลี่ยนแค่ไฟล์/ต้นทุน */
+export type PartPick = Record<string, number>;
+export const PART_PICK_MAX = 99;
+const pickN = (v: unknown) => Math.max(0, Math.min(PART_PICK_MAX, Math.floor(Number(v) || 0)));
+/** ตัดรหัสที่แบบนี้ไม่มี + ค่าที่เท่าแบบอยู่แล้ว (ค่าว่าง = ตามแบบทั้งหมด) */
+export function cleanPartPick(g: Pick<Generated, "parts">, pick: PartPick | null | undefined): PartPick {
+  const out: PartPick = {};
+  if (!pick) return out;
+  for (const p of g.parts) if (p.code in pick) { const n = pickN(pick[p.code]); if (n !== p.perSet) out[p.code] = n; }
+  return out;
+}
+/** ชุดชิ้นหลังเลือก: ตัดชิ้นที่ไม่เอาออก · ปรับจำนวนต่อชุด · นับชิ้นต่อชุดใหม่ (ไม่มีการเลือก = คืนตัวเดิม) */
+export function applyPartPick(g: Generated, pick: PartPick | null | undefined): Generated {
+  const c = cleanPartPick(g, pick);
+  if (!Object.keys(c).length) return g;
+  const parts = g.parts.flatMap((p) => (p.code in c ? (c[p.code] > 0 ? [{ ...p, perSet: c[p.code] }] : []) : [p]));
+  return { ...g, parts, piecesPerSet: parts.reduce((s, x) => s + x.perSet, 0) };
+}
+/** ชิ้นที่ไม่ตัดครบครั้งนี้ (ไว้บอกช่าง/ผู้ใช้) */
+export function partPickSkipped(g: Pick<Generated, "parts">, pick: PartPick | null | undefined): { code: PartCode; th: string; en: string; take: number; of: number }[] {
+  const c = cleanPartPick(g, pick);
+  return g.parts.filter((p) => p.code in c && c[p.code] < p.perSet).map((p) => ({ code: p.code, th: p.th, en: p.en, take: c[p.code], of: p.perSet }));
+}
+
 // ─── ร่องว่าง / ย้ายแผ่นกั้น ───
 export function nearestFreeSlot(target: number, slots: number[], taken: number[]): number | null {
   const tk = new Set(taken.map((v) => round(v, 2)));

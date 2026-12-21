@@ -27,10 +27,11 @@ import { preflight } from "@/lib/box-production";
 import { Fold3D } from "./fold-3d";
 import { ExportPanel, ImportJsonButton, TrialsPanel, VersionsPanel } from "./export-panel";
 import { NestingPanel } from "./nesting-panel";
+import { PartPickBar, usePartPick } from "./part-pick";
 import { STATUS_CLS } from "./box-app";
 import { CompanyTemplateModal } from "./library-parts";
 import { bsCall, type ProjectFull, type ProjectVersion } from "./use-box-studio";
-import { STATUS_LABEL, templateMeta } from "@/lib/box-studio";
+import { applyPartPick, partPickSkipped, STATUS_LABEL, templateMeta } from "@/lib/box-studio";
 import { useArtworkEditor } from "./artwork-state";
 import { ArtworkCanvas } from "./artwork-canvas";
 import { ArtworkTools } from "./artwork-tools";
@@ -154,6 +155,10 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
   const errors = issues.filter((i) => i.level === "error"), warnings = issues.filter((i) => i.level === "warning");
   // ตรวจก่อนส่งร้าน (เส้นเปิด · เส้นซ้ำ · ฯลฯ) — แสดงในแท็บข้อผิดพลาด กดชี้จุดบนแบบได้
   const pf = useMemo(() => (stale ? [] : preflight(g)), [g, stale]);
+  // เลือกชิ้นที่จะผลิต (ไฟล์มีด · เลเซอร์ · ต้นทุน ใช้ชุดเดียวกัน · จำต่อโปรเจกต์ในเครื่องนี้)
+  const [partPick, setPartPick] = usePartPick(proj.id);
+  const gp = useMemo(() => applyPartPick(g, partPick), [g, partPick]);
+  const pickSkipped = useMemo(() => partPickSkipped(g, partPick), [g, partPick]);
   const [marker, setMarker] = useState<FlatMarker>(null);
   const pointAt = (part: string, at: [number, number] | null) => { setArtMode(false); setMarker((m) => ({ part, at, n: (m?.n ?? 0) + 1 })); if (phone) setMtab("flat"); };
   const lost = useMemo(() => lostDividers(shown), [shown]);
@@ -354,14 +359,20 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
 
   const exportBox = (
     <div className="space-y-3">
-      <ExportPanel doc={shown} g={g} canExport={!stale && !lost.length} name={proj.name} version={proj.version} status={proj.status} onPreflight={() => { if (phone) setMtab("export"); else setBtab("issues"); }} />
+      <PartPickBar g={g} pick={partPick} onPick={setPartPick} />
+      <ExportPanel doc={shown} g={gp} skipped={pickSkipped} canExport={!stale && !lost.length && gp.parts.length > 0} name={proj.name} version={proj.version} status={proj.status} onPreflight={() => { if (phone) setMtab("export"); else setBtab("issues"); }} />
       {hasArtwork(shown.artwork) && <div className="rounded-lg border border-slate-200 p-2"><div className="mb-1 text-xs font-semibold text-slate-700">{t("ลายบนกล่อง", "Box artwork")}</div><ArtworkExportButtons a={art} name={proj.name} version={proj.version} /></div>}
       {canEdit && !viewing && <ImportJsonButton onDoc={(d) => { change(() => d); toast.success(t("นำเข้าแล้ว — ตรวจแล้วกดบันทึก", "Imported — review and save")); }} />}
     </div>
   );
   // รอบ 4: จัดลงแผ่น + ต้นทุน + ใบสรุปส่งร้าน (อ่านแค่ g.parts → ใช้ได้กับทุกแบบ)
-  const nestBox = <NestingPanel doc={shown} g={g} name={proj.name} version={proj.version} projectId={proj.id} canExport={!stale && !lost.length} phone={phone}
-    styleLabel={t(templateMeta(shown.templateId).th, templateMeta(shown.templateId).en)} />;
+  const nestBox = (
+    <div className="space-y-2">
+      {!phone && <PartPickBar g={g} pick={partPick} onPick={setPartPick} />}
+      {gp.parts.length === 0 ? <p className="rounded-md bg-slate-50 px-2 py-3 text-center text-xs text-slate-500">{t("ยังไม่ได้เลือกชิ้น — ติ๊กชิ้นที่จะผลิตก่อน", "No parts picked — tick the parts to produce first")}</p> : <NestingPanel doc={shown} g={gp} name={proj.name} version={proj.version} projectId={proj.id} canExport={!stale && !lost.length && gp.parts.length > 0} phone={phone}
+        styleLabel={t(templateMeta(shown.templateId).th, templateMeta(shown.templateId).en)} />}
+    </div>
+  );
   const trialsBox = <TrialsPanel trials={proj.trials} status={proj.status} version={proj.version} readOnly={!canEdit}
     onSave={saveTrials} onStatus={(s) => void setStatus(s)} onUseSlotSpan={(v) => { change((d) => ({ ...d, options: { ...d.options, measuredSlotSpan: v } })); toast.success(t(`ใช้ก้นร่อง ${v} มม. — แผ่นกั้นกว้าง ${round(v - doc.parameters.clearance, 2)} มม. (ยังไม่บันทึก)`, `Using slot span ${v} mm (not saved yet)`)); }} />;
   const versionsBox = <VersionsPanel versions={proj.versions} current={proj.version} viewing={viewing?.v.version ?? null} onOpen={(v) => void openVersion(v)} />;
