@@ -11,6 +11,8 @@ import { rsc0200, rsc0201 } from "./rsc";
 import { telescopeFull, telescopeHalf } from "./telescope";
 import { mailer0427 } from "./mailer";
 import { steTuck } from "./tuck";
+import { crashLockCorr, fefco0203, fefco0204, sleeve } from "./tube-styles";
+import { fefco0422, fefco0426, trayLid } from "./tray";
 
 export type { BoxTemplate, LibraryEntry, TemplateCategory } from "./types";
 
@@ -28,7 +30,10 @@ export function categories(): TemplateCategory[] {
 
 /** รายการแบบทั้งหมด (ลำดับ = ลำดับในคลัง) */
 function list(): BoxTemplate[] {
-  return [rsc0201, rsc0200, telescopeFull, telescopeHalf, mailer0427, steTuck, slopedBin, lidBox, drawerBox, gridTray];
+  return [rsc0201, rsc0200, telescopeFull, telescopeHalf, mailer0427, steTuck, slopedBin, lidBox, drawerBox, gridTray,
+    // รอบ 2 ชุด 1
+    fefco0204, fefco0203, crashLockCorr, sleeve, fefco0426, fefco0422, trayLid,
+  ];
 }
 
 let cache: Map<string, BoxTemplate> | null = null;
