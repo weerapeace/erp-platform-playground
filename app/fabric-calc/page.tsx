@@ -14,7 +14,8 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import { FabricBuyCalc } from "./buy-calc";
 import { ClassicFabricCalc } from "./classic-calc";
-import { QuickFabricCalc, QUICK_HANDOFF_KEY, type QuickSend } from "./quick-calc";
+import { QuickFabricCalc, type QuickSend } from "./quick-calc";
+import { putFabricHandoff } from "@/lib/fabric-calc-defaults";
 
 // แท็บแพตเทิร์น → สูตร BOM (หนัก: ตัวอ่านไฟล์/ตัววาด/ตัวจัดวาง) — โหลดเมื่อเปิดแท็บ
 const PatternBomTab = dynamic(() => import("./pattern-bom").then((m) => m.PatternBomTab), { ssr: false });
@@ -35,7 +36,7 @@ export default function FabricCalcPage() {
   const choose = (t: Tab) => { setTab(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* ignore */ } };
   const cur = TABS.find((t) => t.key === tab)!;
   // แท็บสูตร BOM: คิดเร็วยังลอยอยู่ → "ส่งเข้าคิดละเอียด" ฝากค่าไว้แล้วสลับไปแท็บคิดผ้าก่อนซื้อ (หน้านั้นหยิบไปใช้ตอนเปิด)
-  const quickToBuy = (q: QuickSend) => { try { sessionStorage.setItem(QUICK_HANDOFF_KEY, JSON.stringify(q)); } catch { /* ไม่ได้ก็แค่ไม่ยกค่า */ } choose("buy"); };
+  const quickToBuy = (q: QuickSend) => { putFabricHandoff(q); choose("buy"); };
 
   return (
     <PlaygroundShell>

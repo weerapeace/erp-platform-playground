@@ -39,6 +39,8 @@ import type { FabricPlanMo } from "@/app/api/mo/fabric-plan/route";
 import type { FabricBuyCalcRow } from "@/app/api/fabric-buy-calcs/route";
 import { Card, Field, FixBox, Group, Metric, Num, Seg, StepBar, fmt, gotoFix, inputCls, panelOf, textCls, unitComparable, type FabricSettings } from "./buy-ui";
 import { useUserPref } from "@/lib/use-user-pref";
+import { FABRIC_CALC_BUILTIN, takeFabricHandoff, type FabricCalcDefaults } from "@/lib/fabric-calc-defaults";
+import { useFabricCalcDefaults } from "@/lib/use-fabric-calc-defaults";
 import { SHAPE_MODES, parseShapeMode, type Pt, type ShapeMode } from "@/lib/piece-outline";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -51,7 +53,7 @@ import { CutStatusBadge, MeasureModal, useCutChecks, type MeasureTarget } from "
 import { DesignSheetPickerModal, type PickedDesignSheet } from "@/components/design-sheet-picker";
 import { nameFromKey, sheetFabrics, type SheetCostLine } from "@/lib/fabric-buy-sheet";
 import { CostMaterialPicker, costPriceOptions, loadCostMats, type CostMat, type CostPriceKind } from "./cost-material-pick";
-import { QuickFabricCalc, QUICK_HANDOFF_KEY, type QuickSend } from "./quick-calc";
+import { QuickFabricCalc, type QuickSend } from "./quick-calc";
 
 // ตัววาดชิ้นขนาดจริง (ของกลาง · หนัก) — โหลดเมื่อกดเปิดเท่านั้น
 const ShapeEditor = dynamic(() => import("@/components/pattern-sheet/shape-editor").then((m) => m.ShapeEditor), { ssr: false });
@@ -161,15 +163,10 @@ export function FabricBuyCalc() {
   const [rollLen, setRollLen] = useState(50);
   // ── ตัดเป็นแผ่นก่อน (ใช้บล็อกตัด · เจ้าของขอ 2026-12-01) — ค่าเริ่มจำต่อคน ──
   type PanelPref = { on: boolean; max: number; edge: number };
-  const [panelPref, savePanelPref] = useUserPref<PanelPref>("fabric_panel_defaults", { on: false, max: 100, edge: 1.5 }, (v) => {
-    const o = v as Partial<PanelPref> | null;
-    return o && typeof o.max === "number" ? { on: !!o.on, max: o.max, edge: Number(o.edge) || 0 } : null;
-  });
   const [panelOn, setPanelOnS] = useState(false);
   const [panelMax, setPanelMaxS] = useState(100);
   const [panelEdge, setPanelEdgeS] = useState(1.5);
   const [panelLen, setPanelLen] = useState<number | null>(null);   // ผู้ใช้เลือกความยาวแผ่นเอง (null = ระบบเลือกตัวคุ้มสุด)
-  void savePanelPref;   // ค่าเดิม (ก่อนมีชุดค่าเริ่มต้น) — อ่านอย่างเดียวเป็นชั้นล่างสุด
   const setPanel = (p: Partial<PanelPref>) => {
     const next = { on: p.on ?? panelOn, max: p.max ?? panelMax, edge: p.edge ?? panelEdge };
     setPanelOnS(next.on); setPanelMaxS(next.max); setPanelEdgeS(next.edge); setPanelLen(null);
@@ -210,17 +207,12 @@ export function FabricBuyCalc() {
   // ── ชุดค่าเริ่มต้นของค่าตั้งผ้า (เจ้าของขอ 2026-12-01): ของระบบ ← ของบริษัท (ui_config fabric_calc_defaults · ต้องสิทธิ์แก้) ← ของฉัน (user pref) ──
   const { can } = useAuth();
   const canCompany = can("products.edit");
-  type CalcDefaults = { trim: number; rotate: boolean; shrink: number; gap: number; waste: number; unit: BuyUnit; round: BuyRound; rollLen: number; panelOn: boolean; panelMax: number; panelEdge: number; shapeMode: ShapeMode };
-  const BUILTIN: CalcDefaults = { trim: 3, rotate: true, shrink: 0, gap: 1, waste: 3, unit: "yd", round: "unit", rollLen: 50, panelOn: false, panelMax: 100, panelEdge: 1.5, shapeMode: "both" };
-  const cleanDef = (v: unknown): Partial<CalcDefaults> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Partial<CalcDefaults>) : null);
-  const [myDef, saveMyDef] = useUserPref<Partial<CalcDefaults>>("fabric_calc_defaults_mine", {}, cleanDef);
-  const [coDef, setCoDef] = useState<Partial<CalcDefaults> | null>(null);   // null = ยังโหลดไม่เสร็จ
-  useEffect(() => {
-    let alive = true;
-    apiFetch("/api/ui-config?key=fabric_calc_defaults", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (alive) setCoDef(cleanDef(j.value) ?? {}); }).catch(() => { if (alive) setCoDef({}); });
-    return () => { alive = false; };
-  }, []);
-  const effDef: CalcDefaults = { ...BUILTIN, panelOn: panelPref.on, panelMax: panelPref.max, panelEdge: panelPref.edge, ...(coDef ?? {}), ...myDef };
+  // ชั้นค่า + การโหลด = ของกลาง lib/use-fabric-calc-defaults (ป๊อปคำนวณผ้าในใบออกแบบ/คิดเร็ว/ใบพิมพ์แพทเทิร์นใช้ชุดเดียวกัน · 2026-12-21)
+  type CalcDefaults = FabricCalcDefaults;
+  const BUILTIN = FABRIC_CALC_BUILTIN;
+  const fabDef = useFabricCalcDefaults();
+  const myDef = fabDef.mine, saveMyDef = fabDef.saveMine, coDef = fabDef.company;
+  const effDef: CalcDefaults = fabDef.effective;
   const curDef: CalcDefaults = { trim, rotate, shrink, gap, waste, unit, round, rollLen, panelOn, panelMax, panelEdge, shapeMode };
   const chg = (k: keyof CalcDefaults) => curDef[k] !== effDef[k];
   const applyDef = (d: CalcDefaults) => {
@@ -245,9 +237,9 @@ export function FabricBuyCalc() {
   };
   const clearMine = () => { const prev = myDef; saveMyDef({}); toast.undo("ล้างค่าของคุณแล้ว — ใช้ค่าของบริษัท", () => saveMyDef(prev)); };
   const putCompany = async (v: Partial<CalcDefaults>) => {
-    const r = await apiFetch("/api/ui-config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "fabric_calc_defaults", value: v }) }).then((x) => x.json()).catch(() => ({ error: "บันทึกไม่สำเร็จ" }));
-    if (r.error) { toast.error(r.error === "forbidden" ? "ไม่มีสิทธิ์ตั้งค่าของบริษัท" : r.error); return false; }
-    setCoDef(v); return true;
+    const err = await fabDef.putCompany(v);
+    if (err) { toast.error(err === "forbidden" ? "ไม่มีสิทธิ์ตั้งค่าของบริษัท" : err === "save_failed" ? "บันทึกไม่สำเร็จ" : err); return false; }
+    return true;
   };
   const saveCompany = async () => {
     setCoConfirm(false);
@@ -369,20 +361,15 @@ export function FabricBuyCalc() {
 
   // ── คิดเร็ว → ส่งเข้าคิดละเอียด ──
   const fromQuick = (q: QuickSend) => {
-    setPieces(q.pieces.map((x) => newPiece(x))); setFace(q.face); setForm("roll"); setQty(q.qty); setSource("คิดเร็ว"); setOrigin(null); setCostMat(null); setCurBom(null); setCurSheet(null);
+    setPieces(q.pieces.map((x) => newPiece(x))); setFace(q.face); setForm(q.form ?? "roll"); if (q.form === "sheet" && q.sheetLen) setSheetLen(q.sheetLen); setQty(q.qty); setSource(q.source ?? "คิดเร็ว"); setOrigin(null); setCostMat(null); setCurBom(null); setCurSheet(null);
     setMode("single"); goStep(1);
-    toast.success("ยกชิ้นจากคิดเร็วมาแล้ว — เลือกผ้า/ราคาต่อที่ขั้น 2");
+    toast.success(`ยกชิ้นจาก${q.source ?? "คิดเร็ว"}มาแล้ว — เลือกผ้า/ราคาต่อที่ขั้น 2`);
   };
 
-  // คิดเร็วจากแท็บสูตร BOM ฝากค่าไว้ → หยิบมาใช้ครั้งเดียว
+  // คิดเร็วจากแท็บสูตร BOM / ป๊อปคำนวณผ้าในใบออกแบบ ฝากค่าไว้ → หยิบมาใช้ครั้งเดียว (lib/fabric-calc-defaults)
   useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem(QUICK_HANDOFF_KEY);
-      if (!raw) return;
-      sessionStorage.removeItem(QUICK_HANDOFF_KEY);
-      const q = JSON.parse(raw) as QuickSend;
-      if (Array.isArray(q.pieces) && q.pieces.length) fromQuick(q);
-    } catch { /* ค่าเสีย = ข้าม */ }
+    const q = takeFabricHandoff();
+    if (q) fromQuick(q);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

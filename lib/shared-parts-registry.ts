@@ -1271,6 +1271,14 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "วัดผ้าก่อนผลิตจากหน้าคิดผ้า (ไม่ผูกใบ) ใช้ MeasureModal ใน app/fabric-calc/cut-check · คิดสุทธิ/ต่อใบ/ยอดแนะนำ ต้องเรียก lib/mo-usage ห้ามคิดเอง · material_requests คือคิวขอเปิด SKU วัตถุดิบใหม่ ไม่เกี่ยว",
     doc: "mo-actual-usage.md",
   },
+  {
+    key: "fabric-calc-defaults", label: "ค่าตั้งผ้า + สูตรคิดผ้ากลาง (ทุกจุดคิดผ้าได้เลขเดียวกับแอปคำนวณผ้า)", code: "useFabricCalcDefaults · buyInputFromDefaults · calcFabricBuy · putFabricHandoff", category: "system",
+    source: { path: "lib/fabric-calc-defaults" },
+    what: "ชุดค่าตั้งผ้า ระบบ ← บริษัท ← ของฉัน (หักริม · เว้นรอยตัด · เผื่อเสีย · หดตัว · หน่วย/ปัด · ตัดเป็นแผ่น) + สร้าง input ให้ calcFabricBuy แบบเดียวกับแอป /fabric-calc + ฝากงานเข้าแอปขั้น ② (putFabricHandoff)",
+    when: "ทุกที่ที่คิดว่าต้องใช้/ต้องซื้อผ้ากี่หลา — แอปคำนวณผ้า · ป๊อปคำนวณจำนวนผ้าในใบออกแบบ · คิดเร็ว · ใบพิมพ์แพทเทิร์น · จุดใหม่ใช้ hook นี้ + calcFabricBuy ห้ามเรียก packFabric ตรงพร้อมตั้งค่าเอง",
+    notWhen: "คิดผ้าของใบสั่งผลิตที่มีแล้ว/วางแผนตัดรวมหลายใบ ใช้ lib/mo-fabric-lay · lib/fabric-plan · วาดผังอย่างเดียว ใช้ FabricLayoutPreview",
+    doc: "fabric-buy.md",
+  },
   // ───────── พิมพ์ ─────────
   {
     key: "fabric-cut-sheet", label: "ใบวิธีตัดผ้า", code: "lib/fabric-cut-sheet", category: "print",

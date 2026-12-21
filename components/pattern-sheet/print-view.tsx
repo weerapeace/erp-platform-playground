@@ -21,7 +21,10 @@ import { bomCsv, bomRows, checkDxf, cutListCsv, type ExtraBom } from "@/lib/patt
 type Paper = { key: "a4" | "a3" | "custom"; w: number; h: number };   // มม. แนวตั้ง
 const PAPERS: Record<"a4" | "a3", { w: number; h: number; th: string }> = { a4: { w: 210, h: 297, th: "A4" }, a3: { w: 297, h: 420, th: "A3" } };
 import { PatternPiecesSvg, groupColors } from "@/components/pattern-sheet";
-import { packFabric, YARD_CM } from "@/lib/fabric-calc";
+import { calcFabricBuy, layoutSheetLen } from "@/lib/fabric-buy";
+import { buyInputFromDefaults } from "@/lib/fabric-calc-defaults";
+import { useFabricCalcDefaults } from "@/lib/use-fabric-calc-defaults";
+import { useT } from "@/components/i18n";
 import { FabricLayoutPreview } from "@/components/design-sheet-detail/fabric-layout-preview";
 
 const OVERLAP = 1;                                   // ซม. ที่หน้า A4 ทับกัน (ไว้ต่อกระดาษ)
@@ -96,6 +99,8 @@ export function PatternPrintView({ lines, eyebrow, title, footCode, fileName, em
   const TILE_H = Math.round((PAGE.h - HEAD_MM / 10 - 0.5) * 10) / 10;                 // ซม. ส่วนที่วาดชิ้นต่อหน้า
   const [orderQty, setOrderQty] = useState(1);
   const [faceW, setFaceW] = useState<Record<string, number>>({});
+  const t = useT();
+  const fabDef = useFabricCalcDefaults();   // ค่าตั้งผ้าชุดเดียวกับแอปคำนวณผ้า (เจ้าของสั่ง 2026-12-21)
 
   const pieces = useMemo(() => patternPieces(lines), [lines]);
   const skipped = lines.length - pieces.length;   // บรรทัดที่ไม่มีกว้าง×ยาว (อะไหล่/ชิ้นสำเร็จ)
@@ -109,19 +114,22 @@ export function PatternPrintView({ lines, eyebrow, title, footCode, fileName, em
   const colors = groupColors(layout);
   const cols = allPages.reduce((m, p) => Math.max(m, p.col), 0), rows = allPages.reduce((m, p) => Math.max(m, p.row), 0);
 
-  // วางบนผ้า — แยกตามชื่อวัสดุ (ตัววางผ้าตัวเดียวกับเครื่องคิดเลขผ้า lib/fabric-calc)
+  // วางบนผ้า — แยกตามชื่อวัสดุ · สูตรกลางตัวเดียวกับแอปคำนวณผ้า (calcFabricBuy + ค่าตั้งผ้า: หักริม · เว้นรอยตัด · เผื่อเสีย · ปัด)
   const fabric = useMemo(() => {
     const byMat = new Map<string, PatternPiece[]>();
     for (const p of pieces) { const k = p.material; byMat.set(k, [...(byMat.get(k) ?? []), p]); }
     return [...byMat.entries()].map(([name, ps]) => {
       const fw = faceW[name] ?? ps.find((p) => p.faceWidth)?.faceWidth ?? 150;
-      const result = packFabric({
-        pieces: ps.map((p) => ({ key: p.id, label: `${p.id} ${p.w}×${p.h}`, width_cm: p.w, length_cm: p.h, qty: p.count * Math.max(1, orderQty) })),
-        faceWidthCm: fw, allowRotate: true, wastePercent: 0, gapCm: 0.5,
+      const input = buyInputFromDefaults(fabDef.effective, {
+        pieces: ps.map((p) => ({ key: p.id, label: `${p.id} ${p.w}×${p.h}`, width_cm: p.w, length_cm: p.h, per_unit: p.count })),
+        qty: Math.max(1, orderQty), face_width_cm: fw,
       });
-      return { name, pieces: ps, fw, result };
+      const res = calcFabricBuy(input);
+      return { name, pieces: ps, fw, res, sheetLen: layoutSheetLen(input, res) };
     });
-  }, [pieces, faceW, orderQty]);
+  }, [pieces, faceW, orderQty, fabDef.effective]);
+  const fd = fabDef.effective;
+  const uTxt = fd.unit === "m" ? t("เมตร", "m") : t("หลา", "yd");
 
   const head = (
     <div className="flex items-end justify-between gap-3 border-b border-slate-300 pb-2">
@@ -218,7 +226,7 @@ export function PatternPrintView({ lines, eyebrow, title, footCode, fileName, em
               <label className="no-print inline-flex items-center gap-1 text-xs text-slate-600">ผลิต
                 <input type="number" min={1} value={orderQty} onChange={(e) => setOrderQty(Math.max(1, Math.round(Number(e.target.value)) || 1))} className="h-7 w-20 rounded-md border border-slate-200 px-2 text-right text-xs" /> ใบ
               </label>
-              <span className="text-[11px] text-slate-500 print:inline">หมุนชิ้นได้ · เว้นรอยตัด 0.5 ซม. · ยังไม่รวมเผื่อเสีย</span>
+              <span className="text-[11px] text-slate-500 print:inline">{t(`ค่าตั้งผ้าเดียวกับแอปคำนวณผ้า: ${fd.rotate ? "หมุนชิ้นได้" : "ห้ามหมุนชิ้น"} · หักริม ${fd.trim} · เว้นรอยตัด ${fd.gap} ซม. · เผื่อเสีย ${fd.waste}%`, `Same fabric settings as the fabric app: ${fd.rotate ? "rotation allowed" : "no rotation"} · trim ${fd.trim} · gap ${fd.gap} cm · waste ${fd.waste}%`)}</span>
             </div>
             {fabric.map((f) => (
               <div key={f.name} className="break-inside-avoid rounded-lg border border-slate-200 p-3">
@@ -228,12 +236,12 @@ export function PatternPrintView({ lines, eyebrow, title, footCode, fileName, em
                   <label className="no-print inline-flex items-center gap-1 text-slate-600">หน้าผ้า
                     <input type="number" min={10} value={f.fw} onChange={(e) => setFaceW((m) => ({ ...m, [f.name]: Math.max(10, Number(e.target.value) || 150) }))} className="h-7 w-16 rounded-md border border-slate-200 px-1.5 text-right text-xs" /> ซม.
                   </label>
-                  {f.result.ok ? (
-                    <span className="ml-auto tabular-nums text-emerald-700">ใช้ผ้า {Math.round(f.result.usedLengthCm * 10) / 10} ซม. ≈ <b>{(f.result.usedLengthCm / YARD_CM).toFixed(2)} หลา</b> · คุ้ม {Math.round(f.result.packEfficiencyPercent)}%</span>
-                  ) : <span className="ml-auto text-rose-600">{f.result.error ?? "วางไม่ได้"}</span>}
+                  {f.res.ok ? (
+                    <span className="ml-auto tabular-nums text-emerald-700">{t("วางจริง", "Laid")} {Math.round(f.res.used_length_cm * 10) / 10} {t("ซม.", "cm")} · {t("ต้องใช้ (รวมเผื่อเสีย)", "Need (incl. waste)")} <b>{f.res.need.toFixed(2)} {uTxt}</b>{f.res.need_rounded !== f.res.need && <> · {t("ซื้อ", "buy")} {f.res.need_rounded} {uTxt}</>} · {t("คุ้ม", "efficiency")} {Math.round(f.res.efficiency_pct)}%</span>
+                  ) : <span className="ml-auto text-rose-600">{f.res.fix?.title ?? f.res.error ?? t("วางไม่ได้", "Cannot lay out")}</span>}
                 </div>
-                {f.result.ok && <FabricLayoutPreview result={f.result} faceWidthCm={f.fw} mode="roll" />}
-                <NestPanel pieces={f.pieces} faceWidth={f.fw} qty={orderQty} boxLength={f.result.ok ? f.result.usedLengthCm : null} />
+                {f.res.ok && f.res.layout && <FabricLayoutPreview result={f.res.layout} faceWidthCm={f.res.usable_width_cm} sheetLengthCm={f.sheetLen} mode={f.sheetLen ? "sheet" : "roll"} />}
+                <NestPanel pieces={f.pieces} faceWidth={f.res.usable_width_cm > 0 ? f.res.usable_width_cm : f.fw} qty={orderQty} boxLength={f.res.ok && !f.sheetLen ? f.res.used_length_cm : null} />
               </div>
             ))}
           </div>

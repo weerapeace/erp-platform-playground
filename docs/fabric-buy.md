@@ -156,3 +156,13 @@
 - หน้าจอ: `FixBox` + `gotoFix()` ใน `app/fabric-calc/buy-ui.tsx` — ช่องที่ไปได้ติด `Field fix="..."` (ชิ้น = `data-fix="piece:<key>"`) · `Group fix={[...]}` กางกลุ่มที่พับไว้เอง
 - ทั้งตระกูล: กล่องเตือนรายผ้าใต้ตาราง · ปุ่มเฉพาะค่าตั้งรวม (ริม · ทางผ้า · ตัดเป็นแผ่น) — ชิ้น/หน้ากว้างมาจากสูตรของผ้านั้น
 - หัวสรุปเขียน "ยังคิดไม่ได้" แทน "ชิ้นรวม 0 ชิ้น"
+
+## สูตรกลางเดียวทุกจุด (2026-12-21)
+
+เจ้าของสั่ง: "ทุกที่ที่คำนวณผ้า ใช้กฎเดียวกับแอปคำนวณผ้า"
+
+- ค่าตั้งผ้า (ระบบ ← บริษัท ← ของฉัน) ย้ายเป็นของกลาง `lib/fabric-calc-defaults.ts` + hook `lib/use-fabric-calc-defaults.ts`
+- จุดที่ใช้ `calcFabricBuy` + ค่าตั้งชุดเดียวกันแล้ว: หน้า `/fabric-calc` · ป๊อป "คำนวณจำนวนผ้า" ในใบออกแบบ (`components/design-sheet-detail/fabric-calc-modal.tsx`) · คิดเร็ว (`app/fabric-calc/quick-calc.tsx`) · ใบพิมพ์แพทเทิร์น (`components/pattern-sheet/print-view.tsx`)
+- ป๊อปในใบออกแบบแก้ค่าตั้งได้เฉพาะงานนั้น (ไม่บันทึก) · ปุ่ม "เปิดคิดละเอียดในแอป ↗" ฝากชิ้น/หน้าผ้า/จำนวนด้วย `putFabricHandoff` แล้วแอปหยิบด้วย `takeFabricHandoff` (เปิดแท็บใหม่ได้ · หมดอายุ 10 นาที)
+- เทสต์กันเลขไม่ตรง: `lib/__tests__/fabric-calc-defaults.test.ts`
+- จุดใหม่: ห้ามเรียก `packFabric` ตรงพร้อมตั้งค่าเอง ให้ใช้ `buyInputFromDefaults` + `calcFabricBuy`
