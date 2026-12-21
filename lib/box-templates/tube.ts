@@ -80,8 +80,8 @@ export function tubeLayout(cfg: TubeCfg, d: BoxDoc) {
   for (const w of ws) xs.push(xs[xs.length - 1] + w);
   const topH = endReach(cfg, d, true), botH = endReach(cfg, d, false);
   const hang = hangOn(cfg, d) ? pv(d, "hangH") : 0;
-  const yT = Math.max(topH, hang);
-  return { p, n, ws, xs, yT, yB: yT + p.H, hang, topH, botH };
+  const yT = round(Math.max(topH, hang), 4);   // ปัดให้ตรงกับจุดของแผงฝา (ฝาหกเหลี่ยมมี √3)
+  return { p, n, ws, xs, yT, yB: round(yT + p.H, 4), hang, topH, botH };
 }
 /** ระยะไกลสุดที่ฝาด้านหนึ่งยื่นจากขอบผนัง */
 function endReach(cfg: TubeCfg, d: BoxDoc, top: boolean): number {
@@ -154,7 +154,7 @@ function buildEnd(cfg: TubeCfg, d: BoxDoc, top: boolean, L: ReturnType<typeof tu
     add(lw, lidId, `ฝา${side}`, `${sideEn} lid`, lidPts, { ph: ph("l"), a: -Q });
     const sh = Math.min(t * 2 + 1, w * 0.1), c = Math.min(tg * 0.5, w * 0.2);
     add(lw, tgId, `ลิ้นเสียบฝา${side}`, `${sideEn} tuck tongue`, [[sh, depth], [sh + c, depth + tg], [w - sh - c, depth + tg], [w - sh, depth]], { ph: ph("g"), a: -Q, lift: -t });
-    const dustWalls = n === 4 ? [1, 3] : [1, 2, -1, -2].map((k) => (lw + k + n) % n);
+    const dustWalls = n === 4 ? [1, 3] : [2, 3, -2].map((k) => (lw + k + n) % n);   // หกเหลี่ยม: ฝายื่นทับเหนือผนัง ±1 → ไม่มีลิ้นที่นั่น
     for (const i of dustWalls) {
       const ww = W(i);
       const k = n === 4 ? Math.min(dh * 0.5, (ww - s) * 0.3) : dh / SQ3;
@@ -184,8 +184,9 @@ function buildEnd(cfg: TubeCfg, d: BoxDoc, top: boolean, L: ReturnType<typeof tu
     out.phases.push([ph("m"), 2, "ดันกล่องกางออก ก้นล็อกเอง", "Push the box open — the bottom locks itself"]);
     for (let i = 0; i < n; i++) {
       const w = W(i), h = isMajor(n, i) ? autoMajor(d) : autoMinor(d), id = `${E}-${wallId(n, i)}`;
-      add(i, id, `ปีกก้นล็อก (${wallTh(n, i)})`, `Crash-lock flap (${wallEn(n, i)})`, [[s / 2, 0], [s / 2, h], [w * 0.5, h], [w - s / 2, 0]], { ph: ph("m"), a: -Q, lift: i % 2 ? -t : 0 });
-      add(i, `${id}-gl`, `ส่วนทากาว (${wallTh(n, i)})`, `Glue tab (${wallEn(n, i)})`, [[w - s / 2, 0], [w * 0.5, h], [w - s / 2, h * 0.4]], { ph: ph("pre"), a: -Math.PI, lift: -t }, { glue: true });
+      const m = round(Math.max(w * 0.5, w - s / 2 - h), 4);
+      add(i, id, `ปีกก้นล็อก (${wallTh(n, i)})`, `Crash-lock flap (${wallEn(n, i)})`, [[s / 2, 0], [s / 2, h], [m, h], [w - s / 2, 0]], { ph: ph("m"), a: -Q, lift: i % 2 ? -t : 0 });
+      add(i, `${id}-gl`, `ส่วนทากาว (${wallTh(n, i)})`, `Glue tab (${wallEn(n, i)})`, [[w - s / 2, 0], [m, h], [w - s / 2, h * 0.4]], { ph: ph("pre"), a: -Math.PI, lift: -t }, { glue: true });
     }
     return out;
   }
@@ -457,7 +458,7 @@ export function makeTube(cfg: TubeCfg): BoxTemplate {
     defaults: () => {
       const z = cfg.size;
       const d = baseKitDoc(cfg.id, {
-        slot: z.slot, tongue: Math.max(12, round(z.D * 0.35, 0)), roofR: round(z.D * 0.75, 0), handleH: 40, handleW: Math.min(90, round(z.W * 0.6, 0)),
+        slot: z.slot, tongue: Math.max(12, round(z.D * 0.35, 0)), roofR: round(z.D * 0.9, 0), handleH: 40, handleW: Math.min(90, round(z.W * 0.6, 0)),
         hangH: 35, cols: 3, rows: 2, clear: 1, tearF: round(z.H * 0.35, 0), tearB: round(z.H * 0.6, 0),
         ...Object.fromEntries((cfg.extra ?? []).map((x) => [x.field.key, x.value])),
       });

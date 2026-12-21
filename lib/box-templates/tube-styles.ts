@@ -92,3 +92,46 @@ export const sealEnd = makeTube({
   size: { W: 150, D: 40, H: 200, ...CARTON },
   steps: ["3. พับลิ้นกันฝุ่นเข้า พับฝาแผ่นทากาว (สีส้ม) ลง แล้วทากาวพับฝาอีกแผ่นทับ", "4. ใส่ของแล้วปิดอีกด้านแบบเดียวกัน"],
 });
+
+// ─── ชุด 3 ───
+/** การ์ดในคลัง "มีหน้าต่าง" / "มีหูแขวน" = กล่องฝาเสียบสลับที่เปิดสวิตช์ไว้ก่อน (ปิด/เปิดต่อได้ในแผงซ้าย) */
+rteTuck.presets = [
+  {
+    id: "window", th: "กล่องมีหน้าต่าง", en: "Window box", icon: "i:eye",
+    hintTh: "ฝาเสียบสลับ เจาะหน้าต่างผนังหน้า + แผ่นใสติดด้านใน", hintEn: "Reverse tuck with a front window and a clear film inside",
+    doc: () => { const d = rteTuck.defaults(); d.options.flags.win = true; return d; },
+  },
+  {
+    id: "hang", th: "กล่องมีหูแขวน", en: "Hang tab box", icon: "i:hanger",
+    hintTh: "ฝาเสียบ มีหูแขวนเจาะรูยูโร แขวนราวโชว์ได้", hintEn: "Tuck box with a euro-slot hang tab for peg displays",
+    doc: () => { const d = rteTuck.defaults(); Object.assign(d.parameters, { W: 60, D: 20, H: 150, tongue: 12 }); d.options.flags.hang = true; return d; },
+  },
+];
+
+export const gableBox = makeTube({
+  id: "gable-box", th: "กล่องหิ้ว (หลังคาจั่ว)", en: "Gable carry box",
+  hintTh: "หลังคาจั่วประกบเป็นหูหิ้ว ก้นล็อกอัตโนมัติ — กล่องขนม/ของขวัญ", hintEn: "Roof panels close into a carry handle, auto-lock bottom — gifts, bakery",
+  code: "≈ ECMA C60", category: "special", icon: "i:shopping-bag", n: 4,
+  top: { kind: "gable" }, bottom: { kind: "auto" },
+  size: { W: 150, D: 90, H: 120, ...CARTON },
+  steps: ["3. ดันกล่องกาง ก้นล็อกเอง · ใส่ของ", "4. พับจั่วข้างเข้าด้านใน แล้วประกบหลังคา 2 แผ่น สอดมือจับให้ตรงกัน"],
+});
+
+export const tearDisplay = makeTube({
+  id: "tear-display", th: "กล่องตั้งโชว์ฉีกหน้า", en: "Tear-off display box",
+  hintTh: "ขนส่งเป็นกล่องปิด ถึงร้านฉีกตามเส้นปรุ กลายเป็นถาดโชว์", hintEn: "Ships closed, tear along the perforation to make a counter display",
+  code: "≈ ECMA A20 + เส้นปรุ", category: "special", icon: "i:presentation", n: 4,
+  top: { kind: "tuck" }, bottom: { kind: "auto" },
+  size: { W: 200, D: 100, H: 80, t: 0.6, G: 18, slot: 2, material: "กระดาษแข็ง 0.6 มม." },
+  addons: { tear: true },
+  steps: ["3. ดันกล่องกาง ก้นล็อกเอง · ใส่สินค้า ปิดฝาบน", "4. ที่ร้าน: ฉีกตามเส้นปรุ ฝาบนและส่วนหน้าหลุดออก เหลือถาดโชว์"],
+});
+
+export const hexBox = makeTube({
+  id: "hex-box", th: "กล่องหกเหลี่ยม", en: "Hexagon box",
+  hintTh: "ผนัง 6 ด้าน ฝาเสียบหกเหลี่ยมบน-ล่าง — กล่องของขวัญ/ชา", hintEn: "Six walls with hexagonal tuck lids — gifts, tea",
+  code: "≈ ECMA หลายเหลี่ยม", category: "special", icon: "i:hexagon", n: 6,
+  top: { kind: "tuck" }, bottom: { kind: "tuck" },
+  size: { W: 50, D: 50, H: 100, t: 0.45, G: 12, slot: 2, material: "กระดาษแข็ง 0.45 มม." },
+  steps: ["3. พับลิ้นกันฝุ่นล่างเข้า ปิดฝาหกเหลี่ยมล่างเสียบลิ้น", "4. ใส่ของ ปิดฝาบนแบบเดียวกัน"],
+});

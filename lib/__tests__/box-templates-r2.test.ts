@@ -1,6 +1,7 @@
 /** Box Studio รอบ 2 — ขนาดชิ้นต่อแบบ · เส้นตัดปิด · พับ 0/50/100% (เทสต์รวมทุกแบบอยู่ใน box-templates.test.ts) */
 import { describe, expect, it } from "vitest";
 import { apply4, checkGeometry, generateParts, kitScene, templateDoc, validateParameters } from "@/lib/box-studio";
+import { getTemplate } from "@/lib/box-templates";
 
 const body = (id: string) => { const d = templateDoc(id); return { d, g: generateParts(d) }; };
 const close = (a: number, b: number, tol = 0.6) => expect(Math.abs(a - b)).toBeLessThanOrEqual(tol);
@@ -83,7 +84,46 @@ describe("ชุด 2", () => {
   });
 });
 
-const R2 = ["fefco-0204", "fefco-0203", "crash-lock-corr", "sleeve", "fefco-0426", "fefco-0422", "tray-lid", "cake-tray", "cross-divider", "rte-tuck", "lock-123", "auto-lock", "seal-end"];
+describe("ชุด 3", () => {
+  it("การ์ดคลัง \"มีหน้าต่าง\" / \"มีหูแขวน\" = กล่องฝาเสียบที่เปิดสวิตช์ไว้", () => {
+    const pr = getTemplate("rte-tuck")!.presets ?? [];
+    const win = pr.find((x) => x.id === "window")!.doc(), hang = pr.find((x) => x.id === "hang")!.doc();
+    expect(win.options.flags.win).toBe(true);
+    expect(validateParameters(win).filter((x) => x.level === "error")).toEqual([]);
+    expect(hang.options.flags.hang).toBe(true); expect(hang.parameters.D).toBe(20);
+    const g = generateParts(hang);
+    expect(validateParameters(hang).filter((x) => x.level === "error")).toEqual([]);
+    expect(checkGeometry(g.parts)).toEqual([]);
+    expect(g.body.holes?.length).toBe(1);   // รูยูโร
+  });
+  it("กล่องหมอน: รอยพับโค้ง 4 เส้น (ท่อนละ 16) + รอยพับตรง 2 · ลิ้นปลายลึก = H/2 ทั้งสองข้าง", () => {
+    const { d, g } = body("pillow-box"), p = d.parameters;
+    expect(g.body.creases.length).toBe(4 * 16 + 2);
+    close(g.body.h, p.W + p.H); close(g.body.w, p.G + 2 * p.D);
+    expect(g.envelope[1]).toBeLessThan(p.D);   // ผิวโค้ง → กว้างจริงแคบกว่าหน้ากว้างบนแผ่น
+  });
+  it("กล่องหมอน: ป่องเกิน 55% ของหน้ากว้าง = error", () => {
+    const d = templateDoc("pillow-box"); d.parameters.H = d.parameters.D * 0.6;
+    expect(validateParameters(d).some((x) => x.level === "error" && x.field === "H")).toBe(true);
+  });
+  it("กล่องหิ้ว: หลังคา + หูหิ้วเจาะช่องมือ 2 ข้าง · กล่องสูงขึ้นตามหลังคา", () => {
+    const { d, g } = body("gable-box");
+    expect(g.body.panels.filter((x) => /^t-(front|back)-h$/.test(x.id) && x.holes?.length).length).toBe(2);
+    expect(g.envelope[2]).toBeGreaterThan(d.parameters.H + (d.parameters as Record<string, number>).handleH);
+  });
+  it("ฉีกหน้า: เส้นปรุต่อเนื่องหน้า-ข้าง (ไม่ใช่เส้นตัด)", () => {
+    const { g } = body("tear-display");
+    expect((g.body.lines ?? []).filter((x) => x.kind === "perf").length).toBeGreaterThanOrEqual(3);
+  });
+  it("หกเหลี่ยม: ผนัง 6 · ฝาหกเหลี่ยมต่อผนัง · กว้าง 2 × ด้าน", () => {
+    const { d, g } = body("hex-box");
+    expect(g.body.panels.filter((x) => /^w\d$/.test(x.id)).length).toBe(6);
+    expect(g.body.panels.find((x) => x.id === "t-w2")?.parent).toBe("w2");
+    close(g.envelope[0], 2 * d.parameters.W + d.parameters.t, 0.01);
+  });
+});
+
+const R2 = ["fefco-0204", "fefco-0203", "crash-lock-corr", "sleeve", "fefco-0426", "fefco-0422", "tray-lid", "cake-tray", "cross-divider", "rte-tuck", "lock-123", "auto-lock", "seal-end", "pillow-box", "gable-box", "tear-display", "hex-box"];
 describe.each(R2)("%s", (id) => {
   it("เส้นตัดปิด ไม่ตัดทับรอยพับ", () => {
     const { g } = body(id);

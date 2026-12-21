@@ -11,7 +11,8 @@ import { rsc0200, rsc0201 } from "./rsc";
 import { telescopeFull, telescopeHalf } from "./telescope";
 import { mailer0427 } from "./mailer";
 import { steTuck } from "./tuck";
-import { autoLock, crashLockCorr, fefco0203, fefco0204, lock123, rteTuck, sealEnd, sleeve } from "./tube-styles";
+import { autoLock, crashLockCorr, fefco0203, fefco0204, gableBox, hexBox, lock123, rteTuck, sealEnd, sleeve, tearDisplay } from "./tube-styles";
+import { pillowBox } from "./pillow";
 import { cakeTray, fefco0422, fefco0426, trayLid } from "./tray";
 import { crossDivider } from "./divider";
 
@@ -26,6 +27,7 @@ export function categories(): TemplateCategory[] {
     { id: "slide", th: "ลิ้นชัก/ปลอก (05xx)", en: "Slide (05xx)", order: 40 },
     { id: "tuck", th: "ฝาเสียบ (ECMA)", en: "Tuck end (ECMA)", order: 50 },
     { id: "tray", th: "ถาด/ช่อง (09xx)", en: "Trays & inserts (09xx)", order: 60 },
+    { id: "special", th: "รูปทรงพิเศษ", en: "Special shapes", order: 70 },
   ];
 }
 
@@ -36,6 +38,8 @@ function list(): BoxTemplate[] {
     fefco0204, fefco0203, crashLockCorr, sleeve, fefco0426, fefco0422, trayLid,
     // รอบ 2 ชุด 2
     cakeTray, crossDivider, rteTuck, lock123, autoLock, sealEnd,
+    // รอบ 2 ชุด 3 (หน้าต่าง/หูแขวน = การ์ดของ rteTuck)
+    pillowBox, gableBox, tearDisplay, hexBox,
   ];
 }
 
