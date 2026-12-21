@@ -21,6 +21,7 @@ import {
   type BoxDoc, type BoxParams, type Generated, type Issue, type ProjectStatus, type TrialRecord,
 } from "@/lib/box-studio";
 import { ParamsPanel } from "./params-panel";
+import { scaleDocTo } from "@/lib/box-scale";
 import { FlatView, type FlatMarker, type Selection } from "./flat-view";
 import { preflight } from "@/lib/box-production";
 import { Fold3D } from "./fold-3d";
@@ -82,6 +83,11 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
   const readOnly = !canEdit || !!viewing;
   const shown = viewing?.doc ?? doc;
   const dirty = JSON.stringify(doc) !== savedJson;
+
+  // ── ล็อกสัดส่วน (จำต่อเครื่อง) — แผงซ้ายและการลากจุดจับใน 2D ใช้ร่วมกัน ──
+  const [scaleLock, setScaleLockState] = useState(false);
+  useEffect(() => { try { setScaleLockState(localStorage.getItem("box-studio:scale-lock") === "1"); } catch { /* ไม่มี localStorage */ } }, []);
+  const setScaleLock = useCallback((v: boolean) => { setScaleLockState(v); try { localStorage.setItem("box-studio:scale-lock", v ? "1" : "0"); } catch { /* ไม่มี localStorage */ } }, []);
 
   // ── ย้อนกลับ / ทำซ้ำ ──
   const docRef = useRef(doc); docRef.current = doc;
@@ -255,7 +261,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     </div>
   );
 
-  const paramsPanel = <ParamsPanel doc={shown} onChange={change} issues={issues} focusField={focusField} readOnly={readOnly} onReset={reset} onTemplate={template} />;
+  const paramsPanel = <ParamsPanel doc={shown} onChange={change} issues={issues} focusField={focusField} readOnly={readOnly} onReset={reset} onTemplate={template} scaleLock={scaleLock} onScaleLock={setScaleLock} />;
   const modeBar = (
     <div className="flex items-center gap-1 border-b border-slate-100 px-2 py-1">
       {([[false, "i:scissors", t("แก้แบบ", "Pattern")], [true, "i:palette", t("ใส่ลาย", "Artwork")]] as const).map(([v, ic, l]) => (
@@ -266,7 +272,8 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
   );
   const artTools = <ArtworkTools a={art} compact={phone} onUndo={undo} name={proj.name} version={proj.version} />;
   const patternPanel = <FlatView doc={shown} g={g} stale={stale} sel={sel} onSelect={select} readOnly={readOnly} marker={marker}
-    onParam={(k, v) => change((d) => ({ ...d, parameters: { ...d.parameters, [k]: v } }))}
+    scaleLock={scaleLock}
+    onParam={(k, v, from) => change((d) => (from ? scaleDocTo(from, k, v) : { ...d, parameters: { ...d.parameters, [k]: v } }))}
     onPositions={(pos) => change((d) => ({ ...d, options: { ...d.options, dividerPositionsFromFront: pos } }))}
     onGrid={(patch) => change((d) => ({ ...d, options: { ...d.options, ...patch } }))}
     lostIdx={lost.map((x) => x.index)} />;

@@ -19,10 +19,14 @@ import {
 } from "@/lib/box-studio";
 import type { Selection } from "./flat-view";
 import { useArtwork3D } from "./artwork-3d";
+import { lookCanvas, materialLook } from "@/lib/box-texture";
 
 /** ภาพ 3D ปัจจุบัน (PNG) สำหรับส่งออก/ใส่หน้าแรก PDF — null = ยังไม่เปิด 3D */
 export const fold3dSnapshot: { current: null | (() => string | null) } = { current: null };
 
+/** ชิ้นที่ใช้ลายผิววัสดุ (ชิ้นเสริม A/B/C · ปีกกาว · แผ่นใส คงสีเดิมไว้แยกให้เห็น) */
+const TEXTURED = new Set(["body", "lid", "drawer", "rail", "divider"]);
+const TEX_MM = 60;
 const COLORS: Record<string, number> = { body: 0xd9b98a, flap: 0x7cc36a, rail: 0xb8935e, divider: 0xf1e3c8, A: 0x93c5fd, B: 0xc4b5fd, C: 0xa5b4fc, sel: 0x6366f1, lid: 0xc9a46e, drawer: 0xe6c99a, film: 0xbae6fd };
 const EXPLODE_DIR: Record<string, [number, number, number]> = {
   back: [0, 0, -1], front: [0, 0, 1], left: [-1, 0, 0], right: [1, 0, 0],
@@ -130,15 +134,26 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
   }, [t]);
 
   // สร้าง mesh ใหม่เมื่อรูปชิ้นเปลี่ยน (ขนาด/ตัวเลือก) — ตำแหน่งพับอัปเดตแยก
+  const texRef = useRef<Three | null>(null);
+  useEffect(() => () => { texRef.current?.dispose(); }, []);
   const meshes = useRef<{ obj: Three; kind: "body" | "place" | "B" | "kit"; id: string; code?: PartCode; index?: number }[]>([]);
   const kit = isKit(doc.templateId);
-  const geoKey = JSON.stringify([doc.templateId, doc.options.window, doc.options.film, doc.options.lid, doc.options.pullHoles, doc.options.gridX, doc.options.gridZ, doc.parameters, doc.options.rails, doc.options.dividers, doc.options.railLayersPerSide, doc.options.reinforcements, doc.options.dividerPositionsFromFront.length, doc.options.spareDividers, g.divider?.width]);
+  const geoKey = JSON.stringify([doc.material, doc.templateId, doc.options.window, doc.options.film, doc.options.lid, doc.options.pullHoles, doc.options.gridX, doc.options.gridZ, doc.parameters, doc.options.rails, doc.options.dividers, doc.options.railLayersPerSide, doc.options.reinforcements, doc.options.dividerPositionsFromFront.length, doc.options.spareDividers, g.divider?.width]);
   useEffect(() => {
     const r = rig.current; if (!r || !ready) return;
     const T = r.T, p = doc.parameters;
     for (const m of meshes.current) { r.root.remove(m.obj); m.obj.geometry?.dispose(); m.obj.material?.dispose(); }
     meshes.current = [];
-    const mat = (c: number) => new T.MeshLambertMaterial({ color: c, side: T.DoubleSide, transparent: true, opacity: 1 });
+    // ลายผิววัสดุ (lib/box-texture): ลูกฟูกเห็นลอน · กระดาษแข็งเห็นเนื้อ — UV ของ ExtrudeGeometry เป็น มม. → repeat = 1/ขนาดลาย
+    texRef.current?.dispose();
+    const tex = new T.CanvasTexture(lookCanvas(materialLook(doc.material, p.t), 256, TEX_MM));
+    tex.wrapS = tex.wrapT = T.RepeatWrapping; tex.repeat.set(1 / TEX_MM, 1 / TEX_MM);
+    if (T.SRGBColorSpace) tex.colorSpace = T.SRGBColorSpace;
+    texRef.current = tex;
+    const mat = (c: number) => c === 0xffffff
+      ? new T.MeshLambertMaterial({ color: c, map: tex, side: T.DoubleSide, transparent: true, opacity: 1 })
+      : new T.MeshLambertMaterial({ color: c, side: T.DoubleSide, transparent: true, opacity: 1 });
+    const tone = (key: string) => (TEXTURED.has(key) ? 0xffffff : COLORS[key] ?? 0xffffff);
     const edges = (geo: Three, obj: Three) => { const e = new T.LineSegments(new T.EdgesGeometry(geo, 30), new T.LineBasicMaterial({ color: 0x6b5a45 })); e.userData.edge = true; obj.add(e); };
     const add = (geo: Three, color: number, pick: string, meta: Omit<(typeof meshes.current)[number], "obj">) => {
       const m = new T.Mesh(geo, mat(color)); m.matrixAutoUpdate = false; m.userData.pick = pick; m.userData.base = color; edges(geo, m);
@@ -147,19 +162,19 @@ export function Fold3D({ doc, g, pct, explode, inside, sel, onSelect, height }: 
     if (kit) {
       // แบบชุดใหม่: geometry ตามรูปแผงบนกระดาษ (ตำแหน่ง/มุมมาจาก kitScene ทุกเฟรม)
       for (const pc of kitScene(doc, g, 100)) {
-        const color = pc.tone === "flap" ? COLORS.flap : COLORS[pc.tone] ?? COLORS.body;
+        const color = pc.tone === "flap" ? COLORS.flap : tone(pc.tone);
         add(slabGeometry(T, pc.poly, pc.thick, 0, 0, pc.holes), color, pc.pick, { kind: "kit", id: pc.key, code: pc.code });
       }
       renderRef.current();
       return;
     }
     // ตัวกล่อง: geometry ในพิกัดโลกตอนราบ (x−cx, y−cy)
-    for (const pn of g.body.panels) add(slabGeometry(T, pn.poly, p.t, g.geo.cx, g.geo.cy), pn.id.startsWith("flap") ? COLORS.flap : COLORS.body, pn.id, { kind: "body", id: pn.id });
+    for (const pn of g.body.panels) add(slabGeometry(T, pn.poly, p.t, g.geo.cx, g.geo.cy), pn.id.startsWith("flap") ? COLORS.flap : tone("body"), pn.id, { kind: "body", id: pn.id });
     // ชิ้นอื่น (local u,v)
     const partBy = new Map<PartCode, Part>(g.parts.map((x) => [x.code, x]));
     for (const pl of placeMatrices(doc, g, 100)) {
       const part = partBy.get(pl.code); if (!part) continue;
-      add(slabGeometry(T, part.outline, p.t), COLORS[pl.code] ?? COLORS.body, pl.code, { kind: "place", id: `${pl.code}-${pl.index}`, code: pl.code, index: pl.index });
+      add(slabGeometry(T, part.outline, p.t), tone(pl.code), pl.code, { kind: "place", id: `${pl.code}-${pl.index}`, code: pl.code, index: pl.index });
     }
     const B = partBy.get("B");
     if (B) for (const pn of B.panels) add(slabGeometry(T, pn.poly, p.t), COLORS.B, "B", { kind: "B", id: pn.id });

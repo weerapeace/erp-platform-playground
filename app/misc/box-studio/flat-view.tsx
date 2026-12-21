@@ -13,6 +13,7 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { isKit, paramOf, polyBounds, round, templateOf, toDisplay, type BoxDoc, type BodyGeo, type Generated, type Part, type Pt } from "@/lib/box-studio";
 import { layoutParts } from "@/lib/box-studio-export";
+import { materialLook, type MaterialLook } from "@/lib/box-texture";
 import { TopView } from "./top-view";
 import { GridTopView } from "./grid-top-view";
 
@@ -39,9 +40,11 @@ type View = { k: number; x: number; y: number };
 const ptsAttr = (pts: Pt[], ox = 0, oy = 0) => pts.map(([x, y]) => `${round(x + ox, 3)},${round(y + oy, 3)}`).join(" ");
 const centroid = (pts: Pt[]): Pt => { const b = polyBounds(pts); return [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2]; };
 
-export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, onGrid, readOnly, lostIdx, marker = null }: {
+export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, onGrid, readOnly, lostIdx, marker = null, scaleLock = false }: {
   doc: BoxDoc; g: Generated; stale: boolean; sel: Selection; onSelect: (s: Selection) => void;
-  onParam: (k: string, v: number) => void;
+  /** scaleFrom = กล่องตอนเริ่มลาก → สเกลทั้งกล่องตามสัดส่วน (Shift+ลาก หรือเปิดล็อกสัดส่วน) */
+  onParam: (k: string, v: number, scaleFrom?: BoxDoc) => void;
+  scaleLock?: boolean;
   onPositions: (pos: number[]) => void;
   onGrid: (patch: { gridX?: number[]; gridZ?: number[] }) => void;
   readOnly: boolean;
@@ -80,9 +83,9 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, o
       {stale && <div className="flex items-center gap-1.5 bg-amber-50 px-3 py-1 text-[11px] text-amber-800"><Icon value="i:alert-triangle" /> {t("ภาพก่อนแก้ — ค่าที่กรอกยังผิด แก้ตามรายการข้อผิดพลาดด้านล่าง", "Showing the last valid design — fix the errors listed below")}</div>}
       <div className="relative min-h-0 flex-1">
         {tab === "body" && <PanZoom key="body" w={g.body.w} h={g.body.h} pad={30}>
-          {(k) => <BodySvg part={g.body} geo={g.geo} g={g} doc={doc} layers={layers} sel={sel} onSelect={onSelect} onParam={readOnly || stale ? undefined : onParam} k={k} L={L} marker={marker} />}
+          {(k) => <BodySvg part={g.body} geo={g.geo} g={g} doc={doc} layers={layers} sel={sel} onSelect={onSelect} onParam={readOnly || stale ? undefined : onParam} scaleLock={scaleLock} k={k} L={L} marker={marker} />}
         </PanZoom>}
-        {tab === "parts" && <OtherParts g={g} layers={layers} sel={sel} onSelect={onSelect} L={L} marker={marker} />}
+        {tab === "parts" && <OtherParts g={g} doc={doc} layers={layers} sel={sel} onSelect={onSelect} L={L} marker={marker} />}
         {tab === "top" && hasTop && (kit
           ? <GridTopView doc={doc} readOnly={readOnly || stale} onGrid={onGrid} />
           : <TopView doc={doc} g={g} readOnly={readOnly || stale} onPositions={onPositions} lostIdx={lostIdx} />)}
@@ -93,6 +96,7 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, o
         {g.parts.some((p) => p.lines?.some((l) => l.kind === "perf")) && <span className="flex items-center gap-1"><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="#c026d3" strokeWidth="1.5" strokeDasharray="4 2" /></svg>{t("ปรุ", "Perf")}</span>}
         {g.parts.some((p) => p.lines?.some((l) => l.kind === "half")) && <span className="flex items-center gap-1"><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="#ea580c" strokeWidth="1.5" strokeDasharray="1 2" /></svg>{t("ตัดครึ่ง", "Half-cut")}</span>}
         <span className="flex items-center gap-1"><svg width="14" height="10"><rect width="14" height="10" fill="url(#bs-glue-legend)" stroke="#3b8a2a" strokeWidth="1" /><defs><pattern id="bs-glue-legend" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#d8efc9" /><line x1="0" y1="0" x2="0" y2="4" stroke="#3b8a2a" strokeWidth="1" /></pattern></defs></svg>{t("ปีกกาว", "Glue flap")}</span>
+        {(() => { const lk = materialLook(doc.material, doc.parameters.t); return <span className="flex items-center gap-1" title={t("ลายผิววัสดุ (ภาพประกอบ ไม่ใช่สีพิมพ์จริง)", "Material look (illustration, not print colour)")}><span className="inline-block h-2.5 w-3.5 rounded-sm border" style={{ background: lk.flute ? `repeating-linear-gradient(90deg, ${lk.face} 0 3px, ${lk.line} 3px 4px)` : lk.face, borderColor: lk.line }} />{t(lk.th, lk.en)}</span>; })()}
         <span className="ml-auto">{t("หน่วย", "Unit")}: {u === "mm" ? t("มม.", "mm") : t("ซม.", "cm")} · {t("ลากพื้นว่าง = เลื่อน · ลูกกลิ้ง = ซูม", "Drag = pan · wheel = zoom")}</span>
       </div>
     </div>
@@ -141,8 +145,19 @@ export function PanZoom({ w, h, pad = 20, children }: { w: number; h: number; pa
   );
 }
 
-function GlueDefs() {
-  return <defs><pattern id="bs-glue" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#d8efc9" /><line x1="0" y1="0" x2="0" y2="6" stroke="#5aa845" strokeWidth="1.2" /></pattern>
+/** ลายผิววัสดุบนแบบคลี่ (lib/box-texture) — ลูกฟูกเห็นแนวลอนจาง ๆ · กระดาษแข็งเห็นเม็ดเนื้อกระดาษ · หน่วย มม. ของแบบ */
+function matFill(doc: BoxDoc): { look: MaterialLook; fill: string } {
+  return { look: materialLook(doc.material, doc.parameters.t), fill: "url(#bs-mat)" };
+}
+function MatPattern({ look }: { look: MaterialLook }) {
+  const p = look.pitch || 4;
+  return <pattern id="bs-mat" width={p} height={p} patternUnits="userSpaceOnUse"><rect width={p} height={p} fill={look.face} />
+    {look.flute ? <line x1={p / 2} y1="0" x2={p / 2} y2={p} stroke={look.line} strokeOpacity="0.45" strokeWidth={Math.max(0.3, p * 0.12)} />
+      : <circle cx={p * 0.3} cy={p * 0.6} r="0.25" fill={look.line} fillOpacity="0.6" />}</pattern>;
+}
+
+function GlueDefs({ look }: { look?: MaterialLook }) {
+  return <defs>{look && <MatPattern look={look} />}<pattern id="bs-glue" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#d8efc9" /><line x1="0" y1="0" x2="0" y2="6" stroke="#5aa845" strokeWidth="1.2" /></pattern>
     <marker id="bs-arr" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#64748b" /></marker></defs>;
 }
 
@@ -162,9 +177,9 @@ function Dim({ a, b, off, label, k, vertical }: { a: Pt; b: Pt; off: number; lab
   );
 }
 
-function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, k, L, marker }: {
+function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, scaleLock, k, L, marker }: {
   part: Part; geo: BodyGeo; g: Generated; doc: BoxDoc; layers: Layers; sel: Selection; onSelect: (s: Selection) => void;
-  onParam?: (key: string, v: number) => void; k: number; L: (n: number) => string; marker: FlatMarker;
+  onParam?: (key: string, v: number, scaleFrom?: BoxDoc) => void; scaleLock?: boolean; k: number; L: (n: number) => string; marker: FlatMarker;
 }) {
   const t = useT();
   const p = doc.parameters;
@@ -173,15 +188,17 @@ function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, k, L, mark
   const tpl = templateOf(doc.templateId);
   const fs = Math.max(4, 12 / k);
   const svgRef = useRef<SVGGElement>(null);
+  const mat = matFill(doc);
   const handleDrag = (key: string, axis: "x" | "y", dir: 1 | -1) => (e: React.PointerEvent) => {
     if (!onParam) return;
     e.stopPropagation();
     const start = { cx: e.clientX, cy: e.clientY, v: paramOf(p, key) };
+    const base = scaleLock || e.shiftKey ? doc : undefined;
     const el = e.currentTarget as Element;
     el.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
       const d = ((axis === "x" ? ev.clientX - start.cx : ev.clientY - start.cy) / k) * dir;
-      onParam(key, Math.max(1, Math.round(start.v + d)));
+      onParam(key, Math.max(1, Math.round(start.v + d)), base);
     };
     const up = () => { el.removeEventListener("pointermove", move as EventListener); el.removeEventListener("pointerup", up); };
     el.addEventListener("pointermove", move as EventListener);
@@ -191,17 +208,17 @@ function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, k, L, mark
     <g key={`h-${keyName}`} data-hit onPointerDown={handleDrag(keyName, axis, dir)} style={{ cursor: axis === "x" ? "ew-resize" : "ns-resize" }}>
       <circle cx={x} cy={y} r={7 / k} fill="#fff" stroke="#4f46e5" strokeWidth={1.6 / k} />
       <text x={x} y={y} dy={3.5 / k} fontSize={Math.max(3, 9 / k)} textAnchor="middle" fill="#4f46e5" pointerEvents="none">{keyName}</text>
-      <title>{t(`ลากเพื่อแก้ ${keyName}`, `Drag to change ${keyName}`)}</title>
+      <title>{t(`ลากเพื่อแก้ ${keyName} · Shift+ลาก = สเกลทั้งกล่องตามสัดส่วน`, `Drag to change ${keyName} · Shift+drag = scale the whole box`)}</title>
     </g>
   );
   return (
     <g ref={svgRef}>
-      <GlueDefs />
+      <GlueDefs look={mat.look} />
       {part.panels.map((pn) => {
         const isFlap = pn.id.startsWith("flap");
         const on = sel.panel === pn.id;
         return <polygon key={pn.id} data-hit points={ptsAttr(pn.poly)} onClick={() => onSelect({ panel: on ? null : pn.id, crease: null })}
-          fill={on ? "#c7d2fe" : isFlap && layers.glue ? "url(#bs-glue)" : "#f6ecdc"} fillOpacity={on ? 0.9 : 1} stroke="none" style={{ cursor: "pointer" }}>
+          fill={on ? "#c7d2fe" : isFlap && layers.glue ? "url(#bs-glue)" : mat.fill} fillOpacity={on ? 0.9 : 1} stroke="none" style={{ cursor: "pointer" }}>
           <title>{t(pn.th, pn.en)}</title>
         </polygon>;
       })}
@@ -250,7 +267,7 @@ function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, k, L, mark
   );
 }
 
-function OtherParts({ g, layers, sel, onSelect, L, marker }: { g: Generated; layers: Layers; sel: Selection; onSelect: (s: Selection) => void; L: (n: number) => string; marker: FlatMarker }) {
+function OtherParts({ g, doc, layers, sel, onSelect, L, marker }: { g: Generated; doc: BoxDoc; layers: Layers; sel: Selection; onSelect: (s: Selection) => void; L: (n: number) => string; marker: FlatMarker }) {
   const t = useT();
   const others = g.parts.filter((p) => p.code !== "body");
   const lay = useMemo(() => layoutParts(others, () => 1, 40, 520), [others]);
@@ -259,14 +276,14 @@ function OtherParts({ g, layers, sel, onSelect, L, marker }: { g: Generated; lay
     <PanZoom w={lay.w} h={lay.h + 30} pad={30}>
       {(k) => (
         <g>
-          <GlueDefs />
+          <GlueDefs look={matFill(doc).look} />
           {lay.placed.map((pl) => {
             const pt = pl.part;
             const on = sel.panel === pt.code || pt.panels.some((x) => x.id === sel.panel);
             const fs = Math.max(4, 11 / k);
             return (
               <g key={pt.code} transform={`translate(${pl.x} ${pl.y + 24})`}>
-                <polygon data-hit points={ptsAttr(pt.outline)} fill={on ? "#c7d2fe" : "#f6ecdc"} onClick={() => onSelect({ panel: on ? null : pt.code, crease: null })} style={{ cursor: "pointer" }} />
+                <polygon data-hit points={ptsAttr(pt.outline)} fill={on ? "#c7d2fe" : pt.material ? "#f6ecdc" : "url(#bs-mat)"} onClick={() => onSelect({ panel: on ? null : pt.code, crease: null })} style={{ cursor: "pointer" }} />
                 {layers.cut && <polygon points={ptsAttr(pt.outline)} fill="none" stroke={pt.material ? "#0e7490" : "#cf392c"} strokeWidth={1.4 / k} strokeDasharray={pt.material ? `${5 / k} ${2 / k}` : undefined} pointerEvents="none" />}
                 {(pt.holes ?? []).map((h, i) => <polygon key={i} points={ptsAttr(h)} fill="#fbfaf7" stroke="#cf392c" strokeWidth={1.4 / k} pointerEvents="none" />)}
                 {layers.crease && pt.creases.map((c) => <line key={c.id} x1={c.a[0]} y1={c.a[1]} x2={c.b[0]} y2={c.b[1]} stroke="#1164bb" strokeWidth={1.2 / k} strokeDasharray={`${6 / k} ${3 / k}`} pointerEvents="none" />)}
