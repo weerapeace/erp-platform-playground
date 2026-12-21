@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import type { BoxDoc, ProjectStatus, TrialRecord } from "@/lib/box-studio";
 import type { BoxMaterial, CompanyTemplate } from "@/lib/box-library";
+import type { LaserProfile } from "@/lib/box-laser";
 
 export type ProjectListRow = {
   id: string; name: string; owner_name: string | null; template_id: string; status: ProjectStatus; note: string | null; version: number;
@@ -82,4 +83,19 @@ export function useCompanyTemplates(stamp = 0) {
   }, []);
   useEffect(() => { void reload(); }, [reload, stamp]);
   return { active: rows.filter((r) => r.is_active), trash: rows.filter((r) => !r.is_active), loading, error, reload };
+}
+
+// ─── ค่าเครื่องตัดเลเซอร์ (box_laser_profiles) ───
+/** ค่าเครื่องเลเซอร์ทั้งที่ใช้อยู่และในถังขยะ · reload หลังเพิ่ม/แก้/ลบ */
+export function useLaserProfiles() {
+  const [rows, setRows] = useState<(LaserProfile & { id: string })[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(async () => {
+    const r = await bsCall<(LaserProfile & { id: string })[]>("/api/box-studio/laser-profiles?limit=200&include_inactive=true");
+    if (r.error) setError(r.error); else { setRows((r.data ?? []).map((x) => ({ ...x, bed_w: Number(x.bed_w), bed_h: Number(x.bed_h), kerf: Number(x.kerf), perf_cut: Number(x.perf_cut), perf_gap: Number(x.perf_gap), margin: Number(x.margin), gap: Number(x.gap) }))); setError(null); }
+    setLoading(false);
+  }, []);
+  useEffect(() => { void reload(); }, [reload]);
+  return { active: rows.filter((r) => r.is_active !== false), trash: rows.filter((r) => r.is_active === false), loading, error, reload };
 }

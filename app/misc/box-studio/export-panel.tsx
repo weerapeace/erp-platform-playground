@@ -21,6 +21,7 @@ import { CSV_COLUMNS, cutListRows, DEFAULT_LAYERS, fileSlug, partSvg, sheetSvg, 
 import { PROD_LAYERS, preflight, productionDxf, setDxf, type ProdLayer } from "@/lib/box-production";
 import { DEFAULT_BLEED, DEFAULT_SAFE } from "@/lib/box-artwork";
 import { fold3dSnapshot } from "./fold-3d";
+import { LaserPanel } from "./laser-panel";
 import { STATUS_CLS } from "./box-app";
 import { downloadText, fmtWhen, type ProjectVersion } from "./use-box-studio";
 
@@ -105,6 +106,7 @@ export function ExportPanel({ doc, g, canExport, name, version, status, onPrefli
         </div>
         <div className="text-[11px] text-slate-500">{t(`หน่วย มม. · ตกขอบ ${prodOpts.bleed} มม. · ระยะปลอดภัย ${prodOpts.safe} มม. (ตั้งได้ในโหมดใส่ลาย) · ปิดชั้นที่ร้านไม่ต้องการได้`, `Millimetres · bleed ${prodOpts.bleed} mm · safe ${prodOpts.safe} mm (set in Artwork mode) · switch off layers the shop does not need`)}</div>
       </div>
+      <LaserPanel doc={doc} g={g} canExport={dxfOk} name={name} version={version} />
       <details className="rounded-md border border-slate-100 px-2 py-1 text-xs">
         <summary className="cursor-pointer text-slate-600">{t("SVG รายชิ้น", "SVG per part")}</summary>
         <div className="flex flex-wrap gap-1.5 py-1.5">
