@@ -2,7 +2,7 @@
  * 📦 Box Studio รอบ 4 — จัดลงแผ่น (lib/box-nesting · ใช้ตัววางของกลาง lib/fabric-nest) + ต้นทุน (lib/box-costing)
  */
 import { describe, expect, it } from "vitest";
-import { defaultDoc, generateParts, polyBounds, straightTrayDoc, templateDoc, TEMPLATE_META, type TemplateId } from "@/lib/box-studio";
+import { defaultDoc, generateParts, polyBounds, straightTrayDoc, templateDoc, templateIds } from "@/lib/box-studio";
 import { nestOptIssues, planDie, planMixed, setLines, sheetChoices, sheetDxf, type BoxNestOpts } from "@/lib/box-nesting";
 import { computeCost, paperSizes, rateCandidates, validateRate, type CostRate } from "@/lib/box-costing";
 
@@ -149,7 +149,7 @@ describe("ต้นทุน", () => {
 
 describe("แบบใหม่ในคลัง (อ่านแค่ parts)", () => {
   it("ทุกแบบในคลังจัดลงแผ่นได้ · แผ่นใสไม่ลงแผ่นกระดาษ · รูหน้าต่างอยู่ในเส้นตัด", () => {
-    for (const id of Object.keys(TEMPLATE_META) as TemplateId[]) {
+    for (const id of templateIds()) {
       const doc = templateDoc(id);
       const g = generateParts(doc);
       const s = planDie(g, { sheetW: 1200, sheetH: 2400, margin: 10, gap: 5, rot: "grain", sets: 50 });

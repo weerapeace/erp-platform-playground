@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
-import { isKit, polyBounds, round, toDisplay, type BoxDoc, type BoxParams, type BodyGeo, type Generated, type Part, type Pt } from "@/lib/box-studio";
+import { isKit, paramOf, polyBounds, round, templateOf, toDisplay, type BoxDoc, type BodyGeo, type Generated, type Part, type Pt } from "@/lib/box-studio";
 import { layoutParts } from "@/lib/box-studio-export";
 import { TopView } from "./top-view";
 import { GridTopView } from "./grid-top-view";
@@ -26,7 +26,7 @@ const centroid = (pts: Pt[]): Pt => { const b = polyBounds(pts); return [(b.minX
 
 export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, onGrid, readOnly, lostIdx }: {
   doc: BoxDoc; g: Generated; stale: boolean; sel: Selection; onSelect: (s: Selection) => void;
-  onParam: (k: keyof BoxParams, v: number) => void;
+  onParam: (k: string, v: number) => void;
   onPositions: (pos: number[]) => void;
   onGrid: (patch: { gridX?: number[]; gridZ?: number[] }) => void;
   readOnly: boolean;
@@ -62,7 +62,7 @@ export function FlatView({ doc, g, stale, sel, onSelect, onParam, onPositions, o
       {stale && <div className="flex items-center gap-1.5 bg-amber-50 px-3 py-1 text-[11px] text-amber-800"><Icon value="i:alert-triangle" /> {t("ภาพก่อนแก้ — ค่าที่กรอกยังผิด แก้ตามรายการข้อผิดพลาดด้านล่าง", "Showing the last valid design — fix the errors listed below")}</div>}
       <div className="relative min-h-0 flex-1">
         {tab === "body" && <PanZoom key="body" w={g.body.w} h={g.body.h} pad={30}>
-          {(k) => <BodySvg part={g.body} geo={g.geo} doc={doc} layers={layers} sel={sel} onSelect={onSelect} onParam={readOnly || stale ? undefined : onParam} k={k} L={L} />}
+          {(k) => <BodySvg part={g.body} geo={g.geo} g={g} doc={doc} layers={layers} sel={sel} onSelect={onSelect} onParam={readOnly || stale ? undefined : onParam} k={k} L={L} />}
         </PanZoom>}
         {tab === "parts" && <OtherParts g={g} layers={layers} sel={sel} onSelect={onSelect} L={L} />}
         {tab === "top" && hasTop && (kit
@@ -142,20 +142,21 @@ function Dim({ a, b, off, label, k, vertical }: { a: Pt; b: Pt; off: number; lab
   );
 }
 
-function BodySvg({ part, geo, doc, layers, sel, onSelect, onParam, k, L }: {
-  part: Part; geo: BodyGeo; doc: BoxDoc; layers: Layers; sel: Selection; onSelect: (s: Selection) => void;
-  onParam?: (key: keyof BoxParams, v: number) => void; k: number; L: (n: number) => string;
+function BodySvg({ part, geo, g, doc, layers, sel, onSelect, onParam, k, L }: {
+  part: Part; geo: BodyGeo; g: Generated; doc: BoxDoc; layers: Layers; sel: Selection; onSelect: (s: Selection) => void;
+  onParam?: (key: string, v: number) => void; k: number; L: (n: number) => string;
 }) {
   const t = useT();
   const p = doc.parameters;
   const { x0, x1, y0, y1 } = geo;
   const kit = isKit(doc.templateId);
+  const tpl = templateOf(doc.templateId);
   const fs = Math.max(4, 12 / k);
   const svgRef = useRef<SVGGElement>(null);
-  const handleDrag = (key: keyof BoxParams, axis: "x" | "y", dir: 1 | -1) => (e: React.PointerEvent) => {
+  const handleDrag = (key: string, axis: "x" | "y", dir: 1 | -1) => (e: React.PointerEvent) => {
     if (!onParam) return;
     e.stopPropagation();
-    const start = { cx: e.clientX, cy: e.clientY, v: p[key] };
+    const start = { cx: e.clientX, cy: e.clientY, v: paramOf(p, key) };
     const el = e.currentTarget as Element;
     el.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
@@ -166,7 +167,7 @@ function BodySvg({ part, geo, doc, layers, sel, onSelect, onParam, k, L }: {
     el.addEventListener("pointermove", move as EventListener);
     el.addEventListener("pointerup", up);
   };
-  const handle = (x: number, y: number, keyName: keyof BoxParams, axis: "x" | "y", dir: 1 | -1) => (
+  const handle = (x: number, y: number, keyName: string, axis: "x" | "y", dir: 1 | -1) => (
     <g key={`h-${keyName}`} data-hit onPointerDown={handleDrag(keyName, axis, dir)} style={{ cursor: axis === "x" ? "ew-resize" : "ns-resize" }}>
       <circle cx={x} cy={y} r={7 / k} fill="#fff" stroke="#4f46e5" strokeWidth={1.6 / k} />
       <text x={x} y={y} dy={3.5 / k} fontSize={Math.max(3, 9 / k)} textAnchor="middle" fill="#4f46e5" pointerEvents="none">{keyName}</text>
@@ -203,19 +204,10 @@ function BodySvg({ part, geo, doc, layers, sel, onSelect, onParam, k, L }: {
       })}
       {layers.flute && <g pointerEvents="none"><line x1={(x0 + x1) / 2} y1={y0 + 20} x2={(x0 + x1) / 2} y2={y1 - 20} stroke="#94a3b8" strokeWidth={1.2 / k} markerStart="url(#bs-arr)" markerEnd="url(#bs-arr)" />
         <text x={(x0 + x1) / 2 + 6 / k} y={y0 + 34} fontSize={fs * 0.8} fill="#64748b">{t("ลอน", "flute")}</text></g>}
-      {layers.dims && kit && <>
-        <Dim a={[0, part.h]} b={[part.w, part.h]} off={22 / k + 6} label={`${L(part.w)}`} k={k} />
-        <Dim a={[part.w, 0]} b={[part.w, part.h]} off={22 / k + 6} label={`${L(part.h)}`} k={k} vertical />
-        <Dim a={[x0, y0]} b={[x1, y0]} off={14} label={`W ${L(p.W)}`} k={k} />
-        <Dim a={[x1, y0]} b={[x1, y1]} off={-14} label={`D ${L(p.D)}`} k={k} vertical />
-        <Dim a={[x0, y0 - p.H]} b={[x0, y0]} off={-p.G - 10} label={`H ${L(p.H)}`} k={k} vertical />
-        <Dim a={[x1, y0 - p.H * 0.5]} b={[x1 + p.G, y0 - p.H * 0.5]} off={0} label={`G ${L(p.G)}`} k={k} />
-      </>}
-      {onParam && kit && <>
-        {handle(x1, (y0 + y1) / 2, "W", "x", 1)}
-        {handle((x0 + x1) / 2, y1, "D", "y", 1)}
-        {handle(0, (y0 + y1) / 2, "H", "x", -1)}
-      </>}
+      {layers.dims && kit && tpl.dims?.(doc, g).map((d, i) => (
+        <Dim key={`d${i}`} a={d.a} b={d.b} off={d.outer ? 22 / k + 6 + d.off : d.off} label={`${d.label ? d.label + " " : ""}${L(d.value)}`} k={k} vertical={d.vertical} />
+      ))}
+      {onParam && kit && tpl.handles?.(doc, g).map((h) => handle(h.at[0], h.at[1], h.key, h.axis, h.dir))}
       {layers.dims && !kit && <>
         <Dim a={[0, y1 + p.F]} b={[part.w, y1 + p.F]} off={22 / k + 6} label={`${L(part.w)}`} k={k} />
         <Dim a={[part.w, 0]} b={[part.w, part.h]} off={22 / k + 6} label={`${L(part.h)}`} k={k} vertical />

@@ -3,14 +3,14 @@
 /**
  * 📦 Box Studio — แผงซ้าย: แบบกล่อง · ขนาด · วัสดุ · รางและช่องแบ่ง · เสริมโครง · จำนวนผลิต · คืนค่าเริ่มต้น
  *   ช่องตัวเลขเก็บข้อความที่พิมพ์ไว้เอง (พิมพ์ค่าว่าง/ผิดได้ — ไม่แอบแก้ค่า) · แสดง มม. หรือ ซม. แต่เก็บ มม. เสมอ
- *   แบบชุดใหม่ (ฝาครอบ · ลิ้นชัก · ถาดช่องตาราง) แสดงเฉพาะช่องของแบบนั้น (TEMPLATE_FIELDS) + ตัวตั้งช่องตาราง (จำนวน · กว้างทีละช่อง)
+ *   แบบชุดใหม่ (ฝาครอบ · ลิ้นชัก · ถาดช่องตาราง) แสดงเฉพาะช่องของแบบนั้น (fields ของแบบในคลัง lib/box-templates) + ตัวตั้งช่องตาราง (จำนวน · กว้างทีละช่อง)
  *   focusField = ช่องที่ต้องแก้ (จากปุ่ม "ไปแก้" / คลิกผนังใน 3D) → เลื่อนไปและไฮไลต์
  */
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import {
-  cellSizes, drawerSize, equalGrid, FIELD_BY_KEY, fromDisplay, gridInner, isKit, PARAM_FIELDS, round, setCellSize, TEMPLATE_FIELDS, TEMPLATE_META, toDisplay,
+  cellSizes, creaseFromSize, drawerSize, equalGrid, FIELD_BY_KEY, fieldDef, fromDisplay, paramOf, gridInner, isKit, isSizeKey, PARAM_FIELDS, round, setCellSize, sizeFromCrease, templateOf, toDisplay,
   type BoxDoc, type BoxParams, type DisplayUnit, type FieldGroup, type Issue, type ReinfCode,
 } from "@/lib/box-studio";
 
@@ -71,11 +71,11 @@ export function ParamsPanel({ doc, onChange, issues, focusField, readOnly, onRes
   const t = useT();
   const u = doc.displayUnit;
   const msg = (k: string, level: "error" | "warning") => { const i = issues.find((x) => x.field === k && x.level === level); return i ? t(i.th, i.en) : undefined; };
-  const setP = (k: keyof BoxParams, v: number) => onChange((d) => ({ ...d, parameters: { ...d.parameters, [k]: v } }));
+  const setP = (k: string, v: number) => onChange((d) => ({ ...d, parameters: { ...d.parameters, [k]: v } }));
   const setO = (patch: Partial<BoxDoc["options"]>) => onChange((d) => ({ ...d, options: { ...d.options, ...patch } }));
-  const field = (k: keyof BoxParams) => {
+  const field = (k: string) => {
     const f = FIELD_BY_KEY[k];
-    return <NumField key={k} id={`bs-${k}`} label={`${t(f.th, f.en)} (${k})`} mm={doc.parameters[k]} unit={u} onChange={(v) => setP(k, v)}
+    return <NumField key={k} id={`bs-${k}`} label={`${t(f.th, f.en)} (${k})`} mm={paramOf(doc.parameters, k)} unit={u} onChange={(v) => setP(k, v)}
       error={msg(k, "error")} warn={msg(k, "warning")} focus={focusField === k} disabled={readOnly} />;
   };
   const group = (g: "size" | "material" | "rail" | "reinf") => PARAM_FIELDS.filter((f) => f.group === g).map((f) => field(f.key));
@@ -150,44 +150,86 @@ export function ParamsPanel({ doc, onChange, issues, focusField, readOnly, onRes
   );
 }
 
-/** ป้ายช่องที่ต่างจากทรงลาด (แบบชุดใหม่ใช้ H = สูงทั้งกล่อง) */
-const KIT_LABEL: Partial<Record<keyof BoxParams, [string, string]>> = { W: ["กว้าง", "Width"], D: ["ลึก หน้า→หลัง", "Depth"], H: ["สูง", "Height"] };
+/** หัวข้อกลุ่มช่องที่ใช้บ่อย (แบบในคลังเพิ่มกลุ่มเองได้ที่ groups ของแบบ) */
+const GROUP_TITLE: Record<string, { th: string; en: string; icon: string }> = {
+  size: { th: "ขนาด", en: "Size", icon: "i:ruler-measure" },
+  material: { th: "วัสดุ", en: "Material", icon: "i:stack-2" },
+  lid: { th: "ฝาครอบ", en: "Lid", icon: "i:packages" },
+  window: { th: "หน้าต่าง", en: "Window", icon: "i:photo" },
+  drawer: { th: "ลิ้นชัก", en: "Drawer", icon: "i:archive" },
+  pull: { th: "หูดึงสายผ้า", en: "Strap pull", icon: "i:hand-finger" },
+  grid: { th: "ช่องตาราง", en: "Grid cells", icon: "i:layout-grid" },
+  flaps: { th: "ปีกและลิ้นเสียบ", en: "Flaps and tucks", icon: "i:stack" },
+};
+/** ป้ายช่องที่ต่างจากทรงลาด (แบบในคลังใช้ H = สูงทั้งกล่อง) */
+const KIT_LABEL: Record<string, [string, string]> = { W: ["ยาว (หน้า)", "Length"], D: ["กว้าง (ลึก)", "Width"], H: ["สูง", "Height"] };
 
 function KitParams({ doc, onChange, issues, focusField, readOnly, onReset }: {
   doc: BoxDoc; onChange: (fn: (d: BoxDoc) => BoxDoc) => void; issues: Issue[]; focusField: string | null; readOnly: boolean; onReset: () => void;
 }) {
   const t = useT();
   const u = doc.displayUnit, p = doc.parameters, o = doc.options, id = doc.templateId;
-  const meta = TEMPLATE_META[id];
-  const F = TEMPLATE_FIELDS[id];
+  const tpl = templateOf(id);
   const msg = (k: string, level: "error" | "warning") => { const i = issues.find((x) => x.field === k && x.level === level); return i ? t(i.th, i.en) : undefined; };
-  const setP = (k: keyof BoxParams, v: number) => onChange((d) => ({ ...d, parameters: { ...d.parameters, [k]: v } }));
+  const setP = (k: string, v: number) => onChange((d) => ({ ...d, parameters: { ...d.parameters, [k]: v } }));
   const setO = (patch: Partial<BoxDoc["options"]>) => onChange((d) => ({ ...d, options: { ...d.options, ...patch } }));
-  const field = (k: keyof BoxParams) => {
-    const f = FIELD_BY_KEY[k];
+  const field = (k: string) => {
+    const f = fieldDef(k, id);
     const lb = KIT_LABEL[k];
-    const extra = id === "drawer-box" && (k === "W" || k === "D" || k === "H") ? t(" ปลอก", " sleeve") : "";
-    return <NumField key={k} id={`bs-${k}`} label={`${lb ? t(lb[0], lb[1]) : t(f.th, f.en)}${extra} (${k})`} mm={p[k]} unit={u} onChange={(v) => setP(k, v)}
+    const extra = id === "drawer-box" && isSizeKey(k) ? t(" ปลอก", " sleeve") : "";
+    const sized = isSizeKey(k) && o.sizeMode !== "crease";
+    return <NumField key={k} id={`bs-${k}`} label={`${lb ? t(lb[0], lb[1]) : t(f.th, f.en)}${extra} (${k})`} mm={sized ? sizeFromCrease(doc, k) : paramOf(p, k)} unit={u}
+      onChange={(v) => setP(k, sized ? creaseFromSize(doc, k, v) : v)}
       error={msg(k, "error")} warn={msg(k, "warning")} focus={focusField === k} disabled={readOnly} />;
   };
-  const group = (g: FieldGroup) => (F[g] ?? []).map(field);
   const chk = "h-4 w-4 accent-indigo-600";
-  const toggle = (label: string, on: boolean, set: (v: boolean) => void, disabled = false) => (
-    <label className="flex items-center gap-2 px-1 text-xs"><input type="checkbox" className={chk} disabled={readOnly || disabled} checked={on} onChange={(e) => set(e.target.checked)} /> {label}</label>
-  );
+  const isOn = (key: string) => (key.startsWith("flag:") ? !!o.flags[key.slice(5)] : !!(o as unknown as Record<string, unknown>)[key]);
+  const setOn = (key: string, v: boolean) => (key.startsWith("flag:") ? setO({ flags: { ...o.flags, [key.slice(5)]: v } }) : setO({ [key]: v } as Partial<BoxDoc["options"]>));
   const ds = drawerSize(p);
   const L = (v: number) => toDisplay(v, u);
   const ul = u === "mm" ? t("มม.", "mm") : t("ซม.", "cm");
   const inner = gridInner(p);
+  const groups = Object.entries(tpl.fields) as [string, string[]][];
+
+  const groupBody = (g: string, keys: string[]) => {
+    const tg = (tpl.toggles ?? []).filter((x) => x.group === g);
+    const hidden = tg.some((x) => x.hidesGroup && !isOn(x.key));
+    return <>
+      {tg.map((x) => {
+        const blocked = !!x.requires && !isOn(x.requires);
+        return <label key={x.key} className="flex items-center gap-2 px-1 text-xs"><input type="checkbox" className={chk} disabled={readOnly || blocked} checked={isOn(x.key) && !blocked} onChange={(e) => setOn(x.key, e.target.checked)} /> {t(x.th, x.en)}</label>;
+      })}
+      {g === "size" && <div className="flex items-center gap-1 px-1 pb-1 text-[11px]">
+        <span className="text-slate-500">{t("กรอกเป็น", "Enter as")}</span>
+        {([["inner", "ด้านใน", "Inside"], ["outer", "ด้านนอก", "Outside"], ["crease", "แนวรอยพับ", "Crease"]] as const).map(([m, th, en]) => (
+          <button key={m} type="button" disabled={readOnly} onClick={() => setO({ sizeMode: m })}
+            className={`rounded-md border px-1.5 py-0.5 ${o.sizeMode === m ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-slate-200 text-slate-600"}`}>{t(th, en)}</button>
+        ))}
+      </div>}
+      {g === "material" && <>
+        <MaterialPick doc={doc} onChange={onChange} readOnly={readOnly} />
+      </>}
+      {!hidden && keys.filter((k) => !(k === "filmOverlap" && !o.film)).map(field)}
+      {g === "drawer" && id === "drawer-box" && <div className="px-1 text-[11px] text-slate-500">{t(`ลิ้นชัก ${L(ds.W)} × ${L(ds.D)} × ${L(ds.H)} ${ul} (คำนวณจากปลอก · เผื่อด้านละ ${L(p.slideClear)})`, `Drawer ${L(ds.W)} × ${L(ds.D)} × ${L(ds.H)} ${ul} (from the sleeve, ${L(p.slideClear)} per side)`)}</div>}
+      {g === "pull" && !hidden && <div className="px-1 text-[11px] text-slate-500">{t("รูอยู่กลางผนังหน้า ในช่วงขอบล่างหน้าต่าง", "Slots sit centered in the bottom margin of the window")}</div>}
+      {g === "grid" && <>
+        <CellEditor title={t("แนวกว้าง (ซ้าย→ขวา)", "Across (left→right)")} inner={inner.W} centers={o.gridX} dt={p.dividerT} unit={u} readOnly={readOnly}
+          error={msg("gridX", "error") ?? msg("gridX", "warning")} onChange={(v) => setO({ gridX: v })} idp="gx" />
+        <CellEditor title={t("แนวลึก (หน้า→หลัง)", "Deep (front→back)")} inner={inner.D} centers={o.gridZ} dt={p.dividerT} unit={u} readOnly={readOnly}
+          error={msg("gridZ", "error")} onChange={(v) => setO({ gridZ: v })} idp="gz" />
+        <div className="px-1 text-[11px] text-slate-500">{t("ลากแผ่นกั้นในแท็บ “ผังช่อง” ได้ด้วย", "You can also drag dividers in the “Grid plan” tab")}</div>
+      </>}
+    </>;
+  };
 
   return (
     <div className="text-sm">
       <Section title={t("แบบกล่อง", "Box style")} icon="i:package">
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-700">
-          <span className="font-medium">{t(meta.th, meta.en)}</span>
-          {meta.fefco && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600" title={t("รหัสแบบกล่องมาตรฐานที่ใกล้เคียง (ไว้คุยกับโรงงาน)", "Closest standard box style code (for talking to the factory)")}>{meta.fefco}</span>}
+          <span className="font-medium">{t(tpl.th, tpl.en)}</span>
+          {tpl.code && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600" title={t("รหัสแบบกล่องมาตรฐานที่ใกล้เคียง (ไว้คุยกับโรงงาน)", "Closest standard box style code (for talking to the factory)")}>{tpl.code}</span>}
         </div>
-        <div className="text-[11px] text-slate-500">{t(meta.hintTh, meta.hintEn)}</div>
+        <div className="text-[11px] text-slate-500">{t(tpl.hintTh, tpl.hintEn)}</div>
         <div className="flex items-center gap-2 pt-1 text-xs">
           <span className="text-slate-500">{t("แสดงหน่วย", "Show in")}</span>
           {(["mm", "cm"] as const).map((x) => (
@@ -197,46 +239,10 @@ function KitParams({ doc, onChange, issues, focusField, readOnly, onReset }: {
         </div>
       </Section>
 
-      <Section title={t("ขนาด (กึ่งกลางรอยพับ)", "Size (crease-center)")} icon="i:ruler-measure">{group("size")}</Section>
-
-      <Section title={t("วัสดุ", "Material")} icon="i:stack-2">
-        <label className="grid grid-cols-[1fr_140px] items-center gap-2 px-1 text-xs">
-          <span className="text-slate-600">{t("ชื่อวัสดุ", "Material name")}</span>
-          <input disabled={readOnly} value={doc.material} onChange={(e) => onChange((d) => ({ ...d, material: e.target.value }))} className="h-8 rounded-md border border-slate-200 px-2 text-sm focus:border-indigo-400 focus:outline-none" />
-        </label>
-        {group("material")}
-      </Section>
-
-      {id === "lid-box" && <Section title={t("ฝาครอบ", "Lid")} icon="i:packages">{group("lid")}</Section>}
-      {id === "grid-tray" && <Section title={t("ฝาครอบ", "Lid")} icon="i:packages">
-        {toggle(t("มีฝาครอบ", "With lid"), o.lid, (v) => setO({ lid: v }))}
-        {o.lid && group("lid")}
-      </Section>}
-
-      {id === "drawer-box" && <Section title={t("ลิ้นชัก", "Drawer")} icon="i:archive">
-        {group("drawer")}
-        <div className="px-1 text-[11px] text-slate-500">{t(`ลิ้นชัก ${L(ds.W)} × ${L(ds.D)} × ${L(ds.H)} ${ul} (คำนวณจากปลอก · เผื่อด้านละ ${L(p.slideClear)})`, `Drawer ${L(ds.W)} × ${L(ds.D)} × ${L(ds.H)} ${ul} (from the sleeve, ${L(p.slideClear)} per side)`)}</div>
-      </Section>}
-
-      {(id === "lid-box" || id === "drawer-box") && <Section title={t("หน้าต่าง", "Window")} icon="i:photo">
-        {toggle(t("เจาะหน้าต่างผนังหน้า", "Cut a front window"), o.window, (v) => setO({ window: v }))}
-        {toggle(t("แผ่นใสเป็นชิ้นแยกในรายการ", "Clear film as a separate part"), o.window && o.film, (v) => setO({ film: v }), !o.window)}
-        {o.window && (F.window ?? []).filter((k) => k !== "filmOverlap" || o.film).map(field)}
-      </Section>}
-
-      {id === "drawer-box" && <Section title={t("หูดึงสายผ้า", "Strap pull")} icon="i:hand-finger">
-        {toggle(t("เจาะ 2 รูร้อยสายผ้า", "Cut 2 strap slots"), o.pullHoles, (v) => setO({ pullHoles: v }))}
-        {o.pullHoles && <>{group("pull")}<div className="px-1 text-[11px] text-slate-500">{t("รูอยู่กลางผนังหน้า ในช่วงขอบล่างหน้าต่าง", "Slots sit centered in the bottom margin of the window")}</div></>}
-      </Section>}
-
-      {id === "grid-tray" && <Section title={t("ช่องตาราง", "Grid cells")} icon="i:layout-grid">
-        <CellEditor title={t("แนวกว้าง (ซ้าย→ขวา)", "Across (left→right)")} inner={inner.W} centers={o.gridX} dt={p.dividerT} unit={u} readOnly={readOnly}
-          error={msg("gridX", "error") ?? msg("gridX", "warning")} onChange={(v) => setO({ gridX: v })} idp="gx" />
-        <CellEditor title={t("แนวลึก (หน้า→หลัง)", "Deep (front→back)")} inner={inner.D} centers={o.gridZ} dt={p.dividerT} unit={u} readOnly={readOnly}
-          error={msg("gridZ", "error")} onChange={(v) => setO({ gridZ: v })} idp="gz" />
-        <div className="px-1 text-[11px] text-slate-500">{t("ลากแผ่นกั้นในแท็บ “ผังช่อง” ได้ด้วย", "You can also drag dividers in the “Grid plan” tab")}</div>
-        {group("grid")}
-      </Section>}
+      {groups.map(([g, keys]) => {
+        const gt = tpl.groups?.[g] ?? GROUP_TITLE[g] ?? { th: g, en: g, icon: "i:settings" };
+        return <Section key={g} title={t(gt.th, gt.en)} icon={gt.icon}>{groupBody(g, keys)}</Section>;
+      })}
 
       <Section title={t("จำนวนผลิต", "Production quantity")} icon="i:stack-3">
         <NumField id="bs-quantity" label={t("จำนวนกล่อง", "Boxes")} mm={doc.quantity} unit={u} raw suffix={t("ใบ", "pcs")} disabled={readOnly}
@@ -247,6 +253,17 @@ function KitParams({ doc, onChange, issues, focusField, readOnly, onReset }: {
         <Icon value="i:refresh" /> {t("คืนค่าเริ่มต้น", "Reset to defaults")}
       </button>}
     </div>
+  );
+}
+
+/** ชื่อวัสดุ (ตารางวัสดุมาในรอบถัดไป — ตอนนี้พิมพ์ชื่อเอง) */
+function MaterialPick({ doc, onChange, readOnly }: { doc: BoxDoc; onChange: (fn: (d: BoxDoc) => BoxDoc) => void; readOnly: boolean }) {
+  const t = useT();
+  return (
+    <label className="grid grid-cols-[1fr_140px] items-center gap-2 px-1 text-xs">
+      <span className="text-slate-600">{t("ชื่อวัสดุ", "Material name")}</span>
+      <input disabled={readOnly} value={doc.material} onChange={(e) => onChange((d) => ({ ...d, material: e.target.value }))} className="h-8 rounded-md border border-slate-200 px-2 text-sm focus:border-indigo-400 focus:outline-none" />
+    </label>
   );
 }
 

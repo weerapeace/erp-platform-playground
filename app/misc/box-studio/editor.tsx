@@ -17,7 +17,7 @@ import { SaveButton } from "@/components/save-button";
 import { isTypingTarget } from "@/lib/board-kit";
 import { shortcutKey } from "@/lib/shortcut-key";
 import {
-  checkGeometry, defaultDoc, isKit, phasesFor, templateDoc, generateParts, hasErrors, lostDividers, partRows, round, straightTrayDoc, toDisplay, validateParameters,
+  checkGeometry, defaultDoc, isKit, templateOf, phasesFor, templateDoc, generateParts, hasErrors, lostDividers, partRows, round, straightTrayDoc, toDisplay, validateParameters,
   type BoxDoc, type BoxParams, type Generated, type Issue, type ProjectStatus, type TrialRecord,
 } from "@/lib/box-studio";
 import { ParamsPanel } from "./params-panel";
@@ -27,7 +27,7 @@ import { ExportPanel, ImportJsonButton, TrialsPanel, VersionsPanel } from "./exp
 import { NestingPanel } from "./nesting-panel";
 import { STATUS_CLS } from "./box-app";
 import { bsCall, type ProjectFull, type ProjectVersion } from "./use-box-studio";
-import { STATUS_LABEL, TEMPLATE_META } from "@/lib/box-studio";
+import { STATUS_LABEL, templateMeta } from "@/lib/box-studio";
 import { useArtworkEditor } from "./artwork-state";
 import { ArtworkCanvas } from "./artwork-canvas";
 import { ArtworkTools } from "./artwork-tools";
@@ -38,14 +38,9 @@ type MobileTab = "size" | "flat" | "3d" | "export";
 type BottomTab = "summary" | "issues" | "export" | "nest" | "trials" | "versions";
 
 /** คลิกแผงใน 3D/2D → ช่องที่เกี่ยวข้อง */
-const PANEL_FIELD: Record<string, keyof BoxParams> = {
+const PANEL_FIELD: Record<string, string> = {
   base: "W", back: "H", front: "F", left: "L", right: "L", flapBL: "G", flapBR: "G", flapFL: "G", flapFR: "G",
   rail: "railH", divider: "dividerH", A: "allowA", B: "allowB", C: "allowC",
-};
-/** แบบชุดใหม่: ผนังทุกด้านใช้ H · ชิ้นอื่นไปช่องหลักของชิ้นนั้น */
-const KIT_PANEL_FIELD: Record<string, keyof BoxParams> = {
-  base: "W", back: "H", front: "H", left: "H", right: "H", top: "D", flapBL: "G", flapBR: "G", flapFL: "G", flapFR: "G", flapTL: "G", flapTR: "G",
-  lid: "lidH", drawer: "slideClear", film: "filmOverlap", divLong: "gridDivH", divCross: "gridDivH",
 };
 
 function useIsPhone() {
@@ -156,7 +151,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
 
   const select = (s: Selection) => {
     setSel(s);
-    const map = isKit(shown.templateId) ? KIT_PANEL_FIELD : PANEL_FIELD;
+    const map = isKit(shown.templateId) ? (templateOf(shown.templateId).panelField ?? {}) : PANEL_FIELD;
     if (s.panel && map[s.panel]) setFocusField(map[s.panel]);
   };
   const jump = (field?: string) => {
@@ -215,7 +210,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
     change(() => d);
     toast.success(t(`นำ v${viewing.v.version} มาแก้ต่อแล้ว — กดบันทึกเพื่อเป็นเวอร์ชันใหม่`, `Loaded v${viewing.v.version} — save to make it the newest version`));
   };
-  const reset = () => change((d) => ({ ...(isKit(d.templateId) ? templateDoc(d.templateId) : defaultDoc()), displayUnit: d.displayUnit, quantity: d.quantity, artwork: d.artwork }));
+  const reset = () => change((d) => ({ ...templateDoc(d.templateId), displayUnit: d.displayUnit, quantity: d.quantity, artwork: d.artwork }));
   const template = (k: "sample" | "tray") => change((d) => ({ ...(k === "tray" ? straightTrayDoc() : defaultDoc()), displayUnit: d.displayUnit, artwork: d.artwork }));
   const moveLost = (index: number, to: number) => change((d) => { const pos = [...d.options.dividerPositionsFromFront]; pos[index] = to; return { ...d, options: { ...d.options, dividerPositionsFromFront: pos } }; });
 
@@ -342,7 +337,7 @@ export function BoxEditor({ project: initial, canEdit, onBack, onRename, onDupli
   );
   // รอบ 4: จัดลงแผ่น + ต้นทุน + ใบสรุปส่งร้าน (อ่านแค่ g.parts → ใช้ได้กับทุกแบบ)
   const nestBox = <NestingPanel doc={shown} g={g} name={proj.name} version={proj.version} projectId={proj.id} canExport={!stale && !lost.length} phone={phone}
-    styleLabel={TEMPLATE_META[shown.templateId] ? t(TEMPLATE_META[shown.templateId].th, TEMPLATE_META[shown.templateId].en) : shown.templateId} />;
+    styleLabel={t(templateMeta(shown.templateId).th, templateMeta(shown.templateId).en)} />;
   const trialsBox = <TrialsPanel trials={proj.trials} status={proj.status} version={proj.version} readOnly={!canEdit}
     onSave={saveTrials} onStatus={(s) => void setStatus(s)} onUseSlotSpan={(v) => { change((d) => ({ ...d, options: { ...d.options, measuredSlotSpan: v } })); toast.success(t(`ใช้ก้นร่อง ${v} มม. — แผ่นกั้นกว้าง ${round(v - doc.parameters.clearance, 2)} มม. (ยังไม่บันทึก)`, `Using slot span ${v} mm (not saved yet)`)); }} />;
   const versionsBox = <VersionsPanel versions={proj.versions} current={proj.version} viewing={viewing?.v.version ?? null} onOpen={(v) => void openVersion(v)} />;

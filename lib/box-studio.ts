@@ -5,6 +5,8 @@
  *   ห้ามใช้ภาพคงที่ / สเกลรูปทั้งรูป: ทุกครั้งที่แก้ขนาด คำนวณพิกัดใหม่ทั้งหมด
  *   ทรงแรก: "sloped-bin" กล่องหยิบอะไหล่ หน้าเตี้ย ข้างลาด หลังสูง (ตั้ง F = H = ถาดผนังตรง)
  *   แบบชุดใหม่ (2026-12-20): "lid-box" ฝาครอบ+หน้าต่าง · "drawer-box" ลิ้นชัก · "grid-tray" ถาดช่องตาราง — ดูหมวด "แบบชุดใหม่" ท้ายไฟล์
+ *   คลังแบบ (box-registry): ทุกแบบลงทะเบียนใน lib/box-templates/ — generateParts / validateParameters / phasesFor / kitScene ส่งต่อให้แบบนั้น
+ *     ไฟล์นี้ = แกนกลาง (ชนิดข้อมูล · ตรวจตัวเลขพื้นฐาน · cleanDoc · เมทริกซ์ · ตรวจเส้น) + สูตรทรงลาดและแบบชุด A/B/D เดิม
  *   หน่วยภายใน = มม. เสมอ (แสดงผล ซม. แปลงตอนโชว์) · ค่าฐานวัดระหว่างแนวกึ่งกลางรอยพับ (crease-center)
  *
  *   พิกัดบนกระดาษ: X ไปขวา · Y ลงล่าง · ด้านหลังอยู่บน ด้านหน้าอยู่ล่าง · จุดกำเนิด = มุมซ้ายบนของกรอบชิ้นตัด
@@ -15,6 +17,8 @@
  */
 
 import { cleanArtwork, type BoxArtwork } from "@/lib/box-artwork";
+import { allTemplates, getTemplate } from "@/lib/box-templates";
+import type { BoxTemplate } from "@/lib/box-templates/types";
 
 export const GENERATOR_VERSION = "box-studio/1.0.0";
 export const BOX_STUDIO_VIEW = "box_studio.view";
@@ -25,10 +29,15 @@ export type DisplayUnit = "mm" | "cm";
 export type ReinfCode = "A" | "B" | "C";
 /** ชิ้นของแบบชุดใหม่ (ฝาครอบ · ลิ้นชัก · ช่องตาราง) — ชื่อไม่ชนชิ้นเสริม A/B/C */
 export type KitPartCode = "lid" | "drawer" | "film" | "divLong" | "divCross";
-export type PartCode = "body" | "rail" | "divider" | ReinfCode | KitPartCode;
-/** แบบกล่อง: ทรงลาดเดิม + 3 แบบใหม่ (เจ้าของเลือก 2026-12-20) */
-export type TemplateId = "sloped-bin" | "lid-box" | "drawer-box" | "grid-tray";
-export const TEMPLATE_IDS: TemplateId[] = ["sloped-bin", "lid-box", "drawer-box", "grid-tray"];
+/** รหัสชิ้น — แบบใหม่ในคลังตั้งรหัสเองได้ (ข้อความใดก็ได้ ห้ามชน A/B/C) */
+export type PartCode = "body" | "rail" | "divider" | ReinfCode | KitPartCode | (string & {});
+/** รหัสแบบกล่อง = id ในคลัง lib/box-templates (ทรงลาดเดิม + แบบที่ลงทะเบียน) */
+export type TemplateId = "sloped-bin" | "lid-box" | "drawer-box" | "grid-tray" | (string & {});
+/** รหัสแบบทั้งหมดในคลัง (เรียกตอนใช้ ห้ามเก็บเป็นค่าตอนโหลดไฟล์) */
+export const templateIds = (): string[] => allTemplates().map((x) => x.id);
+/** แบบของงาน (ไม่รู้จัก = ทรงลาด) */
+export const templateOf = (id: string): BoxTemplate => getTemplate(id) ?? getTemplate("sloped-bin")!;
+/** แบบที่วาด 3D ด้วยฉากจากคลัง (ทุกแบบยกเว้นทรงลาดเดิม) */
 export const isKit = (id: TemplateId) => id !== "sloped-bin";
 export type ProjectStatus = "draft" | "trial_cut" | "trial_passed";
 
@@ -52,6 +61,10 @@ export type BoxParams = {
   /** ถาดช่องตาราง: สูงแผ่นกั้นไขว้ */
   gridDivH: number;
 };
+/** ค่าช่องใดก็ได้ (รวมช่องเฉพาะแบบในคลังที่เก็บใน parameters ด้วย) — ไม่มี = NaN */
+export const paramOf = (p: BoxParams, key: string): number => { const v = (p as unknown as Record<string, unknown>)[key]; return typeof v === "number" ? v : NaN; };
+/** ตั้งค่าช่องใดก็ได้ (คืนชุดใหม่) */
+export const withParam = (p: BoxParams, key: string, v: number): BoxParams => ({ ...p, [key]: v }) as BoxParams;
 
 export type BoxOptions = {
   rails: boolean;
@@ -71,6 +84,12 @@ export type BoxOptions = {
   /** ศูนย์แผ่นกั้นแนวยาว วัดจากผนังในซ้าย (มม.) · ศูนย์แผ่นกั้นแนวขวาง วัดจากผนังในหน้า (มม.) */
   gridX: number[];
   gridZ: number[];
+  /** สวิตช์เฉพาะแบบในคลัง (toggles "flag:<ชื่อ>") */
+  flags: Record<string, boolean>;
+  /** ขนาดที่ผู้ใช้กรอก: แนวกึ่งกลางรอยพับ (ค่าที่เก็บ) / ด้านใน / ด้านนอก — แปลงตอนแสดงผล (sizeFromCrease) */
+  sizeMode: "crease" | "inner" | "outer";
+  /** ค่าเผื่อพับต่อรอยพับ (มม.) จากตารางวัสดุ · null = ใช้ความหนา t */
+  foldAllow: number | null;
 };
 
 export type BoxDoc = {
@@ -98,14 +117,14 @@ export const DEFAULT_PARAMS: BoxParams = {
 export const DEFAULT_OPTIONS: BoxOptions = {
   rails: true, railLayersPerSide: 2, dividers: true, dividerPositionsFromFront: [120, 180, 200],
   spareDividers: 1, reinforcements: ["A", "B", "C"], measuredSlotSpan: null,
-  window: true, film: true, lid: true, pullHoles: true, gridX: [], gridZ: [],
+  window: true, film: true, lid: true, pullHoles: true, gridX: [], gridZ: [], flags: {}, sizeMode: "crease", foldAllow: null,
 };
 
 export function defaultDoc(): BoxDoc {
   return {
     schemaVersion: 1, templateId: "sloped-bin", unit: "mm", displayUnit: "mm", dimensionBasis: "crease-center",
     generatorVersion: GENERATOR_VERSION, quantity: 1, material: "กระดาษลูกฟูก 2 มม.",
-    parameters: { ...DEFAULT_PARAMS }, options: { ...DEFAULT_OPTIONS, dividerPositionsFromFront: [...DEFAULT_OPTIONS.dividerPositionsFromFront], reinforcements: [...DEFAULT_OPTIONS.reinforcements], gridX: [], gridZ: [] },
+    parameters: { ...DEFAULT_PARAMS }, options: { ...DEFAULT_OPTIONS, dividerPositionsFromFront: [...DEFAULT_OPTIONS.dividerPositionsFromFront], reinforcements: [...DEFAULT_OPTIONS.reinforcements], gridX: [], gridZ: [], flags: {} },
   };
 }
 
@@ -116,10 +135,21 @@ export function equalGrid(inner: number, n: number, dt: number): number[] {
   return Array.from({ length: k - 1 }, (_, i) => round((i + 1) * cell + i * dt + dt / 2, 2));
 }
 
-/** งานใหม่ตามแบบที่เลือก — ขนาดตั้งต้นใกล้รูปตัวอย่างของเจ้าของ (แก้ได้ทุกช่อง) */
+/** งานใหม่ตามแบบที่เลือก (จากคลัง) */
 export function templateDoc(id: TemplateId): BoxDoc {
+  return templateOf(id).defaults();
+}
+/** งานเปล่าของแบบในคลัง: ปิดราง/แผ่นกั้น/ชิ้นเสริมของทรงลาด · ใส่ค่าเริ่มของช่องเฉพาะแบบ */
+export function baseKitDoc(id: TemplateId, extra: Record<string, number> = {}): BoxDoc {
   const d = defaultDoc();
-  if (id === "sloped-bin") return d;
+  d.templateId = id;
+  Object.assign(d.options, { rails: false, dividers: false, dividerPositionsFromFront: [], spareDividers: 0, reinforcements: [], measuredSlotSpan: null, window: false, film: false, lid: false, pullHoles: false });
+  Object.assign(d.parameters, extra);
+  return d;
+}
+/** ขนาดตั้งต้นของแบบชุด A/B/D (ใกล้รูปตัวอย่างของเจ้าของ) */
+export function kitDefaults(id: "lid-box" | "drawer-box" | "grid-tray"): BoxDoc {
+  const d = defaultDoc();
   d.templateId = id;
   Object.assign(d.options, { rails: false, dividers: false, dividerPositionsFromFront: [], spareDividers: 0, reinforcements: [], measuredSlotSpan: null });
   const p = d.parameters;
@@ -138,13 +168,11 @@ export function templateDoc(id: TemplateId): BoxDoc {
   return d;
 }
 
-/** ป้าย/คำอธิบายแบบกล่อง (การ์ดสร้างงาน · แผงซ้าย) · fefco = รหัสที่ใกล้เคียง (อ้างอิงคุยกับโรงงาน ไม่ใช่แบบตามมาตรฐานเป๊ะ) */
-export const TEMPLATE_META: Record<TemplateId, { th: string; en: string; hintTh: string; hintEn: string; fefco: string | null; icon: string }> = {
-  "sloped-bin": { th: "กล่องทรงลาด", en: "Sloped bin", hintTh: "หน้าเตี้ย ข้างลาด หลังสูง + ราง แผ่นกั้น A/B/C", hintEn: "Low front, sloped sides, rails, dividers, A/B/C", fefco: null, icon: "i:box" },
-  "lid-box": { th: "กล่องฝาครอบ + หน้าต่าง", en: "Lid box with window", hintTh: "ฝาสวมจากบน · เจาะหน้าต่างติดแผ่นใส", hintEn: "Separate lid · front window with clear film", fefco: "≈ FEFCO 0320", icon: "i:packages" },
-  "drawer-box": { th: "กล่องลิ้นชัก", en: "Drawer box", hintTh: "ปลอกเปิดหน้า + ลิ้นชักสไลด์ หน้าต่าง หูดึงสายผ้า", hintEn: "Open-front sleeve + sliding drawer, window, strap pull", fefco: "≈ FEFCO 05xx", icon: "i:archive" },
-  "grid-tray": { th: "ถาดช่องตาราง", en: "Grid tray", hintTh: "ถาดเปิดบน + แผ่นกั้นไขว้ ช่องกว้างไม่เท่ากันได้ + ฝา", hintEn: "Open tray + interlocking dividers, uneven cells, lid", fefco: "≈ FEFCO 09xx", icon: "i:layout-grid" },
-};
+/** ป้าย/คำอธิบายแบบกล่อง (การ์ดคลัง · แผงซ้าย) · fefco = รหัสแบบที่ใกล้เคียง (อ้างอิงคุยกับโรงงาน) */
+export function templateMeta(id: TemplateId): { th: string; en: string; hintTh: string; hintEn: string; fefco: string | null; icon: string; category: string } {
+  const t = templateOf(id);
+  return { th: t.th, en: t.en, hintTh: t.hintTh, hintEn: t.hintEn, fefco: t.code, icon: t.icon, category: t.category };
+}
 /** ทรงถาดผนังตรง = ตั้งความสูงหน้าเท่าหลัง */
 export function straightTrayDoc(): BoxDoc {
   const d = defaultDoc();
@@ -156,7 +184,7 @@ export function straightTrayDoc(): BoxDoc {
 
 // ─── ช่องกรอก (ป้าย 2 ภาษา · กลุ่ม · ช่วงค่า) — หน้าจอ/ข้อความผิดใช้ชุดเดียวกัน ───
 export type FieldGroup = "size" | "material" | "rail" | "reinf" | "lid" | "window" | "drawer" | "pull" | "grid";
-export type FieldDef = { key: keyof BoxParams; th: string; en: string; group: FieldGroup; hint?: string };
+export type FieldDef = { key: string; th: string; en: string; group: FieldGroup | string; hint?: string; /** 0 ใช้ได้ */ zeroOk?: boolean };
 export const PARAM_FIELDS: FieldDef[] = [
   { key: "W", th: "กว้างหน้า", en: "Front width", group: "size" },
   { key: "D", th: "ลึก หน้า→หลัง", en: "Depth", group: "size" },
@@ -193,14 +221,31 @@ export const PARAM_FIELDS: FieldDef[] = [
   { key: "strapGap", th: "ระยะศูนย์รูบน-ล่าง", en: "Slot spacing", group: "pull" },
   { key: "gridDivH", th: "สูงแผ่นกั้นไขว้", en: "Grid divider height", group: "grid" },
 ];
-/** ช่องที่แต่ละแบบใช้ (แผงซ้ายแสดงเฉพาะชุดนี้) */
-export const TEMPLATE_FIELDS: Record<TemplateId, Partial<Record<FieldGroup, (keyof BoxParams)[]>>> = {
-  "sloped-bin": {},
-  "lid-box": { size: ["W", "D", "H"], material: ["t", "G", "r", "minWeb"], lid: ["lidH", "lidClear"], window: ["winSide", "winTop", "winBottom", "filmOverlap"] },
-  "drawer-box": { size: ["W", "D", "H"], material: ["t", "G", "r", "minWeb"], drawer: ["slideClear"], window: ["winSide", "winTop", "winBottom", "filmOverlap"], pull: ["strapW", "strapH", "strapGap"] },
-  "grid-tray": { size: ["W", "D", "H"], material: ["t", "G", "r", "minWeb"], lid: ["lidH", "lidClear"], grid: ["gridDivH", "dividerT", "slotExtra", "clearance"] },
-};
-export const FIELD_BY_KEY = Object.fromEntries(PARAM_FIELDS.map((f) => [f.key, f])) as Record<keyof BoxParams, FieldDef>;
+/** ช่องที่แบบนี้แสดงในแผงซ้าย (ตามกลุ่ม) */
+export const templateFields = (id: TemplateId): BoxTemplate["fields"] => templateOf(id).fields;
+export const FIELD_BY_KEY = Object.fromEntries(PARAM_FIELDS.map((f) => [f.key, f])) as Record<string, FieldDef>;
+/** ป้ายของช่อง (ช่องกลาง หรือช่องเฉพาะของแบบ) */
+export function fieldDef(key: string, id?: TemplateId): FieldDef {
+  return FIELD_BY_KEY[key] ?? (id ? templateOf(id).extraFields?.find((f) => f.key === key) : undefined)
+    ?? allTemplates().flatMap((x) => x.extraFields ?? []).find((f) => f.key === key) ?? { key, th: key, en: key, group: "size" };
+}
+
+// ─── ขนาดด้านใน / ด้านนอก ↔ แนวกึ่งกลางรอยพับ ───
+const SIZE_KEYS = ["W", "D", "H"] as const;
+/** ค่าเผื่อพับที่ใช้คิด (ตารางวัสดุ หรือความหนา) */
+export const foldAllowOf = (doc: BoxDoc) => (doc.options.foldAllow != null && Number.isFinite(doc.options.foldAllow) ? doc.options.foldAllow : doc.parameters.t);
+/** ขนาดที่แสดงในโหมด mode จากค่าแนวรอยพับที่เก็บ */
+export function sizeFromCrease(doc: BoxDoc, key: "W" | "D" | "H", mode: BoxOptions["sizeMode"] = doc.options.sizeMode): number {
+  const k = (templateOf(doc.templateId).sizeAllow ?? { W: 1, D: 1, H: 0.5 })[key] * foldAllowOf(doc);
+  const v = doc.parameters[key];
+  return round(mode === "inner" ? v - k : mode === "outer" ? v + k : v, 3);
+}
+/** ค่าที่ผู้ใช้กรอกในโหมด mode → ค่าแนวรอยพับที่เก็บ */
+export function creaseFromSize(doc: BoxDoc, key: "W" | "D" | "H", value: number, mode: BoxOptions["sizeMode"] = doc.options.sizeMode): number {
+  const k = (templateOf(doc.templateId).sizeAllow ?? { W: 1, D: 1, H: 0.5 })[key] * foldAllowOf(doc);
+  return round(mode === "inner" ? value + k : mode === "outer" ? value - k : value, 3);
+}
+export const isSizeKey = (k: string): k is "W" | "D" | "H" => (SIZE_KEYS as readonly string[]).includes(k);
 
 export const STATUS_LABEL: Record<ProjectStatus, { th: string; en: string; tone: string }> = {
   draft: { th: "ร่าง", en: "Draft", tone: "slate" },
@@ -218,14 +263,14 @@ export function round(v: number, d = 3) { const k = 10 ** d; return Math.round(v
 export function cleanDoc(raw: unknown): { ok: true; doc: BoxDoc } | { ok: false; error: string } {
   if (!raw || typeof raw !== "object") return { ok: false, error: "ไฟล์งานไม่ถูกต้อง" };
   const r = raw as Record<string, unknown>;
-  if (r.templateId !== undefined && !TEMPLATE_IDS.includes(r.templateId as TemplateId)) return { ok: false, error: `ยังไม่รองรับทรง ${String(r.templateId)}` };
+  if (r.templateId !== undefined && !getTemplate(String(r.templateId))) return { ok: false, error: `ยังไม่รองรับทรง ${String(r.templateId)}` };
   if (r.unit !== undefined && r.unit !== "mm") return { ok: false, error: "ไฟล์งานต้องเก็บหน่วยเป็น มม." };
   const d = templateDoc((r.templateId as TemplateId | undefined) ?? "sloped-bin");
   const p = (r.parameters ?? {}) as Record<string, unknown>;
-  for (const k of Object.keys(d.parameters) as (keyof BoxParams)[]) {
+  for (const k of Object.keys(d.parameters)) {
     if (p[k] === undefined) continue;
     const n = typeof p[k] === "number" ? (p[k] as number) : Number(p[k]);
-    d.parameters[k] = n;   // ไม่แก้ค่าเอง — ค่าผิดให้ validateParameters บอก
+    (d.parameters as unknown as Record<string, number>)[k] = n;   // ไม่แก้ค่าเอง — ค่าผิดให้ validateParameters บอก
   }
   const o = (r.options ?? {}) as Record<string, unknown>;
   if (typeof o.rails === "boolean") d.options.rails = o.rails;
@@ -237,6 +282,9 @@ export function cleanDoc(raw: unknown): { ok: true; doc: BoxDoc } | { ok: false;
   d.options.measuredSlotSpan = o.measuredSlotSpan == null || o.measuredSlotSpan === "" ? null : Number(o.measuredSlotSpan);
   for (const k of ["window", "film", "lid", "pullHoles"] as const) if (typeof o[k] === "boolean") d.options[k] = o[k] as boolean;
   for (const k of ["gridX", "gridZ"] as const) if (Array.isArray(o[k])) d.options[k] = (o[k] as unknown[]).map(Number).filter(Number.isFinite).slice(0, 19);
+  if (o.flags && typeof o.flags === "object") for (const k of Object.keys(d.options.flags)) { const v = (o.flags as Record<string, unknown>)[k]; if (typeof v === "boolean") d.options.flags[k] = v; }
+  if (o.sizeMode === "inner" || o.sizeMode === "outer" || o.sizeMode === "crease") d.options.sizeMode = o.sizeMode;
+  d.options.foldAllow = o.foldAllow == null || o.foldAllow === "" || !Number.isFinite(Number(o.foldAllow)) ? null : Math.max(0, Math.min(20, Number(o.foldAllow)));
   if (isKit(d.templateId)) Object.assign(d.options, { rails: false, dividers: false, reinforcements: [], dividerPositionsFromFront: [] });
   if (r.displayUnit === "cm" || r.displayUnit === "mm") d.displayUnit = r.displayUnit;
   if (Number.isFinite(Number(r.quantity))) d.quantity = Math.max(1, Math.min(100000, Math.round(Number(r.quantity))));
@@ -247,7 +295,7 @@ export function cleanDoc(raw: unknown): { ok: true; doc: BoxDoc } | { ok: false;
 }
 
 // ─── ตรวจแบบ ───
-export type Issue = { level: "error" | "warning"; field?: keyof BoxParams | "positions" | "quantity" | "measuredSlotSpan" | "gridX" | "gridZ"; part?: PartCode; th: string; en: string };
+export type Issue = { level: "error" | "warning"; field?: string; part?: PartCode; th: string; en: string };
 
 /** ความสูงผนังข้าง ที่ระยะ s จากหน้า (หน้า F → ลาดขึ้น → ช่วงราบ H ยาว L จากหลัง) */
 export function wallHeightAt(p: BoxParams, s: number): number {
@@ -277,7 +325,7 @@ export function dividerWidth(doc: BoxDoc): { width: number; approx: boolean } {
   return { width: round(p.W - p.t - p.clearance, 3), approx: true };
 }
 
-const NUM_KEYS = Object.keys(DEFAULT_PARAMS) as (keyof BoxParams)[];
+const NUM_KEYS = Object.keys(DEFAULT_PARAMS);
 
 export function validateParameters(doc: BoxDoc): Issue[] {
   const p = doc.parameters, o = doc.options;
@@ -285,15 +333,24 @@ export function validateParameters(doc: BoxDoc): Issue[] {
   const err = (field: Issue["field"], th: string, en: string, part?: PartCode) => out.push({ level: "error", field, th, en, part });
   const warn = (field: Issue["field"], th: string, en: string, part?: PartCode) => out.push({ level: "warning", field, th, en, part });
 
-  for (const k of NUM_KEYS) {
-    const v = p[k];
-    const f = FIELD_BY_KEY[k];
+  const tpl = templateOf(doc.templateId);
+  for (const k of [...NUM_KEYS, ...(tpl.extraFields ?? []).map((x) => x.key).filter((x) => !NUM_KEYS.includes(x))]) {
+    const v = paramOf(p, k);
+    const f = fieldDef(k, doc.templateId);
     if (typeof v !== "number" || !Number.isFinite(v)) { err(k, `${f.th} (${k}) ต้องเป็นตัวเลข`, `${f.en} (${k}) must be a number`); continue; }
-    if (v < 0 || (v === 0 && !k.startsWith("allow") && k !== "slotExtra" && k !== "clearance" && k !== "minWeb")) err(k, `${f.th} (${k}) ต้องมากกว่า 0`, `${f.en} (${k}) must be greater than 0`);
+    if (v < 0 || (v === 0 && !f.zeroOk && !k.startsWith("allow") && k !== "slotExtra" && k !== "clearance" && k !== "minWeb")) err(k, `${f.th} (${k}) ต้องมากกว่า 0`, `${f.en} (${k}) must be greater than 0`);
   }
   if (!Number.isInteger(doc.quantity) || doc.quantity < 1) err("quantity", "จำนวนผลิตต้องเป็นจำนวนเต็มตั้งแต่ 1", "Quantity must be a whole number ≥ 1");
   if (out.length) return out;   // ค่าพื้นฐานผิด → ไม่ตรวจความสัมพันธ์ต่อ (กันข้อความซ้อน)
-  if (isKit(doc.templateId)) return validateKit(doc);
+  return tpl.validate(doc);
+}
+
+/** ตรวจความสัมพันธ์ของทรงลาด (ค่าพื้นฐานผ่านแล้ว) — แบบ sloped-bin ในคลัง */
+export function validateSloped(doc: BoxDoc): Issue[] {
+  const p = doc.parameters, o = doc.options;
+  const out: Issue[] = [];
+  const err = (field: Issue["field"], th: string, en: string, part?: PartCode) => out.push({ level: "error", field, th, en, part });
+  const warn = (field: Issue["field"], th: string, en: string, part?: PartCode) => out.push({ level: "warning", field, th, en, part });
 
   if (p.F > p.H) err("F", `สูงหน้า F (${p.F}) ต้องไม่เกินสูงหลัง H (${p.H})`, `Front height F (${p.F}) must not exceed back height H (${p.H})`);
   if (p.L >= p.D) err("L", `ช่วงราบ L (${p.L}) ต้องน้อยกว่าความลึก D (${p.D})`, `Flat top L (${p.L}) must be less than depth D (${p.D})`);
@@ -360,6 +417,8 @@ export type Part = {
   /** วัสดุคนละชนิดกับกระดาษ (แผ่นใส) → ไม่ใส่ในไฟล์มีดรวม · CSV ใช้ชื่อวัสดุ/ความหนานี้ */
   material?: { th: string; en: string; thickness: number };
   creases: Crease[];             // รอยพับ (แยกแกนตามแผง)
+  /** เส้นชนิดอื่นในชิ้น: perf = ปรุ · half = ตัดครึ่ง · cut = รอยกรีดทะลุ (ไม่ใช่ขอบนอก) — แยกชั้นในไฟล์ผลิต */
+  lines?: { kind: "perf" | "half" | "cut"; a: Pt; b: Pt }[];
   glue: Pt[][];                  // พื้นที่ปีกกาว (แสดงในแบบอ่าน/A4 เท่านั้น)
   panels: Panel[];               // แผง (เลือก/ไฮไลต์ 2D↔3D)
   w: number; h: number;          // กรอบชิ้น (วัดที่เส้นตัด)
@@ -497,7 +556,10 @@ export type Generated = {
 };
 
 export function generateParts(doc: BoxDoc): Generated {
-  if (isKit(doc.templateId)) return generateKit(doc);
+  return templateOf(doc.templateId).generate(doc);
+}
+/** สร้างชิ้นของทรงลาด — แบบ sloped-bin ในคลัง */
+export function generateSloped(doc: BoxDoc): Generated {
   const p = doc.parameters, o = doc.options;
   const body = bodyPart(p);
   const parts: Part[] = [body];
@@ -609,7 +671,7 @@ export function polyBounds(pts: Pt[]): { minX: number; minY: number; maxX: numbe
 }
 
 // ─── การพับ (fold graph) ───
-export type PhaseKey = "walls" | "flaps" | "sides" | "extras" | "dividers" | "top" | "assemble";
+export type PhaseKey = "walls" | "flaps" | "sides" | "extras" | "dividers" | "top" | "assemble" | (string & {});
 export const PHASES: { key: PhaseKey; from: number; to: number; th: string; en: string }[] = [
   { key: "walls", from: 0, to: 30, th: "ยกหน้าและหลัง", en: "Raise front and back" },
   { key: "flaps", from: 30, to: 50, th: "พับปีกเข้า", en: "Fold flaps in" },
@@ -964,7 +1026,8 @@ export function gridSlots(p: BoxParams, o: BoxOptions) {
   };
 }
 
-function generateKit(doc: BoxDoc): Generated {
+/** สร้างชิ้นของแบบชุด A/B/D (lid-box / drawer-box / grid-tray) */
+export function generateKit(doc: BoxDoc): Generated {
   const p = doc.parameters, o = doc.options, id = doc.templateId;
   const parts: Part[] = [];
   let body: Part, geo: BodyGeo, envelope: [number, number, number], inner: [number, number];
@@ -1005,7 +1068,8 @@ function generateKit(doc: BoxDoc): Generated {
   };
 }
 
-function validateKit(doc: BoxDoc): Issue[] {
+/** ตรวจแบบชุด A/B/D */
+export function validateKit(doc: BoxDoc): Issue[] {
   const p = doc.parameters, o = doc.options, id = doc.templateId;
   const out: Issue[] = [];
   const err = (field: Issue["field"], th: string, en: string, part?: PartCode) => out.push({ level: "error", field, th, en, part });
@@ -1074,9 +1138,9 @@ export function kitPhases(doc: BoxDoc) {
     mk("sides", 50, 75, "ยกผนังข้างประกบปีก", "Raise sides over flaps"), mk("assemble", 75, 100, last[0], last[1]),
   ];
 }
-/** ขั้นการพับของงานนี้ (ทรงลาดใช้ชุดเดิม) */
+/** ขั้นการพับของงานนี้ (จากแบบในคลัง) */
 export function phasesFor(doc: BoxDoc) {
-  return isKit(doc.templateId) ? kitPhases(doc) : foldPhases(doc.options);
+  return templateOf(doc.templateId).phases(doc) as ReturnType<typeof foldPhases>;
 }
 
 /** เมทริกซ์ปลอกลิ้นชัก: ถาดเดิม (ฐาน หลัง ข้าง ปีกหลัง) + หลังคาหมุนต่อจากขอบบนผนังหลัง + ปีกหลังคาพับลง (ครึ่งแรกของขั้น "top") */
@@ -1104,8 +1168,12 @@ const KIT_EXPLODE: Record<string, [number, number, number]> = {
 const lerp = (a: number, b: number, e: number) => a + (b - a) * e;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
-/** ฉาก 3D ของแบบชุดใหม่ที่ระดับพับ pct (0–100) — ทุกครั้งคำนวณจากค่า slider ตรง ๆ (ย้อนได้ ไม่สะสม) */
+/** ฉาก 3D ที่ระดับพับ pct (0–100) ของแบบในคลัง — ทุกครั้งคำนวณจากค่า slider ตรง ๆ (ย้อนได้ ไม่สะสม) · ทรงลาด = [] (ใช้ตัววาดเดิม) */
 export function kitScene(doc: BoxDoc, g: Generated, pct: number, explode = 0): ScenePiece[] {
+  return templateOf(doc.templateId).scene?.(doc, g, pct, explode) ?? [];
+}
+/** ฉาก 3D ของแบบชุด A/B/D */
+export function kitSceneAbd(doc: BoxDoc, g: Generated, pct: number, explode = 0): ScenePiece[] {
   const p = doc.parameters, o = doc.options, id = doc.templateId;
   const ph = kitPhases(doc);
   const q = Math.PI / 2;
@@ -1179,6 +1247,8 @@ export function kitScene(doc: BoxDoc, g: Generated, pct: number, explode = 0): S
 
 /** ข้อความคู่มือพิมพ์ (หน้าแรก PDF A4) ตามแบบ — ภาษาไทย (ใบพิมพ์ส่งร้าน) */
 export function guideTextTh(doc: BoxDoc): { summary: string; steps: string } {
+  const own = templateOf(doc.templateId).guideTh;
+  if (own) return own(doc);
   const p = doc.parameters, o = doc.options, id = doc.templateId;
   const base = `กระดาษ ${doc.material} หนา ${p.t} มม. · ขนาดวัดระหว่างแนวกึ่งกลางรอยพับ`;
   if (id === "lid-box") return {

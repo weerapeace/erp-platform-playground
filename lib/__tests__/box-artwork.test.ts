@@ -1,6 +1,6 @@
 /** 🎨 Box Studio — เทสต์ลายบนกล่อง (lib/box-artwork) */
 import { describe, expect, it } from "vitest";
-import { cleanDoc, defaultDoc, foldPoint, generateParts, templateDoc, TEMPLATE_IDS, type BoxDoc, type Pt } from "@/lib/box-studio";
+import { cleanDoc, defaultDoc, foldPoint, generateParts, templateDoc, templateIds, type BoxDoc, type Pt } from "@/lib/box-studio";
 import { artSheets, coverNotes, foldFor } from "@/app/misc/box-studio/artwork-glue";
 import {
   artworkDiffText, buildArtSheet, checkArtwork, cleanArtwork, copyPanelArt, emptyArtwork, frameToSheet, hasArtwork, offsetPolygon,
@@ -126,7 +126,7 @@ describe("เก็บใน doc", () => {
 });
 
 describe("ทุกแบบในคลัง", () => {
-  it.each(TEMPLATE_IDS)("%s: ลายบนผนังตั้งทุกด้านหัวชี้ขึ้นเมื่อพับเสร็จ · มีแผ่นให้ใส่ลาย", (id) => {
+  it.each(templateIds())("%s: ลายบนผนังตั้งทุกด้านหัวชี้ขึ้นเมื่อพับเสร็จ · มีแผ่นให้ใส่ลาย", (id) => {
     const d = templateDoc(id);
     const gg = generateParts(d);
     const sheets = artSheets(d, gg);

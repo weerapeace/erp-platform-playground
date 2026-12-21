@@ -4,12 +4,14 @@
  *   แบบกล่องใหม่: ส่งฟังก์ชันพับจุด (ตำแหน่ง 3D ตอนพับเสร็จ) ใน foldFor — ไม่มี = ใช้ทิศจากเส้นพับแทน
  *   ชิ้นเสริมที่ปิดทับผนังด้านนอก → coverNotes (เตือนว่าลายบนผนังนั้นจะมองไม่เห็น)
  */
-import { apply4, bMatrices, foldPoint, isKit, kitScene, placeMatrices, type BoxDoc, type Generated, type Mat4, type Part } from "@/lib/box-studio";
+import { apply4, bMatrices, foldPoint, isKit, kitScene, placeMatrices, templateOf, type BoxDoc, type Generated, type Mat4, type Part } from "@/lib/box-studio";
 import { artKey, buildArtSheet, DEFAULT_BLEED, DEFAULT_SAFE, printableParts, type ArtSheet, type FoldFn, type Vec3 } from "@/lib/box-artwork";
 
 /** ชิ้นที่ใส่ลายได้ของแต่ละแบบ (ทรงลาด: ตัวกล่อง + A ใต้ก้น + B ครอบขอบหน้า · C ซ้าย/ขวาเป็นชิ้นกลับด้านกัน ยังไม่รองรับ)
  *   แบบชุดใหม่: ชิ้นที่มีรอยพับ (ตัวกล่อง/ปลอก · ฝา · ลิ้นชัก) — แผ่นใสและแผ่นกั้นไม่พิมพ์ */
 export function printablePartsFor(doc: BoxDoc, g: Generated): Part[] {
+  const own = templateOf(doc.templateId).printable;
+  if (own) return own(doc, g);
   if (doc.templateId === "sloped-bin") return g.parts.filter((p) => p.code === "body" || p.code === "A" || p.code === "B");
   return printableParts(g.parts);
 }
@@ -38,7 +40,7 @@ export function foldFor(doc: BoxDoc, g: Generated, partCode: string): FoldFn | n
 const FACE_VOTERS: Record<string, string[]> = { B: ["B-out"] };
 
 /** กึ่งกลางกล่องตอนพับเสร็จ (ไว้ตัดสินว่าผิวไหนอยู่ด้านนอก) */
-export const boxCenter = (doc: BoxDoc): Vec3 => [0, Math.max(doc.parameters.F, doc.parameters.H) / 2, 0];
+export const boxCenter = (doc: BoxDoc): Vec3 => [0, (isKit(doc.templateId) ? doc.parameters.H : Math.max(doc.parameters.F, doc.parameters.H)) / 2, 0];
 
 export function artSheets(doc: BoxDoc, g: Generated): ArtSheet[] {
   const a = { bleed: doc.artwork?.bleed ?? DEFAULT_BLEED, safe: doc.artwork?.safe ?? DEFAULT_SAFE };
@@ -47,6 +49,8 @@ export function artSheets(doc: BoxDoc, g: Generated): ArtSheet[] {
 
 /** ด้านที่มีชิ้นเสริมปิดทับด้านนอก → ข้อความเตือน */
 export function coverNotes(doc: BoxDoc): Record<string, { th: string; en: string }> {
+  const own = templateOf(doc.templateId).coverNotes;
+  if (own) return own(doc);
   const id = doc.templateId;
   if (id === "lid-box" || (id === "grid-tray" && doc.options.lid)) {
     const h = doc.parameters.lidH;
