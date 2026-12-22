@@ -39,6 +39,7 @@ export async function loadFabric3d(small: string | null, full: string | null): P
 export async function buildRealBag3d(o: {
   bag: LayBag; patterns: Record<string, Pat | undefined>; placed: Placed[]; fab: HTMLImageElement | null; W: number; H: number;
   hot?: string | null; lining?: boolean; th?: (a: string, b: string) => string;
+  /** true = โมเดลตอนเปิดกระเป๋า (model3d.open) */ open?: boolean;
 }): Promise<Bag3dBuild> {
   const { bag: b, fab, W, H } = o;
   const pieces = bagPieces(b, o.patterns);
@@ -63,6 +64,8 @@ export async function buildRealBag3d(o: {
     return { tex: tx };
   };
   const hw = hardwareOf(b, pat?.defaults);
-  const r = await bagParts(pat?.defaults?.model3d ?? null, pieces, look, hw?.color ?? null, o.hot ?? null, { lining: o.lining !== false, meshLook, hwFinish: hw?.finish ?? null, ...(o.th ? { th: o.th } : {}) });
-  return { ...r, missing: [...missing] };
+  const m3 = pat?.defaults?.model3d ?? null;
+  if (o.open && !m3?.open) return { parts: [], real: false, missing: [] };
+  const r = await bagParts((o.open ? m3?.open : m3) ?? null, pieces, look, hw?.color ?? null, o.hot ?? null, { lining: o.lining !== false, meshLook, hwFinish: hw?.finish ?? null, ...(o.th ? { th: o.th } : {}) });
+  return { ...r, missing: [...missing], ...(!o.open && m3?.open ? { canOpen: true } : {}) };
 }

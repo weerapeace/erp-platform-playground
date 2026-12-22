@@ -8,7 +8,7 @@ import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isLining, pieceLocal, type HwFinish, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
 import {
-  MAX_3D_MESHES, MESH_FABRIC, hwMat, look3dMat, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, shrinkToTarget, triArea, unpackModel,
+  MAX_3D_MESHES, MESH_FABRIC, carryMatches, hwMat, look3dMat, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, shrinkToTarget, triArea, unpackModel,
   type Lay3d, type Mat3d, type PackedModel, type ShapeMesh,
 } from "@/lib/fabric-lay-3d";
 import type { Bag3dPart } from "./bag-3d";
@@ -76,7 +76,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       // ผ้าที่ไม่มีชิ้นแบบตัด (ตัวเอง หรือชั้นหลักที่ตาม)
       if (src?.piece === MESH_FABRIC) {
         const ss = shapes[ci] ?? s, f = meshFill(src);
-        const info = { key: `m${ci}`, area: src.area || 0, aspect: ss.uvBox[1] > 0 ? ss.uvBox[0] / ss.uvBox[1] : 1 };
+        const info = { key: `m${src.same ?? ci}`, area: src.area || 0, aspect: ss.uvBox[1] > 0 ? ss.uvBox[0] / ss.uvBox[1] : 1 };
         const l = opts.meshLook ? await opts.meshLook(f, info) : defaultMeshLook(f, opts.groups);
         const own = tw != null ? { rot: src.rot ?? 0, flip: !!src.flip, under: true, hot: base.hot || hot === `m${tw}` } : {};
         parts.push({ ...base, ...own, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY), ...(l.mat ? { mat: l.mat } : {}), label: tt("ผ้า (ไม่มีชิ้นแบบตัด)", "Fabric (no pattern piece)") });
@@ -113,7 +113,8 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
 }
 
 /** อ่าน .glb จาก CLO3D → อัปไฟล์รูปทรง → ค่า Lay3d (pieces = ชิ้นของไซส์แรก) */
-export async function importClo(file: File, pieces: LayPiece[], upload: (blob: Blob, name: string) => Promise<string>, th: (a: string, b: string) => string): Promise<Lay3d> {
+/** base = โมเดลตอนปิด (ตอนอัปโมเดลตอนเปิด) → ชิ้นที่ตรงกันใช้คู่เดิม */
+export async function importClo(file: File, pieces: LayPiece[], upload: (blob: Blob, name: string) => Promise<string>, th: (a: string, b: string) => string, base?: Lay3d | null): Promise<Lay3d> {
   if (file.size > 300 * 1024 * 1024) throw new Error(th("ไฟล์ใหญ่เกิน 300MB — ตอนส่งออกจาก CLO ลดความละเอียด (Particle distance) ก่อน", "File over 300MB — lower the detail when exporting from CLO"));
   const T = await loadGltfLoader();
   const buf = await file.arrayBuffer();
@@ -143,6 +144,7 @@ export async function importClo(file: File, pieces: LayPiece[], upload: (blob: B
   let span = 0;
   { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (const x of list) for (let i = 0; i < x.pos.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], x.pos[i]); hi[k] = Math.max(hi[k], x.pos[i]); } span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]); }
   const m = matchMeshes(list.map((x) => ({ name: x.name, area: x.area })), pieces, span);
+  if (base?.meshes.length) m.meshes = carryMatches(base.meshes, m.meshes).meshes;
   const shapes: ShapeMesh[] = list.map((x, i) => {
     const n = normUv(x.pos, x.uv);
     const mm = m.meshes[i], p = mm.piece ? pieces.find((q) => q.id === mm.piece) : null;

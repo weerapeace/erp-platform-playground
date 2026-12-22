@@ -31,13 +31,16 @@ export function ModelPanel({ bag, sig, hot, peek, buildMock, build3d, onPickPiec
   bag: LayBag | null; sig: string;
   /** ชิ้นที่เลือกบนกระดาน (piece id) */ hot: string | null;
   buildMock: (b: LayBag) => Promise<MockPage[]>;
-  build3d: (b: LayBag, hot: string | null) => Promise<Bag3dBuild>;
+  /** open = โมเดลตอนเปิดกระเป๋า */ build3d: (b: LayBag, hot: string | null, open?: boolean) => Promise<Bag3dBuild>;
 }) {
   const t = useT();
   const [pages, setPages] = useState<Page[] | null>(null);
   const [idx, setIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
-  const [parts, setParts] = useState<{ parts: Bag3dPart[]; real: boolean } | "err" | null>(null);
+  const [parts, setParts] = useState<{ parts: Bag3dPart[]; real: boolean; canOpen?: boolean } | "err" | null>(null);
+  // เปิดกระเป๋า (2026-12-22): โหลดโมเดลตอนเปิดเมื่อกดครั้งแรก · ภาพค่อย ๆ เปลี่ยน
+  const [openOn, setOpenOn] = useState(false);
+  const [alt, setAlt] = useState<Bag3dPart[] | null>(null);
   const [busy, setBusy] = useState(false);
   const mockRef = useRef(buildMock); mockRef.current = buildMock;
   const b3Ref = useRef(build3d); b3Ref.current = build3d;
@@ -50,7 +53,7 @@ export function ModelPanel({ bag, sig, hot, peek, buildMock, build3d, onPickPiec
     ro.observe(el); return () => ro.disconnect();
   }, []);
   // เปลี่ยนใบ = เริ่มด้านแรกใหม่
-  useEffect(() => { setPages(null); setIdx(0); setZoom(1); setParts(null); }, [bag?.key]);
+  useEffect(() => { setPages(null); setIdx(0); setZoom(1); setParts(null); setOpenOn(false); setAlt(null); }, [bag?.key]);
   // ภาพจำลอง (รอหยุดขยับ 0.5 วิ · ภาพเดิมค้างไว้ระหว่างทำ)
   useEffect(() => {
     if (!bag) return;
@@ -75,6 +78,13 @@ export function ModelPanel({ bag, sig, hot, peek, buildMock, build3d, onPickPiec
     return () => { ok = false; clearTimeout(tm); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bag?.key, sig, hot, peek, is3d]);
+  useEffect(() => {
+    if (!bag || !is3d || !openOn) return;
+    let ok = true;
+    const tm = setTimeout(() => { void b3Ref.current(bag, peek ?? hot, true).then((r) => ok && setAlt(r.parts), () => ok && setOpenOn(false)); }, alt ? (peek ? 250 : 500) : 0);
+    return () => { ok = false; clearTimeout(tm); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bag?.key, sig, hot, peek, is3d, openOn]);
   // ข้อ 1: เลือกชิ้นบนกระดาน → ไปด้านที่เห็นชิ้นนั้น (ไม่มีด้านไหนเห็น = 3D)
   useEffect(() => {
     if (!hot || !pages) return;
@@ -94,7 +104,7 @@ export function ModelPanel({ bag, sig, hot, peek, buildMock, build3d, onPickPiec
           : is3d ? (parts === "err" ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("ทำภาพ 3D ไม่ได้", "Couldn't build the 3D view")}</div>
             : parts === null ? <div className="flex h-full items-center justify-center text-sm text-slate-400">{t("กำลังทำ 3D…", "Building 3D…")}</div>
             : !parts.parts.length ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("แบบนี้ยังทำ 3D ไม่ได้", "This bag has no 3D view yet")}</div>
-            : <div className="h-full overflow-auto p-1"><Bag3DView key={bag.key} parts={parts.parts} height={Math.max(200, h - 64)} onLight={onLight} lightOn={lightOn} onPick={onPickPiece || onPickHardware ? (k) => { const p = parts.parts.find((x) => x.key === k); if (p?.piece && onPickPiece) { picked.current = p.piece; onPickPiece(p.piece, p.copy ?? 0); } else if (p?.hw && onPickHardware) onPickHardware(); } : undefined} /></div>)
+            : <div className="h-full overflow-auto p-1"><Bag3DView key={bag.key} parts={parts.parts} height={Math.max(200, h - 64)} onLight={onLight} lightOn={lightOn} alt={alt} altOn={openOn} onAlt={parts.canOpen ? () => setOpenOn((x) => !x) : undefined} onPick={onPickPiece || onPickHardware ? (k) => { const p = (openOn && alt ? alt : parts.parts).find((x) => x.key === k); if (p?.piece && onPickPiece) { picked.current = p.piece; onPickPiece(p.piece, p.copy ?? 0); } else if (p?.hw && onPickHardware) onPickHardware(); } : undefined} /></div>)
           : page ? <div className="h-full overflow-auto">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={page.src} alt={page.label} draggable={false} className="mx-auto block max-w-none select-none object-contain" style={zoom === 1 ? { width: "100%", height: "100%" } : { width: `${zoom * 100}%` }} />

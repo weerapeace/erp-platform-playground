@@ -396,10 +396,10 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     return out;
   };
   /** กระเป๋า 3D ของใบนี้: โมเดล CLO ของแบบตัด หรือทรงกล่องอัตโนมัติ · ผ้าของชิ้นที่วางจริง (ชิ้นที่ 2 = copy 1) · สีพื้น = สี */
-  const build3d = async (b: LayBag, hot: string | null = null): Promise<Bag3dBuild> => {
+  const build3d = async (b: LayBag, hot: string | null = null, open = false): Promise<Bag3dBuild> => {
     // 3D ใช้รูปผ้าที่ย่อแล้ว (เท่ากระดาน) — รูปต้นฉบับใหญ่มาก ย่อทีเดียวเป็น 1024 = ลายเพี้ยน
     const fab = await loadFabric3d(imgUrl(fabric?.image_key, 2400) ?? null, fabricFull || null);
-    return buildRealBag3d({ bag: b, patterns, placed, fab, W, H, hot, lining: showLining, th: t });
+    return buildRealBag3d({ bag: b, patterns, placed, fab, W, H, hot, lining: showLining, th: t, open });
   };
   const save3d = async (b: LayBag, blob: Blob, auto: boolean) => {
     try {

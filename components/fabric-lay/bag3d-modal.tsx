@@ -14,7 +14,8 @@ import type { LayBag } from "@/lib/fabric-lay";
 import { Bag3DView, type Bag3dApi, type Bag3dPart } from "./bag-3d";
 import { downloadBlob } from "./summary-image";
 
-export type Bag3dBuild = { parts: Bag3dPart[]; real: boolean; missing: string[] };
+/** canOpen = แบบนี้มีโมเดลตอนเปิด (ปุ่ม "เปิดกระเป๋า") */
+export type Bag3dBuild = { parts: Bag3dPart[]; real: boolean; missing: string[]; canOpen?: boolean };
 
 export function Bag3dModal({ open, bags, start, sigOf, build, onSave, onClose, extra }: {
   /** ปุ่มเสริมข้างปุ่มเก็บรูป (เช่น โชว์ซับ) */ extra?: React.ReactNode;

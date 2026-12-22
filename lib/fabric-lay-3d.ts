@@ -42,6 +42,8 @@ export type Lay3dMesh = {
   area: number;
   /** จับคู่จาก: ชื่อ · ขนาด (เดา ให้คนยืนยัน) · คนเลือกเอง */
   by?: "name" | "area" | "user";
+  /** โมเดลตอนเปิด: ชิ้นเดียวกับชิ้นที่เท่าไรของโมเดลตอนปิด (สีที่ตั้งให้ผ้าไม่มีชิ้นแบบตัดใช้ร่วมกัน) */
+  same?: number;
 };
 export type Lay3d = {
   /** R2 key ของไฟล์รูปทรง (.json) */
@@ -59,6 +61,8 @@ export type Lay3d = {
   tris?: number;
   meshes: Lay3dMesh[];
   at?: string;
+  /** โมเดลตอนเปิดกระเป๋า (ไม่บังคับ · 2026-12-22) — ปุ่ม "เปิดกระเป๋า" บน 3D ค่อย ๆ เปลี่ยนภาพไปตัวนี้ · จับคู่ชิ้นของตัวเอง */
+  open?: Lay3d;
 };
 export const MAX_3D_MESHES = 120;
 /** piece ของชิ้นที่เป็นผ้าแต่ไม่มีชิ้นแบบตัดให้จับคู่ (ผ้าซับ · หนังขอบ ฯลฯ) */
@@ -73,7 +77,7 @@ const KEY = /^[A-Za-z0-9._/:%?=&-]{1,600}$/;
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const num = (v: unknown, lo: number, hi: number): number | null => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
 
-export function clean3d(raw: unknown): Lay3d | null {
+export function clean3d(raw: unknown, inner = false): Lay3d | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   const file = String(o.file ?? "");
@@ -90,6 +94,7 @@ export function clean3d(raw: unknown): Lay3d | null {
     const rot = Number(q.rot); if (rot === 1 || rot === 2 || rot === 3) m.rot = rot;
     if (q.flip === true) m.flip = true;
     if (q.by === "name" || q.by === "area" || q.by === "user") m.by = q.by;
+    const sm = num(q.same, 0, MAX_3D_MESHES); if (sm != null && Number.isInteger(sm)) m.same = sm;
     meshes.push(m);
   }
   const out: Lay3d = { file, src: String(o.src ?? "").slice(0, 120), bytes: num(o.bytes, 0, 1e9) ?? 0, scale, meshes };
@@ -97,7 +102,36 @@ export function clean3d(raw: unknown): Lay3d | null {
   const d = num(o.diff, 0, 1e6); if (d != null) out.diff = Math.round(d * 10) / 10;
   const tr = num(o.tris, 0, 1e8); if (tr != null) out.tris = Math.round(tr);
   if (typeof o.at === "string") out.at = o.at.slice(0, 40);
+  if (!inner && o.open) { const op = clean3d(o.open, true); if (op) out.open = op; }
   return out;
+}
+
+/** โมเดลตอนเปิด: ชิ้นที่ขนาดเท่าชิ้นของโมเดลตอนปิด (±5%) และลำดับในไฟล์ใกล้กัน = ชิ้นเดียวกัน → ใช้คู่เดิม (ชิ้น · ผ้า · หมุน · กลับด้าน)
+ *  ชิ้นที่มีแค่ตอนเปิด (เช่น ผ้าซับด้านใน) = ใช้ผลจับคู่จากรูปร่างของไฟล์ใหม่ */
+export function carryMatches(base: Lay3dMesh[], next: Lay3dMesh[]): { meshes: Lay3dMesh[]; carried: number } {
+  const used = new Set<number>();
+  let carried = 0;
+  const meshes = next.map((m, i) => {
+    let best = -1, bd = Infinity;
+    base.forEach((b, j) => {
+      if (used.has(j) || !(b.area > 0) || !(m.area > 0)) return;
+      const r = Math.abs(m.area - b.area) / b.area;
+      if (r > 0.05) return;
+      const d = Math.abs(j - i) + r * 10;
+      if (d < bd) { bd = d; best = j; }
+    });
+    if (best < 0) return m;
+    used.add(best); carried++;
+    const b = base[best], n: Lay3dMesh = { name: m.name, area: m.area, same: best };
+    if (b.piece) n.piece = b.piece;
+    if (b.pname) n.pname = b.pname;
+    if (b.fill) n.fill = b.fill;
+    if (b.rot) n.rot = b.rot;
+    if (b.flip) n.flip = true;
+    if (b.by) n.by = b.by;
+    return n;
+  });
+  return { meshes, carried };
 }
 
 /** ชื่อชิ้นจาก CLO มักมีท้าย เช่น "Front_1" "Front.001" "Front_Mesh" "Front (2)" → ตัดออก */

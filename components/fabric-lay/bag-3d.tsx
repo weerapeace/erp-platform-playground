@@ -61,7 +61,9 @@ export type Bag3dPart = {
 export type Bag3dApi = { snapshot: (w?: number, opt?: { bg?: string }) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
 const VIEWS = { front: [0, 0.08], side: [Math.PI / 2, 0.08], back: [Math.PI, 0.08], iso: [-0.6, 0.3] } as const;
 
-export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", onLight, lightOn }: {
+export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
+  /** โมเดลตอนเปิดกระเป๋า (โหลดเมื่อกดครั้งแรก) · altOn = กำลังโชว์ตอนเปิด · onAlt ส่งมา = มีปุ่ม "เปิด/ปิดกระเป๋า" (ค่อย ๆ เปลี่ยนภาพ ~0.5 วิ) */
+  alt?: Bag3dPart[] | null; altOn?: boolean; onAlt?: () => void;
   parts: Bag3dPart[]; height?: number; onApi?: (a: Bag3dApi | null) => void; onPick?: (key: string) => void; className?: string;
   /** ส่งมา = ปุ่ม "แสง" เปิดแผงแสงที่อื่น (เช่น แผงขวาตอนเต็มจอ) แทนแผงใต้โมเดล */ onLight?: () => void; lightOn?: boolean;
 }) {
@@ -74,6 +76,8 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
   const spinRef = useRef(false); spinRef.current = spin;
   const pickRef = useRef(onPick); pickRef.current = onPick;
   const partsRef = useRef(parts); partsRef.current = parts;
+  const altRef = useRef(alt); altRef.current = alt;
+  const altOnRef = useRef(altOn); altOnRef.current = altOn;
   // ข้อ 6 (2026-12-18): ชี้เมาส์บนโมเดล = โชว์ชื่อชิ้น (มือถือไม่มี)
   const [tip, setTip] = useState<{ x: number; y: number; label: string } | null>(null);
   const [light, setLight] = useLight3d();
@@ -103,7 +107,8 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
       const vTmp = new T.Vector3();
       const camera = new T.PerspectiveCamera(32, 1, 1, 5000);
       const group = new T.Group(); scene.add(group);
-      const s: any = { T, renderer, scene, camera, group, hemi, sun, fill, ground, yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], dist: 120, target: new T.Vector3(), dirty: true, hotMats: [], pulse: 0 };
+      const group2 = new T.Group(); group2.visible = false; scene.add(group2);   // โมเดลตอนเปิด
+      const s: any = { T, renderer, scene, camera, group, group2, mix: 0, mixTo: 0, hemi, sun, fill, ground, yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], dist: 120, target: new T.Vector3(), dirty: true, hotMats: [], pulse: 0 };
       st.current = s;
       applyLight(s, getLight());
       const size = () => { const w = el.clientWidth || 300, h = el.clientHeight || height; renderer.setSize(w, h, false); renderer.domElement.style.width = "100%"; renderer.domElement.style.height = `${h}px`; camera.aspect = w / h; camera.updateProjectionMatrix(); s.dirty = true; };
@@ -118,7 +123,7 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
         const r = cv.getBoundingClientRect();
         ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
         ray.setFromCamera(ndc, camera);
-        return ray.intersectObjects(group.children, false)[0] ?? null;
+        return ray.intersectObjects((s.mix > 0.5 ? group2 : group).children, false)[0] ?? null;
       };
       let lastHover = 0;
       cv.onpointerleave = () => { setTip(null); cv.style.cursor = ""; };
@@ -127,7 +132,7 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
           if (e.pointerType !== "mouse" || !pickRef.current) return;
           const now = performance.now(); if (now - lastHover < 70) return; lastHover = now;
           const key = hitAt(e)?.object?.userData?.key as string | undefined;
-          const p = key ? partsRef.current.find((x) => x.key === key) : null;
+          const p = key ? (s.mix > 0.5 ? altRef.current ?? [] : partsRef.current).find((x) => x.key === key) : null;
           const r = cv.getBoundingClientRect();
           cv.style.cursor = p && (p.piece || p.hw) ? "pointer" : "";
           setTip(p?.label ? { x: e.clientX - r.left, y: e.clientY - r.top, label: p.label } : null);
@@ -154,6 +159,13 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
         if (s.yawTo != null) {
           const d = s.yawTo - s.yaw;
           if (Math.abs(d) < 0.01) { s.yaw = s.yawTo; s.yawTo = null; } else s.yaw += d * 0.15;
+          s.dirty = true;
+        }
+        // เปิด/ปิดกระเป๋า: ค่อย ๆ เปลี่ยนภาพ ~0.5 วิ
+        if (s.mix !== s.mixTo) {
+          const now = performance.now(), d = Math.min(0.25, (now - (s.mixT ?? now)) / 500); s.mixT = now;
+          s.mix = s.mixTo > s.mix ? Math.min(s.mixTo, s.mix + Math.max(d, 0.001)) : Math.max(s.mixTo, s.mix - Math.max(d, 0.001));
+          fadeTo(group, 1 - s.mix); fadeTo(group2, s.mix);
           s.dirty = true;
         }
         // ชิ้นที่เพิ่งเลือก: กะพริบสว่าง ~1.2 วิ แล้วกลับสีจริง
@@ -201,7 +213,7 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
     return () => {
       dead = true; cancelAnimationFrame(raf); onApi?.(null);
       const s = st.current; st.current = null;
-      if (s) { s.ro?.disconnect(); disposeGroup(s.group); s.renderer.dispose(); s.renderer.domElement.remove(); }
+      if (s) { s.ro?.disconnect(); disposeGroup(s.group); disposeGroup(s.group2); s.renderer.dispose(); s.renderer.domElement.remove(); }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -212,41 +224,9 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
       const s = st.current; if (!s) return;
       const T = s.T, g = s.group;
       disposeGroup(g);
-      const hot: any[] = [];
-      // จุดกลางกระเป๋า — ใช้ดูว่าผิวไหนหันออกนอก (ด้านในใส่ผ้าซับ)
-      let cx = 0, cy = 0, cz = 0, cn = 0;
-      for (const p of parts) for (let i = 0; i < p.pos.length; i += 3) { cx += p.pos[i]; cy += p.pos[i + 1]; cz += p.pos[i + 2]; cn++; }
-      if (cn) { cx /= cn; cy /= cn; cz /= cn; }
-      for (const p of parts) {
-        const geo = new T.BufferGeometry();
-        geo.setAttribute("position", new T.BufferAttribute(p.pos, 3));
-        geo.setAttribute("uv", new T.BufferAttribute(turnUv(p.uv, p.rot ?? 0, !!p.flip), 2));
-        geo.setIndex(new T.BufferAttribute(p.idx, 1));
-        geo.computeVertexNormals();
-        let map = null;
-        if (p.tex) { map = new T.CanvasTexture(p.tex); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = 4; }
-        const mt: Mat3d = p.mat ?? DEFAULT_MAT;
-        const col = map ? new T.Color(0xffffff) : new T.Color(p.color || "#d4d4d8");
-        if (mt.bright !== 1) col.multiplyScalar(mt.bright);
-        const mat = new T.MeshStandardMaterial({ map, color: col, roughness: mt.rough, metalness: mt.metal, side: p.oneSide ? T.FrontSide : T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
-        const m = new T.Mesh(geo, mat); m.userData.key = p.key; m.castShadow = true;
-        if (p.hot) hot.push(mat);
-        if (p.inner && p.idx.length >= 3) {
-          // สามเหลี่ยมแรก: หันออกจากจุดกลาง = ด้านหน้า (FrontSide) คือด้านนอก
-          const P = p.pos, I = p.idx, v = (k: number) => [P[I[k] * 3], P[I[k] * 3 + 1], P[I[k] * 3 + 2]];
-          const a = v(0), b = v(1), c = v(2);
-          const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-          const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
-          const out = n[0] * ((a[0] + b[0] + c[0]) / 3 - cx) + n[1] * ((a[1] + b[1] + c[1]) / 3 - cy) + n[2] * ((a[2] + b[2] + c[2]) / 3 - cz) >= 0;
-          mat.side = out ? T.FrontSide : T.BackSide;
-          let imap = null;
-          if (p.inner.tex) { imap = new T.CanvasTexture(p.inner.tex); imap.flipY = false; imap.encoding = T.sRGBEncoding; }
-          const im = new T.MeshStandardMaterial({ map: imap, color: imap ? 0xffffff : new T.Color(p.inner.color || "#efe7d6"), roughness: 0.9, metalness: 0, side: out ? T.BackSide : T.FrontSide });
-          const mi = new T.Mesh(geo, im); mi.userData.key = p.key;
-          g.add(mi);
-        }
-        g.add(m);
-      }
+      const hot = [...addParts(T, g, parts), ...(s.hotAlt ?? [])];
+      s.hotMain = hot.slice(0, hot.length - (s.hotAlt?.length ?? 0));
+      if (s.mix > 0) fadeTo(g, 1 - s.mix);
       const hotKey = parts.filter((p) => p.hot).map((p) => p.key).join(",");
       s.hotMats = hot;
       if (hotKey && hotKey !== s.lastHot) {
@@ -283,6 +263,27 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
     return undefined;
   }, [parts]);
 
+  // โมเดลตอนเปิด: ประกอบเข้ากลุ่มที่ 2 · เปลี่ยนภาพเมื่อ altOn เปลี่ยน
+  useEffect(() => {
+    const go = () => {
+      const s = st.current; if (!s) return false;
+      disposeGroup(s.group2);
+      s.hotAlt = alt?.length ? addParts(s.T, s.group2, alt) : [];
+      s.hotMats = [...(s.hotMain ?? []), ...s.hotAlt];
+      fadeTo(s.group2, s.mix);
+      s.dirty = true;
+      return true;
+    };
+    if (go()) return undefined;
+    const tm = setInterval(() => { if (go()) clearInterval(tm); }, 60);
+    return () => clearInterval(tm);
+  }, [alt]);
+  useEffect(() => {
+    const s = st.current; if (!s) return;
+    const want = altOn && !!alt?.length ? 1 : 0;
+    if (want !== s.mixTo) { s.mixTo = want; s.mixT = performance.now(); s.dirty = true; }
+  }, [altOn, alt]);
+
   const zoom = (k: number) => { const s = st.current; if (!s) return; s.dist = Math.max(s.minD, Math.min(s.maxD, s.dist * k)); s.dirty = true; };
   const view = (k: keyof typeof VIEWS) => { const s = st.current; if (!s) return; setSpin(false); s.yaw = VIEWS[k][0]; s.pitch = VIEWS[k][1]; s.dirty = true; };
 
@@ -304,11 +305,63 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
         <button type="button" onClick={() => zoom(0.85)} aria-label={t("ซูมเข้า", "Zoom in")} title={t("ซูมเข้า", "Zoom in")} className="w-9 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon name="plus" /></button>
         <button type="button" onClick={() => zoom(1.15)} aria-label={t("ซูมออก", "Zoom out")} title={t("ซูมออก", "Zoom out")} className="w-9 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon name="minus" /></button>
         <button type="button" onClick={() => (onLight ? onLight() : setLp((x) => !x))} aria-expanded={onLight ? !!lightOn : lp} className={`${vb} ${(onLight ? lightOn : lp) ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:sun" size={18} /><span>{t("แสง", "Light")}</span></button>
+        {onAlt && <button type="button" onClick={onAlt} aria-pressed={altOn} title={altOn ? t("ปิดกระเป๋า", "Close the bag") : t("เปิดกระเป๋า (ดูด้านใน)", "Open the bag (see inside)")} className={`${vb} ${altOn ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value={altOn ? "i:lock" : "i:lock-open"} size={18} /><span>{altOn && !alt?.length ? t("กำลังเปิด…", "Opening…") : altOn ? t("ปิดกระเป๋า", "Close bag") : t("เปิดกระเป๋า", "Open bag")}</span></button>}
         {ar && <button type="button" onClick={() => st.current && void startAr(st.current, t("ปิด AR", "Exit AR"), t("หันกล้องไปที่พื้นหรือโต๊ะ แล้วแตะเพื่อวางกระเป๋า", "Point at a floor or table, then tap to place the bag"))} className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs text-emerald-700 hover:bg-emerald-100"><Icon value="i:cube" /> {t("ดู AR (ขนาดจริง)", "View in AR (real size)")}</button>}
       </div>
       {lp && !onLight && <LightPanel light={light} onChange={setLight} />}
     </div>
   );
+}
+
+/** ความใสของทั้งกลุ่ม (เปิด/ปิดกระเป๋า) · 0 = ซ่อน · 1 = ทึบตามเดิม */
+function fadeTo(g: any, o: number) {
+  g.visible = o > 0.001;
+  const tr = o < 0.999;
+  for (const m of g.children) {
+    const mt = m.material; if (!mt) continue;
+    if (mt.transparent !== tr) { mt.transparent = tr; mt.needsUpdate = true; }
+    mt.opacity = o; mt.depthWrite = !tr || o > 0.5;
+  }
+}
+
+/** ใส่ชิ้นลงกลุ่ม 3D · คืนวัสดุของชิ้นที่เลือก (กะพริบ) */
+function addParts(T: any, g: any, parts: Bag3dPart[]): any[] {
+  const hot: any[] = [];
+  // จุดกลางกระเป๋า — ใช้ดูว่าผิวไหนหันออกนอก (ด้านในใส่ผ้าซับ)
+  let cx = 0, cy = 0, cz = 0, cn = 0;
+  for (const p of parts) for (let i = 0; i < p.pos.length; i += 3) { cx += p.pos[i]; cy += p.pos[i + 1]; cz += p.pos[i + 2]; cn++; }
+  if (cn) { cx /= cn; cy /= cn; cz /= cn; }
+  for (const p of parts) {
+    const geo = new T.BufferGeometry();
+    geo.setAttribute("position", new T.BufferAttribute(p.pos, 3));
+    geo.setAttribute("uv", new T.BufferAttribute(turnUv(p.uv, p.rot ?? 0, !!p.flip), 2));
+    geo.setIndex(new T.BufferAttribute(p.idx, 1));
+    geo.computeVertexNormals();
+    let map = null;
+    if (p.tex) { map = new T.CanvasTexture(p.tex); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = 4; }
+    const mt: Mat3d = p.mat ?? DEFAULT_MAT;
+    const col = map ? new T.Color(0xffffff) : new T.Color(p.color || "#d4d4d8");
+    if (mt.bright !== 1) col.multiplyScalar(mt.bright);
+    const mat = new T.MeshStandardMaterial({ map, color: col, roughness: mt.rough, metalness: mt.metal, side: p.oneSide ? T.FrontSide : T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
+    const m = new T.Mesh(geo, mat); m.userData.key = p.key; m.castShadow = true;
+    if (p.hot) hot.push(mat);
+    if (p.inner && p.idx.length >= 3) {
+      // สามเหลี่ยมแรก: หันออกจากจุดกลาง = ด้านหน้า (FrontSide) คือด้านนอก
+      const P = p.pos, I = p.idx, v = (k: number) => [P[I[k] * 3], P[I[k] * 3 + 1], P[I[k] * 3 + 2]];
+      const a = v(0), b = v(1), c = v(2);
+      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      const out = n[0] * ((a[0] + b[0] + c[0]) / 3 - cx) + n[1] * ((a[1] + b[1] + c[1]) / 3 - cy) + n[2] * ((a[2] + b[2] + c[2]) / 3 - cz) >= 0;
+      mat.side = out ? T.FrontSide : T.BackSide;
+      let imap = null;
+      if (p.inner.tex) { imap = new T.CanvasTexture(p.inner.tex); imap.flipY = false; imap.encoding = T.sRGBEncoding; }
+      const im = new T.MeshStandardMaterial({ map: imap, color: imap ? 0xffffff : new T.Color(p.inner.color || "#efe7d6"), roughness: 0.9, metalness: 0, side: out ? T.BackSide : T.FrontSide });
+      const mi = new T.Mesh(geo, im); mi.userData.key = p.key;
+      g.add(mi);
+    }
+    g.add(m);
+  }
+  return hot;
 }
 
 /** แผงแสงตัวเดียวกัน สำหรับวางที่อื่น (แผงขวาตอนเต็มจอ) · ค่าใช้ร่วมทุกจอ 3D ในหน้า */

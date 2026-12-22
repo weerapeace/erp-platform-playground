@@ -44,14 +44,31 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
+  // โมเดลตอนเปิดกระเป๋า (2026-12-22 · ข้อ 1-2): ช่องที่ 2 · จับคู่ตามตอนปิดให้เอง
+  const openRef = useRef<HTMLInputElement>(null);
+  const [busyO, setBusyO] = useState(false);
+  const [openO, setOpenO] = useState(false);
   const matched = model ? model.meshes.filter((m) => m.piece).length : 0;
+  const pickOpen = async (f: File | undefined) => {
+    if (!f || !model) return;
+    setBusyO(true);
+    try {
+      const m = await importClo(f, pieces, upload, t, model);
+      const { open: _old, ...base } = m; void _old;
+      const n = base.meshes.filter((x) => x.piece).length;
+      onChange({ ...model, open: base }, t(`อัปโมเดลตอนเปิดแล้ว · จับคู่ชิ้นได้ ${n}/${base.meshes.length}`, `Open-bag model added · matched ${n}/${base.meshes.length} pieces`));
+      setOpenO(true);
+    } catch (e) { onError(e instanceof Error && e.message ? e.message : t("อ่านไฟล์ไม่ได้ — ต้องเป็น .glb จาก CLO3D", "Couldn't read the file — use a .glb exported from CLO3D")); }
+    finally { setBusyO(false); if (openRef.current) openRef.current.value = ""; }
+  };
+  const dropOpen = () => { if (!model) return; const { open: _o, ...rest } = model; void _o; onChange(rest, t("เอาโมเดลตอนเปิดออกแล้ว", "Open-bag model removed")); };
   const pick = async (f: File | undefined) => {
     if (!f) return;
     setBusy(true);
     try {
       const m = await importClo(f, pieces, upload, t);
       const n = m.meshes.filter((x) => x.piece).length;
-      onChange(m, t(`อัปโมเดล 3D แล้ว · จับคู่ชิ้นได้ ${n}/${m.meshes.length}`, `3D model added · matched ${n}/${m.meshes.length} pieces`));
+      onChange(model?.open ? { ...m, open: model.open } : m, t(`อัปโมเดล 3D แล้ว · จับคู่ชิ้นได้ ${n}/${m.meshes.length}`, `3D model added · matched ${n}/${m.meshes.length} pieces`));
       setOpen(true);
     } catch (e) { onError(e instanceof Error && e.message ? e.message : t("อ่านไฟล์ไม่ได้ — ต้องเป็น .glb จาก CLO3D", "Couldn't read the file — use a .glb exported from CLO3D")); }
     finally { setBusy(false); if (fileRef.current) fileRef.current.value = ""; }
@@ -78,6 +95,29 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
           <input ref={fileRef} type="file" accept={MODEL3D_ACCEPT} className="hidden" onChange={(e) => void pick(e.target.files?.[0])} />
         </div>
       )}
+      {model && (
+        <div className="mt-3 border-t border-indigo-100 pt-2.5">
+          <div className="flex items-center gap-2">
+            <Icon value="i:lock-open#4f46e5" />
+            <span className="flex-1 text-sm font-medium text-slate-800">{t("ตอนเปิดกระเป๋า", "Bag open")} <span className="text-xs font-normal text-slate-500">({t("ไม่บังคับ", "optional")})</span></span>
+            {model.open && <button type="button" onClick={() => setOpenO(true)} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">{t("เปิด · จับคู่ชิ้น", "Open · match")}</button>}
+          </div>
+          {model.open
+            ? <div className="mt-1.5 space-y-0.5 text-xs text-slate-600">
+                <div className="truncate" title={model.open.src}>{model.open.src || "open.glb"} · {kb(model.open.bytes)}{model.open.srcBytes ? ` (${t("จาก", "from")} ${kb(model.open.srcBytes)})` : ""}</div>
+                <div>{t(`จับคู่ชิ้น ${model.open.meshes.filter((m) => m.piece).length}/${model.open.meshes.length}`, `Matched ${model.open.meshes.filter((m) => m.piece).length}/${model.open.meshes.length}`)} · {t("กระดานวาง/หน้าลูกค้ามีปุ่ม \"เปิดกระเป๋า\" บน 3D", "Layout board/customer page get an \"Open bag\" button on 3D")}</div>
+              </div>
+            : <div className="mt-1.5 text-xs text-slate-500">{t("แนบ .glb ท่าเปิดจากงาน CLO เดียวกัน → 3D มีปุ่ม \"เปิดกระเป๋า\" ภาพค่อย ๆ เปลี่ยน · ชิ้นที่ตรงกับตอนปิดจับคู่ให้เอง", "Attach the open-pose .glb from the same CLO project → 3D gets an \"Open bag\" button · pieces matching the closed model are paired for you")}</div>}
+          {!ro && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <button type="button" disabled={busyO} onClick={() => openRef.current?.click()} className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-300 bg-white px-3 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-60"><Icon value="i:upload" /> {busyO ? t("กำลังอ่านไฟล์…", "Reading…") : model.open ? t("เปลี่ยนไฟล์ตอนเปิด", "Replace open model") : t("อัป GLB ตอนเปิด", "Upload open-bag GLB")}</button>
+              {model.open && <button type="button" disabled={busyO} onClick={dropOpen} aria-label={t("เอาโมเดลตอนเปิดออก", "Remove open model")} title={t("เอาโมเดลตอนเปิดออก (ย้อนกลับได้)", "Remove open model (undo available)")} className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-red-50 hover:text-red-600"><Icon name="trash" /></button>}
+              <input ref={openRef} type="file" accept={MODEL3D_ACCEPT} className="hidden" onChange={(e) => void pickOpen(e.target.files?.[0])} />
+            </div>
+          )}
+          <Model3dModal open={openO} model={model.open ?? null} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpenO(false)} onChange={(m, msg) => { if (m) onChange({ ...model, open: m }, msg); else dropOpen(); }} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
+        </div>
+      )}
       <Model3dModal open={open} model={model} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpen(false)} onChange={onChange} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
     </div>
   );
@@ -87,7 +127,10 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
 function ModelPreview({ model, pieces, groups, onOpen }: { model: Lay3d; pieces: LayPiece[]; groups: LayGroup[]; onOpen: () => void }) {
   const t = useT();
   const [parts, setParts] = useState<Bag3dPart[] | null | "err">(null);
-  const sig = JSON.stringify([model.file, model.meshes, pieces.map((p) => [p.id, p.fill]), groups]);
+  // ปุ่มเปิด/ปิดกระเป๋า (มีโมเดลตอนเปิด) · โหลดตอนกดครั้งแรก
+  const [openOn, setOpenOn] = useState(false);
+  const [alt, setAlt] = useState<Bag3dPart[] | null>(null);
+  const sig = JSON.stringify([model.file, model.meshes, model.open?.file, model.open?.meshes, pieces.map((p) => [p.id, p.fill]), groups]);
   useEffect(() => {
     let ok = true;
     const cache = new Map<string, HTMLCanvasElement>();
@@ -99,12 +142,14 @@ function ModelPreview({ model, pieces, groups, onOpen }: { model: Lay3d; pieces:
     };
     const meshLook: MeshLook = (f) => { if (f.kind !== "fabric") return defaultMeshLook(f, groups); let c = cache.get("~"); if (!c) { c = testTexture(""); cache.set("~", c); } return { tex: c }; };
     void bagParts(model, pieces, look, "#a1a1aa", null, { meshLook }).then((r) => ok && setParts(r.parts), () => ok && setParts("err"));
+    if (openOn && model.open) void bagParts(model.open, pieces, look, "#a1a1aa", null, { meshLook }).then((r) => ok && setAlt(r.parts), () => ok && setOpenOn(false));
     return () => { ok = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig]);
+  }, [sig, openOn]);
+  useEffect(() => { if (!model.open) { setOpenOn(false); setAlt(null); } }, [model.open]);
   if (parts === "err") return <div className="mt-2 rounded-lg bg-white p-3 text-center text-xs text-slate-500">{t("โหลดภาพ 3D ไม่ได้", "Couldn't load the 3D preview")}</div>;
   if (!parts) return <div className="mt-2"><LoadingState /></div>;
-  return <div className="mt-2 overflow-hidden rounded-lg bg-white"><Bag3DView parts={parts} height={220} onPick={() => onOpen()} /></div>;
+  return <div className="mt-2 overflow-hidden rounded-lg bg-white"><Bag3DView parts={parts} height={220} onPick={() => onOpen()} alt={alt} altOn={openOn} onAlt={model.open ? () => setOpenOn((x) => !x) : undefined} /></div>;
 }
 
 /** สีคู่: ชิ้นแบบตัดลำดับที่ i ↔ ชิ้นใน 3D ที่จับคู่กัน (สีเดียวกันทั้งสองฝั่ง) · ยังไม่จับคู่ = เทา */
