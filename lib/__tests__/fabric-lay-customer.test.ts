@@ -77,9 +77,10 @@ describe("หน้าใส่รหัส: สุ่มแบบ + สุ่�
     expect(pickLook(null, "curtain")).toBe("row");   // ไม่ซ้ำแบบเดิมสองครั้งติด
     expect(pickLook(null, "row")).toBe("curtain");
   });
-  it("ค่าตั้งผ้า: เอาเฉพาะ id ที่ถูก ไม่ซ้ำ · ว่าง = ทุกผืน", () => {
+  it("ค่าตั้งหน้าใส่รหัส: ผ้าที่ซ่อนเอาเฉพาะ id ที่ถูก ไม่ซ้ำ · แบบไม่รู้จัก = สลับ", () => {
     const id = "b1fc3a72-8100-4648-bdd4-d590706d94d1";
-    expect(cleanGate({ fabric_ids: [id, id, "x"] })).toEqual({ fabric_ids: [id] });
-    expect(cleanGate(null)).toEqual({ fabric_ids: [] });
+    expect(cleanGate({ look: "row", hidden_ids: [id, id, "x"] })).toEqual({ look: "row", hidden_ids: [id] });
+    expect(cleanGate({ look: "zz", fabric_ids: [id] })).toEqual({ look: "mix", hidden_ids: [] });
+    expect(cleanGate(null)).toEqual({ look: "mix", hidden_ids: [] });
   });
 });

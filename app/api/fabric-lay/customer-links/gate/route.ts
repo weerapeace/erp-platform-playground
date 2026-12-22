@@ -1,14 +1,14 @@
 /**
- * ✂️ ผ้าที่สุ่มโชว์ในหน้าใส่รหัสของลูกค้า (ใช้ทุกลิงก์) — พนักงาน
- * GET → { data: { fabric_ids } }  สิทธิ์ fabric_lay.view · ว่าง = สุ่มจากผ้าของร้านทุกผืน
- * PUT { fabric_ids } → บันทึก · สิทธิ์ fabric_lay.edit · audit
+ * ✂️ ตั้งค่าหน้าใส่รหัสของลูกค้า: แบบหน้า + ผ้าที่ซ่อน (ใช้ทุกลิงก์) — พนักงาน
+ * GET → { data: { look: mix|row|curtain, hidden_ids } }  สิทธิ์ fabric_lay.view
+ * PUT { look, hidden_ids } → บันทึก · สิทธิ์ fabric_lay.edit · audit
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { actorOf, loadGate } from "@/lib/fabric-lay-customer-server";
-import { GATE_KEY, cleanGate } from "@/lib/fabric-lay-customer";
+import { GATE_KEY, GATE_LOOKS, cleanGate } from "@/lib/fabric-lay-customer";
 import { EDIT_PERM, VIEW_PERM, bad } from "../../_shared";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, EDIT_PERM); if (denied) return denied;
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
-  if (!Array.isArray(body?.fabric_ids)) return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง");
+  if (!Array.isArray(body?.hidden_ids) || !["mix", ...GATE_LOOKS].includes(String(body.look))) return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง");
   const value = cleanGate(body);
   const admin = supabaseAdmin();
   const before = await loadGate(admin);

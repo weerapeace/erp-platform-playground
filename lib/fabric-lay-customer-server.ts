@@ -11,7 +11,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { ruleRecipients } from "@/lib/notify-recipients";
 import {
-  CODE_LEN, GATE_KEY, GATE_SHOW, MAX_AI_QUOTA, MAX_SHARED_FABRICS, TOUR_KEY, afterFailed, cleanGate, cleanTour, isCodeShape, isCustomCodeShape, isExpired, isLocked, normalizeCode, pickRandom, resolveExpiry, type GateFabric, type TourPage,
+  CODE_LEN, GATE_KEY, GATE_SHOW, MAX_AI_QUOTA, MAX_SHARED_FABRICS, TOUR_KEY, afterFailed, cleanGate, cleanTour, isCodeShape, isCustomCodeShape, isExpired, isLocked, normalizeCode, pickRandom, resolveExpiry, type GateFabric, type GateSettings, type TourPage,
 } from "@/lib/fabric-lay-customer";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -236,20 +236,21 @@ export async function loadTour(admin: Admin): Promise<TourPage[]> {
 }
 
 /** ผ้าที่พนักงานเลือกให้โชว์หน้าใส่รหัส (ว่าง = ทุกผืนของร้าน) */
-export async function loadGate(admin: Admin): Promise<{ fabric_ids: string[] }> {
+export async function loadGate(admin: Admin): Promise<GateSettings> {
   const { data, error } = await admin.from("fabric_lay_settings").select("value").eq("key", GATE_KEY).maybeSingle();
-  if (error) throw new Error("โหลดค่าตั้งผ้าหน้าใส่รหัสไม่สำเร็จ");   // ห้ามถือว่า "ว่าง" — ว่างแปลว่าโชว์ทุกผืน
+  if (error) throw new Error("โหลดค่าตั้งผ้าหน้าใส่รหัสไม่สำเร็จ");   // ห้ามถือว่า "ว่าง" — ว่างแปลว่าไม่ซ่อนผืนไหนเลย
   return cleanGate(data?.value);
 }
-/** สุ่มผ้าโชว์หน้าใส่รหัส — เฉพาะผ้าของร้าน (ไม่เอาผ้าที่เป็นของลูกค้า) · พัง = [] (หน้ายังใส่รหัสได้) */
-export async function gateFabrics(admin: Admin): Promise<GateFabric[]> {
+/** แบบหน้า + สุ่มผ้าโชว์หน้าใส่รหัส — เฉพาะผ้าของร้าน (ไม่เอาผ้าที่เป็นของลูกค้า) · พัง = ไม่มีผ้า (หน้ายังใส่รหัสได้) */
+export async function gateFabrics(admin: Admin): Promise<{ gate: GateFabric[]; gate_look: GateSettings["look"] }> {
   try {
-    const [gate, { data }] = await Promise.all([loadGate(admin),
+    const [set, { data }] = await Promise.all([loadGate(admin),
       admin.from("fabric_lay_fabrics").select("id,image_key,width_cm,height_cm").eq("is_active", true).is("customer_link_id", null).not("image_key", "is", null).limit(1000)]);
     const rows = (data ?? []) as (GateFabric & { id: string })[];
-    const pool = gate.fabric_ids.length ? rows.filter((x) => gate.fabric_ids.includes(x.id)) : rows;
-    return pickRandom(pool, GATE_SHOW).map((x) => ({ image_key: x.image_key, width_cm: Number(x.width_cm) || null, height_cm: Number(x.height_cm) || null }));
-  } catch { return []; }
+    const pool = rows.filter((x) => !set.hidden_ids.includes(x.id));
+    const gate = pickRandom(pool, GATE_SHOW).map((x) => ({ image_key: x.image_key, width_cm: Number(x.width_cm) || null, height_cm: Number(x.height_cm) || null }));
+    return { gate, gate_look: set.look };
+  } catch { return { gate: [], gate_look: "mix" }; }
 }
 
 /** ลงประวัติการกระทำของลูกค้า */

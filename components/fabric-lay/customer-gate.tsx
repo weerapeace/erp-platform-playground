@@ -3,26 +3,32 @@
  * ✂️ หน้าใส่รหัสของลูกค้า /lay/<slug> (+ รหัสหมดอายุ · ลิงก์ปิด · ไม่พบลิงก์) — เจ้าของเลือก 2026-12-22
  *   สุ่มทุกครั้งที่เปิด: แบบหน้า (row ราวผ้าพลิ้ว / curtain ม่านผ้าเต็มจอ) + ผ้าของร้าน (เซิร์ฟเวอร์สุ่มส่งมาใน info.gate)
  *   ใส่รหัสถูก → ผ้าม้วนเก็บ ~1 วิ แล้วเข้าอัลบั้ม · เครื่องช้า/ปิดภาพเคลื่อนไหว/ไม่มี WebGL2 → รูปนิ่ง
- *   ?look=row|curtain = เจาะแบบไว้ดูตัวอย่าง · ผ้าที่โชว์ตั้งที่แท็บลิงก์ลูกค้า → "ผ้าหน้าใส่รหัส"
+ *   ?look=row|curtain = เจาะแบบไว้ดูตัวอย่าง · แบบหน้า/ผ้าที่ซ่อนตั้งที่แท็บลิงก์ลูกค้า → "ตั้งค่าหน้าใส่รหัส"
+ *   GatePreview = ตัวอย่างในหลังบ้าน (กด/ส่งรหัสไม่ได้ ไม่จำแบบ)
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { LangToggle, useT } from "@/components/i18n";
-import { CODE_LEN, pickLook, type GateFabric, type GateLook } from "@/lib/fabric-lay-customer";
+import { CODE_LEN, pickLook, type GateFabric, type GateLook, type GateSettings } from "@/lib/fabric-lay-customer";
 import { imgUrl } from "./shared";
 
 const ClothStage = dynamic(() => import("./cloth-stage"), { ssr: false });
-export type OutInfo = { state: "off" | "expired" | "login"; label: string; renew_requested: boolean; locked_until: string | null; gate?: GateFabric[] };
+export type OutInfo = { state: "off" | "expired" | "login"; label: string; renew_requested: boolean; locked_until: string | null; gate?: GateFabric[]; gate_look?: GateSettings["look"] };
 const NONE: GateFabric[] = [];
 /** จำแบบครั้งก่อนในเครื่อง — ครั้งต่อไปได้อีกแบบเสมอ */
 const LOOK_KEY = "lay_gate_look";
 const lastLook = () => { try { return localStorage.getItem(LOOK_KEY); } catch { return null; } };
 const MAIN_BTN = "h-[50px] w-full rounded-lg bg-[#b3202f] px-8 text-base font-semibold text-white hover:bg-[#931825] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#b3202f] disabled:opacity-60";
 
-export function CustomerGate({ base, info, missing, onIn }: { base: string; info: OutInfo | null; missing: string | null; onIn: () => Promise<void> }) {
+/** ตัวอย่างหน้าใส่รหัสในหลังบ้าน — ใช้ค่าที่ยังไม่บันทึกได้ */
+export const GatePreview = ({ fabrics, look }: { fabrics: GateFabric[]; look: GateLook }) => (
+  <CustomerGate preview base="" missing={null} onIn={async () => {}} info={{ state: "login", label: "Goodgoods", renew_requested: false, locked_until: null, gate: fabrics, gate_look: look }} />
+);
+
+export function CustomerGate({ base, info, missing, onIn, preview = false }: { base: string; info: OutInfo | null; missing: string | null; onIn: () => Promise<void>; preview?: boolean }) {
   const t = useT();
-  const [look] = useState<GateLook>(() => pickLook(typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("look"), lastLook()));
-  useEffect(() => { try { localStorage.setItem(LOOK_KEY, look); } catch { /* ไม่มีที่เก็บ */ } }, [look]);
+  const [look] = useState<GateLook>(() => pickLook((typeof window === "undefined" || preview ? null : new URLSearchParams(window.location.search).get("look")) ?? info?.gate_look, lastLook()));
+  useEffect(() => { if (preview) return; try { localStorage.setItem(LOOK_KEY, look); } catch { /* ไม่มีที่เก็บ */ } }, [look, preview]);
   // ผ้าชุดแรกที่ได้มา ใช้ตลอดการเปิดครั้งนี้ (โหลดสถานะซ้ำไม่ทำให้ผ้าเปลี่ยนกลางคัน)
   const [fabrics] = useState<GateFabric[]>(() => info?.gate ?? NONE);
   const [still, setStill] = useState(() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -35,14 +41,14 @@ export function CustomerGate({ base, info, missing, onIn }: { base: string; info
 
   const chip = tag ? "rounded-md bg-white px-3 py-1.5" : "";
   return (
-    <main className="relative isolate flex min-h-[max(100svh,600px)] flex-col overflow-hidden bg-[#efeeea] text-[#2a2523] md:min-h-[max(100svh,560px)]">
+    <main className={`relative isolate flex flex-col overflow-hidden bg-[#efeeea] text-[#2a2523] ${preview ? "h-full min-h-[560px]" : "min-h-[max(100svh,600px)] md:min-h-[max(100svh,560px)]"}`}>
       {!plain && (still ? <GateStill fabrics={fabrics} look={look} leaving={leaving} />
         : <ClothStage fabrics={fabrics} look={look} leaving={leaving} nudge={nudge} onUnsupported={toStill} />)}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-3 p-5 md:px-7">
         <span className={`text-sm font-medium ${chip}`}>{t("วางแบบกระเป๋าบนผ้า", "Bag layout on fabric")}</span>
-        <LangToggle className="pointer-events-auto bg-white" />
+        {!preview && <LangToggle className="pointer-events-auto bg-white" />}
       </div>
-      <div data-gate-form className={`absolute z-10 flex flex-col items-center text-center transition-opacity duration-300 ${leaving ? "pointer-events-none opacity-0" : ""} ${
+      <div data-gate-form inert={preview} className={`absolute z-10 flex flex-col items-center text-center transition-opacity duration-300 ${leaving ? "pointer-events-none opacity-0" : ""} ${
         tag ? "left-1/2 top-1/2 w-[min(400px,calc(100%-40px))] -translate-x-1/2 -translate-y-1/2 rounded-md bg-white px-6 pb-5 pt-8 md:px-10"
           : plain ? "left-1/2 top-1/2 w-[min(400px,calc(100%-40px))] -translate-x-1/2 -translate-y-1/2"
           : "inset-x-0 top-[max(53%,calc(100%-400px))] mx-auto w-[min(520px,calc(100%-40px))] md:top-[max(67%,calc(100%-250px))] md:max-lg:top-[max(60%,calc(100%-400px))]"}`}>

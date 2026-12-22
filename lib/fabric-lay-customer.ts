@@ -133,10 +133,14 @@ export type GateLook = "row" | "curtain";
 export const GATE_LOOKS: GateLook[] = ["row", "curtain"];
 /** ผ้าที่หน้าใส่รหัสเห็น — ก่อนใส่รหัส จึงมีแค่รูปกับขนาด (ไม่มีชื่อ/รหัสผ้า) */
 export type GateFabric = { image_key: string; width_cm: number | null; height_cm: number | null };
-/** ผ้าที่พนักงานเลือกให้โชว์ (ว่าง = สุ่มจากผ้าของร้านทุกผืน) */
-export function cleanGate(raw: unknown): { fabric_ids: string[] } {
-  const ids = (raw as { fabric_ids?: unknown } | null)?.fabric_ids;
-  return { fabric_ids: Array.isArray(ids) ? [...new Set(ids.map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, MAX_SHARED_FABRICS) : [] };
+/** ค่าตั้งหน้าใส่รหัส: look = mix สลับทุกครั้ง หรือล็อกแบบเดียว · hidden_ids = ผ้าที่ไม่โชว์ (จำเฉพาะผืนที่ซ่อน ผ้าใหม่โชว์เอง) */
+export type GateSettings = { look: "mix" | GateLook; hidden_ids: string[] };
+export function cleanGate(raw: unknown): GateSettings {
+  const g = (raw ?? {}) as { look?: unknown; hidden_ids?: unknown };
+  return {
+    look: GATE_LOOKS.find((x) => x === g.look) ?? "mix",
+    hidden_ids: Array.isArray(g.hidden_ids) ? [...new Set(g.hidden_ids.map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 1000) : [],
+  };
 }
 /** สุ่มหยิบ n ชิ้นไม่ซ้ำ */
 export function pickRandom<T>(list: readonly T[], n: number, rnd: () => number = Math.random): T[] {

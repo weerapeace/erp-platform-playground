@@ -4,7 +4,7 @@
  *   CustomerWorkModal = ดูงานของลูกค้า 1 ลิงก์ (แผน · ผ้า · รูป AI) — ลิงก์หมดอายุ/ปิดแล้วก็ดูได้
  *     ผ้า: ยกผ้าของร้านให้ลูกค้า (ลูกค้าแก้/ลบได้) ย้อนกลับได้ · ผ้าที่แชร์ (ดูอย่างเดียว) เอาออกได้
  *   TourEditorModal  = แก้หน้า "วิธีใช้" ที่ลูกค้าเห็น (ข้อความไทย/อังกฤษ · รูปประกอบ · เพิ่ม/ลบ/เรียงหน้า · กลับค่าเริ่ม)
- *   GateFabricsModal = เลือกผ้าที่สุ่มโชว์หน้าใส่รหัส (ไม่เลือก = สุ่มจากผ้าของร้านทุกผืน)
+ *   GateSettingsModal = ตั้งค่าหน้าใส่รหัส (แบบ A/B/สลับ · ซ่อนผ้า · ดูตัวอย่างก่อนบันทึก)
  *   API /api/fabric-lay/customer-links/[id]/work · /customer-links/tour · /customer-links/gate
  */
 import { useCallback, useEffect, useState } from "react";
@@ -14,7 +14,8 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
-import { MAX_TOUR_PAGES, type TourPage } from "@/lib/fabric-lay-customer";
+import { GATE_SHOW, MAX_TOUR_PAGES, pickRandom, type GateFabric, type GateLook, type GateSettings, type TourPage } from "@/lib/fabric-lay-customer";
+import { GatePreview } from "./customer-gate";
 import { API, api, imgUrl, planHref, sizeText, thaiDate, uploadImage, type FabricRow } from "./shared";
 
 const BASE = `${API}/customer-links`;
@@ -278,43 +279,71 @@ export function TourEditorModal({ open, onClose }: { open: boolean; onClose: () 
   );
 }
 
-/** เลือกผ้าที่สุ่มโชว์ในหน้าใส่รหัส (ใช้ทุกลิงก์ · หน้านั้นเปิดดูได้ก่อนใส่รหัส) */
-export function GateFabricsModal({ open, onClose, fabrics }: { open: boolean; onClose: () => void; fabrics: FabricRow[] }) {
+/** ตั้งค่าหน้าใส่รหัส: แบบหน้า + ผ้าที่ซ่อน + ดูตัวอย่างก่อนบันทึก (ใช้ทุกลิงก์ · หน้านั้นเปิดดูได้ก่อนใส่รหัส) */
+export function GateSettingsModal({ open, onClose, fabrics }: { open: boolean; onClose: () => void; fabrics: FabricRow[] }) {
   const t = useT();
   const toast = useToast();
-  const [saved, setSaved] = useState<string[] | null>(null);
-  const [ids, setIds] = useState<string[]>([]);
+  const [saved, setSaved] = useState<GateSettings | null>(null);
+  const [cur, setCur] = useState<GateSettings>({ look: "mix", hidden_ids: [] });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [demo, setDemo] = useState<{ look: GateLook; fabrics: GateFabric[] } | null>(null);
   useEffect(() => {
     if (!open) return;
-    setSaved(null); setErr(null);
-    api<{ fabric_ids: string[] }>(`${BASE}/gate`).then((r) => { setSaved(r.fabric_ids); setIds(r.fabric_ids); }, (e) => setErr(e instanceof Error ? e.message : t("โหลดไม่สำเร็จ", "Failed to load")));
+    setSaved(null); setErr(null); setDemo(null);
+    api<GateSettings>(`${BASE}/gate`).then((r) => { setSaved(r); setCur(r); }, (e) => setErr(e instanceof Error ? e.message : t("โหลดไม่สำเร็จ", "Failed to load")));
   }, [open, t]);
-  const put = (next: string[]) => api<{ fabric_ids: string[] }>(`${BASE}/gate`, { method: "PUT", json: { fabric_ids: next } });
-  const dirty = !!saved && (saved.length !== ids.length || ids.some((x) => !saved.includes(x)));
+  const shop = fabrics.filter((f) => !f.customer_link_id && f.is_active !== false && f.image_key);
+  const shown = shop.filter((f) => !cur.hidden_ids.includes(f.id));
+  // เก็บเฉพาะผืนที่ซ่อน — ผืนที่ซ่อนไว้แต่ตอนนี้ไม่อยู่ในรายการ (ปิดใช้ชั่วคราว) ยังจำไว้
+  const setShown = (ids: string[]) => setCur((c) => ({ ...c, hidden_ids: [...c.hidden_ids.filter((x) => !shop.some((f) => f.id === x)), ...shop.filter((f) => !ids.includes(f.id)).map((f) => f.id)] }));
+  const put = (next: GateSettings) => api<GateSettings>(`${BASE}/gate`, { method: "PUT", json: next });
+  const dirty = !!saved && (saved.look !== cur.look || saved.hidden_ids.length !== cur.hidden_ids.length || cur.hidden_ids.some((x) => !saved.hidden_ids.includes(x)));
   const save = async () => {
     if (!saved) return;
     const before = saved; setBusy(true);
     try {
-      await put(ids); setSaved(ids); onClose();
-      toast.undo(t("บันทึกผ้าหน้าใส่รหัสแล้ว", "Code page fabrics saved"), async () => { try { await put(before); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); } });
+      await put(cur); setSaved(cur); onClose();
+      toast.undo(t("บันทึกหน้าใส่รหัสแล้ว ลูกค้าเห็นทันที", "Code page saved. Customers see it now."), async () => { try { await put(before); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); } });
     } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); }
     setBusy(false);
   };
-  return (
+  const show = (look: GateLook) => setDemo({ look, fabrics: pickRandom(shown, GATE_SHOW).map((f) => ({ image_key: f.image_key!, width_cm: Number(f.width_cm) || null, height_cm: Number(f.height_cm) || null })) });
+  const looks: { id: GateSettings["look"]; name: string; hint: string }[] = [
+    { id: "mix", name: t("สลับ A / B", "Alternate A / B"), hint: t("เปิดแต่ละครั้งได้คนละแบบ", "A different look each visit") },
+    { id: "row", name: t("A ราวผ้า", "A Fabric rail"), hint: t("ผ้าแขวนเรียงกัน ลากเลื่อนได้", "Hanging fabrics you can drag") },
+    { id: "curtain", name: t("B ม่านเต็มจอ", "B Full curtain"), hint: t("ผ้าผืนเดียวเต็มจอ เปลี่ยนผืนเอง", "One full-screen fabric that changes") },
+  ];
+  const small = "h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
+  return (<>
     <ERPModal open={open} onClose={onClose} size="lg" defaultExpanded={false} hasUnsavedChanges={dirty} loading={busy}
-      title={t("ผ้าหน้าใส่รหัส", "Code page fabrics")}
-      description={t("ทุกครั้งที่ลูกค้าเปิดลิงก์ ระบบสุ่มแบบหน้าและสุ่มผ้ามาโชว์ · คนที่มีลิงก์เห็นผ้าชุดนี้ได้ก่อนใส่รหัส", "Each visit shows a random look and random fabrics · anyone with the link sees these before entering a code")}
-      footer={<div className="flex w-full items-center justify-between gap-2">
-        <span className="flex gap-1">
-          <button type="button" onClick={() => setIds(fabrics.filter((f) => !f.customer_link_id && f.is_active !== false && f.image_key).map((f) => f.id))} disabled={busy} title={t("แล้วกดผืนที่ไม่อยากโชว์ออก", "Then tap the ones to hide")} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-40">{t("เลือกทุกผืน", "Select all")}</button>
-          <button type="button" onClick={() => setIds([])} disabled={busy || !ids.length} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-40">{t("ล้างที่เลือก", "Clear")}</button>
+      title={t("ตั้งค่าหน้าใส่รหัส", "Code page settings")}
+      description={t("ใช้กับทุกลิงก์ลูกค้า · สุ่มผ้ามาโชว์ครั้งละไม่เกิน 8 ผืน · ลูกค้าเห็นก่อนใส่รหัส (เห็นแค่รูป)", "Applies to every customer link · shows up to 8 random fabrics · visible before sign-in (pictures only)")}
+      footer={<div className="flex w-full flex-wrap items-center justify-between gap-2">
+        <span className="flex flex-wrap gap-2">
+          {cur.look !== "curtain" && <button type="button" onClick={() => show("row")} disabled={!saved} className={small}><Icon value="i:eye" size={14} /> {t("ดูตัวอย่าง A", "Preview A")}</button>}
+          {cur.look !== "row" && <button type="button" onClick={() => show("curtain")} disabled={!saved} className={small}><Icon value="i:eye" size={14} /> {t("ดูตัวอย่าง B", "Preview B")}</button>}
         </span>
         <button type="button" onClick={() => void save()} disabled={busy || !dirty} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">{t("บันทึก", "Save")}</button>
       </div>}>
-      {err ? <ErrorState title={err} /> : !saved ? <LoadingState /> : <SharedFabricPicker fabrics={fabrics} picked={ids} onChange={setIds}
-        label={ids.length ? t(`สุ่มจาก ${ids.length} ผืนที่เลือก`, `Random from ${ids.length} chosen`) : t("ยังไม่เลือก = สุ่มจากผ้าของร้านทุกผืน", "None chosen = random from all shop fabrics")} />}
+      {err ? <ErrorState title={err} /> : !saved ? <LoadingState /> : <div className="space-y-4">
+        <div role="radiogroup" aria-label={t("แบบหน้า", "Page look")} className="grid gap-2 sm:grid-cols-3">
+          {looks.map((l) => <button key={l.id} type="button" role="radio" aria-checked={cur.look === l.id} onClick={() => setCur((c) => ({ ...c, look: l.id }))}
+            className={`rounded-lg border px-3 py-2 text-left ${cur.look === l.id ? "border-indigo-500 bg-indigo-50 ring-2 ring-indigo-200" : "border-slate-200 hover:border-slate-300"}`}>
+            <span className="block text-sm font-medium text-slate-800">{l.name}</span><span className="block text-xs text-slate-500">{l.hint}</span></button>)}
+        </div>
+        <div>
+          <SharedFabricPicker fabrics={shop} picked={shown.map((f) => f.id)} onChange={setShown} label={t(`โชว์ ${shown.length} จาก ${shop.length} ผืน — กดผืนที่ไม่อยากโชว์ออก`, `Showing ${shown.length} of ${shop.length} — tap one to hide it`)} />
+          <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+            <span>{shown.length ? t("ผ้าใหม่ที่เพิ่มทีหลังจะโชว์เอง", "New fabrics are shown automatically") : t("ไม่มีผ้าให้โชว์ ลูกค้าจะเห็นแค่ช่องใส่รหัส", "Nothing to show: customers will only see the code box")}</span>
+            <button type="button" onClick={() => setShown(shop.map((f) => f.id))} disabled={shown.length === shop.length} className="shrink-0 rounded-md px-2 py-1 hover:bg-slate-100 disabled:opacity-40">{t("โชว์ทุกผืน", "Show all")}</button>
+          </div>
+        </div>
+      </div>}
     </ERPModal>
-  );
+    <ERPModal open={open && !!demo} onClose={() => setDemo(null)} size="xl" fullBleed bodyFlush storageKey="lay-gate-preview"
+      title={demo?.look === "curtain" ? t("ตัวอย่าง B ม่านเต็มจอ", "Preview B Full curtain") : t("ตัวอย่าง A ราวผ้า", "Preview A Fabric rail")}>
+      {demo && <div className="h-full overflow-y-auto"><GatePreview fabrics={demo.fabrics} look={demo.look} /></div>}
+    </ERPModal>
+  </>);
 }
