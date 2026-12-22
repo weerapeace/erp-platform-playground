@@ -520,7 +520,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
 
   // ── ลากบนกระดาน ──
   const svgRef = useRef<SVGSVGElement>(null);
-  const fsStage = useFullscreenStage("fabric_lay_board_fullscreen", { phoneAlways: false });
+  // ลูกค้า: เปิดแผน = กระดานเต็มจอเลย (เจ้าของขอ 2026-12-22) · จำแยกจากพนักงาน
+  const fsStage = useFullscreenStage(customer ? "fabric_lay_cust_board_fullscreen" : "fabric_lay_board_fullscreen", { phoneAlways: false, defaultOn: !!customer });
   /** เต็มจอ (แบบ A · เจ้าของเลือก 2026-12-16): 3D ซ้าย (เปิด/ปิด จำต่อคน) · รายการ "ยังไม่วาง" + แผงชิ้น ติดขวา */
   // เต็มจอ (เจ้าของเลือก 2026-12-22 รอบ 2): โชว์ 3D / ผ้า / คู่กัน · ลากปรับกว้าง · พับแผงขวา · แสงเปิดที่แผงขวา · ชี้ชิ้นยังไม่วาง = ไฮไลต์บน 3D
   const [fsView, setFsView] = useUserPref<"both" | "3d" | "fab">("fabric_lay_fs_view", "both", (r) => (r === "both" || r === "3d" || r === "fab" ? r : null));
@@ -887,6 +888,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
             <div className="flex min-h-0 flex-1 flex-col bg-slate-900">
               {/* แถบเครื่องมือ */}
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 px-3 py-1.5 text-xs text-slate-300">
+                {fsStage.on && customer && <button type="button" onClick={() => { if (dirty) setLeaveAsk(true); else leaveNow(); }} className="inline-flex items-center gap-1 rounded-md border border-slate-600 px-2 py-0.5 font-medium text-white hover:bg-white/10"><Icon value="i:arrow-left" size={14} /> {customer.backLabel || t("แผนของฉัน", "My plans")}</button>}
                 <label className="flex items-center gap-1"><input type="checkbox" disabled={!editable} checked={showAllow} onChange={(e) => apply((d) => ({ ...d, settings: { ...d.settings, showAllow: e.target.checked } }))} /> {t("โชว์เส้นเย็บ", "Show seam lines")}</label>
                 <span className="flex items-center gap-1" role="group" aria-label={t("ดูดตำแหน่ง", "Snap")}>ดูด:
                   {[0, 0.5, 1, 5].map((v, i) => (
@@ -901,6 +903,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 </span>
                 {/* ซูม/พอดีจอ/ขนาดจริง/มือจับ = แถบของพื้นที่งานกลาง (มุมซ้ายล่างของผ้า) */}
                 <span className="ml-auto flex items-center gap-1.5">
+                  {fsStage.on && editable && <button type="button" onClick={() => void save()} disabled={!dirty || !!busy} className="mr-1 inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-0.5 font-semibold text-white hover:bg-indigo-500 disabled:cursor-default disabled:bg-transparent disabled:font-normal disabled:text-slate-400"><Icon value="i:check" size={14} /> {dirty ? t("บันทึก", "Save") : t("บันทึกแล้ว", "Saved")}</button>}
                   {fsStage.on && wide && (
                     <span role="group" aria-label={t("เลือกสิ่งที่โชว์", "What to show")} className="inline-flex overflow-hidden rounded-md border border-slate-600">
                       {([["3d", "i:cube", t("3D", "3D")], ["fab", "i:layout-board", t("ผ้า", "Fabric")], ["both", "i:columns", t("คู่กัน", "Both")]] as const).map(([k, ic, lb]) => (
