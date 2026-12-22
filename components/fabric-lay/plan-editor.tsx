@@ -602,7 +602,9 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const [gptOpen, setGptOpen] = useUserPref<boolean>("fabric_lay_gpt_open", true, (r) => (typeof r === "boolean" ? r : null));
   // ── โหมดลูกค้า: 2 จอ (โมเดลซ้าย · กระดานขวา) · มือถือ = 3 แท็บ (เจ้าของขอ 2026-12-12) ──
   const [curBag, setCurBag] = useState<string | null>(null);
-  const [ctab, setCtab] = useState<"model" | "board" | "plain">("board");
+  const [ctab, setCtab] = useState<"model" | "board" | "plain" | "pick">("board");
+  /** แท็บที่อยู่ก่อนเปิดแท็บ "สี: ชิ้น" — ปิดแผงแล้วกลับไปที่เดิม (เจ้าของเลือก 2026-12-22 · รอบ 4 ข้อ 2) */
+  const prevTabRef = useRef<"model" | "board" | "plain">("board");
   // พนักงานใช้แบบ 2 จอได้ด้วย (เจ้าของขอ 2026-12-14) · ปิด = แบบเดิม · จำต่อคน
   const [staffTwo, setStaffTwo] = useUserPref<boolean>("fabric_lay_two_panel", true, (r) => (typeof r === "boolean" ? r : null));
   const two = !!customer || staffTwo;
@@ -621,7 +623,10 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const [plainFocus, setPlainFocus] = useState<{ id: string; n: number } | null>(null);
   /** กดชิ้นบนโมเดล 3D ที่ยังไม่วาง / ไม่ใช่ผ้าลาย / อะไหล่ → แผงจัดการ (2026-12-18) */
   const [modelPick, setModelPick] = useState<ModelPick | null>(null);
+  /** สีระหว่างลากในแผงกดชิ้นบน 3D (ยังไม่บันทึก) — โชว์บนโมเดลของใบนั้นเท่านั้น */
+  const [pvPatch, setPvPatch] = useState<{ bag: string; patch: Partial<LayBag> } | null>(null);
   useEffect(() => { if (sel) setModelPick(null); }, [sel]);
+  useEffect(() => { if (ctab === "pick" && (!modelPick || !two || !wide || (fsStage.on && wide))) setCtab(!wide && two ? "model" : prevTabRef.current); }, [ctab, modelPick, two, wide, fsStage.on]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (selBag0) setCurBag(selBag0); }, [selBag0]);
 
   /** เต็มจอบนจอกว้าง = แบบ A (แถบข้าง) */
@@ -647,10 +652,16 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const topBtn = "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-sm font-medium";
   const styleBag = doc.bags.find((x) => x.key === styleKey) ?? null;
   const curB = doc.bags.find((x) => x.key === curBag) ?? doc.bags[0] ?? null;
+  /** ใบที่เลือก + สีที่กำลังลากดู — ใช้กับจอโมเดลเท่านั้น (บันทึกจริงผ่าน updateBag) */
+  const curView = curB && pvPatch && pvPatch.bag === curB.key ? { ...curB, ...pvPatch.patch } : curB;
   const curSt = curB ? status.find((s) => s.bag.key === curB.key) ?? null : null;
   const hotId = selPlaced && curB && selPlaced.bag.key === curB.key ? (selPlaced.piece.joinOf ?? selPlaced.piece.id) : null;
-  const curSig = curB ? JSON.stringify([placed.filter((x) => x.bag.key === curB.key).map((x) => [x.item.id, x.m]), curB.fills ?? null, curB.groups ?? null, curB.hardware ?? null, curB.size ?? null, showLining]) : "";
+  const curSig = curB ? JSON.stringify([placed.filter((x) => x.bag.key === curB.key).map((x) => [x.item.id, x.m]), curView?.fills ?? null, curView?.groups ?? null, curB.hardware ?? null, curB.size ?? null, showLining]) : "";
   const curP = curB ? patterns[curB.pattern_id] : undefined;
+  /** แผงชิ้นที่กดบน 3D อยู่ในแท็บ "สี: ชิ้น" ฝั่งขวา (จอกว้าง 2 จอ · ไม่เต็มจอ) แทนที่จะอัดใต้โมเดล (เจ้าของเลือก 2026-12-22 รอบ 4 แบบ A) */
+  const pickInTab = two && wide && !fsDock;
+  const openPickTab = () => { if (!pickInTab) return; if (ctab !== "pick") prevTabRef.current = ctab; setCtab("pick"); };
+  const closePickTab = () => { if (ctab === "pick") setCtab(prevTabRef.current); };
   /** กดชิ้นบนโมเดล 3D: แท็บสีพื้น = เลือกชิ้น/ถามเปลี่ยนเป็นสีพื้น · แท็บวางผ้า = เลือกชิ้นนั้นบนผ้า (กรอบเหลือง) */
   const pickOnModel = (pieceId: string, copy: number) => {
     if (!curB) return;
@@ -660,11 +671,11 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     const mine = isPlain ? [] : placed.filter((x) => x.bag.key === curB.key && (x.piece.id === pieceId || x.piece.joinOf === pieceId));
     const hit = mine.find((x) => x.item.copy === copy) ?? mine[0];
     // ยังไม่วาง / สีพื้น-กลุ่มวัสดุ = แผงจัดการชิ้น (วางเลย · ทำจาก · ตั้งกลุ่ม) + กรอบแดงที่รายการ "ยังไม่วาง"
-    if (!hit) { setSel(null); setModelPick({ bag: curB.key, kind: "piece", id: pieceId, copy }); return; }
+    if (!hit) { setSel(null); setModelPick({ bag: curB.key, kind: "piece", id: pieceId, copy }); openPickTab(); return; }
     setSel(hit.item.id);
     if (ctab === "model") toast.info(t(`เลือก “${pc.name}” แล้ว — ดูที่แท็บวางผ้า`, `Selected “${pc.name}” — see the Fabric tab`));
   };
-  const pickHardware = () => { if (!curB || ctab === "plain") return; setSel(null); setModelPick({ bag: curB.key, kind: "hw" }); };
+  const pickHardware = () => { if (!curB || ctab === "plain") return; setSel(null); setModelPick({ bag: curB.key, kind: "hw" }); openPickTab(); };
   const pickBag = modelPick ? doc.bags.find((x) => x.key === modelPick.bag) ?? null : null;
   const isPickMiss = (bagKey: string, id: string, copy: number) => !!modelPick && modelPick.kind === "piece" && modelPick.bag === bagKey && modelPick.id === id && modelPick.copy === copy;
   const pickPanel = modelPick && pickBag ? (() => {
@@ -673,14 +684,17 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     const isPlaced = mp.kind === "piece" && placed.some((x) => x.bag.key === pickBag.key && (x.piece.id === mp.id || x.piece.joinOf === mp.id) && x.item.copy === mp.copy);
     return (
       <ModelPickPanel key={`${mp.bag}:${mp.kind === "piece" ? `${mp.id}#${mp.copy}` : "hw"}`} pick={mp} bag={pickBag} pieces={pcs} groups={gOf(pickBag)} defaults={patterns[pickBag.pattern_id]?.defaults} editable={editable} placed={isPlaced}
-        onClose={() => setModelPick(null)}
+        fabricKey={fabric?.image_key ?? null} onPreview={(patch) => setPvPatch(patch ? { bag: pickBag.key, patch } : null)}
+        onClose={() => { setPvPatch(null); setModelPick(null); closePickTab(); }}
         onPlace={() => { if (mp.kind !== "piece") return; const st = status.find((s) => s.bag.key === pickBag.key); const m = st?.missing.find((x) => x.piece.id === mp.id && x.copy === mp.copy) ?? st?.missing.find((x) => x.piece.id === mp.id); if (m) placeMissing(pickBag, m); }}
-        onFill={(f) => { if (mp.kind !== "piece") return; const pc = pcs.find((x) => x.id === mp.id); updateBag(pickBag.key, { fills: { ...(pickBag.fills ?? {}), [mp.id]: f } }, f.kind === "fabric" ? t(`${pc?.name ?? ""} = ผ้าลาย`, `${pc?.name ?? ""} = patterned fabric`) : t(`เปลี่ยนวัสดุของ ${pc?.name ?? ""} แล้ว`, `Changed ${pc?.name ?? ""}'s material`)); }}
-        onGroup={(key, v) => updateBag(pickBag.key, { groups: { ...(pickBag.groups ?? {}), [key]: v } }, t("ปรับกลุ่มวัสดุของใบนี้แล้ว", "Updated this bag's material group"))}
-        onHardware={(h) => updateBag(pickBag.key, { hardware: h }, t(`อะไหล่${h.th}`, `Hardware ${h.en}`))} />
+        onFill={(f, msg) => { if (mp.kind !== "piece") return; const pc = pcs.find((x) => x.id === mp.id); updateBag(pickBag.key, { fills: { ...(pickBag.fills ?? {}), [mp.id]: f } }, msg != null ? msg : f.kind === "fabric" ? t(`${pc?.name ?? ""} = ผ้าลาย`, `${pc?.name ?? ""} = patterned fabric`) : t(`เปลี่ยนวัสดุของ ${pc?.name ?? ""} แล้ว`, `Changed ${pc?.name ?? ""}'s material`)); }}
+        onGroup={(key, v, msg) => updateBag(pickBag.key, { groups: { ...(pickBag.groups ?? {}), [key]: v } }, msg ?? t("ปรับกลุ่มวัสดุของใบนี้แล้ว", "Updated this bag's material group"))}
+        onBag={(patch) => updateBag(pickBag.key, patch, "")} customer={!!customer}
+        onHardware={(h) => updateBag(pickBag.key, { hardware: h }, customer ? "" : t(`อะไหล่${h.th}`, `Hardware ${h.en}`))} />
     );
   })() : null;
-  const ctabBtn = (k: "model" | "board" | "plain", th: string, en: string, icon: string, extra = "") => (
+  const pickName = modelPick && pickBag ? (modelPick.kind === "hw" ? t("อะไหล่", "Hardware") : bagPieces(pickBag, patterns).find((x) => x.id === modelPick.id)?.name ?? "") : "";
+  const ctabBtn = (k: "model" | "board" | "plain" | "pick", th: string, en: string, icon: string, extra = "") => (
     <button key={k} type="button" onClick={() => setCtab(k)} aria-pressed={ctab === k || (k === "board" && ctab === "model" && extra === "md")}
       className={`inline-flex items-center justify-center gap-1.5 border-b-2 px-3 py-1.5 text-xs ${ctab === k || (k === "board" && ctab === "model" && extra === "md") ? "border-indigo-500 font-semibold text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}><Icon value={icon} size={14} /> {t(th, en)}</button>
   );
@@ -815,9 +829,10 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
           </label>
         </aside>
         {two && <>
-          <div className={`${ctab === "model" ? "flex" : "hidden"} order-1 h-[70vh] shrink-0 flex-col bg-white p-2 md:flex md:h-auto md:w-[var(--mw)]`} style={{ "--mw": `${split}%` } as React.CSSProperties}>
-            <div className="min-h-0 flex-1"><ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware} /></div>
-            {pickPanel && !fsDock && <div className="mt-2 max-h-[45%] shrink-0 overflow-y-auto rounded-lg border border-slate-200">{pickPanel}</div>}
+          <div className={`${ctab === "model" ? "flex" : "hidden"} order-1 ${pickPanel && !fsDock && !pickInTab ? "h-auto" : "h-[70vh]"} shrink-0 flex-col bg-white p-2 md:flex md:h-auto md:w-[var(--mw)]`} style={{ "--mw": `${split}%` } as React.CSSProperties}>
+            <div className={`min-h-0 ${pickPanel && !fsDock && !pickInTab ? "h-[45vh] flex-none md:h-auto md:flex-1" : "flex-1"}`}><ModelPanel bag={curView} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware} /></div>
+            {/* มือถือ: แผงยาวลงไปใต้โมเดล (เลื่อนหน้าดู) · จอใหญ่: สูงไม่เกิน 45% เลื่อนในกล่อง */}
+            {pickPanel && !fsDock && !pickInTab && <div className="mt-2 shrink-0 rounded-lg border border-slate-200 md:max-h-[45%] md:overflow-y-auto">{pickPanel}</div>}
           </div>
           <div role="separator" aria-orientation="vertical" aria-label={t("ลากปรับความกว้าง 2 จอ", "Drag to resize")} title={t("ลากปรับความกว้าง", "Drag to resize")} onPointerDown={dragSplit}
             className="order-1 hidden w-1.5 shrink-0 cursor-col-resize bg-slate-200 hover:bg-indigo-400 md:block" />
@@ -825,11 +840,12 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
 
         {/* ── กลาง/ขวา: ผ้า ── */}
         <section className={`${two && ctab === "model" ? "hidden md:flex" : "flex"} order-1 min-w-0 flex-1 flex-col bg-slate-900 md:order-2`}>
-          {two && <div className="hidden items-center gap-1 bg-white px-2 md:flex">{ctabBtn("board", "วางบนผ้า", "Place on fabric", "i:layout-board", "md")}{ctabBtn("plain", "สีพื้น · อะไหล่", "Plain colours · hardware", "i:palette")}</div>}
+          {two && <div className="hidden items-center gap-1 bg-white px-2 md:flex">{ctabBtn("board", "วางบนผ้า", "Place on fabric", "i:layout-board", "md")}{pickPanel && pickInTab && ctabBtn("pick", `สี: ${pickName}`, `Colour: ${pickName}`, "i:palette")}{ctabBtn("plain", "สีพื้น · อะไหล่", "Plain colours · hardware", "i:palette")}</div>}
+          {two && ctab === "pick" && pickPanel && <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50 p-3">{pickPanel}</div>}
           {two && ctab === "plain" && (curB
-            ? <div className="min-h-[60vh] flex-1 md:min-h-0"><PlainPanel key={curB.key} bag={curB} pieces={bagPieces(curB, patterns)} groups={gOf(curB)} defaults={curP?.defaults} ro={!editable} focus={plainFocus} onChange={(patch, msg) => updateBag(curB.key, patch, msg)} /></div>
+            ? <div className="min-h-[60vh] flex-1 md:min-h-0"><PlainPanel key={curB.key} bag={curB} pieces={bagPieces(curB, patterns)} groups={gOf(curB)} defaults={curP?.defaults} ro={!editable} focus={plainFocus} customer={!!customer} onChange={(patch, msg) => updateBag(curB.key, patch, msg)} /></div>
             : <div className="flex flex-1 items-center justify-center bg-slate-50 p-6 text-sm text-slate-500">{t("เพิ่มกระเป๋าก่อน", "Add a bag first")}</div>)}
-          <FullscreenStage fs={fsStage} className={`${two && ctab === "plain" ? "hidden" : "flex"} min-h-0 flex-1 flex-col`}>
+          <FullscreenStage fs={fsStage} className={`${two && (ctab === "plain" || (ctab === "pick" && !!pickPanel)) ? "hidden" : "flex"} min-h-0 flex-1 flex-col`}>
             <div className="flex min-h-0 flex-1 flex-col bg-slate-900">
               {/* แถบเครื่องมือ */}
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 px-3 py-1.5 text-xs text-slate-300">
@@ -864,7 +880,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
               <div className="flex min-h-0 flex-1">
               {fsDock && fs3d && curB && (
                 <div className="mb-4 ml-3 mt-2 flex w-[30%] max-w-[420px] shrink-0 flex-col overflow-hidden rounded-lg bg-white">
-                  <ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware} />
+                  <ModelPanel bag={curView} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware} />
                 </div>
               )}
               {/* พื้นที่ผ้า (ขอบเว้นรอบ) */}
@@ -952,7 +968,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 )}
               </div>
               {fsDock && (
-                <div className="mb-4 mr-3 mt-2 flex w-[240px] shrink-0 flex-col gap-2 overflow-y-auto">
+                <div className={`mb-4 mr-3 mt-2 flex ${pickPanel && !selPlaced ? "w-[min(560px,45%)]" : "w-[240px]"} shrink-0 flex-col gap-2 overflow-y-auto`}>
                   {editable && (
                     <div className="rounded-lg bg-white p-2 text-slate-800">
                       <div className="flex items-center gap-1 text-xs font-semibold">{t("ยังไม่วาง", "Not placed")} <span className="text-slate-400">{trayItems.length}</span></div>
@@ -1078,7 +1094,7 @@ function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSe
   const locked = !!p.item.locked, can = editable && !locked;
   const btn = "rounded-md border border-slate-300 bg-white py-1.5 text-xs hover:bg-slate-50 disabled:opacity-40";
   const onBtn = "rounded-md border border-indigo-600 bg-indigo-50 py-1.5 text-xs font-semibold text-indigo-600 disabled:opacity-40";
-  const small = "h-7 rounded-md border border-slate-200 px-2 text-[11px] hover:bg-slate-50 disabled:opacity-40";
+  const iconSm = "inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40";
   return (
     <div className={docked ? "flex flex-col gap-2 rounded-lg bg-white p-2.5 text-slate-800" : "absolute z-20 flex w-[236px] max-w-[calc(100%-1rem)] flex-col gap-2 rounded-xl bg-white p-2.5 text-slate-800 shadow-[0_8px_24px_rgba(15,23,42,0.35)]"}
       style={docked ? undefined : { right: pos.r, top: pos.t }} onPointerDown={(e) => e.stopPropagation()}>
@@ -1094,10 +1110,13 @@ function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSe
         <div className="flex justify-between border-t border-dashed border-slate-300 pt-0.5"><span className="text-slate-500">{t("ขนาดตัดจริง", "Cutting size")}</span><b className="text-indigo-600">{sizeLabel(p.local.w, p.local.h)}</b></div>
       </div>
       {editable && <>
-        <div className="grid grid-cols-4 gap-1">
-          {[0, 90, 180, 270].map((d) => <button key={d} type="button" disabled={locked} onClick={() => onSetRot(d)} className={normRot(p.item.rot) === d ? onBtn : btn}>{d}°</button>)}
+        {/* หมุนซ้าย/ขวาทีละ 90° แทนปุ่ม 0·90·180·270 (เจ้าของเลือก 2026-12-22 รอบ 7 ข้อ 1) */}
+        <div className="flex items-center gap-1.5">
+          <button type="button" disabled={locked} onClick={() => onRotate(-90)} title={t("หมุนซ้าย 90°", "Rotate left 90°")} aria-label={t("หมุนซ้าย 90°", "Rotate left 90°")} className={`${btn} inline-flex items-center gap-1 px-2`}><Icon value="i:ve-rotate-left" size={15} />90°</button>
+          <span className="min-w-[2.75rem] text-center text-sm font-semibold tabular-nums" title={t("องศาตอนนี้", "Current angle")}>{Math.round(normRot(p.item.rot) * 10) / 10}°</span>
+          <button type="button" disabled={locked} onClick={() => onRotate(90)} title={t("หมุนขวา 90°", "Rotate right 90°")} aria-label={t("หมุนขวา 90°", "Rotate right 90°")} className={`${btn} inline-flex items-center gap-1 px-2`}><Icon value="i:ve-rotate-right" size={15} />90°</button>
+          <button type="button" disabled={locked} onClick={onFlip} title={t("พลิก (M)", "Flip (M)")} className={`${p.item.flip ? onBtn : btn} ml-auto px-2.5`}>{t("พลิก", "Flip")}</button>
         </div>
-        <button type="button" disabled={locked} onClick={onFlip} className={p.item.flip ? onBtn : btn}>{t("พลิก (M)", "Flip (M)")}</button>
         {tooBig && onSplit && !p.piece.joinOf && (
           <button type="button" disabled={locked} onClick={onSplit} className="inline-flex items-center justify-center gap-1 rounded-md border border-amber-300 bg-amber-50 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-40"><Icon value="i:scissors" size={13} />{t("ยาวเกินผ้า · ตัดต่อ", "Too long · split to join")}</button>
         )}
@@ -1127,20 +1146,24 @@ function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSe
       </>}
       {editable && <>
         {/* ปรับละเอียด (ของเดิม — พับไว้ ไม่ให้แผงรก) */}
-        <button type="button" onClick={() => setFine((v) => !v)} aria-expanded={fine} className="text-left text-[11px] text-slate-500 hover:text-slate-800">{fine ? "▾" : "▸"} ปรับละเอียด (องศา · ชิดขอบ)</button>
+        <button type="button" onClick={() => setFine((v) => !v)} aria-expanded={fine} className="text-left text-[11px] text-slate-500 hover:text-slate-800">{fine ? "▾" : "▸"} {t("ปรับละเอียด", "Fine adjust")}</button>
         {fine && (
           <div className="flex flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-1">
-              <button type="button" disabled={!can} className={small} onClick={() => onRotate(-1)}>−1°</button>
-              <button type="button" disabled={!can} className={small} onClick={() => onRotate(1)}>+1°</button>
-              <label className="flex items-center gap-1 text-[11px] text-slate-600">{t("หมุน", "Rotate")}
-                <input disabled={!can} inputMode="decimal" value={rot} onChange={(e) => setRot(e.target.value)} onBlur={() => { const v = Number(rot); if (Number.isFinite(v)) onSetRot(v); else setRot(String(p.item.rot)); }} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} className="h-7 w-14 rounded border border-slate-200 px-1 text-right" /> °</label>
+            <div className="flex items-center gap-1">
+              <button type="button" disabled={!can} className={iconSm} onClick={() => onRotate(-1)} title={t("หมุนซ้าย 1°", "Rotate left 1°")} aria-label={t("หมุนซ้าย 1°", "Rotate left 1°")}><Icon value="i:ve-rotate-left" size={15} /></button>
+              <label className="flex items-center gap-0.5 text-[11px] text-slate-600" title={t("พิมพ์องศา", "Type an angle")}>
+                <input disabled={!can} inputMode="decimal" value={rot} onChange={(e) => setRot(e.target.value)} onBlur={() => { const v = Number(rot); if (Number.isFinite(v)) onSetRot(v); else setRot(String(p.item.rot)); }} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} className="h-8 w-14 rounded border border-slate-200 px-1 text-center" />°</label>
+              <button type="button" disabled={!can} className={iconSm} onClick={() => onRotate(1)} title={t("หมุนขวา 1°", "Rotate right 1°")} aria-label={t("หมุนขวา 1°", "Rotate right 1°")}><Icon value="i:ve-rotate-right" size={15} /></button>
             </div>
-            <div className="grid grid-cols-4 gap-1">
-              <button type="button" disabled={!can} className={small} onClick={() => onPos(Math.round((p.item.x - p.box.x) * 100) / 100, p.item.y)}>{t("ชิดซ้าย", "Left")}</button>
-              <button type="button" disabled={!can} className={small} onClick={() => onPos(Math.round((W - (p.box.x + p.box.w - p.item.x)) * 100) / 100, p.item.y)}>{t("ชิดขวา", "Right")}</button>
-              <button type="button" disabled={!can} className={small} onClick={() => onPos(p.item.x, Math.round((p.item.y - p.box.y) * 100) / 100)}>{t("ชิดบน", "Top")}</button>
-              <button type="button" disabled={!can} className={small} onClick={() => onPos(p.item.x, Math.round((H - (p.box.y + p.box.h - p.item.y)) * 100) / 100)}>{t("ชิดล่าง", "Bottom")}</button>
+            <div className="flex gap-1">
+              {([
+                ["i:ve-align-left", t("ชิดซ้าย", "Align left"), () => onPos(Math.round((p.item.x - p.box.x) * 100) / 100, p.item.y)],
+                ["i:ve-align-right", t("ชิดขวา", "Align right"), () => onPos(Math.round((W - (p.box.x + p.box.w - p.item.x)) * 100) / 100, p.item.y)],
+                ["i:ve-align-top", t("ชิดบน", "Align top"), () => onPos(p.item.x, Math.round((p.item.y - p.box.y) * 100) / 100)],
+                ["i:ve-align-bottom", t("ชิดล่าง", "Align bottom"), () => onPos(p.item.x, Math.round((H - (p.box.y + p.box.h - p.item.y)) * 100) / 100)],
+              ] as const).map(([ic, lbl, go]) => (
+                <button key={ic} type="button" disabled={!can} className={iconSm} onClick={go} title={lbl} aria-label={lbl}><Icon value={ic} size={15} /></button>
+              ))}
             </div>
             <div className="text-[11px] text-slate-500">อยู่ที่ แนวนอน {Math.round(p.box.x * 10) / 10}–{Math.round((p.box.x + p.box.w) * 10) / 10} · แนวตั้ง {Math.round(p.box.y * 10) / 10}–{Math.round((p.box.y + p.box.h) * 10) / 10} ซม.</div>
           </div>

@@ -320,6 +320,14 @@ export const HARDWARE_PRESETS: LayHardware[] = [
   { color: "#8a6d3b", th: "ทองเหลืองรมดำ", en: "antique brass" },
   { color: "#d8a39d", th: "โรสโกลด์", en: "rose gold" },
 ];
+/** สีอะไหล่ที่ "หน้าลูกค้า" เลือกได้ (เจ้าของสั่ง 2026-12-22 · รอบ 6): ทอง · เงินสว่าง · รมดำ — ผิวเลือกได้แค่ เงา / ด้าน
+ *  หน้าพนักงานยังใช้ HARDWARE_PRESETS / ตัวเลือกสีเต็มเหมือนเดิม · css = เงาโลหะไล่แสงของวงสี */
+export const CUSTOMER_HW_PRESETS: (LayHardware & { css: string })[] = [
+  { color: "#d4a72c", th: "ทอง", en: "gold", css: "linear-gradient(135deg,#f6e27a,#d4a72c 45%,#8f6b12)" },
+  { color: "#dfe3e7", th: "เงิน", en: "silver", css: "linear-gradient(135deg,#ffffff,#dfe3e7 45%,#9aa1a8)" },
+  { color: "#3d3b38", th: "รมดำ", en: "gunmetal", css: "linear-gradient(135deg,#8a8a8e,#3d3b38 50%,#111111)" },
+];
+export const CUSTOMER_HW_FINISHES: HwFinish[] = ["shiny", "matte"];
 /** สีเพ้นท์ขอบ (ทาขอบหนัง/ขอบชิ้น) — ตั้งต่อกระเป๋า 1 ใบ (เจ้าของขอ 2026-12-10) */
 export const EDGE_PRESETS: LayHardware[] = [
   { color: "#3b2314", th: "น้ำตาลเข้ม", en: "dark brown" },

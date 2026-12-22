@@ -63,14 +63,19 @@ const eyeDropperCtor = (): EyeDropperCtor | null =>
 
 export type ColorSwatch = { color: string; label: string };
 
-export function ColorPicker({ value, onChange, onPreview, swatches, onNone, noneOn }: {
+export function ColorPicker({ value, onChange, onPreview, swatches, onNone, noneOn, size = "md", hideRecent }: {
   value: string;
   /** สีที่เลือกแล้ว — ลากกล่องสี/แถบสี ยิงครั้งเดียวตอนปล่อยเมาส์ */
   onChange: (hex: string) => void;
   /** (ไม่บังคับ) สีระหว่างลาก ยิงทุกจังหวะ — ใช้พรีวิวสดเท่านั้น ห้ามบันทึก/แจ้งเตือนในนี้ */
   onPreview?: (hex: string) => void;
   swatches?: ColorSwatch[]; onNone?: () => void; noneOn?: boolean;
+  /** "lg" = กว้างเต็มกล่อง + กล่องสีสูง + ช่องพิมพ์ R G B (เช่น แผงสีชิ้นกระเป๋าบนโมเดล 3D) · ค่าเริ่มต้น "md" = แบบเดิม */
+  size?: "md" | "lg";
+  /** ไม่โชว์แถวสีล่าสุดในแผง (ผู้เรียกมีแถวของตัวเองแล้ว) */
+  hideRecent?: boolean;
 }) {
+  const lg = size === "lg";
   const hsv = hexToHsv(value);
   const [h, setH] = useState(hsv.h);
   const [s, setS] = useState(hsv.s);
@@ -138,15 +143,15 @@ export function ColorPicker({ value, onChange, onPreview, swatches, onNone, none
   const onHue = startDrag((px) => { const nh = px * 360; setH(nh); emit(nh, s, v); });
 
   return (
-    <div className="w-56 select-none">
-      <div onPointerDown={onSv} className="relative h-32 w-full rounded-md cursor-crosshair touch-none"
+    <div className={`${lg ? "w-full" : "w-56"} select-none`}>
+      <div onPointerDown={onSv} className={`relative ${lg ? "h-44 md:h-52" : "h-32"} w-full rounded-md cursor-crosshair touch-none`}
         style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, ${hsvToHex(h, 1, 1)})` }}>
-        <span className="absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow"
+        <span className={`absolute ${lg ? "h-4 w-4" : "h-3 w-3"} -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow`}
           style={{ left: `${s * 100}%`, top: `${(1 - v) * 100}%`, background: hsvToHex(h, s, v) }} />
       </div>
-      <div onPointerDown={onHue} className="relative mt-2 h-3 w-full rounded-full cursor-pointer touch-none"
+      <div onPointerDown={onHue} className={`relative ${lg ? "mt-3 h-3.5" : "mt-2 h-3"} w-full rounded-full cursor-pointer touch-none`}
         style={{ background: "linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)" }}>
-        <span className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow" style={{ left: `${(h / 360) * 100}%`, background: hsvToHex(h, 1, 1) }} />
+        <span className={`absolute top-1/2 ${lg ? "h-5 w-5" : "h-4 w-4"} -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow`} style={{ left: `${(h / 360) * 100}%`, background: hsvToHex(h, 1, 1) }} />
       </div>
       {onNone && (
         <div className="mt-2 flex items-center gap-1.5">
@@ -165,7 +170,7 @@ export function ColorPicker({ value, onChange, onPreview, swatches, onNone, none
           ) : null; })}
         </div>
       )}
-      {recent.length > 0 && (
+      {!hideRecent && recent.length > 0 && (
         <div className="mt-2 flex items-center gap-1" title="สีที่ใช้ล่าสุด">
           {recent.map((c) => (
             <button key={c} type="button" onClick={() => { applyHex(c); remember(c); }} title={c}
@@ -173,11 +178,12 @@ export function ColorPicker({ value, onChange, onPreview, swatches, onNone, none
           ))}
         </div>
       )}
-      <div className="mt-2 flex items-center gap-2">
-        <span className="h-7 w-7 shrink-0 rounded border border-slate-200" style={{ background: hsvToHex(h, s, v) }} />
+      <div className={`${lg ? "mt-3" : "mt-2"} flex flex-wrap items-center gap-2`}>
+        {lg && <RgbBoxes hex={normHex(hexText) ?? hsvToHex(h, s, v)} onHex={(nh) => { applyHex(nh); remember(nh); }} />}
+        {!lg && <span className="h-7 w-7 shrink-0 rounded border border-slate-200" style={{ background: hsvToHex(h, s, v) }} />}
         <input value={hexText} onBlur={() => { const nh = normHex(hexText); if (nh) remember(nh); }}
           onChange={(e) => { setHexText(e.target.value); const nh = normHex(e.target.value); if (nh) { const x = hexToHsv(nh); setH(x.h); setS(x.s); setV(x.v); lastRef.current = nh; onChange(nh); } }}
-          className="h-7 flex-1 min-w-0 px-2 text-xs font-mono border border-slate-200 rounded" />
+          className={`h-7 ${lg ? "w-[5.5rem] flex-none" : "flex-1 min-w-0"} px-2 text-xs font-mono border border-slate-200 rounded`} />
         {canDrop && (
           <button type="button" onClick={() => void pickFromScreen()} title="ดูดสีจากหน้าจอ — คลิกจุดไหนก็ได้ รวมในพรีวิวเว็บร้าน (Esc = ยกเลิก)"
             className="h-7 shrink-0 px-2 rounded border border-slate-200 text-xs text-slate-600 hover:border-blue-400 hover:text-blue-700">
@@ -186,6 +192,34 @@ export function ColorPicker({ value, onChange, onPreview, swatches, onNone, none
         )}
       </div>
     </div>
+  );
+}
+
+/** ช่องพิมพ์ R G B (0–255) ของ ColorPicker size="lg" — พิมพ์ครบแล้วกด Enter / คลิกออก = ใช้สี */
+function RgbBoxes({ hex, onHex }: { hex: string; onHex: (hex: string) => void }) {
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const [draft, setDraft] = useState<(string | null)[]>([null, null, null]);
+  const commit = (i: number) => {
+    const d = draft[i]; if (d == null) return;
+    const n = Math.round(Number(d));
+    setDraft((x) => x.map((y, j) => (j === i ? null : y)));
+    if (!Number.isFinite(n) || d.trim() === "") return;
+    const next = rgb.map((c, j) => (j === i ? Math.max(0, Math.min(255, n)) : c));
+    const nh = "#" + next.map((c) => c.toString(16).padStart(2, "0")).join("");
+    if (nh !== hex) onHex(nh);
+  };
+  return (
+    <span className="inline-flex items-center gap-1">
+      {(["R", "G", "B"] as const).map((k, i) => (
+        <label key={k} className="inline-flex items-center gap-0.5 text-[11px] text-slate-500">
+          {k}
+          <input inputMode="numeric" aria-label={k} value={draft[i] ?? String(rgb[i])}
+            onChange={(e) => { const v = e.target.value.replace(/[^0-9]/g, "").slice(0, 3); setDraft((x) => x.map((y, j) => (j === i ? v : y))); }}
+            onBlur={() => commit(i)} onKeyDown={(e) => { if (e.key === "Enter") commit(i); if (e.key === "Escape") setDraft((x) => x.map((y, j) => (j === i ? null : y))); }}
+            className="h-7 w-11 rounded border border-slate-200 px-1 text-center text-xs tabular-nums" />
+        </label>
+      ))}
+    </span>
   );
 }
 
