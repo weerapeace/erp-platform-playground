@@ -142,13 +142,19 @@ function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () =
     { key: "fabrics", th: "อัลบั้มผ้า", en: "My fabrics", icon: "i:photo" },
     { key: "plans", th: "แผนวาง", en: "Layout plans", icon: "i:layout-board" },
   ];
+  // เจ้าของเลือก 2026-12-22 (แบบ A): เปิดแผน = เต็มจอทั้งหน้า (ทับหัวเว็บลูกค้า) · ย้อนกลับ = กลับแท็บที่กดมา (อัลบั้มผ้า/แผนวาง)
+  //   แถบเขียววิธีใช้ → ปุ่ม (?) เปิดทัวร์เดิม · สลับภาษาย้ายมาไว้แถบบนของแผน
   if (open) return (
-    <div>
-      <div className="flex flex-wrap items-center gap-2 border-b border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-900">
-        <StepDots at={3} />
-        <span>{t("ลากชิ้นปรับตำแหน่งได้ · จอซ้าย = โมเดลกระเป๋า (เปลี่ยนตามทันที · ลูกศรดูด้านอื่น/3D) · แท็บ “สีพื้น · อะไหล่” = เลือกสีชิ้นสีพื้นและอะไหล่", "Drag pieces to adjust · left = bag model (updates live · arrows for other sides/3D) · “Plain colours · hardware” tab = pick plain piece and hardware colours")}</span>
-      </div>
-      <PlanEditor id={open.id} customer={{ apiBase: base, uploadUrl: `${base}/upload`, autoPlace: open.auto, onBack: () => { setOpen(null); setTab("plans"); } }} />
+    <div className="fixed inset-0 z-30 overflow-y-auto bg-slate-50">
+      <PlanEditor id={open.id} customer={{
+        apiBase: base, uploadUrl: `${base}/upload`, autoPlace: open.auto, onBack: () => setOpen(null),
+        backLabel: tab === "fabrics" ? t("อัลบั้มผ้า", "My fabrics") : t("แผนวาง", "Layout plans"),
+        tools: <>
+          <button type="button" onClick={() => setTour(true)} title={t("วิธีใช้", "How it works")} aria-label={t("วิธีใช้", "How it works")} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-indigo-600 hover:bg-indigo-50"><Icon value="i:help-circle" size={20} /></button>
+          <LangToggle />
+        </>,
+      }} />
+      <TourModal open={tour} onClose={closeTour} pages={info.tour ?? []} />
     </div>
   );
   return (

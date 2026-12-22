@@ -26,6 +26,9 @@ import {
   type LayBag, type LayGroup, type LayItem, type LayPiece, type LaySettings, type LaySplit, type Placed,
 } from "@/lib/fabric-lay";
 import { SplitModal } from "./split-modal";
+import { SplitHandle, useSplitWidth } from "@/components/split-handle";
+import { PieceThumb } from "./piece-thumb";
+import { Light3dPanel } from "./bag-3d";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { polyD, type Pt } from "@/lib/pattern-shape";
 
@@ -53,7 +56,9 @@ const docKey = (d: Doc) => JSON.stringify(d);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** โหมดลูกค้า (/lay/<slug>): API ของลิงก์ · ไม่มีพิมพ์/ตัดแล้ว/ลิงก์ไปหน้า ERP · วางชิ้นให้เองตอนเปิดครั้งแรก */
-export type PlanCustomerMode = { apiBase: string; uploadUrl: string; onBack: () => void; autoPlace?: boolean };
+export type PlanCustomerMode = { apiBase: string; uploadUrl: string; onBack: () => void; autoPlace?: boolean;
+  /** ป้ายปุ่มย้อนกลับ = ชื่อหน้าที่จะกลับไป (เช่น อัลบั้มผ้า / แผนวาง) */ backLabel?: string;
+  /** ปุ่มเสริมมุมขวาแถบบน (วิธีใช้ · สลับภาษา) */ tools?: ReactNode };
 
 export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustomerMode }) {
   const base = customer?.apiBase ?? API;
@@ -101,6 +106,24 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
 
   const dirty = !!doc && docKey(doc) !== saved;
   useLeaveGuard(dirty);
+  // ลูกค้า: ปัดย้อน/ปุ่มย้อนของมือถือ = กลับหน้าก่อนหน้า (ไม่หลุดออกจากเว็บ) · มีที่ยังไม่บันทึก → ถามก่อน (ป๊อปยืนยันกลาง)
+  const [leaveAsk, setLeaveAsk] = useState(false);
+  const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
+  const leavingRef = useRef(false);
+  const custBackRef = useRef(customer?.onBack); custBackRef.current = customer?.onBack;
+  const isCustomer = !!customer;
+  useEffect(() => {
+    if (!isCustomer) return;
+    const mark = () => window.history.pushState({ ...(window.history.state || {}), layPlan: id }, "");
+    if (!window.history.state?.layPlan) mark();
+    const onPop = () => {
+      if (leavingRef.current || !dirtyRef.current) { custBackRef.current?.(); return; }
+      mark(); setLeaveAsk(true);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [isCustomer, id]);
+  const leaveNow = () => { leavingRef.current = true; setLeaveAsk(false); if (window.history.state?.layPlan) window.history.back(); else custBackRef.current?.(); };
   const cutDone = !!plan?.cut_done_at;
   const editable = canEdit && !cutDone;
 
@@ -499,7 +522,16 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const svgRef = useRef<SVGSVGElement>(null);
   const fsStage = useFullscreenStage("fabric_lay_board_fullscreen", { phoneAlways: false });
   /** เต็มจอ (แบบ A · เจ้าของเลือก 2026-12-16): 3D ซ้าย (เปิด/ปิด จำต่อคน) · รายการ "ยังไม่วาง" + แผงชิ้น ติดขวา */
-  const [fs3d, setFs3d] = useUserPref<boolean>("fabric_lay_fs_3d", true, (r) => (typeof r === "boolean" ? r : null));
+  // เต็มจอ (เจ้าของเลือก 2026-12-22 รอบ 2): โชว์ 3D / ผ้า / คู่กัน · ลากปรับกว้าง · พับแผงขวา · แสงเปิดที่แผงขวา · ชี้ชิ้นยังไม่วาง = ไฮไลต์บน 3D
+  const [fsView, setFsView] = useUserPref<"both" | "3d" | "fab">("fabric_lay_fs_view", "both", (r) => (r === "both" || r === "3d" || r === "fab" ? r : null));
+  const [rFold, setRFold] = useUserPref<boolean>("fabric_lay_fs_rfold", false, (r) => (typeof r === "boolean" ? r : null));
+  const [lightOpen, setLightOpen] = useState(false);
+  const [peek, setPeek] = useState<string | null>(null);
+  const peekTm = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const peekOn = (id: string | null) => { if (peekTm.current) clearTimeout(peekTm.current); peekTm.current = setTimeout(() => setPeek(id), id ? 250 : 120); };
+  const leftW = useSplitWidth("fabric_lay_fs_3d_w", { min: 220, reserve: 420, side: "left", cssVar: "--m3w" });
+  const rightW = useSplitWidth("fabric_lay_fs_right_w", { min: 220, max: 680, reserve: 480, cssVar: "--rpw" });
+  const rowRef = useCallback((el: HTMLDivElement | null) => { (leftW.containerRef as { current: HTMLDivElement | null }).current = el; (rightW.containerRef as { current: HTMLDivElement | null }).current = el; }, [leftW.containerRef, rightW.containerRef]);
   /** แถบคีย์ลัด: โชว์ครั้งแรก กด × แล้วย่อเป็นปุ่ม ? (จำต่อคน) */
   const [hintOpen, setHintOpen] = useUserPref<boolean>("fabric_lay_hint_open", true, (r) => (typeof r === "boolean" ? r : null));
   /** ลากชิ้นจากรายการ "ยังไม่วาง" ลงผ้า (ตอนเต็มจอ) */
@@ -704,7 +736,12 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       {/* ── แถบบน ── */}
       <div className="flex flex-wrap items-center gap-2.5 border-b border-slate-200 bg-white px-4 py-2">
         {customer
-          ? <button type="button" onClick={() => { if (!dirty || window.confirm(t("มีที่ยังไม่บันทึก ออกโดยไม่บันทึก?", "You have unsaved changes. Leave anyway?"))) customer.onBack(); }} className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900"><Icon value="i:arrow-left" /> {t("แผนของฉัน", "My plans")}</button>
+          ? <>
+            <button type="button" onClick={() => { if (dirty) setLeaveAsk(true); else leaveNow(); }} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 font-medium text-slate-700 hover:bg-slate-50"><Icon value="i:arrow-left" /> {customer.backLabel || t("แผนของฉัน", "My plans")}</button>
+            <ConfirmDialog open={leaveAsk} onClose={() => setLeaveAsk(false)} onConfirm={leaveNow} variant="danger"
+              title={t("มีที่ยังไม่บันทึก", "You have unsaved changes")} message={t("ต้องการออกโดยไม่บันทึกหรือไม่?", "Leave without saving?")}
+              confirmText={t("ออกโดยไม่บันทึก", "Leave without saving")} cancelText={t("อยู่ต่อ", "Stay")} />
+          </>
           : <Link href={HOME} className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900"><Icon value="i:arrow-left" /> {t("แผนทั้งหมด", "All plans")}</Link>}
         <span className="font-mono text-xs text-slate-500">{plan.code}</span>
         <input disabled={!editable} value={doc.name} onChange={(e) => apply((d) => ({ ...d, name: e.target.value }))} aria-label={t("ชื่อแผน", "Plan name")}
@@ -713,6 +750,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
         {cutDone && <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs text-emerald-700" title={t("หักพื้นที่ออกจากผ้าแล้ว · แผนล็อกไม่ให้แก้ (กดยกเลิกตัดแล้วเพื่อแก้)", "Area deducted from the fabric · plan locked (undo cut to edit)")}>ตัดแล้ว {thaiDate(plan.cut_done_at)}</span>}
         {busy && <span className="text-xs text-indigo-600" role="status">{busy}</span>}
         <span className="flex-1" />
+        {customer?.tools}
         {!customer && <button type="button" onClick={() => setStaffTwo(!staffTwo)} aria-pressed={staffTwo} title={t("สลับแบบจอ: โมเดล 3D ซ้าย + กระดานขวา / แบบเดิม", "Switch layout: 3D model left + board right / classic")}
           className={`${topBtn} border ${staffTwo ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:cube" size={16} /> {staffTwo ? t("จอโมเดล: เปิด", "Model view: on") : t("จอโมเดล: ปิด", "Model view: off")}</button>}
         {!customer && <button type="button" onClick={() => setAiPop({ start: 0 })} disabled={!doc.bags.length || !!busy} title={t("ป๊อปให้ AI: คัดลอกรูปทีละด้าน + คำสั่ง + สีที่ส่ง (โหลด JPEG ทั้งหมดได้ในป๊อป)", "AI helper: copy each side's image + the prompt + colours (download all JPEGs in the popup)")}
@@ -863,7 +901,13 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 </span>
                 {/* ซูม/พอดีจอ/ขนาดจริง/มือจับ = แถบของพื้นที่งานกลาง (มุมซ้ายล่างของผ้า) */}
                 <span className="ml-auto flex items-center gap-1.5">
-                  {fsStage.on && wide && <button type="button" aria-pressed={fs3d} onClick={() => setFs3d(!fs3d)} title={t("โชว์/ซ่อน โมเดล 3D ด้านซ้าย", "Show/hide the 3D model on the left")} className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 ${fs3d ? "border-indigo-400 text-white" : "border-slate-600 hover:text-white"}`}><Icon value="i:cube" size={14} /> 3D</button>}
+                  {fsStage.on && wide && (
+                    <span role="group" aria-label={t("เลือกสิ่งที่โชว์", "What to show")} className="inline-flex overflow-hidden rounded-md border border-slate-600">
+                      {([["3d", "i:cube", t("3D", "3D")], ["fab", "i:layout-board", t("ผ้า", "Fabric")], ["both", "i:columns", t("คู่กัน", "Both")]] as const).map(([k, ic, lb]) => (
+                        <button key={k} type="button" onClick={() => setFsView(k)} aria-pressed={fsView === k} className={`inline-flex items-center gap-1 px-2 py-0.5 ${fsView === k ? "bg-indigo-600 text-white" : "hover:text-white"}`}><Icon value={ic} size={14} /> {lb}</button>
+                      ))}
+                    </span>
+                  )}
                   <button type="button" onClick={fsStage.toggle} className="hover:text-white">{fsStage.on ? t("ออกจากเต็มจอ", "Exit full screen") : t("เต็มจอ", "Full screen")}</button>
                 </span>
               </div>
@@ -877,14 +921,16 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                   ]} />
                 </div>
               )}
-              <div className="flex min-h-0 flex-1">
-              {fsDock && fs3d && curB && (
-                <div className="mb-4 ml-3 mt-2 flex w-[30%] max-w-[420px] shrink-0 flex-col overflow-hidden rounded-lg bg-white">
-                  <ModelPanel bag={curView} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware} />
+              <div ref={fsDock ? rowRef : undefined} className="flex min-h-0 flex-1" style={fsDock ? { ...leftW.style("30%"), ...rightW.style(pickPanel && !selPlaced ? "min(560px,45%)" : "260px") } as React.CSSProperties : undefined}>
+              {fsDock && fsView !== "fab" && curB && (
+                <div className={`mb-4 ml-3 mt-2 flex ${fsView === "3d" ? "min-w-0 flex-1" : "w-[var(--m3w)] shrink-0"} flex-col overflow-hidden rounded-lg bg-white`}>
+                  <ModelPanel bag={curView} sig={curSig} hot={hotId} peek={peek} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware}
+                    onLight={() => { setLightOpen((x) => !x); setRFold(false); }} lightOn={lightOpen} />
                 </div>
               )}
+              {fsDock && fsView === "both" && curB && <SplitHandle split={leftW} className="flex w-[14px] shrink-0" label={t("ปรับความกว้างโมเดล 3D", "Resize the 3D model")} title={t("ลากเพื่อปรับความกว้าง · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize · double-click = default")} />}
               {/* พื้นที่ผ้า (ขอบเว้นรอบ) */}
-              <div ref={areaRef} className={`relative mb-4 mt-2 min-h-[360px] min-w-0 flex-1 overflow-hidden rounded-lg ${fsDock ? "mx-3" : "mx-3 md:mx-10 md:mb-7"}`}>
+              <div ref={areaRef} className={`relative mb-4 mt-2 min-h-[360px] min-w-0 flex-1 overflow-hidden rounded-lg ${fsDock ? (fsView === "3d" ? "hidden" : "mx-1") : "mx-3 md:mx-10 md:mb-7"}`}>
                 {eyedrop && (
                   <div className="absolute inset-0 z-30 cursor-crosshair rounded-lg ring-4 ring-rose-400/70" onClick={(e) => void pickFabricColor(e)} role="button" aria-label={t("กดบนผ้าเพื่อดูดสี", "Tap the fabric to pick a colour")}>
                     <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-rose-600 px-3 py-1 text-xs text-white shadow">{t("กดบนผ้าตรงสีที่ต้องการ · Esc = ยกเลิก", "Tap the fabric on the colour you want · Esc = cancel")}</div>
@@ -901,7 +947,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 {/* พื้นที่งานกลาง: ผ้าอยู่กับที่ · Ctrl+ลูกกลิ้ง/ถ่างนิ้ว ซูม · Space ค้าง/ปุ่มกลางเมาส์ ลากเลื่อน · Ctrl+0 พอดี · Ctrl+1 ขนาดจริง · แผนที่ย่อตอนล้นจอ */}
                 <div className="absolute inset-0">
                 <LayStage className="h-full" viewportClassName="bg-slate-900"
-                  opts={{ prefKey: "fabric-lay-plan", content: { w: W + 4, h: H + 4 }, pad: 8, realScale: 96 / 2.54, scopeRef: rootRef }}
+                  opts={{ prefKey: "fabric-lay-plan", content: { w: W + 4, h: H + 4 }, pad: 8, realScale: 96 / 2.54, scopeRef: rootRef, wheel: fsStage.on || wide ? "zoom" : "ctrl" }}
                   viewportProps={{ onPointerDown: () => setSel(null) }}
                   minimap={(
                     <svg viewBox={`-2 -2 ${W + 4} ${H + 4}`} preserveAspectRatio="none" className="block h-full w-full">
@@ -932,7 +978,9 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                         <g key={p.item.id} onPointerDown={onPieceDown(p.item.id)} style={{ cursor: editable && !p.item.locked ? "move" : "pointer", ...(inLayer(p.piece) ? {} : { opacity: 0.22, pointerEvents: "none" as const }) }}>
                           {/* ชิ้นที่เลือก = กรอบเหลือง · ชิ้นอื่น = เส้นประสีของใบ · ล้น/ทับ = แดง */}
                           <path d={polyD(p.cut) + p.holes.map((h) => polyD(h)).join("")} fillRule="evenodd" fill={`rgba(255,255,255,${on ? 0.2 : 0.14})`}
-                            stroke={on ? "#facc15" : isBad ? "#ef4444" : c} strokeWidth={sw * (on ? 3 : 2)} strokeDasharray={on || isBad ? undefined : `${sw * 5} ${sw * 3}`} />
+                            stroke={on ? "#facc15" : isBad ? "#ef4444" : c} strokeWidth={sw * (on ? (p.piece.allow > 0 ? 1.1 : 3) : 2)} strokeDasharray={on || isBad ? undefined : `${sw * 5} ${sw * 3}`} />
+                          {/* เลือกอยู่ + มีเผื่อเย็บ: กรอบเหลืองหนาที่เส้นเย็บ (ส่วนที่ใช้จริง) · เส้นนอกบาง = ที่พับเย็บ (เจ้าของขอ 2026-12-22) */}
+                          {on && p.piece.allow > 0 && <path d={polyD(p.sew)} fill="none" stroke="#facc15" strokeWidth={sw * 3} strokeLinejoin="round" pointerEvents="none" />}
                           {p.inner.map((ln, i) => <polyline key={i} points={ln.map((q) => q.join(",")).join(" ")} fill="none" stroke="#fff" strokeWidth={sw * 1.2} strokeDasharray={`${sw * 6} ${sw * 2} ${sw * 1.5} ${sw * 2}`} pointerEvents="none" />)}
                           {showAllow && p.piece.allow > 0 && <path d={polyD(p.sew)} fill="none" stroke="#fff" strokeOpacity={0.8} strokeWidth={sw} strokeDasharray={`${sw * 4} ${sw * 3}`} pointerEvents="none" />}
                           <text x={b.x + b.w / 2} y={b.y + b.h / 2 - fs * 0.15} fontSize={fs} textAnchor="middle" dominantBaseline="middle" fill="#fff" stroke="rgba(15,23,42,0.55)" strokeWidth={fs / 14} paintOrder="stroke" pointerEvents="none" fontWeight={700}>{L}</text>
@@ -959,7 +1007,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 {/* คำแนะนำ — อยู่เหนือแถบซูมของพื้นที่งาน (มุมซ้ายล่าง) */}
                 {hintOpen ? (
                   <div className="absolute bottom-12 left-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-md bg-slate-900/60 px-2 py-1 text-[11px] text-white">
-                    <span className="hidden md:inline">{t("R หมุน 90° · M พลิก · Delete เอาออก · Ctrl+ลูกกลิ้ง ซูม · Space ค้าง/ปุ่มกลางเมาส์ ลากเลื่อน", "R rotate 90° · M flip · Delete remove · Ctrl+wheel zoom · hold Space / middle mouse to pan")}</span>
+                    <span className="hidden md:inline">{fsStage.on || wide ? t("R หมุน 90° · M พลิก · Delete เอาออก · ลูกกลิ้ง ซูม · Space ค้าง/ปุ่มกลางเมาส์ ลากเลื่อน", "R rotate 90° · M flip · Delete remove · wheel zoom · hold Space / middle mouse to pan") : t("R หมุน 90° · M พลิก · Delete เอาออก · Ctrl+ลูกกลิ้ง ซูม · Space ค้าง/ปุ่มกลางเมาส์ ลากเลื่อน", "R rotate 90° · M flip · Delete remove · Ctrl+wheel zoom · hold Space / middle mouse to pan")}</span>
                     <span className="md:hidden">{t("แตะชิ้นเพื่อเลือก แล้วลากด้วยนิ้ว · ถ่าง 2 นิ้ว = ซูม/เลื่อน", "Tap a piece, then drag · pinch to zoom/pan")}</span>
                     <button type="button" onClick={() => setHintOpen(false)} aria-label={t("ซ่อนคำแนะนำ", "Hide tips")} className="rounded px-1 hover:bg-white/20">×</button>
                   </div>
@@ -967,27 +1015,45 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                   <button type="button" onClick={() => setHintOpen(true)} aria-label={t("คีย์ลัด", "Shortcuts")} title={t("คีย์ลัด", "Shortcuts")} className="absolute bottom-12 left-3 z-10 h-6 w-6 rounded-full bg-slate-900/60 text-xs text-white hover:bg-slate-900/80">?</button>
                 )}
               </div>
-              {fsDock && (
-                <div className={`mb-4 mr-3 mt-2 flex ${pickPanel && !selPlaced ? "w-[min(560px,45%)]" : "w-[240px]"} shrink-0 flex-col gap-2 overflow-y-auto`}>
+              {fsDock && fsView !== "3d" && !(rFold && !selPlaced && !pickPanel && !lightOpen) && <SplitHandle split={rightW} className="flex w-[14px] shrink-0" label={t("ปรับความกว้างแผงขวา", "Resize the right panel")} title={t("ลากเพื่อปรับความกว้าง · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize · double-click = default")} />}
+              {fsDock && (rFold && !selPlaced && !pickPanel && !lightOpen ? (
+                <div className="mb-4 mr-3 mt-2 flex w-9 shrink-0 flex-col items-center gap-2 rounded-lg bg-white py-2 text-slate-600">
+                  <button type="button" onClick={() => setRFold(false)} title={t("กางแผงขวา", "Expand the right panel")} aria-label={t("กางแผงขวา", "Expand the right panel")} className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-slate-100"><span className="inline-flex rotate-180"><Icon value="i:chevron-right" /></span></button>
+                  {editable && <span className="text-xs [writing-mode:vertical-rl]">{t("ยังไม่วาง", "Not placed")} {trayItems.length}</span>}
+                </div>
+              ) : (
+                <div className={`mb-4 mr-3 mt-2 flex ${fsView === "3d" ? "w-[min(420px,40%)]" : "w-[var(--rpw)]"} shrink-0 flex-col gap-2 overflow-y-auto`}>
                   {editable && (
                     <div className="rounded-lg bg-white p-2 text-slate-800">
-                      <div className="flex items-center gap-1 text-xs font-semibold">{t("ยังไม่วาง", "Not placed")} <span className="text-slate-400">{trayItems.length}</span></div>
+                      <div className="flex items-center gap-1 text-xs font-semibold">{t("ยังไม่วาง", "Not placed")} <span className="text-slate-400">{trayItems.length}</span>
+                        <button type="button" onClick={() => { setRFold(true); setSel(null); setLightOpen(false); }} title={t("พับแผงขวา", "Collapse the right panel")} aria-label={t("พับแผงขวา", "Collapse the right panel")} className="ml-auto inline-flex h-6 w-6 items-center justify-center rounded-md font-normal text-slate-500 hover:bg-slate-100"><Icon value="i:chevron-right" /></button>
+                      </div>
                       {trayItems.length === 0
                         ? <div className="mt-1 text-[11px] text-emerald-700">{t("วางครบทุกชิ้นแล้ว", "Every piece is placed")}</div>
                         : <>
-                            <div className="mt-1.5 flex flex-col gap-1">
-                              {trayItems.slice(0, 40).map(({ bag, m, label }) => (
+                            {/* รูปชิ้น + ชื่อข้างล่าง (ลากลงผ้า หรือกดให้วางที่ว่าง) · ชี้ = ไฮไลต์บน 3D */}
+                            <div className="mt-1.5 grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] gap-1.5">
+                              {trayItems.slice(0, 60).map(({ bag, m, label }) => (
                                 <button key={`${bag.key}:${m.piece.id}#${m.copy}`} type="button" onPointerDown={startTrayDrag(bag, m, label)} title={t("ลากลงผ้า หรือกดให้วางที่ว่าง", "Drag onto the fabric, or tap to place in a free spot")}
                                   ref={isPickMiss(bag.key, m.piece.id, m.copy) ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
-                                  className={`flex cursor-grab touch-none items-center gap-1.5 rounded-md border px-2 py-1 text-left text-xs active:cursor-grabbing ${isPickMiss(bag.key, m.piece.id, m.copy) ? "border-2 border-rose-500 bg-rose-50" : "border-dashed border-slate-300 bg-white hover:bg-slate-50"}`}>
-                                  <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: bag.color }} />
-                                  <span className="min-w-0 flex-1 truncate">{label}</span>
-                                  {doc.bags.length > 1 && <span className="shrink-0 text-[10px] text-slate-400">{bag.label}</span>}
+                                  onPointerEnter={() => peekOn(curB && bag.key === curB.key ? (m.piece.joinOf ?? m.piece.id) : null)} onPointerLeave={() => peekOn(null)}
+                                  className={`flex cursor-grab touch-none flex-col items-center gap-1 rounded-md border p-1 text-center text-[11px] leading-tight active:cursor-grabbing ${isPickMiss(bag.key, m.piece.id, m.copy) ? "border-2 border-rose-500 bg-rose-50" : "border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/50"}`}>
+                                  <PieceThumb piece={m.piece} size={52} color={bag.color} />
+                                  <span className="line-clamp-2 w-full break-words">{label}</span>
+                                  {doc.bags.length > 1 && <span className="inline-flex items-center gap-1 text-[10px] text-slate-400"><span className="h-2 w-2 rounded-sm" style={{ background: bag.color }} />{bag.label}</span>}
                                 </button>
                               ))}
                             </div>
                             <button type="button" onClick={() => { const n = placeAllMissing(); if (n) toast.success(t(`วางให้แล้ว ${n} ชิ้น`, `Placed ${n} pieces`)); }} className="mt-1.5 w-full rounded-md bg-indigo-50 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">{t("วางที่ขาดทั้งหมด", "Place all missing")}</button>
                           </>}
+                    </div>
+                  )}
+                  {lightOpen && (
+                    <div className="rounded-lg bg-white p-2 text-slate-800">
+                      <div className="flex items-center gap-1.5 px-1 text-sm font-semibold"><Icon value="i:sun" className="text-amber-500" /> {t("แสง · โทนสี", "Light · tone")}
+                        <button type="button" onClick={() => setLightOpen(false)} aria-label={t("ปิด", "Close")} title={t("ปิด", "Close")} className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-md font-normal text-slate-500 hover:bg-slate-100"><Icon name="x" /></button>
+                      </div>
+                      <Light3dPanel />
                     </div>
                   )}
                   {selPlaced
@@ -998,7 +1064,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                         {...panelExtra(selPlaced)} />
                     : pickPanel ?? <div className="rounded-lg bg-white/10 p-2 text-[11px] text-slate-300">{t("กดชิ้นบนผ้าหรือบนโมเดล 3D เพื่อตั้งค่า", "Tap a piece on the fabric or the 3D model to edit it")}</div>}
                 </div>
-              )}
+              ))}
               </div>
               {trayDrag && <div className="pointer-events-none fixed z-[100] -translate-x-1/2 -translate-y-1/2 rounded-md border border-indigo-400 bg-white px-2 py-1 text-xs text-slate-800 shadow-lg" style={{ left: trayDrag.x, top: trayDrag.y }}>{trayDrag.label}</div>}
             </div>

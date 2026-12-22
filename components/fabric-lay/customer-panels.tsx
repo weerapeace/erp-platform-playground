@@ -23,7 +23,9 @@ import { FillCapsules, HardwareEditor, useColorNames } from "./fill-editor";
 type Page = { label: string; src: string; ids: string[]; missing: string[] };
 
 /** จอโมเดล: ภาพจำลองแต่ละด้าน + 3D (สร้างใหม่ ~0.5 วิ หลังหยุดขยับ) */
-export function ModelPanel({ bag, sig, hot, buildMock, build3d, onPickPiece, onPickHardware }: {
+export function ModelPanel({ bag, sig, hot, peek, buildMock, build3d, onPickPiece, onPickHardware, onLight, lightOn }: {
+  /** ชิ้นที่ชี้อยู่ในรายการ "ยังไม่วาง" → ไฮไลต์บน 3D (ไม่เปลี่ยนด้านที่ดู) */ peek?: string | null;
+  /** ปุ่มแสงเปิดแผงที่อื่น (แผงขวาตอนเต็มจอ) */ onLight?: () => void; lightOn?: boolean;
   /** กดชิ้นบนโมเดล 3D */ onPickPiece?: (pieceId: string, copy: number) => void;
   /** กดอะไหล่บนโมเดล 3D */ onPickHardware?: () => void;
   bag: LayBag | null; sig: string;
@@ -69,10 +71,10 @@ export function ModelPanel({ bag, sig, hot, buildMock, build3d, onPickPiece, onP
   useEffect(() => {
     if (!bag || !is3d) return;
     let ok = true;
-    const tm = setTimeout(() => { void b3Ref.current(bag, hot).then((r) => ok && setParts(r), () => ok && setParts("err")); }, parts ? 500 : 0);
+    const tm = setTimeout(() => { void b3Ref.current(bag, peek ?? hot).then((r) => ok && setParts(r), () => ok && setParts("err")); }, parts ? (peek ? 250 : 500) : 0);
     return () => { ok = false; clearTimeout(tm); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bag?.key, sig, hot, is3d]);
+  }, [bag?.key, sig, hot, peek, is3d]);
   // ข้อ 1: เลือกชิ้นบนกระดาน → ไปด้านที่เห็นชิ้นนั้น (ไม่มีด้านไหนเห็น = 3D)
   useEffect(() => {
     if (!hot || !pages) return;
@@ -92,7 +94,7 @@ export function ModelPanel({ bag, sig, hot, buildMock, build3d, onPickPiece, onP
           : is3d ? (parts === "err" ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("ทำภาพ 3D ไม่ได้", "Couldn't build the 3D view")}</div>
             : parts === null ? <div className="flex h-full items-center justify-center text-sm text-slate-400">{t("กำลังทำ 3D…", "Building 3D…")}</div>
             : !parts.parts.length ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("แบบนี้ยังทำ 3D ไม่ได้", "This bag has no 3D view yet")}</div>
-            : <div className="h-full overflow-auto p-1"><Bag3DView key={bag.key} parts={parts.parts} height={Math.max(200, h - 56)} onPick={onPickPiece || onPickHardware ? (k) => { const p = parts.parts.find((x) => x.key === k); if (p?.piece && onPickPiece) { picked.current = p.piece; onPickPiece(p.piece, p.copy ?? 0); } else if (p?.hw && onPickHardware) onPickHardware(); } : undefined} /></div>)
+            : <div className="h-full overflow-auto p-1"><Bag3DView key={bag.key} parts={parts.parts} height={Math.max(200, h - 64)} onLight={onLight} lightOn={lightOn} onPick={onPickPiece || onPickHardware ? (k) => { const p = parts.parts.find((x) => x.key === k); if (p?.piece && onPickPiece) { picked.current = p.piece; onPickPiece(p.piece, p.copy ?? 0); } else if (p?.hw && onPickHardware) onPickHardware(); } : undefined} /></div>)
           : page ? <div className="h-full overflow-auto">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={page.src} alt={page.label} draggable={false} className="mx-auto block max-w-none select-none object-contain" style={zoom === 1 ? { width: "100%", height: "100%" } : { width: `${zoom * 100}%` }} />

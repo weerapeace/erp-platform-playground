@@ -61,8 +61,9 @@ export type Bag3dPart = {
 export type Bag3dApi = { snapshot: (w?: number, opt?: { bg?: string }) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
 const VIEWS = { front: [0, 0.08], side: [Math.PI / 2, 0.08], back: [Math.PI, 0.08], iso: [-0.6, 0.3] } as const;
 
-export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }: {
+export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", onLight, lightOn }: {
   parts: Bag3dPart[]; height?: number; onApi?: (a: Bag3dApi | null) => void; onPick?: (key: string) => void; className?: string;
+  /** ส่งมา = ปุ่ม "แสง" เปิดแผงแสงที่อื่น (เช่น แผงขวาตอนเต็มจอ) แทนแผงใต้โมเดล */ onLight?: () => void; lightOn?: boolean;
 }) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
@@ -77,6 +78,8 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
   const [tip, setTip] = useState<{ x: number; y: number; label: string } | null>(null);
   const [light, setLight] = useLight3d();
   const [lp, setLp] = useState(false);   // แผงแสงเปิดอยู่
+  const [vw, setVw] = useState<"front" | "side" | "back" | "iso" | null>(null);   // มุมที่กดล่าสุด (ไฮไลต์ปุ่ม)
+  const vb = "inline-flex min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1 text-[11px] leading-none";
   useEffect(() => { if (st.current) applyLight(st.current, light); }, [light]);
 
   // เวที (สร้างครั้งเดียว)
@@ -290,19 +293,40 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         <div ref={host} className="relative w-full overflow-hidden rounded-xl" style={{ height, background: BG3D[light.bg].css }} />
         {tip && <span className="pointer-events-none absolute z-10 whitespace-nowrap rounded-md bg-slate-900/85 px-2 py-0.5 text-xs text-white shadow" style={{ left: tip.x + 12, top: tip.y + 12 }}>{tip.label}</span>}
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <button type="button" onClick={() => setSpin((x) => !x)} className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs ${spin ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:refresh" /> {spin ? t("หยุดหมุน", "Stop") : t("หมุนเอง", "Auto-spin")}</button>
-        <button type="button" onClick={() => view("front")} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">{t("หน้า", "Front")}</button>
-        <button type="button" onClick={() => view("side")} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">{t("ข้าง", "Side")}</button>
-        <button type="button" onClick={() => view("back")} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">{t("หลัง", "Back")}</button>
-        <button type="button" onClick={() => view("iso")} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">{t("เฉียง", "Angle")}</button>
-        <button type="button" onClick={() => zoom(0.85)} aria-label={t("ซูมเข้า", "Zoom in")} className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon name="plus" /></button>
-        <button type="button" onClick={() => zoom(1.15)} aria-label={t("ซูมออก", "Zoom out")} className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon name="minus" /></button>
-        <button type="button" onClick={() => setLp((x) => !x)} aria-expanded={lp} className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs ${lp ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:sun" /> {t("แสง", "Light")}</button>
+      {/* ปุ่มมุมมอง = ไอคอนรูปกระเป๋า + ชื่อ (เจ้าของขอ 2026-12-22 "ทำให้ดูน่าใช้ขึ้น") */}
+      <div className="mt-2 flex flex-wrap items-stretch gap-1">
+        <button type="button" onClick={() => setSpin((x) => !x)} aria-pressed={spin} className={`${vb} ${spin ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:refresh" size={18} /><span>{spin ? t("หยุดหมุน", "Stop") : t("หมุนเอง", "Spin")}</span></button>
+        <span className="mx-0.5 w-px self-stretch bg-slate-200" />
+        {([["front", t("หน้า", "Front")], ["side", t("ข้าง", "Side")], ["back", t("หลัง", "Back")], ["iso", t("เฉียง", "Angle")]] as const).map(([k, lb]) => (
+          <button key={k} type="button" onClick={() => { setSpin(false); setVw(k); view(k); }} aria-pressed={vw === k} className={`${vb} ${vw === k ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><ViewGlyph k={k} /><span>{lb}</span></button>
+        ))}
+        <span className="mx-0.5 w-px self-stretch bg-slate-200" />
+        <button type="button" onClick={() => zoom(0.85)} aria-label={t("ซูมเข้า", "Zoom in")} title={t("ซูมเข้า", "Zoom in")} className="w-9 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon name="plus" /></button>
+        <button type="button" onClick={() => zoom(1.15)} aria-label={t("ซูมออก", "Zoom out")} title={t("ซูมออก", "Zoom out")} className="w-9 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon name="minus" /></button>
+        <button type="button" onClick={() => (onLight ? onLight() : setLp((x) => !x))} aria-expanded={onLight ? !!lightOn : lp} className={`${vb} ${(onLight ? lightOn : lp) ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:sun" size={18} /><span>{t("แสง", "Light")}</span></button>
         {ar && <button type="button" onClick={() => st.current && void startAr(st.current, t("ปิด AR", "Exit AR"), t("หันกล้องไปที่พื้นหรือโต๊ะ แล้วแตะเพื่อวางกระเป๋า", "Point at a floor or table, then tap to place the bag"))} className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs text-emerald-700 hover:bg-emerald-100"><Icon value="i:cube" /> {t("ดู AR (ขนาดจริง)", "View in AR (real size)")}</button>}
       </div>
-      {lp && <LightPanel light={light} onChange={setLight} />}
+      {lp && !onLight && <LightPanel light={light} onChange={setLight} />}
     </div>
+  );
+}
+
+/** แผงแสงตัวเดียวกัน สำหรับวางที่อื่น (แผงขวาตอนเต็มจอ) · ค่าใช้ร่วมทุกจอ 3D ในหน้า */
+export function Light3dPanel() {
+  const [light, setLight] = useLight3d();
+  return <LightPanel light={light} onChange={setLight} />;
+}
+
+/** ภาพย่อมุมมองกระเป๋า (หน้า/ข้าง/หลัง/เฉียง) */
+function ViewGlyph({ k }: { k: "front" | "side" | "back" | "iso" }) {
+  const s = { fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinejoin: "round" as const };
+  return (
+    <svg viewBox="0 0 24 20" width={22} height={18} aria-hidden>
+      {k === "front" && <><path d="M4 8h16l-1.5 10h-13z" {...s} /><path d="M9 8V5.5a3 3 0 0 1 6 0V8" {...s} /></>}
+      {k === "side" && <><path d="M9 8h6l-.8 10H9.8z" {...s} /><path d="M12 8V4.5" {...s} /></>}
+      {k === "back" && <><path d="M4 8h16l-1.5 10h-13z" {...s} strokeDasharray="2 1.6" /><path d="M9 8V5.5a3 3 0 0 1 6 0V8" {...s} /></>}
+      {k === "iso" && <><path d="M3 9l9-3 9 3-1.5 9H4.5z" {...s} /><path d="M12 6v12M3 9l9 3 9-3" {...s} /></>}
+    </svg>
   );
 }
 
