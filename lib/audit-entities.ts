@@ -124,6 +124,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   box_materials:                 E("production", "วัสดุกล่อง (Box Studio)", () => "/misc/box-studio/materials"),
   box_laser_profiles:            E("production", "ค่าเครื่องตัดเลเซอร์ (Box Studio)", () => "/misc/box-studio"),
   box_company_templates:         E("production", "แบบกล่องของบริษัท (Box Studio)", () => "/misc/box-studio"),
+  furniture_designs:             E("production", "ออกแบบเฟอร์นิเจอร์ (Furniture Studio)", (id) => `/misc/furniture-studio?design=${id}`),
   fabric_cut_check:              E("production", "ผลวัดจริงแบบตัดผ้า"),
   brand:                         E("products", "แบรนด์"),
   supplier_items:                E("purchasing", "ราคาซัพพลายเออร์", (id) => `/master/supplier-items?open=${id}`),
