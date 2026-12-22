@@ -144,5 +144,6 @@ export function pickRandom<T>(list: readonly T[], n: number, rnd: () => number =
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a.slice(0, n);
 }
-/** แบบหน้าใส่รหัสครั้งนี้ — สุ่ม · ?look=row|curtain = เจาะแบบไว้ดูตัวอย่าง */
-export const pickLook = (want?: string | null, rnd: () => number = Math.random): GateLook => GATE_LOOKS.find((x) => x === want) ?? pickRandom(GATE_LOOKS, 1, rnd)[0];
+/** แบบหน้าใส่รหัสครั้งนี้ — สุ่มไม่ซ้ำกับครั้งก่อน (last) · ?look=row|curtain = เจาะแบบไว้ดูตัวอย่าง */
+export const pickLook = (want?: string | null, last?: string | null, rnd: () => number = Math.random): GateLook =>
+  GATE_LOOKS.find((x) => x === want) ?? pickRandom(GATE_LOOKS.filter((x) => x !== last), 1, rnd)[0];

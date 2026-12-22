@@ -71,9 +71,11 @@ describe("หน้าใส่รหัส: สุ่มแบบ + สุ่�
     expect(src).toEqual([1, 2, 3, 4, 5]);
   });
   it("สุ่มได้ทั้ง 2 แบบ · ?look= เจาะแบบได้ · ค่าแปลก = สุ่ม", () => {
-    expect(new Set([0, 0.99].map((r) => pickLook(null, () => r)))).toEqual(new Set(["row", "curtain"]));
-    expect(pickLook("curtain", () => 0.99)).toBe("curtain");
+    expect(new Set([0, 0.99].map((r) => pickLook(null, null, () => r)))).toEqual(new Set(["row", "curtain"]));
+    expect(pickLook("curtain", "curtain")).toBe("curtain");
     expect(["row", "curtain"]).toContain(pickLook("xx"));
+    expect(pickLook(null, "curtain")).toBe("row");   // ไม่ซ้ำแบบเดิมสองครั้งติด
+    expect(pickLook(null, "row")).toBe("curtain");
   });
   it("ค่าตั้งผ้า: เอาเฉพาะ id ที่ถูก ไม่ซ้ำ · ว่าง = ทุกผืน", () => {
     const id = "b1fc3a72-8100-4648-bdd4-d590706d94d1";

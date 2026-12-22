@@ -14,11 +14,15 @@ import { imgUrl } from "./shared";
 const ClothStage = dynamic(() => import("./cloth-stage"), { ssr: false });
 export type OutInfo = { state: "off" | "expired" | "login"; label: string; renew_requested: boolean; locked_until: string | null; gate?: GateFabric[] };
 const NONE: GateFabric[] = [];
+/** จำแบบครั้งก่อนในเครื่อง — ครั้งต่อไปได้อีกแบบเสมอ */
+const LOOK_KEY = "lay_gate_look";
+const lastLook = () => { try { return localStorage.getItem(LOOK_KEY); } catch { return null; } };
 const MAIN_BTN = "h-[50px] w-full rounded-lg bg-[#b3202f] px-8 text-base font-semibold text-white hover:bg-[#931825] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#b3202f] disabled:opacity-60";
 
 export function CustomerGate({ base, info, missing, onIn }: { base: string; info: OutInfo | null; missing: string | null; onIn: () => Promise<void> }) {
   const t = useT();
-  const [look] = useState<GateLook>(() => pickLook(typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("look")));
+  const [look] = useState<GateLook>(() => pickLook(typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("look"), lastLook()));
+  useEffect(() => { try { localStorage.setItem(LOOK_KEY, look); } catch { /* ไม่มีที่เก็บ */ } }, [look]);
   // ผ้าชุดแรกที่ได้มา ใช้ตลอดการเปิดครั้งนี้ (โหลดสถานะซ้ำไม่ทำให้ผ้าเปลี่ยนกลางคัน)
   const [fabrics] = useState<GateFabric[]>(() => info?.gate ?? NONE);
   const [still, setStill] = useState(() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
