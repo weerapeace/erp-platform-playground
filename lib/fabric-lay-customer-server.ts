@@ -11,7 +11,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { ruleRecipients } from "@/lib/notify-recipients";
 import {
-  CODE_LEN, MAX_AI_QUOTA, MAX_SHARED_FABRICS, TOUR_KEY, afterFailed, cleanTour, isCodeShape, isCustomCodeShape, isExpired, isLocked, normalizeCode, resolveExpiry, type TourPage,
+  CODE_LEN, GATE_KEY, GATE_SHOW, MAX_AI_QUOTA, MAX_SHARED_FABRICS, TOUR_KEY, afterFailed, cleanGate, cleanTour, isCodeShape, isCustomCodeShape, isExpired, isLocked, normalizeCode, pickRandom, resolveExpiry, type GateFabric, type TourPage,
 } from "@/lib/fabric-lay-customer";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -233,6 +233,23 @@ export async function notifyStaff(admin: Admin, link: LinkRow, event: string, ti
 export async function loadTour(admin: Admin): Promise<TourPage[]> {
   const { data } = await admin.from("fabric_lay_settings").select("value").eq("key", TOUR_KEY).maybeSingle();
   return cleanTour((data?.value as { pages?: unknown } | null)?.pages);
+}
+
+/** ผ้าที่พนักงานเลือกให้โชว์หน้าใส่รหัส (ว่าง = ทุกผืนของร้าน) */
+export async function loadGate(admin: Admin): Promise<{ fabric_ids: string[] }> {
+  const { data, error } = await admin.from("fabric_lay_settings").select("value").eq("key", GATE_KEY).maybeSingle();
+  if (error) throw new Error("โหลดค่าตั้งผ้าหน้าใส่รหัสไม่สำเร็จ");   // ห้ามถือว่า "ว่าง" — ว่างแปลว่าโชว์ทุกผืน
+  return cleanGate(data?.value);
+}
+/** สุ่มผ้าโชว์หน้าใส่รหัส — เฉพาะผ้าของร้าน (ไม่เอาผ้าที่เป็นของลูกค้า) · พัง = [] (หน้ายังใส่รหัสได้) */
+export async function gateFabrics(admin: Admin): Promise<GateFabric[]> {
+  try {
+    const [gate, { data }] = await Promise.all([loadGate(admin),
+      admin.from("fabric_lay_fabrics").select("id,image_key,width_cm,height_cm").eq("is_active", true).is("customer_link_id", null).not("image_key", "is", null).limit(1000)]);
+    const rows = (data ?? []) as (GateFabric & { id: string })[];
+    const pool = gate.fabric_ids.length ? rows.filter((x) => gate.fabric_ids.includes(x.id)) : rows;
+    return pickRandom(pool, GATE_SHOW).map((x) => ({ image_key: x.image_key, width_cm: Number(x.width_cm) || null, height_cm: Number(x.height_cm) || null }));
+  } catch { return []; }
 }
 
 /** ลงประวัติการกระทำของลูกค้า */

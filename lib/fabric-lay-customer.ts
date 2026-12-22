@@ -124,3 +124,25 @@ export function cleanTour(raw: unknown): TourPage[] {
   return out.length ? out : DEFAULT_TOUR;
 }
 export const MAX_SHARED_FABRICS = 100;
+
+// ── หน้าใส่รหัส: ผ้าพลิ้ว 2 แบบ สุ่มแบบ + สุ่มผ้าทุกครั้งที่เปิด (เจ้าของเลือก 2026-12-22) ──
+export const GATE_KEY = "customer_gate";
+/** ผ้าที่ส่งไปโชว์ต่อครั้ง */
+export const GATE_SHOW = 8;
+export type GateLook = "row" | "curtain";
+export const GATE_LOOKS: GateLook[] = ["row", "curtain"];
+/** ผ้าที่หน้าใส่รหัสเห็น — ก่อนใส่รหัส จึงมีแค่รูปกับขนาด (ไม่มีชื่อ/รหัสผ้า) */
+export type GateFabric = { image_key: string; width_cm: number | null; height_cm: number | null };
+/** ผ้าที่พนักงานเลือกให้โชว์ (ว่าง = สุ่มจากผ้าของร้านทุกผืน) */
+export function cleanGate(raw: unknown): { fabric_ids: string[] } {
+  const ids = (raw as { fabric_ids?: unknown } | null)?.fabric_ids;
+  return { fabric_ids: Array.isArray(ids) ? [...new Set(ids.map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, MAX_SHARED_FABRICS) : [] };
+}
+/** สุ่มหยิบ n ชิ้นไม่ซ้ำ */
+export function pickRandom<T>(list: readonly T[], n: number, rnd: () => number = Math.random): T[] {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a.slice(0, n);
+}
+/** แบบหน้าใส่รหัสครั้งนี้ — สุ่ม · ?look=row|curtain = เจาะแบบไว้ดูตัวอย่าง */
+export const pickLook = (want?: string | null, rnd: () => number = Math.random): GateLook => GATE_LOOKS.find((x) => x === want) ?? pickRandom(GATE_LOOKS, 1, rnd)[0];

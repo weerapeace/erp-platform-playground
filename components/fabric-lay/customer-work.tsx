@@ -4,7 +4,8 @@
  *   CustomerWorkModal = ดูงานของลูกค้า 1 ลิงก์ (แผน · ผ้า · รูป AI) — ลิงก์หมดอายุ/ปิดแล้วก็ดูได้
  *     ผ้า: ยกผ้าของร้านให้ลูกค้า (ลูกค้าแก้/ลบได้) ย้อนกลับได้ · ผ้าที่แชร์ (ดูอย่างเดียว) เอาออกได้
  *   TourEditorModal  = แก้หน้า "วิธีใช้" ที่ลูกค้าเห็น (ข้อความไทย/อังกฤษ · รูปประกอบ · เพิ่ม/ลบ/เรียงหน้า · กลับค่าเริ่ม)
- *   API /api/fabric-lay/customer-links/[id]/work · /customer-links/tour
+ *   GateFabricsModal = เลือกผ้าที่สุ่มโชว์หน้าใส่รหัส (ไม่เลือก = สุ่มจากผ้าของร้านทุกผืน)
+ *   API /api/fabric-lay/customer-links/[id]/work · /customer-links/tour · /customer-links/gate
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -157,14 +158,14 @@ function FabricGrid({ title, rows, action }: { title: string; rows: FabricRow[];
 }
 
 /** เลือกผ้าของร้านที่ให้ลูกค้าใช้ (ในป๊อปลิงก์) */
-export function SharedFabricPicker({ fabrics, picked, onChange }: { fabrics: FabricRow[]; picked: string[]; onChange: (ids: string[]) => void }) {
+export function SharedFabricPicker({ fabrics, picked, onChange, label }: { fabrics: FabricRow[]; picked: string[]; onChange: (ids: string[]) => void; /** ข้อความหัวแทนค่าเริ่ม */ label?: string }) {
   const t = useT();
   const [q, setQ] = useState("");
   const shop = fabrics.filter((f) => !f.customer_link_id && f.is_active !== false);
   const shown = shop.filter((f) => !q.trim() || `${f.code} ${f.name}`.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <div>
-      <div className="flex items-center justify-between gap-2"><span className="text-xs text-slate-500">{t(`ผ้าของร้านที่ให้ลูกค้าใช้ (${picked.length}) — ลูกค้าใช้วางแผนได้ แก้/ลบไม่ได้`, `Shop fabrics the customer can use (${picked.length}) — read-only for them`)}</span>
+      <div className="flex items-center justify-between gap-2"><span className="text-xs text-slate-500">{label ?? t(`ผ้าของร้านที่ให้ลูกค้าใช้ (${picked.length}) — ลูกค้าใช้วางแผนได้ แก้/ลบไม่ได้`, `Shop fabrics the customer can use (${picked.length}) — read-only for them`)}</span>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นผ้า", "Search")} className="h-7 w-40 rounded-md border border-slate-200 px-2 text-xs" /></div>
       <div className="mt-1 grid max-h-56 grid-cols-3 gap-1.5 overflow-auto rounded-lg border border-slate-200 p-1.5 sm:grid-cols-5">
         {shown.length === 0 && <div className="col-span-full p-2 text-xs text-slate-400">{t("ไม่พบผ้าในอัลบั้มของร้าน", "No shop fabrics")}</div>}
@@ -273,6 +274,47 @@ export function TourEditorModal({ open, onClose }: { open: boolean; onClose: () 
           ))}
         </div>
       )}
+    </ERPModal>
+  );
+}
+
+/** เลือกผ้าที่สุ่มโชว์ในหน้าใส่รหัส (ใช้ทุกลิงก์ · หน้านั้นเปิดดูได้ก่อนใส่รหัส) */
+export function GateFabricsModal({ open, onClose, fabrics }: { open: boolean; onClose: () => void; fabrics: FabricRow[] }) {
+  const t = useT();
+  const toast = useToast();
+  const [saved, setSaved] = useState<string[] | null>(null);
+  const [ids, setIds] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    setSaved(null); setErr(null);
+    api<{ fabric_ids: string[] }>(`${BASE}/gate`).then((r) => { setSaved(r.fabric_ids); setIds(r.fabric_ids); }, (e) => setErr(e instanceof Error ? e.message : t("โหลดไม่สำเร็จ", "Failed to load")));
+  }, [open, t]);
+  const put = (next: string[]) => api<{ fabric_ids: string[] }>(`${BASE}/gate`, { method: "PUT", json: { fabric_ids: next } });
+  const dirty = !!saved && (saved.length !== ids.length || ids.some((x) => !saved.includes(x)));
+  const save = async () => {
+    if (!saved) return;
+    const before = saved; setBusy(true);
+    try {
+      await put(ids); setSaved(ids); onClose();
+      toast.undo(t("บันทึกผ้าหน้าใส่รหัสแล้ว", "Code page fabrics saved"), async () => { try { await put(before); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); } });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); }
+    setBusy(false);
+  };
+  return (
+    <ERPModal open={open} onClose={onClose} size="lg" defaultExpanded={false} hasUnsavedChanges={dirty} loading={busy}
+      title={t("ผ้าหน้าใส่รหัส", "Code page fabrics")}
+      description={t("ทุกครั้งที่ลูกค้าเปิดลิงก์ ระบบสุ่มแบบหน้าและสุ่มผ้ามาโชว์ · คนที่มีลิงก์เห็นผ้าชุดนี้ได้ก่อนใส่รหัส", "Each visit shows a random look and random fabrics · anyone with the link sees these before entering a code")}
+      footer={<div className="flex w-full items-center justify-between gap-2">
+        <span className="flex gap-1">
+          <button type="button" onClick={() => setIds(fabrics.filter((f) => !f.customer_link_id && f.is_active !== false && f.image_key).map((f) => f.id))} disabled={busy} title={t("แล้วกดผืนที่ไม่อยากโชว์ออก", "Then tap the ones to hide")} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-40">{t("เลือกทุกผืน", "Select all")}</button>
+          <button type="button" onClick={() => setIds([])} disabled={busy || !ids.length} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-40">{t("ล้างที่เลือก", "Clear")}</button>
+        </span>
+        <button type="button" onClick={() => void save()} disabled={busy || !dirty} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">{t("บันทึก", "Save")}</button>
+      </div>}>
+      {err ? <ErrorState title={err} /> : !saved ? <LoadingState /> : <SharedFabricPicker fabrics={fabrics} picked={ids} onChange={setIds}
+        label={ids.length ? t(`สุ่มจาก ${ids.length} ผืนที่เลือก`, `Random from ${ids.length} chosen`) : t("ยังไม่เลือก = สุ่มจากผ้าของร้านทุกผืน", "None chosen = random from all shop fabrics")} />}
     </ERPModal>
   );
 }

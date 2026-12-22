@@ -2,7 +2,7 @@
 /**
  * ✂️ โหมดลูกค้าวางผ้า — หน้าที่ลูกค้าเห็น (/lay/<slug>) · เจ้าของเลือก 2026-12-10
  *   ใส่รหัส (ใช้ครั้งเดียว) → เข้าแล้วเห็นแค่ 2 แท็บ: อัลบั้มผ้า · แผนวาง  (ไม่มีเมนู/ลิงก์ไปหน้าอื่นของ ERP)
- *   รหัสหมดอายุ/ลิงก์ปิด → หน้าแจ้ง + ปุ่ม "ขอรหัสใหม่" (แจ้งพนักงานทางกระดิ่ง)
+ *   หน้าใส่รหัส / รหัสหมดอายุ / ลิงก์ปิด = customer-gate.tsx (ผ้าพลิ้ว สุ่ม 2 แบบ)
  *   ผ้า: เพิ่ม/แก้/ลบ (ถังขยะ ย้อนกลับได้) ด้วยป๊อปผ้าตัวเดียวกับพนักงาน (ถ่ายรูป + จิ้ม 4 มุมดัดตรง + ขนาดจริง)
  *   API /api/lay/<slug>/* (คุกกี้ลิงก์) · กติกา lib/fabric-lay-customer.ts
  */
@@ -16,10 +16,10 @@ import { BAG_COLORS, FABRIC_TONES, MAX_BAGS, fabricTone, newId, sizeTabs, type F
 import { FabricModal } from "./fabric-modal";
 import { PlanEditor } from "./plan-editor";
 import { HardwareEditor, avgImageColor } from "./fill-editor";
+import { CustomerGate, type OutInfo } from "./customer-gate";
 import type { TourPage } from "@/lib/fabric-lay-customer";
 import { api, bagImgUrl, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow, type PlanRow } from "./shared";
 
-type OutInfo = { state: "off" | "expired" | "login"; label: string; renew_requested: boolean; locked_until: string | null };
 type InInfo = { state: "in"; label: string; label_en: string | null; expires_at: string; ai_quota: number; ai_used: number; pattern_count: number; tour?: TourPage[] };
 type Info = OutInfo | InInfo;
 
@@ -33,11 +33,12 @@ export function CustomerLayPage({ slug }: { slug: string }) {
       const r = await fetch(base, { credentials: "same-origin", cache: "no-store" });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setMissing(j.error || t("ไม่พบลิงก์นี้", "Link not found")); return; }
-      setInfo(j.data as Info);
+      setMissing(null); setInfo(j.data as Info);
     } catch { setMissing(t("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง", "Can't connect, please try again")); }
   }, [base, t]);
   useEffect(() => { void load(); }, [load]);
 
+  if (missing || (info && info.state !== "in")) return <CustomerGate base={base} info={info && info.state !== "in" ? info : null} missing={missing} onIn={load} />;
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
@@ -45,87 +46,14 @@ export function CustomerLayPage({ slug }: { slug: string }) {
           <Icon value="i:scissors" className="text-indigo-600" />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold text-slate-900">{t("วางแบบกระเป๋าบนผ้า", "Bag layout on fabric")}</div>
-            {info && <div className="truncate text-xs text-slate-500">{info.state === "in" ? t(info.label, info.label_en || info.label) : info.label}</div>}
+            {info && <div className="truncate text-xs text-slate-500">{t(info.label, info.label_en || info.label)}</div>}
           </div>
           <LangToggle />
         </div>
       </header>
-      {missing ? <Centered icon="i:link" title={missing} />
-        : !info ? <div className="p-8"><LoadingState /></div>
-        : info.state === "login" ? <CodeGate base={base} info={info} onIn={() => void load()} />
-        : info.state === "in" ? <Inside base={base} info={info} onOut={() => void load()} />
-        : <Expired base={base} info={info} />}
+      {!info ? <div className="p-8"><LoadingState /></div> : <Inside base={base} info={info} onOut={() => void load()} />}
     </div>
   );
-}
-
-function Centered({ icon, title, children }: { icon: string; title: string; children?: React.ReactNode }) {
-  return (
-    <div className="mx-auto mt-10 max-w-sm px-4">
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
-        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600"><Icon value={icon} size={22} /></div>
-        <h1 className="text-base font-semibold text-slate-900">{title}</h1>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function CodeGate({ base, info, onIn }: { base: string; info: OutInfo; onIn: () => void }) {
-  const t = useT();
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(info.locked_until ? t("ใส่รหัสผิดหลายครั้ง รอสักครู่แล้วลองใหม่", "Too many wrong tries — wait a moment") : "");
-  const submit = async () => {
-    const c = code.trim();
-    if (c.length < 4) { setErr(t("ใส่รหัสที่ได้จากพนักงาน", "Enter the code you received")); return; }
-    setBusy(true); setErr("");
-    try {
-      const r = await fetch(base, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: c }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) { setErr(j.error || t("เข้าใช้งานไม่สำเร็จ", "Sign-in failed")); setCode(""); }
-      else onIn();
-    } catch { setErr(t("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง", "Can't connect, please try again")); }
-    setBusy(false);
-  };
-  return (
-    <Centered icon="i:lock" title={t("ใส่รหัสเข้าใช้งาน", "Enter your access code")}>
-      <p className="mt-1 text-sm text-slate-500">{t(`สำหรับ ${info.label} · รหัสใช้ได้ครั้งเดียว เครื่องนี้จะจำไว้จนรหัสหมดอายุ`, `For ${info.label} · the code works once; this device stays signed in until it expires`)}</p>
-      <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12))} onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
-        inputMode="text" autoComplete="one-time-code" autoFocus placeholder="••••••"
-        className="mt-4 h-14 w-full rounded-xl border border-slate-300 text-center font-mono text-2xl tracking-[0.4em] focus:border-indigo-500 focus:outline-none" />
-      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
-      <button type="button" onClick={() => void submit()} disabled={busy} className="mt-4 h-11 w-full rounded-xl bg-indigo-600 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{busy ? t("กำลังตรวจ…", "Checking…") : t("เข้าใช้งาน", "Continue")}</button>
-      <RenewButton base={base} requested={info.renew_requested} quiet />
-    </Centered>
-  );
-}
-
-function Expired({ base, info }: { base: string; info: OutInfo }) {
-  const t = useT();
-  return (
-    <Centered icon={info.state === "off" ? "i:lock" : "i:clock"} title={info.state === "off" ? t("ลิงก์นี้ถูกปิดแล้ว", "This link has been closed") : t("รหัสหมดอายุแล้ว", "Your code has expired")}>
-      <p className="mt-1 text-sm text-slate-500">{info.state === "off"
-        ? t("ติดต่อพนักงานทาง LINE เพื่อขอลิงก์ใหม่", "Contact our staff on LINE for a new link")
-        : t("ขอรหัสใหม่ได้เลย — ผ้าและแผนที่ทำไว้ยังอยู่ครบ", "Ask for a new code — your fabrics and plans are kept")}</p>
-      {info.state === "expired" && <RenewButton base={base} requested={info.renew_requested} />}
-    </Centered>
-  );
-}
-
-function RenewButton({ base, requested, quiet }: { base: string; requested: boolean; quiet?: boolean }) {
-  const t = useT();
-  const [sent, setSent] = useState(requested);
-  const [busy, setBusy] = useState(false);
-  const ask = async () => {
-    setBusy(true);
-    try { const r = await fetch(`${base}/renew`, { method: "POST", credentials: "same-origin" }); if (r.ok) setSent(true); } catch { /* เงียบ */ }
-    setBusy(false);
-  };
-  if (sent) return <p className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{t("ส่งคำขอแล้ว — พนักงานจะส่งรหัสใหม่ให้ทาง LINE", "Request sent — staff will send a new code on LINE")}</p>;
-  return quiet
-    ? <button type="button" onClick={() => void ask()} disabled={busy} className="mt-3 text-sm text-indigo-700 hover:underline disabled:opacity-50">{t("รหัสใช้ไม่ได้? ขอรหัสใหม่ทาง LINE", "Code not working? Ask for a new one")}</button>
-    : <button type="button" onClick={() => void ask()} disabled={busy} className="mt-4 h-11 w-full rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{t("ขอรหัสใหม่ทาง LINE", "Ask for a new code on LINE")}</button>;
 }
 
 type Tab = "fabrics" | "plans";

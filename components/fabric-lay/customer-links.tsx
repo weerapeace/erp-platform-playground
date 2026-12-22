@@ -17,7 +17,7 @@ import { useT } from "@/components/i18n";
 import { absoluteUrl } from "@/lib/app-url";
 import { EXPIRE_PRESETS, LINK_STATUS_LABEL, MAX_AI_QUOTA, linkStatus, shareText, type ExpirePreset } from "@/lib/fabric-lay-customer";
 import { API, api, thaiDate, type FabricRow, type PatternRow } from "./shared";
-import { CustomerWorkModal, SharedFabricPicker, TourEditorModal } from "./customer-work";
+import { CustomerWorkModal, GateFabricsModal, SharedFabricPicker, TourEditorModal } from "./customer-work";
 
 const BASE = `${API}/customer-links`;
 
@@ -63,6 +63,7 @@ export function CustomerLinks() {
   const [fabrics, setFabrics] = useState<FabricRow[]>([]);
   const [work, setWork] = useState<string | null>(null);
   const [tourEdit, setTourEdit] = useState(false);
+  const [gateEdit, setGateEdit] = useState(false);
 
   const load = useCallback(async () => {
     setErr(null); setRows(null);
@@ -129,6 +130,7 @@ export function CustomerLinks() {
           "Send the link + code to a customer → they add their own fabrics and plan bags (only these 2 pages, nothing else in the system) · the code works once; the device stays signed in until expiry")}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2">
+        {canEdit && <button type="button" onClick={() => setGateEdit(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:lock" /> {t("ผ้าหน้าใส่รหัส", "Code page fabrics")}</button>}
         <button type="button" onClick={() => setTourEdit(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:photo" /> {t("รูปวิธีใช้", "How-to pictures")}</button>
         <button type="button" onClick={() => setTrash((x) => !x)} className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm ${trash ? "border-red-200 bg-red-50 text-red-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon name="trash" /> {trash ? t("กลับไปลิงก์ที่เปิดอยู่", "Back to open links") : t("ลิงก์ที่ปิดแล้ว", "Closed links")}</button>
         {canEdit && !trash && <button type="button" onClick={() => setEdit("new")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="add" /> {t("สร้างลิงก์ลูกค้า", "New customer link")}</button>}
@@ -144,6 +146,7 @@ export function CustomerLinks() {
       <NewCodeModal link={newCode} onClose={() => setNewCode(null)} onDone={(l, code) => { setNewCode(null); void load(); setReveal({ link: l, code }); }} />
       <RevealModal data={reveal} onClose={() => setReveal(null)} />
       <CustomerWorkModal linkId={work} shopFabrics={fabrics} canEdit={canEdit} onClose={() => setWork(null)} onChanged={() => { void load(); loadFabrics(); }} />
+      <GateFabricsModal open={gateEdit} onClose={() => setGateEdit(false)} fabrics={fabrics} />
       <TourEditorModal open={tourEdit} onClose={() => setTourEdit(false)} />
     </div>
   );

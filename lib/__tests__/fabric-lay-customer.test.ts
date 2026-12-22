@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterFailed, aiLeft, isCustomCodeShape, isExpired, linkStatus, normalizeCode, resolveExpiry } from "@/lib/fabric-lay-customer";
+import { afterFailed, aiLeft, cleanGate, isCustomCodeShape, isExpired, linkStatus, normalizeCode, pickLook, pickRandom, resolveExpiry } from "@/lib/fabric-lay-customer";
 
 const NOW = Date.UTC(2026, 11, 10, 8, 0);
 describe("โหมดลูกค้า วางผ้า", () => {
@@ -58,5 +58,26 @@ describe("หน้าวิธีใช้ลูกค้า (cleanTour)", () =
     expect(r[0].image).toBe("fabric-lay/tour/a.jpg");
     expect(r[1].image).toBeNull();
     expect(r[1].id).not.toBe("a");
+  });
+});
+
+describe("หน้าใส่รหัส: สุ่มแบบ + สุ่มผ้า", () => {
+  it("สุ่มผ้าไม่ซ้ำ ไม่เกินที่มี ไม่แก้ของเดิม", () => {
+    const src = [1, 2, 3, 4, 5];
+    const got = pickRandom(src, 3);
+    expect(new Set(got).size).toBe(3);
+    expect(got.every((x) => src.includes(x))).toBe(true);
+    expect(pickRandom([1, 2], 8)).toHaveLength(2);
+    expect(src).toEqual([1, 2, 3, 4, 5]);
+  });
+  it("สุ่มได้ทั้ง 2 แบบ · ?look= เจาะแบบได้ · ค่าแปลก = สุ่ม", () => {
+    expect(new Set([0, 0.99].map((r) => pickLook(null, () => r)))).toEqual(new Set(["row", "curtain"]));
+    expect(pickLook("curtain", () => 0.99)).toBe("curtain");
+    expect(["row", "curtain"]).toContain(pickLook("xx"));
+  });
+  it("ค่าตั้งผ้า: เอาเฉพาะ id ที่ถูก ไม่ซ้ำ · ว่าง = ทุกผืน", () => {
+    const id = "b1fc3a72-8100-4648-bdd4-d590706d94d1";
+    expect(cleanGate({ fabric_ids: [id, id, "x"] })).toEqual({ fabric_ids: [id] });
+    expect(cleanGate(null)).toEqual({ fabric_ids: [] });
   });
 });
