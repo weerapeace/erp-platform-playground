@@ -279,9 +279,16 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
     return () => clearInterval(tm);
   }, [alt]);
   useEffect(() => {
-    const s = st.current; if (!s) return;
     const want = altOn && !!alt?.length ? 1 : 0;
-    if (want !== s.mixTo) { s.mixTo = want; s.mixT = performance.now(); s.dirty = true; }
+    const go = () => {
+      const s = st.current; if (!s) return false;
+      if (want !== s.mixTo) { s.mixTo = want; s.mixT = performance.now(); s.dirty = true; }
+      return true;
+    };
+    // กดเปิดก่อนเวที 3D พร้อม → รอแล้วค่อยเปิด (ไม่งั้นปุ่มเปลี่ยนแต่ภาพไม่เปิด)
+    if (go()) return undefined;
+    const tm = setInterval(() => { if (go()) clearInterval(tm); }, 60);
+    return () => clearInterval(tm);
   }, [altOn, alt]);
 
   const zoom = (k: number) => { const s = st.current; if (!s) return; s.dist = Math.max(s.minD, Math.min(s.maxD, s.dist * k)); s.dirty = true; };
