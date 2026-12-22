@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { loadThree, type Three } from "@/lib/three-loader";
+import { creasedMesh } from "@/lib/mesh-simplify";
 import { BG3D, DEFAULT_LIGHT, DEFAULT_MAT, LIGHT_PRESETS, cleanLight, kelvinRgb, turnUv, type Bg3d, type Light3d, type Mat3d } from "@/lib/fabric-lay-3d";
 
 // ค่าแสงร่วมทุกจอ 3D ในหน้า · จำในเครื่อง
@@ -67,10 +68,11 @@ export type Bag3dLive = {
   onPin: (p: [number, number, number]) => void; onGrab: (p: [number, number, number]) => boolean; onMove: (p: [number, number, number]) => void; onDrop: () => void;
 };
 
-export function Bag3DView({ live, parts, height = 320, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
+export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
   /** โมเดลตอนเปิดกระเป๋า (โหลดเมื่อกดครั้งแรก) · altOn = กำลังโชว์ตอนเปิด · onAlt ส่งมา = มีปุ่ม "เปิด/ปิดกระเป๋า" (ค่อย ๆ เปลี่ยนภาพ ~0.5 วิ) */
   alt?: Bag3dPart[] | null; altOn?: boolean; onAlt?: () => void;
   /** ภาพขยับสด (หน้าต่างทิ้งตัว) */ live?: Bag3dLive | null;
+  /** ความสูงรวมปุ่ม (ปุ่มขึ้น 2 แถวเมื่อไหร่ ภาพหดให้เอง) · ใส่แล้วไม่ใช้ height */ total?: number;
   parts: Bag3dPart[]; height?: number; onApi?: (a: Bag3dApi | null) => void; onPick?: (key: string) => void; className?: string;
   /** ส่งมา = ปุ่ม "แสง" เปิดแผงแสงที่อื่น (เช่น แผงขวาตอนเต็มจอ) แทนแผงใต้โมเดล */ onLight?: () => void; lightOn?: boolean;
 }) {
@@ -261,7 +263,7 @@ export function Bag3DView({ live, parts, height = 320, onApi, onPick, className 
       const s = st.current; if (!s) return;
       const T = s.T, g = s.group;
       disposeGroup(g);
-      const hot = [...addParts(T, g, parts), ...(s.hotAlt ?? [])];
+      const hot = [...addParts(T, g, parts, !!liveRef.current), ...(s.hotAlt ?? [])];
       s.hotMain = hot.slice(0, hot.length - (s.hotAlt?.length ?? 0));
       if (s.mix > 0) fadeTo(g, 1 - s.mix);
       const hotKey = parts.filter((p) => p.hot).map((p) => p.key).join(",");
@@ -333,9 +335,9 @@ export function Bag3DView({ live, parts, height = 320, onApi, onPick, className 
 
   if (err) return <div className={`flex items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500 ${className}`} style={{ height }}>{t("เปิดภาพ 3D ไม่ได้ในเครื่องนี้", "3D can't open on this device")}</div>;
   return (
-    <div className={className}>
-      <div className="relative">
-        <div ref={host} className="relative w-full overflow-hidden rounded-xl" style={{ height, background: BG3D[light.bg].css }} />
+    <div className={total ? `flex flex-col ${className}` : className} style={total ? { height: Math.max(230, total) } : undefined}>
+      <div className={total ? "relative min-h-[160px] flex-1" : "relative"}>
+        <div ref={host} className={`${total ? "absolute inset-0" : "relative w-full"} overflow-hidden rounded-xl`} style={{ ...(total ? {} : { height }), background: BG3D[light.bg].css }} />
         {tip && <span className="pointer-events-none absolute z-10 whitespace-nowrap rounded-md bg-slate-900/85 px-2 py-0.5 text-xs text-white shadow" style={{ left: tip.x + 12, top: tip.y + 12 }}>{tip.label}</span>}
       </div>
       {/* ปุ่มมุมมอง = ไอคอนรูปกระเป๋า + ชื่อ (เจ้าของขอ 2026-12-22 "ทำให้ดูน่าใช้ขึ้น") */}
@@ -368,8 +370,41 @@ function fadeTo(g: any, o: number) {
   }
 }
 
+let studio: any = null;
+/** แสงสตูดิโอจำลองให้โลหะสะท้อน (วาดเอง 256×128 ไม่ต้องโหลดไฟล์) — ไม่มี = ทอง/เงินออกมาดำ */
+function studioEnv(T: any): any {
+  if (studio) return studio;
+  const c = document.createElement("canvas"); c.width = 256; c.height = 128;
+  const x = c.getContext("2d")!, g = x.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0, "#ffffff"); g.addColorStop(0.42, "#c9ccd1"); g.addColorStop(0.55, "#85888e"); g.addColorStop(1, "#4b4d52");
+  x.fillStyle = g; x.fillRect(0, 0, 256, 128);
+  x.fillStyle = "#ffffff"; for (const px of [22, 108, 194]) x.fillRect(px, 22, 40, 34);   // ซอฟต์บ็อกซ์รอบตัว
+  x.fillStyle = "#3a3c40"; for (const px of [78, 164, 248]) x.fillRect(px, 30, 6, 60);   // แถบเข้ม = ขอบโลหะดูคม
+  studio = new T.CanvasTexture(c); studio.mapping = T.EquirectangularReflectionMapping; studio.encoding = T.sRGBEncoding;
+  return studio;
+}
+let snapR: any = null;   // ตัววาดรูปเล็ก ใช้ร่วมทุกใบ (เบราว์เซอร์จำกัดจำนวนจอ 3D)
+/** ถ่ายรูปเล็ก (จัตุรัส พื้นใส) ของกระเป๋าโดยไม่ต้องเปิดจอ 3D · มุมเฉียง · แสงมาตรฐาน */
+export async function snapParts(parts: Bag3dPart[], px = 160): Promise<string | null> {
+  const T = await loadThree() as Three;
+  if (!snapR) { snapR = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); snapR.setPixelRatio(1); snapR.setSize(px, px, false); snapR.outputEncoding = T.sRGBEncoding; }
+  const scene = new T.Scene(), g = new T.Group(); scene.add(g);
+  try {
+    addParts(T, g, parts);
+    const box = new T.Box3().setFromObject(g); if (box.isEmpty()) return null;
+    const c = box.getCenter(new T.Vector3()), r = Math.max(1, box.getSize(new T.Vector3()).length() / 2);
+    const cam = new T.PerspectiveCamera(32, 1, r / 50, r * 50), [yaw, pitch] = VIEWS.iso, d = (r / Math.sin((32 * Math.PI) / 360)) * 0.9;
+    cam.position.set(c.x + Math.sin(yaw) * Math.cos(pitch) * d, c.y + Math.sin(pitch) * d, c.z + Math.cos(yaw) * Math.cos(pitch) * d); cam.lookAt(c);
+    scene.add(new T.HemisphereLight(0xffffff, 0x8a8a8a, 0.55));
+    const sun = new T.DirectionalLight(0xffffff, 0.6); sun.position.copy(cam.position).add(new T.Vector3(0, r * 2, 0)); sun.target.position.copy(c); scene.add(sun); scene.add(sun.target);
+    snapR.render(scene, cam);
+    return snapR.domElement.toDataURL("image/png");
+  } finally { disposeGroup(g); }
+}
+
 /** ใส่ชิ้นลงกลุ่ม 3D · คืนวัสดุของชิ้นที่เลือก (กะพริบ) */
-function addParts(T: any, g: any, parts: Bag3dPart[]): any[] {
+/** moving = ภาพขยับสด (ทิ้งตัว): ทุกชิ้นต้องอ่านตำแหน่งจาก p.pos ตรง ๆ — อะไหล่มุมคมใช้สำเนา จะลอยค้างไม่ตามกระเป๋า */
+function addParts(T: any, g: any, parts: Bag3dPart[], moving = false): any[] {
   const hot: any[] = [];
   // จุดกลางกระเป๋า — ใช้ดูว่าผิวไหนหันออกนอก (ด้านในใส่ผ้าซับ)
   let cx = 0, cy = 0, cz = 0, cn = 0;
@@ -379,14 +414,16 @@ function addParts(T: any, g: any, parts: Bag3dPart[]): any[] {
     const geo = new T.BufferGeometry();
     geo.setAttribute("position", new T.BufferAttribute(p.pos, 3));
     geo.setAttribute("uv", new T.BufferAttribute(turnUv(p.uv, p.rot ?? 0, !!p.flip), 2));
-    geo.setIndex(new T.BufferAttribute(p.idx, 1));
-    geo.computeVertexNormals();
+    if (p.hw && !moving) {   // อะไหล่ = สีล้วน: มุมคม ผิวโค้งเนียน
+      const c = creasedMesh(p.pos, p.idx);
+      geo.deleteAttribute("uv"); geo.setAttribute("position", new T.BufferAttribute(c.pos, 3)); geo.setAttribute("normal", new T.BufferAttribute(c.normal, 3));
+    } else { geo.setIndex(new T.BufferAttribute(p.idx, 1)); geo.computeVertexNormals(); }
     let map = null;
     if (p.tex) { map = new T.CanvasTexture(p.tex); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = 4; }
     const mt: Mat3d = p.mat ?? DEFAULT_MAT;
     const col = map ? new T.Color(0xffffff) : new T.Color(p.color || "#d4d4d8");
     if (mt.bright !== 1) col.multiplyScalar(mt.bright);
-    const mat = new T.MeshStandardMaterial({ map, color: col, roughness: mt.rough, metalness: mt.metal, side: p.oneSide ? T.FrontSide : T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
+    const mat = new T.MeshStandardMaterial({ map, color: col, roughness: mt.rough, metalness: mt.metal, side: p.oneSide ? T.FrontSide : T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.hw ? { envMap: studioEnv(T), envMapIntensity: 0.9 } : {}), ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
     const m = new T.Mesh(geo, mat); m.userData.key = p.key; m.castShadow = true;
     if (p.hot) hot.push(mat);
     if (p.inner && p.idx.length >= 3) {

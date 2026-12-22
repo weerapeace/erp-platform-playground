@@ -21,7 +21,7 @@ import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { letterOf, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
-import { MESH_FABRIC, MODEL3D_ACCEPT, meshFill, meshPiece, meshTwins, pieceSewArea, rematchByShape, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
+import { MESH_FABRIC, MODEL3D_ACCEPT, keepMatches, meshFill, meshPiece, meshTwins, pieceSewArea, rematchByShape, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
 import { Bag3DView, type Bag3dPart } from "./bag-3d";
 import { bagParts, defaultMeshLook, importClo, loadShapes, type MeshLook } from "./bag3d-build";
 import { SelectModeBar, useSelectMode } from "@/components/select-mode";
@@ -56,6 +56,7 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
     try {
       const m = await importClo(f, pieces, upload, t, model);
       const { open: _old, ...base } = m; void _old;
+      base.meshes = keepMatches(model.open?.meshes, base.meshes) ?? base.meshes;
       const n = base.meshes.filter((x) => x.piece).length;
       onChange({ ...model, open: base }, t(`อัปโมเดลตอนเปิดแล้ว · จับคู่ชิ้นได้ ${n}/${base.meshes.length}`, `Open-bag model added · matched ${n}/${base.meshes.length} pieces`));
       setOpenO(true);
@@ -68,6 +69,7 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
     setBusy(true);
     try {
       const m = await importClo(f, pieces, upload, t);
+      m.meshes = keepMatches(model?.meshes, m.meshes) ?? m.meshes;
       const n = m.meshes.filter((x) => x.piece).length;
       onChange(model?.open ? { ...m, open: model.open } : m, t(`อัปโมเดล 3D แล้ว · จับคู่ชิ้นได้ ${n}/${m.meshes.length}`, `3D model added · matched ${n}/${m.meshes.length} pieces`));
       setOpen(true);

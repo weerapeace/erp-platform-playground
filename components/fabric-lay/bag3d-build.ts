@@ -115,12 +115,29 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
   return { parts, real: false };
 }
 
+/** ตัดรูปผ้า/วัสดุออกจาก .glb ก่อนอ่าน (ใช้แค่รูปทรง) — ไม่ต้องแกะรูปหลายสิบ MB · รูปแบบไม่ตรง = คืนตัวเดิม */
+function glbShapeOnly(buf: ArrayBuffer): ArrayBuffer {
+  try {
+    const v = new DataView(buf);
+    if (v.getUint32(0, true) !== 0x46546c67 || v.getUint32(16, true) !== 0x4e4f534a) return buf;
+    const len = v.getUint32(12, true), j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, len))) as { images?: unknown; textures?: unknown; materials?: unknown; samplers?: unknown; meshes?: { primitives?: { material?: number }[] }[] };
+    delete j.images; delete j.textures; delete j.materials; delete j.samplers;
+    for (const m of j.meshes ?? []) for (const p of m.primitives ?? []) delete p.material;
+    let s = JSON.stringify(j); let u = new TextEncoder().encode(s);
+    if (u.length % 4) { s += " ".repeat(4 - (u.length % 4)); u = new TextEncoder().encode(s); }
+    const rest = new Uint8Array(buf, 20 + len), out = new Uint8Array(20 + u.length + rest.length), o = new DataView(out.buffer);
+    out.set(new Uint8Array(buf, 0, 20)); out.set(u, 20); out.set(rest, 20 + u.length);
+    o.setUint32(8, out.length, true); o.setUint32(12, u.length, true);
+    return out.buffer;
+  } catch { return buf; }
+}
+
 /** อ่าน .glb จาก CLO3D → อัปไฟล์รูปทรง → ค่า Lay3d (pieces = ชิ้นของไซส์แรก) */
 /** base = โมเดลตอนปิด (ตอนอัปโมเดลตอนเปิด) → ชิ้นที่ตรงกันใช้คู่เดิม */
 export async function importClo(file: File, pieces: LayPiece[], upload: (blob: Blob, name: string) => Promise<string>, th: (a: string, b: string) => string, base?: Lay3d | null): Promise<Lay3d> {
   if (file.size > 300 * 1024 * 1024) throw new Error(th("ไฟล์ใหญ่เกิน 300MB — ตอนส่งออกจาก CLO ลดความละเอียด (Particle distance) ก่อน", "File over 300MB — lower the detail when exporting from CLO"));
   const T = await loadGltfLoader();
-  const buf = await file.arrayBuffer();
+  const buf = glbShapeOnly(await file.arrayBuffer());
   const gltf: { scene: { updateMatrixWorld: (b: boolean) => void; traverse: (f: (o: unknown) => void) => void } } = await new Promise((res, rej) => new T.GLTFLoader().parse(buf, "", res, (e: unknown) => rej(e)));
   gltf.scene.updateMatrixWorld(true);
   type M = { name: string; pos: Float32Array; uv: Float32Array | null; idx: Uint32Array; area: number };

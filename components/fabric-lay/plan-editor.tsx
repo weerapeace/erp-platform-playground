@@ -42,6 +42,7 @@ import { AiCopyModal } from "./ai-copy-modal";
 import { MockupModal, type MockPage } from "./mockup-modal";
 import { Bag3dModal, type Bag3dBuild } from "./bag3d-modal";
 import { ModelPanel, ModelPickPanel, PlainPanel, type ModelPick } from "./customer-panels";
+import { BagStrip, useBagShots } from "./bag-strip";
 import { buildRealBag3d, loadFabric3d, placedTexture } from "./bag3d-real";
 import { FillCapsules } from "./fill-editor";
 
@@ -271,19 +272,34 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       if (need.length) more = await api<Pattern[]>(`${base}/patterns?ids=${need.join(",")}&full=1`);
       const next = { ...patterns, ...Object.fromEntries(more.map((p) => [p.id, { ...p, pieces: withAutoNames(p.pieces ?? []) }])) };
       setPatterns(next);
+      const free = MAX_BAGS - doc.bags.length;
+      if (free <= 0) { toast.warning(t(`แผนหนึ่งใส่ได้ไม่เกิน ${MAX_BAGS} ใบ`, `A plan holds up to ${MAX_BAGS} bags`)); return; }
+      const add = rows.slice(0, free), firstKey = newId("b");
       apply((d) => {
         const bags = [...d.bags];
-        for (const r of rows) {
-          if (bags.length >= 12) break;
+        for (const [i, r] of add.entries()) {
           const multi = (r.row.sizes?.length ?? 0) > 1;
-          const bag: LayBag = { key: newId("b"), pattern_id: r.row.id, label: `${t("ใบที่", "Bag")} ${bags.length + 1}${multi ? ` · ${sizeName(r.row.sizes, r.size)}` : ""}`, color: BAG_COLORS[bags.length % BAG_COLORS.length] };
+          const bag: LayBag = { key: i ? newId("b") : firstKey, pattern_id: r.row.id, label: `${t("ใบที่", "Bag")} ${nextBagNo(bags)}${multi ? ` · ${sizeName(r.row.sizes, r.size)}` : ""}`, color: BAG_COLORS[bags.length % BAG_COLORS.length] };
           if (r.size) bag.size = r.size;
           bags.push(bag);
         }
         return { ...d, bags };
       });
-      toast.success(`เพิ่ม ${rows.length} ใบแล้ว — กด "วางชิ้นที่ขาด" ให้ระบบวางลงที่ว่าง`);
+      setSel(null); setModelPick(null); setCurBag(firstKey);
+      toast.undo(t(`เพิ่ม ${add.length} ใบแล้ว — กด “วางที่ขาดทั้งหมด” ให้ระบบวางลงที่ว่าง`, `Added ${add.length} — press “Place all missing” to lay the pieces`), () => keyRef.current.undo());
+      if (add.length < rows.length) toast.warning(t(`แผนหนึ่งใส่ได้ไม่เกิน ${MAX_BAGS} ใบ — เพิ่มให้ ${add.length} ใบ`, `A plan holds up to ${MAX_BAGS} bags — added ${add.length}`));
     } catch (e) { toast.error(e instanceof Error ? e.message : t("เพิ่มไม่สำเร็จ", "Failed to add")); }
+  };
+  /** ทำซ้ำใบ: แบบ ไซส์ สี อะไหล่ เดิม · ชิ้นยังไม่วาง · ไม่เอารูป AI/รูปถ่ายของใบเดิมมา */
+  const duplicateBag = (key: string) => {
+    const src = doc?.bags.find((x) => x.key === key); if (!doc || !src) return;
+    if (doc.bags.length >= MAX_BAGS) { toast.warning(t(`แผนหนึ่งใส่ได้ไม่เกิน ${MAX_BAGS} ใบ`, `A plan holds up to ${MAX_BAGS} bags`)); return; }
+    const p = patterns[src.pattern_id], multi = (p?.sizes?.length ?? 0) > 1;
+    const { results: _r, print_ai: _a, print3d: _p, snap3d: _s, ...rest } = structuredClone(src);
+    const bag: LayBag = { ...rest, key: newId("b"), label: `${t("ใบที่", "Bag")} ${nextBagNo(doc.bags)}${multi ? ` · ${sizeName(p?.sizes, src.size)}` : ""}`, color: BAG_COLORS[doc.bags.length % BAG_COLORS.length] };
+    apply((d) => ({ ...d, bags: [...d.bags, bag] }));
+    setSel(null); setModelPick(null); setCurBag(bag.key);
+    toast.undo(t(`ทำซ้ำ ${src.label} เป็น ${bag.label} แล้ว`, `Copied ${src.label} to ${bag.label}`), () => keyRef.current.undo());
   };
   /** เปลี่ยนไซส์ของใบ → ชิ้นที่วางไว้ของไซส์เดิมเอาออก (ย้อนกลับได้) · ป้ายท้ายชื่อเปลี่ยนตาม */
   const changeBagSize = (b: LayBag, size: string) => {
@@ -665,6 +681,17 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   /** เต็มจอบนจอกว้าง = แบบ A (แถบข้าง) */
   const fsDock = fsStage.on && wide;
   const trayItems = (status ?? []).flatMap((st) => st.missing.filter((m) => inLayer(m.piece)).map((m) => ({ bag: st.bag, m, label: `${m.piece.name}${m.piece.count > 1 ? ` ${m.copy + 1}` : ""}` })));
+  /** แถวรูปกระเป๋า (2026-12-22): รูปเล็กสีจริงจาก 3D · อยู่ใต้โมเดล · เต็มจอแบบเห็นผ้าอย่างเดียว/มือถือ = อยู่เหนือผ้า */
+  const showStrip = two || fsStage.on;
+  const shotItems = useMemo(() => (showStrip ? (doc?.bags ?? []).map((b) => ({ bag: b, sig: JSON.stringify([placed.filter((x) => x.bag.key === b.key).map((x) => [x.item.piece, x.item.copy, x.m]), b.fills, b.groups, b.hardware, b.size, b.splits, !!patterns[b.pattern_id]]) })) : []), [showStrip, doc?.bags, placed, patterns]);
+  const shots = useBagShots(shotItems, (b) => build3d(b), showStrip && !!fabric);
+  const bagStrip = (dark = false, className = "") => (
+    <BagStrip dark={dark} className={className} current={(doc?.bags.find((x) => x.key === curBag) ?? doc?.bags[0])?.key ?? null}
+      items={status.map((s) => ({ key: s.bag.key, label: s.bag.label, color: s.bag.color, need: s.need, placed: s.placed, image: shots[s.bag.key] ?? (bagImgUrl(patterns[s.bag.pattern_id]?.bag_image, 160) || null) }))}
+      onPick={(k) => { setSel(null); setModelPick(null); setCurBag(k); }}
+      onAdd={editable ? () => setAddBag(true) : undefined} onDuplicate={editable ? duplicateBag : undefined}
+      onRemove={editable ? (k) => { const b = doc?.bags.find((x) => x.key === k); if (b) removeBag(b); } : undefined} />
+  );
   /** ส่วนเสริมของแผงชิ้น: ตัดต่อ + ชิ้นนี้ทำจาก (เปลี่ยนแล้วย้อนกลับได้ด้วยปุ่มย้อนของหน้า) */
   const panelExtra = (sp: NonNullable<typeof selPlaced>) => {
     const pid = sp.piece.joinOf ?? sp.piece.id;
@@ -768,22 +795,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
 
       {two && (
         <div className="flex flex-col gap-1.5 border-b border-slate-200 bg-white px-3 py-2">
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            {status.map((st) => {
-              const b = st.bag, on = curB?.key === b.key, done = st.need > 0 && !st.missing.length;
-              return (
-                <span key={b.key} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-xs ${on ? "border-indigo-600 bg-indigo-50" : "border-slate-200 bg-white"}`}>
-                  <button type="button" onClick={() => setCurBag(b.key)} className="inline-flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: b.color }} /><b style={{ color: b.color }}>{b.label}</b>
-                    <span className={done ? "text-green-700" : st.need ? "text-orange-700" : "text-slate-500"}>{st.need ? `${st.placed}/${st.need}` : t("สีพื้น", "plain")}</span>
-                  </button>
-                  {editable && <button type="button" onClick={() => removeBag(b)} aria-label={t("เอาใบนี้ออก", "Remove this bag")} className="inline-flex h-5 w-5 items-center justify-center rounded-full text-slate-400 hover:bg-red-50 hover:text-red-600"><Icon value="i:x" size={12} /></button>}
-                </span>
-              );
-            })}
-            {editable && <button type="button" onClick={() => setAddBag(true)} className="shrink-0 rounded-full border border-dashed border-slate-400 px-3 py-1 text-xs text-slate-700 hover:bg-slate-50">{t("+ เพิ่มกระเป๋า", "+ Add bag")}</button>}
-            {!doc.bags.length && <span className="text-xs text-slate-500">{t("ยังไม่มีกระเป๋า — กด “เพิ่มกระเป๋า”", "No bags yet — press “Add bag”")}</span>}
-          </div>
+          {/* มือถือ: แถวรูปกระเป๋าอยู่บน (ใช้ได้ทุกแท็บ) · จอกว้าง: อยู่ใต้โมเดล */}
+          {!wide && bagStrip()}
           {curB && (
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               <input disabled={!editable} value={curB.label} onChange={(e) => apply((d) => ({ ...d, bags: d.bags.map((x) => (x.key === curB.key ? { ...x, label: e.target.value.slice(0, 60) } : x)) }))} aria-label={t("ชื่อใบ", "Bag name")}
@@ -870,6 +883,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
         {two && <>
           <div className={`${ctab === "model" ? "flex" : "hidden"} order-1 ${pickPanel && !fsDock && !pickInTab ? "h-auto" : "h-[70vh]"} shrink-0 flex-col bg-white p-2 md:flex md:h-auto md:w-[var(--mw)]`} style={{ "--mw": `${split}%` } as React.CSSProperties}>
             <div className={`min-h-0 ${pickPanel && !fsDock && !pickInTab ? "h-[45vh] flex-none md:h-auto md:flex-1" : "flex-1"}`}><ModelPanel bag={curView} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware} /></div>
+            {wide && !fsStage.on && bagStrip(false, "mt-1")}
             {/* มือถือ: แผงยาวลงไปใต้โมเดล (เลื่อนหน้าดู) · จอใหญ่: สูงไม่เกิน 45% เลื่อนในกล่อง */}
             {pickPanel && !fsDock && !pickInTab && <div className="mt-2 shrink-0 rounded-lg border border-slate-200 md:max-h-[45%] md:overflow-y-auto">{pickPanel}</div>}
           </div>
@@ -915,6 +929,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 </span>
               </div>
 
+              {fsStage.on && (!fsDock || fsView === "fab") && bagStrip(true, "mx-2")}
               {hasLining && (
                 <div className="mx-3 mt-2 md:mx-10">
                   <ScrollTabs activeKey={layerTab} onChange={(k) => setLayerTab(k as typeof layerTab)} ariaLabel={t("ชั้นของชิ้น", "Piece layer")} items={[
@@ -925,13 +940,14 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 </div>
               )}
               <div ref={fsDock ? rowRef : undefined} className="flex min-h-0 flex-1" style={fsDock ? { ...leftW.style("30%"), ...rightW.style(pickPanel && !selPlaced ? "min(560px,45%)" : "260px") } as React.CSSProperties : undefined}>
-              {fsDock && fsView !== "fab" && curB && (
+              {fsDock && fsView !== "fab" && (
                 <div className={`mb-4 ml-3 mt-2 flex ${fsView === "3d" ? "min-w-0 flex-1" : "w-[var(--m3w)] shrink-0"} flex-col overflow-hidden rounded-lg bg-white`}>
-                  <ModelPanel bag={curView} sig={curSig} hot={hotId} peek={peek} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware}
-                    onLight={() => { setLightOpen((x) => !x); setRFold(false); }} lightOn={lightOpen} />
+                  <div className="min-h-0 flex-1"><ModelPanel bag={curView} sig={curSig} hot={hotId} peek={peek} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} onPickHardware={pickHardware}
+                    onLight={() => { setLightOpen((x) => !x); setRFold(false); }} lightOn={lightOpen} /></div>
+                  {bagStrip(false, "border-t border-slate-100")}
                 </div>
               )}
-              {fsDock && fsView === "both" && curB && <SplitHandle split={leftW} className="flex w-[14px] shrink-0" label={t("ปรับความกว้างโมเดล 3D", "Resize the 3D model")} title={t("ลากเพื่อปรับความกว้าง · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize · double-click = default")} />}
+              {fsDock && fsView === "both" && <SplitHandle split={leftW} className="flex w-[14px] shrink-0" label={t("ปรับความกว้างโมเดล 3D", "Resize the 3D model")} title={t("ลากเพื่อปรับความกว้าง · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize · double-click = default")} />}
               {/* พื้นที่ผ้า (ขอบเว้นรอบ) */}
               <div ref={areaRef} className={`relative mb-4 mt-2 min-h-[360px] min-w-0 flex-1 overflow-hidden rounded-lg ${fsDock ? (fsView === "3d" ? "hidden" : "mx-1") : "mx-3 md:mx-10 md:mb-7"}`}>
                 {eyedrop && (
@@ -1242,7 +1258,11 @@ function PiecePanel({ p, letter, editable, W, H, pos, onDragStart, onClose, onSe
   );
 }
 
-/** เลือกแบบตัด (กระเป๋า) เข้าแผน — ติ๊กได้หลายแบบ · แบบเดียวกันเพิ่มซ้ำได้ (ตัด 2 ใบจากผ้าผืนเดียว) */
+const MAX_BAGS = 12;
+/** เลขใบถัดไป (ไม่ซ้ำกับใบที่มี แม้เคยเอาใบกลาง ๆ ออก) */
+const nextBagNo = (bags: LayBag[]) => Math.max(bags.length, ...bags.map((b) => Number(/^(?:ใบที่|Bag)\s*(\d+)/.exec(b.label)?.[1] ?? 0))) + 1;
+
+/** เลือกแบบตัด (กระเป๋า) เข้าแผน — แตะรูป = เพิ่ม 1 ใบทันที · กด + ใต้รูป = เลือกหลายใบแล้วเพิ่มทีเดียว (ตัด 2 ใบจากผ้าผืนเดียวได้) */
 function AddBagModal({ base, customer, open, onClose, onPick }: { base: string; customer: boolean; open: boolean; onClose: () => void; onPick: (rows: { row: PatternRow; size: string }[]) => void }) {
   const t = useT();
   const [rows, setRows] = useState<PatternRow[] | null>(null);
@@ -1264,27 +1284,36 @@ function AddBagModal({ base, customer, open, onClose, onPick }: { base: string; 
       footer={<div className="flex w-full items-center justify-between gap-2">
         {customer ? <span className="text-xs text-slate-500">{t("ไม่เจอแบบที่ต้องการ? ทักพนักงานทาง LINE", "Can't find a bag? Message our staff on LINE")}</span>
           : <Link href={`${HOME}?tab=patterns`} className="text-xs text-indigo-700 hover:underline">{t("ไม่เจอ? ไปสร้างแบบตัดใหม่", "Not here? Create a new pattern")}</Link>}
-        <button type="button" disabled={!total} onClick={confirm} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">เพิ่ม {total} ใบ</button>
+        <button type="button" disabled={!total} onClick={confirm} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{t(`เพิ่ม ${total} ใบ`, `Add ${total}`)}</button>
       </div>}>
       {err ? <ErrorState title={err} /> : rows === null ? <LoadingState /> : (
         <div className="space-y-2">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่อ / Parent SKU", "Search name / Parent SKU")} className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm" />
           {!shown.length && <p className="text-sm text-slate-500">{t("ยังไม่มีแบบตัด — สร้างที่แท็บ “แบบตัด”", "No patterns yet")}</p>}
-          {lines.map(({ row: r, k, label }) => (
-            <div key={k} role="button" tabIndex={0} title={r.piece_count ? t("คลิกเพื่อเพิ่ม 1 ใบ", "Click to add 1 bag") : t("แบบตัดนี้ยังไม่มีชิ้น", "This pattern has no pieces")}
-              onClick={() => { if (r.piece_count) setQty((m) => ({ ...m, [k]: Math.min(12, (m[k] ?? 0) + 1) })); }}
-              onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && r.piece_count) { e.preventDefault(); setQty((m) => ({ ...m, [k]: Math.min(12, (m[k] ?? 0) + 1) })); } }}
-              className={`flex select-none items-center gap-2 rounded-lg border p-2 text-sm ${r.piece_count ? "cursor-pointer hover:bg-indigo-50/50" : "opacity-60"} ${(qty[k] ?? 0) > 0 ? "border-indigo-300 bg-indigo-50/40" : "border-slate-200"}`}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {r.bag_image ? <img src={bagImgUrl(r.bag_image, 100) ?? ""} alt="" className="h-10 w-10 rounded object-cover" /> : <span className="h-10 w-10 rounded bg-slate-100" />}
-              <div className="min-w-0 flex-1"><div className="truncate font-medium">{r.name}{label && <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700">ไซส์ {label}</span>}</div><div className="text-xs text-slate-500">{r.parent_code ?? (r.design_sheet_code ? `ใบงาน ${r.design_sheet_code}` : r.code)} · {label ? `ทุกไซส์ ${r.piece_count} ชิ้น` : `${r.piece_count} ชิ้น`}</div></div>
-              <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                <button type="button" onClick={() => setQty((m) => ({ ...m, [k]: Math.max(0, (m[k] ?? 0) - 1) }))} className="h-7 w-7 rounded border border-slate-200">−</button>
-                <span className="w-6 text-center tabular-nums">{qty[k] ?? 0}</span>
-                <button type="button" disabled={!r.piece_count} onClick={() => setQty((m) => ({ ...m, [k]: Math.min(12, (m[k] ?? 0) + 1) }))} className="h-7 w-7 rounded border border-slate-200 disabled:opacity-40">+</button>
-              </div>
-            </div>
-          ))}
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
+            {lines.map(({ row: r, size, k, label }) => {
+              const n = qty[k] ?? 0, can = !!r.piece_count;
+              const step = (d: number) => setQty((m) => ({ ...m, [k]: Math.max(0, Math.min(MAX_BAGS, (m[k] ?? 0) + d)) }));
+              return (
+                <div key={k} className={`flex flex-col overflow-hidden rounded-xl border bg-white ${can ? "" : "opacity-60"} ${n ? "border-indigo-400 ring-2 ring-indigo-100" : "border-slate-200"}`}>
+                  <button type="button" disabled={!can} onClick={() => (total ? step(1) : onPick([{ row: r, size }]))} title={can ? t("แตะเพื่อเพิ่ม 1 ใบ", "Tap to add 1 bag") : t("แบบตัดนี้ยังไม่มีชิ้น", "This pattern has no pieces")} className="flex flex-col text-left enabled:hover:bg-indigo-50/50">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {r.bag_image ? <img src={bagImgUrl(r.bag_image, 400) ?? ""} alt="" loading="lazy" className="aspect-square w-full bg-slate-50 object-contain" /> : <span className="flex aspect-square w-full items-center justify-center bg-slate-100 text-xs text-slate-400">{t("ไม่มีรูป", "No photo")}</span>}
+                    <span className="block w-full p-2 pb-1">
+                      <span className="line-clamp-2 text-sm font-medium text-slate-800">{r.name}</span>
+                      {label && <span className="mt-0.5 inline-block rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700">{t(`ไซส์ ${label}`, `Size ${label}`)}</span>}
+                      <span className="block truncate text-xs text-slate-500">{customer ? "" : `${r.parent_code ?? (r.design_sheet_code ? t(`ใบงาน ${r.design_sheet_code}`, `Sheet ${r.design_sheet_code}`) : r.code)} · `}{t(`${r.piece_count} ชิ้น`, `${r.piece_count} pieces`)}</span>
+                    </span>
+                  </button>
+                  <div className="mt-auto flex items-center justify-center gap-2 p-2 pt-1 text-sm">
+                    <button type="button" disabled={!n} onClick={() => step(-1)} aria-label={t("ลด", "Fewer")} className="h-8 w-8 rounded-md border border-slate-200 disabled:opacity-40">−</button>
+                    <span className="w-6 text-center tabular-nums">{n}</span>
+                    <button type="button" disabled={!can} onClick={() => step(1)} aria-label={t("เพิ่มจำนวน", "More")} className="h-8 w-8 rounded-md border border-slate-200 disabled:opacity-40">+</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </ERPModal>

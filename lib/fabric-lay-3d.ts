@@ -2,13 +2,14 @@
  * 🧊 กระเป๋า 3D ของวางผ้า (รอบ 2 "เลเยอร์ + 3D" · เจ้าของเลือก 2026-12-12: โมเดลจาก CLO3D + ทรงอัตโนมัติ + ข้อเสนอ 1-6)
  *   กติกากลาง (ไม่ผูกหน้าจอ · มีเทสต์ lib/__tests__/fabric-lay-3d.test.ts)
  *
- *   - โมเดลจาก CLO3D (.glb) → เบราว์เซอร์อ่าน แยกชิ้น ย่อ แล้วเก็บเป็นไฟล์ "รูปทรงล้วน" (.json ≤ ~2.5MB) ใน R2
+ *   - โมเดลจาก CLO3D (.glb) → เบราว์เซอร์อ่าน แยกชิ้น ย่อ แล้วเก็บเป็นไฟล์ "รูปทรงล้วน" (.json ≤ ~1.5MB) ใน R2
  *     ค่าที่แบบตัดเก็บ = defaults.model3d (Lay3d) — ไม่ต้องเพิ่มคอลัมน์ · ทุก API ที่อ่านแบบตัดส่ง defaults อยู่แล้ว (ลูกค้าเห็นด้วย)
  *   - จับคู่ "ชิ้นในโมเดล ↔ ชิ้นแบบตัด": ชื่อก่อน (แบบตัดอ่านจาก DXF ของ CLO ชื่อตรงกันอยู่แล้ว) → ไม่ตรงชื่อ = เดาจากพื้นที่ (ให้คนยืนยัน)
  *   - หน่วยในไฟล์ (ม./ซม./มม./นิ้ว) เดาจากพื้นที่รวมเทียบแบบตัด → บอก % ที่ต่างให้คนเห็น
  *   - ไม่มีโมเดล = ทรงกล่องอัตโนมัติจากขนาดชิ้น (boxLayout)
  */
 import { cleanDrapeParams, type DrapeParams } from "@/lib/bag-drape";
+import { dropUnused, simplifyMesh } from "./mesh-simplify";
 import { FINISHES_3D, cleanFill, isLining, letterOf, polyArea, pieceLocal, type HwFinish, type LayFill, type LayPiece, type Look3d } from "@/lib/fabric-lay";
 
 /** วัสดุของผิวในภาพ 3D: rough 0..1 · metal 0..1 · bright = คูณสี (1 = เดิม) */
@@ -77,7 +78,7 @@ export const MESH_FABRIC = "fabric";
 export const isOwnMesh = (m: Pick<Lay3dMesh, "piece"> | null | undefined) => m?.piece === "none" || m?.piece === MESH_FABRIC;
 /** ผ้าของชิ้นที่ไม่มีชิ้นแบบตัด (ไม่ได้ตั้ง = ผ้าลาย) */
 export const meshFill = (m: Pick<Lay3dMesh, "fill">): LayFill => m.fill ?? { kind: "fabric" };
-export const MODEL3D_TARGET_BYTES = 2_500_000;
+export const MODEL3D_TARGET_BYTES = 1_500_000;
 export const MODEL3D_ACCEPT = ".glb,.gltf,model/gltf-binary";
 const KEY = /^[A-Za-z0-9._/:%?=&-]{1,600}$/;
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -516,16 +517,31 @@ export function unpackModel(j: PackedModel): ShapeMesh[] {
   });
 }
 
-/** ย่อจนไฟล์ไม่เกินเป้า: ลองช่อง 0 (ไม่ย่อ) → 0.3 → 0.5 → 0.8 → 1.2 → 2 ซม. */
+/** ย่อจนไฟล์ไม่เกินเป้า: ไม่ย่อ → จำกัดสามเหลี่ยมต่อชิ้น (ชิ้นที่ละเอียดเกินเท่านั้นที่ถูกย่อ · เก็บรูปทรง) → สุดท้ายจริง ๆ ค่อยรวมช่องตาราง */
 export function shrinkToTarget(meshes: ShapeMesh[], scale: number, target = MODEL3D_TARGET_BYTES): { packed: PackedModel; json: string; tris: number; cell: number } {
-  let last: { packed: PackedModel; json: string; tris: number; cell: number } | null = null;
-  for (const cellCm of [0, 0.3, 0.5, 0.8, 1.2, 2, 3]) {
-    const ms = cellCm ? meshes.map((m) => { const d = decimate(m.pos, m.uv, m.idx, cellCm / scale); return { ...m, ...d }; }) : meshes;   // ไม่ตัดชิ้นที่ว่างทิ้ง — ลำดับต้องตรงกับ meshes ของแบบตัด
-    const packed = packModel(ms, scale), json = JSON.stringify(packed);
-    last = { packed, json, tris: ms.reduce((s, m) => s + m.idx.length / 3, 0), cell: cellCm };
-    if (json.length <= target) return last;
+  const make = (ms: ShapeMesh[], cell: number) => { const packed = packModel(ms, scale); return { packed, json: JSON.stringify(packed), tris: ms.reduce((n, m) => n + m.idx.length / 3, 0), cell }; };
+  // ประมาณขนาดก่อน (จุดละ 10 ไบต์ · สามเหลี่ยมละ 6 ไบต์ · base64) — ไม่ต้องสร้างไฟล์จริงทุกรอบ
+  const guess = (ms: ShapeMesh[]) => ms.reduce((n, m) => n + ((m.pos.length / 3) * 10 + m.idx.length * 2) * (4 / 3) + 90, 0);
+  let cur = meshes.map((m) => ({ ...m, ...dropUnused(m) })), last = make(cur, 0);   // ไม่ตัดชิ้นที่ว่างทิ้ง — ลำดับต้องตรงกับ meshes ของแบบตัด
+  if (last.json.length <= target) return last;
+  for (const cap of [12000, 8000, 5000, 3000, 1800, 1000]) {
+    cur = cur.map((m) => ({ ...m, ...simplifyMesh(m, cap) }));
+    if (cap > 1000 && guess(cur) > target * 1.02) continue;
+    last = make(cur, 0);
+    if (last.json.length <= target) return last;
   }
-  return last!;
+  for (const cellCm of [0.3, 0.5, 0.8, 1.2, 2, 3]) {
+    last = make(cur.map((m) => ({ ...m, ...decimate(m.pos, m.uv, m.idx, cellCm / scale) })), cellCm);
+    if (last.json.length <= target) return last;
+  }
+  return last;
+}
+
+/** อัปไฟล์เดิมซ้ำ (จำนวนชิ้นและพื้นที่ตรงกันทุกชิ้น) → เก็บการจับคู่/ค่าที่ตั้งไว้ · ไฟล์คนละตัว = null */
+export function keepMatches(old: Lay3dMesh[] | null | undefined, next: Lay3dMesh[]): Lay3dMesh[] | null {
+  if (!old?.length || old.length !== next.length) return null;
+  if (!old.every((o, i) => Math.abs((o.area || 0) - (next[i].area || 0)) <= Math.max(0.5, (o.area || 0) * 0.01))) return null;
+  return old.map((o, i) => ({ ...o, area: next[i].area }));
 }
 
 // ───────── รูปทรงกล่องอัตโนมัติเป็นจุด/สามเหลี่ยม (ซม. · แกน y ขึ้น · ด้านหน้าหัน +z) ─────────

@@ -240,6 +240,30 @@ function fitRun(P: Pt[], t1: Pt, t2: Pt, depth = 0): Bez[] {
 }
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+const segDist = (p: Pt, a: Pt, b: Pt) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0; return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); };
+/** เส้นโค้งที่หาได้ ไม่หลุดจากเส้นในไฟล์เกิน 0.6 มม. ตลอดทั้งเส้น (ไม่ใช่แค่ตรงจุด) */
+const hugs = (B: Bez[], P: Pt[]) => B.every((b) => { for (let i = 1; i < 24; i++) { const q = bezAt(b, i / 24); let m = Infinity; for (let j = 1; j < P.length; j++) m = Math.min(m, segDist(q, P[j - 1], P[j])); if (m > 0.06) return false; } return true; });
+type Edge = { b: Bez; straight: boolean };
+const lineEdge = (a: Pt, b: Pt): Edge => ({ b: [a, a, b, b], straight: true });
+/**
+ * ช่วงระหว่างมุม → ขอบ: หาโค้งก่อน · โค้งหลุดจากเส้นในไฟล์ (เส้นตรงยาวต่อกับโค้งมุมเล็ก ไม่มีจุดระหว่างทางให้ตรวจ
+ *   — Kelly 20 โป่งออก 5 มม. · 2026-12-22) → แยกเส้นตรงยาวเป็นขอบตรง หาโค้งเฉพาะช่วงที่เหลือ · ยังหลุดอีก = ใช้เส้นตรงตามจุดในไฟล์
+ */
+function fitEdges(run: Pt[], t1: Pt, t2: Pt): Edge[] {
+  if (run.length === 2) return [lineEdge(run[0], run[1])];
+  const B = fitRun(run, t1, t2);
+  if (hugs(B, run)) return B.map((b) => ({ b, straight: false }));
+  const out: Edge[] = [], long = (i: number) => Math.hypot(run[i + 1][0] - run[i][0], run[i + 1][1] - run[i][1]) > 1;
+  const dir = (i: number, sg: 1 | -1): Pt => unit((run[i + 1][0] - run[i][0]) * sg, (run[i + 1][1] - run[i][1]) * sg);
+  for (let i = 0; i < run.length - 1;) {
+    if (long(i)) { out.push(lineEdge(run[i], run[i + 1])); i++; continue; }
+    let e = i; while (e < run.length - 1 && !long(e)) e++;
+    const part = run.slice(i, e + 1), C = part.length > 2 ? fitRun(part, i > 0 ? dir(i - 1, 1) : t1, e < run.length - 1 ? dir(e, -1) : t2) : [];
+    if (C.length && hugs(C, part)) out.push(...C.map((b) => ({ b, straight: false }))); else for (let j = 1; j < part.length; j++) out.push(lineEdge(part[j - 1], part[j]));
+    i = e;
+  }
+  return out;
+}
 /** วงปิด (จุดเป็น ซม.) → รูปทรงของตัววาด: สี่เหลี่ยมตรงแกน = สี่เหลี่ยม · อื่น ๆ = เส้นทางที่มุมเป็นจุดมุม และช่วงโค้งเป็นขอบโค้ง */
 export function loopShape(loop: Pt[]): Shape | null {
   // ตัดจุดซ้ำ + จุดที่อยู่บนเส้นตรงเดียวกัน
@@ -257,8 +281,8 @@ export function loopShape(loop: Pt[]): Shape | null {
     const e = corners[(k + 1) % corners.length], run: Pt[] = [];
     for (let i = c; ; i = (i + 1) % n) { run.push(P[i]); if (i === e && run.length > 1) break; }
     const tan = (i: number, dir: 1 | -1): Pt => (smooth ? unit((P[(i + 1) % n][0] - P[(i + n - 1) % n][0]) * dir, (P[(i + 1) % n][1] - P[(i + n - 1) % n][1]) * dir) : dir > 0 ? unit(run[1][0] - run[0][0], run[1][1] - run[0][1]) : unit(run[run.length - 2][0] - run[run.length - 1][0], run[run.length - 2][1] - run[run.length - 1][1]));
-    const B = fitRun(run, tan(c, 1), tan(e, -1)), straight = run.length === 2;
-    B.forEach((b, j) => {
+    const B = fitEdges(run, tan(c, 1), tan(e, -1));
+    B.forEach(({ b, straight }, j) => {
       if (j === 0 && k === 0) nodes.push({ x: r3(b[0][0]), y: r3(b[0][1]) });
       const from = nodes[nodes.length - 1];
       if (!straight) { from.ox = r3(b[1][0] - b[0][0]); from.oy = r3(b[1][1] - b[0][1]); }
