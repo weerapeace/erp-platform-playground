@@ -13,6 +13,7 @@
  *  - งานที่ "ยังไม่กำหนดวัน" อยู่แถบบนสุด → ลากไปวางบนวัน = ตั้งวันให้เลย
  *  - ลากการ์ดในปฏิทินไปวางวันอื่น = เลื่อนวัน · ลากกลับแถบบน = ล้างวัน
  *  - กดการ์ด = เปิดรายละเอียดงาน (ป๊อปเดียวกับบอร์ด)
+ *  - กดช่องวัน (เลขวัน หรือที่ว่างในช่อง) = ป๊อปรายการของวันนั้น (DayItemsModal · 2026-12-22 · มีทุกหน้าที่ใช้ปฏิทินนี้)
  *
  * ของกลาง: apiFetch · useToast · HoverImage · /api/mo/set-due-date (ใบสั่งผลิต) · /api/mo/work-orders/<id> (ใบจ่ายงาน)
  *
@@ -23,6 +24,7 @@
  *   lateBanner = แถบแดงบนสุด "เลยนัด n ใบ" + รายชื่อ 3 ใบแรก (กดชื่อ = เปิดรายละเอียด)
  */
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { FloatingDropdown } from "@/components/floating-dropdown";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
@@ -32,6 +34,9 @@ import { CalendarOverview, ZoomLevelSwitch, overviewTitle, useCalendarZoom, useZ
 
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
+import type { DayItem } from "./day-items-modal";
+
+const DayItemsModal = dynamic(() => import("./day-items-modal").then((m) => m.DayItemsModal), { ssr: false });
 
 type CalMO = {
   id: string; mo_no: string; product_sku: string | null; product_name: string | null;
@@ -157,15 +162,15 @@ export function BoardCalendar({ pending, extraMos = [], plans = [], workOrders, 
         const rows = plans.filter((p) => p.mo_id === m.id);
         rows.forEach((p, i) => out.push({
           ...base, key: `plan:${p.id}`, kind: "plan" as const, field: "due" as const, id: p.id, date: p.due_date,
-          qty: Number(p.qty) || 0, lot: `งวด ${i + 1}/${rows.length}`, shipped: !!p.shipped, dn: p.dn_number ?? null,
-          sub: `งวด ${i + 1}/${rows.length} · ${m.mo_no}${p.shipped ? " · ส่งแล้ว ✓" : ""}${p.note ? ` · ${p.note}` : ""}`,
+          qty: Number(p.qty) || 0, lot: t(`งวด ${i + 1}/${rows.length}`, `Lot ${i + 1}/${rows.length}`), shipped: !!p.shipped, dn: p.dn_number ?? null,
+          sub: `${t("งวด", "Lot")} ${i + 1}/${rows.length} · ${m.mo_no}${p.shipped ? t(" · ส่งแล้ว ✓", " · Shipped ✓") : ""}${p.note ? ` · ${p.note}` : ""}`,
         }));
         const planned = rows.reduce((n, p) => n + (Number(p.qty) || 0), 0);
         const left = Math.round(((m.qty || 0) - planned) * 100) / 100;
         if (left > 0.0001 || rows.length === 0) out.push({
           ...base, key: `mo:${m.id}`, kind: "mo" as const, field: "due" as const, id: m.id, date: m.due_date,
           qty: rows.length ? left : m.qty,
-          sub: `${rows.length ? "ยังไม่แบ่งงวด · " : ""}${m.mo_no}${m.brand ? ` · ${m.brand}` : ""}`,
+          sub: `${rows.length ? t("ยังไม่แบ่งงวด · ", "Not split yet · ") : ""}${m.mo_no}${m.brand ? ` · ${m.brand}` : ""}`,
         });
       }
       return out;
@@ -179,11 +184,11 @@ export function BoardCalendar({ pending, extraMos = [], plans = [], workOrders, 
     }));
     const moItems = pending.filter((m) => !dispatchedMoNos.has(m.mo_no)).map((m) => ({
       key: `moi:${m.id}`, kind: "mo" as const, field: "internal" as const, id: m.id, moNo: m.mo_no, date: m.internal_due_date ?? null, sku: m.product_sku, name: m.product_name,
-      qty: m.remaining, img: m.image_url, sub: `ยังไม่จ่ายงาน · ${m.mo_no}`, brand: m.brand ?? null, oem: !!m.brand_oem,
+      qty: m.remaining, img: m.image_url, sub: `${t("ยังไม่จ่ายงาน", "Not dispatched")} · ${m.mo_no}`, brand: m.brand ?? null, oem: !!m.brand_oem,
       desk: null,
     }));
     return [...woItems, ...moItems];
-  }, [mode, pending, extraMos, plans, workOrders, desksByMo, dispatchedMoNos, woDate]);
+  }, [mode, pending, extraMos, plans, workOrders, desksByMo, dispatchedMoNos, woDate, t]);
 
   const brandOptions = useMemo(() => [...new Set(allItems.map((i) => i.brand).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, "th")), [allItems]);
   const deskOptions = useMemo(() => {
@@ -269,6 +274,21 @@ export function BoardCalendar({ pending, extraMos = [], plans = [], workOrders, 
   }, [bucket, today, cursor]);
   const daysLate = (d: string | null) => (d ? Math.max(1, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${d.slice(0, 10)}T00:00:00Z`)) / 86400000)) : 0);
 
+  // ── ป๊อปรายการของวันที่กด ──
+  const [openDay, setOpenDay] = useState<string | null>(null);
+  const dayItems: DayItem[] = useMemo(() => (openDay ? byDate.get(openDay) ?? [] : []).map((i) => ({
+    key: i.key, sku: i.sku, name: i.name, moNo: i.moNo, sub: i.sub, qty: i.qty, img: i.img, desk: i.desk, lot: i.lot,
+    state: i.shipped ? "shipped" : highlightMoNos?.has(i.moNo) ? "here" : "todo",
+  })), [openDay, byDate, highlightMoNos]);
+  const dayHidden = useMemo(() => (openDay ? allItems.filter((i) => i.date?.slice(0, 10) === openDay).length - dayItems.length : 0), [openDay, allItems, dayItems]);
+  const dayTitle = (k: string) => {
+    const d = new Date(`${k}T00:00:00`).toLocaleDateString(t("th-TH", "en-GB"), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    return mode === "customer" ? t(`ต้องส่ง ${d}`, `To deliver ${d}`)
+      : woDate === "dispatch" ? t(`จ่ายงาน ${d}`, `Dispatched ${d}`)
+      : woDate === "received" ? t(`ช่างส่งงาน ${d}`, `Received ${d}`)
+      : t(`งานครบกำหนด ${d}`, `Work due ${d}`);
+  };
+
   // ── ตารางเดือน (เริ่มวันอาทิตย์) ──
   const cells = useMemo(() => {
     if (level === "day") return [new Date(`${focus}T00:00:00`)];
@@ -311,6 +331,7 @@ export function BoardCalendar({ pending, extraMos = [], plans = [], workOrders, 
     finally { setBusy(false); setDrag(null); }
   };
 
+  const openItem = (it: Item) => (it.kind === "wo" ? onOpenWO(it.id) : onOpenMO(it.kind === "plan" ? (it.moId ?? it.id) : it.id));
   const chip = (it: Item, compact = false) => {
     const dc = deptColor(it.desk);
     const hl = !!highlightMoNos?.has(it.moNo);
@@ -319,7 +340,7 @@ export function BoardCalendar({ pending, extraMos = [], plans = [], workOrders, 
       draggable={canEdit}
       onDragStart={() => setDrag({ kind: it.kind, field: it.field, id: it.id, label: it.sku ?? it.sub })}
       onDragEnd={() => setDrag(null)}
-      onClick={() => (it.kind === "wo" ? onOpenWO(it.id) : onOpenMO(it.kind === "plan" ? (it.moId ?? it.id) : it.id))}
+      onClick={(e) => { e.stopPropagation(); openItem(it); }}
       title={`${it.sku ?? ""} ${it.name ?? ""}\n${it.sub}\n${fmt(it.qty)} ${t("ชิ้น", "pcs")}${hl && highlightLabel ? `\n${highlightLabel}` : ""}${canEdit ? `\n${t("(ลากไปวางวันอื่นเพื่อเลื่อนวัน)", "(drag to another day to move it)")}` : ""}`}
       style={it.desk ? { borderLeftWidth: 3, borderLeftColor: dc.dot } : undefined}
       className={`group flex items-center gap-1 rounded-md border px-1 py-0.5 cursor-pointer ${it.shipped ? (greyShipped ? "border-slate-200 bg-slate-100 opacity-60 hover:opacity-100" : "border-emerald-300 bg-emerald-50 hover:bg-emerald-100") : hl ? "border-teal-400 bg-teal-50 ring-1 ring-teal-300 hover:bg-teal-100" : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50"} ${canEdit ? "active:cursor-grabbing" : ""}`}>
@@ -398,7 +419,7 @@ export function BoardCalendar({ pending, extraMos = [], plans = [], workOrders, 
           <button onClick={() => setMode("customer")} className={`h-9 px-3 font-medium ${mode === "customer" ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="📦" /> {t("นัดส่งลูกค้า", "Customer delivery")}</button>
           <button onClick={() => setMode("internal")} className={`h-9 px-3 font-medium border-l border-slate-200 ${mode === "internal" ? "bg-violet-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="🪑" /> {t("นัดส่งงาน (ภายใน)", "Internal due (craftsmen)")}</button>
         </div>}
-        <div className="inline-flex items-center gap-1">
+        <div className="inline-flex max-w-full flex-wrap items-center gap-1">
           <button onClick={() => (level === "day" || level === "week" ? stepFocus(level === "day" ? -1 : -7) : setCursor((c) => new Date(c.getFullYear(), c.getMonth() - (overview === "year" ? 12 : overview ? 3 : 1), 1)))} className="h-9 w-9 border border-slate-200 rounded-lg bg-white text-slate-600 hover:bg-slate-50">‹</button>
           <span className="min-w-[150px] text-center text-sm font-semibold text-slate-700">{overview ? overviewTitle(overview, cursor, t("th-TH", "en-US"), t) : navLabel ?? monthLabel}</span>
           <button onClick={() => (level === "day" || level === "week" ? stepFocus(level === "day" ? 1 : 7) : setCursor((c) => new Date(c.getFullYear(), c.getMonth() + (overview === "year" ? 12 : overview ? 3 : 1), 1)))} className="h-9 w-9 border border-slate-200 rounded-lg bg-white text-slate-600 hover:bg-slate-50">›</button>
@@ -523,9 +544,11 @@ export function BoardCalendar({ pending, extraMos = [], plans = [], workOrders, 
               <div key={key} data-cal-day={key} data-cal-hl={bucket && inBucket(key) && list.some((x) => !x.shipped) ? "1" : undefined}
                 onDragOver={(e) => { if (canEdit && drag) e.preventDefault(); }}
                 onDrop={() => { if (canEdit && drag) void setDate(drag, key); }}
-                className={`${level === "day" ? "min-h-[360px] p-3" : level === "week" ? "min-h-[300px] p-1" : "min-h-[110px] p-1"} border-b border-r border-slate-100 ${dimPast && past && !isToday ? "bg-slate-100" : inMonth(d) ? "bg-white" : "bg-slate-50/60"} ${isToday ? "ring-2 ring-inset ring-indigo-400" : ""} ${canEdit && drag ? "hover:bg-indigo-50/50" : ""} ${bucket ? (inBucket(key) && list.some((x) => !x.shipped) ? "!bg-amber-50 ring-2 ring-inset ring-amber-400" : "opacity-40") : ""}`}>
+                onClick={() => setOpenDay(key)}
+                className={`cursor-pointer ${level === "day" ? "min-h-[360px] p-3" : level === "week" ? "min-h-[300px] p-1" : "min-h-[110px] p-1"} border-b border-r border-slate-100 ${dimPast && past && !isToday ? "bg-slate-100" : inMonth(d) ? "bg-white" : "bg-slate-50/60"} ${isToday ? "ring-2 ring-inset ring-indigo-400" : ""} ${canEdit && drag ? "hover:bg-indigo-50/50" : ""} ${bucket ? (inBucket(key) && list.some((x) => !x.shipped) ? "!bg-amber-50 ring-2 ring-inset ring-amber-400" : "opacity-40") : ""}`}>
                 <div className="flex items-center justify-between gap-1 mb-0.5">
-                  <span className={`text-[11px] font-semibold ${isToday ? "text-indigo-700" : dimPast && past ? "text-slate-400" : inMonth(d) ? "text-slate-600" : "text-slate-300"}`}>{d.getDate()}</span>
+                  <button type="button" title={t("ดูรายการของวันนี้", "Show this day's list")} aria-label={t(`ดูรายการวันที่ ${d.getDate()}`, `Show the list for day ${d.getDate()}`)}
+                    className={`-m-0.5 rounded p-0.5 text-[11px] font-semibold hover:bg-indigo-100 hover:text-indigo-700 ${isToday ? "text-indigo-700" : dimPast && past ? "text-slate-400" : inMonth(d) ? "text-slate-600" : "text-slate-300"}`}>{d.getDate()}</button>
                   {list.length > 0 && (
                     <span className={`text-[9px] px-1 rounded ${past ? "bg-rose-100 text-rose-700" : "bg-indigo-50 text-indigo-700"}`}>{list.length} {t("ใบ", "docs")} · {fmt(qty)}</span>
                   )}
@@ -571,8 +594,15 @@ export function BoardCalendar({ pending, extraMos = [], plans = [], workOrders, 
         </div>
       )}
       {!slimHead && <p className="text-[11px] text-slate-400">
-        {t("กดการ์ด = เปิดรายละเอียดงาน", "Click a card = open details")} · {canEdit ? t("ลากการ์ดวางบนวัน = ตั้ง/เลื่อนวัน (บันทึกทันที)", "Drag a card onto a day = set/move date (saves now)") : t("ดูอย่างเดียว", "View only")} · {t("วันที่ผ่านมาแล้วขึ้นป้ายแดง", "Past days show a red badge")}
+        {t("กดการ์ด = เปิดรายละเอียดงาน · กดวันที่ = ดูรายการทั้งวัน", "Click a card = open details · click a day = that day's list")} · {canEdit ? t("ลากการ์ดวางบนวัน = ตั้ง/เลื่อนวัน (บันทึกทันที)", "Drag a card onto a day = set/move date (saves now)") : t("ดูอย่างเดียว", "View only")} · {t("วันที่ผ่านมาแล้วขึ้นป้ายแดง", "Past days show a red badge")}
       </p>}
+      {openDay && (
+        <DayItemsModal day={openDay} today={today} title={dayTitle(openDay)} items={dayItems} hidden={dayHidden}
+          hereLabel={highlightMoNos ? highlightLabel : undefined} showLate={woDate === "due"}
+          onDay={(n) => { const d = new Date(`${openDay}T00:00:00`); d.setDate(d.getDate() + n); const k = ymd(d); setOpenDay(k); goFocus(k); }}
+          onPick={(key) => { const it = byDate.get(openDay)?.find((x) => x.key === key); setOpenDay(null); if (it) openItem(it); }}
+          onClose={() => setOpenDay(null)} />
+      )}
       {busy && <div className="text-[11px] text-indigo-500">{t("กำลังบันทึก…", "Saving…")}</div>}
     </div>
   );
