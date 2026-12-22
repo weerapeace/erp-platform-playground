@@ -8,7 +8,7 @@ import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isLining, pieceLocal, type HwFinish, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
 import {
-  MAX_3D_MESHES, MESH_FABRIC, carryMatches, hwMat, look3dMat, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, shrinkToTarget, triArea, unpackModel,
+  MAX_3D_MESHES, MESH_FABRIC, carryMatches, hwMat, look3dMat, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, shapeFile, shrinkToTarget, triArea, unpackModel,
   type Lay3d, type Mat3d, type PackedModel, type ShapeMesh,
 } from "@/lib/fabric-lay-3d";
 import type { Bag3dPart } from "./bag-3d";
@@ -48,7 +48,10 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
   const hwm = hwMat(opts.hwFinish);
   const showLining = opts.lining !== false;
   if (model?.file) {
-    const shapes = await loadShapes(model.file);
+    // ทรงทิ้งตัว (ถ้าเปิดใช้) · โหลดไม่ได้/ชิ้นไม่ครบ = ทรงเดิม
+    const want = shapeFile(model);
+    let shapes = await loadShapes(want).catch((e) => { if (want === model.file) throw e; return [] as ShapeMesh[]; });
+    if (want !== model.file && shapes.length !== model.meshes.length) shapes = await loadShapes(model.file);
     const copies = meshCopies(model.meshes);
     const twins = meshTwins(model.meshes);
     const sides = meshSides(model.meshes);

@@ -8,6 +8,7 @@
  *   - หน่วยในไฟล์ (ม./ซม./มม./นิ้ว) เดาจากพื้นที่รวมเทียบแบบตัด → บอก % ที่ต่างให้คนเห็น
  *   - ไม่มีโมเดล = ทรงกล่องอัตโนมัติจากขนาดชิ้น (boxLayout)
  */
+import { cleanDrapeParams, type DrapeParams } from "@/lib/bag-drape";
 import { FINISHES_3D, cleanFill, isLining, letterOf, polyArea, pieceLocal, type HwFinish, type LayFill, type LayPiece, type Look3d } from "@/lib/fabric-lay";
 
 /** วัสดุของผิวในภาพ 3D: rough 0..1 · metal 0..1 · bright = คูณสี (1 = เดิม) */
@@ -63,7 +64,12 @@ export type Lay3d = {
   at?: string;
   /** โมเดลตอนเปิดกระเป๋า (ไม่บังคับ · 2026-12-22) — ปุ่ม "เปิดกระเป๋า" บน 3D ค่อย ๆ เปลี่ยนภาพไปตัวนี้ · จับคู่ชิ้นของตัวเอง */
   open?: Lay3d;
+  /** ทรงหลังปล่อยทิ้งตัว (2026-12-22) — file = ไฟล์รูปทรงชุดเดียวกัน (ชิ้นลำดับเดียวกัน) · on = ใช้ทรงนี้ทุกที่ (กระดานวาง/หน้าลูกค้า) · ทรงเดิมยังอยู่ที่ file ของโมเดล */
+  drape?: Lay3dDrape;
 };
+export type Lay3dDrape = { file: string; on: boolean; params: DrapeParams; at?: string };
+/** ไฟล์รูปทรงที่ต้องโชว์: ทรงทิ้งตัว (ถ้าเปิดใช้) หรือทรงเดิมจาก CLO */
+export const shapeFile = (m: Pick<Lay3d, "file" | "drape">): string => (m.drape?.on && m.drape.file ? m.drape.file : m.file);
 export const MAX_3D_MESHES = 120;
 /** piece ของชิ้นที่เป็นผ้าแต่ไม่มีชิ้นแบบตัดให้จับคู่ (ผ้าซับ · หนังขอบ ฯลฯ) */
 export const MESH_FABRIC = "fabric";
@@ -102,6 +108,10 @@ export function clean3d(raw: unknown, inner = false): Lay3d | null {
   const d = num(o.diff, 0, 1e6); if (d != null) out.diff = Math.round(d * 10) / 10;
   const tr = num(o.tris, 0, 1e8); if (tr != null) out.tris = Math.round(tr);
   if (typeof o.at === "string") out.at = o.at.slice(0, 40);
+  if (o.drape && typeof o.drape === "object") {
+    const dr = o.drape as Record<string, unknown>, f = String(dr.file ?? "");
+    if (KEY.test(f)) out.drape = { file: f, on: dr.on !== false, params: cleanDrapeParams(dr.params), ...(typeof dr.at === "string" ? { at: dr.at.slice(0, 40) } : {}) };
+  }
   if (!inner && o.open) { const op = clean3d(o.open, true); if (op) out.open = op; }
   return out;
 }

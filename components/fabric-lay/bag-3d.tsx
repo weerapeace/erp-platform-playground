@@ -61,9 +61,16 @@ export type Bag3dPart = {
 export type Bag3dApi = { snapshot: (w?: number, opt?: { bg?: string }) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
 const VIEWS = { front: [0, 0.08], side: [Math.PI / 2, 0.08], back: [Math.PI, 0.08], iso: [-0.6, 0.3] } as const;
 
-export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
+/** ภาพขยับสด (ทิ้งตัว): tick = คิด 1 เฟรม แล้วแก้ค่าใน parts[].pos ตรง ๆ → true = ภาพเปลี่ยน · tool = เมาส์ทำอะไร */
+export type Bag3dLive = {
+  tick: () => boolean; tool: "view" | "pin" | "grab"; marks: () => [number, number, number][]; groundY: () => number | null;
+  onPin: (p: [number, number, number]) => void; onGrab: (p: [number, number, number]) => boolean; onMove: (p: [number, number, number]) => void; onDrop: () => void;
+};
+
+export function Bag3DView({ live, parts, height = 320, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
   /** โมเดลตอนเปิดกระเป๋า (โหลดเมื่อกดครั้งแรก) · altOn = กำลังโชว์ตอนเปิด · onAlt ส่งมา = มีปุ่ม "เปิด/ปิดกระเป๋า" (ค่อย ๆ เปลี่ยนภาพ ~0.5 วิ) */
   alt?: Bag3dPart[] | null; altOn?: boolean; onAlt?: () => void;
+  /** ภาพขยับสด (หน้าต่างทิ้งตัว) */ live?: Bag3dLive | null;
   parts: Bag3dPart[]; height?: number; onApi?: (a: Bag3dApi | null) => void; onPick?: (key: string) => void; className?: string;
   /** ส่งมา = ปุ่ม "แสง" เปิดแผงแสงที่อื่น (เช่น แผงขวาตอนเต็มจอ) แทนแผงใต้โมเดล */ onLight?: () => void; lightOn?: boolean;
 }) {
@@ -77,6 +84,7 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
   const pickRef = useRef(onPick); pickRef.current = onPick;
   const partsRef = useRef(parts); partsRef.current = parts;
   const altRef = useRef(alt); altRef.current = alt;
+  const liveRef = useRef(live); liveRef.current = live;
   const altOnRef = useRef(altOn); altOnRef.current = altOn;
   // ข้อ 6 (2026-12-18): ชี้เมาส์บนโมเดล = โชว์ชื่อชิ้น (มือถือไม่มี)
   const [tip, setTip] = useState<{ x: number; y: number; label: string } | null>(null);
@@ -108,7 +116,8 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
       const camera = new T.PerspectiveCamera(32, 1, 1, 5000);
       const group = new T.Group(); scene.add(group);
       const group2 = new T.Group(); group2.visible = false; scene.add(group2);   // โมเดลตอนเปิด
-      const s: any = { T, renderer, scene, camera, group, group2, mix: 0, mixTo: 0, hemi, sun, fill, ground, yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], dist: 120, target: new T.Vector3(), dirty: true, hotMats: [], pulse: 0 };
+      const marks = new T.Group(); scene.add(marks);   // หมุดที่ปัก (ทิ้งตัว)
+      const s: any = { T, renderer, scene, camera, group, group2, marks, mix: 0, mixTo: 0, hemi, sun, fill, ground, yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], dist: 120, target: new T.Vector3(), dirty: true, hotMats: [], pulse: 0 };
       st.current = s;
       applyLight(s, getLight());
       const size = () => { const w = el.clientWidth || 300, h = el.clientHeight || height; renderer.setSize(w, h, false); renderer.domElement.style.width = "100%"; renderer.domElement.style.height = `${h}px`; camera.aspect = w / h; camera.updateProjectionMatrix(); s.dirty = true; };
@@ -116,8 +125,14 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
       const ro = new ResizeObserver(size); ro.observe(el); s.ro = ro;
       // ลาก/ซูม
       let drag: { x: number; y: number; moved: boolean } | null = null;
+      let held = false; const plane = new T.Plane(), hitP = new T.Vector3(), nrm = new T.Vector3();   // จับผ้าลาก: เลื่อนบนระนาบที่หันหากล้อง
       const cv = renderer.domElement as HTMLCanvasElement;
-      cv.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); setSpin(false); setTip(null); };
+      cv.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); setSpin(false); setTip(null);
+        if (liveRef.current?.tool === "grab") {
+          const h = hitAt(e);
+          if (h && liveRef.current.onGrab([h.point.x, h.point.y, h.point.z])) { held = true; plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(nrm).negate(), h.point); cv.style.cursor = "grabbing"; }
+        }
+      };
       const ray = new T.Raycaster(), ndc = new T.Vector2();
       const hitAt = (e: PointerEvent) => {
         const r = cv.getBoundingClientRect();
@@ -138,12 +153,20 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
           setTip(p?.label ? { x: e.clientX - r.left, y: e.clientY - r.top, label: p.label } : null);
           return;
         }
+        if (held) {
+          const r = cv.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera);
+          if (ray.ray.intersectPlane(plane, hitP)) liveRef.current?.onMove([hitP.x, hitP.y, hitP.z]);
+          drag.moved = true; return;
+        }
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
         s.yaw -= dx * 0.01; s.pitch = Math.max(-1.2, Math.min(1.3, s.pitch + dy * 0.01));
         drag.x = e.clientX; drag.y = e.clientY; s.dirty = true;
       };
+      cv.onpointercancel = () => { if (held) { held = false; liveRef.current?.onDrop(); cv.style.cursor = ""; } drag = null; };
       cv.onpointerup = (e) => {
+        if (held) { held = false; liveRef.current?.onDrop(); cv.style.cursor = ""; drag = null; return; }
+        if (drag && !drag.moved && liveRef.current?.tool === "pin") { const h = hitAt(e); if (h) liveRef.current.onPin([h.point.x, h.point.y, h.point.z]); drag = null; return; }
         if (drag && !drag.moved && pickRef.current) {
           const hit = hitAt(e);
           if (hit?.object?.userData?.key) { s.pickedAt = performance.now(); pickRef.current(hit.object.userData.key); }
@@ -155,6 +178,20 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
         raf = requestAnimationFrame(loop);
         if (renderer.xr?.isPresenting) return;
         if (spinRef.current) { s.yaw -= 0.012; s.dirty = true; }
+        const lv = liveRef.current;
+        if (lv && s.fitted) {
+          if (lv.tick()) {
+            for (const m of group.children) { const g = m.geometry; g.attributes.position.needsUpdate = true; g.boundingSphere = null; g.computeVertexNormals(); }
+            const y = lv.groundY(); if (y != null) s.ground.position.y = y - s.r * 0.002;
+            s.dirty = true;
+          }
+          const mk = lv.marks(), sig = mk.map((p) => p.map((v) => v.toFixed(1)).join()).join("|");
+          if (sig !== s.markSig) {
+            s.markSig = sig; disposeGroup(marks);
+            for (const p of mk) { const b = new T.Mesh(new T.SphereGeometry(s.r * 0.022, 14, 10), new T.MeshBasicMaterial({ color: 0xdc2626, depthTest: false })); b.renderOrder = 9; b.position.set(p[0], p[1], p[2]); marks.add(b); }
+            s.dirty = true;
+          }
+        }
         // ข้อ 5: เลือกชิ้นบนกระดาน → หมุนโมเดลให้หันชิ้นนั้นมาหา (ค่อย ๆ หมุน)
         if (s.yawTo != null) {
           const d = s.yawTo - s.yaw;
@@ -213,7 +250,7 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "", 
     return () => {
       dead = true; cancelAnimationFrame(raf); onApi?.(null);
       const s = st.current; st.current = null;
-      if (s) { s.ro?.disconnect(); disposeGroup(s.group); disposeGroup(s.group2); s.renderer.dispose(); s.renderer.domElement.remove(); }
+      if (s) { s.ro?.disconnect(); disposeGroup(s.group); disposeGroup(s.group2); disposeGroup(s.marks); s.renderer.dispose(); s.renderer.domElement.remove(); }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

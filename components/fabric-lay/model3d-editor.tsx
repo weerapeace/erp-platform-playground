@@ -29,6 +29,7 @@ import { FillCapsules } from "./fill-editor";
 import { IMPORT_EXTS } from "./import-modal";
 import { PieceThumb } from "./piece-thumb";
 import { testTexture } from "./mockup";
+import { DrapePanel } from "./drape-panel";
 
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
 
@@ -115,10 +116,10 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
               <input ref={openRef} type="file" accept={MODEL3D_ACCEPT} className="hidden" onChange={(e) => void pickOpen(e.target.files?.[0])} />
             </div>
           )}
-          <Model3dModal open={openO} model={model.open ?? null} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpenO(false)} onChange={(m, msg) => { if (m) onChange({ ...model, open: m }, msg); else dropOpen(); }} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
+          <Model3dModal upload={upload} open={openO} model={model.open ?? null} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpenO(false)} onChange={(m, msg) => { if (m) onChange({ ...model, open: m }, msg); else dropOpen(); }} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
         </div>
       )}
-      <Model3dModal open={open} model={model} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpen(false)} onChange={onChange} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
+      <Model3dModal upload={upload} open={open} model={model} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpen(false)} onChange={onChange} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
     </div>
   );
 }
@@ -130,7 +131,7 @@ function ModelPreview({ model, pieces, groups, onOpen }: { model: Lay3d; pieces:
   // ปุ่มเปิด/ปิดกระเป๋า (มีโมเดลตอนเปิด) · โหลดตอนกดครั้งแรก
   const [openOn, setOpenOn] = useState(false);
   const [alt, setAlt] = useState<Bag3dPart[] | null>(null);
-  const sig = JSON.stringify([model.file, model.meshes, model.open?.file, model.open?.meshes, pieces.map((p) => [p.id, p.fill]), groups]);
+  const sig = JSON.stringify([model.file, model.meshes, model.open?.file, model.open?.meshes, model.drape, model.open?.drape, pieces.map((p) => [p.id, p.fill]), groups]);
   useEffect(() => {
     let ok = true;
     const cache = new Map<string, HTMLCanvasElement>();
@@ -172,12 +173,12 @@ function meshThumb(s: ShapeMesh, px = 64): string {
   return cv.toDataURL("image/png");
 }
 
-function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFill, onLay, onNewGroup, onVector }: {
-  open: boolean; model: Lay3d | null; pieces: LayPiece[]; groups: LayGroup[]; ro: boolean; onClose: () => void; onChange: (m: Lay3d | null, msg: string) => void;
+function Model3dModal({ upload, open, model, pieces, groups, ro, onClose, onChange, onFill, onLay, onNewGroup, onVector }: {
+  upload: (blob: Blob, name: string) => Promise<string>; open: boolean; model: Lay3d | null; pieces: LayPiece[]; groups: LayGroup[]; ro: boolean; onClose: () => void; onChange: (m: Lay3d | null, msg: string) => void;
   onFill?: (pid: string, f: LayFill) => void; onNewGroup?: (pid: string) => void; onVector?: (f: File) => void; onLay?: (pids: string[], lay: boolean) => void;
 }) {
   const t = useT();
-  const [view, setView] = useState<"pair" | "test">("pair");
+  const [view, setView] = useState<"pair" | "test" | "drape">("pair");
   const [sel, setSel] = useState<number | null>(null);          // ชิ้นใน 3D ที่เลือกอยู่
   const [selP, setSelP] = useState<string | null>(null);        // ชิ้นแบบตัดที่เลือก (ยังไม่ได้เลือกชิ้นใน 3D)
   const [showTiny, setShowTiny] = useState(false);
@@ -192,6 +193,7 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
   const texCache = useRef(new Map<string, HTMLCanvasElement>());
   const meshes = model?.meshes ?? [];
   const pieceOf = (m?: Lay3dMesh | null) => (m ? meshPiece(m, pieces) : null);
+  /** จับคู่ชิ้น = ดูบนทรงเดิมเสมอ */ const flat = useMemo(() => (model?.drape ? { ...model, drape: undefined } : model), [model]);
   const hot = sel != null ? `m${sel}` : selP;
   const sig = JSON.stringify([model?.file, model?.meshes, view, hot, pieces.map((p) => [p.id, p.fill, p.skip]), groups]);
   useEffect(() => { if (!open) { setSel(null); setSelP(null); setPicked(new Set()); setMPicked(new Set()); } }, [open]);
@@ -218,7 +220,7 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
       let c = texCache.current.get("~"); if (!c) { c = testTexture(""); texCache.current.set("~", c); }
       return { tex: c };
     };
-    void bagParts(model, pieces, look, "#a1a1aa", hot, { meshLook }).then((r) => ok && setParts(r.parts), () => ok && setParts("err"));
+    void bagParts(flat, pieces, look, "#a1a1aa", hot, { meshLook }).then((r) => ok && setParts(r.parts), () => ok && setParts("err"));
     return () => { ok = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, sig]);
@@ -332,8 +334,9 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
     <ERPModal open={open} onClose={onClose} title={t("โมเดล 3D ของแบบตัด", "Pattern 3D model")} size="xl" defaultExpanded={false}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg bg-slate-100 p-0.5" role="group" aria-label={t("ดูแบบ", "View")}>
-          <button type="button" onClick={() => setView("pair")} aria-pressed={view === "pair"} className={seg(view === "pair")}>{t("สีคู่ (ดูการจับคู่)", "Pair colours")}</button>
-          <button type="button" onClick={() => setView("test")} aria-pressed={view === "test"} className={seg(view === "test")}>{t("ลายทดสอบ (ดูทิศผ้า)", "Test pattern (direction)")}</button>
+          <button type="button" onClick={() => setView("pair")} aria-pressed={view === "pair"} className={seg(view === "pair")}>{t("สีคู่", "Pair colours")}<span className="hidden sm:inline"> {t("(ดูการจับคู่)", "(matching)")}</span></button>
+          <button type="button" onClick={() => setView("test")} aria-pressed={view === "test"} className={seg(view === "test")}>{t("ลายทดสอบ", "Test pattern")}<span className="hidden sm:inline"> {t("(ดูทิศผ้า)", "(direction)")}</span></button>
+          {model && <button type="button" onClick={() => setView("drape")} aria-pressed={view === "drape"} className={seg(view === "drape")}>{t("ทิ้งตัว", "Drape")}<span className="hidden sm:inline"> {t("(แรงโน้มถ่วง)", "(gravity)")}</span></button>}
         </div>
         {model && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{t("จับคู่แล้ว", "Matched")} {matched}/{meshes.length}</span>}
         <span className="flex-1" />
@@ -345,6 +348,7 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
         {!ro && model && tinyUnset.length > 0 && <button type="button" onClick={tinyToNone} className={btn} title={t("ชิ้นที่เล็กกว่า 1% (ด้าย · ป้าย · ฝีเข็ม)", "Pieces under 1% (threads · labels · stitches)")}>{t(`ชิ้นเล็ก ${tinyUnset.length} → ไม่ใช่ผ้า`, `${tinyUnset.length} tiny → not fabric`)}</button>}
       </div>
 
+      {view === "drape" && model ? <DrapePanel key={model.file} model={model} pieces={pieces} groups={groups} ro={ro} upload={upload} onChange={onChange} /> : (
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-2">
           {parts === "err" ? <div className="flex h-72 items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500">{t("โหลดโมเดลไม่ได้ กรุณาลองใหม่", "Couldn't load the model — please try again")}</div>
@@ -469,7 +473,7 @@ function Model3dModal({ open, model, pieces, groups, ro, onClose, onChange, onFi
             </>
           )}
         </div>
-      </div>
+      </div>)}
     </ERPModal>
   );
 }
