@@ -24,7 +24,7 @@ import { loadEngraveSpecials, whoAmI } from "@/lib/order-ops-server";
 import { shopCodeGuesses } from "@/lib/packing";
 import { countStages, filterNoteRows, instructionMissing, noteRowChecks, orderAwaitingPayment, orderClosedForOps, stageOf, type InsStage, type StageIns } from "@/lib/order-ops-stage";
 import { opsCutAtPacked } from "@/lib/order-ops-legacy-server";
-import { commandBoxOf, engraveNeedsAsk, engraveOfOrder, engraveSkuMaps, ENGRAVE_MODE_LABEL, isEngraveMode, specialWrapCodes, type EngraveMode } from "@/lib/order-ops";
+import { commandBoxOf, engraveNeedsAsk, noteEngraveCheck, engraveOfOrder, engraveSkuMaps, ENGRAVE_MODE_LABEL, isEngraveMode, specialWrapCodes, type EngraveMode } from "@/lib/order-ops";
 import { chatAdapter } from "@/lib/chat/registry";
 import { printSummaryOf } from "@/lib/print-log-server";
 import { CHAT_CHANNELS, type ChatChannel } from "@/lib/chat/types";
@@ -414,9 +414,15 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     const cardList = cards.get(info.id) ?? [];
     const wraps = specialWrapCodes(its.map((i) => i.sku_code), wrapCodes);
     const gift = String(o.ls_gift) === "true";   // ลูกค้าติ๊ก "เป็นของขวัญ" ในร้าน (LINE)
+    // ข้อความลูกค้ามีตัวที่เครื่องสลักทำไม่ได้ (แบบ A + ข้อ 1-4 · 2026-12-22) — เตือนตั้งแต่ก่อนสร้างคำสั่ง/ก่อนพิมพ์
+    const engIns = insList.filter((x) => x.engrave === true);
+    const noteCheck = (kind.engrave || engIns.length) ? noteEngraveCheck(info.note, engIns.map((x) => str(x.engrave_text)), specials) : null;
+    const isClosed = closedOf(info.status, info.packed_at, info.wh_flag);
+    // นับ "รอลูกค้าตอบ" = ชื่อในคำสั่งสลักไม่ได้ · หรือยังไม่มีชื่อในคำสั่ง แต่ข้อความลูกค้ามีตัวสลักไม่ได้ (ข้อ 4)
+    const noteAsk = !!noteCheck && !noteCheck.fixed && !engIns.some((x) => str(x.engrave_text));
     return {
       ...info, special_wrap: wraps, gift, kind: { ...kind, card: kind.card || wraps.length > 0 || (gift && !k) || hasCardWork(insList, cardList), engrave: kind.engrave || hasEngraveWork(insList), chat: insList.some((x) => x.via_chat === true) }, kind_auto: kindAuto, overridden: !!k, cards: cardList, instructions: insList,
-      engrave: { sources: eg.sources, items: eg.items.filter((i) => i.engrave), needs_name: kind.engrave && eg.needsName && !insList.some((x) => x.engrave === true && str(x.engrave_text)) && !closedOf(info.status, info.packed_at, info.wh_flag), ask: askOf(insList) && !closedOf(info.status, info.packed_at, info.wh_flag) },
+      engrave: { sources: eg.sources, items: eg.items.filter((i) => i.engrave), needs_name: kind.engrave && eg.needsName && !insList.some((x) => x.engrave === true && str(x.engrave_text)) && !isClosed, ask: (askOf(insList) || noteAsk) && !isClosed, note_check: noteCheck },
       parents,
       chat_ready: !!(info.platform_code && (CHAT_CHANNELS as readonly string[]).includes(info.platform_code) && chatAdapter(info.platform_code as ChatChannel)),
       ...workOf(insList, cardList, info.status, info.packed_at, info.wh_flag),

@@ -107,7 +107,7 @@ export type NoteFilterRow = {
   kind: { card: boolean; engrave: boolean; chat?: boolean };
   print: { state: string };
   /** ask = มีคำสั่งสลักที่ชื่อมีตัวที่เครื่องทำไม่ได้ (รอลูกค้าตอบ) */
-  engrave: { needs_name: boolean; ask?: boolean };
+  engrave: { needs_name: boolean; ask?: boolean };  // ask รวม "ข้อความลูกค้ามีตัวสลักไม่ได้ ยังไม่สร้างคำสั่ง" ด้วย (ข้อ 4 · 2026-12-22)
   instructions: { status?: string | null; done_at?: string | null; commands?: string[] | null }[];
   stage?: InsStage | null;
   not_special?: boolean;

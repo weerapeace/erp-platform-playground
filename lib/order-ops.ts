@@ -191,6 +191,25 @@ export function guessEngraveNamesFromNote(note: string | null | undefined): stri
   return names.length >= 2 ? names : [];
 }
 
+/** ตรวจชื่อสลักจาก "ข้อความลูกค้า" ก่อนสร้างคำสั่ง/ก่อนพิมพ์ (เจ้าของเลือกแบบ A + ข้อ 1-4 · 2026-12-22)
+ *  เดาชื่อจากหมายเหตุ (หลายชิ้นก็เช็กทุกชื่อ) แล้วดูว่ามีตัวที่เครื่องสลักทำไม่ได้ไหม · ไม่ตัด/ไม่แก้ชื่อเอง
+ *  saved = ชื่อสลักที่บันทึกในคำสั่งแล้ว · ทุกชื่อพิมพ์ได้ = fixed (ใช้ชื่อนี้แทนแล้ว เลิกเตือน)
+ *  คืน null = ไม่มีปัญหา */
+export function noteEngraveCheck(note: string | null | undefined, saved: readonly (string | null | undefined)[], specials: readonly string[]):
+  { names: string[]; bad: string[]; suggest: string | null; fixed: string | null; msg: string; msg_en: string } | null {
+  const multi = guessEngraveNamesFromNote(note);
+  const names = (multi.length ? multi : [guessEngraveFromNote(note).text ?? ""]).map((x) => x.trim()).filter(Boolean);
+  const badNames = names.filter((n) => invalidEngraveChars(n, specials).length > 0);
+  if (!badNames.length) return null;
+  const bad = [...new Set(badNames.flatMap((n) => invalidEngraveChars(n, specials)))];
+  const sugs = badNames.map((n) => engraveAskInfo(n, specials).suggest);
+  const suggest = sugs.every(Boolean) ? sugs.join(" / ") : null;
+  const ok = saved.map((x) => String(x ?? "").trim()).filter(Boolean);
+  const fixed = ok.length && ok.every((x) => invalidEngraveChars(x, specials).length === 0) ? ok.join(" / ") : null;
+  const first = badNames[0];
+  return { names: badNames, bad, suggest, fixed, msg: engraveAskMessage(first, specials, "th"), msg_en: engraveAskMessage(first, specials, "en") };
+}
+
 /** วางรายชื่อหลายบรรทัด (คัดจากแชท) → รายชื่อ · ตัดเลขข้อ/ขีดนำหน้า ("1. Tom" · "- Amy") · บรรทัดว่างทิ้ง */
 export function splitPastedNames(text: string | null | undefined): string[] {
   return (text || "").split(/\r?\n|\t/)

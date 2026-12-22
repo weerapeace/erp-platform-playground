@@ -32,7 +32,7 @@ import { formatDate, formatDateTime } from "@/lib/date";
 import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
-import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, instructionAddress, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
+import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, instructionAddress, type CommandDetail, type noteEngraveCheck, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
 import { ENGRAVE_ASK_MISSING, INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
 import { DateRangeInput } from "@/components/date-input/range";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
@@ -48,7 +48,9 @@ type NoteRow = {
   kind: { card: boolean; engrave: boolean; chat?: boolean }; kind_auto: { card: boolean; engrave: boolean }; overridden: boolean;
   cards: CardMini[]; instructions: InsMini[];
   /** สินค้าสลักชื่อในออเดอร์ (กติกากลาง lib/order-ops engraveOfOrder) */
-  engrave: { sources: EngraveSource[]; items: { sku_code: string | null; name: string | null; qty: number; parent_code: string | null; mode: EngraveMode | null; decoded: { type: string | null; position: string | null } | null }[]; needs_name: boolean };
+  engrave: { sources: EngraveSource[]; items: { sku_code: string | null; name: string | null; qty: number; parent_code: string | null; mode: EngraveMode | null; decoded: { type: string | null; position: string | null } | null }[]; needs_name: boolean; ask?: boolean;
+    /** ข้อความลูกค้ามีตัวที่เครื่องสลักทำไม่ได้ (แบบ A + ข้อ 1-4 · 2026-12-22) */
+    note_check?: ReturnType<typeof noteEngraveCheck> };
   parents: { id: string; code: string | null; mode: EngraveMode | null }[];
   chat_ready: boolean;
   /** ห่อพิเศษ (สินค้ารหัสขึ้นต้นตามที่ตั้ง เช่น GIFT01) */
@@ -383,7 +385,36 @@ function NoteCell({ r }: { r: NoteRow }) {
   const t = useT();
   if (r.engrave.needs_name) return <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[12px] font-medium text-rose-700"><Icon value="i:alert-triangle" /> {t("ลูกค้าไม่บอกชื่อที่จะสลัก", "Customer didn't give a name to engrave")}</span>;
   if (!r.note) return chat ? <span className="text-[12px] text-amber-800">{t("แชท", "Chat")}: {chat}</span> : <span className="text-[12px] text-slate-400">{t("ไม่มีหมายเหตุ", "No note")}{r.status === "shipped" ? t(" (ส่งแล้ว)", " (shipped)") : r.status === "cancelled" ? t(" (ยกเลิก)", " (cancelled)") : ""}</span>;
+  const nc = r.engrave.note_check;
+  if (nc) return <NoteEngraveWarn note={r.note} nc={nc} />;
   return <span className="whitespace-pre-line text-[13px] text-amber-900">{r.note}</span>;
+}
+
+/** ข้อความลูกค้า + เตือนตัวที่เครื่องสลักทำไม่ได้ (แบบ A + ข้อ 1-4 · เจ้าของเลือก 2026-12-22)
+ *  ไฮไลต์ตัวนั้นแดงในข้อความ · ป้ายเตือน · ตัวที่ใช้แทนได้ · ปุ่มคัดลอกข้อความทักลูกค้า
+ *  ชื่อในคำสั่งแก้เป็นตัวที่พิมพ์ได้แล้ว = ป้ายเทา "ใช้ชื่อนี้แทนแล้ว" (ไม่เตือน) */
+function NoteEngraveWarn({ note, nc }: { note: string; nc: NonNullable<ReturnType<typeof noteEngraveCheck>> }) {
+  const t = useT();
+  const seg = (() => { try { return Array.from(new Intl.Segmenter("en", { granularity: "grapheme" }).segment(note), (x) => x.segment); } catch { return Array.from(note); } })();
+  const list = nc.bad.map((c) => `“${c}”`).join(" ");
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <span className="whitespace-pre-line text-[13px] text-amber-900">
+        {nc.fixed ? note : seg.map((c, i) => (nc.bad.includes(c) ? <mark key={i} className="rounded bg-rose-100 px-0.5 font-semibold text-rose-700">{c}</mark> : <span key={i}>{c}</span>))}
+      </span>
+      {nc.fixed
+        ? <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600" title={t(`ข้อความลูกค้ามี ${list} ที่เครื่องสลักทำไม่ได้ — ชื่อในคำสั่งแก้แล้ว`, `The customer's message has ${list} the machine can't engrave — the name in the instruction is fixed`)}>
+            <Icon value="i:check" />{t(`ใช้ “${nc.fixed}” แทนแล้ว`, `Using “${nc.fixed}” instead`)}
+          </span>
+        : <>
+            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">
+              <Icon value="i:alert-triangle" />{t(`เครื่องพิมพ์ไม่ได้: ${list} · ถามลูกค้าก่อน`, `Machine can't engrave: ${list} · ask the customer first`)}
+            </span>
+            {nc.suggest && <span className="text-[11px] text-slate-600">{t("ใช้แทนได้:", "Could use instead:")} <b className="font-medium">{nc.suggest}</b></span>}
+            {nc.msg && <CopyButton value={t(nc.msg, nc.msg_en)} label={t("ข้อความทักลูกค้า", "Message for customer")} doneLabel={t("คัดลอกแล้ว", "Copied")} title={t("คัดลอกข้อความถามลูกค้าเรื่องตัวที่สลักไม่ได้", "Copy a message asking the customer about the unsupported characters")} />}
+          </>}
+    </div>
+  );
 }
 
 const WORK_PILL: Record<NoteRow["work"], { label: string; label_en: string; cls: string }> = {
