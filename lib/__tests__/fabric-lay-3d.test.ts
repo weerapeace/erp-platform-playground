@@ -160,6 +160,19 @@ describe("กระเป๋า 3D — ผิวคู่ของ CLO (ผ้�
   });
 });
 
+describe("กระเป๋า 3D — ชิ้นซ้าย/ขวาเท่ากันที่เรียงติดกัน ไม่ใช่ผิวใน (Kelly 20 · 2026-12-23)", () => {
+  it("อยู่คนละที่ = โชว์ทั้งสองชิ้น · อยู่ที่เดียวกัน = ผิวคู่เหมือนเดิม", async () => {
+    const { meshSides, meshTwins, pairByPlace } = await import("@/lib/fabric-lay-3d");
+    const at = (x: number) => ({ pos: [x, 0, 0, x, 10, 0, x, 0, 8] });
+    const pair = pairByPlace([at(-10), at(10), at(30), at(30.1)]);
+    const both = [{ area: 80, piece: "l" }, { area: 80, piece: "r" }, { area: 50, piece: "a" }, { area: 50, piece: "b" }];
+    expect(meshSides(both, pair)).toEqual([null, null, "front", "front"]);
+    const one = [{ area: 80, piece: "l" }, { area: 80 }, { area: 50, piece: "a" }, { area: 50 }];
+    expect(meshTwins(one, pair)).toEqual([null, null, null, 2]);
+    expect(meshSides(one, pair)).toEqual([null, null, null, "hide"]);
+  });
+});
+
 describe("กระเป๋า 3D — ผิวไหนหันออก", () => {
   it("outwardShare: สามเหลี่ยมหันออกจากจุดกลาง = 1 · หันเข้า = 0", async () => {
     const { outwardShare } = await import("@/lib/fabric-lay-3d");

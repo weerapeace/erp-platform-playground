@@ -253,19 +253,40 @@ export function matchMeshes(meshes: { name: string; area: number }[], pieces: La
   return { meshes: out, scale, diff };
 }
 
+/** ชั้น i กับ j เป็นผิว 2 ด้านของผ้าผืนเดียวกันได้ไหม (ดูจากตำแหน่ง) · ไม่ส่ง = ดูแค่พื้นที่ */
+export type PairCheck = (i: number, j: number) => boolean;
+const anyPair: PairCheck = () => true;
+/**
+ * ผิวคู่จริงต้องอยู่ที่เดียวกัน (กรอบรอบชิ้นต่างกันไม่เกิน 5% ของขนาดชิ้น)
+ *   กันชิ้นซ้าย/ขวาขนาดเท่ากันที่เรียงติดกันในไฟล์ ถูกมองเป็นผิวใน แล้วโดนซ่อนไปข้างหนึ่ง (เจ้าของเจอที่ Kelly 20 · 2026-12-23)
+ */
+export function pairByPlace(shapes: { pos: ArrayLike<number> }[]): PairCheck {
+  const boxes = shapes.map(({ pos }) => {
+    const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < pos.length; k++) { const a = k % 3; if (pos[k] < b[a]) b[a] = pos[k]; if (pos[k] > b[a + 3]) b[a + 3] = pos[k]; }
+    return b;
+  });
+  return (i, j) => {
+    const a = boxes[i], b = boxes[j];
+    if (!a || !b || !Number.isFinite(a[0]) || !Number.isFinite(b[0])) return true;   // ไม่มีรูปทรงให้เทียบ = ดูแค่พื้นที่
+    const size = Math.max(Math.hypot(a[3] - a[0], a[4] - a[1], a[5] - a[2]), Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]));
+    return a.every((v, k) => Math.abs(v - b[k]) <= size * 0.05);
+  };
+}
+
 /**
  * ชั้นคู่ของ CLO: ไฟล์ส่งออกแต่ละชิ้นเป็น 3 ชั้นเรียงกัน = ผิวนอก · ผิวใน (ห่าง ~1 มม. พื้นที่เท่ากัน) · ขอบหนา (เล็กมาก)
  *   ชั้นที่ยังไม่จับคู่ แต่อยู่ติดกับชั้นที่จับแล้ว → ใช้ชิ้นเดียวกัน (ไม่งั้นผิวเทาซ้อนผิวผ้า = ลายด่างขาว z-fighting · เจ้าของเจอ 2026-12-15)
  *   คืนค่า = เลขชั้นหลักที่ตาม (null = ไม่ใช่ชั้นคู่)
  */
-export function meshTwins(meshes: Pick<Lay3dMesh, "piece" | "area">[]): (number | null)[] {
+export function meshTwins(meshes: Pick<Lay3dMesh, "piece" | "area">[], pair: PairCheck = anyPair): (number | null)[] {
   const out: (number | null)[] = meshes.map(() => null);
   const real = (j: number) => j >= 0 && j < meshes.length && !!meshes[j].piece && meshes[j].piece !== "none";
   const same = (a: number, b: number) => a > 0 && b > 0 && Math.abs(a - b) / Math.max(a, b) < 0.06;
   // ผิวใน: พื้นที่เท่ากับชั้นข้าง ๆ ที่จับแล้ว
   meshes.forEach((m, i) => {
     if (m.piece) return;
-    for (const j of [i - 1, i + 1]) if (real(j) && same(m.area, meshes[j].area)) { out[i] = j; return; }
+    for (const j of [i - 1, i + 1]) if (real(j) && same(m.area, meshes[j].area) && pair(i, j)) { out[i] = j; return; }
   });
   // ขอบหนา: ชิ้นเล็กต่อท้าย (ไม่เกิน 2 ชั้นถัดจากชั้นหลัก)
   meshes.forEach((m, i) => {
@@ -299,12 +320,12 @@ export function outwardShare(pos: ArrayLike<number>, idx: ArrayLike<number>, c: 
  *     (โชว์ด้านเดียวไม่ได้: ไฟล์จริงมีสามเหลี่ยมกลับด้านปน ~16% = เป็นรู · เจ้าของเจอ 2026-12-15 รอบ 3)
  *   ตัวหนึ่งยังไม่จับ/ไม่ใช่ผ้า = ซ่อนตัวนั้น ("hide") ตัวที่จับแล้วโชว์ 2 ด้าน · ไม่ใช่คู่ = null
  */
-export function meshSides(meshes: Pick<Lay3dMesh, "piece" | "area">[]): ("front" | "hide" | null)[] {
+export function meshSides(meshes: Pick<Lay3dMesh, "piece" | "area">[], pair: PairCheck = anyPair): ("front" | "hide" | null)[] {
   const out: ("front" | "hide" | null)[] = meshes.map(() => null);
   const real = (m: Pick<Lay3dMesh, "piece">) => !!m.piece && m.piece !== "none";
   for (let i = 1; i < meshes.length; i++) {
     const a = meshes[i - 1], b = meshes[i];
-    if (out[i - 1] || !(a.area > 0 && b.area > 0) || Math.abs(a.area - b.area) / Math.max(a.area, b.area) >= 0.06) continue;
+    if (out[i - 1] || !(a.area > 0 && b.area > 0) || Math.abs(a.area - b.area) / Math.max(a.area, b.area) >= 0.06 || !pair(i - 1, i)) continue;
     if (real(a) && real(b)) { out[i - 1] = "front"; out[i] = "front"; }
     else if (real(a)) out[i] = "hide";
     else if (real(b)) out[i - 1] = "hide";

@@ -21,7 +21,7 @@ import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { letterOf, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
-import { MESH_FABRIC, MODEL3D_ACCEPT, keepMatches, meshFill, meshPiece, meshTwins, pieceSewArea, rematchByShape, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
+import { MESH_FABRIC, MODEL3D_ACCEPT, keepMatches, meshFill, meshPiece, meshTwins, pairByPlace, pieceSewArea, rematchByShape, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
 import { Bag3DView, type Bag3dPart } from "./bag-3d";
 import { bagParts, defaultMeshLook, importClo, loadShapes, type MeshLook } from "./bag3d-build";
 import { SelectModeBar, useSelectMode } from "@/components/select-mode";
@@ -232,7 +232,7 @@ function Model3dModal({ root, pose, onRoot, stash, upload, open, model, pieces, 
   const thumbs = useMemo(() => (shapes ? shapes.map((s) => (s.idx.length ? meshThumb(s) : "")) : []), [shapes]);
   const aspects = useMemo(() => meshes.map((_, i) => { const b = shapes?.[i]?.uvBox; return b && b[1] > 0 ? b[0] / b[1] : null; }), [meshes, shapes]);
   const tiny = useMemo(() => new Set(tinyMeshes(meshes.map((m) => ({ area: m.area, piece: undefined })))), [meshes]);
-  const twins = useMemo(() => meshTwins(meshes), [meshes]);
+  const twins = useMemo(() => meshTwins(meshes, shapes ? pairByPlace(shapes) : undefined), [meshes, shapes]);
   const tinyUnset = meshes.map((m, i) => (tiny.has(i) && !m.piece && twins[i] == null ? i : -1)).filter((i) => i >= 0);
   const matched = meshes.filter((m, i) => m.piece || twins[i] != null).length;
   /** ชิ้นแบบตัดของชั้นนี้ (ชั้นคู่ = ของชั้นหลัก) */

@@ -8,7 +8,7 @@ import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isLining, pieceLocal, type HwFinish, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
 import {
-  MAX_3D_MESHES, MESH_FABRIC, carryMatches, hwMat, look3dMat, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, shapeFile, shrinkToTarget, triArea, unpackModel,
+  MAX_3D_MESHES, MESH_FABRIC, carryMatches, hwMat, look3dMat, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, pairByPlace, shapeFile, shrinkToTarget, triArea, unpackModel,
   type Lay3d, type Mat3d, type PackedModel, type ShapeMesh,
 } from "@/lib/fabric-lay-3d";
 import type { Bag3dPart } from "./bag-3d";
@@ -53,8 +53,9 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
     let shapes = await loadShapes(want).catch((e) => { if (want === model.file) throw e; return [] as ShapeMesh[]; });
     if (want !== model.file && shapes.length !== model.meshes.length) shapes = await loadShapes(model.file);
     const copies = meshCopies(model.meshes);
-    const twins = meshTwins(model.meshes);
-    const sides = meshSides(model.meshes);
+    const pair = pairByPlace(shapes);
+    const twins = meshTwins(model.meshes, pair);
+    const sides = meshSides(model.meshes, pair);
     // ผิวคู่ที่จับทั้งสองตัว: เก็บผิวที่หันออกจากจุดกลางมากกว่า
     let cx = 0, cy = 0, cz = 0, cn = 0;
     for (const s of shapes) for (let k = 0; k < s.pos.length; k += 3) { cx += s.pos[k]; cy += s.pos[k + 1]; cz += s.pos[k + 2]; cn++; }
