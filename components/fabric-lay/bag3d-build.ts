@@ -8,10 +8,11 @@ import { loadGltfLoader } from "@/lib/three-loader";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isLining, pieceLocal, type HwFinish, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
 import {
-  MAX_3D_MESHES, MESH_FABRIC, carryMatches, hwMat, look3dMat, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, pairByPlace, shapeFile, shrinkToTarget, triArea, unpackModel,
+  MAX_3D_MESHES, MESH_FABRIC, carryMatches, hwMat, look3dMat, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshFill, meshPiece, meshSides, meshTwins, outwardShare, normUv, pairByPlace, closeOf, shapeFile, shrinkToTarget, triArea, unpackModel,
   type Lay3d, type Mat3d, type PackedModel, type ShapeMesh,
 } from "@/lib/fabric-lay-3d";
 import type { Bag3dPart } from "./bag-3d";
+import type { Bag3dFold } from "./bag-fold";
 
 const shapeCache = new Map<string, Promise<ShapeMesh[]>>();
 /** โหลดไฟล์รูปทรงของแบบตัด (จำไว้ทั้งหน้า) */
@@ -43,7 +44,7 @@ export const NOT_CLOTH = /topstitch|bakedinstancedtrim|avatar/i;
 /** opts.meshLook = หน้าตาของชิ้นที่เป็น "ผ้าไม่มีชิ้นแบบตัด" (piece = "fabric") · aspect = กว้าง/สูงของชิ้น · area ซม.² · ไม่ส่ง = สีพื้น/กลุ่ม (opts.groups) · ผ้าลาย = เทา */
 export type MeshLook = (f: LayFill, info: { key: string; area: number; aspect: number }) => PieceLook | Promise<PieceLook>;
 /** opts.hwFinish = ผิวอะไหล่ (เงา/ด้าน/รมดำ) · opts.th = ป้ายภาษา (ชื่อชิ้นตอนชี้เมาส์) */
-export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null, opts: { lining?: boolean; meshLook?: MeshLook; groups?: LayGroup[] | null; hwFinish?: HwFinish | null; th?: (a: string, b: string) => string } = {}): Promise<{ parts: Bag3dPart[]; real: boolean }> {
+export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null, opts: { lining?: boolean; meshLook?: MeshLook; groups?: LayGroup[] | null; hwFinish?: HwFinish | null; th?: (a: string, b: string) => string } = {}): Promise<{ parts: Bag3dPart[]; real: boolean; /** ท่าปิดปาก (ถ้าตั้งไว้) → ส่งต่อให้ Bag3DView */ fold?: Bag3dFold }> {
   const tt = opts.th ?? ((a: string) => a);
   const hwm = hwMat(opts.hwFinish);
   const showLining = opts.lining !== false;
@@ -51,7 +52,9 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
     // ทรงทิ้งตัว (ถ้าเปิดใช้) · โหลดไม่ได้/ชิ้นไม่ครบ = ทรงเดิม
     const want = shapeFile(model);
     let shapes = await loadShapes(want).catch((e) => { if (want === model.file) throw e; return [] as ShapeMesh[]; });
-    if (want !== model.file && shapes.length !== model.meshes.length) shapes = await loadShapes(model.file);
+    const lost = want !== model.file && shapes.length !== model.meshes.length;
+    if (lost) shapes = await loadShapes(model.file);
+    const cl = lost ? null : closeOf(model), fold: Bag3dFold | undefined = cl ? { file: cl.file, secs: cl.params.secs, first: !!cl.first } : undefined;
     const copies = meshCopies(model.meshes);
     const pair = pairByPlace(shapes);
     const twins = meshTwins(model.meshes, pair);
@@ -93,7 +96,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       const own = tw != null ? { rot: src?.rot ?? 0, flip: !!src?.flip, under: true, hot: base.hot || hot === `m${tw}` } : {};
       parts.push({ ...base, ...own, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY), ...(l.mat ? { mat: l.mat } : {}), hot: (own.hot ?? base.hot) || (!!hot && hot === p.id), piece: p.id, copy: copies[ci] ?? 0, label: `${p.name}${p.count > 1 ? ` ${(copies[ci] ?? 0) + 1}` : ""}` });
     }
-    return { parts, real: true };
+    return { parts, real: true, ...(fold ? { fold } : {}) };
   }
   const L = boxLayout(pieces);
   if (!L) return { parts: [], real: false };

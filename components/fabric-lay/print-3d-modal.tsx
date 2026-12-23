@@ -111,7 +111,7 @@ function Inner({ bag, build, onClose, upload, onSave }: Props) {
           {res === "err" ? <div className="flex h-72 items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500">{t("ทำภาพ 3D ไม่ได้", "Couldn't build the 3D view")}</div>
             : res === null ? <div className="flex h-72 items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-400">{t("กำลังทำ 3D…", "Building 3D…")}</div>
             : !res.parts.length ? <div className="flex h-72 items-center justify-center rounded-xl bg-slate-100 p-4 text-center text-sm text-slate-500">{t("แบบนี้ยังทำ 3D ไม่ได้", "This bag has no 3D view yet")}</div>
-            : <Bag3DView parts={res.parts} height={340} onApi={(a) => { api.current = a; }} />}
+            : <Bag3DView parts={res.parts} fold={res.fold} height={340} onApi={(a) => { api.current = a; }} />}
           {res && res !== "err" && res.missing.length > 0 && <p className="mt-1 text-[11px] text-amber-700">{t("ยังไม่วาง (เป็นสีเทาในรูป): ", "Not placed (grey): ")}{res.missing.join(", ")}</p>}
           <div className="mt-2 flex flex-wrap gap-1.5">
             <button type="button" disabled={busy || !res || res === "err" || shots.length >= MAX_PRINT3D} onClick={() => void snapOne()} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"><Icon value="i:camera" size={16} /> {t("ถ่ายมุมนี้", "Take this angle")}</button>

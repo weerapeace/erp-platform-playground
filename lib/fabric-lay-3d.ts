@@ -9,6 +9,7 @@
  *   - ไม่มีโมเดล = ทรงกล่องอัตโนมัติจากขนาดชิ้น (boxLayout)
  */
 import { cleanDrapeParams, type DrapeParams } from "@/lib/bag-drape";
+import { cleanCloseParams, type CloseParams } from "@/lib/bag-close";
 import { dropUnused, simplifyMesh } from "./mesh-simplify";
 import { FINISHES_3D, MATERIALS_3D, cleanFill, isLining, letterOf, polyArea, pieceLocal, type HwFinish, type LayFill, type LayPiece, type Look3d, type SurfaceKey } from "@/lib/fabric-lay";
 
@@ -71,10 +72,16 @@ export type Lay3d = {
   open?: Lay3d;
   /** ทรงหลังปล่อยทิ้งตัว (2026-12-22) — file = ไฟล์รูปทรงชุดเดียวกัน (ชิ้นลำดับเดียวกัน) · on = ใช้ทรงนี้ทุกที่ (กระดานวาง/หน้าลูกค้า) · ทรงเดิมยังอยู่ที่ file ของโมเดล */
   drape?: Lay3dDrape;
+  /** ท่าปิดปากกระเป๋า (2026-12-23) — ทรงหลักยังเป็นทรงเปิด · เล่นด้วยปุ่ม/แถบเลื่อนบนจอ 3D ทุกหน้า */
+  close?: Lay3dClose;
 };
+/** base = ไฟล์รูปทรงที่ใช้คำนวณ (ทรงเปลี่ยน = ต้องทำใหม่) · first = เปิดหน้ามาเห็นตอนปิดก่อน */
+export type Lay3dClose = { file: string; base: string; on: boolean; first?: boolean; params: CloseParams; at?: string };
 export type Lay3dDrape = { file: string; on: boolean; params: DrapeParams; at?: string; /** ดัดด้วยมือ (แท็บดัดทรง) */ hand?: boolean };
 /** ไฟล์รูปทรงที่ต้องโชว์: ทรงทิ้งตัว (ถ้าเปิดใช้) หรือทรงเดิมจาก CLO */
 export const shapeFile = (m: Pick<Lay3d, "file" | "drape">): string => (m.drape?.on && m.drape.file ? m.drape.file : m.file);
+/** ท่าปิดที่ใช้ได้ตอนนี้: เปิดใช้อยู่ · ทำจากทรงที่โชว์อยู่ · ไม่มีโมเดลเปิด/ปิดจาก CLO (มีแล้วใช้ของ CLO) */
+export const closeOf = (m: Pick<Lay3d, "file" | "drape" | "close" | "open"> | null | undefined): Lay3dClose | null => (m?.close?.on && !m.open && m.close.base === shapeFile(m) ? m.close : null);
 export const MAX_3D_MESHES = 120;
 /** piece ของชิ้นที่เป็นผ้าแต่ไม่มีชิ้นแบบตัดให้จับคู่ (ผ้าซับ · หนังขอบ ฯลฯ) */
 export const MESH_FABRIC = "fabric";
@@ -116,6 +123,10 @@ export function clean3d(raw: unknown, inner = false): Lay3d | null {
   if (o.drape && typeof o.drape === "object") {
     const dr = o.drape as Record<string, unknown>, f = String(dr.file ?? "");
     if (KEY.test(f)) out.drape = { file: f, on: dr.on !== false, params: cleanDrapeParams(dr.params), ...(dr.hand === true ? { hand: true } : {}), ...(typeof dr.at === "string" ? { at: dr.at.slice(0, 40) } : {}) };
+  }
+  if (!inner && o.close && typeof o.close === "object") {
+    const c = o.close as Record<string, unknown>, f = String(c.file ?? ""), b = String(c.base ?? "");
+    if (KEY.test(f) && KEY.test(b)) out.close = { file: f, base: b, on: c.on !== false, ...(c.first === true ? { first: true } : {}), params: cleanCloseParams(c.params), ...(typeof c.at === "string" ? { at: c.at.slice(0, 40) } : {}) };
   }
   if (!inner && o.open) { const op = clean3d(o.open, true); if (op) out.open = op; }
   return out;

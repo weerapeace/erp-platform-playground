@@ -21,7 +21,7 @@ import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { letterOf, type LayFill, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
-import { MESH_FABRIC, MODEL3D_ACCEPT, keepMatches, meshFill, meshPiece, meshTwins, pairByPlace, pieceSewArea, rematchByShape, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
+import { MESH_FABRIC, MODEL3D_ACCEPT, keepMatches, meshFill, meshPiece, meshTwins, pairByPlace, pieceSewArea, rematchByShape, shapeFile, tinyMeshes, unitScale, type Lay3d, type Lay3dMesh, type ShapeMesh } from "@/lib/fabric-lay-3d";
 import { Bag3DView, type Bag3dPart } from "./bag-3d";
 import { bagParts, defaultMeshLook, importClo, loadShapes, type MeshLook } from "./bag3d-build";
 import { SelectModeBar, useSelectMode } from "@/components/select-mode";
@@ -30,6 +30,8 @@ import { IMPORT_EXTS } from "./import-modal";
 import { PieceThumb } from "./piece-thumb";
 import { testTexture } from "./mockup";
 import { DrapePanel } from "./drape-panel";
+import { ClosePanel } from "./close-panel";
+import type { Bag3dFold } from "./bag-fold";
 import { SculptPanel, type SculptStash } from "./sculpt-panel";
 
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
@@ -132,10 +134,11 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
 function ModelPreview({ model, pieces, groups, onOpen }: { model: Lay3d; pieces: LayPiece[]; groups: LayGroup[]; onOpen: () => void }) {
   const t = useT();
   const [parts, setParts] = useState<Bag3dPart[] | null | "err">(null);
+  const [fold, setFold] = useState<Bag3dFold | undefined>();
   // ปุ่มเปิด/ปิดกระเป๋า (มีโมเดลตอนเปิด) · โหลดตอนกดครั้งแรก
   const [openOn, setOpenOn] = useState(false);
   const [alt, setAlt] = useState<Bag3dPart[] | null>(null);
-  const sig = JSON.stringify([model.file, model.meshes, model.open?.file, model.open?.meshes, model.drape, model.open?.drape, pieces.map((p) => [p.id, p.fill]), groups]);
+  const sig = JSON.stringify([model.file, model.meshes, model.open?.file, model.open?.meshes, model.drape, model.close, model.open?.drape, pieces.map((p) => [p.id, p.fill]), groups]);
   useEffect(() => {
     let ok = true;
     const cache = new Map<string, HTMLCanvasElement>();
@@ -146,7 +149,7 @@ function ModelPreview({ model, pieces, groups, onOpen }: { model: Lay3d; pieces:
       return { tex: c };
     };
     const meshLook: MeshLook = (f) => { if (f.kind !== "fabric") return defaultMeshLook(f, groups); let c = cache.get("~"); if (!c) { c = testTexture(""); cache.set("~", c); } return { tex: c }; };
-    void bagParts(model, pieces, look, "#a1a1aa", null, { meshLook }).then((r) => ok && setParts(r.parts), () => ok && setParts("err"));
+    void bagParts(model, pieces, look, "#a1a1aa", null, { meshLook }).then((r) => { if (ok) { setParts(r.parts); setFold(r.fold); } }, () => ok && setParts("err"));
     if (openOn && model.open) void bagParts(model.open, pieces, look, "#a1a1aa", null, { meshLook }).then((r) => ok && setAlt(r.parts), () => ok && setOpenOn(false));
     return () => { ok = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -154,7 +157,7 @@ function ModelPreview({ model, pieces, groups, onOpen }: { model: Lay3d; pieces:
   useEffect(() => { if (!model.open) { setOpenOn(false); setAlt(null); } }, [model.open]);
   if (parts === "err") return <div className="mt-2 rounded-lg bg-white p-3 text-center text-xs text-slate-500">{t("โหลดภาพ 3D ไม่ได้", "Couldn't load the 3D preview")}</div>;
   if (!parts) return <div className="mt-2"><LoadingState /></div>;
-  return <div className="mt-2 overflow-hidden rounded-lg bg-white"><Bag3DView parts={parts} height={220} onPick={() => onOpen()} alt={alt} altOn={openOn} onAlt={model.open ? () => setOpenOn((x) => !x) : undefined} /></div>;
+  return <div className="mt-2 overflow-hidden rounded-lg bg-white"><Bag3DView parts={parts} fold={fold} height={220} onPick={() => onOpen()} alt={alt} altOn={openOn} onAlt={model.open ? () => setOpenOn((x) => !x) : undefined} /></div>;
 }
 
 /** สีคู่: ชิ้นแบบตัดลำดับที่ i ↔ ชิ้นใน 3D ที่จับคู่กัน (สีเดียวกันทั้งสองฝั่ง) · ยังไม่จับคู่ = เทา */
@@ -184,6 +187,8 @@ function Model3dModal({ root, pose, onRoot, stash, upload, open, model, pieces, 
 }) {
   const t = useT();
   const [view, setView] = useState<"pair" | "test" | "drape" | "sculpt">("pair");
+  const [fall, setFall] = useState<"drape" | "close">("drape");   // ในแท็บทิ้งตัว: ทิ้งตัว / ปิดปากกระเป๋า
+  /** มีโมเดลเปิด/ปิดจาก CLO แล้ว = ใช้ของ CLO */ const canClose = pose === "closed" && !!model && (!model.open || !!model.close);
   const [sel, setSel] = useState<number | null>(null);          // ชิ้นใน 3D ที่เลือกอยู่
   const [selP, setSelP] = useState<string | null>(null);        // ชิ้นแบบตัดที่เลือก (ยังไม่ได้เลือกชิ้นใน 3D)
   const [showTiny, setShowTiny] = useState(false);
@@ -354,7 +359,19 @@ function Model3dModal({ root, pose, onRoot, stash, upload, open, model, pieces, 
         {!ro && model && tinyUnset.length > 0 && <button type="button" onClick={tinyToNone} className={btn} title={t("ชิ้นที่เล็กกว่า 1% (ด้าย · ป้าย · ฝีเข็ม)", "Pieces under 1% (threads · labels · stitches)")}>{t(`ชิ้นเล็ก ${tinyUnset.length} → ไม่ใช่ผ้า`, `${tinyUnset.length} tiny → not fabric`)}</button>}
       </div>
 
-      {view === "sculpt" && model && root ? <SculptPanel root={root} start={pose} onRoot={onRoot} stash={stash} pieces={pieces} groups={groups} ro={ro} upload={upload} /> : view === "drape" && model ? <DrapePanel key={model.file} model={model} pieces={pieces} groups={groups} ro={ro} upload={upload} onChange={onChange} /> : (
+      {view === "sculpt" && model && root ? <SculptPanel root={root} start={pose} onRoot={onRoot} stash={stash} pieces={pieces} groups={groups} ro={ro} upload={upload} /> : view === "drape" && model ? (
+        <div className="space-y-3">
+          {canClose && (
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5" role="group" aria-label={t("ท่าของกระเป๋า", "Bag motion")}>
+              <button type="button" onClick={() => setFall("drape")} aria-pressed={fall === "drape"} className={seg(fall === "drape")}>{t("ทิ้งตัว", "Drape")}</button>
+              <button type="button" onClick={() => setFall("close")} aria-pressed={fall === "close"} className={seg(fall === "close")}>{t("ปิดปากกระเป๋า", "Close the bag")}</button>
+            </div>
+          )}
+          {canClose && fall === "close"
+            ? <ClosePanel key={shapeFile(model)} model={model} pieces={pieces} groups={groups} ro={ro} upload={upload} onChange={onChange} />
+            : <DrapePanel key={model.file} model={model} pieces={pieces} groups={groups} ro={ro} upload={upload} onChange={onChange} />}
+        </div>
+      ) : (
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-2">
           {parts === "err" ? <div className="flex h-72 items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500">{t("โหลดโมเดลไม่ได้ กรุณาลองใหม่", "Couldn't load the model — please try again")}</div>

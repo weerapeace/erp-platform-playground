@@ -1114,7 +1114,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       <MockupModal open={!!mockPop} bags={doc.bags} start={mockPop?.start ?? 0} customer={!!customer} onClose={() => setMockPop(null)} build={mockupsOf}
         sigOf={(b) => JSON.stringify([placed.filter((x) => x.bag.key === b.key).map((x) => [x.item.id, x.m]), b.fills ?? null, b.groups ?? null])} />
       <Bag3dModal open={!!pop3d} bags={doc.bags} start={pop3d?.start ?? 0} onClose={() => setPop3d(null)} build={build3d} onSave={editable ? save3d : undefined}
-        sigOf={(b) => JSON.stringify([placed.filter((x) => x.bag.key === b.key).map((x) => [x.item.id, x.m]), b.fills ?? null, b.groups ?? null, b.hardware ?? null, patterns[b.pattern_id]?.defaults?.model3d?.file ?? null, patterns[b.pattern_id]?.defaults?.model3d?.drape ?? null, showLining])}
+        sigOf={(b) => JSON.stringify([placed.filter((x) => x.bag.key === b.key).map((x) => [x.item.id, x.m]), b.fills ?? null, b.groups ?? null, b.hardware ?? null, patterns[b.pattern_id]?.defaults?.model3d?.file ?? null, patterns[b.pattern_id]?.defaults?.model3d?.drape ?? null, patterns[b.pattern_id]?.defaults?.model3d?.close ?? null, showLining])}
         extra={bagsHaveLining ? liningBtn : null} />
       <AiCopyModal guide={!!customer} gen={customer ? { left: aiq?.left ?? null, reason: aiq?.reason ?? null, run: genAi } : undefined} open={!!aiPop} bags={doc.bags} start={aiPop?.start ?? 0} onClose={() => setAiPop(null)}
         build={aiPagesOf} promptOf={promptOf} onDownload={(bs) => void makeJpeg(bs, "ai")}

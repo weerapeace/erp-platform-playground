@@ -13,6 +13,8 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { loadThree, type Three } from "@/lib/three-loader";
 import { creasedMesh } from "@/lib/mesh-simplify";
+import { foldPos } from "@/lib/bag-close";
+import { FoldBar, loadClose, type Bag3dFold } from "./bag-fold";
 import { surfaceOf, surfaceScale } from "./surface-tex";
 import { BG3D, DEFAULT_LIGHT, DEFAULT_MAT, LIGHT_PRESETS, cleanLight, kelvinRgb, turnUv, type Bg3d, type Light3d, type Mat3d } from "@/lib/fabric-lay-3d";
 
@@ -70,9 +72,10 @@ export type Bag3dLive = {
   /** onMove ได้จุดบนผิวที่ชี้อยู่ (ถู) แทนจุดบนระนาบหน้ากล้อง (ลาก) */ surface?: boolean; /** ขนาดมือ (รัศมี ซม.) → โชว์วงมือบนโมเดล */ brush?: number;
 };
 
-export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
+export function Bag3DView({ fold, live, parts, height = 320, total, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
   /** โมเดลตอนเปิดกระเป๋า (โหลดเมื่อกดครั้งแรก) · altOn = กำลังโชว์ตอนเปิด · onAlt ส่งมา = มีปุ่ม "เปิด/ปิดกระเป๋า" (ค่อย ๆ เปลี่ยนภาพ ~0.5 วิ) */
   alt?: Bag3dPart[] | null; altOn?: boolean; onAlt?: () => void;
+  /** ท่าปิดปากกระเป๋า → แถวปุ่ม "ปิดกระเป๋า" + แถบเลื่อนใต้ภาพ (โหลดไฟล์เมื่อกดครั้งแรก) */ fold?: Bag3dFold | null;
   /** ภาพขยับสด (หน้าต่างทิ้งตัว) */ live?: Bag3dLive | null;
   /** ความสูงรวมปุ่ม (ปุ่มขึ้น 2 แถวเมื่อไหร่ ภาพหดให้เอง) · ใส่แล้วไม่ใช้ height */ total?: number;
   parts: Bag3dPart[]; height?: number; onApi?: (a: Bag3dApi | null) => void; onPick?: (key: string) => void; className?: string;
@@ -89,6 +92,14 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
   const partsRef = useRef(parts); partsRef.current = parts;
   const altRef = useRef(alt); altRef.current = alt;
   const liveRef = useRef(live); liveRef.current = live;
+  // ท่าปิดปาก: e = ปิดไปเท่าไร · dir = กำลังไปทางไหน
+  const [fe, setFe] = useState(0);
+  const [fClosing, setFClosing] = useState(false);
+  const [fLoop, setFLoop] = useState(false);
+  const [fBusy, setFBusy] = useState(false);
+  const [fErr, setFErr] = useState(false);
+  const foldSt = useRef<{ frames: Float32Array[][] | null; ready: Promise<unknown> | null; e: number; k: number; to: number | null; loop: boolean; at: number; ui: number }>({ frames: null, ready: null, e: 0, k: 0, to: null, loop: false, at: 0, ui: 0 });
+  const foldRef = useRef(fold); foldRef.current = fold;
   const altOnRef = useRef(altOn); altOnRef.current = altOn;
   // ข้อ 6 (2026-12-18): ชี้เมาส์บนโมเดล = โชว์ชื่อชิ้น (มือถือไม่มี)
   const [tip, setTip] = useState<{ x: number; y: number; label: string } | null>(null);
@@ -209,6 +220,18 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
           if (Math.abs(d) < 0.01) { s.yaw = s.yawTo; s.yawTo = null; } else s.yaw += d * 0.15;
           s.dirty = true;
         }
+        // ท่าปิดปาก: เล่นไปหาปลายทาง (นุ่มหัวท้าย) · เล่นวน = พักแล้วกลับ
+        const fo = foldSt.current;
+        if (fo.frames && fo.to != null && performance.now() >= fo.at) {
+          const now = performance.now(), dt = Math.min(0.1, Math.max(0, (now - (fo.at || now)) / 1000)), step = dt / Math.max(0.3, foldRef.current?.secs ?? 1.6); fo.at = now;
+          if (dt > 0) {
+            fo.k = fo.to > fo.k ? Math.min(fo.to, fo.k + step) : Math.max(fo.to, fo.k - step);
+            fo.e = ease(fo.k); const end = fo.k === fo.to;
+            foldTo(group, partsRef.current, fo.frames, fo.e, end); s.dirty = true;
+            if (end || now - fo.ui > 70) { fo.ui = now; setFe(fo.e); }
+            if (end) { if (fo.loop) { fo.to = fo.to ? 0 : 1; fo.at = now + 500; setFClosing(fo.to === 1); } else fo.to = null; }
+          }
+        }
         // เปิด/ปิดกระเป๋า: ค่อย ๆ เปลี่ยนภาพ ~0.5 วิ
         if (s.mix !== s.mixTo) {
           const now = performance.now(), d = Math.min(0.25, (now - (s.mixT ?? now)) / 500); s.mixT = now;
@@ -245,6 +268,7 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
       void nav.xr?.isSessionSupported?.("immersive-ar").then((ok: boolean) => !dead && setAr(!!ok)).catch(() => {});
       onApi?.({
         snapshot: async (w = 1400, opt?: { bg?: string }) => {
+          await foldSt.current.ready?.catch(() => {});   // ตั้งให้โชว์ตอนปิดก่อน = รอท่าปิดมาก่อนถ่าย
           aim();
           const old = renderer.getSize(new T.Vector2()), k = w / Math.max(1, old.x);
           renderer.setPixelRatio(1); renderer.setSize(w, Math.round(old.y * k), false);
@@ -273,6 +297,7 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
       const T = s.T, g = s.group;
       disposeGroup(g);
       const hot = [...addParts(T, g, parts, !!liveRef.current), ...(s.hotAlt ?? [])];
+      if (foldRef.current) { ownPos(g); const fo = foldSt.current; if (fo.frames && fo.e > 0) foldTo(g, parts, fo.frames, fo.e, true); }
       s.hotMain = hot.slice(0, hot.length - (s.hotAlt?.length ?? 0));
       if (s.mix > 0) fadeTo(g, 1 - s.mix);
       const hotKey = parts.filter((p) => p.hot).map((p) => p.key).join(",");
@@ -339,6 +364,28 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
     return () => clearInterval(tm);
   }, [altOn, alt]);
 
+  // ท่าปิดเปลี่ยน/เอาออก = เริ่มใหม่ · ตั้งให้โชว์ตอนปิดก่อน = โหลดแล้วไปท่าปิดทันที
+  const foldKey = fold ? `${fold.file}|${fold.first}` : "";
+  const showFold = (e: number, end: boolean) => { const s = st.current, fo = foldSt.current; if (s && fo.frames) { foldTo(s.group, partsRef.current, fo.frames, e, end); s.dirty = true; } };
+  const needFold = (then: () => void) => {
+    const fo = foldSt.current, f = foldRef.current; if (!f) return;
+    if (fo.frames) { then(); return; }
+    setFBusy(true); setFErr(false);
+    const p = loadClose(f.file); fo.ready = p;
+    p.then((x) => { if (foldRef.current?.file !== f.file) return; fo.frames = x; then(); }, () => { setFErr(true); setFClosing(false); setFLoop(false); fo.loop = false; }).finally(() => setFBusy(false));
+  };
+  useEffect(() => {
+    const fo = foldSt.current; if (!foldKey && !fo.frames) return;
+    showFold(0, true);
+    Object.assign(fo, { frames: null, ready: null, e: 0, k: 0, to: null, loop: false }); setFe(0); setFClosing(false); setFLoop(false); setFErr(false);
+    if (foldRef.current?.first) needFold(() => { fo.e = fo.k = 1; setFe(1); setFClosing(true); showFold(1, true); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [foldKey]);
+  const foldGo = (to: 0 | 1) => { setFClosing(to === 1); setSpin(false); needFold(() => { const fo = foldSt.current; fo.at = 0; fo.to = to; }); };
+  const foldToggle = () => { foldSt.current.loop = false; setFLoop(false); foldGo(fClosing ? 0 : 1); };
+  const foldDrag = (e: number) => { foldSt.current.loop = false; setFLoop(false); setFe(e); setFClosing(e > 0.5); needFold(() => { const fo = foldSt.current; fo.to = null; fo.e = e; fo.k = unease(e); showFold(e, true); }); };
+  const foldLoop = () => { const on = !fLoop; foldSt.current.loop = on; setFLoop(on); if (on) foldGo(foldSt.current.k > 0.5 ? 0 : 1); };
+
   const zoom = (k: number) => { const s = st.current; if (!s) return; s.dist = Math.max(s.minD, Math.min(s.maxD, s.dist * k)); s.dirty = true; };
   const view = (k: keyof typeof VIEWS) => { const s = st.current; if (!s) return; setSpin(false); s.yaw = VIEWS[k][0]; s.pitch = VIEWS[k][1]; s.dirty = true; };
 
@@ -363,9 +410,35 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
         {onAlt && <button type="button" onClick={onAlt} aria-pressed={altOn} title={altOn ? t("ปิดกระเป๋า", "Close the bag") : t("เปิดกระเป๋า (ดูด้านใน)", "Open the bag (see inside)")} className={`${vb} ${altOn ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value={altOn ? "i:lock" : "i:lock-open"} size={18} /><span>{altOn && !alt?.length ? t("กำลังเปิด…", "Opening…") : altOn ? t("ปิดกระเป๋า", "Close bag") : t("เปิดกระเป๋า", "Open bag")}</span></button>}
         {ar && <button type="button" onClick={() => st.current && void startAr(st.current, t("ปิด AR", "Exit AR"), t("หันกล้องไปที่พื้นหรือโต๊ะ แล้วแตะเพื่อวางกระเป๋า", "Point at a floor or table, then tap to place the bag"))} className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs text-emerald-700 hover:bg-emerald-100"><Icon value="i:cube" /> {t("ดู AR (ขนาดจริง)", "View in AR (real size)")}</button>}
       </div>
+      {fold && !live && !onAlt && <FoldBar e={fe} closing={fClosing} loop={fLoop} busy={fBusy} onToggle={foldToggle} onE={foldDrag} onLoop={foldLoop} />}
+      {fErr && <p className="mt-1 text-xs text-red-600">{t("โหลดท่าปิดกระเป๋าไม่ได้ กรุณาลองใหม่", "Couldn't load the closing motion — please try again")}</p>}
       {lp && !onLight && <LightPanel light={light} onChange={setLight} />}
     </div>
   );
+}
+
+const ease = (k: number) => k * k * (3 - 2 * k);
+/** กลับค่า ease (แถบเลื่อนหยุดตรงไหน เล่นต่อจากตรงนั้น) */
+const unease = (e: number) => 0.5 - Math.sin(Math.asin(1 - 2 * Math.max(0, Math.min(1, e))) / 3);
+/** ให้ทุกชิ้นใช้ตำแหน่งของตัวเอง (ตัวจริงใช้ร่วมทั้งหน้า ห้ามแก้) */
+function ownPos(g: any) {
+  for (const m of g.children) { const a = m.geometry?.attributes.position; if (a && !m.geometry.userData.own) { a.array = Float32Array.from(a.array); m.geometry.userData.own = true; } }
+}
+/** จัดทุกชิ้นไปที่ท่าปิด e (0–1) · end = หยุดแล้ว → คิดผิวเงาอะไหล่ใหม่ให้คม */
+function foldTo(g: any, parts: Bag3dPart[], frames: Float32Array[][], e: number, end: boolean) {
+  const by = new Map(parts.map((p) => [p.key, p]));
+  for (const m of g.children) {
+    const p = by.get(m.userData.key), i = p && /^m\d+$/.test(p.key) ? Number(p.key.slice(1)) : -1, a = frames[0][i], b = frames[1][i], geo = m.geometry;
+    if (!p || !a || !b || a.length !== p.pos.length || b.length !== p.pos.length || !geo?.userData.own) continue;
+    const at = geo.attributes.position;
+    if (at.array.length === p.pos.length && geo.index) { foldPos(p.pos, a, b, e, at.array); geo.computeVertexNormals(); }
+    else {   // อะไหล่มุมคม: จุดแยกตามสามเหลี่ยม
+      const q = new Float32Array(p.pos.length); foldPos(p.pos, a, b, e, q);
+      for (let k = 0; k < p.idx.length; k++) for (let c = 0; c < 3; c++) at.array[k * 3 + c] = q[p.idx[k] * 3 + c];
+      if (end) { geo.attributes.normal.array.set(creasedMesh(q, p.idx).normal); geo.attributes.normal.needsUpdate = true; }
+    }
+    at.needsUpdate = true; geo.boundingSphere = null; geo.boundingBox = null;
+  }
 }
 
 /** ความใสของทั้งกลุ่ม (เปิด/ปิดกระเป๋า) · 0 = ซ่อน · 1 = ทึบตามเดิม */
@@ -394,12 +467,13 @@ function studioEnv(T: any): any {
 }
 let snapR: any = null;   // ตัววาดรูปเล็ก ใช้ร่วมทุกใบ (เบราว์เซอร์จำกัดจำนวนจอ 3D)
 /** ถ่ายรูปเล็ก (จัตุรัส พื้นใส) ของกระเป๋าโดยไม่ต้องเปิดจอ 3D · มุมเฉียง · แสงมาตรฐาน */
-export async function snapParts(parts: Bag3dPart[], px = 160): Promise<string | null> {
-  const T = await loadThree() as Three;
+/** fold.first = ถ่ายตอนปิดปาก */
+export async function snapParts(parts: Bag3dPart[], px = 160, fold?: Bag3dFold | null): Promise<string | null> {
+  const T = await loadThree() as Three, frames = fold?.first ? await loadClose(fold.file).catch(() => null) : null;
   if (!snapR) { snapR = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); snapR.setPixelRatio(1); snapR.setSize(px, px, false); snapR.outputEncoding = T.sRGBEncoding; }
   const scene = new T.Scene(), g = new T.Group(); scene.add(g);
   try {
-    addParts(T, g, parts);
+    addParts(T, g, parts); if (frames) { ownPos(g); foldTo(g, parts, frames, 1, true); }
     const box = new T.Box3().setFromObject(g); if (box.isEmpty()) return null;
     const c = box.getCenter(new T.Vector3()), r = Math.max(1, box.getSize(new T.Vector3()).length() / 2);
     const cam = new T.PerspectiveCamera(32, 1, r / 50, r * 50), [yaw, pitch] = VIEWS.iso, d = (r / Math.sin((32 * Math.PI) / 360)) * 0.9;

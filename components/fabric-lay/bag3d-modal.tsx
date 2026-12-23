@@ -12,10 +12,11 @@ import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import type { LayBag } from "@/lib/fabric-lay";
 import { Bag3DView, type Bag3dApi, type Bag3dPart } from "./bag-3d";
+import type { Bag3dFold } from "./bag-fold";
 import { downloadBlob } from "./summary-image";
 
 /** canOpen = แบบนี้มีโมเดลตอนเปิด (ปุ่ม "เปิดกระเป๋า") */
-export type Bag3dBuild = { parts: Bag3dPart[]; real: boolean; missing: string[]; canOpen?: boolean };
+export type Bag3dBuild = { parts: Bag3dPart[]; real: boolean; missing: string[]; canOpen?: boolean; /** ท่าปิดปาก (แบบที่ไม่มีโมเดลเปิด/ปิดจาก CLO) */ fold?: Bag3dFold };
 
 export function Bag3dModal({ open, bags, start, sigOf, build, onSave, onClose, extra }: {
   /** ปุ่มเสริมข้างปุ่มเก็บรูป (เช่น โชว์ซับ) */ extra?: React.ReactNode;
@@ -75,7 +76,7 @@ export function Bag3dModal({ open, bags, start, sigOf, build, onSave, onClose, e
         : res === null ? <LoadingState />
         : !res.parts.length ? <div className="flex h-72 items-center justify-center rounded-xl bg-slate-100 p-4 text-center text-sm text-slate-500">{t("แบบนี้ยังทำ 3D ไม่ได้ (ไม่มีชิ้นตัวกระเป๋า)", "This pattern can't be shown in 3D yet (no body pieces)")}</div>
         : <>
-            <Bag3DView key={bag?.key} parts={res.parts} height={380} onApi={(a) => { apiRef.current = a; }} />
+            <Bag3DView key={bag?.key} parts={res.parts} fold={res.fold} height={380} onApi={(a) => { apiRef.current = a; }} />
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <span className="min-w-0 flex-1 text-xs text-slate-500">
                 {res.real ? t("ทรงจริงจาก CLO3D", "Real shape from CLO3D") : t("ทรงกล่องอัตโนมัติ (ยังไม่มีโมเดล CLO)", "Auto box shape (no CLO model yet)")} · {t("ลายตรงตำแหน่งที่วางบนผ้า · ฟรี ไม่ใช้ AI", "fabric exactly as placed · free, no AI")}

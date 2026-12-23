@@ -19,12 +19,12 @@ import { DRAPE_DEFAULT, DRAPE_MATS, MAX_PINS, buildDrape, createDrape, type Drap
 import { Bag3DView, type Bag3dLive, type Bag3dPart } from "./bag-3d";
 import { bagParts, defaultMeshLook, loadShapes } from "./bag3d-build";
 
-type Row = { keys: string[]; label: string; hint?: string };
+export type StiffRow = { keys: string[]; label: string; hint?: string };
 const pct = (v: number) => Math.round(v * 100);
 
 /** แถวความแข็ง: 1 ผืนที่ขยับด้วยกัน = 1 แถว · ผืนที่ใช้ชิ้นแบบตัดเดียวกัน (เช่น ข้างซ้าย/ขวา) รวมแถว */
-function rowsOf(m: DrapeMesh, keysOf: (mesh: number) => string[], nameOf: (key: string) => string): Row[] {
-  const rows: Row[] = [];
+function rowsOf(m: DrapeMesh, keysOf: (mesh: number) => string[], nameOf: (key: string) => string): StiffRow[] {
+  const rows: StiffRow[] = [];
   for (const b of m.bodies) {
     if (b.rigid) continue;
     const keys = [...new Set([b.mesh, ...b.riders].map((h) => keysOf(h)[0]))];
@@ -36,6 +36,53 @@ function rowsOf(m: DrapeMesh, keysOf: (mesh: number) => string[], nameOf: (key: 
     r.label = (real.length ? real : r.keys.slice(0, 1)).map(nameOf).join(" + ");
   }
   return rows;
+}
+
+/** ชั้นในโมเดล → รหัสชิ้นที่ใช้ตั้งความแข็ง · ชั้นคู่ใช้ชิ้นเดียวกับชั้นที่จับแล้วในผืนเดียวกัน */
+export function stiffKeys(mesh: DrapeMesh | null, meshes: Lay3d["meshes"], pieces: LayPiece[], i: number): string[] {
+  const same = mesh ? meshes.map((_, k) => k).filter((k) => mesh.sheet[k] === mesh.sheet[i]) : [i];
+  for (const k of same) { const q = meshes[k]; const pc = q ? meshPiece(q, pieces) : null; if (pc) return [pc.id]; }
+  return [`m${mesh ? mesh.sheet[i] : i}`];
+}
+/** ภาพโทนผ้าอ่อนของโมเดล + ตำแหน่งสำเนา (outs) ให้ภาพขยับสด */
+export async function softParts(model: Lay3d, pieces: LayPiece[], groups: LayGroup[], keep: Float32Array[]): Promise<{ parts: Bag3dPart[]; outs: Float32Array[] }> {
+  const tint = ["#c9b79c", "#b9a58a", "#d6c7ae", "#a8957a"];
+  const r = await bagParts(model, pieces, (x) => ({ color: x.fill?.kind === "plain" ? x.fill.color : tint[Math.max(0, pieces.findIndex((y) => y.id === x.id)) % tint.length] }), "#71717a", null,
+    { meshLook: (f) => (f.kind === "fabric" ? { color: tint[1] } : defaultMeshLook(f, groups)) });
+  const outs: Float32Array[] = [];
+  const parts = r.parts.map((x) => { const i = Number(x.key.slice(1)), q = keep[i]?.length === x.pos.length ? keep[i] : Float32Array.from(x.pos); outs[i] = q; return { ...x, pos: q }; });
+  return { parts, outs };
+}
+export const drapeChip = (on: boolean) => `inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-3 text-xs md:min-h-[32px] ${on ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`;
+
+/** วัสดุสำเร็จรูป + ความแข็งรายชิ้น (ใช้ร่วม: ทิ้งตัว · ปิดปากกระเป๋า) */
+export function StiffControls({ mesh, meshes, pieces, stiff, per, onChange }: {
+  mesh: DrapeMesh | null; meshes: Lay3d["meshes"]; pieces: LayPiece[]; stiff: number; per?: Record<string, number>; onChange: (v: { stiff?: number; per?: Record<string, number> }) => void;
+}) {
+  const t = useT();
+  const rows = useMemo(() => (mesh ? rowsOf(mesh, (i) => stiffKeys(mesh, meshes, pieces, i), (k) => {
+    const i = pieces.findIndex((x) => x.id === k);
+    return i >= 0 ? `${letterOf(i)} · ${pieces[i].name}` : t(`ผ้า ${k.slice(1)}`, `Fabric ${k.slice(1)}`);
+  }) : []), [mesh, meshes, pieces, t]);
+  const valOf = (r: StiffRow) => { for (const k of r.keys) if (per?.[k] != null) return per[k]; return stiff; };
+  const matKey = Object.keys(DRAPE_MATS).find((k) => rows.length > 0 && rows.every((r) => Math.abs(valOf(r) - DRAPE_MATS[k].s) < 0.005));
+  const head = "mb-1 text-xs text-slate-500";
+  return (
+    <>
+      <div>
+        <div className={head}>{t("วัสดุ (ตั้งทุกชิ้น)", "Material (sets every piece)")}</div>
+        <div className="flex flex-wrap gap-1.5">
+          {Object.entries(DRAPE_MATS).map(([k, m]) => <button key={k} type="button" onClick={() => onChange({ stiff: m.s, per: undefined })} aria-pressed={matKey === k} className={drapeChip(matKey === k)}>{t(m.th, m.en)}</button>)}
+        </div>
+      </div>
+      <div>
+        <div className={head}>{t("ความแข็งรายชิ้น · 0 = นิ่มมาก · 100 = อยู่ทรง", "Stiffness per piece · 0 = very soft · 100 = holds shape")}</div>
+        <div className="max-h-[300px] space-y-2 overflow-y-auto pr-1">
+          {!mesh ? <LoadingState /> : rows.map((r) => <RangeInput key={r.keys.join()} label={<span className="block truncate text-xs text-slate-700" title={r.label}>{r.label}</span>} ariaLabel={r.label} value={pct(valOf(r))} min={0} max={100} defaultValue={pct(stiff)} onChange={(v) => onChange({ per: { ...per, ...Object.fromEntries(r.keys.map((k) => [k, v / 100])) } })} />)}
+        </div>
+      </div>
+    </>
+  );
 }
 
 export function DrapePanel({ model, pieces, groups, ro, upload, onChange }: {
@@ -60,12 +107,7 @@ export function DrapePanel({ model, pieces, groups, ro, upload, onChange }: {
   const cost = useRef(8);   // เวลาคิดต่อก้าว (มิลลิวินาที)
   const lastInfo = useRef(0);
 
-  // ชั้นคู่ใช้ชิ้นเดียวกับชั้นที่จับแล้วในผืนเดียวกัน
-  const keysOf = useCallback((i: number): string[] => {
-    const same = mesh ? model.meshes.map((_, k) => k).filter((k) => mesh.sheet[k] === mesh.sheet[i]) : [i];
-    for (const k of same) { const q = model.meshes[k]; const pc = q ? meshPiece(q, pieces) : null; if (pc) return [pc.id]; }
-    return [`m${mesh ? mesh.sheet[i] : i}`];
-  }, [mesh, model.meshes, pieces]);
+  const keysOf = useCallback((i: number): string[] => stiffKeys(mesh, model.meshes, pieces, i), [mesh, model.meshes, pieces]);
 
   useEffect(() => { let ok = true; setShapes(null); void loadShapes(model.file).then((s) => ok && setShapes(s), () => ok && setShapes("err")); return () => { ok = false; }; }, [model.file]);
 
@@ -74,13 +116,9 @@ export function DrapePanel({ model, pieces, groups, ro, upload, onChange }: {
   useEffect(() => {
     if (!shapes || shapes === "err") return undefined;
     let ok = true;
-    const tint = ["#c9b79c", "#b9a58a", "#d6c7ae", "#a8957a"];
-    void bagParts({ ...model, drape: undefined }, pieces, (x) => ({ color: x.fill?.kind === "plain" ? x.fill.color : tint[Math.max(0, pieces.findIndex((y) => y.id === x.id)) % tint.length] }), "#71717a", null,
-      { meshLook: (f) => (f.kind === "fabric" ? { color: tint[1] } : defaultMeshLook(f, groups)) }).then((r) => {
+    void softParts({ ...model, drape: undefined }, pieces, groups, outs.current).then((r) => {
       if (!ok) return;
-      const o: Float32Array[] = [];
-      const own = r.parts.map((x) => { const i = Number(x.key.slice(1)), q = outs.current[i]?.length === x.pos.length ? outs.current[i] : Float32Array.from(x.pos); o[i] = q; return { ...x, pos: q }; });
-      outs.current = o; force.current = true; setParts(own);
+      outs.current = r.outs; force.current = true; setParts(r.parts);
     }, () => ok && setShapes("err"));
     return () => { ok = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -105,15 +143,7 @@ export function DrapePanel({ model, pieces, groups, ro, upload, onChange }: {
     s.setParams(p);
   }, [p]);
 
-  const rows = useMemo(() => (mesh ? rowsOf(mesh, keysOf, (k) => {
-    const i = pieces.findIndex((x) => x.id === k);
-    return i >= 0 ? `${letterOf(i)} · ${pieces[i].name}` : t(`ผ้า ${k.slice(1)}`, `Fabric ${k.slice(1)}`);
-  }) : []), [mesh, keysOf, pieces, t]);
-  const valOf = (r: Row) => { for (const k of r.keys) if (p.per?.[k] != null) return p.per[k]; return p.stiff; };
   const change = (n: Partial<DrapeParams>) => { setP((x) => ({ ...x, ...n })); setRun(true); };
-  const setRow = (r: Row, v: number) => change({ per: { ...p.per, ...Object.fromEntries(r.keys.map((k) => [k, v / 100])) } });
-  const matKey = Object.keys(DRAPE_MATS).find((k) => rows.length > 0 && rows.every((r) => Math.abs(valOf(r) - DRAPE_MATS[k].s) < 0.005));
-
   const live: Bag3dLive = {
     tool: ro && tool === "pin" ? "view" : tool,
     tick: () => {
@@ -157,7 +187,7 @@ export function DrapePanel({ model, pieces, groups, ro, upload, onChange }: {
   };
   const dropSaved = () => { const { drape: _d, ...rest } = model; void _d; onChange(rest, t("ลบทรงที่ทิ้งตัวแล้ว (กลับไปใช้ทรงเดิม)", "Draped shape deleted (original shape again)")); };
 
-  const chip = (on: boolean) => `inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-3 text-xs md:min-h-[32px] ${on ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`;
+  const chip = drapeChip;
   const head = "mb-1 text-xs text-slate-500";
   if (shapes === "err") return <div className="flex h-72 items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500">{t("โหลดโมเดลไม่ได้ กรุณาลองใหม่", "Couldn't load the model — please try again")}</div>;
   if (!parts) return <LoadingState />;
@@ -185,18 +215,7 @@ export function DrapePanel({ model, pieces, groups, ro, upload, onChange }: {
       </div>
 
       <div className="min-w-0 space-y-3">
-        <div>
-          <div className={head}>{t("วัสดุ (ตั้งทุกชิ้น)", "Material (sets every piece)")}</div>
-          <div className="flex flex-wrap gap-1.5">
-            {Object.entries(DRAPE_MATS).map(([k, m]) => <button key={k} type="button" onClick={() => change({ stiff: m.s, per: undefined })} aria-pressed={matKey === k} className={chip(matKey === k)}>{t(m.th, m.en)}</button>)}
-          </div>
-        </div>
-        <div>
-          <div className={head}>{t("ความแข็งรายชิ้น · 0 = นิ่มมาก · 100 = อยู่ทรง", "Stiffness per piece · 0 = very soft · 100 = holds shape")}</div>
-          <div className="max-h-[300px] space-y-2 overflow-y-auto pr-1">
-            {!mesh ? <LoadingState /> : rows.map((r) => <RangeInput key={r.keys.join()} label={<span className="block truncate text-xs text-slate-700" title={r.label}>{r.label}</span>} ariaLabel={r.label} value={pct(valOf(r))} min={0} max={100} defaultValue={pct(p.stiff)} onChange={(v) => setRow(r, v)} />)}
-          </div>
-        </div>
+        <StiffControls mesh={mesh} meshes={model.meshes} pieces={pieces} stiff={p.stiff} per={p.per} onChange={change} />
         <RangeInput label={<span className="text-xs text-slate-700">{t("ของข้างใน (ดันทรง)", "Contents (fills the bag)")}</span>} ariaLabel={t("ของข้างใน", "Contents")} value={pct(p.fill)} min={0} max={100} defaultValue={0} onChange={(v) => change({ fill: v / 100 })} />
         <div>
           <div className={head}>{t("วิธีวาง", "Placement")}</div>

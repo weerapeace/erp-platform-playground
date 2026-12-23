@@ -31,7 +31,7 @@ export function useBagShots(items: { bag: LayBag; sig: string }[], build: (b: La
         try {
           const r = await buildRef.current(bag);
           if (!ok) return;
-          const url = r.parts.length ? await snapParts(r.parts) : null;
+          const url = r.parts.length ? await snapParts(r.parts, 160, r.fold) : null;
           if (!ok) return;
           done.current.set(bag.key, sig);
           if (url) setShots((m) => ({ ...m, [bag.key]: url }));

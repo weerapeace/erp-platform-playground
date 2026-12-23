@@ -254,6 +254,7 @@ export type Drape = {
   mesh: DrapeMesh; pos: Float32Array;
   setParams: (p: DrapeParams) => void;
   /** เดินหน้า → true = ยังขยับ */ advance: (steps?: number) => boolean;
+  /** เปลี่ยนทรงเป้าหมาย (ท่าปิดปาก) · hold = แรงดึงเข้าหาเป้ารายจุด 0–1 */ setGoal: (fn: (x: number, y: number, z: number) => Vec3, hold?: Float32Array | null) => void;
   settled: () => boolean; reset: () => void;
   /** จับลาก: จุดใกล้ตำแหน่ง (บนภาพปัจจุบัน) · ย้าย · ปล่อย */
   grab: (at: Vec3) => boolean; moveGrab: (to: Vec3) => void; release: () => void;
@@ -271,11 +272,12 @@ const SAG = 0.16, G_TABLE = 0.02, G_HANG = 0.01, DAMP = 0.9, MAX_STEPS = 1400;
 export function createDrape(m: DrapeMesh, params: DrapeParams, keysOf: (mesh: number) => string[]): Drape {
   const { n, rest, body, bodies, cell } = m, H = Math.max(1, m.hi[1] - m.lo[1]);
   const pos = Float32Array.from(rest), prev = Float32Array.from(rest);
+  /** ทรงที่ผ้าพยายามกลับไปหา (ปกติ = ทรงเดิม · ท่าปิดปาก = ทรงเป้าหมาย) */ const goal = Float32Array.from(rest); let grip: Float32Array | null = null;
   let p = params, quiet = 0, steps = 0, done = false;
   const s = new Float32Array(n), kr = new Float32Array(n), kb = new Float32Array(m.bendLen.length), pin = new Uint8Array(n);
   let grabbed: { v: number[]; w: number[]; off: Vec3[]; to: Vec3 } | null = null;
   const cen = (v: number[], P: ArrayLike<number>, w?: Float32Array): Vec3 => { let x = 0, y = 0, z = 0, t = 0; for (const i of v) { const q = w ? w[i] : 1; x += P[i * 3] * q; y += P[i * 3 + 1] * q; z += P[i * 3 + 2] * q; t += q; } return [x / t, y / t, z / t]; };
-  const frame = (v: number[]): Frame => ({ v, q: Float64Array.from([0, 0, 0, 1]), R: Float64Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1]), c0: cen(v, rest), c: [0, 0, 0] });
+  const frame = (v: number[]): Frame => ({ v, q: Float64Array.from([0, 0, 0, 1]), R: Float64Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1]), c0: cen(v, goal), c: [0, 0, 0] });
   const all = frame(Array.from({ length: n }, (_, i) => i)), per = bodies.map((b) => frame(b.verts));
   const A = new Float64Array(9);
   /** หาทรงเดิมที่หมุน/ย้ายให้ใกล้ตอนนี้ที่สุด (w = น้ำหนักรายจุด) */
@@ -283,13 +285,13 @@ export function createDrape(m: DrapeMesh, params: DrapeParams, keysOf: (mesh: nu
     f.c = cen(f.v, pos, w); A.fill(0);
     for (const i of f.v) {
       const q = w ? w[i] : 1, a = (pos[i * 3] - f.c[0]) * q, b = (pos[i * 3 + 1] - f.c[1]) * q, c = (pos[i * 3 + 2] - f.c[2]) * q;
-      const x = rest[i * 3] - f.c0[0], y = rest[i * 3 + 1] - f.c0[1], z = rest[i * 3 + 2] - f.c0[2];
+      const x = goal[i * 3] - f.c0[0], y = goal[i * 3 + 1] - f.c0[1], z = goal[i * 3 + 2] - f.c0[2];
       A[0] += a * x; A[1] += a * y; A[2] += a * z; A[3] += b * x; A[4] += b * y; A[5] += b * z; A[6] += c * x; A[7] += c * y; A[8] += c * z;
     }
     rotFrom(A, f.q, iters, f.R);
   };
   const pull = (f: Frame, i: number, k: number) => {
-    const x = rest[i * 3] - f.c0[0], y = rest[i * 3 + 1] - f.c0[1], z = rest[i * 3 + 2] - f.c0[2], R = f.R;
+    const x = goal[i * 3] - f.c0[0], y = goal[i * 3 + 1] - f.c0[1], z = goal[i * 3 + 2] - f.c0[2], R = f.R;
     pos[i * 3] += (R[0] * x + R[1] * y + R[2] * z + f.c[0] - pos[i * 3]) * k;
     pos[i * 3 + 1] += (R[3] * x + R[4] * y + R[5] * z + f.c[1] - pos[i * 3 + 1]) * k;
     pos[i * 3 + 2] += (R[6] * x + R[7] * y + R[8] * z + f.c[2] - pos[i * 3 + 2]) * k;
@@ -306,7 +308,7 @@ export function createDrape(m: DrapeMesh, params: DrapeParams, keysOf: (mesh: nu
       const sag = H * SAG * (1 - s[i]) ** 2; kr[i] = sag < 1e-4 ? 0.6 : Math.min(0.6, (p.hold === "hang" ? G_HANG : G_TABLE) / sag);
     }
     for (let e = 0; e < kb.length; e++) { const q = (s[m.bends[e * 2]] + s[m.bends[e * 2 + 1]]) / 2; kb[e] = 0.02 + 0.85 * q * q; }
-    all.c0 = cen(all.v, rest, kr);
+    all.c0 = cen(all.v, goal, kr);
     pin.fill(0);
     if (p.hold === "hang") { const y = m.hi[1] - Math.max(cell, H * 0.03); for (let i = 0; i < n; i++) if (rest[i * 3 + 1] >= y) pin[i] = 1; }
     for (const q of p.pins ?? []) {
@@ -349,6 +351,7 @@ export function createDrape(m: DrapeMesh, params: DrapeParams, keysOf: (mesh: nu
       for (let k = 0; k < pairD.length; k++) link(pairs[k * 2] * 3, pairs[k * 2 + 1] * 3, pairD[k], 0.8, true);
       bodies.forEach((q, k) => { if (q.rigid) { fit(per[k], 2); for (const i of q.verts) pull(per[k], i, 1); } });
       if (grabbed) grabbed.v.forEach((i, k) => { for (let a = 0; a < 3; a++) pos[i * 3 + a] += (grabbed!.to[a] + grabbed!.off[k][a] - pos[i * 3 + a]) * grabbed!.w[k]; });
+      if (grip) for (let i = 0; i < n; i++) if (grip[i]) for (let a = i * 3; a < i * 3 + 3; a++) pos[a] += (goal[a] - pos[a]) * grip[i];
       for (let i = 0; i < n; i++) {
         if (pin[i]) { pos[i * 3] = rest[i * 3]; pos[i * 3 + 1] = rest[i * 3 + 1]; pos[i * 3 + 2] = rest[i * 3 + 2]; continue; }
         if (pos[i * 3 + 1] < fl) { pos[i * 3 + 1] = fl; pos[i * 3] += (prev[i * 3] - pos[i * 3]) * 0.6; pos[i * 3 + 2] += (prev[i * 3 + 2] - pos[i * 3 + 2]) * 0.6; }
@@ -367,6 +370,14 @@ export function createDrape(m: DrapeMesh, params: DrapeParams, keysOf: (mesh: nu
       if (done && !grabbed) return false;
       for (let k = 0; k < c; k++) { const v = step(); steps++; quiet = v < 0.0012 && !grabbed ? quiet + 1 : 0; if (!grabbed && (quiet > 30 || steps > MAX_STEPS)) { done = true; break; } }
       return !done;
+    },
+    setGoal: (fn, hold) => {
+      bodies.forEach((b, k) => {
+        if (!b.rigid) { for (const i of b.verts) goal.set(fn(rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]), i * 3); }
+        else { const c = cen(b.verts, rest), g = fn(c[0], c[1], c[2]); for (const i of b.verts) for (let a = 0; a < 3; a++) goal[i * 3 + a] = rest[i * 3 + a] + g[a] - c[a]; }   // อะไหล่ = ย้ายทั้งก้อน ไม่บิด
+        per[k].c0 = cen(b.verts, goal);
+      });
+      all.c0 = cen(all.v, goal, kr); grip = hold ?? null; wake();
     },
     settled: () => done,
     reset: () => { pos.set(rest); prev.set(rest); all.q.set([0, 0, 0, 1]); per.forEach((f) => f.q.set([0, 0, 0, 1])); grabbed = null; wake(); },
@@ -401,8 +412,8 @@ export function createDrape(m: DrapeMesh, params: DrapeParams, keysOf: (mesh: nu
           return;
         }
         const bi = bodies.findIndex((b) => b.mesh === h); if (bi < 0) { o.set(src); return; }
-        const f = per[bi], R = f.R; fit(f, 6);
-        for (let v = 0; v < src.length; v += 3) { const x = src[v] - f.c0[0], y = src[v + 1] - f.c0[1], z = src[v + 2] - f.c0[2]; o[v] = R[0] * x + R[1] * y + R[2] * z + f.c[0]; o[v + 1] = R[3] * x + R[4] * y + R[5] * z + f.c[1]; o[v + 2] = R[6] * x + R[7] * y + R[8] * z + f.c[2]; }
+        const f = per[bi], R = f.R; fit(f, 6); const c0 = cen(f.v, rest);
+        for (let v = 0; v < src.length; v += 3) { const x = src[v] - c0[0], y = src[v + 1] - c0[1], z = src[v + 2] - c0[2]; o[v] = R[0] * x + R[1] * y + R[2] * z + f.c[0]; o[v + 1] = R[3] * x + R[4] * y + R[5] * z + f.c[1]; o[v + 2] = R[6] * x + R[7] * y + R[8] * z + f.c[2]; }
       });
     },
     height: () => { let a = Infinity, b = -Infinity; for (let i = 1; i < n * 3; i += 3) { if (pos[i] < a) a = pos[i]; if (pos[i] > b) b = pos[i]; } return b - a; },

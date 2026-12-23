@@ -41,7 +41,7 @@ export function ModelPanel({ openReq, bag, sig, hot, peek, buildMock, build3d, o
   const [pages, setPages] = useState<Page[] | null>(null);
   const [idx, setIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
-  const [parts, setParts] = useState<{ parts: Bag3dPart[]; real: boolean; canOpen?: boolean } | "err" | null>(null);
+  const [parts, setParts] = useState<Bag3dBuild | "err" | null>(null);
   // เปิดกระเป๋า (2026-12-22): โหลดโมเดลตอนเปิดเมื่อกดครั้งแรก · ภาพค่อย ๆ เปลี่ยน
   const [openOn, setOpenOn] = useState(false);
   const [alt, setAlt] = useState<Bag3dPart[] | null>(null);
@@ -109,7 +109,7 @@ export function ModelPanel({ openReq, bag, sig, hot, peek, buildMock, build3d, o
           : is3d ? (parts === "err" ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("ทำภาพ 3D ไม่ได้", "Couldn't build the 3D view")}</div>
             : parts === null ? <div className="flex h-full items-center justify-center text-sm text-slate-400">{t("กำลังทำ 3D…", "Building 3D…")}</div>
             : !parts.parts.length ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("แบบนี้ยังทำ 3D ไม่ได้", "This bag has no 3D view yet")}</div>
-            : <div className="h-full overflow-auto p-1"><Bag3DView key={bag.key} parts={parts.parts} total={h - 8} onLight={onLight} lightOn={lightOn} alt={alt} altOn={openOn} onAlt={parts.canOpen ? () => setOpenOn((x) => !x) : undefined} onPick={onPickPiece || onPickHardware ? (k) => { const p = (openOn && alt ? alt : parts.parts).find((x) => x.key === k); if (p?.piece && onPickPiece) { picked.current = p.piece; onPickPiece(p.piece, p.copy ?? 0); } else if (p?.hw && onPickHardware) onPickHardware(); } : undefined} /></div>)
+            : <div className="h-full overflow-auto p-1"><Bag3DView key={bag.key} parts={parts.parts} fold={parts.fold} total={h - 8} onLight={onLight} lightOn={lightOn} alt={alt} altOn={openOn} onAlt={parts.canOpen ? () => setOpenOn((x) => !x) : undefined} onPick={onPickPiece || onPickHardware ? (k) => { const p = (openOn && alt ? alt : parts.parts).find((x) => x.key === k); if (p?.piece && onPickPiece) { picked.current = p.piece; onPickPiece(p.piece, p.copy ?? 0); } else if (p?.hw && onPickHardware) onPickHardware(); } : undefined} /></div>)
           : page ? <div className="h-full overflow-auto">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={page.src} alt={page.label} draggable={false} className="mx-auto block max-w-none select-none object-contain" style={zoom === 1 ? { width: "100%", height: "100%" } : { width: `${zoom * 100}%` }} />
