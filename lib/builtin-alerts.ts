@@ -40,6 +40,7 @@ const LINE_EN: Record<string, string> = {
   webshop_order: "New web order", webshop_slip: "Customer slip waiting check", webshop_return: "Return / exchange request",
   cat_reminder: "Vaccine / medicine / food reminders (08:00)", subscription_renewal: "Service renewal due (08:00)",
   debt_due: "Debt due 7/1/0 days (08:10 · off by default)", platform_connection_expiring: "Shop connection expiring (07:30)",
+  fabric_lay: "Layout on fabric (customers)", lay_renew: "Customer asks for a new code", "slot:lay_customer": "Fabric layout group (none = personal LINE of bell receivers)",
   "slot:production": "Production group", "slot:qc": "QC group", "slot:purchase_request": "Purchase request group", "slot:purchase_order": "Purchase order group",
   "slot:goods_receipt": "Goods receipt group", "slot:bills": "China bills group", "slot:transfers": "Transfers / rate group", "slot:webshop": "Web shop group",
   "slot:cats": "Cats group", "slot:main": "Main group",

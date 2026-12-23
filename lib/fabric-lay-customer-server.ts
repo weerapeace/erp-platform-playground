@@ -3,13 +3,14 @@
  *   createLink / issueCode / updateLink → พนักงาน (คืนรหัสครั้งเดียว · เก็บแค่ scrypt hash)
  *   loginLink   → ลูกค้าใส่รหัส (ใช้ได้ครั้งเดียว · ผิด 5 ครั้งล็อก 15 นาที) → token คุกกี้ (HMAC · หมดพร้อมลิงก์)
  *   sessionLink → อ่านคุกกี้ + เช็กฐานข้อมูลทุกครั้ง (เปิดอยู่ · ยังไม่หมดอายุ · รุ่นตรง)
- *   requestRenew → ลูกค้าขอรหัสใหม่ → กระดิ่งแจ้งพนักงาน (fabric_lay.customer_renew)
+ *   requestRenew → ลูกค้าขอรหัสใหม่ → กระดิ่ง (fabric_lay.customer_renew) + LINE (lib/fabric-lay-line-server)
  */
 import crypto from "crypto";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { ruleRecipients } from "@/lib/notify-recipients";
+import { pushRenewLine } from "@/lib/fabric-lay-line-server";
 import {
   CODE_LEN, GATE_KEY, GATE_SHOW, MAX_AI_QUOTA, MAX_SHARED_FABRICS, TOUR_KEY, afterFailed, cleanGate, cleanTour, isCodeShape, isCustomCodeShape, isExpired, isLocked, normalizeCode, pickRandom, resolveExpiry, saltWithLen, codeLenOf, type GateFabric, type GateSettings, type TourPage,
 } from "@/lib/fabric-lay-customer";
@@ -223,18 +224,27 @@ export async function loginLink(admin: Admin, slug: string, input: { code: unkno
 export async function requestRenew(admin: Admin, slug: string): Promise<void> {
   const r = await bySlug(admin, slug);
   if (!r) throw new LayUserError("ไม่พบลิงก์นี้");
-  if (r.renew_requested_at && Date.now() - Date.parse(r.renew_requested_at) < 10 * 60e3 && (!r.code_issued_at || r.renew_requested_at > r.code_issued_at)) return;   // กันกดรัว
+  const pending = !!r.renew_requested_at && (!r.code_issued_at || r.renew_requested_at > r.code_issued_at);
+  const age = pending ? Date.now() - Date.parse(r.renew_requested_at!) : Infinity;
+  if (age < 10 * 60e3) return;   // กันกดรัว
   const now = new Date().toISOString();
-  await admin.from("fabric_lay_customer_links").update({ renew_requested_at: now, updated_at: now }).eq("id", r.id);
-  await writeAudit(admin, { action: "fabric_lay.customer_renew", entityType: "fabric_lay_customer_links", entityId: r.id, actorName: `${r.label} (ลูกค้า)`, metadata: { label: r.label } });
-  try {
-    const rc = await ruleRecipients(admin, RENEW_EVENT);
-    if (rc.source === "off" || !rc.ids.length) return;
-    await admin.from("erp_notifications").insert(rc.ids.map((uid) => ({
+  // กดพร้อมกันหลายครั้ง มีครั้งเดียวที่เขียนสำเร็จ = แจ้งครั้งเดียว
+  const q = admin.from("fabric_lay_customer_links").update({ renew_requested_at: now, updated_at: now }).eq("id", r.id);
+  const { data: won, error } = await (r.renew_requested_at ? q.eq("renew_requested_at", r.renew_requested_at) : q.is("renew_requested_at", null)).select("id");
+  if (error) throw new Error("ส่งคำขอไม่สำเร็จ กรุณาลองใหม่");
+  if (!won?.length) return;
+  const rc = await ruleRecipients(admin, RENEW_EVENT).catch(() => ({ ids: [] as string[], source: "off" as const }));
+  const ids = rc.source === "off" ? [] : rc.ids;
+  const bell = async () => {
+    if (!ids.length) return;
+    await admin.from("erp_notifications").insert(ids.map((uid) => ({
       user_id: uid, event_type: RENEW_EVENT, title: `ลูกค้าขอรหัสใหม่ · ${r.label}`, body: "วางแบบบนผ้า — กดออกรหัสใหม่แล้วส่งให้ลูกค้า",
       link_url: `/master/fabric-lay?tab=customers&open=${r.id}`, entity_type: "fabric_lay_customer_links", entity_id: r.id, priority: "normal",
     })));
-  } catch { /* เงียบ */ }
+  };
+  // LINE มีโควตา: คำขอเดิมที่ยังไม่ออกรหัสให้ เตือนซ้ำได้ทุก 12 ชม. (กระดิ่งยังทุก 10 นาที)
+  const [line] = await Promise.all([age >= 12 * 3600e3 ? pushRenewLine(admin, r, ids) : 0, bell().catch(() => {})]);
+  await writeAudit(admin, { action: "fabric_lay.customer_renew", entityType: "fabric_lay_customer_links", entityId: r.id, actorName: `${r.label} (ลูกค้า)`, metadata: { label: r.label, line_sent: line } });
 }
 
 /** แจ้งพนักงานทางกระดิ่ง (ตั้งคนรับได้ที่กฎแจ้งเตือน · ไม่ตั้ง = แอดมิน) — ลูกค้าสร้างแผน / ได้รูป AI */

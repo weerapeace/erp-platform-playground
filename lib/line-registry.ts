@@ -15,7 +15,7 @@
 export type LineSlotKey =
   | "production" | "qc"
   | "purchase_request" | "purchase_order" | "goods_receipt" | "purchase_capture"
-  | "creative" | "design_intake" | "design_idea" | "bills" | "transfers" | "webshop" | "cats" | "problem_intake" | "online_receive";
+  | "creative" | "design_intake" | "design_idea" | "bills" | "transfers" | "webshop" | "cats" | "problem_intake" | "online_receive" | "lay_customer";
 
 export type LineSlotDef = { key: LineSlotKey; label: string; icon: string };
 
@@ -45,6 +45,7 @@ export const LINE_SLOTS: Record<LineSlotKey, LineSlotDef> = {
   webshop:          { key: "webshop",          label: "กลุ่มเว็บร้าน (ออเดอร์ออนไลน์)", icon: "🛍" },
   cats:             { key: "cats",             label: "กลุ่มแมว (ทะเบียนแมว)",        icon: "🐾" },
   online_receive:   { key: "online_receive",   label: "กลุ่มรับของเข้าออนไลน์ (บอทถาม-ยืนยัน 2 ครั้ง · หน้ารับสินค้าเข้า ออนไลน์)", icon: "📦" },
+  lay_customer:     { key: "lay_customer",     label: "กลุ่มลูกค้าวางแบบบนผ้า (ไม่ตั้ง = ส่ง LINE ส่วนตัวคนที่ได้กระดิ่ง)", icon: "✂️" },
   problem_intake:   { key: "problem_intake",   label: "กลุ่มแจ้งปัญหาออเดอร์ (เข้ากล่อง \"จากไลน์\" แท็บปัญหา หน้ารับคืน)", icon: "⚠️" },
 };
 
@@ -112,6 +113,13 @@ export const LINE_SYSTEMS: LineSystemDef[] = [
     key: "cats", label: "แมว (งานอื่นๆ)", icon: "🐾", slots: ["cats"],
     events: [
       { key: "cat_reminder", label: "เตือนวัคซีน/ยา/อาหาร-ทรายใกล้หมด (ทุกเช้า 08:00)", slot: "cats", icon: "🐾" },
+    ],
+  },
+  {
+    // ✂️ ลิงก์ลูกค้า /lay — ไม่ตั้งกลุ่ม = DM คนที่ได้กระดิ่งและผูก LINE แล้ว · ตัวส่ง lib/fabric-lay-line-server
+    key: "fabric_lay", label: "วางแบบบนผ้า (ลูกค้า)", icon: "✂️", slots: ["lay_customer"],
+    events: [
+      { key: "lay_renew", label: "ลูกค้าขอรหัสใหม่", slot: "lay_customer", icon: "🔑" },
     ],
   },
   {
