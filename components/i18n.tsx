@@ -35,10 +35,11 @@ function reloadAll() {
   window.location.reload();
 }
 
-export function LangToggle({ className = "" }: { className?: string }) {
+/** reload={false} = สลับทันทีไม่โหลดหน้าใหม่ (หน้าที่ทุกข้อความใช้ useT และมีงานค้างบนจอ เช่น แผนวางผ้าของลูกค้า) */
+export function LangToggle({ className = "", reload = true }: { className?: string; reload?: boolean }) {
   const { lang, setLang } = useLang();
   return (
-    <button onClick={() => { setLang(lang === "th" ? "en" : "th"); if (typeof window !== "undefined") reloadAll(); }} title={lang === "th" ? "Switch to English" : "เปลี่ยนเป็นภาษาไทย"}
+    <button onClick={() => { setLang(lang === "th" ? "en" : "th"); if (reload && typeof window !== "undefined") reloadAll(); }} title={lang === "th" ? "Switch to English" : "เปลี่ยนเป็นภาษาไทย"}
       className={`h-9 px-2.5 flex items-center gap-1 text-xs font-semibold rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors ${className}`}>
       <span className={lang === "th" ? "text-violet-700" : "text-slate-400"}>TH</span>
       <span className="text-slate-300">/</span>

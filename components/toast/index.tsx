@@ -17,6 +17,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { Icon } from "@/components/icon";
 import { ensureSaveShortcutListener, setSaveShortcutNotice } from "@/lib/save-shortcut";
 
@@ -93,10 +94,10 @@ function Countdown({ until }: { until: number }) {
 function CopyDetailsButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
-    <button type="button" title="คัดลอกรายละเอียดไปส่งทีมช่วยแก้"
+    <button type="button" title={tr("คัดลอกรายละเอียดไปส่งทีมช่วยแก้", "Copy the details to send to our team")}
       onClick={(e) => { e.stopPropagation(); navigator.clipboard?.writeText(text).then(() => setDone(true), () => {}); }}
       className="-my-1 flex-shrink-0 rounded-md bg-white/20 px-2 py-1 text-[12px] font-semibold hover:bg-white/30">
-      {done ? "คัดลอกแล้ว" : "คัดลอกรายละเอียด"}
+      {done ? tr("คัดลอกแล้ว", "Copied") : tr("คัดลอกรายละเอียด", "Copy details")}
     </button>
   );
 }
@@ -176,7 +177,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     warning: (m) => show(m, "warning"),
     info:    (m) => show(m, "info"),
     action:  (m, label, onClick, o) => show(m, o?.variant ?? "success", { label, onClick }, o?.ms, o?.more),
-    undo:    (m, onUndo, o) => show(m, "success", { label: o?.label ?? "ย้อนกลับ", onClick: () => { void onUndo(); } }, o?.ms ?? UNDO_MS),
+    undo:    (m, onUndo, o) => show(m, "success", { label: o?.label ?? tr("ย้อนกลับ", "Undo"), onClick: () => { void onUndo(); } }, o?.ms ?? UNDO_MS),
   }), [show]);
 
   // Ctrl+S ทั้งระบบ (lib/save-shortcut): ติดตัวฟังครั้งเดียว → ป๊อปกลางที่มีปุ่ม "บันทึก" กด Ctrl+S ได้เลย
@@ -195,7 +196,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       {mounted && createPortal(
         <div data-tm-toasts="" onMouseEnter={pause} onMouseLeave={resume}
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[300] flex flex-col items-center gap-1.5 max-w-[92vw]">
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[300] flex flex-col items-center gap-1.5 w-max max-w-[92vw]">
           {items.slice(-TOAST_MAX_VISIBLE).map((t) => {
             // ปุ่ม 2 ปุ่มขึ้นไป → วางแถวใหม่ใต้ข้อความ (วางข้าง ๆ แล้วข้อความถูกบีบเหลือคำละบรรทัด — 2026-12-01)
             const stacked = !!t.action && (t.more?.length ?? 0) > 0;

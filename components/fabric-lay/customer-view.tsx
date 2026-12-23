@@ -20,7 +20,9 @@ import { avgImageColor } from "./fill-editor";
 import { NewPlanModal } from "./new-plan-modal";
 import { CustomerGate, type OutInfo } from "./customer-gate";
 import type { TourPage } from "@/lib/fabric-lay-customer";
-import { api, bagImgUrl, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow, type PlanRow } from "./shared";
+import { LAY_EXPIRED, api, bagImgUrl, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow, type PlanRow } from "./shared";
+import { getLang, tr } from "@/lib/lang";
+import { layErrorText } from "@/lib/fabric-lay-errors";
 
 // ภาพขยับ (ผ้าพลิ้ว + พื้นหลัง) โหลดทีหลัง ไม่ถ่วงการเปิดหน้า
 const ClothBackdrop = dynamic(() => import("./album-motion").then((m) => m.ClothBackdrop), { ssr: false });
@@ -42,41 +44,59 @@ export function CustomerLayPage({ slug }: { slug: string }) {
   const base = `/api/lay/${slug}`;
   const [info, setInfo] = useState<Info | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
+  /** ข้อมูลตอนเข้าอยู่ล่าสุด + กำลังเปิดแผนอยู่ไหม — รหัสหมดกลางคัน = หน้าใส่รหัสขึ้นทับ แผนที่ยังไม่บันทึกอยู่ครบ */
+  const lastIn = useRef<InInfo | null>(null);
+  const [editing, setEditing] = useState(false);
+  if (info?.state === "in") lastIn.current = info;
   const load = useCallback(async () => {
     try {
       const r = await fetch(base, { credentials: "same-origin", cache: "no-store" });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) { setMissing(j.error || t("ไม่พบลิงก์นี้", "Link not found")); return; }
+      if (!r.ok) { setMissing(j.error ? layErrorText(j.error, getLang()) : tr("ไม่พบลิงก์นี้", "Link not found")); return; }
       setMissing(null); setInfo(j.data as Info);
-    } catch { setMissing(t("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง", "Can't connect, please try again")); }
-  }, [base, t]);
+    } catch { if (!lastIn.current) setMissing(tr("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง", "Can't connect, please try again")); }   // เน็ตสะดุดระหว่างใช้ = อยู่หน้าเดิม
+  }, [base]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { const on = () => void load(); window.addEventListener(LAY_EXPIRED, on); return () => window.removeEventListener(LAY_EXPIRED, on); }, [load]);
 
-  if (missing || (info && info.state !== "in")) return <CustomerGate base={base} info={info && info.state !== "in" ? info : null} missing={missing} onIn={load} />;
-  return (
-    <div className="isolate min-h-screen bg-slate-50">
+  const out = missing || (info && info.state !== "in");
+  const gate = out ? <CustomerGate base={base} info={info && info.state !== "in" ? info : null} missing={missing} onIn={load} /> : null;
+  if (gate && !(editing && lastIn.current)) return gate;
+  return (<>
+    {gate && (
+      <div className="fixed inset-0 z-[70] overflow-y-auto bg-white" role="dialog" aria-modal="true">
+        {gate}
+        <div role="status" className="fixed inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-amber-100 px-4 py-2 text-center text-sm text-amber-900">
+          <span>{t("แผนที่กำลังทำยังอยู่ครบ — อย่าปิดหน้านี้ ใส่รหัสใหม่แล้วกดบันทึกต่อได้เลย", "Your open plan is still here — don't close this page. Enter a new code, then save.")}</span>
+          {info?.state !== "login" && <button type="button" onClick={() => void load()} className="min-h-8 rounded-lg border border-amber-400 bg-white px-3 text-xs font-medium hover:bg-amber-50">{t("ได้รหัสใหม่แล้ว", "I have a new code")}</button>}
+        </div>
+      </div>
+    )}
+    <div className="isolate min-h-screen bg-slate-50" inert={!!gate}>
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2">
           <Icon value="i:scissors" className="text-indigo-600" />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold text-slate-900">{t("วางแบบกระเป๋าบนผ้า", "Bag layout on fabric")}</div>
-            {info && <div className="truncate text-xs text-slate-500">{t(info.label, info.label_en || info.label)}</div>}
+            {lastIn.current && <div className="truncate text-xs text-slate-500">{t(lastIn.current.label, lastIn.current.label_en || lastIn.current.label)}</div>}
           </div>
-          <LangToggle />
+          <LangToggle reload={false} />
         </div>
       </header>
-      {!info ? <div className="p-8"><LoadingState /></div> : <Inside base={base} info={info} onOut={() => void load()} />}
+      {info?.state !== "in" && !lastIn.current ? <div className="p-8"><LoadingState /></div> : <Inside base={base} info={lastIn.current!} onOut={() => void load()} onEditing={setEditing} />}
     </div>
-  );
+  </>);
 }
 
 type Tab = "fabrics" | "plans";
 const TOUR_KEY = "lay_tour_v1";
-function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () => void }) {
+function Inside({ base, info, onOut, onEditing }: { base: string; info: InInfo; onOut: () => void; onEditing: (on: boolean) => void }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("fabrics");
   const [open, setOpen] = useState<{ id: string; auto: boolean } | null>(null);
   const [tour, setTour] = useState(false);
+  const editing = !!open;
+  useEffect(() => { onEditing(editing); }, [editing, onEditing]);
   const { motion, chosen, set: setMotion } = useMotion();
   const flip = () => setMotion(motion ? "off" : "on");
   const tooSlow = useCallback(() => setMotion("off"), [setMotion]);
@@ -96,7 +116,7 @@ function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () =
         backLabel: tab === "fabrics" ? t("อัลบั้มผ้า", "My fabrics") : t("แผนวาง", "Layout plans"),
         tools: <>
           <button type="button" onClick={() => setTour(true)} title={t("วิธีใช้", "How it works")} aria-label={t("วิธีใช้", "How it works")} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-indigo-600 hover:bg-indigo-50"><Icon value="i:help-circle" size={20} /></button>
-          <LangToggle />
+          <LangToggle reload={false} />
         </>,
       }} />
       <TourModal open={tour} onClose={closeTour} pages={info.tour ?? []} />
@@ -123,7 +143,7 @@ function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () =
           <button type="button" onClick={() => void out()} className="h-7 rounded-lg px-2 hover:bg-slate-100">{t("ออกจากระบบ", "Sign out")}</button>
         </span>
       </div>
-      {tab === "fabrics" ? <CustomerAlbum base={base} motion={motion} onExpired={onOut} onOpen={(id, auto) => setOpen({ id, auto })} onPlans={() => setTab("plans")} /> : <CustomerPlans base={base} onExpired={onOut} onOpen={(id, auto) => setOpen({ id, auto })} onAddFabric={() => setTab("fabrics")} />}
+      {tab === "fabrics" ? <CustomerAlbum base={base} motion={motion} onOpen={(id, auto) => setOpen({ id, auto })} onPlans={() => setTab("plans")} /> : <CustomerPlans base={base} onOpen={(id, auto) => setOpen({ id, auto })} onAddFabric={() => setTab("fabrics")} />}
       <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-2 border-t border-slate-200 bg-white md:hidden">
         {tabs.map((x) => (
           <button key={x.key} type="button" onClick={() => setTab(x.key)} className={`flex flex-col items-center gap-0.5 py-2 text-xs ${tab === x.key ? "font-semibold text-indigo-700" : "text-slate-500"}`}><Icon value={x.icon} size={20} /> {t(x.th, x.en)}</button>
@@ -192,7 +212,7 @@ function useFabricTones(rows: FabricRow[] | null) {
 }
 
 /** อัลบั้มผ้า (หน้าแรกของลูกค้า): กดรูป = สร้างแผนด้วยผ้านี้ทันที (ไปเลือกกระเป๋า) · ค้นหา + กรองโทนสี · ป้าย "ใช้แล้ว" (เจ้าของขอ 2026-12-12) */
-function CustomerAlbum({ base, motion, onExpired, onOpen, onPlans }: { base: string; motion: boolean; onExpired: () => void; onOpen: (id: string, auto: boolean) => void; onPlans: () => void }) {
+function CustomerAlbum({ base, motion, onOpen, onPlans }: { base: string; motion: boolean; onOpen: (id: string, auto: boolean) => void; onPlans: () => void }) {
   const t = useT();
   const toast = useToast();
   const [trash, setTrash] = useState(false);
@@ -223,29 +243,25 @@ function CustomerAlbum({ base, motion, onExpired, onOpen, onPlans }: { base: str
     return !tone || toneOf(r.image_key) === tone;
   });
   const tonesHere = FABRIC_TONES.filter((x) => (rows ?? []).some((r) => toneOf(r.image_key) === x.key));
-  const call = useCallback(async <T,>(url: string, init?: RequestInit & { json?: unknown }) => {
-    try { return await api<T>(url, init); }
-    catch (e) { if (e instanceof Error && /หมดเวลาใช้งาน/.test(e.message)) onExpired(); throw e; }
-  }, [onExpired]);
   const load = useCallback(async () => {
     setErr(null); setRows(null);
-    try { setRows(await call<FabricRow[]>(`${base}/fabrics${trash ? "?trash=1" : ""}`)); }
-    catch (e) { setErr(e instanceof Error ? e.message : t("โหลดไม่สำเร็จ", "Failed to load")); }
-  }, [base, trash, call, t]);
+    try { setRows(await api<FabricRow[]>(`${base}/fabrics${trash ? "?trash=1" : ""}`)); }
+    catch (e) { setErr(e instanceof Error ? e.message : tr("โหลดไม่สำเร็จ", "Failed to load")); }
+  }, [base, trash]);
   useEffect(() => { void load(); }, [load]);
 
-  const openEdit = async (r: FabricRow) => { try { setEdit(await call<Fabric>(`${base}/fabrics/${r.id}`)); } catch (e) { toast.error(e instanceof Error ? e.message : t("เปิดไม่สำเร็จ", "Failed to open")); } };
+  const openEdit = async (r: FabricRow) => { try { setEdit(await api<Fabric>(`${base}/fabrics/${r.id}`)); } catch (e) { toast.error(e instanceof Error ? e.message : t("เปิดไม่สำเร็จ", "Failed to open")); } };
   const archive = async (r: FabricRow) => {
     try {
-      await call(`${base}/fabrics/${r.id}`, { method: "DELETE" });
+      await api(`${base}/fabrics/${r.id}`, { method: "DELETE" });
       setRows((c) => c?.filter((x) => x.id !== r.id) ?? c);
       toast.undo(t(`ลบ “${r.name}” แล้ว`, `Deleted “${r.name}”`), async () => {
-        try { await call(`${base}/fabrics/${r.id}`, { method: "PATCH", json: { is_active: true } }); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); }
+        try { await api(`${base}/fabrics/${r.id}`, { method: "PATCH", json: { is_active: true } }); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); }
       });
     } catch (e) { toast.error(e instanceof Error ? e.message : t("ลบไม่สำเร็จ", "Delete failed")); }
   };
   const restore = async (r: FabricRow) => {
-    try { await call(`${base}/fabrics/${r.id}`, { method: "PATCH", json: { is_active: true } }); setRows((c) => c?.filter((x) => x.id !== r.id) ?? c); toast.success(t("กู้คืนแล้ว", "Restored")); }
+    try { await api(`${base}/fabrics/${r.id}`, { method: "PATCH", json: { is_active: true } }); setRows((c) => c?.filter((x) => x.id !== r.id) ?? c); toast.success(t("กู้คืนแล้ว", "Restored")); }
     catch (e) { toast.error(e instanceof Error ? e.message : t("กู้คืนไม่สำเร็จ", "Restore failed")); }
   };
 
@@ -331,34 +347,30 @@ function CustomerAlbum({ base, motion, onExpired, onOpen, onPlans }: { base: str
 }
 
 type PlanCard = PlanRow & { fabric: { id: string; name: string; image_key: string | null; width_cm: number | null; height_cm: number | null } | null };
-function CustomerPlans({ base, onExpired, onOpen, onAddFabric }: { base: string; onExpired: () => void; onOpen: (id: string, auto: boolean) => void; onAddFabric: () => void }) {
+function CustomerPlans({ base, onOpen, onAddFabric }: { base: string; onOpen: (id: string, auto: boolean) => void; onAddFabric: () => void }) {
   const t = useT();
   const toast = useToast();
   const [trash, setTrash] = useState(false);
   const [rows, setRows] = useState<PlanCard[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [wizard, setWizard] = useState(false);
-  const call = useCallback(async <T,>(url: string, init?: RequestInit & { json?: unknown }) => {
-    try { return await api<T>(url, init); }
-    catch (e) { if (e instanceof Error && /หมดเวลาใช้งาน/.test(e.message)) onExpired(); throw e; }
-  }, [onExpired]);
   const load = useCallback(async () => {
     setErr(null); setRows(null);
-    try { setRows(await call<PlanCard[]>(`${base}/plans${trash ? "?trash=1" : ""}`)); }
-    catch (e) { setErr(e instanceof Error ? e.message : t("โหลดไม่สำเร็จ", "Failed to load")); }
-  }, [base, trash, call, t]);
+    try { setRows(await api<PlanCard[]>(`${base}/plans${trash ? "?trash=1" : ""}`)); }
+    catch (e) { setErr(e instanceof Error ? e.message : tr("โหลดไม่สำเร็จ", "Failed to load")); }
+  }, [base, trash]);
   useEffect(() => { void load(); }, [load]);
   const archive = async (r: PlanCard) => {
     try {
-      await call(`${base}/plans/${r.id}`, { method: "DELETE" });
+      await api(`${base}/plans/${r.id}`, { method: "DELETE" });
       setRows((c) => c?.filter((x) => x.id !== r.id) ?? c);
       toast.undo(t(`ลบแผน “${r.name}” แล้ว`, `Deleted plan “${r.name}”`), async () => {
-        try { await call(`${base}/plans/${r.id}`, { method: "PATCH", json: { is_active: true } }); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); }
+        try { await api(`${base}/plans/${r.id}`, { method: "PATCH", json: { is_active: true } }); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); }
       });
     } catch (e) { toast.error(e instanceof Error ? e.message : t("ลบไม่สำเร็จ", "Delete failed")); }
   };
   const restore = async (r: PlanCard) => {
-    try { await call(`${base}/plans/${r.id}`, { method: "PATCH", json: { is_active: true } }); setRows((c) => c?.filter((x) => x.id !== r.id) ?? c); toast.success(t("กู้คืนแล้ว", "Restored")); }
+    try { await api(`${base}/plans/${r.id}`, { method: "PATCH", json: { is_active: true } }); setRows((c) => c?.filter((x) => x.id !== r.id) ?? c); toast.success(t("กู้คืนแล้ว", "Restored")); }
     catch (e) { toast.error(e instanceof Error ? e.message : t("กู้คืนไม่สำเร็จ", "Restore failed")); }
   };
   return (
@@ -366,11 +378,11 @@ function CustomerPlans({ base, onExpired, onOpen, onAddFabric }: { base: string;
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="flex-1 text-base font-semibold text-slate-900">{trash ? t("แผนที่ลบไว้", "Deleted plans") : t("แผนของฉัน", "My plans")}</h2>
         <button type="button" onClick={() => setTrash((x) => !x)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon name="trash" /> {trash ? t("กลับ", "Back") : t("ที่ลบไว้", "Deleted")}</button>
-        {!trash && <button type="button" onClick={() => setWizard(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="add" /> {t("สร้างแผนใหม่", "New plan")}</button>}
+        {!trash && <button type="button" onClick={() => setWizard(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon value="i:plus" size={15} /> {t("สร้างแผนใหม่", "New plan")}</button>}
       </div>
       {err ? <ErrorState title={err} onRetry={() => void load()} />
         : rows === null ? <LoadingState />
-        : rows.length === 0 ? <EmptyState title={trash ? t("ไม่มีแผนที่ลบไว้", "Nothing deleted") : t("ยังไม่มีแผน — กด “สร้างแผนใหม่” แล้วทำตาม 4 ขั้น", "No plans yet — press “New plan” and follow 4 steps")} />
+        : rows.length === 0 ? <EmptyState title={trash ? t("ไม่มีแผนที่ลบไว้", "Nothing deleted") : t("ยังไม่มีแผน — กด “สร้างแผนใหม่” แล้วเลือกผ้ากับกระเป๋า", "No plans yet — press “New plan”, then pick a fabric and a bag")} />
         : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {rows.map((r) => (
               <div key={r.id} className="flex gap-3 rounded-xl border border-slate-200 bg-white p-2">

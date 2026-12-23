@@ -3,7 +3,8 @@
  */
 import { useEffect } from "react";
 import { apiFetch } from "@/lib/api";
-import { tr } from "@/lib/lang";
+import { getLang, tr } from "@/lib/lang";
+import { layErrorText } from "@/lib/fabric-lay-errors";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { BagView, LayGroup, LayHardware, LayBag, LayCheck, LayItem, LayPiece, LaySettings, LaySize } from "@/lib/fabric-lay";
 import type { Lay3d } from "@/lib/fabric-lay-3d";
@@ -41,13 +42,18 @@ export type PlanRow = {
 export type CutPlan = { id: string; code: string; name: string; bags: LayBag[]; items: LayItem[]; settings: LaySettings };
 export type PlanFull = PlanRow & { items: LayItem[]; settings: LaySettings; fabric: Fabric | null; patterns: Pattern[]; cut_plans: CutPlan[] };
 
+/** ลูกค้า: รหัสหมดอายุ/ลิงก์ปิดกลางคัน (401 จาก /api/lay) → หน้าลูกค้าเปิดหน้าใส่รหัสทับ งานที่ค้างอยู่ไม่หาย */
+export const LAY_EXPIRED = "lay-expired";
+export const noteExpired = (url: string, status: number) => { if (status === 401 && url.startsWith("/api/lay/")) window.dispatchEvent(new Event(LAY_EXPIRED)); };
+
 /** เรียก API แล้วคืน data · error → โยนข้อความภาษาคน */
 export async function api<T>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
   const res = await apiFetch(url, json === undefined ? rest : { ...rest, method: rest.method ?? "POST", headers: { "Content-Type": "application/json", ...(rest.headers ?? {}) }, body: JSON.stringify(json) });
   let j: { data?: T; error?: string | null } = {};
   try { j = await res.json(); } catch { /* ตอบไม่ใช่ JSON */ }
-  if (!res.ok || j.error) throw new Error(j.error || (res.status === 403 ? "คุณไม่มีสิทธิ์ทำรายการนี้" : "เกิดข้อผิดพลาด กรุณาลองใหม่"));
+  noteExpired(url, res.status);
+  if (!res.ok || j.error) throw new Error(layErrorText(j.error || (res.status === 403 ? "คุณไม่มีสิทธิ์ทำรายการนี้" : "เกิดข้อผิดพลาด กรุณาลองใหม่"), getLang()));
   return j.data as T;
 }
 
@@ -60,7 +66,8 @@ export async function uploadImage(blob: Blob, name: string, url = "/api/admin/up
   const res = await apiFetch(url, { method: "POST", body: fd });
   let j: { r2_key?: string; error?: string } = {};
   try { j = await res.json(); } catch { /* ตอบไม่ใช่ JSON */ }
-  if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || (res.status === 413 ? "รูปใหญ่เกินไป" : "อัปโหลดรูปไม่สำเร็จ"));
+  noteExpired(url, res.status);
+  if (!res.ok || j.error || !j.r2_key) throw new Error(layErrorText(j.error || (res.status === 413 ? "รูปใหญ่เกินไป" : "อัปโหลดรูปไม่สำเร็จ"), getLang()));
   return j.r2_key;
 }
 
@@ -91,7 +98,7 @@ export const imgUrl = (key: string | null | undefined, w?: number): string | nul
 export const bagImgUrl = (v: string | null | undefined, w?: number): string | null => (!v ? null : /^(https?:|\/)/.test(v) ? v : r2ImageUrl(v, w));
 
 export const thaiDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
+  iso ? new Date(iso).toLocaleDateString(getLang() === "en" ? "en-GB" : "th-TH", { day: "numeric", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
 
 export const sizeText = (w: number | null | undefined, h: number | null | undefined) => (w && h ? `${Number(w)}×${Number(h)} ${tr("ซม.", "cm")}` : tr("ยังไม่ตั้งขนาด", "No size yet"));
 

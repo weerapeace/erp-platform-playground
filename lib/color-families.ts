@@ -10,6 +10,9 @@
 
 export type ColorShade = { color: string; th: string; en: string };
 export type ColorFamily = { key: string; label: string; shades: ColorShade[] };
+/** ชื่อแม่สีภาษาอังกฤษ — ชื่อตั้งต้นมีคำแปล · ชื่อที่แอดมินตั้งเอง = ใช้ชื่ออังกฤษของเฉดกลาง (ไม่มีคำไทย = ชื่อเดิม) */
+const FAMILY_EN: Record<string, string> = { "น้ำตาล": "Brown", "แดง": "Red", "ชมพู": "Pink", "ส้ม / เหลือง": "Orange / yellow", "เขียว": "Green", "น้ำเงิน": "Blue", "ม่วง": "Purple", "เทา / ดำ / ขาว": "Grey / black / white", "ทอง": "Gold", "ทองชมพู": "Rose gold", "เงิน": "Silver", "รมดำ": "Gunmetal", "ดำ": "Black", "ทองแดง": "Copper", "ทองเหลือง": "Brass" };
+export const familyLabelEn = (f: ColorFamily): string => FAMILY_EN[f.label] ?? (/[ก-๙]/.test(f.label) ? f.shades[Math.floor(f.shades.length / 2)]?.en || f.label : f.label);
 export type ColorFamilySet = "hardware" | "edge" | "general";
 export type ColorFamilyMap = Record<ColorFamilySet, ColorFamily[]>;
 

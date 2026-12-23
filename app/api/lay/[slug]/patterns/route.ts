@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { UUID } from "@/app/api/fabric-lay/_shared";
+import { customerPattern } from "@/lib/fabric-lay-customer";
 import { layBad, needLogin, requireLink, type LayCtx } from "../_ctx";
 
 export const dynamic = "force-dynamic";
@@ -18,5 +19,5 @@ export async function GET(request: NextRequest, ctx: LayCtx): Promise<NextRespon
   if (!ids.length) return NextResponse.json({ data: [], error: null });
   const { data, error } = await supabaseAdmin().from("fabric_lay_patterns").select(sp.get("full") === "1" ? FULL : LIST).in("id", ids).eq("is_active", true).order("name");
   if (error) return layBad("โหลดแบบกระเป๋าไม่สำเร็จ กรุณาลองใหม่", 500);
-  return NextResponse.json({ data: (data ?? []).map((r) => ({ ...(r as unknown as Record<string, unknown>), note: null, parent_code: null, design_sheet_code: null })), error: null });
+  return NextResponse.json({ data: (data ?? []).map((r) => customerPattern(r as unknown as Record<string, unknown>)), error: null });
 }

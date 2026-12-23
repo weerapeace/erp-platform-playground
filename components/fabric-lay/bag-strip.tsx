@@ -62,7 +62,7 @@ export function BagStrip({ items, current, dark = false, className = "", onPick,
   }, [current, items.length]);
   const tile = `flex h-[84px] w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed text-[11px] leading-tight ${dark ? "border-slate-500 text-slate-200 hover:bg-white/10" : "border-slate-400 bg-white text-slate-700 hover:bg-slate-50"}`;
   return (
-    <div className={`relative flex shrink-0 items-start gap-2 overflow-x-auto px-1.5 pb-1 pt-2 ${className}`} role="group" aria-label={t("กระเป๋าในแผนนี้", "Bags in this plan")}>
+    <div className={`relative flex shrink-0 items-start gap-2 scrollbar-hide overflow-x-auto px-1.5 pb-1 pt-2 ${className}`} role="group" onWheel={(e) => { if (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY; }} aria-label={t("กระเป๋าในแผนนี้", "Bags in this plan")}>
       {items.map((b) => {
         const on = b.key === current, full = b.need > 0 && b.placed >= b.need;
         return (

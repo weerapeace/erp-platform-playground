@@ -23,8 +23,8 @@ export function ApplyAllPlainButton({ count, ro, onApply }: { count: number; ro:
   const t = useT();
   if (count < 2 || ro) return null;
   return <button type="button" onClick={onApply} title={t("ทุกชิ้นสีพื้นของใบนี้เป็นสีเดียวกัน — Ctrl+Z ย้อนกลับได้ทีเดียว", "Every plain piece of this bag gets this colour — one Ctrl+Z undoes it")}
-    className="inline-flex h-7 items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100">
-    <Icon value="i:palette" size={13} />{t("ใช้สีนี้กับชิ้นสีพื้นทั้งใบ", "Use this colour on all plain pieces")}
+    className="inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-left text-xs font-medium leading-tight text-indigo-700 hover:bg-indigo-100">
+    <span className="shrink-0"><Icon value="i:palette" size={13} /></span>{t("ใช้สีนี้กับชิ้นสีพื้นทั้งใบ", "Use this colour on all plain pieces")}
   </button>;
 }
 const card = (on: boolean) => `overflow-hidden rounded-lg border-2 text-center text-[11px] leading-tight disabled:opacity-60 ${on ? "border-indigo-500 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"}`;
@@ -131,7 +131,7 @@ export function BagMaterials({ bag, pieces, groups, defaults, mesh, openOnly, ro
         allCount={all ? rows.length : 0} onApplyAll={all ? (l) => { const m = materialLabel(l); onChange(materialAll(bag, pieces, groups, mesh, l), t(`ชิ้นสีพื้นทุกชิ้นเป็น${m?.[0] ?? ""}แล้ว`, `All plain pieces are now ${m?.[1] ?? ""}`)); } : undefined} />
       <div className={`flex flex-wrap items-center gap-1.5 ${ro ? "pointer-events-none opacity-60" : ""}`}>
         <span className="w-full text-[11px] text-slate-500">{t("สี", "Colour")}</span>
-        {[...readRecent().slice(0, 4).map((c) => ({ color: c })), ...swatches.slice(0, 14)].filter((s, i, a) => a.findIndex((x) => x.color.toLowerCase() === s.color.toLowerCase()) === i).map((s) => <button key={s.color} type="button" onClick={() => setColor(s.color, set)} title={name(s.color).th} aria-label={t(name(s.color).th, name(s.color).en)} className={`h-6 w-6 rounded-full border ${s.color.toLowerCase() === f.color ? "border-indigo-600 ring-2 ring-indigo-500 ring-offset-1" : "border-slate-300"}`} style={{ background: s.color }} />)}
+        {[...readRecent().slice(0, 4).map((c) => ({ color: c })), ...swatches.slice(0, 14)].filter((s, i, a) => a.findIndex((x) => x.color.toLowerCase() === s.color.toLowerCase()) === i).map((s) => <button key={s.color} type="button" onClick={() => setColor(s.color, set)} title={t(name(s.color).th, name(s.color).en)} aria-label={t(name(s.color).th, name(s.color).en)} className={`h-6 w-6 rounded-full border ${s.color.toLowerCase() === f.color ? "border-indigo-600 ring-2 ring-indigo-500 ring-offset-1" : "border-slate-300"}`} style={{ background: s.color }} />)}
         <ColorInput value={f.color} swatches={swatches} allowText={false} onPreview={(v) => /^#[0-9a-f]{6}$/i.test(v) && onPreview?.(set(colorSet(v)))} onChange={(v) => { if (/^#[0-9a-f]{6}$/i.test(v)) setColor(v, set); }} />
       </div>
       {all && <ApplyAllPlainButton count={rows.length} ro={ro} onApply={() => onChange(colorAll(bag, pieces, groups, mesh, colorSet(f.color)), t("ชิ้นสีพื้นทั้งใบเป็นสีเดียวกันแล้ว", "All plain pieces now share this colour"))} />}

@@ -43,7 +43,7 @@ export function BagStyleModal({ mesh, bag, pieces, defaults, groups, open, ro, o
             const own = bag.fills?.[p.id];
             return (
               <div key={p.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
-                <span className="w-28 shrink-0 truncate text-xs font-medium" title={p.name}>{p.name}{p.count > 1 ? ` ×${p.count}` : ""}</span>
+                <span className="w-full shrink-0 truncate text-xs font-medium sm:w-28" title={p.name}>{p.name}{p.count > 1 ? ` ×${p.count}` : ""}</span>
                 <FillEditor value={(() => { const f = fillOf(bag, p, groups); if (f.kind !== "plain") return { kind: "fabric" as const }; const { group: _g, ...rest } = f; return rest; })()} ro={ro} compact inherited={!own} onChange={(f) => setFill(p.id, f)} onEyedrop={() => onEyedrop(p.id)} noMaterial={noMaterial} />
                 {own && !ro && <button type="button" onClick={() => setFill(p.id, null)} className="text-[11px] text-indigo-600 hover:underline">{t("กลับไปตามแบบตัด", "Back to pattern default")}</button>}
               </div>

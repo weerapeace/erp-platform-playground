@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { afterFailed, aiLeft, cleanGate, isCustomCodeShape, isExpired, linkStatus, normalizeCode, pickLook, pickRandom, resolveExpiry } from "@/lib/fabric-lay-customer";
+import { pieceNameEn, piecesEn } from "@/lib/fabric-lay";
+import { meshPiece } from "@/lib/fabric-lay-3d";
+import { layErrorText } from "@/lib/fabric-lay-errors";
+import { afterFailed, aiLeft, cleanGate, customerPattern, customerPrefix, cutPlanView, isCustomCodeShape, isImageBytes, keepOwnImages, isExpired, linkStatus, normalizeCode, pickLook, pickRandom, resolveExpiry } from "@/lib/fabric-lay-customer";
 
 const NOW = Date.UTC(2026, 11, 10, 8, 0);
 describe("โหมดลูกค้า วางผ้า", () => {
@@ -82,5 +85,51 @@ describe("หน้าใส่รหัส: สุ่มแบบ + สุ่�
     expect(cleanGate({ look: "row", hidden_ids: [id, id, "x"] })).toEqual({ look: "row", hidden_ids: [id] });
     expect(cleanGate({ look: "zz", fabric_ids: [id] })).toEqual({ look: "mix", hidden_ids: [] });
     expect(cleanGate(null)).toEqual({ look: "mix", hidden_ids: [] });
+  });
+});
+
+describe("ความปลอดภัยหน้าลูกค้า (2026-12-23)", () => {
+  const me = "11111111-1111-4111-8111-111111111111", other = "22222222-2222-4222-8222-222222222222";
+  it("รูปในแผน: เก็บเฉพาะรูปของลิงก์นี้หรือที่มีอยู่แล้ว · ลิงก์นอก/ของคนอื่นตัดออก", () => {
+    const mine = `${customerPrefix(me)}a.jpg`;
+    const out = keepOwnImages([{ key: "b", snap3d: "https://evil.example/x.png", results: [{ key: "r1", image: mine }, { key: "r2", image: `${customerPrefix(other)}b.jpg` }, { key: "r3", image: "shop/old.jpg" }], print3d: { shots: [mine, "//evil/x"] }, fills: { p: { kind: "plain", color: "#111111", material: { id: "m", code: "c", name: "n", image: `${customerPrefix(me)}../x.jpg` } } } }], me, [{ results: [{ image: "shop/old.jpg" }] }]);
+    expect(out).toEqual([{ key: "b", results: [{ key: "r1", image: mine }, { key: "r2" }, { key: "r3", image: "shop/old.jpg" }], print3d: { shots: [mine] }, fills: { p: { kind: "plain", color: "#111111", material: { id: "m", code: "c", name: "n" } } } }]);
+    expect(keepOwnImages(undefined, me)).toBeUndefined();
+  });
+  it("แผนคนอื่นที่ตัดแล้ว: ส่งแค่รูปทรงกับตำแหน่ง", () => {
+    const v = cutPlanView({ id: "x", bags: [{ key: "b", pattern_id: "p", label: "ของลูกค้า A", color: "#fff", snap3d: "k", fills: {} }], items: [{ id: "i", bag: "b", piece: "q", copy: 0, x: 1, y: 2, rot: 0, note: "ลับ" }] });
+    expect(v.bags).toEqual([{ key: "b", pattern_id: "p", color: "#fff", label: "" }]);
+    expect(JSON.stringify(v)).not.toMatch(/ลับ|snap3d|fills/);
+  });
+  it("แบบกระเป๋า: ไม่มีโน้ต/รหัสภายใน/ค่านำเข้า", () => {
+    const p = { id: "p", code: "C1", name: "N", note: "x", parent_code: "P", defaults: { imports: { f: 1 }, groups: [1] }, pieces: [1] };
+    expect(customerPattern(p)).toMatchObject({ name: "N", note: null, parent_code: null, defaults: { groups: [1] } });
+    expect(customerPattern(p)).not.toHaveProperty("defaults.imports");
+    expect(customerPattern(p, true)).toMatchObject({ name: "", code: "", defaults: {}, pieces: [1] });
+  });
+  it("ไฟล์ที่แปลงชื่อเป็นรูปไม่ผ่าน", () => {
+    expect(isImageBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), "image/jpeg")).toBe(true);
+    expect(isImageBytes(new TextEncoder().encode("<html><script>"), "image/png")).toBe(false);
+    expect(isImageBytes(new TextEncoder().encode("RIFF0000WEBPVP8 "), "image/webp")).toBe(true);
+  });
+  it("ข้อความผิดพลาดเป็นอังกฤษ", () => {
+    expect(layErrorText("ไม่พบแผนนี้", "en")).toBe("Plan not found");
+    expect(layErrorText("ใส่รหัสผิดหลายครั้ง ลองใหม่หลัง 14:05 น.", "en")).toContain("14:05");
+    expect(layErrorText("ไม่พบแผนนี้", "th")).toBe("ไม่พบแผนนี้");
+  });
+});
+
+describe("ชื่อชิ้นภาษาอังกฤษ", () => {
+  it("แปลได้ครบคำ = อังกฤษ · ไม่รู้จัก = ชื่อเดิม", () => {
+    expect(pieceNameEn("หูหิ้ว 1")).toBe("Handle 1");
+    expect(pieceNameEn("ตัวกระเป๋า + ฝา (ชิ้นเดียว)")).toBe("Body + flap (one piece)");
+    expect(pieceNameEn("ซับในด้านหลัง")).toBe("Lining back");
+    expect(pieceNameEn("ลิ้นกุญแจพิเศษ")).toBe("ลิ้นกุญแจพิเศษ");
+    expect(pieceNameEn("Front")).toBe("Front");
+  });
+  it("จับคู่กับโมเดลที่จำชื่อเดิมได้เหมือนก่อนแปล", () => {
+    const [p] = piecesEn([{ id: "new", name: "ฝาปิด", part: "flap" } as never]);
+    expect(p.name).toBe("Flap");
+    expect(meshPiece({ piece: "old", pname: "ฝาปิด" }, [p])?.id).toBe("new");
   });
 });

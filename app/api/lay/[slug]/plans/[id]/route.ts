@@ -7,6 +7,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { auditChangeMeta, writeAudit } from "@/lib/audit";
 import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
 import { customerActor, type LinkRow } from "@/lib/fabric-lay-customer-server";
+import { cutPlanView, customerPattern, keepOwnImages } from "@/lib/fabric-lay-customer";
 import { FABRICS, PLANS, UUID, knownDbError } from "@/app/api/fabric-lay/_shared";
 import { layBad, needLogin, requireLink } from "../../_ctx";
 import { patternsAllowed, pickCustomerPlan } from "../_own";
@@ -30,10 +31,13 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
     admin.from(FABRICS.table).select("*").eq("id", String(plan.fabric_id)).maybeSingle(),
     admin.from(PLANS.table).select("id, code, name, bags, items, settings").eq("fabric_id", String(plan.fabric_id)).eq("is_active", true).not("cut_done_at", "is", null).neq("id", id),
   ]);
+  const mine = new Set(((plan.bags ?? []) as { pattern_id: string }[]).map((b) => b.pattern_id));
+  // โน้ตภายในของผ้าร้าน (ที่แชร์ให้) ไม่ส่งไปหน้าลูกค้า
+  const fabric = fab.data ? { ...fab.data, note: fab.data.customer_link_id === link.id ? fab.data.note : null } : null;
   const bagsOf = (rows: { bags?: unknown }[]) => rows.flatMap((r) => ((r.bags ?? []) as { pattern_id: string }[]).map((b) => b.pattern_id));
   const pids = [...new Set([...bagsOf([plan]), ...bagsOf(others.data ?? [])])].filter((x) => UUID.test(x));
   const pats = pids.length ? (await admin.from("fabric_lay_patterns").select("id, code, name, bag_image, bag_views, defaults, pieces, sizes, is_active").in("id", pids)).data ?? [] : [];
-  return NextResponse.json({ data: { ...plan, fabric: fab.data ?? null, patterns: pats.map((p) => ({ ...p, note: null, parent_code: null, design_sheet_code: null })), cut_plans: (others.data ?? []).map((o) => ({ ...o, code: "", name: "" })) }, error: null });
+  return NextResponse.json({ data: { ...plan, fabric, patterns: pats.map((p) => customerPattern(p, !mine.has(p.id))), cut_plans: (others.data ?? []).map(cutPlanView) }, error: null });
 }
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
@@ -51,6 +55,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     const fresh = (Array.isArray(input.bags) ? input.bags : []).filter((b) => !had.has(String((b as { pattern_id?: unknown })?.pattern_id ?? "")));
     if (!patternsAllowed(link, fresh)) return layBad("มีแบบกระเป๋าที่ไม่ได้เปิดให้เลือก");
   }
+  if ("bags" in input) input.bags = keepOwnImages(input.bags, link.id, before.bags);
   const v = Object.keys(input).length ? PLANS.clean(input, true, before) : { ok: true as const, patch: {} };
   if (!v.ok) return layBad(v.error);
   const patch: Record<string, unknown> = { ...v.patch, updated_at: new Date().toISOString() };

@@ -175,6 +175,23 @@ export async function sessionLink(admin: Admin, slug: string, token: unknown): P
   return { state: "in", link: r };
 }
 
+/** จองการลองรหัส 1 ครั้ง (นับเป็นผิดไว้ก่อน · รหัสถูกค่อยล้าง) · null = ล็อกอยู่/แย่งกันจนจองไม่ได้ */
+export async function claimTry(admin: Admin, r: Pick<LinkRow, "id" | "failed_count" | "locked_until">): Promise<ReturnType<typeof afterFailed> | null> {
+  let seen = { failed_count: r.failed_count, locked_until: r.locked_until };
+  for (let i = 0; i < 6; i++) {
+    if (isLocked(seen.locked_until)) return null;
+    const next = afterFailed(seen.failed_count);
+    const q = admin.from("fabric_lay_customer_links").update({ ...next, updated_at: new Date().toISOString() }).eq("id", r.id).eq("failed_count", seen.failed_count);
+    const { data, error } = await (seen.locked_until ? q.eq("locked_until", seen.locked_until) : q.is("locked_until", null)).select("id");
+    if (error) throw new Error("เข้าใช้งานไม่สำเร็จ กรุณาลองใหม่");
+    if (data?.length) return next;
+    const { data: now } = await admin.from("fabric_lay_customer_links").select("failed_count, locked_until").eq("id", r.id).maybeSingle();
+    if (!now) return null;
+    seen = now as typeof seen;
+  }
+  return null;
+}
+
 export async function loginLink(admin: Admin, slug: string, input: { code: unknown; ua?: string | null; ip?: string | null }): Promise<{ token: string; expires: number; link: LinkRow }> {
   const r = await bySlug(admin, slug);
   const code = normalizeCode(input.code);
@@ -183,16 +200,21 @@ export async function loginLink(admin: Admin, slug: string, input: { code: unkno
   if (isExpired(r.expires_at)) throw new LayUserError("รหัสหมดอายุแล้ว — กดขอรหัสใหม่");
   if (isLocked(r.locked_until)) throw new LayUserError(`ใส่รหัสผิดหลายครั้ง ลองใหม่หลัง ${new Date(r.locked_until!).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" })} น.`);
   const meta = { label: r.label, ua: input.ua?.slice(0, 200) ?? null, ip: input.ip ?? null };
+  // นับครั้งก่อนตรวจรหัส (จองแบบกันชนกัน) — ยิงพร้อมกันหลายคำขอก็เดาได้ไม่เกิน 5 ครั้ง
+  const next = await claimTry(admin, r);
+  if (!next) throw new LayUserError("ใส่รหัสผิดหลายครั้ง รอสักครู่แล้วลองใหม่");
   const ok = isCodeShape(code) && !r.code_used_at && r.code_hash && r.code_salt
     && crypto.timingSafeEqual(Buffer.from(r.code_hash, "hex"), Buffer.from(hash(code, r.code_salt), "hex"));
   if (!ok) {
-    const next = afterFailed(r.failed_count);
-    await admin.from("fabric_lay_customer_links").update({ ...next, updated_at: new Date().toISOString() }).eq("id", r.id);
     await writeAudit(admin, { action: next.locked_until ? "fabric_lay.customer_locked" : "fabric_lay.customer_login_failed", entityType: "fabric_lay_customer_links", entityId: r.id, actorName: `${r.label} (ลูกค้า)`, metadata: { ...meta, used: !!r.code_used_at } });
     throw new LayUserError(next.locked_until ? "ใส่รหัสผิด 5 ครั้ง ล็อก 15 นาที" : fail);
   }
   const now = new Date().toISOString();
-  await admin.from("fabric_lay_customer_links").update({ code_used_at: now, failed_count: 0, locked_until: null, last_seen_at: now, updated_at: now }).eq("id", r.id);
+  // ใช้รหัสได้เครื่องเดียว: 2 เครื่องกดพร้อมกัน มีเครื่องเดียวที่เขียนสำเร็จ
+  const { data: used, error: useErr } = await admin.from("fabric_lay_customer_links").update({ code_used_at: now, failed_count: 0, locked_until: null, last_seen_at: now, updated_at: now })
+    .eq("id", r.id).is("code_used_at", null).eq("code_hash", r.code_hash!).select("id");
+  if (useErr) throw new Error("เข้าใช้งานไม่สำเร็จ กรุณาลองใหม่");
+  if (!used?.length) throw new LayUserError(fail);
   await writeAudit(admin, { action: "fabric_lay.customer_login", entityType: "fabric_lay_customer_links", entityId: r.id, actorName: `${r.label} (ลูกค้า)`, metadata: meta });
   const expires = Date.parse(r.expires_at);
   return { token: makeToken({ l: r.id, v: r.session_ver, e: expires }), expires, link: { ...r, code_used_at: now } };

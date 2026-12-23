@@ -18,6 +18,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { readRecentColors, rememberColor } from "@/lib/recent-colors";
+import { tr } from "@/lib/lang";
+import { Icon } from "@/components/icon";
 
 // ── hex ↔ hsv ──
 function clamp(n: number, lo = 0, hi = 1) { return Math.max(lo, Math.min(hi, n)); }
@@ -155,15 +157,15 @@ export function ColorPicker({ value, onChange, onPreview, swatches, onNone, none
       </div>
       {onNone && (
         <div className="mt-2 flex items-center gap-1.5">
-          <button type="button" onClick={onNone} title="ไม่มีสี (ใส)" aria-label="ไม่มีสี" aria-pressed={!!noneOn}
+          <button type="button" onClick={onNone} title={tr("ไม่มีสี (ใส)", "No colour (transparent)")} aria-label={tr("ไม่มีสี", "No colour")} aria-pressed={!!noneOn}
             className={`relative h-5 w-5 shrink-0 overflow-hidden rounded border ${noneOn ? "border-blue-500 ring-1 ring-blue-400" : "border-slate-300"}`} style={{ background: CHECKER_BG }}>
             <span className="absolute left-1/2 top-[-2px] h-[26px] w-[1.5px] -translate-x-1/2 rotate-45 bg-red-500" />
           </button>
-          <span className="text-[11px] text-slate-500">ไม่มีสี</span>
+          <span className="text-[11px] text-slate-500">{tr("ไม่มีสี", "No colour")}</span>
         </div>
       )}
       {swatches && swatches.length > 0 && (
-        <div className="mt-2 flex flex-wrap items-center gap-1" title="สีแบรนด์">
+        <div className="mt-2 flex flex-wrap items-center gap-1" title={tr("สีแบรนด์", "Brand colours")}>
           {swatches.map((sw) => { const c = normHex(sw.color); return c ? (
             <button key={sw.label + c} type="button" onClick={() => { applyHex(c); remember(c); }} title={`${sw.label} ${c}`}
               className={`h-5 w-5 shrink-0 rounded-full border ${c === normHex(hexText) ? "border-blue-500 ring-1 ring-blue-400" : "border-slate-200"}`} style={{ background: c }} />
@@ -171,7 +173,7 @@ export function ColorPicker({ value, onChange, onPreview, swatches, onNone, none
         </div>
       )}
       {!hideRecent && recent.length > 0 && (
-        <div className="mt-2 flex items-center gap-1" title="สีที่ใช้ล่าสุด">
+        <div className="mt-2 flex items-center gap-1" title={tr("สีที่ใช้ล่าสุด", "Recent colours")}>
           {recent.map((c) => (
             <button key={c} type="button" onClick={() => { applyHex(c); remember(c); }} title={c}
               className={`h-5 w-5 shrink-0 rounded border ${c === normHex(hexText) ? "border-blue-500 ring-1 ring-blue-400" : "border-slate-200"}`} style={{ background: c }} />
@@ -185,9 +187,9 @@ export function ColorPicker({ value, onChange, onPreview, swatches, onNone, none
           onChange={(e) => { setHexText(e.target.value); const nh = normHex(e.target.value); if (nh) { const x = hexToHsv(nh); setH(x.h); setS(x.s); setV(x.v); lastRef.current = nh; onChange(nh); } }}
           className={`h-7 ${lg ? "w-[5.5rem] flex-none" : "flex-1 min-w-0"} px-2 text-xs font-mono border border-slate-200 rounded`} />
         {canDrop && (
-          <button type="button" onClick={() => void pickFromScreen()} title="ดูดสีจากหน้าจอ — คลิกจุดไหนก็ได้ รวมในพรีวิวเว็บร้าน (Esc = ยกเลิก)"
-            className="h-7 shrink-0 px-2 rounded border border-slate-200 text-xs text-slate-600 hover:border-blue-400 hover:text-blue-700">
-            💧 ดูดสี
+          <button type="button" onClick={() => void pickFromScreen()} title={tr("ดูดสีจากหน้าจอ — คลิกจุดไหนก็ได้ (Esc = ยกเลิก)", "Pick a colour from anywhere on the screen (Esc = cancel)")}
+            className="inline-flex items-center gap-1 whitespace-nowrap h-7 shrink-0 px-2 rounded border border-slate-200 text-xs text-slate-600 hover:border-blue-400 hover:text-blue-700">
+            <Icon value="i:color-picker" size={13} /> {tr("ดูดสี", "Pick")}
           </button>
         )}
       </div>
@@ -272,7 +274,7 @@ export function ColorInput({ value, onChange, onPreview, allowText = true, inval
 
   return (
     <div className="flex items-center gap-1.5">
-      <button ref={btnRef} type="button" onClick={() => setOpen((o) => !o)} title="เลือกสี (ลากได้)"
+      <button ref={btnRef} type="button" onClick={() => setOpen((o) => !o)} title={tr("เลือกสี (ลากได้)", "Pick a colour")}
         className="h-8 w-9 shrink-0 rounded border border-slate-200 cursor-pointer" style={{ background: swatchBackground(normHex(value) ?? (value || null)) }} />
       {allowText && (
         <input value={value} onChange={(e) => onChange(e.target.value)}

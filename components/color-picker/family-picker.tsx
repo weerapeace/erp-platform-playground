@@ -12,8 +12,9 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { ColorInput } from "@/components/color-picker";
+import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
-import { DEFAULT_COLOR_FAMILIES, familyOfColor, familySwatch, type ColorFamily, type ColorFamilyMap, type ColorFamilySet, type ColorShade } from "@/lib/color-families";
+import { DEFAULT_COLOR_FAMILIES, familyLabelEn, familyOfColor, familySwatch, type ColorFamily, type ColorFamilyMap, type ColorFamilySet, type ColorShade } from "@/lib/color-families";
 
 let cache: ColorFamilyMap | null = null;
 let loading: Promise<void> | null = null;
@@ -45,6 +46,7 @@ export function ColorFamilyPicker({ set, value, onChange, ro, nameOf, allowClear
   /** ส่งชุดสีมาเอง (หน้าแอดมินดูตัวอย่าง) */
   families?: ColorFamily[];
 }) {
+  const t = useT();
   const loaded = useColorFamilies(set);
   const fams = given ?? loaded;
   const [open, setOpen] = useState<string | null>(() => familyOfColor(fams, value?.color).family);
@@ -87,13 +89,13 @@ export function ColorFamilyPicker({ set, value, onChange, ro, nameOf, allowClear
           return (
             <button key={fm.key} type="button" onClick={() => setOpen(open === fm.key ? null : fm.key)} aria-expanded={open === fm.key}
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${open === fm.key ? "border-indigo-400 bg-indigo-50 text-indigo-700" : has ? "border-indigo-200 bg-white text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-              <span className="h-3 w-3 rounded-full border border-slate-300" style={{ background: familySwatch(fm) }} />{fm.label}
+              <span className="h-3 w-3 rounded-full border border-slate-300" style={{ background: familySwatch(fm) }} />{t(fm.label, familyLabelEn(fm))}
             </button>
           );
         })}
-        <span className={`inline-flex items-center gap-1 rounded-full border px-1 py-0.5 ${cur && !inSet ? "border-indigo-300 bg-indigo-50" : "border-slate-200"}`} title="เลือกสีเอง (บันทึกตอนปล่อยเมาส์)">
+        <span className={`inline-flex items-center gap-1 rounded-full border px-1 py-0.5 ${cur && !inSet ? "border-indigo-300 bg-indigo-50" : "border-slate-200"}`} title={t("เลือกสีเอง (บันทึกตอนปล่อยเมาส์)", "Pick your own colour (applies when you release the mouse)")}>
           <ColorInput value={cur && !inSet ? cur : "#999999"} onChange={pickCustom} allowText={false} />
-          <span className="pr-1 text-slate-500">{cur && !inSet ? (draft ? (nameOf?.(draft)?.th || draft) : value?.th) : "เลือกเอง"}</span>
+          <span className="pr-1 text-slate-500">{cur && !inSet ? (draft ? (t(nameOf?.(draft)?.th ?? "", nameOf?.(draft)?.en ?? "") || draft) : value ? t(value.th, value.en || value.th) : "") : t("เลือกเอง", "Custom")}</span>
         </span>
       </div>
       {fam && (
@@ -104,7 +106,7 @@ export function ColorFamilyPicker({ set, value, onChange, ro, nameOf, allowClear
               <button key={x.color} type="button" onClick={() => onChange(on && allowClear ? null : x)} title={`${x.th} · ${x.en} ${x.color}`}
                 className={`flex w-[68px] flex-col items-center gap-0.5 rounded-md border-2 px-1 py-1 ${on ? "border-indigo-500 bg-white" : "border-transparent hover:bg-white"}`}>
                 <span className="h-6 w-6 rounded-full border border-slate-300" style={{ background: x.color }} />
-                <span className="w-full truncate text-center leading-tight text-slate-600">{x.th}</span>
+                <span className="w-full truncate text-center leading-tight text-slate-600">{t(x.th, x.en || x.th)}</span>
               </button>
             );
           })}

@@ -49,13 +49,7 @@ export function ModelPanel({ openReq, bag, sig, hot, peek, buildMock, build3d, o
   const mockRef = useRef(buildMock); mockRef.current = buildMock;
   const b3Ref = useRef(build3d); b3Ref.current = build3d;
   const picked = useRef<string | null>(null);
-  const host = useRef<HTMLDivElement>(null);
-  const [h, setH] = useState(360);
-  useEffect(() => {
-    const el = host.current; if (!el) return;
-    const ro = new ResizeObserver(() => setH(Math.max(240, el.clientHeight)));
-    ro.observe(el); return () => ro.disconnect();
-  }, []);
+
   // เปลี่ยนใบ = เริ่มด้านแรกใหม่
   useEffect(() => { setPages(null); setIdx(0); setZoom(1); setParts(null); setOpenOn(false); setAlt(null); }, [bag?.key]);
   // ภาพจำลอง (รอหยุดขยับ 0.5 วิ · ภาพเดิมค้างไว้ระหว่างทำ)
@@ -104,13 +98,13 @@ export function ModelPanel({ openReq, bag, sig, hot, peek, buildMock, build3d, o
   const label = !pages ? "" : is3d ? "3D" : page?.label ?? "";
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div ref={host} className="relative min-h-[240px] flex-1 overflow-hidden rounded-xl bg-slate-100">
+      <div className="relative min-h-[240px] flex-1 overflow-hidden rounded-xl bg-slate-100">
         {pages === null ? <div className="flex h-full items-center justify-center text-sm text-slate-400">{t("กำลังทำภาพ…", "Building the preview…")}</div>
           : is3d ? (parts === "err" ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("ทำภาพ 3D ไม่ได้", "Couldn't build the 3D view")}</div>
             : parts === null ? <div className="flex h-full items-center justify-center text-sm text-slate-400">{t("กำลังทำ 3D…", "Building 3D…")}</div>
             : !parts.parts.length ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("แบบนี้ยังทำ 3D ไม่ได้", "This bag has no 3D view yet")}</div>
-            : <div className="h-full overflow-auto p-1"><Bag3DView key={bag.key} parts={parts.parts} fold={parts.fold} total={h - 8} onLight={onLight} lightOn={lightOn} alt={alt} altOn={openOn} onAlt={parts.canOpen ? () => setOpenOn((x) => !x) : undefined} onPick={onPickPiece || onPickHardware ? (k) => { const p = (openOn && alt ? alt : parts.parts).find((x) => x.key === k); if (p?.piece && onPickPiece) { picked.current = p.piece; onPickPiece(p.piece, p.copy ?? 0); } else if (p?.hw && onPickHardware) onPickHardware(); } : undefined} /></div>)
-          : page ? <div className="h-full overflow-auto">
+            : <div className="absolute inset-0 p-1"><Bag3DView key={bag.key} parts={parts.parts} fold={parts.fold} fill onLight={onLight} lightOn={lightOn} alt={alt} altOn={openOn} onAlt={parts.canOpen ? () => setOpenOn((x) => !x) : undefined} onPick={onPickPiece || onPickHardware ? (k) => { const p = (openOn && alt ? alt : parts.parts).find((x) => x.key === k); if (p?.piece && onPickPiece) { picked.current = p.piece; onPickPiece(p.piece, p.copy ?? 0); } else if (p?.hw && onPickHardware) onPickHardware(); } : undefined} /></div>)
+          : page ? <div className={`h-full ${zoom > 1 ? "overflow-auto" : "overflow-hidden"}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={page.src} alt={page.label} draggable={false} className="mx-auto block max-w-none select-none object-contain" style={zoom === 1 ? { width: "100%", height: "100%" } : { width: `${zoom * 100}%` }} />
             </div>
@@ -305,22 +299,22 @@ function PieceColorPicker({ color, scope, fabricKey, ro, swatches, nameOf, onPre
   //   มือถือ = กล่องสีขึ้นบนสุดเต็มกว้าง · สีมาตรฐานซ่อนใต้ปุ่ม
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="h-7 w-7 shrink-0 rounded-md border border-slate-300" style={{ background: cur }} />
         <span className="min-w-0 text-xs text-slate-600">{t(`สีตอนนี้ ${nm.th || cur}`, `Now ${nm.en || cur}`)}</span>
-        {onApplyAll && <span className="ml-auto"><ApplyAllPlainButton count={allCount} ro={ro} onApply={() => onApplyAll(cur)} /></span>}
+        {onApplyAll && <span className="ml-auto max-w-full"><ApplyAllPlainButton count={allCount} ro={ro} onApply={() => onApplyAll(cur)} /></span>}
       </div>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))]">
         <div className="flex min-w-0 flex-col gap-3">
-          {fab.length > 0 && row(t("สีจากผ้าลาย", "From the fabric"), fab.map((c) => sw(c, nameOf(c).th || c)))}
-          {recent.length > 0 && row(t("ใช้ล่าสุด", "Recent"), recent.slice(0, 6).map((c) => sw(c, nameOf(c).th || c)))}
+          {fab.length > 0 && row(t("สีจากผ้าลาย", "From the fabric"), fab.map((c) => sw(c, t(nameOf(c).th, nameOf(c).en) || c)))}
+          {recent.length > 0 && row(t("ใช้ล่าสุด", "Recent"), recent.slice(0, 6).map((c) => sw(c, t(nameOf(c).th, nameOf(c).en) || c)))}
           {swatches.length > 0 && (
             <div className="flex flex-col gap-1.5">
               <button type="button" onClick={() => setStdOpen((v) => !v)} aria-expanded={stdOpen} className="inline-flex items-center gap-1 self-start text-[11px] text-indigo-600 hover:underline">
                 {t(`สีมาตรฐาน ${swatches.length} สี`, `${swatches.length} standard colours`)}
                 <span className={`inline-flex transition ${stdOpen ? "rotate-90" : ""}`}><Icon value="i:chevron-right" size={12} /></span>
               </button>
-              {stdOpen && <div className="flex flex-wrap items-center gap-2">{swatches.map((s) => sw(s.color, s.label))}</div>}
+              {stdOpen && <div className="flex flex-wrap items-center gap-2">{swatches.map((s) => sw(s.color, t(s.label, nameOf(s.color).en || s.label)))}</div>}
             </div>
           )}
           {/* ข้อ 7: มืด–สว่าง · หม่น–สด (ลาก = เห็นบน 3D · ปล่อย = บันทึก) */}

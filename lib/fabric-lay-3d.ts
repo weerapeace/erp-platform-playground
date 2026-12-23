@@ -415,7 +415,7 @@ export function tinyMeshes(meshes: Pick<Lay3dMesh, "area" | "piece">[], pct = 1)
 /** ชิ้นของกระเป๋าใบนี้ (ไซส์นี้): รหัสตรง → ชื่อตรง */
 export function meshPiece(m: Pick<Lay3dMesh, "piece" | "pname">, pieces: LayPiece[]): LayPiece | null {
   if (!m.piece || isOwnMesh(m)) return null;
-  return pieces.find((p) => p.id === m.piece) ?? (m.pname ? pieces.find((p) => p.name === m.pname) ?? null : null);
+  return pieces.find((p) => p.id === m.piece) ?? (m.pname ? pieces.find((p) => (p.rawName ?? p.name) === m.pname) ?? null : null);
 }
 
 /** ชิ้นที่ 2 ของชิ้นเดียวกัน (เช่น ข้าง ×2) = ผ้าจากชิ้นที่วางเป็น copy 1 */

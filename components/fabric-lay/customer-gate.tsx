@@ -10,6 +10,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import dynamic from "next/dynamic";
 import { LangToggle, useT } from "@/components/i18n";
 import { CODE_LEN, pickLook, type GateFabric, type GateLook, type GateSettings } from "@/lib/fabric-lay-customer";
+import { getLang } from "@/lib/lang";
+import { layErrorText } from "@/lib/fabric-lay-errors";
 import { imgUrl } from "./shared";
 
 const ClothStage = dynamic(() => import("./cloth-stage"), { ssr: false });
@@ -46,7 +48,7 @@ export function CustomerGate({ base, info, missing, onIn, preview = false }: { b
         : <ClothStage fabrics={fabrics} look={look} leaving={leaving} nudge={nudge} onUnsupported={toStill} />)}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-3 p-5 md:px-7">
         <span className={`text-sm font-medium ${chip}`}>{t("วางแบบกระเป๋าบนผ้า", "Bag layout on fabric")}</span>
-        {!preview && <LangToggle className="pointer-events-auto bg-white" />}
+        {!preview && <LangToggle reload={false} className="pointer-events-auto bg-white" />}
       </div>
       <div data-gate-form inert={preview} className={`absolute z-10 flex flex-col items-center text-center transition-opacity duration-300 ${leaving ? "pointer-events-none opacity-0" : ""} ${
         tag ? "left-1/2 top-1/2 w-[min(400px,calc(100%-40px))] -translate-x-1/2 -translate-y-1/2 rounded-md bg-white px-6 pb-5 pt-8 md:px-10"
@@ -87,7 +89,7 @@ function CodeForm({ base, info, column, onType, onDone }: { base: string; info: 
       const r = await fetch(base, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
       const j = await r.json().catch(() => ({}));
       if (r.ok && !j.error) { await onDone(); return; }
-      setErr(j.error || t("เข้าใช้งานไม่สำเร็จ", "Sign-in failed")); setCode(""); input.current?.focus();
+      setErr(j.error ? layErrorText(j.error, getLang()) : t("เข้าใช้งานไม่สำเร็จ", "Sign-in failed")); setCode(""); input.current?.focus();
     } catch { setErr(t("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง", "Can't connect, please try again")); }
     setBusy(false);
   };

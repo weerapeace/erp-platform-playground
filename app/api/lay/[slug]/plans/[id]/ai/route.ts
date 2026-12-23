@@ -108,7 +108,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
 
   const key = `fabric-lay/customer/${link.id}/ai/${crypto.randomUUID()}.png`;
   try { await r2PutObject(key, Buffer.from(gen.images[0], "base64"), "image/png"); }
-  catch { return layBad("เก็บรูปที่ได้ไม่สำเร็จ กรุณาลองใหม่", 502); }
+  catch { await refund(link.id); return layBad("เก็บรูปที่ได้ไม่สำเร็จ กรุณาลองใหม่", 502); }
 
   // ต่อท้ายรูปในใบนั้น (อ่านแผนล่าสุดอีกรอบ กันทับสิ่งที่บันทึกระหว่างรอ AI)
   const { data: fresh } = await admin.from(PLANS.table).select("bags").eq("id", id).maybeSingle();

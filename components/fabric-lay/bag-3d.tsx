@@ -72,12 +72,12 @@ export type Bag3dLive = {
   /** onMove ได้จุดบนผิวที่ชี้อยู่ (ถู) แทนจุดบนระนาบหน้ากล้อง (ลาก) */ surface?: boolean; /** ขนาดมือ (รัศมี ซม.) → โชว์วงมือบนโมเดล */ brush?: number;
 };
 
-export function Bag3DView({ fold, live, parts, height = 320, total, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
+export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
   /** โมเดลตอนเปิดกระเป๋า (โหลดเมื่อกดครั้งแรก) · altOn = กำลังโชว์ตอนเปิด · onAlt ส่งมา = มีปุ่ม "เปิด/ปิดกระเป๋า" (ค่อย ๆ เปลี่ยนภาพ ~0.5 วิ) */
   alt?: Bag3dPart[] | null; altOn?: boolean; onAlt?: () => void;
   /** ท่าปิดปากกระเป๋า → แถวปุ่ม "ปิดกระเป๋า" + แถบเลื่อนใต้ภาพ (โหลดไฟล์เมื่อกดครั้งแรก) */ fold?: Bag3dFold | null;
   /** ภาพขยับสด (หน้าต่างทิ้งตัว) */ live?: Bag3dLive | null;
-  /** ความสูงรวมปุ่ม (ปุ่มขึ้น 2 แถวเมื่อไหร่ ภาพหดให้เอง) · ใส่แล้วไม่ใช้ height */ total?: number;
+  /** ยืดเต็มกล่องที่ครอบ รวมปุ่ม (ปุ่มขึ้น 2 แถวเมื่อไหร่ ภาพหดให้เอง · ไม่ต้องวัดความสูง) · ใส่แล้วไม่ใช้ height */ fill?: boolean;
   parts: Bag3dPart[]; height?: number; onApi?: (a: Bag3dApi | null) => void; onPick?: (key: string) => void; className?: string;
   /** ส่งมา = ปุ่ม "แสง" เปิดแผงแสงที่อื่น (เช่น แผงขวาตอนเต็มจอ) แทนแผงใต้โมเดล */ onLight?: () => void; lightOn?: boolean;
 }) {
@@ -391,9 +391,9 @@ export function Bag3DView({ fold, live, parts, height = 320, total, onApi, onPic
 
   if (err) return <div className={`flex items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500 ${className}`} style={{ height }}>{t("เปิดภาพ 3D ไม่ได้ในเครื่องนี้", "3D can't open on this device")}</div>;
   return (
-    <div className={total ? `flex flex-col ${className}` : className} style={total ? { height: Math.max(230, total) } : undefined}>
-      <div className={total ? "relative min-h-[160px] flex-1" : "relative"}>
-        <div ref={host} className={`${total ? "absolute inset-0" : "relative w-full"} overflow-hidden rounded-xl`} style={{ ...(total ? {} : { height }), background: BG3D[light.bg].css }} />
+    <div className={fill ? `flex h-full flex-col ${className}` : className}>
+      <div className={fill ? "relative min-h-0 flex-1" : "relative"}>
+        <div ref={host} className={`${fill ? "absolute inset-0" : "relative w-full"} overflow-hidden rounded-xl`} style={{ ...(fill ? {} : { height }), background: BG3D[light.bg].css }} />
         {tip && <span className="pointer-events-none absolute z-10 whitespace-nowrap rounded-md bg-slate-900/85 px-2 py-0.5 text-xs text-white shadow" style={{ left: tip.x + 12, top: tip.y + 12 }}>{tip.label}</span>}
       </div>
       {/* ปุ่มมุมมอง = ไอคอนรูปกระเป๋า + ชื่อ (เจ้าของขอ 2026-12-22 "ทำให้ดูน่าใช้ขึ้น") */}

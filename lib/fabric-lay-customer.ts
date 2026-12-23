@@ -151,3 +151,57 @@ export function pickRandom<T>(list: readonly T[], n: number, rnd: () => number =
 /** แบบหน้าใส่รหัสครั้งนี้ — สุ่มไม่ซ้ำกับครั้งก่อน (last) · ?look=row|curtain = เจาะแบบไว้ดูตัวอย่าง */
 export const pickLook = (want?: string | null, last?: string | null, rnd: () => number = Math.random): GateLook =>
   GATE_LOOKS.find((x) => x === want) ?? pickRandom(GATE_LOOKS.filter((x) => x !== last), 1, rnd)[0];
+
+// ── ความปลอดภัยของข้อมูลที่ลูกค้าส่ง/ได้รับ (2026-12-23) ──
+/** ที่เก็บรูปของลิงก์นี้ใน R2 */
+export const customerPrefix = (linkId: string) => `fabric-lay/customer/${linkId}/`;
+const eachImage = (v: unknown, on: (key: string) => void): void => {
+  if (Array.isArray(v)) { v.forEach((x) => eachImage(x, on)); return; }
+  if (!v || typeof v !== "object") return;
+  for (const [k, x] of Object.entries(v)) {
+    if ((k === "image" || k === "snap3d") && typeof x === "string") on(x);
+    else if (k === "shots" && Array.isArray(x)) x.forEach((y) => typeof y === "string" && on(y));
+    else eachImage(x, on);
+  }
+};
+/** กระเป๋าในแผนที่ลูกค้าส่งมา: เก็บเฉพาะรูปที่อัปผ่านลิงก์นี้ หรือที่อยู่ในแผนอยู่แล้ว — ลิงก์นอก/รูปของคนอื่นตัดออก (แผนยังบันทึกได้) */
+export function keepOwnImages<T>(bags: T, linkId: string, before?: unknown): T {
+  const had = new Set<string>(); eachImage(before, (k) => had.add(k));
+  const pre = customerPrefix(linkId);
+  const ok = (k: unknown) => typeof k === "string" && (had.has(k) || (k.startsWith(pre) && !k.includes("..")));
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== "object") return v;
+    return Object.fromEntries(Object.entries(v).flatMap(([k, x]): [string, unknown][] =>
+      k === "image" || k === "snap3d" ? (ok(x) ? [[k, x]] : []) : k === "shots" && Array.isArray(x) ? [[k, x.filter(ok)]] : [[k, walk(x)]]));
+  };
+  return walk(bags) as T;
+}
+/** แผนอื่นบนผ้าผืนเดียวกันที่ตัดไปแล้ว: ส่งแค่ที่ใช้วาดช่องที่ถูกตัด (ไม่มีชื่อ/สี/รูป/โน้ตของแผนคนอื่น) */
+export function cutPlanView(o: { id?: unknown; bags?: unknown; items?: unknown; settings?: unknown }) {
+  const pick = (v: unknown, keys: string[]) => (Array.isArray(v) ? v : []).map((x: Record<string, unknown>) => Object.fromEntries(keys.filter((k) => x?.[k] !== undefined).map((k) => [k, x[k]])));
+  return {
+    id: o.id, code: "", name: "", settings: o.settings ?? {},
+    bags: pick(o.bags, ["key", "pattern_id", "size", "splits", "color"]).map((b) => ({ ...b, label: "" })),
+    items: pick(o.items, ["id", "bag", "piece", "copy", "x", "y", "rot", "flip"]),
+  };
+}
+/** แบบกระเป๋าที่ส่งให้ลูกค้า: ตัดโน้ต/รหัสภายใน + ค่าที่จำจากไฟล์นำเข้า · shapeOnly = ใช้เฉพาะในแผนที่ตัดแล้ว → เหลือแค่รูปทรงชิ้น */
+export function customerPattern(p: Record<string, unknown>, shapeOnly = false): Record<string, unknown> {
+  const base = { ...p, note: null, parent_code: null, design_sheet_code: null };
+  if (shapeOnly) return { ...base, code: "", name: "", bag_image: null, bag_views: null, defaults: {} };
+  if (!p.defaults || typeof p.defaults !== "object") return base;
+  const defaults = { ...(p.defaults as Record<string, unknown>) };
+  delete defaults.imports;
+  return { ...base, defaults };
+}
+/** ไบต์ต้นไฟล์ตรงกับชนิดรูปที่บอกไหม (กันไฟล์อื่นแปลงชื่อเป็นรูป) */
+export function isImageBytes(b: Uint8Array, type: string): boolean {
+  const at = (i: number, s: string) => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
+  if (type === "image/jpeg") return b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  if (type === "image/png") return b[0] === 0x89 && at(1, "PNG");
+  return type === "image/webp" && at(0, "RIFF") && at(8, "WEBP");
+}
+/** เพดานต่อลิงก์ (รวมถังขยะ) — เท่ากับที่รายการหน้าลูกค้าโหลดได้ ของใหม่จะได้ไม่หายจากรายการ */
+export const MAX_CUSTOMER_FABRICS = 500;
+export const MAX_CUSTOMER_PLANS = 300;

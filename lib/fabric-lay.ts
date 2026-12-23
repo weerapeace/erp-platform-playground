@@ -27,6 +27,23 @@ export const LAY_PARTS = [
 export type LayPart = (typeof LAY_PARTS)[number]["key"];
 export const partLabel = (k: string): string => LAY_PARTS.find((p) => p.key === k)?.th ?? "อื่น ๆ";
 export const partLabelEn = (k: string): string => LAY_PARTS.find((p) => p.key === k)?.en ?? "other part";
+/** ชื่อชิ้นภาษาไทย → อังกฤษ (หน้าลูกค้าภาษาอังกฤษ) · แปลได้ไม่ครบทุกคำ = คืนชื่อเดิม */
+const PIECE_WORDS: [string, string][] = [
+  ["ตัวกระเป๋า + ฝา (ชิ้นเดียว)", "body + flap (one piece)"], ["แผ่นรองก้น", "base board"], ["ก้นกระเป๋า", "bottom"], ["ช่องกระเป๋า", "pocket"], ["ช่องด้านใน", "inside pocket"],
+  ["ตัวกระเป๋า", "body"], ["ชิ้นเดียว", "one piece"], ["ชิ้นข้าง", "side piece"], ["ชิ้นสั้น", "short piece"], ["ชิ้นบน", "top piece"], ["ชิ้นล่าง", "lower piece"], ["ด้านหน้า", "front"], ["ด้านหลัง", "back"],
+  ["ด้านข้าง", "side"], ["ด้านบน", "top"], ["ด้านล่าง", "lower"], ["ด้านใน", "inside"], ["สายสะพาย", "shoulder strap"], ["สายคาด", "belt"], ["สายรัด", "strap"], ["หูหิ้ว", "handle"], ["หูจับ", "handle"],
+  ["ฝาปิด", "flap"], ["ซับใน", "lining"], ["ผ้าซับ", "lining"], ["หนังหลัก", "main material"], ["ผ้าซิป", "zip tape"], ["ฟันซิป", "zip teeth"], ["ซิป", "zip"], ["กระเป๋า", "bag"], ["ก้น", "bottom"], ["ฝา", "flap"], ["ส่วนที่", "part"], ["ซ้าย", "left"], ["ขวา", "right"], ["ชิ้น", "piece"],
+];
+export function pieceNameEn(name: string): string {
+  if (!/[ก-๙]/.test(name)) return name;
+  let s = name;
+  for (const [th, en] of PIECE_WORDS) s = s.split(th).join(` ${en} `);
+  if (/[ก-๙]/.test(s)) return name;
+  s = s.replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")").trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+/** ชุดชิ้นที่ชื่อเป็นอังกฤษ — เก็บชื่อเดิมไว้ที่ rawName (จับคู่กับโมเดล 3D/พื้นที่ผ้าที่จำชื่อเดิม) */
+export const piecesEn = (pieces: LayPiece[]): LayPiece[] => pieces.map((p) => { const en = pieceNameEn(p.name); return en === p.name ? p : { ...p, name: en, rawName: p.name }; });
 const isPart = (v: unknown): v is LayPart => LAY_PARTS.some((p) => p.key === v);
 
 // ─── ชั้นของชิ้น (ตัวนอก / ซับใน) + ติดกับชิ้นไหน (เจ้าของเลือกแบบ A 2026-12-15) ───
@@ -279,6 +296,7 @@ export type LayPiece = {
   attach?: LayAttach;
   /** ส่วนของชิ้นที่ตัดต่อในแผน (ไม่เก็บในแบบตัด · สร้างจาก bag.splits): ชิ้นเดิม · ส่วนที่ · ทั้งหมดกี่ส่วน */
   joinOf?: string; joinIdx?: number; joinN?: number;
+  /** ชื่อเดิมก่อนแปล (piecesEn) — ใช้จับคู่เท่านั้น ไม่เก็บลงฐานข้อมูล */ rawName?: string;
   /** เผื่อเย็บรายขอบ (ส่วนที่ตัดต่อ: ขอบรอยต่อ = เผื่อเย็บต่อ) */
   allowEdges?: number[];
 };
@@ -1017,7 +1035,7 @@ function cleanRegions(raw: unknown): MockRegion[] {
 export function resolveRegions(regions: MockRegion[] | undefined, pieces: LayPiece[]): (MockRegion & { hit: LayPiece })[] {
   const out: (MockRegion & { hit: LayPiece })[] = [];
   for (const r of regions ?? []) {
-    const hit = pieces.find((p) => p.id === r.piece) ?? pieces.find((p) => p.part === r.part && p.name === r.name);
+    const hit = pieces.find((p) => p.id === r.piece) ?? pieces.find((p) => p.part === r.part && (p.rawName ?? p.name) === r.name);
     if (hit) out.push({ ...r, hit });
   }
   return out;
@@ -1067,7 +1085,7 @@ export function resolvePins(pins: BagPin[], pieces: LayPiece[]): ResolvedPin[] {
   pins.forEach((pin, i) => {
     let hit = map.get(pin.piece);
     if (hit === undefined) {
-      hit = pieces.find((p) => p.id === pin.piece) ?? pieces.find((p) => !taken.has(p.id) && p.part === pin.part && p.name === pin.name) ?? null;
+      hit = pieces.find((p) => p.id === pin.piece) ?? pieces.find((p) => !taken.has(p.id) && p.part === pin.part && (p.rawName ?? p.name) === pin.name) ?? null;
       map.set(pin.piece, hit); if (hit) taken.add(hit.id);
     }
     if (!hit) return;
