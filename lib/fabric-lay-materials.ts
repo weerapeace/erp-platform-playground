@@ -13,10 +13,10 @@ export type StyleSet = { color?: string; th?: string; en?: string; look?: Look3d
 /** วัสดุของหน้าตานี้ (ค่าเก่า: หนังเงา/หนังด้าน = หนัง · แคนวาส = แคนวาส · กำมะหยี่/ยังไม่เลือก = null) */
 export const matOf = (l: Look3d | null | undefined): Mat3dKey | null =>
   l?.mat ?? (l?.finish === "glossy" || l?.finish === "matte" ? "leather" : l?.finish === "canvas" ? "canvas" : null);
-/** เลือกวัสดุ (ลายแรกถ้าไม่ระบุ) — คงความสว่างเดิม · ความเงาเริ่มตามลายใหม่ */
+/** เลือกวัสดุ (ลายแรกถ้าไม่ระบุ) — คงความสว่างเดิม · ความเงาเริ่มตามลายใหม่ · ขนาดลายคงไว้เมื่อเป็นวัสดุเดิม */
 export function withMaterial(l: Look3d | null | undefined, mat: Mat3dKey, tex?: string): Look3d {
   const m = MATERIALS_3D.find((x) => x.key === mat)!;
-  return { mat, tex: (m.tex.find((x) => x.key === tex) ?? m.tex[0]).key, ...(l?.bright ? { bright: l.bright } : {}) };
+  return { mat, tex: (m.tex.find((x) => x.key === tex) ?? m.tex[0]).key, ...(l?.bright ? { bright: l.bright } : {}), ...(l?.mat === mat && l.scale ? { scale: l.scale } : {}) };
 }
 /** ชื่อวัสดุ [ไทย, อังกฤษ] เช่น หนัง ลายเม็ด · ยังไม่เลือก = null */
 export function materialLabel(l: Look3d | null | undefined): [string, string] | null {

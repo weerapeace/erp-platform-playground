@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MATERIALS_3D, cleanFill, cleanLook3d, fillOf, hwMetalOf, type LayGroup, type LayPiece } from "@/lib/fabric-lay";
 import { autoPlanName, colorAll, liningOf, matOf, materialAll, materialLabel, meshGroupKeys, nextPlanNo, plainRows, setStyle, withMaterial } from "@/lib/fabric-lay-materials";
+import { look3dMat } from "@/lib/fabric-lay-3d";
 import { surfaceScale } from "@/components/fabric-lay/surface-tex";
 
 const piece = (id: string, name: string, part: LayPiece["part"], fill?: LayPiece["fill"]): LayPiece =>
@@ -25,6 +26,18 @@ describe("วัสดุตรง ๆ", () => {
   it("ทุกวัสดุมี 2 ลาย · ลายผิดวัสดุ = ลายแรก · คงความสว่าง", () => {
     for (const m of MATERIALS_3D) expect(m.tex).toHaveLength(2);
     expect(withMaterial({ bright: 10, gloss: 90 }, "nylon", "ไม่มี")).toEqual({ mat: "nylon", tex: MATERIALS_3D.find((m) => m.key === "nylon")!.tex[0].key, bright: 10 });
+  });
+  it("ขนาดลาย: ไม่ตั้ง = ครึ่งของเดิม · จำค่าที่ตั้ง · เปลี่ยนวัสดุ = เริ่มใหม่", () => {
+    expect(look3dMat(leather).scale).toBe(0.5);
+    expect(look3dMat({ ...leather, scale: 120 }).scale).toBe(1.2);
+    expect(cleanLook3d({ ...leather, scale: 80 })).toEqual({ ...leather, scale: 80 });
+    expect(cleanLook3d({ ...leather, scale: 50 })).toEqual(leather);
+    expect(cleanLook3d({ ...leather, scale: 9999 })?.scale).toBe(150);
+    expect(cleanLook3d({ ...leather, scale: "x" })).toEqual(leather);
+    expect(withMaterial({ ...leather, scale: 80 }, "leather", "leather-smooth").scale).toBe(80);
+    expect(withMaterial({ ...leather, scale: 80 }, "canvas").scale).toBeUndefined();
+    const all = materialAll({}, pieces, groups, new Set(), { ...leather, scale: 80 });
+    expect(fillOf(all, pieces[2], groups)).toMatchObject({ look: { scale: 80 } });
   });
   it("บันทึกแล้ววัสดุไม่หาย (ทั้งกลุ่มและทีละชิ้น)", () => {
     expect(cleanLook3d(leather)).toEqual(leather);

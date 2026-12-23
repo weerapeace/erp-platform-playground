@@ -179,6 +179,13 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     if (lockedId(iid)) { toast.info(t("ชิ้นนี้ล็อกอยู่ — ปลดล็อกก่อน", "This piece is locked — unlock it first")); return; }
     apply((d) => ({ ...d, items: d.items.filter((i) => i.id !== iid) })); setSel(null); toast.undo(t("เอาชิ้นออกจากผ้าแล้ว", "Piece removed from the fabric"), () => keyRef.current.undo());
   };
+  /** เอาชิ้นที่วางไว้ออกจากผ้า ทั้งหมด หรือเฉพาะใบ (เจ้าของเลือก 2026-12-23 แบบ A + ข้อ 1, 2) — ชิ้นที่ล็อกอยู่ต่อ · ย้อนกลับได้ทีเดียว */
+  const clearPlaced = (b?: LayBag) => {
+    const mine = placed.filter((p) => !b || p.bag.key === b.key), keep = mine.filter((p) => p.item.locked).length, n = mine.length - keep;
+    if (!n) { toast.info(t("ชิ้นที่วางอยู่ล็อกไว้ทั้งหมด — ปลดล็อกก่อน", "Every placed piece is locked — unlock them first")); return; }
+    apply((d) => ({ ...d, items: d.items.filter((i) => i.locked || (b && i.bag !== b.key)) })); setSel(null);
+    toast.undo(t(`เอาออกจากผ้าแล้ว ${n} ชิ้น${keep ? ` · ชิ้นที่ล็อก ${keep} ชิ้นยังอยู่` : ""}`, `Removed ${n} pieces${keep ? ` · ${keep} locked kept` : ""}`), () => keyRef.current.undo());
+  };
   const free = selPlaced && !selPlaced.item.locked ? selPlaced : null;   // ชิ้นที่เลือกและไม่ได้ล็อก
   const rotate = (deg: number) => { if (free) setItem(free.item.id, { rot: normRot(free.item.rot + deg) }); };
   const flip = () => { if (free) setItem(free.item.id, { flip: !free.item.flip }); };
@@ -277,6 +284,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   useEffect(() => {
     if (!(customer ? customer.autoPlace : fresh) || autoDone.current || !doc || !plan || doc.items.length || !doc.bags.length || !Object.keys(patterns).length) return;
     autoDone.current = true;
+    if (fresh) { const u = new URL(window.location.href); u.searchParams.delete("new"); window.history.replaceState(window.history.state, "", u); }   // รีเฟรชหลังเอาออกทั้งหมด = ไม่วางกลับเอง
     const n = placeAllMissing();
     if (n) { toast.success(t(`วางให้แล้ว ${n} ชิ้น — ลากปรับได้ แล้วกดบันทึก`, `Placed ${n} pieces — drag to adjust, then save`)); setTimeout(() => { void keyRef.current.save(); }, 400); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -721,6 +729,16 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const topBtn = "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-sm font-medium";
   const styleBag = doc.bags.find((x) => x.key === styleKey) ?? null;
   const curB = doc.bags.find((x) => x.key === curBag) ?? doc.bags[0] ?? null;
+  /** ปุ่มเอาออกทั้งหมด + เฉพาะใบที่เลือก (มีหลายใบบนผ้า) · ไม่มีชิ้นบนผ้า/แก้ไม่ได้ = ไม่โชว์ */
+  const clearCls = "inline-flex min-h-8 min-w-0 max-w-full flex-1 items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:border-red-200 hover:bg-red-50 hover:text-red-700";
+  const clearBtns = editable && placed.length > 0 ? (
+    <div className="flex flex-wrap gap-1.5">
+      <button type="button" onClick={() => clearPlaced()} title={t("เอาทุกชิ้นออกจากผ้า (ชิ้นที่ล็อกยังอยู่) · ย้อนกลับได้", "Take every piece off the fabric (locked pieces stay) · undo available")} className={clearCls}><Icon value="i:eraser" size={13} />{t("เอาออกทั้งหมด", "Remove all")}</button>
+      {curB && new Set(placed.map((p) => p.bag.key)).size > 1 && placed.some((p) => p.bag.key === curB.key) && (
+        <button type="button" onClick={() => clearPlaced(curB)} title={t(`เอาเฉพาะชิ้นของ ${curB.label} ออก`, `Remove only the pieces of ${curB.label}`)} className={clearCls}><span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: curB.color }} /><span className="truncate">{t(`เฉพาะ ${curB.label}`, `Only ${curB.label}`)}</span></button>
+      )}
+    </div>
+  ) : null;
   /** ใบที่เลือก + สีที่กำลังลากดู — ใช้กับจอโมเดลเท่านั้น (บันทึกจริงผ่าน updateBag) */
   const curView = curB && pvPatch && pvPatch.bag === curB.key ? { ...curB, ...pvPatch.patch } : curB;
   const curSt = curB ? status.find((s) => s.bag.key === curB.key) ?? null : null;
@@ -830,6 +848,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                 ))}
                 <button type="button" onClick={() => placeMissing(curB)} className="rounded-md px-2 py-0.5 font-semibold" style={{ background: `${curB.color}1f`, color: curB.color }}>{t("วางที่ขาดทั้งหมด", "Place all missing")}</button>
               </>}
+              {!wide && clearBtns}
               <input disabled={!editable} value={doc.note} onChange={(e) => apply((d) => ({ ...d, note: e.target.value }))} aria-label={t("โน้ตแผน", "Plan note")} placeholder={t("โน้ตแผน…", "Plan note…")}
                 className="ml-auto h-7 min-w-[8rem] flex-1 rounded-md border border-slate-200 px-1.5 text-xs placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none md:max-w-[16rem]" />
             </div>
@@ -885,6 +904,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
               </div>
             );
           })}
+          {clearBtns}
           {editable && <button type="button" onClick={() => setAddBag(true)} className="min-h-10 rounded-[10px] border border-dashed border-slate-400 bg-white p-2 text-slate-700 hover:bg-slate-50">{t("+ เพิ่มกระเป๋า (แบบตัด)", "+ Add bag")}</button>}
           <label className="mt-1 flex flex-col gap-1">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-500"><Icon value="i:notes" size={14} /> {t("โน้ตแผน", "Plan note")}</span>
@@ -1073,6 +1093,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                             </div>
                             <button type="button" onClick={() => { const n = placeAllMissing(); if (n) toast.success(t(`วางให้แล้ว ${n} ชิ้น`, `Placed ${n} pieces`)); }} className="mt-1.5 w-full rounded-md bg-indigo-50 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">{t("วางที่ขาดทั้งหมด", "Place all missing")}</button>
                           </>}
+                      {clearBtns && <div className="mt-1.5">{clearBtns}</div>}
                     </div>
                   )}
                   {lightOpen && (

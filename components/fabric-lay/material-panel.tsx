@@ -11,7 +11,7 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { ColorInput } from "@/components/color-picker";
 import { RangeInput } from "@/components/range-input";
-import { FINISHES_3D, MATERIALS_3D, fillOf, hardwareOf, isLining, type LayBag, type LayFill, type LayGroup, type LayHardware, type LayPiece, type Look3d, type PlainFill } from "@/lib/fabric-lay";
+import { FINISHES_3D, MATERIALS_3D, TEX_SCALE, texScale, fillOf, hardwareOf, isLining, type LayBag, type LayFill, type LayGroup, type LayHardware, type LayPiece, type Look3d, type PlainFill } from "@/lib/fabric-lay";
 import { lookGloss } from "@/lib/fabric-lay-3d";
 import { colorAll, liningOf, matOf, materialAll, materialLabel, plainRows, setStyle, withMaterial, type StylePatch, type StyleSet } from "@/lib/fabric-lay-materials";
 import { useColorNames } from "./fill-editor";
@@ -40,6 +40,8 @@ export function MaterialChooser({ look, color, ro, onChange, onApplyAll, allCoun
   const gloss0 = lookGloss(look), bright0 = look?.bright ?? 0;
   const [gloss, setGloss] = useState(gloss0), [bright, setBright] = useState(bright0);
   useEffect(() => { setGloss(gloss0); setBright(bright0); }, [gloss0, bright0]);
+  const size0 = texScale(look), [size, setSize] = useState<number>(size0);
+  useEffect(() => { setSize(size0); }, [size0]);
   const thumb = (k: Parameters<typeof surfaceThumb>[0], g: number, cls: string) => <span className={`block w-full bg-cover ${cls}`} style={{ backgroundImage: `url(${surfaceThumb(k, color, g)})` }} />;
   return (
     <div className="flex flex-col gap-2">
@@ -56,6 +58,11 @@ export function MaterialChooser({ look, color, ro, onChange, onApplyAll, allCoun
             <button key={x.key} type="button" disabled={ro} aria-pressed={look?.tex === x.key} onClick={() => look?.tex !== x.key && onChange(withMaterial(look, m.key, x.key))} className={`${card(look?.tex === x.key)} flex items-stretch text-left`}>
               {thumb(x.key, x.gloss, "min-h-8 !w-10 shrink-0")}<span className="flex min-w-0 items-center px-1.5 py-1">{t(x.th, x.en)}</span></button>
           ))}
+        </div>
+      )}
+      {look?.mat && look.tex !== "pu-smooth" && (
+        <div className={ro ? "pointer-events-none opacity-60" : ""}>
+          <RangeInput label={t("ขนาดลาย", "Texture size")} value={size} min={TEX_SCALE.min} max={TEX_SCALE.max} step={TEX_SCALE.step} unit="%" defaultValue={TEX_SCALE.def} onChange={setSize} onCommit={(v) => v !== size0 && onChange({ ...look, scale: v === TEX_SCALE.def ? undefined : v })} />
         </div>
       )}
       {old && <span className="text-[11px] text-slate-500">{t(`ผิวเดิม: ${old.th} — เลือกลายผิวด้านบนได้`, `Current finish: ${old.en} — pick a surface above`)}</span>}

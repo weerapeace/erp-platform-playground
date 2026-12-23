@@ -494,12 +494,12 @@ function surfaceProps(T: any, mt: Mat3d | undefined): Record<string, any> {
     const mk = (c: HTMLCanvasElement) => { const q = new T.CanvasTexture(c); q.wrapS = q.wrapT = T.RepeatWrapping; q.anisotropy = 4; return q; };
     x = { bumpMap: mk(s.bump), map: mk(s.shade) }; surfTex.set(mt!.surface!, x);
   }
-  return { ...x, bumpScale: s.height };
+  return { ...x, bumpScale: s.height * (mt!.scale ?? 1) };   // ลายเล็กลง = ร่องตื้นลงตามส่วน
 }
 /** uv ของชิ้นที่มีลายผิว: 1 หน่วย = 1 ช่องลาย (ขนาดจริงเท่ากันทุกชิ้น) */
 function surfaceUv(p: Bag3dPart, mt: Mat3d | undefined): Float32Array | null {
   const s = mt?.surface ? surfaceOf(mt.surface) : null; if (!s || p.uv.length * 3 !== p.pos.length * 2) return null;
-  const [ku, kv] = surfaceScale(p.pos, p.uv, p.idx, s.cm), out = new Float32Array(p.uv.length);
+  const [ku, kv] = surfaceScale(p.pos, p.uv, p.idx, s.cm * (mt!.scale ?? 1)), out = new Float32Array(p.uv.length);
   for (let i = 0; i < out.length; i += 2) { out[i] = p.uv[i] * ku; out[i + 1] = p.uv[i + 1] * kv; }
   return out;
 }

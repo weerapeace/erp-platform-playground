@@ -308,7 +308,11 @@ export type Finish3d = "matte" | "glossy" | "canvas" | "velvet";
 /** วัสดุของชิ้นสีพื้น + ลายผิว (เจ้าของเลือก 2026-12-22 · แทนการเลือก "กลุ่มวัสดุ") — mat มา = ใช้ mat/tex · finish = ค่าที่แผนเก่าเก็บไว้ (หน้าตาเดิม ไม่มีลายผิว) */
 export type Mat3dKey = "leather" | "canvas" | "nylon" | "pu";
 export type SurfaceKey = "leather-grain" | "leather-smooth" | "canvas-coarse" | "canvas-fine" | "nylon-twill" | "nylon-ripstop" | "pu-smooth" | "pu-cross";
-export type Look3d = { finish?: Finish3d; mat?: Mat3dKey; tex?: SurfaceKey; bright?: number; gloss?: number };
+export type Look3d = { finish?: Finish3d; mat?: Mat3dKey; tex?: SurfaceKey; bright?: number; gloss?: number; /** ขนาดลายผิว % (ไม่ตั้ง = TEX_SCALE.def) */ scale?: number };
+/** ขนาดลายผิว % ต่อวัสดุ (เจ้าของเลือก 2026-12-23) — 100 = ขนาดเดิมก่อนมีแถบนี้ · ไม่ตั้ง = 50 (แผนเก่าลายเล็กลงด้วย) */
+export const TEX_SCALE = { min: 25, max: 150, step: 5, def: 50 } as const;
+/** ขนาดลายที่ใช้จริง (%) */
+export const texScale = (l: Look3d | null | undefined): number => l?.scale ?? TEX_SCALE.def;
 export const MATERIALS_3D: { key: Mat3dKey; th: string; en: string; tex: { key: SurfaceKey; th: string; en: string; gloss: number }[] }[] = [
   { key: "leather", th: "หนัง", en: "Leather", tex: [{ key: "leather-grain", th: "ลายเม็ด", en: "Grained", gloss: 40 }, { key: "leather-smooth", th: "เรียบ", en: "Smooth", gloss: 55 }] },
   { key: "canvas", th: "แคนวาส", en: "Canvas", tex: [{ key: "canvas-coarse", th: "ทอหยาบ", en: "Coarse weave", gloss: 4 }, { key: "canvas-fine", th: "ทอละเอียด", en: "Fine weave", gloss: 8 }] },
@@ -331,6 +335,8 @@ export function cleanLook3d(raw: unknown): Look3d | undefined {
   const b = Number(o.bright), g = Number(o.gloss);
   if (o.bright != null && Number.isFinite(b)) out.bright = Math.round(Math.max(-50, Math.min(50, b)));
   if (o.gloss != null && Number.isFinite(g)) out.gloss = Math.round(Math.max(0, Math.min(100, g)));
+  const z = Number(o.scale);
+  if (o.scale != null && Number.isFinite(z)) { const v = Math.round(Math.max(TEX_SCALE.min, Math.min(TEX_SCALE.max, z))); if (v !== TEX_SCALE.def) out.scale = v; }
   return Object.keys(out).length ? out : undefined;
 }
 /** กลุ่มวัสดุของแบบตัด (เจ้าของเลือก A+B 2026-11-30): ตั้งสี+วัตถุดิบครั้งเดียว ชิ้นเลือกกลุ่ม · แก้กลุ่ม = ทุกชิ้นตาม · ใบในแผนเปลี่ยนทั้งกลุ่มได้ */
