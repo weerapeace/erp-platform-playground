@@ -4,6 +4,7 @@
  * 🧊 ตัวแสดงกระเป๋า 3D ของวางผ้า (รอบ 2 · 2026-12-12) — ผิวแต่ละชิ้น + รูปผ้าของชิ้น (หรือสีพื้น) · ไม่ผูกที่มาของรูปทรง
  *   ใช้ที่: model3d-editor (หน้าแบบตัด · ลายทดสอบ) · bag3d-modal (กระดานวาง พนักงาน + ลูกค้า · ผ้าจริง)
  *   ลากหมุน · ล้อเมาส์/ปุ่ม +− ซูม · ปุ่มมุม หน้า/ข้าง/หลัง · หมุนเอง · ถ่ายรูปมุมนี้ (onApi.snapshot) · AR (Android Chrome ที่รองรับ WebXR)
+ *   จับแกว่ง (2026-12-23): ปุ่ม "จับแกว่ง" = ลากกระเป๋าเหวี่ยง ปล่อยแรง = โยน (สูตร lib/bag-swing · ต่อกับเวทีที่ bag-carry)
  *   หน่วย = ซม. · แกน y ขึ้น · ด้านหน้าหัน +z (แบบ glTF / CLO3D)
  *   แสง · โทนสี (2026-12-13): ปุ่ม "แสง" = ทิศไฟ (เทียบจอ) · ความแรง · แสงรอบด้าน · อุณหภูมิสี · เงาตกพื้น · พรีเซ็ต (สีจริง = ไม่มีแสงเงา) · พื้นหลัง
  *     จำในเครื่อง (fl_3d_light) · ทุกจอ 3D ในหน้าใช้ค่าเดียวกัน + รูปที่เก็บ · ชิ้นที่เลือก = กะพริบสว่างแป๊บเดียว (ไม่ย้อมสีทับผ้า)
@@ -15,6 +16,7 @@ import { loadThree, type Three } from "@/lib/three-loader";
 import { creasedMesh } from "@/lib/mesh-simplify";
 import { foldPos } from "@/lib/bag-close";
 import { FoldBar, loadClose, type Bag3dFold } from "./bag-fold";
+import { CarryBar, makeCarry, readWeight, saveWeight, type Carry } from "./bag-carry";
 import { surfaceOf, surfaceScale } from "./surface-tex";
 import { BG3D, DEFAULT_LIGHT, DEFAULT_MAT, LIGHT_PRESETS, cleanLight, kelvinRgb, turnUv, type Bg3d, type Light3d, type Mat3d } from "@/lib/fabric-lay-3d";
 
@@ -100,6 +102,12 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
   const [fErr, setFErr] = useState(false);
   const foldSt = useRef<{ frames: Float32Array[][] | null; ready: Promise<unknown> | null; e: number; k: number; to: number | null; loop: boolean; at: number; ui: number }>({ frames: null, ready: null, e: 0, k: 0, to: null, loop: false, at: 0, ui: 0 });
   const foldRef = useRef(fold); foldRef.current = fold;
+  // จับแกว่ง + โยน
+  const [carry, setCarry] = useState(false);
+  const [cShow, setCShow] = useState(false);
+  const [cTried, setCTried] = useState(false);   // เคยจับแล้ว = ซ่อนคำแนะนำ
+  const [cWeight, setCWeight] = useState(4);
+  useEffect(() => setCWeight(readWeight()), []);
   const altOnRef = useRef(altOn); altOnRef.current = altOn;
   // ข้อ 6 (2026-12-18): ชี้เมาส์บนโมเดล = โชว์ชื่อชิ้น (มือถือไม่มี)
   const [tip, setTip] = useState<{ x: number; y: number; label: string } | null>(null);
@@ -129,14 +137,17 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
       const ground = new T.Mesh(new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new T.ShadowMaterial({ opacity: 0.2 })); ground.receiveShadow = true; ground.visible = false; scene.add(ground);
       const vTmp = new T.Vector3();
       const camera = new T.PerspectiveCamera(32, 1, 1, 5000);
-      const group = new T.Group(); scene.add(group);
-      const group2 = new T.Group(); group2.visible = false; scene.add(group2);   // โมเดลตอนเปิด
+      const rig = new T.Group(); scene.add(rig);   // ทั้งใบ (จับแกว่งขยับกลุ่มนี้)
+      const group = new T.Group(); rig.add(group);
+      const group2 = new T.Group(); group2.visible = false; rig.add(group2);   // โมเดลตอนเปิด
       const hand = new T.Mesh(new T.SphereGeometry(1, 24, 16), new T.MeshBasicMaterial({ color: 0x4f46e5, transparent: true, opacity: 0.16, depthWrite: false })); hand.visible = false; scene.add(hand);   // วงมือ (ดัดทรง)
       /** วางวงมือที่จุด · null = ซ่อน */
       const showHand = (p: any) => { const r = liveRef.current?.brush ?? 0, on = !!p && r > 0; if (on) { hand.position.copy(p); hand.scale.setScalar(r); } if (on || hand.visible) s.dirty = true; hand.visible = on; };
       const marks = new T.Group(); scene.add(marks);   // หมุดที่ปัก (ทิ้งตัว)
-      const s: any = { T, renderer, scene, camera, group, group2, marks, mix: 0, mixTo: 0, hemi, sun, fill, ground, yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], dist: 120, target: new T.Vector3(), dirty: true, hotMats: [], pulse: 0 };
+      const s: any = { T, renderer, scene, camera, rig, group, group2, marks, mix: 0, mixTo: 0, hemi, sun, fill, ground, yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], dist: 120, target: new T.Vector3(), dirty: true, hotMats: [], pulse: 0 };
       st.current = s;
+      const carrying: Carry = makeCarry(s); s.carry = carrying; let carried = false;
+      const nd = (e: PointerEvent): [number, number] => { const r = cv.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1]; };
       applyLight(s, getLight());
       const size = () => { const w = el.clientWidth || 300, h = el.clientHeight || height; renderer.setSize(w, h, false); renderer.domElement.style.width = "100%"; renderer.domElement.style.height = `${h}px`; camera.aspect = w / h; camera.updateProjectionMatrix(); s.dirty = true; };
       size();
@@ -146,6 +157,7 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
       let held = false; const plane = new T.Plane(), hitP = new T.Vector3(), nrm = new T.Vector3();   // จับผ้าลาก: เลื่อนบนระนาบที่หันหากล้อง
       const cv = renderer.domElement as HTMLCanvasElement;
       cv.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); setSpin(false); setTip(null);
+        if (carrying.on && carrying.grab(...nd(e))) { carried = true; setCTried(true); cv.style.cursor = "grabbing"; return; }
         if (liveRef.current?.tool === "grab") {
           const h = hitAt(e);
           if (h && liveRef.current.onGrab([h.point.x, h.point.y, h.point.z], String(h.object.userData.key ?? ""))) { held = true; plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(nrm).negate(), h.point); cv.style.cursor = "grabbing"; }
@@ -161,6 +173,8 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
       let lastHover = 0;
       cv.onpointerleave = () => { setTip(null); if (!held) showHand(null); cv.style.cursor = ""; };
       cv.onpointermove = (e) => {
+        if (carried) { carrying.move(...nd(e)); return; }
+        if (carrying.on && !drag) { cv.style.cursor = e.pointerType === "mouse" && carrying.over(...nd(e)) ? "grab" : ""; return; }
         if (!drag) {
           if (e.pointerType !== "mouse" || !(pickRef.current || liveRef.current)) return;
           const now = performance.now(); if (now - lastHover < 70) return; lastHover = now;
@@ -181,25 +195,28 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
         }
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
-        s.yaw -= dx * 0.01; s.pitch = Math.max(-1.2, Math.min(1.3, s.pitch + dy * 0.01));
+        s.yaw -= dx * 0.01; s.pitch = Math.max(carrying.on ? -0.05 : -1.2, Math.min(carrying.on ? 0.6 : 1.3, s.pitch + dy * 0.01));
         drag.x = e.clientX; drag.y = e.clientY; s.dirty = true;
       };
-      cv.onpointercancel = () => { showHand(null); if (held) { held = false; liveRef.current?.onDrop(); cv.style.cursor = ""; } drag = null; };
+      const letGo = (cancel: boolean) => { if (!carried) return false; carried = false; carrying.drop(cancel); cv.style.cursor = ""; drag = null; return true; };
+      cv.onpointercancel = () => { if (letGo(true)) return; showHand(null); if (held) { held = false; liveRef.current?.onDrop(); cv.style.cursor = ""; } drag = null; };
       cv.onpointerup = (e) => {
+        if (letGo(false)) return;
         if (e.pointerType !== "mouse") showHand(null);
         if (held) { held = false; liveRef.current?.onDrop(); cv.style.cursor = ""; drag = null; return; }
         if (drag && !drag.moved && liveRef.current?.tool === "pin") { const h = hitAt(e); if (h) liveRef.current.onPin([h.point.x, h.point.y, h.point.z]); drag = null; return; }
-        if (drag && !drag.moved && pickRef.current) {
+        if (drag && !drag.moved && pickRef.current && !carrying.on) {
           const hit = hitAt(e);
           if (hit?.object?.userData?.key) { s.pickedAt = performance.now(); pickRef.current(hit.object.userData.key); }
         }
         drag = null;
       };
-      cv.onwheel = (e) => { e.preventDefault(); s.dist = Math.max(s.minD, Math.min(s.maxD, s.dist * (e.deltaY > 0 ? 1.1 : 0.9))); s.dirty = true; };
+      cv.onwheel = (e) => { e.preventDefault(); s.distTo = null; s.dist = Math.max(s.minD, Math.min(s.maxD, s.dist * (e.deltaY > 0 ? 1.1 : 0.9))); s.dirty = true; };
       const loop = () => {
         raf = requestAnimationFrame(loop);
         if (renderer.xr?.isPresenting) return;
         if (spinRef.current) { s.yaw -= 0.012; s.dirty = true; }
+        if (carrying.tick()) s.dirty = true;
         const lv = liveRef.current;
         if (lv && s.fitted) {
           if (lv.tick()) {
@@ -285,7 +302,7 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
     return () => {
       dead = true; cancelAnimationFrame(raf); onApi?.(null);
       const s = st.current; st.current = null;
-      if (s) { s.ro?.disconnect(); disposeGroup(s.group); disposeGroup(s.group2); disposeGroup(s.marks); s.renderer.dispose(); s.renderer.domElement.remove(); }
+      if (s) { s.ro?.disconnect(); disposeGroup(s.group); disposeGroup(s.group2); disposeGroup(s.marks); s.carry?.dispose(); s.renderer.dispose(); s.renderer.domElement.remove(); }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -298,6 +315,7 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
       disposeGroup(g);
       const hot = [...addParts(T, g, parts, !!liveRef.current), ...(s.hotAlt ?? [])];
       if (foldRef.current) { ownPos(g); const fo = foldSt.current; if (fo.frames && fo.e > 0) foldTo(g, parts, fo.frames, fo.e, true); }
+      s.carry?.patch();
       s.hotMain = hot.slice(0, hot.length - (s.hotAlt?.length ?? 0));
       if (s.mix > 0) fadeTo(g, 1 - s.mix);
       const hotKey = parts.filter((p) => p.hot).map((p) => p.key).join(",");
@@ -323,7 +341,7 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
       // จัดกล้องให้พอดีครั้งแรก
       if (!s.fitted && parts.length) {
         const box = new T.Box3().setFromObject(g), c = box.getCenter(new T.Vector3()), r = Math.max(1, box.getSize(new T.Vector3()).length() / 2);
-        s.target.copy(c); s.dist = r / Math.sin((s.camera.fov * Math.PI) / 360) * 1.05; s.minD = s.dist * 0.3; s.maxD = s.dist * 4;
+        s.target.copy(c); s.dist = r / Math.sin((s.camera.fov * Math.PI) / 360) * 1.05; s.fit = s.dist; s.minD = s.dist * 0.3; s.maxD = s.dist * 4;
         s.camera.near = r / 50; s.camera.far = r * 50; s.camera.updateProjectionMatrix(); s.fitted = true; s.r = r; s.center = c;
         const sc = s.sun.shadow.camera; sc.left = -r * 1.6; sc.right = r * 1.6; sc.top = r * 1.6; sc.bottom = -r * 1.6; sc.near = r * 0.5; sc.far = r * 9; sc.updateProjectionMatrix();
         s.sun.shadow.bias = -0.0005; s.sun.shadow.normalBias = r * 0.004;
@@ -343,6 +361,7 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
       disposeGroup(s.group2);
       s.hotAlt = alt?.length ? addParts(s.T, s.group2, alt) : [];
       s.hotMats = [...(s.hotMain ?? []), ...s.hotAlt];
+      s.carry?.patch();
       fadeTo(s.group2, s.mix);
       s.dirty = true;
       return true;
@@ -386,7 +405,13 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
   const foldDrag = (e: number) => { foldSt.current.loop = false; setFLoop(false); setFe(e); setFClosing(e > 0.5); needFold(() => { const fo = foldSt.current; fo.to = null; fo.e = e; fo.k = unease(e); showFold(e, true); }); };
   const foldLoop = () => { const on = !fLoop; foldSt.current.loop = on; setFLoop(on); if (on) foldGo(foldSt.current.k > 0.5 ? 0 : 1); };
 
-  const zoom = (k: number) => { const s = st.current; if (!s) return; s.dist = Math.max(s.minD, Math.min(s.maxD, s.dist * k)); s.dirty = true; };
+  const carryToggle = () => { const c = st.current?.carry as Carry | undefined; if (!c) return; if (carry) { c.disable(); setCarry(false); setCShow(false); return; } setSpin(false); setTip(null); c.weight = cWeight; c.enable(); if (c.on) { setCarry(true); setCTried(false); } };
+  /** วางลงทันที (ก่อนเข้า AR) */
+  const carryOff = () => { const c = st.current?.carry as Carry | undefined; c?.disable(); c?.reset(); setCarry(false); setCShow(false); };
+  const carryShow = () => { const v = !cShow; setCShow(v); (st.current?.carry as Carry | undefined)?.show(v); };
+  const carryWeight = (v: number) => { setCWeight(v); saveWeight(v); const c = st.current?.carry as Carry | undefined; if (c) c.weight = v; };
+
+  const zoom = (k: number) => { const s = st.current; if (!s) return; s.distTo = null; s.dist = Math.max(s.minD, Math.min(s.maxD, s.dist * k)); s.dirty = true; };
   const view = (k: keyof typeof VIEWS) => { const s = st.current; if (!s) return; setSpin(false); s.yaw = VIEWS[k][0]; s.pitch = VIEWS[k][1]; s.dirty = true; };
 
   if (err) return <div className={`flex items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500 ${className}`} style={{ height }}>{t("เปิดภาพ 3D ไม่ได้ในเครื่องนี้", "3D can't open on this device")}</div>;
@@ -395,6 +420,7 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
       <div className={fill ? "relative min-h-0 flex-1" : "relative"}>
         <div ref={host} className={`${fill ? "absolute inset-0" : "relative w-full"} overflow-hidden rounded-xl`} style={{ ...(fill ? {} : { height }), background: BG3D[light.bg].css }} />
         {tip && <span className="pointer-events-none absolute z-10 whitespace-nowrap rounded-md bg-slate-900/85 px-2 py-0.5 text-xs text-white shadow" style={{ left: tip.x + 12, top: tip.y + 12 }}>{tip.label}</span>}
+        {carry && !cTried && !cShow && <span className="pointer-events-none absolute inset-x-0 bottom-2 z-10 mx-auto w-fit max-w-[92%] rounded-lg bg-slate-900/80 px-3 py-1 text-center text-xs text-white">{t("ลากกระเป๋าแล้วเหวี่ยง · ปล่อยเพื่อโยน", "Drag the bag to swing it · let go to throw")}</span>}
       </div>
       {/* ปุ่มมุมมอง = ไอคอนรูปกระเป๋า + ชื่อ (เจ้าของขอ 2026-12-22 "ทำให้ดูน่าใช้ขึ้น") */}
       <div className="mt-2 flex flex-wrap items-stretch gap-1">
@@ -408,8 +434,10 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
         <button type="button" onClick={() => zoom(1.15)} aria-label={t("ซูมออก", "Zoom out")} title={t("ซูมออก", "Zoom out")} className="w-9 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon name="minus" /></button>
         <button type="button" onClick={() => (onLight ? onLight() : setLp((x) => !x))} aria-expanded={onLight ? !!lightOn : lp} className={`${vb} ${(onLight ? lightOn : lp) ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:sun" size={18} /><span>{t("แสง", "Light")}</span></button>
         {onAlt && <button type="button" onClick={onAlt} aria-pressed={altOn} title={altOn ? t("ปิดกระเป๋า", "Close the bag") : t("เปิดกระเป๋า (ดูด้านใน)", "Open the bag (see inside)")} className={`${vb} ${altOn ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value={altOn ? "i:lock" : "i:lock-open"} size={18} /><span>{altOn && !alt?.length ? t("กำลังเปิด…", "Opening…") : altOn ? t("ปิดกระเป๋า", "Close bag") : t("เปิดกระเป๋า", "Open bag")}</span></button>}
-        {ar && <button type="button" onClick={() => st.current && void startAr(st.current, t("ปิด AR", "Exit AR"), t("หันกล้องไปที่พื้นหรือโต๊ะ แล้วแตะเพื่อวางกระเป๋า", "Point at a floor or table, then tap to place the bag"))} className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs text-emerald-700 hover:bg-emerald-100"><Icon value="i:cube" /> {t("ดู AR (ขนาดจริง)", "View in AR (real size)")}</button>}
+        {!live && <button type="button" onClick={carryToggle} aria-pressed={carry} title={t("ถือกระเป๋าแล้วแกว่งหรือโยนเล่น", "Hold the bag, swing it or throw it")} className={`${vb} ${carry ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:hand-stop" size={18} /><span>{carry ? t("วางลง", "Put down") : t("จับแกว่ง", "Hold")}</span></button>}
+        {ar && <button type="button" onClick={() => { if (!st.current) return; carryOff(); void startAr(st.current, t("ปิด AR", "Exit AR"), t("หันกล้องไปที่พื้นหรือโต๊ะ แล้วแตะเพื่อวางกระเป๋า", "Point at a floor or table, then tap to place the bag")); }} className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs text-emerald-700 hover:bg-emerald-100"><Icon value="i:cube" /> {t("ดู AR (ขนาดจริง)", "View in AR (real size)")}</button>}
       </div>
+      {carry && !live && <CarryBar show={cShow} weight={cWeight} onShow={carryShow} onWeight={carryWeight} />}
       {fold && !live && !onAlt && <FoldBar e={fe} closing={fClosing} loop={fLoop} busy={fBusy} onToggle={foldToggle} onE={foldDrag} onLoop={foldLoop} />}
       {fErr && <p className="mt-1 text-xs text-red-600">{t("โหลดท่าปิดกระเป๋าไม่ได้ กรุณาลองใหม่", "Couldn't load the closing motion — please try again")}</p>}
       {lp && !onLight && <LightPanel light={light} onChange={setLight} />}
