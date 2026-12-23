@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { pieceNameEn, piecesEn } from "@/lib/fabric-lay";
 import { meshPiece } from "@/lib/fabric-lay-3d";
 import { layErrorText } from "@/lib/fabric-lay-errors";
-import { afterFailed, aiLeft, cleanGate, customerPattern, customerPrefix, cutPlanView, isCustomCodeShape, isImageBytes, keepOwnImages, isExpired, linkStatus, normalizeCode, pickLook, pickRandom, resolveExpiry } from "@/lib/fabric-lay-customer";
+import { saltWithLen, codeLenOf, CODE_LEN, afterFailed, aiLeft, cleanGate, customerPattern, customerPrefix, cutPlanView, isCustomCodeShape, isImageBytes, keepOwnImages, isExpired, linkStatus, normalizeCode, pickLook, pickRandom, resolveExpiry } from "@/lib/fabric-lay-customer";
 
 const NOW = Date.UTC(2026, 11, 10, 8, 0);
 describe("โหมดลูกค้า วางผ้า", () => {
@@ -131,5 +131,15 @@ describe("ชื่อชิ้นภาษาอังกฤษ", () => {
     const [p] = piecesEn([{ id: "new", name: "ฝาปิด", part: "flap" } as never]);
     expect(p.name).toBe("Flap");
     expect(meshPiece({ piece: "old", pname: "ฝาปิด" }, [p])?.id).toBe("new");
+  });
+});
+
+describe("ความยาวรหัส (ใส่ครบแล้วเข้าเอง)", () => {
+  it("จดความยาวไว้กับ salt ทุกความยาว 4–12", () => {
+    for (const c of ["ABCD", "123456", "SHOP88888888"]) expect(codeLenOf({ code_salt: saltWithLen("ab12", c), code_custom: true })).toBe(c.length);
+  });
+  it("รหัสเก่า: สุ่ม = 6 · ตั้งเอง = ไม่รู้", () => {
+    expect(codeLenOf({ code_salt: "ab12", code_custom: false })).toBe(CODE_LEN);
+    expect(codeLenOf({ code_salt: "ab12", code_custom: true })).toBeNull();
   });
 });

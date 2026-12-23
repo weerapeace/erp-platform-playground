@@ -11,7 +11,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { ruleRecipients } from "@/lib/notify-recipients";
 import {
-  CODE_LEN, GATE_KEY, GATE_SHOW, MAX_AI_QUOTA, MAX_SHARED_FABRICS, TOUR_KEY, afterFailed, cleanGate, cleanTour, isCodeShape, isCustomCodeShape, isExpired, isLocked, normalizeCode, pickRandom, resolveExpiry, type GateFabric, type GateSettings, type TourPage,
+  CODE_LEN, GATE_KEY, GATE_SHOW, MAX_AI_QUOTA, MAX_SHARED_FABRICS, TOUR_KEY, afterFailed, cleanGate, cleanTour, isCodeShape, isCustomCodeShape, isExpired, isLocked, normalizeCode, pickRandom, resolveExpiry, saltWithLen, codeLenOf, type GateFabric, type GateSettings, type TourPage,
 } from "@/lib/fabric-lay-customer";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -74,7 +74,7 @@ export async function createLink(admin: Admin, input: Record<string, unknown>, a
   const expires = resolveExpiry(input.expires);
   if (!expires) throw new LayUserError("เลือกอายุรหัส (1 ชม.–90 วัน)");
   const { code, custom } = codeFor(input);
-  const salt = crypto.randomBytes(16).toString("hex");
+  const salt = saltWithLen(crypto.randomBytes(16).toString("hex"), code);
   const now = new Date().toISOString();
   let row: LinkRow | null = null;
   for (let i = 0; i < 4 && !row; i++) {
@@ -99,7 +99,7 @@ export async function issueCode(admin: Admin, id: string, input: Record<string, 
   const expires = input.expires ? resolveExpiry(input.expires) : (isExpired(b.expires_at) ? null : b.expires_at);
   if (!expires) throw new LayUserError("รหัสเดิมหมดอายุแล้ว — เลือกอายุรหัสใหม่");
   const { code, custom } = codeFor(input);
-  const salt = crypto.randomBytes(16).toString("hex");
+  const salt = saltWithLen(crypto.randomBytes(16).toString("hex"), code);
   const now = new Date().toISOString();
   const patch = { code_hash: hash(code, salt), code_salt: salt, code_custom: custom, code_issued_at: now, code_used_at: null, failed_count: 0, locked_until: null, renew_requested_at: null, expires_at: expires, is_active: true, deleted_at: null, updated_at: now };
   const { data, error } = await admin.from("fabric_lay_customer_links").update(patch).eq("id", id).select("*").single();
@@ -157,7 +157,7 @@ async function bySlug(admin: Admin, slug: string): Promise<LinkRow | null> {
 
 export type LayState =
   | { state: "none" }
-  | { state: "off" | "expired" | "login"; label: string; renewRequested: boolean; locked?: string | null }
+  | { state: "off" | "expired" | "login"; label: string; renewRequested: boolean; codeLen?: number | null; locked?: string | null }
   | { state: "in"; link: LinkRow };
 
 /** สถานะลิงก์ + คุกกี้ (ใช้ทั้งหน้าเปิดแรกและทุก API ของลูกค้า) */
@@ -168,7 +168,7 @@ export async function sessionLink(admin: Admin, slug: string, token: unknown): P
   if (!r.is_active) return { state: "off", ...base };
   if (isExpired(r.expires_at)) return { state: "expired", ...base };
   const p = readToken(token);
-  if (!p || p.l !== r.id || p.v !== r.session_ver) return { state: "login", ...base, locked: isLocked(r.locked_until) ? r.locked_until : null };
+  if (!p || p.l !== r.id || p.v !== r.session_ver) return { state: "login", ...base, codeLen: codeLenOf(r), locked: isLocked(r.locked_until) ? r.locked_until : null };
   if (!r.last_seen_at || Date.now() - Date.parse(r.last_seen_at) > 10 * 60e3) {
     void admin.from("fabric_lay_customer_links").update({ last_seen_at: new Date().toISOString() }).eq("id", r.id).then(() => {}, () => {});
   }

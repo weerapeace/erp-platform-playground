@@ -57,6 +57,13 @@ export const normalizeCode = (raw: unknown) => String(raw ?? "").toUpperCase().r
 export const isCustomCodeShape = (c: string) => /^[A-Z0-9]{4,12}$/.test(c);
 export const isCodeShape = (c: string) => isCustomCodeShape(c);
 
+/** ความยาวรหัสต่อท้าย salt ("<hex>:8") — หน้าใส่รหัสใช้รู้ว่าพิมพ์ครบแล้ว · null = รหัสตั้งเองที่ออกก่อน 2026-12-23 (ไม่ได้จดไว้) */
+export const saltWithLen = (salt: string, code: string) => `${salt}:${code.length}`;
+export function codeLenOf(r: { code_salt: string | null; code_custom: boolean }): number | null {
+  const n = Number(r.code_salt?.split(":")[1]);
+  return n >= 4 && n <= 12 ? n : r.code_custom ? null : CODE_LEN;
+}
+
 /** slug ของลิงก์ (ส่วนท้าย URL) — 10 ตัว a-z0-9 */
 export const SLUG_RE = /^[a-z0-9]{10}$/;
 

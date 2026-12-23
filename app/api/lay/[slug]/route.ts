@@ -17,7 +17,7 @@ export async function GET(request: NextRequest, ctx: LayCtx): Promise<NextRespon
   const { slug } = await ctx.params;
   const s = await sessionLink(supabaseAdmin(), slug, request.cookies.get(layCookieName(slug))?.value);
   if (s.state === "none") return layBad("ไม่พบลิงก์นี้ — ตรวจลิงก์ที่ได้รับอีกครั้ง", 404);
-  if (s.state !== "in") return NextResponse.json({ data: { state: s.state, label: s.label, renew_requested: s.renewRequested, locked_until: s.locked ?? null, ...await gateFabrics(supabaseAdmin()) }, error: null });
+  if (s.state !== "in") return NextResponse.json({ data: { state: s.state, label: s.label, renew_requested: s.renewRequested, locked_until: s.locked ?? null, code_len: s.codeLen ?? null, ...await gateFabrics(supabaseAdmin()) }, error: null });
   const l = s.link;
   const tour = await loadTour(supabaseAdmin());
   return NextResponse.json({ data: { state: "in", label: l.label, label_en: l.label_en, expires_at: l.expires_at, ai_quota: l.ai_quota, ai_used: l.ai_used, pattern_count: l.pattern_ids.length, tour }, error: null });
