@@ -37,7 +37,14 @@ const weave = (n: number) => (u: number, v: number) => {
 };
 const line = (p: number, w: number) => { const d = Math.abs(mod(p, 1) - 0.5) * 2; return Math.max(0, 1 - (1 - d) / w); };   // สันที่ขอบช่อง
 
-const DEFS: Record<SurfaceKey, Def | null> = {
+/** ลายเพิ่มของกล่องซิปรอบ (ภาพพรีเมียม components/bag-look-3d · 2026-12-23) — ไม่ขึ้นในตัวเลือกของแอปวางผ้า */
+export type SurfaceExtra = "croc" | "quilt" | "suede";
+export type AnySurface = SurfaceKey | SurfaceExtra;
+
+const DEFS: Record<AnySurface, Def | null> = {
+  croc: { cm: 9, bump: 0.09, shade: 0.5, h: (() => { const p = pebble(7); return (u: number, v: number) => Math.pow(p(u, v), 0.7); })() },
+  quilt: { cm: 7, bump: 0.28, shade: 0.4, h: (u, v) => Math.pow(Math.abs(Math.sin(Math.PI * (u + v) * 2) * Math.sin(Math.PI * (u - v) * 2)), 0.45) },
+  suede: { cm: 4, bump: 0.03, shade: 0.3, h: (u, v) => rnd(Math.floor(u * 128), Math.floor(v * 128), 5) * 0.45 + soft(24)(u, v) * 0.55 },
   "leather-grain": { cm: 5, bump: 0.05, shade: 0.34, h: pebble(14) },
   "leather-smooth": { cm: 4, bump: 0.008, shade: 0.06, h: soft(32) },
   "canvas-coarse": { cm: 4, bump: 0.05, shade: 0.42, h: weave(16) },
@@ -49,9 +56,9 @@ const DEFS: Record<SurfaceKey, Def | null> = {
 };
 
 export type Surface = { bump: HTMLCanvasElement; shade: HTMLCanvasElement; cm: number; height: number };
-const cache = new Map<SurfaceKey, Surface | null>();
+const cache = new Map<AnySurface, Surface | null>();
 /** ลายผิวพร้อมใช้ · null = ผิวเรียบสนิท (PU เรียบเงา) */
-export function surfaceOf(key: SurfaceKey): Surface | null {
+export function surfaceOf(key: AnySurface): Surface | null {
   const hit = cache.get(key); if (hit !== undefined) return hit;
   const d = DEFS[key] ?? null;
   let out: Surface | null = null;
@@ -91,7 +98,7 @@ export function surfaceScale(pos: ArrayLike<number>, uv: ArrayLike<number>, idx:
 
 const thumbs = new Map<string, string>();
 /** รูปตัวอย่างลายผิว (ใช้เป็นพื้นหลังปุ่ม) ทาสีที่กำลังใช้ */
-export function surfaceThumb(key: SurfaceKey, color: string, gloss: number): string {
+export function surfaceThumb(key: AnySurface, color: string, gloss: number): string {
   const id = `${key}|${color}`; const hit = thumbs.get(id); if (hit) return hit;
   const c = document.createElement("canvas"); c.width = 160; c.height = 100;
   const x = c.getContext("2d")!; x.fillStyle = color; x.fillRect(0, 0, 160, 100);

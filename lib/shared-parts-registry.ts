@@ -1393,6 +1393,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "embroidery.md",
   },
   {
+    key: "bag-look-3d", label: "แต่งกระเป๋าพรีเมียม 3D (กล่องซิปรอบ)", code: "BagLookModal · BagLookStage · createBagEngine · lib/bag-look", category: "feature",
+    source: { path: "components/bag-look-3d" },
+    what: "ภาพ 3D เหมือนจริงของทรงกล่องซิปรอบ: ผิววัสดุแยกชิ้น (จระเข้ ลิ้นจี่ ข้าวหลามตัด…) เงา ความนูน · ซิป ตัวดึง หู สีโลหะ ป้าย · ลายซับในจากคลังไฟล์ · แสง · เปิดฝาหน้าขึ้น/พับลง · หุ่นถือ · ถ่าย 4 มุมพื้นขาว · รูปนางแบบ AI · อะไหล่ส่งเข้ารายการตีราคา",
+    when: "แพทเทิร์นที่สร้างจากแม่แบบทรงกล่องซิปรอบ (ปุ่ม แต่งพรีเมียม 3D ในสตูดิโอแพทเทิร์น) · อยากโชว์ทรงนี้ตามขนาดสดใช้ BagLookStage — import แบบ dynamic(ssr:false)",
+    notWhen: "ทรงอื่นยังวาดไม่ได้ ใช้ภาพประกอบเดิม (pattern-studio / pattern-3d) · กระเป๋าจากแผนวางผ้าลาย ใช้ Bag3D ใน fabric-lay · ลายผิวใหม่เพิ่มที่ components/fabric-lay/surface-tex ที่เดียว",
+    doc: "bag-look-3d.md",
+  },
+  {
     key: "pattern-3d", label: "ตัวแสดงชิ้นแพทเทิร์นเป็นภาพ 3D", code: "Pattern3D · lib/three-loader", category: "feature",
     source: { path: "components/pattern-3d" },
     what: "วาดชิ้นแพทเทิร์นเป็นแผ่น 3D วางบนโต๊ะ (มีรูเจาะจริง เส้นเย็บ ป้ายชื่อ) หรือวาดกระเป๋าที่ประกอบแล้วจากแม่แบบทรง หรือกระเป๋าที่ประกอบจากชิ้นจริงกับตะเข็บ (mode assembly) หรือภาพจำลองวัสดุทิ้งตัวแบบทดลอง (mode sim · lib/pattern-sim) หมุน ซูม แยกชิ้นดู คลิกเลือกชิ้นได้ ไลบรารี 3D โหลดจาก public/vendor ตอนเปิดครั้งแรก ไม่ทำให้หน้าอื่นหนัก",

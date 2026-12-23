@@ -29,8 +29,8 @@ const zRange = (pos: number[]) => { let lo = Infinity, hi = -Infinity; for (let 
 const yRange = (pos: number[]) => { let lo = Infinity, hi = -Infinity; for (let i = 1; i < pos.length; i += 3) { lo = Math.min(lo, pos[i]); hi = Math.max(hi, pos[i]); } return [lo, hi]; };
 
 describe("ชุดแม่แบบทรงกระเป๋า 6 ทรง (lib/bag-kits)", () => {
-  it("มี 12 ทรง (ชุดแรก 6 + ชุดสอง 6) · ค่าตั้งต้นอยู่ในขอบเขต · ค่าเกินขอบเขตถูกปรับ", () => {
-    expect(STYLES).toEqual([...SET1, "bucket", "duffel", "backpack", "cosmetic", "drawstring", "wallet"]);
+  it("มี 13 ทรง (ชุดแรก 6 + ชุดสอง 6 + กล่องซิปรอบ) · ค่าตั้งต้นอยู่ในขอบเขต · ค่าเกินขอบเขตถูกปรับ", () => {
+    expect(STYLES).toEqual([...SET1, "bucket", "duffel", "backpack", "cosmetic", "drawstring", "wallet", "zipbox"]);
     expect(kitParams("pouch", { r: 99, W: 500 })).toMatchObject({ W: 60, r: 5.5 });      // มุมมนไม่เกินครึ่งด้านสั้น (13 ÷ 2 − 1)
     expect(kitParams("round", { W: 14, H: 30 }).H).toBe(14);                               // ทรงกลม: สูง = กว้าง
   });
@@ -246,5 +246,23 @@ describe("ของบนชิ้นที่ตัด 2 ชิ้น ขึ้
     expect(sc.finishes.map((f) => [f.kind, f.back ?? false, Math.sign(f.n[2])])).toEqual([["zip", false, 1], ["zip", true, -1]]);
     expect(sc.finishes[1].pts.every((q) => q[2] < -D / 2)).toBe(true);                       // อยู่ด้านนอกของแผ่นหลัง
     expect(sc.marks.filter((m) => m.kind === "hw").map((m) => [m.hw, m.back ?? false])).toEqual([["magnet", false], ["magnet", true]]);
+  });
+});
+
+describe("กล่องซิปรอบ หน้าใส (zipbox)", () => {
+  for (const up of [1, 0]) it(`${up ? "ฝาหน้าเปิดขึ้น" : "พับหน้าลง"}: ตะเข็บครบยาวเท่ากัน · ซิป 1 เส้นรอบช่วงที่เปิด · ประกอบ 3 มิติได้ไม่มีชิ้นค้าง`, () => {
+    for (const dim of [{}, { W: 34, H: 26, D: 14, r: 1 }, { W: 14, H: 10, D: 4, r: 4 }]) {
+      const kit = bagKit("zipbox", { ...dim, up }), B = board(kit), k = kit.kparams!;
+      const shapes = new Map(B.pieces.map((p) => [p.pid, { shape: p.shape, inner: p.inner }]));
+      expect(B.seams).toHaveLength(kit.seams.length);
+      for (const s of B.seams) expect([s.id, checkSeam(shapes, s).status]).toEqual([s.id, "ok"]);
+      const zips = zipEdgeList(B.pieces), arc = (Math.PI * k.r) / 2, w = k.W - 2 * k.r, h = k.H - 2 * k.r;
+      expect(zips.map((z) => z.pid)).toEqual(["zipA"]);
+      expect(Math.abs(zips[0].len - (up ? w + 2 * h + 4 * arc : w + 2 * h + 2 * arc))).toBeLessThan(0.2);
+      expect(shapeBox(kit.pieces.find((q) => q.key === "L:front")!.holes[0]).w).toBeCloseTo(k.W - 2.6, 2);
+      expect(assemble(B.asm, B.seams, B.attaches).ok).toBe(true);
+      const sc = buildSewn(B.asm, B.seams, B.attaches);
+      expect([sc.notes, sc.parts.filter((p) => p.kind === "loose").length]).toEqual([[], 0]);
+    }
   });
 });

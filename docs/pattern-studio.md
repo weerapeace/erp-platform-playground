@@ -722,3 +722,7 @@ three.js r128 (MIT) วางที่ `public/vendor/three-r128.min.js` โห�
 - `components/pattern-studio/sew-view.tsx` — SewView (เครื่องมือเย็บ) · `lib/pattern-seams.ts` · `lib/pattern-project.ts` (+ `-server`) · เทสต์ `lib/__tests__/pattern-seams.test.ts` (14 ข้อ)
 - `app/pattern-studio/` (รายการ + สตูดิโอ) · `app/api/pattern-projects/` · migration `202611300100_pattern_projects.sql` · กฎสิทธิ์ตามเมนูใน `lib/menu-permissions`
 - ทะเบียนของกลาง key `pattern-studio` · `pattern-3d` · ตัววาดเดิมดู [pattern-sheet.md](pattern-sheet.md)
+
+## กล่องซิปรอบ หน้าใส (2026-12-23)
+
+ทรงที่ 13 ของแม่แบบ (`zipbox` ใน `lib/bag-kits.ts`) เลือกท่าเปิดได้: ฝาหน้าเปิดขึ้น (`up: 1`) หรือพับหน้าลง (`up: 0`) — แถบซิปกับบานพับเปลี่ยนตามท่า · ภาพพรีเมียมและการแต่ง ดู [bag-look-3d.md](bag-look-3d.md)

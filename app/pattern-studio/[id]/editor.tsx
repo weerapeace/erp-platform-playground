@@ -38,12 +38,15 @@ import type { SaveState } from "@/components/pattern-studio/preflight-modal";
 import { cleanLessonRef, type CopySource } from "@/components/pattern-studio/learn-panel";
 import { lessonById } from "@/lib/pattern-lessons";
 import { cleanAttaches, type Attach } from "@/lib/pattern-assembly";
+import { kitParams } from "@/lib/bag-kits";
+import { cleanLook, cleanLookPhotos } from "@/lib/bag-look";
 import { cleanTrims, openTrims, pruneTrims, type ProjectTrim } from "@/lib/pattern-trims";
 import { ParentSkuPicker, SkuPicker } from "@/components/pickers";
 
 const PatternStudio = dynamic(() => import("@/components/pattern-studio").then((m) => m.PatternStudio), { ssr: false });
 const SendCostingModal = dynamic(() => import("@/components/pattern-studio/send-costing-modal").then((m) => m.SendCostingModal), { ssr: false });
 const TrimsModal = dynamic(() => import("@/components/pattern-studio/trims-modal").then((m) => m.TrimsModal), { ssr: false });
+const BagLookModal = dynamic(() => import("@/components/bag-look-3d/modal").then((m) => m.BagLookModal), { ssr: false });   // แต่งกระเป๋าพรีเมียม (กล่องซิปรอบ)
 const PreflightModal = dynamic(() => import("@/components/pattern-studio/preflight-modal").then((m) => m.PreflightModal), { ssr: false });
 const AUTOSAVE_MS = 4000;
 type DraftRec = { at: number; newer: boolean; data: Record<string, unknown> };
@@ -60,6 +63,7 @@ export function PatternProjectEditor({ id }: { id: string }) {
   const [costOpen, setCostOpen] = useState(false);
   const [trims, setTrims] = useState<ProjectTrim[]>([]);   // ซิปและอะไหล่ของแพทเทิร์น (เก็บใน template.trims)
   const [trimsOpen, setTrimsOpen] = useState(false);
+  const [lookOpen, setLookOpen] = useState(false);         // แต่งกระเป๋าพรีเมียม 3D (template.look)
   const [patternNo, setPatternNo] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
@@ -158,6 +162,10 @@ export function PatternProjectEditor({ id }: { id: string }) {
     const keys = Object.fromEntries(Object.entries(tp.keys as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
     return { style: tp.style as StudioTpl["style"], keys, ...(tp.params && typeof tp.params === "object" ? { params: tp.params as StudioTpl["params"] } : {}), ...(tp.kparams && typeof tp.kparams === "object" ? { kparams: tp.kparams as StudioTpl["kparams"] } : {}), ...(tp.opts && typeof tp.opts === "object" ? { opts: tp.opts as StudioTpl["opts"] } : {}) };
   }, [template]);
+  /** ภาพพรีเมียม: มีเฉพาะทรงกล่องซิปรอบ — ขนาดจากค่าแม่แบบ · หน้าตาจาก template.look */
+  const lookKp = useMemo(() => (studioTpl?.style === "zipbox" ? kitParams("zipbox", studioTpl.kparams ?? {}) : null), [studioTpl]);
+  const look = useMemo(() => cleanLook((template as { look?: unknown } | null)?.look), [template]);
+  const lookPhotos = useMemo(() => cleanLookPhotos((template as { lookPhotos?: unknown } | null)?.lookPhotos), [template]);
   /** ชุดสี (รอบ G2) — เก็บใน template.colorways + template.colorway */
   const colorways = useMemo(() => cleanColorways((template as { colorways?: unknown } | null)?.colorways), [template]);
   const colorwayId = typeof (template as { colorway?: unknown } | null)?.colorway === "string" ? (template as { colorway: string }).colorway : null;
@@ -343,6 +351,10 @@ export function PatternProjectEditor({ id }: { id: string }) {
           className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-40">
           <Icon value="i:download" className="text-sm" />{t("ไฟล์โปรเจกต์", "Project file")}
         </button>
+        {lookKp && <button type="button" data-look-open onClick={() => setLookOpen(true)} title={t("ผิววัสดุ ซิป อะไหล่ ซับใน แสง และถ่ายภาพ 4 มุม", "Material, zip, hardware, lining, light and 4-view photos")}
+          className="inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs text-blue-700 hover:bg-blue-100">
+          <Icon value="i:sparkles" className="text-sm" />{t("แต่งพรีเมียม 3D", "Premium 3D look")}
+        </button>}
         <button type="button" onClick={() => setTrimsOpen(true)} data-trims-open
           title={t("ซิป กุ๊น สาย/เทป ห่วง ล็อก หมุด — ของที่ไม่ใช่ชิ้นตัด ใส่จำนวนต่อกระเป๋า 1 ใบ แล้วไปตีราคาพร้อมชิ้น", "Zips, tapes, rings, locks, rivets — enter the amount per bag; they go to costing with the pieces")}
           className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">
@@ -391,6 +403,9 @@ export function PatternProjectEditor({ id }: { id: string }) {
       ) : null; })()}
       {trimsOpen && <TrimsModal open onClose={() => setTrimsOpen(false)} pieces={pieces} seams={seams} trims={trims} materials={materials} readonly={!canEdit}
         onChange={(next) => { setTrims(next); setTemplate((tp) => ({ ...(tp ?? {}), trims: next })); setDirty(true); }} />}
+      {lookOpen && lookKp && <BagLookModal open onClose={() => setLookOpen(false)} kparams={lookKp} look={look} readonly={!canEdit} trims={trims} materials={materials} fileBase={patternNo || "bag"} projectId={id}
+        photos={lookPhotos} onPhotos={(fn) => { setTemplate((tp) => ({ ...(tp ?? {}), lookPhotos: fn(cleanLookPhotos((tp as { lookPhotos?: unknown } | null)?.lookPhotos)) })); setDirty(true); }}
+        onSave={(l, next) => { setTrims(next); setTemplate((tp) => ({ ...(tp ?? {}), look: l, trims: next })); setDirty(true); }} />}
       {costOpen && <SendCostingModal open onClose={() => setCostOpen(false)} projectId={id} last={(template as { costing?: CostingTarget } | null)?.costing ?? null} onSent={(tpl) => setTemplate(tpl)} />}
 
       {canEdit && <SaveBar mode="auto" dirty={dirty} saving={saving} error={saveErr} savedAt={savedAt} onSave={() => save(false)} note={rev ? `rev ${rev}` : undefined}

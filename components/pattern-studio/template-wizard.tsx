@@ -3,11 +3,12 @@
  * 👜 BagTemplateWizard — สร้างชิ้นแพทเทิร์นจากแม่แบบทรงกระเป๋า (ส่วนของสตูดิโอแพทเทิร์น)
  *   ใส่ขนาดกระเป๋าตอนเสร็จ → เห็นกระเป๋าที่เย็บแล้วเป็นภาพ 3D ทันที + รายการชิ้นที่จะได้ + คำอธิบายว่าช่างคิดยังไง
  *   กด "วางชิ้นลงกระดาน" → ชิ้นไปอยู่บนกระดานวาดเป็นชิ้นจริง แก้ต่อได้ (ไม่ผูกกับแม่แบบอีก)
- *   เลือกทรงได้ 6 ทรง (2026-11-11 · lib/bag-kits): Tote (ฟอร์มเดิมทั้งหมด) · ถุงผ้า · ซองซิป · ทรงกล่อง · ฝาปิด · ทรงกลม — ทรง 2–6 ใช้ฟอร์มสั้น + ภาพชิ้นแบน (KitBody)
+ *   เลือกทรงได้ 13 ทรง (lib/bag-kits · กล่องซิปรอบเพิ่ม 2026-12-23 มีภาพพรีเมียม components/bag-look-3d): Tote (ฟอร์มเดิมทั้งหมด) · ถุงผ้า · ซองซิป · ทรงกล่อง · ฝาปิด · ทรงกลม — ทรง 2–6 ใช้ฟอร์มสั้น + ภาพชิ้นแบน (KitBody)
  *   ทุกทรงได้ซับในมาพร้อมกัน (ติ๊กออกได้) + ช่องใส่ของในซับใน 1 ช่อง (ติ๊กออกได้) · กดวาง = ส่ง "ชุด" (BagKit: ชิ้น + ตะเข็บ + จุดติด) ให้หน้าจอวางทีเดียว
  * สูตร: lib/bag-templates · lib/bag-kits · ภาพ 3D: components/pattern-3d · คู่มือ: docs/pattern-studio.md
  */
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -16,6 +17,8 @@ import { Pattern3D } from "@/components/pattern-3d";
 import { BAG_STYLES, KIT_LIMITS, KIT_OPTS_DEFAULT, bagKit, bagStyle, kitParams, toteKit, type BagKit, type BagStyle, type KitKey, type KitOpts, type KitParams } from "@/lib/bag-kits";
 import { alignTo, templateUpdatePlan, type TplNow, type TplUpdatePlan } from "@/lib/pattern-bagparts";
 import type { Pt, Shape } from "@/lib/pattern-shape";
+import { LOOK_DEFAULT } from "@/lib/bag-look";
+const BagLookStage = dynamic(() => import("@/components/bag-look-3d/stage").then((m) => m.BagLookStage), { ssr: false });   // ภาพพรีเมียมของกล่องซิปรอบ
 /** ผลอัปเดตชุดเดิม (รอบ F2) — สตูดิโอเอาไปใส่กระดาน */
 export type TplUpdate = { kit: BagKit; patch: { pid: string; shape: Shape; holes: Shape[]; notches: Pt[]; grain: [Pt, Pt] | null; allow: number; allowEdges: number[] | null; foldEdges: number[] | null }[]; add: BagKit["pieces"]; plan: TplUpdatePlan; overwrite: boolean };
 import { flattenShape, shapeBox } from "@/lib/pattern-shape";
@@ -262,7 +265,7 @@ export function BagTemplateWizard({ open, onClose, onInsert, initial, notice, so
 const KIT_LABEL: Record<KitKey, [string, string]> = {
   W: ["กว้าง", "Width"], H: ["สูง", "Height"], D: ["หนา", "Depth"], r: ["มุมมน", "Corner radius"], sa: ["เผื่อเย็บรอบชิ้น", "Seam allowance"], hem: ["พับปาก", "Mouth hem"],
   Lh: ["ยาวหู ส่วนที่โผล่", "Handle length"], wh: ["กว้างหู", "Handle width"], g: ["ระยะห่างโคนหู", "Gap between handle ends"],
-  strap: ["ยาวสายสะพาย", "Strap length"], ws: ["กว้างสาย", "Strap width"], flapH: ["ฝาทับด้านหน้าลงมา", "Flap overlap on the front"],
+  strap: ["ยาวสายสะพาย", "Strap length"], ws: ["กว้างสาย", "Strap width"], flapH: ["ฝาทับด้านหน้าลงมา", "Flap overlap on the front"], up: ["ท่าเปิด", "Opening"],
 };
 /** ฟอร์มของทรง 2–6: ค่าที่ปรับได้ + ภาพชิ้นแบน (ตัวนอก = ฟ้า · ซับใน = ส้ม) + รายการชิ้น — ภาพ 3 มิติขึ้นข้างกระดานหลังวาง */
 function KitBody({ style, p, kit, onChange }: { style: Exclude<BagStyle, "tote">; p: KitParams; kit: BagKit; onChange: (k: KitKey, v: number) => void }) {
@@ -286,6 +289,7 @@ function KitBody({ style, p, kit, onChange }: { style: Exclude<BagStyle, "tote">
         <p className="rounded-md bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800">{t("สัดส่วนตั้งต้นของทรงนี้เป็นค่าประมาณ ไม่ใช่สูตรช่าง (เช่น ความกว้างแถบซิป ความสูงฝาปิด) — ให้ช่างยืนยัน และแก้ต่อบนกระดานได้ทุกชิ้น · ความยาวชิ้นข้าง/แถบ วัดจากขอบจริงของแผ่นหน้า ขอบคู่จึงยาวเท่ากัน", "The starting proportions are estimates, not a pattern maker's formula — have them confirmed; every piece can be edited on the board. Gusset and strip lengths are measured from the panel's real edge, so paired edges match.")}</p>
       </div>
       <div className="min-w-0 space-y-2">
+        {style === "zipbox" && <BagLookStage dims={{ W: p.W, H: p.H, D: p.D, r: p.r, handLen: p.Lh, handW: p.wh }} look={LOOK_DEFAULT} up={p.up === 1} onUp={(v) => onChange("up", v ? 1 : 0)} height="h-[300px]" />}
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
           <svg viewBox={`${-pad} ${-pad} ${x1 + 2 * pad} ${y1 + 2 * pad}`} className="max-h-[360px] w-full" role="img" aria-label={t("ชิ้นของทรงนี้", "Pieces of this style")}>
             {drawn.map(({ q, pts, inner }, i) => (

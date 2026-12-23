@@ -18,6 +18,11 @@
  *  11) drawstring หูรูด           = หน้า/หลัง ×2 พับปากเป็นช่องร้อยเชือก (เชือกเป็นอะไหล่ ใส่ที่ปุ่ม ซิป / อะไหล่)
  *  12) wallet     กระเป๋าสตางค์    = ตัวนอก · แผ่นใน (เย็บ 3 ด้าน ด้านบนเป็นช่องธนบัตร) · ช่องใส่บัตรซ้าย/ขวา · แนวพับกลาง — แผ่นในทำหน้าที่ซับใน
  *
+ *  13) zipbox     กล่องซิปรอบ หน้าใส (เจ้าของสั่ง 2026-12-23 · อ้างอิง Pixie Dustie 22.5×16.5×7.5) = หน้า (PVC ใส/หนัง · ซับในเป็นกรอบขนเจาะกลาง) · หลัง ·
+ *                 แถบข้างฝั่งหน้า/ฝั่งหลัง (ซิปคั่นกลาง วิ่งรอบ) · แผ่นบานพับ (ช่วงที่ไม่มีซิป) · หูหิ้ว
+ *                 up = 1 ฝาหน้าเปิดขึ้น (บานพับอยู่ขอบบน ซิปรอบ 3 ด้าน+มุม) · up = 0 พับหน้าลง (บานพับ = ก้น+มุมก้น ซิปรอบบนกับข้าง)
+ *                 ภาพพรีเมียม (ผิววัสดุ แสง ซิป อะไหล่) = components/bag-look-3d
+ *
  *   ทุกทรงได้ "ชุด" เดียวกัน (BagKit): ชิ้น + ตะเข็บ (อ้างชิ้นด้วย key) + จุดติดหู/สาย → หน้าจอวางลงกระดานทีเดียว
  *   ซับใน (KitOpts.lining): คัดลอกชิ้นตัวกระเป๋า (หน้า หลัง ข้าง ก้น แถบซิป) เป็นชิ้นชั้นซับใน ขนาดเท่าตัวนอก + ตะเข็บชุดเดียวกัน
  *     ผูกรูปกับตัวนอก (linkTo) · ฝาปิดมีซับในประกบ (เย็บ 3 ขอบกับฝา) · หู/สาย ไม่มีซับใน · ไม่มีตะเข็บปากซับในกับปากตัวนอก (กติกาเดิมของ lib/pattern-lining)
@@ -35,7 +40,7 @@ import { LINING_GAP, pocketPlan } from "@/lib/pattern-lining";
 import { pieceEdges, type EdgeMeta, type SeamKind } from "@/lib/pattern-seams";
 import { pieceGeometry, shapeBox, type InnerLine, type Pt, type Shape } from "@/lib/pattern-shape";
 
-export type BagStyle = "tote" | "flat" | "pouch" | "box" | "flap" | "round" | "bucket" | "duffel" | "backpack" | "cosmetic" | "drawstring" | "wallet";
+export type BagStyle = "tote" | "flat" | "pouch" | "box" | "flap" | "round" | "bucket" | "duffel" | "backpack" | "cosmetic" | "drawstring" | "wallet" | "zipbox";
 export type KitPiece = {
   key: string; name: string; nameEn: string; count: number;
   shape: Shape; holes: Shape[]; allow: number; allowEdges: number[] | null; foldEdges: number[] | null; grain: [Pt, Pt] | null; notches: Pt[];
@@ -54,14 +59,14 @@ export type KitOpts = { lining: boolean; pocket: boolean };
 export const KIT_OPTS_DEFAULT: KitOpts = { lining: true, pocket: true };
 
 /** ค่าที่ปรับได้ของทรง 2–6 (ซม.) — แต่ละทรงใช้บางตัว (BAG_STYLES.fields) */
-export type KitParams = { W: number; H: number; D: number; r: number; sa: number; hem: number; Lh: number; wh: number; g: number; strap: number; ws: number; flapH: number };
+export type KitParams = { W: number; H: number; D: number; r: number; sa: number; hem: number; Lh: number; wh: number; g: number; strap: number; ws: number; flapH: number; /** กล่องซิปรอบ: 1 = ฝาหน้าเปิดขึ้น · 0 = พับหน้าลง */ up: number };
 export type KitKey = keyof KitParams;
 export const KIT_LIMITS: Record<KitKey, { min: number; max: number; step: number }> = {
   W: { min: 8, max: 60, step: 0.5 }, H: { min: 8, max: 55, step: 0.5 }, D: { min: 2, max: 22, step: 0.5 }, r: { min: 0, max: 8, step: 0.5 },
   sa: { min: 0.3, max: 2, step: 0.1 }, hem: { min: 0, max: 5, step: 0.5 }, Lh: { min: 20, max: 80, step: 1 }, wh: { min: 1.5, max: 5, step: 0.5 }, g: { min: 8, max: 30, step: 0.5 },
-  strap: { min: 60, max: 150, step: 1 }, ws: { min: 1, max: 5, step: 0.5 }, flapH: { min: 4, max: 40, step: 0.5 },
+  strap: { min: 60, max: 150, step: 1 }, ws: { min: 1, max: 5, step: 0.5 }, flapH: { min: 4, max: 40, step: 0.5 }, up: { min: 0, max: 1, step: 1 },
 };
-const BASE: KitParams = { W: 30, H: 22, D: 8, r: 2, sa: 1, hem: 3, Lh: 55, wh: 3, g: 14, strap: 120, ws: 1.5, flapH: 13 };
+const BASE: KitParams = { W: 30, H: 22, D: 8, r: 2, sa: 1, hem: 3, Lh: 55, wh: 3, g: 14, strap: 120, ws: 1.5, flapH: 13, up: 1 };
 export const BAG_STYLES: { key: BagStyle; th: string; en: string; hintTh: string; hintEn: string; fields: KitKey[]; defaults: KitParams }[] = [
   { key: "tote", th: "Tote อยู่ทรง", en: "Structured tote", hintTh: "หน้า/หลัง · ข้าง+ก้น · หูหิ้ว", hintEn: "Front/back · gusset · handles", fields: [], defaults: BASE },
   { key: "flat", th: "ถุงผ้า / ช้อปปิ้งแบน", en: "Flat tote / shopper", hintTh: "หน้า/หลัง · หูหิ้ว (ไม่มีความหนา)", hintEn: "Front/back · handles (no depth)", fields: ["W", "H", "Lh", "wh", "g", "sa", "hem"], defaults: { ...BASE, W: 38, H: 42, r: 0 } },
@@ -75,7 +80,10 @@ export const BAG_STYLES: { key: BagStyle; th: string; en: string; hintTh: string
   { key: "cosmetic", th: "เครื่องสำอางก้นกล่อง", en: "Boxed-corner pouch", hintTh: "หน้า/หลัง ตัดมุมก้น · ซิปปาก", hintEn: "Front/back with boxed corners · mouth zip", fields: ["W", "H", "D", "sa"], defaults: { ...BASE, W: 22, H: 13, D: 8, r: 0 } },
   { key: "drawstring", th: "หูรูด", en: "Drawstring bag", hintTh: "หน้า/หลัง · พับปากเป็นช่องร้อยเชือก", hintEn: "Front/back · folded casing for the cord", fields: ["W", "H", "sa", "hem"], defaults: { ...BASE, W: 30, H: 38, r: 0 } },
   { key: "wallet", th: "กระเป๋าสตางค์", en: "Bifold wallet", hintTh: "ตัวนอก · แผ่นใน · ช่องใส่บัตร 2", hintEn: "Outer · inner panel · two card slots", fields: ["W", "H", "sa"], defaults: { ...BASE, W: 22, H: 9.5, r: 0, sa: 0.5 } },
+  { key: "zipbox", th: "กล่องซิปรอบ หน้าใส", en: "Zip-around box, clear front", hintTh: "หน้าใส · หลัง · แถบข้าง 2 · บานพับ · หูหิ้ว", hintEn: "Clear front · back · 2 side bands · hinge · handle", fields: ["W", "H", "D", "r", "Lh", "wh", "sa"], defaults: { ...BASE, W: 22.5, H: 16.5, D: 7.5, r: 4, Lh: 22, wh: 2 } },
 ];
+/** กล่องซิปรอบ (ซม. · ค่าสมมติ ให้ช่างยืนยัน): แถบข้างฝั่งหน้ากว้าง ZIPBOX_FRONT วัดถึงกลางซิป · กรอบขนด้านในหน้ากว้าง ZIPBOX_RIM */
+export const ZIPBOX_FRONT = 1.5, ZIPBOX_RIM = 1.3;
 export const bagStyle = (key: BagStyle) => BAG_STYLES.find((s) => s.key === key) ?? BAG_STYLES[0];
 
 const r1 = (x: number) => Math.round(x * 10) / 10;
@@ -91,6 +99,7 @@ export function kitParams(style: BagStyle, raw: Partial<KitParams>): KitParams {
   (Object.keys(KIT_LIMITS) as KitKey[]).forEach((k) => { const L = KIT_LIMITS[k], v = Number(p[k]); p[k] = clamp(Number.isFinite(v) ? v : bagStyle(style).defaults[k], L.min, L.max); });
   if (style === "round") p.H = p.W;
   if (style === "backpack") p.r = Math.max(1, p.r);                      // เป้: มุมมนทั้ง 4 เสมอ (แผ่นหน้าแบ่งเป็น 8 ขอบ)
+  if (style === "zipbox") { p.r = Math.max(1, p.r); p.D = Math.max(3, p.D); p.up = p.up >= 0.5 ? 1 : 0; p.g = 0; }   // มุมมนทั้ง 4 เสมอ (8 ขอบ)
   if (style === "cosmetic") p.D = Math.min(p.D, Math.max(2, Math.floor((p.W - 4) * 2) / 2));
   p.r = clamp(p.r, 0, Math.max(0, Math.floor((Math.min(p.W, p.H) / 2 - 1) * 2) / 2));
   p.g = clamp(p.g, Math.min(KIT_LIMITS.g.min, p.W - 4), Math.max(4, Math.min(p.W - 2 * p.wh - 2, p.Lh - 4)));
@@ -105,6 +114,12 @@ function uPanel(W: number, H: number, r: number): { shape: Shape; n: number; U: 
   const shape: Shape = { k: "path", nodes: [{ x: 0, y: 0 }, ...filletNodes(TL, BL, BR, r), ...filletNodes(BL, BR, TR, r), { x: r3(W), y: 0 }] };
   const n = r > 0 ? 6 : 4, E = pieceEdges(shape);
   return { shape, n, U: r3(E.slice(0, n - 1).reduce((s, e) => s + e.len, 0)) };
+}
+/** แผ่นมุมมนทั้ง 4 (8 ขอบ ตามเข็มบนจอ): 0 มุมซ้ายบน · 1 บน · 2 มุมขวาบน · 3 ขวา · 4 มุมขวาล่าง · 5 ก้น · 6 มุมซ้ายล่าง · 7 ซ้าย — start = ขอบที่ให้เป็นขอบแรก */
+function roundPanel(W: number, H: number, r: number, start = 0, x = 0, y = 0): Shape {
+  const TL: Pt = [x, y], TR: Pt = [x + W, y], BR: Pt = [x + W, y + H], BL: Pt = [x, y + H];
+  const nodes = [...filletNodes(BL, TL, TR, r), ...filletNodes(TL, TR, BR, r), ...filletNodes(TR, BR, BL, r), ...filletNodes(BR, BL, TL, r)];
+  return { k: "path", nodes: [...nodes.slice(start), ...nodes.slice(0, start)] };
 }
 /** วงกลม 5 ขอบ (โค้งละ 72°): ขอบ 0–1 = ครึ่งบน (ติดแถบซิป) · ขอบ 2–4 = ส่วนล่าง (ติดชิ้นข้างรอบ) */
 function circle5(R: number): Shape {
@@ -216,6 +231,25 @@ function draft(style: Exclude<BagStyle, "tote">, p: KitParams): Draft {
       body: ["front", "back", "gusset", "ziptop"], faced: [], pocketOn: "back",
     };
   }
+  if (style === "zipbox") {
+    // กล่องซิปรอบ: เรียงขอบให้ช่วงที่มีซิปมาก่อน แล้วต่อด้วยช่วงบานพับ (แบบเดียวกับทรงกลม) — ความยาวแถบวัดจากขอบจริง
+    const up = p.up === 1, nz = up ? 7 : 5, shape = roundPanel(W, H, p.r, up ? 2 : 7), E = pieceEdges(shape);
+    const sum = (a: number, b: number) => r3(E.slice(a, b).reduce((n, e) => n + e.len, 0)), Lz = sum(0, nz), Lb = sum(nz, 8), F = ZIPBOX_FRONT, B = r3(D - F);
+    const hw = 2 * p.wh, half = Math.min(W / 2 - 1.5, W * 0.33);
+    return {
+      pieces: [piece("front", "ตัวหน้า (PVC ใส หรือหนัง)", "Front panel (clear PVC or leather)", 1, shape, sa), piece("back", "ตัวหลัง", "Back panel", 1, shape, sa, { linkTo: "front" }),
+        piece("gusset", up ? "แผ่นบานพับ (ด้านบน)" : "แผ่นบานพับ (ก้น)", up ? "Hinge panel (top)" : "Hinge panel (bottom)", 1, rectShape(Lb, D), sa),
+        piece("zipA", "แถบข้างรอบ (ฝั่งหน้า)", "Side band (front side)", 1, rectShape(Lz, F), sa, { edgeMeta: zipEdge(4, 0) }),
+        piece("zipB", "แถบข้างรอบ (ฝั่งหลัง)", "Side band (back side)", 1, rectShape(Lz, B), sa),
+        piece("handle", "หูหิ้ว (พับครึ่ง)", "Handle (folded in half)", 1, rectShape(p.Lh + 2 * BAG_HANDLE_ATTACH, hw), sa, { notches: [[BAG_HANDLE_ATTACH, 0], [BAG_HANDLE_ATTACH, hw], [r3(p.Lh + BAG_HANDLE_ATTACH), 0], [r3(p.Lh + BAG_HANDLE_ATTACH), hw]] })],
+      seams: [{ a: S("front", nz, 8 - nz, 8), b: S("gusset", 2) }, { a: S("back", nz, 8 - nz, 8), b: S("gusset", 0) }, { a: S("front", 0, nz, 8), b: S("zipA", 2) }, { a: S("back", 0, nz, 8), b: S("zipB", 2) },
+        // ปลายแผ่นบานพับ (กว้าง = หนา) เย็บกับปลายแถบข้างทั้งสองฝั่ง
+        { a: { ...S("gusset", 1), t0: 0, t1: B }, b: S("zipB", 3) }, { a: { ...S("gusset", 1), t0: B, t1: r3(D) }, b: S("zipA", 3) },
+        { a: { ...S("gusset", 3), t0: 0, t1: F }, b: S("zipA", 1) }, { a: { ...S("gusset", 3), t0: F, t1: r3(D) }, b: S("zipB", 1) }],
+      attach: [{ kind: "handle", piece: "handle", on: "back", a: [r3(W / 2 - half), 0], b: [r3(W / 2 + half), 0], len: p.Lh, w: p.wh, tail: BAG_HANDLE_ATTACH }],
+      body: ["front", "back", "gusset", "zipA", "zipB"], faced: [], pocketOn: "back",
+    };
+  }
   if (style === "cosmetic") {
     // ก้นกล่อง: แผ่นกว้าง = กว้าง + หนา · สูง = สูง + หนา÷2 · ตัดมุมก้นเป็นสี่เหลี่ยม หนา÷2 — เย็บข้าง ก้น แล้วเย็บขอบมุมสองด้านเข้าหากัน
     const c = r3(D / 2), PW = r3(W + D), PH = r3(H + c);
@@ -304,7 +338,13 @@ function finish(style: BagStyle, outer: KitPiece[], d: Omit<Draft, "pieces">, o:
 /** ชุดชิ้นของทรง 2–6 */
 export function bagKit(style: Exclude<BagStyle, "tote">, raw: Partial<KitParams>, o: KitOpts = KIT_OPTS_DEFAULT): BagKit {
   const kp = kitParams(style, raw), d = draft(style, kp);
-  return { ...finish(style, layout(d.pieces), d, o), kparams: kp };
+  const kit = { ...finish(style, layout(d.pieces), d, o), kparams: kp };
+  if (style === "zipbox") {
+    // หน้าใส: ซับในแผ่นหน้าเหลือแค่กรอบขนรอบขอบ (เจาะกลางให้เห็นของข้างใน) — เจาะช่องแล้วจึงไม่ผูกรูปกับแผ่นหน้า
+    const m = ZIPBOX_RIM, rim = kit.pieces.find((q) => q.key === "L:front");
+    if (rim) { rim.name = "กรอบขนด้านในหน้า"; rim.nameEn = "Fur rim inside the front"; rim.holes = [roundPanel(r3(kp.W - 2 * m), r3(kp.H - 2 * m), Math.max(0.5, r3(kp.r - m)), 0, m, m)]; delete rim.linkTo; }
+  }
+  return kit;
 }
 /** ชุดชิ้นของ Tote (สูตรเดิม) + ซับใน — ซับใน = หน้า หลัง ข้าง ก้น (แผ่นใส / ถุงช่องซิป / หู ไม่มีซับใน) */
 export function toteKit(raw: Partial<BagParams>, o: KitOpts = KIT_OPTS_DEFAULT): BagKit {
