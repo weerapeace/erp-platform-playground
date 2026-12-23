@@ -5,6 +5,7 @@
  *   look "curtain" = ม่านผ้าเต็มจอ เปลี่ยนผืนเองทุก ~6.5 วิ
  *   ผ้าคลี่ลงเมื่อรูปมา · leaving = ม้วนเก็บ · nudge เปลี่ยน = กระเพื่อมเบา ๆ (ตอนพิมพ์รหัส)
  *   onUnsupported = เครื่องไม่มี WebGL2 หรือวาดไม่ทัน → ตัวแม่เปลี่ยนเป็นรูปนิ่ง (GateStill)
+ *   Cloth · clothProgram · clothTexture ใช้ร่วมกับ album-motion.tsx (ผ้าในการ์ดอัลบั้ม)
  * ฉากคิดเป็นหน่วยของตัวเอง (มือถือกว้าง 390 · จอใหญ่อย่างน้อย 1280×720) แรงลมจึงดูเท่ากันทุกจอ
  */
 import { useEffect, useRef } from "react";
@@ -24,17 +25,36 @@ c*=.42+.78*d;c+=s*.05;float e=(r-v.y)*14.;
 if(r<.995)c*=.55+.45*smoothstep(0.,1.,e)+.35*exp(-pow((e-.45)*5.,2.));o=vec4(c,1);}`;
 
 type Feel = { w: number; sag: number; tilt: number; z: number; n: number; wind: number; it: number; k: number; push: number };
-type Mouse = { on: boolean; x: number; y: number; vx: number; vy: number; r: number };
+export type Mouse = { on: boolean; x: number; y: number; vx: number; vy: number; r: number };
 type Tex = { tex: WebGLTexture; ar: number; readyAt: number };
 type V4 = [number, number, number, number];
 const FULL: V4 = [0, 0, 1, 1];
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-const ease = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : 1 - Math.pow(1 - x, 3));
+export const ease = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : 1 - Math.pow(1 - x, 3));
+
+/** ประกอบโปรแกรมวาด (ค่าเริ่ม = ผ้า) · ไม่ผ่าน = null */
+export function clothProgram(gl: WebGL2RenderingContext, vs = VS, fs = FS): WebGLProgram | null {
+  const prog = gl.createProgram(); if (!prog) return null;
+  for (const [k, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) { const s = gl.createShader(k); if (!s) return null; gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s); }
+  gl.linkProgram(prog);
+  return gl.getProgramParameter(prog, gl.LINK_STATUS) ? prog : null;
+}
+/** โหลดรูปผ้าขึ้นการ์ดจอ · alive() = false ระหว่างรอ (ปิดหน้าไปแล้ว) → null */
+export async function clothTexture(gl: WebGL2RenderingContext, src: string, alive: () => boolean): Promise<{ tex: WebGLTexture; ar: number } | null> {
+  const bmp = await createImageBitmap(await fetchR2Blob(src)); if (!alive()) { bmp.close(); return null; }
+  const tex = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp); gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const ar = bmp.width / bmp.height; bmp.close();
+  return { tex, ar };
+}
 
 /** ผ้า 1 ผืน = ตาข่ายจุด ขอบบนตรึงไว้ ที่เหลือห้อย/พลิ้ว (Verlet) */
-class Cloth {
+export class Cloth {
   P: Float32Array; L: Float32Array; N: Float32Array; links: Float32Array;
   roll = 0; count: number;
+  private made: WebGLBuffer[] = [];
   private vao: WebGLVertexArrayObject; private bp: WebGLBuffer; private bn: WebGLBuffer;
   constructor(private gl: WebGL2RenderingContext, prog: WebGLProgram, public w: number, public h: number, public x: number, public y: number, private nx: number, private ny: number, private feel: Feel, public i: number, public fab: number) {
     const n = nx * ny, uv = new Float32Array(n * 2), ix: number[] = [], C: number[] = [];
@@ -53,14 +73,16 @@ class Cloth {
     this.L = this.P.slice(); this.links = new Float32Array(C); this.count = ix.length;
     this.vao = gl.createVertexArray()!; gl.bindVertexArray(this.vao);
     const buf = (name: string, size: number, data: Float32Array) => {
-      const b = gl.createBuffer()!, l = gl.getAttribLocation(prog, name);
+      const b = gl.createBuffer()!; this.made.push(b); const l = gl.getAttribLocation(prog, name);
       gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
       gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 0, 0);
       return b;
     };
     this.bp = buf("p", 3, this.P); this.bn = buf("n", 3, this.N); buf("u", 2, uv);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(ix), gl.STATIC_DRAW);
+    const eb = gl.createBuffer()!; this.made.push(eb); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, eb); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(ix), gl.STATIC_DRAW);
   }
+  /** คืนหน่วยความจำการ์ดจอ (ผ้าที่สร้างแล้วทิ้งบ่อย เช่น ในการ์ดอัลบั้ม) */
+  dispose() { this.gl.deleteVertexArray(this.vao); for (const b of this.made) this.gl.deleteBuffer(b); }
   /** ตำแหน่งขอบบน (a = 0–1 จากซ้ายไปขวา) */
   private pin(a: number): [number, number, number] {
     const s = Math.sin(this.i * 7.3), f = this.feel;
@@ -120,12 +142,8 @@ export default function ClothStage({ fabrics, look, leaving, nudge, onUnsupporte
     cv.className = "absolute inset-0 h-full w-full"; cv.style.touchAction = "pan-y"; if (look === "row") cv.style.cursor = "grab";
     host.appendChild(cv);
     const gl = cv.getContext("webgl2", { antialias: true, alpha: true, premultipliedAlpha: true });
-    const prog = gl?.createProgram() ?? null;
-    if (gl && prog) {
-      for (const [k, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]] as const) { const s = gl.createShader(k)!; gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s); }
-      gl.linkProgram(prog);
-    }
-    if (!gl || !prog || !gl.getProgramParameter(prog, gl.LINK_STATUS)) { cv.remove(); fail.current(); return; }
+    const prog = gl && clothProgram(gl);
+    if (!gl || !prog) { cv.remove(); fail.current(); return; }
     gl.useProgram(prog); gl.enable(gl.DEPTH_TEST); gl.clearColor(0, 0, 0, 0);
     const U = (n: string) => gl.getUniformLocation(prog, n), uR = U("R"), um = U("m"), ur = U("r"), uca = U("ca"), ucb = U("cb");
     gl.uniform1i(U("A"), 0); gl.uniform1i(U("B"), 1);
@@ -138,12 +156,7 @@ export default function ClothStage({ fabrics, look, leaving, nudge, onUnsupporte
 
     const loadTex = async (i: number) => {
       const src = imgUrl(fabrics[i].image_key, look === "curtain" ? 1600 : 900); if (!src) return;
-      const bmp = await createImageBitmap(await fetchR2Blob(src)); if (!alive) { bmp.close(); return; }
-      const tex = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp); gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      texs[i] = { tex, ar: bmp.width / bmp.height, readyAt: performance.now() }; bmp.close();
+      const x = await clothTexture(gl, src, () => alive); if (x) texs[i] = { ...x, readyAt: performance.now() };
     };
     void (async () => {
       if (look === "row") await Promise.all(fabrics.map((_, i) => loadTex(i).catch(() => undefined)));

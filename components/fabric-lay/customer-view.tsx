@@ -6,7 +6,8 @@
  *   ผ้า: เพิ่ม/แก้/ลบ (ถังขยะ ย้อนกลับได้) ด้วยป๊อปผ้าตัวเดียวกับพนักงาน (ถ่ายรูป + จิ้ม 4 มุมดัดตรง + ขนาดจริง)
  *   API /api/lay/<slug>/* (คุกกี้ลิงก์) · กติกา lib/fabric-lay-customer.ts
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { LangToggle, useT } from "@/components/i18n";
@@ -20,6 +21,18 @@ import { NewPlanModal } from "./new-plan-modal";
 import { CustomerGate, type OutInfo } from "./customer-gate";
 import type { TourPage } from "@/lib/fabric-lay-customer";
 import { api, bagImgUrl, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow, type PlanRow } from "./shared";
+
+// ภาพขยับ (ผ้าพลิ้ว + พื้นหลัง) โหลดทีหลัง ไม่ถ่วงการเปิดหน้า
+const ClothBackdrop = dynamic(() => import("./album-motion").then((m) => m.ClothBackdrop), { ssr: false });
+const HoverCloth = dynamic(() => import("./album-motion").then((m) => m.HoverCloth), { ssr: false });
+/** จำในเครื่อง: on = กดเปิดเอง (ไม่วัดความช้า) · off = กดปิดเอง/เครื่องช้า · ไม่มี = เปิด เว้นแต่เครื่องตั้งลดภาพเคลื่อนไหว */
+const MOTION_KEY = "lay_motion";
+function useMotion() {
+  const [v, setV] = useState<"on" | "off" | null>(() => { try { const s = localStorage.getItem(MOTION_KEY); return s === "on" || s === "off" ? s : null; } catch { return null; } });
+  const [calm] = useState(() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const set = useCallback((n: "on" | "off") => { setV(n); try { localStorage.setItem(MOTION_KEY, n); } catch { /* ไม่มีที่เก็บ */ } }, []);
+  return { motion: v ? v === "on" : !calm, chosen: v === "on", set };
+}
 
 type InInfo = { state: "in"; label: string; label_en: string | null; expires_at: string; ai_quota: number; ai_used: number; pattern_count: number; tour?: TourPage[] };
 type Info = OutInfo | InInfo;
@@ -41,7 +54,7 @@ export function CustomerLayPage({ slug }: { slug: string }) {
 
   if (missing || (info && info.state !== "in")) return <CustomerGate base={base} info={info && info.state !== "in" ? info : null} missing={missing} onIn={load} />;
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="isolate min-h-screen bg-slate-50">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2">
           <Icon value="i:scissors" className="text-indigo-600" />
@@ -64,6 +77,9 @@ function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () =
   const [tab, setTab] = useState<Tab>("fabrics");
   const [open, setOpen] = useState<{ id: string; auto: boolean } | null>(null);
   const [tour, setTour] = useState(false);
+  const { motion, chosen, set: setMotion } = useMotion();
+  const flip = () => setMotion(motion ? "off" : "on");
+  const tooSlow = useCallback(() => setMotion("off"), [setMotion]);
   useEffect(() => { try { if (!localStorage.getItem(TOUR_KEY)) setTour(true); } catch { /* ไม่มีที่เก็บ */ } }, []);
   const closeTour = () => { setTour(false); try { localStorage.setItem(TOUR_KEY, "1"); } catch { /* ไม่มีที่เก็บ */ } };
   const out = async () => { await fetch(base, { method: "DELETE", credentials: "same-origin" }).catch(() => null); onOut(); };
@@ -88,23 +104,26 @@ function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () =
   );
   return (
     <div className="mx-auto max-w-6xl space-y-3 px-3 pb-24 pt-3 md:pb-6">
+      {motion && <ClothBackdrop watch={!chosen} onSlow={tooSlow} />}
       <div className="hidden items-center gap-1 border-b border-slate-200 md:flex">
         {tabs.map((x) => (
           <button key={x.key} type="button" onClick={() => setTab(x.key)} className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm ${tab === x.key ? "border-indigo-600 font-medium text-indigo-700" : "border-transparent text-slate-600 hover:text-slate-900"}`}><Icon value={x.icon} /> {t(x.th, x.en)}</button>
         ))}
         <span className="flex-1" />
+        <button type="button" onClick={flip} aria-pressed={motion} title={motion ? t("ปิดภาพขยับ (ผ้าพลิ้ว + พื้นหลัง)", "Turn off moving fabrics and background") : t("เปิดภาพขยับ (ผ้าพลิ้ว + พื้นหลัง)", "Turn on moving fabrics and background")} className="h-8 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-100">{motion ? t("ปิดภาพขยับ", "Stop motion") : t("เปิดภาพขยับ", "Play motion")}</button>
         <button type="button" onClick={() => setTour(true)} className="h-8 rounded-lg px-2 text-xs text-indigo-700 hover:bg-indigo-50">{t("วิธีใช้", "How it works")}</button>
-        <span className="text-xs text-slate-500">{t(`ใช้ได้ถึง ${thaiDate(info.expires_at)}`, `Valid until ${thaiDate(info.expires_at)}`)}</span>
-        <button type="button" onClick={() => void out()} className="ml-2 h-8 rounded-lg px-2 text-xs text-slate-500 hover:bg-slate-100">{t("ออกจากระบบ", "Sign out")}</button>
+        <span className="text-xs text-slate-600">{t(`ใช้ได้ถึง ${thaiDate(info.expires_at)}`, `Valid until ${thaiDate(info.expires_at)}`)}</span>
+        <button type="button" onClick={() => void out()} className="ml-2 h-8 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-100">{t("ออกจากระบบ", "Sign out")}</button>
       </div>
-      <div className="flex items-center justify-between gap-2 text-xs text-slate-500 md:hidden">
+      <div className="flex items-center justify-between gap-2 text-xs text-slate-600 md:hidden">
         <span>{t(`ใช้ได้ถึง ${thaiDate(info.expires_at)}`, `Valid until ${thaiDate(info.expires_at)}`)}</span>
-        <span className="flex gap-1">
+        <span className="flex shrink-0 gap-1">
+          <button type="button" onClick={flip} aria-pressed={motion} title={motion ? t("ปิดภาพขยับ (ผ้าพลิ้ว + พื้นหลัง)", "Turn off moving fabrics and background") : t("เปิดภาพขยับ (ผ้าพลิ้ว + พื้นหลัง)", "Turn on moving fabrics and background")} className="h-7 rounded-lg px-2 hover:bg-slate-100">{motion ? t("ปิดภาพขยับ", "Stop motion") : t("เปิดภาพขยับ", "Play motion")}</button>
           <button type="button" onClick={() => setTour(true)} className="h-7 rounded-lg px-2 text-indigo-700">{t("วิธีใช้", "Help")}</button>
           <button type="button" onClick={() => void out()} className="h-7 rounded-lg px-2 hover:bg-slate-100">{t("ออกจากระบบ", "Sign out")}</button>
         </span>
       </div>
-      {tab === "fabrics" ? <CustomerAlbum base={base} onExpired={onOut} onOpen={(id, auto) => setOpen({ id, auto })} onPlans={() => setTab("plans")} /> : <CustomerPlans base={base} onExpired={onOut} onOpen={(id, auto) => setOpen({ id, auto })} onAddFabric={() => setTab("fabrics")} />}
+      {tab === "fabrics" ? <CustomerAlbum base={base} motion={motion} onExpired={onOut} onOpen={(id, auto) => setOpen({ id, auto })} onPlans={() => setTab("plans")} /> : <CustomerPlans base={base} onExpired={onOut} onOpen={(id, auto) => setOpen({ id, auto })} onAddFabric={() => setTab("fabrics")} />}
       <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-2 border-t border-slate-200 bg-white md:hidden">
         {tabs.map((x) => (
           <button key={x.key} type="button" onClick={() => setTab(x.key)} className={`flex flex-col items-center gap-0.5 py-2 text-xs ${tab === x.key ? "font-semibold text-indigo-700" : "text-slate-500"}`}><Icon value={x.icon} size={20} /> {t(x.th, x.en)}</button>
@@ -173,7 +192,7 @@ function useFabricTones(rows: FabricRow[] | null) {
 }
 
 /** อัลบั้มผ้า (หน้าแรกของลูกค้า): กดรูป = สร้างแผนด้วยผ้านี้ทันที (ไปเลือกกระเป๋า) · ค้นหา + กรองโทนสี · ป้าย "ใช้แล้ว" (เจ้าของขอ 2026-12-12) */
-function CustomerAlbum({ base, onExpired, onOpen, onPlans }: { base: string; onExpired: () => void; onOpen: (id: string, auto: boolean) => void; onPlans: () => void }) {
+function CustomerAlbum({ base, motion, onExpired, onOpen, onPlans }: { base: string; motion: boolean; onExpired: () => void; onOpen: (id: string, auto: boolean) => void; onPlans: () => void }) {
   const t = useT();
   const toast = useToast();
   const [trash, setTrash] = useState(false);
@@ -185,6 +204,7 @@ function CustomerAlbum({ base, onExpired, onOpen, onPlans }: { base: string; onE
   const [plans, setPlans] = useState<PlanCard[]>([]);
   const [usedPick, setUsedPick] = useState<FabricRow | null>(null);
   const [wizFabric, setWizFabric] = useState<FabricRow | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
   const toneOf = useFabricTones(rows);
   useEffect(() => { void api<PlanCard[]>(`${base}/plans`).then(setPlans, () => setPlans([])); }, [base]);
   const plansOf = useMemo(() => {
@@ -254,15 +274,17 @@ function CustomerAlbum({ base, onExpired, onOpen, onPlans }: { base: string; onE
           </span>}
         </div>
       )}
-      {!trash && (rows?.length ?? 0) > 0 && <p className="text-xs text-slate-500">{t("กดรูปผ้า = สร้างแผนวางด้วยผ้านั้นทันที", "Tap a fabric photo to start a layout plan with it")}</p>}
+      {!trash && (rows?.length ?? 0) > 0 && <p className="text-xs text-slate-600">{t("กดรูปผ้า = สร้างแผนวางด้วยผ้านั้นทันที", "Tap a fabric photo to start a layout plan with it")}</p>}
       {err ? <ErrorState title={err} onRetry={() => void load()} />
         : rows === null ? <LoadingState />
         : rows.length === 0 ? <EmptyState title={trash ? t("ไม่มีผ้าที่ลบไว้", "Nothing deleted") : t("ยังไม่มีผ้า — กด “เพิ่มผ้า” แล้วถ่ายรูปผ้าจากด้านบน", "No fabrics yet — press “Add fabric” and photograph it from above")} />
         : !shown.length ? <EmptyState title={t("ไม่เจอผ้าที่ตรง — ลองเปลี่ยนคำค้นหรือโทนสี", "No matching fabrics — try another search or tone")} />
-        : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        : <div ref={grid} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {motion && !trash && <HoverCloth grid={grid} />}
             {shown.map((r) => (
               <div key={r.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                <button type="button" onClick={() => (trash ? undefined : startPlan(r))} title={trash ? undefined : t("สร้างแผนวางด้วยผ้านี้", "Start a plan with this fabric")} className="relative block aspect-square w-full bg-slate-100">
+                <button type="button" onClick={() => (trash ? undefined : startPlan(r))} title={trash ? undefined : t("สร้างแผนวางด้วยผ้านี้", "Start a plan with this fabric")} className="relative block aspect-square w-full bg-slate-100"
+                  data-cloth={r.image_key ?? undefined} data-ar={r.width_cm && r.height_cm ? Number(r.width_cm) / Number(r.height_cm) : undefined}>
                   {!trash && (plansOf.get(r.id)?.length ?? 0) > 0 && <span className="absolute left-1.5 top-1.5 z-10 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white shadow">{t(`ใช้แล้ว ${plansOf.get(r.id)!.length} แผน`, `Used in ${plansOf.get(r.id)!.length}`)}</span>}
                   {r.image_key
                     // eslint-disable-next-line @next/next/no-img-element
