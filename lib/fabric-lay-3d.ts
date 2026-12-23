@@ -68,7 +68,7 @@ export type Lay3d = {
   /** ทรงหลังปล่อยทิ้งตัว (2026-12-22) — file = ไฟล์รูปทรงชุดเดียวกัน (ชิ้นลำดับเดียวกัน) · on = ใช้ทรงนี้ทุกที่ (กระดานวาง/หน้าลูกค้า) · ทรงเดิมยังอยู่ที่ file ของโมเดล */
   drape?: Lay3dDrape;
 };
-export type Lay3dDrape = { file: string; on: boolean; params: DrapeParams; at?: string };
+export type Lay3dDrape = { file: string; on: boolean; params: DrapeParams; at?: string; /** ดัดด้วยมือ (แท็บดัดทรง) */ hand?: boolean };
 /** ไฟล์รูปทรงที่ต้องโชว์: ทรงทิ้งตัว (ถ้าเปิดใช้) หรือทรงเดิมจาก CLO */
 export const shapeFile = (m: Pick<Lay3d, "file" | "drape">): string => (m.drape?.on && m.drape.file ? m.drape.file : m.file);
 export const MAX_3D_MESHES = 120;
@@ -111,7 +111,7 @@ export function clean3d(raw: unknown, inner = false): Lay3d | null {
   if (typeof o.at === "string") out.at = o.at.slice(0, 40);
   if (o.drape && typeof o.drape === "object") {
     const dr = o.drape as Record<string, unknown>, f = String(dr.file ?? "");
-    if (KEY.test(f)) out.drape = { file: f, on: dr.on !== false, params: cleanDrapeParams(dr.params), ...(typeof dr.at === "string" ? { at: dr.at.slice(0, 40) } : {}) };
+    if (KEY.test(f)) out.drape = { file: f, on: dr.on !== false, params: cleanDrapeParams(dr.params), ...(dr.hand === true ? { hand: true } : {}), ...(typeof dr.at === "string" ? { at: dr.at.slice(0, 40) } : {}) };
   }
   if (!inner && o.open) { const op = clean3d(o.open, true); if (op) out.open = op; }
   return out;

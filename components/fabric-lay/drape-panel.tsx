@@ -218,6 +218,7 @@ export function DrapePanel({ model, pieces, groups, ro, upload, onChange }: {
               {!ro && <button type="button" onClick={dropSaved} aria-label={t("ลบทรงที่บันทึก", "Delete the saved shape")} title={t("ลบทรงที่บันทึก (ย้อนกลับได้)", "Delete the saved shape (undo available)")} className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-red-50 hover:text-red-600"><Icon name="trash" /></button>}
             </div>
           )}
+          {model.drape?.hand && <p className="text-xs text-amber-700">{t("ทรงที่บันทึกไว้ดัดด้วยมือ — บันทึกจากแท็บนี้จะแทนที่ (ย้อนกลับได้)", "The saved shape was shaped by hand — saving here replaces it (undo available)")}</p>}
           <p className="text-xs text-slate-500">{t("กระดานวางผ้าและหน้าลูกค้าจะเห็นทรงนี้ · ทรงเดิมจาก CLO ยังอยู่ · เป็นภาพประมาณ ไม่ใช่ค่าวัสดุจริง", "The layout board and customer page show this shape · the CLO original is kept · an approximation, not real material data")}</p>
         </div>
       </div>

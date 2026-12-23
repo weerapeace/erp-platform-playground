@@ -65,7 +65,8 @@ const VIEWS = { front: [0, 0.08], side: [Math.PI / 2, 0.08], back: [Math.PI, 0.0
 /** ภาพขยับสด (ทิ้งตัว): tick = คิด 1 เฟรม แล้วแก้ค่าใน parts[].pos ตรง ๆ → true = ภาพเปลี่ยน · tool = เมาส์ทำอะไร */
 export type Bag3dLive = {
   tick: () => boolean; tool: "view" | "pin" | "grab"; marks: () => [number, number, number][]; groundY: () => number | null;
-  onPin: (p: [number, number, number]) => void; onGrab: (p: [number, number, number]) => boolean; onMove: (p: [number, number, number]) => void; onDrop: () => void;
+  onPin: (p: [number, number, number]) => void; /** key = ชิ้นที่กดโดน */ onGrab: (p: [number, number, number], key: string) => boolean; onMove: (p: [number, number, number]) => void; onDrop: () => void;
+  /** onMove ได้จุดบนผิวที่ชี้อยู่ (ถู) แทนจุดบนระนาบหน้ากล้อง (ลาก) */ surface?: boolean; /** ขนาดมือ (รัศมี ซม.) → โชว์วงมือบนโมเดล */ brush?: number;
 };
 
 export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, className = "", onLight, lightOn, alt, altOn = false, onAlt }: {
@@ -118,6 +119,9 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
       const camera = new T.PerspectiveCamera(32, 1, 1, 5000);
       const group = new T.Group(); scene.add(group);
       const group2 = new T.Group(); group2.visible = false; scene.add(group2);   // โมเดลตอนเปิด
+      const hand = new T.Mesh(new T.SphereGeometry(1, 24, 16), new T.MeshBasicMaterial({ color: 0x4f46e5, transparent: true, opacity: 0.16, depthWrite: false })); hand.visible = false; scene.add(hand);   // วงมือ (ดัดทรง)
+      /** วางวงมือที่จุด · null = ซ่อน */
+      const showHand = (p: any) => { const r = liveRef.current?.brush ?? 0, on = !!p && r > 0; if (on) { hand.position.copy(p); hand.scale.setScalar(r); } if (on || hand.visible) s.dirty = true; hand.visible = on; };
       const marks = new T.Group(); scene.add(marks);   // หมุดที่ปัก (ทิ้งตัว)
       const s: any = { T, renderer, scene, camera, group, group2, marks, mix: 0, mixTo: 0, hemi, sun, fill, ground, yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], dist: 120, target: new T.Vector3(), dirty: true, hotMats: [], pulse: 0 };
       st.current = s;
@@ -132,7 +136,7 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
       cv.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); setSpin(false); setTip(null);
         if (liveRef.current?.tool === "grab") {
           const h = hitAt(e);
-          if (h && liveRef.current.onGrab([h.point.x, h.point.y, h.point.z])) { held = true; plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(nrm).negate(), h.point); cv.style.cursor = "grabbing"; }
+          if (h && liveRef.current.onGrab([h.point.x, h.point.y, h.point.z], String(h.object.userData.key ?? ""))) { held = true; plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(nrm).negate(), h.point); cv.style.cursor = "grabbing"; }
         }
       };
       const ray = new T.Raycaster(), ndc = new T.Vector2();
@@ -143,11 +147,13 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
         return ray.intersectObjects((s.mix > 0.5 ? group2 : group).children, false)[0] ?? null;
       };
       let lastHover = 0;
-      cv.onpointerleave = () => { setTip(null); cv.style.cursor = ""; };
+      cv.onpointerleave = () => { setTip(null); if (!held) showHand(null); cv.style.cursor = ""; };
       cv.onpointermove = (e) => {
         if (!drag) {
-          if (e.pointerType !== "mouse" || !pickRef.current) return;
+          if (e.pointerType !== "mouse" || !(pickRef.current || liveRef.current)) return;
           const now = performance.now(); if (now - lastHover < 70) return; lastHover = now;
+          if (liveRef.current?.tool === "grab") { const h = hitAt(e); showHand(h?.point); cv.style.cursor = h ? "grab" : ""; return; }
+          if (!pickRef.current) return;
           const key = hitAt(e)?.object?.userData?.key as string | undefined;
           const p = key ? (s.mix > 0.5 ? altRef.current ?? [] : partsRef.current).find((x) => x.key === key) : null;
           const r = cv.getBoundingClientRect();
@@ -155,9 +161,10 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
           setTip(p?.label ? { x: e.clientX - r.left, y: e.clientY - r.top, label: p.label } : null);
           return;
         }
+        if (held && liveRef.current?.surface) { const h = hitAt(e); if (h) { showHand(h.point); liveRef.current.onMove([h.point.x, h.point.y, h.point.z]); } drag.moved = true; return; }
         if (held) {
           const r = cv.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera);
-          if (ray.ray.intersectPlane(plane, hitP)) liveRef.current?.onMove([hitP.x, hitP.y, hitP.z]);
+          if (ray.ray.intersectPlane(plane, hitP)) { showHand(hitP); liveRef.current?.onMove([hitP.x, hitP.y, hitP.z]); }
           drag.moved = true; return;
         }
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -165,8 +172,9 @@ export function Bag3DView({ live, parts, height = 320, total, onApi, onPick, cla
         s.yaw -= dx * 0.01; s.pitch = Math.max(-1.2, Math.min(1.3, s.pitch + dy * 0.01));
         drag.x = e.clientX; drag.y = e.clientY; s.dirty = true;
       };
-      cv.onpointercancel = () => { if (held) { held = false; liveRef.current?.onDrop(); cv.style.cursor = ""; } drag = null; };
+      cv.onpointercancel = () => { showHand(null); if (held) { held = false; liveRef.current?.onDrop(); cv.style.cursor = ""; } drag = null; };
       cv.onpointerup = (e) => {
+        if (e.pointerType !== "mouse") showHand(null);
         if (held) { held = false; liveRef.current?.onDrop(); cv.style.cursor = ""; drag = null; return; }
         if (drag && !drag.moved && liveRef.current?.tool === "pin") { const h = hitAt(e); if (h) liveRef.current.onPin([h.point.x, h.point.y, h.point.z]); drag = null; return; }
         if (drag && !drag.moved && pickRef.current) {

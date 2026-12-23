@@ -30,6 +30,7 @@ import { IMPORT_EXTS } from "./import-modal";
 import { PieceThumb } from "./piece-thumb";
 import { testTexture } from "./mockup";
 import { DrapePanel } from "./drape-panel";
+import { SculptPanel, type SculptStash } from "./sculpt-panel";
 
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
 
@@ -49,6 +50,7 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
   const openRef = useRef<HTMLInputElement>(null);
   const [busyO, setBusyO] = useState(false);
   const [openO, setOpenO] = useState(false);
+  const stash: SculptStash = useRef(new Map());   // ทรงที่ดัดค้างไว้ (ยังไม่กดใช้)
   const matched = model ? model.meshes.filter((m) => m.piece).length : 0;
   const pickOpen = async (f: File | undefined) => {
     if (!f || !model) return;
@@ -118,10 +120,10 @@ export function Model3dBox({ model, pieces, groups = [], ro, upload, onChange, o
               <input ref={openRef} type="file" accept={MODEL3D_ACCEPT} className="hidden" onChange={(e) => void pickOpen(e.target.files?.[0])} />
             </div>
           )}
-          <Model3dModal upload={upload} open={openO} model={model.open ?? null} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpenO(false)} onChange={(m, msg) => { if (m) onChange({ ...model, open: m }, msg); else dropOpen(); }} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
+          <Model3dModal root={model} pose="open" onRoot={onChange} stash={stash} upload={upload} open={openO} model={model.open ?? null} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpenO(false)} onChange={(m, msg) => { if (m) onChange({ ...model, open: m }, msg); else dropOpen(); }} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
         </div>
       )}
-      <Model3dModal upload={upload} open={open} model={model} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpen(false)} onChange={onChange} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
+      <Model3dModal root={model} pose="closed" onRoot={onChange} stash={stash} upload={upload} open={open} model={model} pieces={pieces} groups={groups} ro={ro} onClose={() => setOpen(false)} onChange={onChange} onFill={onFill} onLay={onLay} onNewGroup={onNewGroup} onVector={onVector} />
     </div>
   );
 }
@@ -175,12 +177,13 @@ function meshThumb(s: ShapeMesh, px = 64): string {
   return cv.toDataURL("image/png");
 }
 
-function Model3dModal({ upload, open, model, pieces, groups, ro, onClose, onChange, onFill, onLay, onNewGroup, onVector }: {
+function Model3dModal({ root, pose, onRoot, stash, upload, open, model, pieces, groups, ro, onClose, onChange, onFill, onLay, onNewGroup, onVector }: {
+  /** โมเดลทั้งชุด (ปิด + เปิด) สำหรับแท็บดัดทรง */ root: Lay3d | null; pose: "closed" | "open"; onRoot: (m: Lay3d, msg: string) => void; stash: SculptStash;
   upload: (blob: Blob, name: string) => Promise<string>; open: boolean; model: Lay3d | null; pieces: LayPiece[]; groups: LayGroup[]; ro: boolean; onClose: () => void; onChange: (m: Lay3d | null, msg: string) => void;
   onFill?: (pid: string, f: LayFill) => void; onNewGroup?: (pid: string) => void; onVector?: (f: File) => void; onLay?: (pids: string[], lay: boolean) => void;
 }) {
   const t = useT();
-  const [view, setView] = useState<"pair" | "test" | "drape">("pair");
+  const [view, setView] = useState<"pair" | "test" | "drape" | "sculpt">("pair");
   const [sel, setSel] = useState<number | null>(null);          // ชิ้นใน 3D ที่เลือกอยู่
   const [selP, setSelP] = useState<string | null>(null);        // ชิ้นแบบตัดที่เลือก (ยังไม่ได้เลือกชิ้นใน 3D)
   const [showTiny, setShowTiny] = useState(false);
@@ -339,6 +342,7 @@ function Model3dModal({ upload, open, model, pieces, groups, ro, onClose, onChan
           <button type="button" onClick={() => setView("pair")} aria-pressed={view === "pair"} className={seg(view === "pair")}>{t("สีคู่", "Pair colours")}<span className="hidden sm:inline"> {t("(ดูการจับคู่)", "(matching)")}</span></button>
           <button type="button" onClick={() => setView("test")} aria-pressed={view === "test"} className={seg(view === "test")}>{t("ลายทดสอบ", "Test pattern")}<span className="hidden sm:inline"> {t("(ดูทิศผ้า)", "(direction)")}</span></button>
           {model && <button type="button" onClick={() => setView("drape")} aria-pressed={view === "drape"} className={seg(view === "drape")}>{t("ทิ้งตัว", "Drape")}<span className="hidden sm:inline"> {t("(แรงโน้มถ่วง)", "(gravity)")}</span></button>}
+          {model && <button type="button" onClick={() => setView("sculpt")} aria-pressed={view === "sculpt"} className={seg(view === "sculpt")}>{t("ดัดทรง", "Shape")}<span className="hidden sm:inline"> {t("(ด้วยมือ)", "(by hand)")}</span></button>}
         </div>
         {model && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{t("จับคู่แล้ว", "Matched")} {matched}/{meshes.length}</span>}
         <span className="flex-1" />
@@ -350,7 +354,7 @@ function Model3dModal({ upload, open, model, pieces, groups, ro, onClose, onChan
         {!ro && model && tinyUnset.length > 0 && <button type="button" onClick={tinyToNone} className={btn} title={t("ชิ้นที่เล็กกว่า 1% (ด้าย · ป้าย · ฝีเข็ม)", "Pieces under 1% (threads · labels · stitches)")}>{t(`ชิ้นเล็ก ${tinyUnset.length} → ไม่ใช่ผ้า`, `${tinyUnset.length} tiny → not fabric`)}</button>}
       </div>
 
-      {view === "drape" && model ? <DrapePanel key={model.file} model={model} pieces={pieces} groups={groups} ro={ro} upload={upload} onChange={onChange} /> : (
+      {view === "sculpt" && model && root ? <SculptPanel root={root} start={pose} onRoot={onRoot} stash={stash} pieces={pieces} groups={groups} ro={ro} upload={upload} /> : view === "drape" && model ? <DrapePanel key={model.file} model={model} pieces={pieces} groups={groups} ro={ro} upload={upload} onChange={onChange} /> : (
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-2">
           {parts === "err" ? <div className="flex h-72 items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500">{t("โหลดโมเดลไม่ได้ กรุณาลองใหม่", "Couldn't load the model — please try again")}</div>
