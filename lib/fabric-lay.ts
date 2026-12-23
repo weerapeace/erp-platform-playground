@@ -29,7 +29,7 @@ export const partLabel = (k: string): string => LAY_PARTS.find((p) => p.key === 
 export const partLabelEn = (k: string): string => LAY_PARTS.find((p) => p.key === k)?.en ?? "other part";
 /** ชื่อชิ้นภาษาไทย → อังกฤษ (หน้าลูกค้าภาษาอังกฤษ) · แปลได้ไม่ครบทุกคำ = คืนชื่อเดิม */
 const PIECE_WORDS: [string, string][] = [
-  ["ตัวกระเป๋า + ฝา (ชิ้นเดียว)", "body + flap (one piece)"], ["แผ่นรองก้น", "base board"], ["ก้นกระเป๋า", "bottom"], ["ช่องกระเป๋า", "pocket"], ["ช่องด้านใน", "inside pocket"],
+  ["แผ่นคล้องห่วงตัวดี", "D-ring tab"], ["ตัวกระเป๋า + ฝา (ชิ้นเดียว)", "body + flap (one piece)"], ["แผ่นรองก้น", "base board"], ["ก้นกระเป๋า", "bottom"], ["ช่องกระเป๋า", "pocket"], ["ช่องด้านใน", "inside pocket"],
   ["ตัวกระเป๋า", "body"], ["ชิ้นเดียว", "one piece"], ["ชิ้นข้าง", "side piece"], ["ชิ้นสั้น", "short piece"], ["ชิ้นบน", "top piece"], ["ชิ้นล่าง", "lower piece"], ["ด้านหน้า", "front"], ["ด้านหลัง", "back"],
   ["ด้านข้าง", "side"], ["ด้านบน", "top"], ["ด้านล่าง", "lower"], ["ด้านใน", "inside"], ["สายสะพาย", "shoulder strap"], ["สายคาด", "belt"], ["สายรัด", "strap"], ["หูหิ้ว", "handle"], ["หูจับ", "handle"],
   ["ฝาปิด", "flap"], ["ซับใน", "lining"], ["ผ้าซับ", "lining"], ["หนังหลัก", "main material"], ["ผ้าซิป", "zip tape"], ["ฟันซิป", "zip teeth"], ["ซิป", "zip"], ["กระเป๋า", "bag"], ["ก้น", "bottom"], ["ฝา", "flap"], ["ส่วนที่", "part"], ["ซ้าย", "left"], ["ขวา", "right"], ["ชิ้น", "piece"],
