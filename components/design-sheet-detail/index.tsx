@@ -619,8 +619,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
       hint: t("เลือกอะไหล่ ซิป เทป หรือ SKU จริง แบบตะกร้า → ลงตารางทีเดียว", "Pick parts, zips, tapes or real SKUs into a cart → add at once") },
     { key: "draw", label: t("วาดชิ้นวัสดุ", "Draw pieces"), icon: "i:vector-bezier", onSelect: () => openBoardRef.current(null),
       hint: t("วาดชิ้น (สี่เหลี่ยม วงกลม ปากกา) หรือก๊อปจาก Illustrator → บรรทัดพร้อมกว้าง×ยาว", "Draw pieces or paste from Illustrator → lines with width×length") },
-    { key: "note", label: t("อ่านจากรูปโน้ต (AI)", "Read from note photo (AI)"), icon: "i:camera", onSelect: () => setNoteOpen(true),
-      hint: t("ถ่ายรูปโน้ตขนาดชิ้น → AI อ่านเป็นตาราง ให้ตรวจก่อนเพิ่ม", "Photo of piece sizes → AI reads it into a table to check first") },
+    { key: "note", label: t("อ่านจากรูปโน้ต / .dxf", "Read from note photo / .dxf"), icon: "i:camera", onSelect: () => setNoteOpen(true),
+      hint: t("รูปโน้ตขนาดชิ้น (AI อ่าน) หรือไฟล์แพทเทิร์น .dxf → ตารางขนาดชิ้น ให้ตรวจก่อนเพิ่ม", "Photo of piece sizes (AI) or a .dxf pattern file → a table of sizes to check first") },
   ];
   // ไปหน้าจัดการอะไหล่ (แท็บใหม่) → กลับมาที่ใบงานแล้วโหลดวัสดุตีราคาใหม่เอง (เจ้าของขอ 2026-11-18)
   const managePartsRef = useRef(false);
@@ -3618,11 +3618,19 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
       {noteOpen && (
         <NoteDimsModal open onClose={() => setNoteOpen(false)} items={priceItems} onCreateItem={(q, done) => void createPriceItemInline(q, done)}
           parentCode={costParent || null} startIdx={costLines.length}
-          onAdd={(lines) => {
+          sheetId={form?.id ?? null}
+          onFileKept={(url) => {
+            const id = form?.id; if (!id || !url) return;
+            setDriveFolder({ id, url });
+            setForm((f) => (f && f.id === id && !f.drive_link.trim() ? { ...f, drive_link: url } : f));   // เหมือนอัปในกล่องไฟล์งาน — กันกดบันทึกทีหลังแล้วลบลิงก์
+          }}
+          onAdd={(lines, from) => {
             const stamp = Date.now();
             setCostLines((prev) => [...prev, ...lines.map((l, i): CostRow => ({ ...l, key: `nt${stamp}_${i}` }))]);
             setCostDirty(true); setEditing(true); setNoteOpen(false);
-            toast.success(t(`เพิ่ม ${lines.length} บรรทัดจากรูปโน้ตแล้ว — ตรวจแล้วกดบันทึก`, `Added ${lines.length} lines from the note — check them, then save`));
+            const src = from === "dxf" ? t("ไฟล์ .dxf ", "the .dxf file") : t("รูปโน้ต", "the note");
+            toast.undo(t(`เพิ่ม ${lines.length} บรรทัดจาก${src}แล้ว — ตรวจแล้วกดบันทึก`, `Added ${lines.length} lines from ${src} — check them, then save`),
+              () => { setCostLines((prev) => prev.filter((r) => !r.key.startsWith(`nt${stamp}_`))); setCostDirty(true); }, { ms: 10000 });
           }} />
       )}
       {/* 🧷 เพิ่มอะไหล่ · ซิป · เทป แบบตะกร้า → ลงตารางตีราคาของแท็บที่ดู */}

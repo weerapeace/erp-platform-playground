@@ -596,6 +596,7 @@ export function DesignSheetMobileView({ id }: { id: string }) {
           <MobileCostTab sheetId={sheet.id} lines={costLines} costExtraRaw={sheet.cost_extra} nestRaw={sheet.nest_usage} generalLabel={sheet.cost_general_label}
             tabCodes={[...sheet.parent_sku_refs.map((p) => p.code), ...(sheet.parent_sku_drafts ?? [])]}
             canEdit={canEdit} onDirtyChange={setCostDirty} onOpenFull={() => void openFull()}
+            onFileKept={(url) => { if (!url) return; driveAsked.current = sheet.id; setDriveFolderUrl(url); setSheet((s) => (s && !s.drive_link ? { ...s, drive_link: url } : s)); }}
             onSaved={(ls, ex, nu) => { setCostLines(ls); setSheet((s) => (s ? { ...s, cost_extra: ex, nest_usage: nu } : s)); }}
             onReload={() => { setCostDirty(false); setReloadKey((k) => k + 1); }} />
         </div>

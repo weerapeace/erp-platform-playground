@@ -111,8 +111,10 @@ function NumField({ label, value, onChange, suffix, step, need = false }: {
   );
 }
 
-export function MobileCostTab({ sheetId, lines, costExtraRaw, nestRaw, generalLabel, tabCodes, canEdit, onSaved, onDirtyChange, onReload, onOpenFull }: {
+export function MobileCostTab({ sheetId, lines, costExtraRaw, nestRaw, generalLabel, tabCodes, canEdit, onSaved, onDirtyChange, onReload, onOpenFull, onFileKept }: {
   sheetId: string;
+  /** เก็บไฟล์ .dxf ขึ้น Drive ของใบแล้ว (ลิงก์โฟลเดอร์) */
+  onFileKept?: (folderUrl: string) => void;
   /** บรรทัดตีราคาที่โหลดมาแล้ว (หน้าแม่โหลดครั้งเดียว) */
   lines: CostLine[];
   /** design_sheets.cost_extra ดิบ */
@@ -189,6 +191,7 @@ export function MobileCostTab({ sheetId, lines, costExtraRaw, nestRaw, generalLa
     if (Math.abs((list[idx].amount || 0) - total) <= 0.005) return nextExtras;
     return { ...nextExtras, [p]: list.map((c, i) => (i === idx ? cleanExtra({ ...c, amount: total }) : c)) };
   }, [items, presets, itemById]);
+  const rowsRef = useRef(rows); rowsRef.current = rows;   // ปุ่ม "ย้อนกลับ" บนแจ้งผล ต้องเห็นบรรทัดล่าสุด
   const commitRows = (next: Row[]) => { setRows(next); setExtras((ex) => withAutoCut(next, ex, parent)); };
   const updRow = (key: string, patch: Partial<CostLine>) => commitRows(rows.map((r) => (r.key === key ? recomputeCostLine({ ...r, ...patch }) : r)));
 
@@ -437,9 +440,9 @@ export function MobileCostTab({ sheetId, lines, costExtraRaw, nestRaw, generalLa
           <button type="button" onClick={() => setPick({ mode: "add" })} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-800">
             <Icon name="add" /> {t("เพิ่มวัสดุ", "Add material")}
           </button>
-          <button type="button" onClick={() => setNoteOpen(true)} disabled={!items} aria-label={t("อ่านจากรูปโน้ต (AI)", "Read from note photo (AI)")} title={t("อ่านจากรูปโน้ต (AI)", "Read from note photo (AI)")}
+          <button type="button" onClick={() => setNoteOpen(true)} disabled={!items} aria-label={t("อ่านจากรูปโน้ต / .dxf", "Read from note photo / .dxf")} title={t("อ่านจากรูปโน้ต / .dxf", "Read from note photo / .dxf")}
             className="inline-flex h-11 shrink-0 items-center justify-center gap-1 rounded-lg border border-blue-300 bg-white px-3 text-sm font-medium text-blue-700 disabled:opacity-50">
-            <Icon value="i:camera" className="text-[16px]" />{!dirty && t("รูปโน้ต", "Note")}
+            <Icon value="i:camera" className="text-[16px]" />{!dirty && t("โน้ต / .dxf", "Note / .dxf")}
           </button>
           {dirty && (
             <button type="button" onClick={() => void save()} disabled={saving} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 text-sm font-semibold text-white disabled:opacity-60">
@@ -451,11 +454,15 @@ export function MobileCostTab({ sheetId, lines, costExtraRaw, nestRaw, generalLa
 
       {noteOpen && items && (
         <NoteDimsModal open onClose={() => setNoteOpen(false)} items={items} parentCode={parent || null} startIdx={rows.length}
-          onAdd={(lines) => {
-            commitRows([...rows, ...lines.map((l): Row => ({ ...l, key: newKey() }))]);
+          sheetId={sheetId} onFileKept={onFileKept}
+          onAdd={(lines, from) => {
+            const added = lines.map((l): Row => ({ ...l, key: newKey() })), keys = new Set(added.map((r) => r.key));
+            commitRows([...rows, ...added]);
             setOpenGroups((s) => { const n = new Set(s); for (const l of lines) n.add(l.group_name || tr("ไม่ระบุชนิด", "Unspecified type")); return n; });
             setNoteOpen(false);
-            toast.success(t(`เพิ่ม ${lines.length} บรรทัดจากรูปโน้ตแล้ว — ตรวจแล้วกดบันทึก`, `Added ${lines.length} lines from the note — check them, then save`));
+            const src = from === "dxf" ? t("ไฟล์ .dxf ", "the .dxf file") : t("รูปโน้ต", "the note");
+            toast.undo(t(`เพิ่ม ${lines.length} บรรทัดจาก${src}แล้ว — ตรวจแล้วกดบันทึก`, `Added ${lines.length} lines from ${src} — check them, then save`),
+              () => commitRows(rowsRef.current.filter((r) => !keys.has(r.key))), { ms: 10000 });
           }} />
       )}
 
