@@ -17,6 +17,7 @@ import { MAX_GROUPS, newId, type LayFill, type LayGroup, type LayHardware } from
 import { imgUrl } from "./shared";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
+import { MetalShades } from "./metal-shades";
 
 type Palette = ReturnType<typeof colorNamePalette>;
 let paletteLoad: Promise<Palette> | null = null;
@@ -128,7 +129,8 @@ export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop,
 export function HardwareEditor({ value, onChange, ro, inherited, set = "hardware", fallbackEn = "metal" }: { value: LayHardware | null; onChange: (h: LayHardware | null) => void; ro?: boolean; inherited?: boolean; set?: "hardware" | "edge"; fallbackEn?: string }) {
   const { name } = useColorNames();
   return (
-    <div className="space-y-0.5">
+    <div className="space-y-1.5">
+      {set === "hardware" && <MetalShades compact value={value} ro={ro} onPick={(h) => onChange({ ...h, ...(value?.finish ? { finish: value.finish } : {}) })} />}
       <ColorFamilyPicker set={set} value={value} ro={ro} onChange={onChange} nameOf={(hex) => { const n = name(hex); return { th: n.th || "อื่น ๆ", en: n.en || fallbackEn }; }} />
       {inherited && value && <div className="text-[11px] text-slate-400">ตามแบบตัด</div>}
     </div>

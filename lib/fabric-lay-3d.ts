@@ -10,17 +10,21 @@
  */
 import { cleanDrapeParams, type DrapeParams } from "@/lib/bag-drape";
 import { dropUnused, simplifyMesh } from "./mesh-simplify";
-import { FINISHES_3D, cleanFill, isLining, letterOf, polyArea, pieceLocal, type HwFinish, type LayFill, type LayPiece, type Look3d } from "@/lib/fabric-lay";
+import { FINISHES_3D, MATERIALS_3D, cleanFill, isLining, letterOf, polyArea, pieceLocal, type HwFinish, type LayFill, type LayPiece, type Look3d, type SurfaceKey } from "@/lib/fabric-lay";
 
 /** วัสดุของผิวในภาพ 3D: rough 0..1 · metal 0..1 · bright = คูณสี (1 = เดิม) */
-export type Mat3d = { rough: number; metal: number; bright: number };
+export type Mat3d = { rough: number; metal: number; bright: number; /** ลายผิว (นูน/ทอ) ของชิ้นสีพื้น — วาดใน components/fabric-lay/surface-tex */ surface?: SurfaceKey };
 export const DEFAULT_MAT: Mat3d = { rough: 0.82, metal: 0, bright: 1 };
 /** กลุ่มวัสดุ → วัสดุ 3D · ความเงา (ตั้งเอง หรือตามผิว) 0 = ด้านสุด 100 = เงาสุด · ความสว่าง -50..50 = คูณสี 0.5..1.5 */
 export function look3dMat(l: Look3d | null | undefined): Mat3d {
   if (!l) return DEFAULT_MAT;
-  const fin = FINISHES_3D.find((f) => f.key === l.finish);
-  const gloss = l.gloss ?? fin?.gloss ?? 18;
-  return { rough: Math.round((1 - 0.85 * (gloss / 100)) * 100) / 100, metal: 0, bright: 1 + (l.bright ?? 0) / 100 };
+  const gloss = lookGloss(l);
+  return { rough: Math.round((1 - 0.85 * (gloss / 100)) * 100) / 100, metal: 0, bright: 1 + (l.bright ?? 0) / 100, ...(l.mat && l.tex ? { surface: l.tex } : {}) };
+}
+/** ความเงาที่ใช้จริง: ตั้งเอง → ตามลายผิว → ตามผิวเดิม → ผ้าทั่วไป 18 */
+export function lookGloss(l: Look3d | null | undefined): number {
+  const tex = MATERIALS_3D.find((m) => m.key === l?.mat)?.tex.find((x) => x.key === l?.tex);
+  return l?.gloss ?? tex?.gloss ?? FINISHES_3D.find((f) => f.key === l?.finish)?.gloss ?? 18;
 }
 /** ผิวอะไหล่ → วัสดุ 3D (โลหะ) · รมดำ = สีเข้มลง */
 export function hwMat(f: HwFinish | null | undefined): Mat3d {

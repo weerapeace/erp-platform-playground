@@ -109,7 +109,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
     // ด้านในกล่อง = ผ้าซับที่ประกบชิ้นนี้ (หรือชิ้นซับส่วนเดียวกัน)
     const lp = showLining && g.piece ? pieces.find((q) => isLining(q) && q.attach?.to === g.piece!.id && q.attach.how === "backs") ?? pieces.find((q) => isLining(q) && q.part === g.piece!.part) ?? null : null;
     const li = lp ? await look(lp, Math.min(g.copy, lp.count - 1)) : null;
-    const inner = li && (li.tex || li.color) ? { tex: li.tex ?? null, color: li.color ?? null } : undefined;
+    const inner = li && (li.tex || li.color) ? { tex: li.tex ?? null, color: li.color ?? null, ...(li.mat ? { mat: li.mat } : {}) } : undefined;
     parts.push({ key: g.key, pos: g.pos, uv: g.uv, idx: g.idx, rot, inner, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : g.key.startsWith("handle") ? hardware ?? "#6b4a2e" : GREY), ...(l.mat ? { mat: l.mat } : {}), hot: hot === g.key || (!!hot && g.piece?.id === hot), ...(g.piece ? { piece: g.piece.id, copy: g.copy, label: g.piece.name } : {}) });
   }
   return { parts, real: false };

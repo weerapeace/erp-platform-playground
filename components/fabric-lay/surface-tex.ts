@@ -1,0 +1,112 @@
+/**
+ * 🧵 ลายผิววัสดุ (หนัง · แคนวาส · ไนลอน · PU) วาดเองในเครื่อง ไม่มีไฟล์รูป — ใช้ที่: กระเป๋า 3D (bag-3d) + รูปตัวอย่างในตัวเลือกวัสดุ (material-panel)
+ *   แต่ละลาย = ความสูง 0..1 ในช่อง 256×256 ที่ต่อกันได้ไม่มีรอย → นูน (bump) + เงาในร่อง (shade คูณสีชิ้น)
+ *   cm = ความกว้างจริงของ 1 ช่อง (ซม.) · ขยายจากของจริงเล็กน้อยให้เห็นลายบนจอ
+ */
+import type { SurfaceKey } from "@/lib/fabric-lay";
+
+const N = 256;
+type Def = { cm: number; /** ความสูงของลาย (ซม.) */ bump: number; /** ร่องเข้มลงเท่าไร 0..1 */ shade: number; h: (u: number, v: number) => number };
+
+const TAU = Math.PI * 2;
+const mod = (a: number, n: number) => ((a % n) + n) % n;
+/** สุ่มคงที่ (ลายเหมือนเดิมทุกครั้ง) */
+const rnd = (x: number, y: number, s: number) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+/** ลายเม็ด: ระยะจากขอบเซลล์ (Worley F2−F1) · g = จำนวนเซลล์ต่อช่อง ต่อกันได้ */
+const pebble = (g: number) => (u: number, v: number) => {
+  const x = u * g, y = v * g, ix = Math.floor(x), iy = Math.floor(y);
+  let a = 9, b = 9;
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const cx = mod(ix + i, g), cy = mod(iy + j, g);
+    const d = Math.hypot(ix + i + 0.15 + 0.7 * rnd(cx, cy, 1) - x, iy + j + 0.15 + 0.7 * rnd(cx, cy, 2) - y);
+    if (d < a) { b = a; a = d; } else if (d < b) b = d;
+  }
+  return Math.sqrt(Math.min(1, (b - a) / 0.45));
+};
+/** คลื่นนุ่มสุ่ม (ผิวเรียบแต่ไม่แบนสนิท) */
+const soft = (g: number) => (u: number, v: number) => {
+  const x = u * g, y = v * g, ix = Math.floor(x), iy = Math.floor(y), s = (t: number) => t * t * (3 - 2 * t), fx = s(x - ix), fy = s(y - iy);
+  const q = (i: number, j: number) => rnd(mod(ix + i, g), mod(iy + j, g), 3);
+  return (q(0, 0) * (1 - fx) + q(1, 0) * fx) * (1 - fy) + (q(0, 1) * (1 - fx) + q(1, 1) * fx) * fy;
+};
+/** ทอขัด: เส้นยืน/พุ่งสลับบนล่าง · n = เส้นต่อช่อง (เลขคู่) */
+const weave = (n: number) => (u: number, v: number) => {
+  const x = u * n, y = v * n, over = (Math.floor(x) + Math.floor(y)) % 2 === 0;
+  const a = Math.sin(Math.PI * (x % 1)), b = Math.sin(Math.PI * (y % 1));
+  return over ? a * (0.55 + 0.45 * b) : b * (0.55 + 0.45 * a);
+};
+const line = (p: number, w: number) => { const d = Math.abs(mod(p, 1) - 0.5) * 2; return Math.max(0, 1 - (1 - d) / w); };   // สันที่ขอบช่อง
+
+const DEFS: Record<SurfaceKey, Def | null> = {
+  "leather-grain": { cm: 5, bump: 0.05, shade: 0.34, h: pebble(14) },
+  "leather-smooth": { cm: 4, bump: 0.008, shade: 0.06, h: soft(32) },
+  "canvas-coarse": { cm: 4, bump: 0.05, shade: 0.42, h: weave(16) },
+  "canvas-fine": { cm: 4, bump: 0.025, shade: 0.3, h: weave(32) },
+  "nylon-twill": { cm: 3, bump: 0.025, shade: 0.28, h: (u, v) => 0.5 + 0.5 * Math.sin(TAU * (12 * u + 12 * v)) },
+  "nylon-ripstop": { cm: 3, bump: 0.03, shade: 0.24, h: (u, v) => Math.max(0.35 * weave(48)(u, v), line(u * 4, 0.16), line(v * 4, 0.16)) },
+  "pu-smooth": null,
+  "pu-cross": { cm: 3, bump: 0.035, shade: 0.3, h: (u, v) => Math.pow(Math.max(Math.abs(Math.sin(Math.PI * (9 * u + 9 * v))), Math.abs(Math.sin(Math.PI * (9 * u - 9 * v)))), 3) },
+};
+
+export type Surface = { bump: HTMLCanvasElement; shade: HTMLCanvasElement; cm: number; height: number };
+const cache = new Map<SurfaceKey, Surface | null>();
+/** ลายผิวพร้อมใช้ · null = ผิวเรียบสนิท (PU เรียบเงา) */
+export function surfaceOf(key: SurfaceKey): Surface | null {
+  const hit = cache.get(key); if (hit !== undefined) return hit;
+  const d = DEFS[key] ?? null;
+  let out: Surface | null = null;
+  if (d) {
+    const mk = () => { const c = document.createElement("canvas"); c.width = N; c.height = N; return c; };
+    const bump = mk(), shade = mk(), bx = bump.getContext("2d")!, sx = shade.getContext("2d")!;
+    const bi = bx.createImageData(N, N), si = sx.createImageData(N, N);
+    for (let y = 0, k = 0; y < N; y++) for (let x = 0; x < N; x++, k += 4) {
+      const h = Math.min(1, Math.max(0, d.h((x + 0.5) / N, (y + 0.5) / N)));
+      const b = Math.round(h * 255), s = Math.round(255 * (1 - d.shade * (1 - h)));
+      bi.data[k] = bi.data[k + 1] = bi.data[k + 2] = b; si.data[k] = si.data[k + 1] = si.data[k + 2] = s;
+      bi.data[k + 3] = si.data[k + 3] = 255;
+    }
+    bx.putImageData(bi, 0, 0); sx.putImageData(si, 0, 0);
+    out = { bump, shade, cm: d.cm, height: d.bump };
+  }
+  cache.set(key, out);
+  return out;
+}
+
+/** ตัวคูณ uv ของผิวชิ้นนี้ → 1 หน่วย = 1 ช่องลาย (ขนาดจริงเท่ากันทุกชิ้น) · uv ของโมเดล = 0..1 ต่อชิ้น จึงวัดจากระยะจริงบนผิว */
+export function surfaceScale(pos: ArrayLike<number>, uv: ArrayLike<number>, idx: ArrayLike<number>, cm: number): [number, number] {
+  let su = 0, sv = 0, wt = 0;
+  const step = Math.max(1, Math.floor(idx.length / 3 / 800)) * 3;   // สุ่มพอ ไม่ต้องทุกสามเหลี่ยม
+  for (let t = 0; t + 2 < idx.length; t += step) {
+    const a = idx[t], b = idx[t + 1], c = idx[t + 2];
+    const e = (q: number, k: number) => pos[q * 3 + k] - pos[a * 3 + k];
+    const u1 = uv[b * 2] - uv[a * 2], v1 = uv[b * 2 + 1] - uv[a * 2 + 1], u2 = uv[c * 2] - uv[a * 2], v2 = uv[c * 2 + 1] - uv[a * 2 + 1];
+    const det = u1 * v2 - u2 * v1; if (Math.abs(det) < 1e-10) continue;
+    const w = Math.abs(det);
+    const du = Math.hypot(...[0, 1, 2].map((k) => (v2 * e(b, k) - v1 * e(c, k)) / det)), dv = Math.hypot(...[0, 1, 2].map((k) => (u1 * e(c, k) - u2 * e(b, k)) / det));
+    if (!Number.isFinite(du) || !Number.isFinite(dv)) continue;
+    su += du * w; sv += dv * w; wt += w;
+  }
+  return wt ? [su / wt / cm, sv / wt / cm] : [1, 1];
+}
+
+const thumbs = new Map<string, string>();
+/** รูปตัวอย่างลายผิว (ใช้เป็นพื้นหลังปุ่ม) ทาสีที่กำลังใช้ */
+export function surfaceThumb(key: SurfaceKey, color: string, gloss: number): string {
+  const id = `${key}|${color}`; const hit = thumbs.get(id); if (hit) return hit;
+  const c = document.createElement("canvas"); c.width = 160; c.height = 100;
+  const x = c.getContext("2d")!; x.fillStyle = color; x.fillRect(0, 0, 160, 100);
+  const s = surfaceOf(key);
+  if (s) {
+    // ดำสนิทมองไม่เห็นร่อง → เติมแสงบนสันเบา ๆ ก่อนลงเงา
+    x.globalCompositeOperation = "screen"; x.globalAlpha = 0.16; x.drawImage(s.bump, 0, 0);
+    x.globalCompositeOperation = "multiply"; x.globalAlpha = 1; x.drawImage(s.shade, 0, 0);
+  }
+  x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  const g = x.createLinearGradient(0, 0, 160, 100), a = 0.08 + (gloss / 100) * 0.5;
+  g.addColorStop(0.15, "rgba(255,255,255,0)"); g.addColorStop(0.35, `rgba(255,255,255,${a.toFixed(2)})`); g.addColorStop(0.55, "rgba(255,255,255,0)");
+  x.fillStyle = g; x.fillRect(0, 0, 160, 100);
+  const out = c.toDataURL("image/png");
+  if (thumbs.size > 200) thumbs.clear();
+  thumbs.set(id, out);
+  return out;
+}

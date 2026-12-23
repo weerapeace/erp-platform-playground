@@ -1,13 +1,13 @@
 /**
  * ✂️ โหมดลูกค้า — แผนวางของลูกค้า
- * GET  ?trash=1 → แผนของลิงก์นี้ (+ ชื่อ/รูปผ้า)     POST { name, fabric_id, bags? } → สร้างแผน (ผ้าต้องเป็นของลิงก์นี้ · แบบกระเป๋าต้องอยู่ในที่เปิดให้)
+ * GET  ?trash=1 → แผนของลิงก์นี้ (+ ชื่อ/รูปผ้า)     POST { name? | auto_name: "th"|"en", fabric_id, bags? } → สร้างแผน (ผ้าต้องเป็นของลิงก์นี้ · แบบกระเป๋าต้องอยู่ในที่เปิดให้)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
 import { PLAN_EVENT, customerActor, notifyStaff } from "@/lib/fabric-lay-customer-server";
-import { FABRICS, PLANS, auditSummary, knownDbError } from "@/app/api/fabric-lay/_shared";
+import { FABRICS, PLANS, auditSummary, knownDbError, planAutoName } from "@/app/api/fabric-lay/_shared";
 import { layBad, needLogin, requireLink, type LayCtx } from "../_ctx";
 import { patternsAllowed, pickCustomerPlan } from "./_own";
 
@@ -40,6 +40,8 @@ export async function POST(request: NextRequest, ctx: LayCtx): Promise<NextRespo
   const fab = fabRow && (fabRow.customer_link_id === link.id || link.fabric_ids?.includes(fid)) ? fabRow : null;
   if (!fab) return layBad("เลือกผ้าจากอัลบั้มของคุณก่อน");
   if (!fab.image_key || !fab.width_cm) return layBad("ผ้านี้ยังไม่มีรูป/ขนาด — แก้ผ้าก่อน");
+  // ไม่ส่งชื่อ = "แผน 1, 2, 3 …" นับเฉพาะแผนของลิงก์นี้ (รวมในถังขยะ)
+  if (!String(input.name ?? "").trim()) input.name = await planAutoName(admin, link.id, body.auto_name);
   const v = PLANS.clean(input, false, null);
   if (!v.ok) return layBad(v.error);
   const { data, error } = await admin.from(PLANS.table).insert({ ...v.patch, customer_link_id: link.id, is_active: true }).select("*").single();

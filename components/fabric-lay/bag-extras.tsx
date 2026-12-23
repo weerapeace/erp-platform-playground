@@ -11,24 +11,19 @@ import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useFileDrop } from "@/components/file-drop";
 import { MAX_RESULTS, fillOf, hardwareOf, newId, type LayBag, type LayFill, type LayGroup, type LayHardware, type LayPiece, type LayResult } from "@/lib/fabric-lay";
-import { ColorInput } from "@/components/color-picker";
 import { FillEditor, HardwareEditor, useColorNames } from "./fill-editor";
 import { imgUrl } from "./shared";
+import { BagMaterials } from "./material-panel";
+import { CustomerHardwarePicker } from "./customer-panels";
 
-export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose, onChange, onEyedrop, noMaterial }: {
+export function BagStyleModal({ mesh, bag, pieces, defaults, groups, open, ro, onClose, onChange, onEyedrop, noMaterial }: {
+  /** กลุ่มที่โมเดล 3D ใช้ */ mesh: Set<string>;
   /** โหมดลูกค้า: ไม่มีช่องเลือกวัตถุดิบ (คลังวัตถุดิบของบริษัท) */ noMaterial?: boolean;
   bag: LayBag | null; pieces: LayPiece[]; defaults: { hardware?: LayHardware | null } | null | undefined; groups: LayGroup[]; open: boolean; ro: boolean;
   onClose: () => void; onChange: (patch: Partial<LayBag>) => void; onEyedrop: (pieceId: string) => void;
 }) {
-  const { name, swatches } = useColorNames();
   const t = useT();
   if (!bag) return null;
-  /** เปลี่ยนสีทั้งกลุ่มเฉพาะใบนี้ (ข้อ 2) */
-  const setGroup = (key: string, color: string | null) => {
-    const gs = { ...(bag.groups ?? {}) };
-    if (color) { const n = name(color); gs[key] = { ...(gs[key] ?? {}), color, th: n.th || undefined, en: n.en || undefined }; } else delete gs[key];
-    onChange({ groups: Object.keys(gs).length ? gs : undefined });
-  };
   const setFill = (pid: string, f: LayFill | null) => {
     const fills = { ...(bag.fills ?? {}) };
     if (f) fills[pid] = f; else delete fills[pid];
@@ -40,40 +35,23 @@ export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose
       description={t("ค่าเริ่มมาจากแบบตัด · เปลี่ยนที่นี่ = เฉพาะใบนี้ · ชิ้นสีพื้นไม่ต้องวางบนผ้า", "Defaults come from the pattern · changes here apply to this bag only · plain-colour pieces aren't placed on the fabric")}
       footer={<div className="flex w-full justify-end"><button type="button" onClick={onClose} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700">{t("เสร็จ", "Done")}</button></div>}>
       <div className="space-y-3 text-sm">
-        {groups.length > 0 && (
-          <div>
-            <div className="mb-1 text-xs font-medium text-slate-600">{t("กลุ่มวัสดุ — เปลี่ยนสีทั้งกลุ่มเฉพาะใบนี้", "Material groups — recolour a whole group for this bag")}</div>
-            <div className="space-y-1">
-              {groups.map((g) => {
-                const ov = bag.groups?.[g.key], v = ov ?? g;
-                const n = pieces.filter((p) => { const f = bag.fills?.[p.id] ?? p.fill; return f?.kind === "group" && f.group === g.key; }).length;
-                return (
-                  <div key={g.key} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-2 py-1 text-xs">
-                    <span className={ro ? "pointer-events-none" : ""}><ColorInput value={v.color} onChange={(c) => /^#[0-9a-f]{6}$/i.test(c) && setGroup(g.key, c.toLowerCase())} swatches={swatches} allowText={false} /></span>
-                    <b>{g.name}</b><span className="text-slate-500">{t("สี", "colour ")}{v.th ?? ""}{v.material ? ` · ${v.material.name}` : ""} · {n} {t("ชิ้น", "pcs")}</span>
-                    {ov ? (!ro && <button type="button" onClick={() => setGroup(g.key, null)} className="text-[11px] text-indigo-600 hover:underline">{t("กลับไปตามแบบตัด", "Back to pattern default")}</button>) : <span className="text-[11px] text-slate-400">{t("ตามแบบตัด", "Pattern default")}</span>}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <BagMaterials bag={bag} pieces={pieces} groups={groups} defaults={defaults} mesh={mesh} ro={ro} onChange={(p) => onChange(p)}
+          hardware={noMaterial ? <CustomerHardwarePicker value={hw} ro={ro} onChange={(h) => onChange({ hardware: h })} /> : <HardwareEditor value={hw} ro={ro} inherited={!bag.hardware} onChange={(h) => onChange({ hardware: h ?? undefined })} />} />
+        <div className="text-xs font-medium text-slate-600">{t("ทีละชิ้น", "Piece by piece")}</div>
         <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {pieces.map((p) => {
             const own = bag.fills?.[p.id];
             return (
               <div key={p.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
                 <span className="w-28 shrink-0 truncate text-xs font-medium" title={p.name}>{p.name}{p.count > 1 ? ` ×${p.count}` : ""}</span>
-                <FillEditor value={(() => { const raw = own ?? p.fill; return raw?.kind === "group" ? fillOf(bag, p, groups) : raw ?? { kind: "fabric" as const }; })()} groups={groups} ro={ro} compact inherited={!own} onChange={(f) => setFill(p.id, f)} onEyedrop={() => onEyedrop(p.id)} noMaterial={noMaterial} />
+                <FillEditor value={(() => { const f = fillOf(bag, p, groups); if (f.kind !== "plain") return { kind: "fabric" as const }; const { group: _g, ...rest } = f; return rest; })()} ro={ro} compact inherited={!own} onChange={(f) => setFill(p.id, f)} onEyedrop={() => onEyedrop(p.id)} noMaterial={noMaterial} />
                 {own && !ro && <button type="button" onClick={() => setFill(p.id, null)} className="text-[11px] text-indigo-600 hover:underline">{t("กลับไปตามแบบตัด", "Back to pattern default")}</button>}
               </div>
             );
           })}
         </div>
         <div>
-          <div className="mb-1 text-xs font-medium text-slate-600">{t("สีอะไหล่ (หัวซิป · ห่วง · ตัวล็อก)", "Hardware colour (zip pulls · rings · clasps)")}</div>
-          <HardwareEditor value={hw} ro={ro} inherited={!bag.hardware} onChange={(h) => onChange({ hardware: h ?? undefined })} />
-          {bag.hardware && !ro && <button type="button" onClick={() => onChange({ hardware: undefined })} className="mt-1 text-[11px] text-indigo-600 hover:underline">{t("กลับไปตามแบบตัด", "Back to pattern default")}</button>}
+          {bag.hardware && !ro && <button type="button" onClick={() => onChange({ hardware: undefined })} className="mt-1 text-[11px] text-indigo-600 hover:underline">{t("อะไหล่กลับไปตามแบบตัด", "Hardware back to pattern default")}</button>}
           <div className="mb-1 mt-3 text-xs font-medium text-slate-600">{t("สีเพ้นท์ขอบ (ทาขอบหนัง / ขอบชิ้น)", "Edge paint colour")}</div>
           <HardwareEditor value={bag.edge ?? null} ro={ro} set="edge" fallbackEn="edge paint" onChange={(h) => onChange({ edge: h ?? undefined })} />
         </div>

@@ -12,7 +12,7 @@ import { ConfirmDialog } from "@/components/modal";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { FABRIC_SIZES, fabricLeftPct, fabricSize, type FabricSize } from "@/lib/fabric-lay";
 import { FabricModal } from "./fabric-modal";
-import { NewPlanModal } from "./plan-list";
+import { NewPlanModal } from "./new-plan-modal";
 import { FromCustomerBadge } from "./customer-links";
 import { API, api, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow } from "./shared";
 
@@ -144,7 +144,7 @@ export function FabricAlbum({ onPick }: { onPick?: (f: FabricRow) => void }) {
 
       <FabricModal open={edit !== null} fabric={edit === "new" ? null : edit} onClose={() => setEdit(null)}
         onSaved={(f) => { setEdit(null); setRows((c) => { if (!c) return c; const i = c.findIndex((x) => x.id === f.id); return i >= 0 ? c.map((x) => (x.id === f.id ? f : x)) : [f, ...c]; }); }} />
-      <NewPlanModal open={!!planFor} fabric={planFor} onClose={() => setPlanFor(null)} onCreated={(id) => router.push(`/master/fabric-lay/plans/${id}`)} />
+      <NewPlanModal base={API} customer={false} open={!!planFor} fabric={planFor} onClose={() => setPlanFor(null)} onAddFabric={() => setPlanFor(null)} onCreated={(id) => router.push(`/master/fabric-lay/plans/${id}?new=1`)} />
       <ConfirmDialog open={!!hardDel} onClose={() => setHardDel(null)} onConfirm={() => void destroy()} variant="danger"
         title="ลบผ้านี้ถาวร?" message={<>ลบ <b>{hardDel?.code} {hardDel?.name}</b> ถาวร กู้คืนไม่ได้ — พิมพ์รหัสผ้าเพื่อยืนยัน</>} confirmText="ลบถาวร" requireTyped={hardDel?.code} />
     </div>

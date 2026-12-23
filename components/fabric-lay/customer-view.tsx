@@ -12,10 +12,11 @@ import { Icon } from "@/components/icon";
 import { LangToggle, useT } from "@/components/i18n";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { ERPModal } from "@/components/modal";
-import { BAG_COLORS, FABRIC_TONES, MAX_BAGS, fabricTone, newId, sizeTabs, type FabricTone, type LayBag, type LayHardware, type LaySize } from "@/lib/fabric-lay";
+import { FABRIC_TONES, fabricTone, type FabricTone } from "@/lib/fabric-lay";
 import { FabricModal } from "./fabric-modal";
 import { PlanEditor } from "./plan-editor";
-import { HardwareEditor, avgImageColor } from "./fill-editor";
+import { avgImageColor } from "./fill-editor";
+import { NewPlanModal } from "./new-plan-modal";
 import { CustomerGate, type OutInfo } from "./customer-gate";
 import type { TourPage } from "@/lib/fabric-lay-customer";
 import { api, bagImgUrl, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow, type PlanRow } from "./shared";
@@ -114,22 +115,6 @@ function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () =
   );
 }
 
-const STEPS = [
-  { th: "เลือกผ้า", en: "Fabric" }, { th: "เลือกกระเป๋า", en: "Bags" }, { th: "จัดวาง", en: "Layout" },
-];
-function StepDots({ at }: { at: number }) {
-  const t = useT();
-  return (
-    <span className="inline-flex items-center gap-1">
-      {STEPS.map((s, i) => (
-        <span key={i} className="inline-flex items-center gap-1">
-          {i > 0 && <span className="h-px w-3 bg-current opacity-30" />}
-          <span className={`inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[11px] ${i + 1 === at ? "bg-indigo-600 font-semibold text-white" : i + 1 < at ? "bg-emerald-100 text-emerald-800" : "bg-white text-slate-500 ring-1 ring-slate-200"}`}>{i + 1 < at ? <Icon value="i:check" size={11} /> : i + 1} <span className="hidden sm:inline">{t(s.th, s.en)}</span></span>
-        </span>
-      ))}
-    </span>
-  );
-}
 
 /** ป๊อปสอนใช้ครั้งแรก (จำในเครื่อง · เปิดใหม่ได้จากปุ่ม "วิธีใช้") — ขนาดปกติ ไม่เต็มจอ
  *  หน้า/ข้อความ/รูป ตั้งที่แท็บลิงก์ลูกค้า → รูปวิธีใช้ (ยังไม่อัปรูป = กรอบบอกว่าต้องใช้รูปอะไร) */
@@ -317,7 +302,7 @@ function CustomerAlbum({ base, onExpired, onOpen, onPlans }: { base: string; onE
           ))}
         </div>
       </ERPModal>
-      <PlanWizard open={!!wizFabric} fabric0={wizFabric} base={base} onClose={() => setWizFabric(null)} onAddFabric={() => setWizFabric(null)}
+      <NewPlanModal customer open={!!wizFabric} fabric={wizFabric} base={base} onClose={() => setWizFabric(null)} onAddFabric={() => setWizFabric(null)}
         onCreated={(id) => { setWizFabric(null); onOpen(id, true); }} />
     </div>
   );
@@ -393,110 +378,8 @@ function CustomerPlans({ base, onExpired, onOpen, onAddFabric }: { base: string;
               </div>
             ))}
           </div>}
-      <PlanWizard open={wizard} base={base} onClose={() => setWizard(false)} onAddFabric={() => { setWizard(false); onAddFabric(); }}
+      <NewPlanModal customer open={wizard} base={base} onClose={() => setWizard(false)} onAddFabric={() => { setWizard(false); onAddFabric(); }}
         onCreated={(id) => { setWizard(false); onOpen(id, true); }} />
     </div>
-  );
-}
-
-type PatternLite = { id: string; code: string; name: string; bag_image: string | null; piece_count: number; sizes: LaySize[] | null };
-/** ตัวช่วยสร้างแผน: ขั้น 1 เลือกผ้า → ขั้น 2 เลือกกระเป๋า + จำนวน + สีอะไหล่ → สร้าง (ขั้น 3 จัดวางให้เองในกระดาน · ขั้น 4 ให้ AI) */
-function PlanWizard({ open, base, onClose, onCreated, onAddFabric, fabric0 }: { open: boolean; base: string; onClose: () => void; onCreated: (id: string) => void; onAddFabric: () => void; /** กดรูปผ้าในอัลบั้มมา = เริ่มขั้น 2 เลย */ fabric0?: FabricRow | null }) {
-  const t = useT();
-  const toast = useToast();
-  const [step, setStep] = useState(1);
-  const [fabrics, setFabrics] = useState<FabricRow[] | null>(null);
-  const [pats, setPats] = useState<PatternLite[] | null>(null);
-  const [fabric, setFabric] = useState<FabricRow | null>(null);
-  const [qty, setQty] = useState<Record<string, number>>({});
-  const [hw, setHw] = useState<LayHardware | null>(null);
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    setStep(fabric0 ? 2 : 1); setFabric(fabric0 ?? null); setQty({}); setHw(null); setName(fabric0 ? `${t("แผน", "Plan")} ${fabric0.name}` : ""); setFabrics(null); setPats(null);
-    void api<FabricRow[]>(`${base}/fabrics`).then(setFabrics, () => setFabrics([]));
-    void api<PatternLite[]>(`${base}/patterns`).then(setPats, () => setPats([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, base]);
-  const lines = (pats ?? []).flatMap((p) => sizeTabs(p.sizes).map((sz) => ({ p, size: sz.key, k: `${p.id}|${sz.key}`, label: (p.sizes?.length ?? 0) > 1 ? sz.label : null })));
-  const total = Object.values(qty).reduce((a, b) => a + b, 0);
-  const bump = (k: string, d: number) => setQty((m) => ({ ...m, [k]: Math.max(0, Math.min(MAX_BAGS, (m[k] ?? 0) + d)) }));
-  const ready = (f: FabricRow) => !!f.image_key && !!f.width_cm;
-
-  const create = async () => {
-    if (!fabric || !total) return;
-    setBusy(true);
-    try {
-      const bags: LayBag[] = [];
-      for (const l of lines) for (let n = 0; n < (qty[l.k] ?? 0) && bags.length < MAX_BAGS; n++) {
-        const b: LayBag = { key: newId("b"), pattern_id: l.p.id, label: `${t("ใบที่", "Bag")} ${bags.length + 1}${l.label ? ` · ${l.label}` : ""}`, color: BAG_COLORS[bags.length % BAG_COLORS.length] };
-        if (l.size) b.size = l.size;
-        if (hw) b.hardware = hw;
-        bags.push(b);
-      }
-      const plan = await api<{ id: string }>(`${base}/plans`, { json: { name: name.trim() || `${t("แผน", "Plan")} ${fabric.name}`, fabric_id: fabric.id, bags } });
-      onCreated(plan.id);
-    } catch (e) { toast.error(e instanceof Error ? e.message : t("สร้างแผนไม่สำเร็จ", "Failed to create the plan")); }
-    setBusy(false);
-  };
-
-  return (
-    <ERPModal open={open} onClose={onClose} size="lg" defaultExpanded={false} loading={busy} hasUnsavedChanges={!!fabric || total > 0} title={t("สร้างแผนใหม่", "New plan")}
-      footer={<div className="flex w-full items-center justify-between gap-2">
-        <StepDots at={step} />
-        <span className="flex gap-2">
-          {step === 2 && <button type="button" onClick={() => setStep(1)} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100">{t("ย้อน", "Back")}</button>}
-          {step === 1
-            ? <button type="button" disabled={!fabric} onClick={() => { setStep(2); if (fabric && !name) setName(`${t("แผน", "Plan")} ${fabric.name}`); }} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{t("ถัดไป", "Next")}</button>
-            : <button type="button" disabled={!total || busy} onClick={() => void create()} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{t(`สร้าง + จัดวางให้ (${total} ใบ)`, `Create + lay out (${total})`)}</button>}
-        </span>
-      </div>}>
-      {step === 1 ? (
-        <div className="space-y-2">
-          <p className="text-sm text-slate-600">{t("ขั้น 1 — เลือกผ้าที่จะใช้", "Step 1 — choose the fabric")}</p>
-          {fabrics === null ? <LoadingState />
-            : fabrics.length === 0 ? <EmptyState title={t("ยังไม่มีผ้าในอัลบั้ม", "No fabrics yet")} hint={t("เพิ่มผ้าก่อน แล้วค่อยกลับมาสร้างแผน", "Add a fabric first, then come back")} action={{ label: t("ไปเพิ่มผ้า", "Add fabric"), onClick: onAddFabric }} />
-            : <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-                {fabrics.map((f) => (
-                  <button key={f.id} type="button" disabled={!ready(f)} onClick={() => setFabric(f)} className={`overflow-hidden rounded-xl border-2 text-left disabled:opacity-50 ${fabric?.id === f.id ? "border-indigo-600" : "border-transparent ring-1 ring-slate-200"}`}>
-                    <div className="aspect-square bg-slate-100">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      {f.image_key && <img src={imgUrl(f.image_key, 400) ?? ""} alt="" className="h-full w-full object-cover" loading="lazy" />}
-                    </div>
-                    <div className="p-1.5"><div className="truncate text-xs font-medium">{f.name}</div><div className="text-[11px] text-slate-500">{ready(f) ? sizeText(f.width_cm, f.height_cm) : t("ยังไม่ใส่ขนาด", "No size yet")}</div></div>
-                  </button>
-                ))}
-              </div>}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <p className="text-sm text-slate-600">{t("ขั้น 2 — เลือกแบบกระเป๋าและจำนวนใบ (ผ้า: ", "Step 2 — choose bag styles and how many (fabric: ")}<b>{fabric?.name}</b>)</p>
-          {pats === null ? <LoadingState />
-            : !lines.length ? <EmptyState title={t("ยังไม่มีแบบกระเป๋าให้เลือก", "No bag styles available yet")} hint={t("ทักพนักงานทาง LINE ให้เปิดแบบกระเป๋าให้", "Ask our staff on LINE to add bag styles")} />
-            : <div className="grid gap-2 sm:grid-cols-2">
-                {lines.map(({ p, k, label }) => (
-                  <div key={k} className={`flex items-center gap-2 rounded-xl border p-2 ${(qty[k] ?? 0) > 0 ? "border-indigo-300 bg-indigo-50/40" : "border-slate-200"}`}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    {p.bag_image ? <img src={bagImgUrl(p.bag_image, 160) ?? ""} alt="" className="h-14 w-14 rounded-lg object-cover" /> : <span className="flex h-14 w-14 items-center justify-center rounded-lg bg-slate-100 text-slate-300"><Icon name="bag" /></span>}
-                    <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{p.name}</div>{label && <span className="rounded bg-indigo-50 px-1.5 text-[11px] text-indigo-700">{t("ไซส์", "Size")} {label}</span>}</div>
-                    <div className="flex items-center gap-1">
-                      <button type="button" onClick={() => bump(k, -1)} className="h-8 w-8 rounded-lg border border-slate-200" aria-label={t("ลด", "Less")}>−</button>
-                      <span className="w-6 text-center tabular-nums">{qty[k] ?? 0}</span>
-                      <button type="button" disabled={!p.piece_count || total >= MAX_BAGS} onClick={() => bump(k, 1)} className="h-8 w-8 rounded-lg border border-slate-200 disabled:opacity-40" aria-label={t("เพิ่ม", "More")}>+</button>
-                    </div>
-                  </div>
-                ))}
-              </div>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm"><span className="text-xs text-slate-500">{t("ชื่อแผน", "Plan name")}</span>
-              <input value={name} onChange={(e) => setName(e.target.value.slice(0, 120))} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2" /></label>
-            <div className="text-sm"><span className="text-xs text-slate-500">{t("สีอะไหล่ (ไม่บังคับ · เปลี่ยนทีหลังได้)", "Hardware colour (optional · change later)")}</span>
-              <HardwareEditor value={hw} onChange={setHw} /></div>
-          </div>
-          <p className="text-[11px] text-slate-500">{t("กดสร้างแล้ว ระบบวางชิ้นกระเป๋าบนผ้าให้ทันที (ขั้น 3) · เปลี่ยนสีชิ้น/ผ้าได้ในกระดาน", "After creating, pieces are placed on the fabric for you (step 3) · change piece colours on the board")}</p>
-        </div>
-      )}
-    </ERPModal>
   );
 }

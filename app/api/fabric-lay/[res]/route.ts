@@ -11,7 +11,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
 import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
-import { RESOURCES, PATTERNS, PLANS, UUID, VIEW_PERM, EDIT_PERM, auditSummary, bad, knownDbError } from "../_shared";
+import { RESOURCES, PATTERNS, PLANS, UUID, VIEW_PERM, EDIT_PERM, auditSummary, bad, knownDbError, planAutoName } from "../_shared";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -44,9 +44,10 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   if (!r) return bad("ไม่พบข้อมูล", 404);
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
+  const admin = supabaseAdmin();
+  if (r === PLANS && !String(body.name ?? "").trim()) body.name = await planAutoName(admin, null, body.auto_name);   // "แผน 1, 2, 3 …" ของพนักงาน
   const v = r.clean(body, false, null);
   if (!v.ok) return bad(v.error);
-  const admin = supabaseAdmin();
   const { data, error } = await admin.from(r.table).insert({ ...v.patch, is_active: true }).select("*").single();
   if (error) return bad(knownDbError(error.message) ?? friendlyDbError(error.message));
   await writeAuditFor(request, admin, {

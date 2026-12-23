@@ -287,7 +287,16 @@ export type LayMaterial = { id: string; code: string; name: string; image?: stri
 export type LayFill = { kind: "fabric" } | { kind: "plain"; color: string; th?: string; en?: string; material?: LayMaterial; group?: string; look?: Look3d } | { kind: "group"; group: string };
 /** หน้าตาวัสดุในภาพ 3D (เจ้าของเลือก 2026-12-18): ผิว · ความสว่าง (-50..50) · ความเงา (0..100 · ไม่ตั้ง = ตามผิว) — ตั้งที่กลุ่มวัสดุ */
 export type Finish3d = "matte" | "glossy" | "canvas" | "velvet";
-export type Look3d = { finish?: Finish3d; bright?: number; gloss?: number };
+/** วัสดุของชิ้นสีพื้น + ลายผิว (เจ้าของเลือก 2026-12-22 · แทนการเลือก "กลุ่มวัสดุ") — mat มา = ใช้ mat/tex · finish = ค่าที่แผนเก่าเก็บไว้ (หน้าตาเดิม ไม่มีลายผิว) */
+export type Mat3dKey = "leather" | "canvas" | "nylon" | "pu";
+export type SurfaceKey = "leather-grain" | "leather-smooth" | "canvas-coarse" | "canvas-fine" | "nylon-twill" | "nylon-ripstop" | "pu-smooth" | "pu-cross";
+export type Look3d = { finish?: Finish3d; mat?: Mat3dKey; tex?: SurfaceKey; bright?: number; gloss?: number };
+export const MATERIALS_3D: { key: Mat3dKey; th: string; en: string; tex: { key: SurfaceKey; th: string; en: string; gloss: number }[] }[] = [
+  { key: "leather", th: "หนัง", en: "Leather", tex: [{ key: "leather-grain", th: "ลายเม็ด", en: "Grained", gloss: 40 }, { key: "leather-smooth", th: "เรียบ", en: "Smooth", gloss: 55 }] },
+  { key: "canvas", th: "แคนวาส", en: "Canvas", tex: [{ key: "canvas-coarse", th: "ทอหยาบ", en: "Coarse weave", gloss: 4 }, { key: "canvas-fine", th: "ทอละเอียด", en: "Fine weave", gloss: 8 }] },
+  { key: "nylon", th: "ไนลอน", en: "Nylon", tex: [{ key: "nylon-twill", th: "ทอทแยง", en: "Twill", gloss: 45 }, { key: "nylon-ripstop", th: "ตารางกันขาด", en: "Ripstop", gloss: 50 }] },
+  { key: "pu", th: "PU", en: "PU", tex: [{ key: "pu-smooth", th: "เรียบเงา", en: "Smooth gloss", gloss: 85 }, { key: "pu-cross", th: "ลายไขว้", en: "Crosshatch", gloss: 60 }] },
+];
 export const FINISHES_3D: { key: Finish3d; th: string; en: string; gloss: number }[] = [
   { key: "glossy", th: "หนังเงา", en: "Glossy leather", gloss: 70 },
   { key: "matte", th: "หนังด้าน", en: "Matte leather", gloss: 25 },
@@ -298,7 +307,9 @@ export function cleanLook3d(raw: unknown): Look3d | undefined {
   const o = (raw ?? null) as Record<string, unknown> | null;
   if (!o || typeof o !== "object") return undefined;
   const out: Look3d = {};
-  if (FINISHES_3D.some((f) => f.key === o.finish)) out.finish = o.finish as Finish3d;
+  const mat = MATERIALS_3D.find((m) => m.key === o.mat);
+  if (mat) { out.mat = mat.key; out.tex = (mat.tex.find((x) => x.key === o.tex) ?? mat.tex[0]).key; }
+  else if (FINISHES_3D.some((f) => f.key === o.finish)) out.finish = o.finish as Finish3d;
   const b = Number(o.bright), g = Number(o.gloss);
   if (o.bright != null && Number.isFinite(b)) out.bright = Math.round(Math.max(-50, Math.min(50, b)));
   if (o.gloss != null && Number.isFinite(g)) out.gloss = Math.round(Math.max(0, Math.min(100, g)));
@@ -320,13 +331,18 @@ export const HARDWARE_PRESETS: LayHardware[] = [
   { color: "#8a6d3b", th: "ทองเหลืองรมดำ", en: "antique brass" },
   { color: "#d8a39d", th: "โรสโกลด์", en: "rose gold" },
 ];
-/** สีอะไหล่ที่ "หน้าลูกค้า" เลือกได้ (เจ้าของสั่ง 2026-12-22 · รอบ 6): ทอง · เงินสว่าง · รมดำ — ผิวเลือกได้แค่ เงา / ด้าน
- *  หน้าพนักงานยังใช้ HARDWARE_PRESETS / ตัวเลือกสีเต็มเหมือนเดิม · css = เงาโลหะไล่แสงของวงสี */
-export const CUSTOMER_HW_PRESETS: (LayHardware & { css: string })[] = [
-  { color: "#d4a72c", th: "ทอง", en: "gold", css: "linear-gradient(135deg,#f6e27a,#d4a72c 45%,#8f6b12)" },
-  { color: "#dfe3e7", th: "เงิน", en: "silver", css: "linear-gradient(135deg,#ffffff,#dfe3e7 45%,#9aa1a8)" },
-  { color: "#3d3b38", th: "รมดำ", en: "gunmetal", css: "linear-gradient(135deg,#8a8a8e,#3d3b38 50%,#111111)" },
+/** เฉดทอง · เงิน (เจ้าของเลือก 2026-12-22 แบบ B): กดโลหะ = เฉดแรก แล้วเลือกเฉดได้ · ใช้ทั้งหน้าลูกค้าและพนักงาน · แผนเก่าคงสีเดิม (legacy = สีที่เคยใช้ก่อนมีเฉด) */
+export const HW_SHADES: { metal: "gold" | "silver" | "gunmetal"; th: string; en: string; legacy?: string[]; shades: LayHardware[] }[] = [
+  { metal: "gold", th: "ทอง", en: "Gold", shades: [
+    { color: "#ead9a4", th: "ทองอ่อน", en: "light gold" }, { color: "#dfc07a", th: "แชมเปญ", en: "champagne gold" },
+    { color: "#d4a72c", th: "ทอง", en: "gold" }, { color: "#a97f22", th: "ทองเข้ม", en: "dark gold" } ] },
+  { metal: "silver", th: "เงิน", en: "Silver", legacy: ["#dfe3e7", "#c0c4c8"], shades: [
+    { color: "#eef0f2", th: "เงินสว่าง", en: "bright silver" }, { color: "#c3c8cd", th: "เงินเข้ม", en: "dark silver" } ] },
+  { metal: "gunmetal", th: "รมดำ", en: "Gunmetal", shades: [{ color: "#3d3b38", th: "รมดำ", en: "gunmetal" }] },
 ];
+/** โลหะของสีนี้ (รวมสีที่แผนเก่าใช้) · ไม่ตรงเฉดไหน = null */
+export const hwMetalOf = (color: string | null | undefined) => { const c = (color ?? "").toLowerCase(); return HW_SHADES.find((m) => m.shades.some((s) => s.color === c) || m.legacy?.includes(c)) ?? null; };
+/** หน้าลูกค้า: อะไหล่เลือกได้เฉพาะ HW_SHADES + ผิว เงา/ด้าน (เจ้าของสั่ง 2026-12-22 · รอบ 6) · พนักงานเลือกสีเต็มได้ด้วย */
 export const CUSTOMER_HW_FINISHES: HwFinish[] = ["shiny", "matte"];
 /** สีเพ้นท์ขอบ (ทาขอบหนัง/ขอบชิ้น) — ตั้งต่อกระเป๋า 1 ใบ (เจ้าของขอ 2026-12-10) */
 export const EDGE_PRESETS: LayHardware[] = [
@@ -459,6 +475,7 @@ export function cleanFill(raw: unknown): LayFill | null {
     const img = str(m.image, 600);
     f.material = { id: String(m.id), code: str(m.code, 60), name: str(m.name, 120), ...(img && IMG_KEY.test(img) ? { image: img } : {}) };
   }
+  const look = cleanLook3d(o.look); if (look) f.look = look;   // วัสดุ/ผิวของชิ้น — เดิมหายตอนบันทึก (แก้ 2026-12-22)
   return f;
 }
 export type Print3d = { shots: string[]; size?: "s" | "l"; noShape?: boolean };

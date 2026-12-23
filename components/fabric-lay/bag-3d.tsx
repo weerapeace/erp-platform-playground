@@ -13,6 +13,7 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { loadThree, type Three } from "@/lib/three-loader";
 import { creasedMesh } from "@/lib/mesh-simplify";
+import { surfaceOf, surfaceScale } from "./surface-tex";
 import { BG3D, DEFAULT_LIGHT, DEFAULT_MAT, LIGHT_PRESETS, cleanLight, kelvinRgb, turnUv, type Bg3d, type Light3d, type Mat3d } from "@/lib/fabric-lay-3d";
 
 // ค่าแสงร่วมทุกจอ 3D ในหน้า · จำในเครื่อง
@@ -53,7 +54,7 @@ export type Bag3dPart = {
   /** ชิ้นแบบตัดของผิวนี้ (piece id · ชิ้นที่เท่าไร) — กดบนโมเดลแล้วรู้ว่าชิ้นไหน */ piece?: string; copy?: number;
   /** ผิวในของชิ้น (ชั้นคู่จาก CLO) — ดันลึกนิดเดียว กันผิวซ้อนกะพริบ */ under?: boolean;
   /** โชว์เฉพาะด้านที่ผิวหัน (ผิวคู่ของ CLO: ผิวนอก/ผิวใน ตำแหน่งเดียวกัน) */ oneSide?: boolean;
-  /** ด้านในของผิวนี้ = ผ้าซับ (กล่องอัตโนมัติ) · ไม่มี = เหมือนด้านนอก */ inner?: { tex?: HTMLCanvasElement | null; color?: string | null };
+  /** ด้านในของผิวนี้ = ผ้าซับ (กล่องอัตโนมัติ) · ไม่มี = เหมือนด้านนอก */ inner?: { tex?: HTMLCanvasElement | null; color?: string | null; mat?: Mat3d };
   /** วัสดุ (ผิวเงา/ด้าน · โลหะ · ความสว่าง) · ไม่มี = ผ้าทั่วไป */ mat?: Mat3d;
   /** ชิ้นอะไหล่ ("ไม่ใช่ผ้า") — กดได้ */ hw?: boolean;
   /** ชื่อที่โชว์ตอนชี้เมาส์ */ label?: string;
@@ -402,6 +403,25 @@ export async function snapParts(parts: Bag3dPart[], px = 160): Promise<string | 
   } finally { disposeGroup(g); }
 }
 
+const surfTex = new Map<string, { bumpMap: any; map: any }>();
+/** ลายผิววัสดุของชิ้นสีพื้น → ค่าวัสดุ three (รูปใช้ร่วมทุกชิ้น · ขนาดลายจริงอยู่ที่ uv ของชิ้น) */
+function surfaceProps(T: any, mt: Mat3d | undefined): Record<string, any> {
+  const s = mt?.surface ? surfaceOf(mt.surface) : null; if (!s) return {};
+  let x = surfTex.get(mt!.surface!);
+  if (!x) {
+    const mk = (c: HTMLCanvasElement) => { const q = new T.CanvasTexture(c); q.wrapS = q.wrapT = T.RepeatWrapping; q.anisotropy = 4; return q; };
+    x = { bumpMap: mk(s.bump), map: mk(s.shade) }; surfTex.set(mt!.surface!, x);
+  }
+  return { ...x, bumpScale: s.height };
+}
+/** uv ของชิ้นที่มีลายผิว: 1 หน่วย = 1 ช่องลาย (ขนาดจริงเท่ากันทุกชิ้น) */
+function surfaceUv(p: Bag3dPart, mt: Mat3d | undefined): Float32Array | null {
+  const s = mt?.surface ? surfaceOf(mt.surface) : null; if (!s || p.uv.length * 3 !== p.pos.length * 2) return null;
+  const [ku, kv] = surfaceScale(p.pos, p.uv, p.idx, s.cm), out = new Float32Array(p.uv.length);
+  for (let i = 0; i < out.length; i += 2) { out[i] = p.uv[i] * ku; out[i + 1] = p.uv[i + 1] * kv; }
+  return out;
+}
+
 /** ใส่ชิ้นลงกลุ่ม 3D · คืนวัสดุของชิ้นที่เลือก (กะพริบ) */
 /** moving = ภาพขยับสด (ทิ้งตัว): ทุกชิ้นต้องอ่านตำแหน่งจาก p.pos ตรง ๆ — อะไหล่มุมคมใช้สำเนา จะลอยค้างไม่ตามกระเป๋า */
 function addParts(T: any, g: any, parts: Bag3dPart[], moving = false): any[] {
@@ -423,7 +443,10 @@ function addParts(T: any, g: any, parts: Bag3dPart[], moving = false): any[] {
     const mt: Mat3d = p.mat ?? DEFAULT_MAT;
     const col = map ? new T.Color(0xffffff) : new T.Color(p.color || "#d4d4d8");
     if (mt.bright !== 1) col.multiplyScalar(mt.bright);
-    const mat = new T.MeshStandardMaterial({ map, color: col, roughness: mt.rough, metalness: mt.metal, side: p.oneSide ? T.FrontSide : T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.hw ? { envMap: studioEnv(T), envMapIntensity: 0.9 } : {}), ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
+    // ลายผิว = ชิ้นสีพื้นเท่านั้น (ชิ้นผ้าลายใช้รูปผ้าเอง)
+    const suv = !p.tex && !p.hw ? surfaceUv(p, mt) : null;
+    if (suv) geo.setAttribute("uv", new T.BufferAttribute(suv, 2));
+    const mat = new T.MeshStandardMaterial({ map, ...(suv ? surfaceProps(T, mt) : {}), color: col, roughness: mt.rough, metalness: mt.metal, side: p.oneSide ? T.FrontSide : T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0, ...(p.hw ? { envMap: studioEnv(T), envMapIntensity: 0.9 } : {}), ...(p.under ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 } : {}) });
     const m = new T.Mesh(geo, mat); m.userData.key = p.key; m.castShadow = true;
     if (p.hot) hot.push(mat);
     if (p.inner && p.idx.length >= 3) {
@@ -436,8 +459,14 @@ function addParts(T: any, g: any, parts: Bag3dPart[], moving = false): any[] {
       mat.side = out ? T.FrontSide : T.BackSide;
       let imap = null;
       if (p.inner.tex) { imap = new T.CanvasTexture(p.inner.tex); imap.flipY = false; imap.encoding = T.sRGBEncoding; }
-      const im = new T.MeshStandardMaterial({ map: imap, color: imap ? 0xffffff : new T.Color(p.inner.color || "#efe7d6"), roughness: 0.9, metalness: 0, side: out ? T.BackSide : T.FrontSide });
-      const mi = new T.Mesh(geo, im); mi.userData.key = p.key;
+      const imt = p.inner.tex ? undefined : p.inner.mat, iuv = surfaceUv(p, imt);
+      const icol = imap ? new T.Color(0xffffff) : new T.Color(p.inner.color || "#efe7d6");
+      if (imt && imt.bright !== 1) icol.multiplyScalar(imt.bright);
+      const im = new T.MeshStandardMaterial({ map: imap, ...(iuv ? surfaceProps(T, imt) : {}), color: icol, roughness: imt?.rough ?? 0.9, metalness: 0, side: out ? T.BackSide : T.FrontSide });
+      // ลายผิวด้านในใช้ uv คนละชุดกับด้านนอก
+      let igeo = geo;
+      if (iuv || suv) { igeo = geo.clone(); igeo.setAttribute("uv", new T.BufferAttribute(iuv ?? turnUv(p.uv, p.rot ?? 0, !!p.flip), 2)); }
+      const mi = new T.Mesh(igeo, im); mi.userData.key = p.key;
       g.add(mi);
     }
     g.add(m);

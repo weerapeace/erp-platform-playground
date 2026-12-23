@@ -3,6 +3,7 @@
  */
 import { useEffect } from "react";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { BagView, LayGroup, LayHardware, LayBag, LayCheck, LayItem, LayPiece, LaySettings, LaySize } from "@/lib/fabric-lay";
 import type { Lay3d } from "@/lib/fabric-lay-3d";
@@ -92,7 +93,7 @@ export const bagImgUrl = (v: string | null | undefined, w?: number): string | nu
 export const thaiDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
 
-export const sizeText = (w: number | null | undefined, h: number | null | undefined) => (w && h ? `${Number(w)}×${Number(h)} ซม.` : "ยังไม่ตั้งขนาด");
+export const sizeText = (w: number | null | undefined, h: number | null | undefined) => (w && h ? `${Number(w)}×${Number(h)} ${tr("ซม.", "cm")}` : tr("ยังไม่ตั้งขนาด", "No size yet"));
 
 /** ยังไม่บันทึก → ถามก่อนปิด/รีโหลดเบราว์เซอร์ (แบบเดียวกับหน้าบล็อกพิมพ์) */
 export function useLeaveGuard(dirty: boolean) {

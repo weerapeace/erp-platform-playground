@@ -5,6 +5,8 @@
  *   ลบ = ย้ายเข้าถังขยะ (is_active=false) · ลบถาวรได้เฉพาะในถังขยะ
  */
 import { NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { autoPlanName } from "@/lib/fabric-lay-materials";
 import { cleanBags, cleanChecks, cleanItems, cleanLayPieces, cleanBagViews, cleanGroups, cleanHardware, cleanSettings, cleanSizes, type LayBag, type LaySize } from "@/lib/fabric-lay";
 import { clean3d } from "@/lib/fabric-lay-3d";
 import { MAX_IMPORT_FILES, cleanImportState } from "@/lib/fabric-lay-import";
@@ -185,4 +187,11 @@ export function knownDbError(msg: string): string | null {
   if (/fabric_lay_patterns_sheet_uq/.test(msg)) return "ใบงานนี้มีแบบตัดอยู่แล้ว — เปิดแบบตัดเดิมแทน";
   if (/fabric_lay_plans_fabric_id_fkey/.test(msg)) return "ผ้าผืนนี้ยังมีแผนวางอยู่ — ลบแผนของผ้านี้ถาวรก่อน";
   return null;
+}
+
+/** ชื่อแผนอัตโนมัติ "แผน N" (เจ้าของเลือก 2026-12-22): ลูกค้านับแยกต่อลิงก์ · พนักงาน (linkId = null) นับชุดเดียว · รวมในถังขยะ ไม่ซ้ำเลขเดิม */
+export async function planAutoName(admin: SupabaseClient, linkId: string | null, lang: unknown): Promise<string> {
+  const q = admin.from(PLANS.table).select("name").order("created_at", { ascending: false }).limit(1000);
+  const { data } = await (linkId ? q.eq("customer_link_id", linkId) : q.is("customer_link_id", null));
+  return autoPlanName((data ?? []).map((x) => x.name as string), lang);
 }

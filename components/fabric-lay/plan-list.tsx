@@ -1,6 +1,6 @@
 "use client";
 /**
- * ✂️ แผนวางบนผ้า — รายการแผน (ตารางกลาง DataTable) + ป๊อปสร้างแผนใหม่ (เลือกผ้าจากอัลบั้ม + ชื่อแผน)
+ * ✂️ แผนวางบนผ้า — รายการแผน (ตารางกลาง DataTable) + ป๊อปสร้างแผนใหม่ (new-plan-modal: เลือกผ้า → แตะกระเป๋า = เข้ากระดานเลย)
  *   คอลัมน์ตามดีไซน์ 2026-12-08: รูปผ้า (ชี้=รูปใหญ่) · รหัส · ชื่อแผน (ลิงก์) · ผ้า · กระเป๋า (รูปเล็กต่อใบ) · % ผ้าที่เหลือ · สถานะ · แก้ล่าสุด · จัดการ (เปิด/แก้ชื่อ/ลบ)
  *   ลบ = ถังขยะ (ย้อนกลับได้ทันที) · ถังขยะ: กู้คืน / ลบถาวร (พิมพ์รหัสยืนยัน)
  */
@@ -9,16 +9,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable } from "@/components/data-table";
-import { ConfirmDialog, ERPModal } from "@/components/modal";
+import { ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { HoverImage } from "@/components/hover-image";
 import { placeAll, type LayItem } from "@/lib/fabric-lay";
-import { FabricAlbum } from "./fabric-album";
+import { NewPlanModal } from "./new-plan-modal";
 import { useAsk } from "./ask-modal";
 import { FromCustomerBadge } from "./customer-links";
-import { API, api, bagImgUrl, imgUrl, planHref, sizeText, thaiDate, type FabricRow, type Pattern, type PlanRow } from "./shared";
+import { API, HOME, api, bagImgUrl, imgUrl, planHref, sizeText, thaiDate, type FabricRow, type Pattern, type PlanRow } from "./shared";
 
 /** leftPct = % ผ้าที่เหลือ = พื้นที่ผ้า − ที่ตัดไปแล้ว (แผนที่ตัดแล้ว) − ชิ้นที่วางในแผนนี้ (ถ้ายังไม่ตัด) · null = ผ้ายังไม่ตั้งขนาด */
 type Row = PlanRow & { fabric?: FabricRow; patterns: Record<string, Pattern | undefined>; leftPct: number | null };
@@ -178,60 +178,9 @@ export function PlanList() {
         rowActions={rowActions} onRowClick={trash ? undefined : (r) => router.push(planHref(r.id))}
         pageSize={10} exportFilename="fabric-lay-plans" exportEntityType="fabric_lay_plans" />
       {askNode}
-      <NewPlanModal open={creating} fabric={null} onClose={() => setCreating(false)} onCreated={(id) => router.push(planHref(id))} />
+      <NewPlanModal base={API} customer={false} open={creating} onClose={() => setCreating(false)} onAddFabric={() => { setCreating(false); router.push(HOME); }} onCreated={(id) => router.push(`${planHref(id)}?new=1`)} />
       <ConfirmDialog open={!!hardDel} onClose={() => setHardDel(null)} onConfirm={() => void destroy()} variant="danger"
         title="ลบแผนนี้ถาวร?" message={<>ลบ <b>{hardDel?.code} {hardDel?.name}</b> ถาวร กู้คืนไม่ได้ — พิมพ์รหัสแผนเพื่อยืนยัน</>} confirmText="ลบถาวร" requireTyped={hardDel?.code} />
     </div>
-  );
-}
-
-/** สร้างแผนใหม่ — fabric = เลือกผ้ามาแล้ว (จากการ์ดผ้า) · null = เลือกผ้าจากอัลบั้มในป๊อปนี้ */
-export function NewPlanModal({ open, fabric, onClose, onCreated }: { open: boolean; fabric: FabricRow | null; onClose: () => void; onCreated: (id: string) => void }) {
-  const toast = useToast();
-  const [pick, setPick] = useState<FabricRow | null>(null);
-  const [name, setName] = useState("");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { if (open) { setPick(fabric); setName(fabric ? `แผน ${fabric.name}` : ""); setNote(""); } }, [open, fabric]);
-  const dirty = !!note.trim() || (!!pick && !fabric);
-
-  const create = async () => {
-    if (!pick) { toast.warning("เลือกผ้าก่อน"); return; }
-    if (!pick.image_key || !pick.width_cm) { toast.warning("ผ้านี้ยังไม่ตั้งสเกล — แก้ผ้าในอัลบั้มก่อน"); return; }
-    setBusy(true);
-    try {
-      const p = await api<PlanRow>(`${API}/plans`, { json: { name: name.trim() || `แผน ${pick.name}`, fabric_id: pick.id, bags: [], items: [], note: note.trim() || null } });
-      onCreated(p.id);
-    } catch (e) { toast.error(e instanceof Error ? e.message : "สร้างไม่สำเร็จ"); setBusy(false); }
-  };
-
-  return (
-    <ERPModal open={open} onClose={onClose} title="แผนวางใหม่" size={pick ? "md" : "xl"} loading={busy} hasUnsavedChanges={dirty}
-      footer={<div className="flex w-full justify-end gap-2">
-        <button type="button" onClick={onClose} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100">ยกเลิก</button>
-        <button type="button" disabled={!pick || busy} onClick={() => void create()} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">สร้างแล้วเริ่มวาง</button>
-      </div>}>
-      {pick ? (
-        <div className="space-y-3 text-sm">
-          <div className="flex items-center gap-3 rounded-lg border border-slate-200 p-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            {pick.image_key && <img src={imgUrl(pick.image_key, 200) ?? ""} alt="" className="h-14 w-20 rounded object-cover" />}
-            <div className="min-w-0 flex-1"><div className="font-medium">{pick.name}</div><div className="text-xs text-slate-500">{pick.code} · {sizeText(pick.width_cm, pick.height_cm)}</div>
-              {pick.note && <div className="mt-0.5 line-clamp-2 text-xs text-amber-700"><Icon value="i:notes" size={12} className="mr-0.5 inline" />{pick.note}</div>}</div>
-            {!fabric && <button type="button" onClick={() => setPick(null)} className="h-8 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-100">เปลี่ยนผ้า</button>}
-          </div>
-          <label className="block"><span className="text-xs text-slate-500">ชื่อแผน</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2" /></label>
-          <label className="block"><span className="text-xs text-slate-500">โน้ตแผน (ทำไมวาง / ใช้ทำอะไร)</span>
-            <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 2000))} rows={3} placeholder="เช่น ตัดกระเป๋า KCPB018 ให้ลูกค้า 2 ใบ" className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5" /></label>
-          <p className="text-xs text-slate-500">สร้างแล้วเลือกกระเป๋า (แบบตัดต่อสินค้า) ที่จะตัดจากผ้านี้ได้หลายใบในหน้าวาง · โน้ตแก้ทีหลังได้ที่ “โน้ตแผน” ในหน้าวาง</p>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          <p className="text-sm text-slate-600">เลือกผ้าจากอัลบั้ม</p>
-          <FabricAlbum onPick={(f) => { setPick(f); setName(`แผน ${f.name}`); }} />
-        </div>
-      )}
-    </ERPModal>
   );
 }
