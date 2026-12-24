@@ -53,6 +53,7 @@ import { AutoAlbumSections, AutoAlbumMobileBar, AutoSubChips, SectionHead, apply
 
 // 🗂 Contents — อัลบั้มรูป/วิดีโอจากการถ่าย (ไฟล์ตัวจริงอยู่ Drive) → แตกเป็นโพสต์ในปฏิทิน · โหลดเมื่อเปิดแถบนี้
 // ป๊อปอัปทั้งหมดโหลดตอนเปิดครั้งแรกเท่านั้น (ทุกตัววาดเฉพาะตอนเปิด) — หน้าคลังเปิดเร็วขึ้น (ลดขนาดหน้า 2026-12-11)
+const StickerLibraryModal = nextDynamic(() => import("@/components/sticker-library").then((m) => m.StickerLibraryModal), { ssr: false });
 const TagManagerModal = nextDynamic(() => import("./tag-manager").then((m) => m.TagManagerModal), { ssr: false });
 const ManageMetaModal = nextDynamic(() => import("./manage-modals").then((m) => m.ManageMetaModal), { ssr: false });
 const NewCollectionModal = nextDynamic(() => import("./manage-modals").then((m) => m.NewCollectionModal), { ssr: false });
@@ -94,6 +95,7 @@ export function AssetLibrary() {
   const t = useT();
   const toast = useToast();
   const { can } = useAuth();
+  const [stickersOpen, setStickersOpen] = useState(false);
   const [actor, setActor] = useState<string | null>(null);
 
   const [rows, setRows] = useState<AssetRow[]>([]);
@@ -650,6 +652,11 @@ export function AssetLibrary() {
               className="h-9 px-3 text-sm font-medium border border-pink-300 text-pink-700 rounded-lg hover:bg-pink-50 whitespace-nowrap"
             ><span className="inline-flex items-center gap-1.5"><Icon name="scissors" />{t("แยกชิ้นจากไฟล์ออกแบบ", "Split design file")}</span></button>
           )}
+          {source !== "print" && !models3dView && (
+            <button onClick={() => setStickersOpen(true)} title={t("สติกเกอร์ PNG · SVG · ไฟล์ขยับ Lottie ที่ทุกหน้าหยิบใช้ได้", "PNG, SVG and animated Lottie stickers for every page")}
+              className="h-9 px-3 text-sm font-medium border border-violet-300 text-violet-700 rounded-lg hover:bg-violet-50 whitespace-nowrap"
+            ><span className="inline-flex items-center gap-1.5"><Icon name="sticker" />{t("สติกเกอร์", "Stickers")}</span></button>
+          )}
           {!models3dView && <button
             onClick={() => {
               if (source === "artwork") setArtworkAddOpen(true);
@@ -1043,6 +1050,7 @@ export function AssetLibrary() {
         onDone={async () => { setBulkFolderOpen(false); clearSel(); await load(); await loadMeta(); }} />}
       {bulkLinkBusy && <LoadingOverlay message={t("กำลังผูกโฟลเดอร์ + ก็อปรูป… อาจใช้เวลาสักครู่", "Linking folder + copying images… this may take a moment")} />}
       {/* bulk: เลือกรูปต้นทาง (ที่มีโฟลเดอร์ Drive) → ผูกทุกรูปที่เลือกเข้าโฟลเดอร์เดียวกัน */}
+      {stickersOpen && <StickerLibraryModal page="library" onClose={() => setStickersOpen(false)} />}
       {bulkLinkSeen.current && <AssetPicker open={bulkLinkOpen} onClose={() => setBulkLinkOpen(false)} typeFilter="image" defaultSource="artwork" requireDriveFolder
         defaultSearch={commonNameSeed(rows.filter((r) => selected.has(r.id)).map((r) => r.title))}
         title={t("เลือกรูปต้นทางที่มีโฟลเดอร์ Drive แล้ว", "Select a source image that already has a Drive folder")} contextLabel={`${t("ผูก", "Link")} ${selCount} ${t("รูปที่เลือกเข้าโฟลเดอร์เดียวกัน", "selected images into the same folder")}`}

@@ -847,6 +847,15 @@ export const SHARED_PARTS: SharedPart[] = [
     note: "เจ้าของเลือกจาก widget 2026-12-14 (แบบ A · 20 ต่อหน้า · ข้อเสนอ ซ่อนอัลบั้มว่าง/สินค้าในใบงานขึ้นก่อน/ชิปแบรนด์/ตัวกรองวันที่/เลขหน้า) · เดิมโชว์ 150 อัลบั้มแรก + API ดึงแค่ 300 ทำให้อัลบั้มเก่าหาย",
   },
   {
+    key: "sticker-library", label: "คลังสติกเกอร์กลาง (PNG · SVG · Lottie)", code: "StickerLibrary · StickerLibraryModal", category: "pick",
+    source: { path: "components/sticker-library" },
+    what: "คลังสติกเกอร์ของทุกหน้า: แยกตามประเภทไฟล์ (ขยับได้ Lottie · ลายเส้น SVG · รูป PNG) · ค้น/หมวด/ที่มา/แบรนด์ · เปลี่ยนสีแล้วใช้หรือเก็บเป็นชุดสี · เปลี่ยนสีทั้งชุดตามแบรนด์ · เพิ่มเอง (เตือนไฟล์ซ้ำ) · ดาวน์โหลด · ถังขยะ",
+    when: "หน้าที่ให้หยิบสติกเกอร์/ป้ายตกแต่ง — ถ้าใช้ AssetPicker อยู่แล้วได้แท็บสติกเกอร์เอง ไม่ต้องทำอะไร · เปิดตรงใช้ StickerLibraryModal (โหลดด้วย dynamic เสมอ)",
+    notWhen: "ไอคอนเมนู/ปุ่มในระบบ → IconField · รูปสินค้า/รูปถ่าย → AssetPicker แท็บคลังไฟล์",
+    doc: "sticker-library.md",
+    note: "เจ้าของเลือกจาก widget 2026-12-24 (แบบ A1 + ข้อเสนอ 1-9)",
+  },
+  {
     key: "image-input", label: "ช่องรูปเดี่ยว", code: "ImageInput", category: "file",
     source: { path: "components/image-input" },
     what: "อัปโหลดรูป 1 รูป + ดูตัวอย่าง + ลบ",

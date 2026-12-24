@@ -21,6 +21,7 @@ import { STUDIO_TYPE_TABLE } from "@/lib/creative-studio-type";
 import { cleanFreepikTerm, cleanWhat } from "@/lib/creative-studio-elements";
 import { cleanFreepikResults, freepikSearchApi, isFreepikKind } from "@/lib/creative-studio-freepik";
 import { loadTypeItems } from "@/lib/creative-studio-server";
+import { registerStudioStickers } from "@/lib/sticker-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -61,7 +62,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const projectId = String(b.project_id ?? ""); const id = String(b.id ?? "");
   if (!isUuid(projectId) || !/^\d{1,15}$/.test(id)) return bad("ข้อมูลไม่ถูกต้อง");
   const admin = supabaseAdmin();
-  const { data: proj } = await admin.from(STUDIO_TABLE).select("id, is_active").eq("id", projectId).maybeSingle();
+  const { data: proj } = await admin.from(STUDIO_TABLE).select("id, is_active, brand_id").eq("id", projectId).maybeSingle();
   if (!proj) return bad("ไม่พบโปรเจกต์นี้", 404);
   if (!(proj as { is_active: boolean }).is_active) return bad("โปรเจกต์นี้อยู่ในถังขยะ — กู้คืนก่อน", 409);
   let me: string | null = null;
@@ -86,6 +87,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
     await logServiceUse("freepik.search", { costThb: THB_PER_DOWNLOAD, ok: true, userId: me });
     await writeAuditFor(request, admin, { action: "create", entityType: STUDIO_TYPE_TABLE, entityId: itemId, metadata: { project_id: projectId, kind: "element", source: "freepik", freepik_id: id } });
+    await registerStudioStickers(admin, [{ item_id: itemId, r2_key: key, words, category: null, source: "freepik", content_type: "image/png", width: null, height: null, bytes: buf }], { brandId: (proj as { brand_id?: string | null }).brand_id ?? null, userId: me });   // เข้าคลังสติกเกอร์กลางเอง
     return NextResponse.json({ data: await loadTypeItems(admin, { ids: [itemId] }), error: null });
   } catch (e) {
     console.error("[studio/freepik download]", e);
