@@ -1,7 +1,7 @@
 -- ลิงก์ลูกค้า SAMPLE: ค่ากลางต่อแบรนด์ (หมวดหมู่ · ข้อความ · ช้าง · หน้าตา) — หน้าตั้งค่าแบบ A + ข้อ 1-4 · 2026-12-24
 --   settings = GallerySettings ใน lib/sample-gallery-settings.ts · version = กันสองคนบันทึกทับกัน
 --   หมวดที่ลบเก็บไว้ใน settings (deleted) เอากลับได้ · ประวัติทุกครั้งที่บันทึกอยู่ใน audit log
--- ⚠️ ยังไม่ได้ลงฐานข้อมูลจริง: รอเจ้าของอนุญาต · เพิ่มใหม่อย่างเดียว ไม่แตะข้อมูลเดิม
+-- ลงฐานข้อมูลจริงแล้ว 2026-12-24 (เจ้าของอนุญาต) · เพิ่มใหม่อย่างเดียว ไม่แตะข้อมูลเดิม
 create table if not exists public.sample_gallery_brand_settings (
   brand_id uuid primary key references public.brands(id) on delete cascade,
   settings jsonb not null check (jsonb_typeof(settings) = 'object'),
