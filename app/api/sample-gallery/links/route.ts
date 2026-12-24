@@ -2,7 +2,7 @@
  * ลิงก์อัลบั้มตัวอย่างสำหรับลูกค้า (ฝั่งพนักงาน) — กติกา lib/sample-gallery-server.ts
  * GET   ?brand=<id> | ?id=<id>                    → ลิงก์ + คำตอบลูกค้า (assets.view)
  * POST  { title, message?, album_ids }            → สร้างลิงก์ + ลิงก์สั้น (assets.edit)
- * POST  { preview: true, title, album_ids }       → ข้อมูลแบบที่ลูกค้าเห็น ไม่สร้างลิงก์ (assets.view)
+ * POST  { preview: true, title, album_ids }       → ข้อมูลแบบที่ลูกค้าเห็น ไม่สร้างลิงก์ (assets.view) · ใส่ card = รูป+คุยงานของชุดนั้น
  * PATCH { id, title, message?, album_ids }        → แก้ลิงก์ (assets.edit)
  * PATCH { id, revoke: boolean }                   → ยกเลิก / เปิดใช้อีกครั้ง (assets.edit)
  * PATCH { reply_id, deleted: boolean }            → ลบคำตอบ / เอากลับ (assets.edit)

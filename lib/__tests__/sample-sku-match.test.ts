@@ -31,7 +31,8 @@ describe("sample sku match", () => {
     const n = { sku_id: "s1", name: "กระเป๋า", name_en: null };
     const out = groupPhotos(albums, new Map([["1", n], ["3", n]]));
     expect(out.map((g) => [g.name, g.photos.map((p) => p.id)])).toEqual([["กระเป๋า", ["1", "3"]], [null, ["2", "4"]], [null, ["5"]]]);
-    expect(JSON.stringify(assertCustomerSafe(out, "t"))).not.toContain("s1");
+    expect(JSON.stringify(assertCustomerSafe(out, "t"))).not.toMatch(/sku_id|"code"/);
+    expect(out.map((g) => g.ref)).toEqual(["sku:s1", "album:0", "album:1"]);   // ref = เลขสุ่มอ้างการ์ด ไม่ใช่รหัสสินค้า
   });
   it("ยืนยันต้องมี SKU · ไม่ใช่/ข้าม ล้าง SKU · ค่าแปลกไม่รับ", () => {
     expect(cleanChanges([{ asset_id: A, status: "confirmed" }], isUuid)).toHaveProperty("error");

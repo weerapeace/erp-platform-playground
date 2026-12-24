@@ -10,9 +10,11 @@ import { assertCustomerSafe, PortalUserError } from "@/lib/customer-portal";
 import { ruleRecipients } from "@/lib/notify-recipients";
 import { SAMPLE_ALBUM_MARK, parseSampleMark } from "@/lib/sample-images";
 import {
-  GALLERY_TOKEN_RE, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, galleryPath, replyCounts,
-  type CustomerGallery, type GalleryLinkInfo, type GalleryReplyItem,
+  CARD_PHOTOS, GALLERY_TOKEN_RE, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, galleryPath, isUuid, replyCounts,
+  type CustomerGallery, type GalleryDetail, type GalleryGroup, type GalleryLinkInfo, type GalleryReplyItem,
 } from "@/lib/sample-gallery";
+import { CARD_REF_RE } from "@/lib/sample-cards";
+import { albumStatuses, cardInfos, cardTalk, deleteCardMessage, postCardMessage, saveCardInfo } from "@/lib/sample-cards-server";
 import { customerAlbumNames } from "@/lib/sample-album-names-server";
 import { groupPhotos } from "@/lib/sample-sku-match";
 import { albumPhotos, albumRows, check } from "@/lib/sample-gallery-db";
@@ -33,20 +35,47 @@ export const GALLERY_REPLY_EVENT = "sample.gallery_reply";
 const LINKS = "sample_gallery_links", REPLIES = "sample_gallery_replies";
 const CHUNK = 40;
 
-async function buildGallery(admin: Admin, src: Pick<LinkRow, "title" | "message" | "brand_id" | "album_ids">): Promise<CustomerGallery> {
-  const [rows, brand] = await Promise.all([
-    albumRows(admin),
-    src.brand_id ? admin.from("brands").select("name, color, logo_url").eq("id", src.brand_id).maybeSingle() : null,
-  ]);
-  const albums = expandAlbums(rows, src.album_ids);
+type GallerySrc = Pick<LinkRow, "title" | "message" | "brand_id" | "album_ids">;
+/** การ์ดทั้งหมดของลิงก์ (ครบทุกรูป · ยังไม่มีชื่อ) */
+async function linkCards(admin: Admin, src: Pick<GallerySrc, "album_ids">, only?: string) {
+  const albums = expandAlbums(await albumRows(admin), src.album_ids).filter((a) => !only || a.id === only);
   const photos = await albumPhotos(admin, albums.map((a) => a.id));
   const seen = new Set<string>();   // รูปที่อยู่หลายอัลบั้ม = โชว์ครั้งเดียว (หัวใจ/ขอแก้ไม่ซ้ำ)
   const groups = albums.map((a) => ({ id: a.id, created_at: a.created_at, photos: customerPhotos(photos.get(a.id) ?? []).filter((p) => !seen.has(p.id) && seen.add(p.id)) }));
-  const [confirmed, names] = await Promise.all([confirmedNames(admin, groups.flatMap((a) => a.photos.map((p) => p.id))), customerAlbumNames(admin, albums)]);
+  return { albums, groups, confirmed: await confirmedNames(admin, groups.flatMap((a) => a.photos.map((p) => p.id))) };
+}
+
+async function buildGallery(admin: Admin, src: GallerySrc): Promise<CustomerGallery> {
+  const [{ albums, groups, confirmed }, brand] = await Promise.all([
+    linkCards(admin, src),
+    src.brand_id ? admin.from("brands").select("name, color, logo_url").eq("id", src.brand_id).maybeSingle() : null,
+  ]);
+  const plain = groupPhotos(groups, confirmed);
+  const [names, status, infos] = await Promise.all([
+    customerAlbumNames(admin, albums), albumStatuses(admin, src.brand_id, plain.map((c) => c.album_id)), cardInfos(admin, plain.map((c) => c.ref)),
+  ]);
+  const cards = groupPhotos(groups.map((g) => ({ ...g, ...names.get(g.id) })), confirmed);
   return assertCustomerSafe({
     title: src.title, message: src.message, brand: (brand?.data ?? null) as CustomerGallery["brand"],
-    items: groupPhotos(groups.map((g) => ({ ...g, ...names.get(g.id) })), confirmed),
+    items: cards.map(({ album_id, photos, ...c }) => ({
+      ...c, total: photos.length, photos: photos.slice(0, CARD_PHOTOS), customer_name: infos.get(c.ref)?.name ?? null, customer_code: infos.get(c.ref)?.code ?? null,
+      stage: status.get(album_id)?.stage ?? null, due: status.get(album_id)?.due ?? null,
+    })),
   }, "gallery");
+}
+
+/** การ์ด 1 ใบของลิงก์นี้ (ไม่ได้อยู่ในลิงก์ = ไม่ให้เปิด) */
+async function cardOf(admin: Admin, src: Pick<GallerySrc, "album_ids">, ref: unknown): Promise<GalleryGroup> {
+  if (typeof ref !== "string" || !CARD_REF_RE.test(ref)) throw new PortalUserError("ไม่พบชุดนี้");
+  // การ์ดอัลบั้ม = อ่านรูปแค่อัลบั้มนั้น · การ์ดสินค้ารวมรูปจากหลายอัลบั้ม ต้องอ่านทั้งลิงก์
+  const { groups, confirmed } = await linkCards(admin, src, ref.startsWith("album:") ? ref.slice(6) : undefined);
+  const card = groupPhotos(groups, confirmed).find((c) => c.ref === ref);
+  if (!card) throw new PortalUserError("ไม่พบชุดนี้แล้ว ลองโหลดหน้าใหม่");
+  return card;
+}
+async function buildDetail(admin: Admin, src: GallerySrc, ref: unknown): Promise<GalleryDetail> {
+  const card = await cardOf(admin, src, ref);
+  return assertCustomerSafe({ photos: card.photos, ...(await cardTalk(admin, { ref: card.ref, brandId: src.brand_id, albumId: card.album_id })) }, "gallery detail");
 }
 
 // ── ลูกค้า ──
@@ -68,10 +97,23 @@ export async function openGallery(admin: Admin, token: string): Promise<Customer
   return data;
 }
 
+export async function openCard(admin: Admin, token: string, ref: unknown): Promise<GalleryDetail> {
+  return buildDetail(admin, await linkOfToken(admin, token), ref);
+}
+/** ลูกค้าแก้ในชุด: ตั้งชื่อ/รหัส · ส่งข้อความ/อนุมัติ · ลบข้อความที่เพิ่งส่ง */
+export async function actOnCard(admin: Admin, token: string, ref: unknown, act: Record<string, unknown>): Promise<unknown> {
+  const link = await linkOfToken(admin, token), card = await cardOf(admin, link, ref);
+  const scope = { ref: card.ref, brandId: link.brand_id, albumId: card.album_id, linkId: link.id };
+  if (act.info && typeof act.info === "object") return saveCardInfo(admin, scope, act.info as Record<string, unknown>);
+  if (act.message && typeof act.message === "object") return postCardMessage(admin, scope, card.name ?? link.title, act.message as Record<string, unknown>);
+  if (isUuid(act.remove)) { await deleteCardMessage(admin, scope, act.remove); return { ok: true }; }
+  throw new PortalUserError("ข้อมูลไม่ถูกต้อง");
+}
+
 export async function submitReply(admin: Admin, token: string, raw: Record<string, unknown>): Promise<{ liked: number; notes: number }> {
   const link = await linkOfToken(admin, token);
-  const gallery = await buildGallery(admin, link);
-  const reply = cleanReply(raw, new Set(gallery.items.flatMap((a) => a.photos.map((p) => p.id))));
+  const { groups } = await linkCards(admin, link);
+  const reply = cleanReply(raw, new Set(groups.flatMap((a) => a.photos.map((p) => p.id))));
   if (!reply) throw new PortalUserError("แตะหัวใจหรือเขียนข้อความอย่างน้อย 1 อย่างก่อนส่ง");
   const { data, error } = await admin.from(REPLIES).insert({ link_id: link.id, ...reply }).select("id").single();
   check(error);
@@ -170,6 +212,7 @@ export async function setReplyDeleted(admin: Admin, replyId: string, deleted: bo
 }
 
 /** พนักงานดูแบบลูกค้าก่อนส่ง (ไม่สร้างลิงก์ ไม่นับยอดเปิด) */
-export async function previewGallery(admin: Admin, raw: Record<string, unknown>): Promise<CustomerGallery> {
-  return buildGallery(admin, await validInput(admin, raw));
+export async function previewGallery(admin: Admin, raw: Record<string, unknown>): Promise<CustomerGallery | GalleryDetail> {
+  const src = await validInput(admin, raw);
+  return raw.card === undefined ? buildGallery(admin, src) : buildDetail(admin, src, raw.card);
 }

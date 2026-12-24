@@ -27,27 +27,25 @@ function Tile({ r2Key, w, className = "", more = 0 }: { r2Key: string | undefine
   );
 }
 
-export function AlbumCover({ keys, total, className = "", large = false }: {
+export function AlbumCover({ keys, total, className = "" }: {
   /** r2_key ของรูปที่จะโชว์บนปก (ใช้แค่ 4 ตัวแรก) */
   keys: readonly string[];
   /** จำนวนรูปทั้งอัลบั้ม (ไว้คิดแบบปก + ป้าย +N) · ไม่ส่ง = เท่ากับจำนวน keys */
   total?: number;
-  /** การ์ดใบใหญ่ (กว้างเกิน ~500px) = ดึงรูปละเอียดขึ้น */
-  large?: boolean;
   /** กรอบนอก (ค่าเริ่ม aspect 4:3) */
   className?: string;
 }) {
   const layout = albumCoverLayout(total ?? keys.length);
   const box = `grid aspect-[4/3] gap-0.5 bg-slate-100 ${className}`;
   if (layout.kind === "empty") return <div className={`${box} place-items-center text-2xl text-slate-300`}><Icon value="i:photo" /></div>;
-  if (layout.kind === "one") return <div className={box}><Tile r2Key={keys[0]} w={large ? 1200 : 640} /></div>;
-  if (layout.kind === "two") return <div className={`${box} grid-cols-2`}><Tile r2Key={keys[0]} w={large ? 800 : 360} /><Tile r2Key={keys[1]} w={large ? 800 : 360} /></div>;
+  if (layout.kind === "one") return <div className={box}><Tile r2Key={keys[0]} w={640} /></div>;
+  if (layout.kind === "two") return <div className={`${box} grid-cols-2`}><Tile r2Key={keys[0]} w={360} /><Tile r2Key={keys[1]} w={360} /></div>;
   const small = layout.small;
   return (
     <div className={`${box} grid-cols-[2fr_1fr]`} style={{ gridTemplateRows: `repeat(${small}, minmax(0, 1fr))` }}>
-      <Tile r2Key={keys[0]} w={large ? 1000 : 520} className={small === 3 ? "row-span-3" : "row-span-2"} />
+      <Tile r2Key={keys[0]} w={520} className={small === 3 ? "row-span-3" : "row-span-2"} />
       {Array.from({ length: small }, (_, i) => (
-        <Tile key={i} r2Key={keys[i + 1]} w={large ? 480 : 220} more={i === small - 1 ? layout.more : 0} />
+        <Tile key={i} r2Key={keys[i + 1]} w={220} more={i === small - 1 ? layout.more : 0} />
       ))}
     </div>
   );

@@ -19,11 +19,12 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { useToast } from "@/components/toast";
 import { ToneChip } from "@/components/tone-chip";
 import { apiFetch } from "@/lib/api";
-import { GALLERY_MAX_ALBUMS, GALLERY_MESSAGE_MAX, GALLERY_TITLE_MAX, replyCounts, type CustomerGallery, type GalleryLinkInfo } from "@/lib/sample-gallery";
+import { GALLERY_MAX_ALBUMS, GALLERY_MESSAGE_MAX, GALLERY_TITLE_MAX, replyCounts, type CustomerGallery, type GalleryDetail, type GalleryLinkInfo } from "@/lib/sample-gallery";
 import type { SampleAlbum } from "@/lib/sample-images";
 import { SampleAlbumNamesDialog } from "./album-names-dialog";
 import { SampleAlbumPickerModal } from "./album-picker";
 import { sampleImgUrl } from "./parts";
+import { SampleSheetMatchDialog } from "./sheet-match-dialog";
 import { SampleSkuMatchDialog, type SkuMatchTarget } from "./sku-match-dialog";
 
 const CustomerGalleryView = dynamic(() => import("@/components/customer-gallery").then((m) => m.CustomerGalleryView), { ssr: false });
@@ -57,9 +58,10 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<CustomerGallery | null>(null);
+  const [preview, setPreview] = useState<{ data: CustomerGallery; actions: { open: (card: string) => Promise<GalleryDetail> } } | null>(null);
   const [naming, setNaming] = useState<SkuMatchTarget | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [sheeting, setSheeting] = useState<SkuMatchTarget | null>(null);
   const [matching, setMatching] = useState<SkuMatchTarget | null>(null);
 
   const brandId = target?.brandId ?? null, linkId = target?.linkId ?? null;
@@ -97,7 +99,10 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
     await call("PATCH", { reply_id: id, deleted }); await load();
     if (deleted) toast.undo(t("ลบคำตอบแล้ว", "Reply deleted"), () => removeReply(id, false), { label: t("ย้อนกลับ", "Undo") });
   });
-  const showPreview = () => form && run(async () => setPreview(await call<CustomerGallery>("POST", { ...payload(form), preview: true })));
+  const showPreview = () => form && run(async () => {
+    const body = { ...payload(form), preview: true };
+    setPreview({ data: await call<CustomerGallery>("POST", body), actions: { open: (card) => call<GalleryDetail>("POST", { ...body, card }) } });
+  });
 
   const picked = form ? form.albumIds.flatMap((id) => albums.find((a) => a.id === id) ?? []) : [];
   const pool = albums.filter((a) => a.brand_id === (picked[0]?.brand_id ?? brandId) && !form?.albumIds.includes(a.id));
@@ -110,7 +115,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
     <>
       <ERPModal open={!!target} onClose={onClose} size="lg" storageKey="sample-customer-link" hasUnsavedChanges={!!form && touched}
         title={name ? t(`ลิงก์ให้ลูกค้า · ${name}`, `Customer link · ${name}`) : t("ลิงก์ให้ลูกค้า", "Customer link")}
-        description={t("ลูกค้าเปิดดูได้โดยไม่ต้องล็อกอิน เห็นเฉพาะรูปกับชื่อสินค้าที่ยืนยันแล้ว", "No login needed. Customers see photos and confirmed product names only.")}
+        description={t("ลูกค้าเปิดดูได้โดยไม่ต้องล็อกอิน เห็นรูป ชื่อรุ่น และสถานะงาน", "No login needed. Customers see photos, model names and sample status.")}
         footer={form ? (
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={btn} disabled={busy} onClick={() => { setForm(null); setTouched(false); }}>{t("กลับไปที่รายการลิงก์", "Back to links")}</button>
@@ -148,6 +153,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
                   <span className="min-w-[200px] flex-1">{t("ลูกค้าเห็น 1 อัลบั้มเป็น 1 ชุด ตั้งชื่อรุ่นให้แต่ละชุดได้", "Customers see one card per album. You can name each one.")}</span>
                   <button type="button" className={btn} onClick={() => setNaming({ brandId: picked[0].brand_id!, albumIds: form.albumIds })}><Icon value="i:pencil" />{t("ตั้งชื่อรุ่น", "Name sets")}</button>
                   <button type="button" className={btn} onClick={() => setMatching({ brandId: picked[0].brand_id!, albumIds: form.albumIds })}><Icon value="i:link" />{t("จับคู่รูปกับ SKU", "Match photos to SKUs")}</button>
+                  <button type="button" className={btn} onClick={() => setSheeting({ brandId: picked[0].brand_id!, albumIds: form.albumIds })}><Icon value="i:link" />{t("จับคู่ใบงาน", "Match design sheets")}</button>
                 </div>
               )}
               <p className="mt-2 text-[12px] text-slate-500">{t("รูปที่เพิ่มเข้าอัลบั้มเหล่านี้ทีหลัง ลูกค้าจะเห็นด้วย", "Photos added to these albums later will show up for the customer too.")}</p>
@@ -181,6 +187,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
                             {canEdit && !l.revoked && <button type="button" className={btn} onClick={() => { setTouched(false); setForm({ id: l.id, title: l.title, message: l.message ?? "", albumIds: l.album_ids }); }}><Icon value="i:pencil" />{t("แก้ไข", "Edit")}</button>}
                             {l.brand_id && !l.revoked && <button type="button" className={btn} onClick={() => setNaming({ brandId: l.brand_id!, albumIds: l.album_ids })}><Icon value="i:pencil" />{t("ชื่อรุ่น", "Names")}</button>}
                             {l.brand_id && !l.revoked && <button type="button" className={btn} onClick={() => setMatching({ brandId: l.brand_id!, albumIds: l.album_ids })}><Icon value="i:link" />{t("จับคู่ SKU", "Match SKUs")}</button>}
+                            {l.brand_id && !l.revoked && <button type="button" className={btn} onClick={() => setSheeting({ brandId: l.brand_id!, albumIds: l.album_ids })}><Icon value="i:link" />{t("ใบงาน + คุยกับลูกค้า", "Sheets + customer talk")}</button>}
                             {canEdit && <button type="button" disabled={busy} className={`${btn} ${l.revoked ? "" : "!text-rose-600"}`} onClick={() => void revoke(l, !l.revoked)}>{l.revoked ? t("เปิดใช้อีกครั้ง", "Re-activate") : t("ยกเลิกลิงก์", "Cancel link")}</button>}
                           </div>
                         </div>
@@ -216,9 +223,10 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
         onPick={(a) => { edit({ albumIds: [...(form?.albumIds ?? []), a.id] }); setPicking(false); }} />
       <SampleAlbumNamesDialog target={naming} brandName={brandName(naming?.brandId ?? null)} canEdit={canEdit} onClose={() => setNaming(null)} />
       <SampleSkuMatchDialog target={matching} brandName={brandName(matching?.brandId ?? null)} canEdit={canEdit} onClose={() => setMatching(null)} />
+      <SampleSheetMatchDialog target={sheeting} brandName={brandName(sheeting?.brandId ?? null)} canEdit={canEdit} onClose={() => setSheeting(null)} />
       {preview && createPortal(
         <div className="fixed inset-0 z-[9000] overflow-auto bg-white">
-          <CustomerGalleryView data={preview} storageKey={null} />
+          <CustomerGalleryView data={preview.data} actions={preview.actions} storageKey={null} />
           <button type="button" onClick={() => setPreview(null)} className="fixed bottom-20 right-4 z-10 inline-flex h-11 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-medium text-slate-800 shadow-lg ring-1 ring-slate-300"><Icon value="i:x" />{t("ปิดตัวอย่าง", "Close preview")}</button>
         </div>, document.body)}
     </>

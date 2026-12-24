@@ -62,6 +62,7 @@ import type { ImageEditorResult as ImageEditResult } from "@/components/image-ed
 // ลิงก์ให้ลูกค้า โหลดเมื่อกดเปิดเท่านั้น
 const CustomerLinkDialog = dynamic(() => import("./customer-link-dialog").then((m) => m.CustomerLinkDialog), { ssr: false });
 const SampleAlbumNamesDialog = dynamic(() => import("./album-names-dialog").then((m) => m.SampleAlbumNamesDialog), { ssr: false });
+const SampleSheetMatchDialog = dynamic(() => import("./sheet-match-dialog").then((m) => m.SampleSheetMatchDialog), { ssr: false });
 const SampleSkuMatchDialog = dynamic(() => import("./sku-match-dialog").then((m) => m.SampleSkuMatchDialog), { ssr: false });
 const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 import { KeywordChips, PhotoKeywordsDialog } from "./keywords";
@@ -230,6 +231,7 @@ export function SampleImagesPage() {
   // 🔗 ลิงก์ให้ลูกค้า (หน้าจิตรกรรมไทย) · เปิดจากกระดิ่ง = /tasks/samples?gallery=<id>
   const [custLink, setCustLink] = useState<CustomerLinkTarget | null>(null);
   const [albumNames, setAlbumNames] = useState<SkuMatchTarget | null>(null);   // พิมพ์ชื่อรุ่นที่ลูกค้าเห็น
+  const [sheetMatch, setSheetMatch] = useState<SkuMatchTarget | null>(null);   // จับคู่อัลบั้มกับใบงานออกแบบ
   const [skuMatch, setSkuMatch] = useState<SkuMatchTarget | null>(null);   // จับคู่รูปกับ SKU (ทั้งแบรนด์ / อัลบั้มที่เปิดอยู่)
   // เปิดจากหน้าสินค้า (ส่วน "รูป SAMPLE") → /tasks/samples?album=<id> เปิดอัลบั้มนั้นเลย (ทุกแบรนด์)
   useEffect(() => {
@@ -1113,6 +1115,10 @@ export function SampleImagesPage() {
               <button type="button" onClick={() => { close(); setSkuMatch({ brandId: album?.brand_id ?? tab, albumIds: album ? [album.id] : [] }); }}
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:check" />{t("จับคู่รูปกับ SKU", "Match photos to SKUs")}</button>
             )}
+            {albums && (album ? album.brand_id : tab !== ALL && tab !== NONE) && (
+              <button type="button" onClick={() => { close(); setSheetMatch({ brandId: album?.brand_id ?? tab, albumIds: album ? [album.id] : [] }); }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:link" />{t("จับคู่กับใบงานออกแบบ", "Match to design sheets")}</button>
+            )}
             <a href="/master/design-dashboard" target="_blank" rel="noopener noreferrer" onClick={() => close()}
               className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:external-link" />Design Dashboard</a>
           </>)}
@@ -1553,6 +1559,7 @@ export function SampleImagesPage() {
         onSave={async (skus) => { if (!chipFor?.parent_sku_codes?.[0]) return; const id = chipFor.id; const r = await linkAlbumProduct(id, chipFor.parent_sku_codes, skus); setAlbums((as) => as && as.map((a) => (a.id === id ? { ...a, ...r } : a))); pushToast("success", t("บันทึก SKU ลูกแล้ว", "Child SKUs saved")); }} />
 
       {albumNames && <SampleAlbumNamesDialog target={albumNames} brandName={brandOf(albumNames.brandId)?.name ?? null} canEdit={canEdit} onClose={() => setAlbumNames(null)} />}
+      {sheetMatch && <SampleSheetMatchDialog target={sheetMatch} brandName={brandOf(sheetMatch.brandId)?.name ?? null} canEdit={canEdit} onClose={() => setSheetMatch(null)} />}
       {skuMatch && <SampleSkuMatchDialog target={skuMatch} brandName={brandOf(skuMatch.brandId)?.name ?? null} canEdit={canEdit} onClose={() => setSkuMatch(null)} />}
       {custLink && <CustomerLinkDialog target={custLink} onClose={() => setCustLink(null)} albums={albums ?? []} brandName={(id) => brandOf(id)?.name ?? null} nameOf={(a) => nameOf(a)} canEdit={canEdit} />}
 
