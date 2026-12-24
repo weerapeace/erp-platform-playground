@@ -21,6 +21,9 @@ describe("ตั้งค่าหน้าลูกค้า", () => {
     const s = cleanSettings({ motion: "x", speech: { teach: { th: " ลองดู ", en: "" }, boat: { th: " ", en: null }, bad: { th: "x" }, chant: null } });
     expect(s.motion).toBe("parts"); expect(s.speech).toEqual({ teach: { th: "ลองดู", en: null } });
     expect(cleanSettings({ motion: "soft" }).motion).toBe("soft");
+    expect([undefined, "5", 2, 13, 4.6, 12].map((intro_seconds) => cleanSettings({ intro_seconds }).intro_seconds)).toEqual([5, 5, 5, 5, 5, 12]);
+    expect([undefined, "x", "medium", "off"].map((pan) => cleanSettings({ pan }).pan)).toEqual(["slow", "slow", "medium", "off"]);
+    expect(settingsForAudit(cleanSettings({ intro_seconds: 6, pan: "off" }))).toMatchObject({ intro_seconds: 6, pan: "off" });
     expect([speechText(s.speech, "teach", true), speechText(s.speech, "boat", false), speechText(undefined, "boat", true)]).toEqual(["ลองดู", "สวัสดีจ้า", "Hello there"]);
     expect(settingsForAudit(s)).toMatchObject({ motion: "parts", "speech teach": "ลองดู", "speech boat": null });
   });

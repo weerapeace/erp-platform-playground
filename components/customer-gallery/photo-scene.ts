@@ -10,18 +10,21 @@
 // ============================================================
 import { GG_ELEPHANT, GG_ELEPHANT_H, GG_ELEPHANT_W } from "./good-goods-logo";
 import type { BoatPose, Cam, Motion } from "./mural-motion";
+import { makeTour, type Tour } from "./mural-tour";
 import type { Scene, SceneOptions, ScenePhase } from "./scene";
 
 const W0 = 1125, H0 = 2000, PAN = 6.4, TAU = Math.PI * 2, DIR = "/customer-gallery/good-goods/";
 /** ตำแหน่งเรือในรูป + ในแผ่นเรือ (ay) · tx/ty = ระยะแล่น · s = รอบ (วินาที) */
 const SHEET_W = 424, SHEET_H = 565;
 const BOATS = [
-  { x: 798, y: 1145, w: 310, h: 157, ay: 0, tx: -34, ty: 0, s: 34, p: 0 },
+  { x: 545, y: 1780, w: 310, h: 157, ay: 0, tx: -24, ty: 0, s: 34, p: 0 },   // เรือผลไม้: จอดล่างข้างท่าน้ำ (ที่เดิมเป็นช้างในน้ำ)
   { x: 482, y: 1398, w: 374, h: 180, ay: 161, tx: 0, ty: 0, s: 30, p: 1.6 },   // เรือกระเป๋า good goods: แล่นขวาไปซ้ายวนไม่จบ (CRUISE)
   { x: 66, y: 1680, w: 424, h: 216, ay: 345, tx: 34, ty: -9, s: 26, p: 3.1 },
 ];
 /** ความเร็วเรือกระเป๋า (พิกเซลในรูป/วินาที) */
 const CRUISE = 36;
+/** ฉากเปิดที่ออกแบบไว้ยาวเท่านี้ (วินาที) — ตั้งสั้น/ยาวกว่า = เร่ง/ผ่อนทั้งชุด */
+const INTRO = PAN + 1.8;
 /** ใบบัวแบน/หลังควาย — เรือลอยทับได้ · ต้นไม้ กอบัว คน บังเรือ (ดูจากแผ่นน้ำ mask) */
 const UNDER = [[340, 1475, 34, 24], [280, 1441, 44, 28], [202, 1498, 42, 27], [126, 1508, 24, 15], [62, 1488, 42, 26], [915, 1507, 32, 20], [430, 1380, 120, 32]];
 const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), Math.max(a, b));
@@ -32,7 +35,7 @@ const WARPS: Warp[] = [
   // ช้างในรูป: งวง หัว หาง
   [759, 700, 30, 48, 9, 0, 1.1, 0], [735, 632, 48, 46, 2, 2.6, 1.1, 0.6], [588, 690, 24, 40, 7, 0, 2.1, 1],
   // ควาย
-  [630, 1312, 105, 62, 0, 3, 1.0, 0], [435, 1362, 120, 62, 0, 2.8, 0.9, 2], [632, 1738, 95, 52, 2, 3, 1.1, 4], [712, 1858, 135, 70, 2, 3, 0.95, 1],
+  [630, 1312, 105, 62, 0, 3, 1.0, 0], [435, 1362, 120, 62, 0, 2.8, 0.9, 2], [632, 1738, 95, 52, 2, 3, 1.1, 4], [932, 1212, 150, 86, 2, 3, 0.95, 1],
   // เมฆ
   [365, 95, 150, 60, 16, 1, 0.32, 0], [536, 165, 95, 38, 13, 1, 0.4, 2], [845, 95, 115, 52, 11, 1, 0.3, 4],
   // บัว
@@ -192,7 +195,14 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   let ripples: { x: number; y: number; t: number }[] = [];
   const falling = Array.from({ length: hero ? 16 : 6 }, (_, i) => ({ x: Math.random(), y: Math.random(), v: 0.035 + Math.random() * 0.035, s: 30 + Math.random() * 22, a: Math.random() * TAU, w: (Math.random() - 0.5) * 1.1, k: i % 3, kx: 0, ky: 0 }));
 
-  let sail = done ? 760 : W0 + 30;   // ตำแหน่งเรือกระเป๋า
+  // ชมวิว: กล้องเลื่อนตามเส้นทาง (tour) · off = ระยะที่ยังห่างเส้นทาง ค่อย ๆ หายไป (กลับจากชมทั้งผืน/จอเปลี่ยนขนาด)
+  const pace = INTRO / (opts.introSeconds || INTRO);
+  let tour: Tour | null = null, stroll = 0, rate = 1, held = false, gap = { x: 0, y: 0 }, eye = { x: 0, y: 0 };
+  const walk = () => { const p = tour?.at(stroll) ?? { x: 0, y: yEnd }; return { x: x0 + p.x, y: p.y }; };
+  const rejoin = () => { const p = walk(); gap = tour && done ? { x: eye.x - p.x, y: eye.y - p.y } : { x: 0, y: 0 }; };
+  // เรือกระเป๋า: กะให้มาถึงกลางขวาพอดีตอนฉากเปิดจบ ไม่ว่าตั้งกี่วินาที
+  const sailIn = () => 780 + CRUISE * (INTRO / pace);
+  let sail = done ? 760 : sailIn();
   const clampCam = () => { camX = clamp(x0 + camX, 0, W0 - vw) - x0; camY = clamp(yEnd + camY, 0, H0 - vh) - yEnd; };
   const layout = () => {
     W = Math.max(1, host.clientWidth); H = Math.max(1, host.clientHeight); r = Math.min(2, window.devicePixelRatio || 1);
@@ -210,7 +220,9 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     logo.y = hero ? cardTop + 5 : H - 12;
     const lift = card ? card.offsetTop : 0;
     block = card ? { l: card.offsetLeft - 60, r: card.offsetLeft + card.offsetWidth + 60, t: lift - 10, b: lift + card.offsetHeight + 20 } : null;
-    clampCam(); if (opts.still) draw(performance.now());
+    // จุดหยุด: เรือกระเป๋า (มุมที่ป้ายเปิด) → ช้างพ่นน้ำ → คนด้านบน · จอตั้งดันช้างไปโผล่ใต้กล่อง
+    tour = hero && opts.panSeconds && !opts.still ? makeTour([{ y: yEnd }, { x: clamp(925 - vw / 2, 0, W0 - vw) - x0, y: 1205 - vh * (tall ? 0.87 : 0.45) }, { y: 450 - vh * (tall ? 0.14 : 0.45) }], H0 - vh, opts.panSeconds) : null;
+    rejoin(); clampCam(); if (opts.still) draw(performance.now());
   };
   /** จุดนี้บนจออยู่หลังกล่องกลางจอหรือช้างโลโก้ไหม (คำพูดจะได้ไม่โผล่ตรงนั้น) */
   const blocked = (x: number, y: number) => !explore && ((!!block && x > block.l && x < block.r && y > block.t && y < block.b) || (x > logo.x - 20 && x < logo.x + logo.w + 20 && y > logo.y - logo.w * 0.72 && y < logo.y));
@@ -233,9 +245,12 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   }
 
   function draw(now: number) {
-    const t = (now - t0) / 1000, dt = Math.min(0.05, (now - last) / 1000), e = done ? 99 : t, clock = opts.still ? 0 : now / 1000; last = now;
-    const glide = motion?.glide ?? 0, cx = x0 + (done ? camX : 0), cy = done ? yEnd + camY + glide : introY(e), cam: Cam = { x: cx, y: cy, vw, vh, z, W, H };
-    motion?.tick(dt, cam, { done, explore, home: yEnd, blocked });
+    const t = (now - t0) / 1000, dt = Math.min(0.05, (now - last) / 1000), e = done ? 99 : t * pace, clock = opts.still ? 0 : now / 1000; last = now;
+    if (done && !explore && tour) { rate = clamp(rate + (held ? -dt : dt) / 0.5, 0, 1); stroll += dt * rate; const k = Math.exp(-dt * 2.2); gap = { x: gap.x * k, y: gap.y * k }; }
+    const free = explore || !tour, glide = free ? motion?.glide ?? 0 : 0, spot = free ? { x: x0 + camX, y: yEnd + camY + glide } : walk();
+    const cx = done ? spot.x + (free ? 0 : gap.x) : x0, cy = done ? spot.y + (free ? 0 : gap.y) : introY(e), cam: Cam = { x: cx, y: cy, vw, vh, z, W, H };
+    eye = { x: cx, y: cy };
+    motion?.tick(dt, cam, { done, explore: explore || !!tour, home: yEnd, blocked });
     gl!.viewport(0, 0, cv.width, cv.height);
     gl!.useProgram(bg); gl!.uniform4f(ub("uCam"), cx, cy, vw, vh); gl!.uniform1f(ub("uT"), clock); gl!.uniform1f(ub("uIntro"), done ? -1 : e);
     if (!done) gl!.uniform2fv(ub("uF"), Array.from({ length: 40 }, (_, i) => lead(i * 0.18)).flat());
@@ -252,7 +267,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     gl!.disableVertexAttribArray(1); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad); gl!.vertexAttribPointer(0, 2, gl!.FLOAT, false, 0, 0);
     gl!.useProgram(bp); gl!.uniform4f(uo("uCam"), cx, cy, vw, vh);
     // ตอนยังเป็นลายเส้น เรือค่อย ๆ โผล่พร้อมสี
-    if (!opts.still) { sail -= CRUISE * dt; const all = !hero || explore; if (sail < (all ? 0 : x0) - BOATS[1].w - 20) sail = (all ? W0 : Math.min(W0, x0 + vw)) + 20; }
+    if (!opts.still) { sail -= CRUISE * dt; const all = !hero || explore || !!tour; if (sail < (all ? 0 : x0) - BOATS[1].w - 20) sail = (all ? W0 : Math.min(W0, x0 + vw)) + 20; }
     BOATS.forEach((b, n) => {
       const go = (1 - Math.cos((clock / b.s) * TAU + b.p)) / 2, bob = Math.sin(clock * 1.15 + b.p), bx = n === 1 && !opts.still ? sail : b.x;
       let a = 1;
@@ -279,7 +294,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     elephant(clock, e, dt);
     motion?.drawSpeech(c, cam);
     if (!done && e < PAN + 1) { const [lx, ly] = lead(e), s = 64; c.save(); c.globalAlpha = clamp(PAN + 1 - e, 0, 1); c.translate((lx - cx) * z, (ly - cy) * z); c.rotate(t * 1.3); c.drawImage(art[2], -s / 2, -s / 2, s, s); c.restore(); }
-    if (!done && e >= PAN + 1.8) done = true;
+    if (!done && e >= INTRO) { done = true; stroll = 0; rate = 1; rejoin(); }
     setPhase(done || e > 7.4 ? "ready" : e > 6.6 ? "painted" : "intro");
   }
   const loop = (now: number) => { raf = 0; draw(now); schedule(); };
@@ -288,7 +303,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   // ── เมาส์/นิ้ว: วงน้ำ · แตะ = โปรยดอกไม้ · ชมทั้งผืน = ลาก/ล้อเมาส์/ลูกศร ──
   const still = () => { if (opts.still) draw(performance.now()); };
   let drag: { x: number; y: number; id: number } | null = null, press: { x: number; y: number } | null = null;
-  const toMural = (ev: PointerEvent): [number, number] => { const b = cv.getBoundingClientRect(); return [x0 + camX + ((ev.clientX - b.left) / b.width) * vw, yEnd + camY + (motion?.glide ?? 0) + ((ev.clientY - b.top) / b.height) * vh]; };
+  const toMural = (ev: PointerEvent): [number, number] => { const b = cv.getBoundingClientRect(); return [eye.x + ((ev.clientX - b.left) / b.width) * vw, eye.y + ((ev.clientY - b.top) / b.height) * vh]; };
   const ripple = (ev: PointerEvent) => { const [x, y] = toMural(ev); ripples.push({ x, y, t: performance.now() / 1000 }); };
   const onMove = (ev: PointerEvent) => {
     if (drag && drag.id === ev.pointerId) { camX -= (ev.clientX - drag.x) / z; camY -= (ev.clientY - drag.y) / z; drag = { x: ev.clientX, y: ev.clientY, id: ev.pointerId }; clampCam(); still(); return; }
@@ -317,9 +332,14 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   layout(); t0 = last = performance.now(); draw(t0); schedule();
 
   return {
-    skip() { done = true; sail = Math.min(sail, x0 + vw * 0.68); setPhase("ready"); still(); },
-    replay() { if (opts.still) return; explore = false; camX = camY = 0; done = false; motion?.reset(cleanPlate); ripples = []; sail = W0 + 30; t0 = performance.now(); setPhase("intro"); schedule(); },
-    setExplore(on) { explore = on; drag = null; cv.style.touchAction = on ? "none" : ""; cv.style.cursor = on ? "grab" : ""; if (!on) { camX = camY = 0; still(); } },
+    skip() { if (!done) { stroll = 0; rate = 1; gap = { x: 0, y: 0 }; } done = true; sail = Math.min(sail, x0 + vw * 0.68); setPhase("ready"); still(); },
+    replay() { if (opts.still) return; explore = false; camX = camY = 0; held = false; done = false; motion?.reset(cleanPlate); ripples = []; sail = sailIn(); t0 = performance.now(); setPhase("intro"); schedule(); },
+    pause(on) { held = on; },
+    setExplore(on) {
+      if (on === explore) return;
+      if (on && tour) { camX = eye.x - x0; camY = eye.y - yEnd; clampCam(); } else if (!on) rejoin();
+      held = false; explore = on; drag = null; cv.style.touchAction = on ? "none" : ""; cv.style.cursor = on ? "grab" : ""; if (!on) { camX = camY = 0; still(); }
+    },
     destroy() {
       dead = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); window.removeEventListener("keydown", onKey); document.removeEventListener("visibilitychange", schedule);
       gl.getExtension("WEBGL_lose_context")?.loseContext(); cv.remove(); top.remove();

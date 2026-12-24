@@ -20,10 +20,14 @@ export type SceneOptions = {
   onPhase?: (p: ScenePhase) => void;
   /** ฉาก Good Goods: แบบขยับ · คำพูดของตัวละคร (อ่านสดตามภาษา) · ตอนพระเริ่มสวด (เสียงระฆัง) */
   motion?: GalleryMotion;
+  /** ฉากเปิดเล่นกี่วินาทีจนจบ (ไม่ส่ง = จังหวะเดิมที่ออกแบบไว้) */
+  introSeconds?: number;
+  /** Good Goods: เลื่อนชมวิวเอง วินาทีต่อรอบ (0/ไม่ส่ง = อยู่นิ่ง) */
+  panSeconds?: number;
   say?: (k: SpeechKey) => string;
   onChant?: () => void;
 };
-export type Scene = { skip: () => void; replay: () => void; setExplore: (on: boolean) => void; destroy: () => void };
+export type Scene = { skip: () => void; replay: () => void; setExplore: (on: boolean) => void; /** หยุด/เลื่อนต่อ (กำลังชี้หรือแตะปุ่ม) */ pause?: (on: boolean) => void; destroy: () => void };
 
 const TAU = Math.PI * 2, WORLD_W = 1000, WORLD_H = 1700, PAN = 6.4, FOCUS_X = 700;
 const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), Math.max(a, b));
@@ -115,7 +119,7 @@ export function createScene(host: HTMLElement, opts: SceneOptions): Scene {
   }
 
   function draw(now: number) {
-    const t = (now - t0) / 1000, e = done ? 99 : t;
+    const t = (now - t0) / 1000, e = done ? 99 : (t * (PAN + 2)) / (opts.introSeconds || PAN + 2);
     const cx = x0 + (done ? camX : 0), cy = done ? yEnd + camY : introY(e);
     c.setTransform(z * r, 0, 0, z * r, -cx * z * r, -cy * z * r);
     c.lineJoin = "round";

@@ -19,7 +19,7 @@ import { ScrollTabRow } from "@/components/scroll-tabs";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isWideCard, matchCard, type CardInfo, type CardStage } from "@/lib/sample-cards";
 import { ELEPHANT_DEFAULT, type CustomerGallery, type GalleryHearts, type GalleryPhoto } from "@/lib/sample-gallery";
-import { SYSTEM_CATS, inTab, isSystemCat, speechText, systemCatLabel, visibleTabs } from "@/lib/sample-gallery-settings";
+import { PAN_SECONDS, SYSTEM_CATS, inTab, isSystemCat, speechText, systemCatLabel, visibleTabs } from "@/lib/sample-gallery-settings";
 import { Elephant, burstFlowers } from "./decor";
 import { GG_WORDMARK, isGoodGoods } from "./good-goods-logo";
 import { ElephantWalk, herdOf, type WalkingElephant } from "./elephant-walk";
@@ -41,13 +41,14 @@ const COLS_PC: readonly GalleryCols[] = [2, 3, 4, 5, 6], COLS_PHONE: readonly Ga
 const PAGE = 12;   // การ์ดต่อรอบ (ลิงก์ทั้งแบรนด์มีหลายร้อยชุด)
 
 /** liked: รูป → การ์ดที่รูปอยู่ (รายการที่โหลดมามีแค่ 2 รูปแรกของแต่ละชุด) · mine = ข้อความที่เครื่องนี้ส่ง */
-type Draft = { liked: Record<string, string>; name: string; seen: boolean; mine: string[]; /** รหัสสุ่มประจำเครื่อง */ client: string; /** มีหัวใจที่ยังไม่ได้ส่ง */ dirty: boolean; /** ช้างที่ลูกค้าปรับเอง (ไม่มี = ตามที่ทีมตั้ง) */ herd?: WalkingElephant[]; cols?: { pc?: GalleryCols; phone?: GalleryCols } };
-const EMPTY: Draft = { liked: {}, name: "", seen: false, mine: [], client: "", dirty: false };
+type Draft = { liked: Record<string, string>; name: string; /** วันล่าสุดที่ดูฉากเปิดแล้ว (เล่นเต็มครั้งแรกของวัน) */ seen_day?: string; mine: string[]; /** รหัสสุ่มประจำเครื่อง */ client: string; /** มีหัวใจที่ยังไม่ได้ส่ง */ dirty: boolean; /** ช้างที่ลูกค้าปรับเอง (ไม่มี = ตามที่ทีมตั้ง) */ herd?: WalkingElephant[]; cols?: { pc?: GalleryCols; phone?: GalleryCols } };
+const EMPTY: Draft = { liked: {}, name: "", mine: [], client: "", dirty: false };
 const readDraft = (key: string | null): Draft => { const d = savedDraft(key); return d.client ? d : { ...d, client: crypto.randomUUID() }; };
 const savedDraft = (key: string | null): Draft => {
   if (!key) return EMPTY;
   try { const d = { ...EMPTY, ...(JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Draft>) }; return Array.isArray(d.liked) ? { ...d, liked: {} } : d; } catch { return EMPTY; }
 };
+const today = () => new Date().toLocaleDateString("en-CA");
 type Filter = string;   // หมวดระบบ ("all" "liked" "waiting" …) · หมวดของทีม "own:<id>" · เดือน "2026-12"
 const ALL_TABS = SYSTEM_CATS.map((key) => ({ key }));
 
@@ -82,6 +83,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   // ฉากอ่านค่าสดตอนพูด/ตอนระฆัง (เปลี่ยนภาษาหรือเปิดเสียงแล้วไม่ต้องเริ่มฉากใหม่)
   const live = useRef({ en: false, sound: false });
   useEffect(() => { live.current = { en: lang === "en", sound }; }, [lang, sound]);
+  const played = useRef(first.seen_day === today());
   const heroRef = useRef<HTMLDivElement>(null), stripRef = useRef<HTMLDivElement>(null), scene = useRef<Scene | null>(null);
 
   const brand = data.brand, gg = isGoodGoods(brand?.name);
@@ -108,16 +110,16 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     let own: Scene | null = null;
     const sceneOpts: SceneOptions = {
       mode: stage === "hero" ? "hero" : "strip", elephant: gg, initials: brandInitials(brand?.name ?? "ISG"), logoUrl: brand?.logo_url ? r2ImageUrl(brand.logo_url, 600) : null,
-      intro: data.intro !== false && !first.seen, still: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      motion: data.motion, say: (k) => speechText(data.speech, k, live.current.en), onChant: () => { if (live.current.sound) void import("./sound").then((m) => m.ringBell()); },
-      onPhase: (p) => { if (stage !== "hero") return; setPhase(p); if (p === "ready") setDraft((x) => (x.seen ? x : { ...x, seen: true })); },
+      intro: data.intro !== false && !played.current, still: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      introSeconds: data.intro_seconds, panSeconds: PAN_SECONDS[data.pan ?? "slow"], motion: data.motion, say: (k) => speechText(data.speech, k, live.current.en), onChant: () => { if (live.current.sound) void import("./sound").then((m) => m.ringBell()); },
+      onPhase: (p) => { if (stage !== "hero") return; setPhase(p); if (p === "ready") { played.current = true; const day = today(); setDraft((x) => (x.seen_day === day ? x : { ...x, seen_day: day })); } },
     };
     const start = (s: Scene) => { own = scene.current = s; };
     // Good Goods = รูปจริงของเขา · แบรนด์อื่น (หรือเครื่องที่เปิดรูปไม่ได้) = ฉากวาด
     if (gg) void createPhotoScene(host, sceneOpts, stop.signal).catch(() => null).then((s) => { if (stop.signal.aborted) s?.destroy(); else start(s ?? createScene(host, sceneOpts)); });
     else start(createScene(host, sceneOpts));
     return () => { stop.abort(); own?.destroy(); scene.current = null; };
-  }, [stage, gg, brand, first.seen, data.intro, data.motion, data.speech]);
+  }, [stage, gg, brand, data.intro, data.intro_seconds, data.pan, data.motion, data.speech]);
   useEffect(() => { scene.current?.setExplore(explore); }, [explore]);
   useEffect(() => {
     if (!gg || stage !== "hero" || phase !== "ready") return;
@@ -188,6 +190,8 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     </div>
   );
 
+  // ชี้/แตะ/โฟกัสปุ่ม = ภาพหยุดเลื่อน กดง่าย
+  const hold = { onPointerEnter: () => scene.current?.pause?.(true), onPointerLeave: () => scene.current?.pause?.(false), onFocus: (e: { target: Element }) => { if (e.target.matches(":focus-visible")) scene.current?.pause?.(true); }, onBlur: () => scene.current?.pause?.(false) };
   const iconBtn = (icon: string, label: string, onClick: () => void, off = false) => <button type="button" className={`cg-ico ${off ? "off" : ""}`} aria-label={label} title={label} onClick={onClick}><Icon value={`i:${icon}`} /></button>;
 
   if (stage === "hero") {
@@ -206,7 +210,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
             {gg ? <>
               {logo}
               <h1>Good Design for Good Deeds</h1>
-              <button type="button" className="cg-enter" onClick={openAlbums}>{t("ดูอัลบั้ม", "View albums")}<Icon value="i:arrow-left" /></button>
+              <button type="button" className="cg-enter" {...hold} onClick={openAlbums}>{t("ดูอัลบั้ม", "View albums")}<Icon value="i:arrow-left" /></button>
             </> : <>
             {logo}
             <h1 className="mt-4">{title}</h1>
@@ -221,11 +225,11 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
           </section>
           {gg && phase === "ready" && !explore && (
             <div className={`cg-corner ${idle ? "idle" : ""}`}>
-              <div>
+              <div {...hold}>
                 {iconBtn("maximize", t("ชมภาพทั้งผืน", "Explore the mural"), () => setExplore(true))}
                 {iconBtn("refresh", t("เล่นอีกครั้ง", "Play again"), () => scene.current?.replay())}
               </div>
-              <div>
+              <div {...hold}>
                 {iconBtn("volume", sound ? t("ปิดเสียง", "Sound off") : t("เปิดเสียง", "Sound on"), () => setSound((v) => !v), !sound)}
                 <LangToggle reload={false} className="cg-lang" />
               </div>

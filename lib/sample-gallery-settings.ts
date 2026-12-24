@@ -18,6 +18,12 @@ export const systemCatLabel = (k: SystemCat): { th: string; en: string } => ({
 // ── ฉากเปิด Good Goods: แบบขยับ + คำพูดของคนในภาพ (เจ้าของเลือก 2026-12-24) ──
 /** parts = คน ใบไม้ บัว ช้าง ขยับจริงทีละชิ้น ผลัดกันเด่น · soft = แบบเดิม ภาพไหวเบา ๆ ไม่มีคำพูด */
 export type GalleryMotion = "parts" | "soft";
+/** ภาพเลื่อนขึ้นลงชมวิวเองระหว่างอยู่หน้ากล่อง (วินาทีต่อรอบ · off = อยู่นิ่ง) */
+export const PAN_SECONDS = { slow: 80, medium: 50, off: 0 } as const;
+export type GalleryPan = keyof typeof PAN_SECONDS;
+/** ฉากเปิดเล่นกี่วินาทีจนจบ */
+export const INTRO_MIN = 3, INTRO_MAX = 12, INTRO_DEFAULT = 5;
+export const cleanIntroSeconds = (v: unknown): number => { const n = typeof v === "number" ? Math.round(v) : NaN; return n >= INTRO_MIN && n <= INTRO_MAX ? n : INTRO_DEFAULT; };
 export const SPEECH_MAX = 28;
 export const SPEECH = [
   { key: "teach", who: "ครูสอนสานกระเป๋า", who_en: "Weaving teacher", th: "สานแบบนี้นะ", en: "Weave it like this" },
@@ -43,17 +49,17 @@ export type GallerySettings = {
   elephants: string[] | null;
   /** จำนวนชุดต่อแถวบนคอมตอนเปิดครั้งแรก (ลูกค้าปรับเองได้) */
   cols: number;
-  /** เล่นฉากเปิดครั้งแรกที่เข้า */
-  intro: boolean;
+  /** เล่นฉากเปิดครั้งแรกของวันที่เข้า · เล่นกี่วินาที */
+  intro: boolean; intro_seconds: number;
   /** ฉากเปิด Good Goods */
-  motion: GalleryMotion; speech: GallerySpeech;
+  motion: GalleryMotion; speech: GallerySpeech; pan: GalleryPan;
   categories: GalleryCategory[];
 };
 export const CAT_NAME_MAX = 60, CAT_MAX = 40, CAT_REFS_MAX = 2000;
 export const COLS_MIN = 2, COLS_MAX = 6, COLS_DEFAULT = 3;
 export const DEFAULT_TITLE = { th: "ตัวอย่างงานของคุณพร้อมให้ชมแล้ว", en: "Your samples are ready to view" };
 const OWN_RE = /^own:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const defaultSettings = (): GallerySettings => ({ title: null, title_en: null, message: null, message_en: null, elephants: null, cols: COLS_DEFAULT, intro: true, motion: "parts", speech: {}, categories: SYSTEM_CATS.map((key) => ({ key, show: true })) });
+export const defaultSettings = (): GallerySettings => ({ title: null, title_en: null, message: null, message_en: null, elephants: null, cols: COLS_DEFAULT, intro: true, intro_seconds: INTRO_DEFAULT, motion: "parts", speech: {}, pan: "slow", categories: SYSTEM_CATS.map((key) => ({ key, show: true })) });
 
 const text = (v: unknown, max: number): string | null => (typeof v === "string" ? v.trim().slice(0, max) || null : null);
 
@@ -77,7 +83,7 @@ export function cleanSettings(raw: unknown): GallerySettings {
   const cols = Math.round(Number(r.cols));
   return {
     title: text(r.title, GALLERY_TITLE_MAX), title_en: text(r.title_en, GALLERY_TITLE_MAX), message: text(r.message, GALLERY_MESSAGE_MAX), message_en: text(r.message_en, GALLERY_MESSAGE_MAX),
-    elephants: cleanElephants(r.elephants), cols: cols >= COLS_MIN && cols <= COLS_MAX ? cols : COLS_DEFAULT, intro: r.intro !== false, motion: r.motion === "soft" ? "soft" : "parts", speech: cleanSpeech(r.speech), categories,
+    elephants: cleanElephants(r.elephants), cols: cols >= COLS_MIN && cols <= COLS_MAX ? cols : COLS_DEFAULT, intro: r.intro !== false, intro_seconds: cleanIntroSeconds(r.intro_seconds), pan: r.pan === "medium" || r.pan === "off" ? r.pan : "slow", motion: r.motion === "soft" ? "soft" : "parts", speech: cleanSpeech(r.speech), categories,
   };
 }
 
@@ -164,7 +170,7 @@ export function effectiveText(link: { title: string | null; message: string | nu
 
 /** ค่าที่ลงประวัติ (หมวด = ชื่อ + จำนวนชุด อ่านง่ายกว่ารายการรหัส) */
 export const settingsForAudit = (s: GallerySettings): Record<string, unknown> => ({
-  title: s.title, title_en: s.title_en, message: s.message, message_en: s.message_en, elephants: s.elephants?.join(" ") ?? null, cols: s.cols, intro: s.intro, motion: s.motion,
+  title: s.title, title_en: s.title_en, message: s.message, message_en: s.message_en, elephants: s.elephants?.join(" ") ?? null, cols: s.cols, intro: s.intro, intro_seconds: s.intro_seconds, pan: s.pan, motion: s.motion,
   ...Object.fromEntries(SPEECH.map(({ key }) => [`speech ${key}`, s.speech[key] ? [s.speech[key].th, s.speech[key].en].filter(Boolean).join(" / ") : null])),
   order: s.categories.filter((c) => !c.deleted).map((c) => (isSystemCat(c.key) ? systemCatLabel(c.key).th : c.name)).join(" > "),
   hidden: s.categories.filter((c) => !c.show && !c.deleted).map((c) => (isSystemCat(c.key) ? systemCatLabel(c.key).th : c.name)).join(", ") || null,

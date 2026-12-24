@@ -27,7 +27,7 @@ import type { CustomerLinkTarget } from "../customer-link-dialog";
 import { ElephantColors } from "../elephant-colors";
 import type { SkuMatchTarget } from "../sku-match-dialog";
 import { CategoriesSection } from "./categories";
-import { OpeningSettings } from "./opening";
+import { OpeningSeconds, OpeningSettings } from "./opening";
 import { PickSetsDialog } from "./pick-sets-dialog";
 import { SettingsPreview } from "./preview";
 import { SuggestDialog, type ConfirmedCat } from "./suggest-dialog";
@@ -129,8 +129,9 @@ export function CustomerGallerySettings({ brandId, brandName, albums, nameOf, ca
     look: () => <div className={`${box} space-y-5`}>
       {gg && (canEdit ? <ElephantColors value={draft.elephants} onChange={(elephants) => set({ elephants })} /> : null)}
       <div className="flex flex-wrap items-center gap-3"><span className="min-w-[180px] flex-1 text-[13px] text-slate-600">{t("จำนวนชุดต่อแถวบนคอม (ลูกค้าปรับเองได้)", "Sets per row on a computer (customers can change it)")}</span><fieldset disabled={!canEdit}><GalleryColumnsControl cols={draft.cols} options={COLS} wheelHint={false} onChange={(cols) => set({ cols })} /></fieldset></div>
-      {gg && <OpeningSettings motion={draft.motion} speech={draft.speech} canEdit={canEdit} onChange={set} />}
-      <div className="flex items-center gap-3"><span className="min-w-0 flex-1 text-[13px] text-slate-600">{t("เล่นฉากเปิดเมื่อลูกค้าเข้าครั้งแรก", "Play the opening on the first visit")}</span><ToggleSwitch on={draft.intro} disabled={!canEdit} onChange={(intro) => set({ intro })} title={t("เล่นฉากเปิด", "Play the opening")} /></div>
+      {gg && <OpeningSettings motion={draft.motion} pan={draft.pan} speech={draft.speech} canEdit={canEdit} onChange={set} />}
+      <div className="flex items-center gap-3"><span className="min-w-0 flex-1 text-[13px] text-slate-600">{t("เล่นฉากเปิดครั้งแรกของวันที่ลูกค้าเข้า", "Play the opening on the first visit each day")}</span><ToggleSwitch on={draft.intro} disabled={!canEdit} onChange={(intro) => set({ intro })} title={t("เล่นฉากเปิด", "Play the opening")} /></div>
+      {draft.intro && <OpeningSeconds value={draft.intro_seconds} disabled={!canEdit} onChange={(intro_seconds) => set({ intro_seconds })} />}
     </div>,
     links: () => <div className="space-y-3">
       {canEdit && !linkError && <button type="button" className={btn} disabled={!board.album_ids.length} onClick={() => setLinkFor({ brandId, albumIds: board.album_ids })}><Icon value="i:plus" />{t("สร้างลิงก์ใหม่ (ทุกอัลบั้ม)", "New link (all albums)")}</button>}
@@ -145,7 +146,7 @@ export function CustomerGallerySettings({ brandId, brandName, albums, nameOf, ca
       ))}
     </div>,
   }[at];
-  const old = board.settings, dot = { cats: !same(draft.categories, old.categories), text: (["title", "title_en", "message", "message_en"] as const).some((k) => draft[k] !== old[k]), look: !same([draft.elephants, draft.cols, draft.intro, draft.motion, draft.speech], [old.elephants, old.cols, old.intro, old.motion, old.speech]) };
+  const old = board.settings, dot = { cats: !same(draft.categories, old.categories), text: (["title", "title_en", "message", "message_en"] as const).some((k) => draft[k] !== old[k]), look: !same([draft.elephants, draft.cols, draft.intro, draft.intro_seconds, draft.pan, draft.motion, draft.speech], [old.elephants, old.cols, old.intro, old.intro_seconds, old.pan, old.motion, old.speech]) };
 
   return (
     <div className="mx-auto w-full max-w-[1400px] space-y-4 p-3 sm:p-5">

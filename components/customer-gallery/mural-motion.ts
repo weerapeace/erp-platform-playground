@@ -55,8 +55,8 @@ const ACTS: Act[] = [
   { id: "farm", len: 6.5, at: [620, 430], lines: [], hit: [[545, 490, 45], [700, 480, 50], [312, 450, 45], [365, 450, 45]] },
 ];
 const ELEPHANT: [number, number, number][] = [[620, 665, 62], [700, 660, 62], [755, 670, 45]];
-/** ช้างในน้ำ: จุดแตะ + ปลายงวงที่พ่นน้ำ */
-const RIVER: [number, number, number][] = [[690, 1870, 70], [790, 1860, 60]], TRUNK = [847, 1846], SPRAY = 2.6, SPRAY_EVERY = 11;
+/** ช้างในน้ำ (ที่วาง = EX, EY ใน scripts/mural-river.mjs): จุดแตะ + ปลายงวงที่พ่นน้ำ + ผิวน้ำที่หยดตก */
+const RIVER: [number, number, number][] = [[870, 1219, 77], [980, 1208, 66]], TRUNK = [1042, 1193], SPRAY_LAND = 1257, SPRAY = 2.6, SPRAY_EVERY = 11;
 /** เรือทักทาย: ลำแรกทัก อีก 2 ลำตอบ (วินาทีที่เริ่มตามลำดับ) */
 const HAIL = [0.5, 2.7, 4.6], HAIL_LEN = 3;
 /** จังหวะพาย (เรเดียน/วินาที) */
@@ -287,7 +287,7 @@ export function createMotion(o: {
     c.save(); c.lineWidth = Math.max(0.8, 0.7 * cam.z); c.strokeStyle = "#5f93b8"; c.fillStyle = "#e3f1f9";
     for (let i = 0; i < 64; i++) {
       const u = splash - (i / 64) * SPRAY; if (u < 0 || u > 1.6) continue;
-      const vx = Math.sin(i * 12.9) * 26 - 6, vy = -92 - Math.abs(Math.sin(i * 7.3)) * 34, x = TRUNK[0] + vx * u, y = TRUNK[1] + vy * u + 85 * u * u, land = 1904 - Math.abs(vx) * 0.3, r = (1.1 + Math.abs(Math.sin(i * 3.7)) * 1.5) * cam.z;
+      const vx = Math.sin(i * 12.9) * 26 - 6, vy = -92 - Math.abs(Math.sin(i * 7.3)) * 34, x = TRUNK[0] + vx * u, y = TRUNK[1] + vy * u + 85 * u * u, land = SPRAY_LAND - Math.abs(vx) * 0.3, r = (1.1 + Math.abs(Math.sin(i * 3.7)) * 1.5) * cam.z;
       if (y > land) { const k = Math.min(1, (y - land) / 60); c.globalAlpha = live * (1 - k); c.beginPath(); c.ellipse(X(x), Y(land), r + k * 9 * cam.z, (r + k * 9 * cam.z) * 0.3, 0, 0, TAU); c.stroke(); continue; }
       c.globalAlpha = live * 0.95; c.beginPath(); c.ellipse(X(x), Y(y), r * 0.8, r * 1.15, 0, 0, TAU); c.fill(); c.stroke();
     }

@@ -2,10 +2,20 @@
 /** ฉากเปิด Good Goods ในหน้าตั้งค่า: เลือกแบบขยับ + แก้คำพูดของคนในภาพ (ไทย/อังกฤษ) · กติกา lib/sample-gallery-settings.ts */
 import { Choice } from "@/components/choice";
 import { useT } from "@/components/i18n";
-import { SPEECH, SPEECH_MAX, speechText, type GalleryMotion, type GallerySettings, type GallerySpeech, type SpeechKey } from "@/lib/sample-gallery-settings";
+import { INTRO_MAX, INTRO_MIN, SPEECH, SPEECH_MAX, speechText, type GalleryMotion, type GalleryPan, type GallerySettings, type GallerySpeech, type SpeechKey } from "@/lib/sample-gallery-settings";
 import { field } from "./shared";
 
-export function OpeningSettings({ motion, speech, canEdit, onChange }: { motion: GalleryMotion; speech: GallerySpeech; canEdit: boolean; onChange: (d: Partial<GallerySettings>) => void }) {
+/** เวลาฉากเปิด (ใช้ได้ทุกแบรนด์) */
+export function OpeningSeconds({ value, disabled, onChange }: { value: number; disabled: boolean; onChange: (n: number) => void }) {
+  const t = useT(), label = t("ฉากเปิดเล่นกี่วินาทีจนจบ", "How long the opening plays");
+  return (
+    <label className="flex flex-wrap items-center gap-3"><span className="min-w-[180px] flex-1 text-[13px] text-slate-600">{label}</span>
+      <input type="range" min={INTRO_MIN} max={INTRO_MAX} step={1} value={value} disabled={disabled} aria-valuetext={t(`${value} วินาที`, `${value} seconds`)} onChange={(e) => onChange(Number(e.target.value))} className="h-11 w-44 accent-[#12395b]" />
+      <span className="w-20 text-right text-[13px] tabular-nums text-slate-800">{t(`${value} วินาที`, `${value} seconds`)}</span></label>
+  );
+}
+
+export function OpeningSettings({ motion, pan, speech, canEdit, onChange }: { motion: GalleryMotion; pan: GalleryPan; speech: GallerySpeech; canEdit: boolean; onChange: (d: Partial<GallerySettings>) => void }) {
   const t = useT();
   const put = (key: SpeechKey, lang: "th" | "en", v: string) => {
     const now = { th: null, en: null, ...speech[key], [lang]: v || null };
@@ -17,6 +27,10 @@ export function OpeningSettings({ motion, speech, canEdit, onChange }: { motion:
       <div>
         <div className="mb-1.5 text-[13px] text-slate-600">{t("ภาพฉากเปิดขยับแบบไหน", "How the opening picture moves")}</div>
         <Choice<GalleryMotion> use="one" value={motion} disabled={!canEdit} onChange={(v) => onChange({ motion: v })} options={[{ key: "parts", label: t("ขยับจริง ผลัดกันเด่น", "Real motion, taking turns") }, { key: "soft", label: t("แบบเดิม ภาพไหวเบา ๆ", "Original, gentle sway") }]} />
+      </div>
+      <div>
+        <div className="mb-1.5 text-[13px] text-slate-600">{t("เลื่อนภาพขึ้นลงให้ชมวิวเอง", "Slowly scroll the picture up and down")}</div>
+        <Choice<GalleryPan> use="one" value={pan} disabled={!canEdit} onChange={(v) => onChange({ pan: v })} options={[{ key: "slow", label: t("ช้า รอบละ 80 วินาที", "Slow, 80 seconds a round") }, { key: "medium", label: t("ปานกลาง รอบละ 50 วินาที", "Medium, 50 seconds a round") }, { key: "off", label: t("ไม่เลื่อน", "Off") }]} />
       </div>
       {motion === "parts" && (
         <div>
