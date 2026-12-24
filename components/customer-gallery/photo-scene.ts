@@ -215,7 +215,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     yEnd = hero ? clamp(1602 - vh, 0, H0 - vh) : clamp(690 - vh / 2, 0, H0 - vh);
     // ช้างโลโก้: ยืนบนกล่องกลางจอ · แถบหัวบนมือถือไม่มีที่ ใช้ช้างในรูปแทน
     const card = host.querySelector<HTMLElement>(".cg-title"), cardTop = card?.offsetTop ?? H * 0.46;
-    logo.w = hero ? Math.min(W * (tall ? 0.8 : 0.5), 640, (cardTop - (tall ? 112 : 20)) / 0.6) : W >= 640 ? Math.min(230, H * 0.95) : 0;
+    logo.w = hero ? Math.min(W * 0.54, 230, (cardTop - (tall ? 112 : 20)) / 0.6) : W >= 640 ? Math.min(230, H * 0.95) : 0;
     logo.x = hero ? W * 0.5 - logo.w / 2 : W - logo.w - W * 0.05;
     logo.y = hero ? cardTop + 5 : H - 12;
     const lift = card ? card.offsetTop : 0;
