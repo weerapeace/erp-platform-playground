@@ -19,6 +19,7 @@ import { ScrollTabRow } from "@/components/scroll-tabs";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isWideCard, matchCard, type CardInfo, type CardStage } from "@/lib/sample-cards";
 import { ELEPHANT_DEFAULT, type CustomerGallery, type GalleryHearts, type GalleryPhoto } from "@/lib/sample-gallery";
+import { SYSTEM_CATS, inTab, isSystemCat, systemCatLabel, visibleTabs } from "@/lib/sample-gallery-settings";
 import { Elephant, burstFlowers } from "./decor";
 import { GG_WORDMARK, isGoodGoods } from "./good-goods-logo";
 import { ElephantWalk, herdOf, type WalkingElephant } from "./elephant-walk";
@@ -38,7 +39,6 @@ const FONTS = <link rel="stylesheet" href="https://fonts.googleapis.com/css2?fam
 /** จำนวนต่อแถวที่ให้เลือก */
 const COLS_PC: readonly GalleryCols[] = [2, 3, 4, 5, 6], COLS_PHONE: readonly GalleryCols[] = [2, 3];
 const PAGE = 12;   // การ์ดต่อรอบ (ลิงก์ทั้งแบรนด์มีหลายร้อยชุด)
-const monthOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }).slice(0, 7);
 
 /** liked: รูป → การ์ดที่รูปอยู่ (รายการที่โหลดมามีแค่ 2 รูปแรกของแต่ละชุด) · mine = ข้อความที่เครื่องนี้ส่ง */
 type Draft = { liked: Record<string, string>; name: string; seen: boolean; mine: string[]; /** รหัสสุ่มประจำเครื่อง */ client: string; /** มีหัวใจที่ยังไม่ได้ส่ง */ dirty: boolean; /** ช้างที่ลูกค้าปรับเอง (ไม่มี = ตามที่ทีมตั้ง) */ herd?: WalkingElephant[]; cols?: { pc?: GalleryCols; phone?: GalleryCols } };
@@ -48,7 +48,8 @@ const savedDraft = (key: string | null): Draft => {
   if (!key) return EMPTY;
   try { const d = { ...EMPTY, ...(JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Draft>) }; return Array.isArray(d.liked) ? { ...d, liked: {} } : d; } catch { return EMPTY; }
 };
-type Filter = "all" | "liked" | CardStage["group"] | (string & {});   // หรือเดือน "2026-12"
+type Filter = string;   // หมวดระบบ ("all" "liked" "waiting" …) · หมวดของทีม "own:<id>" · เดือน "2026-12"
+const ALL_TABS = SYSTEM_CATS.map((key) => ({ key }));
 
 export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   data: CustomerGallery;
@@ -89,7 +90,6 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   type Card = (typeof cards)[number];
   const nameOf = (c: Card) => c.customer_name || (c.name ? t(c.name, c.name_en || c.name) : t(`ชุดที่ ${c.no}`, `Set ${c.no}`));
   const monthLabel = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString(lang === "en" ? "en-GB" : "th-TH", { month: "short", year: "numeric" });
-  const months = useMemo(() => [...new Set(cards.map((c) => monthOf(c.date)))].sort().reverse(), [cards]);
   const opened = openRef ? cards.find((c) => c.ref === openRef) ?? null : null;
   const liked = useMemo(() => new Set(Object.keys(draft.liked)), [draft.liked]);
   const likedByCard = useMemo(() => { const m = new Map<string, number>(); for (const r of Object.values(draft.liked)) m.set(r, (m.get(r) ?? 0) + 1); return m; }, [draft.liked]);
@@ -105,7 +105,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     let own: Scene | null = null;
     const sceneOpts: SceneOptions = {
       mode: stage === "hero" ? "hero" : "strip", elephant: gg, initials: brandInitials(brand?.name ?? "ISG"), logoUrl: brand?.logo_url ? r2ImageUrl(brand.logo_url, 600) : null,
-      intro: !first.seen, still: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      intro: data.intro !== false && !first.seen, still: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       onPhase: (p) => { if (stage !== "hero") return; setPhase(p); if (p === "ready") setDraft((x) => (x.seen ? x : { ...x, seen: true })); },
     };
     const start = (s: Scene) => { own = scene.current = s; };
@@ -113,7 +113,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     if (gg) void createPhotoScene(host, sceneOpts, stop.signal).catch(() => null).then((s) => { if (stop.signal.aborted) s?.destroy(); else start(s ?? createScene(host, sceneOpts)); });
     else start(createScene(host, sceneOpts));
     return () => { stop.abort(); own?.destroy(); scene.current = null; };
-  }, [stage, gg, brand, first.seen]);
+  }, [stage, gg, brand, first.seen, data.intro]);
   useEffect(() => { scene.current?.setExplore(explore); }, [explore]);
   useEffect(() => {
     if (!gg || stage !== "hero" || phase !== "ready") return;
@@ -146,9 +146,8 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   const onStage = useCallback((ref: string, stage: CardStage | null) => setEdits((e) => ({ ...e, [ref]: { ...e[ref], stage } })), []);
   const onInfo = useCallback((ref: string, info: CardInfo) => setEdits((e) => ({ ...e, [ref]: { ...e[ref], info } })), []);
 
-  const likedCards = cards.filter((c) => likedIn(c) > 0);
-  const inTab = (c: Card) => tab === "all" || (tab === "liked" ? likedIn(c) > 0 : c.stage?.group === tab || monthOf(c.date) === tab);
-  const shown = cards.filter((c) => inTab(c) && matchCard(q, [nameOf(c), c.name, c.name_en, c.customer_code]));
+  const tabCard = (c: Card) => ({ ...c, liked: likedIn(c) > 0 });
+  const shown = cards.filter((c) => inTab(tab, tabCard(c)) && matchCard(q, [nameOf(c), c.name, c.name_en, c.customer_code]));
   const more = stage === "gallery" && shown.length > limit;
   const pickTab = (k: Filter) => { setTab(k); setLimit(PAGE); };
   // เลื่อนใกล้ท้ายรายการ → โหลดการ์ดชุดถัดไป
@@ -168,7 +167,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   const need = useCallback((n: number) => setLimit((x) => Math.max(x, n)), []);
   const herd = useMemo(() => draft.herd ?? herdOf(data.elephants ?? ELEPHANT_DEFAULT), [draft.herd, data.elephants]);
   // จำนวนต่อแถว: ดรอปดาวน์ หรือ Ctrl + ลูกกลิ้งบนการ์ด (ของกลาง) · จำในเครื่องลูกค้า แยกมือถือ/คอม
-  const colChoices = phone ? COLS_PHONE : COLS_PC, picked = draft.cols?.[phone ? "phone" : "pc"], cols = picked && colChoices.includes(picked) ? picked : phone ? 2 : 3;
+  const colChoices = phone ? COLS_PHONE : COLS_PC, picked = draft.cols?.[phone ? "phone" : "pc"], cols = picked && colChoices.includes(picked) ? picked : phone ? 2 : COLS_PC.find((n) => n === data.cols) ?? 3;
   const setCols = (n: GalleryCols) => setDraft((d) => ({ ...d, cols: { ...d.cols, [phone ? "phone" : "pc"]: n } }));
   const wheelRef = useCtrlWheel((dir) => setCols(stepGalleryCols(cols, dir, colChoices) as GalleryCols), !openRef && !zoom);   // ผูกทั้งหน้า ชี้ขอบข้างการ์ดก็ไม่ไปซูมหน้าเว็บ
 
@@ -176,6 +175,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     ? <svg viewBox="0 0 948 216" role="img" aria-label="good goods" className="block w-[min(200px,60%)]"><path fill="currentColor" fillRule="evenodd" d={GG_WORDMARK} /></svg>
     : brand ? <div className="flex items-center gap-3">{brand.logo_url ? <img src={r2ImageUrl(brand.logo_url, 400) ?? ""} alt={brand.name} className="max-h-16 max-w-[70%] object-contain" /> : <><BrandMark brand={brand} size={40} title={false} /><span className="text-xl font-semibold">{brand.name}</span></>}</div>
     : <span className="text-xl font-semibold">ISG</span>;
+  const title = t(data.title, data.title_en || data.title), message = data.message ? t(data.message, data.message_en || data.message) : data.message_en || null;
   const summary = t(`${cards.length} ชุด · ${total.toLocaleString()} รูป`, `${cards.length} sets · ${total.toLocaleString()} photos`);
   const controls = (
     <div className="flex items-center gap-2">
@@ -205,8 +205,8 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
               <button type="button" className="cg-enter" onClick={openAlbums}>{t("ดูอัลบั้ม", "View albums")}<Icon value="i:arrow-left" /></button>
             </> : <>
             {logo}
-            <h1 className="mt-4">{data.title}</h1>
-            <p className="mb-4 mt-2 whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{data.message || t("แตะหัวใจชุดที่ชอบ ทีมงานจะเห็นทันที", "Tap a heart on the sets you like. Our team sees them right away.")}</p>
+            <h1 className="mt-4">{title}</h1>
+            <p className="mb-4 mt-2 whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{message || t("แตะหัวใจชุดที่ชอบ ทีมงานจะเห็นทันที", "Tap a heart on the sets you like. Our team sees them right away.")}</p>
             <div className="mb-4 text-[15px]">{summary}</div>
             <button type="button" className="cg-cta" onClick={openAlbums}>{t("เปิดดูตัวอย่าง", "View the samples")}</button>
             <div className="mt-2 flex flex-wrap gap-x-5">
@@ -238,12 +238,8 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     );
   }
 
-  const inGroup = (g: string) => cards.filter((c) => c.stage?.group === g).length;
-  const groups = ([["waiting", t("รอคุณตอบ", "Waiting for you")], ["making", t("กำลังทำ", "In progress")], ["approved", t("อนุมัติแล้ว", "Approved")]] as const).map(([key, label]) => ({ key: key as Filter, label, n: inGroup(key) })).filter((g) => g.n > 0 || g.key === tab);
-  const tabs: { key: Filter; label: string; n: number }[] = [
-    { key: "all", label: t("ทั้งหมด", "All"), n: cards.length }, { key: "liked", label: t("ที่ถูกใจ", "Liked"), n: likedCards.length }, ...groups,
-    ...(months.length > 1 ? months.map((m) => ({ key: m, label: monthLabel(m), n: cards.filter((c) => monthOf(c.date) === m).length })) : []),
-  ];
+  // หมวดที่ทีมเปิดโชว์ ตามลำดับที่จัด · หมวดว่างซ่อนเอง (หน้าตั้งค่าลูกค้า)
+  const tabs = visibleTabs(data.tabs ?? ALL_TABS, cards.map(tabCard), tab).map((x) => ({ ...x, label: isSystemCat(x.key) ? t(systemCatLabel(x.key).th, systemCatLabel(x.key).en) : x.name ? t(x.name, x.name_en || x.name) : monthLabel(x.key) }));
   return (
     <main className="cg cg-white" ref={wheelRef}>
       {FONTS}
@@ -257,8 +253,8 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
           </div>
           <div className="flex flex-col items-center pt-7 text-center sm:pt-10">
             {gg ? <><Elephant className="h-auto w-[92px] sm:w-[120px]" /><svg viewBox="0 0 948 216" role="img" aria-label="good goods" className="mt-3 w-[130px] sm:w-[160px]"><path fill="currentColor" fillRule="evenodd" d={GG_WORDMARK} /></svg></> : logo}
-            <h1 className="sr-only">{data.title}</h1>
-            {data.message && <p className="mt-4 max-w-xl whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{data.message}</p>}
+            <h1 className={data.own_title ? "mt-4 max-w-xl text-[20px] font-semibold leading-snug sm:text-[24px]" : "sr-only"}>{title}</h1>
+            {message && <p className={`${data.own_title ? "mt-2" : "mt-4"} max-w-xl whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]`}>{message}</p>}
           </div>
           {gg ? <ElephantWalk herd={herd} custom={!!draft.herd} onChange={(next) => setDraft((d) => ({ ...d, herd: next ?? undefined }))} /> : <div className="mt-8 border-b border-[var(--cg-line)]" />}
         </div>

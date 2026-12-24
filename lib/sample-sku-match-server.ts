@@ -52,6 +52,15 @@ export async function confirmedNames(admin: Admin, assetIds: string[]): Promise<
   return new Map(rows.flatMap((r) => { const n = names.get(r.sku_id); return n ? [[r.asset_id, n] as const] : []; }));
 }
 
+/** รูปที่ระบบเสนอ SKU ไว้แต่ยังไม่มีคนยืนยัน → ชื่อ SKU (ใช้เดาหมวดเท่านั้น ห้ามโชว์ลูกค้า) */
+export async function guessedNames(admin: Admin, assetIds: string[]): Promise<Map<string, string>> {
+  const parts = await Promise.all(Array.from({ length: Math.ceil(assetIds.length / 200) }, (_, i) => admin.from(TABLE).select("asset_id, sku_id").eq("status", "suggested").not("sku_id", "is", null).in("asset_id", assetIds.slice(i * 200, i * 200 + 200))));
+  const rows: { asset_id: string; sku_id: string }[] = [];
+  for (const { data, error } of parts) { if (tableMissing(error)) return new Map(); check(error); rows.push(...((data ?? []) as typeof rows)); }
+  const names = new Map((await inChunks<{ id: string; name_th: string | null; name_en: string | null }>([...new Set(rows.map((r) => r.sku_id))], 200, (ids) => admin.from("skus_v2").select("id, name_th, name_en").in("id", ids))).map((s) => [s.id, [s.name_th, s.name_en].filter(Boolean).join(" ")]));
+  return new Map(rows.flatMap((r) => { const n = names.get(r.sku_id); return n ? [[r.asset_id, n] as const] : []; }));
+}
+
 /** รูปของแบรนด์ (หรือเฉพาะอัลบั้มที่เลือก + อัลบั้มย่อย) ไม่ซ้ำ */
 async function brandPhotos(admin: Admin, brandId: string, albumIds: string[]) {
   const rows = (await albumRows(admin)).filter((r) => parseSampleMark(r.description)?.brandId === brandId);

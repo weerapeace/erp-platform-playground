@@ -28,11 +28,21 @@ export type GalleryItem = {
   /** ที่ลูกค้าตั้งเอง */
   customer_name: string | null; customer_code: string | null;
   stage: CardStage | null; due: string | null;
+  /** หมวดของทีมที่ชุดนี้อยู่ (เฉพาะหมวดที่เปิดโชว์) */
+  cats?: string[];
 };
 export type GalleryDetail = { photos: GalleryPhoto[]; stage: CardStage | null; due: string | null; messages: CardMessage[]; can_approve: boolean };
 export const CARD_PHOTOS = 2;
 /** ข้อมูลที่ลูกค้าเห็น — ไม่มีชื่ออัลบั้ม ชื่อไฟล์ โน้ตภายใน รหัสสินค้า หรือชื่อพนักงาน */
-export type CustomerGallery = { title: string; message: string | null; brand: GalleryBrand | null; items: GalleryItem[]; /** สีช้างชุดเริ่มต้นที่ทีมตั้ง (null = ELEPHANT_DEFAULT) */ elephants: string[] | null };
+export type CustomerGallery = {
+  title: string; title_en?: string | null; message: string | null; message_en?: string | null; brand: GalleryBrand | null; items: GalleryItem[];
+  /** สีช้างชุดเริ่มต้นที่ทีมตั้ง (null = ELEPHANT_DEFAULT) */
+  elephants: string[] | null;
+  /** ทีมตั้งชื่อเอง = โชว์ชื่อบนหน้าอัลบั้ม (ไม่ได้ตั้ง = มีแต่โลโก้) */
+  own_title?: boolean;
+  /** หมวดที่เปิดโชว์ ตามลำดับที่ทีมจัด · จำนวนต่อแถวบนคอม · เล่นฉากเปิดครั้งแรกไหม (หน้าตั้งค่าลูกค้า) */
+  tabs?: { key: string; name?: string; name_en?: string | null }[]; cols?: number; intro?: boolean;
+};
 
 // ── ช้างเดินบนหน้าอัลบั้ม (เฉพาะ Good Goods · เจ้าของเลือกแบบ A 2026-12-24) ──
 export const ELEPHANT_COLORS = [
@@ -52,17 +62,16 @@ export type GalleryReplyInput = { customer_name: string | null; note: string | n
 export type GalleryHearts = { client: string; customer_name: string | null; items: GalleryReplyItem[] };
 export type GalleryReplyInfo = { id: string; customer_name: string | null; note: string | null; created_at: string; items: (GalleryReplyItem & { key: string | null })[] };
 export type GalleryLinkInfo = {
-  id: string; url: string; short_url: string | null; title: string; message: string | null; brand_id: string | null; album_ids: string[];
+  id: string; url: string; short_url: string | null; /** ว่าง = ใช้ข้อความกลางของแบรนด์ */ title: string | null; message: string | null; brand_id: string | null; album_ids: string[];
   view_count: number; last_viewed_at: string | null; revoked: boolean; created_by_name: string | null; created_at: string; elephants: string[] | null; replies: GalleryReplyInfo[];
 };
 
 const text = (v: unknown, max: number): string | null => (typeof v === "string" ? v.trim().slice(0, max) || null : null);
 
-/** ค่าที่พนักงานกรอกตอนสร้าง/แก้ลิงก์ → ค่าที่บันทึกได้ หรือข้อความบอกว่าขาดอะไร */
-export function cleanLinkInput(raw: Record<string, unknown>): { title: string; message: string | null; album_ids: string[]; elephants: string[] | null } | { error: string } {
+/** ค่าที่พนักงานกรอกตอนสร้าง/แก้ลิงก์ → ค่าที่บันทึกได้ หรือข้อความบอกว่าขาดอะไร · ชื่อ/ข้อความ/ช้างว่าง = ใช้ค่ากลางของแบรนด์ */
+export function cleanLinkInput(raw: Record<string, unknown>): { title: string | null; message: string | null; album_ids: string[]; elephants: string[] | null } | { error: string } {
   const title = text(raw.title, GALLERY_TITLE_MAX);
   const album_ids = [...new Set((Array.isArray(raw.album_ids) ? raw.album_ids : []).filter(isUuid))];
-  if (!title) return { error: "ตั้งชื่อที่ลูกค้าเห็นก่อน" };
   if (!album_ids.length) return { error: "เลือกอัลบั้มอย่างน้อย 1 อัลบั้ม" };
   if (album_ids.length > GALLERY_MAX_ALBUMS) return { error: `เลือกได้ไม่เกิน ${GALLERY_MAX_ALBUMS} อัลบั้มต่อลิงก์` };
   return { title, message: text(raw.message, GALLERY_MESSAGE_MAX), album_ids, elephants: cleanElephants(raw.elephants) };

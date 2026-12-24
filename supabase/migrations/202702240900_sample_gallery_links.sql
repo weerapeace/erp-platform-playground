@@ -7,7 +7,7 @@ create table if not exists public.sample_gallery_links (
   id uuid primary key default gen_random_uuid(),
   token text not null unique,
   brand_id uuid references public.brands(id) on delete set null,
-  title text not null,
+  title text,   -- ว่าง = ใช้ข้อความกลางของแบรนด์ (sample_gallery_brand_settings)
   message text,
   album_ids uuid[] not null,
   short_url text,

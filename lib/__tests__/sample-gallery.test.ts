@@ -14,8 +14,8 @@ describe("sample gallery", () => {
     expect(nextElephantColor([ELEPHANT_COLORS[0].color])).toBe(ELEPHANT_COLORS[1].color);
     expect(ELEPHANT_COLORS.map((c) => c.color)).toContain(nextElephantColor(ELEPHANT_COLORS.map((c) => c.color)));
   });
-  it("ลิงก์ต้องมีชื่อและอัลบั้ม · อัลบั้มซ้ำ/ค่าแปลกตัดทิ้ง", () => {
-    expect(cleanLinkInput({ title: " ", album_ids: [A] })).toHaveProperty("error");
+  it("ลิงก์ต้องมีอัลบั้ม · ชื่อว่างได้ · อัลบั้มซ้ำ/ค่าแปลกตัดทิ้ง", () => {
+    expect(cleanLinkInput({ title: " ", album_ids: [A] })).toMatchObject({ title: null });   // ว่าง = ใช้ข้อความกลางของแบรนด์
     expect(cleanLinkInput({ title: "x", album_ids: ["bad"] })).toHaveProperty("error");
     expect(cleanLinkInput({ title: " งาน ", message: "", album_ids: [A, A, "bad"] })).toEqual({ title: "งาน", message: null, album_ids: [A], elephants: null });
   });

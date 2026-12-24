@@ -12,6 +12,8 @@ export const MESSAGE_UNDO_MIN = 15;
 
 /** step 1-4 = ออกแบบ → ทำตัวอย่าง → ส่งให้ดู → อนุมัติ · group ไว้กรองบนหน้า */
 export type CardStage = { label: string; label_en: string; tone: SampleTone; step: number; group: "waiting" | "making" | "approved" };
+/** ข้อความที่ลูกค้าเห็น: ตั้งแต่ส่งลิงก์เป็นต้นไป (โน้ตเก่าในใบงานเป็นเรื่องภายใน · เจ้าของเลือก 2026-12-24) */
+export const messagesSince = <T extends { at: string }>(list: readonly T[], since: string): T[] => list.filter((m) => Date.parse(m.at) >= Date.parse(since));
 export type CardInfo = { name: string | null; code: string | null };
 export type CardMessage = {
   id: string; at: string; who: "customer" | "team"; author: string | null; kind: PortalCommentKind | null; body: string; images: string[];

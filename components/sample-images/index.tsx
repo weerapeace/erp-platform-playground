@@ -1108,6 +1108,10 @@ export function SampleImagesPage() {
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:link" />{t("ลิงก์ให้ลูกค้าทั้งหมด", "All customer links")}</button>
             )}
             {albums && (album ? album.brand_id : tab !== ALL && tab !== NONE) && (
+              <a href={`/tasks/samples/customer?brand=${album?.brand_id ?? tab}`} onClick={() => close()}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:settings" />{t("ตั้งค่าหน้าลูกค้า", "Customer page settings")}</a>
+            )}
+            {albums && (album ? album.brand_id : tab !== ALL && tab !== NONE) && (
               <button type="button" onClick={() => { close(); setAlbumNames({ brandId: album?.brand_id ?? tab, albumIds: album ? [album.id] : [] }); }}
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:pencil" />{t("ชื่อรุ่นที่ลูกค้าเห็น", "Names customers see")}</button>
             )}

@@ -68,7 +68,10 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
 
   const brandId = target?.brandId ?? null, linkId = target?.linkId ?? null;
   const name = brandName(brandId);
-  const blank = useCallback((ids: string[]): Form => ({ id: null, title: t("ตัวอย่างงานของคุณพร้อมให้ชมแล้ว", "Your samples are ready to view"), message: "", albumIds: ids, elephants: null }), [t]);
+  // ค่ากลางของแบรนด์ (หมวด ข้อความ ช้าง) อยู่หน้าตั้งค่า · เปิดจากหน้านั้นอยู่แล้ว = ไม่ต้องมีทางไป
+  const settingsUrl = brandId && !(typeof window !== "undefined" && window.location.pathname.endsWith("/samples/customer")) ? `/tasks/samples/customer?brand=${brandId}` : null;
+  const shared = t("เว้นว่าง = ใช้ข้อความกลางของแบรนด์", "Blank = use the brand's text");
+  const blank = useCallback((ids: string[]): Form => ({ id: null, title: "", message: "", albumIds: ids, elephants: null }), []);
   const load = useCallback(async () => {
     setError(null);
     try { setLinks(await call<GalleryLinkInfo[]>("GET", undefined, linkId ? `?id=${linkId}` : brandId ? `?brand=${brandId}` : "")); }
@@ -84,10 +87,10 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
   const date = (iso: string) => new Date(iso).toLocaleString(lang === "en" ? "en-GB" : "th-TH", { day: "numeric", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" });
   const run = async (fn: () => Promise<void>) => { setBusy(true); try { await fn(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } };
   const edit = (d: Partial<Form>) => { setTouched(true); setForm((f) => f && { ...f, ...d }); };
-  const payload = (f: Form) => ({ title: f.title, message: f.message, album_ids: f.albumIds, elephants: f.elephants });
+  const payload = (f: Form) => ({ ...(f.id ? { id: f.id } : {}), title: f.title, message: f.message, album_ids: f.albumIds, elephants: f.elephants });
 
   const save = () => form && run(async () => {
-    const made = await call<GalleryLinkInfo>(form.id ? "PATCH" : "POST", { ...payload(form), ...(form.id ? { id: form.id } : {}) });
+    const made = await call<GalleryLinkInfo>(form.id ? "PATCH" : "POST", payload(form));
     const ok = !form.id && await copyText(made.short_url ?? made.url);
     toast.success(form.id ? t("บันทึกแล้ว ลิงก์เดิมใช้ต่อได้เลย", "Saved. The same link keeps working.") : ok ? t("สร้างลิงก์แล้ว คัดลอกให้แล้ว", "Link created and copied") : t("สร้างลิงก์แล้ว", "Link created"));
     setForm(null); setTouched(false); setOpenId(made.id); await load();
@@ -122,16 +125,17 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={btn} disabled={busy} onClick={() => { setForm(null); setTouched(false); }}>{t("กลับไปที่รายการลิงก์", "Back to links")}</button>
             <button type="button" className={btn} disabled={busy || !form.albumIds.length} onClick={() => void showPreview()}><Icon value="i:eye" />{t("ดูแบบลูกค้า", "Customer preview")}</button>
-            <button type="button" className={primary} disabled={busy || !form.albumIds.length || !form.title.trim()} onClick={() => void save()}>{busy ? t("กำลังบันทึก…", "Saving…") : form.id ? t("บันทึก", "Save") : t("สร้างลิงก์ + คัดลอก", "Create and copy link")}</button>
+            <button type="button" className={primary} disabled={busy || !form.albumIds.length} onClick={() => void save()}>{busy ? t("กำลังบันทึก…", "Saving…") : form.id ? t("บันทึก", "Save") : t("สร้างลิงก์ + คัดลอก", "Create and copy link")}</button>
           </div>
         ) : undefined}>
         {form ? (
           <div className="space-y-4">
             <label className="block text-[13px] text-slate-600">{t("ชื่อที่ลูกค้าเห็น", "Title the customer sees")}
-              <input className={field} value={form.title} maxLength={GALLERY_TITLE_MAX} onChange={(e) => edit({ title: e.target.value })} /></label>
+              <input className={field} value={form.title} placeholder={shared} maxLength={GALLERY_TITLE_MAX} onChange={(e) => edit({ title: e.target.value })} /></label>
             <label className="block text-[13px] text-slate-600">{t("ข้อความทักทาย (ไม่บังคับ)", "Greeting (optional)")}
-              <textarea className={field} rows={2} value={form.message} maxLength={GALLERY_MESSAGE_MAX} onChange={(e) => edit({ message: e.target.value })} /></label>
+              <textarea className={field} rows={2} placeholder={shared} value={form.message} maxLength={GALLERY_MESSAGE_MAX} onChange={(e) => edit({ message: e.target.value })} /></label>
             {isGoodGoods(brandName(picked[0]?.brand_id ?? brandId)) && <ElephantColors value={form.elephants} onChange={(elephants) => edit({ elephants })} />}
+            {settingsUrl && <p className="text-[12px] text-slate-500">{t("ช่องที่เว้นว่างและช้างที่ไม่ได้ปรับ ใช้ค่าจาก", "Blank fields and unchanged elephants use the")} <a href={settingsUrl} className="text-violet-700 underline">{t("หน้าตั้งค่าลูกค้า", "customer page settings")}</a></p>}
             <div>
               <div className="mb-1.5 flex flex-wrap items-center justify-end gap-2">
                 <span className="min-w-[180px] flex-1 text-[13px] text-slate-600">{t(`อัลบั้มที่ส่ง ${picked.length} อัลบั้ม · ${photoCount} รูป (รวมอัลบั้มย่อย)`, `${picked.length} albums · ${photoCount} photos (incl. sub-albums)`)}</span>
@@ -164,7 +168,10 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
           </div>
         ) : !links ? <LoadingState className="py-10" /> : (
           <div className="space-y-3">
-            {canEdit && !error && <button type="button" className={primary} onClick={() => setForm(blank(target?.albumIds ?? []))}><Icon value="i:plus" />{t("สร้างลิงก์ใหม่", "New link")}</button>}
+            <div className="flex flex-wrap gap-2">
+              {canEdit && !error && <button type="button" className={primary} onClick={() => setForm(blank(target?.albumIds ?? []))}><Icon value="i:plus" />{t("สร้างลิงก์ใหม่", "New link")}</button>}
+              {settingsUrl && <a href={settingsUrl} className={btn}><Icon value="i:settings" />{t("ตั้งค่าหน้าลูกค้า", "Customer page settings")}</a>}
+            </div>
             {error && <ErrorState title={t("โหลดลิงก์ไม่สำเร็จ", "Could not load links")} hint={error} onRetry={() => void load()} />}
             {!error && !links.length && <p className="py-6 text-center text-[13px] text-slate-500">{t("ยังไม่มีลิงก์ของแบรนด์นี้", "No links for this brand yet")}</p>}
             {links.map((l) => {
@@ -172,7 +179,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
               return (
                 <div key={l.id} className="rounded-xl border border-slate-200 bg-white">
                   <button type="button" aria-expanded={open} onClick={() => setOpenId(open ? null : l.id)} className="flex w-full flex-wrap items-center gap-2 p-3 text-left">
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{l.title}</span>
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{l.title ?? t("ใช้ข้อความกลาง", "Uses brand text")}</span>
                     {l.replies.length > 0 && <ToneChip tone="info">{t(`มีหัวใจจาก ${l.replies.length} เครื่อง`, `Hearts from ${l.replies.length} devices`)}</ToneChip>}
                     <ToneChip tone={l.revoked ? "neutral" : "success"}>{l.revoked ? t("ยกเลิกแล้ว", "Cancelled") : t("ใช้ได้", "Active")}</ToneChip>
                     <Icon value={open ? "i:chevron-up" : "i:chevron-down"} />
@@ -187,7 +194,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
                           <div className="flex flex-wrap gap-2">
                             {!l.revoked && <CopyButton value={share} label={t("คัดลอกลิงก์", "Copy link")} className="!h-9 max-sm:!h-11" />}
                             {!l.revoked && <a href={l.url} target="_blank" rel="noopener noreferrer" className={btn}><Icon value="i:external-link" />{t("เปิดดู", "Open")}</a>}
-                            {canEdit && !l.revoked && <button type="button" className={btn} onClick={() => { setTouched(false); setForm({ id: l.id, title: l.title, message: l.message ?? "", albumIds: l.album_ids, elephants: l.elephants }); }}><Icon value="i:pencil" />{t("แก้ไข", "Edit")}</button>}
+                            {canEdit && !l.revoked && <button type="button" className={btn} onClick={() => { setTouched(false); setForm({ id: l.id, title: l.title ?? "", message: l.message ?? "", albumIds: l.album_ids, elephants: l.elephants }); }}><Icon value="i:pencil" />{t("แก้ไข", "Edit")}</button>}
                             {l.brand_id && !l.revoked && <button type="button" className={btn} onClick={() => setNaming({ brandId: l.brand_id!, albumIds: l.album_ids })}><Icon value="i:pencil" />{t("ชื่อรุ่น", "Names")}</button>}
                             {l.brand_id && !l.revoked && <button type="button" className={btn} onClick={() => setMatching({ brandId: l.brand_id!, albumIds: l.album_ids })}><Icon value="i:link" />{t("จับคู่ SKU", "Match SKUs")}</button>}
                             {l.brand_id && !l.revoked && <button type="button" className={btn} onClick={() => setSheeting({ brandId: l.brand_id!, albumIds: l.album_ids })}><Icon value="i:link" />{t("ใบงาน + คุยกับลูกค้า", "Sheets + customer talk")}</button>}

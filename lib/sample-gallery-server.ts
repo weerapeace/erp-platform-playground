@@ -13,19 +13,21 @@ import {
   CARD_PHOTOS, GALLERY_TOKEN_RE, cleanElephants, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, galleryPath, isUuid, replyCounts,
   type CustomerGallery, type GalleryDetail, type GalleryGroup, type GalleryLinkInfo, type GalleryReplyItem,
 } from "@/lib/sample-gallery";
-import { CARD_REF_RE } from "@/lib/sample-cards";
+import { CARD_REF_RE, messagesSince } from "@/lib/sample-cards";
 import { albumStatuses, cardInfos, cardTalk, deleteCardMessage, postCardMessage, saveCardInfo } from "@/lib/sample-cards-server";
 import { customerAlbumNames } from "@/lib/sample-album-names-server";
 import { groupPhotos } from "@/lib/sample-sku-match";
 import { albumPhotos, albumRows, check } from "@/lib/sample-gallery-db";
-import { confirmedNames } from "@/lib/sample-sku-match-server";
+import { catsOf, cleanSettings, customerTabs, effectiveText, type GallerySettings } from "@/lib/sample-gallery-settings";
+import { brandSettings, type StoredSettings } from "@/lib/sample-gallery-settings-server";
+import { confirmedNames, guessedNames } from "@/lib/sample-sku-match-server";
 import { ensureShortLinks } from "@/lib/short-links-db";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Actor = { id: string | null; name: string | null };
 type LinkRow = {
-  id: string; token: string; brand_id: string | null; title: string; message: string | null; album_ids: string[]; short_url: string | null; elephants: unknown;
+  id: string; token: string; brand_id: string | null; title: string | null; message: string | null; album_ids: string[]; short_url: string | null; elephants: unknown;
   view_count: number; last_viewed_at: string | null; revoked_at: string | null; created_by_name: string | null; created_at: string;
 };
 type ReplyRow = { id: string; link_id: string; customer_name: string | null; note: string | null; items: GalleryReplyItem[]; updated_at: string };
@@ -37,7 +39,8 @@ const CHUNK = 40;
 /** หัวใจส่งเองทุกครั้งที่กด → กระดิ่งเตือนทีมไม่เกิน 1 ครั้งต่อช่วงนี้ ต่อเครื่องลูกค้า */
 const NOTIFY_GAP_MS = 6 * 3600_000;
 
-type GallerySrc = Pick<LinkRow, "title" | "message" | "brand_id" | "album_ids" | "elephants">;
+type GallerySrc = Pick<LinkRow, "title" | "message" | "brand_id" | "album_ids" | "elephants" | "created_at">;
+const titleOf = (l: Pick<LinkRow, "title">) => l.title ?? "ลิงก์ตัวอย่างงาน";
 /** การ์ดทั้งหมดของลิงก์ (ครบทุกรูป · ยังไม่มีชื่อ) */
 async function linkCards(admin: Admin, src: Pick<GallerySrc, "album_ids">, only?: string) {
   const albums = expandAlbums(await albumRows(admin), src.album_ids).filter((a) => !only || a.id === only);
@@ -47,21 +50,33 @@ async function linkCards(admin: Admin, src: Pick<GallerySrc, "album_ids">, only?
   return { albums, groups, confirmed: await confirmedNames(admin, groups.flatMap((a) => a.photos.map((p) => p.id))) };
 }
 
-async function buildGallery(admin: Admin, src: GallerySrc): Promise<CustomerGallery> {
-  const [{ albums, groups, confirmed }, brand] = await Promise.all([
-    linkCards(admin, src),
-    src.brand_id ? admin.from("brands").select("name, color, logo_url").eq("id", src.brand_id).maybeSingle() : null,
-  ]);
+/** การ์ดทั้งหมด + ชื่อ + สถานะ (ข้อมูลภายใน — ห้ามส่งให้ลูกค้าทั้งก้อน) */
+async function fullCards(admin: Admin, src: Pick<GallerySrc, "album_ids" | "brand_id">) {
+  const { albums, groups, confirmed } = await linkCards(admin, src);
   const plain = groupPhotos(groups, confirmed);
   const [names, status, infos] = await Promise.all([
     customerAlbumNames(admin, albums), albumStatuses(admin, src.brand_id, plain.map((c) => c.album_id)), cardInfos(admin, plain.map((c) => c.ref)),
   ]);
   const cards = groupPhotos(groups.map((g) => ({ ...g, ...names.get(g.id) })), confirmed);
+  const label = new Map(albums.map((a) => [a.id, a.name]));
+  return cards.map((c) => ({
+    ...c, label: label.get(c.album_id) ?? "", customer_name: infos.get(c.ref)?.name ?? null, customer_code: infos.get(c.ref)?.code ?? null,
+    stage: status.get(c.album_id)?.stage ?? null, due: status.get(c.album_id)?.due ?? null,
+  }));
+}
+
+/** draft = ค่าที่ยังไม่ได้บันทึก (พนักงานดูตัวอย่างจากหน้าตั้งค่า) */
+async function buildGallery(admin: Admin, src: GallerySrc, draft?: GallerySettings): Promise<CustomerGallery> {
+  const [cards, brand, settings] = await Promise.all([
+    fullCards(admin, src),
+    src.brand_id ? admin.from("brands").select("name, color, logo_url").eq("id", src.brand_id).maybeSingle() : null,
+    draft ?? brandSettings(admin, src.brand_id).then((s) => s.settings),
+  ]);
+  const tabs = customerTabs(settings.categories), open = new Set(tabs.map((x) => x.key));
   return assertCustomerSafe({
-    title: src.title, message: src.message, elephants: cleanElephants(src.elephants), brand: (brand?.data ?? null) as CustomerGallery["brand"],
-    items: cards.map(({ album_id, photos, ...c }) => ({
-      ...c, total: photos.length, photos: photos.slice(0, CARD_PHOTOS), customer_name: infos.get(c.ref)?.name ?? null, customer_code: infos.get(c.ref)?.code ?? null,
-      stage: status.get(album_id)?.stage ?? null, due: status.get(album_id)?.due ?? null,
+    ...effectiveText(src, settings), brand: (brand?.data ?? null) as CustomerGallery["brand"], tabs, cols: settings.cols, intro: settings.intro,
+    items: cards.map(({ album_id, label: _internal, photos, ...c }) => ({
+      ...c, total: photos.length, photos: photos.slice(0, CARD_PHOTOS), cats: catsOf({ ref: c.ref, album_id }, settings.categories).filter((k) => open.has(k)),
     })),
   }, "gallery");
 }
@@ -77,7 +92,8 @@ async function cardOf(admin: Admin, src: Pick<GallerySrc, "album_ids">, ref: unk
 }
 async function buildDetail(admin: Admin, src: GallerySrc, ref: unknown): Promise<GalleryDetail> {
   const card = await cardOf(admin, src, ref);
-  return assertCustomerSafe({ photos: card.photos, ...(await cardTalk(admin, { ref: card.ref, brandId: src.brand_id, albumId: card.album_id })) }, "gallery detail");
+  const talk = await cardTalk(admin, { ref: card.ref, brandId: src.brand_id, albumId: card.album_id });
+  return assertCustomerSafe({ photos: card.photos, ...talk, messages: messagesSince(talk.messages, src.created_at) }, "gallery detail");
 }
 
 // ── ลูกค้า ──
@@ -107,7 +123,7 @@ export async function actOnCard(admin: Admin, token: string, ref: unknown, act: 
   const link = await linkOfToken(admin, token), card = await cardOf(admin, link, ref);
   const scope = { ref: card.ref, brandId: link.brand_id, albumId: card.album_id, linkId: link.id };
   if (act.info && typeof act.info === "object") return saveCardInfo(admin, scope, act.info as Record<string, unknown>);
-  if (act.message && typeof act.message === "object") return postCardMessage(admin, scope, card.name ?? link.title, act.message as Record<string, unknown>);
+  if (act.message && typeof act.message === "object") return postCardMessage(admin, scope, card.name ?? titleOf(link), act.message as Record<string, unknown>);
   if (isUuid(act.remove)) { await deleteCardMessage(admin, scope, act.remove); return { ok: true }; }
   throw new PortalUserError("ข้อมูลไม่ถูกต้อง");
 }
@@ -136,7 +152,7 @@ async function notifyStaff(admin: Admin, link: LinkRow, who: string | null, n: {
   const r = await ruleRecipients(admin, GALLERY_REPLY_EVENT);
   if (r.source === "off" || !r.ids.length) return;
   const { error } = await admin.from("erp_notifications").insert(r.ids.map((uid) => ({
-    user_id: uid, event_type: GALLERY_REPLY_EVENT, title: `ลูกค้าตอบรูปตัวอย่าง · ${link.title}`,
+    user_id: uid, event_type: GALLERY_REPLY_EVENT, title: `ลูกค้าตอบรูปตัวอย่าง · ${titleOf(link)}`,
     body: `ถูกใจ ${n.liked} รูป${n.notes ? ` · ขอแก้ ${n.notes} รูป` : ""}${who ? ` · โดย ${who}` : ""}`,
     link_url: `/tasks/samples?gallery=${link.id}`, entity_type: "sample_gallery_link", entity_id: link.id, priority: "normal",
   })));
@@ -189,7 +205,7 @@ export async function createGalleryLink(admin: Admin, raw: Record<string, unknow
   check(error);
   const id = (data as { id: string }).id;
   const url = urlOf(token);
-  const short = await ensureShortLinks(admin, [url], { label: `ตัวอย่างงาน · ${v.title}`, sourceModule: "sample_gallery", sourceId: id, userId: actor.id }).catch(() => null);
+  const short = await ensureShortLinks(admin, [url], { label: `ตัวอย่างงาน · ${titleOf(v)}`, sourceModule: "sample_gallery", sourceId: id, userId: actor.id }).catch(() => null);
   if (short?.map[url]) await admin.from(LINKS).update({ short_url: short.map[url] }).eq("id", id);
   await writeAudit(admin, { action: "sample_gallery_create", entityType: "sample_gallery_link", entityId: id, actorId: actor.id, actorName: actor.name, metadata: { title: v.title, album_ids: v.album_ids } });
   return one(admin, id);
@@ -222,6 +238,21 @@ export async function setReplyDeleted(admin: Admin, replyId: string, deleted: bo
 
 /** พนักงานดูแบบลูกค้าก่อนส่ง (ไม่สร้างลิงก์ ไม่นับยอดเปิด) */
 export async function previewGallery(admin: Admin, raw: Record<string, unknown>): Promise<CustomerGallery | GalleryDetail> {
-  const src = await validInput(admin, raw);
-  return raw.card === undefined ? buildGallery(admin, src) : buildDetail(admin, src, raw.card);
+  const v = await validInput(admin, raw);
+  // ลิงก์ที่ส่งแล้ว = เห็นข้อความตั้งแต่วันที่ส่ง · ลิงก์ใหม่ = ยังไม่มีข้อความเก่าให้ลูกค้าเห็น
+  const sent = isUuid(raw.id) ? await admin.from(LINKS).select("created_at").eq("id", raw.id).maybeSingle() : null;
+  const src = { ...v, created_at: (sent?.data as { created_at: string } | null)?.created_at ?? new Date().toISOString() };
+  return raw.card === undefined ? buildGallery(admin, src, raw.settings ? cleanSettings(raw.settings) : undefined) : buildDetail(admin, src, raw.card);
+}
+
+/** การ์ด 1 ใบบนหน้าตั้งค่า (ทีมเห็น) · label = ชื่ออัลบั้มภายใน · guess = ชื่อ SKU ที่ระบบเดาจากรูป ยังไม่มีคนยืนยัน */
+export type SettingsCard = { ref: string; album_id: string; label: string; name: string | null; name_en: string | null; customer_name: string | null; guess: string | null; date: string; total: number; photo: GalleryGroup["photos"][number]; stage: CustomerGallery["items"][number]["stage"] };
+export type SettingsBoard = StoredSettings & { cards: SettingsCard[]; album_ids: string[] };
+/** หน้าตั้งค่าลูกค้า: ค่ากลาง + ทุกชุดของแบรนด์ */
+export async function settingsBoard(admin: Admin, brandId: unknown): Promise<SettingsBoard> {
+  if (!isUuid(brandId)) throw new PortalUserError("เลือกแบรนด์ก่อน");
+  const album_ids = (await albumRows(admin)).filter((r) => parseSampleMark(r.description)?.brandId === brandId).map((r) => r.id);
+  const [stored, cards] = await Promise.all([brandSettings(admin, brandId), fullCards(admin, { brand_id: brandId, album_ids })]);
+  const guess = await guessedNames(admin, cards.filter((c) => !c.name && !c.customer_name).map((c) => c.photos[0].id));
+  return { ...stored, album_ids, cards: cards.map(({ photos, customer_code: _c, due: _d, ...c }) => ({ ...c, total: photos.length, photo: photos[0], guess: guess.get(photos[0].id) ?? null })) };
 }
