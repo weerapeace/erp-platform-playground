@@ -29,6 +29,13 @@ export async function runContentPatch(id: string, body: Record<string, unknown>,
   // ── ตรวจข้อมูลก่อนบันทึก ──
   const cErr = validateContentFields(body);
   if (cErr) return J({ error: cErr }, { status: 400 });
+  // เปลี่ยนแบรนด์ = เปลี่ยนเพจที่ใช้โพสต์ → มีคิวโพสต์ค้างอยู่ห้ามเปลี่ยน (ตัวยิงคิวอ่านแบรนด์ตอนโพสต์จริง = ลงผิดเพจ)
+  const oldBrand = (curC as { brand_id?: string | null } | null)?.brand_id ?? null;
+  if ("brand_id" in body && oldBrand && (body.brand_id || null) !== oldBrand) {
+    const { data: pending, error: qErr } = await admin.from("social_publish_jobs").select("id").eq("content_id", id).in("status", ["queued", "running", "processing"]).limit(1);
+    if (qErr) return J({ error: "ตรวจคิวโพสต์ไม่สำเร็จ กรุณาลองใหม่" }, { status: 503 });
+    if (pending?.length) return J({ error: "โพสต์นี้มีคิวโพสต์อัตโนมัติอยู่ — ยกเลิกคิวก่อน แล้วค่อยเปลี่ยนแบรนด์" }, { status: 400 });
+  }
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   for (const [k, v] of Object.entries(body)) if (EDITABLE.has(k)) patch[k] = v === "" ? null : v;
   if (Array.isArray(body.product_links)) patch.product_links = body.product_links;

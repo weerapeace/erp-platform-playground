@@ -3,6 +3,7 @@
  * GET → { configured, facebook: { connected, stage, page_name, pages?, problem }, instagram: { connected } }
  *   ?check=1 → ลองเรียก Meta จริงว่า token ยังใช้ได้ไหม → facebook.problem = ข้อความภาษาคน (null = ใช้ได้)
  *             เช่น บัญชี Facebook ที่กดเชื่อม ติดด่านตรวจสอบ / token หมดอายุ — เจอก่อนกดโพสต์ ไม่ต้องรอพัง
+ *   ?all=1 → { brands: { [brand_id]: { facebook, instagram } } } ภาพรวมทุกแบรนด์จากที่บันทึกไว้ (ป๊อปเปลี่ยนแบรนด์ของโพสต์)
  * ไม่คืน token · ใช้ทั้งหน้า platform-accounts และหน้าคอนเทนต์ (รู้ว่ากดโพสต์จริงได้ไหม)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -10,13 +11,26 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { metaConfigured, metaCheckToken } from "@/lib/meta-graph";
 import { friendlyMetaError } from "@/lib/social-publish/rules";
-import { getPlatformId, loadConn } from "../shared";
+import { getPlatformId, loadConn, type FbConnMeta } from "../shared";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.platforms.view"); if (denied) return denied;
+  if (new URL(request.url).searchParams.get("all") === "1") {
+    const db = supabaseAdmin();
+    const pid = await getPlatformId(db, "facebook");
+    const { data, error } = pid ? await db.from("platform_credentials").select("brand_id, api_key, meta").eq("platform_id", pid) : { data: [], error: null };
+    if (error) return NextResponse.json({ error: "โหลดสถานะการเชื่อมต่อไม่สำเร็จ" }, { status: 500 });
+    const brands: Record<string, { facebook: boolean; instagram: boolean }> = {};
+    for (const r of (data ?? []) as { brand_id: string | null; api_key: string | null; meta: FbConnMeta | null }[]) {
+      if (!r.brand_id) continue;
+      const fb = r.meta?.stage === "connected" && !!r.api_key;
+      brands[r.brand_id] = { facebook: fb, instagram: fb && !!r.meta?.has_ig };
+    }
+    return NextResponse.json({ brands, error: null });
+  }
   const brandId = (new URL(request.url).searchParams.get("brand_id") ?? "").trim();
   const out = {
     configured: metaConfigured(),

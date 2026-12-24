@@ -49,6 +49,8 @@ import { uploadPreparedImage } from "@/components/image-attach";
 const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 import { subStatusDot, subStatusLabel } from "../subtask-status";
 import { BrandSelect } from "@/components/brand-select";
+import { BrandChip, BrandChangeModal, BrandMismatchBar, type BrandChangeResult } from "./content-brand-change";
+import { updateContentAlbum } from "@/components/asset-library/contents/api";
 import { RowMenu, CSection } from "./content-ui";
 import { HashtagLibraryModal, RecommendedTimesModal, PlatformSettingsModal, CaptionTemplateSettings, CaptionConfigModal } from "./content-settings-modals";
 import { CaptionToolbar, CaptionCard, PullCaptionModal } from "./caption-card";
@@ -538,6 +540,46 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
     resolveBrandFromProduct({ parentSkuId: pid, skuId: sid }).then((bid) => { if (live && bid) setBrandId(bid); });
     return () => { live = false; };
   }, [parent?.id, sku?.id, brandTouched, brandId]);
+  // แบรนด์ของสินค้าหลัก — ไว้เตือนเมื่อไม่ตรงกับแบรนด์โพสต์
+  const [productBrandId, setProductBrandId] = useState<string | null>(null);
+  useEffect(() => {
+    const pid = parent?.id ?? null; const sid = sku?.id ?? null;
+    setProductBrandId(null);
+    if (!pid && !sid) return;
+    let live = true;
+    resolveBrandFromProduct({ parentSkuId: pid, skuId: sid }).then((bid) => { if (live) setProductBrandId(bid ?? null); }).catch(() => {});
+    return () => { live = false; };
+  }, [parent?.id, sku?.id]);
+  // เปลี่ยนแบรนด์จากป้ายบนหัว (content-brand-change) — บันทึกทันทีหลังยืนยัน · ย้อนกลับได้จากแจ้งผล
+  const [brandAsk, setBrandAsk] = useState<{ pick: string | null } | null>(null);
+  const capsRef = useRef(caps); capsRef.current = caps;
+  const changeBrand = async (r: BrandChangeResult) => {
+    const oldBrand = brandId; const oldCaps = caps;
+    const payload = (cs: ContentCaption[]) => cs.map((c) => ({ platform: c.platform, caption: c.caption, hashtags: c.hashtags, caption_type: c.caption_type ?? "short" }));
+    const show = (id: string | null, cs: ContentCaption[] | null) => { setBrandTouched(true); setBrandId(id); setD((x) => (x ? { ...x, brand_id: id } : x)); if (cs) setCaps(cs); };
+    const name = brands.find((b) => b.id === r.brandId)?.name ?? "";
+    try { await updateContent(contentId, { brand_id: r.brandId, ...(r.captions ? { captions: payload(r.captions) } : {}) }); }
+    catch (e) { pushToast("error", (e as Error).message); return; }
+    show(r.brandId, r.captions); setBrandAsk(null); onChanged();
+    let albumDone = false;
+    if (r.album) {
+      try { await updateContentAlbum(r.album.id, { brand_id: r.brandId }); albumDone = true; }
+      catch (e) { pushToast("error", t(`เปลี่ยนแบรนด์โพสต์แล้ว แต่เปลี่ยนที่อัลบั้มไม่สำเร็จ: ${(e as Error).message}`, `Post brand changed, but the album failed: ${(e as Error).message}`)); }
+    }
+    toast.undo(t(`เปลี่ยนแบรนด์เป็น ${name} แล้ว`, `Brand changed to ${name}`), async () => {
+      try {
+        // คืนเฉพาะช่องที่ยังเป็นข้อความหลังเปลี่ยนแบรนด์ — ช่องที่แก้ต่อเองแล้วไม่ทับ
+        const back = r.captions ? capsRef.current.map((c) => {
+          const o = oldCaps.find((x) => x.platform === c.platform); const n = r.captions?.find((x) => x.platform === c.platform);
+          return o && n ? { ...c, caption: c.caption === n.caption ? o.caption : c.caption, hashtags: c.hashtags === n.hashtags ? o.hashtags : c.hashtags } : c;
+        }) : null;
+        await updateContent(contentId, { brand_id: oldBrand, ...(back ? { captions: payload(back) } : {}) });
+        show(oldBrand, back); onChanged();
+        if (albumDone && r.album) await updateContentAlbum(r.album.id, { brand_id: r.album.brandId });
+        pushToast("success", t("ย้อนกลับแล้ว", "Undone"));
+      } catch (e) { pushToast("error", (e as Error).message); }
+    });
+  };
   useEffect(() => { getRecommendedTimes().then(setRecTimes).catch(() => {}); }, []);
 
   // ดึงสินค้า (SKU/Parent) จากงานที่ผูกไว้
@@ -890,6 +932,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
 
   const contentPlatforms = d.platforms ?? [];
   const brandLabel = brands.find((b) => b.id === brandId)?.name ?? null;   // ชื่อแบรนด์ที่เลือกสด ๆ (ให้โมดอลตั้งค่าแคปชั่น/แฮชแท็กตามแบรนด์นี้)
+  const canEditBrand = can("tasks.edit") && d.status !== "published";
   // ความคืบหน้าการโพสต์ (หัว drawer): โพสต์แล้ว/ตั้งเวลาแล้ว ÷ แพลตฟอร์มที่ไม่ได้ข้าม
   const doneCount = caps.filter((c) => ["posted", "scheduled"].includes(postStatus[c.platform] ?? "todo")).length;
   const totalCount = caps.filter((c) => (postStatus[c.platform] ?? "todo") !== "skip").length;
@@ -950,9 +993,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
             )}
             <div className="flex items-center gap-1.5 mt-1 flex-wrap">
               <span className="font-mono text-[11px] text-slate-500 border border-slate-200 rounded-full px-2 py-0.5">{d.content_no}</span>
-              <span className={`inline-flex items-center gap-1 text-[11px] rounded-full px-2 py-0.5 border ${brandLabel ? "bg-violet-50 text-violet-800 border-violet-200" : "text-slate-400 border-slate-200"}`} title={t("แบรนด์ (แก้ที่การ์ดสินค้า)", "Brand (edit in product card)")}>
-                <span className="h-2 w-2 rounded-full" style={{ background: (brands.find((b) => b.id === brandId)?.color) || "#cbd5e1" }} />{brandLabel ?? t("ยังไม่ระบุแบรนด์", "No brand")}
-              </span>
+              <BrandChip brand={brands.find((b) => b.id === brandId) ?? null} editable={canEditBrand} lockedReason={d.status === "published" ? t("เผยแพร่แล้ว — ต้องเปลี่ยนสถานะกลับก่อนถึงจะแก้แบรนด์ได้", "Published — change the status back before editing the brand") : null} onEdit={() => setBrandAsk({ pick: null })} />
               <span className={`inline-flex items-center gap-1 text-[11px] rounded-full px-2 py-0.5 border ${schedLabel ? "text-slate-600 border-slate-200" : "text-amber-700 bg-amber-50 border-amber-200"}`}><Icon value="i:calendar" />{schedLabel ?? t("ยังไม่ตั้งเวลา", "Not scheduled")}</span>
               {/* ผูกกับงานอยู่ → กดไปดูงานนั้นได้เลย (เปิดแท็บใหม่ ไม่หลุดจากคอนเทนต์ที่กำลังแก้) */}
               {d.task_id && (
@@ -989,6 +1030,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
           </div>
         </div>
 
+        <BrandMismatchBar postBrand={brands.find((b) => b.id === brandId) ?? null} productBrand={brands.find((b) => b.id === productBrandId) ?? null} editable={canEditBrand} onUse={() => setBrandAsk({ pick: productBrandId })} />
         {/* ===== จอกว้าง: 3 คอลัมน์ (รูปจากงาน | ข้อมูล | แคปชั่น) ปรับขนาดได้ · มือถือ: เรียงบน-ล่าง ===== */}
         {(() => {
           // ชิ้นส่วนของลิ้นชัก — จอกว้าง = แท็บซ้าย (เปิดที่ "ภาพรวม" ก่อน) · จอแคบ/มือถือ = เรียงบน-ล่างแบบเดิม (เจ้าของเลือก 2026-12-15)
@@ -1463,6 +1505,9 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
         </div>
       </DrawerShell>
 
+      {brandAsk && <BrandChangeModal brands={brands} current={brandId} initialPick={brandAsk.pick} caps={caps} postedPlatforms={contentPlatforms.filter((p) => postStatus[p] === "posted")}
+        albumId={albumSync.albumId} canEditAlbum={can("assets.upload")} queued={jobs.some((j) => ["queued", "running", "processing"].includes(j.status))}
+        onClose={() => setBrandAsk(null)} onConfirm={changeBrand} />}
       <ConfirmDialog open={!!platRemoveAsk} onClose={() => setPlatRemoveAsk(null)} variant="danger"
         onConfirm={() => { const p = platRemoveAsk; setPlatRemoveAsk(null); if (p && d) void applyPlatforms((d.platforms ?? []).filter((x) => x !== p)); }}
         title={t(`เอา ${platRemoveAsk ? platformLabel(platRemoveAsk) : ""} ออกจากคอนเทนต์นี้`, `Remove ${platRemoveAsk ? platformLabel(platRemoveAsk) : ""}`)}

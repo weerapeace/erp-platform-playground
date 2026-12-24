@@ -755,6 +755,12 @@ export async function getMetaStatus(brandId: string): Promise<MetaConnStatus> {
   try { return (await apiFetch(`/api/meta/status?brand_id=${encodeURIComponent(brandId)}&check=1`).then((r) => r.json())) as MetaConnStatus; }
   catch { return {}; }
 }
+/** แบรนด์ไหนเชื่อม Facebook/Instagram แล้วบ้าง (อ่านจากที่บันทึกไว้ ไม่เรียก Meta) · ไม่มีสิทธิ์/โหลดไม่ได้ = null (ไม่โชว์สถานะ) */
+export type MetaConnMap = Record<string, { facebook: boolean; instagram: boolean }>;
+export async function getMetaConnMap(): Promise<MetaConnMap | null> {
+  try { const r = await apiFetch("/api/meta/status?all=1"); if (!r.ok) return null; return ((await r.json()).brands as MetaConnMap) ?? null; }
+  catch { return null; }
+}
 // ยิงโพสต์คอนเทนต์ขึ้นแพลตฟอร์มจริง (facebook/instagram) — media หลายชิ้น (รูป/วิดีโอ) + ตั้งเวลา (unix, 0=ทันที)
 // คืน: url+scheduled · หรือ processing+creationId (IG วิดีโอ ต้องไปตามเช็กที่ igFinalize)
 // fit = ปรับรูปให้พอดีแพลตฟอร์ม (เติมขอบ/ครอป · lib/social-publish/fit) — ไม่ใส่ = ตามค่าตั้งต้นของตัวยิง
