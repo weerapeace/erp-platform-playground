@@ -23,6 +23,8 @@ import { ELEMENT_THB, STUDIO_ELEMENT_KEY, cleanWhat, elementPrompt, elementStyle
 import { loadTypeItems, typeAiUsed } from "@/lib/creative-studio-server";
 import { loadTemplate, promptStatus } from "@/lib/ai-prompt-mode-server";
 
+import { registerStudioStickers, type StudioSticker } from "@/lib/sticker-server";
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 120;
@@ -35,8 +37,8 @@ const IMG_TYPES: Record<string, string> = { "image/png": "png", "image/webp": "w
 async function project(ctx: Ctx) {
   const { id } = await ctx.params;
   if (!isUuid(id)) return null;
-  const { data } = await supabaseAdmin().from(STUDIO_TABLE).select("id, name, is_active, type_cap").eq("id", id).maybeSingle();
-  return data as { id: string; name: string; is_active: boolean; type_cap: number | null } | null;
+  const { data } = await supabaseAdmin().from(STUDIO_TABLE).select("id, name, is_active, type_cap, brand_id").eq("id", id).maybeSingle();
+  return data as { id: string; name: string; is_active: boolean; type_cap: number | null; brand_id: string | null } | null;
 }
 async function uid(request: Request): Promise<string | null> {
   try { const { data: { user } } = await supabaseFromRequest(request).auth.getUser(); return user?.id ?? null; } catch { return null; }
@@ -89,21 +91,25 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     const prompt = String(form.get("prompt") ?? "").slice(0, 8000) || null;
     const category = kind === "element" && isElementCategory(form.get("category")) ? String(form.get("category")) : null;
     const rows: Record<string, unknown>[] = [];
+    const stickers: StudioSticker[] = [];
     for (const f of files) {
       const ext = IMG_TYPES[f.type];
       if (!ext) return bad("ใช้รูป PNG / WEBP / JPG เท่านั้น");
       if (f.size > IMG_MAX) return bad("รูปใหญ่เกิน 4 MB — บันทึกรูปจากแอปใหม่ หรือย่อก่อน");
       const id = crypto.randomUUID();
       const key = `studio-type/${p.id}/${id}.${ext}`;
-      try { await r2PutObject(key, new Uint8Array(await f.arrayBuffer()), f.type); } catch { return bad("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", 502); }
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      try { await r2PutObject(key, bytes, f.type); } catch { return bad("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", 502); }
       const w = Number(form.get("width")), h = Number(form.get("height"));
       rows.push({ id, project_id: p.id, kind, words, style_key: styleKey, category, prompt, source, r2_key: key,
         width: files.length === 1 && w > 0 ? Math.round(w) : null, height: files.length === 1 && h > 0 ? Math.round(h) : null, requested_by: me });
+      stickers.push({ item_id: id, r2_key: key, words: words || f.name.replace(/\.[^.]+$/, ""), category, source, content_type: f.type, width: files.length === 1 && w > 0 ? Math.round(w) : null, height: files.length === 1 && h > 0 ? Math.round(h) : null, bytes });
     }
     const { error } = await admin.from(STUDIO_TYPE_TABLE).insert(rows);
     if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
     const ids = rows.map((r) => r.id as string);
     await writeAuditFor(request, admin, { action: "create", entityType: STUDIO_TYPE_TABLE, entityId: ids[0], metadata: { project_id: p.id, kind, source, count: ids.length, ids } });
+    if (kind === "element") await registerStudioStickers(admin, stickers, { brandId: p.brand_id, userId: me });   // เข้าคลังสติกเกอร์กลางเอง
     return NextResponse.json({ data: await loadTypeItems(admin, { ids }), error: null });
   }
 
@@ -136,10 +142,13 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   }
   const perImage = gen.images.length ? Math.round((gen.costThb / gen.images.length) * 10000) / 10000 : 0;
   const rows: Record<string, unknown>[] = [];
+  const stickers: StudioSticker[] = [];
   for (const b64 of gen.images) {
     const id = crypto.randomUUID();
     const key = `studio-type/${p.id}/${id}.png`;
-    try { await r2PutObject(key, Buffer.from(b64, "base64"), "image/png"); } catch { continue; }
+    const bytes = new Uint8Array(Buffer.from(b64, "base64"));
+    try { await r2PutObject(key, bytes, "image/png"); } catch { continue; }
+    stickers.push({ item_id: id, r2_key: key, words, category: isElementCategory(b.category) ? b.category : null, source: "ai", content_type: "image/png", width: shape.w, height: shape.h, bytes });
     rows.push({ id, project_id: p.id, kind, words, style_key: style?.key ?? null, category: kind === "element" && isElementCategory(b.category) ? b.category : null, prompt, source: "ai", r2_key: key, width: shape.w, height: shape.h, model: gen.model, cost_thb: perImage, requested_by: me });
   }
   if (!rows.length) return bad("เก็บรูปที่ได้ไม่สำเร็จ กรุณาลองใหม่", 502);
@@ -147,6 +156,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
   const ids = rows.map((r) => r.id as string);
   await writeAuditFor(request, admin, { action: "ai_generate", entityType: STUDIO_TYPE_TABLE, entityId: ids[0], metadata: { project_id: p.id, kind, count: ids.length, ids, model: gen.model, est_thb: gen.costThb, words, style: style?.key ?? null } });
+  if (kind === "element") await registerStudioStickers(admin, stickers, { brandId: p.brand_id, userId: me });   // เข้าคลังสติกเกอร์กลางเอง
   return NextResponse.json({ data: await loadTypeItems(admin, { ids }), usage: { used: used + ids.length, cap }, error: null });
 }
 

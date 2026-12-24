@@ -20,7 +20,7 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { cardsA5x4Html, cardsPrintHtml, cleanDoc, fillTexts, isFolded, planA5Slots, roleTexts, A5X4, type A5Slot, type CardDoc, type CardPrintMode } from "@/lib/gift-card-design";
+import { acceptsMessage, builtinTemplates, cardsA5x4Html, cardsPrintHtml, cleanDoc, fillTexts, isFolded, planA5Slots, roleTexts, A5X4, type A5Slot, type CardDoc, type CardPrintMode } from "@/lib/gift-card-design";
 import { usePrintClipMasks } from "@/components/card-designer/card-layers";
 import { sheetGrid, type GiftCardConfig } from "@/lib/website-gift-cards";
 
@@ -80,7 +80,12 @@ function Inner() {
     return () => { live = false; };
   }, [cards, mode]);
 
-  const base = useMemo(() => (cards ?? []).find((c) => !isFolded(c.doc))?.doc ?? null, [cards]);
+  // ช่องข้อความสำเร็จรูป = ยืมหน้าตาการ์ดในชุดที่กรอกข้อความได้ · ทั้งชุดเป็นการ์ดสำเร็จรูป = ใช้การ์ดเรียบ (ไม่งั้นข้อความไปทับลาย)
+  const base = useMemo(() => {
+    const flat = (cards ?? []).filter((c) => !isFolded(c.doc));
+    if (!flat.length) return null;
+    return flat.find((c) => acceptsMessage(c.doc))?.doc ?? builtinTemplates().find((x) => x.id === "builtin:plain")?.doc ?? null;
+  }, [cards]);
   const presetDoc = useCallback((text: string) => (base ? fillTexts(base, { message: text, to: "", from: "" }) : null), [base]);
   const slotDoc = useCallback((s: A5Slot<Card>): CardDoc | null => (s.kind === "picked" || s.kind === "extra" ? s.card.doc : s.kind === "preset" ? presetDoc(s.text) : null), [presetDoc]);
   /** การ์ดจริงที่จะพิมพ์ในชุดนี้ (ติ๊กพิมพ์แล้ว + บันทึกประวัติ) */

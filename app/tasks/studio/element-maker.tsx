@@ -9,6 +9,7 @@
  *     พรีวิวบนรูปตัวอย่างก่อนใส่ (preview) — กดรูป = เลือกดู · ดับเบิลคลิก / ปุ่ม "ใส่ชิ้นนี้ในกล่อง" = ใส่
  *   ทุกการเพิ่มย้อนได้จากแจ้งผลมุมจอ · ลบ/กู้ ที่รายการตัวหนังสือ (ถังขยะ)
  */
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
@@ -25,7 +26,8 @@ import { studioWrite } from "./use-studio";
 import { useTypeItems } from "./use-type";
 
 const img = (key: string, w = 400) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
-type Way = "ai" | "freepik" | "upload";
+type Way = "ai" | "freepik" | "upload" | "library";
+const StickerLibraryModal = dynamic(() => import("@/components/sticker-library").then((m) => m.StickerLibraryModal), { ssr: false });
 type Scope = "cat" | "all";
 /** กล่องที่จะใส่ บนรูปตัวอย่าง (สัดส่วน 0–1) — ไว้พรีวิวก่อนใส่ */
 export type ElementPreview = { r2: string; box: { x: number; y: number; w: number; h: number } };
@@ -41,7 +43,8 @@ async function sendForm(path: string, form: FormData) {
 
 export function ElementMaker({ projectId, open, onClose, onPick, colors = [], mood = "", hint = "", zoneType = null, preview = null, phone = false }: {
   projectId: string; open: boolean; onClose: () => void;
-  onPick: (it: { r2_key: string; id: string; words: string }) => void;
+  /** kind "asset" = หยิบจากคลังสติกเกอร์กลาง (id = ไฟล์ในคลัง) · ไม่ส่ง = ของในโปรเจกต์นี้ */
+  onPick: (it: { r2_key: string; id: string; words: string; kind?: "asset" }) => void;
   colors?: string[]; mood?: string; hint?: string;
   /** ชนิดกล่อง (ช่วยเดาหมวด) */ zoneType?: string | null;
   /** รูปตัวอย่าง + กล่อง สำหรับพรีวิวก่อนใส่ */ preview?: ElementPreview | null;
@@ -56,6 +59,7 @@ export function ElementMaker({ projectId, open, onClose, onPick, colors = [], mo
   useEffect(() => { if (open) setWhat((w) => w || hint); }, [open, hint]);
   const [styleKey, setStyleKey] = useState(() => elementCategory(guessCategory(hint, zoneType))?.style ?? ELEMENT_STYLES[0].key);
   const [way, setWay] = useState<Way>("ai");
+  const [libOpen, setLibOpen] = useState(false);
   const [scope, setScope] = useState<Scope>("cat");
   const [n, setN] = useState(2);
   const [busy, setBusy] = useState<null | "ai" | "paste" | "cat">(null);
@@ -89,7 +93,7 @@ export function ElementMaker({ projectId, open, onClose, onPick, colors = [], mo
     api.addMany(list);
     if (list[0]) setFocus(list[0].id);
     toast.undo(label, async () => {
-      for (const it of list) { try { await studioWrite(`/api/studio/type/${it.id}`, "DELETE"); api.drop(it.id); } catch { /* ข้าม */ } }
+      for (const it of list) { try { await studioWrite(`/api/studio/type/${it.id}?undo=1`, "DELETE"); api.drop(it.id); } catch { /* ข้าม */ } }
     });
   };
 
@@ -119,7 +123,7 @@ export function ElementMaker({ projectId, open, onClose, onPick, colors = [], mo
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusy(null); }
   };
-  const drop = useFileDrop((files) => void upload(files, way === "freepik" ? "freepik" : "manual"), { accept: "image/", disabled: way === "ai" || !!busy, paste: open && way !== "ai" });
+  const drop = useFileDrop((files) => void upload(files, way === "freepik" ? "freepik" : "manual"), { accept: "image/", disabled: way === "ai" || way === "library" || !!busy, paste: open && !libOpen && way !== "ai" && way !== "library" });
 
   // แก้หมวดของชิ้นที่ทำไว้ (ย้อนได้)
   const setItemCat = async (it: TypeItem, k: string | null) => {
@@ -190,7 +194,7 @@ export function ElementMaker({ projectId, open, onClose, onPick, colors = [], mo
   // ── ช่องกลาง: อยากได้อะไร + วิธีทำ ──
   const middle = (
     <div {...drop.zone("mid")} className="relative min-w-0 space-y-3">
-      <FileDropHint show={drop.over === "mid" && way !== "ai"} label={t("วางรูปที่นี่", "Drop the image here")} />
+      <FileDropHint show={drop.over === "mid" && way !== "ai" && way !== "library"} label={t("วางรูปที่นี่", "Drop the image here")} />
       <div>
         <div className="mb-1 flex items-center gap-1.5 text-xs text-slate-500">
           {t("อยากได้อะไร", "What do you need")}
@@ -199,10 +203,11 @@ export function ElementMaker({ projectId, open, onClose, onPick, colors = [], mo
         <ERPTextarea value={what} onChange={(e) => setWhat(e.target.value)} rows={phone ? 2 : 3} maxLength={300}
           placeholder={t("เช่น ป้าย SALE 50% · ดาววิบวับ · ริบบิ้นของขวัญ", "e.g. SALE 50% badge · sparkles · gift ribbon")} />
       </div>
-      <div className="flex gap-1.5">
+      <div className={phone ? "grid grid-cols-2 gap-1.5" : "flex gap-1.5"}>
         {wayBtn("ai", "sparkles", t("ให้ AI สร้าง", "AI create"), t("ChatGPT ฟรี / AI ในระบบ", "ChatGPT free / built-in AI"))}
         {wayBtn("freepik", "search", t("หาใน Freepik", "Find on Freepik"), t("ค้นด้วยคำสั้น อังกฤษ", "Short English keywords"))}
         {wayBtn("upload", "upload", t("อัปโหลดเอง", "Upload"), t("ลากไฟล์ / Ctrl+V", "Drag a file / Ctrl+V"))}
+        {wayBtn("library", "sticker", t("คลังกลาง", "Library"), t("สติกเกอร์ที่มีแล้ว", "Existing stickers"))}
       </div>
 
       {way === "ai" && (
@@ -255,6 +260,17 @@ export function ElementMaker({ projectId, open, onClose, onPick, colors = [], mo
           {fp?.available ? (
             <div className="border-t border-slate-100 pt-2"><FreepikPs key={fpTerm} projectId={projectId} initialTerm={fpTerm} phone={phone} /></div>
           ) : fp && <p className="text-[11px] text-slate-400">{t("ค้นในป๊อปได้เมื่อเชื่อม Freepik API (ผู้ดูแลตั้งค่า)", "In-app search works once Freepik API is connected (admin)")}</p>}
+        </div>
+      )}
+
+      {way === "library" && (
+        <div className="rounded-lg border border-slate-200 p-4 text-center text-xs text-slate-500">
+          <p className="mb-2">{t("หยิบสติกเกอร์จากคลังกลาง เปลี่ยนสีก่อนใส่ได้", "Pick from the shared sticker library — recolour before placing")}</p>
+          <button type="button" onClick={() => setLibOpen(true)} className="h-9 rounded-lg bg-violet-600 px-4 text-[13px] font-medium text-white hover:bg-violet-700">{t("เปิดคลังสติกเกอร์", "Open sticker library")}</button>
+          {libOpen && <StickerLibraryModal page="studio" onClose={() => setLibOpen(false)} onUse={(rows) => {
+            const a = rows[0]; if (!a?.r2_key) return;
+            setLibOpen(false); onPick({ r2_key: a.r2_key, id: a.id, words: a.title, kind: "asset" }); onClose();
+          }} />}
         </div>
       )}
 

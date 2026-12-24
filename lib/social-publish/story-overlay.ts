@@ -5,7 +5,10 @@
 //  ตั้งค่าต่อคอนเทนต์ = erp_creative_content.story_settings (StorySettings)
 // ============================================================
 
-export type StoryOverlay = { text: string; link: string; y: number };   // y = กึ่งกลางกล่อง (0 บนสุด – 1 ล่างสุด)
+/** สติกเกอร์จากคลังกลางบนภาพ Story: x/y = กึ่งกลาง (0–1 ของภาพ) · w = ความกว้างเทียบภาพ · r = หมุน (องศา) */
+export type StorySticker = { key: string; x: number; y: number; w: number; r: number };
+export const STORY_MAX_STICKERS = 8;
+export type StoryOverlay = { text: string; link: string; y: number; stickers?: StorySticker[] };   // y = กึ่งกลางกล่อง (0 บนสุด – 1 ล่างสุด)
 export type StoryMode = "auto" | "manual";
 export type StorySettings = {
   text: string; link_platform: string | null; link_url: string | null; y: number; mode: StoryMode;
@@ -15,6 +18,8 @@ export type StorySettings = {
   platforms: StoryPlatform[];
   /** เวลาลง Story (เวลาไทยตามนาฬิกา "YYYY-MM-DDTHH:MM") แยกจากเวลาโพสต์ · null = ยังไม่ตั้ง */
   at: string | null;
+  /** สติกเกอร์บนภาพ (ใส่ทุกภาพของ Story นี้ · โหมดระบบลงให้เท่านั้น) */
+  stickers?: StorySticker[];
 };
 export type StoryPlatform = "facebook" | "instagram";
 export const STORY_MAX_IMAGES = 5;
@@ -26,10 +31,23 @@ const clampY = (v: unknown) => { const n = Number(v); return Number.isFinite(n) 
 const cleanText = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 const cleanLink = (v: unknown) => { const s = cleanText(v, 120); return /^(https?:\/\/)?[a-z0-9.-]+\.[a-z]{2,}(\/\S*)?$/i.test(s) ? s : ""; };
 
+// เฉพาะรูปในคลังกลาง / Creative Studio (ตัววาดเปิดได้โดยไม่ล็อกอิน — ห้ามดึงไฟล์โฟลเดอร์อื่นผ่านทางนี้)
+const STICKER_KEY = /^(library|library-full|studio-type)\/[\w.\-/]{1,180}\.(png|webp|jpe?g)$/i;
+const num = (v: unknown, lo: number, hi: number, def: number) => { const n = Number(v); return v != null && v !== "" && Number.isFinite(n) ? Math.round(Math.min(hi, Math.max(lo, n)) * 1000) / 1000 : def; };
+export function sanitizeStickers(v: unknown): StorySticker[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((x) => (x ?? {}) as Record<string, unknown>)
+    .filter((x) => typeof x.key === "string" && STICKER_KEY.test(x.key) && !x.key.includes(".."))
+    .slice(0, STORY_MAX_STICKERS)
+    .map((x) => ({ key: x.key as string, x: num(x.x, 0, 1, 0.5), y: num(x.y, 0, 1, 0.3), w: num(x.w, 0.05, 1, 0.3), r: num(x.r, -180, 180, 0) }));
+}
+
 export function sanitizeStorySettings(raw: unknown): StorySettings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const keys = Array.isArray(r.keys) ? [...new Set((r.keys as unknown[]).filter((k): k is string => typeof k === "string" && /^[a-zA-Z0-9._/:-]{3,300}$/.test(k)))].slice(0, STORY_MAX_IMAGES) : [];
+  const stickers = sanitizeStickers(r.stickers);
   return {
+    ...(stickers.length ? { stickers } : {}),
     text: cleanText(r.text, STORY_TEXT_MAX),
     link_platform: typeof r.link_platform === "string" && /^[a-z_]{2,30}$/.test(r.link_platform) ? r.link_platform : null,
     link_url: cleanLink(r.link_url) || null,
@@ -44,8 +62,8 @@ export const displayLink = (url: string) => url.replace(/^https?:\/\//i, "").rep
 
 export function overlayOf(s: StorySettings): StoryOverlay | null {
   const link = s.link_url ? displayLink(s.link_url) : "";
-  if (!s.text && !link) return null;
-  return { text: s.text, link, y: s.y };
+  if (!s.text && !link && !s.stickers?.length) return null;
+  return { text: s.text, link, y: s.y, ...(s.stickers?.length ? { stickers: s.stickers } : {}) };
 }
 
 // ── ส่งผ่าน URL ของตัววาดรูป ──
@@ -54,19 +72,22 @@ export function overlayQuery(o: StoryOverlay): string {
   if (o.text) q.set("ot", o.text);
   if (o.link) q.set("ol", o.link);
   q.set("oy", String(Math.round(o.y * 1000) / 1000));
+  if (o.stickers?.length) q.set("os", o.stickers.map((s) => [s.key, s.x, s.y, s.w, s.r].join("~")).join("|"));
   return q.toString();
 }
 export function parseOverlayQuery(sp: URLSearchParams): StoryOverlay | null {
   const text = cleanText(sp.get("ot"), STORY_TEXT_MAX);
   const link = cleanText(sp.get("ol"), 120);
-  if (!text && !link) return null;
-  return { text, link, y: clampY(sp.get("oy")) };
+  const stickers = sanitizeStickers((sp.get("os") ?? "").split("|").filter(Boolean).map((p) => { const [key, x, y, w, r] = p.split("~"); return { key, x, y, w, r }; }));
+  if (!text && !link && !stickers.length) return null;
+  return { text, link, y: clampY(sp.get("oy")), ...(stickers.length ? { stickers } : {}) };
 }
 export function sanitizeOverlay(v: unknown): StoryOverlay | null {
   if (!v || typeof v !== "object") return null;
   const r = v as Record<string, unknown>;
   const text = cleanText(r.text, STORY_TEXT_MAX); const link = cleanText(r.link, 120);
-  return text || link ? { text, link, y: clampY(r.y) } : null;
+  const stickers = sanitizeStickers(r.stickers);
+  return text || link || stickers.length ? { text, link, y: clampY(r.y), ...(stickers.length ? { stickers } : {}) } : null;
 }
 
 /** ตัดบรรทัดภาษาไทย (ไม่มีช่องว่างระหว่างคำ) ด้วยตัวแบ่งคำของเบราว์เซอร์/Node · ไม่เกิน maxLines บรรทัด */
