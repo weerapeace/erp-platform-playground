@@ -3,6 +3,7 @@
  * ส่วน "รูป SAMPLE" ในหน้า Parent SKU / SKU ลูก (เจ้าของเลือกจาก widget 2026-11-17: โชว์แบบ A แยกจากรูปขาย + ข้อ 4, 5)
  * - รวมรูปจากทุกอัลบั้ม SAMPLE ที่เชื่อมกับสินค้านี้ (1 สินค้าเชื่อมได้หลายอัลบั้ม) · กดรูป = ดูใหญ่ · กดชื่ออัลบั้ม = เปิดหน้า SAMPLE ที่อัลบั้มนั้น
  * - ปุ่ม "เชื่อมอัลบั้ม SAMPLE" (เชื่อมจากฝั่งสินค้าได้ด้วย) → เลือกอัลบั้ม → POST /api/sample-images {action:"link"}
+ * - รูปที่ทีมยืนยันคู่ SKU แล้ว (หน้าจับคู่รูปกับ SKU) ขึ้นเป็นกลุ่มแรก แม้อัลบั้มไม่ได้เชื่อม (2026-12-24)
  * ไม่แตะแกลเลอรี/รูปปกของสินค้า · ข้อมูล GET /api/sample-images?product=parent:<id>|sku:<id>
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -36,7 +37,8 @@ export function ProductSampleImages({ kind, recordId }: { kind: "parent" | "sku"
 
   if (!recordId || (permsReady && !canView)) return null;
   const albums = data?.albums ?? [];
-  const total = albums.reduce((n, a) => n + a.total, 0);
+  const matched = data?.matched ?? [];
+  const total = albums.reduce((n, a) => n + a.total, 0) + matched.length;
 
   return (
     <div className="space-y-2">
@@ -50,8 +52,15 @@ export function ProductSampleImages({ kind, recordId }: { kind: "parent" | "sku"
       </div>
       {err ? <p className="text-[12px] text-rose-600">{err} <button type="button" onClick={() => void load()} className="underline">{t("ลองใหม่", "Retry")}</button></p>
         : !data ? <LoadingState className="py-4 text-sm" />
-        : !albums.length ? <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-[12px] text-slate-500">{t("ยังไม่มีอัลบั้ม SAMPLE ที่เชื่อมกับสินค้านี้", "No SAMPLE album linked yet")}</p>
-        : albums.map((a) => (
+        : !albums.length && !matched.length ? <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-[12px] text-slate-500">{t("ยังไม่มีอัลบั้ม SAMPLE ที่เชื่อมกับสินค้านี้", "No SAMPLE album linked yet")}</p>
+        : <>{matched.length > 0 && (
+          <div className="rounded-lg border border-slate-200 p-2">
+            <p className="mb-1.5 text-[12px] text-slate-600"><Icon value="i:check" /> {t(`รูปที่จับคู่กับสินค้านี้ · ${matched.length} รูป`, `Photos matched to this product · ${matched.length}`)}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {matched.map((p) => <span key={p.id} title={p.sku_code}><ImageThumbnail url={sampleImgUrl(p.key, 1600)} size={64} enlargeable /></span>)}
+            </div>
+          </div>
+        )}{albums.map((a) => (
           <div key={a.id} className="rounded-lg border border-slate-200 p-2">
             <a href={`/tasks/samples?album=${encodeURIComponent(a.id)}`} target="_blank" rel="noopener noreferrer" className="mb-1.5 inline-flex max-w-full items-center gap-1 truncate text-[12px] text-violet-700 hover:underline">
               <Icon value="i:folder" />{a.parent_name ? `${a.parent_name} › ` : ""}{a.name} · {a.total} {t("รูป", "photos")}{a.sku_codes.length ? ` · ${a.sku_codes.join(", ")}` : ""}<Icon value="i:external-link" />
@@ -63,7 +72,7 @@ export function ProductSampleImages({ kind, recordId }: { kind: "parent" | "sku"
               </div>
             ) : <p className="text-[12px] text-slate-400">{t("อัลบั้มนี้ยังไม่มีรูป", "No photos in this album yet")}</p>}
           </div>
-        ))}
+        ))}</>}
       {picking && data?.parent_code && (
         <PickAlbumDialog parentCode={data.parent_code} skuCode={kind === "sku" ? data.sku_code : null} linkedIds={new Set(albums.map((a) => a.id))}
           onClose={() => setPicking(false)}

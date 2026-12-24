@@ -21,7 +21,7 @@ export type SampleData = { brands: SampleBrand[]; albums: SampleAlbum[]; photos:
 // ── เชื่อมสินค้า (2026-11-17) ──
 export type ChildSku = { id: string; code: string; name: string; image_key: string | null };
 export type ProductSampleAlbum = { id: string; name: string; parent_name: string | null; sku_codes: string[]; photos: { id: string; key: string }[]; total: number };
-export type ProductSamples = { parent_code: string | null; sku_code: string | null; albums: ProductSampleAlbum[] };
+export type ProductSamples = { parent_code: string | null; sku_code: string | null; albums: ProductSampleAlbum[]; matched: { id: string; key: string; sku_code: string }[] };
 
 /** SKU ลูกของรุ่น (ป๊อปเชื่อมสินค้า) */
 export async function loadChildSkus(parentId: string): Promise<ChildSku[]> {

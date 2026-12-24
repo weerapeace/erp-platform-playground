@@ -3,14 +3,14 @@
  * CustomerGalleryView — หน้าตาลิงก์อัลบั้มตัวอย่างที่ลูกค้าเห็น (จิตรกรรมไทย แบบ A คราฟต์เบจ · เจ้าของเลือก 2026-12-24)
  * ใช้ที่: /portal/gallery/[token] (ลูกค้า) และปุ่ม "ดูแบบลูกค้า" ของพนักงาน (preview — ส่งคำตอบไม่ได้)
  *   1 ฉากเปิดเล่นเต็มเฉพาะครั้งแรก · ชมภาพทั้งผืน · เสียงระนาดกดเปิดเอง
- *   2 อัลบั้ม: หัวใจ + เขียนขอแก้รายรูป + ส่งให้ทีมงาน (ร่างจำในเครื่องลูกค้า ปิดแล้วเปิดใหม่ไม่หาย)
+ *   2 สินค้า: ทุกอัลบั้มรวมกัน รูปของ SKU เดียวกัน (ที่ทีมยืนยัน) = การ์ดเดียว · ยังไม่ยืนยัน = "แบบที่ N" · หัวใจ + เขียนขอแก้รายการ์ด + ส่งให้ทีมงาน (ร่างจำในเครื่องลูกค้า ปิดแล้วเปิดใหม่ไม่หาย)
  * โลโก้: Good Goods = ช้างกับตัวหนังสือจากโลโก้ · แบรนด์อื่น = BrandMark ของเขาเอง
  * ของกลาง: BrandMark · ImageLightbox · LangToggle · Icon — คู่มือ docs/sample-customer-gallery.md
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrandMark, brandInitials } from "@/components/brand-mark";
 import { Icon } from "@/components/icon";
-import { LangToggle, useLang, useT } from "@/components/i18n";
+import { LangToggle, useT } from "@/components/i18n";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { GALLERY_NAME_MAX, GALLERY_NOTE_MAX, type CustomerGallery, type GalleryPhoto, type GalleryReplyInput } from "@/lib/sample-gallery";
@@ -37,7 +37,6 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
   onSubmit?: (reply: GalleryReplyInput) => Promise<void>;
 }) {
   const t = useT();
-  const { lang } = useLang();
   const [first] = useState(() => readDraft(storageKey));
   const [draft, setDraft] = useState<Draft>(first);
   const [stage, setStage] = useState<"hero" | "gallery">("hero");
@@ -51,7 +50,14 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
   const heroRef = useRef<HTMLDivElement>(null), stripRef = useRef<HTMLDivElement>(null), scene = useRef<Scene | null>(null);
 
   const brand = data.brand, gg = isGoodGoods(brand?.name);
-  const photos = useMemo(() => data.albums.flatMap((a) => a.photos.map((p, i) => ({ ...p, no: i + 1, album: a.name }))), [data]);
+  // การ์ด: ชื่อสินค้า หรือ "แบบที่ N" (นับเฉพาะรูปที่ยังไม่มีชื่อ) · from = ลำดับรูปแรกของการ์ดในหน้าดูรูปใหญ่
+  const cards = useMemo(() => {
+    let no = 0, from = 0;
+    return data.items.map((g) => { const c = { ...g, id: g.photos[0].id, no: g.name ? 0 : ++no, from }; from += g.photos.length; return c; });
+  }, [data]);
+  const photos = useMemo(() => cards.flatMap((c) => c.photos.map((p) => ({ ...p, card: c }))), [cards]);
+  type Card = (typeof cards)[number];
+  const nameOf = (c: Card) => (c.name ? t(c.name, c.name_en || c.name) : t(`แบบที่ ${c.no}`, `No. ${c.no}`));
   const liked = useMemo(() => new Set(draft.liked), [draft.liked]);
   const patch = useCallback((d: Partial<Draft>) => { setSend((s) => (s.state === "sending" ? s : { state: "idle" })); setDraft((x) => ({ ...x, ...d })); }, []);
   useEffect(() => { if (storageKey) try { localStorage.setItem(storageKey, JSON.stringify(draft)); } catch { /* โหมดส่วนตัว */ } }, [draft, storageKey]);
@@ -82,12 +88,15 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
   }, [sound]);
   useEffect(() => { if (noteFor) document.getElementById(`cg-note-${noteFor}`)?.focus(); }, [noteFor]);
 
-  const toggleLike = (id: string) => patch({ liked: liked.has(id) ? draft.liked.filter((x) => x !== id) : [...draft.liked, id] });
+  // หัวใจ/ขอแก้เป็นของการ์ด แต่เก็บเป็นรหัสรูป — ร่างเดิมยังใช้ได้แม้ทีมจับคู่รูปเพิ่มทีหลัง
+  const isLiked = (c: Card) => c.photos.some((p) => liked.has(p.id));
+  const noteKey = (c: Card) => c.photos.find((p) => draft.notes[p.id]?.trim())?.id ?? c.id;
+  const toggleLike = (c: Card) => { const own = new Set(c.photos.map((p) => p.id)); patch({ liked: isLiked(c) ? draft.liked.filter((x) => !own.has(x)) : [...draft.liked, c.id] }); };
   const setNote = (id: string, v: string) => patch({ notes: { ...draft.notes, [id]: v } });
-  const askEdit = (id: string) => { setViewAt(-1); setNoteFor(id); document.getElementById(`cg-photo-${id}`)?.scrollIntoView({ block: "center" }); };
+  const askEdit = (c: Card) => { setViewAt(-1); setNoteFor(c.id); document.getElementById(`cg-photo-${c.id}`)?.scrollIntoView({ block: "center" }); };
 
   const items = photos.flatMap((p) => { const note = draft.notes[p.id]?.trim() || null; return liked.has(p.id) || note ? [{ photo_id: p.id, liked: liked.has(p.id), note }] : []; });
-  const likeCount = items.filter((i) => i.liked).length, noteCount = items.filter((i) => i.note).length;
+  const likeCount = cards.filter(isLiked).length, noteCount = cards.filter((c) => draft.notes[noteKey(c)]?.trim()).length;
   const canSend = !!items.length || !!draft.note.trim();
   const submit = async () => {
     if (!onSubmit || !canSend) return;
@@ -100,7 +109,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
     ? <svg viewBox="0 0 948 216" role="img" aria-label="good goods" className="block w-[min(200px,60%)]"><path fill="currentColor" fillRule="evenodd" d={GG_WORDMARK} /></svg>
     : brand ? <div className="flex items-center gap-3">{brand.logo_url ? <img src={r2ImageUrl(brand.logo_url, 400) ?? ""} alt={brand.name} className="max-h-16 max-w-[70%] object-contain" /> : <><BrandMark brand={brand} size={40} title={false} /><span className="text-xl font-semibold">{brand.name}</span></>}</div>
     : <span className="text-xl font-semibold">ISG</span>;
-  const summary = t(`${data.albums.length} ชุด · ${photos.length} รูป`, `${data.albums.length} sets · ${photos.length} photos`);
+  const summary = t(`${cards.length} แบบ · ${photos.length} รูป`, `${cards.length} designs · ${photos.length} photos`);
   const controls = (
     <div className="flex items-center gap-2">
       <button type="button" className="cg-chip" aria-pressed={sound} onClick={() => setSound((v) => !v)}><Icon value="i:volume" />{sound ? t("ปิดเสียง", "Sound off") : t("เปิดเสียง", "Sound on")}</button>
@@ -171,32 +180,41 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
         <h1 className="mt-5 text-[26px] sm:text-[32px]">{data.title}</h1>
         {gg && <p className="mt-1 whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{data.message || t("แตะหัวใจแบบที่ชอบ แล้วส่งกลับให้ทีมงานได้เลย", "Tap a heart on the ones you like, then send them back to us.")}</p>}
         {!photos.length && <p className="py-16 text-center text-[17px]">{t("ยังไม่มีรูปในลิงก์นี้ ทีมงานกำลังเตรียมให้", "No photos here yet. Our team is preparing them.")}</p>}
-        {data.albums.map((a) => (
-          <section key={a.id} className="pt-7">
-            <div className="mb-3 flex flex-wrap items-baseline gap-x-3"><h2 className="text-[21px] sm:text-[24px]">{a.name}</h2><span className="text-[15px] text-[var(--cg-sub)]">{new Date(a.created_at).toLocaleDateString(lang === "en" ? "en-GB" : "th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" })}</span></div>
-            <div className="cg-grid">
-              {a.photos.map((p, i) => {
-                const on = liked.has(p.id), name = t(`แบบที่ ${i + 1}`, `No. ${i + 1}`), hasNote = !!draft.notes[p.id]?.trim();
-                return (
-                  <div key={p.id} id={`cg-photo-${p.id}`} className={`cg-card ${on ? "liked" : ""}`}>
-                    <button type="button" className="block w-full" onClick={() => setViewAt(photos.findIndex((x) => x.id === p.id && x.album === a.name))} aria-label={t(`ดูรูปใหญ่ ${a.name} ${name}`, `Enlarge ${a.name} ${name}`)}>
-                      <img src={photoUrl(p, 640)} alt={`${a.name} ${name}`} loading="lazy" className="aspect-square w-full rounded-[3px] bg-[#efd9b3] object-cover" />
-                    </button>
-                    <div className="flex items-center gap-1 pl-1.5 pt-1">
-                      <span className="flex-1 whitespace-nowrap text-[14px] sm:text-[15px]">{name}</span>
-                      <button type="button" className={`flex h-11 w-9 items-center sm:w-11 justify-center text-xl ${hasNote ? "text-[var(--cg-orange)]" : "text-[var(--cg-sub)]"}`} aria-expanded={noteFor === p.id} aria-label={t(`ขอแก้ ${name}`, `Request a change to ${name}`)} title={t("ขอแก้", "Request a change")} onClick={() => setNoteFor(noteFor === p.id ? null : p.id)}><Icon value="i:message-circle" /></button>
-                      <button type="button" className={`flex h-11 w-9 items-center sm:w-11 justify-center text-2xl ${on ? "text-[var(--cg-orange)]" : "text-[var(--cg-sub)]"}`} aria-pressed={on} aria-label={t(`ถูกใจ ${name}`, `Like ${name}`)} onClick={() => toggleLike(p.id)}>{on ? "♥" : "♡"}</button>
-                    </div>
-                    {(noteFor === p.id || hasNote) && (
-                      <textarea id={`cg-note-${p.id}`} className="cg-field mt-1" rows={3} maxLength={GALLERY_NOTE_MAX} value={draft.notes[p.id] ?? ""} onChange={(e) => setNote(p.id, e.target.value)}
-                        aria-label={t(`อยากแก้อะไรใน ${name}`, `What to change in ${name}`)} placeholder={t("อยากแก้ตรงไหน เช่น เปลี่ยนสีหูหิ้ว", "What should change? e.g. handle colour")} />
-                    )}
+        <div className="cg-grid pt-6">
+          {cards.map((c) => {
+            const on = isLiked(c), name = nameOf(c), key = noteKey(c), hasNote = !!draft.notes[key]?.trim(), open = noteFor === c.id, rest = c.photos.slice(1);
+            return (
+              <div key={c.id} id={`cg-photo-${c.id}`} className={`cg-card ${on ? "liked" : ""}`}>
+                <button type="button" className="block w-full" onClick={() => setViewAt(c.from)} aria-label={t(`ดูรูปใหญ่ ${name}`, `Enlarge ${name}`)}>
+                  <img src={photoUrl(c.photos[0], 640)} alt={name} loading="lazy" className="aspect-square w-full rounded-[3px] bg-[#efd9b3] object-cover" />
+                </button>
+                {rest.length > 0 && (
+                  <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                    {rest.slice(0, 4).map((p, i) => {
+                      const more = i === 3 ? rest.length - 4 : 0;
+                      return (
+                        <button key={p.id} type="button" className="relative" onClick={() => setViewAt(c.from + 1 + i)} aria-label={more ? t(`ดูอีก ${more + 1} รูปของ ${name}`, `${more + 1} more photos of ${name}`) : t(`ดูรูปที่ ${i + 2} ของ ${name}`, `Photo ${i + 2} of ${name}`)}>
+                          <img src={photoUrl(p, 160)} alt="" loading="lazy" className="aspect-square w-full rounded-[3px] bg-[#efd9b3] object-cover" />
+                          {more > 0 && <span className="absolute inset-0 flex items-center justify-center rounded-[3px] bg-[#0f3150]/65 text-[15px] text-white">+{more}</span>}
+                        </button>
+                      );
+                    })}
                   </div>
-                );
-              })}
-            </div>
-          </section>
-        ))}
+                )}
+                <div className="line-clamp-3 px-1.5 pt-2 text-[14px] leading-snug sm:text-[15px]" title={name}>{name}</div>
+                <div className="flex items-center gap-1 pl-1.5">
+                  <span className="flex-1 text-[13px] text-[var(--cg-sub)]">{c.photos.length > 1 ? t(`${c.photos.length} รูป`, `${c.photos.length} photos`) : ""}</span>
+                  <button type="button" className={`flex h-11 w-9 shrink-0 items-center justify-center text-xl sm:w-11 ${hasNote ? "text-[var(--cg-orange)]" : "text-[var(--cg-sub)]"}`} aria-expanded={open} aria-label={t(`ขอแก้ ${name}`, `Request a change to ${name}`)} title={t("ขอแก้", "Request a change")} onClick={() => setNoteFor(open ? null : c.id)}><Icon value="i:message-circle" /></button>
+                  <button type="button" className={`flex h-11 w-9 shrink-0 items-center justify-center text-2xl sm:w-11 ${on ? "text-[var(--cg-orange)]" : "text-[var(--cg-sub)]"}`} aria-pressed={on} aria-label={t(`ถูกใจ ${name}`, `Like ${name}`)} onClick={() => toggleLike(c)}>{on ? "♥" : "♡"}</button>
+                </div>
+                {(open || hasNote) && (
+                  <textarea id={`cg-note-${c.id}`} className="cg-field mt-1" rows={3} maxLength={GALLERY_NOTE_MAX} value={draft.notes[key] ?? ""} onChange={(e) => setNote(key, e.target.value)}
+                    aria-label={t(`อยากแก้อะไรใน ${name}`, `What to change in ${name}`)} placeholder={t("อยากแก้ตรงไหน เช่น เปลี่ยนสีหูหิ้ว", "What should change? e.g. handle colour")} />
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {photos.length > 0 && (
@@ -226,11 +244,11 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
       )}
 
       <ImageLightbox index={viewAt} onIndex={setViewAt} onClose={() => setViewAt(-1)} thumbnails swipe="follow"
-        images={photos.map((p) => ({ url: photoUrl(p, 1800), thumbUrl: photoUrl(p, 160), label: `${p.album} · ${t(`แบบที่ ${p.no}`, `No. ${p.no}`)}` }))}
-        footer={(i) => { const p = photos[i]; if (!p) return null; const on = liked.has(p.id); return (
+        images={photos.map((p) => ({ url: photoUrl(p, 1800), thumbUrl: photoUrl(p, 160), label: nameOf(p.card) }))}
+        footer={(i) => { const p = photos[i]; if (!p) return null; const on = isLiked(p.card); return (
           <div className="flex justify-center gap-2" onClick={(e) => e.stopPropagation()}>
-            <button type="button" aria-pressed={on} onClick={() => toggleLike(p.id)} className="cg-chip" style={{ color: "#12395b", background: on ? "#f0b92c" : "#fdf6e6" }}>{on ? "♥" : "♡"} {on ? t("ถูกใจแล้ว", "Liked") : t("ถูกใจ", "Like")}</button>
-            <button type="button" onClick={() => askEdit(p.id)} className="cg-chip" style={{ color: "#12395b", background: "#fdf6e6" }}><Icon value="i:message-circle" />{t("ขอแก้", "Request a change")}</button>
+            <button type="button" aria-pressed={on} onClick={() => toggleLike(p.card)} className="cg-chip" style={{ color: "#12395b", background: on ? "#f0b92c" : "#fdf6e6" }}>{on ? "♥" : "♡"} {on ? t("ถูกใจแล้ว", "Liked") : t("ถูกใจ", "Like")}</button>
+            <button type="button" onClick={() => askEdit(p.card)} className="cg-chip" style={{ color: "#12395b", background: "#fdf6e6" }}><Icon value="i:message-circle" />{t("ขอแก้", "Request a change")}</button>
           </div>
         ); }} />
     </main>

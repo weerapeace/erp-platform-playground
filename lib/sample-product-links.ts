@@ -7,6 +7,7 @@
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { SAMPLE_ALBUM_MARK, parseSampleMark } from "@/lib/sample-images";
+import { confirmedPhotosOf } from "@/lib/sample-sku-match-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -64,7 +65,7 @@ export type ProductSampleAlbum = {
 };
 
 /** อัลบั้ม SAMPLE ที่เชื่อมกับสินค้านี้ (หลายอัลบั้มได้) + รูปในแต่ละอัลบั้ม · SKU ลูก = อัลบั้มที่เลือก SKU นี้ หรือเชื่อมทั้งรุ่น */
-export async function albumsForProduct(admin: Admin, kind: "parent" | "sku", id: string, perAlbum = 24): Promise<{ parent_code: string | null; sku_code: string | null; albums: ProductSampleAlbum[] }> {
+export async function albumsForProduct(admin: Admin, kind: "parent" | "sku", id: string, perAlbum = 24): Promise<{ parent_code: string | null; sku_code: string | null; albums: ProductSampleAlbum[]; matched: { id: string; key: string; sku_code: string }[] }> {
   let parentCode: string | null = null, skuCode: string | null = null;
   if (kind === "parent") {
     const { data } = await admin.from("parent_skus_v2").select("code").eq("id", id).maybeSingle();
@@ -78,7 +79,8 @@ export async function albumsForProduct(admin: Admin, kind: "parent" | "sku", id:
       parentCode = (p as { code: string | null } | null)?.code ?? null;
     }
   }
-  if (!parentCode && !skuCode) return { parent_code: null, sku_code: null, albums: [] };
+  if (!parentCode && !skuCode) return { parent_code: null, sku_code: null, albums: [], matched: [] };
+  const matched = await confirmedPhotosOf(admin, kind, id);   // รูปที่ทีมยืนยันคู่ SKU แล้ว (หน้าจับคู่รูปกับ SKU)
 
   type Row = { id: string; name: string; display_name: string | null; description: string | null; parent_sku_codes: unknown; sku_codes: unknown; created_at: string };
   const rows: Row[] = [];
@@ -97,7 +99,7 @@ export async function albumsForProduct(admin: Admin, kind: "parent" | "sku", id:
   }
   // หน้า SKU: อัลบั้มที่เลือก SKU อื่นของรุ่นไว้ (ไม่ใช่ตัวนี้) ไม่เกี่ยว
   const picked = kind === "sku" ? rows.filter((r) => { const sk = codeList(r.sku_codes); return !sk.length || (skuCode ? sk.includes(skuCode) : false); }) : rows;
-  if (!picked.length) return { parent_code: parentCode, sku_code: skuCode, albums: [] };
+  if (!picked.length) return { parent_code: parentCode, sku_code: skuCode, albums: [], matched };
 
   const parentIds = [...new Set(picked.map((r) => parseSampleMark(r.description)?.parentId).filter((x): x is string => !!x))];
   const parentNames = new Map<string, string>();
@@ -120,5 +122,7 @@ export async function albumsForProduct(admin: Admin, kind: "parent" | "sku", id:
     return { id: r.id, name: r.display_name?.trim() || r.name, parent_name: pid ? parentNames.get(pid) ?? null : null, sku_codes: codeList(r.sku_codes),
       photos: ps.slice(0, perAlbum).map((l) => ({ id: l.asset_id, key: assets.get(l.asset_id)!.r2_key })), total: ps.length };
   });
-  return { parent_code: parentCode, sku_code: skuCode, albums };
+  // รูปที่อยู่ในอัลบั้มที่เชื่อมอยู่แล้ว ไม่โชว์ซ้ำ
+  const inAlbums = new Set(albums.flatMap((a) => a.photos.map((p) => p.id)));
+  return { parent_code: parentCode, sku_code: skuCode, albums, matched: matched.filter((m) => !inAlbums.has(m.id)) };
 }

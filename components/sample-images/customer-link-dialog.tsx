@@ -23,6 +23,7 @@ import { GALLERY_MAX_ALBUMS, GALLERY_MESSAGE_MAX, GALLERY_TITLE_MAX, replyCounts
 import type { SampleAlbum } from "@/lib/sample-images";
 import { SampleAlbumPickerModal } from "./album-picker";
 import { sampleImgUrl } from "./parts";
+import { SampleSkuMatchDialog, type SkuMatchTarget } from "./sku-match-dialog";
 
 const CustomerGalleryView = dynamic(() => import("@/components/customer-gallery").then((m) => m.CustomerGalleryView), { ssr: false });
 const API = "/api/sample-gallery/links";
@@ -56,6 +57,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
   const [picking, setPicking] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [preview, setPreview] = useState<CustomerGallery | null>(null);
+  const [matching, setMatching] = useState<SkuMatchTarget | null>(null);
 
   const brandId = target?.brandId ?? null, linkId = target?.linkId ?? null;
   const name = brandName(brandId);
@@ -105,7 +107,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
     <>
       <ERPModal open={!!target} onClose={onClose} size="lg" storageKey="sample-customer-link" hasUnsavedChanges={!!form && touched}
         title={name ? t(`ลิงก์ให้ลูกค้า · ${name}`, `Customer link · ${name}`) : t("ลิงก์ให้ลูกค้า", "Customer link")}
-        description={t("ลูกค้าเปิดดูได้โดยไม่ต้องล็อกอิน เห็นเฉพาะรูปกับชื่ออัลบั้ม", "No login needed. Customers see photos and album names only.")}
+        description={t("ลูกค้าเปิดดูได้โดยไม่ต้องล็อกอิน เห็นเฉพาะรูปกับชื่อสินค้าที่ยืนยันแล้ว", "No login needed. Customers see photos and confirmed product names only.")}
         footer={form ? (
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={btn} disabled={busy} onClick={() => { setForm(null); setTouched(false); }}>{t("กลับไปที่รายการลิงก์", "Back to links")}</button>
@@ -134,6 +136,12 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
                         className="absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-full bg-white/95 text-slate-600 shadow hover:text-rose-600"><Icon value="i:x" /></button>
                     </div>
                   ))}
+                </div>
+              )}
+              {picked[0]?.brand_id && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3 text-[13px] text-slate-600">
+                  <span className="min-w-[200px] flex-1">{t("ลูกค้าเห็นทุกอัลบั้มรวมกัน รูปของ SKU เดียวกันอยู่ในการ์ดเดียว", "Customers see all albums merged. Photos of the same SKU share one card.")}</span>
+                  <button type="button" className={btn} onClick={() => setMatching({ brandId: picked[0].brand_id!, albumIds: form.albumIds })}><Icon value="i:link" />{t("จับคู่รูปกับ SKU", "Match photos to SKUs")}</button>
                 </div>
               )}
               <p className="mt-2 text-[12px] text-slate-500">{t("รูปที่เพิ่มเข้าอัลบั้มเหล่านี้ทีหลัง ลูกค้าจะเห็นด้วย", "Photos added to these albums later will show up for the customer too.")}</p>
@@ -165,6 +173,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
                             {!l.revoked && <CopyButton value={share} label={t("คัดลอกลิงก์", "Copy link")} className="!h-9 max-sm:!h-11" />}
                             {!l.revoked && <a href={l.url} target="_blank" rel="noopener noreferrer" className={btn}><Icon value="i:external-link" />{t("เปิดดู", "Open")}</a>}
                             {canEdit && !l.revoked && <button type="button" className={btn} onClick={() => { setTouched(false); setForm({ id: l.id, title: l.title, message: l.message ?? "", albumIds: l.album_ids }); }}><Icon value="i:pencil" />{t("แก้ไข", "Edit")}</button>}
+                            {l.brand_id && !l.revoked && <button type="button" className={btn} onClick={() => setMatching({ brandId: l.brand_id!, albumIds: l.album_ids })}><Icon value="i:link" />{t("จับคู่ SKU", "Match SKUs")}</button>}
                             {canEdit && <button type="button" disabled={busy} className={`${btn} ${l.revoked ? "" : "!text-rose-600"}`} onClick={() => void revoke(l, !l.revoked)}>{l.revoked ? t("เปิดใช้อีกครั้ง", "Re-activate") : t("ยกเลิกลิงก์", "Cancel link")}</button>}
                           </div>
                         </div>
@@ -198,6 +207,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
       </ERPModal>
       <SampleAlbumPickerModal open={picking} onClose={() => setPicking(false)} title={t("เพิ่มอัลบั้มในลิงก์", "Add album to link")} albums={pool} labelOf={nameOf} brandName={name} hideEmptyDefault
         onPick={(a) => { edit({ albumIds: [...(form?.albumIds ?? []), a.id] }); setPicking(false); }} />
+      <SampleSkuMatchDialog target={matching} brandName={brandName(matching?.brandId ?? null)} canEdit={canEdit} onClose={() => setMatching(null)} />
       {preview && createPortal(
         <div className="fixed inset-0 z-[9000] overflow-auto bg-[#f3dfbd]">
           <CustomerGalleryView data={preview} storageKey={null} />

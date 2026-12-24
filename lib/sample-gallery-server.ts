@@ -11,8 +11,11 @@ import { ruleRecipients } from "@/lib/notify-recipients";
 import { SAMPLE_ALBUM_MARK, parseSampleMark } from "@/lib/sample-images";
 import {
   GALLERY_TOKEN_RE, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, galleryPath, replyCounts,
-  type AlbumRowLite, type CustomerGallery, type GalleryLinkInfo, type GalleryReplyItem, type PhotoRowLite,
+  type CustomerGallery, type GalleryLinkInfo, type GalleryReplyItem,
 } from "@/lib/sample-gallery";
+import { groupPhotos } from "@/lib/sample-sku-match";
+import { albumPhotos, albumRows, check } from "@/lib/sample-gallery-db";
+import { confirmedNames } from "@/lib/sample-sku-match-server";
 import { ensureShortLinks } from "@/lib/short-links-db";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 
@@ -27,44 +30,7 @@ type ReplyRow = { id: string; link_id: string; customer_name: string | null; not
 /** กฎแจ้งเตือนของเรื่องนี้ (เลือกคนรับได้ที่ /admin/notification-rules · ไม่มีกฎ = แอดมิน) */
 export const GALLERY_REPLY_EVENT = "sample.gallery_reply";
 const LINKS = "sample_gallery_links", REPLIES = "sample_gallery_replies";
-const PAGE = 1000, CHUNK = 40;
-
-/** ยังไม่ได้เพิ่มตาราง → บอกตรง ๆ แทน error ดิบ */
-function check(error: { code?: string; message: string } | null) {
-  if (!error) return;
-  if (error.code === "42P01" || error.code === "PGRST205") throw new PortalUserError("ระบบลิงก์ลูกค้ายังไม่เปิดใช้ (ยังไม่ได้เพิ่มที่เก็บข้อมูล)");
-  throw new Error(error.message);
-}
-
-async function albumRows(admin: Admin): Promise<AlbumRowLite[]> {
-  const out: AlbumRowLite[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await admin.from("asset_collections").select("id, name, description, display_name, created_at, sort_order")
-      .like("description", `${SAMPLE_ALBUM_MARK}%`).is("deleted_at", null).order("created_at").order("id").range(from, from + PAGE - 1);
-    check(error);
-    out.push(...((data ?? []) as AlbumRowLite[]));
-    if ((data ?? []).length < PAGE) return out;
-  }
-}
-
-async function albumPhotos(admin: Admin, albumIds: string[]): Promise<Map<string, (PhotoRowLite & { sort_order: number | null })[]>> {
-  const map: { asset_id: string; collection_id: string; sort_order: number | null }[] = [];
-  // ดึงทีละชุด (ลิงก์หนึ่งมีได้หลายสิบอัลบั้ม — ทีละอัลบั้มช้าเกินไป)
-  for (let c = 0; c < albumIds.length; c += CHUNK) for (let from = 0; ; from += PAGE) {
-    const { data, error } = await admin.from("asset_collection_map").select("asset_id, collection_id, sort_order").in("collection_id", albumIds.slice(c, c + CHUNK)).order("collection_id").order("asset_id").range(from, from + PAGE - 1);
-    check(error);
-    map.push(...((data ?? []) as typeof map));
-    if ((data ?? []).length < PAGE) break;
-  }
-  const ids = [...new Set(map.map((m) => m.asset_id))];
-  const parts = await Promise.all(Array.from({ length: Math.ceil(ids.length / 200) }, (_, i) =>
-    admin.from("assets").select("id, r2_key, width, height, created_at, updated_at, status").in("id", ids.slice(i * 200, i * 200 + 200))));
-  const assets = new Map<string, PhotoRowLite>();
-  for (const p of parts) { check(p.error); for (const a of (p.data ?? []) as PhotoRowLite[]) assets.set(a.id, a); }
-  const out = new Map<string, (PhotoRowLite & { sort_order: number | null })[]>();
-  for (const m of map) { const a = assets.get(m.asset_id); if (a) out.set(m.collection_id, [...(out.get(m.collection_id) ?? []), { ...a, sort_order: m.sort_order }]); }
-  return out;
-}
+const CHUNK = 40;
 
 async function buildGallery(admin: Admin, src: Pick<LinkRow, "title" | "message" | "brand_id" | "album_ids">): Promise<CustomerGallery> {
   const [rows, brand] = await Promise.all([
@@ -74,9 +40,10 @@ async function buildGallery(admin: Admin, src: Pick<LinkRow, "title" | "message"
   const albums = expandAlbums(rows, src.album_ids);
   const photos = await albumPhotos(admin, albums.map((a) => a.id));
   const seen = new Set<string>();   // รูปที่อยู่หลายอัลบั้ม = โชว์ครั้งเดียว (หัวใจ/ขอแก้ไม่ซ้ำ)
+  const all = albums.flatMap((a) => customerPhotos(photos.get(a.id) ?? []).filter((p) => !seen.has(p.id) && seen.add(p.id)));
   return assertCustomerSafe({
     title: src.title, message: src.message, brand: (brand?.data ?? null) as CustomerGallery["brand"],
-    albums: albums.map((a) => ({ ...a, photos: customerPhotos(photos.get(a.id) ?? []).filter((p) => !seen.has(p.id) && seen.add(p.id)) })).filter((a) => a.photos.length),
+    items: groupPhotos(all, await confirmedNames(admin, all.map((p) => p.id))),
   }, "gallery");
 }
 
@@ -102,7 +69,7 @@ export async function openGallery(admin: Admin, token: string): Promise<Customer
 export async function submitReply(admin: Admin, token: string, raw: Record<string, unknown>): Promise<{ liked: number; notes: number }> {
   const link = await linkOfToken(admin, token);
   const gallery = await buildGallery(admin, link);
-  const reply = cleanReply(raw, new Set(gallery.albums.flatMap((a) => a.photos.map((p) => p.id))));
+  const reply = cleanReply(raw, new Set(gallery.items.flatMap((a) => a.photos.map((p) => p.id))));
   if (!reply) throw new PortalUserError("แตะหัวใจหรือเขียนข้อความอย่างน้อย 1 อย่างก่อนส่ง");
   const { data, error } = await admin.from(REPLIES).insert({ link_id: link.id, ...reply }).select("id").single();
   check(error);
