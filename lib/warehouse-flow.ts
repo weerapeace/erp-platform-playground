@@ -10,6 +10,8 @@ import {
   canPlace, floorNeighbor, isOpening, isRaisedWallItem, partsOnFloor, rectsOverlap, stairHoles, structureBlockers,
   type WhBuilding, type WhFloor, type WhFloorPart, type WhLayoutTree,
 } from "@/lib/warehouse-layout";
+import { isFlowMachine } from "@/lib/warehouse-flow-station";
+import type { PersonChibi } from "@/lib/avatar-parts";
 
 export type FlowKind = "material" | "cut" | "prep" | "hardware" | "sew" | "assemble" | "qc" | "pack" | "other";
 export const FLOW_KINDS: Record<FlowKind, { label: string; label_en: string; icon: string }> = {
@@ -35,6 +37,14 @@ export type FlowStep = {
   department_ids: string[];
   /** ล็อกตำแหน่ง (ย้ายไม่ได้จริง เช่น โต๊ะตัดใหญ่) → "ช่วยจัดผัง" ไม่ย้าย */
   locked: boolean;
+  /** เครื่อง/โต๊ะ (key ใน FLOW_MACHINES) · null = ตามประเภทงาน */
+  machine: string | null;
+  /** ด้านที่คนอยู่ 0-3 · null = ยังไม่เคยหมุน (เลือกด้านให้เอง) */
+  rot: number | null;
+  /** พนักงานประจำขั้น (employees.id) — 1 คนอยู่ได้ขั้นเดียวในเส้นทาง */
+  employee_ids: string[];
+  /** ผูกกับของที่วางในผังจริง (erp_wh items.id) → ใช้ที่/ขนาดของชิ้นนั้น */
+  item_id: string | null;
 };
 export type WhFlow = {
   id: string; site_id: string; name: string; name_en: string;
@@ -43,7 +53,9 @@ export type WhFlow = {
 };
 export type FlowDeptLoad = { department_id: string; pieces: number; orders: number };
 export type FlowDept = { id: string; name: string; name_en: string | null };
-export type FlowResponse = { flows: WhFlow[]; trash: WhFlow[]; loads: FlowDeptLoad[]; departments: FlowDept[]; canEdit: boolean };
+/** look3d = ตัวละคร 3D ที่ใช้แทน · null = ยังไม่มีตัว 3D (ใช้จิบิ 2D) */
+export type FlowPerson = { id: string; name: string; nickname: string | null; code: string | null; department_id: string | null; chibi: PersonChibi | null; look3d: string | null };
+export type FlowResponse = { people: FlowPerson[]; flows: WhFlow[]; trash: WhFlow[]; loads: FlowDeptLoad[]; departments: FlowDept[]; canEdit: boolean };
 
 export const MAX_STEPS = 30;
 export const STEP_W = 1.8, STEP_D = 1;
@@ -55,6 +67,7 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 const num = (v: unknown, lo: number, hi: number, d: number) => { const n = Number(v); return v == null || v === "" || !Number.isFinite(n) ? d : Math.max(lo, Math.min(hi, n)); };
 const text = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ids = (v: unknown, max: number): string[] => (Array.isArray(v) ? [...new Set(v.map(String).filter((x) => UUID.test(x)))].slice(0, max) : []);
 /** คืน null = ข้อมูลใช้ไม่ได้ (ไม่มี id/ชั้น) */
 export function cleanStep(v: unknown): FlowStep | null {
   const s = (v ?? {}) as Record<string, unknown>;
@@ -66,14 +79,20 @@ export function cleanStep(v: unknown): FlowStep | null {
     name: text(s.name, 60) || FLOW_KINDS[kind].label, name_en: text(s.name_en, 60),
     pos_x: r2(num(s.pos_x, 0, 500, 0)), pos_y: r2(num(s.pos_y, 0, 500, 0)), width: r2(num(s.width, 0.5, 20, STEP_W)), depth: r2(num(s.depth, 0.5, 20, STEP_D)),
     minutes: m != null && Number.isFinite(m) && m > 0 ? Math.min(1000, r2(m)) : null,
-    workers: Math.round(num(s.workers, 1, 100, 1)),
-    department_ids: Array.isArray(s.department_ids) ? [...new Set(s.department_ids.map(String).filter((x) => UUID.test(x)))].slice(0, 20) : [],
+    workers: Math.max(Math.round(num(s.workers, 1, 100, 1)), ids(s.employee_ids, 100).length),
+    department_ids: ids(s.department_ids, 20),
     locked: s.locked === true,
+    machine: isFlowMachine(s.machine) ? s.machine : null,
+    rot: [0, 1, 2, 3].includes(s.rot as number) ? (s.rot as number) : null,
+    employee_ids: ids(s.employee_ids, 100),
+    item_id: UUID.test(String(s.item_id)) ? String(s.item_id) : null,
   };
 }
 export function cleanSteps(v: unknown): FlowStep[] {
-  const seen = new Set<string>();
-  return (Array.isArray(v) ? v : []).slice(0, MAX_STEPS).map(cleanStep).filter((s): s is FlowStep => !!s && !seen.has(s.id) && !!seen.add(s.id));
+  const seen = new Set<string>(), used = new Set<string>();   // คน/ของในผัง 1 ชิ้น อยู่ได้ขั้นเดียว
+  const once = (x: string) => !used.has(x) && !!used.add(x);
+  return (Array.isArray(v) ? v : []).slice(0, MAX_STEPS).map(cleanStep).filter((s): s is FlowStep => !!s && !seen.has(s.id) && !!seen.add(s.id))
+    .map((s) => ({ ...s, employee_ids: s.employee_ids.filter(once), item_id: s.item_id && once(s.item_id) ? s.item_id : null }));
 }
 
 // ── กำลังผลิต / คอขวด ──
@@ -372,6 +391,10 @@ export function freeSpot(tree: Tree, steps: FlowStep[], s: FlowStep, near?: Pt):
   const list = candidates(tree, s, solids(tree, s.floor_id), steps.filter((o) => o.floor_id === s.floor_id && o.id !== s.id));
   return list.sort((a, z) => Math.hypot(mid(a).x - c.x, mid(a).y - c.y) - Math.hypot(mid(z).x - c.x, mid(z).y - c.y))[0] ?? null;
 }
+/** ใส่ที่ใหม่ให้ขั้น · กรอบถูกสลับกว้าง/ลึก = หมุนเครื่องตาม */
+export const withSpot = <T extends Pick<FlowStep, "width" | "depth" | "rot">>(s: T, r: Box): T & Box => ({ ...s, ...r, rot: s.rot != null && Math.abs(r.width - s.width) > 1e-6 ? (s.rot + 1) % 4 : s.rot });
+/** ย้ายไม่ได้: ล็อกไว้ หรือผูกกับของในผังจริง */
+export const isFixed = (s: FlowStep): boolean => s.locked || !!s.item_id;
 export const routeScore = (r: FlowRoute) => r.seconds + r.crossings.length * 4 + r.busy.length * 2 + r.legs.filter((l) => l.warn.includes("blocked")).length * 200;
 /** ช่วยจัดผัง: คืนชุดใหม่ที่ดีกว่าเดิม · null = ผังตอนนี้ดีสุดที่หาได้แล้ว */
 export function arrangeSteps(tree: Tree, steps: FlowStep[]): FlowStep[] | null {
@@ -388,19 +411,19 @@ export function arrangeSteps(tree: Tree, steps: FlowStep[]): FlowStep[] | null {
   };
   const fieldTo = (fid: string, o: FlowStep) => { const g = grid.get(fid)!, st = targets(fid, o).map((p) => nearestFree(g, p)); return st.length ? distanceField(g, st).dist : null; };
   const best = (cur: FlowStep[], i: number, placed: (j: number) => boolean): FlowStep => {
-    const s = cur[i]; if (s.locked) return s;
+    const s = cur[i]; if (isFixed(s)) return s;
     const g = grid.get(s.floor_id)!, near = [i - 1, i + 1].filter((j) => j >= 0 && j < cur.length && placed(j)).map((j) => fieldTo(s.floor_id, cur[j])).filter((f): f is Float64Array => !!f);
     if (!near.length) return s;
-    const others = cur.filter((o, j) => j !== i && o.floor_id === s.floor_id && (placed(j) || o.locked));
+    const others = cur.filter((o, j) => j !== i && o.floor_id === s.floor_id && (placed(j) || isFixed(o)));
     const cost = (r: Box) => { const c = nearestFreeNear(g, mid(r)); return c < 0 ? Infinity : near.reduce((a, f) => a + f[c], 0); };
     let win: Box | null = null, wc = Infinity;
     for (const r of candidates(tree, s, solid.get(s.floor_id)!, others)) { const c = cost(r); if (c < wc - 1e-6) { wc = c; win = r; } }
-    return win ? { ...s, ...win } : s;
+    return win ? withSpot(s, win) : s;
   };
   const improve = (start: FlowStep[]) => { let cur = start; for (let pass = 0; pass < 6; pass++) { let moved = false; for (let i = 0; i < cur.length; i++) { const n = best(cur, i, () => true); if (n.pos_x !== cur[i].pos_x || n.pos_y !== cur[i].pos_y || n.width !== cur[i].width) { cur = cur.map((x, j) => (j === i ? n : x)); moved = true; } } if (!moved) break; } return cur; };
   // เริ่มได้ 2 แบบ: จากผังตอนนี้ · วางใหม่ทีละขั้นต่อจากขั้นแรก
   let fresh = steps; for (let i = 1; i < steps.length; i++) { const n = best(fresh, i, (j) => j < i); fresh = fresh.map((x, j) => (j === i ? n : x)); }
-  const valid = (l: FlowStep[]) => l.every((s) => s.locked || (!solid.get(s.floor_id)!.some((o) => rectsOverlap(s, o)) && !l.some((o) => o.id !== s.id && o.floor_id === s.floor_id && rectsOverlap(s, o))));
+  const valid = (l: FlowStep[]) => l.every((s) => isFixed(s) || (!solid.get(s.floor_id)!.some((o) => rectsOverlap(s, o)) && !l.some((o) => o.id !== s.id && o.floor_id === s.floor_id && rectsOverlap(s, o))));
   const now = routeScore(flowRoute(tree, steps));
   const win = [improve(steps), improve(fresh), fresh].filter(valid).map((l) => ({ l, v: routeScore(flowRoute(tree, l)) })).sort((a, b) => a.v - b.v)[0];
   return win && win.v < now - 0.5 ? win.l : null;
@@ -415,15 +438,19 @@ function nearestFreeNear(g: Grid, p: Pt): number {
   return -1;
 }
 
+export const newStep = (id: string, floor_id: string, kind: FlowKind): FlowStep => ({
+  id, name: FLOW_KINDS[kind].label, name_en: FLOW_KINDS[kind].label_en, kind, floor_id, pos_x: 0, pos_y: 0, width: STEP_W, depth: STEP_D,
+  minutes: null, workers: 1, department_ids: [], locked: false, machine: null, rot: null, employee_ids: [], item_id: null,
+});
 /** ชุดขั้นตอนตั้งต้นของงานกระเป๋า — ใส่แค่ชื่อขั้น ไม่เดานาทีให้ (ต้องจับเวลาจริง) */
 export const STARTER_KINDS: FlowKind[] = ["material", "cut", "prep", "hardware", "sew", "assemble", "qc", "pack"];
 export function starterSteps(tree: Tree, floorId: string, newId: () => string): FlowStep[] {
   const out: FlowStep[] = [];
   for (const kind of STARTER_KINDS) {
-    const s: FlowStep = { id: newId(), name: FLOW_KINDS[kind].label, name_en: FLOW_KINDS[kind].label_en, kind, floor_id: floorId, pos_x: 0, pos_y: 0, width: STEP_W, depth: STEP_D, minutes: null, workers: 1, department_ids: [], locked: false };
+    const s = newStep(newId(), floorId, kind);
     const last = out[out.length - 1], at = freeSpot(tree, out, s, last ? stepCenter(last) : { x: 0, y: 0 });
     if (!at) break;   // พื้นที่ไม่พอ = ใส่เท่าที่วางได้
-    out.push({ ...s, ...at });
+    out.push(withSpot(s, at));
   }
   return out;
 }

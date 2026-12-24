@@ -1,8 +1,10 @@
 /** ภาพ 3D ของโหมด Workflow = ผังชั้นจริง (floorModel ของกลาง) + จุดงาน + กองงานค้าง + เส้นทาง
  *  view = id ชั้น (ลากจุดงานได้) หรือ "all" = ทุกชั้นทุกตึกลอยซ้อนกัน (ดูเส้นทางข้ามชั้น/ข้ามตึก) */
-import { floorModel, type StageModel, type StageBox, type StagePath } from "@/components/warehouse-3d";
+import { floorModel, type StageActorArt, type StageModel, type StageBox, type StagePath } from "@/components/warehouse-3d";
+import { drawCatShape } from "@/components/warehouse-3d/models-catalog";
+import { stationDir, stationLayout, stationPoint, stepRot } from "@/lib/warehouse-flow-station";
 import type { WhLayoutTree, WhStockZone } from "@/lib/warehouse-layout";
-import { buildingOf, floorsOf, stepCenter, stepLoad, stepRate, type FlowCapacity, type FlowDeptLoad, type FlowRoute, type FlowStep } from "@/lib/warehouse-flow";
+import { buildingOf, floorsOf, stepCenter, stepLoad, stepRate, type FlowPerson, type FlowCapacity, type FlowDeptLoad, type FlowRoute, type FlowStep } from "@/lib/warehouse-flow";
 import { tr } from "@/lib/lang";
 
 export const TONE = { bad: "#E24B4A", warn: "#EF9F27", ok: "#1D9E75", none: "#888780" } as const;
@@ -11,9 +13,25 @@ const LIFT = 6;   // ระยะยกระหว่างชั้นใน�
 export const FLOW_PICK = "fs:";
 export const fmtRate = (v: number) => v.toLocaleString("th-TH", { maximumFractionDigits: v < 10 ? 1 : 0 });
 
+/** คนในภาพ: จิบิ 2D · ตัว 3D · ซ่อน */
+export type PeopleLook = "2d" | "3d" | "none";
+// ภาพรอบตัว 12 มุม × มุมก้ม 4 ระดับ ถ่ายจากตัวละคร 3D (วิธีถ่ายใหม่: docs/warehouse-flow.md)
+const TURN = { yaws: 12, pitches: [0.22, 0.62, 1.02, 1.5], foot: [0.9258, 0.8551, 0.7283, 0.5309] }, TURN_H = 1.85, CHIBI_H = 1.55;
+export function personArt(p: FlowPerson, look: PeopleLook): { art: StageActorArt; h: number } | null {
+  if (look === "3d" && p.look3d) return { h: TURN_H, art: { kind: "turn", url: `/flow-people/${p.look3d}.webp`, ...TURN } };
+  const c = p.chibi; if (!c) return null;
+  return { h: CHIBI_H, art: { kind: "flat", key: `chibi:${p.id}:${JSON.stringify(c.cfg)}`, load: async () => {
+    const { drawAvatar } = await import("@/components/avatar-maker/render");
+    const full = document.createElement("canvas"); await drawAvatar(full, c.cfg, c.extra);
+    const small = document.createElement("canvas"); small.width = Math.round(full.width / 2); small.height = Math.round(full.height / 2);
+    const g = small.getContext("2d")!; g.imageSmoothingQuality = "high"; g.drawImage(full, 0, 0, small.width, small.height); return small;
+  } } };
+}
+
 export type FlowModelInput = {
   tree: WhLayoutTree; siteId: string; view: string; steps: FlowStep[]; capacity: FlowCapacity; loads: FlowDeptLoad[]; route: FlowRoute;
   /** เส้นทางเดิมไว้เทียบ (สีเทา) */ oldRoute: FlowRoute | null; oldSteps: FlowStep[] | null;
+  people: Map<string, FlowPerson>; look: PeopleLook; /** โชว์ชื่อเหนือหัว */ names: boolean;
   selected: string | null; run: boolean; editable: boolean; stockZones: WhStockZone[]; zoneColors: Record<string, string>;
   flags: { fullWalls: boolean; solidWalls: boolean; tinyWalls: boolean; hideLabels: boolean };
 };
@@ -38,7 +56,7 @@ export function flowStageModel(o: FlowModelInput): StageModel {
       area.h = Math.max(area.h, d.z + 1.5);
     });
   }
-  m = { ...m, viewKey: `flow:${o.siteId}:${o.view}`, editable: o.editable && !all, snap: 0.25, spinStep: undefined,
+  m = { ...m, viewKey: `flow:${o.siteId}:${o.view}`, editable: o.editable && !all, snap: 0.1, spinStep: undefined, actors: [],
     // ของในผังเดิมกดไม่ได้ในโหมดนี้ (กดได้แค่จุดงาน)
     boxes: m.boxes.map(({ pick: _p, dragId: _d, ...b }) => b), plates: m.plates.map(({ pick: _p, dragId: _d, ...p }) => p), prisms: m.prisms?.map(({ pick: _p, dragId: _d, ...p }) => p), rolls: m.rolls?.map(({ pick: _p, dragId: _d, ...p }) => p), meshes: m.meshes?.map(({ dragId: _d, ...p }) => p), paths: [] };
 
@@ -58,29 +76,34 @@ export function flowStageModel(o: FlowModelInput): StageModel {
     const d = off.get(s.floor_id); if (!d) return;
     const x = s.pos_x + d.x, y = s.pos_y + d.y, z = d.z, id = FLOW_PICK + s.id, tone = o.capacity.tone[s.id] ?? "none", color = TONE[tone], own = { pick: id, dragId: id };
     const box = (b: Partial<StageBox> & Pick<StageBox, "x" | "y" | "z" | "w" | "d" | "h" | "color">) => m.boxes.push({ ...own, edges: false, ...b });
-    if (tone === "bad") m.plates.push({ x: x - 0.35, y: y - 0.35, z: z + 0.02, w: s.width + 0.7, d: s.depth + 0.7, color: TONE.bad, opacity: 0.3 });
-    // โต๊ะงาน: ขา + หน้าโต๊ะสีตามสถานะ
-    for (const [lx, ly] of [[0.06, 0.06], [s.width - 0.14, 0.06], [0.06, s.depth - 0.14], [s.width - 0.14, s.depth - 0.14]]) box({ x: x + lx, y: y + ly, z, w: 0.08, d: 0.08, h: 0.72, color: "#5F5E5A" });
-    box({ x, y, z: z + 0.72, w: s.width, d: s.depth, h: 0.08, color, edges: true, outline: o.selected === s.id ? "sel" : null });
-    // คน: ยืนหลังโต๊ะ (เกิน 6 คน = วาด 6 ตัว จำนวนจริงอยู่ในป้าย)
-    const n = Math.min(6, s.workers), wide = s.width >= s.depth, L = wide ? s.width : s.depth;
-    const bld = buildingOf(tree, s.floor_id)!, behind = wide ? s.pos_y >= 0.45 : s.pos_x + s.depth + 0.45 <= bld.width;
-    for (let k = 0; k < n; k++) {
-      const a = (L * (k + 0.5)) / n, side = wide ? (behind ? -0.25 : s.depth + 0.25) : behind ? s.width + 0.25 : -0.25;
-      const px = x + (wide ? a : side), py = y + (wide ? side : a);
-      m.rolls = [...(m.rolls ?? []), { x: px, y: py, z: z + 0.6, r: 0.13, len: 1.1, axis: "z", color: "#378ADD", ...own }];
-      box({ x: px - 0.1, y: py - 0.1, z: z + 1.18, w: 0.2, d: 0.2, h: 0.22, color: "#F5C4B3" });
-    }
-    // กองงานค้างจริง: 1 กล่อง ≈ 50 ใบ (สูงสุด 12 กล่อง)
-    const load = stepLoad(s, o.loads), cnt = load && load.pieces > 0 ? Math.min(12, Math.ceil(load.pieces / 50)) : 0;
-    for (let k = 0; k < cnt; k++) { const row = k % 3, up = Math.floor(k / 3), c = 0.28; box({ x: x + 0.05 + row * (c + 0.02), y: y + 0.08, z: z + 0.8 + up * 0.2, w: c, d: Math.min(0.32, s.depth - 0.16), h: 0.19, color: "#D9A05B", edges: true }); }
-    const rate = stepRate(s), top = z + 1.7 + (cnt > 6 ? 0.2 : 0), c = stepCenter({ ...s, pos_x: x, pos_y: y });
+    const linked = s.item_id ? tree.items?.find((v) => v.id === s.item_id) : undefined, bld = buildingOf(tree, s.floor_id)!, rot = stepRot(s, bld), st = stationLayout(s, rot), H = linked?.height ?? st.machine.h, sel = o.selected === s.id;
+    // สถานะ = พื้นรอบจุดงาน (เครื่องใช้สีจริง)
+    m.plates.push({ ...own, x: x - 0.3, y: y - 0.3, z: z + 0.02, w: s.width + 0.6, d: s.depth + 0.6, color, opacity: tone === "none" ? 0.22 : 0.42, outline: sel ? "sel" : null });
+    box({ x, y, z, w: s.width, d: s.depth, h: H, color: "#ffffff", opacity: 0, outline: null });   // ตัวกดโดน (มองไม่เห็น)
+    const at = (lx: number, ly: number) => { const p = stationPoint(st.W, st.D, rot, lx, ly); return { x: x + p.x, y: y + p.y }; };
+    /** กล่องในกรอบก่อนหมุน → กล่องบนผัง */
+    const put = (lx: number, ly: number, lz: number, w: number, d2: number, h: number, c: string, ex: { edges?: boolean; opacity?: number } = {}) => { const p = at(lx, ly), q = at(lx + w, ly + d2); box({ x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), z: z + lz, w: Math.abs(q.x - p.x), d: Math.abs(q.y - p.y), h, color: c, ...ex }); };
+    // เครื่อง (ผูกกับของในผังแล้ว = ผังวาดชิ้นนั้นให้อยู่แล้ว)
+    if (!linked) for (const u of st.units) drawCatShape(st.machine.shape, u.w, u.d, H, st.machine.color, st.machine.lv?.[2] ?? 1, (lx, ly, lz, w, d2, h, c, ex) => put(u.x + lx, u.y + ly, lz, w, d2, h, c, ex));
+    // คน: มีชื่อ = ตัวละคร · ที่ว่าง = หมุดเทา
+    if (o.look !== "none") st.seats.forEach((seat, k) => {
+      const p = at(seat.x, seat.y), who = s.employee_ids[k] ? o.people.get(s.employee_ids[k]) : undefined, a = who ? personArt(who, o.look) : null;
+      if (a) m.actors!.push({ ...own, ...p, z, h: a.h, face: stationDir(rot, seat.face), art: a.art });
+      else { m.rolls = [...(m.rolls ?? []), { ...p, z: z + 0.5, r: 0.1, len: 0.9, axis: "z", color: who ? "#378ADD" : "#B4B2A9", ...own }]; box({ x: p.x - 0.09, y: p.y - 0.09, z: z + 0.97, w: 0.18, d: 0.18, h: 0.2, color: who ? "#F5C4B3" : "#D3D1C7" }); }
+      if (who && o.names && !all) m.labels.push({ ...own, text: who.nickname || who.name, ...p, z: z + 1.78, size: 0.34 * sk, color: "#185FA5", bg: "#FFFFFF" });
+    });
+    // กองงานค้างจริง: 1 กล่อง ≈ 50 ใบ (สูงสุด 12 กล่อง) — โต๊ะใหญ่กองบนโต๊ะ · เครื่องกองบนพื้นข้างเครื่อง
+    const load = stepLoad(s, o.loads), cnt = load && load.pieces > 0 ? Math.min(12, Math.ceil(load.pieces / 50)) : 0, onTop = !st.each && st.machine.shape !== "rollrack";
+    for (let k = 0; k < cnt; k++) { const row = k % 3, up = Math.floor(k / 3), c = 0.28; if (onTop) put(st.W - 0.05 - (row + 1) * (c + 0.02), 0.06, H + up * 0.2, c, Math.min(0.32, st.D * 0.4), 0.19, "#D9A05B", { edges: true }); else put(st.W + 0.06, row * (c + 0.02), up * 0.2, 0.32, c, 0.19, "#D9A05B", { edges: true }); }
+    const rate = stepRate(s), top = z + Math.max(o.look === "none" ? 0 : 1.95, H + 0.45, onTop && cnt ? H + 0.3 + Math.ceil(cnt / 3) * 0.2 : 0), c = stepCenter({ ...s, pos_x: x, pos_y: y });
     if (!o.flags.hideLabels || o.selected === s.id) {
-      m.labels.push({ text: `${i + 1}. ${tr(s.name, s.name_en || s.name)}`, x: c.x, y: c.y - 0.15 * sk, z: top + 0.3 * sk, size: 0.42 * sk, color: tone === "bad" ? "#A32D2D" : "#2C2C2A", bg: "#FFFFFF" });
+      m.labels.push({ ...own, text: `${i + 1}. ${tr(s.name, s.name_en || s.name)}`, x: c.x, y: c.y - 0.15 * sk, z: top + 0.3 * sk, size: 0.42 * sk, color: tone === "bad" ? "#A32D2D" : "#2C2C2A", bg: "#FFFFFF" });
       const sub = [rate != null ? `${fmtRate(rate)} ${tr("ใบ/ชม.", "pcs/h")}` : "", load ? `${tr("ค้าง", "Pending")} ${load.pieces.toLocaleString("th-TH")}` : ""].filter(Boolean).join(" · ");
-      if (sub) m.labels.push({ text: sub, x: c.x, y: c.y + 0.35 * sk, z: top, size: 0.32 * sk, color: tone === "bad" ? "#A32D2D" : "#5F5E5A", bg: "#FFFFFF" });
+      if (sub) m.labels.push({ ...own, text: sub, x: c.x, y: c.y + 0.35 * sk, z: top, size: 0.32 * sk, color: tone === "bad" ? "#A32D2D" : "#5F5E5A", bg: "#FFFFFF" });
     }
-    if (o.editable && !all) m.draggables.push({ id, x: s.pos_x, y: s.pos_y, w: s.width, d: s.depth, z: 0 });
+    if (o.editable && !all && !s.item_id) m.draggables.push({ id, x: s.pos_x, y: s.pos_y, w: s.width, d: s.depth, z: 0 });
+    // จุดจับยืดขนาด/หมุน (เครื่องมือ "ยืดขนาด") เฉพาะขั้นที่เลือก
+    if (sel && o.editable && !all && !s.item_id) m.handles = { id, x: s.pos_x, y: s.pos_y, w: s.width, d: s.depth, z: 0.05, h: H, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5 };
   });
   return m;
 }

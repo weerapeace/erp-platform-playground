@@ -1,13 +1,14 @@
 /** ใบพิมพ์ผัง Workflow (A4 แนวนอน): 1 หน้าต่อชั้นที่มีขั้นตอน + ตารางขั้นตอน — ผังพื้นใช้ตัวเดียวกับใบผังคลัง (floorPlanSvg) */
 import { escapeHtml, floorPlanSvg } from "@/lib/warehouse-layout-print";
 import type { WhLayoutResponse } from "@/lib/warehouse-layout";
+import { machineOf, resolveSteps } from "@/lib/warehouse-flow-station";
 import { buildingOf, flowCapacity, flowRoute, stepCenter, stepLoad, stepRate, type FlowDeptLoad, type WhFlow } from "@/lib/warehouse-flow";
 
 const TONE = { bad: "#E24B4A", warn: "#EF9F27", ok: "#1D9E75", none: "#888780" } as const;
 const f1 = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 1 });
 
-export function buildFlowPrint(o: { data: WhLayoutResponse; flow: WhFlow; loads: FlowDeptLoad[]; deptName: (id: string) => string; printedAt: string; t: (th: string, en: string) => string }): string {
-  const { data, flow, t } = o, steps = flow.steps, route = flowRoute(data, steps), cap = flowCapacity(steps), site = data.sites.find((s) => s.id === flow.site_id);
+export function buildFlowPrint(o: { data: WhLayoutResponse; flow: WhFlow; loads: FlowDeptLoad[]; deptName: (id: string) => string; personName?: (id: string) => string; printedAt: string; t: (th: string, en: string) => string }): string {
+  const { data, flow, t } = o, steps = resolveSteps(data, flow.steps), route = flowRoute(data, steps), cap = flowCapacity(steps), site = data.sites.find((s) => s.id === flow.site_id);
   const name = t(flow.name, flow.name_en || flow.name) + (flow.kind === "draft" ? ` (${t("ร่าง ยังไม่ใช้จริง", "draft, not live")})` : "");
   const head = (sub: string) => `<div class="hd"><div><div class="t">Workflow: ${escapeHtml(name)}</div><div class="s">${escapeHtml(site?.name ?? "")} · ${escapeHtml(sub)}</div></div><div class="s">${t("พิมพ์", "Printed")} ${escapeHtml(o.printedAt)}</div></div>`;
   const floors = data.floors.filter((f) => route.legs.some((l) => l.segs.some((s) => s.floor_id === f.id)) || steps.some((s) => s.floor_id === f.id));
@@ -24,9 +25,10 @@ export function buildFlowPrint(o: { data: WhLayoutResponse; flow: WhFlow; loads:
     const at = svg.lastIndexOf("</svg>");
     return `<section class="page">${head(`${b.name} ${t("ชั้น", "Floor")} ${f.name}`)}<div class="plan">${svg.slice(0, at)}${overlay}${svg.slice(at)}</div></section>`;
   }).join("");
+  const names = (ids: string[]) => ids.map((x) => o.personName?.(x) ?? "").filter(Boolean).join(", ");
   const rows = steps.map((s, i) => {
     const r = stepRate(s), l = stepLoad(s, o.loads), b = buildingOf(data, s.floor_id), f = data.floors.find((x) => x.id === s.floor_id), leg = route.legs.find((x) => x.from === s.id);
-    return `<tr><td>${i + 1}</td><td class="l"><b>${escapeHtml(t(s.name, s.name_en || s.name))}</b></td><td class="l">${escapeHtml(b && f ? `${b.name} · ${f.name}` : "-")}</td><td class="l">${escapeHtml(s.department_ids.map(o.deptName).filter(Boolean).join(", ") || "-")}</td><td>${s.minutes ?? "-"}</td><td>${s.workers}</td><td style="color:${TONE[cap.tone[s.id] ?? "none"]}"><b>${r == null ? "-" : f1(r)}</b></td><td>${l ? l.pieces.toLocaleString("th-TH") : "-"}</td><td>${leg ? f1(leg.meters) : "-"}</td></tr>`;
+    return `<tr><td>${i + 1}</td><td class="l"><b>${escapeHtml(t(s.name, s.name_en || s.name))}</b><div class="s">${escapeHtml(t(machineOf(s).th, machineOf(s).en))}</div></td><td class="l">${escapeHtml(b && f ? `${b.name} · ${f.name}` : "-")}</td><td class="l">${escapeHtml(s.department_ids.map(o.deptName).filter(Boolean).join(", ") || "-")}</td><td>${s.minutes ?? "-"}</td><td class="l">${s.workers}${names(s.employee_ids) ? `<div class="s">${escapeHtml(names(s.employee_ids))}</div>` : ""}</td><td style="color:${TONE[cap.tone[s.id] ?? "none"]}"><b>${r == null ? "-" : f1(r)}</b></td><td>${l ? l.pieces.toLocaleString("th-TH") : "-"}</td><td>${leg ? f1(leg.meters) : "-"}</td></tr>`;
   }).join("");
   const slow = steps.filter((s) => cap.bottlenecks.includes(s.id)).map((s) => t(s.name, s.name_en || s.name)).join(", ");
   const sum = [cap.rate != null ? `${t("ผลิตได้", "Output")} ${f1(cap.rate)} ${t("ใบ/ชม.", "pcs/h")}` : "", slow ? `${t("คอขวด", "Bottleneck")}: ${slow}` : "", `${t("เดินต่อรอบ", "Walk per round")} ${f1(route.meters)} ${t("ม.", "m")}`, `${t("เส้นทางตัดกัน", "Crossings")} ${route.crossings.length}`, cap.missing.length ? t(`ยังไม่ใส่นาที ${cap.missing.length} ขั้น`, `${cap.missing.length} steps without minutes`) : ""].filter(Boolean).join(" · ");

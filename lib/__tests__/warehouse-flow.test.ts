@@ -14,7 +14,7 @@ const tree = (over: Partial<WhLayoutTree> = {}): WhLayoutTree => ({
   floors: [{ id: F1, building_id: A, name: "1F", sort: 0 }, { id: F2, building_id: A, name: "2F", sort: 1 }, { id: G1, building_id: B, name: "1F", sort: 0 }],
   racks: [], zones: [], parts: [], items: [], ...over,
 });
-const step = (x: number, y: number, o: Partial<FlowStep> = {}): FlowStep => ({ id: id(), name: "s", name_en: "", kind: "other", floor_id: F1, pos_x: x, pos_y: y, width: 1, depth: 1, minutes: null, workers: 1, department_ids: [], locked: false, ...o });
+const step = (x: number, y: number, o: Partial<FlowStep> = {}): FlowStep => ({ id: id(), name: "s", name_en: "", kind: "other", floor_id: F1, pos_x: x, pos_y: y, width: 1, depth: 1, minutes: null, workers: 1, department_ids: [], locked: false, machine: null, rot: null, employee_ids: [], item_id: null, ...o });
 const part = (kind: "wall" | "door" | "stairs", x: number, y: number, w: number, d: number, floor_id = F1) => ({ id: id(), floor_id, kind, label: "", pos_x: x, pos_y: y, width: w, depth: d });
 
 describe("คอขวด", () => {

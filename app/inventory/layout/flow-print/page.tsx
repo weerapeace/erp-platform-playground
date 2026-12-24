@@ -28,6 +28,7 @@ function PrintInner() {
   const flow = got?.flows.flows.find((f) => f.id === id) ?? null;
   const html = useMemo(() => (got && flow ? buildFlowPrint({
     data: got.data, flow, loads: got.flows.loads, t, deptName: (d) => { const x = got.flows.departments.find((v) => v.id === d); return x ? t(x.name, x.name_en || x.name) : ""; },
+    personName: (p) => { const x = got.flows.people.find((v) => v.id === p); return x ? x.nickname || x.name : ""; },
     printedAt: new Date().toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }),
   }) : ""), [got, flow, t]);
   const doPrint = () => { if (html) printReportHtmlInNewWindow(html); };

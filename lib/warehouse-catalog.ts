@@ -21,7 +21,7 @@ export const isObjKind = (k: WhItemKind) => (OBJ_KINDS as string[]).includes(k);
 export type WhShape =
   | "box" | "openshelf" | "palletrack" | "rollrack" | "cornershelf" | "drawerbox"
   | "cabinet" | "drawers" | "slidecab" | "safe" | "wallbox"
-  | "table" | "ldesk" | "roundtable" | "standdesk" | "sewing" | "qctable" | "counter"
+  | "table" | "ldesk" | "roundtable" | "standdesk" | "sewing" | "qctable" | "counter" | "cylinder" | "skiver" | "clicker" | "eyelet" | "gluetable"
   | "chair" | "execchair" | "stool" | "bench" | "sofa"
   | "screen" | "dualscreen" | "laptop" | "tower" | "serverrack" | "disc" | "flatbox" | "tablet"
   | "printer" | "copier" | "tv" | "tvstand" | "board" | "projector" | "pullscreen"
@@ -80,6 +80,12 @@ export const WH_CATALOG: WhCatItem[] = [
   I("desk-sewing", "desk", "โต๊ะจักรเย็บ", "Sewing machine table", 1.2, 0.6, 0.78, "#E7E5E4", "sewing", "table", { kw: "จักร sewing" }),
   I("desk-qc", "desk", "โต๊ะ QC มีไฟ", "QC table with lamp", 1.5, 0.75, 0.8, "#F5F5F4", "qctable", "table", { kw: "qc ตรวจ" }),
   I("desk-reception", "desk", "เคาน์เตอร์ต้อนรับ", "Reception counter", 1.8, 0.7, 1.05, "#E7E5E4", "counter", "table", { kw: "reception ต้อนรับ" }),
+  // 3b เครื่องจักรโรงงานกระเป๋า (2026-12-24 · โหมด Workflow รอบ 2 — คนยืน/นั่งทำงานฝั่งหน้า +y)
+  I("mc-cylinder", "machine", "จักรกระบอก", "Cylinder-bed sewing machine", 1.1, 0.6, 0.78, "#E7E5E4", "cylinder", "floor", { kw: "จักร กระบอก cylinder sewing เย็บปาก เย็บก้น" }),
+  I("mc-skive", "machine", "เครื่องปาดหนัง", "Leather skiving machine", 1.1, 0.55, 0.78, "#E7E5E4", "skiver", "floor", { kw: "ปาด หนัง skiving เตรียม" }),
+  I("mc-press", "machine", "เครื่องปั๊มตัด", "Clicker cutting press", 1.2, 0.9, 1.5, "#4B8B6F", "clicker", "floor", { kw: "ปั๊ม ตัด บล็อก มีด clicker press die" }),
+  I("mc-eyelet", "machine", "เครื่องตอกตาไก่", "Eyelet / rivet press", 0.5, 0.5, 1.35, "#3B82A0", "eyelet", "floor", { kw: "ตาไก่ หมุด ตอก eyelet rivet อะไหล่" }),
+  I("mc-glue", "machine", "โต๊ะทากาว", "Gluing table", 1.5, 0.8, 0.85, "#D6B98C", "gluetable", "table", { kw: "กาว ทากาว glue ประกอบ" }),
   // 4 เก้าอี้ (เก้าอี้สำนักงาน มีอยู่แล้ว)
   I("chair-exec", "chair", "เก้าอี้ผู้บริหาร", "Executive chair", 0.65, 0.65, 1.2, "#1C1917", "execchair", "floor"),
   I("chair-meeting", "chair", "เก้าอี้ประชุม", "Meeting chair", 0.5, 0.52, 0.85, "#57534E", "chair", "floor"),

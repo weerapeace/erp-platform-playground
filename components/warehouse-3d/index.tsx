@@ -23,7 +23,7 @@ import { loadThree } from "@/lib/three-loader";
 import { Icon } from "@/components/icon";
 import { createStage, type Stage, type StageCallbacks, type StageModel, type StageRect, type StageTool, type StageFloorToolEvent } from "./engine";
 
-export type { StageModel, StagePlate, StageLabel, StageRect, StageTool, StageQuality, StageLighting, StageHeat, StagePrism, StagePath, StageBox, StageFloorToolEvent } from "./engine";
+export type { StageModel, StagePlate, StageLabel, StageRect, StageTool, StageQuality, StageLighting, StageHeat, StagePrism, StagePath, StageActor, StageActorArt, StageBox, StageFloorToolEvent } from "./engine";
 export { siteModel, buildingModel, floorModel, parsePick, rackHeight, COUNT_TINT, COUNT_TINT_LABEL, type Pick } from "./models";
 
 const TOP_KEY = "wh3d.topView";

@@ -4,11 +4,14 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { fetchAllPages, type PageResult } from "@/lib/fetch-all";
-import { cleanSteps, type FlowDeptLoad, type FlowResponse, type FlowStep, type WhFlow } from "@/lib/warehouse-flow";
+import { genderFromEmployee } from "@/lib/avatar-parts";
+import { loadAvatarWorld, resolvePersonChibi } from "@/lib/avatar-parts-server";
+import { lookFor } from "@/lib/warehouse-flow-station";
+import { cleanSteps, type FlowDeptLoad, type FlowPerson, type FlowResponse, type FlowStep, type WhFlow } from "@/lib/warehouse-flow";
 
 /**
  * Workflow การผลิตบนผังคลัง 3D — คู่มือ docs/warehouse-flow.md
- * GET ?site=<id>      = เส้นทางจริง + ร่าง + ถังขยะ + งานค้างต่อแผนก (สิทธิ์ stock.view)
+ * GET ?site=<id>      = เส้นทางจริง + ร่าง + ถังขยะ + งานค้างต่อแผนก + พนักงานปัจจุบัน (ชื่อ/แผนก/ตัวละคร) (สิทธิ์ stock.view)
  * GET ?versions=<id>  = ประวัติของเส้นทางนั้น
  * POST (สิทธิ์ stock.layout_edit) action:
  *   save {flow:{id,site_id,name,name_en,steps}, base}  ใหม่ = สร้าง · เดิม = แก้ (base = updated_at ที่เปิดมา · มีคนอื่นแก้ก่อน = 409 ไม่ทับ)
@@ -47,15 +50,17 @@ export async function GET(request: NextRequest) {
     }
     const site = q.get("site") ?? "";
     if (!UUID.test(site)) throw new Bad("ไม่ได้ระบุสาขา");
-    const [fl, tr, dp, wo, canEdit] = await Promise.all([
+    const [fl, tr, dp, wo, canEdit, em, world] = await Promise.all([
       admin.from(TABLE).select(COLS).eq("site_id", site).in("kind", ["live", "draft"]).is("deleted_at", null).order("sort").order("created_at").limit(500),
       admin.from(TABLE).select(COLS).eq("site_id", site).in("kind", ["live", "draft"]).not("deleted_at", "is", null).order("deleted_at", { ascending: false }).limit(30),
-      admin.from("departments").select("id, name, name_en, status").order("display_order"),
+      admin.from("departments").select("id, name, name_en, status, manager_employee_id").order("display_order"),
       // งานค้าง = ใบจ่ายงานที่ยังไม่ส่งคืนครบ
       fetchAllPages<Row>((a, z) => admin.from("mo_work_orders").select("id, mo_no, department_id, qty, received_qty").eq("is_active", true).eq("status", "dispatched").not("department_id", "is", null).order("id").range(a, z) as unknown as PromiseLike<PageResult<Row>>, { strict: true }),
       apiCan(request, "stock.layout_edit"),
+      admin.from("employees").select("id, employee_code, nickname, first_name_th, last_name_th, first_name, last_name, department_id, gender, avatar_config").eq("employment_status", "active").is("resign_date", null).limit(1000),
+      loadAvatarWorld(admin).catch(() => null),   // คลังตัวละครล่ม = ยังใช้ผังได้ (คนเป็นหมุด)
     ]);
-    for (const x of [fl, tr, dp]) if (x.error) throw dbErr(x.error);
+    for (const x of [fl, tr, dp, em]) if (x.error) throw dbErr(x.error);
     // ใบสั่งผลิตที่ปิด/ยกเลิก/ลบไปแล้ว ไม่นับเป็นงานค้าง
     const nos = [...new Set(wo.map((w) => String(w.mo_no)))], open = new Set<string>();
     for (let i = 0; i < nos.length; i += 150) {
@@ -70,7 +75,19 @@ export async function GET(request: NextRequest) {
       const k = String(w.department_id), v = by.get(k) ?? { department_id: k, pieces: 0, orders: 0 };
       v.pieces += left; v.orders += 1; by.set(k, v);
     }
+    const heads = new Set((dp.data ?? []).map((d) => d.manager_employee_id).filter(Boolean));
+    const people: FlowPerson[] = ((em.data ?? []) as Row[]).map((e) => {
+      const id = String(e.id), nick = String(e.nickname ?? "").trim(), full = [e.first_name_th, e.last_name_th].filter(Boolean).join(" ").trim() || [e.first_name, e.last_name].filter(Boolean).join(" ").trim();
+      const department_id = (e.department_id as string) ?? null;
+      return {
+        id, name: full || nick || String(e.employee_code ?? "—"), nickname: nick || null, code: (e.employee_code as string) ?? null, department_id,
+        chibi: world ? resolvePersonChibi(world, { id, avatar_config: e.avatar_config, department_id, gender: e.gender, head: heads.has(id) }) : null,
+        // ตัว 3D ตอนนี้มีแต่ผู้หญิง (เจ้าของเลือกแบบ ก: ผู้ชาย = จิบิ 2D ไปก่อน) · ไม่ส่งเพศออกไปตรง ๆ
+        look3d: genderFromEmployee(e.gender) === "f" ? lookFor(id) : null,
+      };
+    }).sort((a, b) => (a.nickname || a.name).localeCompare(b.nickname || b.name, "th"));
     const out: FlowResponse = {
+      people,
       flows: (fl.data ?? []).map((r) => toFlow(r as Row)), trash: (tr.data ?? []).map((r) => toFlow(r as Row)), loads: [...by.values()], canEdit,
       departments: (dp.data ?? []).filter((d) => d.name && d.status !== "inactive").map((d) => ({ id: d.id, name: d.name, name_en: d.name_en ?? null })),
     };
