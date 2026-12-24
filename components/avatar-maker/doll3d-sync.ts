@@ -54,10 +54,11 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
 const json = async (r: Response) => (await r.json().catch(() => ({}))) as { data?: Data | null; error?: string | null; code?: string };
 
 // ── IndexedDB ของหน้านำเข้า (โครงเดียวกับ import.js) + ที่เก็บของคนก่อนหน้า ───────────────
+//   เบราว์เซอร์บางตัว (หรือแท็บเก่าค้าง) เปิดแล้วไม่ตอบเลย → รอ 5 วิพอ ไม่งั้นหน้า 3D ค้างที่ "กำลังเปิดตัวละครของคุณ"
 const openDb = (name: string, stores: [string, string][]) => new Promise<IDBDatabase>((ok, no) => {
-  const q = indexedDB.open(name, 1);
+  const q = indexedDB.open(name, 1); let late = false; const timer = setTimeout(() => { late = true; no(new Error("slow")); }, 5000);
   q.onupgradeneeded = () => { for (const [s, key] of stores) if (!q.result.objectStoreNames.contains(s)) q.result.createObjectStore(s, { keyPath: key }); };
-  q.onsuccess = () => { q.result.onversionchange = () => q.result.close(); ok(q.result); }; q.onerror = () => no(q.error); q.onblocked = () => no(new Error("blocked"));
+  q.onsuccess = () => { clearTimeout(timer); if (late) { q.result.close(); return; } q.result.onversionchange = () => q.result.close(); ok(q.result); }; q.onerror = () => { clearTimeout(timer); no(q.error); }; q.onblocked = () => { clearTimeout(timer); late = true; no(new Error("blocked")); };
 });
 const tx = <T,>(d: IDBDatabase, st: string[], md: IDBTransactionMode, f: (t: IDBTransaction) => IDBRequest<T> | void) => new Promise<T | undefined>((ok, no) => {
   const t = d.transaction(st, md), q = f(t); t.oncomplete = () => ok(q ? q.result : undefined); t.onerror = t.onabort = () => no(t.error ?? new Error("db"));
@@ -87,13 +88,14 @@ export type DollSync = {
 
 export function startDollSync(win: DollWindow, page: DollPage, onState: (s: DollSyncState) => void, onEdit?: () => void): DollSync {
   let st: DollSyncState = { mode: "start", used: 0, max: 0, trash: [], photo: null, at: null, kept: [] };
-  let dead = false, off = false, running = false, again = false, full = 0, timer: ReturnType<typeof setTimeout> | null = null, back = 0, pdb: IDBDatabase | null | undefined, who: string | null = null;
+  let dead = false, off = false, running = false, again = false, full = 0, timer: ReturnType<typeof setTimeout> | null = null, back = 0, pdb: IDBDatabase | null | undefined, pdbAt = 0, who: string | null = null;
   const remote = new Map<string, A3dRow>(), skip = new Map<string, string>();
   const set = (p: Partial<DollSyncState>) => { if (dead) return; st = { ...st, ...p }; onState(st); try { page.status(st.mode === "ok" ? tr("บันทึกกับบัญชีแล้ว", "Saved to your account") : st.mode === "busy" ? tr("กำลังบันทึก…", "Saving…") : st.mode === "offline" ? tr("เก็บในเครื่องไว้ก่อน", "Kept on this device for now") : ""); } catch { /* กรอบถูกปิด */ } };
   const plan = (ms: number) => { if (dead || off) return; if (timer) clearTimeout(timer); timer = setTimeout(() => { timer = null; void run(); }, ms); };
   const tidy = () => set({ trash: [...remote.values()].filter((r) => r.deleted).sort((a, b) => (b.deleted_at ?? "").localeCompare(a.deleted_at ?? "")), used: [...remote.values()].reduce((s, r) => s + (r.deleted ? 0 : r.bytes), 0) });
 
-  const db = async () => { if (pdb === undefined) pdb = await pieceDb().catch(() => null); return pdb; };
+  /** null = ที่เก็บชิ้นในเบราว์เซอร์เปิดไม่ได้ตอนนี้ (ลองใหม่หลัง 1 นาที) → pass() ข้ามเฉพาะชิ้นที่นำเข้า ไม่นับว่าลบ */
+  const db = async () => { if (pdb === undefined || (pdb === null && Date.now() - pdbAt > 60_000)) { pdb = await pieceDb().catch(() => null); pdbAt = Date.now(); } return pdb; };
   const cards = async (): Promise<Card[]> => { const d = await db(); if (!d) return []; return (((await tx(d, ["m"], "readonly", (t) => t.objectStore("m").getAll()).catch(() => [])) ?? []) as Card[]).filter((c) => c && /^\d{6,16}$/.test(String(c.id))); };
   const heavy = async (id: string) => { const d = await db(); return d ? ((await tx(d, ["d"], "readonly", (t) => t.objectStore("d").get(id)).catch(() => undefined)) as Data | undefined) : undefined; };
   const putPiece = async (c: Card, d?: Data) => { const o = await db(); if (!o) throw new Error("nodb"); await tx(o, ["m", "d"], "readwrite", (t) => { if (d) t.objectStore("d").put(d); t.objectStore("m").put(c); }); };
@@ -170,15 +172,15 @@ export function startDollSync(win: DollWindow, page: DollPage, onState: (s: Doll
 
   /** คนละบัญชีกับครั้งก่อนในเบราว์เซอร์นี้ → เก็บของคนเดิมไว้ให้ครบ แล้วเอาของคนใหม่ (ถ้าเคยเก็บไว้) กลับมา */
   async function swapUser(from: string, to: string) {
-    const s = await stashDb(), d = await db();
-    const both = async (st2: string) => (d ? ((await tx(d, [st2], "readonly", (t) => t.objectStore(st2).getAll())) as Data[]) : []);
+    const s = await stashDb(), d = await db(); if (!d) { s.close(); throw new Net("db"); }   // อ่านชิ้นของคนเดิมไม่ได้ = ยังไม่สลับ (กันของปนบัญชี)
+    const both = async (st2: string) => ((await tx(d, [st2], "readonly", (t) => t.objectStore(st2).getAll())) as Data[]);
     const [m, dd] = [await both("m"), await both("d")], ls: Record<string, string> = {};
     for (const k of LS) { const v = localStorage.getItem(k); if (v) ls[k] = v; }
     const has = await tx(s, ["p"], "readonly", (t) => t.objectStore("p").getKey(from));
     if (!has) await tx(s, ["p"], "readwrite", (t) => { t.objectStore("p").put({ uid: from, ls, m, d: dd, acct: readAcct() }); });
     const mine = (await tx(s, ["p"], "readonly", (t) => t.objectStore("p").get(to))) as { ls: Record<string, string>; m: Data[]; d: Data[]; acct: Acct } | undefined;
     page.listen(null);
-    if (d) await tx(d, ["m", "d"], "readwrite", (t) => { for (const [n, a] of [["m", mine?.m], ["d", mine?.d]] as const) { const o = t.objectStore(n); o.clear(); for (const x of a ?? []) o.put(x); } });
+    await tx(d, ["m", "d"], "readwrite", (t) => { for (const [n, a] of [["m", mine?.m], ["d", mine?.d]] as const) { const o = t.objectStore(n); o.clear(); for (const x of a ?? []) o.put(x); } });
     for (const k of LS) { const v = mine?.ls[k]; if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); }
     writeAcct(mine?.acct ?? { uid: to, base: {} });
     if (mine) await tx(s, ["p"], "readwrite", (t) => { t.objectStore("p").delete(to); });
@@ -241,10 +243,10 @@ export function startDollSync(win: DollWindow, page: DollPage, onState: (s: Doll
       who = uid;
     }
     for (let turn = 0; turn < 5 && !dead; turn++) {
-      const acct = readAcct(), L = await local(acct.base), look = new Set(page.worn()), rl = remote.get(A3D_LOOK_ID);
+      const noDb = !(await db()), acct = readAcct(), L = await local(acct.base), look = new Set(page.worn()), rl = remote.get(A3D_LOOK_ID);
       for (const k of ["iT", "iB", "iH"]) { const v = rl?.data[k]; if (typeof v === "string") look.add(v.split(",")[0]); }
       const steps = planSync({ local: [...L.items.values()], gone: L.gone, base: acct.base, lookIsNew: L.snap.isNew, remote: [...remote.values()].map((r) => ({ id: r.id, kind: r.kind, hash: r.deleted ? "" : itemHash(r.kind, r.data), rev: r.rev, deleted: r.deleted })) })
-        .filter((s) => !(s.do === "push" && skip.get(s.id) === L.items.get(s.id)?.hash));
+        .filter((s) => !(noDb && (remote.get(s.id)?.kind ?? L.items.get(s.id)?.kind ?? "piece") === "piece") && !(s.do === "push" && skip.get(s.id) === L.items.get(s.id)?.hash));
       if (!steps.some((s) => s.do !== "same" && s.do !== "forget")) { for (const s of steps) await step(s, L, acct); break; }
       if (turn === 4) { again = true; break; }
       set({ mode: "busy" });
