@@ -8,7 +8,7 @@
  * ใช้เมื่อ: ให้คนแต่งตัวละคร/โชว์ตัวละครของใคร · ห้ามใช้: รูปโปรไฟล์วงกลมเล็กทั่วไป (ใช้ avatar_url ตามเดิม)
  */
 import { useEffect, useRef, useState } from "react";
-import { useT } from "@/components/i18n";
+import { useLang, useT } from "@/components/i18n";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import { avatarPickable,
@@ -143,7 +143,7 @@ function useTinted(list: { key: string; src: string | null; mode: "cloth" | "fla
   return map;
 }
 
-export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null, libraryHref = "/profile/avatar-parts" }: {
+export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null, libraryHref = "/profile/avatar-parts", onView3D }: {
   value: AvatarConfig;
   onChange: (c: AvatarConfig) => void;
   /** ค่าตอนเปิด (ปุ่ม "เริ่มใหม่" กลับไปค่านี้) */
@@ -154,8 +154,12 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   deptLook?: AvatarDeptLook | null;
   /** ลิงก์ไปคลังชิ้นส่วน (เพิ่มผม/ชุด/หมวกใหม่) · null = ไม่โชว์ */
   libraryHref?: string | null;
+  /** บอกหน้าแม่ว่ากำลังดู 3D (ตัว 3D บันทึกเอง) → หน้าแม่ต้องซ่อนปุ่มบันทึกตัว 2D */
+  onView3D?: (on: boolean) => void;
 }) {
   const t = useT();
+  const { lang } = useLang();
+  const [is3D, setIs3D] = useState(false);
   const [cat, setCat] = useState<Cat>("hair");
   const hist = useRef<AvatarConfig[]>([]);
   const c = value;
@@ -210,9 +214,29 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   ];
   const tool = "inline-flex h-9 items-center gap-1 rounded-full border border-slate-300 bg-white px-3 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 
+  const viewToggle = (
+    <div className="flex justify-center gap-1" role="group" aria-label={t("แบบตัวละคร", "Character type")}>
+      {[false, true].map((v) => (
+        <button key={String(v)} type="button" aria-pressed={is3D === v} onClick={() => { setIs3D(v); onView3D?.(v); }}
+          className={`h-8 rounded-full px-4 text-xs ${is3D === v ? "bg-blue-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{v ? "3D" : "2D"}</button>
+      ))}
+    </div>
+  );
+
+  // ตัวละคร 3D = ตัวแต่งทั้งชุดใน public/doll3d (docs/avatar-3d.md) · อยู่ในกรอบแยก โหลดเฉพาะตอนกด 3D · แยกจากจิบิ 2D
+  if (is3D) return (
+    <div className="space-y-2">
+      {viewToggle}
+      <iframe src={`/doll3d/index.html?lang=${lang === "en" ? "en" : "th"}`} title={t("ตัวแต่งตัวละคร 3D", "3D character creator")}
+        className="block h-[min(82dvh,820px)] min-h-[560px] w-full rounded-2xl border-0 bg-slate-200" />
+      <p className="text-xs text-slate-500">{t("ตัวละคร 3D บันทึกเองในเบราว์เซอร์เครื่องนี้ ไม่ต้องกดบันทึก · แยกจากตัวละคร 2D และยังไม่ใช้เป็นรูปโปรไฟล์", "The 3D character saves itself in this browser. It is separate from the 2D one and isn't used as a profile picture yet.")}</p>
+    </div>
+  );
+
   return (
     <div className="grid gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">
       <div className="flex flex-col items-center gap-2">
+        {viewToggle}
         <div className="flex w-full max-w-[200px] justify-center rounded-3xl p-2 sm:sticky sm:top-2" style={avatarStageStyle(c.bg)}>
           <AvatarView config={c} extra={extra} className="w-full max-w-[150px]" title={t("ตัวละครของฉัน", "My character")} />
         </div>

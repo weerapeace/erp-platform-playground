@@ -209,6 +209,7 @@ function CharacterTab({ c, autoFace, deptLook, extra, canEdit, onChanged }: {
   const savedCfg = c.avatar_config ? normalizeAvatar(c.avatar_config, extra) : null;
   const start = savedCfg ?? autoFace;
   const [cfg, setCfg] = useState<AvatarConfig>(start);
+  const [view3D, setView3D] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setCfg(start); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [c.id, JSON.stringify(c.avatar_config)]);
   const dirty = JSON.stringify(cfg) !== JSON.stringify(start);
@@ -237,12 +238,13 @@ function CharacterTab({ c, autoFace, deptLook, extra, canEdit, onChanged }: {
   return (
     <div className="space-y-3">
       <p className="text-[11px] text-slate-500">{savedCfg ? t("แต่งไว้แล้ว", "Customized") : t("ตอนนี้เป็นตัวละครอัตโนมัติ (หน้าสุ่ม + ชุดแผนก) — แต่งแล้วกดบันทึก", "This is the automatic character (random face + department outfit). Edit it and save.")}</p>
-      <AvatarMaker value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={start} />
-      <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+      <AvatarMaker value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={start} onView3D={setView3D} />
+      {view3D ? <p className="border-t border-slate-100 pt-3 text-xs text-slate-500">{t("ตัว 3D ที่แต่งตรงนี้อยู่ในเบราว์เซอร์ของคุณ ยังไม่ผูกกับพนักงานคนนี้ · กด 2D ด้านบนเพื่อแต่งและบันทึกตัวละครของเขา", "A 3D character made here stays in your browser and isn't linked to this employee yet. Press 2D above to dress up and save their character.")}</p>
+      : <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
         <button type="button" disabled={busy || (!dirty && !!savedCfg)} onClick={() => void save(cfg)}
           className="h-9 flex-1 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("กำลังบันทึก…", "Saving…") : t("บันทึกตัวละคร", "Save character")}</button>
         {savedCfg && <button type="button" disabled={busy} onClick={() => void save(null)} className="h-9 rounded-lg border border-slate-300 px-3 text-sm text-slate-600">{t("กลับเป็นอัตโนมัติ", "Use automatic")}</button>}
-      </div>
+      </div>}
     </div>
   );
 }
