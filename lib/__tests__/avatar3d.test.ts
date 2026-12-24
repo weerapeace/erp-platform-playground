@@ -14,7 +14,7 @@ import { chunkKey, cleanItemData, isMissingDb, listItems, putItems } from "@/lib
 
 // ── ฐานข้อมูลปลอม (เฉพาะคำสั่งที่ใช้) ───────────────────────────────────────────
 type R = Record<string, unknown>;
-function fakeDb(rows: R[] = [], opt: { missing?: boolean; beforeUpdate?: () => void } = {}) {
+function fakeDb(rows: R[] = [], opt: { missing?: boolean; refuse?: string; beforeUpdate?: () => void } = {}) {
   const audit: R[] = [];
   const from = (table: string) => {
     const f: ((r: R) => boolean)[] = []; let op = "select", payload: R | R[] = {}, head = false, one = false;
@@ -22,7 +22,8 @@ function fakeDb(rows: R[] = [], opt: { missing?: boolean; beforeUpdate?: () => v
       if (opt.missing) return { data: null, error: { code: "42P01", message: 'relation "public.avatar3d_items" does not exist' }, count: null };
       if (table === "audit_logs") { audit.push(...(Array.isArray(payload) ? payload : [payload])); return { data: null, error: null }; }
       if (op === "insert") {
-        const p = payload as R; if (rows.some((r) => r.user_id === p.user_id && r.id === p.id)) return { data: null, error: { code: "23505", message: "dup" } };
+        const p = payload as R; if (opt.refuse === p.kind) return { data: null, error: { code: "23514", message: "check" } };
+        if (rows.some((r) => r.user_id === p.user_id && r.id === p.id)) return { data: null, error: { code: "23505", message: "dup" } };
         rows.push({ name: null, bytes: 0, file_up: null, file_parts: null, deleted_at: null, created_at: "1", ...p }); return { data: null, error: null };
       }
       if (op === "update") opt.beforeUpdate?.();
@@ -210,6 +211,13 @@ describe("บันทึกลงบัญชี", () => {
     expect(typeof cleanItemData("slot", { s: "x".repeat(500_000) })).toBe("string");
     const d = fakeDb(), bad = await putItems(d.admin, me, [{ ...slot("../x") }, { ...slot("a1a"), kind: "zzz" }, { ...slot("look") }, null]);
     expect(bad.every((b) => "error" in b)).toBe(true); expect(d.rows.length).toBe(0);
+  });
+  it("ท่ามือของฉัน: เก็บได้ · ฐานข้อมูลยังไม่รู้จักชนิดนี้ = ปฏิเสธเฉพาะชิ้นนั้น ชิ้นอื่นเก็บต่อ (ห้ามเป็น db เพราะหน้าจอจะลองซ้ำทั้งชุด)", async () => {
+    const hand = { id: "h11", kind: "hand", rev: 0, name: "สู้ ๆ", data: { n: "สู้ ๆ", v: [1] } }, ok = fakeDb();
+    expect((await putItems(ok.admin, me, [hand]))[0]).toEqual({ id: "h11", rev: 1 });
+    const d = fakeDb([], { refuse: "hand" }), r = await putItems(d.admin, me, [hand, slot("s11")]);
+    expect(r[0]).toMatchObject({ id: "h11", code: "bad" }); expect(r[1]).toEqual({ id: "s11", rev: 1 });
+    expect(d.rows.map((x) => x.kind)).toEqual(["slot"]);
   });
   it("ตัวที่แต่งอยู่: จดประวัติไม่ถี่กว่า 10 นาที", async () => {
     const d = fakeDb(), look = (rev: number, top: number) => ({ id: "look", kind: "look", rev, data: { top } });

@@ -125,6 +125,8 @@ async function putOne(admin: SupabaseClient, me: Who, p: Partial<A3dPut>, audit:
     if (error) {
       // อีกเครื่องสร้างตัดหน้าไปแล้ว
       if (error.code === "23505") { const { data: r2 } = await admin.from("avatar3d_items").select(COLS).eq("user_id", me.id).eq("id", id).maybeSingle(); if (r2) return { id, conflict: rowOut(r2 as Db) }; }
+      // ฐานข้อมูลยังไม่รู้จักชนิดนี้ (ยังไม่รันไฟล์เพิ่มชนิด) → ชิ้นนี้อยู่ในเครื่องไปก่อน ชิ้นอื่นขึ้นบัญชีต่อได้
+      if (error.code === "23514") return bad("ยังเก็บของชนิดนี้กับบัญชีไม่ได้");
       return bad("บันทึกไม่สำเร็จ", "db");
     }
     audit.push({ action: "create", entityType: "avatar3d_items", actorId: me.id, actorName: me.name, metadata: { item: id, kind, name: next.name ?? null, what: "avatar_3d" } });

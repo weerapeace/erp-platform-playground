@@ -20,7 +20,7 @@ const Photo3dDialog = dynamic(() => import("./photo-3d-dialog").then((m) => m.Ph
 export type Doll3dPhotoHooks = { onChanged: (r: DollPhotoResult) => void };
 
 const KIND: Record<A3dRow["kind"], [string, string]> = {
-  look: ["ตัวที่แต่งอยู่", "Current character"], slot: ["ตัวละคร", "Character"], makeup: ["ลุคแต่งหน้า", "Make-up look"], hair: ["ชุดผม", "Hair set"], piece: ["ชิ้นที่นำเข้า", "Imported piece"], logo: ["โลโก้กระเป๋า", "Bag logo"],
+  look: ["ตัวที่แต่งอยู่", "Current character"], slot: ["ตัวละคร", "Character"], makeup: ["ลุคแต่งหน้า", "Make-up look"], hair: ["ชุดผม", "Hair set"], piece: ["ชิ้นที่นำเข้า", "Imported piece"], logo: ["โลโก้กระเป๋า", "Bag logo"], hand: ["ท่ามือของฉัน", "My hand shape"],
 };
 const mb = (n: number) => (n / 1048576).toLocaleString("th-TH", { maximumFractionDigits: n < 10_485_760 ? 1 : 0 });
 
