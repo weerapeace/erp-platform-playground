@@ -55,6 +55,7 @@ import { LayersPanel, useLayerActions, type LayerFx, type LayerInfo, type LayerP
 import { groupKey, newLayerGroupId, type StepDir } from "@/lib/layer-tree";
 import { CardLayers } from "./card-layers";
 import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, ScreenMarks, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
+export { CardFitNote, askPrintOverflow, fitDoc, useFitTick } from "./fit";
 export { CardPreview, CardQuickEdit, InlineTextEditor, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
 const r2Url = (k: string) => r2ImageUrl(k);
 /** รูปย่อในแผงชั้น — ขอรูปเล็ก (กว้าง 96px) ไม่โหลดรูปเต็ม */

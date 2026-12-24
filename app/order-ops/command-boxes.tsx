@@ -24,6 +24,8 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { PHRASE_UNITS, choiceGroups, fillPhrase, phraseNeeds, phrasesOf, type CommandDetail } from "@/lib/order-ops";
 import { acceptsMessage, fillTexts, foldLine, groupTemplates, hasOwnContent, hasRole, isFolded, isSpecialTemplate, roleLook, roleTexts, stepRoleScale, suggestMessages, withRoleLook, type CardDoc } from "@/lib/gift-card-design";
+import { CardFitNote, fitDoc, useFitTick } from "@/components/card-designer/fit";
+import { lockManualSize, messageBaseSize, unlockSize } from "@/lib/gift-card-fit";
 import { CardFontBar } from "@/components/card-designer/font-bar";
 import { EmbedModal } from "@/components/embed-modal";
 import { inputCls, labelText, optText, opsJson, type OptionRow } from "./shared";
@@ -203,8 +205,7 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   const [full, setFull] = useState(false);
   /** หน้าการ์ดที่เปิดเป็นป๊อปอยู่ (id การ์ด) — ปิดแล้วโหลดการ์ดใหม่ */
   const [cardPage, setCardPage] = useState<string | null>(null);
-  /** ขนาดข้อความลูกค้าเทียบแม่แบบ (ปุ่ม A-/A+ · 1 = เท่าแม่แบบ) — ตัวขนาดจริงอยู่ใน edited แล้ว ตัวนี้ไว้โชว์ % */
-  const [scale, setScale] = useState(1);
+  const fontTick = useFitTick();
   /** ป๊อปเลือกแม่แบบที่เปิดอยู่: false = ใส่ข้อความ · true = การ์ดสำเร็จรูป · null = ปิด */
   const [pickFor, setPickFor] = useState<boolean | null>(null);
   const toast = useToast();
@@ -261,7 +262,15 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   const baseDoc = card && (!detail.template_id || detail.template_id === card.template_id) && acceptsMessage(card.doc) !== ready ? card.doc : tpl?.doc ?? null;
   // แม่แบบไม่มีช่องข้อความลูกค้า → เพิ่มช่องให้ครั้งเดียว (กันรหัสชิ้นเปลี่ยนทุกครั้งที่วาด = ลากไม่ได้)
   const base = useMemo(() => { const b0 = edited ?? baseDoc; return b0 && !ready && !hasRole(b0, "message") ? fillTexts(b0, { message: "" }) : b0; }, [edited, baseDoc, ready]);
-  const working = useMemo(() => (base ? (ready ? base : fillTexts(base, { message })) : null), [base, message, ready]);
+  // ข้อความยาว = ย่อให้พอดีช่องเอง (แบบ A 2026-12-24) · การ์ดที่บันทึกไว้แล้วและยังไม่ได้แก้อะไร = คงเดิม แค่เตือนถ้าล้น
+  const untouched = !!card && !edited && baseDoc === card.doc && roleTexts(card.doc).message === message;
+  const working = useMemo(() => {
+    if (!base || ready) return base;
+    const filled = fillTexts(base, { message });
+    return untouched ? filled : fitDoc(filled);
+  }, [base, message, ready, untouched, fontTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** แก้หน้าตาในป๊อป — ปรับขนาดข้อความเอง = ล็อกไว้ ไม่ย่อทับ */
+  const edit = (next: CardDoc) => setEdited(working ? lockManualSize(working, next) : next);
   // ชื่อแบบที่โชว์ใต้ปุ่มใหญ่: ยังใช้หน้าตาการ์ดเดิม = ชื่อแม่แบบของการ์ดเดิม (หาไม่เจอ เช่น ถูกลบ = "การ์ดเดิมของออเดอร์นี้")
   const onCardDoc = !!card && !!baseDoc && baseDoc === card.doc;
   const shownTpl = onCardDoc ? tpls.find((t) => t.id === card?.template_id) ?? null : tpl;
@@ -270,26 +279,26 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   // เปลี่ยนแล้วย้อนกลับได้จากแจ้งผลมุมจอ (คืนแบบเดิม + หน้าตาที่ลากแก้ไว้)
   const choose = (x: Tpl, r: boolean) => {
     if (r === ready && x.id === shownTpl?.id) return;
-    const prev = { ready, template_id: detail.template_id ?? "", edited, scale };
-    setEdited(null); setScale(1);
+    const prev = { ready, template_id: detail.template_id ?? "", edited };
+    setEdited(null);
     onChange(r === ready ? { template_id: x.id } : { ready: r, template_id: x.id });
-    toast.undo(tt(`เปลี่ยนเป็นแบบ "${x.name}" แล้ว`, `Switched to "${x.name}"`), () => { setEdited(prev.edited); setScale(prev.scale); onChange({ ready: prev.ready, template_id: prev.template_id }); }, { label: tt("ย้อนกลับ", "Undo") });
+    toast.undo(tt(`เปลี่ยนเป็นแบบ "${x.name}" แล้ว`, `Switched to "${x.name}"`), () => { setEdited(prev.edited); onChange({ ready: prev.ready, template_id: prev.template_id }); }, { label: tt("ย้อนกลับ", "Undo") });
   };
   // ฟอนต์ข้อความลูกค้า (เจ้าของเลือก 2026-12-17): เปลี่ยน = ใส่ลง edited (หน้าตาการ์ดของคำสั่งนี้) · แม่แบบไม่ถูกแก้ · ย้อนกลับได้
   const look = working ? roleLook(working) : null;
   const tplFont = (baseDoc ? roleLook(baseDoc) : null)?.font ?? null;
   const setFont = (f: string) => {
-    if (!base || f === look?.font) return;
+    if (!working || f === look?.font) return;
     const prev = edited;
-    setEdited(withRoleLook(base, { font: f }));
+    setEdited(withRoleLook(working, { font: f }));
     toast.undo(tt("เปลี่ยนฟอนต์ข้อความแล้ว", "Message font changed"), () => setEdited(prev), { label: tt("ย้อนกลับ", "Undo") });
   };
+  // % เทียบแม่แบบ คิดจากขนาดที่ใช้จริง (รวมที่ระบบย่อให้) → กด A-/A+ ต่อจากขนาดที่เห็น
+  const scale = look ? Math.round((look.size / (messageBaseSize(baseDoc) ?? look.size)) * 100) / 100 : 1;
   const setSize = (dir: 1 | -1) => {
-    if (!base) return;
+    if (!working) return;
     const next = stepRoleScale(scale, dir);
-    if (next === scale) return;
-    setEdited(withRoleLook(base, { scale: next / scale }));
-    setScale(next);
+    if (next !== scale) edit(withRoleLook(working, { scale: next / scale }));
   };
   const fromNote = useMemo(() => suggestMessages(note), [note]);
   const askAi = async () => {
@@ -306,8 +315,8 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   const sug = "rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] text-violet-800 hover:bg-violet-100";
 
   useEffect(() => {
-    draftRef.current[command] = { cardId: card?.id ?? null, baseDoc: base, templateId: tpl && !tpl.builtin ? tpl.id : null, message: ready ? "" : message, ready, own: !ready && !!edited && hasOwnContent(edited, baseDoc) };
-  }, [command, card, base, tpl, message, draftRef, ready, edited, baseDoc]);
+    draftRef.current[command] = { cardId: card?.id ?? null, baseDoc: working, templateId: tpl && !tpl.builtin ? tpl.id : null, message: ready ? "" : message, ready, own: !ready && !!edited && hasOwnContent(edited, baseDoc) };
+  }, [command, card, working, tpl, message, draftRef, ready, edited, baseDoc]);
   const onEditedRef = useRef(onEdited);
   onEditedRef.current = onEdited;
   const isEdited = edited !== null;
@@ -364,11 +373,12 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
           <p className="mt-1 text-center text-[11px] text-slate-500">{tt("การ์ดสำเร็จรูป — ข้อความพิมพ์มาในตัว ไม่ต้องกรอก", "Ready-made card — the text is printed in, nothing to type")}</p>
         </div>
       )) : working ? (
-        <CardQuickEdit doc={working} onChange={setEdited} message={message} onMessage={(v) => onChange({ message: v })} maxHeight={200}
-          onFull={() => setFull(true)} onReset={edited ? () => { setEdited(null); setScale(1); } : undefined} />
+        <CardQuickEdit doc={working} onChange={edit} message={message} onMessage={(v) => onChange({ message: v })} maxHeight={200}
+          onFull={() => setFull(true)} onReset={edited ? () => setEdited(null) : undefined} />
       ) : (
         <textarea value={message} onChange={(e) => onChange({ message: e.target.value })} rows={3} placeholder={tt("ข้อความบนการ์ด", "Card message")} className={inputCls} />
       )}
+      {!ready && working && <CardFitNote doc={working} onFit={() => setEdited(fitDoc(unlockSize(working)))} />}
       {!ready && working && look && (
         <CardFontBar font={look.font} templateFont={tplFont} text={message} onFont={setFont} scale={scale} onSize={setSize} />
       )}
@@ -397,7 +407,7 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
             // แก้ในหน้าการ์ดแล้ว = ใช้หน้าตาใหม่จากหน้าการ์ด (สถานะพิมพ์/เขียนมือก็อัปเดต)
             void apiFetch(`/api/order-gift-cards?id=${id}`).then((r) => r.json()).then((c) => {
               if (!c.card) return;
-              if (JSON.stringify(c.card.doc) !== JSON.stringify(card?.doc)) { setEdited(null); setScale(1); }
+              if (JSON.stringify(c.card.doc) !== JSON.stringify(card?.doc)) setEdited(null);
               setCard(c.card);
             }).catch(() => { /* โหลดไม่ได้ = ใช้ของเดิม */ });
           }} />
@@ -405,7 +415,7 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
       {full && working && (
         <ERPModal open onClose={() => setFull(false)} title={tt(`ออกแบบการ์ด — ${labelText(options, "instruction_command", command)}`, `Design card — ${labelText(options, "instruction_command", command)}`)} size="xl" storageKey="order-ops-card-full" zIndex={70}
           footer={<div className="flex w-full items-center gap-2"><span className="flex-1 text-[11px] text-slate-500">{tt("แก้แล้วมีผลกับการ์ดของคำสั่งนี้ · บันทึกจริงตอนกด \"บันทึก\" ในป๊อปคำสั่ง", "Changes apply to this command's card · saved when you press \"Save\" in the order popup")}</span><button type="button" onClick={() => setFull(false)} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700">{tt("เสร็จ", "Done")}</button></div>}>
-          <CardDesignerAny value={working} onChange={(d) => { setEdited(d); const m = roleTexts(d).message; if (m !== message) onChange({ message: m }); }} height={460} />
+          <CardDesignerAny value={working} onChange={(d) => { edit(d); const m = roleTexts(d).message; if (m !== message) onChange({ message: m }); }} height={460} />
         </ERPModal>
       )}
     </div>
