@@ -542,6 +542,19 @@ export function roleTexts(doc: CardDoc): CardTexts {
 export const hasRole = (doc: CardDoc, role: CardRole) => allEls(doc).some((e) => e.kind === "text" && e.role === role);
 /** แม่แบบนี้ใส่ข้อความจากลูกค้าได้ไหม (มีชิ้น "ข้อความจากลูกค้า") — ป้าย ใส่ข้อความได้ / ข้อความตายตัว */
 export const acceptsMessage = (doc: CardDoc) => hasRole(doc, "message");
+/** การ์ดที่แก้ในฟอร์มมีเนื้อหาที่คนใส่เองไหม (นอกช่องข้อความลูกค้า): เพิ่มข้อความ/รูป · กรอก ถึง/จาก
+ *  แค่ย้ายตำแหน่ง/เปลี่ยนฟอนต์ = ไม่นับ (การ์ดยังว่างอยู่) */
+export function hasOwnContent(doc: CardDoc, original: CardDoc | null): boolean {
+  const before = new Map((original ? allEls(original) : []).map((e) => [e.id, e]));
+  return allEls(doc).some((e) => {
+    if (e.hidden) return false;
+    const old = before.get(e.id);
+    if (e.kind !== "text") return !old;
+    const text = (e.text ?? "").trim();
+    if (e.role === "message") return false;
+    return !!text && text !== "ข้อความ" && text !== (old?.text ?? "").trim();
+  });
+}
 /** ป้ายชนิดแม่แบบ (เจ้าของตั้งชื่อ 2026-12-14) — กรอกได้ = มีช่องข้อความลูกค้า · สำเร็จรูป = พิมพ์ข้อความมาในตัว · ใช้ทั้งหน้าตั้งค่าและหน้าทำตัวอย่าง */
 export const TEMPLATE_FILL_LABEL = { fillable: { th: "กรอกได้", en: "Fillable" }, fixed: { th: "สำเร็จรูป", en: "Pre-printed" } } as const;
 

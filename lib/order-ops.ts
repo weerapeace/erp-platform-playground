@@ -441,6 +441,8 @@ export function choiceGroups(options: { kind: string; label: string; value?: str
 }
 
 const str300 = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 300) : undefined);
+/** ความยาวข้อความการ์ดสูงสุด (เท่ากับ CARD_TEXT_MAX ใน lib/gift-card-design — มีเทสต์คุม) */
+export const CARD_MESSAGE_MAX = 600;
 /** ทำความสะอาดค่ากล่อง — เก็บเฉพาะคำสั่งที่เลือกอยู่ */
 export function cleanCommandDetails(raw: unknown, commands: string[]): Record<string, CommandDetail> {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -454,7 +456,11 @@ export function cleanCommandDetails(raw: unknown, commands: string[]): Record<st
       for (const [k, v] of Object.entries(d.choice as Record<string, unknown>).slice(0, 6)) { const s = str300(v); if (s) ch[k.slice(0, 40)] = s; }
       if (Object.keys(ch).length) x.choice = ch;
     }
-    for (const k of ["text", "sku_id", "sku_code", "message", "card_id", "template_id"] as const) { const s = str300(d[k]); if (s) x[k] = s; }
+    for (const k of ["text", "sku_id", "sku_code", "card_id", "template_id"] as const) { const s = str300(d[k]); if (s) x[k] = s; }
+    // ข้อความการ์ด: ยาวเท่าที่การ์ดรับได้ (เดิมตัดที่ 300 → เปิดใบเดิมแล้วบันทึกซ้ำ = ข้อความท้ายการ์ดหาย)
+    if (typeof d.message === "string" && d.message.trim()) x.message = d.message.trim().slice(0, CARD_MESSAGE_MAX);
+    // การ์ดสำเร็จรูป: ต้องจำไว้ ไม่งั้นเปิดกลับมาเป็น "ใส่ข้อความ" ว่าง ๆ
+    if (d.ready === true) x.ready = true;
     if (typeof d.address === "string" && d.address.trim()) x.address = d.address.trim().slice(0, 500);
     if (Object.keys(x).length) out[c] = x;
   }

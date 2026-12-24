@@ -23,7 +23,7 @@ import { ERPModal } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { PHRASE_UNITS, choiceGroups, fillPhrase, phraseNeeds, phrasesOf, type CommandDetail } from "@/lib/order-ops";
-import { acceptsMessage, fillTexts, foldLine, groupTemplates, hasRole, isFolded, isSpecialTemplate, roleLook, roleTexts, stepRoleScale, suggestMessages, withRoleLook, type CardDoc } from "@/lib/gift-card-design";
+import { acceptsMessage, fillTexts, foldLine, groupTemplates, hasOwnContent, hasRole, isFolded, isSpecialTemplate, roleLook, roleTexts, stepRoleScale, suggestMessages, withRoleLook, type CardDoc } from "@/lib/gift-card-design";
 import { CardFontBar } from "@/components/card-designer/font-bar";
 import { EmbedModal } from "@/components/embed-modal";
 import { inputCls, labelText, optText, opsJson, type OptionRow } from "./shared";
@@ -179,20 +179,23 @@ export function SwapBox({ fromSku, detail, onChange }: { fromSku: string; detail
 
 type Tpl = { id: string; name: string; doc: CardDoc; builtin: boolean; is_special?: boolean | null; group?: string | null; sort_order?: number; replaces_builtin?: string | null };
 /** ที่ป๊อปใช้ตอนบันทึก: การ์ดของคำสั่งนี้ (สร้าง/อัปเดต) */
-export type CardDraft = { cardId: string | null; baseDoc: CardDoc | null; templateId: string | null; message: string; /** การ์ดสำเร็จรูป = บันทึกหน้าตาแม่แบบตามเดิม ไม่ต้องมีข้อความ */ ready?: boolean };
+export type CardDraft = { cardId: string | null; baseDoc: CardDoc | null; templateId: string | null; message: string; /** การ์ดสำเร็จรูป = บันทึกหน้าตาแม่แบบตามเดิม ไม่ต้องมีข้อความ */ ready?: boolean; /** ใส่เนื้อหาเองนอกช่องข้อความลูกค้า (เพิ่มข้อความ/รูป/ถึง/จาก) = ต้องบันทึกแม้ช่องข้อความลูกค้าว่าง */ own?: boolean };
 
-export function CardBox({ command, option, options = [], orderId, index, detail, onChange, draftRef, customerName }: {
+export function CardBox({ command, option, options = [], orderId, index, detail, onChange, draftRef, customerName, savedMessage, onEdited }: {
   command: string; option?: OptionRow; options?: OptionRow[]; orderId: string | null; index: number; detail: CommandDetail; onChange: (p: Partial<CommandDetail>) => void;
   /** ชื่อลูกค้า — เติม {ชื่อลูกค้า} ในข้อความสำเร็จรูป */ customerName?: string | null;
+  /** ข้อความที่บันทึกไว้ในคำสั่ง — ยังไม่ได้แก้ = ใช้ข้อความในการ์ดจริง (อาจแก้จากหน้าการ์ดมาแล้ว) */ savedMessage?: string;
+  /** หน้าตาการ์ดถูกแก้ในฟอร์ม (ยังไม่บันทึก) → ฟอร์มนับเป็น "ยังไม่บันทึก" */ onEdited?: (edited: boolean) => void;
   draftRef: React.MutableRefObject<Record<string, CardDraft>>;
 }) {
   const tt = useT();
-  const ready = detail.ready === true;
   const [aiOpts, setAiOpts] = useState<string[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState<string | null>(null);
   const [tpls, setTpls] = useState<Tpl[]>([]);
   const [card, setCard] = useState<{ id: string; doc: CardDoc; template_id: string | null; printed_at: string | null; hand_written_at: string | null } | null>(null);
+  // ใบเก่าไม่ได้จำว่าเป็นการ์ดสำเร็จรูป → ดูจากการ์ดจริง (ไม่มีช่องข้อความลูกค้า = สำเร็จรูป)
+  const ready = detail.ready ?? (card ? !acceptsMessage(card.doc) : false);
   const [note, setNote] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   /** หน้าตาที่แก้ในป๊อป (ย้ายข้อความ/เพิ่มข้อความ/ออกแบบเต็ม) — null = ใช้หน้าตาแม่แบบ/การ์ดเดิม */
@@ -253,7 +256,7 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   const wantId = detail.template_id || card?.template_id || "";
   const tplId = (wantId && pool.some((t) => t.id === wantId) ? wantId : "") || defaultTpl?.id || "";
   const tpl = tpls.find((t) => t.id === tplId) ?? null;
-  const message = detail.message ?? "";
+  const message = (card && detail.message !== undefined && detail.message === savedMessage && acceptsMessage(card.doc) ? roleTexts(card.doc).message : detail.message) ?? "";
   // การ์ดเดิมและไม่ได้เปลี่ยนแม่แบบ → ใช้หน้าตาเดิม (แก้ทั้งใบไว้ก็ไม่หาย) · เปลี่ยนแม่แบบ → ใช้แม่แบบใหม่
   const baseDoc = card && (!detail.template_id || detail.template_id === card.template_id) && acceptsMessage(card.doc) !== ready ? card.doc : tpl?.doc ?? null;
   // แม่แบบไม่มีช่องข้อความลูกค้า → เพิ่มช่องให้ครั้งเดียว (กันรหัสชิ้นเปลี่ยนทุกครั้งที่วาด = ลากไม่ได้)
@@ -303,8 +306,12 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   const sug = "rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] text-violet-800 hover:bg-violet-100";
 
   useEffect(() => {
-    draftRef.current[command] = { cardId: card?.id ?? null, baseDoc: base, templateId: tpl && !tpl.builtin ? tpl.id : null, message: ready ? "" : message, ready };
-  }, [command, card, base, tpl, message, draftRef, ready]);
+    draftRef.current[command] = { cardId: card?.id ?? null, baseDoc: base, templateId: tpl && !tpl.builtin ? tpl.id : null, message: ready ? "" : message, ready, own: !ready && !!edited && hasOwnContent(edited, baseDoc) };
+  }, [command, card, base, tpl, message, draftRef, ready, edited, baseDoc]);
+  const onEditedRef = useRef(onEdited);
+  onEditedRef.current = onEdited;
+  const isEdited = edited !== null;
+  useEffect(() => { onEditedRef.current?.(isEdited); return () => onEditedRef.current?.(false); }, [isEdited]);
 
   const noPool = loaded && !pool.length;
   return (
@@ -405,12 +412,12 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   );
 }
 
-/** ตอนบันทึกคำสั่ง: สร้าง/อัปเดตการ์ดของคำสั่งการ์ดทุกข้อ → คืน card_id ต่อคำสั่ง (ข้อความว่าง + ไม่มีการ์ดเดิม = ข้าม) */
+/** ตอนบันทึกคำสั่ง: สร้าง/อัปเดตการ์ดของคำสั่งการ์ดทุกข้อ → คืน card_id ต่อคำสั่ง (ไม่มีเนื้อหาเลย + ไม่มีการ์ดเดิม = ข้าม) */
 export async function saveCards(drafts: Record<string, CardDraft>, commands: string[], orderId: string | null, orderNo: string): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const c of commands) {
     const d = drafts[c];
-    if (!d || !d.baseDoc || (!d.message.trim() && !d.cardId && !d.ready)) continue;
+    if (!d || !d.baseDoc || (!d.message.trim() && !d.cardId && !d.ready && !d.own)) continue;
     const doc = d.ready ? d.baseDoc : fillTexts(d.baseDoc, { message: d.message });
     const res = await apiFetch("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "save_card", id: d.cardId ?? undefined, doc, template_id: d.templateId, ...(d.cardId ? {} : orderId ? { platform_order_id: orderId } : { order_no: orderNo }) }) });
     const j = await res.json().catch(() => ({}));

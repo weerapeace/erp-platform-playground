@@ -377,7 +377,10 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     setSetup({ tab: canSetupPos && sku ? tab : "machine", sku: canSetupPos ? sku : null, text, type, position });
   const canSetup = canSetupPos || canManageOps;
   const linesDirty = JSON.stringify(lines) !== linesBase;
-  const dirty = drawer ? JSON.stringify(f) !== JSON.stringify(base) || linesDirty : prefilled || JSON.stringify(f) !== JSON.stringify(init) || linesDirty;
+  /** การ์ดที่แก้หน้าตา/เพิ่มข้อความในฟอร์มแล้วยังไม่บันทึก (เก็บใน CardBox ไม่อยู่ใน f) */
+  const [cardEdits, setCardEdits] = useState<Record<string, boolean>>({});
+  const cardDirty = Object.values(cardEdits).some(Boolean);
+  const dirty = cardDirty || (drawer ? JSON.stringify(f) !== JSON.stringify(base) || linesDirty : prefilled || JSON.stringify(f) !== JSON.stringify(init) || linesDirty);
   /** ใบนี้พิมพ์ไปแล้ว (ใบสลัก/การ์ด) — แก้แล้วต้องพิมพ์ใหม่ */
   const printed = !!row && ((row.print_state?.engrave?.n ?? 0) > 0 || (row.print_state?.card?.printed ?? 0) > 0 || (row.print_count ?? 0) > 0);
   useEffect(() => { if (rebase.current) { rebase.current = false; setBase(f); } }, [f]);
@@ -692,6 +695,8 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       const cardIds = await saveCards(cardDrafts.current, cardCmds, f.platform_order_id, f.order_no);
       const details = Object.fromEntries(Object.entries(f.command_details).filter(([k]) => f.commands.includes(k)).map(([k, v]) => [k, cardIds[k] ? { ...v, card_id: cardIds[k] } : v]));
       for (const [k, id] of Object.entries(cardIds)) if (!details[k]) details[k] = { card_id: id };
+      // จัดหน้าตาการ์ดไว้แต่ยังไม่มีข้อความเลย = ไม่ได้สร้างการ์ด → บอกตรง ๆ ไม่ให้เข้าใจว่าบันทึกแล้ว
+      if (cardCmds.some((c) => cardEdits[c] && !cardIds[c])) toast.warning(t("การ์ดยังไม่มีข้อความ — ยังไม่ได้บันทึกการ์ด ใส่ข้อความแล้วกดบันทึกอีกครั้ง", "The card has no text yet, so it wasn't saved — add text and save again"));
       const base = {
         ...f, engrave_font: f.engrave ? font : null,
         command_details: details,
@@ -1168,7 +1173,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
             {box === "choice" && <ChoiceBox command={c} options={options} detail={d} onChange={(pp) => setDetail(c, pp)} />}
             {box === "swap" && <SwapBox fromSku={f.sku} detail={d} onChange={(pp) => setDetail(c, pp)} />}
             {box === "phrase" && <PhraseBox command={c} options={options} detail={d} onChange={(pp) => setDetail(c, pp)} />}
-            {box === "card" && <CardBox command={c} option={opt} options={options} orderId={f.platform_order_id} index={cardCmds.indexOf(c)} detail={d} onChange={(pp) => setDetail(c, pp)} draftRef={cardDrafts} customerName={f.customer_name} />}
+            {box === "card" && <CardBox command={c} option={opt} options={options} orderId={f.platform_order_id} index={cardCmds.indexOf(c)} detail={d} onChange={(pp) => setDetail(c, pp)} draftRef={cardDrafts} customerName={f.customer_name} savedMessage={row?.command_details?.[c]?.message} onEdited={(e) => setCardEdits((p) => (!!p[c] === e ? p : { ...p, [c]: e }))} />}
             {(box === "text" || box === "choice") && <input value={d.text ?? ""} onChange={(e) => setDetail(c, { text: e.target.value })} placeholder={box === "text" ? t("รายละเอียดคำสั่ง", "Job details") : t("รายละเอียดเพิ่ม (ว่างได้)", "More details (optional)")} className={`${inputCls} ${box === "choice" ? "mt-2" : ""}`} />}
             {/* 📍 ส่งไปที่อยู่อื่น (เจ้าของเลือกแบบ A + ข้อ 1-4 · 2026-12-18) — เฉพาะคำสั่ง "อื่นๆ" · ขึ้นในใบสลัก + หน้าแพ็ค + ตาราง */}
             {commandTakesAddress(c) && (
