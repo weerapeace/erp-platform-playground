@@ -69,3 +69,11 @@ export function cleanSheetItems(raw: unknown, isId: (v: unknown) => v is string)
   }
   return out.size ? [...out.values()] : { error: "ยังไม่มีคู่ที่แก้" };
 }
+
+/** การ์ดใบใหญ่คั่นจังหวะ (กว้าง 2 ช่อง) ตามจำนวนต่อแถว — วางให้ทุกแถวเต็มพอดี · จอเล็ก 2 ต่อแถว = เต็มแถวทุก 9 ใบ */
+export function isWideCard(index: number, cols: number): boolean {
+  if (cols < 2) return false;
+  if (cols === 2) return index % 9 === 4;
+  const k = index % (4 * cols - 2);
+  return k === cols || k === 4 * cols - 3;
+}

@@ -16,13 +16,15 @@ import { LangToggle, useLang, useT } from "@/components/i18n";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { ScrollTabRow } from "@/components/scroll-tabs";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { matchCard, type CardInfo, type CardStage } from "@/lib/sample-cards";
+import { isWideCard, matchCard, type CardInfo, type CardStage } from "@/lib/sample-cards";
 import { GALLERY_NAME_MAX, GALLERY_NOTE_MAX, type CustomerGallery, type GalleryPhoto, type GalleryReplyInput } from "@/lib/sample-gallery";
 import { Elephant, ElephantWalk, burstFlowers } from "./decor";
 import { GG_WORDMARK, isGoodGoods } from "./good-goods-logo";
 import { createPhotoScene } from "./photo-scene";
 import { photoUrl } from "./photo-url";
-import { River } from "./river";
+import { WaveBar } from "./wave-bar";
+import { GalleryColumnsControl, useCtrlWheel, type GalleryCols } from "@/components/gallery-columns";
+import { stepGalleryCols } from "@/lib/gallery-cols";
 import { createScene, type Scene, type SceneOptions, type ScenePhase } from "./scene";
 import { SetCard } from "./set-card";
 import { SetDialog, type GalleryActions } from "./set-dialog";
@@ -30,11 +32,13 @@ import "./gallery.css";
 
 const FONTS = <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" />;
 
+/** จำนวนต่อแถวที่ให้เลือก */
+const COLS_PC: readonly GalleryCols[] = [2, 3, 4, 5, 6], COLS_PHONE: readonly GalleryCols[] = [2, 3];
 const PAGE = 12;   // การ์ดต่อรอบ (ลิงก์ทั้งแบรนด์มีหลายร้อยชุด)
 const monthOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }).slice(0, 7);
 
 /** liked: รูป → การ์ดที่รูปอยู่ (รายการที่โหลดมามีแค่ 2 รูปแรกของแต่ละชุด) · mine = ข้อความที่เครื่องนี้ส่ง */
-type Draft = { liked: Record<string, string>; name: string; note: string; seen: boolean; mine: string[] };
+type Draft = { liked: Record<string, string>; name: string; note: string; seen: boolean; mine: string[]; cols?: { pc?: GalleryCols; phone?: GalleryCols } };
 const EMPTY: Draft = { liked: {}, name: "", note: "", seen: false, mine: [] };
 const readDraft = (key: string | null): Draft => {
   if (!key) return EMPTY;
@@ -65,6 +69,8 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   const [q, setQ] = useState("");
   const [edits, setEdits] = useState<Record<string, { info?: CardInfo; stage?: CardStage | null }>>({});   // ที่เปลี่ยนหลังโหลดหน้า
   const gridRef = useRef<HTMLDivElement>(null);
+  const [phone, setPhone] = useState(false);
+  useEffect(() => { const m = window.matchMedia("(max-width:699px)"), on = () => setPhone(m.matches); on(); m.addEventListener("change", on); return () => m.removeEventListener("change", on); }, []);
   const [limit, setLimit] = useState(PAGE);
   const moreRef = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState(false);
@@ -143,6 +149,11 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   }, [more, limit]);
 
   const items = Object.keys(draft.liked).map((photo_id) => ({ photo_id, liked: true, note: null }));
+  // จำนวนต่อแถว: ดรอปดาวน์ หรือ Ctrl + ลูกกลิ้งบนการ์ด (ของกลาง) · จำในเครื่องลูกค้า แยกมือถือ/คอม
+  const colChoices = phone ? COLS_PHONE : COLS_PC, picked = draft.cols?.[phone ? "phone" : "pc"], cols = picked && colChoices.includes(picked) ? picked : phone ? 2 : 3;
+  const setCols = (n: GalleryCols) => setDraft((d) => ({ ...d, cols: { ...d.cols, [phone ? "phone" : "pc"]: n } }));
+  const wheelRef = useCtrlWheel((dir) => setCols(stepGalleryCols(cols, dir, colChoices) as GalleryCols), !openRef && !zoom);   // ผูกทั้งหน้า ชี้ขอบข้างการ์ดก็ไม่ไปซูมหน้าเว็บ
+
   const canSend = !!items.length || !!draft.note.trim();
   const submit = async () => {
     if (!onSubmit || !canSend) return;
@@ -209,7 +220,6 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     );
   }
 
-  const hint = data.message || t("แตะหัวใจชุดที่ชอบ แล้วส่งกลับให้ทีมงานได้เลย", "Tap a heart on the sets you like, then send them back to us.");
   const inGroup = (g: string) => cards.filter((c) => c.stage?.group === g).length;
   const groups = ([["waiting", t("รอคุณตอบ", "Waiting for you")], ["making", t("กำลังทำ", "In progress")], ["approved", t("อนุมัติแล้ว", "Approved")]] as const).map(([key, label]) => ({ key: key as Filter, label, n: inGroup(key) })).filter((g) => g.n > 0 || g.key === tab);
   const tabs: { key: Filter; label: string; n: number }[] = [
@@ -217,10 +227,9 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     ...(months.length > 1 ? months.map((m) => ({ key: m, label: monthLabel(m), n: cards.filter((c) => monthOf(c.date) === m).length })) : []),
   ];
   return (
-    <main className="cg cg-white">
+    <main className="cg cg-white" ref={wheelRef}>
       {FONTS}
       {gg && <div className="cg-paint" aria-hidden="true" />}
-      <River area={gridRef} version={`${tab}|${q}|${Math.min(limit, shown.length)}`} elephant={gg} />
       <header className="relative">
         {!gg && <div ref={stripRef} className="cg-mural" aria-hidden="true" />}
         <div className="relative mx-auto max-w-6xl px-4 sm:px-8">
@@ -230,9 +239,8 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
           </div>
           <div className="flex flex-col items-center pt-7 text-center sm:pt-10">
             {gg ? <><Elephant className="h-auto w-[92px] sm:w-[120px]" /><svg viewBox="0 0 948 216" role="img" aria-label="good goods" className="mt-3 w-[130px] sm:w-[160px]"><path fill="currentColor" fillRule="evenodd" d={GG_WORDMARK} /></svg></> : logo}
-            <h1 className="mt-5 text-[27px] sm:text-[42px]">{data.title}</h1>
-            <p className="mt-2 max-w-xl whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{hint}</p>
-            <p className="mt-1 text-[14px] text-[var(--cg-sub)]">{summary}</p>
+            <h1 className="sr-only">{data.title}</h1>
+            {data.message && <p className="mt-4 max-w-xl whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{data.message}</p>}
           </div>
           {gg ? <ElephantWalk /> : <div className="mt-8 border-b border-[var(--cg-line)]" />}
         </div>
@@ -240,7 +248,10 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
       <div className="mx-auto max-w-6xl px-4 pb-16 sm:px-8">
         {cards.length > 0 && (
           <div className="flex flex-col gap-3 pt-6 md:flex-row md:items-center">
-          <label className="cg-search md:order-2"><Icon value="i:search" /><input type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} aria-label={t("ค้นหาชื่อรุ่นหรือรหัส", "Search by name or code")} placeholder={t("ค้นหาชื่อรุ่น / รหัส", "Search name / code")} /></label>
+          <div className="flex items-center gap-2 md:order-2">
+          <label className="cg-search min-w-0 flex-1"><Icon value="i:search" /><input type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} aria-label={t("ค้นหาชื่อรุ่นหรือรหัส", "Search by name or code")} placeholder={t("ค้นหาชื่อรุ่น / รหัส", "Search name / code")} /></label>
+          <GalleryColumnsControl as="select" cols={cols} onChange={setCols} options={colChoices} wheelHint={!phone} className="cg-cols" />
+          </div>
           <div className="min-w-0 flex-1"><ScrollTabRow activeKey={tab} role="group" ariaLabel={t("เลือกดูชุด", "Filter sets")}>
             {tabs.map((x) => <button key={x.key} data-tab-key={x.key} type="button" aria-pressed={tab === x.key} className="cg-tab" onClick={() => pickTab(x.key)}>{x.label}<span className="opacity-70"> {x.n}</span></button>)}
           </ScrollTabRow></div>
@@ -248,14 +259,15 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
         )}
         {!cards.length && <p className="py-16 text-center text-[17px]">{t("ยังไม่มีรูปในลิงก์นี้ ทีมงานกำลังเตรียมให้", "No photos here yet. Our team is preparing them.")}</p>}
         {cards.length > 0 && !shown.length && <div className="py-16 text-center text-[16px] text-[var(--cg-sub)]"><p>{q ? t(`ไม่พบ "${q}" ลองคำอื่น`, `Nothing matches "${q}". Try another word.`) : tab === "liked" ? t("ยังไม่มีชุดที่ถูกใจ แตะหัวใจบนรูปที่ชอบได้เลย", "Nothing liked yet. Tap a heart on a photo you like.") : t("ยังไม่มีชุดในกลุ่มนี้", "No sets in this group yet.")}</p><button type="button" className="cg-link" onClick={() => { setQ(""); pickTab("all"); }}>{t("ดูทั้งหมด", "View all")}</button></div>}
-        <div className="cg-show" ref={gridRef}>
-          {shown.slice(0, limit).map((c) => <SetCard key={c.ref} item={c} name={nameOf(c)} due={c.due && dueLabel(c.due)} liked={likedIn(c)} onOpen={setOpenRef} onLike={toggleCard} />)}
+        <div className="cg-show" ref={gridRef} style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))` }} data-many={cols > 4 || undefined}>
+          {shown.slice(0, limit).map((c, i) => <SetCard key={c.ref} item={c} wide={!isWideCard(i, cols) ? null : phone && cols === 2 ? "solo" : "pair"} name={nameOf(c)} due={c.due && dueLabel(c.due)} liked={likedIn(c)} onOpen={setOpenRef} onLike={toggleCard} />)}
         </div>
         {more && <div ref={moreRef} className="pt-10 text-center"><button type="button" className="cg-chip" onClick={() => setLimit((x) => x + PAGE)}>{t(`ดูอีก ${shown.length - limit} ชุด`, `${shown.length - limit} more sets`)}</button></div>}
       </div>
 
       {cards.length > 0 && (
         <footer className="cg-dock">
+          {shown.length > 0 && <WaveBar area={gridRef} loaded={Math.min(limit, shown.length)} total={shown.length} elephant={gg} />}
           <div className="mx-auto max-w-6xl px-4 py-3 sm:px-8">
             {form && (
               <div className="grid gap-3 pb-3 sm:grid-cols-[1fr_2fr]">

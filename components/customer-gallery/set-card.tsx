@@ -20,16 +20,18 @@ export function StageSteps({ stage, labels = false }: { stage: CardStage; labels
   );
 }
 
-export const SetCard = memo(function SetCard({ item, name, due, liked, onOpen, onLike }: {
+export const SetCard = memo(function SetCard({ item, name, due, liked, wide, onOpen, onLike }: {
   item: GalleryItem; name: string;
   /** วันนัดส่งที่จัดรูปแล้ว */
   due: string | null;
   liked: number;
+  /** ใบใหญ่คั่นจังหวะ กว้าง 2 ช่อง: pair = 2 รูปคู่กัน · solo = รูปเดียวเต็มแถว (มือถือ) */
+  wide: "pair" | "solo" | null;
   onOpen: (ref: string) => void;
   onLike: (ref: string, el: Element) => void;
 }) {
   const t = useT();
-  const box = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLButtonElement>(null), card = useRef<HTMLElement>(null);
   const [second, setSecond] = useState({ load: false, show: false });
   const [a, b] = item.photos;
   useEffect(() => {
@@ -39,13 +41,21 @@ export const SetCard = memo(function SetCard({ item, name, due, liked, onOpen, o
     io.observe(el);
     return () => io.disconnect();
   }, [b]);
+  // ค่อย ๆ ปรากฏครั้งแรกที่เลื่อนถึง
+  useEffect(() => {
+    const el = card.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { el.dataset.in = ""; io.disconnect(); } }, { rootMargin: "0px 0px -5% 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   const hover = (show: boolean) => (e: { pointerType: string }) => { if (b && e.pointerType === "mouse") setSecond((s) => ({ load: s.load || show, show })); };
   return (
-    <article data-card className="cg-item">
+    <article ref={card} className="cg-item" data-wide={wide || undefined}>
       <div className="relative">
-        <button ref={box} type="button" className="cg-open" onClick={() => onOpen(item.ref)} onPointerEnter={hover(true)} onPointerLeave={hover(false)} aria-label={t(`เปิดดู ${name} ${item.total} รูป`, `Open ${name}, ${item.total} photos`)}>
+        <button ref={box} type="button" className="cg-open" data-two={(wide === "pair" && !!b) || undefined} onClick={() => onOpen(item.ref)} onPointerEnter={hover(true)} onPointerLeave={hover(false)} aria-label={t(`เปิดดู ${name} ${item.total} รูป`, `Open ${name}, ${item.total} photos`)}>
           <img src={photoUrl(a, 640)} alt="" loading="lazy" decoding="async" />
-          {second.load && b && <img src={photoUrl(b, 640)} alt="" decoding="async" className="cg-second" data-show={second.show || undefined} />}
+          {(second.load || wide === "pair") && b && <img src={photoUrl(b, 640)} alt="" loading="lazy" decoding="async" className="cg-second" data-show={second.show || undefined} />}
         </button>
         {item.stage && <ToneChip tone={item.stage.tone} className="pointer-events-none absolute bottom-2.5 left-2.5 max-w-[calc(100%-20px)] shadow-sm">{t(item.stage.label, item.stage.label_en)}</ToneChip>}
         <button type="button" className="cg-heart" aria-pressed={liked > 0} aria-label={t(`ถูกใจ ${name}`, `Like ${name}`)} onClick={(e) => onLike(item.ref, e.currentTarget)}>{liked ? "♥" : "♡"}{liked > 1 && <span className="text-[14px] font-semibold">{liked}</span>}</button>

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canUndoMessage, cardStage, cleanCardInfo, cleanSheetItems, matchCard, suggestSheet } from "@/lib/sample-cards";
-import { riverAt, riverHead, riverPath } from "@/lib/river-path";
+import { canUndoMessage, cardStage, cleanCardInfo, cleanSheetItems, matchCard, suggestSheet, isWideCard } from "@/lib/sample-cards";
 
 const isId = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 
@@ -33,18 +32,10 @@ describe("เสนอใบงาน", () => {
   });
 });
 
-describe("เส้นทางแม่น้ำ", () => {
-  const rows = [{ top: 0, bottom: 300 }, { top: 400, bottom: 700 }, { top: 800, bottom: 1100 }];
-  const path = riverPath(rows, { left: 20, right: 980, start: -30, end: 1200, radius: 60 });
-  it("ข้ามเฉพาะช่องว่างระหว่างแถว ไม่ทับการ์ด", () => {
-    for (const p of path) if (p.x > 90 && p.x < 910) expect(Math.min(Math.abs(p.y - 350), Math.abs(p.y - 750))).toBeLessThan(1);
-    expect(path.at(-1)).toMatchObject({ x: 20, y: 1200 });
+describe("การ์ดใบใหญ่คั่นจังหวะ", () => {
+  it.each([2, 3, 4, 5, 6])("%i ต่อแถว ทุกแถวเต็มพอดี", (cols) => {
+    let used = 0, wide = 0;
+    for (let i = 0; i < 200; i++) { const w = isWideCard(i, cols) ? 2 : 1; if (w === 2) wide++; expect(used + w).toBeLessThanOrEqual(cols); used = (used + w) % cols; }
+    expect(wide).toBeGreaterThan(5);
   });
-  it("หัวน้ำเดินหน้าตามการเลื่อนเสมอ และข้ามแบบไม่กระโดด", () => {
-    let prev = 0;
-    for (let y = -30; y <= 1300; y += 10) { const h = riverHead(path, y); expect(h).toBeGreaterThanOrEqual(prev); expect(h - prev).toBeLessThan(80); prev = h; }
-    expect(prev).toBeCloseTo(path.at(-1)!.len);
-    expect(riverAt(path, 0)).toMatchObject({ x: 20, y: -30 });
-  });
-  it("แถวเดียวหรือไม่มีการ์ดก็ไม่พัง", () => { expect(riverPath([], { left: 5, right: 95, start: 0, end: 50, radius: 10 }).every((p) => p.x === 5)).toBe(true); });
 });
