@@ -179,11 +179,11 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     z = Math.max(z, W / W0, H / H0); vw = W / z; vh = H / z;
     // จุดหยุด: จอกว้าง = ช้าง + สะพาน (การ์ดอยู่ซ้าย) · มือถือ = ป้าย good goods + ช้าง (การ์ดอยู่ล่าง)
     x0 = clamp((hero ? 700 : 560) - vw / 2, 0, W0 - vw);
-    yEnd = hero ? clamp(tall ? 335 : 600, 0, H0 - vh) : clamp(690 - vh / 2, 0, H0 - vh);
+    yEnd = hero ? clamp(tall ? 440 : 600, 0, H0 - vh) : clamp(690 - vh / 2, 0, H0 - vh);
     // ช้างโลโก้: จอกว้าง = มุมขวาล่าง · มือถือ = ยืนบนการ์ด · แถบหัวบนมือถือไม่มีที่ ใช้ช้างในรูปแทน
     const card = host.querySelector<HTMLElement>(".cg-title");
-    logo.w = hero ? (tall ? Math.min(W * 0.52, 260) : Math.min(W * 0.36, H * 0.52, 470)) : W >= 640 ? Math.min(230, H * 0.95) : 0;
-    logo.x = hero && tall ? W * 0.52 - logo.w / 2 : hero ? Math.max(W * 0.735 - logo.w / 2, W * 0.5) : W - logo.w - W * 0.05;
+    logo.w = hero ? (tall ? Math.min(W * 0.78, 380) : Math.min(W * 0.46, H * 0.72, 760)) : W >= 640 ? Math.min(230, H * 0.95) : 0;
+    logo.x = hero && tall ? W * 0.52 - logo.w / 2 : hero ? W * 0.975 - logo.w : W - logo.w - W * 0.05;
     logo.y = hero ? (tall && card ? card.offsetTop + 5 : H - 34) : H - 12;
     clampCam(); if (opts.still) draw(performance.now());
   };
