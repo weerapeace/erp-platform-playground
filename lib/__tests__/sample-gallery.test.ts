@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanLinkInput, cleanReply, customerPhotos, expandAlbums, replyCounts } from "@/lib/sample-gallery";
+import { cleanAlbumNames, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, replyCounts } from "@/lib/sample-gallery";
 import { sampleAlbumMark } from "@/lib/sample-images";
 
 const A = "00000000-0000-4000-8000-00000000000a", B = "00000000-0000-4000-8000-00000000000b", C = "00000000-0000-4000-8000-00000000000c", BR = "00000000-0000-4000-8000-0000000000ff";
@@ -26,6 +26,16 @@ describe("sample gallery", () => {
   it("ลำดับเหมือนหน้า SAMPLE: ตามที่ลากจัด แล้วล่าสุดก่อน ไม่ใช่ลำดับที่ติ๊ก", () => {
     const r = (id: string, sort_order: number, day: string) => ({ ...row(id, "Product 1", null), sort_order, created_at: day });
     expect(expandAlbums([r(A, 1, "2026-12-24"), r(B, 0, "2026-12-01"), r(C, 0, "2026-12-17")], [A, B, C]).map((a) => a.id)).toEqual([C, B, A]);
+  });
+  it("เลือกทั้งแบรนด์ (แม่ + ลูก) = ลูกต่อท้ายแม่ ไม่ซ้ำ", () => {
+    const rows = [row(A, "งานใหญ่", null), { ...row(B, "Product 1", A), created_at: "2026-12-20" }, { ...row(C, "Product 2", null), created_at: "2026-11-01" }];
+    expect(expandAlbums(rows, [B, C, A]).map((a) => a.id)).toEqual([A, B, C]);
+  });
+  it("ชื่อรุ่น: ว่าง = ลบชื่อ · ใส่แต่อังกฤษใช้เป็นชื่อหลัก", () => {
+    expect(cleanAlbumNames([])).toHaveProperty("error");
+    expect(cleanAlbumNames([{ album_id: "x", name: "a" }])).toHaveProperty("error");
+    expect(cleanAlbumNames([{ album_id: A, name: " กระเป๋า ", name_en: "" }, { album_id: B, name: "", name_en: "Tote" }, { album_id: C, name: " " }]))
+      .toEqual([{ album_id: A, name: "กระเป๋า", name_en: null }, { album_id: B, name: "Tote", name_en: "Tote" }, { album_id: C, name: null, name_en: null }]);
   });
   it("ลูกค้าไม่เห็นรูปในถังขยะ และไม่ได้ชื่อไฟล์", () => {
     const p = { r2_key: "k", width: 1, height: 1, created_at: "2026-12-01", updated_at: null, sort_order: null };

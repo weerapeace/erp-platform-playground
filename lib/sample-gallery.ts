@@ -6,7 +6,8 @@
 import { albumCardLabel, descendantIds, parseSampleMark, sortPhotos, sortSubAlbums, byBrandOrder, isDayAlbum } from "@/lib/sample-images";
 
 export const GALLERY_TOKEN_RE = /^[A-Za-z0-9_-]{24,64}$/;
-export const GALLERY_MAX_ALBUMS = 60;
+/** เพดานกันพลาดเท่านั้น (ส่งทั้งแบรนด์ได้ — หน้าลูกค้าทยอยโหลด · เจ้าของสั่ง 2026-12-24) */
+export const GALLERY_MAX_ALBUMS = 1000;
 export const GALLERY_TITLE_MAX = 120;
 export const GALLERY_MESSAGE_MAX = 600;
 export const GALLERY_NOTE_MAX = 1000;
@@ -18,8 +19,8 @@ export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID
 
 export type GalleryBrand = { name: string; color: string | null; logo_url: string | null };
 export type GalleryPhoto = { id: string; key: string; width: number | null; height: number | null; rev?: string };
-/** การ์ด 1 ใบ = 1 อัลบั้ม (name = null · date = วันที่ลงรูป) หรือสินค้าที่ยืนยันแล้ว (รูปจากทุกอัลบั้มรวมกัน) */
-export type GalleryItem = { name: string | null; name_en: string | null; date: string | null; photos: GalleryPhoto[] };
+/** การ์ด 1 ใบ = 1 อัลบั้ม หรือสินค้าที่ยืนยันแล้ว (รูปจากทุกอัลบั้มรวมกัน) · name ว่าง = "ชุดที่ N" · date = วันที่ลงรูป (ใช้กรองเดือน) */
+export type GalleryItem = { name: string | null; name_en: string | null; date: string; photos: GalleryPhoto[] };
 /** ข้อมูลที่ลูกค้าเห็น — ไม่มีชื่ออัลบั้ม ชื่อไฟล์ โน้ตภายใน รหัสสินค้า หรือชื่อพนักงาน */
 export type CustomerGallery = { title: string; message: string | null; brand: GalleryBrand | null; items: GalleryItem[] };
 
@@ -46,7 +47,7 @@ export function cleanLinkInput(raw: Record<string, unknown>): { title: string; m
 /** คำตอบลูกค้า: เอาเฉพาะรูปที่อยู่ในลิงก์นี้จริง · รูปซ้ำ = ตัวหลังสุด · ไม่มีอะไรเลย = null */
 export function cleanReply(raw: Record<string, unknown>, allowed: ReadonlySet<string>): GalleryReplyInput | null {
   const byId = new Map<string, GalleryReplyItem>();
-  for (const x of Array.isArray(raw.items) ? raw.items.slice(0, 2000) : []) {
+  for (const x of Array.isArray(raw.items) ? raw.items.slice(0, 10000) : []) {
     const r = (x ?? {}) as Record<string, unknown>;
     if (typeof r.photo_id !== "string" || !allowed.has(r.photo_id)) continue;
     const item = { photo_id: r.photo_id, liked: r.liked === true, note: text(r.note, GALLERY_NOTE_MAX) };
@@ -58,24 +59,47 @@ export function cleanReply(raw: Record<string, unknown>, allowed: ReadonlySet<st
 
 export const replyCounts = (r: Pick<GalleryReplyInput, "items">) => ({ liked: r.items.filter((i) => i.liked).length, notes: r.items.filter((i) => i.note).length });
 
-export type AlbumRowLite = { id: string; name: string; description: string | null; display_name: string | null; created_at: string; sort_order: number | null };
+export const ALBUM_NAME_MAX = 120;
+export type AlbumName = { album_id: string; name: string | null; name_en: string | null };
+/** 1 แถวของหน้าพิมพ์ชื่อรุ่น · label = ชื่อภายใน · linked = ชื่อจากรุ่นที่เชื่อมไว้ (ใช้เมื่อไม่ได้พิมพ์) */
+export type AlbumNameRow = AlbumName & { label: string; keys: string[]; total: number; linked: string | null; linked_en: string | null };
+/** ชื่อรุ่นที่ทีมพิมพ์: ว่างทั้งคู่ = ลบชื่อ · ใส่แต่อังกฤษ = ใช้เป็นชื่อหลักด้วย */
+export function cleanAlbumNames(raw: unknown): AlbumName[] | { error: string } {
+  const byId = new Map<string, AlbumName>();
+  for (const x of Array.isArray(raw) ? raw : []) {
+    const r = (x ?? {}) as Record<string, unknown>;
+    if (!isUuid(r.album_id)) return { error: "อัลบั้มไม่ถูกต้อง ลองโหลดใหม่" };
+    const name = text(r.name, ALBUM_NAME_MAX), name_en = text(r.name_en, ALBUM_NAME_MAX);
+    byId.set(r.album_id, { album_id: r.album_id, name: name ?? name_en, name_en });
+  }
+  if (!byId.size) return { error: "ยังไม่มีชื่อที่แก้" };
+  return byId.size > GALLERY_MAX_ALBUMS ? { error: `บันทึกได้ครั้งละไม่เกิน ${GALLERY_MAX_ALBUMS} ชื่อ` } : [...byId.values()];
+}
+
+export type AlbumRowLite = { id: string; name: string; description: string | null; display_name: string | null; created_at: string; sort_order: number | null; parent_sku_codes?: unknown };
+type PickedAlbum = { id: string; name: string; created_at: string; parent_sku_codes?: unknown };
 /** อัลบั้มที่เลือก + อัลบั้มย่อยทุกชั้น เรียงเหมือนเลข #N บนหน้า SAMPLE (ไม่ใช่ลำดับที่ติ๊ก · แม่ก่อนลูก · ไม่ซ้ำ) */
-export function expandAlbums(rows: readonly AlbumRowLite[], picked: readonly string[]): { id: string; name: string; created_at: string }[] {
+export function expandAlbums(rows: readonly AlbumRowLite[], picked: readonly string[]): PickedAlbum[] {
   const all = rows.flatMap((r) => { const m = parseSampleMark(r.description); return m ? [{ ...r, parent_id: m.parentId, deep: { photos: 0, sent: 0, sub_count: 0 }, parent_sku_codes: [] as string[] }] : []; });
   const byId = new Map(all.map((a) => [a.id, a]));
-  const out: { id: string; name: string; created_at: string }[] = [];
+  const codes = new Map(rows.map((r) => [r.id, r.parent_sku_codes]));
+  const out: PickedAlbum[] = [];
   const seen = new Set<string>();
-  // อัลบั้มของวันไม่มีการ์ดบนหน้า SAMPLE → แตกเป็นอัลบั้มข้างใน (รูปที่ยังไม่จัดของวันนั้นขึ้นก่อน)
+  // อัลบั้มของวันไม่มีการ์ดบนหน้า SAMPLE → แตกเป็นอัลบั้มข้างใน (รูปที่ยังไม่จัดของวันนั้นไปท้ายสุด)
   const top = picked.flatMap((id) => { const a = byId.get(id); return !a ? [] : isDayAlbum(a) ? [a, ...all.filter((x) => x.parent_id === id)] : [a]; });
   const days = new Set(top.filter((a) => isDayAlbum(a)).map((a) => a.id));
-  top.sort((a, b) => Number(days.has(b.id)) - Number(days.has(a.id)) || byBrandOrder(a, b));
+  top.sort((a, b) => Number(days.has(a.id)) - Number(days.has(b.id)) || byBrandOrder(a, b));
+  const picks = new Set(top.map((a) => a.id));
+  // แม่ถูกเลือกด้วย → อัลบั้มย่อยไปต่อท้ายแม่ ไม่ขึ้นเอง
+  const underPick = (id: string) => { for (let p = byId.get(id)?.parent_id ?? null, n = 0; p && n < 20; p = byId.get(p)?.parent_id ?? null, n++) if (picks.has(p) && !days.has(p)) return true; return false; };
   for (const { id } of top) {
+    if (underPick(id)) continue;
     const subs = days.has(id) ? [] : sortSubAlbums(descendantIds(all, id).flatMap((x) => byId.get(x) ?? []), "manual").map((a) => a.id);
     for (const x of [id, ...subs]) {
       if (seen.has(x)) continue;
       seen.add(x);
       const a = byId.get(x)!;
-      out.push({ id: x, name: albumCardLabel(a), created_at: a.created_at });
+      out.push({ id: x, name: albumCardLabel(a), created_at: a.created_at, parent_sku_codes: codes.get(x) });
     }
   }
   return out;

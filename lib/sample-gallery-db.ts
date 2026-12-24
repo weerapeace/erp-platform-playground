@@ -20,7 +20,7 @@ export function check(error: { code?: string; message: string } | null) {
 export async function albumRows(admin: Admin): Promise<AlbumRowLite[]> {
   const out: AlbumRowLite[] = [];
   for (let from = 0; ; from += PAGE) {
-    const { data, error } = await admin.from("asset_collections").select("id, name, description, display_name, created_at, sort_order")
+    const { data, error } = await admin.from("asset_collections").select("id, name, description, display_name, created_at, sort_order, parent_sku_codes")
       .like("description", `${SAMPLE_ALBUM_MARK}%`).is("deleted_at", null).order("created_at").order("id").range(from, from + PAGE - 1);
     check(error);
     out.push(...((data ?? []) as AlbumRowLite[]));
@@ -29,14 +29,15 @@ export async function albumRows(admin: Admin): Promise<AlbumRowLite[]> {
 }
 
 export async function albumPhotos(admin: Admin, albumIds: string[]): Promise<Map<string, (PhotoRowLite & { sort_order: number | null })[]>> {
-  const map: { asset_id: string; collection_id: string; sort_order: number | null }[] = [];
-  // ดึงทีละชุด (ลิงก์หนึ่งมีได้หลายสิบอัลบั้ม — ทีละอัลบั้มช้าเกินไป)
-  for (let c = 0; c < albumIds.length; c += CHUNK) for (let from = 0; ; from += PAGE) {
+  type M = { asset_id: string; collection_id: string; sort_order: number | null };
+  // ดึงทีละชุดพร้อมกัน (ลิงก์หนึ่งมีได้หลายร้อยอัลบั้ม)
+  const readChunk = async (c: number) => { const map: M[] = []; for (let from = 0; ; from += PAGE) {
     const { data, error } = await admin.from("asset_collection_map").select("asset_id, collection_id, sort_order").in("collection_id", albumIds.slice(c, c + CHUNK)).order("collection_id").order("asset_id").range(from, from + PAGE - 1);
     check(error);
-    map.push(...((data ?? []) as typeof map));
-    if ((data ?? []).length < PAGE) break;
-  }
+    map.push(...((data ?? []) as M[]));
+    if ((data ?? []).length < PAGE) return map;
+  } };
+  const map = (await Promise.all(Array.from({ length: Math.ceil(albumIds.length / CHUNK) }, (_, i) => readChunk(i * CHUNK)))).flat();
   const ids = [...new Set(map.map((m) => m.asset_id))];
   const parts = await Promise.all(Array.from({ length: Math.ceil(ids.length / 200) }, (_, i) =>
     admin.from("assets").select("id, r2_key, width, height, created_at, updated_at, status").in("id", ids.slice(i * 200, i * 200 + 200))));

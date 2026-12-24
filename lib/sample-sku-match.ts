@@ -62,12 +62,12 @@ export function customerSkuName(s: { code: string; parent_code?: string | null; 
  * การ์ดของลูกค้า: 1 อัลบั้ม = 1 การ์ด เหมือนหน้า SAMPLE (เจ้าของแก้ 2026-12-24 — ห้ามแตกทีละรูป)
  * รูปที่ยืนยัน SKU แล้ว = แยกไปรวมเป็นการ์ดสินค้า (จากทุกอัลบั้ม) · ลำดับตามที่รูปแรกอยู่
  */
-export function groupPhotos(albums: readonly { created_at: string; photos: readonly GalleryPhoto[] }[], confirmed: ReadonlyMap<string, { sku_id: string; name: string | null; name_en: string | null }>): GalleryItem[] {
+export function groupPhotos(albums: readonly { created_at: string; name?: string | null; name_en?: string | null; photos: readonly GalleryPhoto[] }[], confirmed: ReadonlyMap<string, { sku_id: string; name: string | null; name_en: string | null }>): GalleryItem[] {
   const out = new Map<string, GalleryItem>();
   albums.forEach((a, i) => {
     for (const p of a.photos) {
       const m = confirmed.get(p.id), key = m ? `sku:${m.sku_id}` : `album:${i}`, g = out.get(key);
-      if (g) g.photos.push(p); else out.set(key, { name: m?.name ?? null, name_en: m?.name_en ?? null, date: m ? null : a.created_at, photos: [p] });
+      if (g) g.photos.push(p); else out.set(key, { name: (m ?? a).name ?? null, name_en: (m ?? a).name_en ?? null, date: a.created_at, photos: [p] });
     }
   });
   return [...out.values()];

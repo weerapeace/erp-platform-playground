@@ -36,8 +36,8 @@ async function inChunks<T>(ids: readonly string[], size: number, read: (part: st
 /** รูปที่ยืนยันแล้ว → ชื่อที่ลูกค้าเห็น · ตารางยังไม่มี = ไม่มีคู่ (หน้าลูกค้ายังเปิดได้ เป็นรูปเดี่ยวทั้งหมด) */
 export async function confirmedNames(admin: Admin, assetIds: string[]): Promise<Map<string, { sku_id: string; name: string | null; name_en: string | null }>> {
   const rows: { asset_id: string; sku_id: string }[] = [];
-  for (let i = 0; i < assetIds.length; i += 200) {
-    const { data, error } = await admin.from(TABLE).select("asset_id, sku_id").eq("status", "confirmed").not("sku_id", "is", null).in("asset_id", assetIds.slice(i, i + 200));
+  const parts = await Promise.all(Array.from({ length: Math.ceil(assetIds.length / 200) }, (_, i) => admin.from(TABLE).select("asset_id, sku_id").eq("status", "confirmed").not("sku_id", "is", null).in("asset_id", assetIds.slice(i * 200, i * 200 + 200))));
+  for (const { data, error } of parts) {
     if (tableMissing(error)) return new Map();
     check(error);
     rows.push(...((data ?? []) as typeof rows));

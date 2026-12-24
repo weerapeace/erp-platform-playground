@@ -18,7 +18,7 @@ create table if not exists public.sample_gallery_links (
   created_by_name text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint sample_gallery_links_albums_chk check (cardinality(album_ids) between 1 and 60)
+  constraint sample_gallery_links_albums_chk check (cardinality(album_ids) between 1 and 1000)
 );
 create index if not exists sample_gallery_links_brand_idx on public.sample_gallery_links (brand_id, created_at desc);
 

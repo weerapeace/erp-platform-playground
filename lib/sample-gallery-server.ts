@@ -13,6 +13,7 @@ import {
   GALLERY_TOKEN_RE, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, galleryPath, replyCounts,
   type CustomerGallery, type GalleryLinkInfo, type GalleryReplyItem,
 } from "@/lib/sample-gallery";
+import { customerAlbumNames } from "@/lib/sample-album-names-server";
 import { groupPhotos } from "@/lib/sample-sku-match";
 import { albumPhotos, albumRows, check } from "@/lib/sample-gallery-db";
 import { confirmedNames } from "@/lib/sample-sku-match-server";
@@ -40,10 +41,11 @@ async function buildGallery(admin: Admin, src: Pick<LinkRow, "title" | "message"
   const albums = expandAlbums(rows, src.album_ids);
   const photos = await albumPhotos(admin, albums.map((a) => a.id));
   const seen = new Set<string>();   // รูปที่อยู่หลายอัลบั้ม = โชว์ครั้งเดียว (หัวใจ/ขอแก้ไม่ซ้ำ)
-  const groups = albums.map((a) => ({ created_at: a.created_at, photos: customerPhotos(photos.get(a.id) ?? []).filter((p) => !seen.has(p.id) && seen.add(p.id)) }));
+  const groups = albums.map((a) => ({ id: a.id, created_at: a.created_at, photos: customerPhotos(photos.get(a.id) ?? []).filter((p) => !seen.has(p.id) && seen.add(p.id)) }));
+  const [confirmed, names] = await Promise.all([confirmedNames(admin, groups.flatMap((a) => a.photos.map((p) => p.id))), customerAlbumNames(admin, albums)]);
   return assertCustomerSafe({
     title: src.title, message: src.message, brand: (brand?.data ?? null) as CustomerGallery["brand"],
-    items: groupPhotos(groups, await confirmedNames(admin, groups.flatMap((a) => a.photos.map((p) => p.id)))),
+    items: groupPhotos(groups.map((g) => ({ ...g, ...names.get(g.id) })), confirmed),
   }, "gallery");
 }
 
@@ -84,7 +86,7 @@ async function notifyStaff(admin: Admin, link: LinkRow, who: string | null, n: {
   if (r.source === "off" || !r.ids.length) return;
   const { error } = await admin.from("erp_notifications").insert(r.ids.map((uid) => ({
     user_id: uid, event_type: GALLERY_REPLY_EVENT, title: `ลูกค้าตอบรูปตัวอย่าง · ${link.title}`,
-    body: `ถูกใจ ${n.liked} แบบ${n.notes ? ` · ขอแก้ ${n.notes} แบบ` : ""}${who ? ` · โดย ${who}` : ""}`,
+    body: `ถูกใจ ${n.liked} รูป${n.notes ? ` · ขอแก้ ${n.notes} รูป` : ""}${who ? ` · โดย ${who}` : ""}`,
     link_url: `/tasks/samples?gallery=${link.id}`, entity_type: "sample_gallery_link", entity_id: link.id, priority: "normal",
   })));
   if (error) throw new Error(error.message);

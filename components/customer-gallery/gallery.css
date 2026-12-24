@@ -1,4 +1,4 @@
-/* หน้าลิงก์ลูกค้า (แบบ A คราฟต์เบจ) — สีชุดเดียวกับฉากจิตรกรรม ไม่ตามธีมของระบบหลังบ้าน */
+/* หน้าลิงก์ลูกค้า — ฉากเปิดสีจิตรกรรม · หน้าอัลบั้มพื้นขาวเส้นทอง (.cg-white) ไม่ตามธีมของระบบหลังบ้าน */
 /* ฟอนต์เดียวทั้งหน้า IBM Plex Sans Thai (เจ้าของเลือกโมเดิร์น 2026-12-24 · แยกหัวข้อด้วยความหนา) โหลดด้วย <link> ใน index.tsx (คำสั่ง import ในไฟล์นี้ถูกตัดทิ้งตอนรวมไฟล์) */
 .cg { --cg-ink:#12395b; --cg-sub:#7a4a2a; --cg-paper:#f3dfbd; --cg-card:#fdf6e6; --cg-line:#d2a86c; --cg-gold:#f0b92c; --cg-orange:#c9560f; --cg-deep:#0f3150;
   color-scheme:light; color:var(--cg-ink); background:var(--cg-paper); font-family:'IBM Plex Sans Thai','Noto Sans Thai',sans-serif; min-height:100dvh }
@@ -24,14 +24,41 @@
 .cg-cta:hover { background:#1d4b72 }
 .cg-link { min-height:44px; font-size:15px; text-decoration:underline; text-underline-offset:4px; color:var(--cg-sub) }
 .cg-chip { font-family:'IBM Plex Sans Thai','Noto Sans Thai',sans-serif; font-weight:500; display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 14px; border-radius:5px; background:var(--cg-card); border:1.5px solid var(--cg-ink); font-size:15px; color:var(--cg-ink) }
-.cg-plaid { height:14px; background:repeating-linear-gradient(90deg,#12395b 0 14px,#f0b92c 14px 28px,#fdf6e6 28px 42px,#b07a45 42px 56px) }
-.cg-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
-@media (min-width:700px) { .cg-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px } }
-@media (min-width:1080px) { .cg-grid { grid-template-columns:repeat(4,minmax(0,1fr)) } }
-.cg-card { background:var(--cg-card); border:1.5px solid var(--cg-line); border-radius:6px; padding:7px; scroll-margin:90px }
-.cg-card.liked { border-color:var(--cg-orange) }
+.cg-white { --cg-paper:#fff; --cg-card:#fff; --cg-sub:#5d6b79; --cg-line:#c9a24a; background:#fff }
+.cg-white .cg-chip { background:#fff; border:1px solid #cfd6dd }
+.cg-white .cg-chip:hover { border-color:var(--cg-ink) }
+.cg-mural { position:absolute; inset:0 0 auto; height:min(100%,420px); overflow:hidden; background:center 30%/cover no-repeat; opacity:.2; pointer-events:none; -webkit-mask-image:linear-gradient(#000 25%,transparent); mask-image:linear-gradient(#000 25%,transparent) }
+.cg-flowers { position:fixed; inset:0; z-index:4; overflow:hidden; pointer-events:none }
+.cg-flowers img { position:absolute; top:-40px; opacity:.85; animation:cg-fall linear infinite }
+@keyframes cg-fall { from { transform:none } 50% { transform:translate3d(var(--sway),52vh,0) rotate(170deg) } to { transform:translate3d(0,calc(100vh + 80px),0) rotate(340deg) } }
+@media (max-width:699px) { .cg-flowers img:nth-child(2n) { display:none } }
+.cg-walk { position:relative; height:84px; margin-top:10px; border-bottom:1px solid var(--cg-line); container-type:inline-size }
+.cg-walker { --w:92px; position:absolute; left:0; bottom:-2px; width:var(--w); color:var(--cg-ink); animation:cg-go 44s linear infinite }
+@media (max-width:699px) { .cg-walk { height:66px } .cg-walker { --w:70px; animation-duration:26s } }
+@keyframes cg-go { from,to { transform:translateX(calc(100cqw - var(--w))) } 50% { transform:translateX(0) } }
+.cg-flip { display:block; animation:cg-turn 44s step-end infinite }
+@media (max-width:699px) { .cg-flip { animation-duration:26s } }
+@keyframes cg-turn { from { transform:none } 50% { transform:scaleX(-1) } }
+.cg-step { display:block; width:100%; height:auto; transform-origin:50% 100%; animation:cg-step .62s ease-in-out infinite alternate }
+@keyframes cg-step { from { transform:rotate(-1.8deg) } 50% { transform:translateY(-3px) } to { transform:rotate(1.8deg) } }
+.cg-walker.hi,.cg-walker.hi .cg-flip { animation-play-state:paused }
+.cg-walker.hi .cg-step { animation:cg-greet 1.1s ease-in-out 2 }
+@keyframes cg-greet { 40%,60% { transform:rotate(13deg) translateY(-6px) } }
+.cg-hi { position:absolute; left:50%; bottom:calc(100% + 4px); transform:translateX(-50%); padding:2px 10px; border-radius:4px; background:var(--cg-ink); color:#fff; font-size:13px; white-space:nowrap }
+.cg-tab { min-height:44px; padding:0 14px; flex:none; font-size:15px; color:var(--cg-sub); border-bottom:2px solid transparent }
+.cg-tab[aria-pressed=true] { color:var(--cg-ink); font-weight:600; border-color:var(--cg-ink) }
+.cg-show { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:26px 14px; padding-top:22px }
+.cg-item.big { grid-column:span 2 }
+@media (min-width:900px) { .cg-show { grid-template-columns:repeat(3,minmax(0,1fr)); gap:40px 26px } .cg-item.big { grid-row:span 2 } }
+.cg-open { display:block; width:100%; overflow:hidden }
+.cg-open > div { transition:transform .9s cubic-bezier(.2,.7,.2,1) }
+@media (hover:hover) { .cg-open:hover > div { transform:scale(1.025) } }
+.cg-heart { position:absolute; left:10px; top:10px; display:inline-flex; align-items:center; justify-content:center; gap:3px; min-width:44px; height:44px; padding:0 10px; border-radius:22px; background:#fff; color:var(--cg-ink); border:1px solid #d9dfe5; font-size:21px; line-height:1; transition:background .2s,color .2s }
+.cg-heart[aria-pressed=true] { background:var(--cg-ink); color:#fff; border-color:var(--cg-ink) }
+.cg h2.cg-name { margin-top:12px; font-size:16px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+@media (min-width:900px) { .cg h2.cg-name { font-size:18px } .cg .big h2.cg-name { font-size:26px } }
 .cg-field { width:100%; background:#fff; color:var(--cg-ink); border:1.5px solid var(--cg-line); border-radius:5px; padding:9px 11px; font-size:16px }
-.cg-dock { position:sticky; bottom:0; z-index:5; background:var(--cg-deep); color:var(--cg-card) }
-.cg-send { min-height:46px; padding:0 20px; border-radius:5px; background:var(--cg-gold); color:var(--cg-ink); font-size:16px; font-weight:600 }
+.cg-dock { position:sticky; bottom:0; z-index:5; background:#fff; color:var(--cg-ink); border-top:1px solid var(--cg-line) }
+.cg-send { min-height:46px; padding:0 20px; border-radius:5px; background:var(--cg-ink); color:#fff; font-size:16px; font-weight:600 }
 .cg-send:disabled { opacity:.55 }
-@media (prefers-reduced-motion:reduce) { .cg-bar,.cg-title { transition:none } }
+@media (prefers-reduced-motion:reduce) { .cg-bar,.cg-title,.cg-open > div { transition:none } .cg-walker,.cg-flip,.cg-step { animation:none !important } }
