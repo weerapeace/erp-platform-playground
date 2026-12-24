@@ -3,7 +3,8 @@
 //   น้ำไหล · เรือ 3 ลำแล่นจริง (ตัดออกจากรูป + เติมน้ำด้านหลังไว้แล้ว) · คน/ช้าง/ควาย/บัว/ต้นไม้/เมฆ ขยับในที่ (ดัดรูปด้วยตาข่ายจุด)
 //   ช้างโลโก้ตัวใหญ่เดินเข้ามาตอนจบ ยืนบนกล่องกลางจอ
 //   เปิดครั้งแรก: ดอกประจำยามลอยนำ ลายเส้นค่อย ๆ มีสี · ดอกประจำยามสีทองร่วงลงมา
-//   ไฟล์: public/customer-gallery/good-goods/{plate,boats,mask}.webp (วิธีทำใหม่ = docs/sample-customer-gallery.md)
+//   ภาพแปลงเป็นเวกเตอร์สีเรียบแล้ว (เจ้าของเลือกแบบ A 2026-12-24 · scripts/mural-vector.ts + mural-finish.ts)
+//   ไฟล์: public/customer-gallery/good-goods/{plate,plate-hd,boats,mask}.webp (วิธีทำใหม่ = docs/sample-customer-gallery.md)
 //   เครื่องที่ไม่มี WebGL = คืน null → ผู้เรียกใช้ฉากวาดเดิม
 // ============================================================
 import { GG_ELEPHANT, GG_ELEPHANT_H, GG_ELEPHANT_W } from "./good-goods-logo";
@@ -120,12 +121,14 @@ export function thaiFlower(kind: number, size: number): HTMLCanvasElement {
 }
 
 export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, signal: AbortSignal): Promise<Scene | null> {
-  const [plate, boats, mask] = await Promise.all([image("plate.webp"), image("boats.webp"), image("mask.webp")]);
-  if (signal.aborted) return null;
   const mk = () => { const x = document.createElement("canvas"); x.setAttribute("aria-hidden", "true"); x.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block"; return x; };
   const cv = mk(), top = mk();
   const gl = cv.getContext("webgl", { alpha: false, antialias: true, preserveDrawingBuffer: opts.still });
   if (!gl) return null;
+  // จอใหญ่/จอละเอียดที่การ์ดจอรับไหว = ภาพละเอียดกว่า (3375×6000) · มือถือใช้ 2250×4000 พอดีจอ
+  const sharp = !opts.still && host.clientWidth * Math.min(2, window.devicePixelRatio || 1) > 1900 && (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) >= 6000;
+  const [plate, boats, mask] = await Promise.all([image(sharp ? "plate-hd.webp" : "plate.webp"), image("boats.webp"), image("mask.webp")]);
+  if (signal.aborted) { gl.getExtension("WEBGL_lose_context")?.loseContext(); return null; }
   const program = (vs: string, fs: string) => {
     const p = gl.createProgram()!;
     for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); }

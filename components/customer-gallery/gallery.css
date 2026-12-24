@@ -19,7 +19,29 @@
 .cg-title.low.on { transform:none }
 .cg-title.low svg { width:min(270px,78%); margin:0 auto }
 .cg-title.low h1 { font-size:clamp(18px,5vw,23px); white-space:nowrap }
-.cg-title.low .cg-cta { min-width:180px }
+/* กล่องกรมท่าเส้นทอง (แบบ B) */
+.cg-invite { background:#0d2b47; color:#f8efdc }
+.cg-invite::before { content:""; position:absolute; inset:10px; border:1.25px solid #dcb669; pointer-events:none }
+.cg-title.low.cg-invite { width:min(410px,calc(100% - 48px)); padding:44px 30px 40px; transform:translateY(34px); transition:opacity 1.4s ease .2s,transform 1.6s cubic-bezier(.2,.7,.2,1) .2s,visibility 1.4s }
+.cg-title.low.cg-invite.on { transform:none }
+.cg-title.low.cg-invite > svg { width:min(214px,72%) }
+.cg-title.low.cg-invite h1 { margin:18px 0 24px; font-size:clamp(15px,4.2vw,17px); font-weight:400; letter-spacing:.03em }
+.cg-enter { position:relative; display:inline-flex; align-items:center; gap:12px; min-height:46px; padding:0 28px; border:1px solid #cfa75c; color:#f0d9a6; font-size:16px; font-weight:500; transition:background .4s,color .4s }
+/* ชุดไอคอนกลางมีแต่ลูกศรซ้าย → กลับด้าน */
+.cg-enter svg { transform:scaleX(-1); transition:transform .5s cubic-bezier(.2,.7,.2,1) }
+@media (hover:hover) { .cg-enter:hover { background:#cfa75c; color:#0d2b47 } .cg-enter:hover svg { transform:translateX(7px) scaleX(-1) } }
+/* ปุ่มมุมจอ: ไอคอนล้วน บนเงากรมท่าเฉพาะสองมุม (ไม่ทับช้างโลโก้) ให้อ่านออกทั้งบนฟ้า ดิน และน้ำ */
+.cg-corner { position:absolute; inset:0 0 auto; display:flex; justify-content:space-between; padding:10px clamp(8px,1.6vw,22px) 100px; background:radial-gradient(300px 150px at 0 0,rgba(13,43,71,.94) 35%,transparent),radial-gradient(300px 150px at 100% 0,rgba(13,43,71,.94) 35%,transparent); color:#fffdf8; pointer-events:none }
+.cg-corner > div { display:flex; align-items:center; gap:4px; pointer-events:auto; transition:opacity .9s }
+.cg-corner.idle:not(:has(:focus-visible)) > div { opacity:.7 }
+.cg-ico { position:relative; display:inline-flex; align-items:center; justify-content:center; width:44px; height:44px; font-size:21px; transition:color .3s }
+.cg-corner .cg-lang { height:44px; min-width:44px; padding:0 10px; border:0; background:none; font-size:14px; font-weight:500 }
+.cg-corner .cg-lang span { color:rgba(255,253,248,.62) }
+.cg-corner .cg-lang span.text-violet-700 { color:#fffdf8 }
+.cg-ico.off::after { content:""; position:absolute; width:25px; height:1.7px; background:currentColor; transform:rotate(45deg) }
+@media (hover:hover) { .cg-ico:hover { color:#f0d9a6 } }
+.cg-hint { display:inline-flex; align-items:center; min-height:44px; padding:0 18px; background:#0d2b47; color:#f8efdc; font-size:15px }
+.cg-hint.back { border:1px solid #cfa75c; color:#f0d9a6; font-weight:500 }
 .cg-cta { min-height:48px; padding:0 24px; border-radius:5px; background:var(--cg-ink); color:var(--cg-card); font-size:18px; font-weight:600 }
 .cg-cta:hover { background:#1d4b72 }
 .cg-link { min-height:44px; font-size:15px; text-decoration:underline; text-underline-offset:4px; color:var(--cg-sub) }
@@ -91,4 +113,4 @@
 .cg-dock { position:sticky; bottom:0; z-index:5; background:#fff; color:var(--cg-ink); border-top:1px solid var(--cg-line) }
 .cg-send { min-height:46px; padding:0 20px; border-radius:5px; background:var(--cg-ink); color:#fff; font-size:16px; font-weight:600 }
 .cg-send:disabled { opacity:.55 }
-@media (prefers-reduced-motion:reduce) { .cg-bar,.cg-title,.cg-second,.cg-item,.cg-boat,.cg-boat svg { transition:none } .cg-item { opacity:1; transform:none } .cg-walker,.cg-flip,.cg-step,.cg-sea > div,.cg-boat svg { animation:none !important } }
+@media (prefers-reduced-motion:reduce) { .cg-bar,.cg-title,.cg-title.low.cg-invite,.cg-corner > div,.cg-enter,.cg-enter svg,.cg-second,.cg-item,.cg-boat,.cg-boat svg { transition:none } .cg-item { opacity:1; transform:none } .cg-walker,.cg-flip,.cg-step,.cg-sea > div,.cg-boat svg { animation:none !important } }
