@@ -1,0 +1,208 @@
+"use client";
+/**
+ * CustomerLinkDialog — "ลิงก์ให้ลูกค้า" ของหน้า SAMPLE Images (เจ้าของเลือกแบบ A 2026-12-24)
+ *   เลือกอัลบั้ม + ชื่อที่ลูกค้าเห็น + ข้อความทักทาย → ดูแบบลูกค้า → สร้างลิงก์ (ลิงก์สั้น + QR)
+ *   ลิงก์เดิม: คัดลอก · QR · แก้ · ยกเลิก (ย้อนกลับได้) · ดูคำตอบลูกค้า (หัวใจ/ขอแก้ · ลบแล้วเอากลับได้)
+ * ของกลาง: ERPModal · SampleAlbumPickerModal · AlbumCover · CopyButton · QrCode · ToneChip · toast.undo
+ * API /api/sample-gallery/links · คู่มือ docs/sample-customer-gallery.md
+ */
+import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import dynamic from "next/dynamic";
+import { AlbumCover } from "@/components/album-cover";
+import { CopyButton, copyText } from "@/components/copy-button";
+import { Icon } from "@/components/icon";
+import { useLang, useT } from "@/components/i18n";
+import { ERPModal } from "@/components/modal";
+import { QrCode } from "@/components/qr-code";
+import { ErrorState, LoadingState } from "@/components/state-views";
+import { useToast } from "@/components/toast";
+import { ToneChip } from "@/components/tone-chip";
+import { apiFetch } from "@/lib/api";
+import { GALLERY_MAX_ALBUMS, GALLERY_MESSAGE_MAX, GALLERY_TITLE_MAX, replyCounts, type CustomerGallery, type GalleryLinkInfo } from "@/lib/sample-gallery";
+import type { SampleAlbum } from "@/lib/sample-images";
+import { SampleAlbumPickerModal } from "./album-picker";
+import { sampleImgUrl } from "./parts";
+
+const CustomerGalleryView = dynamic(() => import("@/components/customer-gallery").then((m) => m.CustomerGalleryView), { ssr: false });
+const API = "/api/sample-gallery/links";
+async function call<T>(method: string, body?: Record<string, unknown>, query = ""): Promise<T> {
+  const r = await apiFetch(API + query, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || j.error) throw new Error(j?.error || "ทำรายการไม่สำเร็จ กรุณาลองใหม่");
+  return j.data as T;
+}
+
+type Form = { id: string | null; title: string; message: string; albumIds: string[] };
+export type CustomerLinkTarget = { brandId: string | null; albumIds: string[]; linkId?: string | null };
+
+export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf, canEdit }: {
+  /** null = ปิด · albumIds = อัลบั้มที่ติ๊กไว้ให้ก่อน (มี = เปิดฟอร์มสร้างเลย) · linkId = เปิดจากกระดิ่ง */
+  target: CustomerLinkTarget | null;
+  onClose: () => void;
+  albums: readonly SampleAlbum[];
+  brandName: (brandId: string | null) => string | null;
+  nameOf: (a: SampleAlbum) => string;
+  canEdit: boolean;
+}) {
+  const t = useT();
+  const { lang } = useLang();
+  const toast = useToast();
+  const [links, setLinks] = useState<GalleryLinkInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
+  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<CustomerGallery | null>(null);
+
+  const brandId = target?.brandId ?? null, linkId = target?.linkId ?? null;
+  const name = brandName(brandId);
+  const blank = useCallback((ids: string[]): Form => ({ id: null, title: t("ตัวอย่างงานของคุณพร้อมให้ชมแล้ว", "Your samples are ready to view"), message: "", albumIds: ids }), [t]);
+  const load = useCallback(async () => {
+    setError(null);
+    try { setLinks(await call<GalleryLinkInfo[]>("GET", undefined, linkId ? `?id=${linkId}` : brandId ? `?brand=${brandId}` : "")); }
+    catch (e) { setLinks([]); setError((e as Error).message); }
+  }, [brandId, linkId]);
+  useEffect(() => {
+    if (!target) return;
+    setLinks(null); setTouched(false); setOpenId(target.linkId ?? null);
+    setForm(canEdit && target.albumIds.length ? blank(target.albumIds) : null);
+    void load();
+  /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [target]);
+
+  const date = (iso: string) => new Date(iso).toLocaleString(lang === "en" ? "en-GB" : "th-TH", { day: "numeric", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const run = async (fn: () => Promise<void>) => { setBusy(true); try { await fn(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } };
+  const edit = (d: Partial<Form>) => { setTouched(true); setForm((f) => f && { ...f, ...d }); };
+  const payload = (f: Form) => ({ title: f.title, message: f.message, album_ids: f.albumIds });
+
+  const save = () => form && run(async () => {
+    const made = await call<GalleryLinkInfo>(form.id ? "PATCH" : "POST", { ...payload(form), ...(form.id ? { id: form.id } : {}) });
+    const ok = !form.id && await copyText(made.short_url ?? made.url);
+    toast.success(form.id ? t("บันทึกแล้ว ลิงก์เดิมใช้ต่อได้เลย", "Saved. The same link keeps working.") : ok ? t("สร้างลิงก์แล้ว คัดลอกให้แล้ว", "Link created and copied") : t("สร้างลิงก์แล้ว", "Link created"));
+    setForm(null); setTouched(false); setOpenId(made.id); await load();
+  });
+  const revoke = (l: GalleryLinkInfo, on: boolean): Promise<void> => run(async () => {
+    await call("PATCH", { id: l.id, revoke: on }); await load();
+    if (on) toast.undo(t("ยกเลิกลิงก์แล้ว ลูกค้าเปิดไม่ได้อีก", "Link cancelled. The customer can no longer open it."), () => revoke(l, false), { label: t("ย้อนกลับ", "Undo") });
+    else toast.success(t("เปิดใช้ลิงก์อีกครั้งแล้ว", "Link is active again"));
+  });
+  const removeReply = (id: string, deleted: boolean): Promise<void> => run(async () => {
+    await call("PATCH", { reply_id: id, deleted }); await load();
+    if (deleted) toast.undo(t("ลบคำตอบแล้ว", "Reply deleted"), () => removeReply(id, false), { label: t("ย้อนกลับ", "Undo") });
+  });
+  const showPreview = () => form && run(async () => setPreview(await call<CustomerGallery>("POST", { ...payload(form), preview: true })));
+
+  const picked = form ? form.albumIds.flatMap((id) => albums.find((a) => a.id === id) ?? []) : [];
+  const pool = albums.filter((a) => a.brand_id === (picked[0]?.brand_id ?? brandId) && !form?.albumIds.includes(a.id));
+  const photoCount = picked.reduce((n, a) => n + (a.deep?.photos ?? 0), 0);
+  const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-50 max-sm:h-11";
+  const primary = "inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-50 max-sm:h-11";
+  const field = "mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-violet-400 focus:outline-none";
+
+  return (
+    <>
+      <ERPModal open={!!target} onClose={onClose} size="lg" storageKey="sample-customer-link" hasUnsavedChanges={!!form && touched}
+        title={name ? t(`ลิงก์ให้ลูกค้า · ${name}`, `Customer link · ${name}`) : t("ลิงก์ให้ลูกค้า", "Customer link")}
+        description={t("ลูกค้าเปิดดูได้โดยไม่ต้องล็อกอิน เห็นเฉพาะรูปกับชื่ออัลบั้ม", "No login needed. Customers see photos and album names only.")}
+        footer={form ? (
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className={btn} disabled={busy} onClick={() => { setForm(null); setTouched(false); }}>{t("กลับไปที่รายการลิงก์", "Back to links")}</button>
+            <button type="button" className={btn} disabled={busy || !form.albumIds.length} onClick={() => void showPreview()}><Icon value="i:eye" />{t("ดูแบบลูกค้า", "Customer preview")}</button>
+            <button type="button" className={primary} disabled={busy || !form.albumIds.length || !form.title.trim()} onClick={() => void save()}>{busy ? t("กำลังบันทึก…", "Saving…") : form.id ? t("บันทึก", "Save") : t("สร้างลิงก์ + คัดลอก", "Create and copy link")}</button>
+          </div>
+        ) : undefined}>
+        {form ? (
+          <div className="space-y-4">
+            <label className="block text-[13px] text-slate-600">{t("ชื่อที่ลูกค้าเห็น", "Title the customer sees")}
+              <input className={field} value={form.title} maxLength={GALLERY_TITLE_MAX} onChange={(e) => edit({ title: e.target.value })} /></label>
+            <label className="block text-[13px] text-slate-600">{t("ข้อความทักทาย (ไม่บังคับ)", "Greeting (optional)")}
+              <textarea className={field} rows={2} value={form.message} maxLength={GALLERY_MESSAGE_MAX} onChange={(e) => edit({ message: e.target.value })} /></label>
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[13px] text-slate-600">{t(`อัลบั้มที่ส่ง ${picked.length} อัลบั้ม · ${photoCount} รูป (รวมอัลบั้มย่อย)`, `${picked.length} albums · ${photoCount} photos (incl. sub-albums)`)}</span>
+                <button type="button" className={btn} disabled={form.albumIds.length >= GALLERY_MAX_ALBUMS} onClick={() => setPicking(true)}><Icon value="i:plus" />{t("เพิ่มอัลบั้ม", "Add album")}</button>
+              </div>
+              {!picked.length ? <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-[13px] text-slate-500">{t("ยังไม่ได้เลือกอัลบั้ม", "No albums selected yet")}</p> : (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {picked.map((a) => (
+                    <div key={a.id} className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
+                      <AlbumCover keys={a.preview_keys} total={a.deep?.photos} />
+                      <div className="truncate p-2 text-[12.5px] text-slate-800" title={nameOf(a)}>{nameOf(a)}</div>
+                      <button type="button" aria-label={t(`เอา ${nameOf(a)} ออก`, `Remove ${nameOf(a)}`)} onClick={() => edit({ albumIds: form.albumIds.filter((x) => x !== a.id) })}
+                        className="absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-full bg-white/95 text-slate-600 shadow hover:text-rose-600"><Icon value="i:x" /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className="mt-2 text-[12px] text-slate-500">{t("รูปที่เพิ่มเข้าอัลบั้มเหล่านี้ทีหลัง ลูกค้าจะเห็นด้วย", "Photos added to these albums later will show up for the customer too.")}</p>
+            </div>
+          </div>
+        ) : !links ? <LoadingState className="py-10" /> : (
+          <div className="space-y-3">
+            {canEdit && !error && <button type="button" className={primary} onClick={() => setForm(blank(target?.albumIds ?? []))}><Icon value="i:plus" />{t("สร้างลิงก์ใหม่", "New link")}</button>}
+            {error && <ErrorState title={t("โหลดลิงก์ไม่สำเร็จ", "Could not load links")} hint={error} onRetry={() => void load()} />}
+            {!error && !links.length && <p className="py-6 text-center text-[13px] text-slate-500">{t("ยังไม่มีลิงก์ของแบรนด์นี้", "No links for this brand yet")}</p>}
+            {links.map((l) => {
+              const share = l.short_url ?? l.url, open = openId === l.id;
+              return (
+                <div key={l.id} className="rounded-xl border border-slate-200 bg-white">
+                  <button type="button" aria-expanded={open} onClick={() => setOpenId(open ? null : l.id)} className="flex w-full flex-wrap items-center gap-2 p-3 text-left">
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{l.title}</span>
+                    {l.replies.length > 0 && <ToneChip tone="info">{t(`ตอบแล้ว ${l.replies.length} ครั้ง`, `${l.replies.length} replies`)}</ToneChip>}
+                    <ToneChip tone={l.revoked ? "neutral" : "success"}>{l.revoked ? t("ยกเลิกแล้ว", "Cancelled") : t("ใช้ได้", "Active")}</ToneChip>
+                    <Icon value={open ? "i:chevron-up" : "i:chevron-down"} />
+                    <span className="w-full text-[12px] text-slate-500">{t(`${l.album_ids.length} อัลบั้ม · เปิดดู ${l.view_count} ครั้ง`, `${l.album_ids.length} albums · opened ${l.view_count} times`)}{l.last_viewed_at ? t(` · ล่าสุด ${date(l.last_viewed_at)}`, ` · last ${date(l.last_viewed_at)}`) : ""}{l.created_by_name ? ` · ${l.created_by_name}` : ""}</span>
+                  </button>
+                  {open && (
+                    <div className="space-y-3 border-t border-slate-100 p-3">
+                      <div className="flex flex-wrap items-start gap-3">
+                        {!l.revoked && <QrCode text={share} size={112} className="border border-slate-200" alt={t("QR ของลิงก์นี้", "QR code for this link")} />}
+                        <div className="min-w-0 flex-1 space-y-2">
+                          {!l.revoked && <div className="break-all text-[13px] text-slate-700">{share}</div>}
+                          <div className="flex flex-wrap gap-2">
+                            {!l.revoked && <CopyButton value={share} label={t("คัดลอกลิงก์", "Copy link")} className="!h-9 max-sm:!h-11" />}
+                            {!l.revoked && <a href={l.url} target="_blank" rel="noopener noreferrer" className={btn}><Icon value="i:external-link" />{t("เปิดดู", "Open")}</a>}
+                            {canEdit && !l.revoked && <button type="button" className={btn} onClick={() => { setTouched(false); setForm({ id: l.id, title: l.title, message: l.message ?? "", albumIds: l.album_ids }); }}><Icon value="i:pencil" />{t("แก้ไข", "Edit")}</button>}
+                            {canEdit && <button type="button" disabled={busy} className={`${btn} ${l.revoked ? "" : "!text-rose-600"}`} onClick={() => void revoke(l, !l.revoked)}>{l.revoked ? t("เปิดใช้อีกครั้ง", "Re-activate") : t("ยกเลิกลิงก์", "Cancel link")}</button>}
+                          </div>
+                        </div>
+                      </div>
+                      {!l.replies.length && <p className="text-[13px] text-slate-500">{t("ลูกค้ายังไม่ได้ส่งคำตอบ", "No reply from the customer yet")}</p>}
+                      {l.replies.map((r) => { const n = replyCounts(r); return (
+                        <div key={r.id} className="rounded-lg bg-slate-50 p-3">
+                          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                            <span className="font-medium text-slate-800">{r.customer_name ?? t("ลูกค้า (ไม่ได้ใส่ชื่อ)", "Customer (no name)")}</span>
+                            <span className="text-slate-500">{date(r.created_at)} · {t(`ถูกใจ ${n.liked} · ขอแก้ ${n.notes}`, `${n.liked} liked · ${n.notes} change requests`)}</span>
+                            {canEdit && <button type="button" disabled={busy} onClick={() => void removeReply(r.id, true)} className="ml-auto text-rose-600 hover:underline">{t("ลบ", "Delete")}</button>}
+                          </div>
+                          {r.note && <p className="mt-1.5 whitespace-pre-line text-[13px] text-slate-700">{r.note}</p>}
+                          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                            {r.items.map((i) => (
+                              <div key={i.photo_id} className="flex gap-2 rounded-lg border border-slate-200 bg-white p-1.5">
+                                {i.key ? <img src={sampleImgUrl(i.key, 160)} alt="" loading="lazy" className="h-14 w-14 shrink-0 rounded object-cover" /> : <span className="h-14 w-14 shrink-0 rounded bg-slate-100" />}
+                                <div className="min-w-0 text-[12.5px]">{i.liked && <span className="text-orange-700">♥ {t("ถูกใจ", "Liked")}</span>}{i.note && <p className="whitespace-pre-line text-slate-700">{i.note}</p>}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ); })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </ERPModal>
+      <SampleAlbumPickerModal open={picking} onClose={() => setPicking(false)} title={t("เพิ่มอัลบั้มในลิงก์", "Add album to link")} albums={pool} labelOf={nameOf} brandName={name} hideEmptyDefault
+        onPick={(a) => { edit({ albumIds: [...(form?.albumIds ?? []), a.id] }); setPicking(false); }} />
+      {preview && createPortal(
+        <div className="fixed inset-0 z-[9000] overflow-auto bg-[#f3dfbd]">
+          <CustomerGalleryView data={preview} storageKey={null} />
+          <button type="button" onClick={() => setPreview(null)} className="fixed bottom-20 right-4 z-10 inline-flex h-11 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-medium text-slate-800 shadow-lg ring-1 ring-slate-300"><Icon value="i:x" />{t("ปิดตัวอย่าง", "Close preview")}</button>
+        </div>, document.body)}
+    </>
+  );
+}

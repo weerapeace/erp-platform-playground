@@ -47,6 +47,7 @@ import { ImageLightbox } from "@/components/image-lightbox";
 import { brandCards, brandViewItems, albumMonthKey } from "@/lib/sample-images";
 import { SAMPLE_SUB_SORTS, isAutoAlbumName, isSubSort, sortSubAlbums, parentGroupOf, type SampleSubSort } from "@/lib/sample-images";
 import { SampleAlbumPickerModal } from "./album-picker";
+import type { CustomerLinkTarget } from "./customer-link-dialog";
 import { SampleSendDialog, type SampleCustomerSave } from "./send-dialog";
 import { AttachPreviewButton } from "@/components/file-preview";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -57,6 +58,8 @@ import dynamic from "next/dynamic";
 import { AssetFileVersions } from "@/components/asset-library/resize-versions";
 import type { ImageEditorResult as ImageEditResult } from "@/components/image-editor";
 // ตัวแต่งรูป (ครอป · เติมขอบ · ขยับ · ยางลบ) โหลดเมื่อกดแต่งรูปเท่านั้น
+// ลิงก์ให้ลูกค้า โหลดเมื่อกดเปิดเท่านั้น
+const CustomerLinkDialog = dynamic(() => import("./customer-link-dialog").then((m) => m.CustomerLinkDialog), { ssr: false });
 const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 import { KeywordChips, PhotoKeywordsDialog } from "./keywords";
 import { downloadImagesAsZip } from "@/lib/zip";
@@ -221,11 +224,15 @@ export function SampleImagesPage() {
       setSel(new Set());
     } catch (e) { setErr((e as Error).message); }
   }, [albumId, tab]);
+  // 🔗 ลิงก์ให้ลูกค้า (หน้าจิตรกรรมไทย) · เปิดจากกระดิ่ง = /tasks/samples?gallery=<id>
+  const [custLink, setCustLink] = useState<CustomerLinkTarget | null>(null);
   // เปิดจากหน้าสินค้า (ส่วน "รูป SAMPLE") → /tasks/samples?album=<id> เปิดอัลบั้มนั้นเลย (ทุกแบรนด์)
   useEffect(() => {
     if (!permsReady || !canView) return;
     const want = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("album") : null;
     void (want ? reload(want, ALL) : reload());
+    const gallery = new URLSearchParams(window.location.search).get("gallery");
+    if (gallery) setCustLink({ brandId: null, albumIds: [], linkId: gallery });
   /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [permsReady, canView]);
 
   // ปุ่ม Back (เบราว์เซอร์ · ปุ่มย้อนของเมาส์ · มือถือ) ย้อนทีละก้าว — ของกลาง lib/use-step-history
@@ -1089,6 +1096,10 @@ export function SampleImagesPage() {
                 title={t("ไฟล์งานในอัลบั้มนี้ที่ยังไม่มีรูปพรีวิว → ใช้ภาพที่ Google Drive ทำให้", "Use Google Drive's preview for design files without one")}
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:photo" />{t("ทำพรีวิวให้ไฟล์เก่า", "Make previews for old files")}</button>
             )}
+            {albums && (
+              <button type="button" onClick={() => { close(); setCustLink({ brandId: album?.brand_id ?? (tab === ALL || tab === NONE ? null : tab), albumIds: [] }); }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:link" />{t("ลิงก์ให้ลูกค้าทั้งหมด", "All customer links")}</button>
+            )}
             <a href="/master/design-dashboard" target="_blank" rel="noopener noreferrer" onClick={() => close()}
               className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:external-link" />Design Dashboard</a>
           </>)}
@@ -1159,6 +1170,10 @@ export function SampleImagesPage() {
                     <button type="button" onClick={() => void createSub([])} disabled={busy} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-600 hover:bg-slate-50"><Icon value="i:folders" />{t("อัลบั้มย่อย", "Sub-album")}</button>
                   )}
                   <span className="flex-1" />
+                  {!trashView && canEdit && album.deep.photos > 0 && (
+                    <button type="button" onClick={() => setCustLink({ brandId: album.brand_id, albumIds: [album.id] })} title={t("สร้างลิงก์สวย ๆ ให้ลูกค้าดูอัลบั้มนี้ กดหัวใจ/ขอแก้กลับมาได้", "Create a customer page for this album — they can like and request changes")}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-white px-3 text-[12px] text-violet-700 hover:bg-violet-50"><Icon value="i:link" />{t("ลิงก์ให้ลูกค้า", "Customer link")}</button>
+                  )}
                   {!trashView && (album.deep.photos > 0 || selected.length > 0) && (
                     <button type="button" onClick={() => void downloadZip()} disabled={!!zipUp}
                       title={selected.length ? t("ดาวน์โหลดเฉพาะรูปที่เลือกเป็นไฟล์ .zip", "Download the selected photos as .zip") : t("ดาวน์โหลดทั้งอัลบั้มเป็นไฟล์ .zip (อัลบั้มย่อย = โฟลเดอร์ในไฟล์)", "Download the whole album as .zip (sub-albums = folders)")}
@@ -1416,6 +1431,9 @@ export function SampleImagesPage() {
         {selAlbums.size > 0 && canEdit && (
           <button type="button" onClick={() => setChooser("albums")} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:transfer-out" />{t(`ย้าย ${selAlbums.size} อัลบั้มไป…`, `Move ${selAlbums.size} album(s)…`)}</button>
         )}
+        {selAlbums.size > 0 && !selected.length && canEdit && (
+          <button type="button" onClick={() => setCustLink({ brandId: albums?.find((a) => selAlbums.has(a.id))?.brand_id ?? null, albumIds: [...selAlbums] })} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-200 bg-white px-3 text-sm text-violet-700 hover:bg-violet-50"><Icon value="i:link" />{t("ลิงก์ให้ลูกค้า", "Customer link")}</button>
+        )}
         {selAlbums.size > 0 && selected.length > 0 && <span className="text-[12px] text-slate-500">{t("เลือกทั้งรูปและอัลบั้ม — ทำกับรูปได้เมื่อเลือกแต่รูป", "Photos and albums selected — photo actions need photos only")}</span>}
         {!trashView && !selAlbums.size && (
           <>
@@ -1520,6 +1538,8 @@ export function SampleImagesPage() {
       <SkuChipsDialog open={!!chipFor} albumName={chipFor ? nameOf(chipFor) : ""} parentCode={chipFor?.parent_sku_codes?.[0] ?? null} skuCodes={chipFor?.sku_codes ?? []}
         onClose={() => setChipFor(null)}
         onSave={async (skus) => { if (!chipFor?.parent_sku_codes?.[0]) return; const id = chipFor.id; const r = await linkAlbumProduct(id, chipFor.parent_sku_codes, skus); setAlbums((as) => as && as.map((a) => (a.id === id ? { ...a, ...r } : a))); pushToast("success", t("บันทึก SKU ลูกแล้ว", "Child SKUs saved")); }} />
+
+      {custLink && <CustomerLinkDialog target={custLink} onClose={() => setCustLink(null)} albums={albums ?? []} brandName={(id) => brandOf(id)?.name ?? null} nameOf={(a) => nameOf(a)} canEdit={canEdit} />}
 
       <AlbumDropDialog src={albumDrop?.src ?? null} dst={albumDrop?.dst ?? null} nameOf={(a) => nameOf(a)} onClose={() => setAlbumDrop(null)}
         onMerge={() => { const x = albumDrop; setAlbumDrop(null); if (x) mergeAlbums(x.src, x.dst); }}
