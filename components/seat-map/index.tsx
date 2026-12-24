@@ -9,8 +9,9 @@
  *     ทุกการเปลี่ยนบันทึกทันที + ย้อนกลับในแจ้งผล · ผังเก็บแยก (lib/seat-layout · /api/seat-layout) ไม่แตะแผนกจริงของพนักงาน
  *   ใช้เมื่อ: เลือกคนรับงานที่อยากเห็นเป็นห้อง/โต๊ะ · ห้ามใช้เมื่อ: เลือกพนักงานในฟอร์ม HR (RealEmployeePicker) · เลือกหลายคนพร้อมกัน (CrewPick)
  */
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { ERPModal } from "@/components/modal";
+import { SearchableSelect } from "@/components/searchable-select";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -99,7 +100,7 @@ function ChibiFigure({ chibi, busy, desk }: { chibi: PersonChibi; busy: number; 
 }
 const FULL_KEY = "seat-picker-chibi-full";
 
-export function SeatPersonPicker({ open, onClose, people, departments, busyCounts = {}, onPick, canArrange = false, scope = "production", title }: {
+export function SeatPersonPicker({ open, onClose, people, departments, busyCounts = {}, onPick, canArrange = false, scope = "production", title, deptFilter = false, noteOf, footer }: {
   open: boolean;
   onClose: () => void;
   people: SeatPickPerson[];
@@ -110,6 +111,11 @@ export function SeatPersonPicker({ open, onClose, people, departments, busyCount
   canArrange?: boolean;
   scope?: SeatScope;
   title?: string;
+  /** ช่องกรองแผนก (ข้างช่องค้น) */
+  deptFilter?: boolean;
+  /** ข้อความใต้ชื่อแทน "ว่าง/ค้าง N งาน" · on = จุดส้ม (เช่น อยู่ขั้นอื่นแล้ว) */
+  noteOf?: (p: SeatPickPerson) => { text: string; on: boolean } | null;
+  footer?: ReactNode;
 }) {
   const t = useT();
   const toast = useToast();
@@ -130,9 +136,11 @@ export function SeatPersonPicker({ open, onClose, people, departments, busyCount
   const deptName = (id: string) => (id === NO_DEPT ? t("ไม่ระบุแผนก", "No department") : departments.find((d) => d.id === id)?.name ?? t("แผนกอื่น", "Other department"));
   const rooms = useMemo(() => seatRooms(layout, departments.map((d) => d.id), people)
     .filter((r) => r.unseated.length || r.tables.length), [layout, departments, people]);
+  const [dept, setDept] = useState("");
+  const inDept = (p: SeatPickPerson) => !dept || (p.department_id ?? NO_DEPT) === dept;
   const s = q.trim().toLowerCase();
-  const hits = s ? people.filter((p) => `${p.name} ${p.nickname ?? ""} ${p.code ?? ""}`.toLowerCase().includes(s)).slice(0, 60) : [];
-  const recentPeople = recent.recent.map((r) => byId.get(r.id)).filter((p): p is SeatPickPerson => !!p);
+  const hits = s ? people.filter((p) => inDept(p)).filter((p) => `${p.name} ${p.nickname ?? ""} ${p.code ?? ""}`.toLowerCase().includes(s)).slice(0, 60) : [];
+  const recentPeople = recent.recent.map((r) => byId.get(r.id)).filter((p): p is SeatPickPerson => !!p && inDept(p));
 
   const pick = (p: SeatPickPerson) => { if (arrange) { setHeld(held === p.id ? null : p.id); return; } recent.remember({ id: p.id }); onPick(p); onClose(); };
   const commit = async (next: SeatLayout, msg: string) => {
@@ -168,23 +176,23 @@ export function SeatPersonPicker({ open, onClose, people, departments, busyCount
 
   const chip = (id: string, atDesk = false) => {
     const p = byId.get(id); if (!p) return null;
-    const busy = busyCounts[id] ?? 0;
+    const note = noteOf?.(p), busy = note ? 0 : busyCounts[id] ?? 0, amber = note ? note.on : !!busy;
     return (
       <button key={id} type="button" {...dragProps(id)} onClick={(e) => { e.stopPropagation(); pick(p); }}
         title={`${p.code ? `[${p.code}] ` : ""}${p.name}`}
         className={`group flex w-[84px] flex-col items-center gap-1 rounded-xl p-1.5 text-center hover:bg-violet-50 ${held === id ? "bg-violet-100 ring-2 ring-violet-500" : ""} ${arrange ? "cursor-grab active:cursor-grabbing" : ""}`}>
         <span className="relative">
           {full && p.chibi ? <ChibiFigure chibi={p.chibi} busy={busy} desk={atDesk} /> : <PersonAvatar p={p} size={40} busy={busy} />}
-          <span className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-white ${busy ? "bg-amber-500" : "bg-emerald-500"}`} />
+          <span className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-white ${amber ? "bg-amber-500" : "bg-emerald-500"}`} />
         </span>
         <span className="w-full truncate text-xs font-medium text-slate-800">{p.nickname?.trim() || p.name}</span>
-        <span className={`text-[10px] leading-none ${busy ? "text-amber-700" : "text-emerald-700"}`}>{busy ? t(`ค้าง ${busy} งาน`, `${busy} pending`) : t("ว่าง", "Free")}</span>
+        <span className={`text-[10px] leading-none ${amber ? "text-amber-700" : "text-emerald-700"}`}>{note ? note.text : busy ? t(`ค้าง ${busy} งาน`, `${busy} pending`) : t("ว่าง", "Free")}</span>
       </button>
     );
   };
 
   return (
-    <ERPModal open={open} onClose={onClose} size="xl" storageKey="seat-person-picker" title={title ?? t("เลือกคน", "Pick a person")}
+    <ERPModal open={open} onClose={onClose} size="xl" storageKey="seat-person-picker" footer={footer} title={title ?? t("เลือกคน", "Pick a person")}
       description={arrange ? t("ลากคนไปโต๊ะ/ห้องอื่น (มือถือ: แตะคน แล้วแตะโต๊ะ) · ผังนี้ไม่เปลี่ยนแผนกจริงของพนักงาน", "Drag people to another table/room (phone: tap a person, then a table) · this plan doesn't change anyone's real department") : undefined}
       headerActions={(canArrange || anyChibi) ? (<span className="flex items-center gap-1.5">
         {anyChibi && (
@@ -199,7 +207,10 @@ export function SeatPersonPicker({ open, onClose, people, departments, busyCount
         </button>}
       </span>) : undefined}>
       <div className="space-y-3">
-        {!arrange && <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่อ / ชื่อเล่น / รหัส", "Search name / nickname / code")} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" />}
+        {!arrange && <div className="flex flex-wrap gap-2">
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่อ / ชื่อเล่น / รหัส", "Search name / nickname / code")} className={`h-10 rounded-lg border border-slate-200 px-3 text-sm ${deptFilter ? "min-w-[12rem] flex-1" : "w-full"}`} />
+          {deptFilter && <SearchableSelect className="w-full sm:w-56" value={dept} placeholder={t("ทุกแผนก", "All departments")} options={departments.filter((d) => people.some((p) => p.department_id === d.id)).map((d) => ({ value: d.id, label: d.name }))} onChange={(v) => setDept(v ?? "")} />}
+        </div>}
         {s ? (
           hits.length ? <div className="flex flex-wrap gap-1">{hits.map((p) => chip(p.id))}</div>
             : <div className="py-8 text-center text-sm text-slate-400">{t("ไม่พบคนที่ค้น ลองพิมพ์ชื่อเล่นหรือรหัส", "No one found. Try a nickname or code")}</div>
@@ -213,7 +224,7 @@ export function SeatPersonPicker({ open, onClose, people, departments, busyCount
             )}
             {!people.length && <div className="py-8 text-center text-sm text-slate-400">{t("ยังไม่มีรายชื่อคน", "No people yet")}</div>}
             <div className="grid gap-3 lg:grid-cols-2">
-              {rooms.map((r) => (
+              {rooms.filter((r) => !dept || r.id === dept).map((r) => (
                 <section key={r.id} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-2.5">
                   <div className="mb-2 flex items-center gap-2">
                     <Icon value="i:door" size={16} />

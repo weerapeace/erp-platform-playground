@@ -10,7 +10,8 @@ import {
   canPlace, floorNeighbor, isOpening, isRaisedWallItem, partsOnFloor, rectsOverlap, stairHoles, structureBlockers,
   type WhBuilding, type WhFloor, type WhFloorPart, type WhLayoutTree,
 } from "@/lib/warehouse-layout";
-import { isFlowMachine } from "@/lib/warehouse-flow-station";
+import { cleanColors, isFlowMachine, seatRects, type FlowColors } from "@/lib/warehouse-flow-station";
+import { linksOf, nextOf, prevOf, tidySteps } from "@/lib/warehouse-flow-graph";
 import type { PersonChibi } from "@/lib/avatar-parts";
 
 export type FlowKind = "material" | "cut" | "prep" | "hardware" | "sew" | "assemble" | "qc" | "pack" | "other";
@@ -45,6 +46,12 @@ export type FlowStep = {
   employee_ids: string[];
   /** ผูกกับของที่วางในผังจริง (erp_wh items.id) → ใช้ที่/ขนาดของชิ้นนั้น */
   item_id: string | null;
+  /** งานไปต่อที่ขั้นไหน (หลายขั้น = แยกทำพร้อมกัน) · null ทั้งชุด = ทำต่อกันตามลำดับ */
+  next: string[] | null;
+  /** นั่งทำ / ยืนทำ · null = ตามเครื่อง */
+  sit: boolean | null;
+  /** สีที่ตั้งเอง (โต๊ะ · ตัวเครื่อง · เก้าอี้) */
+  colors: FlowColors | null;
 };
 export type WhFlow = {
   id: string; site_id: string; name: string; name_en: string;
@@ -86,13 +93,16 @@ export function cleanStep(v: unknown): FlowStep | null {
     rot: [0, 1, 2, 3].includes(s.rot as number) ? (s.rot as number) : null,
     employee_ids: ids(s.employee_ids, 100),
     item_id: UUID.test(String(s.item_id)) ? String(s.item_id) : null,
+    next: Array.isArray(s.next) ? ids(s.next, MAX_STEPS) : null,
+    sit: typeof s.sit === "boolean" ? s.sit : null,
+    colors: cleanColors(s.colors),
   };
 }
 export function cleanSteps(v: unknown): FlowStep[] {
   const seen = new Set<string>(), used = new Set<string>();   // คน/ของในผัง 1 ชิ้น อยู่ได้ขั้นเดียว
   const once = (x: string) => !used.has(x) && !!used.add(x);
-  return (Array.isArray(v) ? v : []).slice(0, MAX_STEPS).map(cleanStep).filter((s): s is FlowStep => !!s && !seen.has(s.id) && !!seen.add(s.id))
-    .map((s) => ({ ...s, employee_ids: s.employee_ids.filter(once), item_id: s.item_id && once(s.item_id) ? s.item_id : null }));
+  return tidySteps((Array.isArray(v) ? v : []).slice(0, MAX_STEPS).map(cleanStep).filter((s): s is FlowStep => !!s && !seen.has(s.id) && !!seen.add(s.id))
+    .map((s) => ({ ...s, employee_ids: s.employee_ids.filter(once), item_id: s.item_id && once(s.item_id) ? s.item_id : null })));
 }
 
 // ── กำลังผลิต / คอขวด ──
@@ -274,14 +284,16 @@ export function flowRoute(tree: Tree, steps0: FlowStep[]): FlowRoute {
   const base = new Map<string, Box[]>();
   const blocksOf = (fid: string) => { let v = base.get(fid); if (!v) { v = walkBlockers(tree, fid); base.set(fid, v); } return v; };
   const legs: FlowLeg[] = [];
-  for (let i = 0; i < steps.length - 1; i++) {
-    const A = steps[i], B = steps[i + 1], segs: FlowSeg[] = [], warn = new Set<FlowLeg["warn"][number]>();
+  // คนนั่งทำงานอยู่ = เดินอ้อมเก้าอี้ (แคบจนไปไม่ถึง = ยอมให้เบียดผ่าน)
+  const chairs = new Map(steps.map((s) => [s.id, seatRects(s, buildingOf(tree, s.floor_id), "seat")])), byId = new Map(steps.map((s) => [s.id, s]));
+  for (const link of linksOf(steps)) {
+    const A = byId.get(link.from)!, B = byId.get(link.to)!, segs: FlowSeg[] = [], warn = new Set<FlowLeg["warn"][number]>();
     let seconds = 0, meters = 0, nFloors = 0;
     const walk = (fid: string, a: Pt, b: Pt) => {
       const bd = buildingOf(tree, fid)!, near = [A, B];
       // จุดงานอื่นในชั้นนี้ = เดินอ้อม
-      const g = makeGrid(bd.width, bd.depth, [...blocksOf(fid), ...steps.filter((s) => s.floor_id === fid && !near.includes(s))]);
-      let p = walkPath(g, a, b); if (!p) { warn.add("blocked"); p = [a, b]; }
+      const others = steps.filter((s) => s.floor_id === fid && !near.includes(s)), solid = [...blocksOf(fid), ...others];
+      let p = walkPath(makeGrid(bd.width, bd.depth, [...solid, ...others.flatMap((s) => chairs.get(s.id)!)]), a, b) ?? walkPath(makeGrid(bd.width, bd.depth, solid), a, b); if (!p) { warn.add("blocked"); p = [a, b]; }
       const m = lineLength(p); meters += m; seconds += m / WALK_MPS; segs.push({ floor_id: fid, pts: p });
       return p;
     };
@@ -321,21 +333,22 @@ export function flowRoute(tree: Tree, steps0: FlowStep[]): FlowRoute {
     }
     legs.push({ from: A.id, to: B.id, segs, meters: r2(meters), seconds, floors: nFloors, warn: [...warn] });
   }
-  return { legs, meters: r2(legs.reduce((a, l) => a + l.meters, 0)), seconds: legs.reduce((a, l) => a + l.seconds, 0), crossings: findCrossings(legs), busy: findBusy(legs, steps) };
+  return { legs, meters: r2(legs.reduce((a, l) => a + l.meters, 0)), seconds: legs.reduce((a, l) => a + l.seconds, 0), crossings: findCrossings(legs, steps), busy: findBusy(legs, steps) };
 }
 function hit(a: Pt, b: Pt, c: Pt, d: Pt): Pt | null {
   const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y, den = rx * sy - ry * sx; if (Math.abs(den) < 1e-9) return null;
   const t = ((c.x - a.x) * sy - (c.y - a.y) * sx) / den, u = ((c.x - a.x) * ry - (c.y - a.y) * rx) / den;
   return t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999 ? { x: a.x + t * rx, y: a.y + t * ry } : null;
 }
-function findCrossings(legs: FlowLeg[]): FlowRoute["crossings"] {
+function findCrossings(legs: FlowLeg[], steps: FlowStep[]): FlowRoute["crossings"] {
   const out: FlowRoute["crossings"] = [];
   for (let i = 0; i < legs.length; i++) for (let j = i + 1; j < legs.length; j++) for (const p of legs[i].segs) for (const q of legs[j].segs) {
     if (p.floor_id !== q.floor_id) continue;
-    const joint = j === i + 1 ? q.pts[0] : null;   // จุดต่อของช่วงติดกัน (โต๊ะเดียวกัน) ไม่นับเป็นทางตัด
+    // จุดงานที่ 2 ช่วงใช้ร่วมกัน (ต่อกัน · แยกจากกัน · มารวมกัน) ไม่นับเป็นทางตัด
+    const joints = steps.filter((s) => s.floor_id === p.floor_id && [legs[i].from, legs[i].to].includes(s.id) && [legs[j].from, legs[j].to].includes(s.id)).map(stepCenter);
     for (let a = 1; a < p.pts.length; a++) for (let b = 1; b < q.pts.length; b++) {
       const h = hit(p.pts[a - 1], p.pts[a], q.pts[b - 1], q.pts[b]);
-      if (!h || (joint && Math.hypot(h.x - joint.x, h.y - joint.y) < 1)) continue;
+      if (!h || joints.some((c) => Math.hypot(h.x - c.x, h.y - c.y) < 1)) continue;
       if (!out.some((o) => o.floor_id === p.floor_id && Math.hypot(o.x - h.x, o.y - h.y) < 0.6)) out.push({ ...h, floor_id: p.floor_id });
     }
   }
@@ -395,6 +408,24 @@ export function freeSpot(tree: Tree, steps: FlowStep[], s: FlowStep, near?: Pt):
 export const withSpot = <T extends Pick<FlowStep, "width" | "depth" | "rot">>(s: T, r: Box): T & Box => ({ ...s, ...r, rot: s.rot != null && Math.abs(r.width - s.width) > 1e-6 ? (s.rot + 1) % 4 : s.rot });
 /** ย้ายไม่ได้: ล็อกไว้ หรือผูกกับของในผังจริง */
 export const isFixed = (s: FlowStep): boolean => s.locked || !!s.item_id;
+/** พื้นที่ถอยเก้าอี้/ที่ยืนของขั้นไหนชนอะไร (เตือนอย่างเดียว ไม่ห้ามวาง) */
+export type SeatClash = "edge" | "wall" | "item" | "step";
+export function seatClashes(tree: Tree, steps0: FlowStep[]): Record<string, SeatClash[]> {
+  const steps = steps0.filter((s) => buildingOf(tree, s.floor_id)), out: Record<string, SeatClash[]> = {};
+  const zone = new Map(steps.map((s) => [s.id, seatRects(s, buildingOf(tree, s.floor_id), "zone").map((r) => grow(r, -0.05))]));
+  const own = (s: FlowStep) => ({ pos_x: s.pos_x, pos_y: s.pos_y, width: s.width, depth: s.depth });
+  for (const s of steps) {
+    const b = buildingOf(tree, s.floor_id)!, z = zone.get(s.id)!, hits = (l: Box[]) => l.some((r) => z.some((q) => rectsOverlap(q, r))), f = new Set<SeatClash>();
+    if (z.some((q) => q.pos_x < 0 || q.pos_y < 0 || q.pos_x + q.width > b.width || q.pos_y + q.depth > b.depth)) f.add("edge");
+    const parts = partsOnFloor(tree, s.floor_id);
+    if (hits([...parts.filter((p) => p.kind === "wall" || p.kind === "column"), ...structureBlockers([...parts.filter((p) => p.kind === "stairs"), ...stairHoles(tree, s.floor_id)], b.width, b.depth)])) f.add("wall");
+    // ของที่จุดงานวางทับอยู่ = โต๊ะตัวนั้นเอง ไม่นับ
+    if (hits([...tree.racks.filter((r) => r.floor_id === s.floor_id && !r.parked), ...(tree.items ?? []).filter((x) => x.floor_id === s.floor_id && !x.parked && x.id !== s.item_id && !isRaisedWallItem(x) && x.elev < 1.2 && x.height > 0.05)].filter((r) => !rectsOverlap(r, own(s))))) f.add("item");
+    if (hits(steps.filter((o) => o.id !== s.id && o.floor_id === s.floor_id).flatMap((o) => [own(o), ...zone.get(o.id)!]))) f.add("step");
+    if (f.size) out[s.id] = [...f];
+  }
+  return out;
+}
 export const routeScore = (r: FlowRoute) => r.seconds + r.crossings.length * 4 + r.busy.length * 2 + r.legs.filter((l) => l.warn.includes("blocked")).length * 200;
 /** ช่วยจัดผัง: คืนชุดใหม่ที่ดีกว่าเดิม · null = ผังตอนนี้ดีสุดที่หาได้แล้ว */
 export function arrangeSteps(tree: Tree, steps: FlowStep[]): FlowStep[] | null {
@@ -410,9 +441,10 @@ export function arrangeSteps(tree: Tree, steps: FlowStep[]): FlowStep[] | null {
     return down ? portalsUp(tree, list[k - 1].id).map((p) => p.upper) : portalsUp(tree, fid).map((p) => p.lower);
   };
   const fieldTo = (fid: string, o: FlowStep) => { const g = grid.get(fid)!, st = targets(fid, o).map((p) => nearestFree(g, p)); return st.length ? distanceField(g, st).dist : null; };
+  const around = steps.map((s) => [...prevOf(steps, s.id), ...nextOf(steps, s.id)].map((id) => steps.findIndex((x) => x.id === id)));
   const best = (cur: FlowStep[], i: number, placed: (j: number) => boolean): FlowStep => {
     const s = cur[i]; if (isFixed(s)) return s;
-    const g = grid.get(s.floor_id)!, near = [i - 1, i + 1].filter((j) => j >= 0 && j < cur.length && placed(j)).map((j) => fieldTo(s.floor_id, cur[j])).filter((f): f is Float64Array => !!f);
+    const g = grid.get(s.floor_id)!, near = around[i].filter(placed).map((j) => fieldTo(s.floor_id, cur[j])).filter((f): f is Float64Array => !!f);
     if (!near.length) return s;
     const others = cur.filter((o, j) => j !== i && o.floor_id === s.floor_id && (placed(j) || isFixed(o)));
     const cost = (r: Box) => { const c = nearestFreeNear(g, mid(r)); return c < 0 ? Infinity : near.reduce((a, f) => a + f[c], 0); };
@@ -440,7 +472,7 @@ function nearestFreeNear(g: Grid, p: Pt): number {
 
 export const newStep = (id: string, floor_id: string, kind: FlowKind): FlowStep => ({
   id, name: FLOW_KINDS[kind].label, name_en: FLOW_KINDS[kind].label_en, kind, floor_id, pos_x: 0, pos_y: 0, width: STEP_W, depth: STEP_D,
-  minutes: null, workers: 1, department_ids: [], locked: false, machine: null, rot: null, employee_ids: [], item_id: null,
+  minutes: null, workers: 1, department_ids: [], locked: false, machine: null, rot: null, employee_ids: [], item_id: null, next: null, sit: null, colors: null,
 });
 /** ชุดขั้นตอนตั้งต้นของงานกระเป๋า — ใส่แค่ชื่อขั้น ไม่เดานาทีให้ (ต้องจับเวลาจริง) */
 export const STARTER_KINDS: FlowKind[] = ["material", "cut", "prep", "hardware", "sew", "assemble", "qc", "pack"];

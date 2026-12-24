@@ -5,7 +5,14 @@
  */
 import type { WhShape } from "@/lib/warehouse-catalog";
 
-type Add = (lx: number, ly: number, lz: number, lw: number, ld: number, lh: number, color: string, extra?: { edges?: boolean; opacity?: number }) => void;
+type Add = (lx: number, ly: number, lz: number, lw: number, ld: number, lh: number, color: string, extra?: { edges?: boolean; opacity?: number; /** ทรงกระบอกตามแกนนี้ (กรอบเท่าเดิม) */ round?: Round }) => void;
+export type Round = "x" | "y" | "z";
+/** กรอบกล่อง → ทรงกระบอก · odd = ชิ้นถูกหมุน 90/270 (กรอบสลับกว้าง/ลึกมาแล้ว แกนนอนต้องสลับตาม) */
+export function roundOf(b: { x: number; y: number; z: number; w: number; d: number; h: number }, round: Round, odd: boolean) {
+  const axis: Round = round === "z" ? "z" : odd ? (round === "x" ? "y" : "x") : round;
+  const [r, len] = axis === "z" ? [Math.min(b.w, b.d) / 2, b.h] : axis === "x" ? [Math.min(b.d, b.h) / 2, b.w] : [Math.min(b.w, b.h) / 2, b.d];
+  return { x: b.x + b.w / 2, y: b.y + b.d / 2, z: b.z + b.h / 2, r, len, axis };
+}
 
 const shade = (hex: string, k: number) => {
   const n = parseInt(hex.slice(1), 16);
@@ -43,8 +50,46 @@ function chair(W: number, D: number, H: number, c: string, add: Add, seat = 0.45
   add(0, 0, seat + 0.07, W, 0.07, H - seat - 0.07, shade(c, -0.1), E);   // พนัก (หลัง = y 0)
 }
 
+const R = (axis: Round) => ({ round: axis });
+/** โคมคอยาว + หลอดด้าย 2 หลอด หลังเครื่อง */
+function lampAndThread(x: number, y: number, H: number, side: 1 | -1, add: Add) {
+  add(x, y, H, 0.024, 0.024, 0.46, METAL, R("z")); add(side > 0 ? x : x - 0.2, y, H + 0.44, 0.22, 0.024, 0.024, METAL, R("x"));
+  add(side > 0 ? x + 0.17 : x - 0.25, y - 0.05, H + 0.38, 0.12, 0.12, 0.05, "#FCD34D", R("z"));
+}
+function spools(x: number, y: number, H: number, add: Add) {
+  add(x + 0.07, y + 0.02, H, 0.016, 0.016, 0.4, METAL, R("z")); add(x - 0.02, y, H, 0.2, 0.09, 0.02, DARK);
+  for (const [dx, k] of [[-0.01, "#E11D48"], [0.1, "#2563EB"]] as const) { add(x + dx, y + 0.01, H + 0.02, 0.07, 0.07, 0.11, k, R("z")); add(x + dx + 0.015, y + 0.025, H + 0.13, 0.04, 0.04, 0.02, "#E7E5E4", R("z")); }
+}
+/** ใต้โต๊ะจักร: มอเตอร์ + ลิ้นชัก + แป้นเหยียบ */
+function underTable(W: number, D: number, H: number, c: string, add: Add) {
+  add(W * 0.56, D * 0.32, H - 0.24, 0.24, 0.15, 0.15, DARK, R("x"));
+  add(W * 0.08, D * 0.45, H - 0.17, W * 0.26, D * 0.48, 0.12, shade(c, -0.12), E); add(W * 0.21 - 0.03, D * 0.93, H - 0.12, 0.06, 0.02, 0.02, METAL);
+  add(W * 0.32, D * 0.5, 0.07, W * 0.36, D * 0.34, 0.025, DARK, E); add(0.05, D * 0.5, 0.1, W - 0.1, 0.03, 0.03, METAL);
+}
+/** เก้าอี้ทำงาน: เบาะกลม + พนัก + แกน + ขา 4 แฉก — cx,cy = กลางเบาะ · back = พนักอยู่ฝั่ง +y (1) หรือ −y (-1) */
+export function drawSeat(cx: number, cy: number, back: 1 | -1, c: string, add: Add) {
+  add(cx - 0.24, cy - 0.02, 0.03, 0.48, 0.04, 0.035, DARK); add(cx - 0.02, cy - 0.24, 0.03, 0.04, 0.48, 0.035, DARK);
+  for (const [x, y] of [[-0.24, 0], [0.24, 0], [0, -0.24], [0, 0.24]]) add(cx + x - 0.025, cy + y - 0.025, 0, 0.05, 0.05, 0.04, DARK, R("z"));
+  add(cx - 0.025, cy - 0.025, 0.06, 0.05, 0.05, 0.36, METAL, R("z"));
+  add(cx - 0.2, cy - 0.2, 0.42, 0.4, 0.4, 0.07, c, R("z")); add(cx - 0.19, cy - 0.19, 0.4, 0.38, 0.38, 0.02, shade(c, -0.35), R("z"));
+  const y = cy + back * 0.21; add(cx - 0.015, y - 0.015, 0.44, 0.03, 0.03, 0.22, METAL);
+  add(cx - 0.17, y - 0.025, 0.62, 0.34, 0.05, 0.24, c, E);
+}
+/** ของที่กำลังทำบนโต๊ะในโหมด Workflow (ผ้า ไม้บรรทัด กล่อง เทป) */
+export function drawWork(key: string, W: number, D: number, H: number, add: Add) {
+  if (key === "desk-cut") {
+    add(W * 0.08, D * 0.14, H, W * 0.6, D * 0.72, 0.01, "#7FA7C9", E); add(W * 0.12, D * 0.2, H + 0.01, W * 0.5, D * 0.58, 0.012, "#C98B8B", E);
+    add(W * 0.74, D * 0.12, H, 0.13, D * 0.76, 0.13, "#8E6BB0", R("y")); add(W * 0.2, D * 0.7, H + 0.022, Math.min(0.6, W * 0.3), 0.05, 0.01, "#FCD34D");
+  } else if (key === "desk-pack") {
+    add(W * 0.32, D * 0.22, H, W * 0.24, D * 0.5, 0.18, "#D9A05B", E); add(W * 0.43, D * 0.22, H + 0.181, W * 0.03, D * 0.5, 0.004, "#F1EFE8");
+    add(W * 0.7, D * 0.4, H, 0.11, 0.11, 0.05, "#C2A05A", R("z")); add(W * 0.08, D * 0.25, H, W * 0.16, D * 0.4, 0.06, "#EDE9E0", E);
+  } else if (key === "desk-qc") {
+    add(W * 0.36, D * 0.36, H, W * 0.26, D * 0.3, 0.16, "#A0673C", E); add(W * 0.44, D * 0.48, H + 0.2, W * 0.1, 0.03, 0.03, shade("#A0673C", -0.3), R("x")); add(W * 0.72, D * 0.45, H, W * 0.16, D * 0.36, 0.01, "#FFFFFF", E);
+  }
+}
+
 /** วาด 1 ชิ้นตามรูปทรง (W/D/H = ขนาดก่อนหมุน) */
-export function drawCatShape(shape: WhShape, W: number, D: number, H: number, c: string, n: number, add: Add) {
+export function drawCatShape(shape: WhShape, W: number, D: number, H: number, c: string, n: number, add: Add, body = "#F2F0EA") {
   const t = Math.min(0.025, W / 10, D / 4);
   switch (shape) {
     case "openshelf": return openShelf(W, D, H, c, Math.max(1, n) + 1, add);
@@ -122,32 +167,39 @@ export function drawCatShape(shape: WhShape, W: number, D: number, H: number, c:
       return;
     }
     case "sewing": {
-      table(W, D, H, c, add, METAL);
-      add(W * 0.3, D * 0.3, H, W * 0.4, D * 0.25, 0.08, "#F5F5F4", E);   // ฐานจักร
-      add(W * 0.6, D * 0.32, H + 0.08, 0.08, D * 0.2, 0.2, "#F5F5F4", E);
-      add(W * 0.3, D * 0.32, H + 0.22, W * 0.38, D * 0.2, 0.08, "#F5F5F4", E);
+      // จักรเย็บ: โต๊ะ + ฐาน + เสา + แขนโค้ง + หัวเข็ม + ล้อหมุน + ด้าย + โคม
+      const x = W / 2, y = D * 0.45, k = Math.min(1, W / 1.1, D / 0.55);
+      table(W, D, H, c, add, METAL); add(0.01, 0.01, H - 0.06, W - 0.02, D - 0.02, 0.015, shade(c, -0.3)); underTable(W, D, H, c, add);
+      add(x - 0.27 * k, y - 0.1 * k, H, 0.54 * k, 0.2 * k, 0.03, body, E);
+      add(x + 0.12 * k, y - 0.075 * k, H + 0.03, 0.14 * k, 0.15 * k, 0.24 * k, body, E);
+      add(x - 0.22 * k, y - 0.065 * k, H + 0.2 * k, 0.48 * k, 0.13 * k, 0.13 * k, body, R("x"));
+      add(x - 0.25 * k, y - 0.06 * k, H + 0.11 * k, 0.1 * k, 0.12 * k, 0.19 * k, body, E); add(x - 0.05 * k, y + 0.064 * k, H + 0.24 * k, 0.13 * k, 0.004, 0.035 * k, "#B91C1C");
+      add(x - 0.207 * k, y - 0.007, H + 0.03, 0.014, 0.014, 0.1 * k, METAL, R("z")); add(x - 0.22 * k, y - 0.02, H + 0.03, 0.04, 0.05, 0.008, METAL);
+      add(x + 0.26 * k, y - 0.07 * k, H + 0.17 * k, 0.035, 0.14 * k, 0.14 * k, DARK, R("x"));
+      add(x - 0.4 * k, y - 0.02, H + 0.031, 0.3 * k, D * 0.36, 0.006, "#B9855A", E);
+      spools(W * 0.78, D * 0.06, H, add); lampAndThread(W * 0.12, D * 0.1, H, 1, add);
       return;
     }
     case "cylinder": {
-      // จักรกระบอก: หน้าโต๊ะเว้า + แขนกระบอกยื่นออกหน้า + หัวจักร
-      const b = "#F5F5F4";
-      table(W, D * 0.62, H, c, add, METAL);
-      add(W * 0.42, D * 0.3, H + 0.02, W * 0.13, D * 0.66, 0.1, b, E);         // แขนกระบอกยื่นมาทางคน
-      add(W * 0.4, D * 0.08, H, W * 0.18, D * 0.26, 0.42, b, E);               // เสาจักร
-      add(W * 0.42, D * 0.26, H + 0.3, W * 0.14, D * 0.56, 0.13, b, E);        // แขนบน
-      add(W * 0.46, D * 0.74, H + 0.12, 0.03, 0.03, 0.18, METAL);              // เข็ม
-      add(W * 0.58, D * 0.12, H + 0.22, 0.05, D * 0.18, 0.18, DARK);           // ล้อหมุน
-      add(W * 0.35, D * 0.55, 0.06, W * 0.3, D * 0.3, 0.04, DARK);             // แป้นเหยียบ
+      // จักรกระบอก: หน้าโต๊ะเว้า + แขนกระบอกยื่นออกหน้า + แขนบน + ล้อหมุน
+      const x = W * 0.48, k = Math.min(1, W / 1.1);
+      table(W, D * 0.6, H, c, add, METAL); underTable(W, D * 0.6, H, c, add);
+      add(x - 0.06 * k, D * 0.3, H + 0.02, 0.12 * k, D * 0.68, 0.12 * k, body, R("y"));
+      add(x - 0.09 * k, D * 0.08, H, 0.18 * k, D * 0.28, 0.4 * k, body, E);
+      add(x - 0.07 * k, D * 0.2, H + 0.29 * k, 0.14 * k, D * 0.62, 0.14 * k, body, R("y")); add(x - 0.06 * k, D * 0.72, H + 0.2 * k, 0.12 * k, D * 0.16, 0.22 * k, body, E);
+      add(x - 0.007, D * 0.8, H + 0.12, 0.014, 0.014, 0.1, METAL, R("z"));
+      add(x + 0.09 * k, D * 0.1, H + 0.2 * k, 0.035, 0.16 * k, 0.16 * k, DARK, R("x"));
+      add(x - 0.09 * k, D * 0.6, H + 0.1 * k, 0.18 * k, D * 0.3, 0.05, "#B9855A", E);
+      spools(W * 0.76, D * 0.05, H, add); lampAndThread(W * 0.14, D * 0.08, H, 1, add);
       return;
     }
     case "skiver": {
-      // เครื่องปาดหนัง: โต๊ะ + หัวเตี้ยสีเขียว + ถาดรับเศษ + โคมส่อง
-      table(W, D, H, c, add, METAL);
-      add(W * 0.34, D * 0.22, H, W * 0.36, D * 0.42, 0.2, "#6B9080", E);
-      add(W * 0.4, D * 0.6, H + 0.04, W * 0.2, D * 0.16, 0.06, METAL);
-      add(W * 0.7, D * 0.3, H + 0.04, 0.06, D * 0.26, 0.2, DARK);
-      add(W * 0.12, D * 0.15, H, 0.03, 0.03, 0.42, METAL); add(W * 0.12, D * 0.15, H + 0.4, W * 0.32, 0.05, 0.04, "#F1EFE8");
-      add(W * 0.3, D * 0.2, H * 0.45, W * 0.4, D * 0.5, 0.12, shade(c, -0.2), E);
+      // เครื่องปาดหนัง: โต๊ะ + ตัวเครื่องเตี้ย + ลูกกลิ้ง + หินเจียร + ถาดรับเศษ + โคม
+      table(W, D, H, c, add, METAL); underTable(W, D, H, c, add);
+      add(W * 0.3, D * 0.2, H, W * 0.38, D * 0.42, 0.17, body, E); add(W * 0.33, D * 0.24, H + 0.12, W * 0.32, D * 0.2, D * 0.2, body, R("x"));
+      add(W * 0.4, D * 0.6, H + 0.02, W * 0.2, 0.06, 0.06, METAL, R("x")); add(W * 0.36, D * 0.62, H, W * 0.28, D * 0.2, 0.015, METAL, E);
+      add(W * 0.68, D * 0.24, H + 0.03, 0.045, 0.2, 0.2, DARK, R("x")); add(W * 0.42, D * 0.7, H + 0.016, W * 0.3, D * 0.2, 0.01, "#B9855A", E);
+      add(W * 0.38, D * 0.2, H * 0.42, W * 0.26, D * 0.4, 0.1, shade(c, -0.2), E); lampAndThread(W * 0.14, D * 0.12, H, 1, add);
       return;
     }
     case "clicker": {
@@ -158,7 +210,7 @@ export function drawCatShape(shape: WhShape, W: number, D: number, H: number, c:
       add(W * 0.28, D * 0.02, H * 0.78, W * 0.44, D * 0.78, H * 0.13, shade(c, 0.12), E);
       add(W * 0.1, D * 0.4, H * 0.5 + 0.05, W * 0.5, D * 0.4, 0.012, "#A0673C");
       for (const x of [0.36, 0.6]) add(W * x, D * 0.8, H * 0.8, 0.05, 0.05, 0.06, "#DC2626");   // ปุ่มกดสองมือ
-      add(W * 0.48, D * 0.06, H * 0.9, 0.08, 0.08, H * 0.1, DARK);
+      add(W * 0.44, D * 0.04, H * 0.9, 0.14, 0.14, H * 0.1, DARK, R("z"));
       return;
     }
     case "eyelet": {
@@ -168,8 +220,8 @@ export function drawCatShape(shape: WhShape, W: number, D: number, H: number, c:
       add(W * 0.36, D * 0.12, H * 0.6, W * 0.28, D * 0.66, 0.07, shade(c, -0.15), E);
       add(W * 0.36, D * 0.12, H * 0.66, W * 0.28, D * 0.22, H * 0.3, c, E);
       add(W * 0.36, D * 0.12, H * 0.84, W * 0.28, D * 0.66, H * 0.12, c, E);
-      add(W * 0.45, D * 0.64, H * 0.7, 0.05, 0.05, H * 0.15, METAL);
-      add(W * 0.62, D * 0.3, H * 0.96, W * 0.26, D * 0.26, H * 0.04, "#D4A72C", E);
+      add(W * 0.44, D * 0.62, H * 0.7, 0.06, 0.06, H * 0.15, METAL, R("z"));
+      add(W * 0.6, D * 0.28, H * 0.96, W * 0.3, W * 0.3, H * 0.05, "#D4A72C", R("z"));
       add(W * 0.36, D * 0.82, 0.05, W * 0.28, D * 0.16, 0.05, METAL);
       return;
     }
@@ -177,7 +229,7 @@ export function drawCatShape(shape: WhShape, W: number, D: number, H: number, c:
       // โต๊ะทากาว: โต๊ะ + แผ่นรอง + กระป๋องกาว + แปรง + ชิ้นหนัง
       table(W, D, H, c, add, METAL);
       add(W * 0.06, D * 0.1, H, W * 0.88, D * 0.8, 0.008, "#8B9A8E");
-      for (const [x, k] of [[0.1, "#D4A72C"], [0.2, "#C2410C"]] as const) { add(W * x, D * 0.14, H + 0.008, 0.11, 0.11, 0.13, k, E); add(W * x + 0.045, D * 0.14 + 0.045, H + 0.13, 0.02, 0.02, 0.12, "#78350F"); }
+      for (const [x, k] of [[0.1, "#D4A72C"], [0.2, "#C2410C"]] as const) { add(W * x, D * 0.14, H + 0.008, 0.11, 0.11, 0.13, k, R("z")); add(W * x + 0.045, D * 0.14 + 0.045, H + 0.13, 0.02, 0.02, 0.12, "#78350F"); }
       add(W * 0.4, D * 0.35, H + 0.01, W * 0.24, D * 0.42, 0.012, "#A0673C", E); add(W * 0.7, D * 0.4, H + 0.01, W * 0.16, D * 0.3, 0.012, "#57534E", E);
       return;
     }

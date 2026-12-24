@@ -20,7 +20,24 @@ export const isFlowMachine = (key: unknown): key is string => typeof key === "st
 export const machineOf = (s: Pick<FlowStep, "machine" | "kind">): WhCatItem => WH_CAT_BY_KEY[isFlowMachine(s.machine) ? s.machine : KIND_MACHINE[s.kind]];
 export const isEach = (s: Pick<FlowStep, "machine" | "kind">): boolean => EACH.get(machineOf(s).key) ?? false;
 
-const ROW_GAP = 0.7, PER_ROW = 4, MAX_SIZE = 20;
+// ── นั่ง/ยืน · สี ──
+/** นั่งทำเป็นค่าเริ่ม (ที่เหลือยืน) */
+const SIT = new Set(["desk-sewing", "mc-cylinder", "mc-skive", "mc-glue", "desk-qc"]);
+/** ความลึกที่ต้องเผื่อหน้าโต๊ะ (ม.): นั่ง = ถอยเก้าอี้ลุกได้ · ยืน = ตัวคน — seat = ส่วนที่คนนั่งอยู่จริง */
+export const SIT_ZONE = 0.75, STAND_ZONE = 0.5, SEAT_DEPTH = 0.55;
+export const isSit = (s: Pick<FlowStep, "machine" | "kind" | "sit">): boolean => s.sit ?? SIT.has(machineOf(s).key);
+export type FlowColors = { top?: string; body?: string; chair?: string };
+export const CHAIR_COLOR = "#5B6B8C", BODY_COLOR = "#F2F0EA";
+/** ส่วนที่เปลี่ยนสีได้ของเครื่องแบบนี้ */
+export const COLOR_PARTS: Record<string, ("top" | "body")[]> = { "desk-sewing": ["top", "body"], "mc-cylinder": ["top", "body"], "mc-skive": ["top", "body"], "mc-press": ["body"], "mc-eyelet": ["body"] };
+export const colorParts = (key: string): ("top" | "body")[] => COLOR_PARTS[key] ?? ["top"];
+export function cleanColors(v: unknown): FlowColors | null {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>, out: FlowColors = {};
+  for (const k of ["top", "body", "chair"] as const) if (typeof o[k] === "string" && /^#[0-9a-f]{6}$/i.test(o[k] as string)) out[k] = (o[k] as string).toLowerCase();
+  return Object.keys(out).length ? out : null;
+}
+
+const ROW_GAP = 0.8, PER_ROW = 4, MAX_SIZE = 20;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 type Size = { width: number; depth: number };
 const grid = (n: number) => { const rows = Math.max(1, Math.ceil(n / PER_ROW)); return { rows, cols: Math.ceil(n / rows) }; };
@@ -46,14 +63,15 @@ export type StationSeat = { x: number; y: number; face: 1 | -1 };
 export type Station = { machine: WhCatItem; each: boolean; W: number; D: number; units: StationRect[]; seats: StationSeat[] };
 const MAX_SEATS = 24;
 /** แบ่งกรอบจุดงานเป็นเครื่อง + ที่ประจำ (พิกัดในกรอบ ก่อนหมุน · คนอยู่ฝั่ง +y) */
-export function stationLayout(s: Pick<FlowStep, "machine" | "kind" | "width" | "depth" | "workers">, rot: number): Station {
+export function stationLayout(s: Pick<FlowStep, "machine" | "kind" | "width" | "depth" | "workers" | "sit">, rot: number): Station {
+  const near = isSit(s) ? 0.34 : 0.28;   // ระยะจากขอบโต๊ะถึงกลางตัวคน
   const m = machineOf(s), each = isEach(s), odd = rot % 2 === 1, W = odd ? s.depth : s.width, D = odd ? s.width : s.depth;
   const n = Math.min(MAX_SEATS, Math.max(1, s.workers)), units: StationRect[] = [], seats: StationSeat[] = [];
   if (!each) {
     units.push({ x: 0, y: 0, w: W, d: D });
     const cap = Math.max(1, Math.floor(W / 0.55)), front = Math.min(n, cap), back = Math.min(n - front, cap), rest = n - front - back;
-    for (let i = 0; i < front; i++) seats.push({ x: (W * (i + 0.5)) / front, y: D + 0.3, face: -1 });
-    for (let i = 0; i < back; i++) seats.push({ x: (W * (i + 0.5)) / back, y: -0.3, face: 1 });
+    for (let i = 0; i < front; i++) seats.push({ x: (W * (i + 0.5)) / front, y: D + near, face: -1 });
+    for (let i = 0; i < back; i++) seats.push({ x: (W * (i + 0.5)) / back, y: -near, face: 1 });
     for (let i = 0; i < rest; i++) seats.push({ x: (W * (i + 0.5)) / rest, y: D + 0.85, face: -1 });
     return { machine: m, each, W, D, units, seats };
   }
@@ -62,7 +80,7 @@ export function stationLayout(s: Pick<FlowStep, "machine" | "kind" | "width" | "
   const rows = Math.max(Math.ceil(count / perRow), Math.min(maxRows, Math.ceil(count / PER_ROW))), cols = Math.ceil(count / rows), cw = W / cols, pitch = (D + ROW_GAP) / rows, ch = pitch - ROW_GAP;
   // ยังไม่ได้เลือกเครื่องเอง = ไม่ยืดเกินขนาดจริง
   const free = !isFlowMachine(s.machine), w = free ? Math.min(cw, m.w * 1.15) : cw, d = free ? Math.min(ch, m.d * 1.15) : ch;
-  for (let i = 0; i < count; i++) { const r = Math.floor(i / cols), x = cw * (i % cols) + (cw - w) / 2, y = pitch * r + (ch - d) / 2; units.push({ x, y, w, d }); seats.push({ x: x + w / 2, y: y + d + 0.28, face: -1 }); }
+  for (let i = 0; i < count; i++) { const r = Math.floor(i / cols), x = cw * (i % cols) + (cw - w) / 2, y = pitch * r + (ch - d) / 2; units.push({ x, y, w, d }); seats.push({ x: x + w / 2, y: y + d + near, face: -1 }); }
   const rest = n - count; for (let i = 0; i < rest; i++) seats.push({ x: (W * (i + 0.5)) / rest, y: D + 0.85, face: -1 });
   return { machine: m, each, W, D, units, seats };
 }
@@ -70,6 +88,14 @@ export function stationLayout(s: Pick<FlowStep, "machine" | "kind" | "width" | "
 export const stationPoint = (W: number, D: number, rot: number, x: number, y: number) => rot === 1 ? { x: D - y, y: x } : rot === 2 ? { x: W - x, y: D - y } : rot === 3 ? { x: y, y: W - x } : { x, y };
 /** ทิศในกรอบ (0, dy) → ทิศบนผัง */
 export const stationDir = (rot: number, dy: number) => rot === 1 ? { x: -dy, y: 0 } : rot === 2 ? { x: 0, y: -dy } : rot === 3 ? { x: dy, y: 0 } : { x: 0, y: dy };
+
+/** แถบพื้นหน้าโต๊ะบนผัง: zone = ที่เผื่อถอยเก้าอี้/ยืน · seat = เฉพาะที่มีเก้าอี้ตั้งอยู่ */
+export function seatRects(s: FlowStep, floor: { width: number; depth: number } | null | undefined, what: "zone" | "seat"): { pos_x: number; pos_y: number; width: number; depth: number }[] {
+  const sit = isSit(s); if (what === "seat" && !sit) return [];
+  const rot = stepRot(s, floor), st = stationLayout(s, rot), d = what === "seat" ? SEAT_DEPTH : sit ? SIT_ZONE : STAND_ZONE;
+  const strip = (y: number) => { const a = stationPoint(st.W, st.D, rot, 0, y), b = stationPoint(st.W, st.D, rot, st.W, y + d); return { pos_x: s.pos_x + Math.min(a.x, b.x), pos_y: s.pos_y + Math.min(a.y, b.y), width: Math.abs(a.x - b.x), depth: Math.abs(a.y - b.y) }; };
+  return [strip(st.D), ...(st.seats.some((q) => q.face === 1) ? [strip(-d)] : [])];
+}
 
 /** จำนวนคนเปลี่ยน → ขนาดกรอบใหม่ (คงขนาดต่อเครื่องที่ยืดไว้) · null = ไม่ต้องเปลี่ยน */
 export function sizeForWorkers(s: FlowStep, workers: number, rot: number): Size | null {

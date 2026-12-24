@@ -5,6 +5,7 @@
  *   ภาพ 3D เต็มกว้าง → แถบขั้นตอน → แผงแก้ขั้นที่เลือก · 1 แบบกระเป๋า = 1 เส้นทาง
  *   แก้แล้วยังไม่ลงจริงจนกดบันทึก (ย้อน/ทำซ้ำได้) · "ลองเป็นร่าง" = ผังจริงไม่เปลี่ยนจนกด "ใช้ร่างนี้"
  *   รอบ 2: เมนูคลิกขวา (มือถือแตะค้าง) · เครื่องจริง · พนักงานประจำขั้น · คน 2D/3D/ซ่อน · ยืดขนาด · ผูกกับโต๊ะในผังจริง
+ *   รอบ 3: กระดานโฟลว์แยก/รวมทาง (./flow-board) · กดคน/ที่ว่างในภาพ = เลือกคน · เก้าอี้+ที่ถอย · สีแยกส่วน · แผงแก้อยู่ข้างภาพ (มือถือใต้ภาพ)
  *   ตัวคำนวณ = lib/warehouse-flow + lib/warehouse-flow-station · ภาพ = ./flow-model · ข้อมูล = /api/inventory/layout/flows
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -27,15 +28,19 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { useUserPref } from "@/lib/use-user-pref";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { itemDisplayName } from "@/lib/warehouse-library";
-import { assignPeople, linkable, machineOf, naturalSize, resolveSteps, sizeForWorkers, stepRot } from "@/lib/warehouse-flow-station";
+import { assignPeople, isSit, linkable, machineOf, naturalSize, resolveSteps, sizeForWorkers, stepRot } from "@/lib/warehouse-flow-station";
 import { MachinePicker, MachineThumb } from "./machine-picker";
 import { PeopleField } from "./people-field";
+import { FlowBoardView, type InsertAt } from "./flow-board";
+import { LookField } from "./look-field";
+import { SeatPersonPicker } from "@/components/seat-map";
+import { connect, disconnect, dropStep, insertStep, linksOf, nextOf, prevOf, swapSteps } from "@/lib/warehouse-flow-graph";
 import type { WhLayoutTree, WhStockZone } from "@/lib/warehouse-layout";
 import {
   arrangeSteps, buildingOf, cleanSteps, floorsOf, flowCapacity, flowRoute, freeSpot, starterSteps, stepCenter, stepFits, stepLoad, stepRate,
-  FLOW_KINDS, MAX_STEPS, newStep, withSpot, type FlowKind, type FlowResponse, type FlowStep, type WhFlow,
+  seatClashes, FLOW_KINDS, MAX_STEPS, newStep, withSpot, type FlowKind, type FlowResponse, type FlowStep, type WhFlow,
 } from "@/lib/warehouse-flow";
-import { FLOW_PICK, TONE, flowStageModel, fmtRate, type PeopleLook } from "./flow-model";
+import { flowStageModel, parsePick, fmtRate, type PeopleLook } from "./flow-model";
 
 type Buf = { id: string; name: string; name_en: string; steps: FlowStep[] };
 const toBuf = (f: WhFlow): Buf => ({ id: f.id, name: f.name, name_en: f.name_en, steps: f.steps });
@@ -48,7 +53,9 @@ async function call<T>(url: string, body?: unknown): Promise<T> {
   return j as T;
 }
 const btn = "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40";
-const TONE_CARD = { bad: "border-red-300 bg-red-50", warn: "border-amber-300 bg-amber-50", ok: "border-slate-200 bg-white", none: "border-dashed border-slate-300 bg-white" } as const;
+
+/** สำเนาเส้นทาง: เลขขั้นใหม่ทั้งชุด (เส้นที่ต่อกันชี้ไปเลขใหม่ตาม) */
+const copySteps = (list: FlowStep[]): FlowStep[] => { const m = new Map(list.map((s) => [s.id, crypto.randomUUID() as string])); return cleanSteps(list.map((s) => ({ ...s, id: m.get(s.id)!, next: s.next?.map((x) => m.get(x)!) ?? null }))); };
 
 export type FlowGuard = { current: (() => Promise<boolean>) | null };
 
@@ -72,6 +79,9 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   const [names, setNames] = useUserPref<boolean>("wh_flow_names", true, (v) => (typeof v === "boolean" ? v : null));
   const [resizing, setResizing] = useState(false);
   const [machineFor, setMachineFor] = useState<string | null>(null);
+  /** ที่นั่งที่กำลังเลือกคน (ขั้น + ที่นั่งที่ k) */
+  const [seatFor, setSeatFor] = useState<{ step: string; seat: number } | null>(null);
+  const [tab, setTab] = useState<"people" | "look" | "detail">("people");
   const ctx = useContextMenu(), panel = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [nameForm, setNameForm] = useState<{ mode: "new" | "rename"; name: string; name_en: string; from: "starter" | "copy" | "blank" } | null>(null);
@@ -144,8 +154,9 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   const baseSteps = useMemo(() => (baseFlow ? resolveSteps(tree, baseFlow.steps) : null), [tree, baseFlow]);
   const oldRoute = useMemo(() => (baseSteps ? flowRoute(tree, baseSteps) : null), [tree, baseSteps]);
   const oldCap = useMemo(() => (baseSteps ? flowCapacity(baseSteps) : null), [baseSteps]);
-  const model = useMemo(() => flowStageModel({ tree, siteId, view, steps, capacity: cap, loads, route, oldRoute: compare ? oldRoute : null, oldSteps: compare ? baseSteps : null, people, look, names, selected: selId, run, editable: canEdit, stockZones, zoneColors, flags: view3d.modelFlags }),
-    [tree, siteId, view, steps, cap, loads, route, compare, oldRoute, baseSteps, people, look, names, selId, run, canEdit, stockZones, zoneColors, view3d.modelFlags.fullWalls, view3d.modelFlags.solidWalls, view3d.modelFlags.tinyWalls, view3d.modelFlags.hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
+  const clash = useMemo(() => seatClashes(tree, steps), [tree, steps]);
+  const model = useMemo(() => flowStageModel({ tree, clash, siteId, view, steps, capacity: cap, loads, route, oldRoute: compare ? oldRoute : null, oldSteps: compare ? baseSteps : null, people, look, names, selected: selId, run, editable: canEdit, stockZones, zoneColors, flags: view3d.modelFlags }),
+    [tree, clash, siteId, view, steps, cap, loads, route, compare, oldRoute, baseSteps, people, look, names, selId, run, canEdit, stockZones, zoneColors, view3d.modelFlags.fullWalls, view3d.modelFlags.solidWalls, view3d.modelFlags.tinyWalls, view3d.modelFlags.hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
   const siteFloors = useMemo(() => tree.buildings.filter((b) => b.site_id === siteId).sort((a, b) => a.sort - b.sort).flatMap((b) => floorsOf(tree, b.id).map((f) => ({ id: f.id, label: `${b.name} · ${t("ชั้น", "Floor")} ${f.name}` }))), [tree, siteId, t]);
   const nameOf = (s: FlowStep) => t(s.name, s.name_en || s.name);
   const byId = (id: string) => steps.find((s) => s.id === id);
@@ -154,17 +165,20 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   // ── คำสั่ง ──
   const pickStep = (id: string | null) => { setSelId(id); const s = id ? byId(id) : null; if (s && view !== "all" && s.floor_id !== view && buildingOf(tree, s.floor_id)) setView(s.floor_id); };
   const switchTo = async (id: string) => { if (id === openId || !(await mayLeave())) return; show(flows.find((f) => f.id === id) ?? null); };
-  const addStep = (p?: { floor: string; x: number; y: number }) => {
+  /** เปลี่ยนลำดับงาน + บอกระยะเดินก่อน → หลัง */
+  const changeFlow = (next: FlowStep[], msg: string) => { const r = flowRoute(tree, resolveSteps(tree, next)); changeUndo(next, `${msg} · ${t("เดิน", "walk")} ${route.meters.toFixed(0)} → ${r.meters.toFixed(0)} ${t("ม.", "m")}`); };
+  const swap = (a: string, b: string) => { const A = byId(a), B = byId(b); if (A && B) changeFlow(swapSteps(steps, a, b), t(`สลับ “${A.name}” กับ “${B.name}” แล้ว`, `Swapped “${nameOf(A)}” and “${nameOf(B)}”`)); };
+  const join = (a: string, b: string) => { const next = connect(steps, a, b); if (!next) { toast.info(t("ต่อเส้นนี้ไม่ได้ เพราะต่ออยู่แล้วหรืองานจะวนกลับ", "Can't connect: already connected, or the work would loop back.")); return; } changeFlow(next, t("ต่อเส้นแล้ว", "Connected")); };
+  const addStep = (p?: { floor: string; x: number; y: number }, into?: InsertAt) => {
     if (!buf) return;
     if (steps.length >= MAX_STEPS) { toast.warning(t(`ใส่ได้ไม่เกิน ${MAX_STEPS} ขั้น`, `Up to ${MAX_STEPS} steps`)); return; }
-    const at = sel ?? steps[steps.length - 1], fid = p ? p.floor : view !== "all" ? view : at && buildingOf(tree, at.floor_id) ? at.floor_id : siteFloors[0]?.id; if (!fid) return;
+    const ref = into ? byId("after" in into ? into.after : "beside" in into ? into.beside : into.between.from) : null, at = ref ?? sel ?? steps[steps.length - 1], fid = p ? p.floor : view !== "all" ? view : at && buildingOf(tree, at.floor_id) ? at.floor_id : siteFloors[0]?.id; if (!fid) return;
     const s: FlowStep = { ...newStep(crypto.randomUUID(), fid, "other"), name: t("ขั้นใหม่", "New step"), name_en: "" };
     const spot = freeSpot(tree, steps, s, p ?? (at?.floor_id === fid ? stepCenter(at) : undefined));
     if (!spot) { toast.warning(t("ชั้นนี้ไม่มีที่ว่างพอสำหรับจุดงานใหม่", "No free space for a new step on this floor")); return; }
-    const i = sel ? selIdx + 1 : steps.length; setSteps([...steps.slice(0, i), withSpot(s, spot), ...steps.slice(i)]); setSelId(s.id);
+    setSteps(insertStep(steps, withSpot(s, spot), into ?? (at ? { after: at.id } : null))); setSelId(s.id); setTab("detail");
   };
-  const removeStep = (s: FlowStep) => { changeUndo(steps.filter((x) => x.id !== s.id), t(`ลบขั้น “${s.name}” แล้ว`, `Removed “${nameOf(s)}”`)); setSelId(null); };
-  const moveStep = (d: number) => { if (!sel) return; const l = steps.filter((x) => x !== sel); l.splice(selIdx + d, 0, sel); setSteps(l); };
+  const removeStep = (s: FlowStep) => { changeUndo(dropStep(steps, s.id), t(`ลบขั้น “${s.name}” แล้ว`, `Removed “${nameOf(s)}”`)); setSelId(null); };
   /** ย้ายชั้น/เปลี่ยนขนาด: ถ้าที่เดิมวางไม่ได้ หาที่ว่างใกล้สุดให้ */
   const refit = (s: FlowStep, p: Partial<FlowStep>) => {
     const n = { ...s, ...p }; if (stepFits(tree, steps, n)) { patch(s.id, p); return; }
@@ -176,7 +190,7 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   const rotate = (s: FlowStep) => { if (!s.item_id) refit(s, { width: s.depth, depth: s.width, rot: (rotOf(s) + 1) % 4 }); };
   const moveTo = (s: FlowStep, fid: string) => {
     if (fid === s.floor_id) return;
-    const n = { ...s, floor_id: fid, item_id: null }, near = steps[steps.indexOf(s) - 1], c = near?.floor_id === fid ? stepCenter(near) : undefined;
+    const n = { ...s, floor_id: fid, item_id: null }, near = byId(prevOf(steps, s.id)[0] ?? ""), c = near?.floor_id === fid ? stepCenter(near) : undefined;
     const spot = freeSpot(tree, steps, n, c); if (!spot) { toast.warning(t("ชั้นนั้นไม่มีที่ว่างพอ", "Not enough free space on that floor")); return; }
     changeUndo(steps.map((x) => (x.id === s.id ? withSpot(n, spot) : x)), t(`ย้าย “${s.name}” ไป ${siteFloors.find((f) => f.id === fid)?.label ?? ""} แล้ว`, `Moved “${nameOf(s)}” to ${siteFloors.find((f) => f.id === fid)?.label ?? ""}`), () => setView(view));
     setSelId(s.id); if (view !== "all") setView(fid);
@@ -198,6 +212,14 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
     const r = assignPeople(steps, s.id, ids); setSteps(fitWorkers(r.steps, s.id, s));
     if (r.moved.length) toast.info(t(`ย้าย ${r.moved.map((x) => people.get(x)?.nickname || people.get(x)?.name || "").join(", ")} มาขั้นนี้แล้ว`, `Moved ${r.moved.length} here from another step`));
   };
+  /** เลือกคนให้ที่นั่งที่ k (null = เอาออก) */
+  const setSeat = (s: FlowStep, k: number, id: string | null) => {
+    const ids = [...s.employee_ids]; if (id && ids.includes(id)) return;
+    if (id) ids[Math.min(k, ids.length)] = id; else ids.splice(k, 1);
+    setPeople(s, ids);
+  };
+  const seatStep = seatFor ? byId(seatFor.step) ?? null : null, seatPerson = seatStep && seatFor ? people.get(seatStep.employee_ids[seatFor.seat] ?? "") ?? null : null;
+  const spreadColors = (s: FlowStep, ids: string[]) => changeUndo(steps.map((x) => (ids.includes(x.id) ? { ...x, colors: s.colors } : x)), t(`ใช้สีนี้กับอีก ${ids.length} ขั้นแล้ว`, `Applied these colours to ${ids.length} more steps`));
   const addDept = (s: FlowStep) => {
     if (!s.department_ids.length) { toast.info(t("เลือกแผนกของขั้นนี้ก่อน", "Pick this step's department first")); setSelId(s.id); return; }
     const all = [...people.values()].filter((p) => p.department_id && s.department_ids.includes(p.department_id)), busy = all.filter((p) => steps.some((x) => x.id !== s.id && x.employee_ids.includes(p.id)));
@@ -216,13 +238,15 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
     if (steps.length >= MAX_STEPS) { toast.warning(t(`ใส่ได้ไม่เกิน ${MAX_STEPS} ขั้น`, `Up to ${MAX_STEPS} steps`)); return; }
     const n: FlowStep = { ...s, id: crypto.randomUUID(), name: `${s.name} 2`.slice(0, 60), name_en: s.name_en ? `${s.name_en} 2`.slice(0, 60) : "", employee_ids: [], item_id: null, locked: false }, spot = freeSpot(tree, steps, n, stepCenter(s));
     if (!spot) { toast.warning(t("ไม่มีที่ว่างพอ", "Not enough free space")); return; }
-    const i = steps.indexOf(s) + 1; setSteps([...steps.slice(0, i), withSpot(n, spot), ...steps.slice(i)]); setSelId(n.id);
+    setSteps(insertStep(steps, withSpot(n, spot), { after: s.id })); setSelId(n.id);
   };
   const startResize = (s: FlowStep) => { setSelId(s.id); if (view !== s.floor_id) setView(s.floor_id); setResizing(true); };
-  const stepMenu = (s: FlowStep): ContextMenuItem[] => {
+  const stepMenu = (s: FlowStep, seat: number | null = null): ContextMenuItem[] => {
     const links = linkOptions(s).slice(0, 12), it = !!s.item_id;
     return [
-      { key: "edit", label: t("แก้รายละเอียดขั้นนี้", "Edit this step"), icon: "i:edit", onSelect: () => { setSelId(s.id); setTimeout(() => panel.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); } },
+      { key: "edit", label: t("แก้รายละเอียดขั้นนี้", "Edit this step"), icon: "i:edit", onSelect: () => { setSelId(s.id); setTab("detail"); setTimeout(() => panel.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60); } },
+      { key: "person", label: t("เลือกคนนั่งตรงนี้", "Choose who works here"), icon: "i:user", onSelect: () => { setSelId(s.id); setSeatFor({ step: s.id, seat: Math.min(seat ?? s.employee_ids.length, s.workers) }); } },
+      { type: "toggle", key: "sit", label: t("นั่งทำ (มีเก้าอี้)", "Seated (with chair)"), icon: "i:armchair", on: isSit(s), onSelect: () => patch(s.id, { sit: !isSit(s) }) },
       { type: "submenu", key: "move", label: t("ย้ายไปตึก / ชั้น", "Move to building / floor"), icon: "i:building", items: siteFloors.map((f) => ({ type: "radio" as const, key: f.id, label: f.label, checked: f.id === s.floor_id, onSelect: () => moveTo(s, f.id) })) },
       { key: "machine", label: t("เปลี่ยนเครื่อง / โต๊ะ", "Change machine / table"), icon: "i:needle-thread", hint: t(machineOf(s).th, machineOf(s).en), onSelect: () => { setSelId(s.id); setMachineFor(s.id); } },
       { key: "size", label: t("ยืดขนาดด้วยเมาส์", "Resize by dragging"), icon: "i:dimensions", disabled: it, onSelect: () => startResize(s) },
@@ -237,8 +261,8 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
     ];
   };
   const openMenu = (pick: string | null, clientX: number, clientY: number, at: { x: number; y: number } | null, reset: () => void) => {
-    const s = pick?.startsWith(FLOW_PICK) ? byId(pick.slice(FLOW_PICK.length)) : null, cam: ContextMenuItem = { key: "cam", label: t("จัดมุมกล้องใหม่", "Reset camera"), icon: "i:maximize", onSelect: reset };
-    if (s && canEdit) { setSelId(s.id); ctx.open({ clientX, clientY }, stepMenu(s), { title: `${steps.indexOf(s) + 1}. ${nameOf(s)}` }); return; }
+    const hit = parsePick(pick), s = hit ? byId(hit.step) : null, cam: ContextMenuItem = { key: "cam", label: t("จัดมุมกล้องใหม่", "Reset camera"), icon: "i:maximize", onSelect: reset };
+    if (s && canEdit) { setSelId(s.id); ctx.open({ clientX, clientY }, stepMenu(s, hit?.seat ?? null), { title: `${steps.indexOf(s) + 1}. ${nameOf(s)}` }); return; }
     ctx.open({ clientX, clientY }, [...(canEdit && view !== "all" && at ? [{ key: "add", label: t("เพิ่มขั้นตรงนี้", "Add a step here"), icon: "i:plus", onSelect: () => addStep({ floor: view, ...at }) } as ContextMenuItem] : []), cam]);
   };
   const autoArrange = () => {
@@ -281,7 +305,7 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
     const v = nameForm; if (!v || !v.name.trim()) return;
     if (v.mode === "rename") { if (buf) change({ ...buf, name: v.name.trim(), name_en: v.name_en.trim() }); setNameForm(null); return; }
     const fid = view !== "all" ? view : siteFloors[0]?.id; if (!fid) { toast.warning(t("สาขานี้ยังไม่มีชั้น สร้างในโหมดจัดผังก่อน", "This site has no floors yet. Add one in layout mode first.")); return; }
-    const list = v.from === "starter" ? starterSteps(tree, fid, () => crypto.randomUUID()) : v.from === "copy" ? cleanSteps((live?.steps ?? []).map((s) => ({ ...s, id: crypto.randomUUID() }))) : [];
+    const list = v.from === "starter" ? starterSteps(tree, fid, () => crypto.randomUUID()) : v.from === "copy" ? copySteps(live?.steps ?? []) : [];
     try {
       const { flow } = await call<{ flow: WhFlow }>(API, { action: "save", flow: { id: crypto.randomUUID(), site_id: siteId, name: v.name, name_en: v.name_en, steps: list } });
       put(flow); show(flow); viewFor(flow); setNameForm(null); toast.success(t("สร้างเส้นทางแล้ว", "Workflow created"));
@@ -303,6 +327,11 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   if (legNames("blocked")) tips.push({ tone: "warn", text: t(`ช่วง ${legNames("blocked")} ทางเดินถูกขวาง ระยะที่เห็นเป็นเส้นตรงโดยประมาณ`, `Path ${legNames("blocked")} is blocked. The distance shown is a straight-line estimate.`) });
   if (legNames("no_stairs")) tips.push({ tone: "warn", text: t(`ช่วง ${legNames("no_stairs")} ข้ามชั้นแต่ผังยังไม่มีบันไดหรือลิฟต์`, `Path ${legNames("no_stairs")} changes floors but the plan has no stairs or lift.`) });
   if (legNames("no_exit")) tips.push({ tone: "warn", text: t(`ช่วง ${legNames("no_exit")} ข้ามตึกแต่ผังยังไม่มีประตูออก`, `Path ${legNames("no_exit")} changes buildings but the plan has no exit door.`) });
+  const loose = steps.length > 1 ? steps.filter((s) => !prevOf(steps, s.id).length && !nextOf(steps, s.id).length) : [];
+  if (loose.length) tips.push({ tone: "warn", onClick: () => pickStep(loose[0].id), text: t(`“${loose[0].name}” ยังไม่ต่อกับขั้นไหน ต่อเส้นที่กระดานลำดับงาน`, `“${nameOf(loose[0])}” is not connected. Join it on the order board.`) });
+  const HIT = { edge: ["ขอบตึก", "the building edge"], wall: ["ผนัง/บันได", "a wall or stairs"], item: ["ของในผัง", "an item in the layout"], step: ["จุดงานข้าง ๆ", "a nearby step"] } as const, tight = steps.filter((s) => clash[s.id]);
+  for (const s of tight.slice(0, 3)) tips.push({ tone: "warn", onClick: () => pickStep(s.id), text: isSit(s) ? t(`“${s.name}” ถอยเก้าอี้แล้วชน${clash[s.id].map((k) => HIT[k][0]).join(" และ")}`, `“${nameOf(s)}”: the chair hits ${clash[s.id].map((k) => HIT[k][1]).join(" and ")}`) : t(`“${s.name}” ที่ยืนชน${clash[s.id].map((k) => HIT[k][0]).join(" และ")}`, `“${nameOf(s)}”: standing room hits ${clash[s.id].map((k) => HIT[k][1]).join(" and ")}`) });
+  if (tight.length > 3) tips.push({ tone: "warn", text: t(`อีก ${tight.length - 3} ขั้นที่คนแคบแบบเดียวกัน (พื้นแดงในภาพ)`, `${tight.length - 3} more steps are just as tight (red floor in the view)`) });
   if (route.busy.length) tips.push({ tone: "warn", text: t("พื้นสีส้มคือทางเดินที่มี 3 ช่วงขึ้นไปใช้ร่วมกัน เสี่ยงติดขัด", "Orange floor marks aisles shared by 3 or more paths, where people may get stuck.") });
 
   const linkedName = (s: FlowStep) => { const x = tree.items?.find((v) => v.id === s.item_id); return x ? x.label || itemDisplayName(x, t) : ""; };
@@ -372,7 +401,7 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
             {kpi(t("คอขวด", "Bottleneck"), slow.length ? slow.map(nameOf).join(", ") : "—", "", null, slow.length > 0)}
           </div>
 
-          <div className="order-1 md:order-none"><FullscreenStage fs={fs} className="">
+          <div className="order-1 grid gap-3 md:order-none lg:grid-cols-[minmax(0,1fr)_340px]"><FullscreenStage fs={fs} className="">
             <div className={`flex flex-col gap-2 ${fs.on ? "min-h-0 flex-1" : ""}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <Choice use="one" options={[{ key: "all", label: "รวมทุกชั้น", label_en: "All floors" }, ...siteFloors.map((f) => ({ key: f.id, label: f.label, count: steps.filter((s) => s.floor_id === f.id).length || null }))]} value={view} onChange={setView} collapseAtMobile={2} />
@@ -384,63 +413,27 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
                 {canEdit && <button type="button" className={btn} disabled={busy || steps.length < 2} onClick={autoArrange}><Icon name="wand" />{busy ? t("กำลังจัด…", "Working…") : t("ช่วยจัดผังให้", "Arrange for me")}</button>}
                 <button type="button" className={btn} aria-pressed={run} onClick={() => setRun(!run)}><Icon value={run ? "i:player-pause" : "i:player-play"} />{run ? t("หยุด", "Pause") : t("เล่น", "Play")}</button>
               </div>
-              <Warehouse3D model={model} onPick={(p) => pickStep(p?.startsWith(FLOW_PICK) ? p.slice(FLOW_PICK.length) : null)}
-                canPlace={(id, x, y) => { const s = byId(id.slice(FLOW_PICK.length)); return !!s && stepFits(tree, steps, { ...s, pos_x: x, pos_y: y }); }}
-                onDragEnd={(id, x, y) => { const s = id.slice(FLOW_PICK.length); patch(s, { pos_x: Math.round(x * 100) / 100, pos_y: Math.round(y * 100) / 100 }); setSelId(s); }}
+              <Warehouse3D model={model} onPick={(p) => { const h = parsePick(p); pickStep(h?.step ?? null); if (h?.seat != null && canEdit && !resizing) setSeatFor({ step: h.step, seat: h.seat }); }}
+                canPlace={(id, x, y) => { const s = byId(parsePick(id)?.step ?? ""); return !!s && stepFits(tree, steps, { ...s, pos_x: x, pos_y: y }); }}
+                onDragEnd={(id, x, y) => { const s = parsePick(id)?.step; if (!s) return; patch(s, { pos_x: Math.round(x * 100) / 100, pos_y: Math.round(y * 100) / 100 }); setSelId(s); }}
                 tool={resizing && canEdit ? "resize" : "select"} onContext={(p, x, y, at, cam) => openMenu(p, x, y, at, cam.reset)}
-                canResize={(id, r) => { const s = byId(id.slice(FLOW_PICK.length)); return !!s && stepFits(tree, steps, { ...s, pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d }); }}
-                onResize={(id, r) => { const s = byId(id.slice(FLOW_PICK.length)); if (s) patch(s.id, { pos_x: r.x, pos_y: r.y, width: Math.min(20, r.w), depth: Math.min(20, r.d), rot: rotOf(s), machine: machineOf(s).key }); }}
-                onRotate={(id) => { const s = byId(id.slice(FLOW_PICK.length)); if (s) rotate(s); }}
+                canResize={(id, r) => { const s = byId(parsePick(id)?.step ?? ""); return !!s && stepFits(tree, steps, { ...s, pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d }); }}
+                onResize={(id, r) => { const s = byId(parsePick(id)?.step ?? ""); if (s) patch(s.id, { pos_x: r.x, pos_y: r.y, width: Math.min(20, r.w), depth: Math.min(20, r.d), rot: rotOf(s), machine: machineOf(s).key }); }}
+                onRotate={(id) => { const s = byId(parsePick(id)?.step ?? ""); if (s) rotate(s); }}
                 corner={<Wh3dViewBar view={view3d} fs={fs} walls={!phone} />} className={fs.on ? "min-h-0 flex-1" : "h-[52vh] min-h-[320px] lg:h-[62vh]"}>
                 {pickedView === 0 && <div className="rounded-lg bg-white/95 px-3 py-1.5 text-xs text-slate-600 shadow-sm">{t("ชั้นนี้ยังไม่มีขั้นตอน", "No steps on this floor")}</div>}
               </Warehouse3D>
             </div>
-          </FullscreenStage></div>
-          <p className="order-4 text-xs md:order-none text-slate-500">{canEdit ? (view === "all" ? t("ภาพรวมดูอย่างเดียว เลือกชั้นก่อนถ้าจะลากย้ายจุดงาน", "Overview is view-only. Pick a floor to move steps.") : t("ลากเพื่อย้าย คลิกขวาที่จุดงาน (มือถือแตะค้าง) เพื่อย้ายตึก เปลี่ยนเครื่อง ปรับขนาด เส้นทางคิดใหม่ให้ทันที อ้อมผนังและลอดประตูตามผังจริง", "Drag a step to move it. Right-click (long-press on a phone) to change floor, machine or size. Paths re-route around walls and through doors.")) : ""} {t("กล่องลัง = งานค้างจริงจากใบจ่ายงาน (1 กล่อง ≈ 50 ใบ) เวลาเดินเป็นค่าประมาณ", "Boxes are real pending work orders (1 box ≈ 50 pcs). Walking time is an estimate.")}</p>
-
-          {tips.length > 0 && (
-            <ul className="order-5 space-y-1.5 md:order-none">
-              {tips.map((x, i) => {
-                const cls = `flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left text-sm ${x.tone === "bad" ? "bg-red-50 text-red-800" : x.tone === "warn" ? "bg-amber-50 text-amber-900" : "bg-blue-50 text-blue-800"}`;
-                const inner = <><Icon value={x.tone === "info" ? "i:clock" : "i:alert-triangle"} className="mt-0.5 shrink-0" /><span>{x.text}</span></>;
-                return <li key={i}>{x.onClick ? <button type="button" className={cls} onClick={x.onClick}>{inner}</button> : <div className={cls}>{inner}</div>}</li>;
-              })}
-            </ul>
-          )}
-
-          {/* แถบขั้นตอน */}
-          <div className="order-6 grid grid-cols-2 gap-2 md:order-none sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-            {steps.map((s, i) => {
-              const tone = cap.tone[s.id] ?? "none", r = stepRate(s), l = stepLoad(s, loads);
-              return (
-                <button key={s.id} type="button" onClick={() => pickStep(selId === s.id ? null : s.id)} aria-pressed={selId === s.id}
-                  className={`min-w-0 rounded-xl border p-2.5 text-left ${TONE_CARD[tone]} ${selId === s.id ? "ring-2 ring-blue-500" : ""}`}>
-                  <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] text-white" style={{ background: TONE[tone] }}>{i + 1}</span>
-                    <span className="truncate">{nameOf(s)}</span>{s.locked && <Icon name="lock" className="ml-auto shrink-0 text-slate-400" />}
-                  </div>
-                  <div className="mt-1 text-xs text-slate-600">{r == null ? t("ยังไม่ใส่นาที", "No minutes yet") : `${fmtRate(r)} ${t("ใบ/ชม.", "pcs/h")}`} · {s.workers} {t("คน", s.workers === 1 ? "person" : "people")}</div>
-                  {l && <div className="text-xs text-slate-600">{t("ค้าง", "Pending")} {n0(l.pieces)} {t("ใบ", "pcs")}{l.hours != null && l.pieces > 0 ? ` · ~${l.hours < 10 ? l.hours.toFixed(1) : n0(l.hours)} ${t("ชม.", "h")}` : ""}</div>}
-                  {tone === "bad" && <div className="text-xs font-medium text-red-700">{t("คอขวด", "Bottleneck")}</div>}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* แก้ขั้นที่เลือก */}
-          {sel && (
-            <section ref={panel} className="order-7 scroll-mt-20 rounded-xl md:order-none border border-slate-200 bg-white p-3 sm:p-4" aria-label={t("แก้ขั้นที่เลือก", "Edit step")}>
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <h2 className="mr-auto flex items-center gap-2 text-sm font-semibold text-slate-800"><Icon value={FLOW_KINDS[sel.kind].icon} />{t("ขั้นที่", "Step")} {selIdx + 1} · {nameOf(sel)}</h2>
-                {canEdit && <>
-                  <button type="button" className={btn} disabled={selIdx === 0} onClick={() => moveStep(-1)}><Icon name="chevron-left" />{t("ทำก่อน", "Earlier")}</button>
-                  <button type="button" className={btn} disabled={selIdx === steps.length - 1} onClick={() => moveStep(1)}>{t("ทำทีหลัง", "Later")}<Icon name="chevron-right" /></button>
-                  <button type="button" className={btn} disabled={!!sel.item_id} onClick={() => rotate(sel)}><Icon name="refresh" />{t("หมุน", "Rotate")}</button>
-                  <button type="button" className={btn} onClick={() => removeStep(sel)}><Icon name="trash" />{t("ลบขั้น", "Delete step")}</button>
-                </>}
-              </div>
-              <div className="mb-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-                <div className="flex gap-3 rounded-lg border border-slate-200 p-2">
+          </FullscreenStage>
+          <section ref={panel} className="scroll-mt-20 rounded-xl border border-slate-200 bg-white p-3 lg:max-h-[calc(62vh+3rem)] lg:overflow-y-auto" aria-label={t("แก้ขั้นที่เลือก", "Edit step")}>
+            {!sel ? <p className="py-6 text-center text-sm text-slate-500">{canEdit ? t("กดจุดงานในภาพหรือบนกระดานเพื่อแก้ กดที่ตัวคนหรือจิบิสีเทาเพื่อเลือกว่าใครนั่ง", "Click a step to edit it. Click a person or a grey chibi to choose who works there.") : t("กดจุดงานเพื่อดูรายละเอียด", "Click a step to see its details.")}</p> : (
+              <div className="space-y-3">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Icon value={FLOW_KINDS[sel.kind].icon} /><span className="min-w-0 truncate">{selIdx + 1}. {nameOf(sel)}</span><button type="button" className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-50" aria-label={t("ปิดแผงนี้", "Close panel")} onClick={() => pickStep(null)}><Icon value="i:x" /></button></h2>
+                <Choice use="section" options={[{ key: "people", label: "คน / เครื่อง", label_en: "People / machine" }, { key: "look", label: "เก้าอี้ / สี", label_en: "Chair / colour" }, { key: "detail", label: "รายละเอียด", label_en: "Details" }]} value={tab} onChange={setTab} />
+                {tab === "people" && <>
+                  {field(t("พนักงานประจำขั้น", "People at this step"), <PeopleField step={sel} steps={steps} people={people} departments={data.departments} canEdit={canEdit} onChange={(v) => setPeople(sel, v)} onDept={() => addDept(sel)} />)}
+                  {field(t("จำนวนคน", "People"), <StepInput className="h-9 w-full" value={sel.workers} disabled={!canEdit} min={1} max={100} integer onChange={(v) => setWorkers(sel, v ?? 1)} />)}
+                  <div className="flex gap-3 rounded-lg border border-slate-200 p-2">
                   <MachineThumb machine={machineOf(sel).key} className="h-20 w-24 shrink-0" />
                   <div className="min-w-0 flex-1 text-sm">
                     <div className="font-medium text-slate-800">{sel.item_id ? linkedName(sel) : t(machineOf(sel).th, machineOf(sel).en)}</div>
@@ -452,26 +445,62 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
                     </div>}
                   </div>
                 </div>
-                {field(t("พนักงานประจำขั้น", "People at this step"), <PeopleField step={sel} steps={steps} people={people} departments={data.departments} canEdit={canEdit} onChange={(v) => setPeople(sel, v)} onDept={() => addDept(sel)} />)}
+                </>}
+                {tab === "look" && <LookField step={sel} steps={steps} canEdit={canEdit} onSit={(sit) => patch(sel.id, { sit })} onColors={(colors) => patch(sel.id, { colors })} onSpread={(ids) => spreadColors(sel, ids)} />}
+                {tab === "detail" && (
+                  <div className="grid grid-cols-2 gap-3">
+                    {field(t("ชื่อขั้น", "Step name"), <input key={`n${sel.id}${sel.name}`} className={inp} disabled={!canEdit} maxLength={60} defaultValue={sel.name} onBlur={(e) => { const v = e.target.value.trim(); if (v) patch(sel.id, { name: v }); else e.target.value = sel.name; }} />)}
+                    {field(t("ชื่ออังกฤษ", "English name"), <input key={`e${sel.id}${sel.name_en}`} className={inp} disabled={!canEdit} maxLength={60} defaultValue={sel.name_en} onBlur={(e) => patch(sel.id, { name_en: e.target.value.trim() })} />)}
+                    {field(t("นาทีต่อใบ (1 คนทำ 1 ใบ)", "Minutes per piece (1 person)"), <StepInput className="h-9 w-full" value={sel.minutes} disabled={!canEdit} min={0} step={0.5} placeholder={t("จับเวลาแล้วกรอก", "Time it")} onChange={(v) => patch(sel.id, { minutes: v && v > 0 ? Math.min(1000, v) : null })} />)}
+                    {field(t("ประเภทงาน", "Type"), <SearchableSelect value={sel.kind} disabled={!canEdit} options={(Object.keys(FLOW_KINDS) as FlowKind[]).map((k) => ({ value: k, label: t(FLOW_KINDS[k].label, FLOW_KINDS[k].label_en) }))} onChange={(v) => { if (v) patch(sel.id, { kind: v as FlowKind }); }} />)}
+                    {field(t("อยู่ชั้นไหน", "Floor"), <SearchableSelect value={sel.floor_id} disabled={!canEdit} options={siteFloors.map((f) => ({ value: f.id, label: f.label }))} onChange={(v) => { if (v) moveTo(sel, v); }} />, "col-span-2")}
+                    {field(t("แผนก/โต๊ะที่ทำ (ดึงงานค้าง)", "Department (for pending work)"), <SearchableMultiSelect values={sel.department_ids} disabled={!canEdit} options={data.departments.map((d) => { const l = loads.find((x) => x.department_id === d.id); return { value: d.id, label: t(d.name, d.name_en || d.name), sub: l ? `${t("ค้าง", "Pending")} ${n0(l.pieces)}` : undefined }; })} onChange={(v) => patch(sel.id, { department_ids: v })} />, "col-span-2")}
+                    {field(t("กว้าง × ลึก (เมตร)", "Width × depth (m)"), <div className="flex gap-1.5"><StepInput compact className="h-9 w-full" value={sel.width} disabled={!canEdit || !!sel.item_id} step={0.1} onChange={(v) => { if (v && v >= 0.5 && v <= 20) refit(sel, { width: v, rot: rotOf(sel), machine: machineOf(sel).key }); }} /><StepInput compact className="h-9 w-full" value={sel.depth} disabled={!canEdit || !!sel.item_id} step={0.1} onChange={(v) => { if (v && v >= 0.5 && v <= 20) refit(sel, { depth: v, rot: rotOf(sel), machine: machineOf(sel).key }); }} /></div>, "col-span-2")}
+                    {field(t("ผูกกับโต๊ะ/เครื่องที่วางในผังจริง", "Link to a table / machine in the layout"), <SearchableSelect value={sel.item_id ?? ""} disabled={!canEdit} placeholder={linkOptions(sel).length ? t("ไม่ผูก", "Not linked") : t("ชั้นนี้ไม่มีของให้ผูก", "Nothing to link on this floor")} options={linkOptions(sel).map((l) => ({ value: l.x.id, label: l.label, sub: `${l.far.toFixed(1)} ${t("ม.", "m")}` }))} onChange={(v) => { if (v) { if (v !== sel.item_id) link(sel, v); } else if (sel.item_id) unlink(sel); }} />, "col-span-2")}
+                    <label className="col-span-2 flex cursor-pointer items-center gap-2 self-end pb-2 text-sm text-slate-700"><input type="checkbox" className="h-4 w-4" disabled={!canEdit} checked={sel.locked} onChange={(e) => patch(sel.id, { locked: e.target.checked })} />{t("ล็อกที่ไว้ (ย้ายไม่ได้จริง เช่น โต๊ะตัดใหญ่) ตัวช่วยจัดผังจะไม่ย้าย", "Lock in place (cannot really be moved). Auto-arrange will leave it.")}</label>
+                  </div>
+                )}
+                {canEdit && <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
+                  <button type="button" className={btn} disabled={!prevOf(steps, sel.id).length} onClick={() => swap(sel.id, prevOf(steps, sel.id)[0])}><Icon name="chevron-left" />{t("ทำก่อน", "Earlier")}</button>
+                  <button type="button" className={btn} disabled={!nextOf(steps, sel.id).length} onClick={() => swap(sel.id, nextOf(steps, sel.id)[0])}>{t("ทำทีหลัง", "Later")}<Icon name="chevron-right" /></button>
+                  <button type="button" className={btn} disabled={!!sel.item_id} onClick={() => rotate(sel)}><Icon name="refresh" />{t("หมุน", "Rotate")}</button>
+                  <button type="button" className={btn} onClick={() => removeStep(sel)}><Icon name="trash" />{t("ลบขั้น", "Delete step")}</button>
+                </div>}
               </div>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                {field(t("ชื่อขั้น", "Step name"), <input key={`n${sel.id}${sel.name}`} className={inp} disabled={!canEdit} maxLength={60} defaultValue={sel.name} onBlur={(e) => { const v = e.target.value.trim(); if (v) patch(sel.id, { name: v }); else e.target.value = sel.name; }} />)}
-                {field(t("ชื่ออังกฤษ", "English name"), <input key={`e${sel.id}${sel.name_en}`} className={inp} disabled={!canEdit} maxLength={60} defaultValue={sel.name_en} onBlur={(e) => patch(sel.id, { name_en: e.target.value.trim() })} />)}
-                {field(t("นาทีต่อใบ (1 คนทำ 1 ใบ)", "Minutes per piece (1 person)"), <StepInput className="h-9 w-full" value={sel.minutes} disabled={!canEdit} min={0} step={0.5} placeholder={t("จับเวลาแล้วกรอก", "Time it")} onChange={(v) => patch(sel.id, { minutes: v && v > 0 ? Math.min(1000, v) : null })} />)}
-                {field(t("จำนวนคน", "People"), <StepInput className="h-9 w-full" value={sel.workers} disabled={!canEdit} min={1} max={100} integer onChange={(v) => setWorkers(sel, v ?? 1)} />)}
-                {field(t("ประเภทงาน", "Type"), <SearchableSelect value={sel.kind} disabled={!canEdit} options={(Object.keys(FLOW_KINDS) as FlowKind[]).map((k) => ({ value: k, label: t(FLOW_KINDS[k].label, FLOW_KINDS[k].label_en) }))} onChange={(v) => { if (v) patch(sel.id, { kind: v as FlowKind }); }} />)}
-                {field(t("อยู่ชั้นไหน", "Floor"), <SearchableSelect value={sel.floor_id} disabled={!canEdit} options={siteFloors.map((f) => ({ value: f.id, label: f.label }))} onChange={(v) => { if (v) moveTo(sel, v); }} />)}
-                {field(t("แผนก/โต๊ะที่ทำ (ดึงงานค้าง)", "Department (for pending work)"), <SearchableMultiSelect values={sel.department_ids} disabled={!canEdit} options={data.departments.map((d) => { const l = loads.find((x) => x.department_id === d.id); return { value: d.id, label: t(d.name, d.name_en || d.name), sub: l ? `${t("ค้าง", "Pending")} ${n0(l.pieces)}` : undefined }; })} onChange={(v) => patch(sel.id, { department_ids: v })} />, "col-span-2")}
-                {field(t("กว้าง × ลึก (เมตร)", "Width × depth (m)"), <div className="flex gap-1.5"><StepInput compact className="h-9 w-full" value={sel.width} disabled={!canEdit || !!sel.item_id} step={0.1} onChange={(v) => { if (v && v >= 0.5 && v <= 20) refit(sel, { width: v, rot: rotOf(sel), machine: machineOf(sel).key }); }} /><StepInput compact className="h-9 w-full" value={sel.depth} disabled={!canEdit || !!sel.item_id} step={0.1} onChange={(v) => { if (v && v >= 0.5 && v <= 20) refit(sel, { depth: v, rot: rotOf(sel), machine: machineOf(sel).key }); }} /></div>)}
-                {field(t("ผูกกับโต๊ะ/เครื่องที่วางในผังจริง", "Link to a table / machine in the layout"), <SearchableSelect value={sel.item_id ?? ""} disabled={!canEdit} placeholder={linkOptions(sel).length ? t("ไม่ผูก", "Not linked") : t("ชั้นนี้ไม่มีของให้ผูก", "Nothing to link on this floor")} options={linkOptions(sel).map((l) => ({ value: l.x.id, label: l.label, sub: `${l.far.toFixed(1)} ${t("ม.", "m")}` }))} onChange={(v) => { if (v) { if (v !== sel.item_id) link(sel, v); } else if (sel.item_id) unlink(sel); }} />, "col-span-2")}
-                <label className="col-span-2 flex cursor-pointer items-center gap-2 self-end pb-2 text-sm text-slate-700 lg:col-span-1"><input type="checkbox" className="h-4 w-4" disabled={!canEdit} checked={sel.locked} onChange={(e) => patch(sel.id, { locked: e.target.checked })} />{t("ล็อกที่ไว้ (ย้ายไม่ได้จริง เช่น โต๊ะตัดใหญ่) ตัวช่วยจัดผังจะไม่ย้าย", "Lock in place (cannot really be moved). Auto-arrange will leave it.")}</label>
-              </div>
-            </section>
+            )}
+          </section></div>
+          <p className="order-5 text-xs text-slate-500 md:order-none">{canEdit ? (view === "all" ? t("ภาพรวมดูอย่างเดียว เลือกชั้นก่อนถ้าจะลากย้ายจุดงาน", "Overview is view-only. Pick a floor to move steps.") : t("ลากเพื่อย้าย คลิกขวาที่จุดงาน (มือถือแตะค้าง) เพื่อย้ายตึก เปลี่ยนเครื่อง ปรับขนาด เส้นทางคิดใหม่ให้ทันที อ้อมผนังและลอดประตูตามผังจริง", "Drag a step to move it. Right-click (long-press on a phone) to change floor, machine or size. Paths re-route around walls and through doors.")) : ""} {t("กล่องลัง = งานค้างจริงจากใบจ่ายงาน (1 กล่อง ≈ 50 ใบ) เวลาเดินเป็นค่าประมาณ", "Boxes are real pending work orders (1 box ≈ 50 pcs). Walking time is an estimate.")}</p>
+
+          {tips.length > 0 && (
+            <ul className="order-6 space-y-1.5 md:order-none">
+              {tips.map((x, i) => {
+                const cls = `flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left text-sm ${x.tone === "bad" ? "bg-red-50 text-red-800" : x.tone === "warn" ? "bg-amber-50 text-amber-900" : "bg-blue-50 text-blue-800"}`;
+                const inner = <><Icon value={x.tone === "info" ? "i:clock" : "i:alert-triangle"} className="mt-0.5 shrink-0" /><span>{x.text}</span></>;
+                return <li key={i}>{x.onClick ? <button type="button" className={cls} onClick={x.onClick}>{inner}</button> : <div className={cls}>{inner}</div>}</li>;
+              })}
+            </ul>
           )}
+
+          {/* กระดานลำดับงาน */}
+          <section className="order-4 rounded-xl border border-slate-200 bg-white p-3 md:order-none" aria-label={t("ลำดับงาน", "Work order")}>
+            <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Icon value="i:route" />{t("ลำดับงาน", "Work order")}</h2>
+              <span className="text-sm text-slate-600">{t("เดินรวม", "Total walk")} <b className="font-semibold text-slate-800">{n0(route.meters)} {t("ม.", "m")}</b>{oldRoute && n0(oldRoute.meters) !== n0(route.meters) && <span className={route.meters < oldRoute.meters ? "text-emerald-700" : "text-red-700"}> ({open.kind === "draft" ? t("ผังจริง", "live plan") : t("ที่บันทึกไว้", "saved")} {n0(oldRoute.meters)} {t("ม.", "m")})</span>}</span>
+              {linksOf(steps).some((l, _, all) => all.filter((x) => x.from === l.from).length > 1) && <span className="text-xs text-slate-500">{t("ทางที่แยก = ทำคนละส่วนของใบเดียวกันพร้อมกัน แล้วมาประกอบ", "Split paths = different parts of the same bag made at the same time, then joined")}</span>}
+            </div>
+            <FlowBoardView steps={steps} capacity={cap} route={route} loads={loads} people={people} selected={selId} canEdit={canEdit} vertical={phone} floorLabel={new Set(steps.map((s) => s.floor_id)).size > 1 ? (s) => siteFloors.find((f) => f.id === s.floor_id)?.label ?? t("ชั้นถูกลบ", "Floor deleted") : null}
+              onSelect={pickStep} onSwap={swap} onConnect={join} onDisconnect={(a, b) => changeFlow(disconnect(steps, a, b), t("ลบเส้นแล้ว", "Path removed"))} onInsert={(at) => addStep(undefined, at)} onRemove={removeStep} />
+          </section>
+
         </>
       )}
 
       {ctx.element}
+      <SeatPersonPicker open={!!seatStep} onClose={() => setSeatFor(null)} deptFilter title={seatStep ? `${t("ใครทำ", "Who works at")} “${nameOf(seatStep)}”` : undefined}
+        people={[...people.values()].map((p) => ({ ...p, chibi: p.chibi ?? undefined }))} departments={data.departments.map((d) => ({ id: d.id, name: t(d.name, d.name_en || d.name) }))}
+        noteOf={(p) => { const i = steps.findIndex((s) => s.employee_ids.includes(p.id)); return i < 0 ? { text: t("ว่าง", "Free"), on: false } : { text: steps[i].id === seatStep?.id ? t("ขั้นนี้", "This step") : t(`อยู่ขั้น ${i + 1}`, `In step ${i + 1}`), on: true }; }}
+        onPick={(p) => { if (seatStep && seatFor) setSeat(seatStep, seatFor.seat, p.id); }}
+        footer={seatPerson && seatStep && seatFor ? <button type="button" className={btn} onClick={() => { setSeat(seatStep, seatFor.seat, null); setSeatFor(null); }}><Icon value="i:x" />{t(`เอา ${seatPerson.nickname || seatPerson.name} ออก`, `Remove ${seatPerson.nickname || seatPerson.name}`)}</button> : undefined} />
       <MachinePicker step={machineFor ? byId(machineFor) ?? null : null} onClose={() => setMachineFor(null)} onPick={(key) => { const s = machineFor ? byId(machineFor) : null; setMachineFor(null); if (s) setMachine(s, key); }} />
 
       <ERPModal open={!!nameForm} onClose={() => setNameForm(null)} size="sm" title={nameForm?.mode === "rename" ? t("เปลี่ยนชื่อเส้นทาง", "Rename workflow") : t("เส้นทางใหม่", "New workflow")} hasUnsavedChanges={!!nameForm && nameForm.mode === "new" && !!(nameForm.name || nameForm.name_en)}
