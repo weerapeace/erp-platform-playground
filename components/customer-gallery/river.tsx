@@ -67,15 +67,16 @@ export function River({ area, version, elephant }: {
         const c = el.getBoundingClientRect(), top = c.top - b.top, bottom = c.bottom - b.top, row = rows.at(-1);
         if (row && Math.abs(row.top - top) < 8) row.bottom = Math.max(row.bottom, bottom); else rows.push({ top, bottom });
       }
+      // ต้นน้ำเริ่มข้างการ์ดแถวแรก ไม่ขึ้นไปทับแถบตัวกรอง/ช่องค้นหา
       // ขอบ = กลางช่องว่างข้างการ์ดบนจอใหญ่ · มือถือชิดขอบจอ (น้ำลอดใต้การ์ดบางส่วน)
       const side = Math.max(W < 700 ? 5 : width * 0.7, b.left / 2);
-      path = riverPath(rows, { left: side, right: W - side, start: W < 700 ? -40 : -110, end: b.height + 40, radius: W < 700 ? 34 : 90, every: W < 700 ? 2 : 1 });
+      path = riverPath(rows, { left: side, right: W - side, start: W < 700 ? 74 : 64, end: b.height + 40, radius: W < 700 ? 34 : 90, every: W < 700 ? 2 : 1 });
       last = 0;
     };
     const draw = (now: number) => {
       const top = box.getBoundingClientRect().top;
       if (!path.length) return;
-      const want = riverHead(path, H * 0.62 - top);
+      const want = Math.max(W < 700 ? 24 : 60, riverHead(path, H * 0.62 - top));   // เปิดหน้ามาเห็นเรือจอดรอเลย ไม่ต้องเลื่อนก่อน
       head = head < 0 || still ? want : head + (want - head) * 0.16;
       if (Math.abs(want - head) < 0.5) head = want;
       g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
