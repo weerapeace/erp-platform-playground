@@ -143,7 +143,7 @@ function useTinted(list: { key: string; src: string | null; mode: "cloth" | "fla
   return map;
 }
 
-export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null, libraryHref = "/profile/avatar-parts" }: {
+export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null, libraryHref = "/profile/avatar-parts", onView3D }: {
   value: AvatarConfig;
   onChange: (c: AvatarConfig) => void;
   /** ค่าตอนเปิด (ปุ่ม "เริ่มใหม่" กลับไปค่านี้) */
@@ -154,6 +154,8 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   deptLook?: AvatarDeptLook | null;
   /** ลิงก์ไปคลังชิ้นส่วน (เพิ่มผม/ชุด/หมวกใหม่) · null = ไม่โชว์ */
   libraryHref?: string | null;
+  /** บอกหน้าแม่ว่ากำลังดู 3D (ตัว 3D บันทึกเอง) → หน้าแม่ต้องซ่อนปุ่มบันทึกตัว 2D */
+  onView3D?: (on: boolean) => void;
 }) {
   const t = useT();
   const { lang } = useLang();
@@ -215,7 +217,7 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   const viewToggle = (
     <div className="flex justify-center gap-1" role="group" aria-label={t("แบบตัวละคร", "Character type")}>
       {[false, true].map((v) => (
-        <button key={String(v)} type="button" aria-pressed={is3D === v} onClick={() => setIs3D(v)}
+        <button key={String(v)} type="button" aria-pressed={is3D === v} onClick={() => { setIs3D(v); onView3D?.(v); }}
           className={`h-8 rounded-full px-4 text-xs ${is3D === v ? "bg-blue-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{v ? "3D" : "2D"}</button>
       ))}
     </div>
@@ -227,7 +229,7 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
       {viewToggle}
       <iframe src={`/doll3d/index.html?lang=${lang === "en" ? "en" : "th"}`} title={t("ตัวแต่งตัวละคร 3D", "3D character creator")}
         className="block h-[min(82dvh,820px)] min-h-[560px] w-full rounded-2xl border-0 bg-slate-200" />
-      <p className="text-xs text-slate-500">{t("ตัวละคร 3D จำไว้ในเบราว์เซอร์เครื่องนี้ แยกจากตัวละคร 2D · ปุ่มบันทึกด้านล่างบันทึกเฉพาะตัว 2D", "The 3D character is kept in this browser, separate from the 2D one. The save button below saves only the 2D character.")}</p>
+      <p className="text-xs text-slate-500">{t("ตัวละคร 3D บันทึกเองในเบราว์เซอร์เครื่องนี้ ไม่ต้องกดบันทึก · แยกจากตัวละคร 2D และยังไม่ใช้เป็นรูปโปรไฟล์", "The 3D character saves itself in this browser. It is separate from the 2D one and isn't used as a profile picture yet.")}</p>
     </div>
   );
 

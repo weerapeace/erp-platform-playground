@@ -33,6 +33,8 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
   const [saved, setSaved] = useState<Stored | null>(null);
   const [cfg, setCfg] = useState<AvatarConfig>(AVATAR_DEFAULT);
   const [open, setOpen] = useState(false);
+  /** กำลังดูแท็บ 3D (บันทึกเอง) → ซ่อนปุ่มบันทึกตัว 2D กันกดผิดแล้วรูปโปรไฟล์เปลี่ยน */
+  const [view3D, setView3D] = useState(false);
   const [asPhoto, setAsPhoto] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -113,13 +115,14 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
   };
 
   if (!loaded) return null;
+  const edited2D = JSON.stringify(cfg) !== JSON.stringify(saved ? normalizeAvatar(saved, extra) : starter);
   const btn = "h-9 px-4 text-sm font-medium border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50";
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
       <div className="flex items-center gap-3">
         <div className="text-sm font-semibold text-slate-800 flex-1">{t("ตัวละครของฉัน", "My character")}</div>
         <Link href="/profile/avatar-parts" className="text-xs text-blue-600 hover:underline">{t("คลังชิ้นส่วน (เพิ่มผม/ชุด/หมวก)", "Parts library (add hair/outfits/hats)")}</Link>
-        {!open && <button type="button" className={btn} onClick={() => { setOpen(true); setMsg(null); }}>{saved ? t("แต่งตัวละคร", "Edit character") : t("สร้างตัวละคร", "Create character")}</button>}
+        {!open && <button type="button" className={btn} onClick={() => { setOpen(true); setView3D(false); setMsg(null); }}>{saved ? t("แต่งตัวละคร", "Edit character") : t("สร้างตัวละคร", "Create character")}</button>}
       </div>
       {err && <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{err}</div>}
       {msg && <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-700">{msg}</div>}
@@ -138,16 +141,16 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
       {!open && !saved && <p className="text-xs text-slate-500">{t("แต่งตัวละครจิบิของคุณเอง แล้วใช้เป็นรูปโปรไฟล์ได้", "Dress up your own chibi character and use it as your profile picture")}</p>}
       {open && (
         <>
-          <AvatarMaker value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={saved ? normalizeAvatar(saved, extra) : starter} />
+          <AvatarMaker value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={saved ? normalizeAvatar(saved, extra) : starter} onView3D={setView3D} />
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
-            <label className="flex flex-1 items-center gap-2 text-sm text-slate-700">
+            {view3D ? <p className="flex-1 text-xs text-slate-500">{edited2D && t("ตัว 2D ที่แก้ไว้ยังไม่ได้บันทึก กด 2D ด้านบนเพื่อกลับไปบันทึก", "Your 2D changes aren't saved yet. Press 2D above to go back and save them.")}</p> : <label className="flex flex-1 items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={asPhoto} onChange={(e) => setAsPhoto(e.target.checked)} /> {t("ใช้เป็นรูปโปรไฟล์", "Use as profile picture")}
-            </label>
-            <button type="button" className={btn} onClick={() => { setOpen(false); setCfg(saved ? normalizeAvatar(saved, extra) : starter); }} disabled={busy}>{t("ยกเลิก", "Cancel")}</button>
-            <button type="button" onClick={save} disabled={busy}
+            </label>}
+            <button type="button" className={btn} onClick={() => { setOpen(false); setCfg(saved ? normalizeAvatar(saved, extra) : starter); }} disabled={busy}>{view3D ? t("ปิด", "Close") : t("ยกเลิก", "Cancel")}</button>
+            {!view3D && <button type="button" onClick={save} disabled={busy}
               className="h-9 px-4 text-sm font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
               {busy ? t("กำลังบันทึก...", "Saving…") : t("บันทึกตัวละคร", "Save character")}
-            </button>
+            </button>}
           </div>
         </>
       )}
