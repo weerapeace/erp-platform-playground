@@ -66,6 +66,9 @@ export async function loadBrandFont(id: string, opts: LoadOpts = {}): Promise<bo
   }
 }
 
+/** แจ้งเมื่อสถานะฟอนต์แบรนด์เปลี่ยน (นอก React · ใช้วัดข้อความใหม่หลังฟอนต์มา) — คืนตัวยกเลิก */
+export function onBrandFontChange(cb: () => void): () => void { listeners.add(cb); return () => { listeners.delete(cb); }; }
+
 /** สถานะการโหลดฟอนต์แต่ละตัว (อัปเดตหน้าจอเองเมื่อโหลดเสร็จ/พลาด) */
 export function useBrandFontStatus(): (id: string) => BrandFontStatus | undefined {
   const [, setTick] = useState(0);

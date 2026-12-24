@@ -7,16 +7,17 @@
  * วาดด้วยสูตรเดียวกับหน้าพิมพ์ (elBox / textCss)
  */
 import { loadBrandFont } from "@/lib/brand-font-loader";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { fxDefsSvg, renderLook } from "@/lib/photo-fx";
 import { CardLayers } from "./card-layers";
+import { CARD_FONTS_CSS_EVENT, cardFitState, fitDoc, useFitTick } from "./fit";
 import type { TextFontOption } from "@/lib/text-style";
 import {
-  CARD_FONTS, CARD_MAX_ELS, FONT_SIZE_MAX, FONT_SIZE_MIN, elBox, elSrc, fontStack, googleFontsHref, newTextEl, resolveSrc, textCss,
+  CARD_FONTS, CARD_MAX_ELS, FONT_SIZE_MAX, FONT_SIZE_MIN, elBox, elSrc, fontStack, googleFontsHref, newTextEl, resolveSrc, textCss, docFonts, isUploadFont,
   faceDoc, isFolded, withFace, sampleView, drawnLook,
   type CardDoc, type CardEl, type CardFace, type CardRole, type CardTextStyle,
   CARD_FONT_LABEL_EN as FONT_LABEL_EN,
@@ -67,11 +68,20 @@ export function useCardFonts(uploaded: UploadedFont[] = []) {
     if (!document.getElementById("gcd-fonts")) {
       const l = document.createElement("link");
       l.id = "gcd-fonts"; l.rel = "stylesheet"; l.href = googleFontsHref(CARD_FONTS.map((f) => f.family));
+      l.onload = () => window.dispatchEvent(new Event(CARD_FONTS_CSS_EVENT));   // ./fit วัดข้อความใหม่ (วัดก่อน css มา = ฟอนต์สำรอง)
       document.head.appendChild(l);
     }
     // ฟอนต์บริษัท: ดึงไฟล์พร้อมบัตรผ่านแล้วลงทะเบียน (@font-face url ตรง ๆ ได้ 401 → ฟอนต์สำรองทุกตัว)
     for (const f of uploaded) void loadBrandFont(f.id, { weight: f.weight, italic: f.italic });
   }, [uploaded]);
+}
+
+/** หน้าพิมพ์: โหลดฟอนต์ของการ์ดชุดนี้เข้าหน้าแม่ + วัดว่าใบไหนข้อความล้น (คืนผลตามลำดับ docs) — ใบพิมพ์อยู่คนละเอกสาร ฟอนต์จึงไม่มาเอง */
+export function useDocsOverflow(docs: CardDoc[]): boolean[] {
+  const key = docFonts(docs).filter(isUploadFont).join(",");
+  useCardFonts(useMemo(() => key.split(",").filter(Boolean).map((f) => ({ id: f.slice(7), name: f })), [key]));
+  const tick = useFitTick();
+  return useMemo(() => docs.map((d) => cardFitState(d)?.state === "over"), [docs, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** ตัวเลือกฟอนต์ให้ TextStyleControl · tx = ตัวแปลภาษา (ในคอมโพเนนต์ส่ง t จาก useT() มา · ไม่ส่ง = tr ตอนเรียก) */
@@ -125,8 +135,10 @@ export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, n
 }
 
 /** พรีวิวการ์ด (ดูอย่างเดียว) — กว้างเต็มกล่องแม่ หรือกำหนด width (px) */
-export function CardPreview({ doc, width, className = "", maxHeight, marks = false, fold = null, safeArea = null }: { doc: CardDoc; width?: number; className?: string; maxHeight?: number; /** โชว์กรอบช่องข้อความจากลูกค้า (บนจอเท่านั้น) */ marks?: boolean; /** เส้นรอยพับ (การ์ดพับ) */ fold?: { x?: number; y?: number } | null; /** Studio: เขตที่แอปบัง */ safeArea?: { t: number; r: number; b: number; l: number } | null }) {
+export function CardPreview({ doc: raw, fit = false, width, className = "", maxHeight, marks = false, fold = null, safeArea = null }: { doc: CardDoc; /** ย่อข้อความลูกค้าให้พอดีช่อง (รูปแม่แบบเล็ก ๆ) — แค่ภาพ ไม่แก้การ์ด */ fit?: boolean; width?: number; className?: string; maxHeight?: number; /** โชว์กรอบช่องข้อความจากลูกค้า (บนจอเท่านั้น) */ marks?: boolean; /** เส้นรอยพับ (การ์ดพับ) */ fold?: { x?: number; y?: number } | null; /** Studio: เขตที่แอปบัง */ safeArea?: { t: number; r: number; b: number; l: number } | null }) {
   const [ref, boxW] = useWidth<HTMLDivElement>();
+  const fontTick = useFitTick();
+  const doc = useMemo(() => (fit ? fitDoc(raw) : raw), [raw, fit, fontTick]); // eslint-disable-line react-hooks/exhaustive-deps
   let k = (width ?? boxW) / doc.w;
   if (maxHeight && doc.h * k > maxHeight) k = maxHeight / doc.h;
   return (
