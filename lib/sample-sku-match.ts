@@ -3,7 +3,7 @@
 //   ระบบแค่เสนอ · รวมเป็นสินค้าให้ลูกค้าเห็นเมื่อพนักงานยืนยันเท่านั้น
 //   เทสต์: lib/__tests__/sample-sku-match.test.ts · คู่มือ docs/sample-customer-gallery.md
 // ============================================================
-import type { GalleryItem, GalleryPhoto } from "@/lib/sample-gallery";
+import type { GalleryGroup, GalleryPhoto } from "@/lib/sample-gallery";
 
 /**
  * เกณฑ์ความเหมือน (0-1) ตั้งจากรูปปก SKU ในระบบ 2026-12-24: คนละรุ่นแทบไม่เกิน 0.82 · รุ่นเดียวกันคนละสีได้ถึง 0.98
@@ -62,12 +62,12 @@ export function customerSkuName(s: { code: string; parent_code?: string | null; 
  * การ์ดของลูกค้า: 1 อัลบั้ม = 1 การ์ด เหมือนหน้า SAMPLE (เจ้าของแก้ 2026-12-24 — ห้ามแตกทีละรูป)
  * รูปที่ยืนยัน SKU แล้ว = แยกไปรวมเป็นการ์ดสินค้า (จากทุกอัลบั้ม) · ลำดับตามที่รูปแรกอยู่
  */
-export function groupPhotos(albums: readonly { created_at: string; name?: string | null; name_en?: string | null; photos: readonly GalleryPhoto[] }[], confirmed: ReadonlyMap<string, { sku_id: string; name: string | null; name_en: string | null }>): GalleryItem[] {
-  const out = new Map<string, GalleryItem>();
+export function groupPhotos(albums: readonly { id?: string; created_at: string; name?: string | null; name_en?: string | null; photos: readonly GalleryPhoto[] }[], confirmed: ReadonlyMap<string, { sku_id: string; name: string | null; name_en: string | null }>): GalleryGroup[] {
+  const out = new Map<string, GalleryGroup>();
   albums.forEach((a, i) => {
     for (const p of a.photos) {
-      const m = confirmed.get(p.id), key = m ? `sku:${m.sku_id}` : `album:${i}`, g = out.get(key);
-      if (g) g.photos.push(p); else out.set(key, { name: (m ?? a).name ?? null, name_en: (m ?? a).name_en ?? null, date: a.created_at, photos: [p] });
+      const m = confirmed.get(p.id), key = m ? `sku:${m.sku_id}` : `album:${a.id ?? i}`, g = out.get(key);
+      if (g) g.photos.push(p); else out.set(key, { ref: key, album_id: a.id ?? "", name: (m ?? a).name ?? null, name_en: (m ?? a).name_en ?? null, date: a.created_at, photos: [p] });
     }
   });
   return [...out.values()];

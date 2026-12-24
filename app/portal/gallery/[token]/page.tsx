@@ -1,15 +1,15 @@
 "use client";
 // ============================================================
 // isgtrading.com/portal/gallery/<token> — ลิงก์อัลบั้มตัวอย่างที่พนักงานส่งให้ลูกค้า (สร้างจากหน้า SAMPLE Images)
-//   ไม่ต้องล็อกอิน · ใช้ได้จนพนักงานยกเลิก · ลูกค้ากดหัวใจ/ขอแก้ส่งกลับได้
+//   ไม่ต้องล็อกอิน · ใช้ได้จนพนักงานยกเลิก · ลูกค้ากดหัวใจ ตั้งชื่อรุ่น คุยงาน อนุมัติได้
 //   หน้าตา = components/customer-gallery · API /api/sample-gallery · คู่มือ docs/sample-customer-gallery.md
 // ============================================================
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { useT } from "@/components/i18n";
 import { ErrorState, LoadingState } from "@/components/state-views";
-import type { CustomerGallery, GalleryReplyInput } from "@/lib/sample-gallery";
+import type { CustomerGallery, GalleryDetail, GalleryReplyInput } from "@/lib/sample-gallery";
 
 const CustomerGalleryView = dynamic(() => import("@/components/customer-gallery").then((m) => m.CustomerGalleryView), { ssr: false });
 
@@ -31,8 +31,12 @@ export default function CustomerGalleryPage() {
   }, [token]);
   useEffect(() => { load(); }, [load]);
   const submit = useCallback(async (reply: GalleryReplyInput) => { await post({ token, reply }, "ส่งไม่สำเร็จ กรุณาลองใหม่"); }, [token]);
+  const actions = useMemo(() => ({
+    open: (card: string) => post<GalleryDetail>({ token, card }, "โหลดไม่สำเร็จ กรุณาลองใหม่"),
+    act: <T,>(card: string, body: Record<string, unknown>) => post<T>({ token, card, ...body }, "ทำรายการไม่สำเร็จ กรุณาลองใหม่"),
+  }), [token]);
 
-  if (data) return <CustomerGalleryView data={data} storageKey={`sample-gallery:${token}`} onSubmit={submit} />;
+  if (data) return <CustomerGalleryView data={data} storageKey={`sample-gallery:${token}`} onSubmit={submit} actions={actions} />;
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#f3dfbd] p-6 text-[#12395b]">
       {error ? <ErrorState title={t("เปิดลิงก์นี้ไม่ได้", "Couldn't open this link")} hint={error} onRetry={load} /> : <LoadingState label={t("กำลังเปิดห้องตัวอย่าง…", "Opening the sample room…")} />}

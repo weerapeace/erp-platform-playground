@@ -1,11 +1,11 @@
 "use client";
 /**
  * ของตกแต่งหน้าอัลบั้มลูกค้า (พื้นขาว แบบ A โชว์รูม · เจ้าของเลือก 2026-12-24)
- *   FallingFlowers ดอกประจำยามโปรยเบา ๆ ทั้งจอ (ไม่บังการกด) · burstFlowers โปรยรอบจุดที่กด
+ *   burstFlowers ดอกประจำยามโปรยรอบจุดที่กดหัวใจ (โปรยทั้งจอเจ้าของเอาออก 2026-12-24)
  *   ElephantWalk ช้างโลโก้ตัวเล็กเดินไปกลับบนเส้นทอง แตะ = หยุดทักแล้วเดินต่อ (เฉพาะ Good Goods)
  * เครื่องที่ตั้งลดภาพเคลื่อนไหว = ไม่โปรย ช้างยืนนิ่ง
  */
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { GG_ELEPHANT, GG_ELEPHANT_H, GG_ELEPHANT_W } from "./good-goods-logo";
 import { thaiFlower } from "./photo-scene";
@@ -13,19 +13,6 @@ import { thaiFlower } from "./photo-scene";
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 let art: string[] | null = null;
 const flowerArt = () => (art ??= [0, 1, 2].map((k) => thaiFlower(k, 72).toDataURL()));
-
-export function FallingFlowers() {
-  const [imgs, setImgs] = useState<string[]>([]);
-  useEffect(() => { if (!calm()) setImgs(flowerArt()); }, []);
-  if (!imgs.length) return null;
-  return (
-    <div className="cg-flowers" aria-hidden="true">
-      {Array.from({ length: 14 }, (_, i) => (
-        <img key={i} src={imgs[i % 3]} alt="" style={{ left: `${(i * 37 + 5) % 97}%`, width: 14 + ((i * 5) % 14), animationDuration: `${15 + ((i * 7) % 12)}s`, animationDelay: `-${(i * 11) % 26}s`, "--sway": `${i % 2 ? 46 : -38}px` } as CSSProperties} />
-      ))}
-    </div>
-  );
-}
 
 /** ดอกไม้กระจายจากกลางปุ่มที่กด */
 export function burstFlowers(from: Element, count = 9) {

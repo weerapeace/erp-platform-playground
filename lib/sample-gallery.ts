@@ -3,6 +3,7 @@
 //   ลิงก์ = isgtrading.com/portal/gallery/<token> · ไม่หมดอายุ ใช้ได้จนพนักงานยกเลิก (เจ้าของเลือก 2026-12-24)
 //   เทสต์: lib/__tests__/sample-gallery.test.ts · คู่มือ docs/sample-customer-gallery.md
 // ============================================================
+import type { CardMessage, CardStage } from "@/lib/sample-cards";
 import { albumCardLabel, descendantIds, parseSampleMark, sortPhotos, sortSubAlbums, byBrandOrder, isDayAlbum } from "@/lib/sample-images";
 
 export const GALLERY_TOKEN_RE = /^[A-Za-z0-9_-]{24,64}$/;
@@ -20,7 +21,16 @@ export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID
 export type GalleryBrand = { name: string; color: string | null; logo_url: string | null };
 export type GalleryPhoto = { id: string; key: string; width: number | null; height: number | null; rev?: string };
 /** การ์ด 1 ใบ = 1 อัลบั้ม หรือสินค้าที่ยืนยันแล้ว (รูปจากทุกอัลบั้มรวมกัน) · name ว่าง = "ชุดที่ N" · date = วันที่ลงรูป (ใช้กรองเดือน) */
-export type GalleryItem = { name: string | null; name_en: string | null; date: string; photos: GalleryPhoto[] };
+export type GalleryGroup = { ref: string; album_id: string; name: string | null; name_en: string | null; date: string; photos: GalleryPhoto[] };
+/** การ์ดแบบเบาที่ส่งตอนเปิดหน้า: แค่ 2 รูปแรก (รูปที่ 2 ไว้สลับตอนวางเมาส์) · รูปที่เหลือ+คุยงานโหลดตอนกดเข้าชุด (GalleryDetail) */
+export type GalleryItem = {
+  ref: string; name: string | null; name_en: string | null; date: string; total: number; photos: GalleryPhoto[];
+  /** ที่ลูกค้าตั้งเอง */
+  customer_name: string | null; customer_code: string | null;
+  stage: CardStage | null; due: string | null;
+};
+export type GalleryDetail = { photos: GalleryPhoto[]; stage: CardStage | null; due: string | null; messages: CardMessage[]; can_approve: boolean };
+export const CARD_PHOTOS = 2;
 /** ข้อมูลที่ลูกค้าเห็น — ไม่มีชื่ออัลบั้ม ชื่อไฟล์ โน้ตภายใน รหัสสินค้า หรือชื่อพนักงาน */
 export type CustomerGallery = { title: string; message: string | null; brand: GalleryBrand | null; items: GalleryItem[] };
 

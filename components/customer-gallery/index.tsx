@@ -4,46 +4,53 @@
  * ใช้ที่: /portal/gallery/[token] (ลูกค้า) และปุ่ม "ดูแบบลูกค้า" ของพนักงาน (preview — ส่งคำตอบไม่ได้)
  *   1 ฉากเปิดเล่นเต็มเฉพาะครั้งแรก · ชมภาพทั้งผืน · เสียงระนาดกดเปิดเอง
  *     Good Goods: กล่องกรมท่าเส้นทอง (.cg-invite) + ปุ่มมุมจอไอคอนล้วน จางเมื่อไม่ได้ใช้ (.cg-corner) — เจ้าของเลือกแบบ B 2026-12-24
- *   2 อัลบั้ม (พื้นขาว แบบ A โชว์รูม): 1 อัลบั้ม = 1 การ์ด ใบแรกใบใหญ่ · รูปของ SKU ที่ทีมยืนยัน = การ์ดสินค้า · ชื่อรุ่น ไม่มี = "ชุดที่ N"
- *     กดการ์ด = ดูรูปในอัลบั้มนั้น · หัวใจ (ทั้งการ์ด/รายรูป) + ส่งให้ทีมงาน · กรองที่ถูกใจ/เดือน · ทยอยโหลดทีละ 24 การ์ด · ร่างจำในเครื่องลูกค้า
- *     ไม่มีปุ่มขอแก้รายรูป (เจ้าของเอาออก 2026-12-24) เหลือข้อความรวมตอนส่ง
+ *   2 อัลบั้ม (พื้นขาว แบบ A แม่น้ำ): 1 อัลบั้ม = 1 การ์ด · รูปของ SKU ที่ทีมยืนยัน = การ์ดสินค้า · ชื่อที่ลูกค้าตั้งเองมาก่อนชื่อรุ่น ไม่มี = "ชุดที่ N" (N = ลำดับการ์ด)
+ *     แม่น้ำลายคลื่นไหลตามการเลื่อน (river) · ภาพวาดจาง ๆ ทั้งหน้า (paint.webp) · ค้นหา + กรองสถานะ/เดือน · ทยอยโหลดทีละ 12 การ์ด การ์ดละรูปเดียว
+ *     กดการ์ด = หน้าชุด (set-dialog: รูปทั้งหมด · ตั้งชื่อ/รหัส · คุยงาน · อนุมัติ) · หัวใจ (ทั้งการ์ด/รายรูป) + ส่งให้ทีมงาน ร่างจำในเครื่องลูกค้า
  * โลโก้: Good Goods = ช้างกับตัวหนังสือจากโลโก้ · แบรนด์อื่น = BrandMark ของเขาเอง
- * ของกลาง: AlbumCover · ScrollTabRow · BrandMark · ImageLightbox · LangToggle · Icon — คู่มือ docs/sample-customer-gallery.md
+ * ของกลาง: ERPModal · ScrollTabRow · BrandMark · ImageLightbox · ToneChip · SaveButton · LangToggle · Icon — คู่มือ docs/sample-customer-gallery.md
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlbumCover } from "@/components/album-cover";
 import { BrandMark, brandInitials } from "@/components/brand-mark";
 import { Icon } from "@/components/icon";
 import { LangToggle, useLang, useT } from "@/components/i18n";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { ScrollTabRow } from "@/components/scroll-tabs";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { matchCard, type CardInfo, type CardStage } from "@/lib/sample-cards";
 import { GALLERY_NAME_MAX, GALLERY_NOTE_MAX, type CustomerGallery, type GalleryPhoto, type GalleryReplyInput } from "@/lib/sample-gallery";
-import { Elephant, ElephantWalk, FallingFlowers, burstFlowers } from "./decor";
+import { Elephant, ElephantWalk, burstFlowers } from "./decor";
 import { GG_WORDMARK, isGoodGoods } from "./good-goods-logo";
 import { createPhotoScene } from "./photo-scene";
+import { photoUrl } from "./photo-url";
+import { River } from "./river";
 import { createScene, type Scene, type SceneOptions, type ScenePhase } from "./scene";
+import { SetCard } from "./set-card";
+import { SetDialog, type GalleryActions } from "./set-dialog";
 import "./gallery.css";
 
 const FONTS = <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" />;
 
-const PAGE = 24;   // การ์ดต่อรอบ (ลิงก์ทั้งแบรนด์มีหลายร้อยชุด)
+const PAGE = 12;   // การ์ดต่อรอบ (ลิงก์ทั้งแบรนด์มีหลายร้อยชุด)
 const monthOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }).slice(0, 7);
 
-type Draft = { liked: string[]; name: string; note: string; seen: boolean };
-const EMPTY: Draft = { liked: [], name: "", note: "", seen: false };
+/** liked: รูป → การ์ดที่รูปอยู่ (รายการที่โหลดมามีแค่ 2 รูปแรกของแต่ละชุด) · mine = ข้อความที่เครื่องนี้ส่ง */
+type Draft = { liked: Record<string, string>; name: string; note: string; seen: boolean; mine: string[] };
+const EMPTY: Draft = { liked: {}, name: "", note: "", seen: false, mine: [] };
 const readDraft = (key: string | null): Draft => {
   if (!key) return EMPTY;
-  try { return { ...EMPTY, ...(JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Draft>) }; } catch { return EMPTY; }
+  try { const d = { ...EMPTY, ...(JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Draft>) }; return Array.isArray(d.liked) ? { ...d, liked: {} } : d; } catch { return EMPTY; }
 };
-const photoUrl = (p: GalleryPhoto, w: number) => `${r2ImageUrl(p.key, w)}${p.rev ? `&v=${encodeURIComponent(p.rev)}` : ""}`;
+type Filter = "all" | "liked" | CardStage["group"] | (string & {});   // หรือเดือน "2026-12"
 
-export function CustomerGalleryView({ data, storageKey, onSubmit }: {
+export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   data: CustomerGallery;
   /** จำร่าง + เคยดูฉากเปิดแล้ว ในเครื่องลูกค้า · null = ไม่จำ (พนักงานดูตัวอย่าง) */
   storageKey: string | null;
   /** ไม่ส่ง = โหมดดูตัวอย่าง */
   onSubmit?: (reply: GalleryReplyInput) => Promise<void>;
+  /** เปิดชุด (รูปครบ+คุยงาน) และแก้ในชุด */
+  actions: GalleryActions;
 }) {
   const t = useT();
   const { lang } = useLang();
@@ -54,8 +61,12 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
   const [explore, setExplore] = useState(false);
   const [sound, setSound] = useState(false);
   const [idle, setIdle] = useState(false);   // ไม่ได้ขยับเมาส์/แตะจอสักพัก → ปุ่มมุมจอจางลง
-  const [view, setView] = useState<{ card: string; at: number } | null>(null);   // อัลบั้มที่เปิดดูอยู่
-  const [tab, setTab] = useState("all");   // all · liked · เดือน "2026-12"
+  const [openRef, setOpenRef] = useState<string | null>(null);   // ชุดที่เปิดอยู่
+  const [zoom, setZoom] = useState<{ photos: GalleryPhoto[]; at: number } | null>(null);
+  const [tab, setTab] = useState<Filter>("all");
+  const [q, setQ] = useState("");
+  const [edits, setEdits] = useState<Record<string, { info?: CardInfo; stage?: CardStage | null }>>({});   // ที่เปลี่ยนหลังโหลดหน้า
+  const gridRef = useRef<HTMLDivElement>(null);
   const [limit, setLimit] = useState(PAGE);
   const moreRef = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState(false);
@@ -63,19 +74,23 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
   const heroRef = useRef<HTMLDivElement>(null), stripRef = useRef<HTMLDivElement>(null), scene = useRef<Scene | null>(null);
 
   const brand = data.brand, gg = isGoodGoods(brand?.name);
-  // การ์ด: ชื่อสินค้า หรือ "ชุดที่ N" (อัลบั้มที่ยังไม่มีชื่อสินค้า)
-  const cards = useMemo(() => { let no = 0; return data.items.map((g) => ({ ...g, id: g.photos[0].id, no: g.name ? 0 : ++no })); }, [data]);
-  const photos = useMemo(() => cards.flatMap((c) => c.photos), [cards]);
+  const cards = useMemo(() => data.items.map((g, i) => {
+    const e = edits[g.ref], own = e?.info;
+    return { ...g, no: i + 1, ...(own ? { customer_name: own.name, customer_code: own.code } : {}), ...(e?.stage !== undefined ? { stage: e.stage } : {}) };
+  }), [data, edits]);
+  const total = useMemo(() => cards.reduce((n, c) => n + c.total, 0), [cards]);
   type Card = (typeof cards)[number];
-  const nameOf = (c: Card) => (c.name ? t(c.name, c.name_en || c.name) : t(`ชุดที่ ${c.no}`, `Set ${c.no}`));
+  const nameOf = (c: Card) => c.customer_name || (c.name ? t(c.name, c.name_en || c.name) : t(`ชุดที่ ${c.no}`, `Set ${c.no}`));
   const monthLabel = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString(lang === "en" ? "en-GB" : "th-TH", { month: "short", year: "numeric" });
   const months = useMemo(() => [...new Set(cards.map((c) => monthOf(c.date)))].sort().reverse(), [cards]);
-  const viewing = view && cards.find((c) => c.id === view.card);
-  const liked = useMemo(() => new Set(draft.liked), [draft.liked]);
+  const opened = openRef ? cards.find((c) => c.ref === openRef) ?? null : null;
+  const liked = useMemo(() => new Set(Object.keys(draft.liked)), [draft.liked]);
+  const likedByCard = useMemo(() => { const m = new Map<string, number>(); for (const r of Object.values(draft.liked)) m.set(r, (m.get(r) ?? 0) + 1); return m; }, [draft.liked]);
+  const dueLabel = useCallback((d: string) => new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString(lang === "en" ? "en-GB" : "th-TH", { timeZone: "UTC", day: "numeric", month: "short", year: "2-digit" }), [lang]);
   const patch = useCallback((d: Partial<Draft> | ((x: Draft) => Partial<Draft>)) => { setSend((s) => (s.state === "sending" ? s : { state: "idle" })); setDraft((x) => ({ ...x, ...(typeof d === "function" ? d(x) : d) })); }, []);
   useEffect(() => { if (storageKey) try { localStorage.setItem(storageKey, JSON.stringify(draft)); } catch { /* โหมดส่วนตัว */ } }, [draft, storageKey]);
 
-  // ฉากเปิดเต็มจอ · หน้าอัลบั้มของแบรนด์อื่น = ฉากวาดจาง ๆ ที่หัว (Good Goods ใช้ภาพนิ่ง header.webp)
+  // ฉากเปิดเต็มจอ · หน้าอัลบั้มของแบรนด์อื่น = ฉากวาดจาง ๆ ที่หัว (Good Goods ใช้ภาพนิ่ง paint.webp)
   useEffect(() => {
     const host = stage === "hero" ? heroRef.current : stripRef.current;
     if (!host) return;
@@ -110,28 +125,35 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
   }, [sound]);
 
   // หัวใจเก็บเป็นรายรูป · ปุ่มบนการ์ด = รูปปก (เอาหัวใจออก = ออกทั้งการ์ด)
-  const likedIn = (c: Card) => c.photos.filter((p) => liked.has(p.id)).length;
-  const toggleCard = (c: Card, el: Element) => {
-    const own = new Set(c.photos.map((p) => p.id)), off = likedIn(c) > 0;
-    patch((d) => ({ liked: off ? d.liked.filter((x) => !own.has(x)) : [...new Set([...d.liked, c.id])] }));
+  const likedIn = (c: Card) => likedByCard.get(c.ref) ?? 0;
+  const toggleCard = useCallback((ref: string, el: Element) => {
+    const off = likedByCard.has(ref), cover = data.items.find((c) => c.ref === ref)?.photos[0].id;
+    patch((d) => ({ liked: off ? Object.fromEntries(Object.entries(d.liked).filter(([, r]) => r !== ref)) : cover ? { ...d.liked, [cover]: ref } : d.liked }));
+    if (!off) burstFlowers(el);
+  }, [likedByCard, data, patch]);
+  const togglePhoto = (id: string, el: Element) => {
+    const off = liked.has(id), ref = openRef;
+    patch((d) => { const next = { ...d.liked }; if (off) delete next[id]; else if (ref) next[id] = ref; return { liked: next }; });
     if (!off) burstFlowers(el);
   };
-  const togglePhoto = (id: string, el: Element) => { const off = liked.has(id); patch((d) => ({ liked: off ? d.liked.filter((x) => x !== id) : [...new Set([...d.liked, id])] })); if (!off) burstFlowers(el); };
+  const onStage = useCallback((ref: string, stage: CardStage | null) => setEdits((e) => ({ ...e, [ref]: { ...e[ref], stage } })), []);
+  const onInfo = useCallback((ref: string, info: CardInfo) => setEdits((e) => ({ ...e, [ref]: { ...e[ref], info } })), []);
 
   const likedCards = cards.filter((c) => likedIn(c) > 0);
-  const shown = tab === "all" ? cards : tab === "liked" ? likedCards : cards.filter((c) => monthOf(c.date) === tab);
+  const inTab = (c: Card) => tab === "all" || (tab === "liked" ? likedIn(c) > 0 : c.stage?.group === tab || monthOf(c.date) === tab);
+  const shown = cards.filter((c) => inTab(c) && matchCard(q, [nameOf(c), c.name, c.name_en, c.customer_code]));
   const more = stage === "gallery" && shown.length > limit;
-  const pickTab = (k: string) => { setTab(k); setLimit(PAGE); };
+  const pickTab = (k: Filter) => { setTab(k); setLimit(PAGE); };
   // เลื่อนใกล้ท้ายรายการ → โหลดการ์ดชุดถัดไป
   useEffect(() => {
     const el = moreRef.current;
     if (!more || !el) return;
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setLimit((n) => n + PAGE); }, { rootMargin: "900px" });
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setLimit((n) => n + PAGE); }, { rootMargin: "350px" });
     io.observe(el);
     return () => io.disconnect();
   }, [more, limit]);
 
-  const items = photos.flatMap((p) => (liked.has(p.id) ? [{ photo_id: p.id, liked: true, note: null }] : []));
+  const items = Object.keys(draft.liked).map((photo_id) => ({ photo_id, liked: true, note: null }));
   const canSend = !!items.length || !!draft.note.trim();
   const submit = async () => {
     if (!onSubmit || !canSend) return;
@@ -144,7 +166,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
     ? <svg viewBox="0 0 948 216" role="img" aria-label="good goods" className="block w-[min(200px,60%)]"><path fill="currentColor" fillRule="evenodd" d={GG_WORDMARK} /></svg>
     : brand ? <div className="flex items-center gap-3">{brand.logo_url ? <img src={r2ImageUrl(brand.logo_url, 400) ?? ""} alt={brand.name} className="max-h-16 max-w-[70%] object-contain" /> : <><BrandMark brand={brand} size={40} title={false} /><span className="text-xl font-semibold">{brand.name}</span></>}</div>
     : <span className="text-xl font-semibold">ISG</span>;
-  const summary = t(`${cards.length} ชุด · ${photos.length.toLocaleString()} รูป`, `${cards.length} sets · ${photos.length.toLocaleString()} photos`);
+  const summary = t(`${cards.length} ชุด · ${total.toLocaleString()} รูป`, `${cards.length} sets · ${total.toLocaleString()} photos`);
   const controls = (
     <div className="flex items-center gap-2">
       <button type="button" className="cg-chip" aria-pressed={sound} onClick={() => setSound((v) => !v)}><Icon value="i:volume" />{sound ? t("ปิดเสียง", "Sound off") : t("เปิดเสียง", "Sound on")}</button>
@@ -207,13 +229,19 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
   }
 
   const hint = data.message || t("แตะหัวใจชุดที่ชอบ แล้วส่งกลับให้ทีมงานได้เลย", "Tap a heart on the sets you like, then send them back to us.");
-  const tabs = [{ key: "all", label: t("ทั้งหมด", "All"), n: cards.length }, { key: "liked", label: t("ที่ถูกใจ", "Liked"), n: likedCards.length }, ...(months.length > 1 ? months.map((m) => ({ key: m, label: monthLabel(m), n: null })) : [])];
+  const inGroup = (g: string) => cards.filter((c) => c.stage?.group === g).length;
+  const groups = ([["waiting", t("รอคุณตอบ", "Waiting for you")], ["making", t("กำลังทำ", "In progress")], ["approved", t("อนุมัติแล้ว", "Approved")]] as const).map(([key, label]) => ({ key: key as Filter, label, n: inGroup(key) })).filter((g) => g.n > 0 || g.key === tab);
+  const tabs: { key: Filter; label: string; n: number }[] = [
+    { key: "all", label: t("ทั้งหมด", "All"), n: cards.length }, { key: "liked", label: t("ที่ถูกใจ", "Liked"), n: likedCards.length }, ...groups,
+    ...(months.length > 1 ? months.map((m) => ({ key: m, label: monthLabel(m), n: cards.filter((c) => monthOf(c.date) === m).length })) : []),
+  ];
   return (
     <main className="cg cg-white">
       {FONTS}
-      <FallingFlowers />
+      {gg && <div className="cg-paint" aria-hidden="true" />}
+      <River area={gridRef} version={`${tab}|${q}|${Math.min(limit, shown.length)}`} elephant={gg} />
       <header className="relative">
-        {gg ? <div className="cg-mural" style={{ backgroundImage: "url(/customer-gallery/good-goods/header.webp)" }} aria-hidden="true" /> : <div ref={stripRef} className="cg-mural" aria-hidden="true" />}
+        {!gg && <div ref={stripRef} className="cg-mural" aria-hidden="true" />}
         <div className="relative mx-auto max-w-6xl px-4 sm:px-8">
           <div className="flex items-center justify-between gap-2 pt-4">
             <button type="button" className="cg-chip" onClick={() => { setStage("hero"); setExplore(false); }}><Icon value="i:arrow-left" />{t("ฉากเปิด", "Opening")}</button>
@@ -229,34 +257,23 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
         </div>
       </header>
       <div className="mx-auto max-w-6xl px-4 pb-16 sm:px-8">
-        {photos.length > 0 && (
-          <ScrollTabRow activeKey={tab} className="pt-5" role="group" ariaLabel={t("เลือกดูชุด", "Filter sets")}>
-            {tabs.map((x) => <button key={x.key} data-tab-key={x.key} type="button" aria-pressed={tab === x.key} className="cg-tab" onClick={() => pickTab(x.key)}>{x.label}{x.n !== null && <span className="opacity-70"> {x.n}</span>}</button>)}
-          </ScrollTabRow>
+        {cards.length > 0 && (
+          <div className="flex flex-col gap-3 pt-6 md:flex-row md:items-center">
+          <label className="cg-search md:order-2"><Icon value="i:search" /><input type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} aria-label={t("ค้นหาชื่อรุ่นหรือรหัส", "Search by name or code")} placeholder={t("ค้นหาชื่อรุ่น / รหัส", "Search name / code")} /></label>
+          <div className="min-w-0 flex-1"><ScrollTabRow activeKey={tab} role="group" ariaLabel={t("เลือกดูชุด", "Filter sets")}>
+            {tabs.map((x) => <button key={x.key} data-tab-key={x.key} type="button" aria-pressed={tab === x.key} className="cg-tab" onClick={() => pickTab(x.key)}>{x.label}<span className="opacity-70"> {x.n}</span></button>)}
+          </ScrollTabRow></div>
+          </div>
         )}
-        {!photos.length && <p className="py-16 text-center text-[17px]">{t("ยังไม่มีรูปในลิงก์นี้ ทีมงานกำลังเตรียมให้", "No photos here yet. Our team is preparing them.")}</p>}
-        {photos.length > 0 && !shown.length && <div className="py-16 text-center text-[16px] text-[var(--cg-sub)]"><p>{t("ยังไม่มีชุดที่ถูกใจ แตะหัวใจบนรูปที่ชอบได้เลย", "Nothing liked yet. Tap a heart on a photo you like.")}</p><button type="button" className="cg-link" onClick={() => pickTab("all")}>{t("ดูทั้งหมด", "View all")}</button></div>}
-        <div className="cg-show">
-          {shown.slice(0, limit).map((c, i) => {
-            const n = likedIn(c), name = nameOf(c), big = i === 0 && tab === "all" && shown.length > 2;
-            return (
-              <article key={c.id} className={`cg-item ${big ? "big" : ""}`}>
-                <div className="relative overflow-hidden">
-                  <button type="button" className="cg-open" onClick={() => setView({ card: c.id, at: 0 })} aria-label={t(`เปิดดู ${name} ${c.photos.length} รูป`, `Open ${name}, ${c.photos.length} photos`)}>
-                    <AlbumCover keys={c.photos.slice(0, 4).map((p) => p.key)} total={c.photos.length} large={big} className="!bg-white" />
-                  </button>
-                  <button type="button" className="cg-heart" aria-pressed={n > 0} aria-label={t(`ถูกใจ ${name}`, `Like ${name}`)} onClick={(e) => toggleCard(c, e.currentTarget)}>{n ? "♥" : "♡"}{n > 1 && <span className="text-[14px] font-semibold">{n}</span>}</button>
-                </div>
-                <h2 className="cg-name" title={name}>{name}</h2>
-                <p className="text-[13px] text-[var(--cg-sub)]">{t(`${c.photos.length} รูป`, `${c.photos.length} photos`)}</p>
-              </article>
-            );
-          })}
+        {!cards.length && <p className="py-16 text-center text-[17px]">{t("ยังไม่มีรูปในลิงก์นี้ ทีมงานกำลังเตรียมให้", "No photos here yet. Our team is preparing them.")}</p>}
+        {cards.length > 0 && !shown.length && <div className="py-16 text-center text-[16px] text-[var(--cg-sub)]"><p>{q ? t(`ไม่พบ "${q}" ลองคำอื่น`, `Nothing matches "${q}". Try another word.`) : tab === "liked" ? t("ยังไม่มีชุดที่ถูกใจ แตะหัวใจบนรูปที่ชอบได้เลย", "Nothing liked yet. Tap a heart on a photo you like.") : t("ยังไม่มีชุดในกลุ่มนี้", "No sets in this group yet.")}</p><button type="button" className="cg-link" onClick={() => { setQ(""); pickTab("all"); }}>{t("ดูทั้งหมด", "View all")}</button></div>}
+        <div className="cg-show" ref={gridRef}>
+          {shown.slice(0, limit).map((c) => <SetCard key={c.ref} item={c} name={nameOf(c)} due={c.due && dueLabel(c.due)} liked={likedIn(c)} onOpen={setOpenRef} onLike={toggleCard} />)}
         </div>
         {more && <div ref={moreRef} className="pt-10 text-center"><button type="button" className="cg-chip" onClick={() => setLimit((x) => x + PAGE)}>{t(`ดูอีก ${shown.length - limit} ชุด`, `${shown.length - limit} more sets`)}</button></div>}
       </div>
 
-      {photos.length > 0 && (
+      {cards.length > 0 && (
         <footer className="cg-dock">
           <div className="mx-auto max-w-6xl px-4 py-3 sm:px-8">
             {form && (
@@ -282,11 +299,13 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
         </footer>
       )}
 
-      <ImageLightbox index={viewing ? view!.at : -1} onIndex={(at) => setView((v) => v && { ...v, at })} onClose={() => setView(null)} thumbnails swipe="follow"
-        images={(viewing?.photos ?? []).map((p, i) => ({ url: photoUrl(p, 1800), thumbUrl: photoUrl(p, 160), label: `${nameOf(viewing!)} · ${t(`รูปที่ ${i + 1}`, `Photo ${i + 1}`)}` }))}
-        footer={(i) => { const p = viewing?.photos[i]; if (!viewing || !p) return null; const on = liked.has(p.id); return (
+      <SetDialog item={opened} name={opened ? nameOf(opened) : ""} actions={actions} person={draft.name.trim()} onPerson={(name) => setDraft((d) => ({ ...d, name }))} mine={draft.mine} onMine={(id) => setDraft((d) => ({ ...d, mine: [...d.mine, id].slice(-100) }))}
+        liked={liked} onLike={togglePhoto} onPhoto={(photos, at) => setZoom({ photos, at })} onInfo={onInfo} onStage={onStage} formatDue={dueLabel} onClose={() => setOpenRef(null)} />
+      <ImageLightbox index={zoom ? zoom.at : -1} onIndex={(at) => setZoom((v) => v && { ...v, at })} onClose={() => setZoom(null)} thumbnails swipe="follow"
+        images={(zoom?.photos ?? []).map((p, i) => ({ url: photoUrl(p, 1800), thumbUrl: photoUrl(p, 160), label: `${opened ? nameOf(opened) : ""} · ${t(`รูปที่ ${i + 1}`, `Photo ${i + 1}`)}` }))}
+        footer={(i) => { const p = zoom?.photos[i]; if (!p) return null; const on = liked.has(p.id); return (
           <div className="flex justify-center" onClick={(e) => e.stopPropagation()}>
-            <button type="button" aria-pressed={on} onClick={(e) => togglePhoto(p.id, e.currentTarget)} className="cg-chip" style={on ? { color: "#fff", background: "#12395b", borderColor: "#fff" } : { color: "#12395b", background: "#fff" }}>{on ? "♥" : "♡"} {on ? t("ถูกใจแล้ว", "Liked") : t("ถูกใจรูปนี้", "Like this photo")}</button>
+            <button type="button" aria-pressed={on} onClick={(e) => togglePhoto(p.id, e.currentTarget)} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border px-4 text-[15px] font-medium" style={on ? { color: "#fff", background: "#12395b", borderColor: "#fff" } : { color: "#12395b", background: "#fff" }}>{on ? "♥" : "♡"} {on ? t("ถูกใจแล้ว", "Liked") : t("ถูกใจรูปนี้", "Like this photo")}</button>
           </div>
         ); }} />
     </main>
