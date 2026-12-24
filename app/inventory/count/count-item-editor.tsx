@@ -28,6 +28,7 @@ import {
 import { EMPTY_DRAFT, dataToDraft, draftToData, type NpDraft } from "@/lib/count-new-product";
 import { binLabel, normBin } from "./count-helpers";
 import { fmtQty, getHistory, postCount, postEdit, r2img, type HistoryRow } from "./count-edit-api";
+import { useCountDelete } from "./count-delete";
 import { CountMasterSyncDialog } from "./count-master-sync";
 import ProductFormModal, { type CopySource, type FormImagesApi, type FormValues } from "./new-product-form";
 
@@ -42,7 +43,7 @@ const lineForm = (l: CountLine): LineForm => { const n = parseNote(l.note); retu
 const FIELD_LABEL: Record<string, string> = { counted_qty: "จำนวน", location_code: "ช่องเก็บ", parent_sku_id: "Parent", images_add: "รูปที่เพิ่ม", images_remove: "รูปที่ลบ", primary: "รูปหลัก", hardware: "สีอะไหล่", description: "รายละเอียด" };
 for (const f of EDIT_FIELDS) FIELD_LABEL[f.key] = f.label;
 const ACTION_LABEL: Record<string, string> = {
-  count_line_set: "บันทึกผลนับ", count_line_update: "แก้ผลนับ", count_line_edit: "แก้ผลนับ", count_line_delete: "ลบผลนับ",
+  count_line_set: "บันทึกผลนับ", count_line_update: "แก้ผลนับ", count_line_edit: "แก้ผลนับ", count_line_delete: "ลบผลนับ", count_line_restore: "กู้คืนผลนับ",
   count_line_split: "จัดลงช่อง", count_draft_save: "แก้ข้อมูลในรอบ", count_master_sync: "อัปเดต SKU หลัก", count_new_item_parent: "ตั้ง Parent", update: "แก้ข้อมูลสินค้าใหม่", create: "สร้างสินค้าใหม่",
 };
 
@@ -91,7 +92,7 @@ export function CountItemEditor({ target, countId, locked, lines, newItems, mast
   const [syncWant, setSyncMaster] = useState(true);   // ติ๊กไว้เป็นค่าเริ่ม (เจ้าของสั่ง 2026-12-18) · มีผลเฉพาะคนที่มีสิทธิ์แก้สินค้า
   const syncMaster = syncWant && canEditProduct;
   const [syncOpen, setSyncOpen] = useState<{ master: SkuMaster; draft: CountDraft } | null>(null);
-  const [delLine, setDelLine] = useState<CountLine | null>(null);
+  const del = useCountDelete({ countId, lines, reload: reloadAll });
 
   // ── ประวัติ ──
   const [hist, setHist] = useState<HistoryRow[] | null>(null);
@@ -279,17 +280,6 @@ export function CountItemEditor({ target, countId, locked, lines, newItems, mast
     } catch (e) { toast.error(e instanceof Error ? e.message : "ล้างไม่สำเร็จ"); }
   };
 
-  const deleteLine = async (l: CountLine) => {
-    try {
-      await postCount({ action: "delete_line", line_id: l.id });
-      setDelLine(null); await reloadAll();
-      toast.undo(`ลบผลนับ ${target.code} ที่ ${binLabel(l.location_code)} แล้ว`, async () => {
-        await postCount({ action: "put_line", count_id: countId, product_id: l.product_id ?? undefined, new_item_id: l.product_id ? undefined : l.new_item_id ?? undefined, location_code: l.location_code ?? null, qty: l.counted_qty, mode: "set", note: l.note ?? undefined, client_key: crypto.randomUUID?.() ?? `k-${Date.now()}` });
-        await reloadAll(); toast.success("คืนผลนับแล้ว");
-      });
-    } catch (e) { toast.error(e instanceof Error ? e.message : "ลบไม่สำเร็จ"); setDelLine(null); }
-  };
-
   const revertOne = async (h: HistoryRow) => {
     try { await postEdit({ action: "revert", audit_id: h.id }); await reloadAll(); await loadHist(); toast.success("ย้อนรายการนี้แล้ว"); }
     catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนไม่สำเร็จ"); }
@@ -362,7 +352,7 @@ export function CountItemEditor({ target, countId, locked, lines, newItems, mast
                         <div className="col-span-2 flex items-end gap-1 sm:col-span-1">
                           <button type="button" disabled={locked} onClick={() => setX({ offMap: !x.offMap })}
                             className={`h-9 rounded-lg border px-2 text-xs ${x.offMap ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>ยังไม่มีบนผัง</button>
-                          {!locked && l && <button type="button" onClick={() => setDelLine(l)} title="ลบผลนับช่องนี้ (ย้อนกลับได้)" className="h-9 rounded-lg border border-slate-200 px-2 text-slate-400 hover:text-red-600"><Icon name="trash" /></button>}
+                          {!locked && l && <button type="button" onClick={() => del.ask([l.id])} title="ลบผลนับช่องนี้ (ย้อนกลับได้)" className="h-9 rounded-lg border border-slate-200 px-2 text-slate-400 hover:text-red-600"><Icon name="trash" /></button>}
                         </div>
                       </div>
                       {l && isGroupCode(l.location_code) && (
@@ -431,8 +421,7 @@ export function CountItemEditor({ target, countId, locked, lines, newItems, mast
       )}
 
       {splitLine && <CountSplitDialog line={splitLine} warehouseId={warehouseId} lines={lines} onClose={() => setSplitLine(null)} onDone={reloadAll} />}
-      <ConfirmDialog open={!!delLine} onClose={() => setDelLine(null)} onConfirm={() => { if (delLine) void deleteLine(delLine); }}
-        title="ลบผลนับช่องนี้?" message={`ผลนับ ${target.code} ที่ ${binLabel(delLine?.location_code)} จะถูกเอาออกจากรอบนี้ — กดย้อนกลับได้ทันทีหลังลบ`} confirmText="ลบ" variant="danger" />
+      {del.dialog}
 
       {syncOpen && (
         <CountMasterSyncDialog open items={[syncOpen]} countId={countId} names={names}

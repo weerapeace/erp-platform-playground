@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_DRAFT, cloneForNewColor, composeName, dataToDraft, dataToSkuColumns, draftToData, invalidNumbers,
-  normCode, parseVoiceLocal, replaceThaiNumbers, similarOptions, suggestNextCode, thaiWordsToNumber,
+  newItemSeed, normCode, parseVoiceLocal, replaceThaiNumbers, similarOptions, suggestNextCode, thaiWordsToNumber,
 } from "../count-new-product";
 
 const base = { ...EMPTY_DRAFT, type_name: "ห่วง D", inner_w: "20", color: "ทองเหลือง" };
@@ -112,4 +112,10 @@ describe("แปลงข้อมูล", () => {
     expect(invalidNumbers({ ...base, buy_price: "-1", inner_h: "abc" })).toEqual(["วงใน แนวตั้ง", "ราคาซื้อ"]);
   });
   it("normCode", () => { expect(normCode(" ab c-1 ")).toBe("ABC-1"); });
+});
+
+describe("newItemSeed — ข้อความในช่องสแกน → สินค้าใหม่", () => {
+  it("รหัส → ช่องรหัส (ตัวใหญ่ ตัดเว้นวรรค)", () => { expect(newItemSeed(" d4*6*4/ ")).toEqual({ code: "D4*6*4/", name: "" }); expect(newItemSeed("ZH-M 3")).toEqual({ code: "ZH-M3", name: "" }); });
+  it("ชื่อ → ช่องชื่อ", () => { expect(newItemSeed("ห่วงทอง 3")).toEqual({ code: "", name: "ห่วงทอง 3" }); expect(newItemSeed("gold ring")).toEqual({ code: "", name: "gold ring" }); });
+  it("ว่าง", () => expect(newItemSeed(null)).toEqual({ code: "", name: "" }));
 });
