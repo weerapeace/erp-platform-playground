@@ -12,12 +12,12 @@ export const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").
 let art: string[] | null = null;
 const flowerArt = () => (art ??= [0, 1, 2].map((k) => thaiFlower(k, 72).toDataURL()));
 
-/** ดอกไม้กระจายจากกลางปุ่มที่กด */
-export function burstFlowers(from: Element, count = 9) {
+/** ดอกไม้กระจายจากกลางปุ่มที่กด หรือจากจุดบนจอ · reach = กระจายไกลกี่เท่า */
+export function burstFlowers(from: Element | { x: number; y: number }, count = 9, reach = 1) {
   if (calm()) return;
-  const r = from.getBoundingClientRect(), imgs = flowerArt();
+  const r = from instanceof Element ? from.getBoundingClientRect() : { left: from.x, top: from.y, width: 0, height: 0 }, imgs = flowerArt();
   for (let i = 0; i < count; i++) {
-    const el = document.createElement("img"), a = (i / count) * Math.PI * 2 + 0.4, far = 44 + ((i * 17) % 38), size = 12 + ((i * 5) % 10);
+    const el = document.createElement("img"), a = (i / count) * Math.PI * 2 + 0.4, far = (44 + ((i * 17) % 38)) * reach, size = (12 + ((i * 5) % 10)) * (reach > 1 ? 1.7 : 1);
     el.src = imgs[i % 3]; el.alt = ""; el.setAttribute("aria-hidden", "true");
     el.style.cssText = `position:fixed;left:${r.left + r.width / 2 - size / 2}px;top:${r.top + r.height / 2 - size / 2}px;width:${size}px;pointer-events:none;z-index:9500`;
     document.body.appendChild(el);

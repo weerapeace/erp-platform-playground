@@ -335,6 +335,15 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     skip() { if (!done) { stroll = 0; rate = 1; gap = { x: 0, y: 0 }; } done = true; sail = Math.min(sail, x0 + vw * 0.68); setPhase("ready"); still(); },
     replay() { if (opts.still) return; explore = false; camX = camY = 0; held = false; done = false; motion?.reset(cleanPlate); ripples = []; sail = sailIn(); t0 = performance.now(); setPhase("intro"); schedule(); },
     pause(on) { held = on; },
+    snapshot() {
+      if (dead || !cv.width) return null;
+      draw(performance.now());   // ภาพ WebGL อ่านได้เฉพาะทันทีหลังวาด
+      const k = Math.min(1, 1600 / Math.max(cv.width, cv.height)), x = mk(), p = x.getContext("2d");
+      if (!p) return null;
+      x.width = Math.round(cv.width * k); x.height = Math.round(cv.height * k); x.style.objectFit = "cover"; x.style.pointerEvents = "none";
+      p.drawImage(cv, 0, 0, x.width, x.height); p.drawImage(top, 0, 0, x.width, x.height);
+      return x;
+    },
     setExplore(on) {
       if (on === explore) return;
       if (on && tour) { camX = eye.x - x0; camY = eye.y - yEnd; clampCam(); } else if (!on) rejoin();
