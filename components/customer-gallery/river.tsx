@@ -8,15 +8,17 @@ import { useEffect, useRef, type RefObject } from "react";
 import { riverAt, riverHead, riverPath, type RiverPoint, type RowBox } from "@/lib/river-path";
 import { GG_ELEPHANT, GG_ELEPHANT_H, GG_ELEPHANT_W } from "./good-goods-logo";
 
-const NAVY = "#12395b", DEEP = "#0f3150", FOAM = "#8fb4d1", GOLD = "#c9a24a";
+const NAVY = "#12395b", DEEP = "#0f3150", GOLD = "#c9a24a";
+/** สีน้ำชุดเดียวกับภาพหน้าเปิด (photo-scene / plate.webp) */
+const WATER = "#17415f", FOAM = "#8fb4c9", ARC = "#47799a";
 /** เกล็ดคลื่นซ้อนแบบไทย 1 ช่อง (ต่อกันได้ทุกด้าน) */
 function waveTile(r: number, dpr: number): HTMLCanvasElement {
   const c = document.createElement("canvas"), g = c.getContext("2d")!;
   c.width = Math.round(2 * r * dpr); c.height = Math.round(r * dpr);
   g.scale(c.width / (2 * r), c.height / r);
-  g.fillStyle = NAVY; g.fillRect(0, 0, 2 * r, r);
+  g.fillStyle = WATER; g.fillRect(0, 0, 2 * r, r);
   const scale = (x: number, y: number) => {
-    for (const [k, fill, stroke] of [[1, NAVY, FOAM], [0.72, "#1d4b72", FOAM], [0.44, NAVY, GOLD], [0.18, GOLD, GOLD]] as const) {
+    for (const [k, fill, stroke] of [[1, WATER, FOAM], [0.72, WATER, ARC], [0.44, WATER, ARC], [0.18, WATER, ARC]] as const) {
       g.beginPath(); g.arc(x, y, r * k, 0, Math.PI * 2); g.fillStyle = fill; g.fill(); g.strokeStyle = stroke; g.lineWidth = Math.max(0.9, r * 0.055); g.stroke();
     }
   };
