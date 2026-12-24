@@ -3,6 +3,7 @@
  * CustomerGalleryView — หน้าตาลิงก์อัลบั้มตัวอย่างที่ลูกค้าเห็น (จิตรกรรมไทย แบบ A คราฟต์เบจ · เจ้าของเลือก 2026-12-24)
  * ใช้ที่: /portal/gallery/[token] (ลูกค้า) และปุ่ม "ดูแบบลูกค้า" ของพนักงาน (preview — ส่งคำตอบไม่ได้)
  *   1 ฉากเปิดเล่นเต็มเฉพาะครั้งแรก · ชมภาพทั้งผืน · เสียงระนาดกดเปิดเอง
+ *     Good Goods: กล่องกรมท่าเส้นทอง (.cg-invite) + ปุ่มมุมจอไอคอนล้วน จางเมื่อไม่ได้ใช้ (.cg-corner) — เจ้าของเลือกแบบ B 2026-12-24
  *   2 อัลบั้ม (พื้นขาว แบบ A โชว์รูม): 1 อัลบั้ม = 1 การ์ด ใบแรกใบใหญ่ · รูปของ SKU ที่ทีมยืนยัน = การ์ดสินค้า · ชื่อรุ่น ไม่มี = "ชุดที่ N"
  *     กดการ์ด = ดูรูปในอัลบั้มนั้น · หัวใจ (ทั้งการ์ด/รายรูป) + ส่งให้ทีมงาน · กรองที่ถูกใจ/เดือน · ทยอยโหลดทีละ 24 การ์ด · ร่างจำในเครื่องลูกค้า
  *     ไม่มีปุ่มขอแก้รายรูป (เจ้าของเอาออก 2026-12-24) เหลือข้อความรวมตอนส่ง
@@ -52,6 +53,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
   const [phase, setPhase] = useState<ScenePhase>("intro");
   const [explore, setExplore] = useState(false);
   const [sound, setSound] = useState(false);
+  const [idle, setIdle] = useState(false);   // ไม่ได้ขยับเมาส์/แตะจอสักพัก → ปุ่มมุมจอจางลง
   const [view, setView] = useState<{ card: string; at: number } | null>(null);   // อัลบั้มที่เปิดดูอยู่
   const [tab, setTab] = useState("all");   // all · liked · เดือน "2026-12"
   const [limit, setLimit] = useState(PAGE);
@@ -91,6 +93,15 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
     return () => { stop.abort(); own?.destroy(); scene.current = null; };
   }, [stage, gg, brand, first.seen]);
   useEffect(() => { scene.current?.setExplore(explore); }, [explore]);
+  useEffect(() => {
+    if (!gg || stage !== "hero" || phase !== "ready") return;
+    let timer = 0;
+    const wake = () => { setIdle(false); window.clearTimeout(timer); timer = window.setTimeout(() => setIdle(true), 3500); };
+    const evs = ["pointermove", "pointerdown", "keydown"] as const;
+    wake();
+    evs.forEach((n) => window.addEventListener(n, wake, { passive: true }));
+    return () => { window.clearTimeout(timer); evs.forEach((n) => window.removeEventListener(n, wake)); };
+  }, [gg, stage, phase]);
   useEffect(() => {
     if (!sound) return;
     let stop: (() => void) | null = null, off = false;
@@ -141,6 +152,8 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
     </div>
   );
 
+  const iconBtn = (icon: string, label: string, onClick: () => void, off = false) => <button type="button" className={`cg-ico ${off ? "off" : ""}`} aria-label={label} title={label} onClick={onClick}><Icon value={`i:${icon}`} /></button>;
+
   if (stage === "hero") {
     const openAlbums = (ev: { detail: number }) => { if (ev.detail > 1) return;   // แตะรัวตอนข้าม ไม่ให้เลยไปเปิดอัลบั้มเอง
       setStage("gallery"); window.scrollTo(0, 0); };
@@ -152,12 +165,12 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
         <div className={`cg-hero ${phase !== "ready" ? "cursor-pointer" : ""}`} ref={heroRef} onClick={phase !== "ready" ? () => scene.current?.skip() : undefined}>
           <div className="cg-bar" style={{ top: 0, transform: bars ? undefined : "translateY(-101%)" }} aria-hidden={!bars}>{gg ? <span className="cg-slogan">Good Design for Good Deeds</span> : <><span>{t("ห้องตัวอย่างงาน", "Sample room")}</span><span>{pair}</span></>}</div>
           <div className="cg-bar" style={{ bottom: 0, transform: bars ? undefined : "translateY(101%)" }}><span>{gg ? pair : t("เรื่องเล่าจากหมู่บ้านคนทำของดี", "Tales from a village of makers")}</span>{bars && <button type="button">{t("ข้าม", "Skip")}</button>}</div>
-          {phase === "ready" && !explore && <div className="absolute right-3 top-3 sm:right-5 sm:top-5">{controls}</div>}
-          <section className={`cg-label cg-title ${gg ? "low" : ""} ${phase === "ready" && !explore ? "on" : ""}`}>
+          {!gg && phase === "ready" && !explore && <div className="absolute right-3 top-3 sm:right-5 sm:top-5">{controls}</div>}
+          <section className={`cg-title ${gg ? "cg-invite low" : "cg-label"} ${phase === "ready" && !explore ? "on" : ""}`}>
             {gg ? <>
               {logo}
-              <h1 className="mt-3">Good Design for Good Deeds</h1>
-              <button type="button" className="cg-cta mt-5" onClick={openAlbums}>{t("ดูอัลบั้ม", "View albums")}</button>
+              <h1>Good Design for Good Deeds</h1>
+              <button type="button" className="cg-enter" onClick={openAlbums}>{t("ดูอัลบั้ม", "View albums")}<Icon value="i:arrow-left" /></button>
             </> : <>
             {logo}
             <h1 className="mt-4">{data.title}</h1>
@@ -171,15 +184,21 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
             </>}
           </section>
           {gg && phase === "ready" && !explore && (
-            <div className="absolute right-3 top-[64px] flex gap-2 sm:left-5 sm:right-auto sm:top-5">
-              <button type="button" className="cg-chip" onClick={() => setExplore(true)}>{t("ชมภาพทั้งผืน", "Explore the mural")}</button>
-              <button type="button" className="cg-chip" onClick={() => scene.current?.replay()}>{t("เล่นอีกครั้ง", "Play again")}</button>
+            <div className={`cg-corner ${idle ? "idle" : ""}`}>
+              <div>
+                {iconBtn("maximize", t("ชมภาพทั้งผืน", "Explore the mural"), () => setExplore(true))}
+                {iconBtn("refresh", t("เล่นอีกครั้ง", "Play again"), () => scene.current?.replay())}
+              </div>
+              <div>
+                {iconBtn("volume", sound ? t("ปิดเสียง", "Sound off") : t("เปิดเสียง", "Sound on"), () => setSound((v) => !v), !sound)}
+                <LangToggle reload={false} className="cg-lang" />
+              </div>
             </div>
           )}
           {explore && (
             <div className="pointer-events-none absolute inset-x-0 bottom-5 flex flex-wrap items-center justify-center gap-2 px-4">
-              <span className="cg-chip">{t("ลากเพื่อเลื่อนชมหมู่บ้าน", "Drag to look around the village")}</span>
-              <button type="button" className="cg-chip pointer-events-auto !bg-[#f0b92c] font-semibold" onClick={() => setExplore(false)}>{t("กลับ", "Back")}</button>
+              <span className={gg ? "cg-hint" : "cg-chip"}>{t("ลากเพื่อเลื่อนชมหมู่บ้าน", "Drag to look around the village")}</span>
+              <button type="button" className={`pointer-events-auto ${gg ? "cg-hint back" : "cg-chip !bg-[#f0b92c] font-semibold"}`} onClick={() => setExplore(false)}>{t("กลับ", "Back")}</button>
             </div>
           )}
         </div>
