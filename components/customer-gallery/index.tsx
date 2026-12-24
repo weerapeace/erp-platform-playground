@@ -30,6 +30,7 @@ import { GalleryColumnsControl, useCtrlWheel, type GalleryCols } from "@/compone
 import { stepGalleryCols } from "@/lib/gallery-cols";
 import { createScene, type Scene, type SceneOptions, type ScenePhase } from "./scene";
 import { SetCard } from "./set-card";
+import { CLOSE_MS, wipeClose, wipeOpen } from "./stage-wipe";
 import { SetDialog, type GalleryActions } from "./set-dialog";
 import { useHeartSync } from "./use-heart-sync";
 import "./gallery.css";
@@ -68,6 +69,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   const [stage, setStage] = useState<"hero" | "gallery">("hero");
   const [phase, setPhase] = useState<ScenePhase>("intro");
   const [explore, setExplore] = useState(false);
+  const enterAt = useRef({ x: 0.5, y: 0.6 }), lastView = useRef<HTMLCanvasElement | null>(null), logoRef = useRef<HTMLDivElement>(null);
   const [sound, setSound] = useState(false);
   const [idle, setIdle] = useState(false);   // ไม่ได้ขยับเมาส์/แตะจอสักพัก → ปุ่มมุมจอจางลง
   const [openRef, setOpenRef] = useState<string | null>(null);   // ชุดที่เปิดอยู่
@@ -114,13 +116,30 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
       introSeconds: data.intro_seconds, panSeconds: PAN_SECONDS[data.pan ?? "slow"], motion: data.motion, say: (k) => speechText(data.speech, k, live.current.en), onChant: () => { if (live.current.sound) void import("./sound").then((m) => m.ringBell()); },
       onPhase: (p) => { if (stage !== "hero") return; setPhase(p); if (p === "ready") { played.current = true; const day = today(); setDraft((x) => (x.seen_day === day ? x : { ...x, seen_day: day })); } },
     };
-    const start = (s: Scene) => { own = scene.current = s; };
+    // กลับจากอัลบั้ม: โชว์ภาพสุดท้ายก่อน ระหว่างฉากจริงเตรียมตัว
+    const cover = stage === "hero" ? lastView.current : null;
+    lastView.current = null;
+    if (cover) host.prepend(cover);
+    const start = (s: Scene) => {
+      own = scene.current = s;
+      if (cover) cover.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 600, delay: 80, fill: "both" }).onfinish = () => cover.remove();
+    };
     // Good Goods = รูปจริงของเขา · แบรนด์อื่น (หรือเครื่องที่เปิดรูปไม่ได้) = ฉากวาด
-    if (gg) void createPhotoScene(host, sceneOpts, stop.signal).catch(() => null).then((s) => { if (stop.signal.aborted) s?.destroy(); else start(s ?? createScene(host, sceneOpts)); });
-    else start(createScene(host, sceneOpts));
-    return () => { stop.abort(); own?.destroy(); scene.current = null; };
+    const begin = () => {
+      if (gg) void createPhotoScene(host, sceneOpts, stop.signal).catch(() => null).then((s) => { if (stop.signal.aborted) s?.destroy(); else start(s ?? createScene(host, sceneOpts)); });
+      else start(createScene(host, sceneOpts));
+    };
+    // มีภาพสุดท้ายโชว์อยู่ = เตรียมฉากหลังหุบเสร็จ (เตรียมพร้อมกันแล้ววงหุบกระตุก)
+    const wait = cover ? window.setTimeout(begin, CLOSE_MS + 150) : 0;
+    if (!cover) begin();
+    return () => { window.clearTimeout(wait); stop.abort(); cover?.remove(); own?.destroy(); scene.current = null; };
   }, [stage, gg, brand, data.intro, data.intro_seconds, data.pan, data.motion, data.speech]);
   useEffect(() => { scene.current?.setExplore(explore); }, [explore]);
+  // โหลดปกของการ์ดชุดแรกไว้ตั้งแต่อยู่หน้ากล่อง ตอนหน้าบานออกจะได้เห็นรูปเลย ไม่ใช่กรอบเปล่า
+  useEffect(() => {
+    if (stage !== "hero" || phase !== "ready") return;
+    data.items.slice(0, phone ? 4 : 6).forEach((c) => { if (c.photos[0]) new Image().src = photoUrl(c.photos[0], 640); });
+  }, [stage, phase, data, phone]);
   useEffect(() => {
     if (!gg || stage !== "hero" || phase !== "ready") return;
     let timer = 0;
@@ -195,8 +214,11 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   const iconBtn = (icon: string, label: string, onClick: () => void, off = false) => <button type="button" className={`cg-ico ${off ? "off" : ""}`} aria-label={label} title={label} onClick={onClick}><Icon value={`i:${icon}`} /></button>;
 
   if (stage === "hero") {
-    const openAlbums = (ev: { detail: number }) => { if (ev.detail > 1) return;   // แตะรัวตอนข้าม ไม่ให้เลยไปเปิดอัลบั้มเอง
-      setStage("gallery"); window.scrollTo(0, 0); };
+    const openAlbums = (ev: { detail: number; currentTarget: Element }) => { if (ev.detail > 1) return;   // แตะรัวตอนข้าม ไม่ให้เลยไปเปิดอัลบั้มเอง
+      const r = ev.currentTarget.getBoundingClientRect(), at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      enterAt.current = { x: at.x / innerWidth, y: at.y / innerHeight };
+      lastView.current = scene.current?.snapshot?.() ?? null;
+      wipeOpen(at, () => { setStage("gallery"); window.scrollTo(0, 0); }, () => gridRef.current, () => logoRef.current); };
     const bars = phase === "intro", pair = brand ? `ISG × ${brand.name}` : "ISG";
     return (
       <main className="cg">
@@ -247,6 +269,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   }
 
   // หมวดที่ทีมเปิดโชว์ ตามลำดับที่จัด · หมวดว่างซ่อนเอง (หน้าตั้งค่าลูกค้า)
+  const backToHero = () => wipeClose({ x: enterAt.current.x * innerWidth, y: enterAt.current.y * innerHeight }, () => { setStage("hero"); setExplore(false); window.scrollTo(0, 0); });
   const tabs = visibleTabs(data.tabs ?? ALL_TABS, cards.map(tabCard), tab).map((x) => ({ ...x, label: isSystemCat(x.key) ? t(systemCatLabel(x.key).th, systemCatLabel(x.key).en) : x.name ? t(x.name, x.name_en || x.name) : monthLabel(x.key) }));
   return (
     <main className="cg cg-white" ref={wheelRef}>
@@ -256,11 +279,11 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
         {!gg && <div ref={stripRef} className="cg-mural" aria-hidden="true" />}
         <div className="relative mx-auto max-w-6xl px-4 sm:px-8">
           <div className="flex items-center justify-between gap-2 pt-4">
-            <button type="button" className="cg-chip" onClick={() => { setStage("hero"); setExplore(false); }}><Icon value="i:arrow-left" />{t("ฉากเปิด", "Opening")}</button>
+            <button type="button" className="cg-chip" onClick={backToHero}><Icon value="i:arrow-left" />{t("ฉากเปิด", "Opening")}</button>
             {controls}
           </div>
           <div className="flex flex-col items-center pt-7 text-center sm:pt-10">
-            {gg ? <><Elephant className="h-auto w-[92px] sm:w-[120px]" /><svg viewBox="0 0 948 216" role="img" aria-label="good goods" className="mt-3 w-[130px] sm:w-[160px]"><path fill="currentColor" fillRule="evenodd" d={GG_WORDMARK} /></svg></> : logo}
+            <div ref={logoRef} className="flex w-full flex-col items-center">{gg ? <><Elephant className="h-auto w-[92px] sm:w-[120px]" /><svg viewBox="0 0 948 216" role="img" aria-label="good goods" className="mt-3 w-[130px] sm:w-[160px]"><path fill="currentColor" fillRule="evenodd" d={GG_WORDMARK} /></svg></> : logo}</div>
             <h1 className={data.own_title ? "mt-4 max-w-xl text-[20px] font-semibold leading-snug sm:text-[24px]" : "sr-only"}>{title}</h1>
             {message && <p className={`${data.own_title ? "mt-2" : "mt-4"} max-w-xl whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]`}>{message}</p>}
           </div>

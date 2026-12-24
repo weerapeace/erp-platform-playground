@@ -59,6 +59,10 @@ export function ElephantWalk({ herd, custom, onChange }: {
     if (trick === "spray") sprayWater(el, new DOMMatrix(getComputedStyle(flip).transform).a < 0 ? 1 : -1);   // ภาพตั้งต้นหันซ้าย
   };
 
+  // เพิ่งเปิดเข้าอัลบั้ม: ตัวแรกทัก ที่เหลือกระโดดรับ
+  const welcome = useRef(() => { if (!calm()) later(() => herd.forEach((h, i) => play(h.id, i ? "jump" : "greet")), 700); });
+  useEffect(() => { welcome.current(); }, []);
+
   const change = (next: WalkingElephant[] | null, said: string) => {
     const before = custom ? [...herd] : null;
     onChange(next);

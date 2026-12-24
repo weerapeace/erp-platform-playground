@@ -125,3 +125,7 @@
 .cg-note [data-bad] { background:#b3261e; pointer-events:auto }
 .cg-note button { min-height:28px; margin-left:8px; text-decoration:underline; text-underline-offset:3px }
 @media (prefers-reduced-motion:reduce) { .cg-bar,.cg-title,.cg-title.low.cg-invite,.cg-corner > div,.cg-enter,.cg-enter svg,.cg-second,.cg-item,.cg-boat,.cg-boat svg { transition:none } .cg-item { opacity:1; transform:none } .cg-walker { transform:translateX(calc((100cqw - var(--w))*var(--at))) } .cg-walker,.cg-flip,.cg-step,.cg-sea > div,.cg-boat svg { animation:none !important } }
+/* สลับ ฉากเปิด ↔ อัลบั้ม: บานจากปุ่ม / หุบกลับกล่อง (stage-wipe.ts เป็นคนขยับวง) */
+html[data-cg-wipe]::view-transition-old(root),html[data-cg-wipe]::view-transition-new(root) { animation:none; mix-blend-mode:normal }
+html[data-cg-wipe=out]::view-transition-old(root) { z-index:1 }
+.cg-enter:active,.cg-cta:active { scale:.95 }

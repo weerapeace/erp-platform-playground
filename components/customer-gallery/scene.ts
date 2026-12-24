@@ -27,7 +27,7 @@ export type SceneOptions = {
   say?: (k: SpeechKey) => string;
   onChant?: () => void;
 };
-export type Scene = { skip: () => void; replay: () => void; setExplore: (on: boolean) => void; /** หยุด/เลื่อนต่อ (กำลังชี้หรือแตะปุ่ม) */ pause?: (on: boolean) => void; destroy: () => void };
+export type Scene = { skip: () => void; replay: () => void; setExplore: (on: boolean) => void; /** หยุด/เลื่อนต่อ (กำลังชี้หรือแตะปุ่ม) */ pause?: (on: boolean) => void; /** ภาพนิ่งของจอตอนนี้ ไว้โชว์ทันทีตอนกลับจากอัลบั้ม */ snapshot?: () => HTMLCanvasElement | null; destroy: () => void };
 
 const TAU = Math.PI * 2, WORLD_W = 1000, WORLD_H = 1700, PAN = 6.4, FOCUS_X = 700;
 const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), Math.max(a, b));
