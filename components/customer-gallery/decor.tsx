@@ -2,15 +2,13 @@
 /**
  * ของตกแต่งหน้าอัลบั้มลูกค้า (พื้นขาว แบบ A โชว์รูม · เจ้าของเลือก 2026-12-24)
  *   burstFlowers ดอกประจำยามโปรยรอบจุดที่กดหัวใจ (โปรยทั้งจอเจ้าของเอาออก 2026-12-24)
- *   ElephantWalk ช้างโลโก้ตัวเล็กเดินไปกลับบนเส้นทอง แตะ = หยุดทักแล้วเดินต่อ (เฉพาะ Good Goods)
+ *   sprayWater น้ำจากงวงช้าง · Elephant ช้างโลโก้ (สีตาม currentColor) — ช้างเดินอยู่ที่ elephant-walk.tsx
  * เครื่องที่ตั้งลดภาพเคลื่อนไหว = ไม่โปรย ช้างยืนนิ่ง
  */
-import { useEffect, useRef, useState } from "react";
-import { useT } from "@/components/i18n";
 import { GG_ELEPHANT, GG_ELEPHANT_H, GG_ELEPHANT_W } from "./good-goods-logo";
 import { thaiFlower } from "./photo-scene";
 
-const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 let art: string[] | null = null;
 const flowerArt = () => (art ??= [0, 1, 2].map((k) => thaiFlower(k, 72).toDataURL()));
 
@@ -38,18 +36,15 @@ export const Elephant = ({ className = "", label }: { className?: string; label?
   </svg>
 );
 
-export function ElephantWalk() {
-  const t = useT();
-  const [hi, setHi] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const greet = (el: Element) => { clearTimeout(timer.current); setHi(true); burstFlowers(el, 12); timer.current = setTimeout(() => setHi(false), 2200); };
-  return (
-    <div className="cg-walk">
-      <button type="button" className={`cg-walker ${hi ? "hi" : ""}`} aria-label={t("ทักทายช้าง", "Say hi to the elephant")} onClick={(e) => greet(e.currentTarget)}>
-        <span className="cg-flip"><Elephant className="cg-step" /></span>
-        {hi && <span className="cg-hi">{t("สวัสดี", "Hello")}</span>}
-      </button>
-    </div>
-  );
+/** ช้างพ่นน้ำออกจากงวง (dir: 1 = หันขวา · -1 = หันซ้าย) */
+export function sprayWater(from: Element, dir: 1 | -1) {
+  if (calm()) return;
+  const r = from.getBoundingClientRect(), x0 = dir > 0 ? r.right - 4 : r.left + 4, y0 = r.top + r.height * 0.3;
+  for (let i = 0; i < 16; i++) {
+    const el = document.createElement("span"), size = 4 + (i % 4), far = 16 + ((i * 11) % 46), up = 16 + ((i * 7) % 26);
+    el.setAttribute("aria-hidden", "true");
+    el.style.cssText = `position:fixed;left:${x0}px;top:${y0}px;width:${size}px;height:${size}px;border-radius:50%;background:${i % 2 ? "#8fb4c9" : "#2f7fb0"};pointer-events:none;z-index:9500`;
+    document.body.appendChild(el);
+    el.animate([{ transform: "none", opacity: 0 }, { transform: `translate(${dir * far * 0.6}px,${-up}px)`, opacity: 1, offset: 0.4 }, { transform: `translate(${dir * far}px,${up + 14}px)`, opacity: 0 }], { duration: 750, delay: i * 38, easing: "cubic-bezier(.3,.6,.6,1)", fill: "backwards" }).onfinish = () => el.remove();
+  }
 }

@@ -5,8 +5,8 @@
  *   1 ฉากเปิดเล่นเต็มเฉพาะครั้งแรก · ชมภาพทั้งผืน · เสียงระนาดกดเปิดเอง
  *     Good Goods: กล่องกรมท่าเส้นทอง (.cg-invite) + ปุ่มมุมจอไอคอนล้วน จางเมื่อไม่ได้ใช้ (.cg-corner) — เจ้าของเลือกแบบ B 2026-12-24
  *   2 อัลบั้ม (พื้นขาว แบบ A แม่น้ำ): 1 อัลบั้ม = 1 การ์ด · รูปของ SKU ที่ทีมยืนยัน = การ์ดสินค้า · ชื่อที่ลูกค้าตั้งเองมาก่อนชื่อรุ่น ไม่มี = "ชุดที่ N" (N = ลำดับการ์ด)
- *     แถบคลื่น + เรือท้ายจอ (wave-bar) · ภาพวาดจาง ๆ หัวหน้า (paint.webp) · ค้นหา + กรองสถานะ/เดือน · ทยอยโหลดทีละ 12 การ์ด การ์ดละรูปเดียว
- *     กดการ์ด = หน้าชุด (set-dialog: รูปทั้งหมด · ตั้งชื่อ/รหัส · คุยงาน · อนุมัติ) · หัวใจ (ทั้งการ์ด/รายรูป) + ส่งให้ทีมงาน ร่างจำในเครื่องลูกค้า
+ *     แถบคลื่น + เรือท้ายจอ ลากเพื่อเลื่อนหน้า (wave-bar) · ช้างหลายสีบนเส้นทอง (elephant-walk) · ภาพวาดจาง ๆ หัวหน้า (paint.webp) · ค้นหา + กรองสถานะ/เดือน · ทยอยโหลดทีละ 12 การ์ด การ์ดละรูปเดียว
+ *     กดการ์ด = หน้าชุด (set-dialog: รูปทั้งหมด · ตั้งชื่อ/รหัส · คุยงาน · อนุมัติ) · หัวใจ (ทั้งการ์ด/รายรูป) ส่งให้ทีมงานเอง (use-heart-sync) จำในเครื่องลูกค้า
  * โลโก้: Good Goods = ช้างกับตัวหนังสือจากโลโก้ · แบรนด์อื่น = BrandMark ของเขาเอง
  * ของกลาง: ERPModal · ScrollTabRow · BrandMark · ImageLightbox · ToneChip · SaveButton · LangToggle · Icon — คู่มือ docs/sample-customer-gallery.md
  */
@@ -18,9 +18,10 @@ import { ImageLightbox } from "@/components/image-lightbox";
 import { ScrollTabRow } from "@/components/scroll-tabs";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isWideCard, matchCard, type CardInfo, type CardStage } from "@/lib/sample-cards";
-import { GALLERY_NAME_MAX, GALLERY_NOTE_MAX, type CustomerGallery, type GalleryPhoto, type GalleryReplyInput } from "@/lib/sample-gallery";
-import { Elephant, ElephantWalk, burstFlowers } from "./decor";
+import { ELEPHANT_DEFAULT, type CustomerGallery, type GalleryHearts, type GalleryPhoto } from "@/lib/sample-gallery";
+import { Elephant, burstFlowers } from "./decor";
 import { GG_WORDMARK, isGoodGoods } from "./good-goods-logo";
+import { ElephantWalk, herdOf, type WalkingElephant } from "./elephant-walk";
 import { createPhotoScene } from "./photo-scene";
 import { photoUrl } from "./photo-url";
 import { WaveBar } from "./wave-bar";
@@ -29,6 +30,7 @@ import { stepGalleryCols } from "@/lib/gallery-cols";
 import { createScene, type Scene, type SceneOptions, type ScenePhase } from "./scene";
 import { SetCard } from "./set-card";
 import { SetDialog, type GalleryActions } from "./set-dialog";
+import { useHeartSync } from "./use-heart-sync";
 import "./gallery.css";
 
 const FONTS = <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" />;
@@ -39,9 +41,10 @@ const PAGE = 12;   // การ์ดต่อรอบ (ลิงก์ทั�
 const monthOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }).slice(0, 7);
 
 /** liked: รูป → การ์ดที่รูปอยู่ (รายการที่โหลดมามีแค่ 2 รูปแรกของแต่ละชุด) · mine = ข้อความที่เครื่องนี้ส่ง */
-type Draft = { liked: Record<string, string>; name: string; note: string; seen: boolean; mine: string[]; cols?: { pc?: GalleryCols; phone?: GalleryCols } };
-const EMPTY: Draft = { liked: {}, name: "", note: "", seen: false, mine: [] };
-const readDraft = (key: string | null): Draft => {
+type Draft = { liked: Record<string, string>; name: string; seen: boolean; mine: string[]; /** รหัสสุ่มประจำเครื่อง */ client: string; /** มีหัวใจที่ยังไม่ได้ส่ง */ dirty: boolean; /** ช้างที่ลูกค้าปรับเอง (ไม่มี = ตามที่ทีมตั้ง) */ herd?: WalkingElephant[]; cols?: { pc?: GalleryCols; phone?: GalleryCols } };
+const EMPTY: Draft = { liked: {}, name: "", seen: false, mine: [], client: "", dirty: false };
+const readDraft = (key: string | null): Draft => { const d = savedDraft(key); return d.client ? d : { ...d, client: crypto.randomUUID() }; };
+const savedDraft = (key: string | null): Draft => {
   if (!key) return EMPTY;
   try { const d = { ...EMPTY, ...(JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Draft>) }; return Array.isArray(d.liked) ? { ...d, liked: {} } : d; } catch { return EMPTY; }
 };
@@ -52,7 +55,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   /** จำร่าง + เคยดูฉากเปิดแล้ว ในเครื่องลูกค้า · null = ไม่จำ (พนักงานดูตัวอย่าง) */
   storageKey: string | null;
   /** ไม่ส่ง = โหมดดูตัวอย่าง */
-  onSubmit?: (reply: GalleryReplyInput) => Promise<void>;
+  onSubmit?: (hearts: GalleryHearts) => Promise<void>;
   /** เปิดชุด (รูปครบ+คุยงาน) และแก้ในชุด */
   actions: GalleryActions;
 }) {
@@ -75,8 +78,6 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   useEffect(() => { const m = window.matchMedia("(max-width:699px)"), on = () => setPhone(m.matches); on(); m.addEventListener("change", on); return () => m.removeEventListener("change", on); }, []);
   const [limit, setLimit] = useState(PAGE);
   const moreRef = useRef<HTMLDivElement>(null);
-  const [form, setForm] = useState(false);
-  const [send, setSend] = useState<{ state: "idle" | "sending" | "sent" } | { state: "error"; message: string }>({ state: "idle" });
   const heroRef = useRef<HTMLDivElement>(null), stripRef = useRef<HTMLDivElement>(null), scene = useRef<Scene | null>(null);
 
   const brand = data.brand, gg = isGoodGoods(brand?.name);
@@ -93,7 +94,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   const liked = useMemo(() => new Set(Object.keys(draft.liked)), [draft.liked]);
   const likedByCard = useMemo(() => { const m = new Map<string, number>(); for (const r of Object.values(draft.liked)) m.set(r, (m.get(r) ?? 0) + 1); return m; }, [draft.liked]);
   const dueLabel = useCallback((d: string) => new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString(lang === "en" ? "en-GB" : "th-TH", { timeZone: "UTC", day: "numeric", month: "short", year: "2-digit" }), [lang]);
-  const patch = useCallback((d: Partial<Draft> | ((x: Draft) => Partial<Draft>)) => { setSend((s) => (s.state === "sending" ? s : { state: "idle" })); setDraft((x) => ({ ...x, ...(typeof d === "function" ? d(x) : d) })); }, []);
+  const patch = useCallback((d: Partial<Draft> | ((x: Draft) => Partial<Draft>)) => { setDraft((x) => ({ ...x, ...(typeof d === "function" ? d(x) : d) })); }, []);
   useEffect(() => { if (storageKey) try { localStorage.setItem(storageKey, JSON.stringify(draft)); } catch { /* โหมดส่วนตัว */ } }, [draft, storageKey]);
 
   // ฉากเปิดเต็มจอ · หน้าอัลบั้มของแบรนด์อื่น = ฉากวาดจาง ๆ ที่หัว (Good Goods ใช้ภาพนิ่ง paint.webp)
@@ -134,12 +135,12 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   const likedIn = (c: Card) => likedByCard.get(c.ref) ?? 0;
   const toggleCard = useCallback((ref: string, el: Element) => {
     const off = likedByCard.has(ref), cover = data.items.find((c) => c.ref === ref)?.photos[0].id;
-    patch((d) => ({ liked: off ? Object.fromEntries(Object.entries(d.liked).filter(([, r]) => r !== ref)) : cover ? { ...d.liked, [cover]: ref } : d.liked }));
+    patch((d) => ({ dirty: true, liked: off ? Object.fromEntries(Object.entries(d.liked).filter(([, r]) => r !== ref)) : cover ? { ...d.liked, [cover]: ref } : d.liked }));
     if (!off) burstFlowers(el);
   }, [likedByCard, data, patch]);
   const togglePhoto = (id: string, el: Element) => {
     const off = liked.has(id), ref = openRef;
-    patch((d) => { const next = { ...d.liked }; if (off) delete next[id]; else if (ref) next[id] = ref; return { liked: next }; });
+    patch((d) => { const next = { ...d.liked }; if (off) delete next[id]; else if (ref) next[id] = ref; return { liked: next, dirty: true }; });
     if (!off) burstFlowers(el);
   };
   const onStage = useCallback((ref: string, stage: CardStage | null) => setEdits((e) => ({ ...e, [ref]: { ...e[ref], stage } })), []);
@@ -159,19 +160,17 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     return () => io.disconnect();
   }, [more, limit]);
 
-  const items = Object.keys(draft.liked).map((photo_id) => ({ photo_id, liked: true, note: null }));
+  // หัวใจส่งให้ทีมงานเอง (ไม่มีปุ่มส่งแล้ว)
+  const { liked: likedMap, name: person, client } = draft;
+  const heartValue = useMemo(() => ({ liked: likedMap, name: person.trim() }), [likedMap, person]);
+  const sendHearts = useMemo(() => onSubmit && ((v: { liked: Record<string, string>; name: string }) => onSubmit({ client, customer_name: v.name || null, items: Object.keys(v.liked).map((photo_id) => ({ photo_id, liked: true, note: null })) })), [onSubmit, client]);
+  const sync = useHeartSync({ dirty: draft.dirty, value: heartValue, send: sendHearts, onSent: () => setDraft((d) => ({ ...d, dirty: false })) });
+  const need = useCallback((n: number) => setLimit((x) => Math.max(x, n)), []);
+  const herd = useMemo(() => draft.herd ?? herdOf(data.elephants ?? ELEPHANT_DEFAULT), [draft.herd, data.elephants]);
   // จำนวนต่อแถว: ดรอปดาวน์ หรือ Ctrl + ลูกกลิ้งบนการ์ด (ของกลาง) · จำในเครื่องลูกค้า แยกมือถือ/คอม
   const colChoices = phone ? COLS_PHONE : COLS_PC, picked = draft.cols?.[phone ? "phone" : "pc"], cols = picked && colChoices.includes(picked) ? picked : phone ? 2 : 3;
   const setCols = (n: GalleryCols) => setDraft((d) => ({ ...d, cols: { ...d.cols, [phone ? "phone" : "pc"]: n } }));
   const wheelRef = useCtrlWheel((dir) => setCols(stepGalleryCols(cols, dir, colChoices) as GalleryCols), !openRef && !zoom);   // ผูกทั้งหน้า ชี้ขอบข้างการ์ดก็ไม่ไปซูมหน้าเว็บ
-
-  const canSend = !!items.length || !!draft.note.trim();
-  const submit = async () => {
-    if (!onSubmit || !canSend) return;
-    setSend({ state: "sending" });
-    try { await onSubmit({ customer_name: draft.name.trim() || null, note: draft.note.trim() || null, items }); setSend({ state: "sent" }); setForm(false); }
-    catch (e) { setSend({ state: "error", message: e instanceof Error ? e.message : t("ส่งไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't send. Please try again.") }); }
-  };
 
   const logo = gg
     ? <svg viewBox="0 0 948 216" role="img" aria-label="good goods" className="block w-[min(200px,60%)]"><path fill="currentColor" fillRule="evenodd" d={GG_WORDMARK} /></svg>
@@ -207,7 +206,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
             </> : <>
             {logo}
             <h1 className="mt-4">{data.title}</h1>
-            <p className="mb-4 mt-2 whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{data.message || t("แตะหัวใจชุดที่ชอบ แล้วส่งกลับให้ทีมงานได้เลย", "Tap a heart on the sets you like, then send them back to us.")}</p>
+            <p className="mb-4 mt-2 whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{data.message || t("แตะหัวใจชุดที่ชอบ ทีมงานจะเห็นทันที", "Tap a heart on the sets you like. Our team sees them right away.")}</p>
             <div className="mb-4 text-[15px]">{summary}</div>
             <button type="button" className="cg-cta" onClick={openAlbums}>{t("เปิดดูตัวอย่าง", "View the samples")}</button>
             <div className="mt-2 flex flex-wrap gap-x-5">
@@ -261,7 +260,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
             <h1 className="sr-only">{data.title}</h1>
             {data.message && <p className="mt-4 max-w-xl whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{data.message}</p>}
           </div>
-          {gg ? <ElephantWalk /> : <div className="mt-8 border-b border-[var(--cg-line)]" />}
+          {gg ? <ElephantWalk herd={herd} custom={!!draft.herd} onChange={(next) => setDraft((d) => ({ ...d, herd: next ?? undefined }))} /> : <div className="mt-8 border-b border-[var(--cg-line)]" />}
         </div>
       </header>
       <div className="mx-auto max-w-6xl px-4 pb-16 sm:px-8">
@@ -279,39 +278,23 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
         {!cards.length && <p className="py-16 text-center text-[17px]">{t("ยังไม่มีรูปในลิงก์นี้ ทีมงานกำลังเตรียมให้", "No photos here yet. Our team is preparing them.")}</p>}
         {cards.length > 0 && !shown.length && <div className="py-16 text-center text-[16px] text-[var(--cg-sub)]"><p>{q ? t(`ไม่พบ "${q}" ลองคำอื่น`, `Nothing matches "${q}". Try another word.`) : tab === "liked" ? t("ยังไม่มีชุดที่ถูกใจ แตะหัวใจบนรูปที่ชอบได้เลย", "Nothing liked yet. Tap a heart on a photo you like.") : t("ยังไม่มีชุดในกลุ่มนี้", "No sets in this group yet.")}</p><button type="button" className="cg-link" onClick={() => { setQ(""); pickTab("all"); }}>{t("ดูทั้งหมด", "View all")}</button></div>}
         <div className="cg-show" ref={gridRef} style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))` }} data-many={cols > 4 || undefined}>
-          {shown.slice(0, limit).map((c, i) => <SetCard key={c.ref} item={c} wide={!isWideCard(i, cols) ? null : phone && cols === 2 ? "solo" : "pair"} name={nameOf(c)} due={c.due && dueLabel(c.due)} liked={likedIn(c)} onOpen={setOpenRef} onLike={toggleCard} />)}
+          {shown.slice(0, limit).map((c, i) => <SetCard key={c.ref} item={c} eager={i < 6} wide={!isWideCard(i, cols) ? null : phone && cols === 2 ? "solo" : "pair"} name={nameOf(c)} due={c.due && dueLabel(c.due)} liked={likedIn(c)} onOpen={setOpenRef} onLike={toggleCard} />)}
         </div>
         {more && <div ref={moreRef} className="pt-10 text-center"><button type="button" className="cg-chip" onClick={() => setLimit((x) => x + PAGE)}>{t(`ดูอีก ${shown.length - limit} ชุด`, `${shown.length - limit} more sets`)}</button></div>}
       </div>
 
       {cards.length > 0 && (
         <footer className="cg-dock">
-          {shown.length > 0 && <WaveBar area={gridRef} loaded={Math.min(limit, shown.length)} total={shown.length} elephant={gg} />}
-          <div className="mx-auto max-w-6xl px-4 py-3 sm:px-8">
-            {form && (
-              <div className="grid gap-3 pb-3 sm:grid-cols-[1fr_2fr]">
-                <label className="text-[15px]">{t("ชื่อของคุณ (ไม่บังคับ)", "Your name (optional)")}<input className="cg-field mt-1" maxLength={GALLERY_NAME_MAX} autoComplete="name" value={draft.name} onChange={(e) => patch({ name: e.target.value })} /></label>
-                <label className="text-[15px]">{t("ข้อความถึงทีมงาน (ไม่บังคับ)", "Message to our team (optional)")}<textarea className="cg-field mt-1" rows={2} maxLength={GALLERY_NOTE_MAX} value={draft.note} onChange={(e) => patch({ note: e.target.value })} /></label>
-              </div>
-            )}
-            {send.state === "error" && <p role="alert" className="pb-2 text-[15px] text-[#b3261e]">{send.message}</p>}
-            <div className="flex items-center justify-between gap-3">
-              <span aria-live="polite" className="text-[15px]">
-                {send.state === "sent" ? t(`ส่งแล้ว ทีมงานได้รับคำตอบของคุณ (ถูกใจ ${likedCards.length} ชุด)`, `Sent. Our team has your reply (${likedCards.length} liked).`)
-                  : t(`ถูกใจ ${likedCards.length} ชุด`, `${likedCards.length} liked`)}
-              </span>
-              <div className="flex shrink-0 items-center gap-3">
-                {form && <button type="button" className="min-h-[44px] text-[15px] underline underline-offset-4" onClick={() => setForm(false)}>{t("ดูรูปต่อ", "Keep browsing")}</button>}
-                {!onSubmit ? <span className="text-[14px] opacity-80">{t("ตัวอย่างสำหรับทีมงาน ยังส่งไม่ได้", "Staff preview, sending is off")}</span>
-                  : send.state === "sent" ? null
-                  : <button type="button" className="cg-send" disabled={send.state === "sending" || (form && !canSend)} onClick={() => (form ? void submit() : setForm(true))}>{send.state === "sending" ? t("กำลังส่ง…", "Sending…") : form ? t("ยืนยันส่ง", "Confirm and send") : t("ส่งคำตอบให้ทีมงาน", "Send reply")}</button>}
-              </div>
-            </div>
+          <div className="cg-note" role="status">
+            {sync.status.state === "sent" ? <span>{t("ทีมงานได้รับหัวใจของคุณแล้ว", "Our team has received your hearts")}</span>
+              : sync.status.state === "error" ? <span data-bad>{t("ส่งหัวใจไม่สำเร็จ", "Couldn't send your hearts.")} <button type="button" onClick={sync.retry}>{t("ลองใหม่", "Try again")}</button></span>
+              : !onSubmit && draft.dirty ? <span>{t("ตัวอย่างสำหรับทีมงาน หัวใจนี้ไม่ถูกส่ง", "Staff preview. This heart is not sent.")}</span> : null}
           </div>
+          {shown.length > 0 && <WaveBar area={gridRef} loaded={Math.min(limit, shown.length)} total={shown.length} elephant={gg} onNeed={need} />}
         </footer>
       )}
 
-      <SetDialog item={opened} name={opened ? nameOf(opened) : ""} actions={actions} person={draft.name.trim()} onPerson={(name) => setDraft((d) => ({ ...d, name }))} mine={draft.mine} onMine={(id) => setDraft((d) => ({ ...d, mine: [...d.mine, id].slice(-100) }))}
+      <SetDialog item={opened} name={opened ? nameOf(opened) : ""} actions={actions} person={draft.name.trim()} onPerson={(name) => setDraft((d) => (d.name === name ? d : { ...d, name, dirty: d.dirty || Object.keys(d.liked).length > 0 }))} mine={draft.mine} onMine={(id) => setDraft((d) => ({ ...d, mine: [...d.mine, id].slice(-100) }))}
         liked={liked} onLike={togglePhoto} onPhoto={(photos, at) => setZoom({ photos, at })} onInfo={onInfo} onStage={onStage} formatDue={dueLabel} onClose={() => setOpenRef(null)} />
       <ImageLightbox index={zoom ? zoom.at : -1} onIndex={(at) => setZoom((v) => v && { ...v, at })} onClose={() => setZoom(null)} thumbnails swipe="follow"
         images={(zoom?.photos ?? []).map((p, i) => ({ url: photoUrl(p, 1800), thumbUrl: photoUrl(p, 160), label: `${opened ? nameOf(opened) : ""} · ${t(`รูปที่ ${i + 1}`, `Photo ${i + 1}`)}` }))}

@@ -9,7 +9,7 @@ import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { useT } from "@/components/i18n";
 import { ErrorState, LoadingState } from "@/components/state-views";
-import type { CustomerGallery, GalleryDetail, GalleryReplyInput } from "@/lib/sample-gallery";
+import type { CustomerGallery, GalleryDetail, GalleryHearts } from "@/lib/sample-gallery";
 
 const CustomerGalleryView = dynamic(() => import("@/components/customer-gallery").then((m) => m.CustomerGalleryView), { ssr: false });
 
@@ -30,7 +30,7 @@ export default function CustomerGalleryPage() {
     post<CustomerGallery>({ token }, "โหลดไม่สำเร็จ กรุณาลองใหม่").then(setData).catch((e: Error) => setError(e.message));
   }, [token]);
   useEffect(() => { load(); }, [load]);
-  const submit = useCallback(async (reply: GalleryReplyInput) => { await post({ token, reply }, "ส่งไม่สำเร็จ กรุณาลองใหม่"); }, [token]);
+  const submit = useCallback(async (reply: GalleryHearts) => { await post({ token, reply }, "ส่งไม่สำเร็จ กรุณาลองใหม่"); }, [token]);
   const actions = useMemo(() => ({
     open: (card: string) => post<GalleryDetail>({ token, card }, "โหลดไม่สำเร็จ กรุณาลองใหม่"),
     act: <T,>(card: string, body: Record<string, unknown>) => post<T>({ token, card, ...body }, "ทำรายการไม่สำเร็จ กรุณาลองใหม่"),

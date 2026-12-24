@@ -89,7 +89,7 @@ export function SetDialog({ item, name, actions, person, onPerson, mine, onMine,
   const photos = detail?.photos ?? item.photos;
 
   return (
-    <ERPModal open onClose={onClose} size="xl" storageKey="customer-gallery-set" defaultExpanded={false} zIndex={act ? undefined : 9100} hasUnsavedChanges={!!act && (changed || !!body.trim())} title={name}
+    <ERPModal open onClose={onClose} size="xl" storageKey="customer-gallery-set" defaultExpanded={false} zIndex={act ? undefined : 85} hasUnsavedChanges={!!act && (changed || !!body.trim())} title={name}
       description={[item.customer_name ? item.name && t(item.name, item.name_en || item.name) : null, item.customer_code, t(`${item.total} รูป`, `${item.total} photos`), due && t(`นัดส่ง ${formatDue(due)}`, `Due ${formatDue(due)}`)].filter(Boolean).join(" · ")}>
       <div className="cg-set grid gap-6 text-[#12395b] md:grid-cols-[1.25fr_1fr]">
         <div className="min-w-0 space-y-4">

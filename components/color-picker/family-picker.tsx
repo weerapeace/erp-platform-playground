@@ -10,7 +10,7 @@
  * ใช้ที่: แผนวางผ้า (สีอะไหล่ · สีเพ้นท์ขอบ ผ่าน HardwareEditor)
  * ห้ามใช้: เลือกสีจากพจนานุกรมสีสินค้า (ชื่อสี SKU) → OptionPicker kind สี · จานสีอิสระล้วน → ColorInput
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ColorInput } from "@/components/color-picker";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
@@ -34,7 +34,7 @@ export function useColorFamilies(set: ColorFamilySet): ColorFamily[] {
   return (map ?? DEFAULT_COLOR_FAMILIES)[set] ?? DEFAULT_COLOR_FAMILIES[set];
 }
 
-export function ColorFamilyPicker({ set, value, onChange, ro, nameOf, allowClear = true, families: given }: {
+export function ColorFamilyPicker({ set, value, onChange, ro, nameOf, allowClear = true, families: given, extra }: {
   set: ColorFamilySet;
   value: ColorShade | null;
   onChange: (v: ColorShade | null) => void;
@@ -43,12 +43,15 @@ export function ColorFamilyPicker({ set, value, onChange, ro, nameOf, allowClear
   nameOf?: (hex: string) => { th?: string; en?: string };
   /** กดเฉดที่เลือกอยู่ซ้ำ = ยกเลิก (ค่าเริ่มต้น true) */
   allowClear?: boolean;
+  /** แม่สีเพิ่มเฉพาะที่นี่ วางก่อนชุดกลาง เช่น สีของแบรนด์ (ต้องเป็นค่าคงที่ ไม่สร้างใหม่ทุก render) */
+  extra?: ColorFamily[];
   /** ส่งชุดสีมาเอง (หน้าแอดมินดูตัวอย่าง) */
   families?: ColorFamily[];
 }) {
   const t = useT();
   const loaded = useColorFamilies(set);
-  const fams = given ?? loaded;
+  const base = given ?? loaded;
+  const fams = useMemo(() => (extra ? [...extra, ...base] : base), [extra, base]);
   const [open, setOpen] = useState<string | null>(() => familyOfColor(fams, value?.color).family);
   const lastColor = useRef(value?.color ?? null);
   useEffect(() => {

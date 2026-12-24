@@ -1,15 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { cleanAlbumNames, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, replyCounts } from "@/lib/sample-gallery";
+import { ELEPHANT_COLORS, cleanAlbumNames, cleanElephants, nextElephantColor, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, replyCounts } from "@/lib/sample-gallery";
 import { sampleAlbumMark } from "@/lib/sample-images";
 
 const A = "00000000-0000-4000-8000-00000000000a", B = "00000000-0000-4000-8000-00000000000b", C = "00000000-0000-4000-8000-00000000000c", BR = "00000000-0000-4000-8000-0000000000ff";
 const row = (id: string, name: string, parent: string | null) => ({ id, name, description: sampleAlbumMark(BR, parent), display_name: null, created_at: "2026-12-01T00:00:00Z", sort_order: null });
 
 describe("sample gallery", () => {
+  it("ช้าง: รับเฉพาะรหัสสี ไม่เกิน 8 ตัว · ไม่ได้ตั้ง = null แต่รายการว่าง = ไม่มีช้าง", () => {
+    expect(cleanElephants(["#12395B", "red", 5, "#c9560f;x"])).toEqual(["#12395b"]);
+    expect(cleanElephants(Array(20).fill("#111111"))).toHaveLength(8);
+    expect(cleanElephants(undefined)).toBeNull();
+    expect(cleanElephants([])).toEqual([]);
+    expect(nextElephantColor([ELEPHANT_COLORS[0].color])).toBe(ELEPHANT_COLORS[1].color);
+    expect(ELEPHANT_COLORS.map((c) => c.color)).toContain(nextElephantColor(ELEPHANT_COLORS.map((c) => c.color)));
+  });
   it("ลิงก์ต้องมีชื่อและอัลบั้ม · อัลบั้มซ้ำ/ค่าแปลกตัดทิ้ง", () => {
     expect(cleanLinkInput({ title: " ", album_ids: [A] })).toHaveProperty("error");
     expect(cleanLinkInput({ title: "x", album_ids: ["bad"] })).toHaveProperty("error");
-    expect(cleanLinkInput({ title: " งาน ", message: "", album_ids: [A, A, "bad"] })).toEqual({ title: "งาน", message: null, album_ids: [A] });
+    expect(cleanLinkInput({ title: " งาน ", message: "", album_ids: [A, A, "bad"] })).toEqual({ title: "งาน", message: null, album_ids: [A], elephants: null });
   });
   it("คำตอบรับเฉพาะรูปในลิงก์ · ไม่มีอะไรเลย = null", () => {
     const allow = new Set(["p1", "p2"]);

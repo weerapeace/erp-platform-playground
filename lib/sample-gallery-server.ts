@@ -10,7 +10,7 @@ import { assertCustomerSafe, PortalUserError } from "@/lib/customer-portal";
 import { ruleRecipients } from "@/lib/notify-recipients";
 import { SAMPLE_ALBUM_MARK, parseSampleMark } from "@/lib/sample-images";
 import {
-  CARD_PHOTOS, GALLERY_TOKEN_RE, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, galleryPath, isUuid, replyCounts,
+  CARD_PHOTOS, GALLERY_TOKEN_RE, cleanElephants, cleanLinkInput, cleanReply, customerPhotos, expandAlbums, galleryPath, isUuid, replyCounts,
   type CustomerGallery, type GalleryDetail, type GalleryGroup, type GalleryLinkInfo, type GalleryReplyItem,
 } from "@/lib/sample-gallery";
 import { CARD_REF_RE } from "@/lib/sample-cards";
@@ -25,17 +25,19 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Actor = { id: string | null; name: string | null };
 type LinkRow = {
-  id: string; token: string; brand_id: string | null; title: string; message: string | null; album_ids: string[]; short_url: string | null;
+  id: string; token: string; brand_id: string | null; title: string; message: string | null; album_ids: string[]; short_url: string | null; elephants: unknown;
   view_count: number; last_viewed_at: string | null; revoked_at: string | null; created_by_name: string | null; created_at: string;
 };
-type ReplyRow = { id: string; link_id: string; customer_name: string | null; note: string | null; items: GalleryReplyItem[]; created_at: string };
+type ReplyRow = { id: string; link_id: string; customer_name: string | null; note: string | null; items: GalleryReplyItem[]; updated_at: string };
 
 /** กฎแจ้งเตือนของเรื่องนี้ (เลือกคนรับได้ที่ /admin/notification-rules · ไม่มีกฎ = แอดมิน) */
 export const GALLERY_REPLY_EVENT = "sample.gallery_reply";
 const LINKS = "sample_gallery_links", REPLIES = "sample_gallery_replies";
 const CHUNK = 40;
+/** หัวใจส่งเองทุกครั้งที่กด → กระดิ่งเตือนทีมไม่เกิน 1 ครั้งต่อช่วงนี้ ต่อเครื่องลูกค้า */
+const NOTIFY_GAP_MS = 6 * 3600_000;
 
-type GallerySrc = Pick<LinkRow, "title" | "message" | "brand_id" | "album_ids">;
+type GallerySrc = Pick<LinkRow, "title" | "message" | "brand_id" | "album_ids" | "elephants">;
 /** การ์ดทั้งหมดของลิงก์ (ครบทุกรูป · ยังไม่มีชื่อ) */
 async function linkCards(admin: Admin, src: Pick<GallerySrc, "album_ids">, only?: string) {
   const albums = expandAlbums(await albumRows(admin), src.album_ids).filter((a) => !only || a.id === only);
@@ -56,7 +58,7 @@ async function buildGallery(admin: Admin, src: GallerySrc): Promise<CustomerGall
   ]);
   const cards = groupPhotos(groups.map((g) => ({ ...g, ...names.get(g.id) })), confirmed);
   return assertCustomerSafe({
-    title: src.title, message: src.message, brand: (brand?.data ?? null) as CustomerGallery["brand"],
+    title: src.title, message: src.message, elephants: cleanElephants(src.elephants), brand: (brand?.data ?? null) as CustomerGallery["brand"],
     items: cards.map(({ album_id, photos, ...c }) => ({
       ...c, total: photos.length, photos: photos.slice(0, CARD_PHOTOS), customer_name: infos.get(c.ref)?.name ?? null, customer_code: infos.get(c.ref)?.code ?? null,
       stage: status.get(album_id)?.stage ?? null, due: status.get(album_id)?.due ?? null,
@@ -110,16 +112,23 @@ export async function actOnCard(admin: Admin, token: string, ref: unknown, act: 
   throw new PortalUserError("ข้อมูลไม่ถูกต้อง");
 }
 
+/** หัวใจของลูกค้า 1 เครื่อง (ส่งมาทั้งชุด ทับของเดิม · เอาหัวใจออกหมด = ชุดว่าง) */
 export async function submitReply(admin: Admin, token: string, raw: Record<string, unknown>): Promise<{ liked: number; notes: number }> {
+  if (!isUuid(raw.client)) throw new PortalUserError("ข้อมูลไม่ถูกต้อง ลองโหลดหน้าใหม่");
   const link = await linkOfToken(admin, token);
   const { groups } = await linkCards(admin, link);
-  const reply = cleanReply(raw, new Set(groups.flatMap((a) => a.photos.map((p) => p.id))));
-  if (!reply) throw new PortalUserError("แตะหัวใจหรือเขียนข้อความอย่างน้อย 1 อย่างก่อนส่ง");
-  const { data, error } = await admin.from(REPLIES).insert({ link_id: link.id, ...reply }).select("id").single();
+  const reply = cleanReply(raw, new Set(groups.flatMap((a) => a.photos.map((p) => p.id)))) ?? { customer_name: null, note: null, items: [] };
+  const n = replyCounts(reply), mine = { link_id: link.id, client_key: raw.client };
+  const old = await admin.from(REPLIES).select("items, notified_at").match(mine).maybeSingle();
+  check(old.error);
+  const prev = old.data as { items: GalleryReplyItem[]; notified_at: string | null } | null;
+  if (!prev && !reply.items.length) return n;
+  const now = new Date(), notify = n.liked > 0 && (!prev?.notified_at || now.getTime() - Date.parse(prev.notified_at) > NOTIFY_GAP_MS);
+  const { data, error } = await admin.from(REPLIES).upsert(
+    { ...mine, ...reply, deleted_at: null, updated_at: now.toISOString(), ...(notify ? { notified_at: now.toISOString() } : {}) }, { onConflict: "link_id,client_key" }).select("id").single();
   check(error);
-  const n = replyCounts(reply);
-  await writeAudit(admin, { action: "sample_gallery_reply", entityType: "sample_gallery_link", entityId: link.id, actorId: null, actorName: reply.customer_name ?? "ลูกค้า (ลิงก์)", metadata: { reply_id: (data as { id: string }).id, ...n } });
-  await notifyStaff(admin, link, reply.customer_name, n).catch((e) => console.error("[sample-gallery] notify", e));
+  await writeAudit(admin, { action: "sample_gallery_reply", entityType: "sample_gallery_link", entityId: link.id, actorId: null, actorName: reply.customer_name ?? "ลูกค้า (ลิงก์)", metadata: { reply_id: (data as { id: string }).id, changes: auditDiff({ liked: prev ? replyCounts(prev).liked : 0 }, { liked: n.liked }) } });
+  if (notify) await notifyStaff(admin, link, reply.customer_name, n).catch((e) => console.error("[sample-gallery] notify", e));
   return n;
 }
 
@@ -144,17 +153,17 @@ export async function listGalleryLinks(admin: Admin, opts: { brandId?: string | 
   check(error);
   const links = (data ?? []) as LinkRow[];
   if (!links.length) return [];
-  const rep = await admin.from(REPLIES).select("id, link_id, customer_name, note, items, created_at").in("link_id", links.map((l) => l.id)).is("deleted_at", null).order("created_at", { ascending: false }).limit(500);
+  const rep = await admin.from(REPLIES).select("id, link_id, customer_name, note, items, updated_at").in("link_id", links.map((l) => l.id)).is("deleted_at", null).order("updated_at", { ascending: false }).limit(500);
   check(rep.error);
-  const replies = (rep.data ?? []) as ReplyRow[];
+  const replies = ((rep.data ?? []) as ReplyRow[]).filter((r) => r.items.length || r.note);   // เอาหัวใจออกหมดแล้ว = ไม่โชว์
   const ids = [...new Set(replies.flatMap((r) => r.items.map((i) => i.photo_id)))];
   const keys = new Map<string, string>();
   const parts = await Promise.all(Array.from({ length: Math.ceil(ids.length / 200) }, (_, i) => admin.from("assets").select("id, r2_key").in("id", ids.slice(i * 200, i * 200 + 200))));
   for (const p of parts) { check(p.error); for (const a of (p.data ?? []) as { id: string; r2_key: string }[]) keys.set(a.id, a.r2_key); }
   return links.map((l) => ({
     id: l.id, url: urlOf(l.token), short_url: l.short_url, title: l.title, message: l.message, brand_id: l.brand_id, album_ids: l.album_ids,
-    view_count: l.view_count, last_viewed_at: l.last_viewed_at, revoked: !!l.revoked_at, created_by_name: l.created_by_name, created_at: l.created_at,
-    replies: replies.filter((r) => r.link_id === l.id).map((r) => ({ id: r.id, customer_name: r.customer_name, note: r.note, created_at: r.created_at, items: r.items.map((i) => ({ ...i, key: keys.get(i.photo_id) ?? null })) })),
+    view_count: l.view_count, last_viewed_at: l.last_viewed_at, revoked: !!l.revoked_at, created_by_name: l.created_by_name, created_at: l.created_at, elephants: cleanElephants(l.elephants),
+    replies: replies.filter((r) => r.link_id === l.id).map((r) => ({ id: r.id, customer_name: r.customer_name, note: r.note, created_at: r.updated_at, items: r.items.map((i) => ({ ...i, key: keys.get(i.photo_id) ?? null })) })),
   }));
 }
 

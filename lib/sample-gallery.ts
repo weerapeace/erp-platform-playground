@@ -32,26 +32,40 @@ export type GalleryItem = {
 export type GalleryDetail = { photos: GalleryPhoto[]; stage: CardStage | null; due: string | null; messages: CardMessage[]; can_approve: boolean };
 export const CARD_PHOTOS = 2;
 /** ข้อมูลที่ลูกค้าเห็น — ไม่มีชื่ออัลบั้ม ชื่อไฟล์ โน้ตภายใน รหัสสินค้า หรือชื่อพนักงาน */
-export type CustomerGallery = { title: string; message: string | null; brand: GalleryBrand | null; items: GalleryItem[] };
+export type CustomerGallery = { title: string; message: string | null; brand: GalleryBrand | null; items: GalleryItem[]; /** สีช้างชุดเริ่มต้นที่ทีมตั้ง (null = ELEPHANT_DEFAULT) */ elephants: string[] | null };
+
+// ── ช้างเดินบนหน้าอัลบั้ม (เฉพาะ Good Goods · เจ้าของเลือกแบบ A 2026-12-24) ──
+export const ELEPHANT_COLORS = [
+  { color: "#12395b", th: "กรมท่า", en: "Navy" }, { color: "#b3322b", th: "แดงชาด", en: "Vermilion" }, { color: "#c9560f", th: "ส้มอิฐ", en: "Burnt orange" }, { color: "#b98a1e", th: "ทอง", en: "Gold" },
+  { color: "#3f7350", th: "เขียวใบบัว", en: "Lotus green" }, { color: "#2f7fb0", th: "ฟ้าคราม", en: "Indigo blue" }, { color: "#cf6f8d", th: "ชมพูบัว", en: "Lotus pink" }, { color: "#6b4c8f", th: "ม่วง", en: "Purple" },
+] as const;
+export const ELEPHANT_DEFAULT: readonly string[] = ["#12395b", "#c9560f", "#3f7350"];
+export const ELEPHANT_MAX = 8;
+/** รายการสีช้าง: รหัสสีถูกต้องเท่านั้น ไม่เกิน 8 ตัว · ไม่ใช่รายการ = null (ใช้ค่าเริ่มต้น) · รายการว่าง = ไม่มีช้าง */
+export const cleanElephants = (raw: unknown): string[] | null => (Array.isArray(raw) ? raw.filter((c): c is string => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c)).map((c) => c.toLowerCase()).slice(0, ELEPHANT_MAX) : null);
+/** สีของช้างตัวถัดไป: สีที่ยังไม่มีก่อน */
+export const nextElephantColor = (used: readonly string[]): string => (ELEPHANT_COLORS.find((c) => !used.includes(c.color)) ?? ELEPHANT_COLORS[used.length % ELEPHANT_COLORS.length]).color;
 
 export type GalleryReplyItem = { photo_id: string; liked: boolean; note: string | null };
 export type GalleryReplyInput = { customer_name: string | null; note: string | null; items: GalleryReplyItem[] };
+/** หัวใจทั้งหมดของเครื่องนี้ ณ ตอนนี้ (ส่งทับของเดิม) · client = รหัสสุ่มประจำเครื่อง ไม่ใช่ตัวตนลูกค้า */
+export type GalleryHearts = { client: string; customer_name: string | null; items: GalleryReplyItem[] };
 export type GalleryReplyInfo = { id: string; customer_name: string | null; note: string | null; created_at: string; items: (GalleryReplyItem & { key: string | null })[] };
 export type GalleryLinkInfo = {
   id: string; url: string; short_url: string | null; title: string; message: string | null; brand_id: string | null; album_ids: string[];
-  view_count: number; last_viewed_at: string | null; revoked: boolean; created_by_name: string | null; created_at: string; replies: GalleryReplyInfo[];
+  view_count: number; last_viewed_at: string | null; revoked: boolean; created_by_name: string | null; created_at: string; elephants: string[] | null; replies: GalleryReplyInfo[];
 };
 
 const text = (v: unknown, max: number): string | null => (typeof v === "string" ? v.trim().slice(0, max) || null : null);
 
 /** ค่าที่พนักงานกรอกตอนสร้าง/แก้ลิงก์ → ค่าที่บันทึกได้ หรือข้อความบอกว่าขาดอะไร */
-export function cleanLinkInput(raw: Record<string, unknown>): { title: string; message: string | null; album_ids: string[] } | { error: string } {
+export function cleanLinkInput(raw: Record<string, unknown>): { title: string; message: string | null; album_ids: string[]; elephants: string[] | null } | { error: string } {
   const title = text(raw.title, GALLERY_TITLE_MAX);
   const album_ids = [...new Set((Array.isArray(raw.album_ids) ? raw.album_ids : []).filter(isUuid))];
   if (!title) return { error: "ตั้งชื่อที่ลูกค้าเห็นก่อน" };
   if (!album_ids.length) return { error: "เลือกอัลบั้มอย่างน้อย 1 อัลบั้ม" };
   if (album_ids.length > GALLERY_MAX_ALBUMS) return { error: `เลือกได้ไม่เกิน ${GALLERY_MAX_ALBUMS} อัลบั้มต่อลิงก์` };
-  return { title, message: text(raw.message, GALLERY_MESSAGE_MAX), album_ids };
+  return { title, message: text(raw.message, GALLERY_MESSAGE_MAX), album_ids, elephants: cleanElephants(raw.elephants) };
 }
 
 /** คำตอบลูกค้า: เอาเฉพาะรูปที่อยู่ในลิงก์นี้จริง · รูปซ้ำ = ตัวหลังสุด · ไม่มีอะไรเลย = null */

@@ -20,8 +20,10 @@ export function StageSteps({ stage, labels = false }: { stage: CardStage; labels
   );
 }
 
-export const SetCard = memo(function SetCard({ item, name, due, liked, wide, onOpen, onLike }: {
+export const SetCard = memo(function SetCard({ item, eager, name, due, liked, wide, onOpen, onLike }: {
   item: GalleryItem; name: string;
+  /** การ์ดแรก ๆ โหลดรูปทันที · ที่เหลือรอให้หยุดอยู่ใกล้จอก่อน (ลากเรือผ่านเร็ว ๆ ไม่ดึงรูปทั้งหมด) */
+  eager: boolean;
   /** วันนัดส่งที่จัดรูปแล้ว */
   due: string | null;
   liked: number;
@@ -34,6 +36,15 @@ export const SetCard = memo(function SetCard({ item, name, due, liked, wide, onO
   const box = useRef<HTMLButtonElement>(null), card = useRef<HTMLElement>(null);
   const [second, setSecond] = useState({ load: false, show: false });
   const [a, b] = item.photos;
+  const [near, setNear] = useState(eager);
+  useEffect(() => {
+    const el = card.current;
+    if (!el || near) return;
+    let timer = 0;
+    const io = new IntersectionObserver(([e]) => { window.clearTimeout(timer); if (e.isIntersecting) timer = window.setTimeout(() => setNear(true), 140); }, { rootMargin: "700px 0px" });
+    io.observe(el);
+    return () => { window.clearTimeout(timer); io.disconnect(); };
+  }, [near]);
   useEffect(() => {
     const el = box.current;
     if (!el || !b || window.matchMedia("(hover:hover)").matches) return;
@@ -54,8 +65,8 @@ export const SetCard = memo(function SetCard({ item, name, due, liked, wide, onO
     <article ref={card} className="cg-item" data-wide={wide || undefined}>
       <div className="relative">
         <button ref={box} type="button" className="cg-open" data-two={(wide === "pair" && !!b) || undefined} onClick={() => onOpen(item.ref)} onPointerEnter={hover(true)} onPointerLeave={hover(false)} aria-label={t(`เปิดดู ${name} ${item.total} รูป`, `Open ${name}, ${item.total} photos`)}>
-          <img src={photoUrl(a, 640)} alt="" loading="lazy" decoding="async" />
-          {(second.load || wide === "pair") && b && <img src={photoUrl(b, 640)} alt="" loading="lazy" decoding="async" className="cg-second" data-show={second.show || undefined} />}
+          {near && <img src={photoUrl(a, 640)} alt="" loading="lazy" decoding="async" />}
+          {near && (second.load || wide === "pair") && b && <img src={photoUrl(b, 640)} alt="" loading="lazy" decoding="async" className="cg-second" data-show={second.show || undefined} />}
         </button>
         {item.stage && <ToneChip tone={item.stage.tone} className="pointer-events-none absolute bottom-2.5 left-2.5 max-w-[calc(100%-20px)] shadow-sm">{t(item.stage.label, item.stage.label_en)}</ToneChip>}
         <button type="button" className="cg-heart" aria-pressed={liked > 0} aria-label={t(`ถูกใจ ${name}`, `Like ${name}`)} onClick={(e) => onLike(item.ref, e.currentTarget)}>{liked ? "♥" : "♡"}{liked > 1 && <span className="text-[14px] font-semibold">{liked}</span>}</button>

@@ -11,6 +11,7 @@
 <ColorFamilyPicker set="edge" value={bag.edge ?? null} onChange={(v) => …} nameOf={(hex) => ({ th, en })} />
 ```
 - `set`: `hardware` (โทนโลหะ) · `edge` (เพ้นท์ขอบ) · `general` — เพิ่มชุดใหม่ที่ `COLOR_FAMILY_SETS` + `DEFAULT_COLOR_FAMILIES` ใน `lib/color-families.ts`
+- `extra` = แม่สีเพิ่มเฉพาะจุด วางก่อนชุดกลาง (เช่น สีแบรนด์)
 - `value`/`onChange`: `{ color, th, en }` · กดเฉดที่เลือกอยู่ซ้ำ = ยกเลิก (`allowClear`)
 - เปิดโทนของสีปัจจุบันให้เอง (`familyOfColor`)
 
