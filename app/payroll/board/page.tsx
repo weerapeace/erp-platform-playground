@@ -177,7 +177,7 @@ export default function PayrollBoardPage() {
       // ช่วงเทศกาล = ใส่ชุดเทศกาลทับ (สุ่มคงที่ต่อคน · กดสุ่มใหม่/เลือกเองที่หน้าโปรไฟล์) — หมดเทศกาลกลับชุดเดิมเอง
       const base = applySeason(own, season, { personKey: c.id, extra: avatarExtra, pick: seasonPicks[c.id] ?? null });
       // อารมณ์วันนี้ (ถ้าเจ้าตัวตั้งไว้) เปลี่ยนตา/คิ้ว/ปาก + สติ๊กเกอร์เหนือหัว
-      m.set(c.id, { cfg: applyAvatarMood(base, c.mood?.mood), extra: avatarExtra, mood: c.mood ?? null });
+      m.set(c.id, { cfg: applyAvatarMood(base, c.mood?.mood), extra: avatarExtra, mood: c.mood ?? null, pic3d: c.pic3d ?? null });
     }
     return m;
   }, [cards, cfg.card_face, deptLooks, draft, zoneKeys, avatarExtra, headIds, season, seasonPicks]);

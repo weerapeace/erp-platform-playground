@@ -12,7 +12,7 @@ import { AvatarPartThumb, AvatarView } from "@/components/avatar-maker";
 /** หน้าตัวละครในวงกลม · busy = งานค้าง (ว่างยิ้ม · ค้างเยอะหน้าบึ้ง) */
 export function ChibiFace({ chibi, size, busy }: { chibi: PersonChibi; size: number; busy?: number }) {
   const m = autoMood(chibi.mood as AvatarMoodKey | null, busy);
-  return <ChibiMoodFrame mood={m} emoteSize={Math.max(12, size * 0.4)} animate={false}><AvatarPartThumb config={applyAvatarMood(chibi.cfg, m)} cat="hair" extra={chibi.extra} size={size} /></ChibiMoodFrame>;
+  return <ChibiMoodFrame mood={m} emoteSize={Math.max(12, size * 0.4)} animate={false}><AvatarPartThumb config={applyAvatarMood(chibi.cfg, m)} cat="hair" extra={chibi.extra} size={size} img3d={chibi.img3d} /></ChibiMoodFrame>;
 }
 
 /** ตัวละครเต็มตัว (ครอปถึงสะโพก) · className = ใส่ที่กรอบครอป (ท่าขยับตอนชี้) */
@@ -22,7 +22,7 @@ export function ChibiBody({ chibi, busy, className = "" }: { chibi: PersonChibi;
   return (
     <ChibiMoodFrame mood={m} note={chibi.note} emoteSize={16}>
       <span className={`relative block h-[78px] w-[56px] overflow-hidden ${className}`}>
-        <AvatarView config={applyAvatarMood(chibi.cfg, m)} extra={chibi.extra} className="absolute -top-1 left-0 w-[56px] max-w-none" />
+        <AvatarView config={applyAvatarMood(chibi.cfg, m)} extra={chibi.extra} img3d={chibi.img3d} className={`absolute max-w-none ${chibi.img3d ? "bottom-0 left-[6px] w-[44px]" : "-top-1 left-0 w-[56px]"}`} />
       </span>
     </ChibiMoodFrame>
   );

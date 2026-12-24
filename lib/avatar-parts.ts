@@ -4,6 +4,7 @@
  * เพิ่มแบบใหม่ = เพิ่มไฟล์ + เพิ่มบรรทัดในลิสต์ข้างล่าง · หรือส่งผ่านคลังชิ้นส่วน (ตาราง avatar_parts · /profile/avatar-parts) ให้แอดมินอนุมัติ
  */
 import { avatarSrc } from "@/lib/r2-image";
+import type { Pic3d } from "@/lib/avatar3d-pic";
 import { KEY_COLORS, isColourMode, normalizeZoneInfo, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
 export type AvatarGender = "f" | "m";
 export type AvatarConfig = {
@@ -495,10 +496,11 @@ export function avatarForPerson(p: { saved?: unknown; look?: AvatarDeptLook | nu
 }
 
 /** ตัวละครของคนหนึ่งคนแบบพร้อมวาด (ค่า + ชิ้นจากคลังเฉพาะที่ใช้) — API ส่งมากับรายชื่อคน หน้าจอไม่ต้องโหลดคลังเอง */
-export type PersonChibi = { cfg: AvatarConfig; extra: AvatarExtraPart[]; /** อารมณ์วันนี้ที่ตั้งเอง */ mood?: string | null; note?: string };
-export function personChibi(cfg: AvatarConfig, extra: AvatarExtraPart[], today?: { mood: string | null; note: string } | null): PersonChibi {
+/** img3d = ใช้ตัวละคร 3D เป็นรูปโปรไฟล์อยู่ → วาดรูปที่เก็บไว้แทนจิบิ (AvatarView/AvatarPartThumb รับต่อ · ไม่โหลดหน้า 3D) */
+export type PersonChibi = { cfg: AvatarConfig; extra: AvatarExtraPart[]; img3d?: Pic3d | null; /** อารมณ์วันนี้ที่ตั้งเอง */ mood?: string | null; note?: string };
+export function personChibi(cfg: AvatarConfig, extra: AvatarExtraPart[], today?: { mood: string | null; note: string } | null, img3d?: Pic3d | null): PersonChibi {
   const ids = new Set(Object.values(cfg).filter((v) => typeof v === "string" && v.startsWith("u-")));
-  return { cfg, extra: ids.size ? extra.filter((e) => ids.has(e.id)) : [], ...(today ? { mood: today.mood, note: today.note } : {}) };
+  return { cfg, extra: ids.size ? extra.filter((e) => ids.has(e.id)) : [], ...(today ? { mood: today.mood, note: today.note } : {}), ...(img3d ? { img3d } : {}) };
 }
 /** อารมณ์ตามงาน: ว่าง = ยิ้ม · ค้างเยอะ (≥3) = หน้าบึ้ง · นอกนั้นหน้าเดิม */
 export function chibiMood(cfg: AvatarConfig, busy: number): AvatarConfig {

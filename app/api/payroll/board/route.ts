@@ -13,6 +13,8 @@ import { guardPayroll } from "@/lib/payroll-auth";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { money } from "@/lib/payroll-calc";
 import { readAvatarMood, type AvatarMoodState } from "@/lib/avatar-parts";
+import { loadPics3d } from "@/lib/avatar-parts-server";
+import type { Pic3d } from "@/lib/avatar3d-pic";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -27,7 +29,7 @@ export async function GET(req: NextRequest) {
   const denied = await guardPayroll(req); if (denied) return denied;
   try {
     const a = supabaseAdmin();
-    const [empRes, conRes, deptRes, recRes, warnRes, posRes, moodRes, salRes] = await Promise.all([
+    const [empRes, conRes, deptRes, recRes, warnRes, posRes, moodRes, salRes, pics3d] = await Promise.all([
       a.from("employees").select("id, employee_code, first_name, last_name, nickname, department_id, position_id, supervisor_id, profile_photo_key, employment_status, gender, avatar_config").eq("employment_status", "active"),
       a.from("employee_contracts").select("employee_id, contract_type, base_salary, payroll_register_base_salary, status, end_date").eq("is_current", true),
       a.from("departments").select("id, name, name_en, display_order, status, manager_employee_id").neq("status", "inactive").order("display_order", { ascending: true }),
@@ -37,6 +39,8 @@ export async function GET(req: NextRequest) {
       // อารมณ์วันนี้ของตัวละคร (คนที่ผูกบัญชีผู้ใช้)
       a.from("user_profiles").select("employee_id, avatar_mood").not("employee_id", "is", null).not("avatar_mood", "is", null),
       supabaseFromRequest(req).rpc("erp_can", { p_permission: "employees.edit" }),
+      // คนที่ใช้ตัวละคร 3D เป็นรูปโปรไฟล์ → รูปครึ่งตัวที่เก็บไว้
+      loadPics3d(a).catch(() => new Map<string, Pic3d>()),
     ]);
     const salaryVisible = salRes.data === true;
 
@@ -92,6 +96,7 @@ export async function GET(req: NextRequest) {
         avatar_config: (e.avatar_config ?? null) as Record<string, unknown> | null,
         gender: e.gender ? String(e.gender) : null,
         mood: moods.get(id) ?? null,
+        pic3d: pics3d.get(id) ?? null,
       };
     };
 

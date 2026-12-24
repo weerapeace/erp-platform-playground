@@ -125,7 +125,7 @@ function SummaryBody({ count, salary, head, members, faceOf }: { count: number; 
         <div className="flex flex-wrap items-center pl-4">
           {shown.map((c) => {
             const f = faceOf(c);
-            return f ? <AvatarPartThumb key={c.id} config={f.cfg} cat="hair" extra={f.extra} size={56} lite className="-ml-4 ring-2 ring-white" />
+            return f ? <AvatarPartThumb key={c.id} config={f.cfg} cat="hair" extra={f.extra} img3d={f.pic3d} size={56} lite className="-ml-4 ring-2 ring-white" />
               : <span key={c.id} className="-ml-4 flex h-14 w-14 items-center justify-center rounded-full bg-slate-200 text-sm font-bold text-slate-600 ring-2 ring-white">{c.nickname.slice(0, 2)}</span>;
           })}
           {people.length > shown.length && <span className="-ml-2 flex h-14 min-w-14 items-center justify-center rounded-full bg-slate-800 px-2 text-sm font-semibold text-white ring-2 ring-white">+{people.length - shown.length}</span>}

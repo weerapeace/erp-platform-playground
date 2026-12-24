@@ -15,12 +15,13 @@ const DBN = 'doll-import-db', ram = { m: new Map(), d: new Map() }; let dbq = nu
 const db = () => dbq ||= new Promise((r, j) => { const q = indexedDB.open(DBN, 1); q.onupgradeneeded = () => { q.result.createObjectStore('m', { keyPath: 'id' }); q.result.createObjectStore('d', { keyPath: 'id' }) }; q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); q.onblocked = () => j(Error('blocked')) });
 const tx = async (st, md, f) => { if (noDb) throw Error('nodb'); let d; try { d = await db() } catch (e) { noDb = true; throw e } return new Promise((r, j) => { const t = d.transaction(st, md), q = f(t.objectStore(st)); t.oncomplete = () => r(q?.result); t.onerror = t.onabort = () => j(t.error || Error('db')) }) };
 const get = async (st, id) => ram[st].get(id) || await tx(st, 'readonly', o => o.get(id)).catch(() => undefined);
-const set = async (st, v) => { try { await tx(st, 'readwrite', o => o.put(v)); ram[st].delete(v.id); return true } catch { ram[st].set(v.id, v); return false } };
-const rid = async id => { for (const st of ['m', 'd']) { ram[st].delete(id); await tx(st, 'readwrite', o => o.delete(id)).catch(() => {}) } };
+const set = async (st, v) => { try { await tx(st, 'readwrite', o => o.put(v)); ram[st].delete(v.id); if (st === 'm') news(); return true } catch { ram[st].set(v.id, v); return false } };
+const rid = async id => { for (const st of ['m', 'd']) { ram[st].delete(id); await tx(st, 'readwrite', o => o.delete(id)).catch(() => {}) } window.DOLLA?.gone([id], 1); news() };
 let L = [];   // cards, newest first
 const load = async () => { const a = await tx('m', 'readonly', o => o.getAll()).catch(() => []); L = [...a, ...ram.m.values()].filter(m => m && /^\d{6,16}$/.test(m.id)).sort((a, b) => b.ts - a.ts) };
 const card = id => L.find(m => m.id === id);
-let lastId = 0; const newId = () => String(lastId = Math.max(Date.now(), lastId + 1));
+let lastId = 0; const mark = () => Math.random().toString(36).slice(2, 10), news = () => window.DOLLA?.touch('doll-import');
+const newId = () => String(lastId = Math.max(Date.now(), lastId + 1));
 // pixels and points are packed: a flat drawing shrinks to a few per cent
 const pack = async u => { const b = new Uint8Array(u.buffer, u.byteOffset, u.byteLength); if (!window.CompressionStream) return { r: b.slice() }; return { z: new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()) } };
 const unpack = async p => p.r ? p.r.slice() : new Uint8Array(await new Response(new Blob([p.z]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
@@ -324,14 +325,14 @@ const ready = async id => { for (let i = 0; i < 200; i++) { if (PIECE['@' + id] 
 const wear = (c, st) => { if (c.kind === 'look') { applyRecipe(c.v); apply(); save(); return } const k = SLOT[c.kind], s = st || c.last || join({ id: c.id, c: ['', '', '', ''], f: [0, 0, 0, 0, 0, 0] }); if (k === 'iT') { S.top = c.base; if (c.kind === 'dress') S.iB = '' } if (k === 'iB') { if (X.isDr()) { S.top = 'tee'; S.iT = '' } S.bot = c.base } S[k] = s; S.pre = ''; apply(); save() };
 const takeOff = c => { const k = worn(c.id); if (!k) return; S[k] = ''; apply(); save() };
 const refBlob = async ref => ref ? toBlob(small(ref, 1200), 'image/jpeg', .85) : null;
-const addPiece = async (r, q, parts, ref, name) => { const id = newId(); r.id = id; Object.assign(r, { w: q.w, h: q.h, tex: await pack(q.px), msk: await pack(q.ms), ref: await refBlob(ref) }); if (r.route === 'C') { r.at = {}; for (const k in q.at) r.at[k] = await pack(q.at[k]); r.ix = await pack(q.ix) } const c = { id, kind: r.kind, route: r.route, base: r.base, name: name || nameFor(r.kind), ts: +id, parts, th: '', ref: !!r.ref }; L.unshift(c); await build(r); const kept = await set('d', r) & await set('m', c); wear(c); await ready(id); c.th = thumb(c.kind); await set('m', c); return [c, !!kept] };
+const addPiece = async (r, q, parts, ref, name) => { const id = newId(); r.id = id; Object.assign(r, { w: q.w, h: q.h, tex: await pack(q.px), msk: await pack(q.ms), ref: await refBlob(ref) }); if (r.route === 'C') { r.at = {}; for (const k in q.at) r.at[k] = await pack(q.at[k]); r.ix = await pack(q.ix) } const c = { id, kind: r.kind, route: r.route, base: r.base, name: name || nameFor(r.kind), ts: +id, parts, th: '', ref: !!r.ref, dv: mark() }; L.unshift(c); await build(r); const kept = await set('d', r) & await set('m', c); wear(c); await ready(id); c.th = thumb(c.kind); await set('m', c); return [c, !!kept] };
 // a picture (and its colour map) becomes a garment
 let lastPic = null;
 const partsOf = (mean, names) => { const nm = ['สีหลัก', 'สีที่สอง', 'สีที่สาม', 'สีที่สี่']; return [0, 1, 2, 3].map(i => ({ n: names?.[i] || (mean[i] ? trS(nm[i]) : ''), c: mean[i] || null })) };
 const fromPic = async (col, map, base, names, ref, tick, svgMask) => { const g = await need(base), mask = svgMask || (map ? readMap(map, col.width, col.height) : null), P = await place(col, g, mask, tick, kindOf(base) !== 'top'); await tick(); let ms = mask ? closeGaps(P.msk, P.fin, W, H) : P.msk; if (!mask) { ms = split(P.out, P.fin, W, H) } let mean = means(P.out, ms, P.fin, W * H); if (!mean.some(Boolean)) { ms = split(P.out, P.fin, W, H); mean = means(P.out, ms, P.fin, W * H); names = null } unmix(P.out, ms, P.fin, W, H); const kd = kindOf(base), r = { route: 'B', kind: kd, base, Y: P.Y, hid: hidPic(P.fin, P.Y, HID[base]) }; if (kd === 'skirt') r.ls = Math.max(3.3, Math.min(3.97, P.hem + .3)); if (kd === 'dress') r.ls = Math.max(2.85, Math.min(3.97, P.hem + .35)); if (base === 'jeans') { r.ls = -1; r.slip = 3.1 } else if (kd === 'bot') r.slip = Math.max(3.75, P.hem + .33); return { r, P, q: { w: W, h: H, px: P.out, ms }, parts: partsOf(mean, names) } };
 const picWarn = P => P.err > .62 ? 'เส้นรอบชุดในรูปต่างจากแม่แบบมาก ถ้าดูเบี้ยว ลองเลือกแบบเสื้อที่ใกล้กว่านี้' : P.one ? 'ในรูปมีด้านเดียว ระบบใช้ลายเดียวกันทั้งหน้าและหลัง' : '';
 const upd = async c => { await set('m', c) };
-const saveArea = async (q, c) => { const r = q.r; r.msk = await pack(q.ms); await set('d', r); await set('m', c) };
+const saveArea = async (q, c) => { const r = q.r; r.msk = await pack(q.ms); await set('d', r); c.dv = mark(); await set('m', c) };
 const trash = async c => { takeOff(c); c.del = Date.now(); await upd(c) }, back = async c => { delete c.del; await upd(c) };
 const purge = async c => { takeOff(c); drop(c.id); gone.add(c.id); L = L.filter(m => m !== c); await rid(c.id) };
 
@@ -371,6 +372,7 @@ say = t => pop(t); fail = e => { if (!e?.say) console.error(e); pop(e?.say ? e.m
 // ---- state of the panel ----
 const U = { kind: 'cloth', base: 'tee', ai: 'gemini', ref: null, refU: '', msg: ['', ''], busy: '', parts: null, sel: '', trash: false, tap: false, to: 0, tol: 0, hist: [], more: false, sure: '' }; let key = '';
 const AIS = { gemini: ['Gemini', 'https://gemini.google.com/app'], chatgpt: ['ChatGPT', 'https://chatgpt.com/'], claude: ['Claude', 'https://claude.ai/new'] }, KN = [['hair', 'ผม'], ['cloth', 'เสื้อผ้า'], ['look', 'ทั้งชุด'], ['glb', 'ไฟล์ 3D']];
+I.reload = async a => { for (const id of a) { gone.delete(id); drop(id) } await load(); again(); if (a.some(worn)) apply() };
 const again = () => { key = ''; hold = false; I.ui() }, msg = (t, k = '') => { U.msg = [t, k]; again() };
 // a job: panel shows what is going on, mistakes are told in plain words and change nothing
 const job = async (t, f) => { if (U.busy) return; U.busy = t; U.msg = ['', '']; again(); await wait(30); try { await f(async s => { if (s && s !== U.busy) { U.busy = s; again() } await wait(0) }) } catch (e) { if (!e?.say) console.error(e); U.msg = [e?.say ? e.message : 'ทำไม่สำเร็จ ลองใหม่อีกครั้ง', 'bad'] } finally { U.busy = ''; again() } };
