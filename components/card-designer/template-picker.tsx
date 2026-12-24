@@ -17,7 +17,7 @@ import { Icon } from "@/components/icon";
 import { Choice, type ChoiceOption } from "@/components/choice";
 import { useT } from "@/components/i18n";
 import { RECENT_KEYS, useRecentPicks } from "@/lib/recent-picks";
-import { acceptsMessage, faceDoc, fillTexts, foldLine, groupTemplates, isFolded, type CardDoc } from "@/lib/gift-card-design";
+import { faceDoc, fillTemplate, foldLine, groupTemplates, isFolded, type CardDoc } from "@/lib/gift-card-design";
 import { CardPreview } from "./preview";
 
 export type PickableCardTemplate = {
@@ -61,7 +61,7 @@ export function CardTemplatePicker<T extends PickableCardTemplate>({
   const recentItems = useMemo(() => { const m = new Map(flat.map((x) => [x.id, x])); return recent.map((r) => m.get(r.id)).filter((x): x is T => !!x); }, [recent, flat]);
   const sample = message?.trim() || t("ข้อความ", "Message");
   // ใส่ข้อความเฉพาะแม่แบบที่มีช่องข้อความลูกค้า (fillTexts เพิ่มช่องให้เองถ้าไม่มี → การ์ดสำเร็จรูปจะมีคำงอกขึ้นมา)
-  const docs = useMemo(() => new Map(flat.map((x) => [x.id, faceDoc(acceptsMessage(x.doc) ? fillTexts(x.doc, { message: sample }) : x.doc, "out")])), [flat, sample]);
+  const docs = useMemo(() => new Map(flat.map((x) => [x.id, faceDoc(fillTemplate(x.doc, { message: sample }), "out")])), [flat, sample]);
   const groupName = (g: string) => (g === NO_GROUP ? t("ไม่มีกลุ่ม", "No group") : g);
 
   const tabs: ChoiceOption[] = [
@@ -119,7 +119,7 @@ export function CardTemplatePicker<T extends PickableCardTemplate>({
                     <button key={`${s.key}:${x.id}`} type="button" onClick={() => pick(x)} aria-pressed={on} title={x.group ? `${x.name} · ${groupName(x.group)}` : x.name}
                       className={`relative min-w-0 rounded-xl border bg-white p-2 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 ${on ? "border-sky-500 ring-2 ring-sky-200" : "border-slate-200 hover:border-sky-300 hover:shadow-sm"}`}>
                       <div className="flex h-28 items-center justify-center overflow-hidden rounded-lg bg-slate-50 p-1.5">
-                        <CardPreview doc={d} maxHeight={100} fold={foldLine(x.doc)} className="w-full" />
+                        <CardPreview doc={d} fit maxHeight={100} fold={foldLine(x.doc)} className="w-full" />
                       </div>
                       <div className="mt-1.5 flex items-center gap-1">
                         <span className={`min-w-0 flex-1 truncate text-[12px] ${on ? "font-semibold text-sky-800" : "font-medium text-slate-700"}`}>{x.name}</span>

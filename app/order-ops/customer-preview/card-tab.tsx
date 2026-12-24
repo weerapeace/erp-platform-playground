@@ -11,15 +11,17 @@
 // - 2026-12-17 (บั๊กเจ้าของเจอ): การ์ดสำเร็จรูป (ไม่มีช่องข้อความลูกค้า) ห้ามใส่ข้อความที่พิมพ์ — เดิม fillTexts เพิ่มช่องข้อความกลางการ์ดให้เอง
 //   ข้อความเลยไปโผล่ทับการ์ดสำเร็จรูป ทั้งตัวอย่าง · รูปที่บันทึก/คัดลอก · รูปย่อแม่แบบ (ข้อความยังเก็บไว้ในกล่อง สลับกลับไปแม่แบบกรอกได้ก็กลับมา)
 // ============================================================
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { CardPreview, useCardFonts, type UploadedFont } from "@/components/card-designer/preview";
+import { CardFitNote, fitDoc, useFitTick } from "@/components/card-designer/fit";
+import { messageBaseSize } from "@/lib/gift-card-fit";
 import { CardFontBar } from "@/components/card-designer/font-bar";
-import { acceptsMessage, faceDoc, fillTexts, foldLine, groupTemplates, hasRole, isFolded, roleLook, stepRoleScale, TEMPLATE_FILL_LABEL, withRoleLook, type CardDoc } from "@/lib/gift-card-design";
+import { acceptsMessage, faceDoc, fillTemplate, fillTexts, foldLine, groupTemplates, hasRole, isFolded, roleLook, stepRoleScale, TEMPLATE_FILL_LABEL, withRoleLook, type CardDoc } from "@/lib/gift-card-design";
 import { copyBlobToClipboard, downloadBlob } from "@/lib/image-clipboard";
 import { imageFileName } from "@/lib/html-to-png";
 import type { PreviewCard } from "@/lib/customer-preview";
@@ -55,8 +57,10 @@ export function CardTab({ value, onChange, brandId, options, customerName, fileN
   const [busy, setBusy] = useState<"" | "save" | "copy">("");
   const [kind, setKind] = useState<"" | "fill" | "fixed">("");
   const [setKey, setSetKey] = useState(0);
+  const thumbMsg = useDeferredValue(value.message);   // รูปแม่แบบเล็กตามหลังได้ → พิมพ์ข้อความไม่หน่วง
   const touched = useRef(false);   // เคยเปิดป๊อปตั้งค่า = กลับมาที่หน้านี้แล้วโหลดแม่แบบใหม่ (แก้ในแท็บใหม่)
   useCardFonts(fonts);
+  const fontTick = useFitTick();
 
   const load = useCallback(() => {
     setErr(null);
@@ -91,11 +95,14 @@ export function CardTab({ value, onChange, brandId, options, customerName, fileN
   useEffect(() => { if (tpl && tpl.id !== value.templateId) onChange({ templateId: tpl.id }); }, [tpl?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // สำเร็จรูป = ไม่ส่งข้อความ (ถึง/จาก ใส่ได้เฉพาะแม่แบบที่มีช่องนั้นอยู่แล้ว) · ฟอนต์/ขนาดที่เลือกใช้กับแม่แบบกรอกได้เท่านั้น (สำเร็จรูปไม่มีแถบฟอนต์ให้แก้)
+  // ขนาด 100% = ย่อให้พอดีช่องเอง (แบบ A 2026-12-24) · ปรับ A-/A+ เอง = ใช้ตามนั้น เตือนอย่างเดียว
   const doc = useMemo(() => {
     if (!tpl) return null;
     if (!acceptsMessage(tpl.doc)) return fillTexts(tpl.doc, { to: value.to, from: value.from });
-    return withRoleLook(fillTexts(tpl.doc, { message: value.message, to: value.to, from: value.from }), { font: value.font, scale: value.scale });
-  }, [tpl, value.message, value.to, value.from, value.font, value.scale]);
+    const d = withRoleLook(fillTexts(tpl.doc, { message: value.message, to: value.to, from: value.from }), { font: value.font, scale: value.scale });
+    return (value.scale ?? 1) === 1 ? fitDoc(d) : d;
+  }, [tpl, value.message, value.to, value.from, value.font, value.scale, fontTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shownScale = tpl && doc ? Math.round(((roleLook(doc)?.size ?? 1) / (messageBaseSize(tpl.doc) ?? roleLook(doc)?.size ?? 1)) * 100) / 100 : 1;
   const tplFont = useMemo(() => (tpl && acceptsMessage(tpl.doc) ? roleLook(fillTexts(tpl.doc, { message: value.message || " " }))?.font ?? null : null), [tpl, value.message]);
   const curFont = value.font || tplFont;
   const setFont = (f: string) => {
@@ -166,7 +173,7 @@ export function CardTab({ value, onChange, brandId, options, customerName, fileN
           ) : <p className="flex items-center gap-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500"><Icon value="i:lock" className="h-3.5 w-3.5" />{t("การ์ดสำเร็จรูป — ข้อความพิมพ์มาในตัว (ไม่มีช่องกรอก)", "Pre-printed card — the text is printed in (no message box)")}</p>}
           {fillable && (
             <CardFontBar font={curFont} templateFont={tplFont} text={value.message} uploaded={fonts} onFont={setFont}
-              scale={value.scale ?? 1} onSize={(dir) => onChange({ scale: stepRoleScale(value.scale ?? 1, dir) })} />
+              scale={shownScale} onSize={(dir) => onChange({ scale: stepRoleScale(shownScale, dir) })} />
           )}
           {(hasRole(tpl.doc, "to") || hasRole(tpl.doc, "from")) && (
             <div className="grid gap-2 sm:grid-cols-2">
@@ -194,7 +201,7 @@ export function CardTab({ value, onChange, brandId, options, customerName, fileN
                   {items.map((x) => (
                     <button key={x.id} type="button" onClick={() => onChange({ templateId: x.id })} aria-pressed={x.id === tpl.id}
                       className={`rounded-lg border p-1.5 text-left ${x.id === tpl.id ? "border-violet-400 ring-2 ring-violet-200" : "border-slate-200 hover:border-slate-300"}`}>
-                      <CardPreview doc={faceDoc(acceptsMessage(x.doc) ? fillTexts(x.doc, { message: value.message || t("ข้อความ", "Message") }) : x.doc, "out")} maxHeight={64} fold={foldLine(x.doc)} />
+                      <CardPreview doc={faceDoc(fillTemplate(x.doc, { message: thumbMsg || t("ข้อความ", "Message") }), "out")} fit maxHeight={64} fold={foldLine(x.doc)} />
                       <div className="mt-1 truncate text-[11px] text-slate-600" title={x.name}>{x.name}</div>
                       {acceptsMessage(x.doc)
                         ? <span className="mt-0.5 inline-block rounded-full bg-emerald-50 px-1.5 text-[10px] text-emerald-700">{t(TEMPLATE_FILL_LABEL.fillable.th, TEMPLATE_FILL_LABEL.fillable.en)}</span>
@@ -222,6 +229,7 @@ export function CardTab({ value, onChange, brandId, options, customerName, fileN
               <div><div className="mb-1 text-[11px] font-medium text-slate-500">{t("ด้านใน (ข้อความจากลูกค้า)", "Inside (customer message)")}</div><CardPreview doc={faceDoc(doc, "in")} maxHeight={220} fold={foldLine(doc)} /></div>
             </div>
           ) : <CardPreview doc={doc} maxHeight={420} />}
+          {fillable && <CardFitNote doc={doc} className="mt-2" onFit={() => onChange({ scale: 1 })} />}
           <div className="mt-2 text-center text-[11px] text-slate-500">{t(`ขนาดจริง ${doc.w / 10} × ${doc.h / 10} ซม. · หน้าตาตอนพิมพ์`, `Actual size ${doc.w / 10} × ${doc.h / 10} cm · as it will print`)}</div>
         </div>
       </div>

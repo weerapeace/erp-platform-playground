@@ -21,6 +21,8 @@ import { Icon } from "@/components/icon";
 import { EngraveSheet } from "@/components/engrave-sheet";
 import { EngraveLookImage, useAttachRealLook, useEngraveLooks } from "@/components/engrave-look";
 import { useT } from "@/components/i18n";
+import { askPrintOverflow } from "@/components/card-designer/fit";
+import { useDocsOverflow } from "@/components/card-designer/preview";
 import { engraveLookReady } from "@/lib/engrave-look";
 import { instructionAddress, type CommandDetail } from "@/lib/order-ops";
 
@@ -39,6 +41,7 @@ function Sheets() {
   const [specials, setSpecials] = useState<string[]>([]);
   /** 📍 ที่อยู่ส่งต่อเลขออเดอร์ (จากคำสั่ง "อื่นๆ" ของออเดอร์เดียวกัน · 2026-12-18) */
   const [addrs, setAddrs] = useState<Record<string, string>>({});
+  const t = useT();
   const cardIds = (sp.get("cards") ?? "").split(",").filter(Boolean);
   const [cards, setCards] = useState<{ id: string; order_no: string | null; doc: CardDoc }[]>([]);
   useEffect(() => {
@@ -49,18 +52,22 @@ function Sheets() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sp]);
   const cardDocs = useMemo(() => cards.map((c) => c.doc), [cards]);
+  useDocsOverflow(cardDocs);   // โหลดฟอนต์ + วัดไว้ก่อน → ตอนกดพิมพ์ถามได้ทันที
   const { clipMask } = usePrintClipMasks(cardDocs);   // ชั้นตัดตามชั้นล่าง (รอบ 4 ข้อ 15)
   const cardHtml = useMemo(() => {
     if (!cards.length) return "";
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return cardsPrintHtml(cards.map((c) => c.doc), "sheet", { r2ToUrl: (k) => { const u = r2ImageUrl(k, 1600); return u ? origin + u : null; }, origin, title: `การ์ดของขวัญ ${cards.length} ใบ`, clipMask });
-  }, [cards, clipMask]);
+    return cardsPrintHtml(cards.map((c) => c.doc), "sheet", { r2ToUrl: (k) => { const u = r2ImageUrl(k, 1600); return u ? origin + u : null; }, origin, title: t(`การ์ดของขวัญ ${cards.length} ใบ`, `Gift cards · ${cards.length}`), clipMask });
+  }, [cards, clipMask, t]);
   const trackCards = usePrintLog("gift_card", cards.map((c) => ({ doc_id: c.id, doc_no: c.order_no })));
-  const printCards = () => {
-    if (!cardHtml) return;
+  /** ข้อความล้น = ถามก่อน · คืน false = เลือกกลับไปแก้ (ไม่พิมพ์) */
+  const printCards = async (): Promise<boolean> => {
+    if (!cardHtml) return true;
+    if (!(await askPrintOverflow(cards.map((c) => ({ label: c.order_no ?? t("ไม่ผูกออเดอร์", "No order"), doc: c.doc }))))) return false;
     printReportHtmlInNewWindow(cardHtml);
     trackCards("print");
     void apiFetch("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "printed", ids: cards.map((c) => c.id) }) }).catch(() => {});
+    return true;
   };
 
   useEffect(() => {
@@ -89,7 +96,6 @@ function Sheets() {
   // ประวัติพิมพ์กลาง (print_logs · doc_type engrave_sheet) — ป้าย "พิมพ์แล้ว" ในหน้าคำสั่งพิเศษ · จับทั้งปุ่มพิมพ์และ Ctrl+P
   usePrintLog("engrave_sheet", (rows ?? []).map((r) => ({ doc_id: r.id, doc_no: r.order_no })));
   // 👁 แนบรูปจริงข้างใบสลัก (เจ้าของเลือก 2026-12-12 ข้อเสนอ 4) — รุ่นที่ยังไม่ได้ตั้งตำแหน่ง = ใบเดิม ไม่มีรูป
-  const t = useT();
   const [attach, setAttach] = useAttachRealLook();
   const { looks } = useEngraveLooks(attach ? (rows ?? []).map((r) => r.sku) : []);
   const asideOf = (r: Row) => {
@@ -103,30 +109,30 @@ function Sheets() {
     window.print();
   };
   /** พิมพ์ทั้งหมด: เปิดการ์ดในหน้าต่างใหม่ก่อน (ต้องอยู่ในจังหวะกดปุ่ม ไม่งั้นเบราว์เซอร์บล็อก) แล้วพิมพ์ใบสลักในหน้านี้ */
-  const printAll = () => { printCards(); window.setTimeout(print, 400); };
+  const printAll = async () => { if (await printCards()) window.setTimeout(print, 400); };
 
   if (error) return <div className="p-6 text-sm text-rose-600">{error}</div>;
-  if (!rows) return <LoadingState label="กำลังเตรียมใบสลักชื่อ…" />;
+  if (!rows) return <LoadingState label={t("กำลังเตรียมใบสลักชื่อ…", "Preparing engraving sheets…")} />;
 
   return (
     <div className="min-h-screen bg-slate-100 p-4 print:bg-white print:p-0">
       <style>{"@page{size:auto;margin:6mm} @media print{.no-print{display:none!important}.sheet{break-inside:avoid}}"}</style>
       <div className="no-print mx-auto mb-3 flex max-w-[270mm] items-center gap-3">
-        <h1 className="flex-1 text-lg font-bold text-slate-800">ใบสลักชื่อ {rows.length} ใบ{cards.length ? ` + การ์ด ${cards.length} ใบ` : ""}</h1>
+        <h1 className="flex-1 text-lg font-bold text-slate-800">{t(`ใบสลักชื่อ ${rows.length} ใบ`, `Engraving sheets · ${rows.length}`)}{cards.length ? t(` + การ์ด ${cards.length} ใบ`, ` + ${cards.length} card(s)`) : ""}</h1>
         <label className="inline-flex items-center gap-1.5 text-sm text-slate-700" title={t("รูปสินค้าจริง + ชื่อที่สลัก ข้างใบ (รุ่นที่ตั้งตำแหน่งแล้ว)", "Real product photo + engraved name beside each strip (models with a position set)")}>
           <input type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} /> {t("แนบรูปจริง", "Attach real look")}
         </label>
-        {cards.length > 0 && <button onClick={printCards} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"><Icon name="gift-card" /> พิมพ์การ์ด</button>}
-        <button onClick={print} className={`inline-flex items-center gap-1 rounded-lg px-4 py-2 text-sm font-medium ${cards.length ? "border border-slate-300 bg-white text-slate-700" : "bg-slate-900 text-white"}`}><Icon name="printer" /> พิมพ์{cards.length ? "ใบสลัก" : ""}</button>
-        {cards.length > 0 && <button onClick={printAll} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"><Icon name="printer" /> พิมพ์ทั้งหมด</button>}
+        {cards.length > 0 && <button onClick={() => void printCards()} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"><Icon name="gift-card" /> {t("พิมพ์การ์ด", "Print cards")}</button>}
+        <button onClick={print} className={`inline-flex items-center gap-1 rounded-lg px-4 py-2 text-sm font-medium ${cards.length ? "border border-slate-300 bg-white text-slate-700" : "bg-slate-900 text-white"}`}><Icon name="printer" /> {cards.length ? t("พิมพ์ใบสลัก", "Print engraving sheets") : t("พิมพ์", "Print")}</button>
+        {cards.length > 0 && <button onClick={() => void printAll()} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"><Icon name="printer" /> {t("พิมพ์ทั้งหมด", "Print all")}</button>}
       </div>
       <div className="mx-auto max-w-[270mm] bg-white p-3 print:max-w-none print:p-0">
         {rows.map((r, idx) => <EngraveSheet key={r.id} r={r} first={idx === 0} specials={specials} aside={asideOf(r)} address={addrs[r.order_no] ?? null} />)}
-        {!rows.length && <p className="p-6 text-center text-sm text-slate-500">รายการที่เลือกไม่มีชื่อสลัก</p>}
+        {!rows.length && <p className="p-6 text-center text-sm text-slate-500">{t("รายการที่เลือกไม่มีชื่อสลัก", "The selected items have no engraving text")}</p>}
       </div>
       {cardHtml && (
         <div className="no-print mx-auto mt-4 max-w-[270mm]">
-          <p className="mb-2 text-xs text-slate-500">การ์ดของออเดอร์ (พิมพ์แยกหน้าต่าง · ตั้ง &quot;ขนาดจริง 100%&quot; · กดพิมพ์แล้วติ๊กว่าการ์ดพิมพ์แล้วให้เอง)</p>
+          <p className="mb-2 text-xs text-slate-500">{t("การ์ดของออเดอร์ (พิมพ์แยกหน้าต่าง · ตั้ง \"ขนาดจริง 100%\" · กดพิมพ์แล้วติ๊กว่าการ์ดพิมพ์แล้วให้เอง)", "Order cards (print in a separate window · choose \"Actual size 100%\" · printing marks them as printed)")}</p>
           <PrintFrame html={cardHtml} maxWidth={860} />
         </div>
       )}
