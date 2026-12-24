@@ -1,17 +1,23 @@
 // ============================================================
 // ท่าขยับจริงของฉากเปิด Good Goods (เจ้าของเลือกแบบ A "ผลัดกันเด่น" + ข้อเสนอ 1-5 · 2026-12-24 — แทนแบบดัดรูปที่ดูเหมือนผ้าโดนลม)
 //   ชิ้นที่ขยับ (แขน หัว หู หาง งวง ใบ กลีบบัว) ตัดจากภาพเดิมด้วย scripts/mural-parts.mjs → parts.webp + mural-parts.json
-//   ตลอดเวลา: ใบไม้ทีละใบ · บัวบาน/หุบ · ช้างสะบัดหูหาง · ผลัดกันทีละกลุ่ม: คนคุย/สอนสาน/เรือทัก/พระสวด (ACTS)
+//   ตลอดเวลา: ใบไม้ทีละใบ · บัวบาน/หุบ · ช้างสะบัดหูหาง · คนพายเรือ 3 ลำพายไม่หยุด (ROWERS) · คนด้านบนทำงานสลับกัน (SHIFT) · ช้างในน้ำพ่นน้ำ · ผลัดกันทีละกลุ่ม: คนคุย/สอนสาน/เรือทัก/พระสวด (ACTS)
 //   พื้นหลังใต้ชิ้น ปะลงในภาพหลังฉากเปิดจบ (ระหว่างนั้นชิ้นอยู่ท่าเดิม = มองไม่เห็นรอยต่อ) · เล่นซ้ำ = คืนภาพเดิม
 // ============================================================
 import type { SpeechKey } from "@/lib/sample-gallery-settings";
 import DATA from "./mural-parts.json";
+import ROW from "./mural-rowers.json";
 
 const TAU = Math.PI * 2, RAD = Math.PI / 180, PX = 2, GRID = 10, STRIDE = 4;
 const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), b);
 const ease = (u: number) => { const k = clamp(u, 0, 1); return k * k * (3 - 2 * k); };
 type Row = number[];
-const parts = DATA as unknown as { size: [number, number]; boatScale: number; names: string[]; under: Row[]; pieces: Row[]; extra: Row[]; boatArm: Row };
+const parts = DATA as unknown as { size: [number, number]; names: string[]; under: Row[]; pieces: Row[]; extra: Row[] };
+/** คนพายเรือ (หน่วย = แผ่นเรือ 424 กว้าง · ชิ้นอยู่ท้ายแผ่น boats-wave.webp · ทำโดย scripts/mural-river.mjs) */
+type Rower = { hip: Row; torso: number; pivot: Row; top: Row; tip: Row; hat: Row; wave: number; paddle: number; arms: { S: Row; H: Row; low?: number; i: number }[] };
+const rowing = ROW as unknown as { size: [number, number]; sprites: Row[]; rowers: Rower[] };
+/** ความสูงแผ่นเรือแบบมีชิ้นคนพาย (หน่วยเดียวกับ SHEET_H ของฉาก) */
+export const ROW_SHEET_H = rowing.size[1] / 3;
 
 // ── ท่าของแต่ละชิ้น (องศา) — t = เวลา · k = ความแรงของท่าตอนถึงคิว 0..1 ──
 type Pose = (t: number, k: number) => number;
@@ -27,7 +33,11 @@ const POSES: Record<string, [ActId, Pose]> = {
   weaveBoy: ["porch", work(5, 2.6)], potA: ["porch", work(6, 2.8)], potB: ["porch", work(6, 2.8, 1.7)], blueArm: ["porch", lift(-88, 10, 4.4)],
   pierArm: ["pier", lift(88, 11)], kidArm: ["pier", work(9, 5)],
   pickA: ["farm", work(6, 2.6)], pickB: ["farm", work(6, 2.4, 1)], stirA: ["farm", work(6, 3)], stirB: ["farm", work(6, 3, 1.5)],
+  pourArm: ["farm", (t, k) => (3 + Math.sin(t * 2.3) * 5) * k], boyHead: ["farm", nod(0.4, 7)], packHead: ["farm", nod(2, -8)], scoopArm: ["farm", (t, k) => (-7 + Math.sin(t * 2.6) * 8) * k], scoopHead: ["farm", nod(1, 6)], holdArm: ["farm", (t, k) => (3 + Math.sin(t * 2.6 + 1.6) * 5) * k], holdHead: ["farm", nod(2.4, -6)],
 };
+/** คนด้านบนทำงานสลับกันเอง ไม่ต้องรอคิว: [รอบ (วินาที), เริ่มที่, ทำนาน] */
+const SHIFT: Record<string, [number, number, number]> = { pourArm: [11, 0, 6.5], boyHead: [9, 3, 4], packHead: [10, 6, 4], scoopArm: [12, 2, 7], scoopHead: [12, 2.4, 6.4], holdArm: [12, 7, 6], holdHead: [12, 7.5, 5], stirA: [10, 1, 6], stirB: [10, 5, 6], pickA: [11, 4, 6.5], pickB: [11, 8.5, 6.5] };
+const shift = (id: string, t: number) => { const s = SHIFT[id]; if (!s) return 0; const u = (((t - s[1]) % s[0]) + s[0]) % s[0]; return Math.min(ease(u / 0.8), ease((s[2] - u) / 0.8)); };
 /** ใบตองใหญ่: พลิ้วช้าทั้งก้าน · บัว: [แรงหุบ/บาน, จังหวะ] (บวก = หุบ · ลบ = ตูมแล้วแย้ม) */
 const FROND = /^[fgp]\d$/;
 const BLOOM: Record<string, [number, number]> = { lotus: [0.5, 0], lotus1: [0.46, 2.4], lotus3: [0.5, 4.2], lotus4: [0.4, 1.2], bud1: [-0.42, 3], bud2: [-0.45, 0.8], bud3: [-0.35, 5], bud4: [-0.4, 2] };
@@ -37,7 +47,7 @@ type Line = { at: number; key: SpeechKey; x: number; y: number };
 type Act = { id: ActId; len: number; top?: number; at: [number, number]; lines: Line[]; hit: [number, number, number][] };
 const ACTS: Act[] = [
   { id: "yard", len: 7.5, at: [288, 1112], lines: [{ at: 0.9, key: "trade", x: 236, y: 1110 }, { at: 3.9, key: "reply", x: 343, y: 1117 }], hit: [[68, 1160, 55], [128, 1160, 55], [235, 1180, 60], [342, 1190, 62], [440, 1240, 55], [515, 1260, 45], [500, 1120, 60]] },
-  { id: "boat", len: 7, at: [0, 0], lines: [{ at: 0.8, key: "boat", x: 104, y: 8 }], hit: [] },
+  { id: "boat", len: 8.4, at: [0, 0], lines: [], hit: [] },
   { id: "weave", len: 8, top: 868, at: [380, 925], lines: [{ at: 0.9, key: "teach", x: 414, y: 925 }, { at: 4.2, key: "reply", x: 343, y: 929 }], hit: [[280, 1000, 50], [350, 980, 55], [420, 975, 55]] },
   { id: "chant", len: 9, top: 852, at: [905, 895], lines: [], hit: [[655, 1000, 45], [705, 985, 50], [752, 975, 50], [805, 960, 55], [870, 960, 45], [940, 960, 50]] },
   { id: "porch", len: 7.5, top: 690, at: [955, 760], lines: [{ at: 0.9, key: "teach", x: 1015, y: 725 }, { at: 4.1, key: "reply", x: 846, y: 706 }], hit: [[795, 760, 45], [848, 760, 48], [955, 810, 55], [1015, 775, 45], [1062, 785, 45]] },
@@ -45,14 +55,20 @@ const ACTS: Act[] = [
   { id: "farm", len: 6.5, at: [620, 430], lines: [], hit: [[545, 490, 45], [700, 480, 50], [312, 450, 45], [365, 450, 45]] },
 ];
 const ELEPHANT: [number, number, number][] = [[620, 665, 62], [700, 660, 62], [755, 670, 45]];
+/** ช้างในน้ำ: จุดแตะ + ปลายงวงที่พ่นน้ำ */
+const RIVER: [number, number, number][] = [[690, 1870, 70], [790, 1860, 60]], TRUNK = [847, 1846], SPRAY = 2.6, SPRAY_EVERY = 11;
+/** เรือทักทาย: ลำแรกทัก อีก 2 ลำตอบ (วินาทีที่เริ่มตามลำดับ) */
+const HAIL = [0.5, 2.7, 4.6], HAIL_LEN = 3;
+/** จังหวะพาย (เรเดียน/วินาที) */
+const STROKE = 2.5;
 /** ผีเสื้อบินวนแถวนี้ (พิกัดในรูป) */
 const FLIES: [number, number, string][] = [[905, 1392, "#f0a24a"], [262, 1225, "#fdf6e6"], [560, 1222, "#f2c14e"], [200, 1890, "#f3a9a0"], [1010, 690, "#f0a24a"]];
 
 const VERT = `attribute vec2 a, b; uniform vec4 uCam; varying vec2 q, w; void main(){ q=b; w=a; vec2 g=(a-uCam.xy)/uCam.zw; gl_Position=vec4(g.x*2.-1.,1.-g.y*2.,0.,1.); }`;
-const frag = (hide: string) => `precision highp float; varying vec2 q, w; uniform sampler2D uImg, uMask; uniform float uA, uHide; void main(){ float k=1.; if(uHide>.5){ ${hide} } gl_FragColor=texture2D(uImg,q)*uA*k; }`;
+const frag = (hide: string) => `precision highp float; varying vec2 q, w; uniform sampler2D uImg, uMask; uniform float uA, uHide, uRaw; void main(){ float k=1.; vec4 c=texture2D(uImg,q); if(uRaw>.5) c.rgb*=c.a; if(uHide>.5){ ${hide} } gl_FragColor=c*uA*k; }`;
 
 export type Cam = { x: number; y: number; vw: number; vh: number; z: number; W: number; H: number };
-export type BoatPose = { x: number; y: number; w: number; h: number; dx: number; dy: number; rot: number; alpha: number };
+export type BoatPose = { x: number; y: number; w: number; h: number; dx: number; dy: number; rot: number; alpha: number; /** แถวบนแผ่นเรือ */ ay: number };
 export type Motion = ReturnType<typeof createMotion>;
 
 export function createMotion(o: {
@@ -63,18 +79,27 @@ export function createMotion(o: {
   const { gl } = o, [AW, AH] = parts.size, name = (r: Row) => parts.names[r[0]];
   const prog = o.program(VERT, frag(o.hide));
   if (!prog) return null;
-  const u = (n: string) => gl.getUniformLocation(prog, n), uCam = u("uCam"), uA = u("uA"), uHide = u("uHide");
+  const u = (n: string) => gl.getUniformLocation(prog, n), uCam = u("uCam"), uA = u("uA"), uHide = u("uHide"), uRaw = u("uRaw");
   gl.useProgram(prog); gl.uniform1i(u("uImg"), 3); gl.uniform1i(u("uMask"), 1);
-  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.activeTexture(gl.TEXTURE3); const atlasTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, atlasTex);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, o.atlas); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   const pieces = [...parts.pieces.filter((r) => name(r) === "leaf"), ...parts.extra, ...parts.pieces.filter((r) => name(r) !== "leaf")];
   const blooms = pieces.filter((r) => BLOOM[name(r)]).length, buf = gl.createBuffer(), data = new Float32Array(((pieces.length - blooms) * 6 + blooms * GRID * GRID * 6 + 6) * STRIDE);
   gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
 
-  let patched = 0, live = 0, energy = new Map<ActId, number>(), poke = 0, glide = 0, wait = 1.2, last: ActId | null = null;
+  let patched = 0, live = 0, energy = new Map<ActId, number>(), poke = 0, splash = -1, nextSplash = 3, lead = 1, glide = 0, wait = 1.2, last: ActId | null = null;
   let act: { a: Act; t: number; tapped: boolean; rang: boolean } | null = null, floats: { x: number; y: number; t: number }[] = [], cooldown = 0;
-  let boat: BoatPose = { x: 0, y: 0, w: 1, h: 1, dx: 0, dy: 0, rot: 0, alpha: 0 };
+  const boats: BoatPose[] = rowing.rowers.map(() => ({ x: 0, y: 0, w: 1, h: 1, dx: 0, dy: 0, rot: 0, alpha: 0, ay: 0 }));
+  let hiddenAt: (x: number, y: number) => boolean = () => false;
+  /** จุดบนแผ่นเรือ → จุดในภาพ (ตามการโคลงของเรือ) */
+  const afloat = (b: BoatPose, x: number, y: number): [number, number] => { const c = Math.cos(b.rot), s = Math.sin(b.rot), lx = x - b.w / 2, ly = y - b.ay - b.h * 0.85; return [b.x + b.w / 2 + b.dx + lx * c - ly * s, b.y + b.h * 0.85 + b.dy + lx * s + ly * c]; };
+  const hatOf = (i: number) => afloat(boats[i], rowing.rowers[i].hat[0], rowing.rowers[i].hat[1]);
+  /** เรือกระเป๋าแล่นผ่านหลังกอบัว/ต้นไม้ — หัวคนพายโผล่ช่วงไหน */
+  const clearRow = (i: number) => { const x = hatOf(i)[0]; return i !== 1 || (x > 290 && x < 860); };
+  const order = () => [lead, ...[1, 0, 2].filter((i) => i !== lead)];
+  /** ความแรงของท่าโบกมือของเรือลำนี้ 0..1 */
+  const hail = (i: number) => { if (act?.a.id !== "boat") return 0; const u = act.t - HAIL[order().indexOf(i)]; return Math.min(ease(u / 0.6), ease((HAIL_LEN - u) / 0.6)); };
 
   // ── ปะพื้นหลังใต้ชิ้นลงในภาพ + แผ่นน้ำ (ทีละชุด ไม่ให้สะดุด) ──
   const patchCv = document.createElement("canvas"), pc = patchCv.getContext("2d", { willReadFrequently: true })!;
@@ -113,32 +138,33 @@ export function createMotion(o: {
     };
     for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) { const A = at(i, j), B = at(i + 1, j), C = at(i, j + 1), D = at(i + 1, j + 1); put(...A); put(...B); put(...C); put(...B); put(...D); put(...C); }
   };
-  const flush = (cam: Cam, alpha: number, hide: boolean) => {
+  /** raw = แผ่นเรือ (สียังไม่คูณความโปร่ง) */
+  const flush = (cam: Cam, alpha: number, hide: boolean, raw = false) => {
     if (!n) return;
-    gl.useProgram(prog); gl.uniform4f(uCam, cam.x, cam.y, cam.vw, cam.vh); gl.uniform1f(uA, alpha); gl.uniform1f(uHide, hide ? 1 : 0);
+    gl.useProgram(prog); gl.uniform4f(uCam, cam.x, cam.y, cam.vw, cam.vh); gl.uniform1f(uA, alpha); gl.uniform1f(uHide, hide ? 1 : 0); gl.uniform1f(uRaw, raw ? 1 : 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data.subarray(0, n));
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
     gl.drawArrays(gl.TRIANGLES, 0, n / STRIDE); gl.disableVertexAttribArray(1); n = 0;
   };
 
   // ── คิวผลัดกันเด่น ──
-  const anchor = (a: Act): [number, number] => (a.id === "boat" ? [boat.x + boat.dx + 104, boat.y + boat.dy + 8] : a.at);
-  const canShow = (a: Act, cam: Cam, home: number, explore: boolean, blocked: (x: number, y: number) => boolean) => {
+  const seen = ([x, y]: [number, number], cam: Cam, blocked: (x: number, y: number) => boolean) => { const X = (x - cam.x) * cam.z, Y = (y - cam.y) * cam.z; return X > 50 && X < cam.W - 50 && Y > 46 && Y < cam.H - 60 && !blocked(X, Y - 24); };
+  const canShow = (a: Act, cam: Cam, home: number, explore: boolean, blocked: (x: number, y: number) => boolean): boolean => {
+    if (a.id === "boat") { const i = [1, 0, 2].find((n) => clearRow(n) && seen(hatOf(n), cam, blocked)); if (i === undefined) return false; if (act?.a.id !== "boat") lead = i; return true; }
     const g = !explore && a.top !== undefined ? Math.min(0, a.top - home) : 0; if (g < -270) return false;
-    const [x, y] = anchor(a); if (a.id === "boat" && (x < 290 || x > 860)) return false; // หัวคนพายอยู่หลังกอบัว/ต้นไม้
-    const X = (x - cam.x) * cam.z, Y = (y - ((explore ? cam.y : home + g))) * cam.z;
-    return X > 50 && X < cam.W - 50 && Y > 46 && Y < cam.H - 60 && !blocked(X, Y - 24);
+    return seen(a.at, { ...cam, y: explore ? cam.y : home + g }, blocked);
   };
   const begin = (a: Act, tapped: boolean) => { act = { a, t: 0, tapped, rang: false }; last = a.id; floats = []; };
 
   return {
     /** กล้องเลื่อนไปหากลุ่มที่กำลังเด่น (พิกเซลในรูป) */
     get glide() { return glide; },
-    reset(plate: () => void) { plate(); patched = 0; live = 0; act = null; glide = 0; wait = 1.2; energy = new Map(); floats = []; poke = 0; },
+    reset(plate: () => void) { plate(); patched = 0; live = 0; act = null; glide = 0; wait = 1.2; energy = new Map(); floats = []; poke = 0; splash = -1; nextSplash = 3; lead = 1; },
     tick(dt: number, cam: Cam, s: { done: boolean; explore: boolean; home: number; blocked: (x: number, y: number) => boolean }) {
       if (!s.done) return;
       if (patched < parts.under.length) { patchSome(70); return; }
-      live = Math.min(1, live + dt / 1.2); poke = Math.max(0, poke - dt / 2.6); cooldown = Math.max(0, cooldown - dt);
+      live = Math.min(1, live + dt / 1.2); poke = Math.max(0, poke - dt / 2.6); cooldown = Math.max(0, cooldown - dt); hiddenAt = s.blocked;
+      if (splash >= 0) { splash += dt; if (splash > SPRAY + 1.6) { splash = -1; nextSplash = SPRAY_EVERY; } } else if ((nextSplash -= dt) <= 0) splash = 0;
       if (act) {
         act.t += dt;
         if (act.a.id === "chant") {
@@ -160,21 +186,32 @@ export function createMotion(o: {
     tap(x: number, y: number): boolean {
       if (live < 1) return false;
       const near = (h: [number, number, number][]) => Math.min(9, ...h.map(([a, b, r]) => Math.hypot(x - a, y - b) / r));
-      const bx = boat.x + boat.dx, by = boat.y + boat.dy, list = [...ACTS.map((a) => [a.id === "boat" ? (x > bx && x < bx + boat.w && y > by && y < by + boat.h ? 0 : 9) : near(a.hit), a] as const), [near(ELEPHANT), null] as const].sort((p, q) => p[0] - q[0]);
+      const own = [1, 0, 2].find((i) => { const b = boats[i], bx = b.x + b.dx, by = b.y + b.dy; return x > bx && x < bx + b.w && y > by && y < by + b.h; });
+      if (near(RIVER) <= 1) { if (splash < 0 || splash > SPRAY) splash = 0; return true; }
+      const list = [...ACTS.map((a) => [a.id === "boat" ? (own === undefined ? 9 : 0) : near(a.hit), a] as const), [near(ELEPHANT), null] as const].sort((p, q) => p[0] - q[0]);
       if (list[0][0] > 1) return false;
-      const hit = list[0][1]; if (hit) { if (cooldown || (act?.a.id === hit.id && act.t < 2)) return true; cooldown = 0.4; begin(hit, true); } else poke = 1;
+      const hit = list[0][1]; if (hit) { if (cooldown || (act?.a.id === hit.id && act.t < 2)) return true; cooldown = 0.4; if (hit.id === "boat" && own !== undefined) lead = own; begin(hit, true); } else poke = 1;
       return true;
     },
-    /** แขนคนพายเรือกระเป๋า (วาดต่อจากเรือทันที) */
-    drawBoatArm(cam: Cam, t: number, b: BoatPose) {
-      boat = b;
-      const r = parts.boatArm, k = ease(energy.get("boat") ?? 0), s = parts.boatScale, sheetY = 161, [, x, y, U, V, w, h, px, py] = r, rot = (-92 + Math.sin(t * 5) * 13) * RAD * k, c = Math.cos(rot), d = Math.sin(rot), C = Math.cos(b.rot), S = Math.sin(b.rot);
-      const at = (a: number, e: number): [number, number, number, number] => {
-        const dx = x + (a * w) / s - px, dy = y + (e * h) / s - py, lx = px + dx * c - dy * d - b.w / 2, ly = py - sheetY + dx * d + dy * c - b.h * 0.85;
-        return [b.x + b.w / 2 + b.dx + lx * C - ly * S, b.y + b.h * 0.85 + b.dy + lx * S + ly * C, U + a * w, V + e * h];
+    /** คนพายของเรือลำที่ i (วาดต่อจากเรือทันที): ตัวโยก ไม้พายแกว่ง แขนตามไม้พาย · ถึงคิวทักทาย = มือบนปล่อยไม้มาโบก */
+    drawRower(i: number, cam: Cam, t: number, b: BoatPose, sheet: WebGLTexture | null) {
+      boats[i] = b;
+      const r = rowing.rowers[i], ph = t * STROKE + i * 1.9, k = hail(i), [SW, SH] = rowing.size, lean = (Math.sin(ph) * 3.2 + 0.6) * RAD, swing = -Math.sin(ph) * 9 * RAD * (1 - k * 0.7);
+      const turn = (p: Row, o: Row, a: number): Row => { const c = Math.cos(a), s = Math.sin(a), x = p[0] - o[0], y = p[1] - o[1]; return [o[0] + x * c - y * s, o[1] + x * s + y * c]; };
+      // มือล่าง (จุดหมุนไม้พาย) เลื่อนตามตัว + กดลง/ยกขึ้นตามจังหวะ
+      const body = turn(r.pivot, r.hip, lean), pivot = [r.pivot[0] + (body[0] - r.pivot[0]) * 0.6, r.pivot[1] + (body[1] - r.pivot[1]) * 0.6 - Math.cos(ph) * 2.2], sway = (p: Row) => { const q = turn(p, r.pivot, swing); return [q[0] + pivot[0] - r.pivot[0], q[1] + pivot[1] - r.pivot[1]]; };
+      const sprite = (n: number, map: (p: Row) => Row) => {
+        const [x, y, U, V, w, h] = rowing.sprites[n], at = (a: number, e: number): [number, number, number, number] => { const q = map([(x + a * w) / 3, (y + e * h) / 3]), m = afloat(b, q[0], q[1]); return [m[0], m[1], ((U + a * w) / SW) * AW, ((V + e * h) / SH) * AH]; };
+        const A = at(0, 0), B = at(1, 0), C = at(0, 1), D = at(1, 1); put(...A); put(...B); put(...C); put(...B); put(...D); put(...C);
       };
-      const A = at(0, 0), B = at(1, 0), E = at(0, 1), F = at(1, 1); put(...A); put(...B); put(...E); put(...B); put(...F); put(...E);
-      flush(cam, b.alpha, true);
+      const arm = (a: Rower["arms"][number]) => {
+        const S = turn(a.S, r.hip, lean), len = Math.hypot(a.H[0] - a.S[0], a.H[1] - a.S[1]), way = (r.wave + Math.sin(t * 6 + i) * 14) * RAD, hold = sway(a.H), wave = [S[0] + Math.cos(way) * len, S[1] + Math.sin(way) * len], q = a.low ? 0 : k, H = [hold[0] + (wave[0] - hold[0]) * q, hold[1] + (wave[1] - hold[1]) * q];
+        const from = Math.atan2(a.H[1] - a.S[1], a.H[0] - a.S[0]), to = Math.atan2(H[1] - S[1], H[0] - S[0]), z = Math.max(0.6, Math.hypot(H[0] - S[0], H[1] - S[1]) / len), c0 = Math.cos(from), s0 = Math.sin(from), c1 = Math.cos(to), s1 = Math.sin(to);
+        sprite(a.i, (p) => { const x = p[0] - a.S[0], y = p[1] - a.S[1], u = (x * c0 + y * s0) * z, v = -x * s0 + y * c0; return [S[0] + u * c1 - v * s1, S[1] + u * s1 + v * c1]; });
+      };
+      sprite(r.torso, (p) => turn(p, r.hip, lean));
+      r.arms.filter((a) => a.low).forEach(arm); sprite(r.paddle, sway); r.arms.filter((a) => !a.low).forEach(arm);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, sheet); flush(cam, b.alpha, i === 1, true); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, atlasTex);
     },
     drawPieces(cam: Cam, t: number, done: boolean) {
       if (!done) return;
@@ -190,10 +227,11 @@ export function createMotion(o: {
         const b = BLOOM[id]; if (b) { const m = ease((Math.sin(t * 0.42 + b[1]) + 0.55) / 1.5) * L; flower(r, 1 - b[0] * m); continue; }
         if (FROND.test(id)) { const ph = px + r[1] * 0.13; quad(r, (Math.sin(t * 1.05 + ph) * 2.4 + Math.sin(t * 2.3 + ph * 2) * 0.8) * RAD * L); continue; }
         if (id === "ear") { const own = Math.max(0, Math.sin(t * 0.7)) ** 3, f = Math.max(own * 0.8, poke), k = f * Math.abs(Math.sin(t * 5)) * L; quad(r, k * 5 * RAD, 1 - k * 0.42); continue; }
+        if (id === "ear2") { const own = Math.max(0, Math.sin(t * 0.6 + 2)) ** 3 * 0.8, f = Math.max(own, splash >= 0 && splash < SPRAY ? 0.9 : 0), k = f * Math.abs(Math.sin(t * 4.4)) * L; quad(r, k * 5 * RAD, 1 - k * 0.42); continue; }
         if (id === "tail") { quad(r, (Math.sin(t * 1.9) * 11 + 5 + poke * Math.sin(t * 9) * 16) * RAD * L); continue; }
         if (id === "trunk") { quad(r, (Math.sin(t * 0.9) * 3 - 2 - poke * 6) * RAD * L); continue; }
         if (id === "dogTail") { quad(r, Math.sin(t * 9) * (6 + 8 * Math.max(0, Math.sin(t * 0.6))) * RAD * L); continue; }
-        const p = POSES[id]; quad(r, p ? p[1](t, ease(energy.get(p[0]) ?? 0)) * RAD * L : 0);
+        const p = POSES[id]; quad(r, p ? p[1](t, Math.max(ease(energy.get(p[0]) ?? 0), shift(id, t))) * RAD * L : 0);
       }
       flush(cam, 1, false);
     },
@@ -201,6 +239,7 @@ export function createMotion(o: {
     drawCritters(c: CanvasRenderingContext2D, cam: Cam, t: number, dt: number, done: boolean) {
       if (!done || !live) return;
       c.save(); c.globalAlpha = live;
+      wakes(c, cam, t); spray(c, cam);
       drift(c, cam, t, dt); flies(c, cam, t, (x) => (x - cam.x) * cam.z, (y) => (y - cam.y) * cam.z); birds(c, cam, t);
       c.restore();
     },
@@ -209,9 +248,9 @@ export function createMotion(o: {
       const X = (x: number) => (x - cam.x) * cam.z, Y = (y: number) => (y - cam.y) * cam.z, fs = clamp(cam.z * 9.5, 14, 19);
       if (act) for (const l of act.a.lines) {
         const u = act.t - l.at, show = Math.min(ease(u / 0.25), ease((2.7 - u) / 0.3)); if (show <= 0) continue;
-        const at = act.a.id === "boat" ? [boat.x + boat.dx + l.x, boat.y + boat.dy + l.y] : [l.x, l.y];
-        bubble(c, o.say(l.key), X(at[0]), Y(at[1]), fs, show, cam.W);
+        bubble(c, o.say(l.key), X(l.x), Y(l.y), fs, show, cam.W);
       }
+      if (act?.a.id === "boat") for (const i of order()) { const k = hail(i), p = hatOf(i); if (k > 0 && clearRow(i) && (act.tapped && i === lead || seen(p, cam, hiddenAt))) bubble(c, o.say("boat"), X(p[0]), Y(p[1]), fs, k, cam.W); }
       for (const f of floats) {
         const k = Math.min(ease(f.t / 0.5), ease((3.2 - f.t) / 1.2)); if (k <= 0) continue;
         c.save(); c.globalAlpha = k * 0.95; c.font = `500 ${fs}px ${o.font}`; c.textAlign = "center"; c.lineJoin = "round"; c.lineWidth = 4; c.strokeStyle = "rgba(13,43,71,.8)"; c.fillStyle = "#ffe9b0";
@@ -229,6 +268,30 @@ export function createMotion(o: {
     c.beginPath(); c.moveTo(left + r, T); c.arcTo(left + w, T, left + w, T + h, r); c.arcTo(left + w, T + h, left, T + h, r); c.lineTo(tx + 6, T + h); c.lineTo(0, 0); c.lineTo(tx - 6, T + h); c.arcTo(left, T + h, left, T, r); c.arcTo(left, T, left + w, T, r); c.closePath();
     c.fillStyle = "#fffaf0"; c.fill(); c.lineWidth = 1.6; c.lineJoin = "round"; c.strokeStyle = "#3a1f14"; c.stroke();
     c.fillStyle = "#12395b"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(text, left + w / 2, T + h / 2 + 1); c.restore();
+  }
+  /** วงน้ำที่ปลายพาย (จังหวะเดียวกับไม้จุ่มน้ำ) */
+  function wakes(c: CanvasRenderingContext2D, cam: Cam, t: number) {
+    c.save(); c.strokeStyle = "#d5e6f0"; c.lineCap = "round";
+    rowing.rowers.forEach((r, i) => {
+      const b = boats[i]; if (!b.alpha || !clearRow(i)) return;
+      const [x, y] = afloat(b, r.tip[0], Math.min(r.tip[1], b.ay + b.h - 4)), X = (x - cam.x) * cam.z, Y = (y - cam.y) * cam.z, z = cam.z * (b.w / 374);
+      if (X < -60 || X > cam.W + 60 || Y < -40 || Y > cam.H + 40) return;
+      for (const lag of [0, 0.5]) { const u = (((t * STROKE + i * 1.9) / TAU + 0.25 + lag * 0.24) % 1 + 1) % 1; c.globalAlpha = live * b.alpha * 0.75 * (1 - u) ** 1.5; c.lineWidth = Math.max(1, 1.5 * z); c.beginPath(); c.ellipse(X, Y, (6 + u * 30) * z, (2 + u * 8) * z, 0, 0.25, Math.PI * 1.85); c.stroke(); }
+    });
+    c.restore();
+  }
+  /** ช้างในน้ำพ่นน้ำ */
+  function spray(c: CanvasRenderingContext2D, cam: Cam) {
+    if (splash < 0) return;
+    const X = (x: number) => (x - cam.x) * cam.z, Y = (y: number) => (y - cam.y) * cam.z; if (Y(TRUNK[1]) < -20 || Y(TRUNK[1]) > cam.H + 150 * cam.z || X(TRUNK[0]) < -90 || X(TRUNK[0]) > cam.W + 90) return;
+    c.save(); c.lineWidth = Math.max(0.8, 0.7 * cam.z); c.strokeStyle = "#5f93b8"; c.fillStyle = "#e3f1f9";
+    for (let i = 0; i < 64; i++) {
+      const u = splash - (i / 64) * SPRAY; if (u < 0 || u > 1.6) continue;
+      const vx = Math.sin(i * 12.9) * 26 - 6, vy = -92 - Math.abs(Math.sin(i * 7.3)) * 34, x = TRUNK[0] + vx * u, y = TRUNK[1] + vy * u + 85 * u * u, land = 1904 - Math.abs(vx) * 0.3, r = (1.1 + Math.abs(Math.sin(i * 3.7)) * 1.5) * cam.z;
+      if (y > land) { const k = Math.min(1, (y - land) / 60); c.globalAlpha = live * (1 - k); c.beginPath(); c.ellipse(X(x), Y(land), r + k * 9 * cam.z, (r + k * 9 * cam.z) * 0.3, 0, 0, TAU); c.stroke(); continue; }
+      c.globalAlpha = live * 0.95; c.beginPath(); c.ellipse(X(x), Y(y), r * 0.8, r * 1.15, 0, 0, TAU); c.fill(); c.stroke();
+    }
+    c.restore();
   }
   function flies(c: CanvasRenderingContext2D, cam: Cam, t: number, X: (x: number) => number, Y: (y: number) => number) {
     FLIES.forEach(([bx, by, col], i) => {

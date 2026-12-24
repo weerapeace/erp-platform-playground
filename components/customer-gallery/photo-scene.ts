@@ -83,7 +83,7 @@ void main(){ vec2 p=v;
   m=max(m,smoothstep(${(PAN + 0.5).toFixed(1)},${(PAN + 1.6).toFixed(1)},uIntro));
   float ink=texture2D(uMask,v/S).g; c=mix(mix(vec3(.42,.25,.13),vec3(.965,.91,.80),ink),c,m); }
  gl_FragColor=vec4(c,1.); }`;
-/** ส่วนของเรือที่อยู่หลังต้นไม้ กอบัว คน ไม่ต้องโชว์ (ใช้กับเรือและแขนคนพาย) */
+/** ส่วนของเรือที่อยู่หลังต้นไม้ กอบัว คน ไม่ต้องโชว์ (ใช้กับเรือและคนพาย) */
 const HIDE = `k=smoothstep(.12,.5,texture2D(uMask,w/vec2(${W0}.,${H0}.)).r);
 ${UNDER.map(([x, y, a, b]) => `  k=max(k,step(length((w-vec2(${x}.,${y}.))/vec2(${a}.,${b}.)),1.));`).join("\n")}`;
 const FRAG_BOAT = `precision highp float; varying vec2 q, w; uniform sampler2D uImg, uMask; uniform vec4 uUv; uniform float uA, uHide;
@@ -163,8 +163,10 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     }
     return { w, hit };
   });
+  let boatTex: WebGLTexture | null = null;
   [plate, mask, boats].forEach((im, i) => {
-    gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    const tex = gl.createTexture(); boatTex = tex;
+    gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im);
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
@@ -174,6 +176,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   gl.uniform1i(ub("uImg"), 0); gl.uniform1i(ub("uMask"), 1);
   gl.useProgram(bp); gl.uniform1i(uo("uImg"), 2); gl.uniform1i(uo("uMask"), 1);
   const motion: Motion = kit && kit[0].createMotion({ gl, program, atlas: kit[1], plate, mask, hide: HIDE, say: (k) => opts.say?.(k) ?? "", onChant: opts.onChant, font: getComputedStyle(host).fontFamily });
+  const sheetH = kit ? kit[0].ROW_SHEET_H : SHEET_H;
   // เล่นซ้ำ: คืนภาพที่ยังไม่ปะพื้นหลังใต้ชิ้น
   const cleanPlate = () => [plate, mask].forEach((im, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, im); });
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -255,11 +258,11 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
       let a = 1;
       if (!done) { a = clamp(e - PAN - 0.5, 0, 1); for (let i = 0; i * 0.18 < e; i++) { const [lx, ly] = lead(i * 0.18); a = Math.max(a, clamp(((e - i * 0.18) * 190 - Math.hypot(bx + b.w / 2 - lx, b.y + b.h / 2 - ly)) / 110, 0, 1)); } }
       gl!.uniform1f(uo("uA"), a); gl!.uniform1f(uo("uHide"), n === 1 ? 1 : 0);
-      gl!.uniform4f(uo("uRect"), bx, b.y, b.w, b.h); gl!.uniform4f(uo("uUv"), 0, b.ay / SHEET_H, b.w / SHEET_W, b.h / SHEET_H);
-      const pose: BoatPose = { x: bx, y: b.y, w: b.w, h: b.h, dx: opts.still ? 0 : b.tx * go, dy: opts.still ? 0 : b.ty * go + bob * 2, rot: opts.still ? 0 : Math.sin(clock * 0.9 + b.p) * 0.012, alpha: a };
+      gl!.uniform4f(uo("uRect"), bx, b.y, b.w, b.h); gl!.uniform4f(uo("uUv"), 0, b.ay / sheetH, b.w / SHEET_W, b.h / sheetH);
+      const pose: BoatPose = { x: bx, y: b.y, w: b.w, h: b.h, dx: opts.still ? 0 : b.tx * go, dy: opts.still ? 0 : b.ty * go + bob * 2, rot: opts.still ? 0 : Math.sin(clock * 0.9 + b.p) * 0.012, alpha: a, ay: b.ay };
       gl!.uniform3f(uo("uMove"), pose.dx, pose.dy, pose.rot);
       gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
-      if (n === 1 && motion) { motion.drawBoatArm(cam, clock, pose); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad); gl!.vertexAttribPointer(0, 2, gl!.FLOAT, false, 0, 0); gl!.useProgram(bp); }
+      if (motion) { motion.drawRower(n, cam, clock, pose, boatTex); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad); gl!.vertexAttribPointer(0, 2, gl!.FLOAT, false, 0, 0); gl!.useProgram(bp); }
     });
     motion?.drawPieces(cam, clock, done);
 

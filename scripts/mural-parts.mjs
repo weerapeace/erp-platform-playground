@@ -1,6 +1,6 @@
 // ตัดชิ้นที่ขยับได้ (แขน หัว หู หาง ใบตอง ใบไม้) จากภาพฉากเปิด Good Goods + เติมพื้นหลังใต้ชิ้นนั้น — ไม่ใช้ AI
 //   node scripts/mural-parts.mjs <โฟลเดอร์ตรวจงาน> [--write]
-//   อ่าน plate.webp + boats.webp → เขียน parts.webp (แผ่นรวมชิ้น) · boats-wave.webp (เรือที่ถอดแขนคนพายออก) · components/customer-gallery/mural-parts.json
+//   อ่าน plate.webp → เขียน parts.webp (แผ่นรวมชิ้น) · components/customer-gallery/mural-parts.json · เรือกับคนพายอยู่ใน scripts/mural-river.mjs
 //   พิกัดทั้งหมด = ภาพ 1125×2000 (ไฟล์จริง 2 เท่า) · เปลี่ยน plate.webp ต้องตั้งพิกัดใหม่แล้วรันซ้ำ
 import sharp from "sharp";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -49,6 +49,16 @@ const P = {
   g3: [[271, 678], [[301.6,615.9],[295,617.6],[282.8,627.2],[272,641.6],[268,655.7],[268,663.7],[270.9,675],[279,672.5],[288,662],[296,649.5],[300,636]], "leaf", 4, []],
   g4: [[273, 690], [[346.7,663],[335,657],[321,654.7],[304.6,658],[291,667.2],[279.5,676.6],[273.4,690],[282,683],[296,684],[303.5,679.6],[317.7,674],[337.5,672.7]], "leaf", 4, []],
   g5: [[270, 697], [[201,693.4],[207,697],[220.6,694.5],[239,690],[249,686],[260.6,685],[271,699],[265,684],[254,676],[237.7,672.8],[223,676],[209.5,683.2]], "leaf", -4, []],
+  // คนด้านบน (เจ้าของขอ 2026-12-24): คนเทกาแฟ · เด็กถือตะกร้า · คนสะพายเป้ · คนตักกระสอบ 2 คน
+  pourArm: [[108, 428], [[95,426],[103,428.5],[113,426],[121.5,429.5],[114,441],[101,450.5],[94.5,450.5],[87,456],[72,458],[69.5,452],[74,445],[83,442],[91,433]], "all", 6, [0, 1, 2]],
+  boyHead: [[175, 456], [[165.5,440],[168,436],[176,435.5],[182.5,440],[183.5,447],[181,453],[178,457.5],[171,456.5],[167,450]], "all", 6, [6]],
+  packHead: [[242, 356], [[234.5,341],[239,337.5],[247,337.5],[251.5,343],[251.5,349],[247.5,355.5],[239,357.5],[235,351]], "all", 6, [5]],
+  scoopArm: [[412, 347], [[413,343],[424,343],[427.5,346],[425,350.5],[414,351.5],[411,349]], "all", -16, []],
+  scoopHead: [[405, 327], [[398.5,316],[403,311.5],[410,311.5],[414.5,318],[413.5,326],[409,330],[404,328.5],[399.5,325]], "all", 6, [5, 6]],
+  holdArm: [[479, 333], [[460,345.5],[461.5,341],[473,332.5],[480,330.5],[481.5,335],[474,341.5],[464,347]], "all", 9, [3]],
+  holdHead: [[472, 315], [[460.5,305],[466,300.5],[476.5,299.5],[476.5,312],[472,316.5],[467,318.5],[460.5,312]], "all", 6, [3, 4]],
+  // ช้างในน้ำ (วาดโดย mural-river.mjs จากช้างตัวบน ย่อ 0.9615)
+  ear2: [[770.1, 1829.9], [[683,627],[689,641],[699,653],[708,657],[715.5,647],[718,635],[715,623],[709,617],[700,611],[692,614]].map(([a, b]) => [622 + (a - 560) * 0.9615, 1778 + (b - 560) * 0.9615]), "all", 0, []],
   lotus: [[916, 1457], [[882,1424],[913,1424],[944,1424],[944,1447.5],[944,1471],[913,1471],[882,1471],[882,1447.5]], "flower", 0, []],
   lotus1: [[882.7, 1409], [[859,1379],[885.25,1379],[911.5,1379],[911.5,1400],[911.5,1421],[885.25,1421],[859,1421],[859,1400]], "flower", 0, []],
   lotus3: [[200, 1940], [[157,1896],[199.5,1896],[242,1896],[242,1927],[242,1958],[199.5,1958],[157,1958],[157,1927]], "flower", 0, []],
@@ -62,7 +72,6 @@ const P = {
 };
 const raw = async (f) => sharp(f).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 const { data: src } = await raw(DIR + "plate.webp");
-const boatFile = DIR + "boats.webp";
 const lum = (d, i) => 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
 const poly = async (pts, x, y, w, h, k, grow = 0) => (await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><polygon points="${pts.map(([a, b]) => `${a * k - x},${b * k - y}`).join(" ")}" fill="#fff" stroke="#fff" stroke-width="${grow}" stroke-linejoin="round"/></svg>`)).ensureAlpha().raw().toBuffer()).filter((_, i) => i % 4 === 3);
 const isBlue = (r, g, b) => b > r + 18 && b >= g - 2;
@@ -89,7 +98,7 @@ async function cut(id, [pivot, pts, kind, , joints], d = src, DW = W, DH = H, k 
   return { id, x, y, w, h, px, pivot, a };
 }
 /** เติมพื้นใต้ชิ้น: ส่วนที่เป็นน้ำ คัดลอกลายคลื่นข้าง ๆ ที่ต่อกันสนิท · ส่วนอื่นเกลี่ยสีจากขอบ (flat = สีล้วน) */
-const FLAT = { ear: [175, 150, 121] };
+const FLAT = { ear: [175, 150, 121], ear2: [175, 150, 121] };
 /** ขอบลำตัวหลังแขนที่ยกสูง: ซ้ายของเส้น = ลำตัว · ขวา = พื้นหลัง (ไม่เกลี่ยสีข้ามกัน ไม่งั้นเป็นรอยเปื้อน) แล้วลากเส้นหมึกทับ */
 const BODY = {
   waveMan: [[139.5, 1121], [143.5, 1126], [144, 1131], [142.6, 1141], [141.4, 1151], [142.4, 1157], [145, 1163]],
@@ -113,6 +122,7 @@ function fill(s) {
   const dry = inside.filter((i) => !wet[i]); for (let n = 0; n < 120; n++) for (const i of dry) { const k = nb(i).filter((j) => ok[j] && !wet[j]); if (k.length) for (let z = 0; z < 3; z++) f[i * 3 + z] = k.reduce((q, j) => q + f[j * 3 + z], 0) / k.length; }
   if (s.id === "pierArm") for (const i of inside) wet[i] = side[i] ? 0 : 1;
   for (const i of inside) for (let z = 0; z < 3; z++) px[i * 4 + z] = FLAT[s.id]?.[z] ?? f[i * 3 + z];
+  if (FLAT[s.id]) wet.fill(0);
   const pool = inside.filter((i) => wet[i]); let err = 0;
   if (pool.length > 60 && ring.length > 80) {
     const smp = ring.filter((_, i) => i % Math.max(1, Math.floor(ring.length / 320)) === 0), chk = pool.filter((_, i) => i % 29 === 0).map((i) => [i % w, i / w | 0]);
@@ -167,19 +177,13 @@ leaves.forEach((l, n) => {
   sprites.push({ id: "leaf", x: x0, y: y0, w, h, px, a, pivot: l.pivot, len: l.la / K }); if (n >= 0) patches.push({ id: "leaf", x: x0, y: y0, w, h, px: bk });
 });
 
-// ── แขนคนพายเรือกระเป๋า: ตัดออกจากแผ่นเรือ (หลังแขนโปร่ง ต้องเจาะจริง) ──
-const { data: bd, info: bi } = await raw(boatFile), BK = bi.width / 424;
-const arm = await cut("boatArm", [[113, 218], [[112,212.5],[107.5,218],[108,226],[116,238.2],[126.5,244],[134.5,253],[135.5,260],[133,264.5],[144,263.5],[146.5,257],[139,244],[127,225.5],[118,214.5]], "ground", -80, [0, 1, 2]], bd, bi.width, bi.height, BK);
-for (let i = 0; i < arm.w * arm.h; i++) { const X = arm.x + (i % arm.w), Y = arm.y + (i / arm.w | 0), o = (Y * bi.width + X) * 4; if (arm.a[i] > 20) { const u = X / BK, v = Y / BK, body = v < 238 && u < 117.5 + (v - 214) * 0.02 && u < 118; if (body) { bd[o] = 254; bd[o + 1] = 241; bd[o + 2] = 214; } else bd[o + 3] = 0; } }
-const boatsOut = await sharp(bd, { raw: { width: bi.width, height: bi.height, channels: 4 } }).webp({ quality: 90, alphaQuality: 95 }).toBuffer();
-
 // ── จัดลงแผ่นเดียว ──
-const all = [...patches.map((p) => ({ ...p, k: "p" })), ...sprites.map((p) => ({ ...p, k: "s" })), { ...arm, k: "b" }].sort((a, b) => b.h - a.h);
+const all = [...patches.map((p) => ({ ...p, k: "p" })), ...sprites.map((p) => ({ ...p, k: "s" }))].sort((a, b) => b.h - a.h);
 const AW = 2048; let X = 1, Y = 1, row = 0; for (const p of all) { if (X + p.w + 1 > AW) { X = 1; Y += row + 2; row = 0; } p.u = X; p.v = Y; X += p.w + 2; row = Math.max(row, p.h); }
 const AH = Math.ceil((Y + row + 1) / 4) * 4, atlas = Buffer.alloc(AW * AH * 4); for (const p of all) for (let j = 0; j < p.h; j++) p.px.copy(atlas, ((p.v + j) * AW + p.u) * 4, j * p.w * 4, (j + 1) * p.w * 4);
 const webp = await sharp(atlas, { raw: { width: AW, height: AH, channels: 4 } }).webp({ quality: 88, alphaQuality: 92 }).toBuffer();
 const r1 = (n) => Math.round(n * 10) / 10, names = [...new Set(all.map((p) => p.id))];
-const row2 = (p) => [names.indexOf(p.id), r1(p.x / (p.k === "b" ? BK : K)), r1(p.y / (p.k === "b" ? BK : K)), p.u, p.v, p.w, p.h, ...(p.pivot ? p.pivot.map(r1) : [])];
+const row2 = (p) => [names.indexOf(p.id), r1(p.x / K), r1(p.y / K), p.u, p.v, p.w, p.h, ...(p.pivot ? p.pivot.map(r1) : [])];
 // ── ต้นไม้ที่วาดเป็นพุ่มทึบ (ไม่มีใบให้ตัด): โรยใบจากต้นอื่นที่สีใกล้กันลงไป ให้มีใบพลิ้ว ──
 const CANOPY = [[872, 60, 1125, 260, 70], [0, 60, 175, 165, 34], [935, 1470, 1050, 1525, 14]], extra = [];
 {
@@ -189,10 +193,10 @@ const CANOPY = [[872, 60, 1125, 260, 70], [0, 60, 175, 165, 34], [935, 1470, 105
   for (const [ax, ay, bx, by, want] of CANOPY) { const got = []; for (let tries = 0; tries < 6000 && got.length < want; tries++) { const x = Math.round((ax + rnd() * (bx - ax)) * K), y = Math.round((ay + rnd() * (by - ay)) * K); if (x < 12 || x > W - 12 || got.some(([a, b]) => Math.hypot(a - x, b - y) < 24)) continue; const m = mean(src, W, x, y, 8); if (!m) continue; got.push([x, y]); const near = pool.map((q) => [Math.hypot(...q.c.map((v, z) => v - m[z])), q.p]).sort((a, b) => a[0] - b[0]).slice(0, 12), { x: px, y: py, u, v, w, h, pivot } = near[Math.floor(rnd() * near.length)][1]; extra.push([names.indexOf("leaf"), r1(x / K - (pivot[0] - px / K)), r1(y / K - (pivot[1] - py / K)), u, v, w, h, r1(x / K), r1(y / K), Math.round((rnd() - 0.5) * 140)]); } }
   console.log("โรยใบเพิ่ม", extra.length);
 }
-const json = JSON.stringify({ size: [AW, AH], boatScale: Math.round(BK * 1000) / 1000, names, under: all.filter((p) => p.k === "p").map(row2), pieces: all.filter((p) => p.k === "s").sort((a, b) => (a.id === "leaf") - (b.id === "leaf")).map(row2), extra, boatArm: row2(all.find((p) => p.k === "b")) });
-console.log("แผ่น", AW, AH, (webp.length / 1024).toFixed(0) + "KB", "json", (json.length / 1024).toFixed(0) + "KB", "boats", (boatsOut.length / 1024).toFixed(0) + "KB");
-writeFileSync(`${out}/parts.webp`, webp); writeFileSync(`${out}/boats-wave.webp`, boatsOut);
-if (write) { writeFileSync(DIR + "parts.webp", webp); writeFileSync(DIR + "boats-wave.webp", boatsOut); writeFileSync("components/customer-gallery/mural-parts.json", json); }
+const json = JSON.stringify({ size: [AW, AH], names, under: all.filter((p) => p.k === "p").map(row2), pieces: all.filter((p) => p.k === "s").sort((a, b) => (a.id === "leaf") - (b.id === "leaf")).map(row2), extra });
+console.log("แผ่น", AW, AH, (webp.length / 1024).toFixed(0) + "KB", "json", (json.length / 1024).toFixed(0) + "KB");
+writeFileSync(`${out}/parts.webp`, webp);
+if (write) { writeFileSync(DIR + "parts.webp", webp); writeFileSync("components/customer-gallery/mural-parts.json", json); }
 
 // ── ภาพตรวจ: เดิม | พื้นหลังล้วน | ชิ้นหมุนสุดทาง ──
 const tiles = []; let ty = 0, tx = 0, th = 0;
