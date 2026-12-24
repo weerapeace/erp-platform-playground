@@ -1,7 +1,7 @@
 // ============================================================
 // ฉากเปิดจาก "รูปจริง" (Good Goods · รูปจากเจ้าของ 2026-12-24) — ใช้รูปทั้งใบ ไม่วาดใหม่ แล้วทำให้ขยับด้วย WebGL
 //   น้ำไหล · เรือ 3 ลำแล่นจริง (ตัดออกจากรูป + เติมน้ำด้านหลังไว้แล้ว) · คน/ช้าง/ควาย/บัว/ต้นไม้/เมฆ ขยับในที่ (ดัดรูปด้วยตาข่ายจุด)
-//   ช้างโลโก้ตัวใหญ่เดินเข้ามาตอนจบ (มือถือ = ยืนบนการ์ด)
+//   ช้างโลโก้ตัวใหญ่เดินเข้ามาตอนจบ ยืนบนกล่องกลางจอ
 //   เปิดครั้งแรก: ดอกประจำยามลอยนำ ลายเส้นค่อย ๆ มีสี · ดอกประจำยามสีทองร่วงลงมา
 //   ไฟล์: public/customer-gallery/good-goods/{plate,boats,mask}.webp (วิธีทำใหม่ = docs/sample-customer-gallery.md)
 //   เครื่องที่ไม่มี WebGL = คืน null → ผู้เรียกใช้ฉากวาดเดิม
@@ -14,9 +14,13 @@ const W0 = 1125, H0 = 2000, PAN = 6.4, TAU = Math.PI * 2, DIR = "/customer-galle
 const SHEET_W = 424, SHEET_H = 565;
 const BOATS = [
   { x: 798, y: 1145, w: 310, h: 157, ay: 0, tx: -34, ty: 0, s: 34, p: 0 },
-  { x: 482, y: 1398, w: 374, h: 180, ay: 161, tx: 48, ty: 4, s: 30, p: 1.6 },
+  { x: 482, y: 1398, w: 374, h: 180, ay: 161, tx: 0, ty: 0, s: 30, p: 1.6 },   // เรือกระเป๋า good goods: แล่นขวาไปซ้ายวนไม่จบ (CRUISE)
   { x: 66, y: 1680, w: 424, h: 216, ay: 345, tx: 34, ty: -9, s: 26, p: 3.1 },
 ];
+/** ความเร็วเรือกระเป๋า (พิกเซลในรูป/วินาที) */
+const CRUISE = 36;
+/** ใบบัวแบน/หลังควาย — เรือลอยทับได้ · ต้นไม้ กอบัว คน บังเรือ (ดูจากแผ่นน้ำ mask) */
+const UNDER = [[340, 1475, 34, 24], [280, 1441, 44, 28], [202, 1498, 42, 27], [126, 1508, 24, 15], [62, 1488, 42, 26], [915, 1507, 32, 20], [430, 1380, 120, 32]];
 const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), Math.max(a, b));
 
 // จุดขยับในที่: [ศูนย์กลาง x,y, รัศมี x,y, แกว่ง x, แกว่ง y, ความเร็ว, จังหวะ, 1 = ใบไม้ (พลิ้วเป็นคลื่น)] — นุ่มหายไปที่ขอบวงรี
@@ -76,10 +80,13 @@ void main(){ vec2 p=v;
   m=max(m,smoothstep(${(PAN + 0.5).toFixed(1)},${(PAN + 1.6).toFixed(1)},uIntro));
   float ink=texture2D(uMask,v/S).g; c=mix(mix(vec3(.42,.25,.13),vec3(.965,.91,.80),ink),c,m); }
  gl_FragColor=vec4(c,1.); }`;
-const FRAG_BOAT = `precision highp float; varying vec2 q; uniform sampler2D uImg; uniform vec4 uUv; uniform float uA;
-void main(){ vec4 c=texture2D(uImg,uUv.xy+q*uUv.zw); gl_FragColor=vec4(c.rgb*c.a,c.a)*uA; }`;
-const VERT_BOAT = `attribute vec2 a; uniform vec4 uRect, uCam; uniform vec3 uMove; varying vec2 q;
-void main(){ q=a; vec2 h=uRect.zw*vec2(.5,.85), l=a*uRect.zw-h; float s=sin(uMove.z), c=cos(uMove.z); vec2 v=uRect.xy+h+uMove.xy+vec2(l.x*c-l.y*s,l.x*s+l.y*c); vec2 g=(v-uCam.xy)/uCam.zw; gl_Position=vec4(g.x*2.-1.,1.-g.y*2.,0.,1.); }`;
+const FRAG_BOAT = `precision highp float; varying vec2 q, w; uniform sampler2D uImg, uMask; uniform vec4 uUv; uniform float uA, uHide;
+void main(){ vec4 c=texture2D(uImg,uUv.xy+q*uUv.zw); float k=1.;
+ if(uHide>.5){ k=smoothstep(.12,.5,texture2D(uMask,w/vec2(${W0}.,${H0}.)).r);
+${UNDER.map(([x, y, a, b]) => `  k=max(k,step(length((w-vec2(${x}.,${y}.))/vec2(${a}.,${b}.)),1.));`).join("\n")} }
+ gl_FragColor=vec4(c.rgb*c.a,c.a)*uA*k; }`;
+const VERT_BOAT = `attribute vec2 a; uniform vec4 uRect, uCam; uniform vec3 uMove; varying vec2 q, w;
+void main(){ q=a; vec2 h=uRect.zw*vec2(.5,.85), l=a*uRect.zw-h; float s=sin(uMove.z), c=cos(uMove.z); vec2 v=uRect.xy+h+uMove.xy+vec2(l.x*c-l.y*s,l.x*s+l.y*c); w=v; vec2 g=(v-uCam.xy)/uCam.zw; gl_Position=vec4(g.x*2.-1.,1.-g.y*2.,0.,1.); }`;
 
 const loaded = new Map<string, Promise<HTMLImageElement>>();
 const image = (name: string) => {
@@ -156,7 +163,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   });
   gl.useProgram(bg);
   gl.uniform1i(ub("uImg"), 0); gl.uniform1i(ub("uMask"), 1);
-  gl.useProgram(bp); gl.uniform1i(uo("uImg"), 2);
+  gl.useProgram(bp); gl.uniform1i(uo("uImg"), 2); gl.uniform1i(uo("uMask"), 1);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   host.prepend(cv, top); top.style.pointerEvents = "none";
   const c = top.getContext("2d")!;
@@ -170,6 +177,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   let ripples: { x: number; y: number; t: number }[] = [];
   const falling = Array.from({ length: hero ? 16 : 6 }, (_, i) => ({ x: Math.random(), y: Math.random(), v: 0.035 + Math.random() * 0.035, s: 30 + Math.random() * 22, a: Math.random() * TAU, w: (Math.random() - 0.5) * 1.1, k: i % 3, kx: 0, ky: 0 }));
 
+  let sail = done ? 760 : W0 + 30;   // ตำแหน่งเรือกระเป๋า
   const clampCam = () => { camX = clamp(x0 + camX, 0, W0 - vw) - x0; camY = clamp(yEnd + camY, 0, H0 - vh) - yEnd; };
   const layout = () => {
     W = Math.max(1, host.clientWidth); H = Math.max(1, host.clientHeight); r = Math.min(2, window.devicePixelRatio || 1);
@@ -177,14 +185,14 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     const tall = W < H;
     z = hero ? (tall ? H / 1080 : W / W0) : Math.max(W / W0, 0.6);
     z = Math.max(z, W / W0, H / H0); vw = W / z; vh = H / z;
-    // จุดหยุด: จอกว้าง = ช้าง + สะพาน (การ์ดอยู่ซ้าย) · มือถือ = ป้าย good goods + ช้าง (การ์ดอยู่ล่าง)
+    // จุดหยุด: ให้เห็นเรือกระเป๋า good goods ทั้งลำที่ขอบล่างจอ
     x0 = clamp((hero ? 700 : 560) - vw / 2, 0, W0 - vw);
-    yEnd = hero ? clamp(tall ? 440 : 600, 0, H0 - vh) : clamp(690 - vh / 2, 0, H0 - vh);
-    // ช้างโลโก้: จอกว้าง = มุมขวาล่าง · มือถือ = ยืนบนการ์ด · แถบหัวบนมือถือไม่มีที่ ใช้ช้างในรูปแทน
-    const card = host.querySelector<HTMLElement>(".cg-title");
-    logo.w = hero ? (tall ? Math.min(W * 0.78, 380) : Math.min(W * 0.46, H * 0.72, 760)) : W >= 640 ? Math.min(230, H * 0.95) : 0;
-    logo.x = hero && tall ? W * 0.52 - logo.w / 2 : hero ? W * 0.975 - logo.w : W - logo.w - W * 0.05;
-    logo.y = hero ? (tall && card ? card.offsetTop + 5 : H - 34) : H - 12;
+    yEnd = hero ? clamp(1602 - vh, 0, H0 - vh) : clamp(690 - vh / 2, 0, H0 - vh);
+    // ช้างโลโก้: ยืนบนกล่องกลางจอ · แถบหัวบนมือถือไม่มีที่ ใช้ช้างในรูปแทน
+    const card = host.querySelector<HTMLElement>(".cg-title"), cardTop = card?.offsetTop ?? H * 0.46;
+    logo.w = hero ? Math.min(W * (tall ? 0.8 : 0.5), 640, (cardTop - (tall ? 112 : 20)) / 0.6) : W >= 640 ? Math.min(230, H * 0.95) : 0;
+    logo.x = hero ? W * 0.5 - logo.w / 2 : W - logo.w - W * 0.05;
+    logo.y = hero ? cardTop + 5 : H - 12;
     clampCam(); if (opts.still) draw(performance.now());
   };
   const setPhase = (p: ScenePhase) => { if (p !== phase) { phase = p; opts.onPhase?.(p); } };
@@ -197,7 +205,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     if (!u || !logo.w || (!logo.fade && !opts.still)) return;
     const step = u < 1 ? Math.sin(clock * 8) : 0, X = logo.x + (1 - u) * (1 - u) * (W - logo.x + 40);
     c.save(); c.globalAlpha = opts.still ? 1 : logo.fade;
-    if (!(hero && W < H)) { c.fillStyle = "rgba(10,28,46,.35)"; c.beginPath(); c.ellipse(X + logo.w * 0.52, logo.y + 1, logo.w * 0.42, logo.w * 0.035, 0, 0, TAU); c.fill(); }
+    if (!hero) { c.fillStyle = "rgba(10,28,46,.35)"; c.beginPath(); c.ellipse(X + logo.w * 0.52, logo.y + 1, logo.w * 0.42, logo.w * 0.035, 0, 0, TAU); c.fill(); }
     c.translate(X + logo.w / 2, logo.y); c.rotate(step * 0.018 + Math.sin(clock * 1.2) * 0.006);
     c.translate(-logo.w / 2, -GG_ELEPHANT_H * s * (1 + Math.sin(clock * 1.8) * 0.006) - Math.abs(step) * 5); c.scale(s, s * (1 + Math.sin(clock * 1.8) * 0.006));
     c.lineJoin = "round"; c.strokeStyle = "#fdf6e6"; c.lineWidth = 15; c.stroke(logo.body);
@@ -224,12 +232,13 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     gl!.disableVertexAttribArray(1); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad); gl!.vertexAttribPointer(0, 2, gl!.FLOAT, false, 0, 0);
     gl!.useProgram(bp); gl!.uniform4f(uo("uCam"), cx, cy, vw, vh);
     // ตอนยังเป็นลายเส้น เรือค่อย ๆ โผล่พร้อมสี
-    BOATS.forEach((b) => {
-      const go = (1 - Math.cos((clock / b.s) * TAU + b.p)) / 2, bob = Math.sin(clock * 1.15 + b.p);
+    if (!opts.still) { sail -= CRUISE * dt; const all = !hero || explore; if (sail < (all ? 0 : x0) - BOATS[1].w - 20) sail = (all ? W0 : Math.min(W0, x0 + vw)) + 20; }
+    BOATS.forEach((b, n) => {
+      const go = (1 - Math.cos((clock / b.s) * TAU + b.p)) / 2, bob = Math.sin(clock * 1.15 + b.p), bx = n === 1 && !opts.still ? sail : b.x;
       let a = 1;
-      if (!done) { a = clamp(e - PAN - 0.5, 0, 1); for (let i = 0; i * 0.18 < e; i++) { const [lx, ly] = lead(i * 0.18); a = Math.max(a, clamp(((e - i * 0.18) * 190 - Math.hypot(b.x + b.w / 2 - lx, b.y + b.h / 2 - ly)) / 110, 0, 1)); } }
-      gl!.uniform1f(uo("uA"), a);
-      gl!.uniform4f(uo("uRect"), b.x, b.y, b.w, b.h); gl!.uniform4f(uo("uUv"), 0, b.ay / SHEET_H, b.w / SHEET_W, b.h / SHEET_H);
+      if (!done) { a = clamp(e - PAN - 0.5, 0, 1); for (let i = 0; i * 0.18 < e; i++) { const [lx, ly] = lead(i * 0.18); a = Math.max(a, clamp(((e - i * 0.18) * 190 - Math.hypot(bx + b.w / 2 - lx, b.y + b.h / 2 - ly)) / 110, 0, 1)); } }
+      gl!.uniform1f(uo("uA"), a); gl!.uniform1f(uo("uHide"), n === 1 ? 1 : 0);
+      gl!.uniform4f(uo("uRect"), bx, b.y, b.w, b.h); gl!.uniform4f(uo("uUv"), 0, b.ay / SHEET_H, b.w / SHEET_W, b.h / SHEET_H);
       gl!.uniform3f(uo("uMove"), opts.still ? 0 : b.tx * go, opts.still ? 0 : b.ty * go + bob * 2, opts.still ? 0 : Math.sin(clock * 0.9 + b.p) * 0.012);
       gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
     });
@@ -281,8 +290,8 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   layout(); t0 = last = performance.now(); draw(t0); schedule();
 
   return {
-    skip() { done = true; setPhase("ready"); still(); },
-    replay() { if (opts.still) return; explore = false; camX = camY = 0; done = false; ripples = []; t0 = performance.now(); setPhase("intro"); schedule(); },
+    skip() { done = true; sail = Math.min(sail, x0 + vw * 0.68); setPhase("ready"); still(); },
+    replay() { if (opts.still) return; explore = false; camX = camY = 0; done = false; ripples = []; sail = W0 + 30; t0 = performance.now(); setPhase("intro"); schedule(); },
     setExplore(on) { explore = on; drag = null; cv.style.touchAction = on ? "none" : ""; cv.style.cursor = on ? "grab" : ""; if (!on) { camX = camY = 0; still(); } },
     destroy() {
       dead = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); window.removeEventListener("keydown", onKey); document.removeEventListener("visibilitychange", schedule);

@@ -19,6 +19,8 @@ import { createPhotoScene } from "./photo-scene";
 import { createScene, type Scene, type SceneOptions, type ScenePhase } from "./scene";
 import "./gallery.css";
 
+const FONTS = <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500&family=Sarabun:wght@400;500;600&display=swap" />;
+
 type Draft = { liked: string[]; notes: Record<string, string>; name: string; note: string; seen: boolean };
 const EMPTY: Draft = { liked: [], notes: {}, name: "", note: "", seen: false };
 const readDraft = (key: string | null): Draft => {
@@ -107,24 +109,40 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
   );
 
   if (stage === "hero") {
-    const bars = phase === "intro";
+    const openAlbums = (ev: { detail: number }) => { if (ev.detail > 1) return;   // แตะรัวตอนข้าม ไม่ให้เลยไปเปิดอัลบั้มเอง
+      setStage("gallery"); window.scrollTo(0, 0); };
+    const bars = phase === "intro", pair = brand ? `ISG × ${brand.name}` : "ISG";
     return (
       <main className="cg">
-        <div className="cg-hero" ref={heroRef}>
-          <div className="cg-bar" style={{ top: 0, transform: bars ? undefined : "translateY(-101%)" }} aria-hidden={!bars}><span>{t("ห้องตัวอย่างงาน", "Sample room")}</span><span>{brand ? `ISG × ${brand.name}` : "ISG"}</span></div>
-          <div className="cg-bar" style={{ bottom: 0, transform: bars ? undefined : "translateY(101%)" }}><span>{t("เรื่องเล่าจากหมู่บ้านคนทำของดี", "Tales from a village of makers")}</span>{bars && <button type="button" onClick={() => scene.current?.skip()}>{t("ข้าม", "Skip")}</button>}</div>
+      {FONTS}
+        {/* ระหว่างเล่น กดตรงไหนก็ข้ามได้ (ปุ่ม "ข้าม" ยังอยู่สำหรับคีย์บอร์ด) */}
+        <div className={`cg-hero ${phase !== "ready" ? "cursor-pointer" : ""}`} ref={heroRef} onClick={phase !== "ready" ? () => scene.current?.skip() : undefined}>
+          <div className="cg-bar" style={{ top: 0, transform: bars ? undefined : "translateY(-101%)" }} aria-hidden={!bars}>{gg ? <span className="cg-slogan">Good Design for Good Deeds</span> : <><span>{t("ห้องตัวอย่างงาน", "Sample room")}</span><span>{pair}</span></>}</div>
+          <div className="cg-bar" style={{ bottom: 0, transform: bars ? undefined : "translateY(101%)" }}><span>{gg ? pair : t("เรื่องเล่าจากหมู่บ้านคนทำของดี", "Tales from a village of makers")}</span>{bars && <button type="button">{t("ข้าม", "Skip")}</button>}</div>
           {phase === "ready" && !explore && <div className="absolute right-3 top-3 sm:right-5 sm:top-5">{controls}</div>}
           <section className={`cg-label cg-title ${gg ? "low" : ""} ${phase === "ready" && !explore ? "on" : ""}`}>
+            {gg ? <>
+              {logo}
+              <h1 className="mt-3">Good Design for Good Deeds</h1>
+              <button type="button" className="cg-cta mt-5" onClick={openAlbums}>{t("ดูอัลบั้ม", "View albums")}</button>
+            </> : <>
             {logo}
             <h1 className="mt-4">{data.title}</h1>
             <p className="mb-4 mt-2 whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{data.message || t("แตะหัวใจแบบที่ชอบ แล้วส่งกลับให้ทีมงานได้เลย", "Tap a heart on the ones you like, then send them back to us.")}</p>
             <div className="mb-4 text-[15px]">{summary}</div>
-            <button type="button" className="cg-cta" onClick={() => { setStage("gallery"); window.scrollTo(0, 0); }}>{t("เปิดดูตัวอย่าง", "View the samples")}</button>
+            <button type="button" className="cg-cta" onClick={openAlbums}>{t("เปิดดูตัวอย่าง", "View the samples")}</button>
             <div className="mt-2 flex flex-wrap gap-x-5">
               <button type="button" className="cg-link" onClick={() => setExplore(true)}>{t("ชมภาพทั้งผืน", "Explore the mural")}</button>
               <button type="button" className="cg-link" onClick={() => scene.current?.replay()}>{t("เล่นอีกครั้ง", "Play again")}</button>
             </div>
+            </>}
           </section>
+          {gg && phase === "ready" && !explore && (
+            <div className="absolute right-3 top-[64px] flex gap-2 sm:left-5 sm:right-auto sm:top-5">
+              <button type="button" className="cg-chip" onClick={() => setExplore(true)}>{t("ชมภาพทั้งผืน", "Explore the mural")}</button>
+              <button type="button" className="cg-chip" onClick={() => scene.current?.replay()}>{t("เล่นอีกครั้ง", "Play again")}</button>
+            </div>
+          )}
           {explore && (
             <div className="pointer-events-none absolute inset-x-0 bottom-5 flex flex-wrap items-center justify-center gap-2 px-4">
               <span className="cg-chip">{t("ลากเพื่อเลื่อนชมหมู่บ้าน", "Drag to look around the village")}</span>
@@ -138,6 +156,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
 
   return (
     <main className="cg">
+      {FONTS}
       <header>
         <div ref={stripRef} className="relative h-[200px] overflow-hidden sm:h-[240px]">
           <div className="cg-label absolute left-4 top-6 w-[46%] max-w-[260px] px-5 py-5 sm:left-8">{logo}<div className="mt-2 text-[15px]">{summary}</div></div>
@@ -150,6 +169,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit }: {
       </header>
       <div className="mx-auto max-w-6xl px-4 pb-10 sm:px-8">
         <h1 className="mt-5 text-[26px] sm:text-[32px]">{data.title}</h1>
+        {gg && <p className="mt-1 whitespace-pre-line text-[16px] leading-relaxed text-[var(--cg-sub)]">{data.message || t("แตะหัวใจแบบที่ชอบ แล้วส่งกลับให้ทีมงานได้เลย", "Tap a heart on the ones you like, then send them back to us.")}</p>}
         {!photos.length && <p className="py-16 text-center text-[17px]">{t("ยังไม่มีรูปในลิงก์นี้ ทีมงานกำลังเตรียมให้", "No photos here yet. Our team is preparing them.")}</p>}
         {data.albums.map((a) => (
           <section key={a.id} className="pt-7">

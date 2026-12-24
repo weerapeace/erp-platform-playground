@@ -1,5 +1,5 @@
 /* หน้าลิงก์ลูกค้า (แบบ A คราฟต์เบจ) — สีชุดเดียวกับฉากจิตรกรรม ไม่ตามธีมของระบบหลังบ้าน */
-@import url('https://fonts.googleapis.com/css2?family=Mitr:wght@400;500&family=Sarabun:wght@400;500;600&display=swap');
+/* ฟอนต์ Mitr/Sarabun โหลดด้วย <link> ใน index.tsx (คำสั่ง import ในไฟล์นี้ถูกตัดทิ้งตอนรวมไฟล์) */
 .cg { --cg-ink:#12395b; --cg-sub:#7a4a2a; --cg-paper:#f3dfbd; --cg-card:#fdf6e6; --cg-line:#d2a86c; --cg-gold:#f0b92c; --cg-orange:#c9560f; --cg-deep:#0f3150;
   color-scheme:light; color:var(--cg-ink); background:var(--cg-paper); font-family:Sarabun,'Noto Sans Thai',sans-serif; min-height:100dvh }
 .cg h1,.cg h2 { font-family:Mitr,'Noto Sans Thai',sans-serif; font-weight:500; line-height:1.28; text-wrap:balance }
@@ -7,11 +7,19 @@
 .cg-hero { position:relative; height:100dvh; min-height:560px; overflow:hidden; background:#f5e8cd }
 .cg-bar { position:absolute; left:0; right:0; height:56px; display:flex; align-items:center; justify-content:space-between; padding:0 clamp(16px,3vw,32px); background:var(--cg-deep); color:var(--cg-card); font-size:15px; transition:transform 1s cubic-bezier(.6,0,.2,1) }
 .cg-bar button { min-height:44px; padding:0 4px 0 24px; color:inherit }
+.cg-slogan { flex:1; text-align:center; white-space:nowrap; font-family:Mitr,sans-serif; font-size:clamp(17px,2vw,26px); letter-spacing:.04em; color:var(--cg-gold) }
 .cg-label { background:var(--cg-card); border:3px solid var(--cg-ink); outline:2px dashed var(--cg-ink); outline-offset:-11px; border-radius:6px }
 .cg-title { position:absolute; left:clamp(28px,4.4vw,88px); top:50%; width:min(430px,42vw); padding:30px 34px; opacity:0; visibility:hidden; pointer-events:none; transform:translateY(calc(-50% + 16px)); transition:opacity .9s,transform .9s,visibility .9s }
 .cg-title.on { opacity:1; visibility:visible; pointer-events:auto; transform:translateY(-50%) }
 .cg-title h1 { font-size:clamp(26px,2.6vw,38px) }
-@media (max-aspect-ratio:1/1) { .cg-title { left:20px; right:20px; width:auto; max-width:460px; margin:auto; top:76px; padding:26px 28px; transform:translateY(16px) } .cg-title.on { transform:none } .cg-title.low { top:auto; bottom:20px; padding:22px 26px } }
+@media (max-aspect-ratio:1/1) { .cg-title { left:20px; right:20px; width:auto; max-width:460px; margin:auto; top:76px; padding:26px 28px; transform:translateY(16px) } .cg-title.on { transform:none } }
+/* Good Goods: กล่องกลางจอ ช้างโลโก้ยืนบนกล่อง (photo-scene อ่านตำแหน่งบนของกล่องนี้) */
+.cg-title.low { left:0; right:0; top:46%; bottom:auto; margin:0 auto; width:min(440px,calc(100% - 40px)); max-width:none; padding:30px 24px 28px; text-align:center; transform:translateY(16px) }
+@media (min-aspect-ratio:1/1) { .cg-title.low { top:42% } }
+.cg-title.low.on { transform:none }
+.cg-title.low svg { width:min(270px,78%); margin:0 auto }
+.cg-title.low h1 { font-size:clamp(18px,5vw,23px); white-space:nowrap }
+.cg-title.low .cg-cta { min-width:180px }
 .cg-cta { min-height:48px; padding:0 24px; border-radius:5px; background:var(--cg-ink); color:var(--cg-card); font-size:18px; font-weight:500 }
 .cg-cta:hover { background:#1d4b72 }
 .cg-link { min-height:44px; font-size:15px; text-decoration:underline; text-underline-offset:4px; color:var(--cg-sub) }
