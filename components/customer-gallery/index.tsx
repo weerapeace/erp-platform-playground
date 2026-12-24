@@ -19,7 +19,7 @@ import { ScrollTabRow } from "@/components/scroll-tabs";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isWideCard, matchCard, type CardInfo, type CardStage } from "@/lib/sample-cards";
 import { ELEPHANT_DEFAULT, type CustomerGallery, type GalleryHearts, type GalleryPhoto } from "@/lib/sample-gallery";
-import { SYSTEM_CATS, inTab, isSystemCat, systemCatLabel, visibleTabs } from "@/lib/sample-gallery-settings";
+import { SYSTEM_CATS, inTab, isSystemCat, speechText, systemCatLabel, visibleTabs } from "@/lib/sample-gallery-settings";
 import { Elephant, burstFlowers } from "./decor";
 import { GG_WORDMARK, isGoodGoods } from "./good-goods-logo";
 import { ElephantWalk, herdOf, type WalkingElephant } from "./elephant-walk";
@@ -79,6 +79,9 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   useEffect(() => { const m = window.matchMedia("(max-width:699px)"), on = () => setPhone(m.matches); on(); m.addEventListener("change", on); return () => m.removeEventListener("change", on); }, []);
   const [limit, setLimit] = useState(PAGE);
   const moreRef = useRef<HTMLDivElement>(null);
+  // ฉากอ่านค่าสดตอนพูด/ตอนระฆัง (เปลี่ยนภาษาหรือเปิดเสียงแล้วไม่ต้องเริ่มฉากใหม่)
+  const live = useRef({ en: false, sound: false });
+  useEffect(() => { live.current = { en: lang === "en", sound }; }, [lang, sound]);
   const heroRef = useRef<HTMLDivElement>(null), stripRef = useRef<HTMLDivElement>(null), scene = useRef<Scene | null>(null);
 
   const brand = data.brand, gg = isGoodGoods(brand?.name);
@@ -106,6 +109,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     const sceneOpts: SceneOptions = {
       mode: stage === "hero" ? "hero" : "strip", elephant: gg, initials: brandInitials(brand?.name ?? "ISG"), logoUrl: brand?.logo_url ? r2ImageUrl(brand.logo_url, 600) : null,
       intro: data.intro !== false && !first.seen, still: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      motion: data.motion, say: (k) => speechText(data.speech, k, live.current.en), onChant: () => { if (live.current.sound) void import("./sound").then((m) => m.ringBell()); },
       onPhase: (p) => { if (stage !== "hero") return; setPhase(p); if (p === "ready") setDraft((x) => (x.seen ? x : { ...x, seen: true })); },
     };
     const start = (s: Scene) => { own = scene.current = s; };
@@ -113,7 +117,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     if (gg) void createPhotoScene(host, sceneOpts, stop.signal).catch(() => null).then((s) => { if (stop.signal.aborted) s?.destroy(); else start(s ?? createScene(host, sceneOpts)); });
     else start(createScene(host, sceneOpts));
     return () => { stop.abort(); own?.destroy(); scene.current = null; };
-  }, [stage, gg, brand, first.seen, data.intro]);
+  }, [stage, gg, brand, first.seen, data.intro, data.motion, data.speech]);
   useEffect(() => { scene.current?.setExplore(explore); }, [explore]);
   useEffect(() => {
     if (!gg || stage !== "hero" || phase !== "ready") return;
@@ -229,7 +233,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
           )}
           {explore && (
             <div className="pointer-events-none absolute inset-x-0 bottom-5 flex flex-wrap items-center justify-center gap-2 px-4">
-              <span className={gg ? "cg-hint" : "cg-chip"}>{t("ลากเพื่อเลื่อนชมหมู่บ้าน", "Drag to look around the village")}</span>
+              <span className={gg ? "cg-hint" : "cg-chip"}>{gg && data.motion !== "soft" ? t("ลากเพื่อเลื่อนชม · แตะคนหรือช้างให้ขยับ", "Drag to look around · tap people or the elephant") : t("ลากเพื่อเลื่อนชมหมู่บ้าน", "Drag to look around the village")}</span>
               <button type="button" className={`pointer-events-auto ${gg ? "cg-hint back" : "cg-chip !bg-[#f0b92c] font-semibold"}`} onClick={() => setExplore(false)}>{t("กลับ", "Back")}</button>
             </div>
           )}

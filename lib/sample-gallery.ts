@@ -42,6 +42,8 @@ export type CustomerGallery = {
   own_title?: boolean;
   /** หมวดที่เปิดโชว์ ตามลำดับที่ทีมจัด · จำนวนต่อแถวบนคอม · เล่นฉากเปิดครั้งแรกไหม (หน้าตั้งค่าลูกค้า) */
   tabs?: { key: string; name?: string; name_en?: string | null }[]; cols?: number; intro?: boolean;
+  /** ฉากเปิด Good Goods: แบบขยับ + คำพูดที่ทีมแก้ (lib/sample-gallery-settings) */
+  motion?: "parts" | "soft"; speech?: Partial<Record<string, { th: string | null; en: string | null }>>;
 };
 
 // ── ช้างเดินบนหน้าอัลบั้ม (เฉพาะ Good Goods · เจ้าของเลือกแบบ A 2026-12-24) ──

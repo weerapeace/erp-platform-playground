@@ -4,6 +4,7 @@
 //   หยุดวาดเองเมื่อมองไม่เห็น · เครื่องที่ตั้ง "ลดการเคลื่อนไหว" = ภาพนิ่ง
 // ============================================================
 import { CREAM, DAY_PALETTE, NAVY, ORANGE, BROWN, YELLOW, createKit, paintMural, type Emblem } from "./mural";
+import type { GalleryMotion, SpeechKey } from "@/lib/sample-gallery-settings";
 import { thaiFlower } from "./photo-scene";
 import { GG_ELEPHANT, GG_ELEPHANT_H, GG_ELEPHANT_W } from "./good-goods-logo";
 
@@ -17,6 +18,10 @@ export type SceneOptions = {
   intro: boolean;
   still: boolean;
   onPhase?: (p: ScenePhase) => void;
+  /** ฉาก Good Goods: แบบขยับ · คำพูดของตัวละคร (อ่านสดตามภาษา) · ตอนพระเริ่มสวด (เสียงระฆัง) */
+  motion?: GalleryMotion;
+  say?: (k: SpeechKey) => string;
+  onChant?: () => void;
 };
 export type Scene = { skip: () => void; replay: () => void; setExplore: (on: boolean) => void; destroy: () => void };
 

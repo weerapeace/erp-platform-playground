@@ -74,7 +74,7 @@ async function buildGallery(admin: Admin, src: GallerySrc, draft?: GallerySettin
   ]);
   const tabs = customerTabs(settings.categories), open = new Set(tabs.map((x) => x.key));
   return assertCustomerSafe({
-    ...effectiveText(src, settings), brand: (brand?.data ?? null) as CustomerGallery["brand"], tabs, cols: settings.cols, intro: settings.intro,
+    ...effectiveText(src, settings), brand: (brand?.data ?? null) as CustomerGallery["brand"], tabs, cols: settings.cols, intro: settings.intro, motion: settings.motion, speech: settings.speech,
     items: cards.map(({ album_id, label: _internal, photos, ...c }) => ({
       ...c, total: photos.length, photos: photos.slice(0, CARD_PHOTOS), cats: catsOf({ ref: c.ref, album_id }, settings.categories).filter((k) => open.has(k)),
     })),

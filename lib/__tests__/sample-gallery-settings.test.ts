@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { messagesSince } from "@/lib/sample-cards";
-import { SYSTEM_CATS, addToCategory, catsOf, cleanSettings, customerTabs, defaultSettings, effectiveText, pickedRefs, settingsProblem, suggestCategories, visibleTabs, type GalleryCategory } from "@/lib/sample-gallery-settings";
+import { SYSTEM_CATS, addToCategory, catsOf, cleanSettings, customerTabs, defaultSettings, effectiveText, pickedRefs, settingsForAudit, settingsProblem, speechText, suggestCategories, visibleTabs, type GalleryCategory } from "@/lib/sample-gallery-settings";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const own = (n: number, name: string, refs: string[] = [], more: Partial<GalleryCategory> = {}): GalleryCategory => ({ key: `own:${id(n)}`, show: true, name, name_en: null, refs, ...more });
@@ -16,6 +16,13 @@ describe("ตั้งค่าหน้าลูกค้า", () => {
     expect(s.categories.slice(0, 3)).toEqual([{ key: "liked", show: false }, own(1, "กระเป๋า", [A]), { key: "all", show: true }]);
     expect(s.categories.filter((c) => !c.refs).map((c) => c.key).sort()).toEqual([...SYSTEM_CATS].sort());
     expect(cleanSettings(s)).toEqual(s);
+  });
+  it("ฉากเปิด: ค่าแปลก = ขยับจริง · คำว่างตัดทิ้ง · แก้แค่ไทยใช้ทั้งสองภาษา · ลงประวัติ", () => {
+    const s = cleanSettings({ motion: "x", speech: { teach: { th: " ลองดู ", en: "" }, boat: { th: " ", en: null }, bad: { th: "x" }, chant: null } });
+    expect(s.motion).toBe("parts"); expect(s.speech).toEqual({ teach: { th: "ลองดู", en: null } });
+    expect(cleanSettings({ motion: "soft" }).motion).toBe("soft");
+    expect([speechText(s.speech, "teach", true), speechText(s.speech, "boat", false), speechText(undefined, "boat", true)]).toEqual(["ลองดู", "สวัสดีจ้า", "Hello there"]);
+    expect(settingsForAudit(s)).toMatchObject({ motion: "parts", "speech teach": "ลองดู", "speech boat": null });
   });
   it("ก่อนบันทึกต้องมีชื่อและไม่ซ้ำ · หมวดที่ลบแล้วชื่อซ้ำได้", () => {
     expect(settingsProblem({ categories: [own(1, " ")] })).toBe("name");

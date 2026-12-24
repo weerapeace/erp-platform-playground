@@ -3,6 +3,10 @@
 const SCALE = [0, 1, 2, 4, 5, 7, 8, 9, 11, 12];
 const note = (i: number) => 392 * 2 ** (SCALE[i] / 7);
 
+let bell: (() => void) | null = null;
+/** ระฆังวัดเบา ๆ ตอนพระสวด — ดังเฉพาะตอนที่ลูกค้าเปิดเสียงอยู่ */
+export const ringBell = () => bell?.();
+
 export function startAmbience(): () => void {
   const ctx = new AudioContext();
   const out = ctx.createGain();
@@ -23,6 +27,11 @@ export function startAmbience(): () => void {
       o.connect(g).connect(out); o.start(at); o.stop(at + len + 0.05);
     }
   };
+  // ระฆัง: เสียงโลหะก้องยาวหลายความถี่ที่ไม่ลงตัวกัน ตี 2 ครั้ง
+  const ring = bell = () => { for (const at of [0, 3.1]) for (const [mul, v, len] of [[1, 0.09, 5], [2.02, 0.055, 3.6], [2.76, 0.035, 2.4], [5.4, 0.012, 1.1]]) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), s = ctx.currentTime + at; o.frequency.value = 262 * mul;
+    g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(v, s + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, s + len); o.connect(g).connect(out); o.start(s); o.stop(s + len + 0.1);
+  } };
   let i = 4, next = ctx.currentTime + 0.4;
   const timer = setInterval(() => {
     while (next < ctx.currentTime + 0.5) {
@@ -33,5 +42,5 @@ export function startAmbience(): () => void {
       next += roll ? 0.9 : 0.45;
     }
   }, 150);
-  return () => { clearInterval(timer); out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => void ctx.close(), 700); };
+  return () => { if (bell === ring) bell = null; clearInterval(timer); out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => void ctx.close(), 700); };
 }
