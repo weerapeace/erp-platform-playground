@@ -518,6 +518,42 @@ describe("🚶 รันเวย์ลุค (2026-10-21)", () => {
   });
 });
 
+describe("📖 เลื่อนเล่าเรื่อง (scroll-story · 2026-12-24)", () => {
+  type SS = { pace: string; bars: boolean; once: boolean; bgFlow: boolean; skipText: string; endProducts: string[]; scenes: Record<string, unknown>[] };
+  const norm = (b: Record<string, unknown>) => normalizeBlocks([{ id: "ss", type: "scroll-story", ...b }])[0] as unknown as Record<string, unknown> & SS;
+  const msgs = (b: unknown) => validateBlocks([b as Block]).map((x) => x.message).join(" ");
+
+  it("วางใหม่ = 3 ฉาก + เปิดครบ (แถบสตอรี่ · ปุ่มข้าม · เล่นครั้งแรก · สีตามฉาก) · ยังไม่มีรูปสินค้า = เตือน", () => {
+    const b = newBlock("scroll-story", 1) as unknown as SS;
+    expect(b.scenes).toHaveLength(3);
+    expect(b).toMatchObject({ pace: "md", bars: true, once: true, bgFlow: true, skipText: "ข้ามเข้าร้าน" });
+    expect(msgs(b)).toMatch(/ยังไม่ได้ใส่รูปสินค้าที่เดินเรื่อง/);
+    expect(msgs(b)).toMatch(/ฉากจบยังไม่ได้เลือกสินค้า/);
+  });
+  it("ค่ามั่ว = ค่าเริ่ม/บีบเข้าช่วง · สินค้าฉากจบ ≤ 4 · ฉาก ≤ 8 · เก็บภาษาอังกฤษไว้", () => {
+    const b = norm({ pace: "zz", endProducts: ["A", "B", "C", "D", "E"], skipText_en: "Skip", scenes: Array.from({ length: 10 }, () => ({ title: "ก", title_en: "A", heroPos: "up", heroSize: 999, heroTilt: -99, bgColor: "red" })) });
+    expect(b.pace).toBe("md");
+    expect(b.endProducts).toHaveLength(4);
+    expect(b.scenes).toHaveLength(8);
+    expect(b.scenes[0]).toMatchObject({ heroPos: "center", heroSize: 180, heroTilt: -30, bgColor: "", title_en: "A" });
+    expect(b.skipText_en).toBe("Skip");
+  });
+  it("แอนิเมชันรายฉาก: 7 แบบที่เจ้าของเลือก · ค่ามั่ว/ฉากเก่าที่ไม่มีช่องนี้ = สินค้าเดินเรื่อง", () => {
+    const opts = SECTION_SCHEMAS["scroll-story"].children!.fields.find((x) => x.key === "fx")!.options!.map((o) => o.v);
+    expect(opts).toEqual(["hero", "zoom", "curtain", "circle", "stack", "blinds", "blur"]);
+    const b = norm({ scenes: [{ title: "ก", fx: "cube" }, { title: "ข" }, { title: "ค", fx: "curtain" }] });
+    expect(b.scenes.map((x) => x.fx)).toEqual(["hero", "hero", "curtain"]);
+  });
+  it("ฉากตัวเลข: โชว์ช่องตัวเลขแทนหัวข้อ · เลข 0 = เตือน · สรุปมีตัวเลข", () => {
+    const kid = SECTION_SCHEMAS["scroll-story"].children!;
+    const fd = (k: string) => kid.fields.find((x) => x.key === k)!;
+    expect(matchShowIf(fd("value"), { kind: "number" })).toBe(true);
+    expect(matchShowIf(fd("title"), { kind: "number" })).toBe(false);
+    expect(kid.summary({ kind: "number", value: 12840, suffix: "ใบ" })).toBe("12,840 ใบ");
+    expect(msgs(norm({ scenes: [{ kind: "number", value: 0 }, { title: "ก" }] }))).toMatch(/1 ฉากยังไม่ได้ใส่ข้อความหรือตัวเลข/);
+  });
+});
+
 describe("🔁 แกลเลอรี: เปลี่ยนรูปเองทุก x วิ (2026-10-22)", () => {
   const norm = (b: Record<string, unknown>) => normalizeBlocks([{ id: "g", type: "gallery", ...b }])[0] as unknown as Record<string, unknown> & { items: Record<string, unknown>[] };
   const imgs = (n: number) => Array.from({ length: n }, (_, i) => ({ imageKey: `a/${i}.jpg`, alt: `รูป ${i}` }));

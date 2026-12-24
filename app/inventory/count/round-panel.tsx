@@ -18,8 +18,9 @@ import { LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import type { CountLine, CountSession } from "@/app/api/inventory/count/route";
 import type { RoundInfo, RoundResume } from "@/app/api/inventory/count/round/route";
+import { useCountDelete, useCountDeletedEvent } from "./count-delete";
 import {
-  skuTotals, varianceOf, reviewOf, binProgress, nextBin, lastCountedBin, roundReadiness, applyPreview, staleInfo,
+  skuTotals, varianceOf, reviewOf, lineCounted, binProgress, nextBin, lastCountedBin, roundReadiness, applyPreview, staleInfo,
   TYPED_CONFIRM_OVER, TYPED_CONFIRM_WORD, type CountReview, type SkuTotal, type ReviewStatus,
 } from "@/lib/stock-count-round";
 
@@ -140,6 +141,9 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
     } catch (e) { setLoadErr(errText(e)); }
   }, [session.id]);
   useEffect(() => { void load(); }, [load, session.status]);
+  useCountDeletedEvent(session.id, () => void load());   // ลบ/กู้คืนยอดนับ → ผลนับซ้ำของสินค้านั้นเปลี่ยน
+  const del = useCountDelete({ countId: session.id, lines, reload });
+  const askDelete = (pid: string) => del.ask(lines.filter((l) => l.product_id === pid && lineCounted(l)).map((l) => l.id));
 
   const th = info?.round.thresholds ?? { pct: 10, abs: 5 };
   const totals = useMemo(() => skuTotals(lines), [lines]);
@@ -333,6 +337,7 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
                 <th className="px-2 py-2 text-right font-medium">นับ</th>
                 <th className="px-2 py-2 text-right font-medium">ต่าง</th>
                 {tab === "over" && <th className="px-3 py-2 text-left font-medium">เตือน / นับซ้ำ (ไม่บังคับ)</th>}
+                {tab !== "uncounted" && !locked && <th className="w-12 px-2" />}
               </tr></thead>
               <tbody>
                 {rows.slice(0, 500).map((t) => {
@@ -383,6 +388,12 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
                               )}
                             </>);
                           })()}
+                        </td>
+                      )}
+                      {tab !== "uncounted" && !locked && (
+                        <td className="px-2 py-1.5 text-right">
+                          <button type="button" onClick={(e) => { e.stopPropagation(); askDelete(t.product_id); }} title={tx("ลบยอดนับ (ย้อนกลับได้)", "Delete count (can be undone)")} aria-label={tx("ลบยอดนับ", "Delete count")}
+                            className="inline-grid h-9 w-9 place-items-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 sm:h-7 sm:w-7"><Icon name="trash" /></button>
                         </td>
                       )}
                     </tr>
@@ -468,6 +479,7 @@ export function RoundPanel({ session, lines, reload, onGoBin, extraActions, onSt
         </div>
       )}
 
+      {del.dialog}
       <ConfirmDialog open={confirmApply} onClose={() => { if (!busy) setConfirmApply(false); }} onConfirm={() => void apply()} loading={busy}
         title="ยืนยันปิดรอบ ปรับยอดเข้าสต๊อกจริง?"
         message={<div className="space-y-1 text-sm">

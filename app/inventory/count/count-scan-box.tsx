@@ -20,10 +20,16 @@ import type { CountNewItem } from "@/app/api/inventory/count/route";
 
 type Sug = { kind: "sku"; sku: SkuPickerValue } | { kind: "new"; item: CountNewItem };
 
-export function CountScanBox({ onScan, onPickSku, onPickNew, newItems, paused, disabled }: {
+export function CountScanBox({ onScan, onPickSku, onPickNew, onAddNew, onTyped, clearKey = 0, newItems, paused, disabled }: {
   onScan: (code: string) => void;
   onPickSku: (v: SkuPickerValue) => void;
   onPickNew: (n: CountNewItem) => void;
+  /** ไม่เจอ → เพิ่มเป็นสินค้าใหม่ โดยใช้ข้อความที่พิมพ์เป็นรหัส/ชื่อ */
+  onAddNew: (text: string) => void;
+  /** ข้อความที่ค้างในช่อง (ปุ่ม "เพิ่มสินค้าใหม่" ข้างช่องใช้ต่อ) */
+  onTyped?: (text: string) => void;
+  /** เปลี่ยนค่า = ล้างช่อง */
+  clearKey?: number;
   newItems: CountNewItem[];
   paused?: boolean;
   disabled?: boolean;
@@ -92,9 +98,9 @@ export function CountScanBox({ onScan, onPickSku, onPickNew, newItems, paused, d
 
   return (
     <div ref={boxRef} className={disabled ? "pointer-events-none opacity-60" : ""}>
-      <ScanInput compact allowTypedRepeat scanGun paused={paused || disabled} clearSignal={clear}
+      <ScanInput compact allowTypedRepeat scanGun paused={paused || disabled} clearSignal={clear + clearKey}
         placeholder="ยิงบาร์โค้ด หรือพิมพ์ชื่อ / รหัส แล้วกด Enter"
-        onTextChange={setText}
+        onTextChange={(v) => { setText(v); onTyped?.(v); }}
         onScan={(code) => { setOpen(false); setRows([]); onScan(code); }}
         onKeyDownFirst={(e) => {
           if (!open || !sugs.length) return false;
@@ -110,11 +116,14 @@ export function CountScanBox({ onScan, onPickSku, onPickNew, newItems, paused, d
             {!loading && !sugs.length && (
               <div className="px-3 py-3 text-center">
                 <div className="text-sm text-slate-500">{t(`ไม่พบ "${q}"`, `No match for "${q}"`)}</div>
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setOpen(false); setBrowse(true); }}
-                  className="mt-2 inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700">{t("ดูสินค้าทั้งหมด", "Browse all products")}</button>
+                <div className="mt-2 flex flex-wrap justify-center gap-2">
+                  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setOpen(false); onAddNew(q); }}
+                    className="inline-flex min-h-[40px] max-w-full items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"><span className="truncate">{t(`+ เพิ่ม "${q}" เป็นสินค้าใหม่`, `+ Add "${q}" as a new product`)}</span></button>
+                  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setOpen(false); setBrowse(true); }}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">{t("ดูสินค้าทั้งหมด", "Browse all products")}</button>
+                </div>
               </div>
             )}
-            {!loading && !sugs.length && <div className="px-3 pb-2 text-center text-xs text-slate-400">{t("หรือกด Enter เพื่อสแกนรหัสนี้ / กด “เพิ่มสินค้าใหม่”", "Or press Enter to scan this code / tap “New product”")}</div>}
             {sugs.map((s, i) => {
               if (s.kind === "sku") return <SkuPickerRow key={s.sku.id} sku={s.sku} active={i === hi} onClick={() => pick(s)} onMouseEnter={() => setHi(i)} right={null} />;
               const it = s.item;

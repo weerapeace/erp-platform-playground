@@ -123,6 +123,8 @@ function readNavFromUrl(): Partial<Nav> {
 export type WhViewRequest = { zone?: string | null; loc?: string; n: number };
 // ของอยู่ไหน — โหลดตอนเปิดเท่านั้น
 const WarehouseWherePanel = dynamic(() => import("@/components/warehouse-where").then((m) => m.WarehouseWherePanel), { ssr: false });
+/** โหมด Workflow (เส้นทางงานผลิตบนผัง · 2026-12-24) — โหลดตอนกดเข้าโหมดเท่านั้น */
+const FlowView = dynamic(() => import("./flow").then((m) => m.FlowView), { ssr: false, loading: () => <LoadingState /> });
 const WarehouseWhereModal = dynamic(() => import("@/components/warehouse-where").then((m) => m.WarehouseWhereModal), { ssr: false });
 
 export function WarehouseView({ embedded = false, zoneTotals, request }: {
@@ -137,7 +139,16 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nav, setNav] = useState<Nav>({ level: "site", siteId: null, buildingId: null, floorId: null });
-  const [mode, setMode] = useState<"view" | "edit">("view");
+  const [mode, setMode] = useState<"view" | "edit" | "flow">("view");
+  // ออกจากโหมด Workflow ทั้งที่ยังไม่บันทึก = ถามก่อน
+  const flowGuard = useRef<(() => Promise<boolean>) | null>(null);
+  const goMode = async (m: "view" | "edit" | "flow") => {
+    if (m === mode || (mode === "flow" && flowGuard.current && !(await flowGuard.current()))) return;
+    setMode(m); clearSel(); if (m !== "edit") setPickMany(false);
+    const q = new URLSearchParams(window.location.search); if (m === "flow") q.set("mode", "flow"); else q.delete("mode");
+    window.history.replaceState(null, "", `${window.location.pathname}?${q.toString()}`);
+  };
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("mode") === "flow") setMode("flow"); }, []);
   const [sel, setSel] = useState<Sel>(null);
   // ลิงก์ ?loc= ที่หาช่องบนผังไม่เจอ (ช่องถูกลบ/ย้าย) → แจ้งในแผงนับสต๊อก
   const [locMissing, setLocMissing] = useState<string | null>(null);
@@ -3167,7 +3178,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
           <div>
             {!embedded && <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-800 sm:text-2xl"><Icon name="building-warehouse" />คลัง 3D</h1>}
           </div>
-          {data?.canEdit && (
+          {data && (data.canEdit || data.sites.length > 0) && (
             <div className="flex items-center gap-2">
               {mode === "edit" && (
                 <>
@@ -3179,8 +3190,9 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                 </>
               )}
               <div className="inline-flex overflow-hidden rounded-lg border border-slate-200">
-                <button type="button" className={seg(mode === "view")} onClick={() => { setMode("view"); clearSel(); setPickMany(false); }}><Icon name="eye" />ดูของ</button>
-                <button type="button" className={seg(mode === "edit")} onClick={() => { setMode("edit"); clearSel(); }}><Icon name="layout-grid" />จัดผัง</button>
+                <button type="button" className={seg(mode === "view")} onClick={() => void goMode("view")}><Icon name="eye" />{tr("ดูของ", "View")}</button>
+                {data.canEdit && <button type="button" className={seg(mode === "edit")} onClick={() => void goMode("edit")}><Icon name="layout-grid" />{tr("จัดผัง", "Layout")}</button>}
+                <button type="button" className={seg(mode === "flow")} onClick={() => void goMode("flow")}><Icon value="i:route" />Workflow</button>
               </div>
             </div>
           )}
@@ -3191,6 +3203,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
           : data && !data.sites.length ? (
             <EmptyState title="ยังไม่มีผังคลัง" hint={data.canEdit ? "เริ่มจากสาขาหลัก 1 ตึก 1 ชั้น แล้วค่อยเพิ่มตึก/ชั้น/ชั้นวางในโหมดจัดผัง" : "ให้ผู้ที่มีสิทธิ์ปรับสต็อกเป็นคนสร้างผังก่อน"}
               action={data.canEdit ? { label: starting ? "กำลังสร้าง…" : "เริ่มสร้างผังคลัง", onClick: () => void startFirst(), disabled: starting } : undefined} />
+          ) : data && mode === "flow" && site ? (
+            <FlowView tree={data} siteId={site.id} floorId={nav.floorId} onSite={(id) => setNav({ level: "site", siteId: id, buildingId: null, floorId: null })} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} guard={flowGuard} />
           ) : data && tree && site && model ? (
             <>
               {/* ที่อยู่: สาขา › ตึก › ชั้น + กรองโซน */}

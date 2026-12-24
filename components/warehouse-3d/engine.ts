@@ -39,7 +39,7 @@ export type StagePrism = { x: number; y: number; z: number; w: number; d: number
 /** ทรงกระบอก (ม้วนผ้า/ม้วนซิป · ของเต็มชั้น 2026-12-17) — x,y,z = จุดกลาง · axis = แกนยาว · len = ยาว · r = รัศมี
  *  วาดแบบ instancing: ม้วนที่ pick + dragId เดียวกันรวมเป็นก้อนเดียว (ของเยอะไม่หน่วง) · warn = ขอบส้ม (ใกล้หมด) */
 export type StageRoll = { x: number; y: number; z: number; r: number; len: number; axis: "x" | "y" | "z"; color: string; opacity?: number; warn?: boolean; pick?: string; dragId?: string };
-export type StageLabel = { /** id ชิ้นเจ้าของป้าย (ใช้ซ่อนชื่อ) — ตัววาดไม่ใช้ */ own?: string; text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string };
+export type StageLabel = { /** id ชิ้นเจ้าของป้าย (ใช้ซ่อนชื่อ) — ตัววาดไม่ใช้ */ own?: string; text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string; /** กดที่ป้าย = กดที่ชิ้นนั้น (ไม่ส่ง = ป้ายกดไม่โดนเหมือนเดิม) */ pick?: string; dragId?: string };
 export type StageDraggable = { id: string; x: number; y: number; w: number; d: number; z: number;
   /** ชิ้นอื่นที่ต้องลากตามไปด้วย (เช่น กล่องที่ซ้อนอยู่ข้างบน · ชั้นหนังสือ 3D) — ไม่ใส่ = ลากชิ้นเดียว */
   carry?: string[];
@@ -93,9 +93,19 @@ export type StageModel = {
   sceneTint?: "ocean" | null;
   /** โมเดล .glb ที่อัปโหลด (ระหว่างโหลด/โหลดไม่ได้ = เห็นกล่องตัวแทนที่ models.ts วาดไว้) */
   meshes?: StageMesh[];
+  /** เส้นทางบนพื้น (โหมด Workflow · 2026-12-24) — แถบ + ลูกศรบอกทิศ + กล่องวิ่ง (ถ้า run) */
+  paths?: StagePath[];
+  /** คนในผัง (โหมด Workflow รอบ 2) — ภาพแผ่นบางหันเข้ากล้องเสมอ */
+  actors?: StageActor[];
   /** กดค้างลากวน = หมุนทีละกี่องศา (ค่าเริ่ม 90 · ติดล้อ = 15 · กด Shift ระหว่างหมุน = อิสระทีละ 1°) */
   spinStep?: number;
 };
+/** เส้นทาง 1 เส้น (หักมุม/ข้ามความสูงได้) · width = กว้าง (ม.) · run = มีกล่องวิ่งตามเส้น · dim = จาง ไม่มีลูกศร (เส้นไว้เทียบ) */
+export type StagePath = { pts: { x: number; y: number; z: number }[]; color: string; width?: number; run?: boolean; dim?: boolean };
+/** คน 1 คน: x,y,z = จุดที่ยืน · h = ความสูงของภาพ (ม.) · face = ทิศที่หันหน้า (พิกัดผัง)
+ *  art flat = ภาพเดียว (จิบิ 2D · key ใช้จำภาพ) · turn = ภาพถ่ายรอบตัวจากโมเดล 3D (คอลัมน์ = มุมรอบตัว · แถว = มุมก้ม pitches เรเดียน · foot = ตำแหน่งเท้าในภาพ 0-1 จากบน) */
+export type StageActorArt = { kind: "flat"; key: string; load: () => Promise<HTMLCanvasElement> } | { kind: "turn"; url: string; yaws: number; pitches: number[]; foot: number[] };
+export type StageActor = { x: number; y: number; z: number; h: number; face: { x: number; y: number }; art: StageActorArt; pick?: string; dragId?: string };
 export type StageQuality = "low" | "mid" | "high";
 /** โมเดล .glb (คลังโมเดลของแอปจัดร้าน · 2026-12-10) — ยืดให้พอดีกรอบ x,y,z,w,d,h แล้วหมุนตาม rot · โหลดเฉพาะตอนมีชิ้นนี้ในภาพ (ไฟล์ละครั้ง) */
 export type StageMesh = { url: string; x: number; y: number; z: number; w: number; d: number; h: number; rot: number; dragId?: string; /** ลมพัด (ต้นไม้/พืชในคลังโมเดลกลาง) */ wind?: boolean };
@@ -199,6 +209,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const W = (x: number, y: number, z: number) => new THREE.Vector3(x - ox, z, y - oy);
   const groups = new Map<string, Three>();   // dragId → group
   const pickables: Three[] = [];
+  type ActorTex = { mat: Three; aspect: number };
+  const actorTex = new Map<string, { got: ActorTex | null; wait: Promise<ActorTex | null> }>();
+  const actors: { mesh: Three; a: StageActor; frame: string }[] = [];   // ต้องประกาศก่อน size() ครั้งแรก (applyCamera ใช้)
   const labelSprites: Three[] = [];
   const handleSprites: Three[] = [];
   // ผนังเต็ม: ด้านที่หันเข้ากล้อง (กล้องอยู่นอกผนังด้านนั้น) = โปร่ง เห็นข้างใน · มองบน = ทึบทุกด้าน
@@ -228,7 +241,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       persp.position.set(target.x + radius * Math.sin(phi) * Math.cos(theta), target.y + radius * Math.cos(phi), target.z + radius * Math.sin(phi) * Math.sin(theta));
       persp.up.set(0, 1, 0); persp.lookAt(target);
     }
-    updateFades();
+    updateFades(); updateActors();
     // ป้ายตัวหนังสือ: ขนาดคงที่บนจอ (ไม่เล็กลงจนอ่านไม่ออกตอนซูมออก)
     for (const s of labelSprites) { const k = (s.userData.size as number) * Math.max(0.6, radius / 30); s.scale.set(k * s.userData.aspect, k, 1); }
     // จุดจับ: กี่พิกเซลก็เท่าเดิมทุกระดับซูม
@@ -262,7 +275,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
 
   // ── วาดแบบจำลอง ──────────────────────────────────────────────────────────
   // โมเดล .glb ใช้เรขาคณิต/วัสดุร่วมกับตัวที่จำไว้ (sharedModel) → ห้ามทิ้ง ไม่งั้นวาดรอบหน้าพัง
-  const disposeObj = (o: Three) => o.traverse((c: Three) => { if (c.userData?.sharedModel) return; c.geometry?.dispose(); if (c.material) { c.material.map?.dispose(); c.material.dispose(); } });
+  const disposeObj = (o: Three) => o.traverse((c: Three) => { if (c.userData?.sharedModel) return; c.geometry?.dispose(); if (c.material && !c.userData?.keepMat) { c.material.map?.dispose(); c.material.dispose(); } });
   const gltfCache = new Map<string, Promise<{ scene: Three; size: { x: number; y: number; z: number } } | null>>();
   const loadMesh = (url: string) => {
     let p = gltfCache.get(url);
@@ -298,8 +311,59 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     });
   }
   let stopWind: (() => void) | null = null;
+  // ── คน (แผ่นภาพหันเข้ากล้อง) — ภาพ/วัสดุจำไว้ใช้ร่วมกันทุกคนที่หน้าตาเดียวกัน ทิ้งตอนปิดฉากเท่านั้น ──
+  const shade = { geo: new THREE.CircleGeometry(0.2, 20), mat: new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.16, depthWrite: false }) };
+  function actorArt(art: StageActorArt) {
+    const key = art.kind === "flat" ? art.key : art.url;
+    let e = actorTex.get(key);
+    if (!e) {
+      const img: Promise<HTMLCanvasElement | HTMLImageElement> = art.kind === "flat" ? art.load() : new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = art.url; });
+      const made: { got: ActorTex | null; wait: Promise<ActorTex | null> } = { got: null, wait: Promise.resolve(null) };
+      made.wait = img.then((im) => {
+        const tex = new THREE.Texture(im); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4; tex.needsUpdate = true;
+        const k = art.kind === "turn" ? art.pitches.length / art.yaws : 1;
+        made.got = { mat: new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide }), aspect: (im.width / im.height) * k };
+        return made.got;
+      }).catch(() => { actorTex.delete(key); return null; });
+      actorTex.set(key, made); e = made;
+    }
+    return e;
+  }
+  function addActor(a: StageActor, seq: number) {
+    const g = groupFor(a.dragId), sh = new THREE.Mesh(shade.geo, shade.mat);
+    sh.userData.sharedModel = true; sh.rotation.x = -Math.PI / 2; sh.position.copy(W(a.x, a.y, a.z + 0.035)); g.add(sh);
+    const put = (t: ActorTex) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(a.h * t.aspect, a.h), t.mat);
+      mesh.userData.keepMat = true;
+      if (a.pick) { mesh.userData.pick = a.pick; mesh.userData.dragId = a.dragId; pickables.push(mesh); }
+      g.add(mesh); actors.push({ mesh, a, frame: "" });
+    };
+    const e = actorArt(a.art);
+    if (e.got) put(e.got); else void e.wait.then((t) => { if (t && seq === modelSeq) { put(t); updateActors(); render(); } });
+  }
+  /** หันเข้ากล้อง + เลือกภาพตามมุมที่มอง · แผ่นภาพผ่านจุดเท้าพอดี → โต๊ะที่อยู่หน้ากว่าบังได้ถูกต้อง */
+  function updateActors() {
+    if (!actors.length) return;
+    const c = cam(), up = new THREE.Vector3(0, 1, 0).applyQuaternion(c.quaternion);
+    for (const o of actors) {
+      const { a, mesh } = o, p = W(a.x, a.y, a.z); let foot = 0.985;
+      if (a.art.kind === "turn") {
+        const { yaws, pitches } = a.art, dx = top ? 0 : c.position.x - p.x, dz = top ? 1 : c.position.z - p.z, dy = top ? 1e6 : c.position.y - p.y;
+        const pitch = Math.atan2(dy, Math.hypot(dx, dz)), yaw = Math.atan2(-(dx * a.face.y - dz * a.face.x), dx * a.face.x + dz * a.face.y);
+        const col = ((Math.round((yaw / (2 * Math.PI)) * yaws) % yaws) + yaws) % yaws; let row = 0;
+        pitches.forEach((v, i) => { if (Math.abs(v - pitch) < Math.abs(pitches[row] - pitch)) row = i; });
+        foot = a.art.foot[row];
+        const f = `${col}:${row}`;
+        if (f !== o.frame) {
+          o.frame = f; const u0 = col / yaws, u1 = (col + 1) / yaws, v1 = 1 - row / pitches.length, v0 = 1 - (row + 1) / pitches.length, uv = mesh.geometry.attributes.uv;
+          uv.setXY(0, u0, v1); uv.setXY(1, u1, v1); uv.setXY(2, u0, v0); uv.setXY(3, u1, v0); uv.needsUpdate = true;
+        }
+      }
+      mesh.quaternion.copy(c.quaternion); mesh.position.copy(p).addScaledVector(up, (foot - 0.5) * a.h);
+    }
+  }
   function clearGroup(g: Three) { for (const c of [...g.children]) { g.remove(c); disposeObj(c); } }
-  function clear() { stopWind?.(); stopWind = null; clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; clearOverlay(); clearMeasure(); }
+  function clear() { stopRun(); stopWind?.(); stopWind = null; clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; actors.length = 0; clearOverlay(); clearMeasure(); }
   function updateFades() {
     if (!fades.length) return;
     const c = persp.position;
@@ -491,7 +555,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   function addLabel(l: StageLabel) {
     const sp = textSprite(l.text, { color: l.color, bg: l.bg });
     sp.position.copy(W(l.x, l.y, l.z)); sp.userData.size = l.size ?? 0.7;
-    root.add(sp); labelSprites.push(sp);
+    if (l.pick) { sp.userData.pick = l.pick; sp.userData.dragId = l.dragId; pickables.push(sp); }
+    groupFor(l.dragId).add(sp); labelSprites.push(sp);
   }
 
   // ── จุดจับ (ยืด/หด/หมุน) ───────────────────────────────────────────────────
@@ -741,12 +806,60 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     root.add(mesh);
   }
 
+  // ── เส้นทาง (Workflow): แถบบนพื้น + ลูกศร + กล่องวิ่ง ──
+  let runners: { mesh: Three; pts: Three[]; at: number[]; len: number; off: number }[] = [];
+  let runRaf = 0, runLast = 0, runT = 0;
+  const RUN_SPEED = 1.6;   // เมตร/วินาที บนจอ
+  const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function placeRunners() {
+    for (const r of runners) {
+      const d = (runT * RUN_SPEED + r.off) % r.len; let k = 1; while (k < r.at.length - 1 && r.at[k] < d) k++;
+      const a = r.at[k - 1], f = (d - a) / Math.max(1e-6, r.at[k] - a);
+      r.mesh.position.lerpVectors(r.pts[k - 1], r.pts[k], Math.min(1, f)); r.mesh.position.y += 0.22;
+    }
+  }
+  // ~30 ภาพ/วินาที พอลื่นและไม่กินเครื่อง · ไม่มีกล่องวิ่ง = ไม่มีลูปเลย
+  function runTick(t: number) {
+    runRaf = requestAnimationFrame(runTick);
+    if (t - runLast < 32) return;
+    runT += Math.max(0, Math.min(0.1, (t - runLast) / 1000)); runLast = t;
+    placeRunners(); render();
+  }
+  function stopRun() { if (runRaf) cancelAnimationFrame(runRaf); runRaf = 0; runners = []; }
+  function addPath(p: StagePath) {
+    const pts: Three[] = p.pts.map((q) => W(q.x, q.y, q.z + 0.06)), w = p.width ?? 0.16;
+    const mat = () => new THREE.MeshBasicMaterial({ color: new THREE.Color(p.color), transparent: !!p.dim, opacity: p.dim ? 0.45 : 1, toneMapped: false });
+    const at = [0];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], L = a.distanceTo(b) as number; at.push(at[i - 1] + L); if (L < 0.02) continue;
+      const dir = b.clone().sub(a).normalize(), bar = new THREE.Mesh(new THREE.BoxGeometry(L, 0.03, w), mat());
+      bar.position.copy(a).lerp(b, 0.5); bar.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir); root.add(bar);
+      const joint = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, 0.03, 12), mat()); joint.position.copy(b); root.add(joint);
+      if (p.dim || L < 0.7) continue;
+      for (let d = Math.min(L / 2, 1.5); d < L; d += 3) {
+        const c = new THREE.Mesh(new THREE.ConeGeometry(w * 1.3, w * 3, 10), mat());
+        c.position.copy(a).addScaledVector(dir, d); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); root.add(c);
+      }
+    }
+    const len = at[at.length - 1];
+    if (p.run && !calm && len > 0.5) {
+      const n = Math.max(1, Math.min(12, Math.round(len / 6)));
+      for (let i = 0; i < n; i++) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.28, 0.2), new THREE.MeshStandardMaterial({ color: "#D4537E" }));
+        root.add(mesh); runners.push({ mesh, pts, at, len, off: (len / n) * i });
+      }
+    }
+  }
+
   let modelSeq = 0;
   function setModel(m: StageModel) {
     model = m; ox = m.area.w / 2; oy = m.area.d / 2; modelSeq++;
     clear();
     m.plates.forEach(addPlate); m.boxes.forEach(addBox); (m.prisms ?? []).forEach(addPrism); addRolls(m.rolls ?? []); m.labels.forEach(addLabel);
+    (m.paths ?? []).forEach(addPath);
+    if (runners.length) { placeRunners(); runLast = performance.now(); runRaf = requestAnimationFrame(runTick); }
     for (const ms of m.meshes ?? []) addMesh(ms, modelSeq);
+    for (const a of m.actors ?? []) addActor(a, modelSeq);
     for (const dg of m.draggables) {
       if (!dg.ang) continue;
       const g = groupFor(dg.id), th = -dg.ang * Math.PI / 180, c = W(dg.x + dg.w / 2, dg.y + dg.d / 2, 0);
@@ -792,7 +905,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   function hitAt(cx: number, cy: number): Three | null {
     setRay(cx, cy);
     const hits = ray.intersectObjects(pickables, false);
-    return hits[0]?.object ?? null;
+    return (hits.find((h: Three) => h.object.isSprite) ?? hits[0])?.object ?? null;   // ป้ายวาดทับทุกอย่าง → กดโดนก่อน
   }
   function handleAt(cx: number, cy: number): Three | null {
     if (!handleSprites.length) return null;
@@ -1190,6 +1303,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     },
     dispose: () => {
       if (raf) cancelAnimationFrame(raf);
+      for (const e of actorTex.values()) if (e.got) { e.got.mat.map.dispose(); e.got.mat.dispose(); }
+      actorTex.clear(); shade.geo.dispose(); shade.mat.dispose();
       ro?.disconnect();
       if (hoverRaf) cancelAnimationFrame(hoverRaf);
       el.removeEventListener("pointerdown", onDown); el.removeEventListener("pointermove", onMove); el.removeEventListener("pointerleave", onLeave);

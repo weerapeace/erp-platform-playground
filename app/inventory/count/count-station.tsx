@@ -30,7 +30,7 @@ import type { SkuPickerValue } from "@/components/pickers";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
 import type { CountDraft, SkuMaster } from "@/lib/count-item-edit";
 import { fillGaps, type FillPresence } from "@/lib/stock-count-fill-rules";
-import { EMPTY_DRAFT, cloneForNewColor, dataToDraft, draftToData, invalidNumbers, type NpDraft } from "@/lib/count-new-product";
+import { newItemSeed, normCode, EMPTY_DRAFT, cloneForNewColor, dataToDraft, draftToData, invalidNumbers, type NpDraft } from "@/lib/count-new-product";
 import { loadSticky, saveSticky } from "./np-sticky";
 import { binLabel, itemSummary, lineAt, newClientKey, normBin, numOrNull } from "./count-helpers";
 import { getMasters, postEdit, useRoundThresholds } from "./count-edit-api";
@@ -186,21 +186,26 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       if (hit) { if (opts.plusOne) upd(hit.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined })); focusQty(hit.key); return; }
     }
     const d = (item?.data ?? {}) as Record<string, unknown>;
-    const np: NpDraft = item ? dataToDraft(d) : opts.draft ?? { ...EMPTY_DRAFT, ...loadSticky() };
+    const seed = newItemSeed(item ? "" : opts.scannedCode);
+    const np: NpDraft = item ? dataToDraft(d) : { ...(opts.draft ?? { ...EMPTY_DRAFT, ...loadSticky() }), ...(seed.code ? { sku_code: seed.code } : {}) };
     const prev = item && opts.qtyFrom === undefined ? lineAt(lines, { new_item_id: item.id }, loc) : undefined;
     const base = item ? (opts.qtyFrom !== undefined ? opts.qtyFrom : prev ? lineTotal(prev) : null) : null;
     if (!opts.extra && prev) opts = { ...opts, extra: lineExtra(prev) };
     const qty = opts.blankQty ? "" : opts.plusOne ? String(Number(base ?? 0) + 1) : base == null ? "" : String(base);
     const key = `p${++pSeq}-${Date.now()}`;
     setPending((ps) => [...ps, {
-      key, kind: "new", item, scannedCode: opts.scannedCode ?? (d.scanned_code ? String(d.scanned_code) : undefined),
+      key, kind: "new", item, scannedCode: (item ? opts.scannedCode : seed.code || undefined) ?? (d.scanned_code ? String(d.scanned_code) : undefined),
       code: item?.temp_code ?? "สินค้าใหม่", name: item?.name ?? "", image: item?.images?.[0]?.key ? img(item.images[0].key) : null,
       qty, damaged: opts.extra?.damaged ?? "", sample: opts.extra?.sample ?? "", extraOpen: !!(opts.extra?.damaged || opts.extra?.sample), open: true,
-      np, npOrig: item ? np : EMPTY_DRAFT, npName: item?.name ?? "", npImages: item?.images ?? [], npUploading: 0,
+      np, npOrig: item ? np : EMPTY_DRAFT, npName: item?.name ?? seed.name, npImages: item?.images ?? [], npUploading: 0,
     }]);
     // เจอของไม่มีในระบบ = ใส่ชื่อชั่วคราว + จำนวน แล้วนับต่อ (ไม่เปิดฟอร์มใหญ่ · กรอกละเอียด/รูป ทีหลังได้)
     if (item) focusQty(key);
   };
+
+  // สินค้าใหม่ที่ตั้งรหัสนี้ไว้แล้ว: กำลังนับอยู่ · บันทึกในรอบแล้ว
+  const pendingNewOf = (raw: string) => { const c = newItemSeed(raw).code; return c ? pending.find((p) => p.kind === "new" && normCode(p.np?.sku_code) === c) : undefined; };
+  const newItemOf = (raw: string) => { const c = newItemSeed(raw).code; return c ? newItems.find((n) => n.status === "pending" && normCode(((n.data ?? {}) as { sku_code?: string | null }).sku_code) === c) : undefined; };
 
   // ── สแกน: เจอ = เข้ากำลังนับ (+1) · ไม่เจอ = แจ้ง + ปุ่มเพิ่มเป็นสินค้าใหม่ ──
   const [notFound, setNotFound] = useState<string | null>(null);
@@ -272,7 +277,9 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     const mine = pending.find((p) => p.kind === "sku" && (p.code.toUpperCase() === up || (p.barcode ?? "").toUpperCase() === up));
     const tl = (k: "scan_ok" | "scan_miss") => trialLog(session.id, session.is_trial, k, { code, loc });   // โหมดทดลอง: สแกนติด/ไม่ติด
     if (mine) { tl("scan_ok"); feedback(true); upd(mine.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined })); focusQty(mine.key); return; }
-    const ni = newItems.find((n) => n.temp_code.toUpperCase() === up);
+    const mineNew = pendingNewOf(code);   // สินค้าใหม่ที่ใช้รหัสนี้อยู่แล้ว = +1 ไม่ขึ้น "ไม่พบ" ซ้ำ
+    if (mineNew) { tl("scan_ok"); feedback(true); upd(mineNew.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined })); focusQty(mineNew.key); return; }
+    const ni = newItems.find((n) => n.temp_code.toUpperCase() === up) ?? newItemOf(code);
     if (ni) { tl("scan_ok"); feedback(true); addNew(ni, { plusOne: true }); return; }
     try {
       // หารหัสตรงตัว (รหัส SKU หรือบาร์โค้ด · ไม่สนตัวพิมพ์)
@@ -285,6 +292,37 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       const k = hit.image_key ?? hit.cover_image_r2_key;
       addSku({ id: hit.id, code: hit.code, name: String(hit.name ?? hit.name_th ?? hit.code), image: k ? img(k) : skuImageOf(hit.code), barcode: hit.barcode }, { plusOne: true });
     } catch { feedback(false); toast.error("ค้นรหัสไม่สำเร็จ — ลองอีกครั้ง"); }
+  };
+  // ── เพิ่มสินค้าใหม่จากข้อความที่พิมพ์/สแกนค้างไว้: ใส่เป็นรหัส (หรือชื่อ) ให้เลย · รหัสมีอยู่แล้ว = ใช้ตัวเดิม ไม่สร้างซ้ำ ──
+  const [typed, setTyped] = useState("");
+  const [scanClear, setScanClear] = useState(0);
+  const addingRef = useRef(false);
+  const addTyped = async (raw: string) => {
+    if (locked || addingRef.current) return;
+    if (!binReady) { toast.warning(t("เลือกช่องเก็บจากคลัง 3D ก่อน", "Pick a bin from the 3D layout first")); return; }
+    const text = raw.trim();
+    const { code } = newItemSeed(text);
+    const finish = () => { setNotFound(null); setTyped(""); setScanClear((n) => n + 1); };
+    if (code) {
+      const p = pendingNewOf(code), ni = newItemOf(code);
+      if (p) { finish(); focusQty(p.key); toast.info(t(`${code} อยู่ในรายการที่กำลังนับแล้ว`, `${code} is already in the list`)); return; }
+      if (ni) { finish(); addNew(ni); toast.info(t(`${code} เพิ่มเป็นสินค้าใหม่ไว้แล้ว — ใช้ตัวเดิม`, `${code} was already added as a new product — using it`)); return; }
+      addingRef.current = true;
+      try {
+        const res = await apiFetch("/api/pickers/skus", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codes: [text, code] }) });
+        const j = await res.json();
+        if (!res.ok || j.error) throw new Error();
+        const hit = ((j.data ?? []) as { id: string; code: string; name?: string | null; name_th?: string | null; barcode?: string | null; image_key?: string | null; cover_image_r2_key?: string | null }[])
+          .find((r) => normCode(r.code) === code || normCode(r.barcode) === code);
+        if (hit) {
+          const k = hit.image_key ?? hit.cover_image_r2_key;
+          finish(); addSku({ id: hit.id, code: hit.code, name: String(hit.name ?? hit.name_th ?? hit.code), image: k ? img(k) : skuImageOf(hit.code), barcode: hit.barcode });
+          toast.info(t(`มีรหัส ${hit.code} ในระบบแล้ว — ใช้สินค้าเดิมให้`, `${hit.code} already exists — using that product`)); return;
+        }
+      } catch { toast.error(t("เช็กรหัสซ้ำไม่สำเร็จ ลองอีกครั้ง", "Couldn't check for a duplicate code. Try again.")); return; }
+      finally { addingRef.current = false; }
+    }
+    finish(); addNew(null, { scannedCode: text || undefined });
   };
   const pickSku = (v: SkuPickerValue) => {
     if (!binReady) { toast.warning("เลือกช่องเก็บจากคลัง 3D ก่อน"); return; }
@@ -500,17 +538,17 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
           <span className="text-xs font-medium text-slate-600">{t("สแกนบาร์โค้ด หรือค้นหา SKU", "Scan a barcode or search SKU")} <span className="font-normal text-slate-400">{t("(สแกนตัวเดิมซ้ำ = +1 · สแกนป้ายช่อง = เปลี่ยนช่อง)", "(same code again = +1 · bin label = switch bin)")}</span></span>
           <div className="mt-1 flex items-start gap-2">
             <div className="min-w-0 flex-1">
-              <CountScanBox onScan={(c) => void onScan(c)} onPickSku={pickSku} onPickNew={(n) => addNew(n)} newItems={newItems} paused={!!switchTo} disabled={locked} />
+              <CountScanBox onScan={(c) => void onScan(c)} onPickSku={pickSku} onPickNew={(n) => addNew(n)} onAddNew={(s) => void addTyped(s)} onTyped={setTyped} clearKey={scanClear} newItems={newItems} paused={!!switchTo} disabled={locked} />
             </div>
-            <button type="button" disabled={locked} onClick={() => { if (!binReady) { toast.warning("เลือกช่องเก็บจากคลัง 3D ก่อน"); return; } addNew(null, { scannedCode: notFound ?? undefined }); setNotFound(null); }}
+            <button type="button" disabled={locked} onClick={() => void addTyped(typed.trim() || notFound || "")} title={t("ใช้รหัสที่พิมพ์/สแกนค้างไว้เป็นรหัสสินค้าใหม่ให้เลย", "Uses the typed or scanned code for the new product")}
               className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-              <Icon name="plus" /><span className="hidden sm:inline">เพิ่มสินค้าใหม่</span>
+              <Icon name="plus" /><span className="hidden sm:inline">{t("เพิ่มสินค้าใหม่", "New product")}</span>
             </button>
           </div>
           {notFound && (
             <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-              <span>ไม่พบรหัส <b className="font-mono">{notFound}</b> — ตรวจรหัสอีกครั้ง</span>
-              <button type="button" onClick={() => { addNew(null, { scannedCode: notFound }); setNotFound(null); }} className="rounded-md border border-red-300 bg-white px-2 py-0.5 text-xs hover:bg-red-100">เพิ่มเป็นสินค้าใหม่</button>
+              <span>{t("ไม่พบรหัส", "Code not found:")} <b className="font-mono">{notFound}</b></span>
+              <button type="button" onClick={() => void addTyped(notFound)} className="min-h-[36px] rounded-md border border-red-300 bg-white px-3 py-0.5 text-xs font-medium hover:bg-red-100">{t("เพิ่มเป็นสินค้าใหม่ด้วยรหัสนี้", "Add as new product with this code")}</button>
             </div>
           )}
           {(recent.length > 0 || lastNp) && (

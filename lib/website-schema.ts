@@ -3084,6 +3084,110 @@ export const SECTION_SCHEMAS: Record<string, SectionSchema> = {
     },
   },
 
+  // 📖 เลื่อนเล่าเรื่อง (2026-12-24 · อ้างอิง bareminimum.co.th · เจ้าของเลือกแบบ A "กระเป๋าเดินเรื่อง") — เว็บร้าน: src/components/home/ScrollStory.tsx
+  //   เวทีเต็มจอค้างไว้ การเลื่อน = เล่นเรื่อง · รูปสินค้าใบเดียวขยับ/ขยายไปทุกฉาก แล้วลงไปเป็นสินค้าใบแรกของฉากจบ · docs/website-scroll-story.md
+  "scroll-story": {
+    type: "scroll-story",
+    meta: { label: "เลื่อนเล่าเรื่อง (หน้าเปิดเว็บ)", icon: "📖", hint: "จอค้างไว้ เลื่อนลง = เล่นเรื่องทีละฉาก · สินค้าใบเดียวเดินเรื่องแล้วลงไปเป็นสินค้าใบแรก", group: "พื้นฐาน" },
+    fields: [
+      image("heroImage", "รูปสินค้าที่เดินเรื่อง (PNG พื้นใส)", { required: true, requiredMessage: "ยังไม่ได้ใส่รูปสินค้าที่เดินเรื่อง", hint: "ใบเดียวอยู่ทุกฉาก · PNG พื้นใส จัตุรัส กว้าง 1200px+ จะสวยที่สุด" }),
+      text("heroAlt", "คำบรรยายรูปสินค้า (Alt)", { group: "media", default: "", max: 200, hint: "มีผลกับ SEO" }),
+      text("startHint", "คำชวนเลื่อน (ฉากแรก)", { default: "เลื่อนลงเพื่อเริ่มเรื่อง", max: 60, hint: "ว่าง = ไม่มี" }),
+      text("endTitle", "ฉากจบ: หัวข้อ", { default: "เลือกใบที่ใช่", max: 80 }),
+      f("endProducts", "ฉากจบ: สินค้า", "products", { group: "products", max: 4, wide: true, hint: "สูงสุด 4 ชิ้น · สินค้าเดินเรื่องจะลงไปอยู่ที่ชิ้นแรก จึงควรเลือกรุ่นเดียวกับรูปเป็นชิ้นแรก" }),
+      f("showPrice", "ฉากจบ: โชว์ราคา", "toggle", { group: "products", default: true }),
+      link("endLink", "ฉากจบ: ปุ่ม", "ดูสินค้าทั้งหมด", "/shop"),
+      f("pace", "ความยาวเรื่อง", "select", {
+        group: "layout",
+        default: "md",
+        display: "seg",
+        options: [
+          { v: "sm", l: "สั้น" },
+          { v: "md", l: "ปกติ" },
+          { v: "lg", l: "ยาว" },
+        ],
+        hint: "ต้องเลื่อนมากแค่ไหนต่อ 1 ฉาก",
+      }),
+      f("bars", "แถบสตอรี่ด้านบน (แบบ IG)", "toggle", { group: "layout", default: true, hint: "บอกว่าเรื่องเหลืออีกกี่ฉาก" }),
+      text("skipText", "ปุ่มข้ามเข้าร้าน", { default: "ข้ามเข้าร้าน", max: 40, hint: "ว่าง = ไม่มีปุ่ม" }),
+      f("once", "เล่นเต็มเฉพาะครั้งแรก", "toggle", { group: "layout", default: true, hint: "ลูกค้าที่ดูจบแล้ว ครั้งต่อไปเห็นฉากจบทันที มีปุ่มดูเรื่องอีกครั้ง · เปลี่ยนรูปสินค้าหรือเพิ่ม/ลบฉาก = เล่นใหม่ให้ทุกคน" }),
+      f("bgFlow", "สีพื้นเปลี่ยนตามฉาก", "toggle", { group: "media", default: true }),
+      f("bgColor", "สีพื้นหลัก", "color", { group: "media", default: "#f3ede4", hint: "ใช้กับฉากจบ และฉากที่ไม่ได้ตั้งสีเอง" }),
+    ],
+    children: {
+      key: "scenes",
+      label: "ฉาก",
+      itemLabel: "ฉาก",
+      icon: "🎬",
+      min: 1,
+      max: 8,
+      fields: [
+        f("kind", "ฉากนี้เป็น", "select", {
+          default: "text",
+          display: "seg",
+          options: [
+            { v: "text", l: "ข้อความ" },
+            { v: "number", l: "ตัวเลขวิ่ง" },
+          ],
+        }),
+        text("eyebrow", "คำโปรยเล็กด้านบน", { default: "", max: 60 }),
+        text("title", "หัวข้อ", { default: "", max: 80, showIf: { key: "kind", eq: "text" } }),
+        f("value", "ตัวเลข", "number", { default: 0, min: 0, numMax: 999999999, showIf: { key: "kind", eq: "number" }, hint: "ใส่ตัวเลขจริงของร้าน ระบบไม่ได้ดึงให้เอง" }),
+        text("suffix", "คำต่อท้ายตัวเลข", { default: "", max: 20, placeholder: "เช่น ใบ / +", showIf: { key: "kind", eq: "number" } }),
+        area("desc", "คำอธิบายสั้น", { default: "", max: 200 }),
+        f("fx", "เปลี่ยนไปฉากถัดไปแบบ", "select", {
+          group: "layout",
+          default: "hero",
+          options: [
+            { v: "hero", l: "สินค้าเดินเรื่อง" },
+            { v: "zoom", l: "ซูมทะลุสินค้า" },
+            { v: "curtain", l: "ม่านเปิด" },
+            { v: "circle", l: "วงกลมขยาย" },
+            { v: "stack", l: "การ์ดซ้อน" },
+            { v: "blinds", l: "บานเกล็ด" },
+            { v: "blur", l: "เบลอละลาย" },
+          ],
+          hint: "ตั้งต่างกันได้ทุกฉาก · ฉากสุดท้ายใช้สินค้าเดินเรื่องเสมอ (ลงไปที่สินค้าชิ้นแรก)",
+        }),
+        f("heroPos", "สินค้าอยู่ตรงไหน", "select", {
+          group: "layout",
+          default: "center",
+          display: "seg",
+          options: [
+            { v: "center", l: "กลาง" },
+            { v: "right", l: "ขวา" },
+            { v: "left", l: "ซ้าย" },
+            { v: "hide", l: "ซ่อน" },
+          ],
+          hint: "ข้อความย้ายไปฝั่งตรงข้ามให้เอง · มือถือ: ซ้าย/ขวา = สินค้าบน ข้อความล่าง",
+        }),
+        f("heroSize", "ขนาดสินค้า ฉากนี้ (%)", "range", { group: "layout", default: 100, min: 40, numMax: 180, step: 5 }),
+        f("heroTilt", "เอียงสินค้า ฉากนี้ (องศา)", "range", { group: "layout", default: 0, min: -30, numMax: 30, step: 1 }),
+        f("bgColor", "สีพื้นฉากนี้", "color", { group: "media", default: "", hint: "ว่าง = สีพื้นหลัก · พื้นเข้ม ตัวหนังสือเปลี่ยนเป็นสีอ่อนเอง" }),
+        image("imageKey", "รูปพื้นหลังเต็มจอ (ไม่บังคับ)", { hint: "แนวนอน กว้าง 2000px+" }),
+        image("mobileImageKey", "รูปพื้นหลัง (มือถือ)", { hint: "ไม่ใส่ = ใช้รูปเดียวกับคอม · ใส่ไว้ = มือถือโชว์รูปนี้แทนคลิป (ประหยัดเน็ตลูกค้า)" }),
+        f("videoFile", "🎬 คลิปพื้นหลัง (แทนรูป)", "videoFile", { group: "media", default: null, wide: true, hint: "เล่นวนเงียบ ๆ เฉพาะตอนถึงฉากนี้ · แนะนำ MP4 สั้น 6–15 วินาที ยิ่งไฟล์เล็กเว็บยิ่งไว" }),
+        f("overlay", "ความทึบสีทับรูป (%)", "range", { group: "media", default: 35, min: 0, numMax: 80, step: 5 }),
+      ],
+      summary: (it) => (it.kind === "number" ? `${Number(it.value || 0).toLocaleString("en-US")} ${s(it.suffix)}`.trim() : s(it.title)) || "ฉาก",
+      starter: () => [
+        { title: "ทุกใบมีเรื่องเล่า", heroSize: 75, heroTilt: -6 },
+        { title: "หนังแท้ เย็บทีละใบ", desc: "ตะเข็บแน่น อะไหล่เนี้ยบ ยิ่งใช้ยิ่งสวย", heroPos: "right", heroSize: 115, heroTilt: 5, bgColor: "#2b1d17", fx: "zoom" },
+        { title: "พร้อมไปกับคุณทุกวัน", heroPos: "left", heroSize: 110, heroTilt: -4, bgColor: "#dec4a8" },
+      ],
+    },
+    summary: (b) => `${count(arr(b.scenes).length, "ฉาก")} · สินค้าเดินเรื่อง${Array.isArray(b.endProducts) && b.endProducts.length ? ` · 🛍 ${b.endProducts.length}` : ""}`,
+    validate: (b, label) => {
+      const out: Omit<ValidationIssue, "blockId">[] = [];
+      const scenes = arr(b.scenes).filter((x) => x.enabled !== false);
+      if (scenes.length < 2) out.push({ level: "warning", message: `${label}: ควรมีอย่างน้อย 2 ฉาก เรื่องจะได้เดิน` });
+      const empty = scenes.filter((x) => (x.kind === "number" ? !(Number(x.value) > 0) : !s(x.title) && !s(x.desc))).length;
+      if (empty) out.push({ level: "warning", message: `${label}: ${empty} ฉากยังไม่ได้ใส่ข้อความหรือตัวเลข` });
+      if (!(Array.isArray(b.endProducts) && b.endProducts.length)) out.push({ level: "warning", message: `${label}: ฉากจบยังไม่ได้เลือกสินค้า (ลูกค้าจะเห็นแค่หัวข้อกับปุ่ม)` });
+      return out;
+    },
+  },
+
   // 🎞️ การ์ดบนฉาก (2026-10-22) — เว็บร้าน: src/components/home/SceneBody.tsx · กฎเลือกสินค้าของแท็บ lib/website-scene (มิเรอร์)
   //   รูปการ์ด = PNG ของรุ่น (ไม่มี = ไม่โชว์ · เจ้าของขอไม่ตัดพื้นเอง) · แผงใส่ PNG รายสินค้า = components/website-scene-png-board (ตัวจัดหน้า)
   //   พื้นหลังเต็มจอ (รูป/วิดีโอ) + แถวการ์ดสินค้ากระจกเลื่อนข้าง · แท็บด้านบน (สูงสุด 3) แต่ละแท็บมีสินค้า + ฉากของตัวเอง

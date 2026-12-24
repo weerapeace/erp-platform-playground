@@ -108,6 +108,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   wh_floor_item:                 E("stock", "ผังคลัง 3D · วัตถุ (ตู้/โต๊ะ/ชั้นเลื่อน ฯลฯ)", () => "/inventory/layout"),
   wh_rack_template:              E("stock", "ผังคลัง 3D · เทมเพลตชั้นวาง", () => "/inventory/layout"),
   wh_floor_version:              E("stock", "ผังคลัง 3D · ประวัติผังชั้น", () => "/inventory/layout"),
+  wh_flow:                       E("stock", "ผังคลัง 3D · Workflow ตัดเย็บ", () => "/inventory/layout?mode=flow"),
   wh_zone_color:                 E("stock", "ผังคลัง 3D · สีโซนสต็อก", () => "/inventory/layout"),
   creative_task:                 E("creative", "งาน", (id) => `/tasks?task=${id}`),
   creative_line_ref:             E("creative", "รูป Ref จากไลน์", () => "/tasks?workflow=lineinbox"),

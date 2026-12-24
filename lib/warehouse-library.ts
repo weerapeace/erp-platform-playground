@@ -34,6 +34,7 @@ export const LIB_CATS: LibCat[] = [
   { key: "shelf", mode: "obj", th: "ชั้นวาง", en: "Shelving", icon: "layout-list" },
   { key: "cabinet", mode: "obj", th: "ตู้", en: "Cabinets", icon: "archive" },
   { key: "desk", mode: "obj", th: "โต๊ะ", en: "Desks", icon: "table" },
+  { key: "machine", mode: "obj", th: "เครื่องจักร", en: "Machines", icon: "needle-thread" },
   { key: "chair", mode: "obj", th: "เก้าอี้", en: "Chairs", icon: "armchair" },
   { key: "it", mode: "obj", th: "คอมพิวเตอร์·ไอที", en: "Computers · IT", icon: "device-desktop" },
   { key: "print", mode: "obj", th: "เครื่องพิมพ์·เอกสาร", en: "Printers · paper", icon: "printer" },

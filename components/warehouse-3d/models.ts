@@ -12,7 +12,7 @@ import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, Stag
 import { drawFillSlot } from "./models-fill";
 import { fillAt } from "@/lib/warehouse-fill";
 import { drawShopShape, shopShape } from "./models-extra";
-import { drawCatShape } from "./models-catalog";
+import { drawCatShape, roundOf, type Round } from "./models-catalog";
 import { drawBinItem } from "./models-bins";
 import { drawHookRack } from "./models-hooks";
 import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
@@ -940,11 +940,12 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
   const c = itemColor(it), H = it.height, z0 = lampElev(it);   // โคม = ความสูงติดตั้ง (ซ่อมค่าเสียให้ด้วย) · ชิ้นอื่น = elev เดิม
   const { w: W0, d: D0 } = itemBaseSize(it);
   const op = 1;
-  const add = (lx: number, ly: number, lz: number, lw: number, ld: number, lh: number, color: string, extra: Partial<StageBox> = {}) => {
+  const add = (lx: number, ly: number, lz: number, lw: number, ld: number, lh: number, color: string, { round, ...extra }: Partial<StageBox> & { round?: Round } = {}) => {
     let x = lx, y = ly, w = lw, d = ld;
     if (it.rot === 1) { x = D0 - (ly + ld); y = lx; w = ld; d = lw; }
     else if (it.rot === 2) { x = W0 - (lx + lw); y = D0 - (ly + ld); }
     else if (it.rot === 3) { x = ly; y = W0 - (lx + lw); w = ld; d = lw; }
+    if (round) { ROLLS.push({ ...roundOf({ x: it.pos_x + x, y: it.pos_y + y, z: z0 + lz, w, d, h: lh }, round, it.rot % 2 === 1), color, pick, dragId }); return; }
     out.push({ x: it.pos_x + x, y: it.pos_y + y, z: z0 + lz, w: Math.max(w, 0.005), d: Math.max(d, 0.005), h: Math.max(lh, 0.005), color, opacity: op, edges: false, pick, dragId, ...extra });
   };
   const legs = (top: number, inset = 0.03, s = 0.05) => { for (const [lx, ly] of [[inset, inset], [W0 - inset - s, inset], [inset, D0 - inset - s], [W0 - inset - s, D0 - inset - s]]) add(lx, ly, 0, s, s, top, METAL); };

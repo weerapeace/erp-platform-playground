@@ -30,7 +30,7 @@ export type CountTableRow = {
   labelReady: boolean; productId: string | null;
 };
 
-const iconBtn = "grid h-7 w-7 place-items-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-700 disabled:opacity-40";
+const iconBtn = "grid h-9 w-9 shrink-0 place-items-center sm:h-7 sm:w-7 rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-700 disabled:opacity-40";
 
 export function countColumns(o: {
   mode: "saved" | "fill";
@@ -40,6 +40,8 @@ export function countColumns(o: {
   onEdit: (r: CountTableRow) => void;
   onRecount?: (r: CountTableRow) => void;
   onFix?: (r: CountTableRow) => void;
+  /** ลบยอดนับ (ถามก่อน · ย้อนได้) */
+  onDelete?: (r: CountTableRow) => void;
 }): MiniColumn<CountTableRow>[] {
   const cols: MiniColumn<CountTableRow>[] = [
     { key: "img", header: "", label: "รูป", width: "2.75rem", locked: true, noExport: true,
@@ -102,7 +104,7 @@ export function countColumns(o: {
         </div>
       ) });
   }
-  cols.push({ key: "act", header: "", label: "ปุ่ม", width: o.mode === "fill" ? "6.5rem" : "6rem", locked: true, align: "right", noExport: true,
+  cols.push({ key: "act", header: "", label: "ปุ่ม", width: o.mode === "fill" ? "6.5rem" : "9.5rem", locked: true, align: "right", noExport: true,
     cell: (r) => (
       <div className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
         {o.mode === "fill" && o.onFix && !o.locked && (
@@ -113,6 +115,9 @@ export function countColumns(o: {
         )}
         <button type="button" onClick={() => o.onPrint(r)} title={r.labelReady ? tr("พิมพ์ฉลาก (จำนวนดวงตามตัวเลือกด้านบน · แก้ได้บนหน้าพิมพ์)", "Print label (count per the option above · editable on the print page)") : tr("พิมพ์ป้ายรหัสชั่วคราว (ยังไม่มี SKU จริง)", "Print temp-code label (no real SKU yet)")} aria-label={tr("พิมพ์ฉลาก", "Print label")} className={iconBtn}><Icon name="printer" /></button>
         {o.mode === "saved" && <button type="button" onClick={() => o.onEdit(r)} title={o.locked ? "ดู" : "แก้ไข"} aria-label={o.locked ? "ดู" : "แก้ไข"} className={iconBtn}><Icon name={o.locked ? "eye" : "pencil"} /></button>}
+        {o.mode === "saved" && o.onDelete && !o.locked && (
+          <button type="button" onClick={() => o.onDelete?.(r)} title={tr("ลบยอดนับ (ย้อนกลับได้)", "Delete count (can be undone)")} aria-label={tr("ลบยอดนับ", "Delete count")} className={`${iconBtn} hover:!text-red-600`}><Icon name="trash" /></button>
+        )}
       </div>
     ) });
   return cols;

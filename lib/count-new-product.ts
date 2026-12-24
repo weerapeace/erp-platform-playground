@@ -74,6 +74,13 @@ export function normCode(raw: string | null | undefined): string {
   return String(raw ?? "").trim().toUpperCase().replace(/\s+/g, "");
 }
 
+/** ข้อความที่พิมพ์/สแกนไว้ในหน้านับ → ตั้งต้นสินค้าใหม่: มีอักษรไทย หรือเป็นคำเว้นวรรคไม่มีตัวเลข = ชื่อ · นอกนั้น = รหัส SKU */
+export function newItemSeed(raw: string | null | undefined): { code: string; name: string } {
+  const s = String(raw ?? "").trim();
+  if (/[\u0E00-\u0E7F]/.test(s) || (/\s/.test(s) && !/\d/.test(s))) return { code: "", name: s };
+  return { code: normCode(s), name: "" };
+}
+
 /** แปลงตัวเลขที่พิมพ์ (ว่าง = null · มีคอมมา = ตัดออก · ไม่ใช่ตัวเลข = NaN) */
 export function num(s: string | number | null | undefined): number | null {
   if (s == null) return null;

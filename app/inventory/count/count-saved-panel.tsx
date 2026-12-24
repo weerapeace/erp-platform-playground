@@ -29,6 +29,7 @@ import { FILL_FIELDS, FILL_FIELD_LABEL, FILL_LEVEL_LABEL, fillGaps, type FillLev
 import { savedRows } from "./count-helpers";
 import { getEditBundle, recountSku, useRoundThresholds, type EditBundle } from "./count-edit-api";
 import { countColumns, type CountTableRow } from "./count-table-cols";
+import { DeletedCounts, useCountDelete, useDeletedCounts } from "./count-delete";
 import { loadFillRules, useFillRules } from "./count-info-strip";
 import type { EditorTarget } from "./count-item-editor";
 import type { SyncItem } from "./count-master-sync";
@@ -64,7 +65,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   const [recount, setRecount] = useState<CountTableRow | null>(null);
   const [bundle, setBundle] = useState<EditBundle>(EMPTY);
   const [bundleErr, setBundleErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<"saved" | "fill">("saved");
+  const [tab, setTab] = useState<"saved" | "fill" | "deleted">("saved");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [lineTags, setLineTags] = useState<Record<string, string[]>>({});
@@ -82,6 +83,9 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   const linesSig = useMemo(() => lines.map((l) => `${l.id}:${l.counted_qty}:${l.location_code}`).join("|"), [lines]);
   useEffect(() => { void loadBundle(); }, [loadBundle, linesSig]);
   const reloadAll = useCallback(async () => { await reload(); await loadBundle(); }, [reload, loadBundle]);
+
+  const del = useCountDelete({ countId: session.id, lines, reload: reloadAll });
+  const deleted = useDeletedCounts(session.id);
 
   const masters = useMemo(() => new Map(bundle.masters.map((m) => [m.id, m])), [bundle.masters]);
   const drafts = useMemo(() => new Map(bundle.drafts.map((d) => [d.product_id, d])), [bundle.drafts]);
@@ -197,11 +201,11 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
     if (!r0.opened) { toast.info(t("ไม่มีรายการที่พิมพ์ฉลากได้", "Nothing printable")); return; }
     if (r0.skipped) toast.info(t(`ข้าม ${r0.skipped} รายการที่ยังไม่มีรหัส`, `Skipped ${r0.skipped} item(s) without a code`));
   };
-  const allRows = tab === "saved" ? savedAll : fillTable;
+  const allRows = tab === "saved" ? savedAll : tab === "fill" ? fillTable : [];
 
   // ── เลือกหลายรายการ (ติ๊กในตาราง) ──
   useEffect(() => { setSelected(new Set()); }, [tab]);
-  const selRows = useMemo(() => (tab === "saved" ? savedTable : fillTable).filter((r) => selected.has(r.id)), [tab, savedTable, fillTable, selected]);
+  const selRows = useMemo(() => (tab === "saved" ? savedTable : tab === "fill" ? fillTable : []).filter((r) => selected.has(r.id)), [tab, savedTable, fillTable, selected]);
   const selItemKeys = useMemo(() => [...new Set(selRows.map((r) => r.itemKey))], [selRows]);
   const picks: ParentPick[] = useMemo(() => selItemKeys.map((k): ParentPick | null => {
     if (k.startsWith("sku:")) {
@@ -219,6 +223,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
 
   const colOpts = { canCost, locked, onPrint: (r: CountTableRow) => printRows([r]), onEdit: (r: CountTableRow) => openEditor(r),
     onRecount: (r: CountTableRow) => setRecount(r),
+    onDelete: (r: CountTableRow) => del.ask([r.id]),
     onFix: (r: CountTableRow) => openEditor(r, FOCUS[r.gaps.required[0] ?? r.gaps.recommended[0] ?? ""]) };
   const savedCols = useColumnPrefs("stock_count_saved_cols", useMemo(() => countColumns({ mode: "saved", ...colOpts }), [canCost, locked, savedTable])); // eslint-disable-line react-hooks/exhaustive-deps
   const fillCols = useColumnPrefs("stock_count_fill_cols", useMemo(() => countColumns({ mode: "fill", ...colOpts }), [canCost, locked, fillTable])); // eslint-disable-line react-hooks/exhaustive-deps
@@ -233,6 +238,9 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
         <button type="button" onClick={() => setTab("fill")} className={tabCls(tab === "fill")}>
           ต้องเติม {fillTable.length > 0 && <span className={`ml-1 rounded-full px-1.5 text-[11px] ${fillRequired ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>{fillTable.length}</span>}
         </button>
+        {(tab === "deleted" || !!deleted.items?.length) && (
+          <button type="button" onClick={() => setTab("deleted")} className={tabCls(tab === "deleted")}>{t("ที่ลบไป", "Deleted")} ({deleted.items?.length ?? 0})</button>
+        )}
         <span className="flex-1" />
         {canEditProduct && !locked && pending.length > 0 && (
           <button type="button" onClick={() => setSyncAll(true)} className="my-1 h-8 rounded-lg border border-blue-300 bg-blue-50 px-3 text-xs font-medium text-blue-700 hover:bg-blue-100">
@@ -251,12 +259,14 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
             <Icon name="printer" /> {t(`พิมพ์ทั้งหมด (${allRows.length})`, `Print all (${allRows.length})`)}
           </button>
         )}
-        <ColumnChooser state={cols} className="my-1" />
+        {tab !== "deleted" && <ColumnChooser state={cols} className="my-1" />}
         <FillRulesButton rules={rules} canEdit={canEditRules} onSaved={() => { void loadFillRules(true).then(refreshRules); }} />
       </div>
       {bundleErr && <div className="border-b border-red-100 bg-red-50 px-3 py-1.5 text-xs text-red-700">{bundleErr} <button type="button" onClick={() => void loadBundle()} className="underline">ลองใหม่</button></div>}
 
-      {rows.length === 0 ? (
+      {tab === "deleted" ? (
+        <DeletedCounts countId={session.id} locked={locked} state={deleted} reload={reloadAll} />
+      ) : rows.length === 0 ? (
         <div className="px-3 py-8 text-center text-sm text-slate-400">ยังไม่มีรายการที่นับ — เลือกช่องเก็บจากคลัง 3D แล้วสแกนสินค้า</div>
       ) : (
         <>
@@ -279,6 +289,11 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
                   skuIds={selItemKeys.filter((k) => k.startsWith("sku:")).map((k) => k.slice(4))}
                   newItemIds={selItemKeys.filter((k) => k.startsWith("new:")).map((k) => k.slice(4))}
                   onDone={async () => { await reloadAll(); await reloadTags(); }} />
+                {tab === "saved" && (
+                  <button type="button" onClick={() => del.ask(selRows.map((r) => r.id), () => setSelected(new Set()))} className="inline-flex h-9 items-center gap-1 rounded-md border border-red-200 bg-white px-2 text-red-600 hover:bg-red-50 sm:h-7">
+                    <Icon name="trash" /> {t(`ลบยอดนับที่เลือก (${selRows.length})`, `Delete selected counts (${selRows.length})`)}
+                  </button>
+                )}
                 <button type="button" onClick={() => setSelected(new Set())} className="ml-auto text-slate-500 hover:text-slate-700">ยกเลิกเลือก</button>
               </div>
             )}
@@ -294,6 +309,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
         </>
       )}
 
+      {del.dialog}
       {editor && (
         <CountItemEditor key={editor.kind === "sku" ? editor.productId : editor.newItemId} target={editor} countId={session.id} locked={locked} warehouseId={session.warehouse_id}
           lines={lines} newItems={newItems}
