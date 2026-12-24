@@ -23,6 +23,10 @@ describe("sample gallery", () => {
     const rows = [row(A, "แม่", null), row(B, "ลูก", A), row(C, "อื่น", null)];
     expect(expandAlbums(rows, [A, B]).map((a) => a.id)).toEqual([A, B]);
   });
+  it("ลำดับเหมือนหน้า SAMPLE: ตามที่ลากจัด แล้วล่าสุดก่อน ไม่ใช่ลำดับที่ติ๊ก", () => {
+    const r = (id: string, sort_order: number, day: string) => ({ ...row(id, "Product 1", null), sort_order, created_at: day });
+    expect(expandAlbums([r(A, 1, "2026-12-24"), r(B, 0, "2026-12-01"), r(C, 0, "2026-12-17")], [A, B, C]).map((a) => a.id)).toEqual([C, B, A]);
+  });
   it("ลูกค้าไม่เห็นรูปในถังขยะ และไม่ได้ชื่อไฟล์", () => {
     const p = { r2_key: "k", width: 1, height: 1, created_at: "2026-12-01", updated_at: null, sort_order: null };
     const out = customerPhotos([{ ...p, id: "1", status: "active" }, { ...p, id: "2", status: "trashed" }]);

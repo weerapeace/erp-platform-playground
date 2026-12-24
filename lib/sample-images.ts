@@ -347,6 +347,9 @@ export const isPhotoSort = (v: unknown): v is SamplePhotoSort => SAMPLE_PHOTO_SO
 const byText = (a: string, b: string) => a.localeCompare(b, "th", { numeric: true, sensitivity: "base" });
 const newestFirst = (a: { created_at: string }, b: { created_at: string }) => b.created_at.localeCompare(a.created_at);
 
+/** ลำดับการ์ดบนหน้าแบรนด์ (เลข #N): ตามที่ลากจัดไว้ · ยังไม่จัด = ล่าสุดก่อน — หน้าลูกค้าใช้ตัวเดียวกัน */
+export const byBrandOrder = (a: { sort_order?: number | null; created_at: string }, b: { sort_order?: number | null; created_at: string }): number => byManual(a, b) || newestFirst(a, b);
+
 /** เรียงอัลบั้ม: ล่าสุด/เก่าสุด (วันที่สร้าง) · ชื่อบนการ์ด · รูปมากสุด (รวมอัลบั้มย่อย) — เท่ากันเรียงล่าสุดก่อน */
 export function sortAlbums<T extends Pick<SampleAlbum, "name" | "created_at" | "parent_id" | "deep"> & { sort_order?: number | null; display_name?: string | null }>(albums: readonly T[], sort: SampleAlbumSort): T[] {
   const out = [...albums];
@@ -475,7 +478,7 @@ export function brandViewItems<T extends SampleAlbum>(albums: readonly T[], tab:
     return !!p && isDayAlbum(p);
   }).filter(inMonth);
   // จัดเอง (หน้าแบรนด์) = ตามลำดับที่ลากสลับไว้ทั้งแบรนด์ (sort_order) · ยังไม่จัด = ล่าสุดก่อน
-  const sorted = sort === "manual" ? [...flat].sort((a, b) => byManual(a, b) || newestFirst(a, b)) : sortAlbums(flat, sort);
+  const sorted = sort === "manual" ? [...flat].sort(byBrandOrder) : sortAlbums(flat, sort);
   const items: BrandViewItem<T>[] = sorted.map((a) => ({ kind: "album", album: a, day: a.parent_id ? byId.get(a.parent_id) ?? null : null }));
   return [...loose, ...items];
 }

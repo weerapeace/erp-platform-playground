@@ -3,7 +3,7 @@
 //   ลิงก์ = isgtrading.com/portal/gallery/<token> · ไม่หมดอายุ ใช้ได้จนพนักงานยกเลิก (เจ้าของเลือก 2026-12-24)
 //   เทสต์: lib/__tests__/sample-gallery.test.ts · คู่มือ docs/sample-customer-gallery.md
 // ============================================================
-import { albumCardLabel, descendantIds, parseSampleMark, sortPhotos, sortSubAlbums } from "@/lib/sample-images";
+import { albumCardLabel, descendantIds, parseSampleMark, sortPhotos, sortSubAlbums, byBrandOrder, isDayAlbum } from "@/lib/sample-images";
 
 export const GALLERY_TOKEN_RE = /^[A-Za-z0-9_-]{24,64}$/;
 export const GALLERY_MAX_ALBUMS = 60;
@@ -59,15 +59,18 @@ export function cleanReply(raw: Record<string, unknown>, allowed: ReadonlySet<st
 export const replyCounts = (r: Pick<GalleryReplyInput, "items">) => ({ liked: r.items.filter((i) => i.liked).length, notes: r.items.filter((i) => i.note).length });
 
 export type AlbumRowLite = { id: string; name: string; description: string | null; display_name: string | null; created_at: string; sort_order: number | null };
-/** อัลบั้มที่เลือก + อัลบั้มย่อยทุกชั้น เรียงตามที่พนักงานเลือก (แม่ก่อนลูก · ไม่ซ้ำ) */
+/** อัลบั้มที่เลือก + อัลบั้มย่อยทุกชั้น เรียงเหมือนเลข #N บนหน้า SAMPLE (ไม่ใช่ลำดับที่ติ๊ก · แม่ก่อนลูก · ไม่ซ้ำ) */
 export function expandAlbums(rows: readonly AlbumRowLite[], picked: readonly string[]): { id: string; name: string; created_at: string }[] {
   const all = rows.flatMap((r) => { const m = parseSampleMark(r.description); return m ? [{ ...r, parent_id: m.parentId, deep: { photos: 0, sent: 0, sub_count: 0 }, parent_sku_codes: [] as string[] }] : []; });
   const byId = new Map(all.map((a) => [a.id, a]));
   const out: { id: string; name: string; created_at: string }[] = [];
   const seen = new Set<string>();
-  for (const id of picked) {
-    if (!byId.has(id)) continue;
-    const subs = sortSubAlbums(descendantIds(all, id).flatMap((x) => byId.get(x) ?? []), "manual").map((a) => a.id);
+  // อัลบั้มของวันไม่มีการ์ดบนหน้า SAMPLE → แตกเป็นอัลบั้มข้างใน (รูปที่ยังไม่จัดของวันนั้นขึ้นก่อน)
+  const top = picked.flatMap((id) => { const a = byId.get(id); return !a ? [] : isDayAlbum(a) ? [a, ...all.filter((x) => x.parent_id === id)] : [a]; });
+  const days = new Set(top.filter((a) => isDayAlbum(a)).map((a) => a.id));
+  top.sort((a, b) => Number(days.has(b.id)) - Number(days.has(a.id)) || byBrandOrder(a, b));
+  for (const { id } of top) {
+    const subs = days.has(id) ? [] : sortSubAlbums(descendantIds(all, id).flatMap((x) => byId.get(x) ?? []), "manual").map((a) => a.id);
     for (const x of [id, ...subs]) {
       if (seen.has(x)) continue;
       seen.add(x);
