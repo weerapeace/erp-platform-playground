@@ -577,6 +577,12 @@ export function fillTexts(doc: CardDoc, t: Partial<CardTexts>): CardDoc {
   return out;
 }
 
+/** ใส่ข้อความลง "แม่แบบ" — การ์ดสำเร็จรูป (ไม่มีช่องข้อความลูกค้า) ไม่เอาข้อความไปวางทับ · ใส่ได้แค่ ถึง/จาก ที่มีช่องอยู่แล้ว
+ *  ใช้ตัวนี้ทุกที่ที่เลือก/โชว์แม่แบบ — fillTexts ตรง ๆ จะเพิ่มช่องข้อความให้เองแล้วทับลาย (บั๊ก 2026-12-17 และ 12-24) */
+export function fillTemplate(doc: CardDoc, t: Partial<CardTexts>): CardDoc {
+  return acceptsMessage(doc) ? fillTexts(doc, t) : fillTexts(doc, { to: t.to, from: t.from });
+}
+
 // ─── ข้อความตัวอย่าง (บนจอเท่านั้น ไม่ติดตอนพิมพ์/PNG · ไม่บันทึกลงการ์ด) ───
 
 export type CardSampleLen = "short" | "long";

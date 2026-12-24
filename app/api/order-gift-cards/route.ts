@@ -29,7 +29,7 @@ import { chatAdapter } from "@/lib/chat/registry";
 import { printSummaryOf } from "@/lib/print-log-server";
 import { CHAT_CHANNELS, type ChatChannel } from "@/lib/chat/types";
 import {
-  builtinTemplates, buyerNoteOf, classifyNote, cleanDoc, fillTexts, isBuiltinId, roleTexts, suggestMessage, type CardDoc,
+  builtinTemplates, buyerNoteOf, classifyNote, cleanDoc, fillTemplate, isBuiltinId, roleTexts, suggestMessage, type CardDoc,
 } from "@/lib/gift-card-design";
 
 export const dynamic = "force-dynamic";
@@ -189,7 +189,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     const note = (card?.customer_note as string | null) ?? order?.note ?? null;
     const tpl = pickTemplate(templates, (card?.brand_id as string | null) ?? order?.brand_id ?? null, note);
     // ยังไม่มีการ์ด = ร่างจากแม่แบบ + ข้อความที่เดาจากหมายเหตุ (ยังไม่บันทึกจนกด "บันทึก")
-    const draft = card ? null : { template_id: tpl.id, doc: fillTexts(tpl.doc, { message: suggestMessage(note) }) };
+    const draft = card ? null : { template_id: tpl.id, doc: fillTemplate(tpl.doc, { message: suggestMessage(note) }) };
     let history: Row[] = [];
     if (card) {
       const { data: h } = await admin.from("audit_logs").select("id, action, metadata, created_at").eq("entity_type", "order_gift_cards").eq("entity_id", String(card.id)).order("created_at", { ascending: false }).limit(30);
