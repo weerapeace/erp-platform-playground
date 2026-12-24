@@ -103,7 +103,8 @@ add("เพศ=Sex|ผู้หญิง=Female|ผู้ชาย=Male|ผู�
 add("มือ=Hands|ข้างไหน=Which hand|ท่ามือ=Hand shape|ตามท่าทาง=As in the pose|ปล่อยสบาย=Relaxed|กางนิ้ว=Open hand|นิ้วชิด=Flat hand|กำมือ=Fist|ชี้นิ้ว=Pointing|ชูสองนิ้ว=Peace sign|ชูสามนิ้ว=Three fingers|โอเค=OK|มินิฮาร์ต=Finger heart|ไอเลิฟยู=I love you|โทรมานะ=Call me|ยกนิ้วโป้ง=Thumbs up");
 add("แบ-กำ=Open to fist|ยกแขนให้เอง=Lift the arm|ท่าสองมือ=Two hands|หัวใจสองมือ=Heart hands|พนมมือ=Palms together|ท่ามือของฉัน=My hand shapes|ชื่อท่ามือ=Name of the hand shape|บันทึกมือนี้=Save this hand|เก็บครบแล้ว=The list is full|บันทึกทับด้วยมือที่เห็นอยู่=Save over with the hand you see|ใช้ท่ามือ=Use hand shape|ท่าที่=Hand|ลากนิ้วเอง=Move the fingers|คืนมือตามท่าทาง=Back to the pose");
 add("ลบท่ามือแล้ว=Hand shape deleted|เอาท่าที่ลบคืน=Restore the deleted one|เอาท่าก่อนบันทึกทับคืน=Restore the one before saving|เอาท่าเดิมคืน=Restore the old one|ย้ายกระเป๋าให้มือว่างแล้ว=The bag was moved so the hand is free|เก็บกระเป๋าใบนี้ก่อน เพื่อให้มือว่าง=The bag was put away so the hand is free|แขนข้างนี้ถือกระเป๋าอยู่ เลยเปลี่ยนแค่นิ้ว=This arm carries the bag, so only the fingers change");
-add("กำลังเตรียม…=Getting ready…");
+add("แฟชั่นผู้ใหญ่=Fashion figure|เดรสคอหัวใจ=Sweetheart dress|เดรสแขนพอง=Puff-sleeve dress");
+  add("กำลังเตรียม…=Preparing…|กำลังเตรียมตัวละคร…=Preparing your character…");
   const keys = Object.keys(D).sort((a, b) => b.length - a.length), TH = /[\u0E00-\u0E7F]/;
   const tr = (s) => { const k = s.trim(); if (D[k]) return s.replace(k, () => D[k]); for (const x of keys) if (s.includes(x)) s = s.split(x).join(D[x]); return s; };
   window.trDoll = tr;
