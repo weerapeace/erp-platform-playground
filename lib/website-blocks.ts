@@ -64,6 +64,7 @@ export type BlockType =
   | "countdown"
   | "lookbook"
   | "runway"
+  | "scroll-story"
   | "scene"
   | "hover-reveal"
   | "logos"
@@ -788,6 +789,42 @@ export interface RunwayBlock extends BlockBase {
     spot3Products: string[];
   })[];
 }
+/** 📖 เลื่อนเล่าเรื่อง — เวทีค้างเต็มจอ เลื่อน = เล่นทีละฉาก · รูปสินค้าใบเดียวเดินทุกฉากแล้วลงที่ endProducts[0] (เว็บร้าน ScrollStory) */
+export interface ScrollStoryBlock extends BlockBase {
+  type: "scroll-story";
+  heroImage: string | null;
+  heroAlt: string;
+  startHint: string;
+  endTitle: string;
+  endProducts: string[];
+  showPrice: boolean;
+  endLink: CtaLink;
+  pace: "sm" | "md" | "lg";
+  bars: boolean;
+  skipText: string;
+  /** ดูจบแล้ว ครั้งต่อไปเห็นฉากจบทันที */
+  once: boolean;
+  bgFlow: boolean;
+  bgColor: string;
+  scenes: (ChildBase & {
+    kind: "text" | "number";
+    eyebrow: string;
+    title: string;
+    value: number;
+    suffix: string;
+    desc: string;
+    /** แอนิเมชันตอนเปลี่ยนจากฉากนี้ไปฉากถัดไป (ฉากสุดท้าย = hero เสมอ) */
+    fx: "hero" | "zoom" | "curtain" | "circle" | "stack" | "blinds" | "blur";
+    heroPos: "center" | "right" | "left" | "hide";
+    heroSize: number;
+    heroTilt: number;
+    bgColor: string;
+    imageKey: string | null;
+    mobileImageKey: string | null;
+    videoFile: string | null;
+    overlay: number;
+  })[];
+}
 /** 🎞️ การ์ดบนฉาก — พื้นหลังเต็มจอ (ฉากรูป/วิดีโอ) + แถวการ์ดสินค้ากระจกเลื่อนข้าง (เว็บร้าน SceneBody)
  *  แท็บ 1–3 (tabNSource: new/best/pick) · scenes[].tab + from = เลื่อนการ์ดถึงชิ้นที่ from ของแท็บนั้น → เปลี่ยนฉาก */
 export type SceneTabSource = "new" | "best" | "pick";
@@ -1372,6 +1409,7 @@ export type Block =
   | DropBlock
   | LookbookBlock
   | RunwayBlock
+  | ScrollStoryBlock
   | SceneBlock
   | HoverRevealBlock
   | LogosBlock
