@@ -25,10 +25,12 @@ describe("sample sku match", () => {
     expect(customerSkuName({ code: "CTL104-01", parent_code: "CTL104", name: "CTL104-01", parent_name: "CTL104", color: "แดง" })).toBeNull();
     expect(customerSkuName({ code: "X", name: "กระเป๋า A5 ไซส์ M" })).toBe("กระเป๋า A5 ไซส์ M");
   });
-  it("รวมรูปทุกอัลบั้มของ SKU เดียวกัน · ไม่ยืนยัน = เดี่ยว · ข้อมูลที่ส่งออกไม่มี sku", () => {
+  it("1 อัลบั้ม = 1 การ์ด · SKU ที่ยืนยันรวมข้ามอัลบั้ม · ข้อมูลที่ส่งออกไม่มี sku", () => {
+    const albums = [{ created_at: "d1", photos: [ph("1"), ph("2"), ph("4")] }, { created_at: "d2", photos: [ph("3"), ph("5")] }, { created_at: "d3", photos: [] }];
+    expect(groupPhotos(albums, new Map()).map((g) => [g.date, g.photos.length])).toEqual([["d1", 3], ["d2", 2]]);
     const n = { sku_id: "s1", name: "กระเป๋า", name_en: null };
-    const out = groupPhotos([ph("1"), ph("2"), ph("3")], new Map([["1", n], ["3", n]]));
-    expect(out.map((g) => [g.name, g.photos.map((p) => p.id)])).toEqual([["กระเป๋า", ["1", "3"]], [null, ["2"]]]);
+    const out = groupPhotos(albums, new Map([["1", n], ["3", n]]));
+    expect(out.map((g) => [g.name, g.photos.map((p) => p.id)])).toEqual([["กระเป๋า", ["1", "3"]], [null, ["2", "4"]], [null, ["5"]]]);
     expect(JSON.stringify(assertCustomerSafe(out, "t"))).not.toContain("s1");
   });
   it("ยืนยันต้องมี SKU · ไม่ใช่/ข้าม ล้าง SKU · ค่าแปลกไม่รับ", () => {

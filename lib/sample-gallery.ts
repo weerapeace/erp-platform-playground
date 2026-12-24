@@ -18,8 +18,8 @@ export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID
 
 export type GalleryBrand = { name: string; color: string | null; logo_url: string | null };
 export type GalleryPhoto = { id: string; key: string; width: number | null; height: number | null; rev?: string };
-/** การ์ด 1 ใบ: สินค้าที่ยืนยันแล้ว (รูปจากทุกอัลบั้มรวมกัน) หรือรูปเดี่ยวที่ยังไม่จับคู่ (name = null) */
-export type GalleryItem = { name: string | null; name_en: string | null; photos: GalleryPhoto[] };
+/** การ์ด 1 ใบ = 1 อัลบั้ม (name = null · date = วันที่ลงรูป) หรือสินค้าที่ยืนยันแล้ว (รูปจากทุกอัลบั้มรวมกัน) */
+export type GalleryItem = { name: string | null; name_en: string | null; date: string | null; photos: GalleryPhoto[] };
 /** ข้อมูลที่ลูกค้าเห็น — ไม่มีชื่ออัลบั้ม ชื่อไฟล์ โน้ตภายใน รหัสสินค้า หรือชื่อพนักงาน */
 export type CustomerGallery = { title: string; message: string | null; brand: GalleryBrand | null; items: GalleryItem[] };
 

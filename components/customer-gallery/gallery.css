@@ -1,13 +1,13 @@
 /* หน้าลิงก์ลูกค้า (แบบ A คราฟต์เบจ) — สีชุดเดียวกับฉากจิตรกรรม ไม่ตามธีมของระบบหลังบ้าน */
-/* ฟอนต์ Mitr/Sarabun โหลดด้วย <link> ใน index.tsx (คำสั่ง import ในไฟล์นี้ถูกตัดทิ้งตอนรวมไฟล์) */
+/* ฟอนต์เดียวทั้งหน้า IBM Plex Sans Thai (เจ้าของเลือกโมเดิร์น 2026-12-24 · แยกหัวข้อด้วยความหนา) โหลดด้วย <link> ใน index.tsx (คำสั่ง import ในไฟล์นี้ถูกตัดทิ้งตอนรวมไฟล์) */
 .cg { --cg-ink:#12395b; --cg-sub:#7a4a2a; --cg-paper:#f3dfbd; --cg-card:#fdf6e6; --cg-line:#d2a86c; --cg-gold:#f0b92c; --cg-orange:#c9560f; --cg-deep:#0f3150;
-  color-scheme:light; color:var(--cg-ink); background:var(--cg-paper); font-family:Sarabun,'Noto Sans Thai',sans-serif; min-height:100dvh }
-.cg h1,.cg h2 { font-family:Mitr,'Noto Sans Thai',sans-serif; font-weight:500; line-height:1.28; text-wrap:balance }
+  color-scheme:light; color:var(--cg-ink); background:var(--cg-paper); font-family:'IBM Plex Sans Thai','Noto Sans Thai',sans-serif; min-height:100dvh }
+.cg h1,.cg h2 { font-weight:700; line-height:1.28; text-wrap:balance }
 .cg button:focus-visible,.cg textarea:focus-visible,.cg input:focus-visible { outline:3px solid var(--cg-gold); outline-offset:2px }
 .cg-hero { position:relative; height:100dvh; min-height:560px; overflow:hidden; background:#f5e8cd }
 .cg-bar { position:absolute; left:0; right:0; height:56px; display:flex; align-items:center; justify-content:space-between; padding:0 clamp(16px,3vw,32px); background:var(--cg-deep); color:var(--cg-card); font-size:15px; transition:transform 1s cubic-bezier(.6,0,.2,1) }
 .cg-bar button { min-height:44px; padding:0 4px 0 24px; color:inherit }
-.cg-slogan { flex:1; text-align:center; white-space:nowrap; font-family:Mitr,sans-serif; font-size:clamp(17px,2vw,26px); letter-spacing:.04em; color:var(--cg-gold) }
+.cg-slogan { flex:1; text-align:center; white-space:nowrap; font-weight:700; font-size:clamp(17px,2vw,26px); letter-spacing:.04em; color:var(--cg-gold) }
 .cg-label { background:var(--cg-card); border:3px solid var(--cg-ink); outline:2px dashed var(--cg-ink); outline-offset:-11px; border-radius:6px }
 .cg-title { position:absolute; left:clamp(28px,4.4vw,88px); top:50%; width:min(430px,42vw); padding:30px 34px; opacity:0; visibility:hidden; pointer-events:none; transform:translateY(calc(-50% + 16px)); transition:opacity .9s,transform .9s,visibility .9s }
 .cg-title.on { opacity:1; visibility:visible; pointer-events:auto; transform:translateY(-50%) }
@@ -20,10 +20,10 @@
 .cg-title.low svg { width:min(270px,78%); margin:0 auto }
 .cg-title.low h1 { font-size:clamp(18px,5vw,23px); white-space:nowrap }
 .cg-title.low .cg-cta { min-width:180px }
-.cg-cta { min-height:48px; padding:0 24px; border-radius:5px; background:var(--cg-ink); color:var(--cg-card); font-size:18px; font-weight:500 }
+.cg-cta { min-height:48px; padding:0 24px; border-radius:5px; background:var(--cg-ink); color:var(--cg-card); font-size:18px; font-weight:600 }
 .cg-cta:hover { background:#1d4b72 }
 .cg-link { min-height:44px; font-size:15px; text-decoration:underline; text-underline-offset:4px; color:var(--cg-sub) }
-.cg-chip { display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 14px; border-radius:5px; background:var(--cg-card); border:1.5px solid var(--cg-ink); font-size:15px; color:var(--cg-ink) }
+.cg-chip { font-family:'IBM Plex Sans Thai','Noto Sans Thai',sans-serif; font-weight:500; display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 14px; border-radius:5px; background:var(--cg-card); border:1.5px solid var(--cg-ink); font-size:15px; color:var(--cg-ink) }
 .cg-plaid { height:14px; background:repeating-linear-gradient(90deg,#12395b 0 14px,#f0b92c 14px 28px,#fdf6e6 28px 42px,#b07a45 42px 56px) }
 .cg-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
 @media (min-width:700px) { .cg-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px } }

@@ -40,10 +40,10 @@ async function buildGallery(admin: Admin, src: Pick<LinkRow, "title" | "message"
   const albums = expandAlbums(rows, src.album_ids);
   const photos = await albumPhotos(admin, albums.map((a) => a.id));
   const seen = new Set<string>();   // รูปที่อยู่หลายอัลบั้ม = โชว์ครั้งเดียว (หัวใจ/ขอแก้ไม่ซ้ำ)
-  const all = albums.flatMap((a) => customerPhotos(photos.get(a.id) ?? []).filter((p) => !seen.has(p.id) && seen.add(p.id)));
+  const groups = albums.map((a) => ({ created_at: a.created_at, photos: customerPhotos(photos.get(a.id) ?? []).filter((p) => !seen.has(p.id) && seen.add(p.id)) }));
   return assertCustomerSafe({
     title: src.title, message: src.message, brand: (brand?.data ?? null) as CustomerGallery["brand"],
-    items: groupPhotos(all, await confirmedNames(admin, all.map((p) => p.id))),
+    items: groupPhotos(groups, await confirmedNames(admin, groups.flatMap((a) => a.photos.map((p) => p.id)))),
   }, "gallery");
 }
 

@@ -58,16 +58,19 @@ export function customerSkuName(s: { code: string; parent_code?: string | null; 
   return parent && [parent, color].filter(Boolean).join(" · ");
 }
 
-/** รูปของ SKU เดียวกันจากทุกอัลบั้ม = 1 สินค้า (ขึ้นก่อน) · รูปที่ยังไม่ยืนยัน = เดี่ยว ๆ ไม่มีชื่อ · ลำดับตามที่รูปแรกอยู่ */
-export function groupPhotos(photos: readonly GalleryPhoto[], confirmed: ReadonlyMap<string, { sku_id: string; name: string | null; name_en: string | null }>): GalleryItem[] {
-  const products = new Map<string, GalleryItem>(), singles: GalleryItem[] = [];
-  for (const p of photos) {
-    const m = confirmed.get(p.id);
-    if (!m) { singles.push({ name: null, name_en: null, photos: [p] }); continue; }
-    const g = products.get(m.sku_id);
-    if (g) g.photos.push(p); else products.set(m.sku_id, { name: m.name, name_en: m.name_en, photos: [p] });
-  }
-  return [...products.values(), ...singles];
+/**
+ * การ์ดของลูกค้า: 1 อัลบั้ม = 1 การ์ด เหมือนหน้า SAMPLE (เจ้าของแก้ 2026-12-24 — ห้ามแตกทีละรูป)
+ * รูปที่ยืนยัน SKU แล้ว = แยกไปรวมเป็นการ์ดสินค้า (จากทุกอัลบั้ม) · ลำดับตามที่รูปแรกอยู่
+ */
+export function groupPhotos(albums: readonly { created_at: string; photos: readonly GalleryPhoto[] }[], confirmed: ReadonlyMap<string, { sku_id: string; name: string | null; name_en: string | null }>): GalleryItem[] {
+  const out = new Map<string, GalleryItem>();
+  albums.forEach((a, i) => {
+    for (const p of a.photos) {
+      const m = confirmed.get(p.id), key = m ? `sku:${m.sku_id}` : `album:${i}`, g = out.get(key);
+      if (g) g.photos.push(p); else out.set(key, { name: m?.name ?? null, name_en: m?.name_en ?? null, date: m ? null : a.created_at, photos: [p] });
+    }
+  });
+  return [...out.values()];
 }
 
 const STATUSES: readonly string[] = ["none", "suggested", "confirmed", "rejected"];

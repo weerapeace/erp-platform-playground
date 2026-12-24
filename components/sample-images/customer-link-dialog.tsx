@@ -140,7 +140,7 @@ export function CustomerLinkDialog({ target, onClose, albums, brandName, nameOf,
               )}
               {picked[0]?.brand_id && (
                 <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3 text-[13px] text-slate-600">
-                  <span className="min-w-[200px] flex-1">{t("ลูกค้าเห็นทุกอัลบั้มรวมกัน รูปของ SKU เดียวกันอยู่ในการ์ดเดียว", "Customers see all albums merged. Photos of the same SKU share one card.")}</span>
+                  <span className="min-w-[200px] flex-1">{t("ลูกค้าเห็น 1 อัลบั้มเป็น 1 การ์ด ยืนยัน SKU แล้วจะรวมเป็นการ์ดสินค้าพร้อมชื่อ", "Customers see one card per album. Confirmed SKUs become named product cards.")}</span>
                   <button type="button" className={btn} onClick={() => setMatching({ brandId: picked[0].brand_id!, albumIds: form.albumIds })}><Icon value="i:link" />{t("จับคู่รูปกับ SKU", "Match photos to SKUs")}</button>
                 </div>
               )}

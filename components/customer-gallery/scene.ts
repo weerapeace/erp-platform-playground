@@ -103,7 +103,7 @@ export function createScene(host: HTMLElement, opts: SceneOptions): Scene {
         const k = Math.min((w - 40) / logo.naturalWidth, (h - 36) / logo.naturalHeight), lw = logo.naturalWidth * k, lh = logo.naturalHeight * k;
         c.drawImage(logo, X1 + (w - lw) / 2, top + (h - lh) / 2, lw, lh);
       } else {
-        c.fillStyle = NAVY; c.font = `600 ${h * 0.45}px Mitr, sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(opts.initials, X1 + w / 2, top + h / 2);
+        c.fillStyle = NAVY; c.font = `600 ${h * 0.45}px 'IBM Plex Sans Thai', sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(opts.initials, X1 + w / 2, top + h / 2);
       }
     }
     c.restore();
