@@ -93,9 +93,13 @@ export type StageModel = {
   sceneTint?: "ocean" | null;
   /** โมเดล .glb ที่อัปโหลด (ระหว่างโหลด/โหลดไม่ได้ = เห็นกล่องตัวแทนที่ models.ts วาดไว้) */
   meshes?: StageMesh[];
+  /** เส้นทางบนพื้น (โหมด Workflow · 2026-12-24) — แถบ + ลูกศรบอกทิศ + กล่องวิ่ง (ถ้า run) */
+  paths?: StagePath[];
   /** กดค้างลากวน = หมุนทีละกี่องศา (ค่าเริ่ม 90 · ติดล้อ = 15 · กด Shift ระหว่างหมุน = อิสระทีละ 1°) */
   spinStep?: number;
 };
+/** เส้นทาง 1 เส้น (หักมุม/ข้ามความสูงได้) · width = กว้าง (ม.) · run = มีกล่องวิ่งตามเส้น · dim = จาง ไม่มีลูกศร (เส้นไว้เทียบ) */
+export type StagePath = { pts: { x: number; y: number; z: number }[]; color: string; width?: number; run?: boolean; dim?: boolean };
 export type StageQuality = "low" | "mid" | "high";
 /** โมเดล .glb (คลังโมเดลของแอปจัดร้าน · 2026-12-10) — ยืดให้พอดีกรอบ x,y,z,w,d,h แล้วหมุนตาม rot · โหลดเฉพาะตอนมีชิ้นนี้ในภาพ (ไฟล์ละครั้ง) */
 export type StageMesh = { url: string; x: number; y: number; z: number; w: number; d: number; h: number; rot: number; dragId?: string; /** ลมพัด (ต้นไม้/พืชในคลังโมเดลกลาง) */ wind?: boolean };
@@ -299,7 +303,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   }
   let stopWind: (() => void) | null = null;
   function clearGroup(g: Three) { for (const c of [...g.children]) { g.remove(c); disposeObj(c); } }
-  function clear() { stopWind?.(); stopWind = null; clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; clearOverlay(); clearMeasure(); }
+  function clear() { stopRun(); stopWind?.(); stopWind = null; clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; clearOverlay(); clearMeasure(); }
   function updateFades() {
     if (!fades.length) return;
     const c = persp.position;
@@ -741,11 +745,58 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     root.add(mesh);
   }
 
+  // ── เส้นทาง (Workflow): แถบบนพื้น + ลูกศร + กล่องวิ่ง ──
+  let runners: { mesh: Three; pts: Three[]; at: number[]; len: number; off: number }[] = [];
+  let runRaf = 0, runLast = 0, runT = 0;
+  const RUN_SPEED = 1.6;   // เมตร/วินาที บนจอ
+  const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function placeRunners() {
+    for (const r of runners) {
+      const d = (runT * RUN_SPEED + r.off) % r.len; let k = 1; while (k < r.at.length - 1 && r.at[k] < d) k++;
+      const a = r.at[k - 1], f = (d - a) / Math.max(1e-6, r.at[k] - a);
+      r.mesh.position.lerpVectors(r.pts[k - 1], r.pts[k], Math.min(1, f)); r.mesh.position.y += 0.22;
+    }
+  }
+  // ~30 ภาพ/วินาที พอลื่นและไม่กินเครื่อง · ไม่มีกล่องวิ่ง = ไม่มีลูปเลย
+  function runTick(t: number) {
+    runRaf = requestAnimationFrame(runTick);
+    if (t - runLast < 32) return;
+    runT += Math.max(0, Math.min(0.1, (t - runLast) / 1000)); runLast = t;
+    placeRunners(); render();
+  }
+  function stopRun() { if (runRaf) cancelAnimationFrame(runRaf); runRaf = 0; runners = []; }
+  function addPath(p: StagePath) {
+    const pts: Three[] = p.pts.map((q) => W(q.x, q.y, q.z + 0.06)), w = p.width ?? 0.16;
+    const mat = () => new THREE.MeshBasicMaterial({ color: new THREE.Color(p.color), transparent: !!p.dim, opacity: p.dim ? 0.45 : 1, toneMapped: false });
+    const at = [0];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], L = a.distanceTo(b) as number; at.push(at[i - 1] + L); if (L < 0.02) continue;
+      const dir = b.clone().sub(a).normalize(), bar = new THREE.Mesh(new THREE.BoxGeometry(L, 0.03, w), mat());
+      bar.position.copy(a).lerp(b, 0.5); bar.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir); root.add(bar);
+      const joint = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, 0.03, 12), mat()); joint.position.copy(b); root.add(joint);
+      if (p.dim || L < 0.7) continue;
+      for (let d = Math.min(L / 2, 1.5); d < L; d += 3) {
+        const c = new THREE.Mesh(new THREE.ConeGeometry(w * 1.3, w * 3, 10), mat());
+        c.position.copy(a).addScaledVector(dir, d); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); root.add(c);
+      }
+    }
+    const len = at[at.length - 1];
+    if (p.run && !calm && len > 0.5) {
+      const n = Math.max(1, Math.min(12, Math.round(len / 6)));
+      for (let i = 0; i < n; i++) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.28, 0.2), new THREE.MeshStandardMaterial({ color: "#D4537E" }));
+        root.add(mesh); runners.push({ mesh, pts, at, len, off: (len / n) * i });
+      }
+    }
+  }
+
   let modelSeq = 0;
   function setModel(m: StageModel) {
     model = m; ox = m.area.w / 2; oy = m.area.d / 2; modelSeq++;
     clear();
     m.plates.forEach(addPlate); m.boxes.forEach(addBox); (m.prisms ?? []).forEach(addPrism); addRolls(m.rolls ?? []); m.labels.forEach(addLabel);
+    (m.paths ?? []).forEach(addPath);
+    if (runners.length) { placeRunners(); runLast = performance.now(); runRaf = requestAnimationFrame(runTick); }
     for (const ms of m.meshes ?? []) addMesh(ms, modelSeq);
     for (const dg of m.draggables) {
       if (!dg.ang) continue;

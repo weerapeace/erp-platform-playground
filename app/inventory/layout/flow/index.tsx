@@ -1,0 +1,392 @@
+"use client";
+
+/**
+ * 🧵 โหมด Workflow ของคลัง 3D (เจ้าของเลือก 2026-12-24: แบบ A + ข้อเสนอ 1-6) — คู่มือ docs/warehouse-flow.md
+ *   ภาพ 3D เต็มกว้าง → แถบขั้นตอน → แผงแก้ขั้นที่เลือก · 1 แบบกระเป๋า = 1 เส้นทาง
+ *   แก้แล้วยังไม่ลงจริงจนกดบันทึก (ย้อน/ทำซ้ำได้) · "ลองเป็นร่าง" = ผังจริงไม่เปลี่ยนจนกด "ใช้ร่างนี้"
+ *   ตัวคำนวณ = lib/warehouse-flow · ภาพ = ./flow-model · ข้อมูล = /api/inventory/layout/flows
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Warehouse3D } from "@/components/warehouse-3d";
+import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
+import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
+import { Choice } from "@/components/choice";
+import { SearchableMultiSelect, SearchableSelect } from "@/components/searchable-select";
+import { StepInput } from "@/components/step-input";
+import { SaveButton } from "@/components/save-button";
+import { ERPModal } from "@/components/modal";
+import { askConfirm, askLeaveUnsaved } from "@/components/modal/ask-dialog";
+import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
+import { Icon } from "@/components/icon";
+import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { apiFetch } from "@/lib/api";
+import { shortcutKey } from "@/lib/shortcut-key";
+import { useMediaQuery } from "@/lib/use-media-query";
+import type { WhLayoutTree, WhStockZone } from "@/lib/warehouse-layout";
+import {
+  arrangeSteps, buildingOf, cleanSteps, floorsOf, flowCapacity, flowRoute, freeSpot, starterSteps, stepCenter, stepFits, stepLoad, stepRate,
+  FLOW_KINDS, MAX_STEPS, STEP_D, STEP_W, type FlowKind, type FlowResponse, type FlowStep, type WhFlow,
+} from "@/lib/warehouse-flow";
+import { FLOW_PICK, TONE, flowStageModel, fmtRate } from "./flow-model";
+
+type Buf = { id: string; name: string; name_en: string; steps: FlowStep[] };
+const toBuf = (f: WhFlow): Buf => ({ id: f.id, name: f.name, name_en: f.name_en, steps: f.steps });
+const same = (a: Buf, b: Buf) => JSON.stringify(a) === JSON.stringify(b);
+const API = "/api/inventory/layout/flows";
+async function call<T>(url: string, body?: unknown): Promise<T> {
+  const r = await apiFetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error ?? "network");
+  return j as T;
+}
+const btn = "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40";
+const TONE_CARD = { bad: "border-red-300 bg-red-50", warn: "border-amber-300 bg-amber-50", ok: "border-slate-200 bg-white", none: "border-dashed border-slate-300 bg-white" } as const;
+
+export type FlowGuard = { current: (() => Promise<boolean>) | null };
+
+export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors, guard }: {
+  tree: WhLayoutTree; siteId: string; /** ชั้นที่เปิดอยู่ก่อนเข้าโหมดนี้ */ floorId: string | null; onSite: (id: string) => void;
+  stockZones: WhStockZone[]; zoneColors: Record<string, string>;
+  /** หน้าแม่เรียกก่อนสลับโหมด — คืน false = ผู้ใช้ขออยู่ต่อ (มีของที่ยังไม่บันทึก) */ guard: FlowGuard;
+}) {
+  const t = useT(), toast = useToast(), view3d = useWh3dView(), fs = useFullscreenStage("wh_flow_fullscreen", { phoneAlways: false }), phone = useMediaQuery("(max-width: 767px)");
+  const [data, setData] = useState<FlowResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [buf, setBuf] = useState<Buf | null>(null);
+  const [past, setPast] = useState<Buf[]>([]);
+  const [future, setFuture] = useState<Buf[]>([]);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [view, setView] = useState<string>(floorId && buildingOf(tree, floorId)?.site_id === siteId ? floorId : "all");
+  const [run, setRun] = useState(true);
+  const [compare, setCompare] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [nameForm, setNameForm] = useState<{ mode: "new" | "rename"; name: string; name_en: string; from: "starter" | "copy" | "blank" } | null>(null);
+  const [history, setHistory] = useState<WhFlow[] | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  const flows = useMemo(() => data?.flows ?? [], [data]);
+  const lives = useMemo(() => flows.filter((f) => f.kind === "live"), [flows]);
+  const open = flows.find((f) => f.id === openId) ?? null;
+  const live = open?.kind === "draft" ? flows.find((f) => f.id === open.live_id) ?? null : open;
+  const drafts = live ? flows.filter((f) => f.kind === "draft" && f.live_id === live.id) : [];
+  const canEdit = !!data?.canEdit, dirty = !!(open && buf && !same(buf, toBuf(open)));
+
+  const show = useCallback((f: WhFlow | null) => { setOpenId(f?.id ?? null); setBuf(f ? toBuf(f) : null); setPast([]); setFuture([]); setSelId(null); }, []);
+  /** งานอยู่ชั้นเดียว = เปิดชั้นนั้นเลย (ลากได้ทันที) · หลายชั้น = ภาพรวม */
+  const viewFor = (f: WhFlow | null) => { const ids = [...new Set((f?.steps ?? []).map((s) => s.floor_id))].filter((id) => buildingOf(tree, id)); if (ids.length) setView(ids.length === 1 ? ids[0] : "all"); };
+  const viewForRef = useRef(viewFor); viewForRef.current = viewFor;
+  const load = useCallback(async (keep?: string) => {
+    setError(null);
+    try {
+      const j = await call<FlowResponse>(`${API}?site=${siteId}`);
+      const f = j.flows.find((x) => x.id === keep) ?? j.flows.find((x) => x.kind === "live") ?? null;
+      setData(j); show(f); if (!keep) viewForRef.current(f);
+    } catch (e) { setError(e instanceof Error && e.message !== "network" ? e.message : t("โหลดเส้นทางไม่ได้ ลองใหม่อีกครั้ง", "Could not load the workflow. Try again.")); }
+  }, [siteId, show, t]);
+  // โหลดใหม่เฉพาะตอนเปลี่ยนสาขา (load เปลี่ยนตามภาษา ไม่ต้องโหลดทับของที่แก้ค้าง)
+  const loadRef = useRef(load); loadRef.current = load;
+  useEffect(() => { setData(null); void loadRef.current(); }, [siteId]);
+
+  const mayLeave = useCallback(async () => !dirty || (await askLeaveUnsaved()), [dirty]);
+  useEffect(() => { guard.current = mayLeave; return () => { guard.current = null; }; }, [guard, mayLeave]);
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", h); return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
+  const fail = (e: unknown) => toast.error(e instanceof Error && e.message !== "network" ? e.message : t("ทำรายการไม่ได้ ลองใหม่อีกครั้ง", "That didn't work. Try again."));
+
+  // ── แก้ไข + ย้อน/ทำซ้ำ ──
+  const change = (next: Buf) => { if (!buf || same(next, buf)) return; setPast((p) => [...p.slice(-59), buf]); setFuture([]); setBuf(next); };
+  const setSteps = (steps: FlowStep[]) => { if (buf) change({ ...buf, steps }); };
+  const patch = (id: string, p: Partial<FlowStep>) => { if (buf) setSteps(buf.steps.map((s) => (s.id === id ? { ...s, ...p } : s))); };
+  const undo = () => { const p = past[past.length - 1]; if (!p || !buf) return; setPast(past.slice(0, -1)); setFuture([buf, ...future]); setBuf(p); };
+  const redo = () => { const n = future[0]; if (!n || !buf) return; setFuture(future.slice(1)); setPast([...past, buf]); setBuf(n); };
+  const keys = useRef({ undo, redo }); keys.current = { undo, redo };
+  useEffect(() => {
+    if (!canEdit) return;
+    const h = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement | null)?.closest?.("input,textarea,select,[contenteditable=true],[role=dialog]")) return;
+      const k = shortcutKey(e);
+      if (k === "z" && !e.shiftKey) { e.preventDefault(); keys.current.undo(); } else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); keys.current.redo(); }
+    };
+    window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
+  }, [canEdit]);
+
+  // ── คำนวณ ──
+  const steps = useMemo(() => buf?.steps ?? [], [buf]);
+  const loads = useMemo(() => data?.loads ?? [], [data]);
+  const cap = useMemo(() => flowCapacity(steps), [steps]);
+  const route = useMemo(() => flowRoute(tree, steps), [tree, steps]);
+  // ตัวเทียบ: ร่าง ↔ ผังจริง · ผังจริงที่กำลังแก้ ↔ ที่บันทึกไว้
+  const baseFlow = open?.kind === "draft" ? live : dirty ? open : null;
+  const oldRoute = useMemo(() => (baseFlow ? flowRoute(tree, baseFlow.steps) : null), [tree, baseFlow]);
+  const oldCap = useMemo(() => (baseFlow ? flowCapacity(baseFlow.steps) : null), [baseFlow]);
+  const model = useMemo(() => flowStageModel({ tree, siteId, view, steps, capacity: cap, loads, route, oldRoute: compare ? oldRoute : null, oldSteps: compare ? baseFlow?.steps ?? null : null, selected: selId, run, editable: canEdit, stockZones, zoneColors, flags: view3d.modelFlags }),
+    [tree, siteId, view, steps, cap, loads, route, compare, oldRoute, baseFlow, selId, run, canEdit, stockZones, zoneColors, view3d.modelFlags.fullWalls, view3d.modelFlags.solidWalls, view3d.modelFlags.tinyWalls, view3d.modelFlags.hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
+  const siteFloors = useMemo(() => tree.buildings.filter((b) => b.site_id === siteId).sort((a, b) => a.sort - b.sort).flatMap((b) => floorsOf(tree, b.id).map((f) => ({ id: f.id, label: `${b.name} · ${t("ชั้น", "Floor")} ${f.name}` }))), [tree, siteId, t]);
+  const nameOf = (s: FlowStep) => t(s.name, s.name_en || s.name);
+  const byId = (id: string) => steps.find((s) => s.id === id);
+  const sel = selId ? byId(selId) ?? null : null, selIdx = sel ? steps.indexOf(sel) : -1;
+
+  // ── คำสั่ง ──
+  const pickStep = (id: string | null) => { setSelId(id); const s = id ? byId(id) : null; if (s && view !== "all" && s.floor_id !== view && buildingOf(tree, s.floor_id)) setView(s.floor_id); };
+  const switchTo = async (id: string) => { if (id === openId || !(await mayLeave())) return; show(flows.find((f) => f.id === id) ?? null); };
+  const addStep = () => {
+    if (!buf) return;
+    if (steps.length >= MAX_STEPS) { toast.warning(t(`ใส่ได้ไม่เกิน ${MAX_STEPS} ขั้น`, `Up to ${MAX_STEPS} steps`)); return; }
+    const at = sel ?? steps[steps.length - 1], fid = view !== "all" ? view : at && buildingOf(tree, at.floor_id) ? at.floor_id : siteFloors[0]?.id; if (!fid) return;
+    const s: FlowStep = { id: crypto.randomUUID(), name: t("ขั้นใหม่", "New step"), name_en: "", kind: "other", floor_id: fid, pos_x: 0, pos_y: 0, width: STEP_W, depth: STEP_D, minutes: null, workers: 1, department_ids: [], locked: false };
+    const spot = freeSpot(tree, steps, s, at?.floor_id === fid ? stepCenter(at) : undefined);
+    if (!spot) { toast.warning(t("ชั้นนี้ไม่มีที่ว่างพอสำหรับจุดงานใหม่", "No free space for a new step on this floor")); return; }
+    const i = sel ? selIdx + 1 : steps.length; setSteps([...steps.slice(0, i), { ...s, ...spot }, ...steps.slice(i)]); setSelId(s.id);
+  };
+  const removeStep = (s: FlowStep) => { const before = buf; setSteps(steps.filter((x) => x.id !== s.id)); setSelId(null); toast.undo(t(`ลบขั้น “${s.name}” แล้ว`, `Removed “${nameOf(s)}”`), () => { if (before) { setBuf((cur) => { if (cur && cur.id === before.id) { setPast((p) => [...p, cur]); return before; } return cur; }); } }); };
+  const moveStep = (d: number) => { if (!sel) return; const l = steps.filter((x) => x !== sel); l.splice(selIdx + d, 0, sel); setSteps(l); };
+  /** ย้ายชั้น/เปลี่ยนขนาด: ถ้าที่เดิมวางไม่ได้ หาที่ว่างใกล้สุดให้ */
+  const refit = (s: FlowStep, p: Partial<FlowStep>) => {
+    const n = { ...s, ...p }; if (stepFits(tree, steps, n)) { patch(s.id, p); return; }
+    const spot = freeSpot(tree, steps, n, stepCenter(n)); if (!spot) { toast.warning(t("ไม่มีที่ว่างพอ", "Not enough free space")); return; }
+    patch(s.id, { ...p, ...spot });
+  };
+  const autoArrange = () => {
+    setBusy(true);
+    setTimeout(() => {   // ให้ปุ่มขึ้น "กำลังจัด" ก่อนเริ่มคิด
+      try {
+        const next = arrangeSteps(tree, steps);
+        if (!next) { toast.info(t("ผังตอนนี้เดินสั้นสุดเท่าที่หาได้แล้ว", "This layout already has the shortest walk found")); return; }
+        const r = flowRoute(tree, next); setSteps(next);
+        toast.action(t(`จัดให้แล้ว เดิน ${route.meters.toFixed(0)} → ${r.meters.toFixed(0)} ม.`, `Arranged: walk ${route.meters.toFixed(0)} → ${r.meters.toFixed(0)} m`), t("ย้อนกลับ", "Undo"), () => keys.current.undo());
+      } finally { setBusy(false); }
+    }, 30);
+  };
+  const guarded = async (fn: () => Promise<void>) => { if (busy) return; setBusy(true); try { await fn(); } catch (e) { fail(e); } finally { setBusy(false); } };
+  const put = (f: WhFlow) => { setData((d) => (d ? { ...d, flows: d.flows.some((x) => x.id === f.id) ? d.flows.map((x) => (x.id === f.id ? f : x)) : [...d.flows, f] } : d)); };
+  const save = async () => {
+    if (!buf || !open) return;
+    try { const { flow } = await call<{ flow: WhFlow }>(API, { action: "save", base: open.updated_at, flow: { ...buf, site_id: siteId } }); put(flow); setBuf(toBuf(flow)); setPast([]); setFuture([]); toast.success(t("บันทึกแล้ว", "Saved")); }
+    catch (e) { fail(e); }
+  };
+  const makeDraft = () => guarded(async () => { if (!live || !buf) return; const { flow } = await call<{ flow: WhFlow }>(API, { action: "create_draft", live_id: live.id, steps: buf.steps }); put(flow); show(flow); setCompare(true); toast.success(t("กำลังแก้ร่าง ผังจริงยังไม่เปลี่ยน", "Editing a draft. The live plan is unchanged.")); });
+  const applyDraft = () => guarded(async () => {
+    if (!open || !live || dirty) return;
+    if (!(await askConfirm({ title: t("ใช้ร่างนี้แทนผังจริง?", "Use this draft as the live plan?"), message: t("ผังเดิมจะเก็บไว้ในประวัติ กู้กลับได้", "The current plan is kept in history and can be restored."), confirmText: t("ใช้ร่างนี้", "Use draft") }))) return;
+    await call(API, { action: "apply_draft", id: open.id }); await load(live.id); toast.success(t("ใช้ร่างแล้ว ผังเดิมอยู่ในประวัติ", "Draft applied. The old plan is in history."));
+  });
+  const remove = () => guarded(async () => {
+    if (!open) return; const f = open, isDraft = f.kind === "draft";
+    if (!(await askConfirm({ title: isDraft ? t("ทิ้งร่างนี้?", "Discard this draft?") : t(`ลบเส้นทาง “${f.name}”?`, `Delete “${f.name_en || f.name}”?`), message: t("กู้คืนได้จากประวัติ/ถังขยะ", "You can restore it from History / trash."), variant: "danger", confirmText: isDraft ? t("ทิ้งร่าง", "Discard") : t("ลบ", "Delete") }))) return;
+    await call(API, { action: "delete", id: f.id }); await load(isDraft ? live?.id : undefined);
+    toast.undo(isDraft ? t("ทิ้งร่างแล้ว", "Draft discarded") : t("ลบเส้นทางแล้ว", "Workflow deleted"), async () => { try { await call(API, { action: "restore", id: f.id }); await loadRef.current(f.id); } catch (e) { fail(e); } });
+  });
+  const restore = (f: WhFlow, action: "restore" | "restore_version") => guarded(async () => {
+    if (!(await mayLeave())) return;
+    await call(API, { action, id: f.id }); setHistoryOpen(false); await load(action === "restore" ? f.id : f.live_id ?? undefined); toast.success(t("กู้คืนแล้ว", "Restored"));
+  });
+  const openHistory = () => { setHistoryOpen(true); setHistory(null); if (live) call<{ versions: WhFlow[] }>(`${API}?versions=${live.id}`).then((j) => setHistory(j.versions)).catch((e) => { setHistory([]); fail(e); }); else setHistory([]); };
+  const openNew = async () => { if (await mayLeave()) setNameForm({ mode: "new", name: "", name_en: "", from: live ? "copy" : "starter" }); };
+  const submitName = async () => {
+    const v = nameForm; if (!v || !v.name.trim()) return;
+    if (v.mode === "rename") { if (buf) change({ ...buf, name: v.name.trim(), name_en: v.name_en.trim() }); setNameForm(null); return; }
+    const fid = view !== "all" ? view : siteFloors[0]?.id; if (!fid) { toast.warning(t("สาขานี้ยังไม่มีชั้น สร้างในโหมดจัดผังก่อน", "This site has no floors yet. Add one in layout mode first.")); return; }
+    const list = v.from === "starter" ? starterSteps(tree, fid, () => crypto.randomUUID()) : v.from === "copy" ? cleanSteps((live?.steps ?? []).map((s) => ({ ...s, id: crypto.randomUUID() }))) : [];
+    try {
+      const { flow } = await call<{ flow: WhFlow }>(API, { action: "save", flow: { id: crypto.randomUUID(), site_id: siteId, name: v.name, name_en: v.name_en, steps: list } });
+      put(flow); show(flow); viewFor(flow); setNameForm(null); toast.success(t("สร้างเส้นทางแล้ว", "Workflow created"));
+    } catch (e) { fail(e); }
+  };
+
+  if (error && !data) return <ErrorState title={t("เปิดโหมด Workflow ไม่ได้", "Could not open Workflow mode")} hint={error} onRetry={() => void load()} />;
+  if (!data) return <LoadingState variant="cards" label={t("กำลังโหลดเส้นทาง…", "Loading workflow…")} />;
+
+  // ── คำแนะนำ ──
+  const slow = cap.bottlenecks.map(byId).filter((s): s is FlowStep => !!s);
+  const legNames = (w: string) => route.legs.filter((l) => (l.warn as string[]).includes(w)).map((l) => `${steps.findIndex((s) => s.id === l.from) + 1}→${steps.findIndex((s) => s.id === l.to) + 1}`).join(", ");
+  const lost = steps.filter((s) => !buildingOf(tree, s.floor_id));
+  const tips: { tone: "bad" | "warn" | "info"; text: string; onClick?: () => void }[] = [];
+  if (slow.length === 1 && cap.rate != null) tips.push({ tone: "bad", onClick: () => pickStep(slow[0].id), text: t(`คอขวดคือ “${slow[0].name}” ทำได้ ${fmtRate(cap.rate)} ใบ/ชม.`, `“${nameOf(slow[0])}” is the bottleneck at ${fmtRate(cap.rate)} pcs/h.`) + (cap.plusOne && cap.plusOne > cap.rate + 0.05 ? t(` เพิ่มอีก 1 คน ทั้งไลน์ได้ราว ${fmtRate(cap.plusOne)} ใบ/ชม.`, ` One more person lifts the line to about ${fmtRate(cap.plusOne)} pcs/h.`) : "") });
+  if (slow.length > 1) tips.push({ tone: "bad", text: t(`ช้าเท่ากัน ${slow.length} ขั้น: ${slow.map((s) => s.name).join(", ")}`, `${slow.length} steps are equally slow: ${slow.map(nameOf).join(", ")}`) });
+  if (cap.missing.length) tips.push({ tone: "info", onClick: () => pickStep(cap.missing[0]), text: t(`ยังไม่ใส่นาทีต่อใบ ${cap.missing.length} ขั้น จับเวลาจริงแล้วกรอก คอขวดจึงจะแม่น`, `${cap.missing.length} steps have no minutes yet. Time them to get an accurate bottleneck.`) });
+  if (lost.length) tips.push({ tone: "warn", onClick: () => pickStep(lost[0].id), text: t(`${lost.length} ขั้นอยู่บนชั้นที่ถูกลบไปแล้ว เลือกชั้นใหม่ให้ก่อนบันทึก`, `${lost.length} steps are on a deleted floor. Pick a new floor before saving.`) });
+  if (legNames("blocked")) tips.push({ tone: "warn", text: t(`ช่วง ${legNames("blocked")} ทางเดินถูกขวาง ระยะที่เห็นเป็นเส้นตรงโดยประมาณ`, `Path ${legNames("blocked")} is blocked. The distance shown is a straight-line estimate.`) });
+  if (legNames("no_stairs")) tips.push({ tone: "warn", text: t(`ช่วง ${legNames("no_stairs")} ข้ามชั้นแต่ผังยังไม่มีบันไดหรือลิฟต์`, `Path ${legNames("no_stairs")} changes floors but the plan has no stairs or lift.`) });
+  if (legNames("no_exit")) tips.push({ tone: "warn", text: t(`ช่วง ${legNames("no_exit")} ข้ามตึกแต่ผังยังไม่มีประตูออก`, `Path ${legNames("no_exit")} changes buildings but the plan has no exit door.`) });
+  if (route.busy.length) tips.push({ tone: "warn", text: t("พื้นสีส้มคือทางเดินที่มี 3 ช่วงขึ้นไปใช้ร่วมกัน เสี่ยงติดขัด", "Orange floor marks aisles shared by 3 or more paths, where people may get stuck.") });
+
+  const kpi = (label: string, value: string, unit: string, old?: { v: number; now: number; lowerBetter: boolean; fmt: (n: number) => string } | null, bad = false) => (
+    <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+      <div className="text-xs text-slate-500">{label}</div>
+      <div className={`truncate text-lg font-semibold ${bad ? "text-red-700" : "text-slate-800"}`} title={value}>{value} <span className="text-xs font-normal text-slate-500">{unit}</span></div>
+      {old && old.fmt(old.v) !== old.fmt(old.now) && <div className={`text-xs ${(old.now < old.v) === old.lowerBetter ? "text-emerald-700" : "text-red-700"}`}>{t("เดิม", "was")} {old.fmt(old.v)}</div>}
+    </div>
+  );
+  const n0 = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 0 }), secs = (n: number) => (n < 60 ? `${Math.round(n)} ${t("วินาที", "s")}` : `${(n / 60).toFixed(1)} ${t("นาที", "min")}`);
+  const field = (label: string, node: ReactNode, cls = "") => <div className={`min-w-0 text-xs text-slate-600 ${cls}`}><div className="mb-1">{label}</div>{node}</div>;
+  const inp = "h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-800 disabled:bg-slate-50";
+  const pickedView = steps.length > 0 && view !== "all" ? steps.filter((s) => s.floor_id === view).length : null;
+
+  return (
+    // มือถือ: ภาพ 3D ขึ้นก่อน แล้วค่อยตัวเลข/ร่าง/ขั้นตอน (ลำดับ order-*)
+    <div className="flex flex-col gap-3">
+      {/* เส้นทาง + คำสั่ง */}
+      <div className="flex flex-wrap items-center gap-2">
+        {tree.sites.length > 1 && <SearchableSelect className="w-40" value={siteId} options={tree.sites.map((s) => ({ value: s.id, label: s.name }))} onChange={async (v) => { if (v && v !== siteId && (await mayLeave())) onSite(v); }} />}
+        {lives.length > 0 && <Choice use="one" options={lives.map((f) => ({ key: f.id, label: f.name, label_en: f.name_en }))} value={live?.id ?? null} onChange={(id) => void switchTo(id)} />}
+        {canEdit && <button type="button" className={btn} onClick={() => void openNew()}><Icon name="plus" />{t("เส้นทางใหม่", "New workflow")}</button>}
+        {live && <button type="button" className={btn} onClick={openHistory} aria-label={t("ประวัติ / ถังขยะ", "History / trash")}><Icon value="i:history" /><span className="hidden sm:inline">{t("ประวัติ / ถังขยะ", "History / trash")}</span></button>}
+        {!live && data.trash.length > 0 && <button type="button" className={btn} onClick={openHistory}><Icon name="trash" />{t("ถังขยะ", "Trash")}</button>}
+        {live && <a className={btn} href={`/inventory/layout/flow-print?site=${siteId}&id=${openId}`} target="_blank" rel="noopener" title={dirty ? t("พิมพ์จากที่บันทึกล่าสุด (ที่แก้ค้างไว้ยังไม่รวม)", "Prints the last saved version") : undefined} aria-label={t("พิมพ์", "Print")}><Icon name="printer" /><span className="hidden sm:inline">{t("พิมพ์", "Print")}</span></a>}
+        {open && canEdit && (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <button type="button" className={`${btn} w-9 !px-0`} disabled={!past.length} onClick={undo} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("ย้อนกลับ", "Undo")}><Icon name="arrow-back-up" /></button>
+            <button type="button" className={`${btn} w-9 !px-0`} disabled={!future.length} onClick={redo} title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")} aria-label={t("ทำซ้ำ", "Redo")}><Icon name="arrow-forward-up" /></button>
+            <SaveButton onSave={save} disabled={!dirty || busy} label={open.kind === "draft" ? t("บันทึกร่าง", "Save draft") : t("บันทึก", "Save")} />
+          </div>
+        )}
+      </div>
+
+      {!open || !buf ? (
+        <EmptyState icon={<Icon value="i:route" />} title={t("ยังไม่มีเส้นทางงานของสาขานี้", "No workflow for this site yet")}
+          hint={canEdit ? t("เริ่มจากขั้นตอนตัดเย็บกระเป๋ามาตรฐาน 8 ขั้น แล้วลากวางให้ตรงกับหน้างาน", "Start from the 8 standard bag-making steps, then drag them to match your floor.") : t("ให้ผู้ที่มีสิทธิ์จัดผังเป็นคนสร้าง", "Ask someone with layout permission to create one.")}
+          action={canEdit ? { label: t("สร้างเส้นทางแรก", "Create the first workflow"), onClick: () => void openNew() } : undefined} />
+      ) : (
+        <>
+          {/* ร่าง / เทียบก่อน-หลัง */}
+          {(drafts.length > 0 || canEdit) && (
+            <div className={`order-3 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm md:order-none ${open.kind === "draft" ? "border-violet-200 bg-violet-50" : "border-slate-200 bg-slate-50"}`}>
+              {drafts.length > 0 && <Choice use="one" options={[{ key: live!.id, label: "ผังจริง", label_en: "Live plan" }, ...drafts.map((d, i) => ({ key: d.id, label: `ร่าง ${i + 1}`, label_en: `Draft ${i + 1}` }))]} value={open.id} onChange={(id) => void switchTo(id)} />}
+              {open.kind === "draft" ? (
+                <>
+                  <span className="text-violet-800">{t("กำลังลองผังใหม่ ผังจริงยังไม่เปลี่ยน", "Trying a new plan. The live plan is unchanged.")}</span>
+                  {canEdit && <button type="button" className={btn} disabled={busy || dirty} title={dirty ? t("บันทึกร่างก่อน", "Save the draft first") : undefined} onClick={() => void applyDraft()}><Icon name="check" />{t("ใช้ร่างนี้", "Use draft")}</button>}
+                  {canEdit && <button type="button" className={btn} disabled={busy} onClick={() => void remove()}><Icon name="trash" />{t("ทิ้งร่าง", "Discard")}</button>}
+                </>
+              ) : canEdit && <button type="button" className={btn} disabled={busy} onClick={() => void makeDraft()}><Icon value="i:flask" />{t("ลองผังใหม่เป็นร่าง", "Try a new plan as a draft")}</button>}
+              {baseFlow && <label className="flex cursor-pointer items-center gap-1.5 text-slate-700"><input type="checkbox" className="h-4 w-4" checked={compare} onChange={(e) => setCompare(e.target.checked)} />{t("เทียบกับเดิม (เส้นเทา)", "Compare with before (grey)")}</label>}
+              {open.kind === "live" && canEdit && (
+                <span className="ml-auto flex gap-2">
+                  <button type="button" className={btn} onClick={() => setNameForm({ mode: "rename", name: buf.name, name_en: buf.name_en, from: "blank" })}><Icon name="edit" />{t("เปลี่ยนชื่อ", "Rename")}</button>
+                  <button type="button" className={btn} disabled={busy} onClick={() => void remove()}><Icon name="trash" />{t("ลบเส้นทาง", "Delete")}</button>
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="order-2 grid grid-cols-2 gap-2 md:order-none md:grid-cols-4">
+            {kpi(t("ผลิตได้", "Output"), cap.rate == null ? "—" : fmtRate(cap.rate), cap.rate == null ? t("ยังไม่ใส่นาที", "no minutes yet") : t("ใบ/ชม.", "pcs/h"), cap.rate != null && oldCap?.rate != null ? { v: oldCap.rate, now: cap.rate, lowerBetter: false, fmt: fmtRate } : null)}
+            {kpi(t("เดินต่อรอบ", "Walk per round"), n0(route.meters), `${t("ม.", "m")} · ~${secs(route.seconds)}`, oldRoute ? { v: oldRoute.meters, now: route.meters, lowerBetter: true, fmt: (n) => `${n0(n)} ${t("ม.", "m")}` } : null)}
+            {kpi(t("เส้นทางตัดกัน", "Crossings"), n0(route.crossings.length), t("จุด", "spots"), oldRoute ? { v: oldRoute.crossings.length, now: route.crossings.length, lowerBetter: true, fmt: n0 } : null)}
+            {kpi(t("คอขวด", "Bottleneck"), slow.length ? slow.map(nameOf).join(", ") : "—", "", null, slow.length > 0)}
+          </div>
+
+          <div className="order-1 md:order-none"><FullscreenStage fs={fs} className="">
+            <div className={`flex flex-col gap-2 ${fs.on ? "min-h-0 flex-1" : ""}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Choice use="one" options={[{ key: "all", label: "รวมทุกชั้น", label_en: "All floors" }, ...siteFloors.map((f) => ({ key: f.id, label: f.label, count: steps.filter((s) => s.floor_id === f.id).length || null }))]} value={view} onChange={setView} collapseAtMobile={2} />
+                <span className="flex-1" />
+                {canEdit && <button type="button" className={btn} onClick={addStep}><Icon name="plus" />{t("เพิ่มขั้น", "Add step")}</button>}
+                {canEdit && <button type="button" className={btn} disabled={busy || steps.length < 2} onClick={autoArrange}><Icon name="wand" />{busy ? t("กำลังจัด…", "Working…") : t("ช่วยจัดผังให้", "Arrange for me")}</button>}
+                <button type="button" className={btn} aria-pressed={run} onClick={() => setRun(!run)}><Icon value={run ? "i:player-pause" : "i:player-play"} />{run ? t("หยุด", "Pause") : t("เล่น", "Play")}</button>
+              </div>
+              <Warehouse3D model={model} onPick={(p) => pickStep(p?.startsWith(FLOW_PICK) ? p.slice(FLOW_PICK.length) : null)}
+                canPlace={(id, x, y) => { const s = byId(id.slice(FLOW_PICK.length)); return !!s && stepFits(tree, steps, { ...s, pos_x: x, pos_y: y }); }}
+                onDragEnd={(id, x, y) => { const s = id.slice(FLOW_PICK.length); patch(s, { pos_x: Math.round(x * 100) / 100, pos_y: Math.round(y * 100) / 100 }); setSelId(s); }}
+                corner={<Wh3dViewBar view={view3d} fs={fs} walls={!phone} />} className={fs.on ? "min-h-0 flex-1" : "h-[52vh] min-h-[320px] lg:h-[62vh]"}>
+                {pickedView === 0 && <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-white/95 px-3 py-1.5 text-xs text-slate-600 shadow-sm">{t("ชั้นนี้ยังไม่มีขั้นตอน", "No steps on this floor")}</div>}
+              </Warehouse3D>
+            </div>
+          </FullscreenStage></div>
+          <p className="order-4 text-xs md:order-none text-slate-500">{canEdit ? (view === "all" ? t("ภาพรวมดูอย่างเดียว เลือกชั้นก่อนถ้าจะลากย้ายจุดงาน", "Overview is view-only. Pick a floor to move steps.") : t("ลากโต๊ะงานเพื่อย้าย เส้นทางคิดใหม่ให้ทันที อ้อมผนังและลอดประตูตามผังจริง", "Drag a step to move it. Paths re-route around walls and through doors.")) : ""} {t("กล่องบนโต๊ะ = งานค้างจริงจากใบจ่ายงาน (1 กล่อง ≈ 50 ใบ) เวลาเดินเป็นค่าประมาณ", "Boxes on a table are real pending work orders (1 box ≈ 50 pcs). Walking time is an estimate.")}</p>
+
+          {tips.length > 0 && (
+            <ul className="order-5 space-y-1.5 md:order-none">
+              {tips.map((x, i) => {
+                const cls = `flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left text-sm ${x.tone === "bad" ? "bg-red-50 text-red-800" : x.tone === "warn" ? "bg-amber-50 text-amber-900" : "bg-blue-50 text-blue-800"}`;
+                const inner = <><Icon value={x.tone === "info" ? "i:clock" : "i:alert-triangle"} className="mt-0.5 shrink-0" /><span>{x.text}</span></>;
+                return <li key={i}>{x.onClick ? <button type="button" className={cls} onClick={x.onClick}>{inner}</button> : <div className={cls}>{inner}</div>}</li>;
+              })}
+            </ul>
+          )}
+
+          {/* แถบขั้นตอน */}
+          <div className="order-6 grid grid-cols-2 gap-2 md:order-none sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            {steps.map((s, i) => {
+              const tone = cap.tone[s.id] ?? "none", r = stepRate(s), l = stepLoad(s, loads);
+              return (
+                <button key={s.id} type="button" onClick={() => pickStep(selId === s.id ? null : s.id)} aria-pressed={selId === s.id}
+                  className={`min-w-0 rounded-xl border p-2.5 text-left ${TONE_CARD[tone]} ${selId === s.id ? "ring-2 ring-blue-500" : ""}`}>
+                  <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] text-white" style={{ background: TONE[tone] }}>{i + 1}</span>
+                    <span className="truncate">{nameOf(s)}</span>{s.locked && <Icon name="lock" className="ml-auto shrink-0 text-slate-400" />}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-600">{r == null ? t("ยังไม่ใส่นาที", "No minutes yet") : `${fmtRate(r)} ${t("ใบ/ชม.", "pcs/h")}`} · {s.workers} {t("คน", s.workers === 1 ? "person" : "people")}</div>
+                  {l && <div className="text-xs text-slate-600">{t("ค้าง", "Pending")} {n0(l.pieces)} {t("ใบ", "pcs")}{l.hours != null && l.pieces > 0 ? ` · ~${l.hours < 10 ? l.hours.toFixed(1) : n0(l.hours)} ${t("ชม.", "h")}` : ""}</div>}
+                  {tone === "bad" && <div className="text-xs font-medium text-red-700">{t("คอขวด", "Bottleneck")}</div>}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* แก้ขั้นที่เลือก */}
+          {sel && (
+            <section className="order-7 rounded-xl md:order-none border border-slate-200 bg-white p-3 sm:p-4" aria-label={t("แก้ขั้นที่เลือก", "Edit step")}>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <h2 className="mr-auto flex items-center gap-2 text-sm font-semibold text-slate-800"><Icon value={FLOW_KINDS[sel.kind].icon} />{t("ขั้นที่", "Step")} {selIdx + 1} · {nameOf(sel)}</h2>
+                {canEdit && <>
+                  <button type="button" className={btn} disabled={selIdx === 0} onClick={() => moveStep(-1)}><Icon name="chevron-left" />{t("ทำก่อน", "Earlier")}</button>
+                  <button type="button" className={btn} disabled={selIdx === steps.length - 1} onClick={() => moveStep(1)}>{t("ทำทีหลัง", "Later")}<Icon name="chevron-right" /></button>
+                  <button type="button" className={btn} onClick={() => refit(sel, { width: sel.depth, depth: sel.width })}><Icon name="refresh" />{t("หมุน", "Rotate")}</button>
+                  <button type="button" className={btn} onClick={() => removeStep(sel)}><Icon name="trash" />{t("ลบขั้น", "Delete step")}</button>
+                </>}
+              </div>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {field(t("ชื่อขั้น", "Step name"), <input key={`n${sel.id}${sel.name}`} className={inp} disabled={!canEdit} maxLength={60} defaultValue={sel.name} onBlur={(e) => { const v = e.target.value.trim(); if (v) patch(sel.id, { name: v }); else e.target.value = sel.name; }} />)}
+                {field(t("ชื่ออังกฤษ", "English name"), <input key={`e${sel.id}${sel.name_en}`} className={inp} disabled={!canEdit} maxLength={60} defaultValue={sel.name_en} onBlur={(e) => patch(sel.id, { name_en: e.target.value.trim() })} />)}
+                {field(t("นาทีต่อใบ (1 คนทำ 1 ใบ)", "Minutes per piece (1 person)"), <StepInput className="h-9 w-full" value={sel.minutes} disabled={!canEdit} min={0} step={0.5} placeholder={t("จับเวลาแล้วกรอก", "Time it")} onChange={(v) => patch(sel.id, { minutes: v && v > 0 ? Math.min(1000, v) : null })} />)}
+                {field(t("จำนวนคน", "People"), <StepInput className="h-9 w-full" value={sel.workers} disabled={!canEdit} min={1} max={100} integer onChange={(v) => patch(sel.id, { workers: Math.max(1, Math.min(100, Math.round(v ?? 1))) })} />)}
+                {field(t("ประเภทงาน", "Type"), <SearchableSelect value={sel.kind} disabled={!canEdit} options={(Object.keys(FLOW_KINDS) as FlowKind[]).map((k) => ({ value: k, label: t(FLOW_KINDS[k].label, FLOW_KINDS[k].label_en) }))} onChange={(v) => { if (v) patch(sel.id, { kind: v as FlowKind }); }} />)}
+                {field(t("อยู่ชั้นไหน", "Floor"), <SearchableSelect value={sel.floor_id} disabled={!canEdit} options={siteFloors.map((f) => ({ value: f.id, label: f.label }))} onChange={(v) => { if (v && v !== sel.floor_id) { refit(sel, { floor_id: v }); if (view !== "all") setView(v); } }} />)}
+                {field(t("แผนก/โต๊ะที่ทำ (ดึงงานค้าง)", "Department (for pending work)"), <SearchableMultiSelect values={sel.department_ids} disabled={!canEdit} options={data.departments.map((d) => { const l = loads.find((x) => x.department_id === d.id); return { value: d.id, label: t(d.name, d.name_en || d.name), sub: l ? `${t("ค้าง", "Pending")} ${n0(l.pieces)}` : undefined }; })} onChange={(v) => patch(sel.id, { department_ids: v })} />, "col-span-2")}
+                {field(t("กว้าง × ลึก (เมตร)", "Width × depth (m)"), <div className="flex gap-1.5"><StepInput compact className="h-9 w-full" value={sel.width} disabled={!canEdit} step={0.1} onChange={(v) => { if (v && v >= 0.5 && v <= 20) refit(sel, { width: v }); }} /><StepInput compact className="h-9 w-full" value={sel.depth} disabled={!canEdit} step={0.1} onChange={(v) => { if (v && v >= 0.5 && v <= 20) refit(sel, { depth: v }); }} /></div>)}
+                <label className="col-span-2 flex cursor-pointer items-center gap-2 self-end pb-2 text-sm text-slate-700 lg:col-span-3"><input type="checkbox" className="h-4 w-4" disabled={!canEdit} checked={sel.locked} onChange={(e) => patch(sel.id, { locked: e.target.checked })} />{t("ล็อกที่ไว้ (ย้ายไม่ได้จริง เช่น โต๊ะตัดใหญ่) ตัวช่วยจัดผังจะไม่ย้าย", "Lock in place (cannot really be moved). Auto-arrange will leave it.")}</label>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+
+      <ERPModal open={!!nameForm} onClose={() => setNameForm(null)} size="sm" title={nameForm?.mode === "rename" ? t("เปลี่ยนชื่อเส้นทาง", "Rename workflow") : t("เส้นทางใหม่", "New workflow")} hasUnsavedChanges={!!nameForm && nameForm.mode === "new" && !!(nameForm.name || nameForm.name_en)}
+        footer={<SaveButton onSave={submitName} disabled={!nameForm?.name.trim()} label={nameForm?.mode === "rename" ? t("ใช้ชื่อนี้", "Use this name") : t("สร้าง", "Create")} />}>
+        {nameForm && (
+          <div className="space-y-3">
+            {field(t("ชื่อแบบกระเป๋า / เส้นทาง", "Bag type / workflow name"), <input autoFocus className={inp} maxLength={80} value={nameForm.name} placeholder={t("เช่น กระเป๋าสตางค์", "e.g. Wallet")} onChange={(e) => setNameForm({ ...nameForm, name: e.target.value })} />)}
+            {field(t("ชื่ออังกฤษ (ไม่บังคับ)", "English name (optional)"), <input className={inp} maxLength={80} value={nameForm.name_en} onChange={(e) => setNameForm({ ...nameForm, name_en: e.target.value })} />)}
+            {nameForm.mode === "new" && <Choice use="one" label={t("เริ่มจาก", "Start from")} options={[...(live ? [{ key: "copy" as const, label: `สำเนา “${live.name}”`, label_en: `Copy of “${live.name_en || live.name}”` }] : []), { key: "starter" as const, label: "ขั้นมาตรฐาน 8 ขั้น", label_en: "8 standard steps" }, { key: "blank" as const, label: "ว่าง", label_en: "Blank" }]} value={nameForm.from} onChange={(from) => setNameForm({ ...nameForm, from })} />}
+          </div>
+        )}
+      </ERPModal>
+
+      <ERPModal open={historyOpen} onClose={() => setHistoryOpen(false)} size="md" title={t("ประวัติ / ถังขยะ", "History / trash")}>
+        {!history ? <LoadingState /> : (
+          <div className="space-y-4 text-sm">
+            {([[t("ผังก่อนหน้า", "Earlier plans"), history, "restore_version"], [t("ถังขยะ", "Trash"), data.trash, "restore"]] as const).map(([label, list, action]) => (
+              <div key={action}>
+                <div className="mb-1 font-medium text-slate-800">{label}</div>
+                {!list.length && <p className="text-slate-500">{t("ไม่มีรายการ", "Nothing here")}</p>}
+                {list.map((f) => (
+                  <div key={f.id} className="flex items-center gap-2 border-b border-slate-100 py-2">
+                    <div className="min-w-0 flex-1"><div className="truncate text-slate-800">{t(f.name, f.name_en || f.name)}{f.kind === "draft" ? ` (${t("ร่าง", "draft")})` : ""} · {f.steps.length} {t("ขั้น", "steps")}</div>
+                      <div className="text-xs text-slate-500">{new Date(f.updated_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" })} {f.updated_by_name ?? ""}</div></div>
+                    {canEdit && <button type="button" className={btn} disabled={busy} onClick={() => void restore(f, action)}><Icon name="arrow-back-up" />{t("กู้คืน", "Restore")}</button>}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </ERPModal>
+    </div>
+  );
+}
