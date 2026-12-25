@@ -139,6 +139,22 @@ const MIXC = [0, 1, 2, 3].map(k => `c=mix(c,rcl(o_,uM${k},uP${k}),w.${'xyzw'[k]}
 const FU = '\n#ifndef gl_FragColor\n' + FK.map((_, i) => `uniform float uF${i};`).join('') + 'uniform float uHat;uniform float uHatY;uniform vec3 uHn;uniform float uHw;\n#endif\n';
 const uniOf = (tx, ms, c) => { const u = { uTx: { value: tx }, uMs: { value: ms } }; for (let k = 0; k < 4; k++) { u['uP' + k] = { value: new T.Color(c[k] || '#888888') }; u['uM' + k] = { value: new T.Color(c[k] || '#888888') }; u['uQ' + k] = { value: 0 } } for (let i = 0; i < 6; i++) u['uF' + i] = { value: 0 }; return u };
 // share of trunk (1) and arm (0) per point, so that width and length leave the sleeves alone
+const easeSleeveCap = g => {
+  const {position, aM} = g.attributes;
+  if (!aM || !aM.array.some(v=>v>.5)) return;
+  // Ease across the shoulder instead of moving the sleeve along the arm.
+  const P=position.array;
+  for(let j=0;j<P.length;j+=3){
+    const x=Math.abs(P[j]), y=P[j+1], z=P[j+2];
+    if(x<.31 || y<5.63 || y>6.52) continue;
+    const along=.604*(x-.48)-.797*(y-6.2);
+    const across=.797*(x-.48)+.604*(y-6.2);
+    const w=ss(.31,.5,x)*ss(5.63,5.93,y)*(1-ss(.22,.52,along))*ss(-.11,.04,across);
+    P[j]+=Math.sign(P[j])*.021*w;
+    P[j+1]+=.039*w;
+    P[j+2]+=z*.15*w;
+  }
+};
 // Imported strapless dresses have no sleeves. Nearest skin can be an arm
 // at the upper rim, so rebind only the bodice on the decoded working copy.
 const fitStrapless = g => {
@@ -179,18 +195,56 @@ const picM = (r, u, pick) => { const [o] = PIECE[r.base][0].material.SO, y0 = r.
   return m };
 // a shape of its own: texture by its own coordinates
 const objO = r => r.kind === 'hair' ? { hair: 1, sway: 1 } : r.kind === 'top' ? { noc: 2 } : r.kind === 'bot' ? {} : { drs: 1, skt: 1, arma: 1 };
-const objM = (r, u, pick) => { const hr = r.kind === 'hair', y0 = hr ? 7.9 : r.kind === 'bot' || r.kind === 'skirt' ? 4.95 : 5.85, body = `/*${pick ? 'pk' : 'obj'}*/vec4 o4=texture2D(uTx,vTv);if(o4.a<.4)discard;` + (pick ? `outgoingLight=vec3(fract(vTv),1.);diffuseColor.a=7.;` : `vec4 w=texture2D(uMs,vTv);vec3 o_=o4.rgb,c=o_;${MIXC}if(!gl_FrontFacing)c*=.5;float l=lam(N);outgoingLight=c*mix(.66,1.08,smoothstep(.12,.86,l))*mix(.72,1.,vAo);`);
+const objM = (r, u, pick) => { const hr = r.kind === 'hair', y0 = hr ? 7.9 : r.kind === 'bot' || r.kind === 'skirt' ? 4.95 : 5.85, body = `/*${pick ? 'pk' : 'obj'}*/vec4 o4=texture2D(uTx,vTv);if(o4.a<.4)discard;` + (pick ? `outgoingLight=vec3(fract(vTv),1.);diffuseColor.a=7.;` : `vec4 w=texture2D(uMs,vTv);vec3 o_=o4.rgb,c=o_;${MIXC}if(!gl_FrontFacing)c*=${r.kind === 'dress' || r.kind === 'top' ? '.87' : '.5'};float l=lam(gl_FrontFacing?N:-N);outgoingLight=c*mix(.66,1.08,smoothstep(.12,.86,l))*mix(.72,1.,vAo);`);
   const fit = hr ? `{vec3 c=vec3(0.,7.82,-.09),d=transformed-c;d*=1.+uF0*.18;d.x*=1.+uF1*.18;d.xz*=1.+uF5*.12;if(d.y<0.)d.y*=1.+uF2*.35;d+=vec3(0.,uF4*.25,uF3*.25);{float l=length(d/vec3(${fx(HR.x)},${fx(HR.y)},${fx(HR.z)})),h=dot(d,uHn)+7.82;d*=1.-max(0.,1.-(.92+.04*(1.-exp(-max(0.,l-1.)*6.)))/max(l,.5))*min(1.,uHat)*smoothstep(uHatY,uHatY+.32,h)*(1.-smoothstep(uHw,uHw+.16,h));}transformed=c+d;}\n` : `{float k=aL,s=uF0*.16;vec3 d=transformed;d.xz*=1.+(s+uF1*.16)*k;d.y-=(${fx(y0)}-d.y)*(s+uF2*.32)*k*step(d.y,${fx(y0)});d+=normal*((uF5>0.?.05:.02)*uF5+(1.-k)*(uF0+uF1>0.?.05:.015)*(uF0+uF1));d+=vec3(0.,uF4*.25,uF3*.15)*mix(.35,1.,k);transformed=d;}\n`;
   const m = soft({ side: T.DoubleSide, ...objO(r), ...(pick ? { nolit: 1 } : {}) }, u, body, ['attribute float aL;varying vec2 vTv;\n' + FU + RCL, 'vTv=uv;\n', fit]); if (r.long) m.defines.LSKT = ''; if (r.solid) m.side = T.FrontSide; return m };
 
 // ---- bring a stored piece into the page ----
 const INF = new Map(), busy = new Map(), gone = new Set();
+// Intersect the actual cloth with thin horizontal slices. Coarse vertex
+// bins can bridge a neckline or a cutout, hiding skin through empty space.
+const coveredBand = (g, band) => {
+  if (!band) return null;
+  const [lo, hi] = band, step = .0125, count = Math.ceil((hi-lo)/step);
+  if (count < 1) return null;
+  const P = g.attributes.position.array, ix = g.index.array, N = 128;
+  const slices = Array.from({length:count}, () => new Uint8Array(N));
+  for (let t=0; t<ix.length; t+=3) {
+    const a=ix[t]*3, b=ix[t+1]*3, c=ix[t+2]*3;
+    const low=Math.min(P[a+1],P[b+1],P[c+1]), high=Math.max(P[a+1],P[b+1],P[c+1]);
+    if (high<=lo || low>=hi) continue;
+    const edges=[a,b,c,a];
+    for(let j=Math.max(0,Math.floor((low-lo)/step)); j<count; j++){
+      const y=lo+(j+.5)*step;
+      if(y>=high) break;
+      if(y<low) continue;
+      let first;
+      for(let k=0;k<3;k++){
+        const u=edges[k],v=edges[k+1];
+        if((P[u+1]>y)===(P[v+1]>y)) continue;
+        const f=(y-P[u+1])/(P[v+1]-P[u+1]);
+        const x=mix(P[u],P[v],f), z=mix(P[u+2],P[v+2],f)-.03;
+        if(Math.abs(x)>.72 || x*x+z*z<.01) break;
+        let end=Math.atan2(x,z)*N/(2*PI);
+        if(first===undefined){first=end;continue}
+        end-=N*Math.round((end-first)/N);
+        for(let i=Math.ceil(Math.min(first,end));i<=Math.max(first,end);i++) slices[j][(i+N)%N]=1;
+      }
+    }
+  }
+  // Leave a margin on the covered side of openings for deformation.
+  const safe = longest(slices.map(row=>row.every(Boolean)),lo,step);
+  if (!safe) return null;
+  // The underarm is narrower than the torso. Avoid a visible horizontal cut there.
+  const upper = Math.min(safe[1],5.72);
+  return upper > safe[0] ? [safe[0],upper] : null;
+};
 const build = async r => { const n = '@' + r.id; if (PIECE[n]) return n; const c = card(r.id) || r, mean = c.parts.map(p => p.c); let g;
   const px = await unpack(r.tex), ms = await unpack(r.msk), wr = r.route === 'C', tx = texD(px, r.w, r.h, true, wr), mt = texD(ms, r.w, r.h, false, wr);
   if (r.route === 'B') { g = await need(r.base); sideOf(g); armShare(g) }
-  else { g = new T.BufferGeometry(); for (const [k, [C, s, nm]] of Object.entries(AT)) if (r.at[k]) g.setAttribute(k, new T.BufferAttribute(new C((await unpack(r.at[k])).buffer), s, nm)); const ix = await unpack(r.ix); g.setIndex(new T.BufferAttribute(new Uint32Array(ix.buffer), 1)); if (r.kind === 'dress') fitStrapless(g); if (r.kind === 'skirt' || r.kind === 'dress') DR[n] = r.long ? skD({ a: r.a, b: r.b, sa: .06, sh: .17 })(g) : makeDrape(g, 1.2) }
+  else { g = new T.BufferGeometry(); for (const [k, [C, s, nm]] of Object.entries(AT)) if (r.at[k]) g.setAttribute(k, new T.BufferAttribute(new C((await unpack(r.at[k])).buffer), s, nm)); const ix = await unpack(r.ix); g.setIndex(new T.BufferAttribute(new Uint32Array(ix.buffer), 1)); if (r.kind === 'dress') { easeSleeveCap(g); fitStrapless(g) } if (r.kind === 'skirt' || r.kind === 'dress') DR[n] = r.long ? skD({ a: r.a, b: r.b, sa: .06, sh: .17 })(g) : makeDrape(g, 1.2) }
   if (PIECE[n]) return n;
-  const u = { ...uniOf(tx, mt, mean), ...(r.kind === 'hair' ? { uHat, uHatY, uHn, uHw } : {}) }, m = r.route === 'B' ? picM(r, u) : objM(r, u), me = put(g, m); me.visible = false; me.layers.set(0); PIECE[n] = [me]; if (r.kind === 'hair') PIECE[n].hair = 1; if (r.hid) HID[n] = r.hid; if (r.ls) LSK[n] = r.ls; INF.set(n, { r, u, me, px, ms, tx, mt, mean, slip: r.slip || 3.75 }); return n };
+  const u = { ...uniOf(tx, mt, mean), ...(r.kind === 'hair' ? { uHat, uHatY, uHn, uHw } : {}) }, m = r.route === 'B' ? picM(r, u) : objM(r, u), me = put(g, m); me.visible = false; me.layers.set(0); PIECE[n] = [me]; if (r.kind === 'hair') PIECE[n].hair = 1; if (r.hid) HID[n] = wr ? coveredBand(g,r.hid) : r.hid; if (r.ls) LSK[n] = r.ls; INF.set(n, { r, u, me, px, ms, tx, mt, mean, slip: r.slip || 3.75 }); return n };
 const AT = { position: [Float32Array, 3], normal: [Int8Array, 3, true], uv: [Float32Array, 2], ao: [Float32Array, 1], skinIndex: [Uint8Array, 4], skinWeight: [Uint8Array, 4, true], aG: [Float32Array, 1], aM: [Float32Array, 1], aL: [Float32Array, 1] };
 const drop = id => { const n = '@' + id, q = INF.get(n); if (!q) return; q.me.parent?.remove(q.me); q.me.material.dispose(); q.pm?.dispose(); q.tx.dispose(); q.mt.dispose(); if (q.r.route === 'C') q.me.geometry.dispose(); delete PIECE[n]; delete HID[n]; delete LSK[n]; delete DR[n]; INF.delete(n) };
 // called by the page while it dresses her
