@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  columnTokens, defaultPrefs, docColumnsOrdered, docPrintPerms, docWidthUsedMm, normalizePrefs, renderDocTable, templateHasCopyLabel, withCopies,
+  columnTokens, defaultPrefs, docColumnsOrdered, docPrintPerms, docWidthUsedMm, normalizePrefs, renderDocTable, templateHasCopyLabel, withCopies, docOption, withLineNoteSlot,
 } from "@/lib/doc-print-prefs";
 import { renderTemplate } from "@/lib/template";
 
@@ -85,5 +85,20 @@ describe("ต้นฉบับ / สำเนา (withCopies)", () => {
     expect(templateHasCopyLabel({ header_html: "{{{ copy_label }}}" })).toBe(true);
     expect(templateHasCopyLabel({ header_html: "<div>ใบวางบิล</div>" })).toBe(false);
     expect(templateHasCopyLabel(null)).toBe(false);
+  });
+});
+
+describe("ใบส่งสินค้า — ข้อความใต้สินค้า", () => {
+  const body = "<table>{{#lines}}<tr><td>{{product_name}}</td></tr>{{/lines}}</table>{{note}}";
+  it("เปิด = ขึ้นใต้ชื่อสินค้า (กัน HTML) · บรรทัดว่างไม่มีกล่องเกิน", () => {
+    const html = renderTemplate(withLineNoteSlot(body), { note: "N", lines: [
+      { product_name: "A", line_note: "PO1 ชำรุด 2 <ชิ้น>" }, { product_name: "B", line_note: "" }] });
+    expect(html).toContain("PO1 ชำรุด 2 &lt;ชิ้น&gt;</div></td>");
+    expect(html).toContain("<td>B</td>");
+  });
+  it("แม่แบบที่มีช่องอยู่แล้วไม่เติมซ้ำ · ค่าเริ่มต้น = ไม่โชว์ (ใบเดิมหน้าตาเดิม)", () => {
+    expect(withLineNoteSlot("{{product_name}} {{line_note}}")).toBe("{{product_name}} {{line_note}}");
+    expect(docOption("delivery_note", defaultPrefs("delivery_note"), "show_line_note")).toBe(false);
+    expect(docOption("delivery_note", normalizePrefs("delivery_note", { options: { show_line_note: true } }), "show_line_note")).toBe(true);
   });
 });
