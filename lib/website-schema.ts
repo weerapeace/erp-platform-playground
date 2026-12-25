@@ -3084,6 +3084,69 @@ export const SECTION_SCHEMAS: Record<string, SectionSchema> = {
     },
   },
 
+  // 🎀 ตัวละครขยับได้ (2026-12-25 · เจ้าของเลือกแบบ C: แบนเนอร์หน้าแรก + มุมจอหน้าอื่น) — เว็บร้าน: src/components/mascot · docs/website-mascot.md
+  mascot: {
+    type: "mascot",
+    meta: { label: "ตัวละครขยับได้", icon: "🎀", hint: "ตัวละครโบกมือ ขยิบตา เด้ง · แตะแล้วมีกล่องคำพูด · ตั้งให้ตามไปมุมจอทุกหน้าได้", group: "พื้นฐาน" },
+    fields: [
+      text("title", "หัวข้อ", { default: "สวัสดี ยินดีต้อนรับ", max: 80 }),
+      area("desc", "คำอธิบายสั้น", { default: "", max: 200 }),
+      link("link", "ปุ่ม", "ดูสินค้าทั้งหมด", "/shop"),
+      f("textSide", "ข้อความอยู่ฝั่งไหน (คอม)", "select", {
+        group: "layout",
+        default: "left",
+        display: "seg",
+        options: [
+          { v: "left", l: "ซ้าย" },
+          { v: "right", l: "ขวา" },
+        ],
+        hint: "มือถือ: ข้อความอยู่บน ตัวละครอยู่ล่างเสมอ",
+      }),
+      f("bgColor", "สีพื้น", "color", { group: "media", default: "", hint: "ว่าง = สีพื้นของเว็บ" }),
+      f("corner", "ตัวเล็กมุมจอทุกหน้า", "toggle", { group: "layout", default: true, hint: "ใช้ได้เมื่อ Section นี้อยู่ในหน้าแรก · ไม่ขึ้นที่หน้าแรก ตะกร้า และชำระเงิน · ลูกค้ากดซ่อนได้" }),
+      f("cornerWho", "มุมจอ: ตัวไหน", "select", { group: "layout", default: "gold", options: [
+          { v: "gold", l: "ผมทอง" },
+          { v: "shopper", l: "ผมชมพูถือถุง" },
+          { v: "satchel", l: "ผมชมพูสะพายกระเป๋า" },
+        ], showIf: { key: "corner", eq: true } }),
+      f("cornerSide", "มุมจอ: ฝั่งไหน", "select", {
+        group: "layout",
+        default: "left",
+        display: "seg",
+        options: [
+          { v: "left", l: "ซ้าย" },
+          { v: "right", l: "ขวา" },
+        ],
+        showIf: { key: "corner", eq: true },
+      }),
+      f("cornerSays", "มุมจอ: คำพูดตอนแตะ", "list", { default: ["สวัสดีค่า มีอะไรถูกใจไหมคะ", "ลองดูสินค้ามาใหม่ได้นะคะ"], max: 6, wide: true, hint: "แตะแต่ละครั้งพูดทีละข้อความ · ว่าง = ไม่มีกล่องคำพูด", showIf: { key: "corner", eq: true } }),
+    ],
+    children: {
+      key: "cast",
+      label: "ตัวละครในแบนเนอร์",
+      itemLabel: "ตัวละคร",
+      icon: "🎀",
+      min: 1,
+      max: 3,
+      fields: [
+        f("who", "ตัวละคร", "select", { default: "gold", options: [
+          { v: "gold", l: "ผมทอง" },
+          { v: "shopper", l: "ผมชมพูถือถุง" },
+          { v: "satchel", l: "ผมชมพูสะพายกระเป๋า" },
+        ] }),
+        f("says", "คำพูดตอนแตะ", "list", { default: ["สวัสดีค่า"], max: 6, wide: true, hint: "แตะแต่ละครั้งพูดทีละข้อความ · ว่าง = ไม่มีกล่องคำพูด" }),
+      ],
+      summary: (it) => ({ gold: "ผมทอง", shopper: "ผมชมพูถือถุง", satchel: "ผมชมพูสะพายกระเป๋า" })[s(it.who)] ?? "ตัวละคร",
+      starter: () => [
+        { who: "gold", says: ["สวัสดีค่า", "วันนี้มีของน่ารักเพียบเลย"] },
+        { who: "shopper", says: ["ช้อปกันเถอะ!", "ได้ของถูกใจหรือยังคะ"] },
+        { who: "satchel", says: ["ยินดีต้อนรับค่า", "กระเป๋าใบนี้น่ารักไหมคะ"] },
+      ],
+    },
+    summary: (b) => `${count(arr(b.cast).length, "ตัว")}${b.corner ? " · มุมจอทุกหน้า" : ""}`,
+    validate: (b, label) => (arr(b.cast).some((x) => x.enabled !== false) ? [] : [{ level: "warning", message: `${label}: ยังไม่มีตัวละครในแบนเนอร์` }]),
+  },
+
   // 📖 เลื่อนเล่าเรื่อง (2026-12-24 · อ้างอิง bareminimum.co.th · เจ้าของเลือกแบบ A "กระเป๋าเดินเรื่อง") — เว็บร้าน: src/components/home/ScrollStory.tsx
   //   เวทีเต็มจอค้างไว้ การเลื่อน = เล่นเรื่อง · รูปสินค้าใบเดียวขยับ/ขยายไปทุกฉาก แล้วลงไปเป็นสินค้าใบแรกของฉากจบ · docs/website-scroll-story.md
   "scroll-story": {

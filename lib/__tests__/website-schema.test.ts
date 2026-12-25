@@ -554,6 +554,24 @@ describe("📖 เลื่อนเล่าเรื่อง (scroll-story ·
   });
 });
 
+describe("🎀 ตัวละครขยับได้ (mascot · 2026-12-25)", () => {
+  type M = { corner: boolean; cornerWho: string; cornerSays: string[]; cast: Record<string, unknown>[] };
+  const norm = (b: Record<string, unknown>) => normalizeBlocks([{ id: "m", type: "mascot", ...b }])[0] as unknown as M;
+  it("วางใหม่ = ครบ 3 ตัว มีคำพูด + ตัวมุมจอเปิดอยู่ · ไม่มีคำเตือน", () => {
+    const b = newBlock("mascot", 1) as unknown as M;
+    expect(b.cast.map((x) => x.who)).toEqual(["gold", "shopper", "satchel"]);
+    expect(b).toMatchObject({ corner: true, cornerWho: "gold" });
+    expect(validateBlocks([b as unknown as Block]).map((x) => x.message).join(" ")).not.toMatch(/ตัวละคร/);
+  });
+  it("ตัวที่ไม่รู้จัก = ผมทอง · ไม่เกิน 3 ตัว · ลบคำพูดหมดได้ · เก็บอังกฤษ", () => {
+    const b = norm({ cornerWho: "zz", cornerSays: [], cast: [{ who: "x", says: ["ก"], says_en: ["A"] }, {}, {}, {}] });
+    expect(b.cornerWho).toBe("gold");
+    expect(b.cornerSays).toEqual([]);
+    expect(b.cast).toHaveLength(3);
+    expect(b.cast[0]).toMatchObject({ who: "gold", says_en: ["A"] });
+  });
+});
+
 describe("🔁 แกลเลอรี: เปลี่ยนรูปเองทุก x วิ (2026-10-22)", () => {
   const norm = (b: Record<string, unknown>) => normalizeBlocks([{ id: "g", type: "gallery", ...b }])[0] as unknown as Record<string, unknown> & { items: Record<string, unknown>[] };
   const imgs = (n: number) => Array.from({ length: n }, (_, i) => ({ imageKey: `a/${i}.jpg`, alt: `รูป ${i}` }));
