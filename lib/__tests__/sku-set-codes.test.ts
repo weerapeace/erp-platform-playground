@@ -13,7 +13,7 @@ const fakeAdmin = (rows: Record<string, Row>) => ({ from: () => {
 const codes: SetCode[] = [{ shop: "shopee", code: "A", brand_id: "b" }, { shop: "lazada", code: "A", brand_id: "b" }, { shop: "tiktok", code: "A", brand_id: "b" }, { shop: "line_shopping", code: "A", brand_id: "b" }];
 
 describe("รหัสร้านของชุด", () => {
-  beforeEach(() => saveMatches.mockClear());
+  beforeEach(() => { saveMatches.mockClear(); });
   it("ถอด = ส่ง sku_id ว่างทุกรหัส (ไม่ใช่ตั้งไม่ต้องจับคู่)", async () => {
     await unbindSetCodes(fakeAdmin({}), codes);
     expect(saveMatches.mock.calls[0][1]).toEqual(codes.map((c) => ({ ...c, sku_id: null })));
