@@ -8,7 +8,8 @@
  * ใช้เมื่อ: ให้คนแต่งตัวละคร/โชว์ตัวละครของใคร · ห้ามใช้: รูปโปรไฟล์วงกลมเล็กทั่วไป (ใช้ avatar_url ตามเดิม)
  */
 import { useEffect, useRef, useState } from "react";
-import { useLang, useT } from "@/components/i18n";
+import dynamic from "next/dynamic";
+import { useT } from "@/components/i18n";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import { avatarPickable,
@@ -17,6 +18,10 @@ import { avatarPickable,
 } from "@/lib/avatar-parts";
 import { drawAvatar, tintedPartUrl, type ZoneTint } from "./render";
 import { avatarStageStyle } from "./stage";
+import { ColorRow } from "./color-row";
+import type { Doll3dPhotoHooks } from "./doll3d-frame";
+import { Avatar3dFace, Avatar3dPicture } from "./picture-3d";
+import type { Pic3d } from "@/lib/avatar3d-pic";
 
 export { avatarProfileBlob } from "./render";
 export { useAvatarParts } from "./use-parts";
@@ -37,9 +42,15 @@ function drawCached(key: string, config: AvatarConfig, extra?: AvatarExtraPart[]
 }
 
 /** โชว์ตัวละคร (canvas วาดใหม่เมื่อค่าเปลี่ยน) */
-export function AvatarView({ config, className = "", title, extra, style, renderWidth }: { config: AvatarConfig; className?: string; title?: string; /** ชิ้นจากคลัง */ extra?: AvatarExtraPart[]; style?: React.CSSProperties;
+export function AvatarView(p: AvatarViewProps) {
+  return p.img3d ? <Avatar3dPicture pic={p.img3d} className={p.className} style={p.style} title={p.title} renderWidth={p.renderWidth} /> : <ChibiView {...p} />;
+}
+type AvatarViewProps = { config: AvatarConfig; className?: string; title?: string; /** ชิ้นจากคลัง */ extra?: AvatarExtraPart[]; style?: React.CSSProperties;
   /** ความกว้างจริงของภาพในจอ (px · รวมความคมจอแล้ว) — ตัวละครเยอะ ๆ (ผังพนักงาน) ใส่ไว้ประหยัดหน่วยความจำ · ไม่ใส่ = เต็มขนาด 362×620 */
-  renderWidth?: number }) {
+  renderWidth?: number;
+  /** ใช้ตัวละคร 3D เป็นรูปโปรไฟล์อยู่ → วาดรูปครึ่งตัวที่เก็บไว้แทน (กรอบเท่าจิบิ) */
+  img3d?: Pic3d | null };
+function ChibiView({ config, className = "", title, extra, style, renderWidth }: AvatarViewProps) {
   const ref = useRef<HTMLCanvasElement>(null);
   const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src + (e.zones ?? "") + (e.dark ?? "") + (e.fb ? "F" : "") + (e.cm ?? "") + (e.z3 ? "3" : "") + (e.ly ? JSON.stringify(e.ly) : "")).join() : "");
   const rw = renderWidth ? Math.max(16, Math.min(362, Math.round(renderWidth))) : 0;
@@ -60,9 +71,12 @@ export function AvatarView({ config, className = "", title, extra, style, render
 }
 
 /** รูปวงกลมซูมดูชิ้นส่วนบนตัวละคร (ใช้ในลิสต์/ตารางลองใส่) */
-export function AvatarPartThumb({ config, cat, extra, size = 64, className = "", lite = false }: { config: AvatarConfig; cat: AvatarCategory; extra?: AvatarExtraPart[]; size?: number; className?: string;
+export function AvatarPartThumb({ config, cat, extra, size = 64, className = "", lite = false, img3d }: { config: AvatarConfig; cat: AvatarCategory; extra?: AvatarExtraPart[]; size?: number; className?: string;
   /** วาดภาพเล็กพอดีวง (ประหยัดหน่วยความจำ เวลาโชว์หน้าคนเยอะ ๆ) */
-  lite?: boolean }) {
+  lite?: boolean;
+  /** ใช้ตัวละคร 3D เป็นรูปโปรไฟล์อยู่ → รูปหน้า 3D ในวงกลมเดียวกัน */
+  img3d?: Pic3d | null }) {
+  if (img3d) return <Avatar3dFace pic={img3d} size={size} className={className} />;
   const zk = cat === "eyes" || cat === "brows" || cat === "facc" ? "eyes" : cat === "mouth" ? "mouth" : cat === "outfit" || cat === "held" ? "body" : "head";
   const z = ZOOM[zk], k = size / 64;
   return (
@@ -78,37 +92,6 @@ type ColorKey = "hc" | "ec" | "bc" | "tc" | "oc" | "hic" | "skin" | "bg";
 const ZOOM: Record<"head" | "eyes" | "mouth" | "body", { w: number; l: number; t: number }> = {
   head: { w: 160, l: -48, t: -18 }, eyes: { w: 168, l: -52, t: -84 }, mouth: { w: 218, l: -77, t: -148 }, body: { w: 88, l: -12, t: -76 },
 };
-
-/** แถวเลือกสี: ปุ่ม "สีเดิม/ตามผม" (ถ้ามี) + สีสำเร็จรูป + เลือกสีเอง */
-function ColorRow({ label, value, swatches, onPick, orig }: {
-  label: string; value: string; swatches: readonly string[]; onPick: (v: string) => void;
-  orig?: { label: string; title: string; color: string; on: boolean; onClick: () => void };
-}) {
-  const t = useT();
-  const custom = !!value && !swatches.includes(value) && !orig?.on;
-  return (
-    <div>
-      <div className="mb-1.5 text-xs font-medium text-slate-600">{label}</div>
-      <div className="flex flex-wrap items-center gap-2">
-        {orig && (
-          <button type="button" onClick={orig.onClick} aria-pressed={orig.on} title={orig.title}
-            className={`h-8 rounded-full border-2 border-white px-3 text-[11px] text-white shadow-[0_0_0_1px_#e2e8f0] ${orig.on ? "ring-2 ring-blue-500" : ""}`}
-            style={{ background: orig.color, textShadow: "0 0 2px #0008" }}>{orig.label}</button>
-        )}
-        {swatches.map((h) => (
-          <button key={h} type="button" onClick={() => onPick(h)} aria-label={h} aria-pressed={value === h && !orig?.on}
-            className={`h-8 w-8 rounded-full border-2 border-white shadow-[0_0_0_1px_#e2e8f0] ${value === h && !orig?.on ? "ring-2 ring-blue-500" : ""}`}
-            style={{ background: h }} />
-        ))}
-        <label title={t("เลือกสีเอง", "Custom color")}
-          className={`relative h-8 w-8 cursor-pointer overflow-hidden rounded-full border-2 border-white shadow-[0_0_0_1px_#e2e8f0] ${custom ? "ring-2 ring-blue-500" : ""}`}
-          style={{ background: custom ? value : "conic-gradient(#f66,#fc6,#6c6,#6cf,#96f,#f6c,#f66)" }}>
-          <input type="color" value={value || "#888888"} onChange={(e) => onPick(e.target.value)} className="absolute -inset-2 h-12 w-12 cursor-pointer opacity-0" />
-        </label>
-      </div>
-    </div>
-  );
-}
 
 function OptButton({ on, label, layers, zoom, onClick }: {
   on: boolean; label: string; layers: (string | null)[]; zoom: keyof typeof ZOOM; onClick: () => void;
@@ -143,7 +126,10 @@ function useTinted(list: { key: string; src: string | null; mode: "cloth" | "fla
   return map;
 }
 
-export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null, libraryHref = "/profile/avatar-parts", onView3D }: {
+/** กรอบ 3D + ตัวเก็บกับบัญชี — โหลดเฉพาะตอนกด 3D */
+const Doll3dFrame = /* @__PURE__ */ dynamic(() => import("./doll3d-frame").then((m) => m.Doll3dFrame), { ssr: false, loading: () => <div className="h-[min(82dvh,820px)] min-h-[560px] w-full animate-pulse rounded-2xl bg-slate-200" /> });
+
+export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null, libraryHref = "/profile/avatar-parts", onView3D, start3D = false, photo3D }: {
   value: AvatarConfig;
   onChange: (c: AvatarConfig) => void;
   /** ค่าตอนเปิด (ปุ่ม "เริ่มใหม่" กลับไปค่านี้) */
@@ -156,10 +142,13 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   libraryHref?: string | null;
   /** บอกหน้าแม่ว่ากำลังดู 3D (ตัว 3D บันทึกเอง) → หน้าแม่ต้องซ่อนปุ่มบันทึกตัว 2D */
   onView3D?: (on: boolean) => void;
+  /** เปิดมาที่แท็บ 3D เลย */
+  start3D?: boolean;
+  /** มี = ใช้ตัวละคร 3D เป็นรูปโปรไฟล์ของคนที่ล็อกอินได้ (หน้าโปรไฟล์ของตัวเองเท่านั้น) */
+  photo3D?: Doll3dPhotoHooks;
 }) {
   const t = useT();
-  const { lang } = useLang();
-  const [is3D, setIs3D] = useState(false);
+  const [is3D, setIs3D] = useState(start3D);
   const [cat, setCat] = useState<Cat>("hair");
   const hist = useRef<AvatarConfig[]>([]);
   const c = value;
@@ -223,13 +212,11 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
     </div>
   );
 
-  // ตัวละคร 3D = ตัวแต่งทั้งชุดใน public/doll3d (docs/avatar-3d.md) · อยู่ในกรอบแยก โหลดเฉพาะตอนกด 3D · แยกจากจิบิ 2D
+  // ตัวละคร 3D = ตัวแต่งทั้งชุดใน public/doll3d (docs/avatar-3d.md) · อยู่ในกรอบแยก โหลดเฉพาะตอนกด 3D · เก็บกับบัญชีเอง (doll3d-frame) · แยกจากจิบิ 2D
   if (is3D) return (
     <div className="space-y-2">
       {viewToggle}
-      <iframe src={`/doll3d/index.html?lang=${lang === "en" ? "en" : "th"}`} title={t("ตัวแต่งตัวละคร 3D", "3D character creator")}
-        className="block h-[min(82dvh,820px)] min-h-[560px] w-full rounded-2xl border-0 bg-slate-200" />
-      <p className="text-xs text-slate-500">{t("ตัวละคร 3D บันทึกเองในเบราว์เซอร์เครื่องนี้ ไม่ต้องกดบันทึก · แยกจากตัวละคร 2D และยังไม่ใช้เป็นรูปโปรไฟล์", "The 3D character saves itself in this browser. It is separate from the 2D one and isn't used as a profile picture yet.")}</p>
+      <Doll3dFrame photo={photo3D} />
     </div>
   );
 

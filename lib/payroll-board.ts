@@ -8,6 +8,7 @@
  */
 
 import type { AvatarMoodState } from "@/lib/avatar-parts";
+import type { Pic3d } from "@/lib/avatar3d-pic";
 
 export const NO_DEPT = "__none__";
 
@@ -25,6 +26,8 @@ export type BoardCard = {
   avatar_config: Record<string, unknown> | null; gender: string | null;
   /** อารมณ์วันนี้ (เจ้าตัวตั้งที่การ์ดโปรไฟล์ · หมดอายุเที่ยงคืน) */
   mood?: AvatarMoodState | null;
+  /** ใช้ตัวละคร 3D เป็นรูปโปรไฟล์ → ผังโชว์รูปครึ่งตัวนี้แทนจิบิ */
+  pic3d?: Pic3d | null;
 };
 
 /** name_en = ชื่อแผนกภาษาอังกฤษ (ว่าง = ใช้ชื่อไทย) */

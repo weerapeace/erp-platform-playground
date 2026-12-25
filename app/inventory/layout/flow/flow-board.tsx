@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
-import { AvatarView } from "@/components/avatar-maker";
+import { AvatarPartThumb, AvatarView } from "@/components/avatar-maker";
 import { PersonAvatar } from "@/components/seat-map";
 import { machineOf } from "@/lib/warehouse-flow-station";
 import { boardLayout, linkKey, linksOf, type FlowBoxPos, type FlowLink } from "@/lib/warehouse-flow-graph";
@@ -111,7 +111,7 @@ export function FlowBoardView({ steps, capacity, route, loads, people, selected,
                   <span className="mt-0.5 w-full truncate text-xs text-slate-600">{floorLabel ? floorLabel(s) : t(m.th, m.en)}</span>
                   <span className="w-full truncate text-xs text-slate-600">{tone === "bad" ? <b className="font-medium text-red-700">{t("คอขวด", "Bottleneck")} </b> : null}{r == null ? t("ยังไม่ใส่นาที", "No minutes yet") : `${fmtRate(r)} ${t("ใบ/ชม.", "pcs/h")}`}{l ? ` · ${t("ค้าง", "Pending")} ${l.pieces.toLocaleString("th-TH", { maximumFractionDigits: 0 })}` : ""}</span>
                   <span className="mt-auto flex items-center gap-0.5">
-                    {who.slice(0, 4).map((p) => (p.chibi ? <span key={p.id} title={p.nickname || p.name} className="relative block h-[26px] w-[26px] shrink-0 overflow-hidden rounded-full bg-slate-100 ring-1 ring-slate-200"><AvatarView config={p.chibi.cfg} extra={p.chibi.extra} renderWidth={64} className="absolute max-w-none" style={{ width: 32, left: -3, top: -2 }} /></span> : <PersonAvatar key={p.id} p={{ ...p, chibi: undefined }} size={26} />))}
+                    {who.slice(0, 4).map((p) => (p.chibi ? <span key={p.id} title={p.nickname || p.name} className="relative block h-[26px] w-[26px] shrink-0 overflow-hidden rounded-full bg-slate-100 ring-1 ring-slate-200">{p.chibi.img3d ? <AvatarPartThumb config={p.chibi.cfg} cat="hair" img3d={p.chibi.img3d} size={26} /> : <AvatarView config={p.chibi.cfg} extra={p.chibi.extra} renderWidth={64} className="absolute max-w-none" style={{ width: 32, left: -3, top: -2 }} />}</span> : <PersonAvatar key={p.id} p={{ ...p, chibi: undefined }} size={26} />))}
                     <span className="ml-auto inline-flex items-center gap-0.5 whitespace-nowrap text-xs text-slate-500" title={t(`มีชื่อแล้ว ${who.length} จาก ${s.workers} คน`, `${who.length} of ${s.workers} people assigned`)}>{who.length}/{s.workers}<Icon value="i:user" size={12} /></span>
                   </span>
                 </button>

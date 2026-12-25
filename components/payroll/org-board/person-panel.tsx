@@ -117,7 +117,7 @@ function SummaryTab({ c, face, color, categoryLabel, showPhoto, zones, zone, ser
   return (
     <div className="space-y-4 text-sm">
       <div className="flex items-center gap-3 rounded-2xl p-3" style={{ background: `linear-gradient(135deg, ${color}1f, transparent)` }}>
-        <div className="shrink-0">{face ? <AvatarView config={face.cfg} extra={face.extra} renderWidth={140} style={{ width: 70 }} /> : <PhotoFace c={c} color={color} showPhoto={showPhoto} px={64} />}</div>
+        <div className="shrink-0">{face ? <AvatarView config={face.cfg} extra={face.extra} img3d={face.pic3d} renderWidth={140} style={{ width: 70 }} /> : <PhotoFace c={c} color={color} showPhoto={showPhoto} px={64} />}</div>
         <div className="min-w-0 space-y-1">
           <span className="inline-block rounded-full px-2 py-0.5 text-xs font-medium text-white" style={{ background: color }}>{categoryLabel}</span>
           <div className="text-slate-700">{c.position_name || t("ไม่ระบุตำแหน่ง", "No position")}</div>
@@ -239,7 +239,7 @@ function CharacterTab({ c, autoFace, deptLook, extra, canEdit, onChanged }: {
     <div className="space-y-3">
       <p className="text-[11px] text-slate-500">{savedCfg ? t("แต่งไว้แล้ว", "Customized") : t("ตอนนี้เป็นตัวละครอัตโนมัติ (หน้าสุ่ม + ชุดแผนก) — แต่งแล้วกดบันทึก", "This is the automatic character (random face + department outfit). Edit it and save.")}</p>
       <AvatarMaker value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={start} onView3D={setView3D} />
-      {view3D ? <p className="border-t border-slate-100 pt-3 text-xs text-slate-500">{t("ตัว 3D ที่แต่งตรงนี้อยู่ในเบราว์เซอร์ของคุณ ยังไม่ผูกกับพนักงานคนนี้ · กด 2D ด้านบนเพื่อแต่งและบันทึกตัวละครของเขา", "A 3D character made here stays in your browser and isn't linked to this employee yet. Press 2D above to dress up and save their character.")}</p>
+      {view3D ? <p className="border-t border-slate-100 pt-3 text-xs text-slate-500">{t("ตัว 3D ตรงนี้เป็นตัวของคุณเอง ไม่ใช่ของพนักงานคนนี้ · กด 2D ด้านบนเพื่อแต่งและบันทึกตัวละครของเขา", "The 3D character here is your own, not this employee's. Press 2D above to dress up and save their character.")}</p>
       : <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
         <button type="button" disabled={busy || (!dirty && !!savedCfg)} onClick={() => void save(cfg)}
           className="h-9 flex-1 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("กำลังบันทึก…", "Saving…") : t("บันทึกตัวละคร", "Save character")}</button>

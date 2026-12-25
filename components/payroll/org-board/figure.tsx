@@ -13,11 +13,12 @@ import { useT } from "@/components/i18n";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { FIG, type BoardCard } from "@/lib/payroll-board";
 import type { AvatarConfig, AvatarExtraPart, AvatarMoodState } from "@/lib/avatar-parts";
+import type { Pic3d } from "@/lib/avatar3d-pic";
 import { ChibiMoodFrame } from "@/components/avatar-maker/mood";
 
 /** ตัวละครของการ์ด (null = โหมดรูปถ่าย) */
 /** cfg = ใส่หน้าตามอารมณ์วันนี้แล้ว · mood = ไว้วาดสติ๊กเกอร์/ข้อความเหนือหัว */
-export type OrgFace = { cfg: AvatarConfig; extra: AvatarExtraPart[]; mood: AvatarMoodState | null } | null;
+export type OrgFace = { cfg: AvatarConfig; extra: AvatarExtraPart[]; mood: AvatarMoodState | null; /** ใช้ตัวละคร 3D เป็นรูปโปรไฟล์ → รูปครึ่งตัวที่เก็บไว้ */ pic3d?: Pic3d | null } | null;
 
 /** keyframes ขยับตัวตอนชี้ — วางครั้งเดียวที่รากของกระดาน */
 export const ORG_FIGURE_CSS = "@keyframes orgbob{from{transform:translateY(0)}to{transform:translateY(-4px)}}";
@@ -50,7 +51,7 @@ export function OrgFigure({
         <span aria-hidden className="absolute bottom-0.5 left-1/2 h-2 -translate-x-1/2 rounded-[50%] bg-slate-900/10" style={{ width: sz.w * 0.7 }} />
         {face ? (
           <ChibiMoodFrame mood={face.mood?.mood} note={face.mood?.note} emoteSize={size === "lg" ? 20 : 16}>
-            <AvatarView config={face.cfg} extra={face.extra} renderWidth={sz.w * 2 * res} className="relative" style={{ width: sz.w }} />
+            <AvatarView config={face.cfg} extra={face.extra} img3d={face.pic3d} renderWidth={sz.w * 2 * res} className="relative" style={{ width: sz.w }} />
           </ChibiMoodFrame>
         ) : (
           <PhotoFace c={c} color={color} showPhoto={showPhoto} px={Math.round(sz.w * 0.92)} />

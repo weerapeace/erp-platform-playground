@@ -60,6 +60,10 @@ export interface CardEl {
   clip?: boolean;
   /** ปิดการแต่งชั้นหลักชั่วคราว (ตาในรายการเอฟเฟกต์ของแผงชั้น) — ชิ้นปรับซ้อนใช้ pieces[].hidden */
   fxOff?: boolean;
+  /** ข้อความลูกค้า: ขนาดตั้งต้นก่อนระบบย่อให้พอดีช่อง (pt) · ไม่มี = ไม่ได้ย่อ — lib/gift-card-fit */
+  fitFrom?: number;
+  /** ข้อความลูกค้า: คนปรับขนาดเอง → ไม่ย่อให้อัตโนมัติ */
+  sizeLock?: boolean;
   /** กลุ่มชั้น — id เดียวกัน = กลุ่มเดียวกัน (กดชิ้นบนการ์ด = เลือกทั้งกลุ่ม ย้ายไปด้วยกัน · เจ้าของเลือก 2026-12-14) */
   group?: string;
   /** ชื่อกลุ่ม (เก็บเหมือนกันในทุกสมาชิก · ว่าง = "กลุ่ม") */
@@ -411,6 +415,8 @@ export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | n
     base.role = r.role === "message" || r.role === "to" || r.role === "from" ? r.role : null;
     if (typeof r.slot === "string" && /^[a-z]{1,12}$/.test(r.slot)) base.slot = r.slot;
     base.style = cleanStyle(r.style);
+    if (typeof r.fitFrom === "number" && r.fitFrom > base.style.size) base.fitFrom = num(r.fitFrom, base.style.size, FONT_SIZE_MIN, FONT_SIZE_MAX);
+    if (r.sizeLock === true) base.sizeLock = true;
   } else if (kind === "image") {
     const src = okSrc(r.src);
     if (!src) return null;
@@ -529,6 +535,7 @@ export function resizeDoc(doc: CardDoc, w: number, h: number): CardDoc {
     els: doc.els.map((e) => ({
       ...e, x: r2(e.x * kx), y: r2(e.y * ky), w: r2(e.w * kx), h: r2(e.h * ky),
       ...(e.style ? { style: { ...e.style, size: Math.max(FONT_SIZE_MIN, r2(e.style.size * k)) } } : {}),
+      ...(e.fitFrom ? { fitFrom: Math.max(FONT_SIZE_MIN, r2(e.fitFrom * k)) } : {}),
     })),
   };
 }
@@ -575,6 +582,12 @@ export function fillTexts(doc: CardDoc, t: Partial<CardTexts>): CardDoc {
     }
   }
   return out;
+}
+
+/** ใส่ข้อความลง "แม่แบบ" — การ์ดสำเร็จรูป (ไม่มีช่องข้อความลูกค้า) ไม่เอาข้อความไปวางทับ · ใส่ได้แค่ ถึง/จาก ที่มีช่องอยู่แล้ว
+ *  ใช้ตัวนี้ทุกที่ที่เลือก/โชว์แม่แบบ — fillTexts ตรง ๆ จะเพิ่มช่องข้อความให้เองแล้วทับลาย (บั๊ก 2026-12-17 และ 12-24) */
+export function fillTemplate(doc: CardDoc, t: Partial<CardTexts>): CardDoc {
+  return acceptsMessage(doc) ? fillTexts(doc, t) : fillTexts(doc, { to: t.to, from: t.from });
 }
 
 // ─── ข้อความตัวอย่าง (บนจอเท่านั้น ไม่ติดตอนพิมพ์/PNG · ไม่บันทึกลงการ์ด) ───

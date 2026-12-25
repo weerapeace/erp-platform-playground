@@ -140,9 +140,9 @@ export function ElementPieces({ projectId, refR2, result, setZ, editable, phone 
   const colors = result.palette.map((c) => c.hex);
   const target = makeIdx != null ? result.zones[makeIdx] : null;
   const empty = items.filter(({ z }) => !z.f?.r2).length;
-  const fillZone = (i: number, it: Uploaded) => {
+  const fillZone = (i: number, it: Uploaded & { kind?: "asset" }) => {
     const prev = result.zones[i]?.f;
-    setZ(i, { f: { r2: it.r2_key, label: it.words, src: { kind: "element", id: it.id } } });
+    setZ(i, { f: { r2: it.r2_key, label: it.words, src: { kind: it.kind ?? "element", id: it.id } } });
     return prev;
   };
 
@@ -180,7 +180,7 @@ export function ElementPieces({ projectId, refR2, result, setZ, editable, phone 
         <ElementMaker projectId={projectId} open onClose={() => setMakeIdx(null)} colors={colors} mood={result.mood} hint={elementHint(target)} zoneType={target.t} preview={refR2 ? { r2: refR2, box: { x: target.x, y: target.y, w: target.w, h: target.h } } : null} phone={phone}
           onPick={(it) => {
             const i = makeIdx;
-            const prev = fillZone(i, { id: it.id, r2_key: it.r2_key, words: it.words });
+            const prev = fillZone(i, { id: it.id, r2_key: it.r2_key, words: it.words, kind: it.kind });
             setMakeIdx(null);
             toast.undo(t("ใส่ชิ้นตกแต่งแล้ว — กดบันทึกเพื่อเก็บ", "Decoration placed — press Save to keep it"), () => setZ(i, { f: prev }));
           }} />

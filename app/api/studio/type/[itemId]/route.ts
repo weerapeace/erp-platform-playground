@@ -75,7 +75,8 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     patch.asset_id = assetId; patch.starred_at = now;
   }
   if (action === "unstar") {
-    if (it.asset_id) await admin.from("assets").update({ status: "trashed" }).eq("id", it.asset_id);
+    // ป้าย/สติกเกอร์อยู่ในคลังสติกเกอร์กลางเสมอ (คนอื่นอาจหยิบไปใช้) — เอาดาวออกไม่ลบจากคลัง
+    if (it.asset_id && it.kind !== "element") await admin.from("assets").update({ status: "trashed" }).eq("id", it.asset_id);
     patch.starred_at = null;
   }
 
@@ -105,6 +106,9 @@ export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextRespon
   const now = new Date().toISOString();
   const { error } = await admin.from(STUDIO_TYPE_TABLE).update({ is_active: false, deleted_at: now, updated_at: now }).eq("id", it.id);
   if (error) return bad("ลบไม่สำเร็จ กรุณาลองใหม่", 500);
+  // ?undo=1 = กดย้อนกลับทันทีหลังสร้าง → เอาออกจากคลังกลางด้วย เฉพาะไฟล์ที่เกิดจากชิ้นนี้เอง (key เดียวกัน) · ลบปกติ = ในคลังกลางยังอยู่
+  if (new URL(request.url).searchParams.get("undo") === "1" && it.kind === "element" && it.asset_id)
+    await admin.from("assets").update({ status: "trashed", trashed_at: now }).eq("id", it.asset_id).eq("r2_key", it.r2_key);
   await writeAuditFor(request, admin, { action: "delete", entityType: STUDIO_TYPE_TABLE, entityId: it.id, metadata: { project_id: it.project_id, soft: true, changes: auditDiff({ deleted_at: null }, { deleted_at: now }) } });
   return NextResponse.json({ data: { ...it, deleted_at: now }, error: null });
 }

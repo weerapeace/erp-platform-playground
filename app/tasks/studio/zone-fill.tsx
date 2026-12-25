@@ -182,7 +182,7 @@ export function ZoneFillPanel({ projectId, refId, refR2 = null, zone, setZ, edit
       )}
       {elOpen && (
         <ElementMaker projectId={projectId} open onClose={() => setElOpen(false)} colors={colors} mood={mood} hint={zone.art || zone.c} zoneType={zone.t} preview={refR2 ? { r2: refR2, box: { x: zone.x, y: zone.y, w: zone.w, h: zone.h } } : null} phone={phone}
-          onPick={(it) => setFill({ r2: it.r2_key, label: it.words, src: { kind: "element", id: it.id } })} />
+          onPick={(it) => setFill({ r2: it.r2_key, label: it.words, src: { kind: it.kind ?? "element", id: it.id } })} />
       )}
       <AiPromptDialog ai={ai} open={promptOpen} title={t("AI คิดข้อความให้จากรูป", "AI suggest text from image")} load={loadPrompt} onClose={() => setPromptOpen(false)}
         onText={(text) => {

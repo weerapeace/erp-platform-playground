@@ -20,7 +20,7 @@ import { clientIp, hitRateLimit } from "@/lib/rate-limit";
 import { isPassThroughImageType, servedFileSafetyHeaders } from "@/lib/served-file-headers";
 import { driveConfigured, driveDownloadFile, driveImageSize } from "@/lib/google-drive";
 import { parseFitQuery, fitTargetRatio, padBox, cropBox } from "@/lib/social-publish/fit";
-import { overlaySvg, parseOverlayQuery } from "@/lib/social-publish/story-overlay";
+import { overlaySvg, parseOverlayQuery, type StorySticker } from "@/lib/social-publish/story-overlay";
 import { ensureStoryFont, STORY_FONT_FAMILY } from "@/lib/social-publish/story-font-server";
 
 export const dynamic = "force-dynamic";
@@ -69,6 +69,23 @@ export async function GET(request: NextRequest): Promise<Response> {
   return res;
 }
 
+/** สติกเกอร์จากคลังกลาง → ชั้นภาพพร้อมวาง (ย่อ + หมุน · ส่วนที่เลยขอบภาพตัดทิ้ง) */
+async function stickerLayers(list: StorySticker[], W: number, H: number): Promise<{ input: Buffer; left: number; top: number }[]> {
+  const sharp = (await import("sharp")).default;
+  const out = await Promise.all(list.map(async (s) => {
+    const src = await loadBytes(s.key);
+    if (src instanceof Response) throw new Error("sticker");
+    const small = await sharp(src.bytes).resize({ width: Math.max(8, Math.round(s.w * W)) }).ensureAlpha().png().toBuffer();
+    const { data, info } = await sharp(small).rotate(s.r, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer({ resolveWithObject: true });
+    const left = Math.round(s.x * W - info.width / 2), top = Math.round(s.y * H - info.height / 2);
+    const x0 = Math.max(0, -left), y0 = Math.max(0, -top);
+    const w = Math.min(info.width - x0, W - Math.max(0, left)), h = Math.min(info.height - y0, H - Math.max(0, top));
+    if (w < 1 || h < 1) return null;
+    return { input: await sharp(data).extract({ left: x0, top: y0, width: w, height: h }).png().toBuffer(), left: Math.max(0, left), top: Math.max(0, top) };
+  }));
+  return out.filter((x): x is { input: Buffer; left: number; top: number } => !!x);
+}
+
 async function render(k: string, sp: URLSearchParams): Promise<Response> {
 
   // ขนาดจริง (ไว้โชว์ความคมชัดในป๊อปโพสต์) — Drive อ่านจาก metadata ไม่ต้องโหลดไฟล์
@@ -88,8 +105,9 @@ async function render(k: string, sp: URLSearchParams): Promise<Response> {
 
   const ov = sp.get("meta") === "1" ? null : parseOverlayQuery(sp);
   const fit = parseFitQuery(sp) ?? (ov ? { mode: "pad" as const, ratio: 9 / 16, bg: "blur" } : null);
-  if (ov) await ensureStoryFont();
+  if (ov && (ov.text || ov.link)) await ensureStoryFont();
   const maxW = Math.min(MAX_W, Math.max(200, Number(sp.get("w")) || MAX_W));
+  let stickerFail = false;
   let out: Uint8Array = src.bytes; let ct = src.type || "image/jpeg";
   try {
     const sharp = (await import("sharp")).default;
@@ -120,12 +138,18 @@ async function render(k: string, sp: URLSearchParams): Promise<Response> {
         // วางกล่องข้อความหลังปรับสัดส่วนแล้ว (ตำแหน่งเทียบกับภาพที่โพสต์จริง)
         const m2 = await sharp(buf).metadata();
         const W2 = m2.width ?? 1080, H2 = m2.height ?? 1920;
-        buf = await sharp(buf).composite([{ input: Buffer.from(overlaySvg(W2, H2, ov, STORY_FONT_FAMILY)), left: 0, top: 0 }]).toBuffer();
+        // สติกเกอร์อยู่ใต้กล่องข้อความ (ข้อความ/ลิงก์ต้องอ่านได้เสมอ)
+        let layers: { input: Buffer; left: number; top: number }[] = [];
+        if (ov.stickers?.length) { try { layers = await stickerLayers(ov.stickers, W2, H2); } catch (e) { stickerFail = true; throw e; } }
+        if (ov.text || ov.link) layers.push({ input: Buffer.from(overlaySvg(W2, H2, ov, STORY_FONT_FAMILY)), left: 0, top: 0 });
+        if (layers.length) buf = await sharp(buf).composite(layers).toBuffer();
       }
       out = new Uint8Array(await sharp(buf).resize({ width: maxW, withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 92, mozjpeg: true }).toBuffer());
     }
     ct = "image/jpeg";
   } catch {
+    // สติกเกอร์เปิดไม่ได้ → ไม่ส่งภาพที่สติกเกอร์หาย (โพสต์ออกไปแล้วแก้ไม่ได้)
+    if (stickerFail) return bad("เปิดสติกเกอร์บนภาพไม่ได้ ลองใหม่อีกครั้ง", 502);
     // แปลงไม่ได้ → ส่งไฟล์เดิมเฉพาะ "รูปจริง" (เช่น HEIC — แพลตฟอร์มอาจปฏิเสธเอง แล้วตัวเรียกใช้รูปสำรอง fb)
     // ไม่ใช่รูป / SVG / ไม่รู้ชนิด = ไม่ส่งไฟล์เดิม (กันไฟล์ HTML/สคริปต์หลุดออกทางลิงก์นี้)
     if (!isPassThroughImageType(src.type)) return bad("แปลงไฟล์นี้เป็นรูปไม่ได้", 415);

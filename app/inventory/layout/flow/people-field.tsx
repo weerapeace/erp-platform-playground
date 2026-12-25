@@ -28,7 +28,7 @@ export function PeopleField({ step, steps, people, departments, canEdit, onChang
           const p = people.get(id), label = p ? p.nickname || p.name : t("ไม่พบ (อาจลาออกแล้ว)", "Not found (may have left)");
           return (
             <div key={id} className="relative flex w-20 flex-col items-center rounded-lg border border-slate-200 bg-slate-50 px-1 pb-1 pt-2" title={p?.name}>
-              {p?.chibi ? <AvatarView config={p.chibi.cfg} extra={p.chibi.extra} renderWidth={88} className="w-11" title={p.name} /> : <Icon value="i:user" className="my-5 text-2xl text-slate-400" />}
+              {p?.chibi ? <AvatarView config={p.chibi.cfg} extra={p.chibi.extra} img3d={p.chibi.img3d} renderWidth={88} className="w-11" title={p.name} /> : <Icon value="i:user" className="my-5 text-2xl text-slate-400" />}
               <span className="mt-1 w-full truncate text-center text-xs text-slate-700">{label}</span>
               {canEdit && <button type="button" onClick={() => onChange(step.employee_ids.filter((x) => x !== id))} aria-label={t(`เอา ${label} ออก`, `Remove ${label}`)} className="absolute right-0 top-0 flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-red-600"><Icon value="i:x" /></button>}
             </div>

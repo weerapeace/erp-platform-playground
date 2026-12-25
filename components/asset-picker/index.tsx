@@ -64,6 +64,11 @@ const SamplePickerPanel = dynamic(() => import("@/components/sample-images/picke
   loading: () => <div className="py-12 text-center text-slate-400 text-sm">กำลังโหลด…</div>,
 });
 
+// 🎀 แท็บสติกเกอร์ (คลังสติกเกอร์กลาง) — โหลดโค้ดเฉพาะตอนกดแท็บ (มีตัวเล่นไฟล์ขยับ)
+const StickerLibrary = dynamic(() => import("@/components/sticker-library"), {
+  ssr: false,
+  loading: () => <div className="py-12 text-center text-slate-400 text-sm">{tr("กำลังโหลด…", "Loading…")}</div>,
+});
 // ✂️ ตัวแยกชิ้นจากไฟล์ออกแบบ (ของกลาง) — โหลดโค้ดเฉพาะตอนเปิด
 const VectorSplitterModal = dynamic(() => import("@/components/vector-splitter").then((m) => m.VectorSplitterModal), { ssr: false });
 
@@ -125,12 +130,13 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   const firstKind = typeFilter ?? kinds?.[0] ?? "";
   const kindTabs = !typeFilter && (kinds?.length ?? 0) > 1 ? kinds! : null;
   const toast = useToast();
-  const [tab, setTab] = useState<"library" | "upload" | "sample" | "recent" | "sheet" | "split">("library");
+  const [tab, setTab] = useState<"library" | "upload" | "sample" | "recent" | "sheet" | "split" | "sticker">("library");
   const [splitter, setSplitter] = useState<{ file: File | null } | null>(null);   // ✂️ ตัวแยกชิ้นที่เปิดอยู่
   const [recentAssets, setRecentAssets] = useState<AssetRow[]>([]);
   useEffect(() => { if (open) setRecentAssets(loadRecent<AssetRow>(RECENT_KEYS.assets)); }, [open]);
   // 📸 SAMPLE Images: ช่องที่รับรูปได้เท่านั้น (ไม่ใช่ช่องวิดีโอ/เอกสารอย่างเดียว · ไม่ล็อกอัลบั้ม · ไม่บังคับโฟลเดอร์ Drive)
   const sampleOk = !lockCollectionName && !requireDriveFolder && !splitSources && (!typeFilter || typeFilter === "image") && (!kinds || kinds.includes("image"));
+  const stickerOk = sampleOk;   // 🎀 ได้ไฟล์รูปนิ่ง (PNG) → เงื่อนไขเดียวกับ SAMPLE
   const splitOk = sampleOk;   // ✂️ ได้ PNG = รูป → เงื่อนไขเดียวกับ SAMPLE
   const fromSample = useRef<Set<string>>(new Set());   // id ที่เลือกมาจากแท็บ SAMPLE (ตอนกดใช้ ดึงแถวคลังจริงมาแทน)
   const [rows, setRows] = useState<AssetRow[]>([]);
@@ -340,6 +346,13 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
     onSelect(final);
     onClose();
   };
+  // 🎀 กด "ใช้ชิ้นนี้" ในแท็บสติกเกอร์: ช่องรูปเดียว = ใส่เลย · หลายรูป = ติ๊กเพิ่มไว้ให้ แล้วเลือกต่อได้
+  const pickSticker = (list: AssetRow[]) => {
+    if (!list.length) return;
+    if (!multiple) { pushRecent(RECENT_KEYS.assets, list[0], RECENT_ASSET_LIMIT); onSelect([list[0]]); onClose(); return; }
+    setSelected((m) => { const n = new Map(m); for (const a of list) n.set(a.id, a); return n; });
+    toast.success(tr(`ติ๊กสติกเกอร์ให้แล้ว ${list.length} ชิ้น — กดปุ่มใช้ด้านล่างเมื่อเลือกครบ`, `${list.length} sticker(s) selected — press the use button below when done`));
+  };
   // ✂️ แยกชิ้นเสร็จ → ติ๊กชิ้นที่บันทึกให้เลย (ช่องรูปเดียว = ชิ้นแรก) แล้วกลับแท็บคลัง
   const onSplitDone = (saved: AssetRow[], layout?: PsdLayout) => {
     setSplitter(null);
@@ -357,7 +370,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   // ใช้ล่าสุด — กรองให้ตรงชนิดที่ช่องนี้รับ
   const recentShown = recentAssets.filter((a) => (typeFilter ? a.asset_type === typeFilter : kindTabs ? kindTabs.includes(a.asset_type as AssetType) : true));
   const orderOf = (id: string) => (multiple ? Array.from(selected.keys()).indexOf(id) + 1 : 0);
-  const unitType = tab === "sample" ? "image" : type;   // คำในปุ่ม/ตัวนับ: รูป · คลิป · ไฟล์
+  const unitType = tab === "sample" || tab === "sticker" ? "image" : type;   // คำในปุ่ม/ตัวนับ: รูป · คลิป · ไฟล์
   // ขนาดช่องรูป (ของกลาง) — จำรายคน · Ctrl+ลูกกลิ้งบนรูป = ย่อ/ขยาย
   const gallery = useGalleryColumns("asset-picker", 6, "0.5rem", { enabled: open });
   const tileGrid = galleryTemplate(gallery.cols, "0.5rem");
@@ -383,6 +396,10 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
         {sampleOk && (
           <button onClick={() => setTab("sample")}
             className={`pb-2 text-sm inline-flex items-center gap-1 ${tab === "sample" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}><Icon value="i:camera" /> SAMPLE Images</button>
+        )}
+        {stickerOk && (
+          <button onClick={() => setTab("sticker")}
+            className={`pb-2 text-sm inline-flex items-center gap-1 ${tab === "sticker" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}><Icon value="i:sparkles" /> {tr("สติกเกอร์", "Stickers")}</button>
         )}
         {designSheets && (
           <button onClick={() => setTab("sheet")}
@@ -516,6 +533,8 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
           renderTile={(a) => <AssetTile a={a} on={selected.has(a.id)} order={orderOf(a.id)} onPick={pick} marked={markedSet.has(a.r2_key)} />} />
       ) : tab === "split" ? (
         <SplitTab onFile={(file) => setSplitter({ file })} />
+      ) : tab === "sticker" ? (
+        <StickerLibrary onUse={pickSticker} multiple={multiple} page="picker" zIndex={zIndex} />
       ) : tab === "sample" ? (
         <SamplePickerPanel multiple={multiple} isSelected={(id) => selected.has(id)} onToggle={pickSample} onPickMany={pickSampleMany} />
       ) : (

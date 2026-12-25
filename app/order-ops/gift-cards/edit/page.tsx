@@ -7,7 +7,7 @@
 // API /api/order-gift-cards · กติกา lib/gift-card-design · ตัวออกแบบ components/card-designer
 // ============================================================
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PlaygroundShell } from "@/components/playground-shell";
@@ -18,7 +18,7 @@ import { SaveBar } from "@/components/save-bar";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
-import { CardDesignerAny, CardPreview, useCardFonts, type UploadedFont } from "@/components/card-designer";
+import { CardDesignerAny, CardFitNote, CardPreview, fitDoc, useCardFonts, useFitTick, type UploadedFont } from "@/components/card-designer";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
@@ -26,7 +26,8 @@ import { formatDateTime } from "@/lib/date";
 import { downloadBlob } from "@/lib/image-clipboard";
 import { CardPhrasePicker } from "../../card-phrase-picker";
 import type { OptionRow } from "../../shared";
-import { acceptsMessage, cardStatus, faceDoc, fillTexts, foldLine, groupTemplates, hasRole, isFolded, roleTexts, type CardDoc, type CardTexts, TEMPLATE_FILL_LABEL } from "@/lib/gift-card-design";
+import { FONT_SIZE_MIN, acceptsMessage, cardStatus, faceDoc, fillTemplate, fillTexts, suggestMessage, foldLine, groupTemplates, hasRole, isFolded, roleLook, roleTexts, withRoleLook, type CardDoc, type CardTexts, TEMPLATE_FILL_LABEL } from "@/lib/gift-card-design";
+import { lockManualSize, unlockSize } from "@/lib/gift-card-fit";
 
 type Order = { id: string; order_no: string | null; customer_name: string | null; status: string | null; ordered_at: string | null; ship_by_at: string | null; packed_at: string | null; platform: string | null; platform_code: string | null; brand_id: string | null; brand_name: string | null; note: string | null };
 type Card = { id: string; platform_order_id: string | null; order_no: string | null; platform: string | null; brand_id: string | null; customer_note: string | null; template_id: string | null; doc: CardDoc; message: string | null; note: string | null; print_count: number; printed_at: string | null; printed_by_name: string | null; hand_written_at: string | null; hand_written_by_name: string | null; created_by_name: string | null; updated_at: string; updated_by_name: string | null; deleted_at: string | null; has_prev: boolean };
@@ -81,6 +82,8 @@ function Editor() {
   const [doc, setDoc] = useState<CardDoc | null>(null);
   const [savedDoc, setSavedDoc] = useState<string>("");
   const [templateId, setTemplateId] = useState<string | null>(null);
+  /** ข้อความที่พิมพ์ไว้ก่อนสลับไปการ์ดสำเร็จรูป (ไม่ขึ้นบนการ์ด) — สลับกลับแม่แบบที่กรอกได้ = ใส่คืนให้ */
+  const [kept, setKept] = useState("");
   const [orderNo, setOrderNo] = useState("");
   const [note, setNote] = useState("");
   const [savedMeta, setSavedMeta] = useState("");
@@ -90,6 +93,13 @@ function Editor() {
   const [ai, setAi] = useState<string[] | null>(null);
   const [fonts, setFonts] = useState<UploadedFont[]>([]);
   useCardFonts(fonts);
+  /** ระบบย่อข้อความให้อยู่ (พิมพ์/เปลี่ยนแม่แบบ) → ฟอนต์โหลดเสร็จแล้ววัดใหม่ · การ์ดที่บันทึกไว้แล้วแค่เปิดดู = ไม่แตะ */
+  const autoFit = useRef(false);
+  const fontTick = useFitTick();
+  useEffect(() => { if (autoFit.current) setDoc((d) => (d ? fitDoc(d) : d)); }, [fontTick]);
+  const setFitted = (d: CardDoc) => { autoFit.current = true; setDoc(fitDoc(d)); };
+  /** คนปรับขนาดเอง (ปุ่ม −/+ หรือแก้ทั้งใบ) → เก็บตามนั้น ไม่ย่อทับ */
+  const setManual = (next: CardDoc) => setDoc((cur) => (cur ? lockManualSize(cur, next) : next));
 
   const load = useCallback(async () => {
     setErr(null);
@@ -104,8 +114,10 @@ function Editor() {
       ]);
       setData(j); setFonts(f.fonts);
       const d = j.card?.doc ?? j.draft?.doc ?? null;
-      setDoc(d); setSavedDoc(j.card ? JSON.stringify(j.card.doc) : "");
+      autoFit.current = !j.card;
+      setDoc(d && !j.card ? fitDoc(d) : d); setSavedDoc(j.card ? JSON.stringify(j.card.doc) : "");
       setTemplateId(j.card?.template_id ?? j.draft?.template_id ?? null);
+      setKept(suggestMessage(j.card?.customer_note ?? j.note ?? null));
       setOrderNo(j.card?.order_no ?? ""); setNote(j.card?.note ?? "");
       setSavedMeta(JSON.stringify([j.card?.order_no ?? "", j.card?.note ?? ""]));
     } catch (e) { setErr((e as Error).message); }
@@ -120,7 +132,12 @@ function Editor() {
   const custNote = card?.customer_note ?? data?.note ?? null;
   const dirty = !!doc && (!card || JSON.stringify(doc) !== savedDoc || JSON.stringify([orderNo, note]) !== savedMeta);
   const texts = doc ? roleTexts(doc) : { message: "", to: "", from: "" };
-  const setText = (k: keyof CardTexts, v: string) => doc && setDoc(fillTexts(doc, { [k]: v }));
+  /** การ์ดใบนี้มีช่องข้อความลูกค้าไหม (การ์ดสำเร็จรูป = ไม่มี → ซ่อนช่องพิมพ์ ไม่เอาข้อความไปทับลาย) */
+  const canType = !!doc && acceptsMessage(doc);
+  const thumbMsg = useDeferredValue(canType ? texts.message : kept);   // รูปแม่แบบเล็กตามหลังได้ → พิมพ์ข้อความไม่หน่วง
+  const setText = (k: keyof CardTexts, v: string) => { if (!doc) return; const next = fillTexts(doc, { [k]: v }); if (k === "message") setFitted(next); else setDoc(next); };
+  const msgSize = doc ? roleLook(doc)?.size ?? 0 : 0;
+  const bumpSize = (d: 1 | -1) => doc && msgSize > 0 && setManual(withRoleLook(doc, { scale: Math.max(FONT_SIZE_MIN, msgSize + d) / msgSize }));
   const brandId = card?.brand_id ?? order?.brand_id ?? null;
   const templates = useMemo(() => {
     const list = data?.templates ?? [];
@@ -130,13 +147,15 @@ function Editor() {
   const applyTemplate = async (tpl: Tpl) => {
     if (!doc) return;
     const tplSame = templates.find((x) => x.id === templateId);
-    const customized = tplSame && JSON.stringify(fillTexts(tplSame.doc, roleTexts(doc))) !== JSON.stringify(doc);
+    const customized = tplSame && JSON.stringify(fitDoc(fillTemplate(tplSame.doc, roleTexts(doc)))) !== JSON.stringify(doc);
     if (customized && !(await askConfirm({
       title: t("เปลี่ยนแม่แบบ?", "Change template?"),
       message: t("การ์ดนี้ถูกแก้หน้าตาไว้ (แก้ทั้งใบ) — เปลี่ยนแม่แบบแล้วหน้าตาที่แก้จะหาย ข้อความยังอยู่ · ย้อนได้ด้วยการไม่กดบันทึก", "This card's design was customized (full edit). Changing the template removes those design changes but keeps the text · To undo, just don't save"),
       confirmText: t("เปลี่ยนแม่แบบ", "Change template"),
     }))) return;
-    setDoc(fillTexts(tpl.doc, roleTexts(doc))); setTemplateId(tpl.id);
+    const message = canType ? texts.message : kept;
+    setKept(message);
+    setFitted(fillTemplate(tpl.doc, { ...texts, message })); setTemplateId(tpl.id);
   };
 
   const save = async (): Promise<string | null> => {
@@ -241,7 +260,7 @@ function Editor() {
         <div className="mb-3 flex flex-wrap items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <Icon value="i:message-circle" className="mt-0.5 shrink-0" />
           <span className="min-w-0 flex-1 whitespace-pre-line"><b className="font-semibold">{t("ลูกค้าเขียนมา:", "Customer wrote:")}</b> {custNote}</span>
-          {!readOnly && <button type="button" onClick={() => setText("message", custNote)} className="shrink-0 rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[12px] hover:bg-amber-100">{t("ใช้ข้อความนี้ทั้งหมด", "Use this whole message")}</button>}
+          {!readOnly && canType && <button type="button" onClick={() => setText("message", custNote)} className="shrink-0 rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[12px] hover:bg-amber-100">{t("ใช้ข้อความนี้ทั้งหมด", "Use this whole message")}</button>}
         </div>
       )}
 
@@ -251,7 +270,7 @@ function Editor() {
             <span className="text-sm font-medium text-slate-700">{t("แก้ทั้งใบ (ลากวาง) — ใบนี้ใบเดียว ไม่กระทบแม่แบบ", "Full edit (drag & drop) — this card only, the template is not changed")}</span>
             <button type="button" onClick={() => setFull(false)} className={btn}><Icon value="i:check" /> {t("เสร็จ กลับไปแก้ข้อความ", "Done, back to text")}</button>
           </div>
-          <CardDesignerAny value={doc} onChange={setDoc} uploadedFonts={fonts} />
+          <CardDesignerAny value={doc} onChange={setManual} uploadedFonts={fonts} />
         </div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
@@ -259,14 +278,30 @@ function Editor() {
           <div className="order-2 space-y-3 lg:order-1">
             <div className="rounded-xl border border-slate-200 bg-white p-3">
               <label className="text-[12px] font-medium text-slate-500">{t("ข้อความบนการ์ด", "Card message")}</label>
-              <textarea value={texts.message} disabled={readOnly} onChange={(e) => setText("message", e.target.value)} rows={4} maxLength={600} placeholder={t("เช่น Happy Birthday ขอให้มีความสุขมาก ๆ", "e.g. Happy Birthday, wishing you lots of happiness")}
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-base disabled:bg-slate-50" />
-              {!readOnly && <div className="mt-1.5"><CardPhrasePicker options={phraseOpts} message={texts.message} onMessage={(v) => setText("message", v)} customerName={order?.customer_name} /></div>}
+              {!canType && (
+                <div className="mt-1 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
+                  <Icon value="i:lock" className="mt-0.5 shrink-0" />
+                  <span className="min-w-0">
+                    {t("การ์ดสำเร็จรูป — ข้อความพิมพ์มาในตัว ข้อความลูกค้าจะไม่ขึ้นบนการ์ด · ถ้าอยากใส่ข้อความ เลือกแม่แบบที่ไม่มีป้าย \"สำเร็จรูป\"", "Pre-printed card — the text is already on it, so the customer's message won't appear. To add a message, pick a template without the \"Pre-printed\" tag.")}
+                    {!readOnly && kept.trim() && <span className="mt-1 block text-[12px] text-amber-800">{t("ข้อความของลูกค้ายังเก็บไว้จนกว่าจะบันทึกหรือออกจากหน้านี้ — เปลี่ยนแม่แบบแล้วใส่คืนให้เอง", "The customer message is kept until you save or leave this page — it returns when you switch templates.")}</span>}
+                  </span>
+                </div>
+              )}
+              {canType && <textarea value={texts.message} disabled={readOnly} onChange={(e) => setText("message", e.target.value)} rows={4} maxLength={600} placeholder={t("เช่น Happy Birthday ขอให้มีความสุขมาก ๆ", "e.g. Happy Birthday, wishing you lots of happiness")}
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-base disabled:bg-slate-50" />}
+              {canType && !readOnly && (
+                <div className="mt-1.5 flex items-center gap-2 text-[12px] text-slate-600" role="group" aria-label={t("ขนาดตัวหนังสือ", "Text size")}>
+                  <button type="button" onClick={() => bumpSize(-1)} disabled={msgSize <= FONT_SIZE_MIN} aria-label={t("ตัวเล็กลง", "Smaller text")} className="grid h-8 w-8 place-items-center rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40">−</button>
+                  <span className="min-w-[56px] text-center tabular-nums">{t(`ขนาด ${msgSize}`, `Size ${msgSize}`)}</span>
+                  <button type="button" onClick={() => bumpSize(1)} aria-label={t("ตัวใหญ่ขึ้น", "Bigger text")} className="grid h-8 w-8 place-items-center rounded-md border border-slate-200 bg-white hover:bg-slate-50">+</button>
+                </div>
+              )}
+              {!readOnly && canType && <div className="mt-1.5"><CardPhrasePicker options={phraseOpts} message={texts.message} onMessage={(v) => setText("message", v)} customerName={order?.customer_name} /></div>}
               <div className="mt-2 grid grid-cols-2 gap-2">
                 {hasRole(doc, "to") && <label className="text-[12px] text-slate-500">{t("ถึง", "To")}<input value={texts.to} disabled={readOnly} onChange={(e) => setText("to", e.target.value)} placeholder={t("(ว่างได้)", "(optional)")} className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" /></label>}
                 {hasRole(doc, "from") && <label className="text-[12px] text-slate-500">{t("จาก", "From")}<input value={texts.from} disabled={readOnly} onChange={(e) => setText("from", e.target.value)} placeholder={t("(ว่างได้)", "(optional)")} className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" /></label>}
               </div>
-              {!readOnly && (
+              {!readOnly && canType && (
                 <div className="mt-3">
                   <button type="button" onClick={() => void askAi()} disabled={busy === "ai"} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 text-[13px] font-medium text-violet-700 hover:bg-violet-100 disabled:opacity-60"><Icon value="i:sparkles" /> {busy === "ai" ? t("AI กำลังคิด…", "AI is thinking…") : t("ให้ AI ช่วยเรียบเรียง", "Polish with AI")}</button>
                   {ai && (
@@ -302,7 +337,7 @@ function Editor() {
                     <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                       {items.map((tpl, i) => (
                         <button key={tpl.id} type="button" disabled={readOnly} onClick={() => void applyTemplate(tpl)} className={`rounded-lg border p-1.5 text-left ${tpl.id === templateId ? "border-violet-400 ring-2 ring-violet-200" : "border-slate-200 hover:border-slate-300"}`}>
-                          <CardPreview doc={faceDoc(fillTexts(tpl.doc, { message: texts.message || "ข้อความ" }), "out")} maxHeight={64} fold={foldLine(tpl.doc)} />
+                          <CardPreview doc={faceDoc(fillTemplate(tpl.doc, { message: thumbMsg || t("ข้อความ", "Message") }), "out")} fit maxHeight={64} fold={foldLine(tpl.doc)} />
                           <div className="mt-1 flex items-center gap-1"><span className="text-[10px] font-medium text-violet-600">{i + 1}</span><span className="min-w-0 flex-1 truncate text-[11px] text-slate-600">{tpl.name}</span></div>
                           <div className="flex flex-wrap gap-0.5">
                             {!acceptsMessage(tpl.doc) && <span className="rounded bg-slate-100 px-1 text-[9px] text-slate-500">{t(TEMPLATE_FILL_LABEL.fixed.th, TEMPLATE_FILL_LABEL.fixed.en)}</span>}
@@ -335,6 +370,7 @@ function Editor() {
                   <div><div className="mb-1 text-[11px] font-medium text-slate-500">{t("ด้านใน (ข้อความจากลูกค้า)", "Inside (customer message)")}</div><CardPreview doc={faceDoc(doc, "in")} maxHeight={220} fold={foldLine(doc)} /></div>
                 </div>
               ) : <CardPreview doc={doc} maxHeight={420} />}
+              {canType && <CardFitNote doc={doc} className="mt-2" onFit={readOnly ? undefined : () => setFitted(unlockSize(doc))} />}
               <div className="mt-2 text-center text-[11px] text-slate-500">{isFolded(doc)
                 ? t(`การ์ดพับ A6 · กระดาษ A5 ${doc.w / 10} × ${doc.h / 10} ซม. · เส้นปะแดง = รอยพับ (ไม่ติดตอนพิมพ์)`, `A6 folded card · A5 paper ${doc.w / 10} × ${doc.h / 10} cm · red dashed line = fold (not printed)`)
                 : t(`ขนาดจริง ${doc.w / 10} × ${doc.h / 10} ซม. · หน้าตาตอนพิมพ์`, `Actual size ${doc.w / 10} × ${doc.h / 10} cm · as it will print`)}</div>
