@@ -51,7 +51,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           qty: 0, sales: 0, orders: 0, unit: inf?.unit ?? null, total: null, src: inf?.src ?? null, bomSuspect: inf?.bomSuspect ?? null, standardPrice: inf?.standardPrice ?? null,
           href: inf?.parentId ? `/master/parent-skus?open=${encodeURIComponent(inf.parentId)}` : null, costedOrders: 0,
         };
-        g.qty += q; g.sales += s; g.orders += 1; if (r.cost != null) g.costedOrders += 1;
+        g.qty += q; g.sales += s; if (!("swap_extra" in it)) { g.orders += 1; if (r.cost != null) g.costedOrders += 1; }
         bySku.set(it.matched_sku_id, g);
       }
     }

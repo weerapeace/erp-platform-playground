@@ -12,11 +12,13 @@
  * ไม่ตัด: ออเดอร์ส่งจากคลัง Shopee (wh_flag) — ตัดที่คลัง Shopee แล้ว (lib/platform-warehouse-server) · 2026-12-17
  */
 import { shipsFromPlatformWh } from "@/lib/platform-warehouse";
+import { reconcileOut, type SwapMove } from "@/lib/order-swap";
 
 export const LEDGER_SETTINGS_KEY = "online_stock_ledger";
 export const REF_SHIP = "online_ship";        // ตัดตอนส่ง (reference_id = platform_orders.id)
 export const REF_RETURN = "online_return";    // คืนตอนรับคืน (reference_id = after_sales_cases.id)
 export const REF_LEGACY = "platform_order";   // ทางเดิม (ยืนยันในศูนย์ออเดอร์)
+export const REF_SWAP = "online_swap";        // ส่งสินค้าตัวใหม่ให้หลังการขาย (reference_id = after_sales_cases.id · lib/order-swap)
 
 export type LedgerSettings = { enabled: boolean; from: string | null; returns: boolean; inflight: string[]; updated_at: string | null; updated_by: string | null };
 export function normalizeLedgerSettings(raw: unknown): LedgerSettings {
@@ -89,7 +91,27 @@ export function planShipDeductions(orders: ShipOrder[], items: ShipItem[], done:
   return { lines, orders: n, skipped };
 }
 
-export type ReturnCase = { id: string; order_no: string | null; received_at: string | null; deleted_at: string | null; items: { sku_id: string | null; sku_code: string | null; ok: number }[] };
+/** ใบงานที่ส่งสินค้าตัวใหม่ให้ลูกค้าหลังการขาย · want = ของที่ควรออกจากคลังตอนนี้ (ยังไม่ส่ง = ว่าง) · hold = ข้อมูลขัดกัน/ยังไม่ครบ อย่าแตะ */
+export type SwapCase = { case_id: string; order_no: string | null; shipped_at: string | null; hold: boolean; want: SwapMove[] };
+export type SwapPlanLine = { case_id: string; order_no: string | null; sku_id: string; /** + = ตัดเพิ่ม · − = คืนที่ตัดเกิน */ delta: number };
+/**
+ * แผนตัดสต๊อกของที่ส่งแทนหลังการขาย — เทียบ "ควรออก" กับ "ลงสมุดไปแล้ว" ต่อใบงาน → รันซ้ำไม่ตัดซ้ำ · แก้ตัว/ย้อนสถานะ = ปรับส่วนต่าง
+ * ยังไม่เคยลงสมุด + ส่งก่อนเปิดระบบ = ไม่ย้อนตัด · SKU ยังไม่นับในคลังออนไลน์ = ข้ามทั้งใบ (บอกเหตุผล)
+ */
+export function planSwapMoves(cases: SwapCase[], posted: Map<string, Map<string, number>>, counted: Set<string>, from: string): { lines: SwapPlanLine[]; skipped: ShipPlan["skipped"] } {
+  const fromMs = Date.parse(from), lines: SwapPlanLine[] = [], skipped: ShipPlan["skipped"] = [];
+  for (const c of cases) {
+    const done = posted.get(c.case_id) ?? new Map<string, number>();
+    if (!done.size && !(Date.parse(c.shipped_at ?? "") >= fromMs)) continue;
+    if (c.hold) { skipped.push({ reason: "เปลี่ยนสินค้า: ข้อมูลไม่ตรงกันหรือยังไม่ครบ — ตรวจในศูนย์ออเดอร์", order_no: c.order_no, code: null }); continue; }
+    const moves = reconcileOut(c.want, done);
+    if (moves.some((m) => m.delta > 0 && !counted.has(m.sku_id))) { skipped.push({ reason: "เปลี่ยนสินค้า: SKU ตัวใหม่ยังไม่ได้นับในคลังออนไลน์", order_no: c.order_no, code: null }); continue; }
+    lines.push(...moves.map((m) => ({ case_id: c.case_id, order_no: c.order_no, ...m })));
+  }
+  return { lines, skipped };
+}
+
+export type ReturnCase = { id: string; order_no: string | null; received_at: string | null; deleted_at: string | null; /** คืนเพื่อเปลี่ยนสินค้า = เข้าสต๊อกเฉพาะตอนกด "รับเข้าสต๊อก" เท่านั้น (เจ้าของเลือก 2026-12-25) */ manual_only?: boolean; items: { sku_id: string | null; sku_code: string | null; ok: number }[] };
 export type ReturnPlanLine = { case_id: string; order_no: string | null; sku_id: string; qty: number; code: string | null };
 
 /** เรื่องรับคืนที่รับของแล้ว → คืนเฉพาะชิ้นดี · skuOf = หา SKU จากรหัส (กรณีรายการไม่มี sku_id) */
@@ -97,7 +119,7 @@ export function planReturns(cases: ReturnCase[], done: Set<string>, from: string
   const fromMs = Date.parse(from);
   const out: ReturnPlanLine[] = [];
   for (const c of cases) {
-    if (c.deleted_at || !c.received_at || done.has(c.id)) continue;
+    if (c.deleted_at || !c.received_at || c.manual_only || done.has(c.id)) continue;
     if (Date.parse(c.received_at) < fromMs) continue;
     for (const it of c.items) {
       const sku = it.sku_id ?? skuOf(it.sku_code);

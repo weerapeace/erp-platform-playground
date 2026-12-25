@@ -11,6 +11,7 @@ import { loadFeeContext, type FeeContext } from "@/lib/marketing-fees-server";
 import { FEE_RATES_KEY, parseFeeRates, type FeeRates } from "@/lib/parent-prices";
 import { PROFIT_SETTINGS_KEY, buildOrderProfit, parsePackRules, type PackRule, type ProfitOrderIn, type ProfitOrderRow } from "@/lib/order-profit-calc";
 import { loadSkuCosts, type SkuCostInfo } from "@/lib/order-profit-server";
+import { loadOrderSwaps, swapExtraItems, swapProfitItems } from "@/lib/order-swap-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type PfRow = { id: string; code: string; name_th: string | null; icon_key: string | null };
@@ -57,7 +58,12 @@ export async function computeProfit(admin: Admin, f: ProfitFilters, opts: { with
   const feeRates = parseFeeRates(cfgOf(FEE_RATES_KEY));
   const packRules = parsePackRules(cfgOf(PROFIT_SETTINGS_KEY));
 
-  const ctx = await loadFeeContext(admin, { fromYmd: f.from, toYmd: f.to, platformId: f.platformId, brandId: f.brandId }, new Map(platforms.map((p) => [p.id, p.code])));
+  const [shopCtx, swaps] = await Promise.all([
+    loadFeeContext(admin, { fromYmd: f.from, toYmd: f.to, platformId: f.platformId, brandId: f.brandId }, new Map(platforms.map((p) => [p.id, p.code]))),
+    loadOrderSwaps(admin),
+  ]);
+  // 🔁 เปลี่ยนสินค้า (lib/order-swap): ต้นทุน = ตัวที่ส่งจริง · ยอดขายเท่าเดิม (ราคาต่อบรรทัดไม่เปลี่ยน)
+  const ctx: FeeContext = { ...shopCtx, items: swapProfitItems(shopCtx.items, swaps) };
   let skuInfo = new Map<string, SkuCostInfo>();
   if (opts.withCost) {
     // ราคาขายเฉลี่ยต่อชิ้นในช่วงนี้ → กันต้นทุนประมาณจากสูตรผลิตที่เกินราคาขาย (สูตรน่าจะผิด)
@@ -66,6 +72,13 @@ export async function computeProfit(admin: Admin, f: ProfitFilters, opts: { with
     const sellPrice = new Map([...sold].filter(([, g]) => g.q > 0 && g.v > 0).map(([k, g]) => [k, g.v / g.q]));
     skuInfo = await loadSkuCosts(admin, [...sold.keys()], true, sellPrice);
   }
+  // ส่งตัวใหม่ให้หลังการขาย = ต้นทุนเพิ่ม (ราคา 0) · ตัวเดิมกลับเข้าสต๊อกแล้ว = หักต้นทุนคืน
+  const extra = swapExtraItems(ctx.orders.map((o) => o.id), swaps);
+  if (extra.length && opts.withCost) {
+    const more = [...new Set(extra.map((x) => x.matched_sku_id!))].filter((x) => !skuInfo.has(x));
+    if (more.length) for (const [k, v] of await loadSkuCosts(admin, more, true, new Map())) skuInfo.set(k, v);
+    ctx.items = [...ctx.items, ...extra];
+  }
   const itemsBy = new Map<string, FeeContext["items"]>();
   for (const it of ctx.items) (itemsBy.get(it.order_id) ?? itemsBy.set(it.order_id, []).get(it.order_id)!).push(it);
 
@@ -73,7 +86,7 @@ export async function computeProfit(admin: Admin, f: ProfitFilters, opts: { with
     const its = itemsBy.get(o.id) ?? [];
     let amount = 0, costed = 0, estLines = 0, qty = 0;
     for (const it of its) {
-      const q = Number(it.qty) || 0; qty += q;
+      const q = Number(it.qty) || 0; if (!("swap_extra" in it)) qty += q;
       const inf = it.matched_sku_id ? skuInfo.get(it.matched_sku_id) : undefined;
       if (inf?.unit != null) { amount += q * inf.unit; costed += 1; if (inf.src === "bom") estLines += 1; }
     }

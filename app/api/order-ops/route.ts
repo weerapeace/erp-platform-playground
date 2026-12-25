@@ -38,6 +38,7 @@ import { bestGuess, shopCodeGuesses } from "@/lib/packing";
 import { isRepairTabType, REPAIR_TAB_ACTIVE, REPAIR_TAB_GROUPS, repairTabKinds } from "@/lib/after-sales-tab";
 import { FOLLOWUP_KIND } from "@/lib/order-followup";
 import { toFollowupRow } from "@/lib/order-followup-server";
+import { guardInstructionSwap } from "@/lib/order-swap-server";
 import { findPlatformOrder, listPickerOrders, loadEngraveSpecials, OPS_ENTITY, OPS_TABLES, pickFields, str, whoAmI, type OpsTableKey } from "@/lib/order-ops-server";
 
 export const dynamic = "force-dynamic";
@@ -454,6 +455,10 @@ export async function POST(request: Request) {
       if (!row.sku && hit.items.length === 1) row.sku = hit.items[0].sku;
     }
   }
+  if (t === "instructions") {   // 🔁 เปลี่ยนสินค้า: ประทับก่อน/หลังส่ง (lib/order-swap)
+    const e = await guardInstructionSwap(admin, row, null);
+    if (e) return NextResponse.json({ error: e.th, error_en: e.en }, { status: 409 });
+  }
   const { data, error } = await admin.from(OPS_TABLES[t]).insert({ ...row, created_by: me.id, created_by_name: me.name }).select("*").single();
   if (error) return bad("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
   await writeAudit(admin, { action: "create", entityType: OPS_ENTITY[t], entityId: String(data.id), actorId: me.id, actorName: me.name, metadata: { code: data.order_no ?? null, name: data.customer_name ?? null, trial: data.is_trial === true } });
@@ -519,6 +524,10 @@ export async function PATCH(request: Request) {
       const e = repairShipError(before, { ...before, ...p });
       if (e) { results.push({ id: String(before.id), ok: false, error: e.th, error_en: e.en }); continue; }
     }
+    if (t === "instructions" && ["commands", "command_details", "platform_order_id", "order_no"].some((k) => k in p)) {   // 🔁 เปลี่ยนสินค้า: ส่งแล้ว/ตัดสต๊อกแล้ว = ห้ามแก้ตัวที่เปลี่ยน
+      const e = await guardInstructionSwap(admin, p, before);
+      if (e) { results.push({ id: String(before.id), ok: false, error: e.th, error_en: e.en }); continue; }
+    }
     if (t === "instructions" && "status" in p && p.status !== before.status) { p.done_at = p.status === "done" ? now : null; p.done_by_name = p.status === "done" ? me.name : null; }
     if (t === "waitlist" && "informed" in p && p.informed !== before.informed) { p.informed_at = p.informed ? now : null; p.informed_by_name = p.informed ? me.name : null; }
     if (t === "cases" && "status" in p && p.status !== before.status) {
@@ -569,6 +578,13 @@ export async function DELETE(request: Request) {
   const ids = (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : []).map(String).filter((x) => uuidRe.test(x)).slice(0, 500);
   if (!ids.length) return bad("ยังไม่ได้เลือกรายการ");
   const me = await whoAmI(request, admin);
+  if (t === "instructions" && !hard && !restore) {   // 🔁 ลบคำสั่งที่เปลี่ยนสินค้าไปแล้วตอนส่ง = ประวัติของที่ส่งจริงหาย
+    const { data: rows } = await admin.from(table).select("*").in("id", ids).is("deleted_at", null);
+    for (const r of (rows ?? []) as Row[]) {
+      const e = await guardInstructionSwap(admin, {}, r, true);
+      if (e) return NextResponse.json({ error: `${r.order_no ?? ""}: ${e.th}`, error_en: `${r.order_no ?? ""}: ${e.en}` }, { status: 409 });
+    }
+  }
 
   let q;
   if (hard) {

@@ -461,7 +461,9 @@ export function specialWrapCodes(itemCodes: (string | null | undefined)[], wrapC
   return [...out];
 }
 
-export type CommandDetail = { choice?: Record<string, string>; text?: string; sku_id?: string; sku_code?: string; message?: string; card_id?: string; template_id?: string; /** การ์ดสำเร็จรูป (ข้อความพิมพ์มาในตัว ไม่มีช่องกรอก) */ ready?: boolean; /** ส่งไปที่อยู่อื่น (ไม่ใช่ใบปะหน้า) — คำสั่ง "อื่นๆ" เปิดปุ่ม "ใส่ที่อยู่ส่ง" · โชว์ในใบสลัก/หน้าแพ็ค/ตาราง (เจ้าของเลือกแบบ A 2026-12-18) */ address?: string };
+export type CommandDetail = { choice?: Record<string, string>; text?: string; sku_id?: string; sku_code?: string; message?: string; card_id?: string; template_id?: string; /** การ์ดสำเร็จรูป (ข้อความพิมพ์มาในตัว ไม่มีช่องกรอก) */ ready?: boolean; /** ส่งไปที่อยู่อื่น (ไม่ใช่ใบปะหน้า) — คำสั่ง "อื่นๆ" เปิดปุ่ม "ใส่ที่อยู่ส่ง" · โชว์ในใบสลัก/หน้าแพ็ค/ตาราง (เจ้าของเลือกแบบ A 2026-12-18) */ address?: string;
+  /** 🔁 เปลี่ยนสินค้า (lib/order-swap): บรรทัดที่แทน · กี่ชิ้น · เหตุผล · แก้ใน ZORT/BigSeller แล้ว · ก่อน/หลังส่ง (ระบบประทับเอง) */
+  item_id?: string; qty?: number; reason?: string; ext_done?: boolean; phase?: "before" | "after" };
 
 /** คำสั่งนี้มีปุ่ม "ใส่ที่อยู่ส่ง" ไหม — เฉพาะคำสั่ง "อื่นๆ" (แบบ A) */
 export const commandTakesAddress = (command: string): boolean => /^อื่น/.test(String(command ?? "").trim());
@@ -501,11 +503,14 @@ export function cleanCommandDetails(raw: unknown, commands: string[]): Record<st
       for (const [k, v] of Object.entries(d.choice as Record<string, unknown>).slice(0, 6)) { const s = str300(v); if (s) ch[k.slice(0, 40)] = s; }
       if (Object.keys(ch).length) x.choice = ch;
     }
-    for (const k of ["text", "sku_id", "sku_code", "card_id", "template_id"] as const) { const s = str300(d[k]); if (s) x[k] = s; }
+    for (const k of ["text", "sku_id", "sku_code", "card_id", "template_id", "item_id", "reason"] as const) { const s = str300(d[k]); if (s) x[k] = s; }
     // ข้อความการ์ด: ยาวเท่าที่การ์ดรับได้ (เดิมตัดที่ 300 → เปิดใบเดิมแล้วบันทึกซ้ำ = ข้อความท้ายการ์ดหาย)
     if (typeof d.message === "string" && d.message.trim()) x.message = d.message.trim().slice(0, CARD_MESSAGE_MAX);
     // การ์ดสำเร็จรูป: ต้องจำไว้ ไม่งั้นเปิดกลับมาเป็น "ใส่ข้อความ" ว่าง ๆ
     if (d.ready === true) x.ready = true;
+    if (d.ext_done === true) x.ext_done = true;
+    if (d.phase === "before" || d.phase === "after") x.phase = d.phase;
+    if (typeof d.qty === "number" && Number.isInteger(d.qty) && d.qty >= 1 && d.qty <= 999) x.qty = d.qty;
     if (typeof d.address === "string" && d.address.trim()) x.address = d.address.trim().slice(0, 500);
     if (Object.keys(x).length) out[c] = x;
   }

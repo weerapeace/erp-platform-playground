@@ -24,6 +24,7 @@ export async function GET(request: NextRequest) {
       settings: { ...p.settings, inflight: p.settings.inflight.length }, counted: p.counted, inflight_now: p.inflight_now,
       ship: { orders: p.ship.orders, lines: p.ship.lines.length, sample: p.ship.lines.slice(0, 30), skipped: p.ship.skipped.length, skipped_sample: p.ship.skipped.slice(0, 20) },
       returns: { lines: p.returns.length, sample: p.returns.slice(0, 20) },
+      swaps: { lines: p.swaps.length },
     });
   } catch (e) {
     console.error("[online-stock/ledger]", e);

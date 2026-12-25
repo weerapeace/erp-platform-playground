@@ -23,6 +23,8 @@ import { resolveSku, mapKey, engraveSkuCode, type StoredMapping } from "@/lib/on
 import { normalizeFloatRules, FLOAT_RULES_KEY } from "@/lib/online-stock-sync";
 import type { ParentStockData, ParentStockRow } from "@/lib/parent-stock";
 import { loadSetRecipes, setStockFrom } from "@/lib/sku-set-server";
+import { activeBefore } from "@/lib/order-swap";
+import { loadOrderSwaps, swapItemRows } from "@/lib/order-swap-server";
 import { catalogFreshness } from "@/app/api/platform-catalog/refresh-changed";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -167,7 +169,7 @@ export async function skuIdsByCode(admin: Admin, codes: string[]): Promise<Map<s
 }
 
 type OrderLite = { id: string; status: string; source: string | null; order_no: string | null; ordered_at: string | null; platform_id: string | null; wh_flag?: string | null };
-type ItemLite = { order_id: string; sku_code: string | null; matched_sku_id: string | null; qty: number | string | null };
+type ItemLite = { id?: string; order_id: string; sku_code: string | null; matched_sku_id: string | null; qty: number | string | null };
 
 /** รหัสบนร้าน 1 ตัว + SKU ที่ชี้ (ใช้คิดแผนส่งยอดขึ้นร้าน · ไม่ส่งให้หน้าเว็บในตารางสต็อก) */
 export type ShopCodeStock = { shop: StockShop; code: string; brand_id: string | null; stock: number | null; sku_id: string | null; via: "mapping" | "code" | "ignored" | "none"; listing_ids: string[] };
@@ -238,7 +240,12 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   // ➕ 2026-12-05: ขาย 14 วันล่าสุด (ดูว่าขายเร่งขึ้นไหม · lib/reorder demandRate)
   const since14 = new Date(now - 14 * 86400_000).toISOString();
   const recent14Ids = new Set(recentOrders.filter((o) => (o.ordered_at ?? "") >= since14).map((o) => o.id));
-  const items = await inChunks(orderIds, 150, async (part) => must<ItemLite>(await admin.from("platform_order_items").select("order_id, sku_code, matched_sku_id, qty").in("order_id", part), "รายการออเดอร์"));
+  const [shopItems, swaps] = await Promise.all([
+    inChunks(orderIds, 150, async (part) => must<ItemLite>(await admin.from("platform_order_items").select("id, order_id, sku_code, matched_sku_id, qty").in("order_id", part), "รายการออเดอร์")),
+    loadOrderSwaps(admin),
+  ]);
+  // 🔁 เปลี่ยนสินค้าก่อนส่ง → นับ/จองตัวที่ส่งจริง (lib/order-swap)
+  const items = swapItemRows(shopItems, swaps, (_, s) => ({ sku_code: s.to_code }));
 
   const lookCodes = [...[...perCode.values()].map((c) => c.code), ...items.filter((i) => !i.matched_sku_id && i.sku_code).map((i) => i.sku_code!.trim())];
   const skuCodeMap = await skusByCode(admin, [...lookCodes, ...lookCodes.map((c) => engraveSkuCode(c)).filter((c): c is string => !!c)]);   // + SKU หลักของรหัสสลักชื่อ (2026-12-18)
@@ -395,6 +402,13 @@ export async function loadOnlineStockSku(admin: Admin, skuId: string): Promise<O
   ]);
   const qtyByOrder = new Map<string, number>();
   for (const it of [...(itById ?? []), ...(itByCode ?? [])] as { order_id: string; qty: number | string | null }[]) qtyByOrder.set(it.order_id, (qtyByOrder.get(it.order_id) ?? 0) + num(it.qty));
+  // 🔁 เปลี่ยนสินค้าก่อนส่ง → ย้ายจำนวนจากตัวเดิมไปตัวที่ส่งจริง
+  for (const [oid, o] of await loadOrderSwaps(admin)) for (const s of activeBefore(o.swaps)) {
+    const d = (s.to_id === skuId ? s.qty : 0) - (s.from_id === skuId ? s.qty : 0);
+    if (!d) continue;
+    const q = (qtyByOrder.get(oid) ?? 0) + d;
+    if (q > 0) qtyByOrder.set(oid, q); else qtyByOrder.delete(oid);
+  }
   const orders: OrderLite[] = [];
   for (const part of chunks([...qtyByOrder.keys()], 150)) {
     const { data } = await admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id").in("id", part).gte("ordered_at", since);
@@ -460,12 +474,13 @@ export async function loadParentStock(admin: Admin, parentId: string, opts: { wi
 
   const since = new Date(Date.now() - SALES_WINDOW_DAYS * 86400_000).toISOString();
   const pendingSince = new Date(Date.now() - PENDING_MAX_DAYS * 86400_000).toISOString();
-  const [pids, balRes, mapRes, itemsById, itemsByCode] = await Promise.all([
+  const [pids, balRes, mapRes, itemsById, itemsByCode, swaps] = await Promise.all([
     platformIds(admin),
     admin.from("erp_playground_stock_balances").select("product_id, qty_on_hand, qty_reserved, avg_cost, warehouse:erp_playground_warehouses(code)").in("product_id", ids),
     admin.from("marketplace_sku_mappings").select("platform, marketplace_sku, sku_id, is_active").in("sku_id", ids).limit(2000),
     admin.from("platform_order_items").select("order_id, qty, matched_sku_id, sku_code").in("matched_sku_id", ids).limit(5000),
     admin.from("platform_order_items").select("order_id, qty, matched_sku_id, sku_code").in("sku_code", [...byCode.keys()]).is("matched_sku_id", null).limit(5000),
+    loadOrderSwaps(admin),
   ]);
 
   // ── คลังในระบบ ──
@@ -512,6 +527,8 @@ export async function loadParentStock(admin: Admin, parentId: string, opts: { wi
 
   // ── ขาย 30 วัน / รอส่ง ──
   const items = [...(itemsById.data ?? []), ...(itemsByCode.data ?? [])] as { order_id: string; qty: unknown; matched_sku_id: string | null; sku_code: string | null }[];
+  // 🔁 เปลี่ยนสินค้าก่อนส่ง → หักตัวเดิม เพิ่มตัวที่ส่งจริง (เฉพาะ SKU ของรุ่นนี้)
+  for (const [oid, o] of swaps) for (const s of activeBefore(o.swaps)) for (const [sid, qty] of [[s.from_id, -s.qty], [s.to_id, s.qty]] as const) if (sid && idSet.has(sid)) items.push({ order_id: oid, qty, matched_sku_id: sid, sku_code: null });
   const orderIds = [...new Set(items.map((i) => i.order_id))];
   const orders = await inChunks(orderIds, 150, async (part) => ((await admin.from("platform_orders").select("id, status, source, ordered_at").in("id", part).gte("ordered_at", pendingSince)).data ?? []) as { id: string; status: string; source: string | null; ordered_at: string | null }[]);
   const oMap = new Map(orders.map((o) => [o.id, o]));

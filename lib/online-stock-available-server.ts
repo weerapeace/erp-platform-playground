@@ -11,6 +11,8 @@ import { fetchAllPages } from "@/lib/fetch-all";
 import { isReportOnly } from "@/lib/platform-order-status";
 import { ONLINE_WAREHOUSE_CODE, skuIdsByCode } from "@/lib/online-stock-server";
 import { loadSetRecipes } from "@/lib/sku-set-server";
+import { activeBefore } from "@/lib/order-swap";
+import { loadOrderSwaps } from "@/lib/order-swap-server";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
@@ -84,6 +86,12 @@ export async function getOnlineAvailable(admin: Admin, skuIds: string[], opts: {
   for (const c of chunks(codes, 200)) {
     take(await fetchAllPages<It>((a, b) => admin.from("platform_order_items").select(sel)
       .in("sku_code", c).is("matched_sku_id", null).in("po.status", PENDING_STATUSES).gte("po.ordered_at", since).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: It[] | null; error: unknown }>, { strict: true }), (r) => (r.sku_code ? idByCode.get(r.sku_code.trim()) : null));
+  }
+  // 🔁 เปลี่ยนสินค้าก่อนส่ง (lib/order-swap): เลิกจองตัวเดิม → จองตัวที่ส่งจริง
+  for (const { order, swaps } of (await loadOrderSwaps(admin)).values()) {
+    if (!PENDING_STATUSES.includes(order.status) || !(Date.parse(order.ordered_at ?? "") >= Date.parse(since))) continue;
+    const po = { status: order.status, source: order.source, ordered_at: order.ordered_at, wh_flag: order.wh_flag };
+    for (const s of activeBefore(swaps)) take([{ matched_sku_id: s.from_id, sku_code: null, qty: -s.qty, po }, { matched_sku_id: s.to_id, sku_code: null, qty: s.qty, po }], (r) => r.matched_sku_id);
   }
   const buffer = await shopBuffer(admin, opts.shop, opts.brand_id);
 

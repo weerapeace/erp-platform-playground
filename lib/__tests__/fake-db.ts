@@ -73,6 +73,7 @@ export function fakeDb(tables: Record<string, Row[]>, rpc: Record<string, (args:
         const arr = Array.isArray(r[c]) ? (r[c] as Row[]) : [];
         return (Array.isArray(v) ? (v as Row[]) : []).every((want) => arr.some((x) => Object.entries(want).every(([k, val]) => x?.[k] === val)));
       }), q),
+      overlaps: (c: string, v: unknown[]) => (filters.push((r) => Array.isArray(r[c]) && (r[c] as unknown[]).some((x) => v.includes(x))), q),
       neq: (c: string, v: unknown) => (filters.push((r) => r[c] !== v), q),
       in: (c: string, v: unknown[]) => (filters.push((r) => v.includes(r[c])), q),
       gte: (c: string, v: string) => (filters.push((r) => String(r[c]) >= v), q),

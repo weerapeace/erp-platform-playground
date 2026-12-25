@@ -39,6 +39,7 @@ import { orderIdsByProduct, orderItemsWithMedia, productSummary } from "@/lib/pl
 import { printSummaryOf } from "@/lib/print-log-server";
 import { markConvReturning } from "@/lib/chat/store";
 import { explodeOrderItemsForPrint } from "@/lib/sku-set-server";
+import { loadOrderSwaps, swapItemRows, swapPrintItems } from "@/lib/order-swap-server";
 import { riskyOrderIds } from "@/lib/risky-buyers-server";
 import { loadSkuStock } from "@/lib/sku-stock";
 import { fetchAllPages } from "@/lib/fetch-all";
@@ -300,12 +301,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const real = ids.filter((x) => !isDemoId(x));
     const admin = supabaseAdmin();
     // หน้าพิมพ์ (ใบหยิบ/ใบแพ็ก): รายการพร้อมรูป — รหัสที่มีไซซ์/รหัสสลักต่อท้ายเดารูปด้วยตัวเดียวกับสถานีแพ็ก (orderItemsWithMedia)
-    const [{ data: os }, byOrder] = await Promise.all([
+    const [{ data: os }, byOrder, swaps] = await Promise.all([
       admin.from("platform_orders").select(LIST_COLS).in("id", real),
       orderItemsWithMedia(admin, real),
+      loadOrderSwaps(admin, real),
     ]);
+    // 🔁 เปลี่ยนสินค้าก่อนส่ง → ใบหยิบ/ใบแพ็กขึ้นตัวที่ส่งจริง (lib/order-swap)
+    const shipItems = await swapPrintItems(admin, [...byOrder.values()].flat(), swaps);
     // 🎁 ชุดสินค้า → แตกเป็นชิ้นในใบหยิบ/ใบแพ็ก (lib/sku-set-server · ข้อ 3)
-    const allItems = await explodeOrderItemsForPrint(admin, [...byOrder.values()].flat().map((i) => ({ order_id: i.order_id, sku_code: i.sku_code, name: i.name, qty: i.qty, price: i.price, matched_sku_id: i.matched_sku_id, image_key: i.image_key, color: i.color })));
+    const allItems = await explodeOrderItemsForPrint(admin, shipItems.map((i) => ({ order_id: i.order_id, sku_code: i.sku_code, name: i.name, qty: i.qty, price: i.price, matched_sku_id: i.matched_sku_id, image_key: i.image_key, color: i.color })));
     const rows = ((os ?? []) as Record<string, unknown>[]).map((r) => ({ ...toRow(r), items: allItems.filter((i) => i.order_id === String(r.id)), recipient: null, note: null }));
     rows.sort((a, b) => real.indexOf(a.id) - real.indexOf(b.id));
     return NextResponse.json({ orders: rows, error: null });
@@ -499,10 +503,12 @@ async function patchOne(admin: Admin, id: string, body: PatchBody, actor: { id: 
   // ยืนยัน → ตัดสต๊อก (ครั้งเดียว)
   if (newStatus === "confirmed" && !order.stock_deducted) {
     const wh = await defaultWarehouse(admin);
-    const { data: items } = await admin.from("platform_order_items").select("matched_sku_id, matched_parent_sku_id, qty, name, sku_code").eq("order_id", id);
+    const { data: shopItems } = await admin.from("platform_order_items").select("id, order_id, matched_sku_id, matched_parent_sku_id, qty, name, sku_code").eq("order_id", id);
+    // 🔁 เปลี่ยนสินค้าก่อนส่ง → ตัดตัวที่ส่งจริง (ตัดแล้วแก้การเปลี่ยนไม่ได้ — /api/order-ops/swap กันไว้)
+    const items = swapItemRows((shopItems ?? []) as SwapRow[], await loadOrderSwaps(admin, [id]), (_, s) => ({ sku_code: s.to_code }));
     if (!wh) warnings.push("ไม่พบคลังออนไลน์ (WH-ONLINE) — ยังไม่ได้ตัดสต๊อก");
     else {
-      for (const it of ((items ?? []) as Record<string, unknown>[])) {
+      for (const it of items) {
         if (!it.matched_sku_id) { warnings.push(it.matched_parent_sku_id ? `${it.sku_code ?? it.name ?? "?"}: นับระดับรุ่น (ไม่รู้สี) ข้ามการตัดสต๊อก — ตัดสต๊อกสีที่ส่งจริงเอง` : `${it.sku_code ?? it.name ?? "?"}: จับคู่ SKU ไม่ได้ ข้ามการตัดสต๊อก`); continue; }
         const { error } = await admin.rpc("erp_stock_post_internal", { p_movement_type: "out", p_product_id: it.matched_sku_id as string, p_to_warehouse_id: null, p_from_warehouse_id: wh, p_qty: Number(it.qty) || 0, p_unit_cost: 0, p_reference_type: "platform_order", p_reference_id: id, p_reference_label: label, p_actor: actor.email });
         if (error) warnings.push(`${it.sku_code ?? "?"}: ตัดสต๊อกไม่สำเร็จ (${error.message})`);
@@ -513,8 +519,9 @@ async function patchOne(admin: Admin, id: string, body: PatchBody, actor: { id: 
   // ยกเลิก → คืนสต๊อกถ้าเคยตัด
   if (newStatus === "cancelled" && order.stock_deducted) {
     const wh = await defaultWarehouse(admin);
-    const { data: items } = await admin.from("platform_order_items").select("matched_sku_id, qty").eq("order_id", id);
-    if (wh) for (const it of ((items ?? []) as Record<string, unknown>[])) {
+    const { data: shopItems } = await admin.from("platform_order_items").select("id, order_id, matched_sku_id, qty").eq("order_id", id);
+    const items = swapItemRows((shopItems ?? []) as SwapRow[], await loadOrderSwaps(admin, [id]));   // คืนตัวเดียวกับที่ตัดไป
+    if (wh) for (const it of items) {
       if (it.matched_sku_id) await admin.rpc("erp_stock_post_internal", { p_movement_type: "in", p_product_id: it.matched_sku_id as string, p_to_warehouse_id: wh, p_from_warehouse_id: null, p_qty: Number(it.qty) || 0, p_unit_cost: 0, p_reference_type: "platform_order_cancel", p_reference_id: id, p_reference_label: label, p_actor: actor.email });
     }
     patch.stock_deducted = false;
@@ -529,6 +536,8 @@ async function patchOne(admin: Admin, id: string, body: PatchBody, actor: { id: 
   });
   return { ok: true, warnings };
 }
+
+type SwapRow = { id: string; order_id: string; matched_sku_id: string | null; qty: number | string | null; matched_parent_sku_id?: string | null; name?: string | null; sku_code?: string | null };
 
 export async function PATCH(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "platform_orders.manage"); if (denied) return denied;

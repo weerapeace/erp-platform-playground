@@ -87,14 +87,14 @@ import { blockingDefects, validateDefectInput, type DefectCase, type DefectOrder
 const SetEditModal = nextDynamic(() => import("@/components/sku-set-browser").then((m) => m.SetEditModal), { ssr: false });
 
 // ── ข้อมูลจาก /api/packing ──
-type ApiItem = { id: string; name: string; shop_code: string | null; sku_code: string | null; color: string | null; qty: number; image_key: string | null; matched: boolean; level: "sku" | "parent" | "none"; guessed?: "code" | "listing" | null; guess_code?: string | null; box: string | null; codes: string[]; packaging?: { id: string; code: string; name: string; image_key: string | null; qty: number }[]; pack_set?: { id: string; name: string } | null; /** 🎁 ชิ้นนี้แตกมาจากชุดสินค้า (รหัส/ชื่อชุด) */ from_set?: string | null; from_set_name?: string | null };
+type ApiItem = { /** 🔁 เปลี่ยนสินค้า (lib/order-swap): รหัสเดิม · รหัสร้านเดิม (ถอดรหัสสลัก) · รหัสของตัวเดิมที่ยิงแล้วต้องเตือน */ swap_from?: string | null; swap_shop_code?: string | null; swap_from_codes?: string[]; id: string; name: string; shop_code: string | null; sku_code: string | null; color: string | null; qty: number; image_key: string | null; matched: boolean; level: "sku" | "parent" | "none"; guessed?: "code" | "listing" | null; guess_code?: string | null; box: string | null; codes: string[]; packaging?: { id: string; code: string; name: string; image_key: string | null; qty: number }[]; pack_set?: { id: string; name: string } | null; /** 🎁 ชิ้นนี้แตกมาจากชุดสินค้า (รหัส/ชื่อชุด) */ from_set?: string | null; from_set_name?: string | null };
 type ApiOrder = { ordered_at?: string | null; id: string; order_no: string | null; platform: string | null; platform_code: string | null; customer_name: string | null; status: string; platform_status: string | null; source?: string | null; ship_by_at: string | null; tracking_no: string | null; package_no: string | null; carrier: string | null; cod_amount: number; packed_at: string | null; packed_by_name: string | null; buyer_note: string | null };
 type ApiSession = { id: string; status: string; packer_id: string | null; packer_name: string | null; started_at: string };
 /** 💌 การ์ดของขวัญจากหน้า /order-ops/gift-cards (done = พิมพ์หรือเขียนมือแล้ว) */
 type PackGiftCard = { id: string; message: string | null; done: boolean };
 /** คำสั่งพิเศษจากหน้า /order-ops/instructions (ห่อ/การ์ด/สลักชื่อ) */
 type PackInstruction = { id: string; commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; note: string | null; status: string; is_trial: boolean; address?: string | null };
-type Lookup = { order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; /** 🔒 ติ๊กงานพิเศษ + สวิตช์ล็อก */ special_state?: SpecialState; special_lock?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[]; gifts?: PackGift[];
+type Lookup = { /** 🔁 เปลี่ยนสินค้าที่ข้อมูลขัดกัน */ swap_problems?: string[]; order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; /** 🔒 ติ๊กงานพิเศษ + สวิตช์ล็อก */ special_state?: SpecialState; special_lock?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[]; gifts?: PackGift[];
   /** 📦 งานส่งของเพิ่ม (lib/order-followup) — order = ออเดอร์เดิม · items = ของที่ต้องส่งตาม · ไม่มี = ออเดอร์ปกติ */
   followup?: { id: string; case_no: string | null; topic: string | null; status: string; address: string | null } | null };
 
@@ -840,6 +840,13 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       }
     }
 
+    // 🔁 ยิงตัวเดิมของบรรทัดที่เปลี่ยนสินค้าแล้ว = ผิดชิ้น บอกตัวที่ต้องหยิบ
+    const swapped = a?.lines.find((l) => l.info.swap_from_codes?.some((c) => c.trim().toUpperCase() === code.trim().toUpperCase()));
+    if (a && swapped) {
+      setAct({ ...a, wrongScans: [...a.wrongScans, code].slice(-50) });
+      say("error", tr(`ตัวเดิม — ออเดอร์นี้เปลี่ยนสินค้าแล้ว ให้หยิบ ${swapped.info.sku_code ?? "ตัวใหม่"}`, `Old item — this order was changed, pick ${swapped.info.sku_code ?? "the new item"}`), "error"); return;
+    }
+
     // ไม่ใช่สินค้าในออเดอร์ → ลองค้นเป็นใบปะหน้า
     busyRef.current = true; setBusy(true);
     try {
@@ -1423,6 +1430,7 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
         )}
       </div>}
 
+      {!!a.data.swap_problems?.length && <div role="alert" className="mb-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800"><Icon name="warning" className="mr-1" />{t("เปลี่ยนสินค้า แต่ข้อมูลยังไม่ชัด — ถามหัวหน้าก่อนแพ็ค", "Item change isn't clear — ask your lead before packing")}: <b className="font-mono">{a.data.swap_problems.join(" · ")}</b></div>}
       {special.length > 0 && <SpecialAlert items={special} state={spState(a.data)} lock={spLock(a.data)} {...spUi} ackAt={a.ackAt} ackBy={a.ackBy} station={station} onAck={onAck}
         cardHref={(a.data.gift_cards?.length || a.data.card_wanted) ? (a.data.gift_cards?.[0] ? `/order-ops/gift-cards/edit?id=${a.data.gift_cards[0].id}` : `/order-ops/gift-cards/edit?order=${a.data.order.id}`) : null} />}
 
@@ -1485,9 +1493,10 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
                   <p className="truncate text-xs text-slate-500">
                     {(l.info.guessed ? l.info.shop_code ?? l.info.sku_code : l.info.sku_code ?? l.info.shop_code) ?? "-"}{l.info.color ? ` · ${l.info.color}` : ""}
                     {l.info.guessed && <span className="ml-1 text-slate-500" title={t("ระบบเดาให้ตอนแสดงเท่านั้น ยังไม่ได้บันทึกการจับคู่", "Guessed for display only — the match isn't saved")}>→ {l.info.guess_code ? `${l.info.guess_code} ` : ""}({l.info.guessed === "listing" ? t("เดาจากสินค้าที่จับคู่ในร้าน", "guessed from shop listing") : t("เดาจากรหัส", "guessed from code")})</span>}
+                    {l.info.swap_from && <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-rose-50 px-1.5 font-medium text-rose-700" title={t("ออเดอร์พิเศษ: เปลี่ยนสินค้า — ห้ามหยิบตัวเดิม", "Special order: item changed — don't pick the old one")}><Icon value="i:refresh" /> {t("เปลี่ยนจาก", "Changed from")} {l.info.swap_from}</span>}
                     {l.info.from_set && <span className="ml-1 rounded bg-amber-50 px-1.5 text-amber-800" title={t(`ชิ้นในชุด ${l.info.from_set_name ?? l.info.from_set} — ยิงให้ครบทุกชิ้นของชุด`, `Part of set ${l.info.from_set_name ?? l.info.from_set} — scan every piece of the set`)}>{t("จากชุด", "From set")} {l.info.from_set}</span>}
                     {l.info.from_set && canEditSet && sortedLines.find((x) => x.info.from_set === l.info.from_set)?.key === l.key && <button type="button" onClick={(e) => { e.currentTarget.blur(); setEditSet(l.info.from_set!); }} className="ml-1 inline-flex items-center gap-0.5 rounded border border-amber-300 bg-white px-1.5 text-amber-800 hover:bg-amber-50"><Icon name="edit" /> {t("แก้ชุดนี้", "Edit set")}</button>}
-                    {(() => { const d = decodeEngraveSku(l.info.from_set ? l.info.sku_code : l.info.shop_code ?? l.info.sku_code); return d ? <span className="ml-1 rounded bg-indigo-50 px-1.5 text-indigo-700" title={t("ถอดจากรหัสท้าย SKU", "Read from the SKU suffix")}>{t("สลัก", "Engrave")} {[d.type, d.position].filter(Boolean).join(" · ")}</span> : null; })()}
+                    {(() => { const d = decodeEngraveSku(l.info.from_set ? l.info.sku_code : l.info.shop_code ?? l.info.swap_shop_code ?? l.info.sku_code); return d ? <span className="ml-1 rounded bg-indigo-50 px-1.5 text-indigo-700" title={t("ถอดจากรหัสท้าย SKU", "Read from the SKU suffix")}>{t("สลัก", "Engrave")} {[d.type, d.position].filter(Boolean).join(" · ")}</span> : null; })()}
                     {l.info.level === "parent" && <span className="ml-1 text-amber-700">{t("(รู้แค่รุ่น ไม่รู้สี)", "(model only, colour unknown)")}</span>}
                     {l.info.level === "none" && <span className="ml-1 text-amber-700">{t("(จับคู่สินค้าไม่ได้ — ติ๊กมือ)", "(product not matched — tick by hand)")}</span>}
                   </p>
