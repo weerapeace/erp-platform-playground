@@ -15,7 +15,7 @@ import { dropFace, dropKey, keyedPose, moveKey, poseAt, presetTracks, setFace, s
 import { checkPuppet, type Check } from "@/lib/puppet2d/check";
 import { alphaReader, buildDoc, cutPieces, findEyes, newId, type Srcs } from "@/lib/puppet2d/images";
 import { aimBone, moveJoint } from "@/lib/puppet2d/rig";
-import { PUPPET_EXT, puppetFile, savePuppet, type Opened } from "@/lib/puppet2d/store";
+import { ConflictError, PUPPET_EXT, puppetFile, savePuppet, type Opened } from "@/lib/puppet2d/store";
 import type { FaceKey, Key, Pt, PuppetDoc, PuppetLayer } from "@/lib/puppet2d/types";
 import { useShellCompactRequest } from "@/lib/shell-compact";
 import { isTypingTarget } from "@/lib/record-nav-keys";
@@ -33,9 +33,10 @@ import { btnLine, card, chip } from "./ui";
 const HISTORY = 80;
 const PAIR = ["@x", "@y"];
 
-export function Studio({ opened, canEdit, isNew, onBack }: { opened: Opened; canEdit: boolean; isNew: boolean; onBack: () => void }) {
+export function Studio({ opened, canEdit, onBack, onForked }: { opened: Opened; canEdit: boolean; onBack: () => void; onForked: (id: string) => void }) {
   const t = useT(), toast = useToast(), wide = useMediaQuery("(min-width: 1024px)");
   useShellCompactRequest();
+  const isNew = opened.rev == null, rev = useRef(opened.rev), [clash, setClash] = useState<string | null>(null), [upPct, setUpPct] = useState<number | null>(null);
   const srcs = useRef<Srcs>(opened.srcs).current;
   const [doc, setDoc] = useState<PuppetDoc>(opened.doc), [name, setName] = useState(opened.name);
   const live = useRef(doc); live.current = doc;
@@ -157,9 +158,20 @@ export function Studio({ opened, canEdit, isNew, onBack }: { opened: Opened; can
     try {
       const d = live.current, { thumbOf } = await import("@/lib/puppet2d/export");
       const nm = name.trim() || t("ตัวละครไม่มีชื่อ", "Untitled character");
-      await savePuppet({ id: opened.id, name: nm, doc: d, srcs }, thumbOf(d, srcs)); setName(nm); setSaved({ doc: d, name: nm });
-      toast.success(t("บันทึกในเครื่องนี้แล้ว", "Saved on this device"));
-    } catch (e) { toast.error(t("บันทึกไม่สำเร็จ พื้นที่ในเบราว์เซอร์อาจเต็ม ลองดาวน์โหลดไฟล์งานเก็บไว้ก่อน", "Couldn't save. Browser storage may be full. Download the project file instead."), { details: e }); }
+      rev.current = await savePuppet({ id: opened.id, name: nm, doc: d, srcs, rev: rev.current }, thumbOf(d, srcs), setUpPct); setName((n) => (n.trim() ? n : nm)); setSaved({ doc: d, name: nm });
+      toast.success(t("บันทึกแล้ว เปิดได้ทุกเครื่อง", "Saved. You can open it on any computer."));
+    } catch (e) {
+      if (e instanceof ConflictError) setClash(e.message);
+      else toast.error(`${t("บันทึกไม่สำเร็จ งานยังอยู่บนจอ ลองใหม่หรือดาวน์โหลดไฟล์งานเก็บไว้", "Couldn't save. Your work is still on screen; retry or download the project file.")} · ${(e as Error).message}`, { details: e });
+    } finally { setUpPct(null); }
+  };
+  /** มีคนบันทึกไปก่อน → เก็บของเราเป็นตัวใหม่ ไม่ทับของเขา */
+  const saveAsCopy = async () => {
+    setClash(null);
+    try {
+      const d = live.current, { thumbOf } = await import("@/lib/puppet2d/export"), id = crypto.randomUUID(), nm = `${name.trim() || t("ตัวละคร", "Character")} (${t("ของฉัน", "mine")})`;
+      await savePuppet({ id, name: nm, doc: d, srcs, rev: null }, thumbOf(d, srcs), setUpPct); setSaved({ doc: d, name }); toast.success(t(`เก็บเป็น "${nm}" แล้ว`, `Saved as "${nm}"`)); onForked(id);
+    } catch (e) { toast.error((e as Error).message, { details: e }); } finally { setUpPct(null); }
   };
   const download = async () => {
     try { const { downloadBlob } = await import("@/lib/promo-video/media"); downloadBlob(await puppetFile({ id: opened.id, name, doc: live.current, srcs }), `${name || "puppet"}${PUPPET_EXT}`); }
@@ -231,7 +243,7 @@ export function Studio({ opened, canEdit, isNew, onBack }: { opened: Opened; can
         <button type="button" className={btnLine} disabled={!canEdit || !future.current.length} onClick={() => step("redo")} title="Ctrl+Y" aria-label={t("ทำซ้ำ", "Redo")}><Icon name="arrow-forward-up" /></button>
         <button type="button" className={btnLine} onClick={() => void download()} title={t("เก็บเป็นไฟล์ ย้ายไปเปิดเครื่องอื่นได้", "Keep a file you can open on another computer")}><Icon name="download" /> <span className="hidden sm:inline">{t("ไฟล์งาน", "Project file")}</span></button>
         <button type="button" className={btnLine} onClick={() => { ck.stop(); setExportOpen(true); }}><Icon name="movie" /> {t("ส่งออก", "Export")}</button>
-        {canEdit && <SaveButton onSave={save} disabled={!dirty} label={dirty ? t("บันทึก", "Save") : t("บันทึกแล้ว", "Saved")} />}
+        {canEdit && <SaveButton onSave={save} disabled={!dirty} label={upPct != null ? `${Math.round(upPct * 100)}%` : dirty ? t("บันทึก", "Save") : t("บันทึกแล้ว", "Saved")} />}
       </header>
       {wide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)_300px] xl:grid-cols-[300px_minmax(0,1fr)_320px] gap-2">
@@ -249,6 +261,7 @@ export function Studio({ opened, canEdit, isNew, onBack }: { opened: Opened; can
         const add = b.doc.layers.map((l) => { const c = srcs.get(l.src)!; if (Math.abs(k - 1) < 0.004) return l; const n = document.createElement("canvas"); n.width = Math.max(1, Math.round(l.w * k)); n.height = Math.max(1, Math.round(l.h * k)); const x = n.getContext("2d")!; x.imageSmoothingQuality = "high"; x.drawImage(c, 0, 0, n.width, n.height); const s = newId("s"); srcs.set(s, n); return { ...l, src: s, left: Math.round(l.left * k), top: Math.round(l.top * k), w: n.width, h: n.height }; });
         commit((d) => withEyes({ ...d, layers: [...d.layers, ...add] })); setSelLayers(add.map((l) => l.id)); setTab("layer"); setAddOpen(false);
       }} />}
+      <ConfirmDialog open={!!clash} onClose={() => setClash(null)} onConfirm={() => void saveAsCopy()} title={t("มีคนบันทึกงานนี้ไปก่อน", "Someone else saved this first")} message={`${clash ?? ""} · ${t("เก็บงานของคุณเป็นตัวใหม่แยกไว้ เพื่อไม่ทับกัน", "Save yours as a separate character so nothing is overwritten.")}`} confirmText={t("เก็บเป็นตัวใหม่", "Save as new")} cancelText={t("กลับไปก่อน", "Not now")} />
       <ConfirmDialog open={leave} onClose={() => setLeave(false)} onConfirm={onBack} title={t("ยังไม่ได้บันทึก", "Unsaved changes")} message={t("คุณมีข้อมูลที่ยังไม่ได้บันทึก ต้องการออกโดยไม่บันทึกหรือไม่?", "You have unsaved changes. Leave without saving?")} confirmText={t("ออกโดยไม่บันทึก", "Leave without saving")} cancelText={t("อยู่ต่อ", "Stay")} variant="danger" />
     </div>
   );

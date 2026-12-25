@@ -13,7 +13,7 @@ import {
 const ROOT = join(__dirname, "..", "..");
 // คำว่า folder ที่ไม่ใช่โฟลเดอร์อัปโหลด (เช่น เลขโฟลเดอร์ Drive / ค่าทดสอบ) — ใส่เพิ่มเมื่อเทสต์จับผิดตัว
 // promo-video / promo-video-music = ไฟล์ของงานวิดีโอที่ส่ง no_library=1 (ไม่ลงคลังไฟล์กลาง) · ชิ้นที่ AI สร้างใช้ promo-ai (มีชื่อในทะเบียน)
-const NOT_UPLOAD = new Set(["xy", "promo-video", "promo-video-music"]);
+const NOT_UPLOAD = new Set(["xy", "promo-video", "promo-video-music", "puppet"]);   // puppet = รูปแต่ละชั้นของสตูดิโอขยับรูปวาด (no_library=1 เช่นกัน)
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

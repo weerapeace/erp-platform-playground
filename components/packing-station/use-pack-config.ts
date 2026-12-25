@@ -33,7 +33,10 @@ export function usePackClipConfig() {
   const save = useCallback(async (next: PackClipConfig): Promise<boolean> => {
     const before = config;
     const ok = await put(next);
-    if (ok) toast.action(tr(`ตั้งคลิป ${clipMinLabel(next.clipMin)} · เพดาน ${next.capMin} นาที ทุกโต๊ะแล้ว`, `Clip set to ${clipMinLabel(next.clipMin, getLang())} · cap ${next.capMin} min for all stations`), tr("ย้อนกลับ", "Undo"), () => {
+    const lockChanged = next.specialLock !== before.specialLock;
+    if (ok) toast.action(lockChanged
+      ? next.specialLock ? tr("เปิดล็อกแล้ว — งานพิเศษไม่เสร็จ แพ็คไม่ได้ (ทุกโต๊ะ)", "Lock on — orders with unfinished special work can't be finished (all stations)") : tr("ปิดล็อกแล้ว — แพ็คได้แม้งานพิเศษยังไม่ติ๊กเสร็จ (ทุกโต๊ะ)", "Lock off — orders can be finished before special work is ticked (all stations)")
+      : tr(`ตั้งคลิป ${clipMinLabel(next.clipMin)} · เพดาน ${next.capMin} นาที ทุกโต๊ะแล้ว`, `Clip set to ${clipMinLabel(next.clipMin, getLang())} · cap ${next.capMin} min for all stations`), tr("ย้อนกลับ", "Undo"), () => {
       void put(before).then((done) => { if (done) toast.success(tr("ย้อนค่ากลับเป็นแบบเดิมแล้ว", "Changed back to the previous setting")); });
     }, { ms: 10_000 });
     return ok;

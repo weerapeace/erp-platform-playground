@@ -31,7 +31,7 @@ export type QueueRow = {
   lock: { packer_id: string | null; packer_name: string | null; station: string | null; started_at: string } | null;
   ordered_at?: string | null; carrier?: string | null; pics?: PackPic[];
   /** 🎁 มีงานพิเศษ (engrave = มีสลักชื่อ · todo = หน้าคำสั่งพิเศษ/การ์ดยังไม่เสร็จ) · null = ออเดอร์ธรรมดา */
-  special?: { engrave: boolean; todo: boolean } | null;
+  special?: { engrave: boolean; todo: boolean; /** 🔒 งานที่ยังไม่ติ๊กเสร็จ (ข้อเสนอ 2 · 2026-12-25) */ left?: number } | null;
   /** 🎁 ของแถมตามยอด (pieces = จำนวนชิ้นรวม · rules = ชื่อกติกา) · null = ไม่มี */
   gift?: { pieces: number; rules: string[] } | null;
   /** 📦 งานส่งของตามไป (lib/order-followup) — id แถว = "fu:<id งาน>" · order_no = ออเดอร์เดิม */
@@ -224,12 +224,12 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
                     className={`flex w-full items-center gap-2.5 border text-left ${phone ? `min-h-[64px] rounded-xl px-2.5 py-2.5 ${hot ? "border-l-4 border-l-red-500" : ""}` : `rounded-lg ${view.compact ? "px-2 py-1.5" : "px-2 py-2"}`} ${isActive ? "border-sky-500 bg-sky-50" : hot ? "border-red-200" : "border-slate-200 hover:border-slate-400"}`}>
                     <PackPics pics={r.pics ?? []} size={view.compact ? 32 : 56} max={view.compact ? 1 : 3} />
                     <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className={`truncate font-semibold text-slate-900 ${phone ? "text-base" : "text-sm"}`}>{r.order_no}</span>
                       {due !== "none" && <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${DUE_TONE[due] ?? ""}`}>{(lang === "en" ? SHIP_DUE_LABEL_EN : SHIP_DUE_LABEL)[due]}</span>}
                       {r.special && (
-                        <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white ${r.special.todo ? "bg-red-600" : "bg-pink-600"}`} title={r.special.todo ? t("หน้าคำสั่งพิเศษยังไม่กดเสร็จ / การ์ดยังไม่พิมพ์", "Not marked done on the special instructions page / card not printed") : t("มีงานพิเศษ — ต้องรับทราบก่อนแพ็ค", "Has special work — acknowledge before packing")}>
-                          <Icon name="gift" /> {r.special.engrave ? t("สลักชื่อ", "Engrave") : t("งานพิเศษ", "Special")}{r.special.todo ? t(" · ยังไม่ได้ทำ", " · not done") : ""}
+                        <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white ${r.special.todo ? "bg-red-600" : "bg-pink-600"}`} title={r.special.todo ? t("งานพิเศษยังไม่เสร็จ — ต้องติ๊กให้ครบในหน้าแพ็คก่อน ถึงจะแพ็คเสร็จได้", "Special work not done — tick every task on the packing page before finishing") : t("มีงานพิเศษ — ต้องรับทราบก่อนแพ็ค", "Has special work — acknowledge before packing")}>
+                          <Icon name="gift" /> {r.special.engrave ? t("สลักชื่อ", "Engrave") : t("งานพิเศษ", "Special")}{r.special.todo ? `${t(" · ยังไม่เสร็จ", " · not done")}${r.special.left ? ` ${r.special.left}` : ""}` : ""}
                         </span>
                       )}
                       {r.followup && (

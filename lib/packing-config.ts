@@ -7,10 +7,11 @@
  */
 export const PACK_CLIP_CONFIG_KEY = "packing_clip_config";
 
-export type PackClipConfig = { clipMin: number; capMin: number };
+/** specialLock = 🔒 งานพิเศษยังไม่ติ๊กเสร็จ → จบออเดอร์ไม่ได้ (ข้อเสนอ 3 · 2026-12-25 · ไม่เคยตั้ง = เปิด · lib/packing-special) */
+export type PackClipConfig = { clipMin: number; capMin: number; specialLock: boolean };
 
 /** ค่าเริ่ม = 1 นาที (เท่าของเดิม 60 วิ) · เพดาน 10 นาที */
-export const PACK_CLIP_DEFAULT: PackClipConfig = { clipMin: 1, capMin: 10 };
+export const PACK_CLIP_DEFAULT: PackClipConfig = { clipMin: 1, capMin: 10, specialLock: true };
 export const CLIP_MIN_CHOICES = [1, 2, 3, 5] as const;
 export const CLIP_MIN_RANGE = { min: 0.5, max: 15 } as const;
 export const CAP_MIN_RANGE = { min: 2, max: 60 } as const;
@@ -27,6 +28,7 @@ export function cleanPackClipConfig(v: unknown): PackClipConfig {
   return {
     clipMin: Number.isFinite(c) && c > 0 ? clamp(Math.round(c * 2) / 2, CLIP_MIN_RANGE.min, CLIP_MIN_RANGE.max) : PACK_CLIP_DEFAULT.clipMin,
     capMin: Number.isFinite(p) && p > 0 ? clamp(Math.round(p), CAP_MIN_RANGE.min, CAP_MIN_RANGE.max) : PACK_CLIP_DEFAULT.capMin,
+    specialLock: o.specialLock !== false,
   };
 }
 
