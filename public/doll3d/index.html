@@ -581,6 +581,31 @@ C.skinning_pars_vertex+=`
  vec4 lmQ=vec4(0.,0.,0.,1.),lmS=vec4(0.,0.,0.,1.),lmR=vec4(0.);vec3 lmA=vec3(0.),lmB=vec3(0.),lmC=vec3(0.),lmD=vec3(0.);float lmW=0.,lmV=0.;
  vec3 lqR(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
  vec4 lqN(vec4 a,vec4 b,float t){return normalize(mix(a,dot(a,b)<0.?-b:b,t));}
+ float lmG=0.,lmT=0.;int lmK=0; // lmT: how steeply the two parts fall away from the joint
+ // l: across, along (towards hand or foot), outwards; b: bent 0..1. The push depends on the direction only, not on the distance, so cloth keeps its place over the skin
+ vec3 lmF(vec3 l,float b,bool leg){l.z+=lmT*(sqrt(l.y*l.y+.0036)-.06);float r=max(length(l.xz),.03),f=l.z/r,x=l.x,y=l.y,ax=abs(x),o=smoothstep(.10,.90,f),i=smoothstep(.10,.90,-f);vec3 d=vec3(0.);
+  if(!leg){
+   d.z+=mix(.017,.060,b)*exp(-pow(x/.082,2.)-pow((y-.010)/.100,2.))*o;
+   d.z-=mix(.005,.007,b)*exp(-pow((ax-.088)/.036,2.)-pow(y/.10,2.))*o;
+   d.x+=x/r*mix(.007,.012,b)*exp(-pow(y/.095,2.))*(1.-f*f);
+   d.xz+=l.xz/r*(.013*exp(-pow((y-.30)/.17,2.))-.006*exp(-pow((y+.24)/.13,2.)))*(1.-.6*b);
+   d.z+=.010*(1.-b)*exp(-pow(y/.08,2.))*i;
+  }else{
+   d.z+=mix(.032,.052,b)*exp(-pow(dot(vec2(x/.135,y/.160),vec2(x/.135,y/.160)),1.35))*o;
+   d.z-=mix(.013,.010,b)*exp(-pow((ax-.165)/.055,2.)-pow((y-.03)/.15,2.))*o;
+   d.z-=.007*(1.-b)*exp(-pow(x/.16,2.)-pow((y-.25)/.11,2.))*o;
+   d.x+=x/r*(.012*exp(-pow(y/.15,2.))-(1.-.5*b)*(.020*exp(-pow((y-.32)/.15,2.))+.018*exp(-pow((y+.34)/.18,2.))))*(1.-f*f);
+   d.z+=.026*(1.-b)*exp(-pow(y/.19,2.))*i;
+  }return d;}
+ mat3 lmAx(out vec3 c,out float b,out float s){int j=lmK*10;vec3 O=vec3(uLimb[j+4].w,uLimb[j+5].w,uLimb[j+8].w),T=normalize(uLimb[j+4].xyz+uLimb[j+5].xyz+1e-5);c=uLimb[j+3].xyz;b=uLimb[j+9].w;s=1.;if(b>=1.){b-=1.;s=1.22;}float cs=max(dot(uLimb[j+5].xyz,T),.25);lmT=sqrt(max(0.,1.-cs*cs))/cs;return mat3(cross(T,O),T,O);}
+ vec3 lmJP(vec3 p){if(lmG<=0.)return p;vec3 c;float b,s;mat3 A=lmAx(c,b,s);vec3 l=(p-c)*A/s;
+ #ifdef LIMBSKIN
+  {float g=l.z+lmT*(sqrt(l.y*l.y+.0036)-.06);vec2 q=lmK>1?vec2(l.x/.135,l.y/.165):vec2(l.x/.085,l.y/.115);vJt=exp(-dot(q,q))*smoothstep(.10,.80,g/max(length(vec2(l.x,g)),.03))*lmG;}
+ #endif
+  return p+A*lmF(l,b,lmK>1)*s*lmG;}
+ vec3 lmJN(vec3 p,vec3 n){if(lmG<=0.)return n;vec3 c;float b,s;mat3 A=lmAx(c,b,s);vec3 l=(p-c)*A/s,m=n*A;bool g=lmK>1;vec2 e=vec2(.006,0.);
+  vec3 X=(lmF(l+e.xyy,b,g)-lmF(l-e.xyy,b,g))/.012*lmG+e.yyy,Y=(lmF(l+e.yxy,b,g)-lmF(l-e.yxy,b,g))/.012*lmG,Z=(lmF(l+e.yyx,b,g)-lmF(l-e.yyx,b,g))/.012*lmG;X.x+=1.;Y.y+=1.;Z.z+=1.;
+  return A*normalize(m.x*cross(Y,Z)+m.y*cross(Z,X)+m.z*cross(X,Y))*length(n);}
  void lmSolve(vec3 v){vec4 I=skinIndex,W=skinWeight;lmR=W;
  #if !defined(NOEAR)&&!defined(DRS)&&!defined(SKT)&&(!defined(NOC)||defined(TOPC))
   vec4 mA=${inn(0)},mB=${inn(1)},mC=${inn(2)},mD=${inn(3)};vec4 S=vec4(dot(mA,W),dot(mB,W),dot(mC,W),dot(mD,W));
@@ -605,6 +630,7 @@ C.skinning_pars_vertex+=`
     lmV=(ws+cW)*ks;lmW*=1.-ks;lmR*=1.-mC2*ks;lmS=lqN(uLimbC,q0,mix(w/(w+cW),1.-smoothstep(.65,2.75,acos(clamp(ts/lr,-1.,1.))),top));lmC=R;lmD=uLimb[j+9].xyz;
     // cloth hanging between arm and body (both pull on it, or far off the arm) is blended the plain way
     float fl=max(smoothstep(0.,.25,1.-w),smoothstep(.38,.58,length(r-a*(a<0.?d0.xyz:d1.xyz))));lmR+=W*m2*(lmW/max(ws,1e-4))*fl;lmW*=1.-fl;}
+   lmK=k;lmG=lmW*(1.-smoothstep(k<2?.42:.58,k<2?.62:.80,abs(a)));
   }
  #endif
  }
@@ -637,6 +663,13 @@ C.skinnormal_vertex=`#ifdef USE_SKINNING
  mat4 lmM=lmR.x*boneMatX+lmR.y*boneMatY+lmR.z*boneMatZ+lmR.w*boneMatW;
  // hair hangs from the head, so its mesh has a place of its own: back into that place, as three does
  objectNormal=mat3(bindMatrixInverse)*(mat3(lmM)*objectNormal+lmW*lqR(lmQ,objectNormal)+lmV*lqR(lmS,objectNormal));
+ if(lmG>0.){
+ #ifdef LIMBW
+  vec3 lmX=lmP;
+ #else
+  vec3 lmX=position;
+ #endif
+  objectNormal=lmJN((lmM*vec4(lmX,1.)).xyz+lmW*(lmB+lqR(lmQ,lmX-lmA))+lmV*(lmD+lqR(lmS,lmX-lmC)),objectNormal);}
 #endif`;
 C.skinning_vertex=`#ifdef USE_SKINNING
  #ifndef LMDONE
@@ -644,16 +677,21 @@ C.skinning_vertex=`#ifdef USE_SKINNING
   mat4 lmM=lmR.x*boneMatX+lmR.y*boneMatY+lmR.z*boneMatZ+lmR.w*boneMatW;
  #endif
  transformed=(bindMatrixInverse*vec4((lmM*vec4(transformed,1.)).xyz+lmW*(lmB+lqR(lmQ,transformed-lmA))+lmV*(lmD+lqR(lmS,transformed-lmC)),1.)).xyz;
+ transformed=lmJP(transformed);
 #endif`}
 function limbU(dt){const Q=new T.Quaternion(),X=V(),at=b=>{const p=V();BO[b].matrixWorld.decompose(p,Q,X);return p};at('chest');uLimbC.value.set(Q.x,Q.y,Q.z,Q.w);
  LIMB.forEach((l,i)=>{const U=uLimb.value.slice(i*10,i*10+10),put4=(n,v,w=0)=>U[n].set(v.x,v.y,v.z,w),j=l.map(b=>V(...JP[b].slice(0,3))),w=l.map((b,n)=>{const p=at(b);if(n<2)U[6+n].set(Q.x,Q.y,Q.z,Q.w);return p}),
-  d0=j[1].clone().sub(j[0]),d1=j[2].clone().sub(j[1]),L0=d0.length(),L1=d1.length(),D0=w[1].clone().sub(w[0]).normalize(),D1=w[2].clone().sub(w[1]).normalize(),bend=1-D0.dot(D1),h=Math.min(L0,L1)*(i<2?mix(.36,.17,ss(.03,1.1,bend)):mix(.28,.15,ss(.03,1,bend)));
+  d0=j[1].clone().sub(j[0]),d1=j[2].clone().sub(j[1]),L0=d0.length(),L1=d1.length(),D0=w[1].clone().sub(w[0]).normalize(),D1=w[2].clone().sub(w[1]).normalize(),bend=1-D0.dot(D1),h=Math.min(L0,L1)*(i<2?mix(.36,.135,ss(.03,1.1,bend)):mix(.28,.15,ss(.03,1,bend)));
   const q=BO[l[2]].quaternion;d0.normalize();d1.normalize();let t=2*Math.atan2(q.x*d1.x+q.y*d1.y+q.z*d1.z,q.w);while(t>PI)t-=2*PI;while(t<-PI)t+=2*PI;
   // while moving: near half a turn carry on the same way round, and never spin faster than an arm can, so a change of pose does not jerk a sleeve
   if(dt>0){const o=limbTw.value.getComponent(i);if(Math.abs(t)>2.5&&Math.abs(t-o)>PI)t-=2*PI*Math.sign(t);t=o+cl(t-o,-10*dt,10*dt)}limbTw.value.setComponent(i,t);
-  put4(0,j[1],h);put4(1,d0,L0);put4(2,d1,L1);put4(3,w[1],t/2);put4(4,D0);put4(5,D1);put4(8,j[0]);put4(9,w[0])})}
+  put4(0,j[1],h);put4(1,d0,L0);put4(2,d1,L1);put4(3,w[1],t/2);{const T_=D0.clone().add(D1).normalize(),rO=V(0,0,i<2?-1:1).applyQuaternion(BO[l[0]].getWorldQuaternion(qa())),bO=D0.clone().sub(D1),k=ss(.01,.14,bend);if(bO.lengthSq()>1e-8)bO.normalize();const O=rO.multiplyScalar(1-k).addScaledVector(bO,k);O.addScaledVector(T_,-O.dot(T_)).normalize();
+   put4(4,D0,O.x);put4(5,D1,O.y);put4(8,j[0],O.z);put4(9,w[0],ss(.05,.95,bend)*.99+(isM()?1:0))}})}
 // face and figure sliders bend the resting shape; paint stays attached because textures read the unbent position
 const WARP=`#define LIMBW
+#ifdef LIMBSKIN
+varying float vJt;
+#endif
 uniform mat4 uHI;uniform mat4 uHO;uniform float uFa[32];uniform vec4 uMo;uniform vec4 uSw;uniform vec4 uEa;uniform vec4 uEb;uniform vec4 uEc;uniform vec4 uEd;uniform float uNz;uniform vec4 uEf;uniform vec4 uEg;uniform float uBo[28];uniform vec4 uFq[24];uniform vec4 uFw_[24];uniform int uFn;
  float ga(float x){return exp(-x*x);}
  uniform float uVy,uMan,uHm,uTk;uniform vec4 uVA,uVB,uVC,uVD,uVE;
@@ -1167,8 +1205,8 @@ const ONEWB=`#define ONEWB
  vec3 a=vec3(0.),b=a,c=a;int i0=uVy>.001&&position.y<=6.95?0:6;for(int i=i0;i<7;i++){float g=(i&1)==0?1.:-1.;int k=i>>1;vec3 w=wB(i<6?position+vec3(k==0,k==1,k==2)*.02*g:P1);if(i==6)lmP=w+ad;else if(k==0)a+=w*g;else if(k==1)b+=w*g;else c+=w*g;}
  if(i0==0){vec3 n=objectNormal,r=n.x*cross(b,c)+n.y*cross(c,a)+n.z*cross(a,b);float l=length(r);if(l>1e-9)objectNormal=r/l;}}`;
 function soft(o,uni,body,vtx){const m=new T.MeshBasicMaterial({color:o.color||'#fff',map:o.map||null,side:o.side||T.FrontSide,transparent:!!o.transparent});
- m.U=uni||{};m.SO=[o,uni,body,vtx];m.onBeforeCompile=s=>{const FK=m.defines&&m.defines.FKI||0,SK=!!(o.skin||uni&&uni.uSkin&&uni.uTa),XM=m.defines&&m.defines.LXM||0;Object.assign(s.uniforms,{uLw:uL,...warpU,...LTU},uni);s.vertexShader=WARP+'#ifdef LASH\nattribute vec4 aR;\n#endif\n'+(FK?'#define FTX(u) textureLod(uFo,u,1.)\nattribute float aH;varying float vHm;\n'+FOLDG:'')+'#ifdef SCU\nattribute vec3 aSc,aSn;\n#endif\nattribute float ao;varying vec3 vP;varying vec3 vWN;varying vec3 vWP;varying vec3 vRP;varying vec3 vRN;varying float vAo;varying vec3 vWQ;varying vec2 vIC;\n'+(o.mouth?'varying float vGp;\n':'')+(vtx?vtx[0]:'')+s.vertexShader.replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>\n'+(vtx&&vtx[2]?'vec3 imP=position;{vec3 transformed=imP;'+vtx[2]+'imP=transformed;}\n#define position imP\n':'')+'#ifdef USE_SKINNING\n#if defined(LIMBW)&&!defined(RGD)\n'+ONEWB+'\n#else\nif(uVy>.001)objectNormal=wN(position,objectNormal);\n#endif\n#endif\n#ifdef SCU\nobjectNormal=normalize(normalize(objectNormal)+aSn);\n#endif').replace('#include <begin_vertex>','#include <begin_vertex>\nvAo=ao;vP=position;\n'+(o.mouth?'vGp=step(position.y,7.047);\n':'')+'#ifdef FKI\nvHm=aH;if(uLx>.5&&ao<2.){vec2 fu;vec2 fh=foldF(position,fu);float md_=FKI==1?1.-smoothstep(.17,.09,abs(position.x))*step(0.,position.z)*step(4.,position.y):1.,up_=FKI==2?mix(.075,.008,smoothstep(2.75,3.25,position.y)):.075;transformed+=normal*clamp(fh.x*FKA*uFd*.085+.006*smoothstep(.62,.74,aH),-.012,up_)*clamp(1.+aH,0.,1.)*md_;}\n#endif\n#ifdef USE_SKINNING\n#ifdef SCU\ntransformed=wB(wH(transformed)+aSc);\n#else\ntransformed=wB(wH(transformed));\n#endif\n#ifdef FKO\nif(uLx>.5)transformed.xz+=normalize(position.xz+vec2(1e-4))*FKO*(1.-smoothstep(3.95,4.50,position.y));\n#endif\n#ifdef SWAY\n{float hd=clamp(7.35-vP.y,0.,3.);float hp=hd*hd*.11;transformed.x+=uSw.x*hp+sin(uSw.z*1.5+vP.y*1.6+vP.x*2.)*.010*hd;transformed.z+=uSw.y*hp+cos(uSw.z*1.2+vP.y*1.9+vP.x*3.)*.012*hd;}\n#endif\nvWN=normalize(mat3(modelMatrix)*objectNormal);vRN=normal;vRP=position;\n#else\nvWN=normalize(mat3(modelMatrix)*normal);vRN=mat3(uHI)*vWN;vRP=(uHI*modelMatrix*vec4(position,1.)).xyz;\n#endif\n'+(vtx?vtx[1]:'')).replace('#include <project_vertex>','#include <project_vertex>\nvWP=(modelMatrix*vec4(transformed,1.)).xyz;\n#if !defined(USE_SKINNING)&&defined(HEADW)\n{\n#ifdef LASH\nvec3 rr=(uHI*modelMatrix*vec4(aR.xyz,1.)).xyz,of=(uHI*vec4(vWP,1.)).xyz-rr;float lc=smoothstep(.2,.95,rr.x>0.?uFa[30]:uFa[31]),lk=lc*max(aR.w,0.);of.y=mix(of.y,-of.y*.62-.004*step(.001,abs(of.y)),lk);vec4 hw=uHO*vec4(wH(rr)+of,1.);\n#else\nvec3 wq=wH((uHI*vec4(vWP,1.)).xyz);vWQ=wq;vIC=wH(vec3(wq.x<0.?-.286:.286,7.436,.7)).xy;vec4 hw=uHO*vec4(wq,1.);\n#endif\nvWP=hw.xyz;mvPosition=viewMatrix*hw;gl_Position=projectionMatrix*mvPosition;\n#ifdef SHUT\n{vec4 nz=projectionMatrix*(mvPosition+vec4(0.,0.,.075,0.));gl_Position.z=nz.z/nz.w*gl_Position.w;}\n#endif\n#ifdef LASH\n{vec4 nz=projectionMatrix*(mvPosition+vec4(0.,0.,.045+.05*lc,0.));gl_Position.z=nz.z/nz.w*gl_Position.w;if((aR.w<0.&&lc>mix(.5,.86,uVy))||(rr.x>0.?uFa[30]:uFa[31])>.88)gl_Position=vec4(2.,2.,2.,1.);}\n#endif\n}\n#endif\n');
-  s.fragmentShader=GL+(o.mouth?'varying float vGp;\n':'')+(XM?LXG+(SK||FK?'':'uniform float uLx;\n'):'')+(SK?'':'')+(FK?'#define FTX(u) texture2D(uFo,u)\nvarying float vHm;\n'+FOLDG+(FK===1?'uniform float uKT;uniform vec2 uGT;\n#define uGx uGT\n':'uniform float uKB;uniform vec2 uGB;\n#define uGx uGB\n'):'')+(uni?.uDerm?dermisGL:'')+Object.keys(uni||{}).map(k=>`uniform ${uni[k].value.isTexture?'sampler2D':uni[k].value.isColor?'vec3':'float'} ${k};\n`).join('')+(vtx?vtx[0].replace(/attribute[^;]*;/g,''):'')+s.fragmentShader.replace('#include <opaque_fragment>',`${FK===1?'if(!gl_FrontFacing&&uLx>.5&&abs(vP.x)>.34&&abs(vP.x)<.80&&vP.y>5.2&&vP.y<6.05)discard;':''}{vec3 N=normalize(vWN);if(!gl_FrontFacing)N=-N;vec3 Nr=normalize(vRN);if(!gl_FrontFacing)Nr=-Nr;vec3 E=normalize(cameraPosition-vWP);vec3 Er=normalize(mat3(uHI)*E);${FK?THRG(FK):''}${XM===1||XM===5?'if(uLx>.5){vec3 an=abs(vRN);vec2 q=(an.y>max(an.x,an.z)?vP.xz:an.x>an.z?vP.zy:vP.xy)*96.;float t=1.-smoothstep(.07,.26,max(fwidth(q.x),fwidth(q.y)));vec2 v=vorX(q);N=bmp(N,smoothstep(.02,.42,v.y-v.x)*.00042*t);}':''}${body}${FK?THRE:''}${o.nolit?'':LITG(o,SK)}}\n#include <opaque_fragment>`)};
+ m.U=uni||{};m.SO=[o,uni,body,vtx];m.onBeforeCompile=s=>{const FK=m.defines&&m.defines.FKI||0,SK=!!(o.skin||uni&&uni.uSkin&&uni.uTa),XM=m.defines&&m.defines.LXM||0;Object.assign(s.uniforms,{uLw:uL,...warpU,...LTU},uni);s.vertexShader=WARP+'#ifdef LASH\nattribute vec4 aR;\n#endif\n'+(FK?'#define FTX(u) textureLod(uFo,u,1.)\nattribute float aH;varying float vHm;\n'+FOLDG:'')+'#ifdef SCU\nattribute vec3 aSc,aSn;\n#endif\nattribute float ao;varying vec3 vP;varying vec3 vWN;varying vec3 vWP;varying vec3 vRP;varying vec3 vRN;varying float vAo;varying vec3 vWQ;varying vec2 vIC;\n'+(o.mouth?'varying float vGp;\n':'')+(vtx?vtx[0]:'')+s.vertexShader.replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>\n'+(vtx&&vtx[2]?'vec3 imP=position;{vec3 transformed=imP;'+vtx[2]+'imP=transformed;}\n#define position imP\n':'')+'#ifdef USE_SKINNING\n#if defined(LIMBW)&&!defined(RGD)\n'+ONEWB+'\n#else\nif(uVy>.001)objectNormal=wN(position,objectNormal);\n#endif\n#endif\n#ifdef SCU\nobjectNormal=normalize(normalize(objectNormal)+aSn);\n#endif').replace('#include <begin_vertex>','#include <begin_vertex>\nvAo=ao;vP=position;\n#ifdef LIMBSKIN\nvJt=0.;\n#endif\n'+(o.mouth?'vGp=step(position.y,7.047);\n':'')+'#ifdef FKI\nvHm=aH;if(uLx>.5&&ao<2.){vec2 fu;vec2 fh=foldF(position,fu);float md_=FKI==1?1.-smoothstep(.17,.09,abs(position.x))*step(0.,position.z)*step(4.,position.y):1.,up_=FKI==2?mix(.075,.008,smoothstep(2.75,3.25,position.y)):.075;transformed+=normal*clamp(fh.x*FKA*uFd*.085+.006*smoothstep(.62,.74,aH),-.012,up_)*clamp(1.+aH,0.,1.)*md_;}\n#endif\n#ifdef USE_SKINNING\n#ifdef SCU\ntransformed=wB(wH(transformed)+aSc);\n#else\ntransformed=wB(wH(transformed));\n#endif\n#ifdef FKO\nif(uLx>.5)transformed.xz+=normalize(position.xz+vec2(1e-4))*FKO*(1.-smoothstep(3.95,4.50,position.y));\n#endif\n#ifdef SWAY\n{float hd=clamp(7.35-vP.y,0.,3.);float hp=hd*hd*.11;transformed.x+=uSw.x*hp+sin(uSw.z*1.5+vP.y*1.6+vP.x*2.)*.010*hd;transformed.z+=uSw.y*hp+cos(uSw.z*1.2+vP.y*1.9+vP.x*3.)*.012*hd;}\n#endif\nvWN=normalize(mat3(modelMatrix)*objectNormal);vRN=normal;vRP=position;\n#else\nvWN=normalize(mat3(modelMatrix)*normal);vRN=mat3(uHI)*vWN;vRP=(uHI*modelMatrix*vec4(position,1.)).xyz;\n#endif\n'+(vtx?vtx[1]:'')).replace('#include <project_vertex>','#include <project_vertex>\nvWP=(modelMatrix*vec4(transformed,1.)).xyz;\n#if !defined(USE_SKINNING)&&defined(HEADW)\n{\n#ifdef LASH\nvec3 rr=(uHI*modelMatrix*vec4(aR.xyz,1.)).xyz,of=(uHI*vec4(vWP,1.)).xyz-rr;float lc=smoothstep(.2,.95,rr.x>0.?uFa[30]:uFa[31]),lk=lc*max(aR.w,0.);of.y=mix(of.y,-of.y*.62-.004*step(.001,abs(of.y)),lk);vec4 hw=uHO*vec4(wH(rr)+of,1.);\n#else\nvec3 wq=wH((uHI*vec4(vWP,1.)).xyz);vWQ=wq;vIC=wH(vec3(wq.x<0.?-.286:.286,7.436,.7)).xy;vec4 hw=uHO*vec4(wq,1.);\n#endif\nvWP=hw.xyz;mvPosition=viewMatrix*hw;gl_Position=projectionMatrix*mvPosition;\n#ifdef SHUT\n{vec4 nz=projectionMatrix*(mvPosition+vec4(0.,0.,.075,0.));gl_Position.z=nz.z/nz.w*gl_Position.w;}\n#endif\n#ifdef LASH\n{vec4 nz=projectionMatrix*(mvPosition+vec4(0.,0.,.045+.05*lc,0.));gl_Position.z=nz.z/nz.w*gl_Position.w;if((aR.w<0.&&lc>mix(.5,.86,uVy))||(rr.x>0.?uFa[30]:uFa[31])>.88)gl_Position=vec4(2.,2.,2.,1.);}\n#endif\n}\n#endif\n');
+  s.fragmentShader='#ifdef LIMBSKIN\nvarying float vJt;\n#endif\n'+GL+(o.mouth?'varying float vGp;\n':'')+(XM?LXG+(SK||FK?'':'uniform float uLx;\n'):'')+(SK?'':'')+(FK?'#define FTX(u) texture2D(uFo,u)\nvarying float vHm;\n'+FOLDG+(FK===1?'uniform float uKT;uniform vec2 uGT;\n#define uGx uGT\n':'uniform float uKB;uniform vec2 uGB;\n#define uGx uGB\n'):'')+(uni?.uDerm?dermisGL:'')+Object.keys(uni||{}).map(k=>`uniform ${uni[k].value.isTexture?'sampler2D':uni[k].value.isColor?'vec3':'float'} ${k};\n`).join('')+(vtx?vtx[0].replace(/attribute[^;]*;/g,''):'')+s.fragmentShader.replace('#include <opaque_fragment>',`${FK===1?'if(!gl_FrontFacing&&uLx>.5&&abs(vP.x)>.34&&abs(vP.x)<.80&&vP.y>5.2&&vP.y<6.05)discard;':''}{vec3 N=normalize(vWN);if(!gl_FrontFacing)N=-N;vec3 Nr=normalize(vRN);if(!gl_FrontFacing)Nr=-Nr;vec3 E=normalize(cameraPosition-vWP);vec3 Er=normalize(mat3(uHI)*E);${FK?THRG(FK):''}${XM===1||XM===5?'if(uLx>.5){vec3 an=abs(vRN);vec2 q=(an.y>max(an.x,an.z)?vP.xz:an.x>an.z?vP.zy:vP.xy)*96.;float t=1.-smoothstep(.07,.26,max(fwidth(q.x),fwidth(q.y)));vec2 v=vorX(q);N=bmp(N,smoothstep(.02,.42,v.y-v.x)*.00042*t);}':''}${body}${FK?THRE:''}${o.nolit?'':LITG(o,SK)}}\n#include <opaque_fragment>`)};
  if(!o.free)m.defines={HEADW:''};if(o.hair)m.defines.NOEAR='';if(o.nolid)m.defines.NOLID='';if(o.nolid>1)m.defines.SHUT='';if(o.noc){m.defines.NOC='';if(o.noc>1)m.defines.TOPC=''}if(o.side===T.DoubleSide&&!o.free&&!o.hair&&!o.lash&&!o.drs&&!o.foot&&!o.transparent)m.defines.CLO=o.clo||'.045';if(o.sway)m.defines.SWAY='';if(o.lash)m.defines.LASH='';if(o.scu||o.skin)m.defines.SCU='';if(o.foot)m.defines.FOOT='';if(o.drs)m.defines.DRS='';if(o.skt)m.defines.SKT='';if(o.arma)m.defines.ARMA='';m.forceSinglePass=true;m.customProgramCacheKey=()=>(o.skin?'k':'')+(o.matte?'m':'')+(o.nolit?'u':'')+(o.hair?'h':'')+(o.nolid?'n':'')+(o.sway?'s':'')+(o.lash?'l':'')+(o.foot?'f':'')+(o.drs?'d':'')+(o.skt?'t':'')+(o.arma?'a':'')+body+(o.map?1:0)+(o.free?1:0)+Object.keys(uni||{});return m}
 const uSkin={value:new T.Color(1,1,1)},uLip={value:new T.Color()},uBrow={value:new T.Color(1,1,1)},uMk={value:new T.Color(0,0,0)},uIris={value:new T.Color()},uLidL={value:0},uLidR={value:0},uArc={value:new T.Color(0,0,0)},uTe={value:0},uCr={value:1},uLc={value:new T.Color()},uSh={value:new T.Color()},uShA={value:0},uB1={value:new T.Color(0,0,0)},uB2={value:new T.Color(0,0,0)},uB3={value:new T.Color()},uLs={value:0},uPt={value:0},uDk={value:0},uNat={value:0};
 const T0_=()=>{const t=new T.DataTexture(new Uint8Array(4),1,1);t.needsUpdate=true;return{value:t}},uQc=T0_(),uQs=T0_(),uQg=T0_(),uQk={value:0},uMA={value:new T.Color(1,1,1)};
@@ -1402,7 +1440,7 @@ const sk=soft({},{uStk,uStC,uSweet,uAh,uSlY,uTa,uTb,uOff,uDye,uSkH,uSlip,uDr,uSk
  float ab=uMus.r*f*smoothstep(4.93,5.0,y)*smoothstep(5.62,5.52,y)*step(x,.36);float gr=exp(-pow(x/.026,2.))*.8+exp(-pow((x-(.165+.05*(y-5.2)))/.040,2.))*.75;float rw=0.;for(int i=0;i<2;i++){rw+=exp(-pow(abs(y-(5.15+.165*float(i))+x*.085)/.036,2.));}gr+=rw*(1.-smoothstep(.095,.19,x))*.52;gr+=exp(-pow((y-(5.0+(x-.15)*.9))/.02,2.))*smoothstep(.15,.19,x)*.7;c*=1.-ab*min(gr,1.)*vec3(.17,.23,.25);c*=1.+.06*ab*smoothstep(.02,.07,x)*smoothstep(.14,.09,x)*(1.-min(rw,1.));
  vec2 r1=vec2(x-.48,y-6.2);float a1=dot(r1,vec2(.604,-.797)),pn=dot(r1,vec2(.797,.604));float ar=uMus.g*smoothstep(.40,.52,x)*step(5.2,y);float dl=a1-(.34-.9*abs(vP.z))+pn*.1;c*=1.-ar*exp(-pow(dl/.055,2.))*vec3(.12,.17,.19);c*=1.-ar*exp(-pow((vP.z-.005)/.034,2.))*vec3(.09,.13,.14)*smoothstep(.40,.50,a1)*smoothstep(.95,.80,a1);c*=1.+.07*ar*exp(-pow((a1-.62)/.13,2.))*f;
  float lx=.355+max(4.-y,0.)*.042,lm=uMus.b*step(x,.8);c*=1.-lm*vec3(.10,.14,.16)*exp(-pow((x-lx-.10-.10*(y-3.2))/.050,2.))*smoothstep(2.75,2.95,y)*smoothstep(3.75,3.4,y)*f;c*=1.-lm*vec3(.08,.12,.13)*exp(-pow((y-(2.86-.9*abs(x-lx-.01)))/.06,2.))*f*smoothstep(.16,.10,abs(x-lx));c*=1.-lm*vec3(.10,.15,.17)*exp(-pow((x-lx-.02)/.040,2.))*smoothstep(1.55,1.7,y)*smoothstep(2.2,2.0,y)*(1.-f);
- c*=1.-.022*exp(-dot(vec2((x-lx)/.12,(y-2.60)/.17),vec2((x-lx)/.12,(y-2.60)/.17)))*f;
+ c*=1.-vec3(.012,.085,.075)*vJt;c*=1.-.022*exp(-dot(vec2((x-lx)/.12,(y-2.60)/.17),vec2((x-lx)/.12,(y-2.60)/.17)))*f;
  float fc=clamp(dot(N,E),0.,1.);c*=mix(vec3(.68,.55,.50),vec3(1.03),smoothstep(-.05,.85,fc))*mix(vec3(.90,.84,.81),vec3(1.02),smoothstep(.25,.75,l));}if(uTailor>0. && vP.z>.12){
  float h=smoothstep(5.79,6.085,vP.y),x=abs(vP.x);
  float w=.021+.060*h;
