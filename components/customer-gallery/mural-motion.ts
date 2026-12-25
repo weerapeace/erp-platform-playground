@@ -253,8 +253,8 @@ export function createMotion(o: {
       if (act?.a.id === "boat") for (const i of order()) { const k = hail(i), p = hatOf(i); if (k > 0 && clearRow(i) && (act.tapped && i === lead || seen(p, cam, hiddenAt))) bubble(c, o.say("boat"), X(p[0]), Y(p[1]), fs, k, cam.W); }
       for (const f of floats) {
         const k = Math.min(ease(f.t / 0.5), ease((3.2 - f.t) / 1.2)); if (k <= 0) continue;
-        c.save(); c.globalAlpha = k * 0.95; c.font = `500 ${fs}px ${o.font}`; c.textAlign = "center"; c.lineJoin = "round"; c.lineWidth = 4; c.strokeStyle = "rgba(13,43,71,.8)"; c.fillStyle = "#ffe9b0";
-        const x = X(f.x) + Math.sin(f.t * 1.6 + f.x) * 7, y = Y(f.y) - f.t * 17; c.strokeText(o.say("chant"), x, y); c.fillText(o.say("chant"), x, y); c.restore();
+        c.save(); c.globalAlpha = k * 0.95; c.font = `500 ${fs}px ${o.font}`; c.textAlign = "left"; c.lineJoin = "round"; c.lineWidth = 4; c.strokeStyle = "rgba(13,43,71,.8)"; c.fillStyle = "#ffe9b0";
+        const x = X(f.x) + Math.sin(f.t * 1.6 + f.x) * 7 - c.measureText(o.say("chant")).width / 2, y = Y(f.y) - f.t * 17; c.strokeText(o.say("chant"), x, y); c.fillText(o.say("chant"), x, y); c.restore();
       }
     },
   };
@@ -262,12 +262,13 @@ export function createMotion(o: {
   function bubble(c: CanvasRenderingContext2D, text: string, x: number, y: number, fs: number, k: number, W: number) {
     if (!text) return;
     c.save(); c.font = `500 ${fs}px ${o.font}`;
-    const w = c.measureText(text).width + fs * 1.5, h = fs * 2.1, left = clamp(x - w / 2, 6, Math.max(6, W - w - 6)) - x, tip = 9;
+    const tw = c.measureText(text).width, w = tw + fs * 1.5, h = fs * 2.1, left = clamp(x - w / 2, 6, Math.max(6, W - w - 6)) - x, tip = 9;
     c.translate(x, y - 4); c.scale(0.6 + 0.4 * k, 0.6 + 0.4 * k); c.globalAlpha = k;
     const r = h / 2, T = -tip - h, tx = clamp(0, left + r + 2, left + w - r - 2);
     c.beginPath(); c.moveTo(left + r, T); c.arcTo(left + w, T, left + w, T + h, r); c.arcTo(left + w, T + h, left, T + h, r); c.lineTo(tx + 6, T + h); c.lineTo(0, 0); c.lineTo(tx - 6, T + h); c.arcTo(left, T + h, left, T, r); c.arcTo(left, T, left + w, T, r); c.closePath();
     c.fillStyle = "#fffaf0"; c.fill(); c.lineWidth = 1.6; c.lineJoin = "round"; c.strokeStyle = "#3a1f14"; c.stroke();
-    c.fillStyle = "#12395b"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(text, left + w / 2, T + h / 2 + 1); c.restore();
+    // Safari บน iPhone ไม่ยอมจัดกลางให้ (ตัวหนังสือล้นขวา) → คิดจุดเริ่มเอง
+    c.fillStyle = "#12395b"; c.textAlign = "left"; c.textBaseline = "middle"; c.fillText(text, left + (w - tw) / 2, T + h / 2 + 1); c.restore();
   }
   /** วงน้ำที่ปลายพาย (จังหวะเดียวกับไม้จุ่มน้ำ) */
   function wakes(c: CanvasRenderingContext2D, cam: Cam, t: number) {
