@@ -1656,8 +1656,46 @@ const vCut=(yV,k,gap=0)=>(x,y,z)=>z<0?9:y<yV-.3?9:Math.abs(x)-Math.max((y-yV)*k,
 // shirt
 BUILD.shirt=g0=>tailoredShirt(g0,false);
 BUILD.openLinen=g0=>tailoredShirt(g0,true);
-const tailoredShirt=(g0,loose)=>{let g=grow(baseK(g0),(x,y,z,a,s,t)=>mix((loose?.046:.022)+wst(y,loose?.114:.045)+.010*ss(5.3,4.8,y)+.006*Math.sin(5*Math.atan2(x,z)+y*5)*ss(5.4,4.9,y),.030*ss(.05,.4,a)-.024*ss(2.04,2.13,a)+.016*Math.exp(-(((a-1.98)/.09)**2))+.007*Math.sin(a*15+2*t)*ss(.7,1.2,a)*ss(2.1,1.95,a)+.007*Math.sin(9*t+1)*Math.exp(-(((a-2.03)/.07)**2)),s)*ss(6.60,6.40,y));const yN=neckC(.248),V_=loose?vCut(5.56,.315):vCut(6.03,.42),Z=zMap(g),M=merM(g,yN),yH=(x,z)=>4.70+.085*ss(.20,.42,Math.abs(x)),f=endF(yH,2.285),r=cutT(g,(x,y,z,i,q)=>Math.min(f(x,y,z,i,q),yN(x,y,z),V_(x,y,z)));g=r.g;const K=kindL(g,r.L),L=[],st=(q,c)=>L.push(stick(g,q,c));
+const linenEase=(x,y,z)=>{
+ const side=Math.abs(x),front=ss(.03,.24,z),t=Math.atan2(x,z);
+ const wave=(v,w)=>Math.exp(-((v/w)**2));
+ return .037+.014*wave(y-5.12,.43)+.005*wave(y-4.68,.21)
+  +.007*Math.sin(10*t+2*y)*ss(5.63,4.85,y)
+  +front*ss(.03,.23,side)*(.01*wave(y-5.22-.42*side,.05)-.006*wave(y-5.15-.42*side,.07)
+  +.014*wave(y-4.77+.31*side,.08));
+};
+const linenM=topM({uDye},CUF+`
+ float x=abs(vP.x),y=vP.y,front=smoothstep(.05,.26,vP.z)*(1.-ar);
+ if(kd==0.){
+  float d=y-5.13-.31*x,fold=sin(41.*d+3.*sin(4.*x))*exp(-d*d*12.)*smoothstep(.04,.28,x);
+  h+=.0035*fold*front+.005*cf;
+  h+=ar*.004*sin(kv.y*34.+sin(8.*kv.x)*1.8)*smoothstep(1.34,1.90,kv.y);
+  st+=ar*(LN(kv.y-2.12,.008)+.5*LN(kv.y-2.23,.005));
+  float edge=x-max(.0,y-5.54)*.385;
+  c*=1.-front*(.18*exp(-abs(edge-.051)*41.)+.095*exp(-abs(y-5.4-.65*x)*13.));
+  c*=1.-.115*ar*smoothstep(2.08,2.15,kv.y);
+ }
+ if(kd==2.){st=.51*LN(vE.y-.012,.0028);c*=mix(.82,.96,smoothstep(.0,.011,vE.y));}
+ if(kd==4.){h+=.003*sin(vE.z*6.28);st=.65*LN(fract(vE.z)-.55,.008);c*=.97;}
+ if(kd==7.)c*=.88;
+ float weave=sin(kv.x*388.)*cos(kv.y*420.)*NEAR(400.);
+ c*=1.+.047*weave;`,FIN('.53','1.01')+`
+ vec3 sheen=normalize(E+uLw);
+ outgoingLight+=mix(uDye,vec3(1.),.36)*(.092*pow(max(dot(N,sheen),0.),16.)+.056*pow(1.-abs(dot(N,E)),3.));
+ `+BTN('mix(vec3(.57,.33,.12),vec3(1.,.92,.73),.48)','.82'));
+const tailoredShirt=(g0,loose)=>{let g=grow(baseK(g0),(x,y,z,a,s,t)=>mix((loose?linenEase(x,y,z):.022+wst(y,.045))+.010*ss(5.3,4.8,y)+.006*Math.sin(5*Math.atan2(x,z)+y*5)*ss(5.4,4.9,y),(loose?.049:.030)*ss(.05,.4,a)-.024*ss(2.04,2.13,a)+.016*Math.exp(-(((a-1.98)/.09)**2))+.007*Math.sin(a*15+2*t)*ss(.7,1.2,a)*ss(2.1,1.95,a)+.007*Math.sin(9*t+1)*Math.exp(-(((a-2.03)/.07)**2)),s)*ss(6.60,6.40,y));const yN=neckC(loose?.266:.248),V_=loose?vCut(5.54,.385):vCut(6.03,.42),Z=zMap(g),M=merM(g,yN),yH=(x,z)=>loose?4.714+.094*ss(.05,.48,Math.abs(x))-.012*ss(.02,-.22,z):4.70+.085*ss(.20,.42,Math.abs(x)),f=endF(yH,2.285),r=cutT(g,(x,y,z,i,q)=>Math.min(f(x,y,z,i,q),yN(x,y,z),V_(x,y,z)));g=r.g;const K=kindL(g,r.L),L=[],st=(q,c)=>L.push(stick(g,q,c));
  if(K.hem)L.push(bandG(g,K.hem,{w:.016,h:.007,c:.7,k:7}));for(const c of K.cuff)L.push(bandG(g,c,{w:.014,h:.009,c:.5,k:7}));if(K.neck)L.push(bandG(g,K.neck,{w:.012,h:.007,c:.7,k:7}));
+ if(loose){
+  // Centre placket continues into two separate folded facings.
+  st(padG(Z,(u,v)=>[u*.051,mix(4.718,5.543,(v+1)/2)],{th:.019,k:2,nx:12,ny:52}));
+  for(const sign of [-1,1])st(padG(Z,(u,v)=>{
+   const y=mix(5.528,6.143,(v+1)/2);
+   return [sign*(Math.max(0,y-5.54)*.385+.039+u*.046),y]
+  },{th:.021,k:2,nx:12,ny:44}));
+  for(const y of [4.808,5.036,5.264,5.492])st(...btnZ(Z,0,y,.024,.023,3,.52));
+  st(collG(M,{t0:.49,s0:.066,s1:.096,f0:.135,f1:.449,sl:.205,th:.018,n:112}));
+  return joinT(g,L,linenM)
+ }
  st(padG(Z,(u,v)=>[u*.042,mix(4.700,loose?5.565:6.045,(v+1)/2)],{th:.014,k:2,nx:8,ny:60,e0:.12}));for(const y of(loose?[4.84,5.08,5.32,5.54]:[4.84,5.08,5.32,5.56,5.80,6.00]))st(...btnZ(Z,0,y,.0185,.018,3,.4));
  st(padG(Z,(u,v)=>[.215+u*.088,5.74+v*.100-.022*(v<-.55?(1-Math.abs(u))*(-v-.55)/.45:0)],{th:.011,k:2,nx:14,ny:14}));st(collG(M,{t0:.16,s0:.050,s1:.095,f0:.150,f1:.285,sl:.20}));
  return joinT(g,L,shirtM)};
