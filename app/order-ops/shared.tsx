@@ -24,7 +24,7 @@ import { tr } from "@/lib/lang";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { PlatformOrderPicker } from "@/components/platform-order-picker";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { COMMAND_BOX_LABEL, commandBoxOf, engraveAskInfo, engraveAskMessage, engraveCharCount, engraveTextError, guessCommandBox, isCommandBox, type CommandBox } from "@/lib/order-ops";
+import { COMMAND_BOX_LABEL, commandBoxOf, engraveAskInfo, engraveAskMessage, engraveCharCount, engraveTextError, guessCommandBox, insertEngraveChar, isCommandBox, type CommandBox } from "@/lib/order-ops";
 import { CopyButton } from "@/components/copy-button";
 
 export type Tone = "neutral" | "accent" | "warning" | "success" | "danger";
@@ -242,6 +242,17 @@ function EngraveAskPanel({ value, specials, onChange, onEdit }: { value: string;
 export function EngraveNameInput({ value, onChange, specials, label, onManage, fixHint, maxLength, showCount, countLimit, askCustomer }: { value: string; onChange: (v: string) => void; specials: string[]; label: string; onManage?: () => void; /** ต่อท้ายข้อความเตือน (ค่าเริ่ม "แก้ก่อนบันทึก") */ fixHint?: string; maxLength?: number; /** โชว์จำนวนตัวอักษร (นับช่องว่าง) */ showCount?: boolean; /** จำนวนที่รุ่นนี้รับ (ค่าเว็บร้าน) — เกิน = เตือนสีส้ม ไม่บล็อก */ countLimit?: number | null; askCustomer?: boolean }) {
   const t = useT();
   const inputRef = useRef<HTMLInputElement>(null);
+  // เคอร์เซอร์ล่าสุดในช่อง (จำคู่กับข้อความ — ข้อความเปลี่ยนจากที่อื่นแล้ว = ใส่ต่อท้าย)
+  const selRef = useRef<{ value: string; start: number; end: number } | null>(null);
+  const keepSel = (e: React.SyntheticEvent<HTMLInputElement>) => { const el = e.currentTarget; selRef.current = { value: el.value, start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length }; };
+  const insert = (c: string) => {
+    const s = selRef.current;
+    const { text, pos } = insertEngraveChar(value, c, s && s.value === value ? s : null);
+    selRef.current = { value: text, start: pos, end: pos };
+    onChange(text);
+    // ขยับเคอร์เซอร์ต่อเฉพาะตอนกำลังพิมพ์อยู่ (มือถือ: ไม่เด้งแป้นพิมพ์ขึ้นมาเอง)
+    requestAnimationFrame(() => { const el = inputRef.current; if (el && document.activeElement === el && el.value === text) el.setSelectionRange(pos, pos); });
+  };
   const askBad = askCustomer && value.trim() ? engraveAskInfo(value, specials).bad.length > 0 : false;
   const err = value.trim() && !askBad ? engraveTextError(value, specials) : null;
   const n = engraveCharCount(value);
@@ -256,7 +267,7 @@ export function EngraveNameInput({ value, onChange, specials, label, onManage, f
   return (
     <div>
       <Field label={label}>
-        <input ref={inputRef} value={value} onChange={(e) => onChange(e.target.value)} maxLength={maxLength} placeholder={t("เช่น Pitchayapa", "e.g. Pitchayapa")} className={`${inputCls} ${err || askBad ? "border-rose-400 focus:border-rose-500" : ""}`} />
+        <input ref={inputRef} value={value} onChange={(e) => { keepSel(e); onChange(e.target.value); }} onSelect={keepSel} maxLength={maxLength} placeholder={t("เช่น Pitchayapa", "e.g. Pitchayapa")} className={`${inputCls} ${err || askBad ? "border-rose-400 focus:border-rose-500" : ""}`} />
       </Field>
       {askBad ? (
         <>
@@ -272,7 +283,7 @@ export function EngraveNameInput({ value, onChange, specials, label, onManage, f
       ) : null}
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="text-xs text-slate-500">{t("ตัวพิเศษ:", "Special characters:")}</span>
-        {specials.map((c) => <button key={c} type="button" onClick={() => onChange(value + c)} className="min-w-[30px] rounded-md border border-slate-200 px-1.5 py-0.5 text-sm hover:bg-slate-50">{c}</button>)}
+        {specials.map((c) => <button key={c} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insert(c)} title={t(`ใส่ ${c} ตรงเคอร์เซอร์`, `Insert ${c} at the cursor`)} className="min-h-[40px] min-w-[40px] rounded-md border border-slate-200 px-1.5 py-0.5 text-base hover:bg-slate-50 sm:min-h-0 sm:min-w-[30px] sm:text-sm">{c}</button>)}
         {!specials.length && <span className="text-xs text-slate-400">{t("ยังไม่ได้ตั้ง", "None set")}</span>}
         {onManage && <button type="button" onClick={onManage} className="ml-1 inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50"><Icon name="settings" className="h-3 w-3" /> {t("จัดการ", "Manage")}</button>}
       </div>

@@ -50,12 +50,53 @@ export const DEFAULT_ENGRAVE_FONT = "Times New Roman";
 /** ตัวที่เครื่องสลักทำได้เสมอ: อังกฤษ A-Z a-z ตัวเลข 0-9 เว้นวรรค (ล็อกไว้) — ตัวพิเศษอื่นตั้งเพิ่มได้ */
 const ENGRAVE_BASE_RE = /^[A-Za-z0-9 ]$/;
 
+/** ตัวเทียบ: หัวใจทึบ ❤ ♥ ❤️ = ตัวเดียวกัน (เจ้าของเลือก 2026-12-25) · ใช้เทียบเท่านั้น ห้ามใช้แก้ชื่อที่บันทึก (ล็อกงานพิเศษตอนแพ็กผูกกับข้อความเดิม)
+ *  หัวใจสี/หัวใจโปร่ง (🖤 🤍 ♡) = คนละตัว ยังต้องถามลูกค้า */
+export function engraveCharKey(ch: string): string {
+  const c = ch.replace(/[\uFE0E\uFE0F]/g, "");
+  return c === "\u2764" ? "\u2665" : c;
+}
+
+/** ตัวนี้เครื่องสลักทำได้ไหม (A-Z a-z 0-9 เว้นวรรค + ตัวพิเศษที่ตั้งไว้) */
+function engraveCharOk(ch: string, specials: readonly string[]): boolean {
+  return ENGRAVE_BASE_RE.test(ch) || specials.some((s) => engraveCharKey(s) === engraveCharKey(ch));
+}
+
+/** ใส่ตัวพิเศษตรงเคอร์เซอร์ (แทนช่วงที่ลากเลือก) · ไม่รู้ตำแหน่ง = ต่อท้าย — คืนข้อความใหม่ + ตำแหน่งเคอร์เซอร์ */
+export function insertEngraveChar(value: string, ch: string, sel: { start: number; end: number } | null): { text: string; pos: number } {
+  const start = sel ? Math.min(sel.start, value.length) : value.length;
+  const end = sel ? Math.min(Math.max(sel.end, start), value.length) : value.length;
+  return { text: value.slice(0, start) + ch + value.slice(end), pos: start + ch.length };
+}
+
+/** วางตัวพิเศษหลายตัวในหน้าตั้งค่า ("_ - . ," หรือติดกัน) → ตัวที่ต้องเพิ่ม · ตัวที่ซ่อนอยู่ให้เปิดกลับ (id) · ตัวที่ข้าม (มีแล้ว/สลักได้อยู่แล้ว) */
+export function planEngraveSpecials(text: string, rows: readonly { id: string; label: string; is_active: boolean }[]): { add: string[]; show: string[]; skip: string[] } {
+  const add: string[] = [], show: string[] = [], skip: string[] = [];
+  const seen = new Set<string>();
+  for (const word of (text || "").split(/\s+/)) {
+    for (let rest = word; rest;) {   // splitEngraveChars ตัดที่ 20 ตัว → วนจนหมด
+      const part = splitEngraveChars(rest);
+      if (!part.length) break;
+      rest = rest.slice(part.join("").length);
+      for (const ch of part) {
+        const key = engraveCharKey(ch);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const same = rows.filter((r) => engraveCharKey(r.label) === key);
+        if (ENGRAVE_BASE_RE.test(ch) || same.some((r) => r.is_active)) skip.push(ch);
+        else if (same.length) show.push(same[0].id);
+        else add.push(ch);
+      }
+    }
+  }
+  return { add, show, skip };
+}
+
 /** ตัวที่สลักไม่ได้ในชื่อนี้ (ไม่ซ้ำ ตามลำดับที่เจอ) — ว่าง = สลักได้ทุกตัว */
 export function invalidEngraveChars(text: string, specials: readonly string[]): string[] {
-  const allow = new Set(specials);
   const bad: string[] = [];
   for (const ch of splitEngraveChars(text)) {
-    if (ENGRAVE_BASE_RE.test(ch) || allow.has(ch)) continue;
+    if (engraveCharOk(ch, specials)) continue;
     if (!bad.includes(ch)) bad.push(ch);
   }
   return bad;
@@ -63,7 +104,7 @@ export function invalidEngraveChars(text: string, specials: readonly string[]): 
 
 /** จำนวนตัวอักษรที่จะสลัก — นับช่องว่างระหว่างคำด้วย (ไม่นับช่องว่างหัวท้าย) · นับตามตัวที่เห็น (♥ = 1 ตัว) */
 export function engraveCharCount(text: string): number {
-  return [...(text || "").trim()].length;
+  return [...(text || "").trim().replace(/[\uFE0E\uFE0F]/g, "")].length;
 }
 
 /** ตรวจชื่อสลักก่อนบันทึก — คืนข้อความผิดพลาดภาษาคน หรือ null */
@@ -106,7 +147,7 @@ export function engraveAskInfo(text: string, specials: readonly string[]): { bad
   const s = (text || "").trim();
   const bad = invalidEngraveChars(s, specials);
   if (!bad.length) return { bad, removed: s, suggest: null };
-  const ok = (c: string) => ENGRAVE_BASE_RE.test(c) || specials.includes(c);
+  const ok = (c: string) => engraveCharOk(c, specials);
   const chars = splitEngraveChars(s);
   const removed = chars.filter((c) => !bad.includes(c)).join("").replace(/\s+/g, " ").trim();
   let changed = false, complete = true;
@@ -127,14 +168,18 @@ export function engraveAskMessage(text: string, specials: readonly string[], lan
   if (!bad.length) return "";
   const list = bad.map((c) => `“${c}”`).join(" ");
   const thai = bad.some((c) => /[\u0E00-\u0E7F]/.test(c));
+  // บอกตัวที่ทำได้ไปเลย ลูกค้าเลือกใหม่ได้ในรอบเดียว (ข้อเสนอ 4 · 2026-12-25)
+  const can = specials.join(" ");
   if (lang === "en") {
-    return thai
+    const tail = can ? `\nSymbols we can engrave: ${can}` : "";
+    return (thai
       ? `Hi! About the name to engrave “${text.trim()}”: our engraving machine can only do English letters A-Z, numbers 0-9 and a few symbols, so Thai can't be engraved. Could you send the name in English instead?`
-      : `Hi! About the name to engrave “${text.trim()}”: our engraving machine can't do ${list}.${suggest ? ` We could engrave “${suggest}” instead,` : ""}${removed ? ` or just “${removed}” without it.` : ""} Which would you like?`;
+      : `Hi! About the name to engrave “${text.trim()}”: our engraving machine can't do ${list}.${suggest ? ` We could engrave “${suggest}” instead,` : ""}${removed ? ` or just “${removed}” without it.` : ""} Which would you like?`) + tail;
   }
-  return thai
+  const tail = can ? `\nสัญลักษณ์ที่ร้านสลักได้: ${can}` : "";
+  return (thai
     ? `สวัสดีค่ะ ขอสอบถามเรื่องชื่อที่สลัก “${text.trim()}” นะคะ เครื่องสลักของร้านทำได้เฉพาะตัวอังกฤษ A-Z ตัวเลข 0-9 และสัญลักษณ์บางตัว สลักภาษาไทยไม่ได้ค่ะ รบกวนแจ้งชื่อเป็นภาษาอังกฤษแทนได้ไหมคะ`
-    : `สวัสดีค่ะ ขอสอบถามเรื่องชื่อที่สลัก “${text.trim()}” นะคะ เครื่องสลักของร้านทำ ${list} ไม่ได้ค่ะ${suggest ? ` สลักเป็น “${suggest}” แทนได้ค่ะ` : ""}${removed ? `${suggest ? " หรือ" : " รบกวนเลือกว่า"}จะสลักเป็น “${removed}” อย่างเดียว` : ""} ลูกค้าสะดวกแบบไหนคะ`;
+    : `สวัสดีค่ะ ขอสอบถามเรื่องชื่อที่สลัก “${text.trim()}” นะคะ เครื่องสลักของร้านทำ ${list} ไม่ได้ค่ะ${suggest ? ` สลักเป็น “${suggest}” แทนได้ค่ะ` : ""}${removed ? `${suggest ? " หรือ" : " รบกวนเลือกว่า"}จะสลักเป็น “${removed}” อย่างเดียว` : ""} ลูกค้าสะดวกแบบไหนคะ`) + tail;
 }
 
 /**
