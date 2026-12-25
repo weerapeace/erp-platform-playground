@@ -817,6 +817,20 @@ uniform mat4 uHI;uniform mat4 uHO;uniform float uFa[32];uniform vec4 uMo;uniform
   float sw=uBo[4]*.085*max(max(am,uBo[4]>0.?smoothstep(-.44,-.30,o.x-ax)*smoothstep(6.30,5.90,o.y)*smoothstep(3.30,3.50,o.y):0.),smoothstep(.18,.46,o.x)*smoothstep(5.2,5.9,o.y)*smoothstep(6.62,6.38,o.y));q.x+=sw*(1.-uVy);
   // neck: shoulder line runs up into it, then thickness and length
   float rr=length(vec2(o.x,o.z+.03)),nk=smoothstep(6.24,6.46,o.y)*smoothstep(6.98,6.80,o.y)*smoothstep(.36,.25,rr);q.y+=(.055+uBo[18]*.055+uBo[25]*.02+uMan*.075)*ga((o.x-.25)/.12)*ga((o.y-6.32)/.12)*ga(o.z/.25);
+  // Rest-space back profile shared by skin, fitted garments and shoulder straps.
+  if(o.y>4.6 && o.y<6.85 && o.x<.84){
+    float outer=1.-smoothstep(.51,.83,o.x);
+    float torso=outer*(1.-.8*am);
+    float spine=ga(o.x/.055)*ga((o.y-6.04)/.37);
+    float blade=ga((o.x-.218-.19*(o.y-6.08))/.125)*ga((o.y-6.07)/.195);
+    float thorax=ga((o.y-6.02)/.38)*ga(o.x/.39);
+    float lumbar=ga((o.y-5.23)/.35)*ga(o.x/.37);
+    q.z+=bz*torso*(.032*lumbar-.029*thorax-.026*blade+.015*spine);
+    float slope=ga((o.y-6.32)/.14)*ga(o.z/.30);
+    q.y+=slope*(.048*ga((o.x-.18)/.115)-.037*ga((o.x-.53)/.115));
+    q.x+=.032*ga((o.y-6.43)/.105)*ga((o.x-.16)/.105)*smoothstep(.045,.135,o.x);
+    q.z-=.018*bz*ga((o.y-6.42)/.16)*ga(o.x/.17);
+  }
   float nt=-.02+uBo[8]*.20+uMan*.085;q.x+=o.x*nt*nk;q.z+=(o.z+.03)*nt*nk;
 #ifdef NOEAR
   if(q.x<o.x)q.x=o.x;if(abs(q.z)<abs(o.z))q.z=o.z;
@@ -1043,6 +1057,16 @@ const earMt=soft({skin:1},{fS:PH.skinS,uSkin,uDk,uVy,uNat},`vec3 c=mix(texture2D
 const setEars=()=>{const k=S.ear,on=k!=='o',a=uEr.value,w=S.f58||0;uEo.value=on?0:1;headM.geometry=on?headN||=noEar(geo('head')):geo('head');a[0].set(cl((S.f14||0)-w*.12,-1.8,2.2),S.f81||0,S.f82||0,(S.f83||0)-w*.55);a[1].set((S.f84||0)+w*.35,S.f85||0,(S.f86||0)+w*.55,0);if(on){const G=earG(k);if(!EARM.length)for(const i of[0,1]){const m=put(G[i],earMt,{to:headG});m.frustumCulled=false;EARM.push(m)}EARM.forEach((m,i)=>m.geometry=G[i])}EARM.forEach(m=>m.visible=on)};
 const uSweet={value:0},uLace={value:0},uDye={value:new T.Color()},uSlip={value:new T.Color()},uDr={value:0};
 const uSkH={value:9};const uBare={value:0},uOff={value:0};const uTa={value:9},uTb={value:9},uSlY={value:3.75},uAh={value:0};const sk=soft({},{uSweet,uAh,uSlY,uTa,uTb,uOff,uDye,uSkH,uSlip,uDr,uSkin,uMus,uDk,uVy,uBare,uWet},`if(uBare>.5&&vP.y<.505&&vAo<1.5)discard;if(uAh>0.&&(abs(vP.x)>.41||abs(vP.x)>.30&&vP.y<5.94)&&vP.y>4.98&&vP.y<6.34&&dot(vec2(abs(vP.x)-.48,vP.y-6.20),vec2(.604,-.797))<uAh)discard;if(vP.y>uTa&&vP.y<uTb&&abs(vP.x)<.75)discard;if(vP.y>uSkH&&vP.y<4.9&&abs(vP.x)<.75&&vP.z>-.05)discard;if(uDr>.5&&vP.y>(uDr>3.9?mix(3.97,3.84-.38*smoothstep(-.1,.25,vP.z),clamp((uDr-3.97)*100.,0.,1.)*step(.25,abs(vP.x))):uDr)&&vP.y<4.9&&abs(vP.x)<.75)discard;vec3 c=mix(vec3(.823,.597,.485),vec3(.850,.655,.575),uDk);float l=lam(N);c=mix(c,c*vec3(1.02,.90,.86),smoothstep(4.25,3.75,vP.y)*step(1.2,abs(vP.x)));c*=uSkin;{float x=abs(vP.x),y=vP.y,f=smoothstep(.0,.12,vP.z);
+ // Subtle colour variation at nape, spine and inner edge of the scapula.
+ if(vP.z<-.02 && y>5.48 && y<6.82 && x<.56){
+   float back=smoothstep(.02,.14,-vP.z)*(1.-smoothstep(.36,.54,x));
+   float ridge=exp(-pow(abs((y-6.08)/.235),2.));
+   float groove=exp(-pow(x/.031,2.))*ridge+.25*exp(-pow(x/.08,2.))*ridge;
+   float shoulder=exp(-pow(abs((x-.20-.24*(y-6.07))/.114),2.))*ridge;
+   float hollow=exp(-pow(abs((x-.105-.16*(y-6.08))/.046),2.))*ridge;
+   float neckLine=exp(-pow(abs((x-.08-.52*(6.43-y))/.044),2.))*exp(-pow(abs((y-6.39)/.142),2.));
+   c*=1.+back*(.096*shoulder+.052*neckLine-vec3(.145,.195,.215)*(groove+.64*hollow));
+ }
  float cb=y-(6.205+.16*(x-.06)*step(.06,x)),cl_=smoothstep(.05,.10,x)*smoothstep(.42,.30,x)*f;{float cq=smoothstep(.03,.17,x)*smoothstep(.44,.26,x)*f;c*=1.-vec3(.014,.026,.029)*exp(-pow((cb+.052)/.036,2.))*cq;c*=1.-vec3(.034,.060,.064)*exp(-pow((cb-.068)/.032,2.))*cq;c*=1.+.022*exp(-pow((cb-.010)/.024,2.))*cq;}c*=1.-vec3(.035,.055,.060)*exp(-dot(vec2(x/.045,(y-6.225)/.045),vec2(x/.045,(y-6.225)/.045)))*f;
  c*=1.-.07*exp(-pow(x/.016,2.))*smoothstep(4.98,5.1,y)*smoothstep(5.62,5.45,y)*f;
  float ab=uMus.r*f*smoothstep(4.93,5.0,y)*smoothstep(5.62,5.52,y)*step(x,.36);float gr=exp(-pow(x/.026,2.))*.8+exp(-pow((x-(.165+.05*(y-5.2)))/.040,2.))*.75;float rw=0.;for(int i=0;i<4;i++){rw+=exp(-pow((y-(5.05+.135*float(i))+x*.10)/.024,2.));}gr+=rw*smoothstep(.17,.11,x)*.42;gr+=exp(-pow((y-(5.0+(x-.15)*.9))/.02,2.))*smoothstep(.15,.19,x)*.7;c*=1.-ab*min(gr,1.)*vec3(.17,.23,.25);c*=1.+.06*ab*smoothstep(.02,.07,x)*smoothstep(.14,.09,x)*(1.-min(rw,1.));
@@ -1213,6 +1237,7 @@ const sheath=(nm,OP={})=>{const B=SKP(),NT=OP.NT||144,Y0=OP.Y0||3.86,DY=.05,NY=5
   const sl0=Array.from({length:N+1},(_,i)=>{const p=ph(i);let n=0,X=0,Y=0,XX=0,XY=0;for(const[a,r,x]of pts){const d=Math.abs(((a-p+3*PI)%(2*PI))-PI);if(d<.14){n++;X+=x;Y+=r;XX+=x*x;XY+=x*r}}const D_=n*XX-X*X;return n>4&&D_>1e-7?cl((n*XY-X*Y)/D_,-1.1,1.1):0}),sl=i=>{let q=0,w=0;for(let j=-4;j<=4;j++){const g=Math.exp(-j*j/6);q+=g*sl0[cl(i+j,0,N)];w+=g}return q/w*ss(0,6,i)*ss(N,N-6,i)};let L=[[fr_.z,fr_.y]];for(let i=1;i<N;i++){const p=ph(i),r=sm(i)+.013;L.push([-.01+Math.cos(p)*r,5.93+Math.sin(p)*r])}L.push([bk_.z,bk_.y]);
   // pull tight: only ever outward from the body
   for(let n=0;n<160;n++)for(let i=1;i<N;i++){const m=[(L[i-1][0]+L[i+1][0])/2,(L[i-1][1]+L[i+1][1])/2],o=Math.hypot(m[0]+.01,m[1]-5.93),q=Math.hypot(L[i][0]+.01,L[i][1]-5.93);if(o>q)L[i]=m}
+  if(OP.strapPad)for(let pass=0;pass<9;pass++)L=L.map(([z,y],i)=>i>N*.56&&i<N?[Math.min(z,(L[i-1][0]+2*z+L[i+1][0])*.25),(L[i-1][1]+2*y+L[i+1][1])*.25]:[z,y]);
   const st=L.map(([z,y],i)=>{const a0=L[Math.max(0,i-1)],a1=L[Math.min(N,i+1)],up=V(0,-(a1[0]-a0[0]),a1[1]-a0[1]).normalize();if(up.y*(y-5.93)+up.z*(z+.01)<0)up.negate();const x=s*xs(y,z);return Array.from({length:12},(_,k)=>{const a=-k/12*2*PI;const wd=mix(.027,.020,ss(0,7,i))*(OP.sw||1);return V(x+Math.cos(a)*wd,y,z).addScaledVector(up,Math.sin(a)*.0085+Math.cos(a)*s*wd*sl(i))})});
   M.push(put(amA(byteW(loft(st,()=>1),(x,y,z)=>nearW(x,y,z)),(x,y)=>OP.nd?ss(-.44,-.30,x-(.48+(6.2-y)*.72))*ss(6.30,5.90,y)*ss(6.0,6.22,y):-1),MT))}
  wear(nm,...M)};
