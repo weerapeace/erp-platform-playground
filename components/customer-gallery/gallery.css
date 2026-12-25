@@ -25,6 +25,9 @@
 .cg-invite h1, .cg-invite .cg-enter { text-shadow:0 1px 3px rgba(6,22,38,.85),0 0 10px rgba(6,22,38,.55) }
 .cg-invite .cg-enter { background:rgba(13,43,71,.5) }
 .cg-invite > svg { filter:drop-shadow(0 1px 3px rgba(6,22,38,.7)) }
+/* กลางคืน: ขอบทองเรืองแสง */
+.cg-invite::after { content:""; position:absolute; inset:0; pointer-events:none; opacity:0; box-shadow:0 0 38px 6px rgba(255,190,90,.42),inset 0 0 26px rgba(255,190,90,.2); transition:opacity 2.4s }
+.cg-invite.lit::after { opacity:1 }
 .cg-invite::before { content:""; position:absolute; inset:10px; border:1.25px solid #dcb669; pointer-events:none }
 .cg-title.low.cg-invite { width:min(410px,calc(100% - 48px)); padding:44px 30px 40px; transform:translateY(34px); transition:opacity 1.4s ease .2s,transform 1.6s cubic-bezier(.2,.7,.2,1) .2s,visibility 1.4s }
 .cg-title.low.cg-invite.on { transform:none }

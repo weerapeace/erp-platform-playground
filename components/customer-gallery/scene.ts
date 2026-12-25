@@ -24,6 +24,9 @@ export type SceneOptions = {
   introSeconds?: number;
   /** Good Goods: เลื่อนชมวิวเอง วินาทีต่อรอบ (0/ไม่ส่ง = อยู่นิ่ง) */
   panSeconds?: number;
+  /** Good Goods: อยู่หน้ากล่องกี่วินาทีแล้วเป็นกลางคืน (0/ไม่ส่ง = กลางวันตลอด) · แจ้งตอนมืด/สว่าง */
+  nightAfter?: number;
+  onNight?: (dark: boolean) => void;
   say?: (k: SpeechKey) => string;
   onChant?: () => void;
 };

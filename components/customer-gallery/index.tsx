@@ -19,7 +19,7 @@ import { ScrollTabRow } from "@/components/scroll-tabs";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isWideCard, matchCard, type CardInfo, type CardStage } from "@/lib/sample-cards";
 import { ELEPHANT_DEFAULT, type CustomerGallery, type GalleryHearts, type GalleryPhoto } from "@/lib/sample-gallery";
-import { PAN_SECONDS, SYSTEM_CATS, inTab, isSystemCat, speechText, systemCatLabel, visibleTabs } from "@/lib/sample-gallery-settings";
+import { NIGHT_DEFAULT, PAN_SECONDS, SYSTEM_CATS, inTab, isSystemCat, speechText, systemCatLabel, visibleTabs } from "@/lib/sample-gallery-settings";
 import { Elephant, burstFlowers } from "./decor";
 import { GG_WORDMARK, isGoodGoods } from "./good-goods-logo";
 import { ElephantWalk, herdOf, type WalkingElephant } from "./elephant-walk";
@@ -86,6 +86,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
   const live = useRef({ en: false, sound: false });
   useEffect(() => { live.current = { en: lang === "en", sound }; }, [lang, sound]);
   const played = useRef(first.seen_day === today());
+  const [dark, setDark] = useState(false);   // ฉากเปิดเป็นกลางคืนอยู่ → กล่องเรืองแสง
   const heroRef = useRef<HTMLDivElement>(null), stripRef = useRef<HTMLDivElement>(null), scene = useRef<Scene | null>(null);
 
   const brand = data.brand, gg = isGoodGoods(brand?.name);
@@ -113,7 +114,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     const sceneOpts: SceneOptions = {
       mode: stage === "hero" ? "hero" : "strip", elephant: gg, initials: brandInitials(brand?.name ?? "ISG"), logoUrl: brand?.logo_url ? r2ImageUrl(brand.logo_url, 600) : null,
       intro: data.intro !== false && !played.current, still: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      introSeconds: data.intro_seconds, panSeconds: PAN_SECONDS[data.pan ?? "slow"], motion: data.motion, say: (k) => speechText(data.speech, k, live.current.en), onChant: () => { if (live.current.sound) void import("./sound").then((m) => m.ringBell()); },
+      introSeconds: data.intro_seconds, panSeconds: PAN_SECONDS[data.pan ?? "slow"], motion: data.motion, nightAfter: data.night === false ? 0 : data.night_after ?? NIGHT_DEFAULT, onNight: setDark, say: (k) => speechText(data.speech, k, live.current.en), onChant: () => { if (live.current.sound) void import("./sound").then((m) => m.ringBell()); },
       onPhase: (p) => { if (stage !== "hero") return; setPhase(p); if (p === "ready") { played.current = true; const day = today(); setDraft((x) => (x.seen_day === day ? x : { ...x, seen_day: day })); } },
     };
     // กลับจากอัลบั้ม: โชว์ภาพสุดท้ายก่อน ระหว่างฉากจริงเตรียมตัว
@@ -133,7 +134,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
     const wait = cover ? window.setTimeout(begin, CLOSE_MS + 150) : 0;
     if (!cover) begin();
     return () => { window.clearTimeout(wait); stop.abort(); cover?.remove(); own?.destroy(); scene.current = null; };
-  }, [stage, gg, brand, data.intro, data.intro_seconds, data.pan, data.motion, data.speech]);
+  }, [stage, gg, brand, data.intro, data.intro_seconds, data.pan, data.motion, data.speech, data.night, data.night_after]);
   useEffect(() => { scene.current?.setExplore(explore); }, [explore]);
   // โหลดปกของการ์ดชุดแรกไว้ตั้งแต่อยู่หน้ากล่อง ตอนหน้าบานออกจะได้เห็นรูปเลย ไม่ใช่กรอบเปล่า
   useEffect(() => {
@@ -228,7 +229,7 @@ export function CustomerGalleryView({ data, storageKey, onSubmit, actions }: {
           <div className="cg-bar" style={{ top: 0, transform: bars ? undefined : "translateY(-101%)" }} aria-hidden={!bars}>{gg ? <span className="cg-slogan">Good Design for Good Deeds</span> : <><span>{t("ห้องตัวอย่างงาน", "Sample room")}</span><span>{pair}</span></>}</div>
           <div className="cg-bar" style={{ bottom: 0, transform: bars ? undefined : "translateY(101%)" }}><span>{gg ? pair : t("เรื่องเล่าจากหมู่บ้านคนทำของดี", "Tales from a village of makers")}</span>{bars && <button type="button">{t("ข้าม", "Skip")}</button>}</div>
           {!gg && phase === "ready" && !explore && <div className="absolute right-3 top-3 sm:right-5 sm:top-5">{controls}</div>}
-          <section className={`cg-title ${gg ? "cg-invite low" : "cg-label"} ${phase === "ready" && !explore ? "on" : ""}`}>
+          <section className={`cg-title ${gg ? `cg-invite low ${dark ? "lit" : ""}` : "cg-label"} ${phase === "ready" && !explore ? "on" : ""}`}>
             {gg ? <>
               {logo}
               <h1>Good Design for Good Deeds</h1>

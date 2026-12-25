@@ -5,6 +5,7 @@
 //   เปิดครั้งแรก: ดอกประจำยามลอยนำ ลายเส้นค่อย ๆ มีสี · ดอกประจำยามสีทองร่วงลงมา
 //   ภาพแปลงเป็นเวกเตอร์สีเรียบแล้ว (เจ้าของเลือกแบบ A 2026-12-24 · scripts/mural-vector.ts + mural-finish.ts)
 //   แบบขยับ 2 แบบ (ทีมเลือกในหน้าตั้งค่า): "parts" = ชิ้นขยับจริง ผลัดกันเด่น (mural-motion.ts) · "soft" = แบบเดิม ดัดรูปด้วยตาข่ายจุด (WARPS)
+//   กลางวันสลับกลางคืนเอง (mural-night.ts) โหลดเฉพาะตอนทีมเปิดใช้
 //   ไฟล์: public/customer-gallery/good-goods/{plate,plate-hd,boats,mask}.webp (วิธีทำใหม่ = docs/sample-customer-gallery.md)
 //   เครื่องที่ไม่มี WebGL = คืน null → ผู้เรียกใช้ฉากวาดเดิม
 // ============================================================
@@ -69,7 +70,12 @@ const NX = 150, NY = 266;
 
 const VERT = `attribute vec2 a, b; uniform vec4 uCam; varying vec2 v, d;
 void main(){ v=a; d=b; vec2 s=(v-uCam.xy)/uCam.zw; gl_Position=vec4(s.x*2.-1., 1.-s.y*2., 0., 1.); }`;
-const FRAG_BG = `precision highp float; varying vec2 v, d; uniform sampler2D uImg, uMask; uniform float uT, uIntro; uniform vec3 uR[8]; uniform vec2 uF[40];
+/** ไม่ใช้กลางคืน = สีเดิม */
+const NO_NIGHT = "vec3 night(vec3 d, float a, vec2 p){ return d; } vec3 nightWater(vec2 p, float t){ return vec3(0.); }";
+/** ค้างที่เวลาไหนตอนเข้าอัลบั้ม → กลับมาต่อจากเดิม */
+let kept = 0;
+const fragBg = (dark: string) => `precision highp float; varying vec2 v, d; uniform sampler2D uImg, uMask; uniform float uT, uIntro; uniform vec3 uR[8]; uniform vec2 uF[40];
+${dark}
 const vec2 S=vec2(${W0}.,${H0}.);
 void main(){ vec2 p=v;
  float w=texture2D(uMask,v/S).r;
@@ -82,6 +88,7 @@ void main(){ vec2 p=v;
  vec3 c=texture2D(uImg,p/S).rgb;
  float shine=pow(max(0.,sin(v.x*.018+v.y*.011-uT*.55)*sin(v.y*.03-v.x*.007+uT*.35)),6.);
  c+=w*w2*(shine*.13+glint)*vec3(.75,.9,1.);
+ c=night(c,1.,v); if(w*w2>.02) c+=nightWater(v,uT)*w*w2;
  if(uIntro>=0.){ float m=0.; for(int i=0;i<40;i++){ float g=uIntro-float(i)*.18; if(g<0.) break; vec2 e=v-uF[i]; float an=atan(e.y,e.x); float R=(g*190.+16.)*(1.+.05*sin(an*8.+float(i))); m=max(m,smoothstep(0.,9.,R-length(e))); }
   m=max(m,smoothstep(${(PAN + 0.5).toFixed(1)},${(PAN + 1.6).toFixed(1)},uIntro));
   float ink=texture2D(uMask,v/S).g; c=mix(mix(vec3(.42,.25,.13),vec3(.965,.91,.80),ink),c,m); }
@@ -89,10 +96,11 @@ void main(){ vec2 p=v;
 /** ส่วนของเรือที่อยู่หลังต้นไม้ กอบัว คน ไม่ต้องโชว์ (ใช้กับเรือและคนพาย) */
 const HIDE = `k=smoothstep(.12,.5,texture2D(uMask,w/vec2(${W0}.,${H0}.)).r);
 ${UNDER.map(([x, y, a, b]) => `  k=max(k,step(length((w-vec2(${x}.,${y}.))/vec2(${a}.,${b}.)),1.));`).join("\n")}`;
-const FRAG_BOAT = `precision highp float; varying vec2 q, w; uniform sampler2D uImg, uMask; uniform vec4 uUv; uniform float uA, uHide;
+const fragBoat = (dark: string) => `precision highp float; varying vec2 q, w; uniform sampler2D uImg, uMask; uniform vec4 uUv; uniform float uA, uHide;
+${dark}
 void main(){ vec4 c=texture2D(uImg,uUv.xy+q*uUv.zw); float k=1.;
  if(uHide>.5){ ${HIDE} }
- gl_FragColor=vec4(c.rgb*c.a,c.a)*uA*k; }`;
+ gl_FragColor=vec4(night(c.rgb*c.a,c.a,w),c.a)*uA*k; }`;
 const VERT_BOAT = `attribute vec2 a; uniform vec4 uRect, uCam; uniform vec3 uMove; varying vec2 q, w;
 void main(){ q=a; vec2 h=uRect.zw*vec2(.5,.85), l=a*uRect.zw-h; float s=sin(uMove.z), c=cos(uMove.z); vec2 v=uRect.xy+h+uMove.xy+vec2(l.x*c-l.y*s,l.x*s+l.y*c); w=v; vec2 g=(v-uCam.xy)/uCam.zw; gl_Position=vec4(g.x*2.-1.,1.-g.y*2.,0.,1.); }`;
 
@@ -136,6 +144,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   const sharp = !opts.still && host.clientWidth * Math.min(2, window.devicePixelRatio || 1) > 1900 && (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) >= 6000;
   // ชิ้นขยับ: โหลดไม่ได้ = ใช้แบบเดิม
   const kit = opts.still || opts.motion === "soft" ? null : await Promise.all([import("./mural-motion"), image("parts.webp"), image("boats-wave.webp")]).catch(() => null);
+  const after = opts.still || opts.mode !== "hero" ? 0 : opts.nightAfter ?? 0, moonlit = after ? await import("./mural-night").catch(() => null) : null;
   const [plate, boats, mask] = await Promise.all([image(sharp ? "plate-hd.webp" : "plate.webp"), kit ? kit[2] : image("boats.webp"), image("mask.webp")]);
   if (signal.aborted) { gl.getExtension("WEBGL_lose_context")?.loseContext(); return null; }
   const program = (vs: string, fs: string) => {
@@ -144,7 +153,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     gl.bindAttribLocation(p, 0, "a"); gl.bindAttribLocation(p, 1, "b"); gl.linkProgram(p);
     return gl.getProgramParameter(p, gl.LINK_STATUS) ? p : null;
   };
-  const bg = program(VERT, FRAG_BG), bp = program(VERT_BOAT, FRAG_BOAT);
+  const glsl = moonlit?.NIGHT_GLSL ?? NO_NIGHT, bg = program(VERT, fragBg(glsl)), bp = program(VERT_BOAT, fragBoat(glsl));
   if (!bg || !bp) return null;
   const loc = (p: WebGLProgram) => { const m = new Map<string, WebGLUniformLocation | null>(); return (n: string) => { if (!m.has(n)) m.set(n, gl.getUniformLocation(p, n)); return m.get(n) ?? null; }; };
   const ub = loc(bg), uo = loc(bp);
@@ -178,7 +187,9 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
   gl.useProgram(bg);
   gl.uniform1i(ub("uImg"), 0); gl.uniform1i(ub("uMask"), 1);
   gl.useProgram(bp); gl.uniform1i(uo("uImg"), 2); gl.uniform1i(uo("uMask"), 1);
-  const motion: Motion = kit && kit[0].createMotion({ gl, program, atlas: kit[1], plate, mask, hide: HIDE, say: (k) => opts.say?.(k) ?? "", onChant: opts.onChant, font: getComputedStyle(host).fontFamily });
+  const night = moonlit?.createNight(gl, { after, at: opts.intro ? 0 : kept, onDark: opts.onNight }) ?? null;
+  kept = 0;
+  const motion: Motion = kit && kit[0].createMotion({ gl, program, dark: glsl, tint: (p) => night?.apply(p), atlas: kit[1], plate, mask, hide: HIDE, say: (k) => opts.say?.(k) ?? "", onChant: opts.onChant, font: getComputedStyle(host).fontFamily });
   const sheetH = kit ? kit[0].ROW_SHEET_H : SHEET_H;
   // เล่นซ้ำ: คืนภาพที่ยังไม่ปะพื้นหลังใต้ชิ้น
   const cleanPlate = () => [plate, mask].forEach((im, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, im); });
@@ -251,8 +262,9 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     const cx = done ? spot.x + (free ? 0 : gap.x) : x0, cy = done ? spot.y + (free ? 0 : gap.y) : introY(e), cam: Cam = { x: cx, y: cy, vw, vh, z, W, H };
     eye = { x: cx, y: cy };
     motion?.tick(dt, cam, { done, explore: explore || !!tour, home: yEnd, blocked });
+    night?.tick(dt, done);
     gl!.viewport(0, 0, cv.width, cv.height);
-    gl!.useProgram(bg); gl!.uniform4f(ub("uCam"), cx, cy, vw, vh); gl!.uniform1f(ub("uT"), clock); gl!.uniform1f(ub("uIntro"), done ? -1 : e);
+    gl!.useProgram(bg); night?.apply(bg!); gl!.uniform4f(ub("uCam"), cx, cy, vw, vh); gl!.uniform1f(ub("uT"), clock); gl!.uniform1f(ub("uIntro"), done ? -1 : e);
     if (!done) gl!.uniform2fv(ub("uF"), Array.from({ length: 40 }, (_, i) => lead(i * 0.18)).flat());
     ripples = ripples.filter((q) => clock - q.t < 1.7).slice(-8);
     gl!.uniform3fv(ub("uR"), Array.from({ length: 8 }, (_, i) => (ripples[i] ? [ripples[i].x, ripples[i].y, clock - ripples[i].t] : [0, 0, -1])).flat());
@@ -265,7 +277,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     gl!.bindBuffer(gl!.ARRAY_BUFFER, grid); gl!.vertexAttribPointer(0, 2, gl!.FLOAT, false, 0, 0);
     gl!.drawElements(gl!.TRIANGLES, idx.length, gl!.UNSIGNED_SHORT, 0);
     gl!.disableVertexAttribArray(1); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad); gl!.vertexAttribPointer(0, 2, gl!.FLOAT, false, 0, 0);
-    gl!.useProgram(bp); gl!.uniform4f(uo("uCam"), cx, cy, vw, vh);
+    gl!.useProgram(bp); night?.apply(bp!); gl!.uniform4f(uo("uCam"), cx, cy, vw, vh);
     // ตอนยังเป็นลายเส้น เรือค่อย ๆ โผล่พร้อมสี
     if (!opts.still) { sail -= CRUISE * dt; const all = !hero || explore || !!tour; if (sail < (all ? 0 : x0) - BOATS[1].w - 20) sail = (all ? W0 : Math.min(W0, x0 + vw)) + 20; }
     BOATS.forEach((b, n) => {
@@ -275,6 +287,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
       gl!.uniform1f(uo("uA"), a); gl!.uniform1f(uo("uHide"), n === 1 ? 1 : 0);
       gl!.uniform4f(uo("uRect"), bx, b.y, b.w, b.h); gl!.uniform4f(uo("uUv"), 0, b.ay / sheetH, b.w / SHEET_W, b.h / sheetH);
       const pose: BoatPose = { x: bx, y: b.y, w: b.w, h: b.h, dx: opts.still ? 0 : b.tx * go, dy: opts.still ? 0 : b.ty * go + bob * 2, rot: opts.still ? 0 : Math.sin(clock * 0.9 + b.p) * 0.012, alpha: a, ay: b.ay };
+      night?.lamp(n, bx + b.w / 2 + pose.dx, b.y + b.h * 0.45, a);
       gl!.uniform3f(uo("uMove"), pose.dx, pose.dy, pose.rot);
       gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
       if (motion) { motion.drawRower(n, cam, clock, pose, boatTex); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad); gl!.vertexAttribPointer(0, 2, gl!.FLOAT, false, 0, 0); gl!.useProgram(bp); }
@@ -283,6 +296,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
 
     // ดอกประจำยามร่วง (ขนาดตามจอ ไม่ตามรูป)
     c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, W, H);
+    night?.draw(c, cam, done ? 1 : clamp(e - 4, 0, 1));
     const show = opts.still ? 0 : done ? 1 : clamp(e - 4, 0, 1);
     for (const f of falling) {
       f.kx *= 0.965; f.ky *= 0.965; f.a += f.w * dt; f.y += (f.v + f.ky) * dt; f.x += (Math.sin(clock * 0.7 + f.s) * 0.018 + f.kx) * dt;
@@ -290,7 +304,7 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
       if (!show) continue;
       c.save(); c.globalAlpha = show * 0.95; c.translate(f.x * W, f.y * H); c.rotate(f.a); c.scale(1, 0.72 + 0.28 * Math.cos(clock * 1.1 + f.s)); c.drawImage(art[f.k], -f.s / 2, -f.s / 2, f.s, f.s); c.restore();
     }
-    motion?.drawCritters(c, cam, clock, dt, done);
+    motion?.drawCritters(c, cam, clock, dt, done, 1 - (night?.n ?? 0));
     elephant(clock, e, dt);
     motion?.drawSpeech(c, cam);
     if (!done && e < PAN + 1) { const [lx, ly] = lead(e), s = 64; c.save(); c.globalAlpha = clamp(PAN + 1 - e, 0, 1); c.translate((lx - cx) * z, (ly - cy) * z); c.rotate(t * 1.3); c.drawImage(art[2], -s / 2, -s / 2, s, s); c.restore(); }
@@ -333,10 +347,11 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
 
   return {
     skip() { if (!done) { stroll = 0; rate = 1; gap = { x: 0, y: 0 }; } done = true; sail = Math.min(sail, x0 + vw * 0.68); setPhase("ready"); still(); },
-    replay() { if (opts.still) return; explore = false; camX = camY = 0; held = false; done = false; motion?.reset(cleanPlate); ripples = []; sail = sailIn(); t0 = performance.now(); setPhase("intro"); schedule(); },
+    replay() { if (opts.still) return; explore = false; camX = camY = 0; held = false; done = false; night?.reset(); motion?.reset(cleanPlate); ripples = []; sail = sailIn(); t0 = performance.now(); setPhase("intro"); schedule(); },
     pause(on) { held = on; },
     snapshot() {
       if (dead || !cv.width) return null;
+      kept = night?.t ?? 0;
       draw(performance.now());   // ภาพ WebGL อ่านได้เฉพาะทันทีหลังวาด
       const k = Math.min(1, 1600 / Math.max(cv.width, cv.height)), x = mk(), p = x.getContext("2d");
       if (!p) return null;
