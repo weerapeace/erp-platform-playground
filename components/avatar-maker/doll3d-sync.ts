@@ -244,7 +244,7 @@ export function startDollSync(win: DollWindow, page: DollPage, onState: (s: Doll
     }
     for (let turn = 0; turn < 5 && !dead; turn++) {
       const noDb = !(await db()), acct = readAcct(), L = await local(acct.base), look = new Set(page.worn()), rl = remote.get(A3D_LOOK_ID);
-      for (const k of ["iT", "iB", "iH"]) { const v = rl?.data[k]; if (typeof v === "string") look.add(v.split(",")[0]); }
+      for (const k of ["iT", "iB", "iH", "iA", "iC"]) { const v = rl?.data[k]; if (typeof v === "string") look.add(v.split(",")[0]); }
       const steps = planSync({ local: [...L.items.values()], gone: L.gone, base: acct.base, lookIsNew: L.snap.isNew, remote: [...remote.values()].map((r) => ({ id: r.id, kind: r.kind, hash: r.deleted ? "" : itemHash(r.kind, r.data), rev: r.rev, deleted: r.deleted })) })
         .filter((s) => !(noDb && (remote.get(s.id)?.kind ?? L.items.get(s.id)?.kind ?? "piece") === "piece") && !(s.do === "push" && skip.get(s.id) === L.items.get(s.id)?.hash));
       if (!steps.some((s) => s.do !== "same" && s.do !== "forget")) { for (const s of steps) await step(s, L, acct); break; }
