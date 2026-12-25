@@ -23,6 +23,8 @@ describe("ตั้งค่าหน้าลูกค้า", () => {
     expect(cleanSettings({ motion: "soft" }).motion).toBe("soft");
     expect([undefined, "5", 2, 13, 4.6, 12].map((intro_seconds) => cleanSettings({ intro_seconds }).intro_seconds)).toEqual([5, 5, 5, 5, 5, 12]);
     expect([undefined, "x", "medium", "off"].map((pan) => cleanSettings({ pan }).pan)).toEqual(["slow", "slow", "medium", "off"]);
+    expect([undefined, 3, 41, 12.4, 4].map((night_after) => cleanSettings({ night_after }).night_after)).toEqual([8, 8, 8, 12, 4]);
+    expect([cleanSettings({}).night, cleanSettings({ night: false }).night, settingsForAudit(cleanSettings({ night: false })).night]).toEqual([true, false, false]);
     expect(settingsForAudit(cleanSettings({ intro_seconds: 6, pan: "off" }))).toMatchObject({ intro_seconds: 6, pan: "off" });
     expect([speechText(s.speech, "teach", true), speechText(s.speech, "boat", false), speechText(undefined, "boat", true)]).toEqual(["ลองดู", "สวัสดีจ้า", "Hello there"]);
     expect(settingsForAudit(s)).toMatchObject({ motion: "parts", "speech teach": "ลองดู", "speech boat": null });

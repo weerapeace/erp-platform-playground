@@ -65,7 +65,9 @@ const STROKE = 2.5;
 const FLIES: [number, number, string][] = [[905, 1392, "#f0a24a"], [262, 1225, "#fdf6e6"], [560, 1222, "#f2c14e"], [200, 1890, "#f3a9a0"], [1010, 690, "#f0a24a"]];
 
 const VERT = `attribute vec2 a, b; uniform vec4 uCam; varying vec2 q, w; void main(){ q=b; w=a; vec2 g=(a-uCam.xy)/uCam.zw; gl_Position=vec4(g.x*2.-1.,1.-g.y*2.,0.,1.); }`;
-const frag = (hide: string) => `precision highp float; varying vec2 q, w; uniform sampler2D uImg, uMask; uniform float uA, uHide, uRaw; void main(){ float k=1.; vec4 c=texture2D(uImg,q); if(uRaw>.5) c.rgb*=c.a; if(uHide>.5){ ${hide} } gl_FragColor=c*uA*k; }`;
+const frag = (hide: string, dark: string) => `precision highp float; varying vec2 q, w; uniform sampler2D uImg, uMask; uniform float uA, uHide, uRaw;
+${dark}
+void main(){ float k=1.; vec4 c=texture2D(uImg,q); if(uRaw>.5) c.rgb*=c.a; if(uHide>.5){ ${hide} } c.rgb=night(c.rgb,c.a,w); gl_FragColor=c*uA*k; }`;
 
 export type Cam = { x: number; y: number; vw: number; vh: number; z: number; W: number; H: number };
 export type BoatPose = { x: number; y: number; w: number; h: number; dx: number; dy: number; rot: number; alpha: number; /** แถวบนแผ่นเรือ */ ay: number };
@@ -74,10 +76,10 @@ export type Motion = ReturnType<typeof createMotion>;
 export function createMotion(o: {
   gl: WebGLRenderingContext; program: (vs: string, fs: string) => WebGLProgram | null; atlas: HTMLImageElement; plate: HTMLImageElement; mask: HTMLImageElement;
   /** ซ่อนส่วนที่อยู่หลังต้นไม้/คน (สูตรเดียวกับเรือ) */
-  hide: string; say: (k: SpeechKey) => string; onChant?: () => void; font: string;
+  hide: string; /** สูตรสีกลางคืน + ตัวส่งค่า (mural-night) */ dark: string; tint: (p: WebGLProgram) => void; say: (k: SpeechKey) => string; onChant?: () => void; font: string;
 }) {
   const { gl } = o, [AW, AH] = parts.size, name = (r: Row) => parts.names[r[0]];
-  const prog = o.program(VERT, frag(o.hide));
+  const prog = o.program(VERT, frag(o.hide, o.dark));
   if (!prog) return null;
   const u = (n: string) => gl.getUniformLocation(prog, n), uCam = u("uCam"), uA = u("uA"), uHide = u("uHide"), uRaw = u("uRaw");
   gl.useProgram(prog); gl.uniform1i(u("uImg"), 3); gl.uniform1i(u("uMask"), 1);
@@ -141,7 +143,7 @@ export function createMotion(o: {
   /** raw = แผ่นเรือ (สียังไม่คูณความโปร่ง) */
   const flush = (cam: Cam, alpha: number, hide: boolean, raw = false) => {
     if (!n) return;
-    gl.useProgram(prog); gl.uniform4f(uCam, cam.x, cam.y, cam.vw, cam.vh); gl.uniform1f(uA, alpha); gl.uniform1f(uHide, hide ? 1 : 0); gl.uniform1f(uRaw, raw ? 1 : 0);
+    gl.useProgram(prog); o.tint(prog); gl.uniform4f(uCam, cam.x, cam.y, cam.vw, cam.vh); gl.uniform1f(uA, alpha); gl.uniform1f(uHide, hide ? 1 : 0); gl.uniform1f(uRaw, raw ? 1 : 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data.subarray(0, n));
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
     gl.drawArrays(gl.TRIANGLES, 0, n / STRIDE); gl.disableVertexAttribArray(1); n = 0;
@@ -236,10 +238,12 @@ export function createMotion(o: {
       flush(cam, 1, false);
     },
     /** นก · ผีเสื้อ · ใบไม้ปลิว (วาดบนแผ่นบน หน่วยพิกเซลจอ) */
-    drawCritters(c: CanvasRenderingContext2D, cam: Cam, t: number, dt: number, done: boolean) {
+    drawCritters(c: CanvasRenderingContext2D, cam: Cam, t: number, dt: number, done: boolean, day = 1) {
       if (!done || !live) return;
       c.save(); c.globalAlpha = live;
       wakes(c, cam, t); spray(c, cam);
+      // ผีเสื้อ นก ใบไม้ปลิว: เฉพาะกลางวัน (กลางคืนเป็นหิ่งห้อย)
+      c.globalAlpha = live * day; if (day < 0.02) { c.restore(); return; }
       drift(c, cam, t, dt); flies(c, cam, t, (x) => (x - cam.x) * cam.z, (y) => (y - cam.y) * cam.z); birds(c, cam, t);
       c.restore();
     },
@@ -253,8 +257,8 @@ export function createMotion(o: {
       if (act?.a.id === "boat") for (const i of order()) { const k = hail(i), p = hatOf(i); if (k > 0 && clearRow(i) && (act.tapped && i === lead || seen(p, cam, hiddenAt))) bubble(c, o.say("boat"), X(p[0]), Y(p[1]), fs, k, cam.W); }
       for (const f of floats) {
         const k = Math.min(ease(f.t / 0.5), ease((3.2 - f.t) / 1.2)); if (k <= 0) continue;
-        c.save(); c.globalAlpha = k * 0.95; c.font = `500 ${fs}px ${o.font}`; c.textAlign = "center"; c.lineJoin = "round"; c.lineWidth = 4; c.strokeStyle = "rgba(13,43,71,.8)"; c.fillStyle = "#ffe9b0";
-        const x = X(f.x) + Math.sin(f.t * 1.6 + f.x) * 7, y = Y(f.y) - f.t * 17; c.strokeText(o.say("chant"), x, y); c.fillText(o.say("chant"), x, y); c.restore();
+        c.save(); c.globalAlpha = k * 0.95; c.font = `500 ${fs}px ${o.font}`; c.textAlign = "left"; c.lineJoin = "round"; c.lineWidth = 4; c.strokeStyle = "rgba(13,43,71,.8)"; c.fillStyle = "#ffe9b0";
+        const x = X(f.x) + Math.sin(f.t * 1.6 + f.x) * 7 - c.measureText(o.say("chant")).width / 2, y = Y(f.y) - f.t * 17; c.strokeText(o.say("chant"), x, y); c.fillText(o.say("chant"), x, y); c.restore();
       }
     },
   };
@@ -262,12 +266,13 @@ export function createMotion(o: {
   function bubble(c: CanvasRenderingContext2D, text: string, x: number, y: number, fs: number, k: number, W: number) {
     if (!text) return;
     c.save(); c.font = `500 ${fs}px ${o.font}`;
-    const w = c.measureText(text).width + fs * 1.5, h = fs * 2.1, left = clamp(x - w / 2, 6, Math.max(6, W - w - 6)) - x, tip = 9;
+    const tw = c.measureText(text).width, w = tw + fs * 1.5, h = fs * 2.1, left = clamp(x - w / 2, 6, Math.max(6, W - w - 6)) - x, tip = 9;
     c.translate(x, y - 4); c.scale(0.6 + 0.4 * k, 0.6 + 0.4 * k); c.globalAlpha = k;
     const r = h / 2, T = -tip - h, tx = clamp(0, left + r + 2, left + w - r - 2);
     c.beginPath(); c.moveTo(left + r, T); c.arcTo(left + w, T, left + w, T + h, r); c.arcTo(left + w, T + h, left, T + h, r); c.lineTo(tx + 6, T + h); c.lineTo(0, 0); c.lineTo(tx - 6, T + h); c.arcTo(left, T + h, left, T, r); c.arcTo(left, T, left + w, T, r); c.closePath();
     c.fillStyle = "#fffaf0"; c.fill(); c.lineWidth = 1.6; c.lineJoin = "round"; c.strokeStyle = "#3a1f14"; c.stroke();
-    c.fillStyle = "#12395b"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(text, left + w / 2, T + h / 2 + 1); c.restore();
+    // Safari บน iPhone ไม่ยอมจัดกลางให้ (ตัวหนังสือล้นขวา) → คิดจุดเริ่มเอง
+    c.fillStyle = "#12395b"; c.textAlign = "left"; c.textBaseline = "middle"; c.fillText(text, left + (w - tw) / 2, T + h / 2 + 1); c.restore();
   }
   /** วงน้ำที่ปลายพาย (จังหวะเดียวกับไม้จุ่มน้ำ) */
   function wakes(c: CanvasRenderingContext2D, cam: Cam, t: number) {
