@@ -132,3 +132,14 @@ describe("ชุดชั้นใน PSD", () => {
     expect(suggestSet(flatPieces([px("a"), px("b"), px("c")]))).toBe("visible");
   });
 });
+
+describe("ที่เก็บกลาง", () => {
+  const doc = { v: 1, w: 10, h: 10, layers: [{ id: "a", name: "A", src: "s1", left: 0, top: 0, w: 5, h: 5, bones: [] }], bones: [], tracks: {}, faces: [] };
+  it("ต้องมีชื่อและรูปครบทุกชั้น · ทิ้งรูปที่ไม่มีชั้นใช้", async () => {
+    const { cleanPuppet } = await import("@/lib/puppet2d/server");
+    expect(cleanPuppet({ name: " ", doc, images: { s1: "puppet/u/1.png" } }).error).toBeTruthy();
+    expect(cleanPuppet({ name: "x", doc, images: {} }).error).toBeTruthy();
+    expect(cleanPuppet({ name: "x", doc, images: { s1: "slips/u/1.png" } }).error).toBeTruthy();
+    expect(cleanPuppet({ name: "x", doc, images: { s1: "puppet/u/1.png", s2: "puppet/u/2.png" }, thumb: "javascript:1" }).row).toMatchObject({ images: { s1: "puppet/u/1.png" }, thumb: null });
+  });
+});

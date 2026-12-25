@@ -7,6 +7,7 @@ import { encodeGif } from "@/lib/promo-video/gif";
 import { recordCanvas } from "@/lib/promo-video/media";
 import { PuppetGL, type View } from "./gl";
 import { blank, type Srcs } from "./images";
+import { fitBlob } from "./store";
 import { alphaBounds } from "@/lib/psd-layers";
 import type { PuppetDoc } from "./types";
 
@@ -87,8 +88,7 @@ export async function exportSheet(doc: PuppetDoc, srcs: Srcs, onProgress?: (p: n
       x.drawImage(c, (i % s.cols) * s.cw, Math.floor(i / s.cols) * s.ch); onProgress?.((i + 1) / s.n);
       if (i % 4 === 3) await new Promise((r) => setTimeout(r, 0));
     }
-    let blob = await blobOf(sheet, "image/webp", 0.92);
-    if (blob.size > 9_500_000) blob = await blobOf(sheet, "image/webp", 0.7);
+    const blob = await fitBlob(sheet, [0.92, 0.85, 0.7, 0.5]);   // เว็บรับได้ครั้งละ ~4.5 MB
     return { file: new File([blob], `puppet-sheet.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type }), cols: s.cols, n: s.n, fps: s.fps, aspect: s.cw / s.ch };
   } finally { gl.dispose(); }
 }
