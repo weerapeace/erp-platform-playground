@@ -140,19 +140,30 @@ const FU = '\n#ifndef gl_FragColor\n' + FK.map((_, i) => `uniform float uF${i};`
 const uniOf = (tx, ms, c) => { const u = { uTx: { value: tx }, uMs: { value: ms } }; for (let k = 0; k < 4; k++) { u['uP' + k] = { value: new T.Color(c[k] || '#888888') }; u['uM' + k] = { value: new T.Color(c[k] || '#888888') }; u['uQ' + k] = { value: 0 } } for (let i = 0; i < 6; i++) u['uF' + i] = { value: 0 }; return u };
 // share of trunk (1) and arm (0) per point, so that width and length leave the sleeves alone
 const easeSleeveCap = g => {
-  const {position, aM} = g.attributes;
+  const {position, aM, skinIndex, aL} = g.attributes;
   if (!aM || !aM.array.some(v=>v>.5)) return;
   // Ease across the shoulder instead of moving the sleeve along the arm.
   const P=position.array;
   for(let j=0;j<P.length;j+=3){
     const x=Math.abs(P[j]), y=P[j+1], z=P[j+2];
-    if(x<.31 || y<5.63 || y>6.52) continue;
+    if (y<5.35 || y>6.6) continue;
+    const sleeve=aM.array[j/3];
+    // Keep the bodice and its trim on the rib cage when the sleeve turns.
+    if (sleeve<.1 && (y<5.89 || x<.37)) {
+      if(aL) aL.array[j/3]=1;
+      for(let k=j/3*4;k<j/3*4+4;k++) if (/^(ua|fa|ha|fi)/.test(BN[skinIndex.array[k]])) skinIndex.array[k]=BN.indexOf('chest');
+    }
+    if (x<.31 || y<5.63 || y>6.52) continue;
     const along=.604*(x-.48)-.797*(y-6.2);
     const across=.797*(x-.48)+.604*(y-6.2);
     const w=ss(.31,.5,x)*ss(5.63,5.93,y)*(1-ss(.22,.52,along))*ss(-.11,.04,across);
-    P[j]+=Math.sign(P[j])*.021*w;
-    P[j+1]+=.039*w;
-    P[j+2]+=z*.15*w;
+    const puff=ss(.15,.8,sleeve)*ss(5.88,6.24,y)*(1-ss(.70,.95,x));
+    P[j]+=Math.sign(P[j])*(.022*w-.070*puff);
+    P[j+1]+=.042*w+.054*puff;
+    // The leading edge of a fitted sleeve needs room for the deltoid.
+    const cap=ss(.32,.47,x)*(1-ss(.62,.79,x))*ss(5.86,6.06,y)*(1-ss(6.25,6.44,y));
+    P[j+2]+=z*(.15*w+.055*puff+.23*cap);
+    P[j+1]+=.018*cap;
   }
 };
 // Imported strapless dresses have no sleeves. Nearest skin can be an arm
@@ -174,11 +185,11 @@ const fitStrapless = g => {
     }
     // Ease a pinched waist, taper excess at the underarm, keep the front trim.
     const ease=.026*Math.exp(-(((y-5.22)/.235)**2));
-    const side=ss(.24,.43,Math.abs(x))*ss(5.65,top,y);
-    const excess=Math.max(0,Math.abs(x)-bodyAt(y)[0]-.025);
-    P[j]=x*(1+ease)-Math.sign(x)*side*excess*.62;
-    P[j+1]-=.038*side;
-    P[j+2]=.02+(z-.02)*(1+ease*.72);
+    const side=ss(.20,.40,Math.abs(x))*ss(5.54,top,y);
+    const excess=Math.max(0,Math.abs(x)-bodyAt(y)[0]-.008);
+    P[j]=x*(1+ease)-Math.sign(x)*side*excess*.84;
+    P[j+1]-=.080*side;
+    P[j+2]=.02+(z-.02)*(1+ease*.72-.095*side);
   }
 };
 const armShare = g => { if (g.attributes.aL) return; const I_ = g.attributes.skinIndex.array, w = g.attributes.skinWeight, f = w.array instanceof Float32Array ? 1 : 1 / 255, n = g.attributes.position.count, a = new Float32Array(n), A = new Set(BN.map((b, i) => /^(ua|fa|ha|fi)/.test(b) ? i : -1)); for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 4; k++) if (A.has(I_[i * 4 + k])) s += w.array[i * 4 + k] * f; a[i] = 1 - s } g.setAttribute('aL', new T.BufferAttribute(a, 1)) };
@@ -195,7 +206,7 @@ const picM = (r, u, pick) => { const [o] = PIECE[r.base][0].material.SO, y0 = r.
   return m };
 // a shape of its own: texture by its own coordinates
 const objO = r => r.kind === 'hair' ? { hair: 1, sway: 1 } : r.kind === 'top' ? { noc: 2 } : r.kind === 'bot' ? {} : { drs: 1, skt: 1, arma: 1 };
-const objM = (r, u, pick) => { const hr = r.kind === 'hair', y0 = hr ? 7.9 : r.kind === 'bot' || r.kind === 'skirt' ? 4.95 : 5.85, body = `/*${pick ? 'pk' : 'obj'}*/vec4 o4=texture2D(uTx,vTv);if(o4.a<.4)discard;` + (pick ? `outgoingLight=vec3(fract(vTv),1.);diffuseColor.a=7.;` : `vec4 w=texture2D(uMs,vTv);vec3 o_=o4.rgb,c=o_;${MIXC}if(!gl_FrontFacing)c*=${r.kind === 'dress' || r.kind === 'top' ? '.87' : '.5'};float l=lam(gl_FrontFacing?N:-N);outgoingLight=c*mix(.66,1.08,smoothstep(.12,.86,l))*mix(.72,1.,vAo);`);
+const objM = (r, u, pick) => { const hr = r.kind === 'hair', y0 = hr ? 7.9 : r.kind === 'bot' || r.kind === 'skirt' ? 4.95 : 5.85, body = `/*${pick ? 'pk' : 'obj'}*/vec4 o4=texture2D(uTx,vTv);if(o4.a<.4)discard;` + (pick ? `outgoingLight=vec3(fract(vTv),1.);diffuseColor.a=7.;` : `vec4 w=texture2D(uMs,vTv);vec3 o_=o4.rgb,c=o_;${MIXC}float l=lam(gl_FrontFacing?N:-N);float light=mix(.66,1.08,smoothstep(.12,.86,l));if(!gl_FrontFacing)light=${r.kind==='dress'?'mix(.78,.95,light)':r.kind==='top'?'light*.87':'light*.5'};outgoingLight=c*light*mix(.72,1.,vAo);`);
   const fit = hr ? `{vec3 c=vec3(0.,7.82,-.09),d=transformed-c;d*=1.+uF0*.18;d.x*=1.+uF1*.18;d.xz*=1.+uF5*.12;if(d.y<0.)d.y*=1.+uF2*.35;d+=vec3(0.,uF4*.25,uF3*.25);{float l=length(d/vec3(${fx(HR.x)},${fx(HR.y)},${fx(HR.z)})),h=dot(d,uHn)+7.82;d*=1.-max(0.,1.-(.92+.04*(1.-exp(-max(0.,l-1.)*6.)))/max(l,.5))*min(1.,uHat)*smoothstep(uHatY,uHatY+.32,h)*(1.-smoothstep(uHw,uHw+.16,h));}transformed=c+d;}\n` : `{float k=aL,s=uF0*.16;vec3 d=transformed;d.xz*=1.+(s+uF1*.16)*k;d.y-=(${fx(y0)}-d.y)*(s+uF2*.32)*k*step(d.y,${fx(y0)});d+=normal*((uF5>0.?.05:.02)*uF5+(1.-k)*(uF0+uF1>0.?.05:.015)*(uF0+uF1));d+=vec3(0.,uF4*.25,uF3*.15)*mix(.35,1.,k);transformed=d;}\n`;
   const m = soft({ side: T.DoubleSide, ...objO(r), ...(pick ? { nolit: 1 } : {}) }, u, body, ['attribute float aL;varying vec2 vTv;\n' + FU + RCL, 'vTv=uv;\n', fit]); if (r.long) m.defines.LSKT = ''; if (r.solid) m.side = T.FrontSide; return m };
 
@@ -236,7 +247,9 @@ const coveredBand = (g, band) => {
   const safe = longest(slices.map(row=>row.every(Boolean)),lo,step);
   if (!safe) return null;
   // The underarm is narrower than the torso. Avoid a visible horizontal cut there.
-  const upper = Math.min(safe[1],5.72);
+  // A closed front can keep the original coverage up to the collar.
+  const closed = slices.slice(-9).every(row => row.every(Boolean));
+  const upper = closed ? hi : Math.min(safe[1],5.72);
   return upper > safe[0] ? [safe[0],upper] : null;
 };
 const build = async r => { const n = '@' + r.id; if (PIECE[n]) return n; const c = card(r.id) || r, mean = c.parts.map(p => p.c); let g;
