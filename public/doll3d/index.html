@@ -210,13 +210,13 @@ for(const k in FACE)if(FACE[k].dsk)FACE[k].f87??=0;
 const BODY={b1:{},b2:{b0:-.5,b1:-.5,b2:-.6,b3:-.5,b4:-.2,b5:.2},b3:{b0:-.85,b1:.7,b2:.25,b4:.15,b10:.5,b15:.6,b16:.3},b4:{b0:-.45,b1:-.1,b2:-.35,b3:-.35,b4:.35,b5:1,b6:-.55},b5:{b0:.6,b1:.8,b2:.7,b3:.65,b4:.25,b9:.4,b10:.7,b13:.35,b15:.6,b16:.4,b20:.4,b21:.5,b22:.3},b6:{b0:-.45,b1:.25,b4:.2,b10:.1,b15:.55,b19:.2,b24:.65,b25:.45,b26:.5},b7:{b0:-.1,b1:-.1,b4:.6,b9:.45,b18:.35,b19:.5,b8:.35,b2:.25,b5:.3,b24:1,b25:1,b26:1},b8:{b5:-.75,b14:-.5,b7:-.4,b4:-.4,b6:.35,b0:-.2,b1:-.2,b9:-.3},b9:{slim:'0',b27:.5,b8:-.7,b4:-.4,b3:-.55,b20:-.4,b2:-.2,b21:-.2,b0:-.75,b1:.25,b15:.2,b10:.15,b5:.35,b7:.2},b10:{slim:'0',b27:.4,b8:-.8,b7:.5,b4:-.35,b3:-.7,b20:-.55,b2:-.3,b21:-.3,b0:-.85,b1:.3,b15:.25,b10:.15,b5:.9},b11:{slim:'0',b27:.65,b8:-.5,b4:-.3,b3:-.25,b20:-.1,b2:.15,b21:.1,b0:-.6,b1:.4,b15:.25,b10:.2,b5:.05},b12:{slim:'0',b23:1,b27:.6,b8:-.75},b13:{slim:'0',fg:'c',b23:1,b8:-.75,b4:-.6,b19:-.9},b14:{slim:'0',fg:'a',b23:1,b8:-.75},b15:{slim:'0',fg:'b',b23:1,b8:-.75,b4:-.5,b19:-.9}};
 BODY.b16={...BODY.b4,b6:-.87,b27:0,b7:.14,b0:-.44,b1:.46,b4:.34,b5:.59,b9:.48,b10:1.85,b15:.34,b16:.19,slim:'0'};
 const fashionBase={...FACE.f12,...BODY.b16,fpre:'f12',bpre:'b16',skin:1,f6:.53,f93:.35,f33:.4,blush:.32,shoe:'heel',hair:'wave',hk:'wave',hT:'mid',hL:'wave',hW:'thin',hVol:.33,hLen:.16,lit:'white'};
-const studioShape={...BODY.b16,b23:.86,fg:'a',b6:-.87,b7:.04,b8:-.25,b0:.12,b1:.16,b2:.22,b3:.63,b4:.13,b5:.14,b9:.21,b10:1.04,b15:.19,b16:.06,b20:.22,b21:.12,b22:.08};
-const studioBase={...FACE.f19,...studioShape,fpre:'',bpre:'',f24:.04,f9:1.1,f10:.10,f8:-.32,f20:.06,f53:-.28,f46:.02,f45:.16,f25:.27,f59:.14,f60:.36,f81:.18,f84:0,f50:.19,f55:.08,lst:'0',skin:'#fff0e7',f0:-.26,f1:.12,f3:.15,f4:-.42,f5:.08,f6:.18,f16:.22,f17:-.22,f18:.24,f19:.37,f33:.22,f28:-.34,f11:-.24,f12:-.12,f21:.11,f22:.28,f23:.21,f14:-.43,lash:'11',bcl:'#825a46',eye:'#493128',lip:'#c86564',shd:'#af7366',blush:.28,freck:.08,lit:'white',hair:'bun',hk:'bun',hT:'bun',hL:'up',hW:'thin',pose:'stand',shoe:'sneak',sc:'#f5f3ef',bot:'wide',bc:'#fff9ed'};
+const studioShape={...BODY.b16,b23:.86,fg:'a',b6:-.76,b7:.04,b8:-.25,b0:.02,b1:.16,b2:.22,b3:.47,b4:.02,b5:.28,b9:.21,b10:1.04,b15:.19,b16:.06,b20:.22,b21:.12,b22:.08};
+const studioBase={...FACE.f19,...studioShape,fpre:'',bpre:'',f57:.32,f32:.36,f34:.05,f35:-.13,f89:.38,hl:'1',f92:-.12,f24:.135,f9:.86,f10:.39,f8:-.32,f20:.06,f53:-.28,f46:.02,f45:.16,f25:.03,f59:.14,f60:.36,f81:-.48,f84:0,f50:.07,f55:.14,lst:'0',skin:'#fff0e7',f0:-.26,f1:.12,f3:.15,f4:-.46,f5:.08,f6:.18,f16:.22,f17:-.22,f18:.24,f19:.18,f33:.22,f28:-.28,f11:-.24,f12:-.12,f21:.11,f22:.35,f23:.32,f14:-.43,lash:'16',bcl:'#825a46',eye:'#493128',lip:'#c86564',shd:'#af7366',blp:'2',blush:.36,freck:.08,lit:'white',hair:'bun',hk:'bun',hT:'bun',hL:'up',hW:'face',pose:'stand',shoe:'sneak',sc:'#f5f3ef',bot:'wide',bc:'#fff9ed'};
 const PRE={soft:{},
- studioSport:{...studioBase,hc:'#be9371',fringe:'wispy',top:'tourT',tc:'#f7f3ee',bot:'shorts',bc:'#222125',bcl:'#ae7652',f17:.33,f100:.12},
- studioCream:{...studioBase,hc:'#ac7d50',fringe:'side',top:'ivoryRib',tc:'#fff6e9',eye:'#285c70',freck:.51,bcl:'#956436',f4:-.31,f17:.32,f6:.04,bot:'jog',f100:.1},
- studioLinen:{...studioBase,hc:'#593d32',fringe:'curtain',top:'openLinen',tc:'#fcfaf6',f6:.38,f17:-.55,f16:.46,f4:-.54,f1:-.11,eye:'#476765',lip:'#b96258',bcl:'#55352a',pose:'model',shoe:'heel'},
- studioBlue:{...studioBase,hair:'wave',hk:'wave',hT:'mid',hL:'wave',hW:'thin',hVol:.26,hLen:.12,hc:'#ebdfc9',top:'seaKnit',tc:'#7294ac',bot:'jeans',bc:'#faf9f6',f6:.32,f17:-.38,f22:.53,f23:.52,f100:.75,eye:'#788a74',bcl:'#998374',lip:'#b57466',neck:'hrt',neM:1},
+ studioSport:{...studioBase,hc:'#c39c80',fringe:'arch',f6:.07,f16:.12,lip:'#c45660',ring:'3',top:'tourT',tc:'#f7f3ee',bot:'shorts',bc:'#222125',bcl:'#ae7652',f17:.06,f100:.12},
+ studioCream:{...studioBase,hc:'#b28a5f',hk:'bun',hT:'crown',hW:'face',f57:.28,ring:'4',fringe:'none',top:'ivoryRib',tc:'#fff6e9',eye:'#285c70',freck:.33,bcl:'#956436',f4:-.42,f17:.08,f6:.14,bot:'jog',f100:.1},
+ studioLinen:{...studioBase,hc:'#573b34',hW:'thin',ring:'drop',f57:.48,f25:.08,f28:.04,fringe:'curtain',top:'openLinen',tc:'#fcfaf6',f6:.29,f17:-.37,f16:.29,f4:-.46,f1:-.11,eye:'#476765',lip:'#b96258',bcl:'#55352a',pose:'model',shoe:'heel'},
+ studioBlue:{...studioBase,hair:'wave',hk:'wave',hT:'mid',hL:'wave',hW:'thin',hVol:.13,hLen:.24,hc:'#dacdb4',top:'seaKnit',tc:'#7294ac',bot:'jeans',bc:'#faf9f6',f6:.21,f17:-.38,f22:.53,f23:.52,f100:.38,f57:.38,f25:.05,f89:.62,eye:'#788a74',bcl:'#998374',lst:'1',lip:'#b47469',neck:'hrt',neM:1},
  glamPink:{...fashionBase,hc:'#eadacb',top:'heartDress',tc:'#eea9bd',sc:'#e9a7b8',clip:'bowl',clc:'#efb2c3',ring:'3',nk:'prl',neck:'plong',neL:.25,mole:'1',lip:3,pose:'model',expr:'sassy'},
  glamMint:{...fashionBase,hc:'#cbb599',top:'ribbon',tc:'#9ce0c7',sc:'#eebdcc',clip:'bow2',clc:'#91dfc1',ring:'drop',nk:'rb',nkC:'#84cbb3',lip:0,pose:'stand',expr:'smile'},
  glamNoir:{...fashionBase,hc:'#302021',top:'slip',tc:'#271e2a',sc:'#221923',ring:'2',nk:'dia',nkM:0,neck:'hrt',neM:0,lip:3,shd:3,pose:'hips',expr:'sassy'},
@@ -1794,8 +1794,8 @@ BUILD.tourT=g=>put(g,raglanM);
 const highRib=soft({side:T.DoubleSide},{uDye},`
  float y=vP.y,x=abs(vP.x),lim=mix(.446,.202,smoothstep(5.6,6.31,y));
  if(y<5.15||x>lim)discard;
- vec3 c=uDye*(.954+.046*cos(atan(vP.x,vP.z)*104.));
- c*=mix(.82,1.,smoothstep(.015,.035,min(y-5.15,lim-x)));`+shade('.68'));
+ vec3 c=uDye*(.944+.056*cos(atan(vP.x,vP.z)*104.));
+ float seam=min(min(y-5.15,lim-x),6.214+.93*x*x-y);c*=mix(.83,1.,smoothstep(.014,.026,seam));c+=vec3(.038)*exp(-abs(seam-.034)*190.);`+shade('.68'));
 BUILD.ivoryRib=g=>put(g,highRib);
 const whiteTank={value:new T.Color('#fffefd')};
 MADE.scoop=()=>sheath('scoop',{nd:1,yH:4.968,sw:1.65,strapPad:.019,yT:(a,c,b)=>a<c?5.89+.23*(a/c)**2:a<1.6?mix(6.12,5.77,ss(c,1.6,a)):mix(5.77,5.91,ss(1.6,b,a)),m:jerM(whiteTank,'4.968',1)});
