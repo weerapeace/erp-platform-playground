@@ -11,11 +11,14 @@ import type { FieldDef } from "@/lib/website-schema";
 type Own = { ref: string; name: string };
 let cache: Promise<Own[]> | null = null;
 /** ไม่มีสิทธิ์ดูหน้าทำตัวละคร = เห็นแค่ตัวที่มีให้ (ค่าที่เลือกไว้แล้วไม่หาย) */
-const loadOwn = (lang: (th: string, en: string) => string) => (cache ??= apiFetch("/api/mascot-studio").then(async (r) => {
-  if (!r.ok) throw new Error(String(r.status));
+const loadOwn = (lang: (th: string, en: string) => string) => (cache ??= Promise.all([simple(lang), full()]).then((x) => { if (x.some((o) => !o)) cache = null; return x.flatMap((o) => o ?? []); }));
+/** แบบเต็มตัว (/marketing/puppet) */
+const full = () => apiFetch("/api/puppet?pub=1").then(async (r) => (r.ok ? (((await r.json()) as { data: Own[] }).data ?? []).filter((o) => isMascotRef(o.ref)) : null)).catch(() => null);
+const simple = (lang: (th: string, en: string) => string) => apiFetch("/api/mascot-studio").then(async (r): Promise<Own[] | null> => {
+  if (!r.ok) return null;
   const { data } = (await r.json()) as { data: { name: string; name_en: string | null; doc: unknown; is_active: boolean }[] };
   return data.flatMap((x) => { const ref = x.is_active ? cleanDoc(x.doc)?.pub?.ref : null; return ref ? [{ ref, name: lang(x.name, x.name_en || x.name) }] : []; });
-}).catch(() => { cache = null; return []; }));
+}).catch(() => null);
 
 export function SchemaMascotField({ fd, value, onChange }: { fd: FieldDef; value: string; onChange: (v: string) => void }) {
   const t = useT(), [own, setOwn] = useState<Own[]>([]);

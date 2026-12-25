@@ -8,6 +8,7 @@ import { useLang, useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
+import { MascotModeTabs } from "@/components/mascot-mode-tabs";
 import { SaveButton } from "@/components/save-button";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
@@ -78,6 +79,7 @@ export function MascotStudioApp() {
         </div>
         {canEdit && <button type="button" onClick={() => go("new")} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="add" />{t("ตัวละครใหม่", "New character")}</button>}
       </div>
+      <MascotModeTabs mode="simple" />
       <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as "all" | "trash")} items={[{ key: "all", label: t("ตัวละครของเรา", "Our characters"), count: active.length }, { key: "trash", label: t("ถังขยะ", "Trash"), count: trash.length || null }]} />
       {!ready ? <LoadingState variant="cards" /> : error ? <ErrorState title={t("โหลดตัวละครไม่ได้", "Couldn't load characters")} hint={error} onRetry={() => void reload()} /> : !rows.length ? (
         tab === "trash" ? <EmptyState title={t("ถังขยะว่าง", "Trash is empty")} /> : <EmptyState title={t("ยังไม่มีตัวละครที่บันทึกไว้", "No saved characters yet")} hint={t("เริ่มจากภาพของคุณ หรือหยิบตัวที่มีให้ด้านล่าง", "Start with your own picture, or pick a ready-made one below")} onCreate={canEdit ? () => go("new") : undefined} createLabel={t("ตัวละครใหม่", "New character")} />

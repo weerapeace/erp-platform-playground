@@ -1,6 +1,7 @@
 /**
  * /api/puppet — สตูดิโอขยับรูปวาด · ตาราง erp_puppet_projects (docs/puppet2d.md)
  *   GET  ?trash=1 → รายการ (ไม่ส่ง doc) — tasks.view
+ *   GET  ?pub=1 → ตัวที่ส่งขึ้นเว็บร้านแล้ว [{ name, ref }] (ช่องเลือกตัวละครในหน้าจัดการเว็บ) — tasks.view
  *   POST { id, name, doc, images, thumb } → สร้าง (id = uuid จากหน้าเว็บ) — tasks.edit
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -17,6 +18,10 @@ const bad = (error: string, status = 400) => NextResponse.json({ data: null, err
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tasks.view"); if (denied) return denied;
+  if (request.nextUrl.searchParams.get("pub") === "1") {
+    const { data, error } = await supabaseAdmin().from(PUPPETS).select("name, ref:doc->pub->>ref").is("deleted_at", null).not("doc->pub->>ref", "is", null).order("updated_at", { ascending: false }).limit(300);
+    return error ? bad("โหลดรายการตัวละครไม่สำเร็จ กรุณาลองใหม่", 500) : NextResponse.json({ data: data ?? [], error: null });
+  }
   let q = supabaseAdmin().from(PUPPETS).select(PUPPET_LIST);
   q = request.nextUrl.searchParams.get("trash") === "1" ? q.not("deleted_at", "is", null).order("deleted_at", { ascending: false }) : q.is("deleted_at", null).order("updated_at", { ascending: false });
   const { data, error } = await q.limit(300);

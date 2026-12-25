@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
+import { MascotModeTabs } from "@/components/mascot-mode-tabs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { useToast } from "@/components/toast";
 import { buildDoc } from "@/lib/puppet2d/images";
@@ -51,11 +52,12 @@ function List({ canEdit, onOpen, onNew }: { canEdit: boolean; onOpen: (id: strin
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <header className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1"><h1 className="text-xl font-semibold text-[var(--ui-text)]">{t("ขยับรูปวาด", "Animate a drawing")}</h1><p className="text-[13px] text-[var(--ui-text-3)]">{t("ใส่กระดูกให้รูปวาด แล้วทำให้โบกมือ กะพริบตา ผมพลิ้ว · เก็บที่กลาง เปิดได้ทุกเครื่อง", "Add bones to a drawing to make it wave, blink and sway. Saved centrally, open it on any computer.")}</p></div>
+        <div className="min-w-0 flex-1"><h1 className="text-xl font-semibold text-[var(--ui-text)]">{t("ทำตัวละครขยับได้", "Mascot Studio")}</h1><p className="text-[13px] text-[var(--ui-text-3)]">{t("ใส่กระดูกให้รูปวาด แล้วต่อท่ากระโดด พับขา เต้น พูด ได้เหมือนแอนิเมชัน · เก็บที่กลาง เปิดได้ทุกเครื่อง", "Add bones to a drawing, then chain jumps, kicks, dances and speech. Saved centrally, open it on any computer.")}</p></div>
         <button className={btnLine} onClick={() => setTrash((v) => !v)} aria-pressed={trash}><Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับไปงานทั้งหมด", "Back to characters") : t("ถังขยะ", "Trash")}</button>
         {canEdit && !trash && <><button className={btnLine} onClick={() => inp.current?.click()}><Icon name="folder-open" /> {t("เปิดไฟล์งาน", "Open project file")}</button><button className={btnMain} onClick={() => setAdd(true)}><Icon name="plus" /> {t("ตัวละครใหม่", "New character")}</button></>}
         <input ref={inp} type="file" accept={`${PUPPET_EXT},application/json`} className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; const p = await readPuppetFile(f, crypto.randomUUID()).catch(() => null); if (p) onNew(p); else toast.error(t("ไฟล์นี้ไม่ใช่ไฟล์งานขยับรูปวาด หรือไฟล์เสีย", "Not a valid project file")); }} />
       </header>
+      <MascotModeTabs mode="full" />
       {!trash && canEdit && old.length > 0 && <div className={`${card} flex flex-wrap items-center gap-3 p-3 text-[13px] text-[var(--ui-text)]`}><span className="min-w-0 flex-1">{t(`มี ${old.length} ตัวละครที่เก็บไว้เฉพาะในเบราว์เซอร์นี้`, `${old.length} character(s) are stored only in this browser`)}</span><button className={btnMain} disabled={moving} onClick={() => void moveUp()}><Icon name="upload" /> {moving ? t("กำลังย้าย…", "Moving…") : t("ย้ายขึ้นที่เก็บกลาง", "Move to central storage")}</button></div>}
       {err ? <ErrorState title={err} onRetry={load} /> : !rows ? <LoadingState variant="cards" /> : !rows.length ? (
         <EmptyState icon={<Icon name="man" size={32} />} title={trash ? t("ถังขยะว่าง", "Trash is empty") : t("ยังไม่มีตัวละคร", "No characters yet")} hint={trash ? undefined : t("เริ่มจากไฟล์ PSD ที่แยกชั้น", "Start with a layered PSD")} onCreate={canEdit && !trash ? () => setAdd(true) : undefined} createLabel={t("ตัวละครใหม่", "New character")} />

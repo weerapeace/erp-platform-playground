@@ -1,6 +1,6 @@
 "use client";
 /** ไทม์ไลน์ 1 แถวต่อข้อต่อ — แตะแถบเวลา = ไปเวลานั้น · แตะ/ลากเพชร = เลือก/ย้ายจังหวะ */
-import { useRef, type PointerEvent as RPE } from "react";
+import { useRef, useState, type PointerEvent as RPE } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { FACES, type PuppetDoc } from "@/lib/puppet2d/types";
@@ -14,7 +14,7 @@ export function Timeline({ doc, clock, sel, selBone, canEdit, onSel, onSelBone, 
   doc: PuppetDoc; clock: Clock; sel: KeySel; selBone: string | null; canEdit: boolean;
   onSel: (s: KeySel) => void; onSelBone: (id: string) => void; onAdd: () => void; onDelete: () => void; onMove: (row: string, from: number, to: number) => void;
 }) {
-  const t = useT();
+  const t = useT(), [all, setAll] = useState(false);
   const playing = useClockPlaying(clock);
   const areaRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; row: string | null; from: number; x: number; moved: boolean } | null>(null);
@@ -25,7 +25,7 @@ export function Timeline({ doc, clock, sel, selBone, canEdit, onSel, onSelBone, 
     { id: "@face", label: t("สีหน้า", "Face"), times: doc.faces.map((f) => { const d = FACES.find((x) => x.key === f.face)!; return { t: f.t, hint: t(d.th, d.en) }; }) },
     { id: "@", label: t("เลื่อนทั้งตัว", "Whole figure"), times: [...new Set([...(doc.tracks["@x"] ?? []), ...(doc.tracks["@y"] ?? [])].map((x) => x.t))].map((x) => ({ t: x })) },
     ...doc.bones.map((b) => ({ id: b.id, label: t(b.name, b.name_en || b.name), times: (doc.tracks[b.id] ?? []).map((x) => ({ t: x.t, hint: `${Math.round(x.v)}°` })) })),
-  ];
+  ].filter((r) => all || r.times.length || selBone === r.id || r.id.startsWith("@"));
 
   const down = (e: RPE, row: string | null, from: number) => {
     if (e.button !== 0) return;
@@ -52,6 +52,7 @@ export function Timeline({ doc, clock, sel, selBone, canEdit, onSel, onSelBone, 
         <button type="button" className={btnLine} onClick={() => (playing ? clock.stop() : clock.play())} aria-pressed={playing}><Icon name={playing ? "player-pause" : "player-play"} /> {playing ? t("หยุด", "Pause") : t("เล่น", "Play")}</button>
         <TimeText clock={clock} dur={doc.dur} />
         <span className="flex-1" />
+        <button type="button" className={btnLine} aria-pressed={all} onClick={() => setAll((v) => !v)}>{all ? t("เฉพาะที่ขยับ", "Moving only") : t("ทุกข้อ", "All joints")}</button>
         <button type="button" className={btnLine} disabled={!canEdit} onClick={onAdd} title={t("จำท่าของข้อต่อที่เลือก ณ เวลานี้ (ไม่เลือก = ทุกข้อที่มีจังหวะแล้ว)", "Store the selected joint's pose here (none selected = every joint that has keys)")}><Icon name="plus" /> {t("จังหวะ", "Key")}</button>
         <button type="button" className={btnLine} disabled={!canEdit || !sel} onClick={onDelete} aria-label={t("ลบจังหวะที่เลือก", "Delete key")}><Icon name="trash" /> <span className="hidden sm:inline">{t("ลบจังหวะที่เลือก", "Delete key")}</span></button>
       </div>

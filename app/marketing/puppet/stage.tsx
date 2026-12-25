@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from "react";
 import { useT } from "@/components/i18n";
 import { WorkStage, useWorkStage } from "@/components/work-stage";
-import { poseAt } from "@/lib/puppet2d/anim";
+import { headTop, poseAt, sayAt } from "@/lib/puppet2d/anim";
 import { PuppetGL } from "@/lib/puppet2d/gl";
 import type { Srcs } from "@/lib/puppet2d/images";
 import { REST, apply, worldMats } from "@/lib/puppet2d/rig";
@@ -15,13 +15,14 @@ import { useClockTime, type Clock } from "./clock";
 
 export type Mode = "move" | "rig" | "cut";
 /** ที่ว่างรอบแผ่นงาน (ยกแขนแล้วไม่ตกขอบ) */
-const PAD = { x: 0.32, top: 0.1, bottom: 0.03 };
+const PAD = { x: 0.32, top: 0.16, bottom: 0.03 };
 
 export function Stage({ doc, srcs, clock, mode, showBones, selBone, hover, poly, canEdit, onSelBone, onDragStart, onDragBone, onDragRoot, onDragJoint, onDragEnd, onPoly }: {
   doc: PuppetDoc; srcs: Srcs; clock: Clock; mode: Mode; showBones: boolean; selBone: string | null; hover: string[]; poly: Pt[]; canEdit: boolean;
   onSelBone: (id: string | null) => void;
   onDragStart: () => void; onDragBone: (id: string, to: Pt) => void; onDragRoot: (dx: number, dy: number) => void; onDragJoint: (from: Pt, to: Pt) => void; onDragEnd: () => void;
-  onPoly: (p: Pt[], done: boolean) => void;
+  /** small = วาดเล็กเกินจนใช้ไม่ได้ (แตะเฉย ๆ ไม่นับ) */
+  onPoly: (p: Pt[], done: boolean, small?: boolean) => void;
 }) {
   const t = useT();
   const time = useClockTime(clock);
@@ -65,7 +66,7 @@ export function Stage({ doc, srcs, clock, mode, showBones, selBone, hover, poly,
   const move = (e: RPE) => {
     const d = drag.current; if (!d || d.id !== e.pointerId) return;
     const p = at(e);
-    if (d.kind === "lasso") { const l = d.pts![d.pts!.length - 1]; if (Math.hypot(p.x - l.x, p.y - l.y) * k > 3) { d.pts = [...d.pts!, p]; onPoly(d.pts, false); } return; }
+    if (d.kind === "lasso") { const l = d.pts![d.pts!.length - 1]; if (Math.hypot(p.x - l.x, p.y - l.y) * k > 1.5) { d.pts = [...d.pts!, p]; onPoly(d.pts, false); } return; }
     if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) * k < 3) return;
     d.moved = true;
     if (d.kind === "bone") onDragBone(d.bone!, p);
@@ -75,14 +76,14 @@ export function Stage({ doc, srcs, clock, mode, showBones, selBone, hover, poly,
   const end = (e: RPE) => {
     const d = drag.current; if (!d || d.id !== e.pointerId) return;
     drag.current = null; setFrozen(null);
-    if (d.kind === "lasso") onPoly(d.pts!.length > 5 ? d.pts! : [], true); else onDragEnd();
+    if (d.kind === "lasso") onPoly(d.pts!.length > 5 ? d.pts! : [], true, d.pts!.length > 1 && d.pts!.length <= 5); else onDragEnd();
   };
 
   const mats = worldMats(doc.bones, pose), S = (p: Pt) => ({ x: (p.x + ox) * k, y: (p.y + oy) * k });
   const root = doc.bones.find((b) => !b.parent);
   const joints: { p: Pt; bone: string }[] = [];
   if (mode === "rig") for (const b of doc.bones) for (const p of [{ x: b.x, y: b.y }, { x: b.tx, y: b.ty }]) if (!joints.some((j) => Math.hypot(j.p.x - p.x, j.p.y - p.y) <= 1)) joints.push({ p, bone: b.id });
-  const dotCls = canEdit ? "cursor-grab" : "";
+  const dotCls = canEdit ? "cursor-grab" : "", say = rest ? null : sayAt(doc.says, time, doc.dur), top = say ? S(headTop(doc, time)) : null;
 
   return (
     <WorkStage ws={ws} className="h-full" viewportClassName="bg-[var(--ui-page)]" viewportProps={{ onPointerDown: () => { if (mode !== "cut") onSelBone(null); } }}>
@@ -99,6 +100,7 @@ export function Stage({ doc, srcs, clock, mode, showBones, selBone, hover, poly,
           })}
           {poly.length > 1 && <polygon points={poly.map((p) => { const s = S(p); return `${s.x},${s.y}`; }).join(" ")} fill="rgba(37,99,235,.14)" stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" strokeLinejoin="round" />}
         </svg>
+        {say && top && <div className="pointer-events-none absolute z-10 w-max max-w-[240px] -translate-x-1/2 -translate-y-full rounded-2xl border border-slate-200 bg-white px-3 py-1.5 text-center text-[14px] font-semibold text-slate-800 shadow" style={{ left: Math.max(90, Math.min(W * k - 90, top.x)), top: Math.max(44, top.y - 6) }}>{t(say.th || say.en, say.en || say.th)}</div>}
         {mode === "move" && showBones && root && (() => { const p = S(apply(mats.get(root.id)!, root.x, root.y)); return (
           <button type="button" className={`absolute grid h-9 w-9 -translate-x-1/2 -translate-y-1/2 place-items-center ${dotCls}`} style={{ left: p.x, top: p.y, touchAction: "none" }} title={t("ลาก = เลื่อนทั้งตัว", "Drag to move the whole figure")} aria-label={t("เลื่อนทั้งตัว", "Move the whole figure")}
             onPointerDown={(e) => { begin(e, { kind: "root", at: at(e) }); onSelBone("@"); }}><span className="h-4 w-4 rounded-sm border-2 border-white bg-blue-600 shadow" /></button>); })()}

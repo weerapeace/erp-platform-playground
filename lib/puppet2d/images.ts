@@ -8,10 +8,10 @@ import { loadAgPsd } from "@/components/psd-splitter/read";
 import { splitEyes } from "./anim";
 import { flatPieces, isNormalBlend, type Piece, type PieceSet, type RawLayer } from "./psd-pieces";
 import { defaultBones, guessBind } from "./rig";
-import type { Pt, PuppetDoc, PuppetLayer } from "./types";
+import type { Pt, PuppetDoc, PuppetLayer, Srcs } from "./types";
 
 export const DOC_LONG = 2048;   // ด้านยาวของแผ่นงานหลังย่อ (พอสำหรับวิดีโอ 1920)
-export type Srcs = Map<string, HTMLCanvasElement>;
+export type { Srcs };
 let seq = 0;
 export const newId = (p = "l") => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
 
@@ -168,7 +168,7 @@ function isGlaze(c: HTMLCanvasElement) {
   return soft > solid;
 }
 /** เติมรูที่เจาะด้วยสีรอบ ๆ ไล่เข้าหากัน (ผิวใต้ตา/ปาก) · รอบรูโปร่งใส = ปล่อยโปร่งใส (เช่น ชั้นตาดำล้วน) */
-function fillHole(rest: HTMLCanvasElement, pts: Pt[]) {
+export function fillHole(rest: HTMLCanvasElement, pts: Pt[]) {
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y), m = 6, x0 = Math.min(...xs) - m, y0 = Math.min(...ys) - m, w = Math.max(...xs) + m - x0, h = Math.max(...ys) + m - y0;
   const k = Math.min(1, 80 / Math.max(w, h)), W = Math.max(3, Math.round(w * k)), H = Math.max(3, Math.round(h * k)), s = blank(W, H), x = ctxOf(s);
   const line = (c: CanvasRenderingContext2D, ox: number, oy: number, q: number) => { c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo((p.x - ox) * q, (p.y - oy) * q) : c.moveTo((p.x - ox) * q, (p.y - oy) * q))); c.closePath(); };

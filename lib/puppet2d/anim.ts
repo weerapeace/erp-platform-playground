@@ -1,10 +1,10 @@
 /**
- * สตูดิโอขยับรูปวาด — จังหวะ · ท่าสำเร็จรูป · สีหน้า · ผมพลิ้ว (pure)
+ * สตูดิโอขยับรูปวาด — จังหวะ · สีหน้า · ปากพูด · ผมพลิ้ว (pure)
  *   ทุกอย่างเป็นฟังก์ชันของเวลา t ล้วน ๆ → เล่น เลื่อนเวลา และส่งออกได้ภาพเดียวกัน · วนต่อเนื่องไม่กระตุก
  *   หลัก "ผมตามหัวช้ากว่านิดหน่อย" ยกมาจากตัวมาสคอตหน้าเว็บ (docs/website-mascot.md)
  */
 import { matDeg, wrapDeg, worldMats, type Pose } from "./rig";
-import type { Bone, FaceKey, FaceMark, Key, PuppetDoc, Tracks } from "./types";
+import { VOICE_HZ, type Bone, type FaceKey, type FaceMark, type Key, type PuppetDoc, type Say } from "./types";
 
 export const mod = (t: number, d: number) => ((t % d) + d) % d;
 const EPS = 0.02;   // จังหวะที่ห่างกันน้อยกว่านี้ = จังหวะเดียวกัน
@@ -50,7 +50,9 @@ export function scaleDur(doc: PuppetDoc, dur: number): PuppetDoc {
   const k = dur / doc.dur;
   return { ...doc, dur,
     tracks: Object.fromEntries(Object.entries(doc.tracks).map(([id, ks]) => [id, ks.map((x) => ({ ...x, t: round2(x.t * k) }))])),
-    faces: doc.faces.map((m) => ({ ...m, t: round2(m.t * k) })) };
+    faces: doc.faces.map((m) => ({ ...m, t: round2(m.t * k) })),
+    ...(doc.seq ? { seq: doc.seq.map((s) => ({ ...s, t: round2(s.t * k) })) } : {}),
+    ...(doc.says ? { says: doc.says.map((s) => ({ ...s, t: round2(s.t * k), dur: round2(s.dur * k) })) } : {}) };
 }
 
 /** ท่าจากจังหวะที่ตั้งไว้ (ยังไม่รวมผม/กระโปรง) */
@@ -84,63 +86,60 @@ export function blinkAt(t: number, dur: number): number {
   return q < 0 ? 0 : q < 0.07 ? q / 0.07 : q < 0.11 ? 1 : q < 0.22 ? 1 - (q - 0.11) / 0.11 : 0;
 }
 
-export type FaceShape = { /** ตาเปิด 1..0 */ open: number; /** โค้งแบบตายิ้ม 0..1 */ arc: number; mx: number; my: number };
+/** คำพูดที่กำลังพูด ณ เวลา t */
+export const sayAt = (says: readonly Say[] | undefined, t: number, dur: number): Say | null => { const x = mod(t, dur); return says?.find((s) => x >= s.t && x < s.t + s.dur) ?? null; };
+/** จุดเหนือหัว ณ เวลา t (วางกล่องคำพูด) */
+export function headTop(doc: Pick<PuppetDoc, "tracks" | "bones" | "dur" | "autoSway" | "w">, t: number): { x: number; y: number } {
+  const h = doc.bones.find((b) => b.id === "head"); if (!h) return { x: doc.w / 2, y: 0 };
+  const m = worldMats(doc.bones, poseAt(doc, t)).get("head")!, x = h.tx + (h.tx - h.x) * 0.06, y = h.ty + (h.ty - h.y) * 0.06;
+  return { x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] };
+}
+/** ปากอ้าแค่ไหน 0..1: มีไฟล์เสียง = ตามความดัง · ไม่มี = ขยับเป็นพยางค์ตลอดคำพูด */
+export function talkAt(doc: Pick<PuppetDoc, "says" | "voice" | "dur">, t: number): number {
+  const x = mod(t, doc.dur), v = doc.voice;
+  if (v && x >= v.at && x < v.at + v.dur) {
+    const p = (x - v.at) * VOICE_HZ, i = Math.floor(p), a = v.level[i] ?? 0, b = v.level[i + 1] ?? 0;
+    return a + (b - a) * (p - i);
+  }
+  const s = sayAt(doc.says, x, doc.dur); if (!s) return 0;
+  const u = x - s.t, edge = Math.min(1, u / 0.08, (s.dur - u) / 0.12);
+  return Math.max(0, edge) * Math.abs(Math.sin(u * 13)) * (0.65 + 0.35 * Math.sin(u * 5.1 + 1));
+}
+
+/** tilt = หัวตากดลง (ตาโกรธ) · bend = มุมปากขึ้น + / ลง - · by/bt = คิ้วเลื่อน/เอียง (เท่าของความสูงตา) */
+export type FaceShape = { /** ตาเปิด 1..0 */ open: number; /** โค้งแบบตายิ้ม 0..1 */ arc: number; mx: number; my: number; tilt: number; bend: number; by: number; bt: number };
+const CALM = { tilt: 0, bend: 0, by: 0, bt: 0 };
 const SHAPE: Record<FaceKey, FaceShape> = {
-  normal: { open: 1, arc: 0, mx: 1, my: 1 }, smile: { open: 0.3, arc: 0.55, mx: 1.18, my: 0.95 },
-  closed: { open: 0.07, arc: 0, mx: 1, my: 1 }, open: { open: 1, arc: 0, mx: 1.1, my: 2.2 },
+  normal: { ...CALM, open: 1, arc: 0, mx: 1, my: 1 }, smile: { ...CALM, open: 0.3, arc: 0.55, mx: 1.18, my: 0.95, bend: 0.25, by: -0.12 },
+  closed: { ...CALM, open: 0.07, arc: 0, mx: 1, my: 1 }, open: { ...CALM, open: 1, arc: 0, mx: 1.1, my: 2.2 },
+  angry: { open: 0.8, arc: 0, mx: 0.95, my: 1, tilt: 0.3, bend: -0.8, by: 0.16, bt: 0.4 }, surprise: { open: 1.12, arc: 0, mx: 0.75, my: 2.4, tilt: 0, bend: 0, by: -0.35, bt: -0.08 },
 };
+type Own = { eye: boolean; mouth: boolean; brow?: boolean };
 /** รูปหน้า ณ เวลา t · own = มีชั้นวาดเฉพาะของสีหน้านี้แล้ว (ไม่ต้องบีบ/ยืด) */
-export function faceShape(doc: Pick<PuppetDoc, "faces" | "dur" | "autoBlink">, t: number, own: { eye: boolean; mouth: boolean }): FaceShape & { face: FaceKey } {
+export function faceShape(doc: Pick<PuppetDoc, "faces" | "dur" | "autoBlink">, t: number, own: Own): FaceShape & { face: FaceKey } {
   const face = faceAt(doc.faces, t, doc.dur), s = { ...SHAPE[face] };
-  if (own.eye) { s.open = 1; s.arc = 0; }
-  if (own.mouth) { s.mx = 1; s.my = 1; }
-  if (doc.autoBlink && (face === "normal" || face === "open")) s.open = Math.max(0.07, s.open * (1 - blinkAt(t, doc.dur)));
+  if (own.eye) { s.open = 1; s.arc = 0; s.tilt = 0; }
+  if (own.mouth) { s.mx = 1; s.my = 1; s.bend = 0; }
+  if (own.brow) { s.by = 0; s.bt = 0; }
+  if (doc.autoBlink && face !== "smile" && face !== "closed") s.open = Math.max(0.07, s.open * (1 - blinkAt(t, doc.dur)));
   return { ...s, face };
 }
 /** ชั้นไหนโชว์ในสีหน้านี้ · มีชั้นเฉพาะสีหน้า (ตา/ปาก) = ชั้นปกติของส่วนนั้นหลบให้ */
-export function layerShown(l: { hidden?: boolean; role: string; face?: FaceKey | null }, face: FaceKey, own: { eye: boolean; mouth: boolean }): boolean {
+export function layerShown(l: { hidden?: boolean; role: string; face?: FaceKey | null }, face: FaceKey, own: Own): boolean {
   if (l.hidden) return false;
   if (l.face) return l.face === face;
-  return !((l.role === "eye" && own.eye) || (l.role === "mouth" && own.mouth));
+  return !((l.role === "eye" && own.eye) || (l.role === "mouth" && own.mouth) || (l.role === "brow" && !!own.brow));
 }
 export const ownFace = (layers: readonly { hidden?: boolean; role: string; face?: FaceKey | null }[], face: FaceKey) => ({
-  eye: layers.some((l) => !l.hidden && l.role === "eye" && l.face === face), mouth: layers.some((l) => !l.hidden && l.role === "mouth" && l.face === face),
+  eye: layers.some((l) => !l.hidden && l.role === "eye" && l.face === face), mouth: layers.some((l) => !l.hidden && l.role === "mouth" && l.face === face), brow: layers.some((l) => !l.hidden && l.role === "brow" && l.face === face),
 });
-
-export type PresetKey = "wave" | "breathe" | "nod" | "still";
-export const PRESETS: { key: PresetKey; th: string; en: string; icon: string; dur: number }[] = [
-  { key: "wave", th: "โบกมือ", en: "Wave", icon: "hand-stop", dur: 2 },
-  { key: "breathe", th: "ยืนหายใจ", en: "Breathe", icon: "man", dur: 3 },
-  { key: "nod", th: "พยักหน้า", en: "Nod", icon: "mood-smile", dur: 2 },
-];
-const ks = (...p: [number, number][]): Key[] => p.map(([t, v]) => ({ t, v }));
-/** ท่าสำเร็จรูป: คิดมุมจากกระดูกจริง (แขนชี้ลงแค่ไหน/ข้างไหนก็ยกขึ้นถูกทาง) */
-export function presetTracks(key: PresetKey, bones: readonly Bone[]): { tracks: Tracks; dur: number } {
-  const b = (id: string) => bones.find((x) => x.id === id);
-  const deg = (x: Bone) => Math.atan2(x.ty - x.y, x.tx - x.x) * (180 / Math.PI);
-  const raw: Tracks = {};
-  const body: Tracks = { body: ks([0, -0.8], [1, 0.8]), head: ks([0, 0.8], [1, -0.8]) };
-  if (key === "wave") {
-    const arm = b("arm"), fore = b("fore");
-    const side = arm ? (arm.tx < arm.x ? -1 : 1) : -1;   // แขนอยู่ฝั่งซ้ายของภาพ = -1
-    if (arm && fore) {
-      // เป้า: ต้นแขนกางออกเฉียงลงเล็กน้อย · ปลายแขนชี้ขึ้น
-      const upA = wrapDeg((side < 0 ? 150 : 30) - deg(arm));
-      const upF = wrapDeg((side < 0 ? -105 : -75) - deg(fore) - upA);
-      raw.arm = ks([0, 0], [0.4, upA], [1.6, upA]);
-      raw.fore = ks([0, 0], [0.4, upF], [0.7, upF + 16 * side], [1, upF - 12 * side], [1.3, upF + 16 * side], [1.6, upF]);
-      raw.hand = ks([0, 0], [0.45, -8 * side], [0.75, 12 * side], [1.05, -12 * side], [1.35, 12 * side], [1.65, 0]);
-    }
-    raw.head = ks([0, 0], [0.5, 3 * side], [1.5, 3 * side]);
-    raw.body = ks([0, 0], [0.5, 1 * side], [1.5, 1 * side]);
-  } else if (key === "breathe") {
-    Object.assign(raw, { body: body.body.map((k) => ({ ...k, t: k.t * 1.5 })), head: body.head.map((k) => ({ ...k, t: k.t * 1.5 })), arm: ks([0, 0], [1.5, 1.5]), "@y": ks([0, 0], [1.5, -3]) });
-  } else if (key === "nod") {
-    raw.head = ks([0, 0], [0.3, 7], [0.6, -2], [0.9, 6], [1.3, 0]);
-    raw["@y"] = ks([0, 0], [0.3, 4], [0.6, 0], [0.9, 4], [1.3, 0]);
-  }
-  const tracks = Object.fromEntries(Object.entries(raw).filter(([k]) => k.startsWith("@") || b(k)));
-  return { tracks, dur: PRESETS.find((p) => p.key === key)?.dur ?? 2 };
+/** ทุกอย่างของหน้า ณ เวลา t: ปากแยกจากตา (พูดอยู่ + มีภาพปากอ้าที่วาดไว้ = สลับไปมา · ไม่มี = ยืดปากเดิม) */
+export function faceNow(doc: Pick<PuppetDoc, "layers" | "faces" | "dur" | "autoBlink" | "says" | "voice">, t: number) {
+  const face = faceAt(doc.faces, t, doc.dur), talk = talkAt(doc, t), drawn = ownFace(doc.layers, "open").mouth;
+  const mouthFace: FaceKey = talk > 0.4 && drawn ? "open" : face;
+  const own = { ...ownFace(doc.layers, face), mouth: ownFace(doc.layers, mouthFace).mouth }, shape = faceShape(doc, t, own);
+  if (talk && !own.mouth) { shape.my = Math.max(shape.my * 0.8, 0.8) + talk * 1.7; shape.bend *= 1 - talk; }
+  return { ...shape, mouthFace, own, shown: (l: { hidden?: boolean; role: string; face?: FaceKey | null }) => layerShown(l, l.role === "mouth" ? mouthFace : face, own) };
 }
 
 /** แยกตาซ้าย/ขวา: คอลัมน์ที่มีพิกเซลตา → ช่องว่างกว้างสุดช่วงกลาง */
