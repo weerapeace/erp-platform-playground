@@ -106,6 +106,8 @@ add("ลบท่ามือแล้ว=Hand shape deleted|เอาท่า�
 add("แฟชั่นผู้ใหญ่=Fashion figure|เดรสคอหัวใจ=Sweetheart dress|เดรสแขนพอง=Puff-sleeve dress");
   add("กำลังเตรียม…=Preparing…|กำลังเตรียมตัวละคร…=Preparing your character…");
 add("คอร์เซ็ตกุหลาบ=Rose corset|สายเดี่ยวซาติน=Satin camisole|เกาะอกมุก=Pearl bandeau|ครอปแขนพอง=Puff-sleeve crop|ครอปลูกไม้=Lace crop|คาร์ดิแกนคอใจ=Sweetheart cardigan");
+add("ดูโมเดล Blender=View the Blender model|ดูโมเดล=View model|สปอร์ตชิค=Sporty chic|วานิลลา=Vanilla|ลินินขาว=White linen|บลอนด์ไอซ์=Ice blonde|แร็กแลน=Raglan tee|ครอปคอคล้อง=Halter crop|เชิ้ตลินิน=Linen shirt|คาร์ดิแกนฟ้า=Blue cardigan|ครึ่งตัว=Half body|ด้านหลัง=Back|กลับไปแต่งตัว=Back to dressing up|กำลังเปิดโมเดล…=Opening the model…|เปิดโมเดลไม่ได้ กรุณาลองใหม่=Couldn't open the model. Please try again.");
+add("เอี๊ยมคริสต์มาส=Christmas pinafore|เสื้อระบายคอตั้ง=High-neck frill blouse|โบว์คริสต์มาส=Christmas bow|เคปคริสต์มาส=Christmas capelet|บูตยาวขอบขน=Fur-trim tall boots|สีกำมะหยี่=Velvet colour|สีเสื้อระบาย=Blouse colour|สีลายปัก=Embroidery colour|ถุงน่อง=Tights|สีถุงน่อง=Tights colour|เนื้อเรียบ=Plain|บางใส=Sheer|ถักร่อง=Ribbed|คริสต์มาส=Christmas|เลือกทีละชิ้น=Piece by piece|เอี๊ยมกับเสื้อระบาย=Pinafore + blouse|เสื้อระบายอย่างเดียว=Blouse only|เคป=Capelet|โบว์คอ=Neck bow|บูตขอบขน=Fur-trim boots|เปลี่ยนสีชุดคริสต์มาส=Change Christmas colours|เนื้อ=Nude");
   const keys = Object.keys(D).sort((a, b) => b.length - a.length), TH = /[\u0E00-\u0E7F]/;
   const tr = (s) => { const k = s.trim(); if (D[k]) return s.replace(k, () => D[k]); for (const x of keys) if (s.includes(x)) s = s.split(x).join(D[x]); return s; };
   window.trDoll = tr;
