@@ -3,7 +3,7 @@
   const en = new URLSearchParams(location.search).get("lang") === "en";
   addEventListener("error", (e) => {
     const l = document.getElementById("load");
-    if (l && (e.message || e.target?.tagName === "SCRIPT")) l.textContent = en ? "Couldn't open the 3D character. Switch to 2D, then back to 3D to try again." : "เปิดตัวละคร 3D ไม่ได้ ลองสลับไป 2D แล้วกลับมา 3D อีกครั้ง";
+    if (l && (e.message || (e.target?.tagName === "SCRIPT" && !/\/b\/|\/part-/.test(e.target.src)))) l.textContent = en ? "Couldn't open the 3D character. Switch to 2D, then back to 3D to try again." : "เปิดตัวละคร 3D ไม่ได้ ลองสลับไป 2D แล้วกลับมา 3D อีกครั้ง";
   }, true);
   if (!en) return;
   document.documentElement.lang = "en";
@@ -108,6 +108,11 @@ add("แฟชั่นผู้ใหญ่=Fashion figure|เดรสคอ�
 add("คอร์เซ็ตกุหลาบ=Rose corset|สายเดี่ยวซาติน=Satin camisole|เกาะอกมุก=Pearl bandeau|ครอปแขนพอง=Puff-sleeve crop|ครอปลูกไม้=Lace crop|คาร์ดิแกนคอใจ=Sweetheart cardigan");
 add("ดูโมเดล Blender=View the Blender model|ดูโมเดล=View model|สปอร์ตชิค=Sporty chic|วานิลลา=Vanilla|ลินินขาว=White linen|บลอนด์ไอซ์=Ice blonde|แร็กแลน=Raglan tee|ครอปคอคล้อง=Halter crop|เชิ้ตลินิน=Linen shirt|คาร์ดิแกนฟ้า=Blue cardigan|ครึ่งตัว=Half body|ด้านหลัง=Back|กลับไปแต่งตัว=Back to dressing up|กำลังเปิดโมเดล…=Opening the model…|เปิดโมเดลไม่ได้ กรุณาลองใหม่=Couldn't open the model. Please try again.");
 add("เอี๊ยมคริสต์มาส=Christmas pinafore|เสื้อระบายคอตั้ง=High-neck frill blouse|โบว์คริสต์มาส=Christmas bow|เคปคริสต์มาส=Christmas capelet|บูตยาวขอบขน=Fur-trim tall boots|สีกำมะหยี่=Velvet colour|สีเสื้อระบาย=Blouse colour|สีลายปัก=Embroidery colour|ถุงน่อง=Tights|สีถุงน่อง=Tights colour|เนื้อเรียบ=Plain|บางใส=Sheer|ถักร่อง=Ribbed|คริสต์มาส=Christmas|เลือกทีละชิ้น=Piece by piece|เอี๊ยมกับเสื้อระบาย=Pinafore + blouse|เสื้อระบายอย่างเดียว=Blouse only|เคป=Capelet|โบว์คอ=Neck bow|บูตขอบขน=Fur-trim boots|เปลี่ยนสีชุดคริสต์มาส=Change Christmas colours|เนื้อ=Nude");
+  add("เจ้าชายละมุน=Gentle prince|เจ้าชายคมสง่า=Elegant prince|อัศวินเท่=Cool knight|หนุ่มเอเชียหล่อสะอาด=Clean-cut Asian guy|เจ้าชายผมลอนสดใส=Sunny wavy prince|สุภาพบุรุษมีเครา=Bearded gentleman|โครงหน้าผู้ชาย=Men's face form|แบบเจ้าชาย=Prince|กรามคม=Sharp jaw|คางชัด=Defined chin|โหนกแก้มคม=Sharp cheekbones|แนวคิ้วเข้ม=Strong brow|สันจมูกคม=Sharp nose bridge|หน้าช่วงล่างยาว=Longer lower face|ปากมีมิติ=Fuller lip form|เจ้าชายเสยข้าง=Prince side sweep|ลอนเจ้าชาย=Prince waves|คอมม่าเกาหลี=Korean comma hair|อัศวินผมยาว=Long knight hair|ปัดข้างหนานุ่ม=Thick side sweep");
+  add("ซาติน=Satin|หนัง=Leather|กำมะหยี่=Velvet|ทวีต=Tweed|เลื่อม=Sequins|ผ้านวม=Quilted|ก้างปลา=Herringbone|ฮาวด์ทูธ=Dogtooth|ลูกไม้มีซับใน=Lined lace|ความเงาของผ้า=Fabric shine|ขนาดลายผ้า=Pattern size");
+  add("ลุคแพง=Luxury looks|ได้ทั้งชุด ผ้า รองเท้า และเครื่องประดับ=Outfit, fabric, shoes and accessories in one press|ซาตินแชมเปญ=Champagne satin|สูทกำมะหยี่ไวน์=Wine velvet suit|ทวีตกับไข่มุก=Tweed and pearls|ราตรีเลื่อมทอง=Gold sequin gown|ฮาวด์ทูธกับหนัง=Dogtooth and leather|ราตรีลูกไม้=Lace gown");
+  add("เนื้อผ้า=Fabric|ตามชุด=As designed|รอยยับ=Wrinkles");
+  add("รายละเอียดผิว=Skin detail");
   const keys = Object.keys(D).sort((a, b) => b.length - a.length), TH = /[\u0E00-\u0E7F]/;
   const tr = (s) => { const k = s.trim(); if (D[k]) return s.replace(k, () => D[k]); for (const x of keys) if (s.includes(x)) s = s.split(x).join(D[x]); return s; };
   window.trDoll = tr;

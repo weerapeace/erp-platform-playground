@@ -24,7 +24,7 @@ const KIND: Record<A3dRow["kind"], [string, string]> = {
 };
 const mb = (n: number) => (n / 1048576).toLocaleString("th-TH", { maximumFractionDigits: n < 10_485_760 ? 1 : 0 });
 
-export function Doll3dFrame({ photo: hooks }: { photo?: Doll3dPhotoHooks }) {
+export function Doll3dFrame({ photo: hooks, active = true }: { photo?: Doll3dPhotoHooks; /** false = ซ่อนอยู่ (กลับไปดู 2D) แต่ยังเก็บตัวที่เปิดไว้ */ active?: boolean }) {
   const t = useT(), toast = useToast();
   const { lang } = useLang();
   const frame = useRef<HTMLIFrameElement>(null), sync = useRef<DollSync | null>(null), page = useRef<DollPage | null>(null), life = useRef(0);
@@ -64,6 +64,8 @@ export function Doll3dFrame({ photo: hooks }: { photo?: Doll3dPhotoHooks }) {
   }, []);
   useEffect(() => { if (st?.mode !== "ok" || !st.photo?.follow) return; const id = setTimeout(() => follow(), 5000); return () => clearTimeout(id); }, [st?.mode, st?.at, st?.photo, follow]);
 
+  // กลับไปดู 2D: กรอบยังอยู่ แต่ให้รูปโปรไฟล์ตามทันทีเหมือนตอนปิด
+  useEffect(() => { if (!active) follow(true); }, [active, follow]);
   // ปิดหน้า 3D: ถ่ายรูปและส่งที่ค้าง ก่อนกรอบหายไป (layout effect = ยังอยู่ในหน้า)
   useLayoutEffect(() => () => { follow(true); life.current = -1; sync.current?.stop(); sync.current = null; }, [follow]);
 

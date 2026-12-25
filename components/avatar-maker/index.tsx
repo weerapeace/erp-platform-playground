@@ -149,6 +149,8 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
 }) {
   const t = useT();
   const [is3D, setIs3D] = useState(start3D);
+  // เคยเปิด 3D แล้ว = เก็บกรอบไว้ (ซ่อน) จนกว่าจะปิดหน้านี้ · สลับกลับมาไม่ต้องโหลดใหม่
+  const [kept3D, setKept3D] = useState(start3D);
   const [cat, setCat] = useState<Cat>("hair");
   const hist = useRef<AvatarConfig[]>([]);
   const c = value;
@@ -206,22 +208,21 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   const viewToggle = (
     <div className="flex justify-center gap-1" role="group" aria-label={t("แบบตัวละคร", "Character type")}>
       {[false, true].map((v) => (
-        <button key={String(v)} type="button" aria-pressed={is3D === v} onClick={() => { setIs3D(v); onView3D?.(v); }}
+        <button key={String(v)} type="button" aria-pressed={is3D === v} onClick={() => { setIs3D(v); if (v) setKept3D(true); onView3D?.(v); }}
           className={`h-8 rounded-full px-4 text-xs ${is3D === v ? "bg-blue-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{v ? "3D" : "2D"}</button>
       ))}
     </div>
   );
 
-  // ตัวละคร 3D = ตัวแต่งทั้งชุดใน public/doll3d (docs/avatar-3d.md) · อยู่ในกรอบแยก โหลดเฉพาะตอนกด 3D · เก็บกับบัญชีเอง (doll3d-frame) · แยกจากจิบิ 2D
-  if (is3D) return (
-    <div className="space-y-2">
-      {viewToggle}
-      <Doll3dFrame photo={photo3D} />
-    </div>
-  );
-
-  return (
-    <div className="grid gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">
+  // ตัวละคร 3D = ตัวแต่งทั้งชุดใน public/doll3d (docs/avatar-3d.md) · อยู่ในกรอบแยก โหลดเฉพาะตอนกด 3D ครั้งแรก · เก็บกับบัญชีเอง (doll3d-frame) · แยกจากจิบิ 2D
+  return (<>
+    {kept3D && (
+      <div className="space-y-2" hidden={!is3D}>
+        {is3D && viewToggle}
+        <Doll3dFrame photo={photo3D} active={is3D} />
+      </div>
+    )}
+    {!is3D && <div className="grid gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">
       <div className="flex flex-col items-center gap-2">
         {viewToggle}
         <div className="flex w-full max-w-[200px] justify-center rounded-3xl p-2 sm:sticky sm:top-2" style={avatarStageStyle(c.bg)}>
@@ -279,6 +280,6 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
             onPick={(v) => set(AVATAR_ZONE_KEYS[zcat].c3, v)} orig={zOrig("c3")} />
         )}
       </div>
-    </div>
-  );
+    </div>}
+  </>);
 }

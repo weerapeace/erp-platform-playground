@@ -13,6 +13,7 @@
     "where-used": "node --no-warnings scripts/where-used.mjs",
     "perf-check": "node --no-warnings scripts/perf-check.mjs",
     "parts:scan": "node scripts/shared-parts-scan.mjs",
+    "doll3d:bake": "node scripts/doll3d-bake.mjs",
     "test": "vitest",
     "test:run": "vitest run",
     "mcp:contract": "cross-env UPDATE_MCP_CONTRACT=1 vitest run lib/__tests__/mcp-tool-contract.test.ts",
