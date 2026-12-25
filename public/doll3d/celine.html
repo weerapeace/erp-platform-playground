@@ -1,0 +1,19 @@
+<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Céline · Studio</title>
+<style>*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 48% 42%,#f1f3f1,#bbcad1);font:15px system-ui;color:#273641}canvas{display:block;touch-action:none;cursor:grab}header,nav{position:fixed;display:flex;align-items:center;gap:6px}header{top:20px;left:4%;right:4%;justify-content:space-between}b{font:26px Georgia;letter-spacing:4px}nav{bottom:16px;left:50%;transform:translateX(-50%);background:#ffffffbf;padding:5px;border-radius:30px;box-shadow:0 4px 24px #17364c15}button,a{border:0;border-radius:22px;padding:9px 15px;white-space:nowrap;font:inherit;color:inherit;cursor:pointer;background:#ffffffb0;text-decoration:none}button{background:none}button:hover,button.active{background:#283846;color:white}#msg{position:fixed;top:45%;width:100%;text-align:center}@media(max-width:550px){button,a{font-size:13px;padding:8px}b{font-size:18px}}</style>
+<header><b>CÉLINE</b><a href="index.html">กลับไปแต่งตัว</a></header><div id="msg">กำลังเปิดโมเดล…</div><nav><button class="active">เต็มตัว</button><button>ครึ่งตัว</button><button>ใบหน้า</button><button>ด้านหลัง</button><button>ถ่ายภาพ</button></nav>
+<script src="../vendor/three-r128.min.js"></script><script src="../vendor/three-r128-gltfloader.js"></script><script>
+const T=THREE,r=new T.WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true}),s=new T.Scene(),c=new T.OrthographicCamera(-1,1,1,-1,.1,80),cv=r.domElement;
+document.body.append(cv);r.outputEncoding=T.sRGBEncoding;r.setPixelRatio(Math.min(devicePixelRatio,2));
+s.add(new T.HemisphereLight(0xfffbf6,0xc6b6c2,.45));
+function sun(x,y,z,k,color){let l=new T.DirectionalLight(color,k);l.position.set(x,y,z);s.add(l)}
+sun(-5,7,5,.76,0xfff1e7);sun(5,3,3,.16,0xe3efff);sun(3,4,-4,.62,0xfff6df);
+let h=10,y=4.23,yaw=0,pitch=.03,model;
+function draw(){let a=innerWidth/innerHeight,b=Math.max(h/2,h*.25/a);c.left=-b*a;c.right=b*a;c.top=b;c.bottom=-b;c.updateProjectionMatrix();c.position.set(16*Math.sin(yaw)*Math.cos(pitch),y+16*Math.sin(pitch),16*Math.cos(yaw)*Math.cos(pitch));c.lookAt(0,y,0);r.render(s,c)}
+function size(){r.setSize(innerWidth,innerHeight);draw()}onresize=size;size()
+new T.GLTFLoader().load('celine.glb',g=>{model=g.scene;s.add(model);document.getElementById('msg').remove();draw()},undefined,()=>document.getElementById('msg').textContent='เปิดโมเดลไม่ได้ กรุณาลองใหม่')
+const btn=[...document.querySelectorAll('button')];btn.forEach((e,i)=>e.onclick=()=>{if(i===4){let a=document.createElement('a');a.href=cv.toDataURL();a.download='Celine.png';a.click();return}btn.forEach(b=>b.classList.toggle('active',b===e));[h,y,yaw]=[[10,4.23,0],[6.55,5.83,0],[3.18,7.33,0],[10,4.23,Math.PI]][i];pitch=.02;draw()});
+let pts=new Map();cv.onpointerdown=e=>{pts.set(e.pointerId,e);cv.setPointerCapture(e.pointerId)};cv.onlostpointercapture=e=>pts.delete(e.pointerId);
+function zoom(f){h=Math.max(1.6,Math.min(13,h*f));draw()}
+cv.onwheel=e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.001))};
+cv.onpointermove=e=>{let p=pts.get(e.pointerId);if(!p)return;let q=[...pts.values()].find(a=>a!==p);pts.set(e.pointerId,e);if(q){let d=t=>Math.hypot(t.clientX-q.clientX,t.clientY-q.clientY);zoom(d(p)/Math.max(1,d(e)));return}yaw-=(e.clientX-p.clientX)*.009;pitch=Math.max(-.7,Math.min(.7,pitch+(e.clientY-p.clientY)*.006));draw()}
+</script></html>
