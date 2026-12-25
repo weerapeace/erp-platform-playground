@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { useScanFocus, ScanReadyBadge } from "./scan-focus";
 import { useScanGun } from "./use-scan-gun";
 import { useScanInBox } from "./use-scan-in-box";
@@ -63,6 +64,7 @@ const REPEAT_MS = 2500;
 
 export function ScanInput({ onScan, paused = false, autoFocus = true, placeholder = "ยิงบาร์โค้ด หรือพิมพ์รหัสแล้วกด Enter", allowTypedRepeat = false, keepFocus = autoFocus, scanGun = false,
   compact = false, onTextChange, onKeyDownFirst, below, clearSignal, noCamera = false }: Props) {
+  const t = useT();
   const [text, setTextRaw] = useState("");
   const onTextRef = useRef(onTextChange);
   onTextRef.current = onTextChange;
@@ -132,7 +134,7 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
       }
       if (!detector) {
         jsQR = (await import("jsqr")).default;
-        setCamNote("อุปกรณ์นี้อ่านได้เฉพาะ QR (บาร์โค้ดเส้นใช้เครื่องยิงหรือพิมพ์รหัสแทน)");
+        setCamNote(t("อุปกรณ์นี้อ่านได้เฉพาะ QR (บาร์โค้ดเส้นใช้เครื่องยิงหรือพิมพ์รหัสแทน)", "This device reads QR codes only. Use a scanner or type barcodes."));
       }
 
       const canvas = canvasRef.current ?? document.createElement("canvas");
@@ -168,12 +170,12 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
       setCam("error");
       const name = e instanceof Error ? e.name : "";
       setCamNote(
-        name === "NotAllowedError" ? "ยังไม่ได้อนุญาตให้ใช้กล้อง — กดอนุญาตในแถบที่เบราว์เซอร์ถาม แล้วลองใหม่"
-        : name === "NotFoundError" ? "ไม่พบกล้องบนอุปกรณ์นี้"
-        : "เปิดกล้องไม่ได้ — ใช้เครื่องยิงหรือพิมพ์รหัสแทนได้",
+        name === "NotAllowedError" ? t("ยังไม่ได้อนุญาตให้ใช้กล้อง — กดอนุญาตในแถบที่เบราว์เซอร์ถาม แล้วลองใหม่", "Camera access is blocked. Allow it in the browser prompt, then try again.")
+        : name === "NotFoundError" ? t("ไม่พบกล้องบนอุปกรณ์นี้", "No camera found on this device")
+        : t("เปิดกล้องไม่ได้ — ใช้เครื่องยิงหรือพิมพ์รหัสแทนได้", "Can't open the camera. Use a scanner or type the code."),
       );
     }
-  }, [emit, stopCam]);
+  }, [emit, stopCam, t]);
 
   const toggleTorch = useCallback(async () => {
     const track = streamRef.current?.getVideoTracks()[0];
@@ -181,9 +183,9 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
     try {
       await (track as MediaStreamTrack & { applyConstraints: (c: unknown) => Promise<void> })
         .applyConstraints({ advanced: [{ torch: !torchOn }] });
-      setTorchOn((t) => !t);
-    } catch { setCamNote("อุปกรณ์นี้เปิดไฟฉายจากในเว็บไม่ได้"); }
-  }, [torchOn]);
+      setTorchOn((on) => !on);
+    } catch { setCamNote(t("อุปกรณ์นี้เปิดไฟฉายจากในเว็บไม่ได้", "Can't turn on the light from the web on this device")); }
+  }, [torchOn, t]);
 
   const camView = cam !== "off" && (
     <div className="relative rounded-xl overflow-hidden bg-black">
@@ -192,10 +194,10 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
         <div className="w-2/3 aspect-square border-2 border-white/80 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
       </div>
       <div className="absolute top-2 right-2 flex gap-2">
-        <button type="button" onClick={() => void toggleTorch()} className="h-9 px-3 rounded-lg bg-black/60 text-white text-sm backdrop-blur">{torchOn ? "ปิดไฟ" : "เปิดไฟ"}</button>
-        <button type="button" onClick={stopCam} className="h-9 px-3 rounded-lg bg-black/60 text-white text-sm backdrop-blur">ปิดกล้อง</button>
+        <button type="button" onClick={() => void toggleTorch()} className="h-9 px-3 rounded-lg bg-black/60 text-white text-sm backdrop-blur">{torchOn ? t("ปิดไฟ", "Light off") : t("เปิดไฟ", "Light on")}</button>
+        <button type="button" onClick={stopCam} className="h-9 px-3 rounded-lg bg-black/60 text-white text-sm backdrop-blur">{t("ปิดกล้อง", "Close camera")}</button>
       </div>
-      {cam === "starting" && <div className="absolute inset-0 grid place-items-center text-white text-sm">กำลังเปิดกล้อง...</div>}
+      {cam === "starting" && <div className="absolute inset-0 grid place-items-center text-white text-sm">{t("กำลังเปิดกล้อง...", "Opening camera…")}</div>}
     </div>
   );
 
@@ -215,7 +217,7 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
             className={`h-11 w-full rounded-xl border border-slate-300 bg-white pl-3 ${noCamera ? "pr-3" : "pr-11"} font-mono text-base focus:outline-none focus:ring-2 focus:ring-blue-500`}
           />
           {!noCamera && (
-            <button type="button" onClick={() => (cam === "off" ? void startCam() : stopCam())} title={cam === "off" ? "เปิดกล้องสแกน" : "ปิดกล้อง"} aria-label={cam === "off" ? "เปิดกล้องสแกน" : "ปิดกล้อง"}
+            <button type="button" onClick={() => (cam === "off" ? void startCam() : stopCam())} title={cam === "off" ? t("เปิดกล้องสแกน", "Scan with camera") : t("ปิดกล้อง", "Close camera")} aria-label={cam === "off" ? t("เปิดกล้องสแกน", "Scan with camera") : t("ปิดกล้อง", "Close camera")}
               className={`absolute right-1.5 top-1.5 grid h-8 w-8 place-items-center rounded-lg ${cam === "off" ? "text-slate-500 hover:bg-slate-100" : "bg-blue-600 text-white"}`}>
               <Icon name="camera" />
             </button>
@@ -249,7 +251,7 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
         />
         <button type="submit" disabled={!text.trim()}
           className="h-12 px-4 rounded-xl bg-blue-600 text-white font-medium disabled:opacity-40">
-          ค้นหา
+          {t("ค้นหา", "Search")}
         </button>
       </form>
       <ScanReadyBadge state={focusState} className="-mt-1" />
@@ -258,7 +260,7 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
       {cam === "off" ? (
         <button type="button" onClick={() => void startCam()}
           className="w-full h-12 rounded-xl border border-slate-300 bg-white text-slate-700 font-medium hover:bg-slate-50">
-          📷 เปิดกล้องสแกน
+          📷 {t("เปิดกล้องสแกน", "Scan with camera")}
         </button>
       ) : (
         <div className="relative rounded-xl overflow-hidden bg-black">
@@ -270,15 +272,15 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
           <div className="absolute top-2 right-2 flex gap-2">
             <button type="button" onClick={() => void toggleTorch()}
               className="h-9 px-3 rounded-lg bg-black/60 text-white text-sm backdrop-blur">
-              {torchOn ? "🔦 ปิดไฟ" : "🔦 เปิดไฟ"}
+              🔦 {torchOn ? t("ปิดไฟ", "Light off") : t("เปิดไฟ", "Light on")}
             </button>
             <button type="button" onClick={stopCam}
               className="h-9 px-3 rounded-lg bg-black/60 text-white text-sm backdrop-blur">
-              ปิดกล้อง
+              {t("ปิดกล้อง", "Close camera")}
             </button>
           </div>
           {cam === "starting" && (
-            <div className="absolute inset-0 grid place-items-center text-white text-sm">กำลังเปิดกล้อง...</div>
+            <div className="absolute inset-0 grid place-items-center text-white text-sm">{t("กำลังเปิดกล้อง...", "Opening camera…")}</div>
           )}
         </div>
       )}

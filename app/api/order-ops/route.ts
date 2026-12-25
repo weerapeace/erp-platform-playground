@@ -4,7 +4,8 @@
  *
  * GET    list (t, status, kind, q, trash=1, trial=only|hide, page) · ?id= รายละเอียด+ประวัติ · ?lookup=<เลขออเดอร์> ดึงจากศูนย์ออเดอร์
  * POST   สร้าง · {action:"print", ids} นับพิมพ์ใบสลัก · {action:"seed_trial"} ใส่ข้อมูลตัวอย่าง
- * PATCH  {t,id,patch} แก้ 1 รายการ · {t,ids,patch} แก้หลายรายการ (เฉพาะช่องสถานะ/ติ๊ก)
+ * PATCH  {t,id,patch} แก้ 1 รายการ · {t,ids,patch} แก้หลายรายการ (เฉพาะช่องสถานะ/ติ๊ก) · งานซ่อมส่ง per_id {id:{reship_tracking_no,ship_back_method}} มาด้วยได้
+ *        ⚠️ งานซ่อมเป็น "ส่งคืนแล้ว" ต้องมีเลขพัสดุหรือเหตุผลไม่มีเลข (lib/order-ops repairShipError) ทั้ง POST และ PATCH
  * DELETE {t,ids} ย้ายลงถังขยะ · {t,ids,restore:true} กู้คืน · {t,ids,hard:true} ลบถาวร (เฉพาะในถังขยะ)
  *        {action:"clear_trial"} ล้างข้อมูลทดลองทั้งหมดลงถังขยะ · {action:"undo_clear_trial", at} ย้อนการล้าง
  *
@@ -16,14 +17,17 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { auditChangeMeta, writeAudit, writeAuditMany } from "@/lib/audit";
 import {
   canMoveCase,
+  cleanTrackingNo,
   cleanCommandDetails,
   cleanOrderNo,
   defaultCaseStatus,
   engraveSaveError,
   ENGRAVE_POSITIONS,
   ENGRAVE_TYPES,
+  isRepairShipMethod,
   isValidCaseStatus,
   parseMoney,
+  repairShipError,
   type CaseKind,
 } from "@/lib/order-ops";
 import { printSummaryOf } from "@/lib/print-log-server";
@@ -41,7 +45,7 @@ const FIELDS: Record<OpsTableKey, readonly string[]> = {
   instructions: ["order_no", "platform", "customer_name", "sku", "commands", "command_details", "engrave", "engrave_text", "engrave_type", "engrave_position", "engrave_font", "note", "status", "platform_order_id", "is_trial", "via_chat", "chat_note", "piece_no"],
   waitlist: ["order_no", "platform", "customer_name", "sku", "note", "informed", "platform_order_id", "is_trial", "expected_at"],
   cases: ["kind", "order_no", "platform", "customer_name", "sku", "qty", "topic", "detail", "resolution", "status", "replacement_sku", "shipping_charge", "shipping_refund", "bank_info", "shipping_address", "return_date", "images", "note", "platform_order_id", "is_trial",
-    "return_type", "return_reason", "refund_amount", "refund_bank", "refund_account", "refund_account_name"],
+    "return_type", "return_reason", "refund_amount", "refund_bank", "refund_account", "refund_account_name", "reship_tracking_no", "ship_back_method"],
 };
 /** ช่องที่แก้หลายรายการพร้อมกันได้ */
 const BULK_FIELDS: Record<OpsTableKey, readonly string[]> = {
@@ -106,6 +110,11 @@ function normalize(t: OpsTableKey, row: Row, before: Row | null): string | null 
     }
     for (const k of ["shipping_charge", "shipping_refund", "refund_amount"]) if (k in row) row[k] = parseMoney(row[k]);
     if ("images" in row) row.images = Array.isArray(row.images) ? (row.images as unknown[]).map(String).slice(0, 20) : [];
+    if ("ship_back_method" in row && !isRepairShipMethod(row.ship_back_method)) row.ship_back_method = null;
+    if ("reship_tracking_no" in row) row.reship_tracking_no = cleanTrackingNo(row.reship_tracking_no);
+    // มีเลขพัสดุ = ส่งพัสดุ → ไม่ต้องมีเหตุผลไม่มีเลข · เลือกเหตุผล = ล้างเลข
+    if (row.reship_tracking_no) row.ship_back_method = null;
+    else if (row.ship_back_method) row.reship_tracking_no = null;
     if ("return_date" in row && row.return_date && !/^\d{4}-\d{2}-\d{2}$/.test(String(row.return_date))) row.return_date = null;
   }
   if (t === "waitlist") {
@@ -193,6 +202,16 @@ export async function GET(request: Request) {
     return NextResponse.json({ row: full, history: logs ?? [] });
   }
 
+  // เตือนเลขพัสดุซ้ำกับงานซ่อมอื่น (เตือนอย่างเดียว — ส่งรวมกล่องได้)
+  if (t === "cases" && sp.get("tracking")) {
+    const code = cleanTrackingNo(sp.get("tracking"))!;
+    let dq = admin.from("after_sales_cases").select("id, order_no").eq("kind", "repair").eq("reship_tracking_no", code).is("deleted_at", null).limit(3);
+    const ex = sp.get("exclude");
+    if (ex && uuidRe.test(ex)) dq = dq.neq("id", ex);
+    const { data } = await dq;
+    return NextResponse.json({ orders: ((data ?? []) as Row[]).map((r) => String(r.order_no ?? "-")) });
+  }
+
   const trash = sp.get("trash") === "1";
   const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
   const size = Math.min(200, Math.max(10, Number(sp.get("page_size") ?? 50) || 50));
@@ -215,7 +234,7 @@ export async function GET(request: Request) {
   if (trial === "hide") q = q.eq("is_trial", false);
   const s = cleanQ(sp.get("q") ?? "");
   if (s) {
-    const cols = t === "instructions" ? ["order_no", "customer_name", "sku", "engrave_text", "note"] : t === "waitlist" ? ["order_no", "customer_name", "sku", "note"] : ["order_no", "customer_name", "sku", "topic", "detail", "note"];
+    const cols = t === "instructions" ? ["order_no", "customer_name", "sku", "engrave_text", "note"] : t === "waitlist" ? ["order_no", "customer_name", "sku", "note"] : ["order_no", "customer_name", "sku", "topic", "detail", "note", "reship_tracking_no", "return_tracking_no"];
     q = q.or(cols.map((c) => `${c}.ilike.*${s}*`).join(","));
   }
   // กรองสถานะพิมพ์ (ข้อ 3) ต้องรู้สถานะทุกใบก่อน → ดึงสูงสุด 1000 แล้วแบ่งหน้าเอง
@@ -385,6 +404,11 @@ export async function POST(request: Request) {
   }
   const err = normalize(t, row, null);
   if (err) return bad(err);
+  if (t === "cases" && row.kind === "repair") {
+    const e = repairShipError(null, row);
+    if (e) return NextResponse.json({ error: e.th, error_en: e.en }, { status: 400 });
+    if (row.status === "shipped_back") row.shipped_back_at = new Date().toISOString();
+  }
   if (t === "instructions" && row.engrave === true) {
     const e2 = engraveSaveError(String(row.engrave_text ?? ""), await loadEngraveSpecials(admin));
     if (e2) return bad(e2);
@@ -455,10 +479,12 @@ export async function PATCH(request: Request) {
   if (!rows.length) return bad("ไม่พบรายการ (อาจถูกลบไปแล้ว)", 404);
 
   const specials = t === "instructions" && ("engrave_text" in patch || "engrave" in patch) ? await loadEngraveSpecials(admin) : [];
-  const results: { id: string; ok: boolean; error?: string }[] = [];
+  // ส่งคืนหลายงานพร้อมกัน: เลขพัสดุคนละเลขต่องาน
+  const perId = (isBulk && t === "cases" && body.per_id && typeof body.per_id === "object" ? body.per_id : {}) as Record<string, Row>;
+  const results: { id: string; ok: boolean; error?: string; error_en?: string }[] = [];
   const audits: Parameters<typeof writeAuditMany>[1] = [];
   for (const before of rows) {
-    const p: Row = { ...patch };
+    const p: Row = { ...patch, ...pickFields(perId[String(before.id)] ?? {}, ["reship_tracking_no", "ship_back_method"]) };
     // ติ๊กงานซ่อม/คืน → เวลา
     if (t === "cases") for (const [flag, col] of Object.entries(CASE_FLAGS)) if (flag in rawPatch) p[col] = rawPatch[flag] ? (before[col] ?? now) : null;
     if (t === "cases" && "stock_received" in rawPatch) p.stock_received_by_name = rawPatch.stock_received ? me.name : null;
@@ -468,6 +494,10 @@ export async function PATCH(request: Request) {
       if (on) err = engraveSaveError(String(("engrave_text" in p ? p.engrave_text : before.engrave_text) ?? ""), specials);
     }
     if (err) { results.push({ id: String(before.id), ok: false, error: err }); continue; }
+    if (t === "cases" && before.kind === "repair") {
+      const e = repairShipError(before, { ...before, ...p });
+      if (e) { results.push({ id: String(before.id), ok: false, error: e.th, error_en: e.en }); continue; }
+    }
     if (t === "instructions" && "status" in p && p.status !== before.status) { p.done_at = p.status === "done" ? now : null; p.done_by_name = p.status === "done" ? me.name : null; }
     if (t === "waitlist" && "informed" in p && p.informed !== before.informed) { p.informed_at = p.informed ? now : null; p.informed_by_name = p.informed ? me.name : null; }
     if (t === "cases" && "status" in p && p.status !== before.status) {
@@ -482,7 +512,7 @@ export async function PATCH(request: Request) {
   }
   if (audits.length) await writeAuditMany(admin, audits);
   const failed = results.filter((r) => !r.ok);
-  if (!isBulk && failed.length) return bad(failed[0].error ?? "บันทึกไม่สำเร็จ");
+  if (!isBulk && failed.length) return NextResponse.json({ error: failed[0].error ?? "บันทึกไม่สำเร็จ", error_en: failed[0].error_en }, { status: 400 });
   return NextResponse.json({ ok: failed.length === 0, results, updated: results.length - failed.length });
 }
 

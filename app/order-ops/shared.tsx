@@ -49,8 +49,8 @@ export function TrialPill() {
 
 export async function opsJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
-  const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) { const e = new Error(j.error || tr("ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง", "That didn't work. Try again.")) as Error & { status?: number; data?: unknown }; e.status = res.status; e.data = j; throw e; }
+  const j = (await res.json().catch(() => ({}))) as T & { error?: string; error_en?: string };
+  if (!res.ok) { const e = new Error((j.error && tr(j.error, j.error_en || j.error)) || tr("ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง", "That didn't work. Try again.")) as Error & { status?: number; data?: unknown }; e.status = res.status; e.data = j; throw e; }
   return j;
 }
 
@@ -735,6 +735,7 @@ function CommandChoiceManager({ command, options, onChanged, onClose, phrase = f
 
 type Log = { id: string; action: string; metadata: Record<string, unknown> | null; created_at: string };
 const ACTION_TH: Record<string, [string, string]> = { create: ["สร้าง", "created"], update: ["แก้ไข", "edited"], delete: ["ย้ายลงถังขยะ", "moved to trash"], restore: ["กู้คืน", "restored"], print: ["พิมพ์ใบสลักชื่อ", "printed the engrave sheet"], hard_delete: ["ลบถาวร", "deleted permanently"] };
+const FIELD_TH: Record<string, [string, string]> = { status: ["สถานะ", "Status"], reship_tracking_no: ["เลขพัสดุส่งกลับ", "Return tracking"], ship_back_method: ["ส่งแบบไม่มีเลขพัสดุ", "Sent without tracking"] };
 const dateLocale = () => tr("th-TH", "en-GB");
 
 /** ประวัติว่าใครทำอะไร (อ่านจาก audit_logs ผ่าน API ?id=) */
@@ -750,7 +751,7 @@ export function HistoryList({ logs }: { logs: Log[] }) {
           <li key={l.id} className="text-xs text-slate-600">
             <span className="text-slate-400">{new Date(l.created_at).toLocaleString(dateLocale(), { dateStyle: "short", timeStyle: "short" })}</span>
             {" · "}<b className="font-medium">{String(m.actor ?? t("ไม่ทราบชื่อ", "Unknown"))}</b> {ACTION_TH[l.action] ? t(...ACTION_TH[l.action]) : l.action}
-            {changes.length > 0 && <span className="text-slate-400"> — {changes.map((c) => `${c.field}: ${fmt(c.old)} → ${fmt(c.new)}`).join(" · ")}</span>}
+            {changes.length > 0 && <span className="text-slate-400"> — {changes.map((c) => `${FIELD_TH[c.field] ? t(...FIELD_TH[c.field]) : c.field}: ${fmt(c.old)} → ${fmt(c.new)}`).join(" · ")}</span>}
           </li>
         );
       })}
