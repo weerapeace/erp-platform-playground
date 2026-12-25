@@ -122,6 +122,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/misc/stuff", keys: ["stuff.use"] },
   // จัดการงาน → 🎨 Creative Studio — ดู / สร้าง-แก้ / อนุมัติ / ตั้งค่า (lib/creative-studio · 2026-12-04)
   { href: "/tasks/studio", prefixes: ["studio."] },
+  // จัดการงาน → 🎀 ทำตัวละครขยับได้ — ดู / สร้าง-แก้-ลบ-ส่งร่างหน้าร้าน (docs/mascot-studio.md)
+  { href: "/tasks/mascot-studio", prefixes: ["mascot."] },
   // งานอื่นๆ → 🎓 ศูนย์เรียนรู้ — อ่าน / สร้าง-แก้-เผยแพร่-ลบ (docs/learning-center.md · 2026-11-27)
   { href: "/misc/learn", prefixes: ["learn."] },
   // งานอื่นๆ → 🛋️ จัดร้าน ผัง 2D/3D — ดู / สร้าง-แก้-ลบผัง (docs/shop-planner.md · 2026-12-02)
