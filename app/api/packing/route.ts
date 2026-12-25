@@ -417,7 +417,7 @@ async function queue(admin: Admin, lang: Lang = "th") {
     };
   });
   const prep = giftRes ? giftPrepList([...giftRes.byOrder.values()].map((e) => e.applied)) : { orders: 0, items: [] };
-  // 📦 งานส่งของตามไปที่ "รอแพ็ค" ต่อท้ายคิว (ป้าย "ส่งของตามไป") — พัง = คิวปกติยังมา
+  // 📦 งานส่งของเพิ่มที่ "รอแพ็ค" ต่อท้ายคิว (ป้าย "ส่งของเพิ่ม") — พัง = คิวปกติยังมา
   const fu = await followupQueueRows(admin).catch((e) => { console.error("[packing] followup queue", e); return []; });
   // ส่งจากคลังแพลตฟอร์ม (คลัง Shopee) = ไม่ต้องแพ็ค → แยกออกจากคิว ไปไว้ใต้ปุ่ม "ส่งจากคลัง" (เจ้าของเลือก 2026-12-17 แบบ A)
   const mine = out.filter((o) => !shipsFromPlatformWh(o.wh_flag));
@@ -473,7 +473,7 @@ async function today(request: Request, admin: Admin) {
 
 /** หลังแก้/ยกเลิกบันทึก → คำนวณ "แพ็คแล้วเมื่อไหร่" ของออเดอร์ใหม่จากบันทึกทั้งหมด (ไม่มีเสร็จ = กลับเข้าคิว) */
 async function syncPackedAt(admin: Admin, orderId: string) {
-  // งานส่งของตามไป (followup_case_id) ไม่นับ — ไม่ให้สถานะ "แพ็คแล้ว" ของออเดอร์เดิมเพี้ยน
+  // งานส่งของเพิ่ม (followup_case_id) ไม่นับ — ไม่ให้สถานะ "แพ็คแล้ว" ของออเดอร์เดิมเพี้ยน
   const { data } = await admin.from("packing_sessions").select("status, finished_at, packer_id").eq("order_id", orderId).is("followup_case_id", null);
   const p = packedFromSessions(((data ?? []) as Row[]).map((r) => ({ status: String(r.status), finished_at: str(r.finished_at), packer_id: str(r.packer_id) })));
   await admin.from("platform_orders").update(p).eq("id", orderId);
@@ -504,7 +504,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
   if (sp.get("queue") === "1") return queue(admin, lang);
   if (sp.get("today") === "1") return today(request, admin);
-  // 📦 งานส่งของตามไป (lib/order-followup): เลือกจากคิว (order_id = "fu:<id งาน>") หรือยิงเลขงาน FU-YYYYMM-0000
+  // 📦 งานส่งของเพิ่ม (lib/order-followup): เลือกจากคิว (order_id = "fu:<id งาน>") หรือยิงเลขงาน FU-YYYYMM-0000
   const fuId = followupIdFromQueue(sp.get("order_id"));
   const code0 = (sp.get("code") ?? "").trim();
   if (fuId || (!sp.get("order_id") && isFollowupNo(code0))) {
@@ -556,11 +556,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!orderId) return NextResponse.json({ error: t("ไม่ได้ระบุออเดอร์", "No order given") }, { status: 400 });
     const { data: o } = await admin.from("platform_orders").select("id, status, platform_status").eq("id", orderId).maybeSingle();
     if (!o) return NextResponse.json({ error: t("ไม่พบออเดอร์", "Order not found") }, { status: 404 });
-    // 📦 งานส่งของตามไป: ออเดอร์เดิมส่งไปแล้ว = ไม่ใช้ด่านห้ามแพ็คของออเดอร์ (ด่านของงานอยู่ใน followupPackLookup)
+    // 📦 งานส่งของเพิ่ม: ออเดอร์เดิมส่งไปแล้ว = ไม่ใช้ด่านห้ามแพ็คของออเดอร์ (ด่านของงานอยู่ใน followupPackLookup)
     const followupId = str(body.followup_id);
     if (followupId) {
       const fc = await followupById(admin, followupId);
-      if (!fc || fc.deleted_at || fc.platform_order_id !== orderId) return NextResponse.json({ error: t("ไม่พบงานส่งของตามไปนี้", "Follow-up shipment not found") }, { status: 404 });
+      if (!fc || fc.deleted_at || fc.platform_order_id !== orderId) return NextResponse.json({ error: t("ไม่พบงานส่งของเพิ่มนี้", "Follow-up shipment not found") }, { status: 404 });
       if (fc.status === "shipped" || fc.status === "closed" || fc.status === "cancelled") return NextResponse.json({ error: t("งานส่งตามนี้ส่ง/ปิดไปแล้ว — ไม่ต้องแพ็ค", "This follow-up is already shipped/closed — no packing needed") }, { status: 409 });
       if (me.id) await admin.from("packing_sessions").update({ status: "abandoned", updated_at: new Date().toISOString() }).eq("followup_case_id", followupId).eq("packer_id", me.id).eq("status", "packing");
       const { data, error } = await admin.from("packing_sessions").insert({

@@ -18,12 +18,12 @@ type Row = Record<string, unknown>;
 const ENTITY = "after_sales_cases";
 const str = (v: unknown): string | null => (v == null || v === "" ? null : String(v));
 
-export const FOLLOWUP_COLS = "id, case_no, kind, status, topic, detail, source, platform_order_id, order_no, platform, customer_name, customer_phone, shipping_address, followup_items, packing_session_id, reship_tracking_no, reshipped_at, packed_at, closed_at, closed_by_name, note, is_trial, created_by_name, created_at, updated_at, deleted_at";
+export const FOLLOWUP_COLS = "id, case_no, kind, status, topic, detail, source, platform_order_id, order_no, platform, customer_name, customer_phone, shipping_address, followup_items, packing_session_id, reship_tracking_no, ship_back_method, reshipped_at, packed_at, closed_at, closed_by_name, note, is_trial, created_by_name, created_at, updated_at, deleted_at";
 
 export type FollowupRow = {
   id: string; case_no: string | null; status: string; topic: string | null; detail: string | null; source: string | null;
   platform_order_id: string | null; order_no: string | null; platform: string | null; customer_name: string | null; customer_phone: string | null;
-  shipping_address: string | null; items: FollowupItem[]; packing_session_id: string | null; reship_tracking_no: string | null;
+  shipping_address: string | null; items: FollowupItem[]; packing_session_id: string | null; reship_tracking_no: string | null; ship_back_method: string | null;
   reshipped_at: string | null; packed_at: string | null; closed_at: string | null; closed_by_name: string | null; note: string | null;
   created_by_name: string | null; created_at: string; updated_at: string | null; deleted_at: string | null;
 };
@@ -31,7 +31,7 @@ export const toFollowupRow = (r: Row): FollowupRow => ({
   id: String(r.id), case_no: str(r.case_no), status: String(r.status ?? "open"), topic: str(r.topic), detail: str(r.detail), source: str(r.source),
   platform_order_id: str(r.platform_order_id), order_no: str(r.order_no), platform: str(r.platform), customer_name: str(r.customer_name), customer_phone: str(r.customer_phone),
   shipping_address: str(r.shipping_address), items: cleanFollowupItems(r.followup_items), packing_session_id: str(r.packing_session_id),
-  reship_tracking_no: str(r.reship_tracking_no), reshipped_at: str(r.reshipped_at), packed_at: str(r.packed_at), closed_at: str(r.closed_at),
+  reship_tracking_no: str(r.reship_tracking_no), ship_back_method: str(r.ship_back_method), reshipped_at: str(r.reshipped_at), packed_at: str(r.packed_at), closed_at: str(r.closed_at),
   closed_by_name: str(r.closed_by_name), note: str(r.note), created_by_name: str(r.created_by_name), created_at: String(r.created_at), updated_at: str(r.updated_at), deleted_at: str(r.deleted_at),
 });
 
@@ -212,7 +212,7 @@ export async function followupPackLookup(admin: Admin, ref: { id?: string | null
   let q = admin.from(ENTITY).select(FOLLOWUP_COLS).eq("kind", FOLLOWUP_KIND).is("deleted_at", null);
   q = ref.id ? q.eq("id", ref.id) : q.ilike("case_no", String(ref.caseNo ?? "").trim());
   const { data } = await q.maybeSingle();
-  if (!data) return { status: 404, body: { error: t("ไม่พบงานส่งของตามไปนี้", "Follow-up shipment not found"), not_found: true } };
+  if (!data) return { status: 404, body: { error: t("ไม่พบงานส่งของเพิ่มนี้", "Follow-up shipment not found"), not_found: true } };
   const r = toFollowupRow(data as Row);
   const [{ data: o }, { data: sess }] = await Promise.all([
     r.platform_order_id ? admin.from("platform_orders").select("id, order_no, external_order_id, customer_name, status, platform_status, source, ship_by_at, ordered_at, created_at, tracking_no, package_no, carrier").eq("id", r.platform_order_id).maybeSingle() : Promise.resolve({ data: null }),

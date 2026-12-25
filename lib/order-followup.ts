@@ -1,5 +1,5 @@
 /**
- * 📦 กติกากลาง "ส่งของตามไป" — ออเดอร์ส่งไปแล้ว แต่ของแถม/สินค้าไม่ครบ ต้องส่งตามไปทีหลัง
+ * 📦 กติกากลาง "ส่งของเพิ่ม" (เดิมชื่อ "ส่งของตามไป" · อยู่ในแท็บซ่อม ตั้งแต่ 2026-12-25) — ออเดอร์ส่งไปแล้ว แต่ของแถม/สินค้าไม่ครบ ต้องส่งตามไปทีหลัง
  * (เจ้าของเลือกข้อเสนอ 1-5 · 2026-12-16 · docs/order-followup.md)
  *
  * เก็บในตารางงานหลังขายเดิม after_sales_cases kind "followup" (ไม่สร้างออเดอร์ใหม่ในร้าน · ไม่สร้างตารางใหม่)
@@ -48,7 +48,7 @@ const FLOW: Record<FollowupStatus, FollowupStatus[]> = {
   open: ["waiting_pack", "shipped", "cancelled"],
   waiting_pack: ["open", "shipped", "cancelled"],
   packed: ["waiting_pack", "shipped", "cancelled"],
-  shipped: ["packed", "waiting_pack", "closed"],
+  shipped: ["packed", "waiting_pack", "open", "closed"],
   closed: ["shipped"],
   cancelled: ["open"],
 };
@@ -58,11 +58,11 @@ export function canMoveFollowup(from: string, to: string): boolean {
 }
 export const nextFollowupStatuses = (from: string): FollowupStatus[] => (isFollowupStatus(from) ? FLOW[from] : []);
 export const isFollowupOpen = (s: string) => s !== "closed" && s !== "cancelled";
-/** ส่งแล้วต้องมีเลขพัสดุ */
-export function followupMoveError(from: string, to: string, tracking: string | null | undefined): { th: string; en: string } | null {
+/** ส่งแล้วต้องมีเลขพัสดุ หรือวิธีส่งที่ไม่มีเลข (มารับเอง/แมสเซนเจอร์ — ชุดเดียวกับงานซ่อม lib/order-ops) */
+export function followupMoveError(from: string, to: string, tracking: string | null | undefined, method?: string | null): { th: string; en: string } | null {
   if (!isFollowupStatus(to)) return { th: "สถานะไม่ถูกต้อง", en: "Invalid status" };
   if (!canMoveFollowup(from, to)) return { th: "เปลี่ยนจากสถานะเดิมไปสถานะนี้ตรง ๆ ไม่ได้", en: "Can't move straight from the current status to this one" };
-  if (to === "shipped" && !String(tracking ?? "").trim()) return { th: "ใส่เลขพัสดุที่ส่งตามไปก่อน", en: "Enter the tracking number of the follow-up parcel first" };
+  if (to === "shipped" && !String(tracking ?? "").trim() && !method) return { th: "ใส่เลขพัสดุก่อน (หรือเลือก ลูกค้ามารับเอง / แมสเซนเจอร์)", en: "Enter the tracking number first (or choose customer pickup / messenger)" };
   return null;
 }
 

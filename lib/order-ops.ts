@@ -50,12 +50,53 @@ export const DEFAULT_ENGRAVE_FONT = "Times New Roman";
 /** ตัวที่เครื่องสลักทำได้เสมอ: อังกฤษ A-Z a-z ตัวเลข 0-9 เว้นวรรค (ล็อกไว้) — ตัวพิเศษอื่นตั้งเพิ่มได้ */
 const ENGRAVE_BASE_RE = /^[A-Za-z0-9 ]$/;
 
+/** ตัวเทียบ: หัวใจทึบ ❤ ♥ ❤️ = ตัวเดียวกัน (เจ้าของเลือก 2026-12-25) · ใช้เทียบเท่านั้น ห้ามใช้แก้ชื่อที่บันทึก (ล็อกงานพิเศษตอนแพ็กผูกกับข้อความเดิม)
+ *  หัวใจสี/หัวใจโปร่ง (🖤 🤍 ♡) = คนละตัว ยังต้องถามลูกค้า */
+export function engraveCharKey(ch: string): string {
+  const c = ch.replace(/[\uFE0E\uFE0F]/g, "");
+  return c === "\u2764" ? "\u2665" : c;
+}
+
+/** ตัวนี้เครื่องสลักทำได้ไหม (A-Z a-z 0-9 เว้นวรรค + ตัวพิเศษที่ตั้งไว้) */
+function engraveCharOk(ch: string, specials: readonly string[]): boolean {
+  return ENGRAVE_BASE_RE.test(ch) || specials.some((s) => engraveCharKey(s) === engraveCharKey(ch));
+}
+
+/** ใส่ตัวพิเศษตรงเคอร์เซอร์ (แทนช่วงที่ลากเลือก) · ไม่รู้ตำแหน่ง = ต่อท้าย — คืนข้อความใหม่ + ตำแหน่งเคอร์เซอร์ */
+export function insertEngraveChar(value: string, ch: string, sel: { start: number; end: number } | null): { text: string; pos: number } {
+  const start = sel ? Math.min(sel.start, value.length) : value.length;
+  const end = sel ? Math.min(Math.max(sel.end, start), value.length) : value.length;
+  return { text: value.slice(0, start) + ch + value.slice(end), pos: start + ch.length };
+}
+
+/** วางตัวพิเศษหลายตัวในหน้าตั้งค่า ("_ - . ," หรือติดกัน) → ตัวที่ต้องเพิ่ม · ตัวที่ซ่อนอยู่ให้เปิดกลับ (id) · ตัวที่ข้าม (มีแล้ว/สลักได้อยู่แล้ว) */
+export function planEngraveSpecials(text: string, rows: readonly { id: string; label: string; is_active: boolean }[]): { add: string[]; show: string[]; skip: string[] } {
+  const add: string[] = [], show: string[] = [], skip: string[] = [];
+  const seen = new Set<string>();
+  for (const word of (text || "").split(/\s+/)) {
+    for (let rest = word; rest;) {   // splitEngraveChars ตัดที่ 20 ตัว → วนจนหมด
+      const part = splitEngraveChars(rest);
+      if (!part.length) break;
+      rest = rest.slice(part.join("").length);
+      for (const ch of part) {
+        const key = engraveCharKey(ch);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const same = rows.filter((r) => engraveCharKey(r.label) === key);
+        if (ENGRAVE_BASE_RE.test(ch) || same.some((r) => r.is_active)) skip.push(ch);
+        else if (same.length) show.push(same[0].id);
+        else add.push(ch);
+      }
+    }
+  }
+  return { add, show, skip };
+}
+
 /** ตัวที่สลักไม่ได้ในชื่อนี้ (ไม่ซ้ำ ตามลำดับที่เจอ) — ว่าง = สลักได้ทุกตัว */
 export function invalidEngraveChars(text: string, specials: readonly string[]): string[] {
-  const allow = new Set(specials);
   const bad: string[] = [];
   for (const ch of splitEngraveChars(text)) {
-    if (ENGRAVE_BASE_RE.test(ch) || allow.has(ch)) continue;
+    if (engraveCharOk(ch, specials)) continue;
     if (!bad.includes(ch)) bad.push(ch);
   }
   return bad;
@@ -63,7 +104,7 @@ export function invalidEngraveChars(text: string, specials: readonly string[]): 
 
 /** จำนวนตัวอักษรที่จะสลัก — นับช่องว่างระหว่างคำด้วย (ไม่นับช่องว่างหัวท้าย) · นับตามตัวที่เห็น (♥ = 1 ตัว) */
 export function engraveCharCount(text: string): number {
-  return [...(text || "").trim()].length;
+  return [...(text || "").trim().replace(/[\uFE0E\uFE0F]/g, "")].length;
 }
 
 /** ตรวจชื่อสลักก่อนบันทึก — คืนข้อความผิดพลาดภาษาคน หรือ null */
@@ -106,7 +147,7 @@ export function engraveAskInfo(text: string, specials: readonly string[]): { bad
   const s = (text || "").trim();
   const bad = invalidEngraveChars(s, specials);
   if (!bad.length) return { bad, removed: s, suggest: null };
-  const ok = (c: string) => ENGRAVE_BASE_RE.test(c) || specials.includes(c);
+  const ok = (c: string) => engraveCharOk(c, specials);
   const chars = splitEngraveChars(s);
   const removed = chars.filter((c) => !bad.includes(c)).join("").replace(/\s+/g, " ").trim();
   let changed = false, complete = true;
@@ -127,14 +168,18 @@ export function engraveAskMessage(text: string, specials: readonly string[], lan
   if (!bad.length) return "";
   const list = bad.map((c) => `“${c}”`).join(" ");
   const thai = bad.some((c) => /[\u0E00-\u0E7F]/.test(c));
+  // บอกตัวที่ทำได้ไปเลย ลูกค้าเลือกใหม่ได้ในรอบเดียว (ข้อเสนอ 4 · 2026-12-25)
+  const can = specials.join(" ");
   if (lang === "en") {
-    return thai
+    const tail = can ? `\nSymbols we can engrave: ${can}` : "";
+    return (thai
       ? `Hi! About the name to engrave “${text.trim()}”: our engraving machine can only do English letters A-Z, numbers 0-9 and a few symbols, so Thai can't be engraved. Could you send the name in English instead?`
-      : `Hi! About the name to engrave “${text.trim()}”: our engraving machine can't do ${list}.${suggest ? ` We could engrave “${suggest}” instead,` : ""}${removed ? ` or just “${removed}” without it.` : ""} Which would you like?`;
+      : `Hi! About the name to engrave “${text.trim()}”: our engraving machine can't do ${list}.${suggest ? ` We could engrave “${suggest}” instead,` : ""}${removed ? ` or just “${removed}” without it.` : ""} Which would you like?`) + tail;
   }
-  return thai
+  const tail = can ? `\nสัญลักษณ์ที่ร้านสลักได้: ${can}` : "";
+  return (thai
     ? `สวัสดีค่ะ ขอสอบถามเรื่องชื่อที่สลัก “${text.trim()}” นะคะ เครื่องสลักของร้านทำได้เฉพาะตัวอังกฤษ A-Z ตัวเลข 0-9 และสัญลักษณ์บางตัว สลักภาษาไทยไม่ได้ค่ะ รบกวนแจ้งชื่อเป็นภาษาอังกฤษแทนได้ไหมคะ`
-    : `สวัสดีค่ะ ขอสอบถามเรื่องชื่อที่สลัก “${text.trim()}” นะคะ เครื่องสลักของร้านทำ ${list} ไม่ได้ค่ะ${suggest ? ` สลักเป็น “${suggest}” แทนได้ค่ะ` : ""}${removed ? `${suggest ? " หรือ" : " รบกวนเลือกว่า"}จะสลักเป็น “${removed}” อย่างเดียว` : ""} ลูกค้าสะดวกแบบไหนคะ`;
+    : `สวัสดีค่ะ ขอสอบถามเรื่องชื่อที่สลัก “${text.trim()}” นะคะ เครื่องสลักของร้านทำ ${list} ไม่ได้ค่ะ${suggest ? ` สลักเป็น “${suggest}” แทนได้ค่ะ` : ""}${removed ? `${suggest ? " หรือ" : " รบกวนเลือกว่า"}จะสลักเป็น “${removed}” อย่างเดียว` : ""} ลูกค้าสะดวกแบบไหนคะ`) + tail;
 }
 
 /**
@@ -494,22 +539,23 @@ export type ReturnStatus = "waiting" | "received" | "checked" | "closed" | "canc
 export type CaseStatus = RepairStatus | ReturnStatus;
 
 type Tone = "neutral" | "accent" | "warning" | "success" | "danger";
+type CaseStatusInfo = { label: string; label_en: string; tone: Tone };
 
-export const REPAIR_STATUS: Record<RepairStatus, { label: string; tone: Tone }> = {
-  waiting_customer: { label: "รอของลูกค้าส่งกลับ", tone: "warning" },
-  repairing: { label: "กำลังซ่อม", tone: "accent" },
-  remake: { label: "รอผลิตใหม่", tone: "accent" },
-  ready_to_ship: { label: "รอแพ็กส่งกลับ", tone: "accent" },
-  shipped_back: { label: "ส่งคืนลูกค้าแล้ว", tone: "success" },
-  cancelled: { label: "ยกเลิก", tone: "danger" },
+export const REPAIR_STATUS: Record<RepairStatus, CaseStatusInfo> = {
+  waiting_customer: { label: "รอของลูกค้าส่งกลับ", label_en: "Waiting for customer's item", tone: "warning" },
+  repairing: { label: "กำลังซ่อม", label_en: "Repairing", tone: "accent" },
+  remake: { label: "รอผลิตใหม่", label_en: "Being remade", tone: "accent" },
+  ready_to_ship: { label: "รอแพ็กส่งกลับ", label_en: "Ready to ship back", tone: "accent" },
+  shipped_back: { label: "ส่งคืนลูกค้าแล้ว", label_en: "Sent back", tone: "success" },
+  cancelled: { label: "ยกเลิก", label_en: "Cancelled", tone: "danger" },
 };
 
-export const RETURN_STATUS: Record<ReturnStatus, { label: string; tone: Tone }> = {
-  waiting: { label: "รอของกลับ", tone: "warning" },   // หน้ารับคืน /order-ops/returns (2026-11-29) — ของยังไม่ถึงร้าน
-  received: { label: "รอตรวจของ", tone: "warning" },
-  checked: { label: "ตรวจแล้ว", tone: "accent" },
-  closed: { label: "ปิดงาน", tone: "success" },
-  cancelled: { label: "ยกเลิก", tone: "danger" },
+export const RETURN_STATUS: Record<ReturnStatus, CaseStatusInfo> = {
+  waiting: { label: "รอของกลับ", label_en: "Waiting for return", tone: "warning" },   // หน้ารับคืน /order-ops/returns (2026-11-29) — ของยังไม่ถึงร้าน
+  received: { label: "รอตรวจของ", label_en: "To inspect", tone: "warning" },
+  checked: { label: "ตรวจแล้ว", label_en: "Inspected", tone: "accent" },
+  closed: { label: "ปิดงาน", label_en: "Closed", tone: "success" },
+  cancelled: { label: "ยกเลิก", label_en: "Cancelled", tone: "danger" },
 };
 
 /** เส้นทางสถานะที่อนุญาต (ย้อนกลับได้ทุกขั้นที่ยังไม่ปิด — กันกดพลาดแล้วติด) */
@@ -534,9 +580,9 @@ export function caseStatusList(kind: CaseKind): CaseStatus[] {
   return kind === "repair" ? (Object.keys(REPAIR_STATUS) as RepairStatus[]) : (Object.keys(RETURN_STATUS) as ReturnStatus[]);
 }
 
-export function caseStatusInfo(kind: CaseKind, status: string): { label: string; tone: Tone } {
-  const map = (kind === "repair" ? REPAIR_STATUS : RETURN_STATUS) as Record<string, { label: string; tone: Tone }>;
-  return map[status] ?? { label: status || "-", tone: "neutral" };
+export function caseStatusInfo(kind: CaseKind, status: string): CaseStatusInfo {
+  const map = (kind === "repair" ? REPAIR_STATUS : RETURN_STATUS) as Record<string, CaseStatusInfo>;
+  return map[status] ?? { label: status || "-", label_en: status || "-", tone: "neutral" };
 }
 
 export function defaultCaseStatus(kind: CaseKind): CaseStatus {
@@ -557,6 +603,43 @@ export function canMoveCase(kind: CaseKind, from: string, to: string): boolean {
 export function nextCaseStatuses(kind: CaseKind, from: string): CaseStatus[] {
   const flow = (kind === "repair" ? REPAIR_FLOW : RETURN_FLOW) as Record<string, CaseStatus[]>;
   return flow[from] ?? [];
+}
+
+/* ── เลขพัสดุส่งคืนงานซ่อม (เจ้าของเลือก 2026-12-25): ไม่มีเลข = เปลี่ยนเป็น "ส่งคืนลูกค้าแล้ว" ไม่ได้ ── */
+
+export type RepairShipMethod = "pickup" | "messenger";
+/** ส่งคืนโดยไม่มีเลขพัสดุได้เฉพาะ 2 แบบนี้ (ช่อง ship_back_method) */
+export const REPAIR_SHIP_METHODS: { key: RepairShipMethod; label: string; label_en: string }[] = [
+  { key: "pickup", label: "ลูกค้ามารับเอง", label_en: "Customer pickup" },
+  { key: "messenger", label: "แมสเซนเจอร์", label_en: "Messenger" },
+];
+export const isRepairShipMethod = (v: unknown): v is RepairShipMethod => REPAIR_SHIP_METHODS.some((m) => m.key === v);
+
+type ShipFields = { status?: unknown; reship_tracking_no?: unknown; ship_back_method?: unknown };
+type BiText = { th: string; en: string };
+
+/** ตัดช่องว่าง + ตัวใหญ่ · ว่าง = null */
+export function cleanTrackingNo(v: unknown): string | null {
+  return String(v ?? "").replace(/\s+/g, "").toUpperCase() || null;
+}
+/** เลขพัสดุหน้าตาผิด (กันพิมพ์ - หรือ "ไม่มี" ให้ผ่าน) · ว่าง = ไม่ตรวจ */
+export function trackingNoError(v: unknown): BiText | null {
+  const c = cleanTrackingNo(v);
+  if (!c || (/^[A-Z0-9][A-Z0-9-]{5,39}$/.test(c) && c.replace(/\D/g, "").length >= 3)) return null;
+  return { th: "เลขพัสดุไม่ถูกต้อง — ใช้ตัวอังกฤษ/ตัวเลข 6 ตัวขึ้นไป", en: "That tracking number doesn't look right. Use 6 or more letters and digits." };
+}
+export const hasShipProof = (r: ShipFields): boolean => !!cleanTrackingNo(r.reship_tracking_no) || isRepairShipMethod(r.ship_back_method);
+
+/**
+ * ตรวจก่อนบันทึกงานซ่อม (after = ค่าหลังแก้ ครบทั้ง 3 ช่อง) — ใช้ทั้งหน้าจอและ API
+ * งานเก่าที่ส่งคืนไปแล้วโดยไม่มีเลข แก้ช่องอื่นต่อได้ · แต่ถ้ามีเลขอยู่แล้วห้ามลบทิ้งทั้งที่ยังเป็น "ส่งคืนแล้ว"
+ */
+export function repairShipError(before: ShipFields | null, after: ShipFields): BiText | null {
+  const bad = cleanTrackingNo(after.reship_tracking_no) !== cleanTrackingNo(before?.reship_tracking_no) ? trackingNoError(after.reship_tracking_no) : null;
+  if (bad) return bad;
+  if (after.status !== "shipped_back" || hasShipProof(after)) return null;
+  if (before?.status === "shipped_back" && !hasShipProof(before)) return null;
+  return { th: "ใส่เลขพัสดุที่ส่งกลับก่อน (หรือเลือก ลูกค้ามารับเอง / แมสเซนเจอร์)", en: "Enter the return tracking number first (or choose customer pickup / messenger)" };
 }
 
 /** งานที่ยังค้าง (ใช้นับการ์ดตัวเลข) */

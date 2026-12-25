@@ -46,7 +46,7 @@ import {
   DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, INSTRUCTION_STATUS,
   type EngravePosition, type EngraveType,
   commandBoxOf, commandHint, commandIconOf, commandTakesAddress, type CommandDetail,
-  decodeEngraveSku, engraveNeedsAsk, engraveSkuMaps, engraveSaveError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
+  decodeEngraveSku, engraveNeedsAsk, engraveSkuMaps, engraveSaveError, guessEngraveFromNote, invalidEngraveChars, planEngraveSpecials, splitEngraveChars,
   engraveSlotProgress, fillEmptyEngraveSlots, freePieceNumbers, guessEngraveNamesFromNote, nextPieceNumber, splitPastedNames,
 } from "@/lib/order-ops";
 import { formatDateTime } from "@/lib/date";
@@ -1432,7 +1432,7 @@ export function EngraveMachineSettings({ options, onChanged }: { options: Option
         <div className="mb-1 text-xs font-medium text-slate-600">{t("ตัวที่สลักได้เสมอ", "Always engravable")}</div>
         <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">A-Z · a-z · 0-9 · {t("เว้นวรรค", "space")} <span className="text-xs text-slate-400">{t("(ล็อกไว้ แก้ไม่ได้)", "(locked)")}</span></div>
       </div>
-      <OptionList kind="engrave_special" title={t("ตัวพิเศษที่สลักได้ (ปุ่มลัดในฟอร์ม)", "Special characters (shortcut buttons in the form)")} placeholder={t("วางตัวพิเศษใหม่ 1 ตัว เช่น ♥", "Paste 1 new special character, e.g. ♥")} options={options} onChanged={onChanged} single />
+      <OptionList kind="engrave_special" title={t("ตัวพิเศษที่สลักได้ (ปุ่มลัดในฟอร์ม)", "Special characters (shortcut buttons in the form)")} placeholder={t("วางได้หลายตัว เช่น _ - . ♥", "Paste one or more, e.g. _ - . ♥")} options={options} onChanged={onChanged} single />
       <OptionList kind="engrave_font" title={t("ฟอนต์ที่เครื่องสลักมี (ตัวบนสุด = ค่าเริ่มต้น)", "Fonts on the machine (top = default)")} placeholder={t("ชื่อฟอนต์ใหม่ เช่น Arial", "New font name, e.g. Arial")} options={options} onChanged={onChanged} fontPreview />
       <SkuCodeList kind="engrave_sku_type" title={t("รหัสท้าย SKU → รูปแบบ (ตัวอักษรก่อน / เช่น WK45-05G/2 → G)", "SKU suffix → style (letter before /, e.g. WK45-05G/2 → G)")} choices={ENGRAVE_TYPES} options={options} onChanged={onChanged} />
       <SkuCodeList kind="engrave_sku_pos" title={t("รหัสท้าย SKU → ตำแหน่ง (ตัวเลขหลัง / เช่น WK45-05G/2 → 2)", "SKU suffix → position (number after /, e.g. WK45-05G/2 → 2)")} choices={ENGRAVE_POSITIONS} options={options} onChanged={onChanged} />
@@ -1447,12 +1447,33 @@ function OptionList({ kind, title, placeholder, options, onChanged, single, font
   const toast = useToast();
   const t = useT();
   const [label, setLabel] = useState("");
+  const [busy, setBusy] = useState(false);
   const rows = options.filter((o) => o.kind === kind);
+  const setActive = (id: string, is_active: boolean) => opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "options", id, patch: { is_active } }) });
+  /** ตัวพิเศษ: วางหลายตัวพร้อมกันได้ (2026-12-25) — ตัวที่ซ่อนอยู่ = เปิดกลับ · ตัวที่มีแล้ว = ข้าม · ย้อนกลับ = ซ่อนชุดที่เพิ่งใส่ */
+  const addMany = async (v: string) => {
+    if (busy) return;
+    const { add: fresh, show, skip } = planEngraveSpecials(v, rows);
+    if (!fresh.length && !show.length) { toast.error(t("ตัวนี้สลักได้อยู่แล้ว ไม่ต้องเพิ่ม", "This one can already be engraved, no need to add it")); return; }
+    setBusy(true);
+    const done: string[] = [];
+    let order = Math.max(0, ...rows.map((r) => r.sort_order));
+    try {
+      for (const id of show) { await setActive(id, true); done.push(id); }
+      for (const c of fresh) { const r = await opsJson<{ row: { id: string } }>("/api/order-ops", { method: "POST", body: JSON.stringify({ t: "options", kind, label: c, sort_order: ++order }) }); done.push(r.row.id); }
+      setLabel("");
+    } catch (e) { toast.error((e as Error).message); }
+    setBusy(false);
+    onChanged();
+    if (done.length) toast.undo(t(`เพิ่มแล้ว ${done.length} ตัว`, `Added ${done.length}`) + (skip.length ? t(` · มีอยู่แล้ว ${skip.join(" ")}`, ` · already there ${skip.join(" ")}`) : ""), async () => {
+      try { for (const id of done) await setActive(id, false); } catch (e) { toast.error((e as Error).message); }
+      onChanged();
+    });
+  };
   const add = async () => {
     const v = label.trim();
     if (!v) return;
-    if (single && splitEngraveChars(v).length !== 1) { toast.error(t("ใส่ทีละ 1 ตัว", "One character at a time")); return; }
-    if (single && /^[A-Za-z0-9 ]$/.test(v)) { toast.error(t("ตัวนี้สลักได้อยู่แล้ว ไม่ต้องเพิ่ม", "This one can already be engraved, no need to add it")); return; }
+    if (single) { await addMany(v); return; }
     try { await opsJson("/api/order-ops", { method: "POST", body: JSON.stringify({ t: "options", kind, label: v, sort_order: rows.length + 1 }) }); setLabel(""); onChanged(); }
     catch (e) { toast.error((e as Error).message); }
   };
@@ -1486,7 +1507,7 @@ function OptionList({ kind, title, placeholder, options, onChanged, single, font
         ))}
         <li className="flex gap-2 px-3 py-1.5">
           <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder={placeholder} className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm" />
-          <button onClick={add} className="rounded-md bg-sky-600 px-3 text-xs font-medium text-white hover:bg-sky-700">{t("เพิ่ม", "Add")}</button>
+          <button onClick={add} disabled={busy} className="rounded-md bg-sky-600 px-3 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-50">{t("เพิ่ม", "Add")}</button>
         </li>
       </ul>
     </div>

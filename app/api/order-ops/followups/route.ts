@@ -1,5 +1,5 @@
 /**
- * API 📦 ส่งของตามไป — แท็บ "ส่งของตามไป" หน้า /order-ops/after-sales (กติกา lib/order-followup · ข้อมูล lib/order-followup-server)
+ * API 📦 ส่งของตามไป — งาน "ส่งของเพิ่ม" ในแท็บซ่อม หน้า /order-ops/after-sales (กติกา lib/order-followup · ข้อมูล lib/order-followup-server)
  * ตาราง after_sales_cases kind "followup"
  *
  * GET    รายการ (status=open,waiting_pack… · q · trash=1 · page) + summary
@@ -18,6 +18,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { reqT } from "@/lib/lang-server";
 import { whoAmI } from "@/lib/order-ops-server";
+import { cleanTrackingNo, isRepairShipMethod, trackingNoError } from "@/lib/order-ops";
 import { cleanFollowupItems, followupMoveError, followupSaveError, FOLLOWUP_KIND } from "@/lib/order-followup";
 import { createFollowup, followupById, loadFollowupReport, orderBasics, packHistory, toFollowupRow, FOLLOWUP_COLS } from "@/lib/order-followup-server";
 
@@ -28,7 +29,6 @@ const ENTITY = "after_sales_cases";
 const uuidRe = /^[0-9a-f-]{36}$/i;
 const txt = (v: unknown, max = 500): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 const uuid = (v: unknown): string | null => (typeof v === "string" && uuidRe.test(v) ? v : null);
-const track = (v: unknown): string | null => { const t = txt(v, 60); return t ? t.replace(/\s+/g, "").toUpperCase() : null; };
 const OPEN_STATUSES = ["open", "waiting_pack", "packed"];
 
 export async function GET(request: Request) {
@@ -138,20 +138,25 @@ export async function POST(request: Request) {
     const to = String(body.status ?? "");
     const before = id ? await followupById(admin, id) : null;
     if (!before || before.deleted_at) return bad({ th: "ไม่พบงานนี้", en: "Job not found" }, 404);
-    const tracking = track(body.tracking_no) ?? before.reship_tracking_no;
-    const err = followupMoveError(before.status, to, tracking);
+    // เลขพัสดุ/วิธีส่ง: ส่งมา = ใช้ค่าใหม่ (มีเลข = ล้างวิธีส่ง · กลับกันด้วย) · ไม่ส่งมา = ค่าเดิม
+    const given = "tracking_no" in body || "ship_back_method" in body;
+    const tracking = given ? cleanTrackingNo(body.tracking_no) : before.reship_tracking_no;
+    const method = !given ? before.ship_back_method : !tracking && isRepairShipMethod(body.ship_back_method) ? body.ship_back_method : null;
+    const err = (tracking !== before.reship_tracking_no ? trackingNoError(tracking) : null) ?? followupMoveError(before.status, to, tracking, method);
     if (err) return bad(err);
-    if (before.status === to && (to !== "shipped" || tracking === before.reship_tracking_no)) return NextResponse.json({ row: before, unchanged: true });
+    const shipChanged = tracking !== before.reship_tracking_no || method !== before.ship_back_method;
+    if (before.status === to && !shipChanged) return NextResponse.json({ row: before, unchanged: true });
     const now = new Date().toISOString();
     const patch: Row = { status: to };
-    if (to === "shipped") { patch.reship_tracking_no = tracking; if (!before.reshipped_at) patch.reshipped_at = now; }
+    if (shipChanged) Object.assign(patch, { reship_tracking_no: tracking, ship_back_method: method });
+    if (to === "shipped" && !before.reshipped_at) patch.reshipped_at = now;
     if (to === "closed") { patch.closed_at = now; patch.closed_by_name = me.name; }
     if (before.status === "closed" && to !== "closed") { patch.closed_at = null; patch.closed_by_name = null; }
-    if ((to === "waiting_pack" || to === "open") && before.status === "shipped") patch.reshipped_at = null;
+    if (before.status === "shipped" && to !== "shipped" && to !== "closed") patch.reshipped_at = null;
     const { data, error } = await admin.from(ENTITY).update({ ...patch, updated_at: now }).eq("id", before.id).eq("status", before.status).select(FOLLOWUP_COLS).maybeSingle();
     if (error) return bad({ th: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", en: "Couldn't save — try again" }, 500);
     if (!data) return bad({ th: "มีคนเปลี่ยนสถานะงานนี้ไปก่อนแล้ว — รีเฟรชแล้วลองใหม่", en: "Someone changed this job first — refresh and try again" }, 409);
-    await writeAudit(admin, { action: "status", entityType: ENTITY, entityId: before.id, actorId: me.id, actorName: me.name, metadata: { code: before.case_no, changes: auditDiff({ status: before.status, reship_tracking_no: before.reship_tracking_no }, { status: to, reship_tracking_no: patch.reship_tracking_no ?? before.reship_tracking_no }) } });
+    await writeAudit(admin, { action: "status", entityType: ENTITY, entityId: before.id, actorId: me.id, actorName: me.name, metadata: { code: before.case_no, changes: auditDiff({ status: before.status, reship_tracking_no: before.reship_tracking_no, ship_back_method: before.ship_back_method }, { status: to, reship_tracking_no: tracking, ship_back_method: method }) } });
     return NextResponse.json({ row: toFollowupRow(data as Row), prev: before.status });
   }
 
