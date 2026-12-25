@@ -118,45 +118,112 @@ export function defaultBones(box: { x: number; y: number; w: number; h: number }
   const X = (f: number) => Math.round(box.x + box.w * f), Y = (f: number) => Math.round(box.y + box.h * f);
   const b = (id: string, name: string, name_en: string, parent: string | null, x: number, y: number, tx: number, ty: number, kind: Bone["kind"] = "joint", amp?: number): Bone =>
     ({ id, name, name_en, parent, kind, x: X(x), y: Y(y), tx: X(tx), ty: Y(ty), ...(amp ? { amp } : {}) });
-  // สัดส่วนตัวการ์ตูนหัวโต (หัว ~1/3 ของตัว) = มาสคอตของร้าน · ตัวสูงกว่านี้ลากจุดปรับเอง
+  // ผอมสูง = ตัวละครสัดส่วนคนจริง (หัว ~1/5) · ป้อม = ตัวหัวโต (หัว ~1/3)
+  if (box.w < box.h * 0.48) return [
+    b("hip", "สะโพก", "Hips", null, 0.5, 0.53, 0.5, 0.47),
+    b("body", "ลำตัว", "Body", "hip", 0.5, 0.47, 0.5, 0.21),
+    b("head", "หัว", "Head", "body", 0.5, 0.21, 0.5, 0.03),
+    b("arm", "ต้นแขนขวา", "Right upper arm", "body", 0.34, 0.25, 0.22, 0.36),
+    b("fore", "ปลายแขนขวา", "Right forearm", "arm", 0.22, 0.36, 0.18, 0.47),
+    b("hand", "มือขวา", "Right hand", "fore", 0.18, 0.47, 0.17, 0.52),
+    b("arm2", "ต้นแขนซ้าย", "Left upper arm", "body", 0.66, 0.25, 0.78, 0.36),
+    b("fore2", "ปลายแขนซ้าย", "Left forearm", "arm2", 0.78, 0.36, 0.82, 0.47),
+    b("hand2", "มือซ้าย", "Left hand", "fore2", 0.82, 0.47, 0.83, 0.52),
+    ...legBones((i, n, e, p, x, y, tx, ty) => b(i, n, e, p, 0.5 + (x - 0.5) * 1.7, y === 0.58 ? 0.54 : y === 0.76 ? 0.74 : y, 0.5 + (tx - 0.5) * 1.7, ty === 0.76 ? 0.74 : ty), "hip"),
+    b("hair", "ผมซ้าย", "Hair, left", "head", 0.66, 0.12, 0.76, 0.38, "sway", 3),
+    b("hair2", "ผมขวา", "Hair, right", "head", 0.34, 0.12, 0.24, 0.38, "sway", 3),
+    b("skirt", "กระโปรง", "Skirt", "body", 0.5, 0.45, 0.5, 0.58, "sway", 2),
+  ];
+  // "ขวา/ซ้าย" = ข้างของตัวละคร (แขนขวาอยู่ฝั่งซ้ายของภาพ) · รหัสไม่มีเลข = ขวา · ลงท้าย 2 = ซ้าย
   return [
-    b("legs", "ขา", "Legs", null, 0.5, 0.98, 0.5, 0.52),
-    b("body", "ลำตัว", "Body", "legs", 0.5, 0.52, 0.5, 0.31),
+    b("hip", "สะโพก", "Hips", null, 0.5, 0.56, 0.5, 0.52),
+    b("body", "ลำตัว", "Body", "hip", 0.5, 0.52, 0.5, 0.31),
     b("head", "หัว", "Head", "body", 0.5, 0.31, 0.5, 0.08),
-    b("arm", "ต้นแขน", "Upper arm", "body", 0.38, 0.35, 0.3, 0.42),
-    b("fore", "ปลายแขน", "Forearm", "arm", 0.3, 0.42, 0.24, 0.49),
-    b("hand", "มือ", "Hand", "fore", 0.24, 0.49, 0.22, 0.53),
-    b("hair", "ผม", "Hair", "head", 0.62, 0.2, 0.68, 0.5, "sway", 3),
+    b("arm", "ต้นแขนขวา", "Right upper arm", "body", 0.38, 0.35, 0.3, 0.42),
+    b("fore", "ปลายแขนขวา", "Right forearm", "arm", 0.3, 0.42, 0.24, 0.49),
+    b("hand", "มือขวา", "Right hand", "fore", 0.24, 0.49, 0.22, 0.53),
+    b("arm2", "ต้นแขนซ้าย", "Left upper arm", "body", 0.62, 0.35, 0.7, 0.42),
+    b("fore2", "ปลายแขนซ้าย", "Left forearm", "arm2", 0.7, 0.42, 0.76, 0.49),
+    b("hand2", "มือซ้าย", "Left hand", "fore2", 0.76, 0.49, 0.78, 0.53),
+    ...legBones(b, "hip"),
+    b("hair", "ผมซ้าย", "Hair, left", "head", 0.62, 0.2, 0.68, 0.5, "sway", 3),
+    b("hair2", "ผมขวา", "Hair, right", "head", 0.38, 0.2, 0.32, 0.5, "sway", 3),
     b("skirt", "กระโปรง", "Skirt", "body", 0.5, 0.5, 0.5, 0.64, "sway", 2),
   ];
 }
+type Mk = (id: string, name: string, name_en: string, parent: string | null, x: number, y: number, tx: number, ty: number) => Bone;
+const legBones = (b: Mk, root: string): Bone[] => [
+  b("thigh", "ต้นขาขวา", "Right thigh", root, 0.43, 0.58, 0.43, 0.76),
+  b("shin", "หน้าแข้งขวา", "Right shin", "thigh", 0.43, 0.76, 0.43, 0.93),
+  b("foot", "เท้าขวา", "Right foot", "shin", 0.43, 0.93, 0.41, 0.98),
+  b("thigh2", "ต้นขาซ้าย", "Left thigh", root, 0.57, 0.58, 0.57, 0.76),
+  b("shin2", "หน้าแข้งซ้าย", "Left shin", "thigh2", 0.57, 0.76, 0.57, 0.93),
+  b("foot2", "เท้าซ้าย", "Left foot", "shin2", 0.57, 0.93, 0.59, 0.98),
+];
 export const ARM_IDS = ["arm", "fore", "hand"];
+export const LEG_IDS = ["thigh", "shin", "foot"];
+/** ข้าง: "" = ขวาของตัวละคร · "2" = ซ้าย */
+export type Side = "" | "2";
+export const SIDES: Side[] = ["", "2"];
+const both = (ids: readonly string[]) => SIDES.flatMap((s) => ids.map((i) => i + s));
+
+/** งานรุ่นแรก (แขนข้างเดียว ขาชิ้นเดียว) → เติมแขนอีกข้างและขาสองข้าง · ของเดิมอยู่ครบ */
+export function addFullBody(doc: PuppetDoc): PuppetDoc {
+  const has = (id: string) => doc.bones.some((b) => b.id === id), body = doc.bones.find((b) => b.id === "body"); if (!body) return doc;
+  const root = doc.bones.find((b) => !b.parent) ?? body, low = Math.max(root.y, root.ty), top = Math.min(root.y, root.ty), H = Math.max(low, doc.h * 0.7) - top || doc.h * 0.4;
+  const add: Bone[] = [];
+  if (!has("arm2")) for (const id of ARM_IDS) { const a = doc.bones.find((b) => b.id === id); if (a) add.push({ ...a, id: `${id}2`, name: a.name.replace(/ขวา|$/, "ซ้าย"), name_en: `Left ${a.name_en.replace(/^right /i, "").toLowerCase()}`, parent: a.parent && ARM_IDS.includes(a.parent) ? `${a.parent}2` : a.parent, x: 2 * body.x - a.x, tx: 2 * body.x - a.tx }); }
+  if (!has("thigh") && !has("thigh2")) {
+    const W = H * 0.9, mk: Mk = (id, name, name_en, parent, x, y, tx, ty) => ({ id, name, name_en, parent, kind: "joint", x: Math.round(body.x + (x - 0.5) * W), y: Math.round(top + ((y - 0.52) / 0.46) * H), tx: Math.round(body.x + (tx - 0.5) * W), ty: Math.round(top + ((ty - 0.52) / 0.46) * H) });
+    add.push(...legBones(mk, root.id));
+  }
+  return add.length ? { ...doc, bones: [...doc.bones, ...add] } : doc;
+}
+export const isFullBody = (bones: readonly Bone[]) => [...both(ARM_IDS), ...both(LEG_IDS)].every((i) => bones.some((b) => b.id === i));
 
 /** สลับแขนซ้าย-ขวา (กลับด้านรอบแกนลำตัว) */
 export function flipArm(bones: readonly Bone[]): Bone[] {
   const c = bones.find((b) => b.id === "body")?.x ?? 0;
-  return bones.map((b) => (ARM_IDS.includes(b.id) ? { ...b, x: 2 * c - b.x, tx: 2 * c - b.tx } : b));
+  return bones.map((b) => (ARM_IDS.includes(b.id.replace(/2$/, "")) ? { ...b, x: 2 * c - b.x, tx: 2 * c - b.tx } : b));
 }
 
-const NAME_HINTS: { re: RegExp; bones: string[]; role?: PuppetLayer["role"] }[] = [
+const NAME_HINTS: { re: RegExp; bones: string[]; sided?: boolean; role?: PuppetLayer["role"] }[] = [
+  { re: /brow|คิ้ว|眉/i, bones: ["head"], role: "brow" },
   { re: /eye|pupil|iris|lash|ตา(?!ม)|目|瞳/i, bones: ["head"], role: "eye" },
   { re: /mouth|lip|ปาก|口/i, bones: ["head"], role: "mouth" },
-  { re: /hair|ผม|髪/i, bones: ["head", "hair"] },
-  { re: /hand|มือ|手/i, bones: ["hand"] },
-  { re: /arm|sleeve|แขน|腕|袖/i, bones: ["arm", "fore", "hand"] },
-  { re: /skirt|dress|กระโปรง|スカート/i, bones: ["body", "legs", "skirt"] },
+  { re: /hair|ผม|髪/i, bones: ["hair"], sided: true },
+  { re: /hand|มือ|手/i, bones: ["hand"], sided: true },
+  { re: /arm|sleeve|แขน|腕|袖/i, bones: ARM_IDS, sided: true },
+  { re: /skirt|dress|กระโปรง|スカート/i, bones: ["body", "hip", "legs", "skirt"] },
   { re: /head|face|หัว|หน้า|顔|頭/i, bones: ["head"] },
-  { re: /leg|foot|shoe|ขา|เท้า|รองเท้า|足/i, bones: ["legs"] },
+  { re: /thigh|ต้นขา/i, bones: ["thigh"], sided: true }, { re: /foot|shoe|boot|เท้า|รองเท้า|足/i, bones: ["foot"], sided: true },
+  { re: /leg|shin|sock|ขา|แข้ง|ถุงเท้า/i, bones: LEG_IDS, sided: true },
 ];
 /** เดาว่าชั้นนี้ควรขยับตามอะไร: ชื่อชั้นก่อน → ตำแหน่ง (อยู่ในหัวทั้งชิ้น = หัว · ไม่งั้นงอตามลำตัว) */
 export function guessBind(l: Pick<PuppetLayer, "name" | "left" | "top" | "w" | "h">, bones: readonly Bone[]): { bones: string[]; role: PuppetLayer["role"] } {
   const has = (ids: string[]) => ids.filter((i) => bones.some((b) => b.id === i));
-  for (const h of NAME_HINTS) if (h.re.test(l.name)) { const b = has(h.bones); if (b.length) return { bones: b, role: h.role ?? "none" }; }
   const head = bones.find((b) => b.id === "head"), body = bones.find((b) => b.id === "body");
+  // ข้าง: ชื่อบอก (L/R ซ้าย/ขวา) ก่อน → ตำแหน่งเทียบแกนลำตัว · คร่อมกลาง = ทั้งสองข้าง
+  const sides = (hair = false): Side[] => {
+    const flip = (s: Side): Side[] => (hair ? [s ? "" : "2"] : [s]);   // ผม: รหัสเดิม "hair" = ซ้ายของตัวละคร
+    if (/(^|[^a-z])(l|left)([^a-z]|$)|ซ้าย/i.test(l.name)) return flip("2");
+    if (/(^|[^a-z])(r|right)([^a-z]|$)|ขวา/i.test(l.name)) return flip("");
+    if (!body) return SIDES;
+    const m = l.w * 0.2; return l.left + l.w - m <= body.x ? flip("") : l.left + m >= body.x ? flip("2") : SIDES;
+  };
+  const legs = () => { const b = has(sides().flatMap((s) => LEG_IDS.map((i) => i + s))); return b.length ? b : has(["legs"]); };
+  for (const h of NAME_HINTS) if (h.re.test(l.name)) {
+    const hair = h.bones[0] === "hair", want = h.sided ? sides(hair).flatMap((s) => h.bones.map((i) => i + s)) : h.bones;
+    let b = has(want); if (h.sided && !b.length) b = has(h.bones);
+    if (!b.length && h.re.test("leg")) b = has(["legs"]);
+    if (!b.length && h.re.test("foot")) b = has(["legs"]);
+    if (hair && b.length) b = [...has(["head"]), ...b];
+    if (b.length) return { bones: b, role: h.role ?? "none" };
+  }
   if (head && l.top + l.h <= head.y + Math.abs(head.y - head.ty) * 0.15) return { bones: ["head"], role: "none" };
-  if (head && body && l.top < head.y) return { bones: has(["legs", "body", "head"]), role: "none" };
-  if (body && l.top >= body.y) return { bones: ["legs"], role: "none" };
-  return { bones: has(["legs", "body"]), role: "none" };
+  if (head && body && l.top < head.y) return { bones: [...has(["hip", "body", "head"]), ...(l.top + l.h > body.y + Math.abs(body.y - body.ty) * 0.6 ? legs() : [])], role: "none" };
+  if (body && l.top >= body.y) return { bones: legs(), role: "none" };
+  return { bones: [...has(["hip", "body"]), ...(body && l.top + l.h > body.y + Math.abs(body.y - body.ty) * 0.6 ? legs() : [])], role: "none" };
 }
 
 /** ลบกระดูก (พร้อมลูกหลาน) → ชั้นที่ผูกไว้ย้ายไปแม่ · จังหวะของตัวที่ลบหายไปด้วย */

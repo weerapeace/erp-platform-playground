@@ -5,27 +5,16 @@
  *   บันทึกทุกครั้ง = เวอร์ชันใหม่ · ลบ = ถังขยะ กู้คืนได้ · ลบถาวรได้เฉพาะของในถังขยะ · ผิดพลาด = throw Error(ข้อความภาษาคน)
  */
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
-import { placeMascot, type Placement } from "@/lib/mascot/place";
+import { sendJson as send } from "@/lib/mascot/shop";
 import { cleanDoc, type MascotDoc, type MascotPub } from "@/lib/mascot/rig";
 
 export type Character = { id: string; name: string; nameEn: string; note: string; doc: MascotDoc; version: number; updatedAt: string; updatedBy: string | null; deletedAt: string | null };
 export type CharacterVersion = { id: string; n: number; at: string; by: string | null; doc: MascotDoc };
-export type Shop = { id: string; name: string; slug: string };
 
 const API = "/api/mascot-studio", EVT = "mascot-studio:changed";
 const changed = () => window.dispatchEvent(new Event(EVT));
 
-async function send(url: string, method = "GET", body?: unknown): Promise<Record<string, unknown>> {
-  let res: Response;
-  const form = body instanceof FormData;
-  try { res = await apiFetch(url, { method, headers: body && !form ? { "Content-Type": "application/json" } : undefined, body: body ? (form ? body : JSON.stringify(body)) : undefined }); }
-  catch { throw new Error(tr("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง", "Can't connect. Please try again")); }
-  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok || json.error) throw new Error(typeof json.error === "string" ? json.error : tr("ทำรายการไม่ได้ ลองใหม่อีกครั้ง", "Something went wrong. Please try again"));
-  return json;
-}
 const call = async <T,>(url: string, method?: string, body?: unknown) => (await send(url, method, body)).data as T;
 
 type Row = { id: string; name: string; name_en: string | null; note: string | null; doc: unknown; version: number; updated_at: string; updated_by: string | null; is_active: boolean; deleted_at: string | null };
@@ -55,17 +44,6 @@ export async function publishPack(id: string, form: FormData): Promise<{ pub: Ma
   const r = await call<{ pub: MascotPub; version: number }>(`${API}/${id}/publish`, "POST", form); changed(); return r;
 }
 
-/* ─────────── ส่งเข้าหน้าร้าน (ร่างเท่านั้น — ลูกค้ายังไม่เห็นจนกว่าจะกดเผยแพร่ในหน้าจัดการเว็บ) ─────────── */
-export const listShops = async () => ((await send("/api/website/shops")).shops as Shop[]) ?? [];
-type Block = Record<string, unknown> & { type: string };
-/** ใส่ตัวละครใน Section "ตัวละครขยับได้" ของหน้าแรก (ไม่มี = เพิ่มใหม่ท้ายหน้า) · คืนโครงเดิมไว้ย้อนกลับ */
-export async function placeInShop(shop: Shop, ref: string, lines: MascotDoc["lines"], at: Placement): Promise<{ undo: () => Promise<void> }> {
-  const [{ newBlock }, cur] = await Promise.all([import("@/lib/website-blocks"), send(`/api/website/layout?shop=${encodeURIComponent(shop.slug)}`)]);
-  const before = (cur.draft ?? cur.published) as Block[], hadDraft = cur.hasDraft === true;
-  const next = placeMascot(before, ref, lines, at, () => newBlock("mascot", before.length + 1, { uniqueId: true }) as unknown as Block);
-  await send("/api/website/layout", "PUT", { shopId: shop.id, blocks: next, mode: "draft" });
-  return { undo: async () => { await (hadDraft ? send("/api/website/layout", "PUT", { shopId: shop.id, blocks: before, mode: "draft" }) : send(`/api/website/layout?shopId=${encodeURIComponent(shop.id)}`, "DELETE")); } };
-}
 export function useCharacters(enabled: boolean) {
   const [rows, setRows] = useState<Character[]>([]), [ready, setReady] = useState(false), [error, setError] = useState<string | null>(null);
   const reload = useCallback(async () => {

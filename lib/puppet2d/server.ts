@@ -19,10 +19,11 @@ export function cleanPuppet(b: Record<string, unknown>): { row?: PuppetBody; err
   const from = b.images && typeof b.images === "object" ? (b.images as Record<string, unknown>) : {}, images: Record<string, string> = {};
   for (const l of doc.layers) { const k = Object.hasOwn(from, l.src) ? from[l.src] : null; if (typeof k !== "string" || !KEY_RE.test(k)) return { error: "รูปบางชั้นยังอัปไม่ครบ กรุณาบันทึกอีกครั้ง" }; images[l.src] = k; }
   const thumb = typeof b.thumb === "string" && b.thumb.length < 120_000 && THUMB_RE.test(b.thumb) ? b.thumb : null;
-  return { row: { name, doc, images, thumb } };
+  return { row: { name, doc: { ...doc, pub: null }, images, thumb } };   // pub = เซิร์ฟเวอร์เขียนเอง (ไม่เชื่อค่าจากหน้าจอ)
 }
 /** สรุปสั้น ๆ สำหรับประวัติ (ไม่เก็บทั้งก้อน) */
 export const puppetAudit = (r: { name: string; doc: PuppetDoc }) => ({
   name: r.name, layers: r.doc.layers.length, bones: r.doc.bones.map((b) => b.name).join(", "), dur: r.doc.dur, speed: r.doc.speed,
   keys: Object.values(r.doc.tracks).reduce((a, k) => a + k.length, 0), faces: r.doc.faces.map((f) => `${f.t}:${f.face}`).join(", "),
+  poses: (r.doc.seq ?? []).map((s) => s.pose).join(" > "), says: (r.doc.says ?? []).map((s) => s.th || s.en).join(" / "), voice: r.doc.voice?.name ?? null,
 });

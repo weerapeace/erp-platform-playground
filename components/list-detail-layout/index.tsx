@@ -23,6 +23,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DrawerNavButtons } from "@/components/modal";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { canListArrowNav, listSibling } from "@/lib/list-detail-nav";
@@ -67,6 +68,7 @@ export function ListDetailLayout({
   /** ความกว้างเริ่มของแผงขวา (CSS grid) */
   detailWidth?: string;
 }) {
+  const t = useT();
   const wide = useMediaQuery("(min-width: 1024px)");
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -126,7 +128,7 @@ export function ListDetailLayout({
           <div className="fixed inset-0 z-[45] flex flex-col bg-white">
             <div className="flex h-12 shrink-0 items-center gap-2 border-b border-slate-200 px-2">
               <button type="button" onClick={() => onActivate(null)} className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-sm text-blue-600 hover:bg-blue-50">
-                <Icon name="back" /> กลับ
+                <Icon name="back" /> {t("กลับ", "Back")}
               </button>
               <div className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{mobileTitle}</div>
               {nav && <DrawerNavButtons nav={nav} />}
@@ -145,20 +147,20 @@ export function ListDetailLayout({
         <div ref={split.containerRef} style={split.style(detailWidth)}
           className={`grid min-h-0 flex-1 ${storageKey ? "grid-cols-[minmax(0,1fr)_14px_var(--ld-w)]" : "grid-cols-[minmax(0,1fr)_var(--ld-w)] gap-3"}`}>
           <div ref={listRef} className="min-h-0 overflow-y-auto overscroll-contain pr-1">{list}</div>
-          {storageKey && <SplitHandle split={split} label="ปรับความกว้างแผงรายละเอียด" />}
+          {storageKey && <SplitHandle split={split} label={t("ปรับความกว้างแผงรายละเอียด", "Resize the detail panel")} />}
           <div data-page-guide-avoid className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
             {activeId && detail ? (
               <>
                 {nav && (
                   <div className="flex h-9 shrink-0 items-center gap-2 border-b border-slate-100 px-3 text-[11px] text-slate-400">
-                    <span>↑ ↓ เลื่อนรายการ</span>
+                    <span>{t("↑ ↓ เลื่อนรายการ", "↑ ↓ move through the list")}</span>
                     <span className="ml-auto"><DrawerNavButtons nav={nav} /></span>
                   </div>
                 )}
                 {detail}
               </>
             ) : (
-              <div className="flex flex-1 items-center justify-center p-6 text-center text-sm text-slate-400">{emptyDetail ?? "เลือกรายการทางซ้ายเพื่อดูรายละเอียด"}</div>
+              <div className="flex flex-1 items-center justify-center p-6 text-center text-sm text-slate-400">{emptyDetail ?? t("เลือกรายการทางซ้ายเพื่อดูรายละเอียด", "Pick an item on the left to see its details")}</div>
             )}
           </div>
         </div>

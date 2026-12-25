@@ -4,6 +4,7 @@
  *   loadSetRecipes(admin, skuIds?)   สูตรของ SKU ที่เป็นชุด (ไม่ส่ง = ทุกชุดที่ใช้งานอยู่) → Map<set_sku_id, SetRecipe>
  *   explodeSetLines(admin, lines)    แตกบรรทัดที่เป็นชุดเป็นชิ้น (ตัวตัด/คืนคลังออนไลน์ · หน้าแพ็ก · รายงานขาย)
  *   setStockFrom(recipes, stock)     ยอดชุดจาก Map ยอดชิ้น (เช่น ยอดคลัง WH-ONLINE ของหน้าสต็อกออนไลน์)
+ *   (รหัสร้านที่ผูกกับชุด: ถอดตอนลบ / ผูกกลับตอนกู้คืน = lib/sku-set-codes-server)
  * ต้องเรียกด้วย supabaseAdmin หลังตรวจสิทธิ์แล้ว (sku_bundles เปิด RLS ไม่มี policy)
  * ⚠️ ไม่เขียนสต๊อกเอง — ตัวตัด/คืนจริงอยู่ lib/online-stock-ledger-server (เรียก explodeSetLines ก่อนตัด)
  */
@@ -88,33 +89,35 @@ export async function packagingSkuIds(admin: Admin, skuIds: readonly string[]): 
   return out;
 }
 
+type Tr = (th: string, en: string) => string;
+
 /** หา/สร้าง SKU ของชุด · รหัสซ้ำกับ SKU ที่มีอยู่ = ใช้ตัวเดิม */
-async function ensureSetSku(admin: Admin, code: string, name: string, actor: { id: string | null; name: string | null }): Promise<{ id: string | null; created: boolean; error: string | null }> {
+async function ensureSetSku(admin: Admin, code: string, name: string, actor: { id: string | null; name: string | null }, t: Tr): Promise<{ id: string | null; created: boolean; error: string | null }> {
   const c = code.trim();
-  if (!c) return { id: null, created: false, error: "ต้องใส่รหัสชุด" };
+  if (!c) return { id: null, created: false, error: t("ต้องใส่รหัสชุด", "Enter a set code") };
   const { data: ex } = await admin.from("skus_v2").select("id").eq("code", c).maybeSingle();
   if (ex) return { id: (ex as { id: string }).id, created: false, error: null };
   const { data, error } = await admin.from("skus_v2").insert({ code: c, barcode: c, name_th: name || c, is_active: true, sale_ok: true, purchase_ok: false }).select("id").single();
-  if (error || !data) return { id: null, created: false, error: error?.message ?? "สร้าง SKU ของชุดไม่สำเร็จ" };
+  if (error || !data) return { id: null, created: false, error: error?.message ?? t("สร้าง SKU ของชุดไม่สำเร็จ", "Couldn't create the set SKU") };
   await writeAudit(admin, { action: "create", entityType: "skus_v2", entityId: (data as { id: string }).id, actorId: actor.id, actorName: actor.name, metadata: { via: "sku_sets", code: c, name } });
   return { id: (data as { id: string }).id, created: true, error: null };
 }
 
 /** สร้างชุด 1 ชุด (ใช้ทั้ง POST และสร้างจากร่าง) */
-export async function createSet(admin: Admin, input: { name: string; note?: string | null; set_sku_id?: string | null; new_code?: string | null; items: { sku_id: string; qty: number }[] }, actor: { id: string | null; name: string | null }): Promise<{ id: string | null; set_sku_id: string | null; error: string | null }> {
+export async function createSet(admin: Admin, input: { name: string; name_en?: string | null; note?: string | null; set_sku_id?: string | null; new_code?: string | null; items: { sku_id: string; qty: number }[] }, actor: { id: string | null; name: string | null }, t: Tr = (th) => th): Promise<{ id: string | null; set_sku_id: string | null; error: string | null }> {
   const name = input.name.trim();
   let setSkuId = input.set_sku_id ?? null;
   if (!setSkuId) {
-    const r = await ensureSetSku(admin, input.new_code ?? "", name, actor);
+    const r = await ensureSetSku(admin, input.new_code ?? "", name, actor, t);
     if (r.error) return { id: null, set_sku_id: null, error: r.error };
     setSkuId = r.id;
   }
   const items = cleanSetItems(input.items, setSkuId);
-  if (!items.length) return { id: null, set_sku_id: setSkuId, error: "ชุดต้องมีชิ้นอย่างน้อย 1 ชิ้น" };
+  if (!items.length) return { id: null, set_sku_id: setSkuId, error: t("ชุดต้องมีชิ้นอย่างน้อย 1 ชิ้น", "A set needs at least 1 piece") };
   const { data: dup } = await admin.from("sku_bundles").select("id").eq("kind", "set").eq("set_sku_id", setSkuId!).not("is_active", "is", false).maybeSingle();
-  if (dup) return { id: null, set_sku_id: setSkuId, error: "SKU นี้เป็นชุดอยู่แล้ว — เปิดชุดเดิมแก้แทน" };
-  const { data: b, error } = await admin.from("sku_bundles").insert({ kind: "set", set_sku_id: setSkuId, name: name || null, note: (input.note ?? "").trim() || null, created_by: actor.id }).select("id").single();
-  if (error || !b) return { id: null, set_sku_id: setSkuId, error: error?.message ?? "สร้างชุดไม่สำเร็จ" };
+  if (dup) return { id: null, set_sku_id: setSkuId, error: t("SKU นี้เป็นชุดอยู่แล้ว — เปิดชุดเดิมแก้แทน", "This SKU is already a set — edit that set instead") };
+  const { data: b, error } = await admin.from("sku_bundles").insert({ kind: "set", set_sku_id: setSkuId, name: name || null, name_en: (input.name_en ?? "").trim() || null, note: (input.note ?? "").trim() || null, created_by: actor.id }).select("id").single();
+  if (error || !b) return { id: null, set_sku_id: setSkuId, error: error?.message ?? t("สร้างชุดไม่สำเร็จ", "Couldn't create the set") };
   const { error: iErr } = await admin.from("sku_bundle_items").insert(items.map((it, i) => ({ bundle_id: (b as { id: string }).id, sku_id: it.sku_id, qty: it.qty, sort_order: i })));
   if (iErr) { await admin.from("sku_bundles").delete().eq("id", (b as { id: string }).id); return { id: null, set_sku_id: setSkuId, error: iErr.message }; }
   // ชื่อ SKU ของชุดยังเป็นรหัสล้วน (ของเก่าจาก Odoo) → ใส่ชื่อชุดให้

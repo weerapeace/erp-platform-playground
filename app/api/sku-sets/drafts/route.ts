@@ -10,7 +10,7 @@
  *                               ตอบ undo = ข้อมูลไว้ย้อนทั้งชุด
  *                             · ชุดที่มีอยู่แล้ว ส่ง existing_set_sku_id = แค่จับคู่ ไม่สร้างใหม่ (2026-12-18)
  *   POST { undo }             → ย้อน: ชุดลงถังขยะ · คู่รหัสร้านกลับค่าเดิม (เฉพาะที่ยังชี้ SKU ของชุด) · รายการออเดอร์ที่เติมให้กลับเป็นว่าง · SKU ที่สร้างให้ = ปิดใช้ (ไม่ลบ)
- * สิทธิ์ products.view (ดู) / products.edit (บันทึก) · audit ทุกขั้น
+ * สิทธิ์ products.view (ดู) / sku_sets.edit (บันทึก) · ส่งได้ครั้งละไม่เกิน MAX_DRAFTS ชุด (หน้าจอแบ่งส่งเป็นรอบ ๆ เอง) · audit ทุกขั้น
  * ⚠️ ไม่ส่งอะไรขึ้นร้าน ไม่ตัดสต๊อก — แค่บันทึกสูตรชุด + คู่รหัสในระบบเรา
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -21,6 +21,7 @@ import { writeAudit } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { parseAnySetCode, planSetDrafts, defaultSetName, type ShopSetCode } from "@/lib/sku-set";
 import { createSet } from "@/lib/sku-set-server";
+import { reqT } from "@/lib/lang-server";
 import { loadShopVariants, saveMatches, type MatchPrev } from "@/lib/online-stock-match-server";
 import { platformIds } from "@/lib/online-stock-server";
 import { isStockShop, type StockShop } from "@/lib/online-stock";
@@ -29,6 +30,9 @@ import { slashlessKey, mapKey } from "@/lib/online-stock-match";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 60;
+
+/** มากกว่านี้ = ปฏิเสธทั้งก้อน (เดิมตัดทิ้งเงียบ ๆ ที่ 300) */
+const MAX_DRAFTS = 300;
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 const chunks = <T,>(xs: T[], n: number): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
@@ -156,14 +160,15 @@ export async function GET(request: NextRequest) {
 type DraftIn = { set_code?: string; name?: string; items?: { sku_id: string; qty: number }[]; shop_codes?: { shop: string; code: string; brand_id?: string | null }[]; existing_set_sku_id?: string | null };
 
 export async function POST(request: NextRequest) {
-  const denied = await guardApi(request, "products.edit"); if (denied) return denied;
+  const denied = await guardApi(request, "sku_sets.edit"); if (denied) return denied;
   const actor = await actorOf(request);
   let body: { drafts?: DraftIn[]; undo?: DraftUndo };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const admin = supabaseAdmin();
   if (body.undo) return NextResponse.json({ ...(await undoDrafts(admin, body.undo, actor)), error: null });
 
-  const list = (body.drafts ?? []).slice(0, 300);
+  const list = body.drafts ?? [];
+  if (list.length > MAX_DRAFTS) return NextResponse.json({ error: reqT(request)(`ส่งได้ครั้งละไม่เกิน ${MAX_DRAFTS} ชุด — ยังไม่ได้สร้างอะไร`, `At most ${MAX_DRAFTS} sets at a time — nothing was created`) }, { status: 400 });
   if (!list.length) return NextResponse.json({ error: "ยังไม่ได้เลือกชุด" }, { status: 400 });
   const undo: DraftUndo = { bundle_ids: [], created_sku_ids: [], set_skus: [], mappings: [], previous: [], order_items: [] };
   const failed: string[] = [];
@@ -177,7 +182,7 @@ export async function POST(request: NextRequest) {
     }
     const code = (d.set_code ?? "").trim();
     const { data: before } = await admin.from("skus_v2").select("id").eq("code", code).maybeSingle();
-    const r = await createSet(admin, { name: d.name ?? code, new_code: code, items: d.items ?? [] }, actor);
+    const r = await createSet(admin, { name: d.name ?? code, new_code: code, items: d.items ?? [] }, actor, reqT(request));
     if (r.error || !r.id || !r.set_sku_id) { failed.push(`${code}: ${r.error ?? "สร้างไม่สำเร็จ"}`); continue; }
     undo.bundle_ids.push(r.id); undo.set_skus.push(r.set_sku_id);
     if (!before) undo.created_sku_ids.push(r.set_sku_id);

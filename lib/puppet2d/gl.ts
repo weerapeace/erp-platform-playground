@@ -3,15 +3,15 @@
  * สตูดิโอขยับรูปวาด — ตัววาด (WebGL2 ไม่ใช้ไลบรารี) · วิธีงอภาพด้วยตาข่ายยกมาจากตัวมาสคอตหน้าเว็บ
  *   draw(doc, t, view) วาด 1 เฟรม → จอ · วิดีโอ · GIF · แผ่นภาพขยับ ใช้ตัวเดียวกัน = ได้ภาพเหมือนกัน
  */
-import { faceShape, layerShown, ownFace, poseAt } from "./anim";
-import type { Srcs } from "./images";
+import { faceNow, poseAt } from "./anim";
 import { gridMesh, pointWeights, worldMats, type Mat, type Pose } from "./rig";
-import type { Bone, PuppetDoc, PuppetLayer } from "./types";
+import type { Bone, PuppetDoc, PuppetLayer, Srcs } from "./types";
 
 /** ส่วนของแผ่นงานที่อยู่ในภาพ: จุดมุมซ้ายบน + พิกเซลภาพต่อ 1 หน่วยงาน */
 export type View = { x: number; y: number; scale: number };
 type Mesh = { key: string; vao: WebGLVertexArrayObject; vbo: WebGLBuffer; ubo: WebGLBuffer; ibo: WebGLBuffer; src: Float32Array; out: Float32Array; n: number; bones: string[]; wi: Uint8Array; wv: Float32Array };
 const MAXW = 4;
+const nearEye = (eyes: PuppetDoc["eyes"], x: number) => { let e = eyes[0]; for (const q of eyes) if (Math.abs(q.x - x) - q.w / 2 < Math.abs(e.x - x) - e.w / 2) e = q; return e; };
 
 const VS = "#version 300 es\nin vec2 p;in vec2 u;out vec2 v;uniform vec4 w;void main(){v=u;gl_Position=vec4((p.x-w.x)*w.z-1.,1.-(p.y-w.y)*w.w,0,1);}";
 const FS = "#version 300 es\nprecision mediump float;in vec2 v;out vec4 o;uniform sampler2D t;uniform float a;uniform float d;void main(){vec4 c=texture(t,v);o=vec4(mix(c.rgb,vec3(.29,.13,.17)*c.a,d),c.a)*a;}";
@@ -85,19 +85,24 @@ export class PuppetGL {
     gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform4f(this.uView, view.x, view.y, (2 * view.scale) / W, (2 * view.scale) / H);
     const mats = worldMats(doc.bones, pose), rootM: Mat = [1, 0, 0, 1, pose.x, pose.y];
-    const first = faceShape(doc, t, { eye: false, mouth: false }).face, own = ownFace(doc.layers, first), f = faceShape(doc, t, own);
+    const f = faceNow(doc, t), midX = doc.eyes.length > 1 ? doc.eyes.reduce((a, e) => a + e.x, 0) / doc.eyes.length : doc.bones.find((b) => b.id === "head")?.x ?? doc.w / 2;
     const bonesKey = doc.bones.map((b) => `${b.id}:${b.parent}:${b.kind}:${b.x},${b.y},${b.tx},${b.ty}`).join(";");
     for (const l of doc.layers) {
-      const c = srcs.get(l.src); if (!c || !layerShown(l, f.face, own)) continue;
+      const c = srcs.get(l.src); if (!c || !f.shown(l)) continue;
       const m = this.meshOf(l, doc.bones, bonesKey), M = m.bones.map((id) => mats.get(id) ?? rootM), o = m.out, s = m.src;
-      const eye = l.role === "eye" && !l.face, mouth = l.role === "mouth" && !l.face, cx = l.left + l.w / 2, cy = l.top + l.h * 0.35;
+      const eye = l.role === "eye" && !l.face, mouth = l.role === "mouth" && !l.face, brow = l.role === "brow" && !l.face, cx = l.left + l.w / 2, cy = l.top + l.h * 0.35;
       for (let i = 0, k = 0; i < s.length; i += 2, k += MAXW) {
         let x = s[i], y = s[i + 1];
         if (eye && doc.eyes.length) {
-          let e = doc.eyes[0]; for (const q of doc.eyes) if (Math.abs(q.x - x) - q.w / 2 < Math.abs(e.x - x) - e.w / 2) e = q;
+          const e = nearEye(doc.eyes, x);
           const py = e.y + e.h * 0.22, u = (x - e.x) / (e.w / 2 || 1);
           y = py + (y - py) * f.open - f.arc * e.h * 0.45 * Math.max(0, 1 - u * u);
-        } else if (mouth) { x = cx + (x - cx) * f.mx; y = cy + (y - cy) * f.my; }
+          if (f.tilt) y += f.tilt * e.h * Math.max(0, 0.5 + 0.5 * u * (midX < e.x ? -1 : 1)) * Math.max(0, Math.min(1, (py - s[i + 1]) / (e.h * 0.6) + 0.35));   // หัวตากดลง = ตาโกรธ
+        } else if (mouth) { const u = (x - cx) / (l.w / 2 || 1); x = cx + (x - cx) * f.mx; y = cy + (y - cy) * f.my + f.bend * l.w * 0.12 * (0.5 - u * u); }
+        else if (brow && (f.by || f.bt)) {
+          const e = doc.eyes.length ? nearEye(doc.eyes, x) : { x: cx, w: l.w, h: l.h * 3 }, u = Math.max(-1.2, Math.min(1.2, (x - e.x) / (e.w / 2 || 1)));
+          y += e.h * (f.by + f.bt * 0.5 * u * (midX < e.x ? -1 : 1));
+        }
         let X = 0, Y = 0, any = false;
         for (let q = 0; q < MAXW; q++) { const w = m.wv[k + q]; if (!w) break; any = true; const A = M[m.wi[k + q]]; X += w * (A[0] * x + A[2] * y + A[4]); Y += w * (A[1] * x + A[3] * y + A[5]); }
         o[i] = any ? X : x + rootM[4]; o[i + 1] = any ? Y : y + rootM[5];

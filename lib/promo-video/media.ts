@@ -53,7 +53,7 @@ export const canRecordVideo = () => typeof MediaRecorder !== "undefined" && type
  */
 export async function recordCanvas(
   canvas: HTMLCanvasElement, durationSec: number, draw: (t: number) => void,
-  opts: { fps?: number; bitrate?: number; onProgress?: (p: number) => void; signal?: AbortSignal; audio?: { buffer: AudioBuffer; offset: number; volume: number } | null } = {},
+  opts: { fps?: number; bitrate?: number; onProgress?: (p: number) => void; signal?: AbortSignal; audio?: { buffer: AudioBuffer; offset: number; volume: number; /** เบาลงกี่วินาทีท้ายไฟล์ (ปกติ 0.8 · เสียงพูดใช้ 0.05) */ fade?: number } | null } = {},
 ): Promise<{ blob: Blob; mime: string; ext: "mp4" | "webm" }> {
   const fps = opts.fps ?? 30;
   const mime = pickVideoMime(!!opts.audio);
@@ -66,9 +66,9 @@ export async function recordCanvas(
     const gain = actx.createGain();
     src = actx.createBufferSource(); src.buffer = opts.audio.buffer;
     src.connect(gain); gain.connect(dest);
-    const v = opts.audio.volume, now = actx.currentTime;
+    const v = opts.audio.volume, fade = opts.audio.fade ?? 0.8, now = actx.currentTime;
     gain.gain.setValueAtTime(v, now);
-    gain.gain.setValueAtTime(v, now + Math.max(0, durationSec - 0.8));
+    gain.gain.setValueAtTime(v, now + Math.max(0, durationSec - fade));
     gain.gain.linearRampToValueAtTime(0, now + durationSec);
     dest.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
   }

@@ -3,7 +3,7 @@
 /**
  * 🔊 แถวตั้งเสียง 1 ช่อง (ของกลาง sound-slot) — ▶ ฟัง · อัปโหลด/อัปทับ · อัดจากไมค์ · ความดัง 0–150% · คืนค่าเดิม · ย้อนเสียงก่อนหน้า
  *   ทุกครั้งที่เปลี่ยน → แจ้งผลมีปุ่ม "ย้อนกลับ" 10 วิ (ฝั่งเซิร์ฟเวอร์ลงประวัติให้ — lib/sound-slot-server)
- *   ใช้ที่: สถานีแพ็ค (components/packing-station/sound-settings) · ทีวีโรงงาน (app/admin/tv)
+ *   ใช้ที่: สถานีแพ็ค (components/packing-station/sound-settings) · ทีวีโรงงาน (app/admin/tv) · เสียงพูดตัวละคร (app/marketing/puppet)
  *   ห้ามใช้: เสียงที่ไม่ต้องเก็บในฐานข้อมูล (เล่นเสียงสังเคราะห์อย่างเดียว → ใช้ playTone ใน ./player)
  */
 import { useEffect, useRef, useState } from "react";
@@ -29,9 +29,11 @@ export type SoundSlotRowProps = {
   play: (override?: { volume?: number }) => void;
   /** คืนข้อความผิดพลาด หรือ null = สำเร็จ */
   save: (patch: SoundSlotPatch) => Promise<string | null>;
+  /** วางในแผงแคบ → เรียงลงมาเสมอ ไม่แบ่งคอลัมน์ตามความกว้างจอ */
+  stack?: boolean;
 };
 
-export function SoundSlotRow({ m, label, when, baseLabel, canManage, maxSec, play, save }: SoundSlotRowProps) {
+export function SoundSlotRow({ m, label, when, baseLabel, canManage, maxSec, play, save, stack = false }: SoundSlotRowProps) {
   const toast = useToast();
   const t = useT();
   const recMax = (maxSec + 1) * 1000;
@@ -120,7 +122,7 @@ export function SoundSlotRow({ m, label, when, baseLabel, canManage, maxSec, pla
 
   const btn = "inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs hover:border-slate-400 disabled:opacity-50";
   return (
-    <li className="grid gap-2 py-2.5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] lg:items-center">
+    <li className={`grid gap-2 py-2.5 ${stack ? "" : "lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] lg:items-center"}`}>
       <div className="min-w-0">
         <p className="text-sm font-medium text-slate-900">{label}</p>
         {when && <p className="truncate text-xs text-slate-500">{when}</p>}

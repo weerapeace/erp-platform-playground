@@ -10,6 +10,7 @@ import { auditDiff, writeAuditFor } from "@/lib/audit";
 import { requestActor } from "@/lib/request-actor";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { cleanPub } from "@/lib/puppet2d/clean";
 import { PUPPETS, PUPPET_FULL, cleanPuppet, isUuid, puppetAudit, type PuppetBody } from "@/lib/puppet2d/server";
 
 export const dynamic = "force-dynamic";
@@ -41,6 +42,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
   let b: Record<string, unknown>;
   try { b = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
   const { row, error } = cleanPuppet(b); if (!row) return bad(error!);
+  row.doc.pub = cleanPub(p.doc?.pub);   // ชุดบนเว็บร้านคงเดิม (เขียนที่ /publish เท่านั้น)
   const actor = await requestActor(supabaseFromRequest(request)), admin = supabaseAdmin(), rev = Number(b.rev) || 0;
   const { data, error: e } = await admin.from(PUPPETS).update({ ...row, rev: rev + 1, updated_at: new Date().toISOString(), updated_by: actor.id, updated_by_name: actor.name })
     .eq("id", p.id).eq("rev", rev).is("deleted_at", null).select("id, rev").maybeSingle();
@@ -71,7 +73,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   }
   if (b?.action === "duplicate") {   // ใช้ไฟล์รูปชุดเดียวกัน (ไฟล์ไม่เคยถูกแก้/ลบ)
     const actor = await requestActor(supabaseFromRequest(request)), name = `${p.name} (สำเนา)`.slice(0, 120);
-    const { data, error } = await admin.from(PUPPETS).insert({ name, doc: p.doc, images: p.images, thumb: p.thumb, created_by: actor.id, created_by_name: actor.name, updated_by: actor.id, updated_by_name: actor.name }).select("id, rev").single();
+    const { data, error } = await admin.from(PUPPETS).insert({ name, doc: { ...p.doc, pub: null }, images: p.images, thumb: p.thumb, created_by: actor.id, created_by_name: actor.name, updated_by: actor.id, updated_by_name: actor.name }).select("id, rev").single();
     if (error || !data) return bad("ทำสำเนาไม่สำเร็จ กรุณาลองใหม่", 500);
     await writeAuditFor(request, admin, { action: "create", entityType: PUPPETS, entityId: data.id, metadata: { name, copied_from: p.id } });
     return NextResponse.json({ data, error: null });

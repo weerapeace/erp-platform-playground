@@ -74,7 +74,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const [engraveEdit, setEngraveEdit] = useState<{ letters: string; maxDigits: number; enabled: boolean } | null>(null);
   const engrave: EngraveRules = data?.engrave ?? DEFAULT_ENGRAVE_RULES;
   // ชุดสินค้าจากรหัสร้าน (2026-12-18)
-  const canCreateSet = canEdit && can("products.edit");
+  const canCreateSet = canEdit && can("sku_sets.edit");
   const [setDrafts, setSetDrafts] = useState<SetDraftOut[] | null>(null);
   const [setErr, setSetErr] = useState(false);
   const [onlySets, setOnlySets] = useState(false);
