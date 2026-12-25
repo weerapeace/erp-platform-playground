@@ -28,6 +28,8 @@ export type PromoElement = {
   icon?: string;
   /** รูป = r2 key */
   image_key?: string;
+  /** รูปนี้เป็นแผ่นภาพขยับ (หลายเฟรมเรียงเป็นตาราง · จากสตูดิโอขยับรูปวาด /marketing/puppet) — cols ช่องต่อแถว · n จำนวนเฟรม · fps */
+  sprite?: { cols: number; n: number; fps: number };
   /** เงา */
   shadow?: boolean;
   /** โผล่: ท่า · วินาทีในฉาก · ยาว */
@@ -106,6 +108,11 @@ export function cleanElements(raw: unknown): PromoElement[] | undefined {
     }
     if (typeof x.icon === "string" && ICON_RE.test(x.icon)) el.icon = x.icon;
     if (typeof x.image_key === "string" && x.image_key) el.image_key = x.image_key.slice(0, 400);
+    if (kind === "image" && x.sprite && typeof x.sprite === "object") {
+      const q = x.sprite as Record<string, unknown>;
+      const n = Math.round(num(q.n, 1, 120, 1)), cols = Math.round(num(q.cols, 1, 60, 1));
+      if (n > 1) el.sprite = { cols, n, fps: r3(num(q.fps, 1, 60, 12)) };
+    }
     if (typeof x.anim === "string" && (EL_ANIMS as string[]).includes(x.anim) && x.anim !== "none") el.anim = x.anim as ElAnim;
     if (x.at != null) el.at = Math.round(num(x.at, 0, 120, 0) * 100) / 100;
     if (x.dur != null) el.dur = Math.round(num(x.dur, 0.1, 3, 0.4) * 100) / 100;
@@ -217,6 +224,14 @@ export async function preloadElementImages(keys: string[], loader: (k: string) =
     const r = await loader(k); if (r.img) { IMGS.set(k, r.img); added = true; }
   }));
   return added;
+}
+/** แผ่นภาพขยับอัปไว้โฟลเดอร์นี้ → โหลดขนาดจริง (ย่อแล้วเฟรมจะเบลอ) · รูปอื่น 1200 */
+export const SPRITE_FOLDER = "promo-video-sprite";
+export const elementLoadWidth = (key: string) => (key.startsWith(`${SPRITE_FOLDER}/`) ? 0 : 1200);
+/** ช่องของเฟรม ณ เวลา t ในแผ่นภาพขยับ (วนไม่จบ) */
+export function spriteCell(s: { cols: number; n: number; fps: number }, W: number, H: number, t: number) {
+  const f = ((Math.floor(t * s.fps + 1e-6) % s.n) + s.n) % s.n, sw = W / s.cols, sh = H / Math.ceil(s.n / s.cols);
+  return { sx: (f % s.cols) * sw, sy: Math.floor(f / s.cols) * sh, sw, sh };
 }
 export const elementImageKeys = (els: PromoElement[] | undefined) => (els ?? []).filter((e) => e.kind === "image" && e.image_key).map((e) => e.image_key!);
 
@@ -335,7 +350,11 @@ export function drawElements(ctx: CanvasRenderingContext2D, W: number, H: number
       }
     } else if (el.kind === "image") {
       const img = elementImage(el.image_key);
-      if (img) {
+      if (img && el.sprite) {
+        const { sx, sy, sw, sh } = spriteCell(el.sprite, img.naturalWidth, img.naturalHeight, t);
+        const r = Math.min(bw / sw, bh / sh);
+        ctx.drawImage(img, sx, sy, sw, sh, (-sw * r) / 2, (-sh * r) / 2, sw * r, sh * r);
+      } else if (img) {
         const r = Math.min(bw / img.naturalWidth, bh / img.naturalHeight);
         const dw = img.naturalWidth * r, dh = img.naturalHeight * r;
         ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);

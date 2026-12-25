@@ -24,7 +24,7 @@ import { ASPECT_SIZE, drawVideoFrame, sceneTiming, videoDuration, videoSpans, ty
 import { buildZip, type ZipEntry } from "@/lib/zip";
 import { QUALITY_SCALE, packReadme, productFileName, qualityBitrate, sceneAlone, sceneFileName, scaledSize, withoutText, type ExportQuality } from "@/lib/promo-video/capcut-pack";
 import { canRecordVideo, downloadBlob, loadMusic, loadPromoImage, pickVideoMime, recordCanvas } from "@/lib/promo-video/media";
-import { elementImageKeys, preloadElementImages } from "@/lib/promo-video/elements";
+import { elementImageKeys, elementLoadWidth, preloadElementImages } from "@/lib/promo-video/elements";
 import { buildSoundtrack } from "@/lib/promo-video/sfx";
 import { renderPromoCover, renderPromoGif } from "@/lib/promo-video/gif";
 import { CheckPanel, type PromoCheck } from "./check-panel";
@@ -48,7 +48,7 @@ export async function recordPromo(canvas: HTMLCanvasElement, scenes: PromoScene[
   const [CW, CH] = scaledSize(W, H, q);
   canvas.width = CW; canvas.height = CH;
   const ctx = canvas.getContext("2d"); if (!ctx) throw new Error(tr("เบราว์เซอร์นี้วาดภาพไม่ได้", "This browser cannot draw the video"));
-  await preloadElementImages(scenes.flatMap((s) => elementImageKeys(s.elements)), (k) => loadPromoImage(k, 1200));   // รูปของชิ้นอิสระ (ทำหลายคลิปยังไม่ได้โหลด)
+  await preloadElementImages(scenes.flatMap((s) => elementImageKeys(s.elements)), (k) => loadPromoImage(k, elementLoadWidth(k)));   // รูปของชิ้นอิสระ (ทำหลายคลิปยังไม่ได้โหลด)
   const buffer = music?.key ? await loadMusic(music.key).catch(() => null) : null;
   const sfx = scenes[0]?.options.sfx;
   // มีเสียงประกอบท่า → ผสมเพลง + เสียงประกอบเป็นก้อนเดียวก่อนอัด (เหมือนที่ได้ยินในจอตัวอย่าง)

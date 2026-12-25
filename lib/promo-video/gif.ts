@@ -69,18 +69,9 @@ function lzw(out: Bytes, idx: Uint8Array) {
   out.byte(0);
 }
 
-/** ทำ GIF ทั้งคลิป · onProgress 0..1 · signal = ยกเลิก */
-export async function renderPromoGif(scenes: PromoScene[], aspect: PromoAspect, opts: { maxSide?: number; fps?: number; onProgress?: (p: number) => void; signal?: AbortSignal } = {}): Promise<Blob> {
-  const [W0, H0] = ASPECT_SIZE[aspect];
-  const sc = Math.min(1, (opts.maxSide ?? 480) / Math.max(W0, H0));
-  const W = Math.round(W0 * sc), H = Math.round(H0 * sc);
-  const fps = opts.fps ?? 12, dur = videoDuration(scenes), n = Math.max(1, Math.round(dur * fps));
-  // วาดที่ขนาดเต็ม (ตัววาดคิดตำแหน่งตามขนาดจริง) แล้วย่อลงผืนเล็ก
-  const big = document.createElement("canvas"); big.width = W0; big.height = H0;
-  const bctx = big.getContext("2d"); if (!bctx) throw new Error("no canvas");
-  const small = document.createElement("canvas"); small.width = W; small.height = H;
-  const sctx = small.getContext("2d", { willReadFrequently: true }); if (!sctx) throw new Error("no canvas");
-  const grab = (t: number) => { drawVideoFrame(bctx, W0, H0, t, scenes); sctx.drawImage(big, 0, 0, W, H); return sctx.getImageData(0, 0, W, H).data; };
+/** ตัวเขียนไฟล์ GIF กลาง: grab(t) = พิกเซล RGBA ขนาด W×H ณ เวลา t (วินาที) · ใช้ร่วมกับสตูดิโอขยับรูปวาด (lib/puppet2d/export.ts) */
+export async function encodeGif(W: number, H: number, dur: number, fps: number, grab: (t: number) => Uint8ClampedArray, opts: { onProgress?: (p: number) => void; signal?: AbortSignal } = {}): Promise<Blob> {
+  const n = Math.max(1, Math.round(dur * fps));
   const yieldUi = () => new Promise<void>((r) => setTimeout(r, 0));
 
   const samples: Uint8ClampedArray[] = [];
@@ -103,6 +94,20 @@ export async function renderPromoGif(scenes: PromoScene[], aspect: PromoAspect, 
   }
   out.byte(0x3b);
   return new Blob([out.out()], { type: "image/gif" });
+}
+
+/** ทำ GIF ทั้งคลิป · onProgress 0..1 · signal = ยกเลิก */
+export async function renderPromoGif(scenes: PromoScene[], aspect: PromoAspect, opts: { maxSide?: number; fps?: number; onProgress?: (p: number) => void; signal?: AbortSignal } = {}): Promise<Blob> {
+  const [W0, H0] = ASPECT_SIZE[aspect];
+  const sc = Math.min(1, (opts.maxSide ?? 480) / Math.max(W0, H0));
+  const W = Math.round(W0 * sc), H = Math.round(H0 * sc);
+  // วาดที่ขนาดเต็ม (ตัววาดคิดตำแหน่งตามขนาดจริง) แล้วย่อลงผืนเล็ก
+  const big = document.createElement("canvas"); big.width = W0; big.height = H0;
+  const bctx = big.getContext("2d"); if (!bctx) throw new Error("no canvas");
+  const small = document.createElement("canvas"); small.width = W; small.height = H;
+  const sctx = small.getContext("2d", { willReadFrequently: true }); if (!sctx) throw new Error("no canvas");
+  const grab = (t: number) => { drawVideoFrame(bctx, W0, H0, t, scenes); sctx.drawImage(big, 0, 0, W, H); return sctx.getImageData(0, 0, W, H).data; };
+  return encodeGif(W, H, videoDuration(scenes), opts.fps ?? 12, grab, opts);
 }
 
 /** รูปปก JPG = เฟรมที่เวลา t (ค่าตั้งต้น: ฉากแรกหลังสินค้าเข้าครบ) */

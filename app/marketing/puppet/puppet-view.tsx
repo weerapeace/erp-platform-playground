@@ -1,0 +1,69 @@
+"use client";
+/** สตูดิโอขยับรูปวาด — รายการงานในเครื่องนี้ (สร้าง · เปิดไฟล์งาน · สำเนา · ลบลงถังขยะ/กู้คืน) → หน้าแก้ (?id=) */
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "@/components/auth";
+import { useT } from "@/components/i18n";
+import { Icon } from "@/components/icon";
+import { ConfirmDialog } from "@/components/modal";
+import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
+import { useToast } from "@/components/toast";
+import { buildDoc, newId } from "@/lib/puppet2d/images";
+import { PUPPET_EXT, copyPuppet, listPuppets, loadPuppet, readPuppetFile, removePuppet, restorePuppet, trashPuppet, type Opened, type PuppetRow } from "@/lib/puppet2d/store";
+import { ImportModal } from "./import-modal";
+import { Studio } from "./studio";
+import { btnLine, btnMain, card } from "./ui";
+
+export function PuppetView() {
+  const t = useT(), router = useRouter(), id = useSearchParams().get("id"), { can, permsReady } = useAuth();
+  const [fresh, setFresh] = useState<Opened | null>(null), [open, setOpen] = useState<Opened | null>(null), [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let on = true; setErr(null);
+    if (!id) { setOpen(null); return; }
+    if (fresh?.id === id) { setOpen(fresh); return; }
+    loadPuppet(id).then((p) => { if (on) { if (p) setOpen(p); else setErr(t("ไม่พบงานนี้ในเครื่องนี้ งานเก็บอยู่ในเบราว์เซอร์ที่สร้าง ใช้ปุ่ม \"ไฟล์งาน\" เพื่อย้ายเครื่อง", "This character isn't on this device. Use a project file to move it between computers.")); } }).catch((e: Error) => on && setErr(e.message));
+    return () => { on = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, fresh]);
+  if (!permsReady) return <LoadingState />;
+  if (!can("tasks.view")) return <div className="p-8 text-sm text-[var(--ui-text-3)]">{t("คุณไม่มีสิทธิ์ใช้สตูดิโอขยับรูปวาด (ต้องมีสิทธิ์ดูงาน)", "You don't have access to this studio (task view permission needed)")}</div>;
+  const canEdit = can("tasks.edit"), back = () => { setFresh(null); setOpen(null); router.push("/marketing/puppet"); };
+  if (id) return err ? <ErrorState title={err} onRetry={back} /> : open?.id === id ? <Studio key={id} opened={open} canEdit={canEdit} isNew={fresh?.id === id} onBack={back} /> : <LoadingState />;
+  return <List canEdit={canEdit} onOpen={(i) => router.push(`/marketing/puppet?id=${i}`)} onNew={(p) => { setFresh(p); router.push(`/marketing/puppet?id=${p.id}`); }} />;
+}
+
+function List({ canEdit, onOpen, onNew }: { canEdit: boolean; onOpen: (id: string) => void; onNew: (p: Opened) => void }) {
+  const t = useT(), toast = useToast(), inp = useRef<HTMLInputElement>(null);
+  const [trash, setTrash] = useState(false), [rows, setRows] = useState<PuppetRow[] | null>(null), [err, setErr] = useState<string | null>(null), [add, setAdd] = useState(false), [kill, setKill] = useState<PuppetRow | null>(null);
+  const load = useCallback(() => { setErr(null); listPuppets(trash).then(setRows).catch((e: Error) => setErr(e.message)); }, [trash]);
+  useEffect(() => { setRows(null); load(); }, [load]);
+  const act = async (f: () => Promise<unknown>) => { try { await f(); load(); return true; } catch (e) { toast.error(t("ทำรายการไม่สำเร็จ", "That didn't work"), { details: e }); return false; } };
+  const remove = async (r: PuppetRow) => { if (await act(() => trashPuppet(r.id))) toast.undo(t(`ลบ "${r.name}" ลงถังขยะแล้ว`, `Moved "${r.name}" to trash`), async () => { await act(() => restorePuppet(r.id)); }); };
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 p-4">
+      <header className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1"><h1 className="text-xl font-semibold text-[var(--ui-text)]">{t("ขยับรูปวาด", "Animate a drawing")}</h1><p className="text-[13px] text-[var(--ui-text-3)]">{t("ใส่กระดูกให้รูปวาด แล้วทำให้โบกมือ กะพริบตา ผมพลิ้ว · งานเก็บในเบราว์เซอร์เครื่องนี้", "Add bones to a drawing to make it wave, blink and sway. Saved in this browser only.")}</p></div>
+        <button className={btnLine} onClick={() => setTrash((v) => !v)} aria-pressed={trash}><Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับไปงานทั้งหมด", "Back to characters") : t("ถังขยะ", "Trash")}</button>
+        {canEdit && !trash && <><button className={btnLine} onClick={() => inp.current?.click()}><Icon name="folder-open" /> {t("เปิดไฟล์งาน", "Open project file")}</button><button className={btnMain} onClick={() => setAdd(true)}><Icon name="plus" /> {t("ตัวละครใหม่", "New character")}</button></>}
+        <input ref={inp} type="file" accept={`${PUPPET_EXT},application/json`} className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; const p = await readPuppetFile(f, newId("p")).catch(() => null); if (p) onNew(p); else toast.error(t("ไฟล์นี้ไม่ใช่ไฟล์งานขยับรูปวาด หรือไฟล์เสีย", "Not a valid project file")); }} />
+      </header>
+      {err ? <ErrorState title={err} onRetry={load} /> : !rows ? <LoadingState variant="cards" /> : !rows.length ? (
+        <EmptyState icon={<Icon name="man" size={32} />} title={trash ? t("ถังขยะว่าง", "Trash is empty") : t("ยังไม่มีตัวละคร", "No characters yet")} hint={trash ? undefined : t("เริ่มจากไฟล์ PSD ที่แยกชั้น", "Start with a layered PSD")} onCreate={canEdit && !trash ? () => setAdd(true) : undefined} createLabel={t("ตัวละครใหม่", "New character")} />
+      ) : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">{rows.map((r) => (
+          <div key={r.id} className={`${card} overflow-hidden`}>
+            <button type="button" disabled={trash} onClick={() => onOpen(r.id)} className="block w-full text-left">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={r.thumb} alt="" className="aspect-square w-full bg-[var(--ui-page-2)] object-contain" />
+              <div className="p-3"><div className="truncate text-[14px] font-semibold text-[var(--ui-text)]">{r.name}</div><div className="text-[12px] text-[var(--ui-text-3)]">{new Date(r.updatedAt).toLocaleDateString(t("th-TH", "en-GB"))}</div></div>
+            </button>
+            {canEdit && <div className="flex gap-1 border-t border-[var(--ui-border-soft)] p-2">{trash
+              ? <><button className={`${btnLine} flex-1`} onClick={() => void act(() => restorePuppet(r.id))}><Icon name="arrow-back-up" /> {t("กู้คืน", "Restore")}</button><button className={btnLine} aria-label={t("ลบถาวร", "Delete forever")} title={t("ลบถาวร", "Delete forever")} onClick={() => setKill(r)}><Icon name="trash" /></button></>
+              : <><button className={`${btnLine} flex-1`} onClick={() => void act(() => copyPuppet(r.id, newId("p"), `${r.name} (${t("สำเนา", "copy")})`))}><Icon name="copy" /> {t("สำเนา", "Copy")}</button><button className={btnLine} aria-label={t("ลบ", "Delete")} title={t("ลบ (ลงถังขยะ)", "Delete (to trash)")} onClick={() => void remove(r)}><Icon name="trash" /></button></>}</div>}
+          </div>))}</div>
+      )}
+      {add && <ImportModal title={t("ตัวละครใหม่", "New character")} onClose={() => setAdd(false)} onDone={(r) => { const b = buildDoc(r); onNew({ id: newId("p"), name: r.name, doc: b.doc, srcs: b.srcs }); }} />}
+      <ConfirmDialog open={!!kill} onClose={() => setKill(null)} variant="danger" title={t("ลบถาวร", "Delete forever")} message={t(`ลบ "${kill?.name}" ถาวร กู้คืนไม่ได้`, `"${kill?.name}" will be deleted and can't be recovered.`)} confirmText={t("ลบถาวร", "Delete forever")} onConfirm={() => { const k = kill; setKill(null); if (k) void act(() => removePuppet(k.id)); }} />
+    </div>
+  );
+}

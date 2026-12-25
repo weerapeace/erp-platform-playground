@@ -60,3 +60,19 @@ describe("promo-video elements", () => {
     expect(parseMySets(null)).toEqual([]);
   });
 });
+
+describe("แผ่นภาพขยับ (จากสตูดิโอขยับรูปวาด)", () => {
+  it("ช่องเฟรมวนตามเวลา", async () => {
+    const { spriteCell } = await import("@/lib/promo-video/elements");
+    const s = { cols: 4, n: 10, fps: 10 };
+    expect(spriteCell(s, 400, 300, 0)).toEqual({ sx: 0, sy: 0, sw: 100, sh: 100 });
+    expect(spriteCell(s, 400, 300, 0.5)).toMatchObject({ sx: 100, sy: 100 });
+    expect(spriteCell(s, 400, 300, 1.05)).toMatchObject({ sx: 0, sy: 0 });
+  });
+  it("ผ่านตัวตรวจก่อนบันทึก · ค่าผิดถูกตัด", async () => {
+    const { cleanElements } = await import("@/lib/promo-video/elements");
+    const e = { id: "a", kind: "image", x: 0.5, y: 0.5, w: 0.5, h: 0.5, image_key: "k" };
+    expect(cleanElements([{ ...e, sprite: { cols: 6, n: 24, fps: 12 } }])?.[0].sprite).toEqual({ cols: 6, n: 24, fps: 12 });
+    expect(cleanElements([{ ...e, sprite: { n: "x" } }])?.[0].sprite).toBeUndefined();
+  });
+});

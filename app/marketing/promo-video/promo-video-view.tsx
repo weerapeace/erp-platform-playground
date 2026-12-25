@@ -87,6 +87,7 @@ function ProjectList({ canEdit }: { canEdit: boolean }) {
         <button className={btnLine} onClick={() => setTrash((v) => !v)}>
           <Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับรายการ", "Back to list") : t("ถังขยะ", "Trash")}
         </button>
+        {!trash && <Link href="/marketing/puppet" className={btnLine + " flex items-center gap-1.5"} title={t("ใส่กระดูกให้รูปวาดแล้วทำให้ขยับ ส่งเข้าวิดีโอได้", "Add bones to a drawing, animate it and send it to a video")}><Icon name="run" /> {t("ขยับรูปวาด", "Animate a drawing")}</Link>}
         {!trash && canEdit && <button className={btnMain} onClick={() => { setNewName(""); setNewOpen(true); }}><Icon name="plus" /> {t("งานวิดีโอใหม่", "New video")}</button>}
       </div>
       {err ? <ErrorState title={err} onRetry={load} /> : !rows ? <LoadingState /> : rows.length === 0 ? (

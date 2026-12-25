@@ -61,7 +61,7 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { useUserPref } from "@/lib/use-user-pref";
 import { CreateTab, type CreateSeed } from "./create-tab";
 import { ElementInspector, ElementRail, ElementsOverlay, Fold, LayersPanel, MultiInspector, MySetsPanel, elBoxH, elementMenu, type RailTab } from "./elements-ui";
-import { EL_MAX, MY_SETS_MAX, alignElements, cloneSet, distributeElements, duplicateElement, elementImageKeys, moveLayer, newElId, parseMySets, preloadElementImages, type AlignCmd, type MyElementSet, type PromoElement } from "@/lib/promo-video/elements";
+import { EL_MAX, MY_SETS_MAX, alignElements, cloneSet, distributeElements, duplicateElement, elementImageKeys, elementLoadWidth, moveLayer, newElId, parseMySets, preloadElementImages, type AlignCmd, type MyElementSet, type PromoElement } from "@/lib/promo-video/elements";
 import { detectTransparency, loadPromoImage } from "@/lib/promo-video/media";
 import { keyFromImageUrl } from "@/lib/promo-video/image-sources";
 import { shortcutKey } from "@/lib/shortcut-key";
@@ -241,7 +241,7 @@ export function Editor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => { const f = (e: KeyboardEvent) => keyRef.current(e); window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
   const elImgKeys = useMemo(() => sceneData.flatMap((sd) => elementImageKeys(sd.elements)).join("|"), [sceneData]);
-  useEffect(() => { if (elImgKeys) void preloadElementImages(elImgKeys.split("|"), (k) => loadPromoImage(k, 1200)); }, [elImgKeys]);
+  useEffect(() => { if (elImgKeys) void preloadElementImages(elImgKeys.split("|"), (k) => loadPromoImage(k, elementLoadWidth(k))); }, [elImgKeys]);
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={load} /></div>;
   if (!p) return <LoadingState />;
   if (p.deleted_at) return <div className="p-6"><ErrorState title={t("งานนี้อยู่ในถังขยะ", "This video is in the trash")} hint={<>{t("กู้คืนจากถังขยะในหน้ารายการก่อน จึงแก้ต่อได้", "Restore it from the trash on the list page to keep editing")} · <Link href="/marketing/promo-video" className="underline">{t("ไปหน้ารายการ", "Go to the list")}</Link></>} /></div>;
