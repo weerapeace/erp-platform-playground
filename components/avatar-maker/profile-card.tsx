@@ -11,6 +11,7 @@ import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { AVATAR_DEFAULT, applyAvatarMood, avatarForPerson, normalizeAvatar, readAvatarMood, type AvatarConfig, type AvatarMoodState } from "@/lib/avatar-parts";
+import { LoadingState } from "@/components/state-views";
 import { AvatarMoodPicker, ChibiMoodFrame } from "./mood";
 import Link from "next/link";
 import { AvatarMaker, AvatarView, avatarProfileBlob, avatarStageStyle } from "./index";
@@ -24,28 +25,30 @@ import { setDollPhoto, type DollPhotoResult } from "./doll3d-photo";
 
 type Stored = AvatarConfig & { use_as_photo?: boolean; prev_photo?: string | null };
 
-export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoChanged }: {
+export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoChanged, startOpen = false }: {
   userId: string;
   displayName: string;
   /** avatar_url ตอนนี้ (r2 key หรือ http) */
   currentPhoto: string | null;
   /** หลังตั้ง/คืนรูปโปรไฟล์ (ให้หน้าโปรไฟล์อัปเดตรูปวงกลม) */
   onPhotoChanged: (v: string | null) => void;
+  /** เปิดตัวแต่ง 3D ให้เลย (หน้า /misc/avatar) */
+  startOpen?: boolean;
 }) {
   const t = useT();
   const [loaded, setLoaded] = useState(false);
   const [saved, setSaved] = useState<Stored | null>(null);
   const [cfg, setCfg] = useState<AvatarConfig>(AVATAR_DEFAULT);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   /** กำลังดูแท็บ 3D (บันทึกเอง) → ซ่อนปุ่มบันทึกตัว 2D กันกดผิดแล้วรูปโปรไฟล์เปลี่ยน */
-  const [view3D, setView3D] = useState(false);
+  const [view3D, setView3D] = useState(startOpen);
   const [asPhoto, setAsPhoto] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   /** ใช้ตัวละคร 3D เป็นรูปโปรไฟล์อยู่ (เปลี่ยนรูปจากที่อื่น = ไม่นับ) */
   const [photo3D, setPhoto3D] = useState<Avatar3dPhoto | null>(null);
-  const [start3D, setStart3D] = useState(false);
+  const [start3D, setStart3D] = useState(startOpen);
   const active3D = photo3D && photo3D.photo_key === currentPhoto ? photo3D : null;
   const toast = useToast();
   const [mood, setMood] = useState<AvatarMoodState | null>(null);
@@ -139,7 +142,7 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
     finally { setBusy(false); }
   };
 
-  if (!loaded) return null;
+  if (!loaded) return startOpen ? <LoadingState /> : null;
   const edited2D = JSON.stringify(cfg) !== JSON.stringify(saved ? normalizeAvatar(saved, extra) : starter);
   const btn = "h-9 px-4 text-sm font-medium border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50";
   return (
