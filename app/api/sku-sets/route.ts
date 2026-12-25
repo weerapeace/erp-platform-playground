@@ -6,8 +6,9 @@
  *                                                   ต้นทุนชุด (รวมต้นทุนชิ้น) ส่งเฉพาะคนมีสิทธิ์ products.cost.view
  *   POST   { name, note?, set_sku_id? | new_code?, items:[{sku_id, qty}] }   → สร้างชุด (new_code = สร้าง SKU ของชุดให้)
  *   PATCH  { id, name?, note?, items?: [{sku_id, qty}] (แทนทั้งชุด), restore?: true }
- *   DELETE ?id=                → ย้ายไปถังขยะ (is_active=false · กู้คืนได้) · ?id=&permanent=1 → ลบถาวร (ต้องอยู่ในถังก่อน · SKU ไม่ถูกลบ)
- * สิทธิ์: products.view / products.edit · audit ทุกการแก้ (changes: auditDiff)
+ *   GET ?code=LM-GS140-L       → ชุดเดียวตามรหัส SKU ของชุด (ปุ่ม "แก้ชุดนี้" ในหน้าแพ็ก)
+ *   DELETE ?id=                → ย้ายไปถังขยะ (is_active=false · กู้คืนได้) + ถอดรหัสร้านที่ผูกไว้ (จำใน unbound_codes → กู้คืนแล้วผูกกลับให้) · ?id=&permanent=1 → ลบถาวร (ต้องอยู่ในถังก่อน · SKU ไม่ถูกลบ)
+ * สิทธิ์: products.view (ดู) / sku_sets.edit (สร้าง/แก้/ลบ · แยกจากแก้สินค้า 2026-12-25) · audit ทุกการแก้ (changes: auditDiff)
  * ⚠️ ไม่ตัดสต๊อกที่นี่ — ชุดไม่มียอดของตัวเอง (ตัวตัดคลังออนไลน์แตกชุดเป็นชิ้นเองผ่าน lib/sku-set-server)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -20,6 +21,8 @@ import { COST_PERM } from "@/lib/cost-access";
 import { setAvailable, setUnitCost } from "@/lib/sku-set";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { createSet, cleanSetItems as cleanItems, packagingSkuIds } from "@/lib/sku-set-server";
+import { loadSetCodes, unbindSetCodes, rebindSetCodes, type SetCode } from "@/lib/sku-set-codes-server";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -31,7 +34,7 @@ export type SetPiece = {
   is_packaging: boolean; is_active: boolean; cost: number | null;
 };
 export type SkuSet = {
-  id: string; name: string | null; note: string | null; created_at: string; updated_at: string; is_active: boolean;
+  id: string; name: string | null; name_en: string | null; note: string | null; created_at: string; updated_at: string; is_active: boolean;
   set_sku: { id: string; code: string; name: string; image: string | null } | null;
   pieces: SetPiece[];
   sets_all: number | null; sets_online: number | null; bottleneck_all: string | null; bottleneck_online: string | null;
@@ -45,7 +48,7 @@ async function actorOf(request: NextRequest) {
   return { id: user?.id ?? null, name: user?.email ?? null };
 }
 /** ชุดที่มีอยู่ → ข้อมูลครบสำหรับหน้าจอ (ยิงรวม ไม่ยิงต่อชุด) */
-async function loadSets(admin: Admin, rows: { id: string; name: string | null; note: string | null; created_at: string; updated_at: string; is_active: boolean | null; set_sku_id: string | null }[], withCost: boolean): Promise<SkuSet[]> {
+async function loadSets(admin: Admin, rows: { id: string; name: string | null; name_en: string | null; note: string | null; created_at: string; updated_at: string; is_active: boolean | null; set_sku_id: string | null }[], withCost: boolean): Promise<SkuSet[]> {
   if (!rows.length) return [];
   const { data: itemData } = await admin.from("sku_bundle_items").select("bundle_id, sku_id, qty, sort_order").in("bundle_id", rows.map((r) => r.id)).order("sort_order");
   const items = (itemData ?? []) as { bundle_id: string; sku_id: string; qty: number | string; sort_order: number }[];
@@ -91,7 +94,7 @@ async function loadSets(admin: Admin, rows: { id: string; name: string | null; n
     const cost = withCost ? setUnitCost(recipe, (id) => skus.get(id)?.standard_price ?? null) : { cost: null, missing: [] };
     const ss = r.set_sku_id ? skus.get(r.set_sku_id) : undefined;
     return {
-      id: r.id, name: r.name, note: r.note, created_at: r.created_at, updated_at: r.updated_at, is_active: r.is_active !== false,
+      id: r.id, name: r.name, name_en: r.name_en, note: r.note, created_at: r.created_at, updated_at: r.updated_at, is_active: r.is_active !== false,
       set_sku: ss ? { id: ss.id, code: ss.code, name: ss.name_th ?? ss.code, image: r2ImageUrl(ss.cover_image_r2_key, 240) } : null,
       pieces: recipe.map((p, k) => {
         const s = skus.get(p.sku_id);
@@ -110,7 +113,12 @@ async function loadSets(admin: Admin, rows: { id: string; name: string | null; n
   });
 }
 
-const COLS = "id, name, note, created_at, updated_at, is_active, set_sku_id";
+const COLS = "id, name, name_en, note, created_at, updated_at, is_active, set_sku_id";
+
+async function loadPackTag(admin: Admin): Promise<{ id: string; label: string } | null> {
+  const { data: fam } = await admin.from("product_families").select("id, name").ilike("name", "packaging").limit(1).maybeSingle();
+  return fam ? { id: (fam as { id: string }).id, label: (fam as { name: string }).name } : null;
+}
 
 export async function GET(request: NextRequest) {
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
@@ -118,6 +126,16 @@ export async function GET(request: NextRequest) {
   const search = (sp.get("search") ?? "").trim().toLowerCase();
   const trash = sp.get("trash") === "1";
   const admin = supabaseAdmin();
+  const code = (sp.get("code") ?? "").trim();
+  if (code) {
+    const { data: sku } = await admin.from("skus_v2").select("id").eq("code", code).maybeSingle();
+    const { data: one, error: e1 } = sku ? await admin.from("sku_bundles").select(COLS).eq("kind", "set").eq("set_sku_id", (sku as { id: string }).id).not("is_active", "is", false).maybeSingle() : { data: null, error: null };
+    if (e1) return NextResponse.json({ error: e1.message }, { status: 500 });
+    if (!one) return NextResponse.json({ error: reqT(request)("ไม่พบชุดนี้ (อาจถูกย้ายไปถังขยะ)", "Set not found (it may be in the trash)") }, { status: 404 });
+    const [withCost, packaging_tag] = await Promise.all([apiCan(request, COST_PERM), loadPackTag(admin)]);
+    const sets = await loadSets(admin, [one as Parameters<typeof loadSets>[1][number]], withCost);
+    return NextResponse.json({ sets, can_cost: withCost, packaging_tag, error: null });
+  }
   const { data, error } = await admin.from("sku_bundles").select(COLS).eq("kind", "set").order("updated_at", { ascending: false }).limit(2000);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const all = (data ?? []) as Parameters<typeof loadSets>[1];
@@ -125,52 +143,64 @@ export async function GET(request: NextRequest) {
   const rows = all.filter((b) => (trash ? b.is_active === false : b.is_active !== false));
   const withCost = await apiCan(request, COST_PERM);
   let sets = await loadSets(admin, rows, withCost);
-  if (search) sets = sets.filter((s) => [s.name, s.set_sku?.code, s.set_sku?.name, ...s.pieces.map((p) => `${p.code} ${p.name}`), ...s.shop_codes.map((c) => c.code)].some((t) => (t ?? "").toLowerCase().includes(search)));
-  const { data: fam } = await admin.from("product_families").select("id, name").ilike("name", "packaging").limit(1).maybeSingle();
-  const packaging_tag = fam ? { id: (fam as { id: string }).id, label: (fam as { name: string }).name } : null;
+  if (search) sets = sets.filter((s) => [s.name, s.name_en, s.set_sku?.code, s.set_sku?.name, ...s.pieces.map((p) => `${p.code} ${p.name}`), ...s.shop_codes.map((c) => c.code)].some((t) => (t ?? "").toLowerCase().includes(search)));
+  const packaging_tag = await loadPackTag(admin);
   return NextResponse.json({ sets, trash_count: trashCount, can_cost: withCost, packaging_tag, error: null });
 }
 
 export async function POST(request: NextRequest) {
-  const denied = await guardApi(request, "products.edit"); if (denied) return denied;
+  const denied = await guardApi(request, "sku_sets.edit"); if (denied) return denied;
+  const t = reqT(request);
   const actor = await actorOf(request);
-  let body: { name?: string; note?: string | null; set_sku_id?: string | null; new_code?: string | null; items?: unknown };
+  let body: { name?: string; name_en?: string | null; note?: string | null; set_sku_id?: string | null; new_code?: string | null; items?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
-  const r = await createSet(supabaseAdmin(), { name: body.name ?? "", note: body.note, set_sku_id: body.set_sku_id, new_code: body.new_code, items: cleanItems(body.items) }, actor);
+  const r = await createSet(supabaseAdmin(), { name: body.name ?? "", name_en: body.name_en, note: body.note, set_sku_id: body.set_sku_id, new_code: body.new_code, items: cleanItems(body.items) }, actor, reqT(request));
   if (r.error) return NextResponse.json({ error: r.error }, { status: 400 });
   return NextResponse.json({ id: r.id, set_sku_id: r.set_sku_id, error: null });
 }
 
 export async function PATCH(request: NextRequest) {
-  const denied = await guardApi(request, "products.edit"); if (denied) return denied;
+  const denied = await guardApi(request, "sku_sets.edit"); if (denied) return denied;
+  const t = reqT(request);
   const actor = await actorOf(request);
-  let body: { id?: string; name?: string | null; note?: string | null; items?: unknown; restore?: boolean };
+  let body: { id?: string; name?: string | null; name_en?: string | null; note?: string | null; items?: unknown; restore?: boolean };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
-  if (!body.id) return NextResponse.json({ error: "ต้องระบุ id" }, { status: 400 });
+  if (!body.id) return NextResponse.json({ error: t("ต้องระบุ id", "Missing id") }, { status: 400 });
   const admin = supabaseAdmin();
-  const { data: cur } = await admin.from("sku_bundles").select("id, name, note, is_active, set_sku_id, kind").eq("id", body.id).maybeSingle();
-  const b = cur as { id: string; name: string | null; note: string | null; is_active: boolean | null; set_sku_id: string | null; kind: string } | null;
-  if (!b || b.kind !== "set") return NextResponse.json({ error: "ไม่พบชุดนี้" }, { status: 404 });
+  const { data: cur } = await admin.from("sku_bundles").select("id, name, name_en, note, is_active, set_sku_id, kind, unbound_codes").eq("id", body.id).maybeSingle();
+  const b = cur as { id: string; name: string | null; name_en: string | null; note: string | null; is_active: boolean | null; set_sku_id: string | null; kind: string; unbound_codes: SetCode[] | null } | null;
+  if (!b || b.kind !== "set") return NextResponse.json({ error: t("ไม่พบชุดนี้", "Set not found") }, { status: 404 });
   const now = new Date().toISOString();
 
   if (body.restore) {
     if (b.set_sku_id) {
       const { data: dup } = await admin.from("sku_bundles").select("id").eq("kind", "set").eq("set_sku_id", b.set_sku_id).not("is_active", "is", false).neq("id", b.id).maybeSingle();
-      if (dup) return NextResponse.json({ error: "มีชุดอื่นใช้ SKU นี้อยู่แล้ว — กู้คืนไม่ได้" }, { status: 400 });
+      if (dup) return NextResponse.json({ error: t("มีชุดอื่นใช้ SKU นี้อยู่แล้ว — กู้คืนไม่ได้", "Another set already uses this SKU — can't restore") }, { status: 400 });
     }
     const { error } = await admin.from("sku_bundles").update({ is_active: true, updated_at: now }).eq("id", b.id);
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-    await writeAudit(admin, { action: "restore", entityType: "sku_bundles", entityId: b.id, actorId: actor.id, actorName: actor.name, metadata: { changes: auditDiff({ is_active: false }, { is_active: true }) } });
-    return NextResponse.json({ ok: true, error: null });
+    // ผูกรหัสร้านที่ถอดไว้ตอนลบกลับให้ (เฉพาะรหัสที่ยังว่าง — ถ้ามีคนไปจับคู่กับตัวอื่นแล้ว ไม่ทับ)
+    let rebound = { bound: 0, taken: [] as string[] };
+    if (b.set_sku_id && b.unbound_codes?.length) {
+      try { rebound = await rebindSetCodes(admin, b.set_sku_id, b.unbound_codes); }
+      catch (e) {
+        await admin.from("sku_bundles").update({ is_active: false }).eq("id", b.id);
+        return NextResponse.json({ error: t("ผูกรหัสร้านกลับไม่สำเร็จ — ชุดยังอยู่ในถังขยะ ลองใหม่อีกครั้ง", "Couldn't link the shop codes back — the set is still in the trash, try again"), details: String(e) }, { status: 500 });
+      }
+      await admin.from("sku_bundles").update({ unbound_codes: null }).eq("id", b.id);
+    }
+    await writeAudit(admin, { action: "restore", entityType: "sku_bundles", entityId: b.id, actorId: actor.id, actorName: actor.name, metadata: { rebound: rebound.bound, taken: rebound.taken, changes: auditDiff({ is_active: false }, { is_active: true }) } });
+    return NextResponse.json({ ok: true, rebound: rebound.bound, taken: rebound.taken, error: null });
   }
 
   const before: Record<string, unknown> = {}; const after: Record<string, unknown> = {};
   const upd: Record<string, unknown> = {};
   if (body.name !== undefined) { const v = (body.name ?? "").trim() || null; if (v !== b.name) { before.name = b.name; after.name = v; upd.name = v; } }
+  if (body.name_en !== undefined) { const v = (body.name_en ?? "").trim() || null; if (v !== b.name_en) { before.name_en = b.name_en; after.name_en = v; upd.name_en = v; } }
   if (body.note !== undefined) { const v = (body.note ?? "").trim() || null; if (v !== b.note) { before.note = b.note; after.note = v; upd.note = v; } }
   if (body.items !== undefined) {
     const items = cleanItems(body.items, b.set_sku_id);
-    if (!items.length) return NextResponse.json({ error: "ชุดต้องมีชิ้นอย่างน้อย 1 ชิ้น" }, { status: 400 });
+    if (!items.length) return NextResponse.json({ error: t("ชุดต้องมีชิ้นอย่างน้อย 1 ชิ้น", "A set needs at least 1 piece") }, { status: 400 });
     const { data: old } = await admin.from("sku_bundle_items").select("sku_id, qty").eq("bundle_id", b.id).order("sort_order");
     const oldItems = ((old ?? []) as { sku_id: string; qty: number | string }[]).map((x) => ({ sku_id: x.sku_id, qty: num(x.qty) }));
     if (JSON.stringify(oldItems) !== JSON.stringify(items)) {
@@ -201,22 +231,33 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const denied = await guardApi(request, "products.edit"); if (denied) return denied;
+  const denied = await guardApi(request, "sku_sets.edit"); if (denied) return denied;
+  const t = reqT(request);
   const actor = await actorOf(request);
   const id = request.nextUrl.searchParams.get("id");
   const permanent = request.nextUrl.searchParams.get("permanent") === "1";
-  if (!id) return NextResponse.json({ error: "ต้องระบุ id" }, { status: 400 });
+  if (!id) return NextResponse.json({ error: t("ต้องระบุ id", "Missing id") }, { status: 400 });
   const admin = supabaseAdmin();
   const { data } = await admin.from("sku_bundles").select("name, is_active, kind, set_sku_id").eq("id", id).maybeSingle();
   const b = data as { name: string | null; is_active: boolean | null; kind: string; set_sku_id: string | null } | null;
-  if (!b || b.kind !== "set") return NextResponse.json({ error: "ไม่พบชุดนี้" }, { status: 404 });
+  if (!b || b.kind !== "set") return NextResponse.json({ error: t("ไม่พบชุดนี้", "Set not found") }, { status: 404 });
   if (!permanent) {
-    const { error } = await admin.from("sku_bundles").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", id);
+    // ถอดรหัสร้านที่ผูกกับชุดนี้ (จำไว้ใน unbound_codes ก่อนถอด → กู้คืนแล้วผูกกลับให้) · รายการออเดอร์เดิมไม่แตะ
+    const codes = b.set_sku_id ? await loadSetCodes(admin, b.set_sku_id) : [];
+    const { error } = await admin.from("sku_bundles").update({ is_active: false, unbound_codes: codes.length ? codes : null, updated_at: new Date().toISOString() }).eq("id", id);
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-    await writeAudit(admin, { action: "archive", entityType: "sku_bundles", entityId: id, actorId: actor.id, actorName: actor.name, metadata: { kind: "set", name: b.name, changes: auditDiff({ is_active: true }, { is_active: false }) } });
-    return NextResponse.json({ ok: true, error: null });
+    if (codes.length) {
+      try { await unbindSetCodes(admin, codes); }
+      catch (e) {
+        await rebindSetCodes(admin, b.set_sku_id!, codes).catch(() => null);
+        await admin.from("sku_bundles").update({ is_active: true, unbound_codes: null }).eq("id", id);
+        return NextResponse.json({ error: t("ถอดรหัสร้านไม่สำเร็จ — ยังไม่ได้ลบชุด ลองใหม่อีกครั้ง", "Couldn't unlink the shop codes — the set was not deleted, try again"), details: String(e) }, { status: 500 });
+      }
+    }
+    await writeAudit(admin, { action: "archive", entityType: "sku_bundles", entityId: id, actorId: actor.id, actorName: actor.name, metadata: { kind: "set", name: b.name, unbound: codes, changes: auditDiff({ is_active: true }, { is_active: false }) } });
+    return NextResponse.json({ ok: true, unbound: codes.length, error: null });
   }
-  if (b.is_active !== false) return NextResponse.json({ error: "ย้ายชุดไปถังขยะก่อน แล้วค่อยลบถาวร" }, { status: 400 });
+  if (b.is_active !== false) return NextResponse.json({ error: t("ย้ายชุดไปถังขยะก่อน แล้วค่อยลบถาวร", "Move the set to the trash before deleting it for good") }, { status: 400 });
   const { data: snap } = await admin.from("sku_bundle_items").select("sku_id, qty").eq("bundle_id", id);
   const { error } = await admin.from("sku_bundles").delete().eq("id", id);
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });

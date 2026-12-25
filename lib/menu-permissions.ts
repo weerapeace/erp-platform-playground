@@ -102,6 +102,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/pattern-studio", prefixes: ["pattern_studio."] },
   // 📦 แพ็คสินค้า — แพ็ค / ดูคลิป / แดชบอร์ดคนแพ็ค / ตั้งค่า (docs/packing-station.md · 2026-11-17)
   { href: "/packing", prefixes: ["packing."] },
+  // 🎁 ชุดสินค้า (Bundle) — ดู / สร้าง-แก้-ลบ (docs/sku-sets.md · 2026-12-25)
+  { href: "/master/sku-sets", keys: ["products.view", "sku_sets.edit"] },
   // 🎁 ของแถมตามยอด — ดู/รายงาน · ตั้งกติกา/ตัดสต๊อก (docs/gift-rules.md · 2026-12-13)
   { href: "/master/gift-rules", prefixes: ["gift_rules."] },
   // 🎁 งานหลังขาย — คำสั่งพิเศษ / ซ่อม-คืนสินค้า (ย้ายจากแอปเก่า 2026-11-24)

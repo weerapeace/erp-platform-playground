@@ -75,11 +75,16 @@ import { arrangeAfterPack } from "./arrange-after-pack";
 import { TodayPacked, type TodaySession } from "./today-list";
 import { DefectReportPanel, OrderDefectBlock, newDefectDraft, useDefectCodes, type DefectDraft } from "./defect-report";
 import { DefectsTab } from "./defects-tab";
+import nextDynamic from "next/dynamic";
+import { usePermission } from "@/components/auth";
 import { GiftAlert, type PackGift } from "./gift-alert";
 import { SpecialAlert } from "./special-alert";
 import { askText } from "@/components/modal/ask-dialog";
 import { cleanSpecialState, emptySpecialState, specialBlockText, specialDone, specialLeft, specialTodo, type SpecialState } from "@/lib/packing-special";   // 🔒 งานพิเศษไม่เสร็จ = จบไม่ได้
 import { blockingDefects, validateDefectInput, type DefectCase, type DefectOrderAction } from "@/lib/packing-defect";
+
+/** โหลดเมื่อกด "แก้ชุดนี้" เท่านั้น — หน้าแพ็กไม่หนักขึ้น */
+const SetEditModal = nextDynamic(() => import("@/components/sku-set-browser").then((m) => m.SetEditModal), { ssr: false });
 
 // ── ข้อมูลจาก /api/packing ──
 type ApiItem = { id: string; name: string; shop_code: string | null; sku_code: string | null; color: string | null; qty: number; image_key: string | null; matched: boolean; level: "sku" | "parent" | "none"; guessed?: "code" | "listing" | null; guess_code?: string | null; box: string | null; codes: string[]; packaging?: { id: string; code: string; name: string; image_key: string | null; qty: number }[]; pack_set?: { id: string; name: string } | null; /** 🎁 ชิ้นนี้แตกมาจากชุดสินค้า (รหัส/ชื่อชุด) */ from_set?: string | null; from_set_name?: string | null };
@@ -1344,6 +1349,8 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
   const boxName = a.boxUsed ?? a.data.box?.name ?? null;
   const boxInfo = useMemo(() => boxes.find((b) => b.name === boxName) ?? a.data.box, [boxes, boxName, a.data.box]);
   const [boxOpen, setBoxOpen] = useState(false);
+  const canEditSet = usePermission("sku_sets.edit");
+  const [editSet, setEditSet] = useState<string | null>(null);   // 🎁 รหัสชุดที่กำลังแก้ (ปุ่ม "แก้ชุดนี้")
   const hasPack = a.lines.some((l) => l.info.packaging?.length);
   const packSum = useMemo(() => packagingSummary(a.lines), [a.lines]);
   const allDone = p.total > 0 && p.done >= p.total;
@@ -1479,6 +1486,7 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
                     {(l.info.guessed ? l.info.shop_code ?? l.info.sku_code : l.info.sku_code ?? l.info.shop_code) ?? "-"}{l.info.color ? ` · ${l.info.color}` : ""}
                     {l.info.guessed && <span className="ml-1 text-slate-500" title={t("ระบบเดาให้ตอนแสดงเท่านั้น ยังไม่ได้บันทึกการจับคู่", "Guessed for display only — the match isn't saved")}>→ {l.info.guess_code ? `${l.info.guess_code} ` : ""}({l.info.guessed === "listing" ? t("เดาจากสินค้าที่จับคู่ในร้าน", "guessed from shop listing") : t("เดาจากรหัส", "guessed from code")})</span>}
                     {l.info.from_set && <span className="ml-1 rounded bg-amber-50 px-1.5 text-amber-800" title={t(`ชิ้นในชุด ${l.info.from_set_name ?? l.info.from_set} — ยิงให้ครบทุกชิ้นของชุด`, `Part of set ${l.info.from_set_name ?? l.info.from_set} — scan every piece of the set`)}>{t("จากชุด", "From set")} {l.info.from_set}</span>}
+                    {l.info.from_set && canEditSet && sortedLines.find((x) => x.info.from_set === l.info.from_set)?.key === l.key && <button type="button" onClick={(e) => { e.currentTarget.blur(); setEditSet(l.info.from_set!); }} className="ml-1 inline-flex items-center gap-0.5 rounded border border-amber-300 bg-white px-1.5 text-amber-800 hover:bg-amber-50"><Icon name="edit" /> {t("แก้ชุดนี้", "Edit set")}</button>}
                     {(() => { const d = decodeEngraveSku(l.info.from_set ? l.info.sku_code : l.info.shop_code ?? l.info.sku_code); return d ? <span className="ml-1 rounded bg-indigo-50 px-1.5 text-indigo-700" title={t("ถอดจากรหัสท้าย SKU", "Read from the SKU suffix")}>{t("สลัก", "Engrave")} {[d.type, d.position].filter(Boolean).join(" · ")}</span> : null; })()}
                     {l.info.level === "parent" && <span className="ml-1 text-amber-700">{t("(รู้แค่รุ่น ไม่รู้สี)", "(model only, colour unknown)")}</span>}
                     {l.info.level === "none" && <span className="ml-1 text-amber-700">{t("(จับคู่สินค้าไม่ได้ — ติ๊กมือ)", "(product not matched — tick by hand)")}</span>}
@@ -1511,6 +1519,8 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
           <p className="border-t border-slate-100 px-3 py-2 text-xs text-red-600">{t(`ยิงผิด ${a.wrongScans.length} ครั้ง`, `Wrong scans: ${a.wrongScans.length}`)}{a.overScans ? t(` · ยิงเกิน ${a.overScans} ครั้ง`, ` · over-scans: ${a.overScans}`) : ""}</p>
         )}
       </div>
+      {editSet && <SetEditModal code={editSet} onClose={() => setEditSet(null)}
+        note={t("สูตรใหม่ใช้กับออเดอร์ที่ยิงหลังจากบันทึก — ออเดอร์ที่เปิดอยู่นี้ยังเป็นสูตรเดิม ให้กด “ปิดออเดอร์นี้” แล้วยิงใบปะหน้าใหม่", "The new recipe applies to orders scanned after saving — this open order keeps the old one. Press “Close this order” and scan its label again")} />}
     </div>
   );
 }
