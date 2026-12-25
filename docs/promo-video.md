@@ -150,3 +150,5 @@
 - ใส่ลงฉากใช้ขนาด + ท่าขยับวนที่บันทึกไว้ · ค้นจากช่องค้นของแต่งเดิมเจอชิ้นในคลังด้วย (ชื่อ/หมวดย่อย)
 - ตาราง erp_promo_video_elements / erp_promo_video_element_cats (migration 202702162100) · API /api/promo-video/library (tasks.view อ่าน · tasks.edit เขียน · audit ทุกคำสั่ง · ชิ้น "เฉพาะฉัน" เห็น/แก้ได้แค่เจ้าของ) · lib/promo-video/element-library.ts · หน้าจอ app/marketing/promo-video/element-library.tsx
 
+## ตัวละครขยับได้ (จากสตูดิโอขยับรูปวาด · 2026-12-25)
+ชิ้นรูปที่มี `sprite {cols,n,fps}` = แผ่นภาพขยับพื้นใส วาดทีละเฟรมตามเวลาและวนไม่จบ · รูปอยู่โฟลเดอร์ `promo-video-sprite` โหลดขนาดจริง (`elementLoadWidth`) · วิธีทำดู `docs/puppet2d.md`

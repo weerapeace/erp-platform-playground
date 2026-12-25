@@ -76,7 +76,7 @@ export const deletePromoMotion = (id: string) => call<{ id: string }>(`/api/prom
 export const restorePromoMotion = (id: string) => call<{ id: string }>(`/api/promo-video/motions/${id}`, json("POST", { action: "restore" }));
 
 /* ── ไฟล์ของสตูดิโอ (รูปตัดพื้น · เพลง) → ตัวอัปโหลดกลาง /api/admin/upload (ไม่ลงคลังกลาง) ── */
-export async function uploadPromoFile(file: File, folder: "promo-video" | "promo-video-music" | "promo-ai"): Promise<string> {
+export async function uploadPromoFile(file: File, folder: "promo-video" | "promo-video-music" | "promo-video-sprite" | "promo-ai"): Promise<string> {
   // promo-ai = ชิ้นที่ AI สร้าง/แยกชิ้น → ลงคลังไฟล์กลาง อัลบั้มอัตโนมัติ "AI สร้าง" (ใช้ซ้ำงานอื่นได้) · ที่เหลือไม่ลงคลัง
   const fd = new FormData(); fd.append("file", file); fd.append("folder", folder); if (folder !== "promo-ai") fd.append("no_library", "1");
   const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
