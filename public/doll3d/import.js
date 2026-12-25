@@ -139,6 +139,32 @@ const MIXC = [0, 1, 2, 3].map(k => `c=mix(c,rcl(o_,uM${k},uP${k}),w.${'xyzw'[k]}
 const FU = '\n#ifndef gl_FragColor\n' + FK.map((_, i) => `uniform float uF${i};`).join('') + 'uniform float uHat;uniform float uHatY;uniform vec3 uHn;uniform float uHw;\n#endif\n';
 const uniOf = (tx, ms, c) => { const u = { uTx: { value: tx }, uMs: { value: ms } }; for (let k = 0; k < 4; k++) { u['uP' + k] = { value: new T.Color(c[k] || '#888888') }; u['uM' + k] = { value: new T.Color(c[k] || '#888888') }; u['uQ' + k] = { value: 0 } } for (let i = 0; i < 6; i++) u['uF' + i] = { value: 0 }; return u };
 // share of trunk (1) and arm (0) per point, so that width and length leave the sleeves alone
+// Imported strapless dresses have no sleeves. Nearest skin can be an arm
+// at the upper rim, so rebind only the bodice on the decoded working copy.
+const fitStrapless = g => {
+  const {position, skinIndex, skinWeight, aM, aL} = g.attributes;
+  if (!aM || !skinWeight || !skinIndex) return;
+  const P = position.array, top = box(P)[3];
+  if (top < 5.72 || top > 6.09 || aM.array.some(v => v > .02)) return;
+  const extent = box(P, (x,y) => y > 5.56);
+  if (Math.max(-extent[0],extent[1]) > .65) return;
+  const chest = BN.indexOf('chest');
+  for (let i=0;i<position.count;i++) {
+    const j=3*i, y=P[j+1], x=P[j], z=P[j+2];
+    if (y < 4.84) continue;
+    if (y > 5.51) {
+      for (let k=4*i;k<4*i+4;k++) if (/^(ua|fa|ha|fi)/.test(BN[skinIndex.array[k]])) skinIndex.array[k]=chest;
+      if (aL) aL.array[i]=1;
+    }
+    // Ease a pinched waist, taper excess at the underarm, keep the front trim.
+    const ease=.026*Math.exp(-(((y-5.22)/.235)**2));
+    const side=ss(.24,.43,Math.abs(x))*ss(5.65,top,y);
+    const excess=Math.max(0,Math.abs(x)-bodyAt(y)[0]-.025);
+    P[j]=x*(1+ease)-Math.sign(x)*side*excess*.62;
+    P[j+1]-=.038*side;
+    P[j+2]=.02+(z-.02)*(1+ease*.72);
+  }
+};
 const armShare = g => { if (g.attributes.aL) return; const I_ = g.attributes.skinIndex.array, w = g.attributes.skinWeight, f = w.array instanceof Float32Array ? 1 : 1 / 255, n = g.attributes.position.count, a = new Float32Array(n), A = new Set(BN.map((b, i) => /^(ua|fa|ha|fi)/.test(b) ? i : -1)); for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 4; k++) if (A.has(I_[i * 4 + k])) s += w.array[i * 4 + k] * f; a[i] = 1 - s } g.setAttribute('aL', new T.BufferAttribute(a, 1)) };
 // is a point on the front or on the back: +1 .. -1, smooth over the side seam
 const sideOf = g => { if (g.attributes.aF) return; const p = g.attributes.position.array, N = p.length / 3, key = new Map(), of = new Int32Array(N), ix = g.index.array; let u = 0; for (let i = 0; i < N; i++) { const k = Math.round(p[i * 3] * 900) + ',' + Math.round(p[i * 3 + 1] * 900) + ',' + Math.round(p[i * 3 + 2] * 900); let v = key.get(k); if (v === undefined) key.set(k, v = u++); of[i] = v }
@@ -162,7 +188,7 @@ const INF = new Map(), busy = new Map(), gone = new Set();
 const build = async r => { const n = '@' + r.id; if (PIECE[n]) return n; const c = card(r.id) || r, mean = c.parts.map(p => p.c); let g;
   const px = await unpack(r.tex), ms = await unpack(r.msk), wr = r.route === 'C', tx = texD(px, r.w, r.h, true, wr), mt = texD(ms, r.w, r.h, false, wr);
   if (r.route === 'B') { g = await need(r.base); sideOf(g); armShare(g) }
-  else { g = new T.BufferGeometry(); for (const [k, [C, s, nm]] of Object.entries(AT)) if (r.at[k]) g.setAttribute(k, new T.BufferAttribute(new C((await unpack(r.at[k])).buffer), s, nm)); const ix = await unpack(r.ix); g.setIndex(new T.BufferAttribute(new Uint32Array(ix.buffer), 1)); if (r.kind === 'skirt' || r.kind === 'dress') DR[n] = r.long ? skD({ a: r.a, b: r.b, sa: .06, sh: .17 })(g) : makeDrape(g, 1.2) }
+  else { g = new T.BufferGeometry(); for (const [k, [C, s, nm]] of Object.entries(AT)) if (r.at[k]) g.setAttribute(k, new T.BufferAttribute(new C((await unpack(r.at[k])).buffer), s, nm)); const ix = await unpack(r.ix); g.setIndex(new T.BufferAttribute(new Uint32Array(ix.buffer), 1)); if (r.kind === 'dress') fitStrapless(g); if (r.kind === 'skirt' || r.kind === 'dress') DR[n] = r.long ? skD({ a: r.a, b: r.b, sa: .06, sh: .17 })(g) : makeDrape(g, 1.2) }
   if (PIECE[n]) return n;
   const u = { ...uniOf(tx, mt, mean), ...(r.kind === 'hair' ? { uHat, uHatY, uHn, uHw } : {}) }, m = r.route === 'B' ? picM(r, u) : objM(r, u), me = put(g, m); me.visible = false; me.layers.set(0); PIECE[n] = [me]; if (r.kind === 'hair') PIECE[n].hair = 1; if (r.hid) HID[n] = r.hid; if (r.ls) LSK[n] = r.ls; INF.set(n, { r, u, me, px, ms, tx, mt, mean, slip: r.slip || 3.75 }); return n };
 const AT = { position: [Float32Array, 3], normal: [Int8Array, 3, true], uv: [Float32Array, 2], ao: [Float32Array, 1], skinIndex: [Uint8Array, 4], skinWeight: [Uint8Array, 4, true], aG: [Float32Array, 1], aM: [Float32Array, 1], aL: [Float32Array, 1] };
