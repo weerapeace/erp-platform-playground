@@ -24,6 +24,7 @@ import {
 } from "@/lib/website-schema";
 import { sanitizeCustomHtml } from "@/lib/website-html";
 import { sanitizeTranslations } from "@/lib/website-i18n";
+import { isMascotRef } from "@/lib/mascot/ref";
 import { sanitizeGradient, type GradientValue } from "@/lib/website-gradient";
 import { CANVAS_COLORS, CANVAS_FONTS, CANVAS_SHAPES, CANVAS_WEIGHTS } from "@/lib/website-canvas";
 import { normalizeFrameShape, normalizePatternSlots, normalizeShopPattern, SHOP_PATTERN_MODES, type ShopPattern, type ShopPatternMode } from "@/lib/website-frames";
@@ -791,7 +792,8 @@ export interface RunwayBlock extends BlockBase {
   })[];
 }
 /** 🎀 ตัวละครขยับได้ — แบนเนอร์ (cast[] 1–3 ตัว) + ตัวเล็กมุมจอทุกหน้า (corner · อ่านจาก Section นี้ในหน้าแรก) */
-export type MascotWho = "gold" | "shopper" | "satchel";
+/** ตัวที่มีให้ หรือตัวที่ทำเองจาก /tasks/mascot-studio (รหัส pack · lib/mascot/pack) */
+export type MascotWho = "gold" | "shopper" | "satchel" | `pack:${string}`;
 export interface MascotBlock extends BlockBase {
   type: "mascot";
   title: string;
@@ -1647,6 +1649,7 @@ export function sanitizeField(fd: FieldDef, v: unknown): unknown {
       }
       return num(v, fb as number, fd.min ?? 0, fd.numMax ?? 999999);
     case "select":
+      if (fd.display === "mascot" && isMascotRef(v)) return v; // 🎀 ตัวละครที่ทำเอง
       return pickOne(v, (fd.options ?? []).map((o) => o.v), fb as string);
     case "toggle":
       return typeof v === "boolean" ? v : Boolean(fb);

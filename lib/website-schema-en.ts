@@ -1129,6 +1129,7 @@ const EN: Record<string, string> = {
   "แตะแต่ละครั้งพูดทีละข้อความ · ว่าง = ไม่มีกล่องคำพูด": "One line per tap · empty = no speech bubble",
   "ตัวละครในแบนเนอร์": "Mascots in the banner",
   "ตัวละคร": "Mascot",
+  "ตัวที่ทำเอง": "Your own mascot",
   "ผมทอง": "Blonde",
   "ผมชมพูถือถุง": "Pink hair, shopping bag",
   "ผมชมพูสะพายกระเป๋า": "Pink hair, shoulder bag",

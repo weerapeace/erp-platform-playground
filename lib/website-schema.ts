@@ -124,8 +124,9 @@ export interface FieldDef {
   label: string;
   type: FieldType;
   /** select: "tiles" = แสดงเป็นปุ่มรูปย่อให้กดเลือก (แทน dropdown) · "font" = ตัวเลือกฟอนต์เห็นหน้าตาจริง (FontSelect · options = CANVAS_FONTS)
-   *  · "seg" = ปุ่มเรียงแถว (ตัวเลือกน้อย) · "pos9" = ตาราง 3×3 เลือกตำแหน่ง (options = POS9_OPTIONS เรียงแถวบน→ล่าง ซ้าย→ขวา) */
-  display?: "tiles" | "font" | "seg" | "pos9";
+   *  · "seg" = ปุ่มเรียงแถว (ตัวเลือกน้อย) · "pos9" = ตาราง 3×3 เลือกตำแหน่ง (options = POS9_OPTIONS เรียงแถวบน→ล่าง ซ้าย→ขวา)
+   *  · "mascot" = ตัวละครที่มีให้ (options) + ตัวที่ทำเองจาก /tasks/mascot-studio (ค่า "pack:…" · lib/mascot/rig isMascotRef) */
+  display?: "tiles" | "font" | "seg" | "pos9" | "mascot";
   group?: FieldGroup;
   hint?: string;
   placeholder?: string;
@@ -3104,7 +3105,7 @@ export const SECTION_SCHEMAS: Record<string, SectionSchema> = {
       }),
       f("bgColor", "สีพื้น", "color", { group: "media", default: "", hint: "ว่าง = สีพื้นของเว็บ" }),
       f("corner", "ตัวเล็กมุมจอทุกหน้า", "toggle", { group: "layout", default: true, hint: "ใช้ได้เมื่อ Section นี้อยู่ในหน้าแรก · ไม่ขึ้นที่หน้าแรก ตะกร้า และชำระเงิน · ลูกค้ากดซ่อนได้" }),
-      f("cornerWho", "มุมจอ: ตัวไหน", "select", { group: "layout", default: "gold", options: [
+      f("cornerWho", "มุมจอ: ตัวไหน", "select", { group: "layout", default: "gold", display: "mascot", options: [
           { v: "gold", l: "ผมทอง" },
           { v: "shopper", l: "ผมชมพูถือถุง" },
           { v: "satchel", l: "ผมชมพูสะพายกระเป๋า" },
@@ -3129,14 +3130,14 @@ export const SECTION_SCHEMAS: Record<string, SectionSchema> = {
       min: 1,
       max: 3,
       fields: [
-        f("who", "ตัวละคร", "select", { default: "gold", options: [
+        f("who", "ตัวละคร", "select", { default: "gold", display: "mascot", options: [
           { v: "gold", l: "ผมทอง" },
           { v: "shopper", l: "ผมชมพูถือถุง" },
           { v: "satchel", l: "ผมชมพูสะพายกระเป๋า" },
         ] }),
         f("says", "คำพูดตอนแตะ", "list", { default: ["สวัสดีค่า"], max: 6, wide: true, hint: "แตะแต่ละครั้งพูดทีละข้อความ · ว่าง = ไม่มีกล่องคำพูด" }),
       ],
-      summary: (it) => ({ gold: "ผมทอง", shopper: "ผมชมพูถือถุง", satchel: "ผมชมพูสะพายกระเป๋า" })[s(it.who)] ?? "ตัวละคร",
+      summary: (it) => ({ gold: "ผมทอง", shopper: "ผมชมพูถือถุง", satchel: "ผมชมพูสะพายกระเป๋า" })[s(it.who)] ?? (s(it.who).startsWith("pack:") ? "ตัวที่ทำเอง" : "ตัวละคร"),
       starter: () => [
         { who: "gold", says: ["สวัสดีค่า", "วันนี้มีของน่ารักเพียบเลย"] },
         { who: "shopper", says: ["ช้อปกันเถอะ!", "ได้ของถูกใจหรือยังคะ"] },

@@ -12,7 +12,7 @@ const AG_PSD_SRC = "/vendor/ag-psd-34.2.0.js";
 type AgMask = { canvas?: HTMLCanvasElement; left?: number; top?: number; defaultColor?: number; disabled?: boolean };
 export type AgLayer = AgLayerLike & { canvas?: HTMLCanvasElement; opacity?: number; blendMode?: string; clipping?: boolean; mask?: AgMask; children?: AgLayer[] };
 type AgPsd = { width: number; height: number; canvas?: HTMLCanvasElement; children?: AgLayer[] };
-type AgModule = { readPsd: (buf: ArrayBuffer, opts?: Record<string, unknown>) => AgPsd };
+type AgModule = { readPsd: (buf: ArrayBuffer, opts?: Record<string, unknown>) => AgPsd; getLayerCanvas: (l: AgLayer) => HTMLCanvasElement | undefined; getLayerMaskCanvas: (l: AgLayer) => HTMLCanvasElement | undefined };
 
 let loader: Promise<AgModule> | null = null;
 /** โหลดตัวอ่าน PSD (ag-psd · ครั้งเดียว) — ใช้ร่วมกับ lib/file-preview (ภาพรวมที่ฝังในไฟล์) */
@@ -36,12 +36,22 @@ export type OpenedPsd = {
   composite: HTMLCanvasElement;
   /** วาดเลเยอร์/กลุ่มเป็นรูปเดียว · คืนรูป + ตำแหน่งบนแผ่น (px) · ไม่มีรูป = null */
   render: (id: string) => { canvas: HTMLCanvasElement; left: number; top: number } | null;
+  /** วาดทั้งแผ่นใหม่ โดยซ่อน/โชว์บางเลเยอร์ (id) · ที่เหลือตามที่ตั้งในไฟล์ (หน้าทำแอนิเมชันตัวละครใช้: ตัวไม่มีแขน · ตาหลับ) */
+  compose: (hide: ReadonlySet<string>, show?: ReadonlySet<string>) => HTMLCanvasElement;
 };
 
-export async function openPsd(file: File): Promise<OpenedPsd> {
+/**
+ * fit = ย่อทั้งงานให้ด้านยาวไม่เกินกี่ px (ขนาด/ตำแหน่งทุกอย่างที่คืนย่อตาม) — เปิดทีละเลเยอร์แล้วย่อทันที ใช้กับไฟล์วาดใหญ่หลายชั้น
+ *   (iPad/Procreate 30+ ชั้น กางพร้อมกัน 3-4 GB = เปิดไม่ได้) · ไม่ใส่ = ขนาดเต็มเหมือนเดิม
+ */
+export async function openPsd(file: File, opts: { fit?: number; onStep?: (done: number, total: number) => void } = {}): Promise<OpenedPsd> {
   const ag = await loadAgPsd();
   let psd: AgPsd;
-  try { psd = ag.readPsd(await file.arrayBuffer(), { skipThumbnail: true }); }
+  try {
+    const buf = await file.arrayBuffer();
+    if (opts.fit) { psd = ag.readPsd(buf, { skipThumbnail: true, skipCompositeImageData: true, useRawData: true }); await shrinkLayers(ag, psd, opts.fit, opts.onStep); }
+    else psd = ag.readPsd(buf, { skipThumbnail: true });
+  }
   catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     throw new Error(/color mode|bits|bitsPerChannel/i.test(msg)
@@ -66,6 +76,17 @@ export async function openPsd(file: File): Promise<OpenedPsd> {
     return drawNode(n, raw, true);
   };
 
+  // ทั้งแผ่น = กลุ่มนอกสุด (ใช้ตัววาดกลุ่ม → clipping mask ชั้นนอกสุดถูกด้วย)
+  const compose = (hide: ReadonlySet<string>, show?: ReadonlySet<string>) => {
+    const was = new Map([...nodeById].map(([id, n]) => [id, n.hidden]));
+    for (const [id, n] of nodeById) n.hidden = hide.has(id) ? true : show?.has(id) ? false : n.hidden;
+    try {
+      const out = blank(psd.width, psd.height);
+      const r = drawNode({ id: "", name: "", kind: "group", text: false, hidden: false, left: 0, top: 0, w: 0, h: 0, children: nodes }, raw, false);
+      if (r) out.getContext("2d")!.drawImage(r.canvas, r.left, r.top);
+      return out;
+    } finally { for (const [id, n] of nodeById) n.hidden = was.get(id)!; }
+  };
   let composite = psd.canvas;
   if (!composite) {   // บันทึกแบบไม่ "Maximize Compatibility" = ไม่มีภาพรวม → วาดจากเลเยอร์เอง
     composite = blank(psd.width, psd.height);
@@ -77,7 +98,33 @@ export async function openPsd(file: File): Promise<OpenedPsd> {
       ctx.drawImage(r.canvas, r.left, r.top);
     }
   }
-  return { width: psd.width, height: psd.height, nodes, composite, render };
+  return { width: psd.width, height: psd.height, nodes, composite, render, compose };
+}
+
+/** เปิดรูปทีละเลเยอร์ → ย่อ → ทิ้งรูปใหญ่ (กรอบของเลเยอร์/หน้ากากย่อตาม) */
+async function shrinkLayers(ag: AgModule, psd: AgPsd, fit: number, onStep?: (done: number, total: number) => void) {
+  const k = Math.min(1, fit / Math.max(psd.width, psd.height)), all: AgLayer[] = [];
+  const walk = (ls?: AgLayer[]) => ls?.forEach((l) => { all.push(l); walk(l.children); }); walk(psd.children);
+  type Rect = { left?: number; top?: number; right?: number; bottom?: number; canvas?: unknown };
+  const small = (r: Rect, get: () => HTMLCanvasElement | undefined) => {
+    const l = r.left ?? 0, t = r.top ?? 0, w = (r.right ?? l) - l, h = (r.bottom ?? t) - t;
+    const x = Math.floor(l * k), y = Math.floor(t * k), W = Math.ceil((l + w) * k) - x, H = Math.ceil((t + h) * k) - y;
+    let out: HTMLCanvasElement | undefined;
+    if (w > 0 && h > 0) {
+      if (w * h > 250e6) throw new Error("เลเยอร์ใหญ่เกินไป ย่อขนาดภาพใน Photoshop ก่อน");
+      const c = get();
+      if (c) { out = blank(W, H); const g = out.getContext("2d")!; g.imageSmoothingQuality = "high"; g.drawImage(c, l * k - x, t * k - y, w * k, h * k); c.width = c.height = 0; }   // คืนหน่วยความจำทันที
+    }
+    Object.assign(r, { left: x, top: y, right: x + Math.max(0, W), bottom: y + Math.max(0, H), canvas: out });
+  };
+  for (let i = 0; i < all.length; i++) {
+    const l = all[i]; onStep?.(i, all.length); await new Promise((r) => setTimeout(r));   // ให้จอขยับระหว่างรอ
+    const mask = l.mask && ag.getLayerMaskCanvas(l);
+    if (l.children) Object.assign(l, { left: 0, top: 0, right: 0, bottom: 0 }); else small(l, () => ag.getLayerCanvas(l));
+    if (l.mask) small(l.mask, () => mask);
+    delete (l as { rawData?: unknown }).rawData;
+  }
+  psd.width = Math.max(1, Math.round(psd.width * k)); psd.height = Math.max(1, Math.round(psd.height * k));
 }
 
 function blank(w: number, h: number): HTMLCanvasElement {

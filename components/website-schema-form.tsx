@@ -18,6 +18,7 @@ import { WebsiteProductPicker } from "@/components/website-product-picker";
 import { WebsiteSkuPicker } from "@/components/website-sku-picker";
 import { LinkTargetPicker } from "@/components/website-link-picker";
 import { ERPDateTime24 } from "@/components/form";
+import { SchemaMascotField } from "@/components/website-mascot-field";
 import { FontSelect } from "@/components/font-select";
 import { canvasFontNames, canvasFontOptions, useShopTheme } from "@/components/website-text-pickers";
 import { FIELD_GROUP_LABEL, matchShowIf, type FieldDef, type FieldGroup } from "@/lib/website-schema";
@@ -537,6 +538,7 @@ function SchemaFieldInner({
       );
     case "select":
       // 🔤 ช่องฟอนต์ — เห็นหน้าตาฟอนต์จริงก่อนเลือก (ของกลาง FontSelect)
+      if (fd.display === "mascot") return <SchemaMascotField fd={fd} value={s} onChange={onChange} />;
       if (fd.display === "font") return <SchemaFontField fd={fd} value={s} onChange={onChange} ctx={ctx} />;
       // 🔘 ปุ่มเรียงแถว (display "seg") — ตัวเลือกน้อย เห็นครบในทีเดียว
       if (fd.display === "seg")

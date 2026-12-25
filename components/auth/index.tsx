@@ -88,6 +88,7 @@ export type Permission =
   | "box_studio.cost_view" | "box_studio.cost_edit"   // 💰 ต้นทุน/ตารางราคากล่อง (Box Studio รอบ 4 · ข้อมูลอ่อนไหว)
   | "box_studio.settings"   // 📦 ตารางวัสดุกล่อง (Box Studio รอบ 1 คลังแบบ · แอดมิน)
   | "furniture_studio.view" | "furniture_studio.edit"   // 🪑 ออกแบบเฟอร์นิเจอร์ 3D (/misc/furniture-studio · แอปงานอื่นๆ)
+  | "mascot.view" | "mascot.edit"   // 🎀 ทำตัวละครขยับได้ (/tasks/mascot-studio · แอปจัดการงาน)
   | "network_map.view" | "network_map.edit"     // 🌐 ผังอินเทอร์เน็ต (/misc/network-map · แอปงานอื่นๆ)
   | "models3d.view" | "models3d.upload" | "models3d.manage"   // คลังโมเดล 3D กลาง (คลังไฟล์กลาง → โมเดล 3D · 2026-12-11)
   | "short_links.create" | "short_links.manage"   // ลิงก์สั้น louismontini.co.th/go/ (lib/short-links)
