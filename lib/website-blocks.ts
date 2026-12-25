@@ -65,6 +65,7 @@ export type BlockType =
   | "lookbook"
   | "runway"
   | "scroll-story"
+  | "mascot"
   | "scene"
   | "hover-reveal"
   | "logos"
@@ -789,6 +790,21 @@ export interface RunwayBlock extends BlockBase {
     spot3Products: string[];
   })[];
 }
+/** 🎀 ตัวละครขยับได้ — แบนเนอร์ (cast[] 1–3 ตัว) + ตัวเล็กมุมจอทุกหน้า (corner · อ่านจาก Section นี้ในหน้าแรก) */
+export type MascotWho = "gold" | "shopper" | "satchel";
+export interface MascotBlock extends BlockBase {
+  type: "mascot";
+  title: string;
+  desc: string;
+  link: CtaLink;
+  textSide: "left" | "right";
+  bgColor: string;
+  corner: boolean;
+  cornerWho: MascotWho;
+  cornerSide: "left" | "right";
+  cornerSays: string[];
+  cast: (ChildBase & { who: MascotWho; says: string[] })[];
+}
 /** 📖 เลื่อนเล่าเรื่อง — เวทีค้างเต็มจอ เลื่อน = เล่นทีละฉาก · รูปสินค้าใบเดียวเดินทุกฉากแล้วลงที่ endProducts[0] (เว็บร้าน ScrollStory) */
 export interface ScrollStoryBlock extends BlockBase {
   type: "scroll-story";
@@ -1410,6 +1426,7 @@ export type Block =
   | LookbookBlock
   | RunwayBlock
   | ScrollStoryBlock
+  | MascotBlock
   | SceneBlock
   | HoverRevealBlock
   | LogosBlock
