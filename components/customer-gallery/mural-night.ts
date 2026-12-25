@@ -29,6 +29,8 @@ const LINES: [number, number][][] = [
 ];
 /** แสงอุ่นในบ้าน ศาลา โบสถ์ เพิง ท่าน้ำ ช้าง 2 ตัว [x, y, รัศมี] */
 const GLOWS = [[58, 592, 40], [133, 592, 40], [225, 592, 84], [560, 300, 84], [538, 236, 56], [630, 445, 84], [435, 152, 54], [262, 195, 54], [55, 178, 44], [165, 160, 44], [560, 1055, 84], [620, 1130, 74], [430, 420, 74], [580, 745, 84]];
+/** พระอาทิตย์/พระจันทร์อยู่บนฟ้าในภาพ (ช่องว่างระหว่างเมฆกับหลังคาโบสถ์ · พิกัด 1125) เห็นตอนภาพเลื่อนขึ้นไปบนสุด */
+const SKY_AT = [675, 77], SKY_SIZE = 1.35, SKY_DIP = 34;
 /** กระทง: จุดบนน้ำที่ไม่ทับเรือ [x, y] ลอยวนเบา ๆ รอบจุด (รัศมี KR_X, KR_Y) */
 export const KRATHONG: readonly [number, number][] = [[95, 1622], [190, 1636], [300, 1618], [400, 1640], [505, 1618], [610, 1636], [690, 1618], [615, 918], [735, 1345], [830, 1330], [635, 838]];
 export const KR_X = 22, KR_Y = 6;
@@ -134,10 +136,10 @@ export function createNight(gl: WebGLRenderingContext, o: { after: number; at?: 
         c.save(); c.translate(x, y); c.rotate(rot); c.drawImage(im, -w / 2, -w / 2, w, w); c.restore();
       };
       c.save();
-      // พระอาทิตย์ลับลงขวา พระจันทร์ขึ้นแทนที่มุมเดียวกัน
-      const tall = W < H, sx = tall ? W * 0.8 : W * 0.84, sy = Math.max(118, H * (tall ? 0.15 : 0.2)), big = tall ? 1 : 1.25, u = ease(n * 1.4 - 0.3);
-      if (n < 1) put(art.sun, sx + n * W * 0.1, sy + n * H * 0.35, big, 1 - ease(n * 1.3), t * 0.1);
-      if (n) put(art.moon, sx - (1 - u) * W * 0.12, sy + (1 - u) * H * 0.3, big, u);
+      // พระอาทิตย์คล้อยลงจาง ๆ แล้วพระจันทร์ขึ้นแทนที่เดิม
+      const big = W < H ? 1 : 1.25, u = ease(n * 2 - 1), d = ease(n * 2);
+      if (n < 1) put(art.sun, X(SKY_AT[0]), Y(SKY_AT[1] + d * SKY_DIP), SKY_SIZE * z, 1 - d, t * 0.1);
+      if (n) put(art.moon, X(SKY_AT[0]), Y(SKY_AT[1] + (1 - u) * SKY_DIP), SKY_SIZE * z, u);
       if (n) {
         const s = Math.min(2, Math.max(0.75, z));
         for (const [x, y, p] of BULBS) put(art.bulb, X(x), Y(y), s, ease((n - 0.3 - p * 0.5) * 6) * (0.86 + 0.14 * Math.sin(t * 2 + p * 20)));

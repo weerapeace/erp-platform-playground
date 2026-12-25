@@ -231,8 +231,8 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     logo.y = hero ? cardTop + 5 : H - 12;
     const lift = card ? card.offsetTop : 0;
     block = card ? { l: card.offsetLeft - 60, r: card.offsetLeft + card.offsetWidth + 60, t: lift - 10, b: lift + card.offsetHeight + 20 } : null;
-    // จุดหยุด: เรือกระเป๋า (มุมที่ป้ายเปิด) → ช้างพ่นน้ำ → คนด้านบน · จอตั้งดันช้างไปโผล่ใต้กล่อง
-    tour = hero && opts.panSeconds && !opts.still ? makeTour([{ y: yEnd }, { x: clamp(925 - vw / 2, 0, W0 - vw) - x0, y: 1205 - vh * (tall ? 0.87 : 0.45) }, { y: 450 - vh * (tall ? 0.14 : 0.45) }], H0 - vh, opts.panSeconds) : null;
+    // จุดหยุด: เรือกระเป๋า (มุมที่ป้ายเปิด) → ช้างพ่นน้ำ → คนด้านบน → ท้องฟ้า (พระอาทิตย์/พระจันทร์) · จอตั้งดันช้างไปโผล่ใต้กล่อง
+    tour = hero && opts.panSeconds && !opts.still ? makeTour([{ y: yEnd }, { x: clamp(925 - vw / 2, 0, W0 - vw) - x0, y: 1205 - vh * (tall ? 0.87 : 0.45) }, { y: 450 - vh * (tall ? 0.14 : 0.45) }, { y: 0 }], H0 - vh, opts.panSeconds) : null;
     rejoin(); clampCam(); if (opts.still) draw(performance.now());
   };
   /** จุดนี้บนจออยู่หลังกล่องกลางจอหรือช้างโลโก้ไหม (คำพูดจะได้ไม่โผล่ตรงนั้น) */
@@ -297,7 +297,8 @@ export async function createPhotoScene(host: HTMLElement, opts: SceneOptions, si
     // ดอกประจำยามร่วง (ขนาดตามจอ ไม่ตามรูป)
     c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, W, H);
     night?.draw(c, cam, done ? 1 : clamp(e - 4, 0, 1));
-    const show = opts.still ? 0 : done ? 1 : clamp(e - 4, 0, 1);
+    // ดอกร่วงเฉพาะกลางวัน (เจ้าของขอ 2026-12-25)
+    const show = opts.still ? 0 : done ? 1 - (night?.n ?? 0) : clamp(e - 4, 0, 1);
     for (const f of falling) {
       f.kx *= 0.965; f.ky *= 0.965; f.a += f.w * dt; f.y += (f.v + f.ky) * dt; f.x += (Math.sin(clock * 0.7 + f.s) * 0.018 + f.kx) * dt;
       if (f.y > 1.06 || f.x < -0.08 || f.x > 1.08) { f.y = -0.06; f.x = Math.random(); f.kx = f.ky = 0; }
