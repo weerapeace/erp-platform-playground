@@ -80,6 +80,11 @@ export type DocOption =
   | (DocOptionBase & { kind: "bool"; def: boolean; parent?: string })
   | (DocOptionBase & { kind: "choice"; def: string; choices: { value: string; label: string; label_en?: string }[] });
 export const DOC_OPTIONS: Record<string, DocOption[]> = {
+  // ใบส่งสินค้า /print/delivery-doc/<id> (เจ้าของขอ 2026-12-25: เลือกได้ว่าจะพิมพ์ข้อความใต้สินค้า เช่น เลข PO / ชำรุดกี่ชิ้น)
+  delivery_note: [
+    { key: "show_line_note", label: "ข้อความใต้สินค้า (สี / เลข PO / ชำรุด)", label_en: "Text under each item (colour / PO no. / defects)", kind: "bool", def: false,
+      hint: "ข้อความที่พิมพ์ไว้ในช่องใต้ชื่อสินค้าของแต่ละรายการ", hint_en: "The text typed under each item's name" },
+  ],
   // ใบสั่งปัก /print/embroidery/<id> (เจ้าของขอ 2026-12-04: เลือกได้ทุกส่วน · รูปขนาดจริง + เส้นกว้าง×สูง · ช่องสีใหญ่)
   emb_sheet: [
     { key: "show_head", label: "หัวกระดาษ (รหัส ชื่อ ไฟล์ วันที่)", kind: "bool", def: true },
@@ -300,6 +305,16 @@ export const COPY_LABELS = { original: "ต้นฉบับ", copy: "สำเ
 export function withCopies<T extends Record<string, unknown>>(list: T[], prefs: Pick<DocPrintPrefs, "copies"> | null | undefined): (T & { copy_label: string })[] {
   if (!prefs?.copies) return list.map((d) => ({ ...d, copy_label: "" }));
   return list.flatMap((d) => [{ ...d, copy_label: COPY_LABELS.original }, { ...d, copy_label: COPY_LABELS.copy }]);
+}
+
+/**
+ * เติมช่อง "ข้อความใต้สินค้า" ({{line_note}}) ต่อท้ายชื่อสินค้าในแม่แบบ — แม่แบบที่มี {{line_note}} อยู่แล้วไม่แตะ
+ * บรรทัดที่ line_note ว่าง = ไม่มีอะไรเพิ่มบนกระดาษ (หน้าพิมพ์ส่งค่าว่างเมื่อปิดตัวเลือก)
+ */
+export function withLineNoteSlot(bodyHtml: string): string {
+  if (/\{\{[#{]?\s*line_note\b/.test(bodyHtml)) return bodyHtml;
+  return bodyHtml.replace("{{product_name}}",
+    '{{product_name}}{{#line_note}}<div style="font-size:0.92em;margin-top:1px;white-space:pre-wrap;overflow-wrap:anywhere">{{line_note}}</div>{{/line_note}}');
 }
 
 /** แม่แบบนี้มีช่องคำว่าต้นฉบับ/สำเนาไหม — ไม่มี = แผงตั้งค่าเตือน (เปิดสวิตช์ได้ แต่จะไม่เห็นคำบนกระดาษ) */
