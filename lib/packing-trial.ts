@@ -9,6 +9,7 @@
  * ⚠️ ห้าม import อะไรที่แตะ Supabase/เครือข่ายในไฟล์นี้ (เทสต์ lib/__tests__/packing-trial.test.ts)
  */
 import { packGate, type BoxSize, type PackGate } from "@/lib/packing";
+import { cleanSpecialState, emptySpecialState, markKeys, mergeSpecialStates, type SpecialState } from "@/lib/packing-special";
 
 export const TRIAL_ID_PREFIX = "trial-";
 /** เลขใบปะหน้าตัวอย่าง (Code128 · ไม่ชนรหัสจริง ไม่ขึ้นต้น *PK- ที่เป็นการ์ดคำสั่ง) */
@@ -42,6 +43,8 @@ export type TrialInstruction = { id: string; commands: string[]; engrave: boolea
 export type TrialLookup = {
   order: TrialOrder; items: TrialItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[];
   instructions?: TrialInstruction[]; gift_cards?: { id: string; message: string | null; done: boolean }[]; card_wanted?: boolean;
+  /** 🔒 ติ๊กงานพิเศษ + สวิตช์ล็อก (lib/packing-special) */
+  special_state?: SpecialState; special_lock?: boolean;
   gate: PackGate; scanned_code: string; sessions?: { id: string; status: string; packer_id: string | null; packer_name: string | null; started_at: string }[]; gifts?: unknown[];
   /** ป้ายสั้นบอกว่าแบบนี้ซ้อมอะไร (โชว์ในคิว/ใบปะหน้าตัวอย่าง) */
   trial_kind?: TrialKind; trial_hint?: string;
@@ -53,6 +56,7 @@ export type TrialSession = {
   packer_id: string | null; packer_name: string | null; station: string | null; started_at: string; finished_at: string | null; duration_sec: number;
   box_used: string | null; box_suggested: string | null; problem: string | null; problem_note: string | null; has_clip: boolean; edited_at: string | null;
   ack_at: string | null; wrong_scans: number; over_scans: number; finish_method: string | null;
+  special?: SpecialState;
 };
 export type TrialDefect = {
   id: string; case_no: string; status: string; sku: string | null; qty: number; defect_code: string | null; topic: string | null; found_at: string | null;
@@ -102,7 +106,7 @@ export function buildTrialSamples(borrowed: TrialItem[], boxes: BoxSize[], now: 
     };
     return {
       order: o, items: items.map((it, k) => ({ ...it, id: `${it.id}-o${n}-${k}`, box: it.box ?? box?.name ?? null })), box, missing_box: false, notes: [],
-      instructions: [], gift_cards: [], card_wanted: false, gate: packGate(o, lang), scanned_code: code, sessions: [], gifts: [],
+      instructions: [], gift_cards: [], card_wanted: false, special_lock: true, gate: packGate(o, lang), scanned_code: code, sessions: [], gifts: [],
       trial_kind: kind, trial_hint: hint, ...extra,
     };
   };
@@ -111,7 +115,7 @@ export function buildTrialSamples(borrowed: TrialItem[], boxes: BoxSize[], now: 
     mk(1, "normal", T(lang, "ปกติ 1 ชิ้น", "Normal · 1 item"), [take(0)]),
     mk(2, "block", T(lang, "ห้ามแพ็ค (ยกเลิกแล้ว)", "Do not pack (cancelled)"), [take(1)], {}, { status: "cancelled" }),
     mk(3, "special", T(lang, "งานพิเศษ: สลักชื่อ + การ์ด", "Special: engraving + card"), [take(2)], {
-      instructions: [{ id: `${TRIAL_ID_PREFIX}ins-3`, commands: ["card"], engrave: true, engrave_text: "Ploy", engrave_type: null, engrave_position: null, note: T(lang, "ตัวอย่าง: สลักชื่อด้านหน้า", "Sample: engrave on the front"), status: "ready", is_trial: true }],
+      instructions: [{ id: `${TRIAL_ID_PREFIX}ins-3`, commands: ["การ์ดธรรมดา"], engrave: true, engrave_text: "Ploy", engrave_type: null, engrave_position: null, note: T(lang, "ตัวอย่าง: สลักชื่อด้านหน้า", "Sample: engrave on the front"), status: "todo", is_trial: false }],
       gift_cards: [{ id: `${TRIAL_ID_PREFIX}card-3`, message: T(lang, "สุขสันต์วันเกิด", "Happy birthday"), done: true }], card_wanted: true,
     }),
     mk(4, "multi", T(lang, "หลายชิ้น 3 รายการ", "Multi · 3 lines"), [multiA, take(1), take(2)]),
@@ -133,7 +137,12 @@ export function withTrialPacked(s: TrialState, d: TrialLookup, lang: L = "th"): 
   const done = s.sessions.filter((x) => x.order_id === d.order.id && x.status === "done").sort((a, b) => String(b.finished_at).localeCompare(String(a.finished_at)))[0];
   const order = done ? { ...d.order, packed_at: done.finished_at, packed_by_name: done.packer_name } : { ...d.order, packed_at: isTrialId(d.order.id) ? null : d.order.packed_at };
   const gate = done || isTrialId(d.order.id) ? packGate(order, lang) : d.gate;
-  return { ...d, order, gate };
+  return { ...d, order, gate, special_state: trialSpecial(s, d.order.id, d.special_state) };
+}
+
+/** 🔒 ติ๊กงานพิเศษตอนซ้อม = ของจริงที่อ่านมา + ที่ติ๊กในโหมดซ้อม (ไม่บันทึกจริง) */
+function trialSpecial(s: TrialState, orderId: string, base?: SpecialState): SpecialState {
+  return mergeSpecialStates([cleanSpecialState(base), ...s.sessions.filter((x) => x.order_id === orderId && x.special).map((x) => x.special!)]);
 }
 
 // ── ตัวตอบคำขอ ──
@@ -237,6 +246,16 @@ export function trialHandle(s: TrialState, req: TrialRequest, now: number, lang:
       });
       return ok({ ok: true });
     }
+    if (action === "special_tick" || action === "special_unlock") {
+      if (sess.status !== "packing") return fail(409, T(lang, "บันทึกนี้จบไปแล้ว", "This record is already finished"));
+      const on = b.on !== false;
+      const keys = Array.isArray(b.keys) ? (b.keys as unknown[]).map(String) : [];
+      const add: SpecialState = action === "special_tick"
+        ? { marks: markKeys(keys, on, nowIso, s.me.name), unlock: null }
+        : { marks: {}, unlock: { on, at: nowIso, by: s.me.name, reason: str(b.reason), keys } };
+      sess.special = mergeSpecialStates([sess.special ?? emptySpecialState(), add]);
+      return ok({ ok: true, special_state: trialSpecial(s, sess.order_id, cleanSpecialState(b.base)) });
+    }
     if (action === "ack") { if (!sess.ack_at) sess.ack_at = nowIso; return ok({ ok: true }); }
     if (action === "reopen") {
       if (sess.status === "packing") return fail(409, T(lang, "บันทึกนี้ยังแพ็คอยู่", "This record is still being packed"));
@@ -298,7 +317,7 @@ export function trialQueueRow(d: TrialLookup) {
     tracking_no: d.order.tracking_no, package_no: null, ship_by_at: d.order.ship_by_at, platform_status: d.order.platform_status, cod: false,
     qty: d.items.reduce((n, i) => n + i.qty, 0), items: d.items.map((i) => ({ code: i.sku_code ?? i.shop_code, name: i.name, qty: i.qty })), box: d.box?.name ?? null,
     lock: null, ordered_at: d.order.ordered_at ?? null, carrier: d.order.carrier, pics: [],
-    special: d.trial_kind === "special" ? { engrave: true, todo: false } : null, gift: null,
+    special: d.trial_kind === "special" ? { engrave: true, todo: true, left: 2 } : null, gift: null,
   };
 }
 

@@ -23,6 +23,7 @@ export type PackCommand =
   | { kind: "skip" }
   | { kind: "undo" }
   | { kind: "ack" }
+  | { kind: "special_done" }
   | { kind: "defect" }
   | { kind: "defect_code"; code: string }
   | { kind: "save" }
@@ -38,6 +39,10 @@ export const PACK_COMMANDS: { code: string; label: string; en: string; hint: str
   { code: `${PACK_CMD_PREFIX}SKIP`, label: "ยกเลิก", en: "Cancel", hint: "ปิดออเดอร์นี้โดยไม่บันทึกว่าแพ็คแล้ว" /* เดิม "ข้าม" — เจ้าของขอเปลี่ยน 2026-12-06 · รหัส *PK-SKIP เดิม การ์ดที่พิมพ์ไปแล้วยังยิงได้ */ },
   { code: `${PACK_CMD_PREFIX}UNDO`, label: "ย้อนการยิง", en: "Undo Scan", hint: "ยิงสินค้าผิดชิ้น — ลบการยิงครั้งล่าสุด" },
   { code: `${PACK_CMD_PREFIX}ACK`, label: "รับทราบ", en: "Acknowledged", hint: "รับทราบงานพิเศษ (สลักชื่อ/ห่อ/การ์ด) ก่อนยิงสินค้า" },
+  // 🔒 งานพิเศษเสร็จ (เจ้าของเลือกข้อเสนอ 4 · 2026-12-25): ยิง 1 ครั้ง = ติ๊ก 1 งานที่ยังไม่เสร็จ (ต้องรับทราบก่อน)
+  { code: `${PACK_CMD_PREFIX}SPDONE`, label: "งานพิเศษเสร็จ", en: "Special Done", hint: "ติ๊กงานพิเศษ (สลักชื่อ/ห่อ/การ์ด) ว่าทำเสร็จแล้ว ทีละงาน",
+    howto: "ยิง 1 ครั้ง = ติ๊กงานพิเศษที่ยังไม่เสร็จ 1 งาน · ดูของจริงก่อนยิงทุกครั้ง · ยิง \"ย้อนการยิง\" = เลิกติ๊กงานล่าสุด",
+    howtoEn: "Scan once = tick the next unfinished special task · check the actual item before each scan · scan \"Undo Scan\" = untick the last one" },
   // ✋ ติ๊กมือด้วยการ์ด (เจ้าของสั่ง 2026-12-17 · แบบ B): ยิงครั้งที่ 1 = เลือกรายการแรกที่ยังไม่ครบ · ยิงครั้งที่ 2 = ติ๊ก 1 ชิ้น "ไม่มีสติกเกอร์บาร์โค้ด" · ยิงต่อ = วนรายการถัดไป
   { code: `${PACK_CMD_PREFIX}MANUAL`, label: "ติ๊กมือ", en: "Hand Tick", hint: "สินค้าไม่มีบาร์โค้ด — ติ๊กแทนการยิงสินค้า",
     howto: "ยิง 1 ครั้ง = เลือกรายการแรกที่ยังไม่ครบ · ยิงซ้ำ = ติ๊ก 1 ชิ้น (ไม่มีสติกเกอร์บาร์โค้ด) · ยิงต่อ = ชิ้นถัดไป · ยิง \"ย้อนการยิง\" = ยกเลิกการเลือก",
@@ -63,6 +68,7 @@ export function parsePackCommand(raw: string): PackCommand | null {
   if (up === "SKIP") return { kind: "skip" };
   if (up === "UNDO") return { kind: "undo" };
   if (up === "ACK") return { kind: "ack" };
+  if (up === "SPDONE") return { kind: "special_done" };
   if (up === "DEFECT") return { kind: "defect" };
   if (up === "SAVE") return { kind: "save" };
   if (up === "MANUAL") return { kind: "manual" };
@@ -73,9 +79,10 @@ export function parsePackCommand(raw: string): PackCommand | null {
 
 // ── งานพิเศษ (สลักชื่อ/ห่อ/การ์ด) — ต้องรับทราบก่อนแพ็ค (สเปก 6 ธ.ค. · เจ้าของเลือกแบบบล็อก) ──
 export type SpecialKind = "engrave" | "wrap" | "card" | "size" | "other";
-export type SpecialItem = { kind: SpecialKind; label: string; text: string | null; todo: boolean };
-export type SpecialInstruction = { commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type?: string | null; engrave_position?: string | null; note?: string | null; status: string; /** ส่งไปที่อยู่อื่น (คำสั่ง "อื่นๆ" · 2026-12-18) */ address?: string | null };
-export type SpecialGiftCard = { message: string | null; done: boolean };
+/** keys = คีย์ของงาน (ไม่ขึ้นกับภาษา · ข้อความเปลี่ยน = คีย์เปลี่ยน ติ๊กเก่าไม่นับ) · need = ต้องติ๊กเสร็จก่อนจบ (หมายเหตุ/ที่อยู่/ข้อมูลทดลอง = ไม่ต้อง · lib/packing-special) */
+export type SpecialItem = { kind: SpecialKind; label: string; text: string | null; todo: boolean; keys: string[]; need: boolean };
+export type SpecialInstruction = { id?: string; is_trial?: boolean; commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type?: string | null; engrave_position?: string | null; note?: string | null; status: string; /** ส่งไปที่อยู่อื่น (คำสั่ง "อื่นๆ" · 2026-12-18) */ address?: string | null };
+export type SpecialGiftCard = { id?: string; message: string | null; done: boolean };
 
 /** ชนิดงานจากชื่อคำสั่ง (หน้า /order-ops/instructions เก็บเป็นข้อความ เช่น "ห่อ" "การ์ดธรรมดา" "แก้ไซส์เข็มขัด") */
 export function specialKindOf(command: string): SpecialKind {
@@ -97,24 +104,34 @@ const SPECIAL_KIND_EN: Record<SpecialKind, string> = { engrave: "Engrave", wrap:
 export function packSpecialItems(ins: SpecialInstruction[], cards: SpecialGiftCard[] = [], cardWanted = false, lang: "th" | "en" = "th"): SpecialItem[] {
   const en = lang === "en";
   const out: SpecialItem[] = [];
-  const seen = new Set<string>();
-  const push = (it: SpecialItem) => { const k = `${it.kind}|${it.label}|${it.text ?? ""}`; if (!seen.has(k)) { seen.add(k); out.push(it); } };
-  for (const i of ins) {
+  const seen = new Map<string, SpecialItem>();
+  // งานเดียวกันจากหลายใบ = โชว์ครั้งเดียว แต่ติ๊กแล้วนับทุกใบ (รวมคีย์) · ใบไหนยังไม่ทำ = ยังไม่ทำ
+  const push = (it: SpecialItem) => {
+    const k = `${it.kind}|${it.label}|${it.text ?? ""}`;
+    const old = seen.get(k);
+    if (!old) { seen.set(k, it); out.push(it); return; }
+    if (old.need === it.need) old.keys = [...new Set([...old.keys, ...it.keys])];
+    else if (it.need) old.keys = it.keys;
+    old.todo = old.todo || it.todo; old.need = old.need || it.need;
+  };
+  ins.forEach((i, n) => {
     const todo = i.status !== "done";
+    const need = todo && !i.is_trial;
+    const key = (part: string) => `${i.id ?? n}|${part}`.slice(0, 400);
     if (i.engrave) {
       const where = [i.engrave_type, i.engrave_position].filter((x) => x && String(x).trim()).join(" · ");
-      push({ kind: "engrave", label: en ? "Engrave name" : "สลักชื่อ", text: [i.engrave_text?.trim() || null, where || null].filter(Boolean).join(" — ") || null, todo });
+      push({ kind: "engrave", label: en ? "Engrave name" : "สลักชื่อ", text: [i.engrave_text?.trim() || null, where || null].filter(Boolean).join(" — ") || null, todo, need, keys: [key(`engrave|${i.engrave_text?.trim() ?? ""}|${where}`)] });
     }
     for (const c of i.commands ?? []) {
       const kind = specialKindOf(c);
       if (kind === "engrave" && i.engrave) continue;
-      push({ kind, label: en && /[฀-๿]/.test(String(c)) ? `${SPECIAL_KIND_EN[kind]} (${c})` : String(c), text: null, todo });
+      push({ kind, label: en && /[฀-๿]/.test(String(c)) ? `${SPECIAL_KIND_EN[kind]} (${c})` : String(c), text: null, todo, need, keys: [key(`cmd|${c}`)] });
     }
-    if (i.note && i.note.trim()) push({ kind: "other", label: en ? "Note" : "หมายเหตุ", text: i.note.trim(), todo });
-    if (i.address && i.address.trim()) push({ kind: "other", label: en ? "Ship to another address (not the label)" : "ส่งที่อยู่อื่น (ไม่ใช่ตามใบปะหน้า)", text: i.address.trim(), todo: false });
-  }
-  cards.forEach((c, n) => push({ kind: "card", label: cards.length > 1 ? (en ? `Card ${n + 1}` : `การ์ดใบที่ ${n + 1}`) : (en ? "Card" : "การ์ด"), text: c.message?.trim() || null, todo: !c.done }));
-  if (!cards.length && cardWanted) push({ kind: "card", label: en ? "Customer asked for a card / gift wrap" : "ลูกค้าขอการ์ด/ห่อของขวัญ", text: en ? "Card not written yet" : "ยังไม่ได้เขียนการ์ด", todo: true });
+    if (i.note && i.note.trim()) push({ kind: "other", label: en ? "Note" : "หมายเหตุ", text: i.note.trim(), todo, need: need && !i.engrave && !(i.commands ?? []).length, keys: [key(`note|${i.note.trim()}`)] });   // มีงานอื่นในใบเดียวกัน = หมายเหตุเป็นแค่ข้อมูลประกอบ ไม่ต้องติ๊ก
+    if (i.address && i.address.trim()) push({ kind: "other", label: en ? "Ship to another address (not the label)" : "ส่งที่อยู่อื่น (ไม่ใช่ตามใบปะหน้า)", text: i.address.trim(), todo: false, need: false, keys: [key("address")] });
+  });
+  cards.forEach((c, n) => push({ kind: "card", label: cards.length > 1 ? (en ? `Card ${n + 1}` : `การ์ดใบที่ ${n + 1}`) : (en ? "Card" : "การ์ด"), text: c.message?.trim() || null, todo: !c.done, need: !c.done, keys: [`card:${c.id ?? n}`] }));
+  if (!cards.length && cardWanted) push({ kind: "card", label: en ? "Customer asked for a card / gift wrap" : "ลูกค้าขอการ์ด/ห่อของขวัญ", text: en ? "Card not written yet" : "ยังไม่ได้เขียนการ์ด", todo: true, need: true, keys: ["card-wanted"] });
   return out;
 }
 

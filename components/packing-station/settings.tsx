@@ -78,6 +78,7 @@ type Tr = (th: string, en: string) => string;
 const sectionsOf = (t: Tr): JumpSection[] => [
   { id: "pk-set-table", label: t("โต๊ะและกล้อง", "Station & camera"), tone: "slate" },
   { id: "pk-set-clip", label: t("อัดคลิป", "Clip recording"), tone: "rose" },
+  { id: "pk-set-special", label: t("งานพิเศษ", "Special work"), tone: "rose" },
   { id: "pk-set-store", label: t("ที่เก็บคลิป", "Clip storage"), tone: "blue" },
   { id: "pk-set-screen", label: t("หน้าจอและเสียง", "Screen & sound"), tone: "violet" },
   { id: "pk-set-scan", label: t("เครื่องสแกน", "Scanner"), tone: "teal" },
@@ -139,6 +140,14 @@ export function StationSettings({ value, onChange, devices, canDetect, mime, sou
         <SectionBlock id="pk-set-clip" tone="rose" title={t("อัดคลิป", "Clip recording")} bodyClassName="grid gap-2 p-3">
           <Toggle label={t("อัดคลิปตอนแพ็ค", "Record clips while packing")} hint={t(`ไม่เกิน ${clipMinLabel(clipCfg.clipMin)} ต่อออเดอร์ (ครบเวลาหยุดอัด แพ็คต่อได้) · ตัวหนังสือ (เลขออเดอร์/คนแพ็ค/เวลา) ฝังในคลิป`, `Up to ${clipMinLabel(clipCfg.clipMin, lang)} per order (stops at the limit, keep packing) · Text (order no./packer/time) shown on the clip`)} checked={value.record} onChange={(v) => set({ record: v })} />
           <ClipConfigEditor cfg={clipCfg} canManage={canManage} onSave={onClipCfg} />
+        </SectionBlock>
+
+        {/* 🔒 สวิตช์ล็อก (ข้อเสนอ 3 · 2026-12-25) — ค่ากลางทุกโต๊ะ */}
+        <SectionBlock id="pk-set-special" tone="rose" title={t("งานพิเศษ (สลัก/ห่อ/การ์ด)", "Special work (engrave/wrap/card)")} bodyClassName="grid gap-2 p-3">
+          {canManage ? (
+            <Toggle label={t("ล็อกไม่ให้แพ็คเสร็จ จนกว่างานพิเศษจะติ๊กครบ", "Block finishing until all special work is ticked")} checked={clipCfg.specialLock} onChange={(v) => void onClipCfg({ ...clipCfg, specialLock: v })}
+              hint={t("ใช้ร่วมทุกโต๊ะ · หัวหน้าเท่านั้นที่เปลี่ยนได้ · ปิดได้ช่วงงานล้น (ยังติ๊กได้ แต่ไม่บังคับ) · โต๊ะที่เปิดออเดอร์ค้างอยู่ มีผลตั้งแต่ออเดอร์ถัดไป", "Shared by all stations · supervisors only · turn off in rush periods (ticking still works, just not required) · open orders pick it up from the next order")} />
+          ) : <p className="text-sm text-slate-700">{t("ล็อกจนกว่างานพิเศษเสร็จ", "Lock until special work is done")}: <b>{clipCfg.specialLock ? t("เปิด", "On") : t("ปิด", "Off")}</b> <span className="text-xs text-slate-500">{t("(หัวหน้าเปลี่ยนได้)", "(supervisors can change)")}</span></p>}
         </SectionBlock>
 
         <SectionBlock id="pk-set-store" tone="blue" title={t("ที่เก็บคลิป", "Clip storage")} bodyClassName="grid gap-2 p-3">

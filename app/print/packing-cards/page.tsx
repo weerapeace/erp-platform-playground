@@ -37,7 +37,7 @@ function Barcode({ value, height = 70, width = 2 }: { value: string; height?: nu
 
 const CMD_TONE: Record<string, string> = {
   DONE: "border-emerald-600 text-emerald-700", PROBLEM: "border-red-600 text-red-700", REDO: "border-sky-600 text-sky-700", SKIP: "border-slate-500 text-slate-700",
-  UNDO: "border-amber-500 text-amber-700", ACK: "border-pink-600 text-pink-700", MANUAL: "border-violet-600 text-violet-700", DEFECT: "border-orange-600 text-orange-700", SAVE: "border-orange-600 text-orange-700",
+  UNDO: "border-amber-500 text-amber-700", ACK: "border-pink-600 text-pink-700", SPDONE: "border-pink-600 text-pink-700", MANUAL: "border-violet-600 text-violet-700", DEFECT: "border-orange-600 text-orange-700", SAVE: "border-orange-600 text-orange-700",
 };
 
 // ── ตั้งค่าการพิมพ์ ──────────────────────────────────────────────────
@@ -45,7 +45,7 @@ type CodeFormat = "bar" | "qr" | "both";
 type CardSize = "s" | "m" | "l";
 type CardSettings = { fmt: CodeFormat; size: CardSize; sel: string[] };
 const SETTINGS_KEY = "packing-cards:print-settings:v1";
-const DAILY_CODES = ["DONE", "PROBLEM", "REDO", "SKIP", "UNDO", "ACK", "MANUAL"].map((k) => `*PK-${k}`);
+const DAILY_CODES = ["DONE", "PROBLEM", "REDO", "SKIP", "UNDO", "ACK", "SPDONE", "MANUAL"].map((k) => `*PK-${k}`);
 const DEFAULT_SETTINGS: CardSettings = { fmt: "bar", size: "m", sel: DAILY_CODES };
 /** ขนาด: คอลัมน์ต่อแถว A4 · ความสูงบาร์โค้ด · ความกว้างเส้น · ขนาด QR (px) · ตัวหนังสือ */
 const SIZE_SPEC: Record<CardSize, { cols: string; barH: number; barW: number; qr: number; title: string; sub: string; pad: string }> = {

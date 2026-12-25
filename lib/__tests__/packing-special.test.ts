@@ -39,7 +39,7 @@ describe("packSpecialItems — รวมงานพิเศษของออ�
     expect(items.filter((i) => i.todo)).toHaveLength(2);
   });
   it("ลูกค้าขอการ์ดในโน้ต แต่ยังไม่มีการ์ด = เตือน todo", () => {
-    expect(packSpecialItems([], [], true)).toEqual([{ kind: "card", label: "ลูกค้าขอการ์ด/ห่อของขวัญ", text: "ยังไม่ได้เขียนการ์ด", todo: true }]);
+    expect(packSpecialItems([], [], true)).toEqual([{ kind: "card", label: "ลูกค้าขอการ์ด/ห่อของขวัญ", text: "ยังไม่ได้เขียนการ์ด", todo: true, need: true, keys: ["card-wanted"] }]);
   });
   it("คำสั่งซ้ำจากหลายใบ = โชว์ครั้งเดียว", () => {
     const one = { commands: ["ห่อ"], engrave: false, engrave_text: null, status: "done" };

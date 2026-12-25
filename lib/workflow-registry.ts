@@ -227,8 +227,8 @@ export const WORKFLOWS: WorkflowDef[] = [
   {
     key: "order-instruction",
     label: "คำสั่งพิเศษออเดอร์ (ห่อ/การ์ด/สลักชื่อ) + รายการรอของ",
-    flow: "ยังไม่ทำ → เสร็จ (ย้อนกลับได้) · ผูกออเดอร์ในศูนย์ออเดอร์ด้วยเลขออเดอร์ (อ่านอย่างเดียว ไม่เปลี่ยนสถานะออเดอร์) · หน้าแพ็กของโชว์คำสั่งที่ยังไม่ทำตอนสแกน · รายการรอของ: ยังไม่แจ้ง → แจ้งลูกค้าแล้ว · is_trial = ข้อมูลทดลอง (ล้างลงถังขยะทีเดียว ย้อนได้) · ย้ายจากแอปเก่า order-instruction-manager (2026-11-24 ช่วงทดลอง ยังไม่ย้ายข้อมูลจริง)",
-    ruleFiles: ["lib/order-ops.ts", "lib/order-ops-server.ts"],
+    flow: "ยังไม่ทำ → เสร็จ (ย้อนกลับได้) · ติ๊กครบที่หน้าแพ็ค = เสร็จเอง และแพ็คไม่ได้จนกว่าจะเสร็จ (lib/packing-special) · ผูกออเดอร์ในศูนย์ออเดอร์ด้วยเลขออเดอร์ (อ่านอย่างเดียว ไม่เปลี่ยนสถานะออเดอร์) · หน้าแพ็กของโชว์คำสั่งที่ยังไม่ทำตอนสแกน · รายการรอของ: ยังไม่แจ้ง → แจ้งลูกค้าแล้ว · is_trial = ข้อมูลทดลอง (ล้างลงถังขยะทีเดียว ย้อนได้) · ย้ายจากแอปเก่า order-instruction-manager (2026-11-24 ช่วงทดลอง ยังไม่ย้ายข้อมูลจริง)",
+    ruleFiles: ["lib/order-ops.ts", "lib/order-ops-server.ts", "lib/packing-special.ts", "lib/packing-special-server.ts"],
     gates: ["app/api/order-ops/route.ts", "app/api/packing/route.ts"],
     tables: ["order_instructions", "order_waitlist", "order_ops_options"],
     signals: [],

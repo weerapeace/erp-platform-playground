@@ -40,7 +40,7 @@ import { tr, getLang } from "@/lib/lang";
 import { followupQueueId, followupReasonLabel } from "@/lib/order-followup";   // 📦 งานส่งของตามไป   // 🌐 โหมดอังกฤษ (2026-12-06): JSX ใช้ t() · ข้อความในตัวจัดการเหตุการณ์ใช้ tr() (ไม่ต้องเพิ่ม deps)
 import {
   applyItemScan, allChecked, boxSizeText, checkProgress, itemCount, parsePackCommand, undoItemScan, firstUnfinishedKey, MANUAL_REASONS, isFreshLock, PACK_PROBLEMS, manualReasonLabel, packSpecialItems, specialSummary,
-  type SpecialItem, type SpecialKind, type CheckItem, type FinishMethod, type PackFinishStatus, type PackGate, type BoxSize,
+  type SpecialItem, type CheckItem, type FinishMethod, type PackFinishStatus, type PackGate, type BoxSize,
 } from "@/lib/packing";
 import { useClipRecorder, type RecordedClip } from "./use-clip-recorder";
 import { saveClip, sha256Hex, pruneClips, requestPersist, clipFileName } from "./clip-store";
@@ -76,6 +76,9 @@ import { TodayPacked, type TodaySession } from "./today-list";
 import { DefectReportPanel, OrderDefectBlock, newDefectDraft, useDefectCodes, type DefectDraft } from "./defect-report";
 import { DefectsTab } from "./defects-tab";
 import { GiftAlert, type PackGift } from "./gift-alert";
+import { SpecialAlert } from "./special-alert";
+import { askText } from "@/components/modal/ask-dialog";
+import { cleanSpecialState, emptySpecialState, specialBlockText, specialDone, specialLeft, specialTodo, type SpecialState } from "@/lib/packing-special";   // 🔒 งานพิเศษไม่เสร็จ = จบไม่ได้
 import { blockingDefects, validateDefectInput, type DefectCase, type DefectOrderAction } from "@/lib/packing-defect";
 
 // ── ข้อมูลจาก /api/packing ──
@@ -86,7 +89,7 @@ type ApiSession = { id: string; status: string; packer_id: string | null; packer
 type PackGiftCard = { id: string; message: string | null; done: boolean };
 /** คำสั่งพิเศษจากหน้า /order-ops/instructions (ห่อ/การ์ด/สลักชื่อ) */
 type PackInstruction = { id: string; commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; note: string | null; status: string; is_trial: boolean; address?: string | null };
-type Lookup = { order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[]; gifts?: PackGift[];
+type Lookup = { order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; /** 🔒 ติ๊กงานพิเศษ + สวิตช์ล็อก */ special_state?: SpecialState; special_lock?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[]; gifts?: PackGift[];
   /** 📦 งานส่งของตามไป (lib/order-followup) — order = ออเดอร์เดิม · items = ของที่ต้องส่งตาม · ไม่มี = ออเดอร์ปกติ */
   followup?: { id: string; case_no: string | null; topic: string | null; status: string; address: string | null } | null };
 
@@ -129,9 +132,20 @@ const pickByCode = (g: PackGift, code: string): string | null => {
 };
 /** งานพิเศษของออเดอร์ (สลักชื่อ/ห่อ/การ์ด) — lib/packing packSpecialItems */
 const specialOf = (d: Lookup): SpecialItem[] => packSpecialItems(d.instructions ?? [], d.gift_cards ?? [], !!d.card_wanted, getLang());
+const spState = (d: Lookup): SpecialState => d.special_state ?? emptySpecialState();
+const spLock = (d: Lookup): boolean => !!d.special_lock && !d.followup;
+/** 🔒 งานพิเศษที่ยังขวางการจบออเดอร์ (ปิดสวิตช์/งานส่งตาม = ไม่ขวาง) */
+const specialBlock = (a: Pick<Active, "data"> | null): SpecialItem[] => (a && spLock(a.data) ? specialLeft(specialOf(a.data), spState(a.data)) : []);
+/** ผลจาก API (ติ๊ก/ปลดล็อก/เช็กอีกครั้ง) → เฉพาะช่องงานพิเศษที่ส่งมา */
+const spPatch = (j: Record<string, unknown>): Partial<Lookup> => ({
+  ...(Array.isArray(j.instructions) ? { instructions: j.instructions as PackInstruction[] } : {}), ...(Array.isArray(j.gift_cards) ? { gift_cards: j.gift_cards as PackGiftCard[] } : {}),
+  ...(typeof j.card_wanted === "boolean" ? { card_wanted: j.card_wanted } : {}), ...(j.special_state ? { special_state: cleanSpecialState(j.special_state) } : {}),
+  ...(typeof j.special_lock === "boolean" ? { special_lock: j.special_lock } : {}),
+});
 /** ยังต้องรับทราบงานพิเศษอยู่ไหม (บล็อกการยิงสินค้า/จบ) */
 const needsAck = (a: Active | null): boolean => !!a && !a.ackAt && specialOf(a.data).length > 0;
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
+const spLeftText = (n: number) => tr(`ของครบแล้ว — เหลืองานพิเศษ ${n} อย่าง (กล่องสีชมพู) ติ๊กให้ครบก่อนจบ`, `Items done — ${n} special task(s) left (pink box), tick them before finishing`);
 const defectBlockText = () => tr("ออเดอร์นี้มีของเสีย — เลือก \"ส่งชิ้นใหม่แทน\" หรือ \"แจ้งลูกค้า (รอของ)\" ก่อนจบ", "This order has a defect — choose \"Replace\" or \"Tell customer\" before finishing");
 const ackBlockText = () => tr("ยังไม่รับทราบงานพิเศษ — อ่านกล่องสีชมพู แล้วยิงการ์ด \"รับทราบ\" ก่อน", "Special work not acknowledged — read the pink box, then scan the \"Acknowledged\" card first");
 // 📱 แบบการใช้มือถือ + การจับคู่ (lib/packing-remote) — จำในเครื่องนี้
@@ -441,7 +455,13 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
             }) : undefined,
           });
           const j = await res.json().catch(() => ({}));
-          if (!res.ok) toast.error(j.error || tr(`บันทึกออเดอร์ ${a.data.order.order_no ?? ""} ไม่สำเร็จ`, `Couldn't save order ${a.data.order.order_no ?? ""}`));
+          // 🔒 เซิร์ฟเวอร์ไม่ให้จบ (งานพิเศษเพิ่ง/ยังไม่เสร็จ) → เปิดออเดอร์เดิมกลับมา พร้อมผลเช็กและคลิปเดิม
+          if (!res.ok && j.special_locked && !activeRef.current && isTrialId(a.sessionId) === isPackTrial()) {
+            autoClipRef.current = clip;
+            setAct({ ...a, data: { ...a.data, ...spPatch(j), special_lock: true } });
+            setPhoneTab("pack");
+            say("error", j.error, "error");
+          } else if (!res.ok) toast.error(j.error || tr(`บันทึกออเดอร์ ${a.data.order.order_no ?? ""} ไม่สำเร็จ`, `Couldn't save order ${a.data.order.order_no ?? ""}`));
           else if (status !== "abandoned") {
             // ข้อเสนอ 1: ย้อนออเดอร์ที่เพิ่งจบได้ 10 วิ (เปิดกลับมาแพ็คต่อ พร้อมผลเช็กของเดิม)
             const sid = a.sessionId;
@@ -460,7 +480,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       setSavingCount((n) => Math.max(0, n - 1));
       bump();
     })();
-  }, [bump, packerName, setAct, settings.arrangeOnFinish, settings.clipStore, settings.station, toast]);
+  }, [bump, packerName, say, setAct, settings.arrangeOnFinish, settings.clipStore, settings.station, toast]);
 
   // ── ตรวจก่อนเปิด: ห้ามแพ็ค / เตือน / มีคนอื่นกำลังแพ็คอยู่ (ข้อเสนอ 4) ──
   const openOrder = useCallback(async (d: Lookup, confirmed = false) => {
@@ -523,6 +543,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     if (blockingDefects(a.defects).length) { say("error", defectBlockText(), "error"); return; }   // 🧯 บล็อก: ของเสียยังไม่เลือกทางไปต่อ
     if (defectDraftRef.current) { say("warn", tr("ยังเปิดแผงแจ้งของเสียอยู่ — บันทึกหรือยกเลิกก่อน", "The defect form is still open — save or cancel it first"), "warn"); return; }
     const gl = giftsLeft(a);
+    const sl = specialBlock(a);
+    if (sl.length) { say("error", specialBlockText(sl, getLang()), "error"); return; }   // 🔒 บล็อก: งานพิเศษยังไม่ติ๊กเสร็จ (ต้องจบเพราะเหตุอื่น = ปุ่ม "มีปัญหา")
     if (gl.length) { say("error", giftBlockText(gl.length), "error"); return; }   // 🎁 บล็อก: ของแถมยังไม่ใส่/ไม่ข้าม (ไม่มีทางลัดกดซ้ำ)
     if (allChecked(a.lines)) { sound("done"); void finish("done", method); return; }
     const now = Date.now();
@@ -548,6 +570,70 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       .catch(() => toast.error(tr("เน็ตหลุด — บันทึกการรับทราบไม่สำเร็จ (แพ็คต่อได้)", "Connection lost — acknowledgement not saved (you can keep packing)")));
   }, [overlayFor, packerName, say, setAct, toast]);
 
+  // ── 🔒 ติ๊กงานพิเศษทีละงาน (แตะ · การ์ด *PK-SPDONE) · หัวหน้าปลดล็อก · เช็กอีกครั้ง — รอเซิร์ฟเวอร์ตอบก่อนค่อยขึ้นว่าเสร็จ ──
+  const [spBusy, setSpBusy] = useState(false);
+  const spBusyRef = useRef(false);
+  const spCall = useCallback(async (body: Record<string, unknown>, after: (cur: Active) => Active): Promise<Active | null> => {
+    const a = activeRef.current;
+    if (!a?.sessionId || spBusyRef.current) return null;
+    spBusyRef.current = true; setSpBusy(true);
+    try {
+      const r = await jpost({ ...body, session_id: a.sessionId, ...(isPackTrial() ? { base: spState(a.data) } : {}) });
+      const j = await r.json().catch(() => ({})) as Record<string, unknown>;
+      const cur = activeRef.current;
+      if (!cur || cur.sessionId !== a.sessionId) return null;
+      const merged = { ...cur, data: { ...cur.data, ...spPatch(j) } };
+      if (!r.ok) { setAct(merged); say("error", typeof j.error === "string" ? j.error : tr("บันทึกไม่สำเร็จ ลองใหม่", "Couldn't save — try again"), "error"); return null; }
+      const next = after(merged);
+      setAct(next);
+      return next;
+    } catch { say("error", tr("เน็ตหลุด — ยังไม่บันทึก ลองใหม่", "Connection lost — not saved, try again"), "error"); return null; }
+    finally { spBusyRef.current = false; setSpBusy(false); }
+  }, [say, setAct]);
+  const tickSpecial = useCallback(async (it: SpecialItem, on: boolean) => {
+    if (needsAck(activeRef.current)) { say("error", ackBlockText(), "error"); return; }
+    const hk = `special:${it.keys[0]}`;
+    const next = await spCall({ action: "special_tick", keys: it.keys, on }, (cur) => {
+      if (on) return { ...cur, history: [...cur.history, { key: hk, kind: "manual" }] };
+      const i = cur.history.map((h) => h.key).lastIndexOf(hk);
+      return i < 0 ? cur : { ...cur, history: cur.history.filter((_, n) => n !== i) };
+    });
+    if (!next) return;
+    const n = specialTodo(specialOf(next.data), spState(next.data)).length;
+    if (!on) say("info", tr(`เลิกติ๊ก: ${it.label} — กลับเป็นยังไม่เสร็จ`, `Unticked: ${it.label} — back to not done`), "ok");
+    else if (n) say("ok", tr(`${it.label} เสร็จแล้ว · เหลืองานพิเศษอีก ${n}`, `${it.label} done · ${n} special task(s) left`), "ok");
+    else if (allChecked(next.lines) && !giftsLeft(next).length) say("ok", tr("งานพิเศษ + สินค้าครบแล้ว — ปิดกล่องแล้วจบได้เลย", "Special work and items done — close the box and finish"), "done");
+    else say("ok", tr("งานพิเศษเสร็จครบแล้ว", "All special work done"), "ok");
+  }, [say, spCall]);
+  const unlockSpecial = useCallback(async (on: boolean) => {
+    const a = activeRef.current;
+    if (!a) return;
+    let reason: string | null = null;
+    if (on) {
+      const left = specialBlock(a);
+      reason = await askText({ title: tr("อนุญาตให้แพ็คก่อนงานพิเศษเสร็จ?", "Allow packing before special work is done?"), required: true, confirmText: tr("อนุญาต", "Allow"),
+        message: `${tr("งานที่ยังไม่เสร็จ", "Not done yet")}: ${left.map((i) => (i.text ? `${i.label} (${i.text})` : i.label)).join(" · ")}`, placeholder: tr("เหตุผล เช่น ลูกค้าขอยกเลิกการ์ด", "Reason, e.g. customer cancelled the card") });
+      if (reason === null) return;
+    }
+    const keys = specialTodo(specialOf(a.data), spState(a.data)).flatMap((i) => i.keys);
+    const next = await spCall({ action: "special_unlock", on, reason, keys }, (cur) => cur);
+    if (next) say(on ? "warn" : "info", on ? tr("ปลดล็อกแล้ว — แพ็คต่อได้ (บันทึกชื่อและเหตุผลไว้)", "Unlocked — you can finish (name and reason recorded)") : tr("ล็อกกลับแล้ว", "Locked again"), on ? "warn" : "ok");
+  }, [say, spCall]);
+  const recheckSpecial = useCallback(async () => {
+    const a = activeRef.current;
+    if (!a || spBusyRef.current) return;
+    spBusyRef.current = true; setSpBusy(true);
+    const res = await lookup({ orderId: a.data.order.id });
+    spBusyRef.current = false; setSpBusy(false);
+    const cur = activeRef.current;
+    if (!cur || cur.sessionId !== a.sessionId) return;
+    if (!res.data) { say("error", res.error ?? tr("เช็กไม่สำเร็จ ลองใหม่", "Couldn't check — try again"), "error"); return; }
+    const next = { ...cur, data: { ...cur.data, ...spPatch(res.data as unknown as Record<string, unknown>) } };
+    setAct(next);
+    const n = specialBlock(next).length;
+    say(n ? "warn" : "ok", n ? tr(`ยังเหลืองานพิเศษ ${n} อย่าง`, `${n} special task(s) still left`) : tr("งานพิเศษผ่านแล้ว — แพ็คต่อได้", "Special work cleared — you can finish"), n ? "warn" : "ok");
+  }, [lookup, say, setAct]);
+
   // ── ย้อนการยิงล่าสุด (ข้อเสนอ 3: ปุ่ม · การ์ด *PK-UNDO · Ctrl+Z) ──
   const undoLast = useCallback(() => {
     const a = activeRef.current;
@@ -556,6 +642,11 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     if (pickRef.current) { setPickKey(null); say("info", tr("ยกเลิกการเลือกติ๊กมือแล้ว", "Hand-tick selection cancelled")); return; }
     const last = a.history[a.history.length - 1];
     if (!last) { say("info", tr("ยังไม่มีการยิงให้ย้อน", "No scan to undo yet")); return; }
+    if (last.key.startsWith("special:")) {   // 🔒 ย้อนการติ๊กงานพิเศษ
+      const it = specialOf(a.data).find((i) => `special:${i.keys[0]}` === last.key);
+      if (it) void tickSpecial(it, false); else setAct({ ...a, history: a.history.slice(0, -1) });
+      return;
+    }
     if (last.key.startsWith("gift:")) {   // 🎁 ย้อนของแถม
       const gifts = undoItemScan(a.gifts, last.key, last.kind).map((g) => (g.key === last.key && itemCount(g) === 0 && g.gift.options ? { ...g, pick: null } : g));
       setAct({ ...a, gifts, history: a.history.slice(0, -1) });
@@ -566,7 +657,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     setAct({ ...a, lines, history: a.history.slice(0, -1), checkedAt: allChecked(lines) ? a.checkedAt : null });
     const l = a.lines.find((x) => x.key === last.key);
     say("info", `${tr("ย้อนแล้ว", "Undone")}: ${l?.info.sku_code ?? l?.info.name ?? ""} −1`, "ok");
-  }, [say, setAct]);
+  }, [say, setAct, tickSpecial]);
 
   const minusLine = (key: string) => {
     const a = activeRef.current;
@@ -673,6 +764,13 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         if (cmd.kind === "done" && pendingRef.current) { await openOrder(pendingRef.current, true); return; }
         say("info", tr("ยังไม่มีออเดอร์ที่กำลังแพ็ค — ยิงใบปะหน้าหรือเลือกจากคิวก่อน", "No order being packed — scan a shipping label or pick from the queue first")); return;
       }
+      if (cmd.kind === "special_done") {   // 🔒 ยิง 1 ครั้ง = ติ๊กงานที่ยังไม่เสร็จงานแรก (กำลังบันทึกอยู่ = ไม่นับ กันยิงรัว)
+        if (needsAck(a)) { say("error", ackBlockText(), "error"); return; }
+        if (spBusyRef.current) return;
+        const it = a.data.followup ? undefined : specialOf(a.data).find((i) => !specialDone(i, spState(a.data)));
+        if (!it) { say("info", tr("ไม่มีงานพิเศษที่ค้างอยู่", "No unfinished special work")); return; }
+        await tickSpecial(it, true); return;
+      }
       if (cmd.kind === "manual") {
         if (needsAck(a)) { say("error", ackBlockText(), "error"); return; }
         const cur = pickRef.current ? a.lines.find((l) => l.key === pickRef.current && itemCount(l) < l.qty) : undefined;
@@ -716,7 +814,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         const gifts = (gs.items as GiftLine[]).map((x) => (x.key === key ? { ...x, skipped: false, reason: null, pick: x.pick ?? pickByCode(x.gift, code) } : x));
         setAct({ ...a, gifts, history: [...a.history, { key, kind: "scan" }] });
         const left = giftsLeft({ gifts }).length;
-        if (!left && allChecked(a.lines)) say("ok", tr("ของแถม + สินค้าครบแล้ว — ปิดกล่องแล้วจบได้เลย", "Gifts and items done — close the box and finish"), "done");
+        if (!left && allChecked(a.lines) && specialBlock(a).length) say("warn", spLeftText(specialBlock(a).length), "warn");
+        else if (!left && allChecked(a.lines)) say("ok", tr("ของแถม + สินค้าครบแล้ว — ปิดกล่องแล้วจบได้เลย", "Gifts and items done — close the box and finish"), "done");
         else say("ok", left ? tr(`ใส่ของแถมแล้ว · เหลืออีก ${left} อย่าง`, `Gift added · ${left} left`) : tr("ใส่ของแถมครบแล้ว", "All gifts added"), "ok");
         return;
       }
@@ -726,6 +825,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         const all = allChecked(lines);
         setAct({ ...a, lines, history: [...a.history, { key: r.result.key, kind: "scan" }], checkedAt: all ? a.checkedAt ?? new Date().toISOString() : a.checkedAt });
         if (all && giftsLeft(a).length) say("warn", tr("สินค้าครบแล้ว — เหลือใส่ของแถม (กล่องสีส้ม)", "All items checked — now add the free gift (orange box)"), "warn");
+        else if (all && specialBlock(a).length) say("warn", spLeftText(specialBlock(a).length), "warn");
         else if (all) say("ok", tr("ของครบแล้ว — ปิดกล่องแล้วจบได้เลย", "All items checked — close the box and finish"), "done"); else sound("ok");
         return;
       }
@@ -746,6 +846,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         if (!a && p && p.order.id === d.order.id) { await openOrder(d, true); return; }   // ยิงใบเดิมซ้ำ = ยืนยันแพ็คต่อ
         if (a) {
           if (blockingDefects(a.defects).length) { say("error", defectBlockText(), "error"); return; }
+          if (specialBlock(a).length) { say("error", specialBlockText(specialBlock(a), getLang()), "error"); return; }   // 🔒 ยิงใบถัดไปไม่ได้จนกว่างานพิเศษเสร็จ
           if (giftsLeft(a).length) { say("error", giftBlockText(giftsLeft(a).length), "error"); return; }   // 🎁 ยิงใบถัดไปไม่ได้จนกว่าจะใส่/ข้ามของแถม
           if (allChecked(a.lines)) { sound("done"); await finish("done", "next_label"); }
           else { await finish("problem", "next_label", "missing", "ยิงใบถัดไปทั้งที่เช็กไม่ครบ"); toast.warning(tr(`ออเดอร์ ${a.data.order.order_no ?? ""} ยังเช็กไม่ครบ — บันทึกเป็น "มีปัญหา: ของขาด" (แก้ได้ใน "แพ็คแล้ววันนี้")`, `Order ${a.data.order.order_no ?? ""} wasn't fully checked — saved as "Problem: missing item" (edit in "Packed today")`)); }
@@ -760,7 +861,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       if (res.notFound) { say("error", res.error ?? tr("ไม่พบออเดอร์", "Order not found"), "error"); return; }
       say("error", res.error ?? tr("ค้นไม่สำเร็จ", "Search failed"), "error");
     } finally { busyRef.current = false; setBusy(false); }
-  }, [ackSpecial, defectCodes.codes, finish, lookup, openOrder, openDefect, overlayFor, requestDone, say, setAct, setDefectDraft, settings.record, sound, toast, undoLast]);
+  }, [ackSpecial, defectCodes.codes, finish, lookup, openOrder, openDefect, overlayFor, requestDone, say, setAct, setDefectDraft, settings.record, sound, tickSpecial, toast, undoLast]);
   const handleScanRef = useRef(handleScan);
   useEffect(() => { handleScanRef.current = handleScan; }, [handleScan]);
 
@@ -848,7 +949,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     const lines = a.lines.map((l) => (l.key === key && itemCount(l) < l.qty ? { ...l, manual: l.manual + 1, reason } : l));
     const all = allChecked(lines);
     setAct({ ...a, lines, history: [...a.history, { key, kind: "manual" }], checkedAt: all ? a.checkedAt ?? new Date().toISOString() : a.checkedAt });
-    sound(all ? "done" : "ok");
+    if (all && specialBlock(a).length) say("warn", spLeftText(specialBlock(a).length), "warn"); else sound(all ? "done" : "ok");
   };
   manualTickRef.current = manualTick;
   // 🎁 ของแถม: แตะ "ใส่แล้ว" (ทีละชิ้น) · ข้าม (ของหมด) · ยกเลิกข้าม — ย้อนได้ด้วย "ย้อนการยิงล่าสุด"
@@ -1070,7 +1171,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         //   (กล้องห้ามย้ายไปอยู่ในตัวแม่อื่น ไม่งั้น canvas ที่อัดคลิปจะถูกสร้างใหม่)
         <div className={half ? "grid grid-cols-[minmax(0,44%)_minmax(0,1fr)] gap-x-3 gap-y-2" : "grid gap-3 lg:grid-cols-[minmax(320px,0.9fr)_1.4fr]"}>
           {/* ซ้าย: กล้อง + ช่องยิง + คิวรอแพ็ค */}
-          <div className={half ? "contents [&>*]:col-span-2" : "flex flex-col gap-3"}>
+          <div className={half ? "contents [&>*]:col-span-2" : "flex min-w-0 flex-col gap-3"}>
             <div className={show("pack") ? `flex flex-col gap-3 ${half ? "!col-span-1 !col-start-1 !row-start-1" : ""}` : "hidden"}>{camera}</div>
             <form onSubmit={(e) => { e.preventDefault(); const v = typed; setTyped(""); if (!v.trim() && needsAck(activeRef.current)) { ackSpecial("key"); return; } if (tabbed) { setManualOpen(false); manualRef.current?.blur(); } void handleScan(v); }} className={`gap-2 ${half ? "!row-start-2" : ""} ${(show("queue") || show("pack")) && (!tabbed || manualOpen) ? "flex" : "hidden"}`}>
               <input ref={manualRef} value={typed} onChange={(e) => setTyped(e.target.value)}
@@ -1088,6 +1189,10 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 
           {/* ขวา: ออเดอร์ + แพ็คแล้ววันนี้ */}
           <div className={half ? "contents [&>*]:col-span-2" : "flex min-w-0 flex-col gap-3"}>
+            {/* 🔒 งานพิเศษยังไม่ครบ: คงแถบข้อความไว้ตลอด — ไม่งั้นข้อความมา/หายแล้วปุ่มติ๊กขยับ แตะโดนผิดงาน */}
+            {!flash && specialBlock(active).length > 0 && !needsAck(active) && (
+              <div className="rounded-xl bg-red-50 px-4 py-3 text-base font-semibold text-red-800">{t(`เหลืองานพิเศษ ${specialBlock(active).length} อย่าง — ทำเสร็จแล้วแตะติ๊กด้านล่าง`, `${specialBlock(active).length} special task(s) left — tap below once done`)}</div>
+            )}
             {flash && (
               <div role="status" className={`rounded-xl px-4 py-3 text-base font-semibold ${flash.tone === "ok" ? "bg-emerald-50 text-emerald-800" : flash.tone === "error" ? "bg-red-600 text-white" : flash.tone === "warn" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}`}>
                 {flash.text}
@@ -1136,7 +1241,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                 )}
 
                 {active && <RiskyBuyerBanner risk={activeRisk} className="text-base" />}
-                {active && <OrderPanel half={half} a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")} boxes={boxes} showPack={!!look.showPack} imgSize={String(look.imgSize ?? "m")} onTogglePack={(v) => setMyLook(setSectionField(myLook, "packing", "showPack", v))} onManual={(key) => setManualFor(key)} pickKey={pickKey} onPick={(key) => { setPickKey(key); const l = active.lines.find((x) => x.key === key); say("info", tr(`เลือก ${l?.info.sku_code ?? l?.info.name ?? ""} — ยิงการ์ด "ติ๊กมือ" = ติ๊ก 1 ชิ้น`, `Selected ${l?.info.sku_code ?? l?.info.name ?? ""} — scan "Hand Tick" to tick 1 piece`)); }} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} onGiftTick={giftTick} onGiftSkip={giftSkip} onGiftUnskip={giftUnskip} />}
+                {active && <OrderPanel half={half} a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")}
+                  spUi={{ busy: spBusy, canUnlock: clipConf.canManage, onTick: (it, on) => void tickSpecial(it, on), onUnlock: (on) => void unlockSpecial(on), onRecheck: () => void recheckSpecial() }} boxes={boxes} showPack={!!look.showPack} imgSize={String(look.imgSize ?? "m")} onTogglePack={(v) => setMyLook(setSectionField(myLook, "packing", "showPack", v))} onManual={(key) => setManualFor(key)} pickKey={pickKey} onPick={(key) => { setPickKey(key); const l = active.lines.find((x) => x.key === key); say("info", tr(`เลือก ${l?.info.sku_code ?? l?.info.name ?? ""} — ยิงการ์ด "ติ๊กมือ" = ติ๊ก 1 ชิ้น`, `Selected ${l?.info.sku_code ?? l?.info.name ?? ""} — scan "Hand Tick" to tick 1 piece`)); }} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} onGiftTick={giftTick} onGiftSkip={giftSkip} onGiftUnskip={giftUnskip} />}
                 {active && tabbed && !manualOpen && (
                   <div className="grid grid-cols-2 gap-2">
                     <button type="button" onClick={undoLast} disabled={!active.history.length} className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-2.5 text-sm disabled:opacity-40"><Icon name="back" /> {t("ย้อนการยิง", "Undo scan")}</button>
@@ -1171,9 +1277,9 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                   // z-[35] = ทับแถบเมนูล่างของแอป (z-30) ตอนกำลังแพ็ค — เดิมเมนูทับปุ่ม "แพ็คเสร็จ" บนจอแคบ กดแล้วหลุดออกจากหน้า (เจอตอนทดสอบ 2026-11-19)
                   <div className="fixed inset-x-0 bottom-0 z-[35] flex gap-2 border-t border-slate-200 bg-white p-3 shadow-lg lg:static lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none" style={isPhone ? { paddingBottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" } : undefined}>
                     {/* มือถือ (2026-12-16 ข้อเสนอ 2): ปุ่มสูง 64px กดด้วยนิ้วโป้ง · ปุ่มแพ็คเสร็จบอกจำนวนที่เช็กแล้ว · ของเสีย/มีปัญหา มีไอคอน */}
-                    <button type="button" onClick={() => requestDone("button")} className={`flex-1 rounded-xl py-4 text-xl font-bold text-white ${isPhone ? "min-h-[64px]" : ""} ${allChecked(active.lines) && !giftsLeft(active).length ? "bg-emerald-600 hover:bg-emerald-700" : "bg-emerald-600/70"}`}>
-                      {t("แพ็คเสร็จ", "Done packing")}
-                      {isPhone ? <span className="ml-1.5 text-base font-semibold tabular-nums opacity-90">{checkProgress(active.lines).done}/{checkProgress(active.lines).total}</span>
+                    <button type="button" onClick={() => requestDone("button")} className={`flex-1 rounded-xl py-4 text-xl font-bold text-white ${isPhone ? "min-h-[64px]" : ""} ${specialBlock(active).length ? "bg-red-700/80" : allChecked(active.lines) && !giftsLeft(active).length ? "bg-emerald-600 hover:bg-emerald-700" : "bg-emerald-600/70"}`}>
+                      {specialBlock(active).length ? <span className={isPhone ? "text-base" : ""}><Icon name="lock" /> {t(`แพ็คไม่ได้ · เหลืองานพิเศษ ${specialBlock(active).length}`, `Locked · ${specialBlock(active).length} special left`)}</span> : t("แพ็คเสร็จ", "Done packing")}
+                      {specialBlock(active).length ? null : isPhone ? <span className="ml-1.5 text-base font-semibold tabular-nums opacity-90">{checkProgress(active.lines).done}/{checkProgress(active.lines).total}</span>
                         : <span className="hidden text-sm font-normal lg:inline"> {t("(Space / แป้นเหยียบ / การ์ด)", "(Space / pedal / card)")}</span>}
                     </button>
                     <button type="button" onClick={() => openDefect()} className={`rounded-xl border-2 border-orange-300 text-sm font-semibold text-orange-700 ${isPhone ? "flex min-h-[64px] w-[72px] flex-col items-center justify-center gap-0.5" : "px-3"}`}>{isPhone && <Icon name="warning" className="text-lg" />}{t("ของเสีย", "Defect")}</button>
@@ -1221,10 +1327,12 @@ function CheckRing({ n, qty, over }: { n: number; qty: number; over: boolean }) 
 }
 
 // ── แผงออเดอร์ที่กำลังแพ็ค ──
-function OrderPanel({ half = false, a, special, station, onAck, boxes, showPack, imgSize, onTogglePack, onManual, pickKey = null, onPick, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
+function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, showPack, imgSize, onTogglePack, onManual, pickKey = null, onPick, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
   /** 🪟 ครึ่งจอ: ข้อมูลออเดอร์+กล่องย่อไปวางข้างกล้อง · หมายเหตุว่าง = ไม่โชว์ · เช็กของติดเหนือปุ่มแพ็คเสร็จ */
   half?: boolean;
-  a: Active; special: SpecialItem[]; station: string; onAck: () => void; boxes: BoxSize[]; showPack: boolean; imgSize: string; onTogglePack: (v: boolean) => void; onManual: (key: string) => void; onMinus: (key: string) => void;
+  a: Active; special: SpecialItem[]; station: string;
+  /** 🔒 ติ๊กงานพิเศษ / ปลดล็อก (special-alert.tsx) */
+  spUi: { busy: boolean; canUnlock: boolean; onTick: (it: SpecialItem, on: boolean) => void; onUnlock: (on: boolean) => void; onRecheck: () => void }; onAck: () => void; boxes: BoxSize[]; showPack: boolean; imgSize: string; onTogglePack: (v: boolean) => void; onManual: (key: string) => void; onMinus: (key: string) => void;
   /** ✋ บรรทัดที่การ์ดติ๊กมือเลือกอยู่ · แตะบรรทัดอื่น (ที่ยังไม่ครบ) = ย้ายการเลือก (ข้อเสนอ 3) */
   pickKey?: string | null; onPick?: (key: string) => void; onBox: (name: string) => void; onUndoLast: () => void; onClose: () => void;
   onGiftTick: (key: string, pick: string | null) => void; onGiftSkip: (key: string, reason: string) => void; onGiftUnskip: (key: string) => void;
@@ -1308,7 +1416,7 @@ function OrderPanel({ half = false, a, special, station, onAck, boxes, showPack,
         )}
       </div>}
 
-      {special.length > 0 && <SpecialAlert items={special} ackAt={a.ackAt} ackBy={a.ackBy} station={station} onAck={onAck}
+      {special.length > 0 && <SpecialAlert items={special} state={spState(a.data)} lock={spLock(a.data)} {...spUi} ackAt={a.ackAt} ackBy={a.ackBy} station={station} onAck={onAck}
         cardHref={(a.data.gift_cards?.length || a.data.card_wanted) ? (a.data.gift_cards?.[0] ? `/order-ops/gift-cards/edit?id=${a.data.gift_cards[0].id}` : `/order-ops/gift-cards/edit?order=${a.data.order.id}`) : null} />}
 
       {a.gifts.length > 0 && <GiftAlert lines={a.gifts.map((g) => ({ key: g.key, gift: g.gift, qty: g.qty, count: itemCount(g), skipped: g.skipped, reason: g.reason, pick: g.pick }))}
@@ -1435,48 +1543,4 @@ function StationStatus({ lastScanAt, record, camStatus, recording, elapsed, awak
 /** สรุปบรรจุภัณฑ์ทั้งออเดอร์ (Set + SKU เสริม × จำนวนชิ้น) — ใช้ทั้งโชว์และเก็บตอนแพ็คเสร็จ (รายงานการใช้) */
 function packagingSummary(lines: Line[]) {
   return summarizePackaging(lines.map((l) => ({ qty: l.qty, packaging: l.info.packaging ?? [] })));
-}
-
-/** 🎁 กล่องเตือนงานพิเศษ (สเปก 6 ธ.ค. · ปรับจากกล่องคำสั่งพิเศษ/การ์ดเดิม ไม่ทำซ้ำ 2 ชุด)
- *   ยังไม่รับทราบ = กล่องชมพูเต็มกว้าง ตัวใหญ่ ติดบนจอตอนเลื่อน + ปุ่มรับทราบ
- *   รับทราบแล้ว = แถบเล็กติดบน (กดเพื่อดูเต็มอีกครั้ง — ดูอย่างเดียว ไม่ยกเลิกการรับทราบ)
- *   งานที่หน้าคำสั่งพิเศษยังไม่กด "เสร็จ" / การ์ดยังไม่พิมพ์ = ป้ายแดง "ยังไม่ได้ทำ!" (ข้อเสนอ 1) */
-const SPECIAL_ICON: Record<SpecialKind, string> = { engrave: "edit", wrap: "gift", card: "mail", size: "ruler", other: "note" };
-function SpecialAlert({ items, ackAt, ackBy, station, onAck, cardHref }: { items: SpecialItem[]; ackAt: string | null; ackBy: string | null; station: string; onAck: () => void; cardHref: string | null }) {
-  const t = useT();
-  const [expand, setExpand] = useState(false);
-  const todo = items.filter((i) => i.todo);
-  if (ackAt && !expand) {
-    return (
-      <button type="button" onClick={(e) => { e.currentTarget.blur(); setExpand(true); }} title={t("กดเพื่อดูงานพิเศษเต็ม ๆ อีกครั้ง", "Tap to see the special work in full again")}
-        className="sticky top-2 z-20 flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl border border-pink-300 bg-pink-50 px-3 py-2 text-left text-sm text-pink-900 shadow-sm">
-        <Icon name="done" /> <b>{t("งานพิเศษ:", "Special work:")}</b> <span className="min-w-0 flex-1 truncate">{specialSummary(items, 120, getLang())}</span>
-        {todo.length > 0 && <span className="rounded bg-red-600 px-1.5 text-xs font-bold text-white">{t("ยังไม่ได้ทำ", "Not done")} {todo.length}</span>}
-        <span className="text-xs text-pink-700">{t("รับทราบ", "Acknowledged")} {hhmm(ackAt)}{station ? ` · ${station}` : ""}{ackBy ? ` · ${ackBy}` : ""}</span>
-      </button>
-    );
-  }
-  return (
-    <div className={`z-20 rounded-2xl border-4 p-4 shadow-md ${ackAt ? "border-pink-300 bg-pink-50" : "sticky top-2 border-pink-500 bg-pink-50"}`} role="alert">
-      <p className="flex items-center gap-2 text-2xl font-black text-pink-900 lg:text-3xl"><Icon name="warning" /> {t(`ออเดอร์นี้มีงานพิเศษ ${items.length} อย่าง`, `This order has ${items.length} special task(s)`)}</p>
-      {todo.length > 0 && <p className="mt-1 rounded-lg bg-red-600 px-3 py-1.5 text-base font-bold text-white">{t("ยังไม่ได้ทำ!", "Not done!")} {todo.map((x) => x.label).join(" · ")} — {t("หน้าคำสั่งพิเศษยังไม่กดเสร็จ ส่งกลับไปทำก่อนปิดกล่อง", "not marked done on the special instructions page — send it back before closing the box")}</p>}
-      <div className="mt-2 flex flex-wrap gap-2">
-        {items.map((i) => (
-          <span key={`${i.kind}|${i.label}|${i.text ?? ""}`} className={`inline-flex max-w-full items-center gap-2 rounded-xl border-2 bg-white px-3 py-2 text-lg font-bold lg:text-2xl ${i.todo ? "border-red-400 text-red-800" : "border-pink-300 text-pink-900"}`}>
-            <Icon name={SPECIAL_ICON[i.kind]} />
-            <span className="min-w-0 break-words">{i.label}{i.text ? <>: <span className="font-black">{i.text}</span></> : null}</span>
-          </span>
-        ))}
-      </div>
-      {cardHref && <a href={cardHref} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-medium text-pink-700 underline">{t("เปิดการ์ด ↗", "Open card ↗")}</a>}
-      {!ackAt ? (
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button type="button" onClick={(e) => { e.currentTarget.blur(); onAck(); }} className="rounded-xl bg-pink-600 px-6 py-3 text-xl font-bold text-white hover:bg-pink-700">{t("รับทราบ", "Acknowledged")}</button>
-          <span className="text-sm text-pink-800">{t("ยิงการ์ด \"รับทราบ\" · หรือกด Space / Enter / แป้นเหยียบ", "Scan the \"Acknowledged\" card · or press Space / Enter / pedal")}</span>
-        </div>
-      ) : (
-        <button type="button" onClick={(e) => { e.currentTarget.blur(); setExpand(false); }} className="mt-3 text-sm text-pink-700 underline">{t("ย่อ (รับทราบแล้ว", "Collapse (acknowledged")} {hhmm(ackAt)})</button>
-      )}
-    </div>
-  );
 }

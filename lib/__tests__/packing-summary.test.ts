@@ -12,7 +12,7 @@ describe("packing-config", () => {
   it("ค่าเริ่ม = 1 นาที (เท่าของเดิม 60 วิ) และกันค่าแปลก", () => {
     expect(cleanPackClipConfig(null)).toEqual(PACK_CLIP_DEFAULT);
     expect(clipMaxSec(PACK_CLIP_DEFAULT)).toBe(60);
-    expect(cleanPackClipConfig({ clipMin: 99, capMin: 1 })).toEqual({ clipMin: 15, capMin: 2 });
+    expect(cleanPackClipConfig({ clipMin: 99, capMin: 1 })).toEqual({ clipMin: 15, capMin: 2, specialLock: true });
     expect(cleanPackClipConfig({ clipMin: 1.3 }).clipMin).toBe(1.5);
     expect(cleanPackClipConfig({ clipMin: "x" }).clipMin).toBe(1);
   });
