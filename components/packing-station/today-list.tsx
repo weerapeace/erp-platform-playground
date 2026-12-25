@@ -24,7 +24,7 @@ export type TodaySession = {
   id: string; order_id: string; order_no: string | null; status: string; packer_id: string | null; packer_name: string | null; station: string | null;
   started_at: string; finished_at: string | null; duration_sec: number; box_used: string | null; box_suggested: string | null;
   problem: string | null; problem_note: string | null; has_clip: boolean; edited_at: string | null; can_edit: boolean;
-  /** 📦 บันทึกนี้เป็นงานส่งของตามไป (id งาน) */ followup_id?: string | null;
+  /** 📦 บันทึกนี้เป็นงานส่งของเพิ่ม (id งาน) */ followup_id?: string | null;
   /** 2026-12-06 สเปก 6.1/6.3: รูปสินค้า + เวลาลูกค้าสั่ง (เหมือนในคิว) */ ordered_at?: string | null; pics?: PackPic[];
 };
 
@@ -83,7 +83,7 @@ export function TodayPacked({ refreshKey, boxes, onRepack, onChanged }: { refres
         status: `${packStatusLabel(x.status, L)}${x.status === "problem" && x.problem ? `: ${packProblemLabel(x.problem, L)}` : ""}`, note: x.problem_note ?? "",
         items: (x.items ?? []).map((i) => `${i.code ?? i.name ?? "?"}${i.qty > 1 ? ` ×${i.qty}` : ""}`).join(", "),
         pieces: (x.items ?? []).reduce((a, i) => a + i.qty, 0),
-        clip: x.has_clip ? tr("มี", "Yes") : tr("ไม่มี", "No"), followup: x.followup_id ? tr("ส่งของตามไป", "Follow-up") : "",
+        clip: x.has_clip ? tr("มี", "Yes") : tr("ไม่มี", "No"), followup: x.followup_id ? tr("ส่งของเพิ่ม", "Follow-up") : "",
       }));
       const columns: ExportColumn[] = [
         { key: "order_no", header: tr("เลขออเดอร์", "Order no."), width: 20 }, { key: "platform", header: tr("ร้าน", "Shop"), width: 12 },

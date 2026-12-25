@@ -35,6 +35,9 @@ import { opsStockInEnabled, opsTrialMode } from "@/lib/order-ops-legacy-server";
 import { loadSkuStock } from "@/lib/sku-stock";
 import { listEngraveModels, loadEngraveLooks } from "@/lib/engrave-look-server";
 import { bestGuess, shopCodeGuesses } from "@/lib/packing";
+import { isRepairTabType, REPAIR_TAB_ACTIVE, REPAIR_TAB_GROUPS, repairTabKinds } from "@/lib/after-sales-tab";
+import { FOLLOWUP_KIND } from "@/lib/order-followup";
+import { toFollowupRow } from "@/lib/order-followup-server";
 import { findPlatformOrder, listPickerOrders, loadEngraveSpecials, OPS_ENTITY, OPS_TABLES, pickFields, str, whoAmI, type OpsTableKey } from "@/lib/order-ops-server";
 
 export const dynamic = "force-dynamic";
@@ -198,14 +201,14 @@ export async function GET(request: Request) {
       .eq("entity_id", id)
       .order("created_at", { ascending: false })
       .limit(50);
-    const full = t === "instructions" ? (await withPrintState(admin, [data as Row]))[0] : data;
+    const full = t === "instructions" ? (await withPrintState(admin, [data as Row]))[0] : t === "cases" ? withFollowup(data as Row) : data;
     return NextResponse.json({ row: full, history: logs ?? [] });
   }
 
-  // เตือนเลขพัสดุซ้ำกับงานซ่อมอื่น (เตือนอย่างเดียว — ส่งรวมกล่องได้)
+  // เตือนเลขพัสดุซ้ำกับงานซ่อม/ส่งของเพิ่มอื่น (เตือนอย่างเดียว — ส่งรวมกล่องได้)
   if (t === "cases" && sp.get("tracking")) {
     const code = cleanTrackingNo(sp.get("tracking"))!;
-    let dq = admin.from("after_sales_cases").select("id, order_no").eq("kind", "repair").eq("reship_tracking_no", code).is("deleted_at", null).limit(3);
+    let dq = admin.from("after_sales_cases").select("id, order_no").in("kind", repairTabKinds("all")).eq("reship_tracking_no", code).is("deleted_at", null).limit(3);
     const ex = sp.get("exclude");
     if (ex && uuidRe.test(ex)) dq = dq.neq("id", ex);
     const { data } = await dq;
@@ -217,8 +220,12 @@ export async function GET(request: Request) {
   const size = Math.min(200, Math.max(10, Number(sp.get("page_size") ?? 50) || 50));
   let q = admin.from(table).select("*", { count: "exact" });
   q = trash ? q.not("deleted_at", "is", null) : q.is("deleted_at", null);
+  // แท็บซ่อม (?kind=repair&type=all|repair|followup) = งานซ่อม + ส่งของเพิ่มในรายการเดียว (lib/after-sales-tab) · ไม่ส่ง type = งานซ่อมอย่างเดียวเหมือนเดิม
+  const typeParam = sp.get("type");
+  const tabType = t === "cases" && sp.get("kind") !== "return" && isRepairTabType(typeParam) ? typeParam : null;
   const idsParam = (sp.get("ids") ?? "").split(",").filter((x) => uuidRe.test(x)).slice(0, 200);
   if (idsParam.length) q = q.in("id", idsParam);
+  else if (tabType) q = q.in("kind", repairTabKinds(tabType));
   else if (t === "cases") q = q.eq("kind", sp.get("kind") === "return" ? "return" : "repair");
   const status = sp.get("status");
   if (status && t !== "waitlist") q = q.in("status", status.split(",").slice(0, 10));
@@ -234,7 +241,7 @@ export async function GET(request: Request) {
   if (trial === "hide") q = q.eq("is_trial", false);
   const s = cleanQ(sp.get("q") ?? "");
   if (s) {
-    const cols = t === "instructions" ? ["order_no", "customer_name", "sku", "engrave_text", "note"] : t === "waitlist" ? ["order_no", "customer_name", "sku", "note"] : ["order_no", "customer_name", "sku", "topic", "detail", "note", "reship_tracking_no", "return_tracking_no"];
+    const cols = t === "instructions" ? ["order_no", "customer_name", "sku", "engrave_text", "note"] : t === "waitlist" ? ["order_no", "customer_name", "sku", "note"] : ["case_no", "order_no", "customer_name", "sku", "topic", "detail", "note", "reship_tracking_no", "return_tracking_no"];
     q = q.or(cols.map((c) => `${c}.ilike.*${s}*`).join(","));
   }
   // กรองสถานะพิมพ์ (ข้อ 3) ต้องรู้สถานะทุกใบก่อน → ดึงสูงสุด 1000 แล้วแบ่งหน้าเอง
@@ -268,6 +275,17 @@ export async function GET(request: Request) {
         base().eq("status", "done").gte("done_at", `${today}T00:00:00+07:00`),
       ]);
       Object.assign(summary, { todo: a.count ?? 0, engrave: b.count ?? 0, waiting: c.count ?? 0, done_today: d.count ?? 0 });
+    } else if (tabType) {
+      const cnt = (kinds: string[]) => base().in("kind", kinds);
+      const kinds = repairTabKinds(tabType);
+      const n = await Promise.all([
+        cnt(kinds).in("status", REPAIR_TAB_GROUPS.open), cnt(kinds).in("status", REPAIR_TAB_GROUPS.ready), cnt(kinds).in("status", REPAIR_TAB_GROUPS.tracking), cnt(kinds).in("status", REPAIR_TAB_GROUPS.done),
+        cnt(kinds).is("platform_order_id", null).in("status", REPAIR_TAB_ACTIVE), cnt(kinds),
+        cnt(["repair"]).in("status", REPAIR_TAB_ACTIVE), cnt([FOLLOWUP_KIND]).in("status", REPAIR_TAB_ACTIVE),
+        cnt(["return"]).in("status", ["received", "checked"]),
+      ]);
+      const [open, ready, tracking, done, unlinked, total, active_repair, active_followup, returns_open] = n.map((x) => x.count ?? 0);
+      Object.assign(summary, { open, ready, tracking, done, unlinked, total, active_repair, active_followup, returns_open });
     } else if (t === "cases") {
       const k = sp.get("kind") === "return" ? "return" : "repair";
       const [a, b, c, d] = await Promise.all([
@@ -298,8 +316,11 @@ export async function GET(request: Request) {
     summary.trial_mode = (await opsTrialMode(admin)) ? 1 : 0;
     summary.stock_in_enabled = (await opsStockInEnabled(admin)) ? 1 : 0;   // สวิตช์รับเข้าสต๊อก (ตั้งค่า › ย้ายข้อมูล) — หน้าหลังการขายใช้เช็กก่อนตัดสต๊อกจริง
   }
-  return NextResponse.json({ rows: data ?? [], total: count ?? 0, summary });
+  return NextResponse.json({ rows: tabType ? data.map(withFollowup) : data ?? [], total: count ?? 0, summary });
 }
+
+/** งานส่งของเพิ่ม → แนบข้อมูลรูปแบบเดียวกับ /api/order-ops/followups (หน้าจอเปิดป๊อปได้เลย) */
+const withFollowup = (r: Row): Row => (r.kind === FOLLOWUP_KIND ? { ...r, followup: toFollowupRow(r) } : r);
 
 /**
  * สถานะพิมพ์ของคำสั่ง (ข้อ 3 · จากประวัติพิมพ์กลาง print_logs — ไม่มีตารางใหม่)
@@ -550,7 +571,12 @@ export async function DELETE(request: Request) {
   const me = await whoAmI(request, admin);
 
   let q;
-  if (hard) q = admin.from(table).delete().in("id", ids).not("deleted_at", "is", null).select("id, order_no");
+  if (hard) {
+    q = admin.from(table).delete().in("id", ids).not("deleted_at", "is", null);
+    // งานส่งของเพิ่มลบถาวรไม่ได้: รอบแพ็คที่ผูกไว้จะหลุดไปนับเป็นการแพ็คของออเดอร์เดิม (packing_sessions.followup_case_id = null)
+    if (t === "cases") q = q.neq("kind", FOLLOWUP_KIND);
+    q = q.select("id, order_no");
+  }
   else if (restore) q = admin.from(table).update({ deleted_at: null, updated_at: now }).in("id", ids).not("deleted_at", "is", null).select("id, order_no");
   else q = admin.from(table).update({ deleted_at: now, updated_at: now }).in("id", ids).is("deleted_at", null).select("id, order_no");
   const { data, error } = await q;

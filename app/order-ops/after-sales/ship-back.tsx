@@ -1,6 +1,6 @@
 "use client";
 // ============================================================
-// 📮 ส่งงานซ่อมคืนลูกค้า — กล่องเขียวใส่เลขพัสดุ (แบบเดียวกับแท็บ "ส่งของตามไป") + หน้าต่างส่งหลายงาน
+// 📮 กล่องเขียวใส่เลขพัสดุ + หน้าต่างส่งหลายงาน — ชุดเดียว ใช้ทั้งงานซ่อมและงานส่งของเพิ่ม (รวมแท็บ 2026-12-25)
 // กติกา: ต้องมีเลขพัสดุ หรือเลือก ลูกค้ามารับเอง/แมสเซนเจอร์ ก่อนเป็น "ส่งคืนลูกค้าแล้ว" (lib/order-ops repairShipError · บังคับซ้ำที่ API)
 // ของกลาง: ScanInput (ยิง/กล้อง/พิมพ์) · Choice · ERPModal
 // ============================================================
@@ -11,11 +11,14 @@ import { Choice } from "@/components/choice";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
-import { canMoveCase, cleanTrackingNo, hasShipProof, REPAIR_SHIP_METHODS, repairShipError, trackingNoError, type RepairShipMethod } from "@/lib/order-ops";
+import { canShipFromTab } from "@/lib/after-sales-tab";
+import { FOLLOWUP_KIND } from "@/lib/order-followup";
+import { cleanTrackingNo, hasShipProof, REPAIR_SHIP_METHODS, repairShipError, trackingNoError, type RepairShipMethod } from "@/lib/order-ops";
 import { opsJson } from "../shared";
+import { moveFollowup } from "./followup-api";
 
 export type ShipValue = { reship_tracking_no: string; ship_back_method: string };
-export type ShipRow = { id: string; order_no: string; sku: string | null; customer_name: string | null; status: string; reship_tracking_no: string | null; ship_back_method: string | null };
+export type ShipRow = { id: string; kind: string; case_no?: string | null; order_no: string | null; sku: string | null; customer_name: string | null; status: string; reship_tracking_no: string | null; ship_back_method: string | null };
 
 /** ช่องเลขพัสดุ + ทางเลือกไม่มีเลข · เตือนเลขผิดรูปแบบ/ซ้ำงานอื่น */
 export function ShipBackFields({ value, onChange, caseId, onCommit, otherCodes }: {
@@ -73,7 +76,7 @@ export function ShipBackFields({ value, onChange, caseId, onCommit, otherCodes }
       {!bad && (sameHere || dup.length > 0) && (
         <p className="flex items-center gap-1 text-xs text-amber-700"><Icon name="warning" className="h-3.5 w-3.5" />
           {sameHere ? t("เลขนี้ซ้ำกับอีกงานในหน้าต่างนี้ — ยังส่งได้ถ้ารวมกล่อง", "Same number as another job here. Fine if they share a parcel.")
-            : t(`เลขนี้ใช้กับงานซ่อมอื่นแล้ว (${dup.join(", ")}) — ยังส่งได้ถ้ารวมกล่อง`, `Already used on another repair (${dup.join(", ")}). Fine if they share a parcel.`)}
+            : t(`เลขนี้ใช้กับงานอื่นแล้ว (${dup.join(", ")}) — ยังส่งได้ถ้ารวมกล่อง`, `Already used on another job (${dup.join(", ")}). Fine if they share a parcel.`)}
         </p>
       )}
     </div>
@@ -84,7 +87,7 @@ export function ShipBackFields({ value, onChange, caseId, onCommit, otherCodes }
 export function ShipBackModal({ rows, onClose, onDone }: { rows: ShipRow[]; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const toast = useToast();
-  const ready = rows.filter((r) => r.status !== "shipped_back" && canMoveCase("repair", r.status, "shipped_back"));
+  const ready = rows.filter((r) => canShipFromTab(r.kind, r.status));
   const skipped = rows.length - ready.length;
   const [vals, setVals] = useState<Record<string, ShipValue>>(() => Object.fromEntries(ready.map((r) => [r.id, { reship_tracking_no: r.reship_tracking_no ?? "", ship_back_method: r.ship_back_method ?? "" }])));
   const [touched, setTouched] = useState(false);
@@ -108,13 +111,17 @@ export function ShipBackModal({ rows, onClose, onDone }: { rows: ShipRow[]; onCl
     if (err) { toast.error(t(err.th, err.en)); return; }
     setSaving(true);
     try {
-      const r = await patchApi({ ids: ready.map((x) => x.id), patch: { status: "shipped_back" }, per_id: vals });
-      const failed = r.results.filter((x) => !x.ok);
-      const okIds = new Set(r.results.filter((x) => x.ok).map((x) => x.id));
+      const repairs = ready.filter((x) => x.kind !== FOLLOWUP_KIND);
+      const results: { id: string; ok: boolean; error?: string; error_en?: string }[] = repairs.length ? (await patchApi({ ids: repairs.map((x) => x.id), patch: { status: "shipped_back" }, per_id: vals })).results : [];
+      for (const f of ready.filter((x) => x.kind === FOLLOWUP_KIND)) {
+        results.push(await moveFollowup(f.id, "shipped", vals[f.id]).then(() => ({ id: f.id, ok: true }), (e: Error) => ({ id: f.id, ok: false, error: e.message })));
+      }
+      const failed = results.filter((x) => !x.ok);
+      const okIds = new Set(results.filter((x) => x.ok).map((x) => x.id));
       if (failed.length) toast.error(t(`ไม่สำเร็จ ${failed.length} งาน: ${failed[0].error ?? ""}`, `${failed.length} failed: ${failed[0].error_en ?? failed[0].error ?? ""}`));
-      if (okIds.size) toast.undo(t(`ส่งคืนลูกค้าแล้ว ${okIds.size} งาน`, `${okIds.size} sent back`), async () => {
+      if (okIds.size) toast.undo(t(`ส่งแล้ว ${okIds.size} งาน`, `${okIds.size} shipped`), async () => {
         for (const p of ready.filter((x) => okIds.has(x.id))) {
-          await patchApi({ id: p.id, patch: { status: p.status, reship_tracking_no: p.reship_tracking_no, ship_back_method: p.ship_back_method } }).catch((e) => toast.error((e as Error).message));
+          await (p.kind === FOLLOWUP_KIND ? moveFollowup(p.id, p.status, { reship_tracking_no: p.reship_tracking_no ?? "", ship_back_method: p.ship_back_method ?? "" }) as Promise<unknown> : patchApi({ id: p.id, patch: { status: p.status, reship_tracking_no: p.reship_tracking_no, ship_back_method: p.ship_back_method } })).catch((e) => toast.error((e as Error).message));
         }
         onDone();
       });
@@ -125,7 +132,7 @@ export function ShipBackModal({ rows, onClose, onDone }: { rows: ShipRow[]; onCl
 
   return (
     <ERPModal open onClose={onClose} size="lg" defaultExpanded={false} storageKey="order-ops-ship-back" hasUnsavedChanges={touched}
-      title={t(`ส่งคืนลูกค้า ${ready.length} งาน`, `Send back ${ready.length} job${ready.length === 1 ? "" : "s"}`)}
+      title={t(`ใส่เลขพัสดุ ${ready.length} งาน`, `Ship ${ready.length} job${ready.length === 1 ? "" : "s"}`)}
       footer={
         <div className="flex w-full flex-wrap items-center gap-2">
           <span className="text-xs text-slate-500">{missing ? t(`ยังไม่มีเลขพัสดุ ${missing} งาน`, `${missing} still need a tracking number`) : t("ครบทุกงานแล้ว", "All set")}</span>
@@ -135,10 +142,10 @@ export function ShipBackModal({ rows, onClose, onDone }: { rows: ShipRow[]; onCl
         </div>
       }>
       <div ref={box} className="space-y-3">
-        {skipped > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{t(`ข้าม ${skipped} งานที่ยังไม่ถึงขั้น "รอแพ็กส่งกลับ" หรือส่งคืนไปแล้ว`, `Skipping ${skipped} not at "Ready to ship back" or already sent`)}</p>}
+        {skipped > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{t(`ข้าม ${skipped} งานที่ยังไม่ถึงขั้นรอแพ็ก หรือส่งไปแล้ว`, `Skipping ${skipped} not ready to pack yet or already shipped`)}</p>}
         {ready.map((r, i) => (
           <div key={r.id} data-ship-idx={i} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
-            <div className="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs text-slate-600"><span className="font-mono text-sm font-medium text-slate-900">{r.order_no}</span><span>{[r.sku, r.customer_name].filter(Boolean).join(" · ")}</span></div>
+            <div className="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs text-slate-600"><span className="font-mono text-sm font-medium text-slate-900">{r.case_no ?? r.order_no}</span><span>{[r.case_no ? r.order_no : null, r.sku, r.customer_name].filter(Boolean).join(" · ")}</span></div>
             <ShipBackFields value={vals[r.id]} caseId={r.id} onCommit={() => focusFrom(i + 1)}
               otherCodes={ready.filter((x) => x.id !== r.id).map((x) => cleanTrackingNo(vals[x.id].reship_tracking_no)).filter((x): x is string => !!x)}
               onChange={(v) => { setTouched(true); setVals((m) => ({ ...m, [r.id]: v })); }} />

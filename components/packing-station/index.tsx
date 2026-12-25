@@ -37,7 +37,7 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
 import { useT, useLang } from "@/components/i18n";
 import { tr, getLang } from "@/lib/lang";
-import { followupQueueId, followupReasonLabel } from "@/lib/order-followup";   // 📦 งานส่งของตามไป   // 🌐 โหมดอังกฤษ (2026-12-06): JSX ใช้ t() · ข้อความในตัวจัดการเหตุการณ์ใช้ tr() (ไม่ต้องเพิ่ม deps)
+import { followupQueueId, followupReasonLabel } from "@/lib/order-followup";   // 📦 งานส่งของเพิ่ม   // 🌐 โหมดอังกฤษ (2026-12-06): JSX ใช้ t() · ข้อความในตัวจัดการเหตุการณ์ใช้ tr() (ไม่ต้องเพิ่ม deps)
 import {
   applyItemScan, allChecked, boxSizeText, checkProgress, itemCount, parsePackCommand, undoItemScan, firstUnfinishedKey, MANUAL_REASONS, isFreshLock, PACK_PROBLEMS, manualReasonLabel, packSpecialItems, specialSummary,
   type SpecialItem, type CheckItem, type FinishMethod, type PackFinishStatus, type PackGate, type BoxSize,
@@ -95,7 +95,7 @@ type PackGiftCard = { id: string; message: string | null; done: boolean };
 /** คำสั่งพิเศษจากหน้า /order-ops/instructions (ห่อ/การ์ด/สลักชื่อ) */
 type PackInstruction = { id: string; commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; note: string | null; status: string; is_trial: boolean; address?: string | null };
 type Lookup = { order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; /** 🔒 ติ๊กงานพิเศษ + สวิตช์ล็อก */ special_state?: SpecialState; special_lock?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[]; gifts?: PackGift[];
-  /** 📦 งานส่งของตามไป (lib/order-followup) — order = ออเดอร์เดิม · items = ของที่ต้องส่งตาม · ไม่มี = ออเดอร์ปกติ */
+  /** 📦 งานส่งของเพิ่ม (lib/order-followup) — order = ออเดอร์เดิม · items = ของที่ต้องส่งตาม · ไม่มี = ออเดอร์ปกติ */
   followup?: { id: string; case_no: string | null; topic: string | null; status: string; address: string | null } | null };
 
 type Line = CheckItem & { info: ApiItem; reason: string | null };
@@ -187,7 +187,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     if (sp.get("tab") === "defects") { setTab("defects"); setDeepCase(sp.get("case")); }
-    // 📦 ลิงก์ "ดูคลิป" จากประวัติแพ็ค (หน้า ส่งของตามไป) → /packing?tab=clips&q=<เลขออเดอร์> (คลิปอยู่ในเครื่องโต๊ะแพ็คนี้)
+    // 📦 ลิงก์ "ดูคลิป" จากประวัติแพ็ค (หน้า ส่งของเพิ่ม) → /packing?tab=clips&q=<เลขออเดอร์> (คลิปอยู่ในเครื่องโต๊ะแพ็คนี้)
     if (sp.get("tab") === "clips") { setClipsQuery(sp.get("q") ?? undefined); setTab("clips"); }
     clearStaleTrialFlag();          // 🧪 เปิดหน้าใหม่ = หน่วยความจำว่าง → ล้างธงโหมดทดลองที่อาจค้าง
     return () => exitPackTrial();   // ออกจากหน้า = ออกจากโหมดทดลองด้วย (ไม่มีอะไรค้าง)
@@ -399,7 +399,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     const sp = specialOf(d);
     const gp = (d.gifts ?? []).reduce((n, g) => n + g.qty, 0);
     if (settings.record && !started) say("warn", tr(`เปิดออเดอร์ ${d.order.order_no ?? ""} · กล้องไม่พร้อม — ออเดอร์นี้ไม่มีคลิป`, `Opened order ${d.order.order_no ?? ""} · camera not ready — no clip for this order`), sp.length ? "special" : "warn");
-    else if (d.followup) say("warn", tr(`ส่งของตามไป ${d.followup.case_no ?? ""} (ออเดอร์ ${d.order.order_no ?? ""}) — แพ็คเฉพาะของที่ต้องส่งตาม`, `Follow-up ${d.followup.case_no ?? ""} (order ${d.order.order_no ?? ""}) — pack only the follow-up items`), "warn");
+    else if (d.followup) say("warn", tr(`ส่งของเพิ่ม ${d.followup.case_no ?? ""} (ออเดอร์ ${d.order.order_no ?? ""}) — แพ็คเฉพาะของที่ต้องส่งตาม`, `Follow-up ${d.followup.case_no ?? ""} (order ${d.order.order_no ?? ""}) — pack only the follow-up items`), "warn");
     else if (sp.length) say("warn", tr(`ออเดอร์ ${d.order.order_no ?? ""} มีงานพิเศษ ${sp.length} อย่าง — อ่านแล้วยิงการ์ด "รับทราบ"`, `Order ${d.order.order_no ?? ""} has ${sp.length} special task(s) — read, then scan the "Acknowledged" card`), "special");
     else if (gp) say("warn", tr(`ออเดอร์ ${d.order.order_no ?? ""} มีของแถม ${gp} ชิ้น — อย่าลืมใส่ (กล่องสีส้ม)`, `Order ${d.order.order_no ?? ""} has ${gp} free gift(s) — don't forget (orange box)`), "warn");
     else say("ok", tr(`เปิดออเดอร์ ${d.order.order_no ?? ""}`, `Opened order ${d.order.order_no ?? ""}`), "ok");
@@ -471,8 +471,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
             // ข้อเสนอ 1: ย้อนออเดอร์ที่เพิ่งจบได้ 10 วิ (เปิดกลับมาแพ็คต่อ พร้อมผลเช็กของเดิม)
             const sid = a.sessionId;
             toast.action(`${status === "done" ? tr("แพ็คเสร็จ", "Packed") : tr("บันทึกมีปัญหา", "Saved as problem")} · ${a.data.followup?.case_no ?? a.data.order.order_no ?? ""}`, tr("ย้อนกลับ", "Undo"), () => reopenRef.current(a, sid), { variant: status === "done" ? "success" : "warning", ms: 10_000 });
-            // 📦 ข้อเสนอ 5: ข้ามของแถมแล้วจบ → ระบบเปิดงานส่งตามรอไว้ (หน้า รอของ & ซ่อม › ส่งของตามไป)
-            if (j.followup_id) toast.info(tr(`ข้ามของแถม — เปิดงาน "ส่งของตามไป" รอไว้ให้แล้ว (ออเดอร์ ${a.data.order.order_no ?? ""})`, `Gift skipped — a "follow-up shipment" job was opened (order ${a.data.order.order_no ?? ""})`));
+            // 📦 ข้อเสนอ 5: ข้ามของแถมแล้วจบ → ระบบเปิดงานส่งตามรอไว้ (หน้า รอของ & ซ่อม › ส่งของเพิ่ม)
+            if (j.followup_id) toast.info(tr(`ข้ามของแถม — เปิดงาน "ส่งของเพิ่ม" รอไว้ให้แล้ว (ออเดอร์ ${a.data.order.order_no ?? ""})`, `Gift skipped — a "follow-up shipment" job was opened (order ${a.data.order.order_no ?? ""})`));
             if (a.data.followup) { /* งานส่งตาม: ไม่นัดส่งกับร้าน (ออเดอร์เดิมส่งไปแล้ว) */ }
             else if (status === "done" && settings.arrangeOnFinish && sid && isPackTrial()) toast.info(tr("โหมดทดลอง — ไม่นัดส่งกับร้าน", "Trial mode — shipping isn't arranged with the shop"));
             else if (status === "done" && settings.arrangeOnFinish && sid) {
@@ -1392,7 +1392,7 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
           <p className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">{[o.platform, o.carrier].filter(Boolean).join(" · ")}<OrderTimeCell orderedAt={o.ordered_at ?? null} carrier={o.carrier} /></p>
           <p className="truncate text-xs text-slate-500">{o.customer_name ?? ""}{o.tracking_no ? ` · ${t("พัสดุ", "Tracking")} ${o.tracking_no}` : ""}
             {o.cod_amount > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 text-amber-800">{t("เก็บปลายทาง", "COD")} ฿{o.cod_amount.toLocaleString()}</span>}</p>
-          {a.data.followup && <p className="mt-1 truncate rounded bg-violet-50 px-1.5 py-0.5 text-xs font-semibold text-violet-800"><Icon name="truck" /> {t("ส่งของตามไป", "Follow-up shipment")} {a.data.followup.case_no ?? ""}</p>}
+          {a.data.followup && <p className="mt-1 truncate rounded bg-violet-50 px-1.5 py-0.5 text-xs font-semibold text-violet-800"><Icon name="truck" /> {t("ส่งของเพิ่ม", "Follow-up shipment")} {a.data.followup.case_no ?? ""}</p>}
           <div className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5">
             <span className="text-xs text-slate-500">{t("กล่อง", "Box")}</span>
             {boxName ? <span className="text-2xl font-bold text-slate-900">{boxName}</span> : <span className="text-sm font-semibold text-amber-700">{t("ยังไม่ได้ตั้งกล่อง", "No box set")}</span>}
@@ -1413,9 +1413,9 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
           {o.cod_amount > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 text-amber-800">{t("เก็บปลายทาง", "COD")} ฿{o.cod_amount.toLocaleString()}</span>}
         </p>
         {a.data.followup && (
-          // 📦 งานส่งของตามไป — ใบปะหน้าใหม่ใช้ที่อยู่นี้ (ไม่ใช่ใบปะหน้าออเดอร์เดิม)
+          // 📦 งานส่งของเพิ่ม — ใบปะหน้าใหม่ใช้ที่อยู่นี้ (ไม่ใช่ใบปะหน้าออเดอร์เดิม)
           <div className="mt-2 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-2 text-sm text-violet-900">
-            <p className="flex flex-wrap items-center gap-1.5 font-semibold"><Icon name="truck" /> {t("ส่งของตามไป", "Follow-up shipment")} {a.data.followup.case_no ?? ""}
+            <p className="flex flex-wrap items-center gap-1.5 font-semibold"><Icon name="truck" /> {t("ส่งของเพิ่ม", "Follow-up shipment")} {a.data.followup.case_no ?? ""}
               <span className="font-normal text-violet-700">· {followupReasonLabel(a.data.followup.topic, getLang())}</span></p>
             <p className="text-xs">{t("แพ็คเฉพาะของในรายการนี้ · ออเดอร์เดิมแพ็ค/ส่งไปแล้ว", "Pack only the items listed here · the original order was already packed/shipped")}</p>
             {a.data.followup.address && <p className="mt-1 whitespace-pre-line text-xs text-violet-800">{t("ส่งไปที่", "Ship to")}: {a.data.followup.address}</p>}

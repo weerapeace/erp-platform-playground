@@ -1,7 +1,8 @@
 "use client";
 
 // ============================================================
-// 📦 แท็บ "ส่งของตามไป" — /order-ops/after-sales?kind=followup (เจ้าของเลือกข้อเสนอ 1-5 · 2026-12-16)
+// 📦 งาน "ส่งของเพิ่ม" ในแท็บซ่อม (เดิม = แท็บ "ส่งของตามไป" 2026-12-16 · เจ้าของสั่งรวมเข้าแท็บซ่อม 2026-12-25)
+//   ไฟล์นี้ = ป๊อปของงานส่งของเพิ่ม · ตาราง/การ์ด/ค้นหา/ถังขยะ อยู่ใน page.tsx ใช้ร่วมกับงานซ่อม
 //   ① เช็กประวัติแพ็ค: ค้นเลขออเดอร์/เลขพัสดุ → ใส่อะไร ข้ามอะไร ใครแพ็ค โต๊ะไหน เวลา + ปุ่มดูคลิป (คลิปอยู่ในเครื่องโต๊ะแพ็ค)
 //   ② เปิดงานส่งตาม ผูกออเดอร์เดิม (ไม่สร้างออเดอร์ใหม่ในร้าน) · ของที่ขาดเติมให้เอง + เพิ่ม/ลบเอง (SkuPicker) · สาเหตุ · ที่อยู่แก้ได้
 //   ③ เข้าคิวหน้าแพ็ค → แพ็คเสร็จ = รอใส่เลขพัสดุ → ส่งแล้ว → ปิด   ④ สรุปรายเดือน
@@ -11,13 +12,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePermission } from "@/components/auth";
 import { ErrorState, LoadingState } from "@/components/state-views";
-import { MiniTable, type MiniColumn } from "@/components/mini-table";
-import { Pager } from "@/components/pager";
-import { StatFilterCards } from "@/components/stat-filter-cards";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { useT, useLang } from "@/components/i18n";
-import { useOpenParam } from "@/lib/open-param";
 import { Icon } from "@/components/icon";
 import { HoverImage } from "@/components/hover-image";
 import { SkuPicker } from "@/components/pickers";
@@ -28,9 +25,11 @@ import {
   type FollowupItem, type FollowupReport, type FollowupStatus,
 } from "@/lib/order-followup";
 import type { FollowupRow, PackHistoryOrder, PackHistorySession } from "@/lib/order-followup-server";
-import { Field, HistoryList, Pill, TrashToggle, fmtDate, inputCls, opsJson } from "../shared";
+import { hasShipProof, trackingNoError } from "@/lib/order-ops";
+import { Field, HistoryList, Pill, fmtDate, inputCls, opsJson } from "../shared";
+import { ShipBackFields, type ShipValue } from "./ship-back";
+import { moveFollowup } from "./followup-api";
 
-type Summary = { open?: number; waiting_pack?: number; packed?: number; shipped?: number; total?: number };
 const API = "/api/order-ops/followups";
 const post = <T,>(body: Record<string, unknown>) => opsJson<T>(API, { method: "POST", body: JSON.stringify(body) });
 
@@ -41,139 +40,62 @@ function StatusPill({ s }: { s: string }) {
 }
 const itemsText = (items: FollowupItem[]) => items.map((i) => `${i.code || i.name}${i.qty > 1 ? ` ×${i.qty}` : ""}`).join(", ");
 
-export function FollowupView({ onCount }: { onCount: (n: number) => void }) {
+/** งานส่งของเพิ่มในแท็บซ่อม: ป๊อปทั้งหมด + คำสั่งเปลี่ยนสถานะ (รายการ/การ์ด/ค้นหา/ถังขยะ ใช้ตารางเดียวกับงานซ่อมใน page.tsx) */
+export function useFollowupJobs({ readOnly, onChanged }: { readOnly: boolean; onChanged: () => void }) {
   const t = useT();
   const { lang } = useLang();
   const toast = useToast();
-  const canEdit = usePermission("order_ops.edit");
-  const canDelete = usePermission("order_ops.delete");
-  const [filter, setFilter] = useState("active");
-  const [q, setQ] = useState("");
-  const [trash, setTrash] = useState(false);
-  const [page, setPage] = useState(1);
-  const [rows, setRows] = useState<FollowupRow[]>([]);
-  const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState<Summary>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const canEdit = usePermission("order_ops.edit") && !readOnly;
+  const canDelete = usePermission("order_ops.delete") && !readOnly;
   const [editing, setEditing] = useState<FollowupRow | Draft | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const [bump, setBump] = useState(0);
-  const reload = () => setBump((b) => b + 1);
+  const refresh = (r: FollowupRow | null, id: string) => setEditing((e) => (e && "id" in e && e.id === id ? r : e));
 
-  useOpenParam(true, (id) => {
-    void opsJson<{ row: FollowupRow }>(`${API}?id=${encodeURIComponent(id)}`).then((r) => setEditing(r.row)).catch(() => toast.error(t("ไม่พบงานนี้ หรือไม่มีสิทธิ์ดู", "Job not found or no access")));
-  });
-
-  const statusFilter = filter === "active" ? ["open", "waiting_pack", "packed"] : filter === "all" ? [] : [filter];
-  const load = useCallback(async () => {
-    setLoading(true); setError(null);
-    const p = new URLSearchParams({ page: String(page) });
-    if (trash) p.set("trash", "1"); else if (statusFilter.length) p.set("status", statusFilter.join(","));
-    if (q.trim()) p.set("q", q.trim());
+  const move = async (r: FollowupRow, to: FollowupStatus, ship?: ShipValue) => {
     try {
-      const r = await opsJson<{ rows: FollowupRow[]; total: number; summary: Summary }>(`${API}?${p}`);
-      setRows(r.rows); setTotal(r.total);
-      if (!trash) { setSummary(r.summary); onCount((r.summary.open ?? 0) + (r.summary.waiting_pack ?? 0) + (r.summary.packed ?? 0)); }
-    } catch (e) { setError((e as Error).message); }
-    finally { setLoading(false); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, trash, filter, q]);
-  useEffect(() => { const h = setTimeout(() => void load(), q ? 300 : 0); return () => clearTimeout(h); }, [load, bump, q]);
-  useEffect(() => { setPage(1); }, [filter, trash, q]);
-
-  const move = async (r: FollowupRow, to: FollowupStatus, tracking?: string) => {
-    try {
-      const res = await post<{ row: FollowupRow; prev?: string }>({ action: "move", id: r.id, status: to, tracking_no: tracking });
-      reload();
-      if (editing && "id" in editing && editing.id === r.id) setEditing(res.row);
-      const prev = res.prev ?? r.status;
+      const res = await moveFollowup(r.id, to, ship);
+      onChanged(); refresh(res.row, r.id);
       toast.undo(`${r.case_no ?? ""} → ${lang === "en" ? FOLLOWUP_STATUS[to].label_en : FOLLOWUP_STATUS[to].label}`, async () => {
-        try { await post({ action: "move", id: r.id, status: prev }); reload(); if (editing && "id" in editing && editing.id === r.id) setEditing(null); }
+        try { await moveFollowup(r.id, r.status, shipOf(r)); onChanged(); refresh(null, r.id); }
         catch (e) { toast.error((e as Error).message); }
       });
     } catch (e) { toast.error((e as Error).message); }
   };
-  const del = async (r: FollowupRow, restore = false) => {
+  const del = async (r: FollowupRow) => {
+    const send = (restore: boolean) => opsJson(API, { method: "DELETE", body: JSON.stringify({ id: r.id, restore }) });
     try {
-      await opsJson(API, { method: "DELETE", body: JSON.stringify({ id: r.id, restore }) });
-      reload(); setEditing(null);
-      if (!restore) toast.undo(t("ย้ายลงถังขยะแล้ว", "Moved to trash"), async () => { await opsJson(API, { method: "DELETE", body: JSON.stringify({ id: r.id, restore: true }) }); reload(); });
+      await send(false); onChanged(); setEditing(null);
+      toast.undo(t("ย้ายลงถังขยะแล้ว", "Moved to trash"), async () => { try { await send(true); onChanged(); } catch (e) { toast.error((e as Error).message); } });
     } catch (e) { toast.error((e as Error).message); }
   };
 
-  const columns: MiniColumn<FollowupRow>[] = [
-    { key: "no", header: t("งาน / ออเดอร์เดิม", "Job / original order"), width: "1.3fr", locked: true, sortValue: (r) => r.case_no ?? "", cell: (r) => (
-      <div className="min-w-0">
-        <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-slate-800">{r.case_no ?? "-"}{r.source === "packing" && <Pill tone="warning" title={t("เปิดเองตอนแพ็ค (กดข้ามของแถม)", "Opened automatically at packing (gift skipped)")}>{t("จากหน้าแพ็ค", "From packing")}</Pill>}</div>
-        <div className="truncate text-xs text-slate-500">{r.order_no ?? "-"} · {r.customer_name ?? "-"}</div>
-      </div>) },
-    { key: "reason", header: t("สาเหตุ", "Reason"), width: "9rem", sortValue: (r) => r.topic ?? "", cell: (r) => <span className="text-xs">{followupReasonLabel(r.topic, lang)}</span> },
-    { key: "items", header: t("ของที่ต้องส่ง", "Items to send"), width: "1.4fr", cell: (r) => (
-      <div className="flex min-w-0 items-center gap-1.5">
-        {r.items.slice(0, 3).map((i, k) => <HoverImage key={k} url={r2ImageUrl(i.image_key, 200)} size={26} fallback={<Icon name={i.source === "gift" ? "gift" : "package"} />} caption={`${i.code} ${i.name}`} />)}
-        <span className="truncate text-xs text-slate-600">{itemsText(r.items)}</span>
-      </div>) },
-    { key: "status", header: t("สถานะ", "Status"), width: "10rem", sortValue: (r) => FOLLOWUP_STATUSES_ORDER.indexOf(r.status), cell: (r) => <StatusPill s={r.status} /> },
-    { key: "track", header: t("เลขพัสดุส่งตาม", "Follow-up tracking"), width: "9rem", defaultHidden: false, cell: (r) => <span className="font-mono text-xs">{r.reship_tracking_no ?? "-"}</span> },
-    { key: "at", header: t("เปิดเมื่อ", "Opened"), width: "8rem", sortValue: (r) => r.created_at, cell: (r) => <span className="text-xs text-slate-500">{fmtDate(r.created_at)}</span> },
-    { key: "act", header: "", width: "9rem", noExport: true, cell: (r) => trash ? (
-      canDelete ? <button type="button" onClick={(e) => { e.stopPropagation(); void del(r, true); }} className="rounded-lg border border-slate-300 px-2 py-1 text-xs">{t("กู้คืน", "Restore")}</button> : null
-    ) : canEdit ? <QuickNext r={r} onMove={move} onOpen={() => setEditing(r)} /> : null },
-  ];
-
-  const cards = [
-    { key: "active", label: t("ค้างอยู่", "Open"), value: (summary.open ?? 0) + (summary.waiting_pack ?? 0) + (summary.packed ?? 0), tone: "warning" as const },
-    { key: "open", label: t("เปิดงาน (ยังไม่เข้าคิว)", "Open (not queued)"), value: summary.open, tone: "warning" as const },
-    { key: "waiting_pack", label: t("รอแพ็ค", "Waiting to pack"), value: summary.waiting_pack, tone: "info" as const },
-    { key: "packed", label: t("รอเลขพัสดุ", "Needs tracking no."), value: summary.packed, tone: "info" as const },
-    { key: "shipped", label: t("ส่งแล้ว", "Shipped"), value: summary.shipped, tone: "success" as const },
-    { key: "all", label: t("ทั้งหมด", "All"), value: summary.total, tone: "neutral" as const },
-  ];
-
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
-        {t("ลูกค้าทักว่าไม่ได้ของแถม/ของไม่ครบ → เช็กประวัติแพ็ค แล้วเปิดงานส่งตาม (ผูกออเดอร์เดิม ไม่สร้างออเดอร์ใหม่ในร้าน) · ถ้าคนแพ็คกด \"ข้าม (ของหมด)\" ระบบเปิดงานรอไว้ให้เอง",
-          "Customer says the free gift/an item is missing → check the packing history, then open a follow-up (linked to the original order, no new shop order) · if the packer pressed \"Skip (out of stock)\" a job is opened automatically")}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => setHistoryOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white"><Icon name="history" /> {t("เช็กประวัติแพ็ค", "Check packing history")}</button>
-        {canEdit && <button type="button" onClick={() => setEditing(emptyDraft())} className="inline-flex items-center gap-1.5 rounded-lg border border-violet-300 bg-white px-3 py-2 text-sm font-medium text-violet-800"><Icon name="add" /> {t("เปิดงานส่งตาม", "New follow-up")}</button>}
-        <button type="button" onClick={() => setReportOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"><Icon name="chart" /> {t("สรุปรายเดือน", "Monthly summary")}</button>
-        <div className="ml-auto flex items-center gap-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นเลขงาน / ออเดอร์ / ลูกค้า / เลขพัสดุ", "Search job / order / customer / tracking")} className={`${inputCls} w-64 max-w-full`} />
-          <TrashToggle on={trash} onChange={setTrash} />
-        </div>
-      </div>
-      {!trash && <StatFilterCards cards={cards} value={filter} onChange={setFilter} showZero compact />}
-      {error ? <ErrorState title={t("โหลดรายการไม่ได้", "Couldn't load the list")} hint={error} onRetry={() => void load()} />
-        : loading && !rows.length ? <LoadingState />
-        : (
-          <>
-            <MiniTable rows={rows} columns={columns} rowKey={(r) => r.id} onRowClick={(r) => !trash && setEditing(r)}
-              emptyText={trash ? t("ถังขยะว่าง", "Trash is empty") : t("ยังไม่มีงานส่งของตามไป — กด \"เช็กประวัติแพ็ค\" เมื่อลูกค้าทักมา", "No follow-up jobs yet — press \"Check packing history\" when a customer gets in touch")} />
-            <Pager page={page - 1} pageSize={50} total={total} onPage={(p) => setPage(p + 1)} unitLabel={t("งาน", "jobs")} hideWhenSingle />
-          </>
-        )}
+  const modals = (
+    <>
       {historyOpen && <PackHistoryModal onClose={() => setHistoryOpen(false)} canEdit={canEdit}
         onOpenFollowup={(d) => { setHistoryOpen(false); setEditing(d); }} onOpenJob={(id) => { setHistoryOpen(false); void opsJson<{ row: FollowupRow }>(`${API}?id=${id}`).then((r) => setEditing(r.row)).catch((e) => toast.error((e as Error).message)); }} />}
-      {editing && <FollowupEditor value={editing} canEdit={canEdit} canDelete={canDelete} onClose={() => setEditing(null)} onSaved={(r) => { reload(); setEditing(r); }} onMove={move} onDelete={(r) => void del(r)} />}
+      {editing && <FollowupEditor key={"id" in editing ? editing.id : "new"} value={editing} canEdit={canEdit} canDelete={canDelete} onClose={() => setEditing(null)} onSaved={(r) => { onChanged(); setEditing(r); }} onMove={(r, to, ship) => void move(r, to, ship)} onDelete={(r) => void del(r)} />}
       {reportOpen && <ReportModal onClose={() => setReportOpen(false)} />}
+    </>
+  );
+  return { modals, move, open: (r: FollowupRow) => setEditing(r), openNew: () => setEditing(emptyDraft()), openHistory: () => setHistoryOpen(true), openReport: () => setReportOpen(true) };
+}
+export const shipOf = (r: { reship_tracking_no: string | null; ship_back_method: string | null }): ShipValue => ({ reship_tracking_no: r.reship_tracking_no ?? "", ship_back_method: r.ship_back_method ?? "" });
+
+/* ───────────── เซลล์ในตารางรวม ───────────── */
+
+export function FollowupStatusPill({ s }: { s: string }) { return <StatusPill s={s} />; }
+export function FollowupItemsCell({ r }: { r: FollowupRow }) {
+  const { lang } = useLang();
+  return (
+    <div className="min-w-0 text-xs">
+      <div>{followupReasonLabel(r.topic, lang)}</div>
+      <div className="flex min-w-0 items-center gap-1 text-slate-500">
+        {r.items.slice(0, 3).map((i, k) => <HoverImage key={k} url={r2ImageUrl(i.image_key, 200)} size={22} fallback={<Icon name={i.source === "gift" ? "gift" : "package"} />} caption={`${i.code} ${i.name}`} />)}
+        <span className="truncate">{itemsText(r.items)}</span>
+      </div>
     </div>
   );
-}
-const FOLLOWUP_STATUSES_ORDER = ["open", "waiting_pack", "packed", "shipped", "closed", "cancelled"];
-
-/** ปุ่มขั้นต่อไปในแถว (ส่งแล้วต้องใส่เลขพัสดุ → เปิดป๊อป) */
-function QuickNext({ r, onMove, onOpen }: { r: FollowupRow; onMove: (r: FollowupRow, to: FollowupStatus) => void; onOpen: () => void }) {
-  const t = useT();
-  const step: { to: FollowupStatus; label: string } | null = r.status === "open" ? { to: "waiting_pack", label: t("ส่งเข้าคิวแพ็ค", "Send to packing") }
-    : r.status === "shipped" ? { to: "closed", label: t("ปิดงาน", "Close") } : null;
-  if (r.status === "packed") return <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} className="rounded-lg bg-emerald-600 px-2 py-1 text-xs font-medium text-white">{t("ใส่เลขพัสดุ", "Add tracking")}</button>;
-  if (!step) return null;
-  return <button type="button" onClick={(e) => { e.stopPropagation(); onMove(r, step.to); }} className="rounded-lg border border-violet-300 bg-white px-2 py-1 text-xs font-medium text-violet-800">{step.label}</button>;
 }
 
 /* ───────────── ป๊อปเปิด/แก้งาน ───────────── */
@@ -183,7 +105,7 @@ const emptyDraft = (): Draft => ({ draft: true, platform_order_id: null, order_n
 
 function FollowupEditor({ value, canEdit, canDelete, onClose, onSaved, onMove, onDelete }: {
   value: FollowupRow | Draft; canEdit: boolean; canDelete: boolean; onClose: () => void; onSaved: (r: FollowupRow) => void;
-  onMove: (r: FollowupRow, to: FollowupStatus, tracking?: string) => void; onDelete: (r: FollowupRow) => void;
+  onMove: (r: FollowupRow, to: FollowupStatus, ship?: ShipValue) => void; onDelete: (r: FollowupRow) => void;
 }) {
   const t = useT();
   const { lang } = useLang();
@@ -197,7 +119,9 @@ function FollowupEditor({ value, canEdit, canDelete, onClose, onSaved, onMove, o
   const [items, setItems] = useState<FollowupItem[]>(value.items);
   const [finding, setFinding] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [tracking, setTracking] = useState(row?.reship_tracking_no ?? "");
+  const [ship, setShip] = useState<ShipValue>(() => (row ? shipOf(row) : { reship_tracking_no: "", ship_back_method: "" }));
+  const shipDirty = !!row && JSON.stringify(ship) !== JSON.stringify(shipOf(row));
+  const canShip = !!row && canEdit && (row.status === "shipped" || nextFollowupStatuses(row.status).includes("shipped"));
   const [logs, setLogs] = useState<{ id: string; action: string; metadata: Record<string, unknown> | null; created_at: string }[]>([]);
   const [packs, setPacks] = useState<{ id: string; status: string; packer_name: string | null; station: string | null; started_at: string; duration_sec: number }[]>([]);
   const initial = useMemo(() => JSON.stringify({ orderId: value.platform_order_id, items: value.items, ...{ customer_name: value.customer_name ?? "", customer_phone: value.customer_phone ?? "", shipping_address: value.shipping_address ?? "", topic: value.topic ?? "other", detail: value.detail ?? "" } }), [value]);
@@ -255,8 +179,8 @@ function FollowupEditor({ value, canEdit, canDelete, onClose, onSaved, onMove, o
   );
 
   return (
-    <ERPModal open onClose={onClose} size="lg" hasUnsavedChanges={dirty && !readOnly} storageKey="order-followup-editor"
-      title={row ? `${t("ส่งของตามไป", "Follow-up shipment")} ${row.case_no ?? ""}` : t("เปิดงานส่งของตามไป", "New follow-up shipment")}
+    <ERPModal open onClose={onClose} size="lg" hasUnsavedChanges={(dirty && !readOnly) || (shipDirty && canShip)} storageKey="order-followup-editor"
+      title={row ? `${t("ส่งของเพิ่ม", "Follow-up shipment")} ${row.case_no ?? ""}` : t("เปิดงานส่งของเพิ่ม", "New follow-up shipment")}
       description={row ? undefined : t("ผูกออเดอร์เดิม — ไม่สร้างออเดอร์ใหม่ในร้าน · ไม่ตัดสต๊อก", "Linked to the original order — no new shop order · stock isn't deducted")} footer={footer}>
       <div className="flex flex-col gap-3">
         {row && (
@@ -275,13 +199,15 @@ function FollowupEditor({ value, canEdit, canDelete, onClose, onSaved, onMove, o
             )}
           </div>
         )}
-        {row && canEdit && nextFollowupStatuses(row.status).includes("shipped") && (
-          <div className="flex flex-wrap items-end gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
-            <Field label={t("เลขพัสดุที่ส่งตามไป", "Follow-up tracking number")}><input value={tracking} onChange={(e) => setTracking(e.target.value)} className={`${inputCls} w-56 font-mono`} placeholder="TH0123456789" /></Field>
-            <button type="button" disabled={!tracking.trim() || dirty} onClick={() => onMove(row, "shipped", tracking)} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{t("ส่งแล้ว", "Mark shipped")}</button>
+        {row && canShip && (
+          <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
+            <p className="text-xs text-slate-600">{t("เลขพัสดุที่ส่ง", "Tracking number")}</p>
+            <ShipBackFields value={ship} onChange={setShip} caseId={row.id} />
+            <button type="button" disabled={!hasShipProof(ship) || !!trackingNoError(ship.reship_tracking_no) || dirty || (row.status === "shipped" && !shipDirty)} onClick={() => onMove(row, "shipped", ship)} title={dirty ? t("บันทึกก่อนเปลี่ยนสถานะ", "Save before changing status") : undefined}
+              className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{row.status === "shipped" ? t("บันทึกเลขใหม่", "Save new number") : t("ส่งแล้ว", "Mark shipped")}</button>
           </div>
         )}
-        {row?.reship_tracking_no && row.status !== "packed" && <p className="text-sm">{t("เลขพัสดุส่งตาม", "Follow-up tracking")}: <span className="font-mono font-semibold">{row.reship_tracking_no}</span></p>}
+        {row && !canShip && row.reship_tracking_no && <p className="text-sm">{t("เลขพัสดุ", "Tracking")}: <span className="font-mono font-semibold">{row.reship_tracking_no}</span></p>}
 
         <Field label={t("ออเดอร์เดิม (เลขออเดอร์ / เลขพัสดุ)", "Original order (order no. / tracking no.)")}>
           <div className="flex gap-2">
@@ -480,7 +406,7 @@ function ReportModal({ onClose }: { onClose: () => void }) {
     </div>
   );
   return (
-    <ERPModal open onClose={onClose} size="lg" storageKey="order-followup-report" title={t("สรุปส่งของตามไป รายเดือน", "Follow-up shipments — monthly summary")}>
+    <ERPModal open onClose={onClose} size="lg" storageKey="order-followup-report" title={t("สรุปส่งของเพิ่ม รายเดือน", "Follow-up shipments — monthly summary")}>
       <div className="flex flex-col gap-3">
         <label className="flex items-center gap-2 text-sm">{t("เดือน", "Month")} <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5" /></label>
         {error ? <ErrorState title={t("โหลดสรุปไม่ได้", "Couldn't load the summary")} hint={error} onRetry={() => void load()} />

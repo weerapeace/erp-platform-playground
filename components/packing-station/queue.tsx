@@ -34,7 +34,7 @@ export type QueueRow = {
   special?: { engrave: boolean; todo: boolean; /** 🔒 งานที่ยังไม่ติ๊กเสร็จ (ข้อเสนอ 2 · 2026-12-25) */ left?: number } | null;
   /** 🎁 ของแถมตามยอด (pieces = จำนวนชิ้นรวม · rules = ชื่อกติกา) · null = ไม่มี */
   gift?: { pieces: number; rules: string[] } | null;
-  /** 📦 งานส่งของตามไป (lib/order-followup) — id แถว = "fu:<id งาน>" · order_no = ออเดอร์เดิม */
+  /** 📦 งานส่งของเพิ่ม (lib/order-followup) — id แถว = "fu:<id งาน>" · order_no = ออเดอร์เดิม */
   followup?: { id: string; case_no: string | null; topic: string | null } | null;
   /** ใครส่ง (Shopee fulfillment_flag) — ใบส่งจากคลังแพลตฟอร์มมาในลิสต์ warehouse แยก ไม่อยู่ในคิว */
   wh_flag?: string | null;
@@ -123,7 +123,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
   // ค้นแล้วไม่เจอในคิว แต่เป็นใบส่งจากคลัง → บอกว่าไม่ต้องแพ็ค (กันพนักงานงงว่าหาย)
   const whHit = q.trim() ? wh.find((r) => `${r.order_no ?? ""} ${r.tracking_no ?? ""} ${r.package_no ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())) : undefined;
 
-  const chips: [Filter, string][] = [["all", t("ทั้งหมด", "All")], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ...(specialCount ? [["special", `${t("งานพิเศษ", "Special")} ${specialCount}`] as [Filter, string]] : []), ...(giftCount ? [["gift", `${t("มีของแถม", "With gift")} ${giftCount}`] as [Filter, string]] : []), ...(followupCount ? [["followup", `${t("ส่งของตามไป", "Follow-up")} ${followupCount}`] as [Filter, string]] : []), ["late", t("เลยกำหนด", "Overdue")], ["today", t("ส่งวันนี้", "Ship today")], ["ord-today", t("สั่งวันนี้", "Ordered today")], ["ord-before", t("สั่งก่อนวันนี้", "Ordered before today")], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
+  const chips: [Filter, string][] = [["all", t("ทั้งหมด", "All")], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ...(specialCount ? [["special", `${t("งานพิเศษ", "Special")} ${specialCount}`] as [Filter, string]] : []), ...(giftCount ? [["gift", `${t("มีของแถม", "With gift")} ${giftCount}`] as [Filter, string]] : []), ...(followupCount ? [["followup", `${t("ส่งของเพิ่ม", "Follow-up")} ${followupCount}`] as [Filter, string]] : []), ["late", t("เลยกำหนด", "Overdue")], ["today", t("ส่งวันนี้", "Ship today")], ["ord-today", t("สั่งวันนี้", "Ordered today")], ["ord-before", t("สั่งก่อนวันนี้", "Ordered before today")], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -234,7 +234,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
                       )}
                       {r.followup && (
                         <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-violet-600 px-2 py-0.5 text-[11px] font-semibold text-white" title={r.followup.case_no ?? ""}>
-                          <Icon name="truck" /> {t("ส่งของตามไป", "Follow-up")}
+                          <Icon name="truck" /> {t("ส่งของเพิ่ม", "Follow-up")}
                         </span>
                       )}
                       {r.gift && (
