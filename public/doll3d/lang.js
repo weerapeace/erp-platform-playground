@@ -105,6 +105,7 @@ add("แบ-กำ=Open to fist|ยกแขนให้เอง=Lift the arm|�
 add("ลบท่ามือแล้ว=Hand shape deleted|เอาท่าที่ลบคืน=Restore the deleted one|เอาท่าก่อนบันทึกทับคืน=Restore the one before saving|เอาท่าเดิมคืน=Restore the old one|ย้ายกระเป๋าให้มือว่างแล้ว=The bag was moved so the hand is free|เก็บกระเป๋าใบนี้ก่อน เพื่อให้มือว่าง=The bag was put away so the hand is free|แขนข้างนี้ถือกระเป๋าอยู่ เลยเปลี่ยนแค่นิ้ว=This arm carries the bag, so only the fingers change");
 add("แฟชั่นผู้ใหญ่=Fashion figure|เดรสคอหัวใจ=Sweetheart dress|เดรสแขนพอง=Puff-sleeve dress");
   add("กำลังเตรียม…=Preparing…|กำลังเตรียมตัวละคร…=Preparing your character…");
+add("คอร์เซ็ตกุหลาบ=Rose corset|สายเดี่ยวซาติน=Satin camisole|เกาะอกมุก=Pearl bandeau|ครอปแขนพอง=Puff-sleeve crop|ครอปลูกไม้=Lace crop|คาร์ดิแกนคอใจ=Sweetheart cardigan");
   const keys = Object.keys(D).sort((a, b) => b.length - a.length), TH = /[\u0E00-\u0E7F]/;
   const tr = (s) => { const k = s.trim(); if (D[k]) return s.replace(k, () => D[k]); for (const x of keys) if (s.includes(x)) s = s.split(x).join(D[x]); return s; };
   window.trDoll = tr;

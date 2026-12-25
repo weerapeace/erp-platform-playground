@@ -818,7 +818,7 @@ uniform mat4 uHI;uniform mat4 uHO;uniform float uFa[32];uniform vec4 uMo;uniform
   // neck: shoulder line runs up into it, then thickness and length
   float rr=length(vec2(o.x,o.z+.03)),nk=smoothstep(6.24,6.46,o.y)*smoothstep(6.98,6.80,o.y)*smoothstep(.36,.25,rr);q.y+=(.055+uBo[18]*.055+uBo[25]*.02+uMan*.075)*ga((o.x-.25)/.12)*ga((o.y-6.32)/.12)*ga(o.z/.25);
   // Rest-space back profile shared by skin, fitted garments and shoulder straps.
-  if(o.y>4.6 && o.y<6.85 && o.x<.84){
+  if(uMan<.5 && o.y>4.6 && o.y<6.85 && o.x<.84){
     float outer=1.-smoothstep(.51,.83,o.x);
     float torso=outer*(1.-.8*am);
     float spine=ga(o.x/.055)*ga((o.y-6.04)/.37);
