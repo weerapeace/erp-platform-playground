@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildKindSpec, countNoteRowsLocal, filterNoteRows, guessCommandIcon, rowKindCommands, OTHER_BUCKET } from "../order-ops-stage";
+import { buildKindSpec, countNoteRowsLocal, filterNoteRows, guessCommandIcon, rowCardKinds, rowKindCommands, OTHER_BUCKET } from "../order-ops-stage";
 import { erpIconDef } from "../erp-icons";
 
 // การ์ดชนิดงานตามคำสั่งที่ตั้งเอง (เจ้าของเลือกแบบ B 2026-12-17) — ตั้งชื่อคำสั่งตามข้อมูลจริงใน order_ops_options
@@ -41,8 +41,9 @@ describe("ชนิดงานตามคำสั่งที่ตั้ง�
     expect(ids("cmd:ตัดชื่อออก")).toEqual(["both"]);
     expect(ids("cmd:อื่นๆ")).toEqual(["legacy"]);
   });
-  it("การ์ด/ห่อแยกรายคำสั่ง + c:* รับงานการ์ดที่ไม่ตรงคำสั่งที่มี", () => {
-    expect(ids("c:ห่อ")).toEqual(["wrap"]);
+  it("การ์ด/ห่อแยกรายคำสั่ง · งานการ์ดที่ยังไม่มีคำสั่งเข้า ห่อ/การ์ดธรรมดา ไม่ตกหล่น (2026-12-26)", () => {
+    expect(ids("c:ห่อ")).toEqual(["wrap", "legacyCard"]);
+    expect(ids("c:การ์ดธรรมดา")).toEqual(["noteCard"]);
     expect(ids("c:การ์ดพิเศษ")).toEqual(["both"]);
     expect(ids("c:*")).toEqual(["legacyCard", "noteCard"]);
     expect(ids("card")).toEqual(["wrap", "both", "legacyCard", "noteCard"]); // ลิงก์เก่า ?kind=card ยังได้ครบ
@@ -53,9 +54,20 @@ describe("ชนิดงานตามคำสั่งที่ตั้ง�
     expect(c["kind_cmd:แก้ไซส์เข็มขัด"]).toBe(1);
     expect(c["kind_cmd:เปลี่ยนสินค้า"]).toBe(0);
     expect(c["kind_cmd:อื่นๆ"]).toBe(1);
-    expect(c["kind_c:ห่อ"]).toBe(1);
-    expect(c["kind_c:การ์ดธรรมดา"]).toBe(0);
+    expect(c["kind_c:ห่อ"]).toBe(2);
+    expect(c["kind_c:การ์ดธรรมดา"]).toBe(1);
     expect(c["kind_c:*"]).toBe(2);
+  });
+  it("หมายเหตุพูดถึงห่อ/การ์ด → เข้าช่องที่ตรง · พูดทั้งคู่ = ทั้งสองช่อง · ไม่ชัด = การ์ดธรรมดา", () => {
+    const k = (note: string | null, extra: Record<string, unknown> = {}) => [...rowCardKinds({ note, kind: { card: true, engrave: false }, instructions: [], special_wrap: [], ...extra }, spec)];
+    expect(k("ช่วยห่อให้ด้วย")).toEqual(["ห่อ"]);
+    expect(k("เขียนการ์ดวันเกิด")).toEqual(["การ์ดธรรมดา"]);
+    expect(k("ห่อ + การ์ด")).toEqual(["ห่อ", "การ์ดธรรมดา"]);
+    expect(k("เป็นของขวัญ")).toEqual(["การ์ดธรรมดา"]);
+    expect(k(null, { special_wrap: ["GIFT01"] })).toEqual(["ห่อ"]);
+    expect(k(null, { cards: [{}] })).toEqual(["การ์ดธรรมดา"]);
+    expect(k("การ์ด", { kind: { card: false, engrave: false } })).toEqual([]);
+    expect([...rowCardKinds({ note: "การ์ด", kind: { card: true, engrave: false }, instructions: [] }, buildKindSpec([]))]).toEqual([]);
   });
   it("ไม่ส่งชุดคำสั่ง = ชื่อทั้งหมดไปกอง 'อื่น' (ไม่พัง)", () => {
     expect(rowKindCommands({ instructions: ins("แก้ไซส์เข็มขัด") }, buildKindSpec([])).other.has(OTHER_BUCKET)).toBe(true);
