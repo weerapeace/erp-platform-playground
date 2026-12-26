@@ -45,13 +45,35 @@ function scratch() {
   return { c, x: c.getContext("2d", { willReadFrequently: true })! };
 }
 
-/** ระบายสีรูปชิ้นเดียวแล้วคืน ImageData */
-function tinted(im: HTMLImageElement, fn: ((d: Uint8ClampedArray) => void) | null) {
+/** ระบายสีรูปชิ้นเดียวแล้วคืน ImageData · จำชั้นล่าสุดไว้ (หน้าปกติ/หลับตา/ยิ้ม/โกรธ ของตัวเดียวกันระบายสีครั้งเดียว) */
+const layers = new Map<string, ImageData>();
+function tinted(im: HTMLImageElement, look: string, fn: ((d: Uint8ClampedArray) => void) | null) {
+  const key = `${im.src}|${look}`, hit = layers.get(key);
+  if (hit) { layers.delete(key); layers.set(key, hit); return hit; }
   const { x } = scratch();
   x.drawImage(im, 0, 0);
   const d = x.getImageData(0, 0, AVATAR_W, AVATAR_H);
   if (fn) fn(d.data);
+  layers.set(key, d); if (layers.size > 14) layers.delete(layers.keys().next().value as string);
   return d;
+}
+
+const copyOf = (d: ImageData) => new ImageData(new Uint8ClampedArray(d.data), d.width, d.height);
+/** ชื่อเฉพาะของหน้าตา (ท่า/สีพื้นหลังไม่เกี่ยวกับรูป) */
+export const avatarDrawId = (config: AvatarConfig, extra?: AvatarExtraPart[]) => JSON.stringify({ ...config, pose: undefined, bg: undefined })
+  + (extra ? extra.map((e) => e.id + e.src + (e.zones ?? "") + (e.dark ?? "") + (e.fb ? "F" : "") + (e.cm ?? "") + (e.z3 ? "3" : "") + (e.ly ? JSON.stringify(e.ly) : "")).join() : "");
+/** ตัวละครที่วาดแล้ว (จำไว้ ~200 ตัว · ผังพนักงานที่มีหลายสิบการ์ดไม่ต้องวาดซ้ำตอนลาก/เปิด drawer · ตัวขยับใช้ภาพเดียวกัน) */
+const drawn = new Map<string, Promise<HTMLCanvasElement>>();
+export function drawCached(key: string, config: AvatarConfig, extra?: AvatarExtraPart[]) {
+  let p = drawn.get(key);
+  if (!p) {
+    const off = document.createElement("canvas");
+    p = drawAvatar(off, config, extra).then(() => off);
+    p.catch(() => drawn.delete(key));
+    drawn.set(key, p);
+    if (drawn.size > 200) drawn.delete(drawn.keys().next().value as string);
+  }
+  return p;
 }
 
 /** วาดตัวละครลง canvas ขนาด 362×620 (พื้นหลังโปร่งใส) · ลำดับชั้นตาม avatarDrawOrder (ชิ้นตั้งลำดับเองได้ · จุดชั้นหลังวาดล่างสุด) */
@@ -67,22 +89,23 @@ export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig, ext
   const [zEy, zOu, zHa, zHt, zHi, zFa] = await Promise.all([zpEy, zpOu, zpHa, zpHt, zpHi, zpFa].map((e) => (e?.zones ? loadZoneMap(e.zones).catch(() => null) : Promise.resolve(null))));
   const zt = (z: Uint8Array | null, e: AvatarExtraPart | undefined, main: string, c2: string | undefined, c3: string | undefined, fallback: (d: Uint8ClampedArray) => void) =>
     (d: Uint8ClampedArray) => (z ? tintZones(d, z, { main, dark: e?.dark, skin: c.skin, c2, c3, keyed: !!e?.cm }) : fallback(d));
+  const tk = (e: AvatarExtraPart | undefined, ...col: (string | undefined | null)[]) => [e?.zones, e?.dark, e?.cm, e ? c.skin : "", ...col].join("|");
   const out = scratch();
   const put = (d: ImageData) => { const t = scratch(); t.x.putImageData(d, 0, 0); out.x.drawImage(t.c, 0, 0); };
   const fb = !!ou && avatarFullBody(c, extra);
   const L: Partial<Record<AvatarDrawKey, ImageData>> = {};
-  if (ou) L.outfit = tinted(ou, zt(zOu, zpOu, c.oc, c.oc2, c.oc3, (d) => tintCloth(d, c.oc)));
-  if (b) { const bd = tinted(b, (d) => { tintSkin(d, c.skin); tintCloth(d, "#f3efe9"); }); if (fb) clipBelow(bd.data, AVATAR_NECK_Y, AVATAR_W); L.base = bd; }
-  if (ey) L.eyes = tinted(ey, zt(zEy, zpEy, c.ec, undefined, undefined, (d) => tintCloth(d, c.ec)));
-  if (bw) L.brows = tinted(bw, (d) => tintFlat(d, avatarBrowColor(c)));
-  if (mo) L.mouth = tinted(mo, null);
-  if (fa) L.facc = tinted(fa, null);
-  const hd: ImageData | null = ha ? tinted(ha, zt(zHa, zpHa, c.hc, c.hc2, c.hc3, (d) => tintHair(d, c.hc))) : null;
+  if (ou) L.outfit = tinted(ou, tk(zpOu, c.oc, c.oc2, c.oc3), zt(zOu, zpOu, c.oc, c.oc2, c.oc3, (d) => tintCloth(d, c.oc)));
+  if (b) { let bd = tinted(b, c.skin, (d) => { tintSkin(d, c.skin); tintCloth(d, "#f3efe9"); }); if (fb) { bd = copyOf(bd); clipBelow(bd.data, AVATAR_NECK_Y, AVATAR_W); } L.base = bd; }
+  if (ey) L.eyes = tinted(ey, tk(zpEy, c.ec), zt(zEy, zpEy, c.ec, undefined, undefined, (d) => tintCloth(d, c.ec)));
+  if (bw) L.brows = tinted(bw, avatarBrowColor(c), (d) => tintFlat(d, avatarBrowColor(c)));
+  if (mo) L.mouth = tinted(mo, "", null);
+  if (fa) L.facc = tinted(fa, "", null);
+  let hd: ImageData | null = ha ? tinted(ha, tk(zpHa, c.hc, c.hc2, c.hc3), zt(zHa, zpHa, c.hc, c.hc2, c.hc3, (d) => tintHair(d, c.hc))) : null;
   const hatColor = avatarHatColor(c);
-  const td = ht ? tinted(ht, zHt ? zt(zHt, zpHt, hatColor, c.tc2, c.tc3, () => {}) : hatColor ? (d) => tintCloth(d, hatColor) : null) : null;
-  if (hd && td && avatarHatClips(c, extra)) clipHairUnderHat(hd.data, td.data);
+  const td = ht ? tinted(ht, tk(zpHt, hatColor, c.tc2, c.tc3), zHt ? zt(zHt, zpHt, hatColor, c.tc2, c.tc3, () => {}) : hatColor ? (d) => tintCloth(d, hatColor) : null) : null;
+  if (hd && td && avatarHatClips(c, extra)) { hd = copyOf(hd); clipHairUnderHat(hd.data, td.data); }
   if (hd) L.hair = hd;
-  if (hi) L.held = tinted(hi, zHi ? zt(zHi, zpHi, c.hic, c.hic2, c.hic3, () => {}) : c.hic ? (d) => tintCloth(d, c.hic) : null);
+  if (hi) L.held = tinted(hi, tk(zpHi, c.hic, c.hic2, c.hic3), zHi ? zt(zHi, zpHi, c.hic, c.hic2, c.hic3, () => {}) : c.hic ? (d) => tintCloth(d, c.hic) : null);
   if (td) L.hat = td;
   const zOf: Partial<Record<AvatarLayerCat, Uint8Array | null>> = { facc: zFa, outfit: zOu, hair: zHa, held: zHi, hat: zHt };
   const back: Partial<Record<AvatarLayerCat, boolean>> = {};
@@ -114,7 +137,7 @@ export async function tintedPartUrl(src: string, mode: "cloth" | "flat" | "hair"
     : mode === "cloth" ? (d: Uint8ClampedArray) => tintCloth(d, color)
     : mode === "flat" ? (d: Uint8ClampedArray) => tintFlat(d, color)
     : mode === "hair" ? (d: Uint8ClampedArray) => tintHair(d, color) : null;
-  const d = tinted(im, fn);
+  const d = tinted(im, key, fn);
   const t = scratch(); t.x.putImageData(d, 0, 0);
   const url = t.c.toDataURL();
   thumbCache.set(key, url);

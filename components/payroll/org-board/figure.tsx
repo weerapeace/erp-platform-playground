@@ -3,11 +3,11 @@
 /**
  * ตัวละครพนักงานบนผังพนักงาน (/payroll/board) — ยืนเต็มตัว + ป้ายชื่อสีตามหมวด + เครื่องหมายบนตัว
  *   ⭐ มงกุฎ = หัวหน้าแผนก · 👥 = มีลูกน้อง · ⚠ = ใบเตือน · ↻ = รายการประจำ · จุดเหลือง = ย้ายแล้วยังไม่บันทึก
- *   ชี้แล้วตัวละครขยับขึ้นลงเบา ๆ (ปิดเองถ้าเครื่องตั้ง "ลดการเคลื่อนไหว")
+ *   ตัวละครขยับตามท่าประจำตัว/อารมณ์วันนี้ (AvatarMotion · เฉพาะตัวที่เห็นบนจอ) · ชี้ = ตอบสนอง · รูปถ่าย/3D ชี้แล้วขยับขึ้นลงเบา ๆ (ปิดเองถ้าเครื่องตั้ง "ลดการเคลื่อนไหว")
  * หน้าตั้งค่า "หน้าการ์ด = รูปถ่าย" → ใช้รูปวงกลม/ตัวย่อแทนตัวละคร
  */
 import type { CSSProperties, KeyboardEvent, PointerEvent as RPE } from "react";
-import { AvatarView } from "@/components/avatar-maker";
+import { AvatarMotion } from "@/components/avatar-maker/motion";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -47,11 +47,11 @@ export function OrgFigure({
       aria-label={`${name} · ${c.employee_code}`} title={`${name}${c.full_name && c.full_name !== name ? ` · ${c.full_name}` : ""} · ${c.employee_code}`}
       className={`group relative flex select-none flex-col items-center rounded-xl outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-sky-400 ${draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${dragging ? "opacity-25" : dim ? "opacity-25" : ""}`}
       style={{ width: sz.cell, touchAction: draggable ? "none" : undefined, ...style }}>
-      <div className="relative motion-safe:group-hover:animate-[orgbob_.6s_ease-in-out_infinite_alternate]">
+      <div className={`relative ${face && !face.pic3d ? "" : "motion-safe:group-hover:animate-[orgbob_.6s_ease-in-out_infinite_alternate]"}`}>
         <span aria-hidden className="absolute bottom-0.5 left-1/2 h-2 -translate-x-1/2 rounded-[50%] bg-slate-900/10" style={{ width: sz.w * 0.7 }} />
         {face ? (
-          <ChibiMoodFrame mood={face.mood?.mood} note={face.mood?.note} emoteSize={size === "lg" ? 20 : 16}>
-            <AvatarView config={face.cfg} extra={face.extra} img3d={face.pic3d} renderWidth={sz.w * 2 * res} className="relative" style={{ width: sz.w }} />
+          <ChibiMoodFrame mood={face.mood?.mood} note={face.mood?.note} emoteSize={size === "lg" ? 20 : 16} animate={!!face.pic3d}>
+            <AvatarMotion config={face.cfg} extra={face.extra} img3d={face.pic3d} mood={face.mood?.mood} hover={!dragging} renderWidth={sz.w * 2 * res} className="relative" style={{ width: sz.w }} />
           </ChibiMoodFrame>
         ) : (
           <PhotoFace c={c} color={color} showPhoto={showPhoto} px={Math.round(sz.w * 0.92)} />

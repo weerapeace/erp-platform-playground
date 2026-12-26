@@ -14,6 +14,7 @@ import { AVATAR_DEFAULT, applyAvatarMood, avatarForPerson, normalizeAvatar, read
 import { LoadingState } from "@/components/state-views";
 import { AvatarMoodPicker, ChibiMoodFrame } from "./mood";
 import Link from "next/link";
+import { AvatarMotion } from "./motion";
 import { AvatarMaker, AvatarView, avatarProfileBlob, avatarStageStyle } from "./index";
 import { useAvatarParts } from "./use-parts";
 import { useMyDeptLook } from "./dept-looks";
@@ -167,7 +168,7 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
       )}
       {!open && saved && !active3D && (
         <div className="flex items-center gap-4">
-          <div className="rounded-2xl p-1 pt-5" style={avatarStageStyle(cfg.bg)}><ChibiMoodFrame mood={mood?.mood} note={mood?.note}><AvatarView config={applyAvatarMood(seasonCfg, mood?.mood)} extra={extra} className="w-20" title={t("ตัวละครของฉัน", "My character")} /></ChibiMoodFrame></div>
+          <div className="rounded-2xl p-1 pt-5" style={avatarStageStyle(cfg.bg)}><ChibiMoodFrame mood={mood?.mood} note={mood?.note} animate={false}><AvatarMotion config={applyAvatarMood(seasonCfg, mood?.mood)} extra={extra} mood={mood?.mood} className="w-20" renderWidth={200} title={t("ตัวละครของฉัน", "My character")} tap={t("กดแล้วตัวละครตอบสนอง", "Tap your character")} hover /></ChibiMoodFrame></div>
           <div className="text-xs text-slate-500 space-y-1.5">
             <div>{saved.use_as_photo ? t("ใช้เป็นรูปโปรไฟล์อยู่", "Used as your profile picture") : t("ยังไม่ได้ใช้เป็นรูปโปรไฟล์", "Not used as your profile picture")}</div>
             <button type="button" onClick={() => setMoodOpen((v) => !v)} className="block text-blue-600 hover:underline">{mood ? t("เปลี่ยนอารมณ์วันนี้", "Change today's mood") : t("ตั้งอารมณ์วันนี้", "Set today's mood")}</button>
