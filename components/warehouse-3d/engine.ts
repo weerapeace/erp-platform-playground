@@ -166,6 +166,8 @@ export type StageCallbacks = {
   onContext?: (pick: string | null, clientX: number, clientY: number, floor: { x: number; y: number } | null) => boolean | void;
 };
 export type Stage = {
+  /** ป้าย/ปุ่ม HTML ลอยเหนือจุดในฉาก (ม.) — ตามกล้องเอง ไม่หลุดขอบภาพ · null = เลิกตาม */
+  setAnchor: (el: HTMLElement | null, at: { x: number; y: number; z: number } | null) => void;
   setModel: (m: StageModel) => void; rotate: (deg: number) => void; zoom: (f: number) => void; resetCamera: () => void;
   setTopView: (on: boolean) => void; setTool: (t: StageTool) => void; dispose: () => void;
 };
@@ -226,7 +228,14 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
     for (const m of ms) if (!m.isMeshStandardMaterial && m.toneMapped !== false) { m.toneMapped = false; m.needsUpdate = true; }
   });
-  const render = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (lit) keepUnlit(); renderer.render(scene, cam()); }); };
+  const render = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (lit) keepUnlit(); renderer.render(scene, cam()); placeAnchor(); }); };
+  let anchor: { el: HTMLElement; at: { x: number; y: number; z: number } } | null = null;
+  function placeAnchor() {
+    if (!anchor) return;
+    const v = W(anchor.at.x, anchor.at.y, anchor.at.z).project(cam()), w = host.clientWidth, h = host.clientHeight, bw = anchor.el.offsetWidth, bh = anchor.el.offsetHeight;
+    const x = Math.min(Math.max(((v.x + 1) / 2) * w - bw / 2, 8), Math.max(8, w - bw - 8)), y = Math.min(Math.max(((1 - v.y) / 2) * h - bh - 6, 56), Math.max(56, h - bh - 56));
+    anchor.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`; anchor.el.style.visibility = "visible";
+  }
 
   /** ความสูงของภาพที่เห็นบนจอ (เมตร ณ จุดที่มอง) — ใช้ทำให้จุดจับ/ป้ายขนาดคงที่ และกล้อง 2D */
   const viewH = () => 2 * orbit.radius * Math.tan((persp.fov * Math.PI) / 360);
@@ -1285,6 +1294,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   el.addEventListener("wheel", onWheel, { passive: false }); el.addEventListener("contextmenu", onCtx);
 
   return {
+    setAnchor: (e2, at) => { anchor = e2 && at ? { el: e2, at } : null; render(); },
     setModel,
     rotate: (deg) => { if (top) return; orbit.theta += (deg * Math.PI) / 180; applyCamera(); },
     zoom: (f) => { orbit.radius = Math.min(400, Math.max(3, orbit.radius * f)); applyCamera(); },

@@ -28,7 +28,7 @@ export { siteModel, buildingModel, floorModel, parsePick, rackHeight, COUNT_TINT
 
 const TOP_KEY = "wh3d.topView";
 
-export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, children, className = "" }: {
+export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
   model: StageModel;
   onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace?: (id: string, x: number, y: number) => boolean;
@@ -67,6 +67,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   bare?: boolean;
   /** แถบปุ่มลอยกลางล่างของภาพ (กดได้) */
   bottomBar?: ReactNode;
+  /** ปุ่มลอยเหนือชิ้นที่เลือก — ตามกล้องเอง (at = จุดบนสุดของชิ้น ม.) */
+  anchorBar?: { at: { x: number; y: number; z: number }; node: ReactNode } | null;
   /** ป้ายลอยมุมขวาบนของภาพ (เช่น ระยะห่างตอนลาก) */
   children?: ReactNode;
   className?: string;
@@ -129,6 +131,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
 
   useEffect(() => { stage.current?.setModel(shown); }, [shown]);
   useEffect(() => { stage.current?.setTool(effTool); }, [effTool]);
+  const anchorEl = useRef<HTMLDivElement>(null), ax = anchorBar?.at.x, ay = anchorBar?.at.y, az = anchorBar?.at.z;
+  useEffect(() => { stage.current?.setAnchor(anchorEl.current, ax != null && ay != null && az != null ? { x: ax, y: ay, z: az } : null); }, [state, ax, ay, az, shown]);
 
   // Space ค้าง = มือชั่วคราว (ไม่ทำงานตอนพิมพ์ในช่อง/มีป๊อปเปิด)
   useEffect(() => {
@@ -165,7 +169,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
       )}
       {state === "ready" && children && <div className="pointer-events-none absolute right-2 top-2 z-[5] flex max-w-[calc(100%-1rem)] flex-col items-end gap-1 md:max-w-[60%]">{children}</div>}
       {state === "ready" && toolbox}
-      {state === "ready" && bottomBar && <div className="absolute bottom-16 left-1/2 z-[6] flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 md:bottom-12">{bottomBar}</div>}
+      {state === "ready" && anchorBar && <div ref={anchorEl} className="absolute left-0 top-0 z-[6] max-w-[calc(100%-1rem)]" style={{ visibility: "hidden" }}>{anchorBar.node}</div>}
+      {state === "ready" && bottomBar && <div className="absolute bottom-16 left-1/2 z-[6] flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 md:bottom-12">{bottomBar}</div>}
       {state === "ready" && !bare && (
         <div className={`absolute ${cornerLeft ? "left-2" : "right-2"} top-1/2 z-[5] flex -translate-y-1/2 flex-col gap-1 md:bottom-2 md:top-auto md:translate-y-0 md:flex-row`}>
           <button type="button" className={`${btn} text-xs font-medium`} onClick={toggleTop} title={top ? "กลับเป็นภาพ 3 มิติ" : "มองจากด้านบน (แปลน 2D)"} aria-label="สลับ 2D / 3D">{top ? "3D" : "2D"}</button>

@@ -77,7 +77,7 @@ export type EditApi = {
   /** ไปผังชั้นอื่น (บันไดเชื่อมชั้น) */
   goFloor: (id: string) => void;
   addSite: () => void; updateSite: (patch: Partial<WhSite>) => void; deleteSite: () => void;
-  addBuilding: () => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
+  addBuilding: () => void; /** เปิดหน้าต่างก๊อปตึก */ copyBuilding: (id: string) => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
   /** ของตกแต่งรอบตึก (หน้าสาขา · ข้อเสนอ 5) */
   addDecor: (kind: WhDecorKind) => void; updateDecor: (id: string, patch: Partial<WhDecor>) => void; rotateDecor: (id: string) => void; deleteDecor: (id: string) => void;
   addFloor: (buildingId: string) => void; updateFloor: (id: string, patch: Partial<WhFloor>) => void; moveFloor: (id: string, dir: 1 | -1) => void;
@@ -618,6 +618,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             <BuildingFields b={b} api={api} />
             <p className="text-xs text-slate-500">ลากตึกในภาพเพื่อย้ายตำแหน่ง</p>
             <BuildingDesign b={b} api={api} />
+            <button type="button" className={`${btn} mt-2 w-full`} onClick={() => api.copyBuilding(b.id)}><Icon name="copy" />{tr("ก๊อปตึกนี้", "Copy building")}</button>
             <div className="mt-2 flex gap-2"><button type="button" className={`${btn} flex-1`} onClick={() => api.enterBuilding(b.id)}><Icon name="stack-2" />แก้ชั้นในตึก</button><button type="button" className={`${btnDanger} flex-1`} onClick={() => api.deleteBuilding(b.id)}><Icon name="trash" />ลบตึก</button></div>
           </div>
         ) : dc ? (

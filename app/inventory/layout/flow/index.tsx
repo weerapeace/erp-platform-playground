@@ -10,6 +10,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Warehouse3D } from "@/components/warehouse-3d";
+import type { StageTool } from "@/components/warehouse-3d/engine";
+import { BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
 import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { Choice } from "@/components/choice";
@@ -38,7 +40,7 @@ import { connect, disconnect, dropStep, insertStep, linksOf, nextOf, prevOf, swa
 import type { WhLayoutTree, WhStockZone } from "@/lib/warehouse-layout";
 import {
   arrangeSteps, buildingOf, cleanSteps, floorsOf, flowCapacity, flowRoute, freeSpot, starterSteps, stepCenter, stepFits, stepLoad, stepRate,
-  seatClashes, FLOW_KINDS, MAX_STEPS, newStep, withSpot, type FlowKind, type FlowResponse, type FlowStep, type WhFlow,
+  seatClashes, FLOW_KINDS, MAX_STEPS, STEP_D, STEP_W, newStep, withSpot, type FlowKind, type FlowResponse, type FlowStep, type WhFlow,
 } from "@/lib/warehouse-flow";
 import { flowStageModel, parsePick, fmtRate, type PeopleLook } from "./flow-model";
 
@@ -59,9 +61,10 @@ const copySteps = (list: FlowStep[]): FlowStep[] => { const m = new Map(list.map
 
 export type FlowGuard = { current: (() => Promise<boolean>) | null };
 
-export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors, guard }: {
+export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors, guard, onLayout }: {
   tree: WhLayoutTree; siteId: string; /** ชั้นที่เปิดอยู่ก่อนเข้าโหมดนี้ */ floorId: string | null; onSite: (id: string) => void;
   stockZones: WhStockZone[]; zoneColors: Record<string, string>;
+  /** ไปโหมดจัดผังของชั้นนี้ (null = ภาพทุกตึก) */ onLayout?: (floorId: string | null) => void;
   /** หน้าแม่เรียกก่อนสลับโหมด — คืน false = ผู้ใช้ขออยู่ต่อ (มีของที่ยังไม่บันทึก) */ guard: FlowGuard;
 }) {
   const t = useT(), toast = useToast(), view3d = useWh3dView(), fs = useFullscreenStage("wh_flow_fullscreen", { phoneAlways: false }), phone = useMediaQuery("(max-width: 767px)");
@@ -77,7 +80,11 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   const [compare, setCompare] = useState(true);
   const [look, setLook] = useUserPref<PeopleLook>("wh_flow_people", "2d", (v) => (v === "2d" || v === "3d" || v === "none" ? v : null));
   const [names, setNames] = useUserPref<boolean>("wh_flow_names", true, (v) => (typeof v === "boolean" ? v : null));
-  const [resizing, setResizing] = useState(false);
+  /** เครื่องมือบนภาพ: place = วางขั้นใหม่ (คลิกพื้น) · link = แตะ 2 ขั้นเพื่อลากเส้น · ที่เหลือ = ของกลาง Warehouse3D */
+  const [tool, setTool] = useState<StageTool | "place" | "link">("select");
+  const [linkFrom, setLinkFrom] = useState<string | null>(null);
+  const placeRef = useRef<{ x: number; y: number } | null>(null);
+  const resizing = tool === "resize", setResizing = (on: boolean) => setTool(on ? "resize" : "select");
   const [machineFor, setMachineFor] = useState<string | null>(null);
   /** ที่นั่งที่กำลังเลือกคน (ขั้น + ที่นั่งที่ k) */
   const [seatFor, setSeatFor] = useState<{ step: string; seat: number } | null>(null);
@@ -131,12 +138,18 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   const patch = (id: string, p: Partial<FlowStep>) => { if (buf) setSteps(steps.map((s) => (s.id === id ? { ...s, ...p } : s))); };
   const undo = () => { const p = past[past.length - 1]; if (!p || !buf) return; setPast(past.slice(0, -1)); setFuture([buf, ...future]); setBuf(p); };
   const redo = () => { const n = future[0]; if (!n || !buf) return; setFuture(future.slice(1)); setPast([...past, buf]); setBuf(n); };
-  const keys = useRef({ undo, redo }); keys.current = { undo, redo };
+  const keys = useRef<{ undo: () => void; redo: () => void; dup?: () => void; del?: () => void; esc?: () => void }>({ undo, redo }); keys.current = { undo, redo };
   useEffect(() => {
     if (!canEdit) return;
     const h = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement | null)?.closest?.("input,textarea,select,[contenteditable=true],[role=dialog]")) return;
-      const k = shortcutKey(e);
+      if ((e.target as HTMLElement | null)?.closest?.("input,textarea,select,[contenteditable=true],[role=dialog]")) return;
+      const k = shortcutKey(e), pop = !!document.querySelector("[role='dialog'][aria-modal='true']");
+      if (!(e.ctrlKey || e.metaKey)) {
+        if (pop || e.altKey) return;
+        if (k === "delete" && keys.current.del) { e.preventDefault(); keys.current.del(); } else if (k === "escape") keys.current.esc?.();
+        return;
+      }
+      if (k === "d" && !pop && keys.current.dup) { e.preventDefault(); keys.current.dup(); return; }
       if (k === "z" && !e.shiftKey) { e.preventDefault(); keys.current.undo(); } else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); keys.current.redo(); }
     };
     window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
@@ -155,12 +168,16 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   const oldRoute = useMemo(() => (baseSteps ? flowRoute(tree, baseSteps) : null), [tree, baseSteps]);
   const oldCap = useMemo(() => (baseSteps ? flowCapacity(baseSteps) : null), [baseSteps]);
   const clash = useMemo(() => seatClashes(tree, steps), [tree, steps]);
-  const model = useMemo(() => flowStageModel({ tree, clash, siteId, view, steps, capacity: cap, loads, route, oldRoute: compare ? oldRoute : null, oldSteps: compare ? baseSteps : null, people, look, names, selected: selId, run, editable: canEdit, stockZones, zoneColors, flags: view3d.modelFlags }),
+  const baseModel = useMemo(() => flowStageModel({ tree, clash, siteId, view, steps, capacity: cap, loads, route, oldRoute: compare ? oldRoute : null, oldSteps: compare ? baseSteps : null, people, look, names, selected: selId, run, editable: canEdit, stockZones, zoneColors, flags: view3d.modelFlags }),
     [tree, clash, siteId, view, steps, cap, loads, route, compare, oldRoute, baseSteps, people, look, names, selId, run, canEdit, stockZones, zoneColors, view3d.modelFlags.fullWalls, view3d.modelFlags.solidWalls, view3d.modelFlags.tinyWalls, view3d.modelFlags.hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
   const siteFloors = useMemo(() => tree.buildings.filter((b) => b.site_id === siteId).sort((a, b) => a.sort - b.sort).flatMap((b) => floorsOf(tree, b.id).map((f) => ({ id: f.id, label: `${b.name} · ${t("ชั้น", "Floor")} ${f.name}` }))), [tree, siteId, t]);
   const nameOf = (s: FlowStep) => t(s.name, s.name_en || s.name);
   const byId = (id: string) => steps.find((s) => s.id === id);
   const sel = selId ? byId(selId) ?? null : null, selIdx = sel ? steps.indexOf(sel) : -1;
+
+  // วางขั้นใหม่ = เงาติดเมาส์ (ไม่ให้ลากขั้นเดิมไปด้วย) · ลากเส้น = แตะอย่างเดียว
+  const placing = tool === "place" && canEdit && view !== "all", linking = tool === "link" && canEdit;
+  const model = useMemo(() => (placing ? { ...baseModel, draggables: [], handles: null, placing: { w: STEP_W, d: STEP_D, h: 0.9 } } : linking ? { ...baseModel, draggables: [], handles: null } : baseModel), [baseModel, placing, linking]);
 
   // ── คำสั่ง ──
   const pickStep = (id: string | null) => { setSelId(id); const s = id ? byId(id) : null; if (s && view !== "all" && s.floor_id !== view && buildingOf(tree, s.floor_id)) setView(s.floor_id); };
@@ -169,14 +186,35 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   const changeFlow = (next: FlowStep[], msg: string) => { const r = flowRoute(tree, resolveSteps(tree, next)); changeUndo(next, `${msg} · ${t("เดิน", "walk")} ${route.meters.toFixed(0)} → ${r.meters.toFixed(0)} ${t("ม.", "m")}`); };
   const swap = (a: string, b: string) => { const A = byId(a), B = byId(b); if (A && B) changeFlow(swapSteps(steps, a, b), t(`สลับ “${A.name}” กับ “${B.name}” แล้ว`, `Swapped “${nameOf(A)}” and “${nameOf(B)}”`)); };
   const join = (a: string, b: string) => { const next = connect(steps, a, b); if (!next) { toast.info(t("ต่อเส้นนี้ไม่ได้ เพราะต่ออยู่แล้วหรืองานจะวนกลับ", "Can't connect: already connected, or the work would loop back.")); return; } changeFlow(next, t("ต่อเส้นแล้ว", "Connected")); };
-  const addStep = (p?: { floor: string; x: number; y: number }, into?: InsertAt) => {
+  /** exact = วางตรงจุดนี้พอดี (เช็กแล้วว่าว่าง) · ไม่ใส่ = หาที่ว่างใกล้สุดให้ */
+  const addStep = (p?: { floor: string; x: number; y: number; exact?: boolean }, into?: InsertAt) => {
     if (!buf) return;
     if (steps.length >= MAX_STEPS) { toast.warning(t(`ใส่ได้ไม่เกิน ${MAX_STEPS} ขั้น`, `Up to ${MAX_STEPS} steps`)); return; }
     const ref = into ? byId("after" in into ? into.after : "beside" in into ? into.beside : into.between.from) : null, at = ref ?? sel ?? steps[steps.length - 1], fid = p ? p.floor : view !== "all" ? view : at && buildingOf(tree, at.floor_id) ? at.floor_id : siteFloors[0]?.id; if (!fid) return;
     const s: FlowStep = { ...newStep(crypto.randomUUID(), fid, "other"), name: t("ขั้นใหม่", "New step"), name_en: "" };
-    const spot = freeSpot(tree, steps, s, p ?? (at?.floor_id === fid ? stepCenter(at) : undefined));
+    const spot = p?.exact ? stepAt(p.x, p.y) : freeSpot(tree, steps, s, p ?? (at?.floor_id === fid ? stepCenter(at) : undefined));
     if (!spot) { toast.warning(t("ชั้นนี้ไม่มีที่ว่างพอสำหรับจุดงานใหม่", "No free space for a new step on this floor")); return; }
     setSteps(insertStep(steps, withSpot(s, spot), into ?? (at ? { after: at.id } : null))); setSelId(s.id); setTab("detail");
+  };
+  /** กรอบขั้นใหม่ที่มีจุดกลางตรงนี้ (ปัดทีละ 10 ซม.) */
+  const stepAt = (cx: number, cy: number) => ({ pos_x: Math.round((cx - STEP_W / 2) * 10) / 10, pos_y: Math.round((cy - STEP_D / 2) * 10) / 10, width: STEP_W, depth: STEP_D });
+  const stepAtFits = (cx: number, cy: number) => stepFits(tree, steps, { ...newStep("new", view, "other"), ...stepAt(cx, cy) });
+  const placeStep = (x: number, y: number, more: boolean) => {
+    if (!stepAtFits(x, y)) { toast.warning(t("ตรงนี้วางไม่ได้ ชนผนัง บันได หรือจุดงานอื่น", "Can't place here: it hits a wall, stairs or another step")); return; }
+    addStep({ floor: view, x, y, exact: true }); if (!more) setTool("select");
+  };
+  const startPlace = () => {
+    if (view === "all") { const fid = sel?.floor_id ?? steps[steps.length - 1]?.floor_id ?? siteFloors[0]?.id; if (!fid || !buildingOf(tree, fid)) return; setView(fid); }
+    placeRef.current = null; setTool("place");
+  };
+  /** ลากเส้น: แตะขั้นแรก → ขั้นถัดไป · ต่ออยู่แล้ว = ถามว่าจะตัดไหม */
+  const linkTap = (id: string | null) => {
+    if (!id) { setLinkFrom(null); setSelId(null); return; }
+    if (!linkFrom || !byId(linkFrom)) { setLinkFrom(id); setSelId(id); return; }
+    if (id === linkFrom) { setLinkFrom(null); setSelId(null); return; }
+    const a = linkFrom; setLinkFrom(null); setSelId(id);
+    if (nextOf(steps, a).includes(id)) { toast.action(t("สองขั้นนี้ต่อกันอยู่แล้ว", "These steps are already connected"), t("ตัดเส้นนี้", "Remove line"), () => changeFlow(disconnect(steps, a, id), t("ตัดเส้นแล้ว", "Disconnected"))); return; }
+    join(a, id);
   };
   const removeStep = (s: FlowStep) => { changeUndo(dropStep(steps, s.id), t(`ลบขั้น “${s.name}” แล้ว`, `Removed “${nameOf(s)}”`)); setSelId(null); };
   /** ย้ายชั้น/เปลี่ยนขนาด: ถ้าที่เดิมวางไม่ได้ หาที่ว่างใกล้สุดให้ */
@@ -265,6 +303,32 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
     if (s && canEdit) { setSelId(s.id); ctx.open({ clientX, clientY }, stepMenu(s, hit?.seat ?? null), { title: `${steps.indexOf(s) + 1}. ${nameOf(s)}` }); return; }
     ctx.open({ clientX, clientY }, [...(canEdit && view !== "all" && at ? [{ key: "add", label: t("เพิ่มขั้นตรงนี้", "Add a step here"), icon: "i:plus", onSelect: () => addStep({ floor: view, ...at }) } as ContextMenuItem] : []), cam]);
   };
+  keys.current = { undo, redo, dup: sel ? () => duplicate(sel) : undefined, del: sel ? () => removeStep(sel) : undefined, esc: () => { if (tool !== "select") setTool("select"); else setSelId(null); setLinkFrom(null); } };
+  const pickTool = (k: typeof tool) => { setLinkFrom(null); setTool(k); };
+  const toolGroups: BoardToolGroup[] = [
+    { key: "tool", label: t("เครื่องมือ", "Tools"), tools: [
+      { key: "select", icon: "i:pointer", label: canEdit ? t("เลือก / ย้าย", "Select / move") : t("เลือก", "Select"), hotkey: "V", active: tool === "select", onClick: () => pickTool("select") },
+      { key: "hand", icon: "i:hand-stop", label: t("มือ เลื่อนภาพ", "Hand, pan view"), hotkey: "H", hint: t("Space ค้าง", "Hold Space"), active: tool === "hand", onClick: () => pickTool("hand") },
+      { key: "orbit", icon: "i:cube", label: t("หมุนมุมมอง", "Orbit view"), hotkey: "O", active: tool === "orbit", onClick: () => pickTool("orbit") },
+      ...(canEdit ? [{ key: "resize", icon: "i:dimensions", label: t("ปรับขนาดขั้น", "Resize step"), hotkey: "S", active: resizing, onClick: () => { setLinkFrom(null); const s = sel ?? steps.find((x) => x.floor_id === view && !x.item_id); if (s) startResize(s); else setTool("resize"); } }] : []),
+      { key: "measure", icon: "i:ruler-measure", label: t("วัดระยะ", "Measure"), hotkey: "M", active: tool === "measure", onClick: () => pickTool("measure") },
+    ] },
+    ...(canEdit ? [{ key: "flow", label: t("ขั้นตอน", "Steps"), tools: [
+      { key: "place", icon: "i:square-plus", label: t("วางขั้นใหม่", "New step"), hotkey: "N", hint: t("คลิกพื้น", "Click the floor"), active: tool === "place", onClick: () => { setLinkFrom(null); startPlace(); } },
+      { key: "link", icon: "i:route", label: t("ลากเส้นทาง", "Connect steps"), hotkey: "L", hint: t("แตะ 2 ขั้น", "Tap 2 steps"), active: tool === "link", disabled: steps.length < 2, onClick: () => { setSelId(null); pickTool("link"); } },
+    ] }, { key: "obj", label: t("ขั้นที่เลือก", "Selected step"), tools: [
+      { key: "rotate", icon: "i:refresh", label: t("หมุน 90°", "Rotate 90°"), hotkey: "R", disabled: !sel || !!sel.item_id, onClick: () => { if (sel) rotate(sel); } },
+      { key: "dup", icon: "i:copy", label: t("ทำสำเนา", "Duplicate"), hint: "Ctrl+D", disabled: !sel, onClick: () => { if (sel) duplicate(sel); } },
+      { key: "del", icon: "i:trash", label: t("ลบขั้นนี้", "Delete step"), hint: "Delete", disabled: !sel, onClick: () => { if (sel) removeStep(sel); } },
+    ] }, { key: "hist", label: t("ประวัติ", "History"), tools: [
+      { key: "undo", icon: "i:arrow-back-up", label: t("ย้อน", "Undo"), hint: "Ctrl+Z", disabled: !past.length, onClick: undo },
+      { key: "redo", icon: "i:arrow-forward-up", label: t("ทำซ้ำ", "Redo"), hint: "Ctrl+Y", disabled: !future.length, onClick: redo },
+    ] }, ...(onLayout ? [{ key: "go", label: t("ผัง", "Layout"), tools: [
+      { key: "layout", icon: "i:wall", label: view === "all" ? t("ไปจัดผังทุกตึก", "Edit all buildings") : t("จัดผังชั้นนี้", "Edit this floor's layout"), onClick: () => onLayout(view === "all" ? null : view) },
+    ] }] : [])] : []),
+  ];
+  const bar = "flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2 py-1.5 text-xs text-slate-700 shadow-sm", barX = <button type="button" onClick={() => pickTool("select")} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 hover:bg-slate-50"><Icon name="x" />{t("เสร็จ", "Done")}</button>;
+  const from = linkFrom ? byId(linkFrom) ?? null : null;
   const autoArrange = () => {
     setBusy(true);
     setTimeout(() => {   // ให้ปุ่มขึ้น "กำลังจัด" ก่อนเริ่มคิด
@@ -413,10 +477,20 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
                 {canEdit && <button type="button" className={btn} disabled={busy || steps.length < 2} onClick={autoArrange}><Icon name="wand" />{busy ? t("กำลังจัด…", "Working…") : t("ช่วยจัดผังให้", "Arrange for me")}</button>}
                 <button type="button" className={btn} aria-pressed={run} onClick={() => setRun(!run)}><Icon value={run ? "i:player-pause" : "i:player-play"} />{run ? t("หยุด", "Pause") : t("เล่น", "Play")}</button>
               </div>
-              <Warehouse3D model={model} onPick={(p) => { const h = parsePick(p); pickStep(h?.step ?? null); if (h?.seat != null && canEdit && !resizing) setSeatFor({ step: h.step, seat: h.seat }); }}
+              <Warehouse3D model={model} onPick={(p) => { const h = parsePick(p); if (linking) { linkTap(h?.step ?? null); return; } pickStep(h?.step ?? null); if (h?.seat != null && canEdit && !resizing) setSeatFor({ step: h.step, seat: h.seat }); }}
                 canPlace={(id, x, y) => { const s = byId(parsePick(id)?.step ?? ""); return !!s && stepFits(tree, steps, { ...s, pos_x: x, pos_y: y }); }}
                 onDragEnd={(id, x, y) => { const s = parsePick(id)?.step; if (!s) return; patch(s, { pos_x: Math.round(x * 100) / 100, pos_y: Math.round(y * 100) / 100 }); setSelId(s); }}
-                tool={resizing && canEdit ? "resize" : "select"} onContext={(p, x, y, at, cam) => openMenu(p, x, y, at, cam.reset)}
+                tool={tool === "place" || tool === "link" || (resizing && !canEdit) ? "select" : tool}
+                placeAt={(cx, cy) => { const r = stepAt(cx, cy); return { rect: { x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth }, ok: stepAtFits(cx, cy), h: 0.9 }; }}
+                onPlace={(x, y, m) => placeStep(x, y, m.shift)} onPlaceMove={(x, y) => { placeRef.current = { x, y }; }} onPlaceCancel={() => setTool("select")}
+                toolbox={<BoardToolbox prefKey="warehouse_flow_toolbox" dir="row" center groups={phone ? [...toolGroups.filter((g) => g.key === "flow"), ...toolGroups.filter((g) => g.key !== "flow")] : toolGroups} />}
+                bottomBar={placing ? (
+                  <div className={bar}><span className="hidden md:inline">{t("คลิกพื้นตรงที่จะวาง · Shift+คลิก = วางต่อ", "Click the floor to place · Shift+click to keep placing")}</span><span className="md:hidden">{t("แตะพื้นตรงที่จะวาง", "Tap the floor")}</span>
+                    <button type="button" onClick={() => { const a = placeRef.current; if (a) placeStep(a.x, a.y, false); else toast.info(t("แตะพื้นก่อน", "Tap the floor first")); }} className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-white hover:bg-blue-700 md:hidden"><Icon name="check" />{t("วางตรงนี้", "Place here")}</button>{barX}</div>
+                ) : linking ? (
+                  <div className={bar}><span>{from ? t(`จาก “${from.name}” → แตะขั้นถัดไป`, `From “${nameOf(from)}” → tap the next step`) : t("แตะขั้นแรกที่จะเริ่มเส้น", "Tap the step the line starts from")}</span>{barX}</div>
+                ) : undefined}
+                onContext={(p, x, y, at, cam) => openMenu(p, x, y, at, cam.reset)}
                 canResize={(id, r) => { const s = byId(parsePick(id)?.step ?? ""); return !!s && stepFits(tree, steps, { ...s, pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d }); }}
                 onResize={(id, r) => { const s = byId(parsePick(id)?.step ?? ""); if (s) patch(s.id, { pos_x: r.x, pos_y: r.y, width: Math.min(20, r.w), depth: Math.min(20, r.d), rot: rotOf(s), machine: machineOf(s).key }); }}
                 onRotate={(id) => { const s = byId(parsePick(id)?.step ?? ""); if (s) rotate(s); }}

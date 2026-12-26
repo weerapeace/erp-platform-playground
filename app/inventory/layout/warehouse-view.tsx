@@ -76,6 +76,8 @@ import dynamic from "next/dynamic";
 import type { WherePlace } from "@/lib/warehouse-where";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
 import { ConfirmDialog } from "@/components/modal";
+import { BuildingBar, CopyBuildingDialog } from "./building-tools";
+import { buildingCopySpot, copyBuilding, type BuildingCopyMode } from "@/lib/warehouse-building-copy";
 import { CountCard, useCountOverlay } from "./count-panel";
 import { RackCountBar, RackCountModal, useRackCount } from "./rack-count-pop";
 import { FloorCountButton, FloorCountModal, useFloorCount } from "./floor-count-pop";
@@ -143,13 +145,16 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   // ออกจากโหมด Workflow ทั้งที่ยังไม่บันทึก = ถามก่อน
   const flowGuard = useRef<(() => Promise<boolean>) | null>(null);
   const goMode = async (m: "view" | "edit" | "flow") => {
-    if (m === mode || (mode === "flow" && flowGuard.current && !(await flowGuard.current()))) return;
+    if (m === mode || (mode === "flow" && flowGuard.current && !(await flowGuard.current()))) return false;
     setMode(m); clearSel(); if (m !== "edit") setPickMany(false);
     const q = new URLSearchParams(window.location.search); if (m === "flow") q.set("mode", "flow"); else q.delete("mode");
     window.history.replaceState(null, "", `${window.location.pathname}?${q.toString()}`);
+    return true;
   };
   useEffect(() => { if (new URLSearchParams(window.location.search).get("mode") === "flow") setMode("flow"); }, []);
   const [sel, setSel] = useState<Sel>(null);
+  /** ตึกที่กำลังจะก๊อป (หน้าต่างถามเปิดอยู่) */
+  const [copyAsk, setCopyAsk] = useState<string | null>(null);
   // ลิงก์ ?loc= ที่หาช่องบนผังไม่เจอ (ช่องถูกลบ/ย้าย) → แจ้งในแผงนับสต๊อก
   const [locMissing, setLocMissing] = useState<string | null>(null);
   /** เลือกหลายตัว (ชั้นวาง/โซนพื้นในชั้นเดียวกัน) — ว่าง = เลือกตัวเดียวตาม sel */
@@ -1582,6 +1587,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       commit((t) => ({ ...t, buildings: [...t.buildings, b], floors: [...t.floors, f] }), [{ kind: "site", id: site.id }, { kind: "building", id: b.id }], `เพิ่ม${b.name}`);
       setSel({ kind: "building", id: b.id });
     },
+    copyBuilding: (id) => setCopyAsk(id),
     updateBuilding: (id, patch) => {
       if (!site || !tree) return;
       const b = tree.buildings.find((v) => v.id === id); if (!b) return;
@@ -2577,9 +2583,22 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const onStageContext = (p: string | null, cx: number, cy: number, fl: { x: number; y: number } | null, cam: { reset: () => void }) => {
     if (heldRef.current) return;   // ถือของอยู่: คลิกขวา = ยกเลิกถือ (ตัววาดจัดการเอง)
     const at = { clientX: cx, clientY: cy };
-    const camItem: ContextMenuItem = { key: "cam", label: tr("จัดมุมกล้องใหม่", "Reset camera"), icon: "i:focus-centered", onSelect: cam.reset };
-    if (preview || nav.level !== "floor" || !floor || !tree) { ctxMenu.open(at, [camItem]); return; }
+    const camItem: ContextMenuItem = { key: "cam", label: tr("จัดมุมกล้องใหม่", "Reset camera"), icon: "i:maximize", onSelect: cam.reset };
     const k = parsePick(p);
+    if (nav.level === "site" && !preview && tree) {
+      const bId = k?.kind === "building" ? k.id : k?.kind === "bfloor" ? tree.floors.find((f) => f.id === k.id)?.building_id : undefined, b = tree.buildings.find((v) => v.id === bId);
+      if (b) {
+        const edit: ContextMenuItem[] = editable ? [
+          { key: "copy", label: tr("ก๊อปตึกนี้", "Copy building"), icon: "i:copy", shortcut: "Ctrl+D", onSelect: () => api.copyBuilding(b.id) },
+          { key: "edit", label: tr("แก้ชื่อ ขนาด ดีไซน์", "Edit name, size, design"), icon: "i:adjustments", onSelect: () => setSel({ kind: "building", id: b.id }) }] : [];
+        if (editable) setSel({ kind: "building", id: b.id });
+        ctxMenu.open(at, [...edit, { key: "in", label: editable ? tr("แก้ชั้นในตึก", "Edit floors") : tr("ดูทั้งตึก", "View building"), icon: "i:stack-2", onSelect: () => goBuilding(b.id) },
+          ...(editable ? [{ key: "del", label: tr("ลบตึก (ถังขยะ)", "Delete (trash)"), icon: "i:trash", danger: true, onSelect: () => api.deleteBuilding(b.id) } as ContextMenuItem] : []), camItem], { title: b.name });
+        return;
+      }
+      ctxMenu.open(at, [...(editable ? [{ key: "add", label: tr("เพิ่มตึก", "Add building"), icon: "i:plus", onSelect: api.addBuilding } as ContextMenuItem] : []), camItem]); return;
+    }
+    if (preview || nav.level !== "floor" || !floor || !tree) { ctxMenu.open(at, [camItem]); return; }
     if (k && (k.kind === "item" || k.kind === "rack" || k.kind === "part")) {
       const id = k.id, kind = k.kind;
       const it = kind === "item" ? floorItemsAll.find((v) => v.id === id) : undefined;
@@ -2634,6 +2653,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (mod && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); redo(); return; }
     if (mod && k === "z") { e.preventDefault(); undo(); return; }
     if (!mod && !e.altKey && k === "l" && nav.level === "floor") { e.preventDefault(); toggleLabels(); return; }
+    if (editable && nav.level === "site" && sel?.kind === "building") {
+      if (mod && k === "d") { e.preventDefault(); api.copyBuilding(sel.id); }
+      else if (!mod && !e.altKey && (k === "delete" || k === "backspace")) { e.preventDefault(); api.deleteBuilding(sel.id); }
+      else if (k === "escape") clearSel();
+      return;
+    }
     if (!editable || nav.level !== "floor") return;
     if (mod && k === "d") { e.preventDefault(); if (sel?.kind === "part") api.duplicatePart(sel.id); else if (sel?.kind === "item") api.duplicateItem(sel.id); else if (selectedIds.length) api.duplicate(); return; }
     if (mod || e.altKey) return;
@@ -2912,11 +2937,25 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       { key: "rotate", icon: "i:refresh", label: held ? "หมุนของที่ถือ 90°" : "หมุน 90°", hotkey: "R", disabled: !rotTarget && !held, onClick: () => { if (heldRef.current) rotateHeld(); else if (rotTarget) onRotate(rotTarget); } },
       { key: "dup", icon: "i:copy", label: "ทำสำเนา", hint: "Ctrl+D", disabled: !dupOk, onClick: () => { if (sel?.kind === "part") api.duplicatePart(sel.id); else if (sel?.kind === "item") api.duplicateItem(sel.id); else api.duplicate(); } },
     ] }] : []),
+    ...(editable && nav.level === "site" ? [{ key: "bld", label: tr("ตึก", "Buildings"), tools: [
+      { key: "addb", icon: "i:building", label: tr("เพิ่มตึก", "Add building"), onClick: api.addBuilding },
+      { key: "copyb", icon: "i:copy", label: tr("ก๊อปตึกที่เลือก", "Copy selected building"), hint: "Ctrl+D", disabled: sel?.kind !== "building", onClick: () => { if (sel?.kind === "building") api.copyBuilding(sel.id); } },
+    ] }] : []),
     ...(editable ? [{ key: "hist", label: "ประวัติ", tools: [
       { key: "undo", icon: "i:arrow-back-up", label: "ย้อน", hint: "Ctrl+Z", disabled: !undoCount, onClick: undo },
       { key: "redo", icon: "i:arrow-forward-up", label: "ทำซ้ำ", hint: "Ctrl+Y", disabled: !redoCount, onClick: redo },
     ] }] : []),
   ];
+  const selB = editable && nav.level === "site" && sel?.kind === "building" ? tree?.buildings.find((b) => b.id === sel.id) : undefined;
+  const copySrc = copyAsk ? tree?.buildings.find((b) => b.id === copyAsk) : undefined, copySpot = copySrc && site && tree ? buildingCopySpot(tree, site, copySrc) : null;
+  const doCopyBuilding = (how: BuildingCopyMode) => {
+    if (!copySrc || !copySpot || !site || !tree) return;
+    const c = copyBuilding(tree, copySrc.id, copySpot, how, newId), grow = copySpot.grow; setCopyAsk(null); if (!c) return;
+    commit((t) => ({ ...t, sites: grow ? t.sites.map((s) => (s.id === site.id ? { ...s, ...grow } : s)) : t.sites, buildings: [...t.buildings, c.building], floors: [...t.floors, ...c.floors], racks: [...t.racks, ...c.racks], zones: [...t.zones, ...c.zones], parts: [...t.parts, ...c.parts], items: [...t.items, ...c.items] }),
+      [...(grow ? [{ kind: "sites" } as Target] : []), { kind: "site", id: site.id }, { kind: "building", id: c.building.id }, ...c.floors.map((f): Target => ({ kind: "floor", id: f.id }))], `ก๊อป${copySrc.name}`);
+    setSel({ kind: "building", id: c.building.id });
+    toast.undo(tr(`ก๊อป ${copySrc.name} เป็น ${c.building.name} แล้ว ลากไปวางที่ต้องการได้`, `Copied ${copySrc.name} as ${c.building.name}. Drag it into place.`), undo);
+  };
   const toolHint: Partial<Record<StageTool, string>> = {
     hand: "มือ: ลากเพื่อเลื่อนภาพ", orbit: "หมุนมุมมอง: ลากเพื่อหมุน (ลูกกลิ้งกดลาก = เลื่อน)", box: "ตีกรอบ: ลากเป็นกรอบรอบชิ้นที่จะเลือก · Shift = เพิ่ม · Ctrl = เอาออก", resize: "ปรับขนาด: แตะชิ้นแล้วลากสี่เหลี่ยมที่ขอบ · วงกลม = หมุน",
     erase: "ยางลบ: แตะผนัง = ลบทั้งเส้น · ลากตามแนวผนัง = ลบเป็นช่วง · ผนังรอบตึก = เจาะช่องโล่ง · แตะโซนสี = ลบโซน", paint: "ปูพื้นสี: แตะในห้อง = เติมทั้งห้อง · ลาก = สี่เหลี่ยม",
@@ -3169,7 +3208,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const dockDefs = whDockDefs(tr, editable ? "edit" : "view");
   const dockPresets = whDockPresets(tr).filter((p) => editable || p.key !== "layout");
   const crumbBtn = "rounded-md px-1.5 py-0.5 text-blue-700 hover:bg-blue-50";
-  const seg = (on: boolean) => `inline-flex h-8 items-center gap-1.5 px-3 text-sm ${on ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`;
+  const seg = (on: boolean) => `inline-flex h-8 items-center gap-1.5 whitespace-nowrap px-2.5 text-sm sm:px-3 ${on ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`;
 
   return (
     <>
@@ -3183,8 +3222,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
               {mode === "edit" && (
                 <>
                   <span className="text-xs text-slate-500">{saveState === "saving" ? "กำลังบันทึก…" : saveState === "saved" ? "บันทึกแล้ว" : saveState === "error" ? "บันทึกไม่ได้" : ""}</span>
-                  <button type="button" onClick={undo} disabled={!undoCount} title="ย้อนกลับ (Ctrl+Z)"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="arrow-back-up" />ย้อน</button>
+                  <button type="button" onClick={undo} disabled={!undoCount} title={tr("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={tr("ย้อนกลับ", "Undo")}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="arrow-back-up" /><span className="hidden sm:inline">{tr("ย้อน", "Undo")}</span></button>
                   <button type="button" onClick={redo} disabled={!redoCount} title="ทำซ้ำ (Ctrl+Y)" aria-label="ทำซ้ำ"
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="arrow-forward-up" /></button>
                 </>
@@ -3204,7 +3243,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
             <EmptyState title="ยังไม่มีผังคลัง" hint={data.canEdit ? "เริ่มจากสาขาหลัก 1 ตึก 1 ชั้น แล้วค่อยเพิ่มตึก/ชั้น/ชั้นวางในโหมดจัดผัง" : "ให้ผู้ที่มีสิทธิ์ปรับสต็อกเป็นคนสร้างผังก่อน"}
               action={data.canEdit ? { label: starting ? "กำลังสร้าง…" : "เริ่มสร้างผังคลัง", onClick: () => void startFirst(), disabled: starting } : undefined} />
           ) : data && mode === "flow" && site ? (
-            <FlowView tree={data} siteId={site.id} floorId={nav.floorId} onSite={(id) => setNav({ level: "site", siteId: id, buildingId: null, floorId: null })} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} guard={flowGuard} />
+            <FlowView tree={data} siteId={site.id} floorId={nav.floorId} onSite={(id) => setNav({ level: "site", siteId: id, buildingId: null, floorId: null })} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} guard={flowGuard}
+              onLayout={async (fid) => { if (!(await goMode("edit"))) return; if (fid) goFloor(fid); else go("site"); }} />
           ) : data && tree && site && model ? (
             <>
               {/* ที่อยู่: สาขา › ตึก › ชั้น + กรองโซน */}
@@ -3323,6 +3363,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       onPark={parkPiece} onUnpark={(id) => api.hold({ kind: "unpark", id })} onSelect={(id) => { const p = parkable(id); if (p) setSel({ kind: p._k, id }); }} />;
                   })() : undefined}
                   toolbox={<BoardToolbox prefKey="warehouse3d_toolbox_v3" dir="row" center groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก (Shift = 1 ม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
+                  anchorBar={selB && !copySrc ? { at: { x: selB.pos_x + selB.width / 2, y: selB.pos_y + selB.depth / 2, z: (model.handles?.id === selB.id ? model.handles.h ?? 3 : 3) + 2.5 }, node: <BuildingBar b={selB} onCopy={() => api.copyBuilding(selB.id)} onEdit={() => api.enterBuilding(selB.id)} onDelete={() => api.deleteBuilding(selB.id)} /> } : null}
                   cornerLeft={railUi && dockLayout.side === "right"}
                   corner={<div className="flex gap-1">
                     {nav.level === "site" && (
@@ -3398,6 +3439,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                 </div>
               </div>
               </FullscreenStage>
+              {copySrc && site && <CopyBuildingDialog b={copySrc} site={site} spot={copySpot} onClose={() => setCopyAsk(null)} onCopy={doCopyBuilding} />}
               {confirmAsk && (
                 <ConfirmDialog open title={confirmAsk.title} message={confirmAsk.message} confirmText={confirmAsk.confirmText} cancelText="ยกเลิก"
                   onClose={() => { confirmAsk.resolve(false); setConfirmAsk(null); }} onConfirm={() => { confirmAsk.resolve(true); setConfirmAsk(null); }} />
