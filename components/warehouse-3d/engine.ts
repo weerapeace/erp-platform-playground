@@ -104,7 +104,9 @@ export type StageModel = {
 export type StagePath = { pts: { x: number; y: number; z: number }[]; color: string; width?: number; run?: boolean; dim?: boolean };
 /** คน 1 คน: x,y,z = จุดที่ยืน · h = ความสูงของภาพ (ม.) · face = ทิศที่หันหน้า (พิกัดผัง)
  *  art flat = ภาพเดียว (จิบิ 2D · key ใช้จำภาพ) · turn = ภาพถ่ายรอบตัวจากโมเดล 3D (คอลัมน์ = มุมรอบตัว · แถว = มุมก้ม pitches เรเดียน · foot = ตำแหน่งเท้าในภาพ 0-1 จากบน) */
-export type StageActorArt = { kind: "flat"; key: string; load: () => Promise<HTMLCanvasElement> } | { kind: "turn"; url: string; yaws: number; pitches: number[]; foot: number[] };
+export type StageActorArt = { kind: "flat"; key: string; load: () => Promise<HTMLCanvasElement> } | { kind: "turn"; url: string; yaws: number; pitches: number[]; foot: number[] }
+  /** โมเดล .glb มีกระดูก + ท่าขยับวน (scripts/flow-people) · unit = เมตรต่อ 1 หน่วยของไฟล์ */
+  | { kind: "rig"; url: string; unit: number };
 export type StageActor = { x: number; y: number; z: number; h: number; face: { x: number; y: number }; art: StageActorArt; pick?: string; dragId?: string };
 export type StageQuality = "low" | "mid" | "high";
 /** โมเดล .glb (คลังโมเดลของแอปจัดร้าน · 2026-12-10) — ยืดให้พอดีกรอบ x,y,z,w,d,h แล้วหมุนตาม rot · โหลดเฉพาะตอนมีชิ้นนี้ในภาพ (ไฟล์ละครั้ง) */
@@ -315,7 +317,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       holder.position.copy(W(m.x + m.w / 2, m.y + m.d / 2, m.z));
       groupFor(m.dragId).add(holder);
       // ลมพัด: แก้วัสดุของโมเดลนี้ (ใช้ร่วมกับทุกตัวที่โคลนจากไฟล์เดียวกัน) + เริ่มตัวจับเวลาของฉากนี้
-      if (m.wind && applyWind(inner) && !stopWind) stopWind = windTicker(render, { el: host });
+      if (m.wind && applyWind(inner) && !stopWind) stopWind = windTicker(live, { el: host });
       render();
     });
   }
@@ -338,7 +340,47 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     }
     return e;
   }
+  // ── คนโมเดลจริงขยับได้ (.glb มีกระดูก) — ไฟล์จำไว้ใช้ร่วมกัน · โครงกระดูกแยกต่อคน จังหวะไม่ตรงกัน
+  const rigCache = new Map<string, Promise<Three | null>>();
+  const rigs: { mixer: Three; dur: number; phase: number; skins: Three[] }[] = [];
+  function live() {
+    const t = performance.now() / 1000;
+    for (const p of rigs) p.mixer.setTime((t + p.phase) % p.dur);
+    render();
+  }
+  function addRig(a: StageActor, art: { url: string; unit: number }, seq: number) {
+    let p = rigCache.get(art.url);
+    if (!p) {
+      p = loadGltfLoader().then((T) => new Promise<Three | null>((ok) => new T.GLTFLoader().load(art.url, ok, undefined, () => ok(null)))).catch(() => null);
+      void p.then((g) => { if (!g) rigCache.delete(art.url); });
+      rigCache.set(art.url, p);
+    }
+    void p.then((gltf) => {
+      if (!gltf || seq !== modelSeq) return;
+      const body = gltf.scene.clone(true), from: Three[] = [], to: Three[] = [], skins: Three[] = [];
+      gltf.scene.traverse((n: Three) => from.push(n)); body.traverse((n: Three) => to.push(n));
+      to.forEach((n, i) => {
+        n.userData = { ...n.userData, sharedModel: true };
+        if (!n.isSkinnedMesh) return;
+        const s = from[i].skeleton;
+        n.bind(new THREE.Skeleton(s.bones.map((b: Three) => to[from.indexOf(b)]), s.boneInverses), from[i].bindMatrix);
+        n.frustumCulled = false; n.castShadow = true; skins.push(n);
+      });
+      const holder = new THREE.Group(); holder.add(body);
+      holder.scale.setScalar(art.unit * a.h); holder.rotation.y = Math.atan2(a.face.x, a.face.y); holder.position.copy(W(a.x, a.y, a.z + 0.02));
+      groupFor(a.dragId).add(holder);
+      const clip = gltf.animations?.[0];
+      if (clip) {
+        const mixer = new THREE.AnimationMixer(body); mixer.clipAction(clip).play();
+        const phase = ((a.x * 7.3 + a.y * 3.1) % clip.duration + clip.duration) % clip.duration; mixer.setTime(phase);
+        rigs.push({ mixer, dur: clip.duration, phase, skins });
+        if (!stopWind) stopWind = windTicker(live, { el: host });
+      }
+      render();
+    });
+  }
   function addActor(a: StageActor, seq: number) {
+    if (a.art.kind === "rig") { addRig(a, a.art, seq); return; }
     const g = groupFor(a.dragId), sh = new THREE.Mesh(shade.geo, shade.mat);
     sh.userData.sharedModel = true; sh.rotation.x = -Math.PI / 2; sh.position.copy(W(a.x, a.y, a.z + 0.035)); g.add(sh);
     const put = (t: ActorTex) => {
@@ -372,7 +414,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     }
   }
   function clearGroup(g: Three) { for (const c of [...g.children]) { g.remove(c); disposeObj(c); } }
-  function clear() { stopRun(); stopWind?.(); stopWind = null; clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; actors.length = 0; clearOverlay(); clearMeasure(); }
+  function clear() { stopRun(); stopWind?.(); stopWind = null; for (const p of rigs) { p.mixer.stopAllAction(); for (const s of p.skins) s.skeleton.dispose(); } rigs.length = 0; clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; actors.length = 0; clearOverlay(); clearMeasure(); }
   function updateFades() {
     if (!fades.length) return;
     const c = persp.position;

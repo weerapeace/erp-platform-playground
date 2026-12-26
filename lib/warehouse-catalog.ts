@@ -196,7 +196,8 @@ export const WH_CATALOG: WhCatItem[] = [
   I("ut-meter", "utility", "มิเตอร์", "Meter", 0.2, 0.12, 0.3, "#E5E7EB", "wallbox", "wall", { elev: 1.6, kw: "meter" }),
   I("ut-pump", "utility", "ปั๊มน้ำ", "Water pump", 0.5, 0.35, 0.45, "#2563EB", "box", "floor", { kw: "pump" }),
   // 13 ตกแต่ง
-  I("pp-jean", "decor", "คน 3D · เสื้อขาวกางเกงยีน", "3D person · white tee & jeans", 0.5, 0.5, 1.6, "#8FB1D6", "person", "floor", { kw: "คน พนักงาน ตัวละคร person worker character" }),
+  I("pp-jean", "decor", "คน 3D · ยืนทำงาน", "3D person · working at a table", 0.5, 0.5, 1.6, "#8FB1D6", "person", "floor", { kw: "คน พนักงาน ตัวละคร person worker character" }),
+  I("pp-jean-sew", "decor", "คน 3D · นั่งเย็บ", "3D person · sewing", 0.5, 0.6, 1.25, "#8FB1D6", "person", "floor", { kw: "คน พนักงาน ตัวละคร นั่ง จักร person worker character sit sew" }),
   I("dc-plant", "decor", "ต้นไม้", "Indoor plant", 0.5, 0.5, 1.4, "#16A34A", "plant", "floor", { kw: "plant ต้นไม้" }),
   I("dc-bigpot", "decor", "กระถางใหญ่", "Large planter", 0.6, 0.6, 0.6, "#A8A29E", "bigpot", "floor", { kw: "planter" }),
   I("dc-rug", "decor", "พรม", "Rug", 2, 1.4, 0.01, "#B45309", "rug", "floor", { kw: "rug carpet" }),
@@ -215,5 +216,10 @@ export const STORE_SHAPES: readonly WhShape[] = ["openshelf", "palletrack", "rol
 export const catStorable = (ref: unknown): boolean => typeof ref === "string" && !!WH_CAT_BY_KEY[ref] && STORE_SHAPES.includes(WH_CAT_BY_KEY[ref].shape);
 /** ของชิ้นนี้ติ๊กเก้าอี้ได้ไหม (เครื่องจักรในคลัง) */
 export const catSeatable = (ref: unknown): boolean => typeof ref === "string" && WH_CAT_BY_KEY[ref]?.seat !== undefined;
-/** ชิ้น "คน" (key pp-<ตัวละคร>) → ตัวละคร 3D ที่ใช้ · ไม่ใช่คน = null */
-export const personLook = (ref: string | null | undefined): FlowLook | null => (ref && WH_CAT_BY_KEY[ref]?.shape === "person" ? (ref.slice(3) as FlowLook) : null);
+/** ท่าของคน: work = ยืนทำงานที่โต๊ะ · sew = นั่งเย็บ */
+export type PersonClip = "work" | "sew";
+/** ชิ้น "คน" (key pp-<ตัวละคร>[-sew]) → ตัวละคร + ท่า + ความสูงเริ่ม · ไม่ใช่คน = null */
+export const personLook = (ref: string | null | undefined): { look: FlowLook; clip: PersonClip; h: number } | null => {
+  const c = ref ? WH_CAT_BY_KEY[ref] : undefined; if (c?.shape !== "person") return null;
+  const [, look, clip] = c.key.split("-"); return { look: look as FlowLook, clip: clip === "sew" ? "sew" : "work", h: c.h };
+};

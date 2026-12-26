@@ -20,7 +20,7 @@ export const WH_PRICE: Record<string, number> = {
   "av-tv-wall": 15000, "av-tv-stand": 18000, "av-projector": 22000, "av-screen": 4500, "av-speaker": 3500, "av-prodboard": 25000, "av-cork": 1200,
   "cam-dome": 2500, "cam-bullet": 2800, "cam-360": 4500, "cam-nvr": 6500, "cam-monitor": 4500,
   "sec-hose": 9500, "sec-smoke": 600, "sec-siren": 1500, "sec-assembly": 800, "sec-gate": 15000, "sec-scan": 8500,
-  "wh-ladder": 3500, "wh-trolley": 2500, "wh-cone": 150, "wh-handlift": 9500, "wh-cage": 6500, "wh-forklift": 450000, "wh-crate": 350, "wh-wrapper": 4500, "wh-receive": 3500, "wh-dryrack": 2500, "wh-carton": 35, "wh-rollpile": 1500, "dt-pile": 50, "pp-jean": 0,
+  "wh-ladder": 3500, "wh-trolley": 2500, "wh-cone": 150, "wh-handlift": 9500, "wh-cage": 6500, "wh-forklift": 450000, "wh-crate": 350, "wh-wrapper": 4500, "wh-receive": 3500, "wh-dryrack": 2500, "wh-carton": 35, "wh-rollpile": 1500, "dt-pile": 50, "pp-jean": 0, "pp-jean-sew": 0,
   "dt-phone": 1200, "dt-lamp": 650, "dt-docbox": 250, "dt-tray": 300, "dt-pot": 150, "dt-clock": 350, "dt-basket": 200, "dt-calc": 400,
   "br-micro": 3500, "br-coffee": 8500, "br-fridge": 12000, "br-water": 6500, "br-timeclock": 4500, "br-sink": 6500, "br-dining": 5500,
   "ut-toilet": 4500, "ut-basin": 3500, "ut-mirror": 800, "ut-ac-wall": 18000, "ut-ac-ceil": 38000, "ut-fan-stand": 1200, "ut-fan-ceil": 3500, "ut-fan-ind": 4500, "ut-aircooler": 4500, "ut-panel": 6500, "ut-meter": 2500, "ut-pump": 5500,

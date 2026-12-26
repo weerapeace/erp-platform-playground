@@ -3,6 +3,7 @@ const http=require("http"),fs=require("fs"),path=require("path");
 http.createServer((q,s)=>{const u=new URL(q.url,"http://x");
  if(q.method==="POST"){const n=path.basename(u.searchParams.get("n")||"x.bin"),b=[];q.on("data",d=>b.push(d));q.on("end",()=>{fs.writeFileSync(path.join(OUT,n),Buffer.concat(b));s.end("ok")});return}
  if(u.pathname==="/cap.js"){s.setHeader("content-type","text/javascript");return s.end(fs.readFileSync(path.join(__dirname,"cap.js")))}
+ if(u.pathname==="/rig.js"){s.setHeader("content-type","text/javascript");return s.end(fs.readFileSync(path.join(__dirname,"rig.js")))}
  const f=path.join(ROOT,path.basename(u.pathname)||"index.html");if(!fs.existsSync(f)||fs.statSync(f).isDirectory()){s.statusCode=404;return s.end()}
- let d=fs.readFileSync(f);if(f.endsWith("index.html"))d=d.toString("utf8").replace("canvas:cv,antialias:true}","canvas:cv,antialias:true,alpha:true,preserveDrawingBuffer:true}").replace("window.__pre=p=>","window.__x={DEF,PRE,scene,R,girl,seat};window.__pre=p=>").replace("</body>","<script src=cap.js></script></body>");
+ let d=fs.readFileSync(f);if(f.endsWith("index.html"))d=d.toString("utf8").replace("canvas:cv,antialias:true}","canvas:cv,antialias:true,alpha:true,preserveDrawingBuffer:true}").replace("window.__pre=p=>","window.__x={DEF,PRE,scene,R,girl,seat,poses,HS,base,BO,S,pose:t=>{mixT=1;pose(t)}};window.__pre=p=>").replace("</body>","<script src=cap.js></script><script src=rig.js></script></body>");
  s.setHeader("content-type",f.endsWith(".html")?"text/html; charset=utf-8":"text/javascript; charset=utf-8");s.end(d)}).listen(4656,"127.0.0.1",()=>console.log("up"));

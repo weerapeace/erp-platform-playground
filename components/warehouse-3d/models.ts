@@ -9,7 +9,7 @@
  */
 import type { WhBoxType } from "@/lib/warehouse-box-types";
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh, StageRoll, StageActor } from "./engine";
-import { PERSON_H, TURN_H, turnArt } from "./people";
+import { rigArt } from "./people";
 import { stationDir } from "@/lib/warehouse-flow-station";
 import { drawFillSlot } from "./models-fill";
 import { fillAt } from "@/lib/warehouse-fill";
@@ -1005,9 +1005,9 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     case "obj": case "obj_table": case "obj_desk": case "obj_wall": case "obj_ceil": {
       // คลังเฟอร์นิเจอร์ของคลัง: วาดตามรูปทรง · สีที่ตั้งเอง > สีในคลัง · จำนวนชั้น/ลิ้นชัก = levels
       const cat = it.ref ? WH_CAT_BY_KEY[it.ref] : undefined;
-      const look = personLook(it.ref);
-      if (look) {   // คน = ภาพตัวละคร 3D หันตามมุมกล้อง · มุมที่ไม่มีคนให้วาด (ภาพรวมตึก) = ไม่วาด
-        if (actors) { actors.push({ x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0, h: (H * TURN_H) / PERSON_H, face: stationDir(it.rot, 1), art: turnArt(look), pick, dragId }); add(0, 0, 0, W0, D0, H, c, { opacity: 0 }); }
+      const who = personLook(it.ref);
+      if (who) {   // คน = โมเดลจริงขยับได้ · มุมที่ไม่มีคนให้วาด (ภาพรวมตึก) = ไม่วาด
+        if (actors) { actors.push({ x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0, h: H, face: stationDir(it.rot, 1), art: rigArt(who), pick, dragId }); add(0, 0, 0, W0, D0, H, c, { opacity: 0 }); }
         break;
       }
       drawCatShape(cat?.shape ?? "box", W0, D0, H, it.color ?? cat?.color ?? c, Math.max(1, it.levels || cat?.lv?.[2] || 1), add);
