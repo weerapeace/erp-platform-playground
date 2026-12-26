@@ -817,7 +817,7 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "ต้องการเส้นจากรูปสแกน/รูป AI — สร้างฟอนต์เอง (/design/vector/font-creator) · หน้าแปลงรูปเป็นเส้น (/design/vector/trace · หลายสี/พรีเซ็ต/เตือนคุณภาพ = traceRaster)",
     notWhen: "ภาพถ่ายจริง (ได้ผลไม่ดี) · แยกชิ้นจากไฟล์เวกเตอร์ที่เป็นเส้นอยู่แล้ว → vector-splitter · ลอกเส้นรอบชิ้นแพทเทิร์นกระดาษเป็นหน่วย ซม. → lib/pattern-trace (คนละงาน: ได้รูปทรงตัววาดแพทเทิร์น ไม่ใช่ SVG)",
     doc: "font-creator.md",
-    note: "vtracer 0.1.2 (MIT) อยู่ public/vendor/vectortracer-0.1.2 โหลดตอนใช้ (~200KB wasm) · เทสต์ตั้ง __VTRACER_URL__/__VTRACER_WASM__ · R-E 2026-12-09 · เซสชัน 8: lib/vector-editor/trace-color = เตรียมภาพไม่ใช้ AI (ย่อ/ขยาย/median/ลบพื้น) + หลายสี (k-means → ซ้อนชั้นไม่มีรอยแตก) + พรีเซ็ต + เตือนคุณภาพ · potrace ไม่ใช้ (GPL · เจ้าของเลือก vtracer)",
+    note: "2026-12-26: AI เพิ่มความคมก่อนแปลง = lib/vector-editor/trace-sharpen (ต่อจาก lib/ai-upscale) + srcScale · vtracer 0.1.2 (MIT) อยู่ public/vendor/vectortracer-0.1.2 โหลดตอนใช้ (~200KB wasm) · เทสต์ตั้ง __VTRACER_URL__/__VTRACER_WASM__ · R-E 2026-12-09 · เซสชัน 8: lib/vector-editor/trace-color = เตรียมภาพไม่ใช้ AI (ย่อ/ขยาย/median/ลบพื้น) + หลายสี (k-means → ซ้อนชั้นไม่มีรอยแตก) + พรีเซ็ต + เตือนคุณภาพ · potrace ไม่ใช้ (GPL · เจ้าของเลือก vtracer)",
   },
   {
     key: "asset-recolor", label: "เปลี่ยนสีรูปในคลัง → สำเนาใหม่ (ทีละสีจากเวกเตอร์ / สีเดียวทั้งชิ้น)", code: "AssetRecolorModal · lib/svg-recolor · /api/assets/vector · lib/brand-swatches", category: "file",

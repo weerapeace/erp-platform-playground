@@ -3,7 +3,7 @@
  *   AI = Real-ESRGAN general x4v3 (BSD-3-Clause ใช้เชิงพาณิชย์ได้ · 2.5MB) เก็บใน R2 ของเรา (models/realesrgan)
  *   ทำทีละชิ้น (256px + ขอบเผื่อ 12px) → ไม่กินหน่วยความจำ · บอกความคืบหน้า + เวลาที่เหลือ
  *   2× = ขยาย 4× ทีละชิ้นแล้วย่อลงครึ่ง (คมกว่าขยาย 2× ตรง ๆ)
- * ใช้กับ: ตัวแต่งรูปกลาง (ตั้งไฟล์ตอนบันทึก → ขยายด้วย AI)
+ * ใช้กับ: ตัวแต่งรูปกลาง (ตั้งไฟล์ตอนบันทึก → ขยายด้วย AI) · หน้าแปลงรูปเป็นเส้น (AI เพิ่มความคม · lib/vector-editor/trace-sharpen)
  */
 import { onnxAvailable, runOnnx } from "@/lib/onnx-run";
 
@@ -37,7 +37,7 @@ const mk = (w: number, h: number) => { const c = document.createElement("canvas"
  * ขยายรูปด้วย AI · src = canvas ที่อ่านพิกเซลได้ · คืน canvas ใหม่ขนาด ×scale
  * มีส่วนใส → ขยายสีด้วย AI แล้วใช้ความใสเดิม (ขยายแบบนุ่ม) · ผู้เรียกที่จะเติมสีพื้นอยู่แล้ว ควรเติมก่อนส่งมา (ขอบจะไม่มืด)
  */
-export async function aiUpscale(src: HTMLCanvasElement, scale: 2 | 4, onProgress?: (p: UpscaleProgress) => void): Promise<HTMLCanvasElement> {
+export async function aiUpscale(src: HTMLCanvasElement, scale: 2 | 4, onProgress?: (p: UpscaleProgress) => void, signal?: AbortSignal): Promise<HTMLCanvasElement> {
   const W = src.width, H = src.height;
   const sg = src.getContext("2d", { willReadFrequently: true });
   if (!sg) throw new Error("canvas");
@@ -49,6 +49,7 @@ export async function aiUpscale(src: HTMLCanvasElement, scale: 2 | 4, onProgress
   og.imageSmoothingQuality = "high";
   const tiles = planTiles(W, H), t0 = performance.now();
   for (let k = 0; k < tiles.length; k++) {
+    if (signal?.aborted) throw new DOMException("aborted", "AbortError");   // ยกเลิก = หยุดก่อนชิ้นถัดไป
     const tl = tiles[k], n = tl.pw * tl.ph, input = new Float32Array(3 * n);
     for (let y = 0; y < tl.ph; y++) for (let x = 0; x < tl.pw; x++) {
       const s = ((y + tl.py) * W + x + tl.px) * 4, d = y * tl.pw + x;

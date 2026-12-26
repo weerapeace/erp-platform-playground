@@ -173,15 +173,15 @@ export function parsePathD(d: string, dx = 0, dy = 0): Contour[] {
   return out.filter((c) => c.segs.length >= 2);
 }
 
-const r1 = (n: number) => Math.round(n * 10) / 10;
 /** เส้นปิด → SVG path d (ทศนิยม 1 ตำแหน่ง) */
-export function contoursToPathD(contours: Contour[]): string {
+export function contoursToPathD(contours: Contour[], digits = 1): string {
+  const m = 10 ** digits, r = (v: number) => Math.round(v * m) / m;
   return contours.map((c) => {
-    let s = `M${r1(c.start.x)} ${r1(c.start.y)}`;
+    let s = `M${r(c.start.x)} ${r(c.start.y)}`;
     for (const g of c.segs) {
-      if (g.t === "L") s += `L${r1(g.x)} ${r1(g.y)}`;
-      else if (g.t === "Q") s += `Q${r1(g.x1)} ${r1(g.y1)} ${r1(g.x)} ${r1(g.y)}`;
-      else s += `C${r1(g.x1)} ${r1(g.y1)} ${r1(g.x2)} ${r1(g.y2)} ${r1(g.x)} ${r1(g.y)}`;
+      if (g.t === "L") s += `L${r(g.x)} ${r(g.y)}`;
+      else if (g.t === "Q") s += `Q${r(g.x1)} ${r(g.y1)} ${r(g.x)} ${r(g.y)}`;
+      else s += `C${r(g.x1)} ${r(g.y1)} ${r(g.x2)} ${r(g.y2)} ${r(g.x)} ${r(g.y)}`;
     }
     return s + "Z";
   }).join("");

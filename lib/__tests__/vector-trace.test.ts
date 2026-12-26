@@ -67,6 +67,16 @@ describe("traceRaster", () => {
     const withBg = await traceRaster(logo(), { ...preset.s, colors: 3, dropBg: false });
     expect(withBg.layers).toHaveLength(3);
   }, 30000);
+  it("srcScale: รูปที่ AI ขยายมาแล้ว 4× ได้ผลขนาดเท่ารูปเดิม", async () => {
+    const big = resizeRaw(logo(), 800, 480);
+    const r = await traceRaster(big, { ...DEFAULT_PRESET.s, threshold: 200, srcScale: 4 });
+    expect([r.width, r.height]).toEqual([200, 120]);
+    expect(r.svg).toContain('viewBox="0 0 200 120"');
+    expect(r.svg).toMatch(/width="16.93mm"/);
+    const nums = r.layers.flatMap((l) => (l.d.match(/-?\d+(\.\d+)?/g) ?? []).map(Number));
+    expect(Math.max(...nums)).toBeLessThanOrEqual(201);
+    expect(Math.max(...nums)).toBeGreaterThan(100);
+  }, 30000);
   it("SVG + ชั้นรูปอ้างอิง + เตือนรูปเล็ก", async () => {
     const r = await traceRaster(logo(), DEFAULT_PRESET.s);
     const svg = buildTraceSvg(r, { title: "a<b", refDataUrl: "data:image/png;base64,AAA" });
