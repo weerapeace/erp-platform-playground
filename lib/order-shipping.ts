@@ -9,6 +9,7 @@
  * ใช้ที่: app/api/platform-orders/ship · app/api/platform-orders (สร้างออเดอร์เอง/แก้ที่อยู่) · หน้า /master/platform-orders
  */
 import { carrierOf, parseBox, telOf, type BookItem, type ShippopAddress, type ShippopInfo, type ShippopProduct } from "@/lib/shippop";
+import { tr } from "@/lib/lang";
 import type { PlatformOrderStatus } from "@/lib/platform-order-status";
 
 /**
@@ -52,18 +53,53 @@ export const isMarketplace = (code: string | null | undefined) => (MARKETPLACE_C
 /** ช่องทางที่เลือกได้ตอนสร้างออเดอร์เอง · open=false = ปิดไว้ (ซ่อนจากตัวเลือก + API ปฏิเสธ)
  *  phone = ไม่ผูกแพลตฟอร์ม (platform_id ว่าง · migration 202612020200 ผ่อน NOT NULL + กันเลขซ้ำ) */
 export const MANUAL_CHANNELS = [
-  { code: "line_oa", label: "LINE แชต", open: true },
-  { code: "facebook", label: "Facebook", open: true },
-  { code: "instagram", label: "Instagram", open: true },
-  { code: "line_shopping", label: "LINE SHOPPING", open: true },
-  { code: "website", label: "เว็บไซต์ (กรอกเอง)", open: true },
-  { code: "phone", label: "โทร / หน้าร้าน", open: true },
+  { code: "facebook", label: "Facebook", en: "Facebook", open: true, platform: "facebook" },
+  { code: "line_oa", label: "LINE", en: "LINE", open: true, platform: "line_oa" },
+  { code: "instagram", label: "Instagram", en: "Instagram", open: true, platform: "instagram" },
+  // ร้านที่ระบบดึงออเดอร์เอง: กรอกเองได้ แต่ไม่ผูกแพลตฟอร์ม — ผูกแล้วระบบดึงจะเขียนทับ และส่งผ่าน SHIPPOP ไม่ได้
+  { code: "shopee", label: "Shopee", en: "Shopee", open: true, platform: null },
+  { code: "lazada", label: "Lazada", en: "Lazada", open: true, platform: null },
+  { code: "line_shopping", label: "LINE MyShop", en: "LINE MyShop", open: true, platform: "line_shopping" },
+  { code: "tiktok", label: "TikTok", en: "TikTok", open: true, platform: null },
+  { code: "24shopping", label: "24 Shopping", en: "24 Shopping", open: true, platform: null },
+  { code: "staff", label: "พนักงาน", en: "Staff", open: true, platform: null },
+  { code: "barter_card", label: "Barter card", en: "Barter card", open: true, platform: null },
+  { code: "kol", label: "KOL", en: "KOL", open: true, platform: null },
+  { code: "booth", label: "บูท", en: "Booth", open: true, platform: null },
+  { code: "shopify", label: "Shopify", en: "Shopify", open: true, platform: null },
+  { code: "x", label: "Twitter", en: "Twitter", open: true, platform: "x" },
+  { code: "amaze", label: "Amaze", en: "Amaze", open: true, platform: null },
+  { code: "shopee_fbs", label: "Fulfillment by Shopee (FBS)", en: "Fulfillment by Shopee (FBS)", open: true, platform: null },
+  { code: "shopee_warehouse", label: "Shopee (Warehouse)", en: "Shopee (Warehouse)", open: true, platform: null },
+  { code: "animate_bangkok", label: "Animate Bangkok", en: "Animate Bangkok", open: true, platform: null },
+  { code: "nexgen", label: "NexGen", en: "NexGen", open: true, platform: null },
+  { code: "the_mall", label: "The Mall", en: "The Mall", open: true, platform: null },
+  { code: "website", label: "เว็บไซต์ (กรอกเอง)", en: "Website (manual entry)", open: true, platform: "website" },
+  { code: "phone", label: "โทร / หน้าร้าน", en: "Phone / walk-in", open: true, platform: null },
 ] as const;
 export const OPEN_MANUAL_CHANNELS = MANUAL_CHANNELS.filter((m) => m.open);
 export const isOpenManualChannel = (c: unknown) => OPEN_MANUAL_CHANNELS.some((m) => m.code === c);
 export type ManualChannel = (typeof MANUAL_CHANNELS)[number]["code"];
 export const isManualChannel = (c: unknown): c is ManualChannel => MANUAL_CHANNELS.some((m) => m.code === c);
-export const manualChannelLabel = (c: unknown) => MANUAL_CHANNELS.find((m) => m.code === c)?.label ?? "";
+export const manualChannelLabel = (c: unknown) => { const m = MANUAL_CHANNELS.find((x) => x.code === c); return m ? tr(m.label, m.en) : ""; };
+/** รหัสใน erp_platforms ที่ผูก (null = ไม่ผูกแพลตฟอร์ม เก็บชื่อช่องทางไว้ใน raw.channel) */
+export const manualChannelPlatform = (c: unknown): string | null => MANUAL_CHANNELS.find((m) => m.code === c)?.platform ?? null;
+/** ชื่อช่องทางที่พิมพ์ในชีต → รหัส (ไม่สนตัวพิมพ์/ช่องว่าง) · ไม่รู้จัก = null */
+export function manualChannelOf(text: unknown): string | null {
+  const n = (v: unknown) => String(v ?? "").toLowerCase().replace(/[\s_\-]+/g, "");
+  const s = n(text);
+  if (!s) return null;
+  const alias: Record<string, string> = { line: "line_oa", lineแชต: "line_oa", fb: "facebook", ig: "instagram", lineshopping: "line_shopping", tiktokshop: "tiktok", fbs: "shopee_fbs", เว็บไซต์: "website", โทร: "phone", หน้าร้าน: "phone", บูธ: "booth" };
+  return MANUAL_CHANNELS.find((m) => m.open && [m.code, m.label, m.en].some((x) => n(x) === s))?.code ?? alias[s] ?? null;
+}
+/** เลขที่ออเดอร์ที่กรอกเอง (ว่าง = ระบบออกเลขให้) */
+export function cleanOrderNo(v: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  const s = String(v ?? "").trim();
+  if (s.length > 60) return { ok: false, error: tr("เลขที่ออเดอร์ยาวเกิน 60 ตัว", "Order number is over 60 characters") };
+  if (/\s/.test(s)) return { ok: false, error: tr("เลขที่ออเดอร์ห้ามมีช่องว่าง", "Order number cannot contain spaces") };
+  if (/^\d(\.\d+)?e\+?\d+$/i.test(s)) return { ok: false, error: tr("เลขที่ออเดอร์ถูก Excel ย่อเป็น E+ ตั้งช่องเป็นข้อความก่อนคัดลอก", "Excel shortened this number (E+). Format the column as text first") };
+  return { ok: true, value: s };
+}
 
 /** ที่อยู่ผู้รับ (platform_orders.ship_to) */
 export type ShipTo = { name: string; phone: string; address: string; subdistrict: string; district: string; province: string; postal: string };

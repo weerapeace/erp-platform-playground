@@ -749,7 +749,7 @@ function PlatformOrdersInner() {
 
       {arrangeIds && <ArrangeModal ids={arrangeIds} onClose={() => setArrangeIds(null)} onDone={() => { setSel(new Set()); void load(); }} />}
       {shipIds && <ShipModal ids={shipIds} onClose={() => setShipIds(null)} onBooked={(ids) => { setSel(new Set()); setJustBooked(new Set(ids)); setView("todo"); if (card === "booked") void load(); else setCard("booked"); }} onOpenSettings={() => { setShipIds(null); setShowProfile(true); }} />}
-      {showManual && <ManualOrderModal brands={brands} defaultBrandId={brandId} onClose={() => setShowManual(false)} onCreated={(id) => { setShowManual(false); openOrder(id); }} />}
+      {showManual && <ManualOrderModal brands={brands} defaultBrandId={brandId} onClose={() => setShowManual(false)} onBatchChanged={() => void load()} onCreated={(id) => { setShowManual(false); openOrder(id); }} />}
       {showProfile && <ShippingProfileModal brands={brands} defaultBrandId={brandId} canManage={canManage} onClose={() => setShowProfile(false)} />}
 
       {openId && (
