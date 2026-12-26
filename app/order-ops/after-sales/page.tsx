@@ -235,7 +235,7 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
     const cls = "rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700";
     if (fu?.status === "open") return <button type="button" onClick={(e) => { e.stopPropagation(); void jobs.move(fu, "waiting_pack"); }} className={cls}>{t("ส่งเข้าคิวแพ็ก", "Send to packing")}</button>;
     if (fu?.status === "shipped") return <button type="button" onClick={(e) => { e.stopPropagation(); void jobs.move(fu, "closed"); }} className={cls}>{t("ปิดงาน", "Close")}</button>;
-    if (fu ? fu.status === "packed" : canShipFromTab(r.kind, r.status)) return <button type="button" onClick={(e) => { e.stopPropagation(); setShipping([r]); }} className="rounded-lg bg-emerald-600 px-2 py-1 text-xs font-medium text-white">{fu ? t("ใส่เลขพัสดุ", "Add tracking") : t("ส่งแล้ว", "Mark shipped")}</button>;
+    if (fu ? fu.status === "packed" : canShipFromTab(r.kind, r.status)) return <button type="button" onClick={(e) => { e.stopPropagation(); setShipping([r]); }} className="whitespace-nowrap rounded-lg border border-emerald-600 bg-white px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50">+ {t("ใส่เลขพัสดุ", "Add tracking")}</button>;
     return null;
   };
   /** ลงวันส่ง/เลขพัสดุแล้ว แต่ลืมกดส่งแล้ว */
