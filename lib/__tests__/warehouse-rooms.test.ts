@@ -20,6 +20,11 @@ describe("ห้องตัวอย่าง", () => {
     expect(put.filter((x) => seatBlocked(x, put, [], r.snapshot.parts, 8, 24)).map((x) => `${x.ref} ${x.pos_x},${x.pos_y}`)).toEqual([]);
     expect(put.filter((x) => ["mc-walk", "desk-sewing", "mc-cylinder"].includes(x.ref ?? "")).length).toBe(21);
   });
+  it("ชั้นที่ยังไม่มีเสา: ใส่เสาตามรูป 3 ต้น และยังวางครบ เก้าอี้ไม่ชน", () => {
+    const r = applyRoom({ ...real, parts: [] }, room, 8, 24, "F", id, th), put = r.snapshot.items!.filter((x) => !x.parked);
+    expect(r.skipped).toBe(0); expect(r.snapshot.parts.filter((p) => p.kind === "column").length).toBe(3);
+    expect(put.filter((x) => seatBlocked(x, put, [], r.snapshot.parts, 8, 24)).map((x) => `${x.ref} ${x.pos_x},${x.pos_y}`)).toEqual([]);
+  });
   it("ของเดิมไม่หาย: ชั้นวาง/โต๊ะไปที่พัก id เดิม · โคมไม่อยู่ในร่าง · ของจริงไม่ถูกแก้", () => {
     const before = JSON.stringify(real), r = applyRoom(real, room, 8, 24, "F", id, th);
     expect(r.snapshot.racks.map((x) => [x.id, x.parked])).toEqual([["r0", true], ["r1", true]]);

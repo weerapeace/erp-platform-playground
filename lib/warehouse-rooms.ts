@@ -11,7 +11,7 @@ import { canParkItem, cleanItem, cleanPart, cleanZone, ITEM_DEF, itemFits, parkS
 /** k = รหัสในคลังวัตถุ หรือชนิดวัตถุเดิม · cx/cy = จุดกลาง (ม.) · w/d/h = ขนาดเอง (ก่อนหมุน) · on = วางบนโต๊ะสูงเท่านี้ */
 type RoomPiece = { k: string; cx: number; cy: number; r?: number; w?: number; d?: number; h?: number; on?: number; c?: string; seat?: SeatKind };
 type RoomWindow = { side: "n" | "w" | "e"; at: number; len: number };
-export type WhRoom = { key: string; th: string; en: string; w: number; d: number; pieces: RoomPiece[]; windows: RoomWindow[]; stairwell?: { x: number; y: number; w: number; d: number; th: string; en: string } };
+export type WhRoom = { key: string; th: string; en: string; w: number; d: number; pieces: RoomPiece[]; windows: RoomWindow[]; /** เสาตามรูป (มุมซ้ายบน · 0.4 ม.) — ใส่เฉพาะชั้นที่ยังไม่มีเสา */ columns?: { x: number; y: number }[]; stairwell?: { x: number; y: number; w: number; d: number; th: string; en: string } };
 
 const WALK = "mc-walk", FLAT = "desk-sewing", T82 = 0.82;
 const sew = (cx: number, cy: number, r: number, k = FLAT): RoomPiece => ({ k, cx, cy, r, seat: "plastic" });
@@ -23,6 +23,7 @@ export const WH_ROOMS: WhRoom[] = [
   // วางจากรูปถ่ายโรงงาน 5 รูป (2026-12-26) — ระยะกะจากรูป ไม่ใช่ค่าที่วัดจริง
   { key: "sewing-8x24", th: "ห้องเย็บกระเป๋า (ตามรูปจริง)", en: "Bag sewing room (from photos)", w: 8, d: 24,
     windows: [{ side: "n", at: 1.7, len: 1.6 }, { side: "n", at: 5, len: 1.6 }, { side: "e", at: 1.6, len: 2 }, { side: "e", at: 6.3, len: 2 }, { side: "e", at: 12.4, len: 2.2 }, { side: "e", at: 16.9, len: 2 }],
+    columns: [{ x: 7.6, y: 4.2 }, { x: 7.6, y: 10.7 }, { x: 7.6, y: 15.6 }],
     stairwell: { x: 0, y: 7.7, w: 3, d: 4, th: "ช่องบันได (ตามรูป)", en: "Stairwell (from photos)" },
     pieces: [
       ...[1.1, 2.75, 4.4].flatMap((y, j) => [0.75, 2.3, 4.5, 6.1].map((x, i) => sew(x, y, 2, (i + j) % 4 === 3 ? "mc-cylinder" : (i + j) % 4 === 1 ? WALK : FLAT))),
@@ -69,6 +70,10 @@ export function applyRoom(real: WhFloorSnapshot, room: WhRoom, W: number, D: num
   };
   const racks = real.racks.map(park), old = (real.items ?? []).filter((x) => { const ok = !!x.parked || canParkItem(x); if (!ok) left++; return ok; }).map(park);
   const parts: WhFloorPart[] = real.parts.filter((p) => p.kind !== "window" && p.kind !== "stairs");
+  if (!parts.some((p) => p.kind === "column")) for (const c of room.columns ?? []) {
+    const p: WhFloorPart = { ...cleanPart({ kind: "column", pos_x: c.x, pos_y: c.y, width: 0.4, depth: 0.4 }), id: id(), floor_id: floorId };
+    if (partFits(p, parts, [], W, D)) parts.push(p); else skipped++;
+  }
   for (const w of room.windows) {
     const horiz = w.side === "n", p: WhFloorPart = { ...cleanPart({ kind: "window", style: "sliding", pos_x: horiz ? w.at : w.side === "w" ? -0.2 : W, pos_y: horiz ? -0.2 : w.at, width: horiz ? w.len : 0.2, depth: horiz ? 0.2 : w.len, sill_h: 0.95, height: 1.5 }), id: id(), floor_id: floorId };
     if (partFits(p, parts, [], W, D)) parts.push(p); else skipped++;
