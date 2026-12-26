@@ -35,7 +35,8 @@ import { WaitView } from "../wait-view";
 import { ShipBackFields, ShipBackModal } from "./ship-back";
 import { DefectsTab } from "@/components/packing-station/defects-tab";
 import { Choice } from "@/components/choice";
-import { canShipFromTab, REPAIR_TAB_TYPES, repairTabStatuses, type RepairTabType } from "@/lib/after-sales-tab";
+import { canShipFromTab, REPAIR_TAB_TYPES, repairTabStatuses, shipNotClosed, type RepairTabType } from "@/lib/after-sales-tab";
+import { bkkToday } from "@/lib/packing-remote";
 import type { FollowupRow } from "@/lib/order-followup-server";
 import { FollowupItemsCell, FollowupStatusPill, useFollowupJobs } from "./followup-view";   // 📦 ส่งของเพิ่ม (lib/order-followup)
 import { moveFollowup } from "./followup-api";
@@ -56,7 +57,7 @@ type Case = {
   reship_tracking_no: string | null; ship_back_method: string | null;
   is_trial: boolean; platform_order_id: string | null; created_at: string; created_by_name: string | null;
 };
-type Summary = { open?: number; tracking?: number; active_repair?: number; active_followup?: number; repairing?: number; ready?: number; returns_open?: number; total?: number; done?: number; unlinked?: number; trial?: number; trial_mode?: number };
+type Summary = { shipped_today?: number; open?: number; tracking?: number; active_repair?: number; active_followup?: number; repairing?: number; ready?: number; returns_open?: number; total?: number; done?: number; unlinked?: number; trial?: number; trial_mode?: number };
 
 export default function AfterSalesPage() {
   const { permsReady } = useAuth();
@@ -173,6 +174,7 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
     if (kind === "repair") p.set("type", type);
     if (trash) p.set("trash", "1"); else if (statusFilter) p.set("status", statusFilter.join(","));
     if (!trash && filter === "unlinked") p.set("unlinked", "1");
+    if (!trash && kind === "repair" && filter === "today") p.set("shipped_today", "1");
     if (q.trim()) p.set("q", q.trim());
     try {
       const r = await opsJson<{ rows: Case[]; total: number; summary: Summary }>(`/api/order-ops?${p}`);
@@ -193,7 +195,7 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
   };
   const bulkStatus = async (to: string) => {
     if (kind === "repair" && to === "shipped_back") {
-      if (!sel.some((r) => canShipFromTab(r.kind, r.status))) { toast.error(t("งานที่เลือกยังไม่ถึงขั้นรอแพ็ก หรือส่งไปแล้ว", "The selected jobs aren't ready to pack yet, or have already shipped")); return; }
+      if (!sel.some((r) => canShipFromTab(r.kind, r.status))) { toast.error(t("งานที่เลือกส่ง/ยกเลิกไปแล้ว หรือยังไม่เข้าคิวแพ็ก", "The selected jobs are already shipped, cancelled, or not in the packing queue")); return; }
       setShipping(sel); return;
     }
     const prev = sel.filter((r) => !r.followup).map((r) => ({ id: r.id, status: r.status }));   // ขั้นของงานซ่อม/ของคืน — งานส่งของเพิ่มมีขั้นของตัวเอง
@@ -233,8 +235,13 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
     const cls = "rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700";
     if (fu?.status === "open") return <button type="button" onClick={(e) => { e.stopPropagation(); void jobs.move(fu, "waiting_pack"); }} className={cls}>{t("ส่งเข้าคิวแพ็ก", "Send to packing")}</button>;
     if (fu?.status === "shipped") return <button type="button" onClick={(e) => { e.stopPropagation(); void jobs.move(fu, "closed"); }} className={cls}>{t("ปิดงาน", "Close")}</button>;
-    if (fu ? fu.status === "packed" : canShipFromTab(r.kind, r.status)) return <button type="button" onClick={(e) => { e.stopPropagation(); setShipping([r]); }} className="rounded-lg bg-emerald-600 px-2 py-1 text-xs font-medium text-white">{t("ใส่เลขพัสดุ", "Add tracking")}</button>;
+    if (fu ? fu.status === "packed" : canShipFromTab(r.kind, r.status)) return <button type="button" onClick={(e) => { e.stopPropagation(); setShipping([r]); }} className="rounded-lg bg-emerald-600 px-2 py-1 text-xs font-medium text-white">{fu ? t("ใส่เลขพัสดุ", "Add tracking") : t("ส่งแล้ว", "Mark shipped")}</button>;
     return null;
+  };
+  /** ลงวันส่ง/เลขพัสดุแล้ว แต่ลืมกดส่งแล้ว */
+  const lateNote = (r: Case) => {
+    const w = trash ? null : shipNotClosed(r, bkkToday());
+    return w && <div className="mt-0.5 flex items-start gap-1 text-[11px] leading-tight text-amber-700"><Icon name="warning" className="mt-px h-3 w-3 shrink-0" />{w === "date" ? t("ลงวันส่งแล้ว แต่ยังไม่ปิดงาน", "Ship date set, not closed yet") : t("มีเลขพัสดุแล้ว แต่ยังไม่ปิดงาน", "Tracking set, not closed yet")}</div>;
   };
   const statusPill = (r: Case) => { if (r.kind === "followup") return <FollowupStatusPill s={r.status} />; const s = caseStatusInfo(r.kind, r.status); return <Pill tone={s.tone}>{t(s.label, s.label_en)}</Pill>; };
   const shipText = (r: Case) => {
@@ -252,7 +259,7 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
       </div>) },
     { key: "sku", header: "SKU", width: "6.5rem", sortValue: (r) => r.sku ?? "", cell: (r) => <span className="font-mono text-xs">{r.sku ?? "-"}{r.qty > 1 ? ` ×${r.qty}` : ""}</span> },
     { key: "topic", header: t("หัวข้อ / ของที่ต้องส่ง", "Issue / items"), width: "minmax(8rem,1.4fr)", cell: (r) => r.followup ? <FollowupItemsCell r={r.followup} /> : <div className="text-xs"><div>{r.topic ?? "-"}</div><div className="text-slate-500">{r.resolution ?? ""}{r.replacement_sku ? ` → ${r.replacement_sku}` : ""}</div></div> },
-    { key: "status", header: t("สถานะ", "Status"), width: "8.5rem", sortValue: (r) => r.status, cell: statusPill },
+    { key: "status", header: t("สถานะ", "Status"), width: "8.5rem", sortValue: (r) => r.status, cell: (r) => <div>{statusPill(r)}{lateNote(r)}</div> },
     { key: "ship", header: t("เลขพัสดุ", "Tracking"), width: "8.5rem", sortValue: (r) => r.reship_tracking_no ?? "", cell: (r) => { const b = nextBtn(r); return b && !r.reship_tracking_no && !r.ship_back_method ? b : <div className="space-y-1">{shipText(r)}{b && <div>{b}</div>}</div>; } },
     { key: "fee", header: t("ค่าส่ง", "Shipping"), width: "4.5rem", align: "right", cell: (r) => <span className="text-xs">{r.shipping_charge != null ? `${r.shipping_charge.toLocaleString()} ฿` : "-"}{r.shipping_refund != null ? <span className="block text-rose-600">{t("คืน", "Refund")} {r.shipping_refund.toLocaleString()}</span> : null}</span> },
     { key: "img", header: t("รูป", "Photos"), width: "3rem", align: "center", cell: (r) => r.images?.length ? <span className="text-xs text-slate-500"><Icon name="photo" className="inline h-3.5 w-3.5" /> {r.images.length}</span> : <span className="text-xs text-slate-300">-</span> },
@@ -273,7 +280,7 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
   return (
     <>
       <TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={() => setBump((b) => b + 1)} />
-      <StatFilterCards
+      <StatFilterCards className={kind === "repair" ? "lg:grid-cols-5" : ""}
         value={trash ? "" : filter}
         onChange={(k) => {
           setTrash(false);
@@ -287,6 +294,7 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
           { key: "ready", label: t("รอแพ็ก", "Ready to pack"), value: summary.ready, tone: "info" },
           { key: "tracking", label: t("รอเลขพัสดุ", "Needs tracking no."), value: summary.tracking, tone: "info" },
           { key: "returns", label: t("ของคืน รอตรวจ", "Returns to inspect"), value: summary.returns_open, tone: "warning" },
+          { key: "today", label: t("ส่งคืนวันนี้", "Shipped today"), value: summary.shipped_today, tone: "success" },
           { key: "done", label: t("ส่งแล้ว", "Shipped"), value: summary.done, tone: "success" },
           { key: "unlinked", label: t("ผูกออเดอร์ไม่ได้", "No linked order"), value: summary.unlinked, tone: "danger" },
           { key: "all", label: t("ทั้งหมด", "All"), value: summary.total, tone: "neutral" },
@@ -329,10 +337,11 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
               {r.followup ? <><div className="text-xs text-slate-500">{r.order_no ?? "-"}{r.customer_name ? ` · ${r.customer_name}` : ""}</div><FollowupItemsCell r={r.followup} /></>
                 : <div className="text-xs text-slate-500"><span className="font-mono">{r.sku ?? "-"}</span>{r.topic ? ` · ${r.topic}` : ""}{r.customer_name ? ` · ${r.customer_name}` : ""}</div>}
               {(r.reship_tracking_no || r.ship_back_method) && <div className="text-xs text-slate-500">{t("ส่ง", "Sent")}: {shipText(r)}</div>}
+              {kind === "repair" && lateNote(r)}
               {kind === "repair" && <div className="pt-1 empty:hidden">{nextBtn(r)}</div>}
               {!trash && canEdit && r.kind !== "followup" && (
                 <div className="flex gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
-                  {nextCaseStatuses(r.kind, r.status).filter((s) => s !== "cancelled" && !(kind === "repair" && s === "shipped_back")).slice(0, 2).map((s) => (
+                  {nextCaseStatuses(r.kind, r.status).filter((s) => s !== "cancelled" && !(kind === "repair" && s === "shipped_back")).slice(0, r.status === "shipped_back" ? 1 : 2).map((s) => (
                     <button key={s} onClick={() => void patchOne(r, { status: s }, t(`เปลี่ยนเป็น "${caseStatusInfo(kind, s).label}"`, `Changed to "${caseStatusInfo(kind, s).label_en}"`), { status: r.status })} className="flex-1 rounded-md border border-slate-200 py-1.5 text-xs">{t(caseStatusInfo(kind, s).label, caseStatusInfo(kind, s).label_en)}</button>
                   ))}
                 </div>
@@ -395,7 +404,7 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
 
   // กล่องเลขพัสดุส่งกลับ: โผล่ตอนถึงขั้นส่งได้ / ส่งไปแล้ว (แก้เลขย้อนหลังได้) / เลือกสถานะส่งคืนแล้ว
   const canShipNow = k === "repair" && !!row && row.status !== "shipped_back" && canMoveCase("repair", row.status, "shipped_back");
-  const showShip = k === "repair" && (canShipNow || row?.status === "shipped_back" || f.status === "shipped_back" || !!f.reship_tracking_no || !!f.ship_back_method);
+  const showShip = k === "repair" && (canShipNow || row?.status === "shipped_back" || f.status === "shipped_back" || !!f.reship_tracking_no || !!f.ship_back_method || !!f.return_date);
   const shipOk = hasShipProof(f) && !trackingNoError(f.reship_tracking_no);
 
   const save = async (toStatus?: "shipped_back") => {
@@ -407,6 +416,7 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
     setSaving(true);
     try {
       const body: Record<string, unknown> = { ...f, status, kind: k };
+      if (toStatus && !f.return_date) body.return_date = bkkToday();
       if (!row) delete body.platform_order_id;
       if (row) await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "cases", id: row.id, patch: body }) });
       else {
@@ -418,7 +428,7 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
       }
       if (row && k === "repair" && status === "shipped_back" && row.status !== "shipped_back") {
         toast.undo(t("ส่งคืนลูกค้าแล้ว", "Sent back"), async () => {
-          try { await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "cases", id: row.id, patch: { status: row.status, reship_tracking_no: row.reship_tracking_no, ship_back_method: row.ship_back_method } }) }); onSaved(); }
+          try { await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "cases", id: row.id, patch: { status: row.status, reship_tracking_no: row.reship_tracking_no, ship_back_method: row.ship_back_method, return_date: row.return_date } }) }); onSaved(); }
           catch (e) { toast.error((e as Error).message); }
         });
       } else toast.success(t("บันทึกแล้ว", "Saved"));
@@ -449,11 +459,12 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
       <fieldset disabled={readOnly} className="space-y-3">
         {showShip && (
           <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
-            <div className="text-xs font-medium text-slate-600">{t("เลขพัสดุที่ส่งกลับ", "Return tracking number")}</div>
+            <div className="text-xs font-medium text-slate-600">{t("ส่งคืนลูกค้า — ใส่เลขพัสดุแล้วกดปุ่มเขียว งานจะปิดและหายจากงานค้าง", "Send back: add the tracking number, then press the green button to close the job")}</div>
             {readOnly
               ? <p className="font-mono text-sm">{f.reship_tracking_no || (() => { const m = REPAIR_SHIP_METHODS.find((x) => x.key === f.ship_back_method); return m ? t(m.label, m.label_en) : "-"; })()}</p>
               : <ShipBackFields value={f} caseId={row?.id} onChange={(v) => setF((p) => ({ ...p, ...v }))} />}
-            {canShipNow && !readOnly && <button type="button" disabled={!shipOk || saving} onClick={() => void save("shipped_back")} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{t("ส่งแล้ว", "Mark shipped")}</button>}
+            <div className="max-w-[12rem]"><Field label={canShipNow ? t("วันที่ส่งกลับ (ว่าง = วันนี้)", "Ship-back date (blank = today)") : t("วันที่ส่งกลับ", "Ship-back date")}><DateInput value={f.return_date} onChange={(v) => set("return_date", v)} /></Field></div>
+            {canShipNow && !readOnly && <button type="button" disabled={!shipOk || saving} onClick={() => void save("shipped_back")} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{t("ส่งแล้ว ปิดงาน", "Shipped, close job")}</button>}
           </div>
         )}
         <OrderEntry required autoFocus={!row} platforms={platforms} existingLabel={t("มีคำสั่งพิเศษ", "Has special instructions")}
@@ -498,10 +509,9 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
         </div>
 
         {k === "repair" && (
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t("เก็บค่าส่ง (บาท)", "Shipping charged (THB)")}><MoneyInput value={f.shipping_charge} onChange={(v) => set("shipping_charge", v)} className={inputCls} placeholder="0.00" /></Field>
             <Field label={t("คืนค่าส่ง (บาท)", "Shipping refunded (THB)")}><MoneyInput value={f.shipping_refund} onChange={(v) => set("shipping_refund", v)} className={inputCls} placeholder="0.00" /></Field>
-            <Field label={t("วันที่ส่งกลับ", "Ship-back date")}><DateInput value={f.return_date} onChange={(v) => set("return_date", v)} /></Field>
           </div>
         )}
         {(k === "repair" || needRefund) && (

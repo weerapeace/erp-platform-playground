@@ -37,7 +37,8 @@ describe("order-ops", () => {
 
   it("เส้นทางสถานะซ่อม", () => {
     expect(canMoveCase("repair", "waiting_customer", "repairing")).toBe(true);
-    expect(canMoveCase("repair", "waiting_customer", "shipped_back")).toBe(false);
+    expect(canMoveCase("repair", "cancelled", "shipped_back")).toBe(false);
+    for (const s of ["waiting_customer", "repairing", "remake", "ready_to_ship"]) { expect(canMoveCase("repair", s, "shipped_back")).toBe(true); expect(canMoveCase("repair", "shipped_back", s)).toBe(true); }
     expect(canMoveCase("repair", "shipped_back", "ready_to_ship")).toBe(true);
     expect(canMoveCase("return", "received", "closed")).toBe(true);
     expect(canMoveCase("return", "closed", "received")).toBe(false);

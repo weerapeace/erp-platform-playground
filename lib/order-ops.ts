@@ -564,13 +564,14 @@ export const RETURN_STATUS: Record<ReturnStatus, CaseStatusInfo> = {
   cancelled: { label: "ยกเลิก", label_en: "Cancelled", tone: "danger" },
 };
 
-/** เส้นทางสถานะที่อนุญาต (ย้อนกลับได้ทุกขั้นที่ยังไม่ปิด — กันกดพลาดแล้วติด) */
+/** เส้นทางสถานะที่อนุญาต (ย้อนกลับได้ทุกขั้นที่ยังไม่ปิด — กันกดพลาดแล้วติด)
+ *  งานซ่อม: ส่งคืนได้จากทุกขั้นที่ยังไม่จบ (เจ้าของเลือก 2026-12-26 · ยังต้องมีเลขพัสดุ/วิธีส่ง) และย้อนกลับขั้นเดิมได้ */
 const REPAIR_FLOW: Record<RepairStatus, RepairStatus[]> = {
-  waiting_customer: ["repairing", "remake", "ready_to_ship", "cancelled"],
-  repairing: ["waiting_customer", "remake", "ready_to_ship", "cancelled"],
-  remake: ["repairing", "ready_to_ship", "cancelled"],
+  waiting_customer: ["repairing", "remake", "ready_to_ship", "shipped_back", "cancelled"],
+  repairing: ["waiting_customer", "remake", "ready_to_ship", "shipped_back", "cancelled"],
+  remake: ["repairing", "ready_to_ship", "shipped_back", "cancelled"],
   ready_to_ship: ["repairing", "remake", "shipped_back", "cancelled"],
-  shipped_back: ["ready_to_ship"],
+  shipped_back: ["ready_to_ship", "repairing", "remake", "waiting_customer"],
   cancelled: ["waiting_customer"],
 };
 
