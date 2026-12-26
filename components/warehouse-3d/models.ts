@@ -8,14 +8,16 @@
  * ชั้นวาง = ชั้นเหล็กเปิดโล่ง (เสา 4 มุม + แผ่นชั้นแต่ละระดับ + ฉากแบ่งช่องบาง ๆ) · สี = สีเฉพาะตัว → สีโซนสต็อก (ค่าตั้ง)
  */
 import type { WhBoxType } from "@/lib/warehouse-box-types";
-import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh, StageRoll } from "./engine";
+import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh, StageRoll, StageActor } from "./engine";
+import { PERSON_H, TURN_H, turnArt } from "./people";
+import { stationDir } from "@/lib/warehouse-flow-station";
 import { drawFillSlot } from "./models-fill";
 import { fillAt } from "@/lib/warehouse-fill";
 import { drawShopShape, shopShape } from "./models-extra";
 import { drawCatShape, drawSeat, roundOf, seatSpots, type Round } from "./models-catalog";
 import { drawBinItem } from "./models-bins";
 import { drawHookRack } from "./models-hooks";
-import { seatColor, WH_CAT_BY_KEY, catSeatable } from "@/lib/warehouse-catalog";
+import { seatColor, WH_CAT_BY_KEY, catSeatable, personLook } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
@@ -770,9 +772,9 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
       handles = { id: zn.id, x: zn.pos_x, y: zn.pos_y, w: zn.width, d: zn.depth, z: 0, h: 0.05, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5 };
   }
   // วัตถุ (รอบ 2.5)
-  const meshes: StageMesh[] = [];
+  const meshes: StageMesh[] = [], actors: StageActor[] = [];
   for (const it of (tree.items ?? []).filter((x) => x.floor_id === floorId)) {
-    drawItem(it, o, boxes, labels, meshes, area);
+    drawItem(it, o, boxes, labels, meshes, area, actors);
     if (it.kind === "box_stack") area.h = Math.max(area.h, stackBoxes(it, o, boxes, labels, draggables));
     area.h = Math.max(area.h, it.elev + it.height);
     if (o.editable || isWheeled(it)) draggables.push({ id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev, ...wheelDrag(it, o) });
@@ -838,7 +840,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     const keep = new Set([o.selected?.id, ...(o.multi ?? []), ...(o.hits ?? [])].filter(Boolean) as string[]);
     for (let i = labels.length - 1; i >= 0; i--) { const ow = labels[i].own; if (ow && !keep.has(ow)) labels.splice(i, 1); }
   }
-  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, rolls: ROLLS, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, spinStep: o.editable ? undefined : 15 };
+  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, rolls: ROLLS, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, actors, spinStep: o.editable ? undefined : 15 };
 }
 
 /** ที่พักชั้นวาง: พื้นจาง + ขอบเส้นประ + ป้าย (ลากชั้นวาง/ตู้/กองกล่องออกมาพัก แล้วลากกลับ) */
@@ -934,7 +936,7 @@ function zoneModel(zn: WhFloorZone, o: Opts, W: number, D: number, boxes: StageB
 /** วาดวัตถุ 1 ชิ้น — ออกแบบในกรอบของตัวเอง (หน้า = ฝั่ง +y) แล้วหมุนตาม rot */
 /** ตู้ที่ไฮไลต์ทีละช่องด้วยแผ่นหน้าช่อง (กล่องอะไหล่/ราวตะขอ มีตัววาดช่องของตัวเอง) */
 const CELL_KINDS = new Set<string>(["cabinet", "glass_cabinet", "bookcase", "locker", "pegboard", "mobile_shelf"]);
-function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[], meshes?: StageMesh[], clip?: { w: number; d: number }) {
+function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[], meshes?: StageMesh[], clip?: { w: number; d: number }, actors?: StageActor[]) {
   const sel = isPicked(o, "item", it.id), hit = o.hits?.includes(it.id);
   const pick = `i:${it.id}`, dragId = o.editable || isWheeled(it) ? it.id : undefined;
   const c = itemColor(it), H = it.height, z0 = lampElev(it);   // โคม = ความสูงติดตั้ง (ซ่อมค่าเสียให้ด้วย) · ชิ้นอื่น = elev เดิม
@@ -1003,6 +1005,11 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     case "obj": case "obj_table": case "obj_desk": case "obj_wall": case "obj_ceil": {
       // คลังเฟอร์นิเจอร์ของคลัง: วาดตามรูปทรง · สีที่ตั้งเอง > สีในคลัง · จำนวนชั้น/ลิ้นชัก = levels
       const cat = it.ref ? WH_CAT_BY_KEY[it.ref] : undefined;
+      const look = personLook(it.ref);
+      if (look) {   // คน = ภาพตัวละคร 3D หันตามมุมกล้อง · มุมที่ไม่มีคนให้วาด (ภาพรวมตึก) = ไม่วาด
+        if (actors) { actors.push({ x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0, h: (H * TURN_H) / PERSON_H, face: stationDir(it.rot, 1), art: turnArt(look), pick, dragId }); add(0, 0, 0, W0, D0, H, c, { opacity: 0 }); }
+        break;
+      }
       drawCatShape(cat?.shape ?? "box", W0, D0, H, it.color ?? cat?.color ?? c, Math.max(1, it.levels || cat?.lv?.[2] || 1), add);
       const seat = it.bin_cfg?.seat;
       if (seat && seat !== "none" && catSeatable(it.ref)) for (const x of seatSpots(cat?.shape, W0)) drawSeat(x, D0 + 0.32, 1, seatColor(seat), add, seat);

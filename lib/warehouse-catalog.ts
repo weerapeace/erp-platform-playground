@@ -10,6 +10,7 @@
  * ของร้าน/ป๊อปอัป อยู่ SHOP_CATALOG (lib/shop-planner) ตัวเดียวกับแอปจัดร้าน — ห้ามทำซ้ำที่นี่
  */
 import type { WhItemKind } from "@/lib/warehouse-layout";
+import type { FlowLook } from "@/lib/warehouse-flow-station";
 
 /** ติดตั้งแบบไหน → ชนิดวัตถุ: floor = ตั้งพื้น · table = ตั้งพื้นและเป็นพื้นโต๊ะ (ของชิ้นเล็กวางบนได้) · desk = วางบนโต๊ะ · wall = ติดผนัง · ceiling = ติดเพดาน */
 export type WhMount = "floor" | "table" | "desk" | "wall" | "ceiling";
@@ -28,7 +29,7 @@ export type WhShape =
   | "bulletcam" | "post" | "signpole" | "sign"
   | "trolley" | "handlift" | "forklift" | "ladder" | "cage" | "wrapper"
   | "phone" | "desklamp" | "pot" | "fridge" | "sink" | "toilet" | "basin" | "mirror"
-  | "acwall" | "cassette" | "fanstand" | "fanceil" | "fanind" | "plant" | "bigpot" | "rug" | "curtain" | "partition" | "clock" | "frame";
+  | "acwall" | "cassette" | "fanstand" | "fanceil" | "fanind" | "plant" | "bigpot" | "rug" | "curtain" | "partition" | "clock" | "frame" | "person";
 
 export type WhCatItem = {
   key: string; cat: string; th: string; en: string;
@@ -195,6 +196,7 @@ export const WH_CATALOG: WhCatItem[] = [
   I("ut-meter", "utility", "มิเตอร์", "Meter", 0.2, 0.12, 0.3, "#E5E7EB", "wallbox", "wall", { elev: 1.6, kw: "meter" }),
   I("ut-pump", "utility", "ปั๊มน้ำ", "Water pump", 0.5, 0.35, 0.45, "#2563EB", "box", "floor", { kw: "pump" }),
   // 13 ตกแต่ง
+  I("pp-jean", "decor", "คน 3D · เสื้อขาวกางเกงยีน", "3D person · white tee & jeans", 0.5, 0.5, 1.6, "#8FB1D6", "person", "floor", { kw: "คน พนักงาน ตัวละคร person worker character" }),
   I("dc-plant", "decor", "ต้นไม้", "Indoor plant", 0.5, 0.5, 1.4, "#16A34A", "plant", "floor", { kw: "plant ต้นไม้" }),
   I("dc-bigpot", "decor", "กระถางใหญ่", "Large planter", 0.6, 0.6, 0.6, "#A8A29E", "bigpot", "floor", { kw: "planter" }),
   I("dc-rug", "decor", "พรม", "Rug", 2, 1.4, 0.01, "#B45309", "rug", "floor", { kw: "rug carpet" }),
@@ -213,3 +215,5 @@ export const STORE_SHAPES: readonly WhShape[] = ["openshelf", "palletrack", "rol
 export const catStorable = (ref: unknown): boolean => typeof ref === "string" && !!WH_CAT_BY_KEY[ref] && STORE_SHAPES.includes(WH_CAT_BY_KEY[ref].shape);
 /** ของชิ้นนี้ติ๊กเก้าอี้ได้ไหม (เครื่องจักรในคลัง) */
 export const catSeatable = (ref: unknown): boolean => typeof ref === "string" && WH_CAT_BY_KEY[ref]?.seat !== undefined;
+/** ชิ้น "คน" (key pp-<ตัวละคร>) → ตัวละคร 3D ที่ใช้ · ไม่ใช่คน = null */
+export const personLook = (ref: string | null | undefined): FlowLook | null => (ref && WH_CAT_BY_KEY[ref]?.shape === "person" ? (ref.slice(3) as FlowLook) : null);

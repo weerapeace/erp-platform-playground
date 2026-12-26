@@ -2,6 +2,7 @@
  *  view = id ชั้น (ลากจุดงานได้) หรือ "all" = ทุกชั้นทุกตึกลอยซ้อนกัน (ดูเส้นทางข้ามชั้น/ข้ามตึก) */
 import { floorModel, type StageActorArt, type StageModel, type StageBox, type StagePath } from "@/components/warehouse-3d";
 import { drawCatShape, drawSeat, drawWork, roundOf, type Round } from "@/components/warehouse-3d/models-catalog";
+import { turnArt, TURN_H } from "@/components/warehouse-3d/people";
 import { seatColor } from "@/lib/warehouse-catalog";
 import { BODY_COLOR, colorParts, isSit, seatRects, stationDir, stationLayout, stationPoint, stepRot } from "@/lib/warehouse-flow-station";
 import type { WhLayoutTree, WhStockZone } from "@/lib/warehouse-layout";
@@ -21,10 +22,9 @@ export const fmtRate = (v: number) => v.toLocaleString("th-TH", { maximumFractio
 
 /** คนในภาพ: จิบิ 2D · ตัว 3D · ซ่อน */
 export type PeopleLook = "2d" | "3d" | "none";
-// ภาพรอบตัว 12 มุม × มุมก้ม 4 ระดับ ถ่ายจากตัวละคร 3D (วิธีถ่ายใหม่: docs/warehouse-flow.md)
-const TURN = { yaws: 12, pitches: [0.22, 0.62, 1.02, 1.5], foot: [0.9258, 0.8551, 0.7283, 0.5309] }, TURN_H = 1.85, CHIBI_H = 1.55;
+const CHIBI_H = 1.55;
 export function personArt(p: FlowPerson, look: PeopleLook): { art: StageActorArt; h: number } | null {
-  if (look === "3d" && p.look3d) return { h: TURN_H, art: { kind: "turn", url: `/flow-people/${p.look3d}.webp`, ...TURN } };
+  if (look === "3d" && p.look3d) return { h: TURN_H, art: turnArt(p.look3d) };
   const c = p.chibi; if (!c) return null;
   return { h: CHIBI_H, art: { kind: "flat", key: `chibi:${p.id}:${JSON.stringify(c.cfg)}`, load: async () => {
     const { drawAvatar } = await import("@/components/avatar-maker/render");
@@ -71,12 +71,12 @@ export function flowStageModel(o: FlowModelInput): StageModel {
     for (const b of blds) floorsOf(tree, b.id).forEach((f, k) => {
       const d = { x: b.pos_x - minX, y: b.pos_y - minY, z: k * LIFT }, s = base(f.id), mv = <T extends { x: number; y: number; z: number }>(l: T[] | undefined): T[] => (l ?? []).map((v) => ({ ...v, x: v.x + d.x, y: v.y + d.y, z: v.z + d.z }));
       off.set(f.id, d);
-      m.boxes.push(...mv(s.boxes)); m.plates.push(...mv(s.plates).map((p) => (k && p.grid ? { ...p, opacity: 0.3 } : p))); m.prisms!.push(...mv(s.prisms)); m.rolls!.push(...mv(s.rolls)); m.meshes!.push(...mv(s.meshes));
+      m.boxes.push(...mv(s.boxes)); m.plates.push(...mv(s.plates).map((p) => (k && p.grid ? { ...p, opacity: 0.3 } : p))); m.prisms!.push(...mv(s.prisms)); m.rolls!.push(...mv(s.rolls)); m.meshes!.push(...mv(s.meshes)); (m.actors ??= []).push(...mv(s.actors));
       m.labels.push({ text: `${b.name} · ${tr("ชั้น", "Floor")} ${f.name}`, x: d.x + b.width / 2, y: d.y + b.depth + 0.5, z: d.z + 0.3, size: 0.6, color: "#185FA5" });
       area.h = Math.max(area.h, d.z + 1.5);
     });
   }
-  m = { ...m, viewKey: `flow:${o.siteId}:${o.view}`, editable: o.editable && !all, snap: 0.1, spinStep: undefined, actors: [],
+  m = { ...m, viewKey: `flow:${o.siteId}:${o.view}`, editable: o.editable && !all, snap: 0.1, spinStep: undefined, actors: (m.actors ?? []).map(({ pick: _p, dragId: _d, ...a }) => a),
     // ของในผังเดิมกดไม่ได้ในโหมดนี้ (กดได้แค่จุดงาน)
     boxes: m.boxes.map(({ pick: _p, dragId: _d, ...b }) => b), plates: m.plates.map(({ pick: _p, dragId: _d, ...p }) => p), prisms: m.prisms?.map(({ pick: _p, dragId: _d, ...p }) => p), rolls: m.rolls?.map(({ pick: _p, dragId: _d, ...p }) => p), meshes: m.meshes?.map(({ dragId: _d, ...p }) => p), paths: [] };
 

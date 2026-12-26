@@ -6,7 +6,7 @@ import { ITEM_KINDS, ITEM_DEF } from "@/lib/warehouse-layout";
 
 describe("ราคาประมาณ + งบต่อโซน (รอบ 5b · ข้อเสนอ 11)", () => {
   it("ราคาประมาณครบทุกของในคลังเฟอร์นิเจอร์ และทุกชนิดเดิมที่ไม่ใช่ของจากคลัง", () => {
-    for (const c of WH_CATALOG) expect(WH_PRICE[c.key], c.key).toBeGreaterThan(0);
+    for (const c of WH_CATALOG) if (c.shape === "person") expect(WH_PRICE[c.key], c.key).toBe(0); else expect(WH_PRICE[c.key], c.key).toBeGreaterThan(0);   // คนไม่ใช่ของซื้อ
     for (const k of ITEM_KINDS) if (!ITEM_DEF[k].catalog && !ITEM_DEF[k].ref && k !== "box_stack") expect(KIND_PRICE[k], k).toBeGreaterThan(0);
     expect(Object.keys(WH_PRICE).every((k) => WH_CATALOG.some((c) => c.key === k))).toBe(true);   // ไม่มีรหัสค้าง
   });
