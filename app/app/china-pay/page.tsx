@@ -4877,16 +4877,11 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
     ];
   };
   // แถวของบิลจีน 1 ใบ (ชื่อร้าน + ยอด + ข้อมูลบัญชี)
-  //   showFee=false (ค่าเริ่มต้น · รูป/ไลน์ที่ส่งออก) → ยอดร้าน = ยอดที่ร้านได้จริง ไม่มีค่าโอน/รวม (★ 2026-12-15 เจ้าของ กันร้านงงว่าต้องโอนยอดไหน)
-  const chinaBillRows = (l: Record<string, unknown>, showFee = false): ReceiptRow[] => {
+  //   ยอดร้าน = ยอดที่ร้านได้จริง ไม่มีค่าโอน/รวม เสมอ · ตัวเลือก "แสดงค่าโอน" เจ้าของให้เอาออก 2026-12-26 (★ 2026-12-15 เจ้าของ กันร้านงงว่าต้องโอนยอดไหน)
+  const chinaBillRows = (l: Record<string, unknown>): ReceiptRow[] => {
     const sp = (l.sup ?? {}) as Record<string, unknown>;
     const fee = feeOf(l); const base = num(l.paid_rmb) - fee;
-    // ยอดชิดขวา 3 บรรทัด: ยอด / ค่าโอน / รวม (ถ้ามีค่าโอน และขอให้แสดง)
     const rows: ReceiptRow[] = [{ t: "kv", l: String(l.label || "—"), r: "¥" + fmt(fee > 0 ? +base.toFixed(2) : num(l.paid_rmb)), bold: true }];
-    if (fee > 0 && showFee) {
-      rows.push({ t: "right", l: "ค่าโอน", r: "¥" + fmt(fee), color: "#0f172a" });   // สีดำชัด ๆ ตามที่เจ้าของขอ
-      rows.push({ t: "right", l: "รวม", r: "¥" + fmt(num(l.paid_rmb)), bold: true });
-    }
     if (sp.name_en) rows.push({ t: "sub", l: String(sp.name_en) });
     if (sp.phone) rows.push({ t: "sub", l: "โทร: " + String(sp.phone) });
     if (sp.bank_account_name) rows.push({ t: "sub", l: "ชื่อบัญชี: " + String(sp.bank_account_name) });
@@ -4905,11 +4900,11 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
   const headerSub = `เลขโอน ${String(t.transfer_no ?? "—")} · ${String(t.date ?? "")}`;
 
   // วาดใบสรุปการโอน "รวมบิล" ลง canvas (ใช้ทั้งโหลดรูปและส่ง LINE)
-  const allRows = (showFee = false): ReceiptRow[] => {
+  const allRows = (): ReceiptRow[] => {
     const rows: ReceiptRow[] = summaryRows();
     if (cn.length) {
       rows.push({ t: "sep" }, { t: "head", l: `บิลจีน (${cn.length})` });
-      cn.forEach((l, i) => { if (i > 0) rows.push({ t: "sep" }); rows.push(...chinaBillRows(l, showFee)); });   // เส้นแบ่งระหว่างร้าน
+      cn.forEach((l, i) => { if (i > 0) rows.push({ t: "sep" }); rows.push(...chinaBillRows(l)); });   // เส้นแบ่งระหว่างร้าน
     }
     if (cw.length) {
       rows.push({ t: "sep" }, { t: "head", l: `บิล CTW (${cw.length})` });
@@ -4920,7 +4915,7 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
   // ★ canvas นี้ใช้ส่ง LINE ด้วย → ไม่มีค่าโอนในยอดร้านเสมอ
   useEffect(() => {
     const cv = canvasRef.current; if (!cv) return;
-    drawTransferReceipt(cv, headerSub, allRows(false));
+    drawTransferReceipt(cv, headerSub, allRows());
     cv.style.width = "100%"; cv.style.height = "auto";
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t, cn, cw, fontsReady, extras]);
@@ -4929,12 +4924,10 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
   const canvasBlob = (cv: HTMLCanvasElement | null) => new Promise<Blob | null>(res => cv ? cv.toBlob(res, "image/png") : res(null));
 
   // โหลดรูป "รวมบิล" = รูปเดียวมีทุกบิล
-  const saveImageAll = async (showFee = false) => {
+  const saveImageAll = async () => {
     setBusy(true);
     try {
-      let src = canvasRef.current;
-      if (showFee) { src = document.createElement("canvas"); drawTransferReceipt(src, headerSub, allRows(true)); }
-      const blob = await canvasBlob(src);
+      const blob = await canvasBlob(canvasRef.current);
       if (!blob) { toast.error("สร้างรูปไม่สำเร็จ"); return; }
       await downloadOrSaveImages([{ blob, name: fileSafe(`china-transfer-${String(t.transfer_no ?? "")}.png`) }]);
       toast.success("บันทึกรูปแล้ว");
@@ -4944,7 +4937,7 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
 
   // โหลดรูป "แยกบิล" = บิลละ 1 รูป (หัวใบเดียวกัน + เรท + ข้อมูลร้าน/บัญชีของบิลนั้น)
   //   ★ 2026-12-15 ไว้ส่งให้แต่ละร้าน → ไม่มีเรท โชว์แค่ร้าน ยอด บัญชี
-  const saveImageEach = async (showFee = false) => {
+  const saveImageEach = async () => {
     setBusy(true);
     try {
       const total = cn.length + cw.length;
@@ -4958,7 +4951,7 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
         const blob = await canvasBlob(cv);
         if (blob) files.push({ blob, name: fileSafe(`china-transfer-${String(t.transfer_no ?? "")}-${idx}-${tag}.png`) });
       };
-      for (const l of cn) await render([{ t: "head", l: "บิลจีน" }, ...chinaBillRows(l, showFee)], String(l.label || "china"));
+      for (const l of cn) await render([{ t: "head", l: "บิลจีน" }, ...chinaBillRows(l)], String(l.label || "china"));
       for (const l of cw) await render([{ t: "head", l: "บิล CTW" }, ...ctwBillRows(l)], String(l.doc_number || "ctw"));
       if (!files.length) { toast.error("สร้างรูปไม่สำเร็จ"); return; }
       await downloadOrSaveImages(files);
@@ -4985,8 +4978,7 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
   // กดปุ่มโหลดรูป → ถามก่อนว่าจะ "รวมบิล" (รูปเดียว) / "แยกบิล" (บิลละรูป · มี 2 บิลขึ้นไป) / "สรุปอย่างเดียว"
   //   ไม่มีบิลเลย = รูปรวมก็คือสรุปอยู่แล้ว ไม่ต้องถาม
   const [askSaveMode, setAskSaveMode] = useState(false);
-  const [saveShowFee, setSaveShowFee] = useState(false);   // ติ๊ก "แสดงค่าโอน" ในรูปที่โหลด (ปกติไม่ติ๊ก)
-  const saveImage = () => { setSaveShowFee(false); if (cn.length + cw.length === 0) void saveImageAll(); else setAskSaveMode(true); };
+  const saveImage = () => { if (cn.length + cw.length === 0) void saveImageAll(); else setAskSaveMode(true); };
 
   // ส่งใบสรุปการโอน "เป็นรูป" + สลิปที่แนบ เข้า LINE กลุ่ม
   const sendLineImage = async () => {
@@ -5215,14 +5207,8 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
             ...(cn.length + cw.length > 1 ? [{ key: "each", icon: "🗂️", label: "แยกบิล", desc: `บิลละ 1 รูป (ได้ ${cn.length + cw.length} รูป) เอาไว้ส่งแยกร้าน` }] : []),
             { key: "summary", icon: "📋", label: "สรุปอย่างเดียว", desc: "รูปเดียว แค่ยอดสรุป ไม่มีรายการบิลย่อย" },
           ]}
-          extra={feeSum > 0 ? (
-            <label className="mt-3 flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none">
-              <input type="checkbox" className="w-4 h-4" checked={saveShowFee} onChange={e => setSaveShowFee(e.target.checked)} />
-              {tr("แสดงค่าโอนในยอดร้าน", "Show transfer fee per shop")}
-            </label>
-          ) : undefined}
           onCancel={() => setAskSaveMode(false)}
-          onPick={(k) => { setAskSaveMode(false); if (k === "each") void saveImageEach(saveShowFee); else if (k === "summary") void saveImageSummary(); else void saveImageAll(saveShowFee); }} />
+          onPick={(k) => { setAskSaveMode(false); if (k === "each") void saveImageEach(); else if (k === "summary") void saveImageSummary(); else void saveImageAll(); }} />
       )}
       {sendState && <SendingOverlay state={sendState} />}
     </div>
@@ -5255,8 +5241,8 @@ function ConfirmPopup({ title, message, confirmText = "ยืนยัน", tone
 }
 
 // ---------------- Popup เลือกตัวเลือก (ของกลางเล็กๆ) — เช่น โหลดรูป รวมบิล/แยกบิล ----------------
-function ChoicePopup({ title, message, options, extra, onCancel, onPick }: {
-  title: string; message?: string; extra?: React.ReactNode;   // extra = ช่องตั้งค่าเสริมใต้ตัวเลือก (เช่น ติ๊กแสดงค่าโอน)
+function ChoicePopup({ title, message, options, onCancel, onPick }: {
+  title: string; message?: string;
   options: { key: string; label: string; desc?: string; icon?: string }[];
   onCancel: () => void; onPick: (key: string) => void;
 }) {
@@ -5277,7 +5263,6 @@ function ChoicePopup({ title, message, options, extra, onCancel, onPick }: {
             </button>
           ))}
         </div>
-        {extra}
         <button type="button" onClick={onCancel} className="mt-3 w-full h-11 border border-slate-200 rounded-lg text-slate-600">ยกเลิก</button>
       </div>
     </div></Portal>
