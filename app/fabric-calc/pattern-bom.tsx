@@ -4,6 +4,7 @@
  * แพตเทิร์น → สูตร BOM — แท็บที่ 3 ของหน้า /fabric-calc (สเปก BOM §2 + §5 · เจ้าของเลือก 2026-12-07 "เอาตามตัวอย่าง + ข้อเสนอ 1–5")
  *   ① นำเข้า: ไฟล์ .dxf (CLO3D/AAMA) .ai .pdf .svg ผ่านตัวนำเข้าเดิม (PatternImportModal) · หรือถ่ายรูปแบบกระดาษ (PhotoModal traceOnly
  *      + แผ่น/การ์ดเครื่องหมาย แก้เอียง/เลนส์ด้วยเรขาคณิต — ไม่ให้ AI เดาขนาด) → ถามว่าเส้นที่ลอก = เส้นตัด หรือ เส้นเย็บ
+ *      · โมเดล 3D .glb (model-import.tsx · 2026-12-26) แกะเป็นชิ้น + ชั้นวัสดุ + อะไหล่
  *   ② ตรวจชิ้น: ชื่อ · จำนวนต่อใบ · เผื่อเย็บ (ชิ้นที่ไฟล์บอกเผื่อมาแล้ว ล็อกไว้ ไม่บวกซ้ำ) · หมุนได้ไหม · วัสดุ (ไฟล์เขียนชื่อวัสดุไว้ = เสนอให้เลือก ไม่ผูกเอง)
  *   ③ อะไหล่ที่ไฟล์ไม่มี (ซิป ห่วง ป้าย ฯลฯ) — ComponentPicker
  *   ④ จัดวางผ้าด้วยตัวเดิม (components/pattern-sheet/nest.worker → lib/pattern-nest) แยกตามวัสดุ — โชว์ "พื้นที่ชิ้นงาน" แยกจาก "ปริมาณเบิกจริง"
@@ -15,11 +16,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
+import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { ComponentPicker, type BomComponent } from "@/components/material-picker";
+import { useFileDrop } from "@/components/file-drop";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { PatternImportModal, IMPORT_EXTS } from "@/components/fabric-lay/import-modal";
 import type { LayPiece } from "@/lib/fabric-lay";
@@ -38,11 +41,12 @@ import {
 
 const ShapeEditor = dynamic(() => import("@/components/pattern-sheet/shape-editor").then((m) => m.ShapeEditor), { ssr: false });
 const PhotoModal = dynamic(() => import("@/components/pattern-studio/photo-modal").then((m) => m.PhotoModal), { ssr: false });
+const ModelImportModal = dynamic(() => import("./model-import").then((m) => m.ModelImportModal), { ssr: false });
 const BomChangeRequestQueue = dynamic(() => import("@/components/bom-change-request").then((m) => m.BomChangeRequestQueue), { ssr: false });
 
 type Step = "import" | "pieces" | "trims" | "nest" | "send";
-const STEPS: { key: Step; label: string }[] = [
-  { key: "import", label: "① นำเข้า" }, { key: "pieces", label: "② ตรวจชิ้น" }, { key: "trims", label: "③ อะไหล่" }, { key: "nest", label: "④ จัดวางผ้า" }, { key: "send", label: "⑤ ส่งเป็นร่างสูตร" },
+const STEPS: { key: Step; label: string; en: string }[] = [
+  { key: "import", label: "① นำเข้า", en: "① Import" }, { key: "pieces", label: "② ตรวจชิ้น", en: "② Check pieces" }, { key: "trims", label: "③ อะไหล่", en: "③ Trims" }, { key: "nest", label: "④ จัดวางผ้า", en: "④ Nest fabric" }, { key: "send", label: "⑤ ส่งเป็นร่างสูตร", en: "⑤ Send recipe draft" },
 ];
 type Saved = { id: string; at: string; d: PBDraft };
 const DRAFTS_KEY = "fabric-calc.pattern-bom.drafts";
@@ -57,15 +61,15 @@ const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate
 const btnMain = "inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40";
 
 /** จัดวางใน Web Worker เดิม (หน้าจอไม่ค้าง) — คืน ตัวยกเลิก + ผลลัพธ์ */
-function nestInWorker(items: NestItem[], width: number, gap: number): { stop: () => void; done: Promise<NestResult> } {
+function nestInWorker(tx: ReturnType<typeof useT>, items: NestItem[], width: number, gap: number): { stop: () => void; done: Promise<NestResult> } {
   let w: Worker | null = null;
   const done = new Promise<NestResult>((resolve, reject) => {
     try { w = new Worker(new URL("../../components/pattern-sheet/nest.worker.ts", import.meta.url)); } catch (e) { reject(e); return; }
     w.onmessage = (e: MessageEvent<{ type: string; result?: NestResult; message?: string }>) => {
       if (e.data.type === "done" && e.data.result) { w?.terminate(); resolve(e.data.result); }
-      else if (e.data.type === "error") { w?.terminate(); reject(new Error(e.data.message || "จัดวางไม่สำเร็จ")); }
+      else if (e.data.type === "error") { w?.terminate(); reject(new Error(e.data.message || tx("จัดวางไม่สำเร็จ", "Nesting failed"))); }
     };
-    w.onerror = () => { w?.terminate(); reject(new Error("จัดวางไม่สำเร็จ")); };
+    w.onerror = () => { w?.terminate(); reject(new Error(tx("จัดวางไม่สำเร็จ", "Nesting failed"))); };
     w.postMessage({ items, opts: { width, gap } });
   });
   return { stop: () => w?.terminate(), done };
@@ -88,6 +92,7 @@ function PieceThumb({ p, size = 72 }: { p: PBPiece; size?: number }) {
 
 /** ไฟล์เขียนชื่อวัสดุไว้ → ค้นในคลังแล้วเสนอ 3 ตัว (ผู้ใช้กดเลือกเอง · ข้อเสนอ 4) */
 function MatSuggest({ hint, onPick }: { hint: string; onPick: (c: BomComponent) => void }) {
+  const tx = useT();
   const [opts, setOpts] = useState<BomComponent[] | null>(null);
   useEffect(() => {
     let off = false;
@@ -97,14 +102,14 @@ function MatSuggest({ hint, onPick }: { hint: string; onPick: (c: BomComponent) 
   }, [hint]);
   return (
     <div className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
-      ไฟล์เขียนว่า “{hint}” {opts === null ? "· กำลังค้น…" : opts.length ? "· เลือกวัสดุที่ตรง:" : "· ไม่พบในคลัง ค้นเองด้านบน"}
+      {tx("ไฟล์เขียนว่า “", "The file says “")}{hint}” {opts === null ? tx("· กำลังค้น…", "· searching…") : opts.length ? tx("· เลือกวัสดุที่ตรง:", "· pick the matching material:") : tx("· ไม่พบในคลัง ค้นเองด้านบน", "· not found, search above")}
       {opts?.map((c) => <button key={c.id} type="button" onClick={() => onPick(c)} className="ml-1 mt-0.5 rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">{c.code} {c.name}</button>)}
     </div>
   );
 }
 
 export function PatternBomTab() {
-  const toast = useToast();
+  const toast = useToast(), tx = useT();
   const [step, setStep] = useState<Step>("import");
   const [d, setD] = useState<PBDraft>(emptyDraft);
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -128,7 +133,7 @@ export function PatternBomTab() {
     setFile(f);
   };
   const fromFile = (ls: LayPiece[]) => {
-    const name = file?.name ?? "ไฟล์";
+    const name = file?.name ?? tx("ไฟล์", "File");
     const isDxf = /\.dxf$/i.test(name);
     // DXF: เติมทางผ้า/รอยบาก/ชื่อวัสดุ/ที่มาของเผื่อ จากตัวอ่านเดิม (จับคู่ตามชื่อชิ้น แล้วตามลำดับ)
     const used = new Set<number>();
@@ -145,7 +150,18 @@ export function PatternBomTab() {
     edit((x) => ({ ...x, title: x.title || name.replace(/\.[^.]+$/, ""), source: [x.source, name].filter(Boolean).join(" + ").slice(0, 200) }));
     setFile(null); setStep("pieces");
     const fromFileAllow = made.filter((p) => p.allowSrc === "file").length;
-    toast.success(`เพิ่ม ${made.length} ชิ้นจาก ${name}${fromFileAllow ? ` · ${fromFileAllow} ชิ้นมีเผื่อเย็บจากไฟล์แล้ว (ล็อกไว้ ไม่บวกซ้ำ)` : ""}`);
+    toast.success(tx(`เพิ่ม ${made.length} ชิ้นจาก ${name}${fromFileAllow ? ` · ${fromFileAllow} ชิ้นมีเผื่อเย็บจากไฟล์แล้ว (ล็อกไว้ ไม่บวกซ้ำ)` : ""}`, `Added ${made.length} pieces from ${name}${fromFileAllow ? ` · ${fromFileAllow} already include seam allowance (locked, not added twice)` : ""}`));
+  };
+  // โมเดล 3D (.glb) — แกะชิ้นในเครื่อง ไม่อัปไฟล์ (model-import.tsx)
+  const modelRef = useRef<HTMLInputElement>(null);
+  const [glb, setGlb] = useState<File | null>(null);
+  const pickGlb = (f: File | null) => { if (!f) return; if (!/\.glb$/i.test(f.name)) { toast.warning(tx("ต้องเป็นไฟล์ .glb", "It must be a .glb file")); return; } setGlb(f); };
+  const glbDrop = useFileDrop((fs) => pickGlb(fs[0] ?? null), { paste: false });
+  const fromModel = (ps: PBPiece[], ts: PBTrim[], name: string) => {
+    const before = d;
+    edit((x) => ({ ...x, pieces: [...x.pieces, ...ps], trims: [...x.trims, ...ts], title: x.title || name.replace(/\.[^.]+$/, ""), source: [x.source, name].filter(Boolean).join(" + ").slice(0, 200) }));
+    setGlb(null); setStep("pieces");
+    toast.undo(tx(`เพิ่ม ${ps.length} ชิ้น${ts.length ? ` + อะไหล่ ${ts.length}` : ""} จาก ${name}`, `Added ${ps.length} pieces${ts.length ? ` + ${ts.length} trims` : ""} from ${name}`), () => setD(before), { ms: 10000 });
   };
   const fromPhoto = (ps: EditorPiece[]) => {
     setPhotoOpen(false);
@@ -155,9 +171,9 @@ export function PatternBomTab() {
     const made = fromGeneric(ps.map((p) => ({ name: p.name, count: p.count, shape: p.shape, holes: p.holes, allow: cut ? 0 : a, grain: p.grain ?? null, notches: p.notches })), "รูปถ่าย", "user")
       .map((p) => cut ? { ...p, allow: 0, allowSrc: "file" as const } : p);
     setPieces((x) => [...x, ...made]);
-    edit((x) => ({ ...x, title: x.title || "แบบจากรูปถ่าย", source: [x.source, "รูปถ่าย"].filter(Boolean).join(" + ").slice(0, 200) }));
+    edit((x) => ({ ...x, title: x.title || tx("แบบจากรูปถ่าย", "Pattern from photo"), source: [x.source, "รูปถ่าย"].filter(Boolean).join(" + ").slice(0, 200) }));
     setStep("pieces");
-    toast.success(`ลอกได้ ${made.length} ชิ้น — ตรวจขนาดกับของจริงก่อนใช้`);
+    toast.success(tx(`ลอกได้ ${made.length} ชิ้น — ตรวจขนาดกับของจริงก่อนใช้`, `Traced ${made.length} pieces — check sizes against the real thing first`));
   };
 
   // ── ② ชิ้น ──
@@ -168,10 +184,10 @@ export function PatternBomTab() {
   const removePiece = (p: PBPiece) => {
     const idx = d.pieces.findIndex((x) => x.id === p.id);
     setPieces((ps) => ps.filter((x) => x.id !== p.id));
-    toast.undo(`ลบชิ้น “${p.name}” แล้ว`, () => setPieces((ps) => { const n = [...ps]; n.splice(Math.min(idx, n.length), 0, p); return n; }));
+    toast.undo(tx(`ลบชิ้น “${p.name}” แล้ว`, `Piece “${p.name}” deleted`), () => setPieces((ps) => { const n = [...ps]; n.splice(Math.min(idx, n.length), 0, p); return n; }));
   };
-  const dupPiece = (p: PBPiece) => setPieces((ps) => { const i = ps.findIndex((x) => x.id === p.id); const n = [...ps]; n.splice(i + 1, 0, { ...p, id: pbId(), name: `${p.name} (สำเนา)` }); return n; });
-  const matAll = (m: PBMat) => { const n = d.pieces.filter((p) => !p.mat).length; setPieces((ps) => ps.map((p) => (p.mat ? p : { ...p, mat: m }))); toast.success(`ใส่ ${m.name} ให้ ${n} ชิ้นที่ยังว่าง`); };
+  const dupPiece = (p: PBPiece) => setPieces((ps) => { const i = ps.findIndex((x) => x.id === p.id); const n = [...ps]; n.splice(i + 1, 0, { ...p, id: pbId(), name: tx(`${p.name} (สำเนา)`, `${p.name} (copy)`) }); return n; });
+  const matAll = (m: PBMat) => { const n = d.pieces.filter((p) => !p.mat).length; setPieces((ps) => ps.map((p) => (p.mat ? p : { ...p, mat: m }))); toast.success(tx(`ใส่ ${m.name} ให้ ${n} ชิ้นที่ยังว่าง`, `Set ${m.name} on ${n} empty pieces`)); };
   const shapePiece = d.pieces.find((p) => p.id === shapeFor) ?? null;
   const applyShape = (r: ShapeEditorResult) => {
     const q = r.pieces[0];
@@ -189,7 +205,7 @@ export function PatternBomTab() {
   // ── ③ อะไหล่ ──
   const addTrim = (c: BomComponent) => edit((x) => ({ ...x, trims: [...x.trims, { key: pbId("t"), sku: c.code, name: c.name, qty: 1, uom: c.uom_name }] }));
   const patchTrim = (k: string, v: Partial<PBTrim>) => edit((x) => ({ ...x, trims: x.trims.map((t) => (t.key === k ? { ...t, ...v } : t)) }));
-  const removeTrim = (t: PBTrim) => { const before = d.trims; edit((x) => ({ ...x, trims: x.trims.filter((y) => y.key !== t.key) })); toast.undo(`ลบ ${t.name} แล้ว`, () => edit((x) => ({ ...x, trims: before }))); };
+  const removeTrim = (t: PBTrim) => { const before = d.trims; edit((x) => ({ ...x, trims: x.trims.filter((y) => y.key !== t.key) })); toast.undo(tx(`ลบ ${t.name} แล้ว`, `${t.name} deleted`), () => edit((x) => ({ ...x, trims: before }))); };
 
   // ── ④ จัดวาง ──
   const mats = useMemo(() => { const m = new Map<string, PBMat>(); for (const p of d.pieces) if (p.mat && !m.has(p.mat.sku)) m.set(p.mat.sku, p.mat); return [...m.values()]; }, [d.pieces]);
@@ -206,15 +222,15 @@ export function PatternBomTab() {
     for (const m of mats) {
       if (only && m.sku !== only) continue;
       const face = faceOf(m);
-      if (!(face > 0)) { toast.warning(`${m.name}: ใส่หน้ากว้างผ้าก่อน`); continue; }
+      if (!(face > 0)) { toast.warning(tx(`${m.name}: ใส่หน้ากว้างผ้าก่อน`, `${m.name}: enter the fabric width first`)); continue; }
       const ps = d.pieces.filter((p) => p.mat?.sku === m.sku), sig = sigOf(m);
       setBusy(m.sku);
-      const job = nestInWorker(nestItemsFor(ps, d.sets), face, gap);
+      const job = nestInWorker(tx, nestItemsFor(ps, d.sets), face, gap);
       stopRef.current = job.stop;
       try {
         const r = await job.done;
         setIssues((x) => ({ ...x, [m.sku]: { ...issueFromNest(ps, m, face, d.sets, r, extraOf(m)), sig } }));
-      } catch (e) { toast.error(`จัดวาง ${m.name} ไม่สำเร็จ`, { details: e }); }
+      } catch (e) { toast.error(tx(`จัดวาง ${m.name} ไม่สำเร็จ`, `Couldn't nest ${m.name}`), { details: e }); }
       finally { setBusy(null); stopRef.current = null; }
     }
   };
@@ -254,11 +270,11 @@ export function PatternBomTab() {
   }, [verId]);
   const newLines = useMemo(() => buildPatternLines(d.pieces, freshIssues, d.trims, rules, { attachShape }), [d.pieces, freshIssues, d.trims, rules, attachShape]);
   const merged = useMemo(() => (base && base.id === verId ? mergeLines(base.lines, newLines, mode) : null), [base, verId, newLines, mode]);
-  const problems = [...draftProblems(d.pieces, freshIssues), ...(productSku && versions && !versions.length ? ["สินค้านี้ยังไม่มีสูตร BOM — สร้างสูตรเปล่าที่หน้าสูตร BOM ก่อน (คำขอต้องผูกกับสูตร)"] : []), ...(!productSku ? ["ยังไม่เลือกสินค้า"] : [])];
+  const problems = [...draftProblems(d.pieces, freshIssues, tx), ...(productSku && versions && !versions.length ? [tx("สินค้านี้ยังไม่มีสูตร BOM — สร้างสูตรเปล่าที่หน้าสูตร BOM ก่อน (คำขอต้องผูกกับสูตร)", "This product has no BOM yet — create an empty one on the BOM page first (a request must belong to a recipe)")] : []), ...(!productSku ? [tx("ยังไม่เลือกสินค้า", "No product selected")] : [])];
   const ver = versions?.find((v) => v.id === verId) ?? null;
   const send = async () => {
     if (!merged || !ver || problems.length) return;
-    if (merged.lines.length > 300) { toast.error("รายการรวมเกิน 300 บรรทัด — แยกส่งเป็นหลายครั้ง"); return; }
+    if (merged.lines.length > 300) { toast.error(tx("รายการรวมเกิน 300 บรรทัด — แยกส่งเป็นหลายครั้ง", "Over 300 lines in total — send in several parts")); return; }
     setSending(true);
     try {
       const summary = freshIssues.map((i) => `${i.name}: ชิ้นงาน ${fmt(i.pieceArea / 10000, 3)} ตร.ม./ใบ · ใช้ผ้า ${i.efficiency}% · เผื่อเสียบรรทัด ${i.lineWaste}%`).join(" | ");
@@ -271,40 +287,40 @@ export function PatternBomTab() {
         }),
       });
       const j = await res.json() as { data?: { id: string }; error?: string };
-      if (!res.ok || !j.data?.id) throw new Error(j.error || "ส่งไม่สำเร็จ");
+      if (!res.ok || !j.data?.id) throw new Error(j.error || tx("ส่งไม่สำเร็จ", "Couldn't send"));
       const id = j.data.id;
-      toast.undo(`ส่งร่างสูตร ${productSku} เข้าคิวขอแก้สูตรแล้ว — รอหัวหน้าอนุมัติ`, async () => {
+      toast.undo(tx(`ส่งร่างสูตร ${productSku} เข้าคิวขอแก้สูตรแล้ว — รอหัวหน้าอนุมัติ`, `Recipe draft for ${productSku} is in the change queue — waiting for approval`), async () => {
         const r = await apiFetch("/api/bom/change-requests", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action: "cancel" }) });
-        if (r.ok) toast.info("ยกเลิกคำขอแล้ว"); else toast.error("ยกเลิกไม่สำเร็จ — คำขออาจถูกดำเนินการไปแล้ว");
-      }, { ms: 10000, label: "ยกเลิกคำขอ" });
-    } catch (e) { toast.error(e instanceof Error ? e.message : "ส่งไม่สำเร็จ", { details: e }); }
+        if (r.ok) toast.info(tx("ยกเลิกคำขอแล้ว", "Request cancelled")); else toast.error(tx("ยกเลิกไม่สำเร็จ — คำขออาจถูกดำเนินการไปแล้ว", "Couldn't cancel — it may already have been handled"));
+      }, { ms: 10000, label: tx("ยกเลิกคำขอ", "Cancel request") });
+    } catch (e) { toast.error(e instanceof Error ? e.message : tx("ส่งไม่สำเร็จ", "Couldn't send"), { details: e }); }
     finally { setSending(false); }
   };
 
   // ── ร่างงาน ──
   const [draftsOpen, setDraftsOpen] = useState(false);
   const [newAsk, setNewAsk] = useState(false);
-  const full = () => { toast.warning(`เก็บร่างได้ ${MAX_DRAFTS} ชุด — ลบชุดเก่าก่อน`); setDraftsOpen(true); };
+  const full = () => { toast.warning(tx(`เก็บร่างได้ ${MAX_DRAFTS} ชุด — ลบชุดเก่าก่อน`, `You can keep ${MAX_DRAFTS} drafts — delete an old one first`)); setDraftsOpen(true); };
   const saveDraft = () => {
     const id = draftId ?? pbId("d");
     const rest = saved.filter((s) => s.id !== id);
     if (!draftId && rest.length >= MAX_DRAFTS) { full(); return; }
-    setSaved([{ id, at: new Date().toISOString(), d: { ...d, title: d.title || "ไม่มีชื่อ" } }, ...rest]);
+    setSaved([{ id, at: new Date().toISOString(), d: { ...d, title: d.title || tx("ไม่มีชื่อ", "Untitled") } }, ...rest]);
     setDraftId(id); setDirty(false);
-    toast.success("บันทึกร่างแล้ว");
+    toast.success(tx("บันทึกร่างแล้ว", "Draft saved"));
   };
   const dupDraft = (s: Saved) => {
     if (saved.length >= MAX_DRAFTS) { full(); return; }
-    const row: Saved = { id: pbId("d"), at: new Date().toISOString(), d: { ...s.d, title: `${s.d.title || "ไม่มีชื่อ"} (สำเนา)`.slice(0, 120) } };
+    const row: Saved = { id: pbId("d"), at: new Date().toISOString(), d: { ...s.d, title: tx(`${s.d.title || "ไม่มีชื่อ"} (สำเนา)`, `${s.d.title || "Untitled"} (copy)`).slice(0, 120) } };
     setSaved([row, ...saved]);
-    toast.success("ทำสำเนาร่างแล้ว");
+    toast.success(tx("ทำสำเนาร่างแล้ว", "Draft copied"));
   };
   const openDraft = (s: Saved) => { setD(s.d); setDraftId(s.id); setDirty(false); setIssues({}); setDraftsOpen(false); setStep(s.d.pieces.length ? "pieces" : "import"); };
   const deleteDraft = (s: Saved) => {
     const before = saved;
     setSaved(saved.filter((x) => x.id !== s.id));
     if (draftId === s.id) setDraftId(null);
-    toast.undo(`ลบร่าง “${s.d.title}” แล้ว`, () => setSaved(before));
+    toast.undo(tx(`ลบร่าง “${s.d.title}” แล้ว`, `Draft “${s.d.title}” deleted`), () => setSaved(before));
   };
   const startNew = () => { setD(emptyDraft()); setDraftId(null); setDirty(false); setIssues({}); setStep("import"); setNewAsk(false); };
 
@@ -317,12 +333,12 @@ export function PatternBomTab() {
     <div className="space-y-3">
       {/* หัว: ชื่องาน + ร่าง */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-100 bg-white p-3">
-        <input value={d.title} onChange={(e) => edit((x) => ({ ...x, title: e.target.value.slice(0, 120) }))} placeholder="ชื่องาน เช่น กระเป๋าโท้ท รุ่น A" className={`${inputCls} min-w-0 flex-1 sm:max-w-sm`} />
-        {dirty && <span className="text-xs text-amber-600">ยังไม่บันทึก</span>}
+        <input value={d.title} onChange={(e) => edit((x) => ({ ...x, title: e.target.value.slice(0, 120) }))} placeholder={tx("ชื่องาน เช่น กระเป๋าโท้ท รุ่น A", "Job name, e.g. Tote model A")} className={`${inputCls} min-w-0 flex-1 sm:max-w-sm`} />
+        {dirty && <span className="text-xs text-amber-600">{tx("ยังไม่บันทึก", "Not saved")}</span>}
         <div className="ml-auto flex flex-wrap gap-2">
-          <button type="button" className={btn} onClick={() => saveDraft()} disabled={!d.pieces.length && !d.trims.length}><Icon name="device-floppy" /> บันทึกร่าง</button>
-          <button type="button" className={btn} onClick={() => setDraftsOpen(true)}><Icon name="file" /> ร่างของฉัน ({saved.length})</button>
-          <button type="button" className={btn} onClick={() => (dirty ? setNewAsk(true) : startNew())}><Icon name="plus" /> งานใหม่</button>
+          <button type="button" className={btn} onClick={() => saveDraft()} disabled={!d.pieces.length && !d.trims.length}><Icon name="device-floppy" />{tx(" บันทึกร่าง", " Save draft")}</button>
+          <button type="button" className={btn} onClick={() => setDraftsOpen(true)}><Icon name="file" />{tx(" ร่างของฉัน (", " My drafts (")}{saved.length})</button>
+          <button type="button" className={btn} onClick={() => (dirty ? setNewAsk(true) : startNew())}><Icon name="plus" />{tx(" งานใหม่", " New job")}</button>
         </div>
       </div>
 
@@ -330,7 +346,7 @@ export function PatternBomTab() {
         {STEPS.map((s) => (
           <button key={s.key} type="button" data-tab-key={s.key} onClick={() => setStep(s.key)}
             className={`-mb-px inline-flex shrink-0 items-center gap-1 border-b-2 px-3 py-2 text-sm font-medium ${step === s.key ? "border-indigo-600 text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
-            {s.label}{doneOf[s.key] && <Icon name="circle-check" className="text-emerald-500" />}
+            {tx(s.label, s.en)}{doneOf[s.key] && <Icon name="circle-check" className="text-emerald-500" />}
           </button>
         ))}
       </ScrollTabs>
@@ -338,30 +354,36 @@ export function PatternBomTab() {
       {step === "import" && (
         <div className="grid gap-3 md:grid-cols-2">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <h3 className="mb-1 flex items-center gap-2 font-semibold text-slate-700"><Icon name="upload" /> ไฟล์แพตเทิร์น</h3>
-            <p className="mb-3 text-sm text-slate-500">CLO3D ส่งออกเป็น DXF (AAMA/ASTM) · Illustrator บันทึกแบบ PDF Compatible (.ai) · .pdf · .svg — ขนาดอ่านจากไฟล์ 1:1 (DXF ไม่บอกหน่วย เลือกหน่วยได้ในหน้าถัดไป)</p>
+            <h3 className="mb-1 flex items-center gap-2 font-semibold text-slate-700"><Icon name="upload" />{tx(" ไฟล์แพตเทิร์น", " Pattern file")}</h3>
+            <p className="mb-3 text-sm text-slate-500">{tx("CLO3D ส่งออกเป็น DXF (AAMA/ASTM) · Illustrator บันทึกแบบ PDF Compatible (.ai) · .pdf · .svg — ขนาดอ่านจากไฟล์ 1:1 (DXF ไม่บอกหน่วย เลือกหน่วยได้ในหน้าถัดไป)", "CLO3D exports DXF (AAMA/ASTM) · Illustrator saved as PDF Compatible (.ai) · .pdf · .svg — sizes are read 1:1 (DXF has no unit; choose it on the next screen)")}</p>
             <input ref={fileRef} type="file" hidden accept={IMPORT_EXTS.map((e) => `.${e}`).join(",")} onChange={(e) => { void pickFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
-            <button type="button" className={btnMain} onClick={() => fileRef.current?.click()}><Icon name="upload" /> เลือกไฟล์</button>
+            <button type="button" className={btnMain} onClick={() => fileRef.current?.click()}><Icon name="upload" />{tx(" เลือกไฟล์", " Choose file")}</button>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <h3 className="mb-1 flex items-center gap-2 font-semibold text-slate-700"><Icon name="camera" /> ถ่ายรูปแบบกระดาษ</h3>
-            <p className="mb-3 text-sm text-slate-500">วางแบบบนพื้นเรียบ ใส่แผ่น A4/A3 หรือการ์ด 10×10 ซม. ที่มีเครื่องหมาย 4–8 ใบรอบ ๆ — ระบบหาเครื่องหมายเอง แก้เอียงและเลนส์ด้วยการคำนวณ (ไม่ให้ AI เดาขนาด) ถ้าคมไม่พอหรือเครื่องหมายไม่ครอบชิ้นจะบอกให้ถ่ายใหม่</p>
+            <h3 className="mb-1 flex items-center gap-2 font-semibold text-slate-700"><Icon name="camera" />{tx(" ถ่ายรูปแบบกระดาษ", " Photo of a paper pattern")}</h3>
+            <p className="mb-3 text-sm text-slate-500">{tx("วางแบบบนพื้นเรียบ ใส่แผ่น A4/A3 หรือการ์ด 10×10 ซม. ที่มีเครื่องหมาย 4–8 ใบรอบ ๆ — ระบบหาเครื่องหมายเอง แก้เอียงและเลนส์ด้วยการคำนวณ (ไม่ให้ AI เดาขนาด) ถ้าคมไม่พอหรือเครื่องหมายไม่ครอบชิ้นจะบอกให้ถ่ายใหม่", "Lay the pattern flat with an A4/A3 sheet or 10×10 cm marker cards (4–8) around it — markers are found automatically and tilt/lens are corrected by calculation (AI does not guess sizes). You'll be asked to retake it if it's blurry or not covered")}</p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={btnMain} onClick={() => setPhotoAsk(true)}><Icon name="camera" /> เลือกรูป</button>
-              <a href="/print/pattern-markers" target="_blank" rel="noreferrer" className={btn}><Icon name="printer" /> พิมพ์แผ่นเครื่องหมาย</a>
+              <button type="button" className={btnMain} onClick={() => setPhotoAsk(true)}><Icon name="camera" />{tx(" เลือกรูป", " Choose photo")}</button>
+              <a href="/print/pattern-markers" target="_blank" rel="noreferrer" className={btn}><Icon name="printer" />{tx(" พิมพ์แผ่นเครื่องหมาย", " Print marker sheet")}</a>
             </div>
           </div>
-          {d.pieces.length > 0 && <p className="text-sm text-slate-500 md:col-span-2">มีแล้ว {d.pieces.length} ชิ้น — นำเข้าเพิ่มจะต่อท้าย · <button type="button" className="text-indigo-600 underline" onClick={() => setStep("pieces")}>ไปตรวจชิ้น</button></p>}
+          <div {...glbDrop.zone("glb")} className={`rounded-xl border bg-white p-4 md:col-span-2 ${glbDrop.over ? "border-indigo-500 ring-2 ring-indigo-200" : "border-slate-200"}`}>
+            <h3 className="mb-1 flex items-center gap-2 font-semibold text-slate-700"><Icon name="box" /> {tx("โมเดล 3D (.glb)", "3D model (.glb)")}</h3>
+            <p className="mb-3 text-sm text-slate-500">{tx("ลากไฟล์มาวางได้เลย — ไฟล์จาก CLO3D ได้แบบตัดตามที่ออกแบบไว้ · ไฟล์จากโปรแกรมอื่นระบบคลี่ผิวให้เป็นร่างประเมิน แล้วแก้แนวเย็บได้ · เลือกชั้นวัสดุ วางอะไหล่ และดูลำดับเย็บบนภาพ 3D", "Drop the file here — CLO3D files give the designed pattern · other files are unfolded as an estimate you can correct · choose layers, place trims and see the sewing order in 3D")}</p>
+            <input ref={modelRef} type="file" hidden accept=".glb" onChange={(e) => { pickGlb(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+            <button type="button" className={btnMain} onClick={() => modelRef.current?.click()}><Icon name="upload" /> {tx("เลือกโมเดล", "Choose model")}</button>
+          </div>
+          {d.pieces.length > 0 && <p className="text-sm text-slate-500 md:col-span-2">{tx("มีแล้ว ", "Already ")}{d.pieces.length}{tx(" ชิ้น — นำเข้าเพิ่มจะต่อท้าย · ", " pieces — new imports are added after them · ")}<button type="button" className="text-indigo-600 underline" onClick={() => setStep("pieces")}>{tx("ไปตรวจชิ้น", "Check pieces")}</button></p>}
         </div>
       )}
 
       {step === "pieces" && (
         <div className="space-y-3">
-          {!d.pieces.length ? <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">ยังไม่มีชิ้น — <button type="button" className="text-indigo-600 underline" onClick={() => setStep("import")}>นำเข้าไฟล์หรือรูป</button></div> : <>
+          {!d.pieces.length ? <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">{tx("ยังไม่มีชิ้น — ", "No pieces yet — ")}<button type="button" className="text-indigo-600 underline" onClick={() => setStep("import")}>{tx("นำเข้าไฟล์หรือรูป", "import a file or photo")}</button></div> : <>
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-slate-500">{d.pieces.length} ชิ้น · ตัด {d.pieces.reduce((s, p) => s + p.count, 0)} ชิ้น/ใบ · ยังไม่เลือกวัสดุ {d.pieces.filter((p) => !p.mat).length}</span>
+              <span className="text-slate-500">{d.pieces.length}{tx(" ชิ้น · ตัด ", " pieces · cut ")}{d.pieces.reduce((s, p) => s + p.count, 0)}{tx(" ชิ้น/ใบ · ยังไม่เลือกวัสดุ ", " per bag · no material yet ")}{d.pieces.filter((p) => !p.mat).length}</span>
               <div className="ml-auto flex flex-wrap gap-2">
-                {d.pieces.some((p) => !p.mat) && <div className="w-64"><ComponentPicker sku="" name="" placeholder="ใส่วัสดุให้ทุกชิ้นที่ว่าง…" onPick={(c) => matAll(toMat(c))} /></div>}
+                {d.pieces.some((p) => !p.mat) && <div className="w-64"><ComponentPicker sku="" name="" placeholder={tx("ใส่วัสดุให้ทุกชิ้นที่ว่าง…", "Set material for all empty pieces…")} onPick={(c) => matAll(toMat(c))} /></div>}
                 <button type="button" className={btn} onClick={() => download("dxf")}><Icon name="download" /> DXF</button>
                 <button type="button" className={btn} onClick={() => download("dxf-aama")}><Icon name="download" /> DXF (AAMA)</button>
                 <button type="button" className={btn} onClick={() => download("svg")}><Icon name="download" /> SVG</button>
@@ -373,28 +395,28 @@ export function PatternBomTab() {
                 return (
                   <div key={p.id} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
                     <div className="flex gap-3">
-                      <button type="button" onClick={() => setShapeFor(p.id)} title="แก้ทรง (ขนาดจริง)"><PieceThumb p={p} /></button>
+                      <button type="button" onClick={() => setShapeFor(p.id)} title={tx("แก้ทรง (ขนาดจริง)", "Edit shape (real size)")}><PieceThumb p={p} /></button>
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <input value={p.name} onChange={(e) => patch(p.id, { name: e.target.value.slice(0, 80) })} className={inputCls} />
-                        <div className="text-xs text-slate-500">ตัด {fmt(st.cutW, 1)}×{fmt(st.cutH, 1)} ซม. · สำเร็จ {fmt(st.sewW, 1)}×{fmt(st.sewH, 1)} · พื้นที่ {fmt(st.cutArea, 0)} ตร.ซม. · รอบรูป {fmt(st.cutPerimeter, 0)} ซม.</div>
+                        <div className="text-xs text-slate-500">{tx("ตัด ", "Cut ")}{fmt(st.cutW, 1)}×{fmt(st.cutH, 1)}{tx(" ซม. · สำเร็จ ", " cm · finished ")}{fmt(st.sewW, 1)}×{fmt(st.sewH, 1)}{tx(" · พื้นที่ ", " · area ")}{fmt(st.cutArea, 0)}{tx(" ตร.ซม. · รอบรูป ", " cm² · perimeter ")}{fmt(st.cutPerimeter, 0)}{tx(" ซม.", " cm")}</div>
                       </div>
                     </div>
                     <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
-                      <label className="min-w-0">จำนวน/ใบ<input type="number" min={1} max={99} value={p.count} onChange={(e) => patch(p.id, { count: Math.max(1, Math.min(99, Math.round(Number(e.target.value) || 1))) })} className={inputCls} /></label>
-                      <label className="min-w-0">เผื่อเย็บ ซม.
+                      <label className="min-w-0">{tx("จำนวน/ใบ", "Per bag")}<input type="number" min={1} max={99} value={p.count} onChange={(e) => patch(p.id, { count: Math.max(1, Math.min(99, Math.round(Number(e.target.value) || 1))) })} className={inputCls} /></label>
+                      <label className="min-w-0">{tx("เผื่อเย็บ ซม.", "Allowance cm")}
                         <input type="number" step={0.1} min={0} max={5} value={p.allow} onChange={(e) => changeAllow(p, Number(e.target.value))} className={`${inputCls} ${p.allowSrc === "file" ? "bg-slate-100" : ""}`} />
                       </label>
-                      <label className="min-w-0">หมุน
+                      <label className="min-w-0">{tx("หมุน", "Rotate")}
                         <select value={p.rot} onChange={(e) => patch(p.id, { rot: e.target.value as PBPiece["rot"] })} className={inputCls}>
-                          <option value="grain">ตามทางผ้า</option><option value="free">ทีละ 90°</option><option value="none">ห้ามหมุน</option>
+                          <option value="grain">{tx("ตามทางผ้า", "Along grain")}</option><option value="free">{tx("ทีละ 90°", "90° steps")}</option><option value="none">{tx("ห้ามหมุน", "No rotation")}</option>
                         </select>
                       </label>
                     </div>
-                    {p.allowSrc === "file" && <div className="mt-1 text-[11px] text-slate-500">{p.allow > 0 ? "เผื่อเย็บจากไฟล์ (มีทั้งเส้นตัด+เส้นเย็บ)" : "เส้นนี้คือเส้นตัด รวมเผื่อแล้ว"} — ล็อกไว้ไม่ให้บวกซ้ำ</div>}
-                    <div className="mt-2"><ComponentPicker sku={p.mat?.sku ?? ""} name={p.mat?.name ?? ""} imageKey={p.mat?.image_key} placeholder="— เลือกวัสดุ —" onPick={(c) => patch(p.id, { mat: toMat(c) })} /></div>
+                    {p.allowSrc === "file" && <div className="mt-1 text-[11px] text-slate-500">{p.allow > 0 ? tx("เผื่อเย็บจากไฟล์ (มีทั้งเส้นตัด+เส้นเย็บ)", "Allowance from file (has both cut and sew lines)") : tx("เส้นนี้คือเส้นตัด รวมเผื่อแล้ว", "This is the cut line, allowance included")}{tx(" — ล็อกไว้ไม่ให้บวกซ้ำ", " — locked so it isn't added twice")}</div>}
+                    <div className="mt-2"><ComponentPicker sku={p.mat?.sku ?? ""} name={p.mat?.name ?? ""} imageKey={p.mat?.image_key} placeholder={tx("— เลือกวัสดุ —", "— Choose material —")} onPick={(c) => patch(p.id, { mat: toMat(c) })} /></div>
                     {!p.mat && p.matHint && <MatSuggest hint={p.matHint} onPick={(c) => patch(p.id, { mat: toMat(c) })} />}
                     <div className="mt-2 flex justify-end gap-1">
-                      <button type="button" className={btn} onClick={() => setShapeFor(p.id)}><Icon name="pencil" /> แก้ทรง</button>
+                      <button type="button" className={btn} onClick={() => setShapeFor(p.id)}><Icon name="pencil" />{tx(" แก้ทรง", " Edit shape")}</button>
                       <button type="button" className={btn} onClick={() => dupPiece(p)}><Icon name="copy" /></button>
                       <button type="button" className={`${btn} text-rose-600`} onClick={() => removePiece(p)}><Icon name="trash" /></button>
                     </div>
@@ -408,8 +430,8 @@ export function PatternBomTab() {
 
       {step === "trims" && (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-sm text-slate-500">อะไหล่/วัสดุที่ไฟล์แพตเทิร์นไม่มี เช่น ซิป หัวซิป ห่วง ป้าย ด้าย — จำนวนต่อ 1 ใบ</p>
-          <div className="max-w-md"><ComponentPicker sku="" name="" placeholder="+ ค้นอะไหล่ / วัตถุดิบ" onPick={addTrim} /></div>
+          <p className="text-sm text-slate-500">{tx("อะไหล่/วัสดุที่ไฟล์แพตเทิร์นไม่มี เช่น ซิป หัวซิป ห่วง ป้าย ด้าย — จำนวนต่อ 1 ใบ", "Trims the pattern file doesn't have, e.g. zips, sliders, rings, labels, thread — quantity per bag")}</p>
+          <div className="max-w-md"><ComponentPicker sku="" name="" placeholder={tx("+ ค้นอะไหล่ / วัตถุดิบ", "+ Find trims / materials")} onPick={addTrim} /></div>
           {d.trims.length > 0 && (
             <div className="divide-y divide-slate-100">
               {d.trims.map((t) => (
@@ -428,35 +450,35 @@ export function PatternBomTab() {
       {step === "nest" && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3 text-sm">
-            <label>จัดวางทีละ (ใบ)<input type="number" min={1} max={500} value={d.sets} onChange={(e) => edit((x) => ({ ...x, sets: Math.max(1, Math.min(500, Math.round(Number(e.target.value) || 1))) }))} className={`${inputCls} w-24`} /></label>
-            <p className="max-w-md text-xs text-slate-500">วางหลายใบพร้อมกันได้ผลใกล้การตัดจริง (ชิ้นเล็กแทรกช่องว่างได้) — ผลหารกลับเป็นต่อ 1 ใบ</p>
-            <button type="button" className={`${btnMain} ml-auto`} disabled={!mats.length || !!busy} onClick={() => void runNest()}><Icon name="layout-grid" /> {busy ? "กำลังจัดวาง…" : "จัดวางทุกวัสดุ"}</button>
-            {busy && <button type="button" className={btn} onClick={() => stopRef.current?.()}><Icon name="x" /> หยุด</button>}
+            <label>{tx("จัดวางทีละ (ใบ)", "Nest at a time (bags)")}<input type="number" min={1} max={500} value={d.sets} onChange={(e) => edit((x) => ({ ...x, sets: Math.max(1, Math.min(500, Math.round(Number(e.target.value) || 1))) }))} className={`${inputCls} w-24`} /></label>
+            <p className="max-w-md text-xs text-slate-500">{tx("วางหลายใบพร้อมกันได้ผลใกล้การตัดจริง (ชิ้นเล็กแทรกช่องว่างได้) — ผลหารกลับเป็นต่อ 1 ใบ", "Nesting several bags together is closer to real cutting (small pieces fill gaps) — the result is divided back per bag")}</p>
+            <button type="button" className={`${btnMain} ml-auto`} disabled={!mats.length || !!busy} onClick={() => void runNest()}><Icon name="layout-grid" /> {busy ? tx("กำลังจัดวาง…", "Nesting…") : tx("จัดวางทุกวัสดุ", "Nest all materials")}</button>
+            {busy && <button type="button" className={btn} onClick={() => stopRef.current?.()}><Icon name="x" />{tx(" หยุด", " Stop")}</button>}
           </div>
-          {!mats.length && <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">เลือกวัสดุให้ชิ้นก่อน (② ตรวจชิ้น)</div>}
+          {!mats.length && <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">{tx("เลือกวัสดุให้ชิ้นก่อน (② ตรวจชิ้น)", "Choose materials for the pieces first (② Check pieces)")}</div>}
           <div className="grid gap-3 lg:grid-cols-2">
             {mats.map((m) => {
               const i = issues[m.sku], ok = fresh(m), n = d.pieces.filter((p) => p.mat?.sku === m.sku).length;
               const yard = (cm2: number) => cm2 / Math.max(1, faceOf(m)) / YARD_CM;
               return (
                 <div key={m.sku} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
-                  <div className="mb-2 flex items-center gap-2"><b className="truncate">{m.name}</b><span className="text-xs text-slate-400">{m.sku} · {n} ชิ้น</span></div>
+                  <div className="mb-2 flex items-center gap-2"><b className="truncate">{m.name}</b><span className="text-xs text-slate-400">{m.sku} · {n}{tx(" ชิ้น", " pieces")}</span></div>
                   <div className="grid grid-cols-2 gap-2 text-xs">
-                    <label>หน้ากว้าง ซม.<input type="number" min={1} value={faceOf(m) || ""} onChange={(e) => edit((x) => ({ ...x, face: { ...x.face, [m.sku]: Math.max(0, Number(e.target.value) || 0) } }))} className={inputCls} /></label>
-                    <label>เผื่อเสียเพิ่ม %<input type="number" min={0} max={50} value={extraOf(m)} onChange={(e) => edit((x) => ({ ...x, extra: { ...x.extra, [m.sku]: Math.max(0, Math.min(50, Number(e.target.value) || 0)) } }))} className={inputCls} /></label>
+                    <label>{tx("หน้ากว้าง ซม.", "Width cm")}<input type="number" min={1} value={faceOf(m) || ""} onChange={(e) => edit((x) => ({ ...x, face: { ...x.face, [m.sku]: Math.max(0, Number(e.target.value) || 0) } }))} className={inputCls} /></label>
+                    <label>{tx("เผื่อเสียเพิ่ม %", "Extra waste %")}<input type="number" min={0} max={50} value={extraOf(m)} onChange={(e) => edit((x) => ({ ...x, extra: { ...x.extra, [m.sku]: Math.max(0, Math.min(50, Number(e.target.value) || 0)) } }))} className={inputCls} /></label>
                   </div>
                   {i && ok ? (
                     <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
-                      <div className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">พื้นที่ชิ้นงาน / ใบ</div><b>{fmt(i.pieceArea / 10000, 4)} ตร.ม.</b></div>
-                      <div className="rounded-lg bg-indigo-50 p-2"><div className="text-xs text-indigo-500">ปริมาณเบิกจริง / ใบ</div><b className="text-indigo-700">{fmt(yard(i.issueArea), 3)} หลา</b><div className="text-[11px] text-slate-500">ยาว {fmt(i.usedLenPerSet, 1)} ซม. + เผื่อ {i.extraWaste}%</div></div>
-                      <div className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">ใช้ผ้าได้</div><b>{i.efficiency}%</b></div>
-                      <div className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">เผื่อเสียที่ลงสูตร</div><b>{i.lineWaste}%</b></div>
-                      {i.failed.length > 0 && <div className="col-span-2 rounded-lg bg-rose-50 p-2 text-xs text-rose-700"><Icon name="alert-triangle" /> ชิ้นใหญ่กว่าหน้ากว้าง: {i.failed.join(", ")}</div>}
+                      <div className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">{tx("พื้นที่ชิ้นงาน / ใบ", "Piece area / bag")}</div><b>{fmt(i.pieceArea / 10000, 4)}{tx(" ตร.ม.", " m²")}</b></div>
+                      <div className="rounded-lg bg-indigo-50 p-2"><div className="text-xs text-indigo-500">{tx("ปริมาณเบิกจริง / ใบ", "Actual issue / bag")}</div><b className="text-indigo-700">{fmt(yard(i.issueArea), 3)}{tx(" หลา", " yd")}</b><div className="text-[11px] text-slate-500">{tx("ยาว ", "Length ")}{fmt(i.usedLenPerSet, 1)}{tx(" ซม. + เผื่อ ", " cm + waste ")}{i.extraWaste}%</div></div>
+                      <div className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">{tx("ใช้ผ้าได้", "Fabric used")}</div><b>{i.efficiency}%</b></div>
+                      <div className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">{tx("เผื่อเสียที่ลงสูตร", "Waste on recipe")}</div><b>{i.lineWaste}%</b></div>
+                      {i.failed.length > 0 && <div className="col-span-2 rounded-lg bg-rose-50 p-2 text-xs text-rose-700"><Icon name="alert-triangle" />{tx(" ชิ้นใหญ่กว่าหน้ากว้าง: ", " Pieces wider than the fabric: ")}{i.failed.join(", ")}</div>}
                     </div>
                   ) : (
                     <div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-500">
-                      <span>{i ? "ชิ้น/ค่าตั้งเปลี่ยน — จัดวางใหม่" : "ยังไม่จัดวาง"}</span>
-                      <button type="button" className={btn} disabled={!!busy} onClick={() => void runNest(m.sku)}>{busy === m.sku ? "กำลังจัดวาง…" : "จัดวาง"}</button>
+                      <span>{i ? tx("ชิ้น/ค่าตั้งเปลี่ยน — จัดวางใหม่", "Pieces or settings changed — nest again") : tx("ยังไม่จัดวาง", "Not nested yet")}</span>
+                      <button type="button" className={btn} disabled={!!busy} onClick={() => void runNest(m.sku)}>{busy === m.sku ? tx("กำลังจัดวาง…", "Nesting…") : tx("จัดวาง", "Nest")}</button>
                     </div>
                   )}
                 </div>
@@ -469,37 +491,37 @@ export function PatternBomTab() {
       {step === "send" && (
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
-            <label className="block">สินค้า (SKU ที่จะใช้สูตรนี้)
-              <SkuPicker value={null} placeholder={d.product ? `${d.product.sku} ${d.product.name}` : "ค้นรหัส / ชื่อสินค้า..."} onChange={(v: SkuPickerValue | null) => { if (v) edit((x) => ({ ...x, product: { sku: v.code, name: v.name } })); }} />
+            <label className="block">{tx("สินค้า (SKU ที่จะใช้สูตรนี้)", "Product (SKU that will use this recipe)")}
+              <SkuPicker value={null} placeholder={d.product ? `${d.product.sku} ${d.product.name}` : tx("ค้นรหัส / ชื่อสินค้า...", "Search code / product name...")} onChange={(v: SkuPickerValue | null) => { if (v) edit((x) => ({ ...x, product: { sku: v.code, name: v.name } })); }} />
             </label>
-            {d.product && <div className="text-xs text-slate-500">เลือกแล้ว: <b>{d.product.sku}</b> {d.product.name}</div>}
+            {d.product && <div className="text-xs text-slate-500">{tx("เลือกแล้ว: ", "Selected: ")}<b>{d.product.sku}</b> {d.product.name}</div>}
             {versions && versions.length > 0 && (
-              <label className="block">เวอร์ชันสูตร
+              <label className="block">{tx("เวอร์ชันสูตร", "Recipe version")}
                 <select value={verId} onChange={(e) => setVerId(e.target.value)} className={inputCls}>
-                  {versions.map((v) => <option key={v.id} value={v.id}>{v.bom_code}{v.version ? ` · v${v.version}` : ""}{v.is_default ? " (ใช้อยู่)" : ""}{v.status ? ` · ${v.status}` : ""}</option>)}
+                  {versions.map((v) => <option key={v.id} value={v.id}>{v.bom_code}{v.version ? ` · v${v.version}` : ""}{v.is_default ? tx(" (ใช้อยู่)", " (in use)") : ""}{v.status ? ` · ${v.status}` : ""}</option>)}
                 </select>
               </label>
             )}
             <fieldset className="space-y-1">
-              <legend className="mb-1">รวมกับสูตรเดิมแบบไหน</legend>
-              <label className="flex items-start gap-2"><input type="radio" checked={mode === "replace_cut"} onChange={() => setMode("replace_cut")} className="mt-1" /><span>แทนชิ้นตัดเดิมของวัสดุเดียวกัน <span className="text-xs text-slate-500">(อะไหล่/วัสดุอื่นในสูตรเดิมคงไว้)</span></span></label>
-              <label className="flex items-start gap-2"><input type="radio" checked={mode === "append"} onChange={() => setMode("append")} className="mt-1" /><span>ต่อท้ายสูตรเดิม</span></label>
+              <legend className="mb-1">{tx("รวมกับสูตรเดิมแบบไหน", "How to combine with the current recipe")}</legend>
+              <label className="flex items-start gap-2"><input type="radio" checked={mode === "replace_cut"} onChange={() => setMode("replace_cut")} className="mt-1" /><span>{tx("แทนชิ้นตัดเดิมของวัสดุเดียวกัน ", "Replace existing cut lines of the same material ")}<span className="text-xs text-slate-500">{tx("(อะไหล่/วัสดุอื่นในสูตรเดิมคงไว้)", "(other trims/materials stay)")}</span></span></label>
+              <label className="flex items-start gap-2"><input type="radio" checked={mode === "append"} onChange={() => setMode("append")} className="mt-1" /><span>{tx("ต่อท้ายสูตรเดิม", "Add after the current recipe")}</span></label>
             </fieldset>
-            <label className="flex items-center gap-2"><input type="checkbox" checked={attachShape} onChange={(e) => setAttachShape(e.target.checked)} /> แนบรูปทรงชิ้นไปกับบรรทัด (เปิดดู/พิมพ์แบบตัดได้ภายหลัง)</label>
-            <label className="block">หมายเหตุถึงผู้อนุมัติ<textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 500))} rows={2} className="w-full rounded-lg border border-slate-200 p-2 text-sm" /></label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={attachShape} onChange={(e) => setAttachShape(e.target.checked)} />{tx(" แนบรูปทรงชิ้นไปกับบรรทัด (เปิดดู/พิมพ์แบบตัดได้ภายหลัง)", " Attach piece shapes to the lines (view/print cutting patterns later)")}</label>
+            <label className="block">{tx("หมายเหตุถึงผู้อนุมัติ", "Note to approver")}<textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 500))} rows={2} className="w-full rounded-lg border border-slate-200 p-2 text-sm" /></label>
             {problems.length > 0 && <ul className="space-y-0.5 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">{problems.map((x) => <li key={x}>• {x}</li>)}</ul>}
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={btnMain} disabled={!!problems.length || !merged || sending} onClick={() => void send()}><Icon name="send" /> {sending ? "กำลังส่ง…" : "ส่งเข้าคิวขอแก้สูตร"}</button>
-              <button type="button" className={btn} onClick={() => setQueueOpen(true)}>ดูคิวคำขอ</button>
+              <button type="button" className={btnMain} disabled={!!problems.length || !merged || sending} onClick={() => void send()}><Icon name="send" /> {sending ? tx("กำลังส่ง…", "Sending…") : tx("ส่งเข้าคิวขอแก้สูตร", "Send to change queue")}</button>
+              <button type="button" className={btn} onClick={() => setQueueOpen(true)}>{tx("ดูคิวคำขอ", "View queue")}</button>
             </div>
-            <p className="text-xs text-slate-400">ส่งแล้วยังไม่เปลี่ยนสูตรจริง — หัวหน้ากดอนุมัติในคิวก่อน · ส่งผิดกด “ยกเลิกคำขอ” ในแจ้งผลมุมจอได้</p>
+            <p className="text-xs text-slate-400">{tx("ส่งแล้วยังไม่เปลี่ยนสูตรจริง — หัวหน้ากดอนุมัติในคิวก่อน · ส่งผิดกด “ยกเลิกคำขอ” ในแจ้งผลมุมจอได้", "Sending does not change the live recipe — a manager approves it in the queue first · to take it back press “Cancel request” in the corner message")}</p>
           </div>
           <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 text-sm">
-            <h3 className="mb-2 font-semibold text-slate-700">บรรทัดที่จะเพิ่ม ({newLines.length})</h3>
-            {merged && merged.removed.length > 0 && <p className="mb-2 rounded bg-rose-50 p-2 text-xs text-rose-700">จะเอาออก {merged.removed.length} บรรทัด: {merged.removed.map((l) => `${l.component_sku}${l.piece_name ? ` (${String(l.piece_name)})` : ""}`).join(", ")}</p>}
+            <h3 className="mb-2 font-semibold text-slate-700">{tx("บรรทัดที่จะเพิ่ม (", "Lines to add (")}{newLines.length})</h3>
+            {merged && merged.removed.length > 0 && <p className="mb-2 rounded bg-rose-50 p-2 text-xs text-rose-700">{tx("จะเอาออก ", "Will remove ")}{merged.removed.length}{tx(" บรรทัด: ", " lines: ")}{merged.removed.map((l) => `${l.component_sku}${l.piece_name ? ` (${String(l.piece_name)})` : ""}`).join(", ")}</p>}
             <div className="max-h-[420px] overflow-auto">
               <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-white text-left text-slate-500"><tr><th className="py-1">วัสดุ / ชิ้น</th><th className="text-right">ชิ้น</th><th className="text-right">ขนาดตัด</th><th className="text-right">เผื่อ%</th><th className="text-right">จำนวน</th></tr></thead>
+                <thead className="sticky top-0 bg-white text-left text-slate-500"><tr><th className="py-1">{tx("วัสดุ / ชิ้น", "Material / piece")}</th><th className="text-right">{tx("ชิ้น", "Pcs")}</th><th className="text-right">{tx("ขนาดตัด", "Cut size")}</th><th className="text-right">{tx("เผื่อ%", "Waste %")}</th><th className="text-right">{tx("จำนวน", "Qty")}</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {newLines.map((l, k) => (
                     <tr key={k}><td className="py-1"><b>{l.component_sku}</b> {l.piece_name ? String(l.piece_name) : l.component_name}</td><td className="text-right">{l.pieces != null ? String(l.pieces) : ""}</td><td className="text-right">{l.cut_width ? `${String(l.cut_width)}×${String(l.cut_length)}` : ""}</td><td className="text-right">{l.waste_percent ?? 0}</td><td className="text-right">{fmt(l.qty, 4)} {l.uom ?? ""}</td></tr>
@@ -507,38 +529,39 @@ export function PatternBomTab() {
                 </tbody>
               </table>
             </div>
-            {merged && <p className="mt-2 text-xs text-slate-500">สูตรหลังรวม: {merged.lines.length} บรรทัด (เดิม {base?.lines.length ?? 0})</p>}
+            {merged && <p className="mt-2 text-xs text-slate-500">{tx("สูตรหลังรวม: ", "Recipe after merge: ")}{merged.lines.length}{tx(" บรรทัด (เดิม ", " lines (was ")}{base?.lines.length ?? 0})</p>}
           </div>
         </div>
       )}
 
       {/* ป๊อป */}
-      {file && <PatternImportModal file={file} sizeLabel="งานนี้" takenBodies={0} room={Math.max(0, 200 - d.pieces.length)} onClose={() => setFile(null)} onImport={fromFile} />}
-      <ERPModal open={photoAsk} onClose={() => setPhotoAsk(false)} title="เส้นในรูปคือเส้นอะไร" size="sm"
-        footer={<div className="flex justify-end gap-2"><button type="button" className={btn} onClick={() => setPhotoAsk(false)}>ยกเลิก</button><button type="button" className={btnMain} onClick={() => { setPhotoAsk(false); setPhotoOpen(true); }}>เลือกรูป</button></div>}>
+      {glb && <ModelImportModal file={glb} room={Math.max(0, 200 - d.pieces.length)} onClose={() => setGlb(null)} onImport={fromModel} />}
+      {file && <PatternImportModal file={file} sizeLabel={tx("งานนี้", "This job")} takenBodies={0} room={Math.max(0, 200 - d.pieces.length)} onClose={() => setFile(null)} onImport={fromFile} />}
+      <ERPModal open={photoAsk} onClose={() => setPhotoAsk(false)} title={tx("เส้นในรูปคือเส้นอะไร", "Which line is in the photo?")} size="sm"
+        footer={<div className="flex justify-end gap-2"><button type="button" className={btn} onClick={() => setPhotoAsk(false)}>{tx("ยกเลิก", "Cancel")}</button><button type="button" className={btnMain} onClick={() => { setPhotoAsk(false); setPhotoOpen(true); }}>{tx("เลือกรูป", "Choose photo")}</button></div>}>
         <div className="space-y-2 text-sm">
-          <label className="flex items-start gap-2"><input type="radio" checked={photoLine === "cut"} onChange={() => setPhotoLine("cut")} className="mt-1" /><span>ขอบกระดาษ = <b>เส้นตัด</b> (รวมเผื่อเย็บแล้ว) <span className="text-xs text-slate-500">— ระบบจะไม่บวกเผื่อเพิ่ม</span></span></label>
-          <label className="flex items-start gap-2"><input type="radio" checked={photoLine === "sew"} onChange={() => setPhotoLine("sew")} className="mt-1" /><span>ขอบกระดาษ = <b>เส้นเย็บ</b> (ขนาดสำเร็จ) — บวกเผื่อ</span></label>
-          {photoLine === "sew" && <label className="ml-6 flex items-center gap-2">เผื่อเย็บ<input type="number" step={0.1} min={0} max={5} value={photoAllow} onChange={(e) => setPhotoAllow(e.target.value)} className={`${inputCls} w-20`} />ซม.</label>}
+          <label className="flex items-start gap-2"><input type="radio" checked={photoLine === "cut"} onChange={() => setPhotoLine("cut")} className="mt-1" /><span>{tx("ขอบกระดาษ = ", "Paper edge = ")}<b>{tx("เส้นตัด", "cut line")}</b>{tx(" (รวมเผื่อเย็บแล้ว) ", " (allowance included) ")}<span className="text-xs text-slate-500">{tx("— ระบบจะไม่บวกเผื่อเพิ่ม", "— no extra allowance will be added")}</span></span></label>
+          <label className="flex items-start gap-2"><input type="radio" checked={photoLine === "sew"} onChange={() => setPhotoLine("sew")} className="mt-1" /><span>{tx("ขอบกระดาษ = ", "Paper edge = ")}<b>{tx("เส้นเย็บ", "sewing line")}</b>{tx(" (ขนาดสำเร็จ) — บวกเผื่อ", " (finished size) — add allowance")}</span></label>
+          {photoLine === "sew" && <label className="ml-6 flex items-center gap-2">{tx("เผื่อเย็บ", "Allowance")}<input type="number" step={0.1} min={0} max={5} value={photoAllow} onChange={(e) => setPhotoAllow(e.target.value)} className={`${inputCls} w-20`} />{tx("ซม.", "cm")}</label>}
         </div>
       </ERPModal>
       {photoOpen && <PhotoModal open traceOnly onClose={() => setPhotoOpen(false)} onPieces={(ps) => fromPhoto(ps)} onDraft={() => { /* ไม่ใช้ทาง AI */ }} />}
-      {shapePiece && <ShapeEditor open onClose={() => setShapeFor(null)} onSave={applyShape} initialEdit title={`แก้ทรง “${shapePiece.name}” (ขนาดจริง ซม.)`}
+      {shapePiece && <ShapeEditor open onClose={() => setShapeFor(null)} onSave={applyShape} initialEdit title={tx(`แก้ทรง “${shapePiece.name}” (ขนาดจริง ซม.)`, `Edit shape “${shapePiece.name}” (real size, cm)`)}
         fabricRef={shapePiece.mat?.face_width_cm ? { width_cm: shapePiece.mat.face_width_cm } : null}
         initial={[{ shape: shapePiece.shape, holes: shapePiece.holes, count: shapePiece.count, allow: shapePiece.allow, name: shapePiece.name, grain: shapePiece.grain, notches: shapePiece.notches }]} />}
-      <ConfirmDialog open={!!allowAsk} onClose={() => setAllowAsk(null)} title="บวกเผื่อเย็บซ้ำ?"
-        message="ชิ้นนี้มีเผื่อเย็บมาจากไฟล์/เส้นตัดแล้ว ถ้าเปลี่ยนค่า ระบบจะขยายเส้นตัดจากเส้นเย็บใหม่ — แน่ใจว่าไฟล์ไม่ได้รวมเผื่อไว้แล้ว?"
-        confirmText="เปลี่ยนค่า" variant="danger"
+      <ConfirmDialog open={!!allowAsk} onClose={() => setAllowAsk(null)} title={tx("บวกเผื่อเย็บซ้ำ?", "Add allowance twice?")}
+        message={tx("ชิ้นนี้มีเผื่อเย็บมาจากไฟล์/เส้นตัดแล้ว ถ้าเปลี่ยนค่า ระบบจะขยายเส้นตัดจากเส้นเย็บใหม่ — แน่ใจว่าไฟล์ไม่ได้รวมเผื่อไว้แล้ว?", "This piece already includes allowance from the file/cut line. Changing it expands the cut line again — are you sure the file doesn't include it?")}
+        confirmText={tx("เปลี่ยนค่า", "Change")} variant="danger"
         onConfirm={() => { const p = d.pieces.find((x) => x.id === allowAsk?.id); if (p && allowAsk) { const n = setAllow(p, allowAsk.v, true); if (n) patch(p.id, n); } setAllowAsk(null); }} />
-      <ConfirmDialog open={newAsk} onClose={() => setNewAsk(false)} onConfirm={startNew} title="เริ่มงานใหม่?" message="งานนี้ยังไม่บันทึก — เริ่มใหม่จะล้างชิ้นที่ทำไว้" confirmText="เริ่มใหม่" variant="danger" />
-      <ERPModal open={draftsOpen} onClose={() => setDraftsOpen(false)} title="ร่างของฉัน" size="md" description={`เก็บได้ ${MAX_DRAFTS} ชุด · เห็นเฉพาะตัวเอง`}>
-        {!saved.length ? <p className="py-6 text-center text-sm text-slate-500">ยังไม่มีร่าง — กด “บันทึกร่าง” ที่หัวแท็บ</p> : (
+      <ConfirmDialog open={newAsk} onClose={() => setNewAsk(false)} onConfirm={startNew} title={tx("เริ่มงานใหม่?", "Start a new job?")} message={tx("งานนี้ยังไม่บันทึก — เริ่มใหม่จะล้างชิ้นที่ทำไว้", "This job isn't saved — starting over clears its pieces")} confirmText={tx("เริ่มใหม่", "Start over")} variant="danger" />
+      <ERPModal open={draftsOpen} onClose={() => setDraftsOpen(false)} title={tx("ร่างของฉัน", "My drafts")} size="md" description={tx(`เก็บได้ ${MAX_DRAFTS} ชุด · เห็นเฉพาะตัวเอง`, `Up to ${MAX_DRAFTS} drafts · only you can see them`)}>
+        {!saved.length ? <p className="py-6 text-center text-sm text-slate-500">{tx("ยังไม่มีร่าง — กด “บันทึกร่าง” ที่หัวแท็บ", "No drafts yet — press “Save draft” at the top")}</p> : (
           <div className="divide-y divide-slate-100">
             {saved.map((s) => (
               <div key={s.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
-                <div className="min-w-0 flex-1"><b className="block truncate">{s.d.title || "ไม่มีชื่อ"}</b><span className="text-xs text-slate-500">{s.d.pieces.length} ชิ้น · {s.d.trims.length} อะไหล่{s.d.product ? ` · ${s.d.product.sku}` : ""} · {s.at ? new Date(s.at).toLocaleString("th-TH") : ""}</span></div>
-                <button type="button" className={btn} onClick={() => openDraft(s)}>เปิด</button>
-                <button type="button" className={btn} onClick={() => dupDraft(s)}><Icon name="copy" /> ทำซ้ำ</button>
+                <div className="min-w-0 flex-1"><b className="block truncate">{s.d.title || tx("ไม่มีชื่อ", "Untitled")}</b><span className="text-xs text-slate-500">{s.d.pieces.length}{tx(" ชิ้น · ", " pieces · ")}{s.d.trims.length}{tx(" อะไหล่", " trims")}{s.d.product ? ` · ${s.d.product.sku}` : ""} · {s.at ? new Date(s.at).toLocaleString("th-TH") : ""}</span></div>
+                <button type="button" className={btn} onClick={() => openDraft(s)}>{tx("เปิด", "Open")}</button>
+                <button type="button" className={btn} onClick={() => dupDraft(s)}><Icon name="copy" />{tx(" ทำซ้ำ", " Duplicate")}</button>
                 <button type="button" className={`${btn} text-rose-600`} onClick={() => deleteDraft(s)}><Icon name="trash" /></button>
               </div>
             ))}
