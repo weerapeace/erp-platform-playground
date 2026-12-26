@@ -14,6 +14,7 @@
  * กติกา: lib/piecework-dispatch.ts · API: /api/mo/piecework/batch
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { ERPModal } from "@/components/modal";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { HoverImage } from "@/components/hover-image";
@@ -28,17 +29,22 @@ import { SaveButton } from "@/components/save-button";
 import { Popover } from "@/components/popover";
 import { SeatPersonPicker, PersonAvatar } from "@/components/seat-map";
 import { parseScanned } from "@/lib/scan-code";
-import { PwJobPicker, PW_FALLBACK_ICON, type PwBomJob } from "./pw-job-picker";
+import type { PwBomJob } from "./pw-job-picker";
 import { ScrollTabs } from "@/components/scroll-tabs";
-import { PwRateBadge } from "./pw-ui";
-import { PwColorSplit } from "./pw-color-split";
-import { PwConfirmQueue, PwRateQueue } from "./pw-review-queues";
-import { PwBundles } from "./pw-bundles";
+import { PW_FALLBACK_ICON, PwRateBadge } from "./pw-ui";
+import { LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import { bkkDate } from "@/lib/mo-sales-match";
 import { pwDupLines, pwJobKey, pwJobStates, pwPersonTotals, pwRestLine, pwValidate, type PwLine } from "@/lib/piecework-dispatch";
 import { pwClassifyScan } from "@/lib/piecework-scan";
 import type { PwJob, PwJobSet, PwMoInfo, PwRateHit, PwRow } from "@/app/api/mo/piecework/batch/route";
+
+// แต่ละแท็บ + ป๊อปเลือกงาน โหลดตอนกดใช้ (หน้าเปิดเร็ว) — ห้าม import แบบปกติ ไม่งั้นติดมาตั้งแต่เปิดหน้า
+const PwColorSplit = dynamic(() => import("./pw-color-split").then((m) => m.PwColorSplit), { ssr: false, loading: () => <LoadingState rows={5} /> });
+const PwConfirmQueue = dynamic(() => import("./pw-review-queues").then((m) => m.PwConfirmQueue), { ssr: false, loading: () => <LoadingState rows={5} /> });
+const PwRateQueue = dynamic(() => import("./pw-review-queues").then((m) => m.PwRateQueue), { ssr: false, loading: () => <LoadingState rows={5} /> });
+const PwBundles = dynamic(() => import("./pw-bundles").then((m) => m.PwBundles), { ssr: false, loading: () => <LoadingState rows={5} /> });
+const PwJobPicker = dynamic(() => import("./pw-job-picker").then((m) => m.PwJobPicker), { ssr: false });
 
 type Person = { id: string; name: string; nickname?: string | null; code?: string | null; department_id?: string | null; photo?: string | null };
 /** factor = ตัวคูณที่โชว์บนช่องจำนวน (ป้าย ×2) — ใช้บนจอเท่านั้น ไม่ส่งไปบันทึก */

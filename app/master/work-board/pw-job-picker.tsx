@@ -16,10 +16,10 @@ import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { SCENE_ICONS } from "@/lib/icon-scenes";
+import { PW_FALLBACK_ICON } from "./pw-ui";
 import type { PwJob } from "@/app/api/mo/piecework/batch/route";
 import type { PieceworkJobManage } from "@/app/api/admin/piecework-jobs/route";
 
-export const PW_FALLBACK_ICON = "i:list-check";
 const PW_SCENES = ["sc-fold", "sc-rivet", "sc-needle", "sc-seam", "sc-star", "sc-stuff", "sc-scissors", "sc-box"];
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 
