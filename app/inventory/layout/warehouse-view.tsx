@@ -77,6 +77,8 @@ import type { WherePlace } from "@/lib/warehouse-where";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
 import { ConfirmDialog } from "@/components/modal";
 import { BuildingBar, CopyBuildingDialog, FlipDialog } from "./building-tools";
+import { BuildingCards } from "./building-cards";
+import { Choice } from "@/components/choice";
 import { floorClashes, mirrorPieces, mirrorTree, type MirrorAxis } from "@/lib/warehouse-mirror";
 import { buildingCopySpot, copyBuilding, type BuildingCopyMode } from "@/lib/warehouse-building-copy";
 import { CountCard, useCountOverlay } from "./count-panel";
@@ -130,6 +132,8 @@ const WarehouseWherePanel = dynamic(() => import("@/components/warehouse-where")
 const FlowView = dynamic(() => import("./flow").then((m) => m.FlowView), { ssr: false, loading: () => <LoadingState /> });
 const WarehouseWhereModal = dynamic(() => import("@/components/warehouse-where").then((m) => m.WarehouseWhereModal), { ssr: false });
 
+const SITE_VIEW_KEY = "wh3d-site-view";
+
 export function WarehouseView({ embedded = false, zoneTotals, request }: {
   /** อยู่ในหน้าแท็บ (หัวเรื่องอยู่ที่หน้าแม่) */
   embedded?: boolean;
@@ -154,6 +158,13 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   };
   useEffect(() => { if (new URLSearchParams(window.location.search).get("mode") === "flow") setMode("flow"); }, []);
   const [sel, setSel] = useState<Sel>(null);
+  /** หน้าทุกตึก: ภาพ 3D หรือการ์ดตึก/ชั้น (จำไว้ในเครื่อง) */
+  const [siteView, setSiteViewState] = useState<"3d" | "cards">("3d");
+  useEffect(() => { try { if (window.localStorage.getItem(SITE_VIEW_KEY) === "cards") setSiteViewState("cards"); } catch { /* ไม่เป็นไร */ } }, []);
+  const setSiteView = (v: "3d" | "cards") => { setSiteViewState(v); clearSel(); setPeek(null); try { window.localStorage.setItem(SITE_VIEW_KEY, v); } catch { /* ไม่เป็นไร */ } };
+  const cardsOn = siteView === "cards" && nav.level === "site";
+  // หน้าการ์ดไม่โชว์ว่าเลือกอะไรอยู่ → ไม่ให้มีตึกถูกเลือกค้าง (กด Delete แล้วหายโดยไม่รู้ตัว)
+  useEffect(() => { if (cardsOn && sel) setSel(null); }, [cardsOn, sel]);
   /** ตึกที่กำลังจะก๊อป (หน้าต่างถามเปิดอยู่) */
   const [copyAsk, setCopyAsk] = useState<string | null>(null);
   const [flipAsk, setFlipAsk] = useState<{ b: string; f?: string; axis?: MirrorAxis } | null>(null);
@@ -3301,6 +3312,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                     </>
                   )}
                 </div>
+                {nav.level === "site" && <Choice use="one" collapseAtMobile={false} value={siteView} onChange={setSiteView} options={[{ key: "3d", label: "ภาพ 3D", label_en: "3D view", icon: "i:cube" }, { key: "cards", label: "การ์ดตึก/ชั้น", label_en: "Floor cards", icon: "i:layout-grid" }]} />}
                 <button type="button" onClick={() => setWhereOpen(true)} title={tr("ของอยู่ไหน — ค้นทุกตึกทุกชั้น (รหัส · ชื่อ · บาร์โค้ด · รูป)", "Where is it? — search every building and floor (code · name · barcode · photo)")}
                   className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 text-xs font-medium text-orange-800 hover:bg-orange-100">
                   <Icon name="map-pin" />{tr("ของอยู่ไหน", "Where is it?")}
@@ -3349,6 +3361,9 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   compareOn={compareOn} busy={draftBusy} onCompare={setCompareOn} onSwitch={(id) => void openDraft(id)} onNew={() => void newDraft()} onDuplicate={() => void newDraft(draft.id)}
                   onRename={(l) => void renameDraft(l)} onPrint={() => void printDraft()} onDiscard={() => void discardDraft()} onApply={() => void applyDraft()} onExit={() => void exitDraft()} />
               )}
+              {cardsOn ? <BuildingCards tree={tree} siteId={site.id} canEdit={!!data.canEdit} menu={ctxMenu} api={api} onBuilding={goBuilding}
+                act={(fn) => void (async () => { if (mode !== "edit" && !(await goMode("edit"))) return; fn(); })()}
+                onFloor={(id) => void (async () => { if (data.canEdit && mode !== "edit" && !(await goMode("edit"))) return; goFloor(id); })()} /> :
               <FullscreenStage fs={fs} className="">
               <div ref={panelSplit.containerRef} className={`flex flex-col gap-3 lg:grid ${railUi ? (dockLayout.side === "right" ? "lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-2" : "lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-2") : panelFolded ? "lg:gap-0 lg:grid-cols-[minmax(0,1fr)_14px_44px]" : "lg:gap-0 lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}), ...(stageTop != null ? { ["--wh-top" as string]: `${stageTop + 12}px` } : {}) }}>
@@ -3469,7 +3484,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   })()}
                 </div>
               </div>
-              </FullscreenStage>
+              </FullscreenStage>}
               {copySrc && site && <CopyBuildingDialog tree={tree!} b={copySrc} site={site} spot={copySpot} onClose={() => setCopyAsk(null)} onCopy={doCopyBuilding} />}
               {flipAsk && flipB && tree && <FlipDialog tree={tree} b={flipB} floorId={flipAsk.f} axis={flipAsk.axis} onClose={() => setFlipAsk(null)} onFlip={(ax) => doFlip(flipB.id, flipAsk.f ?? null, ax)} />}
               {confirmAsk && (

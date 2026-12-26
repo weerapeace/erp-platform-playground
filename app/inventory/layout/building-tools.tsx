@@ -30,14 +30,14 @@ type Look = "same" | MirrorAxis;
 const AXES = [{ key: "x" as const, label: "สลับซ้าย-ขวา", label_en: "Left-right", icon: "i:arrows-horizontal" }, { key: "y" as const, label: "สลับหน้า-หลัง", label_en: "Front-back", icon: "i:arrows-vertical" }];
 
 /** ผังย่อ 1 ชั้นมองจากด้านบน (ป้ายไม่กลับด้าน · ลูกศร = ทางขึ้นบันได) */
-function MiniPlan({ tree, b, floorId, title, shell }: { tree: WhLayoutTree; b: WhBuilding; floorId: string; title: string; shell?: boolean }) {
+export function MiniPlan({ tree, b, floorId, title, shell, thumb }: { tree: WhLayoutTree; b: WhBuilding; floorId: string; title: string; shell?: boolean; /** รูปเล็กในการ์ด (ไม่มีป้าย) */ thumb?: boolean }) {
   const t = useT(), parts = partsOnFloor(tree, floorId), on = <T extends { floor_id: string; parked?: boolean }>(l: T[]) => (shell ? [] : l.filter((x) => x.floor_id === floorId && !x.parked));
   const u = Math.max(b.width, b.depth) / 100, fs = u * 5.5;
   const box = (x: { id: string; pos_x: number; pos_y: number; width: number; depth: number }, cls: string, fill?: string | null) => <rect key={x.id} x={x.pos_x} y={x.pos_y} width={x.width} height={x.depth} className={cls} strokeWidth={u * 0.3} style={fill ? { fill } : undefined} />;
   return (
-    <figure className="min-w-0">
-      <figcaption className="mb-1 truncate text-xs text-slate-500">{title}</figcaption>
-      <svg viewBox={`${-u * 2} ${-u * 2} ${b.width + u * 4} ${b.depth + u * 4}`} className="max-h-72 w-full rounded-lg border border-slate-200 bg-slate-50" role="img" aria-label={title}>
+    <figure className={thumb ? "shrink-0" : "min-w-0"}>
+      {!thumb && <figcaption className="mb-1 truncate text-xs text-slate-500">{title}</figcaption>}
+      <svg viewBox={`${-u * 2} ${-u * 2} ${b.width + u * 4} ${b.depth + u * 4}`} className={thumb ? "h-20 w-16" : "max-h-72 w-full rounded-lg border border-slate-200 bg-slate-50"} role="img" aria-label={title}>
         <rect x={0} y={0} width={b.width} height={b.depth} className="fill-white stroke-slate-500" strokeWidth={u} />
         {on(tree.zones).map((z) => <g key={z.id} opacity={0.35}>{box(z, "fill-slate-300", z.color)}</g>)}
         {on(tree.items).map((x) => box(x, "fill-emerald-200 stroke-emerald-500"))}
