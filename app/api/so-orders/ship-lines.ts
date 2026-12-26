@@ -11,6 +11,7 @@
  *        · PATCH /api/so-orders/[id] action=ship (ส่งทั้งใบ)
  * ข้อจำกัด: รายการที่ไม่มีใบสั่งผลิต นับ "ส่งแล้ว" ไม่ได้ (ระบบนับส่งผ่านใบสั่งผลิต) → ค้างส่ง = จำนวนสั่งเสมอ
  */
+import { stampSoCustomerName } from "@/lib/so-customer-name";
 import type { NextRequest } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
@@ -107,6 +108,7 @@ export async function createInvoice(
     for (const step of steps) {
       const { error: tErr } = await sb.rpc("erp_playground_so_transition", { p_id: id, p_action: step, p_actor: actorEmail, p_reason: null });
       if (tErr) { warning = `ออกใบขายแล้ว แต่${step === "confirm" ? "ยืนยัน" : "จัดส่ง"}ใบขายไม่สำเร็จ (${tErr.message}) — ไปกดต่อที่หน้าใบขาย`; break; }
+      if (step === "confirm") await stampSoCustomerName(admin, id, actorEmail);
     }
   }
   return { id, error: null, warning };

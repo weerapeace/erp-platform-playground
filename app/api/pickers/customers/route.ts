@@ -23,6 +23,8 @@ export async function GET(request: NextRequest) {
 
   const { searchParams } = new URL(request.url);
   const search = (searchParams.get("search") ?? "").trim();
+  // ?ids=a,b — ดึงเฉพาะตัวที่ระบุ (ตัวเลือกใช้อัปเดตชื่อใน "เคยใช้ล่าสุด/ปักหมุด")
+  const ids = (searchParams.get("ids") ?? "").split(",").map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 50);
   const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? "24", 10)));
 
   let query = supabaseFromRequest(request)
@@ -30,6 +32,7 @@ export async function GET(request: NextRequest) {
     .select("id, code, name_th, name_en, phone, email, tax_id, is_customer, is_active")
     .eq("is_active", true)
     .eq("is_customer", true);
+  if (searchParams.has("ids")) query = query.in("id", ids);
 
   for (const token of cleanSearch(search)) {
     query = query.or(
@@ -37,7 +40,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const { data, error } = await query.order("code", { ascending: true }).limit(limit);
+  const { data, error } = await query.order("code", { ascending: true }).limit(searchParams.has("ids") ? 50 : limit);
   if (error) return NextResponse.json({ data: [], error: error.message }, { status: 500 });
 
   const rows = ((data ?? []) as CustomerPickerRow[]).map((row) => {

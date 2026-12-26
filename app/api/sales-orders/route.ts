@@ -3,6 +3,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { fireFlowRules } from "@/lib/flow-steps-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { withCurrentCustomerNames } from "@/lib/so-customer-name";
 
 // ---- Types ----
 
@@ -88,7 +89,7 @@ export async function GET(request: NextRequest) {
     p_search: search || null, p_status: status || null, p_limit: limit, p_offset: offset,
   });
   if (error) return rpcAccessDenied(error, { data: [], total: 0 }) ?? NextResponse.json({ data: [], total: 0, error: error.message } satisfies SOListResponse, { status: 500 });
-  const rows = (data as SOListItem[]) ?? [];
+  const rows = await withCurrentCustomerNames(supabaseAdmin(), (data as SOListItem[]) ?? []);   // ใบร่าง = ชื่อลูกค้าล่าสุด
   await attachCompany(rows);
   return NextResponse.json({ data: rows, total: Number(rows[0]?.total_count ?? 0), error: null } satisfies SOListResponse);
 }

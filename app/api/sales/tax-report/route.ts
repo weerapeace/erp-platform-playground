@@ -11,6 +11,7 @@
  *   - เดือนของใบกำกับ = order_date (ระบบยังไม่มีช่องวันที่ใบกำกับแยก) · เดือนของใบลดหนี้ = cn_date
  *   - ตรรกะคิดเลข/เรียง/ตรวจเลขขาด-ซ้ำ อยู่ lib/sales-tax-report.ts (มีเทสต์) — ที่นี่แค่ดึงข้อมูลแล้วประกอบ
  */
+import { withCurrentCustomerNames } from "@/lib/so-customer-name";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
@@ -60,7 +61,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     .eq("company_id", company.id).gte("order_date", from).lt("order_date", to)
     .order("order_date", { ascending: true }).limit(3000);
   if (soErr) return NextResponse.json({ data: null, error: soErr.message }, { status: 500 });
-  const soRows = (soData ?? []) as Record<string, unknown>[];
+  const soRows = await withCurrentCustomerNames(admin, (soData ?? []) as Record<string, unknown>[]);   // ใบร่าง = ชื่อลูกค้าล่าสุด
   const invoices = soRows.filter(s => String(s.tax_invoice_no ?? "").trim());
   // บิลไม่มี VAT (ไม่มีเลขใบกำกับ) — ไม่อยู่ในรายงาน แต่บอกจำนวนไว้ให้รู้
   const noVatRows = soRows.filter(s => !String(s.tax_invoice_no ?? "").trim() && s.status !== "cancelled");

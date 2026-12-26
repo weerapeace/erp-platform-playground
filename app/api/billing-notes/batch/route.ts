@@ -1,3 +1,4 @@
+import { withCurrentCustomerNames } from "@/lib/so-customer-name";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
@@ -41,9 +42,9 @@ export async function POST(request: NextRequest) {
   const dueDate = body.due_date && DATE_RE.test(body.due_date) ? body.due_date : null;
 
   const { data: sos, error: soErr } = await supabaseAdmin().from("erp_playground_sales_orders")
-    .select("id, so_number, customer_id, customer_name, customer_code, company_id").in("id", soIds);
+    .select("id, so_number, status, customer_id, customer_name, customer_code, company_id").in("id", soIds);
   if (soErr) return NextResponse.json({ data: null, error: soErr.message }, { status: 500 });
-  const rows = (sos ?? []) as { id: string; so_number: string | null; customer_id: string | null; customer_name: string | null; customer_code: string | null; company_id: string | null }[];
+  const rows = await withCurrentCustomerNames(supabaseAdmin(), (sos ?? []) as { id: string; so_number: string | null; status: string | null; customer_id: string | null; customer_name: string | null; customer_code: string | null; company_id: string | null }[]);
   if (rows.length !== soIds.length) return NextResponse.json({ data: null, error: "ไม่พบใบกำกับบางใบ — ลองโหลดหน้าใหม่" }, { status: 400 });
   const noCust = rows.filter((r) => !r.customer_id);
   if (noCust.length) {
