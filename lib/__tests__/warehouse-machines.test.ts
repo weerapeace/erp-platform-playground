@@ -10,7 +10,7 @@ import { flowStageModel } from "@/app/inventory/layout/flow/flow-model";
 import { cleanSteps, flowCapacity, flowRoute, newStep } from "@/lib/warehouse-flow";
 
 const uid = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`, F = uid(1);
-const mc = (o: Partial<WhFloorItem> = {}): WhFloorItem => ({ id: uid(10), floor_id: F, kind: "obj", label: "", pos_x: 4, pos_y: 4, width: 1.2, depth: 0.6, height: 0.78, elev: 0, rot: 0, color: "#D9D2C4", levels: 1, bins: 1, ref: "mc-walk", bin_cfg: { seat: "back" }, ...o }) as WhFloorItem;
+const mc = (o: Partial<WhFloorItem> = {}): WhFloorItem => ({ id: uid(10), floor_id: F, kind: "obj", label: "", pos_x: 4, pos_y: 4, width: 1.2, depth: 0.6, height: 0.78, elev: 0, rot: 0, color: "#EEF0EE", levels: 1, bins: 1, ref: "mc-walk", bin_cfg: { seat: "back" }, ...o }) as WhFloorItem;
 
 describe("เครื่องจักร + เก้าอี้", () => {
   it("หยิบจากคลัง: จักรมีเก้าอี้ โต๊ะทากาว/เครื่องทากาวยืนทำ", () => {
@@ -49,7 +49,7 @@ describe("เครื่องจักร + เก้าอี้", () => {
   });
   it("เปลี่ยนชนิด: อยู่ที่เดิม หันทางเดิม เก้าอี้เดิม · ที่ไม่พอ = null", () => {
     const a = mc({ rot: 1, width: 0.6, depth: 1.2, bin_cfg: { seat: "round" } }), n = swapMachine(a, "desk-sewing", [a], [], [], 12, 10)!;
-    expect(n).toMatchObject({ id: a.id, ref: "desk-sewing", kind: "obj_table", rot: 1, width: 0.6, depth: 1.2, pos_x: 4, pos_y: 4, bin_cfg: { seat: "round" }, color: "#E7E5E4" });
+    expect(n).toMatchObject({ id: a.id, ref: "desk-sewing", kind: "obj_table", rot: 1, width: 0.6, depth: 1.2, pos_x: 4, pos_y: 4, bin_cfg: { seat: "round" }, color: "#EEF0EE" });
     expect(swapMachine(mc({ color: "#FF0000" }), "mc-over", [], [], [], 12, 10)!.color).toBe("#FF0000");
     expect(swapMachine(mc({ bin_cfg: null }), "mc-gluer", [], [], [], 12, 10)!.bin_cfg).toEqual({ seat: "none" });
     expect(swapMachine(mc({ pos_x: 0, pos_y: 0 }), "mc-press", [], [], [], 1.2, 0.6)).toBeNull();

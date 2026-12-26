@@ -11,7 +11,7 @@ import type { FlowKind, FlowStep } from "@/lib/warehouse-flow";
 /** เครื่อง/โต๊ะที่เลือกให้จุดงานได้ · each = 1 คน 1 เครื่อง */
 export const FLOW_MACHINES: { key: string; each: boolean }[] = [
   { key: "mc-walk", each: true }, { key: "mc-cylinder", each: true }, { key: "desk-sewing", each: true }, { key: "mc-cloth", each: true }, { key: "mc-post", each: true }, { key: "mc-over", each: true }, { key: "mc-skive", each: true }, { key: "mc-press", each: true }, { key: "mc-eyelet", each: true },
-  { key: "mc-glue", each: false }, { key: "mc-gluer", each: true }, { key: "desk-cut", each: false }, { key: "desk-qc", each: false }, { key: "desk-pack", each: false }, { key: "shelf-roll", each: false },
+  { key: "mc-glue", each: false }, { key: "mc-gluer", each: true }, { key: "mc-pattern", each: true }, { key: "mc-gluebench", each: true }, { key: "desk-cut", each: false }, { key: "desk-qc", each: false }, { key: "desk-pack", each: false }, { key: "shelf-roll", each: false },
 ];
 /** ยังไม่เลือกเครื่อง = วาดตามประเภทงาน */
 export const KIND_MACHINE: Record<FlowKind, string> = { material: "shelf-roll", cut: "desk-cut", prep: "mc-skive", hardware: "mc-eyelet", sew: "desk-sewing", assemble: "mc-glue", qc: "desk-qc", pack: "desk-pack", other: "desk-pack" };
@@ -22,7 +22,7 @@ export const isEach = (s: Pick<FlowStep, "machine" | "kind">): boolean => EACH.g
 
 // ── นั่ง/ยืน · สี ──
 /** นั่งทำเป็นค่าเริ่ม (ที่เหลือยืน) */
-const SIT = new Set(["mc-walk", "mc-cloth", "mc-post", "mc-over", "desk-sewing", "mc-cylinder", "mc-skive", "desk-qc"]);
+const SIT = new Set(["mc-walk", "mc-cloth", "mc-post", "mc-over", "desk-sewing", "mc-cylinder", "mc-skive", "mc-pattern", "desk-qc"]);
 /** ความลึกที่ต้องเผื่อหน้าโต๊ะ (ม.): นั่ง = ถอยเก้าอี้ลุกได้ · ยืน = ตัวคน — seat = ส่วนที่คนนั่งอยู่จริง */
 export const SIT_ZONE = 0.75, STAND_ZONE = 0.5, SEAT_DEPTH = 0.55;
 /** ผูกกับเครื่องในผังที่ตั้งเก้าอี้ไว้แล้ว = ตามเครื่องนั้น */
@@ -32,7 +32,7 @@ export type FlowColors = { top?: string; body?: string; chair?: string };
 export { CHAIR_COLOR };
 export const BODY_COLOR = "#F2F0EA";
 /** ส่วนที่เปลี่ยนสีได้ของเครื่องแบบนี้ */
-export const COLOR_PARTS: Record<string, ("top" | "body")[]> = { "mc-walk": ["top", "body"], "mc-cloth": ["top", "body"], "mc-post": ["top", "body"], "mc-over": ["top", "body"], "mc-gluer": ["body"], "desk-sewing": ["top", "body"], "mc-cylinder": ["top", "body"], "mc-skive": ["top", "body"], "mc-press": ["body"], "mc-eyelet": ["body"] };
+export const COLOR_PARTS: Record<string, ("top" | "body")[]> = { "mc-walk": ["top", "body"], "mc-cloth": ["top", "body"], "mc-post": ["top", "body"], "mc-over": ["top", "body"], "mc-gluer": ["body"], "mc-pattern": ["top", "body"], "mc-gluebench": ["top", "body"], "desk-sewing": ["top", "body"], "mc-cylinder": ["top", "body"], "mc-skive": ["top", "body"], "mc-press": ["body"], "mc-eyelet": ["body"] };
 export const colorParts = (key: string): ("top" | "body")[] => COLOR_PARTS[key] ?? ["top"];
 export function cleanColors(v: unknown): FlowColors | null {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>, out: FlowColors = {};

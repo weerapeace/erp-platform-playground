@@ -14,7 +14,7 @@ import { cleanItem, cleanPart, ITEM_DEF, type WhFloorItem, type WhFloorPart, typ
 import type { LibEntry } from "@/lib/warehouse-library";
 import type { StageBox, StageRoll } from "./engine";
 
-const VER = "t3";
+const VER = "t4";
 export const libThumbKey = (e: LibEntry) => (e.act.t === "item" || e.act.t === "part" ? `${VER}:${e.id}:${JSON.stringify(e.act)}` : null);
 
 /** กล่องของชิ้นเดียว (พิกัดผัง) จากตัววาดผังเดิม · ไม่รองรับ = null */

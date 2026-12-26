@@ -7,8 +7,8 @@ import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { SeatChoice } from "../machine-fields";
-import { WH_CAT_BY_KEY, type SeatKind } from "@/lib/warehouse-catalog";
-import { BODY_COLOR, CHAIR_COLOR, colorParts, isSit, machineOf, seatFixed, SIT_ZONE, STAND_ZONE, type FlowColors } from "@/lib/warehouse-flow-station";
+import { darkHead, HEAD_COLOR, seatColor, WH_CAT_BY_KEY, type SeatKind } from "@/lib/warehouse-catalog";
+import { BODY_COLOR, colorParts, isSit, machineOf, seatFixed, SIT_ZONE, STAND_ZONE, type FlowColors } from "@/lib/warehouse-flow-station";
 import type { FlowStep } from "@/lib/warehouse-flow";
 
 type Part = keyof FlowColors;
@@ -19,7 +19,7 @@ export function LookField({ step, steps, canEdit, onSeat, onColors, onSpread }: 
   const t = useT(), key = machineOf(step).key, sit = isSit(step), linked = !!step.item_id;
   const parts: Part[] = [...(linked ? [] : colorParts(key)), ...(sit ? (["chair"] as const) : [])];
   const [open, setOpen] = useState<Part>("top"), part = parts.includes(open) ? open : parts[0];
-  const base: Record<Part, string> = { top: WH_CAT_BY_KEY[key].color, body: colorParts(key).includes("top") ? BODY_COLOR : WH_CAT_BY_KEY[key].color, chair: CHAIR_COLOR };
+  const base: Record<Part, string> = { top: WH_CAT_BY_KEY[key].color, body: colorParts(key).includes("top") ? (darkHead(WH_CAT_BY_KEY[key].shape) ? HEAD_COLOR : BODY_COLOR) : WH_CAT_BY_KEY[key].color, chair: seatColor(step.seat) };
   const label: Record<Part, [string, string]> = { top: ["โต๊ะ", "Table"], body: ["ตัวเครื่อง", "Machine"], chair: ["เก้าอี้", "Chair"] };
   const now = part ? step.colors?.[part] ?? null : null;
   const set = (hex: string | null) => { if (!part) return; const n = { ...step.colors }; if (hex) n[part] = hex; else delete n[part]; onColors(Object.keys(n).length ? n : null); };
@@ -28,7 +28,7 @@ export function LookField({ step, steps, canEdit, onSeat, onColors, onSpread }: 
   return (
     <div className="space-y-3">
       <SeatChoice disabled={!canEdit || seatFixed(step)} label={t("ท่าทำงาน", "Working position")} note={t(`เผื่อที่ข้างหลัง ${sit ? SIT_ZONE : STAND_ZONE} ม.`, `${sit ? SIT_ZONE : STAND_ZONE} m kept clear behind`)}
-        value={!sit ? "none" : step.seat === "round" ? "round" : "back"} onChange={onSeat} />
+        value={!sit ? "none" : !step.seat || step.seat === "none" ? "back" : step.seat} onChange={onSeat} />
       {seatFixed(step) && <p className="text-xs text-slate-500">{t("เก้าอี้ตามเครื่องในผังจริง เปลี่ยนที่โหมดจัดผัง", "The chair follows the linked machine. Change it in layout mode.")}</p>}
       {linked && <p className="text-xs text-slate-500">{t("สีโต๊ะ/เครื่องมาจากของในผังจริง เปลี่ยนที่โหมดจัดผัง", "Table and machine colours come from the linked layout item. Change them in layout mode.")}</p>}
       {part && (

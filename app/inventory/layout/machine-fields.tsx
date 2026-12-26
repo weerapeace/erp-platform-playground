@@ -10,7 +10,7 @@ import { ROW_MAX, ROWS_MAX, type RowSpec } from "@/lib/warehouse-machines";
 export function SeatChoice({ value, onChange, disabled, label, note }: { value: SeatKind | null; onChange: (v: SeatKind) => void; disabled?: boolean; label?: string; note?: string }) {
   return (
     <Choice use="one" fill={!!label} collapseAtMobile={false} disabled={disabled} label={label} note={note} value={value ?? "none"} onChange={onChange}
-      options={[{ key: "back", label: "มีพนักพิง", label_en: "Chair", icon: "i:armchair" }, { key: "round", label: "เก้าอี้กลม", label_en: "Stool" }, { key: "none", label: "ยืนทำ", label_en: "Stand", icon: "i:user" }]} />
+      options={[{ key: "back", label: "มีพนักพิง", label_en: "Chair", icon: "i:armchair" }, { key: "round", label: "เก้าอี้กลม", label_en: "Stool" }, { key: "plastic", label: "พลาสติก", label_en: "Plastic" }, { key: "none", label: "ยืนทำ", label_en: "Stand", icon: "i:user" }]} />
   );
 }
 

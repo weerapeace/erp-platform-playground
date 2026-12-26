@@ -15,7 +15,7 @@ import { drawShopShape, shopShape } from "./models-extra";
 import { drawCatShape, drawSeat, roundOf, seatSpots, type Round } from "./models-catalog";
 import { drawBinItem } from "./models-bins";
 import { drawHookRack } from "./models-hooks";
-import { CHAIR_COLOR, WH_CAT_BY_KEY, catSeatable } from "@/lib/warehouse-catalog";
+import { seatColor, WH_CAT_BY_KEY, catSeatable } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
@@ -1005,7 +1005,7 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       const cat = it.ref ? WH_CAT_BY_KEY[it.ref] : undefined;
       drawCatShape(cat?.shape ?? "box", W0, D0, H, it.color ?? cat?.color ?? c, Math.max(1, it.levels || cat?.lv?.[2] || 1), add);
       const seat = it.bin_cfg?.seat;
-      if (seat && seat !== "none" && catSeatable(it.ref)) for (const x of seatSpots(cat?.shape, W0)) drawSeat(x, D0 + 0.32, 1, CHAIR_COLOR, add, seat === "round");
+      if (seat && seat !== "none" && catSeatable(it.ref)) for (const x of seatSpots(cat?.shape, W0)) drawSeat(x, D0 + 0.32, 1, seatColor(seat), add, seat);
       // มุมมองกล้อง (ข้อเสนอ 6): พัดโปร่งบนพื้นด้านหน้ากล้อง · ช่วงที่ไม่มีสี = จุดบอด · ไม่บังผนัง (ประมาณ)
       const cone = it.ref ? CAM_CONE[it.ref] : undefined;
       if (cone && (o.camCones || sel)) {
@@ -1264,7 +1264,7 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       break;
     }
     // โคมไฟเพดาน (ระบบแสง 2026-12-05): ตัวโคม + หน้าโคมด้านล่าง · โหมดแสงจริง: เปิด = เรืองแสง · ปิด = เทา
-    case "lamp_tube": case "lamp_panel": case "lamp_highbay": case "lamp_strip": case "lamp_pendant": case "lamp_downlight": case "lamp_spot":
+    case "lamp_tube": case "lamp_panel": case "lamp_highbay": case "lamp_strip": case "lamp_rail": case "lamp_pendant": case "lamp_downlight": case "lamp_spot":
     case "lamp_wall": case "lamp_under": case "lamp_task": case "lamp_emergency": case "lamp_exit": case "lamp_pole": case "lamp_flood": case "lamp_bollard": {
       const on = !!o.lit && !o.lit.off.includes(lampZone(it));
       const face = on ? kelvinHex(lampKelvin(it)) : o.lit ? "#8A877F" : "#FBFAF6";
@@ -1297,6 +1297,12 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       } else if (it.kind === "lamp_downlight") {
         add(0, 0, 0.012, W0, D0, H - 0.012, c, { edges: true });
         add(W0 * 0.15, D0 * 0.15, 0, W0 * 0.7, D0 * 0.7, 0.012, face, { glow: on });
+      } else if (it.kind === "lamp_rail") {
+        // ราวไฟแขวนเหนือโต๊ะเย็บ: ก้านแขวนจากเพดาน + ราวเหล็ก + โคมหลอดยาวใต้ราว
+        for (const q of [0.2, 0.8]) add(W0 * q, D0 / 2 - 0.008, 0.2, 0.016, 0.016, H - 0.2, DARK);
+        add(0, D0 * 0.33, 0.13, W0, D0 * 0.34, 0.08, c, { edges: true });
+        add(W0 * 0.24, 0, 0.03, W0 * 0.52, D0, 0.07, "#F1EFE8", { edges: true });
+        add(W0 * 0.25, D0 * 0.15, 0, W0 * 0.5, D0 * 0.7, 0.03, face, { glow: on });
       } else if (it.kind === "lamp_strip") {
         // LED ยาว/รางไฟ: รางบาง + แถบเรืองแสงตลอดเส้น
         add(0, 0, 0.01, W0, D0, H - 0.01, c, { edges: true });

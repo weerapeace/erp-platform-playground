@@ -6,8 +6,8 @@
 import { catSeatable, MOUNT_KIND, WH_CAT_BY_KEY, WH_CATALOG, type SeatKind } from "@/lib/warehouse-catalog";
 import { canPlace, isRaisedWallItem, itemBaseSize, itemBlockers, itemFits, rotatePieces, structureBlockers, type WhFloorItem, type WhFloorPart } from "@/lib/warehouse-layout";
 
-export const MACHINES = WH_CATALOG.filter((c) => c.cat === "machine");
-export const isMachine = (ref: unknown): ref is string => typeof ref === "string" && WH_CAT_BY_KEY[ref]?.cat === "machine";
+export const MACHINES = WH_CATALOG.filter((c) => c.cat === "machine" && c.mount !== "desk");
+export const isMachine = (ref: unknown): ref is string => typeof ref === "string" && MACHINES.some((c) => c.key === ref);
 /** แถวละ/จำนวนแถวสูงสุด · ช่องข้างเครื่อง · ช่องระหว่างแถว (นั่ง = ถอยเก้าอี้ลุกได้) */
 export const ROW_MAX = 20, ROWS_MAX = 5, SIDE_GAP = 0.1;
 export const rowAisle = (seat: SeatKind | null | undefined) => (seat && seat !== "none" ? 0.8 : 0.6);

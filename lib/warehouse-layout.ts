@@ -1128,7 +1128,7 @@ export type WhItemKind =
   // โคมไฟเพดาน (ระบบแสง 2026-12-05)
   | "lamp_tube" | "lamp_panel" | "lamp_highbay"
   // หมวดไฟ (รอบ ③ · 2026-12-10): LED ยาว/รางไฟ · โคมห้อย · ดาวน์ไลท์ · สปอตไลท์
-  | "lamp_strip" | "lamp_pendant" | "lamp_downlight" | "lamp_spot"
+  | "lamp_strip" | "lamp_rail" | "lamp_pendant" | "lamp_downlight" | "lamp_spot"
   | "lamp_wall" | "lamp_under" | "lamp_task" | "lamp_emergency" | "lamp_exit" | "lamp_pole" | "lamp_flood" | "lamp_bollard"
   // คลังกลางร่วมกับแอปจัดร้าน (2026-12-10): ของร้าน (ref = รหัสคลังแอปจัดร้าน) · โมเดล .glb ที่อัปโหลด (ref = id คลังโมเดล)
   | "shop" | "model"
@@ -1232,6 +1232,7 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   lamp_panel: { label: "โคมพาเนล LED", label_en: "LED panel light", icon: "bulb", w: 0.6, d: 0.6, h: 0.05, color: "#F1EFE8", light: { watts: 40, elev: 2.8, eff: 100 } },
   lamp_highbay: { label: "โคมไฮเบย์ (เพดานสูง)", label_en: "High-bay light", icon: "bulb", w: 0.45, d: 0.45, h: 0.25, color: "#B4B2A9", light: { watts: 100, elev: 4.5, eff: 130 } },
   lamp_strip: { label: "LED ยาว / รางไฟ", label_en: "LED strip / track", icon: "bulb", w: 2.4, d: 0.06, h: 0.05, color: "#E8E6E0", light: { watts: 24, elev: 2.8, eff: 110 } },
+  lamp_rail: { label: "ราวไฟแขวน", label_en: "Hanging light rail", icon: "bulb", w: 2.75, d: 0.24, h: 0.75, color: "#8B9096", light: { watts: 36, elev: 2.05, eff: 100 } },
   lamp_pendant: { label: "โคมห้อย", label_en: "Pendant light", icon: "bulb", w: 0.4, d: 0.4, h: 0.6, color: "#444441", light: { watts: 30, elev: 2.2, eff: 90, angle: 1.1 } },
   lamp_downlight: { label: "ดาวน์ไลท์ (โคมเพดาน)", label_en: "Downlight", icon: "bulb", w: 0.2, d: 0.2, h: 0.06, color: "#F1EFE8", light: { watts: 12, elev: 2.8, eff: 90, angle: 0.9 } },
   lamp_spot: { label: "สปอตไลท์", label_en: "Spotlight", icon: "bulb", w: 0.15, d: 0.15, h: 0.2, color: "#2C2C2A", light: { watts: 10, elev: 2.6, eff: 80, angle: 0.45 } },
@@ -1866,15 +1867,15 @@ export function draftHasChanges(c: DraftCompare | null | undefined): boolean {
   return !!c && [c.moved, c.parked, c.unparked, c.added, c.removed, c.changed].some((l) => l.length > 0);
 }
 /** สรุปสั้น เช่น "ย้าย 3 · ฝาก 1" · ไม่ต่างเลย = "ยังเหมือนผังจริง" */
-export function draftSummary(c: DraftCompare): string {
+export function draftSummary(c: DraftCompare, t: (th: string, en: string) => string = (th) => th): string {
   const p: string[] = [];
-  if (c.moved.length) p.push(`ย้าย ${c.moved.length}`);
-  if (c.parked.length) p.push(`ฝาก ${c.parked.length}`);
-  if (c.unparked.length) p.push(`เอากลับ ${c.unparked.length}`);
-  if (c.added.length) p.push(`เพิ่ม ${c.added.length}`);
-  if (c.removed.length) p.push(`เอาออก ${c.removed.length}`);
-  if (c.changed.length) p.push(`แก้ ${c.changed.length}`);
-  return p.length ? p.join(" · ") : "ยังเหมือนผังจริง";
+  if (c.moved.length) p.push(`${t("ย้าย", "Moved")} ${c.moved.length}`);
+  if (c.parked.length) p.push(`${t("ฝาก", "Parked")} ${c.parked.length}`);
+  if (c.unparked.length) p.push(`${t("เอากลับ", "Put back")} ${c.unparked.length}`);
+  if (c.added.length) p.push(`${t("เพิ่ม", "Added")} ${c.added.length}`);
+  if (c.removed.length) p.push(`${t("เอาออก", "Removed")} ${c.removed.length}`);
+  if (c.changed.length) p.push(`${t("แก้", "Edited")} ${c.changed.length}`);
+  return p.length ? p.join(" · ") : t("ยังเหมือนผังจริง", "Same as the real layout");
 }
 /** ของที่ผูกกับชั้นวาง/ตู้/กอง (ของในช่อง + กล่อง) */
 export function goodsCount(id: string, binItems: Pick<WhBinItem, "rack_id" | "item_id">[], boxes: Pick<WhBox, "rack_id" | "stack_id">[]): number {

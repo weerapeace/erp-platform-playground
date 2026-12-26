@@ -21,7 +21,7 @@ export const isObjKind = (k: WhItemKind) => (OBJ_KINDS as string[]).includes(k);
 export type WhShape =
   | "box" | "openshelf" | "palletrack" | "rollrack" | "cornershelf" | "drawerbox"
   | "cabinet" | "drawers" | "slidecab" | "safe" | "wallbox"
-  | "table" | "ldesk" | "roundtable" | "standdesk" | "sewing" | "qctable" | "counter" | "cylinder" | "skiver" | "clicker" | "eyelet" | "gluetable" | "walkfoot" | "clothsew" | "postbed" | "overlock" | "gluer"
+  | "table" | "ldesk" | "roundtable" | "standdesk" | "sewing" | "qctable" | "counter" | "cylinder" | "skiver" | "clicker" | "eyelet" | "gluetable" | "walkfoot" | "clothsew" | "postbed" | "overlock" | "gluer" | "patternsew" | "gluebench" | "handpress" | "carton" | "pile" | "rollpile" | "aircooler"
   | "chair" | "execchair" | "stool" | "bench" | "sofa"
   | "screen" | "dualscreen" | "laptop" | "tower" | "serverrack" | "disc" | "flatbox" | "tablet"
   | "printer" | "copier" | "tv" | "tvstand" | "board" | "projector" | "pullscreen"
@@ -44,10 +44,14 @@ export type WhCatItem = {
   /** คำค้นเพิ่ม (ไทย/อังกฤษ) */
   kw?: string;
 };
-/** เก้าอี้ของเครื่อง: มีพนักพิง · กลม · ไม่มี (ยืนทำ) */
-export type SeatKind = "back" | "round" | "none";
-export const SEAT_KINDS: SeatKind[] = ["back", "round", "none"];
-export const CHAIR_COLOR = "#5B6B8C";
+/** เก้าอี้ของเครื่อง: มีพนักพิง · กลม · พลาสติกเตี้ยแบบโรงงาน · ไม่มี (ยืนทำ) */
+export type SeatKind = "back" | "round" | "plastic" | "none";
+export const SEAT_KINDS: SeatKind[] = ["back", "round", "plastic", "none"];
+export const CHAIR_COLOR = "#5B6B8C", PLASTIC_COLOR = "#D9482F";
+/** จักรที่หัวเครื่องสีเริ่ม = เหล็กเทาเข้มแบบโรงงาน */
+export const HEAD_COLOR = "#6B726B";
+export const darkHead = (shape: WhShape) => shape === "sewing" || shape === "walkfoot" || shape === "cylinder" || shape === "postbed";
+export const seatColor = (k: SeatKind | null | undefined) => (k === "plastic" ? PLASTIC_COLOR : CHAIR_COLOR);
 
 /** ความสูงเพดานที่ใช้ดูดของติดเพดาน (เท่าโคมไฟ) */
 export const CEIL_H = 2.8;
@@ -86,17 +90,21 @@ export const WH_CATALOG: WhCatItem[] = [
   I("desk-qc", "desk", "โต๊ะ QC มีไฟ", "QC table with lamp", 1.5, 0.75, 0.8, "#F5F5F4", "qctable", "table", { kw: "qc ตรวจ" }),
   I("desk-reception", "desk", "เคาน์เตอร์ต้อนรับ", "Reception counter", 1.8, 0.7, 1.05, "#E7E5E4", "counter", "table", { kw: "reception ต้อนรับ" }),
   // 3b เครื่องจักรโรงงานกระเป๋า (2026-12-24 · โหมด Workflow รอบ 2 — คนยืน/นั่งทำงานฝั่งหน้า +y)
-  I("mc-walk", "machine", "จักรตะกุย", "Walking-foot sewing machine", 1.2, 0.6, 0.78, "#D9D2C4", "walkfoot", "floor", { seat: true, kw: "จักร ตีนตะกุย หนังหนา walking foot sewing เย็บ" }),
-  I("mc-cylinder", "machine", "จักรกระบอก", "Cylinder-bed sewing machine", 1.1, 0.6, 0.78, "#E7E5E4", "cylinder", "floor", { seat: true, kw: "จักร กระบอก cylinder sewing เย็บปาก เย็บก้น" }),
-  I("desk-sewing", "machine", "จักรพื้น", "Flat-bed sewing machine", 1.2, 0.6, 0.78, "#E7E5E4", "sewing", "table", { seat: true, kw: "จักร โต๊ะจักรเย็บ เข็มเดี่ยว sewing table เย็บ" }),
+  I("mc-walk", "machine", "จักรตะกุย", "Walking-foot sewing machine", 1.2, 0.6, 0.78, "#EEF0EE", "walkfoot", "floor", { seat: true, kw: "จักร ตีนตะกุย หนังหนา walking foot sewing เย็บ" }),
+  I("mc-cylinder", "machine", "จักรกระบอก", "Cylinder-bed sewing machine", 1.1, 0.6, 0.78, "#EEF0EE", "cylinder", "floor", { seat: true, kw: "จักร กระบอก cylinder sewing เย็บปาก เย็บก้น" }),
+  I("desk-sewing", "machine", "จักรพื้น", "Flat-bed sewing machine", 1.2, 0.6, 0.78, "#EEF0EE", "sewing", "table", { seat: true, kw: "จักร โต๊ะจักรเย็บ เข็มเดี่ยว sewing table เย็บ" }),
   I("mc-cloth", "machine", "จักรเย็บผ้า", "Fabric lockstitch machine", 1.2, 0.6, 0.78, "#EEF0F1", "clothsew", "floor", { seat: true, kw: "จักร ผ้า ซับใน lockstitch fabric sewing เย็บ" }),
-  I("mc-post", "machine", "จักรเสา", "Post-bed sewing machine", 1.1, 0.6, 0.78, "#E7E5E4", "postbed", "floor", { seat: true, kw: "จักร เสา มุมลึก post bed sewing เย็บ" }),
+  I("mc-post", "machine", "จักรเสา", "Post-bed sewing machine", 1.1, 0.6, 0.78, "#EEF0EE", "postbed", "floor", { seat: true, kw: "จักร เสา มุมลึก post bed sewing เย็บ" }),
   I("mc-over", "machine", "จักรโพ้ง", "Overlock machine", 1.1, 0.6, 0.78, "#EEF0F1", "overlock", "floor", { seat: true, kw: "จักร โพ้ง เก็บริม overlock serger เย็บ" }),
   I("mc-skive", "machine", "เครื่องปาดหนัง", "Leather skiving machine", 1.1, 0.55, 0.78, "#E7E5E4", "skiver", "floor", { seat: true, kw: "ปาด หนัง skiving เตรียม" }),
   I("mc-press", "machine", "เครื่องปั๊มตัด", "Clicker cutting press", 1.2, 0.9, 1.5, "#4B8B6F", "clicker", "floor", { seat: false, kw: "ปั๊ม ตัด บล็อก มีด clicker press die" }),
   I("mc-eyelet", "machine", "เครื่องตอกตาไก่", "Eyelet / rivet press", 0.5, 0.5, 1.35, "#3B82A0", "eyelet", "floor", { seat: false, kw: "ตาไก่ หมุด ตอก eyelet rivet อะไหล่" }),
   I("mc-glue", "machine", "โต๊ะทากาวมือ", "Hand gluing table", 1.5, 0.8, 0.85, "#D6B98C", "gluetable", "table", { seat: false, kw: "กาว โต๊ะทากาว glue ประกอบ" }),
   I("mc-gluer", "machine", "เครื่องทากาว", "Roller gluing machine", 0.9, 0.6, 1.05, "#5F8F7B", "gluer", "floor", { seat: false, kw: "กาว ทากาว ลูกกลิ้ง glue roller" }),
+  // จากรูปโรงงานจริง (2026-12-26)
+  I("mc-pattern", "machine", "จักรคอมเย็บลาย", "Computer pattern sewing machine", 1.3, 1, 0.78, "#A59F90", "patternsew", "floor", { seat: true, kw: "จักร คอมพิวเตอร์ เย็บลาย โปรแกรม pattern programmable sewing เย็บ" }),
+  I("mc-gluebench", "machine", "เครื่องทากาวตั้งโต๊ะ", "Benchtop gluing machine", 1.2, 0.7, 0.78, "#BDB49C", "gluebench", "floor", { seat: false, kw: "กาว ทากาว ตั้งโต๊ะ ลูกกลิ้ง glue bench" }),
+  I("mc-handpress", "machine", "แท่นตอกมือ", "Hand press (on table)", 0.3, 0.24, 0.65, "#3B3B39", "handpress", "desk", { kw: "ตอก หมุด กระดุม ตาไก่ มือโยก hand press rivet snap" }),
   // 4 เก้าอี้ (เก้าอี้สำนักงาน มีอยู่แล้ว)
   I("chair-exec", "chair", "เก้าอี้ผู้บริหาร", "Executive chair", 0.65, 0.65, 1.2, "#1C1917", "execchair", "floor"),
   I("chair-meeting", "chair", "เก้าอี้ประชุม", "Meeting chair", 0.5, 0.52, 0.85, "#57534E", "chair", "floor"),
@@ -152,7 +160,11 @@ export const WH_CATALOG: WhCatItem[] = [
   I("wh-wrapper", "whgear", "เครื่องพันฟิล์ม", "Pallet wrapper", 1.6, 2.2, 2.2, "#E5E7EB", "wrapper", "floor", { kw: "stretch wrap" }),
   I("wh-receive", "whgear", "โต๊ะรับของ", "Receiving table", 1.8, 0.9, 0.85, "#A8A29E", "table", "table", { kw: "receiving" }),
   I("wh-cone", "whgear", "กรวยจราจร", "Traffic cone", 0.35, 0.35, 0.7, "#F97316", "post", "floor", { kw: "cone กรวย" }),
+  I("wh-dryrack", "whgear", "ชั้นตากงาน", "Drying rack", 0.85, 0.8, 1.9, "#3B3B39", "openshelf", "floor", { lv: [3, 10, 6], kw: "ตาก ผึ่งกาว ชั้นเหล็ก drying rack" }),
+  I("wh-carton", "whgear", "ลังกระดาษเปิดฝา (มีงาน)", "Open carton with goods", 0.6, 0.45, 0.45, "#E8E4D8", "carton", "floor", { kw: "ลัง กล่อง กระดาษ งาน carton box" }),
+  I("wh-rollpile", "whgear", "กองหนัง/ผ้าม้วน", "Leather / fabric roll pile", 2.8, 1.3, 1, "#8A3B2E", "rollpile", "floor", { kw: "หนัง ผ้า ม้วน กอง leather roll" }),
   // 10 ของบนโต๊ะ (วางบนโต๊ะเอง)
+  I("dt-pile", "desktop", "กองงานบนโต๊ะ", "Work pile", 0.6, 0.4, 0.22, "#4F7A45", "pile", "desk", { kw: "กระเป๋า ผ้า ชิ้นงาน กอง work pile" }),
   I("dt-phone", "desktop", "โทรศัพท์", "Desk phone", 0.2, 0.2, 0.1, "#1F2937", "phone", "desk"),
   I("dt-lamp", "desktop", "โคมไฟโต๊ะ", "Desk lamp", 0.2, 0.2, 0.45, "#F5F5F4", "desklamp", "desk"),
   I("dt-docbox", "desktop", "กล่องเอกสาร", "Document box", 0.35, 0.28, 0.25, "#D6D3D1", "box", "desk"),
@@ -178,6 +190,7 @@ export const WH_CATALOG: WhCatItem[] = [
   I("ut-fan-stand", "utility", "พัดลมตั้งพื้น", "Standing fan", 0.45, 0.45, 1.3, "#E5E7EB", "fanstand", "floor", { kw: "fan" }),
   I("ut-fan-ceil", "utility", "พัดลมเพดาน", "Ceiling fan", 1.2, 1.2, 0.35, "#F5F5F4", "fanceil", "ceiling", { kw: "fan" }),
   I("ut-fan-ind", "utility", "พัดลมอุตสาหกรรม", "Industrial fan", 0.9, 0.5, 1.5, "#374151", "fanind", "floor", { kw: "fan industrial" }),
+  I("ut-aircooler", "utility", "พัดลมไอเย็น", "Evaporative air cooler", 0.5, 0.45, 1.05, "#D6D6D2", "aircooler", "floor", { kw: "fan cooler ไอเย็น พัดลม" }),
   I("ut-panel", "utility", "ตู้ไฟ", "Electrical panel", 0.5, 0.15, 0.7, "#9CA3AF", "wallbox", "wall", { elev: 1.2, kw: "breaker ตู้ไฟ" }),
   I("ut-meter", "utility", "มิเตอร์", "Meter", 0.2, 0.12, 0.3, "#E5E7EB", "wallbox", "wall", { elev: 1.6, kw: "meter" }),
   I("ut-pump", "utility", "ปั๊มน้ำ", "Water pump", 0.5, 0.35, 0.45, "#2563EB", "box", "floor", { kw: "pump" }),

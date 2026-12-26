@@ -79,6 +79,7 @@ import { BuildingBar, CopyBuildingDialog, FlipDialog } from "./building-tools";
 import { BuildingCards } from "./building-cards";
 import { HeldMachineBar } from "./machine-fields";
 import { MACHINES, isMachine, rowPieces, rowSize, seatBlocked, swapMachine } from "@/lib/warehouse-machines";
+import { applyRoom, roomOverHole, roomsFor } from "@/lib/warehouse-rooms";
 import { WH_CAT_BY_KEY, catSeatable, catStorable } from "@/lib/warehouse-catalog";
 import { Choice } from "@/components/choice";
 import { floorClashes, mirrorPieces, mirrorTree, type MirrorAxis } from "@/lib/warehouse-mirror";
@@ -3152,6 +3153,30 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     } catch (e) { toast.error(e instanceof Error ? e.message : "สร้างร่างไม่ได้"); }
     finally { setDraftBusy(false); }
   };
+  /** ร่างใหม่ + วางห้องตัวอย่างทั้งห้อง (lib/warehouse-rooms) — ของเดิมไปที่พักในร่าง · ผังจริงไม่เปลี่ยน · ย้อน = ทิ้งร่าง */
+  const newRoomDraft = async (key: string) => {
+    if (!floor || !building) return;
+    const room = roomsFor(building.width, building.depth).find((x) => x.key === key); if (!room) return;
+    setDraftBusy(true);
+    let made: string | null = null;
+    try {
+      await flushNow(); await gate.current.catch(() => {});
+      const d = (await post({ action: "create_draft", floor_id: floor.id, label: tr(room.th, room.en) })).draft as WhFloorVersion;
+      made = d.id;
+      const res = applyRoom(d.snapshot, room, building.width, building.depth, floor.id, newId, tr);
+      await post({ action: "save_draft", id: d.id, snapshot: res.snapshot });
+      await openDraft(d.id);
+      setCompareOn(false);   // ทั้งห้องเป็นของใหม่ = กรอบส้มเต็มภาพ ติ๊กเปิดเองได้
+      const over = dataRef.current ? roomOverHole(res.snapshot.items ?? [], stairHoles(dataRef.current, floor.id)) : 0;
+      toast.success(tr(`วาง ${tr(room.th, room.en)} เป็นร่างแล้ว ${res.placed} ชิ้น · ของเดิม ${res.parked} ชิ้นอยู่ที่พัก${res.left ? ` · ${res.left} ชิ้นไม่อยู่ในร่าง` : ""} · ผังจริงไม่เปลี่ยน`,
+        `Placed ${res.placed} pieces in a draft · ${res.parked} existing pieces moved to parking${res.left ? ` · ${res.left} left out of the draft` : ""} · Real layout unchanged`));
+      if (res.skipped) toast.warning(tr(`${res.skipped} ชิ้นชนผนัง/เสา/ประตูเดิม เลยไม่ได้วาง`, `${res.skipped} pieces hit existing walls, columns or doors and were skipped`));
+      if (over) toast.warning(tr(`${over} ชิ้นอยู่บนช่องบันไดของชั้นล่าง — ย้ายบันไดชั้นล่างให้ตรง หรือเลื่อนของในร่าง`, `${over} pieces sit on the stair opening from the floor below. Move that staircase or shift the pieces`));
+    } catch (e) {
+      if (made) await post({ action: "delete_version", id: made }).catch(() => {});   // วางไม่สำเร็จ = ไม่ทิ้งร่างครึ่ง ๆ ไว้
+      toast.error(e instanceof Error ? e.message : tr("วางห้องตัวอย่างไม่ได้", "Couldn't place the sample room"));
+    } finally { setDraftBusy(false); void loadDrafts(floor.id); }
+  };
   const renameDraft = async (label: string) => {
     const dr = draftRef.current; if (!dr) return;
     const name = label.trim().slice(0, 80);
@@ -3193,7 +3218,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       title: `ใช้ "${dr.label || "ร่าง"}" เป็นผังจริง?`, confirmText: "ใช้ผังนี้จริง",
       message: (
         <span className="block space-y-1.5">
-          <span className="block font-medium text-slate-800">เปลี่ยน: {draftSummary(cmp)}</span>
+          <span className="block font-medium text-slate-800">เปลี่ยน: {draftSummary(cmp, tr)}</span>
           {chk.parked.length > 0 && (
             <span className="block rounded-md bg-amber-50 px-2 py-1 text-amber-800">
               ยังอยู่ที่พัก {chk.parked.length} ชิ้น ({chk.parked.slice(0, 4).map((p) => p.label).join(", ")}{chk.parked.length > 4 ? " …" : ""}){chk.parkedGoods ? ` · มีของข้างใน ${chk.parkedGoods} รายการ` : ""} — จะอยู่ที่พักต่อ ของไม่หาย ลากกลับลงพื้นทีหลังได้
@@ -3343,7 +3368,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       <button type="button" onClick={() => stepFloor(-1)} title="ชั้นล่าง" aria-label="ชั้นล่าง" className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50"><Icon name="chevron-down" /></button>
                       <a href={`/inventory/layout/print?f=${floor.id}`} target="_blank" rel="noopener" title="พิมพ์ผังชั้นนี้เป็น PDF พร้อมรหัส" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"><Icon name="printer" />พิมพ์ผัง</a>
                       <button type="button" onClick={() => setFloorList(true)} title="ของทั้งชั้นนี้ (ทุกชั้นวาง + ทุกกอง) · ส่งออก Excel" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"><Icon name="package" />ของทั้งชั้น</button>
-                      {editable && !draft && <DraftEntry drafts={drafts} busy={draftBusy} onNew={() => void newDraft()} onOpen={(id) => void openDraft(id)} />}
+                      {editable && !draft && <DraftEntry drafts={drafts} busy={draftBusy} onNew={() => void newDraft()} rooms={building ? roomsFor(building.width, building.depth) : []} onRoom={(k) => void newRoomDraft(k)} onOpen={(id) => void openDraft(id)} />}
                     </>
                   )}
                 </div>
@@ -3392,7 +3417,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
               {!editable && nav.level === "floor" && floor && !preview && <RackCountBar api={rackCount} tintOn={rackTintOn} onTint={setRackTintOn} tintLocked={!!floorCount.active}
                 extra={<FloorCountButton api={floorCount} onOpen={() => setFloorPop(true)} />} />}
               {draft && editable && nav.level === "floor" && (
-                <DraftBar draft={draft} drafts={drafts} summary={draftCmp ? draftSummary(draftCmp) : ""} changed={draftHasChanges(draftCmp)}
+                <DraftBar draft={draft} drafts={drafts} summary={draftCmp ? draftSummary(draftCmp, tr) : ""} changed={draftHasChanges(draftCmp)}
                   compareOn={compareOn} busy={draftBusy} onCompare={setCompareOn} onSwitch={(id) => void openDraft(id)} onNew={() => void newDraft()} onDuplicate={() => void newDraft(draft.id)}
                   onRename={(l) => void renameDraft(l)} onPrint={() => void printDraft()} onDiscard={() => void discardDraft()} onApply={() => void applyDraft()} onExit={() => void exitDraft()} />
               )}
@@ -3474,7 +3499,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   {boxHint && !held && <span className={`rounded-md px-2 py-0.5 text-xs text-white ${boxHint.ok ? "bg-emerald-600" : "bg-red-600"}`}>{boxHint.text}</span>}
                   {editable && pickMany && <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs text-white">โหมดเลือกหลายตัว — แตะเพื่อเพิ่ม/เอาออก</span>}
                   {lightActive && <span className="rounded-md bg-slate-900/85 px-2 py-0.5 text-xs text-amber-100">{tr("โหมดแสงจริง", "Real lighting")} · {hhmm(lightP.hour)} · {monthName(lightP.month)}{(lightCalc?.sc.lamps.length ?? 0) > LAMP_LIMIT[quality] ? tr(` · แสดงแสง ${LAMP_LIMIT[quality]} จาก ${lightCalc?.sc.lamps.length} ดวง (ค่าในแผนที่คิดครบทุกดวง)`, ` · showing ${LAMP_LIMIT[quality]} of ${lightCalc?.sc.lamps.length} lights (the map counts all)`) : ""}</span>}
-                  {draft && <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs font-medium text-white">ร่าง: {draft.label || "ร่าง"} · ไม่กระทบผังจริง</span>}
+                  {draft && <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs font-medium text-white">{tr("ร่าง", "Draft")}: {draft.label || tr("ร่าง", "Draft")} · {tr("ไม่กระทบผังจริง", "Real layout unchanged")}</span>}
                   {preview && <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs text-white">กำลังดูเวอร์ชัน {preview.label || fmtTime(preview.created_at)} — กรอบส้ม = จะเปลี่ยน · แดง = จะหายไป</span>}
                 </Warehouse3D>
                 {!preview && <HoverTip bind={hoverRef} src={hoverSrc} />}

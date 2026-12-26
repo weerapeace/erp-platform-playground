@@ -2,7 +2,8 @@
  *  view = id ชั้น (ลากจุดงานได้) หรือ "all" = ทุกชั้นทุกตึกลอยซ้อนกัน (ดูเส้นทางข้ามชั้น/ข้ามตึก) */
 import { floorModel, type StageActorArt, type StageModel, type StageBox, type StagePath } from "@/components/warehouse-3d";
 import { drawCatShape, drawSeat, drawWork, roundOf, type Round } from "@/components/warehouse-3d/models-catalog";
-import { BODY_COLOR, CHAIR_COLOR, colorParts, isSit, seatRects, stationDir, stationLayout, stationPoint, stepRot } from "@/lib/warehouse-flow-station";
+import { seatColor } from "@/lib/warehouse-catalog";
+import { BODY_COLOR, colorParts, isSit, seatRects, stationDir, stationLayout, stationPoint, stepRot } from "@/lib/warehouse-flow-station";
 import type { WhLayoutTree, WhStockZone } from "@/lib/warehouse-layout";
 import { buildingOf, floorsOf, stepCenter, stepLoad, stepRate, type FlowPerson, type FlowCapacity, type FlowDeptLoad, type FlowRoute, type FlowStep, type SeatClash } from "@/lib/warehouse-flow";
 import { tr } from "@/lib/lang";
@@ -112,7 +113,7 @@ export function flowStageModel(o: FlowModelInput): StageModel {
     // ที่เผื่อถอยเก้าอี้ / ยืน — ชนของอื่น = แดง
     const bad = !!o.clash[s.id]?.length;
     if (!all) for (const r of seatRects(s, bld, "zone")) m.plates.push({ ...own, x: r.pos_x + d.x, y: r.pos_y + d.y, z: z + 0.028, w: r.width, d: r.depth, color: bad ? TONE.bad : "#7F9BD1", opacity: bad ? 0.5 : 0.28 });
-    if (sit) for (const q of st.seats) drawSeat(q.x, q.y - q.face * 0.05, q.face === -1 ? 1 : -1, s.colors?.chair ?? CHAIR_COLOR, put, s.seat === "round");
+    if (sit) for (const q of st.seats) drawSeat(q.x, q.y - q.face * 0.05, q.face === -1 ? 1 : -1, s.colors?.chair ?? seatColor(s.seat), put, s.seat === "none" ? "back" : s.seat ?? "back");
     // คน: มีชื่อ = ตัวละคร · ที่ว่าง = จิบิเทา · นั่ง = จมลงครึ่งขา (พื้นบังขาส่วนล่าง)
     if (o.look !== "none") st.seats.forEach((seat, k) => {
       const p = at(seat.x, seat.y - (sit ? seat.face * 0.1 : 0)), who = s.employee_ids[k] ? o.people.get(s.employee_ids[k]) : undefined, seatOwn = { pick: `${id}@${k}`, dragId: id }, a = who ? personArt(who, o.look) : s.employee_ids[k] ? null : { art: GHOST, h: CHIBI_H }, low = sit ? 0.24 : 0;
