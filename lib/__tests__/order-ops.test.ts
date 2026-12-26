@@ -100,6 +100,8 @@ describe("ถอดรหัสท้าย SKU สลัก", () => {
     expect(decodeEngraveSku("WK41-03N/2")).toMatchObject({ type: "ฟอยเงิน", position: "ตรงกลาง" });
     expect(decodeEngraveSku("MGN236-01/1")).toBeNull();
     expect(decodeEngraveSku("TTM130-01")).toBeNull();
+    for (const s of ["MPU05-29M/3", "MPU05-28M/3", "MPU05-22L/3", "MPU05-22S/3"]) expect(decodeEngraveSku(s), s).toBeNull(); // ไซส์เข็มขัด + หัวทรง 3
+    expect(engraveOfOrder({ items: [{ sku_code: "MPU05-29M/3" }], modes: {}, note: null, noteEngrave: false, status: "packed" })).toMatchObject({ engrave: false, needsName: false });
     expect(decodeEngraveSku(null)).toBeNull();
     const maps = engraveSkuMaps([{ kind: "engrave_sku_type", label: "s", value: "ฟอยเงิน", is_active: true }]);
     expect(decodeEngraveSku("X-01S/1", maps.types, maps.positions)).toMatchObject({ type: "ฟอยเงิน", position: "มุมขวา" });

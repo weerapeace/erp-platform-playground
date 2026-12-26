@@ -324,7 +324,8 @@ export function decodeEngraveSku(
   const posCode = m[2];
   const t = types[typeCode];
   const p = positions[posCode];
-  if (!t && !p) return null;
+  // ต้องรู้จักตัวอักษรรูปแบบ (D/G/N หรือที่ตั้งเพิ่ม) — รู้แค่ตัวเลขหลัง "/" ไม่พอ: MPU05-29M/3 = เข็มขัดไซส์ M หัวทรง 3 ไม่ใช่สลักแนวตั้ง (เจ้าของแจ้ง 2026-12-26)
+  if (!t) return null;
   return {
     type: (ENGRAVE_TYPES as readonly string[]).includes(t ?? "") ? (t as EngraveType) : null,
     position: (ENGRAVE_POSITIONS as readonly string[]).includes(p ?? "") ? (p as EngravePosition) : null,
