@@ -67,14 +67,17 @@ function underTable(W: number, D: number, H: number, c: string, add: Add) {
   add(W * 0.32, D * 0.5, 0.07, W * 0.36, D * 0.34, 0.025, DARK, E); add(0.05, D * 0.5, 0.1, W - 0.1, 0.03, 0.03, METAL);
 }
 /** เก้าอี้ทำงาน: เบาะกลม + พนัก + แกน + ขา 4 แฉก — cx,cy = กลางเบาะ · back = พนักอยู่ฝั่ง +y (1) หรือ −y (-1) */
-export function drawSeat(cx: number, cy: number, back: 1 | -1, c: string, add: Add) {
+export function drawSeat(cx: number, cy: number, back: 1 | -1, c: string, add: Add, round = false) {
   add(cx - 0.24, cy - 0.02, 0.03, 0.48, 0.04, 0.035, DARK); add(cx - 0.02, cy - 0.24, 0.03, 0.04, 0.48, 0.035, DARK);
   for (const [x, y] of [[-0.24, 0], [0.24, 0], [0, -0.24], [0, 0.24]]) add(cx + x - 0.025, cy + y - 0.025, 0, 0.05, 0.05, 0.04, DARK, R("z"));
   add(cx - 0.025, cy - 0.025, 0.06, 0.05, 0.05, 0.36, METAL, R("z"));
   add(cx - 0.2, cy - 0.2, 0.42, 0.4, 0.4, 0.07, c, R("z")); add(cx - 0.19, cy - 0.19, 0.4, 0.38, 0.38, 0.02, shade(c, -0.35), R("z"));
+  if (round) return;   // เก้าอี้กลม = ไม่มีพนัก
   const y = cy + back * 0.21; add(cx - 0.015, y - 0.015, 0.44, 0.03, 0.03, 0.22, METAL);
   add(cx - 0.17, y - 0.025, 0.62, 0.34, 0.05, 0.24, c, E);
 }
+/** ที่ตั้งเก้าอี้ตามความกว้างเครื่อง (โต๊ะทากาวใช้ร่วมกัน = 1 ตัวต่อ 0.7 ม.) */
+export const seatSpots = (shape: WhShape | undefined, W: number): number[] => { const n = shape === "gluetable" ? Math.max(1, Math.floor(W / 0.7)) : 1; return Array.from({ length: n }, (_, i) => (W * (i + 0.5)) / n); };
 /** ของที่กำลังทำบนโต๊ะในโหมด Workflow (ผ้า ไม้บรรทัด กล่อง เทป) */
 export function drawWork(key: string, W: number, D: number, H: number, add: Add) {
   if (key === "desk-cut") {
@@ -178,6 +181,65 @@ export function drawCatShape(shape: WhShape, W: number, D: number, H: number, c:
       add(x + 0.26 * k, y - 0.07 * k, H + 0.17 * k, 0.035, 0.14 * k, 0.14 * k, DARK, R("x"));
       add(x - 0.4 * k, y - 0.02, H + 0.031, 0.3 * k, D * 0.36, 0.006, "#B9855A", E);
       spools(W * 0.78, D * 0.06, H, add); lampAndThread(W * 0.12, D * 0.1, H, 1, add);
+      return;
+    }
+    case "walkfoot": {
+      // จักรตะกุย: หัวใหญ่ ล้อใหญ่ ตีนตะกุยคู่ ลูกกลิ้งเดินบนหัว ด้ายหนา ชิ้นหนังซ้อนชั้น
+      const x = W / 2, y = D * 0.47, k = Math.min(1.15, (W / 1.2) * 1.15, (D / 0.6) * 1.15), hc = body === "#F2F0EA" ? "#8FA3A0" : body;
+      table(W, D, H, c, add, METAL); underTable(W, D, H, c, add);
+      add(x - 0.3 * k, y - 0.11 * k, H, 0.6 * k, 0.22 * k, 0.04, hc, E); add(x + 0.13 * k, y - 0.09 * k, H + 0.04, 0.17 * k, 0.18 * k, 0.26 * k, hc, E);
+      add(x - 0.25 * k, y - 0.08 * k, H + 0.22 * k, 0.55 * k, 0.16 * k, 0.16 * k, hc, R("x")); add(x - 0.29 * k, y - 0.075 * k, H + 0.13 * k, 0.13 * k, 0.15 * k, 0.24 * k, hc, E);
+      add(x - 0.27 * k, y - 0.06 * k, H + 0.38 * k, 0.09 * k, 0.12 * k, 0.05 * k, METAL, E);
+      for (const o of [0.26, 0.205]) add(x - o * k, y - 0.012, H + 0.055, 0.022, 0.024, 0.12 * k, DARK);
+      add(x - 0.235 * k, y - 0.006, H + 0.05, 0.012, 0.012, 0.12 * k, METAL, R("z"));
+      add(x + 0.3 * k, y - 0.12 * k, H + 0.16 * k, 0.05, 0.24 * k, 0.24 * k, DARK, R("x"));
+      add(x - 0.44 * k, y - 0.02, H + 0.041, 0.36 * k, D * 0.34, 0.02, "#B9855A", E); add(x - 0.42 * k, y - 0.01, H + 0.061, 0.32 * k, D * 0.28, 0.018, "#8A5A34", E);
+      spools(W * 0.82, D * 0.05, H, add); lampAndThread(W * 0.07, D * 0.1, H, 1, add);
+      return;
+    }
+    case "clothsew": {
+      // จักรเย็บผ้า: หัวเพรียวขาว จอตั้งค่า ผ้าซับในห้อยหน้าโต๊ะ
+      const x = W * 0.52, y = D * 0.45, k = Math.min(0.92, W / 1.25, D / 0.6), hc = body === "#F2F0EA" ? "#FFFFFF" : body;
+      table(W, D, H, c, add, METAL); underTable(W, D, H, c, add);
+      add(x - 0.28 * k, y - 0.09 * k, H, 0.56 * k, 0.18 * k, 0.025, hc, E); add(x + 0.14 * k, y - 0.07 * k, H + 0.025, 0.13 * k, 0.14 * k, 0.24 * k, hc, E);
+      add(x - 0.24 * k, y - 0.055 * k, H + 0.21 * k, 0.51 * k, 0.11 * k, 0.11 * k, hc, E); add(x - 0.26 * k, y - 0.05 * k, H + 0.12 * k, 0.085 * k, 0.1 * k, 0.17 * k, hc, E);
+      add(x - 0.225 * k, y - 0.006, H + 0.03, 0.012, 0.012, 0.1 * k, METAL, R("z")); add(x + 0.27 * k, y - 0.055 * k, H + 0.2 * k, 0.03, 0.11 * k, 0.11 * k, DARK, R("x"));
+      add(x + 0.02 * k, y + 0.056 * k, H + 0.225 * k, 0.15 * k, 0.012, 0.08 * k, "#1F4E79"); add(x - 0.16 * k, y - 0.056 * k, H + 0.32 * k, 0.26 * k, 0.112 * k, 0.012, "#5B9BD5");
+      add(W * 0.06, y - 0.03, H + 0.003, W * 0.36, D - y + 0.03, 0.01, "#8FB7DC", E); add(W * 0.09, D, H - 0.22, W * 0.3, 0.012, 0.225, "#8FB7DC", E);
+      spools(W * 0.82, D * 0.05, H, add);
+      return;
+    }
+    case "postbed": {
+      // จักรเสา: เสาตั้งจากโต๊ะรับงานทรงลึก แขนบนยื่นมาหาเสา
+      const x = W * 0.5, y = D * 0.45, k = Math.min(1, W / 1.1);
+      table(W, D, H, c, add, METAL); underTable(W, D, H, c, add);
+      add(x - 0.27 * k, y - 0.1 * k, H, 0.54 * k, 0.2 * k, 0.03, body, E); add(x - 0.22 * k, y - 0.05 * k, H + 0.03, 0.09 * k, 0.1 * k, 0.21 * k, body, E);
+      add(x + 0.1 * k, y - 0.08 * k, H + 0.03, 0.16 * k, 0.16 * k, 0.48 * k, body, E); add(x - 0.25 * k, y - 0.065 * k, H + 0.42 * k, 0.51 * k, 0.13 * k, 0.13 * k, body, R("x"));
+      add(x - 0.24 * k, y - 0.06 * k, H + 0.34 * k, 0.11 * k, 0.12 * k, 0.19 * k, body, E); add(x - 0.182 * k, y - 0.006, H + 0.25 * k, 0.012, 0.012, 0.1 * k, METAL, R("z"));
+      add(x + 0.26 * k, y - 0.09 * k, H + 0.39 * k, 0.04, 0.18 * k, 0.18 * k, DARK, R("x"));
+      add(x - 0.3 * k, y - 0.1 * k, H + 0.24 * k, 0.25 * k, 0.22 * k, 0.015, "#B9855A", E); add(x - 0.3 * k, y + 0.11 * k, H + 0.07 * k, 0.25 * k, 0.012, 0.185 * k, "#A0673C", E);
+      spools(W * 0.8, D * 0.05, H, add); lampAndThread(W * 0.08, D * 0.1, H, 1, add);
+      return;
+    }
+    case "overlock": {
+      // จักรโพ้ง: ตัวเครื่องทรงก้อน + ราวด้าย 4 หลอด + ผ้า
+      const x = W * 0.38, y = D * 0.28, k = Math.min(1, W / 1.1);
+      table(W, D, H, c, add, METAL); underTable(W, D, H, c, add);
+      add(x, y, H, 0.34 * k, D * 0.42, 0.2 * k, body, E); add(x + 0.03 * k, y + 0.03, H + 0.2 * k, 0.26 * k, D * 0.32, 0.08 * k, body, E); add(x - 0.05 * k, y + D * 0.22, H + 0.01, 0.12 * k, D * 0.26, 0.055, METAL, E);
+      add(x - 0.02 * k, y + D * 0.12, H + 0.24 * k, 0.13 * k, 0.07, 0.05 * k, body, E); add(x + 0.02 * k, y + D * 0.3, H + 0.07, 0.012, 0.012, 0.17 * k, METAL, R("z"));
+      add(x + 0.34 * k, y + 0.05, H + 0.05, 0.035, 0.15 * k, 0.15 * k, DARK, R("x")); add(W * 0.07, y + D * 0.28, H + 0.003, W * 0.32, D * 0.36, 0.012, "#E3A6A1", E);
+      add(x, D * 0.06, H, 0.36 * k, 0.08, 0.02, DARK); add(x + 0.175 * k, D * 0.09, H, 0.016, 0.016, 0.44, METAL, R("z")); add(x, D * 0.095, H + 0.43, 0.36 * k, 0.014, 0.014, METAL);
+      ["#E11D48", "#2563EB", "#F5F5F4", "#15803D"].forEach((s, i) => add(x + 0.01 + i * 0.088 * k, D * 0.07, H + 0.02, 0.066, 0.066, 0.12, s, R("z")));
+      return;
+    }
+    case "gluer": {
+      // เครื่องทากาว: ตู้ฐาน + แก้มข้าง + ลูกกลิ้งกาว/ลูกกลิ้งกด + ถาดป้อนชิ้นงาน + ปุ่ม
+      const b = H * 0.72;
+      for (const x of [0.03, W - 0.1]) for (const y of [0.05, D - 0.2]) add(x, y, 0, 0.07, 0.07, 0.07, DARK, R("z"));
+      add(0, 0.03, 0.06, W, D * 0.72, b - 0.06, c, E); for (const x of [0, W - 0.1]) add(x, 0.03, b, 0.1, D * 0.72, H - b, shade(c, -0.2), E);
+      add(0.1, D * 0.28, b + 0.03, W - 0.2, 0.11, 0.11, "#D4A72C", R("x")); add(0.1, D * 0.28, b + 0.15, W - 0.2, 0.1, 0.1, METAL, R("x"));
+      add(0.1, D * 0.08, b + 0.02, W - 0.2, 0.09, 0.1, "#E8C75A", E); add(0.1, D * 0.48, b + 0.04, W - 0.2, D * 0.52, 0.02, METAL, E); add(W * 0.28, D * 0.5, b + 0.06, W * 0.42, D * 0.42, 0.012, "#B9855A", E);
+      add(W * 0.68, 0.03 + D * 0.72, b - 0.2, 0.05, 0.02, 0.05, "#DC2626"); add(W * 0.78, 0.03 + D * 0.72, b - 0.2, 0.05, 0.02, 0.05, "#16A34A");
       return;
     }
     case "cylinder": {

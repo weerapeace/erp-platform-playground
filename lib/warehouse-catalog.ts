@@ -21,7 +21,7 @@ export const isObjKind = (k: WhItemKind) => (OBJ_KINDS as string[]).includes(k);
 export type WhShape =
   | "box" | "openshelf" | "palletrack" | "rollrack" | "cornershelf" | "drawerbox"
   | "cabinet" | "drawers" | "slidecab" | "safe" | "wallbox"
-  | "table" | "ldesk" | "roundtable" | "standdesk" | "sewing" | "qctable" | "counter" | "cylinder" | "skiver" | "clicker" | "eyelet" | "gluetable"
+  | "table" | "ldesk" | "roundtable" | "standdesk" | "sewing" | "qctable" | "counter" | "cylinder" | "skiver" | "clicker" | "eyelet" | "gluetable" | "walkfoot" | "clothsew" | "postbed" | "overlock" | "gluer"
   | "chair" | "execchair" | "stool" | "bench" | "sofa"
   | "screen" | "dualscreen" | "laptop" | "tower" | "serverrack" | "disc" | "flatbox" | "tablet"
   | "printer" | "copier" | "tv" | "tvstand" | "board" | "projector" | "pullscreen"
@@ -39,9 +39,15 @@ export type WhCatItem = {
   elev?: number;
   /** ปรับจำนวนชั้น/ลิ้นชัก/บานได้: [ต่ำสุด, สูงสุด, เริ่ม] */
   lv?: [number, number, number];
+  /** เครื่องที่มีเก้าอี้ได้: true = หยิบมาวางมีเก้าอี้ · false = เริ่มแบบยืนทำ · ไม่ใส่ = ไม่มีตัวเลือกเก้าอี้ */
+  seat?: boolean;
   /** คำค้นเพิ่ม (ไทย/อังกฤษ) */
   kw?: string;
 };
+/** เก้าอี้ของเครื่อง: มีพนักพิง · กลม · ไม่มี (ยืนทำ) */
+export type SeatKind = "back" | "round" | "none";
+export const SEAT_KINDS: SeatKind[] = ["back", "round", "none"];
+export const CHAIR_COLOR = "#5B6B8C";
 
 /** ความสูงเพดานที่ใช้ดูดของติดเพดาน (เท่าโคมไฟ) */
 export const CEIL_H = 2.8;
@@ -77,15 +83,20 @@ export const WH_CATALOG: WhCatItem[] = [
   I("desk-fold", "desk", "โต๊ะพับ", "Folding table", 1.5, 0.6, 0.74, "#F5F5F4", "table", "table", { kw: "พับ folding" }),
   I("desk-stand", "desk", "โต๊ะยืน", "Standing desk", 1.2, 0.7, 1.05, "#57534E", "standdesk", "table", { kw: "standing" }),
   I("desk-cut", "desk", "โต๊ะตัดผ้า", "Fabric cutting table", 3, 1.5, 0.9, "#E7E5E4", "table", "table", { kw: "ตัดผ้า cutting" }),
-  I("desk-sewing", "desk", "โต๊ะจักรเย็บ", "Sewing machine table", 1.2, 0.6, 0.78, "#E7E5E4", "sewing", "table", { kw: "จักร sewing" }),
   I("desk-qc", "desk", "โต๊ะ QC มีไฟ", "QC table with lamp", 1.5, 0.75, 0.8, "#F5F5F4", "qctable", "table", { kw: "qc ตรวจ" }),
   I("desk-reception", "desk", "เคาน์เตอร์ต้อนรับ", "Reception counter", 1.8, 0.7, 1.05, "#E7E5E4", "counter", "table", { kw: "reception ต้อนรับ" }),
   // 3b เครื่องจักรโรงงานกระเป๋า (2026-12-24 · โหมด Workflow รอบ 2 — คนยืน/นั่งทำงานฝั่งหน้า +y)
-  I("mc-cylinder", "machine", "จักรกระบอก", "Cylinder-bed sewing machine", 1.1, 0.6, 0.78, "#E7E5E4", "cylinder", "floor", { kw: "จักร กระบอก cylinder sewing เย็บปาก เย็บก้น" }),
-  I("mc-skive", "machine", "เครื่องปาดหนัง", "Leather skiving machine", 1.1, 0.55, 0.78, "#E7E5E4", "skiver", "floor", { kw: "ปาด หนัง skiving เตรียม" }),
-  I("mc-press", "machine", "เครื่องปั๊มตัด", "Clicker cutting press", 1.2, 0.9, 1.5, "#4B8B6F", "clicker", "floor", { kw: "ปั๊ม ตัด บล็อก มีด clicker press die" }),
-  I("mc-eyelet", "machine", "เครื่องตอกตาไก่", "Eyelet / rivet press", 0.5, 0.5, 1.35, "#3B82A0", "eyelet", "floor", { kw: "ตาไก่ หมุด ตอก eyelet rivet อะไหล่" }),
-  I("mc-glue", "machine", "โต๊ะทากาว", "Gluing table", 1.5, 0.8, 0.85, "#D6B98C", "gluetable", "table", { kw: "กาว ทากาว glue ประกอบ" }),
+  I("mc-walk", "machine", "จักรตะกุย", "Walking-foot sewing machine", 1.2, 0.6, 0.78, "#D9D2C4", "walkfoot", "floor", { seat: true, kw: "จักร ตีนตะกุย หนังหนา walking foot sewing เย็บ" }),
+  I("mc-cylinder", "machine", "จักรกระบอก", "Cylinder-bed sewing machine", 1.1, 0.6, 0.78, "#E7E5E4", "cylinder", "floor", { seat: true, kw: "จักร กระบอก cylinder sewing เย็บปาก เย็บก้น" }),
+  I("desk-sewing", "machine", "จักรพื้น", "Flat-bed sewing machine", 1.2, 0.6, 0.78, "#E7E5E4", "sewing", "table", { seat: true, kw: "จักร โต๊ะจักรเย็บ เข็มเดี่ยว sewing table เย็บ" }),
+  I("mc-cloth", "machine", "จักรเย็บผ้า", "Fabric lockstitch machine", 1.2, 0.6, 0.78, "#EEF0F1", "clothsew", "floor", { seat: true, kw: "จักร ผ้า ซับใน lockstitch fabric sewing เย็บ" }),
+  I("mc-post", "machine", "จักรเสา", "Post-bed sewing machine", 1.1, 0.6, 0.78, "#E7E5E4", "postbed", "floor", { seat: true, kw: "จักร เสา มุมลึก post bed sewing เย็บ" }),
+  I("mc-over", "machine", "จักรโพ้ง", "Overlock machine", 1.1, 0.6, 0.78, "#EEF0F1", "overlock", "floor", { seat: true, kw: "จักร โพ้ง เก็บริม overlock serger เย็บ" }),
+  I("mc-skive", "machine", "เครื่องปาดหนัง", "Leather skiving machine", 1.1, 0.55, 0.78, "#E7E5E4", "skiver", "floor", { seat: true, kw: "ปาด หนัง skiving เตรียม" }),
+  I("mc-press", "machine", "เครื่องปั๊มตัด", "Clicker cutting press", 1.2, 0.9, 1.5, "#4B8B6F", "clicker", "floor", { seat: false, kw: "ปั๊ม ตัด บล็อก มีด clicker press die" }),
+  I("mc-eyelet", "machine", "เครื่องตอกตาไก่", "Eyelet / rivet press", 0.5, 0.5, 1.35, "#3B82A0", "eyelet", "floor", { seat: false, kw: "ตาไก่ หมุด ตอก eyelet rivet อะไหล่" }),
+  I("mc-glue", "machine", "โต๊ะทากาวมือ", "Hand gluing table", 1.5, 0.8, 0.85, "#D6B98C", "gluetable", "table", { seat: false, kw: "กาว โต๊ะทากาว glue ประกอบ" }),
+  I("mc-gluer", "machine", "เครื่องทากาว", "Roller gluing machine", 0.9, 0.6, 1.05, "#5F8F7B", "gluer", "floor", { seat: false, kw: "กาว ทากาว ลูกกลิ้ง glue roller" }),
   // 4 เก้าอี้ (เก้าอี้สำนักงาน มีอยู่แล้ว)
   I("chair-exec", "chair", "เก้าอี้ผู้บริหาร", "Executive chair", 0.65, 0.65, 1.2, "#1C1917", "execchair", "floor"),
   I("chair-meeting", "chair", "เก้าอี้ประชุม", "Meeting chair", 0.5, 0.52, 0.85, "#57534E", "chair", "floor"),
@@ -187,3 +198,5 @@ export const WH_CAT_BY_KEY: Record<string, WhCatItem> = Object.fromEntries(WH_CA
  *  ติ๊กในแผงแก้ → กลายเป็นที่เก็บ (รหัส · ช่อง · นับสต๊อก · ตัวเลือกช่องเก็บ) โดยหน้าตาเดิม · ชั้นของชิ้น (lv) = ระดับ */
 export const STORE_SHAPES: readonly WhShape[] = ["openshelf", "palletrack", "rollrack", "cornershelf", "drawerbox", "cabinet", "drawers", "slidecab"];
 export const catStorable = (ref: unknown): boolean => typeof ref === "string" && !!WH_CAT_BY_KEY[ref] && STORE_SHAPES.includes(WH_CAT_BY_KEY[ref].shape);
+/** ของชิ้นนี้ติ๊กเก้าอี้ได้ไหม (เครื่องจักรในคลัง) */
+export const catSeatable = (ref: unknown): boolean => typeof ref === "string" && WH_CAT_BY_KEY[ref]?.seat !== undefined;

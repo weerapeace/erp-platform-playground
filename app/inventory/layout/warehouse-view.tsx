@@ -65,7 +65,6 @@ const RAIL_KINDS: { kind: RailPick["kind"]; pic: (c: string) => ReactElement }[]
   { kind: "stanchion", pic: (c) => <g><path d="M8 9 Q20 15 32 9" stroke={c} strokeWidth="2" fill="none" /><path d="M8 7v13M32 7v13" stroke="#444441" strokeWidth="2" /><path d="M5 20h6M29 20h6" stroke="#444441" strokeWidth="2" /></g> },
 ];
 const WALL_TOOL_TINT: Record<string, string> = { glass: "378ADD", half_glass: "5B9BD5", smart: "534AB7", half: "878787", fence: "5E5E5E" };
-import { catStorable } from "@/lib/warehouse-catalog";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { itemPrice } from "@/lib/warehouse-prices";
 import { tr } from "@/lib/lang";
@@ -78,6 +77,9 @@ import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents
 import { ConfirmDialog } from "@/components/modal";
 import { BuildingBar, CopyBuildingDialog, FlipDialog } from "./building-tools";
 import { BuildingCards } from "./building-cards";
+import { HeldMachineBar } from "./machine-fields";
+import { MACHINES, isMachine, rowPieces, rowSize, seatBlocked, swapMachine } from "@/lib/warehouse-machines";
+import { WH_CAT_BY_KEY, catSeatable, catStorable } from "@/lib/warehouse-catalog";
 import { Choice } from "@/components/choice";
 import { floorClashes, mirrorPieces, mirrorTree, type MirrorAxis } from "@/lib/warehouse-mirror";
 import { buildingCopySpot, copyBuilding, type BuildingCopyMode } from "@/lib/warehouse-building-copy";
@@ -133,6 +135,7 @@ const FlowView = dynamic(() => import("./flow").then((m) => m.FlowView), { ssr: 
 const WarehouseWhereModal = dynamic(() => import("@/components/warehouse-where").then((m) => m.WarehouseWhereModal), { ssr: false });
 
 const SITE_VIEW_KEY = "wh3d-site-view";
+const MachinePicker = dynamic(() => import("./flow/machine-picker").then((m) => m.MachinePicker), { ssr: false });
 
 export function WarehouseView({ embedded = false, zoneTotals, request }: {
   /** อยู่ในหน้าแท็บ (หัวเรื่องอยู่ที่หน้าแม่) */
@@ -830,6 +833,27 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     setSel(null); setMulti(made.map((x) => x.id));
     toast.info(`วาง${g.label} แล้ว ${made.length} ชิ้น — ลาก/หมุนไปพร้อมกัน · กด "แยกกลุ่ม" ถ้าจะจัดทีละชิ้น`);
   };
+  /** วางเครื่องจักรทีเดียวเป็นแถว (แต่ละตัวเป็นอิสระ ไม่ผูกกลุ่ม → ติ๊กเก้าอี้/เปลี่ยนชนิดทีละตัวได้) */
+  const addMachineRow = (h: Extract<HoldSpec, { kind: "item" }> & { rot: number }, at: PlaceSpot) => {
+    const ov = h.over; if (!floor || !h.row || !ov) return;
+    const made = rowPieces(ov.w ?? 1, ov.d ?? 1, h.row, h.rot, ov.seat).map((p): WhFloorItem => ({ ...p, id: newId(), floor_id: floor.id, kind: h.key, label: "", pos_x: snapTo(at.pos_x + p.pos_x, 0.001), pos_y: snapTo(at.pos_y + p.pos_y, 0.001),
+      height: ov.h ?? 1, elev: 0, color: ov.color ?? null, levels: 1, bins: 1, ref: ov.ref ?? null, bin_cfg: ov.seat ? { seat: ov.seat } : null }));
+    const name = itemDisplayName(made[0], tr), msg = tr(`วาง${name} ${made.length} ตัว`, `Placed ${made.length} × ${name}`);
+    commit((t) => ({ ...t, items: [...t.items, ...made] }), [{ kind: "floor", id: floor.id }], msg);
+    toast.undo(msg, undo);
+  };
+  /** เปลี่ยนชนิดเครื่องที่วางแล้ว (หน้าต่างเลือกเปิดอยู่) */
+  const [swapId, setSwapId] = useState<string | null>(null);
+  const swapItem = swapId ? floorItems.find((v) => v.id === swapId) : undefined;
+  const doSwap = (key: string) => {
+    setSwapId(null);
+    if (!floor || !swapItem || swapItem.ref === key) return;
+    const n = swapMachine(swapItem, key, floorItems, floorRacks, fitParts, area.w, area.d), c = WH_CAT_BY_KEY[key], name = tr(c.th, c.en);
+    if (!n) { warn(tr(`ที่ตรงนี้ไม่พอวาง${name} (${c.w} × ${c.d} ม.) ขยับของข้าง ๆ ก่อน`, `Not enough room for ${name} (${c.w} × ${c.d} m). Move nearby items first.`)); return; }
+    const msg = tr(`เปลี่ยนเป็น${name}`, `Changed to ${name}`);
+    commit((t) => ({ ...t, items: t.items.map((v) => (v.id === n.id ? n : v)) }), [{ kind: "floor", id: floor.id }], msg);
+    toast.undo(msg, undo);
+  };
   /** ชิ้นทั้งหมดในกลุ่มเดียวกับ id (โหมดจัดผัง) · ไม่ได้อยู่ในกลุ่ม = null */
   const groupIds = (id: string): string[] | null => {
     const it = floorItems.find((v) => v.id === id);
@@ -843,6 +867,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (h.kind === "box") { const b = liveBox(h.box.id) ?? h.box; return { w: b.w_cm / 100, d: b.d_cm / 100, h: b.h_cm / 100 }; }
     if (h.kind === "stack") return { w: h.stack.width, d: h.stack.depth, h: Math.max(0.15, stackHeight(boxesOfStack(dataRef.current?.boxes ?? [], h.stack.id)) + 0.05) };
     if (h.kind === "part") { const d = PART_DEFAULT[h.key], sd = hasStyles(h.key) && h.style ? styleDef(h.key, h.style) : null; return { w: sd && h.key !== "wall" ? sd.w : d.w, d: sd?.d ?? d.d, h: h.key === "stairs" ? 1.6 : h.key === "window" ? (sd ? sd.sill + sd.h : 1.4) : h.key === "door" ? (sd?.h ?? 2.1) : 2.4 }; }
+    if (h.kind === "item" && h.row) { const ov = h.over; return { ...rowSize(ov?.w ?? 1, ov?.d ?? 1, h.row, ov?.seat), h: ov?.h ?? 1 }; }
     if (h.kind === "item") { const d = ITEM_DEF[h.key], ov = h.over; return { w: Math.min(ov?.w ?? d.w, area.w), d: Math.min(ov?.d ?? d.d, area.d), h: ov?.h ?? d.h }; }
     if (h.kind === "tpl") return { w: Math.min(h.tpl.width, area.w), d: Math.min(h.tpl.depth, area.d), h: 2 };
     if (h.kind === "group") return { w: h.g.w, d: h.g.d, h: h.g.h };
@@ -963,6 +988,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     }
     if (h.kind === "unpark") { unparkAt(h.id, r.spot); setHeld(null); return; }
     if (h.kind === "part") api.addPart(h.key, r.spot, h.style);
+    else if (h.kind === "item" && h.row) addMachineRow(h, r.spot);
     else if (h.kind === "item") api.addItem(h.key, r.spot, h.over);
     else if (h.kind === "group") addGroup(h.g, r.spot, h.rot);
     else if (h.kind === "tpl") api.addFromTemplate(h.tpl, r.spot);
@@ -2073,7 +2099,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         const used = [...floorRacksAll.map((r) => r.code), ...floorItemsAll.map((x) => x.label).filter(Boolean)];
         const ni: WhFloorItem = { id: newId(), floor_id: floor.id, kind, label: def.catalog ? (over?.label ?? "").slice(0, 40) : def.ref || def.wall || def.light ? "" : kind === "box_stack" ? nextRackCode(used, "K") : nextItemCode(kind, used),
           pos_x: at.pos_x, pos_y: at.pos_y, width: at.width, depth: at.depth, height: over?.h ?? def.h, elev: at.elev ?? over?.elev ?? 0, rot: at.rot ?? 0, color: over?.color ?? null,
-          levels: over?.levels ?? def.storage?.levels ?? 1, bins: over?.bins ?? def.storage?.bins ?? 1, ref: def.catalog || def.ref ? over?.ref ?? null : null };
+          levels: over?.levels ?? def.storage?.levels ?? 1, bins: over?.bins ?? def.storage?.bins ?? 1, ref: def.catalog || def.ref ? over?.ref ?? null : null, ...(over?.seat ? { bin_cfg: { seat: over.seat } } : {}) };
         commit((t) => ({ ...t, items: [...t.items, ni] }), [{ kind: "floor", id: floor.id }], `เพิ่ม${over?.label || itemDisplayName(ni, tr)}`);
         setMulti([]); setSel({ kind: "item", id: ni.id });
         return;
@@ -2216,13 +2242,17 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (!ids.size || !v) return;
       commit((t) => ({ ...t, items: t.items.map((x) => (ids.has(x.id) ? { ...x, grp_label: v } : x)) }), [{ kind: "floor", id: floor.id }], `ตั้งชื่อกลุ่ม ${v}`);
     },
+    openSwap: setSwapId,
+    seatBlocked: (it) => seatBlocked(it, floorItems, floorRacks, fitParts, area.w, area.d),
     duplicateItem: (id) => {
       if (!floor) return;
       const it = floorItems.find((v) => v.id === id); if (!it) return;
       let spot: { x: number; y: number } | null = null;
-      for (let k = 1; k < 80 && !spot; k++) for (const [sx, sy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-        const c = { ...it, id: "new", pos_x: snapTo(it.pos_x + sx * (it.width + 0.1) * Math.ceil(k / 4), 0.01), pos_y: snapTo(it.pos_y + sy * (it.depth + 0.1) * Math.ceil(k / 4), 0.01) };
-        if (itemFits(c, floorItems, floorRacks, fitParts, area.w, area.d)) { spot = { x: c.pos_x, y: c.pos_y }; break; }
+      // มีเก้าอี้: หาที่ที่เก้าอี้ (ทั้งตัวใหม่และตัวเดิม) ไม่ชนก่อน ไม่มีค่อยยอมให้ชน
+      const roomy = (c: WhFloorItem) => { const all = [...floorItems, c]; return !seatBlocked(c, all, floorRacks, fitParts, area.w, area.d) && !(seatBlocked(it, all, floorRacks, fitParts, area.w, area.d) && !seatBlocked(it, floorItems, floorRacks, fitParts, area.w, area.d)); };
+      for (const strict of catSeatable(it.ref) ? [true, false] : [false]) for (let k = 1; k < 80 && !spot; k++) for (const [sx, sy] of catSeatable(it.ref) && it.rot % 2 ? [[0, 1], [0, -1], [1, 0], [-1, 0]] : [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        const c: WhFloorItem = { ...it, id: "new", pos_x: snapTo(it.pos_x + sx * (it.width + 0.1) * Math.ceil(k / 4), 0.01), pos_y: snapTo(it.pos_y + sy * (it.depth + 0.1) * Math.ceil(k / 4), 0.01) };
+        if (itemFits(c, floorItems, floorRacks, fitParts, area.w, area.d) && (!strict || roomy(c))) { spot = { x: c.pos_x, y: c.pos_y }; break; }
       }
       if (!spot) { warn("ไม่มีที่ว่างพอสำหรับสำเนา"); return; }
       const used = [...floorRacksAll.map((r) => r.code), ...floorItemsAll.map((x) => x.label).filter(Boolean)];
@@ -2631,6 +2661,11 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         items.push({ key: "edit", label: tr("แก้ไข (เปิดแผง)", "Edit (open panel)"), icon: "i:adjustments", onSelect: select });
         if (!(it && ITEM_DEF[it.kind].wall)) items.push({ key: "rot", label: tr("หมุน 90°", "Rotate 90°"), icon: "i:refresh", onSelect: () => onRotate(id) });
         items.push({ key: "dup", label: tr("ทำสำเนา", "Duplicate"), icon: "i:copy", onSelect: () => { if (it) api.duplicateItem(id); else if (pt) api.duplicatePart(id); else { select(); setCtxDup((n) => n + 1); } } });
+        if (it && catSeatable(it.ref)) {
+          const on = !!it.bin_cfg?.seat && it.bin_cfg.seat !== "none";
+          items.push({ key: "seat", type: "check", checked: on, label: tr("มีเก้าอี้", "With chair"), icon: "i:armchair", onSelect: () => api.updateItem(id, { bin_cfg: { seat: on ? "none" : "back" } }, on ? tr("เอาเก้าอี้ออก", "Remove chair") : tr("ใส่เก้าอี้", "Add chair")) });
+        }
+        if (it && isMachine(it.ref) && !it.parked) items.push({ key: "swap", label: tr("เปลี่ยนชนิดเครื่อง", "Change machine type"), icon: "i:needle-thread", onSelect: () => setSwapId(id) });
         if (it && catStorable(it.ref) && !ITEM_DEF[it.kind].storage) {
           const on = isStorageItem(it);
           items.push({ key: "store", type: "check", checked: on, label: tr("เก็บสินค้าได้ (นับสต๊อก)", "Holds stock (countable)"), icon: "i:package",
@@ -3379,14 +3414,16 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                     <PaintBrushBar brush={brush} onChange={setBrush} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} />
                   ) : held ? (
                     <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2 py-1.5 text-xs text-slate-700 shadow-sm">
-                      <span className="font-medium text-blue-700">ถือ: {heldLabel(held)}</span>
+                      <span className="font-medium text-blue-700">{tr("ถือ", "Holding")}: {heldLabel(held)}</span>
                       {boxHint ? <span className={boxHint.ok ? "font-medium text-emerald-700" : "font-medium text-red-600"}>{boxHint.text}</span> : <>
-                        <span className="hidden text-slate-500 md:inline">คลิกพื้น = วาง · Shift+คลิก = วางต่อ · R = หมุน · Esc / คลิกขวา = ยกเลิก</span>
-                        <span className="text-slate-500 md:hidden">แตะพื้นตรงที่จะวาง</span></>}
+                        <span className="hidden text-slate-500 md:inline">{tr("คลิกพื้น = วาง · Shift+คลิก = วางต่อ · R = หมุน · Esc / คลิกขวา = ยกเลิก", "Click the floor = place · Shift+click = keep placing · R = rotate · Esc / right-click = cancel")}</span>
+                        <span className="text-slate-500 md:hidden">{tr("แตะพื้นตรงที่จะวาง", "Tap where to place it")}</span></>}
                       <button type="button" onClick={() => { const a = placeAtRef.current ?? { x: area.w / 2, y: area.d / 2 }; placeHeld(a.x, a.y, false); }}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-white hover:bg-blue-700 md:hidden"><Icon name="check" />วางตรงนี้</button>
-                      <button type="button" onClick={rotateHeld} title="หมุน 90° (R)" aria-label="หมุน 90°" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="refresh" /></button>
-                      <button type="button" onClick={() => setHeld(null)} title="ยกเลิก (Esc)" aria-label="ยกเลิกการวาง" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="x" /></button>
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-white hover:bg-blue-700 md:hidden"><Icon name="check" />{tr("วางตรงนี้", "Place here")}</button>
+                      <button type="button" onClick={rotateHeld} title={tr("หมุน 90° (R)", "Rotate 90° (R)")} aria-label={tr("หมุน 90°", "Rotate 90°")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="refresh" /></button>
+                      <button type="button" onClick={() => setHeld(null)} title={tr("ยกเลิก (Esc)", "Cancel (Esc)")} aria-label={tr("ยกเลิกการวาง", "Cancel placing")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="x" /></button>
+                      {held.kind === "item" && isMachine(held.over?.ref) && <HeldMachineBar seat={held.over?.seat ?? null} row={held.row ?? { n: 1, rows: 1 }}
+                        onSeat={(seat) => setHeld((h) => (h?.kind === "item" ? { ...h, over: { ...h.over, seat } } : h))} onRow={(r) => setHeld((h) => (h?.kind === "item" ? { ...h, row: r.n * r.rows > 1 ? r : undefined } : h))} />}
                     </div>
                   ) : wheelSel ? (
                     <WheelBar label={wheelName(wheelSel)} ang={wheelTilt(wheelSel.p)} hasHome={!!wheelSel.p.wheels?.home} home={atHome(wheelSel.p)} canUndo={!!undoCount}
@@ -3494,7 +3531,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
               {(() => {
                 const h = rackPop && tree ? holderOf(tree, rackPop) : null;
                 const z = h?.warehouse_id ? data.stockZones.find((x) => x.id === h.warehouse_id) : null;
-                return <>{ctxMenu.element}<RackCountModal open={!!h && !editable} onClose={() => setRackPop(null)} holder={h} info={h ? rackCount.map.get(h.id) ?? null : null}
+                return <>{ctxMenu.element}{swapItem && <MachinePicker open current={swapItem.ref ?? null} keys={MACHINES.map((m) => m.key)} onPick={doSwap} onClose={() => setSwapId(null)} />}<RackCountModal open={!!h && !editable} onClose={() => setRackPop(null)} holder={h} info={h ? rackCount.map.get(h.id) ?? null : null}
                   prefix={building && floor ? `${building.code}-${floor.name}-` : ""} where={building && floor ? `${building.name} ${tr("ชั้น", "floor")} ${floor.name}` : ""}
                   zoneName={z ? `${tr("โซน", "Zone")} ${z.code.replace(/^WH-/, "")}` : null} api={rackCount} onShowContents={() => { /* ชั้นวางเลือกอยู่แล้ว → แผงของในชั้นวางเปิดตาม */ }}
                   stockZones={data.stockZones} canEditLayout={!!data.canEdit} onLayoutChanged={() => void reloadQuiet()} /></>;

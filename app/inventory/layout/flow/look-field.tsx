@@ -6,13 +6,14 @@ import { Choice } from "@/components/choice";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
-import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
-import { BODY_COLOR, CHAIR_COLOR, colorParts, isSit, machineOf, SIT_ZONE, STAND_ZONE, type FlowColors } from "@/lib/warehouse-flow-station";
+import { SeatChoice } from "../machine-fields";
+import { WH_CAT_BY_KEY, type SeatKind } from "@/lib/warehouse-catalog";
+import { BODY_COLOR, CHAIR_COLOR, colorParts, isSit, machineOf, seatFixed, SIT_ZONE, STAND_ZONE, type FlowColors } from "@/lib/warehouse-flow-station";
 import type { FlowStep } from "@/lib/warehouse-flow";
 
 type Part = keyof FlowColors;
-export function LookField({ step, steps, canEdit, onSit, onColors, onSpread }: {
-  step: FlowStep; steps: FlowStep[]; canEdit: boolean; onSit: (sit: boolean) => void; onColors: (c: FlowColors | null) => void;
+export function LookField({ step, steps, canEdit, onSeat, onColors, onSpread }: {
+  step: FlowStep; steps: FlowStep[]; canEdit: boolean; onSeat: (v: SeatKind) => void; onColors: (c: FlowColors | null) => void;
   /** ใช้สีชุดนี้กับขั้นอื่นด้วย */ onSpread: (ids: string[]) => void;
 }) {
   const t = useT(), key = machineOf(step).key, sit = isSit(step), linked = !!step.item_id;
@@ -26,8 +27,9 @@ export function LookField({ step, steps, canEdit, onSit, onColors, onSpread }: {
   const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40";
   return (
     <div className="space-y-3">
-      <Choice use="one" fill disabled={!canEdit} label={t("ท่าทำงาน", "Working position")} note={t(`เผื่อที่ข้างหลัง ${sit ? SIT_ZONE : STAND_ZONE} ม.`, `${sit ? SIT_ZONE : STAND_ZONE} m kept clear behind`)}
-        options={[{ key: "sit", label: "นั่ง", label_en: "Sit", icon: "i:armchair" }, { key: "stand", label: "ยืน", label_en: "Stand", icon: "i:user" }]} value={sit ? "sit" : "stand"} onChange={(v) => onSit(v === "sit")} />
+      <SeatChoice disabled={!canEdit || seatFixed(step)} label={t("ท่าทำงาน", "Working position")} note={t(`เผื่อที่ข้างหลัง ${sit ? SIT_ZONE : STAND_ZONE} ม.`, `${sit ? SIT_ZONE : STAND_ZONE} m kept clear behind`)}
+        value={!sit ? "none" : step.seat === "round" ? "round" : "back"} onChange={onSeat} />
+      {seatFixed(step) && <p className="text-xs text-slate-500">{t("เก้าอี้ตามเครื่องในผังจริง เปลี่ยนที่โหมดจัดผัง", "The chair follows the linked machine. Change it in layout mode.")}</p>}
       {linked && <p className="text-xs text-slate-500">{t("สีโต๊ะ/เครื่องมาจากของในผังจริง เปลี่ยนที่โหมดจัดผัง", "Table and machine colours come from the linked layout item. Change them in layout mode.")}</p>}
       {part && (
         <div className="space-y-2">

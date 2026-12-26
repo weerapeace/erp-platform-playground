@@ -10,6 +10,7 @@ import {
   canPlace, floorNeighbor, isOpening, isRaisedWallItem, partsOnFloor, rectsOverlap, stairHoles, structureBlockers,
   type WhBuilding, type WhFloor, type WhFloorPart, type WhLayoutTree,
 } from "@/lib/warehouse-layout";
+import { SEAT_KINDS, type SeatKind } from "@/lib/warehouse-catalog";
 import { cleanColors, isFlowMachine, seatRects, type FlowColors } from "@/lib/warehouse-flow-station";
 import { linksOf, nextOf, prevOf, tidySteps } from "@/lib/warehouse-flow-graph";
 import type { PersonChibi } from "@/lib/avatar-parts";
@@ -50,6 +51,8 @@ export type FlowStep = {
   next: string[] | null;
   /** นั่งทำ / ยืนทำ · null = ตามเครื่อง */
   sit: boolean | null;
+  /** แบบเก้าอี้ (ว่าง = มีพนักพิง) · ผูกกับเครื่องในผัง = ตามเครื่องนั้นเสมอ */
+  seat?: SeatKind | null;
   /** สีที่ตั้งเอง (โต๊ะ · ตัวเครื่อง · เก้าอี้) */
   colors: FlowColors | null;
 };
@@ -95,6 +98,7 @@ export function cleanStep(v: unknown): FlowStep | null {
     item_id: UUID.test(String(s.item_id)) ? String(s.item_id) : null,
     next: Array.isArray(s.next) ? ids(s.next, MAX_STEPS) : null,
     sit: typeof s.sit === "boolean" ? s.sit : null,
+    seat: SEAT_KINDS.includes(s.seat as SeatKind) ? (s.seat as SeatKind) : null,
     colors: cleanColors(s.colors),
   };
 }

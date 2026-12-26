@@ -10,7 +10,9 @@ import { Icon } from "@/components/icon";
 import { GlyphTile } from "./part-style-glyph";
 import { LibraryPanel, useLibMode } from "./library-panel";
 import { itemDisplayName, shopPlanIdOf, type LibMode } from "@/lib/warehouse-library";
-import { WH_CAT_BY_KEY, catStorable } from "@/lib/warehouse-catalog";
+import { SeatChoice } from "./machine-fields";
+import { isMachine, type RowSpec } from "@/lib/warehouse-machines";
+import { WH_CAT_BY_KEY, catSeatable, catStorable } from "@/lib/warehouse-catalog";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
@@ -60,7 +62,7 @@ export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box"
 export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; level?: number | null; bin?: number | null };
 
 /** ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 แบบ The Sims) — กดในแผง = ถือ · คลิกพื้น = วาง */
-export type HoldSpec = { kind: "part"; key: WhPartKind; style?: string } | { kind: "item"; key: WhItemKind; /** ของร้าน/โมเดล: ขนาด/ref/สี จากคลัง */ over?: ItemOver; /** ชื่อที่โชว์ตอนถือ */ name?: string } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate } | { kind: "group"; /** แผนร้านทั้งชุด */ g: GroupSpec; id: string }
+export type HoldSpec = { kind: "part"; key: WhPartKind; style?: string } | { kind: "item"; key: WhItemKind; /** ของร้าน/โมเดล: ขนาด/ref/สี จากคลัง */ over?: ItemOver; /** เครื่องจักร: วางทีเดียวเป็นแถว */ row?: RowSpec; /** ชื่อที่โชว์ตอนถือ */ name?: string } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate } | { kind: "group"; /** แผนร้านทั้งชุด */ g: GroupSpec; id: string }
   | { kind: "box"; box: WhBox } | { kind: "stack"; stack: WhFloorItem }
   /** เอาชั้นวาง/ตู้จากที่พักกลับลงพื้น (แถบที่พัก · มือถือแตะพื้นวาง) */
   | { kind: "unpark"; id: string };
@@ -128,6 +130,10 @@ export type EditApi = {
   openAsShopPlan: (ids: string[]) => void | Promise<void>;
   renameGroup: (id: string, label: string) => void;
   duplicateItem: (id: string) => void;
+  /** เปิดหน้าต่างเลือกเปลี่ยนชนิดเครื่องจักร */
+  openSwap: (id: string) => void;
+  /** เก้าอี้ของเครื่องนี้ชนของอื่น/ผนัง */
+  seatBlocked: (it: WhFloorItem) => boolean;
   deleteItem: (id: string) => void;
   // ตัวกั้น
   railAroundStairs: (zoneOrPartId: string) => void;
@@ -1410,6 +1416,13 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
       {head(`แก้${itemDisplayName(item, tr)}`)}
       <ItemPriceLine item={item} />
       <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
+      {catSeatable(item.ref) && (
+        <div className="space-y-1.5">
+          <SeatChoice label={tr("เก้าอี้หน้าเครื่อง", "Chair at the machine")} value={item.bin_cfg?.seat ?? null} onChange={(v) => api.updateItem(item.id, { bin_cfg: { seat: v } }, v === "none" ? tr("เอาเก้าอี้ออก", "Remove chair") : tr("ใส่เก้าอี้", "Add chair"))} />
+          {api.seatBlocked(item) && <p className="text-xs text-amber-700">{tr("เก้าอี้ชนของอื่นหรือผนัง ขยับเครื่องหรือหมุนด้านก่อน", "The chair hits something or a wall. Move or rotate the machine.")}</p>}
+        </div>
+      )}
+      {isMachine(item.ref) && !item.parked && <button type="button" className={`${btn} mt-1.5 w-full`} onClick={() => api.openSwap(item.id)}><Icon value="i:needle-thread" />{tr("เปลี่ยนชนิดเครื่อง", "Change machine type")}</button>}
       {!def.wall && !item.parked && <WheelField p={item} onChange={(w, l) => api.updateItem(item.id, { wheels: w }, l)} />}
       {hook ? <HookFields key={item.id} item={item} api={api} /> : bin ? <BinFields key={item.id} item={item} sizes={binSizes} api={api} /> : (
         <>

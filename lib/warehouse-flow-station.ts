@@ -4,14 +4,14 @@
  *   - กรอบของจุดงาน (width × depth) = ทั้งแถว · rot = ด้านที่คนอยู่ (0 หน้า +y · 1 ซ้าย −x · 2 หลัง −y · 3 ขวา +x — กติกาเดียวกับของในผัง)
  *   - ขั้นที่ผูกกับของในผัง (item_id) ใช้ตำแหน่ง/ขนาด/การหมุนของชิ้นนั้นเสมอ
  */
-import { WH_CAT_BY_KEY, type WhCatItem } from "@/lib/warehouse-catalog";
+import { CHAIR_COLOR, WH_CAT_BY_KEY, type WhCatItem } from "@/lib/warehouse-catalog";
 import { isRaisedWallItem, type WhFloorItem, type WhLayoutTree } from "@/lib/warehouse-layout";
 import type { FlowKind, FlowStep } from "@/lib/warehouse-flow";
 
 /** เครื่อง/โต๊ะที่เลือกให้จุดงานได้ · each = 1 คน 1 เครื่อง */
 export const FLOW_MACHINES: { key: string; each: boolean }[] = [
-  { key: "desk-sewing", each: true }, { key: "mc-cylinder", each: true }, { key: "mc-skive", each: true }, { key: "mc-press", each: true }, { key: "mc-eyelet", each: true },
-  { key: "mc-glue", each: false }, { key: "desk-cut", each: false }, { key: "desk-qc", each: false }, { key: "desk-pack", each: false }, { key: "shelf-roll", each: false },
+  { key: "mc-walk", each: true }, { key: "mc-cylinder", each: true }, { key: "desk-sewing", each: true }, { key: "mc-cloth", each: true }, { key: "mc-post", each: true }, { key: "mc-over", each: true }, { key: "mc-skive", each: true }, { key: "mc-press", each: true }, { key: "mc-eyelet", each: true },
+  { key: "mc-glue", each: false }, { key: "mc-gluer", each: true }, { key: "desk-cut", each: false }, { key: "desk-qc", each: false }, { key: "desk-pack", each: false }, { key: "shelf-roll", each: false },
 ];
 /** ยังไม่เลือกเครื่อง = วาดตามประเภทงาน */
 export const KIND_MACHINE: Record<FlowKind, string> = { material: "shelf-roll", cut: "desk-cut", prep: "mc-skive", hardware: "mc-eyelet", sew: "desk-sewing", assemble: "mc-glue", qc: "desk-qc", pack: "desk-pack", other: "desk-pack" };
@@ -22,14 +22,17 @@ export const isEach = (s: Pick<FlowStep, "machine" | "kind">): boolean => EACH.g
 
 // ── นั่ง/ยืน · สี ──
 /** นั่งทำเป็นค่าเริ่ม (ที่เหลือยืน) */
-const SIT = new Set(["desk-sewing", "mc-cylinder", "mc-skive", "mc-glue", "desk-qc"]);
+const SIT = new Set(["mc-walk", "mc-cloth", "mc-post", "mc-over", "desk-sewing", "mc-cylinder", "mc-skive", "desk-qc"]);
 /** ความลึกที่ต้องเผื่อหน้าโต๊ะ (ม.): นั่ง = ถอยเก้าอี้ลุกได้ · ยืน = ตัวคน — seat = ส่วนที่คนนั่งอยู่จริง */
 export const SIT_ZONE = 0.75, STAND_ZONE = 0.5, SEAT_DEPTH = 0.55;
-export const isSit = (s: Pick<FlowStep, "machine" | "kind" | "sit">): boolean => s.sit ?? SIT.has(machineOf(s).key);
+/** ผูกกับเครื่องในผังที่ตั้งเก้าอี้ไว้แล้ว = ตามเครื่องนั้น */
+export const seatFixed = (s: Partial<Pick<FlowStep, "item_id" | "seat">>): boolean => !!s.item_id && !!s.seat;
+export const isSit = (s: Pick<FlowStep, "machine" | "kind" | "sit"> & Partial<Pick<FlowStep, "item_id" | "seat">>): boolean => seatFixed(s) ? s.seat !== "none" : s.sit ?? SIT.has(machineOf(s).key);
 export type FlowColors = { top?: string; body?: string; chair?: string };
-export const CHAIR_COLOR = "#5B6B8C", BODY_COLOR = "#F2F0EA";
+export { CHAIR_COLOR };
+export const BODY_COLOR = "#F2F0EA";
 /** ส่วนที่เปลี่ยนสีได้ของเครื่องแบบนี้ */
-export const COLOR_PARTS: Record<string, ("top" | "body")[]> = { "desk-sewing": ["top", "body"], "mc-cylinder": ["top", "body"], "mc-skive": ["top", "body"], "mc-press": ["body"], "mc-eyelet": ["body"] };
+export const COLOR_PARTS: Record<string, ("top" | "body")[]> = { "mc-walk": ["top", "body"], "mc-cloth": ["top", "body"], "mc-post": ["top", "body"], "mc-over": ["top", "body"], "mc-gluer": ["body"], "desk-sewing": ["top", "body"], "mc-cylinder": ["top", "body"], "mc-skive": ["top", "body"], "mc-press": ["body"], "mc-eyelet": ["body"] };
 export const colorParts = (key: string): ("top" | "body")[] => COLOR_PARTS[key] ?? ["top"];
 export function cleanColors(v: unknown): FlowColors | null {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>, out: FlowColors = {};
@@ -63,7 +66,7 @@ export type StationSeat = { x: number; y: number; face: 1 | -1 };
 export type Station = { machine: WhCatItem; each: boolean; W: number; D: number; units: StationRect[]; seats: StationSeat[] };
 const MAX_SEATS = 24;
 /** แบ่งกรอบจุดงานเป็นเครื่อง + ที่ประจำ (พิกัดในกรอบ ก่อนหมุน · คนอยู่ฝั่ง +y) */
-export function stationLayout(s: Pick<FlowStep, "machine" | "kind" | "width" | "depth" | "workers" | "sit">, rot: number): Station {
+export function stationLayout(s: Pick<FlowStep, "machine" | "kind" | "width" | "depth" | "workers" | "sit"> & Partial<Pick<FlowStep, "item_id" | "seat">>, rot: number): Station {
   const near = isSit(s) ? 0.34 : 0.28;   // ระยะจากขอบโต๊ะถึงกลางตัวคน
   const m = machineOf(s), each = isEach(s), odd = rot % 2 === 1, W = odd ? s.depth : s.width, D = odd ? s.width : s.depth;
   const n = Math.min(MAX_SEATS, Math.max(1, s.workers)), units: StationRect[] = [], seats: StationSeat[] = [];
@@ -114,7 +117,7 @@ export function resolveSteps(tree: WhLayoutTree, steps: FlowStep[]): FlowStep[] 
   return steps.map((s) => {
     if (!s.item_id) return s;
     const x = by.get(s.item_id); if (!x) return { ...s, item_id: null };
-    return { ...s, floor_id: x.floor_id, pos_x: x.pos_x, pos_y: x.pos_y, width: x.width, depth: x.depth, rot: ((x.rot % 4) + 4) % 4, machine: isFlowMachine(x.ref) ? x.ref : null };
+    return { ...s, floor_id: x.floor_id, pos_x: x.pos_x, pos_y: x.pos_y, width: x.width, depth: x.depth, rot: ((x.rot % 4) + 4) % 4, machine: isFlowMachine(x.ref) ? x.ref : null, seat: x.bin_cfg?.seat ?? null };
   });
 }
 

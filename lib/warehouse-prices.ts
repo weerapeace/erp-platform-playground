@@ -13,7 +13,7 @@ export const WH_PRICE: Record<string, number> = {
   "shelf-steel": 2500, "shelf-low": 1500, "shelf-half": 1800, "shelf-printer": 1200, "shelf-corner": 1500, "shelf-pallet": 9000, "shelf-roll": 6500, "shelf-drawerbox": 1200, "shelf-shoe": 900,
   "cab-filing": 4500, "cab-sliding": 5500, "cab-tool": 7500, "cab-medicine": 1500, "cab-safe": 12000, "cab-chem": 9500, "cab-key": 1200,
   "desk-pack": 4500, "desk-manager": 9000, "desk-l": 5500, "desk-meeting": 12000, "desk-meeting-round": 6500, "desk-fold": 1500, "desk-stand": 8500, "desk-cut": 9500, "desk-sewing": 4500, "desk-qc": 6500, "desk-reception": 15000,
-  "mc-cylinder": 28000, "mc-skive": 18000, "mc-press": 65000, "mc-eyelet": 12000, "mc-glue": 4500,
+  "mc-walk": 32000, "mc-cylinder": 28000, "mc-cloth": 14000, "mc-post": 38000, "mc-over": 16000, "mc-gluer": 25000, "mc-skive": 18000, "mc-press": 65000, "mc-eyelet": 12000, "mc-glue": 4500,
   "chair-exec": 6500, "chair-meeting": 1800, "chair-stool": 1200, "chair-bench": 2500, "chair-sofa": 12000, "chair-lounge": 4500,
   "it-desktop": 18000, "it-laptop": 25000, "it-dual": 9000, "it-tower": 15000, "it-rack": 25000, "it-wifi": 4500, "it-ups": 3500, "it-strip": 450, "it-scanner": 2500, "it-tablet": 9000,
   "print-a4": 6500, "print-docscan": 9000, "print-laminator": 1800, "print-waybill": 4500, "print-shredder": 5500, "print-copier": 45000,

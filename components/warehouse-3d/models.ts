@@ -12,10 +12,10 @@ import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, Stag
 import { drawFillSlot } from "./models-fill";
 import { fillAt } from "@/lib/warehouse-fill";
 import { drawShopShape, shopShape } from "./models-extra";
-import { drawCatShape, roundOf, type Round } from "./models-catalog";
+import { drawCatShape, drawSeat, roundOf, seatSpots, type Round } from "./models-catalog";
 import { drawBinItem } from "./models-bins";
 import { drawHookRack } from "./models-hooks";
-import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
+import { CHAIR_COLOR, WH_CAT_BY_KEY, catSeatable } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
@@ -1004,6 +1004,8 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       // คลังเฟอร์นิเจอร์ของคลัง: วาดตามรูปทรง · สีที่ตั้งเอง > สีในคลัง · จำนวนชั้น/ลิ้นชัก = levels
       const cat = it.ref ? WH_CAT_BY_KEY[it.ref] : undefined;
       drawCatShape(cat?.shape ?? "box", W0, D0, H, it.color ?? cat?.color ?? c, Math.max(1, it.levels || cat?.lv?.[2] || 1), add);
+      const seat = it.bin_cfg?.seat;
+      if (seat && seat !== "none" && catSeatable(it.ref)) for (const x of seatSpots(cat?.shape, W0)) drawSeat(x, D0 + 0.32, 1, CHAIR_COLOR, add, seat === "round");
       // มุมมองกล้อง (ข้อเสนอ 6): พัดโปร่งบนพื้นด้านหน้ากล้อง · ช่วงที่ไม่มีสี = จุดบอด · ไม่บังผนัง (ประมาณ)
       const cone = it.ref ? CAM_CONE[it.ref] : undefined;
       if (cone && (o.camCones || sel)) {

@@ -172,7 +172,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
       {state === "ready" && anchorBar && <div ref={anchorEl} className="absolute left-0 top-0 z-[6] max-w-[calc(100%-1rem)]" style={{ visibility: "hidden" }}>{anchorBar.node}</div>}
       {state === "ready" && bottomBar && <div className="absolute bottom-16 left-1/2 z-[6] flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 md:bottom-12">{bottomBar}</div>}
       {state === "ready" && !bare && (
-        <div className={`absolute ${cornerLeft ? "left-2" : "right-2"} top-1/2 z-[5] flex -translate-y-1/2 flex-col gap-1 md:bottom-2 md:top-auto md:translate-y-0 md:flex-row`}>
+        <div className={`absolute ${cornerLeft ? "left-2 items-start" : "right-2 items-end"} top-1/2 z-[5] flex -translate-y-1/2 flex-col gap-1 md:items-stretch md:bottom-2 md:top-auto md:translate-y-0 md:flex-row`}>
           <button type="button" className={`${btn} text-xs font-medium`} onClick={toggleTop} title={top ? "กลับเป็นภาพ 3 มิติ" : "มองจากด้านบน (แปลน 2D)"} aria-label="สลับ 2D / 3D">{top ? "3D" : "2D"}</button>
           {!top && <button type="button" className={`${btn} hidden md:flex`} onClick={() => stage.current?.rotate(-45)} title="หมุนซ้าย" aria-label="หมุนซ้าย"><Icon name="arrow-back-up" /></button>}
           {!top && <button type="button" className={`${btn} hidden md:flex`} onClick={() => stage.current?.rotate(45)} title="หมุนขวา" aria-label="หมุนขวา"><Icon name="refresh" /></button>}

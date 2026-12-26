@@ -12,13 +12,13 @@ import { loadThree, type Three } from "@/lib/three-loader";
 import { floorModel } from "./models";
 import { cleanItem, cleanPart, ITEM_DEF, type WhFloorItem, type WhFloorPart, type WhLayoutTree } from "@/lib/warehouse-layout";
 import type { LibEntry } from "@/lib/warehouse-library";
-import type { StageBox } from "./engine";
+import type { StageBox, StageRoll } from "./engine";
 
-const VER = "t2";
+const VER = "t3";
 export const libThumbKey = (e: LibEntry) => (e.act.t === "item" || e.act.t === "part" ? `${VER}:${e.id}:${JSON.stringify(e.act)}` : null);
 
 /** กล่องของชิ้นเดียว (พิกัดผัง) จากตัววาดผังเดิม · ไม่รองรับ = null */
-function entryBoxes(e: LibEntry): StageBox[] | null {
+function entryBoxes(e: LibEntry): { boxes: StageBox[]; rolls: StageRoll[] } | null {
   const ID = "libthumb", HOST = "libthumb-wall", F = "libthumb-floor";
   let items: WhFloorItem[] = [], parts: WhFloorPart[] = [];
   const W = 8, D = 8;
@@ -27,7 +27,7 @@ function entryBoxes(e: LibEntry): StageBox[] | null {
     if (def.catalog) return null;   // โมเดลไฟล์ .glb/ของแอปจัดร้าน = ใช้รูปของคลังโมเดลอยู่แล้ว (ref: true = คลังเฟอร์นิเจอร์ วาดจากโค้ด ได้)
     const ov = e.act.over ?? {};
     const w = ov.w ?? def.w, d = ov.d ?? def.d;
-    items = [{ ...cleanItem({ kind: e.act.kind, width: w, depth: d, height: ov.h ?? def.h, color: ov.color ?? null, levels: ov.levels ?? def.storage?.levels, bins: ov.bins ?? def.storage?.bins, ref: ov.ref ?? null, label: "", pos_x: (W - w) / 2, pos_y: (D - d) / 2, elev: 0 } as Partial<WhFloorItem>), id: ID, floor_id: F } as WhFloorItem];
+    items = [{ ...cleanItem({ kind: e.act.kind, width: w, depth: d, height: ov.h ?? def.h, color: ov.color ?? null, levels: ov.levels ?? def.storage?.levels, bins: ov.bins ?? def.storage?.bins, ref: ov.ref ?? null, bin_cfg: ov.seat ? { seat: ov.seat } : null, label: "", pos_x: (W - w) / 2, pos_y: (D - d) / 2, elev: 0 } as Partial<WhFloorItem>), id: ID, floor_id: F } as WhFloorItem];
   } else if (e.act.t === "part") {
     // ประตู/หน้าต่างวาดได้เฉพาะในผนัง → มีผนังสั้น ๆ รองรับ (ผนังติดไปในรูปด้วย ให้เห็นว่าอยู่ในผนัง)
     parts = [
@@ -45,19 +45,26 @@ function entryBoxes(e: LibEntry): StageBox[] | null {
     const m = floorModel(tree, F, { editable: true, stockZones: [], zoneFilter: null, hideLabels: true } as Parameters<typeof floorModel>[2]);
     const out = m.boxes.filter((b) => (b.dragId === ID || b.dragId === HOST) && (b.opacity ?? 1) > 0.05);
     if (!out.some((b) => b.dragId === ID)) return null;
-    return out.length ? out : null;
+    return { boxes: out, rolls: (m.rolls ?? []).filter((b) => b.dragId === ID) };
   } catch { return null; }
 }
 
 /** กลุ่ม three ของชิ้นนี้ (หมุนดูได้ใน ModelViewer / ถ่ายรูป) */
 export function libEntryObject(T: Three, e: LibEntry): Three | null {
-  const boxes = entryBoxes(e); if (!boxes) return null;
+  const got = entryBoxes(e); if (!got) return null;
   const g = new T.Group();
-  for (const b of boxes) {
+  for (const b of got.boxes) {
     const op = b.opacity ?? 1;
     const mat = b.glow ? new T.MeshBasicMaterial({ color: b.color }) : new T.MeshStandardMaterial({ color: b.color, roughness: 0.7, metalness: 0.05, transparent: op < 1, opacity: op });
     const mesh = new T.Mesh(new T.BoxGeometry(Math.max(b.w, 0.005), Math.max(b.h, 0.005), Math.max(b.d, 0.005)), mat);
     mesh.position.set(b.x + b.w / 2, b.z + b.h / 2, b.y + b.d / 2);
+    g.add(mesh);
+  }
+  // ทรงกระบอก (ล้อจักร หลอดด้าย เบาะ)
+  for (const c of got.rolls) {
+    const mesh = new T.Mesh(new T.CylinderGeometry(c.r, c.r, c.len, 18), new T.MeshStandardMaterial({ color: c.color, roughness: 0.7, metalness: 0.05 }));
+    if (c.axis === "x") mesh.rotation.z = Math.PI / 2; else if (c.axis === "y") mesh.rotation.x = Math.PI / 2;
+    mesh.position.set(c.x, c.z, c.y);
     g.add(mesh);
   }
   return g;

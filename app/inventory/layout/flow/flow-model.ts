@@ -57,7 +57,9 @@ type Off = { x: number; y: number; z: number };
 export function flowStageModel(o: FlowModelInput): StageModel {
   const tree: WhLayoutTree = { ...o.tree, racks: o.tree.racks.filter((r) => !r.parked), items: (o.tree.items ?? []).filter((x) => !x.parked) };
   const all = o.view === "all", blds = tree.buildings.filter((b) => b.site_id === o.siteId), off = new Map<string | null, Off>();
-  const base = (fid: string) => floorModel(tree, fid, { editable: false, noHandles: true, stockZones: o.stockZones, zoneColors: o.zoneColors, zoneFilter: null, ...o.flags, hideLabels: true });
+  // เครื่องที่ผูกเป็นจุดงาน: เก้าอี้วาดโดยจุดงาน (ตามจำนวนคน/สี) → ผังไม่วาดซ้ำ
+  const linkedIds = new Set(o.steps.map((s) => s.item_id).filter(Boolean)), bare = linkedIds.size ? { ...tree, items: tree.items.map((x) => (linkedIds.has(x.id) && x.bin_cfg?.seat ? { ...x, bin_cfg: null } : x)) } : tree;
+  const base = (fid: string) => floorModel(bare, fid, { editable: false, noHandles: true, stockZones: o.stockZones, zoneColors: o.zoneColors, zoneFilter: null, ...o.flags, hideLabels: true });
   let m: StageModel;
   if (!all) { m = { ...base(o.view), draggables: [], handles: null }; off.set(o.view, { x: 0, y: 0, z: 0 }); }
   else {
@@ -110,7 +112,7 @@ export function flowStageModel(o: FlowModelInput): StageModel {
     // ที่เผื่อถอยเก้าอี้ / ยืน — ชนของอื่น = แดง
     const bad = !!o.clash[s.id]?.length;
     if (!all) for (const r of seatRects(s, bld, "zone")) m.plates.push({ ...own, x: r.pos_x + d.x, y: r.pos_y + d.y, z: z + 0.028, w: r.width, d: r.depth, color: bad ? TONE.bad : "#7F9BD1", opacity: bad ? 0.5 : 0.28 });
-    if (sit) for (const q of st.seats) drawSeat(q.x, q.y - q.face * 0.05, q.face === -1 ? 1 : -1, s.colors?.chair ?? CHAIR_COLOR, put);
+    if (sit) for (const q of st.seats) drawSeat(q.x, q.y - q.face * 0.05, q.face === -1 ? 1 : -1, s.colors?.chair ?? CHAIR_COLOR, put, s.seat === "round");
     // คน: มีชื่อ = ตัวละคร · ที่ว่าง = จิบิเทา · นั่ง = จมลงครึ่งขา (พื้นบังขาส่วนล่าง)
     if (o.look !== "none") st.seats.forEach((seat, k) => {
       const p = at(seat.x, seat.y - (sit ? seat.face * 0.1 : 0)), who = s.employee_ids[k] ? o.people.get(s.employee_ids[k]) : undefined, seatOwn = { pick: `${id}@${k}`, dragId: id }, a = who ? personArt(who, o.look) : s.employee_ids[k] ? null : { art: GHOST, h: CHIBI_H }, low = sit ? 0.24 : 0;

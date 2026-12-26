@@ -16,7 +16,7 @@ import { isStackAlign, type StackAlign } from "./warehouse-stack";
 import { tr } from "./lang";
 import { activeBoxTypes, boxTypeOf, type WhBoxType } from "./warehouse-box-types";
 import { cleanPartPaint, type FloorPaint, type PartPaint } from "@/lib/warehouse-paint";
-import { WH_CAT_BY_KEY, catStorable, isObjKind } from "@/lib/warehouse-catalog";
+import { WH_CAT_BY_KEY, catSeatable, catStorable, isObjKind, SEAT_KINDS, type SeatKind } from "@/lib/warehouse-catalog";
 
 export type WhSite = { id: string; name: string; sort: number; grid_w: number; grid_d: number;
   /** ทิศเหนือของผังสาขา (องศาตามเข็มนาฬิกาจากด้านบน · รอบ ④ 2026-12-10) — แดด/เงาภาพรวมสาขา */
@@ -1176,7 +1176,7 @@ export type WhFloorItem = {
   wheels?: WheelCfg | null;
 };
 /** ค่าที่ทับค่าตั้งต้นของชนิดตอนหยิบจากคลัง (ของร้าน/โมเดล/ชิ้นปรับได้) — ขนาดเป็นเมตร */
-export type ItemOver = { ref?: string; w?: number; d?: number; h?: number; elev?: number; color?: string | null; label?: string; levels?: number; bins?: number };
+export type ItemOver = { ref?: string; w?: number; d?: number; h?: number; elev?: number; color?: string | null; label?: string; levels?: number; bins?: number; /** เครื่องจักร: เก้าอี้ */ seat?: SeatKind };
 type ItemDef = {
   label: string; /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) */ label_en?: string; icon: string; w: number; d: number; h: number; color: string;
   /** มีช่องเก็บของ (รหัสช่อง · ข้อเสนอ 4) */
@@ -2635,12 +2635,15 @@ export type BinCfg = { shape?: BinShape; label?: BinLabel; /** ชื่อข�
   /** ชั้น/ตู้จากคลัง (obj*) ที่เปิด "เก็บสินค้าได้" — ดู itemStorage */
   store?: boolean;
   /** ชั้น/ตู้จากคลังที่เก็บของ: ด้านบนวางของได้ = ระดับ "บนสุด" เพิ่ม (2026-12-18) */
-  top?: boolean };
+  top?: boolean;
+  /** เครื่องจักรจากคลัง: เก้าอี้หน้าเครื่อง (ดู lib/warehouse-machines) · ไม่มีค่า = ของเดิมก่อนมีตัวเลือกนี้ */
+  seat?: SeatKind };
 export const BIN_SHAPES: BinShape[] = ["hopper", "crate", "basket"];
 export const BIN_LABELS: BinLabel[] = ["code", "product", "none"];
 /** ล้างค่าตั้งกล่อง (API) — ค่าเริ่ม (หน้าเปิด · รหัสช่อง) ไม่เก็บ · ชนิดอื่น = null */
 export function cleanBinCfg(kind: WhItemKind, v: unknown, ref?: unknown): BinCfg | null {
   if (kind === "hook_rack") return cleanHookCfg(v);
+  if (isObjKind(kind) && catSeatable(ref)) { const s = v && typeof v === "object" ? (v as BinCfg).seat : null; return SEAT_KINDS.includes(s as SeatKind) ? { seat: s as SeatKind } : null; }
   if (isObjKind(kind)) return v && typeof v === "object" && (v as BinCfg).store === true && catStorable(ref) ? { store: true, ...((v as BinCfg).top === true ? { top: true } : {}) } : null;
   if (!isBinKind(kind) || !v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>, out: BinCfg = {};

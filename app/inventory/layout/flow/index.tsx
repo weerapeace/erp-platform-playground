@@ -30,7 +30,7 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { useUserPref } from "@/lib/use-user-pref";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { itemDisplayName } from "@/lib/warehouse-library";
-import { assignPeople, isSit, linkable, machineOf, naturalSize, resolveSteps, sizeForWorkers, stepRot } from "@/lib/warehouse-flow-station";
+import { assignPeople, isSit, linkable, machineOf, naturalSize, resolveSteps, seatFixed, sizeForWorkers, stepRot } from "@/lib/warehouse-flow-station";
 import { MachinePicker, MachineThumb } from "./machine-picker";
 import { PeopleField } from "./people-field";
 import { FlowBoardView, type InsertAt } from "./flow-board";
@@ -284,7 +284,7 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
     return [
       { key: "edit", label: t("แก้รายละเอียดขั้นนี้", "Edit this step"), icon: "i:edit", onSelect: () => { setSelId(s.id); setTab("detail"); setTimeout(() => panel.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60); } },
       { key: "person", label: t("เลือกคนนั่งตรงนี้", "Choose who works here"), icon: "i:user", onSelect: () => { setSelId(s.id); setSeatFor({ step: s.id, seat: Math.min(seat ?? s.employee_ids.length, s.workers) }); } },
-      { type: "toggle", key: "sit", label: t("นั่งทำ (มีเก้าอี้)", "Seated (with chair)"), icon: "i:armchair", on: isSit(s), onSelect: () => patch(s.id, { sit: !isSit(s) }) },
+      { type: "toggle", key: "sit", label: t("นั่งทำ (มีเก้าอี้)", "Seated (with chair)"), icon: "i:armchair", on: isSit(s), disabled: seatFixed(s), onSelect: () => patch(s.id, { sit: !isSit(s) }) },
       { type: "submenu", key: "move", label: t("ย้ายไปตึก / ชั้น", "Move to building / floor"), icon: "i:building", items: siteFloors.map((f) => ({ type: "radio" as const, key: f.id, label: f.label, checked: f.id === s.floor_id, onSelect: () => moveTo(s, f.id) })) },
       { key: "machine", label: t("เปลี่ยนเครื่อง / โต๊ะ", "Change machine / table"), icon: "i:needle-thread", hint: t(machineOf(s).th, machineOf(s).en), onSelect: () => { setSelId(s.id); setMachineFor(s.id); } },
       { key: "size", label: t("ยืดขนาดด้วยเมาส์", "Resize by dragging"), icon: "i:dimensions", disabled: it, onSelect: () => startResize(s) },
@@ -520,7 +520,7 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
                   </div>
                 </div>
                 </>}
-                {tab === "look" && <LookField step={sel} steps={steps} canEdit={canEdit} onSit={(sit) => patch(sel.id, { sit })} onColors={(colors) => patch(sel.id, { colors })} onSpread={(ids) => spreadColors(sel, ids)} />}
+                {tab === "look" && <LookField step={sel} steps={steps} canEdit={canEdit} onSeat={(v) => patch(sel.id, v === "none" ? { sit: false } : { sit: true, seat: v })} onColors={(colors) => patch(sel.id, { colors })} onSpread={(ids) => spreadColors(sel, ids)} />}
                 {tab === "detail" && (
                   <div className="grid grid-cols-2 gap-3">
                     {field(t("ชื่อขั้น", "Step name"), <input key={`n${sel.id}${sel.name}`} className={inp} disabled={!canEdit} maxLength={60} defaultValue={sel.name} onBlur={(e) => { const v = e.target.value.trim(); if (v) patch(sel.id, { name: v }); else e.target.value = sel.name; }} />)}
@@ -575,7 +575,7 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
         noteOf={(p) => { const i = steps.findIndex((s) => s.employee_ids.includes(p.id)); return i < 0 ? { text: t("ว่าง", "Free"), on: false } : { text: steps[i].id === seatStep?.id ? t("ขั้นนี้", "This step") : t(`อยู่ขั้น ${i + 1}`, `In step ${i + 1}`), on: true }; }}
         onPick={(p) => { if (seatStep && seatFor) setSeat(seatStep, seatFor.seat, p.id); }}
         footer={seatPerson && seatStep && seatFor ? <button type="button" className={btn} onClick={() => { setSeat(seatStep, seatFor.seat, null); setSeatFor(null); }}><Icon value="i:x" />{t(`เอา ${seatPerson.nickname || seatPerson.name} ออก`, `Remove ${seatPerson.nickname || seatPerson.name}`)}</button> : undefined} />
-      <MachinePicker step={machineFor ? byId(machineFor) ?? null : null} onClose={() => setMachineFor(null)} onPick={(key) => { const s = machineFor ? byId(machineFor) : null; setMachineFor(null); if (s) setMachine(s, key); }} />
+      <MachinePicker open={!!machineFor && !!byId(machineFor)} current={machineFor && byId(machineFor) ? machineOf(byId(machineFor)!).key : null} onClose={() => setMachineFor(null)} onPick={(key) => { const s = machineFor ? byId(machineFor) : null; setMachineFor(null); if (s) setMachine(s, key); }} />
 
       <ERPModal open={!!nameForm} onClose={() => setNameForm(null)} size="sm" title={nameForm?.mode === "rename" ? t("เปลี่ยนชื่อเส้นทาง", "Rename workflow") : t("เส้นทางใหม่", "New workflow")} hasUnsavedChanges={!!nameForm && nameForm.mode === "new" && !!(nameForm.name || nameForm.name_en)}
         footer={<SaveButton onSave={submitName} disabled={!nameForm?.name.trim()} label={nameForm?.mode === "rename" ? t("ใช้ชื่อนี้", "Use this name") : t("สร้าง", "Create")} />}>

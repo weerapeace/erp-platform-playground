@@ -140,7 +140,7 @@ export const itemName = (kind: WhItemKind, t: (th: string, en: string) => string
 export function catOver(c: WhCatItem): ItemOver {
   return { ref: c.key, w: c.w, d: c.d, h: c.h, color: c.color.toUpperCase(),
     elev: c.mount === "wall" ? c.elev ?? 1.2 : c.mount === "ceiling" ? Math.max(1, Math.round((CEIL_H - c.h) * 1000) / 1000) : undefined,
-    levels: c.lv ? c.lv[2] : undefined };
+    levels: c.lv ? c.lv[2] : undefined, ...(c.seat === undefined ? {} : { seat: c.seat ? "back" as const : "none" as const }) };
 }
 export const catEntry = (c: WhCatItem): LibEntry => ({ id: `item:${MOUNT_KIND[c.mount]}:${c.key}`, mode: "obj", cat: c.cat, th: c.th, en: c.en, kw: c.kw,
   act: { t: "item", kind: MOUNT_KIND[c.mount], over: catOver(c) }, icon: LIB_CATS.find((x) => x.key === c.cat)?.icon ?? ITEM_DEF[MOUNT_KIND[c.mount]].icon, color: c.color });
