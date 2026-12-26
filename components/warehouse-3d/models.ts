@@ -649,7 +649,7 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
       const topZ = ctx.stairH ?? COL_H * 0.9;
       if (partStyle(p) === "lift") {
         const vertical = stairVertical(p), len = vertical ? p.depth : p.width, wid = vertical ? p.width : p.depth;
-        const sb = (al: number, ac: number, alLen: number, acLen: number, z: number, h: number, color: string, x: Partial<StageBox> = {}) => out.push(vertical
+        const sb = (al0: number, ac: number, alLen: number, acLen: number, z: number, h: number, color: string, x: Partial<StageBox> = {}, al = p.stair?.rev ? len - al0 - alLen : al0) => out.push(vertical
           ? { x: p.pos_x + ac, y: p.pos_y + al, z, w: acLen, d: alLen, h, color, edges: false, pick, dragId, ...x }
           : { x: p.pos_x + al, y: p.pos_y + ac, z, w: alLen, d: acLen, h, color, edges: false, pick, dragId, ...x });
         const H2 = Math.max(COL_H, topZ) + 0.2;
@@ -668,16 +668,16 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
       const n = ramp ? Math.max(8, Math.min(40, Math.round(len / 0.15))) : Math.max(3, Math.min(16, Math.round(len / 0.28)));
       const step = len / n, topZ = ctx.stairH ?? COL_H * 0.9;
       for (let i = 0; i < n; i++) {
-        const h = ((i + 1) / n) * topZ;
+        const h = ((i + 1) / n) * topZ, at = (p.stair?.rev ? n - 1 - i : i) * step;
         // ราวกันตก 2 ข้าง (ข้อเสนอ 3): เสาทุก 2 ขั้น + ราวจับไล่ตามขั้น
         const t = 0.04;
         for (const side of [0, 1]) {
-          const sx = vertical ? p.pos_x + (side ? p.width - t : 0) : p.pos_x + i * step, sy = vertical ? p.pos_y + i * step : p.pos_y + (side ? p.depth - t : 0);
+          const sx = vertical ? p.pos_x + (side ? p.width - t : 0) : p.pos_x + at, sy = vertical ? p.pos_y + at : p.pos_y + (side ? p.depth - t : 0);
           if (i % (ramp ? 6 : 2) === 0) out.push(vertical ? { x: sx, y: sy + step / 2 - t / 2, z: h, w: t, d: t, h: 0.9, color: RAIL_C, edges: false, pick, dragId } : { x: sx + step / 2 - t / 2, y: sy, z: h, w: t, d: t, h: 0.9, color: RAIL_C, edges: false, pick, dragId });
           out.push(vertical ? { x: sx, y: sy, z: h + 0.86, w: t, d: step, h: t, color: RAIL_C, edges: false, pick, dragId } : { x: sx, y: sy, z: h + 0.86, w: step, d: t, h: t, color: RAIL_C, edges: false, pick, dragId });
         }
-        out.push(vertical ? { x: p.pos_x, y: p.pos_y + i * step, z: 0, w: p.width, d: step, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId }
-          : { x: p.pos_x + i * step, y: p.pos_y, z: 0, w: step, d: p.depth, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId });
+        out.push(vertical ? { x: p.pos_x, y: p.pos_y + at, z: 0, w: p.width, d: step, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId }
+          : { x: p.pos_x + at, y: p.pos_y, z: 0, w: step, d: p.depth, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId });
       }
       if (outline) out.push({ x: p.pos_x - 0.04, y: p.pos_y - 0.04, z: 0, w: p.width + 0.08, d: p.depth + 0.08, h: topZ + 0.04, color: "#000000", opacity: 0, outline, dragId });
       labels.push({ own: p.id, text: `${p.label || (ramp ? "ทางลาด" : "บันได")}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });

@@ -7,6 +7,7 @@ import { fetchAllPages, type PageResult } from "@/lib/fetch-all";
 import { genderFromEmployee } from "@/lib/avatar-parts";
 import { loadAvatarWorld, resolvePersonChibi } from "@/lib/avatar-parts-server";
 import { lookFor } from "@/lib/warehouse-flow-station";
+import { isMirrorAxis, mirrorSteps } from "@/lib/warehouse-mirror";
 import { cleanSteps, type FlowDeptLoad, type FlowPerson, type FlowResponse, type FlowStep, type WhFlow } from "@/lib/warehouse-flow";
 
 /**
@@ -16,6 +17,7 @@ import { cleanSteps, type FlowDeptLoad, type FlowPerson, type FlowResponse, type
  * POST (สิทธิ์ stock.layout_edit) action:
  *   save {flow:{id,site_id,name,name_en,steps}, base}  ใหม่ = สร้าง · เดิม = แก้ (base = updated_at ที่เปิดมา · มีคนอื่นแก้ก่อน = 409 ไม่ทับ)
  *   create_draft {live_id, steps} · apply_draft {id} (จดของเดิมเป็นประวัติก่อน) · restore_version {id} (เหมือนกัน) · delete {id} · restore {id}
+ *   mirror {site_id, floor_ids, axis} = พลิกตึก/ชั้นในผัง → จุดงานในเส้นทางจริง+ร่างพลิกตาม (ย้อน = เรียกซ้ำแกนเดิม)
  */
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -172,6 +174,20 @@ export async function POST(request: NextRequest) {
       if (action === "apply_draft") { const { error } = await admin.from(TABLE).update({ deleted_at: new Date().toISOString() }).eq("id", src.id); if (error) console.error("[wh-flows] ปิดร่างไม่ได้", error); }
       await log(action, flow, { steps: live.steps }, { steps: flow.steps }, { from: src.id });
       return NextResponse.json({ flow });
+    }
+    if (action === "mirror") {
+      const ids = (Array.isArray(body.floor_ids) ? body.floor_ids.map(String) : []).filter((x) => UUID.test(x)).slice(0, 60), axis = body.axis;
+      if (!isMirrorAxis(axis) || !ids.length || !UUID.test(String(body.site_id))) throw new Bad("ข้อมูลการพลิกไม่ครบ");
+      const [f, b, w] = await Promise.all([admin.from("erp_wh_floors").select("id, building_id").in("id", ids), admin.from("erp_wh_buildings").select("id, width, depth").eq("site_id", String(body.site_id)),
+        admin.from(TABLE).select(COLS).eq("site_id", String(body.site_id)).in("kind", ["live", "draft"]).is("deleted_at", null).limit(500)]);
+      for (const x of [f, b, w]) if (x.error) throw dbErr(x.error);
+      const size = new Map((b.data ?? []).map((x) => [String(x.id), { width: Number(x.width), depth: Number(x.depth) }]));
+      const floors = new Map((f.data ?? []).flatMap((x) => { const s = size.get(String(x.building_id)); return s ? [[String(x.id), s] as const] : []; }));
+      const todo = (w.data ?? []).map((r) => toFlow(r as Row)).filter((x) => x.steps.some((s) => floors.has(s.floor_id))), done: { old: WhFlow; now: WhFlow }[] = [];
+      try { for (const old of todo) done.push({ old, now: await update(old, { steps: mirrorSteps(old.steps, floors, axis) }) }); }
+      catch (e) { for (const d of done) await update(d.now, { steps: d.old.steps }).catch((x) => console.error("[wh-flows] คืนจุดงานไม่ได้", x)); throw e; }   // ได้ทั้งหมดหรือไม่ได้เลย
+      for (const d of done) await log("update", d.now, { steps: d.old.steps }, { steps: d.now.steps }, { mirror: axis });
+      return NextResponse.json({ count: done.length });
     }
     if (action === "delete" || action === "restore") {
       const f = await read(body.id, action === "restore"), at = action === "delete" ? new Date().toISOString() : null;

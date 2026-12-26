@@ -76,7 +76,8 @@ import dynamic from "next/dynamic";
 import type { WherePlace } from "@/lib/warehouse-where";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
 import { ConfirmDialog } from "@/components/modal";
-import { BuildingBar, CopyBuildingDialog } from "./building-tools";
+import { BuildingBar, CopyBuildingDialog, FlipDialog } from "./building-tools";
+import { floorClashes, mirrorPieces, mirrorTree, type MirrorAxis } from "@/lib/warehouse-mirror";
 import { buildingCopySpot, copyBuilding, type BuildingCopyMode } from "@/lib/warehouse-building-copy";
 import { CountCard, useCountOverlay } from "./count-panel";
 import { RackCountBar, RackCountModal, useRackCount } from "./rack-count-pop";
@@ -155,6 +156,9 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const [sel, setSel] = useState<Sel>(null);
   /** ตึกที่กำลังจะก๊อป (หน้าต่างถามเปิดอยู่) */
   const [copyAsk, setCopyAsk] = useState<string | null>(null);
+  const [flipAsk, setFlipAsk] = useState<{ b: string; f?: string; axis?: MirrorAxis } | null>(null);
+  /** ผังบันทึกรอบล่าสุดผ่านไหม (จุดงาน Workflow พลิกตามก็ต่อเมื่อผังบันทึกแล้ว) · คิวพลิกจุดงานทีละครั้ง */
+  const saveOk = useRef(true), flowFlip = useRef<Promise<unknown>>(Promise.resolve());
   // ลิงก์ ?loc= ที่หาช่องบนผังไม่เจอ (ช่องถูกลบ/ย้าย) → แจ้งในแผงนับสต๊อก
   const [locMissing, setLocMissing] = useState<string | null>(null);
   /** เลือกหลายตัว (ชั้นวาง/โซนพื้นในชั้นเดียวกัน) — ว่าง = เลือกตัวเดียวตาม sel */
@@ -346,12 +350,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         const json = await res.json().catch(() => ({}));
         if (!res.ok || json.error) throw new Error(json.error ?? "บันทึกไม่ได้");
       }
-      setSaveState("saved");
+      setSaveState("saved"); saveOk.current = true;
       flushing.current = false;
       // ไม่มีอะไรแก้ต่อระหว่างบันทึก → ดึงถังขยะ/ข้อมูลล่าสุด (เผื่อคนอื่นแก้พร้อมกัน)
       if (version.current === v && !pending.current.size) void load(true);
     } catch (e) {
-      flushing.current = false;
+      flushing.current = false; saveOk.current = false;
       setSaveState("error");
       toast.error(`บันทึกผังไม่ได้: ${e instanceof Error ? e.message : ""} — โหลดผังล่าสุดให้แล้ว ลองแก้อีกครั้ง`);
       undoStack.current = []; setUndoCount(0); redoStack.current = []; setRedoCount(0);
@@ -1588,6 +1592,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       setSel({ kind: "building", id: b.id });
     },
     copyBuilding: (id) => setCopyAsk(id),
+    flipBuilding: (id) => setFlipAsk({ b: id }),
+    flipFloor: (id) => { const f = tree?.floors.find((v) => v.id === id); if (!f) return; if (draftRef.current) { warn(tr("ออกจากโหมดทดลองก่อน แล้วค่อยพลิกชั้น", "Leave draft mode before flipping the floor")); return; } setFlipAsk({ b: f.building_id, f: id }); },
     updateBuilding: (id, patch) => {
       if (!site || !tree) return;
       const b = tree.buildings.find((v) => v.id === id); if (!b) return;
@@ -2590,6 +2596,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (b) {
         const edit: ContextMenuItem[] = editable ? [
           { key: "copy", label: tr("ก๊อปตึกนี้", "Copy building"), icon: "i:copy", shortcut: "Ctrl+D", onSelect: () => api.copyBuilding(b.id) },
+          { key: "flip", label: tr("พลิกตึก", "Flip building"), icon: "i:arrows-horizontal", shortcut: "Shift+H", onSelect: () => api.flipBuilding(b.id) },
           { key: "edit", label: tr("แก้ชื่อ ขนาด ดีไซน์", "Edit name, size, design"), icon: "i:adjustments", onSelect: () => setSel({ kind: "building", id: b.id }) }] : [];
         if (editable) setSel({ kind: "building", id: b.id });
         ctxMenu.open(at, [...edit, { key: "in", label: editable ? tr("แก้ชั้นในตึก", "Edit floors") : tr("ดูทั้งตึก", "View building"), icon: "i:stack-2", onSelect: () => goBuilding(b.id) },
@@ -2636,6 +2643,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     const last = lastHoldRef.current;
     if (editable && last && fl) items.push({ key: "again", label: tr(`วาง${heldLabel(last)}ตรงนี้`, `Place ${heldLabel(last)} here`), icon: "i:plus", onSelect: () => { heldRef.current = { ...last, rot: 0 }; placeHeld(fl.x, fl.y, false); } });
     if (k?.kind === "zone" && editable) items.push({ key: "zone", label: tr("แก้โซนนี้", "Edit this zone"), icon: "i:adjustments", onSelect: () => { setMulti([]); setSel({ kind: "zone", id: k.id }); } });
+    if (editable && floor && !k) items.push({ key: "flipf", label: tr("พลิกเฉพาะชั้นนี้", "Flip this floor only"), icon: "i:arrows-horizontal", shortcut: "Shift+H", onSelect: () => api.flipFloor(floor.id) });
     if (sel || multi.length) items.push({ key: "clear", label: tr("ยกเลิกเลือก", "Clear selection"), icon: "i:x", onSelect: clearSel });
     items.push(camItem, { key: "labels", type: "check", checked: hideLabels, label: tr("ซ่อนชื่อชั้น", "Hide labels"), icon: "i:tag-off", shortcut: "L", onSelect: toggleLabels });
     ctxMenu.open(at, items);
@@ -2655,6 +2663,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (!mod && !e.altKey && k === "l" && nav.level === "floor") { e.preventDefault(); toggleLabels(); return; }
     if (editable && nav.level === "site" && sel?.kind === "building") {
       if (mod && k === "d") { e.preventDefault(); api.copyBuilding(sel.id); }
+      else if (e.shiftKey && !mod && !e.altKey && (k === "h" || k === "v")) { e.preventDefault(); if (!e.repeat) doFlip(sel.id, null, k === "h" ? "x" : "y"); }   // ทันที + ย้อนได้
       else if (!mod && !e.altKey && (k === "delete" || k === "backspace")) { e.preventDefault(); api.deleteBuilding(sel.id); }
       else if (k === "escape") clearSel();
       return;
@@ -2662,6 +2671,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (!editable || nav.level !== "floor") return;
     if (mod && k === "d") { e.preventDefault(); if (sel?.kind === "part") api.duplicatePart(sel.id); else if (sel?.kind === "item") api.duplicateItem(sel.id); else if (selectedIds.length) api.duplicate(); return; }
     if (mod || e.altKey) return;
+    // พลิกทั้งชั้น = เปิดภาพตัวอย่างก่อนเสมอ (อาจทับช่องบันได) · เลือกชิ้นอยู่ = ไม่ทำ กันเข้าใจผิดว่าพลิกแค่ชิ้น
+    if (e.shiftKey && (k === "h" || k === "v")) { if (floor && !preview && !sel && !selectedIds.length && !heldRef.current) { e.preventDefault(); if (draftRef.current) api.flipFloor(floor.id); else setFlipAsk({ b: floor.building_id, f: floor.id, axis: k === "h" ? "x" : "y" }); } return; }
     if (k === "escape" && heldRef.current) { setHeld(null); return; }
     if (k === "escape") { if (preview) setPreview(null); clearSel(); setPickMany(false); return; }
     if (sel?.kind === "box") {
@@ -2940,6 +2951,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     ...(editable && nav.level === "site" ? [{ key: "bld", label: tr("ตึก", "Buildings"), tools: [
       { key: "addb", icon: "i:building", label: tr("เพิ่มตึก", "Add building"), onClick: api.addBuilding },
       { key: "copyb", icon: "i:copy", label: tr("ก๊อปตึกที่เลือก", "Copy selected building"), hint: "Ctrl+D", disabled: sel?.kind !== "building", onClick: () => { if (sel?.kind === "building") api.copyBuilding(sel.id); } },
+      { key: "flipb", icon: "i:arrows-horizontal", label: tr("พลิกตึกที่เลือก", "Flip selected building"), hint: "Shift+H", disabled: sel?.kind !== "building", onClick: () => { if (sel?.kind === "building") api.flipBuilding(sel.id); } },
+    ] }] : []),
+    ...(editable && nav.level === "floor" && floor && !preview ? [{ key: "flr", label: tr("ทั้งชั้น", "Whole floor"), tools: [
+      { key: "flipf", icon: "i:arrows-horizontal", label: tr("พลิกเฉพาะชั้นนี้", "Flip this floor"), hint: "Shift+H", onClick: () => api.flipFloor(floor.id) },
     ] }] : []),
     ...(editable ? [{ key: "hist", label: "ประวัติ", tools: [
       { key: "undo", icon: "i:arrow-back-up", label: "ย้อน", hint: "Ctrl+Z", disabled: !undoCount, onClick: undo },
@@ -2948,9 +2963,25 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   ];
   const selB = editable && nav.level === "site" && sel?.kind === "building" ? tree?.buildings.find((b) => b.id === sel.id) : undefined;
   const copySrc = copyAsk ? tree?.buildings.find((b) => b.id === copyAsk) : undefined, copySpot = copySrc && site && tree ? buildingCopySpot(tree, site, copySrc) : null;
-  const doCopyBuilding = (how: BuildingCopyMode) => {
+  const flipB = flipAsk ? tree?.buildings.find((b) => b.id === flipAsk.b) : undefined;
+  /** พลิกตึกเดิม (fid = null) หรือชั้นเดียว · จุดงาน Workflow พลิกตามหลังผังบันทึกผ่าน · ย้อน/ทำซ้ำ = พลิกจุดงานกลับด้วย */
+  function doFlip(bid: string, fid: string | null, axis: MirrorAxis) {
+    const tr0 = dataRef.current, b = tr0?.buildings.find((v) => v.id === bid); if (!tr0 || !b) return;
+    const fl = tr0.floors.filter((f) => f.building_id === bid && (!fid || f.id === fid)), name = fid ? tr(`ชั้น ${fl[0]?.name ?? ""}`, `floor ${fl[0]?.name ?? ""}`) : b.name;
+    const flows = () => { flowFlip.current = flowFlip.current.then(async () => {
+      await flushNow(); if (!saveOk.current) return;
+      const res = await apiFetch("/api/inventory/layout/flows", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "mirror", site_id: b.site_id, floor_ids: fl.map((f) => f.id), axis }) });
+      const j = await res.json().catch(() => ({})); if (!res.ok || j.error) throw new Error(j.error ?? "");
+    }).catch((e) => { toast.error(`${tr("พลิกผังแล้ว แต่จุดงาน Workflow ยังไม่ตาม", "The layout flipped, but the Workflow steps did not")}${e instanceof Error && e.message ? `: ${e.message}` : ""}`); }); };
+    setFlipAsk(null);
+    commit((t) => mirrorTree(t, bid, fid, axis), fl.map((f): Target => ({ kind: "floor", id: f.id })), tr(`พลิก${name}`, `Flip ${name}`), { undo: flows, redo: flows });
+    flows();
+    const bad = fid && dataRef.current ? floorClashes(dataRef.current, fid).length : 0;
+    toast.undo(`${tr(`พลิก${name} ${axis === "x" ? "ซ้าย-ขวา" : "หน้า-หลัง"} แล้ว`, `Flipped ${name} ${axis === "x" ? "left-right" : "front-back"}`)}${bad ? tr(` · มี ${bad} จุดทับช่องบันได/เสา`, ` · ${bad} overlap(s) with stairs/columns`) : ""}`, undo);
+  }
+  const doCopyBuilding = (how: BuildingCopyMode, flip: MirrorAxis | null) => {
     if (!copySrc || !copySpot || !site || !tree) return;
-    const c = copyBuilding(tree, copySrc.id, copySpot, how, newId), grow = copySpot.grow; setCopyAsk(null); if (!c) return;
+    const c0 = copyBuilding(tree, copySrc.id, copySpot, how, newId), c = c0 && flip ? mirrorPieces(c0, copySrc, flip) : c0, grow = copySpot.grow; setCopyAsk(null); if (!c) return;
     commit((t) => ({ ...t, sites: grow ? t.sites.map((s) => (s.id === site.id ? { ...s, ...grow } : s)) : t.sites, buildings: [...t.buildings, c.building], floors: [...t.floors, ...c.floors], racks: [...t.racks, ...c.racks], zones: [...t.zones, ...c.zones], parts: [...t.parts, ...c.parts], items: [...t.items, ...c.items] }),
       [...(grow ? [{ kind: "sites" } as Target] : []), { kind: "site", id: site.id }, { kind: "building", id: c.building.id }, ...c.floors.map((f): Target => ({ kind: "floor", id: f.id }))], `ก๊อป${copySrc.name}`);
     setSel({ kind: "building", id: c.building.id });
@@ -3363,7 +3394,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       onPark={parkPiece} onUnpark={(id) => api.hold({ kind: "unpark", id })} onSelect={(id) => { const p = parkable(id); if (p) setSel({ kind: p._k, id }); }} />;
                   })() : undefined}
                   toolbox={<BoardToolbox prefKey="warehouse3d_toolbox_v3" dir="row" center groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก (Shift = 1 ม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
-                  anchorBar={selB && !copySrc ? { at: { x: selB.pos_x + selB.width / 2, y: selB.pos_y + selB.depth / 2, z: (model.handles?.id === selB.id ? model.handles.h ?? 3 : 3) + 2.5 }, node: <BuildingBar b={selB} onCopy={() => api.copyBuilding(selB.id)} onEdit={() => api.enterBuilding(selB.id)} onDelete={() => api.deleteBuilding(selB.id)} /> } : null}
+                  anchorBar={selB && !copySrc && !flipB ? { at: { x: selB.pos_x + selB.width / 2, y: selB.pos_y + selB.depth / 2, z: (model.handles?.id === selB.id ? model.handles.h ?? 3 : 3) + 2.5 }, node: <BuildingBar b={selB} onCopy={() => api.copyBuilding(selB.id)} onFlip={() => api.flipBuilding(selB.id)} onEdit={() => api.enterBuilding(selB.id)} onDelete={() => api.deleteBuilding(selB.id)} /> } : null}
                   cornerLeft={railUi && dockLayout.side === "right"}
                   corner={<div className="flex gap-1">
                     {nav.level === "site" && (
@@ -3439,7 +3470,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                 </div>
               </div>
               </FullscreenStage>
-              {copySrc && site && <CopyBuildingDialog b={copySrc} site={site} spot={copySpot} onClose={() => setCopyAsk(null)} onCopy={doCopyBuilding} />}
+              {copySrc && site && <CopyBuildingDialog tree={tree!} b={copySrc} site={site} spot={copySpot} onClose={() => setCopyAsk(null)} onCopy={doCopyBuilding} />}
+              {flipAsk && flipB && tree && <FlipDialog tree={tree} b={flipB} floorId={flipAsk.f} axis={flipAsk.axis} onClose={() => setFlipAsk(null)} onFlip={(ax) => doFlip(flipB.id, flipAsk.f ?? null, ax)} />}
               {confirmAsk && (
                 <ConfirmDialog open title={confirmAsk.title} message={confirmAsk.message} confirmText={confirmAsk.confirmText} cancelText="ยกเลิก"
                   onClose={() => { confirmAsk.resolve(false); setConfirmAsk(null); }} onConfirm={() => { confirmAsk.resolve(true); setConfirmAsk(null); }} />
