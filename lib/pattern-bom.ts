@@ -159,16 +159,16 @@ export function mergeLines(base: BomReqLine[], add: BomReqLine[], mode: "append"
 }
 
 /** ตรวจก่อนส่ง — ข้อที่ต้องแก้ (ห้ามส่ง) */
-export function draftProblems(pieces: PBPiece[], issues: MatIssue[], t: (th: string, en: string) => string = (th) => th): string[] {
+export function draftProblems(pieces: PBPiece[], issues: MatIssue[]): string[] {
   const out: string[] = [];
   const noMat = pieces.filter((p) => !p.mat).length;
-  if (!pieces.length) out.push(t("ยังไม่มีชิ้นงาน", "No pieces yet"));
-  if (noMat) out.push(t(`${noMat} ชิ้นยังไม่เลือกวัสดุ`, `${noMat} pieces have no material`));
+  if (!pieces.length) out.push("ยังไม่มีชิ้นงาน");
+  if (noMat) out.push(`${noMat} ชิ้นยังไม่เลือกวัสดุ`);
   const mats = [...new Set(pieces.filter((p) => p.mat).map((p) => p.mat!.sku))];
   for (const m of mats) {
     const i = issues.find((x) => x.sku === m);
-    if (!i) out.push(t(`วัสดุ ${m} ยังไม่ได้จัดวางผ้า`, `Material ${m} hasn't been nested`));
-    else if (i.failed.length) out.push(t(`วัสดุ ${m}: ชิ้นใหญ่กว่าหน้ากว้าง ${i.failed.join(", ")}`, `Material ${m}: pieces wider than the fabric: ${i.failed.join(", ")}`));
+    if (!i) out.push(`วัสดุ ${m} ยังไม่ได้จัดวางผ้า`);
+    else if (i.failed.length) out.push(`วัสดุ ${m}: ชิ้นใหญ่กว่าหน้ากว้าง ${i.failed.join(", ")}`);
   }
   return out;
 }
