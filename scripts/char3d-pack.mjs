@@ -15,11 +15,13 @@ const [src, slug, outDir, warmFile] = process.argv.slice(2);
 if (!src || !/^[a-z0-9-]+$/.test(slug ?? "") || !outDir) { console.error("node scripts/char3d-pack.mjs <page.html> <slug> <out dir>"); process.exit(1); }
 
 const html = fs.readFileSync(src, "utf8");
-const a = html.indexOf("<script>const START="), b = html.indexOf("</script><script>", a), c = html.lastIndexOf("</script>");
+// หน้าปั้นรุ่นแรกไม่มี START (ลุคตั้งต้น = ค่าเดิมทั้งหมด)
+const old = !html.includes("<script>const START=");
+const a = html.indexOf(old ? "<script>const ICO=" : "<script>const START="), b = html.indexOf("</script><script>", a), c = html.lastIndexOf("</script>");
 if (a < 0 || b < 0 || c < b) throw new Error("ไม่ใช่หน้าปั้นตัวละครที่รู้จัก");
 let page = html.slice(0, a);
-const code = html.slice(b + 17, c).replaceAll("<\\/script", "</script");
-const D = vm.runInNewContext(`${html.slice(a + 8, b)};({START,ICO,THUMB,BONES,RIG,FACEMAP,TEX,GZ,GZB})`, {});
+const code = html.slice(b + 17, c).replaceAll("\r\n", "\n").replaceAll("<\\/script", "</script");
+const D = vm.runInNewContext(`${html.slice(a + 8, b)};({START:${old ? "{look:{}}" : "START"},ICO,THUMB,BONES,RIG,FACEMAP,TEX,GZ,GZB})`, {});
 
 /* ---- โปรแกรมวาดที่หน้าใช้ (ให้เครื่อง Windows เตรียมพร้อมกันตอนเปิดครั้งแรก) ---- */
 let warm = null;
@@ -57,7 +59,7 @@ const lib = code.slice(0, cut);
 let app = code.slice(start + 21, end);
 const swap = (re, to, name) => { const n = [...app.matchAll(new RegExp(re.source, "g"))].length; if (n !== 1) throw new Error(`${name}: เจอ ${n} จุด`); app = app.replace(re, () => to); };
 swap(/try\{localStorage\.setItem\(K\+'-last',JSON\.stringify\(SHV\)\)\}catch\{\}/, "__H.changed(clean(SHV))", "autosave");
-swap(/try\{const sg=JSON\.stringify\(START\.look\).{0,260}?Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/,
+swap(old ? /try\{const o=JSON\.parse\(localStorage\.getItem\(K\+'-last'\).{0,20}?;Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/ : /try\{const sg=JSON\.stringify\(START\.look\).{0,260}?Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/,
   "Object.assign(SHV,cleanV(__H.look||START.look));window.char3d={get:()=>clean(SHV),thumb:small,put:v=>put(cleanV(v)),start:()=>clean(cleanV(START.look)),mark:()=>{BASE={...SHV}},say};", "start look");
 swap(/a=document\.createElement\('a'\);a\.href=u;a\.download='ตัวละคร\.png';a\.click\(\);window\.lastPhoto=u\.length;say\('บันทึกรูปพื้นใสลงเครื่องแล้ว'\)/, "_=__H.photo(u)", "photo");
 swap(/\$\('#shsv'\)\.onclick=add;/, "$('#shsv').onclick=()=>__H.save();", "save");

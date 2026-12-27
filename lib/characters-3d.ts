@@ -11,6 +11,7 @@ export const CHAR3D_PART = 4 * 1024 * 1024;
 
 export type Character3d = { key: string; th: string; en: string; version: string; bytes: number };
 export const CHARACTERS: Character3d[] = [
+  { key: "pink-girl", th: "สาวผมชมพู", en: "Pink girl", version: "4fec86e41495", bytes: 24975767 },
   { key: "blonde-pink", th: "สาวผมทองปลายชมพู", en: "Blonde with pink tips", version: "878369c435e9", bytes: 31911984 },
   { key: "punk-pink", th: "พังก์ชมพู", en: "Pink punk", version: "b79bdc862873", bytes: 31257329 },
 ];
