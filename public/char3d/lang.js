@@ -28,6 +28,9 @@
   // สี
   add("ชมพูม่วงพังก์=Punk pink-purple|ชมพูใส=Clear pink|ฟ้าพาสเทล=Pastel blue|บลอนด์ฟ้า=Blue blonde|มิ้นต์=Mint|ลาเวนเดอร์=Lavender|ม่วงลาเวนเดอร์=Lavender purple|ม่วงเบอร์รี=Berry purple|ครีมขาว=Cream white|น้ำตาลครีม=Cream brown|น้ำตาลคาราเมล=Caramel brown|นู้ดชมพู=Nude pink|พีช=Peach|คอรัล=Coral|ไวน์=Wine|แดงเชอร์รี=Cherry red|เชอร์รีแดง=Red cherry|ดำชมพู=Black & pink|ดำแดง=Black & red|ดำล้วน=All black|เงินฟ้าคราม=Silver indigo");
   add("ขา=Legs|ตาซ้ายของตัวละคร=Character's left eye|ตาขวาของตัวละคร=Character's right eye");
+  // หมวดสี · ไล่สี · จุดลาก · พับ · แรงเหวี่ยง
+  add("สีเดียว=One colour|ไล่ 2 สี=2-colour fade|ไล่ 3 สี=3-colour fade|สีต้น=Start|สีกลาง=Middle|สีปลาย=End|จุดที่สีเปลี่ยน=Where the colour changes|บนลงล่าง=Top to bottom|ซ้ายไปขวา=Left to right|คู่สีสำเร็จ=Ready-made pairs|คู่สี=Colour pair|เปลี่ยนสี=Change colour|คัดลอกสีไปชิ้นอื่น=Copy colour to another part|กดชิ้นที่จะใส่สีนี้=Tap the part to give this colour|ใส่สีให้=Coloured: |เสร็จแล้ว=Done|ตอนนี้ตัวละครไม่ได้ใส่ชิ้นในหมวดนี้=The character isn't wearing anything of this type|ตาและคิ้ว=Eyes & brows|สีเสื้อ=Top|สีกระโปรง=Skirt|สีถุงเท้า=Socks|สีรองเท้า=Shoes|สีของแต่ง=Accessories|เนื้อผิว=Skin finish");
+  add("ลากจุดบนตัวได้ · กดเพื่อซ่อนจุด=Drag the dots on the character · tap to hide|ลากจุดบนตัวได้=Drag the dots on the character|กดเพื่อซ่อนจุด=tap to hide|แสดงจุดลากบนตัว=Show drag dots|ลากเพื่อปรับ=Drag to adjust: |หางคิ้ว=Brow end|หางตา=Eye corner|มุมปาก=Mouth corner|กราม=Jaw|แก้ม=Cheeks|คาง=Chin|ความสูง=Height|ขนาดหัว=Head size|ไหล่=Shoulders|เอว=Waist|สะโพก=Hips|แขน=Arms|ต้นขา=Thighs|ความยาวขา=Leg length|เท้า=Feet|พับเก็บ=Fold|กางออก=Unfold|ลมและแรงเหวี่ยง=Wind & swing|ผมและกระโปรงเหวี่ยงตอนหมุน=Hair & skirt swing when turning|เปิด=On|น้อย=A little|มาก=A lot");
   window.char3dWords = D;
   if (typeof document === "undefined" || new URLSearchParams(location.search).get("lang") !== "en") return;
   document.documentElement.lang = "en";

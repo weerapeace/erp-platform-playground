@@ -11,7 +11,7 @@ const read = (...p: string[]) => readFileSync(join(PUB, ...p), "utf8");
 
 describe("characters-3d look", () => {
   it("keeps numbers, colours and part ids; drops anything else", () => {
-    expect(cleanLook({ eo: 52, z: 0, p_hb: "gal", c_hair: "#fbe3a0", a_bow: true, bad: "<img src=x>", o: { a: 1 }, "x y": 1, n: Number.NaN })).toEqual({ eo: 52, p_hb: "gal", c_hair: "#fbe3a0", a_bow: 1 });
+    expect(cleanLook({ eo: 52, z: 0, p_hb: "gal", c_hair: "#fbe3a0", g_hair: "8f7bff-ffd9a0-y50", a_bow: true, bad: "<img src=x>", o: { a: 1 }, "x y": 1, n: Number.NaN })).toEqual({ eo: 52, p_hb: "gal", c_hair: "#fbe3a0", g_hair: "8f7bff-ffd9a0-y50", a_bow: 1 });
     expect(cleanLook([1])).toBeNull();
     expect(cleanLook(null)).toBeNull();
     expect(cleanLook(Object.fromEntries(Array.from({ length: 401 }, (_, i) => [`k${i}`, 1])))).toBeNull();
@@ -79,6 +79,6 @@ describe("characters-3d files", () => {
   });
 
   it("ทุกตัววาดน้อยลงตอนไม่ได้จับ (กันคอมกระตุก)", () => {
-    expect(read(KIT, "app.js")).toContain("window.char3dSkip?.(!!goal)");
+    expect(read(KIT, "app.js")).toContain("window.char3dSkip?.(!!goal");
   });
 });

@@ -10,7 +10,7 @@ export const CHARACTERS_3D_EDIT = "characters3d.edit" as const;
 export const CHAR3D_PART = 4 * 1024 * 1024;
 
 /** คลังรวม = ไฟล์เดียว ทุกตัวใช้ร่วมกัน (ลุคตั้งต้นของแต่ละตัวอยู่ในไฟล์นี้ด้วย) */
-export const CHAR3D_KIT = { key: "all", version: "2b0febf154e6", bytes: 38877316 };
+export const CHAR3D_KIT = { key: "all", version: "9a448ca6a249", bytes: 38886649 };
 
 export type Character3d = { key: string; th: string; en: string };
 export const CHARACTERS: Character3d[] = [
