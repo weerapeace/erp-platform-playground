@@ -24,6 +24,7 @@ export const LIBRARY_FOLDER_LABEL: Record<string, string> = {
   "product-originals": "รูปสินค้าตัวเต็ม (ไม่ลดขนาด)",
   "app-logos": "โลโก้แอป/บริการ",
   "gift-cards": "รูปการ์ด",
+  "characters-3d": "ตัวละคร 3D",
 };
 
 export type AutoGroupDef = {
@@ -44,7 +45,7 @@ export const FOLDER_GROUPS: FolderGroupDef[] = [
     folders: ["parent_skus", "parent-skus", "parent-skuspng", "products", "product-originals", "parent_materials", "erp_playground_product"] },
   { key: "library", th: "อัปเข้าคลังโดยตรง", en: "Uploaded to library", icon: "i:cloud-upload#64748b", folders: ["library", "library-full", "uploads", "gallery"] },
   { key: "creative", th: "งาน Creative", en: "Creative work", icon: "i:sparkles#db2777",
-    folders: ["creative-tasks", "creative-content", "content-albums", "content-calendar", "content-refs", "content-brief", "studio-review", "task-canvas", "photo-shots", "photo-shot-refs", "team-plan"] },
+    folders: ["creative-tasks", "creative-content", "content-albums", "content-calendar", "content-refs", "content-brief", "studio-review", "task-canvas", "photo-shots", "photo-shot-refs", "team-plan", "characters-3d"] },
   { key: "ai-made", th: "AI สร้าง", en: "AI-made", icon: "i:sparkles#7c3aed", folders: ["promo-ai"] },
   { key: "promo", th: "ปกโปรโมชัน", en: "Promo covers", icon: "i:speakerphone#ea580c", folders: ["promo-covers", "banner"] },
   { key: "canvas", th: "กระดานวาด", en: "Sketch boards", icon: "i:pencil#0d9488", folders: ["canvassketch", "canvas-sketch", "canvas-line", "flowchart-page-previews"] },

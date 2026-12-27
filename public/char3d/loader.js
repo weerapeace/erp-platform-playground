@@ -1,0 +1,64 @@
+/**
+ * ตัวโหลดหน้าปั้นตัวละคร 3D (ในกรอบของ /misc/characters) — โหลดไฟล์ข้อมูล → เก็บไว้ในเครื่อง → คลาย → เริ่ม app.js
+ *   หน้าแม่เรียก contentWindow.char3dOpen(host) · host = { slug, version, bytes, partSize, part(i), look, changed, save, photo, progress, setup, ready, fail }
+ *   รูปแบบไฟล์ = scripts/char3d-pack.mjs · คู่มือ docs/characters-3d.md
+ */
+(() => {
+  const STORE = "char3d-v1";
+  /** คลายไฟล์ข้อมูล (ตรงต้นฉบับทุกไบต์) */
+  window.char3dUnpack = (buf) => {
+    const n = new DataView(buf).getUint32(0, true), H = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), base = 4 + n;
+    const glb = (m) => {
+      const src = new Uint8Array(buf, base + m.bin[0], m.bin[1]), out = new Uint8Array(m.head[1] + m.bin[1]), o0 = m.head[1];
+      out.set(new Uint8Array(buf, base + m.head[0], m.head[1]), 0); out.set(src, o0);
+      for (const [o, st, c] of m.acc) { let p = o; for (let k = 0; k < st; k++) { let v = 0; for (let i = 0, q = o0 + o + k; i < c; i++, q += st) { v = (v + src[p++]) & 255; out[q] = v; } } }
+      return out.buffer;
+    };
+    const TEX = {};
+    for (const k in H.tex) { const [type, o, l] = H.tex[k]; TEX[k] = URL.createObjectURL(new Blob([new Uint8Array(buf, base + o, l)], { type })); }
+    return { warm: H.warm, START: H.START, ICO: H.ICO, THUMB: H.THUMB, BONES: H.BONES, RIG: H.RIG, FACEMAP: H.FACEMAP, TEX, GLB: glb(H.model), BAGG: glb(H.bag) };
+  };
+
+  /**
+   * Windows เตรียมโปรแกรมวาด (~110 ชุด) ทีละชุด = เปิดครั้งแรกจอค้างเกินนาที → สั่งเตรียมพร้อมกันทุกชุดก่อน (เบราว์เซอร์เก็บผลไว้ให้ตัวจริงหยิบใช้)
+   * เครื่องอื่นเร็วอยู่แล้ว / ไม่รองรับ = ข้าม · พลาดตรงไหนก็แค่ช้าเท่าเดิม
+   */
+  const warmUp = async (w, step) => {
+    if (!w || !/Windows/.test(navigator.userAgent)) return;
+    const gl = document.createElement("canvas").getContext("webgl2", { antialias: true, alpha: true }), ext = gl?.getExtension("KHR_parallel_shader_compile");
+    if (!ext) return;
+    const sh = w.s.map(([type, src]) => { const x = gl.createShader(type ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER); gl.shaderSource(x, src); gl.compileShader(x); return x; });
+    const ps = w.p.map(([a, b]) => { const p = gl.createProgram(); gl.attachShader(p, sh[a]); gl.attachShader(p, sh[b]); gl.linkProgram(p); return p; });
+    const t = performance.now(); let n = 0;
+    while (n < ps.length && performance.now() - t < 90_000) { await new Promise((r) => setTimeout(r, 120)); n = ps.filter((p) => gl.getProgramParameter(p, ext.COMPLETION_STATUS_KHR)).length; step(n / ps.length); }
+    ps.forEach((p) => gl.deleteProgram(p)); sh.forEach((x) => gl.deleteShader(x)); gl.getExtension("WEBGL_lose_context")?.loseContext();
+  };
+
+  const download = async (host) => {
+    const key = `/char3d/${host.slug}/${host.version}.bin`;
+    let store = null;
+    try { store = await caches.open(STORE); const hit = await store.match(key); if (hit) return await hit.blob(); } catch { /* เก็บในเครื่องไม่ได้ = โหลดใหม่ทุกครั้ง */ }
+    // ขอทีละก้อน (หน้าแม่ส่งสิทธิ์ให้) พร้อมกัน 3 ก้อน · ก้อนไหนพลาดลองใหม่ได้โดยไม่เริ่มใหม่ทั้งไฟล์
+    const n = Math.ceil(host.bytes / host.partSize), parts = new Array(n); let next = 0, got = 0;
+    const one = async (i) => { for (let k = 0; ; k++) { try { return await host.part(i); } catch (e) { if (k >= 2) throw e; await new Promise((r) => setTimeout(r, 800 * (k + 1))); } } };
+    await Promise.all([0, 1, 2].map(async () => { while (next < n) { const i = next++; const b = await one(i); parts[i] = b; got += b.byteLength; host.progress(Math.min(1, got / host.bytes)); } }));
+    if (got !== host.bytes) throw new Error("incomplete");
+    const blob = new Blob(parts);
+    try { for (const r of await store.keys()) if (new URL(r.url).pathname.startsWith(`/char3d/${host.slug}/`)) await store.delete(r); await store.put(key, new Response(blob)); } catch { /* ที่ว่างไม่พอ */ }
+    return blob;
+  };
+
+  window.char3dOpen = async (host) => {
+    try {
+      const blob = await download(host); host.progress(1);
+      const buf = await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+      await new Promise((r) => setTimeout(r, 30));   // ให้หน้าจอวาดแถบความคืบหน้าก่อนงานหนัก
+      const wait = new MutationObserver(() => { if (document.body.dataset.ready) { wait.disconnect(); host.ready(window.char3d); } });
+      wait.observe(document.body, { attributes: true, attributeFilter: ["data-ready"] });
+      const data = window.char3dUnpack(buf);
+      await warmUp(data.warm, host.setup ?? (() => {})).catch(() => {});
+      await window.char3dApp(host, data);
+    } catch (e) { host.fail(e instanceof Error ? e.message : String(e)); }
+  };
+  window.addEventListener?.("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") { e.preventDefault(); document.getElementById("shsv")?.click(); } });
+})();

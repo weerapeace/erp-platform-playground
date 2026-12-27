@@ -1,0 +1,3 @@
+/* หน้าปั้นตัวละครในกรอบของ ERP: ปุ่มบันทึก/คลังอยู่ที่หน้าแม่แล้ว */
+#shsv, #shs, #lun, #lad { display: none !important }
+#lib { width: min(520px, 94vw) }
