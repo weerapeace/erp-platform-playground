@@ -80,3 +80,13 @@
 - สถานะการเชื่อมต่อต่อร้าน (ดึงออเดอร์ lib/order-pull-health + ดึงสินค้า catalog_refresh) กด → `/master/platform-orders/pull-status` · ปุ่ม "อัปเดตตอนนี้" = POST `/api/platform-orders/pull` ทุกร้าน (platform_orders.manage) · รีเฟรชเองทุก 5 นาที
 - เลือกช่วง = `components/date-input/period-picker` (วันนี้/เมื่อวาน/7 วัน/เดือนนี้ + เลือกเดือน/ปี + ช่วงวันที่ ใช้ DateRangeInput เดิม)
 - สูตร pure + เทสต์ = `lib/platform-dashboard-calc` · โหลดออเดอร์หน้าต่างเดียว (ช่วงที่เลือก ∪ เดือนนี้/เดือนก่อน ∪ 30 วัน) แล้วแบ่งใช้
+
+## เพิ่มออเดอร์จาก Excel / ชีต (2026-12-26)
+
+ป๊อป "สร้างออเดอร์เอง" (`manual-order-modal.tsx`)
+
+- **เลขที่ออเดอร์** กรอกเองได้ (ว่าง = ระบบออก `M…`) · ซ้ำกับใบใดในระบบ = ไม่ให้บันทึก (`order-nos.ts`)
+- **ช่องทาง** = `MANUAL_CHANNELS` ใน `lib/order-shipping.ts` · `platform` = รหัสใน erp_platforms ที่ผูก · Shopee/Lazada/TikTok **ห้ามผูก** (ระบบดึงออเดอร์จะเขียนทับ และส่งผ่าน SHIPPOP ไม่ได้) เก็บชื่อไว้ที่ `raw.channel`
+- **แท็บออเดอร์เดียว**: Ctrl+V ตารางในช่องสินค้า หรือปุ่ม "เพิ่มจาก Excel / ตาราง" (`LineImportModal preset="order"`) · รหัสซ้ำราคาเท่ากันรวมแถว · ราคาว่าง = ราคาขายในระบบ
+- **แท็บหลายออเดอร์** (`order-sheet-tab.tsx`): เลขที่เดียวกัน = ใบเดียวกัน · ตรวจ/แก้ก่อน แล้วสร้างเฉพาะใบที่พร้อม (ครั้งละไม่เกิน 200) · ยกเลิกทั้งชุดได้ (สถานะยกเลิก ไม่ใช่ลบ)
+- ตัวอ่าน: `lib/order-sheet.ts` (หัวคอลัมน์ที่รู้จัก = `ALIASES`) · ไฟล์: `lib/sheet-file.ts` · ที่อยู่จากรหัสไปรษณีย์: `resolveThaiAddress` · เช็กก่อนสร้าง: `POST /api/platform-orders/sheet-check` (อ่านอย่างเดียว)

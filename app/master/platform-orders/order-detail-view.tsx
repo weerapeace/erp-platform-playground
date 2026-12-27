@@ -34,6 +34,7 @@ import { RiskyBuyerButton } from "@/components/risky-buyer";
 import { InvoiceModal } from "./invoice-modal";
 import { ShipModal } from "./ship-modal";
 import { OrderProfitSection } from "./order-profit-section";
+import { OrderSwapCard } from "./order-swap-card";
 
 type Order = Record<string, unknown> & {
   id: string; status: string; source: string | null; platform_code: string | null; platform_name: string | null; brand_name: string | null;
@@ -175,6 +176,8 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
         </div>
       </div>
       {warn && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"><Icon name="warning" className="mr-1" />{warn}</p>}
+      {/* 🔁 สินค้าที่ส่งจริง + สต๊อกของใบนี้ (เปลี่ยนสินค้า) — เจ้าของเลือกแบบ A 2026-12-25 */}
+      {!String(order.id).startsWith("demo-") && <OrderSwapCard orderId={order.id} reloadKey={reloadKey} onChanged={refresh} items={items.map((i) => ({ id: i.id, sku_code: i.sku_code ?? null, name: i.name ?? null, qty: Number(i.qty) || 1, image_key: i.image_key ?? null }))} />}
       {/* 💰 กำไรของออเดอร์ (วงกลม + ร้านหัก + ต้นทุน) — เจ้าของเลือก 2026-12-05 · โชว์ทุกที่ที่เปิด drawer/หน้านี้ */}
       {order.platform_code && <div className="mb-4"><OrderProfitSection orderId={order.id} platform={order.platform_code} reloadKey={reloadKey} /></div>}
 

@@ -377,7 +377,7 @@ export async function deleteKnowledge(id: string): Promise<void> {
 // ---- เทรนด์ (Trends) — 1 เทรนด์ = 1 กระดาน 1 หน้า + เช็คลิสต์สิ่งที่ต้องมี ----
 export type { TrendItem } from "@/lib/creative-trends-server";
 import type { TrendItem } from "@/lib/creative-trends-server";
-import type { TrendChecklist } from "@/lib/creative-trends-meta";
+import type { TrendChecklist, TrendRefMeta } from "@/lib/creative-trends-meta";
 
 export async function listTrends(opts?: { all?: boolean; ids?: string[] }): Promise<TrendItem[]> {
   const sp = new URLSearchParams();
@@ -394,7 +394,7 @@ export type TrendPatch = {
   title?: string; summary?: string | null; heat?: string; brand_id?: string | null;
   platforms?: string[]; tags?: string[]; source_url?: string | null;
   start_date?: string | null; end_date?: string | null; checklist?: TrendChecklist; is_active?: boolean;
-  ref_images?: string[]; colors?: string[]; how_to_use?: string | null;
+  ref_images?: string[]; ref_meta?: TrendRefMeta; colors?: string[]; how_to_use?: string | null;
 };
 export async function createTrend(body: TrendPatch): Promise<TrendItem> {
   const j = await jsonOrThrow(await apiFetch("/api/creative-trends", { method: "POST", body: JSON.stringify(body) }));

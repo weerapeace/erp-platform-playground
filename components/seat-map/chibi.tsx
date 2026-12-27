@@ -7,7 +7,8 @@
  */
 import { applyAvatarMood, autoMood, type AvatarMoodKey, type PersonChibi } from "@/lib/avatar-parts";
 import { ChibiMoodFrame } from "@/components/avatar-maker/mood";
-import { AvatarPartThumb, AvatarView } from "@/components/avatar-maker";
+import { AvatarPartThumb } from "@/components/avatar-maker";
+import { AvatarMotion } from "@/components/avatar-maker/motion";
 
 /** หน้าตัวละครในวงกลม · busy = งานค้าง (ว่างยิ้ม · ค้างเยอะหน้าบึ้ง) */
 export function ChibiFace({ chibi, size, busy }: { chibi: PersonChibi; size: number; busy?: number }) {
@@ -20,9 +21,10 @@ export function ChibiBody({ chibi, busy, className = "" }: { chibi: PersonChibi;
   // อารมณ์: ตั้งเองวันนี้ > อัตโนมัติจากงานค้าง (ว่าง = อารมณ์ดี · ค้าง ≥3 = เหนื่อย)
   const m = autoMood(chibi.mood as AvatarMoodKey | null, busy);
   return (
-    <ChibiMoodFrame mood={m} note={chibi.note} emoteSize={16}>
-      <span className={`relative block h-[78px] w-[56px] overflow-hidden ${className}`}>
-        <AvatarView config={applyAvatarMood(chibi.cfg, m)} extra={chibi.extra} img3d={chibi.img3d} className={`absolute max-w-none ${chibi.img3d ? "bottom-0 left-[6px] w-[44px]" : "-top-1 left-0 w-[56px]"}`} />
+    <ChibiMoodFrame mood={m} note={chibi.note} emoteSize={16} animate={!!chibi.img3d}>
+      {/* ตัดแค่ขอบล่าง (หลังโต๊ะ) — ด้านบน/ข้างเผื่อกระโดด โบกมือ */}
+      <span className={`relative block h-[78px] w-[56px] [clip-path:inset(-14px_-10px_0)] ${chibi.img3d ? className : ""}`}>
+        <AvatarMotion config={applyAvatarMood(chibi.cfg, m)} extra={chibi.extra} img3d={chibi.img3d} mood={m} hover renderWidth={112} className={`absolute max-w-none ${chibi.img3d ? "bottom-0 left-[6px] w-[44px]" : "-top-1 left-0 w-[56px]"}`} />
       </span>
     </ChibiMoodFrame>
   );

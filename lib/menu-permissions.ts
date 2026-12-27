@@ -120,6 +120,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/misc/pdf-merge", keys: [] },
   // งานอื่นๆ → แต่งตัวละคร 2D/3D — แก้ตัวละครของตัวเองเท่านั้น = ไม่มีสิทธิ์ย่อย (docs/avatar-3d.md · 2026-12-25)
   { href: "/misc/avatar", keys: [] },
+  // งานอื่นๆ → 🧍 ตัวละคร 3D — ดู / บันทึก-ลบ (docs/characters-3d.md · 2026-12-27)
+  { href: "/misc/characters", prefixes: ["characters3d."] },
   // งานอื่นๆ → 🐾 ทะเบียนแมว — ดู / เพิ่ม-แก้-ลบ (ใช้ร่วมกันในบ้าน · docs/cat-registry.md · 2026-11-24)
   { href: "/misc/cats", prefixes: ["cats."] },
   // งานอื่นๆ → 📦 ของของฉัน — ของส่วนตัว กล่อง สถานะ (เห็นแค่ของตัวเอง · lib/stuff.ts · 2026-12-20)

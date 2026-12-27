@@ -5,11 +5,14 @@
  * ทุกการแก้เรียกฟังก์ชันจาก page.tsx (ซึ่งบันทึกอัตโนมัติ + ย้อนกลับได้) — แผงนี้ไม่ยิง API เอง
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Choice } from "@/components/choice";
 import { Icon } from "@/components/icon";
 import { GlyphTile } from "./part-style-glyph";
 import { LibraryPanel, useLibMode } from "./library-panel";
 import { itemDisplayName, shopPlanIdOf, type LibMode } from "@/lib/warehouse-library";
-import { WH_CAT_BY_KEY, catStorable } from "@/lib/warehouse-catalog";
+import { SeatChoice } from "./machine-fields";
+import { isMachine, type RowSpec } from "@/lib/warehouse-machines";
+import { WH_CAT_BY_KEY, catSeatable, catStorable } from "@/lib/warehouse-catalog";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
@@ -48,7 +51,7 @@ import {
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
-  stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, HEADROOM, type StairBody, type StairRail, stairRoomDoor, type RoomDoorSide, spanFloorIds,
+  stairGeom, stairVertical, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, HEADROOM, type StairBody, type StairRail, stairRoomDoor, type RoomDoorSide, spanFloorIds,
   isBinKind, binCfgOf, binCellCm, binItemSize, binSizeList, boxSizeList, BIN_COLORS, BIN_SHAPES, BIN_LABELS, type BinCfg, type BinShape, type BinLabel,
   isWheeled, homeOf, atHome, type WheelCfg,
   hookCfgOf, hookPatch, hookSlotsPerLevel, HOOK_LIMITS, itemBaseSize,
@@ -59,7 +62,7 @@ export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box"
 export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; level?: number | null; bin?: number | null };
 
 /** ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 แบบ The Sims) — กดในแผง = ถือ · คลิกพื้น = วาง */
-export type HoldSpec = { kind: "part"; key: WhPartKind; style?: string } | { kind: "item"; key: WhItemKind; /** ของร้าน/โมเดล: ขนาด/ref/สี จากคลัง */ over?: ItemOver; /** ชื่อที่โชว์ตอนถือ */ name?: string } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate } | { kind: "group"; /** แผนร้านทั้งชุด */ g: GroupSpec; id: string }
+export type HoldSpec = { kind: "part"; key: WhPartKind; style?: string } | { kind: "item"; key: WhItemKind; /** ของร้าน/โมเดล: ขนาด/ref/สี จากคลัง */ over?: ItemOver; /** เครื่องจักร: วางทีเดียวเป็นแถว */ row?: RowSpec; /** ชื่อที่โชว์ตอนถือ */ name?: string } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate } | { kind: "group"; /** แผนร้านทั้งชุด */ g: GroupSpec; id: string }
   | { kind: "box"; box: WhBox } | { kind: "stack"; stack: WhFloorItem }
   /** เอาชั้นวาง/ตู้จากที่พักกลับลงพื้น (แถบที่พัก · มือถือแตะพื้นวาง) */
   | { kind: "unpark"; id: string };
@@ -77,7 +80,7 @@ export type EditApi = {
   /** ไปผังชั้นอื่น (บันไดเชื่อมชั้น) */
   goFloor: (id: string) => void;
   addSite: () => void; updateSite: (patch: Partial<WhSite>) => void; deleteSite: () => void;
-  addBuilding: () => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
+  addBuilding: () => void; /** เปิดหน้าต่างก๊อปตึก */ copyBuilding: (id: string) => void; /** เปิดหน้าต่างพลิกตึก */ flipBuilding: (id: string) => void; /** เปิดหน้าต่างพลิกเฉพาะชั้น */ flipFloor: (id: string) => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
   /** ของตกแต่งรอบตึก (หน้าสาขา · ข้อเสนอ 5) */
   addDecor: (kind: WhDecorKind) => void; updateDecor: (id: string, patch: Partial<WhDecor>) => void; rotateDecor: (id: string) => void; deleteDecor: (id: string) => void;
   addFloor: (buildingId: string) => void; updateFloor: (id: string, patch: Partial<WhFloor>) => void; moveFloor: (id: string, dir: 1 | -1) => void;
@@ -127,6 +130,10 @@ export type EditApi = {
   openAsShopPlan: (ids: string[]) => void | Promise<void>;
   renameGroup: (id: string, label: string) => void;
   duplicateItem: (id: string) => void;
+  /** เปิดหน้าต่างเลือกเปลี่ยนชนิดเครื่องจักร */
+  openSwap: (id: string) => void;
+  /** เก้าอี้ของเครื่องนี้ชนของอื่น/ผนัง */
+  seatBlocked: (it: WhFloorItem) => boolean;
   deleteItem: (id: string) => void;
   // ตัวกั้น
   railAroundStairs: (zoneOrPartId: string) => void;
@@ -618,6 +625,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             <BuildingFields b={b} api={api} />
             <p className="text-xs text-slate-500">ลากตึกในภาพเพื่อย้ายตำแหน่ง</p>
             <BuildingDesign b={b} api={api} />
+            <div className="mt-2 flex gap-2"><button type="button" className={`${btn} flex-1`} onClick={() => api.copyBuilding(b.id)}><Icon name="copy" />{tr("ก๊อปตึกนี้", "Copy building")}</button><button type="button" className={`${btn} flex-1`} onClick={() => api.flipBuilding(b.id)}><Icon value="i:arrows-horizontal" />{tr("พลิกตึก", "Flip building")}</button></div>
             <div className="mt-2 flex gap-2"><button type="button" className={`${btn} flex-1`} onClick={() => api.enterBuilding(b.id)}><Icon name="stack-2" />แก้ชั้นในตึก</button><button type="button" className={`${btnDanger} flex-1`} onClick={() => api.deleteBuilding(b.id)}><Icon name="trash" />ลบตึก</button></div>
           </div>
         ) : dc ? (
@@ -671,6 +679,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
               <button type="button" className={`${btn} w-8 px-0`} disabled={i === 0} onClick={() => api.moveFloor(f.id, 1)} title="ขึ้น" aria-label="เลื่อนขึ้น"><Icon name="chevron-up" /></button>
               <button type="button" className={`${btn} w-8 px-0`} disabled={i === floors.length - 1} onClick={() => api.moveFloor(f.id, -1)} title="ลง" aria-label="เลื่อนลง"><Icon name="chevron-down" /></button>
               <button type="button" className={`${btn} w-8 px-0`} onClick={() => api.copyFloor(f.id)} title="คัดลอกผังเป็นชั้นใหม่" aria-label="คัดลอกผัง"><Icon name="copy" /></button>
+              <button type="button" className={`${btn} w-8 px-0`} onClick={() => api.flipFloor(f.id)} title={tr("พลิกเฉพาะชั้นนี้", "Flip this floor only")} aria-label={tr("พลิกเฉพาะชั้นนี้", "Flip this floor only")}><Icon value="i:arrows-horizontal" /></button>
               <button type="button" className={`${btn} w-8 px-0 text-red-600`} onClick={() => api.deleteFloor(f.id)} title="ลบชั้น" aria-label="ลบชั้น"><Icon name="trash" /></button>
             </div>
           ))}
@@ -1075,8 +1084,20 @@ function StairTurnFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
         <NumField stacked label={t("ขั้นช่วงล่าง", "Lower steps")} value={g.n1} min={STAIR_STEPS.min} max={STAIR_STEPS.max} onCommit={(v) => set({ n1: v, n2: g.n2 }, t("ปรับจำนวนขั้น", "Change step count"))} />
         <NumField stacked label={t("ขั้นช่วงบน", "Upper steps")} value={g.n2} min={STAIR_STEPS.min} max={STAIR_STEPS.max} onCommit={(v) => set({ n1: g.n1, n2: v }, t("ปรับจำนวนขั้น", "Change step count"))} />
       </div>
-      {(cfg.turn || cfg.shape || cfg.land != null || cfg.n1 != null || cfg.n2 != null) && <button type="button" className={`${btn} h-7 w-full text-xs`} onClick={() => { const keep: StairCfg = { body: cfg.body, rail: cfg.rail, axis: cfg.axis }; api.updatePart(part.id, { stair: Object.values(keep).some(Boolean) ? keep : null }, t("บันไดกลับเป็นค่าเริ่มต้น", "Stairs back to default")); }}><Icon name="refresh" />{t("กลับค่าเริ่มต้น (ตัว U แบ่งครึ่ง)", "Reset to default (U, even split)")}</button>}
+      {(cfg.turn || cfg.shape || cfg.land != null || cfg.n1 != null || cfg.n2 != null) && <button type="button" className={`${btn} h-7 w-full text-xs`} onClick={() => { const keep: StairCfg = { body: cfg.body, rail: cfg.rail, axis: cfg.axis, rev: cfg.rev }; api.updatePart(part.id, { stair: Object.values(keep).some(Boolean) ? keep : null }, t("บันไดกลับเป็นค่าเริ่มต้น", "Stairs back to default")); }}><Icon name="refresh" />{t("กลับค่าเริ่มต้น (ตัว U แบ่งครึ่ง)", "Reset to default (U, even split)")}</button>}
       <p className="text-[11px] text-slate-400">{t("ซ้าย/ขวา = มองจากคนเดินขึ้น · ช่องพื้นชั้นบนเปลี่ยนตามเอง · ย้อนได้ Ctrl+Z", "Left/right as seen walking up · the hole upstairs follows · undo with Ctrl+Z")}</p>
+    </div>
+  );
+}
+
+/** เริ่มขึ้นจากฝั่งไหน (2026-12-26 พลิกตึก) — บันไดทุกแบบ */
+function StairStartField({ part, api }: { part: WhFloorPart; api: EditApi }) {
+  const t = useT(), up = stairVertical(part), rev = !!part.stair?.rev;
+  const names = up ? [t("ด้านหลัง (บนผัง)", "Back (top)"), t("ด้านหน้า (ล่างผัง)", "Front (bottom)")] : [t("ซ้าย", "Left"), t("ขวา", "Right")];
+  const set = (v: boolean) => { if (v === rev) return; const { rev: _r, ...rest } = part.stair ?? {}; void _r; const s: StairCfg = v ? { ...rest, rev: true } : rest; api.updatePart(part.id, { stair: Object.keys(s).length ? s : null }, t("เปลี่ยนฝั่งขึ้นบันได", "Change stair start")); };
+  return (
+    <div className="mt-1">
+      <Choice use="one" fill collapseAtMobile={false} label={partStyle(part) === "lift" ? t("ประตูลิฟต์อยู่ฝั่งตรงข้าม", "Lift door is opposite") : t("เริ่มขึ้นจาก", "Starts from")} value={rev ? "b" : "a"} onChange={(k) => set(k === "b")} options={[{ key: "a", label: names[0] }, { key: "b", label: names[1] }]} />
     </div>
   );
 }
@@ -1242,6 +1263,7 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
           </div>
         );
       })()}
+      {part.kind === "stairs" && <StairStartField part={part} api={api} />}
       {part.kind === "stairs" && partStyle(part) === "landing" && <StairTurnFields part={part} api={api} />}
       {part.kind === "stairs" && (partStyle(part) === "landing" || partStyle(part) === "straight") && <StairStyleFields part={part} api={api} />}
       {part.kind === "column" && <ColumnSpanFields part={part} api={api} floors={floors} />}
@@ -1394,6 +1416,13 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
       {head(`แก้${itemDisplayName(item, tr)}`)}
       <ItemPriceLine item={item} />
       <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
+      {catSeatable(item.ref) && (
+        <div className="space-y-1.5">
+          <SeatChoice label={tr("เก้าอี้หน้าเครื่อง", "Chair at the machine")} value={item.bin_cfg?.seat ?? null} onChange={(v) => api.updateItem(item.id, { bin_cfg: { seat: v } }, v === "none" ? tr("เอาเก้าอี้ออก", "Remove chair") : tr("ใส่เก้าอี้", "Add chair"))} />
+          {api.seatBlocked(item) && <p className="text-xs text-amber-700">{tr("เก้าอี้ชนของอื่นหรือผนัง ขยับเครื่องหรือหมุนด้านก่อน", "The chair hits something or a wall. Move or rotate the machine.")}</p>}
+        </div>
+      )}
+      {isMachine(item.ref) && !item.parked && <button type="button" className={`${btn} mt-1.5 w-full`} onClick={() => api.openSwap(item.id)}><Icon value="i:needle-thread" />{tr("เปลี่ยนชนิดเครื่อง", "Change machine type")}</button>}
       {!def.wall && !item.parked && <WheelField p={item} onChange={(w, l) => api.updateItem(item.id, { wheels: w }, l)} />}
       {hook ? <HookFields key={item.id} item={item} api={api} /> : bin ? <BinFields key={item.id} item={item} sizes={binSizes} api={api} /> : (
         <>

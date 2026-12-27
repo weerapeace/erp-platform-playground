@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { canShipFromTab, REPAIR_TAB_ACTIVE, REPAIR_TAB_GROUPS, repairTabKinds, repairTabStatuses } from "../after-sales-tab";
+import { canShipFromTab, REPAIR_TAB_ACTIVE, REPAIR_TAB_GROUPS, repairTabKinds, repairTabStatuses, shipNotClosed } from "../after-sales-tab";
 import { REPAIR_STATUS } from "../order-ops";
 import { FOLLOWUP_STATUSES } from "../order-followup";
 
@@ -36,9 +36,19 @@ describe("แท็บซ่อมรวม 2 ประเภท", () => {
     expect(repairTabStatuses("all")).toBeNull();
     expect(repairTabStatuses("active")).toEqual(REPAIR_TAB_ACTIVE);
   });
-  it("ใส่เลขพัสดุจากตารางได้เฉพาะงานที่ถึงขั้นแพ็ก", () => {
-    expect([["repair", "ready_to_ship"], ["followup", "packed"], ["followup", "waiting_pack"]].every(([k, s]) => canShipFromTab(k, s))).toBe(true);
-    expect([["repair", "repairing"], ["repair", "shipped_back"], ["followup", "open"], ["followup", "shipped"]].some(([k, s]) => canShipFromTab(k, s))).toBe(false);
+  it("ส่งจากตารางได้: งานซ่อมทุกขั้นที่ยังไม่จบ · ส่งของเพิ่มเฉพาะที่เข้าคิวแพ็ก", () => {
+    expect([["repair", "ready_to_ship"], ["repair", "repairing"], ["repair", "waiting_customer"], ["repair", "remake"], ["followup", "packed"], ["followup", "waiting_pack"]].every(([k, s]) => canShipFromTab(k, s))).toBe(true);
+    expect([["repair", "cancelled"], ["repair", "shipped_back"], ["followup", "open"], ["followup", "shipped"]].some(([k, s]) => canShipFromTab(k, s))).toBe(false);
+  });
+});
+
+describe("ป้ายเตือน ลงวันส่งแล้วแต่ยังไม่ปิด", () => {
+  const r = { kind: "repair", status: "repairing", return_date: "2026-12-26" };
+  it("เตือนเฉพาะงานซ่อมที่ยังไม่จบ และวันส่งไม่ใช่อนาคต", () => {
+    expect(shipNotClosed(r, "2026-12-26")).toBe("date");
+    expect(shipNotClosed(r, "2026-12-25")).toBeNull();
+    expect(shipNotClosed({ ...r, return_date: null, reship_tracking_no: "TH0123456" }, "2026-12-26")).toBe("tracking");
+    for (const x of [{ ...r, status: "shipped_back" }, { ...r, status: "cancelled" }, { ...r, kind: "return" }, { ...r, return_date: null }]) expect(shipNotClosed(x, "2026-12-26")).toBeNull();
   });
 });
 
@@ -62,6 +72,10 @@ describe("API", () => {
     expect(db.filters).toContainEqual(["in", "kind", repairTabKinds("all")]);
     expect(j.rows[0].followup.case_no).toBe("FU-202612-0001");
     expect(j.summary).toHaveProperty("active_followup");
+    expect(j.summary).toHaveProperty("shipped_today");
+    db.filters = [];
+    await GET(new Request("http://x/api?t=cases&kind=repair&type=all&status=shipped_back&shipped_today=1"));
+    expect(db.filters.filter((f) => f[0] === "or" && /^shipped_back_at\.gte\..*Z,reshipped_at\.gte\./.test(String(f[1])))).toHaveLength(2);   // รายการ + การ์ดตัวเลข
     db.filters = [];
     await GET(new Request("http://x/api?t=cases&kind=repair"));
     expect(db.filters).toContainEqual(["eq", "kind", "repair"]);

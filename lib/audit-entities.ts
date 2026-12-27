@@ -128,6 +128,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   box_company_templates:         E("production", "แบบกล่องของบริษัท (Box Studio)", () => "/misc/box-studio"),
   furniture_designs:             E("production", "ออกแบบเฟอร์นิเจอร์ (Furniture Studio)", (id) => `/misc/furniture-studio?design=${id}`),
   erp_puppet_projects:           E("creative", "ตัวละครขยับได้ แบบเต็มตัว", (id) => `/marketing/puppet?id=${id}`),
+  character3d_looks:             E("creative", "ตัวละคร 3D", (id) => `/misc/characters?look=${id}`),
   mascot_characters:             E("creative", "ตัวละครขยับได้ (Mascot Studio)", (id) => `/tasks/mascot-studio?character=${id}`),
   fabric_cut_check:              E("production", "ผลวัดจริงแบบตัดผ้า"),
   brand:                         E("products", "แบรนด์"),

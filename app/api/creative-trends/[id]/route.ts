@@ -14,6 +14,7 @@ import { writeAudit } from "@/lib/audit";
 import { friendlyDbError } from "../../master-v2/[entity]/route";
 import { decorateTrends, TREND_COLS, cleanTrendRefs, cleanTrendColors } from "@/lib/creative-trends-server";
 import { auditDiff } from "@/lib/audit";
+import { cleanTrendRefMeta } from "@/lib/creative-trends-meta";
 import type { TrendChecklist } from "@/lib/creative-trends-meta";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +38,7 @@ type PatchBody = {
   start_date?: string | null; end_date?: string | null;
   checklist?: TrendChecklist;          // ส่งมาทั้งก้อน (client ถือของล่าสุด)
   is_active?: boolean;
-  ref_images?: string[]; colors?: string[]; how_to_use?: string | null;
+  ref_images?: string[]; ref_meta?: unknown; colors?: string[]; how_to_use?: string | null;
 };
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }): Promise<NextResponse> {
@@ -63,8 +64,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (body.end_date !== undefined)   patch.end_date = body.end_date || null;
   if (body.is_active !== undefined)  patch.is_active = !!body.is_active;
   if (body.ref_images !== undefined) patch.ref_images = cleanTrendRefs(body.ref_images);
+  if (body.ref_meta !== undefined)   patch.ref_meta = cleanTrendRefMeta(body.ref_meta);
   if (body.colors !== undefined)     patch.colors = cleanTrendColors(body.colors);
-  if (body.how_to_use !== undefined) patch.how_to_use = body.how_to_use?.trim()?.slice(0, 300) || null;
+  if (body.how_to_use !== undefined) patch.how_to_use = body.how_to_use?.trim()?.slice(0, 2000) || null;
   if (body.checklist !== undefined) {
     // sanitize: เก็บเฉพาะ { done: bool, note: string } กัน payload แปลกปลอม
     const clean: TrendChecklist = {};

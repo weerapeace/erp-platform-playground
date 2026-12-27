@@ -57,6 +57,20 @@ describe("API /api/order-ops บังคับเลขพัสดุทุก
     expect((await call(PATCH, { id: id(1), patch: { status: "ready_to_ship", reship_tracking_no: null, ship_back_method: null } })).status).toBe(200);
     expect(db.rows[0]).toMatchObject({ status: "ready_to_ship", reship_tracking_no: null });
   });
+  it("ส่งแล้วจากกำลังซ่อมได้เลย · วันว่าง = วันนี้ · ย้อนกลับขั้นเดิมได้", async () => {
+    db.rows[0].status = "repairing"; db.rows[0].return_date = null;
+    expect((await call(PATCH, { id: id(1), patch: { status: "shipped_back" } })).status).toBe(400);
+    expect((await call(PATCH, { id: id(1), patch: { status: "shipped_back", reship_tracking_no: "TH0123456789" } })).status).toBe(200);
+    expect(db.rows[0].return_date).toBe(new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10));
+    expect(db.rows[0].shipped_back_at).toBeTruthy();
+    expect((await call(PATCH, { id: id(1), patch: { status: "repairing", reship_tracking_no: null, return_date: null } })).status).toBe(200);
+    expect(db.rows[0]).toMatchObject({ status: "repairing", return_date: null, shipped_back_at: null });
+  });
+  it("หลายงาน: วันส่งคนละวันต่องาน", async () => {
+    const x = (d: string) => ({ reship_tracking_no: "TH0123456789", return_date: d });
+    await call(PATCH, { ids: [id(1), id(2)], patch: { status: "shipped_back" }, per_id: { [id(1)]: x("2026-12-24"), [id(2)]: x("2026-12-25") } });
+    expect(db.rows.map((r) => r.return_date)).toEqual(["2026-12-24", "2026-12-25"]);
+  });
   it("ลูกค้ามารับเอง = ผ่าน · เหตุผลมั่ว = ไม่ผ่าน", async () => {
     expect((await call(PATCH, { id: id(1), patch: { status: "shipped_back", ship_back_method: "pickup" } })).status).toBe(200);
     expect((await call(PATCH, { id: id(2), patch: { status: "shipped_back", ship_back_method: "อื่น" } })).status).toBe(400);

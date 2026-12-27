@@ -2,7 +2,7 @@
  * 🛠 แท็บ "ซ่อม" รวม 2 ประเภทงาน (เจ้าของเลือก 2026-12-25): งานซ่อม (kind repair) + ส่งของเพิ่ม (kind followup · เดิมคือแท็บ "ส่งของตามไป")
  * ไฟล์นี้บอกแค่ว่าสถานะไหนอยู่การ์ดไหน — เส้นทางสถานะยังอยู่ที่เดิม (lib/order-ops · lib/order-followup) ไม่แตะฐานข้อมูล
  */
-import { canMoveCase } from "./order-ops";
+import { canMoveCase, hasShipProof, isCaseOpen } from "./order-ops";
 import { FOLLOWUP_KIND } from "./order-followup";
 
 export type RepairTabType = "all" | "repair" | "followup";
@@ -27,10 +27,18 @@ export const REPAIR_TAB_ACTIVE = [...REPAIR_TAB_GROUPS.open, ...REPAIR_TAB_GROUP
 /** ตัวกรองของการ์ด → รายการสถานะ · null = ไม่กรอง */
 export function repairTabStatuses(filter: string): string[] | null {
   if (filter === "all") return null;
+  if (filter === "today") return REPAIR_TAB_GROUPS.done;   // ส่งคืนวันนี้ = งานที่ส่งแล้ว + ?shipped_today=1
   return filter in REPAIR_TAB_GROUPS ? REPAIR_TAB_GROUPS[filter as RepairTabGroup] : REPAIR_TAB_ACTIVE;
 }
 
-/** ใส่เลขพัสดุจากตารางได้ไหม (ถึงขั้นแพ็ก/รอแพ็กแล้ว) */
+/** งานซ่อมที่ลงวันส่ง/เลขพัสดุไว้แล้ว แต่ยังไม่ได้กด "ส่งแล้ว" → ป้ายเตือน (today = YYYY-MM-DD เวลาไทย · วันส่งในอนาคตไม่เตือน) */
+export function shipNotClosed(r: { kind: string; status: string; return_date?: string | null; reship_tracking_no?: string | null; ship_back_method?: string | null }, today: string): "date" | "tracking" | null {
+  if (r.kind !== "repair" || !isCaseOpen("repair", r.status)) return null;
+  if (r.return_date && r.return_date <= today) return "date";
+  return hasShipProof(r) ? "tracking" : null;
+}
+
+/** ใส่เลขพัสดุ + ส่งจากตารางได้ไหม (งานซ่อม = ทุกขั้นที่ยังไม่จบ · งานส่งของเพิ่ม = เข้าคิวแพ็กแล้ว) */
 export function canShipFromTab(kind: string, status: string): boolean {
   if (kind === FOLLOWUP_KIND) return status === "waiting_pack" || status === "packed";
   return status !== "shipped_back" && canMoveCase("repair", status, "shipped_back");

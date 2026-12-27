@@ -80,9 +80,14 @@ describe("ช่องทางสร้างออเดอร์เอง", (
   it("ทุกช่องทางที่เปิด (ยกเว้นโทร = ไม่ผูกแพลตฟอร์ม) ต้องมีรหัสใน erp_platforms", async () => {
     const m = await import("../order-shipping");
     const DB_PLATFORM_CODES = ["facebook", "instagram", "lazada", "line_oa", "line_shopping", "pinterest", "shopee", "tiktok", "website", "x", "youtube"]; // ณ 2026-11-10
-    for (const c of m.OPEN_MANUAL_CHANNELS) if (c.code !== "phone") expect(DB_PLATFORM_CODES).toContain(c.code);
+    for (const c of m.OPEN_MANUAL_CHANNELS) if (c.platform) expect(DB_PLATFORM_CODES).toContain(c.platform);
+    expect(new Set(m.MANUAL_CHANNELS.map((c) => c.code)).size).toBe(m.MANUAL_CHANNELS.length);
     expect(m.isOpenManualChannel("phone")).toBe(true);
-    expect(m.isOpenManualChannel("shopee")).toBe(false);
+    // ร้านที่ระบบดึงเอง กรอกเองได้ แต่ห้ามผูกแพลตฟอร์ม (กันระบบดึงเขียนทับ + ให้ส่งผ่าน SHIPPOP ได้)
+    for (const c of ["shopee", "lazada", "tiktok", "shopee_fbs"]) { expect(m.isOpenManualChannel(c)).toBe(true); expect(m.manualChannelPlatform(c)).toBeNull(); }
+    expect([m.manualChannelOf("line myshop"), m.manualChannelOf("LINE"), m.manualChannelOf("the mall"), m.manualChannelOf("ไม่มี")]).toEqual(["line_shopping", "line_oa", "the_mall", null]);
+    expect(m.cleanOrderNo(" A-1 ")).toEqual({ ok: true, value: "A-1" });
+    expect([m.cleanOrderNo("A 1").ok, m.cleanOrderNo("5.84E+17").ok]).toEqual([false, false]);
     expect(m.isManualChannel("phone")).toBe(true);
     expect(m.manualChannelLabel("phone")).toBe("โทร / หน้าร้าน");
   });

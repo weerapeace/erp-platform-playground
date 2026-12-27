@@ -100,3 +100,41 @@ export function provinceByPostal(postal: string | null | undefined): string | nu
 
 /** จำนวนรายการทั้งหมด (ไว้เช็กว่าถอดรูปถูก) */
 export const thaiAddressCount = () => expand().length;
+
+type AddressParts = { address: string; subdistrict: string; district: string; province: string; postal: string };
+/** ตัดคำที่แยกลงช่องแล้วออกจาก "บ้านเลขที่" (เฉพาะที่มีคำนำหน้า แขวง/เขต/ต./อ. — ชื่อถนนที่ซ้ำชื่อตำบลไม่โดน) */
+function stripParts(text: string, a: ThaiAddress): string {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const prov = a.province === "กรุงเทพมหานคร" ? "กรุงเทพมหานคร|กรุงเทพฯ|กรุงเทพ|กทม\\.?" : esc(a.province);
+  return text
+    .replace(new RegExp(`(ตำบล|แขวง|ต\\.)\\s*${esc(a.subdistrict)}(?=[\\s,]|$)`, "g"), " ")
+    .replace(new RegExp(`(อำเภอ|เขต|อ\\.)\\s*${esc(a.district)}(?=[\\s,]|$)`, "g"), " ")
+    .replace(new RegExp(`(^|[\\s,])${a.postal}(?=[\\s,]|$)`, "g"), " ")
+    .replace(/[\s,]+$/, "")
+    .replace(new RegExp(`(^|[\\s,])(จังหวัด|จ\\.)?\\s*(${prov})$`), " ")
+    .replace(/[ \t]+/g, " ").replace(/[\s,]+$/, "").trim();
+}
+/**
+ * ที่อยู่จากชีต (มักมาเป็นก้อนเดียว) → แยกตำบล/อำเภอ/จังหวัดจากรหัสไปรษณีย์ + ชื่อที่เจอในข้อความ
+ * เดาเฉพาะที่ชัด: รหัสเดียวกันมีหลายตำบลและไม่เจอชื่อในข้อความ = เว้นว่างให้คนกรอก · ช่องที่กรอกมาแล้วไม่ทับ
+ */
+export function resolveThaiAddress(p: AddressParts): AddressParts {
+  const inText = [...p.address.matchAll(/(?:^|[^\d])(\d{5})(?!\d)/g)].map((m) => m[1]).filter((z) => provinceByPostal(z)).pop();
+  const postal = p.postal.replace(/\D/g, "") || inText || "";
+  const pool = expand().filter((a) => a.postal === postal);
+  if (!pool.length) return { ...p, postal };
+  const hay = `${p.address} ${p.subdistrict} ${p.district} ${p.province}`.replace(/\s+/g, "");
+  const tagged = (tags: string[], name: string) => tags.some((t) => hay.includes(t + name));
+  const score = (a: ThaiAddress) =>
+    (norm(p.subdistrict) === norm(a.subdistrict) ? 8 : tagged(["ตำบล", "แขวง", "ต."], a.subdistrict) ? 6 : 0)
+    + (norm(p.district) === norm(a.district) ? 4 : tagged(["อำเภอ", "เขต", "อ."], a.district) ? 3 : hay.includes(a.district) ? 1 : 0);
+  const ranked = pool.map((a) => ({ a, s: score(a) })).sort((x, y) => y.s - x.s);
+  const top = ranked[0].s;
+  const best = ranked.filter((x) => x.s === top).map((x) => x.a);
+  const same = (f: keyof ThaiAddress) => (new Set(best.map((a) => a[f])).size === 1 ? best[0][f] : "");
+  const subOk = pool.length === 1 || top >= 6;   // ตำบล: ต้องเจอชื่อจริง หรือรหัสนี้มีตำบลเดียว
+  const hit: ThaiAddress = { subdistrict: subOk ? same("subdistrict") : "", district: same("district"), province: same("province") || provinceByPostal(postal) || "", postal };
+  const out = { subdistrict: p.subdistrict || hit.subdistrict, district: p.district || hit.district, province: p.province || hit.province, postal };
+  const clean = out.subdistrict && out.district ? stripParts(p.address, out) : p.address;
+  return { ...out, address: clean.length >= 3 ? clean : p.address };
+}

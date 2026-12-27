@@ -15,6 +15,7 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { HoverImage } from "@/components/hover-image";
 import { MoneyInput } from "@/components/money-input";
+import { tr } from "@/lib/lang";
 import type { OneOrderProfit, OneOrderLine } from "@/lib/order-profit-one";
 
 type Counted = Extract<OneOrderProfit, { counted: true }>;
@@ -207,6 +208,7 @@ export function OrderProfitSection({ orderId, platform, reloadKey = 0 }: { order
                     <div className="truncate text-sm text-slate-800" title={l.name ?? ""}>{l.name ?? "—"}</div>
                     <div className="text-slate-400"><span className="font-mono">{l.code ?? "—"}</span> · ×{l.qty} · {srcLabel(l)}</div>
                     {!l.skuId && <span className="mt-0.5 inline-block rounded bg-amber-50 px-1.5 text-[10px] text-amber-800">ยังไม่จับคู่</span>}
+                    {(l.swapFrom || l.swapExtra) && <span className="mt-0.5 inline-block rounded bg-amber-50 px-1.5 text-[10px] text-amber-800"><Icon value="i:refresh" className="mr-0.5" />{l.swapExtra === "sent" ? tr("ส่งตัวใหม่ให้หลังการขาย", "New item sent after sale") : l.swapExtra === "returned" ? tr("ตัวเดิมกลับเข้าสต๊อกแล้ว — หักต้นทุนคืน", "Original back in stock — cost removed") : tr(`ส่งจริงแทน ${l.swapFrom}`, `Shipped instead of ${l.swapFrom}`)}</span>}
                     {l.skuId && l.unit == null && canEditCost && (
                       <div className="mt-1 flex items-center gap-1.5">
                         <MoneyInput value={vals[l.id] ?? ""} onChange={(v) => setVals((m) => ({ ...m, [l.id]: v }))} placeholder="ต้นทุน/ชิ้น"

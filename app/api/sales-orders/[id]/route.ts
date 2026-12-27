@@ -4,6 +4,7 @@ import { guardApi, requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { deleteDraftSalesDoc } from "@/lib/sales-doc-delete";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { formatThaiAddress, formatTaxId } from "@/lib/thai-address";
+import { withCurrentCustomerNames } from "@/lib/so-customer-name";
 import type { SOLine } from "../route";
 
 const firstText = (...values: unknown[]) => {
@@ -74,7 +75,9 @@ export async function GET(
   const { id } = await params;
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_so_get", { p_id: id });
   if (error) return rpcAccessDenied(error, { data: null }) ?? NextResponse.json({ data: null, error: error.message }, { status: 500 });
-  const withCustomer = await enrichSoCustomer(request, data);
+  // ใบร่าง = ชื่อลูกค้าล่าสุดจากทะเบียน (จอ · ฟอร์มแก้ · ใบพิมพ์ใช้ทางนี้ทางเดียว)
+  const [named] = data && typeof data === "object" ? await withCurrentCustomerNames(supabaseAdmin(), [data as Record<string, unknown>]) : [data];
+  const withCustomer = await enrichSoCustomer(request, named);
   const enriched = await enrichSoCompany(withCustomer);   // หัวบิลบริษัทผู้ขาย (จากทะเบียน companies)
   return NextResponse.json({ data: enriched, error: null });
 }

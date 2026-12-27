@@ -38,6 +38,7 @@ import { bestGuess, shopCodeGuesses } from "@/lib/packing";
 import { isRepairTabType, REPAIR_TAB_ACTIVE, REPAIR_TAB_GROUPS, repairTabKinds } from "@/lib/after-sales-tab";
 import { FOLLOWUP_KIND } from "@/lib/order-followup";
 import { toFollowupRow } from "@/lib/order-followup-server";
+import { guardInstructionSwap } from "@/lib/order-swap-server";
 import { findPlatformOrder, listPickerOrders, loadEngraveSpecials, OPS_ENTITY, OPS_TABLES, pickFields, str, whoAmI, type OpsTableKey } from "@/lib/order-ops-server";
 
 export const dynamic = "force-dynamic";
@@ -229,6 +230,7 @@ export async function GET(request: Request) {
   else if (t === "cases") q = q.eq("kind", sp.get("kind") === "return" ? "return" : "repair");
   const status = sp.get("status");
   if (status && t !== "waitlist") q = q.in("status", status.split(",").slice(0, 10));
+  if (tabType && sp.get("shipped_today") === "1") q = q.or(shippedTodayOr());
   if (t === "waitlist" && sp.get("informed")) q = q.eq("informed", sp.get("informed") === "1");
   // "ผูกออเดอร์ไม่ได้" = ยังไม่มีออเดอร์ผูก (พนักงานเปิดแถวแล้วเลือกออเดอร์เอง · สเปก 6 ธ.ค. 2.1)
   if (sp.get("unlinked") === "1") q = q.is("platform_order_id", null);
@@ -283,9 +285,10 @@ export async function GET(request: Request) {
         cnt(kinds).is("platform_order_id", null).in("status", REPAIR_TAB_ACTIVE), cnt(kinds),
         cnt(["repair"]).in("status", REPAIR_TAB_ACTIVE), cnt([FOLLOWUP_KIND]).in("status", REPAIR_TAB_ACTIVE),
         cnt(["return"]).in("status", ["received", "checked"]),
+        cnt(kinds).in("status", REPAIR_TAB_GROUPS.done).or(shippedTodayOr()),
       ]);
-      const [open, ready, tracking, done, unlinked, total, active_repair, active_followup, returns_open] = n.map((x) => x.count ?? 0);
-      Object.assign(summary, { open, ready, tracking, done, unlinked, total, active_repair, active_followup, returns_open });
+      const [open, ready, tracking, done, unlinked, total, active_repair, active_followup, returns_open, shipped_today] = n.map((x) => x.count ?? 0);
+      Object.assign(summary, { open, ready, tracking, done, unlinked, total, active_repair, active_followup, returns_open, shipped_today });
     } else if (t === "cases") {
       const k = sp.get("kind") === "return" ? "return" : "repair";
       const [a, b, c, d] = await Promise.all([
@@ -318,6 +321,10 @@ export async function GET(request: Request) {
   }
   return NextResponse.json({ rows: tabType ? data.map(withFollowup) : data ?? [], total: count ?? 0, summary });
 }
+
+const bkkDay = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+/** กดส่งแล้ววันนี้ (เวลาไทย): งานซ่อม = shipped_back_at · ส่งของเพิ่ม = reshipped_at — ใช้คู่กับสถานะกลุ่ม done */
+const shippedTodayOr = () => { const from = new Date(`${bkkDay()}T00:00:00+07:00`).toISOString(); return `shipped_back_at.gte.${from},reshipped_at.gte.${from}`; };
 
 /** งานส่งของเพิ่ม → แนบข้อมูลรูปแบบเดียวกับ /api/order-ops/followups (หน้าจอเปิดป๊อปได้เลย) */
 const withFollowup = (r: Row): Row => (r.kind === FOLLOWUP_KIND ? { ...r, followup: toFollowupRow(r) } : r);
@@ -428,7 +435,7 @@ export async function POST(request: Request) {
   if (t === "cases" && row.kind === "repair") {
     const e = repairShipError(null, row);
     if (e) return NextResponse.json({ error: e.th, error_en: e.en }, { status: 400 });
-    if (row.status === "shipped_back") row.shipped_back_at = new Date().toISOString();
+    if (row.status === "shipped_back") { row.shipped_back_at = new Date().toISOString(); row.return_date = row.return_date || bkkDay(); }
   }
   if (t === "instructions" && row.engrave === true) {
     const e2 = engraveSaveError(String(row.engrave_text ?? ""), await loadEngraveSpecials(admin));
@@ -453,6 +460,10 @@ export async function POST(request: Request) {
       if (t !== "cases" && !row.platform) row.platform = hit.platform;
       if (!row.sku && hit.items.length === 1) row.sku = hit.items[0].sku;
     }
+  }
+  if (t === "instructions") {   // 🔁 เปลี่ยนสินค้า: ประทับก่อน/หลังส่ง (lib/order-swap)
+    const e = await guardInstructionSwap(admin, row, null);
+    if (e) return NextResponse.json({ error: e.th, error_en: e.en }, { status: 409 });
   }
   const { data, error } = await admin.from(OPS_TABLES[t]).insert({ ...row, created_by: me.id, created_by_name: me.name }).select("*").single();
   if (error) return bad("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
@@ -505,7 +516,7 @@ export async function PATCH(request: Request) {
   const results: { id: string; ok: boolean; error?: string; error_en?: string }[] = [];
   const audits: Parameters<typeof writeAuditMany>[1] = [];
   for (const before of rows) {
-    const p: Row = { ...patch, ...pickFields(perId[String(before.id)] ?? {}, ["reship_tracking_no", "ship_back_method"]) };
+    const p: Row = { ...patch, ...pickFields(perId[String(before.id)] ?? {}, ["reship_tracking_no", "ship_back_method", "return_date"]) };
     // ติ๊กงานซ่อม/คืน → เวลา
     if (t === "cases") for (const [flag, col] of Object.entries(CASE_FLAGS)) if (flag in rawPatch) p[col] = rawPatch[flag] ? (before[col] ?? now) : null;
     if (t === "cases" && "stock_received" in rawPatch) p.stock_received_by_name = rawPatch.stock_received ? me.name : null;
@@ -519,10 +530,17 @@ export async function PATCH(request: Request) {
       const e = repairShipError(before, { ...before, ...p });
       if (e) { results.push({ id: String(before.id), ok: false, error: e.th, error_en: e.en }); continue; }
     }
+    if (t === "instructions" && ["commands", "command_details", "platform_order_id", "order_no"].some((k) => k in p)) {   // 🔁 เปลี่ยนสินค้า: ส่งแล้ว/ตัดสต๊อกแล้ว = ห้ามแก้ตัวที่เปลี่ยน
+      const e = await guardInstructionSwap(admin, p, before);
+      if (e) { results.push({ id: String(before.id), ok: false, error: e.th, error_en: e.en }); continue; }
+    }
     if (t === "instructions" && "status" in p && p.status !== before.status) { p.done_at = p.status === "done" ? now : null; p.done_by_name = p.status === "done" ? me.name : null; }
     if (t === "waitlist" && "informed" in p && p.informed !== before.informed) { p.informed_at = p.informed ? now : null; p.informed_by_name = p.informed ? me.name : null; }
     if (t === "cases" && "status" in p && p.status !== before.status) {
-      if (p.status === "shipped_back") p.shipped_back_at = now;
+      if (p.status === "shipped_back") {   // ไม่ลงวันที่ส่งกลับ = วันนี้
+        p.shipped_back_at = now;
+        if (before.kind === "repair" && !("return_date" in p ? p.return_date : before.return_date)) p.return_date = bkkDay();
+      } else if (before.status === "shipped_back") p.shipped_back_at = null;   // ย้อนกลับ = ยังไม่ได้ส่ง
       if (p.status === "checked" && !before.checked_at) p.checked_at = now;
     }
     if (!Object.keys(p).length) { results.push({ id: String(before.id), ok: true }); continue; }
@@ -569,6 +587,13 @@ export async function DELETE(request: Request) {
   const ids = (Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : []).map(String).filter((x) => uuidRe.test(x)).slice(0, 500);
   if (!ids.length) return bad("ยังไม่ได้เลือกรายการ");
   const me = await whoAmI(request, admin);
+  if (t === "instructions" && !hard && !restore) {   // 🔁 ลบคำสั่งที่เปลี่ยนสินค้าไปแล้วตอนส่ง = ประวัติของที่ส่งจริงหาย
+    const { data: rows } = await admin.from(table).select("*").in("id", ids).is("deleted_at", null);
+    for (const r of (rows ?? []) as Row[]) {
+      const e = await guardInstructionSwap(admin, {}, r, true);
+      if (e) return NextResponse.json({ error: `${r.order_no ?? ""}: ${e.th}`, error_en: `${r.order_no ?? ""}: ${e.en}` }, { status: 409 });
+    }
+  }
 
   let q;
   if (hard) {

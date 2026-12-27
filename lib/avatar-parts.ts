@@ -5,6 +5,7 @@
  */
 import { avatarSrc } from "@/lib/r2-image";
 import type { Pic3d } from "@/lib/avatar3d-pic";
+import { cleanPose, type AvatarPose } from "@/lib/avatar-motion";
 import { KEY_COLORS, isColourMode, normalizeZoneInfo, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
 export type AvatarGender = "f" | "m";
 export type AvatarConfig = {
@@ -22,6 +23,8 @@ export type AvatarConfig = {
   /** ของในมือ (อาวุธ/เครื่องมือ/ของถือ) · ว่าง = ไม่ใส่ · hic ว่าง = สีเดิมของรูป */
   held: string; hic: string; hic2: string; hic3: string;
   skin: string; bg: string;
+  /** ท่าประจำตัว (lib/avatar-motion) · still = ภาพนิ่ง */
+  pose: AvatarPose;
 };
 export type AvatarCategory = "hair" | "eyes" | "brows" | "mouth" | "hat" | "facc" | "outfit" | "held";
 export type AvatarOption = { id: string; th: string; en: string; /** ชิ้นจากคลัง (อนุมัติแล้ว) */ src?: string; clipHair?: boolean; /** ชิ้นเฉพาะช่วงเทศกาล (ตัวแต่งไม่โชว์ให้เลือกเอง) */ so?: boolean; /** ชิ้นตั้งต้นที่แอดมินซ่อน (ตัวแต่งไม่โชว์ · คนที่ใส่อยู่ยังวาดได้) */ hid?: boolean };
@@ -154,6 +157,7 @@ export const AVATAR_DEFAULT: AvatarConfig = {
   held: "", hic: "", hic2: "#c0392b", hic3: "#f5c518",
   hc2: "#5a3a2c", tc2: "#c0392b", oc2: "#2b2b30",
   hc3: "#efd58e", tc3: "#f5c518", oc3: "#f4f4f4",
+  pose: "idle",
 };
 export const AVATAR_DEFAULT_M: Partial<AvatarConfig> = { g: "m", hair: "center", hc: "#2b2326", outfit: "denim" };
 
@@ -180,6 +184,7 @@ export function normalizeAvatar(raw: unknown, extra: AvatarExtraPart[] = []): Av
     skin: pickHex(r.skin, d.skin), bg: pickHex(r.bg, d.bg),
     hc2: pickHex(r.hc2, d.hc2), tc2: pickHex(r.tc2, d.tc2), oc2: pickHex(r.oc2, d.oc2),
     hc3: pickHex(r.hc3, d.hc3), tc3: pickHex(r.tc3, d.tc3), oc3: pickHex(r.oc3, d.oc3),
+    pose: cleanPose(r.pose),
   };
 }
 

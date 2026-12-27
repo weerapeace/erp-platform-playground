@@ -1,6 +1,8 @@
 /** ตัวช่วยหน้าตาร่วมของหน้าจ่ายงานเหมา (ทุกแท็บใช้ร่วม) */
 import { bkkDate } from "@/lib/mo-sales-match";
 import { useT } from "@/components/i18n";
+/** ไอคอนงานที่ยังไม่ได้ตั้งไอคอน (อยู่ที่นี่ ไม่อยู่ใน pw-job-picker — ป๊อปนั้นโหลดตอนกด) */
+export const PW_FALLBACK_ICON = "i:list-check";
 export type PwPerson = { id: string; name: string; nickname?: string | null; code?: string | null; department_id?: string | null; photo?: string | null };
 export const pwFmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 export const pwToday = () => bkkDate(new Date().toISOString());

@@ -2,7 +2,7 @@
  * 💌 API การ์ดของขวัญจากหมายเหตุออเดอร์ — หน้า /order-ops/gift-cards · กติกา lib/gift-card-design · คู่มือ docs/order-gift-cards.md
  *
  * GET  ?view=notes&tab=card|engrave|engrave_missing|other|all&q=&days=   ออเดอร์ที่ลูกค้าเขียนหมายเหตุ + ออเดอร์สินค้าสลักชื่อ (ทุกร้านในศูนย์ออเดอร์) + การ์ด + คำสั่งสลัก
- *      ?view=cards&q=&status=                           การ์ดทั้งหมด (รวมการ์ดไม่ผูกออเดอร์)
+ *      ?view=cards&q=&status=&loose=1                           การ์ดทั้งหมด (รวมการ์ดไม่ผูกออเดอร์)
  *      ?view=fill&exclude=a,b                          การ์ดวันนี้ที่ยังไม่พิมพ์ (เติมช่องว่างตอนพิมพ์ A5 แผ่นละ 4 ใบ)
  *      ?view=lookup&q=<เลขออเดอร์>                      ค้นในหน้าไม่เจอ → มีออเดอร์นี้ในศูนย์ออเดอร์ไหม สั่งเมื่อไหร่ (บอกเหตุผล)
  *      ?view=templates                             แม่แบบ (ในตัว + ที่ออกแบบเอง) · ?view=fonts ฟอนต์ที่อัปโหลด
@@ -223,6 +223,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     const trash = sp.get("trash") === "1";
     let q = admin.from("order_gift_cards").select(CARD_COLS).order("updated_at", { ascending: false }).limit(300);
     q = trash ? q.not("deleted_at", "is", null) : q.is("deleted_at", null);
+    if (sp.get("loose") === "1") q = q.is("platform_order_id", null);   // เฉพาะการ์ดไม่ผูกออเดอร์ (ป๊อป "ออกแบบการ์ด")
     const status = sp.get("status");
     if (status === "todo") q = q.is("printed_at", null).is("hand_written_at", null);
     if (status === "done") q = q.or("printed_at.not.is.null,hand_written_at.not.is.null");
@@ -288,16 +289,15 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     engP,
     // คำสั่งพิเศษในช่วงนี้ (+ ที่ยังไม่ทำทุกใบ) — รวมเป็นรายการเดียวกับงานเข้า (เจ้าของเลือก 2026-11-25 ข้อ 1) · คำสั่งที่ไม่ผูกออเดอร์ = แถวของตัวเอง
     admin.from("order_instructions").select(INS_COLS).is("deleted_at", null).or(`created_at.gte.${since},status.eq.todo`).order("created_at", { ascending: false }).limit(1000),
-    // การ์ดไม่ผูกออเดอร์ (ปุ่ม "การ์ดใหม่") = แถวของตัวเอง
-    admin.from("order_gift_cards").select("id, order_no, message, printed_at, hand_written_at, updated_at, created_at")
-      .is("platform_order_id", null).is("deleted_at", null).or(`updated_at.gte.${since},and(printed_at.is.null,hand_written_at.is.null)`).order("updated_at", { ascending: false }).limit(300),
+    // การ์ดไม่ผูกออเดอร์ที่ยังไม่พิมพ์/เขียน = แค่จำนวน (อยู่ในปุ่ม "ออกแบบการ์ด" ไม่ใช่แถวงานพิเศษ · เจ้าของเลือก 2026-12-26)
+    admin.from("order_gift_cards").select("id", { count: "exact", head: true })
+      .is("platform_order_id", null).is("deleted_at", null).is("printed_at", null).is("hand_written_at", null),
     // รุ่นที่ชื่อมีคำว่า "สลัก" แต่ยังไม่ได้ตั้ง "สินค้าสลักชื่อ" — แค่แนะนำ
     wantSuggest
       ? admin.from("parent_skus_v2").select("id, code, name_th").ilike("name_th", "%สลัก%").is("engrave_mode", null).eq("is_active", true).order("code").limit(30)
       : Promise.resolve({ data: [] as Row[] }),
   ]);
   const periodIns = periodRes.data;
-  const looseCards = looseRes.data;
   // ห่อพิเศษ (สินค้ารหัสขึ้นต้น เช่น GIFT01 · ตั้งได้ที่ ตั้งค่า › ห่อพิเศษ) — ออเดอร์ที่ซื้อเข้ารายการแม้ไม่มีหมายเหตุ
   const wrapCodes = ((optRes.data ?? []) as Row[]).filter((o) => o.kind === "special_wrap" && o.is_active !== false).map((o) => String(o.label).trim()).filter(Boolean);
   if (notesRes.error) return bad("โหลดออเดอร์ไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
@@ -439,18 +439,6 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     engrave: { sources: [] as string[], items: [] as Row[], needs_name: false, ask: askOf([x]) }, parents: [] as Row[], chat_ready: false,
     ...workOf([x], [], null), not_special: false,
   }))] as typeof rows;
-  // การ์ดไม่ผูกออเดอร์ (ปุ่ม "การ์ดใหม่") = แถวของตัวเอง — แทนแท็บการ์ดทั้งหมดเดิม (เจ้าของสั่ง 2026-11-25)
-  rows = [...rows, ...((looseCards ?? []) as Row[]).map((c) => {
-    const w = workOf([], [c], null);
-    return {
-      id: `card:${c.id}`, order_no: str(c.order_no), customer_name: null, status: null, ordered_at: str(c.created_at), ship_by_at: null, packed_at: null,
-      platform: null, platform_code: null, brand_id: null, brand_name: null, note: str(c.message) ? `การ์ด: ${str(c.message)}` : "การ์ด (ไม่ผูกออเดอร์)", special_wrap: [] as string[], gift: false,
-      kind: { card: true, engrave: false, chat: false }, kind_auto: { card: true, engrave: false }, overridden: false,
-      cards: [c], instructions: [] as Row[],
-      engrave: { sources: [] as string[], items: [] as Row[], needs_name: false }, parents: [] as Row[], chat_ready: false,
-      ...w, work: (c.printed_at || c.hand_written_at ? "done" : "todo") as "done" | "todo", not_special: false,
-    };
-  })] as typeof rows;
   // สถานะ 5 ขั้น + ช่องที่ยังขาด (สเปก 6 ธ.ค. 1.2-1.3) — คิดที่เดียว (lib/order-ops-stage) ใช้ทั้งการ์ด/ป้าย/ลิ้นชัก
   rows = rows.map((r) => {
     const missing = [...new Set([...(r.engrave.needs_name && r.work !== "none" ? ["ชื่อที่จะสลัก"] : []), ...r.instructions.flatMap((x) => instructionMissing(x as StageIns, boxOf, specials))])];
@@ -460,6 +448,7 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
   const chk = noteRowChecks();
   const live = rows.filter((r) => !r.not_special);
   const counts = {
+    design_open: looseRes.count ?? 0,
     // สถานะงาน (การ์ดตัวเลข · ข้อ 4) — ไม่นับออเดอร์ที่ส่งแล้ว/ยกเลิก ในงานค้าง
     no_ins: live.filter((r) => r.work === "none" && chk.open(r)).length,
     ins_todo: live.filter((r) => r.work === "todo").length,

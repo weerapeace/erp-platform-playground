@@ -16,7 +16,7 @@ import { isStackAlign, type StackAlign } from "./warehouse-stack";
 import { tr } from "./lang";
 import { activeBoxTypes, boxTypeOf, type WhBoxType } from "./warehouse-box-types";
 import { cleanPartPaint, type FloorPaint, type PartPaint } from "@/lib/warehouse-paint";
-import { WH_CAT_BY_KEY, catStorable, isObjKind } from "@/lib/warehouse-catalog";
+import { WH_CAT_BY_KEY, catSeatable, catStorable, isObjKind, SEAT_KINDS, type SeatKind } from "@/lib/warehouse-catalog";
 
 export type WhSite = { id: string; name: string; sort: number; grid_w: number; grid_d: number;
   /** ทิศเหนือของผังสาขา (องศาตามเข็มนาฬิกาจากด้านบน · รอบ ④ 2026-12-10) — แดด/เงาภาพรวมสาขา */
@@ -145,14 +145,17 @@ export function stairsBelow(tree: Pick<WhLayoutTree, "floors" | "parts">, floorI
 export type StairCfg = { turn?: "l" | "r"; shape?: "u" | "l"; land?: number; n1?: number; n2?: number;
   /** ตัวบันได (2026-12-11 ข้อเสนอ 1): ทึบ (ค่าเริ่มต้น) · โปร่ง = ลูกขั้นลอย + แม่บันได · ห้อง = ทึบ + ห้องใต้บันไดมีประตู */ body?: StairBody;
   /** ราวจับ (ข้อเสนอ 4): เหล็ก (ค่าเริ่มต้น) · กระจก · ไม่มี */ rail?: StairRail;
+  /** ขึ้นจากอีกฝั่ง (2026-12-26 พลิกตึก): ปลายต่ำอยู่ฝั่งพิกัดมาก · ไม่ใส่ = ฝั่งพิกัดน้อย (แบบเดิม) */ rev?: boolean;
   /** แนวขึ้น (y = ตามความลึก · x = ตามความกว้าง) — ตรึงไว้ตอนปรับขนาดจนด้านเท่ากัน/กลับด้าน ไม่ให้บันไดพลิกเอง · ไม่ใส่ = ตามด้านยาว */ axis?: "x" | "y";
   /** ห้องใต้บันได (2026-12-11 ข้อเสนอ 5-7): ผนัง ทึบ (ค่าเริ่ม) / กระจก / ครึ่งกระจก · ด้านประตู ปลายสูง (ค่าเริ่ม) / ข้างซ้าย / ข้างขวา (มองจากคนเดินขึ้น) · ตำแหน่ง 0-1 ในช่วงที่สูงพอ · แบบประตู บานเปิด (ค่าเริ่ม) / บานเลื่อน / ช่องโล่ง */
   roomWall?: "glass" | "half"; doorSide?: "l" | "r" | "end"; doorPos?: number; doorType?: "slide" | "open" };
 export const STAIR_LAND = { min: 0.6, max: 3 } as const;
 export const STAIR_STEPS = { min: 2, max: 20 } as const;
 export function cleanStair(kind: WhPartKind, style: string | null, v: unknown): StairCfg | null {
-  if (kind !== "stairs" || (style !== "landing" && style !== "straight") || !v || typeof v !== "object") return null;
+  if (kind !== "stairs" || !v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>, out: StairCfg = {};
+  if (o.rev === true) out.rev = true;
+  if (style === "ramp" || style === "lift") return out.rev ? out : null;
   if (o.body === "open" || o.body === "room") out.body = o.body;
   if (o.rail === "glass" || o.rail === "none") out.rail = o.rail;
   if (o.axis === "x" || o.axis === "y") out.axis = o.axis;
@@ -186,7 +189,7 @@ export function stairGeom(p: Pick<WhFloorPart, "pos_x" | "pos_y" | "width" | "de
   const c = p.stair ?? {};
   // ซ้าย/ขวา = มองจากคนเดินขึ้น (มองผังจากด้านบน) · ไม่ตั้ง = ฝั่งเดิมก่อนมีตัวเลือกนี้
   const turn: "l" | "r" = c.turn ?? (vertical ? "l" : "r");
-  const hi = vertical ? turn === "l" : turn === "r";   // หักไปทาง ac มาก
+  const rev = !!c.rev, hi = (vertical ? turn === "l" : turn === "r") !== rev;   // หักไปทาง ac มาก
   const shape: "u" | "l" = c.shape ?? "u";
   const half = wid / 2;
   const autoSteps = (run: number, max: number) => Math.max(3, Math.min(max, Math.round(run / 0.28)));
@@ -202,11 +205,11 @@ export function stairGeom(p: Pick<WhFloorPart, "pos_x" | "pos_y" | "width" | "de
   const n1 = c.n1 ?? autoSteps(run1, 10), n2 = c.n2 ?? (shape === "u" && c.n1 == null ? n1 : autoSteps(run2, 10));
   /** สี่เหลี่ยมในแกนตัวเอง → พิกัดผัง (กลับฝั่งให้แล้ว) */
   const rect = (al: number, ac: number, alLen: number, acLen: number): Rect => {
-    const a = hi ? ac : wid - ac - acLen;
+    const a = hi ? ac : wid - ac - acLen; if (rev) al = len - al - alLen;
     return vertical ? { pos_x: p.pos_x + a, pos_y: p.pos_y + al, width: acLen, depth: alLen } : { pos_x: p.pos_x + al, pos_y: p.pos_y + a, width: alLen, depth: acLen };
   };
-  const pt = (al: number, ac: number): [number, number] => { const a = hi ? ac : wid - ac; return vertical ? [p.pos_x + a, p.pos_y + al] : [p.pos_x + al, p.pos_y + a]; };
-  return { vertical, len, wid, half, turn, hi, shape, land, run1, run2, n1, n2, rect, pt };
+  const pt = (al: number, ac: number): [number, number] => { const a = hi ? ac : wid - ac; if (rev) al = len - al; return vertical ? [p.pos_x + a, p.pos_y + al] : [p.pos_x + al, p.pos_y + a]; };
+  return { vertical, rev, len, wid, half, turn, hi, shape, land, run1, run2, n1, n2, rect, pt };
 }
 export const isLandingStair = (p: Pick<WhFloorPart, "kind" | "style">) => p.kind === "stairs" && partStyle(p) === "landing";
 /** พื้นที่ที่บันไดกินจริง — ตัว L = 2 สี่เหลี่ยม (มุมว่างวางของได้) · แบบอื่น = กรอบเดียว */
@@ -239,7 +242,7 @@ export function stairHoleSteps(p: StairP): Rect[] {
   return out;
 }
 /** ด้านที่ขึ้นมาถึงชั้นบน (ปลายสูงของบันได) — บันไดสูงขึ้นตามด้านยาว จาก pos ไปปลาย */
-export const stairTopEdge = (p: Pick<WhFloorPart, "width" | "depth" | "stair">): "s" | "e" => (stairVertical(p) ? "s" : "e");
+export const stairTopEdge = (p: Pick<WhFloorPart, "width" | "depth" | "stair">): "n" | "s" | "e" | "w" => (stairVertical(p) ? (p.stair?.rev ? "n" : "s") : p.stair?.rev ? "w" : "e");
 // ── บันไดโปร่ง/ทึบ/ห้องใต้บันได · ชานพักบนเสา (ใต้วางของได้) · ช่องพื้นชั้นบนเฉพาะที่ต้องเปิด (2026-12-11 · ความหมาย AB + ข้อเสนอ 1-4) ──
 /** ความสูงชั้นถึงชั้น (ม.) — เท่ากับ FLOOR_H ของภาพ 3D · ระยะเหนือหัวขั้นต่ำ */
 export const STOREY_H = 3;
@@ -262,7 +265,7 @@ export function stairFlights(p: StairP, rise = STOREY_H): { flights: StairFlight
   const st = partStyle(p);
   if (st === "landing") {
     const g = stairGeom(p), zl = rise * g.n1 / (g.n1 + g.n2);
-    const al: StairDir = g.vertical ? "y+" : "x+", alBack: StairDir = g.vertical ? "y-" : "x-";
+    const fw: StairDir = g.vertical ? "y+" : "x+", bk: StairDir = g.vertical ? "y-" : "x-", al = g.rev ? bk : fw, alBack = g.rev ? fw : bk;
     const ac: StairDir = g.vertical ? (g.hi ? "x+" : "x-") : (g.hi ? "y+" : "y-");
     if (g.shape === "u") return {
       flights: [{ r: g.rect(0, 0, g.run1, g.half), dir: al, z0: 0, z1: zl, n: g.n1 }, { r: g.rect(0, g.half, g.run2, g.half), dir: alBack, z0: zl, z1: rise, n: g.n2 }],
@@ -275,7 +278,7 @@ export function stairFlights(p: StairP, rise = STOREY_H): { flights: StairFlight
   }
   const vertical = stairVertical(p), len = vertical ? p.depth : p.width;
   const n = st === "ramp" ? Math.max(8, Math.min(40, Math.round(len / 0.15))) : Math.max(3, Math.min(16, Math.round(len / 0.28)));
-  return { flights: [{ r: box, dir: vertical ? "y+" : "x+", z0: 0, z1: rise, n }], landings: [] };
+  return { flights: [{ r: box, dir: `${vertical ? "y" : "x"}${p.stair?.rev ? "-" : "+"}`, z0: 0, z1: rise, n }], landings: [] };
 }
 /** ขั้นแต่ละขั้นของช่วง (ไล่จากต่ำไปสูง) + ความสูงหน้าขั้น */
 export function flightSteps(f: StairFlight): { r: Rect; top: number }[] {
@@ -1125,7 +1128,7 @@ export type WhItemKind =
   // โคมไฟเพดาน (ระบบแสง 2026-12-05)
   | "lamp_tube" | "lamp_panel" | "lamp_highbay"
   // หมวดไฟ (รอบ ③ · 2026-12-10): LED ยาว/รางไฟ · โคมห้อย · ดาวน์ไลท์ · สปอตไลท์
-  | "lamp_strip" | "lamp_pendant" | "lamp_downlight" | "lamp_spot"
+  | "lamp_strip" | "lamp_rail" | "lamp_pendant" | "lamp_downlight" | "lamp_spot"
   | "lamp_wall" | "lamp_under" | "lamp_task" | "lamp_emergency" | "lamp_exit" | "lamp_pole" | "lamp_flood" | "lamp_bollard"
   // คลังกลางร่วมกับแอปจัดร้าน (2026-12-10): ของร้าน (ref = รหัสคลังแอปจัดร้าน) · โมเดล .glb ที่อัปโหลด (ref = id คลังโมเดล)
   | "shop" | "model"
@@ -1173,7 +1176,7 @@ export type WhFloorItem = {
   wheels?: WheelCfg | null;
 };
 /** ค่าที่ทับค่าตั้งต้นของชนิดตอนหยิบจากคลัง (ของร้าน/โมเดล/ชิ้นปรับได้) — ขนาดเป็นเมตร */
-export type ItemOver = { ref?: string; w?: number; d?: number; h?: number; elev?: number; color?: string | null; label?: string; levels?: number; bins?: number };
+export type ItemOver = { ref?: string; w?: number; d?: number; h?: number; elev?: number; color?: string | null; label?: string; levels?: number; bins?: number; /** เครื่องจักร: เก้าอี้ */ seat?: SeatKind };
 type ItemDef = {
   label: string; /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) */ label_en?: string; icon: string; w: number; d: number; h: number; color: string;
   /** มีช่องเก็บของ (รหัสช่อง · ข้อเสนอ 4) */
@@ -1229,6 +1232,7 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   lamp_panel: { label: "โคมพาเนล LED", label_en: "LED panel light", icon: "bulb", w: 0.6, d: 0.6, h: 0.05, color: "#F1EFE8", light: { watts: 40, elev: 2.8, eff: 100 } },
   lamp_highbay: { label: "โคมไฮเบย์ (เพดานสูง)", label_en: "High-bay light", icon: "bulb", w: 0.45, d: 0.45, h: 0.25, color: "#B4B2A9", light: { watts: 100, elev: 4.5, eff: 130 } },
   lamp_strip: { label: "LED ยาว / รางไฟ", label_en: "LED strip / track", icon: "bulb", w: 2.4, d: 0.06, h: 0.05, color: "#E8E6E0", light: { watts: 24, elev: 2.8, eff: 110 } },
+  lamp_rail: { label: "ราวไฟแขวน", label_en: "Hanging light rail", icon: "bulb", w: 2.75, d: 0.24, h: 0.75, color: "#8B9096", light: { watts: 36, elev: 2.05, eff: 100 } },
   lamp_pendant: { label: "โคมห้อย", label_en: "Pendant light", icon: "bulb", w: 0.4, d: 0.4, h: 0.6, color: "#444441", light: { watts: 30, elev: 2.2, eff: 90, angle: 1.1 } },
   lamp_downlight: { label: "ดาวน์ไลท์ (โคมเพดาน)", label_en: "Downlight", icon: "bulb", w: 0.2, d: 0.2, h: 0.06, color: "#F1EFE8", light: { watts: 12, elev: 2.8, eff: 90, angle: 0.9 } },
   lamp_spot: { label: "สปอตไลท์", label_en: "Spotlight", icon: "bulb", w: 0.15, d: 0.15, h: 0.2, color: "#2C2C2A", light: { watts: 10, elev: 2.6, eff: 80, angle: 0.45 } },
@@ -1863,15 +1867,15 @@ export function draftHasChanges(c: DraftCompare | null | undefined): boolean {
   return !!c && [c.moved, c.parked, c.unparked, c.added, c.removed, c.changed].some((l) => l.length > 0);
 }
 /** สรุปสั้น เช่น "ย้าย 3 · ฝาก 1" · ไม่ต่างเลย = "ยังเหมือนผังจริง" */
-export function draftSummary(c: DraftCompare): string {
+export function draftSummary(c: DraftCompare, t: (th: string, en: string) => string = (th) => th): string {
   const p: string[] = [];
-  if (c.moved.length) p.push(`ย้าย ${c.moved.length}`);
-  if (c.parked.length) p.push(`ฝาก ${c.parked.length}`);
-  if (c.unparked.length) p.push(`เอากลับ ${c.unparked.length}`);
-  if (c.added.length) p.push(`เพิ่ม ${c.added.length}`);
-  if (c.removed.length) p.push(`เอาออก ${c.removed.length}`);
-  if (c.changed.length) p.push(`แก้ ${c.changed.length}`);
-  return p.length ? p.join(" · ") : "ยังเหมือนผังจริง";
+  if (c.moved.length) p.push(`${t("ย้าย", "Moved")} ${c.moved.length}`);
+  if (c.parked.length) p.push(`${t("ฝาก", "Parked")} ${c.parked.length}`);
+  if (c.unparked.length) p.push(`${t("เอากลับ", "Put back")} ${c.unparked.length}`);
+  if (c.added.length) p.push(`${t("เพิ่ม", "Added")} ${c.added.length}`);
+  if (c.removed.length) p.push(`${t("เอาออก", "Removed")} ${c.removed.length}`);
+  if (c.changed.length) p.push(`${t("แก้", "Edited")} ${c.changed.length}`);
+  return p.length ? p.join(" · ") : t("ยังเหมือนผังจริง", "Same as the real layout");
 }
 /** ของที่ผูกกับชั้นวาง/ตู้/กอง (ของในช่อง + กล่อง) */
 export function goodsCount(id: string, binItems: Pick<WhBinItem, "rack_id" | "item_id">[], boxes: Pick<WhBox, "rack_id" | "stack_id">[]): number {
@@ -2632,12 +2636,15 @@ export type BinCfg = { shape?: BinShape; label?: BinLabel; /** ชื่อข�
   /** ชั้น/ตู้จากคลัง (obj*) ที่เปิด "เก็บสินค้าได้" — ดู itemStorage */
   store?: boolean;
   /** ชั้น/ตู้จากคลังที่เก็บของ: ด้านบนวางของได้ = ระดับ "บนสุด" เพิ่ม (2026-12-18) */
-  top?: boolean };
+  top?: boolean;
+  /** เครื่องจักรจากคลัง: เก้าอี้หน้าเครื่อง (ดู lib/warehouse-machines) · ไม่มีค่า = ของเดิมก่อนมีตัวเลือกนี้ */
+  seat?: SeatKind };
 export const BIN_SHAPES: BinShape[] = ["hopper", "crate", "basket"];
 export const BIN_LABELS: BinLabel[] = ["code", "product", "none"];
 /** ล้างค่าตั้งกล่อง (API) — ค่าเริ่ม (หน้าเปิด · รหัสช่อง) ไม่เก็บ · ชนิดอื่น = null */
 export function cleanBinCfg(kind: WhItemKind, v: unknown, ref?: unknown): BinCfg | null {
   if (kind === "hook_rack") return cleanHookCfg(v);
+  if (isObjKind(kind) && catSeatable(ref)) { const s = v && typeof v === "object" ? (v as BinCfg).seat : null; return SEAT_KINDS.includes(s as SeatKind) ? { seat: s as SeatKind } : null; }
   if (isObjKind(kind)) return v && typeof v === "object" && (v as BinCfg).store === true && catStorable(ref) ? { store: true, ...((v as BinCfg).top === true ? { top: true } : {}) } : null;
   if (!isBinKind(kind) || !v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>, out: BinCfg = {};

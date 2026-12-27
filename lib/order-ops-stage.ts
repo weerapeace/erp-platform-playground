@@ -109,6 +109,8 @@ export type NoteFilterRow = {
   /** ask = มีคำสั่งสลักที่ชื่อมีตัวที่เครื่องทำไม่ได้ (รอลูกค้าตอบ) */
   engrave: { needs_name: boolean; ask?: boolean };  // ask รวม "ข้อความลูกค้ามีตัวสลักไม่ได้ ยังไม่สร้างคำสั่ง" ด้วย (ข้อ 4 · 2026-12-22)
   instructions: { status?: string | null; done_at?: string | null; commands?: string[] | null }[];
+  /** การ์ดที่เขียนไว้ของออเดอร์ (มี = งานการ์ดแน่ แม้ยังไม่มีคำสั่ง) */
+  cards?: unknown[] | null;
   stage?: InsStage | null;
   not_special?: boolean;
 };
@@ -156,6 +158,7 @@ export const NOTE_ROW_GROUP_LABEL: Record<NoteRowGroup, { th: string; en: string
 //   เดิมการ์ดชนิดงานมีแค่ 4 แบบตายตัว → คำสั่งที่เพิ่มเองใน "จัดการคำสั่ง" (แก้ไซส์เข็มขัด · ตัดชื่อออก …) ไม่มีที่อยู่ — 90 วันมี 30 ออเดอร์อยู่แค่ "ทุกชนิด"
 //   ตอนนี้: คำสั่งแบบการ์ด/ห่อ = การ์ดละ 1 คำสั่ง (แยก ห่อ · การ์ดธรรมดา · การ์ดพิเศษ) · คำสั่งอื่น = การ์ด "คำสั่งอื่น" + ชิปเลือกทีละคำสั่ง
 //   เพิ่ม/ซ่อนคำสั่งใน "จัดการคำสั่ง" = การ์ด/ชิปเปลี่ยนตามเอง · ชื่อคำสั่งที่ไม่อยู่ในรายการแล้ว (ของเก่า/ซ่อนไว้) = นับรวม "อื่นๆ" (แบบการ์ด = "การ์ด/ห่ออื่น ๆ")
+//   2026-12-26: ช่อง "การ์ด / ห่ออื่น ๆ" (c:*) เอาออกจากหน้าแล้ว — งานพวกนี้นับเข้า ห่อ/การ์ดธรรมดา (rowCardKinds) · การ์ดไม่ผูกออเดอร์ย้ายไปปุ่ม "ออกแบบการ์ด"
 //   ค่า kind: "c:<คำสั่ง>" · "c:*" (งานการ์ดที่ไม่ตรงคำสั่งการ์ดที่มี — จากหมายเหตุ/ของเก่า) · "cmd" (มีคำสั่งอื่นใดก็ได้) · "cmd:<คำสั่ง>" · ค่าเดิม card/engrave/chat/other ยังใช้ได้
 export type KindCommandOption = { kind?: string; label: string; label_en?: string | null; value?: string | null; is_active?: boolean; sort_order?: number; extra?: { icon?: string } | null };
 export type KindSpec = { card: KindCommandOption[]; other: KindCommandOption[]; /** ชื่อคำสั่งที่รับของเก่า ("อื่นๆ" ถ้ามี · ไม่มี = OTHER_BUCKET) */ otherBucket: string };
@@ -183,13 +186,31 @@ export function rowKindCommands(r: Pick<NoteFilterRow, "instructions">, spec: Ki
   }
   return { card, other };
 }
+/** หมายเหตุลูกค้าพูดถึงการ์ด / ห่อไหม — ใช้ทั้งป้ายในตารางและตัวนับชนิดงาน */
+export const NOTE_CARD_RE = /การ์ด|card|อวยพร|ข้อความ(?:แนบ|ถึง)|วันเกิด|birthday|hbd|ครบรอบ|anniversary|valentine|วาเลนไทน์|ขอบคุณ(?:แม่|พ่อ)|congrat|ยินดี(?:ด้วย|กับ)|รับปริญญา|graduat/i;
+export const NOTE_WRAP_RE = /ห่อ|ริบบิ้น|ribbon|wrap/i;
+/** งานการ์ด/ห่อที่ไม่ตรงคำสั่งที่มี (ลูกค้าขอแต่ยังไม่สร้างคำสั่ง · ชื่อคำสั่งเก่า) → นับเข้าการ์ดคำสั่งที่ใกล้ที่สุด (เจ้าของเลือก 2026-12-26 ข้อ 3)
+ *  พูดถึงห่อ = "ห่อ" · พูดถึงการ์ด หรือไม่ชัด = "การ์ดธรรมดา" · พูดถึงทั้งคู่ = ทั้งสองช่อง — งานการ์ดทุกแถวต้องอยู่อย่างน้อย 1 ช่อง ไม่ตกหล่น */
+export function rowCardKinds(r: Pick<NoteFilterRow, "instructions" | "kind" | "note" | "special_wrap" | "cards">, spec: KindSpec): Set<string> {
+  const { card } = rowKindCommands(r, spec);
+  if (card.size || !r.kind.card || !spec.card.length) return card;
+  const isWrap = (l: string) => /ห่อ/.test(l);
+  const cmds = r.instructions.flatMap((i) => i.commands ?? []);
+  const wrap = cmds.some(isWrap) || !!r.special_wrap?.length || NOTE_WRAP_RE.test(r.note ?? "");
+  const wantCard = cmds.some((c) => /การ์ด/.test(c) && !isWrap(c)) || !!r.cards?.length || NOTE_CARD_RE.test(r.note ?? "");
+  const wrapOpt = spec.card.find((o) => isWrap(o.label));
+  const plainOpt = spec.card.find((o) => /การ์ด/.test(o.label) && !/พิเศษ/.test(o.label) && !isWrap(o.label)) ?? spec.card.find((o) => !isWrap(o.label)) ?? spec.card[0];
+  if (wrap && wrapOpt) card.add(wrapOpt.label);
+  if (wantCard || !card.size) card.add(plainOpt.label);
+  return card;
+}
 const EMPTY_SPEC: KindSpec = { card: [], other: [], otherBucket: OTHER_BUCKET };
 function matchKindCommand(r: NoteFilterRow, kind: string, spec: KindSpec): boolean {
   const k = rowKindCommands(r, spec);
   if (kind === "cmd") return k.other.size > 0;
   if (kind.startsWith("cmd:")) return k.other.has(kind.slice(4));
   const label = kind.slice(2);
-  return label === CARD_OTHER ? r.kind.card && k.card.size === 0 : k.card.has(label);
+  return label === CARD_OTHER ? r.kind.card && k.card.size === 0 : rowCardKinds(r, spec).has(label);
 }
 /** ไอคอนเดาจากชื่อคำสั่ง (ไม่ได้เลือกไอคอนไว้ใน "จัดการคำสั่ง") — ชื่อไอคอนต้องมีใน lib/erp-icons (เทสต์เช็ก) */
 export function guessCommandIcon(label: string): string {
@@ -267,7 +288,7 @@ export function countNoteRowsLocal<T extends NoteFilterRow>(rows: T[], state: st
   cmdCounts[`kind_cmd:${spec.otherBucket}`] = cmdCounts[`kind_cmd:${spec.otherBucket}`] ?? 0;
   for (const r of inState) {
     const k = rowKindCommands(r, spec);
-    for (const l of k.card) cmdCounts[`kind_c:${l}`] = (cmdCounts[`kind_c:${l}`] ?? 0) + 1;
+    for (const l of rowCardKinds(r, spec)) cmdCounts[`kind_c:${l}`] = (cmdCounts[`kind_c:${l}`] ?? 0) + 1;
     if (r.kind.card && k.card.size === 0) cmdCounts["kind_c:*"] += 1;
     if (k.other.size) cmdCounts.kind_cmd += 1;
     for (const l of k.other) cmdCounts[`kind_cmd:${l}`] = (cmdCounts[`kind_cmd:${l}`] ?? 0) + 1;

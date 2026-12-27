@@ -13,6 +13,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
+import { cleanTrendRefMeta } from "@/lib/creative-trends-meta";
 import { friendlyDbError } from "../master-v2/[entity]/route";
 import { decorateTrends, TREND_COLS, cleanTrendRefs, cleanTrendColors } from "@/lib/creative-trends-server";
 
@@ -59,8 +60,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     start_date: (body.start_date as string) || null,
     end_date: (body.end_date as string) || null,
     ref_images: cleanTrendRefs(body.ref_images),
+    ref_meta: cleanTrendRefMeta(body.ref_meta),
     colors: cleanTrendColors(body.colors),
-    how_to_use: (body.how_to_use as string)?.trim()?.slice(0, 300) || null,
+    how_to_use: (body.how_to_use as string)?.trim()?.slice(0, 2000) || null,
     created_by: user?.id ?? null,
   }).select(TREND_COLS).single();
   if (error) return NextResponse.json({ error: friendlyDbError(error.message) }, { status: 400 });

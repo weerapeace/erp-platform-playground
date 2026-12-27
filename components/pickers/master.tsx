@@ -337,6 +337,7 @@ export const CustomerPicker = createMasterPicker<CustomerPickerValue>({
   apiPath:    "customers",
   listEndpoint: "/api/pickers/customers",
   storageKey: "erp-recent-customers",
+  verifyRecent: true,   // แก้ชื่อลูกค้าในทะเบียนแล้ว "เคยใช้ล่าสุด/ปักหมุด" ต้องเป็นชื่อใหม่ด้วย
   label:      "ลูกค้า",
   emptyLabel: "ไม่พบลูกค้า",
   searchPlaceholder: "ค้นหา รหัส / ชื่อ / เบอร์...",

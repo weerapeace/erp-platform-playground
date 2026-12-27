@@ -11,6 +11,7 @@
  *   - "ยอดขายรวม" ไม่นับใบยกเลิก (แต่ยังรายงานยอดยกเลิกแยกให้ดู)
  *   - "ยืนยันแล้ว" = สถานะ confirmed ขึ้นไป (ของจริง) · "ร่าง" แยกออกมาให้เห็นชัด
  */
+import { withCurrentCustomerNames } from "@/lib/so-customer-name";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
@@ -90,12 +91,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const admin = supabaseAdmin();
 
   const { data, error } = await admin.from("erp_playground_sales_orders")
-    .select("id, so_number, order_date, customer_name, customer_code, sale_person_name, status, taxable, total_vat, total_wht, grand_total")
+    .select("id, so_number, order_date, customer_id, customer_name, customer_code, sale_person_name, status, taxable, total_vat, total_wht, grand_total")
     .gte("order_date", from).lt("order_date", to)
     .order("order_date", { ascending: true }).limit(3000);
   if (error) return NextResponse.json({ data: null, error: error.message }, { status: 500 });
 
-  const soRows = (data ?? []) as Record<string, unknown>[];
+  const soRows = await withCurrentCustomerNames(admin, (data ?? []) as Record<string, unknown>[]);   // ใบร่าง = ชื่อลูกค้าล่าสุด
   const soIds = soRows.map(s => String(s.id));
   // ใบที่ยกเลิกไม่ควรถูกนับเป็น "สินค้าขายดี" — เก็บสถานะไว้กรองตอนรวมบรรทัด
   const cancelledIds = new Set(soRows.filter(s => s.status === "cancelled").map(s => String(s.id)));

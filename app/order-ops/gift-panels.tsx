@@ -33,7 +33,7 @@ import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, instructionAddress, type CommandDetail, type noteEngraveCheck, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
-import { ENGRAVE_ASK_MISSING, INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
+import { ENGRAVE_ASK_MISSING, INS_STAGE_INFO, INS_STAGES, NOTE_CARD_RE, NOTE_ROW_GROUP_LABEL, NOTE_WRAP_RE, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
 import { DateRangeInput } from "@/components/date-input/range";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
@@ -63,7 +63,7 @@ type NoteRow = {
   stage?: InsStage | null; missing?: string[];
   print: { state: "none" | "todo" | "done"; engrave_total: number; engrave_printed: number; engrave_last: string | null; card_total: number; card_printed: number; engrave_printed_ids?: string[] };
 };
-type Counts = { due_soon: number; packed_undone: number; hidden: number; no_ins: number; ins_todo: number; print_todo: number; done_today: number; chat: number; card: number; card_todo: number; engrave: number; engrave_missing: number; engrave_ask: number; engrave_todo: number; other: number; all: number; cards: number; open: number; stage_waiting: number; stage_incomplete: number; stage_print: number; stage_wait: number; stage_done: number; cut_packed: number };
+type Counts = { /** การ์ดไม่ผูกออเดอร์ที่ยังไม่พิมพ์/เขียน (ปุ่ม "ออกแบบการ์ด") */ design_open: number; due_soon: number; packed_undone: number; hidden: number; no_ins: number; ins_todo: number; print_todo: number; done_today: number; chat: number; card: number; card_todo: number; engrave: number; engrave_missing: number; engrave_ask: number; engrave_todo: number; other: number; all: number; cards: number; open: number; stage_waiting: number; stage_incomplete: number; stage_print: number; stage_wait: number; stage_done: number; cut_packed: number };
 type CardRow = { id: string; platform_order_id: string | null; order_no: string | null; platform: string | null; brand_name: string | null; customer_note: string | null; message: string | null; note: string | null; print_count: number; printed_at: string | null; printed_by_name: string | null; hand_written_at: string | null; updated_at: string; updated_by_name: string | null; deleted_at: string | null };
 
 async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
@@ -132,9 +132,7 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
     // ยังโหลดคำสั่งไม่เสร็จ / ไม่มีคำสั่งการ์ด / ลิงก์เก่า ?kind=card = การ์ดรวมแบบเดิม
     ...(spec.card.length === 0 || kind === "card" ? [umbrellaCard] : []),
     ...spec.card.map((o): StatFilterCard => ({ key: `c:${o.label}`, label: cmdName(o), value: kindNum(`c:${o.label}`), tone: "danger", icon: cmdIcon(o), keep: true })),
-    // งานการ์ดที่ไม่ตรงคำสั่งการ์ดที่มี (การ์ดจากหมายเหตุที่ยังไม่สร้างคำสั่ง · ชื่อคำสั่งเก่า) — โชว์เฉพาะตอนมีงาน (ข้อ 2)
-    ...(spec.card.length && (kind === "c:*" || (kindNum("c:*") ?? 0) > 0)
-      ? [{ key: "c:*", label: t("การ์ด / ห่ออื่น ๆ", "Other card / wrap"), value: kindNum("c:*"), tone: "danger" as const, icon: <Icon value="a:gift" intro />, keep: true }] : []),
+    // งานการ์ดที่ยังไม่มีคำสั่ง/ชื่อคำสั่งเก่า นับอยู่ใน ห่อ/การ์ดธรรมดา แล้ว (rowCardKinds) · การ์ดไม่ผูกออเดอร์ = ปุ่ม "ออกแบบการ์ด" บนหัวหน้า (เจ้าของเลือกแบบ B 2026-12-26)
     { key: "engrave", label: t("สลักชื่อ", "Engraving"), value: kindNum("engrave"), tone: "info", icon: <Icon value="a:signature" intro />, keep: true },
     { key: "chat", label: t("แจ้งทางแชท", "Via chat"), value: kindNum("chat"), tone: "warning", icon: <Icon value="a:message-circle" intro />, keep: true },
     { key: "other", label: t("หมายเหตุอื่น", "Other notes"), value: kindNum("other"), tone: "neutral", icon: <Icon value="a:notes" intro />, keep: true },
@@ -331,8 +329,6 @@ const SELLER_CHAT: Record<string, { label: string; label_en: string; href: strin
 
 /** การ์ด หรือ ห่อ — แยกป้าย (เจ้าของสั่ง 2026-12-17 "มีการ์ดก็ขึ้นการ์ดอย่างเดียว มีห่อก็ขึ้นห่ออย่างเดียว")
  *  card/wrap = มีงานนั้นแน่ · cmdCard/cmdWrap = มีป้ายคำสั่งนั้นแล้ว (ไม่ต้องซ้ำ) · ทั้งคู่ไม่ชัด (เช่นเขียนแค่ "ของขวัญ") = ป้ายรวม "การ์ด / ห่อ" */
-const NOTE_CARD_RE = /การ์ด|card|อวยพร|ข้อความ(?:แนบ|ถึง)|วันเกิด|birthday|hbd|ครบรอบ|anniversary|valentine|วาเลนไทน์|ขอบคุณ(?:แม่|พ่อ)|congrat|ยินดี(?:ด้วย|กับ)|รับปริญญา|graduat/i;
-const NOTE_WRAP_RE = /ห่อ|ริบบิ้น|ribbon|wrap/i;
 function cardWrapOf(r: NoteRow): { card: boolean; wrap: boolean; cmdCard: boolean; cmdWrap: boolean } {
   const cmds = r.instructions.flatMap((i) => i.commands);
   const cmdWrap = cmds.some((c) => /ห่อ/.test(c));
@@ -1054,7 +1050,22 @@ export function InstructionTrash({ open, onClose, onRestored }: { open: boolean;
 
 // ───────────── การ์ดทั้งหมด ─────────────
 
-export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: number) => void; /** โชว์แค่ถังขยะ (หน้าตั้งค่า) */ trashOnly?: boolean }) {
+/** ป๊อป "ออกแบบการ์ด" — การ์ดที่ทำเอง ไม่ผูกออเดอร์ (เจ้าของเลือกแบบ B + ข้อ 1-3 · 2026-12-26 แทนช่อง "การ์ด / ห่ออื่น ๆ") */
+export function CardDesignModal({ open, onClose, onOpenCount }: { open: boolean; onClose: () => void; /** จำนวนที่ยังไม่พิมพ์/เขียน */ onOpenCount: (n: number) => void }) {
+  const t = useT();
+  const canEdit = usePermission("order_ops.edit");
+  return (
+    <ERPModal open={open} onClose={onClose} title={t("ออกแบบการ์ด", "Design cards")} size="lg" storageKey="order-ops-card-design">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] text-slate-500">{t("การ์ดที่ทำเอง ไม่ผูกออเดอร์", "Cards you made without an order")}</p>
+        {canEdit && <Link href="/order-ops/gift-cards/edit?new=1" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700"><Icon value="i:plus" /> {t("การ์ดใหม่", "New card")}</Link>}
+      </div>
+      <GiftCardsList looseOnly onCount={onOpenCount} />
+    </ERPModal>
+  );
+}
+
+export function GiftCardsList({ onCount, trashOnly = false, looseOnly = false }: { onCount: (n: number) => void; /** โชว์แค่ถังขยะ (หน้าตั้งค่า) */ trashOnly?: boolean; /** เฉพาะการ์ดไม่ผูกออเดอร์ · เริ่มที่ "ยังไม่พิมพ์/เขียน" · onCount = จำนวนที่ยังไม่พิมพ์ */ looseOnly?: boolean }) {
   const toast = useToast();
   const router = useRouter();
   const canEdit = usePermission("order_ops.edit");
@@ -1062,7 +1073,7 @@ export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: num
   const t = useT();
   const isMobile = useMediaQuery("(max-width: 767px)");
   const [trash, setTrash] = useState(trashOnly);
-  const [status, setStatus] = useState<"" | "todo" | "done">("");
+  const [status, setStatus] = useState<"" | "todo" | "done">(looseOnly ? "todo" : "");
   const [rows, setRows] = useState<CardRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -1071,10 +1082,12 @@ export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: num
   const load = useCallback(async () => {
     setErr(null);
     try {
-      const j = await gcJson<{ cards: CardRow[] }>(`/api/order-gift-cards?view=cards${trash ? "&trash=1" : ""}${status ? `&status=${status}` : ""}`);
-      setRows(j.cards); if (!trash && !status) onCountRef.current(j.cards.length);
+      const j = await gcJson<{ cards: CardRow[] }>(`/api/order-gift-cards?view=cards${trash ? "&trash=1" : ""}${status ? `&status=${status}` : ""}${looseOnly ? "&loose=1" : ""}`);
+      setRows(j.cards);
+      if (looseOnly) { if (!trash && status !== "done") onCountRef.current(j.cards.filter((c) => !c.printed_at && !c.hand_written_at).length); }
+      else if (!trash && !status) onCountRef.current(j.cards.length);
     } catch (e) { setErr((e as Error).message); }
-  }, [trash, status]);
+  }, [trash, status, looseOnly]);
   useEffect(() => { setRows(null); setSel(new Set()); void load(); }, [load]);
 
   const del = async (ids: string[], restore = false) => {
@@ -1090,16 +1103,26 @@ export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: num
     catch (e) { toast.error((e as Error).message); }
   };
 
-  const cols: MiniColumn<CardRow>[] = [
+  const actCell = (r: CardRow) => trash
+    ? canDelete && <button type="button" onClick={() => void del([r.id], true)} className="text-[12px] text-sky-700 hover:underline">{t("กู้คืน", "Restore")}</button>
+    : (
+      <span className="inline-flex items-center gap-1">
+        <Link href={`/order-ops/gift-cards/edit?id=${r.id}`} className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50"><Icon value="i:pencil" /> {canEdit ? t("แก้", "Edit") : t("ดู", "View")}</Link>
+        {looseOnly && <Link href={`/print/order-gift-cards?ids=${r.id}`} className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50"><Icon value="i:printer" /> {t("พิมพ์", "Print")}</Link>}
+        {looseOnly && canDelete && <button type="button" onClick={() => void del([r.id])} title={t("ย้ายลงถังขยะ", "Move to trash")} aria-label={t("ย้ายลงถังขยะ", "Move to trash")} className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-rose-600 hover:bg-rose-50"><Icon value="i:trash" /></button>}
+      </span>
+    );
+
+  const allCols: MiniColumn<CardRow>[] = [
     { key: "order", header: t("ออเดอร์", "Order"), width: "11rem", cell: (r) => <div><div className="font-mono text-[12px] text-slate-800">{r.order_no ?? <span className="text-slate-400">{t("ไม่ผูกออเดอร์", "No order")}</span>}</div><div className="text-[11px] text-slate-400">{r.platform ?? ""}{r.brand_name ? ` · ${r.brand_name}` : ""}</div></div>, sortValue: (r) => r.order_no ?? "" },
     { key: "msg", header: t("ข้อความบนการ์ด", "Card message"), width: "minmax(12rem,2fr)", cell: (r) => <span className="line-clamp-2 whitespace-pre-line text-[13px] text-slate-800">{r.message || <span className="text-slate-400">{t("(ไม่มีข้อความ)", "(no message)")}</span>}</span> },
     { key: "note", header: t("หมายเหตุลูกค้า", "Customer note"), width: "minmax(10rem,1.4fr)", cell: (r) => <span className="line-clamp-2 text-[12px] text-amber-800">{r.customer_note ?? "—"}</span>, defaultHidden: isMobile },
     { key: "status", header: t("สถานะ", "Status"), width: "8rem", cell: (r) => <div className="flex flex-col items-start gap-0.5"><StatusPill c={r} />{r.print_count > 0 && <span className="text-[11px] text-slate-400">{t(`พิมพ์ ${r.print_count} ครั้ง`, `Printed ${r.print_count}×`)}</span>}</div>, sortValue: (r) => cardStatus(r).key },
     { key: "upd", header: t("แก้ล่าสุด", "Last edited"), width: "9rem", cell: (r) => <span className="text-[11px] text-slate-500">{fmt(r.updated_at)}{r.updated_by_name ? ` · ${r.updated_by_name}` : ""}</span>, sortValue: (r) => r.updated_at },
-    { key: "act", header: "", width: "8rem", align: "right", noExport: true, cell: (r) => trash
-      ? canDelete && <button type="button" onClick={() => void del([r.id], true)} className="text-[12px] text-sky-700 hover:underline">{t("กู้คืน", "Restore")}</button>
-      : <Link href={`/order-ops/gift-cards/edit?id=${r.id}`} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50"><Icon value="i:pencil" /> {canEdit ? t("แก้", "Edit") : t("ดู", "View")}</Link> },
+    { key: "act", header: "", width: looseOnly ? "12rem" : "8rem", align: "right", noExport: true, cell: actCell },
   ];
+  // การ์ดไม่ผูกออเดอร์ไม่มีหมายเหตุลูกค้า → ไม่ต้องโชว์ช่องว่าง (เลขออเดอร์พิมพ์เองได้ จึงยังโชว์เมื่อมี)
+  const cols = looseOnly ? allCols.filter((c) => c.key !== "note" && (c.key !== "order" || !!rows?.some((r) => r.order_no))) : allCols;
 
   if (err) return <ErrorState title={err} onRetry={load} />;
   if (!rows) return <LoadingState />;
@@ -1120,7 +1143,7 @@ export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: num
         <div className="space-y-1 p-3">
           <div className="flex items-center gap-2"><span className="font-mono text-[12px] text-slate-700">{r.order_no ?? t("ไม่ผูกออเดอร์", "No order")}</span><span className="flex-1" /><StatusPill c={r} /></div>
           <p className="line-clamp-2 whitespace-pre-line text-[13px]">{r.message || t("(ไม่มีข้อความ)", "(no message)")}</p>
-          <div className="flex justify-end">{cols[5].cell(r)}</div>
+          <div className="flex justify-end">{actCell(r)}</div>
         </div>
       )}
       actions={
@@ -1136,7 +1159,7 @@ export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: num
           {canDelete && !trashOnly && <button type="button" onClick={() => setTrash((x) => !x)} className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-[12px] ${trash ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600"}`}><Icon value="i:trash" /> {trash ? t("ออกจากถังขยะ", "Exit trash") : t("ถังขยะ", "Trash")}</button>}
         </div>
       }
-      emptyText={trash ? t("ถังขยะว่าง", "Trash is empty") : t("ยังไม่มีการ์ด — ไปที่แท็บ \"การ์ด / ห่อของขวัญ\" แล้วกดเขียนการ์ด", "No cards yet — go to the \"Card / gift wrap\" tab and click write card")}
+      emptyText={trash ? t("ถังขยะว่าง", "Trash is empty") : looseOnly ? (status === "done" ? t("ยังไม่มีการ์ดที่พิมพ์/เขียนแล้ว", "No printed or written cards yet") : t("ไม่มีการ์ดค้าง · กด “การ์ดใหม่” เพื่อเริ่มออกแบบ", "No cards waiting · press “New card” to start")) : t("ยังไม่มีการ์ด — ไปที่แท็บ \"การ์ด / ห่อของขวัญ\" แล้วกดเขียนการ์ด", "No cards yet — go to the \"Card / gift wrap\" tab and click write card")}
     />
   );
 }

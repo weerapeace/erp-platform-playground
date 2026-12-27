@@ -59,6 +59,7 @@ const split = useSplitWidth("card-designer-panel", { min: 260, max: 520, reserve
 - บล็อกพิมพ์ `components/block-print/grouper.tsx` (เลือกชิ้น) · `layout-editor.tsx` (จัดวาง) — 1:1 = มม. จริง
 - วางแบบบนผ้า `components/fabric-lay/plan-editor.tsx` (+ หน้าลูกค้า /lay) · `piece-scale-view.tsx` (ดูขนาดจริง ซม.) · `import-modal.tsx` (นำเข้าไฟล์)
 - ไฟล์ปัก `components/embroidery/select-step.tsx` (เลือกชิ้นที่จะปัก)
+- แปลงรูปเป็นเส้น `app/design/vector/trace` (เทียบต้นฉบับ/เส้น · 1:1 = พิกเซลจริง)
 - ผังองค์กร `components/payroll/org-board/board-stage.tsx` (/payroll/board) — ผังวาดขนาดจริงแล้วย่อด้วย CSS · ซูมต่ำกว่า 60% ยุบเป็นโหมดสรุปเหมือนเดิม
 
 ## ไม่ย้าย (ตั้งใจ)

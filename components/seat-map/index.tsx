@@ -34,7 +34,7 @@ export function useSeatLayout(scope: SeatScope, enabled = true) {
   const [layout, setLayout] = useState<SeatLayout>(cache[scope] ?? emptySeatLayout());
   useEffect(() => {
     if (!enabled) return;
-    apiFetch(`/api/seat-layout?scope=${scope}`).then((r) => r.json()).then((j) => { if (j?.data) { cache[scope] = j.data; setLayout(j.data); } }).catch(() => {});
+    apiFetch(`/api/seat-layout?scope=${scope}`).then((r) => r.json()).then((j) => { /* ไม่มีสิทธิ์/หลุดล็อกอิน = API ส่ง data: [] → ใช้ผังว่าง ไม่ให้หน้าพัง */ if (j?.data?.rooms) { cache[scope] = j.data; setLayout(j.data); } }).catch(() => {});
   }, [scope, enabled]);
   const save = useCallback(async (next: SeatLayout) => {
     const prev = cache[scope] ?? emptySeatLayout();

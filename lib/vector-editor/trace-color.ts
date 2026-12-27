@@ -9,6 +9,7 @@
  *   TRACE_PRESETS                                       โลโก้ขาวดำ · โลโก้สี · ลายเส้น · ตัวอักษร · ภาพหลายสี
  * ใช้ที่: app/design/vector/trace/*
  */
+import { tr } from "@/lib/lang";
 import { contoursToPathD, traceImage, type Contour, type RawImage } from "@/lib/vector-editor/trace";
 
 export type TraceMode = "mono" | "color";
@@ -36,6 +37,8 @@ export type TraceSettings = {
   detail?: number;
   /** หลายสี: รวมสีที่ใกล้กันมาก (เช่น สีขอบที่เบลอ) เป็นสีเดียว */
   mergeNear?: boolean;
+  /** รูปที่ส่งมาถูกขยายมาก่อนแล้วกี่เท่า (AI เพิ่มความคม) — ผลลัพธ์ยังอยู่ในหน่วยพิกเซลของรูปเดิม ขนาดจริงไม่เปลี่ยน */
+  srcScale?: number;
 };
 
 export type TracePreset = { key: string; th: string; hint: string; s: TraceSettings };
@@ -53,25 +56,26 @@ export const DEFAULT_PRESET = TRACE_PRESETS[0];
  * แบบงาน 6 แบบ (หน้า /design/vector/trace · รอบออกแบบใหม่ 2026-12-10) — ค่าจริงของตัวแปลง
  *   TRACE_PRESETS เดิมยังอยู่ (เครื่องมือแปลงรูปบนผ้าใบใช้)
  */
-export type TraceJob = TracePreset & { sub: string; icon: string };
+export type TraceJob = TracePreset & { sub: string; icon: string; en: string; subEn: string; hintEn: string };
 export const TRACE_JOBS: TraceJob[] = [
-  { key: "logo", th: "โลโก้ สีน้อย", sub: "ขอบคม สีเรียบ", hint: "โลโก้ 2–4 สี พื้นเรียบ", icon: "M4 22L14 6l6 10 6-6 10 12z",
+  { key: "logo", th: "โลโก้ สีน้อย", en: "Logo, few colours", subEn: "Crisp edges, flat colour", hintEn: "2–4 colour logo on a plain background", sub: "ขอบคม สีเรียบ", hint: "โลโก้ 2–4 สี พื้นเรียบ", icon: "M4 22L14 6l6 10 6-6 10 12z",
     s: { ...base, mode: "color", colors: 3, detail: 3, smooth: 40, speckle: 4, mergeNear: true } },
-  { key: "line", th: "ลายเส้น 1 สี", sub: "สลัก/ปั๊มนูน", hint: "ลายเส้นสีเดียว สำหรับสลัก ปั๊ม เลเซอร์", icon: "M4 20c6-14 10-14 16 0s10 14 16 0",
+  { key: "line", th: "ลายเส้น 1 สี", en: "1-colour line art", subEn: "Engrave / emboss", hintEn: "Single-colour lines for engraving, embossing or laser", sub: "สลัก/ปั๊มนูน", hint: "ลายเส้นสีเดียว สำหรับสลัก ปั๊ม เลเซอร์", icon: "M4 20c6-14 10-14 16 0s10 14 16 0",
     s: { ...base, mode: "mono", colors: 1, threshold: 160, detail: 4, smooth: 35, speckle: 2 } },
-  { key: "multi", th: "ภาพหลายสี", sub: "การ์ตูน/สติกเกอร์", hint: "ภาพวาดสีเรียบหลายสี", icon: "M6 6h10v10H6zM20 12h12v12H20z",
+  { key: "multi", th: "ภาพหลายสี", en: "Multi-colour art", subEn: "Cartoon / sticker", hintEn: "Flat artwork with many colours", sub: "การ์ตูน/สติกเกอร์", hint: "ภาพวาดสีเรียบหลายสี", icon: "M6 6h10v10H6zM20 12h12v12H20z",
     s: { ...base, mode: "color", colors: 8, detail: 3, smooth: 50, speckle: 6, mergeNear: true } },
-  { key: "photo", th: "ภาพถ่าย → โปสเตอร์", sub: "ลดสีเป็นชั้น", hint: "ภาพถ่ายลดสีเป็นชั้นแบบโปสเตอร์ (ไม่เหมือนภาพจริง)", icon: "M4 22l9-9 6 6 5-5 12 8M4 6h32v18H4z",
+  { key: "photo", th: "ภาพถ่าย → โปสเตอร์", en: "Photo → poster", subEn: "Layered colours", hintEn: "Photo reduced to poster-like colour layers (not photo-real)", sub: "ลดสีเป็นชั้น", hint: "ภาพถ่ายลดสีเป็นชั้นแบบโปสเตอร์ (ไม่เหมือนภาพจริง)", icon: "M4 22l9-9 6 6 5-5 12 8M4 6h32v18H4z",
     s: { ...base, mode: "color", colors: 6, detail: 2, smooth: 60, speckle: 10, denoise: true, dropBg: false, mergeNear: true } },
-  { key: "stitch", th: "ลายปัก", sub: "เส้นหนา ปิดช่อง", hint: "ลายสำหรับงานปัก — ชิ้นใหญ่ ไม่มีจุดเล็ก", icon: "M4 14h32M8 8l4 12M16 8l4 12M24 8l4 12",
+  { key: "stitch", th: "ลายปัก", en: "Embroidery", subEn: "Bold, no gaps", hintEn: "For embroidery: large shapes, no tiny dots", sub: "เส้นหนา ปิดช่อง", hint: "ลายสำหรับงานปัก — ชิ้นใหญ่ ไม่มีจุดเล็ก", icon: "M4 14h32M8 8l4 12M16 8l4 12M24 8l4 12",
     s: { ...base, mode: "color", colors: 4, detail: 2, smooth: 55, speckle: 12, denoise: true, mergeNear: true } },
-  { key: "sign", th: "ลายเซ็น/ลายมือ", sub: "เส้นลื่น ไม่มีพื้น", hint: "ลายเซ็น/ลายมือสีเดียว พื้นโปร่ง", icon: "M4 18c4-10 8 4 12-4s6 10 10 0 6-6 10 2",
+  { key: "sign", th: "ลายเซ็น/ลายมือ", en: "Signature / handwriting", subEn: "Smooth, no background", hintEn: "One-colour signature or handwriting, transparent background", sub: "เส้นลื่น ไม่มีพื้น", hint: "ลายเซ็น/ลายมือสีเดียว พื้นโปร่ง", icon: "M4 18c4-10 8 4 12-4s6 10 10 0 6-6 10 2",
     s: { ...base, mode: "mono", colors: 1, threshold: 150, detail: 5, smooth: 70, speckle: 3 } },
 ];
 /** จำนวนสีในหน้า (1 = สีเดียว) ↔ ตั้งค่า */
 export const uiColors = (s: TraceSettings) => (s.mode === "mono" ? 1 : s.colors);
 export const withUiColors = (s: TraceSettings, n: number): TraceSettings => (n <= 1 ? { ...s, mode: "mono" } : { ...s, mode: "color", colors: Math.min(12, n) });
 export const DETAIL_LABELS = ["หยาบ", "น้อย", "กลาง", "ละเอียด", "ละเอียดมาก"];
+export const DETAIL_LABELS_EN = ["Rough", "Low", "Medium", "Fine", "Very fine"];
 
 /** รวมสีในจานสีที่ใกล้กันกว่า tol (ระยะ RGB) — สีที่ใช้มากกว่าเป็นตัวหลัก (pure) */
 export function mergeNearColors(pal: Palette, tol = 30): Palette {
@@ -263,17 +267,22 @@ export function prepareRaster(img: RawImage, s: TraceSettings): { img: RawImage;
  * รูป → เส้นทั้งชุด (หน่วยในผลลัพธ์ = พิกเซลของรูปต้นฉบับ)
  *   สีเดียว: 1 ชั้นสีดำ (หรือขาวถ้า invert) · หลายสี: ชั้นละสี เรียงจากพื้นที่มาก→น้อย ซ้อนแบบไม่มีรอยแตก
  */
-export async function traceRaster(src: RawImage, s: TraceSettings, onStep?: (msg: string, pct: number) => void): Promise<TraceResult> {
+export async function traceRaster(src: RawImage, conf: TraceSettings, onStep?: (msg: string, pct: number) => void): Promise<TraceResult> {
   const t0 = Date.now();
   onStep?.("เตรียมภาพ", 5);
-  const { img, scale } = prepareRaster(src, s);
+  let s = conf;
+  const pre = s.srcScale && s.srcScale > 1 ? s.srcScale : 1;   // รูปผ่าน AI ขยายมาแล้ว → คืนผลเป็นหน่วยรูปเดิม
+  const { img, scale: prep } = prepareRaster(src, s);
+  const scale = prep * pre, outW = Math.round(src.width / pre), outH = Math.round(src.height / pre);
+  // รูปที่ AI ขยายมา จุดรบกวนก็ใหญ่ตาม → ขยายเกณฑ์ตัดจุดเล็กให้เท่ากัน (เทียบกับรูปเล็กปกติที่แปลงที่ ×2)
+  if (pre > 1 && scale > 2) s = { ...s, speckle: Math.round((s.speckle * scale) / 2) };
   const { width: w, height: h } = img;
   const inv = 1 / scale;
   const layers: TraceLayer[] = [];
   const opts = traceOpts(s);
   const toLayer = (color: string, cs: Contour[], area: number): TraceLayer => {
     const scaled = cs.map((c) => ({ start: { x: c.start.x * inv, y: c.start.y * inv }, segs: c.segs.map((g) => scaleSeg(g, inv)) }));
-    return { color, d: contoursToPathD(scaled), paths: cs.length, nodes: countNodes(cs), area };
+    return { color, d: contoursToPathD(scaled, pre > 1 ? 2 : 1), paths: cs.length, nodes: countNodes(cs), area };
   };
 
   if (s.mode === "mono") {
@@ -283,7 +292,7 @@ export async function traceRaster(src: RawImage, s: TraceSettings, onStep?: (msg
     const r = await traceImage(mask, opts);
     let area = 0; for (let p = 0; p < w * h; p++) if (mask.data[p * 4] === 0) area++;
     if (r.contours.length) layers.push(toLayer(s.invert ? "#ffffff" : "#000000", r.contours, area));
-    if (!s.dropBg && s.invert) layers.unshift({ color: "#000000", d: `M0 0H${src.width}V${src.height}H0Z`, paths: 1, nodes: 4, area: w * h });
+    if (!s.dropBg && s.invert) layers.unshift({ color: "#000000", d: `M0 0H${outW}V${outH}H0Z`, paths: 1, nodes: 4, area: w * h });
   } else {
     onStep?.("ลดสี", 15);
     const make = (k: number) => {
@@ -322,7 +331,7 @@ export async function traceRaster(src: RawImage, s: TraceSettings, onStep?: (msg
   }
   onStep?.("เสร็จ", 100);
   const result: TraceResult = {
-    layers, width: src.width, height: src.height, svg: "",
+    layers, width: outW, height: outH, svg: "",
     stats: { paths: layers.reduce((n, l) => n + l.paths, 0), nodes: layers.reduce((n, l) => n + l.nodes, 0), colors: layers.length, ms: Date.now() - t0, scale },
   };
   result.svg = buildTraceSvg(result);
@@ -359,16 +368,18 @@ export function buildTraceSvg(r: Pick<TraceResult, "layers" | "width" | "height"
 /* ───────── เตือนคุณภาพ ───────── */
 
 export type TraceWarning = { level: "info" | "warn"; text: string };
-export function qualityWarnings(src: RawImage, r: TraceResult | null, s: TraceSettings): TraceWarning[] {
+export function qualityWarnings(src: RawImage, r: TraceResult | null, s: TraceSettings, opts: { ai?: boolean } = {}): TraceWarning[] {
   const out: TraceWarning[] = [];
   const long = Math.max(src.width, src.height);
-  if (long < 300) out.push({ level: "warn", text: `รูปเล็กมาก (${src.width}×${src.height} px) — เส้นจะหยาบ ถ้ามีรูปใหญ่กว่านี้ให้ใช้รูปนั้น` });
-  else if (long < TRACE_SMALL_SIDE) out.push({ level: "info", text: `รูปค่อนข้างเล็ก (${src.width}×${src.height} px)${s.upscale ? " — ระบบขยาย ×2 ให้ก่อนแปลงแล้ว" : " — ลองเปิด \"ขยายรูปเล็ก\""}` });
-  if (long > TRACE_MAX_SIDE) out.push({ level: "info", text: `รูปใหญ่ — ย่อเหลือด้านยาว ${TRACE_MAX_SIDE} px ก่อนแปลง (เร็วขึ้น เส้นยังคม)` });
+  // เปิด AI เพิ่มความคมแล้ว = ไม่ต้องเตือนเรื่องรูปเล็กซ้ำ
+  if (opts.ai) { /* ข้าม */ }
+  else if (long < 300) out.push({ level: "warn", text: tr(`รูปเล็กมาก (${src.width}×${src.height} px) — เส้นจะหยาบ ถ้ามีรูปใหญ่กว่านี้ให้ใช้รูปนั้น`, `Very small image (${src.width}×${src.height} px) — lines will be rough. Use a larger image if you have one`) });
+  else if (long < TRACE_SMALL_SIDE) out.push({ level: "info", text: tr(`รูปค่อนข้างเล็ก (${src.width}×${src.height} px)${s.upscale ? " — ระบบขยาย ×2 ให้ก่อนแปลงแล้ว" : " — ลองเปิด \"ขยายรูปเล็ก\""}`, `Fairly small image (${src.width}×${src.height} px)${s.upscale ? " — enlarged ×2 before tracing" : " — try \"Enlarge small images\""}`) });
+  if (long > TRACE_MAX_SIDE) out.push({ level: "info", text: tr(`รูปใหญ่ — ย่อเหลือด้านยาว ${TRACE_MAX_SIDE} px ก่อนแปลง (เร็วขึ้น เส้นยังคม)`, `Large image — reduced to ${TRACE_MAX_SIDE} px on the long side before tracing (faster, still sharp)`) });
   if (!r) return out;
-  if (r.stats.paths === 0) out.push({ level: "warn", text: "ไม่ได้เส้นเลย — ลองเลื่อนค่า \"ความเข้มของหมึก\" หรือสลับ \"หมึกสว่างบนพื้นเข้ม\"" });
-  if (r.stats.nodes > 20000) out.push({ level: "warn", text: `จุดเยอะมาก (${r.stats.nodes.toLocaleString()} จุด) — ไฟล์หนัก แก้ยาก · ลองเพิ่ม "ทิ้งจุดเล็ก" หรือ "ความเรียบ"${s.mode === "color" ? " หรือลดจำนวนสี" : ""}` });
-  else if (r.stats.paths > 1500) out.push({ level: "warn", text: `ชิ้นเล็ก ๆ เยอะ (${r.stats.paths.toLocaleString()} ชิ้น) — อาจเป็นจุดรบกวนจากรูป JPG · ลองเปิด "ลดจุดรบกวน"` });
-  if (s.mode === "color" && r.layers.some((l) => l.area < src.width * src.height * 0.002 * r.stats.scale ** 2)) out.push({ level: "info", text: "มีสีที่ใช้น้อยมาก — อาจเป็นสีขอบที่เกิดจากการเบลอ ลองลดจำนวนสีลง 1-2 สี" });
+  if (r.stats.paths === 0) out.push({ level: "warn", text: tr("ไม่ได้เส้นเลย — ลองเลื่อนค่า \"ความเข้มของหมึก\" หรือสลับ \"หมึกสว่างบนพื้นเข้ม\"", "No lines found — adjust \"Ink darkness\" or switch \"Light ink on dark\"") });
+  if (r.stats.nodes > 20000) out.push({ level: "warn", text: tr(`จุดเยอะมาก (${r.stats.nodes.toLocaleString()} จุด) — ไฟล์หนัก แก้ยาก · ลองเพิ่ม "ทิ้งจุดเล็ก" หรือ "ความเรียบ"${s.mode === "color" ? " หรือลดจำนวนสี" : ""}`, `Too many points (${r.stats.nodes.toLocaleString()}) — heavy file, hard to edit. Raise "Remove dots" or "Smoothness"${s.mode === "color" ? ", or use fewer colours" : ""}`) });
+  else if (r.stats.paths > 1500) out.push({ level: "warn", text: tr(`ชิ้นเล็ก ๆ เยอะ (${r.stats.paths.toLocaleString()} ชิ้น) — อาจเป็นจุดรบกวนจากรูป JPG · ลองเปิด "ลดจุดรบกวน"`, `Many tiny pieces (${r.stats.paths.toLocaleString()}) — may be JPG noise. Try "Reduce noise"`) });
+  if (s.mode === "color" && r.layers.some((l) => l.area < src.width * src.height * 0.002 * r.stats.scale ** 2)) out.push({ level: "info", text: tr("มีสีที่ใช้น้อยมาก — อาจเป็นสีขอบที่เกิดจากการเบลอ ลองลดจำนวนสีลง 1-2 สี", "Some colours are barely used — probably blurred edges. Try 1–2 fewer colours") });
   return out;
 }

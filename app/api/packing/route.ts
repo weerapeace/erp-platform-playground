@@ -41,6 +41,7 @@ import type { Lang } from "@/lib/lang";
 import { insMarkKey, instructionMoves, markKeys, mergeSpecialStates, cleanSpecialState, specialBlockText, specialLeft, specialTodo, type SpecialState } from "@/lib/packing-special";
 import { loadOrderSpecial, loadOrderSpecialById, loadOrdersSpecial, loadSpecialLock, orderBuyerNote, orderSpecialItems, type OrderSpecial } from "@/lib/packing-special-server";
 import { platformWhShipLabel, shipsFromPlatformWh } from "@/lib/platform-warehouse";
+import { loadOrderSwaps, swapItemRows, type OrderSwaps } from "@/lib/order-swap-server";
 import { followupGiftRows, followupIdFromQueue, isFollowupNo, shouldAutoFollowup } from "@/lib/order-followup";
 import { autoFollowupFromSession, followupById, followupPackLookup, followupQueueRows, syncFollowupFromPack } from "@/lib/order-followup-server";
 
@@ -97,7 +98,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
   // 🎁 ของแถมตามยอด (lib/gift-rules) — เริ่มคิดพร้อมกับโหลดอย่างอื่น · ไม่มีกติกาเปิด = เร็ว (ถาม 2 ครั้ง) · พัง = ไม่โชว์ ไม่ขวางการแพ็ค
   const giftsP = evaluateOrdersGifts(admin, [orderId]).then((g) => packGifts(admin, g.byOrder.get(orderId))).catch((e) => { console.error("[packing] gifts", e); return []; });
 
-  const [{ data: itemRows }, { data: platform }, { data: sessRows }, { data: packer }, special, specialLock] = await Promise.all([
+  const [{ data: itemRows }, { data: platform }, { data: sessRows }, { data: packer }, special, specialLock, swapMap] = await Promise.all([
     admin.from("platform_order_items").select("id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id, raw").eq("order_id", orderId),
     order.platform_id ? admin.from("erp_platforms").select("code, name_th").eq("id", String(order.platform_id)).maybeSingle() : Promise.resolve({ data: null }),
     admin.from("packing_sessions").select("id, status, packer_id, packer_name, started_at, finished_at, duration_sec, box_used, problem").eq("order_id", orderId).order("started_at", { ascending: false }).limit(5),
@@ -105,7 +106,9 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
     // 🎁 คำสั่งพิเศษ (ห่อ/การ์ด/สลักชื่อ) + 💌 การ์ดของขวัญ + ติ๊กงานพิเศษของออเดอร์ (lib/packing-special-server)
     loadOrderSpecial(admin, order).catch((e) => { console.error("[packing] special", e); return null; }),
     loadSpecialLock(admin),
+    loadOrderSwaps(admin, [orderId]).catch((e) => { console.error("[packing] swaps", e); return null; }),
   ]);
+  if (!swapMap) return NextResponse.json({ error: t("โหลดข้อมูลเปลี่ยนสินค้าของออเดอร์ไม่สำเร็จ ลองยิงใหม่", "Couldn't load this order's item changes — scan again") }, { status: 503 });
   if (!special) return NextResponse.json({ error: t("โหลดงานพิเศษของออเดอร์ไม่สำเร็จ ลองยิงใหม่", "Couldn't load this order's special work — scan again") }, { status: 503 });
   const rawItems = (itemRows ?? []) as Row[];
 
@@ -113,10 +116,16 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
   //    1) รหัสร้านที่มีของต่อท้าย เช่น ไซซ์ "MGN369-01XXL" → รหัสลูก/รหัสรุ่นที่ยาวที่สุดที่มีจริง (lib/packing shopCodeGuesses)
   //    2) listing ในร้านที่เคยจับคู่รุ่นไว้แล้ว (platform_catalog_listings) — ถ้ารหัสลูกที่เดาได้อยู่คนละรุ่นกับ listing เชื่อ listing
   const guess = await guessLooseItems(admin, rawItems.map((i) => ({ id: String(i.id), sku_code: str(i.sku_code), matched_sku_id: str(i.matched_sku_id), matched_parent_sku_id: str(i.matched_parent_sku_id), raw: i.raw, platform_id: str(order.platform_id) })));
-  const guessed: Row[] = rawItems.map((i) => {
+  const shopRows: Row[] = rawItems.map((i) => {
     const g = guess.get(String(i.id));
     return g ? { ...i, matched_sku_id: g.skuId, matched_parent_sku_id: g.skuId ? null : g.parentId } : i;
   });
+  // 🔁 เปลี่ยนสินค้าก่อนส่ง (lib/order-swap) → ให้หยิบ/ยิงตัวใหม่ · ยิงตัวเดิม = ผิดชิ้น + เตือนว่าเปลี่ยนแล้ว
+  const guessed: Row[] = swapPackRows(shopRows.map((i) => ({ ...i, order_id: orderId })), swapMap);
+  const swapProblems = (swapMap.get(orderId)?.swaps ?? []).filter((s) => s.phase === "before" && s.problem).map((s) => `${s.from_code ?? "?"} → ${[...new Set(s.records.map((r) => r.to_code))].join(" / ")}`);
+  const oldSkuIds = [...new Set(guessed.filter((i) => i.swap_from).map((i) => str(i.swap_from_id)).filter((x): x is string => !!x))];
+  const { data: oldSkus } = oldSkuIds.length ? await admin.from("skus_v2").select("id, code, barcode").in("id", oldSkuIds) : { data: [] };
+  const oldCodes = new Map(((oldSkus ?? []) as Row[]).map((s) => [String(s.id), [str(s.barcode), str(s.code)]]));
   // 🎁 ชุดสินค้า (ชุดเสมือน · lib/sku-set) → แตกเป็นชิ้นให้ยิงทีละชิ้น + ป้าย "จากชุด" (เจ้าของเลือกข้อ 3 · 2026-12-03)
   const setRecipes = await loadSetRecipes(admin, guessed.map((i) => str(i.matched_sku_id))).catch(() => new Map<string, SetRecipe>());
   const items: Row[] = setRecipes.size ? guessed.flatMap((i) => {
@@ -182,6 +191,8 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
       level: sku ? "sku" : parentId ? "parent" : "none",
       guessed: guess.get(String(i.id))?.by ?? null,
       from_set: str(i.from_set), from_set_name: str(i.from_set_name),
+      swap_from: str(i.swap_from), swap_shop_code: str(i.swap_shop_code),
+      swap_from_codes: i.swap_from ? [...new Set([str(i.swap_from), str(i.swap_shop_code), ...(oldCodes.get(String(i.swap_from_id)) ?? [])].filter((x): x is string => !!x))] : undefined,
       guess_code: guess.has(String(i.id)) ? (str(sku?.code) ?? str(parent?.code)) : null,
       box: box ? box.name : null,
       codes: [...codes],
@@ -222,6 +233,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
       buyer_note: buyerNote,
     },
     items: outItems,
+    swap_problems: swapProblems,
     box: box ? { name: box.name, width_cm: box.width_cm, length_cm: box.length_cm, height_cm: box.height_cm } : null,
     missing_box: missingBox,
     notes,
@@ -269,6 +281,12 @@ async function packGifts(admin: Admin, ev: GiftEval | undefined) {
   })));
 }
 
+/** 🔁 แถวรายการ → ของที่ส่งจริง (บรรทัดใหม่ไม่มีรหัสร้าน/ชื่อเดิม กันยิงตัวเดิมแล้วผ่าน) */
+const swapPackRows = (rows: Row[], swaps: Map<string, OrderSwaps>): Row[] =>
+  swapItemRows(rows as (Row & { order_id: string; matched_sku_id: string | null; qty: number | string | null })[], swaps, (r, s) => ({
+    id: `${r.id}:swap:${s.to_code}`, matched_parent_sku_id: null, sku_code: null, name: null, swap_from: s.from_code ?? r.sku_code ?? "?", swap_from_id: r.matched_sku_id, swap_shop_code: r.sku_code ?? null,
+  }));
+
 /** รูปต่อชิ้นของออเดอร์ในคิว (SKU → รูปรุ่น) · ชุดสินค้าแตกเป็นชิ้น · สูงสุด 8 รูป — ใช้ร่วม คิวรอแพ็ค + แพ็คแล้ววันนี้ */
 function queuePics(its: Row[], setRecipes: Map<string, SetRecipe>, skuInfo: Map<string, Row>, skuParent: Map<string, string>, parentInfo: Map<string, Row>) {
   return its.flatMap((i) => {
@@ -296,11 +314,13 @@ function queuePics(its: Row[], setRecipes: Map<string, SetRecipe>, skuInfo: Map<
 async function loadOrderPics(admin: Admin, orderIds: string[]): Promise<Map<string, ReturnType<typeof queuePics>>> {
   const out = new Map<string, ReturnType<typeof queuePics>>();
   if (!orderIds.length) return out;
-  const items: Row[] = [];
+  const shopRows: Row[] = [];
+  const swapsP = loadOrderSwaps(admin, orderIds).catch((e) => { console.error("[packing] today swaps", e); return new Map<string, OrderSwaps>(); });
   for (let i = 0; i < orderIds.length; i += 200) {
-    const { data } = await admin.from("platform_order_items").select("order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", orderIds.slice(i, i + 200));
-    items.push(...((data ?? []) as Row[]));
+    const { data } = await admin.from("platform_order_items").select("id, order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", orderIds.slice(i, i + 200));
+    shopRows.push(...((data ?? []) as Row[]));
   }
+  const items = swapPackRows(shopRows, await swapsP);
   const skuIds0 = [...new Set(items.map((i) => str(i.matched_sku_id)).filter((x): x is string => !!x))];
   const setRecipes = await loadSetRecipes(admin, skuIds0).catch(() => new Map<string, SetRecipe>());
   const skuIds = [...new Set([...skuIds0, ...[...setRecipes.values()].flatMap((r) => r.items.map((p) => p.sku_id))])];
@@ -335,20 +355,22 @@ async function queue(admin: Admin, lang: Lang = "th") {
   const ids = orders.map((o) => String(o.id));
   // 🎁 ป้าย "มีของแถม" + ของแถมที่ต้องเตรียม (ข้อเสนอ 3) — คิดพร้อมกับโหลดอย่างอื่น · พัง = ไม่มีป้าย
   const giftP = evaluateOrdersGifts(admin, ids).catch((e) => { console.error("[packing] queue gifts", e); return null; });
-  const items: Row[] = [];
+  const shopRows: Row[] = [];
   const locks: Row[] = [];
+  const swapsP = loadOrderSwaps(admin, ids).catch((e) => { console.error("[packing] queue swaps", e); return new Map<string, OrderSwaps>(); });   // พัง = รูปตัวเดิมในคิว (ตอนเปิดออเดอร์ตรวจซ้ำ)
   // 🎁 ป้าย "งานพิเศษ" ในคิว — ชุดเดียวกับตอนเปิดออเดอร์ (lib/packing-special-server) · พัง = ไม่มีป้าย (ตอนเปิดออเดอร์ตรวจซ้ำ)
   const specialP = loadOrdersSpecial(admin, orders).catch((e) => { console.error("[packing] queue special", e); return new Map<string, OrderSpecial>(); });
   for (let i = 0; i < ids.length; i += 200) {
     const part = ids.slice(i, i + 200);
     const [{ data: it }, { data: lk }] = await Promise.all([
-      admin.from("platform_order_items").select("order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", part),
+      admin.from("platform_order_items").select("id, order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", part),
       admin.from("packing_sessions").select("order_id, packer_id, packer_name, station, started_at").eq("status", "packing").in("order_id", part)
         .gte("started_at", new Date(Date.now() - PACK_LOCK_MINUTES * 60_000).toISOString()),
     ]);
-    items.push(...((it ?? []) as Row[]));
+    shopRows.push(...((it ?? []) as Row[]));
     locks.push(...((lk ?? []) as Row[]));
   }
+  const items = swapPackRows(shopRows, await swapsP);
   const special = new Map<string, { engrave: boolean; todo: boolean; left: number }>();
   for (const [oid, sp] of await specialP) {
     const its = orderSpecialItems(sp);

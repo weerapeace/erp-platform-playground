@@ -126,6 +126,8 @@ function Editor() {
 
   const card = data?.card ?? null;
   const order = data?.order ?? null;
+  // การ์ดไม่ผูกออเดอร์ → กลับไปป๊อป "ออกแบบการ์ด" · การ์ดของออเดอร์ → หน้างานพิเศษ
+  const backHref = (card ? !card.platform_order_id : isNew) ? "/order-ops/instructions?design=1" : "/order-ops/instructions";
   // ข้อความสำเร็จรูป (สเปก 1.7) — ใช้ชุดเดียวกับกล่องการ์ดในคำสั่งพิเศษ
   const [phraseOpts, setPhraseOpts] = useState<OptionRow[]>([]);
   useEffect(() => { gcJson<{ options: OptionRow[] }>("/api/order-ops?t=options").then((r) => setPhraseOpts(r.options)).catch(() => {}); }, []);
@@ -217,7 +219,7 @@ function Editor() {
       await gcJson("/api/order-gift-cards", { method: "DELETE", body: JSON.stringify({ kind: "card", ids: [card.id] }) });
       const cid = card.id;
       toast.undo(t("ย้ายการ์ดลงถังขยะแล้ว", "Card moved to trash"), async () => { await gcJson("/api/order-gift-cards", { method: "DELETE", body: JSON.stringify({ kind: "card", ids: [cid], restore: true }) }); router.push(`/order-ops/gift-cards/edit?id=${cid}`); });
-      router.push("/order-ops/instructions");
+      router.push(backHref);
     } catch (e) { toast.error((e as Error).message); }
   };
   const askAi = async () => {
@@ -238,7 +240,7 @@ function Editor() {
     <>
       {/* หัว: ออเดอร์ + หมายเหตุลูกค้า */}
       <div className="mb-3 flex flex-wrap items-start gap-3">
-        <Link href="/order-ops/instructions" className="mt-1 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" aria-label={t("กลับ", "Back")}><Icon value="i:arrow-left" /></Link>
+        <Link href={backHref} className="mt-1 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" aria-label={t("กลับ", "Back")}><Icon value="i:arrow-left" /></Link>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-lg font-bold text-slate-900">{card ? t("การ์ด", "Card") : t("เขียนการ์ด", "Write card")} {card?.order_no ?? order?.order_no ?? (isNew ? t("(ไม่ผูกออเดอร์)", "(no order)") : "")}</h1>

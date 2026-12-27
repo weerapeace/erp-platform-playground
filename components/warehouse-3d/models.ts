@@ -8,14 +8,16 @@
  * ชั้นวาง = ชั้นเหล็กเปิดโล่ง (เสา 4 มุม + แผ่นชั้นแต่ละระดับ + ฉากแบ่งช่องบาง ๆ) · สี = สีเฉพาะตัว → สีโซนสต็อก (ค่าตั้ง)
  */
 import type { WhBoxType } from "@/lib/warehouse-box-types";
-import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh, StageRoll } from "./engine";
+import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh, StageRoll, StageActor } from "./engine";
+import { rigArt } from "./people";
+import { stationDir } from "@/lib/warehouse-flow-station";
 import { drawFillSlot } from "./models-fill";
 import { fillAt } from "@/lib/warehouse-fill";
 import { drawShopShape, shopShape } from "./models-extra";
-import { drawCatShape, roundOf, type Round } from "./models-catalog";
+import { drawCatShape, drawSeat, roundOf, seatSpots, type Round } from "./models-catalog";
 import { drawBinItem } from "./models-bins";
 import { drawHookRack } from "./models-hooks";
-import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
+import { seatColor, WH_CAT_BY_KEY, catSeatable, personLook } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
@@ -649,7 +651,7 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
       const topZ = ctx.stairH ?? COL_H * 0.9;
       if (partStyle(p) === "lift") {
         const vertical = stairVertical(p), len = vertical ? p.depth : p.width, wid = vertical ? p.width : p.depth;
-        const sb = (al: number, ac: number, alLen: number, acLen: number, z: number, h: number, color: string, x: Partial<StageBox> = {}) => out.push(vertical
+        const sb = (al0: number, ac: number, alLen: number, acLen: number, z: number, h: number, color: string, x: Partial<StageBox> = {}, al = p.stair?.rev ? len - al0 - alLen : al0) => out.push(vertical
           ? { x: p.pos_x + ac, y: p.pos_y + al, z, w: acLen, d: alLen, h, color, edges: false, pick, dragId, ...x }
           : { x: p.pos_x + al, y: p.pos_y + ac, z, w: alLen, d: acLen, h, color, edges: false, pick, dragId, ...x });
         const H2 = Math.max(COL_H, topZ) + 0.2;
@@ -668,16 +670,16 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
       const n = ramp ? Math.max(8, Math.min(40, Math.round(len / 0.15))) : Math.max(3, Math.min(16, Math.round(len / 0.28)));
       const step = len / n, topZ = ctx.stairH ?? COL_H * 0.9;
       for (let i = 0; i < n; i++) {
-        const h = ((i + 1) / n) * topZ;
+        const h = ((i + 1) / n) * topZ, at = (p.stair?.rev ? n - 1 - i : i) * step;
         // ราวกันตก 2 ข้าง (ข้อเสนอ 3): เสาทุก 2 ขั้น + ราวจับไล่ตามขั้น
         const t = 0.04;
         for (const side of [0, 1]) {
-          const sx = vertical ? p.pos_x + (side ? p.width - t : 0) : p.pos_x + i * step, sy = vertical ? p.pos_y + i * step : p.pos_y + (side ? p.depth - t : 0);
+          const sx = vertical ? p.pos_x + (side ? p.width - t : 0) : p.pos_x + at, sy = vertical ? p.pos_y + at : p.pos_y + (side ? p.depth - t : 0);
           if (i % (ramp ? 6 : 2) === 0) out.push(vertical ? { x: sx, y: sy + step / 2 - t / 2, z: h, w: t, d: t, h: 0.9, color: RAIL_C, edges: false, pick, dragId } : { x: sx + step / 2 - t / 2, y: sy, z: h, w: t, d: t, h: 0.9, color: RAIL_C, edges: false, pick, dragId });
           out.push(vertical ? { x: sx, y: sy, z: h + 0.86, w: t, d: step, h: t, color: RAIL_C, edges: false, pick, dragId } : { x: sx, y: sy, z: h + 0.86, w: step, d: t, h: t, color: RAIL_C, edges: false, pick, dragId });
         }
-        out.push(vertical ? { x: p.pos_x, y: p.pos_y + i * step, z: 0, w: p.width, d: step, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId }
-          : { x: p.pos_x + i * step, y: p.pos_y, z: 0, w: step, d: p.depth, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId });
+        out.push(vertical ? { x: p.pos_x, y: p.pos_y + at, z: 0, w: p.width, d: step, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId }
+          : { x: p.pos_x + at, y: p.pos_y, z: 0, w: step, d: p.depth, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId });
       }
       if (outline) out.push({ x: p.pos_x - 0.04, y: p.pos_y - 0.04, z: 0, w: p.width + 0.08, d: p.depth + 0.08, h: topZ + 0.04, color: "#000000", opacity: 0, outline, dragId });
       labels.push({ own: p.id, text: `${p.label || (ramp ? "ทางลาด" : "บันได")}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });
@@ -770,9 +772,9 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
       handles = { id: zn.id, x: zn.pos_x, y: zn.pos_y, w: zn.width, d: zn.depth, z: 0, h: 0.05, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5 };
   }
   // วัตถุ (รอบ 2.5)
-  const meshes: StageMesh[] = [];
+  const meshes: StageMesh[] = [], actors: StageActor[] = [];
   for (const it of (tree.items ?? []).filter((x) => x.floor_id === floorId)) {
-    drawItem(it, o, boxes, labels, meshes, area);
+    drawItem(it, o, boxes, labels, meshes, area, actors);
     if (it.kind === "box_stack") area.h = Math.max(area.h, stackBoxes(it, o, boxes, labels, draggables));
     area.h = Math.max(area.h, it.elev + it.height);
     if (o.editable || isWheeled(it)) draggables.push({ id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev, ...wheelDrag(it, o) });
@@ -838,7 +840,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     const keep = new Set([o.selected?.id, ...(o.multi ?? []), ...(o.hits ?? [])].filter(Boolean) as string[]);
     for (let i = labels.length - 1; i >= 0; i--) { const ow = labels[i].own; if (ow && !keep.has(ow)) labels.splice(i, 1); }
   }
-  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, rolls: ROLLS, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, spinStep: o.editable ? undefined : 15 };
+  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, rolls: ROLLS, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, actors, spinStep: o.editable ? undefined : 15 };
 }
 
 /** ที่พักชั้นวาง: พื้นจาง + ขอบเส้นประ + ป้าย (ลากชั้นวาง/ตู้/กองกล่องออกมาพัก แล้วลากกลับ) */
@@ -934,7 +936,7 @@ function zoneModel(zn: WhFloorZone, o: Opts, W: number, D: number, boxes: StageB
 /** วาดวัตถุ 1 ชิ้น — ออกแบบในกรอบของตัวเอง (หน้า = ฝั่ง +y) แล้วหมุนตาม rot */
 /** ตู้ที่ไฮไลต์ทีละช่องด้วยแผ่นหน้าช่อง (กล่องอะไหล่/ราวตะขอ มีตัววาดช่องของตัวเอง) */
 const CELL_KINDS = new Set<string>(["cabinet", "glass_cabinet", "bookcase", "locker", "pegboard", "mobile_shelf"]);
-function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[], meshes?: StageMesh[], clip?: { w: number; d: number }) {
+function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[], meshes?: StageMesh[], clip?: { w: number; d: number }, actors?: StageActor[]) {
   const sel = isPicked(o, "item", it.id), hit = o.hits?.includes(it.id);
   const pick = `i:${it.id}`, dragId = o.editable || isWheeled(it) ? it.id : undefined;
   const c = itemColor(it), H = it.height, z0 = lampElev(it);   // โคม = ความสูงติดตั้ง (ซ่อมค่าเสียให้ด้วย) · ชิ้นอื่น = elev เดิม
@@ -1003,7 +1005,14 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     case "obj": case "obj_table": case "obj_desk": case "obj_wall": case "obj_ceil": {
       // คลังเฟอร์นิเจอร์ของคลัง: วาดตามรูปทรง · สีที่ตั้งเอง > สีในคลัง · จำนวนชั้น/ลิ้นชัก = levels
       const cat = it.ref ? WH_CAT_BY_KEY[it.ref] : undefined;
+      const who = personLook(it.ref);
+      if (who) {   // คน = โมเดลจริงขยับได้ · มุมที่ไม่มีคนให้วาด (ภาพรวมตึก) = ไม่วาด
+        if (actors) { actors.push({ x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0, h: H, face: stationDir(it.rot, 1), art: rigArt(who), pick, dragId }); add(0, 0, 0, W0, D0, H, c, { opacity: 0 }); }
+        break;
+      }
       drawCatShape(cat?.shape ?? "box", W0, D0, H, it.color ?? cat?.color ?? c, Math.max(1, it.levels || cat?.lv?.[2] || 1), add);
+      const seat = it.bin_cfg?.seat;
+      if (seat && seat !== "none" && catSeatable(it.ref)) for (const x of seatSpots(cat?.shape, W0)) drawSeat(x, D0 + 0.32, 1, seatColor(seat), add, seat);
       // มุมมองกล้อง (ข้อเสนอ 6): พัดโปร่งบนพื้นด้านหน้ากล้อง · ช่วงที่ไม่มีสี = จุดบอด · ไม่บังผนัง (ประมาณ)
       const cone = it.ref ? CAM_CONE[it.ref] : undefined;
       if (cone && (o.camCones || sel)) {
@@ -1262,7 +1271,7 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       break;
     }
     // โคมไฟเพดาน (ระบบแสง 2026-12-05): ตัวโคม + หน้าโคมด้านล่าง · โหมดแสงจริง: เปิด = เรืองแสง · ปิด = เทา
-    case "lamp_tube": case "lamp_panel": case "lamp_highbay": case "lamp_strip": case "lamp_pendant": case "lamp_downlight": case "lamp_spot":
+    case "lamp_tube": case "lamp_panel": case "lamp_highbay": case "lamp_strip": case "lamp_rail": case "lamp_pendant": case "lamp_downlight": case "lamp_spot":
     case "lamp_wall": case "lamp_under": case "lamp_task": case "lamp_emergency": case "lamp_exit": case "lamp_pole": case "lamp_flood": case "lamp_bollard": {
       const on = !!o.lit && !o.lit.off.includes(lampZone(it));
       const face = on ? kelvinHex(lampKelvin(it)) : o.lit ? "#8A877F" : "#FBFAF6";
@@ -1295,6 +1304,12 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       } else if (it.kind === "lamp_downlight") {
         add(0, 0, 0.012, W0, D0, H - 0.012, c, { edges: true });
         add(W0 * 0.15, D0 * 0.15, 0, W0 * 0.7, D0 * 0.7, 0.012, face, { glow: on });
+      } else if (it.kind === "lamp_rail") {
+        // ราวไฟแขวนเหนือโต๊ะเย็บ: ก้านแขวนจากเพดาน + ราวเหล็ก + โคมหลอดยาวใต้ราว
+        for (const q of [0.2, 0.8]) add(W0 * q, D0 / 2 - 0.008, 0.2, 0.016, 0.016, H - 0.2, DARK);
+        add(0, D0 * 0.33, 0.13, W0, D0 * 0.34, 0.08, c, { edges: true });
+        add(W0 * 0.24, 0, 0.03, W0 * 0.52, D0, 0.07, "#F1EFE8", { edges: true });
+        add(W0 * 0.25, D0 * 0.15, 0, W0 * 0.5, D0 * 0.7, 0.03, face, { glow: on });
       } else if (it.kind === "lamp_strip") {
         // LED ยาว/รางไฟ: รางบาง + แถบเรืองแสงตลอดเส้น
         add(0, 0, 0.01, W0, D0, H - 0.01, c, { edges: true });

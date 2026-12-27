@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDaysKey, campaignDatesFor, cleanPlanRule, occurrenceTaskTitle, shouldAutoCreate } from "@/lib/content-plan-recurring-rules";
 import { cleanTrendColors, cleanTrendRefs } from "@/lib/creative-trends-server";
+import { cleanTrendRefMeta, isHttpUrl } from "@/lib/creative-trends-meta";
 
 describe("campaignDatesFor", () => {
   it("monthly day clamps to month end (31 → 28/29/30)", () => {
@@ -54,12 +55,20 @@ describe("cleanPlanRule", () => {
 });
 
 describe("trend cleaners", () => {
+  it("ข้อมูลต่อรูป: หมวดต้องรู้จัก · รูปที่ไม่มีข้อมูลไม่เก็บ", () => {
+    expect(cleanTrendRefMeta({ a: { cat: "color", note: "สวย", link: " https://x.co " }, b: { cat: "zzz" }, c: null, d: { note: "  " } }))
+      .toEqual({ a: { cat: "color", note: "สวย", link: "https://x.co" } });
+    expect(cleanTrendRefMeta([1])).toEqual({});
+    expect(isHttpUrl("javascript:alert(1)")).toBe(false);
+    expect(isHttpUrl("https://a.b/c")).toBe(true);
+  });
   it("colours: normalise hex, dedupe, max 5", () => {
     expect(cleanTrendColors(["FFF", "#ffffff", "#123456", "zzz", "#a1b2c3", "#000", "#111111", "#222222"]))
       .toEqual(["#ffffff", "#123456", "#a1b2c3", "#000000", "#111111"]);
   });
   it("refs: dedupe, max 6", () => {
-    expect(cleanTrendRefs(["a", "a", "b", "", "c", "d", "e", "f", "g"])).toEqual(["a", "b", "c", "d", "e", "f"]);
+    expect(cleanTrendRefs(["a", "a", "b", "", "c", "d", "e", "f", "g"])).toEqual(["a", "b", "c", "d", "e", "f", "g"]);
+    expect(cleanTrendRefs(Array.from({ length: 80 }, (_, i) => `k${i}`))).toHaveLength(60);
     expect(cleanTrendRefs("x")).toEqual([]);
   });
 });

@@ -21,7 +21,8 @@ import { seatRooms, NO_DEPT } from "@/lib/seat-layout";
 import { apiFetch } from "@/lib/api";
 import { pwJobKey, pwJobStates } from "@/lib/piecework-dispatch";
 import type { PwJob, PwMoInfo, PwRow } from "@/app/api/mo/piecework/batch/route";
-import { PwJobPicker, PW_FALLBACK_ICON, type PwBomJob } from "./pw-job-picker";
+import { PwJobPicker, type PwBomJob } from "./pw-job-picker";
+import { PW_FALLBACK_ICON } from "./pw-ui";
 import { pwBtn as btn, pwFmt as fmt, pwNewId as newId, pwPersonLabel, pwToday, type PwPerson } from "./pw-ui";
 
 const DRAG = "text/pw-row";

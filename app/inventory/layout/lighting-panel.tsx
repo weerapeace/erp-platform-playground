@@ -27,7 +27,7 @@ const NORTH = () => [
   { v: 0, l: tr("บนของผัง", "top of plan") }, { v: 45, l: tr("ขวาบนของผัง", "top-right of plan") }, { v: 90, l: tr("ขวาของผัง", "right of plan") }, { v: 135, l: tr("ขวาล่างของผัง", "bottom-right of plan") },
   { v: 180, l: tr("ล่างของผัง", "bottom of plan") }, { v: 225, l: tr("ซ้ายล่างของผัง", "bottom-left of plan") }, { v: 270, l: tr("ซ้ายของผัง", "left of plan") }, { v: 315, l: tr("ซ้ายบนของผัง", "top-left of plan") },
 ];
-const LAMPS: WhItemKind[] = ["lamp_tube", "lamp_panel", "lamp_highbay", "lamp_strip", "lamp_pendant", "lamp_downlight", "lamp_spot", "lamp_wall", "lamp_under", "lamp_task", "lamp_emergency", "lamp_exit", "lamp_pole", "lamp_flood", "lamp_bollard"];
+const LAMPS: WhItemKind[] = ["lamp_tube", "lamp_panel", "lamp_highbay", "lamp_strip", "lamp_rail", "lamp_pendant", "lamp_downlight", "lamp_spot", "lamp_wall", "lamp_under", "lamp_task", "lamp_emergency", "lamp_exit", "lamp_pole", "lamp_flood", "lamp_bollard"];
 const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 /** วันที่ + เดือน (มุมแดดรายวัน) */
 function DateSelect({ month, day, onChange }: { month: number; day?: number; onChange: (p: { month?: number; day?: number }) => void }) {

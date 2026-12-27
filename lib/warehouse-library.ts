@@ -69,7 +69,7 @@ export const ITEM_CAT: Record<WhItemKind, string> = {
   whiteboard: "av",
   extinguisher: "safety", wall_extinguisher: "safety", nogo_sign: "safety",
   cart: "whgear", pallet: "whgear", box_stack: "whgear", parts_bin: "whgear", louver_panel: "whgear", wall_louver: "whgear", scale: "whgear", trash_bin: "whgear", railing: "whgear", railing_glass: "whgear", railing_wood: "whgear", stanchion: "whgear",
-  lamp_tube: "ceiling", lamp_panel: "ceiling", lamp_highbay: "ceiling", lamp_strip: "ceiling", lamp_pendant: "ceiling", lamp_downlight: "ceiling", lamp_spot: "ceiling",
+  lamp_tube: "ceiling", lamp_panel: "ceiling", lamp_highbay: "ceiling", lamp_strip: "ceiling", lamp_rail: "ceiling", lamp_pendant: "ceiling", lamp_downlight: "ceiling", lamp_spot: "ceiling",
   lamp_wall: "wallspot", lamp_under: "wallspot", lamp_task: "wallspot", lamp_emergency: "emergency", lamp_exit: "emergency", lamp_pole: "outdoor", lamp_flood: "outdoor", lamp_bollard: "outdoor",
   shop: "shop", model: "mymodel",
   obj: "", obj_table: "", obj_desk: "", obj_wall: "", obj_ceil: "",   // หมวดตามรายการในคลังเฟอร์นิเจอร์
@@ -83,7 +83,7 @@ export const ITEM_EN: Record<WhItemKind, string> = {
   hanger: "Fabric roll / garment rail", railing: "Steel railing", nogo_sign: "No-entry sign", stanchion: "Rope stanchion", railing_glass: "Glass railing", railing_wood: "Wooden railing",
   wall_pegboard: "Wall pegboard", wall_shelf: "Wall shelf", wall_cabinet: "Wall cabinet", whiteboard: "Whiteboard / notice board",
   wall_hanger: "Wall-mounted rail", wall_extinguisher: "Wall extinguisher",
-  lamp_tube: "LED tube light", lamp_panel: "LED panel", lamp_highbay: "High-bay lamp", lamp_strip: "LED strip / track light",
+  lamp_tube: "LED tube light", lamp_panel: "LED panel", lamp_highbay: "High-bay lamp", lamp_strip: "LED strip / track light", lamp_rail: "Hanging light rail",
   lamp_pendant: "Pendant lamp", lamp_downlight: "Downlight", lamp_spot: "Spotlight",
   lamp_wall: "Wall lamp", lamp_under: "Under-shelf light", lamp_task: "Task / QC lamp", lamp_emergency: "Emergency light", lamp_exit: "Lit exit sign", lamp_pole: "Yard pole light", lamp_flood: "Floodlight", lamp_bollard: "Path bollard light",
   shop: "Shop fixture", model: "3D model",
@@ -140,7 +140,7 @@ export const itemName = (kind: WhItemKind, t: (th: string, en: string) => string
 export function catOver(c: WhCatItem): ItemOver {
   return { ref: c.key, w: c.w, d: c.d, h: c.h, color: c.color.toUpperCase(),
     elev: c.mount === "wall" ? c.elev ?? 1.2 : c.mount === "ceiling" ? Math.max(1, Math.round((CEIL_H - c.h) * 1000) / 1000) : undefined,
-    levels: c.lv ? c.lv[2] : undefined };
+    levels: c.lv ? c.lv[2] : undefined, ...(c.seat === undefined ? {} : { seat: c.seat ? "back" as const : "none" as const }) };
 }
 export const catEntry = (c: WhCatItem): LibEntry => ({ id: `item:${MOUNT_KIND[c.mount]}:${c.key}`, mode: "obj", cat: c.cat, th: c.th, en: c.en, kw: c.kw,
   act: { t: "item", kind: MOUNT_KIND[c.mount], over: catOver(c) }, icon: LIB_CATS.find((x) => x.key === c.cat)?.icon ?? ITEM_DEF[MOUNT_KIND[c.mount]].icon, color: c.color });

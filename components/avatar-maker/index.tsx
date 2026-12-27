@@ -16,30 +16,18 @@ import { avatarPickable,
   AVATAR_DEFAULT, AVATAR_HAT_COLOR, AVATAR_SWATCHES, AVATAR_ZONE_KEYS, applyDeptLook, applyZoneDefaults, avatarBrowColor, avatarOptions, avatarOptionSrc, isZoneCat, normalizeAvatar,
   randomAvatar, setAvatarField, type AvatarCategory, type AvatarConfig, type AvatarDeptLook, type AvatarExtraPart,
 } from "@/lib/avatar-parts";
-import { drawAvatar, tintedPartUrl, type ZoneTint } from "./render";
+import { avatarDrawId, drawCached, tintedPartUrl, type ZoneTint } from "./render";
 import { avatarStageStyle } from "./stage";
 import { ColorRow } from "./color-row";
 import type { Doll3dPhotoHooks } from "./doll3d-frame";
 import { Avatar3dFace, Avatar3dPicture } from "./picture-3d";
 import type { Pic3d } from "@/lib/avatar3d-pic";
+import { AvatarMotion } from "./motion";
+import { PoseTab } from "./pose-tab";
 
 export { avatarProfileBlob } from "./render";
 export { useAvatarParts } from "./use-parts";
 export { avatarStageStyle } from "./stage";
-
-/** ตัวละครที่วาดแล้ว (จำไว้ ~200 ตัว · ผังพนักงานที่มีหลายสิบการ์ดไม่ต้องวาดซ้ำตอนลาก/เปิด drawer) */
-const drawn = new Map<string, Promise<HTMLCanvasElement>>();
-function drawCached(key: string, config: AvatarConfig, extra?: AvatarExtraPart[]) {
-  let p = drawn.get(key);
-  if (!p) {
-    const off = document.createElement("canvas");
-    p = drawAvatar(off, config, extra).then(() => off);
-    p.catch(() => drawn.delete(key));
-    drawn.set(key, p);
-    if (drawn.size > 200) drawn.delete(drawn.keys().next().value as string);
-  }
-  return p;
-}
 
 /** โชว์ตัวละคร (canvas วาดใหม่เมื่อค่าเปลี่ยน) */
 export function AvatarView(p: AvatarViewProps) {
@@ -52,7 +40,7 @@ type AvatarViewProps = { config: AvatarConfig; className?: string; title?: strin
   img3d?: Pic3d | null };
 function ChibiView({ config, className = "", title, extra, style, renderWidth }: AvatarViewProps) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src + (e.zones ?? "") + (e.dark ?? "") + (e.fb ? "F" : "") + (e.cm ?? "") + (e.z3 ? "3" : "") + (e.ly ? JSON.stringify(e.ly) : "")).join() : "");
+  const key = avatarDrawId(config, extra);
   const rw = renderWidth ? Math.max(16, Math.min(362, Math.round(renderWidth))) : 0;
   useEffect(() => {
     let live = true;
@@ -67,7 +55,7 @@ function ChibiView({ config, className = "", title, extra, style, renderWidth }:
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, rw]);
-  return <canvas ref={ref} width={rw || 362} height={rw ? Math.round((rw * 620) / 362) : 620} className={`block h-auto ${className}`} style={style} aria-label={title} role="img" />;
+  return <canvas ref={ref} width={rw || 362} height={rw ? Math.round((rw * 620) / 362) : 620} /* ตั้งความสูงเอง (h-[240px]) → ไม่ใส่ h-auto เพราะ h-auto ชนะเสมอ ภาพจะล้นกรอบ */ className={`block ${className.includes("h-[") ? "" : "h-auto"} ${className}`} style={style} aria-label={title} role="img" />;
 }
 
 /** รูปวงกลมซูมดูชิ้นส่วนบนตัวละคร (ใช้ในลิสต์/ตารางลองใส่) */
@@ -86,7 +74,7 @@ export function AvatarPartThumb({ config, cat, extra, size = 64, className = "",
   );
 }
 
-type Cat = AvatarCategory | "skin" | "bg";
+type Cat = AvatarCategory | "skin" | "bg" | "pose";
 type ColorKey = "hc" | "ec" | "bc" | "tc" | "oc" | "hic" | "skin" | "bg";
 /** ขยายรูปในวงกลมปุ่ม ให้เห็นชิ้นนั้นชัด (สเกลจากภาพ 362×620) */
 const ZOOM: Record<"head" | "eyes" | "mouth" | "body", { w: number; l: number; t: number }> = {
@@ -151,7 +139,7 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   const [is3D, setIs3D] = useState(start3D);
   // เคยเปิด 3D แล้ว = เก็บกรอบไว้ (ซ่อน) จนกว่าจะปิดหน้านี้ · สลับกลับมาไม่ต้องโหลดใหม่
   const [kept3D, setKept3D] = useState(start3D);
-  const [cat, setCat] = useState<Cat>("hair");
+  const [cat, setCat] = useState<Cat>("pose");
   const hist = useRef<AvatarConfig[]>([]);
   const c = value;
   const push = (n: AvatarConfig) => { hist.current.push(c); if (hist.current.length > 60) hist.current.shift(); onChange(n); };
@@ -161,7 +149,7 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   const undo = () => { const p = hist.current.pop(); if (p) onChange(p); };
   const base = `/avatar/base_${c.g}.png`;
 
-  const isPart = cat !== "skin" && cat !== "bg";
+  const isPart = cat !== "skin" && cat !== "bg" && cat !== "pose";
   // ชิ้นเฉพาะช่วงเทศกาล (so) ไม่โชว์ให้เลือกเอง — ยกเว้นชิ้นที่ใส่อยู่
   const opts = isPart ? avatarOptions(cat as AvatarCategory, c.g, extra).filter((o) => avatarPickable(o, c[cat as AvatarCategory])) : [];
   const mode = (k: AvatarCategory) => (k === "hair" ? "hair" : k === "brows" ? "flat" : k === "mouth" || k === "facc" ? "none" : "cloth");
@@ -199,7 +187,7 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   const finished = isPart && exOf(cat as AvatarCategory, c[cat as AvatarCategory])?.cm === "finished";
   const showColor = ck && !finished && !(cat === "hat" && !c.hat) && !(cat === "held" && !c.held);
   const cats: { key: Cat; label: string }[] = [
-    { key: "hair", label: t("ผม", "Hair") }, { key: "eyes", label: t("ตา", "Eyes") }, { key: "brows", label: t("คิ้ว", "Brows") },
+    { key: "pose", label: t("ท่าทาง", "Pose") }, { key: "hair", label: t("ผม", "Hair") }, { key: "eyes", label: t("ตา", "Eyes") }, { key: "brows", label: t("คิ้ว", "Brows") },
     { key: "mouth", label: t("ปาก", "Mouth") }, { key: "hat", label: t("ของบนหัว", "Headwear") }, { key: "facc", label: t("ของบนหน้า", "Face") },
     { key: "outfit", label: t("ชุด", "Outfit") }, { key: "held", label: t("ของในมือ", "Held item") }, { key: "skin", label: t("ผิว", "Skin") }, { key: "bg", label: t("พื้นหลัง", "Background") },
   ];
@@ -226,11 +214,11 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
       <div className="flex flex-col items-center gap-2">
         {viewToggle}
         <div className="flex w-full max-w-[200px] justify-center rounded-3xl p-2 sm:sticky sm:top-2" style={avatarStageStyle(c.bg)}>
-          <AvatarView config={c} extra={extra} className="w-full max-w-[150px]" title={t("ตัวละครของฉัน", "My character")} />
+          <AvatarMotion config={c} extra={extra} className="w-full max-w-[150px]" title={t("ตัวละครของฉัน", "My character")} tap={t("กดแล้วตัวละครตอบสนอง", "Tap your character")} hover />
         </div>
         <div className="flex flex-wrap justify-center gap-1.5">
           <button type="button" className={tool} onClick={undo} disabled={!hist.current.length}><Icon name="arrow-back-up" /> {t("ย้อนกลับ", "Undo")}</button>
-          <button type="button" className={tool} onClick={() => push(randomAvatar(Math.random, extra))}><Icon name="shuffle" /> {t("สุ่ม", "Random")}</button>
+          <button type="button" className={tool} onClick={() => push({ ...randomAvatar(Math.random, extra), pose: c.pose })}><Icon name="shuffle" /> {t("สุ่ม", "Random")}</button>
           <button type="button" className={tool} onClick={() => push(normalizeAvatar(initial ?? AVATAR_DEFAULT, extra))}><Icon name="refresh" /> {t("เริ่มใหม่", "Reset")}</button>
           {deptLook && <button type="button" className={tool} onClick={() => push(applyDeptLook(c, deptLook, extra))} title={t("ใส่ชุด/หมวกตามแผนกของคุณ", "Put on your department's outfit")}><Icon name="shirt" /> {t("ใส่ชุดแผนก", "Department outfit")}</button>}
         </div>
@@ -246,6 +234,7 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
         </div>
         <ScrollTabs ariaLabel={t("หมวดตัวละคร", "Character parts")} activeKey={cat} onChange={(k) => setCat(k as Cat)}
           items={cats.map((x) => ({ key: x.key, label: x.label }))} />
+        {cat === "pose" && <PoseTab config={c} extra={extra} onPick={(p) => set("pose", p)} />}
         {isPart && (
           <div className="flex flex-wrap gap-x-2 gap-y-3">
             {opts.map((o) => {

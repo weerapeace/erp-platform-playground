@@ -8,17 +8,19 @@ import { useEffect, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { ScanInput } from "@/components/scan-input";
 import { Choice } from "@/components/choice";
+import { DateInput } from "@/components/date-input";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { canShipFromTab } from "@/lib/after-sales-tab";
 import { FOLLOWUP_KIND } from "@/lib/order-followup";
 import { cleanTrackingNo, hasShipProof, REPAIR_SHIP_METHODS, repairShipError, trackingNoError, type RepairShipMethod } from "@/lib/order-ops";
-import { opsJson } from "../shared";
+import { bkkToday } from "@/lib/packing-remote";
+import { Field, opsJson } from "../shared";
 import { moveFollowup } from "./followup-api";
 
 export type ShipValue = { reship_tracking_no: string; ship_back_method: string };
-export type ShipRow = { id: string; kind: string; case_no?: string | null; order_no: string | null; sku: string | null; customer_name: string | null; status: string; reship_tracking_no: string | null; ship_back_method: string | null };
+export type ShipRow = { id: string; kind: string; case_no?: string | null; order_no: string | null; sku: string | null; customer_name: string | null; status: string; reship_tracking_no: string | null; ship_back_method: string | null; return_date?: string | null };
 
 /** ช่องเลขพัสดุ + ทางเลือกไม่มีเลข · เตือนเลขผิดรูปแบบ/ซ้ำงานอื่น */
 export function ShipBackFields({ value, onChange, caseId, onCommit, otherCodes }: {
@@ -89,7 +91,7 @@ export function ShipBackModal({ rows, onClose, onDone }: { rows: ShipRow[]; onCl
   const toast = useToast();
   const ready = rows.filter((r) => canShipFromTab(r.kind, r.status));
   const skipped = rows.length - ready.length;
-  const [vals, setVals] = useState<Record<string, ShipValue>>(() => Object.fromEntries(ready.map((r) => [r.id, { reship_tracking_no: r.reship_tracking_no ?? "", ship_back_method: r.ship_back_method ?? "" }])));
+  const [vals, setVals] = useState<Record<string, ShipValue & { return_date: string }>>(() => Object.fromEntries(ready.map((r) => [r.id, { reship_tracking_no: r.reship_tracking_no ?? "", ship_back_method: r.ship_back_method ?? "", return_date: r.return_date || bkkToday() }])));
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -121,7 +123,7 @@ export function ShipBackModal({ rows, onClose, onDone }: { rows: ShipRow[]; onCl
       if (failed.length) toast.error(t(`ไม่สำเร็จ ${failed.length} งาน: ${failed[0].error ?? ""}`, `${failed.length} failed: ${failed[0].error_en ?? failed[0].error ?? ""}`));
       if (okIds.size) toast.undo(t(`ส่งแล้ว ${okIds.size} งาน`, `${okIds.size} shipped`), async () => {
         for (const p of ready.filter((x) => okIds.has(x.id))) {
-          await (p.kind === FOLLOWUP_KIND ? moveFollowup(p.id, p.status, { reship_tracking_no: p.reship_tracking_no ?? "", ship_back_method: p.ship_back_method ?? "" }) as Promise<unknown> : patchApi({ id: p.id, patch: { status: p.status, reship_tracking_no: p.reship_tracking_no, ship_back_method: p.ship_back_method } })).catch((e) => toast.error((e as Error).message));
+          await (p.kind === FOLLOWUP_KIND ? moveFollowup(p.id, p.status, { reship_tracking_no: p.reship_tracking_no ?? "", ship_back_method: p.ship_back_method ?? "" }) as Promise<unknown> : patchApi({ id: p.id, patch: { status: p.status, reship_tracking_no: p.reship_tracking_no, ship_back_method: p.ship_back_method, return_date: p.return_date ?? null } })).catch((e) => toast.error((e as Error).message));
         }
         onDone();
       });
@@ -142,13 +144,14 @@ export function ShipBackModal({ rows, onClose, onDone }: { rows: ShipRow[]; onCl
         </div>
       }>
       <div ref={box} className="space-y-3">
-        {skipped > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{t(`ข้าม ${skipped} งานที่ยังไม่ถึงขั้นรอแพ็ก หรือส่งไปแล้ว`, `Skipping ${skipped} not ready to pack yet or already shipped`)}</p>}
+        {skipped > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{t(`ข้าม ${skipped} งานที่ส่ง/ยกเลิกไปแล้ว หรือยังไม่เข้าคิวแพ็ก`, `Skipping ${skipped} already shipped, cancelled, or not in the packing queue`)}</p>}
         {ready.map((r, i) => (
           <div key={r.id} data-ship-idx={i} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
             <div className="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs text-slate-600"><span className="font-mono text-sm font-medium text-slate-900">{r.case_no ?? r.order_no}</span><span>{[r.case_no ? r.order_no : null, r.sku, r.customer_name].filter(Boolean).join(" · ")}</span></div>
             <ShipBackFields value={vals[r.id]} caseId={r.id} onCommit={() => focusFrom(i + 1)}
               otherCodes={ready.filter((x) => x.id !== r.id).map((x) => cleanTrackingNo(vals[x.id].reship_tracking_no)).filter((x): x is string => !!x)}
-              onChange={(v) => { setTouched(true); setVals((m) => ({ ...m, [r.id]: v })); }} />
+              onChange={(v) => { setTouched(true); setVals((m) => ({ ...m, [r.id]: { ...m[r.id], ...v } })); }} />
+            {r.kind !== FOLLOWUP_KIND && <div className="mt-2 max-w-[12rem]"><Field label={t("วันที่ส่งกลับ", "Ship-back date")}><DateInput value={vals[r.id].return_date} onChange={(d) => { setTouched(true); setVals((m) => ({ ...m, [r.id]: { ...m[r.id], return_date: d } })); }} /></Field></div>}
           </div>
         ))}
       </div>

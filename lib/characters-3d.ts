@@ -1,0 +1,69 @@
+/**
+ * 🧍 ตัวละคร 3D (/misc/characters · แอปงานอื่นๆ) — ทะเบียนตัวละครตั้งต้น + กติกาข้อมูล "ลุค"
+ *   ทุกตัวใช้คลังเดียวกัน (ผม ชุด ของแต่ง สลับกันได้หมด): โค้ดหน้าปั้น = public/char3d/all/ (สร้างจาก scripts/char3d-pack.mjs) · โมเดล+ลาย = R2 char3d/all/<version>.bin (scripts/char3d-upload.mjs)
+ *   ลุค = ค่าที่ปรับ (ทรง สี ชิ้น แถบเลื่อน) เก็บในตาราง character3d_looks · เพิ่มตัวละครใหม่ = แถวใหม่ใน CHARACTERS · คู่มือ docs/characters-3d.md
+ */
+export const CHARACTERS_3D_VIEW = "characters3d.view" as const;
+export const CHARACTERS_3D_EDIT = "characters3d.edit" as const;
+
+/** ขอไฟล์ทีละก้อน (ใต้เพดานขนาดตอบกลับของ Vercel ~4.5 MB) */
+export const CHAR3D_PART = 4 * 1024 * 1024;
+
+/** คลังรวม = ไฟล์เดียว ทุกตัวใช้ร่วมกัน (ลุคตั้งต้นของแต่ละตัวอยู่ในไฟล์นี้ด้วย) */
+export const CHAR3D_KIT = { key: "all", version: "9a448ca6a249", bytes: 38886649 };
+
+export type Character3d = { key: string; th: string; en: string };
+export const CHARACTERS: Character3d[] = [
+  { key: "pink-girl", th: "สาวผมชมพู", en: "Pink girl" },
+  { key: "blonde-pink", th: "สาวผมทองปลายชมพู", en: "Blonde with pink tips" },
+  { key: "punk-pink", th: "พังก์ชมพู", en: "Pink punk" },
+];
+export const characterOf = (key: unknown): Character3d | null => CHARACTERS.find((c) => c.key === key) ?? null;
+export const char3dFileKey = (): string => `char3d/${CHAR3D_KIT.key}/${CHAR3D_KIT.version}.bin`;
+export const char3dParts = (): number => Math.ceil(CHAR3D_KIT.bytes / CHAR3D_PART);
+export const characterCover = (key: string): string => `/char3d/${key}/cover.webp`;
+/** รูปท่าวิ่ง 8 ช่อง (หน้าโหลด) */
+export const characterRun = (key: string): string => `/char3d/${key}/run.webp`;
+
+export type Look = Record<string, string | number>;
+const LOOK_KEY = /^[A-Za-z][A-Za-z0-9_]{0,23}$/, LOOK_TEXT = /^(#[0-9a-fA-F]{6}|[A-Za-z0-9_-]{1,24})$/;
+const MAX_KEYS = 400;
+
+/** ทำความสะอาดลุค: รับแค่ตัวเลข / สี / รหัสชิ้น (หน้าปั้นตรวจกับรายการจริงอีกชั้น) · ผิดรูป = null */
+export function cleanLook(raw: unknown): Look | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Look = {};
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > MAX_KEYS) return null;
+  for (const [k, v] of entries) {
+    if (!LOOK_KEY.test(k)) continue;
+    if (typeof v === "number" && Number.isFinite(v)) { if (v !== 0) out[k] = Math.round(Math.max(-1000, Math.min(1000, v)) * 100) / 100; }
+    else if (v === true) out[k] = 1;
+    else if (typeof v === "string" && LOOK_TEXT.test(v)) out[k] = v;
+  }
+  return out;
+}
+/**
+ * งานที่ปรับค้างไว้ในเครื่องก่อนรวมคลัง (รุ่น 1) → เติมค่าให้หน้าตาเหมือนเดิม
+ *   ในคลังรวม "ไม่ระบุ" = โชว์ของแต่งทุกชิ้น · ของที่ตัวนั้นไม่เคยมีจึงต้องปิดไว้ก่อน
+ */
+export function upgradeLook(character: string, l: Look): Look {
+  if (character === "pink-girl") return { a_ehoo: 1, a_esta: 1, a_pcap: 1, a_pear: 1, a_ptat: 1, ...l };
+  if (character === "blonde-pink") return { a_pcap: 1, a_pear: 1, a_ptat: 1, p_fin: "clear", ...l };
+  if (character === "punk-pink") return { a_ehoo: 1, a_esta: 1, p_lash: "cat", p_brw: "cat", p_fin: "glow", ...l, ...(l.p_sock === "off" ? { p_sock: "knee" } : {}) };
+  return l;
+}
+/** ลายเซ็นของลุค (เรียงชื่อช่อง) — ใช้เทียบว่าแก้แล้วยังไม่บันทึก */
+export const lookKey = (l: Look | null | undefined): string => JSON.stringify(Object.entries(l ?? {}).filter((e) => e[1]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+/** กี่ช่องที่ต่างกัน (ลง audit) */
+export function lookDiffCount(a: Look, b: Look): number {
+  let n = 0;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if ((a[k] || "") !== (b[k] || "")) n++;
+  return n;
+}
+
+const THUMB = /^data:image\/webp;base64,[A-Za-z0-9+/=]+$/;
+const MAX_THUMB = 120_000;
+/** รูปย่อ (webp ใน data URL เล็ก ๆ จากหน้าปั้น) — ผิดรูปหรือใหญ่ไป = null */
+export const cleanThumb = (v: unknown): string | null => (typeof v === "string" && v.length <= MAX_THUMB && THUMB.test(v) ? v : null);
+export const cleanLookName = (v: unknown): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 80) : "");

@@ -37,7 +37,7 @@ import nextDynamic from "next/dynamic";
 const InstructionSettings = nextDynamic(() => import("../instruction-settings").then((m) => m.InstructionSettings), { ssr: false, loading: () => <LoadingState /> });
 import { ChatCaptureReview } from "../chat-capture-review";
 import { usePullAll } from "@/app/master/platform-orders/use-pull-all";
-import { GIFT_INBOX_TABS, GiftInbox, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
+import { CardDesignModal, GIFT_INBOX_TABS, GiftInbox, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
 
 type Summary = { todo?: number; engrave?: number; waiting?: number; done_today?: number; trial?: number; trial_mode?: number };
 
@@ -59,7 +59,7 @@ export default function InstructionsPage() {
 }
 
 // หน้ารวม "คำสั่งพิเศษ & การ์ด" — 4 ส่วน ?s= (เจ้าของเลือก 2026-11-25: รวมงานเข้า + คำสั่งพิเศษเป็นรายการเดียว)
-//   inbox งานพิเศษ (1 แถว = 1 ออเดอร์ · การ์ดไม่ผูกออเดอร์ = แถวของตัวเอง · ?tab= สถานะงาน · ?kind= ชนิด) · settings = ../instruction-settings (แถบหัวข้อติดบน + #ลิงก์ สเปก 1.10)
+//   inbox งานพิเศษ (1 แถว = 1 ออเดอร์ · การ์ดไม่ผูกออเดอร์ = ปุ่ม "ออกแบบการ์ด" ?design=1 · ?tab= สถานะงาน · ?kind= ชนิด) · settings = ../instruction-settings (แถบหัวข้อติดบน + #ลิงก์ สเปก 1.10)
 //   2026-11-25 เจ้าของสั่ง: "รอของ" ย้ายไปหน้า รอของ & ซ่อม/เปลี่ยนคืน (?s=wait → ไปที่นั่น) · เอาแท็บการ์ดทั้งหมดออก (?s=cards → งานพิเศษ ชนิดการ์ด)
 //   ลิงก์เก่า ?s=orders(&open=<คำสั่ง>) ?view=wait /order-ops/gift-cards พามาส่วนที่ถูกต้อง · ตัวเลขบนปุ่มส่วน = งานค้าง
 type Section = "inbox" | "settings";
@@ -84,7 +84,7 @@ function Body() {
     : legacyTab === "engrave_missing" ? "engrave_missing" : legacyOrders ? (sp.get("open") ? "all" : "open") : legacyTab ? "all" : "open";
   // ?kind= ชนิดตามคำสั่งที่ตั้งเอง (2026-12-17): c:<คำสั่ง> · c:* · cmd · cmd:<คำสั่ง> — ชื่อที่ไม่มีแล้วก็แค่ได้ตารางว่าง
   const kindParam = (sp.get("kind") ?? "").slice(0, 120);
-  const inboxKind: GiftInboxKind = KINDS.includes(kindParam) || kindParam === "cmd" || /^(c|cmd):./.test(kindParam) ? kindParam
+  const inboxKind: GiftInboxKind = KINDS.includes(kindParam) || kindParam === "cmd" || (kindParam !== "c:*" && /^(c|cmd):./.test(kindParam)) ? kindParam
     : ["card", "engrave", "other"].includes(legacyTab ?? "") ? (legacyTab as GiftInboxKind) : "";
   const go = (s: Section, extra: Record<string, string> = {}) => {
     const p = new URLSearchParams({ ...(s === "inbox" ? {} : { s }), ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v)) });
@@ -100,6 +100,13 @@ function Body() {
   const [capture, setCapture] = useState<string | null>(null);
   useEffect(() => { if (captureParam && /^[0-9a-f-]{36}$/i.test(captureParam)) setCapture(captureParam); }, [captureParam]);
   const closeCapture = () => { setCapture(null); if (captureParam) { const p = new URLSearchParams(sp.toString()); p.delete("capture"); router.replace(`/order-ops/instructions${p.toString() ? `?${p}` : ""}`); } };
+  // ป๊อป "ออกแบบการ์ด" (?design=1) — อยู่ในลิงก์ เพื่อให้กดกลับจากหน้าแก้/พิมพ์การ์ดแล้วป๊อปยังเปิดอยู่
+  const designOpen = sp.get("design") === "1";
+  const setDesign = (on: boolean) => {
+    const p = new URLSearchParams(sp.toString());
+    if (on) p.set("design", "1"); else p.delete("design");
+    router.replace(`/order-ops/instructions${p.toString() ? `?${p}` : ""}`);
+  };
   const [trashOpen, setTrashOpen] = useState(false);
   const [optOpen, setOptOpen] = useState(false);
   const [engraveOpen, setEngraveOpen] = useState(false);
@@ -142,7 +149,10 @@ function Body() {
           {canEditIns && <button type="button" onClick={() => setChatNew(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title={t("ลูกค้าแจ้งทางแชท ไม่ได้ลงหมายเหตุในออเดอร์", "Customer told us in chat, not in the order note")}><Icon value="i:plus" /> {t("คำสั่งพิเศษ", "Special order")}</button>}
           <Link href="/order-ops/customer-preview" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50" title={t("ลูกค้ายังไม่สั่ง อยากเห็นก่อน — ลองสลักชื่อ/ทำการ์ดให้ดู แล้วส่งรูปในแชต", "Customer hasn't ordered yet — try the engraving/card and send the picture in chat")}><Icon value="i:wand" /> {t("ทำตัวอย่างให้ลูกค้า", "Customer preview")}</Link>
           {section === "inbox" && (
-            <Link href="/order-ops/gift-cards/edit?new=1" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"><Icon value="i:plus" /> {t("การ์ดใหม่ (ไม่ผูกออเดอร์)", "New card (no order)")}</Link>
+            <button type="button" onClick={() => setDesign(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50" title={t("การ์ดที่ทำเอง ไม่ผูกออเดอร์ · ทำการ์ดใหม่ได้ที่นี่", "Cards made without an order · create new ones here")}>
+              <Icon value="i:palette" /> {t("ออกแบบการ์ด", "Design cards")}
+              {!!gift.design_open && <span className="rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-700">{gift.design_open}</span>}
+            </button>
           )}
           {section === "inbox" && canDeleteIns && <button type="button" onClick={() => setTrashOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:trash" /> {t("ถังขยะคำสั่ง", "Jobs trash")}</button>}
         </div>
@@ -178,6 +188,7 @@ function Body() {
           <InstructionSettings options={hubOptions} onOptionsChanged={reloadOptions} onChanged={refresh}
             openCommands={() => setOptOpen(true)} openEngrave={() => setEngraveOpen(true)} openInsTrash={() => setTrashOpen(true)} />
         ) : <AccessDenied message={t("ตั้งค่าต้องมีสิทธิ์ order_ops.manage", "Settings need the order_ops.manage permission")} />}
+      {designOpen && section === "inbox" && <CardDesignModal open onClose={() => setDesign(false)} onOpenCount={(n) => setGift((x) => ({ ...x, design_open: n }))} />}
       <InstructionTrash open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={refresh} />
       <OptionsManager open={optOpen} onClose={() => setOptOpen(false)} kind="instruction_command" options={hubOptions} onChanged={reloadOptions} />
       <EngraveSettings open={engraveOpen} onClose={() => setEngraveOpen(false)} options={hubOptions} onChanged={reloadOptions} />
