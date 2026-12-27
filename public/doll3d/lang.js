@@ -122,6 +122,7 @@ add("รูบี้คอร์เซ็ต=Ruby corset|ผู้หญิง=W
 add("หมวกนำเข้า=Imported hat|ผ้าคลุมนำเข้า=Imported cape|หมวกกับผ้าคลุมนำเข้าทีละชิ้น=Import the hat and the cape one at a time|หาช่องสวมหัวของหมวกไม่เจอ หมวกต้องกลวงและเปิดด้านล่าง=No opening for the head was found. The hat has to be hollow and open below.");
   add("ผ้าคลุม=Cape");
   add("หนุ่มแฟชั่นผมลอน=Curly fashion guy|หนุ่มแฟชั่นมาดนิ่ง=Cool fashion guy|หนุ่มแฟชั่นตาฟ้า=Blue-eyed fashion guy|หน้าแฟชั่นยิ้มมุมปาก=Fashion face, half smile|หน้าแฟชั่นตาปรือ=Fashion face, sleepy eyes|หน้าแฟชั่นตาฟ้า=Fashion face, blue eyes|แบบตุ๊กตาแฟชั่น=Fashion doll|หูอมแดง=Red ears|ลอนช่อใหญ่ปรกหน้า=Big tousled waves|ปัดข้างปลายงอน=Side sweep, flicked ends");
+add("ยีนส์ขาเดฟ=Skinny jeans|ยีนส์ขาเดฟขาดเข่า=Ripped-knee skinny jeans|ยีนส์ขาสั้น=Denim shorts|ยีนส์ขาสั้นมาก=Extra-short denim|ขาสั้นจีบหน้า=Pleat-front shorts|กระโปรงกางเกง=Skort|กระโปรงสั้นพลีต=Short pleated skirt|กระโปรงสั้นบาน=Flared mini skirt|กระโปรงยีนส์สั้น=Denim mini skirt|ความสั้น-ยาว=Length|ชายขา=Leg hem|ตามแบบ=As designed|พับขา=Rolled up|ชายรุ่ย=Raw hem|สียีนส์=Denim wash|ฟอกอ่อน=Light wash|ยีนส์กลาง=Mid wash|ยีนส์เข้ม=Dark wash|ยีนส์ดำ=Black denim");
   const keys = Object.keys(D).sort((a, b) => b.length - a.length), TH = /[\u0E00-\u0E7F]/;
   const tr = (s) => { const k = s.trim(); if (D[k]) return s.replace(k, () => D[k]); for (const x of keys) if (s.includes(x)) s = s.split(x).join(D[x]); return s; };
   window.trDoll = tr;
