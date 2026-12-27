@@ -42,6 +42,8 @@ import { PlatformOrderPicker, type PickedOrder } from "@/components/platform-ord
 import { PrintHistoryBadge } from "@/components/print-history";
 import { Popover } from "@/components/popover";
 import { useUserPref } from "@/lib/use-user-pref";
+import { SwapPrefill, useSwapAsk } from "./swap-ask";
+import { SWAP_COMMANDS } from "@/lib/order-swap";
 import { CardBox, ChoiceBox, PhraseBox, SpecialWrapPanel, SwapBox, saveCards, useCardDrafts } from "./command-boxes";
 import {
   DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, INSTRUCTION_STATUS,
@@ -651,6 +653,12 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       ? `/print/engrave-sheets?ids=${insIds.join(",")}${cards.length ? `&cards=${cards.join(",")}` : ""}`
       : cards.length ? `/print/order-gift-cards?ids=${cards.join(",")}` : null;
   };
+  // 🔁 ตัวใหม่ไม่ตรงกับใบอื่นของออเดอร์ → ถามตอนบันทึก (เฉพาะใบใหม่/เปลี่ยนตัว)
+  const swapAsk = useSwapAsk();
+  const swapCmd = f.commands.find((c) => (SWAP_COMMANDS as readonly string[]).includes(c));
+  const swapNew = swapCmd ? f.command_details[swapCmd] : undefined;
+  const swapOld = swapCmd && row?.commands.includes(swapCmd) ? row.command_details?.[swapCmd] : undefined;
+  const swapSkus = multi ? [...new Set(activeLines.map((l) => l.sku ?? ""))] : [f.sku];
   /** บันทึก (print = บันทึกแล้วเปิดหน้าพิมพ์ตามที่เลือก · เปิดหน้าต่างก่อนรอ กันเบราว์เซอร์บล็อกป๊อป)
    *  partialOk = ตอบ "พิมพ์เฉพาะชิ้นที่มีชื่อ" ในป๊อปถามแล้ว (ข้อเสนอ 5) */
   const save = async (print: PrintMode | null = null, next = false, partialOk = false, scope: "all" | "one" = "all") => {
@@ -687,7 +695,15 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       }
     }
     if (print && row && !dirty) { const u = printUrl(engIds([row.id]), existingCardIds, print); if (u) window.open(u, "_blank"); else toast.error(t("การ์ดยังไม่ได้บันทึก — พิมพ์ข้อความการ์ดแล้วกดบันทึกก่อน", "The card isn't saved yet — type the card message and save first")); return; }
+    let swapFix: (() => Promise<() => Promise<void>>) | undefined;
+    if (swapNew?.sku_code && (!swapOld || swapOld.sku_id !== swapNew.sku_id || (row?.sku ?? "") !== f.sku) && swapSkus.length === 1) {
+      setSaving(true);
+      const asked = await swapAsk.ask({ source: "instruction", id: row?.id, order_id: f.platform_order_id, order_no: f.order_no, sku: swapSkus[0], item_id: swapNew.item_id, qty: swapNew.qty, to: swapNew.sku_code });
+      if (!asked.go) { setSaving(false); return; }
+      swapFix = asked.fix;
+    }
     const win = print ? window.open("about:blank", "_blank") : null;
+    if (print && !win) toast.warning(t("เบราว์เซอร์กันหน้าพิมพ์ไว้ — บันทึกแล้วกดพิมพ์จากรายการอีกครั้ง", "The browser blocked the print page. After saving, print from the list"));
     setSaving(true);
     try {
       const ids: string[] = [];
@@ -725,9 +741,15 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
         if (dupSkipped) toast.warning(t(`ข้าม ${dupSkipped} ชิ้นที่มีคำสั่งอยู่แล้ว`, `Skipped ${dupSkipped} piece(s) that already had an instruction`));
       } else { const r = await opsJson<{ row: { id: string } }>("/api/order-ops", { method: "POST", body: JSON.stringify({ t: "instructions", ...base }) }); ids.push(r.row.id); }
       // ย้อนกลับได้ (CLAUDE.md 4.1): แก้ = คืนค่าเดิม · สร้าง = ย้ายลงถังขยะ (ข้อความการ์ดที่บันทึกไปแล้วไม่ถอย)
+      let undoOthers: (() => Promise<void>) | null = null;
+      if (swapFix) {
+        try { undoOthers = await swapFix(); }
+        catch (e) { toast.warning(`${t("บันทึกใบนี้แล้ว แต่แก้ใบอื่นไม่สำเร็จ", "This one is saved, but the other records weren't changed")}: ${(e as Error).message}`); }
+      }
       const before = row ? undoPatchOf(row) : null;
-      toast.undo(row ? (printed ? t("บันทึกแล้ว — ใบนี้พิมพ์ไปแล้ว อย่าลืมพิมพ์ใหม่", "Saved — this was already printed, remember to print again") : t("บันทึกแล้ว", "Saved")) : multi ? t(`บันทึกแล้ว ${ids.length} คำสั่ง`, `Saved ${ids.length} jobs`) : t("บันทึกแล้ว", "Saved"), async () => {
+      toast.undo(undoOthers ? t("บันทึกแล้ว แก้ให้ตรงกันทุกใบ", "Saved. All records now match") : row ? (printed ? t("บันทึกแล้ว — ใบนี้พิมพ์ไปแล้ว อย่าลืมพิมพ์ใหม่", "Saved — this was already printed, remember to print again") : t("บันทึกแล้ว", "Saved")) : multi ? t(`บันทึกแล้ว ${ids.length} คำสั่ง`, `Saved ${ids.length} jobs`) : t("บันทึกแล้ว", "Saved"), async () => {
         try {
+          if (undoOthers) await undoOthers();
           if (row && before) await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "instructions", id: row.id, patch: before }) });
           else await opsJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids }) });
           toast.success(row ? t("ย้อนการแก้แล้ว", "Changes undone") : t("ย้อนแล้ว (ย้ายลงถังขยะ)", "Undone (moved to trash)"));
@@ -1174,6 +1196,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
             </div>
             {box === "none" && <p className="text-xs text-slate-500">{hint ?? t("ไม่ต้องตั้งค่าเพิ่ม", "Nothing else to set")}</p>}
             {box === "choice" && <ChoiceBox command={c} options={options} detail={d} onChange={(pp) => setDetail(c, pp)} />}
+            {box === "swap" && c === swapCmd && <SwapPrefill args={readOnly || swapOld || swapSkus.length !== 1 ? null : { source: "instruction", id: row?.id, order_id: f.platform_order_id, order_no: f.order_no, sku: swapSkus[0] }} value={d.sku_code ?? ""} onFill={(v) => setDetail(c, v)} />}
             {box === "swap" && <SwapBox fromSku={f.sku} detail={d} onChange={(pp) => setDetail(c, pp)} />}
             {box === "phrase" && <PhraseBox command={c} options={options} detail={d} onChange={(pp) => setDetail(c, pp)} />}
             {box === "card" && <CardBox command={c} option={opt} options={options} orderId={f.platform_order_id} index={cardCmds.indexOf(c)} detail={d} onChange={(pp) => setDetail(c, pp)} draftRef={cardDrafts} customerName={f.customer_name} savedMessage={row?.command_details?.[c]?.message} onEdited={(e) => setCardEdits((p) => (!!p[c] === e ? p : { ...p, [c]: e }))} />}
@@ -1228,6 +1251,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     <>
       <PlatformOrderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onPick={onPick} itemBadge={decLabel} />
       {/* ข้อเสนอ 5: กดพิมพ์ตอนชื่อยังไม่ครบ → บันทึกทุกชิ้น แต่พิมพ์ใบสลักเฉพาะชิ้นที่มีชื่อ */}
+      {swapAsk.node}
       <ConfirmDialog open={!!printAsk} onClose={() => setPrintAsk(null)}
         onConfirm={() => { const a = printAsk; setPrintAsk(null); if (a) void save(a.print, a.next, true); }}
         title={t("ชื่อสลักยังไม่ครบ", "Engraving names aren't complete")}

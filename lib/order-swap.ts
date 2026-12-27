@@ -194,3 +194,32 @@ export function externalSteps(s: OrderSwap): ExternalStep[] {
     ? [{ code: from, delta: s.qty, when: "now" }, { code: s.to_code, delta: -s.qty, when: "now" }]
     : [{ code: s.to_code, delta: -s.qty, when: "ship" }, { code: from, delta: s.qty, when: "return" }];
 }
+
+/**
+ * ถามตอนบันทึก (2026-12-27): ถ้าใบนี้ (self) ใส่ตัวใหม่ตัวนี้ จะขัดกับใบไหน — ใช้กติกา "ข้อมูลขัดกัน" ชุดเดียวกับการ์ดในออเดอร์
+ * สั่งหลายชิ้นแล้วเปลี่ยนคนละตัว / ซ่อมคนละรอบ = ไม่ขัด ไม่ถาม
+ */
+export function swapConflicts(items: SwapItem[], records: SwapRecord[], self: SwapRecord): SwapRecord[] {
+  const others = records.filter((r) => !(r.source === self.source && r.id === self.id));
+  const hit = resolveOrderSwaps(items, [self, ...others]).filter((s) => s.problem === "conflict" && s.records.includes(self));
+  return [...new Set(hit.flatMap((s) => s.records))].filter((r) => r !== self && targetKey(r) !== targetKey(self));
+}
+/** ใบอื่นของสินค้าชิ้นเดียวกันใส่ตัวใหม่ไว้ตัวไหน (ยังไม่ส่ง) — บอกคนละตัว = ไม่เดา */
+export function swapSuggestion(items: SwapItem[], records: SwapRecord[], self: SwapRecord): SwapRecord | null {
+  const line = lineOf(self, items);
+  if (!line) return null;
+  const same = records.filter((r) => !(r.source === self.source && r.id === self.id) && r.phase === self.phase && !r.shipped_at && !!r.to_id && lineOf(r, items)?.id === line.id);
+  return new Set(same.map(targetKey)).size === 1 ? same[0] : null;
+}
+/** แก้ใบนี้ให้ตรงได้ไหม — ส่งตัวใหม่ออกไปแล้ว / ตัดสต๊อกแล้ว = ไม่แตะ */
+export const swapFixable = (r: Pick<SwapRecord, "phase" | "shipped_at">, now: SwapPhase, stockDeducted: boolean): boolean =>
+  !r.shipped_at && (r.phase === "after" || (now === "before" && !stockDeducted));
+/** ประวัติ (ใหม่ → เก่า) → ใครใส่รหัสนี้ เมื่อไหร่ */
+export function swapPicker(code: string, logs: { at: string; meta: Record<string, unknown> }[]): { by: string | null; at: string } | null {
+  const has = (v: unknown) => up(typeof v === "string" ? v : JSON.stringify(v ?? "")).includes(up(code));
+  for (const l of logs) {
+    const ch = (Array.isArray(l.meta.changes) ? l.meta.changes : []) as { field?: string; old?: unknown; new?: unknown }[];
+    if (ch.some((c) => (c.field === "replacement_sku" || c.field === "command_details") && has(c.new) && !has(c.old))) return { by: typeof l.meta.actor === "string" ? l.meta.actor : null, at: l.at };
+  }
+  return null;
+}

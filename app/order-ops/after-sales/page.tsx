@@ -29,6 +29,7 @@ import { DateInput } from "@/components/date-input";
 import { SaveButton } from "@/components/save-button";
 import { BankPicker } from "@/components/bank-picker";
 import { SwapBox } from "../command-boxes";
+import { SwapPrefill, useSwapAsk } from "../swap-ask";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { WaitView } from "../wait-view";
@@ -400,6 +401,10 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
   const allowed = row ? [row.status, ...nextCaseStatuses(k, row.status)] : caseStatusList(k);
   // ส่งของแทน (ซ่อม: วิธีแก้ไม่ใช่ "ซ่อม") / เปลี่ยนเป็น (ของคืน: ชนิด "เปลี่ยน…")
   const needReplace = k === "repair" ? !!f.resolution && f.resolution !== "ซ่อม" : /เปลี่ยน/.test(f.return_type);
+  // 🔁 ตัวใหม่ไม่ตรงกับใบอื่นของออเดอร์ → ถามตอนบันทึก (เฉพาะตอนใบใหม่/เปลี่ยนตัว ไม่ถามซ้ำทุกครั้งที่บันทึก)
+  const swapAsk = useSwapAsk();
+  const hadReplace = !!row && (k === "repair" ? !!row.resolution && row.resolution !== "ซ่อม" : /เปลี่ยน/.test(row.return_type ?? ""));
+  const swapChanged = needReplace && !!f.replacement_sku && (!hadReplace || f.replacement_sku !== init.replacement_sku || f.sku !== init.sku);
   const needRefund = k === "return" && /คืนเงิน/.test(f.return_type);
 
   // กล่องเลขพัสดุส่งกลับ: โผล่ตอนถึงขั้นส่งได้ / ส่งไปแล้ว (แก้เลขย้อนหลังได้) / เลือกสถานะส่งคืนแล้ว
@@ -415,6 +420,9 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
     if (shipErr) { toast.error(t(shipErr.th, shipErr.en)); return; }
     setSaving(true);
     try {
+      const asked = swapChanged ? await swapAsk.ask({ source: k === "repair" ? "repair" : "return", id: row?.id, order_id: f.platform_order_id, order_no: f.order_no, sku: f.sku, qty: f.qty, to: f.replacement_sku }) : { go: true };
+      if (!asked.go) return;
+      let selfId = row?.id ?? "";
       const body: Record<string, unknown> = { ...f, status, kind: k };
       if (toStatus && !f.return_date) body.return_date = bkkToday();
       if (!row) delete body.platform_order_id;
@@ -423,13 +431,27 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
         const { checked, stock_received, zort_cancelled, packed, ...create } = body;
         void checked; void stock_received; void zort_cancelled; void packed;
         const r = await opsJson<{ row: { id: string } }>("/api/order-ops", { method: "POST", body: JSON.stringify({ t: "cases", ...create, platform_order_id: f.platform_order_id, is_trial: true }) });
+        selfId = r.row.id;
         const flags = { checked: f.checked, stock_received: f.stock_received, zort_cancelled: f.zort_cancelled, packed: f.packed };
         if (Object.values(flags).some(Boolean)) await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "cases", id: r.row.id, patch: flags }) });
       }
-      if (row && k === "repair" && status === "shipped_back" && row.status !== "shipped_back") {
-        toast.undo(t("ส่งคืนลูกค้าแล้ว", "Sent back"), async () => {
-          try { await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "cases", id: row.id, patch: { status: row.status, reship_tracking_no: row.reship_tracking_no, ship_back_method: row.ship_back_method, return_date: row.return_date } }) }); onSaved(); }
-          catch (e) { toast.error((e as Error).message); }
+      let undoOthers: (() => Promise<void>) | null = null;
+      if (asked.fix) {
+        try { undoOthers = await asked.fix(); }
+        catch (e) { toast.warning(`${t("บันทึกใบนี้แล้ว แต่แก้ใบอื่นไม่สำเร็จ", "This one is saved, but the other records weren't changed")}: ${(e as Error).message}`); }
+      }
+      const shippedNow = !!row && k === "repair" && status === "shipped_back" && row.status !== "shipped_back";
+      if (shippedNow || undoOthers) {
+        toast.undo(undoOthers ? t("บันทึกแล้ว แก้ให้ตรงกันทุกใบ", "Saved. All records now match") : t("ส่งคืนลูกค้าแล้ว", "Sent back"), async () => {
+          try {
+            if (undoOthers) await undoOthers();
+            if (row) await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "cases", id: row.id, patch: {
+              ...(shippedNow ? { status: row.status, reship_tracking_no: row.reship_tracking_no, ship_back_method: row.ship_back_method, return_date: row.return_date } : {}),
+              ...(undoOthers ? { replacement_sku: row.replacement_sku, sku: row.sku, ...(k === "repair" ? { resolution: row.resolution } : { return_type: row.return_type }) } : {}),
+            } }) });
+            else await opsJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "cases", ids: [selfId] }) });
+            onSaved();
+          } catch (e) { toast.error((e as Error).message); }
         });
       } else toast.success(t("บันทึกแล้ว", "Saved"));
       onSaved();
@@ -456,6 +478,7 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
           <SaveButton onSave={() => save()} saving={saving} />
         </div>
       )}>
+      {swapAsk.node}
       <fieldset disabled={readOnly} className="space-y-3">
         {showShip && (
           <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
@@ -488,6 +511,7 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
         {needReplace && (
           <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
             <div className="mb-1 text-xs font-medium text-slate-600">{k === "repair" ? t("ส่งตัวไหนให้แทน", "Replacement item") : t("เปลี่ยนเป็น", "Exchange for")}</div>
+            <SwapPrefill args={readOnly || hadReplace ? null : { source: k === "repair" ? "repair" : "return", id: row?.id, order_id: f.platform_order_id, order_no: f.order_no, sku: f.sku }} value={f.replacement_sku} onFill={(v) => set("replacement_sku", v.sku_code)} />
             <SwapBox fromSku={f.sku} detail={{ sku_id: f.replacement_sku || undefined, sku_code: f.replacement_sku || undefined }} onChange={(p) => set("replacement_sku", p.sku_code ?? "")} />
           </div>
         )}
