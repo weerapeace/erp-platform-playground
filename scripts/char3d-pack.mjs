@@ -1,6 +1,6 @@
 /**
  * 🧍 ตัวละคร 3D (/misc/characters) — แยก "หน้าปั้นตัวละคร" ไฟล์เดียว (~70 MB) เป็นชุดสำหรับเว็บ
- *   node scripts/char3d-pack.mjs <หน้า.html> <slug> <โฟลเดอร์เก็บไฟล์ข้อมูล>
+ *   node scripts/char3d-pack.mjs <หน้า.html> <slug> <โฟลเดอร์เก็บไฟล์ข้อมูล> [โปรแกรมวาด.json หรือ -] [โฟลเดอร์ลุคตั้งต้น <ตัว>.json]
  *   ได้: public/char3d/<slug>/{index.html,app.js} (โค้ด เข้า git) + <โฟลเดอร์>/<slug>-<version>.bin (โมเดล+ลาย ขึ้น R2 ด้วย char3d-upload.mjs)
  *   โมเดลไม่ถูกลดรายละเอียด: แค่จัดเรียงไบต์ใหม่ก่อนบีบ แล้วคลายกลับได้ตรงต้นฉบับทุกไบต์ (สคริปต์นี้ตรวจเองก่อนเขียนไฟล์)
  *   ชุดไฟล์ .bin = gzip( u32 ความยาวหัว + หัว JSON + เนื้อ ) · ตัวคลาย = public/char3d/loader.js · คู่มือ docs/characters-3d.md
@@ -11,7 +11,9 @@ import zlib from "node:zlib";
 import crypto from "node:crypto";
 import vm from "node:vm";
 
-const [src, slug, outDir, warmFile] = process.argv.slice(2);
+const [src, slug, outDir, warmArg, startDir] = process.argv.slice(2), warmFile = warmArg === "-" ? "" : warmArg;
+/** ลุคตั้งต้นของแต่ละตัวที่ใช้คลังนี้ร่วมกัน */
+const STARTS = startDir ? Object.fromEntries(fs.readdirSync(startDir).filter((f) => f.endsWith(".json")).map((f) => [f.slice(0, -5), JSON.parse(fs.readFileSync(path.join(startDir, f), "utf8"))])) : undefined;
 if (!src || !/^[a-z0-9-]+$/.test(slug ?? "") || !outDir) { console.error("node scripts/char3d-pack.mjs <page.html> <slug> <out dir>"); process.exit(1); }
 
 const html = fs.readFileSync(src, "utf8");
@@ -27,7 +29,10 @@ const D = vm.runInNewContext(`${html.slice(a + 8, b)};({START:${old ? "{look:{}}
 let warm = null;
 if (warmFile) {
   const s = [], at = new Map(), id = (type, t) => { const k = type + t; if (!at.has(k)) { at.set(k, s.length); s.push([type, t]); } return at.get(k); };
-  warm = { p: JSON.parse(fs.readFileSync(warmFile, "utf8")).map(([[v, f]]) => [id(0, v), id(1, f)]), s };
+  // ไฟล์ = { ตัว: [โปรแกรมที่ใช้ตอนเปิด] } · p ไม่ซ้ำ · by = ตัวไหนใช้ลำดับไหน
+  const p = [], seen = new Map(), by = {};
+  for (const [who, list] of Object.entries(JSON.parse(fs.readFileSync(warmFile, "utf8")))) by[who] = [...new Set(list.map(([[v, f]]) => { const x = [id(0, v), id(1, f)], k = x.join(); if (!seen.has(k)) { seen.set(k, p.length); p.push(x); } return seen.get(k); }))];
+  warm = { p, s, by };
 }
 
 /* ---- ข้อมูลหนัก ---- */
@@ -48,7 +53,7 @@ function packGlb(b64) {
 const model = packGlb(D.GZ), bag = packGlb(D.GZB);
 const tex = {};
 for (const [k, u] of Object.entries(D.TEX)) { const m = /^data:([^;]+);base64,/.exec(u); tex[k] = [m[1], ...push(Buffer.from(u.slice(m[0].length), "base64"))]; }
-const head = Buffer.from(JSON.stringify({ START: D.START, ICO: D.ICO, THUMB: D.THUMB, BONES: D.BONES, RIG: D.RIG, FACEMAP: D.FACEMAP, warm, tex, model: model.meta, bag: bag.meta }), "utf8");
+const head = Buffer.from(JSON.stringify({ START: D.START, STARTS, ICO: D.ICO, THUMB: D.THUMB, BONES: D.BONES, RIG: D.RIG, FACEMAP: D.FACEMAP, warm, tex, model: model.meta, bag: bag.meta }), "utf8");
 const len = Buffer.alloc(4); len.writeUInt32LE(head.length);
 const bin = zlib.gzipSync(Buffer.concat([len, head, ...body]), { level: 9 });
 

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 🧍 ตัวละคร 3D — หน้าปั้น (กรอบ public/char3d/<ตัว>/index.html) + แถบบน: กลับ · ชื่อ · บันทึก / บันทึกเป็นตัวใหม่
+ * 🧍 ตัวละคร 3D — หน้าปั้น (กรอบ public/char3d/all/index.html · ทุกตัวใช้คลังเดียวกัน) + แถบบน: กลับ · ชื่อ · บันทึก / บันทึกเป็นตัวใหม่
  *   ในกรอบ: แต่งตัว ท่า สีหน้า มือ แสง มุม ย้อนกลับ-ทำซ้ำ · ต่อกันด้วย contentWindow.char3dOpen(host) (public/char3d/loader.js)
  *   ปิดหน้าทั้งที่ยังไม่บันทึก = ถามก่อน · งานค้างเก็บในเครื่อง เปิดใหม่แล้วกลับมาทำต่อได้
  */
@@ -13,23 +13,24 @@ import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-sta
 import { SaveButton } from "@/components/save-button";
 import { ErrorState } from "@/components/state-views";
 import { useToast } from "@/components/toast";
-import { CHAR3D_PART, cleanLook, cleanThumb, lookKey, type Character3d, type Look } from "@/lib/characters-3d";
+import { CHAR3D_KIT, CHAR3D_PART, cleanLook, cleanThumb, lookKey, upgradeLook, type Character3d, type Look } from "@/lib/characters-3d";
 import { characterPart, createLook, LookError, saveLook, trashLook, type SavedLook } from "./store";
 import { PhotoDialog } from "./photo-dialog";
 import { RunLoader } from "./run-loader";
 
 type Page = { get(): Look; thumb(): string; put(v: Look): void; start(): Look; mark(): void; say(t: string): void };
 type Host = {
-  slug: string; version: string; bytes: number; partSize: number; look: Look | null;
+  slug: string; character: string; version: string; bytes: number; partSize: number; look: Look | null;
   part(i: number): Promise<ArrayBuffer>; progress(p: number): void; setup(p: number): void; heavy(): void; ready(p: Page): void; fail(msg: string): void;
   changed(l: Look): void; save(): void; photo(url: string): void;
 };
 type FrameWindow = Window & { char3dOpen?: (h: Host) => void };
 
 const draftKey = (c: string, id?: string | null) => `char3d-draft:${c}:${id ?? "new"}`;
-type Draft = { look: Look; base: number };
-const readDraft = (k: string): Draft | null => { try { const d = JSON.parse(localStorage.getItem(k) ?? "null"); const look = cleanLook(d?.look); return look ? { look, base: Number(d.base) || 0 } : null; } catch { return null; } };
-const writeDraft = (k: string, d: Draft | null) => { try { if (d) localStorage.setItem(k, JSON.stringify(d)); else localStorage.removeItem(k); } catch { /* ที่เก็บเต็ม/ปิดไว้ */ } };
+/** kit = รุ่นของคลังชิ้นส่วน (2 = คลังรวม) */
+type Draft = { look: Look; base: number; kit?: number };
+const readDraft = (k: string, character: string): Draft | null => { try { const d = JSON.parse(localStorage.getItem(k) ?? "null"); const look = cleanLook(d?.look); return look ? { look: d.kit === 2 ? look : upgradeLook(character, look), base: Number(d.base) || 0 } : null; } catch { return null; } };
+const writeDraft = (k: string, d: Draft | null) => { try { if (d) localStorage.setItem(k, JSON.stringify({ ...d, kit: 2 })); else localStorage.removeItem(k); } catch { /* ที่เก็บเต็ม/ปิดไว้ */ } };
 
 export function CharacterEditor({ character, saved, count, canEdit, onBack, onCreated }: {
   character: Character3d; saved: SavedLook | null; count: number; canEdit: boolean; onBack: () => void; onCreated: (id: string) => void;
@@ -54,10 +55,10 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
     const win = frame.current?.contentWindow as FrameWindow | null;
     if (!win?.char3dOpen) { setLoad({ pct: 0, ready: false, error: "frame" }); return; }
     page.current = null;
-    const row = base.current.row, draft = readDraft(key), useDraft = !!draft && (!row || draft.base === row.version);
+    const row = base.current.row, draft = readDraft(key, character.key), useDraft = !!draft && (!row || draft.base === row.version);
     win.char3dOpen({
-      slug: character.key, version: character.version, bytes: character.bytes, partSize: CHAR3D_PART, look: useDraft ? draft!.look : row?.look ?? null,
-      part: (i) => characterPart(character, i),
+      slug: CHAR3D_KIT.key, character: character.key, version: CHAR3D_KIT.version, bytes: CHAR3D_KIT.bytes, partSize: CHAR3D_PART, look: useDraft ? draft!.look : row?.look ?? null,
+      part: (i) => characterPart(i),
       progress: (pct) => setLoad((s) => ({ ...s, pct })),
       setup: (setup) => setLoad((s) => ({ ...s, setup })),
       heavy: () => setLoad((s) => ({ ...s, heavy: true })),
@@ -125,7 +126,7 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
         {canEdit && <SaveButton onSave={save} disabled={!load.ready || (!!saved && !dirty)} shortcut={naming === null && !photo} />}
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-200">
-        <iframe key={run} ref={frame} onLoad={onLoad} src={`/char3d/${character.key}/index.html?lang=${frameLang.current}`} title={t("หน้าปั้นตัวละคร 3D", "3D character maker")} className="absolute inset-0 h-full w-full border-0" allow="clipboard-write" />
+        <iframe key={run} ref={frame} onLoad={onLoad} src={`/char3d/${CHAR3D_KIT.key}/index.html?lang=${frameLang.current}`} title={t("หน้าปั้นตัวละคร 3D", "3D character maker")} className="absolute inset-0 h-full w-full border-0" allow="clipboard-write" />
         {!load.ready && (
           load.error ? <div className="absolute inset-0 flex items-center justify-center bg-slate-100 p-4"><ErrorState title={t("เปิดตัวละครไม่ได้", "Couldn't open the character")} hint={t("เช็กอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง", "Check your connection and try again")} onRetry={() => { setLoad({ pct: 0, ready: false, error: null }); setRun((n) => n + 1); }} /></div>
             : <RunLoader key={`load-${run}`} lead={character.key} value={bar} stage={load.pct < 1 ? "load" : "setup"} heavy={!!load.heavy} />

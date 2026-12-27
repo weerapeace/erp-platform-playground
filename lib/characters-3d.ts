@@ -1,6 +1,6 @@
 /**
  * 🧍 ตัวละคร 3D (/misc/characters · แอปงานอื่นๆ) — ทะเบียนตัวละครตั้งต้น + กติกาข้อมูล "ลุค"
- *   โค้ดหน้าปั้น = public/char3d/<key>/ (สร้างจาก scripts/char3d-pack.mjs) · โมเดล+ลาย = R2 char3d/<key>/<version>.bin (scripts/char3d-upload.mjs)
+ *   ทุกตัวใช้คลังเดียวกัน (ผม ชุด ของแต่ง สลับกันได้หมด): โค้ดหน้าปั้น = public/char3d/all/ (สร้างจาก scripts/char3d-pack.mjs) · โมเดล+ลาย = R2 char3d/all/<version>.bin (scripts/char3d-upload.mjs)
  *   ลุค = ค่าที่ปรับ (ทรง สี ชิ้น แถบเลื่อน) เก็บในตาราง character3d_looks · เพิ่มตัวละครใหม่ = แถวใหม่ใน CHARACTERS · คู่มือ docs/characters-3d.md
  */
 export const CHARACTERS_3D_VIEW = "characters3d.view" as const;
@@ -9,15 +9,18 @@ export const CHARACTERS_3D_EDIT = "characters3d.edit" as const;
 /** ขอไฟล์ทีละก้อน (ใต้เพดานขนาดตอบกลับของ Vercel ~4.5 MB) */
 export const CHAR3D_PART = 4 * 1024 * 1024;
 
-export type Character3d = { key: string; th: string; en: string; version: string; bytes: number };
+/** คลังรวม = ไฟล์เดียว ทุกตัวใช้ร่วมกัน (ลุคตั้งต้นของแต่ละตัวอยู่ในไฟล์นี้ด้วย) */
+export const CHAR3D_KIT = { key: "all", version: "2b0febf154e6", bytes: 38877316 };
+
+export type Character3d = { key: string; th: string; en: string };
 export const CHARACTERS: Character3d[] = [
-  { key: "pink-girl", th: "สาวผมชมพู", en: "Pink girl", version: "4fec86e41495", bytes: 24975767 },
-  { key: "blonde-pink", th: "สาวผมทองปลายชมพู", en: "Blonde with pink tips", version: "878369c435e9", bytes: 31911984 },
-  { key: "punk-pink", th: "พังก์ชมพู", en: "Pink punk", version: "b79bdc862873", bytes: 31257329 },
+  { key: "pink-girl", th: "สาวผมชมพู", en: "Pink girl" },
+  { key: "blonde-pink", th: "สาวผมทองปลายชมพู", en: "Blonde with pink tips" },
+  { key: "punk-pink", th: "พังก์ชมพู", en: "Pink punk" },
 ];
 export const characterOf = (key: unknown): Character3d | null => CHARACTERS.find((c) => c.key === key) ?? null;
-export const characterFileKey = (c: Character3d): string => `char3d/${c.key}/${c.version}.bin`;
-export const characterParts = (c: Character3d): number => Math.ceil(c.bytes / CHAR3D_PART);
+export const char3dFileKey = (): string => `char3d/${CHAR3D_KIT.key}/${CHAR3D_KIT.version}.bin`;
+export const char3dParts = (): number => Math.ceil(CHAR3D_KIT.bytes / CHAR3D_PART);
 export const characterCover = (key: string): string => `/char3d/${key}/cover.webp`;
 /** รูปท่าวิ่ง 8 ช่อง (หน้าโหลด) */
 export const characterRun = (key: string): string => `/char3d/${key}/run.webp`;
@@ -39,6 +42,16 @@ export function cleanLook(raw: unknown): Look | null {
     else if (typeof v === "string" && LOOK_TEXT.test(v)) out[k] = v;
   }
   return out;
+}
+/**
+ * งานที่ปรับค้างไว้ในเครื่องก่อนรวมคลัง (รุ่น 1) → เติมค่าให้หน้าตาเหมือนเดิม
+ *   ในคลังรวม "ไม่ระบุ" = โชว์ของแต่งทุกชิ้น · ของที่ตัวนั้นไม่เคยมีจึงต้องปิดไว้ก่อน
+ */
+export function upgradeLook(character: string, l: Look): Look {
+  if (character === "pink-girl") return { a_ehoo: 1, a_esta: 1, a_pcap: 1, a_pear: 1, a_ptat: 1, ...l };
+  if (character === "blonde-pink") return { a_pcap: 1, a_pear: 1, a_ptat: 1, p_fin: "clear", ...l };
+  if (character === "punk-pink") return { a_ehoo: 1, a_esta: 1, p_lash: "cat", p_brw: "cat", p_fin: "glow", ...l, ...(l.p_sock === "off" ? { p_sock: "knee" } : {}) };
+  return l;
 }
 /** ลายเซ็นของลุค (เรียงชื่อช่อง) — ใช้เทียบว่าแก้แล้วยังไม่บันทึก */
 export const lookKey = (l: Look | null | undefined): string => JSON.stringify(Object.entries(l ?? {}).filter((e) => e[1]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));

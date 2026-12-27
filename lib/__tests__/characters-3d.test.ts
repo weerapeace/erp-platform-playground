@@ -2,10 +2,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { CHAR3D_PART, CHARACTERS, characterFileKey, characterOf, characterParts, cleanLook, cleanLookName, cleanThumb, lookDiffCount, lookKey } from "@/lib/characters-3d";
+import { CHAR3D_KIT, CHAR3D_PART, CHARACTERS, char3dFileKey, char3dParts, characterOf, cleanLook, cleanLookName, cleanThumb, lookDiffCount, lookKey, upgradeLook } from "@/lib/characters-3d";
 import { isSafeR2Key } from "@/lib/r2";
 
 const PUB = join(process.cwd(), "public/char3d");
+const KIT = CHAR3D_KIT.key;
 const read = (...p: string[]) => readFileSync(join(PUB, ...p), "utf8");
 
 describe("characters-3d look", () => {
@@ -30,15 +31,31 @@ describe("characters-3d look", () => {
 });
 
 describe("characters-3d files", () => {
-  it.each(CHARACTERS.map((c) => [c.key, c] as const))("%s: page, code and cover are in the repo", (key, c) => {
-    for (const f of ["index.html", "app.js", "cover.webp", "run.webp"]) expect(existsSync(join(PUB, key, f)), f).toBe(true);
-    expect(statSync(join(PUB, key, "index.html")).size).toBeLessThan(400_000);
-    expect(isSafeR2Key(characterFileKey(c))).toBe(true);
-    expect((characterParts(c) - 1) * CHAR3D_PART).toBeLessThan(c.bytes);
-    expect(read(key, "app.js")).not.toMatch(/localStorage\.setItem\(K\+/);
+  it.each(CHARACTERS.map((c) => c.key))("%s: card and running pictures are in the repo", (key) => {
+    for (const f of ["cover.webp", "run.webp"]) expect(existsSync(join(PUB, key, f)), f).toBe(true);
   });
-  it("pink punk keeps its approved skin shading (pixieFit6.surface), other characters stay without it", () => {
-    for (const c of CHARACTERS) expect(/float arc4=/.test(read(c.key, "app.js")) && /vec3 eye4=/.test(read(c.key, "app.js")), c.key).toBe(c.key === "punk-pink");
+  it("one shared kit for every character", () => {
+    expect(statSync(join(PUB, KIT, "index.html")).size).toBeLessThan(400_000);
+    expect(isSafeR2Key(char3dFileKey())).toBe(true);
+    expect((char3dParts() - 1) * CHAR3D_PART).toBeLessThan(CHAR3D_KIT.bytes);
+    expect(char3dParts() * CHAR3D_PART).toBeGreaterThanOrEqual(CHAR3D_KIT.bytes);
+    expect(read(KIT, "app.js")).not.toMatch(/localStorage\.setItem\(K\+/);
+  });
+  it("hair, outfits and accessories of all three characters are in the kit", () => {
+    const app = read(KIT, "app.js");
+    for (const k of ["p_hb:'gal'", "p_hb:'punk'", "p_top:'gal'", "p_top:'punk'", "p_top:'rose'"]) expect(app, k).toContain(k);
+  });
+  it("pink punk's approved skin shading (pixieFit6.surface) is kept as its own skin choice", () => {
+    const app = read(KIT, "app.js");
+    expect(app).toMatch(/if\(pfn>\.5[^)]*pq/);
+    expect(app).toContain("float arc4=");
+    expect(app).toContain("SHV.p_fin==='glow'");
+    expect(upgradeLook("punk-pink", {}).p_fin).toBe("glow");
+  });
+  it("unsaved work from before the kits were merged keeps its look", () => {
+    expect(upgradeLook("pink-girl", { c_hair: "#ffffff" })).toMatchObject({ a_pcap: 1, a_ehoo: 1, c_hair: "#ffffff" });
+    expect(upgradeLook("blonde-pink", { p_fin: "glow" }).p_fin).toBe("glow");
+    expect(upgradeLook("punk-pink", { p_sock: "off" }).p_sock).toBe("knee");
   });
   it("unknown character = null", () => { expect(characterOf("../x")).toBeNull(); });
 
@@ -49,8 +66,8 @@ describe("characters-3d files", () => {
     // ของเดิมที่เว็บไม่ใช้แล้ว (คลังในเบราว์เซอร์)
     const unused = /ตัวปัจจุบัน|บันทึกทับ|ที่เก็บในเครื่องเต็ม|บันทึกแล้ว ตั้งชื่อ|ลบแล้ว กดย้อนกลับในหน้า|^ชื่อตัวละคร|^ตัวละคร$|กด Ctrl$|^เพื่อคัดลอก$|^ส่วนที่ยังไม่เลือกสี/;
     const miss = new Set<string>();
-    for (const c of CHARACTERS) for (const f of ["index.html", "app.js"]) {
-      const src = read(c.key, f).replace(/data:image[^"']+/g, "").replace(/<style>[\s\S]*?<\/style>/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[\s;}])\/\/ [^\n]*/g, "$1");
+    for (const f of ["index.html", "app.js"]) {
+      const src = read(KIT, f).replace(/data:image[^"']+/g, "").replace(/<style>[\s\S]*?<\/style>/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[\s;}])\/\/ [^\n]*/g, "$1");
       for (const m of src.matchAll(/[\u0E00-\u0E7F][\u0E00-\u0E7F\w .,()/–\-:%"]*/g)) {
         let s = m[0].trim();
         if (unused.test(s)) continue;
@@ -62,6 +79,6 @@ describe("characters-3d files", () => {
   });
 
   it("ทุกตัววาดน้อยลงตอนไม่ได้จับ (กันคอมกระตุก)", () => {
-    for (const c of CHARACTERS) expect(readFileSync(`public/char3d/${c.key}/app.js`, "utf8")).toContain("window.char3dSkip?.(!!goal)");
+    expect(read(KIT, "app.js")).toContain("window.char3dSkip?.(!!goal)");
   });
 });
