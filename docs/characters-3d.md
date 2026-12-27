@@ -11,6 +11,7 @@
 | API | `app/api/characters-3d/` (ลุค) · `file/` (โมเดลทีละก้อน 4 MB) |
 | โค้ดหน้าปั้น (สร้างอัตโนมัติ ห้ามแก้มือ) | `public/char3d/<ตัว>/index.html`, `app.js` · `three.js` ใช้ร่วม |
 | ตัวเชื่อมกับ ERP / คำแปลอังกฤษ | `public/char3d/loader.js` · `lang.js` · `web.css` |
+| หน้าโหลด (ตัวจิ๋ววิ่งตามเมาส์) | `app/misc/characters/run-loader.tsx` |
 | ลุคที่บันทึก | ตาราง `character3d_looks` |
 | ไฟล์โมเดล | R2 `char3d/<ตัว>/<version>.bin` (~32 MB บีบแบบไม่เสียรายละเอียด) |
 
@@ -23,7 +24,7 @@
 1. ปั้นด้วยสกิล `/anime-3d-character` จนได้หน้า HTML
 2. `node scripts/char3d-pack.mjs <หน้า.html> <ตัว> <โฟลเดอร์> [โปรแกรมวาด.json]` (ตรวจว่าคลายกลับแล้วตรงทุกไบต์ `same: true`) · ไฟล์โปรแกรมวาดเป็นตัวเลือก ไม่ใส่ = ครั้งแรกบน Windows ช้าลง
 3. `node scripts/char3d-upload.mjs <.env.local> <ไฟล์.bin>`
-4. ใส่ `version` + `bytes` ใน `CHARACTERS` และรูปการ์ด `public/char3d/<ตัว>/cover.webp`
+4. ใส่ `version` + `bytes` ใน `CHARACTERS` รูปการ์ด `public/char3d/<ตัว>/cover.webp` และรูปท่าวิ่งหน้าโหลด `run.webp` (8 ช่อง ช่องละ 260 px หันซ้าย · สคริปต์ที่ใช้ถ่ายเก็บใน `C:/erp-local/char3d-data/run/`)
 5. คำไทยใหม่บนหน้าปั้น → เพิ่มใน `lang.js` (เทสต์ `lib/__tests__/characters-3d.test.ts` จะเตือน)
 6. ส่งไฟล์โมเดลขึ้นก่อนขึ้นโค้ดเสมอ
 

@@ -31,7 +31,7 @@ describe("characters-3d look", () => {
 
 describe("characters-3d files", () => {
   it.each(CHARACTERS.map((c) => [c.key, c] as const))("%s: page, code and cover are in the repo", (key, c) => {
-    for (const f of ["index.html", "app.js", "cover.webp"]) expect(existsSync(join(PUB, key, f)), f).toBe(true);
+    for (const f of ["index.html", "app.js", "cover.webp", "run.webp"]) expect(existsSync(join(PUB, key, f)), f).toBe(true);
     expect(statSync(join(PUB, key, "index.html")).size).toBeLessThan(400_000);
     expect(isSafeR2Key(characterFileKey(c))).toBe(true);
     expect((characterParts(c) - 1) * CHAR3D_PART).toBeLessThan(c.bytes);

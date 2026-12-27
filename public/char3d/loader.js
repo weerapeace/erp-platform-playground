@@ -1,6 +1,6 @@
 /**
  * ตัวโหลดหน้าปั้นตัวละคร 3D (ในกรอบของ /misc/characters) — โหลดไฟล์ข้อมูล → เก็บไว้ในเครื่อง → คลาย → เริ่ม app.js
- *   หน้าแม่เรียก contentWindow.char3dOpen(host) · host = { slug, version, bytes, partSize, part(i), look, changed, save, photo, progress, setup, ready, fail }
+ *   หน้าแม่เรียก contentWindow.char3dOpen(host) · host = { slug, version, bytes, partSize, part(i), look, changed, save, photo, progress, setup, heavy, ready, fail }
  *   รูปแบบไฟล์ = scripts/char3d-pack.mjs · คู่มือ docs/characters-3d.md
  */
 (() => {
@@ -57,6 +57,7 @@
       wait.observe(document.body, { attributes: true, attributeFilter: ["data-ready"] });
       const data = window.char3dUnpack(buf);
       await warmUp(data.warm, host.setup ?? (() => {})).catch(() => {});
+      if (host.heavy) { host.heavy(); await new Promise((r) => setTimeout(r, 120)); }   // ช่วงต่อไปเครื่องทำงานหนัก — ให้หน้าแม่เตรียมภาพเคลื่อนไหวก่อน
       await window.char3dApp(host, data);
     } catch (e) { host.fail(e instanceof Error ? e.message : String(e)); }
   };

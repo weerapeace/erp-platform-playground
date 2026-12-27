@@ -19,6 +19,8 @@ export const characterOf = (key: unknown): Character3d | null => CHARACTERS.find
 export const characterFileKey = (c: Character3d): string => `char3d/${c.key}/${c.version}.bin`;
 export const characterParts = (c: Character3d): number => Math.ceil(c.bytes / CHAR3D_PART);
 export const characterCover = (key: string): string => `/char3d/${key}/cover.webp`;
+/** รูปท่าวิ่ง 8 ช่อง (หน้าโหลด) */
+export const characterRun = (key: string): string => `/char3d/${key}/run.webp`;
 
 export type Look = Record<string, string | number>;
 const LOOK_KEY = /^[A-Za-z][A-Za-z0-9_]{0,23}$/, LOOK_TEXT = /^(#[0-9a-fA-F]{6}|[A-Za-z0-9_-]{1,24})$/;

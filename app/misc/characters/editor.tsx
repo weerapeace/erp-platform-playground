@@ -16,11 +16,12 @@ import { useToast } from "@/components/toast";
 import { CHAR3D_PART, cleanLook, cleanThumb, lookKey, type Character3d, type Look } from "@/lib/characters-3d";
 import { characterPart, createLook, LookError, saveLook, trashLook, type SavedLook } from "./store";
 import { PhotoDialog } from "./photo-dialog";
+import { RunLoader } from "./run-loader";
 
 type Page = { get(): Look; thumb(): string; put(v: Look): void; start(): Look; mark(): void; say(t: string): void };
 type Host = {
   slug: string; version: string; bytes: number; partSize: number; look: Look | null;
-  part(i: number): Promise<ArrayBuffer>; progress(p: number): void; setup(p: number): void; ready(p: Page): void; fail(msg: string): void;
+  part(i: number): Promise<ArrayBuffer>; progress(p: number): void; setup(p: number): void; heavy(): void; ready(p: Page): void; fail(msg: string): void;
   changed(l: Look): void; save(): void; photo(url: string): void;
 };
 type FrameWindow = Window & { char3dOpen?: (h: Host) => void };
@@ -38,7 +39,7 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
   const fs = useFullscreenStage("characters3d_fullscreen", { hotkey: false });
   const frame = useRef<HTMLIFrameElement>(null), page = useRef<Page | null>(null);
   const [run, setRun] = useState(0);
-  const [load, setLoad] = useState<{ pct: number; setup?: number; ready: boolean; error: string | null }>({ pct: 0, ready: false, error: null });
+  const [load, setLoad] = useState<{ pct: number; setup?: number; heavy?: boolean; ready: boolean; error: string | null }>({ pct: 0, ready: false, error: null });
   const [dirty, setDirty] = useState(false);
   const [leave, setLeave] = useState(false);
   const [naming, setNaming] = useState<string | null>(null);
@@ -59,6 +60,7 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
       part: (i) => characterPart(character, i),
       progress: (pct) => setLoad((s) => ({ ...s, pct })),
       setup: (setup) => setLoad((s) => ({ ...s, setup })),
+      heavy: () => setLoad((s) => ({ ...s, heavy: true })),
       ready: (p) => {
         page.current = p;
         base.current.key = lookKey(row ? row.look : p.start());
@@ -108,7 +110,7 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
   /** เทียบสด ๆ ตอนกด — หน้าปั้นแจ้ง changed ช้ากว่ามือเล็กน้อย */
   const exit = () => { const p = page.current, d = p ? lookKey(p.get()) !== base.current.key : dirty; if (d) { setDirty(true); setLeave(true); } else onBack(); };
 
-  const bar = load.pct < 1 ? load.pct : load.setup ?? 1;
+  const bar = load.pct * 0.7 + (load.heavy ? 0.29 : (load.setup ?? 0) * 0.25);   // โหลดไฟล์ 70% · เตรียมขึ้นจอ 30%
   const name = saved?.name ?? t(character.th, character.en);
   return (
     <FullscreenStage fs={fs} className="flex h-[calc(100dvh-7.5rem)] min-h-[560px] flex-col gap-2 p-2">
@@ -125,15 +127,8 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-200">
         <iframe key={run} ref={frame} onLoad={onLoad} src={`/char3d/${character.key}/index.html?lang=${frameLang.current}`} title={t("หน้าปั้นตัวละคร 3D", "3D character maker")} className="absolute inset-0 h-full w-full border-0" allow="clipboard-write" />
         {!load.ready && (
-          <div className="absolute inset-0 flex items-center justify-center bg-slate-100 p-4">
-            {load.error ? <ErrorState title={t("เปิดตัวละครไม่ได้", "Couldn't open the character")} hint={t("เช็กอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง", "Check your connection and try again")} onRetry={() => { setLoad({ pct: 0, ready: false, error: null }); setRun((n) => n + 1); }} /> : (
-              <div className="w-full max-w-xs space-y-2 text-center text-sm text-slate-600" role="status">
-                <p>{load.pct < 1 ? t("กำลังโหลดตัวละคร", "Loading the character") : t("กำลังจัดตัวละครขึ้นจอ", "Setting up the character")}{bar > 0 && bar < 1 ? ` ${Math.round(bar * 100)}%` : ""}</p>
-                <div className="h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-indigo-500 transition-[width]" style={{ width: `${Math.max(3, bar * 100)}%` }} /></div>
-                <p className="text-xs text-slate-500">{t("ครั้งแรกโหลดประมาณ 32 MB อาจรอถึง 1 นาที ครั้งต่อไปเปิดได้เร็ว", "The first time downloads about 32 MB and can take up to a minute. After that it opens fast.")}</p>
-              </div>
-            )}
-          </div>
+          load.error ? <div className="absolute inset-0 flex items-center justify-center bg-slate-100 p-4"><ErrorState title={t("เปิดตัวละครไม่ได้", "Couldn't open the character")} hint={t("เช็กอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง", "Check your connection and try again")} onRetry={() => { setLoad({ pct: 0, ready: false, error: null }); setRun((n) => n + 1); }} /></div>
+            : <RunLoader key={`load-${run}`} lead={character.key} value={bar} stage={load.pct < 1 ? "load" : "setup"} heavy={!!load.heavy} />
         )}
       </div>
 
