@@ -1044,10 +1044,15 @@ uniform mat4 uHI;uniform mat4 uHO;uniform float uFa[32];uniform vec4 uMo;uniform
 #ifdef STOCK_TOP
   // Broader drape for stock tops, including printed panels and layered dresses.
   if(uClothEase.x>0. && o.z>.04 && o.y>5.24 && o.y<6.32 && o.x<.49){
-    float r=uClothEase.w;
-    vec2 dCloth=vec2((o.x-uClothEase.y)/r,(o.y-uClothEase.z)/(r*1.18));
-    float edge=(1.-smoothstep(.34,.49,o.x))*smoothstep(5.24,5.46,o.y)*(1.-smoothstep(6.12,6.32,o.y));
-    q.z+=uClothEase.x*.068*exp(-dot(dCloth,dCloth))*edge*smoothstep(.04,.20,o.z)*tr;
+    // A continuous front panel with slack gathering above the hem.
+    float dy=o.y-uClothEase.z;
+    float breadth=uClothEase.y+.13;
+    float drop=.115+uClothEase.w;
+    float edge=(1.-smoothstep(.30,.49,o.x))*smoothstep(5.24,5.46,o.y)*(1.-smoothstep(6.12,6.32,o.y));
+    float panel=ga(o.x/breadth)*ga(dy/drop);
+    float arc=dy+.19-.48*o.x*o.x;
+    float pleat=ga(arc/.045)-.6*ga((arc+.055)/.047);
+    q.z+=uClothEase.x*(.116*panel+.022*pleat)*edge*smoothstep(.04,.20,o.z)*tr;
   }
 #endif
 #if defined(LIMBSKIN) || defined(CLO) || defined(DRS)
@@ -3851,7 +3856,7 @@ function apply0(){setHair();setWear();const c=new T.Color(CC(COAT,S.tc)),b0=B0;u
  for(let i=0;i<28;i++)uBo.value[i]=rlim('b'+i);uBo.value[4]=shW();uVy.value=S.b23||0;uMan.value=S.fg==='m'?S.b23||0:0;uNh.value=S.hM!=='0'?2:S.hT==='sbun'?1:0;uTailor.value=S.fg==='a'&&S.b23>=.95&&S.b6<=-1.9&&!S.b27&&S.f4<=-1&&S.top==='openLinen'?Math.max(0,Math.min(1.2,.38+.55*rlim('b10'))):0;const detailed=chestAdult();
  uAnatomy.value=detailed?1:0;
  uFoldShape.value=adultFit()?cl((S.chestFold??DEF.chestFold)/2.2)*ss(-1.6,.65,rlim('b10')):0;
- chestU.uRelief.value=detailed?cl((S.chestContour??.38)/2.2):0;
+ chestU.uRelief.value=detailed&&!compareFlat?cl((S.chestContour??.38)/2.2):0;
  chestU.uRadius.value=.032+.013*cl((S.chestRadius||0)/2.2,-1,1);
  chestU.uGap.value=(isM()?.204:.201)+.048*cl((S.chestGap||0)/2.2,-1,1);
  chestU.uLevel.value=(isM()?5.84:5.71)+.085*cl((S.chestLevel||0)/2.2,-1,1);
@@ -3863,13 +3868,30 @@ function apply0(){setHair();setWear();const c=new T.Color(CC(COAT,S.tc)),b0=B0;u
 const fitDetailKeys=['chestFold','chestContour','chestRadius','chestGap','chestLevel'];
 const fitControl=document.createElement('div');
 fitControl.className='row act';Object.assign(fitControl.dataset,{key:'chestView',tab:'body',s:'up'});
-fitControl.innerHTML='<button type="button" aria-pressed="false">ดูผ้าระยะใกล้</button>';
+fitControl.innerHTML='<button type="button" aria-pressed="false">ดูผ้าระยะใกล้</button><button type="button" aria-pressed="false" style="touch-action:none;user-select:none">กดค้างดูผ้าเดิม</button>';
 panel.querySelector('[data-key="chestContour"]').before(fitControl);
 const fitZoom=fitControl.firstElementChild;
-let fitClose=false;
+let fitClose=false,compareFlat=false;
+const compareButton=fitControl.lastElementChild;
+function compareDrape(active){
+ if(compareFlat===active)return;
+ compareFlat=active;
+ compareButton.setAttribute('aria-pressed',String(active));
+ apply1();
+}
+compareButton.onpointerdown=e=>{
+ if(e.button!==0)return;
+ compareButton.setPointerCapture(e.pointerId);
+ compareDrape(true);
+};
+const endCompare=()=>compareDrape(false);
+compareButton.onlostpointercapture=compareButton.onpointerup=compareButton.onpointercancel=compareButton.onblur=endCompare;
+compareButton.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();compareDrape(true)}};
+compareButton.onkeyup=e=>{if(e.key===' '||e.key==='Enter')endCompare()};
+window.addEventListener('blur',endCompare);
 fitZoom.onclick=()=>{
  fitClose=!fitClose;
- if(fitClose){zt=4.65;pan=null;foc=[0,-1.62];yawT=-.22;touched=true}
+ if(fitClose){zt=4.65;pan=null;foc=[0,-1.62];yawT=-.78;touched=true}
  else aim();
  paintUI()
 };
