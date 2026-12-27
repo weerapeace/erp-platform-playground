@@ -60,4 +60,8 @@ describe("characters-3d files", () => {
     }
     expect([...miss]).toEqual([]);
   });
+
+  it("ทุกตัววาดน้อยลงตอนไม่ได้จับ (กันคอมกระตุก)", () => {
+    for (const c of CHARACTERS) expect(readFileSync(`public/char3d/${c.key}/app.js`, "utf8")).toContain("window.char3dSkip?.(!!goal)");
+  });
 });

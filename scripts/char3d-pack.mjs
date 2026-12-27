@@ -62,6 +62,7 @@ swap(/try\{localStorage\.setItem\(K\+'-last',JSON\.stringify\(SHV\)\)\}catch\{\}
 swap(old ? /try\{const o=JSON\.parse\(localStorage\.getItem\(K\+'-last'\).{0,20}?;Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/ : /try\{const sg=JSON\.stringify\(START\.look\).{0,260}?Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/,
   "Object.assign(SHV,cleanV(__H.look||START.look));window.char3d={get:()=>clean(SHV),thumb:small,put:v=>put(cleanV(v)),start:()=>clean(cleanV(START.look)),mark:()=>{BASE={...SHV}},say};", "start look");
 swap(/a=document\.createElement\('a'\);a\.href=u;a\.download='ตัวละคร\.png';a\.click\(\);window\.lastPhoto=u\.length;say\('บันทึกรูปพื้นใสลงเครื่องแล้ว'\)/, "_=__H.photo(u)", "photo");
+swap(/\(function f\(\)\{requestAnimationFrame\(f\);/, "(function f(){requestAnimationFrame(f);if(window.char3dSkip?.(!!goal))return;", "loop");
 swap(/\$\('#shsv'\)\.onclick=add;/, "$('#shsv').onclick=()=>__H.save();", "save");
 swap(/\$\('#lbb'\)\.onclick=\(\)=>\{saved\(\);/, "$('#lbb').onclick=()=>{", "library");
 if (/localStorage\.setItem\(K\+/.test(app)) throw new Error("ยังมีที่เก็บในเบราว์เซอร์เหลืออยู่");

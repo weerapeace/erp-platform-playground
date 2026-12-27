@@ -11,6 +11,7 @@
 | API | `app/api/characters-3d/` (ลุค) · `file/` (โมเดลทีละก้อน 4 MB) |
 | โค้ดหน้าปั้น (สร้างอัตโนมัติ ห้ามแก้มือ) | `public/char3d/<ตัว>/index.html`, `app.js` · `three.js` ใช้ร่วม |
 | ตัวเชื่อมกับ ERP / คำแปลอังกฤษ | `public/char3d/loader.js` · `lang.js` · `web.css` |
+| จังหวะวาด: จับอยู่ ≤60 ภาพ/วิ · ไม่ได้จับ ~17 · ทำโปรแกรมอื่น/ทิ้ง 1 นาที ~8 | `char3dSkip` ใน `public/char3d/loader.js` |
 | หน้าโหลด (ตัวจิ๋ววิ่งตามเมาส์) | `app/misc/characters/run-loader.tsx` |
 | ลุคที่บันทึก | ตาราง `character3d_looks` |
 | ไฟล์โมเดล | R2 `char3d/<ตัว>/<version>.bin` (~32 MB บีบแบบไม่เสียรายละเอียด) |

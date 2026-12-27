@@ -34,6 +34,22 @@
     ps.forEach((p) => gl.deleteProgram(p)); sh.forEach((x) => gl.deleteShader(x)); gl.getExtension("WEBGL_lose_context")?.loseContext();
   };
 
+  /**
+   * จังหวะการวาด (app.js ถามทุกเฟรม · true = ข้ามเฟรมนี้) — กันการ์ดจอทำงานเต็มตลอดเวลาที่เปิดค้างไว้ · ความละเอียดภาพไม่เปลี่ยน
+   *   กำลังจับ/เพิ่งจับ ≤2.5 วิ = ไม่เกิน 60 ภาพ/วิ · ไม่ได้จับ = ~17 · ไปทำโปรแกรมอื่นหรือทิ้งไว้เกิน 1 นาที = ~8
+   */
+  let touched = 0, drawn = 0, held = 0;
+  const touch = () => { touched = performance.now(); };
+  for (const n of ["pointerdown", "pointerup", "pointercancel", "wheel", "keydown", "input", "click"]) window.addEventListener?.(n, (e) => { if (n === "pointerdown") held = 1; else if (n !== "wheel" && n !== "keydown" && n !== "input") held = 0; touch(e); }, { capture: true, passive: true });
+  window.addEventListener?.("pointermove", (e) => { if (e.buttons) touch(); else held = 0; }, { capture: true, passive: true });
+  window.char3dSkip = (moving) => {
+    const now = performance.now(), rest = now - touched;
+    let away = false; try { away = !window.parent.document.hasFocus(); } catch { /* เปิดนอก ERP */ }
+    const gap = moving || held || rest < 2500 ? 1000 / 60 : away || rest > 60_000 ? 120 : 60;
+    if (now - drawn < gap - 4) return true;   // เผื่อ 4 มิลลิวินาที ให้ตรงจังหวะจอ
+    drawn = now; return false;
+  };
+
   const download = async (host) => {
     const key = `/char3d/${host.slug}/${host.version}.bin`;
     let store = null;
@@ -53,7 +69,7 @@
       const blob = await download(host); host.progress(1);
       const buf = await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
       await new Promise((r) => setTimeout(r, 30));   // ให้หน้าจอวาดแถบความคืบหน้าก่อนงานหนัก
-      const wait = new MutationObserver(() => { if (document.body.dataset.ready) { wait.disconnect(); host.ready(window.char3d); } });
+      const wait = new MutationObserver(() => { if (document.body.dataset.ready) { wait.disconnect(); touch(); host.ready(window.char3d); } });
       wait.observe(document.body, { attributes: true, attributeFilter: ["data-ready"] });
       const data = window.char3dUnpack(buf);
       await warmUp(data.warm, host.setup ?? (() => {})).catch(() => {});
