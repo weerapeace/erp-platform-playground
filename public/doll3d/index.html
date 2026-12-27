@@ -790,7 +790,7 @@ varying float vJt;
 #endif
 uniform mat4 uHI;uniform mat4 uHO;uniform float uFa[32];uniform vec4 uMo;uniform vec4 uSw;uniform vec4 uEa;uniform vec4 uEb;uniform vec4 uEc;uniform vec4 uEd;uniform float uNz;uniform vec4 uEf;uniform vec4 uEg;uniform float uBo[28];uniform vec4 uFq[24];uniform vec4 uFw_[24];uniform int uFn;float bw(float b){return 1.+.20*max(b-2.2,0.);}
  float ga(float x){return exp(-x*x);}
- uniform float uVy,uMan,uHm,uTk;uniform float uFoldShape;uniform vec4 uFitShape;uniform vec4 uVA,uVB,uVC,uVD,uVE;
+ uniform float uVy,uMan,uHm,uTk;uniform float uFoldShape;uniform vec4 uFitShape,uClothEase;uniform vec4 uVA,uVB,uVC,uVD,uVE;
 #if defined(USE_SKINNING)&&!defined(HEADW)&&!defined(DPT)&&!defined(FOOT)&&!defined(ARMA)
 #define OVR // things worn over the clothes: they follow the cloth of a man, not his skin
 #endif
@@ -1040,6 +1040,15 @@ uniform mat4 uHI;uniform mat4 uHO;uniform float uFa[32];uniform vec4 uMo;uniform
 #endif
     q.z-=uFoldShape*depth*profile*ga(o.x/(width+.042*rise))*smoothstep(.04,.18,o.z)*tr;
   }
+#if defined(CLO) || defined(DRS)
+  // Broader drape for stock tops, including printed panels and layered dresses.
+  if(uClothEase.x>0. && o.z>.04 && o.y>5.24 && o.y<6.32 && o.x<.49){
+    float r=uClothEase.w;
+    vec2 dCloth=vec2((o.x-uClothEase.y)/r,(o.y-uClothEase.z)/(r*1.18));
+    float edge=(1.-smoothstep(.34,.49,o.x))*smoothstep(5.24,5.46,o.y)*(1.-smoothstep(6.12,6.32,o.y));
+    q.z+=uClothEase.x*.068*exp(-dot(dCloth,dCloth))*edge*smoothstep(.04,.20,o.z)*tr;
+  }
+#endif
   if(uFitShape.x>0. && o.z>.1 && o.y>5.53 && o.y<6.14 && o.x<.41){
     vec2 dc=(o.xy-uFitShape.yz)/(uFitShape.w+.016);
     q.z+=uFitShape.x*.023*exp(-dot(dc,dc))*smoothstep(.10,.20,o.z);
@@ -1105,7 +1114,7 @@ uniform mat4 uHI;uniform mat4 uHO;uniform float uFa[32];uniform vec4 uMo;uniform
  // normals follow the sculpted figure
  vec3 wN(vec3 p,vec3 n){if(p.y>6.95)return n;const float e=.02;vec3 a=vec3(0.),b=a,c=a;int m=uVy>.0005?6:0;/* one copy of wB in a real loop: the driver builds it several times faster than six copies */for(int i=0;i<m;i++){float g=(i&1)==0?1.:-1.;int k=i>>1;vec3 w=wB(p+vec3(k==0,k==1,k==2)*e*g)*g;if(k==0)a+=w;else if(k==1)b+=w;else c+=w;}vec3 r=n.x*cross(b,c)+n.y*cross(c,a)+n.z*cross(a,b);float l=length(r);return l>1e-9?r/l:n;}
 `;
-const uMan={value:0},uHm={value:0},uTk={value:0},uDerm={value:.72},uWet={value:0},uEo={value:0},uFc={value:0},uGw={value:0},uSp={value:0},uS2={value:new T.Color()},uGt={value:0},uLn={value:0},uLnC={value:new T.Color()},uLnW={value:0},uBp={value:0},uBc={value:new T.Color()},uBu={value:0},uMl={value:0},uGm={value:0},uGmC={value:new T.Color()};const uFq={value:Array.from({length:24},()=>new T.Vector4(0,0,0,1))},uFw_={value:Array.from({length:24},()=>new T.Vector4())},uFn={value:0};const uFitShape={value:new T.Vector4(0,.185,5.8,.032)};const uFoldShape={value:0};const warpU={uFoldShape,uFitShape,uFq,uFw_,uFn,uLimb,uLimbC,uVA,uVB,uVC,uVD,uVE,uVT,uVy,uEf,uEg,uEd,uNz,uEc,uEa,uEb,uHI,uHO,uFa,uBo,uMo,uSw,uMan,uHm,uTk};
+const uMan={value:0},uHm={value:0},uTk={value:0},uDerm={value:.72},uWet={value:0},uEo={value:0},uFc={value:0},uGw={value:0},uSp={value:0},uS2={value:new T.Color()},uGt={value:0},uLn={value:0},uLnC={value:new T.Color()},uLnW={value:0},uBp={value:0},uBc={value:new T.Color()},uBu={value:0},uMl={value:0},uGm={value:0},uGmC={value:new T.Color()};const uFq={value:Array.from({length:24},()=>new T.Vector4(0,0,0,1))},uFw_={value:Array.from({length:24},()=>new T.Vector4())},uFn={value:0};const uFitShape={value:new T.Vector4(0,.185,5.8,.032)};const uFoldShape={value:0};const uClothEase={value:new T.Vector4()};const warpU={uClothEase,uFoldShape,uFitShape,uFq,uFw_,uFn,uLimb,uLimbC,uVA,uVB,uVC,uVD,uVE,uVT,uVy,uEf,uEg,uEd,uNz,uEc,uEa,uEb,uHI,uHO,uFa,uBo,uMo,uSw,uMan,uHm,uTk};
 const LTU={uLx:{value:1},uFo:{value:null},uFd:{value:1.25},uKT:{value:1},uKB:{value:2},uGT:{value:new T.Vector2(0,1)},uGB:{value:new T.Vector2(0,1)},uSM:{value:null},uLM:{value:new T.Matrix4()},kD:{value:new T.Vector3(0,1,0)},kC:{value:new T.Color()},fU:{value:new T.Color()},fD:{value:new T.Color()},rD:{value:new T.Vector3(0,0,1)},rC:{value:new T.Color()},r2D:{value:new T.Vector3(0,0,1)},r2C:{value:new T.Color()},lA:{value:0},kW:{value:.35},sS:{value:.03},sP:{value:.2},sQ:{value:1},rW:{value:0},fcS:{value:0}};
 // real light: one key light with a soft shadow map, sky and ground fill, two rim lights. lA=0 keeps the old flat look
 const SHG=`uniform sampler2D uSM;uniform mat4 uLM;uniform vec3 kD,kC,fU,fD,rD,rC,r2D,r2C;uniform float lA,kW,sS,sP,sQ,rW,fcS;
@@ -3835,7 +3844,9 @@ function apply0(){setHair();setWear();const c=new T.Color(CC(COAT,S.tc)),b0=B0;u
  chestU.uRadius.value=.032+.013*cl((S.chestRadius||0)/2.2,-1,1);
  chestU.uGap.value=(isM()?.204:.201)+.048*cl((S.chestGap||0)/2.2,-1,1);
  chestU.uLevel.value=(isM()?5.84:5.71)+.085*cl((S.chestLevel||0)/2.2,-1,1);
- uFitShape.value.set(lastOn[0]?.startsWith("@")||lastOn.some(n=>['fitBra','sport','mgym','tee','crop'].includes(n))?chestU.uRelief.value:0,chestU.uGap.value,chestU.uLevel.value,chestU.uRadius.value);
+ const fineFit=lastOn[0]?.startsWith("@")||lastOn.some(n=>['fitBra','sport','mgym','tee','crop'].includes(n));
+ uFitShape.value.set(fineFit?chestU.uRelief.value:0,chestU.uGap.value,chestU.uLevel.value,chestU.uRadius.value);
+ uClothEase.value.set(fineFit?0:chestU.uRelief.value,chestU.uGap.value,chestU.uLevel.value+.065,.064+2.1*chestU.uRadius.value);
  uMus.value.setRGB(rlim('b24'),rlim('b25'),rlim('b26'));reRig()}
 // ---- interface ----
 const fitDetailKeys=['chestFold','chestContour','chestRadius','chestGap','chestLevel'];
