@@ -1,11 +1,12 @@
 "use client";
 
 // ============================================================
-// การ์ดเทรนด์ของกลาง: รูปปก · ชื่อ · แถบสี · เห็นเมื่อ
+// การ์ดเทรนด์ของกลาง: รูปอ้างอิง 4 รูปแรก + จำนวนรูป (การ์ดเล็ก/รูปน้อยกว่า 4 = รูปปกรูปเดียว) · ชื่อ · แถบสี · เห็นเมื่อ
 // ใช้ที่: หน้ารายการ /tasks/trends + TrendStrip บนแดชบอร์ดงาน
 // ============================================================
 
 import { useT } from "@/components/i18n";
+import { r2ImageUrl } from "@/lib/r2-image";
 import type { TrendItem } from "@/lib/creative-trends-server";
 
 /** เรียงใหม่ก่อน: เห็นเมื่อ (start_date) → แก้ล่าสุด */
@@ -23,14 +24,23 @@ export const fmtThaiDate = (d: string | null) => {
 
 export function TrendCard({ trend, onOpen, onRestore, compact = false }: { trend: TrendItem; onOpen: () => void; onRestore?: () => void; compact?: boolean }) {
   const t = useT();
+  const mosaic = !compact && trend.ref_images.length >= 4 ? trend.ref_images.slice(0, 4) : null;
   return (
     <div onClick={onOpen} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") onOpen(); }}
       className="cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition-colors hover:border-violet-300 hover:shadow">
-      <div className={`flex ${compact ? "h-24" : "h-36"} items-center justify-center border-b border-slate-100 bg-slate-50`}>
-        {trend.cover_url
+      <div className={`relative flex ${compact ? "h-24" : "aspect-[4/3]"} items-center justify-center border-b border-slate-100 bg-slate-100`}>
+        {mosaic
+          ? <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-0.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {mosaic.map((k) => <img key={k} src={r2ImageUrl(k, 400) ?? ""} alt="" className="h-full min-h-0 w-full object-cover" loading="lazy" />)}
+            </div>
+          : trend.cover_url
           // eslint-disable-next-line @next/next/no-img-element
           ? <img src={trend.cover_url} alt={trend.title} className="h-full w-full object-cover" loading="lazy" />
           : <span className="text-xs text-slate-300">{t("ยังไม่มีรูปอ้างอิง", "No reference image")}</span>}
+        {!compact && trend.ref_images.length > 1 && (
+          <span className="absolute bottom-1.5 right-1.5 rounded bg-white/90 px-1.5 py-0.5 text-[11px] text-slate-600">{t(`${trend.ref_images.length} รูป`, `${trend.ref_images.length} images`)}</span>
+        )}
       </div>
       <div className={compact ? "p-2" : "p-3"}>
         <p className="line-clamp-2 text-sm font-semibold leading-snug text-slate-800">{trend.title}</p>

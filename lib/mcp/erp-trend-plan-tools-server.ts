@@ -92,6 +92,7 @@ const trendOut = (t: TrendRow, full: boolean) => ({
   seen_on: t.start_date, valid_until: t.end_date, still_valid: t.is_valid, brand: t.brand_name,
   colors: t.colors, reference_images: (full ? t.ref_images : t.ref_images.slice(0, 2)).map((k) => imageUrl(k)).filter(Boolean),
   reference_image_count: t.ref_images.length,
+  image_notes: full ? t.ref_images.map((k, i) => ({ image: i + 1, category: t.ref_meta[k]?.cat, note: t.ref_meta[k]?.note, source_link: t.ref_meta[k]?.link })).filter((x) => x.category || x.note || x.source_link) : undefined,
   erp_link: link(`/tasks/trends/${t.id}`),
 });
 

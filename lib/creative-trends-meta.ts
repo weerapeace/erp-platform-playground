@@ -114,6 +114,45 @@ export const TREND_HEAT: { value: string; icon: string; th: string; en: string; 
 ];
 export const heatMeta = (v: string | null | undefined) => TREND_HEAT.find((h) => h.value === v) ?? TREND_HEAT[1];
 
+/** จำนวนรูปอ้างอิงสูงสุดต่อ 1 เทรนด์ */
+export const TREND_MAX_REFS = 60;
+
+/** หมวดของรูปอ้างอิง (ไม่บังคับ) — ใช้กรองผนังรูปในหน้าเทรนด์ */
+export const TREND_REF_CATS = [
+  { key: "color", label: "สี", label_en: "Colour" },
+  { key: "shape", label: "ทรง", label_en: "Shape" },
+  { key: "material", label: "วัสดุ", label_en: "Material" },
+  { key: "pattern", label: "ลาย", label_en: "Pattern" },
+  { key: "layout", label: "เลย์เอาต์", label_en: "Layout" },
+] as const;
+export type TrendRefCat = (typeof TREND_REF_CATS)[number]["key"];
+
+/** ข้อมูลต่อรูป เก็บใน erp_creative_trends.ref_meta — { r2_key: { cat, note, link } } */
+export type TrendRefInfo = { cat?: TrendRefCat; note?: string; link?: string };
+export type TrendRefMeta = Record<string, TrendRefInfo>;
+
+/** ลิงก์ที่กดเปิดได้จริง (เฉพาะ http/https) — กัน javascript: */
+export const isHttpUrl = (v: string | null | undefined): v is string => !!v && /^https?:\/\/[^\s]+$/i.test(v);
+
+/** ล้างข้อมูลต่อรูปที่ส่งมา: หมวดต้องรู้จัก · ตัดความยาว · รูปที่ไม่มีข้อมูลเลยไม่เก็บ */
+export function cleanTrendRefMeta(v: unknown): TrendRefMeta {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out: TrendRefMeta = {};
+  for (const [k, raw] of Object.entries(v as Record<string, unknown>).slice(0, TREND_MAX_REFS)) {
+    if (!k || k.length >= 500 || !raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    const info: TrendRefInfo = {};
+    const cat = TREND_REF_CATS.find((c) => c.key === r.cat)?.key;
+    if (cat) info.cat = cat;
+    const note = String(r.note ?? "").slice(0, 500);
+    if (note.trim()) info.note = note;
+    const link = String(r.link ?? "").trim().slice(0, 1000);
+    if (link) info.link = link;
+    if (Object.keys(info).length) out[k] = info;
+  }
+  return out;
+}
+
 /** ช่องทางที่เอาเทรนด์ไปใช้ (ติ๊กได้หลายอัน) */
 export const TREND_PLATFORMS: { value: string; icon: string; label: string }[] = [
   { value: "facebook", icon: "📘", label: "Facebook" },

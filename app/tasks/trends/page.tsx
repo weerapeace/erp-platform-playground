@@ -4,7 +4,7 @@
 // 🔥 เทรนด์ (Creative Trends) — หน้ารายการ
 // 2026-12-06 (เจ้าของขอ): เลิกใช้กระดานวาดเปล่า → ฟอร์มช่องจำกัด (TrendFields) · การ์ด = รูปปก · ชื่อ · แถบสี · เห็นเมื่อ
 // เรียงใหม่ก่อน · เก็บเข้ากรุแทนการลบ (กู้คืนได้)
-// ของกลาง: StandaloneShell · ERPModal · useSWRLite · useToast · EmptyState/LoadingState/ErrorState · TrendFields · TrendCard
+// ของกลาง: StandaloneShell · ERPModal · useSWRLite · useToast · EmptyState/ErrorState · CardGrid/CardViewBar · Choice · TrendFields · TrendCard
 // ============================================================
 
 import { useCallback, useMemo, useState } from "react";
@@ -16,10 +16,14 @@ import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
 import { listTrends, createTrend, updateTrend, listBrands, type TrendItem } from "../data";
-import { EmptyState, LoadingState, ErrorState } from "@/components/state-views";
+import { EmptyState, ErrorState } from "@/components/state-views";
 import { Icon } from "@/components/icon";
 import { TrendFields, emptyTrendDraft, draftToPatch, type TrendDraft } from "./trend-form";
+import { Choice } from "@/components/choice";
+import { CardGrid, CardViewBar, useGalleryColumns } from "@/components/gallery-columns";
 import { TrendCard, sortTrendsNewest } from "./trend-card";
+
+type StatusFilter = "all" | "valid" | "expired" | "archived";
 
 export default function TrendsPage() {
   const router = useRouter();
@@ -28,22 +32,30 @@ export default function TrendsPage() {
   const { can } = useAuth();
   const canEdit = can("tasks.edit" as never);
   const [q, setQ] = useState("");
-  const [showArchived, setShowArchived] = useState(false);
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const gallery = useGalleryColumns("trends", 4, "1rem");
   const [modalOpen, setModalOpen] = useState(false);
   const [draft, setDraft] = useState<TrendDraft>(emptyTrendDraft);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const trendsSWR = useSWRLite(`creative:trends:${showArchived ? "all" : "active"}`, () => listTrends({ all: showArchived }));
+  const trendsSWR = useSWRLite("creative:trends:all", () => listTrends({ all: true }));
   const brandsSWR = useSWRLite("creative:brands", () => listBrands());
   const trends = useMemo(() => [...(trendsSWR.data ?? [])].sort(sortTrendsNewest), [trendsSWR.data]);
   const brands = brandsSWR.data ?? [];
 
+  // สถานะ: ใช้ได้อยู่ · หมดช่วง (เลยวัน "ใช้ได้ถึง") · ในกรุ — "ทั้งหมด" ไม่รวมในกรุ และเอาที่ยังใช้ได้ขึ้นก่อน
+  const byStatus = useMemo(() => {
+    const live = trends.filter((x) => x.is_active);
+    const valid = live.filter((x) => x.is_valid), expired = live.filter((x) => !x.is_valid);
+    return { all: [...valid, ...expired], valid, expired, archived: trends.filter((x) => !x.is_active) };
+  }, [trends]);
   const shown = useMemo(() => {
+    const list = byStatus[status];
     const s = q.trim().toLowerCase();
-    if (!s) return trends;
-    return trends.filter((x) => `${x.title} ${x.summary ?? ""} ${x.how_to_use ?? ""} ${x.brand_name ?? ""}`.toLowerCase().includes(s));
-  }, [trends, q]);
+    if (!s) return list;
+    return list.filter((x) => `${x.title} ${x.summary ?? ""} ${x.how_to_use ?? ""} ${x.brand_name ?? ""}`.toLowerCase().includes(s));
+  }, [byStatus, status, q]);
 
   const openCreate = () => { setDraft(emptyTrendDraft()); setErr(null); setModalOpen(true); };
   const dirty = !!(draft.title || draft.ref_images.length || draft.colors.length || draft.summary || draft.how_to_use || draft.source_url);
@@ -86,26 +98,30 @@ export default function TrendsPage() {
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาเทรนด์...", "Search trends...")}
             className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-violet-200 sm:w-64" />
-          <label className="ml-auto flex items-center gap-1.5 text-xs text-slate-500">
-            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} className="h-3.5 w-3.5" />
-            {t("รวมที่เก็บเข้ากรุ", "Include archived")}
-          </label>
+          <Choice use="one" value={status} onChange={setStatus} collapseAtMobile={false}
+            options={[
+              { key: "all", label: "ทั้งหมด", label_en: "All", count: byStatus.all.length },
+              { key: "valid", label: "ใช้ได้อยู่", label_en: "Current", count: byStatus.valid.length },
+              { key: "expired", label: "หมดช่วง", label_en: "Expired", count: byStatus.expired.length },
+              { key: "archived", label: "ในกรุ", label_en: "Archived", count: byStatus.archived.length },
+            ]} />
         </div>
       </div>
 
       <div className="px-4 py-6 sm:px-8">
-        {trendsSWR.loading && trends.length === 0 ? (
-          <LoadingState />
-        ) : trendsSWR.error && trends.length === 0 ? (
+        {trendsSWR.error && trends.length === 0 ? (
           <ErrorState title={t("โหลดเทรนด์ไม่สำเร็จ", "Couldn't load trends")} onRetry={() => void trendsSWR.revalidate(true)} />
-        ) : shown.length === 0 ? (
+        ) : !trendsSWR.loading && shown.length === 0 ? (
           <EmptyState icon={<Icon value="i:flame" />} title={trends.length === 0 ? t("ยังไม่มีเทรนด์", "No trends yet") : t("ไม่พบเทรนด์ที่ตรงกับคำค้น", "No trends match")}
             hint={t("เจอเทรนด์ที่ไหน กดเพิ่มแล้วใส่รูปอ้างอิง โทนสี และวิธีที่เราจะใช้", "Add a trend with references, colours and how we'll use it")}
             action={canEdit ? { label: <>＋ {t("เพิ่มเทรนด์", "Add trend")}</>, onClick: openCreate } : undefined} />
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
+          <>
+            <CardViewBar gallery={gallery} count={t(`${shown.length} เทรนด์`, `${shown.length} trend(s)`)} />
+            <CardGrid gallery={gallery} loading={trendsSWR.loading && trends.length === 0}>
             {shown.map((x) => <TrendCard key={x.id} trend={x} onOpen={() => router.push(`/tasks/trends/${x.id}`)} onRestore={canEdit ? () => void restore(x) : undefined} />)}
-          </div>
+            </CardGrid>
+          </>
         )}
       </div>
 

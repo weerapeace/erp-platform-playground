@@ -2,25 +2,25 @@
 
 // ============================================================
 // ฟอร์มเทรนด์แบบ "ช่องจำกัด" (เจ้าของขอ 2026-12-06 — เลิกใช้กระดานวาดเปล่า)
-//   ชื่อ · รูปอ้างอิง 3–6 · โทนสี 3–5 (เลือก/วางรหัส/ดูดจากรูป) · คืออะไร 1 บรรทัด · เราจะใช้ยังไง 1 บรรทัด
+//   ชื่อ · รูปอ้างอิงสูงสุด 60 · โทนสี 3–5 (เลือก/วางรหัส/ดูดจากรูป) · รายละเอียด · เราจะใช้ยังไง (หลายบรรทัด · 2026-12-27)
 //   เห็นที่ไหน (ช่องทาง + ลิงก์) · เห็นเมื่อ / ใช้ได้ถึง · แบรนด์
 // ใช้ที่: ป๊อปสร้างเทรนด์ (หน้า /tasks/trends) + หน้าเปิดเทรนด์ (/tasks/trends/[id])
-// ของกลาง: BriefRefSlots (imagesOnly) · BrandSelect · colorsFromImage · Icon
+// ของกลาง: ImageAttachKeys · BrandSelect · colorsFromImage · Icon
 // ============================================================
 
 import { useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { BrandSelect } from "@/components/brand-select";
-import { BriefRefSlots } from "@/app/tasks/content/brief-ref-slots";
+import { ImageAttachKeys } from "@/components/image-attach";
 import { type ToastVariant } from "@/components/toast";
 import { colorsFromImage } from "@/lib/image-colors-client";
-import { TREND_PLATFORMS } from "@/lib/creative-trends-meta";
+import { TREND_PLATFORMS, type TrendRefMeta } from "@/lib/creative-trends-meta";
 import { TREND_MAX_REFS, TREND_MAX_COLORS } from "@/lib/creative-trends-server";
 
 
 export type TrendDraft = {
-  title: string; ref_images: string[]; colors: string[];
+  title: string; ref_images: string[]; ref_meta: TrendRefMeta; colors: string[];
   summary: string; how_to_use: string;
   platforms: string[]; source_url: string;
   start_date: string; end_date: string; brand_id: string;
@@ -33,7 +33,7 @@ export function localTodayKey(): string {
 }
 
 export const emptyTrendDraft = (): TrendDraft => ({
-  title: "", ref_images: [], colors: [], summary: "", how_to_use: "",
+  title: "", ref_images: [], ref_meta: {}, colors: [], summary: "", how_to_use: "",
   platforms: [], source_url: "", start_date: localTodayKey(), end_date: "", brand_id: "",
 });
 
@@ -45,14 +45,17 @@ const normHex = (v: string): string | null => {
 };
 
 const inputCls = "mt-0.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-300 disabled:bg-slate-50";
+const areaCls = "mt-0.5 w-full resize-y rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-violet-300 disabled:bg-slate-50";
 const labelCls = "text-xs text-slate-500";
 
-export function TrendFields({ value, onChange, brands, disabled = false, onMessage }: {
+export function TrendFields({ value, onChange, brands, disabled = false, onMessage, side = false }: {
   value: TrendDraft;
   onChange: (patch: Partial<TrendDraft>) => void;
   brands: { id: string; name: string }[];
   disabled?: boolean;
   onMessage: (type: ToastVariant, m: string) => void;
+  /** true = คอลัมน์ข้างในหน้าเทรนด์ (1 คอลัมน์ · ไม่มีช่องรูป เพราะผนังรูปอยู่ข้าง ๆ แล้ว) */
+  side?: boolean;
 }) {
   const t = useT();
   const [hexInput, setHexInput] = useState("");
@@ -81,7 +84,7 @@ export function TrendFields({ value, onChange, brands, disabled = false, onMessa
   const togglePlatform = (p: string) => onChange({ platforms: v.platforms.includes(p) ? v.platforms.filter((x) => x !== p) : [...v.platforms, p] });
 
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div className={`grid grid-cols-1 gap-4 ${side ? "" : "md:grid-cols-2"}`}>
       {/* ซ้าย: ชื่อ · รูป · สี */}
       <div className="space-y-3">
         <label className="block">
@@ -89,16 +92,18 @@ export function TrendFields({ value, onChange, brands, disabled = false, onMessa
           <input value={v.title} disabled={disabled} maxLength={80} onChange={(e) => onChange({ title: e.target.value })}
             placeholder={t("เช่น โทนพาสเทลหน้าหนาว", "e.g. Winter pastel tone")} className={inputCls} />
         </label>
-        <div>
-          <span className={labelCls}>{t(`รูปอ้างอิง (3–${TREND_MAX_REFS} รูป · อัป/ลากวาง/Ctrl+V)`, `Reference images (3–${TREND_MAX_REFS})`)}</span>
-          <div className="mt-1">
-            <BriefRefSlots imagesOnly max={TREND_MAX_REFS} images={v.ref_images} links={[]} disabled={disabled}
-              onImages={(keys) => onChange({ ref_images: keys })} onLinks={() => {}} onMessage={onMessage} />
+        {!side && (
+          <div>
+            <span className={labelCls}>{t(`รูปอ้างอิง (สูงสุด ${TREND_MAX_REFS} รูป)`, `Reference images (up to ${TREND_MAX_REFS})`)}</span>
+            <div className="mt-1">
+              <ImageAttachKeys value={v.ref_images} disabled={disabled} folder="content-brief" libraryKey="creative-trend" contextLabel={v.title || undefined}
+                onChange={(keys) => {
+                  if (keys.length > TREND_MAX_REFS) onMessage("info", t(`ใส่ได้สูงสุด ${TREND_MAX_REFS} รูป`, `Up to ${TREND_MAX_REFS} images`));
+                  onChange({ ref_images: keys.slice(0, TREND_MAX_REFS) });
+                }} />
+            </div>
           </div>
-          {v.ref_images.length > 0 && v.ref_images.length < 3 && (
-            <p className="mt-1 text-[11px] text-amber-600">{t("แนะนำอย่างน้อย 3 รูป", "At least 3 images recommended")}</p>
-          )}
-        </div>
+        )}
         <div>
           <span className={labelCls}>{t(`โทนสี (3–${TREND_MAX_COLORS} สี)`, `Colour tone (3–${TREND_MAX_COLORS})`)}</span>
           <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -138,14 +143,14 @@ export function TrendFields({ value, onChange, brands, disabled = false, onMessa
       {/* ขวา: คืออะไร · ใช้ยังไง · เห็นที่ไหน · วันที่ · แบรนด์ */}
       <div className="space-y-3">
         <label className="block">
-          <span className={labelCls}>{t("คืออะไร (1 บรรทัด)", "What is it (one line)")}</span>
-          <input value={v.summary} disabled={disabled} maxLength={200} onChange={(e) => onChange({ summary: e.target.value })}
-            placeholder={t("เช่น สีอ่อนนุ่ม ฟ้า-ชมพู พื้นครีม", "e.g. soft blue-pink on cream")} className={inputCls} />
+          <span className={labelCls}>{t("รายละเอียด", "Details")}</span>
+          <textarea value={v.summary} disabled={disabled} maxLength={2000} rows={6} onChange={(e) => onChange({ summary: e.target.value })}
+            placeholder={t("เช่น สีอ่อนนุ่ม ฟ้า-ชมพู พื้นครีม · รูปทรง · วัสดุ · จุดเด่น", "e.g. soft blue-pink on cream · shapes · materials · key points")} className={areaCls} />
         </label>
         <label className="block">
-          <span className={labelCls}>{t("เราจะใช้ยังไง (1 บรรทัด)", "How we use it (one line)")}</span>
-          <input value={v.how_to_use} disabled={disabled} maxLength={200} onChange={(e) => onChange({ how_to_use: e.target.value })}
-            placeholder={t("เช่น แบนเนอร์ 12.12 + ปกรีลกระเป๋า", "e.g. 12.12 banner + bag reel covers")} className={inputCls} />
+          <span className={labelCls}>{t("เราจะใช้ยังไง", "How we use it")}</span>
+          <textarea value={v.how_to_use} disabled={disabled} maxLength={2000} rows={3} onChange={(e) => onChange({ how_to_use: e.target.value })}
+            placeholder={t("เช่น แบนเนอร์ 12.12 + ปกรีลกระเป๋า", "e.g. 12.12 banner + bag reel covers")} className={areaCls} />
         </label>
         <div>
           <span className={labelCls}>{t("เห็นที่ไหน (ไม่บังคับ)", "Where it was seen (optional)")}</span>
@@ -184,6 +189,7 @@ export function draftToPatch(d: Partial<TrendDraft>) {
   const out: Record<string, unknown> = {};
   if (d.title !== undefined) out.title = d.title.trim();
   if (d.ref_images !== undefined) out.ref_images = d.ref_images;
+  if (d.ref_meta !== undefined) out.ref_meta = d.ref_meta;
   if (d.colors !== undefined) out.colors = d.colors;
   if (d.summary !== undefined) out.summary = d.summary.trim() || null;
   if (d.how_to_use !== undefined) out.how_to_use = d.how_to_use.trim() || null;
@@ -196,9 +202,9 @@ export function draftToPatch(d: Partial<TrendDraft>) {
 }
 
 /** ข้อมูลเทรนด์จาก API → ร่างฟอร์ม */
-export function trendToDraft(x: { title: string; ref_images?: string[]; colors?: string[]; summary: string | null; how_to_use?: string | null; platforms: string[]; source_url: string | null; start_date: string | null; end_date: string | null; brand_id: string | null }): TrendDraft {
+export function trendToDraft(x: { title: string; ref_images?: string[]; ref_meta?: TrendRefMeta; colors?: string[]; summary: string | null; how_to_use?: string | null; platforms: string[]; source_url: string | null; start_date: string | null; end_date: string | null; brand_id: string | null }): TrendDraft {
   return {
-    title: x.title, ref_images: x.ref_images ?? [], colors: x.colors ?? [], summary: x.summary ?? "", how_to_use: x.how_to_use ?? "",
+    title: x.title, ref_images: x.ref_images ?? [], ref_meta: x.ref_meta ?? {}, colors: x.colors ?? [], summary: x.summary ?? "", how_to_use: x.how_to_use ?? "",
     platforms: x.platforms ?? [], source_url: x.source_url ?? "", start_date: x.start_date ?? "", end_date: x.end_date ?? "", brand_id: x.brand_id ?? "",
   };
 }
