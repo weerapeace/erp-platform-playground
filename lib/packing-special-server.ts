@@ -4,6 +4,7 @@
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { classifyNote } from "@/lib/gift-card-design";
+import { noteGiftWants } from "@/lib/order-buyer-note";
 import { instructionAddress, type CommandDetail } from "@/lib/order-ops";
 import { packSpecialItems, type SpecialItem } from "@/lib/packing";
 import { cleanPackClipConfig, PACK_CLIP_CONFIG_KEY } from "@/lib/packing-config";
@@ -22,6 +23,8 @@ export type OrderSpecial = {
   instructions: { id: string; commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; note: string | null; status: string; is_trial: boolean; address: string | null }[];
   gift_cards: { id: string; message: string | null; done: boolean }[];
   card_wanted: boolean;
+  /** ลูกค้าขอห่ออย่างเดียว (ไม่ได้ขอการ์ด) → ป้ายหน้าแพ็กเป็น "ห่อ" */
+  wrap_only: boolean;
   state: SpecialState;
 };
 
@@ -32,7 +35,8 @@ export async function loadOrdersSpecial(admin: Admin, orders: Row[]): Promise<Ma
   const out = new Map<string, OrderSpecial>();
   const noToId = new Map<string, string>();
   for (const o of orders) {
-    out.set(String(o.id), { instructions: [], gift_cards: [], card_wanted: classifyNote(orderBuyerNote(o)).card, state: emptySpecialState() });
+    const note = orderBuyerNote(o), wants = noteGiftWants(note);
+    out.set(String(o.id), { instructions: [], gift_cards: [], card_wanted: classifyNote(note).card, wrap_only: wants.wrap && !wants.card, state: emptySpecialState() });
     for (const n of [str(o.order_no), str(o.external_order_id)]) if (n) noToId.set(n, String(o.id));
   }
   const ids = [...out.keys()], nos = [...noToId.keys()];
@@ -73,7 +77,7 @@ export async function loadOrderSpecialById(admin: Admin, orderId: string): Promi
   if (error || !data) throw new Error(error?.message ?? "order not found");
   return loadOrderSpecial(admin, data as Row);
 }
-export const orderSpecialItems = (o: OrderSpecial, lang: "th" | "en" = "th"): SpecialItem[] => packSpecialItems(o.instructions, o.gift_cards, o.card_wanted, lang);
+export const orderSpecialItems = (o: OrderSpecial, lang: "th" | "en" = "th"): SpecialItem[] => packSpecialItems(o.instructions, o.gift_cards, o.card_wanted, lang, o.wrap_only);
 
 /** สวิตช์กลาง "ล็อกจนกว่างานพิเศษเสร็จ" (ตั้งค่าสถานีแพ็ค) — อ่านไม่ได้ = ถือว่าเปิด */
 export async function loadSpecialLock(admin: Admin): Promise<boolean> {

@@ -33,7 +33,8 @@ import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, instructionAddress, type CommandDetail, type noteEngraveCheck, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
-import { ENGRAVE_ASK_MISSING, INS_STAGE_INFO, INS_STAGES, NOTE_CARD_RE, NOTE_ROW_GROUP_LABEL, NOTE_WRAP_RE, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
+import { noteGiftWants } from "@/lib/order-buyer-note";
+import { ENGRAVE_ASK_MISSING, INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
 import { DateRangeInput } from "@/components/date-input/range";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
@@ -333,8 +334,8 @@ function cardWrapOf(r: NoteRow): { card: boolean; wrap: boolean; cmdCard: boolea
   const cmds = r.instructions.flatMap((i) => i.commands);
   const cmdWrap = cmds.some((c) => /ห่อ/.test(c));
   const cmdCard = cmds.some((c) => /การ์ด/.test(c) && !/ห่อ/.test(c));
-  const card = cmdCard || r.cards.length > 0 || NOTE_CARD_RE.test(r.note ?? "");
-  const wrap = cmdWrap || !!r.special_wrap?.length || NOTE_WRAP_RE.test(r.note ?? "");
+  const card = cmdCard || r.cards.length > 0 || noteGiftWants(r.note).card;
+  const wrap = cmdWrap || !!r.special_wrap?.length || noteGiftWants(r.note).wrap;
   return { card, wrap, cmdCard, cmdWrap };
 }
 

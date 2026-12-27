@@ -94,7 +94,7 @@ type ApiSession = { id: string; status: string; packer_id: string | null; packer
 type PackGiftCard = { id: string; message: string | null; done: boolean };
 /** คำสั่งพิเศษจากหน้า /order-ops/instructions (ห่อ/การ์ด/สลักชื่อ) */
 type PackInstruction = { id: string; commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; note: string | null; status: string; is_trial: boolean; address?: string | null };
-type Lookup = { /** 🔁 เปลี่ยนสินค้าที่ข้อมูลขัดกัน */ swap_problems?: string[]; order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; /** 🔒 ติ๊กงานพิเศษ + สวิตช์ล็อก */ special_state?: SpecialState; special_lock?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[]; gifts?: PackGift[];
+type Lookup = { /** 🔁 เปลี่ยนสินค้าที่ข้อมูลขัดกัน */ swap_problems?: string[]; order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; wrap_only?: boolean; /** 🔒 ติ๊กงานพิเศษ + สวิตช์ล็อก */ special_state?: SpecialState; special_lock?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[]; gifts?: PackGift[];
   /** 📦 งานส่งของเพิ่ม (lib/order-followup) — order = ออเดอร์เดิม · items = ของที่ต้องส่งตาม · ไม่มี = ออเดอร์ปกติ */
   followup?: { id: string; case_no: string | null; topic: string | null; status: string; address: string | null } | null };
 
@@ -136,7 +136,7 @@ const pickByCode = (g: PackGift, code: string): string | null => {
   return g.options?.find((o) => o.codes.some((x) => x.trim().toUpperCase() === c))?.sku_id ?? g.sku_id;
 };
 /** งานพิเศษของออเดอร์ (สลักชื่อ/ห่อ/การ์ด) — lib/packing packSpecialItems */
-const specialOf = (d: Lookup): SpecialItem[] => packSpecialItems(d.instructions ?? [], d.gift_cards ?? [], !!d.card_wanted, getLang());
+const specialOf = (d: Lookup): SpecialItem[] => packSpecialItems(d.instructions ?? [], d.gift_cards ?? [], !!d.card_wanted, getLang(), !!d.wrap_only);
 const spState = (d: Lookup): SpecialState => d.special_state ?? emptySpecialState();
 const spLock = (d: Lookup): boolean => !!d.special_lock && !d.followup;
 /** 🔒 งานพิเศษที่ยังขวางการจบออเดอร์ (ปิดสวิตช์/งานส่งตาม = ไม่ขวาง) */
@@ -144,7 +144,7 @@ const specialBlock = (a: Pick<Active, "data"> | null): SpecialItem[] => (a && sp
 /** ผลจาก API (ติ๊ก/ปลดล็อก/เช็กอีกครั้ง) → เฉพาะช่องงานพิเศษที่ส่งมา */
 const spPatch = (j: Record<string, unknown>): Partial<Lookup> => ({
   ...(Array.isArray(j.instructions) ? { instructions: j.instructions as PackInstruction[] } : {}), ...(Array.isArray(j.gift_cards) ? { gift_cards: j.gift_cards as PackGiftCard[] } : {}),
-  ...(typeof j.card_wanted === "boolean" ? { card_wanted: j.card_wanted } : {}), ...(j.special_state ? { special_state: cleanSpecialState(j.special_state) } : {}),
+  ...(typeof j.card_wanted === "boolean" ? { card_wanted: j.card_wanted, wrap_only: j.wrap_only === true } : {}), ...(j.special_state ? { special_state: cleanSpecialState(j.special_state) } : {}),
   ...(typeof j.special_lock === "boolean" ? { special_lock: j.special_lock } : {}),
 });
 /** ยังต้องรับทราบงานพิเศษอยู่ไหม (บล็อกการยิงสินค้า/จบ) */
@@ -1432,7 +1432,7 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
 
       {!!a.data.swap_problems?.length && <div role="alert" className="mb-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800"><Icon name="warning" className="mr-1" />{t("เปลี่ยนสินค้า แต่ข้อมูลยังไม่ชัด — ถามหัวหน้าก่อนแพ็ค", "Item change isn't clear — ask your lead before packing")}: <b className="font-mono">{a.data.swap_problems.join(" · ")}</b></div>}
       {special.length > 0 && <SpecialAlert items={special} state={spState(a.data)} lock={spLock(a.data)} {...spUi} ackAt={a.ackAt} ackBy={a.ackBy} station={station} onAck={onAck}
-        cardHref={(a.data.gift_cards?.length || a.data.card_wanted) ? (a.data.gift_cards?.[0] ? `/order-ops/gift-cards/edit?id=${a.data.gift_cards[0].id}` : `/order-ops/gift-cards/edit?order=${a.data.order.id}`) : null} />}
+        cardHref={(a.data.gift_cards?.length || (a.data.card_wanted && !a.data.wrap_only)) ? (a.data.gift_cards?.[0] ? `/order-ops/gift-cards/edit?id=${a.data.gift_cards[0].id}` : `/order-ops/gift-cards/edit?order=${a.data.order.id}`) : null} />}
 
       {a.gifts.length > 0 && <GiftAlert lines={a.gifts.map((g) => ({ key: g.key, gift: g.gift, qty: g.qty, count: itemCount(g), skipped: g.skipped, reason: g.reason, pick: g.pick }))}
         locked={special.length > 0 && !a.ackAt} onTick={onGiftTick} onSkip={onGiftSkip} onUnskip={onGiftUnskip} />}

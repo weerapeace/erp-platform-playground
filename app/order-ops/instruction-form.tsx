@@ -35,6 +35,7 @@ import { CopyButton } from "@/components/copy-button";
 import { LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { classifyNote } from "@/lib/gift-card-design";
+import { noteGiftWants } from "@/lib/order-buyer-note";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { PlatformOrderPicker, type PickedOrder } from "@/components/platform-order-picker";
@@ -409,22 +410,24 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     if (!row) { setLines([]); setLinesBase("[]"); setTaken(null); autoTicked.current = null; }
     autoFromNote(o.note);
   };
-  /** อ่านหมายเหตุลูกค้า → ติ๊กสลักชื่อ (+ชื่อที่เดาได้) / เพิ่มคำสั่งการ์ดธรรมดา ให้เอง · ไม่ทับที่กรอกแล้ว · เฉพาะคำสั่งใหม่ */
+  /** อ่านหมายเหตุลูกค้า → ติ๊กสลักชื่อ (+ชื่อที่เดาได้) / เพิ่มคำสั่งห่อ / การ์ดธรรมดา ตามที่ลูกค้าขอ (ไม่ชัด เช่น "เป็นของขวัญ" = ไม่เดา) · ไม่ทับที่กรอกแล้ว · เฉพาะคำสั่งใหม่ */
   const autoFromNote = (note: string | null) => {
     if (row || !note) { setAuto([]); return; }
     const cls = classifyNote(note);
     const g = guessEngraveFromNote(note);
     const regCard = commands.find((o) => o.is_active && commandBoxOf(o.label, o.value) === "card" && !/พิเศษ/.test(o.label))?.label ?? null;
     const wantEngrave = !!g.text || cls.engrave;
-    const wantCard = cls.card && !!regCard;
+    const wrapCmd = commands.find((o) => o.is_active && /ห่อ/.test(o.label))?.label ?? null;
+    const wants = noteGiftWants(note);
+    const adds = [wants.wrap ? wrapCmd : null, wants.card ? regCard : null].filter((c): c is string => !!c);
     setF((p) => ({
       ...p,
       // สลักติ๊กอยู่แล้ว (จากรหัสท้าย SKU/รุ่นต้องสลัก): เติมชื่อถ้ายังว่าง · ตำแหน่งจากหมายเหตุ (เช่น "แนวตั้ง") ใช้เมื่อรหัสท้าย SKU ไม่ได้บอกตำแหน่ง
       ...(wantEngrave ? (p.engrave ? { ...(p.engrave_text ? {} : { engrave_text: g.text ?? "" }), ...(g.position && !dec(p.sku)?.position ? { engrave_position: g.position } : {}) }
         : { engrave: true, engrave_text: p.engrave_text || g.text || "", engrave_type: g.type ?? p.engrave_type, engrave_position: g.position ?? p.engrave_position }) : {}),
-      ...(wantCard && regCard && !p.commands.includes(regCard) ? { commands: [...p.commands, regCard] } : {}),
+      ...(adds.length ? { commands: [...new Set([...p.commands, ...adds])] } : {}),
     }));
-    setAuto([...(wantEngrave ? ["สลักชื่อ"] : []), ...(wantCard && regCard ? [regCard] : [])]);
+    setAuto([...(wantEngrave ? ["สลักชื่อ"] : []), ...adds]);
   };
   const undoAuto = () => {
     setF((p) => ({ ...p, ...(auto.includes("สลักชื่อ") ? { engrave: false } : {}), commands: p.commands.filter((c) => !auto.includes(c)) }));
@@ -1265,10 +1268,11 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     ] as const);
     // กฎที่ระบบอ่านได้ (อ่านอย่างเดียว · ฝั่งซ้าย) — รหัสท้าย SKU / หมายเหตุลูกค้า
     const noteCls = buyerNote ? classifyNote(buyerNote) : null;
+    const noteWants = noteGiftWants(buyerNote);
     const rules: string[] = [
       ...listItems.filter((it) => decLabel(it.sku)).map((it) => t(`รหัส ${it.sku} = สลัก ${decLabel(it.sku)}`, `Code ${it.sku} = engrave ${decLabel(it.sku)}`)),
       ...(noteCls?.engrave ? [t("หมายเหตุลูกค้าพูดถึงการสลักชื่อ", "The customer's note mentions engraving")] : []),
-      ...(noteCls?.card ? [t("หมายเหตุลูกค้าพูดถึงการ์ด/ของขวัญ", "The customer's note mentions a card/gift")] : []),
+      ...(noteCls?.card ? [noteWants.wrap && noteWants.card ? t("หมายเหตุลูกค้าขอห่อ + การ์ด", "The customer's note asks for gift wrap + a card") : noteWants.wrap ? t("หมายเหตุลูกค้าขอห่อ", "The customer's note asks for gift wrap") : noteWants.card ? t("หมายเหตุลูกค้าพูดถึงการ์ด", "The customer's note mentions a card") : t("หมายเหตุลูกค้าพูดถึงของขวัญ (ไม่ได้บอกว่าห่อหรือการ์ด)", "The customer's note mentions a gift (wrap or card not stated)")] : []),
       ...(guess.text ? [t(`เดาชื่อสลักจากหมายเหตุ: ${guess.text}`, `Engraving name guessed from the note: ${guess.text}`)] : []),
       ...(auto.length ? [t(`เพิ่มให้แล้วจากหมายเหตุ: ${auto.map(cmdName).join(" · ")}`, `Added from the note: ${auto.map(cmdName).join(" · ")}`)] : []),
     ];

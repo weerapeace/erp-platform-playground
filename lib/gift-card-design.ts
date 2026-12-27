@@ -726,8 +726,8 @@ export function groupTemplates<T extends { id: string; group?: string | null; so
 
 export { buyerNoteOf, isGiftOrder } from "@/lib/order-buyer-note";
 
-const CARD_RE = /การ์ด|card|อวยพร|ข้อความ(?:แนบ|ถึง)|ห่อ|ของขวัญ|gift|ริบบิ้น|ribbon|wrap|วันเกิด|birthday|hbd|ครบรอบ|anniversary|valentine|วาเลนไทน์|ขอบคุณ(?:แม่|พ่อ)|congrat|ยินดี(?:ด้วย|กับ)|รับปริญญา|graduat/i;
-const ENGRAVE_RE = /สลัก|สลีก|ปั๊ม|ปั้ม|ปัก(?:ชื่อ)?|เลเซอร์|laser|engrav|emboss|พิมพ์(?:ชื่อ|คำ|ว่า)|พิมพ์\s*[A-Za-z]|ใส่ชื่อ|ชื่อ\s*[:：]|ฟอนต์|ฟร้อน|ฟ้อน|font|ตัวพิมพ์(?:ใหญ่|เล็ก)|พิมพ์จม/i;
+const CARD_RE = /การ์ด|card|อวยพร|ข้อความ(?:แนบ|ถึง)|ห่อ|ของขวัญ|gift(?:s|ing)?(?![a-z])|ริบบิ้น|ribbon|wrap|วันเกิด|birthday|hbd|ครบรอบ|anniversary|valentine|วาเลนไทน์|ขอบคุณ(?:แม่|พ่อ)|congrat|ยินดี(?:ด้วย|กับ)|รับปริญญา|graduat/i;
+const ENGRAVE_RE = /สลัก|สลีก|ปั๊ม|ปั้ม|ปัก(?:ชื่อ)?|เลเซอร์|laser|engrav|emboss|พิมพ์(?:ชื่อ|คำ|ว่า)|ชื่อ(?:ที่)?(?:จะ|ต้องการ|อยาก)?(?:ให้)?พิมพ์|พิมพ์\s*[A-Za-z]|ใส่ชื่อ|ชื่อ\s*[:：]|ฟอนต์|ฟร้อน|ฟ้อน|font|ตัวพิมพ์(?:ใหญ่|เล็ก)|พิมพ์จม/i;
 /** ชื่อล้วนสั้น ๆ (ไม่มีภาษาไทย) เช่น "Pasit" "KARUNA.M" "MN🤍" = ลูกค้าส่งชื่อมาสลัก */
 const NAME_ONLY_RE = /^[\p{L}\p{N}][\p{L}\p{N} .&'’\-_+]{0,28}[\p{L}\p{N}.]?\s*[\p{Extended_Pictographic}❤️]*$/u;
 const THAI_RE = /[฀-๿]/;

@@ -101,7 +101,7 @@ export function specialKindOf(command: string): SpecialKind {
  */
 const SPECIAL_KIND_EN: Record<SpecialKind, string> = { engrave: "Engrave", wrap: "Gift wrap", card: "Card", size: "Resize", other: "Note" };
 /** lang = "en" → ป้ายอังกฤษ (คำสั่งที่พิมพ์ไว้เป็นไทย = "Gift wrap (ห่อ)" ให้เห็นทั้งชนิดและคำเดิม) */
-export function packSpecialItems(ins: SpecialInstruction[], cards: SpecialGiftCard[] = [], cardWanted = false, lang: "th" | "en" = "th"): SpecialItem[] {
+export function packSpecialItems(ins: SpecialInstruction[], cards: SpecialGiftCard[] = [], cardWanted = false, lang: "th" | "en" = "th", wrapOnly = false): SpecialItem[] {
   const en = lang === "en";
   const out: SpecialItem[] = [];
   const seen = new Map<string, SpecialItem>();
@@ -131,7 +131,10 @@ export function packSpecialItems(ins: SpecialInstruction[], cards: SpecialGiftCa
     if (i.address && i.address.trim()) push({ kind: "other", label: en ? "Ship to another address (not the label)" : "ส่งที่อยู่อื่น (ไม่ใช่ตามใบปะหน้า)", text: i.address.trim(), todo: false, need: false, keys: [key("address")] });
   });
   cards.forEach((c, n) => push({ kind: "card", label: cards.length > 1 ? (en ? `Card ${n + 1}` : `การ์ดใบที่ ${n + 1}`) : (en ? "Card" : "การ์ด"), text: c.message?.trim() || null, todo: !c.done, need: !c.done, keys: [`card:${c.id ?? n}`] }));
-  if (!cards.length && cardWanted) push({ kind: "card", label: en ? "Customer asked for a card / gift wrap" : "ลูกค้าขอการ์ด/ห่อของขวัญ", text: en ? "Card not written yet" : "ยังไม่ได้เขียนการ์ด", todo: true, need: true, keys: ["card-wanted"] });
+  // ลูกค้าขอห่ออย่างเดียว: มีคำสั่ง "ห่อ" แล้ว = ติ๊กที่คำสั่งนั้นพอ (ไม่ทวงการ์ดที่ไม่ได้ขอ) · ยังไม่มีคำสั่ง = ยังล็อกไว้ให้ห่อก่อน
+  if (!cards.length && cardWanted && wrapOnly) {
+    if (!ins.some((i) => !i.is_trial && (i.commands ?? []).some((c) => specialKindOf(c) === "wrap"))) push({ kind: "wrap", label: en ? "Customer asked for gift wrap" : "ลูกค้าขอห่อของขวัญ", text: null, todo: true, need: true, keys: ["card-wanted"] });
+  } else if (!cards.length && cardWanted) push({ kind: "card", label: en ? "Customer asked for a card / gift wrap" : "ลูกค้าขอการ์ด/ห่อของขวัญ", text: en ? "Card not written yet" : "ยังไม่ได้เขียนการ์ด", todo: true, need: true, keys: ["card-wanted"] });
   return out;
 }
 

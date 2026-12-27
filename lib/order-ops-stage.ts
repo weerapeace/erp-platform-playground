@@ -6,6 +6,7 @@
  *
  * ไฟล์ล้วน (ไม่ยิง DB) — ฝั่ง API (/api/order-gift-cards view=notes) + ฝั่งหน้าจอ ใช้ร่วมกัน · เทสต์ lib/__tests__/order-ops-stage.test.ts
  */
+import { noteGiftWants } from "@/lib/order-buyer-note";
 import { commandBoxOf, engraveNeedsAsk, type CommandDetail } from "@/lib/order-ops";
 
 /** ป้ายช่องที่ขาด: ชื่อสลักมีตัวที่เครื่องทำไม่ได้ → ต้องทักลูกค้าก่อน (แบบ B · 2026-12-20) */
@@ -186,9 +187,6 @@ export function rowKindCommands(r: Pick<NoteFilterRow, "instructions">, spec: Ki
   }
   return { card, other };
 }
-/** หมายเหตุลูกค้าพูดถึงการ์ด / ห่อไหม — ใช้ทั้งป้ายในตารางและตัวนับชนิดงาน */
-export const NOTE_CARD_RE = /การ์ด|card|อวยพร|ข้อความ(?:แนบ|ถึง)|วันเกิด|birthday|hbd|ครบรอบ|anniversary|valentine|วาเลนไทน์|ขอบคุณ(?:แม่|พ่อ)|congrat|ยินดี(?:ด้วย|กับ)|รับปริญญา|graduat/i;
-export const NOTE_WRAP_RE = /ห่อ|ริบบิ้น|ribbon|wrap/i;
 /** งานการ์ด/ห่อที่ไม่ตรงคำสั่งที่มี (ลูกค้าขอแต่ยังไม่สร้างคำสั่ง · ชื่อคำสั่งเก่า) → นับเข้าการ์ดคำสั่งที่ใกล้ที่สุด (เจ้าของเลือก 2026-12-26 ข้อ 3)
  *  พูดถึงห่อ = "ห่อ" · พูดถึงการ์ด หรือไม่ชัด = "การ์ดธรรมดา" · พูดถึงทั้งคู่ = ทั้งสองช่อง — งานการ์ดทุกแถวต้องอยู่อย่างน้อย 1 ช่อง ไม่ตกหล่น */
 export function rowCardKinds(r: Pick<NoteFilterRow, "instructions" | "kind" | "note" | "special_wrap" | "cards">, spec: KindSpec): Set<string> {
@@ -196,8 +194,8 @@ export function rowCardKinds(r: Pick<NoteFilterRow, "instructions" | "kind" | "n
   if (card.size || !r.kind.card || !spec.card.length) return card;
   const isWrap = (l: string) => /ห่อ/.test(l);
   const cmds = r.instructions.flatMap((i) => i.commands ?? []);
-  const wrap = cmds.some(isWrap) || !!r.special_wrap?.length || NOTE_WRAP_RE.test(r.note ?? "");
-  const wantCard = cmds.some((c) => /การ์ด/.test(c) && !isWrap(c)) || !!r.cards?.length || NOTE_CARD_RE.test(r.note ?? "");
+  const wrap = cmds.some(isWrap) || !!r.special_wrap?.length || noteGiftWants(r.note).wrap;
+  const wantCard = cmds.some((c) => /การ์ด/.test(c) && !isWrap(c)) || !!r.cards?.length || noteGiftWants(r.note).card;
   const wrapOpt = spec.card.find((o) => isWrap(o.label));
   const plainOpt = spec.card.find((o) => /การ์ด/.test(o.label) && !/พิเศษ/.test(o.label) && !isWrap(o.label)) ?? spec.card.find((o) => !isWrap(o.label)) ?? spec.card[0];
   if (wrap && wrapOpt) card.add(wrapOpt.label);
