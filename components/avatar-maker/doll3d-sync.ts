@@ -8,12 +8,12 @@
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { tr } from "@/lib/lang";
 import {
-  A3D_CHUNK, A3D_LOOK_ID, A3D_PIECE_MAX, decodePiece, encodePiece, itemHash, planSync,
+  A3D_CHUNK, A3D_LOOK_ID, A3D_PIECE_MAX, decodePiece, encodePiece, itemHash, mergeFest, planSync,
   type A3dKind, type A3dPut, type A3dRow, type A3dShot, type Avatar3dPhoto, type LocalItem, type SyncStep,
 } from "@/lib/avatar3d";
 
 type Data = Record<string, unknown>;
-type ListKind = "slot" | "hair" | "makeup" | "logo" | "hand";
+type ListKind = "slot" | "hair" | "makeup" | "logo" | "hand" | "fest";
 type Snapshot = { look: Data; isNew: boolean; lists: Record<ListKind, { id: string; data: Data }[]>; gone: string[] };
 /** ของที่หน้า 3D เปิดให้ใช้ (public/doll3d — โมดูลบัญชี) */
 export type DollPage = {
@@ -32,8 +32,8 @@ export type DollSyncState = {
   /** เก็บกับบัญชีไม่ได้ (อยู่ในเครื่องนี้เท่านั้น) */ kept: { id: string; name: string; why: "big" | "quota" | "full" | "bad" }[];
 };
 const ACCT = "doll-acct";
-const LS = ["doll-look", "doll-slots", "doll-slots-gone", "doll-hair-sets", "doll-makeups", "doll-bag-logos", "doll-hands", "doll-hands-gone", "doll-gone"];
-const LISTS: ListKind[] = ["slot", "hair", "makeup", "logo", "hand"];
+const LS = ["doll-look", "doll-slots", "doll-slots-gone", "doll-hair-sets", "doll-makeups", "doll-bag-logos", "doll-hands", "doll-hands-gone", "doll-fests", "doll-fests-gone", "doll-gone"];
+const LISTS: ListKind[] = ["slot", "hair", "makeup", "logo", "hand", "fest"];
 type Acct = { uid: string | null; base: Record<string, { rev: number; h: string; dv?: string }> };
 
 class Off extends Error {}
@@ -70,7 +70,7 @@ const readAcct = (): Acct => { try { const a = JSON.parse(localStorage.getItem(A
 const writeAcct = (a: Acct) => { try { localStorage.setItem(ACCT, JSON.stringify(a)); } catch { /* พื้นที่เต็ม: รอบหน้าเทียบใหม่จากค่าจริง */ } };
 const rid = () => `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const cardData = (c: Card): Data => { const { id: _i, del: _d, ...d } = c; void _i; void _d; return d; };
-const nameOf = (kind: A3dKind, d: Data): string | null => { const n = kind === "look" ? d.nm : kind === "slot" ? (d.s as Data | undefined)?.nm : kind === "piece" ? d.name : kind === "hand" ? d.n : d.nm; return typeof n === "string" && n.trim() ? n.trim().slice(0, 60) : null; };
+const nameOf = (kind: A3dKind, d: Data): string | null => { const n = kind === "look" ? d.nm : kind === "slot" ? (d.s as Data | undefined)?.nm : kind === "piece" ? d.name : kind === "hand" || kind === "fest" ? d.n : d.nm; return typeof n === "string" && n.trim() ? n.trim().slice(0, 60) : null; };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** รอหน้า 3D พร้อม (null = เปิดไม่ขึ้น/หน้าเก่าที่ยังไม่มีโมดูลบัญชี) */
@@ -223,7 +223,8 @@ export function startDollSync(win: DollWindow, page: DollPage, onState: (s: Doll
       if (!L.snap.lists.slot.some((o) => itemHash("slot", { s: o.data.s }) === same)) page.put("slot", [{ id: rid(), data: { s: { ...l.data, nm: nameOf("look", l.data) ?? tr("ตัวที่แต่งในเครื่องนี้", "Made on this device") }, img: page.thumb() } }]);
       if (page.look(r.data)) { const { tab: _t, ...d } = page.get().look; void _t; acct.base[s.id] = { rev: r.rev, h: itemHash("look", d) }; }
     } else if (s.do === "keepBoth" && r && l) {
-      await copyIn(r); acct.base[s.id] = { ...acct.base[s.id], rev: r.rev, h: r.kind === l.kind ? itemHash(r.kind, r.data) : "" };   // รอบถัดไป = แก้ฝั่งเดียว → ส่งของเครื่องนี้ขึ้น
+      if (r.kind === "fest") page.put("fest", [{ id: s.id, data: mergeFest(l.data, r.data) }]); else await copyIn(r);
+      acct.base[s.id] = { ...acct.base[s.id], rev: r.rev, h: r.kind === l.kind ? itemHash(r.kind, r.data) : "" };   // รอบถัดไป = แก้ฝั่งเดียว → ส่งของเครื่องนี้ขึ้น
     } else if (s.do === "push" && l) {
       let file: A3dPut["file"]; const dv = new Map<string, string>(), hs = new Map([[s.id, l.hash]]);
       if (wantsFile(l, acct)) { const u = await upload(s.id); if (u === "big" || u === "quota") { skip.set(s.id, l.hash); keep(s.id, nameOf(l.kind, l.data), u); return; } if (u !== "none") file = u; dv.set(s.id, String(l.data.dv ?? "0")); }

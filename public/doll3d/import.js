@@ -534,7 +534,7 @@ const upd = async c => { await set('m', c) };
 const saveArea = async (q, c) => { const r = q.r; r.msk = await pack(q.ms); await set('d', r); c.dv = mark(); await set('m', c) };
 const trash = async c => { takeOff(c); c.del = Date.now(); await upd(c) }, back = async c => { delete c.del; await upd(c) };
 const purge = async c => { takeOff(c); drop(c.id); gone.add(c.id); L = L.filter(m => m !== c); I.list = L; count(); if (c.rdy) { c.off = 1; await set('m', c); ram.d.delete(c.id); await tx('d', 'readwrite', o => o.delete(c.id)).catch(() => {}) } else await rid(c.id) };
-I.cards = async () => { if (!I.list) await load(); return L }; I.toggle = id => { const c = card(id); if (!c) return; U.sel = id; if (worn(id)) takeOff(c); else wear(c) }; I.pick = id => { U.sel = id; key = '' }; I.share = async id => { if (!I.list) await load(); const c = card(id); if (c?.who) { delete c.who; await upd(c); X.paintUI() } };
+I.cards = async () => { if (!I.list) await load(); return L }; I.toggle = id => { const c = card(id); if (!c) return; U.sel = id; if (worn(id)) takeOff(c); else wear(c) }; I.pick = id => { U.sel = id; key = '' }; I.rename = async (id, n) => { const c = card(id); if (!c) return; c.name = n; await upd(c); again() }; I.bin = async (id, on) => { const c = card(id); if (!c) return; if (on) await trash(c); else await back(c); again() }; I.share = async id => { if (!I.list) await load(); const c = card(id); if (c?.who) { delete c.who; await upd(c); X.paintUI() } };
 
 // ---- which spot of the cloth's picture is under the pointer: the piece is drawn once with its picture coordinates as colour ----
 let PT_ = null;

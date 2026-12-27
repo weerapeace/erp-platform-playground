@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  A3D_LOOK_ID, activeAvatar3d, decodePiece, encodePiece, itemHash, normalizeShot, pic3dMap, planSync, stableJson,
+  A3D_LOOK_ID, activeAvatar3d, decodePiece, encodePiece, itemHash, normalizeShot, pic3dMap, mergeFest, planSync, stableJson,
   type LocalItem, type RemoteItem, type SyncBase, type SyncStep,
 } from "@/lib/avatar3d";
 import { photoOff, photoOn, type ProfileForPhoto } from "@/lib/avatar3d-photo";
@@ -218,6 +218,13 @@ describe("บันทึกลงบัญชี", () => {
     const d = fakeDb([], { refuse: "hand" }), r = await putItems(d.admin, me, [hand, slot("s11")]);
     expect(r[0]).toMatchObject({ id: "h11", code: "bad" }); expect(r[1]).toEqual({ id: "s11", rev: 1 });
     expect(d.rows.map((x) => x.kind)).toEqual(["slot"]);
+  });
+  it("เทศกาล: เก็บได้ · แก้ชนกันจากสองเครื่อง = รวมรายการ ลบต้องลบทั้งคู่", async () => {
+    const d = fakeDb();
+    expect((await putItems(d.admin, me, [{ id: "fest-xm", kind: "fest", rev: 0, name: "คริสต์มาส", data: { a: ["top:xmPina"] } }]))[0]).toEqual({ id: "fest-xm", rev: 1 });
+    expect(mergeFest({ n: "ก", a: ["top:a", "top:b"] }, { n: "ข", a: ["top:b", "bot:c"], h: 5 })).toEqual({ n: "ก", a: ["top:a", "top:b", "bot:c"] });
+    expect(mergeFest({ n: "ก" }, { a: ["top:b"] })).toEqual({ n: "ก", a: ["top:b"] });
+    expect(mergeFest({ h: 1 }, { h: 2 })).toEqual({ h: 1 });
   });
   it("ตัวที่แต่งอยู่: จดประวัติไม่ถี่กว่า 10 นาที", async () => {
     const d = fakeDb(), look = (rev: number, top: number) => ({ id: "look", kind: "look", rev, data: { top } });

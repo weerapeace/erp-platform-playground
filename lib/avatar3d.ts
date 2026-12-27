@@ -1,19 +1,19 @@
 /**
  * ตัวละคร 3D ในบัญชี (ของกลาง ใช้ทั้งหน้าจอ/API/เทสต์) — docs/avatar-3d.md หัวข้อ "เก็บกับบัญชี"
- *   เก็บอะไร : ตัวที่แต่งอยู่ (look) · ตัวละครของฉัน (slot) · ลุคแต่งหน้า (makeup) · ชุดผม (hair) · ชิ้นที่นำเข้า (piece) · โลโก้กระเป๋า (logo) · ท่ามือของฉัน (hand)
+ *   เก็บอะไร : ตัวที่แต่งอยู่ (look) · ตัวละครของฉัน (slot) · ลุคแต่งหน้า (makeup) · ชุดผม (hair) · ชิ้นที่นำเข้า (piece) · โลโก้กระเป๋า (logo) · ท่ามือของฉัน (hand) · เทศกาล (fest)
  *   เก็บที่ไหน: ตาราง avatar3d_items (ของใครของมัน อ่าน/เขียนผ่าน /api/avatar-3d เท่านั้น) · รูปโปรไฟล์ = user_profiles.avatar_3d
- *   กติกาสองเครื่อง (planSync): ของที่ "หาย" จากเครื่อง = ดึงกลับ · ลบจริงเฉพาะที่ผู้ใช้กดลบ · แก้ชนกัน = เก็บไว้ทั้งสองตัว ไม่ทับเงียบ ๆ
+ *   กติกาสองเครื่อง (planSync): ของที่ "หาย" จากเครื่อง = ดึงกลับ · ลบจริงเฉพาะที่ผู้ใช้กดลบ · แก้ชนกัน = เก็บไว้ทั้งสองตัว ไม่ทับเงียบ ๆ (เทศกาล = รวมรายการเข้าด้วยกัน)
  */
 export * from "@/lib/avatar3d-pic";
 
-export const A3D_KINDS = ["look", "slot", "makeup", "hair", "piece", "logo", "hand"] as const;
+export const A3D_KINDS = ["look", "slot", "makeup", "hair", "piece", "logo", "hand", "fest"] as const;
 export type A3dKind = (typeof A3D_KINDS)[number];
 export const isA3dKind = (v: unknown): v is A3dKind => typeof v === "string" && (A3D_KINDS as readonly string[]).includes(v);
 /** รหัสของ "ตัวที่แต่งอยู่" (คนละ 1 ตัว) */
 export const A3D_LOOK_ID = "look";
 export const A3D_ID = /^[a-z0-9][a-z0-9_-]{2,39}$/i;
 /** จำนวนสูงสุดต่อคน (เผื่อมากกว่าที่หน้า 3D ให้เก็บ เพราะแก้ชนกันแล้วเก็บเพิ่มอีกตัว) */
-export const A3D_MAX: Record<A3dKind, number> = { look: 1, slot: 60, makeup: 60, hair: 60, piece: 200, logo: 40, hand: 60 };
+export const A3D_MAX: Record<A3dKind, number> = { look: 1, slot: 60, makeup: 60, hair: 60, piece: 200, logo: 40, hand: 60, fest: 60 };
 export const A3D_DATA_MAX = 450_000;               // ตัวอักษรของค่าต่อ 1 ชิ้น (รูปโลโก้ฝังในค่า)
 export const A3D_PIECE_MAX = 10 * 1024 * 1024;     // ชิ้นที่นำเข้า 1 ชิ้น
 export const A3D_TOTAL_MAX = 100 * 1024 * 1024;    // ไฟล์ทั้งหมดต่อคน
@@ -57,6 +57,14 @@ export function itemHash(kind: A3dKind, data: Record<string, unknown>): string {
 
 /** ลายนิ้วมือของ "หน้าตา" (ชื่อเปลี่ยนไม่ต้องถ่ายรูปใหม่) */
 export const lookSig = (look: Record<string, unknown>): string => { const { nm: _n, ...d } = look; void _n; return itemHash("look", d); };
+
+/** เทศกาลเดียวกันถูกแก้จากสองเครื่อง: รวมรายการเสื้อผ้าของทั้งคู่ · ชื่อและแสงใช้ของเครื่องนี้ก่อน · ลบไว้ต้องลบทั้งคู่ถึงจะนับว่าลบ */
+export function mergeFest(mine: Record<string, unknown>, theirs: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...theirs, ...mine }, a = mine.a, b = theirs.a;
+  if (Array.isArray(a) && Array.isArray(b)) out.a = [...new Set([...a, ...b])].slice(0, 80);
+  if (!(mine.h && theirs.h)) delete out.h;
+  return out;
+}
 
 // ── เทียบเครื่องกับบัญชี ─────────────────────────────────────────────────────
 export type LocalItem = { id: string; kind: A3dKind; hash: string };

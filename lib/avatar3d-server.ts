@@ -65,7 +65,7 @@ async function trashFile(userId: string, up: string | null, parts: number | null
 export async function listItems(admin: SupabaseClient, userId: string): Promise<{ off: true } | { off?: false; items: A3dRow[]; used: number } | { error: string }> {
   const { data, error } = await admin.from("avatar3d_items").select(COLS).eq("user_id", userId).order("created_at");
   if (error) return isMissingDb(error) ? { off: true } : { error: "โหลดตัวละครจากบัญชีไม่สำเร็จ" };
-  const rows = (data ?? []) as Db[], old = Date.now() - A3D_TRASH_DAYS * DAY;
+  const rows = ((data ?? []) as Db[]).filter((r) => isA3dKind(r.kind)), old = Date.now() - A3D_TRASH_DAYS * DAY;
   // ถังขยะเกิน 30 วัน → ลบจริง (ทีละน้อย ไม่ให้หน้ารอนาน)
   const dead = rows.filter((r) => r.deleted_at && Date.parse(r.deleted_at) < old).slice(0, 10);
   for (const r of dead) {
