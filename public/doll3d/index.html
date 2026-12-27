@@ -4692,9 +4692,11 @@ function tapDraw(w,h){const now=performance.now(),dt=Math.min(100,now-TP.t);TP.t
  if(now-TP.q>TP.iv||!TR||TR.H<2){tapShot();TP.dirty=1}if(TP.dirty){tapMask();TP.dirty=0}
  const L=TR,u=L.ov.uniforms,ac=R.autoClear;u.m.value=L.M.texture;u.g.value=L.G.texture;u.px.value.set(1.05/w,1.05/h);u.a.value=TP.a;u.wa.value=TP.src==='row'?0:.08;L.ms.material=L.ov;R.autoClear=false;try{R.setRenderTarget(null);R.render(L.sc,L.cm)}finally{R.autoClear=ac}}
 // open a page of the panel. Nothing on the figure changes by this
-const tapHas=([t,s])=>{const b=document.getElementById('tab-'+t);return b&&!b.hidden&&!(isM()&&!sAll&&(t==='make'||t==='fit'&&/^(dress|xm)$/.test(s)))},tapList=k=>TPD[k][1]().filter(tapHas);let tapK='';
+const tapHas=([t,s])=>{const b=document.getElementById('tab-'+t);return b&&!b.hidden&&!(isM()&&!sAll&&(t==='make'||t==='fit'&&/^(dress|xm)$/.test(s)))},tapList=k=>{const l=TPD[k][1](),g=tapM&&TPM[k];return(g?[g,...l.filter(q=>q[0]!==g[0]||q[1]!==g[1])]:l).filter(tapHas)};let tapK='',tapM=false;
+// touched while the make-up tab is open: the same place on the face opens its make-up instead of its shape
+const TPM={eye:['make','eye','แต่งตา'],brow:['make','eye','แต่งตา'],mouth:['make','lip','สีปาก'],cheek:['make','cheek','แก้ม'],nose:['make','cheek','แก้ม'],face:['make','mk','แต่งหน้า']};
 const tapOpen=([t,s])=>{if(S.tab!==t||s&&sub[t]!==s){if(s)sub[t]=s;goTab(t);apply();save(false)}else tapUI();for(const id of['tab-'+t,'sub-'+t+'-'+s])document.getElementById(id)?.scrollIntoView({inline:'center',block:'nearest'})};
-const tapPick=k=>{window.DOLLI?.choose?.({hair:'iH',top:'iT',bot:'iB',hat:'iA',cap:'iC'}[k]);const l=tapList(k);if(!l.length)return;tapK=k;tapOpen(l[0])};
+const tapPick=k=>{window.DOLLI?.choose?.({hair:'iH',top:'iT',bot:'iB',hat:'iA',cap:'iC'}[k]);tapM=S.tab==='make';const l=tapList(k);if(!l.length)return;tapK=k;tapOpen(l[0])};
 const tapC=document.createElement('div');tapC.id='tapC';tapC.hidden=true;tapC.setAttribute('role','group');document.getElementById('subs').after(tapC);
 function tapUI(){if(!tapC)return;const l=tapK?tapList(tapK):[],i=l.findIndex(([t,s])=>t===S.tab&&(!s||sub[t]===s));if(i<0)tapK='';tapC.hidden=i<0||l.length<2||l.length===2&&l[0][0]===l[1][0];if(tapC.hidden)return;const n=tapK==='top'&&isDr()?'เดรส':TPD[tapK][0],g=n+l.join('|');if(tapC.dataset.g!==g){tapC.dataset.g=g;tapC.setAttribute('aria-label',trS(n));tapC.innerHTML='<b></b>'+l.map(([t,s,x])=>'<button data-tg="'+t+' '+s+'">'+x+'</button>').join('');tapC.firstChild.textContent=trS(n)}[...tapC.querySelectorAll('button')].forEach((b,j)=>b.setAttribute('aria-pressed',j===i))}
 tapC.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;e.stopPropagation();tapOpen(b.dataset.tg.split(' '))});
