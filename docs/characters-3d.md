@@ -29,7 +29,7 @@
 ต้นฉบับ = `C:/erp-local/char-all` (รวมของ mascot-3d · anime-gal · pixie-punk-3d ซึ่งเก็บไว้เป็นต้นแบบ ห้ามแก้)
 
 1. ปั้นชิ้นใหม่ใน `char-all` ด้วยสกิล `/anime-3d-character` · ลุคตั้งต้นของตัวใหม่ = `starts/web/<ตัว>.json`
-2. เทียบว่าตัวเดิมไม่เปลี่ยน: `node cmp3.cjs pink|blonde|punk` · ลองสลับข้ามตัว: `node mix.cjs` · กดทุกปุ่ม: `bash work/ut.sh`
+2. เทียบว่าตัวเดิมไม่เปลี่ยน: `node work/same.cjs before` ก่อนเริ่มทำ แล้ว `after` ตอนเสร็จ · ของใหม่ครบทุกตัว: `node work/libcheck.cjs` · ลองสลับข้ามตัว: `node mix.cjs` · กดทุกปุ่ม: `bash work/ut.sh`
 3. `node scripts/char3d-pack.mjs <หน้า.html> all <โฟลเดอร์> <โปรแกรมวาด.json หรือ -> <โฟลเดอร์ลุคตั้งต้น>` (ต้องได้ `same: true`) · ไม่ใส่โปรแกรมวาด = ครั้งแรกบน Windows ช้าลง
 4. `node scripts/char3d-upload.mjs <.env.local> <ไฟล์.bin>` — ส่งก่อนขึ้นโค้ดเสมอ
 5. ใส่ `version` + `bytes` ใน `CHAR3D_KIT` · ตัวใหม่เพิ่มแถวใน `CHARACTERS` + `cover.webp` + `run.webp` (8 ช่อง ช่องละ 260 px หันซ้าย)

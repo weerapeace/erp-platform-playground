@@ -715,6 +715,9 @@ C.skinning_pars_vertex+=`
     // Distribute shoulder rotation into the outer cap, keeping the inner fold on the torso.
     float arc=1.-smoothstep(.52,2.56,acos(clamp(ts/lr,-1.,1.)));
     float blendCap=mix(w/max(w+cW,.0001),arc,top+(1.-top)*.36*(1.-smoothstep(.18,.39,lr))*(1.-uMan));
+    // arm lifted to the front (sitting, crossed arms): the front of the shoulder is the inner fold, so the turn is spread straight across the shoulder; the rule above would fold the cloth over itself there and tear it
+    float fw=smoothstep(.28,.56,lqR(vec4(-uLimbC.xyz,uLimbC.w),uLimb[j+4].xyz).z);
+    blendCap=mix(blendCap,smoothstep(-.12,.34,(k==0?1.:-1.)*rs.x-.25*max(rs.y,-.10)),fw);
     lmV=(ws+cW)*ks;lmW*=1.-ks;lmR*=1.-mC2*ks;lmS=lqN(uLimbC,q0,blendCap);lmC=R;lmD=uLimb[j+9].xyz;
     // cloth hanging between arm and body (both pull on it, or far off the arm) is blended the plain way
     float fl=max(smoothstep(0.,.25,1.-w),smoothstep(.38,.58,length(r-a*(a<0.?d0.xyz:d1.xyz))));lmR+=W*m2*(lmW/max(ws,1e-4))*fl;lmW*=1.-fl;}
