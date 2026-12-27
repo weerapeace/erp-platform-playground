@@ -37,6 +37,9 @@ describe("characters-3d files", () => {
     expect((characterParts(c) - 1) * CHAR3D_PART).toBeLessThan(c.bytes);
     expect(read(key, "app.js")).not.toMatch(/localStorage\.setItem\(K\+/);
   });
+  it("pink punk keeps its approved skin shading (pixieFit6.surface), other characters stay without it", () => {
+    for (const c of CHARACTERS) expect(/float arc4=/.test(read(c.key, "app.js")) && /vec3 eye4=/.test(read(c.key, "app.js")), c.key).toBe(c.key === "punk-pink");
+  });
   it("unknown character = null", () => { expect(characterOf("../x")).toBeNull(); });
 
   it("every Thai word on the maker page has English", () => {
