@@ -3860,10 +3860,13 @@ fitControl.innerHTML='<button type="button" aria-pressed="false">ดูผ้า
 const fitHint=document.createElement('p');
 fitHint.className='row act';Object.assign(fitHint.dataset,{key:'fitHint',tab:'body',s:'up'});
 fitHint.innerHTML='<button type="button">ใช้สัดส่วนผู้ใหญ่สำหรับปรับผ้า</button><small style="flex-basis:100%">ปรับทรงหุ่น ขนาดหัวและดวงตา โดยเก็บชุดเดิมไว้ กดย้อนกลับเพื่อคืนค่า</small>';
-fitHint.firstElementChild.onclick=e=>{
- e.stopPropagation();
+function useAdultFit(){
  const male=isM();
  Object.assign(S,{b27:0,b23:1,b6:male?-1.8:-2.15,fg:male?'m':(S.fg==='b'||S.fg==='p')?'p':'a',f4:male?Math.min(0,S.f4||0):-1.23,f17:-.59,pre:'',bpre:['b15','b16','mb5'].includes(S.bpre)?S.bpre:'',fpre:''});
+}
+fitHint.firstElementChild.onclick=e=>{
+ e.stopPropagation();
+ useAdultFit();
  apply();save();
 };
 panel.querySelector('[data-key="chestContour"]').before(fitHint,fitControl);
@@ -3965,10 +3968,12 @@ panel.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)retu
  if(b.id==='mkrnd'){mkRnd();S.pre=S.fpre='';apply();save();return}if(D_.rs){const[t,u]=D_.rs.split(' ');for(const k in opt)if(opt[k].tab===t&&opt[k].sub===u)for(const x of k in DEF?[k]:SETS[k]?[...SETS[k][0],...Object.keys(SETS[k][1])]:k==='ep'?[...EF,...EPK]:[])if(x in DEF)S[x]=MDEF(x);S.pre=S.fpre='';apply();save();return}
  if(b.id==='rand'){surprise();apply();save();return}if(D_.reset){const mm=isM(),mf='mf5';reset(new RegExp(D_.reset));if(D_.reset[1]==='f'){S.fpre=S.bf='';S.cr='2';S.ir=S.hl=S.bst=S.lst=S.ear='0';S.bcl=S.eye2=0}else{S.bpre='b1';S.fg=''}if(mm)D_.reset[1]==='f'?Object.assign(S,SCD,FACE[mf],{fpre:mf}):Object.assign(S,BODY.mb2,{bpre:'mb2'});S.pre='';apply();save();return}
  const{k,v}=D_;if(!k)return;if(k==='sex'){sexGo(v);return}if(SETS[k]){imOff(k);if(k==='mshs')offOld();putSet(k,v);S.pre=S.fpre='';apply();save();return}if(k==='es'||k==='ep'){(k==='es'?setES:setEP)(v);S.pre=S.fpre='';apply();save();return}if(k==='hair')hPrev=S.hair;const mw=mvKeep();if(k==='hat'||k==='clip'||k==='glass'||NWD[k])wearC(k,v);const pv=S[k];wearF(k,v);imOff(k);S[k]=opt[k].sw?+v:v;mvBack(mw);seen(k);if(isM()){if(k==='top'&&v==='msuit'){S.bot='trouser';S.bc=CC(COAT,S.tc)}if(k==='tc'&&S.top==='msuit'&&S.bot==='trouser'&&S.bc===CC(COAT,pv))S.bc=CC(COAT,S.tc)}if(k==='clip'||k==='tie')turnTo(k==='clip'?/^(bowl|claw|2)$/.test(v):v!=='0'&&(/^(pony|lowpony|halftail)$/.test(S.hT)||S.hL==='up'&&/^(mid|sidep|tuck|crown|slickb)$/.test(S.hT)||v==='ribl'&&/^(bun|half)$/.test(S.hT)));if(k==='hair')S.hk='';if(k==='hL'&&S.hT==='sbun')S.hT='bun';if(k==='snP')S.bg=0;if(k==='bg')S.snP='0';if(k==='pose'&&/^bag/.test(v)){if(!BAGK[S.bag]?.w.includes('hand')&&S.bag!=='basket'){S.bag='tote';S.bgB=BGD.tote}S.bgW=v==='bag2'&&BAGK[S.bag].w.includes('arm')?'arm':'hand'}if(k==='bag'){if(pv!==v&&(pv==='none'?S.bgB===DEF.bgB:S.bgB===BGD[pv]))S.bgB=BGD[v]??DEF.bgB;if(pv!==v&&BAGK[v])S.bgW=BAGK[v].w[0]==='back'?'hand':BAGK[v].w[0];turnTo(BAGB.test(v))}if(k==='bgK'){if(pv==='0'?S.bgKc===DEF.bgKc:S.bgKc===KGD[pv])S.bgKc=KGD[v]??S.bgKc}if(k==='pre'){const t=S.tab;const own=S.lit!=='0'&&S.lit!==DEF.lit&&S.lit!==(PRE[S.pre]||{}).lit,kp={bg:PRE[v].lit&&!own?0:S.bg};if(own||PRE[v].lit)for(const x of LXS)kp[x]=S[x];for(const x of LXK)if(x[0]==='s')kp[x]=S[x];Object.assign(S,DEF,PRE[v],{pre:v,tab:t,...kp},own?{lit:S.lit}:{});goPose();if(t==='start')aim()}else if(k==='fpre'){reset(FACE[v].skin==null?/^f(?!9[89]$|100$)\d/:/^f\d/);S.bf='';Object.assign(S,{bst:'0',bcl:0,lst:'0',lash:'0',ir:'0',hl:'0',lk:0,shd:0,cr:'2',blush:.35,freck:0,dsk:0,ear:'0',eye2:0,shp:'0',shd2:0,lin:'0',linc:0,blp:'0',blc:0,mole:'0',gem:'0',gemc:0,...SCD},FACE[v])}else if(k==='bpre'){
- const keepFit=!isM()&&chestAdult()&&(v==='b15'||v==='b16');
+ const autoFit=v==='b15'||v==='b16';
+ const keepFit=autoFit&&!isM()&&chestAdult();
  const headSize=S.b6;
  reset(/^b\d/);S.fg='';Object.assign(S,BODY[v]);
  if(keepFit)Object.assign(S,{fg:v==='b15'?'p':'a',b23:1,b27:0,b6:headSize});
+ else if(autoFit)useAdultFit();
 }else if(k==='pose'){S.bn=S.hsA='';S.hgL=S.hgR=0;goPose()}else if(k==='bot'){if(v==='jeans'&&![1,2,5].includes(S.bc))S.bc=1;if(v!=='jeans'&&v!=='dnm'&&(S.bc===1||S.bc===2))S.bc=0}
  if(k==='bag'||k==='bgW')hsGrip();if(k==='msc')S.fpre='';if(!['pre','pose','expr','bg','lit',...LXK].includes(k))S.pre='';apply();save()});
 const valid=(k,v)=>k in DEF&&(k==='snP'&&v==='own'?true:k==='snI'?typeof v==='string'&&/^\w{0,24}$/.test(v):/^i[TBHAC]$/.test(k)?typeof v==='string'&&IMRE.test(v):k==='mv'?typeof v==='string'&&v.length<2400&&/^[\w:;,.-]*$/.test(v):k==='mkO'?typeof v==='string'&&/^[ecldp]*$/.test(v):k==='bgT'?typeof v==='string'&&v===bgCut(v):k==='bgL'?typeof v==='string'&&/^\w{0,10}$/.test(v):k==='em'||k==='nem'?typeof v==='string'&&v===emCut(v):k==='hsA'?typeof v==='string'&&/^(B\.\w{1,9}|[LR]\.\w{1,9}(;[LR]\.\w{1,9})?)?$/.test(v):k==='hsU'?v==='0'||v==='1':k==='nm'?typeof v==='string'&&v.length<=40:k==='bn'||k==='bf'?typeof v==='string'&&v.length<1200&&/^[\w:;,.-]*$/.test(v):opt[k]?.sw?typeof v==='number'?!!opt[k].sw[v]:/^#[0-9a-f]{6}$/i.test(v):opt[k]?.items?v===''||opt[k].items.some(i=>i[0]===v):typeof v===typeof DEF[k]&&(typeof v!=='number'||Math.abs(v)<=Math.max(1,opt[k]?.hi||0)+1e-6));
