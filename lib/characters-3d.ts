@@ -10,13 +10,14 @@ export const CHARACTERS_3D_EDIT = "characters3d.edit" as const;
 export const CHAR3D_PART = 4 * 1024 * 1024;
 
 /** คลังรวม = ไฟล์เดียว ทุกตัวใช้ร่วมกัน (ลุคตั้งต้นของแต่ละตัวอยู่ในไฟล์นี้ด้วย) */
-export const CHAR3D_KIT = { key: "all", version: "9a448ca6a249", bytes: 38886649 };
+export const CHAR3D_KIT = { key: "all", version: "e464a3950f5f", bytes: 45037675 };
 
 export type Character3d = { key: string; th: string; en: string };
 export const CHARACTERS: Character3d[] = [
   { key: "pink-girl", th: "สาวผมชมพู", en: "Pink girl" },
   { key: "blonde-pink", th: "สาวผมทองปลายชมพู", en: "Blonde with pink tips" },
   { key: "punk-pink", th: "พังก์ชมพู", en: "Pink punk" },
+  { key: "bunpink", th: "สาวมวยผมชมพู", en: "Pink buns" },
 ];
 export const characterOf = (key: unknown): Character3d | null => CHARACTERS.find((c) => c.key === key) ?? null;
 export const char3dFileKey = (): string => `char3d/${CHAR3D_KIT.key}/${CHAR3D_KIT.version}.bin`;
