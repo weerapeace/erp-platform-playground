@@ -13,7 +13,7 @@ import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-sta
 import { SaveButton } from "@/components/save-button";
 import { ErrorState } from "@/components/state-views";
 import { useToast } from "@/components/toast";
-import { CHAR3D_KIT, CHAR3D_PART, cleanLook, cleanThumb, lookKey, upgradeLook, type Character3d, type Look } from "@/lib/characters-3d";
+import { CHAR3D_KIT, CHAR3D_PART, cleanLook, cleanThumb, lookKey, upgradeDraft, DRAFT_KIT, type Character3d, type Look } from "@/lib/characters-3d";
 import { characterPart, createLook, LookError, saveLook, trashLook, type SavedLook } from "./store";
 import { ShotDialog, type Shot } from "./photo-dialog";
 import { RunLoader } from "./run-loader";
@@ -27,10 +27,10 @@ type Host = {
 type FrameWindow = Window & { char3dOpen?: (h: Host) => void };
 
 const draftKey = (c: string, id?: string | null) => `char3d-draft:${c}:${id ?? "new"}`;
-/** kit = รุ่นของคลังชิ้นส่วน (2 = คลังรวม) */
+/** kit = รุ่นของคลังชิ้นส่วน (2 = คลังรวม · 3 = ผม กระโปรง และของห้อยขยับแบบใหม่) */
 type Draft = { look: Look; base: number; kit?: number };
-const readDraft = (k: string, character: string): Draft | null => { try { const d = JSON.parse(localStorage.getItem(k) ?? "null"); const look = cleanLook(d?.look); return look ? { look: d.kit === 2 ? look : upgradeLook(character, look), base: Number(d.base) || 0 } : null; } catch { return null; } };
-const writeDraft = (k: string, d: Draft | null) => { try { if (d) localStorage.setItem(k, JSON.stringify({ ...d, kit: 2 })); else localStorage.removeItem(k); } catch { /* ที่เก็บเต็ม/ปิดไว้ */ } };
+const readDraft = (k: string, character: string): Draft | null => { try { const d = JSON.parse(localStorage.getItem(k) ?? "null"); const look = cleanLook(d?.look); return look ? { look: upgradeDraft(character, look, Number(d.kit) || 1, k.endsWith(":new")), base: Number(d.base) || 0 } : null; } catch { return null; } };
+const writeDraft = (k: string, d: Draft | null) => { try { if (d) localStorage.setItem(k, JSON.stringify({ ...d, kit: DRAFT_KIT })); else localStorage.removeItem(k); } catch { /* ที่เก็บเต็ม/ปิดไว้ */ } };
 
 export function CharacterEditor({ character, saved, count, canEdit, onBack, onCreated }: {
   character: Character3d; saved: SavedLook | null; count: number; canEdit: boolean; onBack: () => void; onCreated: (id: string) => void;

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { CHAR3D_KIT, CHAR3D_PART, CHARACTERS, char3dFileKey, char3dParts, characterOf, cleanLook, cleanLookName, cleanThumb, lookDiffCount, lookKey, upgradeLook } from "@/lib/characters-3d";
+import { CHAR3D_KIT, CHAR3D_PART, CHARACTERS, char3dFileKey, char3dParts, characterOf, cleanLook, cleanLookName, cleanThumb, lookDiffCount, lookKey, upgradeDraft, upgradeLook } from "@/lib/characters-3d";
 import { isSafeR2Key } from "@/lib/r2";
 
 const PUB = join(process.cwd(), "public/char3d");
@@ -15,6 +15,12 @@ describe("characters-3d look", () => {
     expect(cleanLook([1])).toBeNull();
     expect(cleanLook(null)).toBeNull();
     expect(cleanLook(Object.fromEntries(Array.from({ length: 401 }, (_, i) => [`k${i}`, 1])))).toBeNull();
+  });
+  it("keeps hair edits but caps their size", () => {
+    const cut = "AAZgA".repeat(90);
+    expect(cleanLook({ e_b: cut, p_hmv: "silk", z_f0: "#8b52d6" })).toEqual({ e_b: cut, p_hmv: "silk", z_f0: "#8b52d6" });
+    expect(cleanLook({ e_b: "A".repeat(24001), e_s: "<b>", c_hair: cut })).toEqual({});
+    expect(Object.keys(cleanLook({ e_a: "A".repeat(24000), e_b: "A".repeat(24000), e_c: "A".repeat(24000) })!)).toHaveLength(2);
   });
   it("compares looks without caring about order or empty values", () => {
     expect(lookKey({ a: 1, b: 2, c: 0 })).toBe(lookKey({ b: 2, a: 1 }));
@@ -56,6 +62,11 @@ describe("characters-3d files", () => {
     expect(upgradeLook("pink-girl", { c_hair: "#ffffff" })).toMatchObject({ a_pcap: 1, a_ehoo: 1, c_hair: "#ffffff" });
     expect(upgradeLook("blonde-pink", { p_fin: "glow" }).p_fin).toBe("glow");
     expect(upgradeLook("punk-pink", { p_sock: "off" }).p_sock).toBe("knee");
+  });
+  it("unsaved new characters get the new motion, saved ones stay as they were", () => {
+    expect(upgradeDraft("bunpink", { c_hair: "#ffffff" }, 2, true)).toEqual({ p_hmv: "silk", p_psk: "soft", p_pdg: "on", c_hair: "#ffffff" });
+    expect(upgradeDraft("bunpink", { eo: 5 }, 2, false)).toEqual({ eo: 5 });
+    expect(upgradeDraft("bunpink", { eo: 5 }, 3, true)).toEqual({ eo: 5 });
   });
   it("unknown character = null", () => { expect(characterOf("../x")).toBeNull(); });
 

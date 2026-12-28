@@ -64,10 +64,10 @@ const lib = code.slice(0, cut);
 let app = code.slice(start + 21, end);
 const swap = (re, to, name) => { const n = [...app.matchAll(new RegExp(re.source, "g"))].length; if (n !== 1) throw new Error(`${name}: เจอ ${n} จุด`); app = app.replace(re, () => to); };
 swap(/try\{localStorage\.setItem\(K\+'-last',JSON\.stringify\(SHV\)\)\}catch\{\}/, "__H.changed(clean(SHV))", "autosave");
-swap(old ? /try\{const o=JSON\.parse\(localStorage\.getItem\(K\+'-last'\).{0,20}?;Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/ : /try\{const sg=JSON\.stringify\(START\.look\).{0,260}?Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/,
+swap(old ? /try\{const o=JSON\.parse\(localStorage\.getItem\(K\+'-last'\).{0,20}?;Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/ : /try\{const sg=JSON\.stringify\(START\.look\).{0,600}?Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/,
   "Object.assign(SHV,cleanV(__H.look||START.look));window.char3d={get:()=>clean(SHV),thumb:small,put:v=>put(cleanV(v)),start:()=>clean(cleanV(START.look)),mark:()=>{BASE={...SHV}},say};", "start look");
 if (!app.includes("window.char3dShot")) throw new Error("photo: หาห้องถ่ายไม่เจอ");
-swap(/\(function f\(\)\{requestAnimationFrame\(f\);/, "(function f(){requestAnimationFrame(f);if(window.char3dSkip?.(!!goal||Math.abs(SPX)>.004||Math.abs(SPV)>.03))return;", "loop");
+swap(/\(function f\(\)\{requestAnimationFrame\(f\);/, "(function f(){requestAnimationFrame(f);if(window.char3dSkip?.(!!goal||!!SEQ||Math.abs(SPX)>.004||Math.abs(SPV)>.03))return;", "loop");
 swap(/\$\('#shsv'\)\.onclick=add;/, "$('#shsv').onclick=()=>__H.save();", "save");
 swap(/\$\('#lbb'\)\.onclick=\(\)=>\{saved\(\);/, "$('#lbb').onclick=()=>{", "library");
 if (/localStorage\.setItem\(K\+/.test(app)) throw new Error("ยังมีที่เก็บในเบราว์เซอร์เหลืออยู่");

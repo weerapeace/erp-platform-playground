@@ -10,7 +10,7 @@ export const CHARACTERS_3D_EDIT = "characters3d.edit" as const;
 export const CHAR3D_PART = 4 * 1024 * 1024;
 
 /** คลังรวม = ไฟล์เดียว ทุกตัวใช้ร่วมกัน (ลุคตั้งต้นของแต่ละตัวอยู่ในไฟล์นี้ด้วย) */
-export const CHAR3D_KIT = { key: "all", version: "cb7b085d7bde", bytes: 46355827 };
+export const CHAR3D_KIT = { key: "all", version: "e1e39bb7869a", bytes: 47303615 };
 
 export type Character3d = { key: string; th: string; en: string };
 export const CHARACTERS: Character3d[] = [
@@ -29,17 +29,21 @@ export const characterRun = (key: string): string => `/char3d/${key}/run.webp`;
 export type Look = Record<string, string | number>;
 const LOOK_KEY = /^[A-Za-z][A-Za-z0-9_]{0,23}$/, LOOK_TEXT = /^(#[0-9a-fA-F]{6}|[A-Za-z0-9_-]{1,24})$/;
 const MAX_KEYS = 400;
+/** รอยตัด/ดัดผม (e_<ชิ้นผม>) เก็บเป็นรหัสย่อยาวกว่าค่าอื่น · รวมทุกชิ้นไม่เกิน HAIR_TOTAL */
+const HAIR_KEY = /^e_[A-Za-z]\d*$/, HAIR_TEXT = /^[A-Za-z0-9_-]{1,24000}$/, HAIR_TOTAL = 60000;
 
 /** ทำความสะอาดลุค: รับแค่ตัวเลข / สี / รหัสชิ้น (หน้าปั้นตรวจกับรายการจริงอีกชั้น) · ผิดรูป = null */
 export function cleanLook(raw: unknown): Look | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const out: Look = {};
+  let hair = 0;
   const entries = Object.entries(raw as Record<string, unknown>);
   if (entries.length > MAX_KEYS) return null;
   for (const [k, v] of entries) {
     if (!LOOK_KEY.test(k)) continue;
     if (typeof v === "number" && Number.isFinite(v)) { if (v !== 0) out[k] = Math.round(Math.max(-1000, Math.min(1000, v)) * 100) / 100; }
     else if (v === true) out[k] = 1;
+    else if (typeof v === "string" && HAIR_KEY.test(k)) { if (HAIR_TEXT.test(v) && (hair += v.length) <= HAIR_TOTAL) out[k] = v; }
     else if (typeof v === "string" && LOOK_TEXT.test(v)) out[k] = v;
   }
   return out;
@@ -53,6 +57,12 @@ export function upgradeLook(character: string, l: Look): Look {
   if (character === "blonde-pink") return { a_pcap: 1, a_pear: 1, a_ptat: 1, p_fin: "clear", ...l };
   if (character === "punk-pink") return { a_ehoo: 1, a_esta: 1, p_lash: "cat", p_brw: "cat", p_fin: "glow", ...l, ...(l.p_sock === "off" ? { p_sock: "knee" } : {}) };
   return l;
+}
+/** รุ่นของงานที่ค้างในเครื่อง · 3 = มีผม กระโปรง ของห้อยแบบขยับจริง (ตัวตั้งต้นเปิดทุกตัว) */
+export const DRAFT_KIT = 3;
+export function upgradeDraft(character: string, l: Look, kit: number, fresh: boolean): Look {
+  const a = kit >= 2 ? l : upgradeLook(character, l);
+  return kit < 3 && fresh ? { p_hmv: "silk", p_psk: "soft", p_pdg: "on", ...a } : a;
 }
 /** ลายเซ็นของลุค (เรียงชื่อช่อง) — ใช้เทียบว่าแก้แล้วยังไม่บันทึก */
 export const lookKey = (l: Look | null | undefined): string => JSON.stringify(Object.entries(l ?? {}).filter((e) => e[1]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
