@@ -22,6 +22,7 @@ import { MarketingSkuPickerModal, type SkuPickerCatalog } from "@/components/mar
 import { labelName } from "@/lib/marketing/sku-list";
 import { copyText } from "@/components/copy-button";
 import { AiModeSwitch, useAiPrompt } from "@/components/ai-prompt-mode";
+import { isContentTrialOn } from "./trial/gate";
 import { renderPrompt, type PromptVars } from "@/lib/subtask-prompt";
 import { usePushToast, useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
@@ -98,7 +99,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const pushToast = usePushToast();
   const toastApi = useToast();
   const { can } = useAuth();
-  const canAi = can("ai.caption" as never);
+  const canAi = can("ai.caption" as never) || isContentTrialOn();   // โหมดทดลอง = แผนตัวอย่าง ฿0 ลองได้ทุกคน
   // โหมด prompt กลาง: AI ปิด/งบหมด = ซ่อนปุ่ม AI ในระบบ (ใช้ปุ่มขอ prompt) · เลือกเองได้ (จำต่อคน) · prompt กลางแอดมินเติมก่อน/หลังได้
   const aiPrompt = useAiPrompt("ai.mass_plan");
   const aiReady = canAi && aiPrompt.mode === "api";

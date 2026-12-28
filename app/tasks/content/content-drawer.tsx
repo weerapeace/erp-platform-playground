@@ -61,6 +61,7 @@ import { ContentBriefCard } from "./content-brief";
 import { ShopLinkChips, useShopLinks } from "./shop-link-chips";
 import { LINK_ORDER, LINK_LABEL } from "@/lib/caption-links";
 import { postPageTarget } from "@/lib/platform-post-pages";
+import { isContentTrialOn } from "../content-calendar/trial/gate";
 import { AddToPlanModal } from "@/components/team-plan/add-to-plan";
 import { PlanLinkedBadge } from "@/components/team-plan/linked-badge";
 import { useCaptionDraft } from "./caption-draft-panel";
@@ -93,7 +94,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const [d, setD] = useState<ContentDetail | null>(null);
   const [titleEdit, setTitleEdit] = useState<string | null>(null);   // ดับเบิลคลิกหัว drawer = แก้ชื่อ (null = ไม่ได้แก้อยู่)
   const { can } = useAuth();
-  const canAiCaption = can("ai.caption");   // สิทธิ์กดปุ่มให้ AI เขียนแคปชั่น (มีค่าใช้จ่าย)
+  const canAiCaption = can("ai.caption") || isContentTrialOn();   // สิทธิ์กดปุ่มให้ AI เขียนแคปชั่น (มีค่าใช้จ่าย)
   const [caps, setCaps] = useState<ContentCaption[]>([]);
   const [touchedCaps, setTouchedCaps] = useState<Set<string>>(new Set());   // ช่องที่ผู้ใช้ "แก้เอง" (platform|caption / platform|hashtags)
   const [pullTo, setPullTo] = useState<string | null>(null);                // ป๊อป "ดึงแคปชั่นจากแพลตฟอร์มอื่น" — แพลตฟอร์มปลายทาง

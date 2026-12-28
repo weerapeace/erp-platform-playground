@@ -107,8 +107,8 @@ export function PostConfirmModal({
   const willChange = (k: string) => (effFit && ratios[k] != null ? fitTargetRatio(ratios[k], effFit) : null);
   const changed = effFit ? finalMedia.filter((m) => willChange(m.key) != null) : [];
   const igBad = igFeed && !effFit ? finalMedia.filter((m) => igRatioBad(ratios[m.key])) : [];
-  const procSrc = (k: string) => (effFit ? `/api/post-image?k=${encodeURIComponent(k)}&${fitQuery(effFit)}&w=700` : undefined);
-  const previewImages: PostImage[] = previewBase.map((im) => (im.type !== "video" && effFit ? { ...im, src: procSrc(im.key) } : im));
+  const procSrc = (k: string) => (effFit && !k.startsWith("data:") ? `/api/post-image?k=${encodeURIComponent(k)}&${fitQuery(effFit)}&w=700` : undefined);
+  const previewImages: PostImage[] = previewBase.map((im) => (im.type !== "video" && effFit ? { ...im, src: procSrc(im.key) ?? im.src } : im));
   const r0 = previewImages[0] ? ratios[previewImages[0].key] : undefined;
   const firstRatio = r0 != null ? (effFit ? fitTargetRatio(r0, effFit) ?? r0 : r0) : null;
 
@@ -121,7 +121,7 @@ export function PostConfirmModal({
 
   // ขนาดจริงของแต่ละรูป (โหลดครั้งเดียวต่อรูป) — บอกว่าคมพอไหม / เป็นต้นฉบับจาก Drive หรือรูปในระบบที่ย่อแล้ว
   useEffect(() => {
-    const todo = images.filter((im) => im.type !== "video").flatMap((im) => [im.key, ...(im.original ? [im.original] : [])]).filter((k) => !sizes[k]);
+    const todo = images.filter((im) => im.type !== "video").flatMap((im) => [im.key, ...(im.original ? [im.original] : [])]).filter((k) => !sizes[k] && !k.startsWith("data:"));
     if (!todo.length) return;
     let live = true;
     void Promise.all(todo.map(async (k) => {
@@ -358,7 +358,7 @@ export function PostConfirmModal({
         </div>
       </div>
 
-      <ImageLightbox images={photos.map((im) => ({ url: lbProc && effFit && willChange(im.key) != null ? `/api/post-image?k=${encodeURIComponent(im.key)}&${fitQuery(effFit)}&w=1600` : r2ImageUrl(im.key, 1600) ?? "", label: im.label }))}
+      <ImageLightbox images={photos.map((im) => ({ url: lbProc && effFit && !im.key.startsWith("data:") && willChange(im.key) != null ? `/api/post-image?k=${encodeURIComponent(im.key)}&${fitQuery(effFit)}&w=1600` : r2ImageUrl(im.key, 1600) ?? "", label: im.label }))}
         index={lb} onClose={() => { setLb(-1); setLbProc(false); }} onIndex={setLb}
         footer={() => lbKey ? (
           <>

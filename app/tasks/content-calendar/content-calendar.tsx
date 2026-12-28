@@ -34,6 +34,9 @@ import { postPageTarget } from "@/lib/platform-post-pages";
 import type { ContentCreatePreset } from "../content/content-create-modal";
 import { parentsFromParam } from "@/components/pickers/parent-param";
 import { StoryQuickModal } from "./story-quick-modal";
+import { isTrialId } from "@/lib/content-trial";
+import { useContentTrial } from "./trial/gate";
+import { TrialBadge, TrialBar, TrialEnterButton } from "./trial/trial-bar";
 import { clashesAt, storyChipOf } from "@/lib/content-post-slot";
 import { applyTaskTransition } from "../task-actions";
 import { statusMeta, statusLabel, isTerminal, useCreativeStatuses } from "../use-statuses";
@@ -331,6 +334,11 @@ function QuickView({ e, plats, open, anchor, rect, actions, onClose, onOpen, onF
 
 export function ContentCalendarView() {
   const t = useT();
+  // 🧪 โหมดทดลอง — ต้องอยู่ก่อน hook โหลดข้อมูลทุกตัว (เปิดด่านกั้นก่อนคำขอแรก) · docs/content-trial.md
+  const toast = useToast();
+  const trial = useContentTrial(() => toast.warning(t("โหมดทดลอง ไม่เปิดหน้าโพสต์จริง", "Trial mode doesn't open the real posting page")));
+  const readOnly = (e: { id: string }) => trial.on && !isTrialId(e.id);
+  const trialCls = (e: { id: string }) => (!trial.on ? "" : isTrialId(e.id) ? "rounded-lg outline-dashed outline-2 outline-offset-1 outline-amber-400" : "opacity-50 grayscale");
   const { platforms } = useCreativeOptions();
   const { statuses: taskStatuses } = useCreativeStatuses();
   // โหมดปฏิทิน: คอนเทนต์ (วันตั้งโพสต์) / งาน (กำหนดส่ง) / วางแผน — จำใน URL ?cal=task | ?cal=plan
@@ -436,7 +444,6 @@ export function ContentCalendarView() {
     revalidate: async () => { await Promise.all([itemsSWR.revalidate(true), proposalsSWR.revalidate(true)]); },
   }), [items, proposals, itemsSWR, proposalsSWR]);
   const planActions = usePlanActions(planSwr);
-  const toast = useToast();
   // แสดงแผน (การ์ดแผน/ข้อเสนอ AI/รอบเทมเพลต) — จำต่อคน ตามไปทุกเครื่อง
   const [showPlans, setShowPlans] = useUserPref<boolean>("content_calendar_show_plans", true, (v) => (typeof v === "boolean" ? v : null));
   const ctx = useContextMenu();
@@ -936,8 +943,9 @@ export function ContentCalendarView() {
       const jt = findJobType(jobTypesAll, e.jobType);
       const planTip = [PLAN_CARD_LABEL[e.planKind!] ? t(PLAN_CARD_LABEL[e.planKind!].th, PLAN_CARD_LABEL[e.planKind!].en) : "", jt ? `${t("ประเภทงาน", "Job type")}: ${jobTypeName(jt)}` : "", e.title, e.meta, e.planReason ? `${t("เหตุผล", "Why")}: ${e.planReason}` : "", e.brief ? `${t("บรีฟ", "Brief")}: ${e.brief}` : "", e.refKeys?.length ? t(`รูปอ้างอิง ${e.refKeys.length} รูป`, `${e.refKeys.length} reference image(s)`) : "", t("คลิกขวา/กดค้าง = เมนู", "Right-click / long-press = menu")].filter(Boolean).join(" · ");
       return (
-        <div className="relative" {...ctx.bind(() => cardMenu(e), { title: e.title })}>
-          <button draggable={canEditPlan && e.planKind !== "recurring"} onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
+        <div className={`relative ${trialCls(e)}`} {...ctx.bind(() => cardMenu(e), { title: e.title })}>
+          <TrialBadge id={e.id} posted={false} />
+          <button draggable={canEditPlan && e.planKind !== "recurring" && !readOnly(e)} onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
             onClick={(ev) => { ev.stopPropagation(); setQuickView(null); clickEntry(e, ev); }} title={planTip}
             className={`w-full text-left text-[10px] leading-tight px-1.5 py-1 rounded border flex items-center gap-1.5 cursor-pointer ${PLAN_CARD_CLS[e.planKind!]} ${sel ? "ring-2 ring-blue-500" : ""}`}>
             {planSm.mode && <span className={`h-3 w-3 shrink-0 rounded-sm border text-[8px] leading-none flex items-center justify-center ${sel ? "bg-blue-600 border-blue-600 text-white" : "bg-white border-slate-400"}`}>{sel ? "✓" : ""}</span>}
@@ -956,10 +964,11 @@ export function ContentCalendarView() {
       );
     }
     return (
-      <div className="relative group" {...(e.kind === "content" ? ctx.bind(() => cardMenu(e), { title: e.title }) : {})}
+      <div className={`relative group ${trialCls(e)}`} {...(e.kind === "content" ? ctx.bind(() => cardMenu(e), { title: e.title }) : {})}
         onMouseEnter={(ev) => { if (canHover && e.kind === "content") openQv(ev.currentTarget); }}
         onMouseLeave={() => { if (canHover) closeQv(); }}>
-        <button draggable onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
+        <TrialBadge id={e.id} posted={Object.values(e.postStatus ?? {}).includes("posted")} />
+        <button draggable={!readOnly(e)} onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
           onClick={(ev) => { ev.stopPropagation(); setQuickView(null); setDetail({ kind: e.kind, id: e.id }); }} title={canHover ? undefined : tip}
           className={story
             ? "w-full text-left text-[9px] leading-tight px-1 py-px rounded border border-pink-100 bg-pink-50/50 text-pink-700/80 flex items-center gap-1 cursor-pointer hover:border-pink-300"
@@ -1003,6 +1012,8 @@ export function ContentCalendarView() {
     );
   };
 
+  const trialBrand = brandOf(brandFilter !== "all" ? brandFilter : null) ?? brands[0] ?? null;
+  const trialBar = trial.on ? <TrialBar work={trial.work} storageFull={trial.storageFull} brand={trialBrand ? { id: trialBrand.id, name: trialBrand.name, color: trialBrand.color } : null} /> : null;
   const modeBtn = (m: CalMode) => `h-8 px-3 rounded-md text-sm font-medium transition inline-flex items-center gap-1.5 ${mode === m ? "bg-white text-violet-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`;
   const modeSwitch = (
     <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label={t("เลือกปฏิทิน", "Choose calendar")}>
@@ -1027,6 +1038,7 @@ export function ContentCalendarView() {
   if (mode === "plan") {
     return (
       <StandaloneShell title={t("วางแผนคอนเทนต์", "Content Plan")} icon="i:compass" accent="violet">
+        {trialBar}
         <div className="bg-white border-b border-slate-200 px-4 sm:px-8 py-6">
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-2xl font-bold text-slate-900"><Icon value="i:compass" className="mr-1" />{t("วางแผนคอนเทนต์", "Content Plan")}</h1>
@@ -1185,6 +1197,7 @@ export function ContentCalendarView() {
 
   return (
     <StandaloneShell title={L.title} icon={L.icon} accent="violet">
+      {trialBar}
       <div className="bg-white border-b border-slate-200 px-4 sm:px-8 py-6">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="min-w-0">
@@ -1196,6 +1209,7 @@ export function ContentCalendarView() {
             <p className="text-slate-500 mt-1">{L.desc}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {mode === "content" && !trial.on && <TrialEnterButton />}
             {mode === "content"
               ? <a href="/tasks/content" className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:clipboard-list" className="mr-1" />{t("รายการคอนเทนต์", "Content list")}</a>
               : <a href="/tasks?view=kanban" className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:folders" className="mr-1" />{t("บอร์ดงาน", "Task board")}</a>}

@@ -30,7 +30,20 @@ function notePermissionDenied(res: Response, status: number): void {
   }, () => undefined);
 }
 
+/**
+ * ด่านกลางของคำขอ (ปิดอยู่เสมอ ยกเว้นหน้าที่อยู่ในโหมดทดลอง — docs/content-trial.md)
+ * ตั้งแล้วทุก apiFetch ในหน้านั้นผ่าน fn ก่อน · fn ตัดสินเองว่าจะตอบผลจำลอง หรือเรียก send() ส่งของจริง
+ */
+export type ApiSend = (input: string, init?: RequestInit) => Promise<Response>;
+export type ApiInterceptor = (input: string, init: RequestInit, send: ApiSend) => Promise<Response>;
+let interceptor: ApiInterceptor | null = null;
+export function setApiInterceptor(fn: ApiInterceptor | null): void { interceptor = fn; }
+
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  return interceptor ? interceptor(input, init, sendApi) : sendApi(input, init);
+}
+
+async function sendApi(input: string, init: RequestInit = {}): Promise<Response> {
   const { data } = await supabaseBrowser.auth.getSession();
   const token = data.session?.access_token;
   const headers = new Headers(init.headers);
