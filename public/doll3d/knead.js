@@ -36,22 +36,24 @@ window.DOLLK3 = (X) => {
   const live = (a) => { const s = S[KNA[a].k]; return !!s && s.split("~")[0] === knKey(a); }, used = () => vols().filter(live);
   const amt = () => { const u = used(); return u.length ? +S[KNA[u[0]].k].split("~")[1] : 100; };
 
-  // ---- faces kept in this browser: the face sliders together with what was shaped by hand ----
-  let FL = [], gone = null, sel = -1; try { FL = (JSON.parse(localStorage.getItem("doll-faces")) || []).filter((o) => o && o.m); } catch {}
+  // ---- faces of mine (kept by index.html, in this browser and with the account): the face sliders together with what was shaped by hand ----
+  let gone = null, sel = -1, selId = "";
   let FK = null; const keys = () => FK ??= [...new Set([...Object.keys(DEF).filter((k) => /^f\d+$|^m_/.test(k)), "w_hd", "msc", "bf", "kF", ...[...body.querySelectorAll(".row[data-tab=face] [data-k]")].map((e) => e.dataset.k)])].filter((k) => k in DEF && !/^m?fpre$/.test(k));
   const now = () => { const o = {}; for (const k of keys()) if (S[k] !== DEF[k]) o[k] = S[k]; return o; }, sex = () => X.isM() ? "m" : "f";
-  const fput = () => X.store("doll-faces", JSON.stringify(FL));
+  const fput = () => { if (!X.store("doll-faces", JSON.stringify(KN.faces))) return false; X.acW("face", KN.faces); return true; };
+  // the list changed from another device or tab
+  KN.faced = () => { sel = KN.faces.findIndex((o) => o.id === selId); fbox(); KN.ui(); };
   const same = (o) => { const n = now(), a = Object.keys(n); return a.length === Object.keys(o.m).length && a.every((k) => o.m[k] === n[k]); };
   const fbox = () => {
     const tile = (a, i, img, name, raw) => { const b = document.createElement("button"), s = document.createElement("span"); b.className = "tile"; b.dataset.kn = a; b.dataset.i = i; if (img) { const m = new Image(); if (/^data:image\//.test(img)) m.src = img; m.alt = ""; b.append(m); } else { const e = document.createElement("em"); e.textContent = a === "fnew" ? "+" : "↺"; b.append(e); } if (raw) s.dataset.raw = 1; s.textContent = name; b.append(s); return b; };
-    const L = FL.map((o, i) => o.g === sex() ? tile("fuse", i, o.img, o.nm || trS("หน้าที่") + " " + (i + 1), !!o.nm) : null).filter(Boolean);
+    const L = KN.faces.map((o, i) => o.g === sex() ? tile("fuse", i, o.img, o.nm || trS("หน้าที่") + " " + (i + 1), !!o.nm) : null).filter(Boolean);
     if (gone) L.push(tile("fund", 0, "", "เอาหน้าที่ลบคืน"));
-    const n = tile("fnew", 0, "", FL.length >= 24 ? "เก็บครบ 24 หน้าแล้ว" : "บันทึกเป็นหน้าของฉัน"); n.disabled = FL.length >= 24; Q("knfs").replaceChildren(n, ...L);
+    const n = tile("fnew", 0, "", KN.faces.length >= 24 ? "เก็บครบ 24 หน้าแล้ว" : "บันทึกเป็นหน้าของฉัน"); n.disabled = KN.faces.length >= 24; Q("knfs").replaceChildren(n, ...L);
   };
 
   let tipK = "", fSex = "", arK = "";
   KN.ui = () => {
-    shotV++; if (S.tab !== "knead") return;
+    shotV++; selId = KN.faces[sel]?.id || ""; if (S.tab !== "knead") return;
     if (arK !== area()) { arK = area(); ring(null); } const a = area(), u = used(), T_ = TOOLS.find((t) => t[0] === U.tool);
     body.querySelectorAll("[data-kn=tool]").forEach((b) => press(b, b.dataset.v === U.tool));
     q("knK").hidden = U.tool !== "lock"; press(q("knK").querySelector("[data-kn=lk]"), !U.un); press(q("knK").querySelector("[data-kn=un]"), U.un);
@@ -63,8 +65,8 @@ window.DOLLK3 = (X) => {
     const tip = U.full ? "ปั้นเต็มที่แล้ว ย้อนหรือคืนบางจุดก่อน" : bare ? "ตอนนี้ไม่มีผมให้ปั้น เลือกทรงผมก่อน" : rest ? (a === "h" ? "รอยปั้นของทรงก่อนพักไว้ ใส่ทรงนั้นอีกครั้งจะกลับมา ถ้าปั้นทรงนี้จะใช้แทน" : "รอยปั้นของชุดก่อนพักไว้ ใส่ชุดนั้นอีกครั้งจะกลับมา ถ้าปั้นชุดนี้จะใช้แทน") : T_[3];
     if (tip !== tipK) { tipK = tip; q("knN").textContent = trS(tip); }
     if (fSex !== sex()) { fSex = sex(); sel = -1; fbox(); }
-    if (sel >= 0 && !FL[sel]) sel = -1; q("knG").hidden = q("knH").hidden = a !== "f" || sel < 0; const n = Q("knNm"); if (document.activeElement !== n) n.value = FL[sel]?.nm || ""; n.placeholder = trS("หน้าที่") + " " + (sel + 1);
-    Q("knfs").querySelectorAll("[data-kn=fuse]").forEach((e) => press(e, +e.dataset.i === sel)); if (sel >= 0) dis(b("fup"), same(FL[sel]));
+    if (sel >= 0 && !KN.faces[sel]) sel = -1; q("knG").hidden = q("knH").hidden = a !== "f" || sel < 0; const n = Q("knNm"); if (document.activeElement !== n) n.value = KN.faces[sel]?.nm || ""; n.placeholder = trS("หน้าที่") + " " + (sel + 1);
+    Q("knfs").querySelectorAll("[data-kn=fuse]").forEach((e) => press(e, +e.dataset.i === sel)); if (sel >= 0) dis(b("fup"), same(KN.faces[sel]));
     if (a !== "f") knUse(a === "c" ? "t" : a), a === "c" && knUse("b"); KN.view = 1; wake();
   };
   const KNVhas = (a, k) => knV(a)[k].some((v) => v > 127);
@@ -178,10 +180,10 @@ window.DOLLK3 = (X) => {
     if (a === "tool") { U.tool = b.dataset.v; re(); } else if (a === "lk" || a === "un") { U.un = a === "un"; re(); } else if (a === "mir") { U.mir = !U.mir; keep(); re(); }
     else if (a === "unall") { for (const v of used()) setPart(v, 5, ""); done(); } else if (a === "auto") { setPart("f", 2, S.kF && !+S.kF.split("~")[2] ? 1 : 0); done(); } else if (a === "bare") { KN.bare = !KN.bare; X.apply(); }
     else if (a === "peek") { KN.peek = KN.peek ? 0 : 1; X.apply(); } else if (a === "zero") { KN.peek = 0; for (const v of used()) S[KNA[v].k] = ""; done(); } else if (a === "undo") X.step(-1); else if (a === "redo") X.step(1);
-    else if (a === "fnew") { if (FL.length >= 24) return; KN.peek = 0; FL.push({ id: X.acId(), g: sex(), m: now(), img: X.snapPic(3, -0.05) }); if (!fput()) { FL.pop(); return; } gone = null; sel = FL.length - 1; fbox(); re(); }
-    else if (a === "fuse") { const o = FL[i]; if (!o) return; sel = i; KN.peek = 0; for (const k of keys()) { const v = o.m[k] ?? DEF[k]; S[k] = X.valid(k, v) ? v : DEF[k]; } S.fpre = ""; done(); }
-    else if (a === "fup") { const o = FL[sel]; if (o) { o.m = now(); o.img = X.snapPic(3, -0.05); fput(); fbox(); re(); } } else if (a === "fdel") { if (FL[sel]) { gone = [sel, FL.splice(sel, 1)[0]]; sel = -1; fput(); fbox(); re(); } } else if (a === "fund") { if (gone) { FL.splice(gone[0], 0, gone[1]); sel = gone[0]; gone = null; fput(); fbox(); re(); } }
+    else if (a === "fnew") { if (KN.faces.length >= 24) return; KN.peek = 0; KN.faces.push({ id: X.acId(), g: sex(), m: now(), img: X.snapPic(3, -0.05) }); if (!fput()) { KN.faces.pop(); return; } gone = null; sel = KN.faces.length - 1; fbox(); re(); }
+    else if (a === "fuse") { const o = KN.faces[i]; if (!o) return; sel = i; KN.peek = 0; for (const k of keys()) { const v = o.m[k] ?? DEF[k]; S[k] = X.valid(k, v) ? v : DEF[k]; } S.fpre = ""; done(); }
+    else if (a === "fup") { const o = KN.faces[sel]; if (o) { o.m = now(); o.img = X.snapPic(3, -0.05); fput(); fbox(); re(); } } else if (a === "fdel") { if (KN.faces[sel]) { gone = [sel, KN.faces.splice(sel, 1)[0]]; sel = -1; fput(); fbox(); re(); } } else if (a === "fund") { if (gone) { KN.faces.splice(gone[0], 0, gone[1]); sel = gone[0]; gone = null; fput(); fbox(); re(); } }
   });
-  { const n = Q("knNm"); n.addEventListener("input", (e) => { e.stopPropagation(); const o = FL[sel]; if (!o) return; o.nm = n.value.slice(0, 24); fput(); const s = Q("knfs").querySelector('[data-kn=fuse][data-i="' + sel + '"] span'); if (s) { s.dataset.raw = 1; s.textContent = o.nm || trS("หน้าที่") + " " + (sel + 1); } }); n.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") n.blur(); }); n.addEventListener("change", (e) => e.stopPropagation()); }
+  { const n = Q("knNm"); n.addEventListener("input", (e) => { e.stopPropagation(); const o = KN.faces[sel]; if (!o) return; o.nm = n.value.slice(0, 24); fput(); const s = Q("knfs").querySelector('[data-kn=fuse][data-i="' + sel + '"] span'); if (s) { s.dataset.raw = 1; s.textContent = o.nm || trS("หน้าที่") + " " + (sel + 1); } }); n.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") n.blur(); }); n.addEventListener("change", (e) => e.stopPropagation()); }
   fSex = sex(); fbox(); KN.dev = { U, at, shot, under, rad, gap, skin }; X.paintUI();
 };
