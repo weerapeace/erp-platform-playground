@@ -10,9 +10,10 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { setApiInterceptor, type ApiSend } from "@/lib/api";
 import { getLang, tr } from "@/lib/lang";
 import { markDirty, triggerRefresh } from "@/lib/refresh-bus";
-import {
-  TRIAL_ON_KEY, TRIAL_STATE_KEY, addTrialSamples, emptyTrial, handleTrialRequest, parseTrial, removeTrialItems, runTrialQueue, type TrialState,
-} from "@/lib/content-trial";
+import { TRIAL_ON_KEY, TRIAL_STATE_KEY, emptyTrial, parseTrial, type TrialState } from "@/lib/content-trial-core";
+
+// ตัวจำลอง (หนัก) โหลดเฉพาะตอนอยู่ในโหมดทดลอง · โหลดไม่สำเร็จ = คำขอล้ม ไม่มีทางหลุดไปของจริง
+const engine = () => import("@/lib/content-trial");
 
 // ── งานที่ลอง (ก้อนเดียว ตัวเดิมตลอด — ผู้จัดการคำขออ้างถึงตัวนี้) ──
 const work: TrialState = emptyTrial();
@@ -72,7 +73,7 @@ async function intercept(input: string, init: RequestInit, send: ApiSend): Promi
   if (typeof init.body === "string") { try { const j = JSON.parse(init.body) as unknown; if (j && typeof j === "object" && !Array.isArray(j)) body = j as Record<string, unknown>; } catch { /* ไม่ใช่ JSON = ตัวจำลองตัดสินจาก path */ } }
   const get = async (url: string) => { try { const r = await send(url); return r.ok ? (await r.json()) as Record<string, unknown> : null; } catch { return null; } };
   const jobsBefore = JSON.stringify(work.jobs.map((j) => j.status));
-  const run = chain.then(() => handleTrialRequest({ method, path: u.pathname.replace(/\/+$/, ""), query: u.searchParams, body }, work, { now: Date.now(), en: getLang() === "en", get }));
+  const run = chain.then(async () => (await engine()).handleTrialRequest({ method, path: u.pathname.replace(/\/+$/, ""), query: u.searchParams, body }, work, { now: Date.now(), en: getLang() === "en", get }));
   chain = run.catch(() => undefined);
   const a = await run;
   if (a.pass) {
@@ -105,6 +106,7 @@ function resume(): boolean {
   active = true;
   load();
   setApiInterceptor(intercept);
+  engine().catch(() => undefined);   // เตรียมไว้ก่อน
   guardWindowOpen();
   window.addEventListener("storage", (e) => { if (e.key === TRIAL_STATE_KEY) { load(); bump(); } });   // อีกแท็บแก้
   return true;
@@ -124,8 +126,8 @@ export function exitTrial(): void {
 
 const refresh = () => { save(); triggerRefresh(); };
 export const trialActions = {
-  sample(brand: { id: string; name: string; color?: string | null } | null) { const ids = addTrialSamples(work, Date.now(), brand); refresh(); return () => { removeTrialItems(work, ids); refresh(); }; },
-  runQueue() { const r = runTrialQueue(work, Date.now(), true); refresh(); return r; },
+  async sample(brand: { id: string; name: string; color?: string | null } | null) { const { addTrialSamples, removeTrialItems } = await engine(); const ids = addTrialSamples(work, Date.now(), brand); refresh(); return () => { removeTrialItems(work, ids); refresh(); }; },
+  async runQueue() { const r = (await engine()).runTrialQueue(work, Date.now(), true); refresh(); return r; },
   setFail(on: boolean) { work.failMode = on; save(); },
   clear() { const old = JSON.stringify(work); Object.assign(work, emptyTrial()); refresh(); return () => { Object.assign(work, JSON.parse(old) as TrialState); refresh(); }; },
 };

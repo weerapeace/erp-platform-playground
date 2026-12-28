@@ -14,7 +14,8 @@
 | ไฟล์ | หน้าที่ |
 |---|---|
 | `lib/api.ts` `setApiInterceptor` | ช่องเสียบด่าน (ปกติว่าง = ทำงานเหมือนเดิม) |
-| `lib/content-trial.ts` | กติกา: คำขอไหนส่งต่อ / จำลอง / กัน (pure มีเทสต์) |
+| `lib/content-trial-core.ts` | ส่วนเบา (ค่าคงที่ ชนิดข้อมูล) ที่หน้าปฏิทินโหลดเสมอ — ห้าม import ตัวจำลอง |
+| `lib/content-trial.ts` | ตัวจำลอง โหลดเฉพาะตอนเข้าโหมดทดลอง · กติกา: คำขอไหนส่งต่อ / จำลอง / กัน (pure มีเทสต์) |
 | `lib/content-trial-samples.ts` | แผน แคปชั่น ไอเดีย และชุดตัวอย่าง |
 | `app/tasks/content-calendar/trial/gate.ts` | ด่านฝั่งเบราว์เซอร์ + เก็บในเครื่อง |
 | `app/tasks/content-calendar/trial/trial-bar.tsx` | แถบ ปุ่ม เช็กลิสต์ ป้ายบนการ์ด |

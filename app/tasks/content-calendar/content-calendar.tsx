@@ -34,7 +34,7 @@ import { postPageTarget } from "@/lib/platform-post-pages";
 import type { ContentCreatePreset } from "../content/content-create-modal";
 import { parentsFromParam } from "@/components/pickers/parent-param";
 import { StoryQuickModal } from "./story-quick-modal";
-import { isTrialId } from "@/lib/content-trial";
+import { isTrialId } from "@/lib/content-trial-core";
 import { useContentTrial } from "./trial/gate";
 import { TrialBadge, TrialBar, TrialEnterButton } from "./trial/trial-bar";
 import { clashesAt, storyChipOf } from "@/lib/content-post-slot";

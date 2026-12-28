@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
-import { TRIAL_KEEP_DAYS, TRIAL_STEPS, isTrialId, type TrialState } from "@/lib/content-trial";
+import { TRIAL_KEEP_DAYS, TRIAL_STEPS, isTrialId, type TrialState } from "@/lib/content-trial-core";
 import { enterTrial, exitTrial, trialActions } from "./gate";
 
 export function TrialEnterButton() {
@@ -50,9 +50,9 @@ export function TrialBar({ work, storageFull, brand }: { work: TrialState; stora
           <span className="text-xs text-amber-800">{t(`ที่ลองไว้ ${items} โพสต์ · AI ฿0`, `${items} trial posts · AI ฿0`)}</span>
           <span className="flex-1" />
           <button type="button" className={btn} onClick={() => setOpen((v) => !v)} aria-expanded={open}><Icon name="done" />{t("เช็กลิสต์ฝึก", "Checklist")} {done}/{TRIAL_STEPS.length}</button>
-          <button type="button" className={btn} onClick={() => { const back = trialActions.sample(brand); toast.undo(t("ใส่ข้อมูลตัวอย่าง 8 โพสต์แล้ว", "Added 8 sample posts"), back, undo); }}><Icon value="i:calendar-plus" />{t("ใส่ข้อมูลตัวอย่าง", "Add samples")}</button>
+          <button type="button" className={btn} onClick={async () => { const back = await trialActions.sample(brand).catch(() => null); if (!back) { toast.error(t("โหลดไม่สำเร็จ กรุณาลองใหม่", "Couldn't load — please try again")); return; } toast.undo(t("ใส่ข้อมูลตัวอย่าง 8 โพสต์แล้ว", "Added 8 sample posts"), back, undo); }}><Icon value="i:calendar-plus" />{t("ใส่ข้อมูลตัวอย่าง", "Add samples")}</button>
           {queued > 0 && <button type="button" className={btn} title={t("ของจริงระบบจะโพสต์เองเมื่อถึงเวลา — ตรงนี้ข้ามเวลาให้เห็นผลเลย", "The real system posts on time — this skips ahead so you see the result")}
-            onClick={() => { const r = trialActions.runQueue(); (r.failed ? toast.warning : toast.success)(t(`จำลองโพสต์แล้ว ${r.posted}`, `Simulated ${r.posted} posted`) + (r.failed ? t(` · ไม่ผ่าน ${r.failed} — เปิด "คิวโพสต์" ดูเหตุผลแล้วส่งใหม่`, ` · ${r.failed} failed — see why in Post queue, then resend`) : "")); }}>
+            onClick={async () => { const r = await trialActions.runQueue().catch(() => null); if (!r) { toast.error(t("โหลดไม่สำเร็จ กรุณาลองใหม่", "Couldn't load — please try again")); return; } (r.failed ? toast.warning : toast.success)(t(`จำลองโพสต์แล้ว ${r.posted}`, `Simulated ${r.posted} posted`) + (r.failed ? t(` · ไม่ผ่าน ${r.failed} — เปิด "คิวโพสต์" ดูเหตุผลแล้วส่งใหม่`, ` · ${r.failed} failed — see why in Post queue, then resend`) : "")); }}>
             <Icon value="i:player-track-next" />{t(`ถึงเวลาโพสต์ (${queued})`, `Post now (${queued})`)}</button>}
           <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs text-amber-900" title={t("โพสต์ครั้งแรกจะไม่ผ่าน ให้ฝึกดูเหตุผลและส่งใหม่ — ส่งใหม่แล้วผ่าน", "The first try fails so you can practise reading the reason and resending")}>
             <input type="checkbox" checked={work.failMode} onChange={(e) => trialActions.setFail(e.target.checked)} className="accent-amber-600" />{t("จำลองโพสต์ไม่ผ่าน", "Simulate failures")}
