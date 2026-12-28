@@ -226,6 +226,11 @@ describe("บันทึกลงบัญชี", () => {
     expect(mergeFest({ n: "ก" }, { a: ["top:b"] })).toEqual({ n: "ก", a: ["top:b"] });
     expect(mergeFest({ h: 1 }, { h: 2 })).toEqual({ h: 1 });
   });
+  it("หน้าของฉัน (ปั้นเอง): เก็บได้พร้อมชื่อ", async () => {
+    const d = fakeDb();
+    expect((await putItems(d.admin, me, [{ id: "face1", kind: "face", rev: 0, name: "แก้มป่อง", data: { g: "f", nm: "แก้มป่อง", m: { f5: 0.2, kF: "~100~1~0.1000~AAAA~" } } }]))[0]).toEqual({ id: "face1", rev: 1 });
+    expect(d.rows[0]).toMatchObject({ kind: "face", name: "แก้มป่อง" });
+  });
   it("ตัวที่แต่งอยู่: จดประวัติไม่ถี่กว่า 10 นาที", async () => {
     const d = fakeDb(), look = (rev: number, top: number) => ({ id: "look", kind: "look", rev, data: { top } });
     await putItems(d.admin, me, [look(0, 1)]); await putItems(d.admin, me, [look(1, 2)]);

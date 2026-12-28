@@ -13,7 +13,7 @@ import {
 } from "@/lib/avatar3d";
 
 type Data = Record<string, unknown>;
-type ListKind = "slot" | "hair" | "makeup" | "logo" | "hand" | "fest";
+type ListKind = "slot" | "hair" | "makeup" | "logo" | "hand" | "fest" | "face";
 type Snapshot = { look: Data; isNew: boolean; lists: Record<ListKind, { id: string; data: Data }[]>; gone: string[] };
 /** ของที่หน้า 3D เปิดให้ใช้ (public/doll3d — โมดูลบัญชี) */
 export type DollPage = {
@@ -32,8 +32,8 @@ export type DollSyncState = {
   /** เก็บกับบัญชีไม่ได้ (อยู่ในเครื่องนี้เท่านั้น) */ kept: { id: string; name: string; why: "big" | "quota" | "full" | "bad" }[];
 };
 const ACCT = "doll-acct";
-const LS = ["doll-look", "doll-slots", "doll-slots-gone", "doll-hair-sets", "doll-makeups", "doll-bag-logos", "doll-hands", "doll-hands-gone", "doll-fests", "doll-fests-gone", "doll-gone"];
-const LISTS: ListKind[] = ["slot", "hair", "makeup", "logo", "hand", "fest"];
+const LS = ["doll-look", "doll-slots", "doll-slots-gone", "doll-hair-sets", "doll-makeups", "doll-bag-logos", "doll-hands", "doll-hands-gone", "doll-fests", "doll-fests-gone", "doll-faces", "doll-gone"];
+const LISTS: ListKind[] = ["slot", "hair", "makeup", "logo", "hand", "fest", "face"];
 type Acct = { uid: string | null; base: Record<string, { rev: number; h: string; dv?: string }> };
 
 class Off extends Error {}
@@ -197,7 +197,7 @@ export function startDollSync(win: DollWindow, page: DollPage, onState: (s: Doll
         const { img, ...rest } = row.data, s2 = row.kind === "look" ? rest : (rest.s as Data);
         const same = itemHash("slot", { s: s2 }); if (page.get().lists.slot.some((o) => itemHash("slot", { s: o.data.s }) === same)) return;
         page.put("slot", [{ id: rid(), data: { s: { ...s2, nm: nm(nameOf(row.kind, row.data)) }, img: img ?? "" } }]);
-      } else if (lists(row.kind)) page.put(row.kind, [{ id: rid(), data: row.kind === "makeup" || row.kind === "logo" ? { ...row.data, nm: nm(nameOf(row.kind, row.data)).slice(0, 24) } : row.kind === "hand" ? { ...row.data, n: nm(nameOf("hand", row.data) ?? tr("ท่ามือ", "Hand shape")).slice(0, 30) } : row.data }]);
+      } else if (lists(row.kind)) page.put(row.kind, [{ id: rid(), data: row.kind === "makeup" || row.kind === "logo" || row.kind === "face" ? { ...row.data, nm: nm(nameOf(row.kind, row.data)).slice(0, 24) } : row.kind === "hand" ? { ...row.data, n: nm(nameOf("hand", row.data) ?? tr("ท่ามือ", "Hand shape")).slice(0, 30) } : row.data }]);
       else if (row.kind === "piece") {
         const id = String(Date.now()), d = row.file ? await download(row) : null; if (row.file && !d) throw new Net("file");
         await putPiece({ ...row.data, id, name: nm(row.name), ts: Number(id) } as Card, d ? { ...d, id } : undefined); await reload([id]);
