@@ -6,7 +6,7 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
-import { fileMb, uploadMaxBytes, uploadMediaAsset, type UploadHandle } from "@/lib/media-upload";
+import { MediaUploadError, fileMb, uploadMaxBytes, uploadMediaAsset, type UploadHandle } from "@/lib/media-upload";
 
 /** ผลจากห้องถ่ายในหน้าปั้น (char-all/viewer/studio.js) */
 export type Shot = { blob: Blob; w: number; h: number; kind: "image" | "video" };
@@ -26,11 +26,16 @@ export function ShotDialog({ shot, name, onClose }: { shot: Shot; name: string; 
   const send = async () => {
     setBusy(0);
     try {
-      const r = await uploadMediaAsset(new File([shot.blob], file, { type }), { folder: FOLDER, keepOriginal: true, onProgress: setBusy, onStart: (h) => { handle.current = h; }, onNotice: (m) => toast.info(m) });
+      const f = new File([shot.blob], file, { type }), opts = { folder: FOLDER, onProgress: setBusy, onStart: (h: UploadHandle) => { handle.current = h; }, onNotice: (m: string) => toast.info(m) };
+      const r = await uploadMediaAsset(f, { ...opts, keepOriginal: true }).catch((e) => {
+        // ที่เก็บไฟล์ยังไม่รับไฟล์ใหญ่จากโดเมนนี้ → รูปส่งแบบย่อแทน (ไฟล์เต็มกดดาวน์โหลดได้)
+        if (video || !(e instanceof MediaUploadError) || e.code !== "blocked") throw e;
+        return uploadMediaAsset(f, opts);
+      });
       if (r.asset) toast.action(r.duplicate ? t("ไฟล์นี้มีในคลังไฟล์กลางอยู่แล้ว", "This file is already in the file library") : t("ส่งเข้าคลังไฟล์กลางแล้ว", "Sent to the file library"), t("เปิดคลังไฟล์", "Open library"), () => { window.open("/master/assets", "_blank"); });
       else toast.warning(t("อัปโหลดแล้ว แต่ยังไม่ขึ้นในคลังไฟล์ ลองส่งใหม่อีกครั้ง", "It uploaded but isn't in the library yet. Try sending it again."));
       onClose();
-    } catch (e) { toast.error(e instanceof Error ? e.message : t("ส่งไฟล์ไม่สำเร็จ", "Couldn't send the file")); } finally { handle.current = null; setBusy(null); }
+    } catch (e) { toast.error(e instanceof MediaUploadError && e.code === "blocked" ? t("ที่เก็บไฟล์ยังไม่รับวิดีโอใหญ่จากเว็บนี้ กดดาวน์โหลดเก็บไว้ก่อน", "The file store doesn't accept large videos from this site yet. Download it for now.") : e instanceof Error ? e.message : t("ส่งไฟล์ไม่สำเร็จ", "Couldn't send the file")); } finally { handle.current = null; setBusy(null); }
   };
   return (
     <ERPModal open size="md" onClose={onClose} hasUnsavedChanges={busy !== null} title={video ? t("วิดีโอตัวละคร", "Character video") : t("รูปตัวละคร", "Character picture")} defaultExpanded={false}
