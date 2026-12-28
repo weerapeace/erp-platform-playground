@@ -9,6 +9,7 @@
  *   floorModel(data, fid, { ...view.modelFlags, ... })
  *   <Warehouse3D corner={<Wh3dViewBar view={view} fs={fs} />} … />
  *
+ *   grid = ปุ่มช่องตาราง (หน้าที่จัดผังได้ · 2026-12-28): เลือกความถี่เส้น = ระยะที่ของเกาะ
  *   undo = ปุ่มย้อน/ทำซ้ำ (หน้าที่แก้ได้ · 2026-12-28 ย้ายมารวมที่นี่ที่เดียว) · จอเล็ก = ความสูงผนังยุบเป็นปุ่มเดียว
  *
  *   ใช้ที่: คลัง 3D (/inventory/layout) · การ์ดผังโซนแผนก (DeptZone3D) · ป๊อปเลือกช่องเก็บของ
@@ -63,9 +64,45 @@ export function Wh3dUndoButtons({ u }: { u: Wh3dUndo }) {
   );
 }
 
-export function Wh3dViewBar({ view, fs, labels = true, walls = true, undo }: {
+export type Wh3dGrid = { step: number; steps: readonly number[]; onStep: (v: number) => void };
+/** รูปตาราง: ช่องถี่/กว้างตามจริง (กรอบ 2 × 2 ม.) */
+function GridGlyph({ step }: { step: number }) {
+  const n = Math.max(1, Math.round(2 / step)), s = 24 / n;
+  return (
+    <svg viewBox="-1 -1 26 26" width={30} height={30} aria-hidden fill="none" stroke="currentColor" className="shrink-0">
+      <rect width="24" height="24" strokeWidth="1.4" />
+      {Array.from({ length: n - 1 }, (_, i) => <path key={i} d={`M${(i + 1) * s} 0v24M0 ${(i + 1) * s}h24`} strokeWidth={n > 8 ? 0.4 : 0.9} />)}
+    </svg>
+  );
+}
+/** ปุ่ม "ตาราง 0.5 ม." → เลือกช่องตาราง */
+function Wh3dGridButton({ g }: { g: Wh3dGrid }) {
+  const t = useT();
+  return (
+    <Popover align="right" panelClassName="w-56 p-1" trigger={(toggle, open) => (
+      <button type="button" onClick={toggle} aria-expanded={open} aria-label={t("ช่องตาราง", "Grid size")} title={t("ช่องตาราง — ของเกาะเส้นตารางตอนลาก", "Grid size — pieces snap to the grid when dragged")}
+        className={`${pill} ${open ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
+        <Icon value="i:layout-grid" /><span className="hidden md:inline">{t("ตาราง", "Grid")}</span><span className="tabular-nums">{g.step} {t("ม.", "m")}</span>
+      </button>
+    )}>
+      {(close) => (
+        <>
+          {g.steps.map((s) => (
+            <button key={s} type="button" aria-pressed={g.step === s} onClick={() => { g.onStep(s); close(); }}
+              className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm ${g.step === s ? "bg-blue-50 font-medium text-blue-700" : "text-slate-700 hover:bg-slate-50"}`}><GridGlyph step={s} />{s >= 1 ? `${s} ${t("ม.", "m")}` : `${Math.round(s * 100)} ${t("ซม.", "cm")}`}</button>
+          ))}
+          <p className="px-2 pb-1 pt-0.5 text-[11px] text-slate-500">{t("ของเกาะเส้นตารางตามที่เลือก", "Pieces snap to the chosen grid")}<span className="hidden md:inline"> · {t("กด Alt ค้าง = ขยับทีละ 5 ซม.", "Hold Alt = 5 cm steps")}</span></p>
+        </>
+      )}
+    </Popover>
+  );
+}
+
+export function Wh3dViewBar({ view, fs, labels = true, walls = true, undo, grid }: {
   view: Wh3dView;
   undo?: Wh3dUndo;
+  /** ช่องตาราง (เฉพาะตอนจัดผัง) — ไม่ส่ง = ไม่โชว์ */
+  grid?: Wh3dGrid;
   /** ปุ่มเต็มจอ (useFullscreenStage / useBoardFullscreen) — ไม่ส่ง = ไม่โชว์ */
   fs?: { on: boolean; toggle: () => void };
   labels?: boolean;
@@ -81,6 +118,7 @@ export function Wh3dViewBar({ view, fs, labels = true, walls = true, undo }: {
   return (
     <>
       {undo && <Wh3dUndoButtons u={undo} />}
+      {grid && <Wh3dGridButton g={grid} />}
       {labels && (
         <button type="button" onClick={view.toggleLabels} aria-pressed={view.hideLabels} aria-label={view.hideLabels ? t("โชว์ชื่อชั้น", "Show names") : t("ซ่อนชื่อชั้น", "Hide names")}
           title={view.hideLabels ? t("โชว์ชื่อชั้นวาง/ป้ายทั้งหมด (L)", "Show rack and item names (L)") : t("ซ่อนชื่อชั้นวาง/ป้าย — ชิ้นที่เลือก/ค้นเจอยังโชว์ (L)", "Hide rack and item names — selected/found pieces still show (L)")}

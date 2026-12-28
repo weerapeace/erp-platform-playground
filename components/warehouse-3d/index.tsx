@@ -31,7 +31,7 @@ const TOP_KEY = "wh3d.topView";
 
 export type Wh3dStageApi = { screenDir: (right: number, up: number) => { x: number; y: number } };
 
-export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
+export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
   /** คำสั่งที่หน้าเรียกใช้ได้ (ทิศบนจอ → ทิศในผัง สำหรับปุ่มลูกศร) */
   stageApi?: { current: Wh3dStageApi | null };
   blockedWhy?: StageCallbacks["blockedWhy"];
@@ -40,6 +40,7 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
   canPlace?: (id: string, x: number, y: number) => boolean;
   constrainDrag?: StageCallbacks["constrainDrag"];
   onDragEnd?: (id: string, x: number, y: number) => void;
+  onDropBlocked?: StageCallbacks["onDropBlocked"];
   onDragMove?: (id: string | null, x: number, y: number) => void;
   canResize?: (id: string, r: StageRect) => boolean;
   onResize?: (id: string, r: StageRect) => void;
@@ -85,8 +86,8 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
   const [top, setTop] = useState(false);
   const [space, setSpace] = useState(false);
   // ค่าล่าสุดของ callback — เครื่องวาดสร้างครั้งเดียว ไม่ต้องสร้างใหม่ทุกครั้งที่หน้า render
-  const cb = useRef({ blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
-  cb.current = { blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
+  const cb = useRef({ blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
+  cb.current = { blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
   // หน้าที่เปิดโหมดแพนดอร่าอยู่ (lib/dark-pages) → ฉากโทนทะเลมืด (เฉพาะฉากที่ไม่ได้ตั้งแสงจริง · หน้าอื่นไม่กระทบ)
   const ocean = useDarkModeAttr() === "pandora";
   const shown = useMemo(() => (ocean && !model.sceneTint ? { ...model, sceneTint: "ocean" as const } : model), [model, ocean]);
@@ -105,8 +106,9 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
           onPick: (p, m) => cb.current.onPick(p, m),
           canPlace: (id, x, y) => cb.current.canPlace?.(id, x, y) ?? true,
           blockedWhy: (id, x, y) => cb.current.blockedWhy?.(id, x, y) ?? null,
-          constrainDrag: (id, x, y) => (cb.current.constrainDrag ? cb.current.constrainDrag(id, x, y) : { x, y }),
+          constrainDrag: (id, x, y, fine) => (cb.current.constrainDrag ? cb.current.constrainDrag(id, x, y, fine) : { x, y }),
           onDragEnd: (id, x, y) => cb.current.onDragEnd?.(id, x, y),
+          onDropBlocked: (id, x, y) => cb.current.onDropBlocked?.(id, x, y),
           onDragMove: (id, x, y) => cb.current.onDragMove?.(id, x, y),
           canResize: (id, r) => cb.current.canResize?.(id, r) ?? true,
           onResize: (id, r) => cb.current.onResize?.(id, r),
@@ -118,7 +120,7 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
           onOpeningHeight: (id, a, b) => cb.current.onOpeningHeight?.(id, a, b),
           onDrawWall: (r, k) => cb.current.onDrawWall?.(r, k),
           onFloorTool: (t, ev) => cb.current.onFloorTool?.(t, ev),
-          placeAt: (x, y) => cb.current.placeAt?.(x, y) ?? null,
+          placeAt: (x, y, fine) => cb.current.placeAt?.(x, y, fine) ?? null,
           onPlace: (x, y, m) => cb.current.onPlace?.(x, y, m),
           onPlaceMove: (x, y) => cb.current.onPlaceMove?.(x, y),
           onPlaceCancel: () => cb.current.onPlaceCancel?.(),

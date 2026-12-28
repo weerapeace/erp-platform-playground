@@ -8,6 +8,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Choice } from "@/components/choice";
 import { Icon } from "@/components/icon";
 import { GlyphTile } from "./part-style-glyph";
+import { doorDir, doorEdge, isSlidingDoor, openingSeg, wallSegments, type DoorSwing } from "@/lib/warehouse-layout";
 import { LibraryPanel, useLibMode } from "./library-panel";
 import { itemDisplayName, shopPlanIdOf, type LibMode } from "@/lib/warehouse-library";
 import { SeatChoice } from "./machine-fields";
@@ -742,7 +743,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     const rack = sel?.kind === "rack" ? tree.racks.find((r) => r.id === sel.id) : undefined;
     const zone = sel?.kind === "zone" ? tree.zones.find((z) => z.id === sel.id) : undefined;
     const part = sel?.kind === "part" ? tree.parts.find((x) => x.id === sel.id) : undefined;
-    const partEl = part ? <PartCard part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} upFloor={floorNeighbor(tree, part.floor_id, 1)} floors={tree.floors.filter((f) => f.building_id === building.id).sort((a, b) => a.sort - b.sort)} /> : null;
+    const partEl = part ? <PartCard area={{ w: building.width, d: building.depth }} doorBoth={part.kind === "door" && !openingSeg(part, wallSegments(tree.parts.filter((x) => x.floor_id === part.floor_id && x.id !== part.id), building.width, building.depth))?.side} part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} upFloor={floorNeighbor(tree, part.floor_id, 1)} floors={tree.floors.filter((f) => f.building_id === building.id).sort((a, b) => a.sort - b.sort)} /> : null;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
     const ebox = sel?.kind === "box" ? boxes.find((b) => b.id === sel.id) : undefined;
     const boxEl = ebox ? <BoxCard bx={ebox} tree={tree} boxes={boxes} sizes={boxOnly} api={api} head={head} /> : null;
@@ -930,7 +931,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
           <div id="whs-help" className={`${card} scroll-mt-14`}>
             <div className="text-sm font-semibold text-slate-800">ตัวช่วยจัดผัง</div>
             <label className="flex items-center justify-between gap-2 py-1 text-sm">
-              <span className="text-slate-500">ระยะปัดตอนลาก/ยืด</span>
+              <span className="text-slate-500">ช่องตาราง (ของเกาะเส้นตอนลาก/ยืด)</span>
               <select className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm" value={snap} onChange={(e) => onSnap(Number(e.target.value))}>
                 {SNAP_STEPS.map((s) => <option key={s} value={s}>{s} ม.</option>)}
               </select>
@@ -939,7 +940,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
               className={`mt-1 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border text-sm ${pickMany ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-700"}`}>
               <Icon name="list-check" />{pickMany ? "กำลังเลือกหลายตัว — แตะอีกครั้งเพื่อปิด" : "เลือกหลายตัว (สำหรับมือถือ)"}
             </button>
-            <p className="mt-2 text-xs leading-relaxed text-slate-500">คีย์ลัด: V เลือก/ย้าย · B ตีกรอบ · H มือ (หรือกด Space ค้าง) · O หมุนมุมมอง · S ปรับขนาด · M วัดระยะ · W วาดผนัง · R หมุน · ลูกศรขยับ (Shift = 1 ม.) · Ctrl+D ทำสำเนา · Delete ลบ · Esc ยกเลิกเลือก · Ctrl+Z ย้อน · Ctrl+Y ทำซ้ำ · F เต็มจอ</p>
+            <p className="mt-2 text-xs leading-relaxed text-slate-500">คีย์ลัด: V เลือก/ย้าย · B ตีกรอบ · H มือ (หรือกด Space ค้าง) · O หมุนมุมมอง · S ปรับขนาด · M วัดระยะ · W วาดผนัง · R หมุน · ลูกศรขยับ (Shift = 1 ม. · Alt = 5 ซม.) · กด Alt ค้างตอนลาก = ขยับละเอียด · Ctrl+D ทำสำเนา · Delete ลบ · Esc ยกเลิกเลือก · Ctrl+Z ย้อน · Ctrl+Y ทำซ้ำ · F เต็มจอ</p>
           </div>
         )}
 </> },
@@ -1283,7 +1284,35 @@ function PaintZoneDepartment({ zone, departments, onChange }: { zone: WhFloorZon
   );
 }
 
-function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0, upFloor, floors = [] }: { part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number; upFloor?: { id: string; name: string } | null; floors?: WhFloor[] }) {
+/** ทิศเปิดประตู (2026-12-28) — ช่องรูปมองจากด้านบน · ประตูม้วน/เลื่อนไม่มีบานเหวี่ยง = บอกว่าเว้นแค่ทางเดิน */
+function DoorSwingField({ part, api, area, both }: { /** ยังไม่เลือกทิศ = กันทั้ง 2 ฝั่ง (ผนังภายใน/ผนังกระจกที่วาดเอง) */ both: boolean; part: WhFloorPart; api: EditApi; area: { w: number; d: number } }) {
+  const t = useT();
+  if (isSlidingDoor(part)) return <p className="mt-1 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">{t("ประตูแบบนี้ไม่มีบานเหวี่ยง — เว้นแค่ทางเดิน 60 ซม. หน้าประตู", "This door has no swinging leaf — only a 60 cm walkway is kept clear")}</p>;
+  const horiz = part.width >= part.depth, edge = doorEdge(part, area.w, area.d), dbl = partStyle(part) === "double", cur = part.swing ?? null, o = horiz ? "h" : "v";
+  const list: DoorSwing[] = dbl ? ["in1", "out1"] : ["in1", "in2", "out1", "out2"];
+  const name = (s: DoorSwing) => {
+    const pos = doorDir(part, s, area.w, area.d) > 0;
+    const side = edge ? (s.startsWith("in") ? t("เข้าใน", "Inward") : t("ออกนอก", "Outward")) : horiz ? (pos ? t("ฝั่งล่าง", "Lower side") : t("ฝั่งบน", "Upper side")) : pos ? t("ฝั่งขวา", "Right side") : t("ฝั่งซ้าย", "Left side");
+    if (dbl) return side;
+    const first = s.endsWith("1");
+    return `${side} · ${horiz ? (first ? t("พับซ้าย", "hinge left") : t("พับขวา", "hinge right")) : first ? t("พับบน", "hinge top") : t("พับล่าง", "hinge bottom")}`;
+  };
+  const on = (s: DoorSwing) => (dbl ? !!cur && cur.slice(0, -1) === s.slice(0, -1) : cur === s);
+  return (
+    <div className="mt-1">
+      <div className="mb-1 text-xs font-medium text-slate-600">{t("ทิศเปิดประตู (มองจากด้านบน)", "Door opens (seen from above)")}</div>
+      <div className={TILE_GRID}>
+        <GlyphTile glyph={!both ? `swing:${o}${edge === "s" || edge === "e" ? "-" : "+"}1${dbl ? "d" : ""}` : `swing:${o}*`} label={!both ? t("แบบเดิม", "Default") : t("กันที่ทั้งสองฝั่ง", "Both sides")} on={!cur}
+          title={!both ? t("เปิดเข้าในตึก", "Opens into the building") : t("เว้นที่ว่างทั้งสองฝั่ง (ยังไม่เลือกทิศ)", "Keeps both sides clear (no direction chosen)")} onClick={() => cur && api.updatePart(part.id, { swing: null }, t("เปลี่ยนทิศเปิดประตู", "Change door direction"))} />
+        {list.map((s) => (
+          <GlyphTile key={s} glyph={`swing:${o}${doorDir(part, s, area.w, area.d) > 0 ? "+" : "-"}${s.slice(-1)}${dbl ? "d" : ""}`} label={name(s)} on={on(s)} title={name(s)}
+            onClick={() => !on(s) && api.updatePart(part.id, { swing: s }, t("เปลี่ยนทิศเปิดประตู", "Change door direction"))} />
+        ))}
+      </div>
+    </div>
+  );
+}
+function PartCard({ area, doorBoth, part, api, head, snap, fullWalls, onFullWalls, windowCount = 0, upFloor, floors = [] }: { area: { w: number; d: number }; doorBoth: boolean; part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number; upFloor?: { id: string; name: string } | null; floors?: WhFloor[] }) {
   const ov = openingVert(part);
   const opening = isOpening(part.kind);
   const horiz = part.width >= part.depth;
@@ -1307,6 +1336,7 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
           </div>
         );
       })()}
+      {part.kind === "door" && <DoorSwingField part={part} api={api} area={area} both={doorBoth} />}
       {part.kind === "stairs" && <StairStartField part={part} api={api} />}
       {part.kind === "stairs" && partStyle(part) === "landing" && <StairTurnFields part={part} api={api} />}
       {part.kind === "stairs" && (partStyle(part) === "landing" || partStyle(part) === "straight") && <StairStyleFields part={part} api={api} />}

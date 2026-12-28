@@ -23,7 +23,7 @@ import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-pa
 import { layerIndex, layerOfRef, layerTree, type Wh3dLayer } from "@/lib/wh3d-layers";
 import { drawBuildingExterior, drawDecor, isOpenDeck, type ExtOut } from "./exterior";
 import { solidFloorRects, voidHoles, ZONE_KIND_LABEL, ZONE_KIND_EN,
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, floorHeight, floorBases, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, stairRoomDoor, ROOM_DOOR, partsOnFloor, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, doorDir, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, floorHeight, floorBases, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, stairRoomDoor, ROOM_DOOR, partsOnFloor, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   binCells, itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -457,7 +457,8 @@ function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[
     } else {
       // บานประตูเปิดตั้งฉาก (ฝั่งในตึก) + พื้นที่เปิดประตู (ห้ามวางของ) · แบบม้วน/เลื่อน = บานปิดอยู่ในแนวผนัง (2026-12-10)
       const L = m.b - m.a;
-      const inward = seg.side === "s" || seg.side === "e" ? -1 : 1;
+      const inward = m.op.swing ? doorDir(m.op, m.op.swing, W, D) : seg.side === "s" || seg.side === "e" ? -1 : 1;
+      const leafAt = m.op.swing?.endsWith("2") ? m.b - 0.05 : m.a;   // บานพับต้น/ปลายช่อง
       const ds = partStyle(m.op), dTop = Math.min(openingVert(m.op).top, Math.max(topH, WALL_H));
       const leafC = ds === "glass" ? GLASS : ds === "steel_hinged" ? STEEL_D : ds === "fire" ? FIRE_C : DOOR_C;
       const leafX: Partial<StageBox> = ds === "glass" ? { opacity: 0.5, edges: true } : {};
@@ -486,10 +487,10 @@ function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[
         }
       } else if (seg.horiz) {
         const y0 = inward > 0 ? seg.y + seg.d : seg.y - L;
-        out.push({ x: m.a, y: y0, z: 0, w: 0.05, d: L, h: Math.min(openingVert(m.op).top - 0.05, WALL_H * 0.9), color: leafC, edges: false, pick, dragId, ...leafX });
+        out.push({ x: leafAt, y: y0, z: 0, w: 0.05, d: L, h: Math.min(openingVert(m.op).top - 0.05, WALL_H * 0.9), color: leafC, edges: false, pick, dragId, ...leafX });
       } else {
         const x0 = inward > 0 ? seg.x + seg.w : seg.x - L;
-        out.push({ x: x0, y: m.a, z: 0, w: L, d: 0.05, h: Math.min(openingVert(m.op).top - 0.05, WALL_H * 0.9), color: leafC, edges: false, pick, dragId, ...leafX });
+        out.push({ x: x0, y: leafAt, z: 0, w: L, d: 0.05, h: Math.min(openingVert(m.op).top - 0.05, WALL_H * 0.9), color: leafC, edges: false, pick, dragId, ...leafX });
       }
       const dt = openingVert(m.op).top;
       if (topH > dt + 0.05) piece(m.a, m.b, dt, topH - dt, { pick, dragId });   // ทับหลังประตู (ผนังเต็ม)

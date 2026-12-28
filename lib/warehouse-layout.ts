@@ -70,8 +70,13 @@ export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; labe
   /** หน้าต่าง/ประตู: ความสูงช่อง (ม.) · ไม่ใส่ = หน้าต่าง 1.2 / ประตู 2.1 */ height?: number | null;
   /** แบบ (2026-12-10): หน้าต่าง/ประตู/ผนัง — ดู PART_STYLES · ไม่ใส่ = แบบแรกของชนิดนั้น */ style?: string | null;
   /** บันไดหักกลาง (2026-12-11): ฝั่งที่หัก · ตัว U/L · ชานพัก · จำนวนขั้น — ดู stairGeom · ไม่ใส่ = แบบเดิม */ stair?: StairCfg | null;
+  /** ทิศเปิดประตู (2026-12-28) — ดู DoorSwing · ไม่ใส่ = แบบเดิม */ swing?: DoorSwing | null;
   /** ความสูงชั้นที่บันไดนี้อยู่ (ม.) — ใส่ให้ตอนอ่าน (partsOnFloor/stairsBelow) · ไม่บันทึก */ rise?: number;
   /** เสาต่อหลายชั้น (2026-12-11): "all" = ทุกชั้นของตึก · {from,to} = ช่วงชั้น (floor id) · ไม่ใส่ = ชั้นนี้ชั้นเดียว — ดู partsOnFloor */ span?: PartSpan | null };
+/** ทิศเปิดประตู: in/out = ฝั่งที่บานเปิดไป · 1/2 = บานพับอยู่ต้น/ปลายช่อง (ซ้าย-ขวา หรือ บน-ล่าง บนแปลน)
+ *  ผนังรอบตึก: in = เข้าในตึก · ผนังภายใน: in = ฝั่งใต้/ตะวันออก (ล่าง/ขวาบนแปลน) · null = แบบเดิม (ผนังภายในกันทั้ง 2 ฝั่ง) */
+export const DOOR_SWINGS = ["in1", "in2", "out1", "out2"] as const;
+export type DoorSwing = (typeof DOOR_SWINGS)[number];
 export type PartSpan = "all" | { from: string; to: string };
 /** แบบของหน้าต่าง/ประตู/ผนัง (เจ้าของเลือก 2026-12-10) · ค่าเริ่ม = ตัวแรก · w/sill/h = ขนาดตั้งต้นเมื่อเลือกแบบนี้ */
 export const PART_STYLES = {
@@ -569,8 +574,10 @@ const EPS = 1e-6;
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 /** ปัดเป็นช่องตาราง (ค่าเริ่ม ครึ่งเมตร) */
 export const snap = (v: number, step = 0.5) => Math.round(Math.round(v / step) * step * 1000) / 1000;
-/** ระยะปัดที่เลือกได้ (เมตร) */
-export const SNAP_STEPS = [0.1, 0.25, 0.5, 1] as const;
+/** ช่องตารางที่เลือกได้ (เมตร) = เส้นตารางบนพื้น + ระยะปัดตอนลาก/ลูกศร */
+export const SNAP_STEPS = [2, 1, 0.5, 0.25, 0.1] as const;
+/** กด Alt ค้าง = ขยับละเอียด (เมตร) */
+export const FINE_STEP = 0.05;
 const num = (v: unknown, d: number) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 
 /** สองกรอบทับกันไหม (แค่ขอบชนกัน = ไม่ทับ) */
@@ -948,6 +955,8 @@ export const PART_DEFAULT: Record<WhPartKind, { w: number; d: number }> = {
 export const isOpening = (k: WhPartKind) => k === "door" || k === "window" || k === "gap";
 /** ระยะเปิดประตูที่ต้องเว้นว่าง (ด้านในตึก · ผนังภายใน = ทั้ง 2 ฝั่ง) */
 export const DOOR_SWING_MAX = 1.2;
+/** ประตูที่ไม่มีบานเหวี่ยง (ม้วน/เลื่อน/ช่องโล่ง): เว้นแค่ทางเดินผ่าน */
+export const DOOR_SLIDE_CLEAR = 0.6;
 
 /** แนวผนัง: ผนังรอบตึก 4 ด้าน (side = ด้านไหน) + ผนังภายใน (side null) */
 export type WallSeg = { id: string; x: number; y: number; w: number; d: number; horiz: boolean; side: "n" | "s" | "e" | "w" | null };
@@ -995,10 +1004,27 @@ export function snapOpening(len: number, cx: number, cy: number, segs: WallSeg[]
   }
   return best;
 }
+/** ประตูอยู่ริมตึกด้านไหน (ผนังรอบตึก หรือผนังที่วาดชิดขอบตึก) · อยู่ข้างใน = null */
+export function doorEdge(door: Rect, W: number, D: number): "n" | "s" | "e" | "w" | null {
+  if (door.width >= door.depth) return door.pos_y < 0.05 ? "n" : door.pos_y + door.depth > D - 0.05 ? "s" : null;
+  return door.pos_x < 0.05 ? "w" : door.pos_x + door.width > W - 0.05 ? "e" : null;
+}
+/** บานเปิดไปทางไหนบนแปลน: 1 = พิกัดมากขึ้น (ล่าง/ขวา) · -1 = น้อยลง (บน/ซ้าย) */
+export function doorDir(door: Rect, swing: DoorSwing, W: number, D: number): 1 | -1 {
+  const e = doorEdge(door, W, D), inward = e === "s" || e === "e" ? -1 : 1;
+  return (swing.startsWith("in") ? inward : -inward) as 1 | -1;
+}
 /** พื้นที่เปิดประตูที่ต้องเว้นว่าง (กว้าง = ช่องประตู · ลึก = ไม่เกิน 1.2 ม.) — ประตูไม่อยู่บนผนัง = null */
-export function doorClearance(door: Rect & { id?: string }, segs: WallSeg[], W: number, D: number): Rect | null {
+export function doorClearance(door: Rect & { id?: string; kind?: WhPartKind; style?: string | null; swing?: DoorSwing | null }, segs: WallSeg[], W: number, D: number): Rect | null {
   const s = openingSeg(door, segs); if (!s) return null;
-  const L = openingLen(door), k = Math.min(L, DOOR_SWING_MAX);
+  const slide = !!door.kind && isSlidingDoor({ kind: door.kind, style: door.style });
+  const L = openingLen(door), k = Math.min(L, slide ? DOOR_SLIDE_CLEAR : DOOR_SWING_MAX);
+  if (door.swing && !slide) {
+    // เลือกทิศแล้ว = กันแค่ฝั่งที่บานเปิดไป · เปิดออกนอกตึก = ไม่กินที่ในตึก
+    if (door.swing.startsWith("out") && doorEdge(door, W, D)) return null;
+    const dir = doorDir(door, door.swing, W, D);
+    return s.horiz ? { pos_x: door.pos_x, pos_y: dir > 0 ? s.y + s.d : s.y - k, width: L, depth: k } : { pos_x: dir > 0 ? s.x + s.w : s.x - k, pos_y: door.pos_y, width: k, depth: L };
+  }
   if (s.side === "n") return { pos_x: door.pos_x, pos_y: 0, width: L, depth: k };
   if (s.side === "s") return { pos_x: door.pos_x, pos_y: D - k, width: L, depth: k };
   if (s.side === "w") return { pos_x: 0, pos_y: door.pos_y, width: k, depth: L };
@@ -1035,6 +1061,18 @@ export function partFits(p: WhFloorPart, parts: WhFloorPart[], racks: Rect[], W:
   }
   return canPlace(p, racks, W, D);
 }
+/** "ให้ประตูเปิดอีกฝั่ง": ทิศใหม่ที่ไม่กินที่ avoid และไม่ทับของที่มีอยู่ · บานพับฝั่งเดิม · ทำไม่ได้ (ประตูเลื่อน / อีกฝั่งก็ติด) = null */
+export function flipDoorSwing(door: WhFloorPart, avoid: Rect, parts: WhFloorPart[], solids: Rect[], W: number, D: number): DoorSwing | null {
+  if (door.kind !== "door" || isSlidingDoor(door)) return null;
+  const segs = wallSegments(parts.filter((p) => p.id !== door.id), W, D), hinge = door.swing?.endsWith("2") ? "2" : "1";
+  for (const side of ["in", "out"] as const) {
+    const swing = `${side}${hinge}` as DoorSwing;
+    if (door.swing?.startsWith(side)) continue;
+    const np = { ...door, swing }, c = doorClearance(np, segs, W, D);
+    if ((!c || !rectsOverlap(c, avoid)) && partFits(np, parts, solids, W, D)) return swing;
+  }
+  return null;
+}
 /** ช่องเปิดที่อยู่บนผนังภายในตัวนี้ (ย้าย/ลบผนัง = ประตู/หน้าต่างไปด้วย) */
 export function openingsOnWall(wall: WhFloorPart, parts: WhFloorPart[], W: number, D: number): WhFloorPart[] {
   const seg = wallSegments([wall], W, D).find((s) => s.id === wall.id);
@@ -1053,6 +1091,7 @@ export function cleanPart(v: Partial<WhFloorPart>): Omit<WhFloorPart, "id" | "fl
     paint: kind === "wall" || kind === "column" ? cleanPartPaint(v.paint) : null,
     stair: cleanStair(kind, hasStyles(kind) && v.style ? String(v.style) : null, v.stair),
     span: kind === "column" ? cleanPartSpan(v.span) : null,
+    swing: kind === "door" && DOOR_SWINGS.includes(v.swing as DoorSwing) ? (v.swing as DoorSwing) : null,
   };
 }
 /** ช่วงชั้นของเสา: "all" · {from,to} (id ชั้น) · อย่างอื่น = null (ชั้นเดียว) */
@@ -1142,7 +1181,7 @@ export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "part
 const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked", "wheels"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style", "color", "warehouse_id"] as const;
 const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin", "ref", "grp", "grp_label", "grp_src", "bin_cfg", "wheels"] as const;
-const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style", "paint", "stair"] as const;
+const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style", "paint", "stair", "swing"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
 const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
 /** ลายนิ้วมือของผังชั้น — เท่ากัน = ผังเหมือนเดิม (ไม่จดเวอร์ชันซ้ำ) */

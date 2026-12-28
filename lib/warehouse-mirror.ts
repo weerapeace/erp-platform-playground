@@ -4,8 +4,8 @@
  *   พลิกตำแหน่งและทิศของทุกชิ้น · ไม่แตะ id รหัส ของในช่อง และแผนก (ของอยู่ชั้นวางเดิม ช่องเดิม)
  *   ⚠️ เพิ่มช่องข้อมูลที่มีซ้าย/ขวา/ทิศในผังเมื่อไหร่ ต้องมาเพิ่มที่นี่ด้วย
  */
-import { floorNeighbor, normAng, partsOnFloor, partStyle, rectsOverlap, stairFlights, stairGeom, stairRoomDoor, upperStairClash,
-  type StairCfg, type WheelCfg, type WhFloor, type WhFloorItem, type WhFloorPart, type WhFloorZone, type WhLayoutTree, type WhRack } from "@/lib/warehouse-layout";
+import { doorEdge, floorNeighbor, normAng, partsOnFloor, partStyle, rectsOverlap, stairFlights, stairGeom, stairRoomDoor, upperStairClash,
+  type DoorSwing, type StairCfg, type WheelCfg, type WhFloor, type WhFloorItem, type WhFloorPart, type WhFloorZone, type WhLayoutTree, type WhRack } from "@/lib/warehouse-layout";
 import type { StackAlign } from "@/lib/warehouse-stack";
 import type { FlowStep } from "@/lib/warehouse-flow";
 import { stepRot } from "@/lib/warehouse-flow-station";
@@ -62,6 +62,11 @@ export function mirrorPart(p: WhFloorPart, s: Size, ax: MirrorAxis): WhFloorPart
   // สีผนังภายใน: a = ด้านเหนือ/ตะวันตก · b = ด้านใต้/ตะวันออก
   if (p.kind === "wall" && p.paint && (p.width >= p.depth) === (ax === "y")) n.paint = { ...(p.paint.b ? { a: p.paint.b } : {}), ...(p.paint.a ? { b: p.paint.a } : {}) };
   if (p.kind === "stairs") n.stair = mirrorStair(p, ax);
+  if (p.kind === "door" && p.swing) {
+    // พลิกตามแนวผนัง = บานพับย้ายข้าง · พลิกข้ามผนัง = เปิดอีกฝั่ง (ริมตึก "เข้าใน" ยังเข้าในเหมือนเดิม)
+    const side = p.swing.slice(0, -1), hinge = p.swing.slice(-1), along = (p.width >= p.depth) === (ax === "x");
+    n.swing = (along ? `${side}${hinge === "1" ? "2" : "1"}` : doorEdge(p, s.width, s.depth) ? p.swing : `${side === "in" ? "out" : "in"}${hinge}`) as DoorSwing;
+  }
   return n;
 }
 function mirrorFloor(f: WhFloor, ax: MirrorAxis): WhFloor {

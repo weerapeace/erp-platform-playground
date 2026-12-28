@@ -291,6 +291,7 @@ async function saveChildren(admin: Admin, kind: TK, parentId: string | null, inc
     const clean = spec.clean(v);
     const before = known.get(id);
     if (kind === "floor" && v.height_m === undefined && before) clean.height_m = numify(before).height_m;   // หน้าเว็บรุ่นเก่าไม่รู้จักช่องนี้ = ไม่แตะ
+    if (kind === "part" && v.swing === undefined && before) clean.swing = before.swing ?? null;
     const row: Row = { id, ...clean, ...(p ? { [p.col]: parentId } : {}), deleted_at: null, updated_at: now };
     if (!before) {
       upserts.push(row);

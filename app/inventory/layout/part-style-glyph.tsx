@@ -41,7 +41,18 @@ const G: Record<string, ReactNode> = {
   stairs: <path d="M3 20h4v-4h4v-4h4V8h4V4h2" />,
 };
 
+/** ทิศเปิดประตูมองจากด้านบน · key = "swing:<h|v><+|-><1|2>[d]" (แนวผนัง · เปิดไปทางพิกัดมาก/น้อย · บานพับต้น/ปลาย · d = บานคู่) หรือ "swing:<h|v>*" = กันทั้งสองฝั่ง */
+function SwingGlyph({ k }: { k: string }) {
+  const v = k[0] === "v", neg = k[1] === "-", end = k[2] === "2";
+  const wall = <path d={k[1] === "*" ? "M1 12h5M18 12h5" : "M1 7h5M18 7h5"} strokeWidth={3} />;
+  const body = k[1] === "*" ? <><rect x="6" y="4" width="12" height="16" strokeDasharray="2 2" {...SHADE} /></>
+    : k.endsWith("d") ? <><path d="M6 7v6a6 6 0 0 0 6-6M18 7v6a6 6 0 0 1-6-6" {...SHADE} /></>
+    : <path d="M6 7v12A12 12 0 0 0 18 7z" {...SHADE} />;
+  const m = [v ? "matrix(0 1 1 0 0 0)" : "", neg ? "matrix(1 0 0 -1 0 24)" : "", end ? "matrix(-1 0 0 1 24 0)" : ""].join(" ").trim();
+  return <g transform={m || undefined}>{wall}{body}</g>;
+}
 export function PartGlyph({ k, size = 22 }: { k: string; size?: number }) {
+  if (k.startsWith("swing:")) return <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden {...P}><SwingGlyph k={k.slice(6)} /></svg>;
   return <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden {...P}>{G[k] ?? G.wall}</svg>;
 }
 
