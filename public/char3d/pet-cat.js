@@ -559,7 +559,7 @@ await IMG;/* แสงเดียวกับตัวละคร: คูณ�
 return{ST,MV,GT,
  /** ค่าจากลุค: {on:{…},col:{…},size,mode} */
  set(o){Object.assign(ST.on,o.on);Object.assign(ST.col,o.col);vis();if(o.size!==s){const k=s/o.size;s=o.size;if(on1){MV.x*=k;MV.z*=k;plantAll();TR.forEach((q,i)=>TP[i].copy(toW(q.clone())))}}if(o.mode!==mode){mode=o.mode;st=st==='fol'||st==='side'?'':st;if(mode!=='sit'&&mode[0]!=='f'&&mode!=='rfol'&&st!=='loop')next('loop',rnd(10,15))}if(!on1){on1=1;put()}},
- tick(dt,o){az=o.az;Rc+=(o.rc-Rc)*Math.min(1,dt*3);if(MV.st==='sit'&&mode[0]!=='f'&&mode!=='rfol'&&joy<=0&&Math.hypot(MV.x,MV.z)<RM()*.9&&st!=='loop'){st=''}TM+=dt;brain(dt);pose(TM,1);live(TM)},
+ tick(dt,o){/* อัดคลิปหมุน: กล้องหมุนเร็วเท่าแมววิ่ง ถ้าไปทางเดียวกันจะดูเหมือนวิ่งอยู่กับที่ → วิ่งสวน */if(o.rec&&dt>0&&wrap(o.az-az)/dt*dir>.4)dir=-dir;az=o.az;Rc+=(o.rc-Rc)*Math.min(1,dt*3);if(MV.st==='sit'&&mode[0]!=='f'&&mode!=='rfol'&&joy<=0&&Math.hypot(MV.x,MV.z)<RM()*.9&&st!=='loop'){st=''}TM+=dt;brain(dt);pose(TM,1);live(TM)},
  to(x,z){let X=x/s,Z=z/s,r=Math.hypot(X,Z),m=RM()+.12;if(r<m){const k=m/(r||1);X*=k;Z*=k}if(r>3.6/s){X*=3.6/s/r;Z*=3.6/s/r}GT.x=X;GT.z=Z},
  tap(){joy=2.8;act='joy';at=TM},
  /** ลำแสงจากกล้องโดนแมวไหม → ระยะ หรือ null */
