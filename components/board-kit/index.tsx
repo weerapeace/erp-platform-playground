@@ -18,6 +18,7 @@ import { tr } from "@/lib/lang";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
+import { useToast } from "@/components/toast";
 import { useUserPref } from "@/lib/use-user-pref";
 import { clampToolboxPos, DEFAULT_TOOLBOX_POS, EMPTY_TOOLBOX_CFG, hotkeyCode, isTypingTarget, moveToolSlot, parseToolboxCfg, parseToolboxPos, toolboxSlots, toolSlotId, type ToolboxCfg, type ToolboxPos } from "@/lib/board-kit";
 
@@ -32,6 +33,8 @@ export type BoardTool = {
   hint?: string;
   active?: boolean;
   disabled?: boolean;
+  /** ใช้ที่นี่/ตอนนี้ไม่ได้เพราะอะไร — ปุ่มเป็นสีเทาแต่อยู่ที่เดิม กดแล้วบอกเหตุผล (ปุ่มลัดไม่ทำงาน ปล่อยให้หน้าใช้ต่อได้) */
+  why?: string;
   /** กลุ่มย่อย: เครื่องมือ stack เดียวกัน = ปุ่มเดียวบนแถบ (กดสามเหลี่ยม/คลิกขวา = เลือกตัวอื่น) เช่น พอดีจอ+ซูมเข้า+ซูมออก */
   stack?: string;
   /** ป๊อปตัวเลือกของเครื่องมือนี้ (เช่น แบบผนัง) — คลิกปุ่มแล้วเด้งใต้ปุ่ม · close = ปิดป๊อป (เพิ่ม 2026-12-18 ผังโกดัง) */
@@ -110,11 +113,13 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
     return () => ro.disconnect();
   }, [phone]);
 
+  const toast = useToast();
   const run = useCallback((t: BoardTool, slot?: string) => {
+    if (t.why) { toast.info(`${t.label} — ${t.why}`); return; }
     if (t.disabled) return;
     if (slot) setLast((m) => (m[slot] === t.key ? m : { ...m, [slot]: t.key }));
     t.onClick();
-  }, []);
+  }, [toast]);
 
   // ปุ่มลัดตัวอักษร + ? = ป๊อปปุ่มลัด (ใช้ได้ทุกเครื่องมือ รวมที่ซ่อนไว้)
   const groupsRef = useRef(groups);
@@ -128,7 +133,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
       if (e.key === "?" || (e.shiftKey && e.code === "Slash")) { e.preventDefault(); setHelpOpen((o) => !o); return; }
       if (e.shiftKey) return;
       for (const g of groupsRef.current) for (const t of g.tools) {
-        if (t.hotkey && hotkeyCode(t.hotkey) === e.code) { e.preventDefault(); run(t, toolSlotId(t)); return; }
+        if (t.hotkey && !t.why && hotkeyCode(t.hotkey) === e.code) { e.preventDefault(); run(t, toolSlotId(t)); return; }
       }
     };
     document.addEventListener("keydown", onKey);
@@ -160,7 +165,7 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   };
   const showTip = (t: BoardTool, el: HTMLElement, stacked: boolean) => {
     const r = el.getBoundingClientRect(), p = row ? local(r.left, r.bottom + 14) : local(r.right + 8, r.top + r.height / 2);
-    setTip({ label: stacked ? `${t.label} · ${tr("คลิกขวา = ตัวอื่นในกลุ่ม", "right-click = more in group")}` : t.label, keys: t.hotkey ?? t.hint, ...p });
+    setTip({ label: t.why && !stacked ? `${t.label} · ${t.why}` : stacked ? `${t.label} · ${tr("คลิกขวา = ตัวอื่นในกลุ่ม", "right-click = more in group")}` : t.label, keys: t.hotkey ?? t.hint, ...p });
   };
 
   // ลากย้ายแถบ (ที่หัวแถบ)
@@ -258,8 +263,8 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
       {slotById.get(fly.id)!.tools.map((t) => {
         const keys = t.hotkey ?? t.hint;
         return (
-          <button key={t.key} type="button" role="menuitem" disabled={t.disabled} onClick={() => { run(t, fly.id); setFly(null); }}
-            className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left disabled:opacity-40 ${t.active ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-700 hover:bg-slate-50"}`}>
+          <button key={t.key} type="button" role="menuitem" disabled={t.disabled && !t.why} aria-disabled={!!t.why || undefined} onClick={() => { run(t, fly.id); setFly(null); }}
+            className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left disabled:opacity-40 ${t.why ? "opacity-40" : ""} ${t.active ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-700 hover:bg-slate-50"}`}>
             <Icon value={t.icon} size={16} />
             <span className="flex-1 whitespace-nowrap">{t.label}</span>
             {keys ? <kbd className="rounded border border-slate-200 px-1 font-sans text-[10px] text-slate-400">{keys}</kbd> : null}
@@ -279,9 +284,9 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
             return (
               <div key={s.id} className="flex flex-shrink-0 items-stretch">
                 {gi > 0 && si === 0 ? <span aria-hidden className="mx-0.5 w-px self-stretch bg-slate-200" /> : null}
-                <button type="button" disabled={!stacked && t.disabled} aria-pressed={t.active} aria-haspopup={stacked ? "menu" : undefined}
-                  onClick={(e) => { if (stacked) { openFly(s.id, e.currentTarget, true); return; } run(t, s.id); if (t.panel) openFly(s.id, e.currentTarget, true, true); }}
-                  className={`relative flex min-w-[3.25rem] flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-[10px] leading-tight disabled:opacity-40 ${t.active ? "bg-indigo-50 text-indigo-700" : "text-slate-600"}`}>
+                <button type="button" disabled={!stacked && t.disabled && !t.why} aria-disabled={(!stacked && !!t.why) || undefined} aria-pressed={t.active} aria-haspopup={stacked ? "menu" : undefined}
+                  onClick={(e) => { if (stacked) { openFly(s.id, e.currentTarget, true); return; } run(t, s.id); if (t.panel && !t.why) openFly(s.id, e.currentTarget, true, true); }}
+                  className={`relative flex min-w-[3.25rem] flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-[10px] leading-tight disabled:opacity-40 ${t.why && !stacked ? "opacity-40" : ""} ${t.active ? "bg-indigo-50 text-indigo-700" : "text-slate-600"}`}>
                   <Icon value={t.icon} size={big ? 22 : 18} />
                   <span className="max-w-[4.5rem] truncate">{t.label}</span>
                   {stacked ? <StackMark /> : null}
@@ -309,12 +314,12 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   const railBtn = (s: { id: string; tools: BoardTool[] }) => {
     const t = lead(s), stacked = s.tools.length > 1;
     return (
-      <button key={s.id} type="button" disabled={!stacked && t.disabled} aria-pressed={t.active} aria-label={t.label} aria-haspopup={stacked ? "menu" : undefined}
+      <button key={s.id} type="button" disabled={!stacked && t.disabled && !t.why} aria-disabled={(!stacked && !!t.why) || undefined} aria-pressed={t.active} aria-label={t.label} aria-haspopup={stacked ? "menu" : undefined}
         onPointerDown={(e) => slotDown(e, s.id, stacked)} onPointerMove={slotMove} onPointerUp={slotUp} onPointerCancel={() => { press.current = null; setTear(null); }}
-        onClick={(e) => { const el = e.currentTarget; if (slotClick(s) && t.panel) openFly(s.id, el, false, true); }}
+        onClick={(e) => { const el = e.currentTarget; if (slotClick(s) && t.panel && !t.why) openFly(s.id, el, false, true); }}
         onContextMenu={(e) => { if (stacked) { e.preventDefault(); openFly(s.id, e.currentTarget); } }}
         onPointerEnter={(e) => { if (!fly) showTip(t, e.currentTarget, stacked); }} onPointerLeave={() => setTip(null)}
-        className={`relative flex ${big ? "h-10 w-10" : "h-8 w-8"} flex-shrink-0 touch-none items-center justify-center rounded-lg disabled:opacity-40 ${t.active ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200" : "text-slate-600 hover:bg-slate-100"} ${tear?.id === s.id ? "opacity-40" : ""}`}>
+        className={`relative flex ${big ? "h-10 w-10" : "h-8 w-8"} flex-shrink-0 touch-none items-center justify-center rounded-lg disabled:opacity-40 ${t.why && !stacked ? "opacity-40" : ""} ${t.active ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200" : "text-slate-600 hover:bg-slate-100"} ${tear?.id === s.id ? "opacity-40" : ""}`}>
         <Icon value={t.icon} size={big ? 22 : 17} />
         {stacked ? (
           <span role="button" aria-label={tr("เครื่องมืออื่นในกลุ่ม", "More tools in this group")}
@@ -389,10 +394,10 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
             </div>
             <div className="flex gap-0.5">
               {s.tools.map((t) => (
-                <button key={t.key} type="button" disabled={t.disabled} aria-pressed={t.active} aria-label={t.label} onClick={() => run(t, s.id)}
+                <button key={t.key} type="button" disabled={t.disabled && !t.why} aria-disabled={!!t.why || undefined} aria-pressed={t.active} aria-label={t.label} onClick={() => run(t, s.id)}
                   onPointerEnter={(e) => { const r = e.currentTarget.getBoundingClientRect(); setTip({ label: t.label, keys: t.hotkey ?? t.hint, ...local(r.left, r.bottom + 6) }); }}
                   onPointerLeave={() => setTip(null)}
-                  className={`flex h-8 w-8 items-center justify-center rounded-lg disabled:opacity-40 ${t.active ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200" : "text-slate-600 hover:bg-slate-100"}`}>
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg disabled:opacity-40 ${t.why ? "opacity-40" : ""} ${t.active ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200" : "text-slate-600 hover:bg-slate-100"}`}>
                   <Icon value={t.icon} size={17} />
                 </button>
               ))}

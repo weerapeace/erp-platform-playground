@@ -11,8 +11,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Warehouse3D } from "@/components/warehouse-3d";
 import type { StageTool } from "@/components/warehouse-3d/engine";
-import { BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
+import { type BoardToolGroup } from "@/components/board-kit";
 import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
+import { wh3dBaseTools, Wh3dToolbox } from "@/components/warehouse-3d/tools";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { Choice } from "@/components/choice";
 import { SearchableMultiSelect, SearchableSelect } from "@/components/searchable-select";
@@ -305,24 +306,19 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
   };
   keys.current = { undo, redo, dup: sel ? () => duplicate(sel) : undefined, del: sel ? () => removeStep(sel) : undefined, esc: () => { if (tool !== "select") setTool("select"); else setSelId(null); setLinkFrom(null); } };
   const pickTool = (k: typeof tool) => { setLinkFrom(null); setTool(k); };
+  const whyPick = t("เลือกขั้นในภาพก่อน", "select a step first");
   const toolGroups: BoardToolGroup[] = [
     { key: "tool", label: t("เครื่องมือ", "Tools"), tools: [
-      { key: "select", icon: "i:pointer", label: canEdit ? t("เลือก / ย้าย", "Select / move") : t("เลือก", "Select"), hotkey: "V", active: tool === "select", onClick: () => pickTool("select") },
-      { key: "hand", icon: "i:hand-stop", label: t("มือ เลื่อนภาพ", "Hand, pan view"), hotkey: "H", hint: t("Space ค้าง", "Hold Space"), active: tool === "hand", onClick: () => pickTool("hand") },
-      { key: "orbit", icon: "i:cube", label: t("หมุนมุมมอง", "Orbit view"), hotkey: "O", active: tool === "orbit", onClick: () => pickTool("orbit") },
+      ...wh3dBaseTools(t, tool, pickTool, canEdit),
       ...(canEdit ? [{ key: "resize", icon: "i:dimensions", label: t("ปรับขนาดขั้น", "Resize step"), hotkey: "S", active: resizing, onClick: () => { setLinkFrom(null); const s = sel ?? steps.find((x) => x.floor_id === view && !x.item_id); if (s) startResize(s); else setTool("resize"); } }] : []),
-      { key: "measure", icon: "i:ruler-measure", label: t("วัดระยะ", "Measure"), hotkey: "M", active: tool === "measure", onClick: () => pickTool("measure") },
     ] },
     ...(canEdit ? [{ key: "flow", label: t("ขั้นตอน", "Steps"), tools: [
       { key: "place", icon: "i:square-plus", label: t("วางขั้นใหม่", "New step"), hotkey: "N", hint: t("คลิกพื้น", "Click the floor"), active: tool === "place", onClick: () => { setLinkFrom(null); startPlace(); } },
-      { key: "link", icon: "i:route", label: t("ลากเส้นทาง", "Connect steps"), hotkey: "L", hint: t("แตะ 2 ขั้น", "Tap 2 steps"), active: tool === "link", disabled: steps.length < 2, onClick: () => { setSelId(null); pickTool("link"); } },
+      { key: "link", icon: "i:route", label: t("ลากเส้นทาง", "Connect steps"), hotkey: "L", hint: t("แตะ 2 ขั้น", "Tap 2 steps"), active: tool === "link", why: steps.length < 2 ? t("ต้องมีอย่างน้อย 2 ขั้น", "needs at least 2 steps") : undefined, onClick: () => { setSelId(null); pickTool("link"); } },
     ] }, { key: "obj", label: t("ขั้นที่เลือก", "Selected step"), tools: [
-      { key: "rotate", icon: "i:refresh", label: t("หมุน 90°", "Rotate 90°"), hotkey: "R", disabled: !sel || !!sel.item_id, onClick: () => { if (sel) rotate(sel); } },
-      { key: "dup", icon: "i:copy", label: t("ทำสำเนา", "Duplicate"), hint: "Ctrl+D", disabled: !sel, onClick: () => { if (sel) duplicate(sel); } },
-      { key: "del", icon: "i:trash", label: t("ลบขั้นนี้", "Delete step"), hint: "Delete", disabled: !sel, onClick: () => { if (sel) removeStep(sel); } },
-    ] }, { key: "hist", label: t("ประวัติ", "History"), tools: [
-      { key: "undo", icon: "i:arrow-back-up", label: t("ย้อน", "Undo"), hint: "Ctrl+Z", disabled: !past.length, onClick: undo },
-      { key: "redo", icon: "i:arrow-forward-up", label: t("ทำซ้ำ", "Redo"), hint: "Ctrl+Y", disabled: !future.length, onClick: redo },
+      { key: "rotate", icon: "i:refresh", label: t("หมุน 90°", "Rotate 90°"), hotkey: "R", why: !sel ? whyPick : sel.item_id ? t("ขั้นนี้ผูกกับเครื่องในผัง หมุนที่ผังแทน", "this step follows a machine, rotate it in the layout") : undefined, onClick: () => { if (sel) rotate(sel); } },
+      { key: "dup", icon: "i:copy", label: t("ทำสำเนา", "Duplicate"), hint: "Ctrl+D", why: sel ? undefined : whyPick, onClick: () => { if (sel) duplicate(sel); } },
+      { key: "del", icon: "i:trash", label: t("ลบขั้นนี้", "Delete step"), hint: "Delete", why: sel ? undefined : whyPick, onClick: () => { if (sel) removeStep(sel); } },
     ] }, ...(onLayout ? [{ key: "go", label: t("ผัง", "Layout"), tools: [
       { key: "layout", icon: "i:wall", label: view === "all" ? t("ไปจัดผังทุกตึก", "Edit all buildings") : t("จัดผังชั้นนี้", "Edit this floor's layout"), onClick: () => onLayout(view === "all" ? null : view) },
     ] }] : [])] : []),
@@ -424,8 +420,6 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
         {live && <a className={btn} href={`/inventory/layout/flow-print?site=${siteId}&id=${openId}`} target="_blank" rel="noopener" title={dirty ? t("พิมพ์จากที่บันทึกล่าสุด (ที่แก้ค้างไว้ยังไม่รวม)", "Prints the last saved version") : undefined} aria-label={t("พิมพ์", "Print")}><Icon name="printer" /><span className="hidden sm:inline">{t("พิมพ์", "Print")}</span></a>}
         {open && canEdit && (
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <button type="button" className={`${btn} w-9 !px-0`} disabled={!past.length} onClick={undo} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("ย้อนกลับ", "Undo")}><Icon name="arrow-back-up" /></button>
-            <button type="button" className={`${btn} w-9 !px-0`} disabled={!future.length} onClick={redo} title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")} aria-label={t("ทำซ้ำ", "Redo")}><Icon name="arrow-forward-up" /></button>
             <SaveButton onSave={save} disabled={!dirty || busy} label={open.kind === "draft" ? t("บันทึกร่าง", "Save draft") : t("บันทึก", "Save")} />
           </div>
         )}
@@ -483,7 +477,7 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
                 tool={tool === "place" || tool === "link" || (resizing && !canEdit) ? "select" : tool}
                 placeAt={(cx, cy) => { const r = stepAt(cx, cy); return { rect: { x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth }, ok: stepAtFits(cx, cy), h: 0.9 }; }}
                 onPlace={(x, y, m) => placeStep(x, y, m.shift)} onPlaceMove={(x, y) => { placeRef.current = { x, y }; }} onPlaceCancel={() => setTool("select")}
-                toolbox={<BoardToolbox prefKey="warehouse_flow_toolbox" dir="row" center groups={phone ? [...toolGroups.filter((g) => g.key === "flow"), ...toolGroups.filter((g) => g.key !== "flow")] : toolGroups} />}
+                toolbox={<Wh3dToolbox prefKey="warehouse_flow_toolbox" groups={toolGroups} extraShortcuts={canEdit ? [{ keys: "Ctrl+Z", label: t("ย้อนกลับ (Ctrl+Y = ทำซ้ำ)", "Undo (Ctrl+Y = redo)") }] : []} />}
                 bottomBar={placing ? (
                   <div className={bar}><span className="hidden md:inline">{t("คลิกพื้นตรงที่จะวาง · Shift+คลิก = วางต่อ", "Click the floor to place · Shift+click to keep placing")}</span><span className="md:hidden">{t("แตะพื้นตรงที่จะวาง", "Tap the floor")}</span>
                     <button type="button" onClick={() => { const a = placeRef.current; if (a) placeStep(a.x, a.y, false); else toast.info(t("แตะพื้นก่อน", "Tap the floor first")); }} className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-white hover:bg-blue-700 md:hidden"><Icon name="check" />{t("วางตรงนี้", "Place here")}</button>{barX}</div>
@@ -494,7 +488,7 @@ export function FlowView({ tree, siteId, floorId, onSite, stockZones, zoneColors
                 canResize={(id, r) => { const s = byId(parsePick(id)?.step ?? ""); return !!s && stepFits(tree, steps, { ...s, pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d }); }}
                 onResize={(id, r) => { const s = byId(parsePick(id)?.step ?? ""); if (s) patch(s.id, { pos_x: r.x, pos_y: r.y, width: Math.min(20, r.w), depth: Math.min(20, r.d), rot: rotOf(s), machine: machineOf(s).key }); }}
                 onRotate={(id) => { const s = byId(parsePick(id)?.step ?? ""); if (s) rotate(s); }}
-                corner={<Wh3dViewBar view={view3d} fs={fs} walls={!phone} />} className={fs.on ? "min-h-0 flex-1" : "h-[52vh] min-h-[320px] lg:h-[62vh]"}>
+                corner={<Wh3dViewBar view={view3d} fs={fs} undo={canEdit ? { canUndo: !!past.length, canRedo: !!future.length, undo, redo } : undefined} />} className={fs.on ? "min-h-0 flex-1" : "h-[52vh] min-h-[320px] lg:h-[62vh]"}>
                 {pickedView === 0 && <div className="rounded-lg bg-white/95 px-3 py-1.5 text-xs text-slate-600 shadow-sm">{t("ชั้นนี้ยังไม่มีขั้นตอน", "No steps on this floor")}</div>}
               </Warehouse3D>
             </div>

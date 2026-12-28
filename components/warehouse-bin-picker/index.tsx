@@ -27,6 +27,8 @@ import {
 import { binFill, emptySpots, floorSpots, goodsAt, searchSpots, zoneFloors, type BinSpot } from "@/lib/warehouse-bin-picker";
 import { layoutTreeOf as treeOf, loadWarehouseLayout, useCountDiffRule, zoneSpots } from "./shared";
 import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
+import { Wh3dBasicToolbox } from "@/components/warehouse-3d/tools";
+import type { StageTool } from "@/components/warehouse-3d";
 
 export { loadWarehouseLayout, findNextUncountedBin, useCountDiffRule } from "./shared";
 /** โหมดเลือกขอบเขต (เปิดรอบนับจากผัง) — หน้าที่ใช้แค่โหมดนี้ import จาก "./scope" ตรง ๆ จะเบากว่า */
@@ -149,6 +151,7 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
   const counted = floorZone.filter((s) => status.has(s.code.toUpperCase())).length;
   const pct = floorZone.length ? Math.round((counted / floorZone.length) * 100) : 0;
 
+  const [tool, setTool] = useState<StageTool>("select");
   const view = useWh3dView();   // แถบมุมมอง 3D ของกลาง (ผนัง · ซ่อนชื่อ) จำต่อคน
   const model = useMemo(() => {
     if (!tree || !data || !fl) return null;
@@ -222,7 +225,7 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
               </button>
             </div>
             {model && (
-              <Warehouse3D model={model} onPick={onStagePick} corner={<Wh3dViewBar view={view} />} className="h-[42vh] min-h-[280px] lg:h-[calc(94vh-260px)] lg:min-h-[380px]" />
+              <Warehouse3D model={model} onPick={onStagePick} tool={tool} toolbox={<Wh3dBasicToolbox prefKey="wh3d_basic_toolbox" tool={tool} setTool={setTool} />} corner={<Wh3dViewBar view={view} />} className="h-[42vh] min-h-[280px] lg:h-[calc(94vh-260px)] lg:min-h-[380px]" />
             )}
             {counting && (
               <div className="space-y-1.5">

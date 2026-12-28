@@ -19,6 +19,7 @@ import { drawBinItem } from "./models-bins";
 import { drawHookRack } from "./models-hooks";
 import { seatColor, WH_CAT_BY_KEY, catSeatable, personLook } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
+import { layerIndex, layerOfRef, layerTree, type Wh3dLayer } from "@/lib/wh3d-layers";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
   rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, stairRoomDoor, ROOM_DOOR, partsOnFloor, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
@@ -77,6 +78,9 @@ type Opts = {
   selected?: { kind: string; id: string; level?: number; bin?: number } | null;
   /** เลือกหลายตัว (Shift+คลิก) — ลากไปพร้อมกัน */
   multi?: string[];
+  /** หมวดที่ซ่อน / ล็อก (แผง "ชั้นข้อมูล" · lib/wh3d-layers) — ล็อกมีผลเฉพาะโหมดจัดผัง */
+  hideLayers?: Wh3dLayer[];
+  lockLayers?: Wh3dLayer[];
   /** ซ่อนชื่อชั้นวาง/ของ/โซน (ปุ่ม "ชื่อชั้น") — ชิ้นที่เลือก/ค้นเจอยังโชว์ */
   hideLabels?: boolean;
   /** ระยะปัด (เมตร) */
@@ -166,7 +170,7 @@ export function siteModel(tree: WhLayoutTree, siteId: string, o: Opts): StageMod
   const lit = new Set(o.night?.lit ?? []);
   const partsBy = new Map<string, WhFloorPart[]>();
   for (const p of tree.parts ?? []) { const a = partsBy.get(p.floor_id); if (a) a.push(p); else partsBy.set(p.floor_id, [p]); }
-  for (const b of tree.buildings.filter((x) => x.site_id === siteId)) {
+  for (const b of o.hideLayers?.includes("building") ? [] : tree.buildings.filter((x) => x.site_id === siteId)) {
     const floors = tree.floors.filter((f) => f.building_id === b.id).sort((a, c) => a.sort - c.sort);
     const sel = o.selected?.kind === "building" && o.selected.id === b.id;
     const pi = o.peekFloor ? floors.findIndex((f) => f.id === o.peekFloor) : -1;
@@ -185,13 +189,13 @@ export function siteModel(tree: WhLayoutTree, siteId: string, o: Opts): StageMod
     if (sel && o.editable) handles = { id: b.id, x: b.pos_x, y: b.pos_y, w: b.width, d: b.depth, z: 0, h: H, edges: ["e", "s"], rotate: false, min: 2 };
   }
   // ของตกแต่งรอบตึก (ข้อเสนอ 5) — ลาก/ยืด/หมุน/ลบได้ในโหมดจัดผัง
-  for (const dc of site?.decor ?? []) {
+  for (const dc of o.hideLayers?.includes("decor") ? [] : site?.decor ?? []) {
     const sel = o.selected?.kind === "decor" && o.selected.id === dc.id;
     drawDecor(dc, { sel, editable: o.editable, night }, out);
     if (o.editable) draggables.push({ id: dc.id, x: dc.x, y: dc.y, w: dc.w, d: dc.d, z: 0 });
     if (sel && o.editable && !o.noHandles) handles = { id: dc.id, x: dc.x, y: dc.y, w: dc.w, d: dc.d, z: 0, h: 0.3, edges: ["n", "s", "e", "w"], rotate: true, min: DECOR_DEF[dc.kind].min };
   }
-  return { viewKey: `site:${siteId}`, area, boxes: out.boxes, plates, labels: out.labels, prisms: out.prisms, draggables, editable: o.editable, snap: Math.max(0.5, o.snap ?? 1), handles };
+  return lockModel(tree, { viewKey: `site:${siteId}`, area, boxes: out.boxes, plates, labels: out.labels, prisms: out.prisms, draggables, editable: o.editable, snap: Math.max(0.5, o.snap ?? 1), handles }, o.lockLayers);
 }
 
 /** ตึกเดียว: ทุกชั้นลอยซ้อนกัน (กดชั้นเพื่อเข้าไปผังชั้นนั้น) — ข้างในแบบย่อ (รายละเอียด A · เจ้าของเลือก 2026-12-09)
@@ -217,7 +221,8 @@ export function buildingModel(tree: WhLayoutTree, buildingId: string, o: Opts): 
 
 /** ข้างในชั้น 1 ชั้นแบบย่อ (รายละเอียด A): พื้น + โครงอาคาร + โซนพื้น + วัตถุทรงจริง + ชั้นวางเห็นเสา/แผ่นชั้น · ไม่วาดกล่อง/ของในช่อง (เร็ว)
  *  ทุกชิ้นกดได้เป็น pick เดียว · ขยับไปที่ (dx, dy, dz) · full = ผนังรอบตึกเต็มสูง ด้านที่หันเข้ากล้องโปร่ง · ไม่ full = ผนังเตี้ย 1.2 ม. · คืนความสูงของสูงสุด */
-function floorInterior(tree: WhLayoutTree, floorId: string, o: Opts, dx: number, dy: number, dz: number, pick: string, out: { boxes: StageBox[]; plates: StagePlate[] }, full: boolean, outline: "sel" | null, stairH?: number): number {
+function floorInterior(tree0: WhLayoutTree, floorId: string, o: Opts, dx: number, dy: number, dz: number, pick: string, out: { boxes: StageBox[]; plates: StagePlate[] }, full: boolean, outline: "sel" | null, stairH?: number): number {
+  const tree = layerTree(tree0, o.hideLayers);
   const f = tree.floors.find((x) => x.id === floorId);
   const b = f ? tree.buildings.find((x) => x.id === f.building_id) : undefined;
   if (!b) return 0;
@@ -226,7 +231,8 @@ function floorInterior(tree: WhLayoutTree, floorId: string, o: Opts, dx: number,
   const lo: Opts = { editable: false, stockZones: o.stockZones, zoneColors: o.zoneColors, zoneFilter: o.zoneFilter, fullWalls: full, noHandles: true, lit: null };
   const B: StageBox[] = [], P: StagePlate[] = [], L: StageLabel[] = [];
   P.push({ x: 0, y: 0, z: 0, w: W, d: D, color: "#FFFFFF", opacity: 0.85, grid: true, outline });
-  drawStructure(partsOnFloor(tree, floorId), lo, W, D, B, P, L, { holes: stairsBelow(tree, floorId), stairH, wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint });
+  const ps = partsOnFloor(tree, floorId);
+  structureLayers(ps, o, B, P, L, () => drawStructure(ps, lo, W, D, B, P, L, { holes: stairsBelow(tree, floorId), stairH, wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint }));
   const zm = zoneById(o);
   for (const zn of tree.zones.filter((x) => x.floor_id === floorId)) {
     P.push({ x: zn.pos_x, y: zn.pos_y, z: zn.kind === "paint" ? 0.008 : 0.015, w: zn.width, d: zn.depth, color: zn.kind === "paint" ? paintZoneColor(zn, o.stockZones, o.zoneColors) : ZONE_COLOR[zn.kind] ?? ZONE_COLOR.other, opacity: 0.4 });
@@ -702,6 +708,29 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
   }
 }
 
+/** วาดโครงอาคารแล้วตัดหมวดที่ซ่อน — ชิ้นของประตู/หน้าต่างมี pick เป็นของตัวเอง ที่เหลือทั้งหมด = ผนัง/เสา/บันได */
+function structureLayers(parts: WhFloorPart[], o: Opts, out: StageBox[], plates: StagePlate[], labels: StageLabel[], draw: () => void) {
+  const from = [out.length, plates.length, labels.length];
+  draw();
+  const noWall = !!o.hideLayers?.includes("wall"), noDoor = !!o.hideLayers?.includes("door");
+  if (!noWall && !noDoor) return;
+  const doors = new Set(parts.filter((p) => isOpening(p.kind)).map((p) => p.id));
+  const keep = (id: string | undefined) => (id && doors.has(id) ? !noDoor : !noWall);
+  const cut = <X,>(list: X[], at: number, id: (x: X) => string | undefined) => { const rest = list.splice(at).filter((x) => keep(id(x))); list.push(...rest); };
+  const ofPick = (x: { pick?: string }) => (x.pick?.startsWith("p:") ? x.pick.slice(2) : undefined);
+  cut(out, from[0], ofPick); cut(plates, from[1], ofPick); cut(labels, from[2], (l) => l.own);
+}
+
+/** หมวดที่ล็อก (โหมดจัดผัง): กดไม่โดน ลาก/ยืด/หมุนไม่ได้ — คลิกทะลุไปของข้างหลัง */
+function lockModel(tree: WhLayoutTree, m: StageModel, lock: Wh3dLayer[] | undefined): StageModel {
+  if (!m.editable || !lock?.length) return m;
+  const L = new Set(lock), of = layerIndex(tree);
+  const isL = (ref?: string) => { const k = layerOfRef(ref, of); return !!k && L.has(k); };
+  const strip = <X extends { pick?: string; dragId?: string }>(list: X[]) => list.map((x) => (isL(x.pick) || isL(x.dragId) ? { ...x, pick: isL(x.pick) ? undefined : x.pick, dragId: isL(x.dragId) ? undefined : x.dragId } : x));
+  return { ...m, boxes: strip(m.boxes), plates: strip(m.plates), labels: strip(m.labels), prisms: m.prisms && strip(m.prisms), rolls: m.rolls && strip(m.rolls), actors: m.actors && strip(m.actors),
+    meshes: m.meshes?.map((x) => (isL(x.dragId) ? { ...x, dragId: undefined } : x)), draggables: m.draggables.filter((d) => !isL(d.id)), handles: m.handles && isL(m.handles.id) ? null : m.handles };
+}
+
 /** จุดจับของโครงอาคารที่เลือก: ผนัง/ช่องเปิด ยืดได้แค่ตามแนวยาว · เสา 4 ด้าน ไม่หมุน · บันได 4 ด้าน หมุนได้ */
 function partHandles(p: WhFloorPart): StageHandles {
   const horiz = p.width >= p.depth;
@@ -715,7 +744,9 @@ function partHandles(p: WhFloorPart): StageHandles {
 }
 
 /** ผังชั้นเดียว: ชั้นวางทุกระดับ × ช่อง + โซนพื้น + โครงอาคาร (+ เตือนทางเดินแคบ ในโหมดจัดผัง) */
-export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): StageModel {
+export function floorModel(tree0: WhLayoutTree, floorId: string, o0: Opts): StageModel {
+  // ซ่อนกล่อง = กล่องทุกใบ + ก้อนของในช่อง (กองกล่องถูกตัดใน layerTree)
+  const o: Opts = o0.hideLayers?.includes("box") ? { ...o0, boxes: [], binItems: [] } : o0;
   WALL_H = o.fullWalls ? WALL_FULL : o.tinyWalls ? WALL_TINY : WALL_LOW;
   ROLLS = [];
   const f = tree0.floors.find((x) => x.id === floorId);
@@ -724,7 +755,9 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
   // ที่พักชั้นวาง (2026-12-04): ชิ้น parked เก็บตำแหน่งนับจากมุมที่พัก → เลื่อนไปวาดในกรอบที่พักข้างตึก
   const parkedHere = [...tree0.racks, ...(tree0.items ?? [])].filter((x) => x.floor_id === floorId && x.parked);
   const pk: ParkArea | null = o.park || parkedHere.length ? parkArea(area.w, area.d, parkedHere) : null;
-  const tree: WhLayoutTree = pk && parkedHere.length ? { ...tree0, racks: tree0.racks.map((r) => (r.floor_id === floorId ? toStage(r, pk) : r)), items: (tree0.items ?? []).map((x) => (x.floor_id === floorId ? toStage(x, pk) : x)) } : tree0;
+  let tree: WhLayoutTree = pk && parkedHere.length ? { ...tree0, racks: tree0.racks.map((r) => (r.floor_id === floorId ? toStage(r, pk) : r)), items: (tree0.items ?? []).map((x) => (x.floor_id === floorId ? toStage(x, pk) : x)) } : tree0;
+  const full = tree;   // ผังครบทุกหมวด (หาว่า id อยู่หมวดไหน)
+  tree = layerTree(tree, o.hideLayers);
   const zm = zoneById(o);
   const plates: StagePlate[] = [{ x: 0, y: 0, z: 0, w: area.w, d: area.d, color: "#FFFFFF", grid: true }];
   const boxes: StageBox[] = [], labels: StageLabel[] = [], draggables: StageDraggable[] = [];
@@ -733,9 +766,11 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
   const single = !o.multi || o.multi.length <= 1;
   const parts = partsOnFloor(tree, floorId);   // + เสาต่อชั้นจากชั้นอื่น
   const upF = floorNeighbor(tree0, floorId, 1), downF = floorNeighbor(tree0, floorId, -1);
-  drawStructure(parts, o, area.w, area.d, boxes, plates, labels, { upName: upF?.name, downName: downF?.name, downId: downF?.id, holes: stairsBelow(tree0, floorId), wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint });
+  const noDoor = !!o.hideLayers?.includes("door"), noWall = !!o.hideLayers?.includes("wall");
+  structureLayers(parts, o, boxes, plates, labels, () => drawStructure(parts, o, area.w, area.d, boxes, plates, labels, { upName: upF?.name, downName: downF?.name, downId: downF?.id, holes: stairsBelow(tree0, floorId), wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint }));
   area.h = WALL_H;
   for (const p of parts) {
+    if (isOpening(p.kind) ? noDoor : noWall) continue;
     if (o.editable) draggables.push({ id: p.id, x: p.pos_x, y: p.pos_y, w: p.width, d: p.depth, z: 0 });
     // ประตูห้องใต้บันได: ลากเลื่อนตามผนังได้ (2026-12-11 ข้อ 6) — จุดตั้ง = มุมที่จับลาก (ขอบประตู − 5 ซม.)
     const rd = o.editable && p.kind === "stairs" ? stairRoomDoor(p) : null;
@@ -840,7 +875,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     const keep = new Set([o.selected?.id, ...(o.multi ?? []), ...(o.hits ?? [])].filter(Boolean) as string[]);
     for (let i = labels.length - 1; i >= 0; i--) { const ow = labels[i].own; if (ow && !keep.has(ow)) labels.splice(i, 1); }
   }
-  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, rolls: ROLLS, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, actors, spinStep: o.editable ? undefined : 15 };
+  return lockModel(full, { viewKey: `floor:${floorId}:${b?.width ?? 12}x${b?.depth ?? 8}`, area, boxes, plates, labels, rolls: ROLLS, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, actors, spinStep: o.editable ? undefined : 15 }, o.lockLayers);
 }
 
 /** ที่พักชั้นวาง: พื้นจาง + ขอบเส้นประ + ป้าย (ลากชั้นวาง/ตู้/กองกล่องออกมาพัก แล้วลากกลับ) */

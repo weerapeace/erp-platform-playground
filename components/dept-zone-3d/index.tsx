@@ -22,6 +22,8 @@ import { useT } from "@/components/i18n";
 import { LoadingState, ErrorState, EmptyState } from "@/components/state-views";
 import { loadWarehouseLayout } from "@/components/warehouse-bin-picker/shared";
 import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
+import { Wh3dBasicToolbox } from "@/components/warehouse-3d/tools";
+import type { StageTool } from "@/components/warehouse-3d";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useUserPref } from "@/lib/use-user-pref";
 import type { WhLayoutResponse } from "@/lib/warehouse-layout";
@@ -74,6 +76,7 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
   useEffect(() => { setWide(window.matchMedia("(min-width: 768px)").matches); }, []);
   const open = openPref ?? wide;
   // แถบมุมมอง 3D ของกลาง (ผนัง 4 ระดับ · ซ่อนชื่อ · เต็มจอ) — จำต่อคน ค่าเดียวกับคลัง 3D
+  const [tool, setTool] = useState<StageTool>("select");
   const view = useWh3dView();
   const fs = useFullscreenStage(`dept_zone3d_fs:${dept}`, { phoneAlways: false });
 
@@ -158,7 +161,7 @@ export function DeptZone3D({ dept, title, holders = [], activeHolder = null, onP
             ) : (
               <>
                 <FullscreenStage fs={fs} className="">
-                  <Warehouse3D model={model} onPick={(p) => pick(p)} corner={<Wh3dViewBar view={view} fs={fs} />}
+                  <Warehouse3D model={model} onPick={(p) => pick(p)} tool={tool} toolbox={<Wh3dBasicToolbox prefKey="wh3d_basic_toolbox" tool={tool} setTool={setTool} hotkeys={fs.on} />} corner={<Wh3dViewBar view={view} fs={fs} />}
                     className={fs.on ? "h-full min-h-[320px] flex-1" : "h-[300px] md:h-[380px]"} />
                 </FullscreenStage>
                 {holders.length > 0 && onPickHolder && <p className="mt-1.5 text-xs text-slate-500">{t("แตะชั้นวางในภาพ = กรองรายการเฉพาะชั้นนั้น · แตะซ้ำ = ยกเลิก", "Tap a shelf in the picture to filter its items · tap again to clear")}</p>}

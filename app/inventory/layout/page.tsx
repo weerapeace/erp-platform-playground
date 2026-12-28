@@ -86,7 +86,7 @@ export default function WarehouseLayoutPage() {
       {tab === "overview" && (
         <StockOverview zones={zones} loading={zLoading} error={zError} onReload={() => void loadZones()} canCost={canCost} onShowIn3D={showIn3D} onGoBin={goBin} />
       )}
-      {(seen3d || tab === "3d") && <div className={tab === "3d" ? "" : "hidden"}><WarehouseView embedded zoneTotals={zoneTotals} request={req} /></div>}
+      {(seen3d || tab === "3d") && <div className={tab === "3d" ? "" : "hidden"}><WarehouseView embedded shown={tab === "3d"} zoneTotals={zoneTotals} request={req} /></div>}
     </PlaygroundShell>
   );
 }

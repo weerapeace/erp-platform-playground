@@ -2038,7 +2038,7 @@ export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickB
         {q && <button type="button" onClick={() => { setQ(""); setOpen(false); onClear(); }} aria-label={t("ล้างคำค้น", "Clear search")}><Icon name="x" className="text-slate-400" /></button>}
       </div>
       {open && q.trim() && (
-        <div className="absolute right-0 z-20 mt-1 max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+        <div className="absolute left-0 z-20 mt-1 max-h-80 w-80 max-w-[calc(100vw-4.5rem)] overflow-y-auto sm:left-auto sm:right-0 sm:max-w-none rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
           {!res.length && !binRes.length && <div className="p-2 text-sm text-slate-500">{t(`ไม่เจอของที่มี "${q}"`, `Nothing found for "${q}"`)}</div>}
           {binRes.slice(0, 30).map((it) => (
             <button key={it.id} type="button" onClick={() => { onPickBin?.(it, binRes); setOpen(false); }} className="block w-full rounded-lg px-2 py-1.5 text-left hover:bg-slate-50">

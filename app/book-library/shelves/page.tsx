@@ -22,8 +22,11 @@ import { LoadingState, ErrorState } from "@/components/state-views";
 import { ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
+import { tr } from "@/lib/lang";
+import { Wh3dUndoButtons } from "@/components/warehouse-3d/view-bar";
+import { wh3dBaseTools, Wh3dToolbox } from "@/components/warehouse-3d/tools";
 import { Warehouse3D, type StageRect, type StageTool } from "@/components/warehouse-3d";
-import { BoardToolbox, BoardFullscreenButton, type BoardToolGroup } from "@/components/board-kit";
+import { BoardFullscreenButton, type BoardToolGroup } from "@/components/board-kit";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { isTypingTarget } from "@/lib/board-kit";
@@ -467,26 +470,18 @@ function Inner() {
   const unplacedCount = books.filter((b) => !b.place_id || !byId.get(b.place_id)?.is_active).length;
   const trash = places.filter((p) => !p.is_active);
   const roomItems = room ? active.filter((p) => p.parent_id === room.id && p.kind !== "room") : [];
+  const whyEdit = editable ? undefined : tr("กดปุ่ม \"จัดผัง\" ก่อน", "switch to Layout mode first");
+  const whyPick = whyEdit ?? tr("เลือกตู้หรือกล่องในภาพก่อน", "select a shelf or box first");
   const toolGroups: BoardToolGroup[] = [
-    { key: "tool", label: "เครื่องมือ", tools: [
-      { key: "select", icon: "i:pointer", label: editable ? "เลือก / ย้าย" : "เลือก", hotkey: "V", active: tool === "select", onClick: () => setTool("select") },
-      { key: "hand", icon: "i:hand-stop", label: "มือ เลื่อนภาพ", hotkey: "H", hint: "Space ค้าง", active: tool === "hand", onClick: () => setTool("hand") },
-      { key: "orbit", icon: "i:cube", label: "หมุนมุมมอง", hotkey: "O", active: tool === "orbit", onClick: () => setTool("orbit") },
-      ...(editable ? [
-        { key: "box", icon: "i:direct-select", label: "ตีกรอบเลือก", hotkey: "B", hint: "มือถือ", active: tool === "box", onClick: () => setTool("box") },
-        { key: "resize", icon: "i:dimensions", label: "ปรับขนาด", hotkey: "S", active: tool === "resize", onClick: () => setTool("resize") },
-      ] : []),
-      { key: "measure", icon: "i:ruler-measure", label: "วัดระยะ", hotkey: "M", active: tool === "measure", onClick: () => setTool("measure") },
-      ...(editable ? [{ key: "wall", icon: "i:wall", label: "วาดผนัง", hotkey: "W", active: tool === "wall", onClick: () => setTool("wall") }] : []),
-    ] },
-    ...(editable ? [{ key: "obj", label: "ชิ้นที่เลือก", tools: [
-      { key: "rotate", icon: "i:refresh", label: "หมุน 90°", hotkey: "R", disabled: !onFloor, onClick: () => { if (target && onFloor) void rotatePlace(target); } },
-      { key: "dup", icon: "i:copy", label: "ทำสำเนา", hint: "Ctrl+D", disabled: !onFloor, onClick: () => { if (target) void duplicate(target); } },
-      { key: "del", icon: "i:trash", label: "ลบ (ลงถังขยะ)", hint: "Delete", disabled: !target, onClick: () => { if (target) setDelId(target.id); } },
-    ] }] : []),
-    ...(canEdit ? [{ key: "hist", label: "ประวัติ", tools: [
-      { key: "undo", icon: "i:arrow-back-up", label: "ย้อน", hint: "Ctrl+Z", disabled: !hist.u, onClick: () => { void undoStep(); } },
-      { key: "redo", icon: "i:arrow-forward-up", label: "ทำซ้ำ", hint: "Ctrl+Y", disabled: !hist.r, onClick: () => { void redoStep(); } },
+    { key: "tool", label: tr("เครื่องมือ", "Tools"), tools: wh3dBaseTools(tr, tool, setTool, editable) },
+    ...(canEdit ? [{ key: "edit", label: tr("จัดผัง", "Layout"), tools: [
+      { key: "box", icon: "i:direct-select", label: tr("ตีกรอบเลือก", "Box select"), hotkey: "B", hint: tr("มือถือ", "Phone"), why: whyEdit, active: tool === "box", onClick: () => setTool("box") },
+      { key: "resize", icon: "i:dimensions", label: tr("ปรับขนาด", "Resize"), hotkey: "S", why: whyEdit, active: tool === "resize", onClick: () => setTool("resize") },
+      { key: "wall", icon: "i:wall", label: tr("วาดผนัง", "Draw wall"), hotkey: "W", why: whyEdit, active: tool === "wall", onClick: () => setTool("wall") },
+    ] }, { key: "obj", label: tr("ชิ้นที่เลือก", "Selected piece"), tools: [
+      { key: "rotate", icon: "i:refresh", label: tr("หมุน 90°", "Rotate 90°"), hotkey: "R", why: editable && onFloor ? undefined : whyPick, onClick: () => { if (target && onFloor) void rotatePlace(target); } },
+      { key: "dup", icon: "i:copy", label: tr("ทำสำเนา", "Duplicate"), hint: "Ctrl+D", why: editable && onFloor ? undefined : whyPick, onClick: () => { if (target) void duplicate(target); } },
+      { key: "del", icon: "i:trash", label: tr("ลบ (ลงถังขยะ)", "Delete (to trash)"), hint: "Delete", why: editable && target ? undefined : whyPick, onClick: () => { if (target) setDelId(target.id); } },
     ] }] : []),
   ];
   const toolHint: Partial<Record<StageTool, string>> = {
@@ -626,8 +621,9 @@ function Inner() {
                     await done(`วาดผนังยาว ${r2(Math.max(r.w, r.d))} ม.`, res.undo);
                   })();
                 }}
-                toolbox={<BoardToolbox prefKey="book_shelves_toolbox" groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "Shift+คลิก", label: "เลือกหลายชิ้น" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก 5 ซม. (Shift = 50 ซม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
-                corner={<div className="flex gap-1">
+                toolbox={<Wh3dToolbox prefKey="book_shelves_toolbox_v2" groups={toolGroups} extraShortcuts={[{ keys: "Shift+คลิก", label: "เลือกหลายชิ้น" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก 5 ซม. (Shift = 50 ซม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
+                corner={<div className="flex flex-col items-end gap-1 md:flex-row md:items-center">
+                  {canEdit && <Wh3dUndoButtons u={{ canUndo: !!hist.u, canRedo: !!hist.r, undo: () => void undoStep(), redo: () => void redoStep() }} />}
                   <button type="button" onClick={() => setAllLabels((v) => !v)} aria-pressed={allLabels} title={allLabels ? "ซ่อนป้าย (เหลือเฉพาะที่เลือก/ค้นเจอ)" : "โชว์ป้ายชื่อทุกตู้/กล่องชั่วคราว"}
                     className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${allLabels ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
                     <Icon name="tag" />ป้ายชื่อ{allLabels ? ": เปิด" : ""}

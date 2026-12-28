@@ -20,12 +20,15 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { Warehouse3D, siteModel, buildingModel, floorModel, parsePick, type StageRect, type StageTool, type StageFloorToolEvent } from "@/components/warehouse-3d";
-import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
+import { Warehouse3D, siteModel, buildingModel, floorModel, parsePick, type StageRect, type StageTool, type StageFloorToolEvent, type Wh3dStageApi } from "@/components/warehouse-3d";
+import { useWh3dView, Wh3dUndoButtons, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
+import { wh3dBaseTools, Wh3dToolbox } from "@/components/warehouse-3d/tools";
+import { Wh3dLayerList } from "@/components/warehouse-3d/layer-list";
+import { FLOOR_LAYERS, SITE_LAYERS, NO_LAYERS, layerCounts, layerDef, lockedChange, parseWh3dLayers, type Wh3dLayer, type Wh3dLayers } from "@/lib/wh3d-layers";
 import { PaintBrushBar, PaintLegend, type PaintBrush } from "./paint-tools";
 import { WallPaintBar, DEFAULT_WALL_BRUSH, type WallBrush } from "./wall-paint-bar";
 import { applyPaint, faceSpec, isPerim, roomFaces, usedPaintColors, type PaintSpec, type WallFace } from "@/lib/warehouse-paint";
-import { BoardToolbox, BoardFullscreenButton, type BoardToolGroup } from "@/components/board-kit";
+import { BoardFullscreenButton, type BoardToolGroup } from "@/components/board-kit";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import {
   canPlace, findFreeSpot, findNearestFreeSpot, rotateRect, gapsAround, alignRects, rowBlock, snap as snapTo,
@@ -44,7 +47,7 @@ import {
 } from "@/lib/warehouse-layout";
 import { LightingCard, SunCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
-import { DraftBar, DraftEntry, ParkStrip } from "./draft-park";
+import { DraftBar, FloorMenu, ParkStrip } from "./draft-park";
 import { ViewPanel, EditPanel, BoxSearch, holdKey, LenUnitCtx, type BoxPlace, type EditApi, type HoldSpec, type PlaceSpot, type Sel } from "./panels";
 import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useUserPref } from "@/lib/use-user-pref";
@@ -109,10 +112,15 @@ const EMPTY_BOXES: WhBox[] = [];
 const pickTree = (d: WhLayoutResponse): WhLayoutTree => ({ sites: d.sites, buildings: d.buildings, floors: d.floors, racks: d.racks, zones: d.zones, parts: d.parts ?? [], items: d.items ?? [] });
 /** โหมดทดลองวางผัง: ระหว่างทดลอง ห้ามคำสั่งที่แตะของจริง (ใส่/ย้ายของในช่อง · กล่อง · สต็อก · คืนจากถังขยะ) */
 let draftLock = false;
+/** หมวด "กล่อง" ถูกล็อกในแผงชั้นข้อมูล (เฉพาะโหมดจัดผัง) → คำสั่งแก้/ย้าย/ลบกล่องไม่ผ่าน */
+let boxLock = false;
+const BOX_ACTS = new Set(["save_box", "move_box", "delete_box", "resize_boxes"]);
+const lockMsg = (k: Wh3dLayer) => { const d = layerDef(k); return tr(`ล็อก "${d.th}" อยู่ — ปลดล็อกที่แผง "ชั้นข้อมูล" ก่อน`, `"${d.en}" is locked. Unlock it in the Layers panel first.`); };
 const DRAFT_SAFE = new Set(["save_draft", "create_draft", "apply_draft", "save_version", "rename_version", "delete_version", "undelete_version", "save_template", "delete_template", "restore_template", "save_zone_colors", "save_box_types", "save_box_size", "delete_box_size"]);
 /** ยิง POST ไป API ผังคลัง · พัง = throw ข้อความภาษาคน */
 async function post(body: unknown): Promise<Record<string, unknown>> {
   const act = String((body as { action?: unknown })?.action ?? "");
+  if (boxLock && BOX_ACTS.has(act)) throw new Error(lockMsg("box"));
   if (draftLock && !DRAFT_SAFE.has(act)) throw new Error("อยู่ในโหมดทดลอง — ใส่/ย้ายของและกล่องได้ในผังจริงเท่านั้น (กด \"ออก\" ที่แถบเหลืองก่อน)");
   const res = await apiFetch("/api/inventory/layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
@@ -138,14 +146,20 @@ const WarehouseWhereModal = dynamic(() => import("@/components/warehouse-where")
 const SITE_VIEW_KEY = "wh3d-site-view";
 const MachinePicker = dynamic(() => import("./flow/machine-picker").then((m) => m.MachinePicker), { ssr: false });
 
-export function WarehouseView({ embedded = false, zoneTotals, request }: {
+export function WarehouseView({ embedded = false, shown = true, zoneTotals, request }: {
   /** อยู่ในหน้าแท็บ (หัวเรื่องอยู่ที่หน้าแม่) */
   embedded?: boolean;
+  /** แท็บนี้กำลังโชว์อยู่ไหม (ซ่อนอยู่ = ไม่เต็มจอ ไม่ฟังปุ่ม F) */
+  shown?: boolean;
   /** ยอดคงเหลือต่อโซนสต็อก (ชิ้น) — โชว์ในแถบโซน */
   zoneTotals?: Record<string, number>;
   request?: WhViewRequest | null;
 } = {}) {
-  const toast = useToast();
+  // แก้ของที่ล็อกไม่ผ่าน (commit) → ไม่ให้ข้อความ "ทำแล้ว / ย้อนกลับ" ของคำสั่งเดียวกันโผล่ตาม (กดย้อนแล้วจะไปย้อนงานก่อนหน้า)
+  const rawToast = useToast(), blocked = useRef(false);
+  const toast = useMemo(() => ({ ...rawToast,
+    undo: ((...a) => { if (!blocked.current) rawToast.undo(...a); }) as typeof rawToast.undo,
+    success: ((...a) => { if (!blocked.current) rawToast.success(...a); }) as typeof rawToast.success }), [rawToast]);
   const [data, setData] = useState<WhLayoutResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -194,7 +208,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const [peek, setPeek] = useState<string | null>(null);
   const [pickMany, setPickMany] = useState(false);   // มือถือไม่มี Shift → ปุ่ม "เลือกหลายตัว"
   const [snapStep, setSnapStep] = useState(0.5);
-  const [gaps, setGaps] = useState<Gaps | null>(null);
+  /** ป้ายระยะห่างตอนลาก — state อยู่ในป้ายเอง หน้านี้ไม่ต้องวาดใหม่ทุกช่องที่ขยับ (ลากลื่นขึ้น) */
+  const gapsBind = useRef<(g: Gaps | null) => void>(() => {});
+  const setGaps = (g: Gaps | null) => gapsBind.current(g);
+  const stageApi = useRef<Wh3dStageApi | null>(null);
   const [zoneFilter, setZoneFilter] = useState<string | null>(null);
   // แถบโซนพับเก็บเป็นปุ่มเดียว (เจ้าของเลือกแบบ A 2026-12-18) · จำต่อคน
   const [zonesOpen, setZonesOpen] = useUserPref<boolean>("warehouse3d_zones_open", false, (v) => (typeof v === "boolean" ? v : null));
@@ -211,7 +228,15 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const [redoCount, setRedoCount] = useState(0);
   /** เครื่องมือในภาพ (กล่องเครื่องมือกลาง board-kit · เจ้าของเลือก 2026-12-02: ปรับขนาดแยกโหมด · ล้อ = ซูม) */
   const [tool, setTool] = useState<StageTool>("select");
-  const fs = useFullscreenStage("warehouse3d_fullscreen", { phoneAlways: false });
+  // เปิดมาเกือบเต็มจอเลย (2026-12-28 · ข้อเสนอ 2) · กด F / ปุ่มเต็มจอ = กลับแบบเดิม จำต่อคน · โหมด Workflow และหน้าการ์ดเป็นหน้ายาว ไม่เต็มจอ
+  const escBusy = useRef(false);
+  const fs = useFullscreenStage("warehouse3d_fullscreen_v2", { defaultOn: true, active: shown && mode !== "flow" && !cardsOn && !!data?.sites.length, escBusy: () => escBusy.current });
+  /** ซ่อน/ล็อกทีละหมวด (จำต่อคน · แผง "ชั้นข้อมูล") */
+  const [layers, setLayers] = useUserPref<Wh3dLayers>("warehouse3d_layers", NO_LAYERS, parseWh3dLayers);
+  const lockRef = useRef<Wh3dLayer[]>([]);
+  lockRef.current = mode === "edit" ? layers.lock : [];
+  boxLock = lockRef.current.includes("box");
+  useEffect(() => () => { boxLock = false; }, []);
   const pending = useRef(new Map<string, Target>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushing = useRef(false);
@@ -398,19 +423,26 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   }, []);
 
   /** แก้ผัง 1 ครั้ง = จำของเดิมไว้ย้อน + บันทึกอัตโนมัติ */
+  const nudge = useRef({ key: "", last: "", at: 0 });
   const commit = useCallback((fn: (t: WhLayoutTree) => WhLayoutTree, targets: Target[], label: string, hook?: HistHook) => {
     const d = dataRef.current; if (!d) return;
     const dr = draftRef.current;
     if (dr && targets.some((t) => !(t.kind === "floor" && t.id === dr.floor_id))) { toast.warning("อยู่ในโหมดทดลอง — แก้ได้เฉพาะผังชั้นนี้ (กด \"ออก\" ที่แถบเหลืองก่อน)"); return; }
     const before = pickTree(d);
     const next = followStacks(fn(before));   // ชั้นซ้อนตามชั้นล่างเสมอ (ย้าย/หมุน/ยืด/ลบชั้นล่าง)
+    const hitLock = lockedChange(before, { ...before, ...next }, lockRef.current);
+    if (hitLock) { blocked.current = true; setTimeout(() => { blocked.current = false; }, 0); toast.warning(lockMsg(hitLock)); return; }
     // แก้ชั้นนี้ครั้งแรกในรอบ = จดผังเดิมไว้ก่อน (ประวัติผัง · ผังเหมือนเวอร์ชันล่าสุด = ไม่จดซ้ำ) · ร่างไม่ต้องจด
     for (const t of targets) if (!dr && t.kind === "floor" && d.floors.some((f) => f.id === t.id) && !touched.current.has(t.id)) {
       touched.current.add(t.id);
       const prev = gate.current;
       gate.current = prev.catch(() => {}).then(() => post({ action: "save_version", floor_id: t.id, auto: true, label: "อัตโนมัติ · ก่อนแก้" })).catch(() => {});
     }
-    undoStack.current.push({ tree: before, targets, label, hook });
+    // กดลูกศรค้าง/รัว ๆ ชิ้นเดิม = ย้อนครั้งเดียวกลับจุดเริ่ม (ไม่กินประวัติ 50 ช่อง)
+    const nk = label === "ขยับ" ? nudge.current.key : "", now = Date.now();
+    const joined = !!nk && nk === nudge.current.last && now - nudge.current.at < 900 && undoStack.current[undoStack.current.length - 1]?.label === "ขยับ" && !redoStack.current.length;
+    nudge.current = { ...nudge.current, last: nk, at: now };
+    if (!joined) undoStack.current.push({ tree: before, targets, label, hook });
     if (undoStack.current.length > 50) undoStack.current.shift();
     setUndoCount(undoStack.current.length);
     redoStack.current = []; setRedoCount(0);
@@ -594,7 +626,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (!data || !site) return null;
     const t = pickTree(data);
     setActiveBoxTypes(data.boxTypes);   // สีกล่องตามประเภท: รายการในแผง/ป้ายใช้ชุดเดียวกับภาพ
-    const o = { fillStock: data.fillStock, boxTypes: data.boxTypes, modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, solidWalls: wallMode === "solid", tinyWalls: wallMode === "tiny", hideLabels, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null, speedTint: nav.level === "floor" && !countOv.active ? slot.tint : null };
+    const o = { fillStock: data.fillStock, boxTypes: data.boxTypes, modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, solidWalls: wallMode === "solid", tinyWalls: wallMode === "tiny", hideLabels, erasing: editable && tool === "erase", hidePaint, hideLayers: layers.hide, lockLayers: editable ? layers.lock : undefined, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null, speedTint: nav.level === "floor" && !countOv.active ? slot.tint : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -615,7 +647,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (nav.level === "floor" && floor) return floorModel(t, floor.id, { ...o, park: editable });
     if (nav.level === "building" && building) return buildingModel(t, building.id, o);
     return siteModel(t, site.id, { ...o, night: siteNight ? { lit: litFloors } : null, peekFloor: editable ? null : peek });
-  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, wallMode, lightActive, offZones, countTint, slot.tint, countOv.active, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones, wheelOn, hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, wallMode, lightActive, offZones, countTint, slot.tint, countOv.active, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones, wheelOn, hideLabels, layers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ฉากแสง + แผนที่ความสว่าง + ช่องมืด (คิดจากผังชั้นที่เห็นอยู่ · ร่างก็ได้)
   const lightCalc = useMemo(() => {
@@ -1314,6 +1346,19 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     }
     return false;
   };
+  /** วางตรงนี้ไม่ได้เพราะติดอะไร (กรอบแดงตอนลาก + ตอนกดลูกศรไม่ไป) */
+  const blockedWhy = (id: string, x: number, y: number): string | null => {
+    if (nav.level !== "floor") return null;
+    const me = [...floorRacks, ...floorItems, ...floorZones, ...floorParts].find((v) => v.id === id); if (!me) return null;
+    const r = { pos_x: x, pos_y: y, width: me.width, depth: me.depth };
+    if (x < -1e-6 || y < -1e-6 || x + me.width > area.w + 1e-6 || y + me.depth > area.d + 1e-6) return tr("เลยขอบพื้น", "Outside the floor");
+    const hitB = structureBlockers(fitParts, area.w, area.d).find((v) => v.id !== id && rectsOverlap(v, r));
+    if (hitB?.id.startsWith("swing:")) return tr("ติดที่เปิดประตู — วางไม่ได้", "Door needs this space");
+    if (hitB) { const pt = floorParts.find((v) => v.id === hitB.id); return pt?.kind === "column" ? tr("ติดเสา", "Blocked by a column") : pt?.kind === "stairs" ? tr("ติดบันได", "Blocked by stairs") : tr("ติดผนัง", "Blocked by a wall"); }
+    const rk = floorRacks.find((v) => v.id !== id && !v.parked && rectsOverlap(v, r)); if (rk) return tr(`ติดชั้นวาง ${rk.code}`, `Blocked by rack ${rk.code}`);
+    const it = floorItems.find((v) => v.id !== id && !v.parked && rectsOverlap(v, r)); if (it) return tr(`ติด${itemDisplayName(it, tr)}`, `Blocked by ${itemDisplayName(it, tr)}`);
+    return null;
+  };
   /** ระหว่างลาก: ประตู/หน้าต่างเลื่อนไปตามแนวผนังที่ใกล้สุด · อย่างอื่นปัดตามระยะปัด */
   /** ลากประตูห้องใต้บันได → ด้าน + ตำแหน่งที่ใกล้สุด (จำไว้ใช้ตอนปล่อย) */
   const doorSpot = useRef<{ id: string; doorSide: "l" | "r" | "end"; doorPos: number } | null>(null);
@@ -1325,14 +1370,14 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const nd = at ? stairRoomDoor({ ...sp, stair: { ...(sp.stair ?? {}), ...at } }) : null;
       if (!at || !nd) return null;
       doorSpot.current = { id: sp.id, ...at };
-      return { x: nd.door.pos_x - 0.05, y: nd.door.pos_y - 0.05 };
+      return { x: nd.door.pos_x - 0.05, y: nd.door.pos_y - 0.05, stick: true };
     }
     const part = nav.level === "floor" ? floorParts.find((v) => v.id === id) : undefined;
     if (part && isOpening(part.kind)) {
       const sp = snapOpening(openingLen(part), x + part.width / 2, y + part.depth / 2, wallSegments(floorParts.filter((v) => v.id !== id), area.w, area.d), Math.min(snapStep, 0.1));
       if (!sp) return null;
       partSpot.current = { id, rect: { pos_x: sp.pos_x, pos_y: sp.pos_y, width: sp.width, depth: sp.depth } };
-      return { x: sp.pos_x, y: sp.pos_y };
+      return { x: sp.pos_x, y: sp.pos_y, stick: true };
     }
     const witem = nav.level === "floor" ? floorItems.find((v) => v.id === id) : undefined;
     if (witem && ITEM_DEF[witem.kind].wall) {
@@ -1340,7 +1385,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const sp = snapWallItem(base, x + witem.width / 2, y + witem.depth / 2, wallSegments(floorParts, area.w, area.d), Math.min(snapStep, 0.1));
       if (!sp) return null;
       itemSpot.current = { id, rect: sp };
-      return { x: sp.pos_x, y: sp.pos_y };
+      return { x: sp.pos_x, y: sp.pos_y, stick: true };
     }
     if (id.startsWith("box:")) {
       // แม่เหล็ก: กล่องทับ/ใกล้ฐานกอง = ดูดไปกลางกองนั้น (เดิมต้องเล็งกลางกล่องให้ตรงฐานกองพอดี)
@@ -1831,7 +1876,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     moveBy: (dx, dy) => {
       // ลูกศรบนแป้นพิมพ์ = ขยับตัวที่เลือกทีละช่องปัด
       if (!floor || !selectedIds.length) return;
-      if (!groupFits(selectedIds, dx, dy)) return;
+      if (!groupFits(selectedIds, dx, dy)) { const f = [...floorRacks, ...floorItems, ...floorZones, ...floorParts].find((v) => v.id === selectedIds[0]); warn((f && selectedIds.length === 1 && blockedWhy(f.id, f.pos_x + dx, f.pos_y + dy)) || tr("ขยับต่อไม่ได้ ติดของอื่น", "Can\'t move further, something is in the way")); return; }
       const ids = new Set(selectedIds);
       const mv = <R extends { id: string; pos_x: number; pos_y: number }>(v: R): R => (ids.has(v.id) ? { ...v, pos_x: snapTo(v.pos_x + dx, 0.001), pos_y: snapTo(v.pos_y + dy, 0.001) } : v);
       commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv), items: t.items.map(mv), parts: t.parts.map(mv) }), [{ kind: "floor", id: floor.id }], "ขยับ");
@@ -2078,7 +2123,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (sel?.kind === "item") {
         const it = floorItems.find((v) => v.id === sel.id); if (!it) return;
         const np = { pos_x: snapTo(it.pos_x + dx, 0.001), pos_y: snapTo(it.pos_y + dy, 0.001) };
-        if (itemFits({ ...it, ...np }, floorItems, floorRacks, fitParts, area.w, area.d)) api.updateItem(it.id, np, "ขยับ");
+        if (itemFits({ ...it, ...np }, floorItems, floorRacks, fitParts, area.w, area.d)) api.updateItem(it.id, np, "ขยับ"); else warn(blockedWhy(it.id, np.pos_x, np.pos_y) ?? tr("ขยับต่อไม่ได้ ติดของอื่น", "Can\'t move further, something is in the way"));
         return;
       }
       if (sel?.kind === "part") {
@@ -2698,6 +2743,14 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
 
   ctxDupRef.current = () => api.duplicate();
 
+  /** ปุ่มลูกศร → ระยะในผัง ตามทิศที่ตาเห็นบนจอ (หมุนกล้องแล้วลูกศรขวายังไปทางขวา) */
+  const arrowDir = (k: string, st: number): { x: number; y: number } | null => {
+    const v = k === "arrowleft" ? [-1, 0] : k === "arrowright" ? [1, 0] : k === "arrowup" ? [0, 1] : k === "arrowdown" ? [0, -1] : null;
+    if (!v) return null;
+    nudge.current.key = `${sel?.kind ?? ""}:${sel && "id" in sel ? sel.id : ""}:${multi.join(",")}`;
+    const d = stageApi.current?.screenDir(v[0], v[1]) ?? { x: v[0], y: -v[1] };
+    return { x: d.x * st, y: d.y * st };
+  };
   keyRef.current = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement | null;
     const tag = el?.tagName;
@@ -2729,15 +2782,15 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (sel?.kind === "part" || sel?.kind === "item") {
       if (k === "delete" || k === "backspace") { e.preventDefault(); if (sel.kind === "part") api.deletePart(sel.id); else api.deleteItem(sel.id); return; }
       const st = e.shiftKey ? 1 : snapStep;
-      const ar: Record<string, [number, number]> = { arrowleft: [-st, 0], arrowright: [st, 0], arrowup: [0, -st], arrowdown: [0, st] };
-      if (ar[k]) { e.preventDefault(); api.moveSelectedBy(ar[k][0], ar[k][1]); }
+      const d1 = arrowDir(k, st);
+      if (d1) { e.preventDefault(); api.moveSelectedBy(d1.x, d1.y); }
       return;
     }
     if (!selectedIds.length) return;
     if (k === "delete" || k === "backspace") { e.preventDefault(); api.deleteSelected(); return; }
     const step = e.shiftKey ? 1 : snapStep;
-    const arrows: Record<string, [number, number]> = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] };
-    if (arrows[k]) { e.preventDefault(); api.moveBy(arrows[k][0], arrows[k][1]); }
+    const d2 = arrowDir(k, step);
+    if (d2) { e.preventDefault(); api.moveBy(d2.x, d2.y); }
   };
 
   /** แก้รายการกล่องในเครื่อง (ไม่ผ่านประวัติย้อน Ctrl+Z — กล่องบันทึกทันทีทีละคำสั่ง) */
@@ -2921,15 +2974,19 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   // หมุนได้: ชั้นวาง · โซนพื้น · ผนังภายใน · บันได (ประตู/หน้าต่างหมุนตามผนัง · เสาไม่ต้องหมุน)
   const rotTarget = selPart ? (selPart.kind === "wall" || selPart.kind === "stairs" ? selPart.id : null) : sel?.kind === "item" ? sel.id : selectedIds.length === 1 ? selectedIds[0] : multi.length > 1 && groupIds(multi[0])?.length === multi.length ? multi[0] : null;
   const dupOk = !!selPart || sel?.kind === "item" || selectedIds.length > 0;
+  // เครื่องมือที่ใช้ตรงนี้ไม่ได้ = สีเทาอยู่ที่เดิม + บอกเหตุผล (ข้อเสนอ 3) · คนไม่มีสิทธิ์จัดผังเห็นแค่ 4 ตัวพื้นฐาน
+  escBusy.current = !!(held || sel || multi.length || pickMany || preview);
+  const canLayout = !!data?.canEdit;
+  const whyEdit = editable ? undefined : tr("กดปุ่ม \"จัดผัง\" ก่อน", "switch to Layout mode first");
+  const whyFloor = whyEdit ?? (nav.level === "floor" ? undefined : tr("เข้าไปในชั้นก่อน", "open a floor first"));
+  const whySite = whyEdit ?? (nav.level === "site" ? undefined : tr("ใช้ได้ที่หน้าทุกตึก", "go to the all-buildings view first"));
+  const whyPick = tr("เลือกชิ้นในภาพก่อน", "select a piece first"), whyB = whySite ?? (sel?.kind === "building" ? undefined : tr("เลือกตึกก่อน", "select a building first"));
   const toolGroups: BoardToolGroup[] = [
-    { key: "tool", label: "เครื่องมือ", tools: [
-      { key: "select", icon: "i:pointer", label: editable ? "เลือก / ย้าย" : "เลือก", hotkey: "V", active: tool === "select", onClick: () => setTool("select") },
-      { key: "hand", icon: "i:hand-stop", label: "มือ เลื่อนภาพ", hotkey: "H", hint: "Space ค้าง", active: tool === "hand", onClick: () => setTool("hand") },
-      { key: "orbit", icon: "i:cube", label: "หมุนมุมมอง", hotkey: "O", active: tool === "orbit", onClick: () => setTool("orbit") },
-      ...(editable && nav.level === "floor" ? [{ key: "box", icon: "i:direct-select", label: "ตีกรอบเลือก", hotkey: "B", hint: "มือถือ", active: tool === "box", onClick: () => setTool("box") }] : []),
-      ...(editable && nav.level !== "building" ? [{ key: "resize", icon: "i:dimensions", label: "ปรับขนาด", hotkey: "S", active: tool === "resize", onClick: () => setTool("resize") }] : []),
-      { key: "measure", icon: "i:ruler-measure", label: "วัดระยะ", hotkey: "M", active: tool === "measure", onClick: () => setTool("measure") },
-      ...(editable && nav.level === "floor" ? [{ key: "wall", icon: WALL_TOOL_TINT[wallStyle] ? `i:wall#${WALL_TOOL_TINT[wallStyle]}` : "i:wall", label: `${tr("วาดผนัง", "Draw wall")} · ${tr((PART_STYLES.wall.find((x) => x.key === wallStyle)?.short ?? ""), PART_STYLE_EN[`wall:${wallStyle}`] ?? (PART_STYLES.wall.find((x) => x.key === wallStyle)?.short ?? ""))}`, hotkey: "W", active: tool === "wall", onClick: () => setTool("wall"),
+    { key: "tool", label: tr("เครื่องมือ", "Tools"), tools: wh3dBaseTools(tr, tool, setTool, editable) },
+    ...(canLayout ? [{ key: "edit", label: tr("จัดผัง", "Layout"), tools: [
+      { key: "box", icon: "i:direct-select", label: tr("ตีกรอบเลือก", "Box select"), hotkey: "B", hint: tr("มือถือ", "Phone"), why: whyFloor, active: tool === "box", onClick: () => setTool("box") },
+      { key: "resize", icon: "i:dimensions", label: tr("ปรับขนาด", "Resize"), hotkey: "S", why: whyEdit ?? (nav.level === "building" ? tr("เข้าไปในชั้น หรือไปหน้าทุกตึกก่อน", "open a floor or the all-buildings view first") : undefined), active: tool === "resize", onClick: () => setTool("resize") },
+      { key: "wall", icon: WALL_TOOL_TINT[wallStyle] ? `i:wall#${WALL_TOOL_TINT[wallStyle]}` : "i:wall", label: `${tr("วาดผนัง", "Draw wall")} · ${tr((PART_STYLES.wall.find((x) => x.key === wallStyle)?.short ?? ""), PART_STYLE_EN[`wall:${wallStyle}`] ?? (PART_STYLES.wall.find((x) => x.key === wallStyle)?.short ?? ""))}`, hotkey: "W", why: whyFloor, active: tool === "wall", onClick: () => setTool("wall"),
           // กดปุ่ม = ป๊อปเลือกแบบผนังใต้ปุ่ม · เลือกแล้วปิดเอง วาดต่อได้เลย (เจ้าของเลือกแบบ A 2026-12-18)
           panel: (close: () => void) => (
             <div className="w-[17rem]">
@@ -2942,7 +2999,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
               </div>
             </div>
           ) },
-        { key: "rail", icon: `i:minus#${(railPick.color ?? ITEM_DEF[railPick.kind].color).slice(1)}`, label: `${tr("วาดราวกั้น", "Draw railing")} · ${tr(ITEM_DEF[railPick.kind].label, ITEM_EN[railPick.kind] ?? ITEM_DEF[railPick.kind].label)}`, hotkey: "G", active: tool === "rail", onClick: () => setTool("rail"),
+        { key: "rail", icon: `i:minus#${(railPick.color ?? ITEM_DEF[railPick.kind].color).slice(1)}`, label: `${tr("วาดราวกั้น", "Draw railing")} · ${tr(ITEM_DEF[railPick.kind].label, ITEM_EN[railPick.kind] ?? ITEM_DEF[railPick.kind].label)}`, hotkey: "G", why: whyFloor, active: tool === "rail", onClick: () => setTool("rail"),
           panel: (close: () => void) => (
             <div className="w-[18rem] space-y-2">
               <div>
@@ -2987,25 +3044,21 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
               <button type="button" onClick={close} className="h-8 w-full rounded-lg bg-slate-800 text-xs text-white hover:bg-slate-700">{tr("เริ่มวาด", "Start drawing")}</button>
             </div>
           ) },
-        { key: "erase", icon: "i:eraser", label: "ยางลบผนัง", hotkey: "E", hint: "แตะ = ทั้งเส้น · ลาก = ช่วง", active: tool === "erase", onClick: () => setTool("erase") },
-        { key: "paint", icon: "i:paint", label: "ปูพื้นสี", hotkey: "P", hint: "แตะ = ทั้งห้อง · ลาก = สี่เหลี่ยม", active: tool === "paint", onClick: () => setTool("paint") },
-        { key: "wallpaint", icon: "i:brush", label: tr("ทาสีผนัง", "Paint walls"), hotkey: "T", hint: tr("คลิกผนัง/เสา = ทา · Alt+คลิก = ดูดสี", "Click wall/column = paint · Alt+click = pick"), active: tool === "wallpaint", onClick: () => setTool("wallpaint") }] : []),
-    ] },
-    ...(editable && nav.level === "floor" ? [{ key: "obj", label: "ชิ้นที่เลือก", tools: [
-      { key: "rotate", icon: "i:refresh", label: held ? "หมุนของที่ถือ 90°" : "หมุน 90°", hotkey: "R", disabled: !rotTarget && !held, onClick: () => { if (heldRef.current) rotateHeld(); else if (rotTarget) onRotate(rotTarget); } },
-      { key: "dup", icon: "i:copy", label: "ทำสำเนา", hint: "Ctrl+D", disabled: !dupOk, onClick: () => { if (sel?.kind === "part") api.duplicatePart(sel.id); else if (sel?.kind === "item") api.duplicateItem(sel.id); else api.duplicate(); } },
+        { key: "erase", icon: "i:eraser", label: tr("ยางลบผนัง", "Wall eraser"), hotkey: "E", hint: tr("แตะ = ทั้งเส้น · ลาก = ช่วง", "Tap = whole wall · drag = part"), why: whyFloor, active: tool === "erase", onClick: () => setTool("erase") },
+        { key: "paint", icon: "i:paint", label: tr("ปูพื้นสี", "Floor colour"), hotkey: "P", hint: tr("แตะ = ทั้งห้อง · ลาก = สี่เหลี่ยม", "Tap = whole room · drag = rectangle"), why: whyFloor, active: tool === "paint", onClick: () => setTool("paint") },
+        { key: "wallpaint", icon: "i:brush", label: tr("ทาสีผนัง", "Paint walls"), hotkey: "T", why: whyFloor, hint: tr("คลิกผนัง/เสา = ทา · Alt+คลิก = ดูดสี", "Click wall/column = paint · Alt+click = pick"), active: tool === "wallpaint", onClick: () => setTool("wallpaint") },
     ] }] : []),
-    ...(editable && nav.level === "site" ? [{ key: "bld", label: tr("ตึก", "Buildings"), tools: [
-      { key: "addb", icon: "i:building", label: tr("เพิ่มตึก", "Add building"), onClick: api.addBuilding },
-      { key: "copyb", icon: "i:copy", label: tr("ก๊อปตึกที่เลือก", "Copy selected building"), hint: "Ctrl+D", disabled: sel?.kind !== "building", onClick: () => { if (sel?.kind === "building") api.copyBuilding(sel.id); } },
-      { key: "flipb", icon: "i:arrows-horizontal", label: tr("พลิกตึกที่เลือก", "Flip selected building"), hint: "Shift+H", disabled: sel?.kind !== "building", onClick: () => { if (sel?.kind === "building") api.flipBuilding(sel.id); } },
+    ...(canLayout ? [{ key: "obj", label: tr("ชิ้นที่เลือก", "Selected piece"), tools: [
+      { key: "rotate", icon: "i:refresh", label: held ? tr("หมุนของที่ถือ 90°", "Rotate held piece 90°") : tr("หมุน 90°", "Rotate 90°"), hotkey: "R", why: whyFloor ?? (!rotTarget && !held ? whyPick : undefined), onClick: () => { if (heldRef.current) rotateHeld(); else if (rotTarget) onRotate(rotTarget); } },
+      { key: "dup", icon: "i:copy", label: tr("ทำสำเนา", "Duplicate"), hint: "Ctrl+D", why: whyFloor ?? (dupOk ? undefined : whyPick), onClick: () => { if (sel?.kind === "part") api.duplicatePart(sel.id); else if (sel?.kind === "item") api.duplicateItem(sel.id); else api.duplicate(); } },
     ] }] : []),
-    ...(editable && nav.level === "floor" && floor && !preview ? [{ key: "flr", label: tr("ทั้งชั้น", "Whole floor"), tools: [
-      { key: "flipf", icon: "i:arrows-horizontal", label: tr("พลิกเฉพาะชั้นนี้", "Flip this floor"), hint: "Shift+H", onClick: () => api.flipFloor(floor.id) },
+    ...(canLayout ? [{ key: "bld", label: tr("ตึก", "Buildings"), tools: [
+      { key: "addb", icon: "i:building", label: tr("เพิ่มตึก", "Add building"), why: whySite, onClick: api.addBuilding },
+      { key: "copyb", icon: "i:copy", label: tr("ก๊อปตึกที่เลือก", "Copy selected building"), hint: "Ctrl+D", why: whyB, onClick: () => { if (sel?.kind === "building") api.copyBuilding(sel.id); } },
+      { key: "flipb", icon: "i:arrows-horizontal", label: tr("พลิกตึกที่เลือก", "Flip selected building"), hint: "Shift+H", why: whyB, onClick: () => { if (sel?.kind === "building") api.flipBuilding(sel.id); } },
     ] }] : []),
-    ...(editable ? [{ key: "hist", label: "ประวัติ", tools: [
-      { key: "undo", icon: "i:arrow-back-up", label: "ย้อน", hint: "Ctrl+Z", disabled: !undoCount, onClick: undo },
-      { key: "redo", icon: "i:arrow-forward-up", label: "ทำซ้ำ", hint: "Ctrl+Y", disabled: !redoCount, onClick: redo },
+    ...(canLayout ? [{ key: "flr", label: tr("ทั้งชั้น", "Whole floor"), tools: [
+      { key: "flipf", icon: "i:arrows-horizontal", label: tr("พลิกเฉพาะชั้นนี้", "Flip this floor"), hint: "Shift+H", why: whyFloor ?? (preview ? tr("ออกจากการดูเวอร์ชันก่อน", "leave the version preview first") : undefined), onClick: () => { if (floor) api.flipFloor(floor.id); } },
     ] }] : []),
   ];
   const selB = editable && nav.level === "site" && sel?.kind === "building" ? tree?.buildings.find((b) => b.id === sel.id) : undefined;
@@ -3306,38 +3359,41 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (bx) { setSearchHits([bx.id]); api.findBox(bx); }
   };
   const whereEl = nav.level === "floor" && !preview ? <WarehouseWherePanel autoFocus={false} onOpen={openWhere} /> : null;
-  const dockExtra: Partial<Record<WhDockId, SideDockPanel>> = { ...(whereEl ? { where: { content: whereEl } } : {}), ...(countEl ? { count: { content: countEl } } : {}), ...(lightEl ? { light: { content: lightEl } } : {}), ...(speedEl ? { speed: { content: speedEl, badge: slot.moves.length || undefined } } : {}) };
+  const layerFloors = !tree ? [] : nav.level === "floor" && floor ? [floor.id] : tree.floors.filter((f) => f.building_id === building?.id).map((f) => f.id);
+  const layersEl = tree && !preview ? <Wh3dLayerList defs={nav.level === "site" ? SITE_LAYERS : FLOOR_LAYERS} value={layers} onChange={setLayers} canLock={editable && nav.level !== "building"}
+    counts={nav.level === "site" ? { building: tree.buildings.filter((b) => b.site_id === site?.id).length, decor: site?.decor?.length ?? 0 } : layerCounts(tree, layerFloors, data?.boxes ?? [])} /> : null;
+  const hiddenHere = (nav.level === "site" ? SITE_LAYERS : FLOOR_LAYERS).filter((d) => layers.hide.includes(d.key));
+  const dockExtra: Partial<Record<WhDockId, SideDockPanel>> = { ...(layersEl ? { layers: { content: layersEl, badge: hiddenHere.length || (editable && layers.lock.length) || undefined } } : {}), ...(whereEl ? { where: { content: whereEl } } : {}), ...(countEl ? { count: { content: countEl } } : {}), ...(lightEl ? { light: { content: lightEl } } : {}), ...(speedEl ? { speed: { content: speedEl, badge: slot.moves.length || undefined } } : {}) };
   const dockDefs = whDockDefs(tr, editable ? "edit" : "view");
   const dockPresets = whDockPresets(tr).filter((p) => editable || p.key !== "layout");
   const crumbBtn = "rounded-md px-1.5 py-0.5 text-blue-700 hover:bg-blue-50";
   const seg = (on: boolean) => `inline-flex h-8 items-center gap-1.5 whitespace-nowrap px-2.5 text-sm sm:px-3 ${on ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`;
 
+  // แถวหัวแถวเดียว (แบบ A): ที่อยู่ + ชั้นนี้ + ของอยู่ไหน + สลับโหมด · หน้า Workflow/กำลังโหลด = ปุ่มสลับโหมดอยู่แถวของตัวเอง
+  const in3d = !!(data?.sites.length && mode !== "flow" && tree && site && model);
+  const modeSwitch = data && (data.canEdit || data.sites.length > 0) ? (
+    <div className="flex items-center gap-2">
+      {mode === "edit" && saveState !== "idle" && <span role="status" className={`text-xs ${saveState === "error" ? "font-medium text-red-600" : "text-slate-500"}`}>{saveState === "saving" ? tr("กำลังบันทึก…", "Saving…") : saveState === "saved" ? tr("บันทึกแล้ว", "Saved") : tr("บันทึกไม่ได้", "Not saved")}</span>}
+      <div className="inline-flex overflow-hidden rounded-lg border border-slate-200">
+        <button type="button" className={seg(mode === "view")} aria-pressed={mode === "view"} onClick={() => void goMode("view")}><Icon name="eye" />{tr("ดูของ", "View")}</button>
+        {data.canEdit && <button type="button" className={seg(mode === "edit")} aria-pressed={mode === "edit"} onClick={() => void goMode("edit")}><Icon name="layout-grid" />{tr("จัดผัง", "Layout")}</button>}
+        <button type="button" className={seg(mode === "flow")} aria-pressed={mode === "flow"} onClick={() => void goMode("flow")}><Icon value="i:route" />Workflow</button>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <>
       <div ref={rootRef} className="mx-auto max-w-[1500px] px-3 py-3 sm:px-5 sm:py-4">
+        <FullscreenStage fs={fs} className="">
+        {(!in3d || (!embedded && !fs.on)) && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            {!embedded && <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-800 sm:text-2xl"><Icon name="building-warehouse" />คลัง 3D</h1>}
+            {!embedded && <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-800 sm:text-2xl"><Icon name="building-warehouse" />{tr("คลัง 3D", "3D warehouse")}</h1>}
           </div>
-          {data && (data.canEdit || data.sites.length > 0) && (
-            <div className="flex items-center gap-2">
-              {mode === "edit" && (
-                <>
-                  <span className="text-xs text-slate-500">{saveState === "saving" ? "กำลังบันทึก…" : saveState === "saved" ? "บันทึกแล้ว" : saveState === "error" ? "บันทึกไม่ได้" : ""}</span>
-                  <button type="button" onClick={undo} disabled={!undoCount} title={tr("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={tr("ย้อนกลับ", "Undo")}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="arrow-back-up" /><span className="hidden sm:inline">{tr("ย้อน", "Undo")}</span></button>
-                  <button type="button" onClick={redo} disabled={!redoCount} title="ทำซ้ำ (Ctrl+Y)" aria-label="ทำซ้ำ"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="arrow-forward-up" /></button>
-                </>
-              )}
-              <div className="inline-flex overflow-hidden rounded-lg border border-slate-200">
-                <button type="button" className={seg(mode === "view")} onClick={() => void goMode("view")}><Icon name="eye" />{tr("ดูของ", "View")}</button>
-                {data.canEdit && <button type="button" className={seg(mode === "edit")} onClick={() => void goMode("edit")}><Icon name="layout-grid" />{tr("จัดผัง", "Layout")}</button>}
-                <button type="button" className={seg(mode === "flow")} onClick={() => void goMode("flow")}><Icon value="i:route" />Workflow</button>
-              </div>
-            </div>
-          )}
+          {!in3d && modeSwitch}
         </div>
+        )}
 
         {loading && !data ? <LoadingState label="กำลังโหลดผังคลัง…" />
           : error && !data ? <ErrorState title="โหลดผังคลังไม่ได้" hint={error} onRetry={() => void load()} />
@@ -3350,32 +3406,31 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
           ) : data && tree && site && model ? (
             <>
               {/* ที่อยู่: สาขา › ตึก › ชั้น + กรองโซน */}
-              <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+              <div className={`flex flex-wrap items-center gap-2 text-sm ${fs.on ? "shrink-0" : "mb-2"}`}>
                 <div className="flex flex-wrap items-center gap-1">
-                  <Icon name="map-pin" className="text-slate-400" />
+                  <Icon name="map-pin" className="hidden text-slate-400 md:inline" />
                   {tree.sites.length > 1 || editable ? (
-                    <select value={site.id} onChange={(e) => go("site", { siteId: e.target.value, buildingId: null, floorId: null })} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm">
+                    <select value={site.id} onChange={(e) => go("site", { siteId: e.target.value, buildingId: null, floorId: null })} className={`h-8 max-w-[7rem] rounded-lg border border-slate-200 bg-white px-2 text-sm md:max-w-none ${nav.level === "site" ? "" : "hidden md:block"}`}>
                       {tree.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
                   ) : <button type="button" className={crumbBtn} onClick={() => go("site")}>{site.name}</button>}
-                  {nav.level !== "site" && (tree.sites.length > 1 || editable) && <button type="button" className={crumbBtn} onClick={() => go("site")} title="กลับไปภาพรวมทุกตึกของสาขานี้">ทุกตึก</button>}
+                  {nav.level !== "site" && (tree.sites.length > 1 || editable) && <button type="button" className={crumbBtn} onClick={() => go("site")} title={tr("กลับไปภาพรวมทุกตึกของสาขานี้", "Back to all buildings of this site")}>{tr("ทุกตึก", "All buildings")}</button>}
                   {nav.level !== "site" && building && <><span className="text-slate-300">›</span><button type="button" className={nav.level === "floor" ? crumbBtn : "px-1.5 font-medium text-slate-800"} onClick={() => go("building")}>{building.name}</button></>}
-                  {nav.level === "site" && <button type="button" className="ml-1 text-xs text-slate-500 underline" onClick={() => go("site")}>ทุกตึก</button>}
+                  {nav.level === "site" && <button type="button" className="ml-1 text-xs text-slate-500 underline" onClick={() => go("site")}>{tr("ทุกตึก", "All buildings")}</button>}
                   {nav.level === "floor" && floor && (
                     <>
-                      <span className="text-slate-300">›</span><span className="px-1 font-medium text-slate-800">ชั้น {floor.name}</span>
-                      <button type="button" onClick={() => stepFloor(1)} title="ชั้นบน" aria-label="ชั้นบน" className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50"><Icon name="chevron-up" /></button>
-                      <button type="button" onClick={() => stepFloor(-1)} title="ชั้นล่าง" aria-label="ชั้นล่าง" className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50"><Icon name="chevron-down" /></button>
-                      <a href={`/inventory/layout/print?f=${floor.id}`} target="_blank" rel="noopener" title="พิมพ์ผังชั้นนี้เป็น PDF พร้อมรหัส" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"><Icon name="printer" />พิมพ์ผัง</a>
-                      <button type="button" onClick={() => setFloorList(true)} title="ของทั้งชั้นนี้ (ทุกชั้นวาง + ทุกกอง) · ส่งออก Excel" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"><Icon name="package" />ของทั้งชั้น</button>
-                      {editable && !draft && <DraftEntry drafts={drafts} busy={draftBusy} onNew={() => void newDraft()} rooms={building ? roomsFor(building.width, building.depth) : []} onRoom={(k) => void newRoomDraft(k)} onOpen={(id) => void openDraft(id)} />}
+                      <span className="text-slate-300">›</span><span className="px-1 font-medium text-slate-800">{tr("ชั้น", "Floor")} {floor.name}</span>
+                      <button type="button" onClick={() => stepFloor(1)} title={tr("ชั้นบน", "Floor up")} aria-label={tr("ชั้นบน", "Floor up")} className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50"><Icon name="chevron-up" /></button>
+                      <button type="button" onClick={() => stepFloor(-1)} title={tr("ชั้นล่าง", "Floor down")} aria-label={tr("ชั้นล่าง", "Floor down")} className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50"><Icon name="chevron-down" /></button>
+                      <FloorMenu floorId={floor.id} floorName={floor.name} onList={() => setFloorList(true)} draftOff={!data.canEdit ? null : draft ? tr("กำลังอยู่ในร่างอยู่แล้ว", "Already in a draft") : editable ? undefined : tr("กดปุ่ม \"จัดผัง\" ก่อน", "Switch to Layout mode first")}
+                        drafts={drafts} busy={draftBusy} onNew={() => void newDraft()} rooms={building ? roomsFor(building.width, building.depth) : []} onRoom={(k) => void newRoomDraft(k)} onOpen={(id) => void openDraft(id)} />
                     </>
                   )}
                 </div>
                 {nav.level === "site" && <Choice use="one" collapseAtMobile={false} value={siteView} onChange={setSiteView} options={[{ key: "3d", label: "ภาพ 3D", label_en: "3D view", icon: "i:cube" }, { key: "cards", label: "การ์ดตึก/ชั้น", label_en: "Floor cards", icon: "i:layout-grid" }]} />}
                 <button type="button" onClick={() => setWhereOpen(true)} title={tr("ของอยู่ไหน — ค้นทุกตึกทุกชั้น (รหัส · ชื่อ · บาร์โค้ด · รูป)", "Where is it? — search every building and floor (code · name · barcode · photo)")}
                   className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 text-xs font-medium text-orange-800 hover:bg-orange-100">
-                  <Icon name="map-pin" />{tr("ของอยู่ไหน", "Where is it?")}
+                  <Icon name="map-pin" /><span className="hidden sm:inline">{tr("ของอยู่ไหน", "Where is it?")}</span>
                 </button>
                 {whereOpen && <WarehouseWhereModal open onClose={() => setWhereOpen(false)} onOpen={openWhere} />}
                 <BoxSearch tree={tree} boxes={data.boxes ?? []} onPick={(bx, all) => { setSearchHits(all.filter((b) => b.floor_id === bx.floor_id).map((b) => b.id)); api.findBox(bx); }} onClear={() => setSearchHits([])}
@@ -3391,11 +3446,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                     <button type="button" onClick={() => setZonesOpen(!zonesOpen)} aria-expanded={zonesOpen} title={zonesOpen ? tr("พับแถบโซน", "Fold zones") : tr("กางแถบโซนสต็อก", "Show stock zones")}
                       className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs ${cur ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
                       {cur ? <span className="h-2.5 w-2.5 rounded-full" style={{ background: stockZoneColor(cur, data.zoneColors ?? {}) }} /> : <Icon name="palette" />}
-                      {tr("โซน", "Zone")}: {cur ? cur.code.replace(/^WH-/, "") : tr("ทุกโซน", "All")}
+                      <span className="hidden sm:inline">{tr("โซน", "Zone")}: </span>{cur ? cur.code.replace(/^WH-/, "") : tr("ทุกโซน", "All")}
                       <Icon name={zonesOpen ? "chevron-up" : "chevron-down"} />
                     </button>
                   );
                 })()}
+                <div className="order-first ml-auto md:order-none">{modeSwitch}</div>
                 {nav.level !== "site" && zonesOpen && (
                   <div className="-mx-1 flex w-full max-w-full gap-1 overflow-x-auto px-1 pb-0.5" role="group" aria-label={tr("กรองโซนสต็อก", "Filter stock zone")}>
                     <button type="button" onClick={() => setZoneFilter(null)} aria-pressed={!zoneFilter}
@@ -3424,10 +3480,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
               {cardsOn ? <BuildingCards tree={tree} siteId={site.id} canEdit={!!data.canEdit} menu={ctxMenu} api={api} onBuilding={goBuilding}
                 act={(fn) => void (async () => { if (mode !== "edit" && !(await goMode("edit"))) return; fn(); })()}
                 onFloor={(id) => void (async () => { if (data.canEdit && mode !== "edit" && !(await goMode("edit"))) return; goFloor(id); })()} /> :
-              <FullscreenStage fs={fs} className="">
+              <>
               <div ref={panelSplit.containerRef} className={`flex flex-col gap-3 lg:grid ${railUi ? (dockLayout.side === "right" ? "lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-2" : "lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-2") : panelFolded ? "lg:gap-0 lg:grid-cols-[minmax(0,1fr)_14px_44px]" : "lg:gap-0 lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}), ...(stageTop != null ? { ["--wh-top" as string]: `${stageTop + 12}px` } : {}) }}>
-                <Warehouse3D model={shownModel ?? stageModel ?? model} onPick={preview ? () => {} : onPick} onHover={(p, x, y) => hoverRef.current?.(p, x, y)} onContext={preview ? undefined : onStageContext} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
+                <Warehouse3D model={shownModel ?? stageModel ?? model} onPick={preview ? () => {} : onPick} onHover={(p, x, y) => hoverRef.current?.(p, x, y)} onContext={preview ? undefined : onStageContext} stageApi={stageApi} blockedWhy={blockedWhy} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
                   canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onBoxSelect={onBoxSelect}
                   onOpeningHeight={(id, sill, top) => { if (id.startsWith("box:")) { const bx = (data?.boxes ?? []).find((b) => b.id === id.slice(4)); if (bx) api.resizeBoxes([bx], { w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: Math.round((top - sill) * 100), name: "" }); return; } const rk = floorRacks.find((v) => v.id === id); if (rk) { api.updateRack(id, { level_heights: levelHeightsForTotal(rk, top) }); return; } const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} tool={tool}
                   placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={onHeldMove} onPlaceCancel={() => setHeld(null)}
@@ -3470,10 +3526,11 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       selected={sp && !sp.parked ? { id: sp.id, label: pieceLabel(sp) } : null} heldId={null}
                       onPark={parkPiece} onUnpark={(id) => api.hold({ kind: "unpark", id })} onSelect={(id) => { const p = parkable(id); if (p) setSel({ kind: p._k, id }); }} />;
                   })() : undefined}
-                  toolbox={<BoardToolbox prefKey="warehouse3d_toolbox_v3" dir="row" center groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก (Shift = 1 ม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
+                  toolbox={<Wh3dToolbox prefKey="warehouse3d_toolbox_v3" groups={toolGroups} extraShortcuts={[{ keys: "Ctrl+Z", label: tr("ย้อนกลับ (Ctrl+Y = ทำซ้ำ)", "Undo (Ctrl+Y = redo)") }, { keys: tr("ลูกศร", "Arrows"), label: tr("ขยับชิ้นที่เลือก (Shift = 1 ม.)", "Nudge selection (Shift = 1 m)") }, { keys: "Delete", label: tr("ลบชิ้นที่เลือก", "Delete selection") }, { keys: "Esc", label: tr("ยกเลิกเลือก", "Clear selection") }]} />}
                   anchorBar={selB && !copySrc && !flipB ? { at: { x: selB.pos_x + selB.width / 2, y: selB.pos_y + selB.depth / 2, z: (model.handles?.id === selB.id ? model.handles.h ?? 3 : 3) + 2.5 }, node: <BuildingBar b={selB} onCopy={() => api.copyBuilding(selB.id)} onFlip={() => api.flipBuilding(selB.id)} onEdit={() => api.enterBuilding(selB.id)} onDelete={() => api.deleteBuilding(selB.id)} /> } : null}
                   cornerLeft={railUi && dockLayout.side === "right"}
-                  corner={<div className="flex gap-1">
+                  corner={<div className="flex flex-col items-end gap-1 md:flex-row md:items-center">
+                    {editable && !preview && <Wh3dUndoButtons u={{ canUndo: !!undoCount, canRedo: !!redoCount, undo, redo }} />}
                     {nav.level === "site" && (
                       <button type="button" onClick={() => setSiteNight(!siteNight)} aria-pressed={siteNight} aria-label={siteNight ? "กลางคืน" : "กลางวัน"} title={siteNight ? "กลับเป็นกลางวัน" : "กลางคืน — หน้าต่างชั้นที่เปิดไฟอยู่จะเรืองแสง"}
                         className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${siteNight ? "border-slate-700 bg-slate-800 text-amber-100" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
@@ -3495,7 +3552,11 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                     onToggle={(k) => setHidePaint((v) => (v.includes(k) ? v.filter((x) => x !== k) : [...v, k]))}
                     onFocus={(k) => { setPaintFocus(k); const row = k ? legendRows.find((r) => r.key === k) : null; if (row && editable) { const big = floorZones.filter((z) => row.ids.includes(z.id)).sort((a, b) => b.width * b.depth - a.width * a.depth)[0]; if (big) { setMulti([]); setSel({ kind: "zone", id: big.id }); } } }} />}
                   {nav.level === "site" && !editable && !peek && <span className="rounded-md bg-slate-800/75 px-2 py-0.5 text-xs text-white">แตะชั้นของตึก = เปิดดูข้างใน · แตะหลังคา = ดูทั้งตึก</span>}
-                  {gaps && <GapBadge gaps={gaps} />}
+                  {hiddenHere.length > 0 && !preview && (
+                    <button type="button" onClick={() => setLayers({ ...layers, hide: layers.hide.filter((k) => !hiddenHere.some((d) => d.key === k)) })} title={hiddenHere.map((d) => tr(d.th, d.en)).join(", ")}
+                      className="pointer-events-auto inline-flex min-h-7 items-center gap-1 rounded-md bg-slate-800/85 px-2 text-xs text-white hover:bg-slate-900"><Icon name="eye-off" />{tr(`ซ่อนอยู่ ${hiddenHere.length} หมวด · โชว์ทั้งหมด`, `${hiddenHere.length} hidden · show all`)}</button>
+                  )}
+                  <GapBadge bind={gapsBind} />
                   {boxHint && !held && <span className={`rounded-md px-2 py-0.5 text-xs text-white ${boxHint.ok ? "bg-emerald-600" : "bg-red-600"}`}>{boxHint.text}</span>}
                   {editable && pickMany && <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs text-white">โหมดเลือกหลายตัว — แตะเพื่อเพิ่ม/เอาออก</span>}
                   {lightActive && <span className="rounded-md bg-slate-900/85 px-2 py-0.5 text-xs text-amber-100">{tr("โหมดแสงจริง", "Real lighting")} · {hhmm(lightP.hour)} · {monthName(lightP.month)}{(lightCalc?.sc.lamps.length ?? 0) > LAMP_LIMIT[quality] ? tr(` · แสดงแสง ${LAMP_LIMIT[quality]} จาก ${lightCalc?.sc.lamps.length} ดวง (ค่าในแผนที่คิดครบทุกดวง)`, ` · showing ${LAMP_LIMIT[quality]} of ${lightCalc?.sc.lamps.length} lights (the map counts all)`) : ""}</span>}
@@ -3546,7 +3607,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   })()}
                 </div>
               </div>
-              </FullscreenStage>}
+              </>}
               {copySrc && site && <CopyBuildingDialog tree={tree!} b={copySrc} site={site} spot={copySpot} onClose={() => setCopyAsk(null)} onCopy={doCopyBuilding} />}
               {flipAsk && flipB && tree && <FlipDialog tree={tree} b={flipB} floorId={flipAsk.f} axis={flipAsk.axis} onClose={() => setFlipAsk(null)} onFlip={(ax) => doFlip(flipB.id, flipAsk.f ?? null, ax)} />}
               {confirmAsk && (
@@ -3570,13 +3631,17 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
               )}
             </>
           ) : null}
+        </FullscreenStage>
       </div>
     </>
   );
 }
 
 /** ป้ายระยะห่างตอนลาก (ซ้าย/ขวา/หลัง/หน้า ถึงของชิ้นใกล้สุดหรือผนัง) · แคบกว่าทางเดินขั้นต่ำ = สีแดง */
-function GapBadge({ gaps }: { gaps: Gaps }) {
+function GapBadge({ bind }: { bind: { current: (g: Gaps | null) => void } }) {
+  const [gaps, setG] = useState<Gaps | null>(null);
+  useEffect(() => { bind.current = setG; return () => { bind.current = () => {}; }; }, [bind]);
+  if (!gaps) return null;
   const f = (v: number) => (Math.round(v * 100) / 100).toLocaleString("th-TH");
   const part = (label: string, v: number) => (
     <span className={v > 0 && v < MIN_AISLE ? "font-semibold text-red-600" : ""}>{label} {f(v)}</span>

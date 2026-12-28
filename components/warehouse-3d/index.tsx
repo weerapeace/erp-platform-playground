@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDarkModeAttr } from "@/components/erp-theme/dark-mode-attr";
 import { loadThree } from "@/lib/three-loader";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { createStage, type Stage, type StageCallbacks, type StageModel, type StageRect, type StageTool, type StageFloorToolEvent } from "./engine";
 
 export type { StageModel, StagePlate, StageLabel, StageRect, StageTool, StageQuality, StageLighting, StageHeat, StagePrism, StagePath, StageActor, StageActorArt, StageBox, StageFloorToolEvent } from "./engine";
@@ -28,11 +29,16 @@ export { siteModel, buildingModel, floorModel, parsePick, rackHeight, COUNT_TINT
 
 const TOP_KEY = "wh3d.topView";
 
-export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
+export type Wh3dStageApi = { screenDir: (right: number, up: number) => { x: number; y: number } };
+
+export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
+  /** คำสั่งที่หน้าเรียกใช้ได้ (ทิศบนจอ → ทิศในผัง สำหรับปุ่มลูกศร) */
+  stageApi?: { current: Wh3dStageApi | null };
+  blockedWhy?: StageCallbacks["blockedWhy"];
   model: StageModel;
   onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace?: (id: string, x: number, y: number) => boolean;
-  constrainDrag?: (id: string, x: number, y: number) => { x: number; y: number } | null;
+  constrainDrag?: StageCallbacks["constrainDrag"];
   onDragEnd?: (id: string, x: number, y: number) => void;
   onDragMove?: (id: string | null, x: number, y: number) => void;
   canResize?: (id: string, r: StageRect) => boolean;
@@ -79,8 +85,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   const [top, setTop] = useState(false);
   const [space, setSpace] = useState(false);
   // ค่าล่าสุดของ callback — เครื่องวาดสร้างครั้งเดียว ไม่ต้องสร้างใหม่ทุกครั้งที่หน้า render
-  const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
-  cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
+  const cb = useRef({ blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
+  cb.current = { blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
   // หน้าที่เปิดโหมดแพนดอร่าอยู่ (lib/dark-pages) → ฉากโทนทะเลมืด (เฉพาะฉากที่ไม่ได้ตั้งแสงจริง · หน้าอื่นไม่กระทบ)
   const ocean = useDarkModeAttr() === "pandora";
   const shown = useMemo(() => (ocean && !model.sceneTint ? { ...model, sceneTint: "ocean" as const } : model), [model, ocean]);
@@ -98,6 +104,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
         stage.current = createStage(host.current, THREE, {
           onPick: (p, m) => cb.current.onPick(p, m),
           canPlace: (id, x, y) => cb.current.canPlace?.(id, x, y) ?? true,
+          blockedWhy: (id, x, y) => cb.current.blockedWhy?.(id, x, y) ?? null,
           constrainDrag: (id, x, y) => (cb.current.constrainDrag ? cb.current.constrainDrag(id, x, y) : { x, y }),
           onDragEnd: (id, x, y) => cb.current.onDragEnd?.(id, x, y),
           onDragMove: (id, x, y) => cb.current.onDragMove?.(id, x, y),
@@ -121,6 +128,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
         let saved = false;
         try { saved = window.localStorage.getItem(TOP_KEY) === "1"; } catch { /* เครื่องไม่ให้เก็บค่า */ }
         if (saved) { stage.current.setTopView(true); setTop(true); }
+        if (stageApi) stageApi.current = { screenDir: (r, u) => stage.current?.screenDir(r, u) ?? { x: r, y: -u } };
         stage.current.setTool(toolRef.current);
         stage.current.setModel(latest.current);
         setState("ready");
@@ -151,6 +159,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); };
   }, []);
 
+  const t = useT();
   const toggleTop = () => {
     const next = !top;
     setTop(next); stage.current?.setTopView(next);
@@ -161,24 +170,24 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   return (
     <div className={`relative overflow-hidden rounded-xl bg-gradient-to-b from-slate-50 to-slate-100 ${className}`}>
       <div ref={host} className="absolute inset-0" data-wh3d-stage="" />
-      {state === "loading" && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-500">กำลังเตรียมภาพ 3 มิติ…</div>}
+      {state === "loading" && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-500">{t("กำลังเตรียมภาพ 3 มิติ…", "Preparing the 3D view…")}</div>}
       {state === "error" && (
         <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-slate-600">
-          เครื่องนี้แสดงภาพ 3 มิติไม่ได้ (เบราว์เซอร์ไม่รองรับ WebGL) — ลองเปิดด้วย Chrome รุ่นใหม่ หรือดูรายการในแผงข้าง ๆ แทน
+          {t("เครื่องนี้แสดงภาพ 3 มิติไม่ได้ (เบราว์เซอร์ไม่รองรับ WebGL) — ลองเปิดด้วย Chrome รุ่นใหม่ หรือดูรายการในแผงข้าง ๆ แทน", "This device can't show 3D (no WebGL). Try a recent Chrome, or use the list in the side panel.")}
         </div>
       )}
-      {state === "ready" && children && <div className="pointer-events-none absolute right-2 top-2 z-[5] flex max-w-[calc(100%-1rem)] flex-col items-end gap-1 md:max-w-[60%]">{children}</div>}
+      {state === "ready" && children && <div className="pointer-events-none absolute left-2 top-2 z-[5] flex max-w-[calc(100%-4rem)] flex-col items-start gap-1 md:left-auto md:right-2 md:max-w-[60%] md:items-end">{children}</div>}
       {state === "ready" && toolbox}
       {state === "ready" && anchorBar && <div ref={anchorEl} className="absolute left-0 top-0 z-[6] max-w-[calc(100%-1rem)]" style={{ visibility: "hidden" }}>{anchorBar.node}</div>}
       {state === "ready" && bottomBar && <div className="absolute bottom-16 left-1/2 z-[6] flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 md:bottom-12">{bottomBar}</div>}
       {state === "ready" && !bare && (
-        <div className={`absolute ${cornerLeft ? "left-2 items-start" : "right-2 items-end"} top-1/2 z-[5] flex -translate-y-1/2 flex-col gap-1 md:items-stretch md:bottom-2 md:top-auto md:translate-y-0 md:flex-row`}>
-          <button type="button" className={`${btn} text-xs font-medium`} onClick={toggleTop} title={top ? "กลับเป็นภาพ 3 มิติ" : "มองจากด้านบน (แปลน 2D)"} aria-label="สลับ 2D / 3D">{top ? "3D" : "2D"}</button>
-          {!top && <button type="button" className={`${btn} hidden md:flex`} onClick={() => stage.current?.rotate(-45)} title="หมุนซ้าย" aria-label="หมุนซ้าย"><Icon name="arrow-back-up" /></button>}
-          {!top && <button type="button" className={`${btn} hidden md:flex`} onClick={() => stage.current?.rotate(45)} title="หมุนขวา" aria-label="หมุนขวา"><Icon name="refresh" /></button>}
-          <button type="button" className={btn} onClick={() => stage.current?.zoom(0.8)} title="ซูมเข้า" aria-label="ซูมเข้า"><Icon name="zoom-in" /></button>
-          <button type="button" className={btn} onClick={() => stage.current?.zoom(1.25)} title="ซูมออก" aria-label="ซูมออก"><Icon name="zoom-out" /></button>
-          <button type="button" className={btn} onClick={() => stage.current?.resetCamera()} title="จัดมุมกล้องใหม่" aria-label="จัดมุมกล้องใหม่"><Icon name="maximize" /></button>
+        <div className={`absolute right-2 top-2 z-[5] flex max-h-[calc(100%-5rem)] flex-col items-end gap-1 overflow-y-auto [scrollbar-width:none] md:bottom-2 md:top-auto md:max-h-none md:flex-row md:items-stretch md:overflow-visible ${cornerLeft ? "md:left-2 md:right-auto" : ""}`}>
+          <button type="button" className={`${btn} text-xs font-medium`} onClick={toggleTop} title={top ? t("กลับเป็นภาพ 3 มิติ", "Back to 3D") : t("มองจากด้านบน (แปลน 2D)", "Top view (2D plan)")} aria-label={t("สลับ 2D / 3D", "Switch 2D / 3D")}>{top ? "3D" : "2D"}</button>
+          {!top && <button type="button" className={`${btn} hidden md:flex`} onClick={() => stage.current?.rotate(-45)} title={t("หมุนซ้าย", "Rotate left")} aria-label={t("หมุนซ้าย", "Rotate left")}><Icon name="chevron-left" /></button>}
+          {!top && <button type="button" className={`${btn} hidden md:flex`} onClick={() => stage.current?.rotate(45)} title={t("หมุนขวา", "Rotate right")} aria-label={t("หมุนขวา", "Rotate right")}><Icon name="chevron-right" /></button>}
+          <button type="button" className={btn} onClick={() => stage.current?.zoom(0.8)} title={t("ซูมเข้า", "Zoom in")} aria-label={t("ซูมเข้า", "Zoom in")}><Icon name="zoom-in" /></button>
+          <button type="button" className={btn} onClick={() => stage.current?.zoom(1.25)} title={t("ซูมออก", "Zoom out")} aria-label={t("ซูมออก", "Zoom out")}><Icon name="zoom-out" /></button>
+          <button type="button" className={btn} onClick={() => stage.current?.resetCamera()} title={t("จัดมุมกล้องใหม่", "Reset view")} aria-label={t("จัดมุมกล้องใหม่", "Reset view")}><Icon name="home" /></button>
           {corner}
         </div>
       )}
