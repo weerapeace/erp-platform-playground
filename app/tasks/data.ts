@@ -408,6 +408,8 @@ export async function deleteTrend(id: string): Promise<void> {
   await jsonOrThrow(await apiFetch(`/api/creative-trends/${id}`, { method: "DELETE" }));
 }
 
+import type { MassRecipe, PieceType } from "@/lib/marketing/mass-pieces";
+import type { MassDraftFull, MassDraftRow, MassDraftSave } from "@/lib/marketing/mass-drafts";
 // ---- งานประจำเดือน (หน้าวางแผน) — /api/marketing/content-plan/recurring ----
 import type { PlanRule, PlanOccurrence } from "@/lib/content-plan-recurring-rules";
 export type { PlanRule, PlanOccurrence };
@@ -607,13 +609,26 @@ export async function bulkDeleteContent(ids: string[]): Promise<{ success: numbe
   return { success: (j.success as number) ?? 0, failed: (j.failed as number) ?? 0 };
 }
 // ---- วางแผนแบบ Mass (ป๊อปในปฏิทินคอนเทนต์) ----
-export type MassImportResult = { created: number; ids: string[]; refs?: { ref: string; id: string }[]; content_nos: string[]; skipped: { title: string; date: string; reason: string }[]; caption_error: string | null; product_error?: string | null; product_links?: number };
+export const PIECE_TYPES_SWR = "content-plan:piece-types";
+export const MASS_RECIPES_SWR = "content-plan:mass-recipes";
+type UiListBody<K extends string, T> = ({ action: "save" } & Record<K, Partial<T>>) | { action: "remove" | "restore"; id: string } | { action: "reorder"; ids: string[] };
+export async function listPieceTypes(): Promise<PieceType[]> { return ((await jsonOrThrow(await apiFetch("/api/content-calendar/piece-types"))).data as PieceType[]) ?? []; }
+export async function postPieceTypes(body: UiListBody<"piece", PieceType>): Promise<PieceType[]> { return ((await jsonOrThrow(await apiFetch("/api/content-calendar/piece-types", { method: "POST", body: JSON.stringify(body) }))).data as PieceType[]) ?? []; }
+export async function listMassRecipes(): Promise<MassRecipe[]> { return ((await jsonOrThrow(await apiFetch("/api/content-calendar/mass-recipes"))).data as MassRecipe[]) ?? []; }
+export async function postMassRecipes(body: UiListBody<"recipe", MassRecipe>): Promise<MassRecipe[]> { return ((await jsonOrThrow(await apiFetch("/api/content-calendar/mass-recipes", { method: "POST", body: JSON.stringify(body) }))).data as MassRecipe[]) ?? []; }
+/** ดราฟต์แผน Mass (แผนที่ทำค้าง) — err.code "not_ready" = ที่เก็บยังไม่เปิด · "conflict" = มีคนอื่นแก้ไปแล้ว */
+export async function listMassDrafts(): Promise<MassDraftRow[]> { return ((await jsonOrThrow(await apiFetch("/api/marketing/content-plan/mass-drafts"))).data as MassDraftRow[]) ?? []; }
+export async function getMassDraft(id: string): Promise<MassDraftFull> { return (await jsonOrThrow(await apiFetch(`/api/marketing/content-plan/mass-drafts?id=${encodeURIComponent(id)}`))).data as MassDraftFull; }
+export async function postMassDraft(body: ({ action: "save" } & MassDraftSave) | { action: "rename"; id: string; name: string } | { action: "copy" | "remove" | "restore"; id: string; name?: string }): Promise<MassDraftRow> {
+  return (await jsonOrThrow(await apiFetch("/api/marketing/content-plan/mass-drafts", { method: "POST", body: JSON.stringify(body) }))).data as MassDraftRow;
+}
+export type MassImportResult = { created: number; ids: string[]; refs?: { ref: string; id: string }[]; content_nos: string[]; skipped: { title: string; date: string; reason: string }[]; caption_error: string | null; product_error?: string | null; recurring_error?: string | null; product_links?: number };
 /** ลงโพสต์ที่ผ่านหน้าตรวจแล้วเป็นร่างทีเดียวหลายชิ้น (ไม่ทับของเดิม) */
 export async function massImportContent(brandId: string, posts: MassCreatePost[]): Promise<MassImportResult> {
   const j = await jsonOrThrow(await apiFetch("/api/marketing/content-plan/mass", { method: "POST", body: JSON.stringify({ brand_id: brandId, posts }) }));
   return j.data as MassImportResult;
 }
-export type AiMassPlanInput = { skip_days?: string[]; skip_mode?: "move" | "drop"; sources?: string[]; photo_keys?: string[]; brand_id: string; start: string; end: string; freq: Record<string, MassFreq>; share: boolean; platforms: string[]; product_ids?: string[]; trend_ids?: string[]; pillars: string[]; campaign?: string; extra?: string; tone?: string; recommended_times?: string };
+export type AiMassPlanInput = { skip_days?: string[]; skip_mode?: "move" | "drop"; sources?: string[]; photo_keys?: string[]; brand_id: string; start: string; end: string; freq: Record<string, MassFreq>; pieces?: Record<string, MassFreq>; share: boolean; platforms: string[]; product_ids?: string[]; trend_ids?: string[]; pillars: string[]; campaign?: string; extra?: string; tone?: string; recommended_times?: string };
 /** ให้ AI ในระบบร่างแผน → แถวดิบ (ยังไม่บันทึก · เข้าหน้าตรวจเหมือนวางคำตอบเอง) */
 export async function aiMassPlan(input: AiMassPlanInput): Promise<{ rows: MassRawRow[]; posts: number; model: string; warnings: string[] }> {
   const j = await jsonOrThrow(await apiFetch("/api/ai/mass-plan", { method: "POST", body: JSON.stringify(input) }));

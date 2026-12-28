@@ -13,6 +13,9 @@ import { sanitizeStorySettings } from "@/lib/social-publish/story-overlay";
 import { normalizeDraftSettings } from "@/lib/caption-draft";
 import { captionOptionsFormat } from "@/lib/ai-caption-prompt";
 import { isRealDate } from "@/lib/marketing/mass-plan";
+import { PIECE_TYPE_RULES, RECIPE_RULES, askedPieces, cleanPieceFreqs, normalizePieceTypes, normalizeRecipes, type MassRecipe, type PieceType } from "@/lib/marketing/mass-pieces";
+import { applyDraftAction, listDrafts, type MassDraftFull } from "@/lib/marketing/mass-drafts";
+import { applyUiListAction } from "@/lib/ui-config-list";
 import { SAMPLE_TAGS, sampleCaption, sampleIdeas, sampleMassRows, sampleSeeds } from "@/lib/content-trial-samples";
 
 export const TRIAL_PREFIX = "trial-";
@@ -21,6 +24,7 @@ export const TRIAL_STATE_KEY = "erp.contentTrial.work";
 export const TRIAL_KEEP_DAYS = 7;
 export const TRIAL_KEEP_MS = TRIAL_KEEP_DAYS * 86400000;
 export const TRIAL_MAX_ITEMS = 600;
+const PIECES = "/api/content-calendar/piece-types", RECIPES = "/api/content-calendar/mass-recipes";
 export const isTrialId = (id: unknown): boolean => typeof id === "string" && id.startsWith(TRIAL_PREFIX);
 
 type Row = Record<string, unknown>;
@@ -44,8 +48,10 @@ export type TrialState = {
   v: 1; savedAt: number; seq: number; items: TrialItem[]; jobs: TrialJob[]; steps: Partial<Record<TrialStep, boolean>>;
   /** จำลองโพสต์ไม่ผ่าน: ครั้งแรกของแต่ละโพสต์/แพลตฟอร์มล้ม ส่งใหม่แล้วผ่าน */
   failMode: boolean; failedOnce: string[];
+  /** ดราฟต์แผน Mass · ประเภทชิ้นงาน/สูตรที่แก้ตอนทดลอง (null = ยังไม่แตะ ใช้ของจริง) · รอบเทมเพลตประจำที่ลองลงแล้ว */
+  drafts: MassDraftFull[]; pieceTypes: PieceType[] | null; recipes: MassRecipe[] | null; occ: Record<string, string>;
 };
-export const emptyTrial = (): TrialState => ({ v: 1, savedAt: 0, seq: 0, items: [], jobs: [], steps: {}, failMode: false, failedOnce: [] });
+export const emptyTrial = (): TrialState => ({ v: 1, savedAt: 0, seq: 0, items: [], jobs: [], steps: {}, failMode: false, failedOnce: [], drafts: [], pieceTypes: null, recipes: null, occ: {} });
 
 /** อ่านงานที่จำไว้ · เกิน 7 วันนับจากแก้ล่าสุด / อ่านไม่ออก = เริ่มใหม่ */
 export function parseTrial(raw: string | null, now: number): TrialState {
@@ -141,6 +147,10 @@ class Handler {
         // อ่านอย่างเดียว ไม่เสียเงิน (เซิร์ฟเวอร์ไม่เขียนอะไร)
         case "/api/marketing/mass-plan-context": case "/api/assets/find-duplicates": case "/api/drive-video/resolve": return { pass: true };
         case "/api/marketing/content-plan/mass": return this.mass(body);
+        case "/api/marketing/content-plan/mass-drafts": return this.drafts(method, body);
+        case "/api/marketing/content-plan/recurring/occurrence": return this.occurrence(body);
+        case PIECES: return method === "POST" ? this.pieceTypes(body) : this.blocked();
+        case RECIPES: return method === "POST" ? this.recipes(body) : this.blocked();
         case "/api/ai/mass-plan": return this.aiPlan(body);
         case "/api/ai/plan-ideas": return this.ideas(body);
         case "/api/ai/caption-options": return this.captionOptions(body);
@@ -169,6 +179,18 @@ class Handler {
       const ids = (q.get("ids") ?? "").split(",").filter((x) => x && !isTrialId(x));
       return ids.length ? { pass: true, url: `${path}?ids=${ids.join(",")}` } : ok({ data: {} });
     }
+    if (path === "/api/marketing/content-plan/mass-drafts") {
+      const id = q.get("id");
+      if (!id) return ok({ data: listDrafts(this.st.drafts) });
+      const d = this.st.drafts.find((x) => x.id === id);
+      return d ? ok({ data: JSON.parse(JSON.stringify(d)) as MassDraftFull }) : this.missing();
+    }
+    if (path === PIECES && this.st.pieceTypes) return ok({ data: this.st.pieceTypes });
+    if (path === RECIPES && this.st.recipes) return ok({ data: this.st.recipes });
+    if (path === "/api/marketing/content-plan/recurring") return { pass: true, merge: (j) => {
+      const d = j.data as { occurrences?: Row[] } | null;
+      return d && Array.isArray(d.occurrences) ? { ...j, data: { ...d, occurrences: d.occurrences.map((o) => { const c = this.occOf(str(o.key)); return c ? { ...o, status: "content_created", content_id: c } : o; }) } } : j;
+    } };
     const cid = q.get("content_id") ?? "";
     if (path === "/api/social-publish/jobs") {
       if (isTrialId(cid)) return ok({ data: this.st.jobs.filter((j) => j.content_id === cid).map((j) => this.job(j)) });
@@ -375,6 +397,37 @@ class Handler {
     return this.blocked();
   }
 
+  // ── ดราฟต์ · ประเภทชิ้นงาน · สูตร · รอบเทมเพลตประจำ (จำลองในเครื่อง กติกาเดียวกับของจริง) ──
+  private drafts(method: string, body: Row): TrialAnswer {
+    if (method !== "POST") return this.blocked();
+    const r = applyDraftAction(this.st.drafts, body, { now: this.iso(), who: this.t("คุณ (โหมดทดลอง)", "You (trial)"), newId: () => this.id("draft") });
+    return { status: r.status, body: r.body as Row, wrote: r.status === 200 };
+  }
+  private async pieceTypes(body: Row): Promise<TrialAnswer> {
+    const before = this.st.pieceTypes ?? normalizePieceTypes(await this.realList(PIECES));
+    const r = applyUiListAction(before, body, "piece", PIECE_TYPE_RULES, this.iso(), null);
+    if (!r.ok) return { status: r.status, body: { error: r.error } };
+    this.st.pieceTypes = r.next;
+    return ok({ data: r.next }, true);
+  }
+  private async recipes(body: Row): Promise<TrialAnswer> {
+    const before = this.st.recipes ?? normalizeRecipes(await this.realList(RECIPES));
+    const r = applyUiListAction(before, body, "recipe", RECIPE_RULES, this.iso(), null);
+    if (!r.ok) return { status: r.status, body: { error: r.error } };
+    this.st.recipes = r.next;
+    return ok({ data: r.next }, true);
+  }
+  private async realList(path: string): Promise<unknown> { const d = (await this.deps.get(path))?.data; return Array.isArray(d) ? { items: d } : null; }
+  /** โพสต์ทดลองที่มาแทนรอบนี้ (ลบไปแล้ว = รอบกลับมาว่าง) */
+  private occOf(key: string): string | null { const id = this.st.occ[key]; return id && this.item(id) ? id : null; }
+  private occurrence(body: Row): TrialAnswer {
+    const key = `${str(body.recurring_id)}|${str(body.campaign_date)}`, id = this.st.occ[key];
+    if (body.action !== "reset" || !id) return this.blocked();
+    const it = this.item(id); if (it) this.drop(it);
+    delete this.st.occ[key];
+    return ok({ data: { removed_task: null } }, true);
+  }
+
   // ── แผน Mass + AI ตัวอย่าง ──
   private async mass(body: Row): Promise<TrialAnswer> {
     const posts = arr(body.posts) as Row[], today = trialToday(this.deps.now);
@@ -386,11 +439,13 @@ class Handler {
     for (const p of posts) {
       const date = str(p.date), title = str(p.title), caps = arr(p.captions) as Row[];
       const at = `${date}T${str(p.time) || "10:00"}`;
-      const why = !title ? "ไม่มีหัวข้อ" : !isRealDate(date) ? "วันที่ไม่ถูกต้อง" : date < today ? "วันที่ผ่านมาแล้ว" : !caps.length ? "ไม่มีแพลตฟอร์ม" : have.has(key({ scheduled_at: at, title })) ? "มีโพสต์หัวข้อนี้ในวันนี้แล้ว" : null;
+      const rec = p.recurring as { id?: unknown; date?: unknown } | undefined, rk = rec ? `${str(rec.id)}|${str(rec.date)}` : "";
+      const why = !title ? "ไม่มีหัวข้อ" : !isRealDate(date) ? "วันที่ไม่ถูกต้อง" : date < today ? "วันที่ผ่านมาแล้ว" : !caps.length ? "ไม่มีแพลตฟอร์ม" : have.has(key({ scheduled_at: at, title })) ? "มีโพสต์หัวข้อนี้ในวันนี้แล้ว" : rk && this.occOf(rk) ? "รอบนี้มีคนลงโพสต์หรือสร้างงานไปแล้ว" : null;
       if (why) { skipped.push({ title, date, reason: why }); continue; }
       have.add(key({ scheduled_at: at, title }));
-      const it = this.make({ title, brand_id: body.brand_id, scheduled_at: at, status: "draft", pillar_id: p.pillar_id ?? null, brief: p.brief ?? null, platform_formats: p.platform_formats ?? {}, platforms: [...new Set(caps.map((c) => str(c.platform)))], captions: caps });
+      const it = this.make({ title, brand_id: body.brand_id, scheduled_at: at, status: "draft", pillar_id: p.pillar_id ?? null, brief: p.brief ?? null, platform_formats: p.platform_formats ?? {}, post_type: p.post_type ?? null, platforms: [...new Set(caps.map((c) => str(c.platform)))], captions: caps });
       await this.labels(it, { products: strs(p.parent_sku_ids).map((x) => ({ parent_sku_id: x, sku_id: null })) });
+      if (rk) this.st.occ[rk] = it.id;
       made.push(it); if (p.ref) refs.push({ ref: p.ref, id: it.id });
     }
     if (made.length) this.st.steps.plan = true;
@@ -399,7 +454,7 @@ class Handler {
   private async aiPlan(body: Row): Promise<TrialAnswer> {
     const ids = strs(body.product_ids).slice(0, 30);
     const rows = ids.length ? arr((await this.deps.get(`/api/pickers/parent-skus?ids=${ids.join(",")}&limit=100`))?.data) as Row[] : [];
-    const r = sampleMassRows(body, { productCodes: rows.map((x) => str(x.code)).filter(Boolean), photos: strs(body.photo_keys).length });
+    const r = sampleMassRows(body, { productCodes: rows.map((x) => str(x.code)).filter(Boolean), photos: strs(body.photo_keys).length, pieces: askedPieces(this.st.pieceTypes ?? normalizePieceTypes(await this.realList(PIECES)), cleanPieceFreqs(body.pieces)) });
     if ("error" in r) return { status: 400, body: { error: r.error } };
     return ok({ rows: r.rows, posts: r.posts, model: this.t("ตัวอย่างจากระบบ ฿0", "System sample ฿0"), warnings: r.warnings });
   }

@@ -22,8 +22,10 @@ import type { UploadResize } from "./index";
 
 export function ImageDropBox({
   rz, onFiles, busy = false, disabled = false, multiple = true, accept = "image/png,image/jpeg,image/webp", title, hint, result, resultCount = 1,
-  onReject, extra, camera = true, className = "",
+  onReject, extra, camera = true, className = "", compact = false,
 }: {
+  /** แถวเดียวเตี้ย ๆ — หน้าที่มีกล่องหลายใบ (วาง rz.toggle ไว้ที่เดียวบนสุดเอง) */
+  compact?: boolean;
   rz: UploadResize;
   /** ไฟล์ที่ลาก/วาง/เลือก/ถ่าย (กรองชนิดแล้ว) */
   onFiles: (files: File[]) => void;
@@ -56,17 +58,17 @@ export function ImageDropBox({
   return (
     <div className={`space-y-1.5 ${className}`}>
       <div {...drop.zone("box")}
-        className={`flex flex-col items-center gap-1 rounded-lg border-2 border-dashed p-4 text-center transition-colors ${over ? "border-violet-400 bg-violet-50" : "border-slate-300 bg-slate-50"} ${disabled ? "opacity-60" : ""}`}>
-        <Icon value={cap.touch ? "i:camera" : "i:upload"} className="text-xl text-violet-500" />
-        <span className="text-[12px] font-medium text-slate-700">
+        className={`flex items-center rounded-lg border-dashed ${compact ? "gap-2 border px-2 py-1.5 text-left" : "flex-col gap-1 border-2 p-4 text-center"} transition-colors ${over ? "border-violet-400 bg-violet-50" : "border-slate-300 bg-slate-50"} ${disabled ? "opacity-60" : ""}`}>
+        <Icon value={cap.touch ? "i:camera" : "i:upload"} className={compact ? "text-violet-500" : "text-xl text-violet-500"} />
+        <span className={`text-[12px] font-medium text-slate-700 ${compact ? "min-w-0 flex-1" : ""}`}>
           {busy ? t("กำลังอัป…", "Uploading…") : over ? t("ปล่อยเลย", "Drop now") : title ?? (cap.touch ? t("แตะเพื่อเลือกรูป", "Tap to choose images") : multiple ? t("ลากรูปมาวาง · หลายไฟล์ได้", "Drag images here · several at once") : t("ลากรูปมาวาง", "Drag an image here"))}
         </span>
-        {!cap.touch && <span className="text-[11px] text-slate-500">{hint ?? t("หรือชี้ที่นี่แล้วกด Ctrl+V", "or point here and press Ctrl+V")}</span>}
-        <div className="mt-1.5 flex max-w-full flex-col items-center gap-1">
+        {!compact && !cap.touch && <span className="text-[11px] text-slate-500">{hint ?? t("หรือชี้ที่นี่แล้วกด Ctrl+V", "or point here and press Ctrl+V")}</span>}
+        {!compact && <div className="mt-1.5 flex max-w-full flex-col items-center gap-1">
           <span className="text-[11px] text-slate-500">{t("ขนาดรูปรอบนี้", "Image size this time")}</span>
           {rz.toggle}
-        </div>
-        <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+        </div>}
+        <div className={`${compact ? "" : "mt-1.5 "}flex flex-wrap items-center justify-center gap-1.5`}>
           {cap.touch && camera
             ? <PhotoCaptureButtons capture={cap} size="sm" webLink={false} />
             : <button type="button" disabled={off} onClick={() => inputRef.current?.click()}

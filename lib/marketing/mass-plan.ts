@@ -9,6 +9,7 @@
 import { parseTableText, parseDateCell } from "@/lib/paste-table";
 import { captionLimitCheck } from "@/lib/caption-template";
 import { tr } from "@/lib/lang";
+import { findPiece, matchPiece, minPhotos, pieceName, ratioFits, type PieceAsk, type PieceType } from "@/lib/marketing/mass-pieces";
 
 export type MassPlatform = { code: string; label: string; useCaption: boolean; useHashtags: boolean; note?: string | null };
 export type MassPillar = { id: string; name: string };
@@ -190,6 +191,8 @@ export type MassPlanBrief = {
   brandName: string; start: string; end: string;
   /** ความถี่ต่อแพลตฟอร์ม (คีย์ = code) · ไม่มี = ค่าตั้งต้นของแพลตฟอร์มนั้น */
   freq: Record<string, MassFreq>;
+  /** จำนวนต่อประเภทชิ้นงาน (lib/marketing/mass-pieces) — มี = ใช้แทน freq ของช่องทางนั้น */
+  pieces?: PieceAsk[];
   /** เรื่องเดียวกันลงหลายแพลตฟอร์มได้ (ประหยัดงานถ่าย) · ไม่ระบุ = ได้ */
   share?: boolean;
   platforms: MassPlatform[]; pillars: string[]; campaign: string;
@@ -264,6 +267,20 @@ export const briefFreq = (b: MassPlanBrief, code: string): MassFreq => b.freq[co
 
 export const briefSkip = (b: Pick<MassPlanBrief, "skipDays" | "skipMode">): MassSkip => ({ days: new Set(b.skipDays ?? []), mode: b.skipMode ?? "move" });
 
+/** ประเภทชิ้นงานที่ขอในช่องทางนี้ */
+export const briefPieces = (b: Pick<MassPlanBrief, "pieces">, code: string): PieceAsk[] => (b.pieces ?? []).filter((x) => x.platform === code);
+/** จำนวนโพสต์ของช่องทางนี้ในช่วง = รวมทุกประเภทที่ตั้งไว้ (ไม่ได้ตั้งประเภท = ความถี่ของช่องทาง) */
+export function briefCount(b: MassPlanBrief, code: string, start = b.start, end = b.end): number {
+  const mine = briefPieces(b, code), skip = briefSkip(b);
+  return mine.length ? mine.reduce((n, x) => n + countForPlan(x.freq, start, end, skip), 0) : countForPlan(briefFreq(b, code), start, end, skip);
+}
+/** "- Instagram: ≈ 17 ชิ้น = Reels 2 ครั้ง/สัปดาห์ (≈ 9) · Story …" */
+function platformAskLine(b: MassPlanBrief, p: MassPlatform): string {
+  const mine = briefPieces(b, p.code), skip = briefSkip(b);
+  if (!mine.length) { const f = briefFreq(b, p.code); return `- ${p.label}: ${freqLabel(f)} (≈ ${countForPlan(f, b.start, b.end, skip)} โพสต์ในช่วงนี้)`; }
+  return `- ${p.label}: ≈ ${briefCount(b, p.code)} ชิ้นในช่วงนี้ แยกตามประเภท = ${mine.map((x) => `${x.name} ${freqLabel(x.freq)} (≈ ${countForPlan(x.freq, b.start, b.end, skip)} ชิ้น${x.ratios ? ` · ขนาด ${x.ratios}` : ""})`).join(" · ")}`;
+}
+
 export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): string[] {
   const plats = only ?? b.platforms;
   const skip = briefSkip(b);
@@ -272,7 +289,8 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
     `แบรนด์: ${b.brandName}`,
     `ช่วงวันที่: ${thaiDateLabel(b.start)} – ${thaiDateLabel(b.end)}`,
     "แพลตฟอร์มและจำนวนโพสต์ (กระจายทั้งช่วง ไม่กองวันเดียว):",
-    ...plats.map((p) => { const f = briefFreq(b, p.code); return `- ${p.label}: ${freqLabel(f)} (≈ ${countForPlan(f, b.start, b.end, skip)} โพสต์ในช่วงนี้)`; }),
+    ...plats.map((p) => platformAskLine(b, p)),
+    ...(plats.some((p) => briefPieces(b, p.code).length) ? ["- ทำให้ครบตามประเภทชิ้นงานที่ขอ · ไอเดียรูป/คลิปต้องเข้ากับประเภท (แบนเนอร์ = ภาพ + ข้อความสั้นบนภาพ · Story = แนวตั้ง ดูจบเร็ว ไม่ต้องมีแคปชั่น)"] : []),
     ...(skip.days.size ? [`วันที่ห้ามลงโพสต์เด็ดขาด (ข้ามไปเลย ห้ามวางโพสต์ในวันเหล่านี้ ให้กระจายในวันที่เหลือแทน): ${[...skip.days].sort().map(thaiDateLabel).join(", ")}`] : []),
     ...(plats.length > 1
       ? [b.share === false
@@ -305,10 +323,11 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
   return lines;
 }
 
+export const PIECE_COLUMN = "ประเภทชิ้นงาน";
 /** มีคอลัมน์ "เทรนด์ที่ใช้" ไหม (ให้ค้นเทรนด์ หรือมีเทรนด์จากบอร์ด) */
 export const usesTrends = (b: MassPlanBrief) => !!b.searchTrends || !!b.trends?.length;
 export function massPlanColumns(b: MassPlanBrief): string[] {
-  return [...MASS_PLAN_COLUMNS, ...(b.products?.length ? ["รหัสสินค้า"] : []), ...(usesTrends(b) ? ["เทรนด์ที่ใช้"] : []), ...(b.photoCount ? ["รูปที่ใช้"] : [])];
+  return [...MASS_PLAN_COLUMNS, ...(b.products?.length ? ["รหัสสินค้า"] : []), ...(usesTrends(b) ? ["เทรนด์ที่ใช้"] : []), ...(b.photoCount ? ["รูปที่ใช้"] : []), ...(b.pieces?.length ? [PIECE_COLUMN] : [])];
 }
 
 /** prompt สำเร็จรูปให้ก๊อปไปถาม ChatGPT / Claude / Gemini — ตอบเป็นตารางที่วางกลับเข้าระบบได้ */
@@ -333,6 +352,7 @@ export function buildMassPlanPrompt(b: MassPlanBrief, only?: MassPlatform[]): st
     `- แคปชั่นเขียนในบรรทัดเดียว ถ้าต้องการขึ้นบรรทัดใหม่ให้ใช้ " ${LINE_BREAK_MARK} " คั่น`,
     "- แฮชแท็กคั่นด้วยช่องว่าง · แพลตฟอร์มที่ไม่ใช้แคปชั่นให้เว้นช่องแคปชั่น/แฮชแท็กว่าง แต่ใส่ไอเดียรูป",
     ...(plats.length > 1 && b.share !== false ? ['- เรื่องเดียวกันที่ลงหลายแพลตฟอร์มในวัน-เวลาเดียวกัน ให้ใช้ "หัวข้อ" เดียวกันเป๊ะ (ระบบจะรวมเป็นโพสต์เดียว)'] : []),
+    ...(b.pieces?.length ? [`- ${PIECE_COLUMN} = ชื่อประเภทตรงตัวจากรายการของช่องทางนั้น: ${plats.map((p) => { const m = briefPieces(b, p.code); return m.length ? `${p.label} [${m.map((x) => x.name).join(" / ")}]` : ""; }).filter(Boolean).join(" · ")}`] : []),
     ...(b.products?.length ? ["- รหัสสินค้า = รหัสจากรายการสินค้าด้านบนที่โพสต์นั้นพูดถึง (หลายตัวคั่นด้วย , · ไม่เกี่ยวกับสินค้าตัวไหน = เว้นว่าง) · ห้ามแต่งรหัสเอง"] : []),
     ...(usesTrends(b) ? ["- เทรนด์ที่ใช้ = ชื่อเทรนด์ (+ ลิงก์ที่มา ถ้ามี) · ใส่เฉพาะโพสต์ที่ใช้เทรนด์จริง ที่เหลือเว้นว่าง"] : []),
   ].join("\n");
@@ -348,8 +368,8 @@ export function parsePhotoRefs(text: string, max: number): number[] {
   for (const m of (text ?? "").matchAll(/R\s*0*(\d{1,3})/gi)) { const n = Number(m[1]); if (n >= 1 && n <= max && !out.includes(n)) out.push(n); }
   return out;
 }
-export type MassRawRow = { line: number; date: string; time: string; platform: string; pillar: string; title: string; caption: string; hashtags: string; idea: string; trend?: string; product?: string; photo?: string };
-const FIELDS = ["date", "time", "platform", "pillar", "title", "caption", "hashtags", "idea", "trend", "product", "photo"] as const;
+export type MassRawRow = { line: number; date: string; time: string; platform: string; pillar: string; title: string; caption: string; hashtags: string; idea: string; trend?: string; product?: string; photo?: string; piece?: string };
+const FIELDS = ["date", "time", "platform", "pillar", "title", "caption", "hashtags", "idea", "trend", "product", "photo", "piece"] as const;
 type Field = (typeof FIELDS)[number];
 const HEADER_ALIASES: Record<Field, RegExp> = {
   date: /^(วันที่|วัน|date|วันที่โพสต์)$/i,
@@ -363,6 +383,7 @@ const HEADER_ALIASES: Record<Field, RegExp> = {
   trend: /^(เทรนด์|trend)/i,
   product: /^(รหัสสินค้า|รหัส\s*sku|สินค้า|sku|product)/i,
   photo: /^(รูปที่ใช้|เลขรูป|photos?|images?)$/i,
+  piece: /^(ประเภทชิ้นงาน|ชิ้นงาน|ประเภท|piece|format|post type)$/i,
 };
 const unbold = (s: string) => s.replace(/^\*\*([\s\S]*)\*\*$/, "$1").replace(/^__([\s\S]*)__$/, "$1").trim();
 /** เครื่องหมายขึ้นบรรทัดที่ AI ใช้ (" // " หรือ <br>) → ขึ้นบรรทัดจริง · "https://" ไม่โดนเพราะต้องมีช่องว่างหน้า-หลัง */
@@ -390,6 +411,7 @@ export function rowsFromGrid(grid: string[][]): MassRawRow[] {
         trend: restoreBreaks(get("trend")).replace(/\n/g, " ").replace(/^[-–—]$/, ""),
         product: get("product").replace(/^[-–—]$/, ""),
         photo: get("photo").replace(/^[-–—]$/, ""),
+        piece: get("piece").replace(/^[-–—]$/, ""),
       };
     })
     .filter((r) => r.date || r.title || r.platform || r.caption);
@@ -476,7 +498,9 @@ const normTitle = (s: string) => squash(s);
 
 export type IssueLevel = "error" | "warn" | "info";
 export type MassIssue = { level: IssueLevel; text: string };
-export type MassCaption = { platform: string; caption: string; hashtags: string; idea: string };
+export type MassCaption = { platform: string; caption: string; hashtags: string; idea: string; /** ประเภทชิ้นงาน (id) — ไม่ระบุ = แบบเดิม */ piece?: string };
+/** รูปของแผน · w/h = ขนาดจริงตอนอัป (ใช้เตือนสัดส่วน) */
+export type MassPhoto = { key: string; name: string; w?: number; h?: number };
 export type MassPost = {
   key: string; date: string; time: string; title: string;
   pillarId: string | null; pillarRaw: string;
@@ -485,7 +509,9 @@ export type MassPost = {
   /** สินค้าที่โพสต์นี้พูดถึง (จับจากรหัสในตาราง เทียบกับรายการที่เลือก) · ตัวแรก = ตัวหลัก */
   productIds: string[];
   /** รูปที่แนบต่อโพสต์ (R2 key) — แนบเข้าคอนเทนต์หลังลงปฏิทิน */
-  photos?: { key: string; name: string }[];
+  photos?: MassPhoto[];
+  /** มาจากเทมเพลตประจำ (รอบวันไหน) — ลงแล้วรอบนั้นกลายเป็นโพสต์จริง ไม่ขึ้นซ้ำ */
+  recurring?: { id: string; date: string };
   /** ช่องว่างที่เว้นไว้ให้เทรนด์ (T1) — เลือกเทรนด์ใส่ทีหลังได้ในคลิกเดียว (T2) */
   trendSlot?: boolean;
   captions: MassCaption[];
@@ -507,7 +533,9 @@ export type GroupContext = {
   /** เวลาตั้งต้นเมื่อแถวไม่มีเวลา (ตามวันในสัปดาห์) */
   defaultTime?: (dateKey: string) => string | null;
   /** รูปในแผ่นรวมรูป (ลำดับ = R01…) — ใช้แจกรูปตามคอลัมน์ "รูปที่ใช้" */
-  photos?: { key: string; name: string }[];
+  photos?: MassPhoto[];
+  /** ประเภทชิ้นงานที่ใช้ได้ + ที่ขอในแผนนี้ — ไม่ส่ง = ไม่แยกประเภท */
+  pieces?: { types: PieceType[]; asked: Pick<PieceAsk, "id" | "platform">[] };
   /** สินค้าที่เลือกไว้ — ใช้จับรหัสในคอลัมน์ "รหัสสินค้า" */
   products?: Pick<MassProduct, "id" | "code">[];
 };
@@ -524,6 +552,8 @@ export function matchProductCodes(text: string, products: Pick<MassProduct, "id"
   return { ids, unknown };
 }
 
+/** ประเภทที่ไม่ต้องมีแคปชั่น */
+const NO_CAPTION_KINDS = new Set(["story", "banner"]);
 export function groupMassPlan(rows: MassRawRow[], ctx: GroupContext): { posts: MassPost[]; errors: MassIssue[] } {
   const errors: MassIssue[] = [];
   const byKey = new Map<string, MassPost>();
@@ -535,8 +565,19 @@ export function groupMassPlan(rows: MassRawRow[], ctx: GroupContext): { posts: M
     if (!date || !isRealDate(date)) { errors.push({ level: "error", text: `บรรทัด ${r.line}: อ่านวันที่ "${r.date || "(ว่าง)"}" ไม่ออก — ข้ามแถวนี้` }); continue; }
     const t = normTime(r.time);
     const time = t || ctx.defaultTime?.(date) || "10:00";
-    const title = r.title.trim() || r.caption.split("\n")[0].slice(0, 60).trim() || "(ไม่มีหัวข้อ)";
-    const key = `${date}|${time}|${normTitle(title)}`;
+    const code = matchPlatform(r.platform, ctx.platforms);
+    let title = r.title.trim() || r.caption.split("\n")[0].slice(0, 60).trim() || "(ไม่มีหัวข้อ)";
+    // ประเภทชิ้นงาน: ตามที่ AI บอก · ไม่บอก/ไม่รู้จัก = ใช้ประเภทเดียวที่ขอในช่องทางนั้น (ขอหลายแบบ = ไม่เดา)
+    const asked = code ? (ctx.pieces?.asked ?? []).filter((x) => x.platform === code) : [];
+    const said = code && ctx.pieces ? matchPiece(r.piece ?? "", code, ctx.pieces.types) : null;
+    const piece = said ?? (asked.length === 1 ? findPiece(ctx.pieces!.types, asked[0].id) : null);
+    // Story ลงคนละใบกับโพสต์ (ปฏิทินนับ/แสดงแยกกัน) · ช่องทางเดิมแต่คนละประเภท = คนละใบ
+    if (piece?.kind === "story" && !/(story|สตอรี่)$/i.test(title)) title = `${title} · Story`;
+    let key = `${date}|${time}|${normTitle(title)}${piece?.kind === "story" ? "|story" : ""}`;
+    if (piece && code && byKey.get(key)?.captions.some((c) => c.platform === code && c.piece !== piece.id)) {
+      title = `${title} · ${piece.name}`;
+      key = `${date}|${time}|${normTitle(title)}`;
+    }
     let post = byKey.get(key);
     if (!post) {
       const pillarId = matchPillar(r.pillar, ctx.pillars);
@@ -561,20 +602,20 @@ export function groupMassPlan(rows: MassRawRow[], ctx: GroupContext): { posts: M
       if (fresh.length) post.rowIssues.push({ level: "info", text: `ไม่รู้จักรหัสสินค้า ${fresh.map((u) => `"${u}"`).join(", ")} (ไม่อยู่ในรายการที่เลือก) — ไม่ผูก` });
     }
 
-    const code = matchPlatform(r.platform, ctx.platforms);
     if (!code) { post.rowIssues.push({ level: "warn", text: `ไม่มีแพลตฟอร์ม "${r.platform || "(ว่าง)"}" ในระบบ — ตัดออก` }); continue; }
     if (seen.has(`${key}|${code}`)) { post.rowIssues.push({ level: "warn", text: `${label(code)} ซ้ำในชุด — ใช้แถวแรก` }); continue; }
     seen.add(`${key}|${code}`);
     const plat = ctx.platforms.find((p) => p.code === code);
     const caption = r.caption.trim();
     const hashtags = plat?.useHashtags === false ? "" : normalizeHashtagText(r.hashtags);
-    if (plat?.useCaption !== false && !caption) post.rowIssues.push({ level: "warn", text: `${label(code)} ยังไม่มีแคปชั่น — ลงเป็นร่างได้ เติมทีหลัง` });
+    if (ctx.pieces && !piece && asked.length > 1) post.rowIssues.push({ level: "warn", text: tr(`${label(code)} ไม่รู้ว่าเป็นชิ้นงานประเภทไหน${r.piece?.trim() ? ` ("${r.piece.trim()}")` : ""} — กดการ์ดแล้วเลือกประเภท`, `${label(code)}: unknown piece type${r.piece?.trim() ? ` ("${r.piece.trim()}")` : ""} — open the card and pick one`) });
+    if (plat?.useCaption !== false && !caption && !(piece && NO_CAPTION_KINDS.has(piece.kind))) post.rowIssues.push({ level: "warn", text: `${label(code)} ยังไม่มีแคปชั่น — ลงเป็นร่างได้ เติมทีหลัง` });
     if (caption) {
       const lim = captionLimitCheck(code, hashtags ? `${caption}\n\n${hashtags}` : caption);
       if (lim.over > 0) post.rowIssues.push({ level: "warn", text: `${label(code)} ยาวเกิน ${lim.over} ตัวอักษร (ได้สูงสุด ${lim.max})` });
       if (lim.hashtagsOver > 0) post.rowIssues.push({ level: "warn", text: `${label(code)} แฮชแท็กเกิน ${lim.hashtagsOver} อัน` });
     }
-    post.captions.push({ platform: code, caption, hashtags, idea: r.idea.trim() });
+    post.captions.push({ platform: code, caption, hashtags, idea: r.idea.trim(), ...(piece ? { piece: piece.id } : {}) });
   }
 
   const posts = [...byKey.values()].map((p) => checkPost(p, ctx)).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`) || a.title.localeCompare(b.title, "th"));
@@ -643,6 +684,31 @@ export function postLevel(p: MassPost): "error" | "warn" | "ok" {
   return p.issues.some((i) => i.level === "warn" || i.level === "error") ? "warn" : "ok";
 }
 
+/** แบนเนอร์จากเทมเพลตประจำ 1 รอบ → 1 ใบในแผน (หลายช่องทางได้ ประเภทละช่องทาง) */
+export function recurringPost(o: { ruleId: string; date: string; name: string; note?: string | null; time?: string; pieces: { platform: string; piece: string | null }[] }): MassPost {
+  return {
+    key: `recur:${o.ruleId}|${o.date}`, date: o.date, time: o.time ?? "10:00", title: o.name, pillarId: null, pillarRaw: "", trend: "", productIds: [],
+    captions: o.pieces.map((x) => ({ platform: x.platform, caption: "", hashtags: "", idea: (o.note ?? "").trim(), ...(x.piece ? { piece: x.piece } : {}) })),
+    issues: [], rowIssues: [], include: true, blocked: false, lines: [], recurring: { id: o.ruleId, date: o.date },
+  };
+}
+
+// ── รูปครบ/สัดส่วน (คิดสดจากรูปกับประเภท ไม่เก็บค้างในโพสต์) ──
+/** จำนวนรูปที่ต้องมีก่อนลงของจริง = มากสุดของทุกประเภทในใบนี้ (ข้อความล้วน = 0 · ไม่ระบุประเภท = 1) */
+export const photosNeeded = (p: Pick<MassPost, "captions">, types: PieceType[]) => Math.max(0, ...p.captions.map((c) => minPhotos(findPiece(types, c.piece)?.kind ?? "image")));
+export const photosReady = (p: Pick<MassPost, "captions" | "photos">, types: PieceType[]) => (p.photos?.length ?? 0) >= photosNeeded(p, types);
+/** ประเภทที่ยังไม่มีรูปสัดส่วนตรงกัน (ไม่รู้ขนาดรูป / ไม่ได้ตั้งขนาด = ไม่เตือน) */
+export function ratioIssues(p: Pick<MassPost, "captions" | "photos">, types: PieceType[], label: (code: string) => string): MassIssue[] {
+  const photos = p.photos ?? [];
+  if (!photos.length) return [];
+  const used = p.captions.map((c) => findPiece(types, c.piece)).filter((x): x is PieceType => !!x);
+  const out: MassIssue[] = used.filter((x) => !photos.some((ph) => ratioFits(x.ratios, ph)))
+    .map((x) => ({ level: "warn", text: tr(`${label(x.platform)} ${x.name}: ยังไม่มีรูปขนาด ${x.ratios}`, `${label(x.platform)} ${pieceName(x)}: no image at ${x.ratios}`) }));
+  if (out.length || used.length !== p.captions.length) return out;
+  const odd = photos.filter((ph) => !used.some((x) => ratioFits(x.ratios, ph)));
+  return odd.length ? [{ level: "warn", text: tr(`รูปสัดส่วนไม่ตรง ${odd.length} รูป: ${odd.slice(0, 2).map((x) => x.name).join(", ")}${odd.length > 2 ? "…" : ""}`, `${odd.length} image(s) with the wrong ratio: ${odd.slice(0, 2).map((x) => x.name).join(", ")}${odd.length > 2 ? "…" : ""}`) }] : [];
+}
+
 // ═══════════════ ส่งไปบันทึก ═══════════════
 
 export type MassCreatePost = {
@@ -650,6 +716,10 @@ export type MassCreatePost = {
   /** Parent SKU ที่ผูก (ตัวแรก = ตัวหลัก) — ไม่มี = ไม่ผูก */
   parent_sku_ids?: string[];
   platform_formats?: Record<string, string>;
+  /** ประเภทคอนเทนต์ (คั่นจุลภาค) จากประเภทชิ้นงาน */
+  post_type?: string | null;
+  /** รอบของเทมเพลตประจำที่ใบนี้มาแทน */
+  recurring?: { id: string; date: string };
   captions: { platform: string; caption: string; hashtags: string }[];
   /** ตัวอ้างอิงจากหน้าตรวจ (คืนคู่กับ id ที่สร้าง → แนบรูปต่อโพสต์) */
   ref?: string;
@@ -668,8 +738,9 @@ export function briefFromCaptions(captions: MassCaption[], label: (code: string)
 }
 
 /** บรีฟที่ลงคอนเทนต์ = เทรนด์ที่ใช้ (ถ้ามี) + ไอเดียรูป/คลิป */
-export function massPostBrief(p: Pick<MassPost, "trend" | "captions">, label: (code: string) => string): string | null {
-  const parts = [p.trend.trim() ? `เทรนด์: ${p.trend.trim()}` : "", briefFromCaptions(p.captions, label) ?? ""].filter(Boolean);
+export function massPostBrief(p: Pick<MassPost, "trend" | "captions">, label: (code: string) => string, types: PieceType[] = []): string | null {
+  const pieces = p.captions.map((c) => { const x = findPiece(types, c.piece); return x ? `${label(c.platform)} ${x.name}${x.ratios ? ` (${x.ratios})` : ""}` : ""; }).filter(Boolean);
+  const parts = [pieces.length ? `ชิ้นงาน: ${pieces.join(" · ")}` : "", p.trend.trim() ? `เทรนด์: ${p.trend.trim()}` : "", briefFromCaptions(p.captions, label) ?? ""].filter(Boolean);
   return parts.length ? parts.join("\n") : null;
 }
 

@@ -4,6 +4,7 @@
  *   → สร้างคอนเทนต์สถานะ draft ทีเดียวหลายชิ้น (1 โพสต์ = 1 คอนเทนต์ หลายแพลตฟอร์ม · แคปชั่นแยกแถวต่อแพลตฟอร์ม)
  * กติกา: ไม่แก้/ไม่ทับคอนเทนต์เดิมเด็ดขาด · ข้ามวันที่ผ่านแล้ว (เวลาไทย) · ข้ามหัวข้อ+วันที่ที่แบรนด์นี้มีอยู่แล้ว (กันกดซ้ำ)
  * สินค้า: parent_sku_ids ต่อโพสต์ (ตัวแรก = ตัวหลัก → คอลัมน์ parent_sku_id + แถว erp_creative_content_products) · id ที่ไม่มีจริง = ตัดทิ้ง
+ * ประเภทชิ้นงาน: post_type + platform_formats มาจาก lib/marketing/mass-pieces · recurring = รอบเทมเพลตประจำที่ใบนี้มาแทน (จดรอบเป็น content_created)
  * สิทธิ์ = tasks.create · audit 1 รายการต่อการลง (เก็บ ids ไว้ตามรอย/ย้อน)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -12,6 +13,9 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { writeAudit } from "@/lib/audit";
 import { nextContentNo } from "@/lib/creative-tasks-server";
+import { POST_TYPES, joinPostTypes, splitPostTypes } from "@/lib/creative-tasks";
+import { campaignDatesFor } from "@/lib/content-plan-recurring-rules";
+import { loadPlanRules } from "@/lib/content-plan-recurring-server";
 import { isUuid } from "@/lib/marketing/sku-list";
 import { bangkokDateKey, toScheduledIso, dateKeyOf } from "@/lib/marketing/content-plan";
 import { MASS_MAX_POSTS, normTime, validateCreatePost, type MassCreatePost } from "@/lib/marketing/mass-plan";
@@ -75,6 +79,32 @@ export async function POST(request: NextRequest) {
   }
   if (!valid.length) return NextResponse.json({ data: { created: 0, ids: [], content_nos: [], skipped }, error: null });
 
+  // แบนเนอร์จากเทมเพลตประจำ: รอบที่มีคนทำไปแล้ว (โพสต์/งาน) = ข้าม กันลงซ้ำ
+  const recKey = (r: { id: string; date: string }) => `${r.id}|${r.date}`;
+  const recOf = (p: MassCreatePost) => (p.recurring && isUuid(p.recurring.id) && /^\d{4}-\d{2}-\d{2}$/.test(String(p.recurring.date)) ? p.recurring : null);
+  const recIds = [...new Set(valid.map((p) => recOf(p)?.id).filter((x): x is string => !!x))];
+  if (recIds.length) {
+    const rules = (await loadPlanRules(admin)).filter((r) => recIds.includes(r.id) && (!r.brand_id || r.brand_id === brandId));
+    const { data: occ, error: oErr } = await admin.from("content_plan_occurrences").select("recurring_id, campaign_date, status, task_id, content_id").in("recurring_id", recIds);
+    if (oErr) return NextResponse.json({ data: null, error: "ตรวจรอบของเทมเพลตประจำไม่สำเร็จ ลองใหม่" }, { status: 500 });
+    const occRows = (occ ?? []) as { recurring_id: string; campaign_date: string; status: string; task_id: string | null; content_id: string | null }[];
+    const contentIds = occRows.map((r) => r.content_id).filter((x): x is string => !!x), taskIds = occRows.map((r) => r.task_id).filter((x): x is string => !!x);
+    const [{ data: liveC }, { data: liveT }] = await Promise.all([
+      contentIds.length ? admin.from("erp_creative_content").select("id").in("id", contentIds).eq("is_active", true) : Promise.resolve({ data: [] }),
+      taskIds.length ? admin.from("erp_creative_tasks").select("id").in("id", taskIds).eq("is_active", true).neq("status", "cancelled") : Promise.resolve({ data: [] }),
+    ]);
+    const live = new Set([...((liveC ?? []) as { id: string }[]), ...((liveT ?? []) as { id: string }[])].map((r) => r.id));
+    const used = new Set(occRows.filter((r) => live.has(r.content_id ?? "") || live.has(r.task_id ?? "")).map((r) => recKey({ id: r.recurring_id, date: r.campaign_date })));
+    for (let i = valid.length - 1; i >= 0; i--) {
+      const rec = recOf(valid[i]);
+      if (!rec) continue;
+      const rule = rules.find((r) => r.id === rec.id);
+      const why = !rule || !campaignDatesFor(rule, rec.date, rec.date).length ? "ไม่ใช่รอบของเทมเพลตประจำแล้ว" : used.has(recKey(rec)) ? "รอบนี้มีคนลงโพสต์หรือสร้างงานไปแล้ว" : null;
+      if (why) { skipped.push({ title: valid[i].title, date: valid[i].date, reason: why }); valid.splice(i, 1); } else used.add(recKey(rec));
+    }
+    if (!valid.length) return NextResponse.json({ data: { created: 0, ids: [], content_nos: [], skipped }, error: null });
+  }
+
   // สร้างจริง: เลขเอกสารเรียงต่อกัน · ชนเลข (มีคนสร้างพร้อมกัน) → ขอเลขใหม่แล้วลองอีกครั้ง (แบบเดียวกับสร้างแผนจากสล็อต)
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   const rowsFrom = (firstNo: string) => {
@@ -87,6 +117,7 @@ export async function POST(request: NextRequest) {
         content_no: `${prefix}${String(start + i).padStart(4, "0")}`, title: cut(p.title, 200), brand_id: brandId,
         platforms, platform_formats: formats, pillar_id: isUuid(p.pillar_id) ? p.pillar_id : null, brief: cut(p.brief, 2000) || null,
         parent_sku_id: parentsOf(p)[0] ?? null,
+        post_type: joinPostTypes(splitPostTypes(typeof p.post_type === "string" ? p.post_type : null).filter((v) => POST_TYPES.some((x) => x.value === v))),
         status: "draft", scheduled_at: toScheduledIso(p.date, normTime(p.time)), is_template: false, created_by: user?.id ?? null,
       };
     });
@@ -98,6 +129,17 @@ export async function POST(request: NextRequest) {
     ({ data: created, error } = await admin.from("erp_creative_content").insert(rows).select("id, content_no"));
   }
   if (error || !created) return NextResponse.json({ data: null, error: "ลงแผนไม่สำเร็จ: " + (error?.message ?? "ไม่ทราบสาเหตุ") }, { status: 500 });
+
+  // รอบของเทมเพลตประจำ → เป็นโพสต์จริงแล้ว (การ์ดส้มในปฏิทินหายไป ไม่ขึ้นซ้ำ)
+  const occUp = valid.flatMap((p, i) => {
+    const rec = recOf(p), contentId = (created as { id: string; content_no: string }[]).find((r) => r.content_no === rows[i].content_no)?.id;
+    return rec && contentId ? [{ recurring_id: rec.id, campaign_date: rec.date, status: "content_created", task_id: null, content_id: contentId, created_by: user?.id ?? null, updated_at: new Date().toISOString() }] : [];
+  });
+  let recurringError: string | null = null;
+  if (occUp.length) {
+    const { error: uErr } = await admin.from("content_plan_occurrences").upsert(occUp, { onConflict: "recurring_id,campaign_date" });
+    if (uErr) recurringError = "ลงคอนเทนต์แล้ว แต่จดรอบของเทมเพลตประจำไม่สำเร็จ — การ์ดประจำอาจยังขึ้นซ้ำ กด \"ข้าม\" ที่การ์ดนั้นได้";
+  }
 
   // แคปชั่นแยกแถวต่อแพลตฟอร์ม — ลงเฉพาะที่มีข้อความ/แฮชแท็ก (แพลตฟอร์มที่ว่าง ลิ้นชักคอนเทนต์สร้างการ์ดเปล่าให้เอง)
   const createdRows = created as { id: string; content_no: string }[];
@@ -133,7 +175,7 @@ export async function POST(request: NextRequest) {
   const refs = valid.map((p, i) => ({ ref: cut(p.ref, 80), id: idByNo.get(rows[i].content_no) ?? null })).filter((x) => x.ref && x.id);
   await writeAudit(admin, {
     action: "marketing.plan.mass_import", entityType: "creative_content", entityId: ids[0] ?? null, actorId: user?.id ?? null, actorName: user?.email ?? null,
-    metadata: { brand_id: brandId, created: ids.length, captions: caps.length, product_links: links.length, ids, content_nos: createdRows.map((r) => r.content_no), skipped },
+    metadata: { brand_id: brandId, created: ids.length, captions: caps.length, product_links: links.length, recurring_rounds: occUp.length, ids, content_nos: createdRows.map((r) => r.content_no), skipped },
   });
-  return NextResponse.json({ data: { created: ids.length, ids, refs, content_nos: createdRows.map((r) => r.content_no), skipped, caption_error: captionError, product_error: productError, product_links: links.length }, error: null });
+  return NextResponse.json({ data: { created: ids.length, ids, refs, content_nos: createdRows.map((r) => r.content_no), skipped, caption_error: captionError, product_error: productError, recurring_error: recurringError, product_links: links.length }, error: null });
 }

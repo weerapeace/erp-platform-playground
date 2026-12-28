@@ -8,17 +8,21 @@ import { useState } from "react";
 import { ScheduleBoard } from "@/components/schedule-board";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Icon } from "@/components/icon";
-import { ImageDropBox, useUploadResize, resizeAndCap } from "@/components/upload-resize";
+import { useUploadResize, resizeAndCap } from "@/components/upload-resize";
 import { uploadImagesWithDupCheck } from "@/components/duplicate-upload";
-import { UploadProgress, type UploadProgressState } from "@/components/upload-progress";
+import type { UploadProgressState } from "@/components/upload-progress";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
-import { r2ImageUrl } from "@/lib/r2-image";
-import { postLevel, type MassPost, type MassProduct } from "@/lib/marketing/mass-plan";
+import { photosReady, postLevel, ratioIssues, type MassPhoto, type MassPost, type MassProduct } from "@/lib/marketing/mass-plan";
+import { findPiece, type PieceType } from "@/lib/marketing/mass-pieces";
 import type { MarketingSkuLabel } from "@/lib/marketing/sku-list";
 import { platformMeta } from "../use-options";
+import { PostPhotos, PostPieces, type PhotoUp } from "./mass-photo-board";
 
-export const MASS_POST_PHOTOS_MAX = 10;
+/** ขนาดจริงของรูป (ใช้เตือนสัดส่วน) · อ่านไม่ได้ = ไม่ใส่ */
+async function sizeOf(f: File): Promise<{ w?: number; h?: number }> {
+  try { const b = await createImageBitmap(f); const s = { w: b.width, h: b.height }; b.close(); return s; } catch { return {}; }
+}
 
 /** อัปรูปของแผน Mass (ย่อตามกฎจุด content_plan_photos · ตรวจรูปซ้ำในคลัง) — ใช้ทั้งรูปต่อโพสต์และแผ่นรวมรูป */
 export function useMassPhotoUpload() {
@@ -27,7 +31,7 @@ export function useMassPhotoUpload() {
   const rz = useUploadResize("content_plan_photos", { fallbackPx: 1600 });
   const [busy, setBusy] = useState(false);
   const [prog, setProg] = useState<UploadProgressState | null>(null);
-  const upload = async (files: File[], room: number): Promise<{ key: string; name: string }[]> => {
+  const upload = async (files: File[], room: number): Promise<MassPhoto[]> => {
     const use = files.filter((f) => f.type.startsWith("image/")).slice(0, Math.max(0, room));
     if (!use.length) return [];
     const d = await rz.resolve();
@@ -42,13 +46,19 @@ export function useMassPhotoUpload() {
         onProgress: setProg,
       });
       if (!r) return [];
-      return use.map((f, i) => ({ f, key: r.keys[i] })).filter((x) => x.key && !failed.has(x.f)).map((x) => ({ key: x.key, name: x.f.name }));
+      const done = use.map((f, i) => ({ f, key: r.keys[i] })).filter((x) => x.key && !failed.has(x.f));
+      return await Promise.all(done.map(async (x) => ({ key: x.key, name: x.f.name, ...(await sizeOf(x.f)) })));
     } finally { setBusy(false); setProg(null); }
   };
   return { rz, upload, busy, prog };
 }
 
-export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onPatch, onPickProducts, skipDays, onMoveOffSkip }: {
+export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onPatch, onPickProducts, skipDays, onMoveOffSkip, types, up, onPiece, onRemove }: {
+  types: PieceType[];
+  up: PhotoUp;
+  /** เปลี่ยนประเภทชิ้นงานของช่องทางในใบนี้ */
+  onPiece: (key: string, platform: string, piece: string) => void;
+  onRemove: (key: string) => void;
   /** วันที่ตั้งว่าไม่ลง — โพสต์ที่ตกวันนี้มีปุ่มย้าย */
   skipDays: ReadonlySet<string>;
   onMoveOffSkip: (key: string) => void;
@@ -64,36 +74,18 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onP
   onPickProducts: (key: string) => void;
 }) {
   const t = useT();
-  const toast = useToast();
-  const up = useMassPhotoUpload();
-  const rz = up.rz, prog = up.prog;
-  const [busyKey, setBusyKey] = useState<string | null>(null);
   const first = [...posts].map((p) => p.date).filter(Boolean).sort()[0];
 
-  const upload = async (p: MassPost, files: File[]) => {
-    const room = MASS_POST_PHOTOS_MAX - (p.photos?.length ?? 0);
-    if (room <= 0) { toast.warning(t(`แนบได้ไม่เกิน ${MASS_POST_PHOTOS_MAX} รูปต่อโพสต์`, `Max ${MASS_POST_PHOTOS_MAX} photos per post`)); return; }
-    setBusyKey(p.key);
-    try {
-      const got = await up.upload(files, room);
-      const have = new Set((p.photos ?? []).map((x) => x.key));
-      const add = got.filter((x) => !have.has(x.key));
-      if (add.length) onPatch(p.key, { photos: [...(p.photos ?? []), ...add] });
-    } finally { setBusyKey(null); }
-  };
-  const removePhoto = (p: MassPost, key: string) => {
-    const before = p.photos ?? [];
-    onPatch(p.key, { photos: before.filter((x) => x.key !== key) });
-    toast.undo(t("เอารูปออกแล้ว", "Photo removed"), () => onPatch(p.key, { photos: before }));
-  };
-
   const chip = (p: MassPost) => {
-    const lv = postLevel(p);
+    const ready = photosReady(p, types);
+    const lv = postLevel(p) === "ok" && ratioIssues(p, types, labelOf).length ? "warn" : postLevel(p);
+    const story = p.captions.some((c) => findPiece(types, c.piece)?.kind === "story");
     return (
       <span className={`flex min-w-0 items-center gap-1 truncate rounded px-1 text-[11px] ${!p.include || p.blocked ? "opacity-40 line-through" : lv === "warn" ? "bg-amber-50 text-amber-800" : lv === "error" ? "bg-red-50 text-red-700" : "bg-violet-50 text-violet-800"}`}>
         {p.captions.slice(0, 3).map((c) => <PlatformIcon key={c.platform} code={c.platform} iconKey={platformMeta(c.platform)?.icon_key ?? null} size={10} />)}
         {p.trendSlot && <Icon name="hot" />}
-        {!!p.photos?.length && <Icon name="image" />}
+        {story && <span className="rounded bg-fuchsia-100 px-0.5 text-[9px] text-fuchsia-800">Story</span>}
+        <span title={ready ? t("รูปครบ", "Images done") : t("ยังขาดรูป", "Missing images")} className={`h-2 w-2 flex-shrink-0 rounded-full ${ready ? "bg-emerald-500" : "border border-slate-400"}`} />
         <span className="truncate">{p.time} {p.title}</span>
       </span>
     );
@@ -106,7 +98,8 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onP
           <input type="checkbox" checked={p.include && !p.blocked} disabled={p.blocked} onChange={(e) => onPatch(p.key, { include: e.target.checked })} className="h-4 w-4 accent-violet-600" />
           {t("ลงโพสต์นี้", "Include")}
         </label>
-        <button type="button" onClick={close} className="ml-auto text-xs text-slate-500 hover:text-slate-800">{t("ปิด", "Close")}</button>
+        <button type="button" onClick={() => { close(); onRemove(p.key); }} className="ml-auto text-xs text-rose-600 hover:underline">{t("ลบใบนี้", "Delete")}</button>
+        <button type="button" onClick={close} className=" text-xs text-slate-500 hover:text-slate-800">{t("ปิด", "Close")}</button>
       </div>
       {p.trendSlot && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-2">
@@ -147,24 +140,8 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onP
           <button type="button" onClick={() => onPickProducts(p.key)} className="h-6 rounded-full border border-dashed border-violet-300 px-2 text-[11px] text-violet-700">＋ {t("เลือกสินค้า", "Pick product")}</button>
         </div>
       </div>
-      <div>
-        <div className="mb-1 text-[11px] text-slate-500">{t(`รูปของโพสต์ (${p.photos?.length ?? 0}/${MASS_POST_PHOTOS_MAX}) — แนบเข้าคอนเทนต์ตอนลงปฏิทิน`, `Photos (${p.photos?.length ?? 0}/${MASS_POST_PHOTOS_MAX}) — attached when added`)}</div>
-        {!!p.photos?.length && (
-          <div className="mb-1.5 flex flex-wrap gap-1">
-            {p.photos.map((ph) => (
-              <span key={ph.key} className="group relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={r2ImageUrl(ph.key, 160) ?? ""} alt={ph.name} className="h-14 w-14 rounded-md border border-slate-200 object-cover" />
-                <button type="button" onClick={() => removePhoto(p, ph.key)} aria-label={t("เอาออก", "Remove")}
-                  className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-white text-xs text-slate-600 shadow">×</button>
-              </span>
-            ))}
-          </div>
-        )}
-        <ImageDropBox rz={rz} onFiles={(fs) => void upload(p, fs)} busy={busyKey === p.key} camera={false}
-          title={t("ลากรูปมาวาง / เลือกรูป", "Drop or pick photos")} />
-        {busyKey === p.key && prog && <UploadProgress {...prog} />}
-      </div>
+      <PostPieces p={p} types={types} labelOf={labelOf} onPiece={onPiece} />
+      <PostPhotos p={p} types={types} labelOf={labelOf} up={up} onPatch={onPatch} />
       <div className="space-y-0.5 text-[11px] text-slate-500">
         {p.captions.map((c) => (
           <div key={c.platform} className="flex items-start gap-1">

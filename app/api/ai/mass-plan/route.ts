@@ -26,9 +26,10 @@ import { bangkokDateKey } from "@/lib/marketing/content-plan";
 import { brandHighlights, loadBrandProfile } from "@/lib/marketing/brand-profile-server";
 import { brandProfileLines } from "@/lib/marketing/brand-profile";
 import { loadMassPlanContext, normSources } from "@/lib/marketing/mass-plan-context-server";
+import { PIECE_TYPES_KEY, askedPieces, cleanPieceFreqs, normalizePieceTypes } from "@/lib/marketing/mass-pieces";
 import { loadPhotoDescriptions } from "@/lib/marketing/photo-describe-server";
 import {
-  activeTrends, briefFreq, buildMassPlanContext, toMassTrend, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS, type MassProduct, type TrendRowLike, briefSkip, countForPlan, daysInRange, isRealDate, moveOffSkipDays, normSkipDays, openDays, normFreq, normTime, platformRule, specialDaysBetween, thaiDateLabel,
+  activeTrends, briefCount, buildMassPlanContext, toMassTrend, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS, type MassProduct, type TrendRowLike, daysInRange, isRealDate, moveOffSkipDays, normSkipDays, openDays, normFreq, normTime, platformRule, specialDaysBetween, thaiDateLabel,
   MASS_AI_MAX_ROWS, parsePhotoRefs, photoRef, type MassFreq, type MassPlanBrief, type MassPlatform, type MassRawRow,
 } from "@/lib/marketing/mass-plan";
 
@@ -41,7 +42,7 @@ const MAX_DAYS = 62;
 const MAX_ROWS = MASS_AI_MAX_ROWS;
 
 // ไอเดียรูป/คลิปใช้ร่วมทุกแพลตฟอร์มของโพสต์ (จังหวะแรกตอบสั้น = เร็ว ไม่โดนตัดกลางทางตอนเลือกหลายแพลตฟอร์ม)
-type PlanPost = { date: string; time: string; title: string; pillar: string; platforms: string[]; idea: string; trend: string; products: string[]; photos: string[] };
+type PlanPost = { date: string; time: string; title: string; pillar: string; platforms: string[]; pieces: string[]; idea: string; trend: string; products: string[]; photos: string[] };
 const str = (v: unknown, n = 2000) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -123,7 +124,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     dataLines: ctxData?.lines ?? [],
     photoCount: photoN, photoDescs, photoTextOnly: true,
   };
-  const totalRows = platforms.reduce((sum, p) => sum + countForPlan(briefFreq(brief, p.code), start, end, briefSkip(brief)), 0);
+  // จำนวนต่อประเภทชิ้นงาน (ชื่อ/ขนาดอ่านจากรายการของทีมเอง ไม่เชื่อจากหน้าเว็บ)
+  const pieceFreqs = cleanPieceFreqs(body.pieces);
+  if (Object.keys(pieceFreqs).length) {
+    const { data: pt } = await admin.from("ui_config").select("value").eq("key", PIECE_TYPES_KEY).maybeSingle();
+    brief.pieces = askedPieces(normalizePieceTypes((pt as { value?: unknown } | null)?.value ?? null), pieceFreqs).filter((x) => platforms.some((p) => p.code === x.platform));
+  }
+  const pieceById = new Map((brief.pieces ?? []).map((x) => [x.id, x]));
+  const totalRows = platforms.reduce((sum, p) => sum + briefCount(brief, p.code), 0);
   if (totalRows > MAX_ROWS) return NextResponse.json({ error: `ขอเยอะเกินไปสำหรับครั้งเดียว (≈ ${totalRows} โพสต์รวมทุกแพลตฟอร์ม · AI ร่างได้ครั้งละไม่เกิน ${MAX_ROWS}) — ลดความถี่หรือช่วงวัน หรือใช้ปุ่ม "ขอ prompt" แทน` }, { status: 400 });
   const model = await productDetailModel();
   const context = buildMassPlanContext(brief).join("\n");
@@ -140,6 +148,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         `วันนี้คือ ${thaiDateLabel(today)} — วางตารางโพสต์ในช่วง ${start} ถึง ${end} (ยังไม่ต้องเขียนแคปชั่น)`,
         `ตอบ JSON: {"posts":[{"date":"YYYY-MM-DD","time":"HH:MM","title":"หัวข้อสั้น","pillar":"ชื่อแนวจากรายการ","platforms":["code"],"idea":"ไอเดียรูป/คลิปสั้น ๆ 1 บรรทัด"${brief.trends?.length ? ',"trend":"ชื่อเทรนด์จากรายการที่ใช้ (ไม่ใช้ = เว้นว่าง)"' : ""}${products.length ? ',"products":["รหัสสินค้าจากรายการที่โพสต์นี้พูดถึง"]' : ""}${photoN ? ',"photos":["เลขรูปที่ใช้ เช่น R01"]' : ""}}]}`,
         `- code ที่ใช้ได้: ${codes}`,
+        ...(pieceById.size ? [`- ทุกรายการต้องมี "pieces":["รหัสชิ้นงาน"] บอกว่าลงเป็นชิ้นงานอะไร (รหัสของช่องทางที่อยู่ใน platforms เท่านั้น · โพสต์กับ Story ของเรื่องเดียวกันอยู่รายการเดียวกันได้) รหัสที่ใช้ได้: ${[...pieceById.values()].map((x) => `${x.id} = ${x.platform} ${x.name}`).join(", ")}`] : []),
         "- จำนวนโพสต์ของแต่ละแพลตฟอร์มให้ใกล้ตัวเลข ≈ ที่ระบุด้านบน กระจายทั้งช่วง ไม่กองวันเดียว · ลงวันสำคัญให้รับกัน",
         ...(skipDays.length ? [`- ห้ามใช้ date เหล่านี้เด็ดขาด (ทีมตั้งว่าไม่ลง): ${skipDays.join(", ")}`] : []),
         share
@@ -152,10 +161,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     plan = (Array.isArray(out.posts) ? out.posts : []).map((x): PlanPost | null => {
       const o = (x ?? {}) as Record<string, unknown>;
       const date = str(o.date, 10);
-      const plats = (Array.isArray(o.platforms) ? o.platforms : []).map(String).filter((c) => valid.has(c));
+      const pieces = [...new Set((Array.isArray(o.pieces) ? o.pieces : []).map(String).filter((id) => pieceById.has(id)))];
+      const plats = [...(Array.isArray(o.platforms) ? o.platforms : []).map(String), ...pieces.map((id) => pieceById.get(id)!.platform)].filter((c) => valid.has(c));
       if (!isRealDate(date) || date < start || date > end || !plats.length || !str(o.title)) return null;
       const codes = (Array.isArray(o.products) ? o.products : []).map((c) => str(c, 60)).filter((c) => products.some((x) => x.code.toLowerCase() === c.toLowerCase()));
-      return { date, time: normTime(str(o.time, 8)) || "10:00", title: str(o.title, 120), pillar: str(o.pillar, 60), platforms: [...new Set(plats)], idea: str(o.idea, 300), trend: str(o.trend, 120), products: [...new Set(codes)],
+      return { date, time: normTime(str(o.time, 8)) || "10:00", title: str(o.title, 120), pillar: str(o.pillar, 60), platforms: [...new Set(plats)], pieces, idea: str(o.idea, 300), trend: str(o.trend, 120), products: [...new Set(codes)],
         photos: parsePhotoRefs((Array.isArray(o.photos) ? o.photos : []).map(String).join(","), photoN).map(photoRef) };
     }).filter((p): p is PlanPost => !!p).slice(0, MAX_ROWS);
   } catch (e) {
@@ -174,7 +184,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const captions = new Map<string, { caption: string; hashtags: string }>();   // `${index}|${code}`
   let calls = 1;
   await Promise.all(platforms.filter((p) => p.useCaption).map(async (p) => {
-    const mine = plan.map((post, i) => ({ post, i })).filter(({ post }) => post.platforms.includes(p.code));
+    // ใบที่ช่องทางนี้มีแต่ Story/แบนเนอร์ ไม่ต้องเขียนแคปชั่น
+    const needs = (post: PlanPost) => { const own = post.pieces.map((id) => pieceById.get(id)!).filter((x) => x.platform === p.code); return !own.length || own.some((x) => x.kind !== "story" && x.kind !== "banner"); };
+    const mine = plan.map((post, i) => ({ post, i })).filter(({ post }) => post.platforms.includes(p.code) && needs(post));
     if (!mine.length) return;
     calls++;
     try {
@@ -200,15 +212,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
   }));
 
-  const rows: MassRawRow[] = plan.flatMap((post, i) => post.platforms.map((code) => {
-    const c = captions.get(`${i}|${code}`);
-    return { line: i + 1, date: post.date, time: post.time, platform: code, pillar: post.pillar, title: post.title, caption: c?.caption ?? "", hashtags: c?.hashtags ?? "", idea: post.idea, trend: post.trend, product: post.products.join(", "), photo: post.photos.join(", ") };
+  const rows: MassRawRow[] = plan.flatMap((post, i) => post.platforms.flatMap((code) => {
+    const own = post.pieces.map((id) => pieceById.get(id)!).filter((x) => x.platform === code);
+    return own.length ? own.map((x) => ({ code, piece: x.name, story: x.kind === "story" })) : [{ code, piece: "", story: false }];
+  }).map(({ code, piece, story }) => {
+    const c = story ? undefined : captions.get(`${i}|${code}`);
+    return { piece, line: i + 1, date: post.date, time: post.time, platform: code, pillar: post.pillar, title: post.title, caption: c?.caption ?? "", hashtags: c?.hashtags ?? "", idea: post.idea, trend: post.trend, product: post.products.join(", "), photo: post.photos.join(", ") };
   }));
 
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   await writeAudit(admin, {
     action: "ai_mass_plan", entityType: "creative_content", entityId: null, actorId: user?.id ?? null, actorName: user?.email ?? null,
-    metadata: { brand_id: brandId, start, end, skip_days: skipDays, skip_mode: brief.skipMode, freq, share, brand_card: (brief.brandProfile?.length ?? 0) > 0, trends: brief.trends?.map((t) => t.title) ?? [], products: products.map((x) => x.code), platforms: platforms.map((p) => p.code), posts: plan.length, rows: rows.length, calls, model, warnings },
+    metadata: { brand_id: brandId, start, end, skip_days: skipDays, skip_mode: brief.skipMode, freq, pieces: pieceFreqs, share, brand_card: (brief.brandProfile?.length ?? 0) > 0, trends: brief.trends?.map((t) => t.title) ?? [], products: products.map((x) => x.code), platforms: platforms.map((p) => p.code), posts: plan.length, rows: rows.length, calls, model, warnings },
   });
   return NextResponse.json({ rows, posts: plan.length, model, warnings, error: null });
 }

@@ -70,10 +70,14 @@ export async function loadPlanOccurrences(admin: Admin, from: string, to: string
     .in("recurring_id", rules.map((r) => r.id)).gte("campaign_date", from).lte("campaign_date", campTo);
   const occMap = new Map(((occData ?? []) as OccRow[]).map((o) => [`${o.recurring_id}|${o.campaign_date}`, o]));
   const taskIds = [...new Set([...occMap.values()].map((o) => o.task_id).filter((x): x is string => !!x))];
-  const [{ data: tData }, { data: stData }] = await Promise.all([
+  const contentIds = [...new Set([...occMap.values()].filter((o) => o.status === "content_created").map((o) => o.content_id).filter((x): x is string => !!x))];
+  const [{ data: tData }, { data: stData }, { data: goneData }] = await Promise.all([
     taskIds.length ? admin.from("erp_creative_tasks").select("id, task_no, status, is_active").in("id", taskIds) : Promise.resolve({ data: [] as unknown[] }),
     admin.from("erp_creative_statuses").select("key, is_terminal").eq("is_terminal", true),
+    // โพสต์ที่มาแทนรอบถูกลบ (เช่น ยกเลิกทั้งชุดของแผน Mass) → รอบกลับมาเป็น "วางแผน" ให้ลงใหม่ได้
+    contentIds.length ? admin.from("erp_creative_content").select("id").in("id", contentIds).eq("is_active", false) : Promise.resolve({ data: [] as unknown[] }),
   ]);
+  const gone = new Set(((goneData ?? []) as { id: string }[]).map((r) => r.id));
   const taskMap = new Map(((tData ?? []) as TaskRow[]).map((t) => [t.id, t]));
   const terminal = new Set(((stData ?? []) as { key: string }[]).map((s) => s.key));
 
@@ -82,7 +86,7 @@ export async function loadPlanOccurrences(admin: Admin, from: string, to: string
     const task = row?.task_id ? taskMap.get(row.task_id) : undefined;
     let status: PlanOccurrence["status"] = "planned";
     if (row?.status === "skipped") status = "skipped";
-    else if (row?.status === "content_created") status = "content_created";
+    else if (row?.status === "content_created" && !gone.has(row.content_id ?? "")) status = "content_created";
     else if (row?.status === "task_created" && task && task.is_active !== false && task.status !== "cancelled") status = terminal.has(task.status) ? "done" : "task_created";
     return {
       key: `${rule.id}|${date}`, recurring_id: rule.id, name: rule.name, campaign_date: date, due_date: due, status,

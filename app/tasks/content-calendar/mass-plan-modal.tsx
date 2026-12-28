@@ -7,6 +7,8 @@
  *      บอร์ดเทรนด์: ติ๊กเลือกเองได้ (ค่าตั้งต้น = มาแรง/กำลังมา ที่ยังไม่หมดอายุในช่วงนี้)
  *      จำชุดความถี่เป็นค่าประจำแบรนด์ได้ = เป้ารายเดือน "ทุกประเภท" (ตารางเดียวกับ 🎯 เป้าเดือนในแท็บวางแผน)
  *      วันที่ไม่ลง: กด/คลิกขวาวันในภาพรวมก่อนร่าง · ข้ามวันหยุดบริษัท · เลือกได้ว่าจำนวนโพสต์ย้ายไปวันอื่นหรือตัดทิ้ง → บอก AI ทั้งสองทาง + หน้าตรวจเตือน/ย้ายให้
+ *      ชิ้นงานทีละช่องทาง (เจ้าของเลือก 2026-12-28 แบบ A + ข้อเสนอ 1-6 · mass-pieces): โพสต์ Reels สตอรี่ แบนเนอร์ ตั้งจำนวนต่อประเภท · สูตรใช้ซ้ำ · แบนเนอร์ประจำเข้าเอง
+ *   ดราฟต์ (mass-drafts): เซฟอัตโนมัติ ทำต่อกันได้ · ใส่รูปในดราฟต์ก่อน (mass-photo-board) แล้วลงเฉพาะใบที่รูปครบ ใบที่เหลืออยู่ในดราฟต์
  *   2) ร่าง 2 ทาง: ก๊อป prompt ไปถาม AI เอง (ฟรี) แล้ววางคำตอบ/อัปไฟล์  หรือ  ให้ AI ในระบบร่างเลย (มีค่าใช้จ่ายเล็กน้อย)
  *   3) ตรวจ (ใช้ร่วมกันทั้งสองทาง) → ลงปฏิทินเป็นร่าง · ย้อนทั้งชุดได้ทันทีหลังลง
  * ตัวคิดทั้งหมดอยู่ที่ lib/marketing/mass-plan · บันทึกผ่าน /api/marketing/content-plan/mass · ไม่ทับคอนเทนต์เดิมเด็ดขาด
@@ -17,7 +19,6 @@ import { Icon } from "@/components/icon";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { Choice } from "@/components/choice";
 import { PlatformIcon } from "@/components/platform-icon";
-import { StepInput } from "@/components/step-input";
 import { MarketingSkuPickerModal, type SkuPickerCatalog } from "@/components/marketing-sku-picker-modal";
 import { labelName } from "@/lib/marketing/sku-list";
 import { copyText } from "@/components/copy-button";
@@ -33,14 +34,18 @@ import { todayBangkok } from "@/lib/date";
 import { parseImportFile } from "@/lib/import";
 import { dateKeyOf } from "@/lib/marketing/content-plan";
 import {
-  addDaysKey, briefFromCaptions, buildMassPlanPrompt, checkPost, countForPlan, daysInRange, freqFromMonthly, freqHint, freqHintTextEn, freqOverHint, groupMassPlan, matchPlatform, moveOffSkipDays, openDays,
+  addDaysKey, briefFromCaptions, buildMassPlanPrompt, briefCount, checkPost, countForPlan, daysInRange, freqFromMonthly, freqHint, freqHintTextEn, freqOverHint, groupMassPlan, photosReady, ratioIssues, recurringPost, matchPlatform, moveOffSkipDays, openDays,
   freqLabel, monthRange, monthlyFromFreq, normTime, normalizeHashtagText, parseMassPlanText, platformRule, postLevel, productionRange, rowsFromGrid, specialDaysBetween,
   activeTrends, massPostBrief, trendSlotPosts, photoRef, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
-  FREQ_MAX, MASS_AI_MAX_ROWS, MASS_CONTEXT_SOURCES, type MassContextSource, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
+  MASS_AI_MAX_ROWS, MASS_CONTEXT_SOURCES, type MassContextSource, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
   type MassProduct, type TrendRowLike,
-  type MassFreq, type MassFreqUnit, type MassIssue, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow, type MassSkipMode,
+  type MassFreq, type MassIssue, type MassPhoto, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow, type MassSkipMode,
 } from "@/lib/marketing/mass-plan";
+import { activePieces, askedPieces, findPiece, pieceForRule, pieceFormat, pieceName, piecePostType, type MassRecipe } from "@/lib/marketing/mass-pieces";
+import { readDraftData, type MassDraftData } from "@/lib/marketing/mass-drafts";
+import { joinPostTypes } from "@/lib/creative-tasks";
 import {
+  getMassDraft, listMassDrafts, listPlanRecurring, type PlanOccurrence, type PlanRule,
   addContentAttachment, aiMassPlan, bulkDeleteContent, defaultHashtags, getBrandMonthlyTargets, getBrandProfile, getCaptionConfig, getRecommendedTimes, massImportContent, resolvePrompt,
   saveBrandMonthlyTargets,
   type BrandOption, type CaptionConfig, type ContentItem, type MassImportResult, type PlatformSettings, type RecommendedTimes,
@@ -53,6 +58,9 @@ import { pickPostSlot, recTimesForDay, type SlotTaken } from "@/lib/content-post
 import { useMassPlanPhotos } from "./mass-plan-photos";
 import { MassPlanOverview } from "./mass-plan-overview";
 import { MassReviewBoard, useMassPhotoUpload } from "./mass-plan-review-board";
+import { MassPiecePicker, MassRecipeBar, usePieceTypes } from "./mass-pieces";
+import { DraftStatus, MassDraftsModal, useMassDraft } from "./mass-drafts";
+import { MassPhotoBoard } from "./mass-photo-board";
 import { ImageDropBox } from "@/components/upload-resize";
 import { UploadProgress } from "@/components/upload-progress";
 import { buildPhotoSheet, PHOTO_SHEET_MAX } from "@/lib/marketing/mass-photo-sheet";
@@ -104,9 +112,11 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const aiPrompt = useAiPrompt("ai.mass_plan");
   const aiReady = canAi && aiPrompt.mode === "api";
   const wrapPrompt = (x: string) => renderPrompt(aiPrompt.template?.trim() ? aiPrompt.template : "{{prompt}}", { prompt: x } as PromptVars);
-  const canDelete = can("tasks.delete" as never);
+  const canDelete = can("tasks.delete" as never) || isContentTrialOn();
   const canRemember = can("marketing.label.manage" as never);   // สิทธิ์เดียวกับแก้ 🎯 เป้าเดือน
   const canPickSku = can("marketing.sku.view" as never);         // ป๊อปเลือกรุ่นอ่านจาก /api/marketing/skus
+  const canPieces = can("tasks.edit" as never) || isContentTrialOn();
+  const { all: pieceTypes } = usePieceTypes();
   const today = todayBangkok();
 
   // ── ค่าตั้งต้นที่โหลดครั้งเดียวต่อการเปิด ──
@@ -147,9 +157,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [brandId, setBrandId] = useState<string>(defaultBrandId ?? brands[0]?.id ?? "");
   const [start, setStart] = useState(() => initRange().start);
   const [end, setEnd] = useState(() => initRange().end);
-  // แพลตฟอร์มเริ่มที่ "ไม่ติ๊กเลย" (เจ้าของขอ 2026-11-01) — กดเลือกทีละอัน หรือกดปุ่มใช้ค่าที่จำไว้ของแบรนด์
-  const [selPlats, setSelPlats] = useState<Set<string>>(new Set());
-  const [freq, setFreq] = useState<Record<string, MassFreq>>({});
+  // จำนวนต่อประเภทชิ้นงาน (id → ความถี่) เริ่มว่าง — ช่องทางที่ลง = ช่องทางที่มีอย่างน้อย 1 ประเภท
+  const [pieces, setPieces] = useState<Record<string, MassFreq>>({});
   const [share, setShare] = useState(true);
   const [remember, setRemember] = useState(false);
   const [saved, setSaved] = useState<Record<string, number>>({});   // เป้ารายเดือนที่จำไว้ของแบรนด์ { platform: ครั้ง/เดือน }
@@ -163,11 +172,12 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [products, setProducts] = useState<MassProduct[]>([]);
   const [skuOpen, setSkuOpen] = useState(false);
   const [skuTarget, setSkuTarget] = useState<string | null>(null);   // เลือกสินค้าให้โพสต์นี้ (หน้าตรวจ)
-  const [reviewView, setReviewView] = useState<"calendar" | "table">("calendar");
+  const [reviewView, setReviewView] = useState<"photos" | "calendar" | "table">("photos");
+  const [onlyReady, setOnlyReady] = useState(true);   // ลงเฉพาะใบที่รูปครบ (ข้อเสนอ 4)
   const [trendSlots, setTrendSlots] = useState(1);
   // แผ่นรวมรูป R01… (แนบไปกับ prompt → AI ตอบเลขรูป → แจกรูปเข้าโพสต์เอง)
   // desc: undefined = ยังไม่ได้ถาม · null = ยังไม่มีคำบรรยาย · string = AI อ่านไว้แล้ว (เก็บที่คลังรูป)
-  const [sheetPhotos, setSheetPhotos] = useState<{ key: string; name: string; desc?: string | null }[]>([]);
+  const [sheetPhotos, setSheetPhotos] = useState<(MassPhoto & { desc?: string | null })[]>([]);
   const [descBusy, setDescBusy] = useState<string | null>(null);   // "all" | r2_key
   const [descErr, setDescErr] = useState<string | null>(null);
   const [descOpen, setDescOpen] = useState(false);
@@ -277,7 +287,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     code: p.value, label: p.label,
     useCaption: pset?.[p.value]?.use_caption !== false, useHashtags: pset?.[p.value]?.use_hashtags !== false, note: pset?.[p.value]?.note ?? null,
   })), [platforms, pset]);
-  const chosen = useMemo(() => massPlatforms.filter((p) => selPlats.has(p.code)), [massPlatforms, selPlats]);
+  const asked = useMemo(() => askedPieces(pieceTypes, pieces).filter((x) => massPlatforms.some((p) => p.code === x.platform)), [pieceTypes, pieces, massPlatforms]);
+  const chosen = useMemo(() => massPlatforms.filter((p) => asked.some((x) => x.platform === p.code)), [massPlatforms, asked]);
   const savedFreq = useMemo(() => Object.fromEntries(Object.entries(saved)
     .filter(([c]) => massPlatforms.some((p) => p.code === c)).map(([c, m]) => [c, freqFromMonthly(m)])) as Record<string, MassFreq>, [saved, massPlatforms]);
   // ปุ่มลัด: ค่าที่จำไว้ (มีความถี่) → ไม่มี = แพลตฟอร์มที่ตั้งไว้ต่อแบรนด์ (⚙️ ตั้งค่าต่อแบรนด์ · ความถี่ตั้งต้น)
@@ -287,18 +298,26 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     const codes = mine?.length ? massPlatforms.map((p) => p.code).filter((c) => mine.includes(c)) : [];
     return codes.length ? { saved: false, codes } : null;
   }, [savedFreq, bpMap, brandId, massPlatforms]);
-  const freqOf = (code: string): MassFreq => freq[code] ?? savedFreq[code] ?? freqHint(code).def;
-  const setPlatFreq = (code: string, patch: Partial<MassFreq>) => setFreq((all) => {
-    const cur = all[code] ?? savedFreq[code] ?? freqHint(code).def;
-    const unit = patch.unit ?? cur.unit;
-    return { ...all, [code]: { unit, n: Math.min(FREQ_MAX[unit], Math.max(1, Math.round(patch.n ?? cur.n))) } };
-  });
-  const togglePlat = (code: string) => setSelPlats((s) => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; });
+  /** ความถี่รวมของช่องทาง = รวมทุกประเภท (หน่วยเดียวกันบวกตรง · ปนกัน = คิดเป็นต่อเดือน) */
+  const freqOf = (code: string): MassFreq => {
+    const mine = asked.filter((x) => x.platform === code).map((x) => x.freq);
+    if (!mine.length) return savedFreq[code] ?? freqHint(code).def;
+    return mine.every((f) => f.unit === mine[0].unit) ? { unit: mine[0].unit, n: mine.reduce((n, f) => n + f.n, 0) } : { unit: "month", n: mine.reduce((n, f) => n + monthlyFromFreq(f), 0) };
+  };
+  /** เปลี่ยนชุดชิ้นงานทั้งชุด — ย้อนได้ */
+  const replacePieces = (next: Record<string, MassFreq>, msg: string) => {
+    const before = pieces;
+    setPieces(next);
+    if (Object.keys(before).length) toastApi.undo(msg, () => setPieces(before));
+  };
+  // ค่าที่จำไว้ของแบรนด์เป็นตัวเลขต่อช่องทาง → ลงที่ประเภทแรกของช่องทางนั้น แล้วค่อยแบ่งเอง
   const applyPreset = () => {
     if (!preset) return;
-    setSelPlats(new Set(preset.codes));
-    if (preset.saved) setFreq((all) => ({ ...all, ...savedFreq }));
+    const next: Record<string, MassFreq> = {};
+    for (const code of preset.codes) { const x = activePieces(pieceTypes).find((y) => y.platform === code); if (x) next[x.id] = savedFreq[code] ?? freqHint(code).def; }
+    replacePieces(next, t("ใส่ค่าของแบรนด์แล้ว", "Brand set applied"));
   };
+  const applyRecipe = (r: MassRecipe) => { setShare(r.share); replacePieces(r.pieces, t(`ใช้สูตร "${r.name}" แล้ว`, `Applied "${r.name}"`)); };
   const labelOf = (code: string) => massPlatforms.find((p) => p.code === code)?.label ?? code;
   const brandName = brands.find((b) => b.id === brandId)?.name ?? "";
   const recTimesText = useMemo(() => [1, 2, 3, 4, 5, 6, 0]
@@ -354,6 +373,33 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     } catch (e) { pushToast("error", t("โหลดวันหยุดบริษัทไม่สำเร็จ: ", "Couldn't load company holidays: ") + (e as Error).message); }
     finally { setHolBusy(false); }
   };
+  // ── แบนเนอร์ประจำ: รอบจากเทมเพลตประจำในช่วงนี้ (ข้อเสนอ 3) ──
+  const [recur, setRecur] = useState<{ key: string; rules: PlanRule[]; occ: PlanOccurrence[]; failed: boolean } | null>(null);
+  const [recurOff, setRecurOff] = useState<Set<string>>(new Set());
+  const recurKey = planOk && step === "setup" ? `${planStart}|${end}` : null;
+  useEffect(() => {
+    if (!recurKey) return;
+    const [from, to] = recurKey.split("|");
+    let alive = true;
+    listPlanRecurring({ from, to }).then((r) => { if (alive) setRecur({ key: recurKey, rules: r.rules, occ: r.occurrences, failed: false }); })
+      .catch(() => { if (alive) setRecur({ key: recurKey, rules: [], occ: [], failed: true }); });
+    return () => { alive = false; };
+  }, [recurKey]);
+  const recurRows = useMemo(() => {
+    if (!recur || recur.key !== `${planStart}|${end}`) return [];
+    const types = activePieces(pieceTypes);
+    const banners = (codes: string[]) => codes.filter((c) => types.some((x) => x.platform === c && x.kind === "banner" && x.regular));
+    // เทมเพลตไม่ได้บอกช่องทาง = ช่องทางที่เลือกไว้ → ของแบรนด์ → ทุกที่ ที่มีแบนเนอร์ประจำ
+    const all = massPlatforms.map((p) => p.code);
+    const auto = [chosen.map((p) => p.code), all.filter((c) => bpMap[brandId]?.includes(c)), all].map(banners).find((x) => x.length) ?? [];
+    return recur.occ.filter((o) => o.status === "planned" && o.campaign_date >= planStart && o.campaign_date <= end && (!o.brand_id || o.brand_id === brandId))
+      .map((o) => {
+        const rule = recur.rules.find((r) => r.id === o.recurring_id);
+        const codes = rule?.platforms?.length ? rule.platforms.filter((c) => all.includes(c)) : auto;
+        return { ...o, note: rule?.note ?? null, pieces: codes.map((c) => ({ platform: c, piece: pieceForRule(c, rule?.rule_kind ?? "", types)?.id ?? null })) };
+      });
+  }, [recur, planStart, end, pieceTypes, massPlatforms, chosen, bpMap, brandId]);
+  const recurOn = recurRows.filter((o) => o.pieces.length && !recurOff.has(o.key) && !skipDays.has(o.campaign_date));
   const specialDays = useMemo(() => (rangeOk ? specialDaysBetween(start, end) : []), [rangeOk, start, end]);
   const srcText: Record<MassContextSource, string> = {
     stock: t("ยอดขาย + สต็อก", "Sales + stock"), posts: t("โพสต์เดิมดี/ไม่ดี", "Past post results"), promos: t("โปรบนร้าน", "Shop promos"),
@@ -362,7 +408,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const ctxKey = `${brandId}|${start < today ? today : start}|${end}|${MASS_CONTEXT_SOURCES.filter((s0) => srcSel.has(s0)).join(",")}`;
   const ctxReady = ctxData?.key === ctxKey;
   const brief: MassPlanBrief = {
-    brandName, start, end, freq: Object.fromEntries(chosen.map((p) => [p.code, freqOf(p.code)])), share, platforms: chosen, pillars: pillars.filter((p) => selPillars.has(p.name)).map((p) => p.name),
+    brandName, start, end, freq: Object.fromEntries(chosen.map((p) => [p.code, freqOf(p.code)])), pieces: asked, share, platforms: chosen, pillars: pillars.filter((p) => selPillars.has(p.name)).map((p) => p.name),
     campaign, specialDays, skipDays: [...skipDays], skipMode, recommendedTimes: recTimesText, tone: resolvePrompt(capCfg, brandId || null), extra,
     brandProfile: brandProfileLines(card?.profile, { highlights: card?.highlights }),
     trends: chosenTrends.map(toMassTrend),
@@ -373,7 +419,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     photoDescs: sheetPhotos.map((p) => p.desc ?? null),
   };
   const cardFilled = brandProfileFilled(card?.profile);
-  const platCount = (code: string) => (planOk ? countForPlan(freqOf(code), planStart, end, { days: skipDays, mode: skipMode }) : 0);
+  const pieceCount = (f: MassFreq) => (planOk ? countForPlan(f, planStart, end, { days: skipDays, mode: skipMode }) : 0);
+  const platCount = (code: string) => (planOk ? briefCount(brief, code, planStart, end) : 0);
   const planCounts = chosen.map((p) => platCount(p.code));
   const planTotal = planCounts.reduce((a, b) => a + b, 0);
   const production = productionRange(planCounts, share);
@@ -396,7 +443,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     if (end < today) { setSetupErr(t("ช่วงวันที่ผ่านไปแล้วทั้งช่วง", "The whole range is in the past")); return false; }
     if (daysInRange(start, end) > 62) { setSetupErr(t("ช่วงยาวเกินไป — วางได้ครั้งละไม่เกิน 62 วัน", "Range too long — max 62 days")); return false; }
     if (!openCount) { setSetupErr(t("ตั้งไม่ลงครบทุกวันในช่วงแล้ว — เอาบางวันกลับมาก่อน", "Every day is skipped — restore at least one day")); return false; }
-    if (!chosen.length) { setSetupErr(t("เลือกแพลตฟอร์มอย่างน้อย 1 อัน (กดชื่อแพลตฟอร์ม หรือปุ่มใช้ค่าของแบรนด์)", "Pick at least one platform")); return false; }
+    if (!chosen.length) { setSetupErr(t("ใส่จำนวนอย่างน้อย 1 ประเภท (กดช่องทางแล้วกด +)", "Set at least one piece type (pick a channel, then +)")); return false; }
     setSetupErr(null);
     return true;
   };
@@ -454,11 +501,13 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [result, setResult] = useState<MassImportResult | null>(null);
   const [undoAsk, setUndoAsk] = useState(false);
   const [undoBusy, setUndoBusy] = useState(false);
+  const [batch, setBatch] = useState<MassPost[]>([]);   // ใบที่เพิ่งลง — ย้อนแล้วกลับเข้าแผน
+  const photoUp = useMassPhotoUpload();
 
   const existing = useMemo(() => items
     .filter((c) => c.brand_id === brandId && !c.is_template && c.status !== "cancelled" && c.scheduled_at)
     .map((c) => ({ date: dateKeyOf(c.scheduled_at), title: c.title, platforms: c.platforms ?? [] })), [items, brandId]);
-  const checkCtx = useMemo(() => ({ platforms: massPlatforms, todayKey: today, existing, skipDays }), [massPlatforms, today, existing, skipDays]);
+  const checkCtx = useMemo(() => ({ platforms: massPlatforms, todayKey: today, existing, skipDays, pieces: { types: activePieces(pieceTypes), asked } }), [massPlatforms, today, existing, skipDays, pieceTypes, asked]);
 
   /** แถวดิบ → เติมแฮชแท็กเริ่มต้นของแบรนด์/แพลตฟอร์ม (แบบเดียวกับสร้างคอนเทนต์ใหม่) → รวมเป็นโพสต์ + ตรวจ → หน้าตรวจ */
   const review = (rows: MassRawRow[]) => {
@@ -486,7 +535,10 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     });
     if (!g.posts.length) { setDraftErr(g.errors[0]?.text ?? t("ไม่พบแถวที่อ่านได้ — ตรวจว่าวางทั้งตาราง (มีวันที่ แพลตฟอร์ม หัวข้อ)", "No readable rows — paste the whole table")); return false; }
     const slots = trendSlotPosts(g.posts, { start: start < today ? today : start, end, todayKey: today, skipDays, perWeek: trendSlots, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("ช่องเทรนด์ (เลือกเทรนด์ใส่ทีหลัง)", "Trend slot (pick a trend later)") });
-    setPosts([...g.posts, ...slots.map((s0) => checkPost(s0, checkCtx))]); setRowErrors(g.errors); setExpanded(new Set()); setDraftErr(null); setStep("review");
+    const fixed = recurOn.map((o) => recurringPost({ ruleId: o.recurring_id, date: o.campaign_date, name: o.name, note: o.note, pieces: o.pieces }));
+    const before = posts;
+    setPosts([...g.posts, ...[...slots, ...fixed].map((s0) => checkPost(s0, checkCtx))]); setRowErrors(g.errors);
+    if (before.length) toastApi.undo(t(`ร่างใหม่แทน ${before.length} ใบเดิมแล้ว`, `Replaced ${before.length} earlier posts`), () => setPosts(before), { ms: 10000 }); setExpanded(new Set()); setDraftErr(null); setStep("review");
     return true;
   };
   const checkPaste = () => {
@@ -513,7 +565,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     setAiBusy(true); setSetupErr(null);
     try {
       const r = await aiMassPlan({
-        brand_id: brandId, start: start < today ? today : start, end, skip_days: brief.skipDays, skip_mode: skipMode, freq: brief.freq, share, platforms: chosen.map((p) => p.code),
+        brand_id: brandId, start: start < today ? today : start, end, skip_days: brief.skipDays, skip_mode: skipMode, freq: brief.freq, pieces: Object.fromEntries(asked.map((x) => [x.id, x.freq])), share, platforms: chosen.map((p) => p.code),
         sources: [...srcSel], photo_keys: sheetPhotos.map((p) => p.key), product_ids: products.map((x) => x.id), trend_ids: chosenTrends.map((x) => x.id as string),
         pillars: brief.pillars, campaign, extra, tone: brief.tone, recommended_times: recTimesText,
       });
@@ -542,13 +594,35 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       setPosts((list) => list.map((p) => { const b = before.get(p.key); return b ? { ...p, date: b.date, include: b.include, issues: b.issues, blocked: b.blocked } : p; })));
   };
 
-  const included = posts.filter((p) => p.include && !p.blocked);
+  const removePost = (key: string) => {
+    const at = posts.findIndex((p) => p.key === key), gone = posts[at];
+    if (!gone) return;
+    setPosts((l) => l.filter((p) => p.key !== key));
+    toastApi.undo(t(`ลบ "${gone.title}" ออกจากแผนแล้ว`, `Removed "${gone.title}"`), () => setPosts((l) => (l.some((p) => p.key === key) ? l : [...l.slice(0, at), gone, ...l.slice(at)])));
+  };
+  /** เปลี่ยนประเภทของช่องทางในใบ — สตอรี่อยู่ใบเดียวกับโพสต์ไม่ได้ (ปฏิทินนับทั้งใบเป็นสตอรี่) → แยกเป็นอีกใบ */
+  const setPiece = (key: string, platform: string, piece: string) => {
+    const p = posts.find((x) => x.key === key); if (!p) return;
+    const story = (id?: string) => findPiece(pieceTypes, id)?.kind === "story";
+    const others = p.captions.filter((c) => c.platform !== platform);
+    const mine = p.captions.filter((c) => c.platform === platform).map((c) => ({ ...c, piece: piece || undefined }));
+    if (!others.some((c) => story(c.piece) !== story(piece))) { updatePost(key, { captions: p.captions.map((c) => (c.platform === platform ? mine[0] : c)) }); return; }
+    const title = story(piece) ? `${p.title} · Story` : p.title.replace(/ · Story$/, "") + ` · ${pieceName(findPiece(pieceTypes, piece) ?? { name: labelOf(platform) })}`;
+    const { recurring: _r, ...rest } = p; void _r;
+    setPosts((l) => l.flatMap((x) => (x.key === key ? [{ ...x, captions: others }, checkPost({ ...rest, key: `${key}|${platform}|${Date.now()}`, title, captions: mine }, checkCtx)] : [x])));
+    pushToast("success", t("แยกเป็นอีกใบแล้ว — สตอรี่ต้องอยู่คนละใบกับโพสต์", "Split into its own post — stories stay separate"));
+  };
+
+  const ticked = posts.filter((p) => p.include && !p.blocked);
+  const readyCount = ticked.filter((p) => photosReady(p, pieceTypes)).length;
+  const included = onlyReady ? ticked.filter((p) => photosReady(p, pieceTypes)) : ticked;
   const selected = useMemo(() => new Set(posts.filter((p) => p.include && !p.blocked).map((p) => p.key)), [posts]);
   const counts = {
     posts: included.length,
     captions: included.reduce((s, p) => s + p.captions.length, 0),
     warn: included.filter((p) => postLevel(p) === "warn").length,
     skip: posts.length - included.length,
+    ratio: included.filter((p) => ratioIssues(p, pieceTypes, labelOf).length).length,
   };
 
   const save = async () => {
@@ -558,12 +632,14 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     try {
       const fmt = bpFormats[brandId] ?? {};
       const r = await massImportContent(brandId, included.map((p) => {
-        const plats = p.captions.map((c) => c.platform);
         return {
           date: p.date, time: normTime(p.time) || "10:00", title: p.title.trim(), pillar_id: p.pillarId,
-          brief: massPostBrief(p, labelOf),
+          brief: massPostBrief(p, labelOf, pieceTypes),
+          post_type: joinPostTypes([...new Set(p.captions.map((c) => { const x = findPiece(pieceTypes, c.piece); return x ? piecePostType(x.kind) : null; }).filter((x): x is string => !!x))]),
+          recurring: p.recurring,
           parent_sku_ids: p.productIds,
-          platform_formats: Object.fromEntries(Object.entries(fmt).filter(([k]) => plats.includes(k))),
+          // ประเภทที่เลือก → รูปแบบโพสต์จริง · ไม่ได้เลือกประเภท = ค่าประจำของแบรนด์
+          platform_formats: Object.fromEntries(p.captions.flatMap((c) => { const x = findPiece(pieceTypes, c.piece); const v = x ? pieceFormat(x) : fmt[c.platform]; return v ? [[c.platform, v]] : []; })),
           captions: p.captions.map((c) => ({ platform: c.platform, caption: c.caption, hashtags: c.hashtags })),
           ref: p.key,
         };
@@ -579,6 +655,9 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
         }
       }
       setPhotoErr(photoFail ? t(`แนบรูปไม่สำเร็จ ${photoFail} รูป (แนบแล้ว ${photoOk}) — เปิดการ์ดในปฏิทินแล้วแนบเพิ่มได้`, `${photoFail} photo(s) failed (${photoOk} attached) — attach from the calendar card`) : null);
+      // ใบที่ลงแล้วออกจากแผน · ที่เหลืออยู่ในดราฟต์ต่อ
+      setBatch(included.filter((p) => byRef.has(p.key)));
+      setPosts((l) => l.filter((p) => !byRef.has(p.key)));
       setResult(r); setStep("done"); onCreated();
       pushToast("success", t(`ลงปฏิทินเป็นร่างแล้ว ${r.created} โพสต์`, `${r.created} draft posts added`));
     } catch (e) { pushToast("error", (e as Error).message); }
@@ -590,7 +669,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     try {
       const r = await bulkDeleteContent(result.ids);
       pushToast("success", t(`ย้อนแล้ว — ยกเลิก ${r.success} โพสต์ที่เพิ่งลง`, `Undone — removed ${r.success} posts`));
-      setUndoAsk(false); onCreated(); onClose();
+      setUndoAsk(false); onCreated();
+      setPosts((l) => [...batch.filter((b) => !l.some((p) => p.key === b.key)), ...l]); setBatch([]); setResult(null); setStep("review");   // กลับเข้าแผน รูปที่ใส่ไว้ยังอยู่
     } catch (e) { pushToast("error", (e as Error).message); }
     finally { setUndoBusy(false); }
   };
@@ -605,7 +685,45 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     void addPhotoFiles(photoFiles);
   }, [open, photoFiles, addPhotoFiles]);
 
-  const dirty = (step === "photos" && photos.dirty) || (step !== "done" && step !== "photos" && (posts.length > 0 || paste.trim() !== ""));
+  // ── ดราฟต์: เซฟอัตโนมัติเมื่อมีแผนร่างแล้ว หรือเคยกดเซฟ (ข้อเสนอ 1) ──
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftsOpen, setDraftsOpen] = useState(false);
+  const [openDrafts, setOpenDrafts] = useState(0);
+  const autoName = `${brandName || t("แผน Mass", "Mass plan")} ${thaiDateLabel(start)} – ${thaiDateLabel(end)}`;
+  const draftStep: MassDraftData["step"] = step === "setup" || step === "draft" ? step : posts.length ? "review" : "setup";
+  const finished = step === "done" && !posts.length && !!result?.created;
+  const snap = useMemo(() => {
+    const data: MassDraftData = {
+      v: 1, step: draftStep, start, end, pieces, share, skip: [...skipSel].sort(), skipMode, recurOff: [...recurOff], pillars: [...selPillars], campaign, extra,
+      products, trendSlots, paste, sheetPhotos, posts, rowErrors,
+    };
+    const live = posts.filter((p) => !p.blocked);
+    return { name: draftTitle.trim() || autoName, brand_id: brandId || null, data, post_count: live.length, ready_count: live.filter((p) => photosReady(p, pieceTypes)).length, status: finished ? "done" as const : "open" as const };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStep, start, end, pieces, share, skipSel, skipMode, recurOff, selPillars, campaign, extra, products, trendSlots, paste, sheetPhotos, posts, rowErrors, draftTitle, autoName, brandId, finished]);
+  const draft = useMassDraft(snap, posts.length > 0);
+  useEffect(() => { if (open) listMassDrafts().then((l) => setOpenDrafts(l.filter((r) => !r.deleted_at && r.status === "open").length)).catch(() => {}); }, [open, draftsOpen, draft.id]);
+  const openDraft = async (id: string) => {
+    if (draft.id && draft.pending && draft.state !== "conflict" && !(await draft.save())) { pushToast("error", t("ดราฟต์ปัจจุบันยังเซฟไม่ได้ — ลองใหม่ก่อนเปิดแผนอื่น", "The current draft isn't saved — retry first")); return; }
+    try {
+      const full = await getMassDraft(id), d = readDraftData(full.data);
+      if (!d) throw new Error(t("ดราฟต์นี้อ่านไม่ได้", "This draft can't be read"));
+      const b = full.brand_id && brands.some((x) => x.id === full.brand_id) ? full.brand_id : brandId;
+      const had = items.filter((c) => c.brand_id === b && !c.is_template && c.status !== "cancelled" && c.scheduled_at).map((c) => ({ date: dateKeyOf(c.scheduled_at), title: c.title, platforms: c.platforms ?? [] }));
+      setBrandId(b); setStart(d.start); setEnd(d.end); setPieces(d.pieces); setShare(d.share); setSkipSel(new Set(d.skip)); setSkipMode(d.skipMode); setRecurOff(new Set(d.recurOff));
+      setSelPillars(new Set(d.pillars)); setCampaign(d.campaign); setExtra(d.extra); setProducts(d.products); setTrendSlots(d.trendSlots); setPaste(d.paste); setSheetPhotos(d.sheetPhotos); setRowErrors(d.rowErrors);
+      setPosts(d.posts.map((p) => checkPost(p, { ...checkCtx, existing: had, skipDays: new Set(d.skip) })));   // ตรวจวันชน/วันผ่านใหม่กับปฏิทินวันนี้
+      setDraftTitle(full.name); setResult(null); setBatch([]); setAiNote(null); setDraftErr(null); setSetupErr(null); setPhotoErr(null);
+      setStep(d.step === "review" && !d.posts.length ? "setup" : d.step);
+      draft.attach({ id: full.id, rev: full.rev }); setDraftsOpen(false);
+    } catch (e) { pushToast("error", (e as Error).message); }
+  };
+  const saveDraft = async () => { if (await draft.save()) pushToast("success", t("เซฟดราฟต์แล้ว — เปิดต่อได้จากปุ่ม แผนที่ทำค้าง", "Draft saved — reopen it from Plans in progress")); };
+  /** ปิดหน้า: มีดราฟต์อยู่แล้ว = เซฟของล่าสุดให้ก่อน */
+  const close = () => { if (draft.pending && (draft.id || posts.length) && draft.state !== "conflict" && draft.state !== "not_ready") void draft.save().then((ok) => { if (!ok) pushToast("error", t("เซฟดราฟต์ล่าสุดไม่สำเร็จ", "The latest draft changes weren't saved")); }); onClose(); };
+
+  const draftSafe = !!draft.id && draft.state !== "conflict" && draft.state !== "error" && draft.state !== "not_ready";
+  const dirty = (step === "photos" && photos.dirty) || (step !== "photos" && !draftSafe && (posts.length > 0 || (step !== "done" && paste.trim() !== "")));
 
   // ── ตารางตรวจ (MiniTable กลาง: ค้นหา/เรียง/ติ๊ก) ──
   const columns: MiniColumn<MassPost>[] = [
@@ -705,10 +823,13 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     return { first, n, lead };
   }, [posts, start, end, today]);
 
+  const draftBtn = <button type="button" onClick={() => void saveDraft()} disabled={draft.state === "saving" || draft.state === "conflict"} className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"><Icon name="bookmark" /> {t("เซฟดราฟต์", "Save draft")}</button>;
   const footer = (
     <div className="flex w-full flex-wrap items-center gap-2">
+      {draft.state === "conflict" && <DraftStatus d={draft} onReload={() => { if (draft.id) void openDraft(draft.id); }} />}
       {step === "setup" && <>
-        <button onClick={onClose} className="h-9 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+        <button onClick={close} className="h-9 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ปิด", "Close")}</button>
+        {draftBtn}
         {canAi && <AiModeSwitch ai={aiPrompt} apiLabel={t("ให้ AI ในระบบร่าง", "In-system AI")} />}
         <div className="flex-1" />
         <button onClick={() => { if (validateSetup()) { rememberIfAsked(); setStep("draft"); } }}
@@ -722,16 +843,19 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       </>}
       {step === "draft" && <>
         <button onClick={() => setStep("setup")} className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon name="back" /> {t("แก้โจทย์", "Back")}</button>
+        {draftBtn}
         <div className="flex-1" />
         <button onClick={checkPaste} className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700"><Icon name="done" /> {t("ตรวจข้อมูล", "Check")}</button>
       </>}
       {step === "review" && <>
         <button onClick={() => setStep(aiNote ? "setup" : "draft")} className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon name="back" /> {t("ย้อนกลับ", "Back")}</button>
-        <div className="flex-1 text-xs text-slate-500">
-          {t(`จะลง ${counts.posts} โพสต์ · การ์ดแคปชั่น ${counts.captions} · มีคำเตือน ${counts.warn} · ข้าม ${counts.skip}`, `${counts.posts} posts · ${counts.captions} captions · ${counts.warn} warnings · ${counts.skip} skipped`)}
+        <button onClick={() => { void draft.save().then((ok) => { if (ok) { pushToast("success", t("เซฟแล้ว — เปิดต่อได้จากปุ่ม แผนที่ทำค้าง", "Saved — reopen it from Plans in progress")); onClose(); } }); }} disabled={draft.state === "conflict"} className="h-9 px-3 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">{t("เซฟแล้วทำต่อทีหลัง", "Save for later")}</button>
+        <div className="min-w-[10rem] flex-1 text-xs text-slate-500">
+          <div>{t(`รูปครบ ${readyCount}/${ticked.length} ใบ`, `Images done ${readyCount}/${ticked.length}`)}{counts.warn > 0 && t(` · มีคำเตือน ${counts.warn}`, ` · ${counts.warn} warnings`)}{counts.ratio > 0 && t(` · สัดส่วนรูปไม่ตรง ${counts.ratio}`, ` · ${counts.ratio} wrong ratio`)}</div>
+          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyReady} onChange={(e) => setOnlyReady(e.target.checked)} className="h-3.5 w-3.5 accent-violet-600" />{t("ลงเฉพาะใบที่รูปครบ", "Only posts with images")}</label>
         </div>
         <button onClick={save} disabled={saving || !counts.posts} className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:opacity-50">
-          <Icon name="calendar" /> {saving ? t("กำลังลง…", "Saving…") : t(`ลงปฏิทินเป็นร่าง ${counts.posts} โพสต์`, `Add ${counts.posts} draft posts`)}
+          <Icon name="calendar" /> {saving ? t("กำลังลง…", "Saving…") : onlyReady ? t(`ลงปฏิทินจริง ${counts.posts} ใบที่พร้อม`, `Add ${counts.posts} ready posts`) : t(`ลงปฏิทินจริง ${counts.posts} ใบ`, `Add ${counts.posts} posts`)}
         </button>
       </>}
       {step === "done" && <>
@@ -739,7 +863,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
           <button onClick={() => setUndoAsk(true)} className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50"><Icon name="back" /> {t("ยกเลิกทั้งชุดนี้", "Undo this batch")}</button>
         )}
         <div className="flex-1" />
-        <button onClick={onClose} className="h-9 px-4 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700">{t("ไปดูในปฏิทิน", "Back to calendar")}</button>
+        {posts.length > 0 && <button onClick={() => setStep("review")} className="h-9 px-4 text-sm font-medium text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50">{t(`ทำต่ออีก ${posts.length} ใบ`, `Continue with ${posts.length} left`)}</button>}
+        <button onClick={close} className="h-9 px-4 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700">{t("ไปดูในปฏิทิน", "Back to calendar")}</button>
       </>}
     </div>
   );
@@ -750,7 +875,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
         <LabelManagerModal open onClose={() => setPillarMgr(false)} kinds={["pillar"]} pillars={allPillars} canEdit={canRemember}
           title={t("แนวคอนเทนต์", "Content styles")} onChanged={() => void reloadPillars()} />
       )}
-      <ERPModal open={open} onClose={onClose} size="xl" storageKey="content-mass-plan" hasUnsavedChanges={dirty}
+      <ERPModal open={open} onClose={close} size="xl" storageKey="content-mass-plan" hasUnsavedChanges={dirty}
         title={t("วางแผนแบบ Mass", "Mass planning")}
         description={t("ตั้งโจทย์ → ให้ AI ร่างหลายวันหลายแพลตฟอร์ม → ตรวจ → ลงปฏิทินเป็นร่างทีเดียว (ไม่ทับของเดิม)", "Brief → AI drafts many posts → review → add as drafts (never overwrites)")}
         footer={step === "photos" ? photos.footer : footer}>
@@ -761,10 +886,19 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               {i > 0 && <span className="text-slate-300">›</span>}
               {(s === "photos" || s === "setup") && (step === "photos" || step === "setup") && step !== s
                 ? <button type="button" onClick={() => setStep(s)} className="rounded-full px-2.5 py-1 text-violet-600 underline-offset-2 hover:bg-violet-50 hover:underline">{label}</button>
+                : s === "review" && posts.length > 0 && (step === "setup" || step === "draft")
+                ? <button type="button" onClick={() => setStep("review")} className="rounded-full px-2.5 py-1 text-violet-600 hover:bg-violet-50">{label} ({posts.length})</button>
                 : <span className={step === s ? "rounded-full bg-violet-100 px-2.5 py-1 font-medium text-violet-700" : "text-slate-400"}>{label}</span>}
             </span>
           ))}
+          {step !== "photos" && <span className="ml-auto flex flex-wrap items-center gap-2">
+            {draft.state !== "conflict" && <DraftStatus d={draft} onReload={() => {}} />}
+            <button type="button" onClick={() => setDraftsOpen(true)} className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-700 hover:bg-slate-50"><Icon name="bookmark" /> {t("แผนที่ทำค้าง", "Plans in progress")}{openDrafts > 0 && <span className="ml-1 rounded-full bg-violet-600 px-1.5 text-[11px] text-white">{openDrafts}</span>}</button>
+          </span>}
         </div>
+        {(draft.id || posts.length > 0) && step !== "photos" && step !== "done" && (
+          <input value={draftTitle} onChange={(e) => setDraftTitle(e.target.value)} placeholder={autoName} maxLength={120} aria-label={t("ชื่อดราฟต์", "Draft name")} className="mb-3 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm font-medium" />
+        )}
 
         {step === "photos" && photos.body}
         {step === "setup" && (
@@ -834,64 +968,28 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             )}
             <div>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-600">{t("แพลตฟอร์ม & ความถี่ (กดโลโก้เพื่อเลือก)", "Platforms & frequency (click a logo)")}</span>
+                <span className="text-xs font-medium text-slate-600">{t("จะลงอะไร ที่ไหน กี่ชิ้น", "What to post, where, how many")}</span>
                 <div className="flex items-center gap-1.5">
                   {preset && (
                     <button type="button" onClick={applyPreset} className="h-7 px-2.5 inline-flex items-center gap-1 text-xs text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50">
                       <Icon name="bookmark" /> {preset.saved ? t(`ใช้ค่าที่จำไว้ของแบรนด์ (${preset.codes.length})`, `Use saved brand set (${preset.codes.length})`) : t(`ติ๊กตามแพลตฟอร์มของแบรนด์ (${preset.codes.length})`, `Tick brand platforms (${preset.codes.length})`)}
                     </button>
                   )}
-                  {selPlats.size > 0 && (
-                    <button type="button" onClick={() => setSelPlats(new Set())} className="h-7 px-2.5 text-xs text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ล้าง", "Clear")}</button>
-                  )}
+                  {chosen.length > 0 && <button type="button" onClick={() => replacePieces({}, t("ล้างจำนวนแล้ว", "Counts cleared"))} className="h-7 px-2.5 text-xs text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ล้าง", "Clear")}</button>}
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {massPlatforms.map((p) => {
-                  const on = selPlats.has(p.code);
-                  const f = freqOf(p.code);
-                  const hintTh = freqHint(p.code).text;
-                  const hint = hintTh ? t(hintTh, freqHintTextEn(hintTh)) : "";
-                  const over = on && freqOverHint(p.code, f);
-                  return (
-                    <div key={p.code} className={`rounded-xl border-[1.5px] p-2 transition ${on ? "border-violet-300 bg-white" : "border-slate-200 bg-slate-50/70"}`}>
-                      <button type="button" onClick={() => togglePlat(p.code)} className="flex w-full min-w-0 items-center gap-1.5 text-left" aria-pressed={on}>
-                        <span className={on ? "" : "opacity-50 grayscale"}><PlatformIcon code={p.code} iconKey={platformMeta(p.code)?.icon_key ?? null} size={20} /></span>
-                        <span className={`min-w-0 flex-1 truncate text-xs ${on ? "font-medium text-slate-800" : "text-slate-500"}`}>{p.label}</span>
-                        {on && <span className="shrink-0 whitespace-nowrap rounded-full bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-700">{t(`≈${platCount(p.code)} โพสต์`, `≈${platCount(p.code)} posts`)}</span>}
-                        <input type="checkbox" checked={on} readOnly tabIndex={-1} aria-hidden className="pointer-events-none h-3.5 w-3.5 shrink-0 accent-violet-600" />
-                      </button>
-                      {on ? (
-                        <div className="mt-2 space-y-1.5">
-                          <StepInput value={f.n} onChange={(v) => { if (v != null) setPlatFreq(p.code, { n: v }); }} min={1} max={FREQ_MAX[f.unit]} integer
-                            className={`h-8 w-full [&_input]:text-base [&_input]:font-medium ${over ? "[&_input]:text-amber-600" : ""}`} ariaLabel={t(`จำนวนครั้ง ${p.label}`, `${p.label} count`)} />
-                          <div role="radiogroup" aria-label={t("หน่วย", "Unit")} className="flex h-7 overflow-hidden rounded-md border border-slate-200 text-[11px]">
-                            {([["week", t("ต่อสัปดาห์", "per week")], ["month", t("ต่อเดือน", "per month")]] as [MassFreqUnit, string][]).map(([u, l]) => (
-                              <button key={u} type="button" role="radio" aria-checked={f.unit === u} onClick={() => setPlatFreq(p.code, { unit: u })}
-                                className={`min-w-0 flex-1 truncate px-1 ${f.unit === u ? "bg-violet-50 font-medium text-violet-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
-                            ))}
-                          </div>
-                          {(hint || over) && (
-                            <div className={`truncate text-[10px] ${over ? "text-amber-600" : "text-slate-400"}`} title={hint}>
-                              {over ? t(`เกินช่วงทั่วไป (${hint})`, `Above typical (${hint})`) : `${t("ทั่วไป", "typical")} ${hint}`}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="mt-1 truncate text-[10px] text-slate-400">{!p.useCaption ? t("ลงแค่รูป", "image only") : ""}{!p.useCaption && hint ? " · " : ""}{hint ? `${t("ทั่วไป", "typical")} ${hint}` : ""}</div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <div className="mb-1.5"><MassRecipeBar pieces={pieces} share={share} onApply={applyRecipe} canEdit={canPieces} /></div>
+              <MassPiecePicker plats={massPlatforms} freq={pieces} countOf={pieceCount} canEdit={canPieces}
+                onFreq={(id, f) => setPieces((all) => { const n = { ...all }; if (f) n[id] = f; else delete n[id]; return n; })}
+                noteOf={(code) => { const th = freqHint(code).text; if (!th) return null; const h = t(th, freqHintTextEn(th)); const warn = chosen.some((p) => p.code === code) && freqOverHint(code, freqOf(code)); return { warn, text: warn ? t(`รวมเกินช่วงทั่วไป (${h})`, `Above typical (${h})`) : `${t("ทั่วไป", "typical")} ${h}` }; }} />
               {chosen.length > 0 ? (
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                  <span>{t(`เลือก ${chosen.length} แพลตฟอร์ม`, `${chosen.length} platforms`)}</span>
-                  <span>{t(`แคปชั่น/โพสต์ทั้งช่วง ≈ ${planTotal}`, `≈ ${planTotal} posts in range`)}</span>
+                  <span>{t(`${chosen.length} ช่องทาง`, `${chosen.length} channels`)}</span>
+                  <span>{t(`รวม ≈ ${planTotal} ชิ้น`, `≈ ${planTotal} pieces`)}</span>
                   <span className="font-medium text-slate-800"><Icon name="camera" /> {t(`ทีมต้องทำรูป/คลิปจริง ≈ ${production.min === production.max ? production.max : `${production.min}–${production.max}`} ชิ้น`, `Team makes ≈ ${production.min === production.max ? production.max : `${production.min}–${production.max}`} visuals`)}</span>
                 </div>
               ) : (
-                <div className="mt-2 text-xs text-slate-400">{t("ยังไม่ได้เลือกแพลตฟอร์ม", "No platform picked yet")}</div>
+                <div className="mt-2 text-xs text-slate-400">{t("กดช่องทางทางซ้าย แล้วใส่จำนวนที่จะลง", "Pick a channel, then set how many")}</div>
               )}
               {planTotal > MASS_AI_MAX_ROWS && (
                 <div className="mt-1 text-xs text-amber-700"><Icon name="warning" /> {t(`รวมเกิน ${MASS_AI_MAX_ROWS} — ปุ่ม AI ในระบบร่างครั้งเดียวไม่ไหว ลดความถี่/ช่วงวัน หรือใช้ปุ่มขอ prompt (ลงปฏิทินได้ครั้งละไม่เกิน ${MASS_MAX_POSTS} โพสต์)`, `Over ${MASS_AI_MAX_ROWS} — too many for the in-system AI`)}</div>
@@ -899,7 +997,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               {chosen.length > 1 && (
                 <label className="mt-2 flex cursor-pointer items-center gap-2 text-sm text-slate-700">
                   <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="h-4 w-4 accent-violet-600" />
-                  {t("เรื่องเดียวกันลงหลายแพลตฟอร์มได้ (ประหยัดงานถ่าย)", "Same story can go to several platforms (less shooting)")}
+                  {t("เรื่องเดียวกันลงหลายช่องทางได้ (ประหยัดงานถ่าย)", "Same story can go to several platforms (less shooting)")}
                 </label>
               )}
               {canRemember && chosen.length > 0 && (
@@ -912,6 +1010,25 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 </label>
               )}
             </div>
+            {planOk && (recurRows.length > 0 || recur?.failed) && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-2.5">
+                <div className="mb-1 flex flex-wrap items-center gap-2 text-xs"><span className="font-medium text-slate-700">{t("แบนเนอร์ประจำในช่วงนี้", "Regular banners in this range")}</span>
+                  <span className="text-[11px] text-slate-500">{t("จากเทมเพลตประจำ · เข้าแผนให้เอง", "From recurring templates · added automatically")}</span></div>
+                {recur?.failed ? <div className="text-xs text-amber-800">{t("โหลดเทมเพลตประจำไม่สำเร็จ — แผนจะยังไม่มีแบนเนอร์ประจำ", "Couldn't load recurring templates — they won't be in the plan")}</div> : (
+                  <div className="space-y-1">{recurRows.map((o) => {
+                    const off = skipDays.has(o.campaign_date);
+                    return (
+                      <label key={o.key} className={`flex cursor-pointer flex-wrap items-center gap-x-2 text-sm ${off ? "text-slate-400" : "text-slate-700"}`}>
+                        <input type="checkbox" checked={!off && !recurOff.has(o.key)} disabled={off} onChange={(e) => setRecurOff((s0) => { const n = new Set(s0); if (e.target.checked) n.delete(o.key); else n.add(o.key); return n; })} className="h-4 w-4 accent-violet-600" />
+                        <span className="text-xs text-slate-500">{getLang() === "en" ? o.campaign_date : thaiDateLabel(o.campaign_date)}</span><span>{o.name}</span>
+                        <span className="inline-flex gap-1">{o.pieces.map((x) => <PlatformIcon key={x.platform} code={x.platform} iconKey={platformMeta(x.platform)?.icon_key ?? null} size={14} />)}</span>
+                        {off && <span className="text-[11px]">{t("ตรงวันที่ไม่ลง", "On a skipped day")}</span>}
+                      </label>
+                    );
+                  })}</div>
+                )}
+              </div>
+            )}
             <div>
               <div className="mb-1.5 flex flex-wrap items-center gap-2">
                 <span className="text-xs font-medium text-slate-600">{t("แนวคอนเทนต์", "Content styles")}</span>
@@ -982,7 +1099,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               {[0, 1, 2].map((n) => (
                 <button key={n} type="button" onClick={() => setTrendSlots(n)} className={chipCls(trendSlots === n)}>{n === 0 ? t("ไม่เว้น", "None") : t(`${n} ช่อง/สัปดาห์`, `${n}/week`)}</button>
               ))}
-              <span className="text-[11px] text-slate-400">{t("ลงเป็นร่างว่าง ๆ · เทรนด์มาเมื่อไหร่ กดเลือกเทรนด์ใส่ได้คลิกเดียว", "Empty drafts · pick a trend in one click later")}</span>
+              <span className="text-[11px] text-slate-400">{t("เว้นใบว่างไว้ในแผน · เทรนด์มาเมื่อไหร่ กดเลือกใส่ได้คลิกเดียว", "Empty posts in the plan · pick a trend in one click later")}</span>
             </div>
             <button type="button" onClick={() => setMoreOpen((v) => !v)} className="flex w-full items-center gap-2 text-left text-sm font-medium text-slate-700">
               <Icon value={moreOpen ? "i:chevron-down" : "i:chevron-right"} /> {t("ตั้งค่าเพิ่ม", "More settings")}
@@ -1193,14 +1310,16 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             )}
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs">
-                {([["calendar", t("ปฏิทิน", "Calendar")], ["table", t("ตาราง", "Table")]] as ["calendar" | "table", string][]).map(([k, l]) => (
+                {([["photos", t("ใส่รูป", "Images")], ["calendar", t("ปฏิทิน", "Calendar")], ["table", t("ตาราง", "Table")]] as ["photos" | "calendar" | "table", string][]).map(([k, l]) => (
                   <button key={k} type="button" onClick={() => setReviewView(k)} className={`h-7 rounded-md px-3 ${reviewView === k ? "bg-violet-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{l}</button>
                 ))}
               </div>
-              <span className="text-xs text-slate-500">{reviewView === "calendar" ? t("ลากย้ายวัน · กดการ์ดแก้/แนบรูป/เปลี่ยนสินค้า", "Drag to move · click to edit") : t("แก้แคปชั่นเต็ม ๆ · ติ๊กเลือกลง", "Edit captions · tick to include")}</span>
+              <span className="text-xs font-medium text-amber-800">{t("ยังไม่ลงปฏิทินจริง", "Not on the calendar yet")}</span>
+              <span className="text-xs text-slate-500">{reviewView === "photos" ? t("ใส่รูปแล้วติ๊กเขียวเอง · คลิปใส่รูปปกก่อน แล้วแนบไฟล์คลิปในการ์ดหลังลงปฏิทิน", "Add images here · for clips add a cover now and the file later in the card") : reviewView === "calendar" ? t("ลากย้ายวัน · กดการ์ดแก้/แนบรูป/เปลี่ยนสินค้า", "Drag to move · click to edit") : t("แก้แคปชั่นเต็ม ๆ · ติ๊กเลือกลง", "Edit captions · tick to include")}</span>
             </div>
+            {reviewView === "photos" && <MassPhotoBoard posts={posts} types={pieceTypes} labelOf={labelOf} up={photoUp} onPatch={updatePost} onPiece={setPiece} onRemove={removePost} />}
             {reviewView === "calendar" && (
-              <MassReviewBoard posts={posts} pillars={pillars} products={products} labelOf={labelOf}
+              <MassReviewBoard types={pieceTypes} up={photoUp} onPiece={setPiece} onRemove={removePost} posts={posts} pillars={pillars} products={products} labelOf={labelOf}
                 trends={(chosenTrends.length ? chosenTrends : trendOptions).map((r) => ({ title: r.title.trim(), summary: r.summary ?? null }))}
                 onPatch={(key, patch, recheck) => updatePost(key, patch, recheck)} skipDays={skipDays} onMoveOffSkip={moveOffSkip}
                 onPickProducts={(key) => { setSkuTarget(key); setSkuOpen(true); }} />
@@ -1251,13 +1370,20 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             </div>
             {result.caption_error && <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><Icon name="warning" /> {result.caption_error}</div>}
             {result.product_error && <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><Icon name="warning" /> {result.product_error}</div>}
+            {result.recurring_error && <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><Icon name="warning" /> {result.recurring_error}</div>}
+            {posts.length > 0 && <div className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900">{draft.state === "not_ready"
+              ? t(`ยังเหลือ ${posts.length} ใบในแผนนี้ แต่ที่เก็บดราฟต์ยังไม่เปิดใช้ — ปิดหน้านี้แล้วจะหาย`, `${posts.length} posts left, but draft storage isn't on — closing loses them`)
+              : t(`อีก ${posts.length} ใบอยู่ในดราฟต์ ใส่รูปแล้วค่อยลงเพิ่มได้`, `${posts.length} posts stay in the draft for later`)}</div>}
             {photoErr && <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><Icon name="warning" /> {photoErr}</div>}
             {(() => {
               // ยังต้องทำต่อ (นับจากโพสต์ที่ลงไป) — ให้ทีมรู้ว่าเหลืออะไร
-              const noPhoto = included.filter((p) => !p.photos?.length).length;
-              const noCap = included.filter((p) => p.captions.some((c) => !c.caption.trim())).length;
-              const noProd = included.filter((p) => !p.productIds.length).length;
+              const kindOf = (id?: string) => findPiece(pieceTypes, id)?.kind;
+              const noPhoto = batch.filter((p) => !photosReady(p, pieceTypes)).length;
+              const noCap = batch.filter((p) => p.captions.some((c) => !c.caption.trim() && !["story", "banner"].includes(kindOf(c.piece) ?? ""))).length;
+              const clips = batch.filter((p) => p.captions.some((c) => ["reel", "video"].includes(kindOf(c.piece) ?? ""))).length;
+              const noProd = batch.filter((p) => !p.productIds.length).length;
               const todo = [
+                clips ? t(`${clips} ใบเป็นคลิป — แนบไฟล์คลิปในการ์ด`, `${clips} clips — attach the video in the card`) : "",
                 noPhoto ? t(`${noPhoto} โพสต์ยังไม่มีรูป — ถ่าย/แนบในการ์ด`, `${noPhoto} posts need photos`) : "",
                 noCap ? t(`${noCap} โพสต์ยังมีแพลตฟอร์มที่ไม่มีแคปชั่น — กด AI เขียนในการ์ด`, `${noCap} posts missing captions`) : "",
                 noProd ? t(`${noProd} โพสต์ยังไม่ผูกสินค้า`, `${noProd} posts without products`) : "",
@@ -1279,6 +1405,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
           </div>
         )}
       </ERPModal>
+      {draftsOpen && <MassDraftsModal onClose={() => setDraftsOpen(false)} onOpen={(id) => void openDraft(id)} currentId={draft.id} brandName={(id) => brands.find((b) => b.id === id)?.name ?? ""}
+        onRemoved={(id) => { if (id === draft.id) draft.attach(null); }} onRenamed={(r) => { if (r.id === draft.id) { setDraftTitle(r.name); draft.rebase(r.rev); } }} />}
       {skuOpen && (
         <MarketingSkuPickerModal open onClose={() => { setSkuOpen(false); setSkuTarget(null); }}
           title={t("เลือกสินค้าที่จะดันช่วงนี้", "Pick products to push")}

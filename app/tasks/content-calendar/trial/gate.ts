@@ -49,8 +49,12 @@ const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body)
 async function trialUpload(fd: FormData): Promise<Response> {
   const f = fd.get("file");
   if (!(f instanceof File) || !f.type.startsWith("image/")) return reply({ error: tr("โหมดทดลองใส่ได้เฉพาะรูป (วิดีโอยังลองไม่ได้)", "Trial mode takes images only (no video yet)") }, 409);
-  const n = work.items.reduce((s, x) => s + x.attachments.filter((a) => a.r2_key?.startsWith("data:")).length, 0);
-  if (n >= IMG_MAX) return reply({ error: tr(`โหมดทดลองเก็บรูปได้ ${IMG_MAX} รูป — กด "ล้างที่ลอง" แล้วเริ่มใหม่`, `Trial mode keeps up to ${IMG_MAX} images — clear the trial first`) }, 409);
+  // นับรูปไม่ซ้ำ ทั้งในโพสต์และในดราฟต์แผน Mass (ทำสำเนาดราฟต์ = รูปเดิม)
+  const keys = new Set([
+    ...work.items.filter((x) => !x.deleted).flatMap((x) => x.attachments.map((a) => a.r2_key ?? "")),
+    ...work.drafts.filter((d) => !d.deleted_at).flatMap((d) => [...(d.data.posts ?? []).flatMap((p) => p.photos ?? []), ...(d.data.sheetPhotos ?? [])].map((p) => p.key)),
+  ].filter((k) => k.startsWith("data:")));
+  if (keys.size >= IMG_MAX) return reply({ error: tr(`โหมดทดลองเก็บรูปได้ ${IMG_MAX} รูป — กด "ล้างที่ลอง" แล้วเริ่มใหม่`, `Trial mode keeps up to ${IMG_MAX} images — clear the trial first`) }, 409);
   try {
     const key = await shrink(f);
     return reply({ r2_key: key, url: key, file_name: f.name, content_type: "image/jpeg", size: Math.round(key.length * 0.75), size_bytes: Math.round(key.length * 0.75), error: null });

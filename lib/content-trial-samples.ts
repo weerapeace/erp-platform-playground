@@ -6,6 +6,7 @@
  * ⚠️ pure ล้วน ห้าม import อะไรที่แตะเครือข่าย
  */
 import { MASS_AI_MAX_ROWS, addDaysKey, countForPlan, normFreq, normSkipDays, openDays, type MassRawRow } from "@/lib/marketing/mass-plan";
+import type { PieceAsk } from "@/lib/marketing/mass-pieces";
 
 type Topic = { title: string; pillar: string; idea: string; body: string };
 const TOPICS: Topic[] = [
@@ -36,7 +37,7 @@ const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is st
 
 export type SamplePlan = { rows: MassRawRow[]; posts: number; warnings: string[] };
 /** แผนตัวอย่างจากค่าที่ตั้งในป๊อป Mass · productCodes = รหัสสินค้าที่เลือก · photos = จำนวนรูปในแผ่นรวม */
-export function sampleMassRows(body: Record<string, unknown>, opts: { productCodes?: string[]; photos?: number; trends?: string[] } = {}): SamplePlan | { error: string } {
+export function sampleMassRows(body: Record<string, unknown>, opts: { productCodes?: string[]; photos?: number; trends?: string[]; pieces?: PieceAsk[] } = {}): SamplePlan | { error: string } {
   const start = String(body.start ?? ""), end = String(body.end ?? "");
   const platforms = strs(body.platforms);
   if (!platforms.length) return { error: "เลือกแพลตฟอร์มอย่างน้อย 1 ที่" };
@@ -44,7 +45,11 @@ export function sampleMassRows(body: Record<string, unknown>, opts: { productCod
   const days = openDays(start, end, skip.days);
   if (!days.length) return { error: "ไม่มีวันที่ลงได้ในช่วงนี้" };
   const freq = (body.freq ?? {}) as Record<string, unknown>;
-  const counts = platforms.map((p) => ({ p, n: countForPlan(normFreq(freq[p]) ?? { n: 3, unit: "week" }, start, end, skip) })).filter((x) => x.n > 0);
+  // มีประเภทชิ้นงาน = นับ/ลงทีละประเภท (โพสต์ สตอรี่ แบนเนอร์) · ไม่มี = ทีละช่องทางแบบเดิม
+  const asked = (opts.pieces ?? []).filter((x) => platforms.includes(x.platform));
+  const counts: { p: string; n: number; piece?: PieceAsk }[] = asked.length
+    ? asked.map((x) => ({ p: x.platform, piece: x, n: countForPlan(x.freq, start, end, skip) })).filter((x) => x.n > 0)
+    : platforms.map((p) => ({ p, n: countForPlan(normFreq(freq[p]) ?? { n: 3, unit: "week" }, start, end, skip) })).filter((x) => x.n > 0);
   const total = counts.reduce((n, x) => n + x.n, 0);
   if (total > MASS_AI_MAX_ROWS) return { error: `รวม ${total} โพสต์ เกินที่ร่างได้ต่อครั้ง (${MASS_AI_MAX_ROWS}) — ลดความถี่หรือช่วงวัน` };
   const pillars = strs(body.pillars), codes = opts.productCodes ?? [], trends = opts.trends ?? [];
@@ -60,14 +65,16 @@ export function sampleMassRows(body: Record<string, unknown>, opts: { productCod
       return { date, time: TIMES[(k + shift) % TIMES.length] };
     });
   };
-  const push = (slot: { date: string; time: string }, plats: string[], i: number) => {
+  const push = (slot: { date: string; time: string }, units: { p: string; piece?: PieceAsk }[], i: number) => {
     const tp = TOPICS[i % TOPICS.length];
     const round = Math.floor(i / TOPICS.length);
     const title = round ? `${tp.title} (${round + 1})` : tp.title;
     posts++;
-    for (const platform of plats) rows.push({
-      line: rows.length + 1, date: slot.date, time: slot.time, platform, title,
-      pillar: pillars.length ? pillars[i % pillars.length] : "", caption: sampleCaption(platform, title), hashtags: SAMPLE_TAGS.join(" "), idea: tp.idea,
+    for (const { p: platform, piece } of units) rows.push({
+      line: rows.length + 1, date: slot.date, time: slot.time, platform, title, ...(piece ? { piece: piece.name } : {}),
+      pillar: pillars.length ? pillars[i % pillars.length] : "", ...(piece && (piece.kind === "story" || piece.kind === "banner")
+        ? { caption: "", hashtags: "", idea: piece.kind === "story" ? `แนวตั้ง: ${tp.idea}` : `แบนเนอร์ ${title} พร้อมข้อความสั้นบนภาพ` }
+        : { caption: sampleCaption(platform, title), hashtags: SAMPLE_TAGS.join(" "), idea: tp.idea }),
       ...(codes.length ? { product: codes[i % codes.length] } : {}),
       ...(trends.length && i % 4 === 0 ? { trend: trends[(i / 4) % trends.length] } : {}),
       ...(opts.photos ? { photo: `R${String((i % opts.photos) + 1).padStart(2, "0")}` } : {}),
@@ -77,10 +84,10 @@ export function sampleMassRows(body: Record<string, unknown>, opts: { productCod
   if (body.share) {
     // เนื้อหาชุดเดียวลงหลายที่: ใบที่ i ลงแพลตฟอร์มที่ยังต้องการใบ (กระจายเท่า ๆ กัน)
     const max = Math.max(0, ...counts.map((x) => x.n));
-    spread(max).forEach((slot, i) => push(slot, counts.filter((x) => Math.floor(((i + 1) * x.n) / max) > Math.floor((i * x.n) / max)).map((x) => x.p), i));
+    spread(max).forEach((slot, i) => push(slot, counts.filter((x) => Math.floor(((i + 1) * x.n) / max) > Math.floor((i * x.n) / max)), i));
   } else {
     let i = 0;
-    counts.forEach((x, pi) => spread(x.n, pi).forEach((slot) => push(slot, [x.p], i++)));
+    counts.forEach((x, pi) => spread(x.n, pi).forEach((slot) => push(slot, [x], i++)));
   }
   rows.sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
   rows.forEach((r, i) => { r.line = i + 1; });
