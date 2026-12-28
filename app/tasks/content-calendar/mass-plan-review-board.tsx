@@ -48,7 +48,10 @@ export function useMassPhotoUpload() {
   return { rz, upload, busy, prog };
 }
 
-export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onPatch, onPickProducts }: {
+export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onPatch, onPickProducts, skipDays, onMoveOffSkip }: {
+  /** วันที่ตั้งว่าไม่ลง — โพสต์ที่ตกวันนี้มีปุ่มย้าย */
+  skipDays: ReadonlySet<string>;
+  onMoveOffSkip: (key: string) => void;
   /** เทรนด์จากบอร์ด (T2: กดใส่ช่องเทรนด์คลิกเดียว) */
   trends: { title: string; summary: string | null }[];
   posts: MassPost[];
@@ -172,6 +175,7 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onP
         <div className="text-slate-400">{t("แก้แคปชั่นเต็ม ๆ ได้ในมุมมองตาราง", "Edit full captions in table view")}</div>
       </div>
       {p.issues.filter((x) => x.level !== "info").map((x, i) => <div key={i} className={`text-[11px] ${x.level === "error" ? "text-red-600" : "text-amber-700"}`}><Icon name="warning" /> {x.text}</div>)}
+      {!p.blocked && skipDays.has(p.date) && <button type="button" onClick={() => onMoveOffSkip(p.key)} className="text-xs text-violet-700 hover:underline">{t("ย้ายไปวันว่างใกล้สุด", "Move to nearest open day")}</button>}
     </div>
   );
 

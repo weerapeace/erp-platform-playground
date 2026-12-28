@@ -1,7 +1,8 @@
 /**
  * /api/ai/mass-plan — ให้ AI ในระบบร่างแผนโพสต์ทั้งช่วง (ปุ่ม "ให้ AI ร่างเลย" ในป๊อปวางแผนแบบ Mass ของปฏิทินคอนเทนต์)
  *   POST { brand_id, start, end, platforms[], freq: { [code]: { n, unit: week|month } }, share?, pillars[], campaign?, extra?, tone?, recommended_times?,
- *          product_ids?[] (Parent SKU ที่เลือกจาก SKU การตลาด), trend_ids?[] (บอร์ดเทรนด์ที่เลือก · ไม่ส่ง = เลือกให้ตามช่วงวัน) }
+ *          product_ids?[] (Parent SKU ที่เลือกจาก SKU การตลาด), skip_days?[] (วันที่ไม่ลง YYYY-MM-DD), skip_mode?: move|drop,
+ *          trend_ids?[] (บอร์ดเทรนด์ที่เลือก · ไม่ส่ง = เลือกให้ตามช่วงวัน) }
  *     (per_week ตัวเลขเดียวแบบเดิมยังรับ — ใช้กับทุกแพลตฟอร์มที่ไม่ได้ส่ง freq)
  *     → { rows: MassRawRow[] (1 แถว = 1 โพสต์ × 1 แพลตฟอร์ม), posts, model, warnings[] }
  *   ผลลัพธ์ยังไม่บันทึก — ป๊อปเอาไปเข้าหน้าตรวจชุดเดียวกับ "วางคำตอบจาก AI ภายนอก" แล้วผู้ใช้กดลงเอง
@@ -27,7 +28,7 @@ import { brandProfileLines } from "@/lib/marketing/brand-profile";
 import { loadMassPlanContext, normSources } from "@/lib/marketing/mass-plan-context-server";
 import { loadPhotoDescriptions } from "@/lib/marketing/photo-describe-server";
 import {
-  activeTrends, briefFreq, buildMassPlanContext, toMassTrend, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS, type MassProduct, type TrendRowLike, countForRange, daysInRange, isRealDate, normFreq, normTime, platformRule, specialDaysBetween, thaiDateLabel,
+  activeTrends, briefFreq, buildMassPlanContext, toMassTrend, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS, type MassProduct, type TrendRowLike, briefSkip, countForPlan, daysInRange, isRealDate, moveOffSkipDays, normSkipDays, openDays, normFreq, normTime, platformRule, specialDaysBetween, thaiDateLabel,
   MASS_AI_MAX_ROWS, parsePhotoRefs, photoRef, type MassFreq, type MassPlanBrief, type MassPlatform, type MassRawRow,
 } from "@/lib/marketing/mass-plan";
 
@@ -59,6 +60,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const start = str(body.start, 10) < today ? today : str(body.start, 10);
   if (!isRealDate(start) || !isRealDate(end) || end < start) return NextResponse.json({ error: "ช่วงวันที่ไม่ถูกต้อง (หรือผ่านไปแล้วทั้งช่วง)" }, { status: 400 });
   if (daysInRange(start, end) > MAX_DAYS) return NextResponse.json({ error: `ให้ AI ร่างได้ครั้งละไม่เกิน ${MAX_DAYS} วัน` }, { status: 400 });
+  const skipDays = normSkipDays(body.skip_days, start, end);
+  if (skipDays.length && !openDays(start, end, new Set(skipDays)).length) return NextResponse.json({ error: "ตั้งไม่ลงครบทุกวันในช่วงแล้ว — เอาบางวันกลับมาก่อน" }, { status: 400 });
   const oldPerWeek = normFreq({ n: body.per_week, unit: "week" });
   const share = body.share !== false;
   const productIds = [...new Set((Array.isArray(body.product_ids) ? body.product_ids : []).filter(isUuid))].slice(0, MASS_MAX_PRODUCTS) as string[];
@@ -109,6 +112,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     brandName: (brand as { name?: string } | null)?.name ?? "แบรนด์", start, end, freq, share, platforms,
     pillars: (Array.isArray(body.pillars) ? body.pillars : []).map((x) => str(x, 60)).filter(Boolean).slice(0, 20),
     campaign: str(body.campaign, 1000), specialDays: specialDaysBetween(start, end),
+    skipDays, skipMode: body.skip_mode === "drop" ? "drop" : "move",
     recommendedTimes: str(body.recommended_times, 300), tone: str(body.tone, 2500),
     extra: [jobRule, str(body.extra, 1000)].filter(Boolean).join("\n"),
     brandProfile: brandProfileLines(profile, { highlights }),
@@ -119,7 +123,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     dataLines: ctxData?.lines ?? [],
     photoCount: photoN, photoDescs, photoTextOnly: true,
   };
-  const totalRows = platforms.reduce((sum, p) => sum + countForRange(briefFreq(brief, p.code), start, end), 0);
+  const totalRows = platforms.reduce((sum, p) => sum + countForPlan(briefFreq(brief, p.code), start, end, briefSkip(brief)), 0);
   if (totalRows > MAX_ROWS) return NextResponse.json({ error: `ขอเยอะเกินไปสำหรับครั้งเดียว (≈ ${totalRows} โพสต์รวมทุกแพลตฟอร์ม · AI ร่างได้ครั้งละไม่เกิน ${MAX_ROWS}) — ลดความถี่หรือช่วงวัน หรือใช้ปุ่ม "ขอ prompt" แทน` }, { status: 400 });
   const model = await productDetailModel();
   const context = buildMassPlanContext(brief).join("\n");
@@ -137,6 +141,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         `ตอบ JSON: {"posts":[{"date":"YYYY-MM-DD","time":"HH:MM","title":"หัวข้อสั้น","pillar":"ชื่อแนวจากรายการ","platforms":["code"],"idea":"ไอเดียรูป/คลิปสั้น ๆ 1 บรรทัด"${brief.trends?.length ? ',"trend":"ชื่อเทรนด์จากรายการที่ใช้ (ไม่ใช้ = เว้นว่าง)"' : ""}${products.length ? ',"products":["รหัสสินค้าจากรายการที่โพสต์นี้พูดถึง"]' : ""}${photoN ? ',"photos":["เลขรูปที่ใช้ เช่น R01"]' : ""}}]}`,
         `- code ที่ใช้ได้: ${codes}`,
         "- จำนวนโพสต์ของแต่ละแพลตฟอร์มให้ใกล้ตัวเลข ≈ ที่ระบุด้านบน กระจายทั้งช่วง ไม่กองวันเดียว · ลงวันสำคัญให้รับกัน",
+        ...(skipDays.length ? [`- ห้ามใช้ date เหล่านี้เด็ดขาด (ทีมตั้งว่าไม่ลง): ${skipDays.join(", ")}`] : []),
         share
           ? "- เรื่องเดียวกันที่ลงหลายแพลตฟอร์มในวัน-เวลาเดียวกัน ให้เป็นรายการเดียว (platforms หลายตัว)"
           : "- 1 รายการ = 1 แพลตฟอร์ม (platforms มีตัวเดียว) และห้ามใช้หัวข้อซ้ำข้ามแพลตฟอร์ม",
@@ -157,6 +162,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
   }
   if (!plan.length) return NextResponse.json({ error: "AI ตอบกลับมาไม่มีโพสต์ที่ใช้ได้ — ลองกดอีกครั้ง หรือใช้ปุ่ม \"ขอ prompt\" แทน" }, { status: 502 });
+
+  // AI ไม่ทำตามวันที่ไม่ลง = ย้ายให้เอง (ไม่พึ่งคำสั่งใน prompt อย่างเดียว) — ก่อนเขียนแคปชั่น เพื่อให้แคปชั่นอิงวันจริง
+  if (skipDays.length) {
+    const m = moveOffSkipDays(plan, { start, end, skip: new Set(skipDays) });
+    plan = m.items;
+    if (m.moved) warnings.push(`AI วางโพสต์ตรงวันที่ตั้งไม่ลง ${m.moved} โพสต์ — ย้ายไปวันที่ลงได้ใกล้สุดให้แล้ว`);
+  }
 
   // ── จังหวะ 2: เขียนแคปชั่นทีละแพลตฟอร์มพร้อมกัน ──
   const captions = new Map<string, { caption: string; hashtags: string }>();   // `${index}|${code}`
@@ -196,7 +208,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   await writeAudit(admin, {
     action: "ai_mass_plan", entityType: "creative_content", entityId: null, actorId: user?.id ?? null, actorName: user?.email ?? null,
-    metadata: { brand_id: brandId, start, end, freq, share, brand_card: (brief.brandProfile?.length ?? 0) > 0, trends: brief.trends?.map((t) => t.title) ?? [], products: products.map((x) => x.code), platforms: platforms.map((p) => p.code), posts: plan.length, rows: rows.length, calls, model, warnings },
+    metadata: { brand_id: brandId, start, end, skip_days: skipDays, skip_mode: brief.skipMode, freq, share, brand_card: (brief.brandProfile?.length ?? 0) > 0, trends: brief.trends?.map((t) => t.title) ?? [], products: products.map((x) => x.code), platforms: platforms.map((p) => p.code), posts: plan.length, rows: rows.length, calls, model, warnings },
   });
   return NextResponse.json({ rows, posts: plan.length, model, warnings, error: null });
 }

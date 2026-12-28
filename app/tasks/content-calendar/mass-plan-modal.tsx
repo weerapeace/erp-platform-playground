@@ -6,6 +6,7 @@
  *      สินค้า: เลือกรุ่นจาก SKU การตลาด (ป๊อปกลาง MarketingSkuPickerModal) → AI ใส่ "รหัสสินค้า" ต่อโพสต์ → ลงปฏิทินแล้วผูกสินค้าให้
  *      บอร์ดเทรนด์: ติ๊กเลือกเองได้ (ค่าตั้งต้น = มาแรง/กำลังมา ที่ยังไม่หมดอายุในช่วงนี้)
  *      จำชุดความถี่เป็นค่าประจำแบรนด์ได้ = เป้ารายเดือน "ทุกประเภท" (ตารางเดียวกับ 🎯 เป้าเดือนในแท็บวางแผน)
+ *      วันที่ไม่ลง: กด/คลิกขวาวันในภาพรวมก่อนร่าง · ข้ามวันหยุดบริษัท · เลือกได้ว่าจำนวนโพสต์ย้ายไปวันอื่นหรือตัดทิ้ง → บอก AI ทั้งสองทาง + หน้าตรวจเตือน/ย้ายให้
  *   2) ร่าง 2 ทาง: ก๊อป prompt ไปถาม AI เอง (ฟรี) แล้ววางคำตอบ/อัปไฟล์  หรือ  ให้ AI ในระบบร่างเลย (มีค่าใช้จ่ายเล็กน้อย)
  *   3) ตรวจ (ใช้ร่วมกันทั้งสองทาง) → ลงปฏิทินเป็นร่าง · ย้อนทั้งชุดได้ทันทีหลังลง
  * ตัวคิดทั้งหมดอยู่ที่ lib/marketing/mass-plan · บันทึกผ่าน /api/marketing/content-plan/mass · ไม่ทับคอนเทนต์เดิมเด็ดขาด
@@ -14,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
+import { Choice } from "@/components/choice";
 import { PlatformIcon } from "@/components/platform-icon";
 import { StepInput } from "@/components/step-input";
 import { MarketingSkuPickerModal, type SkuPickerCatalog } from "@/components/marketing-sku-picker-modal";
@@ -30,12 +32,12 @@ import { todayBangkok } from "@/lib/date";
 import { parseImportFile } from "@/lib/import";
 import { dateKeyOf } from "@/lib/marketing/content-plan";
 import {
-  addDaysKey, briefFromCaptions, buildMassPlanPrompt, checkPost, countForRange, daysInRange, freqFromMonthly, freqHint, freqHintTextEn, freqOverHint, groupMassPlan, matchPlatform,
+  addDaysKey, briefFromCaptions, buildMassPlanPrompt, checkPost, countForPlan, daysInRange, freqFromMonthly, freqHint, freqHintTextEn, freqOverHint, groupMassPlan, matchPlatform, moveOffSkipDays, openDays,
   freqLabel, monthRange, monthlyFromFreq, normTime, normalizeHashtagText, parseMassPlanText, platformRule, postLevel, productionRange, rowsFromGrid, specialDaysBetween,
   activeTrends, massPostBrief, trendSlotPosts, photoRef, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
   FREQ_MAX, MASS_AI_MAX_ROWS, MASS_CONTEXT_SOURCES, type MassContextSource, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
   type MassProduct, type TrendRowLike,
-  type MassFreq, type MassFreqUnit, type MassIssue, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow,
+  type MassFreq, type MassFreqUnit, type MassIssue, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow, type MassSkipMode,
 } from "@/lib/marketing/mass-plan";
 import {
   addContentAttachment, aiMassPlan, bulkDeleteContent, defaultHashtags, getBrandMonthlyTargets, getBrandProfile, getCaptionConfig, getRecommendedTimes, massImportContent, resolvePrompt,
@@ -316,6 +318,41 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     else n.add(id);
     return n;
   });
+  // ── วันที่ไม่ลง: เก็บเป็นวันที่ตรง ๆ · เปลี่ยนช่วงวันแล้วใช้เฉพาะที่อยู่ในช่วง (ขยายกลับ = ยังจำ) ──
+  const [skipSel, setSkipSel] = useState<Set<string>>(new Set());
+  const [skipMode, setSkipMode] = useState<MassSkipMode>("move");
+  const [holBusy, setHolBusy] = useState(false);
+  const overviewRef = useRef<HTMLDivElement>(null);
+  const planStart = start < today ? today : start;
+  const planOk = rangeOk && planStart <= end;
+  const skipDays = useMemo(() => new Set(planOk ? [...skipSel].filter((d) => d >= planStart && d <= end).sort() : []), [skipSel, planStart, end, planOk]);
+  const openCount = planOk ? openDays(planStart, end, skipDays).length : 0;
+  const toggleSkip = (days: string[], skip: boolean) => {
+    const changed = days.filter((d) => skipSel.has(d) !== skip);
+    if (!changed.length) return;
+    const apply = (on: boolean) => setSkipSel((cur) => { const n = new Set(cur); changed.forEach((d) => { if (on) n.add(d); else n.delete(d); }); return n; });
+    apply(skip);
+    // วันเดียวกดซ้ำก็กลับ · หลายวันพร้อมกัน = มีปุ่มย้อน
+    if (changed.length > 1) toastApi.undo(skip ? t(`ไม่ลง ${changed.length} วันแล้ว`, `${changed.length} days skipped`) : t(`เอากลับมาลง ${changed.length} วันแล้ว`, `${changed.length} days restored`), () => apply(!skip));
+  };
+  const skipHolidays = async () => {
+    if (!planOk) return;
+    setHolBusy(true);
+    try {
+      const r = await apiFetch(`/api/calendar-holidays?from=${planStart}&to=${end}`);
+      const j = await r.json().catch(() => ({})) as { data?: { date: string; name: string }[]; error?: string | null };
+      if (!r.ok || j.error) throw new Error(j.error ?? `HTTP ${r.status}`);
+      const hol = j.data ?? [];
+      const fresh = hol.filter((h) => !skipDays.has(h.date));
+      if (!hol.length) pushToast("warning", t("ช่วงนี้ยังไม่มีวันหยุดบริษัทในระบบ — เพิ่มที่หน้าเงินเดือน หรือกดเลือกวันเอง", "No company holidays in this range — add them in payroll, or pick days yourself"));
+      else if (!fresh.length) pushToast("success", t("ข้ามวันหยุดบริษัทครบแล้ว", "Company holidays are already skipped"));
+      else {
+        toggleSkip(fresh.map((h) => h.date), true);
+        if (fresh.length === 1) pushToast("success", t(`ไม่ลงวันหยุดบริษัท: ${fresh[0].name}`, `Skipped company holiday: ${fresh[0].name}`));
+      }
+    } catch (e) { pushToast("error", t("โหลดวันหยุดบริษัทไม่สำเร็จ: ", "Couldn't load company holidays: ") + (e as Error).message); }
+    finally { setHolBusy(false); }
+  };
   const specialDays = useMemo(() => (rangeOk ? specialDaysBetween(start, end) : []), [rangeOk, start, end]);
   const srcText: Record<MassContextSource, string> = {
     stock: t("ยอดขาย + สต็อก", "Sales + stock"), posts: t("โพสต์เดิมดี/ไม่ดี", "Past post results"), promos: t("โปรบนร้าน", "Shop promos"),
@@ -325,7 +362,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const ctxReady = ctxData?.key === ctxKey;
   const brief: MassPlanBrief = {
     brandName, start, end, freq: Object.fromEntries(chosen.map((p) => [p.code, freqOf(p.code)])), share, platforms: chosen, pillars: pillars.filter((p) => selPillars.has(p.name)).map((p) => p.name),
-    campaign, specialDays, recommendedTimes: recTimesText, tone: resolvePrompt(capCfg, brandId || null), extra,
+    campaign, specialDays, skipDays: [...skipDays], skipMode, recommendedTimes: recTimesText, tone: resolvePrompt(capCfg, brandId || null), extra,
     brandProfile: brandProfileLines(card?.profile, { highlights: card?.highlights }),
     trends: chosenTrends.map(toMassTrend),
     products,
@@ -335,7 +372,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     photoDescs: sheetPhotos.map((p) => p.desc ?? null),
   };
   const cardFilled = brandProfileFilled(card?.profile);
-  const platCount = (code: string) => (rangeOk ? countForRange(freqOf(code), start < today ? today : start, end) : 0);
+  const platCount = (code: string) => (planOk ? countForPlan(freqOf(code), planStart, end, { days: skipDays, mode: skipMode }) : 0);
   const planCounts = chosen.map((p) => platCount(p.code));
   const planTotal = planCounts.reduce((a, b) => a + b, 0);
   const production = productionRange(planCounts, share);
@@ -357,6 +394,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     if (!start || !end || end < start) { setSetupErr(t("ช่วงวันที่ไม่ถูกต้อง", "Invalid date range")); return false; }
     if (end < today) { setSetupErr(t("ช่วงวันที่ผ่านไปแล้วทั้งช่วง", "The whole range is in the past")); return false; }
     if (daysInRange(start, end) > 62) { setSetupErr(t("ช่วงยาวเกินไป — วางได้ครั้งละไม่เกิน 62 วัน", "Range too long — max 62 days")); return false; }
+    if (!openCount) { setSetupErr(t("ตั้งไม่ลงครบทุกวันในช่วงแล้ว — เอาบางวันกลับมาก่อน", "Every day is skipped — restore at least one day")); return false; }
     if (!chosen.length) { setSetupErr(t("เลือกแพลตฟอร์มอย่างน้อย 1 อัน (กดชื่อแพลตฟอร์ม หรือปุ่มใช้ค่าของแบรนด์)", "Pick at least one platform")); return false; }
     setSetupErr(null);
     return true;
@@ -419,7 +457,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const existing = useMemo(() => items
     .filter((c) => c.brand_id === brandId && !c.is_template && c.status !== "cancelled" && c.scheduled_at)
     .map((c) => ({ date: dateKeyOf(c.scheduled_at), title: c.title, platforms: c.platforms ?? [] })), [items, brandId]);
-  const checkCtx = useMemo(() => ({ platforms: massPlatforms, todayKey: today, existing }), [massPlatforms, today, existing]);
+  const checkCtx = useMemo(() => ({ platforms: massPlatforms, todayKey: today, existing, skipDays }), [massPlatforms, today, existing, skipDays]);
 
   /** แถวดิบ → เติมแฮชแท็กเริ่มต้นของแบรนด์/แพลตฟอร์ม (แบบเดียวกับสร้างคอนเทนต์ใหม่) → รวมเป็นโพสต์ + ตรวจ → หน้าตรวจ */
   const review = (rows: MassRawRow[]) => {
@@ -446,7 +484,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       products, photos: sheetPhotos,
     });
     if (!g.posts.length) { setDraftErr(g.errors[0]?.text ?? t("ไม่พบแถวที่อ่านได้ — ตรวจว่าวางทั้งตาราง (มีวันที่ แพลตฟอร์ม หัวข้อ)", "No readable rows — paste the whole table")); return false; }
-    const slots = trendSlotPosts(g.posts, { start: start < today ? today : start, end, todayKey: today, perWeek: trendSlots, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("ช่องเทรนด์ (เลือกเทรนด์ใส่ทีหลัง)", "Trend slot (pick a trend later)") });
+    const slots = trendSlotPosts(g.posts, { start: start < today ? today : start, end, todayKey: today, skipDays, perWeek: trendSlots, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("ช่องเทรนด์ (เลือกเทรนด์ใส่ทีหลัง)", "Trend slot (pick a trend later)") });
     setPosts([...g.posts, ...slots.map((s0) => checkPost(s0, checkCtx))]); setRowErrors(g.errors); setExpanded(new Set()); setDraftErr(null); setStep("review");
     return true;
   };
@@ -474,7 +512,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     setAiBusy(true); setSetupErr(null);
     try {
       const r = await aiMassPlan({
-        brand_id: brandId, start: start < today ? today : start, end, freq: brief.freq, share, platforms: chosen.map((p) => p.code),
+        brand_id: brandId, start: start < today ? today : start, end, skip_days: brief.skipDays, skip_mode: skipMode, freq: brief.freq, share, platforms: chosen.map((p) => p.code),
         sources: [...srcSel], photo_keys: sheetPhotos.map((p) => p.key), product_ids: products.map((x) => x.id), trend_ids: chosenTrends.map((x) => x.id as string),
         pillars: brief.pillars, campaign, extra, tone: brief.tone, recommended_times: recTimesText,
       });
@@ -491,6 +529,17 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   }));
   const updateCaption = (key: string, platform: string, patch: { caption?: string; hashtags?: string }) =>
     setPosts((list) => list.map((p) => (p.key !== key ? p : { ...p, captions: p.captions.map((c) => (c.platform === platform ? { ...c, ...patch } : c)) })));
+
+  // โพสต์ที่ตกวันที่ตั้งไม่ลง (AI ข้างนอกไม่ทำตาม / ลากไปวันนั้น) → ย้ายไปวันที่ลงได้ใกล้สุด · ย้อนได้
+  const onSkipped = posts.filter((p) => skipDays.has(p.date) && !p.blocked);
+  const moveOffSkip = (key?: string) => {
+    const r = moveOffSkipDays(posts, { start: planStart, end, skip: skipDays, existingDates: existing.map((e) => e.date), only: (p) => !p.blocked && (!key || p.key === key) });
+    if (!r.moved) { pushToast("warning", t("ไม่มีวันที่ลงได้เหลือในช่วงนี้", "No open day left in this range")); return; }
+    const before = new Map(posts.filter((p, i) => r.items[i] !== p).map((p) => [p.key, p]));
+    setPosts(r.items.map((p) => (before.has(p.key) ? checkPost(p, checkCtx) : p)));
+    toastApi.undo(t(`ย้าย ${r.moved} โพสต์ไปวันที่ลงได้ใกล้สุดแล้ว`, `Moved ${r.moved} posts to the nearest open day`), () =>
+      setPosts((list) => list.map((p) => { const b = before.get(p.key); return b ? { ...p, date: b.date, include: b.include, issues: b.issues, blocked: b.blocked } : p; })));
+  };
 
   const included = posts.filter((p) => p.include && !p.blocked);
   const selected = useMemo(() => new Set(posts.filter((p) => p.include && !p.blocked).map((p) => p.key)), [posts]);
@@ -612,6 +661,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             {p.issues.map((i, n) => (
               <div key={n} className={LEVEL_CLS[i.level]}>{i.level !== "info" && <Icon name={i.level === "error" ? LEVEL_ICON.error : LEVEL_ICON.warn} />} {i.text}</div>
             ))}
+            {!p.blocked && skipDays.has(p.date) && <button type="button" onClick={() => moveOffSkip(p.key)} className="text-violet-700 hover:underline">{t("ย้ายไปวันว่างใกล้สุด", "Move to nearest open day")}</button>}
           </div>
         );
       },
@@ -750,6 +800,37 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 </button>
               )}
             </div>
+            {planOk && (
+              <div className="rounded-xl border border-slate-200 p-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-medium text-slate-600">{t("วันที่ไม่ลง", "Days to skip")}</span>
+                  <span className="text-[11px] text-slate-500">{skipDays.size
+                    ? t(`ข้าม ${skipDays.size} วัน · เหลือลงได้ ${openCount} วัน`, `${skipDays.size} skipped · ${openCount} days left`)
+                    : t("กดวันในปฏิทินภาพรวมเพื่อข้าม", "Click days in the preview calendar to skip them")}</span>
+                  <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                    <button type="button" onClick={() => overviewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} className="h-7 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50 lg:hidden">{t("เลือกในปฏิทิน", "Pick on calendar")}</button>
+                    <button type="button" onClick={() => void skipHolidays()} disabled={holBusy} className="h-7 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50">{holBusy ? t("กำลังโหลด…", "Loading…") : t("ข้ามวันหยุดบริษัท", "Skip company holidays")}</button>
+                    {skipDays.size > 0 && <button type="button" onClick={() => toggleSkip([...skipDays], false)} className="h-7 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50">{t("ล้าง", "Clear")}</button>}
+                  </div>
+                </div>
+                {skipDays.size > 0 && (
+                  <div className="mt-2 space-y-2">
+                    <div className="flex flex-wrap gap-1">
+                      {[...skipDays].slice(0, 14).map((d) => (
+                        <button key={d} type="button" onClick={() => toggleSkip([d], false)} title={t("เอากลับมาลง", "Post on this day again")}
+                          className="h-6 rounded-md border border-rose-200 bg-rose-50 px-1.5 text-[11px] text-rose-700 hover:bg-rose-100">{wd()[weekdayOf(d)]} {Number(d.slice(8))}/{Number(d.slice(5, 7))} ×</button>
+                      ))}
+                      {skipDays.size > 14 && <span className="self-center text-[11px] text-slate-500">{t(`+อีก ${skipDays.size - 14} วัน`, `+${skipDays.size - 14} more`)}</span>}
+                    </div>
+                    <Choice use="one" label={t("โพสต์ของวันที่ข้าม", "Posts from skipped days")} value={skipMode} onChange={setSkipMode}
+                      options={[
+                        { key: "move", label: "ย้ายไปวันอื่น", label_en: "Move to other days", title: t("จำนวนโพสต์รวมเท่าเดิม", "Same total posts") },
+                        { key: "drop", label: "ตัดทิ้ง", label_en: "Drop them", title: t("จำนวนโพสต์ลดลงตามวันที่ข้าม", "Fewer posts") },
+                      ]} />
+                  </div>
+                )}
+              </div>
+            )}
             <div>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-600">{t("แพลตฟอร์ม & ความถี่ (กดโลโก้เพื่อเลือก)", "Platforms & frequency (click a logo)")}</span>
@@ -953,8 +1034,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             )}
             {setupErr && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{setupErr}</div>}
           </div>
-          <div className="min-w-0 lg:sticky lg:top-0 lg:self-start">
-            <MassPlanOverview start={start < today ? today : start} end={end}
+          <div ref={overviewRef} className="min-w-0 scroll-mt-2 lg:sticky lg:top-0 lg:self-start">
+            <MassPlanOverview start={planStart} end={end} skipDays={skipDays} onToggleDays={toggleSkip}
               plats={chosen.map((p) => ({ code: p.code, label: p.label, count: platCount(p.code) }))}
               existingDates={existing.map((x) => x.date).filter((d): d is string => !!d)} specialDays={specialDays} production={production} />
           </div>
@@ -1103,6 +1184,12 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 {rowErrors.length > 6 && <div>{t(`…และอีก ${rowErrors.length - 6} แถว`, `…and ${rowErrors.length - 6} more`)}</div>}
               </div>
             )}
+            {onSkipped.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                <span className="min-w-0 flex-1"><Icon name="warning" /> {t(`${onSkipped.length} โพสต์ตรงวันที่ตั้งว่าไม่ลง`, `${onSkipped.length} posts are on skipped days`)}</span>
+                <button type="button" onClick={() => moveOffSkip()} className="h-8 rounded-lg border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900 hover:bg-amber-100">{t("ย้ายไปวันว่างใกล้สุด", "Move to nearest open day")}</button>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs">
                 {([["calendar", t("ปฏิทิน", "Calendar")], ["table", t("ตาราง", "Table")]] as ["calendar" | "table", string][]).map(([k, l]) => (
@@ -1114,7 +1201,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             {reviewView === "calendar" && (
               <MassReviewBoard posts={posts} pillars={pillars} products={products} labelOf={labelOf}
                 trends={(chosenTrends.length ? chosenTrends : trendOptions).map((r) => ({ title: r.title.trim(), summary: r.summary ?? null }))}
-                onPatch={(key, patch, recheck) => updatePost(key, patch, recheck)}
+                onPatch={(key, patch, recheck) => updatePost(key, patch, recheck)} skipDays={skipDays} onMoveOffSkip={moveOffSkip}
                 onPickProducts={(key) => { setSkuTarget(key); setSkuOpen(true); }} />
             )}
             {reviewView === "table" && <MiniTable<MassPost>

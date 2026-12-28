@@ -289,3 +289,53 @@ describe("freqOverHint — เตือนตั้งเกินช่วง�
     expect(freqHintTextEn("2–4/เดือน (ข้อความมีโควตา)")).toBe("2–4/month (message quota)");
   });
 });
+
+import { buildMassPlanContext, checkPost, countForPlan, moveOffSkipDays, nearestOpenDay, normSkipDays, openDays } from "@/lib/marketing/mass-plan";
+describe("วันที่ไม่ลง (skip days)", () => {
+  const S = "2027-01-01", E = "2027-01-31";
+  const skip = new Set(["2027-01-13", "2027-01-14"]);
+  it("จำนวนโพสต์: ย้าย = เท่าเดิม · ตัดทิ้ง = ลดตามวันที่เหลือ · ข้ามครบ = 0 · ไม่ข้าม = เหมือนเดิม", () => {
+    const f = { n: 5, unit: "week" as const };
+    expect(countForPlan(f, S, E)).toBe(22);
+    expect(countForPlan(f, S, E, { days: skip, mode: "move" })).toBe(22);
+    expect(countForPlan(f, S, E, { days: skip, mode: "drop" })).toBe(21);
+    expect(countForPlan(f, S, E, { days: new Set(openDays(S, E)), mode: "move" })).toBe(0);
+  });
+  it("รับเฉพาะวันจริงในช่วง ไม่ซ้ำ", () => {
+    expect(normSkipDays(["2027-01-14", "2027-01-14", "2027-02-01", "2027-01-32", 5, null], S, E)).toEqual(["2027-01-14"]);
+    expect(normSkipDays("x", S, E)).toEqual([]);
+  });
+  it("วันว่างใกล้สุด: ข้ามวันที่มีโพสต์ก่อน · เต็มหมด = วันที่น้อยสุด · ไม่มีวันเหลือ = null", () => {
+    const o = { start: S, end: E, skip };
+    expect(nearestOpenDay("2027-01-14", { ...o, load: new Map() })).toBe("2027-01-15");
+    expect(nearestOpenDay("2027-01-14", { ...o, load: new Map([["2027-01-15", 1], ["2027-01-16", 1]]) })).toBe("2027-01-12");
+    expect(nearestOpenDay("2027-01-13", { start: "2027-01-12", end: "2027-01-15", skip, load: new Map([["2027-01-12", 2], ["2027-01-15", 1]]) })).toBe("2027-01-15");
+    expect(nearestOpenDay("2027-01-13", { start: "2027-01-13", end: "2027-01-14", skip, load: new Map() })).toBeNull();
+  });
+  it("ย้ายหลายโพสต์ไม่กองวันเดียวกัน และไม่แตะโพสต์วันอื่น", () => {
+    const r = moveOffSkipDays([{ date: "2027-01-13" }, { date: "2027-01-14" }, { date: "2027-01-20" }], { start: S, end: E, skip });
+    expect(r.moved).toBe(2);
+    expect(r.items.map((x) => x.date)).toEqual(["2027-01-12", "2027-01-15", "2027-01-20"]);
+  });
+  it("prompt บอกวันที่ห้ามลง และไม่ชวนวางโพสต์วันสำคัญที่ข้าม · ไม่ตั้ง = ไม่มีบรรทัดนี้", () => {
+    const b = { brandName: "A", start: S, end: E, freq: {}, platforms: PLATS.slice(0, 1), pillars: [], campaign: "", specialDays: specialDaysBetween(S, E) };
+    const on = buildMassPlanContext({ ...b, skipDays: ["2027-01-25"] }).join("\n");
+    expect(on).toMatch(/ห้ามลงโพสต์เด็ดขาด.*25 ม\.ค\. 2570/);
+    expect(on).not.toContain("เงินเดือนออก");
+    const off = buildMassPlanContext(b).join("\n");
+    expect(off).not.toContain("ห้ามลงโพสต์เด็ดขาด");
+    expect(off).toContain("เงินเดือนออก");
+  });
+  it("หน้าตรวจ: ตกวันที่ข้าม = เตือน + ไม่ติ๊ก (ไม่บล็อก) · ย้ายออกแล้วติ๊กกลับ", () => {
+    const rows = parseMassPlanText("| วันที่ | เวลา | แพลตฟอร์ม | หัวข้อ | แคปชั่น |\n| 13/1/2570 | 19:00 | Facebook | เรื่อง A | hi |");
+    const c = { ...ctx, skipDays: skip };
+    const p = groupMassPlan(rows, c).posts[0];
+    expect([p.include, p.blocked, postLevel(p)]).toEqual([false, false, "warn"]);
+    expect(checkPost({ ...p, date: "2027-01-15" }, c).include).toBe(true);
+  });
+  it("ช่องเทรนด์ไม่ลงวันที่ข้าม", () => {
+    const o = { start: "2027-01-11", end: "2027-01-17", todayKey: "2027-01-01", perWeek: 1, platforms: ["facebook"], time: "19:00", title: "x" };
+    const normal = trendSlotPosts([], o)[0].date;
+    expect(trendSlotPosts([], { ...o, skipDays: new Set([normal]) })[0].date).not.toBe(normal);
+  });
+});

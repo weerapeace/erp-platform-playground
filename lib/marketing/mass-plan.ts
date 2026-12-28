@@ -8,6 +8,7 @@
  */
 import { parseTableText, parseDateCell } from "@/lib/paste-table";
 import { captionLimitCheck } from "@/lib/caption-template";
+import { tr } from "@/lib/lang";
 
 export type MassPlatform = { code: string; label: string; useCaption: boolean; useHashtags: boolean; note?: string | null };
 export type MassPillar = { id: string; name: string };
@@ -125,6 +126,50 @@ export function countForRange(f: MassFreq, start: string, end: string): number {
   const days = daysInRange(start, end);
   return Math.max(1, Math.round(f.unit === "week" ? (f.n * days) / 7 : (f.n * days) / DAYS_PER_MONTH));
 }
+
+// ── วันที่ไม่ลง (เจ้าของเลือก 2026-12-28): กด/คลิกขวาวันในภาพรวมก่อนร่าง → ไม่วางโพสต์วันนั้น ──
+/** โพสต์ของวันที่ข้าม: move = ย้ายไปวันอื่น (จำนวนรวมเท่าเดิม) · drop = ตัดทิ้ง (จำนวนลดตามวันที่เหลือ) */
+export type MassSkipMode = "move" | "drop";
+export type MassSkip = { days: ReadonlySet<string>; mode: MassSkipMode };
+/** วันที่ยังลงได้ในช่วง (ตัดวันที่ข้ามออก) */
+export function openDays(start: string, end: string, skip?: ReadonlySet<string> | null): string[] {
+  return Array.from({ length: daysInRange(start, end) }, (_, i) => addDaysKey(start, i)).filter((d) => !skip?.has(d));
+}
+/** จำนวนโพสต์ในช่วงเมื่อมีวันที่ข้าม · ข้ามครบทุกวัน = 0 */
+export function countForPlan(f: MassFreq, start: string, end: string, skip?: MassSkip | null): number {
+  const base = countForRange(f, start, end);
+  if (!skip?.days.size) return base;
+  const open = openDays(start, end, skip.days).length;
+  if (!open) return 0;
+  return skip.mode === "move" ? base : Math.max(1, Math.round((base * open) / daysInRange(start, end)));
+}
+/** ค่าจากหน้าเว็บ → วันที่ข้ามที่ใช้ได้ (เฉพาะวันจริงในช่วง · ไม่ซ้ำ · เรียง) */
+export function normSkipDays(v: unknown, start: string, end: string): string[] {
+  return [...new Set((Array.isArray(v) ? v : []).map(String).filter((d) => isRealDate(d) && d >= start && d <= end))].sort();
+}
+/** วันที่ลงได้ที่ใกล้ date ที่สุด — เลือกวันที่ยังไม่มีโพสต์ก่อน · เต็มทุกวัน = วันที่โพสต์น้อยสุด · ห่างเท่ากัน = วันหลัง · ไม่มีวันเหลือ = null */
+export function nearestOpenDay(date: string, o: { start: string; end: string; skip: ReadonlySet<string>; load: ReadonlyMap<string, number> }): string | null {
+  const far = (d: string) => Math.abs(utc(d).getTime() - utc(date).getTime());
+  return openDays(o.start, o.end, o.skip)
+    .sort((a, b) => (o.load.get(a) ?? 0) - (o.load.get(b) ?? 0) || far(a) - far(b) || b.localeCompare(a))[0] ?? null;
+}
+/** ย้ายรายการที่ตกวันที่ข้ามไปวันที่ลงได้ใกล้สุด (ทีละรายการ นับรวมที่เพิ่งย้าย) → รายการใหม่ + จำนวนที่ย้าย · ไม่มีวันเหลือ = คงเดิม */
+export function moveOffSkipDays<T extends { date: string }>(items: T[], o: { start: string; end: string; skip: ReadonlySet<string>; existingDates?: (string | null)[]; only?: (x: T) => boolean }): { items: T[]; moved: number } {
+  const load = new Map<string, number>();
+  const add = (d: string | null) => { if (d) load.set(d, (load.get(d) ?? 0) + 1); };
+  (o.existingDates ?? []).forEach(add);
+  items.forEach((x) => add(x.date));
+  let moved = 0;
+  const out = items.map((x) => {
+    if (!o.skip.has(x.date) || (o.only && !o.only(x))) return x;
+    const date = nearestOpenDay(x.date, { ...o, load });
+    if (!date) return x;
+    add(date); moved++;
+    return { ...x, date };
+  });
+  return { items: out, moved };
+}
+
 export const freqLabel = (f: MassFreq) => `${f.n} ครั้ง/${f.unit === "week" ? "สัปดาห์" : "เดือน"}`;
 /** ความถี่ → "เป้ารายเดือน" (content_plan_targets.monthly_count) */
 export const monthlyFromFreq = (f: MassFreq) => Math.min(500, Math.max(1, f.unit === "month" ? f.n : Math.round(f.n * WEEKS_PER_MONTH)));
@@ -149,6 +194,9 @@ export type MassPlanBrief = {
   share?: boolean;
   platforms: MassPlatform[]; pillars: string[]; campaign: string;
   specialDays: SpecialDay[];
+  /** วันที่ไม่ลงโพสต์ (YYYY-MM-DD ในช่วง) */
+  skipDays?: string[];
+  skipMode?: MassSkipMode;
   /** เวลาที่ใช้ประจำต่อวัน เช่น "อา 19:00 · จ 14:00" */
   recommendedTimes?: string;
   /** แนวทางการเขียนของแบรนด์ (พรอมต์แคปชั่นที่ตั้งไว้) */
@@ -214,13 +262,18 @@ export const LINE_BREAK_MARK = "//";
 /** บริบทร่วมของงานวางแผน (ใช้ทั้ง prompt ก๊อปไปถามเอง และ AI ในระบบ) */
 export const briefFreq = (b: MassPlanBrief, code: string): MassFreq => b.freq[code] ?? freqHint(code).def;
 
+export const briefSkip = (b: Pick<MassPlanBrief, "skipDays" | "skipMode">): MassSkip => ({ days: new Set(b.skipDays ?? []), mode: b.skipMode ?? "move" });
+
 export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): string[] {
   const plats = only ?? b.platforms;
+  const skip = briefSkip(b);
+  const specialDays = b.specialDays.filter((d) => !skip.days.has(d.date));
   const lines = [
     `แบรนด์: ${b.brandName}`,
     `ช่วงวันที่: ${thaiDateLabel(b.start)} – ${thaiDateLabel(b.end)}`,
     "แพลตฟอร์มและจำนวนโพสต์ (กระจายทั้งช่วง ไม่กองวันเดียว):",
-    ...plats.map((p) => { const f = briefFreq(b, p.code); return `- ${p.label}: ${freqLabel(f)} (≈ ${countForRange(f, b.start, b.end)} โพสต์ในช่วงนี้)`; }),
+    ...plats.map((p) => { const f = briefFreq(b, p.code); return `- ${p.label}: ${freqLabel(f)} (≈ ${countForPlan(f, b.start, b.end, skip)} โพสต์ในช่วงนี้)`; }),
+    ...(skip.days.size ? [`วันที่ห้ามลงโพสต์เด็ดขาด (ข้ามไปเลย ห้ามวางโพสต์ในวันเหล่านี้ ให้กระจายในวันที่เหลือแทน): ${[...skip.days].sort().map(thaiDateLabel).join(", ")}`] : []),
     ...(plats.length > 1
       ? [b.share === false
         ? "- แต่ละแพลตฟอร์มต้องเป็นเรื่องของตัวเอง ห้ามใช้หัวข้อหรือไอเดียรูปซ้ำข้ามแพลตฟอร์ม"
@@ -233,7 +286,7 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
     lines.push("สินค้าที่จะดันช่วงนี้ (ทีมเลือกจาก SKU การตลาด — กระจายให้ทั่ว ทุกโพสต์ควรพูดถึงอย่างน้อย 1 ตัว):",
       ...b.products.map((x) => `- รหัส ${x.code}: ${x.name}${x.label ? ` · ${x.label}` : ""}${x.intro ? ` · ${x.intro}` : ""}`));
   }
-  if (b.specialDays.length) lines.push(`วันสำคัญในช่วงนี้ (วางโพสต์ให้รับกัน): ${b.specialDays.map((d) => `${thaiDateLabel(d.date)} ${d.label}`).join(" · ")}`);
+  if (specialDays.length) lines.push(`วันสำคัญในช่วงนี้ (วางโพสต์ให้รับกัน): ${specialDays.map((d) => `${thaiDateLabel(d.date)} ${d.label}`).join(" · ")}`);
   if (b.recommendedTimes?.trim()) lines.push(`เวลาโพสต์ที่ใช้ประจำ: ${b.recommendedTimes.trim()}`);
   if (b.brandProfile?.length) lines.push("", ...b.brandProfile);
   if (b.tone?.trim()) lines.push("", (b.photoCount ? "แนวทางการเขียนของแบรนด์ (เขียนให้ตรงกับรูปในแผ่นรวมรูป):" : "แนวทางการเขียนของแบรนด์ (รอบนี้ไม่มีรูปแนบ ให้คิดจากสินค้า/แคมเปญ):"), b.tone.trim());
@@ -449,6 +502,8 @@ export type GroupContext = {
   platforms: MassPlatform[]; pillars: MassPillar[]; todayKey: string;
   /** คอนเทนต์เดิมของแบรนด์เดียวกัน (ไม่รวมยกเลิก/เทมเพลต) — ใช้เตือนวันชน */
   existing: ExistingContent[];
+  /** วันที่ตั้งว่าไม่ลง — โพสต์ที่ตกวันนี้ = เตือน + ไม่ติ๊กให้ */
+  skipDays?: ReadonlySet<string>;
   /** เวลาตั้งต้นเมื่อแถวไม่มีเวลา (ตามวันในสัปดาห์) */
   defaultTime?: (dateKey: string) => string | null;
   /** รูปในแผ่นรวมรูป (ลำดับ = R01…) — ใช้แจกรูปตามคอลัมน์ "รูปที่ใช้" */
@@ -534,14 +589,14 @@ export function groupMassPlan(rows: MassRawRow[], ctx: GroupContext): { posts: M
  * T1 เว้นช่องให้เทรนด์ (เจ้าของเลือก 2026-12-15): ทุกช่วง 7 วันนับจาก start → วางช่องว่าง perWeek ช่อง ในวันที่โพสต์น้อยสุด
  * (เสมอกัน = วันกลางช่วง) · ไม่วางวันที่ผ่านแล้ว · ช่องเป็นโพสต์ร่าง ไม่มีแคปชั่น
  */
-export function trendSlotPosts(posts: Pick<MassPost, "date">[], o: { start: string; end: string; todayKey: string; perWeek: number; platforms: string[]; time: string; title: string }): MassPost[] {
+export function trendSlotPosts(posts: Pick<MassPost, "date">[], o: { start: string; end: string; todayKey: string; perWeek: number; platforms: string[]; time: string; title: string; skipDays?: ReadonlySet<string> }): MassPost[] {
   if (o.perWeek <= 0 || !o.platforms.length || o.end < o.start) return [];
   const count = new Map<string, number>();
   for (const p of posts) count.set(p.date, (count.get(p.date) ?? 0) + 1);
   const out: MassPost[] = [];
   const total = daysInRange(o.start, o.end);
   for (let w = 0; w < total; w += 7) {
-    const days = Array.from({ length: Math.min(7, total - w) }, (_, i) => addDaysKey(o.start, w + i)).filter((d) => d >= o.todayKey);
+    const days = Array.from({ length: Math.min(7, total - w) }, (_, i) => addDaysKey(o.start, w + i)).filter((d) => d >= o.todayKey && !o.skipDays?.has(d));
     if (days.length < 2) continue;
     const mid = days.length / 2;
     const ranked = days.map((d, i) => ({ d, n: count.get(d) ?? 0, far: Math.abs(i - mid) })).sort((a, b) => a.n - b.n || a.far - b.far);
@@ -556,7 +611,7 @@ export function trendSlotPosts(posts: Pick<MassPost, "date">[], o: { start: stri
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function checkPost(p: MassPost, ctx: Pick<GroupContext, "platforms" | "todayKey" | "existing">): MassPost {
+export function checkPost(p: MassPost, ctx: Pick<GroupContext, "platforms" | "todayKey" | "existing" | "skipDays">): MassPost {
   const label = (code: string) => ctx.platforms.find((x) => x.code === code)?.label ?? code;
   const issues: MassIssue[] = [];
   let blocked = false;
@@ -566,6 +621,10 @@ export function checkPost(p: MassPost, ctx: Pick<GroupContext, "platforms" | "to
   else if (p.date < ctx.todayKey) { blocked = true; issues.push({ level: "error", text: "วันที่ผ่านไปแล้ว — ไม่ลง" }); }
   else if (!p.title.trim()) { blocked = true; issues.push({ level: "error", text: "ต้องมีหัวข้อ" }); }
   else {
+    if (ctx.skipDays?.has(p.date)) {
+      include = false;
+      issues.push({ level: "warn", text: tr("ตรงวันที่ตั้งว่าไม่ลง — ไม่ได้ติ๊กให้ ย้ายวันหรือติ๊กเองได้", "On a skipped day — unticked. Move it or tick it yourself.") });
+    }
     const sameDay = ctx.existing.filter((e) => e.date === p.date);
     if (sameDay.some((e) => normTitle(e.title) === normTitle(p.title))) {
       include = false;
