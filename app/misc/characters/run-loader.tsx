@@ -10,7 +10,7 @@ import { useT } from "@/components/i18n";
 import { CHARACTERS, characterRun } from "@/lib/characters-3d";
 
 type Runner = { box: HTMLElement; flip: HTMLElement; size: number; x: number; y: number; d: 1 | -1 };
-const COLOR: Record<string, string> = { "pink-girl": "#f9a8d4", "blonde-pink": "#fcd34d", "punk-pink": "#c084fc" };
+const COLOR: Record<string, string> = { "pink-girl": "#f9a8d4", "blonde-pink": "#fcd34d", "punk-pink": "#c084fc", bunpink: "#fda4af" };
 const place = (r: Runner) => `translate3d(${(r.x - r.size / 2).toFixed(1)}px,${(r.y - r.size * 0.62).toFixed(1)}px,0)`;
 
 /** ขยับทุกตัว 1 จังหวะ: ตัวแรกไปหาเป้า ตัวถัดไปตามหลังตัวหน้า */
@@ -29,7 +29,7 @@ export function RunLoader({ lead, value, stage, heavy }: { lead: string; value: 
   const t = useT();
   const root = useRef<HTMLDivElement>(null), heavyRef = useRef(heavy);
   const goHeavy = useRef<() => void>(() => {});
-  const at = Math.max(0, CHARACTERS.findIndex((c) => c.key === lead)), order = [...CHARACTERS.slice(at), ...CHARACTERS.slice(0, at)].slice(0, 3);
+  const at = Math.max(0, CHARACTERS.findIndex((c) => c.key === lead)), order = [...CHARACTERS.slice(at), ...CHARACTERS.slice(0, at)];
 
   useEffect(() => {
     const el = root.current; if (!el) return;
@@ -38,7 +38,7 @@ export function RunLoader({ lead, value, stage, heavy }: { lead: string; value: 
     let w = el.clientWidth, h = el.clientHeight, raf = 0, last = performance.now(), puff = 0, pointer: [number, number, number] | null = null;
     const list: Runner[] = boxes.map((box, i) => ({ box, flip: box.firstElementChild as HTMLElement, size: 0, x: w * 0.3 - i * 60, y: h * 0.72, d: 1 }));
     const draw = () => list.forEach((r) => { r.box.style.transform = place(r); r.flip.style.transform = `scaleX(${-r.d})`; });
-    const fit = () => { w = el.clientWidth; h = el.clientHeight; list.forEach((r, i) => { r.size = Math.min(150, w * 0.32) * (i ? 0.82 : 1); r.box.style.width = r.box.style.height = `${r.size}px`; if (still) { r.x = w / 2 + (i === 0 ? 0 : i === 1 ? -1 : 1) * r.size * 0.8; r.y = h * 0.78; } }); draw(); };
+    const fit = () => { w = el.clientWidth; h = el.clientHeight; list.forEach((r, i) => { r.size = Math.min(150, w * 0.32) * (i ? 0.82 : 1); r.box.style.width = r.box.style.height = `${r.size}px`; if (still) { r.x = w / 2 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * r.size * 0.8; r.y = h * 0.78; } }); draw(); };
     fit();
     const size = new ResizeObserver(fit); size.observe(el);
     if (still) return () => size.disconnect();

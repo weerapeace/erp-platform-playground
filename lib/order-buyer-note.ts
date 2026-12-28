@@ -21,3 +21,20 @@ export function isGiftOrder(raw: unknown): boolean {
   const g = (raw as RawLike)?.line_shopping?.isGift;
   return g === true || g === "true";
 }
+
+const CARD_RE = /การ์ด|card|อวยพร|ข้อความ(?:แนบ|ถึง)|วันเกิด|birthday|hbd|ครบรอบ|anniversary|valentine|วาเลนไทน์|ขอบคุณ(?:แม่|พ่อ)|congrat|ยินดี(?:ด้วย|กับ)|รับปริญญา|graduat/i;
+const WRAP_RE = /ห่อ|ริบบิ้น|ribbon|wrap/i;
+/** ปฏิเสธ: "ไม่ใส่การ์ด" "ไม่ต้องห่อ" "no card" = ไม่ได้ขอ */
+const NO_RE = /ไม่(?:ต้องการ|ต้อง|เอา|รับ|ขอ)?\s*(?:ใส่|เขียน|แนบ|มี)?\s*(?:การ์ด|ห่อ)|(?:\bno|\bwithout|don'?t)\s+(?:gift\s*)?(?:card|wrap)/gi;
+/** "ห่อเป็นของขวัญวันเกิด" = บอกว่าห่อเป็นอะไร ไม่ได้ขอการ์ด (นับเฉพาะตอนมีคำว่าห่อด้วย) */
+const GIFT_FOR_RE = /ของขวัญ(?:ใน|สำหรับ)?\s*(?:วันเกิด|(?:วัน)?ครบรอบ|(?:วัน)?วาเลนไทน์|(?:วัน)?รับปริญญา)|(?:birthday|anniversary|valentine'?s?(?:\s+day)?|graduation)\s+(?:gift|present)/gi;
+/**
+ * 🎁 ลูกค้าขอ "การ์ด" หรือ "ห่อ" (ตัวอ่านเดียวของทั้งระบบ — รายการงานพิเศษ · ฟอร์มคำสั่งพิเศษ · หน้าแพ็ก)
+ *   พูดถึงห่ออย่างเดียว = wrap · การ์ดอย่างเดียว = card · ทั้งคู่ = ทั้งสอง · ทั้งคู่ false = ไม่ชัด (เช่น "เป็นของขวัญ") ห้ามเดาว่าเป็นการ์ด
+ *   บั๊ก 2026-12-27: "use a gift wrap" รายการขึ้น "ห่อ" แต่ฟอร์มติ๊ก "การ์ดธรรมดา" เพราะอ่านคนละตัว
+ */
+export function noteGiftWants(note: string | null | undefined): { card: boolean; wrap: boolean } {
+  const s = (note ?? "").replace(NO_RE, " ");
+  const wrap = WRAP_RE.test(s);
+  return { card: CARD_RE.test(wrap ? s.replace(GIFT_FOR_RE, " ") : s), wrap };
+}

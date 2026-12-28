@@ -248,7 +248,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
 }
 
 /** งานพิเศษที่ส่งให้หน้าแพ็ค (เปิดออเดอร์ / หลังติ๊ก / เช็กอีกครั้ง ใช้รูปเดียวกัน) */
-const specialPayload = (s: OrderSpecial) => ({ instructions: s.instructions, gift_cards: s.gift_cards, card_wanted: s.card_wanted, special_state: s.state });
+const specialPayload = (s: OrderSpecial) => ({ instructions: s.instructions, gift_cards: s.gift_cards, card_wanted: s.card_wanted, wrap_only: s.wrap_only, special_state: s.state });
 
 /** 🔒 ด่านจบออเดอร์: งานพิเศษยังไม่ติ๊กครบ → คำตอบ 409 · ผ่าน = null (ปิดสวิตช์/งานส่งตาม = ไม่ตรวจ) */
 async function specialGate(admin: Admin, orderId: string, lang: Lang, hint?: string): Promise<NextResponse | null> {

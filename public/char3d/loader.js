@@ -1,6 +1,6 @@
 /**
  * ตัวโหลดหน้าปั้นตัวละคร 3D (ในกรอบของ /misc/characters) — โหลดไฟล์ข้อมูล → เก็บไว้ในเครื่อง → คลาย → เริ่ม app.js
- *   หน้าแม่เรียก contentWindow.char3dOpen(host) · host = { slug, character, version, bytes, partSize, part(i), look, changed, save, photo, progress, setup, heavy, ready, fail }
+ *   หน้าแม่เรียก contentWindow.char3dOpen(host) · host = { slug, character, version, bytes, partSize, part(i), look, changed, save, shot, progress, setup, heavy, ready, fail }
  *   รูปแบบไฟล์ = scripts/char3d-pack.mjs · คู่มือ docs/characters-3d.md
  */
 (() => {
@@ -51,6 +51,7 @@
     try { localStorage.setItem(flag, version); } catch { /* ที่เก็บปิดไว้ */ }
   };
   window.char3dSkip = (moving) => {
+    if (window.char3dRec) return false;   // กำลังอัดวิดีโอ = วาดทุกเฟรม
     const now = performance.now(), rest = now - touched;
     let away = false; try { away = !window.parent.document.hasFocus(); } catch { /* เปิดนอก ERP */ }
     const gap = moving || held || rest < 2500 ? 1000 / 60 : away || rest > 60_000 ? 120 : 60;
@@ -74,6 +75,7 @@
   };
 
   window.char3dOpen = async (host) => {
+    window.char3dShot = host.shot;   // รูป/วิดีโอจากห้องถ่าย → หน้าแม่เปิดหน้าต่างดูผล
     try {
       const blob = await download(host); host.progress(1);
       const buf = await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
