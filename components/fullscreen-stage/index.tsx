@@ -52,7 +52,7 @@ export type FullscreenStageState = {
 const parseBool = (v: unknown) => (typeof v === "boolean" ? v : null);
 
 /** active = หน้านี้กำลังโชว์กระดานอยู่ไหม (เช่น อยู่แท็บอื่น = false → ไม่เต็มจอ ไม่ฟังคีย์ แม้เป็นมือถือ) */
-export function useFullscreenStage(prefKey: string, opts: { hotkey?: boolean; active?: boolean; defaultOn?: boolean; autoHide?: boolean; float?: boolean; phoneAlways?: boolean } = {}): FullscreenStageState {
+export function useFullscreenStage(prefKey: string, opts: { hotkey?: boolean; active?: boolean; defaultOn?: boolean; autoHide?: boolean; float?: boolean; phoneAlways?: boolean; /** Esc นี้หน้ายังใช้อยู่ไหม (มีของเลือก/ถืออยู่) → true = ยังไม่ออกเต็มจอ ให้หน้ายกเลิกงานนั้นก่อน */ escBusy?: () => boolean } = {}): FullscreenStageState {
   const { active = true, defaultOn = false, autoHide = false, float = false, phoneAlways = true } = opts;
   const hotkey = (opts.hotkey ?? true) && active;
   const [saved, setSaved] = useUserPref<boolean>(prefKey, defaultOn, parseBool);
@@ -80,7 +80,7 @@ export function useFullscreenStage(prefKey: string, opts: { hotkey?: boolean; ac
   const toggle = useCallback(() => set(!on), [set, on]);
 
   // Esc = ออก (บนมือถือไม่มีคีย์บอร์ดจริง ไม่ต้องจดชั้น)
-  useEscLayer(on && !phone, () => set(false));
+  useEscLayer(on && !phone, () => { if (!opts.escBusy?.()) set(false); });
   // อยู่ในกรอบแอปเดี่ยว → ให้เชลล์ซ่อนหัวแอป + แถบเมนูแอป
   usePageWantsFullFrame(on);
 

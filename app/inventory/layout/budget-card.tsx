@@ -10,10 +10,9 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
 import { floorBudget, baht, type BudgetRow } from "@/lib/warehouse-prices";
-import { ZONE_KIND_LABEL, type WhLayoutTree, type WhZoneKind } from "@/lib/warehouse-layout";
+import { ZONE_KIND_EN, ZONE_KIND_LABEL, type WhLayoutTree } from "@/lib/warehouse-layout";
 import { useShopModels } from "./library-panel";
 
-const ZONE_EN: Record<WhZoneKind, string> = { lift: "Lift / stairs", door: "Loading door", pack: "Packing", aisle: "Aisle", nogo: "No-go", other: "Other zone", paint: "Floor colour zone" };
 
 export function BudgetCard({ tree, floorId }: { tree: WhLayoutTree; floorId: string }) {
   const t = useT();
@@ -28,7 +27,7 @@ export function BudgetCard({ tree, floorId }: { tree: WhLayoutTree; floorId: str
     const zones = tree.zones.filter((z) => z.floor_id === floorId);
     const zm = new Map(zones.map((z) => [z.id, z]));
     return floorBudget((tree.items ?? []).filter((x) => x.floor_id === floorId), tree.racks.filter((r) => r.floor_id === floorId), zones,
-      (id) => { const z = zm.get(id); return z?.label || (z ? t(ZONE_KIND_LABEL[z.kind], ZONE_EN[z.kind]) : ""); }, modelPrice);
+      (id) => { const z = zm.get(id); return z?.label || (z ? t(ZONE_KIND_LABEL[z.kind], ZONE_KIND_EN[z.kind]) : ""); }, modelPrice);
   }, [ok, models, tree, floorId, t]);
   if (!b || !b.count) return null;
   const row = (r: BudgetRow, label: string) => (

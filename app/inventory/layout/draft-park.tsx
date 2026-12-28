@@ -2,7 +2,7 @@
 
 /**
  * คลัง 3D — โหมดทดลองวางผัง + ที่พักชั้นวาง (2026-12-04 · เจ้าของเลือก ร่างแบบ A · ที่พักแบบ A · ข้อเสนอ 1-5)
- *   DraftEntry = ปุ่ม "ทดลองวางผัง" + เปิดร่างของทีม (แถวที่อยู่ ตอนจัดผังชั้น)
+ *   FloorMenu  = ปุ่ม "ชั้นนี้": พิมพ์ผัง · ของทั้งชั้น · ทดลองวางผัง · เปิดร่างของทีม · ห้องตัวอย่าง
  *   DraftBar   = แถบเหลือง "กำลังทดลอง · ร่าง X" — สลับร่าง · ตั้งชื่อ · ทำสำเนา · พิมพ์ · เทียบกับผังจริง · ทิ้งร่าง · ใช้ผังนี้จริง · ออก
  *   ParkStrip  = แถบที่พัก (ลอยล่างภาพ · มือถือเลื่อนซ้ายขวาได้): ชิ้นที่พักอยู่ + "วางกลับ" (ถือแล้วแตะพื้น) · "ย้ายไปที่พัก" ของชิ้นที่เลือก
  * แผงนี้ไม่ยิง API เอง — ทุกปุ่มเรียกฟังก์ชันจาก warehouse-view.tsx (บันทึก/ย้อนกลับ/ยืนยันอยู่ที่นั่น) · คู่มือ docs/warehouse-layout-3d.md
@@ -10,33 +10,48 @@
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
+import { Popover } from "@/components/popover";
 import type { WhRoom } from "@/lib/warehouse-rooms";
 import type { WhFloorVersion } from "@/lib/warehouse-layout";
 
 const btn = "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 
-/** ปุ่มเริ่มทดลอง + เปิดร่างที่ทีมทำไว้ (โชว์ตอนจัดผังชั้น และยังไม่ได้อยู่ในร่าง) */
-export function DraftEntry({ drafts, busy, onNew, onOpen, rooms = [], onRoom }: { drafts: WhFloorVersion[] | null; busy: boolean; onNew: () => void; onOpen: (id: string) => void; /** ห้องตัวอย่างที่ใส่ชั้นนี้ได้ */ rooms?: WhRoom[]; onRoom?: (key: string) => void }) {
+/** เมนู "ชั้นนี้" (2026-12-28 · รวมพิมพ์ผัง + ของทั้งชั้น + ร่าง ไว้ปุ่มเดียว) */
+export function FloorMenu({ floorId, floorName, onList, draftOff, drafts, busy, onNew, onOpen, rooms = [], onRoom }: {
+  floorId: string; floorName: string; onList: () => void;
+  /** ทดลองวางผังตอนนี้ไม่ได้เพราะอะไร (ไม่ส่ง = ได้) · null = คนนี้ไม่มีสิทธิ์จัดผัง ไม่ต้องโชว์ */
+  draftOff?: string | null;
+  drafts: WhFloorVersion[] | null; busy: boolean; onNew: () => void; onOpen: (id: string) => void; /** ห้องตัวอย่างที่ใส่ชั้นนี้ได้ */ rooms?: WhRoom[]; onRoom?: (key: string) => void;
+}) {
   const t = useT(), list = drafts ?? [];
+  const row = "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+  const sec = "px-2.5 pb-0.5 pt-2 text-xs text-slate-500";
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      <button type="button" onClick={onNew} disabled={busy} title={t("คัดลอกผังชั้นนี้เป็นร่าง แล้วลองจัดใหม่ — ไม่กระทบผังจริง ของในช่อง หรือสต็อก", "Copy this floor to a draft and try changes. The real layout, bin contents and stock stay the same")}
-        className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"><Icon name="flask" />{t("ทดลองวางผัง", "Try a layout")}</button>
-      {onRoom && rooms.length > 0 && (
-        <select value="" disabled={busy} onChange={(e) => e.target.value && onRoom(e.target.value)} aria-label={t("วางห้องตัวอย่างเป็นร่าง", "Place a sample room as a draft")} title={t("สร้างร่างใหม่แล้ววางทั้งห้องให้ — ของเดิมไปอยู่ที่พักในร่าง ผังจริงไม่เปลี่ยน", "Creates a draft with the whole room placed. Existing pieces go to parking in the draft; the real layout is unchanged")}
-          className="h-7 max-w-[11rem] rounded-md border border-amber-300 bg-white px-1.5 text-xs text-amber-800">
-          <option value="">{t("ห้องตัวอย่าง", "Sample rooms")} ({rooms.length})</option>
-          {rooms.map((r) => <option key={r.key} value={r.key}>{t(r.th, r.en)} · {r.w}×{r.d} {t("ม.", "m")}</option>)}
-        </select>
+    <Popover panelClassName="w-64 overflow-y-auto p-1" trigger={(toggle, open) => (
+      <button type="button" onClick={toggle} aria-expanded={open} aria-haspopup="menu" title={t("พิมพ์ผัง · ของทั้งชั้น · ทดลองวางผัง", "Print, contents and drafts for this floor")}
+        className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs ${open ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon name="stack-2" />{t("ชั้นนี้", "This floor")}<Icon name="chevron-down" /></button>
+    )}>
+      {(close) => (
+        <div role="menu" aria-label={t(`ชั้น ${floorName}`, `Floor ${floorName}`)}>
+          <a role="menuitem" href={`/inventory/layout/print?f=${floorId}`} target="_blank" rel="noopener" onClick={close} className={row}><Icon name="printer" />{t("พิมพ์ผังชั้นนี้ (PDF)", "Print this floor (PDF)")}</a>
+          <button role="menuitem" type="button" onClick={() => { close(); onList(); }} className={row}><Icon name="package" />{t("ของทั้งชั้น · ส่งออก Excel", "Everything on this floor · Excel")}</button>
+          {draftOff !== null && (
+            <>
+              <div className="my-1 border-t border-slate-100" />
+              <button role="menuitem" type="button" disabled={busy || !!draftOff} onClick={() => { close(); onNew(); }} className={row}><Icon name="flask" /><span className="min-w-0 flex-1">{t("ทดลองวางผัง (ร่างใหม่)", "Try a layout (new draft)")}<span className="block text-[11px] text-slate-500">{draftOff ?? t("ไม่กระทบผังจริง", "The real layout stays unchanged")}</span></span></button>
+              {!draftOff && list.length > 0 && <div className={sec}>{t("เปิดร่างของทีม", "Open a team draft")}</div>}
+              {!draftOff && list.map((d) => (
+                <button key={d.id} role="menuitem" type="button" disabled={busy} onClick={() => { close(); onOpen(d.id); }} className={row}><Icon name="edit" /><span className="min-w-0 flex-1 truncate">{d.label || t("ร่าง", "Draft")}{d.created_by_name ? ` · ${d.created_by_name.split("@")[0]}` : ""}</span></button>
+              ))}
+              {!draftOff && onRoom && rooms.length > 0 && <div className={sec}>{t("ห้องตัวอย่าง (วางเป็นร่าง)", "Sample rooms (placed as a draft)")}</div>}
+              {!draftOff && onRoom && rooms.map((r) => (
+                <button key={r.key} role="menuitem" type="button" disabled={busy} onClick={() => { close(); onRoom(r.key); }} className={row}><Icon name="home" />{t(r.th, r.en)}<span className="ml-auto text-xs text-slate-400">{r.w}×{r.d} {t("ม.", "m")}</span></button>
+              ))}
+            </>
+          )}
+        </div>
       )}
-      {list.length > 0 && (
-        <select value="" disabled={busy} onChange={(e) => e.target.value && onOpen(e.target.value)} aria-label={t("เปิดร่างของทีม", "Open a team draft")}
-          className="h-7 rounded-md border border-amber-300 bg-white px-1.5 text-xs text-amber-800">
-          <option value="">{t("เปิดร่าง", "Open draft")} ({list.length})</option>
-          {list.map((d) => <option key={d.id} value={d.id}>{d.label || t("ร่าง", "Draft")}{d.created_by_name ? ` · ${d.created_by_name.split("@")[0]}` : ""}</option>)}
-        </select>
-      )}
-    </span>
+    </Popover>
   );
 }
 

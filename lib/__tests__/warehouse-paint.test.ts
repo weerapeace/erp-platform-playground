@@ -56,7 +56,7 @@ describe("ทาสีผนังด้านนอกตึก (หน้า�
     const b = { id: "b1", name: "A", pos_x: 0, pos_y: 0, width: 10, depth: 8 } as never;
     const run = (wall_paint: unknown) => {
       const out = { boxes: [], plates: [], labels: [], prisms: [] } as { boxes: { color: string; tex?: string; pick?: string }[]; plates: never[]; labels: never[]; prisms: never[] };
-      drawBuildingExterior(b, [{ id: "f1", wall_paint }, { id: "f2" }] as never, () => [], { floorH: 3, sel: false, editable: false, night: false, lit: new Set() } as never, out as never);
+      drawBuildingExterior(b, [{ id: "f1", wall_paint }, { id: "f2" }] as never, () => [], { sel: false, editable: false, night: false, lit: new Set() } as never, out as never);
       return out.boxes;
     };
     expect(run(null).some((x) => x.color === "#FF0000")).toBe(false);

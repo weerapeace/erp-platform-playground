@@ -20,7 +20,7 @@ describe("ตึกด้านนอกเปิดโล่งตามผน�
   const floors = [{ id: "f1" }, { id: "f2" }] as WhFloor[];
   const run = (parts: WhFloorPart[]) => {
     const out: ExtOut = { boxes: [], plates: [], labels: [], prisms: [] };
-    drawBuildingExterior(b, floors, (fid) => (fid === "f1" ? parts : []), { floorH: 3, sel: false, editable: false, night: false, lit: new Set() }, out);
+    drawBuildingExterior(b, floors, (fid) => (fid === "f1" ? parts : []), { sel: false, editable: false, night: false, lit: new Set() }, out);
     return out.boxes.filter((x) => x.pick === "bf:f1");
   };
   it("ชั้นที่ไม่ได้ลบผนัง = ก้อนผนังทึบเต็มชั้นแบบเดิม", () => {

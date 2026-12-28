@@ -22,6 +22,8 @@ import type { WhLayoutResponse } from "@/lib/warehouse-layout";
 import { allHolders, codeRange, scopeLabel, scopePreset, splitByZone, type CountPart, type ScopePreset } from "@/lib/stock-count-parts";
 import { layoutTreeOf, loadWarehouseLayout } from "./shared";
 import { useWh3dView, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
+import { Wh3dBasicToolbox } from "@/components/warehouse-3d/tools";
+import type { StageTool } from "@/components/warehouse-3d";
 
 export type ScopeBusy = Map<string, { count_id: string; count_no: string | null; part: CountPart }>;
 
@@ -78,6 +80,7 @@ export function WarehouseScopePickerModal({ open, onClose, onConfirm, busy, roun
   const codeOf = (id: string) => holders.find((h) => h.id === id)?.code ?? "?";
   const overlaps = ids.filter((id) => busy?.has(id));
 
+  const [tool, setTool] = useState<StageTool>("select");
   const view = useWh3dView();   // แถบมุมมอง 3D ของกลาง (ผนัง · ซ่อนชื่อ) จำต่อคน
   const model = useMemo(() => {
     if (!tree || !data || !fl) return null;
@@ -143,7 +146,7 @@ export function WarehouseScopePickerModal({ open, onClose, onConfirm, busy, roun
                 {floors.map((f) => <option key={f.floor.id} value={f.floor.id}>{f.building.name || `ตึก ${f.building.code}`} · ชั้น {f.floor.name}</option>)}
               </select>
             )}
-            {model && <Warehouse3D model={model} onPick={onStagePick} corner={<Wh3dViewBar view={view} />} className="h-[40vh] min-h-[260px] lg:h-[calc(94vh-280px)] lg:min-h-[360px]" />}
+            {model && <Warehouse3D model={model} onPick={onStagePick} tool={tool} toolbox={<Wh3dBasicToolbox prefKey="wh3d_basic_toolbox" tool={tool} setTool={setTool} />} corner={<Wh3dViewBar view={view} />} className="h-[40vh] min-h-[260px] lg:h-[calc(94vh-280px)] lg:min-h-[360px]" />}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
               {([["busy", "เลือกแล้ว"], ["diff", "มีคนนับอยู่"], ["no", "ไม่ได้เลือก"]] as const).map(([k, t]) => (
                 <span key={k} className="inline-flex items-center gap-1.5"><span className="inline-block h-3 w-3 rounded-sm border border-black/10" style={{ background: COUNT_TINT[k] }} />{t}</span>

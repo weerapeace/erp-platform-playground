@@ -10,7 +10,8 @@ import { ConfirmDialog } from "@/components/modal";
 import { InlineEdit } from "@/components/inline-edit";
 import { useT } from "@/components/i18n";
 import { EmptyState } from "@/components/state-views";
-import type { WhBuilding, WhFloor, WhLayoutTree } from "@/lib/warehouse-layout";
+import { floorBases, type WhBuilding, type WhFloor, type WhLayoutTree } from "@/lib/warehouse-layout";
+import { isOpenDeck } from "@/components/warehouse-3d/exterior";
 import { MiniPlan } from "./building-tools";
 import type { EditApi } from "./panels";
 
@@ -74,7 +75,8 @@ export function BuildingCards({ tree, siteId, canEdit, menu, api, act, onFloor, 
       <CardViewBar gallery={gallery} count={t(`${list.length} ตึก`, `${list.length} building(s)`)}>{canEdit && add}</CardViewBar>
       <CardGrid gallery={grid} isEmpty={!list.length} className="items-start" empty={<EmptyState title={t("ยังไม่มีตึกในสาขานี้", "No buildings here yet")} hint={canEdit ? t("กดเพิ่มตึกเพื่อเริ่ม", "Add a building to start") : undefined} />}>
         {list.map((b) => {
-          const floors = floorsOf(b.id);
+          const floors = floorsOf(b.id), ups = [...floors].sort((x, y) => x.sort - y.sort), top = ups[ups.length - 1];
+          const deck = ups.length > 1 && isOpenDeck((tree.parts ?? []).filter((p) => p.floor_id === top.id), b.width, b.depth), high = floorBases(ups)[ups.length - (deck ? 1 : 0)];
           return (
             <section key={b.id} aria-label={b.name} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3" onContextMenu={(e) => { if (!e.shiftKey) buildingMenu(e, b); }}>
               <div className="flex items-center gap-1.5 text-sm">
@@ -82,7 +84,7 @@ export function BuildingCards({ tree, siteId, canEdit, menu, api, act, onFloor, 
                 <Name value={b.name} max={80} canEdit={canEdit} label={t(`แก้ชื่อ ${b.name}`, `Rename ${b.name}`)} onSave={(v) => act(() => api.updateBuilding(b.id, { name: v }))} />
                 <button type="button" className={ib} onClick={(e) => buildingMenu(e, b)} title={t("คำสั่งของตึก", "Building menu")} aria-label={t(`คำสั่งของ ${b.name}`, `${b.name} menu`)}><Icon value="i:dots-vertical" /></button>
               </div>
-              <p className="mb-2 text-xs text-slate-500">{t(`${b.width} × ${b.depth} ม. · ${floors.length} ชั้น`, `${b.width} × ${b.depth} m · ${floors.length} floor(s)`)}</p>
+              <p className="mb-2 text-xs text-slate-500">{t(`${b.width} × ${b.depth} ม. · สูง ${high} ม. · ${floors.length} ชั้น`, `${b.width} × ${b.depth} m · ${high} m tall · ${floors.length} floor(s)`)}</p>
               <div className="space-y-1.5">
                 {floors.map((f, i) => (
                   <div key={f.id} onContextMenu={(e) => { if (canEdit && !e.shiftKey) floorMenu(e, f, i, floors.length); }} className="relative flex items-center gap-2 rounded-lg border border-slate-200 p-1.5 text-sm focus-within:border-blue-400 hover:border-blue-400 hover:bg-blue-50">
