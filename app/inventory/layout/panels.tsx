@@ -37,7 +37,7 @@ import { hookRackGlb } from "@/components/warehouse-3d/models-hooks";
 /** หน้าอัปโหลดคลังโมเดล 3D กลาง (ราวตะขอ → ส่งไฟล์ .glb เข้าคลัง) — โหลดเฉพาะตอนกด */
 const HookUploadModal = nextDynamic(() => import("@/components/model-library/upload-flow").then((m) => m.ModelUploadModal), { ssr: false });
 
-import {
+import { ZONE_KIND_EN,
   rackTotalHeight, rackTotalLimit, levelHeightsForTotal, RACK_HEIGHT_PRESETS, LEN_UNITS, toLenUnit, fromLenUnit, type LenUnit,
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
@@ -820,7 +820,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             <label className="block py-1 text-sm">
               <span className="text-slate-500">ประเภท</span>
               <select className={`${input} mt-0.5`} value={zone.kind} onChange={(e) => api.updateZone(zone.id, { kind: e.target.value as WhZoneKind })}>
-                {ZONE_KINDS.filter((k) => k !== "paint").map((k) => <option key={k} value={k}>{ZONE_KIND_LABEL[k]}</option>)}
+                {ZONE_KINDS.filter((k) => k !== "paint").map((k) => <option key={k} value={k}>{tr(ZONE_KIND_LABEL[k], ZONE_KIND_EN[k])}</option>)}
               </select>
             </label>
             {ZONE_STYLES[zone.kind] && (
@@ -864,8 +864,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             <p className="mb-2 text-xs text-slate-500">ลากชิ้นในภาพเพื่อย้าย · ลากที่ว่าง = ตีกรอบเลือกหลายชิ้น (Shift เพิ่ม · Ctrl เอาออก) · คลิกขวาลาก = หมุนมุมมอง · กดลูกกลิ้งลาก = เลื่อน · กดค้างที่ชิ้นแล้วลากวน = หมุน</p>
             <button type="button" className={`${btn} w-full ${api.held === "rack" ? heldCls : ""}`} onClick={() => api.hold({ kind: "rack" })} aria-pressed={api.held === "rack"}><Icon name="plus" />{api.held === "rack" ? "คลิกพื้นเพื่อวางชั้นวาง…" : "เพิ่มชั้นวาง"}</button>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              {(["lift", "door", "pack", "aisle", "nogo"] as WhZoneKind[]).map((k) => (
-                <button key={k} type="button" className={btn} onClick={() => api.addZone(k)}><Icon name="plus" />{ZONE_KIND_LABEL[k]}</button>
+              {(["lift", "door", "pack", "aisle", "nogo", "void"] as WhZoneKind[]).map((k) => (
+                <button key={k} type="button" className={btn} onClick={() => api.addZone(k)} title={k === "void" ? tr("ตรงนี้ไม่มีพื้น มองทะลุลงชั้นล่าง (ชั้นลอย / โถงสูง)", "No floor here, open to the level below (mezzanine / double height)") : undefined}><Icon name="plus" />{tr(ZONE_KIND_LABEL[k], ZONE_KIND_EN[k])}</button>
               ))}
             </div>
           </div>

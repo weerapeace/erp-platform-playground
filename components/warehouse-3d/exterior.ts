@@ -36,6 +36,16 @@ export function perimeterOpenings(parts: WhFloorPart[], W: number, D: number, fl
   return out;
 }
 
+/** ประตู/หน้าต่างบนผนังพิเศษที่วางแทนผนังรอบตึก (เช่น ประตูกระจกหน้าร้าน) */
+function openingsOnOutWalls(parts: WhFloorPart[], W: number, D: number, floorH: number): Opening[] {
+  const segs = wallSegments(parts, W, D);
+  return parts.flatMap((p) => {
+    if (!isOpening(p.kind) || p.kind === "gap" || openingSeg(p, segs)?.side) return [];
+    const face = edgeFace(p, W, D); if (!face) return [];
+    const v = openingVert(p), horiz = face === "n" || face === "s";
+    return [{ face, a: horiz ? p.pos_x : p.pos_y, len: horiz ? p.width : p.depth, sill: v.sill, top: Math.min(v.top, floorH - 0.25), door: p.kind === "door", style: partStyle(p) }];
+  });
+}
 /** ช่องโล่งบนผนังรอบตึกของชั้นนี้ (ยางลบผนัง) → ด้าน → ช่วง [a0,a1] (เรียง · รวมช่วงที่ต่อกัน) */
 export function perimeterGaps(parts: WhFloorPart[], W: number, D: number): Record<Face, [number, number][]> {
   const segs = wallSegments(parts, W, D);
@@ -54,6 +64,28 @@ export function perimeterGaps(parts: WhFloorPart[], W: number, D: number): Recor
     out[f] = m;
   }
   return out;
+}
+const OUT_WALL_H = 2.8, HALF_H = 1.1;
+/** ชิ้นนี้อยู่บนแนวผนังรอบตึกด้านไหน (ผนังพิเศษที่วาดทับช่องโล่ง) · ไม่ใช่ = null */
+function edgeFace(p: WhFloorPart, W: number, D: number): Face | null {
+  const e = 0.02;
+  if (p.width >= p.depth) return p.pos_y + p.depth <= WALL_T + e && p.pos_y < e ? "n" : p.pos_y >= D - e ? "s" : null;
+  return p.pos_x + p.width <= WALL_T + e && p.pos_x < e ? "w" : p.pos_x >= W - e ? "e" : null;
+}
+/** ผนังพิเศษ (กระจก/ครึ่งตัว/รั้ว/ทึบ) ที่วางแทนผนังรอบตึกที่ลบไป → เห็นจากข้างนอกด้วย */
+export function perimeterWalls(parts: WhFloorPart[], W: number, D: number): { face: Face; a: number; len: number; style: string | null }[] {
+  const gaps = perimeterGaps(parts, W, D), out: { face: Face; a: number; len: number; style: string | null }[] = [];
+  for (const p of parts) {
+    const face = p.kind === "wall" ? edgeFace(p, W, D) : null; if (!face) continue;
+    const horiz = face === "n" || face === "s", a0 = horiz ? p.pos_x : p.pos_y, a1 = a0 + (horiz ? p.width : p.depth);
+    for (const [g0, g1] of gaps[face]) { const s = Math.max(a0, g0), e = Math.min(a1, g1); if (e - s > 0.05) out.push({ face, a: s, len: e - s, style: partStyle(p) }); }
+  }
+  return out;
+}
+/** ดาดฟ้าเปิดโล่ง: ลบผนังรอบตึกครบทั้ง 4 ด้าน และวาดขอบ/ผนังแทนไว้ (ใช้กับชั้นบนสุดเท่านั้น) */
+export function isOpenDeck(parts: WhFloorPart[], W: number, D: number): boolean {
+  const g = perimeterGaps(parts, W, D);
+  return (["n", "s", "e", "w"] as Face[]).every((f) => !solidSpans(f === "n" || f === "s" ? W : D, g[f]).length) && parts.some((p) => p.kind === "wall" && partStyle(p) === "half" && edgeFace(p, W, D));
 }
 /** ช่วงผนังทึบของด้านยาว L หลังหักช่องโล่ง (สั้นกว่า 5 ซม. ไม่วาด) */
 export function solidSpans(L: number, gaps: [number, number][]): [number, number][] {
@@ -114,6 +146,8 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
   const glassWall = st.material === "glass";
   const peek = o.peek ?? null;
   let topZ = 0;
+  const topParts = floors.length > 1 ? partsOf(floors[floors.length - 1].id) : [];
+  const deck = topParts.length > 0 && isOpenDeck(topParts, W, D);   // ชั้นบนสุดเป็นดาดฟ้า = ไม่มีผนังเต็ม/หลังคา
   // ฐานตึก
   out.boxes.push({ x: b.pos_x - 0.1, y: b.pos_y - 0.1, z: 0, w: W + 0.2, d: D + 0.2, h: 0.18, color: shade(st.wall, o.night ? -0.65 : -0.35), edges: false, pick: `b:${b.id}`, dragId });
   for (let i = 0; i < n; i++) {
@@ -125,6 +159,7 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
     const pick = f ? `bf:${f.id}` : `b:${b.id}`;
     const lit = !!f && o.night && o.lit.has(f.id);
     const parts = f ? partsOf(f.id) : [];
+    const isDeck = deck && i === n - 1;
     // ผนังรอบตึกที่ลบในหน้าชั้น (ยางลบ = ช่องโล่ง) → ด้านนอกเปิดโล่งตรงนั้นด้วย · ไม่มีช่อง = ก้อนทึบแบบเดิม
     const gaps = perimeterGaps(parts, W, D);
     const faces: [Face, number][] = [["n", W], ["s", W], ["w", D], ["e", D]];
@@ -139,6 +174,25 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
       out.boxes.push({ x: b.pos_x, y: b.pos_y, z, w: W, d: D, h: 0.12, color: shade(st.wall, o.night ? -0.6 : -0.3), opacity: op, edges: false, pick, dragId });
       for (const [face] of faces) for (const [s0, s1] of spans.get(face)!) out.boxes.push(faceBox(b, face, s0, s1 - s0, z, FH, WALL_T, -WALL_T, wallFill, { opacity: wallOp, glow: glassWall && lit, pick, dragId }));
     }
+    // ผนังพิเศษที่วางแทนผนังรอบตึก (กระจกหน้าร้าน · ขอบกันตก) — เห็นจากข้างนอกตามจริง
+    const FHW = isDeck ? OUT_WALL_H : FH - BAND_H;
+    const outWall = (box: (z0: number, h: number, color: string, x: Partial<StageBox>) => StageBox, style: string | null) => {
+      const base = { opacity: op, pick, dragId }, glass = { opacity: Math.min(op, 0.6), glow: lit, pick, dragId }, gc = lit ? GLASS_LIT : o.night ? GLASS_NIGHT : GLASS_DAY;
+      if (style === "glass") out.boxes.push(box(0, FHW, gc, glass));
+      else if (style === "half") out.boxes.push(box(0, HALF_H, wallC, base));
+      else if (style === "fence") out.boxes.push(box(0, FHW, frame, { ...base, opacity: Math.min(op, 0.35) }));
+      else if (style === "half_glass" || style === "smart") out.boxes.push(box(0, HALF_H, wallC, base), box(HALF_H, FHW - HALF_H, gc, glass));
+      else out.boxes.push(box(0, FHW, wallC, base));
+    };
+    for (const w of perimeterWalls(parts, W, D)) outWall((z0, h, color, x) => faceBox(b, w.face, w.a, w.len, z + z0, h, WALL_T, -WALL_T, color, x), w.style);
+    if (isDeck) {
+      // ห้องบันไดบนดาดฟ้า: ผนังข้างใน + ประตู เห็นจากข้างนอก (ไม่มีหลังคาคลุมทั้งชั้น)
+      for (const p of parts) {
+        if (edgeFace(p, W, D)) continue;
+        if (p.kind === "wall") outWall((z0, h, color, x) => ({ x: b.pos_x + p.pos_x, y: b.pos_y + p.pos_y, z: z + z0, w: p.width, d: p.depth, h, color, edges: false, ...x }), partStyle(p));
+        else if (p.kind === "door") out.boxes.push({ x: b.pos_x + p.pos_x - (p.width < p.depth ? 0.03 : 0), y: b.pos_y + p.pos_y - (p.width < p.depth ? 0 : 0.03), z, w: p.width + (p.width < p.depth ? 0.06 : 0), d: p.depth + (p.width < p.depth ? 0 : 0.06), h: openingVert(p).top, color: "#8E8C85", opacity: op, edges: false, pick, dragId });
+      }
+    }
     // ทาสีผนังด้านนอกตึก (รอบ 4b · ข้อเสนอ 2): ต่อชั้น ต่อด้าน · สองสี = แบ่งที่ความสูง sh ของชั้นนั้น
     if (f?.wall_paint && !glassWall) for (const [face] of faces) {
       const sp = f.wall_paint[face]?.o;
@@ -147,6 +201,7 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
       for (const [z0, z1, c] of bands) if (z1 - z0 > 0.01) for (const [s0, s1] of spans.get(face)!)
         out.boxes.push(faceBox(b, face, s0, s1 - s0, z + z0, z1 - z0, 0.01, 0.002, o.night ? shade(c, -0.45) : c, { opacity: op, pick, dragId, ...(sp.f ? { tex: sp.f } : {}) }));
     }
+    if (isDeck) { topZ = z; continue; }   // ดาดฟ้า: ไม่มีขอบเพดาน/หน้าต่าง
     // ขอบแบ่งชั้น
     out.boxes.push({ x: b.pos_x - 0.08, y: b.pos_y - 0.08, z: z + FH - BAND_H, w: W + 0.16, d: D + 0.16, h: BAND_H, color: band, opacity: op, edges: false, pick, dragId });
     if (lifted) { topZ = z + FH; continue; }
@@ -160,7 +215,7 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
       for (const [face, L] of faces) for (let a = 0; a <= L + 1e-6; a += Math.max(1.2, L / Math.max(1, Math.round(L / 1.5)))) { const c = Math.min(a, L); if (inSpan(face, c, c)) out.boxes.push(faceBox(b, face, c - 0.04, 0.08, z, FH - BAND_H, 0.05, 0, frame, { pick, dragId })); }
     }
     // หน้าต่าง/ประตู: ของจริงในชั้นนี้ → ไม่มีเลย + เปิดลายอัตโนมัติ = ลายอัตโนมัติ (ไม่วางบนช่วงที่ลบผนัง)
-    let ops = perimeterOpenings(parts, W, D, FH);
+    let ops = [...perimeterOpenings(parts, W, D, FH), ...openingsOnOutWalls(parts, W, D, FH)];
     if (!ops.length && st.autoWindows) ops = autoOpenings(W, D, FH, i === 0).filter((w) => inSpan(w.face, w.a, w.a + w.len));
     for (const w of ops) {
       if (glassWall && !w.door) continue;   // ผนังกระจกทั้งด้านอยู่แล้ว
@@ -186,7 +241,8 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
   const roofC = o.night ? shade(st.roofColor, -0.45) : st.roofColor;
   const rp = `b:${b.id}`;
   let roofH = 0.5;
-  if (st.roof === "flat") {
+  if (deck) roofH = HALF_H;   // ดาดฟ้า: ขอบกันตกมาจากผนังครึ่งตัวที่วางในชั้น
+  else if (st.roof === "flat") {
     out.plates.push({ x: b.pos_x, y: b.pos_y, z: T + 0.005, w: W, d: D, color: roofC, opacity: roofOp, pick: rp, dragId });
     const pc = shade(wallC, -0.12), t = 0.18, ph = 0.5;
     for (const r of [{ x: 0, y: 0, w: W, d: t }, { x: 0, y: D - t, w: W, d: t }, { x: 0, y: 0, w: t, d: D }, { x: W - t, y: 0, w: t, d: D }])
@@ -214,7 +270,7 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
   }
   // ป้ายชื่อตึกบนผนังหน้า (หลังคาแบน = บนขอบกันตก · แบบอื่น = ชั้นบนสุดใต้ขอบหลังคา) · ชั้นบนสุดกำลังถูกเปิดดู = ไม่วาด
   if (st.sign && !(peek && peek.index >= n - 1)) {
-    const sw = Math.min(W * 0.7, Math.max(2, b.name.length * 0.32 + 1)), sz = st.roof === "flat" ? T + 0.03 : T - BAND_H - 0.55;
+    const sw = Math.min(W * 0.7, Math.max(2, b.name.length * 0.32 + 1)), sz = deck || st.roof === "flat" ? T + 0.03 : T - BAND_H - 0.55;
     out.boxes.push(faceBox(b, "s", W / 2 - sw / 2, sw, sz, 0.45, 0.06, 0.03, "#2C2C2A", { pick: rp, dragId, opacity: roofOp }));
     out.labels.push({ text: b.name, x: b.pos_x + W / 2, y: b.pos_y + D + 0.3, z: sz + 0.23, size: 0.55, color: "#F1EFE8", bg: "none" });
   }

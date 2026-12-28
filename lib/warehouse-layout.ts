@@ -60,7 +60,7 @@ export type WhFloorZone = { id: string; floor_id: string; label: string; kind: W
   /** โซนสี: เป็นโซนของแผนกไหน (departments.id · 2026-12-19) — หน้าแผนก (เช่น โกดัง QC) เปิดการ์ด 3D แล้วโชว์แค่กรอบนี้ · ดู components/dept-zone-3d */
   department_id?: string | null };
 /** paint =โซนสีปูพื้น (ทับพื้นได้ทุกที่ ไม่กันการวางของ · หลายชิ้นชื่อ+สีเดียวกัน = โซนเดียวกัน) */
-export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other" | "paint";
+export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other" | "paint" | "void";
 /** โครงอาคารในชั้น — ประตู/หน้าต่าง = กรอบบนแนวผนัง (ผนังรอบตึก: ตำแหน่งติดลบ/เกินพื้นได้ เพราะผนังอยู่นอกพื้น) */
 export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs" | "gap";
 export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; label: string; pos_x: number; pos_y: number; width: number; depth: number;
@@ -128,11 +128,42 @@ export function floorNeighbor(tree: Pick<WhLayoutTree, "floors">, floorId: strin
   return list[list.findIndex((x) => x.id === floorId) + dir] ?? null;
 }
 /** บันไดเชื่อมชั้น (รอบ ② · 2026-12-10): บันไดชั้นล่าง = ช่องพื้นชั้นนี้ (ชิ้นเสมือน id "hole:<id>" · ไม่บันทึก · ห้ามวางของทับ) */
-export function stairHoles(tree: Pick<WhLayoutTree, "floors" | "parts">, floorId: string): WhFloorPart[] {
-  const below = floorNeighbor(tree, floorId, -1); if (!below) return [];
+export function stairHoles(tree: Pick<WhLayoutTree, "floors" | "parts"> & { zones?: WhFloorZone[] }, floorId: string): WhFloorPart[] {
+  const voids = voidHoles(tree.zones ?? [], floorId);   // โถงโล่ง = ไม่มีพื้น วางของ/เดินไม่ได้ เหมือนช่องบันได
+  const below = floorNeighbor(tree, floorId, -1); if (!below) return voids;
   // ช่องเฉพาะตรงที่ต้องเปิดจริง (ขั้นที่สูงเกิน ความสูงชั้น − ระยะเหนือหัว + ชานพักที่สูงเกิน) — ส่วนที่เหลือเป็นพื้นวางของได้ (2026-12-11)
-  return (tree.parts ?? []).filter((p) => p.floor_id === below.id && p.kind === "stairs")
-    .flatMap((p) => stairHoleRects(p).map((r, i) => ({ ...p, ...r, id: i ? `hole:${p.id}:${i}` : `hole:${p.id}`, floor_id: floorId, label: "" })));
+  return [...voids, ...(tree.parts ?? []).filter((p) => p.floor_id === below.id && p.kind === "stairs")
+    .flatMap((p) => stairHoleRects(p).map((r, i) => ({ ...p, ...r, id: i ? `hole:${p.id}:${i}` : `hole:${p.id}`, floor_id: floorId, label: "" })))];
+}
+// ── โถงโล่ง (2026-12-28 · ชั้นลอย): โซนพื้น kind void = ตรงนั้นไม่มีพื้น มองทะลุลงชั้นล่าง ──
+export const VOID_HOLE = "hole:void:";
+/** โถงโล่งของชั้นนี้เป็นชิ้นเสมือน (ไม่บันทึก) — ใช้กันวางของ/กันเดิน ผ่าน stairHoles */
+export function voidHoles(zones: WhFloorZone[], floorId: string): WhFloorPart[] {
+  return zones.filter((z) => z.floor_id === floorId && z.kind === "void")
+    .map((z) => ({ id: VOID_HOLE + z.id, floor_id: floorId, kind: "stairs", label: "", pos_x: z.pos_x, pos_y: z.pos_y, width: z.width, depth: z.depth }));
+}
+/** พื้นที่เหลือหลังหักโถงโล่ง เป็นสี่เหลี่ยมไม่ทับกัน (ไม่มีโถง = ทั้งชั้นแผ่นเดียว) */
+export function solidFloorRects(W: number, D: number, voids: { pos_x: number; pos_y: number; width: number; depth: number }[]): { x: number; y: number; w: number; d: number }[] {
+  const ys = [...new Set([0, D, ...voids.flatMap((v) => [v.pos_y, v.pos_y + v.depth])].map((y) => Math.min(D, Math.max(0, y))))].sort((a, b) => a - b);
+  const out: { x: number; y: number; w: number; d: number }[] = [];
+  for (let i = 0; i < ys.length - 1; i++) {
+    const y0 = ys[i], y1 = ys[i + 1]; if (y1 - y0 < 1e-6) continue;
+    const cut = voids.filter((v) => v.pos_y < y1 - 1e-6 && v.pos_y + v.depth > y0 + 1e-6).sort((a, b) => a.pos_x - b.pos_x);
+    let x = 0; const spans: [number, number][] = [];
+    for (const v of cut) { if (v.pos_x - x > 1e-6) spans.push([x, Math.min(W, v.pos_x)]); x = Math.max(x, v.pos_x + v.width); }
+    if (W - x > 1e-6) spans.push([x, W]);
+    for (const [a, b] of spans) {
+      const up = out.find((r) => Math.abs(r.y + r.d - y0) < 1e-6 && Math.abs(r.x - a) < 1e-6 && Math.abs(r.w - (b - a)) < 1e-6);
+      if (up) up.d = y1 - up.y; else out.push({ x: a, y: y0, w: b - a, d: y1 - y0 });
+    }
+  }
+  return out;
+}
+/** ทำโถงโล่งตรงนี้ได้ไหม: ชั้นล่างสุดไม่ได้ (ไม่มีชั้นให้มองลงไป) · ต้องไม่มีของวางบนพื้นตรงนั้น */
+export function voidProblem(z: Pick<WhFloorZone, "kind" | "pos_x" | "pos_y" | "width" | "depth">, ground: boolean, racks: { pos_x: number; pos_y: number; width: number; depth: number }[], items: WhFloorItem[]): "ground" | "busy" | null {
+  if (z.kind !== "void") return null;
+  if (ground) return "ground";
+  return [...racks, ...itemBlockers(items)].some((r) => rectsOverlap(z, r)) ? "busy" : null;
 }
 
 /** บันไดของชั้นที่อยู่ใต้ชั้นนี้ (รูปทรงเต็ม) — ใช้วาดช่องบันไดชั้นบน */
@@ -497,7 +528,10 @@ export type WhLayoutResponse = WhLayoutTree & {
 
 /** ป้ายโซนพื้น */
 export const ZONE_KIND_LABEL: Record<WhZoneKind, string> = {
-  lift: "ลิฟต์/บันได", door: "ประตูรับ-ส่งของ", pack: "โต๊ะแพ็ก", aisle: "ทางเดิน", nogo: "ห้ามเข้า", other: "โซนอื่น", paint: "โซนสี",
+  lift: "ลิฟต์/บันได", door: "ประตูรับ-ส่งของ", pack: "โต๊ะแพ็ก", aisle: "ทางเดิน", nogo: "ห้ามเข้า", other: "โซนอื่น", paint: "โซนสี", void: "โถงโล่ง",
+};
+export const ZONE_KIND_EN: Record<WhZoneKind, string> = {
+  lift: "Lift / stairs", door: "Loading door", pack: "Packing", aisle: "Aisle", nogo: "No-go", other: "Other zone", paint: "Floor colour zone", void: "Open to below",
 };
 export const ZONE_KINDS = Object.keys(ZONE_KIND_LABEL) as WhZoneKind[];
 

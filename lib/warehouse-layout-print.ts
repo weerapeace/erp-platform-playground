@@ -38,7 +38,7 @@ export type FloorPlanPrintOpts = {
 export const escapeHtml = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const n2 = (v: number) => Math.round(v * 1000) / 1000;
 const fmt = (v: number) => (Math.round(v * 100) / 100).toLocaleString("th-TH");
-const ZONE_FILL: Record<string, string> = { lift: "#E7E5F8", door: "#DCEAF8", pack: "#DDF2E9", aisle: "#FCEFC7", nogo: "url(#nogo)", other: "#FBEFD8" };
+const ZONE_FILL: Record<string, string> = { lift: "#E7E5F8", door: "#DCEAF8", pack: "#DDF2E9", aisle: "#FCEFC7", nogo: "url(#nogo)", other: "#FBEFD8", void: "#EAF3FB" };
 
 /** ผนัง 1 แนวเป็น SVG (เว้นช่องประตู · หน้าต่าง = เส้นคู่บาง) */
 function wallSvg(seg: WallSeg, openings: WhFloorPart[]): string {

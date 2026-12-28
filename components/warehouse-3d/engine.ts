@@ -277,7 +277,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const r = Math.max(Math.sqrt(w * w + d * d + h * h) / 2, model.tight ? 0.6 : 4);
     const fov = (persp.fov * Math.PI) / 180;
     const fit = r / Math.sin(fov / 2) / Math.min(1, Math.max(persp.aspect, 0.6));
-    orbit.radius = fit * (model.tight ? 0.62 : 0.82); orbit.target.set(0, h * 0.42, 0);
+    const tall = Math.min(1, Math.max(0, h / Math.max(w, d, 1) - 1));   // ตึกสูงหลายชั้น = ถอยเพิ่ม ไม่ให้ชั้นบนสุดหลุดจอ
+    orbit.radius = fit * (model.tight ? 0.62 : 0.82 + tall * 0.24); orbit.target.set(0, h * (0.42 + (model.tight ? 0 : tall * 0.05)), 0);
     orbit.phi = 0.95; orbit.theta = Math.PI / 4;
     applyCamera();
   }

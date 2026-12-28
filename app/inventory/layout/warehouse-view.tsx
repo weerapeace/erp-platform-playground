@@ -30,7 +30,7 @@ import { WallPaintBar, DEFAULT_WALL_BRUSH, type WallBrush } from "./wall-paint-b
 import { applyPaint, faceSpec, isPerim, roomFaces, usedPaintColors, type PaintSpec, type WallFace } from "@/lib/warehouse-paint";
 import { BoardFullscreenButton, type BoardToolGroup } from "@/components/board-kit";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
-import {
+import { voidProblem, VOID_HOLE,
   canPlace, findFreeSpot, findNearestFreeSpot, rotateRect, gapsAround, alignRects, rowBlock, snap as snapTo,
   nextBuildingCode, nextFloorName, nextRackCode, copyFloorLayout, ZONE_KIND_LABEL, SNAP_STEPS,
   structureBlockers, partFits, snapOpening, wallSegments, openingsOnWall, openingSeg, isOpening, openingLen, PART_DEFAULT, PART_KIND_LABEL,
@@ -770,6 +770,11 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
   /** ช่องบันไดจากชั้นล่าง (รอบ ② · ชิ้นเสมือน ไม่บันทึก) — ใช้ตรวจชน · fitParts = โครงอาคารจริง + ช่องบันได */
   const holeParts = tree && floor ? stairHoles(tree, floor.id) : [];
   const fitParts = holeParts.length ? [...floorParts, ...holeParts] : floorParts;
+  /** โถงโล่ง (ชั้นลอย): วาง/ย้าย/ยืดตรงนี้ได้ไหม — ชั้นล่างสุดไม่ได้ · ต้องไม่มีของวางอยู่ */
+  const voidWhy = (z: WhFloorZone, racks: WhRack[] = floorRacks, items: WhFloorItem[] = floorItems): string | null => {
+    const p = voidProblem(z, !tree || !floor || !floorNeighbor(tree, floor.id, -1), racks, items);
+    return p === "ground" ? tr("ชั้นล่างสุดทำโถงโล่งไม่ได้ — ใช้กับชั้น 2 ขึ้นไป", "The lowest floor can't be open to below, use it on upper floors") : p === "busy" ? tr("ตรงนี้มีของวางอยู่ ย้ายของออกก่อนแล้วค่อยทำโถงโล่ง", "Something stands here, move it before opening the floor") : null;
+  };
   /** ที่พักชั้นวางของชั้นนี้ (กรอบในภาพ · พิกัดเดียวกับพื้น) */
   const parkedHere = tree && floor ? parkedOfFloor(tree, floor.id) : [];
   const pk = floor ? parkArea(area.w, area.d, parkedHere) : null;
@@ -1291,10 +1296,12 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     const set = new Set(ids);
     const mv = <R extends { id: string; pos_x: number; pos_y: number }>(list: R[]) => list.map((v) => (set.has(v.id) ? { ...v, pos_x: v.pos_x + dx, pos_y: v.pos_y + dy } : v));
     const rs = mv(groundRacks), zs = mv(floorZones), is = mv(floorItems), ps = mv(floorParts);
+    const voidMoves = floorZones.some((z) => z.kind === "void" && set.has(z.id));
+    const fp = voidMoves ? fitParts.map((p) => (p.id.startsWith(VOID_HOLE) && set.has(p.id.slice(VOID_HOLE.length)) ? { ...p, pos_x: p.pos_x + dx, pos_y: p.pos_y + dy } : p)) : fitParts;   // โถงโล่งย้ายพร้อมกลุ่ม
     return ps.filter((v) => set.has(v.id)).every((v) => canPlace(v, [...rs, ...itemBlockers(is)], area.w, area.d))
-      && rs.filter((r) => set.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers.filter((b) => !set.has(b.id ?? ""))], area.w, area.d))
-      && zs.filter((z) => set.has(z.id)).every((z) => canPlace(z, z.kind === "paint" ? [] : zs.filter((v) => v.kind !== "paint"), area.w, area.d))
-      && is.filter((v) => set.has(v.id)).every((v) => itemFits(v, is, rs, fitParts, area.w, area.d));
+      && rs.filter((r) => set.has(r.id)).every((r) => canPlace(r, [...rs, ...(voidMoves ? [...structureBlockers(fp, area.w, area.d), ...itemBlockers(is)] : blockers).filter((b) => !set.has(b.id ?? ""))], area.w, area.d))
+      && zs.filter((z) => set.has(z.id)).every((z) => canPlace(z, z.kind === "paint" ? [] : zs.filter((v) => v.kind !== "paint"), area.w, area.d) && !voidWhy(z, rs, is))
+      && is.filter((v) => set.has(v.id)).every((v) => itemFits(v, is, rs, fp, area.w, area.d));
   };
   /** ของตกแต่งรอบตึก: อยู่ในพื้นที่สาขา + ไม่ทับตึก (ทับกันเองได้ เช่น รถบนที่จอด/ถนน) */
   const decorRect = (v: WhDecor) => ({ id: v.id, pos_x: v.x, pos_y: v.y, width: v.w, depth: v.d });
@@ -1352,7 +1359,9 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     const me = [...floorRacks, ...floorItems, ...floorZones, ...floorParts].find((v) => v.id === id); if (!me) return null;
     const r = { pos_x: x, pos_y: y, width: me.width, depth: me.depth };
     if (x < -1e-6 || y < -1e-6 || x + me.width > area.w + 1e-6 || y + me.depth > area.d + 1e-6) return tr("เลยขอบพื้น", "Outside the floor");
-    const hitB = structureBlockers(fitParts, area.w, area.d).find((v) => v.id !== id && rectsOverlap(v, r));
+    const hitB = structureBlockers(fitParts, area.w, area.d).find((v) => v.id !== id && v.id !== VOID_HOLE + id && rectsOverlap(v, r));
+    const zv = floorZones.find((v) => v.id === id); if (zv?.kind === "void") return voidWhy({ ...zv, ...r });
+    if (hitB?.id.startsWith(VOID_HOLE)) return tr("ตรงนี้เป็นโถงโล่ง ไม่มีพื้น", "Open to below, no floor here");
     if (hitB?.id.startsWith("swing:")) return tr("ติดที่เปิดประตู — วางไม่ได้", "Door needs this space");
     if (hitB) { const pt = floorParts.find((v) => v.id === hitB.id); return pt?.kind === "column" ? tr("ติดเสา", "Blocked by a column") : pt?.kind === "stairs" ? tr("ติดบันได", "Blocked by stairs") : tr("ติดผนัง", "Blocked by a wall"); }
     const rk = floorRacks.find((v) => v.id !== id && !v.parked && rectsOverlap(v, r)); if (rk) return tr(`ติดชั้นวาง ${rk.code}`, `Blocked by rack ${rk.code}`);
@@ -1563,7 +1572,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     if (rk?.stack_on) return stackSizeOk(rk, next.width, next.depth);
     if (rk) return canPlace(next, [...groundRacks, ...blockers], area.w, area.d) && stackRoomOk(next);
     const zz = floorZones.find((v) => v.id === id);
-    return canPlace(next, zz ? zoneMates(zz) : solidZones, area.w, area.d);
+    return canPlace(next, zz ? zoneMates(zz) : solidZones, area.w, area.d) && !(zz && voidWhy({ ...zz, ...next }));
   };
   /** แก้โครงอาคารแบบนี้ได้ไหม (ผนังภายใน: ประตู/หน้าต่างบนผนังต้องยังอยู่ในแนวผนังใหม่) */
   const partPatchOk = (part: WhFloorPart, patch: Partial<WhFloorPart>) => {
@@ -1599,7 +1608,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     const r = floorRacks.find((v) => v.id === id);
     if (r) return canPlace(sw(r), [...groundRacks, ...blockers].filter((v) => v.id !== id), area.w, area.d);
     const z = floorZones.find((v) => v.id === id);
-    if (z) return canPlace(sw(z), zoneMates(z).filter((v) => v.id !== id), area.w, area.d);
+    if (z) return canPlace(sw(z), zoneMates(z).filter((v) => v.id !== id), area.w, area.d) && !voidWhy(sw(z));
     const it = floorItems.find((v) => v.id === id);
     if (it) return itemFits(sw(it), floorItems, floorRacks, fitParts, area.w, area.d);
     return true;
@@ -1813,7 +1822,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     rotateZone: (id, n = 1) => {
       if (!floor || n % 2 === 0) return;
       const z = floorZones.find((v) => v.id === id); if (!z) return;
-      const nz = rotateRect(z, zoneMates(z), area.w, area.d, snapStep);
+      const nz = rotateRect(z, [...zoneMates(z), ...(z.kind === "void" ? [...floorRacks, ...itemBlockers(floorItems)] : [])], area.w, area.d, snapStep);
       if (!nz) { warn("ไม่มีที่ว่างพอให้หมุนโซนนี้"); return; }
       commit((t) => ({ ...t, zones: t.zones.map((v) => (v.id === id ? { ...v, ...nz } : v)) }), [{ kind: "floor", id: floor.id }], `หมุน${z.label}`);
     },
@@ -1827,7 +1836,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
         const r = floorRacks.find((v) => v.id === id);
         const z = floorZones.find((v) => v.id === id);
         const it = r ?? z; if (!it) continue;
-        const list = r ? racks : z?.kind === "paint" ? [] : zones;
+        const list = r ? racks : z?.kind === "paint" ? [] : z?.kind === "void" ? [...zones, ...racks] : zones;
         const spot = findNearestFreeSpot(it.width, it.depth, r ? [...list, ...zones] : list, area.w, area.d, it.pos_x + it.width * 1.5 + 0.5, it.pos_y + it.depth / 2, snapStep);
         if (!spot) { warn("พื้นชั้นนี้ไม่มีที่ว่างพอสำหรับสำเนา"); break; }
         if (r) { const n: WhRack = { ...r, id: newId(), code: nextRackCode(codes), pos_x: spot.x, pos_y: spot.y, stack_on: null, stack_align: null /* สำเนาชั้นซ้อน = วางบนพื้น */, wheels: r.wheels ? { ...r.wheels, home: null } : r.wheels /* สำเนาไม่เอาจุดจอดของตัวเดิม */ }; codes.push(n.code); racks.push(n); newRacks.push(n); }
@@ -1868,7 +1877,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
       const pos = alignRects(items, mode, snapStep);
       const mv = <R extends { id: string; pos_x: number; pos_y: number }>(v: R): R => { const p = pos.get(v.id); return p ? { ...v, pos_x: p.x, pos_y: p.y } : v; };
       const rs = groundRacks.map(mv), zs = floorZones.map(mv), is = floorItems.map(mv), ps = floorParts.map(mv);
-      const ok = ps.filter((v) => pos.has(v.id)).every((v) => canPlace(v, [...rs, ...itemBlockers(is)], area.w, area.d)) && rs.filter((r) => pos.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers.filter((b) => !pos.has(b.id ?? ""))], area.w, area.d)) && zs.filter((z) => pos.has(z.id)).every((z) => canPlace(z, zs, area.w, area.d))
+      const ok = ps.filter((v) => pos.has(v.id)).every((v) => canPlace(v, [...rs, ...itemBlockers(is)], area.w, area.d)) && rs.filter((r) => pos.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers.filter((b) => !pos.has(b.id ?? ""))], area.w, area.d)) && zs.filter((z) => pos.has(z.id)).every((z) => canPlace(z, zs, area.w, area.d) && !voidWhy(z, rs, is))
         && is.filter((v) => pos.has(v.id)).every((v) => itemFits(v, is, rs, fitParts, area.w, area.d));
       if (!ok) { warn("จัดแนวแล้วจะทับกันหรือเกินพื้น — ขยับให้ห่างกันก่อน"); return; }
       commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv), items: t.items.map(mv), parts: t.parts.map(mv) }), [{ kind: "floor", id: floor.id }], "จัดแนว");
@@ -1984,7 +1993,8 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     },
     addZone: (kind: WhZoneKind, at) => {
       if (!tree || !floor) return;
-      const zones = solidZones;
+      if (kind === "void" && !floorNeighbor(tree, floor.id, -1)) { warn(tr("ชั้นล่างสุดทำโถงโล่งไม่ได้ — ใช้กับชั้น 2 ขึ้นไป", "The lowest floor can't be open to below, use it on upper floors")); return; }
+      const zones = kind === "void" ? [...solidZones, ...floorRacks, ...itemBlockers(floorItems)] : solidZones;
       const w = at ? at.width : Math.min(kind === "aisle" ? 6 : 3, area.w), d = at ? at.depth : Math.min(kind === "aisle" ? 1.5 : 2, area.d);
       const spot = at ? { x: at.pos_x, y: at.pos_y } : findFreeSpot(w, d, zones, area.w, area.d);   // at = ตำแหน่งที่กำหนด (เช่น ห้องใต้บันได)
       if (!spot) { warn(tr("พื้นชั้นนี้เต็มแล้ว", "This floor is full")); return; }
@@ -1996,7 +2006,8 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
       if (!tree || !floor) return;
       const z = tree.zones.find((v) => v.id === id); if (!z) return;
       const nz = { ...z, ...patch };
-      if (!canPlace(nz, zoneMates(nz), area.w, area.d)) { warn("ขนาดใหม่ชนโซนอื่นหรือเกินพื้น"); return; }
+      if (!canPlace(nz, zoneMates(nz), area.w, area.d)) { warn(tr("ขนาดใหม่ชนโซนอื่นหรือเกินพื้น", "The new size hits another zone or leaves the floor")); return; }
+      const vw = voidWhy(nz); if (vw) { warn(vw); return; }
       commit((t) => ({ ...t, zones: t.zones.map((v) => (v.id === id ? nz : v)) }), [{ kind: "floor", id: floor.id }], `แก้${z.label}`);
     },
     deleteZone: (id) => {
