@@ -66,7 +66,7 @@ const swap = (re, to, name) => { const n = [...app.matchAll(new RegExp(re.source
 swap(/try\{localStorage\.setItem\(K\+'-last',JSON\.stringify\(SHV\)\)\}catch\{\}/, "__H.changed(clean(SHV))", "autosave");
 swap(old ? /try\{const o=JSON\.parse\(localStorage\.getItem\(K\+'-last'\).{0,20}?;Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/ : /try\{const sg=JSON\.stringify\(START\.look\).{0,260}?Object\.assign\(SHV,cleanV\(o\)\)\}catch\{\}/,
   "Object.assign(SHV,cleanV(__H.look||START.look));window.char3d={get:()=>clean(SHV),thumb:small,put:v=>put(cleanV(v)),start:()=>clean(cleanV(START.look)),mark:()=>{BASE={...SHV}},say};", "start look");
-swap(/a=document\.createElement\('a'\);a\.href=u;a\.download='ตัวละคร\.png';a\.click\(\);window\.lastPhoto=u\.length;say\('บันทึกรูปพื้นใสลงเครื่องแล้ว'\)/, "_=__H.photo(u)", "photo");
+if (!app.includes("window.char3dShot")) throw new Error("photo: หาห้องถ่ายไม่เจอ");
 swap(/\(function f\(\)\{requestAnimationFrame\(f\);/, "(function f(){requestAnimationFrame(f);if(window.char3dSkip?.(!!goal||Math.abs(SPX)>.004||Math.abs(SPV)>.03))return;", "loop");
 swap(/\$\('#shsv'\)\.onclick=add;/, "$('#shsv').onclick=()=>__H.save();", "save");
 swap(/\$\('#lbb'\)\.onclick=\(\)=>\{saved\(\);/, "$('#lbb').onclick=()=>{", "library");

@@ -1,39 +1,51 @@
 "use client";
 
-/** 🧍 ตัวละคร 3D — รูปที่ถ่าย (PNG พื้นใส): ดาวน์โหลด หรือส่งเข้าคลังไฟล์กลาง (uploadMediaAsset · โฟลเดอร์ characters-3d) */
-import { useState } from "react";
+/** 🧍 ตัวละคร 3D — ดูรูป/วิดีโอที่เพิ่งถ่าย: ดาวน์โหลด · ถ่ายใหม่ · ส่งเข้าคลังไฟล์กลาง (uploadMediaAsset · โฟลเดอร์ characters-3d · เก็บขนาดเต็ม) */
+import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
-import { uploadMediaAsset } from "@/lib/media-upload";
+import { fileMb, uploadMaxBytes, uploadMediaAsset, type UploadHandle } from "@/lib/media-upload";
+
+/** ผลจากห้องถ่ายในหน้าปั้น (char-all/viewer/studio.js) */
+export type Shot = { blob: Blob; w: number; h: number; kind: "image" | "video" };
 
 const FOLDER = "characters-3d";
-const toFile = async (url: string, name: string) => new File([await (await fetch(url)).blob()], name, { type: "image/png" });
+const EXT: Record<string, string> = { "image/png": "png", "video/mp4": "mp4", "video/webm": "webm" };
 
-export function PhotoDialog({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
+export function ShotDialog({ shot, name, onClose }: { shot: Shot; name: string; onClose: () => void }) {
   const t = useT(), toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const file = `${name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "character"}.png`;
+  const [busy, setBusy] = useState<number | null>(null);
+  const [url, setUrl] = useState("");
+  const handle = useRef<UploadHandle | null>(null);
+  useEffect(() => { const u = URL.createObjectURL(shot.blob); setUrl(u); return () => URL.revokeObjectURL(u); }, [shot]);
+  useEffect(() => () => handle.current?.abort(), []);
+  const type = shot.blob.type.split(";")[0], max = uploadMaxBytes(type), big = shot.blob.size > max, video = shot.kind === "video";
+  const file = `${name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "character"} ${shot.w}x${shot.h}.${EXT[type] ?? "png"}`;
   const send = async () => {
-    setBusy(true);
+    setBusy(0);
     try {
-      const r = await uploadMediaAsset(await toFile(url, file), { folder: FOLDER, onNotice: (m) => toast.info(m) });
-      if (r.asset) toast.action(r.duplicate ? t("รูปนี้มีในคลังไฟล์กลางอยู่แล้ว", "This picture is already in the file library") : t("ส่งเข้าคลังไฟล์กลางแล้ว", "Sent to the file library"), t("เปิดคลังไฟล์", "Open library"), () => { window.open("/master/assets", "_blank", "noopener"); });
-      else toast.warning(t("อัปโหลดรูปแล้ว แต่ยังไม่ขึ้นในคลังไฟล์ ลองส่งใหม่อีกครั้ง", "The picture uploaded but isn't in the library yet. Try sending it again."));
+      const r = await uploadMediaAsset(new File([shot.blob], file, { type }), { folder: FOLDER, keepOriginal: true, onProgress: setBusy, onStart: (h) => { handle.current = h; }, onNotice: (m) => toast.info(m) });
+      if (r.asset) toast.action(r.duplicate ? t("ไฟล์นี้มีในคลังไฟล์กลางอยู่แล้ว", "This file is already in the file library") : t("ส่งเข้าคลังไฟล์กลางแล้ว", "Sent to the file library"), t("เปิดคลังไฟล์", "Open library"), () => { window.open("/master/assets", "_blank"); });
+      else toast.warning(t("อัปโหลดแล้ว แต่ยังไม่ขึ้นในคลังไฟล์ ลองส่งใหม่อีกครั้ง", "It uploaded but isn't in the library yet. Try sending it again."));
       onClose();
-    } catch (e) { toast.error(e instanceof Error ? e.message : t("ส่งรูปไม่สำเร็จ", "Couldn't send the picture")); } finally { setBusy(false); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ส่งไฟล์ไม่สำเร็จ", "Couldn't send the file")); } finally { handle.current = null; setBusy(null); }
   };
   return (
-    <ERPModal open size="md" onClose={onClose} title={t("รูปตัวละคร (พื้นใส)", "Character picture (transparent)")} defaultExpanded={false}
-      footer={<div className="flex flex-wrap justify-end gap-2">
-        <a href={url} download={file} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon name="download" />{t("ดาวน์โหลด", "Download")}</a>
-        <button type="button" disabled={busy} onClick={() => void send()} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-sm text-white hover:bg-indigo-700 disabled:opacity-50"><Icon name={busy ? "loading" : "upload"} />{busy ? t("กำลังส่ง…", "Sending…") : t("ส่งเข้าคลังไฟล์กลาง", "Send to file library")}</button>
+    <ERPModal open size="md" onClose={onClose} hasUnsavedChanges={busy !== null} title={video ? t("วิดีโอตัวละคร", "Character video") : t("รูปตัวละคร", "Character picture")} defaultExpanded={false}
+      footer={<div className="flex flex-wrap items-center justify-end gap-2">
+        <span className="mr-auto text-xs text-slate-500">{shot.w.toLocaleString()} × {shot.h.toLocaleString()} · {fileMb(shot.blob.size)}</span>
+        <button type="button" disabled={busy !== null} onClick={onClose} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">{t("ถ่ายใหม่", "Retake")}</button>
+        <a href={url || undefined} download={file} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon name="download" />{t("ดาวน์โหลด", "Download")}</a>
+        {!big && <button type="button" disabled={busy !== null} onClick={() => void send()} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-sm text-white hover:bg-indigo-700 disabled:opacity-50"><Icon name={busy !== null ? "loading" : "upload"} />{busy !== null ? `${t("กำลังส่ง…", "Sending…")}${busy ? ` ${busy}%` : ""}` : t("ส่งเข้าคลังไฟล์กลาง", "Send to file library")}</button>}
       </div>}>
       <div className="flex justify-center rounded-xl bg-[repeating-conic-gradient(#e2e8f0_0_25%,#fff_0_50%)] bg-[length:20px_20px]">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={url} alt={name} className="max-h-[60dvh] w-auto max-w-full object-contain" />
+        {url && (video ? <video src={url} controls autoPlay loop muted playsInline className="max-h-[60dvh] w-auto max-w-full" />
+          // eslint-disable-next-line @next/next/no-img-element
+          : <img src={url} alt={name} className="max-h-[60dvh] w-auto max-w-full object-contain" />)}
       </div>
+      {big && <p className="mt-2 text-xs text-slate-500">{t(`คลังไฟล์กลางรับได้ไม่เกิน ${fileMb(max)} ไฟล์นี้ดาวน์โหลดเก็บไว้ได้`, `The file library accepts up to ${fileMb(max)}. You can still download this file.`)}</p>}
     </ERPModal>
   );
 }

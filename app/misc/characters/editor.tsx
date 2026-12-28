@@ -15,14 +15,14 @@ import { ErrorState } from "@/components/state-views";
 import { useToast } from "@/components/toast";
 import { CHAR3D_KIT, CHAR3D_PART, cleanLook, cleanThumb, lookKey, upgradeLook, type Character3d, type Look } from "@/lib/characters-3d";
 import { characterPart, createLook, LookError, saveLook, trashLook, type SavedLook } from "./store";
-import { PhotoDialog } from "./photo-dialog";
+import { ShotDialog, type Shot } from "./photo-dialog";
 import { RunLoader } from "./run-loader";
 
 type Page = { get(): Look; thumb(): string; put(v: Look): void; start(): Look; mark(): void; say(t: string): void };
 type Host = {
   slug: string; character: string; version: string; bytes: number; partSize: number; look: Look | null;
   part(i: number): Promise<ArrayBuffer>; progress(p: number): void; setup(p: number): void; heavy(): void; ready(p: Page): void; fail(msg: string): void;
-  changed(l: Look): void; save(): void; photo(url: string): void;
+  changed(l: Look): void; save(): void; shot(s: Shot): void;
 };
 type FrameWindow = Window & { char3dOpen?: (h: Host) => void };
 
@@ -44,7 +44,7 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
   const [dirty, setDirty] = useState(false);
   const [leave, setLeave] = useState(false);
   const [naming, setNaming] = useState<string | null>(null);
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<Shot | null>(null);
   /** ของล่าสุดในระบบ (หลังบันทึกแต่ละครั้ง) + ลุคที่ถือว่า "ยังไม่ได้แก้" */
   const base = useRef({ row: saved, key: "" });
   const saveRef = useRef<() => void>(() => {});
@@ -72,7 +72,7 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
       fail: (error) => setLoad((s) => ({ ...s, ready: false, error })),
       changed: (l) => { if (!page.current) return; const d = lookKey(l) !== base.current.key; setDirty(d); writeDraft(key, d ? { look: l, base: base.current.row?.version ?? 0 } : null); },
       save: () => saveRef.current(),
-      photo: (url) => setPhoto(url),
+      shot: (s) => setPhoto(s),
     });
   }, [character, key, t, toast]);
 
@@ -140,7 +140,7 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
             <input autoFocus maxLength={80} value={naming} onChange={(e) => setNaming(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm focus:border-blue-400 focus:outline-none" /></label>
         </ERPModal>
       )}
-      {photo && <PhotoDialog url={photo} name={name} onClose={() => setPhoto(null)} />}
+      {photo && <ShotDialog shot={photo} name={name} onClose={() => setPhoto(null)} />}
       <ConfirmDialog open={leave} onClose={() => setLeave(false)} title={t("ยังไม่ได้บันทึก", "Not saved yet")} message={t("ออกตอนนี้ ตัวในคลังจะยังเป็นแบบเดิม", "If you leave now, the gallery keeps the previous version.")}
         cancelText={t("อยู่ต่อ", "Stay")} confirmText={t("ออกโดยไม่บันทึก", "Leave without saving")} onConfirm={() => { writeDraft(key, null); setLeave(false); onBack(); }} />
     </FullscreenStage>
