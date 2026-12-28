@@ -84,7 +84,7 @@ window.LDV=(()=>{const en=new URLSearchParams(location.search).get('lang')==='en
 <script src="fest.js?v=fest3"></script>
 <script src="parts.js?v=parts2"></script>
 <script src="photo.js"></script>
-<script async src="thumbs.js?v=blonde2" onload="window.thIn?.()"></script>
+<script async src="thumbs.js?v=blonde3" onload="window.thIn?.()"></script>
 <script>
 {
 const T=THREE,PI=Math.PI,rad=d=>d*PI/180,V=(x,y,z)=>new T.Vector3(x,y,z),mix=(a,b,t)=>a+(b-a)*t,cl=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),ss=(a,b,x)=>{x=cl((x-a)/(b-a));return x*x*(3-2*x)};
@@ -533,7 +533,9 @@ const scF=(X,Y,Z,o)=>{const v=SCV;o[0]=o[1]=o[2]=0;if(!v.on||Y<6.6||Z<-.55)retur
   const G=WFD.g||=WFD(),th=Math.atan2(x,z+.15)/1.75*63,w=(y-6.62)/1.5*119;if(th>62||w<.5||w>117.5)return o;
   const i=Math.floor(th+.5),j=Math.floor(w+.5),p=th-i,q=w-j,A=[.5*(.5-p)*(.5-p),.75-p*p,.5*(.5+p)*(.5+p)],C=[.5*(.5-q)*(.5-q),.75-q*q,.5*(.5+q)*(.5+q)];
   for(let m=0;m<3;m++)for(let n=0;n<3;n++){const u=i+m-1,f=A[m]*C[n],k=((j+n-1)*64+Math.abs(u))*3;a+=(u<0?-1:1)*f*G[k];b+=f*G[k+1];c+=f*G[k+2]}
-  k=v.hd*WFM*(y<7.02?mix(1,ss(.20,.36,Math.hypot(x,z)),ss(7.02,6.92,y)):1);o[0]=s*a*k;o[1]=b*k;o[2]=c*k;return o}
+  k=v.hd*WFM*(y<7.02?mix(1,ss(.20,.36,Math.hypot(x,z)),ss(7.02,6.92,y)):1);o[0]=s*a*k;o[1]=b*k;o[2]=c*k;
+  // a soft jaw: one round line from cheek to chin instead of a corner, and a fuller, rounder underside of the chin
+  o[0]+=X*v.hd*ss(0,.14,z)*(-.030*ss(7.44,7.26,y)-.036*Math.exp(-(((y-7.07)/.075)**2))+.085*ss(7.0,6.915,y)*ss(.33,.41,Math.hypot(x,z))*ss(6.72,6.82,y));o[1]-=v.hd*(.026*Math.exp(-(((z-.43)/.10)**2))+.016*Math.exp(-(((z-.30)/.09)**2)))*Math.exp(-((x/.22)**2))*ss(7.02,6.90,y)*ss(6.76,6.84,y);return o}
  if(v.on>1.5){const G=(X0,Y0,Z0,a_,b_,c_)=>Math.exp(-(((x-X0)/a_)**2)-((y-Y0)/b_)**2-((z-Z0)/c_)**2),sd=ss(-.62,-.15,z)*ss(6.74,6.90,y),J=1+v.jaw*.15,C=1+v.chin*.6,B=1-v.brow*.32;
   // the whole lower face narrows round and round, so its curve stays soft: one line from the ear to a small chin
   k=(.13*ss(7.50,7.16,y)+.14*ss(7.27,6.98,y)-.06*ss(7.0,6.88,y))*J*sd;a-=x*k;
@@ -1444,7 +1446,7 @@ const skinP=soft({skin:1,mouth:1,face:1},{uFs,uFk,uPm,uQc,uQs,uQg,uQk,uMA,fF:PH.
   if(uQk>.001){qv=vec2(atan(vP.x,vP.z+.12)/2.9+.5,(vP.y-6.66)/1.36);qm=smoothstep(-.10,-.03,vP.z)*step(0.,qv.y)*step(qv.y,1.)*(1.-smoothstep(.40,.30,length(vec2(vP.x,vP.z+.03)))*smoothstep(7.10,7.00,vP.y))*uQk;
    qt=texture2D(uQc,qv);qc=LIN(qt.rgb/max(qt.a,.004))*mix(vec3(1.),uSkin,.25);qt.a*=qm;c=mix(c,qc,qt.a*(1.-.55*bA));}
   // eyeliner
-  if(uLn>7.5){float lsh=smoothstep(.55,.90,eLk);c=mix(c,uLnC,clamp(fkB.r*(1.+uLnW*.5),0.,1.)*fz*uMA.x*(1.-lsh)*.97);}
+  if(uLn>7.5){float lsh=smoothstep(.55,.90,eLk);float cu_=(eAx-.295)/.150,lo_=7.42+.05*min(cu_,1.)-.095*(1.-pow(min(abs(cu_),1.),2.5))-vP.y,wc_=mix(.004,.022,smoothstep(.40,1.,cu_))-max(cu_-1.,0.)*.22,cn_=.92*smoothstep(.30,.90,cu_)*(1.-smoothstep(1.04,1.16,cu_))*(1.-smoothstep(wc_-.010,wc_+.003,lo_))*smoothstep(-.10,-.06,lo_);c=mix(c,uLnC,clamp(max(fkB.r*(1.+uLnW*.5),cn_),0.,1.)*fz*uMA.x*(1.-lsh)*.97);}
   else if(uLn>.5&&vP.z>.12){vec3 vP=vPv;float yu=eYu,cx=(axx-.295)/.150,dy=vP.y-yu,fw=max(fwidth(vP.y),.0012)*1.1,th=1.+uLnW*(uLnW<0.?.55:1.1),d=1.,so=0.;vec2 p=vec2(axx,vP.y),K=vec2(.4430,7.4800),B=K;float t0=.012,r0=.0075;
    bool gr=ISN(uLn,6.),sm=ISN(uLn,7.);
    if(ISN(uLn,1.)){t0=.018;r0=.0060;B=K+vec2(.040,.024);}
@@ -4944,7 +4946,7 @@ const TIPT=matchMedia('(pointer:coarse)').matches?'แตะส่วนไห�
 cv.addEventListener('wheel',e=>{e.preventDefault();zt=cl(zt*Math.exp(-e.deltaY*.0012),.7,9)},{passive:false});
 const still=matchMedia('(prefers-reduced-motion:reduce)').matches,sz=new T.Vector2();let nb=2.5,gx=0,gy=0;
 const HDI=1.6,HDE=(u,k)=>{for(const[i,v]of[[4,-1.055],[5,0.102],[6,-0.353],[17,-1.637],[18,0.516]])u[i]+=v*k;uEa.value.add(new T.Vector4(0.655,-0.01,0.28,-0.149).multiplyScalar(k))};
-let fsT=0;const fsUp=()=>{const hd=isM()?0:Math.min(1,+S.w_hd||0);if(fsT===2){uFk.value=hd;return}uFk.value=0;if(fsT||!(hd||S.lin==='8'||S.bst==='4'))return;fsT=1;const m=new Image();m.onload=()=>{const t=new T.Texture(m);t.colorSpace=T.NoColorSpace;t.anisotropy=4;t.needsUpdate=true;uFs.value=t;fsT=2;fsUp();gD=1;if(still)frame(lastT)};m.onerror=()=>{fsT=0};m.src='face-blonde.webp?v=1'};
+let fsT=0;const fsUp=()=>{const hd=isM()?0:Math.min(1,+S.w_hd||0);if(fsT===2){uFk.value=hd;return}uFk.value=0;if(fsT||!(hd||S.lin==='8'||S.bst==='4'))return;fsT=1;const m=new Image();m.onload=()=>{const t=new T.Texture(m);t.colorSpace=T.NoColorSpace;t.anisotropy=4;t.needsUpdate=true;uFs.value=t;fsT=2;fsUp();gD=1;if(still)frame(lastT)};m.onerror=()=>{fsT=0};m.src='face-blonde.webp?v=2'};
 let snap=1;function faceNow(b,t){const S=rlS(),u=uFa.value;for(let i=0;i<30;i++)u[i]=S['f'+i]||0;u[4]=u[4]*.8+.50;u[17]=u[17]*.8+.72;u[6]=u[6]*.85-.26;uEa.value.set(S.f32||0,S.f33||0,S.f34||0,S.f35||0);const hd=isM()?0:Math.min(1,+S.w_hd||0);if(hd)HDE(u,hd);u[28]=0;uB1.value.setRGB(S.f39||0,S.f40||0,S.f41||0);uB2.value.setRGB(S.f42||0,S.f28||0,+S.bst);uEc.value.set(S.f43||0,S.f44||0,S.f46||0,S.f47||0);uEd.value.set(S.f48||0,S.f49||0,S.f50||0,S.f45||0);uNz.value=S.f53||0;uEf.value.set(S.f54||0,S.f55||0,S.f56||0,S.f58||0);uEg.value.x=S.f61||0;uEg.value.y=capOn()?1:0;uPt.value=S.f54||0;uDk.value=S.dsk||0;uNat.value=S.f60||0;uFc.value=(S.f87||0)*1.5;uEd2.value=isM()&&S.msc==='2'?S.m_ear||0:0;uNs.value.setRGB(S.f51||0,S.f52||0,S.f56||0);uEb.value.set(S.f36||0,S.f37||0,S.f93||0,S.f94||0);if(hd)uEb.value.add(new T.Vector4(0.111,0,-0.635,-0.616).multiplyScalar(hd));EYU.U.uAs.value=S.f38||0;EYU.U.uIs.value=(S.f4||0)-HDI*hd;const base=S.f16*.45+(S.f57||0)*.60*Math.max(0,1-S.f16*.6);u[13]=ex[0]+u[25]*.95;u[11]+=ex[1];{const m=.95+Math.max(0,Math.abs(S.f12||0)-1);u[12]=cl(u[12]+ex[2],-m,m)}u[17]+=ex[9];u[30]=Math.min(1,Math.max(b,ex[3],base));u[31]=Math.min(1,Math.max(b,ex[4],base));uMo.value.set(ex[6]*(1+.25*(S.f9||0)),Math.max(0,ex[5]),ex[7],ex[8]);uTe.value=ex[12];{const o=bnGet('bf'),l=o.Lul?.[0]||0,r=o.Rul?.[0]||0,j=o.cjw?.[1]||0;if(l)u[30]=Math.max(b,cl(Math.max(ex[3],base)+l));if(r)u[31]=Math.max(b,cl(Math.max(ex[4],base)+r));if(j){uMo.value.y=cl(uMo.value.y+j*.10,0,.13);uMo.value.x=Math.max(uMo.value.x,mix(uMo.value.x,.105,j));uMo.value.z+=j*.008}faceB()}{const X=exO(S.expr),hp=!uPm.value&&['laugh','wink','kiss'].includes(S.expr);for(const[m,s,up]of shutL){const i=s>0?0:1;m.visible=u[30+i]>.88&&up===(hp&&X[3+i]>.8?1:0);if(up)uArc.value[i?'g':'r']=m.visible?1:0}}uLidL.value=u[30];uLidR.value=u[31];
  if(!still&&t>gn){gn=t+1.2+Math.random()*2.6;gt=Math.random()<.55?[0,0]:[(Math.random()-.5)*1.1,(Math.random()-.5)*.5]}const a=Math.atan2(cam.position.x,cam.position.z),fx=Math.abs(a)>1.2?0:cl(a*.9,-.8,.8);for(let i=0;i<2;i++)gz[i]+=((i?gt[1]*.6+ex[11]:gt[0]*.5+ex[10]+fx)-gz[i])*(still?1:.18);const eyB=bnGet('bf').cey;if(eyB)for(let i=0;i<2;i++)gz[i]+=(eyB[i]-gz[i])*(still?1:.6);const e=EYU.U;e.uGx.value=cl(gz[0],-1,1)*.036;e.uGy.value=cl(gz[1],-1,1)*.020;e.uIz.value=S.f19||0;e.uPu.value=S.f30||0}
 // four views side by side: front, both sides, back
