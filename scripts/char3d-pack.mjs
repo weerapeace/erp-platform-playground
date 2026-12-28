@@ -22,7 +22,15 @@ const old = !html.includes("<script>const START=");
 const a = html.indexOf(old ? "<script>const ICO=" : "<script>const START="), b = html.indexOf("</script><script>", a), c = html.lastIndexOf("</script>");
 if (a < 0 || b < 0 || c < b) throw new Error("ไม่ใช่หน้าปั้นตัวละครที่รู้จัก");
 let page = html.slice(0, a);
-const code = html.slice(b + 17, c).replaceAll("\r\n", "\n").replaceAll("<\\/script", "</script");
+let code = html.slice(b + 17, c).replaceAll("\r\n", "\n").replaceAll("<\\/script", "</script");
+/* ---- สัตว์เลี้ยง: ก้อนแรกของโค้ด = ข้อมูล (PETZ) + โปรแกรมของแมว → แยกเป็นไฟล์ของตัวเอง เว็บโหลดเฉพาะตอนผู้ใช้เลือกแมว ---- */
+let pet = null;
+if (code.startsWith("const PETZ=")) {
+  const e = code.indexOf("</script><script>"), m = /^const PETZ="([^"]+)";/.exec(code);
+  if (e < 0 || !m) throw new Error("แยกไฟล์แมวไม่ได้");
+  pet = { js: code.slice(m[0].length, e).trim() + "\n", bin: Buffer.from(m[1], "base64") };
+  new vm.Script(pet.js); code = code.slice(e + 17);
+}
 const D = vm.runInNewContext(`${html.slice(a + 8, b)};({START:${old ? "{look:{}}" : "START"},ICO,THUMB,BONES,RIG,FACEMAP,TEX,GZ,GZB})`, {});
 
 /* ---- โปรแกรมวาดที่หน้าใช้ (ให้เครื่อง Windows เตรียมพร้อมกันตอนเปิดครั้งแรก) ---- */
@@ -83,8 +91,14 @@ fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(outDir, { recursive: true }
 fs.writeFileSync("public/char3d/three.js", lib);
 fs.writeFileSync(path.join(dir, "app.js"), app);
 const tag = crypto.createHash("sha256").update(app + lib).digest("hex").slice(0, 8);
+if (pet) page = page.replace(/<html([^>]*)>/, (_, x) => `<html${x} data-pet="${crypto.createHash("sha256").update(pet.js).digest("hex").slice(0, 8)}">`);
 fs.writeFileSync(path.join(dir, "index.html"), `${page}<link rel="stylesheet" href="../web.css"><script src="../three.js?v=${tag}"></script><script src="./app.js?v=${tag}"></script><script src="../loader.js"></script><script src="../lang.js"></script></body></html>\n`);
 fs.writeFileSync(path.join(outDir, `${slug}-${version}.bin`), bin);
+if (pet) {
+  pet.version = crypto.createHash("sha256").update(pet.bin).digest("hex").slice(0, 12);
+  fs.writeFileSync("public/char3d/pet-cat.js", pet.js);
+  fs.writeFileSync(path.join(outDir, `pet-cat-${pet.version}.bin`), pet.bin);
+}
 
 /* ---- ตรวจ: คลายด้วยตัวจริงที่เว็บใช้ แล้วต้องตรงต้นฉบับทุกไบต์ ---- */
 const box = { window: {}, TextDecoder, Uint8Array, DataView, JSON, URL: { createObjectURL: () => "blob:x" }, Blob, console };
@@ -92,4 +106,4 @@ box.window.window = box.window; box.self = box.window;
 vm.runInNewContext(fs.readFileSync("public/char3d/loader.js", "utf8"), box);
 const raw = zlib.gunzipSync(bin), U = box.window.char3dUnpack(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
 for (const [n, got, want] of [["model", U.GLB, model.glb], ["bag", U.BAGG, bag.glb]]) if (!Buffer.from(got).equals(want)) throw new Error(`${n}: คลายแล้วไม่ตรงต้นฉบับ`);
-console.log(JSON.stringify({ slug, name: D.START.name, version, bytes: bin.length, model: model.glb.length, textures: Object.keys(tex).length, same: true }));
+console.log(JSON.stringify({ slug, name: D.START.name, version, bytes: bin.length, model: model.glb.length, textures: Object.keys(tex).length, same: true, pet: pet && { version: pet.version, bytes: pet.bin.length } }));

@@ -3,7 +3,7 @@
 /** 🧍 ตัวละคร 3D — ที่เก็บลุค (ผ่าน /api/characters-3d) · ผิดพลาด = throw LookError(ข้อความภาษาคน) */
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
-import { CHAR3D_KIT, CHAR3D_PART, cleanLook, type Look } from "@/lib/characters-3d";
+import { CHAR3D_KIT, CHAR3D_PART, CHAR3D_PET, cleanLook, type Look } from "@/lib/characters-3d";
 
 export type SavedLook = { id: string; character: string; name: string; look: Look; thumb: string | null; version: number; updatedAt: string; updatedBy: string | null; deletedAt: string | null };
 type Row = { id: string; character_key: string; name: string; look: unknown; thumb: string | null; version: number; updated_at: string; updated_by: string | null; is_active: boolean; deleted_at: string | null };
@@ -38,6 +38,15 @@ export async function characterPart(i: number): Promise<ArrayBuffer> {
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
   const b = await res.arrayBuffer();
   if (b.byteLength !== Math.min(CHAR3D_PART, CHAR3D_KIT.bytes - i * CHAR3D_PART)) throw new Error("incomplete");
+  return b;
+}
+
+/** ไฟล์แมว (สัตว์เลี้ยง) — ก้อนเดียว */
+export async function petFile(): Promise<ArrayBuffer> {
+  const res = await apiFetch(`${API}/file?kit=${CHAR3D_PET.key}&v=${CHAR3D_PET.version}&part=0`);
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+  const b = await res.arrayBuffer();
+  if (b.byteLength !== CHAR3D_PET.bytes) throw new Error("incomplete");
   return b;
 }
 

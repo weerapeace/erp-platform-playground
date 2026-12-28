@@ -13,14 +13,15 @@ import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-sta
 import { SaveButton } from "@/components/save-button";
 import { ErrorState } from "@/components/state-views";
 import { useToast } from "@/components/toast";
-import { CHAR3D_KIT, CHAR3D_PART, cleanLook, cleanThumb, lookKey, upgradeDraft, DRAFT_KIT, type Character3d, type Look } from "@/lib/characters-3d";
-import { characterPart, createLook, LookError, saveLook, trashLook, type SavedLook } from "./store";
+import { CHAR3D_KIT, CHAR3D_PART, CHAR3D_PET, cleanLook, cleanThumb, lookKey, upgradeDraft, DRAFT_KIT, type Character3d, type Look } from "@/lib/characters-3d";
+import { characterPart, petFile, createLook, LookError, saveLook, trashLook, type SavedLook } from "./store";
 import { ShotDialog, type Shot } from "./photo-dialog";
 import { RunLoader } from "./run-loader";
 
 type Page = { get(): Look; thumb(): string; put(v: Look): void; start(): Look; mark(): void; say(t: string): void };
 type Host = {
   slug: string; character: string; version: string; bytes: number; partSize: number; look: Look | null;
+  pet: { key: string; version: string; load(): Promise<ArrayBuffer> };
   part(i: number): Promise<ArrayBuffer>; progress(p: number): void; setup(p: number): void; heavy(): void; ready(p: Page): void; fail(msg: string): void;
   changed(l: Look): void; save(): void; shot(s: Shot): void;
 };
@@ -58,6 +59,7 @@ export function CharacterEditor({ character, saved, count, canEdit, onBack, onCr
     const row = base.current.row, draft = readDraft(key, character.key), useDraft = !!draft && (!row || draft.base === row.version);
     win.char3dOpen({
       slug: CHAR3D_KIT.key, character: character.key, version: CHAR3D_KIT.version, bytes: CHAR3D_KIT.bytes, partSize: CHAR3D_PART, look: useDraft ? draft!.look : row?.look ?? null,
+      pet: { key: CHAR3D_PET.key, version: CHAR3D_PET.version, load: petFile },
       part: (i) => characterPart(i),
       progress: (pct) => setLoad((s) => ({ ...s, pct })),
       setup: (setup) => setLoad((s) => ({ ...s, setup })),

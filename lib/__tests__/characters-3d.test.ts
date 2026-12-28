@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { CHAR3D_KIT, CHAR3D_PART, CHARACTERS, char3dFileKey, char3dParts, characterOf, cleanLook, cleanLookName, cleanThumb, lookDiffCount, lookKey, upgradeDraft, upgradeLook } from "@/lib/characters-3d";
+import { CHAR3D_KIT, CHAR3D_PART, CHAR3D_PET, CHARACTERS, char3dFileKey, char3dParts, char3dPetKey, characterOf, cleanLook, cleanLookName, cleanThumb, lookDiffCount, lookKey, upgradeDraft, upgradeLook } from "@/lib/characters-3d";
 import { isSafeR2Key } from "@/lib/r2";
 
 const PUB = join(process.cwd(), "public/char3d");
@@ -89,6 +89,16 @@ describe("characters-3d files", () => {
     expect([...miss]).toEqual([]);
   });
 
+  it("pet cat: its own small file, code matches, choices survive saving", () => {
+    expect(isSafeR2Key(char3dPetKey())).toBe(true);
+    expect(CHAR3D_PET.bytes).toBeGreaterThan(1_000_000);
+    expect(CHAR3D_PET.bytes).toBeLessThanOrEqual(CHAR3D_PART);
+    expect(read("pet-cat.js")).toContain("window.petCat=");
+    expect(read(KIT, "index.html")).toMatch(/<html[^>]* data-pet="[0-9a-f]{8}"/);
+    expect(read("three.js")).not.toContain("PETZ=");
+    const pet = { t_on: "cat", t_do: "rfol", t_sz: "l", t_xcap: 1, tc_fur: "#8fd3f2" };
+    expect(cleanLook(pet)).toEqual(pet);
+  });
   it("ทุกตัววาดน้อยลงตอนไม่ได้จับ (กันคอมกระตุก)", () => {
     expect(read(KIT, "app.js")).toContain("window.char3dSkip?.(!!goal");
   });
