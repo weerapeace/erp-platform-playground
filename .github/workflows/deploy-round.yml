@@ -20,7 +20,7 @@ concurrency:
 jobs:
   round:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: รอรวมงาน แล้วเลื่อน prod ไปงานล่าสุด
         env:
@@ -29,20 +29,40 @@ jobs:
           WAIT_SECONDS: "540"
         run: |
           set -euo pipefail
-          tip() { git ls-remote "https://github.com/$REPO.git" "refs/heads/$1" | cut -f1; }
-          if [ "$(tip feat/host-portable)" = "$(tip prod)" ]; then
+          # ⚠️ เน็ตไป GitHub หลุดได้ (2026-12-28 อ่านไม่ได้ทั้งสองสาขา → "ว่าง = ว่าง" → เข้าใจผิดว่าขึ้นแล้ว จบแบบสำเร็จ)
+          #    จึงต้องลองซ้ำ และห้ามเทียบค่าก่อนเช็กว่าอ่านได้จริง
+          tip() { # tip <สาขา> <จำนวนครั้ง> — พิมพ์รหัสงานล่าสุด · อ่านไม่ได้เลย = ล้ม
+            local n sha
+            for n in $(seq "$2"); do
+              sha=$(timeout 20 git ls-remote "https://github.com/$REPO.git" "refs/heads/$1" | cut -f1) || sha=""
+              if [ -n "$sha" ]; then echo "$sha"; return 0; fi
+              echo "อ่าน $1 ไม่ได้ (ครั้งที่ $n/$2)" >&2
+              if [ "$n" -lt "$2" ]; then sleep 15; fi
+            done
+            return 1
+          }
+          fail() { echo "::error::$1 — งานยังไม่ขึ้นเว็บ กด Re-run รอบนี้ใหม่"; exit 1; }
+          # ก่อนรอ: อ่านไม่ได้ก็ไม่เป็นไร รอแล้วค่อยอ่านใหม่
+          SRC=$(tip feat/host-portable 2) || SRC=""
+          DST=$(tip prod 2) || DST=""
+          if [ -n "$SRC" ] && [ "$SRC" = "$DST" ]; then
             echo "งานนี้ขึ้นเว็บไปแล้ว (รอบก่อน/กดขึ้นทันที)"
             exit 0
           fi
           echo "รอรวมงานรอบนี้ ~$((WAIT_SECONDS / 60)) นาที…"
           sleep "$WAIT_SECONDS"
-          SRC=$(tip feat/host-portable)
-          DST=$(tip prod)
-          if [ -z "$SRC" ]; then echo "อ่าน feat/host-portable ไม่ได้"; exit 1; fi
+          SRC=$(tip feat/host-portable 6) || fail "อ่าน feat/host-portable ไม่ได้"
+          DST=$(tip prod 6) || fail "อ่าน prod ไม่ได้"
           if [ "$SRC" = "$DST" ]; then
             echo "มีคนกดขึ้นทันทีไปแล้วระหว่างรอ"
             exit 0
           fi
-          gh api -X PATCH "repos/$REPO/git/refs/heads/prod" -f sha="$SRC" -F force=true > /dev/null
+          OK=""
+          for n in 1 2 3 4 5 6; do
+            if timeout 30 gh api -X PATCH "repos/$REPO/git/refs/heads/prod" -f sha="$SRC" -F force=true > /dev/null; then OK=1; break; fi
+            echo "เลื่อน prod ไม่สำเร็จ (ครั้งที่ $n/6)"
+            if [ "$n" -lt 6 ]; then sleep 15; fi
+          done
+          if [ -z "$OK" ]; then fail "เลื่อน prod ไม่ได้"; fi
           echo "ขึ้นเว็บรอบนี้: prod → ${SRC:0:8}"
           echo "### ขึ้นเว็บรอบนี้ → \`${SRC:0:8}\`" >> "$GITHUB_STEP_SUMMARY"
