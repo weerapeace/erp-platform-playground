@@ -51,11 +51,12 @@ import { ZONE_KIND_EN,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
-  stairGeom, stairVertical, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, HEADROOM, type StairBody, type StairRail, stairRoomDoor, type RoomDoorSide, spanFloorIds,
+  stairGeom, stairVertical, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, FLOOR_H_LIMIT, floorHeight, floorBases, fitFloorHeights, HEADROOM, type StairBody, type StairRail, stairRoomDoor, type RoomDoorSide, spanFloorIds,
   isBinKind, binCfgOf, binCellCm, binItemSize, binSizeList, boxSizeList, BIN_COLORS, BIN_SHAPES, BIN_LABELS, type BinCfg, type BinShape, type BinLabel,
   isWheeled, homeOf, atHome, type WheelCfg,
   hookCfgOf, hookPatch, hookSlotsPerLevel, HOOK_LIMITS, itemBaseSize,
 } from "@/lib/warehouse-layout";
+import { isOpenDeck } from "@/components/warehouse-3d/exterior";
 
 export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box" | "decor"; id: string; level?: number; bin?: number } | null;
 /** ที่วางกล่อง: บนกอง หรือ ในช่องชั้นวาง */
@@ -83,7 +84,7 @@ export type EditApi = {
   addBuilding: () => void; /** เปิดหน้าต่างก๊อปตึก */ copyBuilding: (id: string) => void; /** เปิดหน้าต่างพลิกตึก */ flipBuilding: (id: string) => void; /** เปิดหน้าต่างพลิกเฉพาะชั้น */ flipFloor: (id: string) => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
   /** ของตกแต่งรอบตึก (หน้าสาขา · ข้อเสนอ 5) */
   addDecor: (kind: WhDecorKind) => void; updateDecor: (id: string, patch: Partial<WhDecor>) => void; rotateDecor: (id: string) => void; deleteDecor: (id: string) => void;
-  addFloor: (buildingId: string) => void; updateFloor: (id: string, patch: Partial<WhFloor>) => void; moveFloor: (id: string, dir: 1 | -1) => void;
+  addFloor: (buildingId: string) => void; updateFloor: (id: string, patch: Partial<WhFloor>) => void; /** ความสูงชั้น (ม.) หลายชั้นพร้อมกัน · null = กลับค่าเริ่มต้น */ setFloorHeights: (buildingId: string, h: Record<string, number | null>) => void; moveFloor: (id: string, dir: 1 | -1) => void;
   copyFloor: (id: string) => void; deleteFloor: (id: string) => void;
   addRack: (at?: PlaceSpot) => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string, n?: number) => void; deleteRack: (id: string) => void;
   addZone: (kind: WhZoneKind, at?: { pos_x: number; pos_y: number; width: number; depth: number; label?: string }) => void; updateZone: (id: string, patch: Partial<WhFloorZone>) => void; rotateZone: (id: string, n?: number) => void; deleteZone: (id: string) => void;
@@ -524,6 +525,47 @@ function BuildingFields({ b, api, sizeOnly }: { b: WhBuilding; api: EditApi; siz
   );
 }
 
+/** ความสูงแต่ละชั้น (2026-12-28 · เจ้าของเลือก "แบบ A + ข้อเสนอ 1-3") — แก้ทีละชั้น · รวมทั้งตึก · ปรับให้เสมอตึกข้าง ๆ
+ *  เก็บต่อชั้น (erp_wh_floors.height_m · null = 3 ม.) · ย้อนได้ · ดาดฟ้าไม่นับ (ไม่มีเพดาน) */
+function FloorHeights({ b, tree, api }: { b: WhBuilding; tree: WhLayoutTree; api: EditApi }) {
+  const t = useT();
+  const { unit } = useContext(LenUnitCtx);
+  const listOf = (x: WhBuilding) => { const l = tree.floors.filter((f) => f.building_id === x.id).sort((p, q) => p.sort - q.sort), top = l[l.length - 1]; return l.length > 1 && isOpenDeck((tree.parts ?? []).filter((p) => p.floor_id === top.id), x.width, x.depth) ? l.slice(0, -1) : l; };
+  const floors = listOf(b), total = floorBases(floors)[floors.length];
+  const others = tree.buildings.filter((x) => x.site_id === b.site_id && x.id !== b.id && tree.floors.some((f) => f.building_id === x.id));
+  const [open, setOpen] = useState(false), [oid, setOid] = useState(""), [k, setK] = useState(0), [n, setN] = useState(0);
+  const other = others.find((x) => x.id === oid) ?? others[0], oFloors = other ? listOf(other) : [];
+  const kk = Math.min(k || floors.length, floors.length), nn = Math.min(n || oFloors.length, oFloors.length);
+  const target = floorBases(oFloors)[nn] ?? 0, now = floorBases(floors)[kk] ?? 0, fit = open && other ? fitFloorHeights(floors, kk, target) : null;
+  const len = (m: number) => `${toLenUnit(m, unit).toLocaleString()} ${LEN_UNITS[unit].label}`;
+  const pick = "h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-sm";
+  const nums = (c: number) => Array.from({ length: c }, (_, i) => <option key={i} value={i + 1}>{t(`${i + 1} ชั้นแรก`, `First ${i + 1} floor(s)`)}</option>);
+  return (
+    <div>
+      <SizeHead title={t("ความสูงแต่ละชั้น", "Floor heights")} />
+      {floors.slice().reverse().map((f) => <LenField key={f.id} label={t(`ชั้น ${f.name}`, `Floor ${f.name}`)} value={floorHeight(f)} stepM={0.1} min={FLOOR_H_LIMIT[0]} max={FLOOR_H_LIMIT[1]} onCommit={(v) => api.setFloorHeights(b.id, { [f.id]: v })} />)}
+      <p className="mt-1 text-xs text-slate-500">{t(`รวมทั้งตึก ${len(total)} (พื้นถึงพื้น · ไม่นับดาดฟ้า)`, `Building total ${len(total)} (floor to floor, roof deck not counted)`)}</p>
+      <div className="mt-2 flex gap-2">
+        {!!others.length && <button type="button" className={`${btn} flex-1`} aria-expanded={open} onClick={() => setOpen(!open)}><Icon value="i:arrows-vertical" />{t("ปรับให้เสมอตึกข้าง ๆ", "Match another building")}</button>}
+        {floors.some((f) => f.height_m != null) && <button type="button" className={`${btn} flex-1`} onClick={() => api.setFloorHeights(b.id, Object.fromEntries(floors.map((f) => [f.id, null])))}>{t("กลับค่าเริ่มต้น", "Reset")}</button>}
+      </div>
+      {open && other && (
+        <div className="mt-2 space-y-2 rounded-lg border border-slate-200 p-2">
+          <div className="flex items-center gap-2 text-xs text-slate-600"><span className="w-16 shrink-0">{t("ตึกนี้", "This one")}</span>
+            <select className={pick} aria-label={t("จำนวนชั้นของตึกนี้", "Floors of this building")} value={kk} onChange={(e) => setK(Number(e.target.value))}>{nums(floors.length)}</select></div>
+          <div className="flex items-center gap-2 text-xs text-slate-600"><span className="w-16 shrink-0">{t("ให้เท่ากับ", "Equals")}</span>
+            <select className={pick} aria-label={t("ตึกที่เทียบ", "Building to match")} value={other.id} onChange={(e) => { setOid(e.target.value); setN(0); }}>{others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+            <select className={pick} aria-label={t("จำนวนชั้นของตึกที่เทียบ", "Floors to match")} value={nn} onChange={(e) => setN(Number(e.target.value))}>{nums(oFloors.length)}</select></div>
+          <p className="text-xs text-slate-500">{Math.abs(now - target) < 0.005 ? t(`เสมอกันแล้วที่ ${len(target)}`, `Already level at ${len(target)}`)
+            : fit ? t(`ตึกนี้จาก ${len(now)} เป็น ${len(target)} · ชั้นละ ${[...new Set(Object.values(fit))].map(len).join(" / ")}`, `From ${len(now)} to ${len(target)} · each ${[...new Set(Object.values(fit))].map(len).join(" / ")}`)
+            : t(`ทำไม่ได้ เพราะแต่ละชั้นต้องสูง ${len(FLOOR_H_LIMIT[0])} ถึง ${len(FLOOR_H_LIMIT[1])}`, `Not possible: each floor must be ${len(FLOOR_H_LIMIT[0])} to ${len(FLOOR_H_LIMIT[1])}`)}</p>
+          {fit && Math.abs(now - target) >= 0.005 && <button type="button" className={`${btn} w-full`} onClick={() => api.setFloorHeights(b.id, fit)}>{t("ปรับความสูง", "Apply heights")}</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** ดีไซน์ตึกจากข้างนอก (หน้าสาขา · ข้อเสนอ 1 · 2026-12-09) — วัสดุ · สีผนัง · หลังคา · สีกรอบหน้าต่าง · ป้ายชื่อ · ลายหน้าต่างอัตโนมัติ
  *  เก็บต่อตึก (erp_wh_buildings.style) · ทุกครั้งที่แก้ = ย้อนได้ (Ctrl+Z / แจ้งผล) + ลงประวัติ · กลับค่าเริ่มต้นได้ */
 function BuildingDesign({ b, api }: { b: WhBuilding; api: EditApi }) {
@@ -625,6 +667,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             <BuildingFields b={b} api={api} />
             <p className="text-xs text-slate-500">ลากตึกในภาพเพื่อย้ายตำแหน่ง</p>
             <BuildingDesign b={b} api={api} />
+            <FloorHeights key={b.id} b={b} tree={tree} api={api} />
             <div className="mt-2 flex gap-2"><button type="button" className={`${btn} flex-1`} onClick={() => api.copyBuilding(b.id)}><Icon name="copy" />{tr("ก๊อปตึกนี้", "Copy building")}</button><button type="button" className={`${btn} flex-1`} onClick={() => api.flipBuilding(b.id)}><Icon value="i:arrows-horizontal" />{tr("พลิกตึก", "Flip building")}</button></div>
             <div className="mt-2 flex gap-2"><button type="button" className={`${btn} flex-1`} onClick={() => api.enterBuilding(b.id)}><Icon name="stack-2" />แก้ชั้นในตึก</button><button type="button" className={`${btnDanger} flex-1`} onClick={() => api.deleteBuilding(b.id)}><Icon name="trash" />ลบตึก</button></div>
           </div>
@@ -669,6 +712,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
           <BuildingFields b={building} api={api} />
           <BuildingDesign b={building} api={api} />
         </div>
+        <div className={card}><FloorHeights key={building.id} b={building} tree={tree} api={api} /></div>
         <div className={card}>
           <div className="text-sm font-semibold text-slate-800">ชั้นของ {building.name}</div>
           <p className="mb-2 text-xs text-slate-500">แก้ชื่อ · เลื่อนลำดับ · คัดลอกผัง (ได้ชั้นวางเหมือนกันทุกตัว) · ลบชั้น</p>
@@ -1128,7 +1172,7 @@ function StairStyleFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
         <div className="flex gap-1">{rails.map((r) => <button key={r.k} type="button" className={seg(rail === r.k)} onClick={() => rail !== r.k && set({ rail: r.k === "steel" ? undefined : r.k }, t(`ราวบันได${r.th}`, `${r.en} handrail`))}>{t(r.th, r.en)}</button>)}</div>
       </div>
       {clear != null && <p className="text-[11px] text-slate-500">{t(`ใต้ชานพักโล่ง สูงได้ไม่เกิน ${Math.round(clear * 100)} ซม. (ของที่สูงกว่าจะชน)`, `Clear under the landing: up to ${Math.round(clear * 100)} cm (taller items collide)`)}</p>}
-      <p className="text-[11px] text-slate-400">{t(`ชั้นบนเจาะพื้นเฉพาะช่วงที่บันไดสูงเกิน ${Math.round((STOREY_H - HEADROOM) * 100)} ซม. (เว้นที่เหนือหัว ${Math.round(HEADROOM * 100)} ซม.) ที่เหลือวางของได้`, `Upstairs, the floor is cut only where the stairs rise above ${Math.round((STOREY_H - HEADROOM) * 100)} cm (${Math.round(HEADROOM * 100)} cm headroom); the rest stays usable`)}</p>
+      <p className="text-[11px] text-slate-400">{t(`ชั้นบนเจาะพื้นเฉพาะช่วงที่บันไดสูงเกิน ${Math.round(((part.rise ?? STOREY_H) - HEADROOM) * 100)} ซม. (เว้นที่เหนือหัว ${Math.round(HEADROOM * 100)} ซม.) ที่เหลือวางของได้`, `Upstairs, the floor is cut only where the stairs rise above ${Math.round(((part.rise ?? STOREY_H) - HEADROOM) * 100)} cm (${Math.round(HEADROOM * 100)} cm headroom); the rest stays usable`)}</p>
     </div>
   );
 }

@@ -43,7 +43,7 @@ describe("โถงโล่ง (ชั้นลอย)", () => {
 describe("ดาดฟ้า + กระจกหน้าตึกจากข้างนอก", () => {
   const draw = (top: WhFloorPart[]) => {
     const out: ExtOut = { boxes: [], plates: [], labels: [], prisms: [] };
-    const h = drawBuildingExterior(b, floors, (f) => (f === "f2" ? top : []), { floorH: 3, sel: false, editable: false, night: false, lit: new Set() }, out);
+    const h = drawBuildingExterior(b, floors, (f) => (f === "f2" ? top : []), { sel: false, editable: false, night: false, lit: new Set() }, out);
     return { out, h };
   };
   it("ลบผนังครบ 4 ด้าน + ขอบครึ่งตัว = ดาดฟ้า ไม่มีหลังคาคลุม", () => {

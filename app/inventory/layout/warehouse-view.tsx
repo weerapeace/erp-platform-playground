@@ -1758,6 +1758,20 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
       if (patch.name && tree.floors.some((v) => v.building_id === f.building_id && v.id !== id && v.name === patch.name)) { warn(`ชื่อชั้น ${patch.name} มีแล้วในตึกนี้`); return; }
       commit((t) => ({ ...t, floors: t.floors.map((v) => (v.id === id ? { ...v, ...patch } : v)) }), [{ kind: "building", id: f.building_id }], `แก้ชั้น ${f.name}`);
     },
+    setFloorHeights: (bId, h) => {
+      if (!tree) return;
+      const b = tree.buildings.find((v) => v.id === bId); if (!b) return;
+      const fl = tree.floors.filter((f) => f.building_id === bId && f.id in h && (f.height_m ?? null) !== h[f.id]); if (!fl.length) return;
+      const next: WhLayoutTree = { ...tree, floors: tree.floors.map((f) => (f.building_id === bId && f.id in h ? { ...f, height_m: h[f.id] } : f)) };
+      // ชั้นเตี้ยลง = ช่องบันไดชั้นบนกว้างขึ้น → ห้ามถ้าไปทับของที่วางอยู่
+      for (const p of (tree.parts ?? []).filter((x) => x.kind === "stairs" && fl.some((f) => f.id === x.floor_id))) {
+        const hit = upperStairClash(next, p.floor_id, p);
+        if (hit && !upperStairClash(tree, p.floor_id, p)) { warn(tr(`ปรับไม่ได้ ช่องบันไดชั้นบนจะทับ${hit} ย้ายออกก่อน`, `Can't change: the stair opening above would hit ${hit}. Move it first`)); return; }
+      }
+      const label = tr(`ปรับความสูงชั้น ${b.name}`, `Floor heights of ${b.name}`);
+      commit((t) => ({ ...t, floors: t.floors.map((f) => (f.building_id === bId && f.id in h ? { ...f, height_m: h[f.id] } : f)) }), [{ kind: "building", id: bId }], label);
+      toast.undo(tr(`ปรับความสูง ${fl.length} ชั้นของ${b.name} แล้ว`, `Changed ${fl.length} floor height(s) of ${b.name}`), undo);
+    },
     moveFloor: (id, dir) => {
       if (!tree) return;
       const f = tree.floors.find((v) => v.id === id); if (!f) return;
@@ -1771,7 +1785,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
       if (!tree) return;
       const src = tree.floors.find((v) => v.id === id); if (!src) return;
       const fl = tree.floors.filter((f) => f.building_id === src.building_id);
-      const nf: WhFloor = { id: newId(), building_id: src.building_id, name: nextFloorName(fl.map((x) => x.name)), sort: Math.max(...fl.map((x) => x.sort)) + 1 };
+      const nf: WhFloor = { id: newId(), building_id: src.building_id, name: nextFloorName(fl.map((x) => x.name)), sort: Math.max(...fl.map((x) => x.sort)) + 1, height_m: src.height_m ?? null };
       const copy = copyFloorLayout(tree.racks.filter((r) => r.floor_id === id), tree.zones.filter((z) => z.floor_id === id), nf.id, newId, tree.parts.filter((x) => x.floor_id === id), tree.items.filter((x) => x.floor_id === id));
       commit((t) => ({ ...t, floors: [...t.floors, nf], racks: [...t.racks, ...copy.racks], zones: [...t.zones, ...copy.zones], parts: [...t.parts, ...copy.parts], items: [...t.items, ...copy.items] }),
         [{ kind: "building", id: src.building_id }, { kind: "floor", id: nf.id }], `คัดลอกผังชั้น ${src.name}`);

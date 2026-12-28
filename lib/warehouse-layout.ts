@@ -29,6 +29,7 @@ export type WhBuilding = { id: string; site_id: string; code: string; name: stri
   /** ดีไซน์ตึกจากข้างนอก (2026-12-09) · null = ค่าเริ่ม — อ่านผ่าน buildingStyle() เสมอ */
   style?: WhBuildingStyle | null };
 export type WhFloor = { id: string; building_id: string; name: string; sort: number;
+  /** ความสูงพื้นถึงพื้น (ม.) · null/ไม่มี = STOREY_H — อ่านผ่าน floorHeight() */ height_m?: number | null;
   /** ทาสีผนังรอบตึก (รอบ 4b · lib/warehouse-paint) — บันทึกผ่าน save_floor เท่านั้น (cleanFloor ไม่แตะ) */ wall_paint?: FloorPaint | null };
 export type WhRack = {
   id: string; floor_id: string; code: string; pos_x: number; pos_y: number; width: number; depth: number; levels: number; bins: number; warehouse_id: string | null;
@@ -69,6 +70,7 @@ export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; labe
   /** หน้าต่าง/ประตู: ความสูงช่อง (ม.) · ไม่ใส่ = หน้าต่าง 1.2 / ประตู 2.1 */ height?: number | null;
   /** แบบ (2026-12-10): หน้าต่าง/ประตู/ผนัง — ดู PART_STYLES · ไม่ใส่ = แบบแรกของชนิดนั้น */ style?: string | null;
   /** บันไดหักกลาง (2026-12-11): ฝั่งที่หัก · ตัว U/L · ชานพัก · จำนวนขั้น — ดู stairGeom · ไม่ใส่ = แบบเดิม */ stair?: StairCfg | null;
+  /** ความสูงชั้นที่บันไดนี้อยู่ (ม.) — ใส่ให้ตอนอ่าน (partsOnFloor/stairsBelow) · ไม่บันทึก */ rise?: number;
   /** เสาต่อหลายชั้น (2026-12-11): "all" = ทุกชั้นของตึก · {from,to} = ช่วงชั้น (floor id) · ไม่ใส่ = ชั้นนี้ชั้นเดียว — ดู partsOnFloor */ span?: PartSpan | null };
 export type PartSpan = "all" | { from: string; to: string };
 /** แบบของหน้าต่าง/ประตู/ผนัง (เจ้าของเลือก 2026-12-10) · ค่าเริ่ม = ตัวแรก · w/sill/h = ขนาดตั้งต้นเมื่อเลือกแบบนี้ */
@@ -133,7 +135,7 @@ export function stairHoles(tree: Pick<WhLayoutTree, "floors" | "parts"> & { zone
   const below = floorNeighbor(tree, floorId, -1); if (!below) return voids;
   // ช่องเฉพาะตรงที่ต้องเปิดจริง (ขั้นที่สูงเกิน ความสูงชั้น − ระยะเหนือหัว + ชานพักที่สูงเกิน) — ส่วนที่เหลือเป็นพื้นวางของได้ (2026-12-11)
   return [...voids, ...(tree.parts ?? []).filter((p) => p.floor_id === below.id && p.kind === "stairs")
-    .flatMap((p) => stairHoleRects(p).map((r, i) => ({ ...p, ...r, id: i ? `hole:${p.id}:${i}` : `hole:${p.id}`, floor_id: floorId, label: "" })))];
+    .flatMap((p) => stairHoleRects(p, floorHeight(below)).map((r, i) => ({ ...p, ...r, id: i ? `hole:${p.id}:${i}` : `hole:${p.id}`, floor_id: floorId, label: "" })))];
 }
 // ── โถงโล่ง (2026-12-28 · ชั้นลอย): โซนพื้น kind void = ตรงนั้นไม่มีพื้น มองทะลุลงชั้นล่าง ──
 export const VOID_HOLE = "hole:void:";
@@ -169,7 +171,7 @@ export function voidProblem(z: Pick<WhFloorZone, "kind" | "pos_x" | "pos_y" | "w
 /** บันไดของชั้นที่อยู่ใต้ชั้นนี้ (รูปทรงเต็ม) — ใช้วาดช่องบันไดชั้นบน */
 export function stairsBelow(tree: Pick<WhLayoutTree, "floors" | "parts">, floorId: string): WhFloorPart[] {
   const below = floorNeighbor(tree, floorId, -1); if (!below) return [];
-  return (tree.parts ?? []).filter((p) => p.floor_id === below.id && p.kind === "stairs");
+  return withRise(below, (tree.parts ?? []).filter((p) => p.floor_id === below.id && p.kind === "stairs"));
 }
 // ── บันไดหักกลาง: เลือกฝั่งที่หัก · ตัว U / ตัว L · ชานพัก · จำนวนขั้น (เจ้าของเลือก 2026-12-11 ข้อ 1, 2, 4) ──
 /** ค่าตั้งของบันไดหักกลาง · ไม่ใส่ = แบบเดิม (ตัว U · หักฝั่งเดิม · ชานพัก/ขั้นอัตโนมัติ) */
@@ -262,7 +264,7 @@ export function stairHoleRails(p: StairP): [number, number, number, number][] {
 /** เส้นขั้นบันไดที่มองเห็นในช่องชั้นบน (แผ่นบาง) — เฉพาะขั้นที่อยู่ในช่อง */
 export function stairHoleSteps(p: StairP): Rect[] {
   if (partStyle(p) === "lift") return [];
-  const cut = STOREY_H - HEADROOM, out: Rect[] = [];
+  const cut = (p.rise ?? STOREY_H) - HEADROOM, out: Rect[] = [];
   for (const f of stairFlights(p).flights) {
     const st = flightSteps(f).filter((x) => x.top > cut + 1e-6);
     for (let i = 1; i < st.length; i++) {
@@ -277,13 +279,36 @@ export const stairTopEdge = (p: Pick<WhFloorPart, "width" | "depth" | "stair">):
 // ── บันไดโปร่ง/ทึบ/ห้องใต้บันได · ชานพักบนเสา (ใต้วางของได้) · ช่องพื้นชั้นบนเฉพาะที่ต้องเปิด (2026-12-11 · ความหมาย AB + ข้อเสนอ 1-4) ──
 /** ความสูงชั้นถึงชั้น (ม.) — เท่ากับ FLOOR_H ของภาพ 3D · ระยะเหนือหัวขั้นต่ำ */
 export const STOREY_H = 3;
+export const FLOOR_H_LIMIT = [1.5, 8] as const;
+/** ความสูงพื้นถึงพื้นของชั้น (ม.) — ไม่ได้ตั้ง = STOREY_H */
+export const floorHeight = (f: Pick<WhFloor, "height_m"> | null | undefined): number => (f?.height_m != null && Number(f.height_m) > 0 ? Number(f.height_m) : STOREY_H);
+/** ระดับพื้นของแต่ละชั้น (ล่าง→บน) เมื่อวางซ้อนจริง · ตัวสุดท้าย = ความสูงรวม */
+export function floorBases(floors: Pick<WhFloor, "height_m">[]): number[] {
+  const out = [0];
+  for (const f of floors) out.push(Math.round((out[out.length - 1] + floorHeight(f)) * 1000) / 1000);
+  return out;
+}
+/** ปรับ k ชั้นแรกให้สูงรวมเท่า total โดยคงสัดส่วนเดิม (เศษปัดลงชั้นสุดท้าย) · เกินช่วงที่ตั้งได้ = null */
+export function fitFloorHeights(floors: Pick<WhFloor, "id" | "height_m">[], k: number, total: number): Record<string, number> | null {
+  const list = floors.slice(0, k), sum = list.reduce((a, f) => a + floorHeight(f), 0);
+  if (!list.length || list.length < k || !(total > 0)) return null;
+  const out: Record<string, number> = {};
+  let left = Math.round(total * 100);
+  list.forEach((f, i) => { const v = i === k - 1 ? left : Math.round((floorHeight(f) / sum) * total * 100); left -= v; out[f.id] = v / 100; });
+  return Object.values(out).every((v) => v >= FLOOR_H_LIMIT[0] && v <= FLOOR_H_LIMIT[1]) ? out : null;
+}
+/** ติดความสูงชั้นไปกับบันได (rise · ไม่บันทึก) → รูปทรง/ช่องพื้น/ที่ว่างใต้บันไดคิดตามชั้นจริง */
+function withRise(f: WhFloor | null | undefined, parts: WhFloorPart[]): WhFloorPart[] {
+  const h = f?.height_m != null ? floorHeight(f) : undefined;
+  return parts.some((p) => p.kind === "stairs" && p.rise !== h) ? parts.map((p) => (p.kind === "stairs" && p.rise !== h ? { ...p, rise: h } : p)) : parts;
+}
 export const HEADROOM = 2.1;
 /** ความหนาชานพัก (พื้น+คาน) · ใต้ลูกขั้นถึงท้องแม่บันได — ใช้คิดที่ว่างข้างใต้ */
 export const LANDING_SLAB = 0.2;
 export const STAIR_UNDER = 0.3;
 export type StairBody = "solid" | "open" | "room";
 export type StairRail = "steel" | "glass" | "none";
-type StairP = Pick<WhFloorPart, "kind" | "style" | "pos_x" | "pos_y" | "width" | "depth" | "stair">;
+type StairP = Pick<WhFloorPart, "kind" | "style" | "pos_x" | "pos_y" | "width" | "depth" | "stair" | "rise">;
 export const stairBody = (p: Pick<WhFloorPart, "style" | "stair" | "kind">): StairBody => (partStyle(p) === "ramp" || partStyle(p) === "lift" ? "solid" : p.stair?.body ?? "solid");
 export const stairRail = (p: Pick<WhFloorPart, "stair">): StairRail => p.stair?.rail ?? "steel";
 export type StairDir = "x+" | "x-" | "y+" | "y-";
@@ -291,7 +316,7 @@ export type StairDir = "x+" | "x-" | "y+" | "y-";
 export type StairFlight = { r: Rect; dir: StairDir; z0: number; z1: number; n: number };
 export type StairLanding = { r: Rect; z: number };
 /** แตกบันไดเป็นช่วง + ชานพัก (พิกัดผัง · ความสูงจริง) — ใช้ร่วมกันทั้งภาพ 3D · ช่องชั้นบน · ที่ว่างใต้บันได */
-export function stairFlights(p: StairP, rise = STOREY_H): { flights: StairFlight[]; landings: StairLanding[] } {
+export function stairFlights(p: StairP, rise = p.rise ?? STOREY_H): { flights: StairFlight[]; landings: StairLanding[] } {
   const box = { pos_x: p.pos_x, pos_y: p.pos_y, width: p.width, depth: p.depth };
   const st = partStyle(p);
   if (st === "landing") {
@@ -326,7 +351,7 @@ const unionBox = (rs: Rect[]): Rect => {
   return { pos_x: x0, pos_y: y0, width: Math.max(...rs.map((r) => r.pos_x + r.width)) - x0, depth: Math.max(...rs.map((r) => r.pos_y + r.depth)) - y0 };
 };
 /** ช่องพื้นชั้นบน: เจาะเฉพาะขั้นที่สูงเกิน (ความสูงชั้น − ระยะเหนือหัว) + ชานพักที่สูงเกิน · ลิฟต์ = ทั้งปล่อง */
-export function stairHoleRects(p: StairP, rise = STOREY_H, headroom = HEADROOM): Rect[] {
+export function stairHoleRects(p: StairP, rise = p.rise ?? STOREY_H, headroom = HEADROOM): Rect[] {
   const box = { pos_x: p.pos_x, pos_y: p.pos_y, width: p.width, depth: p.depth };
   if (p.kind !== "stairs" || partStyle(p) === "lift") return [box];
   const cut = rise - headroom, { flights, landings } = stairFlights(p, rise), out: Rect[] = [];
@@ -396,7 +421,7 @@ export type RoomDoorSide = "l" | "r" | "end";
 const leftSideOf = (dir: StairDir): 0 | 1 => (dir === "x+" || dir === "y-" ? 0 : 1);
 /** ผนังห้องใต้บันได + ช่องประตู (พิกัดผัง) — ใช้ทั้งภาพ 3D และการลากประตู
  *  face = แถบผนังด้านที่มีประตู · door = ช่องประตู (สี่เหลี่ยมบนผัง) · h = สูงประตู · sides ที่ทำประตูได้ (ข้างที่เตี้ยเกิน = ไม่มี) */
-export function stairRoomDoor(p: StairP, rise = STOREY_H): { side: RoomDoorSide; face: Rect; door: Rect; h: number; u0: number; u1: number; sides: RoomDoorSide[]; flight: StairFlight } | null {
+export function stairRoomDoor(p: StairP, rise = p.rise ?? STOREY_H): { side: RoomDoorSide; face: Rect; door: Rect; h: number; u0: number; u1: number; sides: RoomDoorSide[]; flight: StairFlight } | null {
   if (stairBody(p) !== "room") return null;
   const fl = stairFlights(p, rise).flights, f = fl[fl.length - 1]; if (!f) return null;
   const T = 0.04, alongX = f.dir[0] === "x", len = alongX ? f.r.width : f.r.depth, across = alongX ? f.r.depth : f.r.width, st = len / f.n;
@@ -454,7 +479,7 @@ export function underLandingClear(p: StairP): number | null {
 /** ของชั้นบนที่ทับช่องบันได (ชั้นวาง · วัตถุบนพื้น · เสา/ผนัง) → ชื่อ · ไม่มี = null */
 export function upperStairClash(tree: Pick<WhLayoutTree, "floors" | "parts" | "racks" | "items"> & { zones?: WhFloorZone[] }, floorId: string, stair: Rect & Partial<Pick<WhFloorPart, "kind" | "style" | "stair">>): string | null {
   const up = floorNeighbor(tree, floorId, 1); if (!up) return null;
-  const fp = stair.kind === "stairs" ? stairHoleRects(stair as WhFloorPart) : [stair];   // เฉพาะช่องที่ต้องเจาะจริง (ส่วนที่เหลือเป็นพื้นวางของได้)
+  const fp = stair.kind === "stairs" ? stairHoleRects(stair as WhFloorPart, floorHeight(tree.floors.find((f) => f.id === floorId))) : [stair];   // เฉพาะช่องที่ต้องเจาะจริง (ส่วนที่เหลือเป็นพื้นวางของได้)
   const hit = (x: Rect) => fp.some((f) => rectsOverlap(x, f));
   const rk = tree.racks.find((x) => x.floor_id === up.id && !x.parked && hit(x));
   if (rk) return `ชั้นวาง ${rk.code}`;
@@ -768,7 +793,8 @@ export function cleanBuilding(v: Partial<WhBuilding>): Omit<WhBuilding, "id" | "
   };
 }
 export function cleanFloor(v: Partial<WhFloor>): Omit<WhFloor, "id" | "building_id"> {
-  return { name: text(v.name, 12, "1F"), sort: Math.round(num(v.sort, 0)) };
+  const h = v.height_m == null ? null : Math.round(clamp(num(v.height_m, STOREY_H), FLOOR_H_LIMIT[0], FLOOR_H_LIMIT[1]) * 100) / 100;
+  return { name: text(v.name, 12, "1F"), sort: Math.round(num(v.sort, 0)), height_m: h };
 }
 /** ความสูงต่อระดับเริ่มต้น (เมตร) */
 export const DEFAULT_LEVEL_H = 0.45;
@@ -1055,7 +1081,7 @@ export function spanFloorIds(tree: Pick<WhLayoutTree, "floors">, p: Pick<WhFloor
 }
 /** โครงอาคารที่โผล่บนชั้นนี้ = ของชั้นนี้ + เสาต่อชั้นจากชั้นอื่นในตึกเดียวกัน (ชิ้นเดียวกัน id เดียวกัน — แก้ที่ไหนก็เปลี่ยนทุกชั้น) */
 export function partsOnFloor(tree: Pick<WhLayoutTree, "floors" | "parts">, floorId: string): WhFloorPart[] {
-  const own = (tree.parts ?? []).filter((p) => p.floor_id === floorId);
+  const own = withRise(tree.floors.find((f) => f.id === floorId), (tree.parts ?? []).filter((p) => p.floor_id === floorId));
   const bf = new Set(buildingFloors(tree, floorId).map((x) => x.id));
   const extra = (tree.parts ?? []).filter((p) => p.floor_id !== floorId && p.kind === "column" && p.span && bf.has(p.floor_id) && spanFloorIds(tree, p).includes(floorId));
   return extra.length ? [...own, ...extra] : own;

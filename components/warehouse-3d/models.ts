@@ -23,14 +23,13 @@ import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-pa
 import { layerIndex, layerOfRef, layerTree, type Wh3dLayer } from "@/lib/wh3d-layers";
 import { drawBuildingExterior, drawDecor, isOpenDeck, type ExtOut } from "./exterior";
 import { solidFloorRects, voidHoles, ZONE_KIND_LABEL, ZONE_KIND_EN,
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, stairRoomDoor, ROOM_DOOR, partsOnFloor, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, floorHeight, floorBases, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, stairRoomDoor, ROOM_DOOR, partsOnFloor, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   binCells, itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
   buildingStyle, DECOR_DEF, isWheeled, wheelAng, atHome, wheelBox,
 } from "@/lib/warehouse-layout";
 
-export const FLOOR_H = 3;        // ความสูงชั้นอาคาร (ภาพรวมสาขา)
 const BASE_H = 0.08;             // ขาตั้งใต้แผ่นชั้นล่างสุด
 const POST = 0.06;               // เสาชั้นวาง (เมตร)
 const PLATE = 0.03;              // ความหนาแผ่นชั้น
@@ -175,11 +174,11 @@ export function siteModel(tree: WhLayoutTree, siteId: string, o: Opts): StageMod
     const floors = tree.floors.filter((f) => f.building_id === b.id).sort((a, c) => a.sort - c.sort);
     const sel = o.selected?.kind === "building" && o.selected.id === b.id;
     const pi = o.peekFloor ? floors.findIndex((f) => f.id === o.peekFloor) : -1;
-    const H = drawBuildingExterior(b, floors, (fid) => partsBy.get(fid) ?? [], { floorH: FLOOR_H, sel, editable: o.editable, night, lit, peek: pi >= 0 ? { index: pi, lift: PEEK_LIFT } : null }, out);
+    const H = drawBuildingExterior(b, floors, (fid) => partsBy.get(fid) ?? [], { sel, editable: o.editable, night, lit, peek: pi >= 0 ? { index: pi, lift: PEEK_LIFT } : null }, out);
     if (pi >= 0) {
       const fl = floors[pi];
-      floorInterior(tree, fl.id, o, b.pos_x, b.pos_y, pi * FLOOR_H, `bf:${fl.id}`, out, false, "sel");
-      out.labels.push({ text: `${b.name} · ชั้น ${fl.name}`, x: b.pos_x + b.width / 2, y: b.pos_y + b.depth + 0.6, z: pi * FLOOR_H + 0.4, size: 0.7, color: "#185FA5" });
+      floorInterior(tree, fl.id, o, b.pos_x, b.pos_y, floorBases(floors)[pi], `bf:${fl.id}`, out, false, "sel");
+      out.labels.push({ text: `${b.name} · ชั้น ${fl.name}`, x: b.pos_x + b.width / 2, y: b.pos_y + b.depth + 0.6, z: floorBases(floors)[pi] + 0.4, size: 0.7, color: "#185FA5" });
     }
     const top = H + (pi >= 0 && pi < floors.length - 1 ? PEEK_LIFT : 0);
     area.h = Math.max(area.h, top);
@@ -209,15 +208,15 @@ export function buildingModel(tree: WhLayoutTree, buildingId: string, o: Opts): 
   const floors = tree.floors.filter((f) => f.building_id === buildingId).sort((a, c) => a.sort - c.sort);
   const fIds = new Set(floors.map((f) => f.id));
   const tallest = Math.max(1, ...tree.racks.filter((r) => fIds.has(r.floor_id) && !r.parked).map(rackHeight), ...(tree.items ?? []).filter((x) => fIds.has(x.floor_id) && !x.parked).map((x) => x.elev + x.height));
-  const gap = Math.max(WALL_FULL + 1.8, tallest + 2.2);
   const out = { boxes: [] as StageBox[], plates: [] as StagePlate[] };
   const labels: StageLabel[] = [];
+  let z = 0;
   floors.forEach((f, i) => {
-    const z = i * gap;
+    const gap = Math.max(floorHeight(f) + 1.6, tallest + 2.2);   // ชั้นสูง = เว้นมากขึ้น
     const sel = o.selected?.kind === "floor" && o.selected.id === f.id;
     floorInterior(tree, f.id, o, 0, 0, z, `f:${f.id}`, out, true, sel ? "sel" : null, i < floors.length - 1 ? gap : undefined);   // บันไดไต่ถึงพื้นชั้นบน (รอบ ②)
     labels.push({ text: `ชั้น ${f.name}`, x: -0.4, y: area.d + 0.4, z: z + 0.3, size: 0.9 });
-    area.h = z + gap;
+    area.h = z + gap; z += gap;
   });
   return { viewKey: `building:${buildingId}:${floors.length}:${area.w}x${area.d}`, area, boxes: out.boxes, plates: out.plates, labels, draggables: [], editable: false };
 }
@@ -230,6 +229,7 @@ function floorInterior(tree0: WhLayoutTree, floorId: string, o: Opts, dx: number
   const b = f ? tree.buildings.find((x) => x.id === f.building_id) : undefined;
   if (!b) return 0;
   const W = b.width, D = b.depth;
+  setStorey(f);
   WALL_H = full ? WALL_FULL : WALL_LOW;
   const lo: Opts = { editable: false, stockZones: o.stockZones, zoneColors: o.zoneColors, zoneFilter: o.zoneFilter, fullWalls: full, noHandles: true, lit: null };
   const B: StageBox[] = [], P: StagePlate[] = [], L: StageLabel[] = [];
@@ -365,9 +365,12 @@ function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: St
   if (isSel) out.push({ x: r.pos_x - k, y: r.pos_y - k, z: 0.01, w: r.width + k * 2, d: r.depth + k * 2, h: H + k, color: "#000000", opacity: 0, outline: "sel", dragId: drag });
 }
 
-const WALL_LOW = 1.2, WALL_FULL = 2.8, WALL_TINY = 0.3;   // ผนังตัดเตี้ย (มองเห็นของข้างใน) / ผนังเต็ม (เจ้าของเลือก 2026-12-04)
+const WALL_LOW = 1.2, WALL_TINY = 0.3;
+let WALL_FULL = 2.8;   // ผนังตัดเตี้ย (มองเห็นของข้างใน) / ผนังเต็ม (เจ้าของเลือก 2026-12-04)
 let WALL_H = WALL_LOW;            // ตั้งตาม opts.fullWalls ตอนวาดผังชั้น
-const COL_H = 2.6;
+let COL_H = 2.6;
+/** ผนังเต็ม/เสา/บันได สูงตามชั้นที่กำลังวาด (ชั้น 3 ม. = 2.8 / 2.6 เท่าเดิม) — เรียกก่อนตั้ง WALL_H */
+function setStorey(f: Parameters<typeof floorHeight>[0]) { const h = floorHeight(f); WALL_FULL = Math.round((h - 0.2) * 100) / 100; COL_H = Math.round((h - 0.4) * 100) / 100; }
 const WALL_C = "#B4B2A9", WALL_TOP = "#3F3E3B", COL_C = "#5F5E5A", GLASS = "#85B7EB", DOOR_C = "#BA7517", STAIR_C = "#D3D1C7";
 const FRAME_C = "#444441", STEEL_C = "#9A9890", STEEL_D = "#6E6D68", GLASS_TOP = "#378ADD";
 /** กล้องวงจรปิดในคลังเฟอร์นิเจอร์ → ระยะเห็น (ม.) + ครึ่งมุม (องศา · 180 = รอบตัว) */
@@ -758,9 +761,10 @@ function partHandles(p: WhFloorPart): StageHandles {
 export function floorModel(tree0: WhLayoutTree, floorId: string, o0: Opts): StageModel {
   // ซ่อนกล่อง = กล่องทุกใบ + ก้อนของในช่อง (กองกล่องถูกตัดใน layerTree)
   const o: Opts = o0.hideLayers?.includes("box") ? { ...o0, boxes: [], binItems: [] } : o0;
-  WALL_H = o.fullWalls ? WALL_FULL : o.tinyWalls ? WALL_TINY : WALL_LOW;
   ROLLS = [];
   const f = tree0.floors.find((x) => x.id === floorId);
+  setStorey(f);
+  WALL_H = o.fullWalls ? WALL_FULL : o.tinyWalls ? WALL_TINY : WALL_LOW;
   const b = f ? tree0.buildings.find((x) => x.id === f.building_id) : undefined;
   const area = { w: b?.width ?? 12, d: b?.depth ?? 8, h: 0 };
   // ที่พักชั้นวาง (2026-12-04): ชิ้น parked เก็บตำแหน่งนับจากมุมที่พัก → เลื่อนไปวาดในกรอบที่พักข้างตึก

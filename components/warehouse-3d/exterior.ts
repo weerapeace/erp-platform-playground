@@ -10,7 +10,7 @@
  */
 import type { StageBox, StageLabel, StagePlate, StagePrism } from "./engine";
 import {
-  buildingStyle, wallSegments, openingSeg, openingVert, isOpening, shade, DECOR_DEF, WALL_T, partStyle,
+  buildingStyle, wallSegments, openingSeg, openingVert, isOpening, shade, floorHeight, floorBases, DECOR_DEF, WALL_T, partStyle,
   type WhBuilding, type WhFloor, type WhFloorPart, type WhDecor,
 } from "@/lib/warehouse-layout";
 
@@ -125,7 +125,6 @@ function faceBox(b: WhBuilding, face: Face, a: number, len: number, z: number, h
 }
 
 export type ExtOpts = {
-  floorH: number;
   /** ตึกที่เลือก (โหมดจัดผัง) */ sel: boolean;
   editable: boolean;
   night: boolean;
@@ -137,7 +136,7 @@ export type ExtOpts = {
 /** ตึก 1 หลัง (ทุกชั้น + หลังคา + ป้าย) · คืนความสูงรวม (ม.) */
 export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: (floorId: string) => WhFloorPart[], o: ExtOpts, out: ExtOut): number {
   const st = buildingStyle(b);
-  const FH = o.floorH, W = b.width, D = b.depth;
+  const bases = floorBases(floors), W = b.width, D = b.depth;
   const n = Math.max(floors.length, 1);
   const dragId = o.editable ? b.id : undefined;
   const wallC = o.night ? shade(st.wall, -0.45) : st.wall;
@@ -151,10 +150,10 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
   // ฐานตึก
   out.boxes.push({ x: b.pos_x - 0.1, y: b.pos_y - 0.1, z: 0, w: W + 0.2, d: D + 0.2, h: 0.18, color: shade(st.wall, o.night ? -0.65 : -0.35), edges: false, pick: `b:${b.id}`, dragId });
   for (let i = 0; i < n; i++) {
-    const f = floors[i];
-    if (peek && i === peek.index) { topZ = (i + 1) * FH; continue; }
+    const f = floors[i], FH = floorHeight(f), base = bases[i] ?? 0;   // สูงตามชั้นจริง
+    if (peek && i === peek.index) { topZ = base + FH; continue; }
     const lifted = peek && i > peek.index;
-    const z = i * FH + (lifted ? peek!.lift : 0);
+    const z = base + (lifted ? peek!.lift : 0);
     const op = lifted ? 0.35 : 1;
     const pick = f ? `bf:${f.id}` : `b:${b.id}`;
     const lit = !!f && o.night && o.lit.has(f.id);
