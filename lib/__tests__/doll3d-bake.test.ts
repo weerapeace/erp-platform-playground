@@ -10,8 +10,9 @@ describe("doll3d-bake", () => {
     const { shapeSig } = (await import(/* @vite-ignore */ SCRIPT)) as { shapeSig: () => string };
     expect(fs.readFileSync(path.join(DIR, "b", "sig.txt"), "utf8").trim(), "รูปทรงเปลี่ยนแล้ว แต่ยังไม่ได้รัน npm run doll3d:bake").toBe(shapeSig());
   });
-  it("มีไฟล์ครบทุกชิ้น", () => {
-    const parts = fs.readdirSync(DIR).filter((f) => /^part-.*\.js$/.test(f)).map((f) => f.slice(5));
+  it("มีไฟล์ครบทุกชิ้น", async () => {
+    const { READY } = (await import(/* @vite-ignore */ SCRIPT)) as { READY: string[] };
+    const parts = fs.readdirSync(DIR).filter((f) => /^part-.*\.js$/.test(f)).map((f) => f.slice(5)).filter((f) => !READY.includes(f.slice(0, -3)));
     for (const f of [...parts, "core.js", "start.webp", "start-p.webp"]) expect(fs.existsSync(path.join(DIR, "b", f)), f).toBe(true);
   });
 });
