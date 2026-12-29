@@ -72,6 +72,7 @@ const PIECES = {
  mwork: ['uShoe', [], [['cl', 'c=mix(c,uShoe*.55,cl)', p => `c=mix(c,PCx(${p},uShoe*.55),cl)`], ['lace', 'vec3(.80,.66,.42)'], ['sole', 'vec3(.20,.15,.11)']]] };
 PIECES.sweetheart = PIECES.mini;
 PIECES.mtie = ['uDye', [['tie', '1.']], []];
+PIECES.mtee = ['uDye', [['arm', 'smoothstep(-.003,.003,abs(vP.x)-.665-max(0.,6.05-vP.y)*.17)']], [PT]];
 PIECES.mten = ['uDye', [['in', '1.']], []];
 PIECES.mblazer = ['uDye', [['arm', SL], ['col', E(4)], ['pkt', E(2)]], [['btn', 'c=vec3(.36,.24,.14);', p => `c=PCx(${p},vec3(.36,.24,.14));`]]];
 // the man's clothes where they differ; his shirts always cover the waist, so nothing is offered there

@@ -19,7 +19,7 @@ const RAW = process.env.DOLL3D_DIR || path.join(path.dirname(fileURLToPath(impor
 const OUT = CHECK ? fs.mkdtempSync(path.join(os.tmpdir(), "doll3d-b-")) : path.join(RAW, "b");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** ชิ้นที่ปั้นเสร็จมาจาก Blender แล้ว (มีตัวอ่านของตัวเองในหน้า) ไม่ต้องคำนวณ หน้าเว็บโหลดไฟล์ part- ตรง ๆ */
-export const READY = ["mbody", "mhair", "mhead"];
+export const READY = ["mbody", "mhair", "mhead", "mknit", "mtee"];
 /** ลายเซ็นของต้นฉบับรูปทรง: ไฟล์ดิบ + ช่วงโค้ดที่ปั้นรูปทรง (เทสต์ใช้ตัวเดียวกัน) · [บรรทัดเริ่ม, บรรทัดที่หยุดก่อนถึง] */
 const SHAPE = [["const LSRC=", "function ao("], ["const noEar=(g", "const earMt="], ["const sdfMesh=", ""], ["const fitO=", ""], ["let fcP=null;const fcRest=", ""]];
 export function shapeSig(dir = RAW) {
