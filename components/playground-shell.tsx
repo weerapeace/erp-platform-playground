@@ -789,19 +789,24 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
   }
 
   // embed mode (เปิดในกรอบแอปเดี่ยว) — โชว์แค่เนื้อหา ไม่มี sidebar/แถบ App (เมนูมาจากเชลล์แอปเดี่ยวแทน)
+  // ⚠️ ห้ามให้หน้าถูกสร้างใหม่ตอนสลับเป็น embed (รอบแรกวาดแบบเต็มเสมอ แล้วค่อยรู้ว่าอยู่ในกรอบ) — เดิมหน้าโหลดข้อมูล 2 รอบ
+  //   → ทางจาก root ถึง children ต้องเป็นชนิด + key เดียวกับแบบเต็มข้างล่างทุกชั้น:
+  //     div > main[shell-main] > div[shell-page] > ShellChromeControlContext > ShellPresentContext > children
   if (embed) {
     return (
       <div className="relative min-h-screen bg-slate-50" data-shell-root="" {...wideAttr}>
-        <ThemeApplier appKey={activeApp} />
-        <ThemeBanner appKey={activeApp} />
-        <div className="relative" data-tm-page="">
+        <ThemeApplier key="shell-theme" appKey={activeApp} />
+        <main key="shell-main" className="relative min-h-screen">
+        <ThemeBanner key="shell-banner" appKey={activeApp} />
+        <div key="shell-page" className="relative" data-tm-page="">
           {/* embed ไม่มีแถบล่าง/เมนูของเปลือกนี้ → ไม่ส่งตัวคุม (หน้าเว้นที่แถบของตัวเองเอง) */}
-          <ShellPresentContext.Provider value={true}>
+          <ShellChromeControlContext.Provider value={null}><ShellPresentContext.Provider value={true}>
             {blockedAppLabel
               ? <AccessDenied message={`คุณไม่มีสิทธิ์เข้าถึงแอป "${blockedAppLabel}" — ติดต่อผู้ดูแลระบบหากต้องการสิทธิ์`} />
               : children}
-          </ShellPresentContext.Provider>
+          </ShellPresentContext.Provider></ShellChromeControlContext.Provider>
         </div>
+        </main>
       </div>
     );
   }
@@ -826,7 +831,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
 
       <ChromeHostMark />
       {/* ธีมกลาง: ทาธีมของแอปที่เปิดอยู่ (lib/erp-theme-assign · เฟส 3) */}
-      <ThemeApplier appKey={activeApp} />
+      <ThemeApplier key="shell-theme" appKey={activeApp} />
       {/* Mobile topbar — มีของจากหน้า (usePageChrome) = แถบแบบแอป: ☰ · ชื่อหน้า/ค้นหา/ปุ่มของหน้า · ผู้ใช้ */}
       <header data-shell-topbar className="xl:hidden fixed top-0 left-0 right-0 z-30 bg-white border-b border-slate-200 h-12 flex items-center justify-between gap-1 px-3">
         <button onClick={() => setMobileNavOpen(true)} aria-label="เปิดเมนู"
@@ -973,9 +978,9 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
       {/* Content */}
       {/* หมายเหตุ: ห้ามใส่ overflow-y-auto ที่ main — root เป็น min-h-screen (เลื่อนที่ body)
           overflow บน main จะกลายเป็น scrollport ปลอมที่ไม่เคยเลื่อน ทำให้ sticky ทุกตัวข้างในตาย */}
-      <main id="main-content" className="relative flex-1 min-w-0 pt-12 xl:pt-0 pb-16 xl:pb-0 flex flex-col" tabIndex={-1}>
+      <main key="shell-main" id="main-content" className="relative flex-1 min-w-0 pt-12 xl:pt-0 pb-16 xl:pb-0 flex flex-col" tabIndex={-1}>
         {/* ธีมกลาง: แถบตกแต่งบนสุดของทุกหน้า (เนื้อหาลอยทับ · เฟส 4) */}
-        <ThemeBanner appKey={activeApp} />
+        <ThemeBanner key="shell-banner" appKey={activeApp} />
         {/* โมดูลใหญ่ (App) tabs — ข้างบนสุด (โชว์เมื่อมีทะเบียนเมนูแล้ว · ซ่อนตอน focus mode) */}
         {!focus && appGroups.length > 0 && menuRows && menuRows.length > 0 && (
           <div data-shell-topbar className="sticky top-0 z-20 bg-white/90 backdrop-blur border-b border-slate-200 px-2 hidden xl:flex items-center">
@@ -984,7 +989,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
             <AppBar {...appBarProps} />
           </div>
         )}
-        <div className="relative flex-1" data-tm-page="" {...wideAttr}>
+        <div key="shell-page" className="relative flex-1" data-tm-page="" {...wideAttr}>
           <ShellChromeControlContext.Provider value={chromeControl}><ShellPresentContext.Provider value={true}>
             {blockedAppLabel
               ? <AccessDenied message={`คุณไม่มีสิทธิ์เข้าถึงแอป "${blockedAppLabel}" — ติดต่อผู้ดูแลระบบหากต้องการสิทธิ์`} />

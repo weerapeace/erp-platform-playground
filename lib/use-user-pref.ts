@@ -16,6 +16,28 @@ import { apiFetch } from "@/lib/api";
 const SYNC_EVENT = "erp:userpref";
 type SyncDetail = { key: string; v: unknown; from: symbol };
 
+/**
+ * ถามค่าจากเซิร์ฟเวอร์ — หลายตัวในหน้าเดียวถาม key เดียวกันพร้อมกัน = ใช้คำขอเดียวร่วมกัน
+ * (เดิม my_look ถูกถาม 6-8 ครั้งต่อหน้า แล้วเข้าคิวรอกันเอง) · ตอบแล้วลืมทันที ไม่จำค่าเก่า → ครั้งถัดไปได้ค่าล่าสุดเสมอ
+ */
+type PrefReply = { status: number; raw: unknown };
+const inflight = new Map<string, Promise<PrefReply>>();
+export function fetchUserPref(key: string): Promise<PrefReply> {
+  const running = inflight.get(key);
+  if (running) return running;
+  const p: Promise<PrefReply> = apiFetch(`/api/user-prefs?key=${encodeURIComponent(key)}`)
+    .then(async (r) => {
+      if (r.status === 401) return { status: 401, raw: undefined };
+      const j = await r.json();
+      return { status: r.status, raw: (j?.value as { v?: unknown } | undefined)?.v };
+    })
+    .finally(() => { if (inflight.get(key) === p) inflight.delete(key); });
+  inflight.set(key, p);
+  return p;
+}
+/** กำลังบันทึกค่าใหม่ → คำขอที่ค้างอยู่ถือเป็นค่าเก่า ตัวที่เปิดทีหลังต้องถามใหม่ */
+export function dropPendingUserPref(key: string): void { inflight.delete(key); }
+
 export function useUserPref<T>(key: string, fallback: T, parse: (raw: unknown) => T | null): [T, (v: T) => void] {
   const lsKey = `userpref:${key}`;
   const [value, setValueState] = useState<T>(fallback);
@@ -57,16 +79,14 @@ export function useUserPref<T>(key: string, fallback: T, parse: (raw: unknown) =
     let tries = 0;
     let retry: ReturnType<typeof setTimeout> | null = null;
     const fetchServer = () => {
-      apiFetch(`/api/user-prefs?key=${encodeURIComponent(key)}`)
-        .then(async (r) => {
+      fetchUserPref(key)
+        .then(({ status, raw }) => {
           if (cancel) return;
-          if (r.status === 401) {
+          if (status === 401) {
             if (tries < 5) { tries += 1; retry = setTimeout(fetchServer, 2000 * tries); }
             return;
           }
-          const j = await r.json();
-          if (cancel || touched.current) return;
-          const raw = (j?.value as { v?: unknown } | undefined)?.v;
+          if (touched.current) return;
           if (raw === undefined) return;
           const v = parseRef.current(raw);
           if (v === null) return;
@@ -91,6 +111,7 @@ export function useUserPref<T>(key: string, fallback: T, parse: (raw: unknown) =
   const setValue = useCallback(
     (v: T) => {
       touched.current = true;
+      dropPendingUserPref(key);
       setValueState(v);
       try {
         localStorage.setItem(lsKey, JSON.stringify(v));
