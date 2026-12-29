@@ -12,6 +12,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { printSummaryOf } from "@/lib/print-log-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
+import { fetchAllPages } from "@/lib/fetch-all";
 import { needsCut, type CutFields } from "@/lib/cut-rules";
 import { parseSkipped } from "@/lib/mo-skip";
 import { remainingToDispatch, MO_QTY_EPS } from "@/lib/mo-status";
@@ -33,22 +34,20 @@ const NO_INFO: SkuInfo = { image_url: null, brand: null, brand_color: null, bran
  * 🐛 บั๊กที่แก้: query ที่ไม่ใส่ช่วงแถว จะถูกตัดที่ 1,000 แถวเงียบ ๆ (ไม่มี error)
  *    ใบสั่งผลิตที่รอจ่ายมีวัตถุดิบรวมกันพันกว่าแถว → ใบท้าย ๆ ไม่ได้ข้อมูลมา
  *    เลยถูกมองว่า "ไม่มีสูตร" ทั้งที่มี (การ์ดขึ้นป้าย ⚠ ไม่มีสูตร ผิด ๆ)
+ *
+ * ความเร็ว (2026-12-29): แบ่งใบเป็นชุดเล็กแล้วยิงพร้อมกัน — เดิมไล่ทีละหน้าต่อกัน 6 รอบ (วัตถุดิบ 5 พันกว่าแถว) = เวลาส่วนใหญ่ของบอร์ด
+ *    ลำดับแถวระหว่างชุดไม่คงที่ → ใช้กับการนับ/รวมยอดต่อใบเท่านั้น
  */
-const PAGE = 1000;
+const MO_CHUNK = 60;
 async function fetchAllByMo(
   admin: ReturnType<typeof supabaseAdmin>, table: string, select: string, moNos: string[],
 ): Promise<{ data: Record<string, unknown>[] }> {
-  if (moNos.length === 0) return { data: [] };
-  const out: Record<string, unknown>[] = [];
-  for (let from = 0; from < 50_000; from += PAGE) {
-    const { data, error } = await admin.from(table).select(select).in("mo_no", moNos).eq("is_active", true)
-      .order("mo_no", { ascending: true }).range(from, from + PAGE - 1);
-    if (error) break;
-    const rows = (data ?? []) as unknown as Record<string, unknown>[];
-    out.push(...rows);
-    if (rows.length < PAGE) break;   // หน้าสุดท้าย
-  }
-  return { data: out };
+  const chunks: string[][] = [];
+  for (let i = 0; i < moNos.length; i += MO_CHUNK) chunks.push(moNos.slice(i, i + MO_CHUNK));
+  const parts = await Promise.all(chunks.map((c) => fetchAllPages<Record<string, unknown>>((from, to) =>
+    admin.from(table).select(select).in("mo_no", c).eq("is_active", true)
+      .order("mo_no", { ascending: true }).order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: Record<string, unknown>[] | null; error: unknown }>)));
+  return { data: parts.flat() };
 }
 
 /**
@@ -101,10 +100,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
   const admin = supabaseAdmin();
 
-  const [{ data: depts }, { data: wos }, { data: mos }] = await Promise.all([
+  const [{ data: depts }, { data: wos }, { data: mos }, allPlans] = await Promise.all([
     admin.from("departments").select("id, name, status, note, show_note, display_order, show_on_board").order("display_order", { ascending: true, nullsFirst: false }).order("name", { ascending: true }),
     admin.from("mo_work_orders").select("*").eq("is_active", true).order("created_at", { ascending: true }).limit(2000),
     admin.from("manufacturing_orders").select("id, mo_no, product_sku, product_name, qty, status, order_date, created_at, due_date, internal_due_date, prep_done, cut_done, est_labor_cost, bom_code, priority, priority_note, size_breakdown, skipped_stages").eq("is_active", true).not("status", "in", "(cancelled,done)").limit(1000),
+    // งวดส่ง (แบ่งส่งหลายวันต่อ 1 ใบ) — ดึงงวดที่ใช้อยู่ทั้งหมดแล้วคัดเฉพาะใบที่เปิดในโค้ด
+    //   🐛 เดิมส่งรหัสใบทุกใบไปในลิงก์ (500+ ใบ = ลิงก์ยาว 2 หมื่นตัวอักษร) → คำขอพังเงียบ ๆ ปฏิทินไม่เห็นงวดส่ง
+    fetchAllPages<Record<string, unknown>>((from, to) => admin.from("mo_delivery_plan")
+      .select("id, mo_id, mo_no, due_date, qty, note, shipped, shipped_at, dn_number, delivery_note_id")
+      .eq("is_active", true).order("due_date", { ascending: true }).order("id", { ascending: true }).range(from, to)),
   ]);
 
   const departments = (depts ?? []).filter((d: Record<string, unknown>) => !d.status || d.status === "active")
@@ -137,13 +141,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   // MO ที่ยังเหลือต้องจ่าย (remaining>0) → ใช้ดึงเช็กลิสต์วัตถุดิบ
   const pendingMoNos = moList.filter((m) => Math.max(0, (Number(m.qty) || 0) - (dispatchedByMo.get(String(m.mo_no)) ?? 0)) > 0.0001).map((m) => String(m.mo_no));
   const noData = { data: [] as Record<string, unknown>[] };
+  // 🖨 ป้าย "พิมพ์ใบงานแล้ว" (lib/print-log) — ถามเผื่อทุกใบที่ยังจ่ายไม่ครบ (การ์ดรอจ่ายเป็นส่วนหนึ่งของชุดนี้เสมอ) จะได้ไม่ต้องรอรอบสอง
+  const pendingNoSet = new Set(pendingMoNos);
+  const printIds = moList.filter((m) => pendingNoSet.has(String(m.mo_no))).map((m) => String(m.id));
 
   // ── ยิง query รอบสองพร้อมกัน (เดิมยิงทีละตัว 5-6 รอบ = waterfall) ──
-  const [info, extraMoRes, lrRes, pcsRes, sumsRes, matsRes, issRes, soldRes] = await Promise.all([
+  const [info, extraMoRes, lrRes, pcsRes, sumsRes, matsRes, issRes, soldRes, printBy] = await Promise.all([
     skuInfoMap(admin, allSkus),
     missingMoNos.length ? admin.from("manufacturing_orders").select("id, mo_no").in("mo_no", missingMoNos) : Promise.resolve(noData),
     bomCodes.length ? admin.from("bom_labor_rates").select("bom_code, rate").in("bom_code", bomCodes).is("craftsman_id", null).eq("is_current", true).eq("is_active", true) : Promise.resolve(noData),
-    allMoNos.length ? admin.from("mo_piecework").select("id, mo_no, job_name, rate, qty_per, total_qty, status, assignee_name").in("mo_no", allMoNos).eq("is_active", true) : Promise.resolve(noData),
+    fetchAllByMo(admin, "mo_piecework", "id, mo_no, job_name, rate, qty_per, total_qty, status, assignee_name", allMoNos),
     // ⚠️ ต้องไล่ทีละหน้า — วัตถุดิบของใบที่รอจ่ายรวมกันเกิน 1,000 แถว (ดู fetchAllByMo)
     fetchAllByMo(admin, "mo_material_summary", "mo_no, is_ready", pendingMoNos),
     fetchAllByMo(admin, "mo_materials", "mo_no, material_type, cut_block_code, cut_length, pieces, cut_done", pendingMoNos),
@@ -151,6 +158,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     pendingMoNos.length ? admin.from("defect_logs").select("source_job").in("source_job", pendingMoNos).eq("is_active", true).limit(5000) : Promise.resolve(noData),
     // ยอดที่ผูกใบขายแล้ว (ขายไปแล้ว = ผลิตเสร็จแล้ว) → หักออกจาก "ต้องจ่าย" · ไม่นับที่ถอดผูก
     fetchAllByMo(admin, "mo_sales_links", "mo_no, qty", pendingMoNos),
+    printSummaryOf(admin, "mo", printIds),
   ]);
   const soldByMo = new Map<string, number>();
   for (const l of (soldRes.data ?? []) as Record<string, unknown>[]) soldByMo.set(String(l.mo_no), (soldByMo.get(String(l.mo_no)) ?? 0) + (Number(l.qty) || 0));
@@ -255,17 +263,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return { id: String(p.id), mo_no: moNo, job_name: (p.job_name as string) ?? "งานเหมา", rate: Number(p.rate) || 0, qty_per: Number(p.qty_per) || 1, qty: Number(p.total_qty) || 0, product_sku: mi.sku, product_name: mi.name, ...inf };
     });
 
-  // งวดส่ง (แบ่งส่งหลายวันต่อ 1 ใบ) — ปฏิทินนัดส่งลูกค้าเอาไปโชว์ทีละงวด
-  const openMoIds = allMos.map((m) => m.id);
-  // 🖨 ป้าย "พิมพ์ใบงานแล้ว" (lib/print-log) — ยิงพร้อมงวดส่ง
-  const [{ data: plans }, printBy] = await Promise.all([
-    openMoIds.length
-      ? admin.from("mo_delivery_plan").select("id, mo_id, mo_no, due_date, qty, note, shipped, shipped_at, dn_number, delivery_note_id")
-          .in("mo_id", openMoIds).eq("is_active", true).order("due_date", { ascending: true })
-      : Promise.resolve({ data: [] as Record<string, unknown>[] }),
-    printSummaryOf(admin, "mo", pendingEnriched.map((p) => p.id)),
-  ]);
+  // งวดส่ง (แบ่งส่งหลายวันต่อ 1 ใบ) — ปฏิทินนัดส่งลูกค้าเอาไปโชว์ทีละงวด · เฉพาะใบที่ยังเปิดอยู่
+  const openMoIds = new Set(allMos.map((m) => m.id));
+  const plans = allPlans.filter((p) => openMoIds.has(String(p.mo_id)));
 
   return NextResponse.json({ departments, workOrders: enrichedWO, pending: pendingEnriched.map((p) => ({ ...p, print: printBy.get(p.id) ?? null })),
-    dispatched_mos: dispatchedMos, sold_unmade: soldUnmade, delivery_plans: plans ?? [], pending_piece: pendingPiece, error: null });
+    dispatched_mos: dispatchedMos, sold_unmade: soldUnmade, delivery_plans: plans, pending_piece: pendingPiece, error: null });
 }
