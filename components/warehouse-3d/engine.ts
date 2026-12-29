@@ -136,6 +136,8 @@ export type StageFloorToolEvent = { rect: StageRect | null; x: number; y: number
 const DRAW_WALL_T = 0.2;
 /** ความหนาราวกั้นที่วาดด้วยเครื่องมือ "วาดราวกั้น" */
 const DRAW_RAIL_T = 0.08;
+/** ภาพตัวอย่างกล่องตอนลาก: ชิ้นใหม่ (sub = ประตู) · กรอบรวม · ข้อความขนาด · bad = วางไม่ได้เพราะอะไร */
+export type StageBoxPreview = { rects: (StageRect & { sub?: boolean })[]; area: StageRect; label: string; bad?: string | null };
 export type StageCallbacks = {
   onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace: (id: string, x: number, y: number) => boolean;
@@ -163,6 +165,10 @@ export type StageCallbacks = {
   onBoxSelect?: (ids: string[], mode: "replace" | "add" | "remove") => void;
   /** เครื่องมือวาดผนัง: ลากเสร็จ = กรอบผนัง (แนวนอน/แนวตั้งตามทิศที่ลากมากกว่า) */
   onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
+  /** วาดเป็นกล่อง: จุดเริ่ม → จุดปล่อย (มุมถึงมุม) → ชิ้นที่จะได้จริง · null = ไม่ใช่กล่อง วาดเป็นเส้นตามเดิม · shift = กดค้างสลับเส้น/กล่อง */
+  boxDraw?: (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail", shift: boolean) => StageBoxPreview | null;
+  /** ปล่อยหลังลากเป็นกล่อง (จุดเดียวกับภาพตัวอย่างล่าสุด) */
+  onDrawBox?: (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail") => void;
   /** เครื่องมือยางลบ/ถังสี: แตะ หรือ ลากเสร็จ */
   onFloorTool?: (tool: "erase" | "paint", ev: StageFloorToolEvent) => void;
   /** ถือของ: จุดกลาง (cx, cy) บนพื้น → กรอบที่จะวางจริง + วางได้ไหม (null = ไม่วาดเงา) */
@@ -689,6 +695,26 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     applyCamera();
   }
 
+  /** เงากล่อง: ผนังใหม่ทุกด้าน + ประตู (สีส้ม) + พื้นที่ข้างใน + ป้ายขนาด */
+  function showBoxGhost(p: StageBoxPreview, h: number) {
+    showGhost(p.area, 0.05, 0, p.bad ?? undefined);
+    const g: Three = ghost, base = g.position, col = p.bad ? PLACE_BAD : SEL;
+    const solid = (r: StageRect, hh: number, color: string, opacity: number, order: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(r.w, 0.01), hh, Math.max(r.d, 0.01)), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false }));
+      m.renderOrder = order; m.position.copy(W(r.x + r.w / 2, r.y + r.d / 2, hh / 2)).sub(base); g.add(m);
+    };
+    solid(p.area, 0.02, col, 0.1, 13);
+    for (const r of p.rects) solid(r, r.sub ? h * 0.85 : h, r.sub ? HIT : col, r.sub ? 0.75 : 0.38, r.sub ? 15 : 14);
+    if (!p.bad && ghostLabel) {
+      const pos = ghostLabel.position.clone(); overlay.remove(ghostLabel); disposeObj(ghostLabel);
+      const i = labelSprites.indexOf(ghostLabel); if (i >= 0) labelSprites.splice(i, 1);
+      ghostLabel = textSprite(p.label, { color: col }); ghostLabel.position.copy(pos); ghostLabel.userData.size = 0.6;
+      overlay.add(ghostLabel); labelSprites.push(ghostLabel);
+    }
+    if (ghostLabel) ghostLabel.position.y += h;
+    applyCamera();
+  }
+
   // ── ตีกรอบเลือก (ลากซ้ายบนที่ว่าง · เจ้าของเลือก 2026-12-04) ──
   if (getComputedStyle(host).position === "static") host.style.position = "relative";
   const boxDiv = document.createElement("div");
@@ -987,7 +1013,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     | { kind: "rotate"; sx: number; sy: number; moved: boolean; id: string }
     | { kind: "spin"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; cx: number; cy: number; r: number; a0: number | null; turns: number; ok: boolean }
     | { kind: "measure"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null }
-    | { kind: "wall"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; rail: boolean }
+    | { kind: "wall"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; rail: boolean; b?: string; box?: { x: number; y: number } | null }
     | { kind: "ftool"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; tool: "erase" | "paint"; tap: { x: number; y: number }; pick: string | null }
     | { kind: "pinch"; dist: number; radius: number; mid: { x: number; y: number }; target: Three; grab?: Three | null };
   let drag: Drag | null = null;
@@ -1234,9 +1260,15 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         measure = { a: drag.a, b: { x: Math.round(bx * 20) / 20, y: Math.round(by * 20) / 20 } };
         drawMeasure();
       } else {
-        const r = wallRect(drag.a, { x: snapV(bx), y: snapV(by) }, drag.rail ? DRAW_RAIL_T : DRAW_WALL_T);
+        const b = { x: snapV(bx), y: snapV(by) }, key = `${b.x},${b.y},${e.shiftKey}`;
+        if (drag.b === key) return;   // ยังอยู่ช่องเดิม = ภาพเดิม ไม่ต้องวาดใหม่
+        drag.b = key;
+        const pv = cb.boxDraw?.(drag.a, b, drag.rail ? "rail" : "wall", e.shiftKey) ?? null;
+        drag.box = pv ? b : null;
+        const r = wallRect(drag.a, b, drag.rail ? DRAW_RAIL_T : DRAW_WALL_T);
         drag.last = r;
-        showGhost(r, drag.rail ? 1 : 1.2, 0);
+        if (pv) showBoxGhost(pv, drag.rail ? 1 : 1.2);
+        else showGhost(r, drag.rail ? 1 : 1.2, 0);
       }
     } else if (drag.kind === "vresize") {
       const v = drag.h.vert!;
@@ -1330,7 +1362,11 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     }
     if (d.kind === "measure" || d.kind === "wall") {
       if (d.kind === "measure") { if (!d.moved) { measure = null; clearMeasure(); render(); } }
-      else { drawHandles(); if (d.moved && d.last) cb.onDrawWall?.(d.last, d.rail ? "rail" : "wall"); }
+      else {
+        drawHandles(); render();   // วางไม่ได้ = ไม่มีภาพใหม่มาแทน ต้องล้างเงาเอง
+        if (d.moved && d.box) cb.onDrawBox?.(d.a, d.box, d.rail ? "rail" : "wall");
+        else if (d.moved && d.last) cb.onDrawWall?.(d.last, d.rail ? "rail" : "wall");
+      }
       return;
     }
     if (d.kind === "vresize") {

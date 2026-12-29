@@ -15,7 +15,7 @@
  * doc: docs/board-kit.md
  */
 import { tr } from "@/lib/lang";
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
@@ -246,11 +246,18 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
     <ToolboxEditor open={editOpen} onClose={() => setEditOpen(false)} groups={groups} cfg={cfg} setCfg={setCfg} />
   </>);
 
+  // แผงล้นขอบขวาของกรอบ (มือถือ/ปุ่มท้ายแถบ) → เลื่อนเข้ามาให้เห็นครบ
+  useLayoutEffect(() => {
+    const el = flyRef.current; if (!fly || !el) return;
+    el.style.marginLeft = "";
+    const par = boxRef.current?.parentElement?.clientWidth ?? 0, over = Math.max(4, fly.x) + el.offsetWidth + 6 - par;
+    if (par && over > 0) el.style.marginLeft = `-${Math.min(over, Math.max(0, fly.x - 4))}px`;
+  }, [fly]);
   const flyTool = fly?.panel ? slotById.get(fly.id)?.tools.find((t) => t.panel && t.active) ?? slotById.get(fly.id)?.tools.find((t) => t.panel) : undefined;
   const flyPanel = fly && flyTool ? (
     <div ref={flyRef} role="dialog" aria-label={flyTool.label} data-board-toolbox
-      className="absolute z-30 rounded-xl border border-slate-200 bg-white p-2 text-sm shadow-lg"
-      style={fly.up ? { left: Math.max(4, fly.x), bottom: (area?.h ?? 0) - fly.y } : { left: fly.x, top: fly.y }}
+      className="absolute z-30 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 text-sm shadow-lg"
+      style={fly.up ? { left: Math.max(4, fly.x), bottom: (area?.h ?? 0) - fly.y, maxHeight: Math.max(200, fly.y - 4) } : { left: fly.x, top: fly.y, maxHeight: area ? Math.max(200, area.h - fly.y - 4) : undefined }}
       onPointerDown={(e) => e.stopPropagation()}>
       {typeof flyTool.panel === "function" ? flyTool.panel(() => setFly(null)) : flyTool.panel}
     </div>

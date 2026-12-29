@@ -24,14 +24,14 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { createStage, type Stage, type StageCallbacks, type StageModel, type StageRect, type StageTool, type StageFloorToolEvent } from "./engine";
 
-export type { StageModel, StagePlate, StageLabel, StageRect, StageTool, StageQuality, StageLighting, StageHeat, StagePrism, StagePath, StageActor, StageActorArt, StageBox, StageFloorToolEvent } from "./engine";
+export type { StageModel, StagePlate, StageLabel, StageRect, StageTool, StageQuality, StageLighting, StageHeat, StagePrism, StagePath, StageActor, StageActorArt, StageBox, StageFloorToolEvent, StageBoxPreview } from "./engine";
 export { siteModel, buildingModel, floorModel, parsePick, rackHeight, COUNT_TINT, COUNT_TINT_LABEL, type Pick } from "./models";
 
 const TOP_KEY = "wh3d.topView";
 
 export type Wh3dStageApi = { screenDir: (right: number, up: number) => { x: number; y: number } };
 
-export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
+export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
   /** คำสั่งที่หน้าเรียกใช้ได้ (ทิศบนจอ → ทิศในผัง สำหรับปุ่มลูกศร) */
   stageApi?: { current: Wh3dStageApi | null };
   blockedWhy?: StageCallbacks["blockedWhy"];
@@ -54,6 +54,9 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
   /** ลากจุดจับบน/ล่างของหน้าต่าง/ประตู */
   onOpeningHeight?: StageCallbacks["onOpeningHeight"];
   onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
+  /** วาดเป็นกล่อง (มุมถึงมุม) · boxDraw คืน null = วาดเป็นเส้นตามเดิม */
+  boxDraw?: StageCallbacks["boxDraw"];
+  onDrawBox?: StageCallbacks["onDrawBox"];
   onFloorTool?: (tool: "erase" | "paint", ev: StageFloorToolEvent) => void;
   placeAt?: StageCallbacks["placeAt"];
   onPlace?: StageCallbacks["onPlace"];
@@ -86,8 +89,8 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
   const [top, setTop] = useState(false);
   const [space, setSpace] = useState(false);
   // ค่าล่าสุดของ callback — เครื่องวาดสร้างครั้งเดียว ไม่ต้องสร้างใหม่ทุกครั้งที่หน้า render
-  const cb = useRef({ blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
-  cb.current = { blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
+  const cb = useRef({ blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
+  cb.current = { blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
   // หน้าที่เปิดโหมดแพนดอร่าอยู่ (lib/dark-pages) → ฉากโทนทะเลมืด (เฉพาะฉากที่ไม่ได้ตั้งแสงจริง · หน้าอื่นไม่กระทบ)
   const ocean = useDarkModeAttr() === "pandora";
   const shown = useMemo(() => (ocean && !model.sceneTint ? { ...model, sceneTint: "ocean" as const } : model), [model, ocean]);
@@ -119,6 +122,8 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
           onBoxSelect: (ids, m) => cb.current.onBoxSelect?.(ids, m),
           onOpeningHeight: (id, a, b) => cb.current.onOpeningHeight?.(id, a, b),
           onDrawWall: (r, k) => cb.current.onDrawWall?.(r, k),
+          boxDraw: (a, b, k, sh) => cb.current.boxDraw?.(a, b, k, sh) ?? null,
+          onDrawBox: (a, b, k) => cb.current.onDrawBox?.(a, b, k),
           onFloorTool: (t, ev) => cb.current.onFloorTool?.(t, ev),
           placeAt: (x, y, fine) => cb.current.placeAt?.(x, y, fine) ?? null,
           onPlace: (x, y, m) => cb.current.onPlace?.(x, y, m),

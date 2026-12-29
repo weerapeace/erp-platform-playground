@@ -9,6 +9,9 @@ import type { ReactNode } from "react";
 const P = { fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinejoin: "round" as const, strokeLinecap: "round" as const };
 const SHADE = { fill: "currentColor", fillOpacity: 0.22 };
 
+/** กล่องมีช่องประตูด้านบน (หมุนเป็นด้านอื่น) */
+const BOX_DOOR = (rot: string): ReactNode => <g transform={rot || undefined}><path d="M8.5 4H4v16h16V4h-4.5" strokeWidth={2.4} /><path d="M8.5 4v7a7 7 0 0 0 7-7z" {...SHADE} /></g>;
+
 /** key = "<ชนิด>:<แบบ>" หรือ ชนิดโครงอาคาร (wall/column/stairs) */
 const G: Record<string, ReactNode> = {
   "door:hinged": <><rect x="6" y="3" width="12" height="18" /><circle cx="15" cy="12" r="0.9" fill="currentColor" /></>,
@@ -36,6 +39,11 @@ const G: Record<string, ReactNode> = {
   "wall:solid": <rect x="3" y="5" width="18" height="14" {...SHADE} />,
   "wall:glass": <><rect x="3" y="5" width="18" height="14" /><path d="M9 5v14M15 5v14M5 9l2-2M11 13l3-3" /></>,
   "wall:half_glass": <><rect x="3" y="5" width="18" height="14" /><rect x="3" y="12" width="18" height="7" {...SHADE} /><path d="M9 5v7M15 5v7" /></>,
+  // วาดเป็นเส้น/กล่อง + ประตูของกล่อง (มองจากด้านบน · 2026-12-29)
+  "draw:line": <><path d="M4 12h16" strokeWidth={3} /><circle cx="4" cy="12" r="2" fill="currentColor" /><circle cx="20" cy="12" r="2" fill="currentColor" /></>,
+  "draw:box": <><rect x="4" y="5" width="16" height="14" strokeWidth={3} strokeLinejoin="miter" /></>,
+  "boxdoor:none": <rect x="4" y="4" width="16" height="16" strokeWidth={2.4} />,
+  "boxdoor:n": BOX_DOOR(""), "boxdoor:s": BOX_DOOR("rotate(180 12 12)"), "boxdoor:w": BOX_DOOR("rotate(-90 12 12)"), "boxdoor:e": BOX_DOOR("rotate(90 12 12)"),
   wall: <><rect x="3" y="5" width="18" height="14" /><path d="M3 9.7h18M3 14.3h18M9 5v4.7M15 5v4.7M6 9.7v4.6M12 9.7v4.6M18 9.7v4.6M9 14.3V19M15 14.3V19" /></>,
   column: <><rect x="8" y="3" width="8" height="18" {...SHADE} /><path d="M6 3h12M6 21h12" /></>,
   stairs: <path d="M3 20h4v-4h4v-4h4V8h4V4h2" />,

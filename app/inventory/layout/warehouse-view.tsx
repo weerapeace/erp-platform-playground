@@ -20,7 +20,7 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { Warehouse3D, siteModel, buildingModel, floorModel, parsePick, type StageRect, type StageTool, type StageFloorToolEvent, type Wh3dStageApi } from "@/components/warehouse-3d";
+import { Warehouse3D, siteModel, buildingModel, floorModel, parsePick, type StageRect, type StageTool, type StageFloorToolEvent, type StageBoxPreview, type Wh3dStageApi } from "@/components/warehouse-3d";
 import { useWh3dView, Wh3dUndoButtons, Wh3dViewBar } from "@/components/warehouse-3d/view-bar";
 import { wh3dBaseTools, Wh3dToolbox } from "@/components/warehouse-3d/tools";
 import { Wh3dLayerList } from "@/components/warehouse-3d/layer-list";
@@ -45,6 +45,7 @@ import { voidProblem, VOID_HOLE,
   isWheeled, wheelTilt, wheelBox, turnWheeled, homeOf, homePatch, atHome,
   planWallErase, planWallRestore, clampIntoFloor, stairHoles, upperStairClash, pinStairAxis, stairRoomDoor, stairRoomDoorAt, partsOnFloor, floorNeighbor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
 } from "@/lib/warehouse-layout";
+import { BOX_SIDES, boxDoor, planBox, type BoxSide } from "@/lib/warehouse-box";
 import { LightingCard, SunCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
 import { DraftBar, FloorMenu, ParkStrip } from "./draft-park";
@@ -61,6 +62,9 @@ import { GlyphTile } from "./part-style-glyph";
 type RailPick = { kind: "railing" | "railing_glass" | "railing_wood" | "stanchion"; h: number; color: string | null };
 const RAIL_DEFAULT: RailPick = { kind: "railing", h: 1, color: null };
 /** ชนิดราวกั้นในป๊อปปุ่มวาดราวกั้น + รูปเล็ก */
+type DrawShape = { wall: "line" | "box"; rail: "line" | "box"; door: BoxSide | "none" };
+const DRAW_SHAPE_DEFAULT: DrawShape = { wall: "line", rail: "line", door: "s" };
+const BOX_SIDE_NAME: Record<BoxSide, [string, string]> = { n: ["บน", "Top"], s: ["ล่าง", "Bottom"], w: ["ซ้าย", "Left"], e: ["ขวา", "Right"] };
 const RAIL_KINDS: { kind: RailPick["kind"]; pic: (c: string) => ReactElement }[] = [
   { kind: "railing", pic: (c) => <g stroke={c} strokeWidth="2" fill="none"><path d="M3 6h34M3 13h34M5 6v14M20 6v14M35 6v14" /></g> },
   { kind: "railing_glass", pic: (c) => <g><rect x="4" y="7" width="32" height="12" fill={c} fillOpacity=".4" stroke={c} /><path d="M3 6h34" stroke="#444441" strokeWidth="2" /></g> },
@@ -852,6 +856,11 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     return o && typeof o === "object" && RAIL_KINDS.some((k) => k.kind === o.kind) && typeof o.h === "number" && o.h >= 0.3 && o.h <= 3 && (o.color == null || /^#[0-9A-Fa-f]{6}$/.test(String(o.color))) ? { kind: o.kind!, h: o.h, color: o.color ?? null } : null;
   });
   const [wallStyle, setWallStyle] = useUserPref<string>("warehouse3d_wall_style", "solid", (v) => (typeof v === "string" && PART_STYLES.wall.some((x) => x.key === v) ? v : null));
+  /** รูปที่จะวาด (เส้น/กล่อง แยกผนังกับราวกั้น) + ด้านที่ใส่ประตูให้กล่อง — จำต่อคน (เจ้าของเลือกแบบ A + ข้อ 1-5 · 2026-12-29) */
+  const [drawShape, setDrawShape] = useUserPref<DrawShape>("wh3d_draw_shape", DRAW_SHAPE_DEFAULT, (v) => {
+    const o = v as Partial<DrawShape> | null;
+    return o && typeof o === "object" ? { wall: o.wall === "box" ? "box" : "line", rail: o.rail === "box" ? "box" : "line", door: (BOX_SIDES as readonly string[]).includes(o.door as string) || o.door === "none" ? o.door! : DRAW_SHAPE_DEFAULT.door } : null;
+  });
   const heldRef = useRef(held); heldRef.current = held;
   const lastHoldRef = useRef<HoldSpec | null>(null);
   const ctxMenu = useContextMenu();
@@ -2958,6 +2967,68 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     commit((t) => ({ ...t, parts: [...t.parts, np] }), [{ kind: "floor", id: floor.id }], wallStyle === "solid" ? "วาดผนัง" : `วาดผนัง${styleDef("wall", wallStyle).label}`);
     setMulti([]); setSel(null);   // วาดเสร็จ = วาดต่อได้เลย ไม่เด้งไปหน้าตั้งค่าผนัง (เจ้าของขอ 2026-12-18)
   };
+  /** วาดเป็นกล่อง: คิดชิ้นที่จะได้จริง (ภาพตัวอย่างตอนลาก กับตอนบันทึก ใช้ตัวเดียวกัน) · null = ไม่ใช่กล่อง */
+  const boxBuild = (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail") => {
+    if (!floor || nav.level !== "floor") return null;
+    const walls = floorParts.filter((p) => p.kind === "wall");
+    const railT = 0.08;
+    const lines = kind === "wall" ? walls : [...walls, ...floorItems.filter((x) => RAIL_KINDS.some((k) => k.kind === x.kind) && !(Number(x.rot) % 1) && Math.min(x.width, x.depth) <= 0.12)];
+    const plan = planBox(a, b, { W: area.w, D: area.d, t: kind === "wall" ? WALL_T : railT, lines, tol: snapStep / 2 + 0.05 });
+    if (!plan) return null;
+    let bad: string | null = plan.pieces.length ? null : tr("มีผนังครบทุกด้านแล้ว", "Already walled on every side"), door: WhFloorPart | null = null, noDoor: string | null = null;
+    const parts: WhFloorPart[] = [], items: WhFloorItem[] = [];
+    if (kind === "rail") {
+      for (const p of plan.pieces) items.push({ id: newId(), floor_id: floor.id, kind: railPick.kind, label: "", ...p.rect, height: railPick.h, elev: 0, rot: p.rect.width >= p.rect.depth ? 0 : 1, color: railPick.color, levels: 1, bins: 1 });
+      if (items.some((it) => !itemFits(it, floorItems, floorRacks, fitParts, area.w, area.d))) bad = tr("ราวกั้นทับของที่มีอยู่", "Railing hits something");
+      return { plan, parts, items, door, noDoor, bad };
+    }
+    for (const p of plan.pieces) parts.push({ id: newId(), floor_id: floor.id, kind: "wall", label: "", ...p.rect, style: wallStyle === "solid" ? null : wallStyle });
+    if (!bad && parts.some((p) => !fitsPart(p))) {
+      const rk = floorRacks.find((v) => parts.some((p) => rectsOverlap(v, p))), it = rk ? null : floorItems.find((v) => !isRaisedWallItem(v) && parts.some((p) => rectsOverlap(v, p)));
+      const itName = it ? it.label || tr(ITEM_DEF[it.kind]?.label ?? "วัตถุ", ITEM_EN[it.kind] ?? "an item") : "";
+      bad = rk ? tr(`ทับชั้นวาง ${rk.code}`, `Hits rack ${rk.code}`) : it ? tr(`ทับ${itName}`, `Hits ${itName}`) : tr("ทับของที่มีอยู่", "Hits something");
+    }
+    if (!bad && drawShape.door !== "none") {
+      const side = drawShape.door, spot = boxDoor(plan, side), nm = tr(BOX_SIDE_NAME[side][0], BOX_SIDE_NAME[side][1]);
+      if (!spot) noDoor = plan.shared.includes(side) ? tr(`ด้าน${nm}ใช้ผนังเดิม จึงยังไม่มีประตู`, `${nm} side reuses an existing wall, so no door was added`) : tr(`ด้าน${nm}สั้นเกินไป จึงยังไม่มีประตู`, `${nm} side is too short for a door`);
+      else {
+        const all = [...floorParts, ...parts], base: WhFloorPart = { id: newId(), floor_id: floor.id, kind: "door", label: "", ...spot.rect };
+        const sw = spot.swings.find((s) => partFits({ ...base, swing: s }, all, solidForParts, area.w, area.d));
+        if (sw) door = { ...base, swing: sw }; else noDoor = tr(`หน้าประตูด้าน${nm}มีของขวาง จึงยังไม่มีประตู`, `Something blocks the ${nm.toLowerCase()} door, so none was added`);
+      }
+    }
+    return { plan, parts, items, door, noDoor, bad };
+  };
+  const m2 = (v: number) => Math.round(v * 100) / 100;
+  /** ภาพตัวอย่างตอนลาก · Shift ค้าง = สลับเส้น/กล่องชั่วคราว */
+  const boxDraw = (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail", shift: boolean): StageBoxPreview | null => {
+    if ((drawShape[kind] === "box") === shift) return null;
+    const r = boxBuild(a, b, kind); if (!r) return null;
+    const toR = (v: { pos_x: number; pos_y: number; width: number; depth: number }) => ({ x: v.pos_x, y: v.pos_y, w: v.width, d: v.depth });
+    return { rects: [...[...r.parts, ...r.items].map(toR), ...(r.door ? [{ ...toR(r.door), sub: true }] : [])], area: { x: r.plan.x0, y: r.plan.y0, w: r.plan.w, d: r.plan.d },
+      label: tr(`${m2(r.plan.w)} × ${m2(r.plan.d)} ม. · ${r.plan.area} ตร.ม.`, `${m2(r.plan.w)} × ${m2(r.plan.d)} m · ${r.plan.area} m²`), bad: r.bad };
+  };
+  const drawBoxShape = (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail") => {
+    const r = boxBuild(a, b, kind); if (!r || !floor) return;
+    if (r.bad) { warn(tr(`วาดกล่องตรงนี้ไม่ได้: ${r.bad}`, `Can't draw the box here: ${r.bad}`)); return; }
+    const name = kind === "wall" ? tr("ผนังกล่อง", "wall box") : tr("ราวกั้นกล่อง", "railing box"), size = `${m2(r.plan.w)} × ${m2(r.plan.d)}`;
+    // 1 ครั้งในประวัติ = ย้อนกลับทีเดียวหายทั้งกล่อง
+    commit((t) => ({ ...t, parts: [...t.parts, ...r.parts, ...(r.door ? [r.door] : [])], items: [...t.items, ...r.items] }), [{ kind: "floor", id: floor.id }], tr(`วาด${name} ${size} ม.`, `Draw ${name} ${size} m`));
+    setMulti([]); setSel(null);
+    const more = [r.plan.shared.length ? tr(`ใช้ผนังเดิม ${r.plan.shared.length} ด้าน`, `reused ${r.plan.shared.length} existing side(s)`) : null, r.noDoor].filter(Boolean).join(" · ");
+    toast.undo(tr(`วาด${name} ${size} ม. แล้ว${more ? ` · ${more}` : ""}`, `Drew ${name} ${size} m${more ? ` · ${more}` : ""}`), undo);
+  };
+  /** ปุ่มเลือก เส้นตรง/กล่อง บนสุดของแผงผนังและราวกั้น */
+  const shapePick = (kind: "wall" | "rail") => (
+    <div>
+      <p className="mb-1 text-xs text-slate-500">{tr("รูปที่จะวาด", "Shape to draw")}<span className="hidden md:inline"> · {tr("กด Shift ค้างตอนลาก = สลับ", "hold Shift while dragging to swap")}</span></p>
+      <div className="grid grid-cols-2 gap-1.5">
+        {([["line", "เส้นตรง", "Line"], ["box", "กล่อง", "Box"]] as const).map(([k, th, en]) => (
+          <GlyphTile key={k} glyph={`draw:${k}`} label={tr(th, en)} on={drawShape[kind] === k} onClick={() => { setDrawShape({ ...drawShape, [kind]: k }); setTool(kind); }} />
+        ))}
+      </div>
+    </div>
+  );
   // ── ยางลบผนัง + ถังสี (เจ้าของเลือก 2026-12-09: แตะ = ทั้งเส้น · ลาก = เป็นช่วง · ถังสี แตะ = ทั้งห้อง · ลาก = สี่เหลี่ยม) ──
   const legendRows = useMemo(() => paintLegend(floorZones, data?.stockZones ?? [], data?.zoneColors ?? {}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3067,8 +3138,19 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
       { key: "wall", icon: WALL_TOOL_TINT[wallStyle] ? `i:wall#${WALL_TOOL_TINT[wallStyle]}` : "i:wall", label: `${tr("วาดผนัง", "Draw wall")} · ${tr((PART_STYLES.wall.find((x) => x.key === wallStyle)?.short ?? ""), PART_STYLE_EN[`wall:${wallStyle}`] ?? (PART_STYLES.wall.find((x) => x.key === wallStyle)?.short ?? ""))}`, hotkey: "W", why: whyFloor, active: tool === "wall", onClick: () => setTool("wall"),
           // กดปุ่ม = ป๊อปเลือกแบบผนังใต้ปุ่ม · เลือกแล้วปิดเอง วาดต่อได้เลย (เจ้าของเลือกแบบ A 2026-12-18)
           panel: (close: () => void) => (
-            <div className="w-[17rem]">
-              <p className="mb-1.5 text-xs text-slate-500">{tr("แบบผนังที่จะวาด", "Wall type to draw")}</p>
+            <div className="w-[17rem] space-y-2">
+              {shapePick("wall")}
+              {drawShape.wall === "box" && (
+                <div>
+                  <p className="mb-1 text-xs text-slate-500">{tr("ประตูของกล่อง (ด้านตามแปลน)", "Door on the box (plan side)")}</p>
+                  <div className="grid grid-cols-5 gap-1">
+                    {(["none", ...BOX_SIDES] as const).map((s) => (
+                      <GlyphTile key={s} glyph={`boxdoor:${s}`} label={s === "none" ? tr("ไม่มี", "None") : tr(BOX_SIDE_NAME[s][0], BOX_SIDE_NAME[s][1])} on={drawShape.door === s} onClick={() => { setDrawShape({ ...drawShape, door: s }); setTool("wall"); }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+              <p className="!mb-[-2px] text-xs text-slate-500">{tr("แบบผนังที่จะวาด", "Wall type to draw")}</p>
               <div className="grid grid-cols-3 gap-1.5">
                 {PART_STYLES.wall.map((st) => (
                   <GlyphTile key={st.key} glyph={`wall:${st.key}`} label={tr(st.short, PART_STYLE_EN[`wall:${st.key}`] ?? st.short)} title={tr(st.label, PART_STYLE_EN[`wall:${st.key}`] ?? st.label)}
@@ -3080,6 +3162,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
         { key: "rail", icon: `i:minus#${(railPick.color ?? ITEM_DEF[railPick.kind].color).slice(1)}`, label: `${tr("วาดราวกั้น", "Draw railing")} · ${tr(ITEM_DEF[railPick.kind].label, ITEM_EN[railPick.kind] ?? ITEM_DEF[railPick.kind].label)}`, hotkey: "G", why: whyFloor, active: tool === "rail", onClick: () => setTool("rail"),
           panel: (close: () => void) => (
             <div className="w-[18rem] space-y-2">
+              {shapePick("rail")}
               <div>
                 <p className="mb-1 text-xs text-slate-500">{tr("ชนิดราว", "Railing type")}</p>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -3168,7 +3251,8 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
   const toolHint: Partial<Record<StageTool, string>> = {
     hand: "มือ: ลากเพื่อเลื่อนภาพ", orbit: "หมุนมุมมอง: ลากเพื่อหมุน (ลูกกลิ้งกดลาก = เลื่อน)", box: "ตีกรอบ: ลากเป็นกรอบรอบชิ้นที่จะเลือก · Shift = เพิ่ม · Ctrl = เอาออก", resize: "ปรับขนาด: แตะชิ้นแล้วลากสี่เหลี่ยมที่ขอบ · วงกลม = หมุน",
     erase: "ยางลบ: แตะผนัง = ลบทั้งเส้น · ลากตามแนวผนัง = ลบเป็นช่วง · ผนังรอบตึก = เจาะช่องโล่ง · แตะโซนสี = ลบโซน", paint: "ปูพื้นสี: แตะในห้อง = เติมทั้งห้อง · ลาก = สี่เหลี่ยม",
-    measure: "วัดระยะ: กดค้างที่พื้นแล้วลาก · แตะ = ล้างเส้น", wall: "วาดผนัง: กดค้างที่พื้นแล้วลากตามแนวผนัง", rail: "วาดราวกั้น: กดค้างที่พื้นแล้วลากเป็นเส้น",
+    measure: "วัดระยะ: กดค้างที่พื้นแล้วลาก · แตะ = ล้างเส้น", wall: drawShape.wall === "box" ? tr("ผนังกล่อง: ลากมุมถึงมุม", "Wall box: drag corner to corner") : tr("วาดผนัง: กดค้างที่พื้นแล้วลากตามแนวผนัง", "Draw wall: press the floor and drag along the wall line"),
+    rail: drawShape.rail === "box" ? tr("ราวกั้นกล่อง: ลากมุมถึงมุม", "Railing box: drag corner to corner") : tr("วาดราวกั้น: กดค้างที่พื้นแล้วลากเป็นเส้น", "Draw railing: press the floor and drag a line"),
   };
 
   // ── แท่นวางกองกล่อง = เท่ากล่องใบใหญ่สุดในกอง (เจ้าของขอ 2026-12-02) ──
@@ -3563,7 +3647,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}), ...(stageTop != null ? { ["--wh-top" as string]: `${stageTop + 12}px` } : {}) }}>
                 <Warehouse3D model={shownModel ?? stageModel ?? model} onPick={preview ? () => {} : onPick} onHover={(p, x, y) => hoverRef.current?.(p, x, y)} onContext={preview ? undefined : onStageContext} stageApi={stageApi} blockedWhy={blockedWhy} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDropBlocked={onDropBlocked} onDragMove={onDragMove}
                   canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onBoxSelect={onBoxSelect}
-                  onOpeningHeight={(id, sill, top) => { if (id.startsWith("box:")) { const bx = (data?.boxes ?? []).find((b) => b.id === id.slice(4)); if (bx) api.resizeBoxes([bx], { w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: Math.round((top - sill) * 100), name: "" }); return; } const rk = floorRacks.find((v) => v.id === id); if (rk) { api.updateRack(id, { level_heights: levelHeightsForTotal(rk, top) }); return; } const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} tool={tool}
+                  onOpeningHeight={(id, sill, top) => { if (id.startsWith("box:")) { const bx = (data?.boxes ?? []).find((b) => b.id === id.slice(4)); if (bx) api.resizeBoxes([bx], { w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: Math.round((top - sill) * 100), name: "" }); return; } const rk = floorRacks.find((v) => v.id === id); if (rk) { api.updateRack(id, { level_heights: levelHeightsForTotal(rk, top) }); return; } const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} boxDraw={boxDraw} onDrawBox={drawBoxShape} tool={tool}
                   placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={onHeldMove} onPlaceCancel={() => setHeld(null)}
                   onFloorTool={onFloorTool}
                   bottomBar={withDoorBar(editable && tool === "wallpaint" && nav.level === "floor" && floor && !held ? (
