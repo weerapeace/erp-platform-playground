@@ -19,6 +19,7 @@ import { apiCan, guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { writeAudit } from "@/lib/audit";
+import { isPromoRole, type PromoRole } from "@/lib/marketing/promo-picks";
 import { loadPromptRows, normalizeHashtags, openAiKey, pickJobPrompt, productDetailModel } from "@/lib/ai-caption";
 import { aiChat } from "@/lib/paid-services-server";
 import { isUuid } from "@/lib/marketing/sku-list";
@@ -88,6 +89,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const photoN = photoDescs.some(Boolean) ? photoKeys.length : 0;   // ยังไม่มีคำบรรยายสักรูป = ไม่ให้ AI เดาเลขรูป
   // สินค้าที่เลือก: ชื่อ/รหัส/ป้ายจาก SKU การตลาด (โหลดเองฝั่งเซิร์ฟเวอร์ ไม่เชื่อชื่อจากหน้าเว็บ)
   let products: MassProduct[] = [];
+  const roles = (body.product_roles && typeof body.product_roles === "object" ? body.product_roles : {}) as Record<string, unknown>;   // วิธีโปรโมทที่ทีมเลือก
   if (productIds.length) {
     const [{ data: ov }, { data: lb }] = await Promise.all([
       admin.from("marketing_sku_overview").select("parent_sku_id, code, name_th, label_id").in("parent_sku_id", productIds),
@@ -96,7 +98,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const labelOf = new Map(((lb ?? []) as { id: string; name: string }[]).map((l) => [l.id, l.name]));
     const byId = new Map(((ov ?? []) as { parent_sku_id: string; code: string | null; name_th: string | null; label_id: string | null }[]).map((r) => [r.parent_sku_id, r]));
     products = productIds.map((id) => byId.get(id)).filter((r): r is NonNullable<typeof r> => !!r?.code)
-      .map((r) => ({ id: r.parent_sku_id, code: r.code as string, name: (r.name_th ?? "").slice(0, 120), label: r.label_id ? labelOf.get(r.label_id) ?? null : null }));
+      .map((r) => ({ id: r.parent_sku_id, code: r.code as string, name: (r.name_th ?? "").slice(0, 120), label: r.label_id ? labelOf.get(r.label_id) ?? null : null, role: isPromoRole(roles[r.parent_sku_id]) ? roles[r.parent_sku_id] as PromoRole : null }));
   }
   const pset = ((psetRow as { value?: Record<string, { use_caption?: boolean; use_hashtags?: boolean; note?: string | null }> } | null)?.value ?? {});
   const wanted = new Set((Array.isArray(body.platforms) ? body.platforms : []).map(String));

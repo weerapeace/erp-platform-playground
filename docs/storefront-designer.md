@@ -35,6 +35,10 @@
 - `erp_storefront_design_history` — สำเนาบล็อกก่อนบันทึก (30 ครั้งล่าสุดต่อใบ)
 - เข้าถึงผ่าน API เท่านั้น (RLS เปิด ไม่มี policy) · migration `202702151500_storefront_designs.sql`
 
+## ฝังในหน้าอื่น
+- แท็บ "หน้าร้าน" ในปฏิทินคอนเทนต์ (`app/tasks/content-calendar/promo/storefront-tab.tsx` · `?cal=storefront&design=<id>`): `StorefrontVersionList onOpen` + `StorefrontEditor onBack onDirty` — ข้อมูลชุดเดียวกับหน้า /tasks
+- สร้างร่างพร้อมบล็อก: `POST /api/storefront-designs { blocks }` (ไม่ก๊อปจากเวอร์ชันล่าสุด)
+
 ## API
 - `GET/POST /api/storefront-designs` (ดู tasks.view · สร้าง tasks.create)
 - `GET/PATCH/DELETE /api/storefront-designs/[id]` (แก้ tasks.edit · ลบ tasks.delete) · PATCH `{ restore: true }` กู้จากถังขยะ · `{ restore_history_id }` กู้จากประวัติ · `{ status: "live" }`

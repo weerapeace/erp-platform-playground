@@ -2,7 +2,7 @@
  * 🏪 แต่งหน้าร้าน — รายการเวอร์ชัน (docs/storefront-designer.md)
  *
  * GET  /api/storefront-designs            รายการเวอร์ชัน (ใหม่สุดบน) · ?trash=1 = ถังขยะ · ?brand_id= กรองแบรนด์
- * POST /api/storefront-designs            สร้างเวอร์ชันใหม่ body = { copy_from?, blank?, name?, name_en?, brand_id?, campaign_id? }
+ * POST /api/storefront-designs            สร้างเวอร์ชันใหม่ body = { copy_from?, blank?, blocks?, name?, name_en?, brand_id?, campaign_id? }
  *      ไม่ส่ง copy_from และไม่ blank = ก๊อปบล็อกจากเวอร์ชันล่าสุดของแบรนด์เดียวกัน (ไม่มี = เริ่มว่าง)
  *
  * ของกลาง: guardApi (tasks.view / tasks.create) · writeAudit · requestActor · ตาราง erp_storefront_designs (API เท่านั้น)
@@ -75,7 +75,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let srcNameEn: string | null = null;
 
   const copyFrom = uuidOrNull(body.copy_from);
-  if (copyFrom || body.blank !== true) {
+  if (Array.isArray(body.blocks)) blocks = body.blocks;   // ส่งบล็อกมาเอง (เช่น สินค้าที่หยิบจากแท็บสินค้าน่าโปรโมท) = ไม่ก๊อปจากเวอร์ชันล่าสุด
+  else if (copyFrom || body.blank !== true) {
     let sq = admin.from("erp_storefront_designs").select("id, name, name_en, blocks, brand_id, campaign_id").is("deleted_at", null);
     if (copyFrom) sq = sq.eq("id", copyFrom);
     else {

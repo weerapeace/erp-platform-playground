@@ -40,7 +40,14 @@ import { StorefrontAiPanel } from "./ai-panel";
 const UNDO_MAX = 60;
 type Meta = Pick<StorefrontDesign, "name" | "name_en" | "design_date" | "brand_id" | "campaign_id" | "note">;
 
-export function StorefrontEditor({ id }: { id: string }) {
+export function StorefrontEditor({ id, onBack, onDirty, startHistory }: {
+  id: string;
+  /** ฝังในหน้าอื่น (แท็บหน้าร้านในปฏิทินคอนเทนต์): กดกลับ = เรียกตัวนี้แทนไป /tasks */
+  onBack?: () => void;
+  /** แจ้งว่ามีแก้ค้างไหม — หน้าที่ฝังใช้ถามก่อนสลับแท็บ */
+  onDirty?: (dirty: boolean) => void;
+  startHistory?: boolean;
+}) {
   const t = useT();
   const toast = useToast();
   const { can, permsReady } = useAuth();
@@ -58,7 +65,7 @@ export function StorefrontEditor({ id }: { id: string }) {
   const [leftTab, setLeftTab] = useState<"library" | "layers">("library");
   const [rightTab, setRightTab] = useState<"detail" | "ai">("detail");
   const [selId, setSelId] = useState<string | null>(null);
-  const [histOpen, setHistOpen] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("history") === "1");
+  const [histOpen, setHistOpen] = useState(() => !!startHistory || (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("history") === "1"));
   const [zipMsg, setZipMsg] = useState<string | null>(null);
   const [restoreId, setRestoreId] = useState<string | null>(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
@@ -87,6 +94,8 @@ export function StorefrontEditor({ id }: { id: string }) {
   }, []);
 
   const dirty = !!meta && JSON.stringify({ blocks, meta }) !== savedJson;
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
+  useEffect(() => () => onDirty?.(false), [onDirty]);
   useEffect(() => {
     if (!dirty) return;
     const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
@@ -187,13 +196,15 @@ export function StorefrontEditor({ id }: { id: string }) {
   if (err) return <div className="p-8 text-center"><p className="text-red-600">{err}</p><button type="button" onClick={() => void load()} className="mt-2 text-sm text-violet-700 underline">{t("ลองใหม่", "Retry")}</button></div>;
   if (!design || !meta) return <LoadingState className="py-16" />;
 
-  const backClick = (e: React.MouseEvent) => { if (dirty) { e.preventDefault(); setLeaveOpen(true); } };
+  const backClick = (e: React.MouseEvent) => { if (dirty) { e.preventDefault(); setLeaveOpen(true); } else if (onBack) { e.preventDefault(); onBack(); } };
 
   return (
     <div className="mx-auto max-w-[1500px] px-3 pb-10 pt-3 lg:px-5">
       {/* ── หัว: กลับ · ชื่อ 2 ภาษา · วันที่ · แบรนด์ · แคมเปญ · ย้อน/ทำซ้ำ · ประวัติ · บันทึก ── */}
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm">
-        <Link href="/tasks" onClick={backClick} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:arrow-left" />{t("กลับ", "Back")}</Link>
+        {onBack
+          ? <button type="button" onClick={backClick} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:arrow-left" />{t("กลับ", "Back")}</button>
+          : <Link href="/tasks" onClick={backClick} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:arrow-left" />{t("กลับ", "Back")}</Link>}
         <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${design.status === "live" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : design.status === "old" ? "border-slate-200 bg-slate-50 text-slate-500" : "border-blue-200 bg-blue-50 text-blue-700"}`}>{storefrontStatusLabel(design.status)}</span>
         <input value={meta.name} disabled={readOnly} onChange={(e) => setMeta({ ...meta, name: e.target.value })} placeholder={t("ชื่อเวอร์ชัน (ไทย)", "Version name (Thai)")}
           className="h-9 min-w-[10rem] flex-1 rounded-lg border border-slate-200 px-2.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-violet-100" />
@@ -369,7 +380,7 @@ export function StorefrontEditor({ id }: { id: string }) {
         title={t("ยังไม่ได้บันทึก", "Unsaved changes")}
         message={t("คุณมีข้อมูลที่ยังไม่ได้บันทึก ต้องการออกโดยไม่บันทึกหรือไม่?", "You have unsaved changes. Leave without saving?")}
         confirmText={t("ออกโดยไม่บันทึก", "Leave without saving")} cancelText={t("อยู่ต่อ", "Stay")}
-        onConfirm={() => { setSavedJson(JSON.stringify({ blocks, meta })); window.location.href = "/tasks"; }} />
+        onConfirm={() => { setSavedJson(JSON.stringify({ blocks, meta })); if (onBack) onBack(); else window.location.href = "/tasks"; }} />
     </div>
   );
 }

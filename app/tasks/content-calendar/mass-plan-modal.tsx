@@ -36,13 +36,15 @@ import { dateKeyOf } from "@/lib/marketing/content-plan";
 import {
   addDaysKey, briefFromCaptions, buildMassPlanPrompt, briefCount, checkPost, countForPlan, daysInRange, freqFromMonthly, freqHint, freqHintTextEn, freqOverHint, groupMassPlan, photosReady, ratioIssues, recurringPost, matchPlatform, moveOffSkipDays, openDays,
   freqLabel, monthRange, monthlyFromFreq, normTime, normalizeHashtagText, parseMassPlanText, platformRule, postLevel, productionRange, rowsFromGrid, specialDaysBetween,
-  activeTrends, massPostBrief, trendSlotPosts, photoRef, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
+  activeTrends, massPostBrief, trendSlotPosts, newProductSlotPosts, NEW_SLOT_MAX, photoRef, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
   MASS_AI_MAX_ROWS, MASS_CONTEXT_SOURCES, type MassContextSource, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
   type MassProduct, type TrendRowLike,
   type MassFreq, type MassIssue, type MassPhoto, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow, type MassSkipMode,
 } from "@/lib/marketing/mass-plan";
 import { activePieces, askedPieces, findPiece, pieceForRule, pieceFormat, pieceName, piecePostType, type MassRecipe } from "@/lib/marketing/mass-pieces";
 import { readDraftData, type MassDraftData } from "@/lib/marketing/mass-drafts";
+import { PROMO_ROLES, PROMO_ROLE_META, type PromoRole } from "@/lib/marketing/promo-picks";
+import { NumberStepper } from "./promo/number-stepper";
 import { joinPostTypes } from "@/lib/creative-tasks";
 import {
   getMassDraft, listMassDrafts, listPlanRecurring, type PlanOccurrence, type PlanRule,
@@ -82,7 +84,7 @@ const LEVEL_ICON: Record<"error" | "warn" | "ok", string> = { error: "cancel", w
 const inputCls = "h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-violet-400 focus:outline-none";
 const chipCls = (on: boolean) => `inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-sm border transition ${on ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"}`;
 
-export function MassPlanModal({ open, onClose, brands, platforms, pset, items, defaultBrandId, defaultMonth, onCreated, startFromPhotos, photoFiles, photoDate }: {
+export function MassPlanModal({ open, onClose, brands, platforms, pset, items, defaultBrandId, defaultMonth, onCreated, startFromPhotos, photoFiles, photoDate, initial }: {
   open: boolean;
   onClose: () => void;
   brands: BrandOption[];
@@ -96,6 +98,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   defaultMonth: string;
   /** ลง/ย้อนเสร็จ → ให้ปฏิทินโหลดใหม่ */
   onCreated: () => void;
+  /** เปิดมาพร้อมสินค้าที่หยิบจากแท็บสินค้าน่าโปรโมท + จำนวนช่องสินค้าใหม่ */
+  initial?: { products: MassProduct[]; newSlots: number } | null;
   /** เปิดที่ขั้น "เริ่มจากรูป" (ปุ่ม รูป → แผน / ลากรูปลงช่องวัน) */
   startFromPhotos?: boolean;
   /** รูปที่ลากลงช่องวันมา (อัปทันทีที่เปิด) */
@@ -169,12 +173,13 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   // บอร์ดเทรนด์ที่ใช้: null = ยังไม่แตะ (ใช้ค่าตั้งต้นตามช่วงวัน) · Set = ติ๊กเอง
   const [trendSel, setTrendSel] = useState<Set<string> | null>(null);
   // สินค้าที่จะดันช่วงนี้ (เลือกจาก SKU การตลาด)
-  const [products, setProducts] = useState<MassProduct[]>([]);
+  const [products, setProducts] = useState<MassProduct[]>(() => (initial?.products ?? []).slice(0, MASS_MAX_PRODUCTS));
   const [skuOpen, setSkuOpen] = useState(false);
   const [skuTarget, setSkuTarget] = useState<string | null>(null);   // เลือกสินค้าให้โพสต์นี้ (หน้าตรวจ)
   const [reviewView, setReviewView] = useState<"photos" | "calendar" | "table">("photos");
   const [onlyReady, setOnlyReady] = useState(true);   // ลงเฉพาะใบที่รูปครบ (ข้อเสนอ 4)
   const [trendSlots, setTrendSlots] = useState(1);
+  const [newSlots, setNewSlots] = useState(() => Math.min(NEW_SLOT_MAX, initial?.newSlots ?? 0));   // ช่องเว้นไว้ให้สินค้าใหม่ (ทั้งช่วง)
   // แผ่นรวมรูป R01… (แนบไปกับ prompt → AI ตอบเลขรูป → แจกรูปเข้าโพสต์เอง)
   // desc: undefined = ยังไม่ได้ถาม · null = ยังไม่มีคำบรรยาย · string = AI อ่านไว้แล้ว (เก็บที่คลังรูป)
   const [sheetPhotos, setSheetPhotos] = useState<(MassPhoto & { desc?: string | null })[]>([]);
@@ -535,9 +540,10 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     });
     if (!g.posts.length) { setDraftErr(g.errors[0]?.text ?? t("ไม่พบแถวที่อ่านได้ — ตรวจว่าวางทั้งตาราง (มีวันที่ แพลตฟอร์ม หัวข้อ)", "No readable rows — paste the whole table")); return false; }
     const slots = trendSlotPosts(g.posts, { start: start < today ? today : start, end, todayKey: today, skipDays, perWeek: trendSlots, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("ช่องเทรนด์ (เลือกเทรนด์ใส่ทีหลัง)", "Trend slot (pick a trend later)") });
+    const fresh = newProductSlotPosts([...g.posts, ...slots], { start: start < today ? today : start, end, count: newSlots, skipDays, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("สินค้าใหม่ (ใส่รหัสทีหลัง)", "New product (add code later)") });
     const fixed = recurOn.map((o) => recurringPost({ ruleId: o.recurring_id, date: o.campaign_date, name: o.name, note: o.note, pieces: o.pieces }));
     const before = posts;
-    setPosts([...g.posts, ...[...slots, ...fixed].map((s0) => checkPost(s0, checkCtx))]); setRowErrors(g.errors);
+    setPosts([...g.posts, ...[...slots, ...fresh, ...fixed].map((s0) => checkPost(s0, checkCtx))]); setRowErrors(g.errors);
     if (before.length) toastApi.undo(t(`ร่างใหม่แทน ${before.length} ใบเดิมแล้ว`, `Replaced ${before.length} earlier posts`), () => setPosts(before), { ms: 10000 }); setExpanded(new Set()); setDraftErr(null); setStep("review");
     return true;
   };
@@ -566,7 +572,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     try {
       const r = await aiMassPlan({
         brand_id: brandId, start: start < today ? today : start, end, skip_days: brief.skipDays, skip_mode: skipMode, freq: brief.freq, pieces: Object.fromEntries(asked.map((x) => [x.id, x.freq])), share, platforms: chosen.map((p) => p.code),
-        sources: [...srcSel], photo_keys: sheetPhotos.map((p) => p.key), product_ids: products.map((x) => x.id), trend_ids: chosenTrends.map((x) => x.id as string),
+        sources: [...srcSel], photo_keys: sheetPhotos.map((p) => p.key), product_ids: products.map((x) => x.id), product_roles: Object.fromEntries(products.flatMap((x) => (x.role ? [[x.id, x.role]] : []))), trend_ids: chosenTrends.map((x) => x.id as string),
         pillars: brief.pillars, campaign, extra, tone: brief.tone, recommended_times: recTimesText,
       });
       setAiNote({ model: r.model, warnings: r.warnings });
@@ -695,12 +701,12 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const snap = useMemo(() => {
     const data: MassDraftData = {
       v: 1, step: draftStep, start, end, pieces, share, skip: [...skipSel].sort(), skipMode, recurOff: [...recurOff], pillars: [...selPillars], campaign, extra,
-      products, trendSlots, paste, sheetPhotos, posts, rowErrors,
+      products, trendSlots, newSlots, paste, sheetPhotos, posts, rowErrors,
     };
     const live = posts.filter((p) => !p.blocked);
     return { name: draftTitle.trim() || autoName, brand_id: brandId || null, data, post_count: live.length, ready_count: live.filter((p) => photosReady(p, pieceTypes)).length, status: finished ? "done" as const : "open" as const };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftStep, start, end, pieces, share, skipSel, skipMode, recurOff, selPillars, campaign, extra, products, trendSlots, paste, sheetPhotos, posts, rowErrors, draftTitle, autoName, brandId, finished]);
+  }, [draftStep, start, end, pieces, share, skipSel, skipMode, recurOff, selPillars, campaign, extra, products, trendSlots, newSlots, paste, sheetPhotos, posts, rowErrors, draftTitle, autoName, brandId, finished]);
   const draft = useMassDraft(snap, posts.length > 0);
   useEffect(() => { if (open) listMassDrafts().then((l) => setOpenDrafts(l.filter((r) => !r.deleted_at && r.status === "open").length)).catch(() => {}); }, [open, draftsOpen, draft.id]);
   const openDraft = async (id: string) => {
@@ -711,7 +717,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       const b = full.brand_id && brands.some((x) => x.id === full.brand_id) ? full.brand_id : brandId;
       const had = items.filter((c) => c.brand_id === b && !c.is_template && c.status !== "cancelled" && c.scheduled_at).map((c) => ({ date: dateKeyOf(c.scheduled_at), title: c.title, platforms: c.platforms ?? [] }));
       setBrandId(b); setStart(d.start); setEnd(d.end); setPieces(d.pieces); setShare(d.share); setSkipSel(new Set(d.skip)); setSkipMode(d.skipMode); setRecurOff(new Set(d.recurOff));
-      setSelPillars(new Set(d.pillars)); setCampaign(d.campaign); setExtra(d.extra); setProducts(d.products); setTrendSlots(d.trendSlots); setPaste(d.paste); setSheetPhotos(d.sheetPhotos); setRowErrors(d.rowErrors);
+      setSelPillars(new Set(d.pillars)); setCampaign(d.campaign); setExtra(d.extra); setProducts(d.products); setTrendSlots(d.trendSlots); setNewSlots(d.newSlots); setPaste(d.paste); setSheetPhotos(d.sheetPhotos); setRowErrors(d.rowErrors);
       setPosts(d.posts.map((p) => checkPost(p, { ...checkCtx, existing: had, skipDays: new Set(d.skip) })));   // ตรวจวันชน/วันผ่านใหม่กับปฏิทินวันนี้
       setDraftTitle(full.name); setResult(null); setBatch([]); setAiNote(null); setDraftErr(null); setSetupErr(null); setPhotoErr(null);
       setStep(d.step === "review" && !d.posts.length ? "setup" : d.step);
@@ -1068,6 +1074,12 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 {products.map((x) => (
                   <span key={x.id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 py-0.5 pl-2.5 pr-1 text-xs text-emerald-800" title={x.name}>
                     <b className="font-medium">{x.code}</b><span className="max-w-[14rem] truncate text-emerald-700">{x.name}</span>
+                    {x.role && (
+                      <select value={x.role} onChange={(e) => setProducts((l) => l.map((y) => (y.id === x.id ? { ...y, role: e.target.value as PromoRole } : y)))} title={t("วิธีโปรโมท (บอก AI) — เปลี่ยนเฉพาะแผนนี้", "How to promote (told to the AI) — this plan only")}
+                        aria-label={t("วิธีโปรโมท", "How to promote")} className={`h-5 rounded-full border px-1 text-[11px] ${PROMO_ROLE_META[x.role].cls}`}>
+                        {PROMO_ROLES.map((k) => <option key={k} value={k}>{t(PROMO_ROLE_META[k].th, PROMO_ROLE_META[k].en)}</option>)}
+                      </select>
+                    )}
                     <button type="button" onClick={() => setProducts((l) => l.filter((y) => y.id !== x.id))} aria-label={t("เอาออก", "Remove")} className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-emerald-100">×</button>
                   </span>
                 ))}
@@ -1100,6 +1112,11 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 <button key={n} type="button" onClick={() => setTrendSlots(n)} className={chipCls(trendSlots === n)}>{n === 0 ? t("ไม่เว้น", "None") : t(`${n} ช่อง/สัปดาห์`, `${n}/week`)}</button>
               ))}
               <span className="text-[11px] text-slate-400">{t("เว้นใบว่างไว้ในแผน · เทรนด์มาเมื่อไหร่ กดเลือกใส่ได้คลิกเดียว", "Empty posts in the plan · pick a trend in one click later")}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+              <Icon value="i:package" /> {t("เว้นช่องให้สินค้าใหม่", "Leave new-product slots")}
+              <NumberStepper value={newSlots} max={NEW_SLOT_MAX} onChange={setNewSlots} label={t("ช่องสินค้าใหม่", "New-product slots")} />
+              <span className="text-[11px] text-slate-400">{t("กระจายทั้งช่วง · ยังไม่มีรหัสก็วางแผนได้ กดที่ใบแล้วเลือกสินค้าใส่ทีหลัง", "Spread over the range · plan before the code exists, then pick the product later")}</span>
             </div>
             <button type="button" onClick={() => setMoreOpen((v) => !v)} className="flex w-full items-center gap-2 text-left text-sm font-medium text-slate-700">
               <Icon value={moreOpen ? "i:chevron-down" : "i:chevron-right"} /> {t("ตั้งค่าเพิ่ม", "More settings")}

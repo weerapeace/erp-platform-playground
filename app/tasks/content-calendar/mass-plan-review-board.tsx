@@ -84,6 +84,7 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onP
       <span className={`flex min-w-0 items-center gap-1 truncate rounded px-1 text-[11px] ${!p.include || p.blocked ? "opacity-40 line-through" : lv === "warn" ? "bg-amber-50 text-amber-800" : lv === "error" ? "bg-red-50 text-red-700" : "bg-violet-50 text-violet-800"}`}>
         {p.captions.slice(0, 3).map((c) => <PlatformIcon key={c.platform} code={c.platform} iconKey={platformMeta(c.platform)?.icon_key ?? null} size={10} />)}
         {p.trendSlot && <Icon name="hot" />}
+        {p.newSlot && !p.productIds.length && <Icon value="i:package" />}
         {story && <span className="rounded bg-fuchsia-100 px-0.5 text-[9px] text-fuchsia-800">Story</span>}
         <span title={ready ? t("รูปครบ", "Images done") : t("ยังขาดรูป", "Missing images")} className={`h-2 w-2 flex-shrink-0 rounded-full ${ready ? "bg-emerald-500" : "border border-slate-400"}`} />
         <span className="truncate">{p.time} {p.title}</span>
@@ -113,6 +114,12 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onP
               ))}
             </div>
           ) : <div className="text-[11px] text-amber-700">{t("ยังไม่มีบอร์ดเทรนด์ช่วงนี้ — ลงเป็นช่องว่างไว้ก่อน แล้วเติมในการ์ดทีหลัง", "No trends yet — keep it empty and fill later")} · <a href="/tasks/trends" target="_blank" rel="noreferrer" className="underline">{t("เพิ่มเทรนด์", "Add trends")}</a></div>}
+        </div>
+      )}
+      {p.newSlot && !p.productIds.length && (
+        <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 p-2 text-[11px] text-sky-900">
+          <Icon value="i:package" /><span className="min-w-0 flex-1">{t("ช่องสินค้าใหม่ — มีรหัสแล้วกดเลือกสินค้าใส่ได้เลย", "New-product slot — pick the product once it has a code")}</span>
+          <button type="button" onClick={() => onPickProducts(p.key)} className="h-6 flex-shrink-0 rounded-full border border-sky-300 bg-white px-2 text-sky-800">{t("เลือกสินค้า", "Pick product")}</button>
         </div>
       )}
       <input value={p.title} onChange={(e) => onPatch(p.key, { title: e.target.value }, true)} className="h-8 w-full rounded-lg border border-slate-200 px-2 font-medium" aria-label={t("หัวข้อ", "Title")} />

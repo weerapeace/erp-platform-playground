@@ -45,7 +45,7 @@ export function monthToDate(todayYmd: string): { ym: string; from: string; to: s
   };
 }
 
-export type ItemLite = { order_id: string; matched_sku_id: string | null; sku_code: string | null; name: string | null; qty: number | null; price: number | null };
+export type ItemLite = { order_id: string; matched_sku_id: string | null; /** ผูกแค่ระดับรุ่น (ไม่รู้สี/ไซซ์) */ matched_parent_sku_id?: string | null; sku_code: string | null; name: string | null; qty: number | null; price: number | null };
 
 /** มูลค่าสินค้าต่อออเดอร์ (Σ จำนวน × ราคา) */
 export function itemValueByOrder(items: readonly ItemLite[]): Map<string, number> {

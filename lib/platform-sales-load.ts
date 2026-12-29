@@ -16,7 +16,7 @@ export type SalesOrderLite = { id: string; platform_id: string | null; status: s
 
 // ➕ brand_id (2026-11-25 แท็บโปรโมชั่น — แยกยอดรายวันต่อร้าน · เดิมถามแยกทีละ 500 ใบ ช้า 37 วินาที)
 const ORDER_COLS = "id, platform_id, brand_id, status, platform_status, source, total, ordered_at";
-const ITEM_COLS = "id, order_id, matched_sku_id, sku_code, name, qty, price";
+const ITEM_COLS = "id, order_id, matched_sku_id, matched_parent_sku_id, sku_code, name, qty, price";
 const ITEM_CHUNK = 200;   // id ออเดอร์ต่อคำขอรายการสินค้า (URL ไม่ยาวเกิน · แถวไม่ถึงเพดาน 1,000)
 
 /** ออเดอร์ตามฟิลเตอร์ ตั้งแต่วันไทย fromYmd (ไม่ใส่ = ทั้งหมด) ถึงสิ้นวันไทย toYmd (ไม่ใส่ = ล่าสุด) */

@@ -37,7 +37,7 @@ const json = (method: string, body: unknown): RequestInit => ({ method, headers:
 
 export const listStorefronts = async (trash = false) => (await call<{ data: StorefrontListItem[] }>(`/api/storefront-designs${trash ? "?trash=1" : ""}`)).data;
 export const getStorefront = (id: string) => call<{ data: StorefrontDesign; history: StorefrontHistoryItem[] }>(`/api/storefront-designs/${id}`);
-export const createStorefront = async (body: { copy_from?: string; blank?: boolean; name?: string; brand_id?: string | null; campaign_id?: string | null }) =>
+export const createStorefront = async (body: { copy_from?: string; blank?: boolean; blocks?: StorefrontBlock[]; name?: string; name_en?: string; brand_id?: string | null; campaign_id?: string | null }) =>
   (await call<{ id: string }>("/api/storefront-designs", json("POST", body))).id;
 export const updateStorefront = (id: string, patch: Partial<Omit<StorefrontDesign, "id">> & { restore?: boolean; restore_history_id?: string }) =>
   call<{ ok: boolean; updated_at?: string }>(`/api/storefront-designs/${id}`, json("PATCH", patch));

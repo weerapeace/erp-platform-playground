@@ -4,6 +4,7 @@
  */
 import type { MassRecipe, PieceType } from "@/lib/marketing/mass-pieces";
 import type { MassDraftFull } from "@/lib/marketing/mass-drafts";
+import type { PromoRole } from "@/lib/marketing/promo-picks";
 
 export const TRIAL_PREFIX = "trial-";
 export const TRIAL_ON_KEY = "erp.contentTrial.on";
@@ -36,8 +37,11 @@ export type TrialState = {
   failMode: boolean; failedOnce: string[];
   /** ดราฟต์แผน Mass · ประเภทชิ้นงาน/สูตรที่แก้ตอนทดลอง (null = ยังไม่แตะ ใช้ของจริง) · รอบเทมเพลตประจำที่ลองลงแล้ว */
   drafts: MassDraftFull[]; pieceTypes: PieceType[] | null; recipes: MassRecipe[] | null; occ: Record<string, string>;
+  /** วิธีโปรโมทที่ลองเลือกเอง (null = ลองกลับไปใช้ที่ระบบแนะนำ) · ร่างหน้าร้านที่ลองทำ */
+  promoRoles: Record<string, PromoRole | null>; storefronts: TrialStorefront[];
 };
-export const emptyTrial = (): TrialState => ({ v: 1, savedAt: 0, seq: 0, items: [], jobs: [], steps: {}, failMode: false, failedOnce: [], drafts: [], pieceTypes: null, recipes: null, occ: {} });
+export type TrialStorefront = Row & { id: string; name: string; brand_id: string | null; status: string; deleted_at: string | null; blocks: { kind: string; images?: { all?: string[] } }[] };
+export const emptyTrial = (): TrialState => ({ v: 1, savedAt: 0, seq: 0, items: [], jobs: [], steps: {}, failMode: false, failedOnce: [], drafts: [], pieceTypes: null, recipes: null, occ: {}, promoRoles: {}, storefronts: [] });
 
 /** อ่านงานที่จำไว้ · เกิน 7 วันนับจากแก้ล่าสุด / อ่านไม่ออก = เริ่มใหม่ */
 export function parseTrial(raw: string | null, now: number): TrialState {

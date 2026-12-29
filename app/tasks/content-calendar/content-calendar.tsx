@@ -68,6 +68,7 @@ import { useUserPref } from "@/lib/use-user-pref";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { BrandMark } from "@/components/brand-mark";
 import { ScrollTabs } from "@/components/scroll-tabs";
+import { ConfirmDialog } from "@/components/modal";
 import { subStatusOf, passStatusGroup, subsOfGroup, ACTIVE_SUBS, SUB_STATUS_META, type StatusGroup, type SubStatus } from "@/lib/content-status-groups";
 import { useSelectMode, SelectModeBar } from "@/components/select-mode";
 import { useToast } from "@/components/toast";
@@ -77,6 +78,7 @@ import { usePlanTargets, monthTargetRows } from "./plan-cards/use-plan-targets";
 import { PlansTab } from "./plan-cards/plans-tab";
 const AiIdeasModal = dynamic(() => import("./plan-cards/ai-ideas-modal").then((m) => m.AiIdeasModal), { ssr: false });
 import type { ContentItem } from "../data";
+import type { MassProduct } from "@/lib/marketing/mass-plan";
 
 // แท็บวางแผน โหลดเมื่อกดเข้า (ไม่ถ่วงแท็บคอนเทนต์/งาน)
 const ContentPlanView = dynamic(() => import("@/app/marketing/content-plan/view").then((m) => m.ContentPlanView), {
@@ -96,7 +98,11 @@ const PlanItemsPanel = dynamic(() => import("./plan-items/plan-items-panel").the
 const PlanStrip = dynamic(() => import("./plan-items/plan-strip").then((m) => m.PlanStrip), { ssr: false });
 const PlanModal = dynamic(() => import("./plan-cards/plan-modal").then((m) => m.PlanModal), { ssr: false });
 
-type CalMode = "content" | "task" | "plan";
+// สินค้าน่าโปรโมท + หน้าร้าน ในหน้าเดียวกับปฏิทิน (เจ้าของเลือก 2026-12-29) — โหลดเมื่อกดเข้า
+const PromoTab = dynamic(() => import("./promo/promo-tab").then((m) => m.PromoTab), { ssr: false, loading: () => <div className="h-40 animate-pulse bg-slate-50" /> });
+const StorefrontTab = dynamic(() => import("./promo/storefront-tab").then((m) => m.StorefrontTab), { ssr: false, loading: () => <div className="h-40 animate-pulse bg-slate-50" /> });
+
+type CalMode = "content" | "task" | "plan" | "promote" | "storefront";
 /** รายการบนปฏิทิน (รูปกลางของทั้งคอนเทนต์และงาน) — แผงปฏิทินไม่ต้องรู้ว่าเป็นชนิดไหน */
 type CalEntry = {
   id: string; kind: CalMode; title: string;
@@ -341,11 +347,16 @@ export function ContentCalendarView() {
   const trialCls = (e: { id: string }) => (!trial.on ? "" : isTrialId(e.id) ? "rounded-lg outline-dashed outline-2 outline-offset-1 outline-amber-400" : "opacity-50 grayscale");
   const { platforms } = useCreativeOptions();
   const { statuses: taskStatuses } = useCreativeStatuses();
-  // โหมดปฏิทิน: คอนเทนต์ (วันตั้งโพสต์) / งาน (กำหนดส่ง) / วางแผน — จำใน URL ?cal=task | ?cal=plan
+  // โหมดปฏิทิน: คอนเทนต์ (วันตั้งโพสต์) / งาน (กำหนดส่ง) / วางแผน / สินค้าน่าโปรโมท / หน้าร้าน — จำใน URL ?cal=task | plan | promote | storefront
   const [mode, setModeState] = useState<CalMode>("content");
-  const setMode = (m: CalMode) => {
+  const sfDirty = useRef(false);   // แท็บหน้าร้านมีแก้ค้าง → ถามก่อนสลับแท็บ
+  const onSfDirty = useCallback((d: boolean) => { sfDirty.current = d; }, []);
+  const [leaveSf, setLeaveSf] = useState<CalMode | null>(null);
+  const setMode = (m: CalMode, force = false) => {
+    if (m === mode) return;
+    if (sfDirty.current && !force) { setLeaveSf(m); return; }
     setModeState(m); setStatusFilter("all"); setCancelAsk(null);
-    try { const u = new URL(window.location.href); if (m !== "content") u.searchParams.set("cal", m); else u.searchParams.delete("cal"); window.history.replaceState(null, "", u.toString()); } catch { /* noop */ }
+    try { const u = new URL(window.location.href); if (m !== "content") u.searchParams.set("cal", m); else u.searchParams.delete("cal"); u.searchParams.delete("design"); window.history.replaceState(null, "", u.toString()); } catch { /* noop */ }
   };
   const [detail, setDetail] = useState<{ kind: CalMode; id: string } | null>(null);
   const [autoStory, setAutoStory] = useState(false);   // ?story=1 → เปิดป๊อป Story (เตือน Story แบบกดเอง)
@@ -369,6 +380,7 @@ export function ContentCalendarView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [taskCreateOpen, setTaskCreateOpen] = useState(false);
   const [massOpen, setMassOpen] = useState(false);   // ป๊อปวางแผนแบบ Mass
+  const [massInit, setMassInit] = useState<{ brandId: string | null; products: MassProduct[]; newSlots: number } | null>(null);   // สินค้าที่หยิบจากแท็บสินค้าน่าโปรโมท
   // รูป → แผน (ขั้น "เริ่มจากรูป" ในป๊อป Mass · ปุ่ม หรือ ลากรูปจากเครื่องลงช่องวัน)
   const [massPhotos, setMassPhotos] = useState<{ files: File[]; date: string | null } | null>(null);
   const [queueOpen, setQueueOpen] = useState(false); // 📤 ป๊อปภาพรวมคิวโพสต์อัตโนมัติ
@@ -472,7 +484,7 @@ export function ContentCalendarView() {
     const sp = new URLSearchParams(window.location.search);
     const cid = sp.get("content"); const tid = sp.get("task");
     if (sp.get("cal") === "task" || tid) setModeState("task");
-    else if (sp.get("cal") === "plan" && !cid) setModeState("plan");
+    else if (!cid && ["plan", "promote", "storefront"].includes(sp.get("cal") ?? "")) setModeState(sp.get("cal") as CalMode);
     if (cid) setDetail({ kind: "content", id: cid }); else if (tid) setDetail({ kind: "task", id: tid });
     // ?post=facebook,instagram&at=YYYY-MM-DDTHH:mm (ลิงก์จากผู้ช่วยเสียง/LINE/Claude) → เปิดป๊อปยืนยันโพสต์ให้ คนกดเอง · lib/voice-post
     if (cid && sp.get("story") === "1") setAutoStory(true);
@@ -1016,9 +1028,11 @@ export function ContentCalendarView() {
   const trialBar = trial.on ? <TrialBar work={trial.work} storageFull={trial.storageFull} brand={trialBrand ? { id: trialBrand.id, name: trialBrand.name, color: trialBrand.color } : null} /> : null;
   const modeBtn = (m: CalMode) => `h-8 px-3 rounded-md text-sm font-medium transition inline-flex items-center gap-1.5 ${mode === m ? "bg-white text-violet-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`;
   const modeSwitch = (
-    <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label={t("เลือกปฏิทิน", "Choose calendar")}>
+    <div className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label={t("เลือกปฏิทิน", "Choose calendar")}>
       <button onClick={() => setMode("content")} className={modeBtn("content")}><Icon value="i:calendar" className="mr-1" />{t("คอนเทนต์", "Content")}</button>
       <button onClick={() => setMode("task")} className={modeBtn("task")}><Icon value="i:clipboard-list" className="mr-1" />{t("งาน", "Tasks")}</button>
+      <button onClick={() => setMode("promote")} className={modeBtn("promote")}><Icon value="i:trending-up" className="mr-1" />{t("สินค้าน่าโปรโมท", "What to promote")}</button>
+      <button onClick={() => setMode("storefront")} className={modeBtn("storefront")}><Icon value="i:building-store" className="mr-1" />{t("หน้าร้าน", "Storefront")}</button>
       {/* แท็บ "วางแผน" เดิมซ่อนแล้ว (2026-12-14 แผนรวมในปฏิทิน) — อยู่ในหน้าเดิมแล้ว ให้ปุ่มกลับ */}
       {mode === "plan" && <button onClick={() => setMode("plan")} className={modeBtn("plan")}><Icon value="i:compass" className="mr-1" />{t("วางแผน (เดิม)", "Plan (old)")}</button>}
     </div>
@@ -1049,6 +1063,31 @@ export function ContentCalendarView() {
         <PlanItemsPanel brands={brands} canCreate={can("tasks.create" as never)} />
         <RecurringPlanPanel canCreate={can("tasks.create" as never)} canEdit={can("tasks.edit" as never)} />
         <ContentPlanView embedded canCreate={can("tasks.create" as never)} canEdit={can("tasks.edit" as never)} canPillars={can("marketing.label.manage" as never)} />
+      </StandaloneShell>
+    );
+  }
+
+  if (mode === "promote" || mode === "storefront") {
+    const promote = mode === "promote";
+    const title = promote ? t("สินค้าน่าโปรโมท", "What to promote") : t("หน้าร้าน", "Storefront");
+    return (
+      <StandaloneShell title={title} icon={promote ? "i:trending-up" : "i:building-store"} accent="violet">
+        {trialBar}
+        <div className="border-b border-slate-200 bg-white px-4 py-5 sm:px-8">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-bold text-slate-900"><Icon value={promote ? "i:trending-up" : "i:building-store"} className="mr-1" />{title}</h1>
+            {modeSwitch}
+          </div>
+          <p className="mt-1 text-slate-500">{promote
+            ? t("ดูว่าตัวไหนขายดี ตัวไหนขายไม่ออก แล้วหยิบไปวางแผนหรือโชว์หน้าร้าน · คำแนะนำคิดจากยอดขายและของบนร้าน", "See what sells and what doesn't, then plan it or show it on the storefront · suggestions use sales and shop stock")
+            : t("แต่งหน้าร้าน Shopee / Lazada / TikTok ชุดเดียวใช้ทั้ง 3 ร้าน · ระบบไม่โพสต์ขึ้นร้านจริง", "Design Shopee / Lazada / TikTok storefronts in one go · nothing is posted to the real shops")}</p>
+        </div>
+        {promote
+          ? <PromoTab brands={brands} defaultBrandId={brandFilter === "all" ? null : brandFilter} onPlan={(x) => { setMassInit(x); setMode("content"); setMassOpen(true); }} />
+          : <StorefrontTab onDirty={onSfDirty} />}
+        <ConfirmDialog open={!!leaveSf} onClose={() => setLeaveSf(null)} variant="danger"
+          title={t("ออกโดยไม่บันทึก?", "Leave without saving?")} message={t("หน้าร้านที่แต่งอยู่ยังไม่ได้บันทึก", "Your storefront changes aren't saved yet")}
+          confirmText={t("ออกโดยไม่บันทึก", "Leave without saving")} onConfirm={() => { const m = leaveSf; setLeaveSf(null); if (m) setMode(m, true); }} />
       </StandaloneShell>
     );
   }
@@ -1709,8 +1748,8 @@ export function ContentCalendarView() {
           startFromPhotos photoFiles={massPhotos.files} photoDate={massPhotos.date} />
       )}
       {massOpen && (
-        <MassPlanModal open onClose={() => setMassOpen(false)} brands={brands} platforms={platforms} pset={pset} items={items}
-          defaultBrandId={brandFilter === "all" ? null : brandFilter} defaultMonth={ym} onCreated={reload} />
+        <MassPlanModal open onClose={() => { setMassOpen(false); setMassInit(null); }} brands={brands} platforms={platforms} pset={pset} items={items} initial={massInit}
+          defaultBrandId={massInit?.brandId ?? (brandFilter === "all" ? null : brandFilter)} defaultMonth={ym} onCreated={reload} />
       )}
       {planModal && (
         <PlanModal open onClose={() => setPlanModal(null)} item={planModal.item} defaultDate={planModal.date} view={!!planModal.view}

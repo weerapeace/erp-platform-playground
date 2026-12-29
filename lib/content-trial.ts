@@ -16,11 +16,13 @@ import { isRealDate } from "@/lib/marketing/mass-plan";
 import { PIECE_TYPE_RULES, RECIPE_RULES, askedPieces, cleanPieceFreqs, normalizePieceTypes, normalizeRecipes, type MassRecipe, type PieceType } from "@/lib/marketing/mass-pieces";
 import { applyDraftAction, listDrafts, type MassDraftFull } from "@/lib/marketing/mass-drafts";
 import { applyUiListAction } from "@/lib/ui-config-list";
+import { applyOverrides, type PromoRole } from "@/lib/marketing/promo-picks";
+import { sanitizeBlocks } from "@/lib/storefront-blocks";
 import { SAMPLE_TAGS, sampleCaption, sampleIdeas, sampleMassRows, sampleSeeds } from "@/lib/content-trial-samples";
-import { TRIAL_MAX_ITEMS, TRIAL_PREFIX, isTrialId, type TrialAttachment, type TrialItem, type TrialJob, type TrialState, type TrialStep } from "@/lib/content-trial-core";
+import { TRIAL_MAX_ITEMS, TRIAL_PREFIX, isTrialId, type TrialAttachment, type TrialItem, type TrialJob, type TrialState, type TrialStep, type TrialStorefront } from "@/lib/content-trial-core";
 export * from "@/lib/content-trial-core";
 
-const PIECES = "/api/content-calendar/piece-types", RECIPES = "/api/content-calendar/mass-recipes";
+const PIECES = "/api/content-calendar/piece-types", RECIPES = "/api/content-calendar/mass-recipes", PROMO = "/api/content-calendar/promo-picks", SHOPS = "/api/storefront-designs";
 type Row = Record<string, unknown>;
 export type TrialRequest = { method: string; path: string; query: URLSearchParams; body: Row };
 export type TrialDeps = { now: number; en?: boolean; /** อ่านของจริง (GET เท่านั้น) · อ่านไม่ได้ = null */ get: (url: string) => Promise<Row | null> };
@@ -102,6 +104,8 @@ class Handler {
     const m = /^\/api\/creative-content\/([^/]+)(?:\/([^/]+))?(\/.*)?$/.exec(path);
     if (m && m[1] === "bulk") return this.bulk(body);
     if (m && !m[3] && (isTrialId(m[1]) || /^[0-9a-f-]{36}$/i.test(m[1]))) return isTrialId(m[1]) ? this.writeItem(m[1], m[2] ?? "", method, q, body) : this.realOnly();
+    const sf = /^\/api\/storefront-designs(?:\/([^/]+))?$/.exec(path);
+    if (sf) return this.storefront(method, sf[1] ?? "", body);
     if (method === "POST" || method === "PUT" || method === "PATCH") {
       switch (path) {
         // อ่านอย่างเดียว ไม่เสียเงิน (เซิร์ฟเวอร์ไม่เขียนอะไร)
@@ -111,6 +115,7 @@ class Handler {
         case "/api/marketing/content-plan/recurring/occurrence": return this.occurrence(body);
         case PIECES: return method === "POST" ? this.pieceTypes(body) : this.blocked();
         case RECIPES: return method === "POST" ? this.recipes(body) : this.blocked();
+        case PROMO: return method === "POST" ? this.promoRoles(body) : this.blocked();
         case "/api/ai/mass-plan": return this.aiPlan(body);
         case "/api/ai/plan-ideas": return this.ideas(body);
         case "/api/ai/caption-options": return this.captionOptions(body);
@@ -147,6 +152,12 @@ class Handler {
     }
     if (path === PIECES && this.st.pieceTypes) return ok({ data: this.st.pieceTypes });
     if (path === RECIPES && this.st.recipes) return ok({ data: this.st.recipes });
+    if (path === PROMO) return { pass: true, merge: (j) => {
+      const d = j.data as { rows?: Row[] } | null;
+      return d && Array.isArray(d.rows) ? { ...j, data: { ...d, rows: d.rows.map((r) => (str(r.id) in this.st.promoRoles ? { ...r, override: this.st.promoRoles[str(r.id)], override_by: null } : r)) } } : j;
+    } };
+    if (path === SHOPS) return { pass: true, merge: (j) => (Array.isArray(j.data) ? { ...j, data: [...this.st.storefronts.filter((x) => !!x.deleted_at === (q.get("trash") === "1")).map(({ blocks, ...x }) => ({ ...x, block_count: blocks.length, block_kinds: blocks.map((b) => b.kind), preview_keys: blocks.flatMap((b) => b.images?.all?.slice(0, 1) ?? []).slice(0, 4) })), ...j.data] } : j) };
+    if (path.startsWith(`${SHOPS}/${TRIAL_PREFIX}`)) { const x = this.st.storefronts.find((y) => `${SHOPS}/${y.id}` === path); return x ? ok({ data: JSON.parse(JSON.stringify(x)) as Row, history: [] }) : this.missing(); }
     if (path === "/api/marketing/content-plan/recurring") return { pass: true, merge: (j) => {
       const d = j.data as { occurrences?: Row[] } | null;
       return d && Array.isArray(d.occurrences) ? { ...j, data: { ...d, occurrences: d.occurrences.map((o) => { const c = this.occOf(str(o.key)); return c ? { ...o, status: "content_created", content_id: c } : o; }) } } : j;
@@ -362,6 +373,47 @@ class Handler {
     if (method !== "POST") return this.blocked();
     const r = applyDraftAction(this.st.drafts, body, { now: this.iso(), who: this.t("คุณ (โหมดทดลอง)", "You (trial)"), newId: () => this.id("draft") });
     return { status: r.status, body: r.body as Row, wrote: r.status === 200 };
+  }
+  // ── วิธีโปรโมท · ร่างหน้าร้าน ──
+  private promoRoles(body: Row): TrialAnswer {
+    const r = applyOverrides({}, body.items, null, this.iso());
+    if ("error" in r) return { status: 400, body: { error: r.error } };
+    for (const x of body.items as { id: string; role: PromoRole | null }[]) this.st.promoRoles[x.id] = x.role;
+    return ok({ data: { count: r.ids.length } }, true);
+  }
+  private async storefront(method: string, id: string, body: Row): Promise<TrialAnswer> {
+    const list = this.st.storefronts;
+    if (!id) {
+      if (method !== "POST") return this.blocked();
+      let src: Row | null = null;
+      if (!Array.isArray(body.blocks) && body.blank !== true) {
+        const from = str(body.copy_from) || str((arr((await this.deps.get(`${SHOPS}${body.brand_id ? `?brand_id=${encodeURIComponent(str(body.brand_id))}` : ""}`))?.data)[0] as Row | undefined)?.id);
+        src = from ? list.find((x) => x.id === from) ?? ((await this.deps.get(`${SHOPS}/${from}`))?.data as Row | undefined) ?? null : null;
+      }
+      const brandId = str(body.brand_id) || str(src?.brand_id) || null;
+      const brand = brandId ? (arr((await this.deps.get("/api/brands"))?.data) as Row[]).find((b) => b.id === brandId) : null;
+      const x: TrialStorefront = {
+        id: this.id("sf"), name: str(body.name) || (src ? `${str(src.name)} (สำเนา)` : "หน้าร้านใหม่"), name_en: null, design_date: trialToday(this.deps.now), status: "draft",
+        brand_id: brandId, brand_label: str(brand?.name) || null, brand_color: str(brand?.color) || null, campaign_id: null, campaign_label: null, campaign_start: null, campaign_end: null,
+        blocks: sanitizeBlocks(body.blocks ?? src?.blocks) as TrialStorefront["blocks"], platforms_done: {}, note: null, cover_r2_key: null,
+        created_by_name: this.t("คุณ (โหมดทดลอง)", "You (trial)"), created_at: this.iso(), updated_at: this.iso(), deleted_at: null,
+      };
+      list.unshift(x);
+      return ok({ id: x.id }, true);
+    }
+    if (!isTrialId(id)) return this.no("หน้าร้านจริง ดูได้อย่างเดียวในโหมดทดลอง — ก๊อปเป็นเวอร์ชันใหม่แล้วลองกับอันนั้นได้", "Real storefronts are view-only in trial mode — copy one and try on the copy");
+    const x = list.find((y) => y.id === id);
+    if (!x) return this.missing();
+    if (method === "DELETE") x.deleted_at = this.iso();
+    else if (method !== "PATCH") return this.blocked();
+    else if (body.restore === true) x.deleted_at = null;
+    else {
+      for (const k of ["name", "name_en", "design_date", "brand_id", "campaign_id", "platforms_done", "note", "cover_r2_key", "status"]) if (k in body) (x as Row)[k] = body[k];
+      if ("blocks" in body) x.blocks = sanitizeBlocks(body.blocks) as TrialStorefront["blocks"];
+      if (body.status === "live") for (const y of list) if (y !== x && y.status === "live" && y.brand_id === x.brand_id) y.status = "old";
+    }
+    x.updated_at = this.iso();
+    return ok({ ok: true }, true);
   }
   private async pieceTypes(body: Row): Promise<TrialAnswer> {
     const before = this.st.pieceTypes ?? normalizePieceTypes(await this.realList(PIECES));

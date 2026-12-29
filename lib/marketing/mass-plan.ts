@@ -9,6 +9,7 @@
 import { parseTableText, parseDateCell } from "@/lib/paste-table";
 import { captionLimitCheck } from "@/lib/caption-template";
 import { tr } from "@/lib/lang";
+import { PROMO_ROLE_META, type PromoRole } from "@/lib/marketing/promo-picks";
 import { findPiece, matchPiece, minPhotos, pieceName, ratioFits, type PieceAsk, type PieceType } from "@/lib/marketing/mass-pieces";
 
 export type MassPlatform = { code: string; label: string; useCaption: boolean; useHashtags: boolean; note?: string | null };
@@ -228,7 +229,7 @@ export const MASS_CONTEXT_SOURCES = ["stock", "posts", "promos", "albums", "revi
 export type MassContextSource = (typeof MASS_CONTEXT_SOURCES)[number];
 
 /** รุ่น (Parent SKU) ที่จะดันช่วงนี้ — id ใช้ผูกคอนเทนต์ · code ให้ AI อ้างในตาราง */
-export type MassProduct = { id: string; code: string; name: string; label?: string | null; intro?: string | null };
+export type MassProduct = { id: string; code: string; name: string; label?: string | null; intro?: string | null; /** วิธีโปรโมท (แท็บสินค้าน่าโปรโมท) → บอก AI ว่าจะใช้ตัวนี้ยังไง */ role?: PromoRole | null };
 export const MASS_MAX_PRODUCTS = 30;
 
 // ── เทรนด์จากบอร์ด 🔥 เทรนด์ (erp_creative_trends) ──
@@ -302,7 +303,7 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
   ];
   if (b.products?.length) {
     lines.push("สินค้าที่จะดันช่วงนี้ (ทีมเลือกจาก SKU การตลาด — กระจายให้ทั่ว ทุกโพสต์ควรพูดถึงอย่างน้อย 1 ตัว):",
-      ...b.products.map((x) => `- รหัส ${x.code}: ${x.name}${x.label ? ` · ${x.label}` : ""}${x.intro ? ` · ${x.intro}` : ""}`));
+      ...b.products.map((x) => `- รหัส ${x.code}: ${x.name}${x.label ? ` · ${x.label}` : ""}${x.intro ? ` · ${x.intro}` : ""}${x.role && PROMO_ROLE_META[x.role].ai ? ` · ${PROMO_ROLE_META[x.role].ai}` : ""}`));
   }
   if (specialDays.length) lines.push(`วันสำคัญในช่วงนี้ (วางโพสต์ให้รับกัน): ${specialDays.map((d) => `${thaiDateLabel(d.date)} ${d.label}`).join(" · ")}`);
   if (b.recommendedTimes?.trim()) lines.push(`เวลาโพสต์ที่ใช้ประจำ: ${b.recommendedTimes.trim()}`);
@@ -514,6 +515,8 @@ export type MassPost = {
   recurring?: { id: string; date: string };
   /** ช่องว่างที่เว้นไว้ให้เทรนด์ (T1) — เลือกเทรนด์ใส่ทีหลังได้ในคลิกเดียว (T2) */
   trendSlot?: boolean;
+  /** ช่องที่เว้นไว้ให้สินค้าใหม่ (ยังไม่มีรหัส) — เลือกสินค้าใส่ทีหลัง */
+  newSlot?: boolean;
   captions: MassCaption[];
   /** ผลตรวจทั้งหมด (ระดับโพสต์ + ระดับแถว) · rowIssues = เฉพาะที่มาจากแถว (ไม่เปลี่ยนเมื่อแก้วัน/หัวข้อ) */
   issues: MassIssue[]; rowIssues: MassIssue[];
@@ -650,6 +653,29 @@ export function trendSlotPosts(posts: Pick<MassPost, "date">[], o: { start: stri
     }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * เว้นช่องให้สินค้าใหม่ที่ยังไม่มีรหัส (เจ้าของเลือก 2026-12-29): count ช่อง กระจายทั้งช่วง ช่วงละ 1 ช่อง ในวันที่โพสต์น้อยสุด
+ * ไม่วางวันที่ผ่าน/วันที่ไม่ลง · ไม่วางสองช่องวันเดียวกัน (วันไม่พอ = ได้เท่าที่มีวัน)
+ */
+export const NEW_SLOT_MAX = 20;
+export function newProductSlotPosts(posts: Pick<MassPost, "date">[], o: { start: string; end: string; count: number; platforms: string[]; time: string; title: string; skipDays?: ReadonlySet<string> }): MassPost[] {
+  if (o.count <= 0 || !o.platforms.length || o.end < o.start) return [];
+  const load = new Map<string, number>();
+  for (const p of posts) load.set(p.date, (load.get(p.date) ?? 0) + 1);
+  const days = openDays(o.start, o.end, o.skipDays ?? new Set());
+  const n = Math.min(NEW_SLOT_MAX, o.count, days.length);
+  return Array.from({ length: n }, (_, i) => {
+    const seg = days.slice(Math.floor((i * days.length) / n), Math.floor(((i + 1) * days.length) / n));
+    const mid = (seg.length - 1) / 2;
+    const d = seg.map((x, k) => ({ x, n: load.get(x) ?? 0, far: Math.abs(k - mid) })).sort((a, b) => a.n - b.n || a.far - b.far)[0].x;
+    return {
+      key: `new-slot:${d}`, date: d, time: o.time, title: n > 1 ? `${o.title} ${i + 1}` : o.title, pillarId: null, pillarRaw: "", trend: "", productIds: [],
+      captions: o.platforms.map((platform) => ({ platform, caption: "", hashtags: "", idea: "" })),
+      issues: [], rowIssues: [], include: true, blocked: false, lines: [], newSlot: true,
+    };
+  });
 }
 
 export function checkPost(p: MassPost, ctx: Pick<GroupContext, "platforms" | "todayKey" | "existing" | "skipDays">): MassPost {

@@ -4,6 +4,7 @@
  *   rev = เลขกันเซฟทับกัน: เซฟด้วยเลขเก่า = 409 (มีคนอื่นแก้ไปแล้ว)
  */
 import type { MassFreq, MassIssue, MassPhoto, MassPost, MassSkipMode } from "@/lib/marketing/mass-plan";
+import type { PromoRole } from "@/lib/marketing/promo-picks";
 
 export type MassDraftData = {
   v: 1;
@@ -14,8 +15,10 @@ export type MassDraftData = {
   skip: string[]; skipMode: MassSkipMode;
   recurOff: string[];
   pillars: string[]; campaign: string; extra: string;
-  products: { id: string; code: string; name: string; label?: string | null }[];
+  products: { id: string; code: string; name: string; label?: string | null; role?: PromoRole | null }[];
   trendSlots: number;
+  /** ช่องเว้นไว้ให้สินค้าใหม่ (ทั้งช่วง) */
+  newSlots: number;
   paste: string;
   sheetPhotos: (MassPhoto & { desc?: string | null })[];
   posts: MassPost[];
@@ -39,7 +42,7 @@ export function readDraftData(raw: unknown): MassDraftData | null {
     v: 1, step: d.step === "review" || d.step === "draft" ? d.step : "setup", start: d.start, end: d.end,
     pieces: d.pieces && typeof d.pieces === "object" ? d.pieces : {}, share: d.share !== false,
     skip: list(d.skip), skipMode: d.skipMode === "drop" ? "drop" : "move", recurOff: list(d.recurOff),
-    pillars: list(d.pillars), campaign: d.campaign ?? "", extra: d.extra ?? "", products: list(d.products), trendSlots: Number(d.trendSlots ?? 1) || 0,
+    pillars: list(d.pillars), campaign: d.campaign ?? "", extra: d.extra ?? "", products: list(d.products), trendSlots: Number(d.trendSlots ?? 1) || 0, newSlots: Number(d.newSlots ?? 0) || 0,
     paste: d.paste ?? "", sheetPhotos: list(d.sheetPhotos), posts: list<MassPost>(d.posts).filter((p) => p && typeof p.key === "string" && Array.isArray(p.captions)), rowErrors: list(d.rowErrors),
   };
 }
