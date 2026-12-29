@@ -21,7 +21,7 @@ const L_ = (lit, snP, snF, snN = .5) => ({ lit, snP, snF, snN });
 const BI = {
  'fest-xm': { n: 'คริสต์มาส', ic: 'tree', a: ['ofit:xm', 'top:xmPina', 'top:xmBlouse', 'scf:xcape', 'nk:xbow', 'shoe:xboot', 'im:900003', 'ofit:n8'], l: L_('golden', 'city', 'snow') },
  'fest-ny': { n: 'ปีใหม่', ic: 'party', a: ['ofit:l4', 'ofit:o9', 'top:gown', 'ofit:n3'], l: L_('stage', 'city', 'spark') },
- 'fest-cn': { n: 'ตรุษจีน', ic: 'lamp', a: ['ofit:l2', 'top:rubyCorset', 'im:900003', 'ofit:n10'], l: L_('beauty', 'velvet', 'spark', .3) },
+ 'fest-cn': { n: 'ตรุษจีน', ic: 'lamp', a: ['im:900005', 'ofit:l2', 'top:rubyCorset', 'im:900003', 'ofit:n10'], l: L_('beauty', 'velvet', 'spark', .3) },
  'fest-vl': { n: 'วาเลนไทน์', ic: 'heart', a: ['top:heartDress', 'top:roseBust', 'ofit:l3', 'ofit:n2'], l: L_('beauty', 'duo', 'petal') },
  'fest-sk': { n: 'สงกรานต์', ic: 'drop', a: ['im:900002', 'ofit:o7', 'top:sun', 'ofit:n6'], l: L_('morning', 'sky', '0') },
  'fest-lk': { n: 'ลอยกระทง', ic: 'moon', a: ['im:900002', 'ofit:l6', 'ofit:n3'], l: L_('golden', 'thai', 'spark', .3) },
