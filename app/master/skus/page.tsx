@@ -9,20 +9,23 @@
 
 import { LoadingState } from "@/components/state-views";
 import dynamic from "next/dynamic";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type ComponentProps } from "react";
 import type { MasterCRUDConfig } from "@/components/master-crud";
 import { useToast } from "@/components/toast";
 import { useT, LangToggle } from "@/components/i18n";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { apiFetch } from "@/lib/api";
-import { SkuWizard } from "./sku-wizard";
-import { SkuSupplierList } from "@/components/sku-supplier-list";
-import { SkuTaobaoSource } from "@/components/sku-taobao-source";
-import { BomWhereUsed } from "@/components/bom-where-used";
-import { SkuTradeHistory } from "@/components/sku-trade-history";
-import { SkuSwatchLinks } from "@/components/sku-swatch-links";
 import { useAuth } from "@/components/auth";
-import { AddToPlanModal, type PlanSource } from "@/components/team-plan/add-to-plan";
+import type { PlanSource } from "@/components/team-plan/add-to-plan";
+
+// ⚡ ป๊อปและแท็บในลิ้นชัก — โหลดตอนเปิดใช้เท่านั้น (เดิมติดมากับหน้า ทำให้เปิดครั้งแรกช้า · 2026-12-29)
+const SkuWizard = dynamic(() => import("./sku-wizard").then((m) => m.SkuWizard), { ssr: false });
+const SkuSupplierList = dynamic(() => import("@/components/sku-supplier-list").then((m) => m.SkuSupplierList), { ssr: false });
+const SkuTaobaoSource = dynamic(() => import("@/components/sku-taobao-source").then((m) => m.SkuTaobaoSource), { ssr: false });
+const BomWhereUsed = dynamic(() => import("@/components/bom-where-used").then((m) => m.BomWhereUsed), { ssr: false });
+const SkuTradeHistory = dynamic(() => import("@/components/sku-trade-history").then((m) => m.SkuTradeHistory), { ssr: false });
+const SkuSwatchLinks = dynamic(() => import("@/components/sku-swatch-links").then((m) => m.SkuSwatchLinks), { ssr: false });
+const AddToPlanModal = dynamic(() => import("@/components/team-plan/add-to-plan").then((m) => m.AddToPlanModal), { ssr: false });
 
 // ของอยู่ไหนในคลัง — โหลดตอนเปิดแท็บเท่านั้น
 const SkuWhereList = dynamic(() => import("@/components/warehouse-where").then((m) => m.SkuWhereList), { ssr: false });
@@ -32,14 +35,24 @@ const MasterCRUDPage = dynamic(
   () => import("@/components/master-crud").then((m) => m.MasterCRUDPage),
   { ssr: false, loading: () => <LoadingState /> },
 );
+// แท็บแรกที่เปิดมาเจอ → เริ่มโหลดทันทีที่โค้ดหน้ามาถึง ไม่รอเปลือก/ล็อกอินวาดเสร็จก่อน
+const loadTagBrowser = () => import("@/components/sku-tag-browser");
+if (typeof window !== "undefined") void loadTagBrowser().catch(() => { /* โหลดพลาด = ตัวจริงด้านล่างลองใหม่ตอนวาด */ });
 const SkuTagBrowser = dynamic(
-  () => import("@/components/sku-tag-browser").then((m) => m.SkuTagBrowser),
+  () => loadTagBrowser().then((m) => m.SkuTagBrowser),
   { ssr: false, loading: () => <LoadingState /> },
 );
 const TagsManagerPage = dynamic(
   () => import("@/app/master/tags-manager/page"),
   { ssr: false, loading: () => <LoadingState /> },
 );
+
+/** ตัวช่วยเพิ่ม SKU: เริ่มโหลดตอนกดเปิดครั้งแรก แล้วค้างไว้ (ปิด-เปิดใหม่ได้เหมือนเดิม) */
+function LazySkuWizard(props: ComponentProps<typeof SkuWizard> & { open: boolean }) {
+  const seen = useRef(false);
+  if (props.open) seen.current = true;
+  return seen.current ? <SkuWizard {...props} /> : null;
+}
 
 const CONFIG: MasterCRUDConfig = {
   apiBase:     "/api/master-v2/",
@@ -102,7 +115,7 @@ const CONFIG: MasterCRUDConfig = {
   customCreate: {
     label: "＋ เพิ่ม SKU",
     render: ({ open, onClose, onCreated }) => (
-      <SkuWizard open={open} onClose={onClose} onCreated={onCreated} />
+      <LazySkuWizard open={open} onClose={onClose} onCreated={onCreated} />
     ),
   },
 };

@@ -18,14 +18,30 @@ import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
 import type { ZoneSummary, ZonesResponse } from "@/app/api/inventory/zones/route";
 import type { WhViewRequest } from "./warehouse-view";
+import { loadThree } from "@/lib/three-loader";
 
-const WarehouseView = dynamic(() => import("./warehouse-view").then((m) => m.WarehouseView), { ssr: false, loading: () => <LoadingState label="กำลังเตรียมผัง 3D…" boxClassName="py-16 text-center text-slate-400" /> });
+const loadView = () => import("./warehouse-view");
+const WarehouseView = dynamic(() => loadView().then((m) => m.WarehouseView), { ssr: false, loading: () => <LoadingState label="กำลังเตรียมผัง 3D…" boxClassName="py-16 text-center text-slate-400" /> });
 const StockOverview = dynamic(() => import("./stock-overview").then((m) => m.StockOverview), { ssr: false, loading: () => <LoadingState label="กำลังโหลดภาพรวมคลัง…" boxClassName="py-16 text-center text-slate-400" /> });
 
 type Tab = "overview" | "3d";
 const isTab = (v: unknown): v is Tab => v === "overview" || v === "3d";
 /** ลิงก์ที่ชี้เข้าผัง 3D อยู่แล้ว (ป้าย QR / หน้านับ / ส่งลิงก์ตำแหน่ง) = เปิดแท็บ 3D เสมอ */
 const DEEP_KEYS = ["loc", "box", "rack", "count", "site", "b", "f"];
+
+/** จะเปิดมาเจอแท็บผัง 3D ไหม — กติกาเดียวกับ tab ในหน้า (ลิงก์ก่อน แล้วค่อยค่าที่จำไว้ในเครื่อง) */
+function opens3d(): boolean {
+  try {
+    const q = new URLSearchParams(window.location.search); const t = q.get("tab");
+    if (isTab(t)) return t === "3d";
+    return DEEP_KEYS.some((k) => q.has(k)) || localStorage.getItem("userpref:inventory_layout_tab_v2") !== '"overview"';
+  } catch { return true; }
+}
+// ⚡ โหลดโค้ดผัง + ตัววาด 3D พร้อมกันตั้งแต่โค้ดหน้ามาถึง (เดิมต่อคิว: หน้า → ผัง → ข้อมูล → ตัววาด · 2026-12-29)
+if (typeof window !== "undefined" && opens3d()) {
+  void loadView().catch(() => { /* ตัวจริงลองใหม่ตอนวาด */ });
+  void loadThree().catch(() => { /* ตัวจริงลองใหม่ตอนวาด */ });
+}
 
 function setUrl(mut: (q: URLSearchParams) => void) {
   const q = new URLSearchParams(window.location.search); mut(q);

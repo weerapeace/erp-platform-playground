@@ -52,9 +52,10 @@ function nextTblZoom(z: number, d: 1 | -1): number {
 }
 import { EmptyState } from "@/components/state-views";
 import { useStepHistory, readStep, patchStep } from "@/lib/use-step-history";   // ปุ่ม Back ย้อนทีละก้าว (ของกลาง)
-import { SkuWizard } from "@/app/master/skus/sku-wizard";
 import { MaterialRequestButton } from "@/components/material-request";
-import { ParentSkuCreateModal } from "@/components/parent-sku-create-modal";
+// ⚡ ป๊อปเพิ่มสินค้า — โหลดตอนกดปุ่มเพิ่มเท่านั้น
+const SkuWizard = nextDynamic(() => import("@/app/master/skus/sku-wizard").then((m) => m.SkuWizard), { ssr: false });
+const ParentSkuCreateModal = nextDynamic(() => import("@/components/parent-sku-create-modal").then((m) => m.ParentSkuCreateModal), { ssr: false });
 // ของกลาง bulk edit — type อย่างเดียว (ไม่กิน runtime); ตัว modal โหลดแบบ dynamic ด้านล่าง (กัน data-table เข้า bundle หน้านี้)
 import type { BulkEditField } from "@/components/data-table";
 import type { BrowseTree, BrowseGroup, BrowseTag, SkuCard } from "@/app/api/sku-browser/route";

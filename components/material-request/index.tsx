@@ -11,6 +11,7 @@
  * ของกลางที่ใช้: ERPModal · useToast · apiFetch · usePermission · ImageAttachKeys · SkuWizard
  */
 import { useCallback, useEffect, useState } from "react";
+import nextDynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
 import { tr } from "@/lib/lang";
@@ -22,7 +23,7 @@ import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { ImageAttachKeys } from "@/components/image-attach";
 import { UomPicker } from "@/components/uom-picker";
 import { SupplierPicker, usePartnerSuppliers } from "@/components/supplier-picker";   // ร้านจากทะเบียนคู่ค้า (partners_v2)
-import { SkuWizard } from "@/app/master/skus/sku-wizard";
+const SkuWizard = nextDynamic(() => import("@/app/master/skus/sku-wizard").then((m) => m.SkuWizard), { ssr: false });   // ⚡ โหลดตอนกดอนุมัติเท่านั้น
 import type { MaterialRequest } from "@/app/api/master/material-requests/route";
 
 type TagOpt = { id: string; name: string; code_prefix: string; group_name: string | null };
