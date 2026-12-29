@@ -44,6 +44,15 @@ const INS_COLS = "id, platform_order_id, order_no, platform, customer_name, sku,
 const CARD_COLS = "id, platform_order_id, order_no, platform, brand_id, customer_note, template_id, message, note, print_count, printed_at, printed_by_name, hand_written_at, hand_written_by_name, created_by_name, updated_by_name, created_at, updated_at, deleted_at";
 const ORDER_COLS = "id, order_no, external_order_id, customer_name, status, platform_status, ordered_at, ship_by_at, platform_id, brand_id, source, packed_at, shopee_note:raw->shopee->>message_to_seller, tt_note:raw->tiktok->>buyer_message, lz_note:raw->lazada->>remarks, lz_gift:raw->lazada->>gift_message, m_note:raw->>note, ls_note:raw->line_shopping->>remarkBuyer, ls_rcpt:raw->line_shopping->>remarkRecipient, ls_gift:raw->line_shopping->>isGift, wh_flag:raw->shopee->>fulfillment_flag";
 
+/**
+ * ข้อมูลผูกออเดอร์ (รายการสินค้า · การ์ด · ชนิด · คำสั่ง · ไม่ใช่งานพิเศษ) ติดมากับตัวออเดอร์ในคำขอเดียว
+ *   ความเร็ว (2026-12-29): เดิมถามแยก 5 ตาราง × ทุก 200 ออเดอร์ = ~25 คำขอพร้อมกัน ฐานข้อมูลต่อคิว · ระบุชื่อ FK กันสับสนถ้ามีเส้นผูกที่ 2
+ *   ต้องใช้คู่กับ .is("rel_cards.deleted_at", null).is("rel_ins.deleted_at", null) (ไม่เอาของในถังขยะ)
+ */
+const ORDER_REL_COLS = `${ORDER_COLS}, rel_items:platform_order_items!platform_order_items_order_id_fkey(order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id), rel_cards:order_gift_cards!order_gift_cards_platform_order_id_fkey(id, platform_order_id, message, printed_at, hand_written_at, updated_at), rel_kinds:order_note_kinds!order_note_kinds_platform_order_id_fkey(platform_order_id, card, engrave), rel_ins:order_instructions!order_instructions_platform_order_id_fkey(${INS_COLS}), rel_hidden:order_not_special!order_not_special_platform_order_id_fkey(platform_order_id)`;
+/** ผูกแบบ 1:1 ได้ก้อนเดียว · ผูกแบบหลายแถวได้ลิสต์ → ลิสต์เสมอ */
+const relOf = (o: Row, key: string): Row[] => { const v = o[key]; return Array.isArray(v) ? v as Row[] : v ? [v as Row] : []; };
+
 function noteOfRow(o: Row): string | null {
   return buyerNoteOf({ shopee: { message_to_seller: o.shopee_note }, tiktok: { buyer_message: o.tt_note }, lazada: { gift_message: o.lz_gift, remarks: o.lz_note }, line_shopping: { remarkBuyer: o.ls_note, remarkRecipient: o.ls_rcpt }, note: o.m_note });
 }
@@ -278,7 +287,7 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     return (data ?? []) as Row[];
   });
   const [notesRes, modeRes, optRes, engHits, periodRes, looseRes, suggestRes] = await Promise.all([
-    admin.from("platform_orders").select(ORDER_COLS)
+    admin.from("platform_orders").select(ORDER_REL_COLS).is("rel_cards.deleted_at", null).is("rel_ins.deleted_at", null)
       // neq."" = มีข้อความจริง (ค่าว่างไม่นับ · ร้านส่งหมายเหตุว่างมาเยอะ เดิมดึงมาทิ้งทีหลังและกินโควตา 1,000 แถว)
       .or("raw->shopee->>message_to_seller.neq.\"\",raw->tiktok->>buyer_message.neq.\"\",raw->lazada->>remarks.neq.\"\",raw->lazada->>gift_message.neq.\"\",raw->>note.neq.\"\",raw->line_shopping->>remarkBuyer.neq.\"\",raw->line_shopping->>remarkRecipient.neq.\"\",raw->line_shopping->>isGift.eq.true")
       .or("source.is.null,source.neq.email")
@@ -309,41 +318,22 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
   const modes: Record<string, EngraveMode> = {};
   for (const p of (modeRes.data ?? []) as Row[]) if (isEngraveMode(p.engrave_mode)) modes[String(p.id)] = p.engrave_mode;
   // มีหมายเหตุ หรือ ลูกค้าติ๊ก "เป็นของขวัญ" (LINE isGift) แม้ไม่มีข้อความ
-  const withNote = ((notesRes.data ?? []) as Row[]).filter((o) => noteOfRow(o) || String(o.ls_gift) === "true");
+  const withNote = ((notesRes.data ?? []) as unknown as Row[]).filter((o) => noteOfRow(o) || String(o.ls_gift) === "true");
   const noteIds = new Set(withNote.map((o) => String(o.id)));
   const extraIds = [...new Set([
     ...engHits.map((r) => String(r.order_id)),
     ...((periodIns ?? []) as Row[]).map((r) => str(r.platform_order_id)).filter((x): x is string => !!x),
   ])].filter((id) => !noteIds.has(id));
-  /** ข้อมูลผูกออเดอร์ (การ์ด · ชนิด · คำสั่ง · รายการสินค้า · ไม่ใช่งานพิเศษ) — ยิงพร้อมกันเป็นชุด · ใช้แค่รหัสออเดอร์ */
-  const related = (ids: string[]) => {
-    const chunks = chunkOf(ids);
-    return Promise.all([
-      Promise.all(chunks.map((c) => admin.from("order_gift_cards").select("id, platform_order_id, message, printed_at, hand_written_at, updated_at").in("platform_order_id", c).is("deleted_at", null))),
-      Promise.all(chunks.map((c) => admin.from("order_note_kinds").select("platform_order_id, card, engrave").in("platform_order_id", c))),
-      Promise.all(chunks.map((c) => admin.from("order_instructions").select(INS_COLS).in("platform_order_id", c).is("deleted_at", null))),
-      Promise.all(chunks.map((c) => admin.from("platform_order_items").select("order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", c))),
-      Promise.all(chunks.map((c) => admin.from("order_not_special").select("platform_order_id").in("platform_order_id", c))),
-    ]);
-  };
-  // ข้อมูลผูกใช้แค่รหัสออเดอร์ → ออเดอร์เสริม (สลัก/มีคำสั่ง) ดึงตัวออเดอร์กับข้อมูลผูกพร้อมกันได้ (เดิมรอตัวออเดอร์ก่อน)
-  const [relNote, extraOrdRes, relExtra] = await Promise.all([
-    related(withNote.map((o) => String(o.id))),
-    Promise.all(chunkOf(extraIds).map((c) => admin.from("platform_orders").select(ORDER_COLS).in("id", c).or("source.is.null,source.neq.email"))),
-    related(extraIds),
-  ]);
-  const allOrders = [...withNote, ...extraOrdRes.flatMap((r) => (r.data ?? []) as Row[])];
+  // ออเดอร์เสริม (สลัก/มีคำสั่ง) ที่ไม่มีหมายเหตุ
+  const extraRes = await Promise.all(chunkOf(extraIds).map((c) => admin.from("platform_orders").select(ORDER_REL_COLS)
+    .is("rel_cards.deleted_at", null).is("rel_ins.deleted_at", null).in("id", c).or("source.is.null,source.neq.email")));
+  const allOrders = [...withNote, ...extraRes.flatMap((r) => (r.data ?? []) as unknown as Row[])];
   const lkP = lookups(admin, [...new Set(allOrders.map((o) => str(o.platform_id)).filter((x): x is string => !!x))], [...new Set(allOrders.map((o) => str(o.brand_id)).filter((x): x is string => !!x))]);
-  // ออเดอร์เสริมที่ถูกกรองออก (มาจากอีเมล) → ตัดข้อมูลผูกของใบนั้นทิ้งด้วย ให้เหมือนไม่เคยดึง
-  const orderIdSet = new Set(allOrders.map((o) => String(o.id)));
-  const known = (res: { data: unknown }[]) => res.map((r) => ({ data: ((r.data ?? []) as Row[]).filter((x) => orderIdSet.has(String(x.platform_order_id ?? x.order_id))) }));
-  const cardsRes = known([...relNote[0], ...relExtra[0]]), kindsRes = known([...relNote[1], ...relExtra[1]]), insRes = known([...relNote[2], ...relExtra[2]]), itemsRes = known([...relNote[3], ...relExtra[3]]);
-  const notSpecialRes = known([...relNote[4], ...relExtra[4]]);
   // คนกด "ไม่ใช่งานพิเศษ" ไว้ (2026-11-25 ข้อ 1) — ซ่อนจากรายการ ดูคืนได้ที่ state=hidden
-  const notSpecial = new Set(notSpecialRes.flatMap((r) => ((r.data ?? []) as Row[]).map((x) => String(x.platform_order_id))));
-  const itemRows = itemsRes.flatMap((r) => (r.data ?? []) as Row[]);
+  const notSpecial = new Set(allOrders.filter((o) => relOf(o, "rel_hidden").length > 0).map((o) => String(o.id)));
+  const itemRows = allOrders.flatMap((o) => relOf(o, "rel_items"));
   // สรุปการพิมพ์ใบสลัก — เริ่มเลย วิ่งคู่กับการหารุ่นด้านล่าง
-  const allIns = [...insRes.flatMap((r) => (r.data ?? []) as Row[]), ...((periodIns ?? []) as Row[]).filter((x) => !x.platform_order_id || !allOrders.some((o) => String(o.id) === String(x.platform_order_id)))];
+  const allIns = [...allOrders.flatMap((o) => relOf(o, "rel_ins")), ...((periodIns ?? []) as Row[]).filter((x) => !x.platform_order_id || !allOrders.some((o) => String(o.id) === String(x.platform_order_id)))];
   const engPrintsP = printSummaryOf(admin, "engrave_sheet", allIns.filter((x) => x.engrave === true && str(x.engrave_text)).map((x) => String(x.id)));
   // SKU ลูก → รุ่น (parent) · รหัสรุ่น + ค่าที่ตั้งไว้ (ใช้โชว์ + เมนู "ตั้งรุ่นนี้เป็นสินค้าสลักชื่อ")
   const skuIds = [...new Set(itemRows.map((r) => str(r.matched_sku_id)).filter((x): x is string => !!x))];
@@ -381,12 +371,8 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
   for (const r of parentRows) if (r && parentIds.has(String(r.id))) parentInfo.set(String(r.id), { code: str(r.code), mode: isEngraveMode(r.engrave_mode) ? r.engrave_mode : null });
   for (const [id, p] of parentInfo) if (p.mode && !modes[id]) modes[id] = p.mode;
 
-  const group = (res: { data: unknown }[]) => {
-    const m = new Map<string, Row[]>();
-    for (const r of res) for (const x of (r.data ?? []) as Row[]) { const k = String(x.platform_order_id ?? x.order_id); m.set(k, [...(m.get(k) ?? []), x]); }
-    return m;
-  };
-  const cards = group(cardsRes), kinds = group(kindsRes), ins = group(insRes), items = group(itemsRes);
+  const group = (key: string) => new Map(allOrders.map((o) => [String(o.id), relOf(o, key)]));
+  const cards = group("rel_cards"), kinds = group("rel_kinds"), ins = group("rel_ins"), items = group("rel_items");
   const engPrints = await engPrintsP;
   const specials = await specialsP;
   /** คำสั่งสลักที่ชื่อมีตัวที่เครื่องทำไม่ได้ (ยังไม่เสร็จ) = รอลูกค้าตอบ */
