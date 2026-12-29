@@ -10,7 +10,7 @@ export const CHARACTERS_3D_EDIT = "characters3d.edit" as const;
 export const CHAR3D_PART = 4 * 1024 * 1024;
 
 /** คลังรวม = ไฟล์เดียว ทุกตัวใช้ร่วมกัน (ลุคตั้งต้นของแต่ละตัวอยู่ในไฟล์นี้ด้วย) */
-export const CHAR3D_KIT = { key: "all", version: "e1e39bb7869a", bytes: 47303615 };
+export const CHAR3D_KIT = { key: "all", version: "55965968f5d1", bytes: 53344443 };
 
 /** 🐱 สัตว์เลี้ยง (แมวชมพู): โมเดลแยกไฟล์ โหลดเฉพาะตอนเลือกแมว (ก้อนเดียว ≤ CHAR3D_PART) · โค้ด = public/char3d/pet-cat.js · ค่าในลุค t_* / tc_* */
 export const CHAR3D_PET = { key: "pet-cat", version: "ecf984dfd4a5", bytes: 3036459 };
@@ -22,6 +22,7 @@ export const CHARACTERS: Character3d[] = [
   { key: "blonde-pink", th: "สาวผมทองปลายชมพู", en: "Blonde with pink tips" },
   { key: "punk-pink", th: "พังก์ชมพู", en: "Pink punk" },
   { key: "bunpink", th: "สาวมวยผมชมพู", en: "Pink buns" },
+  { key: "lace-gold", th: "สาวลูกไม้ผมทอง", en: "Golden lace girl" },
 ];
 export const characterOf = (key: unknown): Character3d | null => CHARACTERS.find((c) => c.key === key) ?? null;
 export const char3dFileKey = (): string => `char3d/${CHAR3D_KIT.key}/${CHAR3D_KIT.version}.bin`;

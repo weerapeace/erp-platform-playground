@@ -10,7 +10,7 @@ import { useT } from "@/components/i18n";
 import { CHARACTERS, characterRun } from "@/lib/characters-3d";
 
 type Runner = { box: HTMLElement; flip: HTMLElement; size: number; x: number; y: number; d: 1 | -1 };
-const COLOR: Record<string, string> = { "pink-girl": "#f9a8d4", "blonde-pink": "#fcd34d", "punk-pink": "#c084fc", bunpink: "#fda4af" };
+const COLOR: Record<string, string> = { "pink-girl": "#f9a8d4", "blonde-pink": "#fcd34d", "punk-pink": "#c084fc", bunpink: "#fda4af", "lace-gold": "#fde68a" };
 const place = (r: Runner) => `translate3d(${(r.x - r.size / 2).toFixed(1)}px,${(r.y - r.size * 0.62).toFixed(1)}px,0)`;
 
 /** ขยับทุกตัว 1 จังหวะ: ตัวแรกไปหาเป้า ตัวถัดไปตามหลังตัวหน้า */
