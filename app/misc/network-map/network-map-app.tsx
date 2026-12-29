@@ -40,7 +40,7 @@ function iconPaths(icon: string): string[] | null {
   return hit?.d ?? null;
 }
 
-export function NetworkMapApp() {
+export function NetworkMapApp({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
   const t = useT();
   const toast = useToast();
   const [scene, setScene] = useState<NetScene | null>(null);
@@ -92,6 +92,11 @@ export function NetworkMapApp() {
 
   const sig = useMemo(() => (scene ? JSON.stringify(scene) : ""), [scene]);
   const dirty = !!scene && sig !== savedSig;
+  // บอกหน้าแม่ว่ามีงานค้างไหม (ถามก่อนสลับแท็บ) — ผังตั้งต้นที่ยังไม่ได้แตะ ไม่นับ
+  const onDirtyRef = useRef(onDirtyChange);
+  onDirtyRef.current = onDirtyChange;
+  const unsaved = dirty && !(fromSeed && !past.current.length);
+  useEffect(() => { onDirtyRef.current?.(unsaved); }, [unsaved]);
   useEffect(() => {
     if (!dirty) return;
     const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
@@ -337,8 +342,6 @@ export function NetworkMapApp() {
     <div className={`space-y-3 p-3 md:p-4 ${dark ? "nm-dark" : ""}`}>
       {/* หัวแอป */}
       <div className="flex flex-wrap items-center gap-2">
-        <Icon value="i:topology-star-3" size={22} />
-        <h1 className="text-lg font-semibold text-slate-800">{t("ผังอินเทอร์เน็ต", "Network map")}</h1>
         {alerts.map((a) => (
           <button key={a.id} type="button" onClick={() => setSelected({ kind: "device", id: a.id })}
             className="nm-port-full inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 text-[12px] font-medium text-red-700" style={{ animationName: anim ? undefined : "none" }}>
