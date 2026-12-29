@@ -1,13 +1,13 @@
 "use client";
 
 /**
- * 🧍 หน้าโหลดตัวละคร 3D — ตัวละครจิ๋วทุกตัววิ่งตามเมาส์/นิ้ว ตัวที่กำลังเปิดวิ่งนำ (เจ้าของเลือกแบบ A 2026-12-27)
+ * 🧍 หน้าโหลดตัวละคร 3D — ตัวละครจิ๋ววิ่งตามเมาส์/นิ้ว (กี่ตัว ตัวไหน = ตั้งที่หน้าคลัง runner-settings.tsx) ตัวที่กำลังเปิดวิ่งนำ (เจ้าของเลือกแบบ A 2026-12-27)
  *   รูปท่าวิ่ง = public/char3d/<ตัว>/run.webp (8 ช่องแนวนอน หันซ้าย)
  *   ช่วงจัดตัวละครขึ้นจอ เครื่องไม่ว่างฟังเมาส์ → heavy = คำนวณทางวิ่งล่วงหน้าแล้วส่งให้การ์ดจอเล่นเอง (element.animate) ตัวละครเลยไม่หยุด
  */
 import { useEffect, useRef } from "react";
 import { useT } from "@/components/i18n";
-import { CHARACTERS, characterRun } from "@/lib/characters-3d";
+import { characterRun, runnersFor, type RunnerPref } from "@/lib/characters-3d";
 
 type Runner = { box: HTMLElement; flip: HTMLElement; size: number; x: number; y: number; d: 1 | -1 };
 const COLOR: Record<string, string> = { "pink-girl": "#f9a8d4", "blonde-pink": "#fcd34d", "punk-pink": "#c084fc", bunpink: "#fda4af", "lace-gold": "#fde68a" };
@@ -25,20 +25,20 @@ function chase(list: Runner[], target: [number, number], width: number, dt: numb
 }
 const roam = (ms: number, w: number, h: number): [number, number] => [w / 2 + Math.cos(ms / 1100) * w * 0.34, h / 2 + Math.sin(ms / 1100) * h * 0.32];
 
-export function RunLoader({ lead, value, stage, heavy }: { lead: string; value: number; stage: "load" | "setup"; heavy: boolean }) {
+export function RunLoader({ lead, runners, value, stage, heavy }: { lead: string; runners: RunnerPref; value: number; stage: "load" | "setup"; heavy: boolean }) {
   const t = useT();
   const root = useRef<HTMLDivElement>(null), heavyRef = useRef(heavy);
   const goHeavy = useRef<() => void>(() => {});
-  const at = Math.max(0, CHARACTERS.findIndex((c) => c.key === lead)), order = [...CHARACTERS.slice(at), ...CHARACTERS.slice(0, at)];
+  const order = runnersFor(lead, runners), who = order.map((c) => c.key).join();
 
   useEffect(() => {
-    const el = root.current; if (!el) return;
+    const el = root.current; if (!el || !who) return;
     const boxes = [...el.querySelectorAll<HTMLElement>("[data-runner]")];
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let w = el.clientWidth, h = el.clientHeight, raf = 0, last = performance.now(), puff = 0, pointer: [number, number, number] | null = null;
     const list: Runner[] = boxes.map((box, i) => ({ box, flip: box.firstElementChild as HTMLElement, size: 0, x: w * 0.3 - i * 60, y: h * 0.72, d: 1 }));
     const draw = () => list.forEach((r) => { r.box.style.transform = place(r); r.flip.style.transform = `scaleX(${-r.d})`; });
-    const fit = () => { w = el.clientWidth; h = el.clientHeight; list.forEach((r, i) => { r.size = Math.min(150, w * 0.32) * (i ? 0.82 : 1); r.box.style.width = r.box.style.height = `${r.size}px`; if (still) { r.x = w / 2 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * r.size * 0.8; r.y = h * 0.78; } }); draw(); };
+    const fit = () => { w = el.clientWidth; h = el.clientHeight; list.forEach((r, i) => { r.size = Math.min(150, w * 0.32, h * 0.6) * (i ? 0.82 : 1); r.box.style.width = r.box.style.height = `${r.size}px`; if (still) { r.x = w / 2 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * r.size * 0.8; r.y = h * 0.78; } }); draw(); };
     fit();
     const size = new ResizeObserver(fit); size.observe(el);
     if (still) return () => size.disconnect();
@@ -67,7 +67,7 @@ export function RunLoader({ lead, value, stage, heavy }: { lead: string; value: 
     };
     if (heavyRef.current) goHeavy.current(); else raf = requestAnimationFrame(tick);
     return () => { cancelAnimationFrame(raf); size.disconnect(); el.removeEventListener("pointermove", move); el.removeEventListener("pointerdown", move); goHeavy.current = () => {}; };
-  }, [lead]);
+  }, [who]);
 
   useEffect(() => { heavyRef.current = heavy; if (heavy) goHeavy.current(); }, [heavy]);
 

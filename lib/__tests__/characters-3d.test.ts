@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { CHAR3D_KIT, CHAR3D_PART, CHAR3D_PET, CHARACTERS, char3dFileKey, char3dParts, char3dPetKey, characterOf, cleanLook, cleanLookName, cleanThumb, lookDiffCount, lookKey, upgradeDraft, upgradeLook } from "@/lib/characters-3d";
+import { CHAR3D_KIT, CHAR3D_PART, CHAR3D_PET, CHARACTERS, char3dFileKey, char3dParts, char3dPetKey, characterOf, cleanRunners, runnersFor, cleanLook, cleanLookName, cleanThumb, lookDiffCount, lookKey, upgradeDraft, upgradeLook } from "@/lib/characters-3d";
 import { isSafeR2Key } from "@/lib/r2";
 
 const PUB = join(process.cwd(), "public/char3d");
@@ -67,6 +67,16 @@ describe("characters-3d files", () => {
     expect(upgradeDraft("bunpink", { c_hair: "#ffffff" }, 2, true)).toEqual({ p_hmv: "silk", p_psk: "soft", p_pdg: "on", c_hair: "#ffffff" });
     expect(upgradeDraft("bunpink", { eo: 5 }, 2, false)).toEqual({ eo: 5 });
     expect(upgradeDraft("bunpink", { eo: 5 }, 3, true)).toEqual({ eo: 5 });
+  });
+  it("loading runners: chosen number, opened one leads, bad settings fall back", () => {
+    const keys = (lead: string, n: number, off: string[] = []) => runnersFor(lead, { n, off }).map((c) => c.key);
+    expect(keys("lace-gold", 3)).toEqual(["lace-gold", "pink-girl", "blonde-pink"]);
+    expect(keys("lace-gold", 2, ["lace-gold", "pink-girl"])).toEqual(["lace-gold", "blonde-pink"]);
+    expect(keys("pink-girl", 0)).toEqual([]);
+    expect(cleanRunners({ n: 99, off: ["pink-girl", "x"] })).toEqual({ n: CHARACTERS.length - 1, off: ["pink-girl"] });
+    expect(cleanRunners({ n: -2 })).toEqual({ n: 0, off: [] });
+    expect(cleanRunners({ n: 4, off: CHARACTERS.map((c) => c.key) })?.n).toBe(1);
+    expect(cleanRunners("3")).toBeNull();
   });
   it("unknown character = null", () => { expect(characterOf("../x")).toBeNull(); });
 

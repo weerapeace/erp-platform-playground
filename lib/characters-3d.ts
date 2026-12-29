@@ -31,6 +31,24 @@ export const characterCover = (key: string): string => `/char3d/${key}/cover.web
 /** รูปท่าวิ่ง 8 ช่อง (หน้าโหลด) */
 export const characterRun = (key: string): string => `/char3d/${key}/run.webp`;
 
+/** 🏃 ตัววิ่งตอนโหลด (ต่อคน): n = วิ่งกี่ตัว (0 = ไม่มี) · off = ตัวที่ไม่ให้วิ่งตาม (ตัวใหม่ในคลังจึงวิ่งได้เอง) */
+export type RunnerPref = { n: number; off: string[] };
+export const RUNNER_PREF_KEY = "char3d_runners";
+export const RUNNER_DEFAULT: RunnerPref = { n: 3, off: [] };
+/** วิ่งได้มากสุดกี่ตัวตามที่ติ๊กไว้ (ตัวที่กำลังเปิดวิ่งนำเสมอ จึงอย่างน้อย 1) */
+export const runnerMax = (off: string[]): number => Math.max(1, CHARACTERS.filter((c) => !off.includes(c.key)).length);
+export function cleanRunners(raw: unknown): RunnerPref | null {
+  const r = raw as Partial<RunnerPref> | null;
+  if (!r || typeof r !== "object" || typeof r.n !== "number" || !Number.isFinite(r.n)) return null;
+  const off = CHARACTERS.map((c) => c.key).filter((k) => Array.isArray(r.off) && r.off.includes(k));
+  return { n: Math.max(0, Math.min(runnerMax(off), Math.round(r.n))), off };
+}
+/** ใครวิ่งบ้าง เรียงแล้ว: ตัวที่กำลังเปิดนำ ตามด้วยตัวที่ติ๊กไว้ */
+export function runnersFor(lead: string, p: RunnerPref): Character3d[] {
+  const at = Math.max(0, CHARACTERS.findIndex((c) => c.key === lead));
+  return [...CHARACTERS.slice(at), ...CHARACTERS.slice(0, at)].filter((c, i) => !i || !p.off.includes(c.key)).slice(0, p.n);
+}
+
 export type Look = Record<string, string | number>;
 const LOOK_KEY = /^[A-Za-z][A-Za-z0-9_]{0,23}$/, LOOK_TEXT = /^(#[0-9a-fA-F]{6}|[A-Za-z0-9_-]{1,24})$/;
 const MAX_KEYS = 400;

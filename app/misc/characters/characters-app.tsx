@@ -14,7 +14,9 @@ import { SaveButton } from "@/components/save-button";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { useToast } from "@/components/toast";
-import { CHARACTERS, CHARACTERS_3D_EDIT, CHARACTERS_3D_VIEW, characterCover, characterOf } from "@/lib/characters-3d";
+import { CHARACTERS, CHARACTERS_3D_EDIT, CHARACTERS_3D_VIEW, characterCover, characterOf, cleanRunners, RUNNER_DEFAULT, RUNNER_PREF_KEY } from "@/lib/characters-3d";
+import { useUserPref } from "@/lib/use-user-pref";
+import { RunnerSettings } from "./runner-settings";
 import { copyLook, createLook, destroyLook, renameLook, trashLook, useLooks, type SavedLook } from "./store";
 
 const CharacterEditor = dynamic(() => import("./editor").then((m) => m.CharacterEditor), { ssr: false, loading: () => <LoadingState /> });
@@ -50,6 +52,8 @@ export function CharactersApp() {
   const [tab, setTab] = useState<"all" | "trash">("all");
   const [open, setOpen] = useState<Open>({ character: null, look: null });
   const [naming, setNaming] = useState<{ row: SavedLook; name: string } | null>(null);
+  const [runners, setRunners] = useUserPref(RUNNER_PREF_KEY, RUNNER_DEFAULT, cleanRunners);
+  const [runnerOpen, setRunnerOpen] = useState(false);
   const [hard, setHard] = useState<SavedLook | null>(null);
 
   useEffect(() => { const on = () => setOpen(readOpen()); on(); window.addEventListener("popstate", on); return () => window.removeEventListener("popstate", on); }, []);
@@ -75,14 +79,17 @@ export function CharactersApp() {
     if (!c) return (
       <div className="p-4"><EmptyState title={t("ไม่พบตัวละครนี้", "Character not found")} hint={t("อาจถูกย้ายไปถังขยะแล้ว", "It may be in the trash")} action={{ label: t("กลับหน้าคลัง", "Back to gallery"), onClick: () => go({}) }} /></div>
     );
-    return <CharacterEditor key={c.key + (row?.id ?? "")} character={c} saved={row} count={active.length} canEdit={canEdit} onBack={() => go({})} onCreated={(id) => go({ look: id })} />;
+    return <CharacterEditor key={c.key + (row?.id ?? "")} character={c} saved={row} count={active.length} canEdit={canEdit} runners={runners} onBack={() => go({})} onCreated={(id) => go({ look: id })} />;
   }
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-64">
         <h1 className="flex items-center gap-2 text-xl font-semibold"><Icon value="i:user" />{t("ตัวละคร 3D", "3D characters")}</h1>
         <p className="text-sm text-slate-500">{t("แตะตัวละครเพื่อปรับหน้า ผม ชุด กระเป๋า ท่า และแสง แล้วบันทึกหรือถ่ายรูปไปใช้ต่อ", "Tap a character to change its face, hair, outfit, bag, pose and light. Then save it or take a picture.")}</p>
+        </div>
+        <button type="button" onClick={() => setRunnerOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50"><Icon name="settings" />{t("ตัววิ่งตอนโหลด", "Loading runners")}</button>
       </div>
       <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as "all" | "trash")} items={[
         { key: "all", label: t("คลังตัวละคร", "Gallery") },
@@ -134,6 +141,7 @@ export function CharactersApp() {
         </div>
       ))}
 
+      {runnerOpen && <RunnerSettings value={runners} onChange={setRunners} onClose={() => setRunnerOpen(false)} />}
       {naming && (
         <ERPModal open size="sm" onClose={() => setNaming(null)} title={t("เปลี่ยนชื่อ", "Rename")} hasUnsavedChanges={naming.name !== naming.row.name}
           footer={<div className="flex justify-end"><SaveButton disabled={!naming.name.trim()} onSave={() => run(async () => {

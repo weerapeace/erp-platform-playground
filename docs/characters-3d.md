@@ -15,6 +15,7 @@
 | ห้องถ่าย (รูปละเอียดสูง · วิดีโอ) | `char-all/viewer/studio.js` → `host.shot` → `app/misc/characters/photo-dialog.tsx` |
 | จังหวะวาด: จับอยู่ ≤60 ภาพ/วิ · ไม่ได้จับ ~17 · ทำโปรแกรมอื่น/ทิ้ง 1 นาที ~8 | `char3dSkip` ใน `public/char3d/loader.js` |
 | หน้าโหลด (ตัวจิ๋ววิ่งตามเมาส์) | `app/misc/characters/run-loader.tsx` |
+| ตั้งตัววิ่งตอนโหลด (กี่ตัว · ตัวไหน · จำต่อคน `char3d_runners` · เริ่มที่ 3) | `app/misc/characters/runner-settings.tsx` · กติกา `runnersFor` ใน `lib/characters-3d.ts` |
 | ลุคที่บันทึก | ตาราง `character3d_looks` |
 | ไฟล์โมเดล | R2 `char3d/all/<version>.bin` (~53 MB บีบแบบไม่เสียรายละเอียด) |
 
