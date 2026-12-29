@@ -42,6 +42,8 @@ const G: Record<string, ReactNode> = {
   // วาดเป็นเส้น/กล่อง + ประตูของกล่อง (มองจากด้านบน · 2026-12-29)
   "draw:line": <><path d="M4 12h16" strokeWidth={3} /><circle cx="4" cy="12" r="2" fill="currentColor" /><circle cx="20" cy="12" r="2" fill="currentColor" /></>,
   "draw:box": <><rect x="4" y="5" width="16" height="14" strokeWidth={3} strokeLinejoin="miter" /></>,
+  "aim:cell": <><path d="M4 9.33h16v5.34H4z" {...SHADE} /><path d="M4 4h16v16H4z M4 9.33h16M4 14.67h16" strokeWidth={0.9} opacity={0.6} /><path d="M6.5 12h11" strokeWidth={2.8} /></>,
+  "aim:line": <><path d="M4 4h16v16H4z M4 12h16M12 4v16" strokeWidth={0.9} opacity={0.6} /><path d="M4 12h16" strokeWidth={2.8} /><circle cx="4" cy="12" r="2.4" fill="currentColor" stroke="none" /><circle cx="20" cy="12" r="2.4" fill="currentColor" stroke="none" /></>,
   "boxdoor:none": <rect x="4" y="4" width="16" height="16" strokeWidth={2.4} />,
   "boxdoor:n": BOX_DOOR(""), "boxdoor:s": BOX_DOOR("rotate(180 12 12)"), "boxdoor:w": BOX_DOOR("rotate(-90 12 12)"), "boxdoor:e": BOX_DOOR("rotate(90 12 12)"),
   wall: <><rect x="3" y="5" width="18" height="14" /><path d="M3 9.7h18M3 14.3h18M9 5v4.7M15 5v4.7M6 9.7v4.6M12 9.7v4.6M18 9.7v4.6M9 14.3V19M15 14.3V19" /></>,

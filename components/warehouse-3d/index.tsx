@@ -31,7 +31,7 @@ const TOP_KEY = "wh3d.topView";
 
 export type Wh3dStageApi = { screenDir: (right: number, up: number) => { x: number; y: number } };
 
-export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
+export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, drawLine, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
   /** คำสั่งที่หน้าเรียกใช้ได้ (ทิศบนจอ → ทิศในผัง สำหรับปุ่มลูกศร) */
   stageApi?: { current: Wh3dStageApi | null };
   blockedWhy?: StageCallbacks["blockedWhy"];
@@ -53,9 +53,11 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
   onBoxSelect?: StageCallbacks["onBoxSelect"];
   /** ลากจุดจับบน/ล่างของหน้าต่าง/ประตู */
   onOpeningHeight?: StageCallbacks["onOpeningHeight"];
-  onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
+  onDrawWall?: StageCallbacks["onDrawWall"];
   /** วาดเป็นกล่อง (มุมถึงมุม) · boxDraw คืน null = วาดเป็นเส้นตามเดิม */
   boxDraw?: StageCallbacks["boxDraw"];
+  /** เล็งเป็นช่อง (model.drawCell): กรอบเส้นตรงที่จะได้จริง */
+  drawLine?: StageCallbacks["drawLine"];
   onDrawBox?: StageCallbacks["onDrawBox"];
   onFloorTool?: (tool: "erase" | "paint", ev: StageFloorToolEvent) => void;
   placeAt?: StageCallbacks["placeAt"];
@@ -89,8 +91,8 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
   const [top, setTop] = useState(false);
   const [space, setSpace] = useState(false);
   // ค่าล่าสุดของ callback — เครื่องวาดสร้างครั้งเดียว ไม่ต้องสร้างใหม่ทุกครั้งที่หน้า render
-  const cb = useRef({ blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
-  cb.current = { blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
+  const cb = useRef({ blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, drawLine, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext });
+  cb.current = { blockedWhy, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, drawLine, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext };
   // หน้าที่เปิดโหมดแพนดอร่าอยู่ (lib/dark-pages) → ฉากโทนทะเลมืด (เฉพาะฉากที่ไม่ได้ตั้งแสงจริง · หน้าอื่นไม่กระทบ)
   const ocean = useDarkModeAttr() === "pandora";
   const shown = useMemo(() => (ocean && !model.sceneTint ? { ...model, sceneTint: "ocean" as const } : model), [model, ocean]);
@@ -121,9 +123,10 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
           onSpin: (id, t) => cb.current.onSpin?.(id, t),
           onBoxSelect: (ids, m) => cb.current.onBoxSelect?.(ids, m),
           onOpeningHeight: (id, a, b) => cb.current.onOpeningHeight?.(id, a, b),
-          onDrawWall: (r, k) => cb.current.onDrawWall?.(r, k),
-          boxDraw: (a, b, k, sh) => cb.current.boxDraw?.(a, b, k, sh) ?? null,
-          onDrawBox: (a, b, k) => cb.current.onDrawBox?.(a, b, k),
+          onDrawWall: (r, k, st) => cb.current.onDrawWall?.(r, k, st),
+          boxDraw: (a, b, k, sh, st) => cb.current.boxDraw?.(a, b, k, sh, st) ?? null,
+          drawLine: (a, b, k, st) => cb.current.drawLine?.(a, b, k, st) ?? null,
+          onDrawBox: (a, b, k, st) => cb.current.onDrawBox?.(a, b, k, st),
           onFloorTool: (t, ev) => cb.current.onFloorTool?.(t, ev),
           placeAt: (x, y, fine) => cb.current.placeAt?.(x, y, fine) ?? null,
           onPlace: (x, y, m) => cb.current.onPlace?.(x, y, m),
@@ -146,6 +149,9 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
 
   useEffect(() => { stage.current?.setModel(shown); }, [shown]);
   useEffect(() => { stage.current?.setTool(effTool); }, [effTool]);
+  // เลือกเครื่องมือวาด / ปรับช่องถี่ขึ้น / เปลี่ยนชั้น → ช่องเล็กจนกดยาก = ขยายภาพให้ (ใช้ tool ไม่ใช่ effTool: Space ค้างไม่ทำให้ซูมซ้ำ)
+  const drawingCells = (tool === "wall" || tool === "rail") && !!shown.drawCell;
+  useEffect(() => { if (drawingCells && state === "ready") stage.current?.zoomToCell(); }, [drawingCells, tool, state, shown.gridStep, shown.viewKey]);
   const anchorEl = useRef<HTMLDivElement>(null), ax = anchorBar?.at.x, ay = anchorBar?.at.y, az = anchorBar?.at.z;
   useEffect(() => { stage.current?.setAnchor(anchorEl.current, ax != null && ay != null && az != null ? { x: ax, y: ay, z: az } : null); }, [state, ax, ay, az, shown]);
 

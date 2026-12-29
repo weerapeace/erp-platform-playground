@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxDoor, planBox } from "../warehouse-box";
+import { boxDoor, planBox, cellAt, cellBoxPoint, cellLine, trimCorners } from "../warehouse-box";
 import { WALL_T, cleanPart, doorClearance, partFits, rectsOverlap, wallSegments, type WhFloorPart } from "../warehouse-layout";
 
 const W = 10, D = 8;
@@ -51,5 +51,49 @@ describe("วาดผนังเป็นกล่อง", () => {
     const wall = { pos_x: 1, pos_y: 1.9, width: 7, depth: 0.2 }, p = plan(2, 2, 5, 5, [wall], 0.08)!;
     expect(p.shared).toEqual(["n"]);
     for (const x of p.pieces) expect(rectsOverlap(x.rect, wall)).toBe(false);
+  });
+});
+
+describe("เล็งเป็นช่อง", () => {
+  const F = { W: 6, D: 4.5, t: 0.2, lines: [] as { pos_x: number; pos_y: number; width: number; depth: number }[], onEdge: true };
+  it("กดตรงไหนในช่องก็ได้ช่องเดิม · เศษท้ายพื้นรวมกับช่องสุดท้าย", () => {
+    for (const v of [1.01, 1.12, 1.24]) expect(cellAt(v, 0.25, 6)).toEqual({ lo: 1, hi: 1.25, c: 1.125 });
+    expect(cellAt(6.02, 0.25, 6.05)).toEqual({ lo: 5.75, hi: 6.05, c: 5.9 });
+    expect(cellAt(6.2, 0.5, 6.3)).toEqual({ lo: 6, hi: 6.3, c: 6.15 });
+    expect(cellAt(-3, 0.5, 6).lo).toBe(0); expect(cellAt(99, 0.5, 6).hi).toBe(6);
+  });
+  it("เส้นอยู่กลางแถวช่องที่เริ่มกด กินเต็มช่อง ทั้งแนวนอนและแนวตั้ง", () => {
+    expect(cellLine({ x: 1.1, y: 2.2 }, { x: 2.6, y: 2.45 }, { ...F, step: 0.5 })).toEqual({ pos_x: 1, pos_y: 2.15, width: 2, depth: 0.2 });
+    expect(cellLine({ x: 1.1, y: 3.2 }, { x: 1.4, y: 1.6 }, { ...F, step: 0.5 })).toEqual({ pos_x: 1.15, pos_y: 1.5, width: 0.2, depth: 2 });
+    expect(cellLine({ x: 1.05, y: 2.1 }, { x: 1.2, y: 2.1 }, { ...F, step: 0.25 })).toMatchObject({ pos_x: 1, width: 0.25 });
+  });
+  it("ช่องริมสุด = แนวผนังรอบตึก (เฉพาะผนัง และช่องไม่ใหญ่)", () => {
+    expect(cellLine({ x: 1, y: 0.1 }, { x: 3, y: 0.1 }, { ...F, step: 0.25 }).pos_y).toBeCloseTo(-0.1);
+    expect(cellLine({ x: 1, y: 0.1 }, { x: 3, y: 0.1 }, { ...F, step: 0.25, onEdge: false }).pos_y).toBeCloseTo(0.025);
+    expect(cellLine({ x: 1, y: 0.1 }, { x: 3, y: 0.1 }, { ...F, step: 1 }).pos_y).toBeCloseTo(0.4);
+  });
+  it("ปลายชนผิวผนังขวาง ทั้งขาดและเกิน · ไกลกว่าครึ่งช่องไม่ดูด", () => {
+    const wall = { pos_x: 3.15, pos_y: 1, width: 0.2, depth: 3 }, o = { ...F, step: 0.5, lines: [wall] };
+    const end = (x: number) => { const r = cellLine({ x: 1.1, y: 2.2 }, { x: x, y: 2.2 }, o); return r.pos_x + r.width; };
+    expect(end(2.9)).toBeCloseTo(3.15); expect(end(3.2)).toBeCloseTo(3.15); expect(end(2.2)).toBeCloseTo(2.5);
+    expect(cellLine({ x: 5, y: 2.2 }, { x: 3.6, y: 2.2 }, o).pos_x).toBeCloseTo(3.35);
+  });
+  it("ต่อผนังแนวเดียวกันที่เยื้อง = แนวเดียวกัน ปลายชนปลาย", () => {
+    const old = { pos_x: 1, pos_y: 1.9, width: 1, depth: 0.2 };
+    expect(cellLine({ x: 2.1, y: 2.2 }, { x: 3.2, y: 2.2 }, { ...F, step: 0.5, lines: [old] })).toEqual({ pos_x: 2, pos_y: 1.9, width: 1.5, depth: 0.2 });
+  });
+  it("กล่อง: มุม = กลางช่อง · ช่องริม = ใช้ผนังรอบตึก แม้ช่อง 1 ม.", () => {
+    expect(cellBoxPoint({ x: 1.1, y: 1.4 }, 0.5, 6, 4.5)).toEqual({ x: 1.25, y: 1.25 });
+    const a = cellBoxPoint({ x: 0.3, y: 1.4 }, 1, 6, 4.5), b = cellBoxPoint({ x: 3.4, y: 3.2 }, 1, 6, 4.5);
+    const p = planBox(a, b, { W: 6, D: 4.5, t: 0.2, lines: [], tol: 0.55, maxTol: 1.05 })!;
+    expect(p.shared).toEqual(["w"]); expect([p.w, p.d]).toEqual([3.5, 2]);
+  });
+  it("มุมที่สองเส้นชนกัน = ไม่มีติ่ง · เลยมายาวกว่าติ่ง = ไม่แตะ", () => {
+    const old = { id: "a", ...cellLine({ x: 1.1, y: 2.2 }, { x: 3.2, y: 2.2 }, { ...F, step: 0.5 }) };
+    const ln = cellLine({ x: 1.2, y: 0.8 }, { x: 1.2, y: 2.3 }, { ...F, step: 0.5, lines: [old] });
+    expect(ln.pos_y + ln.depth).toBeCloseTo(2.15);
+    expect(trimCorners(ln, [old], 0.5)).toEqual([{ ...old, pos_x: 1.15, width: 2.35 }]);
+    const far = cellLine({ x: 2.2, y: 0.8 }, { x: 2.2, y: 2.3 }, { ...F, step: 0.5, lines: [old] });
+    expect(trimCorners(far, [old], 0.5)).toEqual([]);
   });
 });

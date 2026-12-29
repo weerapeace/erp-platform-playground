@@ -2706,15 +2706,15 @@ export function planWallRestore(parts: WhFloorPart[], W: number, D: number, r: R
   return { side, drop, keep };
 }
 /** ผนังที่วาดเลยขอบพื้น (วาดชิดขอบ) → ตัดความยาวส่วนที่เกิน + ดันความหนาเข้ามาในพื้น · เลยมาก/เหลือสั้นกว่า 50 ซม. = null */
-export function clampIntoFloor<R extends Rect>(r: R, W: number, D: number, slack = 0.5): R | null {
+export function clampIntoFloor<R extends Rect>(r: R, W: number, D: number, slack = 0.5, minLen = 0.5): R | null {
   const horiz = r.width >= r.depth;
   if (horiz) {
     const x0 = Math.max(0, r.pos_x), x1 = Math.min(W, r.pos_x + r.width), y = clamp(r.pos_y, 0, Math.max(0, D - r.depth));
-    if (x1 - x0 < 0.5 || Math.abs(y - r.pos_y) > slack) return null;
+    if (x1 - x0 < minLen - 1e-6 || Math.abs(y - r.pos_y) > slack) return null;
     return { ...r, pos_x: r3w(x0), width: r3w(x1 - x0), pos_y: r3w(y) };
   }
   const y0 = Math.max(0, r.pos_y), y1 = Math.min(D, r.pos_y + r.depth), x = clamp(r.pos_x, 0, Math.max(0, W - r.width));
-  if (y1 - y0 < 0.5 || Math.abs(x - r.pos_x) > slack) return null;
+  if (y1 - y0 < minLen - 1e-6 || Math.abs(x - r.pos_x) > slack) return null;
   return { ...r, pos_y: r3w(y0), depth: r3w(y1 - y0), pos_x: r3w(x) };
 }
 

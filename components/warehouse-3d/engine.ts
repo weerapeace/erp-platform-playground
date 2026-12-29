@@ -15,6 +15,7 @@
  */
 import { loadGltfLoader, type Three } from "@/lib/three-loader";
 import { tr } from "@/lib/lang";
+import { cellAt } from "@/lib/warehouse-box";
 import { applyWind, windTicker } from "@/lib/model-wind";
 
 export type StageBox = {
@@ -75,6 +76,8 @@ export type StageModel = {
   editable: boolean;
   /** ช่องตารางบนพื้น (เมตร · ค่าเริ่ม 1) */
   gridStep?: number;
+  /** วาดผนัง/ราวแบบเล็งเป็นช่อง: ขนาดพื้น (ม.) · ไม่ใส่ = เกาะเส้นตาราง */
+  drawCell?: { w: number; d: number } | null;
   /** กด Alt ค้าง = ปัดละเอียดเท่านี้ (เมตร) · ไม่ใส่ = Alt ไม่มีผล */
   fineStep?: number;
   /** พื้นที่ห้ามวาง (หน้าประตู) — แดงขึ้นเฉพาะตอนลาก/ถือของ หรือ keepOutOn */
@@ -164,11 +167,13 @@ export type StageCallbacks = {
   /** ตีกรอบเลือก: id ของชิ้นที่จุดกลางอยู่ในกรอบ · add = Shift (เพิ่มเข้าชุด) · remove = Ctrl (เอาออก) */
   onBoxSelect?: (ids: string[], mode: "replace" | "add" | "remove") => void;
   /** เครื่องมือวาดผนัง: ลากเสร็จ = กรอบผนัง (แนวนอน/แนวตั้งตามทิศที่ลากมากกว่า) */
-  onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
+  onDrawWall?: (r: StageRect, kind: "wall" | "rail", step: number) => void;
   /** วาดเป็นกล่อง: จุดเริ่ม → จุดปล่อย (มุมถึงมุม) → ชิ้นที่จะได้จริง · null = ไม่ใช่กล่อง วาดเป็นเส้นตามเดิม · shift = กดค้างสลับเส้น/กล่อง */
-  boxDraw?: (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail", shift: boolean) => StageBoxPreview | null;
+  boxDraw?: (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail", shift: boolean, step: number) => StageBoxPreview | null;
+  /** เล็งเป็นช่อง: จุดดิบเริ่ม → ปล่อย + ขนาดช่อง → กรอบเส้นที่จะได้จริง */
+  drawLine?: (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail", step: number) => StageRect | null;
   /** ปล่อยหลังลากเป็นกล่อง (จุดเดียวกับภาพตัวอย่างล่าสุด) */
-  onDrawBox?: (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail") => void;
+  onDrawBox?: (a: { x: number; y: number }, b: { x: number; y: number }, kind: "wall" | "rail", step: number) => void;
   /** เครื่องมือยางลบ/ถังสี: แตะ หรือ ลากเสร็จ */
   onFloorTool?: (tool: "erase" | "paint", ev: StageFloorToolEvent) => void;
   /** ถือของ: จุดกลาง (cx, cy) บนพื้น → กรอบที่จะวางจริง + วางได้ไหม (null = ไม่วาดเงา) */
@@ -191,6 +196,8 @@ export type Stage = {
   setModel: (m: StageModel) => void; rotate: (deg: number) => void; zoom: (f: number) => void; resetCamera: () => void;
   /** ทิศบนจอ → ทิศในผัง (ปุ่มลูกศรไปทางที่ตาเห็น ทุกมุมกล้อง) · right/up = -1..1 */
   screenDir: (right: number, up: number) => { x: number; y: number };
+  /** ช่องตารางบนจอเล็กจนกดยาก → ขยายภาพให้พอเล็งได้ (เรียกตอนเลือกเครื่องมือวาด/ปรับช่องถี่ขึ้น) */
+  zoomToCell: () => void;
   setTopView: (on: boolean) => void; setTool: (t: StageTool) => void; dispose: () => void;
 };
 
@@ -251,7 +258,72 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
     for (const m of ms) if (!m.isMeshStandardMaterial && m.toneMapped !== false) { m.toneMapped = false; m.needsUpdate = true; }
   });
-  const render = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (lit) keepUnlit(); renderer.render(scene, cam()); placeAnchor(); }); };
+  const render = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (lit) keepUnlit(); renderer.render(scene, cam()); if (magAt) drawMag(); placeAnchor(); }); };
+  // ── เล็งเป็นช่อง (2026-12-29): ช่องใต้เมาส์สว่าง + แว่นขยายตอนลากด้วยนิ้ว + ซูมให้เอง ──
+  const cellG = new THREE.Group(); scene.add(cellG);
+  let cellMesh: Three | null = null;
+  /** ช่องที่จุดนี้ตกอยู่ · นอกพื้น = null (clamp = ดึงเข้าช่องริมสุด) */
+  const cellPick = (x: number, y: number, clamp: boolean) => {
+    const dc = model?.drawCell; if (!dc || (!clamp && (x < 0 || y < 0 || x > dc.w || y > dc.d))) return null;
+    const s = snapStep(), cx = cellAt(x, s, dc.w), cy = cellAt(y, s, dc.d);
+    return { x: cx.lo, y: cy.lo, w: cx.hi - cx.lo, d: cy.hi - cy.lo };
+  };
+  function showCell(r: StageRect | null) {
+    if (!r) { if (cellG.visible) { cellG.visible = false; render(); } return; }
+    if (!cellMesh) {
+      cellMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: "#378ADD", transparent: true, opacity: 0.38, depthTest: false, depthWrite: false }));
+      cellMesh.rotation.x = -Math.PI / 2; cellMesh.renderOrder = 12;
+      cellMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(cellMesh.geometry), new THREE.LineBasicMaterial({ color: SEL, depthTest: false, transparent: true })));
+      cellMesh.children[0].renderOrder = 13;
+      cellG.add(cellMesh);
+    }
+    const p = W(r.x + r.w / 2, r.y + r.d / 2, 0.03);
+    if (cellG.visible && p.equals(cellMesh.position) && cellMesh.scale.x === r.w && cellMesh.scale.y === r.d) return;
+    cellG.visible = true; cellMesh.position.copy(p); cellMesh.scale.set(r.w, r.d, 1); render();
+  }
+  let magAt: { x: number; y: number; cx: number; cy: number } | null = null;   // จุดบนพื้น + ตำแหน่งนิ้วบนจอ
+  const magCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 50);
+  const magDiv = document.createElement("div");
+  magDiv.setAttribute("data-wh3d-magnifier", "");
+  magDiv.style.cssText = "position:absolute;pointer-events:none;border:2px solid #378ADD;border-radius:4px;display:none;z-index:6;box-sizing:border-box";
+  host.appendChild(magDiv);
+  function drawMag() {
+    if (!magAt) return;
+    const w = host.clientWidth, h = host.clientHeight, S = Math.round(Math.min(132, w * 0.36)), y = 44;
+    const right = !(magAt.cx > w / 2 && magAt.cy < y + S + 48), x = right ? Math.max(8, w - S - 56) : 8;   // นิ้วอยู่มุมไหน ย้ายไปอีกมุม
+    const half = Math.max(0.6, snapStep() * 2), at = W(magAt.x, magAt.y, 0);
+    magCam.left = -half; magCam.right = half; magCam.top = half; magCam.bottom = -half;
+    magCam.position.set(at.x, 3, at.z); magCam.up.set(0, 0, -1); magCam.lookAt(at.x, 0, at.z); magCam.updateProjectionMatrix();
+    const hid = labelSprites.filter((s) => s.visible), old = renderer.getClearColor(new THREE.Color()), oldA = renderer.getClearAlpha();
+    for (const s of hid) s.visible = false;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setScissorTest(true); renderer.setScissor(x, h - y - S, S, S); renderer.setViewport(x, h - y - S, S, S);
+    renderer.setClearColor("#f8fafc", 1);
+    renderer.render(scene, magCam);
+    renderer.setClearColor(old, oldA); renderer.setScissorTest(false); renderer.setViewport(0, 0, w, h);
+    renderer.shadowMap.autoUpdate = true;
+    for (const s of hid) s.visible = true;
+    magDiv.style.display = "block"; magDiv.style.left = `${x}px`; magDiv.style.top = `${y}px`; magDiv.style.width = magDiv.style.height = `${S}px`;
+  }
+  const hideAim = () => { magAt = null; magDiv.style.display = "none"; showCell(null); };
+  let zoomRaf = 0;
+  const stopZoom = () => { if (zoomRaf) { cancelAnimationFrame(zoomRaf); zoomRaf = 0; } };
+  function zoomToCell() {
+    const dc = model?.drawCell; stopZoom();
+    if (!dc || !host.clientHeight) return;
+    const px = (snapStep() * host.clientHeight) / viewH(), want = coarse ? 22 : 14;
+    if (px >= want) return;
+    const r0 = orbit.radius, r1 = Math.max(3, r0 * (px / want)), t0 = orbit.target.clone(), t1 = t0.clone();
+    // จุดที่มองอยู่นอกตึก (เช่น ตรงที่พักชั้นวาง) → เลื่อนเข้าในตึกก่อนขยาย
+    t1.x = Math.min(dc.w * 0.75, Math.max(dc.w * 0.25, t0.x + ox)) - ox; t1.z = Math.min(dc.d * 0.75, Math.max(dc.d * 0.25, t0.z + oy)) - oy;
+    const ms = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 280, st = performance.now();
+    const step = (now: number) => {
+      const k = ms ? Math.min(1, Math.max(0, (now - st) / ms)) : 1, q = 1 - (1 - k) ** 3;
+      orbit.radius = r0 + (r1 - r0) * q; orbit.target.copy(t0).lerp(t1, q); applyCamera();
+      zoomRaf = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    zoomRaf = requestAnimationFrame(step);
+  }
   let anchor: { el: HTMLElement; at: { x: number; y: number; z: number } } | null = null;
   function placeAnchor() {
     if (!anchor) return;
@@ -998,7 +1070,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     else { placeLast = null; clearPlace(); }
     drawKeepOut();
     el.style.cursor = placing() ? "crosshair" : el.style.cursor === "crosshair" && tool === "select" ? "" : el.style.cursor;
-    if (m.viewKey !== viewKey) { viewKey = m.viewKey; measure = null; fitCamera(); } else { drawMeasure(); applyCamera(); }
+    if (m.viewKey !== viewKey) { viewKey = m.viewKey; measure = null; stopZoom(); fitCamera(); } else { drawMeasure(); applyCamera(); }
   }
 
   // ── เมาส์/นิ้ว ────────────────────────────────────────────────────────────
@@ -1013,7 +1085,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     | { kind: "rotate"; sx: number; sy: number; moved: boolean; id: string }
     | { kind: "spin"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; cx: number; cy: number; r: number; a0: number | null; turns: number; ok: boolean }
     | { kind: "measure"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null }
-    | { kind: "wall"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; rail: boolean; b?: string; box?: { x: number; y: number } | null }
+    | { kind: "wall"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; rail: boolean; b?: string; step?: number; box?: { x: number; y: number } | null }
     | { kind: "ftool"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; tool: "erase" | "paint"; tap: { x: number; y: number }; pick: string | null }
     | { kind: "pinch"; dist: number; radius: number; mid: { x: number; y: number }; target: Three; grab?: Three | null };
   let drag: Drag | null = null;
@@ -1051,6 +1123,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const moveGroups = (ids: string[], dx: number, dy: number) => { for (const id of ids) { const g = groups.get(id); if (g) restGroup(g, dx, dy); } };
 
   function onDown(e: PointerEvent) {
+    stopZoom();
     hoverOff();
     el.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1059,6 +1132,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       if (drag?.kind === "spin") { clearSpin(drag); render(); }
       if (drag?.kind === "object") { moveGroups(drag.ids, 0, 0); drawHandles(); cb.onDragMove?.(null, 0, 0); }
       if (drag?.kind === "resize") { drawHandles(); cb.onDragMove?.(null, 0, 0); }
+      if (drag?.kind === "wall") drawHandles();   // กำลังวาดแล้วแตะนิ้วที่ 2 = เปลี่ยนเป็นซูม ล้างเงาผนัง
+      hideAim();
       const s = pinchState(); drag = { kind: "pinch", dist: s.dist, radius: orbit.radius, mid: s.mid, target: orbit.target.clone(), grab: groundAt(s.mid.x, s.mid.y) }; drawKeepOut(); return;
     }
     if (pointers.size > 2) return;
@@ -1078,8 +1153,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     if (e.button === 0 && (tool === "measure" || ((tool === "wall" || tool === "rail") && model?.editable))) {
       const p = onPlane(e.clientX, e.clientY, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
       if (p) {
-        const a = tool === "measure" ? { x: Math.round((p.x + ox) * 20) / 20, y: Math.round((p.z + oy) * 20) / 20 } : { x: snapV(p.x + ox), y: snapV(p.z + oy) };
+        const a = tool === "measure" ? { x: Math.round((p.x + ox) * 20) / 20, y: Math.round((p.z + oy) * 20) / 20 } : model?.drawCell ? { x: p.x + ox, y: p.z + oy } : { x: snapV(p.x + ox), y: snapV(p.z + oy) };
         drag = tool === "measure" ? { kind: "measure", sx: e.clientX, sy: e.clientY, moved: false, a, last: null } : { kind: "wall", sx: e.clientX, sy: e.clientY, moved: false, a, last: null, rail: tool === "rail" };
+        if (tool !== "measure") { fine = e.altKey && !!model?.fineStep; showCell(cellPick(a.x, a.y, true)); }
         return;
       }
     }
@@ -1181,12 +1257,17 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     hoverPick = pick;
     cb.onHover(pick, at.x, at.y);
   }
-  const onLeave = () => hoverOff();
+  const onLeave = () => { hoverOff(); if (!drag) showCell(null); };
   function onMove(e: PointerEvent) {
     if (!pointers.has(e.pointerId)) {
       // ถือของ + เมาส์ลอยอยู่ (ไม่ได้กด) = เงาตามเมาส์
       if (placing() && e.pointerType === "mouse") { fine = e.altKey && !!model?.fineStep; const f = floorAt(e.clientX, e.clientY); if (f) drawPlace(f.x, f.y); }
-      else if (e.pointerType === "mouse" && e.buttons === 0 && cb.onHover) { hoverAt = { x: e.clientX, y: e.clientY }; if (!hoverRaf) hoverRaf = requestAnimationFrame(hoverTick); }
+      if (!placing() && e.pointerType === "mouse" && e.buttons === 0 && (tool === "wall" || tool === "rail") && model?.editable && model.drawCell) {
+        fine = e.altKey && !!model.fineStep;
+        const f = onPlane(e.clientX, e.clientY, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+        showCell(f ? cellPick(f.x + ox, f.z + oy, false) : null);
+      }
+      if (!placing() && e.pointerType === "mouse" && e.buttons === 0 && cb.onHover) { hoverAt = { x: e.clientX, y: e.clientY }; if (!hoverRaf) hoverRaf = requestAnimationFrame(hoverTick); }
       return;
     }
     if (hoverAt || hoverPick != null) hoverOff();
@@ -1260,13 +1341,21 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         measure = { a: drag.a, b: { x: Math.round(bx * 20) / 20, y: Math.round(by * 20) / 20 } };
         drawMeasure();
       } else {
-        const b = { x: snapV(bx), y: snapV(by) }, key = `${b.x},${b.y},${e.shiftKey}`;
+        const cell = cellPick(bx, by, true), step = snapStep(), kind = drag.rail ? "rail" as const : "wall" as const;
+        const b = cell ? { x: bx, y: by } : { x: snapV(bx), y: snapV(by) }, key = cell ? `${cell.x},${cell.y},${step},${e.shiftKey}` : `${b.x},${b.y},${e.shiftKey}`;
+        if (cell && e.pointerType !== "mouse") { const hr = host.getBoundingClientRect(); const hz = Math.abs(bx - drag.a.x) >= Math.abs(by - drag.a.y); magAt = { x: drag.box || hz ? bx : drag.a.x, y: drag.box || !hz ? by : drag.a.y, cx: e.clientX - hr.left, cy: e.clientY - hr.top }; render(); }   // เส้นตรง = ส่องปลายผนัง ไม่ใช่ใต้นิ้ว
         if (drag.b === key) return;   // ยังอยู่ช่องเดิม = ภาพเดิม ไม่ต้องวาดใหม่
-        drag.b = key;
-        const pv = cb.boxDraw?.(drag.a, b, drag.rail ? "rail" : "wall", e.shiftKey) ?? null;
+        drag.b = key; drag.step = step;
+        const pv = cb.boxDraw?.(drag.a, b, kind, e.shiftKey, step) ?? null;
         drag.box = pv ? b : null;
-        const r = wallRect(drag.a, b, drag.rail ? DRAW_RAIL_T : DRAW_WALL_T);
+        const r = (cell && cb.drawLine?.(drag.a, b, kind, step)) || wallRect(drag.a, b, drag.rail ? DRAW_RAIL_T : DRAW_WALL_T);
         drag.last = r;
+        if (cell) {
+          // แถวช่องที่กำลังวาด (เส้น) · กล่องมีพื้นสีของตัวเองแล้ว
+          const c0 = cellPick(drag.a.x, drag.a.y, true)!, hz = Math.abs(b.x - drag.a.x) >= Math.abs(b.y - drag.a.y);
+          const x0 = Math.min(c0.x, cell.x), y0 = Math.min(c0.y, cell.y);
+          showCell(pv ? cell : hz ? { x: x0, y: c0.y, w: Math.max(c0.x + c0.w, cell.x + cell.w) - x0, d: c0.d } : { x: c0.x, y: y0, w: c0.w, d: Math.max(c0.y + c0.d, cell.y + cell.d) - y0 });
+        }
         if (pv) showBoxGhost(pv, drag.rail ? 1 : 1.2);
         else showGhost(r, drag.rail ? 1 : 1.2, 0);
       }
@@ -1331,7 +1420,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   }
   function onUp(e: PointerEvent) {
     pointers.delete(e.pointerId);
-    const d = drag;
+    const d = drag; hideAim();
     if (d?.kind === "pinch") { drag = null; return; }   // ยกนิ้วจากการซูม = ไม่นับเป็นการกด
     if (d?.kind === "object" && d.moved) { drag = null; drawKeepOut(); }
     drag = null; el.style.cursor = tool === "hand" ? "grab" : tool === "measure" || tool === "wall" || tool === "rail" || tool === "erase" || tool === "paint" || placing() ? "crosshair" : "";
@@ -1364,8 +1453,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       if (d.kind === "measure") { if (!d.moved) { measure = null; clearMeasure(); render(); } }
       else {
         drawHandles(); render();   // วางไม่ได้ = ไม่มีภาพใหม่มาแทน ต้องล้างเงาเอง
-        if (d.moved && d.box) cb.onDrawBox?.(d.a, d.box, d.rail ? "rail" : "wall");
-        else if (d.moved && d.last) cb.onDrawWall?.(d.last, d.rail ? "rail" : "wall");
+        if (d.moved && d.box) cb.onDrawBox?.(d.a, d.box, d.rail ? "rail" : "wall", d.step ?? snapStep());
+        else if (d.moved && d.last) cb.onDrawWall?.(d.last, d.rail ? "rail" : "wall", d.step ?? snapStep());
       }
       return;
     }
@@ -1405,7 +1494,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     if (!d.moved) cb.onPick(d.pick, { shift: d.shift });
   }
   function onCancel(e: PointerEvent) {
-    pointers.delete(e.pointerId);
+    pointers.delete(e.pointerId); hideAim();
     if (spinTimer) { clearTimeout(spinTimer); spinTimer = 0; }
     boxDiv.style.display = "none";
     if (drag?.kind === "spin") { clearSpin(drag); render(); }
@@ -1414,7 +1503,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     drag = null; drawKeepOut();
   }
   function onWheel(e: WheelEvent) {
-    e.preventDefault();
+    e.preventDefault(); stopZoom();
     orbit.radius = Math.min(400, Math.max(3, orbit.radius * Math.pow(1.0015, e.deltaY)));
     applyCamera();
   }
@@ -1429,8 +1518,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     setAnchor: (e2, at) => { anchor = e2 && at ? { el: e2, at } : null; render(); },
     setModel,
     rotate: (deg) => { if (top) return; orbit.theta += (deg * Math.PI) / 180; applyCamera(); },
-    zoom: (f) => { orbit.radius = Math.min(400, Math.max(3, orbit.radius * f)); applyCamera(); },
-    resetCamera: fitCamera,
+    zoomToCell,
+    zoom: (f) => { stopZoom(); orbit.radius = Math.min(400, Math.max(3, orbit.radius * f)); applyCamera(); },
+    resetCamera: () => { stopZoom(); fitCamera(); },
     screenDir: (right, up) => {
       const th = top ? Math.PI / 2 : Math.round(orbit.theta / (Math.PI / 2)) * (Math.PI / 2), c = Math.round(Math.cos(th)), sn = Math.round(Math.sin(th));
       return { x: right * sn - up * c + 0, y: -right * c - up * sn + 0 };
@@ -1439,7 +1529,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     setTopView: (on) => { if (top === on) return; top = on; sun.castShadow = !on; fitCamera(); },
     setTool: (t) => {
       if (tool === t) return;
-      tool = t;
+      tool = t; hideAim();
       if (t !== "measure") { measure = null; clearMeasure(); }
       el.style.cursor = t === "hand" ? "grab" : t === "measure" || t === "wall" || t === "rail" || t === "box" || t === "erase" || t === "paint" ? "crosshair" : "";
       drawHandles();
@@ -1449,6 +1539,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     },
     dispose: () => {
       if (raf) cancelAnimationFrame(raf);
+      stopZoom(); magDiv.remove(); clearGroup(cellG);
       for (const e of actorTex.values()) if (e.got) { e.got.mat.map.dispose(); e.got.mat.dispose(); }
       actorTex.clear(); shade.geo.dispose(); shade.mat.dispose();
       ro?.disconnect();
