@@ -11,6 +11,8 @@ import {
   type A3dFile, type A3dPut, type A3dRow,
 } from "@/lib/avatar3d";
 
+import { REAL3D_PERM } from "@/lib/avatar3d-real";
+
 export type Who = { id: string; name: string | null };
 type DbErr = { code?: string; message?: string } | null | undefined;
 /** ยังไม่ได้เพิ่มตาราง/ช่องในฐานข้อมูล → หน้า 3D ใช้แบบเก็บในเครื่องต่อไป */
@@ -62,10 +64,17 @@ async function trashFile(userId: string, up: string | null, parts: number | null
   for (let i = 0; i < parts; i++) await r2MoveToTrash(chunkKey(userId, up, i)).catch(() => null);
 }
 
-export async function listItems(admin: SupabaseClient, userId: string): Promise<{ off: true } | { off?: false; items: A3dRow[]; used: number } | { error: string }> {
+/** เปิดโหมด "3D สมจริง" ให้คนนี้ไหม: ดูแถว grant รายคนตรง ๆ (ไม่ผ่าน erp_can เพราะแอดมินทุกคนจะเห็นหมด) · อ่านไม่ได้ = ไม่เปิด */
+export async function canReal3d(admin: SupabaseClient, userId: string): Promise<boolean> {
+  const { data, error } = await admin.from("erp_user_permissions").select("mode").eq("user_id", userId).eq("permission_key", REAL3D_PERM).maybeSingle();
+  return !error && (data as { mode?: string } | null)?.mode === "grant";
+}
+
+/** real = ของโหมด "3D สมจริง" ล้วน ๆ · ไม่ใส่ = ของตุ๊กตา 3D เดิม (ไม่ปนกัน) */
+export async function listItems(admin: SupabaseClient, userId: string, real = false): Promise<{ off: true } | { off?: false; items: A3dRow[]; used: number } | { error: string }> {
   const { data, error } = await admin.from("avatar3d_items").select(COLS).eq("user_id", userId).order("created_at");
   if (error) return isMissingDb(error) ? { off: true } : { error: "โหลดตัวละครจากบัญชีไม่สำเร็จ" };
-  const rows = ((data ?? []) as Db[]).filter((r) => isA3dKind(r.kind)), old = Date.now() - A3D_TRASH_DAYS * DAY;
+  const rows = ((data ?? []) as Db[]).filter((r) => isA3dKind(r.kind) && (r.kind === "real") === real), old = Date.now() - A3D_TRASH_DAYS * DAY;
   // ถังขยะเกิน 30 วัน → ลบจริง (ทีละน้อย ไม่ให้หน้ารอนาน)
   const dead = rows.filter((r) => r.deleted_at && Date.parse(r.deleted_at) < old).slice(0, 10);
   for (const r of dead) {

@@ -10,6 +10,9 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useT } from "@/components/i18n";
+import { useAuth } from "@/components/auth";
+import { apiFetch } from "@/lib/api";
+import { REAL3D_PERM } from "@/lib/avatar3d-real";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import { avatarPickable,
@@ -117,7 +120,21 @@ function useTinted(list: { key: string; src: string | null; mode: "cloth" | "fla
 /** กรอบ 3D + ตัวเก็บกับบัญชี — โหลดเฉพาะตอนกด 3D */
 const Doll3dFrame = /* @__PURE__ */ dynamic(() => import("./doll3d-frame").then((m) => m.Doll3dFrame), { ssr: false, loading: () => <div className="h-[min(82dvh,820px)] min-h-[560px] w-full animate-pulse rounded-2xl bg-slate-200" /> });
 
-export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null, libraryHref = "/profile/avatar-parts", onView3D, start3D = false, photo3D }: {
+/** โหมด 3D สมจริง — โหลดเฉพาะตอนกดปุ่ม · เห็นเฉพาะคนที่เปิดให้ (lib/avatar3d-real) */
+const Real3dFrame = /* @__PURE__ */ dynamic(() => import("./real3d-frame").then((m) => m.Real3dFrame), { ssr: false, loading: () => <div className="h-[min(82dvh,820px)] min-h-[560px] w-full animate-pulse rounded-2xl bg-slate-200" /> });
+function useReal3d(userId?: string): boolean {
+  const { can, permsReady } = useAuth(), ask = !!userId && permsReady && can(REAL3D_PERM);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (!ask) { setOn(false); return; }
+    let live = true;
+    void apiFetch("/api/avatar-3d/real").then((r) => (r.ok ? r.json() : null)).then((j: { data?: { on?: boolean } } | null) => { if (live) setOn(!!j?.data?.on); }).catch(() => {});
+    return () => { live = false; };
+  }, [ask, userId]);
+  return on;
+}
+
+export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null, libraryHref = "/profile/avatar-parts", onView3D, start3D = false, photo3D, realFor }: {
   value: AvatarConfig;
   onChange: (c: AvatarConfig) => void;
   /** ค่าตอนเปิด (ปุ่ม "เริ่มใหม่" กลับไปค่านี้) */
@@ -134,11 +151,16 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   start3D?: boolean;
   /** มี = ใช้ตัวละคร 3D เป็นรูปโปรไฟล์ของคนที่ล็อกอินได้ (หน้าโปรไฟล์ของตัวเองเท่านั้น) */
   photo3D?: Doll3dPhotoHooks;
+  /** รหัสคนที่ล็อกอิน (หน้าแต่งตัวละครของตัวเองเท่านั้น) → มีปุ่ม "3D สมจริง" ถ้าเปิดให้คนนี้ */
+  realFor?: string;
 }) {
   const t = useT();
   const [is3D, setIs3D] = useState(start3D);
   // เคยเปิด 3D แล้ว = เก็บกรอบไว้ (ซ่อน) จนกว่าจะปิดหน้านี้ · สลับกลับมาไม่ต้องโหลดใหม่
   const [kept3D, setKept3D] = useState(start3D);
+  const real = useReal3d(realFor);
+  const [isReal, setIsReal] = useState(false);
+  const [keptReal, setKeptReal] = useState(false);
   const [cat, setCat] = useState<Cat>("pose");
   const hist = useRef<AvatarConfig[]>([]);
   const c = value;
@@ -195,19 +217,28 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
 
   const viewToggle = (
     <div className="flex justify-center gap-1" role="group" aria-label={t("แบบตัวละคร", "Character type")}>
-      {[false, true].map((v) => (
-        <button key={String(v)} type="button" aria-pressed={is3D === v} onClick={() => { setIs3D(v); if (v) setKept3D(true); onView3D?.(v); }}
-          className={`h-8 rounded-full px-4 text-xs ${is3D === v ? "bg-blue-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{v ? "3D" : "2D"}</button>
-      ))}
+      {(["2d", "3d", ...(real ? ["real"] : [])] as ("2d" | "3d" | "real")[]).map((v) => {
+        const on = v === (isReal ? "real" : is3D ? "3d" : "2d");
+        return (
+          <button key={v} type="button" aria-pressed={on} onClick={() => { setIs3D(v !== "2d"); setIsReal(v === "real"); if (v === "3d") setKept3D(true); if (v === "real") setKeptReal(true); onView3D?.(v !== "2d"); }}
+            className={`h-8 rounded-full px-4 text-xs ${on ? "bg-blue-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{v === "2d" ? "2D" : v === "3d" ? "3D" : t("3D สมจริง", "Realistic 3D")}</button>
+        );
+      })}
     </div>
   );
 
   // ตัวละคร 3D = ตัวแต่งทั้งชุดใน public/doll3d (docs/avatar-3d.md) · อยู่ในกรอบแยก โหลดเฉพาะตอนกด 3D ครั้งแรก · เก็บกับบัญชีเอง (doll3d-frame) · แยกจากจิบิ 2D
   return (<>
     {kept3D && (
-      <div className="space-y-2" hidden={!is3D}>
-        {is3D && viewToggle}
-        <Doll3dFrame photo={photo3D} active={is3D} />
+      <div className="space-y-2" hidden={!is3D || isReal}>
+        {is3D && !isReal && viewToggle}
+        <Doll3dFrame photo={photo3D} active={is3D && !isReal} />
+      </div>
+    )}
+    {keptReal && realFor && (
+      <div className="space-y-2" hidden={!isReal}>
+        {isReal && viewToggle}
+        <Real3dFrame userId={realFor} />
       </div>
     )}
     {!is3D && <div className="grid gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">

@@ -1,0 +1,18 @@
+<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>3D</title><style>
+html,body{margin:0;height:100%}#load{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:#d6d5d6;color:#444;font:14px/1.5 Anuphan,"Noto Sans Thai","Leelawadee UI",system-ui,sans-serif;z-index:20;text-align:center;padding:24px}#load i{display:block;width:220px;height:6px;border-radius:3px;background:#0002;overflow:hidden}#load i b{display:block;height:100%;width:0;background:#b04a72;transition:width .2s}
+</style></head><body><div id="load" role="status"><span id="lt"></span><i><b id="lb"></b></i></div>
+<script>
+// เปลือกของโหมด "3D สมจริง" — ตัวโมเดลและโค้ดอยู่ในไฟล์ชุดเดียวที่หน้า ERP ส่งเข้ามา (components/avatar-maker/real3d-frame.tsx) · docs/avatar-3d.md
+var REAL_PROGRESS=function(text,part){document.getElementById('lt').textContent=text;document.getElementById('lb').style.width=Math.round(part*100)+'%'};
+async function REAL_BOOT(buf,cfg){
+  var n=new DataView(buf).getUint32(0,true),head=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,n))),base=4+n,P={};
+  await Promise.all(head.parts.map(async function(p){P[p[0]]=new Uint8Array(await new Response(new Blob([new Uint8Array(buf,base+p[1],p[2])]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())}));
+  var T=function(k){return new TextDecoder().decode(P[k])},add=function(tag,text,o){var e=document.createElement(tag);Object.assign(e,o||{});e.textContent=text;document.head.append(e)};
+  window.REAL_CFG=cfg;window.REAL_STATE=cfg.state||'local';window.REAL_BIN={bin:P.bin,hairb:P.hairb};document.documentElement.lang=cfg.lang||'th';
+  add('style',T('css'));document.body.insertAdjacentHTML('afterbegin',T('body'));add('script',T('meta'),{type:'application/json',id:'meta'});
+  await new Promise(function(r){setTimeout(r,30)});
+  add('script',T('three'));add('script',T('code'));
+  if(!window.REALD)throw new Error('start');
+}
+window.REAL_SHELL=1;
+</script></body></html>

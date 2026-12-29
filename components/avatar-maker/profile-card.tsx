@@ -180,7 +180,7 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
       {!open && !saved && !active3D && <p className="text-xs text-slate-500">{t("แต่งตัวละครจิบิของคุณเอง แล้วใช้เป็นรูปโปรไฟล์ได้", "Dress up your own chibi character and use it as your profile picture")}</p>}
       {open && (
         <>
-          <AvatarMaker value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={saved ? normalizeAvatar(saved, extra) : starter} onView3D={setView3D} start3D={start3D} photo3D={{ onChanged: on3D }} />
+          <AvatarMaker realFor={userId} value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={saved ? normalizeAvatar(saved, extra) : starter} onView3D={setView3D} start3D={start3D} photo3D={{ onChanged: on3D }} />
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
             {view3D ? <p className="flex-1 text-xs text-slate-500">{edited2D && t("ตัว 2D ที่แก้ไว้ยังไม่ได้บันทึก กด 2D ด้านบนเพื่อกลับไปบันทึก", "Your 2D changes aren't saved yet. Press 2D above to go back and save them.")}</p> : <label className="flex flex-1 items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={asPhoto} onChange={(e) => setAsPhoto(e.target.checked)} /> {t("ใช้เป็นรูปโปรไฟล์", "Use as profile picture")}

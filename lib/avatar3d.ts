@@ -6,14 +6,14 @@
  */
 export * from "@/lib/avatar3d-pic";
 
-export const A3D_KINDS = ["look", "slot", "makeup", "hair", "piece", "logo", "hand", "fest", "face"] as const;
+export const A3D_KINDS = ["look", "slot", "makeup", "hair", "piece", "logo", "hand", "fest", "face", "real"] as const;
 export type A3dKind = (typeof A3D_KINDS)[number];
 export const isA3dKind = (v: unknown): v is A3dKind => typeof v === "string" && (A3D_KINDS as readonly string[]).includes(v);
 /** รหัสของ "ตัวที่แต่งอยู่" (คนละ 1 ตัว) */
 export const A3D_LOOK_ID = "look";
 export const A3D_ID = /^[a-z0-9][a-z0-9_-]{2,39}$/i;
 /** จำนวนสูงสุดต่อคน (เผื่อมากกว่าที่หน้า 3D ให้เก็บ เพราะแก้ชนกันแล้วเก็บเพิ่มอีกตัว) */
-export const A3D_MAX: Record<A3dKind, number> = { look: 1, slot: 60, makeup: 60, hair: 60, piece: 200, logo: 40, hand: 60, fest: 60, face: 60 };
+export const A3D_MAX: Record<A3dKind, number> = { look: 1, slot: 60, makeup: 60, hair: 60, piece: 200, logo: 40, hand: 60, fest: 60, face: 60, real: 200 };
 export const A3D_DATA_MAX = 450_000;               // ตัวอักษรของค่าต่อ 1 ชิ้น (รูปโลโก้ฝังในค่า)
 export const A3D_PIECE_MAX = 10 * 1024 * 1024;     // ชิ้นที่นำเข้า 1 ชิ้น
 export const A3D_TOTAL_MAX = 100 * 1024 * 1024;    // ไฟล์ทั้งหมดต่อคน
