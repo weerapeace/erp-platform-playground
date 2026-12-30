@@ -35,6 +35,8 @@ const GARMENTS = {
   ballet: [sole([.44, .32, .23])], sneak: [['up', 'ตัวรองเท้า', [.90, .885, .865]], lace([.90, .885, .865]), sole([.90, .885, .865]), ['sock', 'ถุงเท้า', [.90, .87, .83], 1]], boot: [sole()], heel: [sole()], slide: [sole()], fboot: [sole(M_(1, 1, 1, .75))],
   mary: [['stp', 'สายคาด', same], sole(A(.42)), btn(GOLD, 'หัวเข็มขัด')], strp: [sole(A(.86)), btn(GOLD, 'หัวเข็มขัด')], xboot: [['fur', 'ขอบขน', 'uC'], sole()], mhigh: [['toe', 'หัวรองเท้า', [.955, .945, .925]], lace([.955, .945, .925]), sole([.955, .945, .925])],
   loaf: [['stp', 'สายคาดหน้า', same], sole(A(.42))], ank: [['gor', 'ยางข้าง', A(.6)], sole(A(.42))], chk: [['up', 'ผิวรองเท้าด้านใน', M_(.955, .945, .930, .2)], ['stp', 'ลิ้นรองเท้า', M_(.955, .945, .930, .45)], lace([.955, .945, .930]), sole([.955, .945, .930])],
+  plat: [['tng', 'ลิ้นรองเท้า', same], lace(A(1)), btn([.66, .68, .73], 'ตาไก่'), sole(A(.97))],
+  neoS: [['trm', 'ขอบและหูดึง', [.93, .33, .07]], ['pnl', 'ช่องลายรังผึ้ง', [.86, .34, .66]], ['msh', 'ผ้าตาข่าย', [.055, .06, .075]], lace(A(1)), ['glw', 'สีไฟในพื้นรองเท้า', [1, .32, .03]]],
   mwork: [['cl', 'ขอบบน', A(.55)], lace([.80, .66, .42]), sole([.20, .15, .11])] } };
 const MAIN = { tourT: 'ตัวเสื้อ', sneak: 'แถบสีและหัวรองเท้า', mhigh: 'ผ้าใบ', coatDate: 'เสื้อคลุม', seaKnit: 'เสื้อคลุม', card: 'เสื้อคลุม', chk: 'แผงด้านนอก', skort: 'กระโปรง' }, SK_ = /skirt$|^(pleat|satin|plm)$/;
 
@@ -69,6 +71,8 @@ const PIECES = {
  mary: ['uShoe', [['stp', O(5)]], [['sole', 'mix(uShoe*.42,uShoe*.55+.03,dk)'], GB]], strp: ['uShoe', [], [GB, ['sole', 'c=uShoe*.86;', p => `c=PCx(${p},uShoe*.86);`]]], loaf: ['uShoe', [['stp', O(5)]], [['sole', 'mix(uShoe*.42,uShoe*.55+.03,dk)']]], ank: ['uShoe', [], [['sole', 'mix(uShoe*.42,uShoe*.55+.03,dk)'], over('gor', 'c*=.60+.10*rb;', '1.')]],
  mhigh: ['uShoe', [], [['toe', 'c=mix(c,W,tc)', p => `c=mix(c,PCx(${p},W),tc)`], ['lace', 'if(kd==4){c=W;', p => `if(kd==4){c=PCx(${p},W);`], ['sole', 'if(kd==6){c=W;', p => `if(kd==6){c=PCx(${p},W);`]]],
  chk: ['uShoe', [], [['up', 'mix(uShoe,W,.80)'], ['stp', 'mix(uShoe,W,.55)'], ['lace', 'if(kd==4){c=W;', p => `if(kd==4){c=PCx(${p},W);`], ['sole', 'if(kd==6){c=W;', p => `if(kd==6){c=PCx(${p},W);`]]],
+ plat: ['uShoe', [], [['tng', 'c=uShoe*.94;', p => `c=PCx(${p},uShoe*.94);`], ['lace', 'c=uShoe*1.0;', p => `c=PCx(${p},uShoe*1.0);`], ['btn', 'vec3(.66,.68,.73)'], ['sole', 'c=uShoe*.97;', p => `c=PCx(${p},uShoe*.97);`]]],
+ neoS: ['uShoe', [], [['trm', 'vec3(.93,.33,.07)'], ['pnl', 'vec3(.86,.34,.66)'], ['msh', 'vec3(.055,.06,.075)'], ['lace', 'c=mix(uShoe,vec3(1.),.10);', p => `c=PCx(${p},mix(uShoe,vec3(1.),.10));`], ['glw', 'vec3(1.,.32,.03)']]],
  mwork: ['uShoe', [], [['cl', 'c=mix(c,uShoe*.55,cl)', p => `c=mix(c,PCx(${p},uShoe*.55),cl)`], ['lace', 'vec3(.80,.66,.42)'], ['sole', 'vec3(.20,.15,.11)']]] };
 PIECES.sweetheart = PIECES.mini;
 PIECES.mtie = ['uDye', [['tie', '1.']], []];
