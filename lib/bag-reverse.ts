@@ -22,6 +22,7 @@ import { pieceEdges, rangedSide, type Seam, type SeamKind, type SeamSide } from 
 import { FINISH_ALLOW, FINISH_KEYS, FINISH_NAME, MAX_POCKETS, POCKET_LIM, POCKET_NAME, SHAPES, X_LIM, type Finish, type Pocket, type PocketKind, type ShapeKey, type XKey } from "@/lib/bag-reverse-kinds";
 import { LIGHT_DEFAULT, OLD_ZIP, ZIP_KIND, ZIP_METAL, cleanLight, cleanSkins, skinSummary, zipName, zipSize, type PieceSkin, type SkinSlot } from "@/lib/bag-reverse-look";
 import type { LookLight } from "@/lib/bag-look";
+import { cleanSteps, newSteps, stepsTouched, type StepState } from "@/lib/bag-reverse-steps";
 export { ZIP_KIND };
 
 /** ข้อความ 2 ภาษา [ไทย, อังกฤษ] — หน้าจอเรียก t(...x) */
@@ -69,6 +70,7 @@ export type ReverseState = {
   /** ช่องที่เพิ่มเอง */ pk: Pocket[];
   /** ผิวแยกส่วน (ไม่มี = ตามเนื้อผ้า) */ skin: Partial<Record<SkinSlot, PieceSkin>>;
   /** แสงในภาพ 3 มิติ */ light: LookLight;
+  /** ขั้นตอนการทำที่ช่างแก้ */ st: StepState;
   /** รุ่นใน ERP ที่ใช้เริ่ม */ from: { id: string; code: string; name: string } | null;
 };
 
@@ -86,7 +88,7 @@ export const newReverse = (shape: ShapeKey = "flap"): ReverseState => { const d 
   hz: { zipL: 105, zipS: 5, labW: 46, labH: 55, cloW: 40, cloH: 15, stop: 10, ring: 21, strapW: 5, strapL: 900, ...d.hz },
   col: { body: "#c8142c", bind: "#79bfe8", lining: "#b59482", zip: "#35b52f", strap: "#35b52f", label: "#1c1b1d" },
   text: "LOGO", mold: {}, mat: {}, shots: {}, sure: {}, cut: {}, ok: {},
-  shape, X: { ...d.X }, fin: d.fin === "bind" ? "turn" : d.fin, pk: d.pk.map((p) => ({ ...p })), skin: {}, light: { ...LIGHT_DEFAULT }, from: null,
+  shape, X: { ...d.X }, fin: d.fin === "bind" ? "turn" : d.fin, pk: d.pk.map((p) => ({ ...p })), skin: {}, light: { ...LIGHT_DEFAULT }, st: newSteps(), from: null,
 }; };
 
 export const MATE: Record<"F" | "B" | "G" | "FO", EditId> = { F: "LF", B: "LB", G: "LG", FO: "FI" };
@@ -179,7 +181,7 @@ export function switchShape(S: ReverseState, to: ShapeKey) {
   for (const k of ["zy", "lx", "ly", "cy"] as const) S.hw[k] = 0;
   const own = same(S.pk, old.pk) ? [] : S.pk, hosts = SHAPES[to].hosts, wasF = finishOf(S), oldF = finishOf(old);
   S.pk = own.length ? own.map((p) => ({ ...p, on: hosts.includes(p.on) ? p.on : hosts[0] })) : n.pk;
-  S.X = n.X; S.E = n.E; S.link = n.link; S.off = n.off; S.fin = n.fin; S.cut = {}; S.ok = {}; S.shape = to;
+  S.X = n.X; S.E = n.E; S.link = n.link; S.off = n.off; S.fin = n.fin; S.cut = {}; S.ok = {}; S.shape = to; S.st = { ...newSteps(), c: S.st.c };
   for (const k of Object.keys(S.sure) as (SizeKey | XKey)[]) if (!SHAPES[to].sizes.includes(k as SizeKey)) delete S.sure[k];
   if (wasF !== oldF) setFinish(S, wasF);
 }
@@ -219,7 +221,7 @@ export function cleanReverse(raw: unknown): ReverseState {
   { const old = OLD_ZIP[String(hw.zip)]; if (old) S.hw.zip = old[0]; S.hw.zf = pick(hw.zf, ZIP_METAL, S.hw.zf); if (old) S.hz.zipS = old[1]; }
   for (const k of ["zy", "lx", "ly", "cy"] as const) S.hw[k] = num(hw[k], -40, 40, 0);
   for (const k of Object.keys(HZ_LIM) as (keyof HwSizes)[]) S.hz[k] = num(hz[k], HZ_LIM[k][0], HZ_LIM[k][1], S.hz[k]);
-  S.hz.zipS = zipSize(S.hw.zip, S.hz.zipS); S.skin = cleanSkins(o.skin, cleanKey); S.light = cleanLight(o.light);
+  S.hz.zipS = zipSize(S.hw.zip, S.hz.zipS); S.skin = cleanSkins(o.skin, cleanKey); S.light = cleanLight(o.light); S.st = cleanSteps(o.st);
   for (const k of Object.keys(S.col) as (keyof ReverseState["col"])[]) if (typeof col[k] === "string" && HEX.test(col[k] as string)) S.col[k] = (col[k] as string).toLowerCase();
   if (typeof o.text === "string") S.text = o.text.slice(0, 40);
   const mold = obj(o.mold), mat = obj(o.mat), shots = obj(o.shots), sure = obj(o.sure), ok = obj(o.ok), cut = obj(o.cut);
@@ -245,7 +247,7 @@ export function reverseText(raw: unknown): { reverse_size: string | null; revers
   if (!isReverse(raw)) return { reverse_size: null, reverse_shape: null, reverse_confirmed: null };
   const S = cleanReverse(raw), off = Object.keys(S.off).filter((g) => g !== "bind" && SHAPES[S.shape].groups.includes(g as GroupId));
   return { reverse_size: `${S.P.W} × ${S.P.H} × ${S.P.D} ซม.${off.length ? ` · ไม่มี ${off.map((g) => GROUP_NAME[g as GroupId][0]).join(", ")}` : ""}`,
-    reverse_shape: [SHAPES[S.shape].name[0], `เก็บขอบ: ${FINISH_NAME[finishOf(S)].name[0]}`, ...(S.pk.length ? [`เพิ่ม ${S.pk.length} ช่อง`] : []), ...(S.from ? [`จากรุ่น ${S.from.code}`] : []), ...skinSummary(S)].join(" · "), reverse_confirmed: Object.keys(S.ok).sort().join(", ") || null };
+    reverse_shape: [SHAPES[S.shape].name[0], `เก็บขอบ: ${FINISH_NAME[finishOf(S)].name[0]}`, ...(S.pk.length ? [`เพิ่ม ${S.pk.length} ช่อง`] : []), ...(S.from ? [`จากรุ่น ${S.from.code}`] : []), ...skinSummary(S), ...(stepsTouched(S) ? [`แก้ขั้นตอนทำ: ซ่อน ${S.st.x.length} เพิ่ม ${S.st.c.length} แก้ ${Object.keys(S.st.e).length}`] : [])].join(" · "), reverse_confirmed: Object.keys(S.ok).sort().join(", ") || null };
 }
 
 /* ───────── ตัวคิดรูปชิ้น ───────── */

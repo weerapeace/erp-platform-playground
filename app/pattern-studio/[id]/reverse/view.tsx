@@ -85,7 +85,7 @@ export function ReverseView({ id }: { id: string }) {
         {!data.canEdit && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{t("ดูอย่างเดียว", "View only")}</span>}
         {data.canEdit && <div className="ml-auto flex items-center gap-2"><span role="status" className={`text-xs xl:hidden ${saveErr ? "text-red-600" : "text-slate-500"}`}>{saveErr ? t("บันทึกไม่สำเร็จ", "Save failed") : saving ? t("กำลังบันทึก…", "Saving…") : dirty ? t("รอบันทึกอัตโนมัติ", "Waiting to autosave") : savedAt ? t("บันทึกแล้ว", "Saved") : ""}</span><SaveBar variant="inline" mode="auto" dirty={dirty} saving={saving} error={saveErr} savedAt={savedAt} onSave={async () => { await save(); }} /></div>}
       </header>
-      <BagReverseStudio initial={data.reverse} fresh={data.fresh} canEdit={data.canEdit} canCost={data.canCost} userName={user?.name ?? ""} onChange={onChange} onSend={onSend} />
+      <BagReverseStudio initial={data.reverse} name={data.name} fresh={data.fresh} canEdit={data.canEdit} canCost={data.canCost} userName={user?.name ?? ""} onChange={onChange} onSend={onSend} />
     </div>
   );
 }
