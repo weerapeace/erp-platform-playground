@@ -10,7 +10,9 @@ const BODY = `vec3 H=normalize(E+uLw),Rf=reflect(-E,N);float v=Rf.y+.22*sin(Rf.x
  a=smoothstep(-.78,-.40,v)*(1.-smoothstep(-.26,-.14,v)),b=smoothstep(.04,.20,v),k=smoothstep(.50,.58,v)*(1.-smoothstep(.70,.80,v)),f=pow(1.-abs(dot(N,E)),3.);
  vec3 c=mix(uD,uB,clamp(b*.97+a*.62,0.,1.));c=mix(c,uD*1.6,k*.42);c+=uB*f*.35;outgoingLight=c+(uB*.4+.6)*(.95*pow(max(dot(N,H),0.),70.)+.16*pow(max(dot(N,H),0.),9.));`;
 const mat = soft({ hair: 0, free: 1 }, { uB, uD }, BODY), o0 = mat.onBeforeCompile;
-mat.onBeforeCompile = (s, r) => { o0.call(mat, s, r); s.uniforms.uChT = uT; s.uniforms.uChA = uA; s.vertexShader = 'uniform float uChT,uChA;attribute vec4 aW;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed+=aW.xyz*uChA*sin(uChT*1.7+aW.w);') };
+// nothing metal inside the hips or the skirt: a point that would be there bends round them. uH = from the scene to her hips at rest
+const uH = { value: new T.Matrix4() }, OUT = `{mat4 hm=uChH*modelMatrix;vec3 h=(hm*vec4(transformed,1.)).xyz;float w=smoothstep(2.9,3.3,h.y)*(1.-smoothstep(4.95,5.25,h.y));if(w>0.){vec2 c=vec2(0.,.02),R=mix(vec2(.86,.74),vec2(.44,.38),smoothstep(4.25,5.0,h.y)),q=(h.xz-c)/R;float r=max(length(q),.2),k=pow(pow(r,7.)+1.,1./7.)/r;transformed+=inverse(mat3(hm))*vec3((h.xz-c)*(k-1.)*w,0.).xzy;}}\n`;
+mat.onBeforeCompile = (s, r) => { o0.call(mat, s, r); s.uniforms.uChT = uT; s.uniforms.uChA = uA; s.uniforms.uChH = uH; s.vertexShader = 'uniform float uChT,uChA;uniform mat4 uChH;attribute vec4 aW;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed+=aW.xyz*uChA*sin(uChT*1.7+aW.w);' + OUT) };
 
 // ---- shapes ----
 const add = (g, a) => { g.push(a) }, up = (t, x) => { const n = Math.abs(t.y) < .9 ? V(0, 1, 0) : V(1, 0, 0); return x.copy(n.addScaledVector(t, -n.dot(t))).normalize() };
@@ -69,7 +71,7 @@ const col = new T.Color(), fit = () => {
 const A = new T.Matrix4(), I = new T.Matrix4(), q = new T.Quaternion(), q2 = new T.Quaternion(), p = V(0, 0, 0), e = V(0, 0, 0), s1 = V(1, 1, 1), Z = V(0, 0, 1), Yv = V(0, 1, 0), pa = V(0, 0, 0), qa = new T.Quaternion(), sa = V(0, 0, 0), pb = V(0, 0, 0), qb = new T.Quaternion();
 const tick = t0 => {
   if (!key) return; const live = still ? 0 : Math.max(0, 1 + (S.chrM || 0)), t = still ? 0 : t0, dt = lt === null ? 9 : Math.abs(t - lt); lt = t; uT.value = t; uA.value = live;
-  girl.updateWorldMatrix(true, false); I.copy(girl.matrixWorld).invert();
+  girl.updateWorldMatrix(true, false); uH.value.multiplyMatrices(BO.hips.matrixWorld, skel.boneInverses[BN.indexOf('hips')]).invert(); I.copy(girl.matrixWorld).invert();
   for (const o of parts) {
     A.multiplyMatrices(BO[o.b].matrixWorld, skel.boneInverses[o.i]).premultiply(I);
     if (o.fl) { // loose ones come after her a moment later, bob and turn
