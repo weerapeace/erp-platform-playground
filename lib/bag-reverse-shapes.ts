@@ -15,7 +15,8 @@ import {
 } from "@/lib/bag-reverse";
 import { zipName } from "@/lib/bag-reverse-look";
 import { FINISH_ALLOW, SHAPES, X_LIM, X_NAME, type XKey } from "@/lib/bag-reverse-kinds";
-import { pocketPieces, withPockets, type PocketModel } from "@/lib/bag-reverse-pockets";
+import { pocketPieces, withPockets } from "@/lib/bag-reverse-pockets";
+import { addonLines, withAddons, type AddonModel } from "@/lib/bag-reverse-addons";
 
 const M1: L2 = ["จักรเข็มเดี่ยว", "Single-needle lockstitch"], both = (n: number): L2 => [`เผื่อเย็บ ${n} ซม. ทุกชิ้นที่มาต่อกัน`, `${n} cm allowance on every piece in this seam`];
 const WALLET_NAME: L2 = ["ตัวนอก", "Outer"], WALLET_HINT: L2 = ["พับกลางเป็นปกหน้าและปกหลัง", "Folds in the middle into both covers"];
@@ -241,7 +242,7 @@ export function shapeModel(get: () => ReverseState) {
 export type ShapeModel = ReturnType<typeof shapeModel>;
 
 /** ตัวเลือกสูตรตามทรง (เปลี่ยนทรงแล้วต้องเรียกใหม่) */
-export function modelFor(get: () => ReverseState): PocketModel { return withPockets(get().shape === "flap" ? flapModel(get) : shapeModel(get)); }
+export function modelFor(get: () => ReverseState): AddonModel { return withAddons(withPockets(get().shape === "flap" ? flapModel(get) : shapeModel(get))); }
 
 /* ───────── ส่งเข้ากระดานแพทเทิร์น ───────── */
 /** แผ่นปิดรอบเป็น 10 จุด: ขอบ 0–4 = ช่วงล่าง (ซ้าย มุม ก้น มุม ขวา) · 5–9 = ช่วงบน (ขวา มุม บน มุม ซ้าย) */
@@ -302,6 +303,7 @@ function shapeToProject(state: ReverseState, keep: ProjectPiece[], lang: 0 | 1):
 export function reverseToProject(state: ReverseState, keep: ProjectPiece[] = [], lang: 0 | 1 = 0): { pieces: ProjectPiece[]; seams: Seam[] } {
   const out = state.shape === "flap" ? flapToProject(state, keep, lang) : shapeToProject(state, keep, lang);
   if (state.pk.length) pocketPieces(modelFor(() => state), out.pieces, out.seams, keep, lang);
+  if (state.ad.length) addonLines(modelFor(() => state), out.pieces, lang);
   return out;
 }
 export type { SizeKey };

@@ -1,6 +1,7 @@
 /** 🖨🎞 ใบขั้นตอนการทำ (พิมพ์) และวิดีโอขั้นตอน — ภาพถ่ายจากฉาก 3 มิติสองตัวเดียวกับที่เห็นบนจอ ไม่บันทึกอะไรเข้าระบบ */
 import { OPS, buildAt, type BagStep, type Op } from "@/lib/bag-reverse-steps";
-import type { L2, ReverseState } from "@/lib/bag-reverse";
+import type { L2, PieceId, ReverseState } from "@/lib/bag-reverse";
+import { isAddon } from "@/lib/bag-reverse-addons";
 import type { PocketModel } from "@/lib/bag-reverse-pockets";
 import { skinFor } from "@/lib/bag-reverse-look";
 import { moodBg } from "@/components/bag-look-3d/mood";
@@ -13,7 +14,7 @@ export const durOf = (o: Op) => DUR[o] ?? 2.3;
 
 /** ข้อมูลที่ฉากซูมใช้ของขั้นนี้ */
 export function specFor(m: PocketModel, S: ReverseState, s: BagStep): StepSpec {
-  const own = s.ids.filter((i): i is Exclude<typeof i, "TR"> => i !== "TR" && m.shown(i)), id = own.find((i) => !m.isLin(i)) ?? own[0] ?? "F", c = S.col, p = m.piece(m.shown(id) ? id : "F");
+  const own = s.ids.filter((i): i is PieceId => i !== "TR" && !isAddon(i) && m.shown(i)), id = own.find((i) => !m.isLin(i)) ?? own[0] ?? "F", c = S.col, p = m.piece(m.shown(id) ? id : "F");
   return { key: `${s.key}|${p.id}|${p.w.toFixed(1)}|${p.h.toFixed(1)}`, ops: s.ops, seam: s.seam, outline: p.cut, skin: skinFor(S, id), leather: S.fab === "pu", col: { out: c.body, lin: c.lining, zip: c.zip, hard: c.label, tape: c.bind } };
 }
 type Pack = { m: PocketModel; S: ReverseState; steps: BagStep[]; bag: BagScene; close: StepScene; pick: (l: L2) => string; en: boolean };

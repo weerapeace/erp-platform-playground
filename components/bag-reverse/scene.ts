@@ -7,7 +7,10 @@ import { loadGltfLoader, type Three } from "@/lib/three-loader";
 import { signRefs } from "@/components/model-library/shared";
 import { clamp, lineLen, type BagSeam, type Fabric, type MoldSlot, type PartId, type PieceId } from "@/lib/bag-reverse";
 import { FABRIC_FEEL, type ClothView, type Spot } from "@/lib/bag-reverse-cloth";
-import { isPocket, pocketOf, pocketSpot, type PocketModel } from "@/lib/bag-reverse-pockets";
+import { isPocket, pocketOf, pocketSpot } from "@/lib/bag-reverse-pockets";
+import { addDef } from "@/lib/bag-reverse-addon-kinds";
+import { addHosts, addonOf, isAddon, type AddBox, type AddonModel } from "@/lib/bag-reverse-addons";
+import { createAddons } from "./addon-3d";
 import { flapRig } from "./rig-flap";
 import { shapeRig } from "./rig-shapes";
 import { pocketRig, type Kit, type Map3, type P3, type Rig, type V3 } from "./rig";
@@ -45,7 +48,7 @@ function noise(n: number, seed: number) {
   };
 }
 
-export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketModel, opts: { ui: () => SceneUi; onPick: (id: PartId | null) => void; onView: () => void }) {
+export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: AddonModel, opts: { ui: () => SceneUi; /** ลากอะไหล่ย้ายที่ (null = เริ่มจับ / ปล่อย) */ onAddon?: (id: PartId, to: { on: PieceId; at: Pt } | null) => void; onPick: (id: PartId | null) => void; onView: () => void }) {
   const view: ClothView = { open: 0, grav: 1, ex: 0, zip: 0 };
   const map3: Map3 = (id, x, y, o) => (isPocket(id) ? pocketSpot(m, rig.cloth.map3, id, x, y, o) : rig.cloth.map3(id, x, y, o));
   const cam = { ry: -0.5, rx: 0.16, zoom: 1 };
@@ -189,12 +192,15 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
       if (h >= HOT || id === "BN") break;
       const o = parts[`hot${h++}`]; o.visible = true; const all = dense(line), some = build ? all.slice(0, Math.max(2, Math.ceil(all.length * build.sewn))) : all; tube(o, some.map((q) => map3(id, q[0], q[1], 0.08)), 0.17, 0.17, off(id === "F" && /zip|lab|clo/.test(key) ? "TR" : id));
     }
-    for (; h < HOT; h++) parts[`hot${h}`].visible = false;
+    for (; h < HOT; h++) parts[`hot${h}`].visible = false; ads.draw();
   }
 
   const kit: Kit = { T, m, S, view, parts, map3, mat, tex: { stripes: stripes.tex, label: label.tex }, colour: lin, grid, sweep, done, tube, patch, off, hasMold, seat, scene: sc, keep };
   const rig: Rig = m.shape === "flap" ? flapRig(kit) : shapeRig(kit), cloth = rig.cloth, pk = pocketRig(kit);
   for (const k of rig.lining) parts[k].material.map = stripes.tex;
+  const ads = createAddons(kit as Kit & { m: AddonModel }, () => { if (!dead) { look(); wake(1); } });
+  /** อะไหล่ที่วาง: โผล่เมื่อชิ้นที่ติดอยู่บนจอ และถึงขั้นติดของมัน (ของห้อยใส่ตอนจบ) */
+  const adIn = (p: AddBox) => m.shown(p.on) && (!build || (!build.hide.has(p.on) && (build.done.has("finish") || ["adset", "adsew"].some((v) => build!.done.has(`${v}_${p.on.toLowerCase()}`)) && addDef(p.kind).fix !== "clip")));
 
   /* ── ซิปที่รูดได้ · ของข้างใน · ผิว ── */
   const zips = new Map<string, { z: Zipper; s: number; to: number }>(), heard = new Set<() => void>(), stuff = createStuff(T, sc, keep, lin), tiles = new Map<string, Tile | null>(); let uvOld = true, swing = 0;
@@ -218,7 +224,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
 
   /* ── สี วัสดุ และชิ้นที่โชว์ ── */
   function look() {
-    const st = S(), { hw, col } = st, ui = build ? { ...opts.ui(), sel: null, seam: null, lining: !build.whole && build.hot.size > 0 && [...build.hot].every(m.isLin), stuff: [] } : opts.ui(), act = ui.seam, hi: PartId[] | null = act ? act.ids : ui.sel && (view.ex > 0.05) ? [ui.sel] : null;
+    const st = S(), { hw, col } = st, ui = build ? { ...opts.ui(), sel: null, seam: null, lining: !build.whole && build.hot.size > 0 && [...build.hot].every(m.isLin), stuff: [] } : opts.ui(), act = ui.seam, at = addonOf(st, ui.sel)?.on ?? ui.sel, hi: PartId[] | null = act ? act.ids : ui.sel && at && (view.ex > 0.05) ? [at] : null;
     stripes.paint(col.lining, (g) => { g.fillStyle = col.lining; g.fillRect(0, 0, 64, 64); g.strokeStyle = shade(col.lining, 0.68); g.lineWidth = 9; for (let i = -64; i < 128; i += 32) { g.beginPath(); g.moveTo(i, 64); g.lineTo(i + 64, 0); g.stroke(); } });
     const bg = hw.lab === "metal" ? "#c9c6bd" : col.label, n = parseInt(bg.slice(1), 16), dark = ((n >> 16) * 3 + ((n >> 8) & 255) * 6 + (n & 255)) / 10 < 140;
     label.paint(`${bg}|${st.text}`, (g) => {
@@ -240,6 +246,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
       w.needsUpdate = true;
     }
     for (const k of ["clo", "lab", "pull", "ring"] as MoldSlot[]) if (molds[k]) molds[k]!.group.visible = rig.moldOn(k) && partIn(k === "pull" ? "lab" : k, "TR");
+    ads.look(adIn, (p) => ((hi && !hi.includes(p.on)) || (!act && ui.lining && !m.isLin(p.on)) ? 0.13 : 1));
     rig.paint?.(); pk.paint(bodyC, (k) => { const o = parts[k], sk = skinFor(st, o.userData.id as PartId); if (sk.col) o.material.color = lin(sk.col); const d = skins.dress(o.material, sk); tiles.set(k, d); if (!d) { o.material.bumpMap = null; o.material.roughness = 0.75; o.material.clearcoat = 0; } o.material.needsUpdate = true; });
     for (const z of zipRefs()) { const fade = (hi && !hi.includes(z.id)) || (!act && ui.lining && !m.isLin(z.id)) ? 0.13 : 1; zipOf(z).z.paint(fade, z.key === "main" && hasMold("pull")); }
     const reach = m.shape === "tote" || (m.shape === "flap" ? view.open > 0.2 || !m.on("flap") : (zips.get("main")?.to ?? 0) > 0.15); stuff.set(fitStuff(st, m, ui.stuff), (reach || ui.lining) && view.ex < 0.05, calm); lights(); uvOld = true;
@@ -249,6 +256,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
   /* ── กล้อง และแปลงจุดเป็นตำแหน่งบนจอ ── */
   const vS = new T.Vector3(); let shotSize: Pt | null = null;
   const spot = (id: PartId, x: number, y: number, o = 0.15): Pt => {
+    if (isAddon(id)) { const a = addonOf(S(), id), w = ads.spot(id, x, y); if (w) { vS.set(...w).project(camera); return [((vS.x + 1) / 2) * canvas.clientWidth, ((1 - vS.y) / 2) * canvas.clientHeight]; } return a ? spot(a.on, x, y, o) : [0, 0]; }
     const pid = (id === "TR" ? "F" : id) as PieceId, q = map3(pid, x, y, o), f = off(id); vS.set(q[0] + f[0], q[1] + f[1], q[2] + f[2]).project(camera);
     return [((vS.x + 1) / 2) * canvas.clientWidth, ((1 - vS.y) / 2) * canvas.clientHeight];
   };
@@ -276,10 +284,10 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
   const pts = new Map<number, Pt>(), ray = new T.Raycaster(), ac = new AbortController(), on = <K extends keyof HTMLElementEventMap>(k: K, f: (e: HTMLElementEventMap[K]) => void, passive = true) => canvas.addEventListener(k, f, { signal: ac.signal, passive });
   let drag: { x: number; y: number; far: number } | null = null, pinch = 0, held: string | null = null, looked = 0;
   /** ชิ้นที่อยู่ใต้จุดบนจอ */
-  const hitAt = (x: number, y: number): { id: PartId; zip?: string; point: Three } | null => {
+  const hitAt = (x: number, y: number, bare = false): { id: PartId; zip?: string; point: Three } | null => {
     const b = canvas.getBoundingClientRect(); ray.setFromCamera({ x: ((x - b.left) / b.width) * 2 - 1, y: 1 - ((y - b.top) / b.height) * 2 }, camera);
     const ui = opts.ui(), solid = Object.values(parts).filter((q) => q.visible && q.userData.id !== "hot" && (q.material.opacity > 0.5 || ui.sel || ui.seam)); for (const q of solid) q.geometry.computeBoundingSphere();
-    const extra = Object.values(molds).filter((q) => q?.ready && q.group.visible).map((q) => q!.group), pulls = [...zips.values()].filter((q) => q.z.root.visible).map((q) => q.z.root), hit = ray.intersectObjects([...solid, ...extra, ...pulls], true)[0];
+    const extra = Object.values(molds).filter((q) => q?.ready && q.group.visible).map((q) => q!.group), pulls = [...zips.values()].filter((q) => q.z.root.visible).map((q) => q.z.root), hit = ray.intersectObjects(bare ? solid.filter((q) => q.userData.id !== "TR" && q.userData.id !== "BN") : [...solid, ...extra, ...pulls, ...ads.meshes()], true)[0];
     return hit ? { id: hit.object.userData.id as PartId, zip: hit.object.userData.zip as string | undefined, point: hit.point } : null;
   };
   /** ซิปที่นิ้วกำลังจับ: โดนซิปตรง ๆ หรือใกล้หัวซิป (นิ้วใหญ่กว่าหัวซิป) */
@@ -294,12 +302,22 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
     for (let i = 0; i <= 80; i++) { const u = i / 80, w = q.z.at(u).project(camera), d = Math.hypot(((w.x + 1) / 2) * b.width + b.left - x, ((1 - w.y) / 2) * b.height + b.top - y) + Math.abs(u - q.to) * 90; if (d < near) { near = d; best = u; } }
     setZip(k, best < 0.04 ? 0 : best > 0.96 ? 1 : best);
   };
-  on("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button) return; pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, far: 0 }; held = pts.size === 1 ? zipAt(e.clientX, e.clientY, e.pointerType === "mouse" ? 16 : 30) : null; try { canvas.setPointerCapture(e.pointerId); } catch { /* บางเครื่องจับไม่ได้ = ลากได้ตามปกติ */ } });
+  /** จุดบนชิ้น (ซม.) ที่อยู่ใต้จุดบนจอ */
+  const pointOn = (id: PieceId, x: number, y: number): Pt => {
+    const r = canvas.getBoundingClientRect(), g = m.piece(id); let best: Pt = [0, g.h / 2], step = Math.max(g.w, g.h) / 12;
+    for (let round = 0, near = Infinity; round < 4; round++, step /= 5) { const [cx, cy] = best, n = round ? 5 : 7; for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) { const px = clamp(cx + i * step, -g.w / 2, g.w / 2), py = clamp(cy + j * step, 0, g.h), q = spot(id, px, py), d = Math.hypot(q[0] + r.left - x, q[1] + r.top - y); if (d < near) { near = d; best = [px, py]; } } }
+    return best;
+  };
+  /** อะไหล่ที่กำลังลาก · dx,dy = จุดติดห่างจากนิ้วเท่าไหร่ */
+  let carry: { id: PartId; dx: number; dy: number; live: boolean } | null = null;
+  const take = (x: number, y: number) => { if (!opts.onAddon || build) return null; const h = hitAt(x, y), a = h && isAddon(h.id) ? addonOf(S(), h.id) : undefined; if (!a || !h) return null; const p = m.addons().find((q) => q.id === h.id), b = canvas.getBoundingClientRect(); if (!p) return null; const s = spot(h.id, p.cx, p.cy); return { id: h.id, dx: s[0] + b.left - x, dy: s[1] + b.top - y, live: false }; };
+  const bring = (x: number, y: number) => { if (!carry) return; const X = x + carry.dx, Y = y + carry.dy, h = hitAt(X, Y, true), on = h?.id as PieceId | undefined; if (on && addHosts(m).includes(on)) opts.onAddon?.(carry.id, { on, at: pointOn(on, X, Y) }); };
+  on("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button) return; pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, far: 0 }; carry = pts.size === 1 ? take(e.clientX, e.clientY) : null; held = carry ? null : pts.size === 1 ? zipAt(e.clientX, e.clientY, e.pointerType === "mouse" ? 16 : 30) : null; try { canvas.setPointerCapture(e.pointerId); } catch { /* บางเครื่องจับไม่ได้ = ลากได้ตามปกติ */ } });
   on("pointermove", (e) => {
-    if (!pts.size && e.pointerType === "mouse" && performance.now() - looked > 90) { looked = performance.now(); canvas.style.cursor = left <= 0 && zipAt(e.clientX, e.clientY, 14) ? "ew-resize" : ""; }
+    if (!pts.size && e.pointerType === "mouse" && performance.now() - looked > 90) { looked = performance.now(); const h = left <= 0 ? hitAt(e.clientX, e.clientY)?.id : null; canvas.style.cursor = opts.onAddon && isAddon(h) ? "move" : left <= 0 && zipAt(e.clientX, e.clientY, 14) ? "ew-resize" : ""; }
     if (!pts.has(e.pointerId) || !drag) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
-    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); held = null; if (pinch) cam.zoom = clamp((cam.zoom * d) / pinch, 0.5, 4); pinch = d; drag.far = 99; wake(1); return; }
-    const x = e.clientX - drag.x, y = e.clientY - drag.y; drag.far += Math.abs(x) + Math.abs(y); if (held) { drag.x = e.clientX; drag.y = e.clientY; if (drag.far > 5) follow(held, e.clientX, e.clientY); return; }
+    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); held = null; carry = null; if (pinch) cam.zoom = clamp((cam.zoom * d) / pinch, 0.5, 4); pinch = d; drag.far = 99; wake(1); return; }
+    const x = e.clientX - drag.x, y = e.clientY - drag.y; drag.far += Math.abs(x) + Math.abs(y); if (carry) { drag.x = e.clientX; drag.y = e.clientY; if (drag.far > 5) { if (!carry.live) { carry.live = true; opts.onAddon?.(carry.id, null); } bring(e.clientX, e.clientY); } return; } if (held) { drag.x = e.clientX; drag.y = e.clientY; if (drag.far > 5) follow(held, e.clientX, e.clientY); return; }
     cam.ry -= x * 0.009; cam.rx = clamp(cam.rx + y * 0.007, -1.45, 1.45); drag.x = e.clientX; drag.y = e.clientY; wake(1);
   });
   const up = (e: PointerEvent) => {
@@ -307,7 +325,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
     if (e.type === "pointerup" && drag && drag.far < 6) {
       const z = held && zips.get(held); if (held && z) setZip(held, z.to > 0.5 ? 0 : 1); else opts.onPick(hitAt(e.clientX, e.clientY)?.id ?? null);
     }
-    if (!pts.size) { drag = null; held = null; }
+    if (!pts.size) { drag = null; held = null; carry = null; }
   };
   on("pointerup", up); on("pointercancel", up);
   on("wheel", (e) => { e.preventDefault(); cam.zoom = clamp(cam.zoom * Math.exp(-e.deltaY * 0.0012), 0.5, 4); wake(1); }, false);
@@ -320,10 +338,8 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
     refresh(n = 220) { cloth.rests(); syncMolds(); look(); wake(n); },
     /** สิ่งที่อยู่ใต้จุดบนจอ + จุดบนชิ้น (ซม.) — เมนูคลิกขวา · เลิกนับการแตะครั้งนี้เป็นการเลือกชิ้น */
     target(x: number, y: number): { id: PartId | null; at: Pt | null; zip?: string } {
-      if (drag) drag.far = 99; const zip = zipAt(x, y, 24) ?? undefined; held = null; const id = zip ? zipRefs().find((z) => z.key === zip)?.id ?? "TR" : hitAt(x, y)?.id ?? null; if (!id || id === "TR" || zip) return { id, at: null, zip };
-      const r = canvas.getBoundingClientRect(), g = m.piece(id as PieceId); let best: Pt = [0, g.h / 2], step = Math.max(g.w, g.h) / 12;
-      for (let round = 0, near = Infinity; round < 4; round++, step /= 5) { const [cx, cy] = best, n = round ? 5 : 7; for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) { const px = clamp(cx + i * step, -g.w / 2, g.w / 2), py = clamp(cy + j * step, 0, g.h), q = spot(id, px, py), d = Math.hypot(q[0] + r.left - x, q[1] + r.top - y); if (d < near) { near = d; best = [px, py]; } } }
-      return { id, at: best };
+      if (drag) drag.far = 99; carry = null; const zip = zipAt(x, y, 24) ?? undefined; held = null; const id = zip ? zipRefs().find((z) => z.key === zip)?.id ?? "TR" : hitAt(x, y)?.id ?? null; if (!id || id === "TR" || isAddon(id) || zip) return { id, at: null, zip };
+      return { id, at: pointOn(id as PieceId, x, y) };
     },
     /** เล่นขั้นตอนทำ: ภาพทั้งใบ ณ จังหวะนี้ · null = กลับเป็นใบที่ประกอบแล้ว */
     build(b: Build | null) { const sig = b ? [...b.done, "|", ...b.hide, "|", ...b.hot].join() : ""; build = b; if (b) view.ex = b.done.has("finish") ? 0 : b.whole ? 0.06 : 0.045; if (sig !== buildSig) { buildSig = sig; look(); } wake(1); },
@@ -336,10 +352,11 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
     idle: () => left <= 0 && !raf,
     /** ซิปทุกเส้นที่รูดได้ตอนนี้ · รูดไปที่ 0–1 · ฟังเมื่อมีคนรูด */
     zips: { list: () => zipRefs().filter((z) => !tucked(z)), get: (k: string) => zips.get(k)?.to ?? 0, set: setZip, listen: (f: () => void) => { heard.add(f); return () => { heard.delete(f); }; } },
+    addonFailed: ads.failed,
     moldFailed: (k: MoldSlot) => !!molds[k]?.bad,
     /** ทิศที่จุดบนแพทเทิร์นขยับ 1 ซม. = กี่พิกเซลบนจอ */
     jacobian(id: PartId, p: Pt): [number, number, number, number] { const ix = p[0] > 0 ? -1 : 1, iy = p[1] > S().P.H / 2 ? -1 : 1, z = spot(id, p[0], p[1]), a = spot(id, p[0] + ix, p[1]), b = spot(id, p[0], p[1] + iy); return [(a[0] - z[0]) / ix, (b[0] - z[0]) / iy, (a[1] - z[1]) / ix, (b[1] - z[1]) / iy]; },
-    dispose() { dead = true; skins.dispose(); envRT?.dispose(); cancelAnimationFrame(raf); ac.abort(); for (const q of Object.values(molds)) if (q) freeTree(q.group); for (const q of trash) q.dispose(); rd.dispose(); rd.forceContextLoss?.(); },
+    dispose() { dead = true; ads.dispose(); skins.dispose(); envRT?.dispose(); cancelAnimationFrame(raf); ac.abort(); for (const q of Object.values(molds)) if (q) freeTree(q.group); for (const q of trash) q.dispose(); rd.dispose(); rd.forceContextLoss?.(); },
   };
 }
 export type BagScene = ReturnType<typeof createBagScene>;

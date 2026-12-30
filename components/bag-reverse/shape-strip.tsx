@@ -9,6 +9,8 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { EDIT_BASE, SIZE_NAME, clamp, cleanReverse, f1, switchShape, type EditId, type ReverseState, type SizeKey } from "@/lib/bag-reverse";
 import { SHAPES, SHAPE_KEYS, type ShapeKey } from "@/lib/bag-reverse-kinds";
+import { rehostAddons } from "@/lib/bag-reverse-addons";
+import { modelFor } from "@/lib/bag-reverse-shapes";
 import type { Change } from "./panels";
 
 type Model = { id: string; code: string; name: string; W: number | null; H: number | null; D: number | null; image_key: string | null };
@@ -20,7 +22,7 @@ export function ShapeStrip({ S, canEdit, change, startOpen }: { S: ReverseState;
   const t = useT(), toast = useToast(), [open, setOpen] = useState(startOpen && canEdit), [ask, setAsk] = useState<ShapeKey | null>(null), [busy, setBusy] = useState(false), [count, setCount] = useState<Partial<Record<ShapeKey, number | null>>>({}), def = SHAPES[S.shape];
   useEffect(() => { if (!open) return; let ok = true; apiFetch("/api/pattern-projects/bag-models").then((r) => (r.ok ? r.json() : null)).then((j) => { if (ok && j?.data) setCount(j.data); }).catch(() => { /* นับไม่ได้ = ไม่โชว์จำนวน เลือกทรงได้ตามปกติ */ }); return () => { ok = false; }; }, [open]);
   const back = (old: ReverseState) => () => change((s) => { Object.assign(s, JSON.parse(JSON.stringify(old))); });
-  const apply = (k: ShapeKey) => { const old = S; setAsk(null); change((s) => switchShape(s, k)); toast.undo(t(`เปลี่ยนเป็นทรง ${SHAPES[k].name[0]} แล้ว`, `Changed to ${SHAPES[k].name[1].toLowerCase()}`), back(old)); };
+  const apply = (k: ShapeKey) => { const old = S; setAsk(null); change((s) => { switchShape(s, k); rehostAddons(s, modelFor(() => s)); }); toast.undo(t(`เปลี่ยนเป็นทรง ${SHAPES[k].name[0]} แล้ว`, `Changed to ${SHAPES[k].name[1].toLowerCase()}`), back(old)); };
   const choose = (k: ShapeKey) => { if (k === S.shape || !canEdit) return; if (hasWork(S)) setAsk(k); else apply(k); };
   const fromModel = async (id: string) => {
     setBusy(true);

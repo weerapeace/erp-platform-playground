@@ -22,6 +22,7 @@ import { pieceEdges, rangedSide, type Seam, type SeamKind, type SeamSide } from 
 import { FINISH_ALLOW, FINISH_KEYS, FINISH_NAME, MAX_POCKETS, POCKET_LIM, POCKET_NAME, SHAPES, X_LIM, type Finish, type Pocket, type PocketKind, type ShapeKey, type XKey } from "@/lib/bag-reverse-kinds";
 import { LIGHT_DEFAULT, OLD_ZIP, ZIP_KIND, ZIP_METAL, cleanLight, cleanSkins, skinSummary, zipName, zipSize, type PieceSkin, type SkinSlot } from "@/lib/bag-reverse-look";
 import type { LookLight } from "@/lib/bag-look";
+import { addonText, cleanAddons, type Addon } from "@/lib/bag-reverse-addon-kinds";
 import { cleanSteps, newSteps, stepsTouched, type StepState } from "@/lib/bag-reverse-steps";
 export { ZIP_KIND };
 
@@ -32,9 +33,11 @@ export type EditId = PlateId | "G" | "LG" | "FO" | "FI";
 /** ชิ้นคงที่ · Q1–Q9 = ช่องที่เพิ่มเอง */
 export type FixedPiece = EditId | "PB" | "BN" | "LP" | "ZF" | "ZB" | "LZ" | "SP" | "HD" | "IN";
 export type PieceId = FixedPiece | `Q${number}`;
-export type PartId = PieceId | "TR";
+/** A1, A2 … = อะไหล่ที่วางเอง */
+export type AddId = `A${number}`;
+export type PartId = PieceId | "TR" | AddId;
 export type GroupId = "lin" | "flap" | "gus" | "pock" | "bind" | "loop" | "hand";
-export type EdgeKey = "side" | "top" | "front" | "back" | "ends" | "zip" | "lab" | "clo" | "mid" | "all" | "hand" | `q${number}`;
+export type EdgeKey = "side" | "top" | "front" | "back" | "ends" | "zip" | "lab" | "clo" | "mid" | "all" | "hand" | "adset" | "adsew" | `q${number}`;
 export type Fabric = "nylon" | "canvas" | "pu";
 export type HwSlot = "zip" | "clo" | "lab" | "pull" | "strap";
 export type MatSlot = HwSlot | "ring" | "bind" | "outer" | "lining";
@@ -68,6 +71,7 @@ export type ReverseState = {
   /** ค่าเฉพาะทรง (ซม.) */ X: Partial<Record<XKey, number>>;
   /** วิธีเก็บขอบเมื่อไม่ใช้กุ๊น (กุ๊นอยู่ = off.bind ไม่มี) */ fin: Exclude<Finish, "bind">;
   /** ช่องที่เพิ่มเอง */ pk: Pocket[];
+  /** อะไหล่ที่วางเอง (สูตร lib/bag-reverse-addons) */ ad: Addon[];
   /** ผิวแยกส่วน (ไม่มี = ตามเนื้อผ้า) */ skin: Partial<Record<SkinSlot, PieceSkin>>;
   /** แสงในภาพ 3 มิติ */ light: LookLight;
   /** ขั้นตอนการทำที่ช่างแก้ */ st: StepState;
@@ -88,7 +92,7 @@ export const newReverse = (shape: ShapeKey = "flap"): ReverseState => { const d 
   hz: { zipL: 105, zipS: 5, labW: 46, labH: 55, cloW: 40, cloH: 15, stop: 10, ring: 21, strapW: 5, strapL: 900, ...d.hz },
   col: { body: "#c8142c", bind: "#79bfe8", lining: "#b59482", zip: "#35b52f", strap: "#35b52f", label: "#1c1b1d" },
   text: "LOGO", mold: {}, mat: {}, shots: {}, sure: {}, cut: {}, ok: {},
-  shape, X: { ...d.X }, fin: d.fin === "bind" ? "turn" : d.fin, pk: d.pk.map((p) => ({ ...p })), skin: {}, light: { ...LIGHT_DEFAULT }, st: newSteps(), from: null,
+  shape, X: { ...d.X }, fin: d.fin === "bind" ? "turn" : d.fin, pk: d.pk.map((p) => ({ ...p })), ad: [], skin: {}, light: { ...LIGHT_DEFAULT }, st: newSteps(), from: null,
 }; };
 
 export const MATE: Record<"F" | "B" | "G" | "FO", EditId> = { F: "LF", B: "LB", G: "LG", FO: "FI" };
@@ -212,6 +216,7 @@ export function cleanReverse(raw: unknown): ReverseState {
       S.pk.push({ k, kind: pick(m.kind, POCKET_NAME, "patch") as PocketKind, on: (def.hosts as string[]).includes(m.on as string) ? (m.on as PieceId) : def.hosts[0], x: num(m.x, -0.5, 0.5, 0), y: num(m.y, 0, 1, 0.5), w: num(m.w, POCKET_LIM.w[0], POCKET_LIM.w[1], 10), h: num(m.h, POCKET_LIM.h[0], POCKET_LIM.h[1], 8), n: Math.round(num(m.n, POCKET_LIM.n[0], POCKET_LIM.n[1], 1)) });
     }
   }
+  S.ad = cleanAddons(o.ad, { num, text, key: cleanKey, hosts: (id) => /^Q\d$/.test(id) ? S.pk.some((p) => `Q${p.k}` === id) : id !== "TR" && Object.prototype.hasOwnProperty.call(PART_NAME, id) });
   { const m = obj(o.from), id = text(m.id, 60); if (/^[\w-]+$/.test(id)) S.from = { id, code: text(m.code, 80), name: text(m.name, 160) }; }
   for (const id of Object.keys(S.E) as EditId[]) for (const k of Object.keys(S.E[id])) S.E[id][k] = num(obj(E[id])[k], EDIT_LIM[k][0], EDIT_LIM[k][1], 0);
   for (const k of Object.keys(S.link) as (keyof ReverseState["link"])[]) if (typeof link[k] === "boolean") S.link[k] = link[k] as boolean;
@@ -247,7 +252,7 @@ export function reverseText(raw: unknown): { reverse_size: string | null; revers
   if (!isReverse(raw)) return { reverse_size: null, reverse_shape: null, reverse_confirmed: null };
   const S = cleanReverse(raw), off = Object.keys(S.off).filter((g) => g !== "bind" && SHAPES[S.shape].groups.includes(g as GroupId));
   return { reverse_size: `${S.P.W} × ${S.P.H} × ${S.P.D} ซม.${off.length ? ` · ไม่มี ${off.map((g) => GROUP_NAME[g as GroupId][0]).join(", ")}` : ""}`,
-    reverse_shape: [SHAPES[S.shape].name[0], `เก็บขอบ: ${FINISH_NAME[finishOf(S)].name[0]}`, ...(S.pk.length ? [`เพิ่ม ${S.pk.length} ช่อง`] : []), ...(S.from ? [`จากรุ่น ${S.from.code}`] : []), ...skinSummary(S), ...(stepsTouched(S) ? [`แก้ขั้นตอนทำ: ซ่อน ${S.st.x.length} เพิ่ม ${S.st.c.length} แก้ ${Object.keys(S.st.e).length}`] : [])].join(" · "), reverse_confirmed: Object.keys(S.ok).sort().join(", ") || null };
+    reverse_shape: [SHAPES[S.shape].name[0], `เก็บขอบ: ${FINISH_NAME[finishOf(S)].name[0]}`, ...(S.pk.length ? [`เพิ่ม ${S.pk.length} ช่อง`] : []), ...(S.from ? [`จากรุ่น ${S.from.code}`] : []), ...addonText(S), ...skinSummary(S), ...(stepsTouched(S) ? [`แก้ขั้นตอนทำ: ซ่อน ${S.st.x.length} เพิ่ม ${S.st.c.length} แก้ ${Object.keys(S.st.e).length}`] : [])].join(" · "), reverse_confirmed: Object.keys(S.ok).sort().join(", ") || null };
 }
 
 /* ───────── ตัวคิดรูปชิ้น ───────── */

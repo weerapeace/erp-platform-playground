@@ -4,7 +4,9 @@
  */
 import type { ContextMenuItem as Item } from "@/components/context-menu";
 import { FINISH_KEYS, FINISH_NAME, MAX_POCKETS, POCKET_NAME, type PocketKind } from "@/lib/bag-reverse-kinds";
-import { addPocket, addPocketAt, centrePocket, duplicatePocket, pocketOf, removePocket, restorePocket, setPocketHost, setPocketKind, type PocketModel } from "@/lib/bag-reverse-pockets";
+import { addPocket, addPocketAt, centrePocket, duplicatePocket, pocketOf, removePocket, restorePocket, setPocketHost, setPocketKind } from "@/lib/bag-reverse-pockets";
+import { ADDONS, ADD_GROUP, ADD_KINDS, ADD_METAL, MAX_ADDONS, addDef, type AddGroup, type AddMetal } from "@/lib/bag-reverse-addon-kinds";
+import { addHosts, addNew, addonOf, cloneAddon, cornersAddon, hostAddon, mirrorAddon, removeAddon, restoreAddon, turnTo, type AddonModel } from "@/lib/bag-reverse-addons";
 import { EDIT_BASE, GROUP_NAME, GROUP_OF, MAIN, PULL_KIND, ZIP_KIND, finishOf, resetPiece, seamSig, seamSure, setFinish, toggleGroup, type EditId, type PartId, type PieceId, type ReverseState } from "@/lib/bag-reverse";
 import { zipSize } from "@/lib/bag-reverse-look";
 import type { Pt } from "@/lib/pattern-shape";
@@ -13,7 +15,7 @@ import type { Change } from "./panels";
 /** สิ่งที่อยู่ตรงจุดที่คลิก: at = จุดบนชิ้น (ซม.) */
 export type Target = { /** ซิปที่ชี้อยู่ (main / q1…) */ zip?: string; seam?: string; id?: PartId | null; at?: Pt | null };
 export type MenuCtx = {
-  S: ReverseState; m: PocketModel; t: (th: string, en: string) => string; canEdit: boolean; userName: string; change: Change; sel: PartId | null; seamOpen: string | null;
+  S: ReverseState; m: AddonModel; t: (th: string, en: string) => string; canEdit: boolean; userName: string; change: Change; sel: PartId | null; seamOpen: string | null;
   pick: (id: PartId) => void; seam: (k: string) => void; clear: () => void; undoToast: (msg: string, back: () => void) => void;
   view: { grav: 0 | 1 | 2; setGrav: (g: 0 | 1 | 2) => void; ex: number; setEx: (n: number) => void; lining: boolean; setLining: () => void; turns: readonly { key: string; name: string; go: () => void }[] };
   zips: { get: (k: string) => number; set: (k: string, to: number) => void };
@@ -57,6 +59,21 @@ export function menuFor(c: MenuCtx, q: Target): { title: string; items: Item[] }
       ...(pocket ? [{ key: "edit", icon: "pencil", label: t("แก้ช่องนี้", "Edit this pocket"), disabled: c.sel === pocket, onSelect: () => c.pick(pocket) } as Item] : []), views, ...back] };
   }
   if (id === "TR") return { title: t("อะไหล่", "Hardware"), items: [{ key: "hw", icon: "tool", label: t("เลือกอะไหล่และขนาด", "Choose hardware and sizes"), onSelect: () => { if (c.sel !== "TR") c.pick("TR"); } }, views, ...back] };
+  const ad = addonOf(S, id);
+  if (ad && id) {
+    const k = ad.k, d = addDef(ad.kind), crowded = S.ad.length >= MAX_ADDONS, set = (f: (x: NonNullable<typeof ad>) => void) => change((y) => { const x = addonOf(y, id); if (x) f(x); }), made = (f: (y: ReverseState) => PartId | null) => { let n: PartId | null = null; change((y) => { n = f(y); }); if (n) c.pick(n); };
+    return { title: t(...m.name(id)), items: [
+      { key: "edit", icon: "pencil", label: canEdit ? t("ปรับขนาด หมุน ดัด", "Size, turn, bend") : t("ดูอะไหล่นี้", "View this part"), disabled: c.sel === id, onSelect: () => c.pick(id) },
+      ...(canEdit ? [
+        ...(d.metal !== false ? [{ key: "fin", type: "submenu", icon: "palette", label: t("สีโลหะ", "Metal"), items: (Object.keys(ADD_METAL) as AddMetal[]).map((f): Item => ({ key: `f-${f}`, type: "radio", label: t(...ADD_METAL[f].name), checked: ad.fin === f, onSelect: () => set((x) => { x.fin = f; }) })) } as Item] : []),
+        { key: "turn", icon: "refresh", label: t("หมุน 90°", "Turn 90°"), onSelect: () => set((x) => { x.rot = turnTo(x.rot + 90); }) } as Item,
+        { key: "host", type: "submenu", icon: "arrows-move", label: t("ย้ายไปอยู่บน", "Move onto"), items: addHosts(m).map((h): Item => ({ key: `h-${h}`, type: "radio", label: t(...m.name(h)), checked: ad.on === h, onSelect: () => { if (ad.on !== h) change((y) => hostAddon(y, k, h)); } })) } as Item,
+        { key: "dup", icon: "copy", label: t("ทำซ้ำ", "Duplicate"), disabled: crowded, onSelect: () => made((y) => cloneAddon(y, k, { x: ad.x > 0.35 ? ad.x - 0.1 : ad.x + 0.1 })) } as Item,
+        { key: "mir", icon: "arrows-exchange", label: t("ใส่อีกข้างให้เท่ากัน", "Match on the other side"), disabled: crowded, onSelect: () => made((y) => mirrorAddon(y, k)) } as Item,
+        { key: "four", icon: "layout-grid", label: t("ใส่ให้ครบ 4 มุม", "Fill all 4 corners"), disabled: crowded, onSelect: () => change((y) => { cornersAddon(y, k); }) } as Item,
+        { key: "del", icon: "trash", danger: true, label: t("เอาตัวนี้ออก", "Remove this part"), onSelect: () => { const old = { ...ad }; c.clear(); change((y) => removeAddon(y, k)); c.undoToast(t("เอาอะไหล่ออกแล้ว", "Part removed"), () => change((y) => restoreAddon(y, old))); } } as Item,
+      ] : []), { type: "divider", key: "d-more" }, views, ...back] };
+  }
   if (id && m.shown(id)) {
     const pid = id as PieceId, mine = seams.filter((x) => x.edges[pid] || x.ids.includes(id)), p = pocketOf(S, id), items: Item[] = [];
     items.push({ key: "edit", icon: "pencil", label: canEdit ? t("แก้ชิ้นนี้", "Edit this piece") : t("ดูชิ้นนี้", "View this piece"), disabled: c.sel === id, onSelect: () => c.pick(id) });
@@ -73,6 +90,7 @@ export function menuFor(c: MenuCtx, q: Target): { title: string; items: Item[] }
     } else if (canEdit) {
       const at = q.at, ed = m.isEdit(id) ? (id as EditId) : null, grp = GROUP_OF[id] && m.groups.includes(GROUP_OF[id]!) ? GROUP_OF[id]! : null, lab = id === "F" ? m.handles("TR").find((h) => h.k === "lxy") : undefined;
       if (at && m.hosts.includes(pid)) items.push({ key: "add", type: "submenu", icon: "plus", label: full ? t(`ช่องครบ ${MAX_POCKETS} แล้ว`, `All ${MAX_POCKETS} pockets used`) : t("เพิ่มช่องตรงนี้", "Add a pocket here"), disabled: full, items: pocketItems((y, k) => addPocketAt(y, m, k, pid, at)) });
+      if (at && addHosts(m).includes(pid)) { const crowded = S.ad.length >= MAX_ADDONS; items.push({ key: "hwadd", type: "submenu", icon: "tool", label: crowded ? t(`อะไหล่ครบ ${MAX_ADDONS} ตัวแล้ว`, `All ${MAX_ADDONS} parts used`) : t("วางอะไหล่ตรงนี้", "Place hardware here"), disabled: crowded, items: (Object.keys(ADD_GROUP) as AddGroup[]).flatMap((g, i): Item[] => [...(i ? [{ type: "divider", key: `dg-${g}` } as Item] : []), { type: "section", key: `sg-${g}`, label: t(...ADD_GROUP[g]) } as Item, ...ADD_KINDS.filter((x) => x !== "model" && addDef(x).group === g).slice(0, 5).map((x): Item => ({ key: `ad-${x}`, label: t(...ADDONS[x].name), onSelect: () => { let n: PartId | null = null; change((y) => { n = addNew(y, m, x, pid, at); }); if (n) c.pick(n); } }))]) }); }
       if (at && lab) items.push({ key: "label", icon: "tag", label: t("ย้ายป้ายมาตรงนี้", "Move the label here"), onSelect: () => change((y) => m.move("TR", "lxy", at[0] - lab.p[0], at[1] - lab.p[1], JSON.parse(JSON.stringify(y)) as ReverseState)) });
       if (ed) { const e = m.eff(ed); items.push({ key: "reset", icon: "refresh", label: t("คืนค่าที่ดัดไว้", "Reset reshaping"), disabled: Object.keys(EDIT_BASE[MAIN[ed] ?? ed]).every((k) => e[k] === EDIT_BASE[ed][k]), onSelect: () => change((y) => resetPiece(y, ed)) }); }
       if (grp) items.push({ key: "off", icon: "trash", danger: true, label: t(`เอา${GROUP_NAME[grp][0]}ออก`, `Remove ${GROUP_NAME[grp][1].toLowerCase()}`), onSelect: () => { c.clear(); change((y) => toggleGroup(y, grp)); c.undoToast(t(`เอา${GROUP_NAME[grp][0]}ออกแล้ว`, `${GROUP_NAME[grp][1]} removed`), () => change((y) => { if (y.off[grp]) toggleGroup(y, grp); })); } });
