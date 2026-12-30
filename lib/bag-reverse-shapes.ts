@@ -13,6 +13,7 @@ import {
   areaText, box, clamp, cornerR, edgeRow, f1, finishOf, fixedHint, fixedName, flapModel, flapToProject, halfAt, lineLen, n3, plateShape, r1, rawEdgeSeam, segLine, sideLine,
   type BagModel, type BagSeam, type CutKey, type EdgeKey, type EditId, type EditValues, type FixedPiece, type GroupId, type Handle, type HwRow, type L2, type Maker, type Mark, type Mismatch, type PartId, type PieceDraw, type PieceId, type Plate, type PlateId, type ReverseState, type SizeKey, type SizeRow,
 } from "@/lib/bag-reverse";
+import { zipName } from "@/lib/bag-reverse-look";
 import { FINISH_ALLOW, SHAPES, X_LIM, X_NAME, type XKey } from "@/lib/bag-reverse-kinds";
 import { pocketPieces, withPockets, type PocketModel } from "@/lib/bag-reverse-pockets";
 
@@ -206,7 +207,7 @@ export function shapeModel(get: () => ReverseState) {
     const S = get(), h = S.hw, o: ReturnType<BagModel["supplies"]> = [], cmT = (n: number): L2 => [`${f1(n)} ซม.`, `${f1(n)} cm`], pcs = (n: number): L2 => [`${n} ชิ้น`, `${n} pcs`], m = { piece, count }, ids = ORDER.filter((i) => shown(i) && i !== "BN");
     o.push({ slot: "outer", name: ["ผ้าตัวนอก", "Outer cloth"], amount: areaText(m, ids.filter((i) => !LINING_IDS[i])) });
     if (ids.some((i) => LINING_IDS[i])) o.push({ slot: "lining", name: ["ผ้าซับใน", "Lining cloth"], amount: areaText(m, ids.filter((i) => LINING_IDS[i])) });
-    if (ring || pouch) o.push({ slot: "zip", name: ZIP_KIND[h.zip], amount: cmT(zipLen() + 2) }, { slot: "pull", name: PULL_KIND[h.pull], amount: ["1 ชุด", "1 set"] });
+    if (ring || pouch) o.push({ slot: "zip", name: zipName(S), amount: cmT(zipLen() + 2) }, { slot: "pull", name: PULL_KIND[h.pull], amount: ["1 ชุด", "1 set"] });
     if (h.lab !== "none") o.push({ slot: "lab", name: LAB_KIND[h.lab], amount: ["1 ชิ้น", "1 pc"] });
     if (on("loop")) { if (h.strap !== "fab") o.push({ slot: "strap", name: STRAP_KIND[h.strap], amount: cmT(S.hz.strapL / 10) }); o.push({ slot: "ring", name: ["ห่วงคล้องสาย", "Strap ring"], amount: pcs(2) }); }
     if (shape === "backpack" && on("hand")) o.push({ slot: "strap", name: ["สายปรับและตัวเลื่อน", "Adjuster webbing and slider"], amount: ["2 ชุด", "2 sets"] });

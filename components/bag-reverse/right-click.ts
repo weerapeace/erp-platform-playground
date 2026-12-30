@@ -5,16 +5,18 @@
 import type { ContextMenuItem as Item } from "@/components/context-menu";
 import { FINISH_KEYS, FINISH_NAME, MAX_POCKETS, POCKET_NAME, type PocketKind } from "@/lib/bag-reverse-kinds";
 import { addPocket, addPocketAt, centrePocket, duplicatePocket, pocketOf, removePocket, restorePocket, setPocketHost, setPocketKind, type PocketModel } from "@/lib/bag-reverse-pockets";
-import { EDIT_BASE, GROUP_NAME, GROUP_OF, MAIN, finishOf, resetPiece, seamSig, seamSure, setFinish, toggleGroup, type EditId, type PartId, type PieceId, type ReverseState } from "@/lib/bag-reverse";
+import { EDIT_BASE, GROUP_NAME, GROUP_OF, MAIN, PULL_KIND, ZIP_KIND, finishOf, resetPiece, seamSig, seamSure, setFinish, toggleGroup, type EditId, type PartId, type PieceId, type ReverseState } from "@/lib/bag-reverse";
+import { zipSize } from "@/lib/bag-reverse-look";
 import type { Pt } from "@/lib/pattern-shape";
 import type { Change } from "./panels";
 
 /** สิ่งที่อยู่ตรงจุดที่คลิก: at = จุดบนชิ้น (ซม.) */
-export type Target = { seam?: string; id?: PartId | null; at?: Pt | null };
+export type Target = { /** ซิปที่ชี้อยู่ (main / q1…) */ zip?: string; seam?: string; id?: PartId | null; at?: Pt | null };
 export type MenuCtx = {
   S: ReverseState; m: PocketModel; t: (th: string, en: string) => string; canEdit: boolean; userName: string; change: Change; sel: PartId | null; seamOpen: string | null;
   pick: (id: PartId) => void; seam: (k: string) => void; clear: () => void; undoToast: (msg: string, back: () => void) => void;
   view: { grav: 0 | 1 | 2; setGrav: (g: 0 | 1 | 2) => void; ex: number; setEx: (n: number) => void; lining: boolean; setLining: () => void; turns: readonly { key: string; name: string; go: () => void }[] };
+  zips: { get: (k: string) => number; set: (k: string, to: number) => void };
   undo: (() => void) | null; redo: (() => void) | null;
 };
 const KINDS = Object.keys(POCKET_NAME) as PocketKind[], POCKET_ICON: Record<PocketKind, string> = { zip: "minus", patch: "square", card: "stack-2" };
@@ -43,6 +45,17 @@ export function menuFor(c: MenuCtx, q: Target): { title: string; items: Item[] }
   }
 
   const id = q.id ?? null;
+  if (q.zip) {
+    const z = q.zip, now = c.zips.get(z), pocket = id && id !== "TR" ? id : null;
+    return { title: pocket ? `${t("ซิป", "Zip")} ${t(...m.name(pocket))}` : t("ซิป", "Zip"), items: [
+      { key: "z-open", icon: "chevron-right", label: t("รูดเปิดสุด", "Open fully"), disabled: now > 0.99, onSelect: () => c.zips.set(z, 1) }, { key: "z-shut", icon: "chevron-left", label: t("รูดปิดสุด", "Close fully"), disabled: now < 0.01, onSelect: () => c.zips.set(z, 0) },
+      ...(canEdit ? [
+        { key: "z-pull", type: "submenu", icon: "arrows-exchange", label: t("เปลี่ยนตัวดึง", "Change the pull"), items: Object.entries(PULL_KIND).map(([k, n]): Item => ({ key: `zp-${k}`, type: "radio", label: t(...n), checked: S.hw.pull === k, onSelect: () => { if (S.hw.pull !== k) change((y) => { y.hw.pull = k; }); } })) } as Item,
+        { key: "z-kind", type: "submenu", icon: "arrows-exchange", label: t("เปลี่ยนชนิดซิป", "Change the zip type"), items: Object.entries(ZIP_KIND).map(([k, n]): Item => ({ key: `zk-${k}`, type: "radio", label: t(...n), checked: S.hw.zip === k, onSelect: () => { if (S.hw.zip !== k) change((y) => { y.hw.zip = k; y.hz.zipS = zipSize(k, y.hz.zipS); }); } })) } as Item,
+      ] : []),
+      { key: "hw", icon: "tool", label: t("เลือกอะไหล่และขนาด", "Choose hardware and sizes"), onSelect: () => { if (c.sel !== "TR") c.pick("TR"); } },
+      ...(pocket ? [{ key: "edit", icon: "pencil", label: t("แก้ช่องนี้", "Edit this pocket"), disabled: c.sel === pocket, onSelect: () => c.pick(pocket) } as Item] : []), views, ...back] };
+  }
   if (id === "TR") return { title: t("อะไหล่", "Hardware"), items: [{ key: "hw", icon: "tool", label: t("เลือกอะไหล่และขนาด", "Choose hardware and sizes"), onSelect: () => { if (c.sel !== "TR") c.pick("TR"); } }, views, ...back] };
   if (id && m.shown(id)) {
     const pid = id as PieceId, mine = seams.filter((x) => x.edges[pid] || x.ids.includes(id)), p = pocketOf(S, id), items: Item[] = [];

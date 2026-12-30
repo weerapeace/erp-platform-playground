@@ -21,6 +21,7 @@ import {
 import { isPocket, type PocketModel } from "@/lib/bag-reverse-pockets";
 import { FinishPicker, PocketEdit, PocketList } from "./pocket-panel";
 import { SeamArt } from "./seam-art";
+import { PullPick, ZipPick } from "./zip-panel";
 
 const ModelPicker = dynamic(() => import("@/components/model-library/picker").then((x) => x.ModelPicker), { ssr: false });   // โหลดเมื่อกดเลือกโมเดล
 
@@ -171,7 +172,7 @@ export function HwPanel({ S, m, canEdit, canCost, change, moldFailed }: PanelPro
     return (
       <Section key={slot} title={t(...title)} right={buy && <span className="text-xs tabular-nums text-slate-500">{t(...buy.amount)}</span>}>
         {gone ? <p className="text-xs text-slate-500">{t(...gone)}</p> : <>
-          {kinds && <div className="flex flex-wrap gap-1.5">{Object.entries(kinds).map(([k, n]) => <button key={k} type="button" disabled={!canEdit} aria-pressed={kind === k} onClick={() => change((s) => { s.hw[slot as HwSlot] = k; })} className={`${BTN} ${kind === k ? picked : idle}`}>{t(...n)}</button>)}</div>}
+          {slot === "zip" ? <ZipPick S={S} canEdit={canEdit} change={change} /> : slot === "pull" ? <PullPick S={S} canEdit={canEdit} change={change} /> : kinds && <div className="flex flex-wrap gap-1.5">{Object.entries(kinds).map(([k, n]) => <button key={k} type="button" disabled={!canEdit} aria-pressed={kind === k} onClick={() => change((s) => { s.hw[slot as HwSlot] = k; })} className={`${BTN} ${kind === k ? picked : idle}`}>{t(...n)}</button>)}</div>}
           {kind !== "none" && <>
             {canEdit ? <div className="flex items-center gap-1.5"><div className="min-w-0 flex-1"><ComponentPicker sku={got?.code ?? ""} name={got?.name ?? ""} imageKey={got?.image} placeholder={t("เลือกของจริงจากวัตถุดิบ", "Pick the real material")} onPick={(c: BomComponent) => change((s) => { s.mat[slot] = { id: c.id, code: c.code, name: c.name, image: c.image_key }; })} /></div>
               {got && <button type="button" aria-label={t(`เอาวัตถุดิบ${title[0]}ออก`, `Clear ${title[1].toLowerCase()} material`)} onClick={() => change((s) => { delete s.mat[slot]; })} className={`${BTN} ${idle}`}><Icon value="i:x" /></button>}</div>

@@ -7,8 +7,9 @@
  */
 import type { Three } from "@/lib/three-loader";
 import { ZIPBOX_FRONT, ZIPBOX_RIM } from "@/lib/bag-kits";
-import { FINISH_HEX, partOf, type BagLook, type Finish, type LookPart, type Mood, type Pull } from "@/lib/bag-look";
+import { FINISH_HEX, partOf, type BagLook, type Finish, type LookPart, type Pull } from "@/lib/bag-look";
 import { surfaceOf } from "@/components/fabric-lay/surface-tex";
+import { MOOD, moodRoom } from "./mood";
 
 export type BagDims = { W: number; H: number; D: number; r: number; handLen: number; handW: number };
 export type BagView = "iso" | "front" | "back" | "top" | "inside";
@@ -24,13 +25,6 @@ type Walk = [any, any, any];   // จุด · ทิศตามแนว · �
 const PI = Math.PI, clamp01 = (t: number) => Math.max(0, Math.min(1, t)), ease = (t: number) => t * t * (3 - 2 * t);
 const still: Fold = (x, y, z) => [x, y, z];
 const VIEW: Record<BagView, [number, number]> = { iso: [0.5, 0.2], front: [0, 0.05], back: [PI, 0.08], top: [0.45, 0.8], inside: [0.25, 0.55] };
-/** พื้นหลัง · สีไฟ · แรงไฟหลัก · แสงรอบ · แผงไฟสะท้อน [x,y,z,ขนาด,แรง,ขาว] · แสงฉาก */
-const MOOD: Record<Mood, { bg: string; sun: string; key: number; hemi: number; box: number[][]; env: number }> = {
-  studio: { bg: "#f4f2f0", sun: "#ffffff", key: 0.62, hemi: 0.27, box: [[60, 50, 40, 50, 4, 1], [-70, 30, 20, 40, 1.9, 1], [0, 80, 0, 60, 2.4, 1], [45, 12, 80, 46, 1.2, 1]], env: 0.28 },
-  soft: { bg: "#faf3f1", sun: "#fff8f4", key: 0.34, hemi: 0.27, box: [[0, 90, 0, 150, 1.9, 1], [80, 20, 30, 80, 1.1, 1], [-80, 20, 30, 80, 1.1, 1], [45, 12, 80, 46, 1, 1]], env: 0.3 },
-  sun: { bg: "#f6e6d2", sun: "#ffd9a3", key: 1, hemi: 0.14, box: [[80, 30, 40, 34, 5.6, 0], [-60, 40, -20, 60, 0.9, 1], [45, 12, 80, 46, 1.2, 0]], env: 0.22 },
-  dark: { bg: "#231d20", sun: "#ffeef0", key: 0.8, hemi: 0.1, box: [[75, 35, 10, 22, 6.4, 1], [-75, 35, 10, 16, 5.6, 1], [0, 85, -20, 40, 1.6, 1], [45, 12, 80, 30, 1.2, 1]], env: 0.16 },
-};
 const TOOTH = { plastic: { gap: 0.3, w: 0.17, d: 0.3, h: 0.2 }, metal: { gap: 0.24, w: 0.12, d: 0.3, h: 0.17 }, coil: { gap: 0.17, w: 0.09, d: 0.2, h: 0.13 } };
 
 function canvas(w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
@@ -99,15 +93,9 @@ export function createBagEngine(T: Three, el: HTMLCanvasElement, image: (key: st
   // ── แสง + เงาสะท้อน
   const pmrem = new T.PMREMGenerator(rd); let envRT: any = null, envKey = "";
   function lights(l: BagLook["light"]) {
-    const m = MOOD[l.mood], a = (l.dir * PI) / 180 - 0.6, key = `${l.mood}${l.dir}`;
+    const m = MOOD[l.mood], key = `${l.mood}${l.dir}`;
     if (key !== envKey) {
-      envKey = key; const s = new T.Scene(); s.background = new T.Color(m.env, m.env, m.env); const junk: any[] = [];
-      for (const [x, y, z, size, p, white] of m.box) {
-        const o = new T.Mesh(new T.PlaneGeometry(size, size * 1.3), new T.MeshBasicMaterial({ color: new T.Color(p, p * (white ? 1 : 0.8), p * (white ? 1 : 0.55)), side: 2 }));
-        o.position.set(x * Math.cos(a) - z * Math.sin(a), y, x * Math.sin(a) + z * Math.cos(a)); o.lookAt(0, 0, 0); s.add(o); junk.push(o);
-      }
-      const floor = new T.Mesh(new T.PlaneGeometry(400, 400).rotateX(-PI / 2), new T.MeshBasicMaterial({ color: lin(m.bg).multiplyScalar(0.28) })); floor.position.y = -60; s.add(floor); junk.push(floor);
-      const old = envRT; envRT = pmrem.fromScene(s, 0.02, 1, 1000); scene.environment = envRT.texture; old?.dispose(); junk.forEach((o) => { o.geometry.dispose(); o.material.dispose(); });
+      envKey = key; const room = moodRoom(T, l), old = envRT; envRT = pmrem.fromScene(room.scene, 0.02, 1, 1000); scene.environment = envRT.texture; old?.dispose(); room.free();
     }
     sun.color = lin(m.sun); sun.intensity = (m.key * l.power) / 100; hemi.intensity = (m.hemi * l.power) / 100;
     ground.material.opacity = ((l.mood === "dark" ? 0.75 : 0.38) * l.shadow) / 100; contact.material.opacity = Math.min(1, l.shadow / 75); sun.shadow.radius = l.mood === "sun" ? 2 : 7;
@@ -191,8 +179,8 @@ export function createBagEngine(T: Three, el: HTMLCanvasElement, image: (key: st
 
     const add = (g: any, m: any, part: PickPart, shadow: 0 | 1 | 2 = 1) => { const o = new T.Mesh(g, m); o.castShadow = shadow !== 0; o.receiveShadow = shadow !== 2; o.userData.part = part; bag.add(o); return o; };
     const hide = (which: LookPart) => {
-      const q = partOf(look, which), s = surfaceOf(q.tex), rep = s ? 1 / ((s.cm * q.grain) / 100) : 1;
-      const layer = (kind: "bump" | "shade") => (s ? cached(`${q.tex}|${kind}|${q.grain}`, () => { const t = tex(s[kind], false); t.repeat.set(rep, rep); return t; }) : null);
+      const q = partOf(look, which), s = surfaceOf(q.tex), rep = s ? 1 / ((s.cm * q.grain) / 100) : 1, repH = s ? 1 / ((s.cmH * q.grain) / 100) : 1;
+      const layer = (kind: "bump" | "shade") => (s ? cached(`${q.tex}|${kind}|${q.grain}`, () => { const t = tex(s[kind], false); t.repeat.set(rep, repH); return t; }) : null);
       return new T.MeshPhysicalMaterial({ color: lin(q.color), roughness: 1 - (0.88 * q.gloss) / 100, side: 2, ...(s ? { bumpMap: layer("bump"), bumpScale: ((s.height * q.deep) / 50) * (q.grain / 100), map: q.deep > 0 ? layer("shade") : null } : {}), clearcoat: q.gloss > 70 ? (q.gloss - 70) / 30 : 0, clearcoatRoughness: 0.08 });
     };
     const metal = (f: Finish, c: string) => (f === "match" ? new T.MeshStandardMaterial({ color: lin(c), roughness: 0.32 }) : new T.MeshStandardMaterial({ color: lin(FINISH_HEX[f]), metalness: 1, roughness: 0.2, envMapIntensity: 1.6 }));
@@ -308,4 +296,3 @@ export function createBagEngine(T: Three, el: HTMLCanvasElement, image: (key: st
     dispose: () => { for (const g of [bag, person, ground, contact]) g.traverse((m: any) => { m.geometry?.dispose(); m.material?.dispose(); }); texCache.forEach((t) => t.dispose()); contact.material.map.dispose(); envRT?.dispose(); pmrem.dispose(); rd.dispose(); rd.forceContextLoss(); },
   };
 }
-export const moodBg = (m: Mood) => MOOD[m].bg;

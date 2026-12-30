@@ -12,7 +12,9 @@ import type { KitParams } from "@/lib/bag-kits";
 import type { BagLook } from "@/lib/bag-look";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { loadThree } from "@/lib/three-loader";
-import { createBagEngine, moodBg, type BagDims, type BagEngine, type BagView, type PickPart } from "./engine";
+import { useSurfaceVersion } from "@/components/fabric-lay/surface-tex";
+import { moodBg } from "./mood";
+import { createBagEngine, type BagDims, type BagEngine, type BagView, type PickPart } from "./engine";
 
 export const kitDims = (p: KitParams): BagDims => ({ W: p.W, H: p.H, D: p.D, r: p.r, handLen: p.Lh, handW: p.wh });
 export type BagStageApi = { shot: (v: BagView, size: number, open?: number) => HTMLCanvasElement };
@@ -58,7 +60,8 @@ export function BagLookStage({ dims, look, up, onUp, onPick, onApi, height = "h-
     }).catch(() => { if (!dead) setState("failed"); });
     return () => { dead = true; ro?.disconnect(); cancelAnimationFrame(raf.current); cancelAnimationFrame(anim.current); raf.current = 0; apiRef.current?.(null); eng.current?.dispose(); eng.current = null; };
   }, [paint]);
-  useEffect(() => { paint(); }, [dims, look, up, open, paint]);
+  const skins = useSurfaceVersion();
+  useEffect(() => { paint(); }, [dims, look, up, open, skins, paint]);
 
   const play = () => {
     cancelAnimationFrame(anim.current);

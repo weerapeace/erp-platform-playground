@@ -8,7 +8,7 @@
 import type { Pt } from "@/lib/pattern-shape";
 import { BACK_TAB, LINING_IDS, MAIN, clamp, halfAt, type FlapModel, type Fabric, type PieceId, type Plate } from "@/lib/bag-reverse";
 
-export type ClothView = { open: number; grav: 0 | 1 | 2; ex: number };
+export type ClothView = { open: number; grav: 0 | 1 | 2; ex: number; /** รูดซิปหลักเปิดไปแค่ไหน 0–1 */ zip?: number };
 /** [x, y, z, nx, ny, nz] */
 export type Spot = number[];
 type Id2 = (i: number, j: number) => number;

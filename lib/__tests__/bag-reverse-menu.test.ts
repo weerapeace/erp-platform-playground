@@ -8,7 +8,7 @@ import { modelFor, reverseToProject } from "@/lib/bag-reverse-shapes";
 
 function setup(shape: ShapeKey, canEdit = true) {
   const box = { S: newReverse(shape) as ReverseState, edits: 0, picked: [] as PartId[], back: null as null | (() => void) }, m = modelFor(() => box.S), no = () => {};
-  const ctx = (): MenuCtx => ({ S: box.S, m, t: (a) => a, canEdit, userName: "ช่าง", sel: null, seamOpen: null, change: (fn) => { box.edits++; box.S = structuredClone(box.S); fn(box.S); }, pick: (id) => box.picked.push(id), seam: no, clear: no, undoToast: (_, f) => { box.back = f; },
+  const ctx = (): MenuCtx => ({ S: box.S, m, t: (a) => a, canEdit, userName: "ช่าง", sel: null, seamOpen: null, zips: { get: () => 0, set: () => {} }, change: (fn) => { box.edits++; box.S = structuredClone(box.S); fn(box.S); }, pick: (id) => box.picked.push(id), seam: no, clear: no, undoToast: (_, f) => { box.back = f; },
     view: { grav: 1, setGrav: no, ex: 0, setEx: no, lining: false, setLining: no, turns: [{ key: "a", name: "หน้า", go: no }] }, undo: null, redo: null });
   return { box, m, open: (q: Target) => menuFor(ctx(), q).items };
 }

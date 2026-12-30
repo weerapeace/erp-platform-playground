@@ -15,8 +15,9 @@ import { RangeInput } from "@/components/range-input";
 import { SaveButton } from "@/components/save-button";
 import { SearchableSelect } from "@/components/searchable-select";
 import { AssetPicker } from "@/components/asset-picker";
+import { GRAIN } from "@/lib/surface-skins";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
-import { surfaceThumb } from "@/components/fabric-lay/surface-tex";
+import { surfaceThumb, useSurfaceVersion } from "@/components/fabric-lay/surface-tex";
 import type { KitParams } from "@/lib/bag-kits";
 import { FINISHES, FINISH_HEX, HANDS, LININGS, LOOK_DEFAULT, LOOK_PHOTO_THB, LOOK_PARTS, LOOK_SCENES, LOOK_TEX, MAX_LOOK_PHOTOS, MOODS, PULLS, TAGS, TEETH, lookHardware, mergeLookTrims, partOf, type BagLook, type LookPart, type LookScene, type PartLook } from "@/lib/bag-look";
 import { apiFetch } from "@/lib/api";
@@ -61,7 +62,7 @@ export function BagLookModal({ open, onClose, kparams, look: saved, readonly = f
   const [scene, setScene] = useState<LookScene>("studio");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState<string | null>(null);
-  const t = useT();
+  const t = useT(); useSurfaceVersion();
   const [hist, setHist] = useState<{ list: BagLook[]; at: number }>({ list: [saved], at: 0 });
   const look = hist.list[hist.at];
   const lastEdit = useRef({ tag: "", at: 0 });
@@ -156,7 +157,7 @@ export function BagLookModal({ open, onClose, kparams, look: saved, readonly = f
             {part !== "body" && <label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" data-look-same className="h-4 w-4 accent-blue-600" disabled={readonly} checked={same} onChange={(e) => { const on = e.target.checked; edit((l) => ({ ...l, parts: { ...l.parts, [part]: on ? null : { ...l.parts.body } } })); }} />{t("เหมือนตัวกระเป๋า", "Same as the body")}</label>}
             {!same && <>
               <Tiles label={t("ผิววัสดุ", "Surface")} ro={readonly} value={q.tex} onChange={(tex) => setQ({ tex })} items={LOOK_TEX.map((x) => ({ key: x.key, label: t(x.th, x.en), pic: <img src={surfaceThumb(x.key, q.color, q.gloss)} alt="" className="h-full w-full object-cover" /> }))} />
-              {slider(t("ความเงา", "Gloss"), q.gloss, 0, 100, 5, "%", (gloss) => setQ({ gloss }, "gloss"), 45)}{slider(t("ขนาดลาย", "Grain size"), q.grain, 50, 200, 10, "%", (grain) => setQ({ grain }, "grain"), 100)}{slider(t("ความนูนของลาย", "Grain depth"), q.deep, 0, 150, 10, "%", (deep) => setQ({ deep }, "deep"), 60)}
+              {slider(t("ความเงา", "Gloss"), q.gloss, 0, 100, 5, "%", (gloss) => setQ({ gloss }, "gloss"), 45)}{slider(t("ขนาดลาย", "Grain size"), q.grain, GRAIN.min, GRAIN.max, 5, "%", (grain) => setQ({ grain }, "grain"), 100)}{slider(t("ความนูนของลาย", "Grain depth"), q.deep, 0, 150, 10, "%", (deep) => setQ({ deep }, "deep"), 60)}
               {color(t("สี", "Colour"), q.color, (c) => setQ({ color: c }))}
             </>}
             {part === "body" && <>{color(t("สีด้าย", "Thread colour"), look.thread, (thread) => edit((l) => ({ ...l, thread })))}

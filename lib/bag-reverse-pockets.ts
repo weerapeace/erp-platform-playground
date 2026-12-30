@@ -8,7 +8,8 @@ import { ZIP_BAG_MARGIN, POCKET_HEM, pocketPlan } from "@/lib/pattern-lining";
 import type { ProjectPiece } from "@/lib/pattern-project";
 import type { Seam } from "@/lib/pattern-seams";
 import type { Pt } from "@/lib/pattern-shape";
-import { RV, areaText, box, clamp, f1, halfAt, n3, type BagModel, type BagSeam, type EdgeKey, type Handle, type L2, type Mark, type PartId, type PieceDraw, type PieceId, type PlateId, type ReverseState } from "@/lib/bag-reverse";
+import { zipName } from "@/lib/bag-reverse-look";
+import { PULL_KIND, RV, ZIP_KIND, areaText, box, clamp, f1, halfAt, n3, type BagModel, type BagSeam, type EdgeKey, type Handle, type L2, type Mark, type PartId, type PieceDraw, type PieceId, type PlateId, type ReverseState } from "@/lib/bag-reverse";
 import { MAX_POCKETS, POCKET_NAME, SHAPES, pocketEdge, pocketId, type Pocket, type PocketKind } from "@/lib/bag-reverse-kinds";
 
 /** สูงของช่องซิปสำเร็จ (ซม.) และระยะที่ช่องบัตรแต่ละชั้นเหลื่อมกัน */
@@ -91,12 +92,13 @@ export function withPockets(b: BagModel): PocketModel {
       const ids = m.ids().filter((i) => i !== "BN"), o = list.map((s) => (s.slot === "outer" ? { ...s, amount: areaText(m, ids.filter((i) => !m.isLin(i))) } : s.slot === "lining" ? { ...s, amount: areaText(m, ids.filter((i) => m.isLin(i))) } : s));
       if (!o.some((s) => s.slot === "lining") && ids.some((i) => m.isLin(i))) o.splice(1, 0, { slot: "lining", name: ["ผ้าซับใน", "Lining cloth"], amount: areaText(m, ids.filter((i) => m.isLin(i))) });
       const zips = ps.filter((p) => p.kind === "zip"), cm = zips.reduce((q, p) => q + p.w + 1, 0);
-      if (zips.length) { const z = o.find((s) => s.slot === "zip"); if (z) z.amount = [`${z.amount[0]} + ช่องเพิ่ม ${f1(cm)} ซม.`, `${z.amount[1]} + pockets ${f1(cm)} cm`]; else o.push({ slot: "zip", name: ["ซิปช่องเพิ่ม", "Pocket zips"], amount: [`${f1(cm)} ซม.`, `${f1(cm)} cm`] }); }
+      if (zips.length) { const z = o.find((s) => s.slot === "zip"); if (z) z.amount = [`${z.amount[0]} + ช่องเพิ่ม ${f1(cm)} ซม.`, `${z.amount[1]} + pockets ${f1(cm)} cm`]; else o.push({ slot: "zip", name: zipName(S()), amount: [`${f1(cm)} ซม.`, `${f1(cm)} cm`] }); const p = o.find((s) => s.slot === "pull"), n = zips.length + (p ? 1 : 0); if (p) p.amount = [`${n} ชุด`, `${n} sets`]; else o.splice(o.findIndex((s) => s.slot === "zip") + 1, 0, { slot: "pull", name: PULL_KIND[S().hw.pull], amount: [`${n} ชุด`, `${n} set${n > 1 ? "s" : ""}`] }); }
       return o;
     },
     rows() {
       const o = b.rows(), z = S().pk.some((p) => p.kind === "zip"), row = o.find((r) => r.slot === "zip");
-      if (z && row?.gone) delete row.gone; else if (z && !row) o.unshift({ slot: "zip", title: ["ซิป", "Zip"] });
+      if (z && row?.gone) delete row.gone; else if (z && !row) o.unshift({ slot: "zip", title: ["ซิป", "Zip"], kinds: ZIP_KIND });
+      const pull = o.find((r) => r.slot === "pull"); if (z && pull?.gone) delete pull.gone; else if (z && !pull) o.splice(o.findIndex((r) => r.slot === "zip") + 1, 0, { slot: "pull", title: ["ตัวดึงซิป", "Zip pull"], kinds: PULL_KIND });
       if (!o.some((r) => r.slot === "lining") && m.ids().some((i) => m.isLin(i))) o.push({ slot: "lining", title: ["ผ้าซับใน", "Lining cloth"] });
       return o;
     },

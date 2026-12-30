@@ -17,7 +17,7 @@ import { creasedMesh } from "@/lib/mesh-simplify";
 import { foldPos } from "@/lib/bag-close";
 import { FoldBar, loadClose, type Bag3dFold } from "./bag-fold";
 import { CarryBar, makeCarry, readWeight, saveWeight, type Carry } from "./bag-carry";
-import { surfaceOf, surfaceScale } from "./surface-tex";
+import { surfaceOf, surfaceScale, useSurfaceVersion } from "./surface-tex";
 import { BG3D, DEFAULT_LIGHT, DEFAULT_MAT, LIGHT_PRESETS, cleanLight, kelvinRgb, turnUv, type Bg3d, type Light3d, type Mat3d } from "@/lib/fabric-lay-3d";
 
 // ค่าแสงร่วมทุกจอ 3D ในหน้า · จำในเครื่อง
@@ -108,6 +108,7 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
   const [cTried, setCTried] = useState(false);   // เคยจับแล้ว = ซ่อนคำแนะนำ
   const [cWeight, setCWeight] = useState(4);
   useEffect(() => setCWeight(readWeight()), []);
+  const skins = useSurfaceVersion();   // ภาพผิวจริงโหลดเสร็จ → สร้างชิ้นใหม่
   const altOnRef = useRef(altOn); altOnRef.current = altOn;
   // ข้อ 6 (2026-12-18): ชี้เมาส์บนโมเดล = โชว์ชื่อชิ้น (มือถือไม่มี)
   const [tip, setTip] = useState<{ x: number; y: number; label: string } | null>(null);
@@ -352,7 +353,7 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
     if (st.current) build();
     else { const tm = setInterval(() => { if (st.current) { clearInterval(tm); st.current.build = build; build(); } }, 60); return () => clearInterval(tm); }
     return undefined;
-  }, [parts]);
+  }, [parts, skins]);
 
   // โมเดลตอนเปิด: ประกอบเข้ากลุ่มที่ 2 · เปลี่ยนภาพเมื่อ altOn เปลี่ยน
   useEffect(() => {
@@ -369,7 +370,7 @@ export function Bag3DView({ fold, live, parts, height = 320, fill = false, onApi
     if (go()) return undefined;
     const tm = setInterval(() => { if (go()) clearInterval(tm); }, 60);
     return () => clearInterval(tm);
-  }, [alt]);
+  }, [alt, skins]);
   useEffect(() => {
     const want = altOn && !!alt?.length ? 1 : 0;
     const go = () => {
@@ -527,7 +528,7 @@ function surfaceProps(T: any, mt: Mat3d | undefined): Record<string, any> {
 /** uv ของชิ้นที่มีลายผิว: 1 หน่วย = 1 ช่องลาย (ขนาดจริงเท่ากันทุกชิ้น) */
 function surfaceUv(p: Bag3dPart, mt: Mat3d | undefined): Float32Array | null {
   const s = mt?.surface ? surfaceOf(mt.surface) : null; if (!s || p.uv.length * 3 !== p.pos.length * 2) return null;
-  const [ku, kv] = surfaceScale(p.pos, p.uv, p.idx, s.cm * (mt!.scale ?? 1)), out = new Float32Array(p.uv.length);
+  const [ku, kv] = surfaceScale(p.pos, p.uv, p.idx, s.cm * (mt!.scale ?? 1), s.cmH * (mt!.scale ?? 1)), out = new Float32Array(p.uv.length);
   for (let i = 0; i < out.length; i += 2) { out[i] = p.uv[i] * ku; out[i + 1] = p.uv[i + 1] * kv; }
   return out;
 }

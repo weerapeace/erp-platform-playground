@@ -7,13 +7,14 @@
  * ใช้ที่: components/bag-look-3d · app/pattern-studio/[id]/editor · เทสต์ lib/__tests__/bag-look.test.ts · คู่มือ docs/bag-look-3d.md
  */
 import type { ProjectTrim, TrimMat } from "@/lib/pattern-trims";
+import { GRAIN, SKINS, type SkinKey } from "@/lib/surface-skins";
 
 type Opt<K extends string> = { key: K; th: string; en: string };
 const opts = <K extends string>(rows: [K, string, string][]): Opt<K>[] => rows.map(([key, th, en]) => ({ key, th, en }));
 
-export type LookTex = "leather-smooth" | "leather-grain" | "pu-cross" | "croc" | "quilt" | "canvas-coarse" | "suede";
-export const LOOK_TEX = opts<LookTex>([["leather-smooth", "หนังเรียบ", "Smooth leather"], ["leather-grain", "ลายลิ้นจี่", "Pebble grain"], ["pu-cross", "ซาฟเฟียโน", "Saffiano"], ["croc", "ลายจระเข้", "Croc"], ["quilt", "เย็บข้าวหลามตัด", "Quilted"], ["canvas-coarse", "แคนวาส", "Canvas"], ["suede", "หนังกลับ", "Suede"]]);
-export type PartLook = { color: string; tex: LookTex; /** เงา 0–100 */ gloss: number; /** ขนาดลาย 50–200 % */ grain: number; /** ความนูน 0–150 % */ deep: number };
+export type LookTex = "leather-smooth" | "leather-grain" | "pu-cross" | "croc" | "quilt" | "canvas-coarse" | "suede" | SkinKey;
+export const LOOK_TEX = opts<LookTex>([["leather-smooth", "หนังเรียบ", "Smooth leather"], ["leather-grain", "ลายลิ้นจี่", "Pebble grain"], ["pu-cross", "ซาฟเฟียโน", "Saffiano"], ["croc", "ลายจระเข้", "Croc"], ["quilt", "เย็บข้าวหลามตัด", "Quilted"], ["canvas-coarse", "แคนวาส", "Canvas"], ["suede", "หนังกลับ", "Suede"], ...SKINS.map((s): [LookTex, string, string] => [s.key, s.th, s.en])]);
+export type PartLook = { color: string; tex: LookTex; /** เงา 0–100 */ gloss: number; /** ขนาดลาย 25–400 % */ grain: number; /** ความนูน 0–150 % */ deep: number };
 export type LookPart = "body" | "side" | "hand" | "pipe";
 export const LOOK_PARTS = opts<LookPart>([["body", "ตัวกระเป๋า", "Body"], ["side", "แถบข้าง", "Side bands"], ["hand", "หูหิ้ว", "Handle"], ["pipe", "กุ๊นขอบ", "Piping"]]);
 
@@ -30,6 +31,8 @@ export type TagKind = "cloth" | "metal" | "emb" | "none";
 export const TAGS = opts<TagKind>([["cloth", "ป้ายผ้า", "Woven"], ["metal", "แผ่นโลหะ", "Metal"], ["emb", "ปั๊มจม", "Debossed"], ["none", "ไม่มี", "None"]]);
 export type LiningKind = "apple" | "gingham" | "fur" | "satin" | "own";
 export const LININGS = opts<LiningKind>([["apple", "แอปเปิล โบว์", "Apple & bow"], ["gingham", "ตาราง", "Gingham"], ["fur", "ขนขาว", "White fur"], ["satin", "ซาติน", "Satin"], ["own", "ลายของเรา", "Our print"]]);
+/** ไฟของภาพ 3 มิติ (ใช้ร่วมกับงานแกะแบบจากใบจริง) */
+export type LookLight = { mood: Mood; dir: number; power: number };
 export type Mood = "studio" | "soft" | "sun" | "dark";
 export const MOODS = opts<Mood>([["studio", "สตูดิโอ", "Studio"], ["soft", "นุ่ม", "Soft"], ["sun", "แดดบ่าย", "Afternoon sun"], ["dark", "มืดหรู", "Moody dark"]]);
 
@@ -56,7 +59,7 @@ const hex = (v: unknown, d: string) => (typeof v === "string" && /^#[0-9a-f]{6}$
 const one = <K extends string>(list: Opt<K>[], v: unknown, d: K): K => list.find((o) => o.key === v)?.key ?? d;
 /** รหัสไฟล์ในคลัง — ไม่รับลิงก์เต็ม / data: */
 const fileKey = (v: unknown) => (typeof v === "string" && v.length > 0 && v.length <= 400 && !/^(https?:|data:|blob:|\/)/i.test(v) ? v : undefined);
-const cleanPart = (raw: unknown, d: PartLook): PartLook => { const o = obj(raw); return { color: hex(o.color, d.color), tex: one(LOOK_TEX, o.tex, d.tex), gloss: num(o.gloss, 0, 100, d.gloss), grain: num(o.grain, 50, 200, d.grain), deep: num(o.deep, 0, 150, d.deep) }; };
+const cleanPart = (raw: unknown, d: PartLook): PartLook => { const o = obj(raw); return { color: hex(o.color, d.color), tex: one(LOOK_TEX, o.tex, d.tex), gloss: num(o.gloss, 0, 100, d.gloss), grain: num(o.grain, GRAIN.min, GRAIN.max, d.grain), deep: num(o.deep, 0, 150, d.deep) }; };
 /** ตรวจค่าจากฐานข้อมูล — ช่องที่หาย/ผิด = ค่าตั้งต้น */
 export function cleanLook(raw: unknown): BagLook {
   const d = LOOK_DEFAULT, o = obj(raw), ps = obj(o.parts), body = cleanPart(ps.body, d.parts.body), z = obj(o.zip), g = obj(o.tag), n = obj(o.lining), l = obj(o.light);

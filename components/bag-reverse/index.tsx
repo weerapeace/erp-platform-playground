@@ -25,9 +25,13 @@ import { createBagScene, type BagScene } from "./scene";
 import { ACTIVE, HANDLE, PIN, PatternSheet, alongLine, gripPiece, pinAt, sheetPoint } from "./pattern-sheet";
 import { ShapeStrip } from "./shape-strip";
 import { menuFor, type Target } from "./right-click";
+import { LookPanel, StuffPanel } from "./look-panel";
+import { ZipBars } from "./zip-panel";
+import { moodBg } from "@/components/bag-look-3d/mood";
+import type { StuffKey } from "@/lib/bag-reverse-look";
 import { FitPanel, HwPanel, PhotoPanel, SewPanel, type Change, type PanelProps } from "./panels";
 
-type Tab = "photo" | "fit" | "hw" | "sew";
+type Tab = "photo" | "fit" | "hw" | "look" | "sew";
 type Drag = { k: string; x: number; y: number; sel: PartId; h: Handle; v: number; from: ReverseState; J: [number, number, number, number] | null; px: number };
 const copy = (s: ReverseState): ReverseState => JSON.parse(JSON.stringify(s)) as ReverseState;
 /** ชิ้นนี้หันไปทางไหน (1 หน้า · −1 หลัง · 0 เห็นได้ทั้งสองทาง) */
@@ -48,14 +52,14 @@ export function BagReverseStudio({ initial, fresh, canEdit, canCost, userName, o
 }) {
   const t = useT(), [S, setS] = useState(initial), cur = useRef(initial), m = useMemo(() => { void S.shape; return modelFor(() => cur.current); }, [S.shape]);
   const past = useRef<string[]>([]), next = useRef<string[]>([]), sliding = useRef(false);
-  const [picked, setSel] = useState<PartId | null>(null), [seamKey, setSeamKey] = useState<string | null>(null), [tab, setTab] = useState<Tab>(Object.keys(initial.shots).length ? "fit" : "photo"), [lining, setLining] = useState(false);
+  const [picked, setSel] = useState<PartId | null>(null), [seamKey, setSeamKey] = useState<string | null>(null), [tab, setTab] = useState<Tab>(Object.keys(initial.shots).length ? "fit" : "photo"), [lining, setLining] = useState(false), [stuff, setStuff] = useState<StuffKey[]>([]);
   const [grav, setGrav] = useState<0 | 1 | 2>(1), [ex, setEx] = useState(0), [open, setOpen] = useState(SHAPES[initial.shape].opens?.from ?? 0), [overlay, setOverlay] = useState<ShotKey | null>(null), [aligning, setAligning] = useState(false);
   const [err, setErr] = useState(false), [ready, setReady] = useState(0), [boot, setBoot] = useState(0), [ask, setAsk] = useState<"send" | "reset" | null>(null), [sending, setSending] = useState(false), [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
   const root = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), sheet = useRef<HTMLDivElement>(null), dots = useRef<HTMLDivElement>(null), link = useRef<SVGSVGElement>(null), scene = useRef<BagScene | null>(null), drag = useRef<Drag | null>(null);
   const wide = useMediaQuery("(min-width: 1180px)"), mid = useMediaQuery("(min-width: 700px)"), height = useFillHeight(root, { min: 560, gap: 8, enabled: wide });
   const sel = picked && (picked === "TR" || m.shown(picked)) ? picked : null, made = useRef(0), opens = m.shape === "flap" && !m.on("flap") ? null : m.opens, seams = m.seams(), seam = seams.find((s) => s.key === seamKey) ?? null, sewing = tab === "sew";
   /** แยกชิ้นให้เองตอนดูตะเข็บ → ออกจากแท็บวิธีเย็บแล้วประกอบกลับ */ const autoEx = useRef(false);
-  const seeLining = lining && m.on("lin"), ui = useRef({ sel, seam, lining: seeLining, sewing }); ui.current = { sel, seam, lining: seeLining, sewing };
+  const seeLining = lining && m.on("lin"), ui = useRef({ sel, seam, lining: seeLining, sewing, stuff, tab }); ui.current = { sel, seam, lining: seeLining, sewing, stuff, tab };
 
   /* ── แก้ค่า + ย้อนกลับ ── */
   const push = useCallback((s: ReverseState) => { cur.current = s; setS(s); onChange(s); }, [onChange]);
@@ -74,7 +78,7 @@ export function BagReverseStudio({ initial, fresh, canEdit, canCost, userName, o
   /* ── เลือกชิ้น / ตะเข็บ (สองจอใช้ชุดเดียวกัน) ── */
   const pickPart = useCallback((id: PartId | null) => {
     setSeamKey(null); const n = id && ui.current.sel === id ? null : id; setSel(n); if (!n) return;
-    setTab(n === "TR" ? "hw" : "fit"); const sc = scene.current; if (!sc) return;
+    setTab(n === "TR" ? "hw" : ui.current.tab === "look" ? "look" : "fit"); const sc = scene.current; if (!sc) return;
     if (m.isLin(n) && m.shape !== "wallet") setEx((v) => (v < 0.3 ? 0.5 : v)); else setLining(false);
     const to = facing(m, cur.current, n), now = Math.cos(sc.cam.ry); if (to < 0 && now > 0) sc.cam.ry = 2.6; if (to > 0 && now < 0) sc.cam.ry = -0.5; if (m.shape === "wallet") setOpen((v) => Math.max(v, 0.62)); if (n === "FI") setOpen((v) => (v < 0.5 ? 1 : v));
   }, [m]);
@@ -107,12 +111,12 @@ export function BagReverseStudio({ initial, fresh, canEdit, canCost, userName, o
     return () => { off = true; ro?.disconnect(); sc?.dispose(); scene.current = null; setReady(0); };
   }, [m, place, boot]);
   useEffect(() => { scene.current?.refresh(); }, [S, ready]);
-  useEffect(() => { const sc = scene.current; if (sc) { sc.view.ex = ex; sc.relook(); } }, [ex, sel, seamKey, seeLining, tab, ready]);
-  useEffect(() => { const sc = scene.current; if (sc) { sc.view.open = open; sc.wake(220); } }, [open, ready]);
+  useEffect(() => { const sc = scene.current; if (sc) { sc.view.ex = ex; sc.relook(); } }, [ex, sel, seamKey, seeLining, tab, stuff, ready]);
+  useEffect(() => { const sc = scene.current; if (sc) { sc.view.open = open; sc.relook(); sc.wake(220); } }, [open, ready]);
   useEffect(() => { const sc = scene.current; if (sc) { sc.view.grav = grav; sc.replace(); } }, [grav, ready]);
   useEffect(() => { place(); });
   useEffect(() => { const sc = scene.current, d = m.shots.find((s) => s.key === overlay); if (!sc || !d) return; Object.assign(sc.cam, { ry: d.view.ry, rx: d.view.rx, zoom: 1 }); setOpen(d.view.open ?? 0); setEx(d.view.ex ?? 0); setSel(null); setSeamKey(null); sc.wake(1); }, [overlay, ready, m]);
-  const shape0 = useRef(S.shape); useEffect(() => { if (shape0.current === S.shape) return; shape0.current = S.shape; setOpen(SHAPES[S.shape].opens?.from ?? 0); setEx(0); setOverlay(null); setAligning(false); setSel(null); setSeamKey(null); setLining(false); }, [S.shape]);
+  const shape0 = useRef(S.shape); useEffect(() => { if (shape0.current === S.shape) return; shape0.current = S.shape; setOpen(SHAPES[S.shape].opens?.from ?? 0); setEx(0); setOverlay(null); setAligning(false); setSel(null); setSeamKey(null); setLining(false); setStuff([]); }, [S.shape]);
   useEffect(() => { const f = () => place(); window.addEventListener("scroll", f, true); return () => window.removeEventListener("scroll", f, true); }, [place]);
 
   /* ── ดัดด้วยการลาก (ทั้งสองจอ) ── */
@@ -140,11 +144,13 @@ export function BagReverseStudio({ initial, fresh, canEdit, canCost, userName, o
   /* ── มุมมอง และเมนูคลิกขวา (มือถือแตะค้าง) ── */
   const turns = (m.shape === "wallet" ? ([[0, "ข้างใน", "Inside"], [Math.PI / 2, "ปก", "Cover"], [Math.PI, "ข้างนอก", "Outside"]] as const) : ([[0, "หน้า", "Front"], [Math.PI / 2, "ข้าง", "Side"], [Math.PI, "หลัง", "Back"]] as const)).map(([ry, th, en]) => ({ key: en, name: t(th, en), go: () => { const c = scene.current; if (c) { Object.assign(c.cam, { ry, rx: 0.06, zoom: 1 }); c.wake(1); } if (m.shape === "wallet") setOpen(en === "Cover" ? 0 : 1); } }));
   const toggleLining = () => { setSel(null); setSeamKey(null); setLining((v) => !v); }, clearAll = () => { setSel(null); setSeamKey(null); };
+  /** ใส่ของ = เปิดกระเป๋าให้เห็นข้างใน */
+  const putStuff = (k: StuffKey[]) => { if (k.length > stuff.length) { scene.current?.zips.set("main", 1); if (m.shape === "flap") setOpen(1); setEx(0); const c = scene.current?.cam; if (c && c.rx < 0.45) c.rx = 0.62; } setStuff(k); };
   const ctx = useContextMenu(), toast = useToast(), spotAt = useRef<{ x: number; y: number; el: Element | null }>({ x: 0, y: 0, el: null }), note = (e: { clientX: number; clientY: number; target: EventTarget }) => { spotAt.current = { x: e.clientX, y: e.clientY, el: e.target as Element }; };
   const menu = (in3d: boolean) => {
     const { x, y, el } = spotAt.current, pin = el?.closest("[data-seam-at]")?.getAttribute("data-seam-at"), g = el?.closest("[data-part]"); let q: Target = {};
     if (aligning) return []; if (pin) q = { seam: pin }; else if (in3d) q = scene.current?.target(x, y) ?? {}; else if (g) q = { id: g.getAttribute("data-part") as PartId, at: sheetPoint(g, x, y) };
-    const o = menuFor({ S: cur.current, m, t, canEdit, userName, change, sel, seamOpen: seam?.key ?? null, pick: pickPart, seam: pickSeam, clear: clearAll, undoToast: (msg, back) => toast.undo(msg, back),
+    const o = menuFor({ S: cur.current, m, t, canEdit, userName, change, sel, seamOpen: seam?.key ?? null, pick: pickPart, seam: pickSeam, clear: clearAll, zips: { get: (k) => scene.current?.zips.get(k) ?? 0, set: (k, to) => scene.current?.zips.set(k, to) }, undoToast: (msg, back) => toast.undo(msg, back),
       view: { grav, setGrav, ex, setEx: (n) => { autoEx.current = false; setEx(n); }, lining: seeLining, setLining: toggleLining, turns }, undo: past.current.length ? () => jump(past.current, next.current) : null, redo: next.current.length ? () => jump(next.current, past.current) : null }, q);
     return [{ type: "section" as const, key: "title", label: o.title }, ...o.items];
   };
@@ -155,17 +161,19 @@ export function BagReverseStudio({ initial, fresh, canEdit, canCost, userName, o
   const heading = seam ? `${t("ตะเข็บ", "Seam")} ${seams.indexOf(seam) + 1}: ${t(...seam.title)}` : sel === "TR" ? t("ตำแหน่งอะไหล่", "Hardware positions") : sel ? t(`${m.name(sel)[0]} และชิ้นที่เย็บติดกัน`, `${m.name(sel)[1]} and the pieces it joins`) : t("แพทเทิร์นทุกชิ้น", "All pattern pieces");
   const send = async () => { setSending(true); try { await onSend(cur.current); setAsk(null); } finally { setSending(false); } };
 
+  /** มือถือ: ตรึงภาพ 3 มิติไว้บนสุดตอนเลือกผิว/อะไหล่ จะได้เห็นผลทันที (48px = แถบบนของแอป) */
+  const pin = !wide && !mid && (tab === "look" || tab === "hw");
   return (<div className="space-y-3">
     <ShapeStrip S={S} canEdit={canEdit} change={change} startOpen={!!fresh} />
-    <div ref={root} data-bag-reverse className="relative overflow-hidden rounded-xl border border-slate-200 bg-white" style={wide ? { height: height ?? 640 } : undefined}>
+    <div ref={root} data-bag-reverse className="relative scroll-mt-14 overflow-clip rounded-xl border border-slate-200 bg-white" style={wide ? { height: height ?? 640 } : undefined}>
       <div className={wide ? "grid h-full grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_340px]" : mid ? "grid grid-cols-2" : "block"}>
-        <section aria-label={t("กระเป๋า 3 มิติ", "3D bag")} className={`flex min-h-0 flex-col border-slate-200 ${mid ? "border-r" : "border-b"}`} style={wide ? undefined : mid ? { height: "62vh", minHeight: 380 } : { height: "50vh", minHeight: 340 }}>
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 p-2">
+        <section aria-label={t("กระเป๋า 3 มิติ", "3D bag")} className={`flex min-h-0 flex-col border-slate-200 ${mid ? "border-r" : "border-b"} ${pin ? "sticky top-12 z-10 bg-white" : ""}`} style={wide ? undefined : mid ? { height: "62vh", minHeight: 380 } : pin ? { height: "34vh", minHeight: 230 } : { height: "50vh", minHeight: 340 }}>
+          <div className={`flex-wrap items-center gap-1.5 border-b border-slate-100 p-2 ${pin ? "hidden" : "flex"}`}>
             <div className="inline-flex rounded-lg border border-slate-200 p-0.5" role="group" aria-label={t("แรงโน้มถ่วง", "Gravity")}>{([[0, "คงทรง", "Hold shape"], [1, "วางบนโต๊ะ", "On table"], [2, "แขวน", "Hang"]] as const).map(([k, th, en]) => <button key={k} type="button" aria-pressed={grav === k} onClick={() => setGrav(k)} className={`h-7 rounded-md px-2 text-xs ${grav === k ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{t(th, en)}</button>)}</div>
             <div className="inline-flex gap-1">{turns.map((v) => <button key={v.key} type="button" onClick={v.go} className={`${btn} ${idle}`}>{v.name}</button>)}</div>
             <button type="button" aria-pressed={seeLining} onClick={toggleLining} disabled={!m.on("lin")} className={`${btn} ${seeLining ? on : idle}`}>{t("ดูซับใน", "Show lining")}</button>
           </div>
-          <div ref={stage} data-menu-3d {...menu3d} onPointerDownCapture={note} onContextMenuCapture={note} className="relative min-h-0 flex-1 overflow-hidden bg-gradient-to-b from-slate-100 to-slate-200">
+          <div ref={stage} data-menu-3d {...menu3d} onPointerDownCapture={note} onContextMenuCapture={note} className="relative min-h-0 flex-1 overflow-hidden" style={{ background: moodBg(S.light.mood) }}>
             <canvas key={`${S.shape}${boot}`} ref={canvas} className="absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing" style={{ touchAction: "none" }} aria-label={t("กระเป๋า 3 มิติ ลากเพื่อหมุน กดชิ้นเพื่อดูแพทเทิร์น", "3D bag. Drag to turn, click a piece to see its pattern")} />
             {shot && (
               // eslint-disable-next-line @next/next/no-img-element
@@ -181,19 +189,20 @@ export function BagReverseStudio({ initial, fresh, canEdit, canCost, userName, o
             </div>
             {err ? <div className="absolute inset-0 grid place-items-center bg-slate-100 p-4 text-center text-sm text-slate-700"><div className="space-y-2"><p>{t("เปิดภาพ 3 มิติไม่สำเร็จ แพทเทิร์นยังแก้ได้ตามปกติ", "Could not open the 3D view. The pattern still works")}</p><button type="button" onClick={() => setBoot((n) => n + 1)} className={`${btn} ${idle}`}>{t("ลองใหม่", "Try again")}</button></div></div> : !ready && <p className="absolute inset-0 grid place-items-center text-sm text-slate-500">{t("กำลังเตรียมกระเป๋า 3 มิติ…", "Preparing the 3D bag…")}</p>}
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 px-3 py-2 text-xs text-slate-600">
+          <div className={`flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 px-3 py-2 text-xs text-slate-600 ${pin ? "hidden" : "flex"}`}>
             <label className="flex flex-1 items-center gap-2">{t("แยกชิ้น", "Pull apart")}<input type="range" min={0} max={1} step={0.01} value={ex} onChange={(e) => { autoEx.current = false; setEx(Number(e.target.value)); }} className="min-w-16 flex-1 accent-blue-600" /></label>
+            <ZipBars scene={ready ? scene.current : null} m={m} sig={S} />
             {opens && <label className="flex flex-1 items-center gap-2">{t(...opens.name)}<input type="range" min={0} max={1} step={0.01} value={open} onChange={(e) => setOpen(Number(e.target.value))} className="min-w-16 flex-1 accent-blue-600" /></label>}
           </div>
         </section>
-        <section aria-label={t("แพทเทิร์น", "Pattern")} className={`flex min-h-0 flex-col ${wide ? "border-r border-slate-200" : ""}`} style={wide ? undefined : mid ? { height: "62vh", minHeight: 380 } : { maxHeight: "42vh" }}>
+        <section aria-label={t("แพทเทิร์น", "Pattern")} className={`min-h-0 flex-col ${pin && tab === "look" ? "hidden" : "flex"} ${wide ? "border-r border-slate-200" : ""}`} style={wide ? undefined : mid ? { height: "62vh", minHeight: 380 } : { maxHeight: "42vh" }}>
           <div className="flex min-h-12 items-center gap-2 border-b border-slate-100 px-3 py-2"><h2 data-sheet-title className="min-w-0 flex-1 text-sm font-semibold text-slate-800">{heading}</h2>{(sel || seam) && <button type="button" onClick={clearAll} className={`${btn} ${idle}`}>{t("ดูทุกชิ้น", "All pieces")}</button>}</div>
           <div ref={sheet} data-menu-sheet {...menuSheet} onPointerDownCapture={note} onContextMenuCapture={note} style={{ WebkitTouchCallout: "none" }} className="min-h-0 flex-1 overflow-auto p-3"><PatternSheet m={m} sel={sel} seam={seam} sewing={sewing} canEdit={canEdit} onPick={pickPart} onSeam={pickSeam} onGrab={(e, k, px) => grab(e, k, px)} /></div>
         </section>
         <aside className={`flex min-h-0 flex-col ${wide ? "" : mid ? "col-span-2 border-t border-slate-200" : "border-t border-slate-200"}`}>
-          <ScrollTabs activeKey={tab} onChange={(k) => { setTab(k as Tab); setSeamKey(null); if (k !== "sew" && autoEx.current) { autoEx.current = false; setEx(0); } setSel(k === "hw" ? "TR" : null); if (k !== "photo") { setOverlay(null); setAligning(false); } }} ariaLabel={t("ขั้นตอนแกะแบบ", "Steps")} items={[{ key: "photo", label: t("ถ่ายรูป", "Photos") }, { key: "fit", label: t("ปรับแบบ", "Fit") }, { key: "hw", label: t("อะไหล่", "Hardware") }, { key: "sew", label: t("วิธีเย็บ", "Sewing") }]} />
+          <ScrollTabs activeKey={tab} onChange={(k) => { setTab(k as Tab); if (k === "look" && !wide && !mid) requestAnimationFrame(() => root.current?.scrollIntoView({ block: "start" })); setSeamKey(null); if (k !== "sew" && autoEx.current) { autoEx.current = false; setEx(0); } setSel(k === "hw" ? "TR" : null); if (k !== "photo") { setOverlay(null); setAligning(false); } }} ariaLabel={t("ขั้นตอนแกะแบบ", "Steps")} items={[{ key: "photo", label: t("ถ่ายรูป", "Photos") }, { key: "fit", label: t("ปรับแบบ", "Fit") }, { key: "hw", label: t("อะไหล่", "Hardware") }, { key: "look", label: t("ผิวและแสง", "Look") }, { key: "sew", label: t("วิธีเย็บ", "Sewing") }]} />
           <div key={tab} data-reverse-panel className={`p-4 ${wide ? "min-h-0 flex-1 overflow-y-auto" : ""}`}>
-            {tab === "photo" ? <PhotoPanel {...panel} overlay={overlay} setOverlay={setOverlay} aligning={aligning} setAligning={setAligning} /> : tab === "fit" ? <FitPanel {...panel} pick={pickPart} /> : tab === "hw" ? <HwPanel {...panel} moldFailed={(k) => scene.current?.moldFailed(k) ?? false} /> : <SewPanel {...panel} />}
+            {tab === "photo" ? <PhotoPanel {...panel} overlay={overlay} setOverlay={setOverlay} aligning={aligning} setAligning={setAligning} /> : tab === "fit" ? <div className="space-y-5"><FitPanel {...panel} pick={pickPart} /><StuffPanel S={S} m={m} keys={stuff} setKeys={putStuff} /></div> : tab === "hw" ? <HwPanel {...panel} moldFailed={(k) => scene.current?.moldFailed(k) ?? false} /> : tab === "look" ? <LookPanel {...panel} /> : <SewPanel {...panel} />}
           </div>
           {canEdit && <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200 p-2.5">
             <button type="button" onClick={() => jump(past.current, next.current)} disabled={!past.current.length} title="Ctrl+Z" className={`${btn} ${idle}`}><Icon value="i:arrow-back-up" />{t("ย้อนกลับ", "Undo")}</button>

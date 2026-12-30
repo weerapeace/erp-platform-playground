@@ -53,12 +53,12 @@ export const SHAPES: Record<ShapeKey, ShapeDef> = {
   flap: {
     key: "flap", name: ["ซองฝาปิด", "Flap pouch"], parts: ["หน้า หลัง ข้าง ฝา", "Front, back, gusset, flap"], icon: "M12 8h20v28H12zM12 8v12h20V8M20 20v3h4v-3",
     P: { W: 14, H: 18.5, D: 3, F: 5.7 }, lim: { W: [8, 40, 0.1], H: [10, 45, 0.1], D: [0, 20, 0.1], F: [3, 16, 0.1] }, sizes: ["W", "H", "D", "F"], X: {}, groups: ["lin", "flap", "gus", "pock", "loop"], fin: "bind", fab: "nylon", soft: 55, fill: 45,
-    hw: { zip: "z5", clo: "velcro", lab: "pu", strap: "cord", pull: "cord" }, hz: { zipL: 105, labW: 46, labH: 55, cloW: 40, cloH: 15, stop: 10, ring: 21, strapW: 5, strapL: 900 }, pk: [], hosts: PLATES, opens: { name: ["เปิดฝา", "Open flap"], from: 0 },
+    hw: { zip: "coil", clo: "velcro", lab: "pu", strap: "cord", pull: "cord" }, hz: { zipL: 105, labW: 46, labH: 55, cloW: 40, cloH: 15, stop: 10, ring: 21, strapW: 5, strapL: 900 }, pk: [], hosts: PLATES, opens: { name: ["เปิดฝา", "Open flap"], from: 0 },
   },
   box: {
     key: "box", word: "cross", name: ["สะพายข้าง", "Crossbody"], parts: ["หน้า หลัง ข้าง แถบซิปบน สาย", "Front, back, gusset, zip top, strap"], icon: "M10 18h24v18H10zM12 18C12 2 32 2 32 18M14 22h16",
     P: { W: 22, H: 17.5, D: 7.5, F: 5.7 }, lim: LIM(), sizes: ["W", "H", "D"], X: { r: 3, rt: 3, zd: 5.3 }, groups: ["lin"], fin: "turn", fab: "nylon", soft: 40, fill: 50,
-    hw: { zip: "z5", clo: "none", lab: "pu", strap: "fab", pull: "tab" }, hz: { labW: 45, labH: 20, ring: 20, strapW: 25, strapL: 1200 }, pk: [], hosts: PLATES, shots: zipShots,
+    hw: { zip: "coil", clo: "none", lab: "pu", strap: "fab", pull: "tab" }, hz: { labW: 45, labH: 20, ring: 20, strapW: 25, strapL: 1200 }, pk: [], hosts: PLATES, shots: zipShots,
   },
   wallet: {
     key: "wallet", word: "wallet", name: ["กระเป๋าสตางค์", "Bifold wallet"], parts: ["ตัวนอก แผ่นใน ช่องบัตร", "Outer, inner, card slots"], icon: "M8 12h28v20H8zM22 12v20M25 17h8M25 21h8M25 25h8",
@@ -80,12 +80,12 @@ export const SHAPES: Record<ShapeKey, ShapeDef> = {
   pouch: {
     key: "pouch", word: "pouch", name: ["ซองซิป", "Zip pouch"], parts: ["หน้า หลัง ซิปปาก", "Front, back, mouth zip"], icon: "M7 14h30v18H7zM7 18h30M33 18v6",
     P: { W: 19, H: 12, D: 4, F: 5.7 }, lim: LIM({ D: [0.5, 14, 0.1] }), sizes: ["W", "H", "D"], size: { D: ["หนาตอนใส่ของ", "Depth when filled"] }, X: { r: 1.5 }, groups: ["lin"], fin: "turn", fab: "nylon", soft: 45, fill: 45,
-    hw: { zip: "z5", clo: "none", lab: "woven", strap: "none", pull: "tab" }, hz: { labW: 35, labH: 15 }, pk: [], hosts: PLATES, shots: zipShots,
+    hw: { zip: "coil", clo: "none", lab: "woven", strap: "none", pull: "tab" }, hz: { labW: 35, labH: 15 }, pk: [], hosts: PLATES, shots: zipShots,
   },
   backpack: {
     key: "backpack", word: "backpack", name: ["เป้", "Backpack"], parts: ["หน้า หลัง ข้าง แถบซิปบน สายบ่า", "Front, back, gusset, zip top, straps"], icon: "M11 14c0-9 22-9 22 0v24H11zM15 25h14v9H15zM18 7c0-5 8-5 8 0",
     P: { W: 30, H: 35, D: 14, F: 5.7 }, lim: LIM(), sizes: ["W", "H", "D"], X: { r: 4.2, rt: 7, zd: 13.3, sl: 70, sw: 5, hl: 14, hw: 1.5 }, groups: ["lin", "hand"], fin: "bind", fab: "nylon", soft: 35, fill: 50,
-    hw: { zip: "z5", clo: "none", lab: "pu", strap: "none", pull: "tab" }, hz: { labW: 50, labH: 22 }, pk: [{ k: 1, kind: "patch", on: "F", x: 0, y: 0.3, w: 20.4, h: 14, n: 1 }], hosts: PLATES, shots: zipShots,
+    hw: { zip: "coil", clo: "none", lab: "pu", strap: "none", pull: "tab" }, hz: { labW: 50, labH: 22 }, pk: [{ k: 1, kind: "patch", on: "F", x: 0, y: 0.3, w: 20.4, h: 14, n: 1 }], hosts: PLATES, shots: zipShots,
   },
 };
 export const SHAPE_KEYS: ShapeKey[] = ["box", "wallet", "tote", "pouch", "backpack", "flap"];

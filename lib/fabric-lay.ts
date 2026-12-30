@@ -8,6 +8,7 @@
  *   สูตรเรขาคณิต (เส้นตัด/เผื่อเย็บ/พลิก) ใช้ของกลาง lib/pattern-shape ทั้งหมด — ไม่เขียนซ้ำ
  *   หน้าจอ: components/fabric-lay · ภาพสรุป JPEG: components/fabric-lay/summary-image.ts
  */
+import { SKINS, skinOptions, type SkinKey } from "@/lib/surface-skins";
 import { cleanAllow, cleanShape, fitShape, flattenShape, mirrorShape, moveShape, pieceGeometry, rotateShape, shapeBox, type Pt, type Shape } from "@/lib/pattern-shape";
 
 // ─── ส่วนของกระเป๋า ──────────────────────────────────────────────────────────
@@ -307,16 +308,16 @@ export type LayFill = { kind: "fabric" } | { kind: "plain"; color: string; th?: 
 export type Finish3d = "matte" | "glossy" | "canvas" | "velvet";
 /** วัสดุของชิ้นสีพื้น + ลายผิว (เจ้าของเลือก 2026-12-22 · แทนการเลือก "กลุ่มวัสดุ") — mat มา = ใช้ mat/tex · finish = ค่าที่แผนเก่าเก็บไว้ (หน้าตาเดิม ไม่มีลายผิว) */
 export type Mat3dKey = "leather" | "canvas" | "nylon" | "pu";
-export type SurfaceKey = "leather-grain" | "leather-smooth" | "canvas-coarse" | "canvas-fine" | "nylon-twill" | "nylon-ripstop" | "pu-smooth" | "pu-cross";
+export type SurfaceKey = "leather-grain" | "leather-smooth" | "canvas-coarse" | "canvas-fine" | "nylon-twill" | "nylon-ripstop" | "pu-smooth" | "pu-cross" | SkinKey;
 export type Look3d = { finish?: Finish3d; mat?: Mat3dKey; tex?: SurfaceKey; bright?: number; gloss?: number; /** ขนาดลายผิว % (ไม่ตั้ง = TEX_SCALE.def) */ scale?: number };
 /** ขนาดลายผิว % ต่อวัสดุ (เจ้าของเลือก 2026-12-23) — 100 = ขนาดเดิมก่อนมีแถบนี้ · ไม่ตั้ง = 50 (แผนเก่าลายเล็กลงด้วย) */
-export const TEX_SCALE = { min: 25, max: 150, step: 5, def: 50 } as const;
+export const TEX_SCALE = { min: 25, max: 400, step: 5, def: 50 } as const;
 /** ขนาดลายที่ใช้จริง (%) */
 export const texScale = (l: Look3d | null | undefined): number => l?.scale ?? TEX_SCALE.def;
 export const MATERIALS_3D: { key: Mat3dKey; th: string; en: string; tex: { key: SurfaceKey; th: string; en: string; gloss: number }[] }[] = [
-  { key: "leather", th: "หนัง", en: "Leather", tex: [{ key: "leather-grain", th: "ลายเม็ด", en: "Grained", gloss: 40 }, { key: "leather-smooth", th: "เรียบ", en: "Smooth", gloss: 55 }] },
-  { key: "canvas", th: "แคนวาส", en: "Canvas", tex: [{ key: "canvas-coarse", th: "ทอหยาบ", en: "Coarse weave", gloss: 4 }, { key: "canvas-fine", th: "ทอละเอียด", en: "Fine weave", gloss: 8 }] },
-  { key: "nylon", th: "ไนลอน", en: "Nylon", tex: [{ key: "nylon-twill", th: "ทอทแยง", en: "Twill", gloss: 45 }, { key: "nylon-ripstop", th: "ตารางกันขาด", en: "Ripstop", gloss: 50 }] },
+  { key: "leather", th: "หนัง", en: "Leather", tex: [{ key: "leather-grain", th: "ลายเม็ด", en: "Grained", gloss: 40 }, { key: "leather-smooth", th: "เรียบ", en: "Smooth", gloss: 55 }, ...skinOptions(SKINS.filter((s) => s.group === "leather").map((s) => s.key))] },
+  { key: "canvas", th: "แคนวาส", en: "Canvas", tex: [{ key: "canvas-coarse", th: "ทอหยาบ", en: "Coarse weave", gloss: 4 }, { key: "canvas-fine", th: "ทอละเอียด", en: "Fine weave", gloss: 8 }, ...skinOptions(["ph-duck", "ph-denim", "ph-herring", "ph-cord", "ph-boucle"])] },
+  { key: "nylon", th: "ไนลอน", en: "Nylon", tex: [{ key: "nylon-twill", th: "ทอทแยง", en: "Twill", gloss: 45 }, { key: "nylon-ripstop", th: "ตารางกันขาด", en: "Ripstop", gloss: 50 }, ...skinOptions(["ph-cordura", "ph-ripstop", "ph-mesh", "ph-puffer"])] },
   { key: "pu", th: "PU", en: "PU", tex: [{ key: "pu-smooth", th: "เรียบเงา", en: "Smooth gloss", gloss: 85 }, { key: "pu-cross", th: "ลายไขว้", en: "Crosshatch", gloss: 60 }] },
 ];
 export const FINISHES_3D: { key: Finish3d; th: string; en: string; gloss: number }[] = [

@@ -23,8 +23,8 @@ describe("วัสดุตรง ๆ", () => {
     expect(materialLabel({ finish: "velvet" })).not.toBeNull();
     expect(materialLabel(undefined)).toBeNull();
   });
-  it("ทุกวัสดุมี 2 ลาย · ลายผิดวัสดุ = ลายแรก · คงความสว่าง", () => {
-    for (const m of MATERIALS_3D) expect(m.tex).toHaveLength(2);
+  it("ทุกวัสดุมีอย่างน้อย 2 ลาย · ลายผิดวัสดุ = ลายแรก · คงความสว่าง", () => {
+    for (const m of MATERIALS_3D) expect(m.tex.length).toBeGreaterThanOrEqual(2);
     expect(withMaterial({ bright: 10, gloss: 90 }, "nylon", "ไม่มี")).toEqual({ mat: "nylon", tex: MATERIALS_3D.find((m) => m.key === "nylon")!.tex[0].key, bright: 10 });
   });
   it("ขนาดลาย: ไม่ตั้ง = ครึ่งของเดิม · จำค่าที่ตั้ง · เปลี่ยนวัสดุ = เริ่มใหม่", () => {
@@ -32,7 +32,7 @@ describe("วัสดุตรง ๆ", () => {
     expect(look3dMat({ ...leather, scale: 120 }).scale).toBe(1.2);
     expect(cleanLook3d({ ...leather, scale: 80 })).toEqual({ ...leather, scale: 80 });
     expect(cleanLook3d({ ...leather, scale: 50 })).toEqual(leather);
-    expect(cleanLook3d({ ...leather, scale: 9999 })?.scale).toBe(150);
+    expect(cleanLook3d({ ...leather, scale: 9999 })?.scale).toBe(400);
     expect(cleanLook3d({ ...leather, scale: "x" })).toEqual(leather);
     expect(withMaterial({ ...leather, scale: 80 }, "leather", "leather-smooth").scale).toBe(80);
     expect(withMaterial({ ...leather, scale: 80 }, "canvas").scale).toBeUndefined();

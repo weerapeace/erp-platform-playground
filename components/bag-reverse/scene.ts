@@ -11,9 +11,16 @@ import { isPocket, pocketSpot, type PocketModel } from "@/lib/bag-reverse-pocket
 import { flapRig } from "./rig-flap";
 import { shapeRig } from "./rig-shapes";
 import { pocketRig, type Kit, type Map3, type P3, type Rig, type V3 } from "./rig";
+import { createZipper, type Zipper, type ZipPath } from "./zipper";
+import { createSkins, layUv, type Tile } from "./skin-tex";
+import { createStuff } from "./stuff-3d";
+import { MOOD, moodRoom } from "@/components/bag-look-3d/mood";
+import { fitStuff, skinFor, type StuffKey } from "@/lib/bag-reverse-look";
 import type { Pt } from "@/lib/pattern-shape";
 
-export type SceneUi = { sel: PartId | null; seam: BagSeam | null; lining: boolean };
+export type SceneUi = { sel: PartId | null; seam: BagSeam | null; lining: boolean; stuff: StuffKey[] };
+/** ซิปที่รูดได้: main = ซิปหลัก · q1… = ช่องที่เพิ่ม */
+export type ZipRef = { key: string; id: PartId };
 const HOT = 22;
 
 /** จุดเท่า ๆ กันบนเส้น */
@@ -38,7 +45,7 @@ function noise(n: number, seed: number) {
 }
 
 export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketModel, opts: { ui: () => SceneUi; onPick: (id: PartId | null) => void; onView: () => void }) {
-  const view: ClothView = { open: 0, grav: 1, ex: 0 };
+  const view: ClothView = { open: 0, grav: 1, ex: 0, zip: 0 };
   const map3: Map3 = (id, x, y, o) => (isPocket(id) ? pocketSpot(m, rig.cloth.map3, id, x, y, o) : rig.cloth.map3(id, x, y, o));
   const cam = { ry: -0.5, rx: 0.16, zoom: 1 };
   const S = () => m.get(), lin = (c: string) => new T.Color(c).convertSRGBToLinear();
@@ -48,18 +55,17 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
   const rd = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: false }), sc = new T.Scene(), camera = new T.PerspectiveCamera(28, 1, 1, 600);
   rd.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   rd.outputEncoding = T.sRGBEncoding; rd.toneMapping = T.ACESFilmicToneMapping; rd.toneMappingExposure = 0.82; rd.shadowMap.enabled = true; rd.shadowMap.type = T.PCFSoftShadowMap;
-  {
-    const room = new T.Scene(), box = keep(new T.BoxGeometry(1, 1, 1)), wall = new T.Mesh(box, keep(new T.MeshBasicMaterial({ color: 0x8a8d92, side: T.BackSide })));
-    wall.scale.set(40, 24, 40); room.add(wall);
-    for (const [x, y, z, w, h, d, c] of [[0, 11.5, 0, 16, 0.2, 12, 6], [-19, 3, 6, 0.2, 12, 14, 4], [19, 2, -4, 0.2, 9, 8, 1.6], [0, 2, 19, 14, 8, 0.2, 1.4]]) {
-      const q = new T.Mesh(box, keep(new T.MeshBasicMaterial({ color: new T.Color(c, c, c) }))); q.position.set(x, y, z); q.scale.set(w, h, d); room.add(q);
-    }
-    const g = keep(new T.PMREMGenerator(rd)) as Three; sc.environment = keep(g.fromScene(room, 0.03)).texture;
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches, hemi = new T.HemisphereLight(0xffffff, 0xcfc4bd, 0.3), sun = new T.DirectionalLight(0xffffff, 1), pmrem = keep(new T.PMREMGenerator(rd)) as Three;
+  sun.target.position.set(0, 9, 0); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 38, bottom: -30, near: 5, far: 150 });
+  sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.1; sc.add(hemi, sun, sun.target);
+  /** แสงตามบรรยากาศที่เลือก (ตารางกลาง components/bag-look-3d/mood) */
+  let envRT: Three | null = null, envKey = "";
+  function lights() {
+    const l = S().light, d = MOOD[l.mood], a = (l.dir * Math.PI) / 180, key = `${l.mood}${l.dir}`, k = l.power / 100;
+    if (key !== envKey) { envKey = key; const room = moodRoom(T, l), old = envRT; envRT = pmrem.fromScene(room.scene, 0.02, 1, 1000); sc.environment = envRT.texture; old?.dispose(); room.free(); sun.position.set(Math.sin(a) * 48, l.mood === "sun" ? 26 : 44, Math.cos(a) * 42); sun.shadow.radius = l.mood === "sun" ? 2 : 6; }
+    sun.color = lin(d.sun); sun.intensity = d.key * k; hemi.intensity = d.hemi * k; floor.material.opacity = l.mood === "dark" ? 0.6 : l.mood === "soft" ? 0.15 : 0.3; rd.toneMappingExposure = 0.8 * Math.sqrt(k);
   }
-  const sun = new T.DirectionalLight(0xfff4e6, 1.15);
-  sun.position.set(-22, 40, 34); sun.target.position.set(0, 9, 0); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 34, bottom: -28, near: 5, far: 120 });
-  sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.12; sun.shadow.radius = 5; sc.add(sun, sun.target);
   const floor = new T.Mesh(keep(new T.PlaneGeometry(400, 400)), keep(new T.ShadowMaterial({ opacity: 0.3 }))); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; sc.add(floor);
 
   /* ── ลายผ้า: เส้นทอ รอยยับ รอยย่นข้างแนวเย็บ ── */
@@ -92,8 +98,8 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
     let last = "";
     return { tex, paint: (key: string, f: (g: CanvasRenderingContext2D) => void) => { if (key === last) return; last = key; f(c.getContext("2d")!); tex.needsUpdate = true; } };
   }
-  const stripes = painted(64, 64), label = painted(460, 550), teeth = painted(32, 64);
-  stripes.tex.repeat.set(5, 6); teeth.tex.repeat.set(30, 1);
+  const stripes = painted(64, 64), label = painted(460, 550);
+  stripes.tex.repeat.set(5, 6);
   const shade = (c: string, k: number) => { const n = parseInt(c.slice(1), 16), f = (v: number) => Math.round(k < 1 ? v * k : v + (255 - v) * (k - 1)); return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`; };
 
   /* ── ชิ้นส่วน ── */
@@ -111,7 +117,6 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
     return o;
   }
   const sweep = (key: string, id: PartId | "hot", n: number, material: Three) => { const o = grid(key, id, 9, n, material); o.userData.n = n; return o; };
-  const ball = new T.Mesh(keep(new T.SphereGeometry(0.5, 24, 18)), mat({ roughness: 0.3 })); ball.userData = { id: "TR" }; ball.castShadow = true; sc.add(ball); parts.ball = ball;
   for (let i = 0; i < HOT; i++) { const o = sweep(`hot${i}`, "hot", 70, keep(new T.MeshBasicMaterial({ toneMapped: false, color: lin("#ff7a1a"), depthTest: false, transparent: true, side: T.DoubleSide }))); o.castShadow = o.receiveShadow = false; o.renderOrder = 9; }
 
   /* ── โมเดลอะไหล่จริง (.glb จากคลัง) ── */
@@ -172,7 +177,8 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
     o.geometry.computeVertexNormals();
   }
   function draw() {
-    cloth.normals(); rig.draw(); pk.draw();
+    const whole = 1 - Math.min(1, view.ex * 3); view.zip = (zips.get("main")?.s ?? 0) * whole;   // แยกชิ้นอยู่ = ซิปปิด
+    cloth.normals(); cloth.gape?.(); rig.draw(); pk.draw(); drawZips(whole); if (uvOld) layAll();
     const act = opts.ui().seam; let h = 0;
     if (act) for (const [id, key] of Object.entries(act.edges) as [PieceId, NonNullable<BagSeam["edges"][PieceId]>][]) for (const line of m.edge(id, key)) {
       if (h >= HOT || id === "BN") break;
@@ -181,15 +187,31 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
     for (; h < HOT; h++) parts[`hot${h}`].visible = false;
   }
 
-  const kit: Kit = { T, m, S, view, parts, map3, mat, tex: { stripes: stripes.tex, teeth: teeth.tex, label: label.tex }, colour: lin, grid, sweep, done, tube, patch, off, hasMold, seat, ball };
+  const kit: Kit = { T, m, S, view, parts, map3, mat, tex: { stripes: stripes.tex, label: label.tex }, colour: lin, grid, sweep, done, tube, patch, off, hasMold, seat, scene: sc, keep };
   const rig: Rig = m.shape === "flap" ? flapRig(kit) : shapeRig(kit), cloth = rig.cloth, pk = pocketRig(kit);
   for (const k of rig.lining) parts[k].material.map = stripes.tex;
+
+  /* ── ซิปที่รูดได้ · ของข้างใน · ผิว ── */
+  const zips = new Map<string, { z: Zipper; s: number; to: number }>(), heard = new Set<() => void>(), stuff = createStuff(T, sc, keep, lin), tiles = new Map<string, Tile | null>(); let uvOld = true, swing = 0;
+  const skins = createSkins(T, keep, () => { if (!dead) { look(); wake(1); } }), tell = () => { for (const f of [...heard]) f(); };
+  const zipRefs = (): ZipRef[] => [...(rig.zip(() => 0) ? [{ key: "main", id: "TR" as PartId }] : []), ...pk.zips().map(({ key, id }) => ({ key, id }))];
+  /** กระเป๋าสตางค์พับอยู่ = ช่องซิปด้านในมองไม่เห็น (กันตัวดึงทะลุปก) */
+  const tucked = (r: ZipRef) => m.shape === "wallet" && view.open < 0.25 && view.ex < 0.05 && r.key !== "main" && m.pockets().some((p) => p.id === r.id && p.on === "IN");
+  const zipOf = (r: ZipRef) => { let q = zips.get(r.key); if (!q) { q = { z: createZipper(kit, r.key, r.id), s: 0, to: 0 }; zips.set(r.key, q); } return q; };
+  function setZip(k: string, to: number) { const q = zips.get(k); if (!q || q.to === to) return; const was = q.to > 0.15; q.to = clamp(to, 0, 1); if (k === "main" && was !== q.to > 0.15) look(); tell(); wake(0); }
+  function drawZips(whole: number) {
+    const ways = new Map<string, (s: () => number) => ZipPath | null>([["main", rig.zip], ...pk.zips().map((p): [string, (s: () => number) => ZipPath] => [p.key, p.path])]);
+    const hide = new Set(zipRefs().filter(tucked).map((z) => z.key)); for (const [k, q] of zips) { const s = q.s * whole, p = hide.has(k) ? null : ways.get(k)?.(() => s) ?? null; q.z.draw(p, s); if (k === "main" && p && hasMold("pull")) seat("pull", q.z.hang, p.of); }
+  }
+  /** เลื่อนหัวซิปเข้าหาเป้า · true = ยังขยับอยู่ (ตัวดึงแกว่งต่ออีกนิดหลังหยุด) */
+  function glide() { let on = false; for (const q of zips.values()) { const d = q.to - q.s; if (!d) continue; q.s = calm || Math.abs(d) < 0.002 ? q.to : q.s + d * (held ? 0.45 : 0.1); swing = calm ? 1 : 26; on = true; } if (swing > 0) { swing--; on = true; } return on; }
+  /** ซิปเปิดอยู่ = ผ้าถูกถ่าง ระยะเพี้ยนนิดหน่อย → เขียนเฉพาะชิ้นที่ลายเปลี่ยน แล้วเขียนครบเมื่อปิดซิป (ลายจะได้ไม่ไหลตอนรูด) */
+  function layAll() { const shut = !view.zip; uvOld = !shut; for (const [k, d] of tiles) { const o = parts[k], sig = `${d}`; if (!o.visible || (!shut && o.userData.tile === sig)) continue; o.userData.tile = sig; const id = o.userData.id as PartId, back = k === "B" || k === "FI" || (m.shape === "wallet" ? id !== "IN" : m.pockets().some((p) => p.id === id && p.on === "B")), lid = k === "FO" || k === "FOb" || k === "FI"; layUv(o, d, back ? -1 : 1, lid ? -1 : 1, k === "FOb"); } }
 
   /* ── สี วัสดุ และชิ้นที่โชว์ ── */
   function look() {
     const st = S(), { hw, col } = st, ui = opts.ui(), act = ui.seam, hi: PartId[] | null = act ? act.ids : ui.sel && (view.ex > 0.05) ? [ui.sel] : null;
     stripes.paint(col.lining, (g) => { g.fillStyle = col.lining; g.fillRect(0, 0, 64, 64); g.strokeStyle = shade(col.lining, 0.68); g.lineWidth = 9; for (let i = -64; i < 128; i += 32) { g.beginPath(); g.moveTo(i, 64); g.lineTo(i + 64, 0); g.stroke(); } });
-    teeth.paint(col.zip, (g) => { g.fillStyle = shade(col.zip, 0.85); g.fillRect(0, 0, 32, 64); g.fillStyle = shade(col.zip, 1.45); g.fillRect(9, 6, 8, 20); g.fillRect(15, 38, 8, 20); });
     const bg = hw.lab === "metal" ? "#c9c6bd" : col.label, n = parseInt(bg.slice(1), 16), dark = ((n >> 16) * 3 + ((n >> 8) & 255) * 6 + (n & 255)) / 10 < 140;
     label.paint(`${bg}|${st.text}`, (g) => {
       g.setLineDash([]); g.fillStyle = bg; g.fillRect(0, 0, 460, 550); g.strokeStyle = g.fillStyle = dark ? "#f4f1ea" : "#2b2a28"; g.globalAlpha = 0.55; g.setLineDash([12, 8]); g.lineWidth = 3; g.strokeRect(14, 14, 432, 522); g.globalAlpha = 1;
@@ -203,14 +225,16 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
       o.visible = k in vis ? vis[k] : m.shown(id); w.opacity = b; w.depthWrite = b === 1; o.castShadow = b === 1; o.renderOrder = b === 1 ? 0 : 2;
       if (rig.inside.includes(k)) w.side = view.ex > 0.05 || ui.lining ? T.DoubleSide : T.BackSide;
       if (rig.body.includes(k)) {
-        const t = tex[rig.plain.includes(k) ? 1 : 0], s = st.fab === "pu" ? 0.35 : 0.4 + st.soft / 160;
-        w.color = bodyC; w.map = t[1]; w.normalMap = t[0]; w.normalScale.set(s, s); w.roughness = feel.rough; w.clearcoat = st.fab === "pu" ? 0.35 : 0;
+        const t = tex[rig.plain.includes(k) ? 1 : 0], s = st.fab === "pu" ? 0.35 : 0.4 + st.soft / 160, sk = skinFor(st, id); w.color = lin(sk.col ?? col.body);
+        const d = skins.dress(w, sk); tiles.set(k, d); if (!d) { w.map = t[1]; w.normalMap = t[0]; w.bumpMap = null; w.normalScale.set(s, s); w.roughness = feel.rough; w.clearcoat = st.fab === "pu" ? 0.35 : 0; w.envMapIntensity = 0.6; }
         w.emissive = new T.Color(!act && ui.sel === id && view.ex < 0.05 ? 0x050506 : 0);
       }
       w.needsUpdate = true;
     }
     for (const k of ["clo", "lab", "pull", "ring"] as MoldSlot[]) if (molds[k]) molds[k]!.group.visible = rig.moldOn(k);
-    rig.paint?.(); pk.paint(bodyC);
+    rig.paint?.(); pk.paint(bodyC, (k) => { const o = parts[k], sk = skinFor(st, o.userData.id as PartId); if (sk.col) o.material.color = lin(sk.col); const d = skins.dress(o.material, sk); tiles.set(k, d); if (!d) { o.material.bumpMap = null; o.material.roughness = 0.75; o.material.clearcoat = 0; } o.material.needsUpdate = true; });
+    for (const z of zipRefs()) { const fade = (hi && !hi.includes(z.id)) || (!act && ui.lining && !m.isLin(z.id)) ? 0.13 : 1; zipOf(z).z.paint(fade, z.key === "main" && hasMold("pull")); }
+    const reach = m.shape === "tote" || (m.shape === "flap" ? view.open > 0.2 || !m.on("flap") : (zips.get("main")?.to ?? 0) > 0.15); stuff.set(fitStuff(st, m, ui.stuff), (reach || ui.lining) && view.ex < 0.05, calm); lights(); uvOld = true;
     floor.visible = view.grav !== 2;
   }
 
@@ -229,49 +253,65 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
   }
 
   /* ── เดินผ้าทีละเฟรม (หยุดเองเมื่อผ้านิ่ง) ── */
-  let raf = 0, left = 0; const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let raf = 0, left = 0;
   function wake(n: number) { left = Math.max(left, n); if (!raf && !dead) raf = requestAnimationFrame(tick); }
   function tick() {
     raf = 0; if (dead) return; const t0 = performance.now(); let n = 0;
     while (left > 0 && (calm ? performance.now() - t0 < 60 : n < 4 && performance.now() - t0 < 13)) { cloth.step(); left--; n++; }
-    if (!calm || left <= 0) { draw(); show(); }
-    if (left > 0) raf = requestAnimationFrame(tick);
+    const live = glide(), moving = stuff.move(), last = left <= 0; if (last && n) uvOld = true;
+    if (!calm || last || live || moving) { draw(); show(); }
+    if (left > 0 || live || moving) raf = requestAnimationFrame(tick);
   }
 
   /* ── หมุน ซูม และคลิกชิ้น ── */
   const pts = new Map<number, Pt>(), ray = new T.Raycaster(), ac = new AbortController(), on = <K extends keyof HTMLElementEventMap>(k: K, f: (e: HTMLElementEventMap[K]) => void, passive = true) => canvas.addEventListener(k, f, { signal: ac.signal, passive });
-  let drag: { x: number; y: number; far: number } | null = null, pinch = 0;
+  let drag: { x: number; y: number; far: number } | null = null, pinch = 0, held: string | null = null, looked = 0;
   /** ชิ้นที่อยู่ใต้จุดบนจอ */
-  const hitAt = (x: number, y: number): PartId | null => {
+  const hitAt = (x: number, y: number): { id: PartId; zip?: string; point: Three } | null => {
     const b = canvas.getBoundingClientRect(); ray.setFromCamera({ x: ((x - b.left) / b.width) * 2 - 1, y: 1 - ((y - b.top) / b.height) * 2 }, camera);
     const ui = opts.ui(), solid = Object.values(parts).filter((q) => q.visible && q.userData.id !== "hot" && (q.material.opacity > 0.5 || ui.sel || ui.seam)); for (const q of solid) q.geometry.computeBoundingSphere();
-    const extra = Object.values(molds).filter((q) => q?.ready && q.group.visible).map((q) => q!.group), hit = ray.intersectObjects([...solid, ...extra], true)[0];
-    return hit ? (hit.object.userData.id as PartId) : null;
+    const extra = Object.values(molds).filter((q) => q?.ready && q.group.visible).map((q) => q!.group), pulls = [...zips.values()].filter((q) => q.z.root.visible).map((q) => q.z.root), hit = ray.intersectObjects([...solid, ...extra, ...pulls], true)[0];
+    return hit ? { id: hit.object.userData.id as PartId, zip: hit.object.userData.zip as string | undefined, point: hit.point } : null;
   };
-  on("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button) return; pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, far: 0 }; try { canvas.setPointerCapture(e.pointerId); } catch { /* บางเครื่องจับไม่ได้ = ลากได้ตามปกติ */ } });
+  /** ซิปที่นิ้วกำลังจับ: โดนซิปตรง ๆ หรือใกล้หัวซิป (นิ้วใหญ่กว่าหัวซิป) */
+  const zipAt = (x: number, y: number, reach: number): string | null => {
+    if (view.ex > 0.05) return null; const h = hitAt(x, y); if (h?.zip) return h.zip; if (!h) return null; const b = canvas.getBoundingClientRect();
+    for (const [k, q] of zips) { if (!q.z.at || !q.z.root.visible) continue; const p = q.z.at(q.s), w = p.clone().project(camera); if (p.distanceTo(h.point) < 3.5 && Math.hypot(((w.x + 1) / 2) * b.width + b.left - x, ((1 - w.y) / 2) * b.height + b.top - y) < reach) return k; }
+    return null;
+  };
+  /** รูดตามนิ้ว: หาจุดบนแนวซิปที่ใกล้นิ้วสุด (ไม่กระโดดไปอีกฝั่งของกระเป๋า) */
+  const follow = (k: string, x: number, y: number) => {
+    const q = zips.get(k); if (!q?.z.at) return; const b = canvas.getBoundingClientRect(); let best = q.to, near = Infinity;
+    for (let i = 0; i <= 80; i++) { const u = i / 80, w = q.z.at(u).project(camera), d = Math.hypot(((w.x + 1) / 2) * b.width + b.left - x, ((1 - w.y) / 2) * b.height + b.top - y) + Math.abs(u - q.to) * 90; if (d < near) { near = d; best = u; } }
+    setZip(k, best < 0.04 ? 0 : best > 0.96 ? 1 : best);
+  };
+  on("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button) return; pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, far: 0 }; held = pts.size === 1 ? zipAt(e.clientX, e.clientY, e.pointerType === "mouse" ? 16 : 30) : null; try { canvas.setPointerCapture(e.pointerId); } catch { /* บางเครื่องจับไม่ได้ = ลากได้ตามปกติ */ } });
   on("pointermove", (e) => {
+    if (!pts.size && e.pointerType === "mouse" && performance.now() - looked > 90) { looked = performance.now(); canvas.style.cursor = left <= 0 && zipAt(e.clientX, e.clientY, 14) ? "ew-resize" : ""; }
     if (!pts.has(e.pointerId) || !drag) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
-    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) cam.zoom = clamp((cam.zoom * d) / pinch, 0.5, 4); pinch = d; drag.far = 99; wake(1); return; }
-    const x = e.clientX - drag.x, y = e.clientY - drag.y; drag.far += Math.abs(x) + Math.abs(y); cam.ry -= x * 0.009; cam.rx = clamp(cam.rx + y * 0.007, -1.45, 1.45); drag.x = e.clientX; drag.y = e.clientY; wake(1);
+    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); held = null; if (pinch) cam.zoom = clamp((cam.zoom * d) / pinch, 0.5, 4); pinch = d; drag.far = 99; wake(1); return; }
+    const x = e.clientX - drag.x, y = e.clientY - drag.y; drag.far += Math.abs(x) + Math.abs(y); if (held) { drag.x = e.clientX; drag.y = e.clientY; if (drag.far > 5) follow(held, e.clientX, e.clientY); return; }
+    cam.ry -= x * 0.009; cam.rx = clamp(cam.rx + y * 0.007, -1.45, 1.45); drag.x = e.clientX; drag.y = e.clientY; wake(1);
   });
   const up = (e: PointerEvent) => {
     pts.delete(e.pointerId); pinch = 0;
     if (e.type === "pointerup" && drag && drag.far < 6) {
-      opts.onPick(hitAt(e.clientX, e.clientY));
+      const z = held && zips.get(held); if (held && z) setZip(held, z.to > 0.5 ? 0 : 1); else opts.onPick(hitAt(e.clientX, e.clientY)?.id ?? null);
     }
-    if (!pts.size) drag = null;
+    if (!pts.size) { drag = null; held = null; }
   };
   on("pointerup", up); on("pointercancel", up);
   on("wheel", (e) => { e.preventDefault(); cam.zoom = clamp(cam.zoom * Math.exp(-e.deltaY * 0.0012), 0.5, 4); wake(1); }, false);
 
   cloth.place(); syncMolds(); look();
+  setTimeout(() => { if (!dead) tell(); });
   return {
     view, cam, wake, spot,
     /** ค่าเปลี่ยน → อ่านแพทเทิร์นใหม่ แล้วให้ผ้าเดินต่อ */
     refresh(n = 220) { cloth.rests(); syncMolds(); look(); wake(n); },
     /** สิ่งที่อยู่ใต้จุดบนจอ + จุดบนชิ้น (ซม.) — เมนูคลิกขวา · เลิกนับการแตะครั้งนี้เป็นการเลือกชิ้น */
-    target(x: number, y: number): { id: PartId | null; at: Pt | null } {
-      if (drag) drag.far = 99; const id = hitAt(x, y); if (!id || id === "TR") return { id, at: null };
+    target(x: number, y: number): { id: PartId | null; at: Pt | null; zip?: string } {
+      if (drag) drag.far = 99; const zip = zipAt(x, y, 24) ?? undefined; held = null; const id = zip ? zipRefs().find((z) => z.key === zip)?.id ?? "TR" : hitAt(x, y)?.id ?? null; if (!id || id === "TR" || zip) return { id, at: null, zip };
       const r = canvas.getBoundingClientRect(), g = m.piece(id as PieceId); let best: Pt = [0, g.h / 2], step = Math.max(g.w, g.h) / 12;
       for (let round = 0, near = Infinity; round < 4; round++, step /= 5) { const [cx, cy] = best, n = round ? 5 : 7; for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) { const px = clamp(cx + i * step, -g.w / 2, g.w / 2), py = clamp(cy + j * step, 0, g.h), q = spot(id, px, py), d = Math.hypot(q[0] + r.left - x, q[1] + r.top - y); if (d < near) { near = d; best = [px, py]; } } }
       return { id, at: best };
@@ -281,10 +321,12 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketMod
     replace() { cloth.place(); look(); wake(240); },
     /** ผ้านิ่งแล้ว (ใช้ในการทดสอบ) */
     idle: () => left <= 0 && !raf,
+    /** ซิปทุกเส้นที่รูดได้ตอนนี้ · รูดไปที่ 0–1 · ฟังเมื่อมีคนรูด */
+    zips: { list: () => zipRefs().filter((z) => !tucked(z)), get: (k: string) => zips.get(k)?.to ?? 0, set: setZip, listen: (f: () => void) => { heard.add(f); return () => { heard.delete(f); }; } },
     moldFailed: (k: MoldSlot) => !!molds[k]?.bad,
     /** ทิศที่จุดบนแพทเทิร์นขยับ 1 ซม. = กี่พิกเซลบนจอ */
     jacobian(id: PartId, p: Pt): [number, number, number, number] { const ix = p[0] > 0 ? -1 : 1, iy = p[1] > S().P.H / 2 ? -1 : 1, z = spot(id, p[0], p[1]), a = spot(id, p[0] + ix, p[1]), b = spot(id, p[0], p[1] + iy); return [(a[0] - z[0]) / ix, (b[0] - z[0]) / iy, (a[1] - z[1]) / ix, (b[1] - z[1]) / iy]; },
-    dispose() { dead = true; cancelAnimationFrame(raf); ac.abort(); for (const q of Object.values(molds)) if (q) freeTree(q.group); for (const q of trash) q.dispose(); rd.dispose(); rd.forceContextLoss?.(); },
+    dispose() { dead = true; skins.dispose(); envRT?.dispose(); cancelAnimationFrame(raf); ac.abort(); for (const q of Object.values(molds)) if (q) freeTree(q.group); for (const q of trash) q.dispose(); rd.dispose(); rd.forceContextLoss?.(); },
   };
 }
 export type BagScene = ReturnType<typeof createBagScene>;

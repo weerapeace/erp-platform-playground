@@ -15,12 +15,12 @@ import { FINISHES_3D, MATERIALS_3D, TEX_SCALE, texScale, fillOf, hardwareOf, isL
 import { lookGloss } from "@/lib/fabric-lay-3d";
 import { colorAll, liningOf, matOf, materialAll, materialLabel, plainRows, setStyle, withMaterial, type StylePatch, type StyleSet } from "@/lib/fabric-lay-materials";
 import { useColorNames } from "./fill-editor";
-import { surfaceThumb } from "./surface-tex";
+import { surfaceThumb, useSurfaceVersion } from "./surface-tex";
 import { pushRecent, readRecent } from "./tone";
 
 /** ปุ่ม "ใช้สีนี้กับชิ้นสีพื้นทั้งใบ (N ชิ้น)" — ใช้ร่วมแผงกดชิ้นบน 3D และแผงวัสดุ · ซ่อนเมื่อมีชิ้นสีพื้นชิ้นเดียว */
 export function ApplyAllPlainButton({ count, ro, onApply }: { count: number; ro: boolean; onApply: () => void }) {
-  const t = useT();
+  const t = useT(); useSurfaceVersion();
   if (count < 2 || ro) return null;
   return <button type="button" onClick={onApply} title={t("ทุกชิ้นสีพื้นของใบนี้เป็นสีเดียวกัน — Ctrl+Z ย้อนกลับได้ทีเดียว", "Every plain piece of this bag gets this colour — one Ctrl+Z undoes it")}
     className="inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-left text-xs font-medium leading-tight text-indigo-700 hover:bg-indigo-100">
@@ -33,7 +33,7 @@ export function MaterialChooser({ look, color, ro, onChange, onApplyAll, allCoun
   look: Look3d | undefined; color: string; ro?: boolean; onChange: (l: Look3d) => void;
   /** ข้อ 1: ใช้วัสดุนี้กับทุกส่วนสีพื้น (ซ่อนเมื่อมีส่วนเดียว หรือยังไม่เลือกวัสดุ) */ onApplyAll?: (l: Look3d) => void; allCount?: number;
 }) {
-  const t = useT();
+  const t = useT(); useSurfaceVersion();
   const cur = matOf(look), m = MATERIALS_3D.find((x) => x.key === cur) ?? null;
   const old = !look?.mat && look?.finish ? FINISHES_3D.find((f) => f.key === look.finish) ?? null : null;
   const [fine, setFine] = useState(false);
@@ -84,7 +84,7 @@ export function MaterialChooser({ look, color, ro, onChange, onApplyAll, allCoun
 
 /** ชิ้นนี้ทำจาก: ผ้าลาย หรือวัสดุ (เลือกวัสดุ = เป็นสีพื้น ไม่ต้องวางบนผ้า) */
 export function MadeFrom({ value, ro, color, onFabric, onMaterial }: { value: LayFill; ro?: boolean; /** สีเริ่มเมื่อเปลี่ยนจากผ้าลาย */ color: string; onFabric: () => void; onMaterial: (l: Look3d) => void }) {
-  const t = useT();
+  const t = useT(); useSurfaceVersion();
   const plain = value.kind === "plain" ? value : null, cur = plain ? matOf(plain.look) : null;
   const pill = (on: boolean) => `inline-flex h-8 items-center gap-1.5 rounded-full border-[1.5px] px-2.5 text-xs disabled:opacity-60 ${on ? "border-indigo-500 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
   return (
@@ -110,7 +110,7 @@ export function BagMaterials({ bag, pieces, groups, defaults, mesh, openOnly, ro
   onChange: (patch: Partial<LayBag>, msg: string) => void;
   onPreview?: (patch: Partial<LayBag> | null) => void;
 }) {
-  const t = useT();
+  const t = useT(); useSurfaceVersion();
   const { name, swatches } = useColorNames();
   const [open, setOpen] = useState<string | null>(null);
   const rows = useMemo(() => plainRows(bag, pieces, groups, mesh), [bag, pieces, groups, mesh]);

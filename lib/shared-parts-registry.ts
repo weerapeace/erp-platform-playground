@@ -1402,6 +1402,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "embroidery.md",
   },
   {
+    key: "surface-skins", label: "ผิววัสดุกลาง (หนัง/ผ้าเหมือนจริง)", code: "surfaceOf · surfaceThumb · useSurfaceVersion · lib/surface-skins", category: "feature",
+    source: { path: "components/fabric-lay/surface-tex" },
+    what: "ภาพผิววัสดุจริง 18 แบบ (ลิ้นจี่ ซาฟเฟียโน่ จระเข้ คอร์ดูร่า ยีนส์ บุนวม…) และผิวที่วาดเองชุดเดิม ใส่สีไหนก็ได้ ปรับขนาดลายและความเงาได้ มีภาพย่อสำหรับปุ่มเลือก",
+    when: "หน้าไหนให้เลือกผิววัสดุของกระเป๋าหรือชิ้นงาน 3 มิติ · เพิ่มผิวใหม่ที่ lib/surface-skins ที่เดียว ทุกหน้าเห็นเอง",
+    notWhen: "ลายพิมพ์บนผ้า (ดอก โลโก้) ใช้รูปผ้าจากคลังไฟล์ · ห้ามเก็บรายชื่อผิวซ้ำในหน้าของตัวเอง",
+    doc: "surface-skins.md",
+  },
+  {
     key: "bag-look-3d", label: "แต่งกระเป๋าพรีเมียม 3D (กล่องซิปรอบ)", code: "BagLookModal · BagLookStage · createBagEngine · lib/bag-look", category: "feature",
     source: { path: "components/bag-look-3d" },
     what: "ภาพ 3D เหมือนจริงของทรงกล่องซิปรอบ: ผิววัสดุแยกชิ้น (จระเข้ ลิ้นจี่ ข้าวหลามตัด…) เงา ความนูน · ซิป ตัวดึง หู สีโลหะ ป้าย · ลายซับในจากคลังไฟล์ · แสง · เปิดฝาหน้าขึ้น/พับลง · หุ่นถือ · ถ่าย 4 มุมพื้นขาว · รูปนางแบบ AI · อะไหล่ส่งเข้ารายการตีราคา",
