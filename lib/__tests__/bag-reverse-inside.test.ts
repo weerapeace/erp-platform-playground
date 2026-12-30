@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { cleanReverse, newReverse, type ReverseState } from "@/lib/bag-reverse";
 import { POCKET_NAME, SHAPE_KEYS, type PocketKind } from "@/lib/bag-reverse-kinds";
-import { INSIDE_SETS, PRESETS, addPocket, applyInside, dropPreset, flapDrop, insideHosts, isFlapPiece, removePocket, setPocketKind, type PocketModel } from "@/lib/bag-reverse-pockets";
+import { PRESETS, addPocket, applyInside, dropPreset, flapDrop, insideHosts, insideSets, isFlapPiece, presetFits, removePocket, setPocketKind, type PocketModel } from "@/lib/bag-reverse-pockets";
 import { modelFor, reverseToProject } from "@/lib/bag-reverse-shapes";
 
 const start = (shape: ReverseState["shape"]) => { const S = newReverse(shape); S.pk = []; return { S, m: modelFor(() => S) as PocketModel }; };
@@ -28,7 +28,9 @@ describe("จัดข้างใน", () => {
   it("ของสำเร็จทุกแบบวางในชิ้นได้ทุกทรง", () => { for (const shape of SHAPE_KEYS) for (const d of PRESETS) { const { S, m } = start(shape), on = insideHosts(m)[0] ?? m.hosts[0], r = dropPreset(S, m, d, on)!, p = m.pockets()[0], H = m.piece(on).h; expect(r.tight).toBe(false); expect(p.cy - p.h / 2).toBeGreaterThanOrEqual(0); expect(p.cy + p.h / 2).toBeLessThanOrEqual(H); } });
   it("ใส่สองช่องไม่ทับกันเมื่อมีที่พอ", () => { const { S, m } = start("tote"), on = insideHosts(m)[0]; dropPreset(S, m, PRESETS[0], on); expect(dropPreset(S, m, PRESETS[2], on)!.tight).toBe(false); });
   it("ชุดสำเร็จแทนของเดิมข้างใน แต่ไม่แตะช่องข้างนอก", () => {
-    for (const set of INSIDE_SETS) { const { S, m } = start("backpack"); if (!insideHosts(m).length) continue; addPocket(S, "patch"); S.pk[0].on = "F"; const r = applyInside(S, m, set.key); expect(r.added + r.skipped.length).toBe(set.back.length + set.front.length); expect(r.added).toBeGreaterThan(0); applyInside(S, m, set.key); expect(S.pk.length).toBe(1 + r.added); expect(S.pk[0].on).toBe("F"); }
+    for (const shape of SHAPE_KEYS) for (const set of insideSets(start(shape).m)) { const { S, m } = start(shape); if (!insideHosts(m).length) continue; addPocket(S, "patch"); S.pk[0].on = m.hosts.find((h) => !insideHosts(m).includes(h))!; const out = S.pk[0].on, r = applyInside(S, m, set.key); expect(r.added + r.skipped.length).toBe(set.back.length + set.front.length); expect(r.added).toBeGreaterThan(0); applyInside(S, m, set.key); expect(S.pk.length).toBe(1 + r.added); expect(S.pk[0].on).toBe(out); }
   });
+  it("ของขนาดตายตัวที่ใส่ไม่ลงถูกปิด ไม่ย่อจนใช้ไม่ได้", () => { const { m } = start("wallet"), fit = (k: string) => presetFits(m, PRESETS.find((d) => d.key === k)!, "IN"); expect(fit("laptop")).toBe(false); expect(fit("phone")).toBe(false); expect(fit("cards")).toBe(true); expect(insideSets(m).map((s) => s.key)).toEqual(["slim", "coin"]); });
+  it("กระเป๋าสตางค์: ชุดบัตรลงครบสองฝั่ง", () => { const { S, m } = start("wallet"); expect(applyInside(S, m, "slim")).toEqual({ added: 2, skipped: [] }); expect(applyInside(S, m, "coin")).toEqual({ added: 2, skipped: [] }); });
   it("เอาช่องออกแล้วค่าเผื่อของฝาหายด้วย", () => { const { S } = start("box"); addPocket(S, "flap"); S.cut.pk1f = 1.2; removePocket(S, 1); expect(S.cut.pk1f).toBeUndefined(); });
 });

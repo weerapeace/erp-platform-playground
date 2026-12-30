@@ -184,28 +184,34 @@ export function restorePocket(S: ReverseState, old: Pocket, was: Pick<ReverseSta
 }
 
 /* ── เพิ่มของข้างในแบบกดครั้งเดียว ── */
-export type Preset = { key: string; kind: PocketKind; w: number; h: number; n?: number; icon: string; name: L2 };
+export type Preset = { key: string; kind: PocketKind; w: number; h: number; n?: number; icon: string; name: L2; /** ใส่ของอะไรก็ได้ → ย่อให้พอดีชิ้นได้ (ไม่ใส่ = ของขนาดตายตัว ย่อแล้วใช้ไม่ได้) */ any?: true };
 /** ขนาดเผื่อหยิบง่าย: ใหญ่กว่าของจริงราว 1-2 ซม. */
 export const PRESETS: Preset[] = [
   { key: "phone", kind: "pad", w: 9.5, h: 14, icon: "device-mobile", name: ["มือถือ", "Phone"] },
   { key: "cards", kind: "card", w: 9.6, h: 7, n: 3, icon: "credit-card", name: ["บัตร 3 ใบ", "3 cards"] },
   { key: "pens", kind: "pen", w: 7.5, h: 12, n: 3, icon: "pencil", name: ["ปากกา", "Pens"] },
-  { key: "valuables", kind: "zip", w: 16, h: 12, icon: "lock", name: ["ของมีค่า", "Valuables"] },
+  { key: "valuables", kind: "zip", w: 16, h: 12, any: true, icon: "lock", name: ["ของมีค่า", "Valuables"] },
   { key: "passport", kind: "patch", w: 11, h: 11, icon: "id", name: ["พาสปอร์ต", "Passport"] },
   { key: "bottle", kind: "elastic", w: 9, h: 14, icon: "flask", name: ["ขวดน้ำ", "Bottle"] },
-  { key: "makeup", kind: "elastic", w: 13, h: 8, icon: "brush", name: ["เครื่องสำอาง", "Makeup"] },
-  { key: "cables", kind: "mesh", w: 15, h: 10, icon: "plug", name: ["สายชาร์จ", "Cables"] },
-  { key: "laptop", kind: "pad", w: 34, h: 22, icon: "device-laptop", name: ["โน้ตบุ๊ก", "Laptop"] },
+  { key: "makeup", kind: "elastic", w: 13, h: 8, any: true, icon: "brush", name: ["เครื่องสำอาง", "Makeup"] },
+  { key: "cables", kind: "mesh", w: 15, h: 10, any: true, icon: "plug", name: ["สายชาร์จ", "Cables"] },
+  { key: "laptop", kind: "pad", w: 32, h: 21, icon: "device-laptop", name: ["โน้ตบุ๊ก 13\"", "13\" laptop"] },
   { key: "coins", kind: "flap", w: 9, h: 7, icon: "coin", name: ["เหรียญ", "Coins"] },
-  { key: "split", kind: "pen", w: 18, h: 11, n: 2, icon: "layout-grid", name: ["กว้าง แบ่งสอง", "Wide, split in 2"] },
-  { key: "open", kind: "patch", w: 16, h: 11, icon: "square", name: ["ปากเปิดกว้าง", "Wide open"] },
+  { key: "split", kind: "pen", w: 18, h: 11, n: 2, any: true, icon: "layout-grid", name: ["กว้าง แบ่งสอง", "Wide, split in 2"] },
+  { key: "open", kind: "patch", w: 16, h: 11, any: true, icon: "square", name: ["ปากเปิดกว้าง", "Wide open"] },
 ];
-export const INSIDE_SETS: { key: string; name: L2; back: string[]; front: string[] }[] = [
+export const INSIDE_SETS: { key: string; name: L2; back: string[]; front: string[]; wallet?: true }[] = [
   { key: "basic", name: ["พื้นฐาน", "Basic"], back: ["valuables"], front: ["split"] },
   { key: "travel", name: ["เดินทาง", "Travel"], back: ["valuables"], front: ["passport", "cards"] },
   { key: "work", name: ["ทำงาน", "Work"], back: ["laptop"], front: ["pens", "phone"] },
   { key: "mom", name: ["ของเยอะ", "Lots to carry"], back: ["cables"], front: ["bottle", "makeup"] },
+  { key: "slim", name: ["บัตรล้วน", "Cards only"], back: ["cards", "cards"], front: [], wallet: true },
+  { key: "coin", name: ["บัตรและเหรียญ", "Cards and coins"], back: ["cards", "coins"], front: [], wallet: true },
 ];
+/** ชุดที่เหมาะกับทรงนี้ */
+export const insideSets = (m: BagModel) => INSIDE_SETS.filter((s) => !!s.wallet === (m.shape === "wallet"));
+/** ของชิ้นนี้ใส่ลงไหม (ของขนาดตายตัวแคบกว่าที่ต้องใช้เกิน 1.5 ซม. = ไม่ลง) */
+export function presetFits(m: BagModel, d: Preset, on: PieceId): boolean { if (d.any) return true; const s = m.plate(on as PlateId), W = on === "IN" ? s.wb / 2 : Math.min(s.wt, s.wb); return W - 1.4 >= d.w - 1.5 && m.piece(on).h - 2 >= d.h * 0.62; }
 /** ชิ้นข้างในที่ติดช่องได้ (หลังก่อนหน้า) */
 export const insideHosts = (m: BagModel): PieceId[] => m.hosts.filter((h) => m.shown(h) && (m.isLin(h) || h === "IN")).sort((a, b) => (a === "LB" ? -1 : b === "LB" ? 1 : 0));
 /** วางช่องสำเร็จตรงที่ว่าง: ใหญ่เกินชิ้น = ย่อให้พอดี · ไม่มีที่ว่างเลย = วางกลางแล้วคืน tight */
@@ -223,6 +229,6 @@ export function dropPreset(S: ReverseState, m: PocketModel, d: Preset, on: Piece
 export function applyInside(S: ReverseState, m: PocketModel, key: string): { added: number; skipped: L2[] } {
   const set = INSIDE_SETS.find((x) => x.key === key), hosts = insideHosts(m), skipped: L2[] = []; let added = 0; if (!set || !hosts.length) return { added, skipped };
   S.pk = S.pk.filter((p) => !hosts.includes(p.on));
-  for (const [list, on] of [[set.back, hosts[0]], [set.front, hosts[1] ?? hosts[0]]] as const) { const ds = list.map((k) => PRESETS.find((x) => x.key === k)!), gap = 1, sum = ds.reduce((q, d) => q + d.w, 0) + gap * (ds.length - 1); let at = -sum / 2; for (const d of ds) { const r = dropPreset(S, m, d, on, ds.length > 1 ? at + d.w / 2 : undefined); at += d.w + gap; if (r && !r.tight) added++; else { if (r) removePocket(S, S.pk[S.pk.length - 1].k); skipped.push(d.name); } } }
+  for (const [list, on] of [[set.back, hosts[0]], [set.front, hosts[1] ?? hosts[0]]] as const) { const ds = list.map((k) => PRESETS.find((x) => x.key === k)!), gap = 1, sum = ds.reduce((q, d) => q + d.w, 0) + gap * (ds.length - 1); let at = -sum / 2; for (const d of ds) { const r = presetFits(m, d, on) ? dropPreset(S, m, d, on, ds.length > 1 ? at + d.w / 2 : undefined) : null; at += d.w + gap; if (r && !r.tight) added++; else { if (r) removePocket(S, S.pk[S.pk.length - 1].k); skipped.push(d.name); } } }
   return { added, skipped };
 }
