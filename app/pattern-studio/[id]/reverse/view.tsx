@@ -13,11 +13,12 @@ import { useAuth } from "@/components/auth";
 import { useLang, useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
-import { cleanReverse, mergeReverse, reverseToProject, type ReverseState } from "@/lib/bag-reverse";
+import { cleanReverse, isReverse, mergeReverse, type ReverseState } from "@/lib/bag-reverse";
+import { reverseToProject } from "@/lib/bag-reverse-shapes";
 import type { PatternProject, ProjectPiece } from "@/lib/pattern-project";
 import type { Seam } from "@/lib/pattern-seams";
 
-type Loaded = { name: string; reverse: ReverseState; canEdit: boolean; canCost: boolean };
+type Loaded = { name: string; reverse: ReverseState; fresh: boolean; canEdit: boolean; canCost: boolean };
 
 export function ReverseView({ id }: { id: string }) {
   const t = useT(), { lang } = useLang(), router = useRouter(), toast = useToast(), { user } = useAuth();
@@ -36,8 +37,8 @@ export function ReverseView({ id }: { id: string }) {
   const load = useCallback(async () => {
     setErr(null); setData(null);
     try {
-      const { data: p, me } = await read(), reverse = cleanReverse((p.template as { reverse?: unknown } | null)?.reverse);
-      latest.current = reverse; setDirty(false); setData({ name: p.name ?? "", reverse, canEdit: !!me?.can_edit, canCost: !!me?.can_cost });
+      const { data: p, me } = await read(), raw = (p.template as { reverse?: unknown } | null)?.reverse, reverse = cleanReverse(raw);
+      latest.current = reverse; setDirty(false); setData({ name: p.name ?? "", reverse, fresh: !isReverse(raw), canEdit: !!me?.can_edit, canCost: !!me?.can_cost });
     } catch (e) { setErr((e as Error).message); }
   }, [read]);
   useEffect(() => { void load(); }, [load]);
@@ -84,7 +85,7 @@ export function ReverseView({ id }: { id: string }) {
         {!data.canEdit && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{t("ดูอย่างเดียว", "View only")}</span>}
         {data.canEdit && <div className="ml-auto flex items-center gap-2"><span role="status" className={`text-xs xl:hidden ${saveErr ? "text-red-600" : "text-slate-500"}`}>{saveErr ? t("บันทึกไม่สำเร็จ", "Save failed") : saving ? t("กำลังบันทึก…", "Saving…") : dirty ? t("รอบันทึกอัตโนมัติ", "Waiting to autosave") : savedAt ? t("บันทึกแล้ว", "Saved") : ""}</span><SaveBar variant="inline" mode="auto" dirty={dirty} saving={saving} error={saveErr} savedAt={savedAt} onSave={async () => { await save(); }} /></div>}
       </header>
-      <BagReverseStudio initial={data.reverse} canEdit={data.canEdit} canCost={data.canCost} userName={user?.name ?? ""} onChange={onChange} onSend={onSend} />
+      <BagReverseStudio initial={data.reverse} fresh={data.fresh} canEdit={data.canEdit} canCost={data.canCost} userName={user?.name ?? ""} onChange={onChange} onSend={onSend} />
     </div>
   );
 }

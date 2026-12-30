@@ -5,16 +5,16 @@
  */
 import { loadGltfLoader, type Three } from "@/lib/three-loader";
 import { signRefs } from "@/components/model-library/shared";
-import { LINING_IDS, clamp, lineLen, type BagModel, type BagSeam, type Fabric, type MoldSlot, type PartId, type PieceId } from "@/lib/bag-reverse";
-import { FABRIC_FEEL, JC, NG, NL, NU, NV, RIM, createCloth, iB, iF, iG, iL, type ClothView, type Spot } from "@/lib/bag-reverse-cloth";
+import { clamp, lineLen, type BagSeam, type Fabric, type MoldSlot, type PartId, type PieceId } from "@/lib/bag-reverse";
+import { FABRIC_FEEL, type ClothView, type Spot } from "@/lib/bag-reverse-cloth";
+import { isPocket, pocketSpot, type PocketModel } from "@/lib/bag-reverse-pockets";
+import { flapRig } from "./rig-flap";
+import { shapeRig } from "./rig-shapes";
+import { pocketRig, type Kit, type Map3, type P3, type Rig, type V3 } from "./rig";
 import type { Pt } from "@/lib/pattern-shape";
 
 export type SceneUi = { sel: PartId | null; seam: BagSeam | null; lining: boolean };
-type V3 = [number, number, number];
-type P3 = number[];
-/** ทิศที่ชิ้นลอยออกเมื่อ "แยกชิ้น" */
-const OFFSET: Record<string, V3> = { TR: [0, 0, 15], F: [0, 0, 10.5], PB: [0, -1, 7], G: [0, 0, 4], LF: [0, 0, 0.5], LG: [0, 0, -3], LB: [0, 0, -8], B: [0, 0, -12], BN: [0, 0, -15], BF: [0, 8, 0], FO: [0, 6.5, 0], FI: [0, 3.5, 0], LP: [0, 1.5, -17] };
-const HOT = 14;
+const HOT = 22;
 
 /** จุดเท่า ๆ กันบนเส้น */
 function dense(a: Pt[]): Pt[] {
@@ -37,8 +37,9 @@ function noise(n: number, seed: number) {
   };
 }
 
-export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel, opts: { ui: () => SceneUi; onPick: (id: PartId | null) => void; onView: () => void }) {
-  const view: ClothView = { open: 0, grav: 1, ex: 0 }, cloth = createCloth(m, view), { X, N3, map3 } = cloth;
+export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: PocketModel, opts: { ui: () => SceneUi; onPick: (id: PartId | null) => void; onView: () => void }) {
+  const view: ClothView = { open: 0, grav: 1, ex: 0 };
+  const map3: Map3 = (id, x, y, o) => (isPocket(id) ? pocketSpot(m, rig.cloth.map3, id, x, y, o) : rig.cloth.map3(id, x, y, o));
   const cam = { ry: -0.5, rx: 0.16, zoom: 1 };
   const S = () => m.get(), lin = (c: string) => new T.Color(c).convertSRGBToLinear();
   const trash: { dispose: () => void }[] = [], keep = <A extends { dispose: () => void }>(a: A): A => { trash.push(a); return a; };
@@ -109,16 +110,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel,
     const o = new T.Mesh(g, material); o.frustumCulled = false; o.castShadow = o.receiveShadow = true; o.userData = { id, nu, nv }; sc.add(o); parts[key] = o;
     return o;
   }
-  const BODY = ["F", "B", "G", "FOb", "FO", "FI", "LP"], LIN = ["LF", "LB", "LG", "PB", "PB2"];
-  grid("F", "F", NU, NV, mat()); grid("B", "B", NU, JC + 1, mat(), true); grid("G", "G", RIM, NG + 1, mat(), true); grid("FOb", "FO", NU, NV - JC, mat(), true); grid("FO", "FO", NU, NL, mat(), true); grid("FI", "FI", NU, NL, mat(), true);
-  grid("LF", "LF", NU, NV, mat({ roughness: 0.8 })); grid("LB", "LB", NU, NV, mat({ roughness: 0.8 }), true); grid("LG", "LG", RIM, NG + 1, mat({ roughness: 0.8 }), true);
-  grid("tape", "TR", 17, 9, mat({ roughness: 0.55 })); grid("teeth", "TR", 17, 9, mat({ map: teeth.tex, roughness: 0.4, metalness: 0.3 })); grid("slider", "TR", 5, 5, mat({ metalness: 1, roughness: 0.25, envMapIntensity: 1.3 }));
-  grid("label", "TR", 13, 13, mat({ map: label.tex, roughness: 0.45 })); grid("cloF", "TR", 13, 9, mat()); grid("cloI", "TR", 13, 9, mat());
-  grid("PB", "PB", 13, 13, mat({ roughness: 0.8 })); grid("PB2", "PB", 13, 13, mat({ roughness: 0.8 })); grid("LP", "LP", 7, 9, mat());
-  for (const k of LIN) parts[k].material.map = stripes.tex;
-  parts.slider.material.color = lin("#c9ccd0");
   const sweep = (key: string, id: PartId | "hot", n: number, material: Three) => { const o = grid(key, id, 9, n, material); o.userData.n = n; return o; };
-  sweep("BN", "BN", RIM, mat({ roughness: 0.7 })); sweep("BF", "BN", 2 * NL + NU - 2, mat({ roughness: 0.7 })); sweep("pull", "TR", 14, mat()); sweep("strap", "TR", 60, mat()); sweep("ring", "TR", 24, mat({ color: lin("#c9ccd0"), metalness: 1, roughness: 0.25, envMapIntensity: 1.3 }));
   const ball = new T.Mesh(keep(new T.SphereGeometry(0.5, 24, 18)), mat({ roughness: 0.3 })); ball.userData = { id: "TR" }; ball.castShadow = true; sc.add(ball); parts.ball = ball;
   for (let i = 0; i < HOT; i++) { const o = sweep(`hot${i}`, "hot", 70, keep(new T.MeshBasicMaterial({ toneMapped: false, color: lin("#ff7a1a"), depthTest: false, transparent: true, side: T.DoubleSide }))); o.castShadow = o.receiveShadow = false; o.renderOrder = 9; }
 
@@ -150,7 +142,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel,
   }
 
   /* ── วาดรูปทรงจากผ้า ── */
-  const off = (k: string): V3 => { const o = OFFSET[k] ?? [0, 0, 0]; return [o[0] * view.ex, o[1] * view.ex, o[2] * view.ex]; };
+  const off = (k: string): V3 => { const o = pk.offset(k) ?? rig.offset(k) ?? [0, 0, 0]; return [o[0] * view.ex, o[1] * view.ex, o[2] * view.ex]; };
   function put(o: Part, f: (i: number, j: number) => P3, of: V3) {
     const p = o.geometry.attributes.position, { nu, nv } = o.userData; let n = 0;
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const q = f(i, j); p.setXYZ(n++, q[0] + of[0], q[1] + of[1], q[2] + of[2]); }
@@ -179,30 +171,8 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel,
     }, off(id === "F" ? "TR" : "FI"));
     o.geometry.computeVertexNormals();
   }
-  const smooth = (a: P3[]) => { for (let n = 0; n < 8; n++) a = a.map((p, i) => (i && i < a.length - 1 ? p.map((v, d) => (a[i - 1][d] + 2 * v + a[i + 1][d]) / 4) : p)); return a; };
   function draw() {
-    cloth.normals();
-    const st = S(), { hw, hz } = st, nod = (id: (i: number, j: number) => number, o = 0) => (i: number, j: number) => { const k = id(i, j) * 3; return [X[k] + N3[k] * o, X[k + 1] + N3[k + 1] * o, X[k + 2] + N3[k + 2] * o]; };
-    done("F", nod(iF)); done("B", nod(iB)); done("G", nod(iG)); done("FOb", nod((i, j) => iB(i, j + JC)), "FO"); done("FO", nod(iL)); done("FI", nod(iL, -0.13)); done("LF", nod(iF, -0.2)); done("LB", nod(iB, -0.2)); done("LG", nod(iG, -0.2));
-    const zy = m.zipY(), zw = m.zipW(), zx = -zw / 2 + 1.3, stop = hz.stop / 20;
-    patch("tape", 0, zy, zw, 1.3, 0.05); patch("teeth", 0, zy, zw, hw.zip === "z3" ? 0.32 : 0.55, 0.1); patch("slider", zx, zy, 0.9, 0.75, 0.32); patch("label", ...m.labC(), ...m.labSize(), 0.12);
-    const round = hw.clo !== "velcro", [cw, ch] = m.cloSize(); patch("cloF", 0, m.cloY(), cw, ch, round ? 0.25 : 0.08, "F", round); patch("cloI", 0, 2.4 - hw.cy, cw, ch, -0.2, "FI", round);
-    const pw = m.pocketW(), bagP = (z: number) => (i: number, j: number) => { const q = map3("PB", (i / 12 - 0.5) * pw, 18 - (j / 12) * 18); return [q[0], q[1], q[2] - z]; };
-    done("PB", bagP(0)); done("PB2", bagP(0.12), "PB"); done("LP", (i, j) => map3("LP", (i / 6 - 0.5) * 1.4, 5 - (j / 8) * 5, 0.12 * Math.sin((j / 8) * Math.PI)));
-    tube(parts.BN, smooth(cloth.loopBack()), 0.48, 0.17, off("BN"), -0.3); tube(parts.BF, smooth(cloth.loopFlap()), 0.48, 0.2, off("BF"), 0.3);
-    const len = hw.pull === "ring" ? 1.6 : 5.6, pl: P3[] = Array.from({ length: 14 }, (_, i) => { const t = i / 13; return map3("F", zx + t * 0.7, Math.max(0.6, zy - t * len), 0.42 + 0.25 * Math.sin(t * 3)); });
-    tube(parts.pull, pl, hw.pull === "tab" ? 0.55 : 0.24, hw.pull === "tab" ? 0.09 : 0.24, off("TR"));
-    { const q = pl[6], o = off("TR"); ball.position.set(q[0] + o[0], q[1] + o[1], q[2] + o[2] + 0.12); ball.scale.setScalar(stop * 2); }
-    const lp = map3("LP", 0, 3.4, 0.15), rr = hz.ring / 20, ring: P3[] = Array.from({ length: 24 }, (_, i) => { const t = (i / 23) * Math.PI * 2; return [lp[0] + Math.sin(t) * rr * 0.92, lp[1] + rr * 0.92 + Math.cos(t) * rr, lp[2] - 0.05, 0, 0, 1]; });
-    tube(parts.ring, ring, 0.11, 0.11, off("LP"));
-    const c = [lp[0], lp[1] + rr * 1.85, lp[2]], half = (hz.strapW / 20) * (hw.strap === "web" ? 1 : 0.96), strap: P3[] = Array.from({ length: 60 }, (_, i) => {
-      const t = i / 59;
-      if (view.grav === 2) { const s = t * 2 - 1, a = Math.abs(s); return [c[0] + s * 2.6 * a, c[1] - 0.3 + Math.min(26, hz.strapL / 40) * a, c[2] - (view.open > 0.3 ? 1 + 9 * a : 0), 0, 0, 1]; }
-      const a = t * Math.PI * 2, w = st.P.W / 2, k = Math.sin(t * Math.PI);
-      return [c[0] + Math.sin(a) * (w * 0.55 + 1.2 * k) + k * k * (w + 5), Math.max(0.25, c[1] * (1 - Math.min(1, k * 1.45)) ** 1.4), c[2] - 1.2 * Math.sin(t * Math.PI * 2) * k - k * 3.4, 0, 1, 0];
-    });
-    tube(parts.strap, strap, half, hw.strap === "web" ? 0.08 : half, off("LP"));
-    const cl = map3("FO", 0, 2.4 - hw.cy, 0.12), lb = map3("F", ...m.labC(), 0.12), pt = map3("F", zx + 0.4, zy - 1.6, 0.3); seat("clo", cl, off("FO")); seat("lab", lb, off("TR")); seat("pull", pt, off("TR")); seat("ring", [lp[0], lp[1] + rr * 0.92, lp[2], 0, 0, -1], off("LP"));
+    cloth.normals(); rig.draw(); pk.draw();
     const act = opts.ui().seam; let h = 0;
     if (act) for (const [id, key] of Object.entries(act.edges) as [PieceId, NonNullable<BagSeam["edges"][PieceId]>][]) for (const line of m.edge(id, key)) {
       if (h >= HOT || id === "BN") break;
@@ -210,6 +180,10 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel,
     }
     for (; h < HOT; h++) parts[`hot${h}`].visible = false;
   }
+
+  const kit: Kit = { T, m, S, view, parts, map3, mat, tex: { stripes: stripes.tex, teeth: teeth.tex, label: label.tex }, colour: lin, grid, sweep, done, tube, patch, off, hasMold, seat, ball };
+  const rig: Rig = m.shape === "flap" ? flapRig(kit) : shapeRig(kit), cloth = rig.cloth, pk = pocketRig(kit);
+  for (const k of rig.lining) parts[k].material.map = stripes.tex;
 
   /* ── สี วัสดุ และชิ้นที่โชว์ ── */
   function look() {
@@ -222,24 +196,21 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel,
       const rows = st.text.split(/\s+/).filter(Boolean).slice(0, 4); g.textAlign = "center"; g.textBaseline = "middle";
       const fs = Math.min(110, ...rows.map((r) => 720 / Math.max(3, r.length))); g.font = `bold ${fs}px Georgia, serif`; rows.forEach((r, i) => g.fillText(r, 230, 275 + (i - (rows.length - 1) / 2) * fs * 1.15, 400));
     });
-    const tex = fabricTex(st.fab), feel = FABRIC_FEEL[st.fab], bodyC = lin(col.body), pock = m.on("pock"), flap = m.on("flap"), clo = flap && hw.clo !== "none", loop = m.on("loop") && hw.strap !== "none" && view.ex < 0.05;
-    const vis: Record<string, boolean> = { tape: pock, teeth: pock && hw.zip !== "zi", slider: pock, pull: pock && !hasMold("pull"), ball: pock && hw.pull === "cord" && !hasMold("pull"), label: hw.lab !== "none" && !hasMold("lab"), cloF: clo && !hasMold("clo"), cloI: clo, strap: loop, ring: loop && !hasMold("ring"), BF: m.on("bind") && flap };
+    const tex = fabricTex(st.fab), feel = FABRIC_FEEL[st.fab], bodyC = lin(col.body), vis = pk.vis(rig.vis());
     for (const [k, o] of Object.entries(parts)) {
       const id = o.userData.id as PartId | "hot"; if (id === "hot") continue;
-      const b = (hi && !hi.includes(id)) || (!act && ui.lining && !LINING_IDS[id]) ? 0.13 : 1, w = o.material;
+      const b = (hi && !hi.includes(id)) || (!act && ui.lining && !m.isLin(id)) ? 0.13 : 1, w = o.material;
       o.visible = k in vis ? vis[k] : m.shown(id); w.opacity = b; w.depthWrite = b === 1; o.castShadow = b === 1; o.renderOrder = b === 1 ? 0 : 2;
-      if (k === "LF" || k === "LB" || k === "LG") w.side = view.ex > 0.05 || ui.lining ? T.DoubleSide : T.BackSide;
-      if (BODY.includes(k)) {
-        const t = tex[k === "G" || k === "FOb" || k === "LP" ? 1 : 0], s = st.fab === "pu" ? 0.35 : 0.4 + st.soft / 160;
+      if (rig.inside.includes(k)) w.side = view.ex > 0.05 || ui.lining ? T.DoubleSide : T.BackSide;
+      if (rig.body.includes(k)) {
+        const t = tex[rig.plain.includes(k) ? 1 : 0], s = st.fab === "pu" ? 0.35 : 0.4 + st.soft / 160;
         w.color = bodyC; w.map = t[1]; w.normalMap = t[0]; w.normalScale.set(s, s); w.roughness = feel.rough; w.clearcoat = st.fab === "pu" ? 0.35 : 0;
         w.emissive = new T.Color(!act && ui.sel === id && view.ex < 0.05 ? 0x050506 : 0);
       }
       w.needsUpdate = true;
     }
-    const metal = (k: string, on: boolean, c: string, rough: number) => { const w = parts[k].material; w.color = lin(on ? "#c9ccd0" : c); w.metalness = on ? 1 : 0; w.roughness = on ? 0.25 : rough; };
-    metal("cloF", hw.clo !== "velcro", "#17171a", 0.95); metal("cloI", hw.clo !== "velcro", "#17171a", 0.95); metal("pull", hw.pull === "ring", col.zip, 0.6); metal("strap", hw.strap === "chain", col.strap, 0.6);
-    parts.tape.material.color = lin(col.zip); ball.material.color = lin(col.zip); parts.BN.material.color = parts.BF.material.color = lin(col.bind); parts.label.material.metalness = hw.lab === "metal" ? 0.8 : 0;
-    for (const k of ["clo", "lab", "pull", "ring"] as MoldSlot[]) if (molds[k]) molds[k]!.group.visible = k === "clo" ? clo : k === "lab" ? hw.lab !== "none" : k === "pull" ? pock : loop;
+    for (const k of ["clo", "lab", "pull", "ring"] as MoldSlot[]) if (molds[k]) molds[k]!.group.visible = rig.moldOn(k);
+    rig.paint?.(); pk.paint(bodyC);
     floor.visible = view.grav !== 2;
   }
 
@@ -250,10 +221,10 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel,
     return [((vS.x + 1) / 2) * canvas.clientWidth, ((1 - vS.y) / 2) * canvas.clientHeight];
   };
   function show() {
-    const w = canvas.clientWidth || 300, h = canvas.clientHeight || 300, { P } = S(), hang = view.grav === 2; rd.setSize(w, h, false); camera.aspect = w / h;
-    const need = Math.max(P.H + 7 + view.open * 8 + view.ex * 10 + (hang ? 7 : 0), (P.W + 9 + P.D * 0.6 + view.ex * 17) / camera.aspect), d = need / 2 / Math.tan((camera.fov * Math.PI) / 360) / cam.zoom + P.D / 2, y = P.H * 0.47 + view.open * 3 + view.ex * 2 + (hang ? 3 : 0);
+    const w = canvas.clientWidth || 300, h = canvas.clientHeight || 300, z = rig.size(), hang = view.grav === 2; rd.setSize(w, h, false); camera.aspect = w / h;
+    const need = Math.max(z.h + 7 + z.up + view.ex * 10 + (hang ? 7 : 0), (z.w + 9 + z.d * 0.6 + view.ex * 17) / camera.aspect), d = need / 2 / Math.tan((camera.fov * Math.PI) / 360) / cam.zoom + z.d / 2, y = z.h * 0.47 + z.up * 0.38 + view.ex * 2 + (hang ? 3 : 0);
     camera.up.set(0, Math.cos(cam.rx) > 0.15 ? 1 : 0, Math.cos(cam.rx) > 0.15 ? 0 : cam.rx > 0 ? -1 : 1);
-    camera.position.set(Math.sin(cam.ry) * d * Math.cos(cam.rx), y + Math.sin(cam.rx) * d, Math.cos(cam.ry) * d * Math.cos(cam.rx)); camera.lookAt(0, y, 0); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+    camera.position.set(Math.sin(cam.ry) * d * Math.cos(cam.rx), y + Math.sin(cam.rx) * d, z.z + Math.cos(cam.ry) * d * Math.cos(cam.rx)); camera.lookAt(0, y, z.z); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     rd.render(sc, camera); opts.onView();
   }
 
@@ -270,7 +241,14 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel,
   /* ── หมุน ซูม และคลิกชิ้น ── */
   const pts = new Map<number, Pt>(), ray = new T.Raycaster(), ac = new AbortController(), on = <K extends keyof HTMLElementEventMap>(k: K, f: (e: HTMLElementEventMap[K]) => void, passive = true) => canvas.addEventListener(k, f, { signal: ac.signal, passive });
   let drag: { x: number; y: number; far: number } | null = null, pinch = 0;
-  on("pointerdown", (e) => { pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, far: 0 }; try { canvas.setPointerCapture(e.pointerId); } catch { /* บางเครื่องจับไม่ได้ = ลากได้ตามปกติ */ } });
+  /** ชิ้นที่อยู่ใต้จุดบนจอ */
+  const hitAt = (x: number, y: number): PartId | null => {
+    const b = canvas.getBoundingClientRect(); ray.setFromCamera({ x: ((x - b.left) / b.width) * 2 - 1, y: 1 - ((y - b.top) / b.height) * 2 }, camera);
+    const ui = opts.ui(), solid = Object.values(parts).filter((q) => q.visible && q.userData.id !== "hot" && (q.material.opacity > 0.5 || ui.sel || ui.seam)); for (const q of solid) q.geometry.computeBoundingSphere();
+    const extra = Object.values(molds).filter((q) => q?.ready && q.group.visible).map((q) => q!.group), hit = ray.intersectObjects([...solid, ...extra], true)[0];
+    return hit ? (hit.object.userData.id as PartId) : null;
+  };
+  on("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button) return; pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, far: 0 }; try { canvas.setPointerCapture(e.pointerId); } catch { /* บางเครื่องจับไม่ได้ = ลากได้ตามปกติ */ } });
   on("pointermove", (e) => {
     if (!pts.has(e.pointerId) || !drag) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) cam.zoom = clamp((cam.zoom * d) / pinch, 0.5, 4); pinch = d; drag.far = 99; wake(1); return; }
@@ -279,10 +257,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel,
   const up = (e: PointerEvent) => {
     pts.delete(e.pointerId); pinch = 0;
     if (e.type === "pointerup" && drag && drag.far < 6) {
-      const b = canvas.getBoundingClientRect(); ray.setFromCamera({ x: ((e.clientX - b.left) / b.width) * 2 - 1, y: 1 - ((e.clientY - b.top) / b.height) * 2 }, camera);
-      const ui = opts.ui(), solid = Object.values(parts).filter((q) => q.visible && q.userData.id !== "hot" && (q.material.opacity > 0.5 || ui.sel || ui.seam)); for (const q of solid) q.geometry.computeBoundingSphere();
-      const extra = Object.values(molds).filter((q) => q?.ready && q.group.visible).map((q) => q!.group), hit = ray.intersectObjects([...solid, ...extra], true)[0];
-      opts.onPick(hit ? (hit.object.userData.id as PartId) : null);
+      opts.onPick(hitAt(e.clientX, e.clientY));
     }
     if (!pts.size) drag = null;
   };
@@ -294,6 +269,13 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: BagModel,
     view, cam, wake, spot,
     /** ค่าเปลี่ยน → อ่านแพทเทิร์นใหม่ แล้วให้ผ้าเดินต่อ */
     refresh(n = 220) { cloth.rests(); syncMolds(); look(); wake(n); },
+    /** สิ่งที่อยู่ใต้จุดบนจอ + จุดบนชิ้น (ซม.) — เมนูคลิกขวา · เลิกนับการแตะครั้งนี้เป็นการเลือกชิ้น */
+    target(x: number, y: number): { id: PartId | null; at: Pt | null } {
+      if (drag) drag.far = 99; const id = hitAt(x, y); if (!id || id === "TR") return { id, at: null };
+      const r = canvas.getBoundingClientRect(), g = m.piece(id as PieceId); let best: Pt = [0, g.h / 2], step = Math.max(g.w, g.h) / 12;
+      for (let round = 0, near = Infinity; round < 4; round++, step /= 5) { const [cx, cy] = best, n = round ? 5 : 7; for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) { const px = clamp(cx + i * step, -g.w / 2, g.w / 2), py = clamp(cy + j * step, 0, g.h), q = spot(id, px, py), d = Math.hypot(q[0] + r.left - x, q[1] + r.top - y); if (d < near) { near = d; best = [px, py]; } } }
+      return { id, at: best };
+    },
     /** แค่หน้าตาเปลี่ยน */
     relook() { look(); wake(1); },
     replace() { cloth.place(); look(); wake(240); },

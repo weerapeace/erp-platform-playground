@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { GROUP_IDS, PIECE_IDS, bagModel, cleanReverse, lineLen, mergeReverse, newReverse, reverseProgress, reverseText, reverseToProject, seamSig, seamSure, sideLine, toggleGroup, type ReverseState } from "@/lib/bag-reverse";
+import { GROUP_IDS, PIECE_IDS, flapModel, cleanReverse, lineLen, mergeReverse, newReverse, reverseProgress, reverseText, seamSig, seamSure, sideLine, toggleGroup, type ReverseState } from "@/lib/bag-reverse";
+import { reverseToProject } from "@/lib/bag-reverse-shapes";
 import { createCloth } from "@/lib/bag-reverse-cloth";
 import { TEMPLATE_MAX_CHARS, cleanProjectPieces, projectSummary } from "@/lib/pattern-project";
 import { checkSeam, cleanSeams, pieceEdges } from "@/lib/pattern-seams";
 import { bindRuns, slitList } from "@/lib/pattern-trims";
 
-const make = (f?: (S: ReverseState) => void) => { const S = newReverse(); f?.(S); return { S, m: bagModel(() => S) }; };
+const make = (f?: (S: ReverseState) => void) => { const S = newReverse(); f?.(S); return { S, m: flapModel(() => S) }; };
 
 describe("ชิ้นและขนาด", () => {
   it("ปรับทั้งใบ ซับในตามทุกชิ้น", () => {
@@ -56,7 +57,7 @@ describe("ส่งเข้ากระดานแพทเทิร์น", (
     for (const s of seams) expect([s.id, checkSeam(shapes, s).status]).toEqual([s.id, "ok"]);
   });
   it("รูปโค้งบนกระดานยาวเท่ากับที่คิดในหน้าแกะ (มีป่องข้างและปากสอบ)", () => {
-    const { S, m } = make((q) => { q.E.F = { wt: -3, wb: 2, h: 0, bl: 1.5, r: 2 }; });
+    const { S, m } = make((q) => { q.E.F = { rt: 0, wt: -3, wb: 2, h: 0, bl: 1.5, r: 2 }; });
     const p = reverseToProject(S).pieces.find((x) => x.pid === "rv_F")!, len = pieceEdges(p.shape).slice(0, 5).reduce((a, e) => a + e.len, 0);
     expect(Math.abs(len - lineLen(sideLine(m.plate("F"))))).toBeLessThan(0.1);
   });
@@ -80,7 +81,7 @@ describe("ส่งเข้ากระดานแพทเทิร์น", (
 describe("ข้อมูลที่เก็บ", () => {
   it("ล้างค่าผิดและเก็บค่าดี", () => {
     const S = cleanReverse({ v: 1, P: { W: 9999, H: "x" }, E: { F: { wb: 2, evil: 1 } }, off: { lin: true, zzz: true }, col: { body: "red", zip: "#ABCDEF" }, shots: { front: { key: "a/b.jpg", x: 9 }, back: { key: "https://x.com/a.jpg" }, side: { key: "../x" } }, mold: { ring: { ref: "r2:m/a.glb", mm: 25 }, lab: { ref: "http://bad" } }, ok: { front: { by: "ช่างเอ", at: "2026-12-30" }, "<b>": { at: "x" } } });
-    expect(S.P).toMatchObject({ W: 40, H: 18.5 }); expect(S.E.F).toEqual({ wt: 0, wb: 2, h: 0, bl: 0, r: 0 }); expect(S.off).toEqual({ lin: true });
+    expect(S.P).toMatchObject({ W: 40, H: 18.5 }); expect(S.E.F).toEqual({ wt: 0, wb: 2, h: 0, bl: 0, r: 0, rt: 0 }); expect(S.off).toEqual({ lin: true });
     expect(S.col).toMatchObject({ body: "#c8142c", zip: "#abcdef" }); expect(Object.keys(S.shots)).toEqual(["front"]); expect(S.shots.front!.x).toBe(2);
     expect(Object.keys(S.mold)).toEqual(["ring"]); expect(Object.keys(S.ok)).toEqual(["front"]); expect(cleanReverse(S)).toEqual(S);
   });
@@ -90,7 +91,7 @@ describe("ข้อมูลที่เก็บ", () => {
     S.sure.W = true;
     expect(JSON.stringify(cleanReverse(S)).length).toBeLessThan(TEMPLATE_MAX_CHARS / 3);
     expect(reverseText(S).reverse_size).toContain("14 × 18.5 × 3"); expect(reverseText(null).reverse_size).toBeNull();
-    expect(reverseProgress(S, m.seams())).toMatchObject({ seams: 10, seamsAll: 10, sizes: 1, sizesAll: 4 });
+    expect(reverseProgress(S, m)).toMatchObject({ seams: 10, seamsAll: 10, sizes: 1, sizesAll: 4 });
   });
 });
 

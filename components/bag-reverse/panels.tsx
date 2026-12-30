@@ -14,17 +14,19 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import type { BomComponent } from "@/app/api/bom/components/route";
 import {
-  CLO_KIND, EDIT_BASE, FABRIC_NAME, GROUP_IDS, GROUP_NAME, GROUP_OF, HZ_LIM, LAB_KIND, MAIN, MATE, PART_NAME, PULL_KIND, SHOTS, SIZE_LIM, SIZE_NAME, STRAP_KIND, ZIP_KIND,
-  clamp, f1, reverseProgress, seamSig, seamSure, toggleGroup,
-  type BagModel, type EditId, type Fabric, type HwSizes, type HwSlot, type L2, type MatSlot, type MoldSlot, type PartId, type PieceId, type ReverseState, type ShotKey, type SizeKey,
+  EDIT_BASE, FABRIC_NAME, GROUP_NAME, GROUP_OF, HZ_LIM, MAIN, MATE,
+  clamp, f1, resetPiece, reverseProgress, seamSig, seamSure, toggleGroup,
+  type EditId, type Fabric, type HwSizes, type HwSlot, type L2, type MatSlot, type MoldSlot, type PartId, type PieceId, type ReverseState, type ShotKey,
 } from "@/lib/bag-reverse";
+import { isPocket, type PocketModel } from "@/lib/bag-reverse-pockets";
+import { FinishPicker, PocketEdit, PocketList } from "./pocket-panel";
 import { SeamArt } from "./seam-art";
 
 const ModelPicker = dynamic(() => import("@/components/model-library/picker").then((x) => x.ModelPicker), { ssr: false });   // โหลดเมื่อกดเลือกโมเดล
 
 export type Change = (fn: (S: ReverseState) => void) => void;
 export type PanelProps = {
-  S: ReverseState; m: BagModel; canEdit: boolean; canCost: boolean; userName: string;
+  S: ReverseState; m: PocketModel; canEdit: boolean; canCost: boolean; userName: string;
   change: Change;
   /** ลากสด ๆ: เริ่ม = จดจุดย้อนกลับครั้งเดียว */ slide: Change; slideEnd: () => void;
   sel: PartId | null; seamKey: string | null; setSeam: (k: string | null) => void; clearSel: () => void;
@@ -37,7 +39,7 @@ function Section({ title, hint, children, right }: { title: string; hint?: strin
   return <section className="space-y-2"><div className="flex items-baseline justify-between gap-2"><h2 className="text-sm font-semibold text-slate-800">{title}</h2>{right}</div>{hint && <p className="text-xs text-slate-500">{hint}</p>}{children}</section>;
 }
 /** แถบเลื่อน + พิมพ์ตัวเลขได้ */
-function Slide({ label, value, min, max, step, unit, disabled, onSlide, onEnd, extra }: { label: string; value: number; min: number; max: number; step: number; unit: string; disabled?: boolean; onSlide: (v: number) => void; onEnd: () => void; extra?: ReactNode }) {
+export function Slide({ label, value, min, max, step, unit, disabled, onSlide, onEnd, extra }: { label: string; value: number; min: number; max: number; step: number; unit: string; disabled?: boolean; onSlide: (v: number) => void; onEnd: () => void; extra?: ReactNode }) {
   const [txt, setTxt] = useState<string | null>(null);
   const commit = () => { if (txt == null) return; const v = Number(txt); if (txt.trim() && Number.isFinite(v)) { onSlide(clamp(v, min, max)); onEnd(); } setTxt(null); };
   return (
@@ -53,7 +55,7 @@ function Slide({ label, value, min, max, step, unit, disabled, onSlide, onEnd, e
 }
 
 /* ───────── ถ่ายรูป ───────── */
-export function PhotoPanel({ S, canEdit, change, overlay, setOverlay, aligning, setAligning, slide, slideEnd }: PanelProps & { overlay: ShotKey | null; setOverlay: (k: ShotKey | null) => void; aligning: boolean; setAligning: (v: boolean) => void }) {
+export function PhotoPanel({ S, m, canEdit, change, overlay, setOverlay, aligning, setAligning, slide, slideEnd }: PanelProps & { overlay: ShotKey | null; setOverlay: (k: ShotKey | null) => void; aligning: boolean; setAligning: (v: boolean) => void }) {
   const t = useT(), toast = useToast(), rz = useUploadResize("image_attach"), [busy, setBusy] = useState<{ k: ShotKey; p: UploadProgressState | null } | null>(null);
   const upload = async (k: ShotKey, files: File[]) => {
     const d = await rz.resolve(); if (!d) return;
@@ -64,13 +66,13 @@ export function PhotoPanel({ S, canEdit, change, overlay, setOverlay, aligning, 
     } catch (e) { toast.error(t("อัปรูปไม่สำเร็จ ลองใหม่", "Upload failed, try again"), { details: e }); }
     finally { setBusy(null); }
   };
-  const left = SHOTS.filter((s) => s.need && !S.shots[s.key]).length;
+  const left = m.shots.filter((s) => s.need && !S.shots[s.key]).length;
   return (
     <div className="space-y-4">
       <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">{left ? t(`ยังขาด ${left} มุมที่ต้องใช้ วางไม้บรรทัดไว้ข้างกระเป๋าทุกรูป`, `${left} required angles left. Keep a ruler beside the bag in every photo`) : t("ถ่ายครบทุกมุมที่ต้องใช้แล้ว กดซ้อนรูปเพื่อเทียบกับ 3 มิติ", "All required angles are in. Overlay a photo to compare with the 3D")}</p>
       {canEdit && <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">{t("ขนาดรูป", "Image size")}{rz.toggle}</div>}
       <ol className="space-y-2">
-        {SHOTS.map((d, i) => {
+        {m.shots.map((d, i) => {
           const s = S.shots[d.key], on = overlay === d.key;
           return (
             <li key={d.key} className={`space-y-2 rounded-lg border p-2.5 ${on ? "border-blue-300 bg-blue-50/40" : "border-slate-200"}`}>
@@ -100,52 +102,54 @@ export function PhotoPanel({ S, canEdit, change, overlay, setOverlay, aligning, 
 
 /* ───────── ปรับแบบ ───────── */
 const STEP: Record<string, number> = { len: 0.25 };
-export function FitPanel(p: PanelProps) {
+export function FitPanel(p: PanelProps & { pick: (id: PartId) => void }) {
   const { S, m, canEdit, change, slide, slideEnd, sel } = p, t = useT(), id = sel && sel !== "TR" ? (sel as PieceId) : null, bad = m.mismatches();
-  const pr = reverseProgress(S, m.seams());
-  const single = id && (() => {
-    const d = m.piece(id), ed = m.isEdit(id) ? (id as EditId) : null, main = (MAIN[id] ?? id) as "F" | "B" | "G" | "FO", grp = GROUP_OF[id];
+  const pr = reverseProgress(S, m);
+  const single = id && (isPocket(id) ? <PocketEdit {...p} Slide={Slide} /> : (() => {
+    const d = m.piece(id), ed = m.isEdit(id) ? (id as EditId) : null, main = (MAIN[id] ?? id) as "F" | "B" | "G" | "FO", grp = GROUP_OF[id] && m.groups.includes(GROUP_OF[id]!) ? GROUP_OF[id]! : null, nm = m.name(id);
     return (
-      <Section title={t(`เฉพาะ${PART_NAME[id].name[0]}`, `${PART_NAME[id].name[1]} only`)} hint={`${t(...PART_NAME[id].hint)} · ${t("ชิ้นอื่นไม่ขยับตาม", "other pieces stay as they are")}`}>
+      <Section title={ed ? t(`เฉพาะ${nm[0]}`, `${nm[1]} only`) : t(...nm)} hint={[t(...m.hint(id)), ed ? t("ชิ้นอื่นไม่ขยับตาม", "other pieces stay as they are") : ""].filter(Boolean).join(" · ")}>
         {ed ? m.handles(id).map((h) => (
           <div key={h.k} className="grid grid-cols-[minmax(0,1fr)_2.25rem_4rem_2.25rem] items-center gap-1 text-xs text-slate-700">
             <span>{t(...h.name)}</span>
             {([-1, 1] as const).map((s) => <button key={s} type="button" disabled={!canEdit} style={{ order: s === 1 ? 3 : 1 }} aria-label={`${s < 0 ? t("ลด", "Less") : t("เพิ่ม", "More")} ${t(...h.name)}`} onClick={() => change(() => m.setEdit(ed, h.k, m.eff(ed)[h.k] + s * (h.f === 2 ? 0.5 : 1) * (STEP[h.k] ? 0.5 : 0.25)))} className={`${BTN} ${idle} text-base`}>{s < 0 ? "−" : "+"}</button>)}
             <span className="text-center tabular-nums" style={{ order: 2 }}>{f1(h.get())}</span>
           </div>
-        )) : <p className="text-xs text-slate-600">{t(`ตัด ${f1(d.w + 2 * d.as)} × ${f1(d.h + 2 * d.at)} ซม. ขนาดตามชิ้นที่ไปเย็บติด`, `Cut ${f1(d.w + 2 * d.as)} × ${f1(d.h + 2 * d.at)} cm, sized from the pieces it joins`)}</p>}
+        )) : <p className="text-xs text-slate-600">{t(`ตัด ${f1(d.w + 2 * d.as)} × ${f1(d.h + 2 * d.at)} ซม.${m.count(id) > 1 ? ` ${m.count(id)} ชิ้น` : ""} ขนาดตามค่าทั้งใบและชิ้นที่ไปเย็บติด`, `Cut ${f1(d.w + 2 * d.as)} × ${f1(d.h + 2 * d.at)} cm${m.count(id) > 1 ? `, ${m.count(id)} pcs` : ""}, set by the whole-bag sizes and the pieces it joins`)}</p>}
         {ed && <label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" disabled={!canEdit} checked={S.link[main]} onChange={(e) => { const on = e.target.checked; change((s) => { s.E[MATE[main]] = { ...s.E[main] }; s.link[main] = on; }); }} />{main === "FO" ? t("ฝานอกกับฝาในปรับไปด้วยกัน", "Outer and inner flap move together") : t("ผ้านอกกับซับในปรับไปด้วยกัน", "Outside and lining move together")}</label>}
         {canEdit && <div className="flex flex-wrap gap-1.5">
-          {ed && <button type="button" onClick={() => change((s) => { s.E[ed] = { ...EDIT_BASE[ed] }; if (s.link[main]) { s.E[main] = { ...EDIT_BASE[main] }; s.E[MATE[main]] = { ...EDIT_BASE[main] }; } })} className={`${BTN} ${idle}`}>{t("คืนค่าชิ้นนี้", "Reset this piece")}</button>}
-          {grp ? <button type="button" onClick={() => { p.clearSel(); change((s) => toggleGroup(s, grp)); }} className={`${BTN} ${idle}`}>{t(`เอา${GROUP_NAME[grp][0]}ออก`, `Remove ${GROUP_NAME[grp][1].toLowerCase()}`)}</button> : <span className="self-center text-xs text-slate-500">{t("ชิ้นหลัก เอาออกไม่ได้", "Main piece, cannot be removed")}</span>}
+          {ed && <button type="button" onClick={() => change((s) => resetPiece(s, ed))} className={`${BTN} ${idle}`}>{t("คืนค่าชิ้นนี้", "Reset this piece")}</button>}
+          {grp ? <button type="button" onClick={() => { p.clearSel(); change((s) => toggleGroup(s, grp)); }} className={`${BTN} ${idle}`}>{t(`เอา${GROUP_NAME[grp][0]}ออก`, `Remove ${GROUP_NAME[grp][1].toLowerCase()}`)}</button> : <span className="self-center text-xs text-slate-500">{id === "BN" ? t("เปลี่ยนวิธีเก็บขอบได้ด้านล่าง", "Change the edge finish below") : id === "SP" || id === "LP" ? t("เลือกสายแบบอื่นได้ในแท็บอะไหล่", "Pick another strap in the Hardware tab") : t("ชิ้นหลัก เอาออกไม่ได้", "Main piece, cannot be removed")}</span>}
         </div>}
       </Section>
     );
-  })();
+  })());
   return (
     <div className="space-y-5">
       <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">{t(`วัดขนาดจริงแล้ว ${pr.sizes}/${pr.sizesAll} · ช่างยืนยันตะเข็บ ${pr.seams}/${pr.seamsAll} · รูป ${pr.shots}/${pr.shotsAll}`, `Sizes measured ${pr.sizes}/${pr.sizesAll} · seams confirmed ${pr.seams}/${pr.seamsAll} · photos ${pr.shots}/${pr.shotsAll}`)}</p>
-      {single || <p className="text-xs text-slate-600">{t("กดชิ้นไหนก็ได้ในสองจอ แล้วดึงจุดสีฟ้าเพื่อดัดเฉพาะชิ้นนั้น", "Click any piece on either side, then drag the blue dots to reshape just that piece")}</p>}
+      {single || <p className="text-xs text-slate-600">{t("กดชิ้นไหนก็ได้ในสองจอ แล้วดึงจุดสีฟ้าเพื่อดัดเฉพาะชิ้นนั้น คลิกขวา (มือถือแตะค้าง) เพื่อดูคำสั่งของชิ้น", "Click any piece on either side, then drag the blue dots to reshape just that piece. Right-click (press and hold on a phone) for its commands")}</p>}
       {bad.length ? <div className="space-y-2">{bad.map((q, i) => (
         <div key={i} data-mismatch className="space-y-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          <p>{t(`${PART_NAME[q.a].name[0]} ${q.diff > 0 ? "ยาวกว่า" : "สั้นกว่า"} ${PART_NAME[q.b].name[0]} ${f1(Math.abs(q.diff))} ซม. เย็บแล้วจะย่น`, `${PART_NAME[q.a].name[1]} is ${f1(Math.abs(q.diff))} cm ${q.diff > 0 ? "longer" : "shorter"} than ${PART_NAME[q.b].name[1]}; the seam will pucker`)}</p>
+          <p>{t(`${m.name(q.a)[0]} ${q.diff > 0 ? "ยาวกว่า" : "สั้นกว่า"} ${m.name(q.b)[0]} ${f1(Math.abs(q.diff))} ซม. เย็บแล้วจะย่น`, `${m.name(q.a)[1]} is ${f1(Math.abs(q.diff))} cm ${q.diff > 0 ? "longer" : "shorter"} than ${m.name(q.b)[1]}; the seam will pucker`)}</p>
           {canEdit && <button type="button" onClick={() => change(() => m.mismatches()[i]?.fix())} className={`${BTN} border-amber-300 bg-white text-amber-900 hover:bg-amber-100`}>{t(...q.label)}</button>}
         </div>))}</div> : <p className="flex items-center gap-1 text-xs text-emerald-700"><Icon value="i:circle-check" />{t("ขอบที่ต้องเย็บติดกันยาวเท่ากันทุกคู่", "Every pair of sewn edges matches")}</p>}
       <Section title={t("ทั้งใบ", "Whole bag")} hint={t("ทุกชิ้นรวมทั้งซับในปรับตาม ติ๊กเมื่อวัดจากใบจริงแล้ว", "Every piece follows, lining included. Tick once measured on the real bag")}>
-        {(Object.keys(SIZE_LIM) as SizeKey[]).filter((k) => k !== "F" || m.on("flap")).map((k) => (
-          <Slide key={k} label={t(...SIZE_NAME[k])} value={k === "D" && !m.on("gus") ? 0 : S.P[k]} min={SIZE_LIM[k][0]} max={SIZE_LIM[k][1]} step={0.1} unit={t("ซม.", "cm")} disabled={!canEdit} onEnd={slideEnd}
-            onSlide={(v) => slide((s) => { const n = Math.round(v * 10) / 10; if (k !== "D") { s.P[k] = n; return; } if ((n < 0.4) !== !!s.off.gus) toggleGroup(s, "gus"); if (n >= 0.4) s.P.D = n; })}
-            extra={<input type="checkbox" checked={!!S.sure[k]} disabled={!canEdit} title={t("วัดจากใบจริงแล้ว", "Measured on the real bag")} aria-label={`${t(...SIZE_NAME[k])} ${t("วัดจากใบจริงแล้ว", "measured on the real bag")}`} onChange={(e) => { const on = e.target.checked; change((s) => { if (on) s.sure[k] = true; else delete s.sure[k]; }); }} />} />
+        {m.sizes().map(({ k, name, lim, get, set }) => (
+          <Slide key={k} label={t(...name)} value={get()} min={lim[0]} max={lim[1]} step={lim[2]} unit={t("ซม.", "cm")} disabled={!canEdit} onEnd={slideEnd}
+            onSlide={(v) => slide(() => set(v))}
+            extra={<input type="checkbox" checked={!!S.sure[k]} disabled={!canEdit} title={t("วัดจากใบจริงแล้ว", "Measured on the real bag")} aria-label={`${t(...name)} ${t("วัดจากใบจริงแล้ว", "measured on the real bag")}`} onChange={(e) => { const on = e.target.checked; change((s) => { if (on) s.sure[k] = true; else delete s.sure[k]; }); }} />} />
         ))}
       </Section>
-      <Section title={t("ชิ้นที่มีในใบนี้", "Pieces in this bag")} hint={t("กดเพื่อเอาออกหรือเอากลับ วิธีเย็บและค่าเผื่อเปลี่ยนตาม", "Press to remove or bring back; sewing and allowance update")}>
-        <div className="flex flex-wrap gap-1.5">{GROUP_IDS.map((g) => <button key={g} type="button" disabled={!canEdit} aria-pressed={m.on(g)} onClick={() => { if (sel && GROUP_OF[sel] === g) p.clearSel(); change((s) => toggleGroup(s, g)); }} className={`${BTN} ${m.on(g) ? picked : `${idle} line-through`}`}>{t(...GROUP_NAME[g])}</button>)}</div>
-      </Section>
+      <FinishPicker {...p} />
+      <PocketList {...p} />
+      {m.groups.length > 0 && <Section title={t("ชิ้นที่มีในใบนี้", "Pieces in this bag")} hint={t("กดเพื่อเอาออกหรือเอากลับ วิธีเย็บและค่าเผื่อเปลี่ยนตาม", "Press to remove or bring back; sewing and allowance update")}>
+        <div className="flex flex-wrap gap-1.5">{m.groups.map((g) => <button key={g} type="button" disabled={!canEdit} aria-pressed={m.on(g)} onClick={() => { if (sel && GROUP_OF[sel] === g) p.clearSel(); change((s) => toggleGroup(s, g)); }} className={`${BTN} ${m.on(g) ? picked : `${idle} line-through`}`}>{t(...GROUP_NAME[g])}</button>)}</div>
+      </Section>}
       <Section title={t("เนื้อผ้าและสี", "Cloth and colour")} hint={t("เป็นภาพประมาณให้เห็นทรง ไม่ใช่ค่าทดสอบผ้า", "An approximation of how it hangs, not a cloth test")}>
         <div className="flex flex-wrap gap-1.5">{(Object.keys(FABRIC_NAME) as Fabric[]).map((k) => <button key={k} type="button" disabled={!canEdit} aria-pressed={S.fab === k} onClick={() => change((s) => { s.fab = k; })} className={`${BTN} ${S.fab === k ? picked : idle}`}>{t(...FABRIC_NAME[k])}</button>)}</div>
         <Slide label={t("ความนิ่ม", "Softness")} value={S.soft} min={0} max={100} step={5} unit="%" disabled={!canEdit} onSlide={(v) => slide((s) => { s.soft = v; })} onEnd={slideEnd} />
         <Slide label={t("ของข้างใน", "Filling")} value={S.fill} min={0} max={100} step={5} unit="%" disabled={!canEdit} onSlide={(v) => slide((s) => { s.fill = v; })} onEnd={slideEnd} />
-        {canEdit && <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-slate-600">{([["body", ["ผ้านอก", "Outside"]], ["lining", ["ซับใน", "Lining"]], ["bind", ["เทปกุ๊น", "Binding"]], ["zip", ["ซิป", "Zip"]], ["strap", ["สาย", "Strap"]], ["label", ["ป้าย", "Label"]]] as [keyof ReverseState["col"], L2][]).map(([k, n]) => (
+        {canEdit && <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-slate-600">{([["body", ["ผ้านอก", "Outside"]], ["lining", ["ซับใน", "Lining"]], ["bind", ["กุ๊น/สีขอบ", "Edge"]], ["zip", ["ซิป", "Zip"]], ["strap", ["สาย", "Strap"]], ["label", ["ป้าย", "Label"]]] as [keyof ReverseState["col"], L2][]).map(([k, n]) => (
           <div key={k} className="flex items-center justify-between gap-2"><span>{t(...n)}</span><ColorInput value={S.col[k]} allowText={false} onChange={(v) => { if (/^#[0-9a-f]{6}$/i.test(v)) change((s) => { s.col[k] = v.toLowerCase(); }); }} /></div>))}</div>}
       </Section>
     </div>
@@ -163,7 +167,7 @@ export function HwPanel({ S, m, canEdit, canCost, change, moldFailed }: PanelPro
   useEffect(() => { if (!ids || !canCost) return; let ok = true; apiFetch(`/api/bom/components?ids=${ids}`).then((r) => r.json()).then((j) => { if (ok && Array.isArray(j?.data)) setLive(Object.fromEntries((j.data as BomComponent[]).map((c) => [c.id, c]))); }).catch(() => { /* ราคาโหลดไม่ได้ = ไม่โชว์ราคา ใช้งานต่อได้ */ }); return () => { ok = false; }; }, [ids, canCost]);
   const need = m.supplies();
   const row = (slot: MatSlot, title: L2, kinds?: Record<string, L2>, gone?: L2) => {
-    const got = S.mat[slot], price = got && canCost ? live[got.id] : null, mold = MOLD_OF[slot], md = mold ? S.mold[mold] : undefined, buy = need.find((n) => n.slot === slot), kind = kinds ? S.hw[slot as HwSlot] : "", sizes = (SIZE_ROWS[slot] ?? []).filter(([k]) => !(slot === "clo" && k === "cloW" && kind !== "velcro") && !(slot === "pull" && kind !== "cord"));
+    const got = S.mat[slot], price = got && canCost ? live[got.id] : null, mold = MOLD_OF[slot], md = mold ? S.mold[mold] : undefined, buy = need.find((n) => n.slot === slot), kind = kinds ? S.hw[slot as HwSlot] : "", sizes = (SIZE_ROWS[slot] ?? []).filter(([k]) => !(slot === "clo" && k === "cloW" && kind !== "velcro") && !(slot === "pull" && kind !== "cord") && !(slot === "zip" && m.shape !== "flap") && !(slot === "strap" && m.shape === "backpack"));
     return (
       <Section key={slot} title={t(...title)} right={buy && <span className="text-xs tabular-nums text-slate-500">{t(...buy.amount)}</span>}>
         {gone ? <p className="text-xs text-slate-500">{t(...gone)}</p> : <>
@@ -184,20 +188,10 @@ export function HwPanel({ S, m, canEdit, canCost, change, moldFailed }: PanelPro
       </Section>
     );
   };
-  const noFlap: L2 | undefined = m.on("flap") ? undefined : ["ใบนี้ไม่มีฝา", "This bag has no flap"], noZip: L2 | undefined = m.on("pock") ? undefined : ["ใบนี้ไม่มีช่องซิป", "This bag has no zip pocket"], noLoop: L2 | undefined = m.on("loop") ? undefined : ["ต้องมีหูผ้าก่อน", "Needs the loop first"];
   return (
     <div className="space-y-5">
       <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">{t("ใส่ขนาดที่วัดจากของจริง ภาพ 3 มิติและแพทเทิร์นจะเปลี่ยนตาม ดึงจุดสีฟ้าเพื่อย้ายตำแหน่ง", "Enter sizes measured on the real part; the 3D and pattern follow. Drag the blue dots to move parts")}</p>
-      {row("clo", ["ตัวปิดฝา", "Closure"], CLO_KIND, noFlap)}
-      {row("zip", ["ซิป", "Zip"], ZIP_KIND, noZip)}
-      {row("pull", ["ตัวดึงซิป", "Zip pull"], PULL_KIND, noZip)}
-      {row("lab", ["ป้าย", "Label"], LAB_KIND)}
-      {S.hw.lab !== "none" && !S.mold.lab && <label className="flex items-center gap-2 text-xs text-slate-600">{t("ข้อความบนป้าย", "Label text")}<input defaultValue={S.text} key={S.text} maxLength={40} disabled={!canEdit} onBlur={(e) => { const v = e.target.value; if (v !== S.text) change((s) => { s.text = v; }); }} className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 px-2" /></label>}
-      {row("strap", ["สาย", "Strap"], STRAP_KIND, noLoop)}
-      {m.on("loop") && S.hw.strap !== "none" && row("ring", ["ห่วงคล้องสาย", "Strap ring"])}
-      {m.on("bind") && row("bind", ["เทปกุ๊น 2.2 ซม.", "Binding tape 2.2 cm"])}
-      {row("outer", ["ผ้าตัวนอก", "Outer cloth"])}
-      {(m.on("lin") || m.on("pock")) && row("lining", ["ผ้าซับใน", "Lining cloth"])}
+      {m.rows().flatMap((r) => [row(r.slot, r.title, r.kinds, r.gone), r.slot === "lab" ? <div key="text">{S.hw.lab !== "none" && !S.mold.lab && <label className="flex items-center gap-2 text-xs text-slate-600">{t("ข้อความบนป้าย", "Label text")}<input defaultValue={S.text} key={S.text} maxLength={40} disabled={!canEdit} onBlur={(e) => { const v = e.target.value; if (v !== S.text) change((s) => { s.text = v; }); }} className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 px-2" /></label>}</div> : null])}
       <p className="text-xs text-slate-500">{t("พื้นที่ผ้าคิดจากกรอบของแต่ละชิ้น ยังไม่รวมเศษตอนวางผ้า", "Cloth area is each piece's bounding box, before layout waste")}</p>
       {pick && <ModelPicker open onClose={() => setPick(null)} title={t("เลือกโมเดลอะไหล่", "Pick a hardware model")} onPick={(x) => { const slot = pick; change((s) => { s.mold[slot] = { ref: x.model_ref, name: x.name, mm: clamp(Math.round(Math.max(x.w ?? 0, x.h ?? 0, x.d ?? 0) * 10) || 20, 2, 200), rot: 0 }; }); }} />}
     </div>

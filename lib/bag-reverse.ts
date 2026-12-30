@@ -2,13 +2,16 @@
  * 👜 แกะแพทเทิร์นจากกระเป๋าใบจริง — กติกาชิ้น ตะเข็บ และขนาด (สูตรบริสุทธิ์ ไม่มีหน้าจอ)
  *   เจ้าของสั่ง 2026-12-30 (แบบ A + ข้อเสนอ 1–7): ถ่ายใบจริง + วัดขนาด → ดัดกระเป๋า 3 มิติให้ตรง → ได้ชิ้นแพทเทิร์น + วิธีเย็บครบ
  *
+ *   ไฟล์นี้ = ชนิดข้อมูล ตัวตรวจ และสูตรของทรง "ซองฝาปิด" (flapModel) · ทรงอื่น lib/bag-reverse-shapes · ช่องที่เพิ่มเอง lib/bag-reverse-pockets · ค่าตั้งต้นแต่ละทรง lib/bag-reverse-kinds
+ *   หน้าจอเรียกผ่าน modelFor / reverseToProject ใน lib/bag-reverse-shapes เสมอ (เลือกสูตรตาม state.shape ให้เอง)
+ *
  *   ReverseState = ทุกอย่างของงานแกะ 1 ใบ เก็บใน pattern_projects.template.reverse (ไม่มีตารางใหม่)
  *     P = ขนาดทั้งใบ (ทุกชิ้นรวมซับในตาม) · E = ค่าที่ดัดเฉพาะชิ้น · link = ซับในตามผ้านอก · off = กลุ่มชิ้นที่เอาออก
  *     hw/hz/mold/mat = อะไหล่: แบบ · ขนาดจริง (มม.) · โมเดล 3 มิติจากคลัง · วัตถุดิบ ERP
  *     cut = ค่าเผื่อเย็บที่ช่างแก้ต่อตะเข็บ (ซม. · ไม่มี = ค่าแนะนำ) เปลี่ยนเส้นตัดของทุกชิ้นในตะเข็บนั้น
  *     shots = รูปถ่ายใบจริงต่อมุม · sure = ขนาดที่วัดจริงแล้ว · ok = ตะเข็บที่ช่างยืนยันแล้ว
- *   bagModel(get) = ตัวคิดรูปชิ้น ความยาวขอบ จุดดัด และรายการตะเข็บ จากค่าล่าสุดเสมอ
- *   reverseToProject = แปลงเป็นชิ้น + ตะเข็บของกระดานแพทเทิร์น (รหัสขึ้นต้น rv_ → ส่งซ้ำ = แทนที่เฉพาะชุดนี้)
+ *   flapModel(get) = ตัวคิดรูปชิ้น ความยาวขอบ จุดดัด และรายการตะเข็บ จากค่าล่าสุดเสมอ
+ *   flapToProject = แปลงเป็นชิ้น + ตะเข็บของกระดานแพทเทิร์น (รหัสขึ้นต้น rv_ → ส่งซ้ำ = แทนที่เฉพาะชุดนี้)
  *
  * หน่วย ซม. · แกน y ชี้ขึ้น (กระดานแพทเทิร์น y ชี้ลง — กลับให้ตอนแปลง)
  * ใช้ที่: components/bag-reverse · app/api/pattern-projects/[id] · เทสต์ lib/__tests__/bag-reverse.test.ts · คู่มือ docs/bag-reverse.md
@@ -16,15 +19,18 @@
 import type { PNode, Pt, Shape } from "@/lib/pattern-shape";
 import type { ProjectPiece } from "@/lib/pattern-project";
 import { pieceEdges, rangedSide, type Seam, type SeamKind, type SeamSide } from "@/lib/pattern-seams";
+import { FINISH_ALLOW, FINISH_KEYS, FINISH_NAME, MAX_POCKETS, POCKET_LIM, POCKET_NAME, SHAPES, X_LIM, type Finish, type Pocket, type PocketKind, type ShapeKey, type XKey } from "@/lib/bag-reverse-kinds";
 
 /** ข้อความ 2 ภาษา [ไทย, อังกฤษ] — หน้าจอเรียก t(...x) */
 export type L2 = [string, string];
 export type PlateId = "F" | "B" | "LF" | "LB";
 export type EditId = PlateId | "G" | "LG" | "FO" | "FI";
-export type PieceId = EditId | "PB" | "BN" | "LP";
+/** ชิ้นคงที่ · Q1–Q9 = ช่องที่เพิ่มเอง */
+export type FixedPiece = EditId | "PB" | "BN" | "LP" | "ZF" | "ZB" | "LZ" | "SP" | "HD" | "IN";
+export type PieceId = FixedPiece | `Q${number}`;
 export type PartId = PieceId | "TR";
-export type GroupId = "lin" | "flap" | "gus" | "pock" | "bind" | "loop";
-export type EdgeKey = "side" | "top" | "front" | "back" | "ends" | "zip" | "lab" | "clo" | "mid";
+export type GroupId = "lin" | "flap" | "gus" | "pock" | "bind" | "loop" | "hand";
+export type EdgeKey = "side" | "top" | "front" | "back" | "ends" | "zip" | "lab" | "clo" | "mid" | "all" | "hand" | `q${number}`;
 export type Fabric = "nylon" | "canvas" | "pu";
 export type HwSlot = "zip" | "clo" | "lab" | "pull" | "strap";
 export type MatSlot = HwSlot | "ring" | "bind" | "outer" | "lining";
@@ -51,35 +57,41 @@ export type ReverseState = {
   mold: Partial<Record<MoldSlot, Mold>>;
   mat: Partial<Record<MatSlot, MatRef>>;
   shots: Partial<Record<ShotKey, Shot>>;
-  sure: Partial<Record<SizeKey, true>>;
+  sure: Partial<Record<SizeKey | XKey, true>>;
   cut: Record<string, number>;
   ok: Record<string, SeamOk>;
+  /** ทรงกระเป๋า (ข้อมูลเก่าไม่มีช่องนี้ = ซองฝาปิด) */ shape: ShapeKey;
+  /** ค่าเฉพาะทรง (ซม.) */ X: Partial<Record<XKey, number>>;
+  /** วิธีเก็บขอบเมื่อไม่ใช้กุ๊น (กุ๊นอยู่ = off.bind ไม่มี) */ fin: Exclude<Finish, "bind">;
+  /** ช่องที่เพิ่มเอง */ pk: Pocket[];
+  /** รุ่นใน ERP ที่ใช้เริ่ม */ from: { id: string; code: string; name: string } | null;
 };
 
 /** แถบบนของชิ้นหลังที่เป็นของฝา (ฝาเย็บต่ำกว่าปาก) */
 export const BACK_TAB = 1.6;
 export const EDIT_BASE: Record<EditId, EditValues> = (() => {
-  const plate = () => ({ wt: 0, wb: 0, h: 0, bl: 0, r: 0 }), gus = () => ({ len: 0, dt: 0, db: 0 }), flap = () => ({ w: 0, len: 0, r: 0 });
+  const plate = () => ({ wt: 0, wb: 0, h: 0, bl: 0, r: 0, rt: 0 }), gus = () => ({ len: 0, dt: 0, db: 0 }), flap = () => ({ w: 0, len: 0, r: 0 });
   return { F: plate(), B: plate(), LF: plate(), LB: plate(), G: gus(), LG: gus(), FO: flap(), FI: flap() };
 })();
 const cloneEdits = (): Record<EditId, EditValues> => JSON.parse(JSON.stringify(EDIT_BASE)) as Record<EditId, EditValues>;
-export const newReverse = (): ReverseState => ({
-  v: 1, P: { W: 14, H: 18.5, D: 3, F: 5.7 }, E: cloneEdits(), link: { F: true, B: true, G: true, FO: true }, off: {},
-  fab: "nylon", soft: 55, fill: 45,
-  hw: { zip: "z5", clo: "velcro", lab: "pu", strap: "cord", pull: "cord", zy: 0, lx: 0, ly: 0, cy: 0 },
-  hz: { zipL: 105, labW: 46, labH: 55, cloW: 40, cloH: 15, stop: 10, ring: 21, strapW: 5, strapL: 900 },
+export const newReverse = (shape: ShapeKey = "flap"): ReverseState => { const d = SHAPES[shape]; return {
+  v: 1, P: { ...d.P }, E: cloneEdits(), link: { F: true, B: true, G: true, FO: true }, off: d.fin === "bind" ? {} : { bind: true },
+  fab: d.fab, soft: d.soft, fill: d.fill,
+  hw: { zip: "z5", clo: "velcro", lab: "pu", strap: "cord", pull: "cord", zy: 0, lx: 0, ly: 0, cy: 0, ...d.hw },
+  hz: { zipL: 105, labW: 46, labH: 55, cloW: 40, cloH: 15, stop: 10, ring: 21, strapW: 5, strapL: 900, ...d.hz },
   col: { body: "#c8142c", bind: "#79bfe8", lining: "#b59482", zip: "#35b52f", strap: "#35b52f", label: "#1c1b1d" },
   text: "LOGO", mold: {}, mat: {}, shots: {}, sure: {}, cut: {}, ok: {},
-});
+  shape, X: { ...d.X }, fin: d.fin === "bind" ? "turn" : d.fin, pk: d.pk.map((p) => ({ ...p })), from: null,
+}; };
 
 export const MATE: Record<"F" | "B" | "G" | "FO", EditId> = { F: "LF", B: "LB", G: "LG", FO: "FI" };
 export const MAIN: Partial<Record<PartId, "F" | "B" | "G" | "FO">> = { LF: "F", LB: "B", LG: "G", FI: "FO" };
 export const PIECE_IDS: PieceId[] = ["F", "B", "FO", "FI", "LP", "G", "BN", "LF", "LB", "PB", "LG"];
-export const LINING_IDS: Partial<Record<PartId, true>> = { LF: true, LB: true, LG: true, PB: true };
-export const GROUP_OF: Partial<Record<PartId, GroupId>> = { LF: "lin", LB: "lin", LG: "lin", FO: "flap", FI: "flap", G: "gus", PB: "pock", BN: "bind", LP: "loop" };
-export const GROUP_IDS: GroupId[] = ["lin", "flap", "gus", "pock", "bind", "loop"];
-export const GROUP_NAME: Record<GroupId, L2> = { lin: ["ซับใน", "Lining"], flap: ["ฝา", "Flap"], gus: ["ข้าง+ก้น", "Gusset"], pock: ["ช่องซิป", "Zip pocket"], bind: ["เทปกุ๊น", "Binding"], loop: ["หูผ้า", "Loop"] };
-export const PART_NAME: Record<PartId, { name: L2; hint: L2 }> = {
+export const LINING_IDS: Partial<Record<PartId, true>> = { LF: true, LB: true, LG: true, PB: true, LZ: true, IN: true };
+export const GROUP_OF: Partial<Record<PartId, GroupId>> = { LF: "lin", LB: "lin", LG: "lin", FO: "flap", FI: "flap", G: "gus", PB: "pock", BN: "bind", LP: "loop", LZ: "lin", SP: "hand", HD: "hand" };
+export const GROUP_IDS: GroupId[] = ["lin", "flap", "gus", "pock", "bind", "loop", "hand"];
+export const GROUP_NAME: Record<GroupId, L2> = { lin: ["ซับใน", "Lining"], flap: ["ฝา", "Flap"], gus: ["ข้าง+ก้น", "Gusset"], pock: ["ช่องซิป", "Zip pocket"], bind: ["เทปกุ๊น", "Binding"], loop: ["หูผ้า", "Loop"], hand: ["หูและสาย", "Handles and straps"] };
+export const PART_NAME: Record<FixedPiece | "TR", { name: L2; hint: L2 }> = {
   F: { name: ["ชิ้นหน้า", "Front"], hint: ["หน้ากระเป๋า มีช่องซิปและป้าย", "The front, with the zip slot and label"] },
   B: { name: ["ชิ้นหลัง", "Back"], hint: ["ด้านที่แนบตัว ต่อกับฝาที่ขอบบน", "Sits against the body and joins the flap at the top"] },
   G: { name: ["ข้าง+ก้น", "Gusset"], hint: ["แถบยาวเส้นเดียว วิ่งข้างซ้าย ก้น ข้างขวา", "One long strip: left side, bottom, right side"] },
@@ -91,13 +103,19 @@ export const PART_NAME: Record<PartId, { name: L2; hint: L2 }> = {
   PB: { name: ["ถุงช่องซิป", "Pocket bag"], hint: ["ถุงเล็กซ่อนหลังช่องซิป", "Small bag hidden behind the zip slot"] },
   BN: { name: ["เทปกุ๊น", "Binding tape"], hint: ["หุ้มขอบดิบรอบหลังและฝา", "Covers the raw edge round the back and flap"] },
   LP: { name: ["หูผ้า", "Loop"], hint: ["พับเย็บเป็นหู ไว้คล้องสาย", "Folded and stitched to hold the strap"] },
+  ZF: { name: ["แถบซิปหน้า", "Zip strip, front"], hint: ["แถบบนระหว่างซิปกับชิ้นหน้า", "Top strip between the zip and the front"] },
+  ZB: { name: ["แถบซิปหลัง", "Zip strip, back"], hint: ["แถบบนระหว่างซิปกับชิ้นหลัง", "Top strip between the zip and the back"] },
+  LZ: { name: ["ซับแถบซิป", "Zip strip lining"], hint: ["ผ้าบุด้านในของแถบซิปทั้งสองข้าง", "Inside cloth for both zip strips"] },
+  SP: { name: ["สาย", "Strap"], hint: ["แถบผ้าพับครึ่งเย็บเป็นสาย", "Cloth strip folded in half and stitched"] },
+  HD: { name: ["หูหิ้ว", "Handle"], hint: ["แถบผ้าพับครึ่งเย็บเป็นหู", "Cloth strip folded in half and stitched"] },
+  IN: { name: ["แผ่นใน", "Inner panel"], hint: ["แผ่นที่ช่องบัตรเย็บติด เตี้ยกว่าตัวนอก 1 ซม. เป็นช่องธนบัตร", "Holds the card slots; 1 cm lower than the outer, forming the note pocket"] },
   TR: { name: ["อะไหล่", "Hardware"], hint: ["ของที่ติดบนกระเป๋า", "Things fixed to the bag"] },
 };
 export const FABRIC_NAME: Record<Fabric, L2> = { nylon: ["ไนลอน", "Nylon"], canvas: ["แคนวาส", "Canvas"], pu: ["หนัง PU", "PU leather"] };
 export const CLO_KIND: Record<string, L2> = { velcro: ["ตีนตุ๊กแก", "Hook-and-loop"], magnet: ["กระดุมแม่เหล็ก", "Magnetic snap"], snap: ["กระดุมแป๊ก", "Press stud"], none: ["ไม่ใส่", "None"] };
 export const LAB_KIND: Record<string, L2> = { pu: ["ป้ายหนัง", "Leather label"], woven: ["ป้ายทอ", "Woven label"], metal: ["ป้ายโลหะ", "Metal label"], none: ["ไม่ใส่", "None"] };
 export const ZIP_KIND: Record<string, L2> = { z3: ["ซิปฟันเล็ก #3", "Zip #3"], z5: ["ซิปฟันกลาง #5", "Zip #5"], zi: ["ซิปซ่อน", "Invisible zip"] };
-export const STRAP_KIND: Record<string, L2> = { cord: ["เชือกกลม", "Round cord"], web: ["สายแบน", "Flat webbing"], chain: ["โซ่", "Chain"], none: ["ไม่ใส่", "None"] };
+export const STRAP_KIND: Record<string, L2> = { cord: ["เชือกกลม", "Round cord"], web: ["สายแบน", "Flat webbing"], chain: ["โซ่", "Chain"], fab: ["สายผ้าเย็บเอง", "Sewn cloth strap"], none: ["ไม่ใส่", "None"] };
 export const PULL_KIND: Record<string, L2> = { cord: ["เชือก+ตัวล็อก", "Cord + lock"], tab: ["แถบผ้า", "Fabric tab"], ring: ["ห่วงโลหะ", "Metal ring"] };
 export const HW_KINDS_OF: Record<HwSlot, Record<string, L2>> = { zip: ZIP_KIND, clo: CLO_KIND, lab: LAB_KIND, strap: STRAP_KIND, pull: PULL_KIND };
 export const SIZE_NAME: Record<SizeKey, L2> = { W: ["กว้าง", "Width"], H: ["สูง", "Height"], D: ["หนา", "Depth"], F: ["ฝายาว", "Flap"] };
@@ -118,20 +136,48 @@ export const SHOTS: ShotDef[] = [
 ];
 export const SHOT_KEYS = SHOTS.map((s) => s.key);
 
-export const EDIT_LIM: Record<string, [number, number]> = { wt: [-9, 12], wb: [-9, 12], h: [-8, 12], bl: [-3, 5], r: [-0.9, 5], len: [-8, 12], w: [-8, 8], dt: [-2.5, 12], db: [-2.5, 12] };
+export const EDIT_LIM: Record<string, [number, number]> = { wt: [-9, 12], wb: [-9, 12], h: [-8, 12], bl: [-3, 5], r: [-0.9, 5], rt: [-6, 8], len: [-8, 12], w: [-8, 8], dt: [-2.5, 12], db: [-2.5, 12] };
 export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 export const f1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
-const r1 = (n: number) => Math.round(n * 10) / 10;
+export const r1 = (n: number) => Math.round(n * 10) / 10;
 export const lineLen = (a: Pt[]) => { let s = 0; for (let i = 1; i < a.length; i++) s += Math.hypot(a[i][0] - a[i - 1][0], a[i][1] - a[i - 1][1]); return s; };
 
 /** ตะเข็บที่ช่างแก้ค่าเผื่อได้ (ตะเข็บอื่นเป็นของสำเร็จหรือช่องเจาะ) */
-export const CUT_KEYS = ["pocket", "flap", "flap_in", "front", "lining", "mouth", "around"] as const;
+export const CUT_KEYS = ["pocket", "flap", "flap_in", "front", "lining", "mouth", "around", "zip", "ends", "handle", "label"] as const;
 export type CutKey = (typeof CUT_KEYS)[number];
 /** เอากลุ่มชิ้นออก/เอากลับ — ค่าเผื่อที่ช่างแก้ไว้ของวิธีเย็บเดิมใช้ต่อไม่ได้ จึงล้างเฉพาะตะเข็บที่เปลี่ยนวิธี */
+/** คืนค่าที่ดัดเฉพาะชิ้น (คู่ที่ผูกกันคืนด้วยกัน) */
+export function resetPiece(S: ReverseState, id: EditId) { const main = (MAIN[id] ?? id) as "F" | "B" | "G" | "FO"; S.E[id] = { ...EDIT_BASE[id] }; if (S.link[main]) { S.E[main] = { ...EDIT_BASE[main] }; S.E[MATE[main]] = { ...EDIT_BASE[main] }; } }
 export function toggleGroup(S: ReverseState, g: GroupId) {
   if (S.off[g]) delete S.off[g]; else S.off[g] = true;
   if (g === "bind" || g === "gus") delete S.cut.around;
   if (g === "lin") { delete S.cut.mouth; delete S.cut.lining; }
+}
+/** วิธีเก็บขอบที่ใช้อยู่ */
+export const finishOf = (S: ReverseState): Finish => (S.off.bind ? S.fin : "bind");
+export function setFinish(S: ReverseState, f: Finish) {
+  if (f === "bind") delete S.off.bind; else { S.off.bind = true; S.fin = f; }
+  delete S.cut.around; if (S.shape !== "flap") delete S.cut.front;
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * เปลี่ยนทรงกลางทาง: รูป ขนาด สี อะไหล่ และวัตถุดิบอยู่ครบ · ค่าที่ยังเป็นค่าตั้งต้นของทรงเดิม เปลี่ยนเป็นค่าตั้งต้นของทรงใหม่
+ * รูปชิ้นที่ดัดไว้ ค่าเผื่อที่แก้ และการยืนยันของช่าง ใช้กับทรงใหม่ไม่ได้ จึงเริ่มใหม่
+ */
+export function switchShape(S: ReverseState, to: ShapeKey) {
+  if (S.shape === to) return;
+  const old = newReverse(S.shape), n = newReverse(to), lim = SHAPES[to].lim, touched = !same(S.P, old.P) || Object.keys(S.sure).length > 0;
+  const pickNew = <T extends Record<string, unknown>>(cur: T, was: T, now: T) => { for (const k of Object.keys(now) as (keyof T)[]) if (cur[k] === was[k]) cur[k] = now[k]; };
+  if (!touched) S.P = n.P; else for (const k of Object.keys(S.P) as SizeKey[]) S.P[k] = r1(clamp(S.P[k], Math.max(lim[k][0], k === "D" ? 0.4 : 0), lim[k][1]));
+  pickNew(S.hw, old.hw, n.hw); pickNew(S.hz, old.hz, n.hz);
+  for (const k of ["fab", "soft", "fill"] as const) if (S[k] === old[k]) (S as Record<string, unknown>)[k] = n[k];
+  if (to === "flap" && S.hw.strap === "fab") S.hw.strap = "web";
+  for (const k of ["zy", "lx", "ly", "cy"] as const) S.hw[k] = 0;
+  const own = same(S.pk, old.pk) ? [] : S.pk, hosts = SHAPES[to].hosts, wasF = finishOf(S), oldF = finishOf(old);
+  S.pk = own.length ? own.map((p) => ({ ...p, on: hosts.includes(p.on) ? p.on : hosts[0] })) : n.pk;
+  S.X = n.X; S.E = n.E; S.link = n.link; S.off = n.off; S.fin = n.fin; S.cut = {}; S.ok = {}; S.shape = to;
+  for (const k of Object.keys(S.sure) as (SizeKey | XKey)[]) if (!SHAPES[to].sizes.includes(k as SizeKey)) delete S.sure[k];
+  if (wasF !== oldF) setFinish(S, wasF);
 }
 /** ลายเซ็นของวิธีเย็บ ณ ตอนยืนยัน */
 export const seamSig = (s: BagSeam) => `${s.type}|${s.cut[0]}`.slice(0, 160).trim();
@@ -147,9 +193,20 @@ const HEX = /^#[0-9a-f]{6}$/i, SEAM_KEY = /^[a-z0-9_]{1,24}$/;
 const cleanKey = (v: unknown) => { const s = text(v, 300); return s && !/^[a-z]+:|^\/|\.\.|[<>"'\\]/i.test(s) ? s : ""; };
 export const isReverse = (raw: unknown): boolean => obj(raw).v === 1;
 export function cleanReverse(raw: unknown): ReverseState {
-  const o = obj(raw), S = newReverse();
+  const o = obj(raw), shape = pick(o.shape, SHAPES, "flap") as ShapeKey, def = SHAPES[shape], S = newReverse(shape);
+  S.off = {};
   const P = obj(o.P), E = obj(o.E), link = obj(o.link), off = obj(o.off), hw = obj(o.hw), hz = obj(o.hz), col = obj(o.col);
-  for (const k of Object.keys(S.P) as SizeKey[]) S.P[k] = num(P[k], k === "D" ? 0.4 : SIZE_LIM[k][0], SIZE_LIM[k][1], S.P[k]);
+  for (const k of Object.keys(S.P) as SizeKey[]) S.P[k] = num(P[k], k === "D" ? 0.4 : def.lim[k][0], def.lim[k][1], S.P[k]);
+  for (const k of Object.keys(def.X) as XKey[]) S.X[k] = num(obj(o.X)[k], X_LIM[k][0], X_LIM[k][1], def.X[k]!);
+  if (typeof o.fin === "string" && o.fin !== "bind" && (FINISH_KEYS as string[]).includes(o.fin)) S.fin = o.fin as ReverseState["fin"];
+  if (Array.isArray(o.pk)) {
+    const used = new Set<number>(); S.pk = [];
+    for (const v of o.pk.slice(0, MAX_POCKETS)) {
+      const m = obj(v), k = num(m.k, 1, 9, 0); if (!Number.isInteger(k) || k < 1 || used.has(k)) continue; used.add(k);
+      S.pk.push({ k, kind: pick(m.kind, POCKET_NAME, "patch") as PocketKind, on: (def.hosts as string[]).includes(m.on as string) ? (m.on as PieceId) : def.hosts[0], x: num(m.x, -0.5, 0.5, 0), y: num(m.y, 0, 1, 0.5), w: num(m.w, POCKET_LIM.w[0], POCKET_LIM.w[1], 10), h: num(m.h, POCKET_LIM.h[0], POCKET_LIM.h[1], 8), n: Math.round(num(m.n, POCKET_LIM.n[0], POCKET_LIM.n[1], 1)) });
+    }
+  }
+  { const m = obj(o.from), id = text(m.id, 60); if (/^[\w-]+$/.test(id)) S.from = { id, code: text(m.code, 80), name: text(m.name, 160) }; }
   for (const id of Object.keys(S.E) as EditId[]) for (const k of Object.keys(S.E[id])) S.E[id][k] = num(obj(E[id])[k], EDIT_LIM[k][0], EDIT_LIM[k][1], 0);
   for (const k of Object.keys(S.link) as (keyof ReverseState["link"])[]) if (typeof link[k] === "boolean") S.link[k] = link[k] as boolean;
   for (const g of GROUP_IDS) if (off[g] === true) S.off[g] = true;
@@ -160,7 +217,7 @@ export function cleanReverse(raw: unknown): ReverseState {
   for (const k of Object.keys(S.col) as (keyof ReverseState["col"])[]) if (typeof col[k] === "string" && HEX.test(col[k] as string)) S.col[k] = (col[k] as string).toLowerCase();
   if (typeof o.text === "string") S.text = o.text.slice(0, 40);
   const mold = obj(o.mold), mat = obj(o.mat), shots = obj(o.shots), sure = obj(o.sure), ok = obj(o.ok), cut = obj(o.cut);
-  for (const k of CUT_KEYS) if (typeof cut[k] === "number") S.cut[k] = num(cut[k], 0, 5, 1);
+  for (const k of [...CUT_KEYS, ...S.pk.map((p) => `pk${p.k}`)]) if (typeof cut[k] === "number") S.cut[k] = num(cut[k], 0, 5, 1);
   for (const k of ["clo", "lab", "pull", "ring"] as MoldSlot[]) {
     const m = obj(mold[k]), ref = text(m.ref, 320);
     if (/^(sb|r2):[\w.\-/]{3,300}$/.test(ref) && !ref.includes("..")) S.mold[k] = { ref, name: text(m.name, 120), mm: num(m.mm, 2, 200, 20), rot: num(m.rot, -180, 180, 0) };
@@ -170,7 +227,7 @@ export function cleanReverse(raw: unknown): ReverseState {
     if (/^[\w-]+$/.test(id) && name) S.mat[k] = { id, code: text(m.code, 80), name, image: cleanKey(m.image) || null };
   }
   for (const k of SHOT_KEYS) { const m = obj(shots[k]), key = cleanKey(m.key); if (key) S.shots[k] = { key, x: num(m.x, -2, 2, 0), y: num(m.y, -2, 2, 0), s: num(m.s, 0.1, 6, 1), o: num(m.o, 0, 1, 0.5) }; }
-  for (const k of Object.keys(S.P) as SizeKey[]) if (sure[k] === true) S.sure[k] = true;
+  for (const k of [...Object.keys(S.P), ...Object.keys(S.X)] as (SizeKey | XKey)[]) if (sure[k] === true) S.sure[k] = true;
   for (const [k, v] of Object.entries(ok).slice(0, 40)) {
     const m = obj(v), at = text(m.at, 30);
     if (SEAM_KEY.test(k) && at) S.ok[k] = { by: text(m.by, 80), at, ...(text(m.note, 300) ? { note: text(m.note, 300) } : {}), ...(text(m.sig, 160) ? { sig: text(m.sig, 160) } : {}) };
@@ -178,20 +235,23 @@ export function cleanReverse(raw: unknown): ReverseState {
   return S;
 }
 /** ข้อความสั้นไว้จดในประวัติการแก้ไข */
-export function reverseText(raw: unknown): { reverse_size: string | null; reverse_confirmed: string | null } {
-  if (!isReverse(raw)) return { reverse_size: null, reverse_confirmed: null };
-  const S = cleanReverse(raw), off = Object.keys(S.off);
-  return { reverse_size: `${S.P.W} × ${S.P.H} × ${S.P.D} ซม.${off.length ? ` · ไม่มี ${off.map((g) => GROUP_NAME[g as GroupId][0]).join(", ")}` : ""}`, reverse_confirmed: Object.keys(S.ok).sort().join(", ") || null };
+export function reverseText(raw: unknown): { reverse_size: string | null; reverse_shape?: string | null; reverse_confirmed: string | null } {
+  if (!isReverse(raw)) return { reverse_size: null, reverse_shape: null, reverse_confirmed: null };
+  const S = cleanReverse(raw), off = Object.keys(S.off).filter((g) => g !== "bind" && SHAPES[S.shape].groups.includes(g as GroupId));
+  return { reverse_size: `${S.P.W} × ${S.P.H} × ${S.P.D} ซม.${off.length ? ` · ไม่มี ${off.map((g) => GROUP_NAME[g as GroupId][0]).join(", ")}` : ""}`,
+    reverse_shape: [SHAPES[S.shape].name[0], `เก็บขอบ: ${FINISH_NAME[finishOf(S)].name[0]}`, ...(S.pk.length ? [`เพิ่ม ${S.pk.length} ช่อง`] : []), ...(S.from ? [`จากรุ่น ${S.from.code}`] : [])].join(" · "), reverse_confirmed: Object.keys(S.ok).sort().join(", ") || null };
 }
 
 /* ───────── ตัวคิดรูปชิ้น ───────── */
-export type Plate = { wt: number; wb: number; h: number; bl: number; r: number };
-const cornerR = (s: Plate) => Math.min(s.r, s.wb / 2 - 0.5);
+export type Plate = { wt: number; wb: number; h: number; bl: number; r: number; /** รัศมีมุมบน (ทรงที่ด้านบนโค้ง) */ rt?: number };
+export const cornerR = (s: Plate) => Math.min(s.r, s.wb / 2 - 0.5);
 /** ความกว้างครึ่งหนึ่งของแผ่นที่ความสูง y (รวมข้างป่องและมุมโค้งล่าง) */
 export function halfAt(s: Plate, y: number): number {
   const t = clamp(y / s.h, 0, 1), r = cornerR(s);
   let w = (s.wb + (s.wt - s.wb) * t) / 2 + s.bl * 4 * t * (1 - t);
   if (y < r) w -= r - Math.sqrt(Math.max(0, r * r - (r - y) * (r - y)));
+  const b = s.rt ?? 0, up = y - (s.h - b);
+  if (b && up > 0) w -= b - Math.sqrt(Math.max(0, b * b - up * up));
   return w;
 }
 /** เส้นข้างซ้าย → ก้น → ข้างขวา */
@@ -201,19 +261,51 @@ export function sideLine(s: Plate, top = s.h): Pt[] {
   for (let i = 1; i <= 10; i++) { const y = r * (1 - Math.sin((i / 10) * Math.PI / 2)); a.push([-halfAt(s, y), y]); }
   return a.concat(a.slice().reverse().map((p): Pt => [-p[0], p[1]]));
 }
-const box = (x: number, y: number, w: number, h: number): Pt[] => [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2], [x - w / 2, y - h / 2]];
-const segLine = (a: Pt, b: Pt): Pt[] => Array.from({ length: 25 }, (_, i): Pt => [a[0] + ((b[0] - a[0]) * i) / 24, a[1] + ((b[1] - a[1]) * i) / 24]);
+export const box = (x: number, y: number, w: number, h: number): Pt[] => [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2], [x - w / 2, y - h / 2]];
+export const segLine = (a: Pt, b: Pt): Pt[] => Array.from({ length: 25 }, (_, i): Pt => [a[0] + ((b[0] - a[0]) * i) / 24, a[1] + ((b[1] - a[1]) * i) / 24]);
 
 export type PieceDraw = { id: PieceId; sew: Pt[]; cut: Pt[]; w: number; h: number; as: number; at: number; allow: L2; plate?: Plate };
-export type Handle = { k: string; name: L2; p: Pt; ax: Pt | null; f: number; get: () => number };
-export type SeamType = "turn" | "top" | "lap" | "set" | "hem" | "win" | "bind";
+/** ขนาดหลัก 1 แถวในแผง "ทั้งใบ" */
+export type SizeRow = { k: SizeKey | XKey; name: L2; lim: [number, number, number]; get: () => number; set: (v: number) => void };
+/** อะไหล่ 1 แถว (gone = ทำไมไม่มีในใบนี้) */
+export type HwRow = { slot: MatSlot; title: L2; kinds?: Record<string, L2>; gone?: L2 };
+export type Mark = { pts: Pt[]; as: "zip" | "label" | "part" | "line" };
+export type Handle = { k: string; name: L2; p: Pt; ax: Pt | null; f: number; get: () => number; /** ชิ้นที่จุดนี้อยู่ (ไม่มี = ชิ้นที่เลือก · อะไหล่ = ชิ้นหน้า) */ on?: PieceId };
+export type SeamType = "turn" | "top" | "lap" | "set" | "hem" | "win" | "bind" | "fold" | "paint";
 export type BagSeam = {
   key: string; title: L2; type: SeamType; colors: ("out" | "lin" | "zip" | "hard")[]; name: L2;
   edges: Partial<Record<PieceId, EdgeKey>>; ids: PartId[]; how: L2; cut: L2; machine: L2; why: L2; seen: boolean; len?: number; /** ค่าเผื่อที่ช่างแก้ได้ (ซม.) */ allow?: number;
 };
 export type Mismatch = { a: EditId; b: EditId; diff: number; label: L2; fix: () => void };
 
-export function bagModel(get: () => ReverseState) {
+/** สิ่งที่หน้าจอใช้จากสูตรของทุกทรง */
+export interface BagModel {
+  shape: ShapeKey; get: () => ReverseState; on: (g: GroupId) => boolean; groups: GroupId[]; hosts: PieceId[];
+  opens: { name: L2; from: number } | null; shots: ShotDef[];
+  ids: () => PieceId[]; shown: (id: PartId) => boolean; name: (id: PartId) => L2; hint: (id: PartId) => L2; isLin: (id: PartId) => boolean; count: (id: PieceId) => number;
+  isEdit: (id: PartId | null) => id is EditId; eff: (id: EditId) => EditValues; plate: (id: PlateId | "FO" | "FI") => Plate;
+  gLen: (id: "G" | "LG") => number; gDep: (id: "G" | "LG", t: number) => number; bindLen: () => number; labC: () => Pt; labSize: () => Pt;
+  edge: (id: PieceId, k: EdgeKey) => Pt[][]; piece: (id: PieceId) => PieceDraw; handles: (id: PartId) => Handle[]; marks: (id: PieceId) => Mark[];
+  setEdit: (id: EditId, k: string, v: number) => void; move: (id: PartId, k: string, dx: number, dy: number, from: ReverseState) => void;
+  mismatches: () => Mismatch[]; seams: () => BagSeam[]; supplies: () => { slot: MatSlot; name: L2; amount: L2 }[]; sizes: () => SizeRow[]; rows: () => HwRow[];
+  /** จุดบนชิ้นที่เส้นโยงสองจอใช้ */ anchor: (id: PieceId) => Pt;
+}
+/** ชื่อ/หน้าที่ของชิ้นคงที่ */
+export const fixedName = (id: PartId): L2 => PART_NAME[id as FixedPiece]?.name ?? [id, id];
+export const fixedHint = (id: PartId): L2 => PART_NAME[id as FixedPiece]?.hint ?? ["", ""];
+/** พื้นที่ตัดรวม (กรอบสี่เหลี่ยมของแต่ละชิ้น ยังไม่รวมเศษตอนวางผ้า) */
+export function areaText(m: Pick<BagModel, "piece" | "count">, ids: PieceId[]): L2 {
+  let a = 0;
+  for (const id of ids) { const x = m.piece(id).cut; a += m.count(id) * (Math.max(...x.map((p) => p[0])) - Math.min(...x.map((p) => p[0]))) * (Math.max(...x.map((p) => p[1])) - Math.min(...x.map((p) => p[1]))); }
+  return [`${Math.round(a).toLocaleString("en-US")} ตร.ซม.`, `${Math.round(a).toLocaleString("en-US")} sq cm`];
+}
+/** ข้อความของตะเข็บปิดขอบตามวิธีเก็บขอบ (พับริม / ทาสีขอบ — กุ๊นและพลิกมีข้อความเฉพาะทรง) */
+export function rawEdgeSeam(f: "fold" | "paint", a: number, M: L2): Pick<BagSeam, "type" | "name" | "how" | "cut" | "machine" | "why" | "seen"> {
+  return f === "fold" ? { type: "fold", name: ["พับริมเข้าหากัน แล้วเดินเส้น", "Fold edges in, topstitch"], how: ["หันหลังผ้าเข้าหากัน พับริมทั้งสองชิ้นเข้าด้านใน ทากาวหรือหนีบไว้ แล้วเดินเส้นห่างริม 0.2–0.3 ซม.", "Wrong sides together, fold both edges in, glue or clip, topstitch 0.2–0.3 cm from the edge"], cut: [`เผื่อพับ ${a} ซม. ทุกชิ้น`, `${a} cm turn-in on every piece`], machine: M, why: ["ริมผ้าซ่อนโดยไม่ต้องพลิกทั้งใบ มุมโค้งต้องจีบหรือบากริมพับ", "Hides the edge without turning the bag; clip or pleat the fold at corners"], seen: true }
+    : { type: "paint", name: ["ตัดเสมอ เย็บ แล้วทาสีขอบ", "Cut flush, stitch, paint edge"], how: ["ทากาวประกบให้ริมเสมอกัน เย็บห่างริม 0.3 ซม. ตัดริมให้เรียบ ขัด แล้วทาสีขอบ 2–3 รอบ", "Glue with edges level, stitch 0.3 cm in, trim flush, sand, then 2–3 coats of edge paint"], cut: [`เผื่อ ${a} ซม. ไว้ตัดริมให้เสมอกันหลังเย็บ`, `${a} cm to trim flush after stitching`], machine: [`${M[0]} แล้วทาสีด้วยลูกกลิ้ง`, `${M[1]}, then edge-paint roller`], why: ["ใช้กับหนังหรือ PU เท่านั้น ผ้าทอจะลุ่ย", "Leather or PU only; woven cloth will fray"], seen: true };
+}
+
+export function flapModel(get: () => ReverseState) {
   const on = (g: GroupId) => !get().off[g];
   const eff = (id: EditId): EditValues => { const S = get(), m = MAIN[id]; return m && S.link[m] ? S.E[m] : S.E[id]; };
   const isEdit = (id: PartId | null): id is EditId => !!id && id in EDIT_BASE;
@@ -255,14 +347,14 @@ export function bagModel(get: () => ReverseState) {
     if (id === "BN") { const L = bindLen(); return [segLine([-L / 2, 1.1], [L / 2, 1.1])]; }
     if (id === "PB") { const w = pocketW(); return [segLine([-w / 2, 18], [w / 2, 18])]; }
     if (id === "LP") return [segLine([-1.5, 5], [1.5, 5])];
-    const s = plate(id), h = sewTop(id);
+    const s = plate(id as PlateId), h = sewTop(id as PlateId);
     return k === "top" ? [segLine([-halfAt(s, h), h], [halfAt(s, h), h])] : [sideLine(s, h)];
   }
   const pocketW = () => zipW() + 1;
 
   /** ค่าเผื่อของตะเข็บ: ที่ช่างแก้ไว้ หรือค่าแนะนำ */
   const cutOf = (k: CutKey, d: number) => get().cut[k] ?? d;
-  const tape = () => cutOf("around", on("bind") ? 0 : 1), mouthCut = () => cutOf("mouth", on("lin") ? 1 : 2);
+  const fin = () => finishOf(get()), tape = () => cutOf("around", FINISH_ALLOW[fin()]), mouthCut = () => cutOf("mouth", on("lin") ? 1 : 2);
 
   function piece(id: PieceId): PieceDraw {
     const g = on("gus"), b = tape();
@@ -276,7 +368,7 @@ export function bagModel(get: () => ReverseState) {
       cut.push(cut[0]);
       return { id, sew: [...f, ...back, f[0]], cut, w: 2 * (L - top), h: Math.max(gDep(id, 0), gDep(id, 0.5)), as: fr, at: top, allow: [`ขอบหน้า ${fr} · ขอบหลัง ${b} · ปลาย ${top} ซม.`, `Front edge ${fr} · back edge ${b} · ends ${top} cm`] };
     }
-    const s = plate(id), h = sewTop(id), sd = sideLine(s, h), n = sd.length;
+    const s = plate(id as PlateId), h = sewTop(id as PlateId), sd = sideLine(s, h), n = sd.length;
     const as = g && id === "F" ? cutOf("front", 1) : g && id === "LF" ? cutOf("lining", 1) : b;
     const at = on("flap") && (id === "B" || id === "FO") ? cutOf("flap", 1) : on("flap") && on("lin") && (id === "LB" || id === "FI") ? cutOf("flap_in", 1) : mouthCut();
     const out = sd.map((p, i): Pt => { const q = sd[Math.max(0, i - 1)], r = sd[Math.min(n - 1, i + 1)], x = r[0] - q[0], y = r[1] - q[1], l = Math.hypot(x, y) || 1; return [p[0] + (y / l) * as, p[1] - (x / l) * as]; });
@@ -343,7 +435,7 @@ export function bagModel(get: () => ReverseState) {
 
   /** รายการตะเข็บตามลำดับการเย็บจริง — เปลี่ยนตามชิ้นที่มีและอะไหล่ที่เลือก */
   function seams(): BagSeam[] {
-    const { hw } = get(), g = on("gus"), l = on("lin"), b = on("bind"), f = on("flap"), lp = on("loop"), o: BagSeam[] = [];
+    const { hw } = get(), g = on("gus"), l = on("lin"), b = on("bind"), f = on("flap"), lp = on("loop"), fn = fin(), o: BagSeam[] = [];
     const M1: L2 = ["จักรเข็มเดี่ยว", "Single-needle lockstitch"], both = (n: number): L2 => [`เผื่อเย็บ ${n} ซม. ทั้งสองชิ้น`, `${n} cm allowance on both pieces`];
     const aP = cutOf("pocket", 1), aF = cutOf("flap", 1), aI = cutOf("flap_in", 1), aG = cutOf("front", 1), aL = cutOf("lining", 1), aM = mouthCut(), aR = tape();
     if (hw.lab !== "none") o.push({ key: "label", title: [`ติด${LAB_KIND[hw.lab][0]}`, `Attach ${LAB_KIND[hw.lab][1].toLowerCase()}`], type: "lap", colors: ["hard", "out"], name: ["เย็บทาบ", "Lapped"], edges: { F: "lab" }, ids: ["F", "TR"],
@@ -383,38 +475,67 @@ export function bagModel(get: () => ReverseState) {
     o.push({ key: "around", title: b ? ["หุ้มกุ๊นรอบ", "Bind all round"] : ["ปิดรอบด้านหลัง", "Close the back"], type: b ? "bind" : "turn", colors: layers, name: b ? ["เย็บติดกัน แล้วห่อด้วยกุ๊น", "Stitch together, wrap with binding"] : ["เย็บแล้วพลิก", "Turned seam"], edges: e, ids: Object.keys(e) as PartId[], len: bindLen() - 3,
       how: b ? [`ซ้อน ${n} ชั้นให้ริมเสมอกัน เย็บเนา แล้วห่อเทปทับขอบ${f ? " เย็บวนต่อไปถึงฝา" : ""}`, `Stack ${n} layers with edges level, baste, then wrap the tape over${f ? " and carry on round the flap" : ""}`] : ["หันหน้าผ้าเข้าหากัน เย็บรอบ เว้นช่องไว้พลิก แล้วพลิกกลับ", "Right sides together, stitch round leaving a gap, then turn"],
       allow: aR, cut: b ? [`เผื่อ ${aR} ซม. เพราะเทปหุ้มขอบดิบ เทปกว้าง 2.2 ซม.`, `${aR} cm, the tape covers the raw edge; tape 2.2 cm wide`] : [`เผื่อเย็บ ${aR} ซม. ทุกชิ้น เพราะไม่มีกุ๊นหุ้ม`, `${aR} cm on every piece, as there is no binding`], machine: b ? [`${M1[0]} แล้วเข้าจักรกุ๊น`, `${M1[1]}, then binding machine`] : M1,
-      why: b ? ["เริ่มและจบที่กลางก้น จุดที่มองเห็นน้อยที่สุด", "Start and end at the bottom centre, where it shows least"] : ["ไม่มีเทปปิดขอบ ริมผ้าจึงต้องซ่อนด้านใน", "No tape, so the raw edge must be hidden inside"], seen: b });
+      why: b ? ["เริ่มและจบที่กลางก้น จุดที่มองเห็นน้อยที่สุด", "Start and end at the bottom centre, where it shows least"] : ["ไม่มีเทปปิดขอบ ริมผ้าจึงต้องซ่อนด้านใน", "No tape, so the raw edge must be hidden inside"], seen: b, ...(fn === "fold" || fn === "paint" ? rawEdgeSeam(fn, aR, M1) : {}) });
     return o;
   }
 
   /** รายการของที่ต้องเบิกต่อ 1 ใบ */
   function supplies(): { slot: MatSlot; name: L2; amount: L2 }[] {
     const S = get(), h = S.hw, o: { slot: MatSlot; name: L2; amount: L2 }[] = [], cm = (n: number): L2 => [`${f1(n)} ซม.`, `${f1(n)} cm`], pc: L2 = ["1 ชิ้น", "1 pc"], set: L2 = ["1 ชุด", "1 set"];
-    o.push({ slot: "outer", name: ["ผ้าตัวนอก", "Outer cloth"], amount: areaText(PIECE_IDS.filter((i) => shown(i) && !LINING_IDS[i] && i !== "BN")) });
-    if (on("lin") || on("pock")) o.push({ slot: "lining", name: ["ผ้าซับใน", "Lining cloth"], amount: areaText(PIECE_IDS.filter((i) => shown(i) && LINING_IDS[i])) });
+    o.push({ slot: "outer", name: ["ผ้าตัวนอก", "Outer cloth"], amount: areaText({ piece, count: () => 1 }, PIECE_IDS.filter((i) => shown(i) && !LINING_IDS[i] && i !== "BN")) });
+    if (on("lin") || on("pock")) o.push({ slot: "lining", name: ["ผ้าซับใน", "Lining cloth"], amount: areaText({ piece, count: () => 1 }, PIECE_IDS.filter((i) => shown(i) && LINING_IDS[i])) });
     if (on("pock")) o.push({ slot: "zip", name: ZIP_KIND[h.zip], amount: cm(zipW() + 1) }, { slot: "pull", name: PULL_KIND[h.pull], amount: set });
     if (on("flap") && h.clo !== "none") o.push({ slot: "clo", name: CLO_KIND[h.clo], amount: h.clo === "velcro" ? [`${f1(cloSize()[0])} ซม. 1 คู่`, `${f1(cloSize()[0])} cm, 1 pair`] : set });
     if (h.lab !== "none") o.push({ slot: "lab", name: LAB_KIND[h.lab], amount: pc });
     if (on("loop") && h.strap !== "none") o.push({ slot: "strap", name: STRAP_KIND[h.strap], amount: cm(S.hz.strapL / 10) }, { slot: "ring", name: ["ห่วงคล้องสาย", "Strap ring"], amount: pc });
     if (on("bind")) o.push({ slot: "bind", name: ["เทปกุ๊น 2.2 ซม.", "Binding tape 2.2 cm"], amount: cm(bindLen()) });
+    else if (fin() === "paint") o.push({ slot: "bind", name: ["สีทาขอบ", "Edge paint"], amount: cm(bindLen() - 3) });
     return o;
   }
-  /** พื้นที่ตัดรวม (กรอบสี่เหลี่ยมของแต่ละชิ้น ยังไม่รวมเศษตอนวางผ้า) */
-  function areaText(ids: PieceId[]): L2 {
-    let a = 0;
-    for (const id of ids) { const x = piece(id).cut; a += (Math.max(...x.map((p) => p[0])) - Math.min(...x.map((p) => p[0]))) * (Math.max(...x.map((p) => p[1])) - Math.min(...x.map((p) => p[1]))); }
-    return [`${Math.round(a).toLocaleString("en-US")} ตร.ซม.`, `${Math.round(a).toLocaleString("en-US")} sq cm`];
+  const sizes = (): SizeRow[] => SHAPES.flap.sizes.filter((k) => k !== "F" || on("flap")).map((k) => ({
+    k, name: SIZE_NAME[k], lim: SIZE_LIM[k], get: () => (k === "D" && !on("gus") ? 0 : get().P[k]),
+    set: (v) => { const s = get(), n = r1(v); if (k !== "D") { s.P[k] = n; return; } if ((n < 0.4) !== !!s.off.gus) toggleGroup(s, "gus"); if (n >= 0.4) s.P.D = n; },   // หนาเกือบ 0 = ไม่มีชิ้นข้าง
+  }));
+  function rows(): HwRow[] {
+    const noFlap: L2 | undefined = on("flap") ? undefined : ["ใบนี้ไม่มีฝา", "This bag has no flap"], noZip: L2 | undefined = on("pock") ? undefined : ["ใบนี้ไม่มีช่องซิป", "This bag has no zip pocket"], noLoop: L2 | undefined = on("loop") ? undefined : ["ต้องมีหูผ้าก่อน", "Needs the loop first"], { fab: _f, ...straps } = STRAP_KIND; void _f;
+    return [
+      { slot: "clo", title: ["ตัวปิดฝา", "Closure"], kinds: CLO_KIND, gone: noFlap }, { slot: "zip", title: ["ซิป", "Zip"], kinds: ZIP_KIND, gone: noZip }, { slot: "pull", title: ["ตัวดึงซิป", "Zip pull"], kinds: PULL_KIND, gone: noZip }, { slot: "lab", title: ["ป้าย", "Label"], kinds: LAB_KIND },
+      { slot: "strap", title: ["สาย", "Strap"], kinds: straps, gone: noLoop }, ...(on("loop") && get().hw.strap !== "none" ? [{ slot: "ring", title: ["ห่วงคล้องสาย", "Strap ring"] } as HwRow] : []),
+      ...edgeRow(fin()), { slot: "outer", title: ["ผ้าตัวนอก", "Outer cloth"] }, ...(on("lin") || on("pock") ? [{ slot: "lining", title: ["ผ้าซับใน", "Lining cloth"] } as HwRow] : []),
+    ];
   }
-  return { get, on, eff, isEdit, shown, plate, gLen, gDep, around, sewTop, zipW, zipY, labC, labSize, cloY, cloSize, bindLen, pocketW, edge, piece, handles, setEdit, mismatches, seams, supplies, tape };
+  function marks(id: PieceId): Mark[] {
+    const o: Mark[] = [], hw = get().hw;
+    if (id === "F" && on("pock")) o.push({ pts: edge("F", "zip")[0], as: "zip" });
+    if (id === "F" && hw.lab !== "none") o.push({ pts: edge("F", "lab")[0], as: "label" });
+    if ((id === "F" || id === "FI") && on("flap") && hw.clo !== "none") o.push({ pts: edge(id, "clo")[0], as: "part" });
+    return o;
+  }
+  /** ลากย้ายอะไหล่ — from = ค่าก่อนเริ่มลาก */
+  function move(_id: PartId, k: string, dx: number, dy: number, from: ReverseState) {
+    const { P, hw } = get(), [lw, lh] = labSize(), h0 = from.hw;
+    if (k === "zy") hw.zy = r1(clamp(h0.zy + dy, -(P.H - 9), 4.5));
+    if (k === "cy") hw.cy = r1(clamp(h0.cy + dy, -1.5, 1.5));
+    if (k === "lxy") { hw.lx = r1(clamp(h0.lx + dx, -Math.max(0, P.W - lw - 2.4), 1)); hw.ly = r1(clamp(h0.ly + dy, -1.2, Math.max(0, P.H - lh - 3))); }
+  }
+  const anchor = (id: PieceId): Pt => (id === "G" || id === "LG" ? [gLen(id) * 0.42, get().P.D / 2] : id === "BN" ? [bindLen() * -0.35, 0] : id === "PB" ? [0, 14] : id === "LP" ? [0, 3] : [0, piece(id).h * 0.45]);
+  const def = SHAPES.flap;
+  return {
+    shape: "flap" as ShapeKey, groups: def.groups, hosts: def.hosts, opens: def.opens ?? null, shots: SHOTS, ids: () => PIECE_IDS.filter(shown), name: fixedName, hint: fixedHint, isLin: (id: PartId) => !!LINING_IDS[id], count: (_id: PieceId) => 1,
+    sizes, rows, marks, move, anchor,
+    get, on, eff, isEdit, shown, plate, gLen, gDep, around, sewTop, zipW, zipY, labC, labSize, cloY, cloSize, bindLen, pocketW, edge, piece, handles, setEdit, mismatches, seams, supplies, tape,
+  };
 }
-export type BagModel = ReturnType<typeof bagModel>;
+export type FlapModel = ReturnType<typeof flapModel>;
+/** แถว "เก็บขอบ" ในแผงอะไหล่ */
+export const edgeRow = (f: Finish): HwRow[] => (f === "bind" ? [{ slot: "bind", title: ["เทปกุ๊น 2.2 ซม.", "Binding tape 2.2 cm"] }] : f === "paint" ? [{ slot: "bind", title: ["สีทาขอบ", "Edge paint"] }] : []);
 
 /* ───────── ส่งเข้ากระดานแพทเทิร์น ───────── */
 export const RV = "rv_";
-type Maker = { shape: Shape; allow: number[]; bind?: number[]; fold?: number[]; w: number; h: number };
-const n3 = (v: number) => Math.round(v * 1000) / 1000;
+export type Maker = { shape: Shape; allow: number[]; bind?: number[]; fold?: number[]; w: number; h: number };
+export const n3 = (v: number) => Math.round(v * 1000) / 1000;
 /** แผ่นมุมโค้งเป็น 6 จุด: ขอบ 0–4 = ซ้าย มุม ก้น มุม ขวา · ขอบ 5 = บน (จุดน้อย ช่างดัดต่อบนกระดานได้ง่าย) */
-function plateShape(s: Plate, top: number, as: number, at: number): Maker {
+export function plateShape(s: Plate, top: number, as: number, at: number): Maker {
   const r = cornerR(s), K = 0.5523, half = halfAt(s, r), low = s.wb / 2 - r;
   const slope = (y: number) => ((s.wt - s.wb) / 2 + s.bl * 4 * (1 - (2 * y) / s.h)) / s.h, W = Math.max(halfAt(s, top), half, s.wb / 2) + Math.max(0, s.bl);
   const dy = (top - r) / 3, st = slope(top), sr = slope(r), X = (v: number) => n3(W + v), Y = (y: number) => n3(top - y);
@@ -432,8 +553,8 @@ function plateShape(s: Plate, top: number, as: number, at: number): Maker {
  * ชิ้น + ตะเข็บสำหรับกระดานแพทเทิร์น — keep = ชิ้นบนกระดานตอนนี้ (ชุดเดิมที่รหัสตรงกัน เก็บวัสดุและตำแหน่งไว้)
  * เทปกุ๊นไม่เป็นชิ้นตัด (ซื้อเป็นม้วน) — ตะเข็บหุ้มขอบบอกความยาวให้รายการอะไหล่อยู่แล้ว
  */
-export function reverseToProject(state: ReverseState, keep: ProjectPiece[] = [], lang: 0 | 1 = 0): { pieces: ProjectPiece[]; seams: Seam[] } {
-  const m = bagModel(() => state), old = new Map(keep.map((p) => [p.pid, p])), pieces: ProjectPiece[] = [], b = m.on("bind");
+export function flapToProject(state: ReverseState, keep: ProjectPiece[] = [], lang: 0 | 1 = 0): { pieces: ProjectPiece[]; seams: Seam[] } {
+  const m = flapModel(() => state), old = new Map(keep.map((p) => [p.pid, p])), pieces: ProjectPiece[] = [], b = m.on("bind");
   const others = keep.filter((p) => !p.pid.startsWith(RV));
   let x = 0, y = others.length ? 60 + Math.max(...others.map((p) => p.at[1])) : 0, row = 0;
   for (const id of PIECE_IDS) {
@@ -447,7 +568,7 @@ export function reverseToProject(state: ReverseState, keep: ProjectPiece[] = [],
       k = { shape: { k: "path", nodes: [...ts.map((t, i) => ({ x: n3(t * L), y: n3(ds[i]) })), { x: n3(L), y: 0 }, { x: 0, y: 0 }] }, allow: [q.as, q.as, q.as, q.as, q.at, bn, q.at], w: L, h: Math.max(...ds) };
     } else {
       const p = m.piece(id);
-      k = plateShape(m.plate(id), m.sewTop(id), p.as, p.at);
+      k = plateShape(m.plate(id as PlateId), m.sewTop(id as PlateId), p.as, p.at);
       if (id === "F" && !m.on("lin")) foldEdges = [0, 0, 0, 0, 0, 2];
     }
     const pid = RV + id, prev = old.get(pid), W = k.w / 2, Y = (v: number) => n3(k.h - v), base = Math.max(...k.allow);
@@ -465,7 +586,7 @@ export function reverseToProject(state: ReverseState, keep: ProjectPiece[] = [],
     }
     const allowEdges = k.allow.some((v) => v !== base) ? k.allow : undefined;
     pieces.push({
-      pid, name: PART_NAME[id].name[lang], count: 1, allow: base, ...(allowEdges ? { allowEdges } : {}), ...(foldEdges ? { foldEdges } : {}), shape: k.shape, holes: [], notches: [], at,
+      pid, name: fixedName(id)[lang], count: 1, allow: base, ...(allowEdges ? { allowEdges } : {}), ...(foldEdges ? { foldEdges } : {}), shape: k.shape, holes: [], notches: [], at,
       grain: k.h > 4 ? [[n3(W), n3(k.h * 0.35)], [n3(W), n3(k.h * 0.65)]] : [[n3(k.w * 0.4), n3(k.h / 2)], [n3(k.w * 0.6), n3(k.h / 2)]],
       ...(prev?.mats?.length ? { mats: prev.mats } : {}), ...(inner.length ? { inner } : {}), info: { ...(prev?.info ?? {}), role: LINING_IDS[id] ? "lining" : id === "LP" ? "part" : "body" },
     });
@@ -501,7 +622,7 @@ export function mergeReverse(cur: { pieces: ProjectPiece[]; seams: Seam[] }, mad
   return { pieces, seams: [...cur.seams.filter((s) => !s.id.startsWith(RV) && pids.has(s.a.pid) && pids.has(s.b.pid)), ...made.seams] };
 }
 /** สรุปว่าค่าไหนยังเดาอยู่ */
-export function reverseProgress(S: ReverseState, seams: BagSeam[]): { sizes: number; sizesAll: number; seams: number; seamsAll: number; shots: number; shotsAll: number } {
-  const need = (Object.keys(S.P) as SizeKey[]).filter((k) => (k !== "D" || !S.off.gus) && (k !== "F" || !S.off.flap)), shots = SHOTS.filter((s) => s.need);
+export function reverseProgress(S: ReverseState, m: BagModel): { sizes: number; sizesAll: number; seams: number; seamsAll: number; shots: number; shotsAll: number } {
+  const seams = m.seams(), need = m.sizes().map((r) => r.k).filter((k) => k !== "D" || S.shape !== "flap" || !S.off.gus), shots = SHOTS.filter((s) => s.need);
   return { sizes: need.filter((k) => S.sure[k]).length, sizesAll: need.length, seams: seams.filter((s) => seamSure(S, s) === "ok").length, seamsAll: seams.length, shots: shots.filter((s) => S.shots[s.key]).length, shotsAll: shots.length };
 }

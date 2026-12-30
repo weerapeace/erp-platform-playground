@@ -2,7 +2,7 @@
 /** ฝั่งแพทเทิร์นของงานแกะ: ชิ้นที่เกี่ยวกับสิ่งที่เลือก เส้นตัด เส้นเย็บ เลขตะเข็บ และจุดดัด */
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
-import { LINING_IDS, PART_NAME, PIECE_IDS, clamp, f1, lineLen, type BagModel, type BagSeam, type PartId, type PieceDraw, type PieceId } from "@/lib/bag-reverse";
+import { clamp, f1, lineLen, type BagModel, type BagSeam, type Handle, type PartId, type PieceDraw, type PieceId } from "@/lib/bag-reverse";
 import type { Pt } from "@/lib/pattern-shape";
 
 export const HANDLE = "#2b8fd0", ACTIVE = "#ff7a1a", PIN = "#b42335";
@@ -15,6 +15,13 @@ export function alongLine(l: Pt[], f: number): Pt {
 }
 /** ตำแหน่งเลขของตะเข็บที่ n */
 export const pinAt = (n: number) => 0.12 + ((n * 0.17) % 0.7);
+/** ชิ้นที่จุดลากอยู่ */
+export const gripPiece = (sel: PartId, h: Handle): PieceId => h.on ?? (sel === "TR" ? "F" : sel);
+/** จุดบนจอ → จุดบนชิ้น (ซม.) ที่แพทเทิร์นของชิ้นนั้น */
+export function sheetPoint(g: Element, x: number, y: number): Pt | null {
+  const svg = (g as SVGElement).ownerSVGElement, v = g.getAttribute("data-map")?.split(",").map(Number); if (!svg || !v) return null;
+  const r = svg.getBoundingClientRect(), k = svg.viewBox.baseVal.width / r.width; return [((x - r.left) * k - v[0]) / v[4] + v[2], v[3] - ((y - r.top) * k - v[1])];
+}
 /** ความกว้างข้อความโดยประมาณ (สระบน/ล่างของไทยไม่กินที่) */
 const glyphs = (s: string) => s.replace(/[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]/g, "").length;
 
@@ -25,7 +32,7 @@ export function PatternSheet({ m, sel, seam, sewing, canEdit, onPick, onSeam, on
   const t = useT(), box = useRef<HTMLDivElement>(null), [width, setWidth] = useState(520);
   useEffect(() => { const el = box.current; if (!el) return; const ro = new ResizeObserver(() => setWidth(Math.max(280, el.clientWidth))); ro.observe(el); return () => ro.disconnect(); }, []);
   const st = m.get(), seams = m.seams();
-  let ids = PIECE_IDS.filter(m.shown), VW = 56;
+  let ids = m.ids(), VW = 56;
   if (seam) ids = ids.filter((i) => seam.edges[i]);
   else if (sel === "TR") ids = (["F", "FI"] as PieceId[]).filter(m.shown);
   else if (sel) { const mates = new Set(seams.filter((s) => s.edges[sel as PieceId]).flatMap((s) => Object.keys(s.edges))); ids = [sel as PieceId, ...ids.filter((i) => i !== sel && mates.has(i))]; }
@@ -40,18 +47,17 @@ export function PatternSheet({ m, sel, seam, sewing, canEdit, onPick, onSeam, on
     const b = bounds(p), cw = b[2] - b[0], ch = b[3] - b[1], k = Math.min(1, (VW - 0.8) / cw), id = p.id, main = !seam && sel === id, note = t(...p.allow), full = (main || !!seam) && ch > 5, bw = Math.max(cw * k, fs * 7.5, full ? glyphs(note) * fs * 0.55 : 0);
     if (x + bw > VW && x > 1) { x = 0.4; y += rowH + fs * 1.2; rowH = 0; }
     const x0 = x, top = y + fs * 2.9, PX = (v: number) => x0 + (v - b[0]) * k, PY = (v: number) => top + b[3] - v, d = (a: Pt[]) => a.map((q, i) => `${i ? "L" : "M"}${PX(q[0]).toFixed(2)} ${PY(q[1]).toFixed(2)}`).join(""), c = st.col;
-    const fill = LINING_IDS[id] ? "url(#bagrev-lining)" : id === "BN" ? c.bind : c.body;
+    const fill = m.isLin(id) ? "url(#bagrev-lining)" : id === "BN" ? c.bind : c.body;
     out.push(
-      <g key={id} {...press(() => onPick(id))} aria-label={t(...PART_NAME[id].name)} aria-pressed={main} className="cursor-pointer outline-none focus-visible:opacity-80">
-        <text data-piece={id} x={x0} y={y + fs} fontSize={fs} fontWeight={600} className="fill-slate-800">{t(...PART_NAME[id].name)}</text>
-        <text x={x0} y={y + fs * 2.2} fontSize={fs * 0.93} className="fill-slate-500">{t("ตัด", "Cut")} {f1(cw)}×{f1(ch)}</text>
+      <g key={id} data-part={id} data-map={[x0, top, b[0], b[3], k].join(",")} {...press(() => onPick(id))} aria-label={t(...m.name(id))} aria-pressed={main} className="cursor-pointer outline-none focus-visible:opacity-80">
+        <text data-piece={id} x={x0} y={y + fs} fontSize={fs} fontWeight={600} className="fill-slate-800">{t(...m.name(id))}</text>
+        <text x={x0} y={y + fs * 2.2} fontSize={fs * 0.93} className="fill-slate-500">{t("ตัด", "Cut")} {f1(cw)}×{f1(ch)}{m.count(id) > 1 ? ` ×${m.count(id)}` : ""}</text>
         <path d={`${d(p.cut)}Z`} fill="#fff" stroke={main ? HANDLE : "#334155"} strokeWidth={(main ? 2.6 : 1.2) / px} />
-        <path d={`${d(p.cut)}Z`} fill={fill} fillOpacity={LINING_IDS[id] ? 1 : id === "BN" ? 0.6 : 0.16} />
+        <path d={`${d(p.cut)}Z`} fill={fill} fillOpacity={m.isLin(id) ? 1 : id === "BN" ? 0.6 : 0.16} />
         <path d={d(p.sew)} fill="none" stroke="#334155" strokeWidth={1 / px} strokeDasharray={`${5 / px} ${3 / px}`} />
-        {ch > 7 && id !== "PB" && (() => { const gx = PX(-(p.plate ? Math.min(p.plate.wt, p.plate.wb) : p.w) / 2 + 0.9), g1 = PY(p.h * 0.3), g2 = PY(p.h * 0.62); return <path d={`M${gx} ${g1}V${g2}M${gx - 0.35} ${g2 + 0.6}L${gx} ${g2}L${gx + 0.35} ${g2 + 0.6}`} fill="none" stroke="#64748b" strokeWidth={1 / px} />; })()}
-        {id === "F" && m.on("pock") && <path d={d(m.edge("F", "zip")[0])} fill={c.zip} fillOpacity={0.45} stroke="#334155" strokeWidth={1 / px} />}
-        {id === "F" && st.hw.lab !== "none" && <path d={d(m.edge("F", "lab")[0])} fill={c.label} fillOpacity={0.75} />}
-        {(id === "F" || id === "FI") && m.on("flap") && st.hw.clo !== "none" && <path d={d(m.edge(id, "clo")[0])} fill="#64748b" fillOpacity={0.6} />}
+        {ch > 7 && id !== "PB" && !/^Q/.test(id) && (() => { const gx = PX(-(p.plate ? Math.min(p.plate.wt, p.plate.wb) : p.w) / 2 + 0.9), g1 = PY(p.h * 0.3), g2 = PY(p.h * 0.62); return <path d={`M${gx} ${g1}V${g2}M${gx - 0.35} ${g2 + 0.6}L${gx} ${g2}L${gx + 0.35} ${g2 + 0.6}`} fill="none" stroke="#64748b" strokeWidth={1 / px} />; })()}
+        {m.marks(id).map((q, i) => (q.as === "line" ? <path key={i} d={d(q.pts)} fill="none" stroke="#334155" strokeWidth={1.4 / px} strokeDasharray={`${2 / px} ${2 / px}`} /> : <path key={i} d={d(q.pts)} fill={q.as === "zip" ? c.zip : q.as === "label" ? c.label : "#64748b"} fillOpacity={q.as === "zip" ? 0.45 : q.as === "label" ? 0.75 : 0.5} stroke={q.as === "zip" ? "#334155" : "none"} strokeWidth={1 / px} />))}
+        {id === "F" && m.shape === "wallet" && <path d={`M${PX(0)} ${PY(0)}V${PY(p.h)}`} stroke="#64748b" strokeWidth={1 / px} strokeDasharray={`${7 / px} ${3 / px} ${1.5 / px} ${3 / px}`} />}
         {full && <text x={x0} y={PY(b[1]) + fs * 1.5} fontSize={fs * 0.93} className="fill-slate-600">{note}</text>}
       </g>,
     );
@@ -60,14 +66,14 @@ export function PatternSheet({ m, sel, seam, sewing, canEdit, onPick, onSeam, on
       const e = s.edges[id]; if (!e) continue;
       const n = seams.findIndex((q) => q.key === s.key) + 1, ls = m.edge(id, e), l = ls[0], q = alongLine(l, pinAt(n));
       out.push(
-        <g key={`${id}-${s.key}`} {...press(() => onSeam(s.key))} aria-label={`${t("ตะเข็บ", "Seam")} ${n} ${t(...s.title)}`} className="cursor-pointer outline-none">
+        <g key={`${id}-${s.key}`} data-seam-at={s.key} {...press(() => onSeam(s.key))} aria-label={`${t("ตะเข็บ", "Seam")} ${n} ${t(...s.title)}`} className="cursor-pointer outline-none">
           {seam && ls.map((a, i) => <path key={i} d={d(a)} fill="none" stroke={ACTIVE} strokeWidth={5 / px} strokeLinejoin="round" />)}
           <circle data-pin={s.key} cx={PX(q[0])} cy={PY(q[1])} r={pin} fill={seam ? PIN : "#fff"} stroke={PIN} strokeWidth={1 / px} />
           <text x={PX(q[0])} y={PY(q[1]) + pin * 0.4} textAnchor="middle" fontSize={pin * 1.15} fill={seam ? "#fff" : PIN}>{n}</text>
         </g>,
       );
     }
-    if (canEdit && !seam && !sewing && sel && (main || (sel === "TR" && id === "F"))) for (const h of m.handles(sel)) out.push(
+    if (canEdit && !seam && !sewing && sel) for (const h of m.handles(sel)) if (gripPiece(sel, h) === id) out.push(
       <g key={`h-${h.k}`} data-grab={h.k} className="cursor-move" style={{ touchAction: "none" }} onPointerDown={(e) => onGrab(e, h.k, px)}>
         <title>{t(`ดึง${h.name[0]}`, `Drag ${h.name[1].toLowerCase()}`)}</title>
         <circle cx={PX(h.p[0])} cy={PY(h.p[1])} r={20 / px} fill="transparent" /><circle cx={PX(h.p[0])} cy={PY(h.p[1])} r={9 / px} fill="#fff" stroke={HANDLE} strokeWidth={3 / px} />

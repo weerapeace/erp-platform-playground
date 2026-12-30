@@ -6,7 +6,7 @@
  *   โหมดแรงโน้มถ่วง view.grav: 0 คงทรง · 1 วางบนโต๊ะ · 2 แขวน — เป็นภาพประมาณให้เห็นทรง ไม่ใช่ค่าทดสอบความแข็งแรง
  */
 import type { Pt } from "@/lib/pattern-shape";
-import { BACK_TAB, LINING_IDS, MAIN, clamp, halfAt, type BagModel, type Fabric, type PieceId, type Plate } from "@/lib/bag-reverse";
+import { BACK_TAB, LINING_IDS, MAIN, clamp, halfAt, type FlapModel, type Fabric, type PieceId, type Plate } from "@/lib/bag-reverse";
 
 export type ClothView = { open: number; grav: 0 | 1 | 2; ex: number };
 /** [x, y, z, nx, ny, nz] */
@@ -34,7 +34,7 @@ function eachLink(nu: number, nv: number, f: (ai: number, aj: number, bi: number
   }
 }
 
-export function createCloth(m: BagModel, view: ClothView) {
+export function createCloth(m: FlapModel, view: ClothView) {
   const X = new Float32Array(CLOTH_POINTS * 3), X0 = new Float32Array(CLOTH_POINTS * 3), N3 = new Float32Array(CLOTH_POINTS * 3);
   const a0: number[] = [], b0: number[] = [], t0: number[] = [], span = [0];
   const web = (id: Id2, nu: number, nv: number) => { eachLink(nu, nv, (ai, aj, bi, bj, t) => { a0.push(id(ai, aj)); b0.push(id(bi, bj)); t0.push(t); }); span.push(a0.length); };
