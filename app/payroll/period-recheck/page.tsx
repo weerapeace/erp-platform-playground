@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { usePayrollPeriod } from "@/components/payroll/payroll-period-context";
+import { PayrollPeriodPicker } from "@/components/payroll/payroll-period-picker";
 import { ConfirmDialog, Drawer, ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
@@ -40,7 +41,7 @@ const CHECK_ICON: Record<RecheckCheck["level"], { name: string; cls: string }> =
 type PeopleFilter = { label: string; ids?: Set<string>; fields?: string[] } | null;
 
 export default function PeriodRecheckPage() {
-  const { periods, periodId, setPeriodId } = usePayrollPeriod();
+  const { periodId } = usePayrollPeriod();
   const [data, setData] = useState<PeriodRecheck | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -99,12 +100,10 @@ export default function PeriodRecheckPage() {
           <p className="mt-1 text-sm text-slate-500">ดูที่มาที่ไปของเงินทุกบาทในงวด — ยอดรวม · ตรวจอัตโนมัติ · รายคนพร้อมสูตรและรายการต้นทาง (หน้านี้ไม่แก้ข้อมูลเอง ยกเว้นกด "คิดราคาใหม่" ซึ่งถามก่อนเสมอ)</p>
         </div>
         <div className="flex items-end gap-2">
-          <label className="block">
+          <div>
             <span className="mb-1 block text-xs text-slate-500">งวด</span>
-            <select value={periodId} onChange={(e) => setPeriodId(e.target.value)} className="h-10 min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 text-sm">
-              {periods.map((p) => <option key={p.id} value={p.id}>{p.period_name} ({p.status})</option>)}
-            </select>
-          </label>
+            <PayrollPeriodPicker />
+          </div>
           <button type="button" onClick={() => void load(periodId)} disabled={loading}
             className="flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-50">
             <Icon name="refresh" /> ตรวจใหม่

@@ -3,6 +3,7 @@
 import { LoadingState } from "@/components/state-views";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePayrollPeriod } from "@/components/payroll/payroll-period-context";
+import { PayrollPeriodPicker } from "@/components/payroll/payroll-period-picker";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
 import { DEFAULT_PND3_RANDOM_SPREAD_PERCENT, applyPnd3AllocationToPreviewRows, defaultPnd3ShownSelectionIds, distributePnd3Allocation, equalizePnd3Allocation, filterPnd3OutputRows, pnd3GrossUpFromNet, pnd3SelectedSourcePoolNetAmount, pnd3SourceSelectionIds, randomizePnd3Allocation, randomizePnd3AllocationSelection, type Pnd3AllocationPreview, type Pnd3AllocationTarget } from "@/lib/payroll-pnd3-allocation";
@@ -152,7 +153,7 @@ function filename(type: ExportType, periodName: string) {
 }
 
 export default function PayrollExportsPage() {
-  const { periods, periodId, setPeriodId } = usePayrollPeriod();
+  const { periodId } = usePayrollPeriod();
   const [type, setType] = useState<ExportType>("pnd3");
   const [preview, setPreview] = useState<ExportPreview | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -782,13 +783,10 @@ export default function PayrollExportsPage() {
       </div>
 
       <div className="mb-4 grid gap-3 xl:grid-cols-[360px_1fr_180px]">
-        <label className="block">
+        <div>
           <span className="mb-1 block text-xs font-medium text-slate-500">งวด</span>
-          <select value={periodId} onChange={(e) => setPeriodId(e.target.value)}
-            className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
-            {periods.map((period) => <option key={period.id} value={period.id}>{period.period_name} ({period.status})</option>)}
-          </select>
-        </label>
+          <PayrollPeriodPicker />
+        </div>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-500">ค้นหาใน preview</span>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ชื่อ / เลข 13 หลัก / ที่อยู่ / ประเภทเงินได้"

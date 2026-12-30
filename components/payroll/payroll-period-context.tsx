@@ -2,12 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { bangkokToday, defaultPeriod, type PayrollPeriod } from "@/lib/payroll-period-pick";
 
-export type PayrollPeriod = {
-  id: string;
-  period_name: string;
-  status: string;
-};
+export type { PayrollPeriod };
 
 type SetPeriodOptions = {
   syncUrl?: boolean;
@@ -23,23 +20,11 @@ type PayrollPeriodContextValue = {
 };
 
 const STORAGE_KEY = "erp.payroll.selected_period_id";
-const EDITABLE_STATUS = new Set(["draft", "review"]);
-
-// งวดที่ "จบแล้ว" — ไม่ต้องโชว์ในตัวเลือกงวดปัจจุบัน และไม่เลือกให้เป็นค่าเริ่มต้น
-export const FINISHED_PERIOD_STATUS = new Set(["paid", "cancelled", "synced_to_odoo"]);
-export const isFinishedPeriod = (period: PayrollPeriod) => FINISHED_PERIOD_STATUS.has(period.status);
+// งวดที่ผู้ใช้เลือกเอง จำเฉพาะแท็บนี้ + เดือนนี้ (กดรีเฟรชแล้วไม่เด้ง · ขึ้นเดือนใหม่ = กลับไปงวดเดือนปัจจุบันเอง)
+const PICK_KEY = "erp.payroll.picked_period";
+const thisMonth = () => bangkokToday().slice(0, 7);
 
 const PayrollPeriodContext = createContext<PayrollPeriodContextValue | null>(null);
-
-function preferredPeriod(periods: PayrollPeriod[]) {
-  return (
-    periods.find((p) => EDITABLE_STATUS.has(p.status)) ??
-    periods.find((p) => !isFinishedPeriod(p)) ??
-    periods.find((p) => p.status !== "cancelled") ??
-    periods[0] ??
-    null
-  );
-}
 
 function readUrlPeriodId() {
   if (typeof window === "undefined") return "";
@@ -49,6 +34,14 @@ function readUrlPeriodId() {
 function readStoredPeriodId() {
   if (typeof window === "undefined") return "";
   return window.localStorage.getItem(STORAGE_KEY) ?? "";
+}
+
+function readPickedPeriodId() {
+  if (typeof window === "undefined") return "";
+  try {
+    const v = JSON.parse(window.sessionStorage.getItem(PICK_KEY) ?? "null") as { id?: string; month?: string } | null;
+    return v?.month === thisMonth() ? v.id ?? "" : "";
+  } catch { return ""; }
 }
 
 function persistPeriodId(id: string, syncUrl: boolean) {
@@ -67,11 +60,13 @@ function persistPeriodId(id: string, syncUrl: boolean) {
 function choosePeriodId(periods: PayrollPeriod[], currentId: string) {
   const valid = (id: string) => !!id && periods.some((p) => p.id === id);
   const urlId = readUrlPeriodId();
-  const storedId = readStoredPeriodId();
+  const pickedId = readPickedPeriodId();
   if (valid(urlId)) return urlId;
   if (valid(currentId)) return currentId;
-  if (valid(storedId)) return storedId;
-  return preferredPeriod(periods)?.id ?? "";
+  if (valid(pickedId)) return pickedId;
+  // ไม่ได้เลือกเอง → งวดเดือนปัจจุบัน ของบริษัทที่ใช้ล่าสุด
+  const lastCompany = periods.find((p) => p.id === readStoredPeriodId())?.company_id;
+  return defaultPeriod(periods, bangkokToday(), lastCompany)?.id ?? "";
 }
 
 export function PayrollPeriodProvider({ children }: { children: React.ReactNode }) {
@@ -86,6 +81,7 @@ export function PayrollPeriodProvider({ children }: { children: React.ReactNode 
 
   const setPeriodId = useCallback((id: string, options?: SetPeriodOptions) => {
     setPeriodIdState(id);
+    try { window.sessionStorage.setItem(PICK_KEY, JSON.stringify({ id, month: thisMonth() })); } catch { /* จำไม่ได้ = ใช้งวดเดือนนี้ตอนรีเฟรช */ }
     persistPeriodId(id, options?.syncUrl ?? true);
   }, []);
 
@@ -97,7 +93,7 @@ export function PayrollPeriodProvider({ children }: { children: React.ReactNode 
       setPeriods(nextPeriods);
       const nextId = choosePeriodId(nextPeriods, periodIdRef.current);
       setPeriodIdState(nextId);
-      persistPeriodId(nextId, true);
+      persistPeriodId(nextId, false);   // ค่าเริ่มต้นไม่เขียนลงลิงก์ — ไม่งั้นเปิดแท็บเดิมเดือนหน้าจะค้างงวดเก่า
     } catch {
       setPeriods([]);
       setPeriodIdState("");

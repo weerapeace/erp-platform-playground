@@ -4,6 +4,7 @@ import { LoadingState } from "@/components/state-views";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { usePayrollPeriod } from "@/components/payroll/payroll-period-context";
+import { PayrollPeriodPicker } from "@/components/payroll/payroll-period-picker";
 import { apiFetch } from "@/lib/api";
 import { paymentLineGroup, type PaymentLineGroup } from "@/lib/payroll-payments";
 
@@ -128,7 +129,7 @@ const paymentReportColumns: Array<{ key: PaymentReportColumn; label: string }> =
 ];
 
 export default function PayrollPaymentsPage() {
-  const { periods, periodId, selectedPeriod, setPeriodId, refreshPeriods } = usePayrollPeriod();
+  const { periodId, selectedPeriod, refreshPeriods } = usePayrollPeriod();
   const [batches, setBatches] = useState<Batch[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -699,10 +700,7 @@ export default function PayrollPaymentsPage() {
       <div className="mb-4 grid gap-3 lg:grid-cols-[320px_1fr]">
         <div>
           <label className="mb-1 block text-xs text-slate-500">งวด</label>
-          <select value={periodId} onChange={(e) => setPeriodId(e.target.value)}
-            className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
-            {periods.map((period) => <option key={period.id} value={period.id}>{period.period_name} ({period.status})</option>)}
-          </select>
+          <PayrollPeriodPicker />
         </div>
         <div className="grid gap-3 sm:grid-cols-4">
           <SummaryBox label="รอบจ่าย" value={summary.count.toLocaleString("th-TH")} />

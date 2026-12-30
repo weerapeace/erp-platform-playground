@@ -192,8 +192,9 @@ export async function GET(req: NextRequest) {
           if (otHours > 0 && !scheduled) {
             status = "ot";
             label = `OT ${durationLabel(otHours)}`;
-          } else if (otHours > 0 && scheduled && !lateMinutes && !absenceHours && !leaveHours) {
-            status = "full";
+          } else if (otHours > 0) {
+            // วันที่ขาด/สาย/ลาแล้วมี OT ด้วย → คงสีของวันนั้นไว้ แต่ต้องบอก OT เสมอ (เจ้าของสั่ง 2026-12-30)
+            if (!lateMinutes && !absenceHours && !leaveHours) status = "full";
             sublabel = `+OT ${durationLabel(otHours)}`;
           }
 

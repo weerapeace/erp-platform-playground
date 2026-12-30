@@ -8,7 +8,10 @@
 import { LoadingState } from "@/components/state-views";
 import { useEffect, useState, useCallback, type MouseEvent as ReactMouseEvent } from "react";
 import { apiFetch } from "@/lib/api";
+import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { usePayrollPeriod } from "@/components/payroll/payroll-period-context";
+import { PayrollPeriodPicker } from "@/components/payroll/payroll-period-picker";
 
 type Run = { id: string; run_no: number; calculated_at: string | null };
 type Totals = { count: number; gross_pay: number; total_deduction: number; social_security_employee: number; withholding_tax: number; net_pay: number };
@@ -157,7 +160,8 @@ const COLS: { key: string; label: string; title: string; align: "left" | "right"
 const cls = (a: string) => a === "left" ? "text-left" : a === "center" ? "text-center" : "text-right";
 
 export default function PayrollReviewPage() {
-  const { periods, periodId, selectedPeriod: curPeriod, setPeriodId, refreshPeriods } = usePayrollPeriod();
+  const { periods, periodId, selectedPeriod: curPeriod, refreshPeriods } = usePayrollPeriod();
+  const t = useT();
   const [runId, setRunId] = useState("");
   const [runs, setRuns] = useState<Run[]>([]);
   const [totals, setTotals] = useState<Totals | null>(null);
@@ -269,10 +273,7 @@ export default function PayrollReviewPage() {
       <div className="flex flex-wrap items-end gap-3 mb-5">
         <div>
           <label className="block text-xs text-slate-500 mb-1">งวด</label>
-          <select value={periodId} onChange={(e) => setPeriodId(e.target.value)}
-            className="h-10 px-3 border border-slate-300 rounded-lg text-sm min-w-[240px]">
-            {periods.map((p) => <option key={p.id} value={p.id}>{p.period_name} ({p.status})</option>)}
-          </select>
+          <PayrollPeriodPicker />
         </div>
         {runs.length > 1 && (
           <div>
@@ -290,6 +291,11 @@ export default function PayrollReviewPage() {
         </div>
         <button onClick={exportCsv} disabled={!lines.length}
           className="h-10 px-4 border border-slate-300 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40">⬇ Export CSV</button>
+        {/* ใบให้พนักงานเช็กชั่วโมง OT กันเอง — ไม่มีจำนวนเงิน */}
+        <a href={`/print/payroll-ot?period_id=${encodeURIComponent(periodId)}`} target="_blank" rel="noopener"
+          className={`h-10 px-4 border border-slate-300 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1.5 ${periodId ? "" : "pointer-events-none opacity-40"}`}>
+          <Icon value="i:printer" /> {t("พิมพ์ OT รายวัน", "Print daily OT")}
+        </a>
         {curPeriod && <span className="h-10 flex items-center">{badge(periodStatus || curPeriod.status)}</span>}
       </div>
 

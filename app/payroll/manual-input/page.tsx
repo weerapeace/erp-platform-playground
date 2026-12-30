@@ -15,6 +15,7 @@ import { formatDate } from "@/lib/date";
 import { buildPayrollCalcRunHref } from "@/lib/payroll-flow";
 import { OT_DEFAULT_BREAK, formatOtRangeNote, otNetMinutes, otRangeCoversBreak, otRangeMinutes as calcOtRangeMinutes, parseOtRangeNote } from "@/lib/payroll-ot-range";
 import { usePayrollPeriod } from "@/components/payroll/payroll-period-context";
+import { PayrollPeriodPicker } from "@/components/payroll/payroll-period-picker";
 import { AttendanceImportPreview } from "@/components/payroll/attendance-import-preview";
 
 type Row = {
@@ -305,7 +306,7 @@ function EmployeeIdentity({ code, name, contractType, wageType, employmentStatus
 }
 
 export default function ManualInputPage() {
-  const { periods, periodId, setPeriodId } = usePayrollPeriod();
+  const { periodId } = usePayrollPeriod();
   const [periodStatus, setPeriodStatus] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [adjustments, setAdjustments] = useState<Adj[]>([]);
@@ -468,10 +469,7 @@ export default function ManualInputPage() {
       <div className="flex flex-wrap items-end gap-3 mb-4">
         <div>
           <label className="block text-xs text-slate-500 mb-1">งวด</label>
-          <select value={periodId} onChange={(e) => setPeriodId(e.target.value)}
-            className="h-10 px-3 border border-slate-300 rounded-lg text-sm min-w-[240px]">
-            {periods.map((p) => <option key={p.id} value={p.id}>{p.period_name} ({p.status})</option>)}
-          </select>
+          <PayrollPeriodPicker />
         </div>
         <div className="flex-1 min-w-[160px]">
           <label className="block text-xs text-slate-500 mb-1">ค้นหา</label>
@@ -2184,7 +2182,7 @@ function AttendanceGrid({
                         } ${disabled ? "cursor-default opacity-80" : "hover:ring-2 hover:ring-blue-200"}`}
                       >
                         <span className="block">{cell.label}</span>
-                        {cell.sublabel && <span className="block text-[10px] font-medium opacity-80">{cell.sublabel}</span>}
+                        {cell.sublabel && <span className={`block text-[10px] font-medium ${cell.ot_hours > 0 ? "text-blue-700" : "opacity-80"}`}>{cell.sublabel}</span>}
                       </button>
                     </td>
                   );

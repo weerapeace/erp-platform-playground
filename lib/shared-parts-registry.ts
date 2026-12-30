@@ -2902,7 +2902,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "payroll-parts", label: "ชิ้นส่วนแอปเงินเดือน", code: "components/payroll/*", category: "feature",
     source: { path: "components/payroll" },
-    what: "เปลือกและแผงต่าง ๆ ของแอปเงินเดือน (ใช้เฉพาะหน้าเงินเดือน)",
+    what: "เปลือกและแผงต่าง ๆ ของแอปเงินเดือน (ใช้เฉพาะหน้าเงินเดือน) · ตัวเลือกงวด PayrollPeriodPicker: เปิดมาเป็นงวดเดือนปัจจุบัน งวดเก่าพับไว้ (กติกา lib/payroll-period-pick) — ห้ามทำช่องเลือกงวดเองในหน้า",
   },
   {
     key: "card-prefs", label: "ตั้งค่าหน้าตาการ์ด (ของฉัน)", code: "CardPrefsModal · useCardPrefs · CardPrefsProvider · useCardLook", category: "input",

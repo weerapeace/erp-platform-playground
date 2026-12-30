@@ -4,6 +4,7 @@ import { LoadingState } from "@/components/state-views";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ERPModal } from "@/components/modal";
 import { usePayrollPeriod } from "@/components/payroll/payroll-period-context";
+import { PayrollPeriodPicker } from "@/components/payroll/payroll-period-picker";
 import { apiFetch } from "@/lib/api";
 import { buildPayslipPrintHref, type PayslipPrintLanguage, type PayslipPrintPaper } from "@/lib/payroll-payslip-print";
 import { buildPayrollRegisterPrintHref, type PayrollRegisterPaper } from "@/lib/payroll-register-print";
@@ -41,7 +42,7 @@ function badge(status: string) {
 }
 
 export default function PayrollPayslipsPage() {
-  const { periods, periodId, selectedPeriod: curPeriod, setPeriodId } = usePayrollPeriod();
+  const { periods, periodId, selectedPeriod: curPeriod } = usePayrollPeriod();
   const [totals, setTotals] = useState<Totals | null>(null);
   const [slips, setSlips] = useState<Slip[]>([]);
   const [periodStatus, setPeriodStatus] = useState("");
@@ -217,10 +218,7 @@ export default function PayrollPayslipsPage() {
       <div className="flex flex-wrap items-end gap-3 mb-5">
         <div>
           <label className="block text-xs text-slate-500 mb-1">งวด</label>
-          <select value={periodId} onChange={(e) => setPeriodId(e.target.value)}
-            className="h-10 px-3 border border-slate-300 rounded-lg text-sm min-w-[240px]">
-            {periods.map((p) => <option key={p.id} value={p.id}>{p.period_name} ({p.status})</option>)}
-          </select>
+          <PayrollPeriodPicker />
         </div>
         <div className="flex-1 min-w-[180px]">
           <label className="block text-xs text-slate-500 mb-1">ค้นหา</label>

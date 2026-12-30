@@ -11,6 +11,7 @@ import { shouldAutoRunPayrollCalc } from "@/lib/payroll-flow";
 import { usePermission } from "@/components/auth";
 import { PeriodHolidaysPanel } from "@/components/payroll/period-holidays-panel";
 import { usePayrollPeriod } from "@/components/payroll/payroll-period-context";
+import { PayrollPeriodPicker } from "@/components/payroll/payroll-period-picker";
 
 type Row = { id: string; employee_name: string; employee_nickname?: string; gross_new: number; gross_old: number | null; net_new: number; net_old: number | null; diff_net: number | null; status: string; ok: boolean };
 type ColumnDiff = { column: string; count: number };
@@ -70,7 +71,7 @@ const BTN_LABEL = (from: string, to: string): { label: string; cls: string } => 
 };
 
 export default function PayrollCalcRunPage() {
-  const { periods, periodId, selectedPeriod: curPeriod, setPeriodId, refreshPeriods } = usePayrollPeriod();
+  const { periods, periodId, selectedPeriod: curPeriod, refreshPeriods } = usePayrollPeriod();
   const autoRunDoneRef = useRef(false);
   const canCalculate = usePermission("payroll.calculate");
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -197,10 +198,7 @@ export default function PayrollCalcRunPage() {
       <div className="flex flex-wrap items-end gap-3 mb-5">
         <div>
           <label className="block text-xs text-slate-500 mb-1">เลือกงวด</label>
-          <select value={periodId} onChange={(e) => setPeriodId(e.target.value)}
-            className="h-10 px-3 border border-slate-300 rounded-lg text-sm min-w-[260px]">
-            {periods.map((p) => <option key={p.id} value={p.id}>{p.period_name} ({p.status})</option>)}
-          </select>
+          <PayrollPeriodPicker />
         </div>
         <button onClick={() => void run()} disabled={loading || !periodId || validationLoading || validation?.ready === false || !canCalculate}
           className="h-10 px-5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
