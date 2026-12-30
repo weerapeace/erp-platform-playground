@@ -7,8 +7,8 @@ import { fillAt, FILL_BY_KIND, rollScale } from "./warehouse-fill";
 import type { WhBinItem, WhBox, WhRack } from "./warehouse-layout";
 
 type T = (th: string, en: string) => string;
-export type HoverInfo = { title: string; lines: string[]; more: number; tone?: "low" };
-type Src = { racks: WhRack[]; boxes: WhBox[]; binItems: WhBinItem[]; fillStock?: Record<string, number> };
+export type HoverInfo = { title: string; lines: string[]; more: number; tone?: "low"; /** ไม่ต้องบอก "คลิกเพื่อดูรายละเอียด" */ quiet?: boolean };
+type Src = { racks: WhRack[]; boxes: WhBox[]; binItems: WhBinItem[]; fillStock?: Record<string, number>; /** พนักงานประจำที่ (h:<id>) */ person?: (id: string) => { name: string; lines: string[] } | null };
 
 const MAX_LINES = 4;
 const qty = (n: number) => (Math.round(n * 100) / 100).toLocaleString("en-US");
@@ -20,6 +20,7 @@ const cut = (all: string[]) => ({ lines: all.slice(0, MAX_LINES), more: Math.max
 export function hoverInfo(pick: string | null, src: Src, t: T): HoverInfo | null {
   if (!pick) return null;
   const [k, id, l, b] = pick.split(":");
+  if (k === "h") { const p = src.person?.(id); return p ? { title: p.name, lines: p.lines, more: 0, quiet: true } : null; }
   if (k === "x") {
     const bx = src.boxes.find((v) => v.id === id); if (!bx) return null;
     const c = bx.contents ?? [];

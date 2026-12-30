@@ -50,4 +50,29 @@ window.rigBake=async(look,clip,N=32)=>{const T=THREE,{R,girl,scene}=__x,tt=CLIPS
  for(let i=0;i<N;i++){window.RT=i/N*tt;rigShot(look,clip,RT,0,.05);girl.updateMatrixWorld(true);fr.push(bones.map(b=>b.matrixWorld.toArray()))}
  const head=new TextEncoder().encode(JSON.stringify({look,clip,T:tt,N,par,bind,frames:fr,parts})),L=new Uint32Array([head.length]);
  while(0);const blob=new Blob([L,head,...chunks]);await fetch('/save?n='+look+'-'+clip+'.bin',{method:'POST',body:blob});
- return{mb:+(blob.size/1e6).toFixed(1),parts:parts.map(p=>[p.n,p.ok,p.side,p.tr].join())}};
+ const tex=await rigTex(look,clip,parts.map(p=>{const u=new Uint8Array(off);let z=0;for(const c of chunks){u.set(c,z);z+=c.length}return{pos:new Float32Array(u.buffer,p.pos[0],p.pos[1]),idx:new Uint32Array(u.buffer,p.idx[0],p.idx[1])}}));
+ return{tex,mb:+(blob.size/1e6).toFixed(1),parts:parts.map(p=>[p.n,p.ok,p.side,p.tr].join())}};
+
+/* สีจริงของผิว: สามเหลี่ยมละช่อง (ขนาดตามพื้นที่) บนแผ่น 4096² → <look>-<clip>.tex (json ตำแหน่งช่อง + rgba) · เรียกหลัง rigBake ในท่าเดียวกัน */
+window.rigTex=async(look,clip,parts,DEN=170)=>{const T=THREE,{R,girl,scene}=__x,W=parts.reduce((s,p)=>s+p.idx.length/3,0)>6e5?8192:4096;/* ผมเส้นเยอะ = แผ่นใหญ่ขึ้น ไม่งั้นเสื้อเหลือช่องละจุด */rigShot(look,clip,0,0,.05);girl.updateMatrixWorld(true);
+ const M=[];girl.traverseVisible(o=>{if(o.isMesh)M.push(o)});const vis=[];scene.traverse(o=>{if((o.isMesh||o.isLine||o.isPoints)&&o.visible)vis.push(o)});
+ const cells=[];parts.forEach((p,pi)=>{const n=p.idx.length/3;for(let i=0;i<n;i++){let e=0;for(let c=0;c<3;c++){const a=p.idx[i*3+c]*4,b=p.idx[i*3+(c+1)%3]*4;e=Math.max(e,Math.hypot(p.pos[a]-p.pos[b],p.pos[a+1]-p.pos[b+1],p.pos[a+2]-p.pos[b+2]))}
+  for(let c=0;c<3;c++){const v=p.idx[i*3+c]*4;if(!(p.pos[v+3]>.5)||p.sk?.(v/4))e=0}const y=p.pos[p.idx[i*3]*4+1];cells.push([Math.min(256,Math.max(4,Math.ceil((e||0)*DEN*(y>6.6?2.2:1))+3)),pi,i])}});
+ let k=1,at;for(;;){const s=cells.map(c=>[Math.max(4,Math.round(c[0]*k)),c]).sort((a,b)=>b[0]-a[0]);let x=0,y=0,h=0;at=parts.map(p=>new Uint16Array(p.idx.length));let ok=true;for(const[z,c]of s){if(x+z>W){x=0;y+=h;h=0}if(!h)h=z;if(y+z>W){ok=false;break}at[c[1]].set([x,y,z],c[2]*3);x+=z}if(ok)break;k*=.92}
+ const rt=new T.WebGLRenderTarget(W,W,{minFilter:T.NearestFilter,magFilter:T.NearestFilter,depthBuffer:false});rt.texture.encoding=T.sRGBEncoding;
+ const cam=new T.PerspectiveCamera(20,1,.1,100);cam.position.set(0,6,16);cam.lookAt(0,5,0);cam.updateMatrixWorld();
+ /* ถ่าย 2 ด้าน: ไฟ+แสงขอบหมุนตามกล้อง ถ่ายด้านเดียว = หลังซีดเป็นสีแสงขอบ → ด้านหลังใช้ภาพจากกล้องหลัง ผสมตามทิศของสามเหลี่ยม */
+ const ac=R.autoClear,shots=[];for(const back of[0,1]){if(back){rigShot(look,clip,0,Math.PI,.05);girl.updateMatrixWorld(true);cam.position.z=-16;cam.lookAt(0,5,0);cam.updateMatrixWorld()}
+ const bg=scene.background;scene.background=null;R.setRenderTarget(rt);R.setClearColor(0,0);R.clear();R.autoClear=false;
+ M.forEach((o,pi)=>{const p=parts[pi],g0=o.geometry,m0=o.material,m=p.idx.length,g=new T.BufferGeometry();
+  for(const q in g0.attributes){const a=g0.attributes[q],s=a.itemSize,A=a.isInterleavedBufferAttribute?Float32Array:a.array.constructor,out=new A(m*s);for(let i=0;i<m;i++)for(let j=0;j<s;j++)out[i*s+j]=a.isInterleavedBufferAttribute?a.getComponent(p.idx[i],j):a.array[p.idx[i]*s+j];g.setAttribute(q,new T.BufferAttribute(out,s,a.normalized))}
+  const gr=new Float32Array(m*2);for(let i=0;i<m/3;i++){const[x,y,z]=at[pi].subarray(i*3,i*3+3),f=v=>v/W*2-1;gr.set([f(x+.5),f(y+.5),f(x+z-1.5),f(y+.5),f(x+.5),f(y+z-1.5)],i*6)}g.setAttribute('aGrid',new T.BufferAttribute(gr,2));
+  const ob=m0.onBeforeCompile,ck=m0.customProgramCacheKey,keep=[m0.blending,m0.depthTest,m0.depthWrite,m0.side,m0.transparent];
+  m0.onBeforeCompile=function(s,r){ob.call(this,s,r);const e=(c,t)=>{const i=c.lastIndexOf('}');return c.slice(0,i)+t+'}'};s.vertexShader='attribute vec2 aGrid;\n'+e(s.vertexShader,'gl_Position=vec4(aGrid,0.,1.);')};
+  m0.customProgramCacheKey=function(){return'tx'+ck.call(this)};m0.blending=T.NoBlending;m0.depthTest=m0.depthWrite=false;m0.needsUpdate=true;
+  const fc=o.frustumCulled;o.frustumCulled=false;o.geometry=g;for(const v of vis)if(v!==o)v.layers.disable(0);
+  R.render(scene,cam);for(const v of vis)v.layers.enable(0);o.geometry=g0;o.frustumCulled=fc;m0.onBeforeCompile=ob;m0.customProgramCacheKey=ck;[m0.blending,m0.depthTest,m0.depthWrite,m0.side,m0.transparent]=keep;m0.needsUpdate=true});
+ const px=new Uint8Array(W*W*4);R.readRenderTargetPixels(rt,0,0,W,W,px);R.setRenderTarget(null);R.autoClear=ac;scene.background=bg;shots.push(px)}rt.dispose();
+ const[b,b2]=shots;parts.forEach((p,pi)=>{for(let i=0;i<p.idx.length/3;i++){const[A,B,C]=[0,1,2].map(c=>p.idx[i*3+c]*4),q=p.pos,u=[0,1,2].map(j=>q[B+j]-q[A+j]),v=[0,1,2].map(j=>q[C+j]-q[A+j]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],l=Math.hypot(...n)||1;let w=Math.min(1,Math.max(0,(.12-n[2]/l)/.5));w=w*w*(3-2*w);if(!(w>0))continue;
+  const[x,y,z]=at[pi].subarray(i*3,i*3+3);for(let Y=y;Y<y+z;Y++)for(let X=x;X<x+z;X++){const o=(Y*W+X)*4;for(let c=0;c<4;c++)b[o+c]=b[o+c]*(1-w)+b2[o+c]*w}}});
+ const head=new TextEncoder().encode(JSON.stringify({W,n:at.map(a=>a.length)}));await fetch('/save?n='+look+'-'+clip+'.tex',{method:'POST',body:new Blob([new Uint32Array([head.length]),head,...at,b])});return{cells:cells.length,k:+k.toFixed(2)}};

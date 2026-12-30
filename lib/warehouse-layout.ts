@@ -2739,7 +2739,25 @@ export type BinCfg = { shape?: BinShape; label?: BinLabel; /** ชื่อข�
   /** เครื่องจักรจากคลัง: เก้าอี้หน้าเครื่อง (ดู lib/warehouse-machines) · ไม่มีค่า = ของเดิมก่อนมีตัวเลือกนี้ */
   seat?: SeatKind;
   /** พนักงานประจำที่เครื่อง/โต๊ะนี้ (id พนักงาน · ดู lib/warehouse-people) */
-  who?: string[] };
+  who?: string[];
+  /** จุดยืน/ท่า/ทิศ ที่เลือกเองของแต่ละคนรอบโต๊ะ (ไม่มี = ระบบจัดให้) */
+  who_at?: Record<string, WhoAt> };
+/** s = จุดรอบโต๊ะ (f/b/l/r/c + ลำดับ) · p = ท่าที่เลือก · f = หมุนตัวเพิ่มกี่ครั้ง ครั้งละ 90° */
+export type WhoAt = { s?: string; p?: "sit" | "stand"; f?: 1 | 2 | 3 };
+/** ล้างจุด/ท่า/ทิศ: เหลือเฉพาะคนที่อยู่ชิ้นนี้ · จุดซ้ำ = คนแรกได้ไป · ว่าง = null */
+export function cleanWhoAt(v: unknown, who: string[]): Record<string, WhoAt> | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out: Record<string, WhoAt> = {}, used = new Set<string>();
+  for (const id of who) {
+    const a = (v as Record<string, unknown>)[id] as Record<string, unknown> | undefined; if (!a || typeof a !== "object") continue;
+    const o: WhoAt = {};
+    if (typeof a.s === "string" && /^[fblrc]\d{1,2}$/.test(a.s) && !used.has(a.s)) { o.s = a.s; used.add(a.s); }
+    if (a.p === "sit" || a.p === "stand") o.p = a.p;
+    if (a.f === 1 || a.f === 2 || a.f === 3) o.f = a.f;
+    if (Object.keys(o).length) out[id] = o;
+  }
+  return Object.keys(out).length ? out : null;
+}
 const WHO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** ล้างรายชื่อพนักงานประจำที่ (ไม่ซ้ำ · สูงสุด 8) · ว่าง = null */
 export function cleanWho(v: unknown): string[] | null {
@@ -2752,7 +2770,9 @@ export const BIN_LABELS: BinLabel[] = ["code", "product", "none"];
 /** ล้างค่าตั้งกล่อง (API) — ค่าเริ่ม (หน้าเปิด · รหัสช่อง) ไม่เก็บ · ชนิดอื่น = null */
 export function cleanBinCfg(kind: WhItemKind, v: unknown, ref?: unknown): BinCfg | null {
   const cfg = cleanCfg(kind, v, ref), who = kind === "pc_desk" || kind === "worktable" || isObjKind(kind) ? cleanWho((v as BinCfg | null)?.who) : null;
-  return who ? { ...cfg, who } : cfg;
+  if (!who) return cfg;
+  const at = catSeatable(ref) ? null : cleanWhoAt((v as BinCfg).who_at, who);
+  return { ...cfg, who, ...(at ? { who_at: at } : {}) };
 }
 function cleanCfg(kind: WhItemKind, v: unknown, ref?: unknown): BinCfg | null {
   if (kind === "hook_rack") return cleanHookCfg(v);

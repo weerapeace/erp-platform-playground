@@ -125,7 +125,7 @@ export function HoverTip({ bind, src }: { bind: HoverBind; src: Parameters<typeo
       <div className="font-semibold text-slate-800">{info.title}</div>
       {info.lines.map((s, i) => <div key={i} className={`truncate ${info.tone === "low" && i === 0 ? "text-amber-700" : "text-slate-600"}`}>{s}</div>)}
       {info.more > 0 && <div className="text-slate-400">{t(`อีก ${info.more} รายการ`, `${info.more} more`)}</div>}
-      <div className="mt-0.5 text-[10px] text-slate-400">{t("คลิกเพื่อดูรายละเอียด", "Click for details")}</div>
+      {!info.quiet && <div className="mt-0.5 text-[10px] text-slate-400">{t("คลิกเพื่อดูรายละเอียด", "Click for details")}</div>}
     </div>
   );
 }

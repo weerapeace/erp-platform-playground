@@ -85,7 +85,7 @@ import { ConfirmDialog } from "@/components/modal";
 import { BuildingBar, CopyBuildingDialog, FlipDialog } from "./building-tools";
 import { BuildingCards } from "./building-cards";
 import { HeldMachineBar } from "./machine-fields";
-import { canSeat, dropCopiedWho, fillSeats, personLabel, seatCap, seatMap, seatPerson, unseat, whoOf, type PersonLook, type WhPeopleResponse, type WhPerson } from "@/lib/warehouse-people";
+import { canSeat, dropCopiedWho, fillSeats, hasSpots, openSpots, personLabel, poseSpot, seatCap, seatMap, seatPerson, whoSpots, setWhoAt, spotChecker, unseat, whoOf, type SpotCheck, type PersonLook, type WhPeopleResponse, type WhPerson } from "@/lib/warehouse-people";
 import { parsePeoplePrefs, PeopleHits, PeoplePanel, PERSON_DRAG, type PeoplePrefs, type PersonPlace } from "./people-panel";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { MACHINES, isMachine, rowPieces, rowSize, seatBlocked, swapMachine } from "@/lib/warehouse-machines";
@@ -102,6 +102,7 @@ import { rackTintOf } from "@/lib/rack-count-status";
 
 const RACK_TINT_KEY = "erp.wh3d.rackCountTint";
 import { WheelBar } from "./wheel-bar";
+import { PersonBar } from "./person-bar";
 import { NudgePad } from "./nudge-pad";
 
 const SNAP_KEY = "wh3d.snap";
@@ -546,7 +547,6 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
   const tree = data ? pickTree(data) : null;
   // ป้ายลอยตอนชี้เมาส์ (ข้อ 5) — ป้ายเก็บสถานะเอง หน้านี้ไม่วาดใหม่ตอนขยับเมาส์
   const hoverRef = useRef<HoverBind["current"]>(null);
-  const hoverSrc = useMemo(() => ({ racks: data?.racks ?? [], boxes: data?.boxes ?? [], binItems: data?.binItems ?? [], fillStock: data?.fillStock }), [data]);
   const site = tree?.sites.find((s) => s.id === nav.siteId) ?? null;
   const building = tree?.buildings.find((b) => b.id === nav.buildingId) ?? null;
   const floor = tree?.floors.find((f) => f.id === nav.floorId) ?? null;
@@ -638,8 +638,9 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
   // ── พนักงานประจำเครื่อง/โต๊ะ (2026-12-30 · แผง "พนักงาน") — ใครอยู่ไหนเก็บในผัง (bin_cfg.who) · กติกา lib/warehouse-people ──
   const [staff, setStaff] = useState<WhPeopleResponse | null>(null);
   const [staffErr, setStaffErr] = useState<string | null>(null);
-  const [staffPref, setStaffPref] = useUserPref<PeoplePrefs>("warehouse3d_people", { show: true, names: true }, parsePeoplePrefs);
+  const [staffPref, setStaffPref] = useUserPref<PeoplePrefs>("warehouse3d_people", { show: true, tags: false }, parsePeoplePrefs);
   const [armed, setArmed] = useState<string | null>(null);   // คนที่หยิบอยู่ รอกดเครื่อง/โต๊ะ
+  const [man, setMan] = useState<string | null>(null);   // คนที่เลือกในภาพ (ป้ายค้าง · จุดส้มรอบโต๊ะ · แถบท่า/ทิศ)
   const [seatPick, setSeatPick] = useState<string | null>(null);   // ชิ้นที่กำลังเลือกคนให้ (ป๊อป)
   const [busyLook, setBusyLook] = useState<string | null>(null);
   const loadStaff = useCallback(async () => {
@@ -654,13 +655,43 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
   useEffect(() => { if (needStaff && !staff && !staffErr) void loadStaff(); }, [needStaff, staff, staffErr, loadStaff]);
   const seats = useMemo(() => seatMap(data?.items ?? []), [data?.items]);
   const staffMap = useMemo(() => new Map((staff?.people ?? []).map((p) => [p.id, { label: personLabel(p), look: p.look, own: r2ImageUrl(p.own) }])), [staff]);
-  useEffect(() => { setArmed(null); }, [editable, nav.level, floor?.id]);
+  useEffect(() => { setArmed(null); setMan(null); }, [editable, nav.level, floor?.id]);
+  useEffect(() => { if (sel || multi.length) setMan(null); }, [sel, multi]);
+  // แถบของคนที่เลือกอยู่ล่างจอ → เลื่อนภาพให้จุดรอบโต๊ะพ้นแถบ (เฉพาะตอนเลือกคน ไม่ขยับตอนกดจุด)
+  useEffect(() => {
+    const it = man && editable ? seatMap(dataRef.current?.items ?? []).get(man)?.item : undefined; if (!it) return;
+    const raf = requestAnimationFrame(() => stageApi.current?.reveal(it.pos_x - 0.4, it.pos_y - 0.4, it.width + 0.8, it.depth + 0.8, 175));
+    return () => cancelAnimationFrame(raf);
+  }, [man, editable]);
+  /** จุดไหนรอบโต๊ะยืนได้จริง (ต่อชั้น · สร้างตอนถามครั้งแรก) */
+  const spotOk = useMemo<SpotCheck>(() => {
+    const by = new Map<string, SpotCheck>();
+    return (it, s) => {
+      let c = by.get(it.floor_id);
+      if (!c) {
+        const on = <T extends { floor_id: string }>(l?: T[]) => (l ?? []).filter((x) => x.floor_id === it.floor_id), f = data?.floors.find((x) => x.id === it.floor_id), b = data?.buildings.find((x) => x.id === f?.building_id);
+        c = spotChecker(on(data?.items), on(data?.racks), on(data?.parts), b?.width ?? 12, b?.depth ?? 8); by.set(it.floor_id, c);
+      }
+      return c(it, s);
+    };
+  }, [data?.items, data?.racks, data?.parts, data?.floors, data?.buildings]);
+  /** ชื่อ · แผนก · เครื่อง/โต๊ะ ของคนในผัง (ป้ายตอนชี้/แตะ) */
+  const personInfo = useCallback((id: string) => {
+    const p = staff?.people.find((x) => x.id === id), it = seats.get(id)?.item; if (!p || !it) return null;
+    const d = staff?.departments.find((x) => x.id === p.department_id);
+    return { name: personLabel(p), lines: [d ? tr(d.name, d.name_en || d.name) : "", `${itemDisplayName(it, tr)}${it.label ? ` ${it.label}` : ""}`].filter(Boolean) };
+  }, [staff, seats]);
+  const hoverSrc = useMemo(() => ({ racks: data?.racks ?? [], boxes: data?.boxes ?? [], binItems: data?.binItems ?? [], fillStock: data?.fillStock, person: personInfo }), [data, personInfo]);
+  /** คนที่เลือกยังอยู่ในชั้นนี้ไหม (เอาออก/ย้อน/ย้ายชั้น = หายเอง) */
+  const manAt = man && floor && staffPref.show && staff ? seats.get(man)?.item : undefined, manItem = manAt?.floor_id === floor?.id && !manAt?.parked ? manAt : undefined;
+  const personDots = useMemo(() => (editable && manItem && hasSpots(manItem) ? { item: manItem.id, spots: openSpots(manItem, spotOk) } : null), [editable, manItem, spotOk]);
+  const manInfo = man && manItem ? personInfo(man) : null, tagText = manInfo ? [manInfo.name, ...manInfo.lines].join(" · ") : null;
   const freeSeats = useMemo(() => (armed && floor ? (data?.items ?? []).filter((x) => x.floor_id === floor.id && !x.parked && canSeat(x) && whoOf(x).length < seatCap(x)).map((x) => x.id) : []), [armed, floor, data?.items]);
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
     setActiveBoxTypes(data.boxTypes);   // สีกล่องตามประเภท: รายการในแผง/ป้ายใช้ชุดเดียวกับภาพ
-    const o = { fillStock: data.fillStock, boxTypes: data.boxTypes, modelUrls, windRefs, camCones, people: staffPref.show ? staffMap : undefined, personNames: staffPref.names, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], freeSeats, hits: [...searchHits, ...freeSeats, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, solidWalls: wallMode === "solid", tinyWalls: wallMode === "tiny", hideLabels, erasing: editable && tool === "erase", hidePaint, hideLayers: layers.hide, lockLayers: editable ? layers.lock : undefined, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null, speedTint: nav.level === "floor" && !countOv.active ? slot.tint : null };
+    const o = { fillStock: data.fillStock, boxTypes: data.boxTypes, modelUrls, windRefs, camCones, people: staffPref.show ? staffMap : undefined, personNames: staffPref.tags, personTag: man && tagText ? { id: man, text: tagText } : null, personDots, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], freeSeats, hits: [...searchHits, ...freeSeats, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, solidWalls: wallMode === "solid", tinyWalls: wallMode === "tiny", hideLabels, erasing: editable && tool === "erase", hidePaint, hideLayers: layers.hide, lockLayers: editable ? layers.lock : undefined, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null, speedTint: nav.level === "floor" && !countOv.active ? slot.tint : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -681,7 +712,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     if (nav.level === "floor" && floor) return floorModel(t, floor.id, { ...o, park: editable });
     if (nav.level === "building" && building) return buildingModel(t, building.id, o);
     return siteModel(t, site.id, { ...o, night: siteNight ? { lit: litFloors } : null, peekFloor: editable ? null : peek });
-  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, wallMode, lightActive, offZones, countTint, slot.tint, countOv.active, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones, wheelOn, hideLabels, layers, staffPref, staffMap, freeSeats]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, wallMode, lightActive, offZones, countTint, slot.tint, countOv.active, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones, wheelOn, hideLabels, layers, staffPref, staffMap, freeSeats, man, tagText, personDots]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ฉากแสง + แผนที่ความสว่าง + ช่องมืด (คิดจากผังชั้นที่เห็นอยู่ · ร่างก็ได้)
   const lightCalc = useMemo(() => {
@@ -702,7 +733,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     return { sc, heat, darkPct, dark: darkBins(racks, items, sc, lightP.luxMin) };
   }, [lightActive, data, floor, building, lightP, offZones]);
 
-  const clearSel = useCallback(() => { setDoorHit(null); setSel(null); setMulti([]); }, []);
+  const clearSel = useCallback(() => { setDoorHit(null); setMan(null); setSel(null); setMulti([]); }, []);
 
   // ── ยอดสต็อกจริง (ข้อเสนอ 1: เทียบยอด / ยังไม่มีที่อยู่) — โซนที่ชั้นวาง/ตู้ในผังใช้ · โหลดใหม่หลังใส่/ย้าย/หยิบ ──
   const stockZonesKey = useMemo(() => (data ? [...new Set([...data.racks.map((r) => r.warehouse_id), ...(data.items ?? []).map((x) => x.warehouse_id)].filter(Boolean) as string[])].sort().join(",") : ""), [data]);
@@ -1253,17 +1284,22 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     commit((t) => ({ ...t, items }), floors.map((id): Target => ({ kind: "floor", id })), label);
     return dataRef.current !== d0;
   };
+  /** ย้ายจุด/เปลี่ยนท่า/หมุนตัว ของคนที่เลือก */
+  const moveMan = (personId: string, patch: { s?: string; p?: "sit" | "stand"; f?: number }, label: string) => {
+    const r = editable ? setWhoAt(dataRef.current?.items ?? [], personId, patch, spotOk) : null;
+    return !!r && commitSeats(r.items, [r.floor], label);
+  };
   const seatAt = (personId: string, itemId: string) => {
     const all = dataRef.current?.items ?? [], it = all.find((x) => x.id === itemId); if (!it || !editable) return;
     if (!canSeat(it) || it.parked) { toast.info(tr("ชิ้นนี้ให้คนมาอยู่ไม่ได้ เลือกจักร เครื่อง หรือโต๊ะ", "People can't be placed here. Pick a machine or table.")); return; }
-    const r = seatPerson(all, personId, itemId); setArmed(null); if (!r) return;
+    const r = seatPerson(all, personId, itemId, spotOk); setArmed(null); if (hasSpots(it)) { setMulti([]); setSel(null); setMan(personId); } if (!r) return;
     const who = nameOf(personId), at = itemDisplayName(it, tr);
     if (!commitSeats(r.items, r.floors, tr(`ให้${who}อยู่ที่${at}`, `Place ${who} at ${at}`))) return;
     if (!staffPref.show) setStaffPref({ ...staffPref, show: true });
     toast.undo(`${r.moved ? tr(`ย้าย${who}มาที่${at}แล้ว`, `Moved ${who} to ${at}`) : tr(`${who}อยู่ที่${at}แล้ว`, `${who} is now at ${at}`)}${r.out.length ? tr(` · ${r.out.map(nameOf).join(", ")} ยังไม่มีที่`, ` · ${r.out.map(nameOf).join(", ")} has no place now`) : ""}`, undo);
   };
   const removeStaff = (personId: string) => {
-    const r = unseat(dataRef.current?.items ?? [], [personId]); if (!editable || !r.floors.length) return;
+    const r = unseat(dataRef.current?.items ?? [], [personId], spotOk); if (!editable || !r.floors.length) return;
     if (commitSeats(r.items, r.floors, tr(`เอา${nameOf(personId)}ออกจากที่`, `Remove ${nameOf(personId)} from place`))) toast.undo(tr(`เอา${nameOf(personId)}ออกแล้ว`, `Removed ${nameOf(personId)}`), undo);
   };
   const seatable = (id: string) => { const x = data?.items.find((v) => v.id === id); return !!x && x.floor_id === floor?.id && !x.parked && canSeat(x); };
@@ -1304,7 +1340,12 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
   }, [model]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onPick = (p: string | null, mods: { shift: boolean }) => {
-    const k = parsePick(p);
+    const k0 = parsePick(p), at = k0?.kind === "person" ? seats.get(k0.id)?.item : undefined;
+    if (k0?.kind === "spot") { if (man) moveMan(man, { s: k0.spot }, tr(`ย้ายจุดของ${nameOf(man)}`, `Move ${nameOf(man)}'s spot`)); return; }
+    // กดตัวคน = เลือกคนนั้น · กำลังหยิบคนอื่นอยู่/เลือกหลายชิ้น = เหมือนกดเครื่อง/โต๊ะของเขา
+    if (k0?.kind === "person" && !armed && !(editable && (mods.shift || pickMany || tool !== "select"))) { setMulti([]); setSel(null); setMan(man === k0.id && !editable ? null : k0.id); return; }
+    const k = k0?.kind === "person" ? parsePick(at ? `i:${at.id}` : null) : k0;
+    setMan(null);
     if (armed && editable && nav.level === "floor") { if (k?.kind === "item") seatAt(armed, k.id); else if (k) toast.info(tr("กดที่จักรหรือโต๊ะ · Esc = ยกเลิก", "Press a machine or table · Esc = cancel")); return; }
     if (editable && tool === "wallpaint" && nav.level === "floor" && floor && tree) { if (k) paintWallAt(k); return; }
     if (!k) { if (!mods.shift && !pickMany) clearSel(); setPeek(null); return; }
@@ -2370,7 +2411,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
       // ชั้น/ตู้จากคลัง: เปิด "เก็บสินค้าได้" = ตั้งรหัสให้เอง (S-01 …) · ปิดทั้งที่ยังมีของ = ห้าม (ของจะหลุดจากช่อง)
       const cur0 = floorItemsAll.find((v) => v.id === id);
       // เปลี่ยนเก้าอี้/ค่าตั้งอื่น = คนประจำที่ยังอยู่
-      if (cur0?.bin_cfg?.who && "bin_cfg" in patch && !patch.bin_cfg?.who) patch = { ...patch, bin_cfg: { ...(patch.bin_cfg ?? {}), who: cur0.bin_cfg.who } };
+      if (cur0?.bin_cfg?.who && "bin_cfg" in patch && !patch.bin_cfg?.who) patch = { ...patch, bin_cfg: { ...(patch.bin_cfg ?? {}), who: cur0.bin_cfg.who, ...(cur0.bin_cfg.who_at ? { who_at: cur0.bin_cfg.who_at } : {}) } };
       if (cur0 && "bin_cfg" in patch) {
         const was = isStorageItem(cur0), will = isStorageItem({ ...cur0, ...patch });
         if (was && !will && goodsIn(id) > 0) { warn(tr(`ยังมีของในชั้นนี้ ${goodsIn(id)} รายการ — ย้ายของออกก่อน แล้วค่อยปิดเก็บสินค้า`, `This shelf still holds ${goodsIn(id)} item(s) — move them out before turning storage off`)); return; }
@@ -2853,7 +2894,8 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     if (heldRef.current) return;   // ถือของอยู่: คลิกขวา = ยกเลิกถือ (ตัววาดจัดการเอง)
     const at = { clientX: cx, clientY: cy };
     const camItem: ContextMenuItem = { key: "cam", label: tr("จัดมุมกล้องใหม่", "Reset camera"), icon: "i:maximize", onSelect: cam.reset };
-    const k = parsePick(p);
+    const k0 = parsePick(p), at0 = k0?.kind === "person" ? seats.get(k0.id)?.item : k0?.kind === "spot" ? { id: k0.id } : undefined;
+    const k = k0?.kind === "person" || k0?.kind === "spot" ? parsePick(at0 ? `i:${at0.id}` : null) : k0;
     if (nav.level === "site" && !preview && tree) {
       const bId = k?.kind === "building" ? k.id : k?.kind === "bfloor" ? tree.floors.find((f) => f.id === k.id)?.building_id : undefined, b = tree.buildings.find((v) => v.id === bId);
       if (b) {
@@ -2960,6 +3002,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
     // พลิกทั้งชั้น = เปิดภาพตัวอย่างก่อนเสมอ (อาจทับช่องบันได) · เลือกชิ้นอยู่ = ไม่ทำ กันเข้าใจผิดว่าพลิกแค่ชิ้น
     if (e.shiftKey && (k === "h" || k === "v")) { if (floor && !preview && !sel && !selectedIds.length && !heldRef.current) { e.preventDefault(); if (draftRef.current) api.flipFloor(floor.id); else setFlipAsk({ b: floor.building_id, f: floor.id, axis: k === "h" ? "x" : "y" }); } return; }
     if (k === "escape" && armed) { setArmed(null); return; }
+    if (k === "escape" && man) { setMan(null); return; }
     if (k === "escape" && heldRef.current) { setHeld(null); return; }
     if (k === "escape") { if (preview) setPreview(null); clearSel(); setPickMany(false); return; }
     if (sel?.kind === "box") {
@@ -3202,7 +3245,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
       void applyErase(planWallErase(floorParts, area.w, area.d, horiz ? { horiz, a: r.x, b: r.x + r.w, at: r.y + r.d / 2 } : { horiz, a: r.y, b: r.y + r.d, at: r.x + r.w / 2 }), horiz ? [r.x, r.x + r.w] : [r.y, r.y + r.d]);
       return;
     }
-    const pk = ev.pick ?? "";
+    const pp = parsePick(ev.pick ?? null), pk = pp?.kind === "person" ? `i:${seats.get(pp.id)?.item.id ?? ""}` : ev.pick ?? "";   // ยางลบโดนตัวคน = โดนโต๊ะ/เครื่องของเขา
     if (pk.startsWith("w:edge:")) {
       // แตะผนังรอบตึก = เจาะช่องโล่ง 2 ม. ตรงที่แตะ
       const side = pk.slice(7), horiz = side === "n" || side === "s";
@@ -3250,7 +3293,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
   const rotTarget = selPart ? (selPart.kind === "wall" || selPart.kind === "stairs" ? selPart.id : null) : sel?.kind === "item" ? sel.id : selectedIds.length === 1 ? selectedIds[0] : multi.length > 1 && groupIds(multi[0])?.length === multi.length ? multi[0] : null;
   const dupOk = !!selPart || sel?.kind === "item" || selectedIds.length > 0;
   // เครื่องมือที่ใช้ตรงนี้ไม่ได้ = สีเทาอยู่ที่เดิม + บอกเหตุผล (ข้อเสนอ 3) · คนไม่มีสิทธิ์จัดผังเห็นแค่ 4 ตัวพื้นฐาน
-  escBusy.current = !!(armed || held || sel || multi.length || pickMany || preview);
+  escBusy.current = !!(armed || man || held || sel || multi.length || pickMany || preview);
   const canLayout = !!data?.canEdit;
   const whyEdit = editable ? undefined : tr("กดปุ่ม \"จัดผัง\" ก่อน", "switch to Layout mode first");
   const whyFloor = whyEdit ?? (nav.level === "floor" ? undefined : tr("เข้าไปในชั้นก่อน", "open a floor first"));
@@ -3776,7 +3819,7 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
               <>
               <div ref={panelSplit.containerRef}
                 onDragOver={(e) => { if (editable && e.dataTransfer.types.includes(PERSON_DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } }}
-                onDrop={(e) => { const id = e.dataTransfer.getData(PERSON_DRAG); if (!id || !editable) return; e.preventDefault(); const k = parsePick(stageApi.current?.pickAt(e.clientX, e.clientY) ?? null); if (k?.kind === "item") seatAt(id, k.id); }}
+                onDrop={(e) => { const id = e.dataTransfer.getData(PERSON_DRAG); if (!id || !editable) return; e.preventDefault(); const k = parsePick(stageApi.current?.pickAt(e.clientX, e.clientY) ?? null), to = k?.kind === "item" ? k.id : k?.kind === "person" ? seats.get(k.id)?.item.id : undefined; if (to) seatAt(id, to); }}
                 className={`flex flex-col gap-3 lg:grid ${railUi ? (dockLayout.side === "right" ? "lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-2" : "lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-2") : panelFolded ? "lg:gap-0 lg:grid-cols-[minmax(0,1fr)_14px_44px]" : "lg:gap-0 lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}), ...(stageTop != null ? { ["--wh-top" as string]: `${stageTop + 12}px` } : {}) }}>
                 <Warehouse3D model={shownModel ?? stageModel ?? model} onPick={preview ? () => {} : onPick} onHover={(p, x, y) => hoverRef.current?.(p, x, y)} onContext={preview ? undefined : onStageContext} stageApi={stageApi} blockedWhy={blockedWhy} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDropBlocked={onDropBlocked} onDragMove={onDragMove}
@@ -3802,6 +3845,12 @@ export function WarehouseView({ embedded = false, shown = true, zoneTotals, requ
                       {held.kind === "item" && isMachine(held.over?.ref) && <HeldMachineBar seat={held.over?.seat ?? null} row={held.row ?? { n: 1, rows: 1 }}
                         onSeat={(seat) => setHeld((h) => (h?.kind === "item" ? { ...h, over: { ...h.over, seat } } : h))} onRow={(r) => setHeld((h) => (h?.kind === "item" ? { ...h, row: r.n * r.rows > 1 ? r : undefined } : h))} />}
                     </div>
+                  ) : man && manItem && editable && !armed ? (
+                    <PersonBar person={staffOf(man)} name={nameOf(man)} place={manInfo?.lines.slice(-1)[0] ?? ""} spots={hasSpots(manItem)} free={personDots?.spots.length ?? 0} canUndo={!!undoCount}
+                      sit={(() => { const s = whoSpots(manItem, spotOk).get(man); return !!s && poseSpot(manItem, s, manItem.bin_cfg?.who_at?.[man]).clip === "sew"; })()}
+                      onPose={(p) => moveMan(man, { p }, p === "sit" ? tr(`ให้${nameOf(man)}นั่ง`, `${nameOf(man)} sits`) : tr(`ให้${nameOf(man)}ยืน`, `${nameOf(man)} stands`))}
+                      onTurn={() => moveMan(man, { f: (manItem.bin_cfg?.who_at?.[man]?.f ?? 0) + 1 }, tr(`หมุนตัว${nameOf(man)}`, `Turn ${nameOf(man)}`))}
+                      onUndo={undo} onRemove={() => { removeStaff(man); setMan(null); }} onClose={() => setMan(null)} />
                   ) : wheelSel ? (
                     <WheelBar label={wheelName(wheelSel)} ang={wheelTilt(wheelSel.p)} hasHome={!!wheelSel.p.wheels?.home} home={atHome(wheelSel.p)} canUndo={!!undoCount}
                       onTurn={(d) => wheelTurn(wheelSel.p.id, d)} onUndo={undo} onHome={() => wheelGoHome(wheelSel.p.id)} onSetHome={() => wheelSetHome(wheelSel.p.id)} onClose={() => setSel(null)} />

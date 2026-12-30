@@ -40,7 +40,8 @@ export type StagePlate = { x: number; y: number; z: number; w: number; d: number
 export type StagePrism = { x: number; y: number; z: number; w: number; d: number; h: number; axis: "x" | "y"; peak: number; color: string; opacity?: number; pick?: string; dragId?: string };
 /** ทรงกระบอก (ม้วนผ้า/ม้วนซิป · ของเต็มชั้น 2026-12-17) — x,y,z = จุดกลาง · axis = แกนยาว · len = ยาว · r = รัศมี
  *  วาดแบบ instancing: ม้วนที่ pick + dragId เดียวกันรวมเป็นก้อนเดียว (ของเยอะไม่หน่วง) · warn = ขอบส้ม (ใกล้หมด) */
-export type StageRoll = { x: number; y: number; z: number; r: number; len: number; axis: "x" | "y" | "z"; color: string; opacity?: number; warn?: boolean; pick?: string; dragId?: string };
+export type StageRoll = { x: number; y: number; z: number; r: number; len: number; axis: "x" | "y" | "z"; color: string; opacity?: number; warn?: boolean; pick?: string; dragId?: string;
+  /** วาดทับของที่บัง (จุดให้กด) */ over?: boolean };
 export type StageLabel = { /** id ชิ้นเจ้าของป้าย (ใช้ซ่อนชื่อ) — ตัววาดไม่ใช้ */ own?: string; text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string; /** กดที่ป้าย = กดที่ชิ้นนั้น (ไม่ส่ง = ป้ายกดไม่โดนเหมือนเดิม) */ pick?: string; dragId?: string };
 export type StageDraggable = { id: string; x: number; y: number; w: number; d: number; z: number;
   /** ชิ้นอื่นที่ต้องลากตามไปด้วย (เช่น กล่องที่ซ้อนอยู่ข้างบน · ชั้นหนังสือ 3D) — ไม่ใส่ = ลากชิ้นเดียว */
@@ -200,6 +201,8 @@ export type Stage = {
   zoomToCell: () => void;
   /** เลื่อนกล้องไปที่จุดในผัง (ม.) แล้วขยายให้เห็นราว span เมตร — ค้นชื่อพนักงาน */
   focusOn: (x: number, y: number, span?: number) => void;
+  /** เลื่อนภาพขึ้นเท่าที่จำเป็น ให้กรอบบนพื้นนี้พ้นแถบล่าง (pad พิกเซล) — เห็นอยู่แล้ว = ไม่ขยับ */
+  reveal: (x: number, y: number, w: number, d: number, pad: number) => void;
   /** ชิ้นที่อยู่ใต้จุดบนจอ (ลากของจากแผงมาวาง) · นอกภาพ/ที่ว่าง = null */
   pickAt: (clientX: number, clientY: number) => string | null;
   setTopView: (on: boolean) => void; setTool: (t: StageTool) => void; dispose: () => void;
@@ -329,6 +332,18 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     stopZoom(); if (!host.clientHeight) return;
     const r0 = orbit.radius, r1 = Math.min(r0, Math.max(3, r0 * (span / viewH()))), t0 = orbit.target.clone(), t1 = t0.clone();
     t1.x = x - ox; t1.z = y - oy; glide(r0, r1, t0, t1);
+  }
+  function reveal(x: number, y: number, w: number, d: number, pad: number) {
+    const H = host.clientHeight; if (!H) return;
+    const over = () => { const ys = [[x, y], [x + w, y], [x, y + d], [x + w, y + d]].map(([a, b]) => ((1 - W(a, b, 0).project(cam()).y) / 2) * H); return Math.min(Math.max(...ys) - (H - pad), Math.min(...ys) - 60); };
+    if (over() < 4) return;
+    stopZoom();
+    const t0 = orbit.target.clone(), dx = top ? 0 : Math.cos(orbit.theta), dz = top ? 1 : Math.sin(orbit.theta);
+    // หาระยะเลื่อนที่พอดี (ภาพมีมิติ ของใกล้เลื่อนเร็วกว่าของไกล) — แบ่งครึ่งหาแทนสูตร
+    let lo = 0, hi = viewH() * 1.5;
+    for (let i = 0; i < 12; i++) { const m = (lo + hi) / 2; orbit.target.set(t0.x + dx * m, t0.y, t0.z + dz * m); applyCamera(); if (over() > 0) lo = m; else hi = m; }
+    const t1 = orbit.target.clone().set(t0.x + dx * hi, t0.y, t0.z + dz * hi);
+    orbit.target.copy(t0); applyCamera(); glide(orbit.radius, orbit.radius, t0, t1);
   }
   function glide(r0: number, r1: number, t0: Three, t1: Three) {
     const ms = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 280, st = performance.now();
@@ -655,7 +670,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const rollGeo = new THREE.CylinderGeometry(1, 1, 1, 18);
   function addRolls(list: StageRoll[]) {
     const bucket = new Map<string, StageRoll[]>();
-    for (const r of list) { const k = `${r.dragId ?? ""}|${r.pick ?? ""}|${r.opacity ?? 1}`; const a = bucket.get(k); if (a) a.push(r); else bucket.set(k, [r]); }
+    for (const r of list) { const k = `${r.dragId ?? ""}|${r.pick ?? ""}|${r.opacity ?? 1}|${r.over ? 1 : 0}`; const a = bucket.get(k); if (a) a.push(r); else bucket.set(k, [r]); }
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), col = new THREE.Color();
     const AX: Record<StageRoll["axis"], Three> = { z: new THREE.Euler(0, 0, 0), x: new THREE.Euler(0, 0, Math.PI / 2), y: new THREE.Euler(Math.PI / 2, 0, 0) };
     for (const rs of bucket.values()) {
@@ -675,6 +690,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         mesh.castShadow = !warnMat && op > 0.5; mesh.receiveShadow = !warnMat && op > 0.5;
+        if (rs[0].over) { mat.depthTest = false; mat.transparent = true; mesh.renderOrder = 8; mesh.castShadow = mesh.receiveShadow = false; }
         if (rs[0].pick && !warnMat) { mesh.userData.pick = rs[0].pick; mesh.userData.dragId = rs[0].dragId; pickables.push(mesh); }
         groupFor(rs[0].dragId).add(mesh);
       };
@@ -1119,7 +1135,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   function hitAt(cx: number, cy: number): Three | null {
     setRay(cx, cy);
     const hits = ray.intersectObjects(pickables, false);
-    return (hits.find((h: Three) => h.object.isSprite) ?? hits[0])?.object ?? null;   // ป้ายวาดทับทุกอย่าง → กดโดนก่อน
+    const pk = (h?: Three) => String(h?.object.userData.pick ?? "");
+    const dot = pk(hits[0]).startsWith("h:") ? undefined : hits.find((h: Three) => pk(h).startsWith("hs:"));   // จุดรอบโต๊ะวาดทับของที่บัง → กดติดด้วย
+    return (hits.find((h: Three) => h.object.isSprite) ?? dot ?? hits[0])?.object ?? null;   // ป้ายวาดทับทุกอย่าง → กดโดนก่อน
   }
   function handleAt(cx: number, cy: number): Three | null {
     if (!handleSprites.length) return null;
@@ -1539,7 +1557,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     setAnchor: (e2, at) => { anchor = e2 && at ? { el: e2, at } : null; render(); },
     setModel,
     rotate: (deg) => { if (top) return; orbit.theta += (deg * Math.PI) / 180; applyCamera(); },
-    zoomToCell, focusOn,
+    zoomToCell, focusOn, reveal,
     pickAt: (cx, cy) => { const r = el.getBoundingClientRect(); return cx < r.left || cx > r.right || cy < r.top || cy > r.bottom ? null : (hitAt(cx, cy)?.userData.pick as string | undefined) ?? null; },
     zoom: (f) => { stopZoom(); orbit.radius = Math.min(400, Math.max(3, orbit.radius * f)); applyCamera(); },
     resetCamera: () => { stopZoom(); fitCamera(); },

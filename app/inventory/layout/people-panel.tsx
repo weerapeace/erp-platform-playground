@@ -16,8 +16,9 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { findPeople, LOOK_NAME, PEOPLE_LOOKS, personLabel, type PersonLook, type WhPerson, type WhPeopleResponse } from "@/lib/warehouse-people";
 
-export type PeoplePrefs = { show: boolean; names: boolean };
-export const parsePeoplePrefs = (v: unknown): PeoplePrefs | null => (v && typeof v === "object" ? { show: (v as PeoplePrefs).show !== false, names: (v as PeoplePrefs).names !== false } : null);
+/** tags = เปิดป้ายชื่อค้างไว้ทุกคน (ปกติปิด — ชี้/แตะที่ตัวคนแล้วค่อยขึ้น · เจ้าของสั่ง 2026-12-30) */
+export type PeoplePrefs = { show: boolean; tags: boolean };
+export const parsePeoplePrefs = (v: unknown): PeoplePrefs | null => (v && typeof v === "object" ? { show: (v as PeoplePrefs).show !== false, tags: (v as PeoplePrefs).tags === true } : null);
 /** ชนิดข้อมูลตอนลากชื่อเข้าภาพ */
 export const PERSON_DRAG = "application/x-wh-person";
 export type PersonPlace = { floorId: string; itemId: string; text: string };
@@ -96,8 +97,9 @@ export function PeoplePanel({ data, error, onRetry, editable, prefs, setPrefs, p
     <div className="space-y-2.5">
       <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-slate-700">
         <ToggleSwitch size="sm" on={prefs.show} onChange={(v) => setPrefs({ ...prefs, show: v })} label={t("โชว์คน", "Show people")} />
-        <ToggleSwitch size="sm" on={prefs.names} disabled={!prefs.show} onChange={(v) => setPrefs({ ...prefs, names: v })} label={t("ป้ายชื่อ", "Name tags")} />
+        <ToggleSwitch size="sm" on={prefs.tags} disabled={!prefs.show} onChange={(v) => setPrefs({ ...prefs, tags: v })} label={t("ป้ายชื่อค้างไว้", "Always show names")} />
       </div>
+      {prefs.show && !prefs.tags && <p className="-mt-1 text-xs text-slate-500">{t("ชี้หรือแตะที่ตัวคน = เห็นชื่อ", "Point at or tap a person to see the name")}</p>}
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่อ / รหัสพนักงาน", "Search name / code")} aria-label={t("ค้นชื่อพนักงาน", "Search people")}
         className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-400" />
       <SearchableSelect value={dept} onChange={setDept} placeholder={t("ทุกแผนก", "All departments")} options={[{ value: "", label: t("ทุกแผนก", "All departments") }, ...data.departments.filter((d) => data.people.some((p) => p.department_id === d.id)).map((d) => ({ value: d.id, label: t(d.name, d.name_en || d.name) }))]} />

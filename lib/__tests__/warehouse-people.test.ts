@@ -1,11 +1,11 @@
 import { existsSync, statSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 vi.hoisted(() => { process.env.NEXT_PUBLIC_SUPABASE_URL ??= "http://localhost"; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= "x"; });
-import { autoLook, canSeat, dropCopiedWho, fillSeats, findPeople, MAN_LOOKS, PEOPLE_LOOKS, personSpots, rerollLook, seatCap, seatMap, seatPerson, spotPoint, unseat, whoOf, withWho } from "@/lib/warehouse-people";
+import { autoLook, canSeat, dropCopiedWho, fillSeats, findPeople, hasSpots, openSpots, pinSpots, poseSpot, whoSpots, setWhoAt, spotChecker, spotFace, MAN_LOOKS, PEOPLE_LOOKS, personSpots, rerollLook, seatCap, seatMap, seatPerson, spotPoint, unseat, whoOf, withWho } from "@/lib/warehouse-people";
 import { FLOW_LOOKS } from "@/lib/warehouse-flow-station";
 import { cleanBinCfg, cleanItem, type WhFloorItem, type WhLayoutTree } from "@/lib/warehouse-layout";
 import { seatRect, swapMachine } from "@/lib/warehouse-machines";
-import { floorModel } from "@/components/warehouse-3d/models";
+import { floorModel, parsePick } from "@/components/warehouse-3d/models";
 
 const uid = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`, F = uid(1), G = uid(2), P = (n: number) => uid(900 + n);
 const mc = (n: number, o: Partial<WhFloorItem> = {}): WhFloorItem => ({ ...cleanItem({ kind: "obj", label: "", pos_x: n * 1.5, pos_y: 4, width: 1.2, depth: 0.6, height: 0.78, elev: 0, rot: 0, ref: "mc-walk", levels: 1, bins: 1, bin_cfg: { seat: "back" }, ...o }), id: uid(10 + n), floor_id: o.floor_id ?? F, ...(o.parked ? { parked: true } : {}) } as WhFloorItem);
@@ -15,7 +15,7 @@ const model = (items: WhFloorItem[], people: Map<string, { label: string; look: 
 
 describe("พนักงานประจำที่", () => {
   it("ตัวละครครบไฟล์ทั้ง 2 ท่า และไม่ใหญ่เกิน", () => {
-    for (const l of PEOPLE_LOOKS) for (const c of ["work", "sew"]) { const f = `public/flow-people/${l}-${c}.glb`; expect(existsSync(f), f).toBe(true); expect(statSync(f).size, f).toBeLessThan(850_000); }
+    for (const l of PEOPLE_LOOKS) for (const c of ["work", "sew"]) { const f = `public/flow-people/${l}-${c}.glb`; expect(existsSync(f), f).toBe(true); expect(statSync(f).size, f).toBeLessThan(600_000); }
     expect(existsSync("public/flow-people/people-faces.webp")).toBe(true);
   });
   it("สุ่มตามเพศ คนเดิมได้ตัวเดิม · ไม่ระบุ = ได้ทั้งสองเพศ · สุ่มใหม่ไม่ซ้ำตัวเดิม", () => {
@@ -29,7 +29,7 @@ describe("พนักงานประจำที่", () => {
     expect(cleanBinCfg("pc_desk", { who: [P(1)] })).toEqual({ who: [P(1)] }); expect(cleanBinCfg("worktable", null)).toBeNull();
     expect(cleanBinCfg("locker", { who: [P(1)] })).toBeNull(); expect(cleanBinCfg("obj", { seat: "back" }, "mc-walk")).toEqual({ seat: "back" });
     expect(canSeat({ kind: "obj", ref: "ut-toilet" })).toBe(false); expect(canSeat({ kind: "obj_table", ref: "wh-receive" })).toBe(true); expect(canSeat({ kind: "obj_table", ref: "shelf-shoe" })).toBe(false);
-    expect(seatCap(mc(0))).toBe(1); expect(seatCap(table(0))).toBe(2);
+    expect(seatCap(mc(0))).toBe(1); expect(seatCap(table(0))).toBe(8); expect(hasSpots(mc(0))).toBe(false);
   });
   it("1 คน 1 ที่: ย้ายข้ามชั้น · แทนคนเดิมเมื่อเต็ม · เอาออก", () => {
     const items = [withWho(mc(0), [P(1)]), withWho(mc(1, { floor_id: G }), [P(2)]), mc(2, { ref: "ut-toilet", bin_cfg: null })];
@@ -66,6 +66,39 @@ describe("พนักงานประจำที่", () => {
     const t = withWho(table(1, { pos_y: 9.2 }), [P(1), P(2), P(3)]), dup = withWho(mc(5), [P(1)]);
     const m = model([t, dup], who); expect(m.actors!.length).toBe(2); expect(m.actors![0].y).toBeLessThan(9.2); expect(m.actors![0].face.y).toBe(1); expect(m.actors![1].art).toMatchObject({ kind: "turn", url: "/x.webp" });
     expect(model([t], who, { personNames: false }).labels.some((l) => l.text === "ก")).toBe(false); expect(model([t], undefined as never).actors!.length).toBe(0);
+  });
+  it("เลือกจุดรอบโต๊ะ: ย้ายไปด้านหลัง/หัวโต๊ะได้ · คนอื่นไม่ขยับ · จุดซ้ำไม่ได้ · หมุนโต๊ะแล้วจุดตามไป", () => {
+    const t = withWho(table(2), [P(1), P(2)]), before = whoSpots(t), other = before.get(P(2))!.key;
+    const r = setWhoAt([t], P(1), { s: "b1" })!, n = r.items[0], now = whoSpots(n);
+    expect(now.get(P(1))!.key).toBe("b1"); expect(now.get(P(2))!.key).toBe(other); expect(setWhoAt(r.items, P(1), { s: other })).toBeNull(); expect(setWhoAt(r.items, P(1), { s: "b1" })).toBeNull(); expect(setWhoAt(r.items, P(1), { s: "z9" })).toBeNull();
+    expect(openSpots(n).map((s) => s.key)).not.toContain("b1"); expect(openSpots(n).length + 2).toBe(personSpots(n).length);
+    expect(whoSpots(unseat(r.items, [P(1)]).items[0]).get(P(2))!.key).toBe(other);
+    for (const rot of [0, 1, 2, 3]) for (const k of personSpots(n).keys()) {
+      const it = { ...n, rot, width: rot % 2 ? 0.8 : 1.8, depth: rot % 2 ? 1.8 : 0.8 }, s = personSpots(it)[k], p = spotPoint(it, s), f = spotFace(it, s), cx = it.pos_x + it.width / 2 - p.x, cy = it.pos_y + it.depth / 2 - p.y;
+      expect(f.x * cx + f.y * cy, `${rot} ${s.key}`).toBeGreaterThan(0); expect(p.x > it.pos_x && p.x < it.pos_x + it.width && p.y > it.pos_y && p.y < it.pos_y + it.depth).toBe(false);
+    }
+  });
+  it("ท่า/ทิศ: นั่งมีเก้าอี้ ยืนไม่มี · หมุนครบ 4 ครั้งกลับที่เดิม · เก็บลงผังแล้วเหมือนเดิม · ค่าเพี้ยนถูกตัด", () => {
+    let items = [withWho(table(2), [P(1)])]; items = setWhoAt(items, P(1), { p: "sit" })!.items;
+    const s = () => poseSpot(items[0], whoSpots(items[0]).get(P(1))!, items[0].bin_cfg!.who_at![P(1)]); expect([s().clip, s().chair]).toEqual(["sew", true]);
+    items = setWhoAt(items, P(1), { p: "stand" })!.items; expect([s().clip, s().chair]).toEqual(["work", false]);
+    const f0 = spotFace(items[0], s()); items = setWhoAt(items, P(1), { f: 1 })!.items; const f1 = spotFace(items[0], s(), items[0].bin_cfg!.who_at![P(1)]); expect(Math.abs(f0.x * f1.x + f0.y * f1.y)).toBeLessThan(1e-9);
+    expect(cleanBinCfg("obj_table", items[0].bin_cfg, "desk-pack")).toEqual(items[0].bin_cfg);
+    items = setWhoAt(items, P(1), { f: 4 })!.items; expect(items[0].bin_cfg!.who_at![P(1)].f).toBeUndefined();
+    expect(cleanBinCfg("worktable", { who: [P(1), P(2)], who_at: { [P(1)]: { s: "b0", p: "fly", f: 9 }, [P(2)]: { s: "b0", p: "sit" }, [P(3)]: { s: "f0" } } })).toEqual({ who: [P(1), P(2)], who_at: { [P(1)]: { s: "b0" }, [P(2)]: { p: "sit" } } });
+    expect(setWhoAt([withWho(mc(0), [P(1)])], P(1), { p: "stand" })).toBeNull();
+  });
+  it("8 คนต่อโต๊ะ ไม่ซ้อนกัน · โต๊ะกลมล้อมวง · จุดชนผนังไม่ขึ้นจุดส้ม · จุดที่เลือกไว้ไม่หายเมื่อเพิ่มคน", () => {
+    let items = [table(2)]; for (let i = 1; i <= 9; i++) items = seatPerson(items, P(i), items[0].id)!.items;
+    expect(whoOf(items[0]).length).toBe(8); expect(whoOf(items[0])).toContain(P(9)); expect(new Set([...whoSpots(items[0]).values()].map((x) => x.key)).size).toBe(8);
+    const round = table(2, { ref: "desk-meeting-round", width: 1.2, depth: 1.2 }); expect(personSpots(round).length).toBeGreaterThanOrEqual(5); expect(personSpots(round).every((x) => x.key[0] === "c")).toBe(true);
+    const wall = withWho(table(1, { pos_y: 9.2 }), [P(1)]), ok = spotChecker([wall], [], [], 14, 10); expect(openSpots(wall, ok).some((x) => x.key[0] === "f")).toBe(false); expect(whoSpots(wall, ok).get(P(1))!.key[0]).toBe("b");
+    const pin = pinSpots(wall, ok); expect(whoSpots(pin).get(P(1))!.key).toBe(whoSpots(wall, ok).get(P(1))!.key);
+  });
+  it("ภาพ: ป้ายคนที่เลือกขึ้นแม้ปิดป้าย · จุดส้มกดได้ · กดตัวคน = คนนั้น", () => {
+    const t = withWho(table(2), [P(1)]), m = model([t], new Map([[P(1), { label: "นุ่น", look: "jean" as const }]]), { personNames: false, personTag: { id: P(1), text: "นุ่น · แพ็ค" }, personDots: { item: t.id, spots: openSpots(t) } });
+    expect(m.labels.filter((l) => l.text.startsWith("นุ่น")).map((l) => l.text)).toEqual(["นุ่น · แพ็ค"]); expect(m.boxes.filter((b) => b.pick?.startsWith("hs:")).length).toBe(openSpots(t).length); expect(m.rolls!.filter((r) => r.over).length).toBe(openSpots(t).length); expect(m.boxes.some((b) => b.pick === `h:${P(1)}`)).toBe(true);
+    expect(parsePick(`h:${P(1)}`)).toEqual({ kind: "person", id: P(1) }); expect(parsePick(`hs:${t.id}:b0`)).toEqual({ kind: "spot", id: t.id, spot: "b0" });
   });
   it("ค้นชื่อเล่น/ชื่อ/รหัส", () => { const l = [{ name: "สมชาย ใจดี", nickname: "ชาย", code: "E01" }, { name: "นุ่น", nickname: null, code: "E02" }]; expect(findPeople(l, "e02")).toEqual([l[1]]); expect(findPeople(l, "ใจ")).toEqual([l[0]]); expect(findPeople(l, "")).toBe(l); });
 });
